@@ -119,7 +119,7 @@ func mgmtListBindings(keyID string) ([]byte, error) {
 }
 
 type setBindingsBody struct {
-	KeyID    string             `json:"key_id"`
+	KeyID    string              `json:"key_id"`
 	Bindings []scheduler.Binding `json:"bindings"`
 }
 

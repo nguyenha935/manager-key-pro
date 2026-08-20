@@ -36,6 +36,12 @@ func managementRegister() ([]byte, error) {
 			route("POST", "/keys/renew"), route("POST", "/keys/quota"),
 			route("POST", "/keys/update"),
 			route("GET", "/keys/bindings"), route("POST", "/keys/bindings"),
+			// Quota packages. Paths carry ids in the query or body: CPA's route
+			// normalizer rejects ':' so :id params are impossible.
+			route("GET", "/keys/packages"), route("POST", "/keys/packages"),
+			route("POST", "/keys/packages/update"), route("DELETE", "/keys/packages"),
+			route("GET", "/keys/packages/options"),
+			route("GET", "/keys/state"),
 			// Users
 			route("GET", "/users"), route("POST", "/users"), route("GET", "/users/detail"),
 			route("POST", "/users/recharge"), route("GET", "/users/ledger"),
@@ -54,7 +60,8 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/referral/config"), route("POST", "/referral/config"),
 			route("GET", "/referral/report"),
 			// Logs & audit
-			route("GET", "/logs"), route("GET", "/logs/detail"), route("POST", "/logs/config"),
+			route("GET", "/logs"), route("GET", "/logs/detail"),
+			route("GET", "/logs/attempts"), route("GET", "/logs/orphans"), route("POST", "/logs/config"),
 			route("GET", "/audit"),
 			// Backup / restore / settings
 			route("GET", "/backup"), route("POST", "/restore"),
@@ -144,6 +151,20 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtSwitchQuota(bodyStr(req, "id"), req.Body)
 	case method == "POST" && path == "/keys/update":
 		return mgmtUpdateKey(req.Body)
+	case method == "GET" && path == "/keys/state":
+		// Normalized per-key view: the UI renders these fields, it does not
+		// recompute quota from raw columns.
+		return mgmtKeyDetail(queryVal(req, "id"))
+	case method == "GET" && path == "/keys/packages":
+		return mgmtListKeyPackages(req)
+	case method == "POST" && path == "/keys/packages":
+		return mgmtCreateKeyPackage(req)
+	case method == "POST" && path == "/keys/packages/update":
+		return mgmtUpdateKeyPackage(req)
+	case method == "DELETE" && path == "/keys/packages":
+		return mgmtDeleteKeyPackage(req)
+	case method == "GET" && path == "/keys/packages/options":
+		return mgmtPackageOptions()
 	case method == "GET" && path == "/keys/bindings":
 		return mgmtListBindings(queryVal(req, "key_id"))
 	case method == "POST" && path == "/keys/bindings":
@@ -206,6 +227,10 @@ func handleManagement(payload []byte) ([]byte, error) {
 	// ---- Logs & audit ----
 	case method == "GET" && path == "/logs":
 		return mgmtListLogs(req)
+	case method == "GET" && path == "/logs/attempts":
+		return mgmtLogDetailWithAttempts(req)
+	case method == "GET" && path == "/logs/orphans":
+		return mgmtListOrphanUsage(req)
 	case method == "GET" && path == "/logs/detail":
 		return mgmtLogDetail(req)
 	case method == "POST" && path == "/logs/config":
@@ -690,9 +715,10 @@ func mgmtCreateUser(body []byte) ([]byte, error) {
 	}
 	hash := ""
 	if in.Password != "" {
-		// Simple sha256 for v0.1 admin-created accounts. Portal re-hashes with
-		// argon2id on first password change. TODO: argon2id here as well.
-		hash = crypto.HashKey(in.Password)
+		// argon2id, the same format the portal verifies. A bare sha256 hex here
+		// produced accounts nobody could log in with: portal.verifyPassword parses
+		// the six-part argon2id encoding and a hex digest has no '$' at all.
+		hash = argon2Hash(in.Password)
 	}
 	u, errCreate := app.db.Users().Create(in.Username, hash, "", in.Role)
 	if errCreate != nil {
@@ -1195,27 +1221,27 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 	}
 	defer rows.Close()
 	type row struct {
-		ID                 int64  `json:"id"`
-		KeyID              string `json:"key_id"`
-		UserID             string `json:"user_id"`
-		Mode               string `json:"mode"`
-		Model              string `json:"model"`
-		Alias              string `json:"alias"`
-		AliasModel         string `json:"alias_model"`
-		InputTokens        int64  `json:"input_tokens"`
-		OutputTokens       int64  `json:"output_tokens"`
-		CacheReadTokens    int64  `json:"cache_read_tokens"`
-		CacheCreationTokens int64 `json:"cache_creation_tokens"`
-		Cost               int64  `json:"cost"`
-		Source             string `json:"source"`
-		Status             string `json:"status"`
-		ErrorCode          string `json:"error_code"`
-		UpstreamStatus     int    `json:"upstream_status"`
-		Provider           string `json:"provider"`
-		UpstreamAccount    string `json:"upstream_account"`
-		Attempt            int    `json:"attempt"`
-		PurgeAfter         int64  `json:"purge_after"`
-		CreatedAt          int64  `json:"created_at"`
+		ID                  int64  `json:"id"`
+		KeyID               string `json:"key_id"`
+		UserID              string `json:"user_id"`
+		Mode                string `json:"mode"`
+		Model               string `json:"model"`
+		Alias               string `json:"alias"`
+		AliasModel          string `json:"alias_model"`
+		InputTokens         int64  `json:"input_tokens"`
+		OutputTokens        int64  `json:"output_tokens"`
+		CacheReadTokens     int64  `json:"cache_read_tokens"`
+		CacheCreationTokens int64  `json:"cache_creation_tokens"`
+		Cost                int64  `json:"cost"`
+		Source              string `json:"source"`
+		Status              string `json:"status"`
+		ErrorCode           string `json:"error_code"`
+		UpstreamStatus      int    `json:"upstream_status"`
+		Provider            string `json:"provider"`
+		UpstreamAccount     string `json:"upstream_account"`
+		Attempt             int    `json:"attempt"`
+		PurgeAfter          int64  `json:"purge_after"`
+		CreatedAt           int64  `json:"created_at"`
 	}
 	var out []row
 	for rows.Next() {
