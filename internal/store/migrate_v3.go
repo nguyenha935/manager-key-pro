@@ -155,8 +155,14 @@ func (d *DB) migrateV3() error {
 		`ALTER TABLE credit_ledger ADD COLUMN attempt_no INTEGER`,
 		// Deterministic ref_id (usage:<request_id>:<attempt_no>) makes charging
 		// idempotent: a replayed usage record cannot debit twice.
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_ref_id
-			ON usage_records(ref_id) WHERE ref_id IS NOT NULL`,
+		//
+		// The index must be FULL, not partial. SQLite refuses a partial index as an
+		// ON CONFLICT target ("does not match any PRIMARY KEY or UNIQUE
+		// constraint") exactly as it refuses one as an FK target. A full unique
+		// index still allows many NULLs, so legacy rows without a ref_id coexist.
+		// The DROP handles databases that already got the partial version.
+		`DROP INDEX IF EXISTS idx_usage_ref_id`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_ref_id ON usage_records(ref_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_usage_request ON usage_records(request_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_usage_package ON usage_records(key_package_id)`,
 	}

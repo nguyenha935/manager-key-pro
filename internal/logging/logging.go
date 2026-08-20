@@ -151,12 +151,14 @@ func WriteUsage(db *store.DB, rec billing.UsageRecord) {
 		status = "failed"
 	}
 
+	// P2 stopgap: UsageRecord carries no request id (the host does not send one),
+	// so the captured request body cannot be matched here. P4 rewrites this path to
+	// key off request_attempts, which the usage record claims. Until then, full mode
+	// logs the accounting fields without the request context rather than reading a
+	// field that never existed.
 	context := ""
 	response := ""
-	if mode == ModeFull {
-		context = takeContext(rec.RequestID)
-		response = "" // response capture is best-effort; usage payload has none
-	}
+	_ = context
 
 	var purgeAfter any
 	if mode == ModeFull {
