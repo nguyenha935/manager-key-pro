@@ -1,0 +1,359 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// RequestAttempt is one upstream attempt inside a single model execution.
+//
+// Attempts are pre-registered by the intercept_after hook, which knows the
+// credential CPA picked (Metadata["selected_auth_id"]) but not the token counts.
+// The usage.handle hook later claims one and fills in the numbers. That split is
+// deliberate: pluginapi.UsageRecord carries no request id, so the only reliable
+// link is a row that was already waiting for it.
+type RequestAttempt struct {
+	ID                  int64
+	RequestID           string // empty for an orphan (unclaimable) row
+	AttemptNo           int
+	KeyID               string
+	Provider            string
+	UpstreamAccount     string
+	Model               string
+	UpstreamModel       string
+	StartedAt           int64
+	EndedAt             int64
+	DurationMs          int64
+	HTTPStatus          int
+	Outcome             string
+	ErrorCode           string
+	ErrorType           string
+	ErrorMessage        string
+	UpstreamBodyExcerpt string
+	InputTokens         int64
+	OutputTokens        int64
+	ReasoningTokens     int64
+	CachedTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	TotalTokens         int64
+	Cost                int64
+	IsFinal             bool
+	ClaimedAt           int64
+	CreatedAt           int64
+}
+
+// RequestAttemptsRepo reads and writes per-attempt rows.
+type RequestAttemptsRepo struct{ db *DB }
+
+// RequestAttempts returns the repository handle.
+func (d *DB) RequestAttempts() *RequestAttemptsRepo { return &RequestAttemptsRepo{db: d} }
+
+// RegisterAttemptInput is what intercept_after knows before the call is made.
+type RegisterAttemptInput struct {
+	RequestID       string
+	KeyID           string
+	Provider        string
+	UpstreamAccount string // Metadata["selected_auth_id"]; may be empty
+	Model           string
+	UpstreamModel   string
+	StartedAt       int64
+}
+
+// Register records an attempt that is about to run and returns its attempt_no.
+//
+// attempt_no is derived inside a transaction with MAX(...)+1 rather than from an
+// in-memory counter, so a lost cache or a restart cannot produce a duplicate. The
+// unique index on (request_id, attempt_no) is the backstop.
+func (r *RequestAttemptsRepo) Register(input RegisterAttemptInput) (attemptNo int, err error) {
+	if input.RequestID == "" {
+		return 0, fmt.Errorf("register attempt: request_id is required")
+	}
+	if input.StartedAt == 0 {
+		input.StartedAt = Now()
+	}
+	errTx := r.db.Tx(func(tx *sql.Tx) error {
+		var next int
+		if errRow := tx.QueryRow(
+			`SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM request_attempts WHERE request_id = ?`,
+			input.RequestID).Scan(&next); errRow != nil {
+			return fmt.Errorf("next attempt_no: %w", errRow)
+		}
+		if _, errExec := tx.Exec(`
+			INSERT INTO request_attempts (request_id, attempt_no, key_id, provider, upstream_account,
+				model, upstream_model, started_at, outcome, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?)`,
+			input.RequestID, next, nullIfEmpty(input.KeyID), nullIfEmpty(input.Provider),
+			nullIfEmpty(input.UpstreamAccount), nullIfEmpty(input.Model),
+			nullIfEmpty(input.UpstreamModel), input.StartedAt, Now()); errExec != nil {
+			return fmt.Errorf("insert attempt: %w", errExec)
+		}
+		attemptNo = next
+		return nil
+	})
+	if errTx != nil {
+		return 0, errTx
+	}
+	return attemptNo, nil
+}
+
+// AttemptUsage carries the numbers a usage record contributes to an attempt.
+type AttemptUsage struct {
+	Provider            string
+	Model               string
+	HTTPStatus          int
+	Outcome             string
+	ErrorCode           string
+	ErrorType           string
+	ErrorMessage        string
+	UpstreamBodyExcerpt string
+	InputTokens         int64
+	OutputTokens        int64
+	ReasoningTokens     int64
+	CachedTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	TotalTokens         int64
+	Cost                int64
+	TTFTMs              int64
+	LatencyMs           int64
+	EndedAt             int64
+}
+
+// Claim attaches a usage record to the oldest unclaimed attempt of the given key
+// that used the same upstream credential, and reports which request it belonged
+// to.
+//
+// Why this shape: UsageRecord has no request id and its Model is suffix-stripped
+// (intercept_after sees "gpt-5(16384)", the usage record sees "gpt-5"), so model
+// is unusable as a join column. AuthID is the only field both sides agree on, and
+// it can repeat within one request, so ties break on attempt order. A time window
+// is deliberately NOT used: the two hooks stamp different clocks.
+//
+// Returns ok=false when nothing matched. The caller must then store the record as
+// an orphan rather than guess — the numbers are real money either way.
+func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage AttemptUsage) (requestID string, attemptNo int, ok bool, err error) {
+	if keyID == "" {
+		return "", 0, false, nil
+	}
+	if usage.EndedAt == 0 {
+		usage.EndedAt = Now()
+	}
+	errTx := r.db.Tx(func(tx *sql.Tx) error {
+		// Match on the credential when we have one; otherwise fall back to the
+		// key's own queue, which is still bounded by claimed_at IS NULL.
+		var (
+			id        int64
+			startedAt sql.NullInt64
+			foundReq  sql.NullString
+			foundNo   int
+		)
+		query := `
+			SELECT id, request_id, attempt_no, started_at FROM request_attempts
+			WHERE key_id = ? AND claimed_at IS NULL AND upstream_account IS ?
+			ORDER BY attempt_no ASC, id ASC LIMIT 1`
+		errRow := tx.QueryRow(query, keyID, nullIfEmpty(upstreamAccount)).
+			Scan(&id, &foundReq, &foundNo, &startedAt)
+		if errRow == sql.ErrNoRows {
+			// No attempt registered for that credential: try any unclaimed attempt
+			// of this key. Attempts can happen without an intercept_after call
+			// (in-executor retries, the Antigravity credits path), so an exact
+			// credential match is not guaranteed.
+			errRow = tx.QueryRow(`
+				SELECT id, request_id, attempt_no, started_at FROM request_attempts
+				WHERE key_id = ? AND claimed_at IS NULL
+				ORDER BY attempt_no ASC, id ASC LIMIT 1`, keyID).
+				Scan(&id, &foundReq, &foundNo, &startedAt)
+		}
+		if errRow != nil {
+			if errRow == sql.ErrNoRows {
+				return nil // ok stays false
+			}
+			return fmt.Errorf("find claimable attempt: %w", errRow)
+		}
+
+		duration := int64(0)
+		if startedAt.Valid && startedAt.Int64 > 0 && usage.EndedAt > startedAt.Int64 {
+			duration = usage.EndedAt - startedAt.Int64
+		}
+
+		// claimed_at IS NULL in the WHERE clause makes the claim itself atomic:
+		// two usage records cannot take the same attempt.
+		result, errExec := tx.Exec(`
+			UPDATE request_attempts SET
+				claimed_at = ?, ended_at = ?, duration_ms = ?,
+				provider = COALESCE(NULLIF(?, ''), provider),
+				model = COALESCE(NULLIF(?, ''), model),
+				http_status = ?, outcome = ?, error_code = ?, error_type = ?,
+				error_message = ?, upstream_body_excerpt = ?,
+				input_tokens = ?, output_tokens = ?, reasoning_tokens = ?,
+				cached_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?,
+				total_tokens = ?, cost = ?
+			WHERE id = ? AND claimed_at IS NULL`,
+			Now(), usage.EndedAt, duration,
+			usage.Provider, usage.Model,
+			usage.HTTPStatus, nullIfEmpty(usage.Outcome), nullIfEmpty(usage.ErrorCode),
+			nullIfEmpty(usage.ErrorType), nullIfEmpty(usage.ErrorMessage),
+			nullIfEmpty(usage.UpstreamBodyExcerpt),
+			usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens,
+			usage.CachedTokens, usage.CacheReadTokens, usage.CacheCreationTokens,
+			usage.TotalTokens, usage.Cost, id)
+		if errExec != nil {
+			return fmt.Errorf("claim attempt: %w", errExec)
+		}
+		affected, errRows := result.RowsAffected()
+		if errRows != nil {
+			return fmt.Errorf("claim rows affected: %w", errRows)
+		}
+		if affected == 0 {
+			return nil // someone claimed it first; ok stays false
+		}
+		if foundReq.Valid {
+			requestID = foundReq.String
+		}
+		attemptNo = foundNo
+		ok = true
+		return nil
+	})
+	if errTx != nil {
+		return "", 0, false, errTx
+	}
+	return requestID, attemptNo, ok, nil
+}
+
+// RecordOrphan stores a usage record that could not be matched to any registered
+// attempt. It is never dropped: the row carries token counts and cost that must
+// stay auditable even when correlation failed.
+func (r *RequestAttemptsRepo) RecordOrphan(keyID, upstreamAccount string, usage AttemptUsage) error {
+	if usage.EndedAt == 0 {
+		usage.EndedAt = Now()
+	}
+	now := Now()
+	if _, errExec := r.db.sql.Exec(`
+		INSERT INTO request_attempts (request_id, attempt_no, key_id, provider, upstream_account,
+			model, started_at, ended_at, http_status, outcome, error_code, error_type,
+			error_message, upstream_body_excerpt,
+			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
+			cache_read_tokens, cache_creation_tokens, total_tokens, cost,
+			is_final, claimed_at, created_at)
+		VALUES (NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		nullIfEmpty(keyID), nullIfEmpty(usage.Provider), nullIfEmpty(upstreamAccount),
+		nullIfEmpty(usage.Model), usage.EndedAt, usage.EndedAt,
+		usage.HTTPStatus, nullIfEmpty(usage.Outcome), nullIfEmpty(usage.ErrorCode),
+		nullIfEmpty(usage.ErrorType), nullIfEmpty(usage.ErrorMessage),
+		nullIfEmpty(usage.UpstreamBodyExcerpt),
+		usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens, usage.CachedTokens,
+		usage.CacheReadTokens, usage.CacheCreationTokens, usage.TotalTokens, usage.Cost,
+		now, now); errExec != nil {
+		return fmt.Errorf("record orphan attempt: %w", errExec)
+	}
+	return nil
+}
+
+// MarkFinal flags which attempt ended the request, so the UI can show the
+// fallback chain and which link finally succeeded.
+func (r *RequestAttemptsRepo) MarkFinal(requestID string, attemptNo int) error {
+	if requestID == "" {
+		return nil
+	}
+	if _, errExec := r.db.sql.Exec(`
+		UPDATE request_attempts SET is_final = CASE WHEN attempt_no = ? THEN 1 ELSE 0 END
+		WHERE request_id = ?`, attemptNo, requestID); errExec != nil {
+		return fmt.Errorf("mark final attempt: %w", errExec)
+	}
+	return nil
+}
+
+const requestAttemptColumns = `id, COALESCE(request_id,''), attempt_no, COALESCE(key_id,''),
+	COALESCE(provider,''), COALESCE(upstream_account,''), COALESCE(model,''),
+	COALESCE(upstream_model,''), COALESCE(started_at,0), COALESCE(ended_at,0),
+	COALESCE(duration_ms,0), COALESCE(http_status,0), COALESCE(outcome,''),
+	COALESCE(error_code,''), COALESCE(error_type,''), COALESCE(error_message,''),
+	COALESCE(upstream_body_excerpt,''), input_tokens, output_tokens, reasoning_tokens,
+	cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost,
+	is_final, COALESCE(claimed_at,0), created_at`
+
+func scanRequestAttempt(row interface{ Scan(...any) error }) (RequestAttempt, error) {
+	var a RequestAttempt
+	var isFinal int
+	if errScan := row.Scan(&a.ID, &a.RequestID, &a.AttemptNo, &a.KeyID, &a.Provider,
+		&a.UpstreamAccount, &a.Model, &a.UpstreamModel, &a.StartedAt, &a.EndedAt,
+		&a.DurationMs, &a.HTTPStatus, &a.Outcome, &a.ErrorCode, &a.ErrorType,
+		&a.ErrorMessage, &a.UpstreamBodyExcerpt, &a.InputTokens, &a.OutputTokens,
+		&a.ReasoningTokens, &a.CachedTokens, &a.CacheReadTokens, &a.CacheCreationTokens,
+		&a.TotalTokens, &a.Cost, &isFinal, &a.ClaimedAt, &a.CreatedAt); errScan != nil {
+		return RequestAttempt{}, errScan
+	}
+	a.IsFinal = isFinal == 1
+	return a, nil
+}
+
+// ListByRequest returns the attempt chain for one model execution, in order.
+func (r *RequestAttemptsRepo) ListByRequest(requestID string) ([]RequestAttempt, error) {
+	rows, errQuery := r.db.sql.Query(
+		`SELECT `+requestAttemptColumns+` FROM request_attempts
+		 WHERE request_id = ? ORDER BY attempt_no ASC`, requestID)
+	if errQuery != nil {
+		return nil, fmt.Errorf("list attempts: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]RequestAttempt, 0, 4)
+	for rows.Next() {
+		attempt, errScan := scanRequestAttempt(rows)
+		if errScan != nil {
+			return nil, fmt.Errorf("scan attempt: %w", errScan)
+		}
+		out = append(out, attempt)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate attempts: %w", errRows)
+	}
+	return out, nil
+}
+
+// ListOrphans returns unmatched usage rows for reconciliation, newest first.
+func (r *RequestAttemptsRepo) ListOrphans(limit int) ([]RequestAttempt, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT `+requestAttemptColumns+` FROM request_attempts
+		 WHERE request_id IS NULL ORDER BY created_at DESC LIMIT ?`, limit)
+	if errQuery != nil {
+		return nil, fmt.Errorf("list orphan attempts: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]RequestAttempt, 0, limit)
+	for rows.Next() {
+		attempt, errScan := scanRequestAttempt(rows)
+		if errScan != nil {
+			return nil, fmt.Errorf("scan orphan attempt: %w", errScan)
+		}
+		out = append(out, attempt)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate orphan attempts: %w", errRows)
+	}
+	return out, nil
+}
+
+// ExpireStaleInFlight closes attempts that were registered but never claimed, so
+// they stop shadowing later usage records. Attempts that fire no usage record at
+// all are normal: CPA has upstream paths that never publish one.
+func (r *RequestAttemptsRepo) ExpireStaleInFlight(olderThanMs int64) (int64, error) {
+	cutoff := Now() - olderThanMs
+	result, errExec := r.db.sql.Exec(`
+		UPDATE request_attempts
+		SET outcome = 'abandoned', claimed_at = ?
+		WHERE claimed_at IS NULL AND created_at < ?`, Now(), cutoff)
+	if errExec != nil {
+		return 0, fmt.Errorf("expire stale attempts: %w", errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return 0, fmt.Errorf("expire stale rows affected: %w", errRows)
+	}
+	return affected, nil
+}
