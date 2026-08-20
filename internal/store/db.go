@@ -56,6 +56,11 @@ func (d *DB) migrate() error {
 			return errV2
 		}
 	}
+	if version < 3 {
+		if errV3 := d.migrateV3(); errV3 != nil {
+			return errV3
+		}
+	}
 	return nil
 }
 
