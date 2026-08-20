@@ -329,6 +329,18 @@ func (r *KeysRepo) SetRPM(keyID string, rpm int) error {
 }
 
 // Transfer moves a key to another user (admin action, audited by the caller).
+// SetExpiry changes when the key itself stops working. This is the key's
+// lifetime, separate from any package deadline: -1 means never expire.
+func (r *KeysRepo) SetExpiry(keyID string, expiresAt int64) error {
+	result, errExec := r.db.sql.Exec(
+		`UPDATE keys SET expires_at = ?, updated_at = ? WHERE id = ?`,
+		expiresAt, Now(), keyID)
+	if errExec != nil {
+		return fmt.Errorf("set expiry: %w", errExec)
+	}
+	return requireOneRow(result)
+}
+
 func (r *KeysRepo) Transfer(keyID, userID string) error {
 	result, errExec := r.db.sql.Exec(
 		`UPDATE keys SET user_id = ?, updated_at = ? WHERE id = ?`, userID, Now(), keyID)

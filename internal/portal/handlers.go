@@ -3,6 +3,8 @@ package portal
 import (
 	"encoding/json"
 	"net/http"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // --- Authenticated handlers ---
@@ -18,31 +20,28 @@ func (s *Server) handleMyKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	// Quota lives in key_packages now. The legacy columns on keys are frozen, so
+	// reporting them here would show a user numbers the gate no longer enforces.
 	type keyView struct {
-		ID               string `json:"id"`
-		Prefix           string `json:"prefix"`
-		Name             string `json:"name"`
-		Status           string `json:"status"`
-		QuotaKind        string `json:"quota_kind"`
-		QuotaScope       string `json:"quota_scope"`
-		QuotaAmount      int64  `json:"quota_amount"`
-		QuotaUsed        int64  `json:"quota_used"`
-		PlanType         string `json:"plan_type"`
-		WindowHours      int64  `json:"window_hours"`
-		PeriodEnd        int64  `json:"period_end"`
-		ExpiresAt        int64  `json:"expires_at"`
-		OverflowToWallet bool   `json:"overflow_to_wallet"`
-		RPM              int    `json:"rpm"`
-		CreatedAt        int64  `json:"created_at"`
-		LastUsedAt       int64  `json:"last_used_at"`
+		ID               string        `json:"id"`
+		Prefix           string        `json:"prefix"`
+		Name             string        `json:"name"`
+		Status           string        `json:"status"`
+		State            string        `json:"state"`
+		Packages         []packageView `json:"packages"`
+		ExpiresAt        int64         `json:"expires_at"`
+		OverflowToWallet bool          `json:"overflow_to_wallet"`
+		RPM              int           `json:"rpm"`
+		CreatedAt        int64         `json:"created_at"`
+		LastUsedAt       int64         `json:"last_used_at"`
 	}
+	now := store.Now()
 	out := make([]keyView, 0, len(keys))
 	for _, k := range keys {
+		packages := keyPackageViews(s.db, k.ID)
 		out = append(out, keyView{
 			ID: k.ID, Prefix: k.Prefix, Name: k.Name, Status: k.Status,
-			QuotaKind: k.QuotaKind, QuotaScope: k.QuotaScope,
-			QuotaAmount: k.QuotaAmount, QuotaUsed: k.QuotaUsed,
-			PlanType: k.PlanType, WindowHours: k.WindowHours, PeriodEnd: k.PeriodEnd,
+			State: keyStateLabel(k, packages, now), Packages: packages,
 			ExpiresAt: k.ExpiresAt, OverflowToWallet: k.OverflowToWallet,
 			RPM: k.RPM, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt,
 		})

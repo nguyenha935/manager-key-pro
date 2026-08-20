@@ -498,16 +498,15 @@ func (s *Server) handleKeyCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_api_key"})
 		return
 	}
-	remaining := k.QuotaAmount - k.QuotaUsed
-	if remaining < 0 {
-		remaining = 0
-	}
+	// Report the packages, not the frozen legacy columns: a key can hold several
+	// quota packages at once, and the old single quota_amount/quota_used pair no
+	// longer describes what the gate enforces.
+	packages := keyPackageViews(s.db, k.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": k.Status, "prefix": k.Prefix, "name": k.Name,
-		"quota_kind": k.QuotaKind, "quota_scope": k.QuotaScope,
-		"quota_amount": k.QuotaAmount, "quota_used": k.QuotaUsed, "quota_remaining": remaining,
-		"plan_type": k.PlanType, "window_hours": k.WindowHours,
-		"period_end": k.PeriodEnd, "expires_at": k.ExpiresAt,
+		"state":              keyStateLabel(k, packages, store.Now()),
+		"packages":           packages,
+		"expires_at":         k.ExpiresAt,
 		"overflow_to_wallet": k.OverflowToWallet, "rpm": k.RPM,
 	})
 }
