@@ -188,9 +188,12 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 	if d := policy.CheckModel(key, req.RequestedModel, req.Model); !d.Allowed {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
 	}
-	if d := policy.CheckProvider(key, providerFromCandidate(req.Model)); !d.Allowed {
-		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
-	}
+	// No provider gate here: at intercept_before CPA has not selected a credential
+	// yet, so the provider is genuinely unknown. providerFromCandidate used to be a
+	// stub returning "", which made policy.CheckProvider short-circuit to allow —
+	// a gate that looked enforced but never was. The real enforcement point is the
+	// scheduler hook, which runs after selection.
+
 	if d := policy.CheckIP(key, clientIP(req.Headers)); !d.Allowed {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
 	}
@@ -198,8 +201,25 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, d.RetryAfterSec))
 	}
 
-	// Capture the request context for full-mode logging (redacted, capped).
-	logging.CaptureRequest(app.db, key.ID, req.RequestID, string(req.Body))
+	// Open the primary log row for this model execution. request_id keys the row;
+	// trace_id groups the executions of one inbound HTTP call (CPA already sends
+	// it, and the plugin used to declare the field without ever reading it).
+	captured := logging.CaptureRequest(app.db, key.ID, req.RequestID, string(req.Body))
+	if errOpen := app.db.RequestLogs().Open(store.OpenLogInput{
+		RequestID:      req.RequestID,
+		TraceID:        req.TraceID,
+		KeyID:          key.ID,
+		UserID:         key.UserID,
+		Mode:           captured.Mode,
+		ModelRequested: req.RequestedModel,
+		SourceFormat:   req.SourceFormat,
+		Stream:         req.Stream,
+		ClientIP:       clientIP(req.Headers),
+		RequestExcerpt: captured.Excerpt,
+		PurgeAfter:     captured.PurgeAfter,
+	}); errOpen != nil {
+		log.Printf("[mkp] open request log: %v", errOpen)
+	}
 
 	// Quota gate. This is the admission point: intercept_before is synchronous and
 	// can terminate the request, so an exhausted key is refused here instead of
@@ -212,15 +232,20 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		return okEnvelopeJSON(`{}`)
 	}
 	if hold.Denied {
+		if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
+			RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: 402,
+			ErrorType: "quota", ErrorCode: hold.Code, ErrorMessage: hold.Message,
+		}); errFinal != nil {
+			log.Printf("[mkp] finalize denied request: %v", errFinal)
+		}
 		return okEnvelopeJSON(terminateJSON(402, hold.Code, hold.Message, 0))
 	}
+	if hold.Placed {
+		if errReserved := app.db.RequestLogs().SetReserved(req.RequestID, hold.Amount, hold.PackageID); errReserved != nil {
+			log.Printf("[mkp] record reservation on log: %v", errReserved)
+		}
+	}
 	return okEnvelopeJSON(`{}`)
-}
-
-// providerFromCandidate extracts a provider hint from an AuthID-style string
-// ("provider:kind:id"). Empty string means no restriction applies.
-func providerFromCandidate(model string) string {
-	return ""
 }
 
 // clientIP reads the best-effort client address from common proxy headers.
@@ -234,28 +259,164 @@ func clientIP(headers map[string][]string) string {
 	return ""
 }
 
+// Metadata keys CPA publishes once it has picked a credential. Values are set by
+// publishSelectedAuthMetadata on the same map that reaches this hook, which is
+// what makes per-attempt correlation possible at all.
+const (
+	metaSelectedAuthID    = "selected_auth_id"
+	metaSelectedAuthIndex = "selected_auth_index"
+)
+
+// handleInterceptAfter records one upstream attempt.
+//
+// This hook fires once per (credential x upstream-model) attempt and carries a
+// stable RequestID, so it is the only place that knows which credential is about
+// to be used. usage.handle later claims the row we write here: its UsageRecord has
+// no request id, so without this pre-registration there is nothing to correlate
+// against except wall-clock guesses.
+//
+// Not every attempt reaches this hook — CPA has upstream paths (unauthorized
+// refresh retries, in-executor retries, the Antigravity credits fallback) that
+// call the executor directly. The chain is therefore "attempts we observed", and
+// usage records that match none of them become orphan rows rather than being
+// forced onto the wrong attempt.
 func handleInterceptAfter(payload []byte) ([]byte, error) {
-	// intercept_after runs per upstream attempt. For hold/settle we only need
-	// intercept_before + usage.handle + request.complete.
+	if app == nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	var req interceptRequest
+	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	if req.RequestID == "" {
+		return okEnvelopeJSON(`{}`)
+	}
+
+	keyID := keyIDForRequest(app.db, req)
+	if keyID == "" {
+		// Not one of our keys, or the header is gone: nothing to attribute.
+		return okEnvelopeJSON(`{}`)
+	}
+
+	if _, errRegister := app.db.RequestAttempts().Register(store.RegisterAttemptInput{
+		RequestID: req.RequestID,
+		KeyID:     keyID,
+		Provider:  providerFromMetadata(req.Metadata),
+		// The credential id is the join key usage.handle matches on.
+		UpstreamAccount: metadataString(req.Metadata, metaSelectedAuthID),
+		// Model is stored verbatim, suffix included: usage records arrive
+		// suffix-stripped, and the log must show what was actually sent.
+		Model:         req.Model,
+		UpstreamModel: req.Model,
+		StartedAt:     store.Now(),
+	}); errRegister != nil {
+		log.Printf("[mkp] register attempt: %v", errRegister)
+	}
 	return okEnvelopeJSON(`{}`)
 }
 
+// keyIDForRequest resolves our key id for an in-flight request. It prefers the
+// row intercept_before already created, and falls back to re-hashing the header
+// when that row is missing.
+func keyIDForRequest(db *store.DB, req interceptRequest) string {
+	if keyID, errLookup := db.RequestLogs().KeyIDByRequest(req.RequestID); errLookup == nil && keyID != "" {
+		return keyID
+	}
+	plaintext := extractKey(req.Headers, nil)
+	if plaintext == "" {
+		return ""
+	}
+	key, errKey := db.Keys().ByHash(crypto.HashKey(plaintext))
+	if errKey != nil {
+		return ""
+	}
+	return key.ID
+}
+
+// metadataString reads a string value out of the hook metadata map.
+func metadataString(meta map[string]any, key string) string {
+	if meta == nil {
+		return ""
+	}
+	if value, ok := meta[key].(string); ok {
+		return strings.TrimSpace(value)
+	}
+	return ""
+}
+
+// providerFromMetadata derives the provider from the selected credential id,
+// which CPA formats as "provider:kind:id".
+func providerFromMetadata(meta map[string]any) string {
+	authID := metadataString(meta, metaSelectedAuthID)
+	if authID == "" {
+		return ""
+	}
+	if idx := strings.Index(authID, ":"); idx > 0 {
+		return authID[:idx]
+	}
+	return ""
+}
+
+// handleUsage charges one usage record and folds its numbers into the log.
+//
+// The host publishes one record per upstream attempt on a single FIFO worker, and
+// the queue is unbounded, so this hook stays deliberately thin: claim, charge,
+// update. Anything expensive here becomes memory pressure inside CPA.
 func handleUsage(payload []byte) ([]byte, error) {
 	if app == nil {
 		return okEnvelopeJSON(`{}`)
 	}
 	var rec billing.UsageRecord
-	if errUnmarshal := json.Unmarshal(payload, &rec); errUnmarshal == nil {
-		logging.WriteUsage(app.db, rec)
-	}
-	if errCharge := billing.HandleUsageJSON(app.db, payload); errCharge != nil {
-		log.Printf("[mkp] charge error: %v", errCharge)
-		// Still log the attempt so the admin can see the failure.
-		logging.Write(app.db, logging.Entry{
-			KeyID: rec.APIKey, Model: rec.Model, Provider: rec.Provider,
-			Status: "failed", ErrorMessage: errCharge.Error(),
-		})
+	if errUnmarshal := json.Unmarshal(payload, &rec); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
+	}
+
+	result, errCharge := billing.Charge(app.db, rec)
+	if errCharge != nil {
+		log.Printf("[mkp] charge error: %v", errCharge)
+		return okEnvelopeJSON(`{}`)
+	}
+
+	// Fold the numbers onto the primary row. A record that claimed no attempt has
+	// no request id: its data lives on as an orphan attempt row, and there is no
+	// primary row to attribute it to.
+	if result.RequestID != "" {
+		charged := int64(0)
+		for _, entry := range result.Charged {
+			charged += entry.Amount
+		}
+		packageID := ""
+		if len(result.Charged) > 0 {
+			packageID = result.Charged[0].PackageID
+		}
+		status := "ok"
+		if rec.Failed {
+			status = "failed"
+		}
+		if errAttach := app.db.RequestLogs().AttachUsage(store.UsageUpdate{
+			RequestID:           result.RequestID,
+			Provider:            rec.Provider,
+			ModelServed:         rec.Model,
+			Alias:               rec.Alias,
+			KeyPackageID:        packageID,
+			InputTokens:         rec.Detail.InputTokens,
+			OutputTokens:        rec.Detail.OutputTokens,
+			ReasoningTokens:     rec.Detail.ReasoningTokens,
+			CachedTokens:        rec.Detail.CachedTokens,
+			CacheReadTokens:     rec.Detail.CacheReadTokens,
+			CacheCreationTokens: rec.Detail.CacheCreationTokens,
+			TotalTokens:         rec.Detail.TotalTokens,
+			Cost:                result.CostMicro,
+			QuotaCharged:        charged,
+			TTFTMs:              rec.TTFT / 1_000_000,
+			LatencyMs:           rec.Latency / 1_000_000,
+			Status:              status,
+		}); errAttach != nil {
+			log.Printf("[mkp] attach usage to log: %v", errAttach)
+		}
+		if errFinal := app.db.RequestAttempts().MarkFinal(result.RequestID, result.AttemptNo); errFinal != nil {
+			log.Printf("[mkp] mark final attempt: %v", errFinal)
+		}
 	}
 	return okEnvelopeJSON(`{}`)
 }
@@ -281,11 +442,35 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
 	}
+	// Record the terminal outcome for every request, success included, so no row is
+	// left sitting at in_flight.
+	if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
+		RequestID:    req.RequestID,
+		Outcome:      req.Outcome,
+		ErrorMessage: logging.RedactSecrets(req.Error),
+		ErrorType:    errorTypeFor(req.Outcome, req.Error),
+	}); errFinal != nil {
+		log.Printf("[mkp] finalize request log: %v", errFinal)
+	}
+
+	// Only a terminal failure releases its own hold. A failure never produces a
+	// usage record carrying tokens, so there is nothing racing us here.
 	if req.Outcome != "succeeded" {
 		billing.Release(app.db, req.RequestID)
-		if req.Error != "" {
-			logging.WriteFailure(app.db, req.RequestID, req.Outcome, req.Error)
-		}
 	}
 	return okEnvelopeJSON(`{}`)
+}
+
+// errorTypeFor classifies a terminal outcome for the log.
+func errorTypeFor(outcome, errMsg string) string {
+	switch {
+	case outcome == "succeeded":
+		return ""
+	case outcome == "rejected":
+		return "rejected"
+	case errMsg != "":
+		return "upstream"
+	default:
+		return outcome
+	}
 }
