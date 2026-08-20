@@ -1,6 +1,9 @@
 package store
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // migrateV3 upgrades schema v2 -> v3 (2026-08-20). It moves quota off the keys
 // table and makes one log row correspond to one model execution.
@@ -182,6 +185,46 @@ func (d *DB) migrateV3() error {
 
 	if _, errVersion := d.sql.Exec(`UPDATE schema_meta SET version = 3 WHERE id = 1`); errVersion != nil {
 		return fmt.Errorf("migrate v3 set version: %w", errVersion)
+	}
+	return nil
+}
+
+// rebuildLedgerCheck widens credit_ledger's reason CHECK to include 'hold'.
+// Databases created before v0.3 carry the v1 constraint without 'hold', and
+// SQLite cannot ALTER a CHECK in place — the table must be copied. Idempotent:
+// a database whose constraint already lists 'hold' is left untouched.
+func (d *DB) rebuildLedgerCheck() error {
+	var sqlCreate string
+	if errQuery := d.sql.QueryRow(
+		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'credit_ledger'`,
+	).Scan(&sqlCreate); errQuery != nil {
+		return fmt.Errorf("read credit_ledger schema: %w", errQuery)
+	}
+	if strings.Contains(sqlCreate, "'hold'") {
+		return nil
+	}
+	widened := strings.Replace(sqlCreate,
+		`'referral_bonus','adjust')`,
+		`'referral_bonus','adjust','hold')`, 1)
+	if widened == sqlCreate {
+		// Constraint text drifted from expectation: fail loudly rather than
+		// write a second mismatched copy.
+		return fmt.Errorf("credit_ledger CHECK does not match the v1 text; refusing blind rebuild")
+	}
+	// Copy-in-place dance: FKs must be off while the table is swapped, and the
+	// version bump below runs inside the caller's connection so foreign_keys
+	// pragma state is per-connection and restored on next open anyway.
+	if _, errExec := d.sql.Exec(`ALTER TABLE credit_ledger RENAME TO credit_ledger_v1check`); errExec != nil {
+		return fmt.Errorf("rename old ledger: %w", errExec)
+	}
+	if _, errExec := d.sql.Exec(widened); errExec != nil {
+		return fmt.Errorf("create widened ledger: %w", errExec)
+	}
+	if _, errExec := d.sql.Exec(`INSERT INTO credit_ledger SELECT * FROM credit_ledger_v1check`); errExec != nil {
+		return fmt.Errorf("copy ledger rows: %w", errExec)
+	}
+	if _, errExec := d.sql.Exec(`DROP TABLE credit_ledger_v1check`); errExec != nil {
+		return fmt.Errorf("drop old ledger: %w", errExec)
 	}
 	return nil
 }
