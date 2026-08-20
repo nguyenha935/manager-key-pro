@@ -98,26 +98,68 @@ func Hold(db *store.DB, requestID, keyID, userID, model string) {
 		return // exhausted, no overflow — nothing to hold
 	}
 
-	if _, errExec := db.SQL().Exec(`
-		INSERT OR REPLACE INTO reservations (reservation_id, key_id, user_id, model, hold, source, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
-		requestID, keyID, userID, model, amount, source, store.Now()); errExec != nil {
+	// ON CONFLICT DO NOTHING, never INSERT OR REPLACE: replacing a row for the
+	// same reservation_id would drop the previous hold without refunding the
+	// quota it already consumed. A duplicate reservation means the hold is
+	// already recorded, so the amount we just consumed must go back.
+	result, errExec := db.SQL().Exec(`
+		INSERT INTO reservations (reservation_id, key_id, user_id, model, hold, source, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
+		ON CONFLICT(reservation_id) DO NOTHING`,
+		requestID, keyID, userID, model, amount, source, store.Now())
+	if errExec != nil {
 		log.Printf("[mkp] hold insert reservation: %v", errExec)
+		refundHold(db, keyID, userID, source, amount, requestID)
+		return
+	}
+	if affected, errRows := result.RowsAffected(); errRows == nil && affected == 0 {
+		// Reservation already existed: undo the amount this call consumed.
+		log.Printf("[mkp] hold: reservation %s already open, refunding duplicate hold", requestID)
+		refundHold(db, keyID, userID, source, amount, requestID)
 	}
 }
 
-// Settle finalizes the reservation for a client request once the real spend
+// refundHold gives back an amount that was consumed for a hold which did not
+// end up owning a reservation row.
+func refundHold(db *store.DB, keyID, userID, source string, amount int64, requestID string) {
+	if amount <= 0 {
+		return
+	}
+	switch source {
+	case "wallet":
+		refID := "hold-undo:" + requestID
+		if _, errAdj := db.Users().AdjustBalance(userID, amount, store.ReasonRefund, refID, "system", keyID); errAdj != nil {
+			log.Printf("[mkp] hold undo wallet: %v", errAdj)
+		}
+	case "key_quota":
+		if errConsume := db.Keys().ConsumeQuota(keyID, -amount); errConsume != nil {
+			log.Printf("[mkp] hold undo quota: %v", errConsume)
+		}
+	}
+}
+
+// Settle finalizes the reservation for one client request once the real spend
 // (in the key's quota unit) is known. It refunds the unused part of the hold
 // back to its source and reports any ADDITIONAL amount still owed beyond the
 // hold (the caller charges that via the normal quota/wallet path).
 // Returns extra >= 0.
-func Settle(db *store.DB, keyID string, actualSpend int64) (extra int64, settled bool) {
+//
+// The reservation is looked up by requestID (reservations.reservation_id IS the
+// host RequestID). It is NEVER guessed from key_id: two concurrent requests on
+// one key would settle each other's hold, refunding the wrong amount to the
+// wrong request. When the reservation cannot be identified we settle nothing
+// and report settled=false — the caller charges the full spend and ReleaseStale
+// reclaims the orphaned hold later.
+func Settle(db *store.DB, requestID, keyID string, actualSpend int64) (extra int64, settled bool) {
+	if requestID == "" {
+		return actualSpend, false // cannot identify the hold: charge full cost
+	}
 	var resID, source string
 	var hold int64
 	errRow := db.SQL().QueryRow(`
 		SELECT reservation_id, source, hold FROM reservations
-		WHERE key_id = ? AND status = 'open'
-		ORDER BY created_at ASC LIMIT 1`, keyID).Scan(&resID, &source, &hold)
+		WHERE reservation_id = ? AND key_id = ? AND status = 'open'`,
+		requestID, keyID).Scan(&resID, &source, &hold)
 	if errRow != nil {
 		return actualSpend, false // no open reservation: charge the full cost
 	}
