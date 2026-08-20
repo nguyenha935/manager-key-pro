@@ -106,11 +106,14 @@ func portalStatusLabel(pkg store.KeyPackage) string {
 
 // keyStateLabel is the single label describing a key, matching the admin side.
 func keyStateLabel(key store.Key, packages []packageView, now int64) string {
+	// Mirrors the admin mapping: the keys CHECK constraint uses banned/disabled.
 	switch key.Status {
-	case "revoked":
+	case "banned", "revoked":
 		return "Đã thu hồi"
-	case "suspended":
+	case "disabled", "suspended":
 		return "Tạm ngưng"
+	case "expired":
+		return "Key hết hạn"
 	}
 	if key.ExpiresAt > 0 && key.ExpiresAt <= now {
 		return "Key hết hạn"
