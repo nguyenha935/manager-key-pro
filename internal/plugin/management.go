@@ -568,48 +568,17 @@ func mgmtRenewKey(id string, body []byte) ([]byte, error) {
 	})
 }
 
-// mgmtSwitchQuota changes the quota type of a key (design §2.2 PATCH quota).
+// mgmtSwitchQuota is retired. It used to rewrite the quota columns on the keys
+// table, which are frozen: nothing reads them, so the call would report success
+// while the enforced quota stayed exactly as it was. A caller with an old script
+// deserves to be told that rather than to be silently ignored.
+//
+// The replacement is per-package: POST /keys/packages to assign, and
+// POST /keys/packages/update for replenish / reset / priority / extend.
 func mgmtSwitchQuota(id string, body []byte) ([]byte, error) {
-	var in struct {
-		QuotaKind   string `json:"quota_kind"`
-		QuotaScope  string `json:"quota_scope"`
-		QuotaAmount int64  `json:"quota_amount"`
-		ExpiresAt   int64  `json:"expires_at"`
-	}
-	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
-		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
-	}
-	k, errKey := app.db.Keys().ByID(id)
-	if errKey != nil {
-		if store.IsNotFound(errKey) {
-			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "key not found"})
-		}
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
-	}
-	if in.QuotaKind == "" {
-		in.QuotaKind = k.QuotaKind
-	}
-	if in.QuotaScope == "" {
-		in.QuotaScope = k.QuotaScope
-	}
-	if in.QuotaAmount <= 0 {
-		in.QuotaAmount = k.QuotaAmount
-	}
-	if in.ExpiresAt == 0 {
-		in.ExpiresAt = k.ExpiresAt
-	}
-	if _, errExec := app.db.SQL().Exec(
-		`UPDATE keys SET quota_kind = ?, quota_scope = ?, quota_amount = ?, quota_used = 0, expires_at = ?, updated_at = ? WHERE id = ?`,
-		in.QuotaKind, in.QuotaScope, in.QuotaAmount, in.ExpiresAt, store.Now(), id); errExec != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
-	}
-	quotaHistory(id, "switch",
-		fmt.Sprintf(`{"quota_kind":%q,"quota_scope":%q,"quota_amount":%d,"expires_at":%d}`, k.QuotaKind, k.QuotaScope, k.QuotaAmount, k.ExpiresAt),
-		fmt.Sprintf(`{"quota_kind":%q,"quota_scope":%q,"quota_amount":%d,"expires_at":%d}`, in.QuotaKind, in.QuotaScope, in.QuotaAmount, in.ExpiresAt), "admin")
-	audit("admin", "quota.switch", id, k.UserID, fmt.Sprintf(`{"to_kind":%q,"to_scope":%q}`, in.QuotaKind, in.QuotaScope))
-	return mgmtJSON(http.StatusOK, map[string]any{
-		"id": id, "quota_kind": in.QuotaKind, "quota_scope": in.QuotaScope,
-		"quota_amount": in.QuotaAmount, "expires_at": in.ExpiresAt,
+	return mgmtJSON(http.StatusGone, map[string]string{
+		"error":  "quota is managed per package now; use /keys/packages and /keys/packages/update",
+		"key_id": id,
 	})
 }
 

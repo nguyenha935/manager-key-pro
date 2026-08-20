@@ -42,22 +42,11 @@ type Key struct {
 // IsActive reports whether the key can authenticate and spend.
 func (k Key) IsActive() bool { return k.Status == "active" }
 
-// HasQuota reports whether the key can still spend from its own quota before
-// overflowing to the wallet. Unlimited keys always report true.
-func (k Key) HasQuota() bool {
-	if k.QuotaKind == "unlimited" {
-		return true
-	}
-	return k.QuotaUsed < k.QuotaAmount
-}
-
-// QuotaRemaining returns how much is left. Negative means already over.
-func (k Key) QuotaRemaining() int64 {
-	if k.QuotaKind == "unlimited" {
-		return 1<<62 - 1 // large sentinel
-	}
-	return k.QuotaAmount - k.QuotaUsed
-}
+// Quota accessors used to live here (HasQuota, QuotaRemaining). They read the
+// frozen quota_kind/quota_amount/quota_used columns, which nothing enforces any
+// more — see store.KeyPackage for the live model. They are gone rather than kept
+// as deprecated helpers precisely because they would still compile and still look
+// authoritative.
 
 // KeysRepo reads and writes key rows.
 type KeysRepo struct{ db *DB }
@@ -202,29 +191,13 @@ func (r *KeysRepo) SetStatus(keyID, status string) error {
 	return requireOneRow(result)
 }
 
-// ConsumeQuota increments quota_used by delta. Callers must check HasQuota first;
-// this does not enforce the limit, it only records what was spent.
-func (r *KeysRepo) ConsumeQuota(keyID string, delta int64) error {
-	result, errExec := r.db.sql.Exec(
-		`UPDATE keys SET quota_used = quota_used + ?, updated_at = ?, last_used_at = ? WHERE id = ?`,
-		delta, Now(), Now(), keyID)
-	if errExec != nil {
-		return fmt.Errorf("consume quota: %w", errExec)
-	}
-	return requireOneRow(result)
-}
-
-// ResetPeriod zeroes quota_used and sets a new period window. For scoped quotas
-// (hour, day, week, month), the billing loop calls this once the period ends.
-func (r *KeysRepo) ResetPeriod(keyID string, periodStart, periodEnd int64) error {
-	result, errExec := r.db.sql.Exec(
-		`UPDATE keys SET quota_used = 0, period_start = ?, period_end = ?, updated_at = ? WHERE id = ?`,
-		periodStart, periodEnd, Now(), keyID)
-	if errExec != nil {
-		return fmt.Errorf("reset period: %w", errExec)
-	}
-	return requireOneRow(result)
-}
+// ConsumeQuota and ResetPeriod were removed with the same reasoning. ConsumeQuota
+// was a bare UPDATE with no ceiling check (its own doc said "callers must check
+// HasQuota first"), which is how a live key reached quota_used=509 against a limit
+// of 500. ResetPeriod had no guard on the period it was replacing, so two
+// concurrent resets both zeroed the counter and handed out free quota.
+// KeyPackagesRepo.Consume and RenewCAS replace them, each with the guard the old
+// pair lacked.
 
 // SetOverflow controls whether spending beyond the key's quota flows to the wallet.
 func (r *KeysRepo) SetOverflow(keyID string, enabled bool) error {
