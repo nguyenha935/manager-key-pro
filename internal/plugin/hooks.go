@@ -201,8 +201,19 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 	// Capture the request context for full-mode logging (redacted, capped).
 	logging.CaptureRequest(app.db, key.ID, req.RequestID, string(req.Body))
 
-	// Place a hold once per client request.
-	billing.Hold(app.db, req.RequestID, key.ID, key.UserID, req.Model)
+	// Quota gate. This is the admission point: intercept_before is synchronous and
+	// can terminate the request, so an exhausted key is refused here instead of
+	// being served for free and reconciled later. 402 passes through the host
+	// unchanged (only codes outside 200-599 are clamped).
+	hold, errHold := billing.PlaceHold(app.db, req.RequestID, key.ID, req.Model)
+	if errHold != nil {
+		// Never fail a request because accounting broke; log and let it through.
+		log.Printf("[mkp] place hold: %v", errHold)
+		return okEnvelopeJSON(`{}`)
+	}
+	if hold.Denied {
+		return okEnvelopeJSON(terminateJSON(402, hold.Code, hold.Message, 0))
+	}
 	return okEnvelopeJSON(`{}`)
 }
 

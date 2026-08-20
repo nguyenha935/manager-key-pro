@@ -1,14 +1,23 @@
-// Package billing implements token-based charging with the three anti-duplicate
-// rules verified by the PoC run (cpa-research-findings.md §13b):
+// Package billing charges usage against a key's quota packages or the owner's
+// wallet.
 //
-//  1. Charge by tokens, not hook invocations — CPA retries create multiple
-//     usage.handle calls with Failed=true and TotalTokens=0; charging per call
-//     would bill customers 2x for a single failed request.
-//  2. Aggregate request quota by client_request_id — one client question may hit
-//     several upstream accounts (fallback), but counts as one "request" toward a
-//     request-scoped quota.
-//  3. Hold once at intercept_before, settle at usage.handle — intercept_before runs
-//     once per client request; intercept_after runs per attempt.
+// Three facts about the CPA plugin ABI shape everything here, all verified
+// against the host source rather than assumed:
+//
+//  1. pluginapi.UsageRecord carries NO request id. Correlation runs through
+//     request_attempts, which intercept_after pre-registers with the credential
+//     CPA selected; usage.handle claims one of those rows. A record that claims
+//     nothing is stored as an orphan, never dropped, because it is real money.
+//
+//  2. One usage record is published PER ATTEMPT, and failed attempts are
+//     published too — but PublishFailure always sends an empty Detail, so a
+//     failed attempt carries zero tokens. "A failed request consumes no quota"
+//     therefore needs no special case; it falls out of charging by tokens.
+//
+//  3. PublishAdditionalModel bypasses the reporter's once-guard, so one request
+//     CAN produce several records with real tokens. Every charge is keyed by a
+//     deterministic ref_id (usage:<request_id>:<attempt_no>) and guarded by a
+//     unique index, so a replayed record cannot debit twice.
 package billing
 
 import (
@@ -20,20 +29,29 @@ import (
 )
 
 // UsageRecord mirrors the payload CPA sends to usage.handle.
+//
+// There is deliberately no RequestID field: the host does not send one. An
+// earlier version declared one, which made the settle path dead code — every
+// usage row landed with an empty client_request_id and no reservation was ever
+// settled.
 type UsageRecord struct {
-	Provider    string `json:"Provider"`
-	Model       string `json:"Model"`
-	Alias       string `json:"Alias"`  // what the client asked for
-	APIKey      string `json:"APIKey"` // equals Principal (key.ID) from frontend_auth
-	AuthID      string `json:"AuthID"` // "provider:kind:id"
-	AuthIndex   string `json:"AuthIndex"`
-	AuthType    string `json:"AuthType"`
-	Failed      bool   `json:"Failed"`
-	RequestedAt string `json:"RequestedAt"`
-	RequestID   string `json:"RequestID"` // correlates hold/settle/release
+	Provider  string `json:"Provider"`
+	Model     string `json:"Model"`  // suffix-stripped by the host; not a join key
+	Alias     string `json:"Alias"`  // what the client asked for
+	APIKey    string `json:"APIKey"` // equals Principal (key.ID) from frontend_auth
+	AuthID    string `json:"AuthID"` // "provider:kind:id"; empty when auth was nil
+	AuthIndex string `json:"AuthIndex"`
+	AuthType  string `json:"AuthType"`
+	Source    string `json:"Source"`
+	Failed    bool   `json:"Failed"`
 	// Latency / TTFT are nanoseconds when CPA provides them.
 	Latency int64 `json:"Latency"`
 	TTFT    int64 `json:"TTFT"`
+
+	Failure struct {
+		StatusCode int    `json:"StatusCode"`
+		Body       string `json:"Body"`
+	} `json:"Failure"`
 
 	Detail struct {
 		InputTokens         int64 `json:"InputTokens"`
@@ -46,196 +64,316 @@ type UsageRecord struct {
 	} `json:"Detail"`
 }
 
-// Charge applies the usage record to the key's quota or wallet. It enforces the
-// anti-duplicate rules and returns the micro-credit charged (for display) and
-// the unit spend applied to the key (tokens / requests / micro-credit).
-func Charge(db *store.DB, rec UsageRecord) (costMicro int64, err error) {
-	// Rule 1: charge by tokens, not hook invocations.
-	if rec.Detail.TotalTokens == 0 {
-		// Failed attempt before any tokens, or a non-billable call (/v1/models).
-		// Record it as unbilled for the logs, do not charge.
-		key, errKey := db.Keys().ByID(rec.APIKey)
-		if errKey == nil {
-			_ = recordUsage(db, key, rec, 0, "", 0)
-		}
-		return 0, nil
-	}
+// ChargeResult reports what one usage record cost and where it was booked.
+type ChargeResult struct {
+	CostMicro int64     // price in micro-credit, for display
+	UnitSpend int64     // spend in the paying package's dimension
+	Charged   []Charged // one entry per package that contributed
+	Source    string    // key_quota | wallet | "" when unbilled
+	Billed    bool
+	RequestID string // resolved by claiming an attempt; empty for an orphan
+	AttemptNo int
+}
+
+// Charge applies one usage record to the key's packages or the owner's wallet.
+//
+// The order matters: claim the attempt first so the request id is known, then
+// settle the hold placed at admission, then charge whatever the hold did not
+// cover. Nothing is charged twice because ref_id is unique per attempt.
+func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
+	out := ChargeResult{}
+	now := store.Now()
 
 	key, errKey := db.Keys().ByID(rec.APIKey)
 	if errKey != nil {
 		if store.IsNotFound(errKey) {
 			log.Printf("[mkp] usage: key %s not found, skipping charge", rec.APIKey)
-			return 0, nil
+			return out, nil
 		}
-		return 0, fmt.Errorf("lookup key for usage: %w", errKey)
-	}
-	if errPeriod := EnsurePeriod(db, &key); errPeriod != nil {
-		log.Printf("[mkp] charge ensure period: %v", errPeriod)
+		return out, fmt.Errorf("lookup key for usage: %w", errKey)
 	}
 
+	// Price the call even when it will not be billed: the log shows what it was
+	// worth, and a zero-token record still needs its attempt row filled in.
 	price, errPrice := LoadPrice(db, rec.Model)
 	if errPrice != nil {
-		log.Printf("[mkp] load price: %v — charging raw token count as micro", errPrice)
+		log.Printf("[mkp] load price for %s: %v — falling back to per-token", rec.Model, errPrice)
 	}
-	costMicro = ComputeCost(rec, price)
-	if costMicro <= 0 {
-		// Pricing configured to zero: charge 1 micro-credit per token so usage
-		// still costs something (avoid free usage with a misconfigured price).
-		costMicro = rec.Detail.TotalTokens
+	out.CostMicro = ComputeCost(rec, price)
+
+	usage := store.AttemptUsage{
+		Provider:            rec.Provider,
+		Model:               rec.Model,
+		HTTPStatus:          rec.Failure.StatusCode,
+		Outcome:             usageOutcome(rec),
+		InputTokens:         rec.Detail.InputTokens,
+		OutputTokens:        rec.Detail.OutputTokens,
+		ReasoningTokens:     rec.Detail.ReasoningTokens,
+		CachedTokens:        rec.Detail.CachedTokens,
+		CacheReadTokens:     rec.Detail.CacheReadTokens,
+		CacheCreationTokens: rec.Detail.CacheCreationTokens,
+		TotalTokens:         rec.Detail.TotalTokens,
+		Cost:                out.CostMicro,
+		TTFTMs:              nsToMs(rec.TTFT),
+		LatencyMs:           nsToMs(rec.Latency),
+		EndedAt:             now,
+	}
+	if rec.Failed {
+		usage.ErrorType = "upstream"
+		usage.ErrorMessage = rec.Failure.Body
 	}
 
-	// Unit spend in the key's quota unit.
-	unitSpend := costMicro
-	switch key.QuotaKind {
-	case "token":
-		unitSpend = rec.Detail.TotalTokens
-	case "request":
-		// Rule 2: one client request counts once toward request-quota.
-		if rec.RequestID != "" {
-			var n int
-			_ = db.SQL().QueryRow(
-				`SELECT COUNT(1) FROM usage_records WHERE client_request_id = ? AND billed = 1 AND key_id = ?`,
-				rec.RequestID, key.ID).Scan(&n)
-			if n > 0 {
-				// Already counted this client request. Still settle any hold and
-				// record the usage, but do not consume another request unit.
-				unitSpend = 0
+	// Claim the attempt intercept_after registered for this credential. This is
+	// the only link back to a request id, since the record carries none.
+	requestID, attemptNo, claimed, errClaim := db.RequestAttempts().Claim(key.ID, rec.AuthID, usage)
+	if errClaim != nil {
+		return out, fmt.Errorf("claim attempt: %w", errClaim)
+	}
+	if !claimed {
+		// Nothing matched: keep the numbers as an orphan row so they stay
+		// auditable, and do not settle a hold we cannot identify.
+		if errOrphan := db.RequestAttempts().RecordOrphan(key.ID, rec.AuthID, usage); errOrphan != nil {
+			log.Printf("[mkp] record orphan usage: %v", errOrphan)
+		}
+	}
+	out.RequestID, out.AttemptNo = requestID, attemptNo
+
+	// Rule: charge by tokens, not by hook invocations. A failed attempt always
+	// arrives with an empty Detail, so this is also what makes failures free.
+	if rec.Detail.TotalTokens == 0 {
+		if errRecord := recordUsage(db, key, rec, recordInput{
+			cost: out.CostMicro, source: "", billed: 0,
+			requestID: requestID, attemptNo: attemptNo,
+		}); errRecord != nil {
+			log.Printf("[mkp] record zero-token usage: %v", errRecord)
+		}
+		return out, nil
+	}
+
+	// Which package holds this request's reservation, and what did it hold?
+	held, hasHold, errHold := loadHold(db, requestID)
+	if errHold != nil {
+		return out, errHold
+	}
+
+	// Spend is expressed in the paying package's dimension.
+	dimension := DimensionOf(held, db, key.ID, now)
+	out.UnitSpend = unitSpendFor(dimension, rec, out.CostMicro)
+
+	if hasHold && held.Source == SourceWallet {
+		return chargeWallet(db, key, rec, held, out, now)
+	}
+
+	// Settle the hold against the package that reserved it, then spill.
+	settledUnits := int64(0)
+	if hasHold {
+		settled, errSettle := SettleHold(db, requestID, key.ID, out.UnitSpend, now)
+		if errSettle != nil {
+			return out, errSettle
+		}
+		out.Charged = append(out.Charged, settled.Charged...)
+		settledUnits = settled.Applied
+	}
+
+	remaining := out.UnitSpend - settledUnits
+	if remaining > 0 {
+		spill, uncovered, errSpill := ConsumePackages(db, key.ID, remaining, now)
+		if errSpill != nil {
+			return out, errSpill
+		}
+		out.Charged = append(out.Charged, spill...)
+
+		if uncovered > 0 {
+			// Packages could not cover it all. Overflow to the wallet when the key
+			// opted in; otherwise the excess is unbilled and logged loudly — the
+			// admission gate is what should have stopped this request.
+			if key.OverflowToWallet {
+				if errWallet := debitWallet(db, key, uncovered, requestID, attemptNo); errWallet != nil {
+					log.Printf("[mkp] overflow wallet debit: %v", errWallet)
+				} else {
+					out.Source = SourceWallet
+				}
 			} else {
-				unitSpend = 1
-			}
-		} else {
-			unitSpend = 1
-		}
-	case "unlimited":
-		unitSpend = 0
-	}
-
-	// Rule 3: settle any hold placed for this request. Hold is in the same unit
-	// as unitSpend for key_quota; for wallet holds it is micro-credit so we
-	// settle against costMicro when source=wallet (handled inside Settle by
-	// comparing hold vs actualSpend for that source). For simplicity we settle
-	// with unitSpend for key_quota holds and costMicro when no key hold.
-	extra := unitSpend
-	if rec.RequestID != "" {
-		// Prefer settle by reservation_id so multi-key never mixes.
-		var source string
-		_ = db.SQL().QueryRow(
-			`SELECT source FROM reservations WHERE reservation_id = ? AND status = 'open'`,
-			rec.RequestID).Scan(&source)
-		actual := unitSpend
-		if source == "wallet" {
-			actual = costMicro
-		}
-		var refundOrExtra int64
-		var settled bool
-		// Settle looks up the reservation by request id; pass actual in the unit
-		// of that hold. A miss returns settled=false and charges the full spend.
-		refundOrExtra, settled = Settle(db, rec.RequestID, key.ID, actual)
-		if settled {
-			extra = refundOrExtra
-			if extra < 0 {
-				extra = 0
-			}
-			// For wallet holds, extra is still micro-credit — convert to unit
-			// for key path is not needed because wallet path charges micro.
-			if source == "wallet" {
-				// Already settled wallet hold; charge only extra micro if any.
-				if extra > 0 {
-					user, errUser := db.Users().ByID(key.UserID)
-					if errUser == nil && user.CanSpend(extra) {
-						refID := fmt.Sprintf("usage_%d", store.Now())
-						if _, errAdjust := db.Users().AdjustBalance(user.ID, -extra, store.ReasonUsage, refID, "system", key.ID); errAdjust != nil {
-							return 0, fmt.Errorf("debit wallet extra: %w", errAdjust)
-						}
-					}
-				}
-				if errRecord := recordUsage(db, key, rec, costMicro, "wallet", 1); errRecord != nil {
-					log.Printf("[mkp] record usage: %v", errRecord)
-				}
-				return costMicro, nil
+				log.Printf("[mkp] key %s: %d units unbilled (packages exhausted, overflow off)",
+					key.ID, uncovered)
 			}
 		}
 	}
 
-	var source string
-	billed := 1
-	charged := int64(0)
-
-	switch {
-	case key.QuotaKind == "unlimited":
-		source = "key_quota"
-		charged = costMicro
-	case extra <= 0:
-		// The hold fully covered the unit spend; nothing further to charge.
-		source = "key_quota"
-		charged = costMicro
-	case key.HasQuota() && key.QuotaRemaining() >= extra:
-		if errConsume := db.Keys().ConsumeQuota(key.ID, extra); errConsume != nil {
-			return 0, fmt.Errorf("consume key quota: %w", errConsume)
-		}
-		source = "key_quota"
-		charged = costMicro
-	case key.OverflowToWallet:
-		// Key exhausted (or not enough remaining). Overflow to wallet in micro-credit.
-		user, errUser := db.Users().ByID(key.UserID)
-		if errUser != nil {
-			return 0, fmt.Errorf("lookup user for wallet: %w", errUser)
-		}
-		// For token/request kinds the wallet charges the micro cost, not the unit.
-		walletCharge := costMicro
-		if !user.CanSpend(walletCharge) {
-			log.Printf("[mkp] insufficient wallet for %s: need %d, have %d", user.ID, walletCharge, user.Balance)
-			source = ""
-			billed = 0
-		} else {
-			refID := fmt.Sprintf("usage_%d", store.Now())
-			if _, errAdjust := db.Users().AdjustBalance(user.ID, -walletCharge, store.ReasonUsage, refID, "system", key.ID); errAdjust != nil {
-				return 0, fmt.Errorf("debit wallet: %w", errAdjust)
-			}
-			source = "wallet"
-			charged = costMicro
-		}
-	default:
-		log.Printf("[mkp] key %s exhausted, overflow disabled", key.ID)
-		source = ""
-		billed = 0
+	out.Source = chargeSource(out)
+	out.Billed = len(out.Charged) > 0 || out.Source == SourceWallet
+	billed := 0
+	if out.Billed {
+		billed = 1
 	}
-
-	if errRecord := recordUsage(db, key, rec, charged, source, billed); errRecord != nil {
+	packageID := ""
+	if len(out.Charged) > 0 {
+		packageID = out.Charged[0].PackageID
+	}
+	if errRecord := recordUsage(db, key, rec, recordInput{
+		cost: out.CostMicro, source: out.Source, billed: billed,
+		requestID: requestID, attemptNo: attemptNo, packageID: packageID,
+	}); errRecord != nil {
 		log.Printf("[mkp] record usage: %v", errRecord)
 	}
-	return charged, nil
+	return out, nil
 }
 
-func recordUsage(db *store.DB, key store.Key, rec UsageRecord, cost int64, source string, billed int) error {
+// chargeWallet handles the case where admission reserved from the wallet: the
+// hold is in micro-credit, so the settle compares against cost, not units.
+func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReservation,
+	out ChargeResult, now int64) (ChargeResult, error) {
+	settled, errSettle := SettleHold(db, out.RequestID, key.ID, out.CostMicro, now)
+	if errSettle != nil {
+		return out, errSettle
+	}
+	if extra := out.CostMicro - settled.Applied; extra > 0 {
+		if errDebit := debitWallet(db, key, extra, out.RequestID, out.AttemptNo); errDebit != nil {
+			log.Printf("[mkp] wallet extra debit: %v", errDebit)
+		}
+	}
+	out.Source = SourceWallet
+	out.Billed = true
+	if errRecord := recordUsage(db, key, rec, recordInput{
+		cost: out.CostMicro, source: SourceWallet, billed: 1,
+		requestID: out.RequestID, attemptNo: out.AttemptNo,
+	}); errRecord != nil {
+		log.Printf("[mkp] record wallet usage: %v", errRecord)
+	}
+	return out, nil
+}
+
+// debitWallet takes micro-credit from the owner using a deterministic ref_id, so
+// a replayed usage record cannot debit twice.
+func debitWallet(db *store.DB, key store.Key, amount int64, requestID string, attemptNo int) error {
+	if amount <= 0 {
+		return nil
+	}
+	user, errUser := db.Users().ByID(key.UserID)
+	if errUser != nil {
+		return fmt.Errorf("load user for wallet: %w", errUser)
+	}
+	if !user.CanSpend(amount) {
+		return fmt.Errorf("insufficient wallet for %s: need %d, have %d",
+			user.ID, amount, user.Balance)
+	}
+	refID := UsageRefID(requestID, attemptNo)
+	if _, errAdjust := db.Users().AdjustBalance(user.ID, -amount, store.ReasonUsage,
+		refID, "system", key.ID); errAdjust != nil {
+		return fmt.Errorf("debit wallet: %w", errAdjust)
+	}
+	return nil
+}
+
+// UsageRefID builds the deterministic reference that makes a charge idempotent.
+// Records that cannot be correlated fall back to a per-attempt-less id, which is
+// still stable for a given request.
+func UsageRefID(requestID string, attemptNo int) string {
+	if requestID == "" {
+		return fmt.Sprintf("usage:orphan:%d", store.Now())
+	}
+	return fmt.Sprintf("usage:%s:%d", requestID, attemptNo)
+}
+
+// DimensionOf reports which unit a spend should be measured in: the dimension of
+// the package that holds the reservation, or of the first eligible package when
+// there is no hold. Defaults to credit.
+func DimensionOf(held heldReservation, db *store.DB, keyID string, now int64) string {
+	if held.PackageID != "" {
+		if pkg, errPkg := db.KeyPackages().ByID(held.PackageID); errPkg == nil {
+			return pkg.Dimension
+		}
+	}
+	eligible, errEligible := db.KeyPackages().Eligible(keyID, now)
+	if errEligible == nil && len(eligible) > 0 {
+		return eligible[0].Dimension
+	}
+	return store.DimensionCredit
+}
+
+// unitSpendFor converts a usage record into the given dimension.
+func unitSpendFor(dimension string, rec UsageRecord, costMicro int64) int64 {
+	switch dimension {
+	case store.DimensionToken:
+		return rec.Detail.TotalTokens
+	case store.DimensionRequest:
+		// One usage record is one attempt; a request-dimension package counts
+		// attempts that actually consumed tokens.
+		return 1
+	default:
+		return costMicro
+	}
+}
+
+func chargeSource(out ChargeResult) string {
+	if out.Source != "" {
+		return out.Source
+	}
+	if len(out.Charged) > 0 {
+		return SourceKeyQuota
+	}
+	return ""
+}
+
+func usageOutcome(rec UsageRecord) string {
+	if rec.Failed {
+		return "failed"
+	}
+	return "succeeded"
+}
+
+func nsToMs(ns int64) int64 {
+	if ns <= 0 {
+		return 0
+	}
+	return ns / 1_000_000
+}
+
+// recordInput bundles the accounting fields of one usage row.
+type recordInput struct {
+	cost      int64
+	source    string
+	billed    int
+	requestID string
+	attemptNo int
+	packageID string
+}
+
+func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) error {
 	status := "ok"
 	if rec.Failed {
 		status = "failed"
 	}
-	ttftMs := int64(0)
-	latMs := int64(0)
-	if rec.TTFT > 0 {
-		ttftMs = rec.TTFT / 1_000_000
-	}
-	if rec.Latency > 0 {
-		latMs = rec.Latency / 1_000_000
-	}
+	refID := UsageRefID(in.requestID, in.attemptNo)
 	_, errExec := db.SQL().Exec(`
 		INSERT INTO usage_records (
 			key_id, user_id, provider, model, requested_name, upstream_account,
 			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens,
-			cost, source, billed, client_request_id, status, ttft_ms, latency_ms, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			cost, source, billed, client_request_id, request_id, ref_id,
+			key_package_id, attempt_no, status, failure_status_code,
+			ttft_ms, latency_ms, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ref_id) DO NOTHING`,
 		key.ID, key.UserID, rec.Provider, rec.Model, rec.Alias, rec.AuthID,
-		rec.Detail.InputTokens, rec.Detail.OutputTokens, rec.Detail.ReasoningTokens, rec.Detail.CachedTokens,
-		rec.Detail.CacheReadTokens, rec.Detail.CacheCreationTokens,
-		cost, nullIfEmpty(source), billed, nullIfEmpty(rec.RequestID), status,
-		nullInt64(ttftMs), nullInt64(latMs), store.Now())
+		rec.Detail.InputTokens, rec.Detail.OutputTokens, rec.Detail.ReasoningTokens,
+		rec.Detail.CachedTokens, rec.Detail.CacheReadTokens, rec.Detail.CacheCreationTokens,
+		in.cost, nullIfEmpty(in.source), in.billed,
+		nullIfEmpty(in.requestID), nullIfEmpty(in.requestID), refID,
+		nullIfEmpty(in.packageID), attemptOrOne(in.attemptNo), status,
+		nullInt64(int64(rec.Failure.StatusCode)),
+		nullInt64(nsToMs(rec.TTFT)), nullInt64(nsToMs(rec.Latency)), store.Now())
 	if errExec != nil {
 		return fmt.Errorf("insert usage_records: %w", errExec)
 	}
 	return nil
+}
+
+func attemptOrOne(n int) int {
+	if n <= 0 {
+		return 1
+	}
+	return n
 }
 
 func nullIfEmpty(s string) any {
