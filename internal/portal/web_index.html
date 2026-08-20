@@ -316,15 +316,56 @@ async function pHome(){
   + '</div>';
 }
 
+// pkgSummary and pkgDetailRow render what the server already computed. No quota
+// arithmetic happens in this file.
+function pkgMeterClass(percent){
+  return percent>=90 ? 'bad' : percent>=70 ? 'warn' : '';
+}
+
+function pkgSummary(packages){
+  if (!packages.length) return '<span class="muted" style="font-size:12px">chưa có gói</span>';
+  return packages.map(p => {
+    const line = p.unlimited
+      ? '<span class="mono" style="font-size:12px">không giới hạn</span>'
+      : '<span class="mono" style="font-size:12px">'+fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+' ('+fmtInt(p.used_percent)+'%)</span>';
+    const meter = p.unlimited ? ''
+      : '<div class="meter"><i class="'+pkgMeterClass(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
+    const when = p.mode === 'rolling'
+      ? 'gia hạn ' + fmtDate(p.next_renewal)
+      : (p.valid_until > 0 ? 'hết hạn ' + fmtDate(p.valid_until) : 'không hạn');
+    return '<div style="margin-bottom:6px">'
+      + '<span class="badge">'+esc(p.dimension)+'</span> <span class="muted" style="font-size:11.5px">'+esc(p.status_label)+' · '+when+'</span>'
+      + '<div>'+line+'</div>' + meter
+    + '</div>';
+  }).join('');
+}
+
+function pkgDetailRow(p){
+  const amount = p.unlimited
+    ? 'không giới hạn'
+    : fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+' · còn '+fmtInt(p.remaining);
+  const when = p.mode === 'rolling'
+    ? 'Gia hạn: '+fmtDate(p.next_renewal)+' (mỗi '+fmtInt(p.window_hours)+'h)'
+    : (p.valid_until > 0 ? 'Hết hạn: '+fmtDate(p.valid_until) : 'Không có thời hạn');
+  const meter = p.unlimited ? ''
+    : '<div class="meter" style="height:8px;margin:6px 0"><i class="'+pkgMeterClass(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
+  return '<div style="padding:8px 0;border-bottom:1px solid var(--border-color)">'
+    + '<div style="display:flex;justify-content:space-between;font-size:13px"><span>'+esc(p.mode_label)+' · '+esc(p.dimension)+'</span><span class="badge">'+esc(p.status_label)+'</span></div>'
+    + '<div class="mono" style="font-size:12.5px;margin-top:4px">'+amount+'</div>'
+    + meter
+    + '<div class="muted" style="font-size:12px">'+when+'</div>'
+  + '</div>';
+}
+
 async function pKeys(){
   const r = await api('GET','/me/keys');
   const rows = (r.keys||[]).map(k => {
-    const pct = k.quota_amount>0 ? Math.min(100, k.quota_used/k.quota_amount*100) : 0;
-    const mCls = pct>=90?'bad':pct>=70?'warn':'';
+    // used_percent, remaining and every label come from the server. This page used
+    // to derive them itself, which is how it drifted from the admin view.
     return '<tr>'
-      + '<td><span class="mono">'+esc(k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+(k.plan_type==='windowed'?' · ⏱ '+fmtInt(k.window_hours||0)+' giờ':' · lifetime')+'</div></td>'
-      + '<td style="min-width:140px"><span class="badge">'+esc(k.quota_kind)+'/'+esc(k.quota_scope)+'</span><div class="mono" style="font-size:12px;margin-top:4px">'+fmtInt(k.quota_used)+' / '+fmtInt(k.quota_amount)+' ('+pct.toFixed(0)+'%)</div><div class="meter"><i class="'+mCls+'" style="width:'+pct+'%"></i></div></td>'
-      + '<td>'+(k.status==='active'?'<span class="badge badge-success"><i class="badge-dot"></i>active</span>':'<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>')+'<div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
+      + '<td><span class="mono">'+esc(k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+'</div></td>'
+      + '<td style="min-width:200px">'+pkgSummary(k.packages||[])+'</td>'
+      + '<td><span class="badge '+(k.state==='Đang dùng'?'badge-success':'badge-warn')+'"><i class="badge-dot"></i>'+esc(k.state||k.status)+'</span><div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet?'<span class="badge badge-success">bật</span>':'<span class="badge">tắt</span>')+'</td>'
       + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
         + '<button class="btn btn-secondary btn-sm" onclick="reveal(\''+k.id+'\')">Xem key</button>'
@@ -334,8 +375,8 @@ async function pKeys(){
   }).join('');
   return '<div class="card"><div class="card-head"><h2>Keys của tôi</h2><span class="muted" style="font-size:12.5px">'+fmtInt((r.keys||[]).length)+' key</span></div>'
     + '<div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Key</th><th>Quota</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
-    + '<tbody>'+(rows || '<tr><td colspan="6" class="tbl-empty">Chưa có key nào — hãy mua gói đầu tiên.</td></tr>')+'</tbody>'
+    + '<thead><tr><th>Key</th><th>Gói hạn mức</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
+    + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có key nào — hãy mua gói đầu tiên.</td></tr>')+'</tbody>'
     + '</table></div></div>';
 }
 async function reveal(id){
@@ -456,19 +497,15 @@ async function doCheck(){
     const r = await fetch('/v1/key/check', {headers:{'Authorization':'Bearer '+key}});
     const d = await r.json();
     if (!r.ok){ $('#chk-result').innerHTML = '<span class="badge badge-error">'+esc(d.error||'invalid_api_key')+'</span>'; return; }
-    const pct = d.quota_amount>0 ? Math.min(100, d.quota_used/d.quota_amount*100) : 0;
-    const mCls = pct>=90?'bad':pct>=70?'warn':'';
     $('#chk-result').innerHTML =
       '<div class="stats" style="grid-template-columns:repeat(2,1fr)">'
       + '<div class="stat" style="--tile-accent:'+(d.status==='active'?'var(--viz-success)':'var(--viz-failure)')+'"><span class="l">Trạng thái</span><span class="v" style="font-size:17px">'+esc(d.status)+'</span></div>'
-      + '<div class="stat" style="--tile-accent:var(--primary-color)"><span class="l">Plan</span><span class="v" style="font-size:15px">'+(d.plan_type==='windowed'?'⏱ '+fmtInt(d.window_hours||0)+' giờ':'∞ lifetime')+'</span></div>'
+      + '<div class="stat" style="--tile-accent:var(--primary-color)"><span class="l">Tình trạng</span><span class="v" style="font-size:15px">'+esc(d.state||'—')+'</span></div>'
       + '</div>'
       + '<div class="card" style="margin-top:12px"><div class="card-pad">'
-      + '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span>Đã dùng</span><span class="mono">'+fmtInt(d.quota_used)+' / '+fmtInt(d.quota_amount)+'</span></div>'
-      + '<div class="meter" style="height:8px"><i class="'+mCls+'" style="width:'+pct+'%"></i></div>'
-      + '<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span>Còn lại</span><span class="mono">'+fmtInt(d.quota_remaining)+' '+esc(d.quota_kind)+'</span></div>'
-      + '<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:4px"><span>Hết hạn key</span><span class="mono">'+(d.expires_at>0?fmtDate(d.expires_at):'∞')+'</span></div>'
-      + (d.period_end>0?'<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:4px"><span>Reset chu kỳ</span><span class="mono">'+fmtDate(d.period_end)+'</span></div>':'')
+      + ((d.packages||[]).length ? (d.packages||[]).map(pkgDetailRow).join('')
+          : '<div class="tbl-empty">Key này chưa có gói hạn mức nào.</div>')
+      + '<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span>Hết hạn key</span><span class="mono">'+(d.expires_at>0?fmtDate(d.expires_at):'∞')+'</span></div>'
       + '<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:4px"><span>Overflow ví</span><span>'+(d.overflow_to_wallet?'bật':'tắt')+'</span></div>'
       + '</div></div>';
   } catch(e){ toast('Lỗi: '+e.message, true); }

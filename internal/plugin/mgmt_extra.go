@@ -26,6 +26,7 @@ type updateKeyBody struct {
 	RPM              *int     `json:"rpm"`
 	LogMode          *string  `json:"log_mode"`
 	Overflow         *bool    `json:"overflow_to_wallet"`
+	ExpiresAt        *int64   `json:"expires_at"` // -1 = never, 0 = leave alone
 	SetProviders     bool     `json:"set_providers"`
 	SetModels        bool     `json:"set_models"`
 	SetIP            bool     `json:"set_ip_allowlist"`
@@ -66,7 +67,18 @@ func mgmtUpdateKey(body []byte) ([]byte, error) {
 		if errTransfer := app.db.Keys().Transfer(in.ID, *in.UserID); errTransfer != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errTransfer.Error()})
 		}
+		// Quota packages carry an owner snapshot, so they must follow the key.
+		// Historical usage_records deliberately keep the previous owner.
+		if errRepoint := app.db.KeyPackages().TransferOwner(in.ID, *in.UserID); errRepoint != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRepoint.Error()})
+		}
 		audit("admin", "key.transfer", in.ID, *in.UserID, "")
+	}
+	// 0 means "leave the current expiry alone"; -1 is the explicit never.
+	if in.ExpiresAt != nil && *in.ExpiresAt != 0 {
+		if errExpiry := app.db.Keys().SetExpiry(in.ID, *in.ExpiresAt); errExpiry != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExpiry.Error()})
+		}
 	}
 	if in.SetModels {
 		if errSet := app.db.Keys().SetModels(in.ID, in.AllowedModels); errSet != nil {

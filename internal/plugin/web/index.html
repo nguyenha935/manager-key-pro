@@ -346,6 +346,7 @@ async function api(method, path, body){
 }
 const apiGet  = p => api('GET', p);
 const apiPost = (p,b) => api('POST', p, b||{});
+const apiDelete = p => api('DELETE', p);
 
 function toast(msg, isErr){
   const el = document.createElement('div');
@@ -469,14 +470,177 @@ async function renderDashboard(){
 }
 
 
+/* ===== QUOTA PACKAGES ===== */
+// Every display value below comes from the server (/keys/state). These helpers
+// only choose markup, never recompute quota: the previous UI derived percentages
+// in four separate places and they disagreed with each other.
+function stateBadgeClass(state){
+  switch(state){
+    case 'Active': return 'badge-success';
+    case 'Waiting for renewal': return 'badge-warn';
+    case 'Quota exhausted':
+    case 'Expired':
+    case 'Revoked':
+    case 'Invalid package assignment': return 'badge-danger';
+    case 'Suspended':
+    case 'No quota package': return 'badge-warn';
+    default: return 'badge-muted';
+  }
+}
+
+function meterClassFor(percent){
+  return percent>=90 ? 'bad' : percent>=70 ? 'warn' : '';
+}
+
+// packageCard renders one quota package. Mode 1 shows its deadline, Mode 2 shows
+// the current cycle and when it renews.
+function packageCard(p){
+  const unlimited = p.unlimited;
+  const amountLine = unlimited
+    ? '<span class="mono">không giới hạn</span> · đã dùng <span class="mono">'+fmtInt(p.used_amount)+'</span>'
+    : '<span class="mono">'+fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+'</span> ('+fmtInt(p.used_percent)+'%) · còn <span class="mono">'+fmtInt(p.remaining)+'</span>';
+
+  let timing = '';
+  if (p.mode === 'rolling') {
+    timing = 'Chu kỳ: <span class="mono">'+fmtShortDate(p.cycle_start)+' → '+fmtShortDate(p.cycle_end)+'</span>'
+      + ' · gia hạn: <span class="mono">'+fmtShortDate(p.next_renewal)+'</span>'
+      + ' · mỗi <span class="mono">'+fmtInt(p.window_hours)+'h</span>';
+  } else {
+    timing = p.valid_until > 0
+      ? 'Hết hạn: <span class="mono">'+fmtShortDate(p.valid_until)+'</span>'
+      : 'Không có thời hạn';
+  }
+
+  const meter = unlimited ? ''
+    : '<div class="meter" style="height:6px;margin:6px 0"><i class="'+meterClassFor(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
+
+  return '<div class="panel" style="padding:12px;margin-bottom:8px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
+      + '<div><span class="badge '+stateBadgeClass(p.status_label)+'">'+esc(p.status_label)+'</span>'
+      + ' <strong style="font-size:13px">'+esc(p.mode_label)+'</strong>'
+      + ' <span class="muted" style="font-size:12px">· '+esc(p.dimension)+' · ưu tiên '+fmtInt(p.priority)+'</span></div>'
+      + '<div style="display:flex;gap:4px;flex-wrap:wrap">'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'replenish\')">Nạp thêm</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'reset\')">Reset</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'priority\')">Ưu tiên</button>'
+        + (p.status === 'disabled'
+            ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'enable\')">Bật</button>'
+            : '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'disable\')">Tắt</button>')
+        + '<button class="btn btn-danger btn-sm" onclick="removePackage(\''+p.id+'\')">Bỏ gói</button>'
+      + '</div>'
+    + '</div>'
+    + '<div class="mono" style="font-size:13px;margin-top:6px">'+amountLine+'</div>'
+    + meter
+    + '<div class="muted" style="font-size:12px">'+timing+'</div>'
+  + '</div>';
+}
+
+async function packageAction(pkgID, action){
+  try {
+    const body = {id: pkgID, action: action};
+    if (action === 'replenish') {
+      const raw = prompt('Nạp thêm bao nhiêu vào hạn mức gói này?');
+      if (raw === null) return;
+      body.amount = parseInt(raw, 10);
+      if (!(body.amount > 0)) { toast('Số lượng phải lớn hơn 0', true); return; }
+    }
+    if (action === 'priority') {
+      const raw = prompt('Ưu tiên mới (số nhỏ dùng trước):');
+      if (raw === null) return;
+      body.priority = parseInt(raw, 10);
+      if (!(body.priority > 0)) { toast('Ưu tiên phải lớn hơn 0', true); return; }
+    }
+    if (action === 'reset' && !confirm('Reset phần đã dùng của gói này về 0?')) return;
+    await apiPost('/keys/packages/update', body);
+    toast('Đã cập nhật gói');
+    if (window._curKeyDetail) keyDetail(window._curKeyDetail.id);
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
+async function removePackage(pkgID){
+  if (!confirm('Bỏ gói này khỏi key? Lịch sử tiêu dùng vẫn được giữ.')) return;
+  try {
+    await apiDelete('/keys/packages?id='+encodeURIComponent(pkgID));
+    toast('Đã bỏ gói');
+    if (window._curKeyDetail) keyDetail(window._curKeyDetail.id);
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
+// showAddPackage builds the assign form from the server's own option list, so the
+// form cannot offer a combination the store would reject.
+async function showAddPackage(keyID){
+  try {
+    const opts = await apiGet('/keys/packages/options');
+    const modeOpts = (opts.modes||[]).map(m=>'<option value="'+m.value+'" data-window="'+(m.needs_window?'1':'0')+'">'+esc(m.label)+'</option>').join('');
+    const dimOpts = (opts.dimensions||[]).map(d=>'<option value="'+d.value+'">'+esc(d.label)+'</option>').join('');
+    const winOpts = (opts.window_presets||[]).map(w=>'<option value="'+w.hours+'">'+esc(w.label)+'</option>').join('');
+    showModal(modalHead('Gán gói hạn mức')
+    + '<div class="modal-body">'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Chế độ</label><select id="ap-mode" onchange="toggleAddPackageMode()">'+modeOpts+'</select></div>'
+        + '<div class="form-group"><label>Đơn vị tính</label><select id="ap-dim">'+dimOpts+'</select></div>'
+      + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Hạn mức</label><input id="ap-total" type="number" placeholder="VD: 1000000"></div>'
+        + '<div class="form-group"><label>Ưu tiên (nhỏ = dùng trước)</label><input id="ap-prio" type="number" value="100"></div>'
+      + '</div>'
+      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ap-unlimited" onchange="toggleAddPackageMode()"> Không giới hạn</label></div>'
+      + '<div class="form-group" id="ap-window-row"><label>Chu kỳ gia hạn</label><select id="ap-window">'+winOpts+'</select></div>'
+      + '<div class="form-group" id="ap-until-row"><label>Hết hạn (epoch ms, 0 = không hạn)</label><input id="ap-until" type="number" value="0"></div>'
+      + '<button class="btn btn-primary" onclick="createPackage(\''+keyID+'\')">Gán gói</button>'
+    + '</div>');
+    toggleAddPackageMode();
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
+function toggleAddPackageMode(){
+  const sel = $('#ap-mode');
+  const rolling = sel && sel.value === 'rolling';
+  const winRow = $('#ap-window-row');
+  const untilRow = $('#ap-until-row');
+  if (winRow) winRow.style.display = rolling ? '' : 'none';
+  if (untilRow) untilRow.style.display = rolling ? 'none' : '';
+  const unlimited = $('#ap-unlimited');
+  const total = $('#ap-total');
+  if (total) total.disabled = !!(unlimited && unlimited.checked);
+}
+
+async function createPackage(keyID){
+  try {
+    const unlimited = $('#ap-unlimited') && $('#ap-unlimited').checked;
+    const mode = $('#ap-mode').value;
+    const body = {
+      key_id: keyID,
+      mode: mode,
+      dimension: $('#ap-dim').value,
+      priority: parseInt($('#ap-prio').value||'100', 10),
+      unlimited: !!unlimited
+    };
+    if (!unlimited) {
+      const total = parseInt($('#ap-total').value||'', 10);
+      if (!(total >= 0)) { toast('Nhập hạn mức hoặc chọn không giới hạn', true); return; }
+      body.total_amount = total;
+    }
+    if (mode === 'rolling') {
+      body.window_hours = parseInt($('#ap-window').value||'5', 10);
+    } else {
+      body.valid_until = parseInt($('#ap-until').value||'0', 10);
+    }
+    await apiPost('/keys/packages', body);
+    toast('Đã gán gói');
+    keyDetail(keyID);
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
 /* ===== KEY DETAIL ===== */
 async function keyDetail(id){
   try {
-    const k = await apiGet('/keys/detail?id='+encodeURIComponent(id));
+    // /keys/state returns everything already derived: percentages, remaining,
+    // cycle state and the status labels. Nothing about quota is recomputed here —
+    // that duplication is exactly how this page and the portal drifted apart.
+    const k = await apiGet('/keys/state?id='+encodeURIComponent(id));
     window._curKeyDetail = k;
-    const pct = k.quota_amount>0 ? Math.min(100, k.quota_used/k.quota_amount*100) : 0;
-    const mCls = pct>=90?'bad':pct>=70?'warn':'';
-    const resets = k.period_end>0 ? fmtShortDate(k.period_end) : 'không (lifetime)';
+    const packages = k.packages || [];
     const bindRows = (k.bindings||[]).map(b=>'<tr>'
       + '<td><span class="mono" style="font-size:12px">'+esc(b.account_ref)+'</span><div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · tắt')+'</div></td>'
       + '<td class="mono">'+fmtInt(b.share_percent)+'%</td>'
@@ -489,14 +653,8 @@ async function keyDetail(id){
         + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
         + '<div class="form-group"><label>Chuyển sang user (ID)</label><input id="kd-user" value="'+esc(k.user_id)+'" placeholder="user_id"></div>'
       + '</div>'
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Plan</label><select id="kd-plan"><option value="windowed"'+(k.plan_type==='windowed'?' selected':'')+'>Cửa sổ</option><option value="lifetime"'+(k.plan_type!=='windowed'?' selected':'')+'>Lifetime</option></select></div>'
-        + '<div class="form-group"><label>Loại quota</label><select id="kd-kind">'+['token','credit','request','unlimited'].map(x=>'<option value="'+x+'"'+(x===k.quota_kind?' selected':'')+'>'+x+'</option>').join('')+'</select></div>'
-      + '</div>'
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Hạn mức</label><input id="kd-amount" type="number" value="'+k.quota_amount+'"></div>'
-        + '<div class="form-group"><label>Window hours (0 = theo scope)</label><input id="kd-window" type="number" value="'+(k.window_hours||0)+'"></div>'
-      + '</div>'
+      // Quota is edited per package below, not on the key: the old plan/kind/amount
+      // inputs wrote to the frozen legacy columns nothing reads any more.
       + '<div class="form-row">'
         + '<div class="form-group"><label>Expires (epoch ms, 0 = vô hạn)</label><input id="kd-expires" type="number" value="'+k.expires_at+'"></div>'
         + '<div class="form-group"><label>RPM</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
@@ -509,17 +667,17 @@ async function keyDetail(id){
       + '<div class="form-group"><label>IP allowlist (phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'"></div>'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Log mode</label><select id="kd-log"><option value="">theo toàn cục</option>'+['full','standard','error_only'].map(x=>'<option value="'+x+'"'+(x===k.log_mode?' selected':'')+'>'+x+'</option>').join('')+'</select></div>'
-        + '<div class="form-group"><label>Trạng thái</label><span class="badge badge-success" style="margin-top:6px">'+esc(k.status)+'</span></div>'
+        + '<div class="form-group"><label>Trạng thái</label><span class="badge '+stateBadgeClass(k.state)+'" style="margin-top:6px">'+esc(k.state||k.status)+'</span></div>'
       + '</div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
       + '<button class="btn btn-secondary" onclick="revealKey(\''+k.id+'\')">Xem key</button>'
-      + '<button class="btn btn-secondary" onclick="switchQuota(\''+k.id+'\',\''+k.quota_kind+'\',\''+k.quota_scope+'\','+k.quota_amount+','+k.expires_at+')">Hạn mức</button>'
       + '<button class="btn btn-danger" onclick="deleteKey(\''+k.id+'\')">Xóa</button></div>'
       + '</div>'
-      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Quota đã dùng</div>'
-        + '<div class="mono" style="font-size:13px;margin:6px 0">'+fmtInt(k.quota_used)+' / '+fmtInt(k.quota_amount)+' ('+pct.toFixed(1)+'%)</div>'
-        + '<div class="meter" style="height:8px"><i class="'+mCls+'" style="width:'+pct+'%"></i></div>'
-        + '<div class="muted" style="font-size:12px;margin-top:6px">Chu kỳ reset: <span class="mono">'+resets+'</span> · tạo: '+fmtShortDate(k.created_at)+(k.last_used_at?' · dùng: '+fmtShortDate(k.last_used_at):'')+'</div>'
+      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gói hạn mức ('+fmtInt(packages.length)+')</div>'
+        + '<p class="note" style="font-size:12px;margin:4px 0 8px">Nhiều gói chạy song song. Hết gói ưu tiên nhỏ thì tự chuyển sang gói kế tiếp.</p>'
+        + (packages.length ? packages.map(packageCard).join('') : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
+        + '<div class="muted" style="font-size:12px;margin-top:10px">Tạo: '+fmtShortDate(k.created_at)+(k.last_used_at?' · dùng cuối: '+fmtShortDate(k.last_used_at):'')+'</div>'
+        + '<button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
       + '</div>'
       + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gán tài khoản upstream ('+fmtInt((k.bindings||[]).length)+' bindings)</div>'
         + '<p class="note" style="font-size:12px;margin:4px 0 8px">Định tuyến key theo % quota của từng CPA account. Không gán = key tự do chọn.</p>'
@@ -551,12 +709,12 @@ async function saveKeyDetail(id){
       rpm: parseInt($('#kd-rpm').value)||60,
       log_mode: $('#kd-log').value || null,
       overflow_to_wallet: $('#kd-overflow').checked,
+      expires_at: parseInt($('#kd-expires').value)||0,
       set_models: true,
     });
-    await apiPost('/keys/quota', {id,
-      quota_kind: $('#kd-kind').value,
-      quota_scope: $('#kd-plan').value==='windowed'?'day':'lifetime',
-      quota_amount: parseInt($('#kd-amount').value)||0, expires_at: parseInt($('#kd-expires').value)||0});
+    // Quota is not saved from this form any more: it belongs to the packages
+    // below, each with its own mode, dimension and window. Writing /keys/quota
+    // here would only touch the frozen legacy columns.
     toast('Đã lưu cập nhật key');
     closeModal(); navigate('keys');
   } catch(e){ toast('Lỗi: '+e.message, true); }
@@ -581,7 +739,10 @@ async function delBinding(bindingID){
     toast('Đã xoá binding'); closeModal(); keyDetail(k.id);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-{
+// The plan selector calls this on change. The declaration was missing, leaving a
+// bare block that ran once at parse time and threw a ReferenceError whenever an
+// admin actually switched the plan.
+function toggleCreatePlan(){
   const plan = $('#ck-plan') ? $('#ck-plan').value : 'windowed';
   const winRow = $('#ck-window-row');
   if (winRow) winRow.style.display = plan === 'windowed' ? '' : 'none';
@@ -600,22 +761,21 @@ async function renderKeys(){
   _usersCache = users.users||[];
   const keys = data.keys || [];
   const uName = id => (_usersCache.find(u=>u.id===id)||{}).username || id.slice(0,12);
+  // The list shows lifecycle only. Quota now lives in packages, which can be
+  // several per key, so the per-key detail page is where it is summarised — and
+  // the numbers there come from the server rather than being recomputed here.
   const rows = keys.map(k => {
-    const pct = k.quota_amount > 0 ? Math.min(100, k.quota_used/k.quota_amount*100) : 0;
-    const meterCls = pct >= 90 ? 'bad' : pct >= 70 ? 'warn' : '';
     const badge = k.status==='active' ? '<span class="badge badge-success"><i class="badge-dot"></i>active</span>'
       : k.status==='expired' ? '<span class="badge badge-error"><i class="badge-dot"></i>expired</span>'
       : '<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>';
     return '<tr>'
       + '<td><span class="mono">'+esc(k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div></td>'
-      + '<td><span class="badge">'+esc(k.quota_kind)+'/'+esc(k.quota_scope)+'</span></td>'
-      + '<td style="min-width:130px"><span class="mono" style="font-size:12px">'+fmtInt(k.quota_used)+' / '+fmtInt(k.quota_amount)+'</span><div class="meter"><i class="'+meterCls+'" style="width:'+pct+'%"></i></div></td>'
       + '<td>'+badge+'<div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet ? '<span class="badge badge-success">bật</span>' : '<span class="badge">tắt</span>')+'</td>'
       + '<td><div class="actions">'
+        + '<button class="btn btn-primary btn-sm" onclick="keyDetail(\''+k.id+'\')">Chi tiết</button>'
         + '<button class="btn btn-secondary btn-sm" onclick="revealKey(\''+k.id+'\')">Xem</button>'
         + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="switchQuota(\''+k.id+'\',\''+k.quota_kind+'\',\''+k.quota_scope+'\','+k.quota_amount+','+k.expires_at+')">Hạn mức</button>'
         + '<button class="btn btn-danger btn-sm" onclick="deleteKey(\''+k.id+'\')">Xóa</button>'
       + '</div></td>'
     + '</tr>';
@@ -624,12 +784,12 @@ async function renderKeys(){
   window._keyPkgOpts = (pkgs.packages||[]).map(p=>'<option value="'+p.id+'">'+esc(p.name)+' ('+fmtMicro(p.price_credit)+')</option>').join('');
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Phát hành</span><h2 class="page-title">Quản lý Key</h2>'
-    + '<p class="page-desc">Mỗi key đúng một hạn mức tại một thời điểm. Key copy lại được bất cứ lúc nào; mỗi lần xem đều ghi audit.</p></div>'
+    + '<p class="page-desc">Một key mang nhiều gói hạn mức song song — bấm “Chi tiết” để xem và sửa từng gói. Key copy lại được bất cứ lúc nào; mỗi lần xem đều ghi audit.</p></div>'
     + '<div class="page-tools"><button class="btn btn-primary" onclick="showCreateKey()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Tạo key mới</button>'
     + '<span class="muted" style="font-size:12.5px">'+fmtInt(keys.length)+' key</span></div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Key</th><th>Quota</th><th>Đã dùng</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
-    + '<tbody>'+(rows || '<tr><td colspan="6" class="tbl-empty">Chưa có key nào — bấm “Tạo key mới” để bắt đầu.</td></tr>')+'</tbody>'
+    + '<thead><tr><th>Key</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
+    + '<tbody>'+(rows || '<tr><td colspan="4" class="tbl-empty">Chưa có key nào — bấm “Tạo key mới” để bắt đầu.</td></tr>')+'</tbody>'
     + '</table></div></div>'
   + '</div>';
 }
@@ -715,30 +875,10 @@ async function doRenew(id){
     closeModal(); toast('Gia hạn thành công'); navigate('keys');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-function switchQuota(id, kind, scope, amount, expires){
-  showModal(modalHead('Đổi loại hạn mức')
-  + '<div class="modal-body">'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Loại quota</label><select id="sq-kind">'+['credit','token','request','unlimited'].map(k=>'<option value="'+k+'"'+(k===kind?' selected':'')+'>'+k+'</option>').join('')+'</select></div>'
-      + '<div class="form-group"><label>Phạm vi</label><select id="sq-scope">'+['lifetime','hour','day','week','month'].map(k=>'<option value="'+k+'"'+(k===scope?' selected':'')+'>'+k+'</option>').join('')+'</select></div>'
-    + '</div>'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Số lượng mới</label><input id="sq-amount" type="number" value="'+amount+'"></div>'
-      + '<div class="form-group"><label>Hết hạn (0 = giữ nguyên, −1 = ∞)</label><input id="sq-expires" type="number" value="0"></div>'
-    + '</div>'
-    + '<button class="btn btn-primary btn-block" onclick="doSwitchQuota(\''+id+'\')">Áp dụng</button>'
-  + '</div>');
-}
-async function doSwitchQuota(id){
-  try {
-    const body = { id, quota_kind: $('#sq-kind').value, quota_scope: $('#sq-scope').value, quota_amount: parseInt($('#sq-amount').value)||0 };
-    const exp = parseInt($('#sq-expires').value);
-    if (exp === -1) body.expires_at = -1;
-    else if (exp > 0) body.expires_at = Date.now() + exp*86400000;
-    await apiPost('/keys/quota', body);
-    closeModal(); toast('Đã đổi hạn mức'); navigate('keys');
-  } catch(e){ toast('Lỗi: '+e.message, true); }
-}
+// switchQuota / doSwitchQuota removed: they wrote the frozen legacy quota columns
+// on the keys table, which nothing reads any more. Leaving them would have let an
+// admin "change the quota" with no effect on what the gate actually enforces.
+// Quota is edited per package via /keys/packages on the key detail view.
 async function deleteKey(id){
   if (!confirm('Xóa key này? Hành động không hoàn tác được.')) return;
   try { await api('DELETE', '/keys?id='+encodeURIComponent(id)); toast('Đã xóa key'); navigate('keys'); }

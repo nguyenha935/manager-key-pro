@@ -19,7 +19,7 @@ type Spec struct {
 	QuotaAmount int64
 	PlanType    string // lifetime | windowed
 	WindowHours int64  // >0 custom window (5h / 10d presets)
-	ExpiresAt   int64 // -1 = never
+	ExpiresAt   int64  // -1 = never
 	RPM         int
 	Models      []string
 	PackageID   string
@@ -59,8 +59,77 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 	if errCreate != nil {
 		return store.Key{}, "", errCreate
 	}
+
+	// Attach the quota package. Quota lives in key_packages, so a key issued
+	// without one would be admitted nowhere: the gate answers 402 for a key with
+	// no eligible package. The legacy columns above are written for continuity but
+	// nothing reads them.
+	if _, errPackage := db.KeyPackages().Create(packageInputFor(k, spec)); errPackage != nil {
+		return store.Key{}, "", fmt.Errorf("attach quota package: %w", errPackage)
+	}
+
 	audit(db, actor, "key.create", k.ID, userID, fmt.Sprintf(`{"name":%q,"quota_kind":%q,"quota_amount":%d}`, spec.Name, spec.QuotaKind, spec.QuotaAmount))
 	return k, plain, nil
+}
+
+// packageInputFor translates a legacy Spec into the package model.
+//
+// The mapping mirrors migration v3 so a key issued today and a key migrated from
+// v2 describe their quota the same way: a windowed plan or a cyclic scope becomes
+// a self-renewing package, everything else a use-count package bounded by the
+// key's own expiry.
+func packageInputFor(key store.Key, spec Spec) store.CreateKeyPackageInput {
+	in := store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, PackageID: spec.PackageID,
+		Dimension: spec.QuotaKind, Priority: 100, CreatedBy: "issue",
+	}
+
+	// 'unlimited' is not a dimension; it is a credit package with no ceiling.
+	if spec.QuotaKind == "unlimited" || spec.QuotaKind == "" {
+		in.Dimension = store.DimensionCredit
+	}
+	if spec.QuotaKind != "unlimited" {
+		amount := spec.QuotaAmount
+		in.TotalAmount = &amount
+	}
+
+	hours := spec.WindowHours
+	if hours <= 0 {
+		hours = scopeHours(spec.QuotaScope)
+	}
+	if spec.PlanType == "windowed" || hours > 0 {
+		in.QuotaMode = store.QuotaModeRolling
+		in.WindowHours = hours
+		if in.WindowHours <= 0 {
+			// A windowed plan with no resolvable length cannot renew; fall back to a
+			// use-count package rather than inventing a cycle.
+			in.QuotaMode = store.QuotaModeLifetime
+			in.WindowHours = 0
+		}
+		return in
+	}
+
+	in.QuotaMode = store.QuotaModeLifetime
+	if spec.ExpiresAt > 0 {
+		in.ValidUntil = spec.ExpiresAt
+	}
+	return in
+}
+
+// scopeHours maps a legacy quota_scope onto a window length in hours.
+func scopeHours(scope string) int64 {
+	switch scope {
+	case "hour":
+		return 1
+	case "day":
+		return 24
+	case "week":
+		return 168
+	case "month":
+		return 24 * 30
+	default:
+		return 0
+	}
 }
 
 // BuyPackage debits the user wallet and either issues a fresh key or renews an
@@ -118,6 +187,11 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 			newAmount, newExpires, store.Now(), renewKeyID); errExec != nil {
 			return "", "", "", fmt.Errorf("renew key: %w", errExec)
 		}
+		// Top up the quota that is actually enforced. Writing only the frozen
+		// keys.quota_amount above would take the user's money and grant nothing.
+		if errTopUp := topUpPackages(db, renewKeyID, pkg, newExpires); errTopUp != nil {
+			return "", "", "", errTopUp
+		}
 		quotaHistory(db, renewKeyID, "renew",
 			fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, k.QuotaAmount, k.ExpiresAt),
 			fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, newAmount, newExpires), "user:"+userID)
@@ -131,7 +205,7 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 	spec := Spec{
 		Name: pkg.Name, QuotaKind: pkg.QuotaKind, QuotaScope: scope,
 		QuotaAmount: pkg.QuotaAmount,
-		PlanType: pkg.PlanType, WindowHours: pkg.WindowHours,
+		PlanType:    pkg.PlanType, WindowHours: pkg.WindowHours,
 		ExpiresAt: expires, RPM: pkg.RPM,
 		Models: models, PackageID: pkg.ID,
 	}
@@ -144,6 +218,59 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 		return "", "", "", errOrder
 	}
 	return ord.ID, k.ID, plainKey, nil
+}
+
+// topUpPackages adds a renewal's allowance to the key's quota. It tops up the
+// first live package of the matching dimension, and attaches a new package when
+// the key has none to extend — either way the user gets what they paid for.
+func topUpPackages(db *store.DB, keyID string, pkg store.Package, newExpires int64) error {
+	packages, errList := db.KeyPackages().ListByKey(keyID)
+	if errList != nil {
+		return fmt.Errorf("list packages for renew: %w", errList)
+	}
+	dimension := pkg.QuotaKind
+	if dimension == "unlimited" || dimension == "" {
+		dimension = store.DimensionCredit
+	}
+
+	for _, existing := range packages {
+		if existing.Status == store.PackageRemoved || existing.Status == store.PackageDisabled {
+			continue
+		}
+		if existing.Dimension != dimension {
+			continue
+		}
+		if pkg.QuotaAmount > 0 && !existing.IsUnlimited() {
+			if errReplenish := db.KeyPackages().Replenish(existing.ID, pkg.QuotaAmount); errReplenish != nil {
+				return fmt.Errorf("replenish package: %w", errReplenish)
+			}
+		}
+		if existing.QuotaMode == store.QuotaModeLifetime && newExpires > 0 {
+			if errExtend := db.KeyPackages().ExtendDeadline(existing.ID, newExpires); errExtend != nil {
+				return fmt.Errorf("extend package: %w", errExtend)
+			}
+		}
+		return nil
+	}
+
+	// Nothing to extend: give the renewal its own package.
+	key, errKey := db.Keys().ByID(keyID)
+	if errKey != nil {
+		return fmt.Errorf("load key for renew: %w", errKey)
+	}
+	scope := pkg.QuotaScope
+	if pkg.WindowHours > 0 && scope == "lifetime" {
+		scope = "day"
+	}
+	spec := Spec{
+		QuotaKind: pkg.QuotaKind, QuotaScope: scope, QuotaAmount: pkg.QuotaAmount,
+		PlanType: pkg.PlanType, WindowHours: pkg.WindowHours,
+		ExpiresAt: newExpires, PackageID: pkg.ID,
+	}
+	if _, errCreate := db.KeyPackages().Create(packageInputFor(key, spec)); errCreate != nil {
+		return fmt.Errorf("attach renewal package: %w", errCreate)
+	}
+	return nil
 }
 
 func audit(db *store.DB, actor, action, keyID, userID, detail string) {
