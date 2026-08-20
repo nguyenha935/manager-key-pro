@@ -6,8 +6,10 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/referral"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -70,7 +72,11 @@ func Boot(cfg Config) (*App, error) {
 		log.Printf("[mkp] seed pricing: %v", errSeed)
 	}
 	// Free holds left open by a crash (older than one hour).
-	billing.ReleaseStale(db, 3600*1000)
+	billing.ReleaseStale(db, staleHoldMaxAgeMs)
+	// Keep reclaiming stale holds and expiring full-mode logs in the background.
+	// Neither belongs on the request path: Purge is a full-table predicate and
+	// ReleaseStale scans every open reservation.
+	startJanitor(db)
 	setDBPath(cfg.DBPath)
 	log.Printf("[mkp] booted: schema v%d, db %s", version, cfg.DBPath)
 	a := &App{db: db, secretKey: secretKey, onRecharge: func(userID string, amount int64, refID string) { referral.OnRecharge(db, userID, amount, refID) }}
@@ -146,3 +152,26 @@ var dbPathGlobal string
 
 // BootPath stores the db path for later use (called from Boot via setDBPath).
 func setDBPath(p string) { dbPathGlobal = strings.TrimSpace(p) }
+
+// staleHoldMaxAgeMs is how long a reservation may stay open before the janitor
+// assumes its request died and gives the hold back. It must stay comfortably
+// above the slowest realistic upstream call so a live request is never refunded
+// while it is still streaming.
+const staleHoldMaxAgeMs int64 = 15 * 60 * 1000
+
+// janitorInterval is how often the background sweep runs.
+const janitorInterval = 5 * time.Minute
+
+// startJanitor runs the periodic maintenance sweep for the life of the process.
+// The plugin has no shutdown hook, so the goroutine is intentionally unbounded;
+// it holds no state beyond the db handle.
+func startJanitor(db *store.DB) {
+	go func() {
+		ticker := time.NewTicker(janitorInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			billing.ReleaseStale(db, staleHoldMaxAgeMs)
+			logging.Purge(db)
+		}
+	}()
+}

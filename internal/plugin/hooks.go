@@ -253,8 +253,15 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if app == nil {
 		return okEnvelopeJSON(`{}`)
 	}
-	// request.complete arrives once per client request. Release any hold that
-	// never got a usage.handle (timeouts, rejects, cancels).
+	// request.complete arrives once per model execution, dispatched by the host in
+	// its own goroutine (adapters_interceptors.go). usage.handle arrives on a
+	// separate FIFO queue, so complete CAN land BEFORE the final usage record.
+	//
+	// That ordering is why a succeeded request must not touch money here:
+	// releasing the hold before usage.handle settles it would refund the hold and
+	// then charge the full spend again. Only a terminal failure — which never
+	// produces a usage record with tokens — releases its own hold. Holds left
+	// open by a race are reclaimed by ReleaseStale.
 	var req struct {
 		RequestID string `json:"RequestID"`
 		Outcome   string `json:"Outcome"`
@@ -269,7 +276,5 @@ func handleComplete(payload []byte) ([]byte, error) {
 			logging.WriteFailure(app.db, req.RequestID, req.Outcome, req.Error)
 		}
 	}
-	// Periodically purge full-mode logs past their TTL (cheap, once per request).
-	logging.Purge(app.db)
 	return okEnvelopeJSON(`{}`)
 }

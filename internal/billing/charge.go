@@ -128,8 +128,9 @@ func Charge(db *store.DB, rec UsageRecord) (costMicro int64, err error) {
 		}
 		var refundOrExtra int64
 		var settled bool
-		// Settle looks up by key_id; pass actual in the unit of that hold.
-		refundOrExtra, settled = Settle(db, key.ID, actual)
+		// Settle looks up the reservation by request id; pass actual in the unit
+		// of that hold. A miss returns settled=false and charges the full spend.
+		refundOrExtra, settled = Settle(db, rec.RequestID, key.ID, actual)
 		if settled {
 			extra = refundOrExtra
 			if extra < 0 {
