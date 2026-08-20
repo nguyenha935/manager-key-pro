@@ -154,11 +154,14 @@ func terminateJSON(status int, code, msg string, retryAfter int) string {
 	body, _ := json.Marshal(map[string]any{
 		"error": map[string]any{"type": code, "message": msg},
 	})
+	// ResponseBody marshals as []byte, which Go encodes as base64 — that is
+	// what the host decodes. A plain string produced "illegal base64 data"
+	// and the gate silently failed open.
 	resp := map[string]any{
 		"Terminate":       true,
 		"StatusCode":      status,
 		"ResponseHeaders": headers,
-		"ResponseBody":    string(body),
+		"ResponseBody":    body,
 	}
 	raw, _ := json.Marshal(resp)
 	return string(raw)
