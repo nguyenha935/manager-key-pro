@@ -198,3 +198,33 @@ func TestPackageViewDerivesDisplayFields(t *testing.T) {
 		}
 	})
 }
+
+// TestKeyStatusVocabularyMatchesSchema locks the status names this file switches
+// on to the ones the keys table actually permits.
+//
+// The CHECK constraint allows: active, disabled, banned, expired, exhausted.
+// An earlier version of keyState switched on "revoked" and "suspended", which no
+// row can ever hold — so a banned key would have been labelled Active.
+func TestKeyStatusVocabularyMatchesSchema(t *testing.T) {
+	const now int64 = 1_800_000_000_000
+	usable := []store.KeyPackage{{
+		QuotaMode: store.QuotaModeLifetime, Status: store.PackageActive,
+		TotalAmount: total(100), UsedAmount: 0,
+	}}
+
+	// Every status the schema permits, with usable quota present, so only the
+	// lifecycle mapping can decide the label.
+	wants := map[string]string{
+		"active":    stateActive,
+		"banned":    stateRevoked,
+		"disabled":  stateSuspended,
+		"expired":   stateExpired,
+		"exhausted": stateActive, // quota is what decides; the column is advisory
+	}
+	for status, want := range wants {
+		got := keyState(store.Key{Status: status}, usable, now)
+		if got != want {
+			t.Errorf("status %q labelled %q, want %q", status, got, want)
+		}
+	}
+}

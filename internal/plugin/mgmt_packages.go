@@ -117,11 +117,17 @@ func packageStatusLabel(pkg store.KeyPackage) string {
 // keyState derives the single label that describes a key right now, in priority
 // order: lifecycle first, then quota.
 func keyState(key store.Key, packages []store.KeyPackage, now int64) string {
+	// The keys table CHECK allows active | disabled | banned | expired | exhausted.
+	// 'banned' is the permanent withdrawal and 'disabled' the reversible pause, so
+	// they map onto Revoked and Suspended. The extra names are accepted too in case
+	// the constraint is ever widened.
 	switch key.Status {
-	case "revoked":
+	case "banned", "revoked":
 		return stateRevoked
-	case "suspended":
+	case "disabled", "suspended":
 		return stateSuspended
+	case "expired":
+		return stateExpired
 	}
 	if key.ExpiresAt > 0 && key.ExpiresAt <= now {
 		return stateExpired
@@ -299,7 +305,7 @@ func mgmtCreateKeyPackage(req managementRequest) ([]byte, error) {
 		}
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
 	}
-	if key.Status == "revoked" {
+	if key.Status == "banned" || key.Status == "revoked" {
 		return mgmtJSON(http.StatusConflict, map[string]string{
 			"error": "cannot assign a package to a revoked key",
 		})
