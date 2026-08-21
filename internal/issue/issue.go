@@ -60,12 +60,12 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 		return store.Key{}, "", errCreate
 	}
 
-	// Attach the quota package. Quota lives in key_packages, so a key issued
+	// Attach the quota package(s). Quota lives in key_packages, so a key issued
 	// without one would be admitted nowhere: the gate answers 402 for a key with
 	// no eligible package. The legacy columns above are written for continuity but
 	// nothing reads them.
-	if _, errPackage := db.KeyPackages().Create(packageInputFor(k, spec)); errPackage != nil {
-		return store.Key{}, "", fmt.Errorf("attach quota package: %w", errPackage)
+	if errAttach := attachQuota(db, k, spec); errAttach != nil {
+		return store.Key{}, "", fmt.Errorf("attach quota: %w", errAttach)
 	}
 
 	audit(db, actor, "key.create", k.ID, userID, fmt.Sprintf(`{"name":%q,"quota_kind":%q,"quota_amount":%d}`, spec.Name, spec.QuotaKind, spec.QuotaAmount))
@@ -114,6 +114,51 @@ func packageInputFor(key store.Key, spec Spec) store.CreateKeyPackageInput {
 		in.ValidUntil = spec.ExpiresAt
 	}
 	return in
+}
+
+// attachQuota applies spec to a key: a plan declaring several windows becomes
+// one AND-gated group; anything else stays the single-package shape.
+func attachQuota(db *store.DB, key store.Key, spec Spec) error {
+	if windows, errWindows := windowsOfSpec(db, spec); errWindows != nil {
+		return errWindows
+	} else if len(windows) > 0 {
+		_, errGroup := db.PackageGroups().CreateGroup(key.ID, key.UserID, spec.PackageID,
+			spec.Name, windows, "issue")
+		return errGroup
+	}
+	_, errSingle := db.KeyPackages().Create(packageInputFor(key, spec))
+	return errSingle
+}
+
+// windowsOfSpec loads the plan's declared windows, translating them into group
+// members. An ad-hoc spec (no package windows) returns nil.
+func windowsOfSpec(db *store.DB, spec Spec) ([]store.GroupWindow, error) {
+	if spec.PackageID == "" {
+		return nil, nil
+	}
+	declared, errList := db.PackageWindows().ListByPackage(spec.PackageID)
+	if errList != nil {
+		return nil, errList
+	}
+	if len(declared) == 0 {
+		return nil, nil
+	}
+	windows := make([]store.GroupWindow, 0, len(declared))
+	for _, w := range declared {
+		gw := store.GroupWindow{
+			QuotaMode:   store.QuotaModeRolling,
+			Dimension:   w.Dimension,
+			TotalAmount: w.TotalAmount,
+			WindowHours: w.WindowHours,
+			Priority:    w.Priority,
+		}
+		if gw.TotalAmount == nil {
+			// unlimited window: no ceiling, still renews on its cycle
+			gw.TotalAmount = nil
+		}
+		windows = append(windows, gw)
+	}
+	return windows, nil
 }
 
 // scopeHours maps a legacy quota_scope onto a window length in hours.
@@ -211,13 +256,25 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 	}
 	k, plainKey, errKey := Key(db, secretKey, userID, spec, "user:"+userID)
 	if errKey != nil {
-		return "", "", "", errKey
+		return "", "", "", compensatePurchase(db, userID, pkg, refID, "issue failed: "+errKey.Error())
 	}
 	ord, errOrder := db.Orders().Create(userID, packageID, k.ID, "new_key", pkg.PriceCredit, "paid")
 	if errOrder != nil {
-		return "", "", "", errOrder
+		return "", k.ID, "", compensatePurchase(db, userID, pkg, refID, "order record failed")
 	}
 	return ord.ID, k.ID, plainKey, nil
+}
+
+// compensatePurchase refunds a wallet debit whose purchase could not complete
+// and records a failed order, so money and grant never diverge silently.
+func compensatePurchase(db *store.DB, userID string, pkg store.Package, refID, reason string) error {
+	undoRef := "order-undo:" + refID
+	if _, errRefund := db.Users().AdjustBalance(userID, pkg.PriceCredit, store.ReasonRefund,
+		undoRef, "portal", ""); errRefund != nil {
+		return fmt.Errorf("purchase failed (%s) AND refund failed: %v", reason, errRefund)
+	}
+	_, _ = db.Orders().Create(userID, pkg.ID, "", "new_key", pkg.PriceCredit, "failed")
+	return fmt.Errorf("purchase failed, wallet refunded: %s", reason)
 }
 
 // topUpPackages adds a renewal's allowance to the key's quota. It tops up the
@@ -233,11 +290,17 @@ func topUpPackages(db *store.DB, keyID string, pkg store.Package, newExpires int
 		dimension = store.DimensionCredit
 	}
 
+	// A plan declaring several windows renews as a whole group: every member
+	// window is replenished by its own declared amount.
+	if windows, errWindows := db.PackageWindows().ListByPackage(pkg.ID); errWindows == nil && len(windows) > 0 {
+		return topUpGroup(db, keyID, pkg, windows, newExpires)
+	}
+
 	for _, existing := range packages {
 		if existing.Status == store.PackageRemoved || existing.Status == store.PackageDisabled {
 			continue
 		}
-		if existing.Dimension != dimension {
+		if existing.Dimension != dimension || existing.WindowHours != pkg.WindowHours {
 			continue
 		}
 		if pkg.QuotaAmount > 0 && !existing.IsUnlimited() {
@@ -271,6 +334,53 @@ func topUpPackages(db *store.DB, keyID string, pkg store.Package, newExpires int
 		return fmt.Errorf("attach renewal package: %w", errCreate)
 	}
 	return nil
+}
+
+// topUpGroup replenishes every member window of a group renewal, each by its
+// own declared amount, and attaches a fresh group when the key has none.
+func topUpGroup(db *store.DB, keyID string, pkg store.Package,
+	windows []store.PackageWindow, newExpires int64) error {
+	packages, errList := db.KeyPackages().ListByKey(keyID)
+	if errList != nil {
+		return errList
+	}
+	byWindow := make(map[int64]store.KeyPackage, len(windows))
+	for _, existing := range packages {
+		if existing.Status == store.PackageRemoved || existing.Status == store.PackageDisabled {
+			continue
+		}
+		for _, w := range windows {
+			if existing.WindowHours == w.WindowHours && existing.PackageID == pkg.ID {
+				byWindow[w.WindowHours] = existing
+			}
+		}
+	}
+	if len(byWindow) == len(windows) {
+		for _, w := range windows {
+			existing := byWindow[w.WindowHours]
+			if w.TotalAmount == nil {
+				continue // unlimited window needs no replenish
+			}
+			if errReplenish := db.KeyPackages().Replenish(existing.ID, *w.TotalAmount); errReplenish != nil {
+				return fmt.Errorf("replenish window %dh: %w", w.WindowHours, errReplenish)
+			}
+		}
+		return nil
+	}
+	// No matching group on the key: attach a fresh one.
+	key, errKey := db.Keys().ByID(keyID)
+	if errKey != nil {
+		return errKey
+	}
+	gws := make([]store.GroupWindow, 0, len(windows))
+	for _, w := range windows {
+		gws = append(gws, store.GroupWindow{
+			QuotaMode: store.QuotaModeRolling, Dimension: w.Dimension,
+			TotalAmount: w.TotalAmount, WindowHours: w.WindowHours, Priority: w.Priority,
+		})
+	}
+	_, errGroup := db.PackageGroups().CreateGroup(keyID, key.UserID, pkg.ID, pkg.Name, gws, "renew")
+	return errGroup
 }
 
 func audit(db *store.DB, actor, action, keyID, userID, detail string) {
