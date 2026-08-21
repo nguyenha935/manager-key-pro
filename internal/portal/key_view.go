@@ -23,6 +23,8 @@ type packageView struct {
 	Status      string `json:"status"`
 	StatusLabel string `json:"status_label"`
 	Priority    int    `json:"priority"`
+	GroupID     string `json:"group_id,omitempty"`
+	GroupLabel  string `json:"group_label,omitempty"`
 }
 
 // keyPackageViews loads a key's packages, advancing due cycles first so a user
@@ -56,6 +58,7 @@ func toPortalPackageView(pkg store.KeyPackage) packageView {
 		Unlimited: pkg.IsUnlimited(), WindowHours: pkg.WindowHours,
 		CycleEnd: pkg.CycleEnd, NextRenewal: pkg.NextRenewal, ValidUntil: pkg.ValidUntil,
 		Status: pkg.Status, StatusLabel: portalStatusLabel(pkg), Priority: pkg.Priority,
+		GroupID: pkg.GroupID, GroupLabel: pkg.GroupLabel,
 	}
 	if !pkg.IsUnlimited() {
 		remaining := pkg.Remaining()
@@ -121,19 +124,35 @@ func keyStateLabel(key store.Key, packages []packageView, now int64) string {
 	if len(packages) == 0 {
 		return "Chưa có gói"
 	}
-	waiting := false
+	// AND-gate theo nhóm cửa sổ: nhóm chỉ "đang dùng" khi MỌI cửa sổ còn chỗ.
+	if hasServingGroup(packages) {
+		return "Đang dùng"
+	}
 	for _, pkg := range packages {
-		switch {
-		case pkg.Status == store.PackageActive && pkg.UsedPercent < 100:
-			return "Đang dùng"
-		case pkg.Status == store.PackageActive && pkg.Unlimited:
-			return "Đang dùng"
-		case pkg.Status == store.PackageAwaitingRenewal:
-			waiting = true
+		if pkg.Status == store.PackageAwaitingRenewal {
+			return "Chờ gia hạn"
 		}
 	}
-	if waiting {
-		return "Chờ gia hạn"
-	}
 	return "Hết hạn mức"
+}
+
+// hasServingGroup reports whether any group has EVERY member window with room.
+func hasServingGroup(packages []packageView) bool {
+	byGroup := make(map[string][]packageView, 2)
+	for _, pkg := range packages {
+		byGroup[pkg.GroupID] = append(byGroup[pkg.GroupID], pkg)
+	}
+	for _, members := range byGroup {
+		allRoom := true
+		for _, pkg := range members {
+			if pkg.Status != store.PackageActive || pkg.UsedPercent >= 100 && !pkg.Unlimited {
+				allRoom = false
+				break
+			}
+		}
+		if allRoom && len(members) > 0 {
+			return true
+		}
+	}
+	return false
 }

@@ -16,8 +16,10 @@ const (
 // Decision is the outcome of picking quota for one request.
 type Decision struct {
 	Allowed bool
-	// Package is the package that will pay, when Source is "key_quota".
-	Package store.KeyPackage
+	// Group is the package group that will pay, when Source is "key_quota".
+	// Its members are AND-gated: every window must have room, every window is
+	// debited in its own dimension.
+	Group store.PackageGroup
 	// Source is "key_quota" or "wallet".
 	Source string
 	// Code and Message describe a denial (402).
@@ -49,19 +51,32 @@ func SelectQuota(db *store.DB, key store.Key, estimate int64, now int64) (Decisi
 		return Decision{}, fmt.Errorf("mark package states: %w", errMark)
 	}
 
-	eligible, errEligible := repo.Eligible(key.ID, now)
-	if errEligible != nil {
-		return Decision{}, fmt.Errorf("list eligible packages: %w", errEligible)
+	groups, errGroups := db.PackageGroups().EligibleGroups(key.ID, now)
+	if errGroups != nil {
+		return Decision{}, fmt.Errorf("list eligible groups: %w", errGroups)
 	}
-	if len(eligible) > 0 {
-		return Decision{Allowed: true, Package: eligible[0], Source: SourceKeyQuota}, nil
+	if len(groups) > 0 {
+		return Decision{Allowed: true, Group: groups[0], Source: SourceKeyQuota}, nil
 	}
 
 	if !key.OverflowToWallet {
+		// Name the window that is actually blocking, with when it re-opens,
+		// instead of a generic "exhausted": with AND-gating the 7d window can
+		// still have room while the 5h one blocks the key.
+		message := "all quota packages on this key are exhausted or expired"
+		if details, errBlocking := db.PackageGroups().BlockingMembers(key.ID, now); errBlocking == nil {
+			if blocker := firstBlockingWindow(details); blocker != nil {
+				message = fmt.Sprintf(
+					"quota window blocked: %s (%dh) — used %d of %d, reopens at %s",
+					windowLabel(blocker), blocker.WindowHours,
+					blocker.UsedAmount, *blocker.TotalAmount,
+					store.FormatMillis(blocker.ReopensAt()))
+			}
+		}
 		return Decision{
 			Allowed: false,
 			Code:    CodeQuotaExhausted,
-			Message: "all quota packages on this key are exhausted or expired",
+			Message: message,
 		}, nil
 	}
 
@@ -101,30 +116,51 @@ type Charged struct {
 // the normal case, not an error: a package drained by a concurrent request is
 // simply skipped, and no package outside the ordered chain is ever touched.
 func ConsumePackages(db *store.DB, keyID string, amount int64, now int64) (charged []Charged, uncovered int64, err error) {
+	return consumePackages(db, keyID, amount, now, "")
+}
+
+// consumePackages is ConsumePackages with an excludeGroupID: groups holding
+// windows of the reservation being settled never receive spill, because
+// sibling windows of one group are independent budgets by design.
+func consumePackages(db *store.DB, keyID string, amount int64, now int64,
+	excludeGroupID string) (charged []Charged, uncovered int64, err error) {
 	if amount <= 0 {
 		return nil, 0, nil
 	}
 	repo := db.KeyPackages()
-	eligible, errEligible := repo.Eligible(keyID, now)
-	if errEligible != nil {
-		return nil, amount, fmt.Errorf("list eligible for consume: %w", errEligible)
-	}
 
+	// Group-aware spill: whole groups pay in order, each group debiting ALL
+	// member windows (in their own dimensions). The amount is in the primary
+	// dimension; a singleton group keeps the exact pre-v4 behaviour.
 	remaining := amount
 	charged = make([]Charged, 0, 2)
-	for _, pkg := range eligible {
+	groups, errGroups := db.PackageGroups().EligibleGroups(keyID, now)
+	if errGroups != nil {
+		return nil, amount, fmt.Errorf("list eligible groups for consume: %w", errGroups)
+	}
+	for _, group := range groups {
 		if remaining <= 0 {
 			break
 		}
-		taken, errConsume := repo.Consume(pkg.ID, remaining)
-		if errConsume != nil {
-			return charged, remaining, fmt.Errorf("consume package %s: %w", pkg.ID, errConsume)
+		if group.ID == excludeGroupID {
+			continue
 		}
-		if taken <= 0 {
-			continue // drained by someone else between listing and consuming
+		paid := int64(0)
+		for _, m := range group.Members {
+			if remaining-paid <= 0 {
+				break
+			}
+			take := remaining - paid
+			taken, errConsume := repo.Consume(m.ID, take)
+			if errConsume != nil {
+				return charged, remaining, fmt.Errorf("consume package %s: %w", m.ID, errConsume)
+			}
+			if taken > 0 {
+				charged = append(charged, Charged{PackageID: m.ID, Amount: taken})
+				paid += taken
+			}
 		}
-		charged = append(charged, Charged{PackageID: pkg.ID, Amount: taken})
-		remaining -= taken
+		remaining -= paid
 	}
 
 	// Refresh derived states so a package drained by this charge stops being
@@ -171,4 +207,27 @@ func ConsumeFromPackage(db *store.DB, keyID, packageID string, amount int64, now
 		return charged, uncoveredSpill, errSpill
 	}
 	return charged, uncoveredSpill, nil
+}
+
+// firstBlockingWindow picks the blocking window of the best-priority group, so
+// the 402 message names the window the user can actually act on.
+func firstBlockingWindow(details []store.GroupDetail) *store.KeyPackage {
+	for _, d := range details {
+		if d.BlockedBy != nil {
+			return d.BlockedBy
+		}
+	}
+	return nil
+}
+
+// windowLabel describes one window for a denial message.
+func windowLabel(p *store.KeyPackage) string {
+	switch p.Dimension {
+	case store.DimensionToken:
+		return "token window"
+	case store.DimensionRequest:
+		return "request window"
+	default:
+		return "credit window"
+	}
 }

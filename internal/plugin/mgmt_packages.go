@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
@@ -43,6 +44,8 @@ type packageView struct {
 	Priority    int    `json:"priority"`
 	Status      string `json:"status"`
 	StatusLabel string `json:"status_label"`
+	GroupID     string `json:"group_id,omitempty"`
+	GroupLabel  string `json:"group_label,omitempty"`
 	UsedPercent int    `json:"used_percent"`
 	CreatedAt   int64  `json:"created_at"`
 	UpdatedAt   int64  `json:"updated_at"`
@@ -63,6 +66,7 @@ func toPackageView(pkg store.KeyPackage) packageView {
 		Priority: pkg.Priority, Status: pkg.Status,
 		StatusLabel: packageStatusLabel(pkg),
 		CreatedAt:   pkg.CreatedAt, UpdatedAt: pkg.UpdatedAt, CreatedBy: pkg.CreatedBy,
+		GroupID: pkg.GroupID, GroupLabel: pkg.GroupLabel,
 	}
 	if !pkg.IsUnlimited() {
 		remaining := pkg.Remaining()
@@ -143,20 +147,56 @@ func keyState(key store.Key, packages []store.KeyPackage, now int64) string {
 		return stateNoPackage
 	}
 
+	// Group-aware state: a group serves only when EVERY member window has room
+	// (AND-gate). A drained short window with a healthy long one is "waiting
+	// for renewal", not active — and not exhausted either.
+	byGroup := make(map[string][]store.KeyPackage, 2)
+	var order []string
+	for i, pkg := range live {
+		gid := pkg.GroupID
+		if gid == "" {
+			// Defensive: DB rows always carry a group after v4. In-memory views
+			// that lack one (tests, old snapshots) fall back to per-package
+			// groups keyed by position, never collapsing two packages together.
+			gid = fmt.Sprintf("pkg-%d", i)
+		}
+		if _, seen := byGroup[gid]; !seen {
+			order = append(order, gid)
+		}
+		byGroup[gid] = append(byGroup[gid], pkg)
+	}
 	hasWaiting := false
-	for _, pkg := range live {
-		switch {
-		case pkg.Status == store.PackageActive && !pkg.IsBlocked() && pkg.HasRoom():
+	hasInvalid := false
+	for _, gid := range order {
+		members := byGroup[gid]
+		allRoom := true
+		anyWaiting := false
+		for _, pkg := range members {
+			switch {
+			case pkg.Status == store.PackageAwaitingRenewal:
+				anyWaiting = true
+				allRoom = false
+			case pkg.Status == store.PackageActive && !pkg.IsBlocked() && pkg.HasRoom():
+				// room in this window
+			case pkg.QuotaMode == store.QuotaModeRolling && pkg.WindowHours <= 0:
+				hasInvalid = true
+				allRoom = false
+			default:
+				allRoom = false
+			}
+		}
+		if allRoom {
 			return stateActive
-		case pkg.Status == store.PackageAwaitingRenewal:
+		}
+		if anyWaiting {
 			hasWaiting = true
-		case pkg.QuotaMode == store.QuotaModeRolling && pkg.WindowHours <= 0:
-			// A rolling package with no window cannot renew: an admin mistake.
-			return stateInvalidAssignment
 		}
 	}
 	if hasWaiting {
 		return stateWaitingRenewal
+	}
+	if hasInvalid {
+		return stateInvalidAssignment
 	}
 	return stateQuotaExhausted
 }

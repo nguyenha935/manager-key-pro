@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // newID returns a prefixed, URL-safe identifier: "usr_J4K2M9...".
@@ -88,3 +89,11 @@ func IsNotFound(err error) bool { return errors.Is(err, ErrNotFound) }
 
 // IsDuplicate reports whether err is a UNIQUE/PRIMARY KEY conflict.
 func IsDuplicate(err error) bool { return isUniqueViolation(err) }
+
+// FormatMillis renders a millisecond timestamp for human-facing messages.
+func FormatMillis(ms int64) string {
+	if ms <= 0 {
+		return "unknown"
+	}
+	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+}
