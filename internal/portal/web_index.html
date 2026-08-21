@@ -80,6 +80,10 @@ label{font-weight:600;font-size:13px;display:block;margin-bottom:5px}
 .badge-success{background:var(--success-badge-bg);color:var(--success-badge-text);border-color:var(--success-badge-border)}
 .badge-error{background:var(--failure-badge-bg);color:var(--failure-badge-text);border-color:var(--failure-badge-border)}
 .badge-warn{background:var(--amber-10);color:var(--amber-text);border-color:var(--amber-30)}
+.badge-danger{background:var(--failure-badge-bg);color:var(--failure-badge-text);border-color:var(--failure-badge-border)}
+.badge-muted{background:var(--count-badge-bg);color:var(--count-badge-text)}
+.form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
 .badge-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
 .mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 .muted{color:var(--text-tertiary)}
@@ -218,15 +222,30 @@ function toast(msg, isErr){
   document.body.appendChild(el);
   setTimeout(()=>el.remove(), 3000);
 }
+// Modal stack: closeModal xóa tầng CUỐI (tầng trên cùng) — admin từng xóa tầng
+// đầu trong DOM nên mở modal 2 tầng là mất modal cha. Cùng bản vá với admin.
+let _modalZ = 1000;
+function _syncModalScroll(){
+  document.body.style.overflow = document.querySelector('.modal-overlay') ? 'hidden' : '';
+}
 function showModal(html){
   const ov = document.createElement('div');
   ov.className = 'modal-overlay';
+  ov.style.zIndex = ++_modalZ;
   ov.innerHTML = '<div class="modal">'+html+'</div>';
-  ov.addEventListener('click', e => { if(e.target===ov) ov.remove(); });
+  ov.addEventListener('click', e => { if(e.target===ov) closeModal(); });
   document.body.appendChild(ov);
+  _syncModalScroll();
   return ov;
 }
-function closeModal(){ $('.modal-overlay')?.remove(); }
+function closeModal(){
+  const all = document.querySelectorAll('.modal-overlay');
+  all[all.length-1]?.remove();
+  _syncModalScroll();
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.querySelector('.modal-overlay')) closeModal();
+});
 function copyText(t){ navigator.clipboard.writeText(t).then(()=>toast('Đã copy vào clipboard')).catch(()=>toast('Không copy được', true)); }
 
 /* ===== AUTH ===== */
@@ -298,46 +317,78 @@ async function loadPage(){
 }
 
 /* ===== PAGES ===== */
+let statRange = '7d';
 async function pHome(){
   me = await api('GET','/me');
-  const keys = await api('GET','/me/keys');
+  const [keys, stats] = await Promise.all([api('GET','/me/keys'), api('GET','/me/stats?range='+statRange)]);
   const keyCount = (keys.keys||[]).length;
-  const activeKeys = (keys.keys||[]).filter(k=>k.status==='active').length;
+  const activeKeys = (keys.keys||[]).filter(k=>k.state==='Đang dùng').length;
+  // Tổng từ per_model (usage_records, có cả request lỗi) — bucket chỉ để vẽ.
+  const totReq = (stats.per_model||[]).reduce((a,m)=>a+m.requests,0);
+  const totCost = (stats.per_model||[]).reduce((a,m)=>a+m.cost,0);
+  const totTok = (stats.per_model||[]).reduce((a,m)=>a+m.tokens,0);
+  const totErr = (stats.per_model||[]).reduce((a,m)=>a+m.errors,0);
+  const spark = sparklineSVG((stats.buckets||[]).map(b=>b.executions));
+  const rangeBtns = [['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']].map(([v,l])=>
+    '<button class="btn '+(statRange===v?'btn-primary':'btn-secondary')+' btn-sm" onclick="statRange=\''+v+'\';render()">'+l+'</button>').join('');
+  const keyRows = (stats.per_key||[]).slice(0,6).map(t=>{
+    const k = (keys.keys||[]).find(x=>x.id===t.ref);
+    return '<tr><td><span class="mono">'+esc(k ? (k.masked||k.prefix) : t.ref.slice(0,10))+'</span>'+(k&&k.name?'<div class="muted" style="font-size:11px">'+esc(k.name)+'</div>':'')+'</td>'
+      + '<td class="mono">'+fmtInt(t.requests)+'</td>'
+      + '<td class="mono">'+fmtMicro(t.cost)+'</td>'
+      + '<td class="mono">'+fmtInt(t.tokens)+'</td>'
+      + (t.errors ? '<td><span class="badge badge-error">'+fmtInt(t.errors)+'</span></td>' : '<td class="muted">—</td>')
+    + '</tr>';
+  }).join('');
+  const modelRows = (stats.per_model||[]).slice(0,8).map(t=>'<tr><td class="mono" style="font-size:12px">'+esc(t.ref||'—')+'</td>'
+      + '<td class="mono">'+fmtInt(t.requests)+'</td>'
+      + '<td class="mono">'+fmtMicro(t.cost)+'</td>'
+    + '</tr>').join('');
   return '<div class="hero"><div class="hero-ambient"></div>'
     + '<h2>Chào '+esc(me.username)+'.</h2>'
     + '<p class="sub">Mua gói để nhận key, nạp ví qua admin, và bật overflow để chi phí tràn sang ví khi key hết hạn mức.</p>'
     + '<div class="row"><button class="btn btn-primary" onclick="page=\'shop\';render()">Mua gói</button>'
     + '<button class="btn btn-secondary" onclick="page=\'keys\';render()">Xem keys của tôi</button></div>'
   + '</div>'
-  + '<div class="stats">'
+  + '<div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr))">'
     + '<div class="stat" style="--tile-accent:var(--viz-success)"><span class="l">Số dư ví</span><span class="v">'+fmtMicro(me.balance)+'</span></div>'
-    + '<div class="stat" style="--tile-accent:var(--primary-color)"><span class="l">Key hoạt động</span><span class="v">'+fmtInt(activeKeys)+'<span class="muted" style="font-size:14px"> / '+fmtInt(keyCount)+'</span></span></div>'
-    + '<div class="stat" style="--tile-accent:var(--amber-color)"><span class="l">Mã giới thiệu</span><span class="v" style="font-size:18px">'+esc(me.referral_code||'—')+'</span></div>'
-  + '</div>';
+    + '<div class="stat" style="--tile-accent:var(--primary-color)"><span class="l">Key đang dùng</span><span class="v">'+fmtInt(activeKeys)+'<span class="muted" style="font-size:14px"> / '+fmtInt(keyCount)+'</span></span></div>'
+    + '<div class="stat" style="--tile-accent:var(--amber-color)"><span class="l">Request ('+(statRange==='24h'?'24h':statRange==='7d'?'7 ngày':'30 ngày')+')</span><span class="v">'+fmtInt(totReq)+(totErr?'<span class="muted" style="font-size:13px"> · '+fmtInt(totErr)+' lỗi</span>':'')+'</span></div>'
+    + '<div class="stat" style="--tile-accent:var(--viz-failure)"><span class="l">Chi phí đã trừ</span><span class="v">'+fmtMicro(totCost)+'</span></div>'
+  + '</div>'
+  + '<div class="card"><div class="card-head"><h2>Traffic</h2><div style="display:flex;gap:6px;flex-wrap:wrap">'+rangeBtns+'</div></div>'
+    + '<div class="card-pad" style="padding-bottom:0">'
+    + (spark || '<div class="empty">Chưa có request trong khoảng này.</div>')
+    + '<div class="muted" style="font-size:12px;margin-top:6px">'+fmtInt(totTok)+' tokens · mỗi cột một '+(statRange==='24h'?'giờ':'ngày')+'</div>'
+    + '</div></div>'
+  + '<div class="card"><div class="card-head"><h2>Theo key</h2></div>'
+    + '<div class="tbl-scroll"><table><thead><tr><th>Key</th><th>Request</th><th>Chi phí</th><th>Tokens</th><th>Lỗi</th></tr></thead>'
+    + '<tbody>'+(keyRows || '<tr><td colspan="5" class="tbl-empty">Chưa có dữ liệu.</td></tr>')+'</tbody></table></div></div>'
+  + '<div class="card"><div class="card-head"><h2>Theo model</h2></div>'
+    + '<div class="tbl-scroll"><table><thead><tr><th>Model</th><th>Request</th><th>Chi phí</th></tr></thead>'
+    + '<tbody>'+(modelRows || '<tr><td colspan="3" class="tbl-empty">Chưa có dữ liệu.</td></tr>')+'</tbody></table></div></div>';
+}
+// sparkline port từ admin: mảng số → SVG path
+function sparklineSVG(values){
+  const w = 640, h = 90;
+  if (!values || !values.length) return '';
+  const max = Math.max(...values, 1);
+  const step = w / Math.max(values.length-1, 1);
+  const pts = values.map((v,i)=>[i*step, h - 8 - (v/max)*(h-18)]);
+  const line = pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  const area = line + ' L '+w+' '+h+' L 0 '+h+' Z';
+  const last = pts[pts.length-1];
+  const col = 'var(--viz-success)';
+  return '<svg viewBox="0 0 '+w+' '+h+'" style="width:100%;height:'+h+'px;display:block" preserveAspectRatio="none">'
+    + '<path d="'+area+'" fill="'+col+'" opacity=".1"/>'
+    + '<path d="'+line+'" fill="none" stroke="'+col+'" stroke-width="1.8" vector-effect="non-scaling-stroke"/>'
+    + '<circle cx="'+last[0]+'" cy="'+last[1]+'" r="3" fill="'+col+'"/></svg>';
 }
 
 // pkgSummary and pkgDetailRow render what the server already computed. No quota
 // arithmetic happens in this file.
 function pkgMeterClass(percent){
   return percent>=90 ? 'bad' : percent>=70 ? 'warn' : '';
-}
-
-function pkgSummary(packages){
-  if (!packages.length) return '<span class="muted" style="font-size:12px">chưa có gói</span>';
-  return packages.map(p => {
-    const line = p.unlimited
-      ? '<span class="mono" style="font-size:12px">không giới hạn</span>'
-      : '<span class="mono" style="font-size:12px">'+fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+' ('+fmtInt(p.used_percent)+'%)</span>';
-    const meter = p.unlimited ? ''
-      : '<div class="meter"><i class="'+pkgMeterClass(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
-    const when = p.mode === 'rolling'
-      ? 'gia hạn ' + fmtDate(p.next_renewal)
-      : (p.valid_until > 0 ? 'hết hạn ' + fmtDate(p.valid_until) : 'không hạn');
-    return '<div style="margin-bottom:6px">'
-      + '<span class="badge">'+esc(p.dimension)+'</span> <span class="muted" style="font-size:11.5px">'+esc(p.status_label)+' · '+when+'</span>'
-      + '<div>'+line+'</div>' + meter
-    + '</div>';
-  }).join('');
 }
 
 function pkgDetailRow(p){
@@ -357,18 +408,17 @@ function pkgDetailRow(p){
   + '</div>';
 }
 
+let _logKeyState = {key: null, page: 1, outcome: ''};
 async function pKeys(){
   const r = await api('GET','/me/keys');
   const rows = (r.keys||[]).map(k => {
-    // used_percent, remaining and every label come from the server. This page used
-    // to derive them itself, which is how it drifted from the admin view.
     return '<tr>'
-      + '<td><span class="mono">'+esc(k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+'</div></td>'
-      + '<td style="min-width:200px">'+pkgSummary(k.packages||[])+'</td>'
-      + '<td><span class="badge '+(k.state==='Đang dùng'?'badge-success':'badge-warn')+'"><i class="badge-dot"></i>'+esc(k.state||k.status)+'</span><div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
+      + '<td><span class="mono">'+esc(k.masked||k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+'</div></td>'
+      + '<td style="min-width:220px">'+pkgGroupSummary(k.packages||[])+'</td>'
+      + '<td><span class="badge '+stateToneClass(k.state_tone)+'"><i class="badge-dot"></i>'+esc(k.state||k.status)+'</span><div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet?'<span class="badge badge-success">bật</span>':'<span class="badge">tắt</span>')+'</td>'
       + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
-
+        + '<button class="btn btn-ghost btn-sm" onclick="showKeyLogs(\''+k.id+'\',\''+esc((k.masked||k.prefix).replace(/'/g,''))+'\')">Xem log</button>'
         + '<button class="btn btn-ghost btn-sm" onclick="toggleOverflow(\''+k.id+'\','+(!k.overflow_to_wallet)+')">'+(k.overflow_to_wallet?'Tắt':'Bật')+' overflow</button>'
       + '</div></td>'
     + '</tr>';
@@ -379,6 +429,105 @@ async function pKeys(){
     + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có key nào — hãy mua gói đầu tiên.</td></tr>')+'</tbody>'
     + '</table></div></div>';
 }
+// stateToneClass: theo tone server trả (state_tone/status_tone), không match chữ
+function stateToneClass(tone){
+  switch(tone){
+    case 'success': return 'badge-success';
+    case 'warn': return 'badge-warn';
+    case 'danger': return 'badge-danger';
+    default: return 'badge-muted';
+  }
+}
+// pkgGroupSummary: gom theo nhóm cửa sổ — N meter + dòng cửa sổ chặn
+function pkgGroupSummary(packages){
+  if (!packages.length) return '<span class="muted" style="font-size:12px">chưa có gói</span>';
+  const groups = [];
+  const byGid = {};
+  packages.forEach(p=>{
+    const gid = p.group_id || p.id;
+    if (!byGid[gid]){ byGid[gid] = {label:p.group_label||'', members:[]}; groups.push(byGid[gid]); }
+    byGid[gid].members.push(p);
+  });
+  return groups.map(g=>{
+    const blocked = g.members.filter(m=>m.status_tone==='danger'||m.status==='awaiting_renewal');
+    const worst = blocked[0]||null;
+    const head = '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">'
+      + '<span class="badge">'+esc(g.label || (g.members.length>1 ? fmtInt(g.members.length)+' cửa sổ' : g.members[0].mode_label))+'</span>'
+      + (worst ? '<span class="muted" style="font-size:11px">chặn bởi: '+(worst.window_hours>0?'cửa sổ '+fmtInt(worst.window_hours)+'h, mở '+fmtDate(worst.next_renewal):esc(worst.status_label))+'</span>' : '')
+    + '</div>';
+    const meters = g.members.map(p=>{
+      const line = p.unlimited
+        ? '<span class="mono" style="font-size:12px">không giới hạn</span>'
+        : '<span class="mono" style="font-size:12px">'+fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+' ('+fmtInt(p.used_percent)+'%)'+(p.window_hours>0?' · '+fmtInt(p.window_hours)+'h':'')+'</span>';
+      const meter = p.unlimited ? '' : '<div class="meter"><i class="'+pkgMeterClass(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
+      return '<div style="margin:4px 0">'+line+meter+'</div>';
+    }).join('');
+    return '<div style="margin-bottom:8px">'+head+meters+'</div>';
+  }).join('');
+}
+// Modal log theo key: filter + phân trang + chi tiết có chuỗi attempt
+async function showKeyLogs(keyID, keyLabel, pageNo, outcome){
+  _logKeyState = {key: {id:keyID, label:keyLabel}, page: pageNo||1, outcome: outcome===undefined?_logKeyState.outcome:(outcome||'')};
+  try {
+    const q = new URLSearchParams({key_id:keyID, page:_logKeyState.page});
+    if (_logKeyState.outcome) q.set('outcome', _logKeyState.outcome);
+    const r = await api('GET','/me/keys/logs?'+q.toString());
+    const totalPages = Math.max(1, Math.ceil((r.total||0)/25));
+    const rows = (r.logs||[]).map(l=>'<tr>'
+      + '<td class="mono muted" style="font-size:11.5px">'+fmtDate(l.created_at)+'</td>'
+      + '<td class="mono" style="font-size:11.5px">'+esc(l.model||'—')+'</td>'
+      + '<td class="mono">'+fmtInt(l.input_tokens)+' / '+fmtInt(l.output_tokens)+'</td>'
+      + '<td class="mono">'+fmtMicro(l.cost)+'</td>'
+      + '<td class="mono muted" style="font-size:11px">'+(l.latency_ms?fmtInt(l.latency_ms)+'ms':'—')+'</td>'
+      + '<td>'+(l.outcome==='ok'?'<span class="badge badge-success">ok</span>'
+          : l.outcome==='blocked'?'<span class="badge badge-warn">bị chặn</span>'
+          : l.outcome==='canceled'?'<span class="badge">đã hủy</span>'
+          : '<span class="badge badge-error">'+esc(l.error_type||('http '+l.http_status))+'</span>')+'</td>'
+      + '<td>'+(l.request_id?'<button class="btn btn-ghost btn-sm" onclick="keyLogDetail(\''+esc(l.request_id)+'\')">Chi tiết</button>':'')+'</td>'
+    + '</tr>').join('');
+    showModal('<div class="modal-head"><h3>Log: '+esc(keyLabel)+'</h3><button class="close-x" onclick="closeModal()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
+    + '<div class="modal-body">'
+      + '<div class="form-inline" style="margin-bottom:12px">'
+        + '<div class="form-group"><label>Kết quả</label><select onchange="showKeyLogs(\''+keyID+'\',\''+esc(keyLabel).replace(/'/g,'')+'\', 1, this.value)">'
+          + [['','mọi kết quả'],['ok','thành công'],['error','lỗi'],['blocked','bị chặn']].map(([v,l])=>'<option value="'+v+'"'+(v===_logKeyState.outcome?' selected':'')+'>'+l+'</option>').join('')
+        + '</select></div>'
+        + '<span class="muted" style="font-size:12px;margin-left:auto">'+fmtInt(r.total||0)+' log</span>'
+      + '</div>'
+      + '<div class="tbl-scroll"><table>'
+      + '<thead><tr><th>Thời gian</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Latency</th><th>Kết quả</th><th></th></tr></thead>'
+      + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">Chưa có log nào cho key này.</td></tr>')+'</tbody>'
+      + '</table></div>'
+      + '<div class="pager">'
+        + '<button class="btn btn-secondary btn-sm" '+( _logKeyState.page<=1?'disabled':'')+' onclick="showKeyLogs(\''+keyID+'\',\''+esc(keyLabel).replace(/'/g,'')+'\','+(_logKeyState.page-1)+',\''+_logKeyState.outcome+'\')">‹ Trước</button>'
+        + '<span class="mono" style="font-size:12px">'+_logKeyState.page+' / '+totalPages+'</span>'
+        + '<button class="btn btn-secondary btn-sm" '+(_logKeyState.page>=totalPages?'disabled':'')+' onclick="showKeyLogs(\''+keyID+'\',\''+esc(keyLabel).replace(/'/g,'')+'\','+(_logKeyState.page+1)+',\''+_logKeyState.outcome+'\')">Sau ›</button>'
+      + '</div>'
+    + '</div>');
+  } catch(e){ toast(e.message, true); }
+}
+async function keyLogDetail(requestID){
+  try {
+    const d = await api('GET','/me/keys/logs/detail?request_id='+encodeURIComponent(requestID));
+    const l = d.log || {};
+    const att = (d.attempts||[]).map(a=>'<tr>'
+      + '<td class="mono">#'+fmtInt(a.attempt_no)+'</td>'
+      + '<td class="mono" style="font-size:11.5px">'+esc(a.model||'')+'</td>'
+      + '<td class="mono">'+fmtInt(a.input_tokens)+' / '+fmtInt(a.output_tokens)+'</td>'
+      + '<td class="mono">'+fmtMicro(a.cost)+'</td>'
+      + '<td class="mono muted">'+fmtInt(a.latency_ms)+'ms</td>'
+      + '<td>'+(a.outcome==='ok'?'<span class="badge badge-success">ok</span>':'<span class="badge badge-error">'+esc(a.error_type||a.outcome||('http '+a.http_status))+'</span>')+'</td>'
+    + '</tr>').join('');
+    showModal('<div class="modal-head"><h3>Chi tiết request</h3><button class="close-x" onclick="closeModal()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
+    + '<div class="modal-body">'
+      + '<div class="form-row"><div class="form-group"><label>Model</label><div class="mono" style="font-size:12px">'+esc(l.model||'—')+'</div></div>'
+      + '<div class="form-group"><label>Thời gian</label><div class="mono" style="font-size:12px">'+fmtDate(l.created_at)+'</div></div></div>'
+      + '<div class="form-row"><div class="form-group"><label>Tokens</label><div class="mono">'+fmtInt(l.input_tokens)+' in / '+fmtInt(l.output_tokens)+' out</div></div>'
+      + '<div class="form-group"><label>Chi phí</label><div class="mono">'+fmtMicro(l.cost)+'</div></div></div>'
+      + '<div class="card" style="margin:0;box-shadow:none"><div class="card-head"><h2 style="font-size:13.5px">Chuỗi attempt ('+fmtInt((d.attempts||[]).length)+')</h2></div>'
+      + '<div class="tbl-scroll"><table><thead><tr><th>#</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Latency</th><th>Kết quả</th></tr></thead>'
+      + '<tbody>'+(att || '<tr><td colspan="6" class="tbl-empty">Không ghi nhận attempt.</td></tr>')+'</tbody></table></div></div>'
+    + '</div>');
+  } catch(e){ toast(e.message, true); }
 }
 async function toggleOverflow(id, on){
   try { await api('POST','/me/keys/update',{id, overflow_to_wallet: on}); toast('Đã cập nhật'); render(); }
@@ -397,7 +546,7 @@ async function pShop(){
       + '<div class="buy">'
         + '<button class="btn btn-primary btn-block" onclick="buy(\''+p.id+'\',\'new_key\')">Mua key mới</button>'
         + (myKeys.length
-          ? '<select id="rk-'+p.id+'" style="font-size:12.5px;padding:8px 10px">'+myKeys.map(k=>'<option value="'+k.id+'">'+esc(k.prefix)+' '+esc(k.name||'')+'</option>').join('')+'</select>'
+          ? '<select id="rk-'+p.id+'" style="font-size:12.5px;padding:8px 10px">'+myKeys.map(k=>'<option value="'+k.id+'">'+esc(k.masked||k.prefix)+' '+esc(k.name||'')+'</option>').join('')+'</select>'
             + '<button class="btn btn-secondary btn-block" onclick="buy(\''+p.id+'\',\'renew\')">Gia hạn key đã chọn</button>'
           : '')
       + '</div>'
@@ -413,7 +562,7 @@ async function buy(pkgID, kind){
     const r = await api('POST','/me/orders', body);
     if (r.plain_key){
       showModal('<div class="modal-head"><h3>Mua thành công</h3><button class="close-x" onclick="closeModal()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
-      + '<div class="modal-body"><p class="note">Key mới của bạn — lưu lại, có thể xem lại trong mục Keys.</p>'
+      + '<div class="modal-body"><p class="note" style="color:var(--warning-color,var(--error-color));font-weight:600">Đây là lần DUY NHẤT key hiển thị đầy đủ — copy và cất ngay. Sau này chỉ hiện bản mask.</p>'
       + '<div class="reveal">'+esc(r.plain_key)+'</div>'
       + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plain_key)+'\')">Copy key</button></div>');
     } else toast('Gia hạn thành công');
@@ -519,6 +668,23 @@ async function pAccount(){
     + '<div style="border-top:1px solid var(--border-color);margin:20px 0"></div>'
     + '<button class="btn btn-secondary" onclick="logout()">Đăng xuất</button>'
     + '</div></div>';
+}
+async function loadSessions(){
+  try {
+    const r = await api('GET','/me/sessions');
+    const rows = (r.sessions||[]).map(sv=>'<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border-color);flex-wrap:wrap">'
+      + '<span class="mono" style="font-size:11.5px">'+esc(sv.id||'—')+'</span>'
+      + '<span class="muted" style="font-size:11.5px">'+esc(sv.ip||'')+'</span>'
+      + '<span class="muted" style="font-size:11.5px">hết hạn '+fmtDate(sv.expires_at)+'</span>'
+    + '</div>').join('');
+    const el = $('#sess-list');
+    if (el) el.innerHTML = rows || '<span class="muted">Chưa có phiên nào.</span>';
+  } catch(e){ const el = $('#sess-list'); if (el) el.textContent = 'Không tải được danh sách phiên.'; }
+}
+async function logoutOthers(){
+  if (!confirm('Đăng xuất TẤT CẢ phiên khác (kể cả thiết bị đang dùng ở tab khác)?')) return;
+  try { const r = await api('POST','/me/logout-others'); toast('Đã đăng xuất '+fmtInt(r.removed||0)+' phiên khác'); loadSessions(); }
+  catch(e){ toast(e.message, true); }
 }
 async function setPass(){
   try { await api('POST','/me/set-password',{password:$('#acc-pass').value}); toast('Đã đổi mật khẩu'); }

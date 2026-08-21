@@ -13,17 +13,32 @@ import (
 
 // Key state labels the UI renders verbatim. The server owns this vocabulary so
 // the admin page and the portal cannot drift apart, and so nothing is recomputed
-// from raw columns in JavaScript.
+// from raw columns in JavaScript. stateTone maps each label to a badge tone
+// (success|warn|danger|muted) so the UI never matches on label text — i18n on
+// this side cannot break badge colors on the other.
 const (
-	stateActive            = "Active"
-	stateSuspended         = "Suspended"
-	stateRevoked           = "Revoked"
-	stateExpired           = "Expired"
-	stateQuotaExhausted    = "Quota exhausted"
-	stateWaitingRenewal    = "Waiting for renewal"
-	stateNoPackage         = "No quota package"
-	stateInvalidAssignment = "Invalid package assignment"
+	stateActive            = "Đang dùng"
+	stateSuspended         = "Tạm ngưng"
+	stateRevoked           = "Đã thu hồi"
+	stateExpired           = "Hết hạn"
+	stateQuotaExhausted    = "Hết hạn mức"
+	stateWaitingRenewal    = "Chờ gia hạn"
+	stateNoPackage         = "Chưa có gói"
+	stateInvalidAssignment = "Gán gói không hợp lệ"
 )
+
+func stateTone(label string) string {
+	switch label {
+	case stateActive:
+		return "success"
+	case stateWaitingRenewal, stateSuspended, stateNoPackage:
+		return "warn"
+	case stateRevoked, stateExpired, stateQuotaExhausted, stateInvalidAssignment:
+		return "danger"
+	default:
+		return "muted"
+	}
+}
 
 // packageView is one quota package, already reduced to what a screen needs.
 type packageView struct {
@@ -45,6 +60,7 @@ type packageView struct {
 	Priority    int    `json:"priority"`
 	Status      string `json:"status"`
 	StatusLabel string `json:"status_label"`
+	StatusTone  string `json:"status_tone"`
 	GroupID     string `json:"group_id,omitempty"`
 	GroupLabel  string `json:"group_label,omitempty"`
 	UsedPercent int    `json:"used_percent"`
@@ -69,6 +85,7 @@ func toPackageView(pkg store.KeyPackage) packageView {
 		CreatedAt:   pkg.CreatedAt, UpdatedAt: pkg.UpdatedAt, CreatedBy: pkg.CreatedBy,
 		GroupID: pkg.GroupID, GroupLabel: pkg.GroupLabel,
 	}
+	view.StatusTone = stateTone(view.StatusLabel)
 	if !pkg.IsUnlimited() {
 		remaining := pkg.Remaining()
 		view.Remaining = &remaining
@@ -101,7 +118,7 @@ func packageStatusLabel(pkg store.KeyPackage) string {
 	switch pkg.Status {
 	case store.PackageActive:
 		if pkg.IsBlocked() {
-			return "Blocked (hạn mức 0)"
+			return "Bị chặn (hạn mức 0)"
 		}
 		return stateActive
 	case store.PackageExhausted:
@@ -111,9 +128,9 @@ func packageStatusLabel(pkg store.KeyPackage) string {
 	case store.PackageAwaitingRenewal:
 		return stateWaitingRenewal
 	case store.PackageDisabled:
-		return "Disabled"
+		return "Đã tắt"
 	case store.PackageRemoved:
-		return "Removed"
+		return "Đã bỏ"
 	default:
 		return pkg.Status
 	}
@@ -255,6 +272,7 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 		"id": key.ID, "prefix": key.Prefix, "masked": masked, "name": key.Name,
 		"user_id": key.UserID, "user": user,
 		"status": key.Status, "state": keyState(key, packages, now),
+		"state_tone": stateTone(keyState(key, packages, now)),
 		"expires_at": key.ExpiresAt, "overflow_to_wallet": key.OverflowToWallet,
 		"rpm": key.RPM, "allowed_models": key.AllowedModels,
 		"allowed_providers": key.AllowedProviders, "ip_allowlist": key.IPAllowlist,
