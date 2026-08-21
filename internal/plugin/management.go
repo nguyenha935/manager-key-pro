@@ -59,6 +59,9 @@ func managementRegister() ([]byte, error) {
 			// Referral
 			route("GET", "/referral/config"), route("POST", "/referral/config"),
 			route("GET", "/referral/report"),
+			// Upstream account catalog (config import + scheduler.pick harvest)
+			route("GET", "/catalog/accounts"), route("GET", "/catalog/models"),
+			route("GET", "/catalog/providers"),
 			// Logs & audit
 			route("GET", "/logs"), route("GET", "/logs/detail"),
 			route("GET", "/logs/attempts"), route("GET", "/logs/orphans"), route("POST", "/logs/config"),
@@ -166,7 +169,15 @@ func handleManagement(payload []byte) ([]byte, error) {
 	case method == "GET" && path == "/keys/bindings":
 		return mgmtListBindings(queryVal(req, "key_id"))
 	case method == "POST" && path == "/keys/bindings":
-		return mgmtSetBindings(req.Body)
+		return mgmtSetBindings(req.Body, queryVal(req, "force") == "1")
+
+	// ---- Upstream account catalog ----
+	case method == "GET" && path == "/catalog/accounts":
+		return mgmtCatalogAccounts(queryVal(req, "provider"))
+	case method == "GET" && path == "/catalog/models":
+		return mgmtCatalogModels()
+	case method == "GET" && path == "/catalog/providers":
+		return mgmtCatalogProviders()
 
 	// ---- Users ----
 	case method == "GET" && path == "/users":
