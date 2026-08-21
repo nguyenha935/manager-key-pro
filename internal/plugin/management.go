@@ -43,7 +43,7 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/keys/packages"), route("POST", "/keys/packages"),
 			route("POST", "/keys/packages/update"), route("DELETE", "/keys/packages"),
 			route("GET", "/keys/packages/options"),
-			route("GET", "/keys/state"),
+			route("GET", "/keys/state"), route("POST", "/keys/reveal"),
 			// Users
 			route("GET", "/users"), route("POST", "/users"), route("GET", "/users/detail"),
 			route("POST", "/users/recharge"), route("GET", "/users/ledger"),
@@ -158,6 +158,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtSwitchQuota(bodyStr(req, "id"), req.Body)
 	case method == "POST" && path == "/keys/update":
 		return mgmtUpdateKey(req.Body)
+	case method == "POST" && path == "/keys/reveal":
+		return mgmtRevealKey(bodyStr(req, "id"))
 	case method == "GET" && path == "/keys/state":
 		// Normalized per-key view: the UI renders these fields, it does not
 		// recompute quota from raw columns.
@@ -229,7 +231,7 @@ func handleManagement(payload []byte) ([]byte, error) {
 
 	// ---- Data ----
 	case method == "GET" && path == "/usage":
-		return mgmtListUsage()
+		return mgmtListUsage(req)
 	case method == "GET" && path == "/stats":
 		return mgmtStats()
 
@@ -1042,14 +1044,48 @@ func mgmtListOrders() ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{"orders": out})
 }
 
+// mgmtRevealKey decrypts one key so the admin can copy it again. The plaintext
+// is never stored: it is decrypted on demand from key_cipher/key_nonce with the
+// configured encryption_key. Every reveal is written to the audit log.
+func mgmtRevealKey(id string) ([]byte, error) {
+	if id == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id is required"})
+	}
+	key, errKey := app.db.Keys().ByID(id)
+	if errKey != nil {
+		if store.IsNotFound(errKey) {
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "key not found"})
+		}
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
+	}
+	plain, errDec := crypto.DecryptKey(key.KeyCipher, key.KeyNonce, app.secretKey)
+	if errDec != nil {
+		return mgmtJSON(http.StatusConflict, map[string]string{
+			"error": "không giải mã được key — encryption_key hiện tại khác lúc tạo key",
+		})
+	}
+	audit("admin", "key.reveal", key.ID, key.UserID, "{}")
+	return mgmtJSON(http.StatusOK, map[string]any{"id": key.ID, "key": plain})
+}
+
 // ---- Data handlers ----
 
-func mgmtListUsage() ([]byte, error) {
+func mgmtListUsage(req managementRequest) ([]byte, error) {
+	where := ""
+	args := []any{}
+	if keyID := queryVal(req, "key_id"); keyID != "" {
+		where += " AND key_id = ?"
+		args = append(args, keyID)
+	}
+	if userID := queryVal(req, "user_id"); userID != "" {
+		where += " AND user_id = ?"
+		args = append(args, userID)
+	}
 	rows, errQuery := app.db.SQL().Query(`
 		SELECT id, key_id, user_id, COALESCE(provider,''), COALESCE(model,''),
 			COALESCE(requested_name,''), COALESCE(upstream_account,''),
 			input_tokens, output_tokens, cost, COALESCE(source,''), billed, status, created_at
-		FROM usage_records ORDER BY created_at DESC LIMIT 200`)
+		FROM usage_records WHERE 1=1`+where+` ORDER BY created_at DESC LIMIT 200`, args...)
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}
@@ -1480,9 +1516,27 @@ func mgmtPutLogsConfig(body []byte) ([]byte, error) {
 }
 
 func mgmtListAudit(req managementRequest) ([]byte, error) {
+	where := ""
+	args := []any{}
+	if keyID := queryVal(req, "key_id"); keyID != "" {
+		where += " AND key_id = ?"
+		args = append(args, keyID)
+	}
+	if userID := queryVal(req, "user_id"); userID != "" {
+		where += " AND user_id = ?"
+		args = append(args, userID)
+	}
+	if actor := queryVal(req, "actor"); actor != "" {
+		where += " AND actor = ?"
+		args = append(args, actor)
+	}
+	if action := queryVal(req, "action"); action != "" {
+		where += " AND action LIKE ?"
+		args = append(args, action+"%")
+	}
 	rows, errQuery := app.db.SQL().Query(`
 		SELECT id, COALESCE(user_id,''), COALESCE(key_id,''), actor, action, detail, created_at
-		FROM audit_log ORDER BY created_at DESC LIMIT 200`)
+		FROM audit_log WHERE 1=1`+where+` ORDER BY created_at DESC LIMIT 200`, args...)
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}

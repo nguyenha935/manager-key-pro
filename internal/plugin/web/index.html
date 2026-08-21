@@ -759,6 +759,10 @@ async function keyDetail(id){
     ]);
     showModal(modalHead('Key '+esc(k.masked || k.prefix))
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:14px">'
+      + '<div class="panel" style="padding:16px">'
+        + '<div class="form-group"><label>Key (bản mask)</label><div class="mono" style="font-size:13px">'+esc(k.masked || k.prefix || '—')+'</div></div>'
+        + '<div class="form-group"><label>Copy lại key</label><div id="kd-reveal-box">'+revealBoxHTML(k.id)+'</div></div>'
+      + '</div>'
       + '<div class="panel" style="padding:16px"><div class="form-row">'
         + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
         + pickerSelectHTML('kd-user', 'User sở hữu', k.user_id, userPick.opts)
@@ -954,14 +958,58 @@ async function doCreateKey(){
     closeModal();
     showModal(modalHead('Key đã tạo')
     + '<div class="modal-body">'
-      + '<p class="note" style="color:var(--warning-color,var(--error-color));font-weight:600">Đây là lần DUY NHẤT key hiển thị đầy đủ — copy và cất ngay. Hệ thống chỉ còn lưu bản mask sk-xxx******abcd.</p>'
+      + '<p class="note" style="color:var(--warning-color,var(--error-color));font-weight:600">Copy và cất ngay. Sau này vẫn có thể lấy lại: mở Keys → Chi tiết → \'Hiện &amp; copy lại key\' (mỗi lần đều ghi Audit).</p>'
       + '<div class="reveal-box">'+esc(r.plain_key)+'</div>'
       + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plain_key)+'\')">Copy key</button>'
     + '</div>');
     navigate('keys');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-function copyText(t){ navigator.clipboard.writeText(t).then(()=>toast('Đã copy vào clipboard')).catch(()=>toast('Không copy được', true)); }
+function copyText(t){
+  // navigator.clipboard chỉ tồn tại trong secure context (https / localhost).
+  // Panel CPA mở qua http://IP:8317 thì không có — nên phải có đường lùi.
+  if (navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(t).then(()=>toast('Đã copy vào clipboard')).catch(()=>fallbackCopy(t));
+    return;
+  }
+  fallbackCopy(t);
+}
+function fallbackCopy(t){
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly','');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    toast(ok ? 'Đã copy vào clipboard' : 'Không copy được — hãy bôi đen và copy tay', !ok);
+  } catch(e){ toast('Không copy được — hãy bôi đen và copy tay', true); }
+}
+async function revealKey(id){
+  try {
+    const r = await apiPost('/keys/reveal', {id: id});
+    const box = $('#kd-reveal-box');
+    if (box){
+      box.innerHTML = '<div class="reveal-box" id="kd-plain" style="user-select:all">'+esc(r.key)+'</div>'
+        + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
+        + '<button class="btn btn-primary btn-sm" onclick="copyText($(\'#kd-plain\').textContent)">Copy key</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="hideRevealed(\''+id+'\')">Ẩn lại</button>'
+        + '</div>'
+        + '<p class="note" style="margin-top:6px">Mỗi lần hiện key đều được ghi vào Audit.</p>';
+    }
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+function hideRevealed(id){
+  const box = $('#kd-reveal-box');
+  if (box) box.innerHTML = revealBoxHTML(id);
+}
+function revealBoxHTML(id){
+  return '<button class="btn btn-secondary btn-sm" onclick="revealKey(\''+id+'\')">Hiện & copy lại key</button>'
+    + '<div class="hint" style="margin-top:6px">Key được giải mã theo yêu cầu từ bản mã trong DB — cần đúng encryption_key.</div>';
+}
 function renewKey(id){
   showModal(modalHead('Gia hạn key')
   + '<div class="modal-body">'
@@ -1343,6 +1391,119 @@ async function saveFx(){
 }
 
 /* ===== SYSTEM ===== */
+function logOutcomeBadge(l){
+  const o = (l && (l.outcome || '')) || '';
+  if (o === 'ok') return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
+  if (o === 'failed' || o === 'error'){
+    const why = (l.error_type || l.error_code || (l.upstream_status ? 'HTTP ' + l.upstream_status : 'lỗi'));
+    return '<span class="badge badge-error">Thất bại · ' + esc(why) + '</span>';
+  }
+  if (o === 'blocked')  return '<span class="badge badge-warn">Bị chặn</span>';
+  if (o === 'partial')  return '<span class="badge badge-warn">Dở dang</span>';
+  if (o === 'pending' || o === '') return '<span class="badge">Đang chờ</span>';
+  return '<span class="badge">' + esc(o) + '</span>';
+}
+function logModeBadge(mode){
+  if (mode === 'full')       return '<span class="badge badge-error">full</span>';
+  if (mode === 'error_only') return '<span class="badge badge-warn">error</span>';
+  return '<span class="badge">std</span>';
+}
+function logFilterQuery(){
+  const p = new URLSearchParams();
+  p.set('page', logState.page);
+  p.set('page_size', logState.pageSize);
+  ['from','to','key_id','model','outcome','request_id'].forEach(k => {
+    const v = (logState[k] || '').trim();
+    if (v) p.set(k, v);
+  });
+  return p.toString();
+}
+function applyLogFilter(){
+  logState.page = 1;
+  logState.from       = $('#lf-from').value;
+  logState.to         = $('#lf-to').value;
+  logState.key_id     = $('#lf-key').value;
+  logState.model      = $('#lf-model').value;
+  logState.outcome    = $('#lf-outcome').value;
+  logState.request_id = $('#lf-req').value;
+  navigate('system');
+}
+function resetLogFilter(){
+  logState = {page:1, pageSize:logState.pageSize, from:'', to:'', key_id:'', model:'', outcome:'', request_id:''};
+  navigate('system');
+}
+function logPage(delta){
+  const next = logState.page + delta;
+  if (next < 1) return;
+  logState.page = next;
+  navigate('system');
+}
+async function sysLogs(){
+  const r = await apiGet('/logs?' + logFilterQuery());
+  const logs = r.logs || [];
+  const total = r.total || 0;
+  const pages = Math.max(1, Math.ceil(total / logState.pageSize));
+  const rows = logs.map(l => '<tr>'
+    + '<td class="mono muted" style="font-size:11.5px">' + fmtShortDate(l.created_at) + '</td>'
+    + '<td>' + logModeBadge(l.mode) + '</td>'
+    + '<td class="mono" style="font-size:11px">' + esc(l.key_masked || l.key_id || '—') + '</td>'
+    + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
+      + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
+    + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
+    + '<td class="mono">' + fmtMicro(l.cost||0) + '</td>'
+    + '<td class="mono muted" style="font-size:11px">' + esc(l.upstream_account || '—') + '</td>'
+    + '<td>' + logOutcomeBadge(l) + '</td>'
+    + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
+  + '</tr>').join('');
+  const opt = (v, label) => '<option value="' + v + '"' + (logState.outcome === v ? ' selected' : '') + '>' + label + '</option>';
+  return '<div class="section">'
+    + '<div class="panel"><div class="panel-title">Chế độ log — hiện tại: <span class="badge badge-warn" style="vertical-align:2px">' + esc(r.global_mode || 'standard') + '</span></div>'
+      + '<div class="form-inline">'
+        + '<div class="form-group"><label>Toàn cục</label><select id="lg-mode">'
+          + ['standard','full','error_only'].map(m => '<option value="' + m + '"' + (r.global_mode === m ? ' selected' : '') + '>' + m + '</option>').join('')
+        + '</select></div>'
+        + '<div class="form-group"><label>Full TTL (giờ)</label><input id="lg-ttl" type="number" value="' + (r.full_retention_hours || 24) + '" style="width:90px"></div>'
+        + '<button class="btn btn-primary" onclick="saveLogConfig()">Lưu</button>'
+      + '</div>'
+      + '<div class="form-inline" style="margin-top:12px">'
+        + '<div class="form-group grow"><label>Override cho 1 key (trống = theo toàn cục)</label><input id="lg-key" placeholder="key_id"></div>'
+        + '<div class="form-group"><label>Chế độ</label><select id="lg-keymode"><option value="">theo toàn cục</option><option value="full">full</option><option value="standard">standard</option><option value="error_only">error_only</option></select></div>'
+        + '<button class="btn btn-secondary" onclick="saveKeyLogMode()">Đặt</button>'
+      + '</div>'
+    + '</div>'
+    + '<div class="panel"><div class="panel-title">Lọc log</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Từ ngày</label><input id="lf-from" type="date" value="' + esc(logState.from) + '"></div>'
+        + '<div class="form-group"><label>Đến ngày</label><input id="lf-to" type="date" value="' + esc(logState.to) + '"></div>'
+      + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Key ID</label><input id="lf-key" value="' + esc(logState.key_id) + '" placeholder="key_..."></div>'
+        + '<div class="form-group"><label>Model</label><input id="lf-model" value="' + esc(logState.model) + '" placeholder="claude-..."></div>'
+      + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Kết quả</label><select id="lf-outcome">'
+          + opt('', 'Tất cả') + opt('ok', 'Thành công') + opt('failed', 'Thất bại') + opt('blocked', 'Bị chặn')
+        + '</select></div>'
+        + '<div class="form-group"><label>Request ID</label><input id="lf-req" value="' + esc(logState.request_id) + '" placeholder="uuid"></div>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+        + '<button class="btn btn-primary" onclick="applyLogFilter()">Áp dụng</button>'
+        + '<button class="btn btn-secondary" onclick="resetLogFilter()">Xoá lọc</button>'
+      + '</div>'
+    + '</div>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Tài khoản</th><th>Kết quả</th><th></th></tr></thead>'
+    + '<tbody>' + (rows || '<tr><td colspan="9" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
+    + '</table></div></div>'
+    + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
+      + '<span class="muted" style="font-size:12px">Tổng ' + fmtInt(total) + ' dòng · trang ' + fmtInt(logState.page) + '/' + fmtInt(pages) + '</span>'
+      + '<div style="display:flex;gap:8px">'
+        + '<button class="btn btn-secondary btn-sm"' + (logState.page <= 1 ? ' disabled' : '') + ' onclick="logPage(-1)">Trước</button>'
+        + '<button class="btn btn-secondary btn-sm"' + (logState.page >= pages ? ' disabled' : '') + ' onclick="logPage(1)">Sau</button>'
+      + '</div>'
+    + '</div>'
+  + '</div>';
+}
 async function renderSystem(){
   const tabs = [['logs','Log'],['audit','Audit'],['referral','Affiliate'],['backup','Backup & Config']];
   let body = '';
