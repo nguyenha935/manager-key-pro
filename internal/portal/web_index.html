@@ -368,7 +368,7 @@ async function pKeys(){
       + '<td><span class="badge '+(k.state==='Đang dùng'?'badge-success':'badge-warn')+'"><i class="badge-dot"></i>'+esc(k.state||k.status)+'</span><div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet?'<span class="badge badge-success">bật</span>':'<span class="badge">tắt</span>')+'</td>'
       + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
-        + '<button class="btn btn-secondary btn-sm" onclick="reveal(\''+k.id+'\')">Xem key</button>'
+
         + '<button class="btn btn-ghost btn-sm" onclick="toggleOverflow(\''+k.id+'\','+(!k.overflow_to_wallet)+')">'+(k.overflow_to_wallet?'Tắt':'Bật')+' overflow</button>'
       + '</div></td>'
     + '</tr>';
@@ -379,14 +379,6 @@ async function pKeys(){
     + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có key nào — hãy mua gói đầu tiên.</td></tr>')+'</tbody>'
     + '</table></div></div>';
 }
-async function reveal(id){
-  try {
-    const r = await api('POST','/me/keys/reveal',{id});
-    showModal('<div class="modal-head"><h3>Plain key</h3><button class="close-x" onclick="closeModal()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
-    + '<div class="modal-body"><p class="note">Có thể xem lại key này bất cứ lúc nào.</p>'
-    + '<div class="reveal">'+esc(r.plain_key)+'</div>'
-    + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plain_key)+'\')">Copy key</button></div>');
-  } catch(e){ toast(e.message, true); }
 }
 async function toggleOverflow(id, on){
   try { await api('POST','/me/keys/update',{id, overflow_to_wallet: on}); toast('Đã cập nhật'); render(); }

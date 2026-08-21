@@ -647,7 +647,7 @@ async function keyDetail(id){
       + '<td class="mono">'+fmtInt(b.priority)+'</td>'
       + '<td><button class="btn btn-secondary btn-sm" onclick="delBinding('+b.id+')">Xoá</button></td>'
       + '</tr>').join('');
-    showModal(modalHead('Key '+esc(k.prefix))
+    showModal(modalHead('Key '+esc(k.masked || k.prefix))
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:14px">'
       + '<div class="panel" style="padding:16px"><div class="form-row">'
         + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
@@ -670,7 +670,7 @@ async function keyDetail(id){
         + '<div class="form-group"><label>Trạng thái</label><span class="badge '+stateBadgeClass(k.state)+'" style="margin-top:6px">'+esc(k.state||k.status)+'</span></div>'
       + '</div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
-      + '<button class="btn btn-secondary" onclick="revealKey(\''+k.id+'\')">Xem key</button>'
+
       + '<button class="btn btn-danger" onclick="deleteKey(\''+k.id+'\')">Xóa</button></div>'
       + '</div>'
       + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gói hạn mức ('+fmtInt(packages.length)+')</div>'
@@ -769,12 +769,12 @@ async function renderKeys(){
       : k.status==='expired' ? '<span class="badge badge-error"><i class="badge-dot"></i>expired</span>'
       : '<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>';
     return '<tr>'
-      + '<td><span class="mono">'+esc(k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div></td>'
+      + '<td><span class="mono">'+esc(k.masked || k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div></td>'
       + '<td>'+badge+'<div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet ? '<span class="badge badge-success">bật</span>' : '<span class="badge">tắt</span>')+'</td>'
       + '<td><div class="actions">'
         + '<button class="btn btn-primary btn-sm" onclick="keyDetail(\''+k.id+'\')">Chi tiết</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="revealKey(\''+k.id+'\')">Xem</button>'
+
         + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
         + '<button class="btn btn-danger btn-sm" onclick="deleteKey(\''+k.id+'\')">Xóa</button>'
       + '</div></td>'
@@ -848,17 +848,6 @@ async function doCreateKey(){
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 function copyText(t){ navigator.clipboard.writeText(t).then(()=>toast('Đã copy vào clipboard')).catch(()=>toast('Không copy được', true)); }
-async function revealKey(id){
-  try {
-    const r = await apiPost('/keys/reveal', {id});
-    showModal(modalHead('Plain key')
-    + '<div class="modal-body">'
-      + '<p class="note">Mỗi lần xem đều được ghi audit.</p>'
-      + '<div class="reveal-box">'+esc(r.plain_key)+'</div>'
-      + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plain_key)+'\')">Copy key</button>'
-    + '</div>');
-  } catch(e){ toast('Lỗi: '+e.message, true); }
-}
 function renewKey(id){
   showModal(modalHead('Gia hạn key')
   + '<div class="modal-body">'

@@ -81,7 +81,6 @@ func (s *Server) Start() {
 	mux.HandleFunc("POST /auth/telegram", s.handleTelegramLogin)
 	mux.HandleFunc("GET /me", s.handleMe)
 	mux.HandleFunc("GET /me/keys", s.handleMyKeys)
-	mux.HandleFunc("POST /me/keys/reveal", s.handleMyKeyReveal)
 	mux.HandleFunc("POST /me/keys/update", s.handleMyKeyUpdate)
 	mux.HandleFunc("GET /me/wallet", s.handleMyWallet)
 	mux.HandleFunc("GET /me/usage", s.handleMyUsage)

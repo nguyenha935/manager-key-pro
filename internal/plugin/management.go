@@ -32,7 +32,7 @@ func managementRegister() ([]byte, error) {
 		"routes": []map[string]string{
 			// Keys
 			route("GET", "/keys"), route("POST", "/keys"), route("DELETE", "/keys"),
-			route("GET", "/keys/detail"), route("POST", "/keys/reveal"),
+			route("GET", "/keys/detail"),
 			route("POST", "/keys/renew"), route("POST", "/keys/quota"),
 			route("POST", "/keys/update"),
 			route("GET", "/keys/bindings"), route("POST", "/keys/bindings"),
@@ -143,8 +143,6 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtGetKey(queryVal(req, "id"))
 	case method == "DELETE" && path == "/keys":
 		return mgmtDeleteKey(queryVal(req, "id"))
-	case method == "POST" && path == "/keys/reveal":
-		return mgmtRevealKey(bodyStr(req, "id"))
 	case method == "POST" && path == "/keys/renew":
 		return mgmtRenewKey(bodyStr(req, "id"), req.Body)
 	case method == "POST" && path == "/keys/quota":
@@ -323,7 +321,7 @@ func mgmtBinary(status int, contentType string, body []byte) ([]byte, error) {
 
 func mgmtListKeys() ([]byte, error) {
 	rows, errQuery := app.db.SQL().Query(`
-		SELECT id, user_id, prefix, name, status, quota_kind, quota_scope,
+		SELECT id, user_id, prefix, COALESCE(last4,''), name, status, quota_kind, quota_scope,
 			quota_amount, quota_used, expires_at, overflow_to_wallet, rpm,
 			plan_type, COALESCE(window_hours,0),
 			COALESCE(period_start,0), COALESCE(period_end,0),
@@ -337,6 +335,8 @@ func mgmtListKeys() ([]byte, error) {
 		ID               string `json:"id"`
 		UserID           string `json:"user_id"`
 		Prefix           string `json:"prefix"`
+		Last4            string `json:"-"`
+		Masked           string `json:"masked"`
 		Name             string `json:"name"`
 		Status           string `json:"status"`
 		QuotaKind        string `json:"quota_kind"`
@@ -356,12 +356,13 @@ func mgmtListKeys() ([]byte, error) {
 	var out []row
 	for rows.Next() {
 		var r row
-		if errScan := rows.Scan(&r.ID, &r.UserID, &r.Prefix, &r.Name, &r.Status,
+		if errScan := rows.Scan(&r.ID, &r.UserID, &r.Prefix, &r.Last4, &r.Name, &r.Status,
 			&r.QuotaKind, &r.QuotaScope, &r.QuotaAmount, &r.QuotaUsed, &r.ExpiresAt,
 			&r.OverflowToWallet, &r.RPM, &r.PlanType, &r.WindowHours,
 			&r.PeriodStart, &r.PeriodEnd, &r.CreatedAt, &r.LastUsedAt); errScan != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errScan.Error()})
 		}
+		r.Masked = crypto.Mask(r.Prefix, r.Last4)
 		out = append(out, r)
 	}
 	if out == nil {
@@ -494,24 +495,6 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 		"quota_kind": k.QuotaKind, "quota_amount": k.QuotaAmount,
 		"plan_type": k.PlanType, "window_hours": k.WindowHours,
 		"expires_at": k.ExpiresAt,
-	})
-}
-
-func mgmtRevealKey(id string) ([]byte, error) {
-	k, errKey := app.db.Keys().ByID(id)
-	if errKey != nil {
-		if store.IsNotFound(errKey) {
-			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "key not found"})
-		}
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
-	}
-	plain, errDec := crypto.DecryptKey(k.KeyCipher, k.KeyNonce, app.secretKey)
-	if errDec != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "decrypt failed — encryption_key may have changed"})
-	}
-	audit("admin", "key.reveal", k.ID, k.UserID, "{}")
-	return mgmtJSON(http.StatusOK, map[string]any{
-		"id": k.ID, "plain_key": plain, "prefix": k.Prefix,
 	})
 }
 
