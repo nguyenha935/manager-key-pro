@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
@@ -68,6 +69,7 @@ func managementRegister() ([]byte, error) {
 			// Logs & audit
 			route("GET", "/logs"), route("GET", "/logs/detail"),
 			route("GET", "/logs/attempts"), route("GET", "/logs/orphans"), route("POST", "/logs/config"),
+			route("GET", "/logs/config"), route("PUT", "/logs"), route("DELETE", "/logs"),
 			route("GET", "/audit"),
 			// Backup / restore / settings
 			route("GET", "/backup"), route("POST", "/restore"),
@@ -253,8 +255,14 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtListOrphanUsage(req)
 	case method == "GET" && path == "/logs/detail":
 		return mgmtLogDetail(req)
+	case method == "GET" && path == "/logs/config":
+		return mgmtGetLogsConfig()
 	case method == "POST" && path == "/logs/config":
 		return mgmtPutLogsConfig(req.Body)
+	case method == "PUT" && path == "/logs":
+		return mgmtLogRedact(req)
+	case method == "DELETE" && path == "/logs":
+		return mgmtLogDelete(req)
 	case method == "GET" && path == "/audit":
 		return mgmtListAudit(req)
 
@@ -1272,94 +1280,97 @@ func mgmtReferralReport() ([]byte, error) {
 // ---- Logs & audit handlers ----
 
 func mgmtListLogs(req managementRequest) ([]byte, error) {
-	keyID := queryVal(req, "key_id")
-	userID := queryVal(req, "user_id")
-	mode := queryVal(req, "mode")
-	provider := queryVal(req, "provider")
-	model := queryVal(req, "model")
-	status := queryVal(req, "status")
-	q := `SELECT l.id, COALESCE(l.key_id,''), COALESCE(l.user_id,''), l.mode,
-		COALESCE(l.model,''), COALESCE(l.alias,''), COALESCE(l.alias_model,''),
-		l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
-		l.cost, COALESCE(l.source,''), COALESCE(l.status,''),
-		COALESCE(l.error_code,''), COALESCE(l.upstream_status,0), COALESCE(l.provider,''),
-		COALESCE(l.upstream_account,''), COALESCE(l.attempt,0), COALESCE(l.purge_after,0), l.created_at
-		FROM request_logs l`
-	var conds []string
-	var args []any
-	if keyID != "" {
-		conds = append(conds, "l.key_id = ?")
-		args = append(args, keyID)
+	page, errPage := strconv.Atoi(queryVal(req, "page"))
+	if errPage != nil || page <= 0 {
+		page = 1
 	}
-	if userID != "" {
-		conds = append(conds, "l.user_id = ?")
-		args = append(args, userID)
+	pageSize, errSize := strconv.Atoi(queryVal(req, "page_size"))
+	if errSize != nil || pageSize <= 0 {
+		pageSize = 50
 	}
-	if mode != "" {
-		conds = append(conds, "l.mode = ?")
-		args = append(args, mode)
+	fromMillis := int64(0)
+	if from := queryVal(req, "from"); from != "" {
+		if parsed, errParse := strconv.ParseInt(from, 10, 64); errParse == nil {
+			fromMillis = parsed
+		}
 	}
-	if provider != "" {
-		conds = append(conds, "l.provider = ?")
-		args = append(args, provider)
+	toMillis := int64(0)
+	if to := queryVal(req, "to"); to != "" {
+		if parsed, errParse := strconv.ParseInt(to, 10, 64); errParse == nil {
+			toMillis = parsed
+		}
 	}
-	if model != "" {
-		conds = append(conds, "(l.model LIKE ? OR l.alias LIKE ?)")
-		args = append(args, "%"+model+"%", "%"+model+"%")
+	logs, total, errList := app.db.RequestLogs().ListPaged(store.ListPagedInput{
+		Page: page, PageSize: pageSize,
+		KeyID:      queryVal(req, "key_id"),
+		UserID:     queryVal(req, "user_id"),
+		Mode:       queryVal(req, "mode"),
+		Provider:   queryVal(req, "provider"),
+		Model:      queryVal(req, "model"),
+		Outcome:    queryVal(req, "outcome"),
+		Status:     queryVal(req, "status"),
+		RequestID:  queryVal(req, "request_id"),
+		TraceID:    queryVal(req, "trace_id"),
+		Account:    queryVal(req, "upstream_account"),
+		FromMillis: fromMillis, ToMillis: toMillis,
+	})
+	if errList != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 	}
-	if status != "" {
-		conds = append(conds, "l.status = ?")
-		args = append(args, status)
-	}
-	if len(conds) > 0 {
-		q += " WHERE " + strings.Join(conds, " AND ")
-	}
-	q += " ORDER BY l.created_at DESC LIMIT 200"
-	rows, errQuery := app.db.SQL().Query(q, args...)
-	if errQuery != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
-	}
-	defer rows.Close()
 	type row struct {
 		ID                  int64  `json:"id"`
+		RequestID           string `json:"request_id"`
+		TraceID             string `json:"trace_id"`
 		KeyID               string `json:"key_id"`
+		KeyMasked           string `json:"key_masked"`
 		UserID              string `json:"user_id"`
 		Mode                string `json:"mode"`
 		Model               string `json:"model"`
 		Alias               string `json:"alias"`
-		AliasModel          string `json:"alias_model"`
 		InputTokens         int64  `json:"input_tokens"`
 		OutputTokens        int64  `json:"output_tokens"`
 		CacheReadTokens     int64  `json:"cache_read_tokens"`
 		CacheCreationTokens int64  `json:"cache_creation_tokens"`
 		Cost                int64  `json:"cost"`
 		Source              string `json:"source"`
-		Status              string `json:"status"`
+		Outcome             string `json:"outcome"`
+		HTTPStatus          int    `json:"upstream_status"`
+		ErrorType           string `json:"error_type"`
 		ErrorCode           string `json:"error_code"`
-		UpstreamStatus      int    `json:"upstream_status"`
 		Provider            string `json:"provider"`
 		UpstreamAccount     string `json:"upstream_account"`
-		Attempt             int    `json:"attempt"`
-		PurgeAfter          int64  `json:"purge_after"`
+		BaseURL             string `json:"base_url"`
+		LatencyMs           int64  `json:"latency_ms"`
+		TTFTMs              int64  `json:"ttft_ms"`
+		KeyPackageID        string `json:"key_package_id"`
 		CreatedAt           int64  `json:"created_at"`
 	}
-	var out []row
-	for rows.Next() {
-		var r row
-		if errScan := rows.Scan(&r.ID, &r.KeyID, &r.UserID, &r.Mode,
-			&r.Model, &r.Alias, &r.AliasModel,
-			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens,
-			&r.Cost, &r.Source, &r.Status,
-			&r.ErrorCode, &r.UpstreamStatus, &r.Provider,
-			&r.UpstreamAccount, &r.Attempt, &r.PurgeAfter, &r.CreatedAt); errScan != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errScan.Error()})
-		}
-		out = append(out, r)
+	out := make([]row, 0, len(logs))
+	for _, lg := range logs {
+		out = append(out, row{
+			ID: lg.ID, RequestID: lg.RequestID, TraceID: lg.TraceID,
+			KeyID: lg.KeyID, KeyMasked: lg.KeyMasked, UserID: lg.UserID, Mode: lg.Mode,
+			Model: lg.ModelServed, Alias: lg.Alias,
+			InputTokens: lg.InputTokens, OutputTokens: lg.OutputTokens,
+			CacheReadTokens: lg.CacheReadTokens, CacheCreationTokens: lg.CacheCreationTokens,
+			Cost: lg.Cost, Outcome: lg.Outcome,
+			HTTPStatus: lg.HTTPStatus, ErrorType: lg.ErrorType, ErrorCode: lg.ErrorCode,
+			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
+			BaseURL: lg.BaseURL, LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
+			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,
+		})
 	}
-	if out == nil {
-		out = []row{}
-	}
-	return mgmtJSON(http.StatusOK, map[string]any{"logs": out})
+	// R10 fix: the UI reads the effective config from this same response —
+	// previously global_mode was missing so the select always showed
+	// "standard" right after saving "full".
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"logs":                 out,
+		"total":                total,
+		"page":                 page,
+		"page_size":            pageSize,
+		"global_mode":          app.db.Settings().Get(store.SettingGlobalLogMode),
+		"full_retention_hours": app.db.Settings().GetInt(store.SettingFullRetentionHours, 24),
+	})
 }
 
 // mgmtLogDetail returns one log row including full-mode context/response.
@@ -1524,4 +1535,73 @@ func referralOnRecharge(userID string, amount int64, refID string) {
 	if app != nil && app.onRecharge != nil {
 		app.onRecharge(userID, amount, refID)
 	}
+}
+
+// mgmtGetLogsConfig returns exactly the fields the log page's config badge
+// reads. mgmtListLogs also carries them now, but a dedicated endpoint keeps
+// the config read cheap and UI-independent.
+func mgmtGetLogsConfig() ([]byte, error) {
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"global_mode":          app.db.Settings().Get(store.SettingGlobalLogMode),
+		"full_retention_hours": app.db.Settings().GetInt(store.SettingFullRetentionHours, 24),
+	})
+}
+
+// mgmtLogRedact blanks the sensitive payloads of one log row (R12). The row
+// itself survives: attempts and accounting point at it.
+func mgmtLogRedact(req managementRequest) ([]byte, error) {
+	id := queryVal(req, "id")
+	if id == "" {
+		id = bodyStr(req, "id")
+	}
+	if id == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id required"})
+	}
+	res, errExec := app.db.SQL().Exec(`
+		UPDATE request_logs SET
+			request_context = NULL, response_body = NULL, upstream_body = NULL,
+			error_message = NULL, client_ip = NULL
+		WHERE id = ?`, id)
+	if errExec != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return mgmtJSON(http.StatusNotFound, map[string]string{"error": "log not found"})
+	}
+	audit("admin", "log.redact", "", "", fmt.Sprintf(`{"id":%q}`, id))
+	return mgmtJSON(http.StatusOK, map[string]any{"id": id, "status": "redacted"})
+}
+
+// mgmtLogDelete removes rows: one by id, or everything created before a
+// timestamp. request_attempts rows survive — their FK is ON DELETE SET NULL,
+// keeping token/cost history while dropping the content rows.
+func mgmtLogDelete(req managementRequest) ([]byte, error) {
+	if id := queryVal(req, "id"); id != "" {
+		res, errExec := app.db.SQL().Exec(`DELETE FROM request_logs WHERE id = ?`, id)
+		if errExec != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "log not found"})
+		}
+		audit("admin", "log.delete", "", "", fmt.Sprintf(`{"id":%q}`, id))
+		return mgmtJSON(http.StatusOK, map[string]any{"id": id, "deleted": affected})
+	}
+	before := queryVal(req, "before")
+	if before == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id or before required"})
+	}
+	ts, errParse := strconv.ParseInt(before, 10, 64)
+	if errParse != nil || ts <= 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "before must be epoch millis"})
+	}
+	res, errExec := app.db.SQL().Exec(`DELETE FROM request_logs WHERE created_at < ?`, ts)
+	if errExec != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
+	}
+	affected, _ := res.RowsAffected()
+	audit("admin", "log.delete_before", "", "", fmt.Sprintf(`{"before":%d,"deleted":%d}`, ts, affected))
+	return mgmtJSON(http.StatusOK, map[string]any{"before": ts, "deleted": affected})
 }

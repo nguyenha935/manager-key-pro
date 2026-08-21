@@ -1,0 +1,268 @@
+package store
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ListPagedInput carries every filter the log page supports. Zero values mean
+// "no filter"; page is 1-based; page_size is clamped to [1,200].
+type ListPagedInput struct {
+	Page       int
+	PageSize   int
+	KeyID      string
+	UserID     string
+	Mode       string
+	Provider   string
+	Model      string // LIKE against model/alias
+	Outcome    string
+	Status     string // legacy v2 status column
+	RequestID  string
+	TraceID    string
+	Account    string // upstream_account
+	FromMillis int64  // created_at >=
+	ToMillis   int64  // created_at <
+}
+
+// PagedLog is one row of the paged log view plus the server-computed display
+// fields. KeyMasked and BaseURL are joined/computed here so no UI ever glues
+// key parts or account metadata together itself (design §R11).
+type PagedLog struct {
+	RequestLog
+	KeyMasked string
+	BaseURL   string
+	// UpstreamAccount is the normalized account id the BaseURL resolved
+	// through; the view shows it when no catalog row exists yet.
+	UpstreamAccount string
+}
+
+// ListPaged returns one page of logs, newest first, with the total row count
+// for the same filter set.
+func (r *RequestLogsRepo) ListPaged(in ListPagedInput) ([]PagedLog, int64, error) {
+	where, args := logPageConds(in)
+	cond := ""
+	if len(where) > 0 {
+		cond = " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int64
+	if errCount := r.db.sql.QueryRow(
+		`SELECT COUNT(*) FROM request_logs l`+cond, args...).Scan(&total); errCount != nil {
+		return nil, 0, fmt.Errorf("count logs: %w", errCount)
+	}
+	if in.PageSize <= 0 || in.PageSize > 200 {
+		in.PageSize = 50
+	}
+	if in.Page <= 0 {
+		in.Page = 1
+	}
+	offset := (in.Page - 1) * in.PageSize
+	query := `SELECT ` + pagedLogColumns + `
+		FROM request_logs l
+		LEFT JOIN keys k ON k.id = l.key_id` + cond + `
+		ORDER BY l.created_at DESC, l.id DESC
+		LIMIT ? OFFSET ?`
+	rows, errQuery := r.db.sql.Query(query, append(args, in.PageSize, offset)...)
+	if errQuery != nil {
+		return nil, 0, fmt.Errorf("query logs page: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]PagedLog, 0, in.PageSize)
+	for rows.Next() {
+		var item PagedLog
+		if errScan := scanPagedLog(rows, &item); errScan != nil {
+			return nil, 0, fmt.Errorf("scan log page: %w", errScan)
+		}
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, 0, fmt.Errorf("iterate log page: %w", errRows)
+	}
+	if errURLs := r.attachBaseURLs(out); errURLs != nil {
+		return nil, 0, errURLs
+	}
+	return out, total, nil
+}
+
+func logPageConds(in ListPagedInput) ([]string, []any) {
+	var conds []string
+	var args []any
+	if in.KeyID != "" {
+		conds = append(conds, "l.key_id = ?")
+		args = append(args, in.KeyID)
+	}
+	if in.UserID != "" {
+		conds = append(conds, "l.user_id = ?")
+		args = append(args, in.UserID)
+	}
+	if in.Mode != "" {
+		conds = append(conds, "l.mode = ?")
+		args = append(args, in.Mode)
+	}
+	if in.Provider != "" {
+		conds = append(conds, "l.provider = ?")
+		args = append(args, in.Provider)
+	}
+	if in.Model != "" {
+		conds = append(conds, "(l.model LIKE ? OR l.alias LIKE ?)")
+		args = append(args, "%"+in.Model+"%", "%"+in.Model+"%")
+	}
+	if in.Outcome != "" {
+		conds = append(conds, "l.outcome = ?")
+		args = append(args, in.Outcome)
+	}
+	if in.Status != "" {
+		conds = append(conds, "l.status = ?")
+		args = append(args, in.Status)
+	}
+	if in.RequestID != "" {
+		conds = append(conds, "l.request_id = ?")
+		args = append(args, in.RequestID)
+	}
+	if in.TraceID != "" {
+		conds = append(conds, "l.trace_id = ?")
+		args = append(args, in.TraceID)
+	}
+	if in.Account != "" {
+		conds = append(conds, "l.upstream_account = ?")
+		args = append(args, in.Account)
+	}
+	if in.FromMillis > 0 {
+		conds = append(conds, "l.created_at >= ?")
+		args = append(args, in.FromMillis)
+	}
+	if in.ToMillis > 0 {
+		conds = append(conds, "l.created_at < ?")
+		args = append(args, in.ToMillis)
+	}
+	return conds, args
+}
+
+// pagedLogColumns mirrors requestLogColumns with the l. aliases the JOIN
+// needs, plus the masked key from the keys side. Keep in sync with
+// requestLogColumns and scanRequestLog.
+const pagedLogColumns = `l.id, COALESCE(l.request_id,''), COALESCE(l.trace_id,''),
+	COALESCE(l.key_id,''), COALESCE(l.user_id,''), l.mode,
+	COALESCE(l.model_requested, l.model, ''), COALESCE(l.model_served, l.model, ''),
+	COALESCE(l.provider,''), COALESCE(l.source_format,''), l.stream,
+	COALESCE(l.outcome,''), COALESCE(l.upstream_status,0), COALESCE(l.error_type,''),
+	COALESCE(l.error_code,''), COALESCE(l.error_message,''),
+	COALESCE(l.ttft_ms,0), COALESCE(l.latency_ms,0),
+	l.input_tokens, l.output_tokens, l.reasoning_tokens, l.cached_tokens,
+	l.cache_read_tokens, l.cache_creation_tokens, l.total_tokens, l.cost,
+	l.quota_reserved, l.quota_charged, l.quota_refunded,
+	COALESCE(l.key_package_id,''), COALESCE(l.alias,''), COALESCE(l.fallback_from,''),
+	COALESCE(l.client_ip,''), COALESCE(l.request_context,''), COALESCE(l.response_body,''),
+	COALESCE(l.started_at,0), COALESCE(l.completed_at,0), COALESCE(l.purge_after,0), l.created_at,
+	CASE WHEN k.last4 IS NOT NULL AND k.last4 <> ''
+		THEN COALESCE(k.prefix,'') || '******' || k.last4
+		ELSE COALESCE(k.prefix,'') END`
+
+func scanPagedLog(row interface{ Scan(...any) error }, out *PagedLog) error {
+	return row.Scan(&out.ID, &out.RequestID, &out.TraceID,
+		&out.KeyID, &out.UserID, &out.Mode,
+		&out.ModelRequested, &out.ModelServed,
+		&out.Provider, &out.SourceFormat, &out.Stream,
+		&out.Outcome, &out.HTTPStatus, &out.ErrorType,
+		&out.ErrorCode, &out.ErrorMessage,
+		&out.TTFTMs, &out.LatencyMs,
+		&out.InputTokens, &out.OutputTokens, &out.ReasoningTokens, &out.CachedTokens,
+		&out.CacheReadTokens, &out.CacheCreationTokens, &out.TotalTokens, &out.Cost,
+		&out.QuotaReserved, &out.QuotaCharged, &out.QuotaRefunded,
+		&out.KeyPackageID, &out.Alias, &out.FallbackFrom,
+		&out.ClientIP, &out.RequestExcerpt, &out.ResponseExcerpt,
+		&out.StartedAt, &out.CompletedAt, &out.PurgeAfter, &out.CreatedAt,
+		&out.KeyMasked)
+}
+
+// attachBaseURLs resolves each row's upstream account to its catalog base_url.
+// The account id comes from the correlated usage_records row when there is
+// one, falling back to request_logs' legacy v2 upstream_account column. Both
+// the bare-auth-id and "provider:kind:id" forms map through the catalog's id.
+// Two queries per page total, never row-wise.
+func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
+	// Collect request ids whose account we need.
+	requestIDs := make([]string, 0, len(page))
+	haveLegacy := map[string]string{}
+	for i := range page {
+		if page[i].RequestID != "" {
+			requestIDs = append(requestIDs, page[i].RequestID)
+		}
+	}
+	if len(requestIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(requestIDs)), ",")
+		args := make([]any, 0, len(requestIDs))
+		for _, id := range requestIDs {
+			args = append(args, id)
+		}
+		rows, errQuery := r.db.sql.Query(
+			`SELECT request_id, COALESCE(upstream_account,'') FROM usage_records
+			 WHERE request_id IN (`+placeholders+`)`, args...)
+		if errQuery != nil {
+			return fmt.Errorf("query usage accounts: %w", errQuery)
+		}
+		for rows.Next() {
+			var reqID, account string
+			if errScan := rows.Scan(&reqID, &account); errScan != nil {
+				rows.Close()
+				return fmt.Errorf("scan usage account: %w", errScan)
+			}
+			if account != "" {
+				haveLegacy[reqID] = account
+			}
+		}
+		_ = rows.Close()
+	}
+	refs := make([]string, 0, len(page))
+	seen := map[string]bool{}
+	for i := range page {
+		ref := normalizeAccountRef(haveLegacy[page[i].RequestID])
+		page[i].UpstreamAccount = ref
+		if ref == "" || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		refs = append(refs, ref)
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(refs)), ",")
+	args := make([]any, 0, len(refs))
+	for _, ref := range refs {
+		args = append(args, ref)
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT id, COALESCE(base_url,'') FROM upstream_accounts WHERE id IN (`+placeholders+`)`,
+		args...)
+	if errQuery != nil {
+		return fmt.Errorf("query base urls: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	byID := map[string]string{}
+	for rows.Next() {
+		var id, baseURL string
+		if errScan := rows.Scan(&id, &baseURL); errScan != nil {
+			return fmt.Errorf("scan base url: %w", errScan)
+		}
+		byID[id] = baseURL
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return fmt.Errorf("iterate base urls: %w", errRows)
+	}
+	for i := range page {
+		page[i].BaseURL = byID[page[i].UpstreamAccount]
+	}
+	return nil
+}
+
+// normalizeAccountRef reduces "provider:kind:id" to the bare id.
+func normalizeAccountRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if parts := strings.Split(ref, ":"); len(parts) == 3 {
+		return parts[2]
+	}
+	return ref
+}
