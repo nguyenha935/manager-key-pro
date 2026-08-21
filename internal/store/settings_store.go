@@ -19,6 +19,13 @@ const (
 	SettingFullRetentionHours = "full_log_retention_hours"
 	SettingBackupDir          = "backup_dir"
 	SettingBackupWarnDays     = "backup_warn_days"
+	// SettingUnpricedCount tallies usage records for models no source prices.
+	// The pricing page surfaces it so the admin can set a rate deliberately.
+	SettingUnpricedCount = "unpriced_count"
+	// SettingPricingLastSync records the last successful model-price sweep.
+	SettingPricingLastSync = "pricing_last_sync"
+	// SettingFXLastError records the last total FX failure (fx_mode=auto).
+	SettingFXLastError = "fx_last_error"
 )
 
 type SettingsRepo struct{ db *DB }

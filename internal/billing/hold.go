@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -25,12 +26,12 @@ func HoldAmount(db *store.DB, dimension, model string) int64 {
 	case store.DimensionRequest:
 		return 1
 	default: // credit
-		price, errPrice := LoadPrice(db, model)
+		resolved, _ := pricing.Resolve(db, model)
 		base := DefaultHoldMicro
-		if errPrice == nil && price.PerCallCredit > 0 {
-			base = price.PerCallCredit
+		if resolved.PerCallCredit > 0 {
+			base = resolved.PerCallCredit
 		}
-		mult := price.HoldMultiplier
+		mult := resolved.HoldMultiplier
 		if mult <= 0 {
 			mult = 1.5
 		}

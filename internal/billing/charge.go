@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -95,9 +96,19 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 
 	// Price the call even when it will not be billed: the log shows what it was
 	// worth, and a zero-token record still needs its attempt row filled in.
-	price, errPrice := LoadPrice(db, rec.Model)
-	if errPrice != nil {
-		log.Printf("[mkp] load price for %s: %v — falling back to per-token", rec.Model, errPrice)
+	// Resolution runs admin > synced base > built-in default; an unpriced model
+	// costs 0 and is tallied so the pricing page can flag it — never a guessed
+	// fallback rate.
+	resolved, errResolve := pricing.Resolve(db, rec.Model)
+	price := Price{
+		Model: rec.Model, InputPerMtok: resolved.InputPerMtok,
+		OutputPerMtok: resolved.OutputPerMtok, ReasoningPerMtok: resolved.ReasoningPerMtok,
+		CacheReadPerMtok: resolved.CacheReadPerMtok, CacheWritePerMtok: resolved.CacheWritePerMtok,
+		PerCallCredit: resolved.PerCallCredit, HoldMultiplier: resolved.HoldMultiplier,
+	}
+	if errResolve != nil {
+		_ = db.Settings().SetInt(store.SettingUnpricedCount,
+			db.Settings().GetInt(store.SettingUnpricedCount, 0)+1)
 	}
 	out.CostMicro = ComputeCost(rec, price)
 

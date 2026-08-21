@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -56,6 +57,8 @@ func managementRegister() ([]byte, error) {
 			// Pricing & FX
 			route("GET", "/pricing"), route("POST", "/pricing"),
 			route("GET", "/fx"), route("POST", "/fx"),
+			route("POST", "/pricing/sync"), route("GET", "/pricing/base"),
+			route("GET", "/pricing/unpriced"),
 			// Referral
 			route("GET", "/referral/config"), route("POST", "/referral/config"),
 			route("GET", "/referral/report"),
@@ -170,6 +173,14 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtListBindings(queryVal(req, "key_id"))
 	case method == "POST" && path == "/keys/bindings":
 		return mgmtSetBindings(req.Body, queryVal(req, "force") == "1")
+
+	// ---- Pricing sync & base catalog ----
+	case method == "POST" && path == "/pricing/sync":
+		return mgmtPricingSync()
+	case method == "GET" && path == "/pricing/base":
+		return mgmtPricingBase(queryVal(req, "model"))
+	case method == "GET" && path == "/pricing/unpriced":
+		return mgmtPricingUnpriced()
 
 	// ---- Upstream account catalog ----
 	case method == "GET" && path == "/catalog/accounts":
@@ -1070,6 +1081,82 @@ func mgmtPutPricing(body []byte) ([]byte, error) {
 	}
 	audit("admin", "pricing.update", "", "", fmt.Sprintf(`{"model":%q}`, in.Model))
 	return mgmtJSON(http.StatusOK, map[string]any{"model": in.Model, "status": "updated"})
+}
+
+// mgmtPricingSync runs the full sweep (model sources + FX when auto) on
+// demand. Sync only ever runs here and in the janitor — never boot, never a
+// request path.
+func mgmtPricingSync() ([]byte, error) {
+	result := pricing.SyncAll(app.db)
+	if errMark := app.db.Settings().SetInt(store.SettingPricingLastSync, store.Now()); errMark != nil {
+		log.Printf("[mkp] pricing sync stamp: %v", errMark)
+	}
+	okCount := 0
+	for _, src := range result.Sources {
+		if src.OK {
+			okCount++
+		}
+	}
+	audit("admin", "pricing.sync", "", "", fmt.Sprintf(`{"ok":%d}`, okCount))
+	return mgmtJSON(http.StatusOK, result)
+}
+
+// mgmtPricingBase lists synced base rows — all sources, or one model's rows
+// across sources with the chosen winner flagged.
+func mgmtPricingBase(model string) ([]byte, error) {
+	states, errStates := app.db.PricingBase().SourceStates()
+	if errStates != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errStates.Error()})
+	}
+	resp := map[string]any{
+		"states":    states,
+		"last_sync": app.db.Settings().GetInt(store.SettingPricingLastSync, 0),
+	}
+	if model != "" {
+		rows, errRows := app.db.PricingBase().ByModel(model)
+		if errRows != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRows.Error()})
+		}
+		type rowView struct {
+			Source               string   `json:"source"`
+			Model                string   `json:"model"`
+			InputPerMtok         *float64 `json:"input_per_mtok"`
+			OutputPerMtok        *float64 `json:"output_per_mtok"`
+			CachedPerMtok        *float64 `json:"cached_per_mtok"`
+			CacheCreationPerMtok *float64 `json:"cache_creation_per_mtok"`
+			IsPublisher          bool     `json:"is_publisher"`
+			SyncedAt             int64    `json:"synced_at"`
+		}
+		out := make([]rowView, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, rowView{
+				Source: row.Source, Model: row.Model,
+				InputPerMtok: row.InputPerMtok, OutputPerMtok: row.OutputPerMtok,
+				CachedPerMtok: row.CachedPerMtok, CacheCreationPerMtok: row.CacheCreationPerMtok,
+				IsPublisher: row.IsPublisher, SyncedAt: row.SyncedAt,
+			})
+		}
+		resp["rows"] = out
+		if resolved, errResolve := pricing.Resolve(app.db, model); errResolve == nil {
+			resp["resolved"] = resolved
+		} else {
+			resp["resolved"] = map[string]any{"model": model, "origin": "unpriced"}
+		}
+	}
+	return mgmtJSON(http.StatusOK, resp)
+}
+
+// mgmtPricingUnpriced lists models seen in traffic that no tier prices, plus
+// the running unpriced-record counter.
+func mgmtPricingUnpriced() ([]byte, error) {
+	rows, errRows := pricing.UnpricedModels(app.db)
+	if errRows != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRows.Error()})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"models": rows,
+		"count":  app.db.Settings().GetInt(store.SettingUnpricedCount, 0),
+	})
 }
 
 func mgmtGetFX() ([]byte, error) {
