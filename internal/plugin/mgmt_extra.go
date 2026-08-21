@@ -222,6 +222,7 @@ type updateUserBody struct {
 	WalletMode  *string `json:"wallet_mode"`
 	CreditLimit *int64  `json:"credit_limit"`
 	Username    *string `json:"username"`
+	Status      *string `json:"status"` // active|pending|banned
 }
 
 func mgmtUpdateUser(body []byte) ([]byte, error) {
@@ -256,6 +257,20 @@ func mgmtUpdateUser(body []byte) ([]byte, error) {
 	}
 	if in.Username != nil && strings.TrimSpace(*in.Username) != "" {
 		updates["username"] = strings.TrimSpace(*in.Username)
+	}
+	if in.Status != nil {
+		switch *in.Status {
+		case "active", "pending", "banned":
+			updates["status"] = *in.Status
+		default:
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "status must be active, pending or banned"})
+		}
+		// Banning a user kills their logins immediately.
+		if *in.Status == "banned" {
+			if _, errRevoke := app.db.Sessions().DeleteByUser(in.ID); errRevoke != nil {
+				log.Printf("[mkp] revoke sessions on ban: %v", errRevoke)
+			}
+		}
 	}
 	for col, val := range updates {
 		if _, errExec := app.db.SQL().Exec(
@@ -300,4 +315,45 @@ func argon2Hash(password string) string {
 	hash := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
 	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=4$%s$%s",
 		hex.EncodeToString(salt), hex.EncodeToString(hash))
+}
+
+// ---- Admin session administration (P8) ----
+
+func mgmtListUserSessions(userID string) ([]byte, error) {
+	if userID == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "user_id required"})
+	}
+	sessions, errList := app.db.Sessions().ListByUser(userID)
+	if errList != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
+	}
+	type view struct {
+		ID        string `json:"id"` // truncated token hash
+		IP        string `json:"ip"`
+		UserAgent string `json:"user_agent"`
+		CreatedAt int64  `json:"created_at"`
+		ExpiresAt int64  `json:"expires_at"`
+	}
+	out := make([]view, 0, len(sessions))
+	for _, sess := range sessions {
+		label := sess.TokenHash
+		if len(label) > 12 {
+			label = label[:12]
+		}
+		out = append(out, view{ID: label, IP: sess.IP, UserAgent: sess.UserAgent,
+			CreatedAt: sess.CreatedAt, ExpiresAt: sess.ExpiresAt})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"sessions": out})
+}
+
+func mgmtDeleteUserSessions(userID string) ([]byte, error) {
+	if userID == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "user_id required"})
+	}
+	removed, errDelete := app.db.Sessions().DeleteByUser(userID)
+	if errDelete != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errDelete.Error()})
+	}
+	audit("admin", "user.sessions_revoke", "", userID, fmt.Sprintf(`{"removed":%d}`, removed))
+	return mgmtJSON(http.StatusOK, map[string]any{"user_id": userID, "removed": removed})
 }

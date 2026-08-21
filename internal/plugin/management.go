@@ -49,6 +49,7 @@ func managementRegister() ([]byte, error) {
 			route("POST", "/users/recharge"), route("GET", "/users/ledger"),
 			route("POST", "/users/status"), route("POST", "/users/update"),
 			route("POST", "/users/reset-password"),
+			route("GET", "/users/sessions"), route("DELETE", "/users/sessions"),
 			// Packages & orders
 			route("GET", "/packages"), route("POST", "/packages"),
 			route("POST", "/packages/update"), route("POST", "/packages/delete"),
@@ -194,7 +195,7 @@ func handleManagement(payload []byte) ([]byte, error) {
 
 	// ---- Users ----
 	case method == "GET" && path == "/users":
-		return mgmtListUsers()
+		return mgmtListUsers(req)
 	case method == "POST" && path == "/users":
 		return mgmtCreateUser(req.Body)
 	case method == "GET" && path == "/users/detail":
@@ -207,6 +208,10 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtSetUserStatus(bodyStr(req, "id"), bodyStr(req, "status"))
 	case method == "POST" && path == "/users/update":
 		return mgmtUpdateUser(req.Body)
+	case method == "GET" && path == "/users/sessions":
+		return mgmtListUserSessions(queryVal(req, "user_id"))
+	case method == "DELETE" && path == "/users/sessions":
+		return mgmtDeleteUserSessions(queryVal(req, "user_id"))
 	case method == "POST" && path == "/users/reset-password":
 		return mgmtResetPassword(req.Body)
 
@@ -621,12 +626,44 @@ func nullStr(s string) any {
 
 // ---- Users handlers ----
 
-func mgmtListUsers() ([]byte, error) {
+func mgmtListUsers(req managementRequest) ([]byte, error) {
+	q := strings.TrimSpace(queryVal(req, "q"))
+	status := queryVal(req, "status")
+	role := queryVal(req, "role")
+	page, errPage := strconv.Atoi(queryVal(req, "page"))
+	if errPage != nil || page <= 0 {
+		page = 1
+	}
+	pageSize, errSize := strconv.Atoi(queryVal(req, "page_size"))
+	if errSize != nil || pageSize <= 0 || pageSize > 200 {
+		pageSize = 50
+	}
+	where, args := []string{"1=1"}, []any{}
+	if q != "" {
+		where = append(where, "(username LIKE ? OR COALESCE(telegram_id,'') LIKE ? OR id LIKE ?)")
+		like := "%" + q + "%"
+		args = append(args, like, like, like)
+	}
+	if status != "" {
+		where = append(where, "status = ?")
+		args = append(args, status)
+	}
+	if role != "" {
+		where = append(where, "role = ?")
+		args = append(args, role)
+	}
+	cond := strings.Join(where, " AND ")
+	var total int64
+	if errCount := app.db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM users WHERE `+cond, args...).Scan(&total); errCount != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errCount.Error()})
+	}
 	rows, errQuery := app.db.SQL().Query(`
 		SELECT id, username, COALESCE(telegram_id,''), role, status, balance,
 			wallet_mode, credit_limit, referral_code, created_at, COALESCE(last_login_at,0),
 			COALESCE(referred_by,'')
-		FROM users ORDER BY created_at DESC LIMIT 500`)
+		FROM users WHERE `+cond+` ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		append(args, pageSize, (page-1)*pageSize)...)
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}
@@ -658,7 +695,9 @@ func mgmtListUsers() ([]byte, error) {
 	if out == nil {
 		out = []row{}
 	}
-	return mgmtJSON(http.StatusOK, map[string]any{"users": out})
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"users": out, "total": total, "page": page, "page_size": pageSize,
+	})
 }
 
 func mgmtGetUser(id string) ([]byte, error) {
@@ -1521,6 +1560,9 @@ func mgmtPutSettings(body []byte) ([]byte, error) {
 		if !allowed[k] {
 			continue
 		}
+		if errValidate := validateSettingValue(k, v); errValidate != "" {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errValidate, "key": k})
+		}
 		if errSet := app.db.Settings().Set(k, v); errSet != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
 		}
@@ -1604,4 +1646,45 @@ func mgmtLogDelete(req managementRequest) ([]byte, error) {
 	affected, _ := res.RowsAffected()
 	audit("admin", "log.delete_before", "", "", fmt.Sprintf(`{"before":%d,"deleted":%d}`, ts, affected))
 	return mgmtJSON(http.StatusOK, map[string]any{"before": ts, "deleted": affected})
+}
+
+// validateSettingValue guards PUT /settings values. The key whitelist alone
+// let any string through — a typo in vnd_per_usd would silently corrupt FX.
+func validateSettingValue(key, value string) string {
+	switch key {
+	case store.SettingFXMode:
+		if value != "manual" && value != "auto" {
+			return "fx_mode must be manual or auto"
+		}
+	case store.SettingVNDPerUSD:
+		f, errParse := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if errParse != nil || f <= 0 || f > 1_000_000 {
+			return "vnd_per_usd must be a positive number"
+		}
+	case store.SettingReferralMode:
+		if value != "percent" && value != "fixed" {
+			return "referral mode must be percent or fixed"
+		}
+	case store.SettingReferralTiers:
+		var tiers []int64
+		if json.Unmarshal([]byte(value), &tiers) != nil {
+			return "referral_tiers must be a JSON int array"
+		}
+		for _, tier := range tiers {
+			if tier < 0 || tier > 100 {
+				return "referral tiers must be 0-100"
+			}
+		}
+	case store.SettingReferralFixed, store.SettingReferralQualify,
+		store.SettingFullRetentionHours, store.SettingBackupWarnDays:
+		n, errParse := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if errParse != nil || n < 0 {
+			return "must be a non-negative integer"
+		}
+	case store.SettingGlobalLogMode:
+		if value != "full" && value != "standard" && value != "error_only" {
+			return "log mode must be full, standard or error_only"
+		}
+	}
+	return ""
 }

@@ -193,6 +193,9 @@ func startJanitor(db *store.DB) {
 		for range ticker.C {
 			billing.ReleaseStale(db, staleHoldMaxAgeMs)
 			logging.Purge(db)
+			if _, errPrune := db.Sessions().DeleteExpired(); errPrune != nil {
+				log.Printf("[mkp] prune sessions: %v", errPrune)
+			}
 			// Daily price sweep, inside the janitor so neither boot nor any
 			// request ever waits on network I/O.
 			if now := store.Now(); now-lastPricingSync >= 24*time.Hour.Milliseconds() {
