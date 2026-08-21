@@ -211,6 +211,7 @@ func handleRegister(payload []byte) ([]byte, error) {
 			MinPasswordLen:   cfg.MinPasswordLen,
 			LoginLockAfter:   cfg.LoginLockAfter,
 			SessionTTLDays:   cfg.SessionTTLDays,
+			CPAConfigPath:    cfg.CPAConfigPath,
 		})
 		if errBoot != nil {
 			return nil, fmt.Errorf("boot: %w", errBoot)

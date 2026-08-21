@@ -221,6 +221,49 @@ func keyState(key store.Key, packages []store.KeyPackage, now int64) string {
 
 // mgmtKeyDetail returns everything the per-key page shows, already normalized.
 // The UI renders these fields as they arrive; it does not recompute quota.
+// mgmtPublicCheck answers the public key-status page. It is reachable without a
+// management key because the caller authenticates with the API key itself: the
+// key is hashed and looked up, so presenting it is the proof of ownership. The
+// response is deliberately narrower than mgmtKeyDetail — no logs, no audit, no
+// user record, no bindings — because this endpoint is world-reachable.
+func mgmtPublicCheck(req managementRequest) ([]byte, error) {
+	plaintext := extractKey(req.Headers, req.Query)
+	if plaintext == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "thiếu key"})
+	}
+	key, errKey := app.db.Keys().ByHash(crypto.HashKey(plaintext))
+	if errKey != nil {
+		// Same answer for "no such key" and a lookup failure: this endpoint must
+		// not become an oracle telling a stranger which keys exist.
+		return mgmtJSON(http.StatusUnauthorized, map[string]string{"error": "key không hợp lệ"})
+	}
+	now := store.Now()
+	if errRenew := app.db.KeyPackages().RenewDue(key.ID, now); errRenew != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
+	}
+	if errMark := app.db.KeyPackages().MarkStates(key.ID, now); errMark != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
+	}
+	packages, errPackages := app.db.KeyPackages().ListByKey(key.ID)
+	if errPackages != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
+	}
+	views := make([]packageView, 0, len(packages))
+	for _, pkg := range packages {
+		if pkg.Status == store.PackageRemoved {
+			continue // retired packages are admin history, not user-facing
+		}
+		views = append(views, toPackageView(pkg))
+	}
+	state := keyState(key, packages, now)
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"masked": crypto.Mask(key.Prefix, key.Last4), "name": key.Name,
+		"state": state, "state_tone": stateTone(state),
+		"expires_at": key.ExpiresAt, "rpm": key.RPM,
+		"packages": views,
+	})
+}
+
 func mgmtKeyDetail(id string) ([]byte, error) {
 	if id == "" {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id is required"})

@@ -904,7 +904,9 @@ async function renderKeys(){
     + '<div class="page-head"><span class="eyebrow">Phát hành</span><h2 class="page-title">Quản lý Key</h2>'
     + '<p class="page-desc">Một key mang nhiều gói hạn mức song song — bấm “Chi tiết” để xem và sửa từng gói. Key copy lại được bất cứ lúc nào; mỗi lần xem đều ghi audit.</p></div>'
     + '<div class="page-tools"><button class="btn btn-primary" onclick="showCreateKey()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Tạo key mới</button>'
+    + '<button class="btn btn-secondary" onclick="copyText(checkPageURL())">Copy link trang kiểm tra key</button>'
     + '<span class="muted" style="font-size:12.5px">'+fmtInt(keys.length)+' key</span></div>'
+    + '<p class="note muted" style="margin:-4px 0 14px">Trang công khai cho user dán key xem hạn mức: <span class="mono">'+esc(checkPageURL())+'</span> — chạy trên chính cổng CPA, không cần tên miền riêng.</p>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
     + '<thead><tr><th>Key</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
     + '<tbody>'+(rows || '<tr><td colspan="4" class="tbl-empty">Chưa có key nào — bấm “Tạo key mới” để bắt đầu.</td></tr>')+'</tbody>'
@@ -964,6 +966,14 @@ async function doCreateKey(){
     + '</div>');
     navigate('keys');
   } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+// checkPageURL builds the public key-status URL from the host this panel is
+// served by, so it stays correct whatever port or hostname the operator uses.
+function checkPageURL(){
+  var origin = '';
+  try { origin = (window.top && window.top.location && window.top.location.origin) || window.location.origin; }
+  catch(e){ origin = window.location.origin; }
+  return origin + '/v0/resource/plugins/manager-key-pro/check.html';
 }
 function copyText(t){
   // navigator.clipboard chỉ tồn tại trong secure context (https / localhost).
