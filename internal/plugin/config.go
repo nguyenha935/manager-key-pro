@@ -26,13 +26,15 @@ type pluginConfig struct {
 	MinPasswordLen        int    `yaml:"min_password_len"`
 	LoginLockAfter        int    `yaml:"login_lock_after"`
 	SessionTTLDays        int    `yaml:"session_ttl_days"`
+	CPAConfigPath         string `yaml:"cpa_config_path"`
 }
 
 // parseConfigYAML decodes the raw YAML delivered by CPA in plugin.register.
 func parseConfigYAML(raw string) (pluginConfig, error) {
 	cfg := pluginConfig{
-		DBPath:  "/root/cliproxyapi/mkp.db",
-		LogMode: "standard",
+		DBPath:        "/root/cliproxyapi/mkp.db",
+		LogMode:       "standard",
+		CPAConfigPath: "/root/cliproxyapi/config.yaml",
 	}
 	// CPA base64-encodes the YAML before delivering it (see PoC observed.jsonl).
 	data := []byte(raw)

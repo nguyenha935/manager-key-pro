@@ -12,6 +12,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"golang.org/x/crypto/argon2"
+
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 )
 
 // ---- Key update (rename, transfer, access lists, log mode) ----
@@ -135,7 +137,7 @@ type setBindingsBody struct {
 	Bindings []scheduler.Binding `json:"bindings"`
 }
 
-func mgmtSetBindings(body []byte) ([]byte, error) {
+func mgmtSetBindings(body []byte, force bool) ([]byte, error) {
 	var in setBindingsBody
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -143,11 +145,73 @@ func mgmtSetBindings(body []byte) ([]byte, error) {
 	if in.KeyID == "" {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "key_id required"})
 	}
+	if !force {
+		for _, b := range in.Bindings {
+			if !catalog.RefKnown(app.db, b.AccountRef) {
+				return mgmtJSON(http.StatusBadRequest, map[string]any{
+					"error":       "account_ref chưa từng xuất hiện trong catalog (chưa thấy CPA route tới). Dùng ?force=1 nếu chắc chắn.",
+					"account_ref": b.AccountRef,
+				})
+			}
+		}
+	}
 	if errSet := scheduler.SetBindings(app.db, in.KeyID, in.Bindings); errSet != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errSet.Error()})
 	}
-	audit("admin", "key.bindings", in.KeyID, "", fmt.Sprintf(`{"count":%d}`, len(in.Bindings)))
+	audit("admin", "key.bindings", in.KeyID, "", fmt.Sprintf(`{"count":%d,"force":%t}`, len(in.Bindings), force))
 	return mgmtJSON(http.StatusOK, map[string]string{"key_id": in.KeyID, "status": "saved"})
+}
+
+// ---- Upstream account catalog (R7) ----
+
+func mgmtCatalogAccounts(provider string) ([]byte, error) {
+	accounts, errList := app.db.UpstreamAccounts().List()
+	if errList != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
+	}
+	if provider != "" {
+		filtered := accounts[:0]
+		for _, acc := range accounts {
+			if acc.Provider == provider {
+				filtered = append(filtered, acc)
+			}
+		}
+		accounts = filtered
+	}
+	type accountView struct {
+		ID       string   `json:"id"`
+		Provider string   `json:"provider"`
+		BaseURL  string   `json:"base_url"`
+		Models   []string `json:"models"`
+		Source   string   `json:"source"`
+		Status   string   `json:"status"`
+		LastSeen int64    `json:"last_seen"`
+	}
+	out := make([]accountView, 0, len(accounts))
+	for _, acc := range accounts {
+		out = append(out, accountView{
+			ID: acc.ID, Provider: acc.Provider, BaseURL: acc.BaseURL,
+			Models: acc.Models, Source: acc.Source, Status: acc.Status,
+			LastSeen: acc.LastSeen,
+		})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"accounts": out})
+}
+
+func mgmtCatalogModels() ([]byte, error) {
+	models, errModels := app.db.UpstreamAccounts().Models()
+	if errModels != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errModels.Error()})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"models": models})
+}
+
+func mgmtCatalogProviders() ([]byte, error) {
+	providers, errProviders := app.db.UpstreamAccounts().Providers()
+	if errProviders != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errProviders.Error()})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"providers": providers})
 }
 
 // ---- User update (role, wallet mode, credit limit) ----

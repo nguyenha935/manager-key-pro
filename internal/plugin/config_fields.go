@@ -80,6 +80,11 @@ func registrationMetadata() map[string]any {
 				"Type":        "string",
 				"Description": "Secret chung cho webhook nạp ví Telegram (header X-Webhook-Secret).",
 			},
+			{
+				"Name":        "cpa_config_path",
+				"Type":        "string",
+				"Description": "Đường dẫn config.yaml của CPA để nạp danh sách tài khoản upstream (chỉ đọc base-url + models). Mặc định: /root/cliproxyapi/config.yaml. Thiếu file = chỉ cảnh báo.",
+			},
 		},
 	}
 }

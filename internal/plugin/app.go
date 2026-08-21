@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
@@ -30,6 +31,9 @@ type Config struct {
 	MinPasswordLen   int
 	LoginLockAfter   int
 	SessionTTLDays   int
+	// CPAConfigPath points at the host's config.yaml; boot reads its credential
+	// blocks (base-url + models only) to seed the upstream account catalog.
+	CPAConfigPath string
 }
 
 // App is the plugin's global state: DB handle + repos + config.
@@ -82,6 +86,16 @@ func Boot(cfg Config) (*App, error) {
 	// Neither belongs on the request path: Purge is a full-table predicate and
 	// ReleaseStale scans every open reservation.
 	startJanitor(db)
+	// Seed the upstream-account catalog from the host config. Missing file or
+	// parse failure only warns — the scheduler.pick feed fills the catalog
+	// regardless, and boot must not depend on the host's file layout.
+	if cfg.CPAConfigPath != "" {
+		go func() {
+			if errImport := catalog.ImportFromCPAConfig(db, cfg.CPAConfigPath); errImport != nil {
+				log.Printf("[mkp] cpa config import skipped: %v", errImport)
+			}
+		}()
+	}
 	setDBPath(cfg.DBPath)
 	log.Printf("[mkp] booted: schema v%d, db %s", version, cfg.DBPath)
 	a := &App{db: db, secretKey: secretKey, onRecharge: func(userID string, amount int64, refID string) { referral.OnRecharge(db, userID, amount, refID) }}
