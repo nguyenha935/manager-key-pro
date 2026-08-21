@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/referral"
@@ -71,6 +72,10 @@ func Boot(cfg Config) (*App, error) {
 	if errSeed := billing.SeedPricing(db); errSeed != nil {
 		log.Printf("[mkp] seed pricing: %v", errSeed)
 	}
+	// One-shot: backfill keys.last4 by decrypting each ciphertext one final
+	// time. After this boot no code path reads the plaintext again — the reveal
+	// endpoints are gone and only the masked form is ever returned.
+	backfillLast4(db, secretKey)
 	// Free holds left open by a crash (older than one hour).
 	billing.ReleaseStale(db, staleHoldMaxAgeMs)
 	// Keep reclaiming stale holds and expiring full-mode logs in the background.
@@ -174,4 +179,43 @@ func startJanitor(db *store.DB) {
 			logging.Purge(db)
 		}
 	}()
+}
+
+// backfillLast4 fills keys.last4 for rows created before v4. Keys that fail to
+// decrypt (encryption_key changed) keep an empty last4 and display prefix-only.
+func backfillLast4(db *store.DB, secretKey []byte) {
+	rows, errQuery := db.SQL().Query(
+		`SELECT id, key_cipher, key_nonce FROM keys WHERE last4 IS NULL OR last4 = ''`)
+	if errQuery != nil {
+		log.Printf("[mkp] last4 backfill query: %v", errQuery)
+		return
+	}
+	type pending struct {
+		id     string
+		cipher []byte
+		nonce  []byte
+	}
+	var items []pending
+	for rows.Next() {
+		var p pending
+		if errScan := rows.Scan(&p.id, &p.cipher, &p.nonce); errScan == nil {
+			items = append(items, p)
+		}
+	}
+	_ = rows.Close()
+	failed := 0
+	for _, p := range items {
+		plain, errDec := crypto.DecryptKey(p.cipher, p.nonce, secretKey)
+		if errDec != nil {
+			failed++
+			continue
+		}
+		if _, errExec := db.SQL().Exec(`UPDATE keys SET last4 = ? WHERE id = ?`,
+			crypto.Last4(plain), p.id); errExec != nil {
+			failed++
+		}
+	}
+	if len(items) > 0 {
+		log.Printf("[mkp] last4 backfill: %d keys, %d failed decrypt", len(items), failed)
+	}
 }

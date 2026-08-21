@@ -45,6 +45,7 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 		KeyCipher:     cipher,
 		KeyNonce:      nonce,
 		Prefix:        crypto.Prefix(plain),
+		Last4:         crypto.Last4(plain),
 		Name:          spec.Name,
 		QuotaKind:     spec.QuotaKind,
 		QuotaScope:    spec.QuotaScope,

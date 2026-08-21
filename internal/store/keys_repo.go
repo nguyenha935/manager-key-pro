@@ -15,6 +15,7 @@ type Key struct {
 	KeyCipher        []byte
 	KeyNonce         []byte
 	Prefix           string
+	Last4            string
 	Name             string
 	Status           string
 	QuotaKind        string
@@ -54,7 +55,7 @@ type KeysRepo struct{ db *DB }
 // Keys returns the key repository.
 func (d *DB) Keys() *KeysRepo { return &KeysRepo{db: d} }
 
-const keyColumns = `id, user_id, key_hash, key_cipher, key_nonce, prefix, name, status,
+const keyColumns = `id, user_id, key_hash, key_cipher, key_nonce, prefix, COALESCE(last4,''), name, status,
 	quota_kind, quota_scope, quota_amount, quota_used,
 	COALESCE(period_start,0), COALESCE(period_end,0), plan_type, COALESCE(window_hours,0), expires_at, overflow_to_wallet,
 	COALESCE(package_id,''), COALESCE(allowed_models,'[]'), COALESCE(allowed_providers,'[]'),
@@ -65,7 +66,7 @@ func scanKey(row interface{ Scan(...any) error }) (Key, error) {
 	var k Key
 	var allowedModelsJSON, allowedProvidersJSON, ipAllowlistJSON string
 	var overflow int
-	errScan := row.Scan(&k.ID, &k.UserID, &k.KeyHash, &k.KeyCipher, &k.KeyNonce, &k.Prefix, &k.Name, &k.Status,
+	errScan := row.Scan(&k.ID, &k.UserID, &k.KeyHash, &k.KeyCipher, &k.KeyNonce, &k.Prefix, &k.Last4, &k.Name, &k.Status,
 		&k.QuotaKind, &k.QuotaScope, &k.QuotaAmount, &k.QuotaUsed,
 		&k.PeriodStart, &k.PeriodEnd, &k.PlanType, &k.WindowHours, &k.ExpiresAt, &overflow,
 		&k.PackageID, &allowedModelsJSON, &allowedProvidersJSON,
@@ -91,6 +92,7 @@ type CreateKeyInput struct {
 	KeyCipher        []byte
 	KeyNonce         []byte
 	Prefix           string
+	Last4            string // display suffix for the masked form; never the key
 	Name             string
 	QuotaKind        string
 	QuotaScope       string
@@ -123,15 +125,16 @@ func (r *KeysRepo) Create(input CreateKeyInput) (Key, error) {
 	id := newID("key")
 	now := Now()
 	_, errExec := r.db.sql.Exec(`
-		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, name, status,
+		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4, name, status,
 			quota_kind, quota_scope, quota_amount, quota_used, plan_type, window_hours, expires_at, overflow_to_wallet,
 			package_id, allowed_models, allowed_providers, ip_allowlist, rpm,
 			created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'active',
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active',
 			?, ?, ?, 0, ?, ?, ?, 0,
 			?, ?, ?, ?, ?,
 			?, ?)`,
-		id, input.UserID, input.KeyHash, input.KeyCipher, input.KeyNonce, input.Prefix, input.Name,
+		id, input.UserID, input.KeyHash, input.KeyCipher, input.KeyNonce, input.Prefix,
+		nullIfEmpty(input.Last4), input.Name,
 		input.QuotaKind, input.QuotaScope, input.QuotaAmount,
 		derivePlanType(input.PlanType, input.QuotaScope), nullWindowHours(input.WindowHours), input.ExpiresAt,
 		nullIfEmpty(input.PackageID), encodeJSONList(input.AllowedModels),

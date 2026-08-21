@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -248,8 +249,10 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 		}
 	}
 
+	masked := crypto.Mask(key.Prefix, key.Last4)
+	_ = masked
 	return mgmtJSON(http.StatusOK, map[string]any{
-		"id": key.ID, "prefix": key.Prefix, "name": key.Name,
+		"id": key.ID, "prefix": key.Prefix, "masked": masked, "name": key.Name,
 		"user_id": key.UserID, "user": user,
 		"status": key.Status, "state": keyState(key, packages, now),
 		"expires_at": key.ExpiresAt, "overflow_to_wallet": key.OverflowToWallet,

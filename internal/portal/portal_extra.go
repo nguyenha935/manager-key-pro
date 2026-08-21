@@ -197,33 +197,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// --- Key reveal / update ---
-
-func (s *Server) handleMyKeyReveal(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.getSession(r)
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
-		return
-	}
-	var in struct {
-		ID string `json:"id"`
-	}
-	if err := readJSON(r, &in); err != nil || in.ID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id required"})
-		return
-	}
-	k, err := s.db.Keys().ByID(in.ID)
-	if err != nil || k.UserID != sess.UserID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
-		return
-	}
-	plain, err := crypto.DecryptKey(k.KeyCipher, k.KeyNonce, s.cfg.SecretKey)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "decrypt failed"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": k.ID, "plain_key": plain, "prefix": k.Prefix})
-}
+// --- Key update ---
 
 func (s *Server) handleMyKeyUpdate(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.getSession(r)
