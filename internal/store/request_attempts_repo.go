@@ -339,6 +339,31 @@ func (r *RequestAttemptsRepo) ListOrphans(limit int) ([]RequestAttempt, error) {
 	return out, nil
 }
 
+// DistinctModels lists the distinct model names seen across attempts with
+// any token usage, most recent first. The pricing page uses it to surface
+// models nobody prices.
+func (r *RequestAttemptsRepo) DistinctModels() ([]string, error) {
+	rows, errQuery := r.db.sql.Query(
+		`SELECT DISTINCT model FROM request_attempts
+		 WHERE model <> '' AND (input_tokens > 0 OR output_tokens > 0)`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("distinct models: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]string, 0, 16)
+	for rows.Next() {
+		var model string
+		if errScan := rows.Scan(&model); errScan != nil {
+			return nil, fmt.Errorf("scan model: %w", errScan)
+		}
+		out = append(out, model)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate models: %w", errRows)
+	}
+	return out, nil
+}
+
 // ExpireStaleInFlight closes attempts that were registered but never claimed, so
 // they stop shadowing later usage records. Attempts that fire no usage record at
 // all are normal: CPA has upstream paths that never publish one.

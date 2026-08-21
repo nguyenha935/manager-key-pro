@@ -13,6 +13,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/referral"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -188,9 +189,22 @@ func startJanitor(db *store.DB) {
 	go func() {
 		ticker := time.NewTicker(janitorInterval)
 		defer ticker.Stop()
+		lastPricingSync := int64(0)
 		for range ticker.C {
 			billing.ReleaseStale(db, staleHoldMaxAgeMs)
 			logging.Purge(db)
+			// Daily price sweep, inside the janitor so neither boot nor any
+			// request ever waits on network I/O.
+			if now := store.Now(); now-lastPricingSync >= 24*time.Hour.Milliseconds() {
+				lastPricingSync = now
+				result := pricing.SyncAll(db)
+				for _, src := range result.Sources {
+					if src.OK {
+						_ = db.Settings().SetInt(store.SettingPricingLastSync, now)
+						break
+					}
+				}
+			}
 		}
 	}()
 }

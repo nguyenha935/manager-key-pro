@@ -126,13 +126,13 @@ func (d *DB) migrateV4() error {
 	}
 	if _, errExec := d.sql.Exec(`INSERT OR IGNORE INTO package_windows
 			(id, package_id, window_hours, dimension, total_amount, priority, created_at)
-		SELECT 'pw-' || p.id, p.id, ` + windowExpr + `,
+		SELECT 'pw-' || p.id, p.id, `+windowExpr+`,
 		       CASE p.quota_kind WHEN 'token' THEN 'token' WHEN 'request' THEN 'request'
 		                         ELSE 'credit' END,
 		       CASE WHEN p.quota_kind = 'unlimited' THEN NULL ELSE p.quota_amount END,
 		       100, ?
 		FROM packages p
-		WHERE ` + windowExpr + ` > 0`, Now()); errExec != nil {
+		WHERE `+windowExpr+` > 0`, Now()); errExec != nil {
 		return fmt.Errorf("migrate v4 backfill package_windows: %w", errExec)
 	}
 
