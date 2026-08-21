@@ -87,6 +87,8 @@ func (s *Server) Start() {
 	mux.HandleFunc("GET /me/referrals", s.handleMyReferrals)
 	mux.HandleFunc("POST /me/link-telegram", s.handleLinkTelegram)
 	mux.HandleFunc("POST /me/set-password", s.handleSetPassword)
+	mux.HandleFunc("GET /me/sessions", s.handleMySessions)
+	mux.HandleFunc("POST /me/logout-others", s.handleLogoutOthers)
 	mux.HandleFunc("GET /me/packages", s.handlePublicPackages)
 	mux.HandleFunc("POST /me/orders", s.handleBuyPackage)
 	mux.HandleFunc("GET /me/orders", s.handleMyOrders)
@@ -166,7 +168,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Auto-approve: create session.
-	token := s.createSession(u.ID)
+	token := s.createSessionFrom(u.ID, clientIP(r), r.UserAgent())
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": u.ID, "username": u.Username, "status": u.Status,
 		"referral_code": u.ReferralCode, "session_token": token,
@@ -214,7 +216,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.db.Users().RecordLogin(u.ID)
-	token := s.createSession(u.ID)
+	token := s.createSessionFrom(u.ID, clientIP(r), r.UserAgent())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": u.ID, "username": u.Username, "role": u.Role,
 		"referral_code": u.ReferralCode, "session_token": token,
@@ -224,16 +226,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	token := extractToken(r)
 	if token != "" {
+		sum := sha256.Sum256([]byte(token))
+		tokenHash := hex.EncodeToString(sum[:])
 		s.mu.Lock()
-		delete(s.sessions, token)
+		delete(s.sessions, tokenHash)
 		s.mu.Unlock()
+		_ = s.db.Sessions().Delete(tokenHash)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
 }
 
 // --- Session management ---
 
+// createSession mints a login token. The session is persisted to the DB (so
+// it survives a restart) and cached in memory; r.RemoteAddr/r.UserAgent are
+// captured by the callers that have the request.
 func (s *Server) createSession(userID string) string {
+	return s.createSessionFrom(userID, "", "")
+}
+
+func (s *Server) createSessionFrom(userID, ip, userAgent string) string {
 	// Generate 32 random bytes for the token.
 	buf := make([]byte, 32)
 	rand.Read(buf)
@@ -249,6 +261,14 @@ func (s *Server) createSession(userID string) string {
 		ExpiresAt: expires,
 	}
 	s.mu.Unlock()
+	if errPersist := s.db.Sessions().CreateSession(store.Session{
+		TokenHash: tokenHash, UserID: userID, IP: ip, UserAgent: userAgent,
+		CreatedAt: store.Now(), ExpiresAt: expires.UnixMilli(),
+	}); errPersist != nil {
+		// A failed persist downgrades to the old in-memory-only behaviour
+		// rather than failing the login.
+		log.Printf("[mkp-portal] persist session: %v", errPersist)
+	}
 	return token
 }
 
@@ -263,12 +283,25 @@ func (s *Server) getSession(r *http.Request) (*session, bool) {
 	sess, ok := s.sessions[tokenHash]
 	s.mu.RUnlock()
 	if !ok {
-		return nil, false
+		// Cache miss: the session may predate this process (persisted login).
+		persisted, errLoad := s.db.Sessions().ByToken(tokenHash)
+		if errLoad != nil || persisted == nil {
+			return nil, false
+		}
+		sess = &session{
+			TokenHash: persisted.TokenHash,
+			UserID:    persisted.UserID,
+			ExpiresAt: time.UnixMilli(persisted.ExpiresAt),
+		}
+		s.mu.Lock()
+		s.sessions[tokenHash] = sess
+		s.mu.Unlock()
 	}
 	if time.Now().After(sess.ExpiresAt) {
 		s.mu.Lock()
 		delete(s.sessions, tokenHash)
 		s.mu.Unlock()
+		_ = s.db.Sessions().Delete(tokenHash)
 		return nil, false
 	}
 	return sess, true
@@ -327,4 +360,18 @@ func verifyPassword(stored, password string) bool {
 		}
 	}
 	return true
+}
+
+// clientIP prefers X-Forwarded-For (portal sits behind a reverse proxy).
+func clientIP(r *http.Request) string {
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		if i := strings.Index(fwd, ","); i > 0 {
+			return strings.TrimSpace(fwd[:i])
+		}
+		return strings.TrimSpace(fwd)
+	}
+	if i := strings.LastIndex(r.RemoteAddr, ":"); i > 0 {
+		return r.RemoteAddr[:i]
+	}
+	return r.RemoteAddr
 }

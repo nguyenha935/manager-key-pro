@@ -484,3 +484,64 @@ func (s *Server) handleKeyCheck(w http.ResponseWriter, r *http.Request) {
 		"overflow_to_wallet": k.OverflowToWallet, "rpm": k.RPM,
 	})
 }
+
+// --- Sessions (P8) ---
+
+// sessionView is one live session row as the user sees it. The token hash is
+// truncated to stay identifiable without being usable.
+func sessionView(s store.Session) map[string]any {
+	label := s.TokenHash
+	if len(label) > 12 {
+		label = label[:12]
+	}
+	return map[string]any{
+		"id": label, "ip": s.IP, "user_agent": s.UserAgent,
+		"created_at": s.CreatedAt, "expires_at": s.ExpiresAt,
+	}
+}
+
+func (s *Server) handleMySessions(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+		return
+	}
+	rows, errList := s.db.Sessions().ListByUser(sess.UserID)
+	if errList != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errList.Error()})
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, sessionView(row))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+		return
+	}
+	removed, errDelete := s.db.Sessions().DeleteOthers(sess.UserID, sess.TokenHash)
+	if errDelete != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errDelete.Error()})
+		return
+	}
+	// Evict the same sessions from the in-memory cache too.
+	s.mu.Lock()
+	for hash, cached := range s.sessions {
+		if cached.UserID == sess.UserID && hash != sess.TokenHash {
+			delete(s.sessions, hash)
+		}
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
+// sha256Sum hex-digests a token the same way the session layer does.
+func sha256Sum(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
