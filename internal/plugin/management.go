@@ -76,9 +76,13 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/backup"), route("POST", "/restore"),
 			route("GET", "/settings"), route("POST", "/settings"),
 		},
-		// Single UI resource -> one sidebar menu item, not a menu per route.
+		// Resource routes are browser-navigable and NOT management-authenticated,
+		// so the public key-status page lives here: one install, one port, no
+		// second domain. /check/state authenticates with the API key itself.
 		"resources": []map[string]string{
 			{"Path": "/index.html", "Menu": "Manager Key Pro", "Description": "Admin dashboard"},
+			{"Path": "/check.html", "Menu": "Kiểm tra key (công khai)", "Description": "Trang user dán key để xem hạn mức"},
+			{"Path": "/check/state"},
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)
@@ -160,6 +164,9 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtUpdateKey(req.Body)
 	case method == "POST" && path == "/keys/reveal":
 		return mgmtRevealKey(bodyStr(req, "id"))
+	case method == "GET" && path == "/check/state":
+		// Public: the caller proves ownership by presenting the key itself.
+		return mgmtPublicCheck(req)
 	case method == "GET" && path == "/keys/state":
 		// Normalized per-key view: the UI renders these fields, it does not
 		// recompute quota from raw columns.
