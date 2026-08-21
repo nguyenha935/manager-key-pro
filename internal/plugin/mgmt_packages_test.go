@@ -177,7 +177,7 @@ func TestPackageViewDerivesDisplayFields(t *testing.T) {
 		if view.UsedPercent != 100 {
 			t.Errorf("used_percent = %d, want 100 for a blocking package", view.UsedPercent)
 		}
-		if view.StatusLabel != "Blocked (hạn mức 0)" {
+		if view.StatusLabel != "Bị chặn (hạn mức 0)" {
 			t.Errorf("status label = %q, want the blocked label", view.StatusLabel)
 		}
 	})

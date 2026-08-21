@@ -22,6 +22,7 @@ type packageView struct {
 	ValidUntil  int64  `json:"valid_until,omitempty"`
 	Status      string `json:"status"`
 	StatusLabel string `json:"status_label"`
+	StatusTone  string `json:"status_tone"`
 	Priority    int    `json:"priority"`
 	GroupID     string `json:"group_id,omitempty"`
 	GroupLabel  string `json:"group_label,omitempty"`
@@ -60,6 +61,7 @@ func toPortalPackageView(pkg store.KeyPackage) packageView {
 		Status: pkg.Status, StatusLabel: portalStatusLabel(pkg), Priority: pkg.Priority,
 		GroupID: pkg.GroupID, GroupLabel: pkg.GroupLabel,
 	}
+	view.StatusTone = portalStateTone(view.StatusLabel)
 	if !pkg.IsUnlimited() {
 		remaining := pkg.Remaining()
 		view.Remaining = &remaining
@@ -91,7 +93,7 @@ func portalStatusLabel(pkg store.KeyPackage) string {
 	switch pkg.Status {
 	case store.PackageActive:
 		if pkg.IsBlocked() {
-			return "Bị chặn"
+			return "Bị chặn (hạn mức 0)"
 		}
 		return "Đang dùng"
 	case store.PackageExhausted:
@@ -108,6 +110,21 @@ func portalStatusLabel(pkg store.KeyPackage) string {
 }
 
 // keyStateLabel is the single label describing a key, matching the admin side.
+// portalStateTone mirrors the admin stateTone mapping so both UIs badge the
+// same label with the same color without matching on label text.
+func portalStateTone(label string) string {
+	switch label {
+	case "Đang dùng":
+		return "success"
+	case "Chờ gia hạn", "Tạm ngưng", "Chưa có gói":
+		return "warn"
+	case "Đã thu hồi", "Key hết hạn", "Hết hạn mức", "Gán gói không hợp lệ":
+		return "danger"
+	default:
+		return "muted"
+	}
+}
+
 func keyStateLabel(key store.Key, packages []packageView, now int64) string {
 	// Mirrors the admin mapping: the keys CHECK constraint uses banned/disabled.
 	switch key.Status {
