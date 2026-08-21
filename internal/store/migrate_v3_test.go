@@ -42,8 +42,8 @@ func TestMigrateV3FreshDatabase(t *testing.T) {
 	if errVersion != nil {
 		t.Fatalf("schema version: %v", errVersion)
 	}
-	if version != 3 {
-		t.Errorf("schema version = %d, want 3", version)
+	if version < 3 {
+		t.Errorf("schema version = %d, want >= 3", version)
 	}
 
 	for _, table := range []string{"key_packages", "request_attempts"} {
@@ -354,8 +354,8 @@ func TestMigrateLiveDatabaseCopy(t *testing.T) {
 	if errVersion != nil {
 		t.Fatalf("schema version: %v", errVersion)
 	}
-	if version != 3 {
-		t.Errorf("schema version = %d, want 3", version)
+	if version < 3 {
+		t.Errorf("schema version = %d, want >= 3", version)
 	}
 
 	keys := count(t, db, `SELECT COUNT(1) FROM keys`)

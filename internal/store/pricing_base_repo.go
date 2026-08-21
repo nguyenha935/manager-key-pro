@@ -1,0 +1,175 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// PricingBase is one source's published price for one model, in USD per 1M
+// tokens. Rows are synced wholesale by the pricing worker and are NEVER merged
+// into the operator-owned `pricing` table — resolution happens at read time.
+type PricingBase struct {
+	Source               string
+	Model                string
+	InputPerMtok         *float64 // nil = source states no rate (treated as unpriced)
+	OutputPerMtok        *float64
+	CachedPerMtok        *float64
+	CacheCreationPerMtok *float64
+	IsPublisher          bool
+	SyncedAt             int64
+}
+
+// PricingBaseRepo reads and writes the synced base-price table.
+type PricingBaseRepo struct{ db *DB }
+
+// PricingBase returns the repository handle.
+func (d *DB) PricingBase() *PricingBaseRepo { return &PricingBaseRepo{db: d} }
+
+// ReplaceSource swaps every row of one source inside a single transaction. An
+// empty payload deletes the source's rows: the caller decides policy (sources
+// themselves never clear on fetch failure — see sync.go).
+func (r *PricingBaseRepo) ReplaceSource(source string, rows []PricingBase) error {
+	if source == "" {
+		return fmt.Errorf("pricing base source must not be empty")
+	}
+	return r.db.Tx(func(tx *sql.Tx) error {
+		if _, errExec := tx.Exec(`DELETE FROM pricing_base WHERE source = ?`, source); errExec != nil {
+			return fmt.Errorf("clear source %s: %w", source, errExec)
+		}
+		const insert = `INSERT INTO pricing_base
+			(source, model, input_per_mtok, output_per_mtok, cached_per_mtok,
+			 cache_creation_per_mtok, is_publisher, synced_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		for _, row := range rows {
+			if row.Model == "" {
+				continue
+			}
+			if _, errExec := tx.Exec(insert, source, row.Model,
+				floatPtrToAny(row.InputPerMtok), floatPtrToAny(row.OutputPerMtok),
+				floatPtrToAny(row.CachedPerMtok), floatPtrToAny(row.CacheCreationPerMtok),
+				boolToInt(row.IsPublisher), Now()); errExec != nil {
+				return fmt.Errorf("insert pricing base %s/%s: %w", source, row.Model, errExec)
+			}
+		}
+		return nil
+	})
+}
+
+// ByModel returns every source's latest word on one model.
+func (r *PricingBaseRepo) ByModel(model string) ([]PricingBase, error) {
+	rows, errQuery := r.db.sql.Query(`SELECT `+pricingBaseColumns+`
+		FROM pricing_base WHERE model = ? ORDER BY source`, model)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query pricing base: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]PricingBase, 0, 4)
+	for rows.Next() {
+		var row PricingBase
+		var in, outp, cached, cacheCreation sql.NullFloat64
+		if errScan := rows.Scan(&row.Source, &row.Model, &in, &outp, &cached,
+			&cacheCreation, &row.IsPublisher, &row.SyncedAt); errScan != nil {
+			return nil, fmt.Errorf("scan pricing base: %w", errScan)
+		}
+		row.InputPerMtok = nullFloatToPtr(in)
+		row.OutputPerMtok = nullFloatToPtr(outp)
+		row.CachedPerMtok = nullFloatToPtr(cached)
+		row.CacheCreationPerMtok = nullFloatToPtr(cacheCreation)
+		out = append(out, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate pricing base: %w", errRows)
+	}
+	return out, nil
+}
+
+// ListSource returns every row of one source, for the admin pricing page.
+func (r *PricingBaseRepo) ListSource(source string) ([]PricingBase, error) {
+	rows, errQuery := r.db.sql.Query(`SELECT `+pricingBaseColumns+`
+		FROM pricing_base WHERE source = ? ORDER BY model`, source)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query pricing base source: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]PricingBase, 0, 64)
+	for rows.Next() {
+		row, errScan := scanPricingBase(rows)
+		if errScan != nil {
+			return nil, errScan
+		}
+		out = append(out, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate pricing base: %w", errRows)
+	}
+	return out, nil
+}
+
+// SourceSyncState reports when each source last landed successfully.
+type SourceSyncState struct {
+	Source   string
+	Count    int
+	SyncedAt int64
+}
+
+// SourceStates lists per-source row count and last sync time.
+func (r *PricingBaseRepo) SourceStates() ([]SourceSyncState, error) {
+	rows, errQuery := r.db.sql.Query(
+		`SELECT source, COUNT(*), MAX(synced_at) FROM pricing_base GROUP BY source ORDER BY source`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query source states: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]SourceSyncState, 0, 4)
+	for rows.Next() {
+		var item SourceSyncState
+		if errScan := rows.Scan(&item.Source, &item.Count, &item.SyncedAt); errScan != nil {
+			return nil, fmt.Errorf("scan source state: %w", errScan)
+		}
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate source states: %w", errRows)
+	}
+	return out, nil
+}
+
+const pricingBaseColumns = `source, model, input_per_mtok, output_per_mtok,
+	cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at`
+
+func scanPricingBase(row interface{ Scan(...any) error }) (PricingBase, error) {
+	var rowOut PricingBase
+	var in, outp, cached, cacheCreation sql.NullFloat64
+	if errScan := row.Scan(&rowOut.Source, &rowOut.Model, &in, &outp, &cached,
+		&cacheCreation, &rowOut.IsPublisher, &rowOut.SyncedAt); errScan != nil {
+		return PricingBase{}, errScan
+	}
+	rowOut.InputPerMtok = nullFloatToPtr(in)
+	rowOut.OutputPerMtok = nullFloatToPtr(outp)
+	rowOut.CachedPerMtok = nullFloatToPtr(cached)
+	rowOut.CacheCreationPerMtok = nullFloatToPtr(cacheCreation)
+	return rowOut, nil
+}
+
+func floatPtrToAny(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+func nullFloatToPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	val := v.Float64
+	return &val
+}
+
+func sortStrings(values []string) {
+	for i := 1; i < len(values); i++ {
+		for j := i; j > 0 && values[j] < values[j-1]; j-- {
+			values[j], values[j-1] = values[j-1], values[j]
+		}
+	}
+}
