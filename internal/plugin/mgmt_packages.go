@@ -363,6 +363,59 @@ func mgmtCreateKeyPackage(req managementRequest) ([]byte, error) {
 		})
 	}
 
+	// Assigning a catalog plan hydrates its declared windows (multi-window
+	// groups AND-gate on the key); the manual body stays the ad-hoc path.
+	if in.PackageID != "" {
+		plan, errPlan := app.db.Packages().ByID(in.PackageID)
+		if errPlan != nil {
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "package (plan) not found"})
+		}
+		windows, errWindows := app.db.PackageWindows().ListByPackage(plan.ID)
+		if errWindows != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errWindows.Error()})
+		}
+		if len(windows) > 0 {
+			gws := make([]store.GroupWindow, 0, len(windows))
+			for _, w := range windows {
+				gws = append(gws, store.GroupWindow{
+					QuotaMode: store.QuotaModeRolling, Dimension: w.Dimension,
+					TotalAmount: w.TotalAmount, WindowHours: w.WindowHours, Priority: w.Priority,
+				})
+			}
+			group, errGroup := app.db.PackageGroups().CreateGroup(key.ID, key.UserID, plan.ID,
+				plan.Name, gws, "admin")
+			if errGroup != nil {
+				return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errGroup.Error()})
+			}
+			recordQuotaChange(key.ID, "package_assigned", "", group.ID)
+			audit("admin", "package_assigned", key.ID, key.UserID, group.ID)
+			views := make([]packageView, 0, len(group.Members))
+			for _, m := range group.Members {
+				views = append(views, toPackageView(m))
+			}
+			return mgmtJSON(http.StatusOK, map[string]any{"group_id": group.ID, "members": views})
+		}
+		// Single-window plan: hydrate from the catalog row.
+		dimension := plan.QuotaKind
+		if dimension == "unlimited" || dimension == "" {
+			dimension = store.DimensionCredit
+		}
+		var total *int64
+		if plan.QuotaKind != "unlimited" {
+			amt := plan.QuotaAmount
+			total = &amt
+		}
+		hours := plan.WindowHours
+		mode := store.QuotaModeLifetime
+		if hours > 0 {
+			mode = store.QuotaModeRolling
+		}
+		in.Mode = mode
+		in.Dimension = dimension
+		in.TotalAmount = total
+		in.WindowHours = hours
+	}
+
 	pkg, errCreate := app.db.KeyPackages().Create(store.CreateKeyPackageInput{
 		KeyID: key.ID, UserID: key.UserID, PackageID: in.PackageID,
 		QuotaMode: in.Mode, Dimension: in.Dimension, TotalAmount: in.TotalAmount,
@@ -557,6 +610,7 @@ func mgmtPackageOptions() ([]byte, error) {
 		"window_presets": []map[string]any{
 			{"hours": 5, "label": "5 giờ"},
 			{"hours": 168, "label": "7 ngày"},
+			{"hours": 240, "label": "10 ngày"},
 			{"hours": 720, "label": "30 ngày"},
 		},
 		"denial_codes": []string{billing.CodeQuotaExhausted, billing.CodeInsufficientBalance},

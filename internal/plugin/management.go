@@ -801,28 +801,44 @@ func mgmtListPackages() ([]byte, error) {
 	if errList != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 	}
+	type windowView struct {
+		WindowHours int64  `json:"window_hours"`
+		Dimension   string `json:"dimension"`
+		TotalAmount *int64 `json:"total_amount"`
+	}
 	type view struct {
-		ID           string   `json:"id"`
-		Name         string   `json:"name"`
-		Description  string   `json:"description"`
-		QuotaKind    string   `json:"quota_kind"`
-		QuotaScope   string   `json:"quota_scope"`
-		QuotaAmount  int64    `json:"quota_amount"`
-		PlanType     string   `json:"plan_type"`
-		WindowHours  int64    `json:"window_hours"`
-		DurationDays int64    `json:"duration_days"`
-		PriceCredit  int64    `json:"price_credit"`
-		Models       []string `json:"allowed_models"`
-		RPM          int      `json:"rpm"`
-		Visible      bool     `json:"visible"`
-		CreatedAt    int64    `json:"created_at"`
+		ID           string       `json:"id"`
+		Name         string       `json:"name"`
+		Description  string       `json:"description"`
+		QuotaKind    string       `json:"quota_kind"`
+		QuotaScope   string       `json:"quota_scope"`
+		QuotaAmount  int64        `json:"quota_amount"`
+		PlanType     string       `json:"plan_type"`
+		WindowHours  int64        `json:"window_hours"`
+		DurationDays int64        `json:"duration_days"`
+		PriceCredit  int64        `json:"price_credit"`
+		Models       []string     `json:"allowed_models"`
+		RPM          int          `json:"rpm"`
+		Visible      bool         `json:"visible"`
+		CreatedAt    int64        `json:"created_at"`
+		Windows      []windowView `json:"windows"`
 	}
 	var out []view
 	for _, p := range pkgs {
 		var models []string
 		_ = json.Unmarshal([]byte(p.ModelsJSON), &models)
+		var windows []windowView
+		if declared, errWindows := app.db.PackageWindows().ListByPackage(p.ID); errWindows == nil {
+			for _, w := range declared {
+				windows = append(windows, windowView{
+					WindowHours: w.WindowHours, Dimension: w.Dimension, TotalAmount: w.TotalAmount})
+			}
+		}
+		if windows == nil {
+			windows = []windowView{}
+		}
 		out = append(out, view{p.ID, p.Name, p.Description, p.QuotaKind, p.QuotaScope,
-			p.QuotaAmount, p.PlanType, p.WindowHours, p.DurationDays, p.PriceCredit, models, p.RPM, p.Visible, p.CreatedAt})
+			p.QuotaAmount, p.PlanType, p.WindowHours, p.DurationDays, p.PriceCredit, models, p.RPM, p.Visible, p.CreatedAt, windows})
 	}
 	if out == nil {
 		out = []view{}
@@ -844,6 +860,15 @@ type packageBody struct {
 	Models       []string `json:"allowed_models"`
 	RPM          int      `json:"rpm"`
 	Visible      *bool    `json:"visible"`
+	// Windows declares multi-window plans (<=4, presets 5/168/240/720h). A
+	// non-empty list replaces the single quota_kind/window_hours shape.
+	Windows []windowBody `json:"windows"`
+}
+
+type windowBody struct {
+	WindowHours int64  `json:"window_hours"`
+	Dimension   string `json:"dimension"`
+	TotalAmount *int64 `json:"total_amount"`
 }
 
 func (b packageBody) toInput() store.CreatePackageInput {
@@ -869,8 +894,30 @@ func mgmtCreatePackage(body []byte) ([]byte, error) {
 	if errCreate != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errCreate.Error()})
 	}
+	if errWindows := savePlanWindows(pkg.ID, in.Windows); errWindows != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errWindows.Error()})
+	}
 	audit("admin", "package.create", "", "", fmt.Sprintf(`{"name":%q,"price_credit":%d}`, pkg.Name, pkg.PriceCredit))
 	return mgmtJSON(http.StatusCreated, map[string]any{"id": pkg.ID, "name": pkg.Name})
+}
+
+// savePlanWindows persists the declared windows of a plan; nil/empty clears
+// them (back to the single-shape plan).
+func savePlanWindows(packageID string, windows []windowBody) error {
+	if windows == nil {
+		return nil
+	}
+	rows := make([]store.PackageWindow, 0, len(windows))
+	for _, w := range windows {
+		rows = append(rows, store.PackageWindow{
+			PackageID: packageID, WindowHours: w.WindowHours,
+			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+		})
+	}
+	if len(rows) == 0 {
+		return app.db.PackageWindows().ReplaceWindows(packageID, nil)
+	}
+	return app.db.PackageWindows().ReplaceWindows(packageID, rows)
 }
 
 func mgmtUpdatePackage(body []byte) ([]byte, error) {
@@ -887,6 +934,9 @@ func mgmtUpdatePackage(body []byte) ([]byte, error) {
 			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "package not found"})
 		}
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errUpdate.Error()})
+	}
+	if errWindows := savePlanWindows(pkg.ID, in.Windows); errWindows != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errWindows.Error()})
 	}
 	return mgmtJSON(http.StatusOK, map[string]any{"id": pkg.ID, "name": pkg.Name})
 }
