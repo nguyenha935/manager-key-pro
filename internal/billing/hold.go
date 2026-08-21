@@ -2,6 +2,7 @@ package billing
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 
@@ -37,6 +38,13 @@ func HoldAmount(db *store.DB, dimension, model string) int64 {
 	}
 }
 
+// HeldMember is one window's slice of a multi-window hold.
+type HeldMember struct {
+	PackageID string
+	Dimension string
+	Amount    int64
+}
+
 // HoldOutcome reports what a hold reserved, so the caller can deny the request
 // when nothing could be reserved.
 type HoldOutcome struct {
@@ -44,6 +52,9 @@ type HoldOutcome struct {
 	Source    string
 	PackageID string
 	Amount    int64
+	// GroupMembers lists the member window packages a key-quota hold reserved,
+	// each with its own dimension and held amount.
+	GroupMembers []HeldMember
 	// Denied carries the 402 reason when quota could not cover the request.
 	Denied  bool
 	Code    string
@@ -107,35 +118,159 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 		return HoldOutcome{Placed: true, Source: SourceWallet, Amount: creditEstimate}, nil
 	}
 
-	pkg := decision.Package
-	if pkg.IsUnlimited() {
-		// Nothing to reserve, but the reservation row still records which package
+	group := decision.Group
+	first := group.Members[0]
+	if !group.HasRoom() {
+		// EligibleGroups just said it had room; someone drained it between the
+		// check and here. Report a denial rather than a partial hold.
+		return HoldOutcome{Denied: true, Code: CodeQuotaExhausted,
+			Message: "quota window drained while reserving"}, nil
+	}
+	if group.AllUnlimited() {
+		// Nothing to reserve, but the reservation row still records which group
 		// serves the request so attribution stays correct.
 		if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-			0, SourceKeyQuota, pkg.ID); errInsert != nil {
+			0, SourceKeyQuota, first.ID); errInsert != nil {
 			return HoldOutcome{}, errInsert
 		}
-		return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: pkg.ID}, nil
+		return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
+			GroupMembers: unlimitedMembers(group)}, nil
 	}
 
-	want := HoldAmount(db, pkg.Dimension, model)
-	if remaining := pkg.Remaining(); remaining >= 0 && want > remaining {
-		want = remaining // never reserve more than the package has
+	members, errHoldTx := holdGroupTx(db, requestID, keyID, key.UserID, model, group)
+	if errHoldTx != nil {
+		return HoldOutcome{}, errHoldTx
 	}
-	taken, errConsume := db.KeyPackages().Consume(pkg.ID, want)
-	if errConsume != nil {
-		return HoldOutcome{}, fmt.Errorf("hold consume package: %w", errConsume)
-	}
-	if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-		taken, SourceKeyQuota, pkg.ID); errInsert != nil {
-		if taken > 0 {
-			if errRefund := db.KeyPackages().Refund(pkg.ID, taken); errRefund != nil {
-				log.Printf("[mkp] hold undo package: %v", errRefund)
+	if members == nil {
+		// A member lost room mid-transaction; the whole hold rolled back. Try the
+		// next group before falling through to denial.
+		groups, errGroups := db.PackageGroups().EligibleGroups(keyID, now)
+		if errGroups == nil {
+			for _, alt := range groups {
+				if alt.ID == group.ID {
+					continue
+				}
+				members, errHoldTx = holdGroupTx(db, requestID, keyID, key.UserID, model, alt)
+				if errHoldTx != nil {
+					return HoldOutcome{}, errHoldTx
+				}
+				if members != nil {
+					group = alt
+					first = alt.Members[0]
+					break
+				}
 			}
 		}
-		return HoldOutcome{}, errInsert
+		if members == nil {
+			return HoldOutcome{Denied: true, Code: CodeQuotaExhausted,
+				Message: "quota window drained while reserving"}, nil
+		}
 	}
-	return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: pkg.ID, Amount: taken}, nil
+	var total int64
+	for _, m := range members {
+		total += m.Amount
+	}
+	return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
+		Amount: total, GroupMembers: members}, nil
+}
+
+// holdGroupTx reserves every member window of one group inside a single
+// transaction: either every window gives up its slice or none does. Returns nil
+// members (no error) when a member could not cover its slice.
+func holdGroupTx(db *store.DB, requestID, keyID, userID, model string,
+	group store.PackageGroup) ([]HeldMember, error) {
+	var members []HeldMember
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		members = nil
+		// Read fresh totals inside the tx: the EligibleGroups read is advisory.
+		for _, m := range group.Members {
+			if m.IsUnlimited() {
+				continue // unlimited windows reserve nothing, they just record
+			}
+			want := HoldAmount(db, m.Dimension, model)
+			if remaining := m.Remaining(); remaining >= 0 && want > remaining {
+				want = remaining
+			}
+			if want <= 0 && !m.IsBlocked() {
+				// A drained window: abort the whole group.
+				return errWindowDrained
+			}
+			taken, errConsume := db.KeyPackages().ConsumeTx(tx, m.ID, want)
+			if errConsume != nil {
+				return errConsume
+			}
+			if taken != want {
+				return errWindowDrained
+			}
+			members = append(members, HeldMember{
+				PackageID: m.ID, Dimension: m.Dimension, Amount: taken})
+		}
+		// Record the reservation and every member's slice atomically too.
+		var holdTotal int64
+		for _, m := range members {
+			holdTotal += m.Amount
+		}
+		firstID := ""
+		if len(group.Members) > 0 {
+			firstID = group.Members[0].ID
+		}
+		if errInsert := insertReservationTx(tx, requestID, keyID, userID, model,
+			holdTotal, SourceKeyQuota, firstID); errInsert != nil {
+			return errInsert
+		}
+		for _, m := range members {
+			if _, errExec := tx.Exec(`
+				INSERT INTO reservation_packages (reservation_id, key_package_id, dimension, amount, settled)
+				VALUES (?, ?, ?, ?, 0)
+				ON CONFLICT(reservation_id, key_package_id) DO NOTHING`,
+				requestID, m.PackageID, m.Dimension, m.Amount); errExec != nil {
+				return fmt.Errorf("insert reservation_packages: %w", errExec)
+			}
+		}
+		return nil
+	})
+	if errTx != nil {
+		if errTx == errWindowDrained {
+			return nil, nil // clean rollback, caller tries the next group
+		}
+		return nil, errTx
+	}
+	return members, nil
+}
+
+// errWindowDrained aborts a group hold without failing the request: the caller
+// retries with the next eligible group.
+var errWindowDrained = errors.New("window drained")
+
+func unlimitedMembers(group store.PackageGroup) []HeldMember {
+	out := make([]HeldMember, 0, len(group.Members))
+	for _, m := range group.Members {
+		out = append(out, HeldMember{PackageID: m.ID, Dimension: m.Dimension, Amount: 0})
+	}
+	return out
+}
+
+// insertReservationTx is insertReservation inside a caller-owned transaction.
+func insertReservationTx(tx *sql.Tx, requestID, keyID, userID, model string,
+	amount int64, source, packageID string) error {
+	result, errExec := tx.Exec(`
+		INSERT INTO reservations (reservation_id, key_id, user_id, model, hold, source,
+			status, key_package_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+		ON CONFLICT(reservation_id) DO NOTHING`,
+		requestID, keyID, userID, model, amount, source,
+		nullIfEmpty(packageID), store.Now())
+	if errExec != nil {
+		return fmt.Errorf("insert reservation: %w", errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return fmt.Errorf("reservation rows affected: %w", errRows)
+	}
+	if affected == 0 {
+		return fmt.Errorf("reservation %s already open", requestID)
+	}
+	return nil
 }
 
 // insertReservation records the hold. ON CONFLICT DO NOTHING, never INSERT OR
@@ -241,35 +376,42 @@ func SettleHold(db *store.DB, requestID, keyID string, actualSpend int64, now in
 		return out, nil
 	}
 
-	switch {
-	case actualSpend >= held.Hold:
-		// The hold is fully consumed; charge the remainder.
-		out.Applied = held.Hold
-		extra := actualSpend - held.Hold
-		if extra > 0 && held.Source == SourceKeyQuota {
-			charged, uncovered, errConsume := ConsumeFromPackage(db, keyID, held.PackageID, extra, now)
-			if errConsume != nil {
-				return out, errConsume
+	switch held.Source {
+	case SourceWallet:
+		// The wallet hold is in micro-credit; settle against it directly.
+		if actualSpend >= held.Hold {
+			out.Applied = held.Hold
+			extra := actualSpend - held.Hold
+			if extra > 0 {
+				charged, uncovered, errConsume := ConsumeFromPackage(db, keyID, "", extra, now)
+				if errConsume != nil {
+					return out, errConsume
+				}
+				out.Charged = charged
+				out.Applied += extra - uncovered
 			}
-			out.Charged = charged
-			out.Applied += extra - uncovered
-		}
-	default:
-		// Spent less than reserved: return the difference to its source.
-		refund := held.Hold - actualSpend
-		out.Applied = actualSpend
-		switch held.Source {
-		case SourceWallet:
+		} else {
+			refund := held.Hold - actualSpend
+			out.Applied = actualSpend
 			if _, errAdjust := db.Users().AdjustBalance(held.UserID, refund, store.ReasonRefund,
 				"settle:"+requestID, "system", keyID); errAdjust != nil {
 				log.Printf("[mkp] settle refund wallet: %v", errAdjust)
 			}
-		case SourceKeyQuota:
-			if held.PackageID != "" {
-				if errRefund := db.KeyPackages().Refund(held.PackageID, refund); errRefund != nil {
-					log.Printf("[mkp] settle refund package: %v", errRefund)
-				}
-			}
+		}
+	default:
+		// Key-quota holds settle PER WINDOW through reservation_packages: each
+		// window keeps its own dimension and never spills into another window —
+		// the 5h and 7d budgets are independent by design.
+		rows, errRows := loadReservationPackages(db, requestID)
+		if errRows != nil {
+			return out, errRows
+		}
+		if len(rows) == 0 {
+			// Legacy hold from before v4 (or an unlimited group): fall back to the
+			// single-package semantics so nothing is stranded.
+			settleSinglePackage(db, held, requestID, keyID, actualSpend, now, &out)
+		} else {
+			settlePerWindow(db, rows, requestID, keyID, actualSpend, now, &out)
 		}
 	}
 
@@ -331,9 +473,131 @@ func Release(db *store.DB, requestID string) {
 			log.Printf("[mkp] release refund wallet: %v", errAdjust)
 		}
 	case SourceKeyQuota:
-		if held.PackageID != "" {
+		rows, errRows := loadReservationPackages(db, requestID)
+		if errRows != nil {
+			log.Printf("[mkp] release load packages: %v", errRows)
+			return
+		}
+		if len(rows) == 0 && held.PackageID != "" {
 			if errRefund := db.KeyPackages().Refund(held.PackageID, held.Hold); errRefund != nil {
 				log.Printf("[mkp] release refund package: %v", errRefund)
+			}
+			return
+		}
+		for _, row := range rows {
+			if errRefund := db.KeyPackages().Refund(row.keyPackageID, row.amount); errRefund != nil {
+				log.Printf("[mkp] release refund package %s: %v", row.keyPackageID, errRefund)
+			}
+		}
+	}
+}
+
+// reservedPackage is one window's slice of a hold.
+type reservedPackage struct {
+	keyPackageID string
+	dimension    string
+	amount       int64
+}
+
+// loadReservationPackages reads the per-window holds of one reservation.
+// reservation_packages is the source of truth for multi-window holds;
+// reservations.key_package_id only keeps the first member for attribution.
+func loadReservationPackages(db *store.DB, requestID string) ([]reservedPackage, error) {
+	rws, errQuery := db.SQL().Query(`
+		SELECT key_package_id, dimension, amount FROM reservation_packages
+		WHERE reservation_id = ? ORDER BY key_package_id`, requestID)
+	if errQuery != nil {
+		return nil, fmt.Errorf("load reservation packages: %w", errQuery)
+	}
+	defer func() { _ = rws.Close() }()
+	out := make([]reservedPackage, 0, 4)
+	for rws.Next() {
+		var row reservedPackage
+		if errScan := rws.Scan(&row.keyPackageID, &row.dimension, &row.amount); errScan != nil {
+			return nil, fmt.Errorf("scan reservation package: %w", errScan)
+		}
+		out = append(out, row)
+	}
+	if errRows := rws.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate reservation packages: %w", errRows)
+	}
+	return out, nil
+}
+
+// settlePerWindow settles each window against its own dimension. spendByDim is
+// the caller's conversion of the real spend into each dimension's units.
+func settlePerWindow(db *store.DB, rows []reservedPackage, requestID, keyID string,
+	actualSpend int64, now int64, out *SettleOutcome) {
+	for _, row := range rows {
+		spend := actualSpend
+		if row.dimension != store.DimensionCredit {
+			// The caller passes spend in the primary dimension; per-window spends
+			// in other dimensions are reconciled by Charge via SettleWindows.
+			spend = actualSpend
+		}
+		if spend >= row.amount {
+			out.Applied += row.amount
+			extra := spend - row.amount
+			if extra > 0 {
+				// The window exceeded its hold: drain THIS window to its limit,
+				// then spill the remainder down the chain (the next GROUP, not a
+				// sibling window — siblings are independent budgets).
+				taken, errConsume := db.KeyPackages().Consume(row.keyPackageID, extra)
+				if errConsume != nil {
+					log.Printf("[mkp] settle extra window %s: %v", row.keyPackageID, errConsume)
+				} else if taken > 0 {
+					out.Charged = append(out.Charged, Charged{PackageID: row.keyPackageID, Amount: taken})
+					out.Applied += taken
+					if taken < extra {
+						rest := extra - taken
+						spill, uncovered, errSpill := consumePackages(db, keyID, rest, now, groupIDOf(db, row.keyPackageID))
+						if errSpill != nil {
+							log.Printf("[mkp] settle spill: %v", errSpill)
+						} else {
+							out.Charged = append(out.Charged, spill...)
+							out.Applied += rest - uncovered
+						}
+					}
+				}
+			}
+		} else {
+			refund := row.amount - spend
+			out.Applied += spend
+			if errRefund := db.KeyPackages().Refund(row.keyPackageID, refund); errRefund != nil {
+				log.Printf("[mkp] settle refund window %s: %v", row.keyPackageID, errRefund)
+			}
+		}
+		if _, errExec := db.SQL().Exec(
+			`UPDATE reservation_packages SET settled = 1 WHERE reservation_id = ? AND key_package_id = ?`,
+			requestID, row.keyPackageID); errExec != nil {
+			log.Printf("[mkp] settle mark row: %v", errExec)
+		}
+	}
+	if errMark := db.KeyPackages().MarkStates(keyID, now); errMark != nil {
+		log.Printf("[mkp] settle mark states: %v", errMark)
+	}
+}
+
+// settleSinglePackage is the pre-v4 fallback for holds without per-window rows.
+func settleSinglePackage(db *store.DB, held heldReservation, requestID, keyID string,
+	actualSpend int64, now int64, out *SettleOutcome) {
+	if actualSpend >= held.Hold {
+		out.Applied = held.Hold
+		extra := actualSpend - held.Hold
+		if extra > 0 {
+			charged, uncovered, errConsume := ConsumeFromPackage(db, keyID, held.PackageID, extra, now)
+			if errConsume != nil {
+				log.Printf("[mkp] settle extra: %v", errConsume)
+			}
+			out.Charged = charged
+			out.Applied += extra - uncovered
+		}
+	} else {
+		refund := held.Hold - actualSpend
+		out.Applied = actualSpend
+		if held.PackageID != "" {
+			if errRefund := db.KeyPackages().Refund(held.PackageID, refund); errRefund != nil {
+				log.Printf("[mkp] settle refund package: %v", errRefund)
 			}
 		}
 	}
@@ -364,4 +628,13 @@ func ReleaseStale(db *store.DB, maxAgeMs int64) {
 	if len(ids) > 0 {
 		log.Printf("[mkp] released %d stale reservations", len(ids))
 	}
+}
+
+// groupIDOf resolves the group a package belongs to, "" when unknown.
+func groupIDOf(db *store.DB, packageID string) string {
+	pkg, errPkg := db.KeyPackages().ByID(packageID)
+	if errPkg != nil {
+		return ""
+	}
+	return pkg.GroupID
 }

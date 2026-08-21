@@ -156,23 +156,36 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		return out, errHold
 	}
 
-	// Spend is expressed in the paying package's dimension.
-	dimension := DimensionOf(held, db, key.ID, now)
-	out.UnitSpend = unitSpendFor(dimension, rec, out.CostMicro)
+	// Spend is expressed per window dimension now: the AND-gated group debits
+	// every member window in its own unit. UnitSpend keeps the primary
+	// (credit) figure for reporting.
+	dimensions := holdDimensions(db, held, key.ID, now)
+	out.UnitSpend = unitSpendFor(dimensions.primary, rec, out.CostMicro)
 
 	if hasHold && held.Source == SourceWallet {
 		return chargeWallet(db, key, rec, held, out, now)
 	}
 
-	// Settle the hold against the package that reserved it, then spill.
+	// Settle the hold against the window(s) that reserved it. A multi-window
+	// hold settles every member in its own dimension; SettleWindows converts
+	// the usage record into each dimension's units.
 	settledUnits := int64(0)
 	if hasHold {
-		settled, errSettle := SettleHold(db, requestID, key.ID, out.UnitSpend, now)
-		if errSettle != nil {
-			return out, errSettle
+		if dimensions.multi {
+			settled, errSettle := SettleWindows(db, requestID, key.ID, rec, out.CostMicro, now)
+			if errSettle != nil {
+				return out, errSettle
+			}
+			out.Charged = append(out.Charged, settled.Charged...)
+			settledUnits = settled.Applied
+		} else {
+			settled, errSettle := SettleHold(db, requestID, key.ID, out.UnitSpend, now)
+			if errSettle != nil {
+				return out, errSettle
+			}
+			out.Charged = append(out.Charged, settled.Charged...)
+			settledUnits = settled.Applied
 		}
-		out.Charged = append(out.Charged, settled.Charged...)
-		settledUnits = settled.Applied
 	}
 
 	remaining := out.UnitSpend - settledUnits
@@ -275,20 +288,80 @@ func UsageRefID(requestID string, attemptNo int) string {
 	return fmt.Sprintf("usage:%s:%d", requestID, attemptNo)
 }
 
-// DimensionOf reports which unit a spend should be measured in: the dimension of
-// the package that holds the reservation, or of the first eligible package when
-// there is no hold. Defaults to credit.
-func DimensionOf(held heldReservation, db *store.DB, keyID string, now int64) string {
+// holdDimensions reports which unit(s) a spend is measured in. With a
+// multi-window reservation there is no single dimension: every window debits in
+// its own, and primary stays credit for the wallet/reporting path.
+func holdDimensions(db *store.DB, held heldReservation, keyID string, now int64) struct {
+	primary string
+	multi   bool
+} {
+	res := struct {
+		primary string
+		multi   bool
+	}{primary: store.DimensionCredit}
+	rows, errRows := loadReservationPackages(db, held.RequestID)
+	if errRows == nil && len(rows) > 1 {
+		res.multi = true
+		return res
+	}
 	if held.PackageID != "" {
 		if pkg, errPkg := db.KeyPackages().ByID(held.PackageID); errPkg == nil {
-			return pkg.Dimension
+			res.primary = pkg.Dimension
+			return res
 		}
 	}
-	eligible, errEligible := db.KeyPackages().Eligible(keyID, now)
-	if errEligible == nil && len(eligible) > 0 {
-		return eligible[0].Dimension
+	if groups, errGroups := db.PackageGroups().EligibleGroups(keyID, now); errGroups == nil && len(groups) > 0 {
+		res.primary = groups[0].Members[0].Dimension
 	}
-	return store.DimensionCredit
+	return res
+}
+
+// SettleWindows settles a multi-window hold: each window's spend is the usage
+// record converted into that window's dimension.
+func SettleWindows(db *store.DB, requestID, keyID string, rec UsageRecord, costMicro int64, now int64) (SettleOutcome, error) {
+	out := SettleOutcome{}
+	rows, errRows := loadReservationPackages(db, requestID)
+	if errRows != nil {
+		return out, errRows
+	}
+	for _, row := range rows {
+		spend := unitSpendFor(row.dimension, rec, costMicro)
+		if spend >= row.amount {
+			out.Applied += row.amount
+			extra := spend - row.amount
+			if extra > 0 {
+				taken, errConsume := db.KeyPackages().Consume(row.keyPackageID, extra)
+				if errConsume != nil {
+					log.Printf("[mkp] settle windows extra %s: %v", row.keyPackageID, errConsume)
+				} else if taken > 0 {
+					out.Charged = append(out.Charged, Charged{PackageID: row.keyPackageID, Amount: taken})
+					out.Applied += taken
+				}
+			}
+		} else {
+			refund := row.amount - spend
+			out.Applied += spend
+			if errRefund := db.KeyPackages().Refund(row.keyPackageID, refund); errRefund != nil {
+				log.Printf("[mkp] settle windows refund %s: %v", row.keyPackageID, errRefund)
+			}
+		}
+		if _, errExec := db.SQL().Exec(
+			`UPDATE reservation_packages SET settled = 1 WHERE reservation_id = ? AND key_package_id = ?`,
+			requestID, row.keyPackageID); errExec != nil {
+			log.Printf("[mkp] settle windows mark: %v", errExec)
+		}
+	}
+	// Mark the reservation itself settled, guarded like SettleHold.
+	if _, errExec := db.SQL().Exec(
+		`UPDATE reservations SET status = 'settled' WHERE reservation_id = ? AND status = 'open'`,
+		requestID); errExec != nil {
+		return out, fmt.Errorf("mark reservation settled: %w", errExec)
+	}
+	if errMark := db.KeyPackages().MarkStates(keyID, now); errMark != nil {
+		log.Printf("[mkp] settle windows mark states: %v", errMark)
+	}
+	out.Settled = true
+	return out, nil
 }
 
 // unitSpendFor converts a usage record into the given dimension.

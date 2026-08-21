@@ -199,3 +199,22 @@ func mustLoadMembers(db *DB, keyID, groupID string) []KeyPackage {
 	}
 	return members
 }
+
+// ReopensAt reports when this window becomes usable again: the next cycle for
+// rolling windows, the deadline for lifetime ones, 0 when unknown.
+func (p KeyPackage) ReopensAt() int64 {
+	if p.QuotaMode == QuotaModeRolling {
+		return p.CycleEnd
+	}
+	return p.ValidUntil
+}
+
+// AllUnlimited reports whether every member window has no ceiling.
+func (g PackageGroup) AllUnlimited() bool {
+	for _, m := range g.Members {
+		if !m.IsUnlimited() {
+			return false
+		}
+	}
+	return true
+}
