@@ -55,6 +55,8 @@ type KeyPackage struct {
 	ValidUntil  int64 // 0 = no deadline
 	Priority    int
 	Status      string
+	GroupID     string // windows of one plan share a group; AND-gated together
+	GroupLabel  string
 	CreatedAt   int64
 	UpdatedAt   int64
 	CreatedBy   string
@@ -97,15 +99,16 @@ func (d *DB) KeyPackages() *KeyPackagesRepo { return &KeyPackagesRepo{db: d} }
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), quota_mode, dimension,
 	total_amount, used_amount, COALESCE(window_hours,0), COALESCE(cycle_start,0),
 	COALESCE(cycle_end,0), COALESCE(next_renewal,0), COALESCE(valid_from,0),
-	COALESCE(valid_until,0), priority, status, created_at, updated_at, COALESCE(created_by,'')`
+	COALESCE(valid_until,0), priority, status,
+	COALESCE(group_id,''), COALESCE(group_label,''), created_at, updated_at, COALESCE(created_by,'')`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.QuotaMode, &p.Dimension,
 		&total, &p.UsedAmount, &p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.NextRenewal,
-		&p.ValidFrom, &p.ValidUntil, &p.Priority, &p.Status, &p.CreatedAt, &p.UpdatedAt,
-		&p.CreatedBy); errScan != nil {
+		&p.ValidFrom, &p.ValidUntil, &p.Priority, &p.Status, &p.GroupID, &p.GroupLabel,
+		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
@@ -126,6 +129,8 @@ type CreateKeyPackageInput struct {
 	WindowHours int64  // required for rolling
 	ValidUntil  int64  // 0 = no deadline (lifetime only)
 	Priority    int
+	GroupID     string // empty = fresh single-member group
+	GroupLabel  string
 	CreatedBy   string
 }
 
@@ -170,15 +175,22 @@ func (r *KeyPackagesRepo) Create(input CreateKeyPackageInput) (KeyPackage, error
 		total = *input.TotalAmount
 	}
 
+	groupID := input.GroupID
+	if groupID == "" {
+		// Same convention as the migrateV4 backfill: a package without an
+		// explicit group forms a single-member group of its own.
+		groupID = "grp-" + id
+	}
 	if _, errExec := r.db.sql.Exec(`
 		INSERT INTO key_packages (id, key_id, user_id, package_id, quota_mode, dimension,
 			total_amount, used_amount, window_hours, cycle_start, cycle_end, next_renewal,
-			valid_from, valid_until, priority, status, created_at, updated_at, created_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+			valid_from, valid_until, priority, status, group_id, group_label,
+			created_at, updated_at, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
 		id, input.KeyID, input.UserID, nullIfEmpty(input.PackageID), input.QuotaMode,
 		input.Dimension, total, windowHours, cycleStart, cycleEnd, nextRenewal,
-		validFrom, validUntil, input.Priority, now, now,
-		nullIfEmpty(input.CreatedBy)); errExec != nil {
+		validFrom, validUntil, input.Priority, groupID, nullIfEmpty(input.GroupLabel),
+		now, now, nullIfEmpty(input.CreatedBy)); errExec != nil {
 		return KeyPackage{}, fmt.Errorf("insert key package: %w", errExec)
 	}
 	return r.ByID(id)
@@ -269,73 +281,92 @@ func (r *KeyPackagesRepo) Eligible(keyID string, now int64) ([]KeyPackage, error
 }
 
 // Consume charges amount against one package atomically and reports how much it
-// actually took. A package that only partly covers the amount is drained to
-// exactly its limit and the shortfall is returned, so the caller can split the
-// remainder onto the next package in order.
-//
-// The guarded UPDATE is what makes this safe under concurrency: the WHERE clause
-// re-checks the ceiling inside the same statement, so two requests can never
-// push used_amount past total_amount.
+// actually took. It is a convenience wrapper over ConsumeTx for callers that
+// are not already inside a transaction; PlaceHold must use ConsumeTx directly
+// so the whole multi-window group commits or rolls back as one.
 func (r *KeyPackagesRepo) Consume(packageID string, amount int64) (taken int64, err error) {
-	if amount <= 0 {
-		return 0, nil
-	}
 	errTx := r.db.Tx(func(tx *sql.Tx) error {
-		var total sql.NullInt64
-		var used int64
-		var status string
-		if errRow := tx.QueryRow(
-			`SELECT total_amount, used_amount, status FROM key_packages WHERE id = ?`,
-			packageID).Scan(&total, &used, &status); errRow != nil {
-			if errRow == sql.ErrNoRows {
-				return ErrNotFound
-			}
-			return fmt.Errorf("read package for consume: %w", errRow)
-		}
-		if status != PackageActive {
-			return nil // not active: take nothing, caller moves on
-		}
-
-		if !total.Valid { // unlimited: record the spend, no ceiling to check
-			if _, errExec := tx.Exec(
-				`UPDATE key_packages SET used_amount = used_amount + ?, updated_at = ? WHERE id = ?`,
-				amount, Now(), packageID); errExec != nil {
-				return fmt.Errorf("consume unlimited package: %w", errExec)
-			}
-			taken = amount
-			return nil
-		}
-
-		room := total.Int64 - used
-		if room <= 0 {
-			return nil
-		}
-		want := amount
-		if want > room {
-			want = room
-		}
-		result, errExec := tx.Exec(`
-			UPDATE key_packages SET used_amount = used_amount + ?, updated_at = ?
-			WHERE id = ? AND used_amount + ? <= total_amount`,
-			want, Now(), packageID, want)
-		if errExec != nil {
-			return fmt.Errorf("consume package: %w", errExec)
-		}
-		affected, errRows := result.RowsAffected()
-		if errRows != nil {
-			return fmt.Errorf("consume rows affected: %w", errRows)
-		}
-		if affected == 0 {
-			// Someone else consumed the room between the read and the write.
-			return nil
-		}
-		taken = want
-		return nil
+		var errConsume error
+		taken, errConsume = r.ConsumeTx(tx, packageID, amount)
+		return errConsume
 	})
 	if errTx != nil {
 		return 0, errTx
 	}
 	return taken, nil
+}
+
+// ConsumeTx is Consume inside a caller-owned transaction. The guarded UPDATE
+// re-checks the ceiling inside the same statement, so two concurrent requests
+// can never push used_amount past total_amount — the outer transaction only
+// makes the multi-window hold all-or-nothing on top of that guarantee.
+func (r *KeyPackagesRepo) ConsumeTx(tx *sql.Tx, packageID string, amount int64) (taken int64, err error) {
+	if amount <= 0 {
+		return 0, nil
+	}
+	var total sql.NullInt64
+	var used int64
+	var status string
+	if errRow := tx.QueryRow(
+		`SELECT total_amount, used_amount, status FROM key_packages WHERE id = ?`,
+		packageID).Scan(&total, &used, &status); errRow != nil {
+		if errRow == sql.ErrNoRows {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("read package for consume: %w", errRow)
+	}
+	if status != PackageActive {
+		return 0, nil // not active: take nothing, caller moves on
+	}
+
+	if !total.Valid { // unlimited: record the spend, no ceiling to check
+		if _, errExec := tx.Exec(
+			`UPDATE key_packages SET used_amount = used_amount + ?, updated_at = ? WHERE id = ?`,
+			amount, Now(), packageID); errExec != nil {
+			return 0, fmt.Errorf("consume unlimited package: %w", errExec)
+		}
+		return amount, nil
+	}
+
+	room := total.Int64 - used
+	if room <= 0 {
+		return 0, nil
+	}
+	want := amount
+	if want > room {
+		want = room
+	}
+	result, errExec := tx.Exec(`
+		UPDATE key_packages SET used_amount = used_amount + ?, updated_at = ?
+		WHERE id = ? AND used_amount + ? <= total_amount`,
+		want, Now(), packageID, want)
+	if errExec != nil {
+		return 0, fmt.Errorf("consume package: %w", errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return 0, fmt.Errorf("consume rows affected: %w", errRows)
+	}
+	if affected == 0 {
+		// Someone else consumed the room between the read and the write.
+		return 0, nil
+	}
+	return want, nil
+}
+
+// RefundTx is Refund inside a caller-owned transaction, so a multi-window
+// settle refunds every member window atomically.
+func (r *KeyPackagesRepo) RefundTx(tx *sql.Tx, packageID string, amount int64) error {
+	if amount <= 0 {
+		return nil
+	}
+	if _, errExec := tx.Exec(`
+		UPDATE key_packages
+		SET used_amount = MAX(used_amount - ?, 0), updated_at = ?
+		WHERE id = ?`, amount, Now(), packageID); errExec != nil {
+		return fmt.Errorf("refund package: %w", errExec)
+	}
+	return nil
 }
 
 // Refund gives amount back to a package, never below zero. Used when a hold is
@@ -529,7 +560,7 @@ func (r *KeyPackagesRepo) Reset(packageID string) error {
 
 // SetStatus forces a status, used by admin disable/remove. Removal keeps the row
 // so history and attribution survive.
-func (r *KeyPackagesRepo) SetStatus(packageID, status string) error {
+func (r *KeyPackagesRepo) SetStatus(packageID string, status string) error {
 	switch status {
 	case PackageActive, PackageExhausted, PackageExpired, PackageAwaitingRenewal,
 		PackageDisabled, PackageRemoved:

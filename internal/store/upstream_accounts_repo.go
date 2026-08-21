@@ -1,0 +1,196 @@
+package store
+
+import (
+	"fmt"
+)
+
+// Sources of catalog rows.
+const (
+	AccountSourceScheduler = "scheduler"
+	AccountSourceConfig    = "config"
+)
+
+// UpstreamAccount is one upstream credential CPA may route to, as observed by
+// the plugin. IDs are opaque host-side identifiers; base_url and models are
+// best-effort metadata for the admin UI, never credentials.
+type UpstreamAccount struct {
+	ID          string
+	Provider    string
+	BaseURL     string
+	AccountType string
+	Models      []string
+	Source      string
+	Status      string
+	FirstSeen   int64
+	LastSeen    int64
+}
+
+// UpstreamAccountsRepo maintains the discovered-account catalog.
+type UpstreamAccountsRepo struct{ db *DB }
+
+// UpstreamAccounts returns the repository handle.
+func (d *DB) UpstreamAccounts() *UpstreamAccountsRepo { return &UpstreamAccountsRepo{db: d} }
+
+// Upsert records an observation. Source and identity never change once known;
+// metadata fields refresh whenever a richer observation arrives.
+func (r *UpstreamAccountsRepo) Upsert(acc UpstreamAccount) error {
+	if acc.ID == "" || acc.Provider == "" {
+		return fmt.Errorf("upstream account needs id and provider")
+	}
+	if acc.Source != AccountSourceScheduler && acc.Source != AccountSourceConfig {
+		return fmt.Errorf("invalid account source %q", acc.Source)
+	}
+	now := Now()
+	_, errExec := r.db.sql.Exec(`
+		INSERT INTO upstream_accounts
+			(id, provider, base_url, account_type, models, source, status, first_seen, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id, provider) DO UPDATE SET
+			base_url     = COALESCE(excluded.base_url, upstream_accounts.base_url),
+			account_type = COALESCE(excluded.account_type, upstream_accounts.account_type),
+			models       = CASE WHEN excluded.models <> '[]'
+			                    THEN excluded.models ELSE upstream_accounts.models END,
+			status       = COALESCE(excluded.status, upstream_accounts.status),
+			last_seen    = CASE WHEN excluded.last_seen > upstream_accounts.last_seen
+			                    THEN excluded.last_seen ELSE upstream_accounts.last_seen END`,
+		acc.ID, acc.Provider, nullIfEmpty(acc.BaseURL), nullIfEmpty(acc.AccountType),
+		encodeJSONList(acc.Models), acc.Source, nullIfEmpty(acc.Status), now, now)
+	if errExec != nil {
+		return fmt.Errorf("upsert upstream account: %w", errExec)
+	}
+	return nil
+}
+
+// List returns the whole catalog, most recently seen first.
+func (r *UpstreamAccountsRepo) List() ([]UpstreamAccount, error) {
+	return r.query(`SELECT ` + upstreamAccountColumns + ` FROM upstream_accounts
+		ORDER BY last_seen DESC, provider, id`)
+}
+
+// ListByProvider filters the catalog to one provider.
+func (r *UpstreamAccountsRepo) ListByProvider(provider string) ([]UpstreamAccount, error) {
+	return r.query(`SELECT `+upstreamAccountColumns+` FROM upstream_accounts
+		WHERE provider = ? ORDER BY last_seen DESC, id`, provider)
+}
+
+// ByRef loads the exact (id, provider) pair; nil when unknown. SetBindings uses
+// this to reject references to accounts that do not exist upstream.
+func (r *UpstreamAccountsRepo) ByRef(id, provider string) (*UpstreamAccount, error) {
+	rows, errList := r.query(`SELECT `+upstreamAccountColumns+` FROM upstream_accounts
+		WHERE id = ? AND provider = ?`, id, provider)
+	if errList != nil {
+		return nil, errList
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &rows[0], nil
+}
+
+// ExistsID reports whether any provider knows this account ID.
+func (r *UpstreamAccountsRepo) ExistsID(id string) (bool, error) {
+	var count int
+	if errQuery := r.db.sql.QueryRow(
+		`SELECT COUNT(*) FROM upstream_accounts WHERE id = ?`, id).Scan(&count); errQuery != nil {
+		return false, fmt.Errorf("count upstream accounts: %w", errQuery)
+	}
+	return count > 0, nil
+}
+
+// Providers lists distinct providers with account counts, for the selector UI.
+func (r *UpstreamAccountsRepo) Providers() ([]ProviderCount, error) {
+	rows, errQuery := r.db.sql.Query(
+		`SELECT provider, COUNT(*) FROM upstream_accounts GROUP BY provider ORDER BY provider`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("list providers: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ProviderCount, 0, 4)
+	for rows.Next() {
+		var item ProviderCount
+		if errScan := rows.Scan(&item.Provider, &item.Accounts); errScan != nil {
+			return nil, fmt.Errorf("scan provider: %w", errScan)
+		}
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate providers: %w", errRows)
+	}
+	return out, nil
+}
+
+// ProviderCount is one row of the provider summary.
+type ProviderCount struct {
+	Provider string
+	Accounts int
+}
+
+// Models lists distinct model names seen across the catalog, for the selector
+// UI. Models attached to a specific provider come from the account rows.
+func (r *UpstreamAccountsRepo) Models() ([]string, error) {
+	rows, errQuery := r.db.sql.Query(`SELECT DISTINCT models FROM upstream_accounts WHERE models <> '[]'`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("list catalog models: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := make(map[string]bool)
+	for rows.Next() {
+		var raw string
+		if errScan := rows.Scan(&raw); errScan != nil {
+			return nil, fmt.Errorf("scan models: %w", errScan)
+		}
+		for _, model := range decodeJSONList(raw) {
+			seen[model] = true
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate models: %w", errRows)
+	}
+	out := make([]string, 0, len(seen))
+	for model := range seen {
+		out = append(out, model)
+	}
+	sortStrings(out)
+	return out, nil
+}
+
+const upstreamAccountColumns = `id, provider, COALESCE(base_url,''), COALESCE(account_type,''),
+	models, source, COALESCE(status,''), first_seen, last_seen`
+
+func (r *UpstreamAccountsRepo) query(q string, args ...any) ([]UpstreamAccount, error) {
+	rows, errQuery := r.db.sql.Query(q, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query upstream accounts: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]UpstreamAccount, 0, 8)
+	for rows.Next() {
+		var acc UpstreamAccount
+		var models string
+		if errScan := rows.Scan(&acc.ID, &acc.Provider, &acc.BaseURL, &acc.AccountType,
+			&models, &acc.Source, &acc.Status, &acc.FirstSeen, &acc.LastSeen); errScan != nil {
+			return nil, fmt.Errorf("scan upstream account: %w", errScan)
+		}
+		acc.Models = decodeJSONList(models)
+		out = append(out, acc)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate upstream accounts: %w", errRows)
+	}
+	return out, nil
+}
+
+// PruneStale removes scheduler-sourced rows not seen for ttlMillis, so a
+// credential removed from CPA eventually disappears from the catalog. Config
+// rows survive until the next config import re-asserts or drops them.
+func (r *UpstreamAccountsRepo) PruneStale(ttlMillis int64) error {
+	if ttlMillis <= 0 {
+		return nil
+	}
+	if _, errExec := r.db.sql.Exec(
+		`DELETE FROM upstream_accounts WHERE source = 'scheduler' AND last_seen < ?`,
+		Now()-ttlMillis); errExec != nil {
+		return fmt.Errorf("prune stale accounts: %w", errExec)
+	}
+	return nil
+}
