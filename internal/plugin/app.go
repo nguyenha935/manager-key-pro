@@ -117,9 +117,21 @@ func Boot(cfg Config) (*App, error) {
 			// files. Without this import they exist for the host but not for the
 			// catalog: an operator sees four live accounts in CPA and an empty
 			// provider list here.
-			authDir := filepath.Join(filepath.Dir(cfg.CPAConfigPath), "..", ".cli-proxy-api")
-			if errImport := catalog.ImportFromAuthDir(db, filepath.Clean(authDir)); errImport != nil {
-				log.Printf("[mkp] auth-dir import skipped: %v", errImport)
+			// CPA's own state directory sits next to config.yaml in the common
+			// layout (config at <state>/config.yaml). Prefer the config's own
+			// directory; the sibling .cli-proxy-api guess stays for installs
+			// that keep the two apart.
+			for _, dir := range []string{
+				filepath.Dir(cfg.CPAConfigPath),
+				filepath.Clean(filepath.Join(filepath.Dir(cfg.CPAConfigPath), "..", ".cli-proxy-api")),
+			} {
+				if errImport := catalog.ImportFromAuthDir(db, dir); errImport != nil {
+					log.Printf("[mkp] auth-dir import skipped (%s): %v", dir, errImport)
+					continue
+				}
+				// The first directory that yields anything wins: importing both
+				// would double-count any credential file that exists in each.
+				break
 			}
 		}()
 	}
