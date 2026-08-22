@@ -43,6 +43,7 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/keys/packages"), route("POST", "/keys/packages"),
 			route("POST", "/keys/packages/update"), route("DELETE", "/keys/packages"),
 			route("GET", "/keys/packages/options"),
+			route("POST", "/keys/packages/group-priority"),
 			route("GET", "/keys/state"), route("POST", "/keys/reveal"),
 			// Users
 			route("GET", "/users"), route("POST", "/users"), route("GET", "/users/detail"),
@@ -194,6 +195,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtDeleteKeyPackage(req)
 	case method == "GET" && path == "/keys/packages/options":
 		return mgmtPackageOptions()
+	case method == "POST" && path == "/keys/packages/group-priority":
+		return mgmtSetGroupPriority(req)
 	case method == "GET" && path == "/keys/bindings":
 		return mgmtListBindings(queryVal(req, "key_id"))
 	case method == "POST" && path == "/keys/bindings":

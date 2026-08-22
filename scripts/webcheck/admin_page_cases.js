@@ -1,0 +1,187 @@
+// Fixtures + assertions for the admin panel. Runs as a second script in the harness's
+// global scope so it can see the panel's own top-level declarations.
+
+const checks = [];
+const toasts = [];
+// The panel reports validation failures through toast(). Capturing them is how the
+// builder's rejections get asserted rather than silently swallowed.
+toast = (msg, isErr) => { toasts.push({msg: String(msg), isErr: !!isErr}); };
+
+function expect(name, html, want, reject){
+  if (typeof html !== 'string' || !html.length) throw new Error(name + ': empty render');
+  for (const needle of want || []) {
+    if (!html.includes(needle)) throw new Error(name + ': missing ' + JSON.stringify(needle) + '\n' + html);
+  }
+  for (const bad of (reject || []).concat(['undefined', 'NaN'])) {
+    if (html.includes(bad)) throw new Error(name + ': contains ' + JSON.stringify(bad) + '\n' + html);
+  }
+  checks.push(name + ' (' + html.length + ' chars)');
+}
+
+/* ===== The user-page / tunnel block ===== */
+const portalCases = [
+  {name: 'portal: configured address', status: {enabled: true, listen: ':8788', path: '/user',
+    public_url: 'https://api.example.com/user', source: 'configured', tunnel_mode: 'off',
+    tunnel: {running: false, url: '', error: ''}},
+    want: ['api.example.com/user', 'portal_public_url']},
+  {name: 'portal: quick tunnel', status: {enabled: true, listen: ':8788', path: '/user',
+    public_url: 'https://x-y-z.trycloudflare.com/user', source: 'tunnel', tunnel_mode: 'quick',
+    tunnel: {running: true, url: 'https://x-y-z.trycloudflare.com', error: ''}},
+    want: ['trycloudflare.com/user', 'đang chạy', 'ĐỔI']},
+  {name: 'portal: nothing configured warns', status: {enabled: true, listen: ':8788', path: '/user',
+    public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'off',
+    tunnel: {running: false, url: '', error: ''}},
+    want: ['badge-warn', 'KHÔNG vào được']},
+  {name: 'portal: tunnel failed to start', status: {enabled: true, listen: ':8788', path: '/user',
+    public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'quick',
+    tunnel: {running: false, url: '', error: 'exec: "cloudflared": not found'}},
+    want: ['badge-error', 'cloudflared']},
+  {name: 'portal: switched off', status: {enabled: false, listen: '', path: '', public_url: '',
+    source: 'listen', tunnel_mode: 'off', tunnel: {running: false, url: '', error: ''}},
+    want: ['portal_listen'], reject: ['Copy']},
+];
+
+/* ===== Plan chain fixtures ===== */
+const fixLine = (over) => Object.assign({
+  id: 'kp1', unit: 'token', unit_label: 'token', period_hours: 5, period_label: '5 giờ',
+  total_amount: 1000, used_amount: 400, remaining: 600, unlimited: false, used_percent: 40,
+  blocking: false, status: 'active', status_label: 'Đang dùng', status_tone: 'success',
+  cycle_start: 1, cycle_end: 2,
+}, over);
+const fixPlan = (over) => Object.assign({
+  group_id: 'g1', label: 'Gói A', mode: 'rolling', mode_label: 'Hồi theo thời gian',
+  priority: 10, position: 1, state: 'Đang dùng', tone: 'success', lines: [fixLine({})],
+}, over);
+
+const fixPlans = [
+  fixPlan({}),
+  fixPlan({group_id: 'g2', label: 'Gói B', position: 2, state: 'Dự bị', tone: 'warn'}),
+  fixPlan({group_id: 'g3', label: 'Gói C', position: 3, state: 'Hết hạn mức', tone: 'danger',
+    blocked_by: 'token / 5 giờ', reopens_at: 1800000000000,
+    lines: [
+      fixLine({blocking: true, used_amount: 1000, used_percent: 100,
+        status_label: 'Hết hạn mức', status_tone: 'danger'}),
+      fixLine({id: 'kp2', unit: 'request', unit_label: 'request', total_amount: null,
+        unlimited: true, period_hours: 0, period_label: 'trọn đời'}),
+    ]}),
+];
+
+(async () => {
+  for (const tc of portalCases) {
+    currentStatus = tc.status;
+    expect(tc.name, await sysPortalPanel(), tc.want, tc.reject);
+  }
+
+  // The chain must read as an order with one plan paying and the rest behind it, and the
+  // drained plan must name the line that stopped it.
+  const chain = packageGroupCards(fixPlans, 'k1');
+  expect('plan chain', chain, [
+    '1/3', '2/3', '3/3',
+    'Đang dùng', 'Dự bị', 'Hết hạn mức',
+    'movePlanAdmin', 'đang chặn', 'không giới hạn', 'Bị chặn ở mốc',
+  ]);
+  if (!chain.includes('Chưa dùng đến')) {
+    throw new Error('a standby plan is not explained as standby');
+  }
+  // A single-plan key has no order to change, so the arrows must not be offered.
+  if (packageGroupCards([fixPlan({})], 'k1').includes('movePlanAdmin')) {
+    throw new Error('reorder arrows shown for a single plan');
+  }
+  checks.push('single plan hides reorder');
+
+  // The catalog list must show every line of a multi-line plan; showing only the legacy
+  // columns is what made a three-line plan look like a one-line plan.
+  expect('catalog cell, multi-line', planQuotaCell({quota_mode: 'rolling', windows: [
+    {window_hours: 5, dimension: 'token', total_amount: 1000000},
+    {window_hours: 24, dimension: 'request', total_amount: 200},
+  ]}), ['Hồi theo thời gian', '2 dòng', 'token', 'request']);
+  expect('catalog cell, unlimited line', planQuotaCell({quota_mode: 'lifetime', windows: [
+    {window_hours: 0, dimension: 'credit', total_amount: null},
+  ]}), ['Trọn đời', 'không giới hạn']);
+  expect('catalog cell, legacy plan', planQuotaCell({plan_type: 'windowed', window_hours: 5,
+    quota_kind: 'token', quota_amount: 500, windows: []}), ['Hồi theo thời gian', 'token']);
+
+  /* ===== The quota builder: render, then read back ===== */
+  expect('builder markup', quotaBuilder('t', 'rolling', null),
+    ['t-mode', 't-rows', 'qbAddRow', 'cạn trước']);
+
+  // qbInit needs the rows container and the mode select to exist, which the real page
+  // gets from showModal writing the builder's markup into the DOM.
+  const rows = makeEl('tbody', 't-rows');
+  const mode = makeEl('select', 't-mode');
+  mode.value = 'rolling';
+  document.body.appendChild(rows);
+
+  await qbInit('t', [
+    {dimension: 'token', total_amount: 1000000, window_hours: 5},
+    {dimension: 'request', total_amount: 200, window_hours: 168},
+  ]);
+  if (rows.children.length !== 2) throw new Error('qbInit built ' + rows.children.length + ' rows, want 2');
+  checks.push('builder seeds existing lines');
+
+  // Reading back is the step that decides what gets enforced, so it is asserted rather
+  // than assumed: what went in must come out.
+  const read = qbRead('t');
+  if (!read) throw new Error('qbRead rejected a valid two-line plan: ' + JSON.stringify(toasts));
+  if (read.mode !== 'rolling') throw new Error('mode = ' + read.mode);
+  if (read.lines.length !== 2) throw new Error('read ' + read.lines.length + ' lines, want 2');
+  if (read.lines[0].dimension !== 'token' || read.lines[0].total_amount !== 1000000
+      || read.lines[0].period_hours !== 5) {
+    throw new Error('first line came back wrong: ' + JSON.stringify(read.lines[0]));
+  }
+  if (read.lines[1].period_hours !== 168) {
+    throw new Error('second line lost its period: ' + JSON.stringify(read.lines[1]));
+  }
+  checks.push('builder reads back both lines');
+
+  // A blank amount is unlimited, not zero. Zero is the "block everything" convention, so
+  // confusing the two would turn an unlimited line into one that denies every request.
+  rows.children[0].querySelector('.t-amt').value = '';
+  const unlimited = qbRead('t');
+  if (!unlimited.lines[0].unlimited || unlimited.lines[0].total_amount !== null) {
+    throw new Error('a blank amount did not read as unlimited: ' + JSON.stringify(unlimited.lines[0]));
+  }
+  checks.push('blank amount is unlimited, not zero');
+
+  // Two lines of the same unit over the same period are one limit written twice; the
+  // store keeps one, so the form must refuse instead of silently dropping the other.
+  rows.children[1].querySelector('.t-dim').value = 'token';
+  rows.children[1].querySelector('.t-period').value = '5';
+  toasts.length = 0;
+  if (qbRead('t') !== null) throw new Error('duplicate unit+period was accepted');
+  if (!toasts.some(t => t.isErr && t.msg.includes('Trùng'))) {
+    throw new Error('duplicate was rejected without saying why: ' + JSON.stringify(toasts));
+  }
+  checks.push('duplicate unit+period refused');
+
+  // A rolling line with no period can never renew, and the store rejects it, so the form
+  // must not send it.
+  rows.children[1].querySelector('.t-dim').value = 'request';
+  rows.children[1].querySelector('.t-period').value = 'custom';
+  rows.children[1].querySelector('.t-period-custom').value = '';
+  toasts.length = 0;
+  if (qbRead('t') !== null) throw new Error('a rolling line with no period was accepted');
+  checks.push('rolling line needs a period');
+
+  // A lifetime plan has no periods at all, so a blank period must not block the read —
+  // and no period may survive into the payload.
+  mode.value = 'lifetime';
+  const lifetime = qbRead('t');
+  if (!lifetime) throw new Error('lifetime plan rejected over a missing period: ' + JSON.stringify(toasts));
+  if (lifetime.lines.some(l => l.period_hours !== 0)) {
+    throw new Error('a lifetime line kept a period: ' + JSON.stringify(lifetime.lines));
+  }
+  checks.push('lifetime lines carry no period');
+
+  // The last row cannot be removed: a plan with no lines enforces nothing while looking
+  // configured.
+  qbRemoveRow(rows.children[1].id, 't');
+  toasts.length = 0;
+  qbRemoveRow(rows.children[0].id, 't');
+  if (rows.children.length !== 1) throw new Error('the last quota row was removable');
+  if (!toasts.some(t => t.isErr)) throw new Error('removing the last row failed silently');
+  checks.push('last quota row is protected');
+
+  console.log(checks.join('\n'));
+  console.log('\nOK: ' + checks.length + ' checks');
+})().catch(e => { console.error(e.stack || e.message); process.exit(1); });

@@ -556,72 +556,110 @@ function meterClassFor(percent){
   return percent>=90 ? 'bad' : percent>=70 ? 'warn' : '';
 }
 
-// packageGroupCards renders quota packages grouped by group_id. A group is the
-// AND-gate unit: N cửa sổ chạy song song, chặn khi MỘT cửa sổ cạn. Mọi con số
-// (percent, remaining, labels) đến từ server — UI chỉ chọn markup.
-function packageGroupCards(packages){
-  const groups = [];
-  const byGid = {};
-  (packages||[]).forEach(p=>{
-    const gid = p.group_id || p.id;
-    if (!byGid[gid]){ byGid[gid] = {gid, label: p.group_label || '', members: []}; groups.push(byGid[gid]); }
-    byGid[gid].members.push(p);
-  });
-  return groups.map(g=>{
-    const blocked = g.members.filter(m=>m.status_tone === 'danger' || (m.status==='awaiting_renewal'));
-    const worst = blocked[0] || null;
+// packageGroupCards renders a key's plans as the ordered fallback chain they are.
+//
+// It reads the `plans` the server computed (internal/keyview), the same chain the user
+// page shows, rather than regrouping raw package rows here. That regrouping is what let
+// this page and the user page describe one key differently: it reported the FIRST group
+// as blocking whenever any line was drained, so a key whose second plan was healthy
+// still read as blocked.
+//
+// The order shown is the order requests actually spend the plans, and the arrows move a
+// plan within it.
+function packageGroupCards(plans, keyID){
+  plans = plans || [];
+  return plans.map((plan, i) => {
+    const up = i > 0, down = i < plans.length - 1;
+    const note = plan.state === 'Dự bị'
+      ? 'Chưa dùng đến. Khi gói phía trên cạn, request tự chuyển sang đây.'
+      : (plan.blocked_by
+        ? 'Bị chặn ở mốc ' + esc(plan.blocked_by)
+          + (plan.reopens_at ? ' — mở lại lúc ' + fmtShortDate(plan.reopens_at) : ' — mốc này không tự mở lại.')
+        : '');
     const header = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">'
       + '<div>'
-        + (g.label ? '<strong style="font-size:13px">'+esc(g.label)+'</strong>' : '<strong style="font-size:13px">Nhóm hạn mức</strong>')
-        + ' <span class="muted" style="font-size:12px">· '+fmtInt(g.members.length)+' cửa sổ'+(g.members.length>1?' (chặn khi MỘT cửa sổ cạn)':'')+'</span>'
+        + '<span class="badge">' + plan.position + '/' + plans.length + '</span> '
+        + '<strong style="font-size:13px">' + esc(plan.label || 'Gói không tên') + '</strong>'
+        + ' <span class="muted" style="font-size:12px">· ' + esc(plan.mode_label)
+          + ' · ' + fmtInt((plan.lines||[]).length) + ' dòng'
+          + ((plan.lines||[]).length > 1 ? ' (cạn dòng nào là chặn)' : '') + '</span>'
       + '</div>'
-      + (worst ? '<span class="badge badge-warn">Chặn bởi: '+(worst.window_hours>0?'cửa sổ '+fmtInt(worst.window_hours)+' giờ — mở lại lúc '+fmtShortDate(worst.next_renewal):esc(worst.status_label))+'</span>'
-               : '<span class="badge badge-success">đang phục vụ</span>')
-    + '</div>';
-    return '<div class="panel" style="padding:12px;margin-bottom:8px">'
+      + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+        + '<span class="badge ' + stateBadgeClass(plan.tone) + '">' + esc(plan.state) + '</span>'
+        + (plans.length > 1
+          ? '<button class="btn btn-secondary btn-sm" ' + (up ? '' : 'disabled ')
+              + 'onclick="movePlanAdmin(\'' + keyID + '\',' + i + ',-1)" title="Ưu tiên hơn">▲</button>'
+            + '<button class="btn btn-secondary btn-sm" ' + (down ? '' : 'disabled ')
+              + 'onclick="movePlanAdmin(\'' + keyID + '\',' + i + ',1)" title="Ưu tiên kém hơn">▼</button>'
+          : '')
+      + '</div>'
+    + '</div>'
+    + (note ? '<p class="note" style="font-size:12px;margin:0 0 8px">' + note + '</p>' : '');
+    return '<div class="panel" style="padding:12px;margin-bottom:8px'
+        + (plan.state === 'Đang dùng' ? ';border-color:var(--success-badge-border)' : '') + '">'
       + header
-      + g.members.map(m=>packageMemberRow(m)).join('')
+      + (plan.lines||[]).map(planLineRow).join('')
     + '</div>';
   }).join('');
 }
 
-function packageMemberRow(p){
-  const unlimited = p.unlimited;
-  const amountLine = unlimited
-    ? '<span class="mono">không giới hạn</span> · đã dùng <span class="mono">'+fmtInt(p.used_amount)+'</span>'
-    : '<span class="mono">'+fmtInt(p.used_amount)+' / '+fmtInt(p.total_amount)+'</span> ('+fmtInt(p.used_percent)+'%) · còn <span class="mono">'+fmtInt(p.remaining)+'</span>';
-  let timing = '';
-  if (p.mode === 'rolling') {
-    timing = 'Chu kỳ: <span class="mono">'+fmtShortDate(p.cycle_start)+' → '+fmtShortDate(p.cycle_end)+'</span>'
-      + ' · gia hạn: <span class="mono">'+fmtShortDate(p.next_renewal)+'</span>'
-      + ' · mỗi <span class="mono">'+fmtInt(p.window_hours)+'h</span>';
-  } else {
-    timing = p.valid_until > 0
-      ? 'Hết hạn: <span class="mono">'+fmtShortDate(p.valid_until)+'</span>'
-      : 'Không có thời hạn';
-  }
-  const meter = unlimited ? ''
-    : '<div class="meter" style="height:6px;margin:6px 0"><i class="'+meterClassFor(p.used_percent)+'" style="width:'+p.used_percent+'%"></i></div>';
-  return '<div style="padding:8px 0;border-bottom:1px solid var(--border-color)">'
+// planLineRow is one sub-quota line, with the admin actions that address a single line
+// (top up, reset, disable) — those are per-line because a plan can run out on one unit
+// while another still has room.
+function planLineRow(l){
+  const amount = l.unlimited
+    ? '<span class="mono">không giới hạn</span> · đã dùng <span class="mono">' + fmtInt(l.used_amount) + '</span>'
+    : '<span class="mono">' + fmtInt(l.used_amount) + ' / ' + fmtInt(l.total_amount) + '</span>'
+      + ' (' + fmtInt(l.used_percent) + '%) · còn <span class="mono">' + fmtInt(l.remaining) + '</span>';
+  const meter = l.unlimited ? ''
+    : '<div class="meter" style="height:6px;margin:6px 0"><i class="' + meterClassFor(l.used_percent)
+      + '" style="width:' + l.used_percent + '%"></i></div>';
+  const when = l.period_hours > 0
+    ? 'Chu kỳ: <span class="mono">' + fmtShortDate(l.cycle_start) + ' → ' + fmtShortDate(l.cycle_end) + '</span>'
+      + ' · mỗi <span class="mono">' + esc(l.period_label) + '</span>'
+    : (l.valid_until > 0
+      ? 'Hết hạn: <span class="mono">' + fmtShortDate(l.valid_until) + '</span>'
+      : 'Không có thời hạn');
+  return '<div style="padding:8px 0;border-bottom:1px solid var(--border-color)'
+      + (l.blocking ? ';background:var(--warning-bg);padding-left:8px;padding-right:8px;border-radius:6px' : '') + '">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
-      + '<div><span class="badge '+stateBadgeClass(p.status_tone)+'">'+esc(p.status_label)+'</span>'
-      + ' <strong style="font-size:13px">'+esc(p.mode_label)+'</strong>'
-      + ' <span class="muted" style="font-size:12px">· '+esc(p.dimension)+' · ưu tiên '+fmtInt(p.priority)+'</span></div>'
+      + '<div><span class="badge ' + stateBadgeClass(l.status_tone) + '">' + esc(l.status_label) + '</span>'
+        + ' <strong style="font-size:13px">' + esc(l.unit_label) + '</strong>'
+        + ' <span class="muted" style="font-size:12px">· mỗi ' + esc(l.period_label) + '</span>'
+        + (l.blocking ? ' <span class="badge badge-warn">đang chặn</span>' : '')
+      + '</div>'
       + '<div style="display:flex;gap:4px;flex-wrap:wrap">'
-        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'replenish\')">Nạp thêm</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'reset\')">Reset</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'priority\')">Ưu tiên</button>'
-        + (p.status === 'disabled'
-            ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'enable\')">Bật</button>'
-            : '<button class="btn btn-secondary btn-sm" onclick="packageAction(\''+p.id+'\',\'disable\')">Tắt</button>')
-        + '<button class="btn btn-danger btn-sm" onclick="removePackage(\''+p.id+'\')">Bỏ gói</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'replenish\')">Nạp thêm</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'reset\')">Reset</button>'
+        + (l.status === 'disabled'
+          ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'enable\')">Bật</button>'
+          : '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'disable\')">Tắt</button>')
+        + '<button class="btn btn-danger btn-sm" onclick="removePackage(\'' + l.id + '\')">Bỏ dòng</button>'
       + '</div>'
     + '</div>'
-    + '<div class="mono" style="font-size:13px;margin-top:6px">'+amountLine+'</div>'
+    + '<div style="font-size:12.5px;margin-top:4px">' + amount + '</div>'
     + meter
-    + '<div class="muted" style="font-size:12px">'+timing+'</div>'
+    + '<div class="muted" style="font-size:12px">' + when + '</div>'
   + '</div>';
 }
+
+// movePlanAdmin sends the WHOLE new order, not a swap: moving a plan changes every
+// position after it, and writing those one at a time would leave the chain in an order
+// nobody asked for if a later write failed.
+async function movePlanAdmin(keyID, index, delta){
+  const kd = window._curKeyDetail;
+  if (!kd || !kd.plans) return;
+  const order = kd.plans.map(pl => pl.group_id);
+  const target = index + delta;
+  if (target < 0 || target >= order.length) return;
+  const tmp = order[index]; order[index] = order[target]; order[target] = tmp;
+  try {
+    await apiPost('/keys/packages/group-priority', {key_id: keyID, order});
+    toast('Đã đổi thứ tự gói');
+    closeModal(); keyDetail(keyID);
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
 
 async function packageAction(pkgID, action){
   try {
@@ -658,33 +696,30 @@ async function removePackage(pkgID){
 
 // showAddPackage builds the assign form from the server's own option list, so the
 // form cannot offer a combination the store would reject.
+// showAddPackage attaches one plan to a key: either a catalog plan (the server hydrates
+// its declared lines) or one typed out here with the same builder the catalog form uses.
+// A key carries several plans and spends them in order, so this also asks where in that
+// order the new plan goes.
 async function showAddPackage(keyID){
   try {
-    const [opts, catalog] = await Promise.all([apiGet('/keys/packages/options'), apiGet('/packages')]);
-    const modeOpts = (opts.modes||[]).map(m=>'<option value="'+m.value+'" data-window="'+(m.needs_window?'1':'0')+'">'+esc(m.label)+'</option>').join('');
-    const dimOpts = (opts.dimensions||[]).map(d=>'<option value="'+d.value+'">'+esc(d.label)+'</option>').join('');
-    const winOpts = (opts.window_presets||[]).map(w=>'<option value="'+w.hours+'">'+esc(w.label)+'</option>').join('');
+    const catalog = await apiGet('/packages');
     const planOpts = (catalog.packages||[]).map(p=>'<option value="'+p.id+'">'+esc(p.name)
-      + ((p.windows||[]).length ? ' — '+ (p.windows||[]).map(w=>fmtInt(w.window_hours)+'h:'+fmtInt(w.total_amount||0)).join(', ') : '') + '</option>').join('');
+      + ((p.windows||[]).length
+        ? ' — '+ (p.windows||[]).map(w=>(w.total_amount==null?'∞':fmtInt(w.total_amount))+' '+w.dimension+(w.window_hours>0?'/'+fmtInt(w.window_hours)+'h':'')).join(' + ')
+        : '') + '</option>').join('');
     showModal(modalHead('Gán gói hạn mức')
     + '<div class="modal-body">'
-      + '<div class="form-group"><label>Plan có sẵn</label><select id="ap-plan" onchange="toggleAddPackagePlan()"><option value="">— tự khai báo —</option>'+planOpts+'</select><div class="hint">Chọn plan thì hệ thống gán NGUYÊN NHÓM cửa sổ mà plan khai báo (AND-gate).</div></div>'
-      + '<div id="ap-custom-rows" style="display:flex;flex-direction:column;gap:0">'
+      + '<div class="form-group"><label>Plan có sẵn</label>'
+        + '<select id="ap-plan" onchange="toggleAddPackagePlan()"><option value="">— tự khai báo —</option>'+planOpts+'</select>'
+        + '<div class="hint">Chọn plan thì server gán nguyên bộ dòng quota mà plan khai báo.</div></div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Chế độ</label><select id="ap-mode" onchange="toggleAddPackageMode()">'+modeOpts+'</select></div>'
-        + '<div class="form-group"><label>Đơn vị tính</label><select id="ap-dim">'+dimOpts+'</select></div>'
+        + '<div class="form-group"><label>Tên gói trên key này</label><input id="ap-label" placeholder="VD: Gói tháng 8"></div>'
+        + '<div class="form-group"><label>Thứ tự ưu tiên (nhỏ = dùng trước)</label><input id="ap-gprio" type="number" placeholder="để trống = xếp cuối"></div>'
       + '</div>'
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Hạn mức</label><input id="ap-total" type="number" placeholder="VD: 1000000"></div>'
-        + '<div class="form-group"><label>Ưu tiên (nhỏ = dùng trước)</label><input id="ap-prio" type="number" value="100"></div>'
-      + '</div>'
-      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ap-unlimited" onchange="toggleAddPackageMode()"> Không giới hạn</label></div>'
-      + '<div class="form-group" id="ap-window-row"><label>Chu kỳ gia hạn</label><select id="ap-window">'+winOpts+'</select></div>'
-      + '<div class="form-group" id="ap-until-row"><label>Hết hạn</label><input id="ap-until" type="date"><div class="hint">Bỏ trống = không hạn</div></div>'
-      + '</div>'
-      + '<button class="btn btn-primary" onclick="createPackage(\''+keyID+'\')">Gán gói</button>'
+      + '<div id="ap-custom-rows">' + quotaBuilder('ap', 'rolling', null) + '</div>'
+      + '<button class="btn btn-primary btn-block" onclick="createPackage(\''+keyID+'\')">Gán gói</button>'
     + '</div>');
-    toggleAddPackageMode();
+    qbInit('ap', null);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
@@ -692,45 +727,26 @@ function toggleAddPackagePlan(){
   const box = $('#ap-custom-rows');
   if (box) box.style.display = $('#ap-plan').value ? 'none' : '';
 }
-function toggleAddPackageMode(){
-  const sel = $('#ap-mode');
-  const rolling = sel && sel.value === 'rolling';
-  const winRow = $('#ap-window-row');
-  const untilRow = $('#ap-until-row');
-  if (winRow) winRow.style.display = rolling ? '' : 'none';
-  if (untilRow) untilRow.style.display = rolling ? 'none' : '';
-  const unlimited = $('#ap-unlimited');
-  const total = $('#ap-total');
-  if (total) total.disabled = !!(unlimited && unlimited.checked);
-}
 
 async function createPackage(keyID){
+  const body = {key_id: keyID};
+  const planID = $('#ap-plan') ? $('#ap-plan').value : '';
+  const gprio = parseInt(($('#ap-gprio')||{}).value||'', 10);
+  if (gprio > 0) body.group_priority = gprio;
+  const label = (($('#ap-label')||{}).value||'').trim();
+  if (label) body.group_label = label;
+  if (planID){
+    body.package_id = planID; // server hydrates the plan's whole line set
+  } else {
+    const quota = qbRead('ap');
+    if (!quota) return;
+    body.mode = quota.mode;
+    body.lines = quota.lines;
+  }
   try {
-    const body = {key_id: keyID};
-    const planID = $('#ap-plan') ? $('#ap-plan').value : '';
-    if (planID){
-      body.package_id = planID; // server hydrate nguyên nhóm cửa sổ của plan
-    } else {
-      const unlimited = $('#ap-unlimited') && $('#ap-unlimited').checked;
-      const mode = $('#ap-mode').value;
-      body.mode = mode;
-      body.dimension = $('#ap-dim').value;
-      body.priority = parseInt($('#ap-prio').value||'100', 10);
-      body.unlimited = !!unlimited;
-      if (!unlimited) {
-        const total = parseInt($('#ap-total').value||'', 10);
-        if (!(total >= 0)) { toast('Nhập hạn mức hoặc chọn không giới hạn', true); return; }
-        body.total_amount = total;
-      }
-      if (mode === 'rolling') {
-        body.window_hours = parseInt($('#ap-window').value||'5', 10);
-      } else {
-        body.valid_until = dateInputToEpoch($('#ap-until').value);
-      }
-    }
     await apiPost('/keys/packages', body);
     toast('Đã gán gói');
-    closeModal(); // đóng form "Gán gói" — giữ modal keyDetail bên dưới
+    closeModal(); // đóng form "Gán gói", giữ modal keyDetail bên dưới
     const kd = window._curKeyDetail;
     if (kd && kd.id === keyID) keyDetail(keyID); else { closeModal(); keyDetail(keyID); }
   } catch(e){ toast('Lỗi: '+e.message, true); }
@@ -744,7 +760,6 @@ async function keyDetail(id){
     // that duplication is exactly how this page and the portal drifted apart.
     const k = await apiGet('/keys/state?id='+encodeURIComponent(id));
     window._curKeyDetail = k;
-    const packages = k.packages || [];
     const bindRows = (k.bindings||[]).map(b=>'<tr>'
       + '<td><span class="mono" style="font-size:12px">'+esc(b.account_ref)+'</span><div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · tắt')+'</div></td>'
       + '<td class="mono">'+fmtInt(b.share_percent)+'%</td>'
@@ -787,9 +802,9 @@ async function keyDetail(id){
 
       + '<button class="btn btn-danger" onclick="deleteKey(\''+k.id+'\')">Xóa</button></div>'
       + '</div>'
-      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gói hạn mức ('+fmtInt(packages.length)+')</div>'
-        + '<p class="note" style="font-size:12px;margin:4px 0 8px">Nhiều gói chạy song song. Hết gói ưu tiên nhỏ thì tự chuyển sang gói kế tiếp.</p>'
-        + (packages.length ? packageGroupCards(packages) : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
+      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gói hạn mức ('+fmtInt((k.plans||[]).length)+')</div>'
+        + '<p class="note" style="font-size:12px;margin:4px 0 8px">Các gói xếp theo thứ tự tiêu: gói đầu còn chỗ là gói đang trả tiền, gói sau là dự bị. Cạn gói trên thì request tự xuống gói dưới. Mũi ▲▼ đổi thứ tự đó.</p>'
+        + ((k.plans||[]).length ? packageGroupCards(k.plans, k.id) : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
         + '<div class="muted" style="font-size:12px;margin-top:10px">Tạo: '+fmtShortDate(k.created_at)+(k.last_used_at?' · dùng cuối: '+fmtShortDate(k.last_used_at):'')+'</div>'
         + '<button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
       + '</div>'
@@ -1210,12 +1225,171 @@ async function showLedger(id, name){
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
+
+/* ===== Bộ dựng hạn mức =====
+ *
+ * Một gói chọn ĐÚNG MỘT loại tổng — trọn đời hoặc hồi theo thời gian — rồi khai
+ * mọi dòng quota con bên trong nó cùng lúc. Dòng nào cạn trước thì dòng đó chặn
+ * request; dòng để trống hạn mức là không giới hạn.
+ *
+ * Dùng chung cho gói catalog và gán gói cho key, nên hai chỗ không thể lệch nhau
+ * về những gì khai được — trước đây form chỉ khai nổi một dòng, mà cấu trúc nhiều
+ * dòng thì store đã đỡ từ v4.
+ */
+let _qbSeq = 0;
+let _qbPresets = [{hours: 5, label: '5 giờ'}, {hours: 168, label: '7 ngày'},
+  {hours: 720, label: '1 tháng'}];
+
+async function loadQuotaPresets(){
+  try {
+    const opts = await apiGet('/keys/packages/options');
+    if ((opts.window_presets||[]).length) _qbPresets = opts.window_presets;
+  } catch(e){ /* mặc định ở trên vẫn dùng được */ }
+  return _qbPresets;
+}
+
+// quotaBuilder renders the whole control: the total-kind picker plus the line table.
+// prefix keeps two builders on one page from sharing element ids.
+function quotaBuilder(prefix, mode, lines){
+  mode = mode || 'rolling';
+  return '<div class="panel" style="padding:14px;margin-bottom:14px" id="'+prefix+'-box">'
+    + '<div class="form-group"><label>Loại tổng của gói</label>'
+      + '<select id="'+prefix+'-mode" onchange="qbModeChanged(\''+prefix+'\')">'
+        + '<option value="rolling"'+(mode==='rolling'?' selected':'')+'>Hồi theo thời gian</option>'
+        + '<option value="lifetime"'+(mode==='lifetime'?' selected':'')+'>Trọn đời</option>'
+      + '</select>'
+      + '<div class="hint" id="'+prefix+'-mode-hint"></div>'
+    + '</div>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+      + '<thead><tr><th>Đơn vị</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th></th></tr></thead>'
+      + '<tbody id="'+prefix+'-rows"></tbody>'
+    + '</table></div></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">'
+      + '<button type="button" class="btn btn-secondary btn-sm" onclick="qbAddRow(\''+prefix+'\')">+ Thêm dòng quota</button>'
+      + '<span class="muted" style="font-size:12px">Dòng nào cạn trước thì dòng đó chặn request. Bỏ trống hạn mức = không giới hạn.</span>'
+    + '</div>'
+  + '</div>';
+}
+
+// qbInit fills the rows after the markup is in the DOM, and pulls the period
+// shortcuts from the server so the panel and the store agree on what is offered.
+async function qbInit(prefix, lines){
+  await loadQuotaPresets();
+  const body = document.getElementById(prefix+'-rows');
+  if (!body) return;
+  body.innerHTML = '';
+  const seed = (lines && lines.length) ? lines : [{}];
+  seed.forEach(l => qbAddRow(prefix, l));
+  qbModeChanged(prefix);
+}
+
+function qbAddRow(prefix, line){
+  line = line || {};
+  const body = document.getElementById(prefix+'-rows');
+  if (!body) return;
+  const id = prefix+'-r'+(++_qbSeq);
+  const unlimited = line.total_amount === null || line.total_amount === undefined
+    ? !!line.unlimited : false;
+  const period = line.period_hours !== undefined ? line.period_hours : line.window_hours;
+  const presetMatch = _qbPresets.some(pp => String(pp.hours) === String(period));
+  const tr = document.createElement('tr');
+  tr.id = id;
+  tr.innerHTML =
+    '<td><select class="'+prefix+'-dim">'
+      + [['token','Token'],['request','Request'],['credit','Credit']].map(([v,l]) =>
+        '<option value="'+v+'"'+(v===(line.dimension||'token')?' selected':'')+'>'+l+'</option>').join('')
+    + '</select></td>'
+    + '<td><input type="number" class="'+prefix+'-amt" placeholder="để trống = không giới hạn" '
+      + 'value="'+(unlimited || line.total_amount==null ? '' : line.total_amount)+'"></td>'
+    + '<td class="'+prefix+'-period-col">'
+      + '<select class="'+prefix+'-period" onchange="qbPeriodChanged(this, \''+prefix+'\')">'
+        + _qbPresets.map(pp => '<option value="'+pp.hours+'"'+(String(pp.hours)===String(period)?' selected':'')+'>'+esc(pp.label)+'</option>').join('')
+        + '<option value="custom"'+(period>0 && !presetMatch ? ' selected':'')+'>Tự nhập…</option>'
+      + '</select>'
+      + '<input type="number" class="'+prefix+'-period-custom" placeholder="số giờ" '
+        + 'style="margin-top:6px'+(period>0 && !presetMatch ? '' : ';display:none')+'" '
+        + 'value="'+(period>0 && !presetMatch ? period : '')+'">'
+    + '</td>'
+    + '<td><button type="button" class="btn btn-danger btn-sm" onclick="qbRemoveRow(\''+id+'\',\''+prefix+'\')">Bỏ</button></td>';
+  body.appendChild(tr);
+  qbModeChanged(prefix);
+}
+
+// A plan with no lines enforces nothing while looking configured, so the last row
+// cannot be removed — it is cleared instead.
+function qbRemoveRow(rowID, prefix){
+  const body = document.getElementById(prefix+'-rows');
+  if (!body) return;
+  if (body.children.length <= 1){
+    toast('Gói phải có ít nhất một dòng quota', true);
+    return;
+  }
+  const row = document.getElementById(rowID);
+  if (row) row.remove();
+}
+
+function qbPeriodChanged(sel, prefix){
+  const custom = sel.parentElement.querySelector('.'+prefix+'-period-custom');
+  if (custom) custom.style.display = sel.value === 'custom' ? '' : 'none';
+}
+
+// A lifetime plan has no periods at all, so the column is hidden rather than left
+// showing values that would never apply.
+function qbModeChanged(prefix){
+  const modeEl = document.getElementById(prefix+'-mode');
+  const rolling = !modeEl || modeEl.value === 'rolling';
+  document.querySelectorAll('.'+prefix+'-period-col').forEach(el => {
+    el.style.display = rolling ? '' : 'none';
+  });
+  const hint = document.getElementById(prefix+'-mode-hint');
+  if (hint) hint.textContent = rolling
+    ? 'Mỗi dòng tự hồi lại khi hết chu kỳ của nó, độc lập với các dòng khác.'
+    : 'Hạn mức dùng một lần cho cả đời gói; hết là hết, chỉ admin nạp thêm được.';
+}
+
+// qbRead collects the lines. It returns null after complaining, so a caller can stop
+// without deciding what "invalid" means for itself.
+function qbRead(prefix){
+  const modeEl = document.getElementById(prefix+'-mode');
+  const mode = modeEl ? modeEl.value : 'rolling';
+  const body = document.getElementById(prefix+'-rows');
+  if (!body || !body.children.length){ toast('Gói phải có ít nhất một dòng quota', true); return null; }
+  const lines = [];
+  const seen = {};
+  for (const row of body.children){
+    const dimension = row.querySelector('.'+prefix+'-dim').value;
+    const rawAmount = row.querySelector('.'+prefix+'-amt').value.trim();
+    let period = 0;
+    if (mode === 'rolling'){
+      const sel = row.querySelector('.'+prefix+'-period');
+      period = sel.value === 'custom'
+        ? parseInt(row.querySelector('.'+prefix+'-period-custom').value||'', 10)
+        : parseInt(sel.value, 10);
+      if (!(period > 0)){ toast('Nhập chu kỳ (số giờ) cho mọi dòng', true); return null; }
+    }
+    // The store's uniqueness is (period, unit): two lines of the same unit over the
+    // same period are the same limit written twice, and one of them would be dropped.
+    const dup = dimension+'@'+period;
+    if (seen[dup]){ toast('Trùng dòng: '+dimension+' cùng chu kỳ khai hai lần', true); return null; }
+    seen[dup] = true;
+
+    const unlimited = rawAmount === '';
+    let total = null;
+    if (!unlimited){
+      total = parseInt(rawAmount, 10);
+      if (!(total >= 0)){ toast('Hạn mức phải là số ≥ 0, hoặc để trống cho không giới hạn', true); return null; }
+    }
+    lines.push({dimension, total_amount: total, period_hours: period, unlimited});
+  }
+  return {mode, lines};
+}
+
 /* ===== PACKAGES & ORDERS ===== */
 async function renderPackages(){
   const [pkgs, orders] = await Promise.all([apiGet('/packages'), apiGet('/orders')]);
   const pkgRows = (pkgs.packages||[]).map(p => '<tr>'
     + '<td><strong>'+esc(p.name)+'</strong>'+(p.visible?'':' <span class="badge badge-warn">ẩn</span>')+'<div class="muted" style="font-size:12px;margin-top:2px">'+esc(p.description||'')+'</div></td>'
-    + '<td><span class="badge">'+(p.plan_type==='windowed'?'⏱ '+fmtInt(p.window_hours||0)+' giờ':'∞ lifetime')+'</span><div class="mono" style="font-size:12px;margin-top:3px">'+esc(p.quota_kind)+'/'+esc(p.quota_scope)+' · '+fmtInt(p.quota_amount)+'</div></td>'
+    + '<td>'+planQuotaCell(p)+'</td>'
     + '<td>'+(p.duration_days>0 ? p.duration_days+' ngày' : '∞')+'</td>'
     + '<td class="mono">'+fmtMicro(p.price_credit)+'</td>'
     + '<td><div class="actions">'
@@ -1247,62 +1421,74 @@ async function renderPackages(){
     + '</table></div></div></div>'
   + '</div>';
 }
+// The quota half of this form is the shared builder: one total kind, then every
+// sub-quota line declared together. The previous form had a single unit/amount/window
+// triple, so a plan like "1M token mỗi 5 giờ VÀ 200 request mỗi ngày" — the shape the
+// store has supported since v4 — simply could not be created here.
+// planQuotaCell lists a catalog plan's sub-quota lines. Showing only the legacy
+// quota_kind/quota_amount columns made a three-line plan look like a one-line plan,
+// which is the difference between what the admin configured and what gets enforced.
+function planQuotaCell(p){
+  const mode = p.quota_mode || (p.plan_type === 'windowed' ? 'rolling' : 'lifetime');
+  const modeBadge = '<span class="badge">'
+    + (mode === 'rolling' ? 'Hồi theo thời gian' : 'Trọn đời') + '</span>';
+  const lines = p.windows || [];
+  if (!lines.length){
+    return modeBadge + '<div class="mono" style="font-size:12px;margin-top:3px">'
+      + esc(p.quota_kind) + ' · ' + fmtInt(p.quota_amount)
+      + (p.window_hours > 0 ? ' mỗi ' + fmtInt(p.window_hours) + 'h' : '') + '</div>';
+  }
+  return modeBadge
+    + (lines.length > 1 ? ' <span class="muted" style="font-size:11.5px">'
+        + fmtInt(lines.length) + ' dòng — cạn dòng nào là chặn</span>' : '')
+    + lines.map(w => '<div class="mono" style="font-size:12px;margin-top:3px">'
+        + (w.total_amount == null ? 'không giới hạn' : fmtInt(w.total_amount))
+        + ' ' + esc(w.dimension)
+        + (w.window_hours > 0 ? ' mỗi ' + fmtInt(w.window_hours) + 'h' : '')
+      + '</div>').join('');
+}
+
 function showPackageForm(pkg){
   pkg = pkg || {};
+  const mode = pkg.quota_mode || (pkg.plan_type === 'windowed' ? 'rolling' : 'lifetime');
   showModal(modalHead((pkg.id?'Sửa':'Tạo')+' gói')
   + '<div class="modal-body">'
     + '<div class="form-group"><label>Tên gói</label><input id="pk-name" value="'+esc(pkg.name||'')+'"></div>'
     + '<div class="form-group"><label>Mô tả</label><input id="pk-desc" value="'+esc(pkg.description||'')+'"></div>'
-    + '<div class="form-group"><label>Dạng gói</label><select id="pk-plan" onchange="togglePkgPlan()"><option value="windowed"'+(pkg.plan_type==='windowed'?' selected':'')+'>Cửa sổ thời gian (5h/7d/10d/custom)</option><option value="lifetime"'+(pkg.plan_type!=='windowed'?' selected':'')+'>Lifetime</option></select></div>'
-    + '<div id="pk-window-row"><div class="form-row">'
-      + '<div class="form-group"><label>Cửa sổ</label><select id="pk-window" onchange="onPkgWindow()"><option value="5"'+(pkg.window_hours==5?' selected':'')+'>5 giờ</option><option value="168"'+(pkg.window_hours==168?' selected':'')+'>7 ngày</option><option value="240"'+(pkg.window_hours==240?' selected':'')+'>10 ngày</option><option value="0"'+((pkg.window_hours||0)>0 && ![5,168,240].includes(pkg.window_hours)?' selected':'')+'>Tuỳ chỉnh…</option></select></div>'
-      + '<div class="form-group"><label>Giờ tuỳ chỉnh</label><input id="pk-window-custom" type="number" value="'+(((pkg.window_hours||0)>0 && ![5,168,240].includes(pkg.window_hours))?pkg.window_hours:'')+'" '+(pkg.plan_type==='windowed'?'':'disabled')+'></div>'
-    + '</div></div>'
+    + quotaBuilder('pk', mode, pkg.windows)
     + '<div class="form-row">'
-      + '<div class="form-group"><label>Loại quota</label><select id="pk-kind">'+['credit','token','request','unlimited'].map(k=>'<option value="'+k+'"'+(k===(pkg.quota_kind||'token')?' selected':'')+'>'+k+'</option>').join('')+'</select></div>'
-      + '<div class="form-group"><label>Phạm vi (lifetime = lifetime; windowed = day window)</label><select id="pk-scope">'+['lifetime','day','week','month','hour'].map(k=>'<option value="'+k+'"'+(k===(pkg.quota_scope||'lifetime')?' selected':'')+'>'+k+'</option>').join('')+'</select></div>'
-    + '</div>'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Số lượng quota</label><input id="pk-amount" type="number" value="'+(pkg.quota_amount||100000)+'"></div>'
-      + '<div class="form-group"><label>Số ngày (−1 = ∞)</label><input id="pk-days" type="number" value="'+(pkg.duration_days??30)+'"></div>'
-    + '</div>'
-    + '<div class="form-row">'
+      + '<div class="form-group"><label>Thời hạn gói (ngày, −1 = không hết hạn)</label><input id="pk-days" type="number" value="'+(pkg.duration_days??30)+'"></div>'
       + '<div class="form-group"><label>Giá (micro-credit)</label><input id="pk-price" type="number" value="'+(pkg.price_credit||10000000)+'"></div>'
-      + '<div class="form-group"><label>RPM</label><input id="pk-rpm" type="number" value="'+(pkg.rpm||60)+'"></div>'
     + '</div>'
+    + '<div class="form-group"><label>RPM</label><input id="pk-rpm" type="number" value="'+(pkg.rpm||60)+'"></div>'
     + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="pk-visible" '+((pkg.visible!==false)?'checked':'')+'> Hiện trên portal cho user mua</label></div>'
     + '<button class="btn btn-primary btn-block" onclick="savePackage(\''+(pkg.id||'')+'\')">'+(pkg.id?'Lưu thay đổi':'Tạo gói')+'</button>'
   + '</div>');
+  qbInit('pk', pkg.windows);
 }
 const editPackage = p => showPackageForm(p);
-function togglePkgPlan(){
-  const plan = $('#pk-plan').value;
-  const row = $('#pk-window-row');
-  if (row) row.style.display = plan==='windowed' ? '' : 'none';
-  const custom = $('#pk-window-custom');
-  if (custom) custom.disabled = plan!=='windowed';
-  const scope = $('#pk-scope');
-  if (scope) scope.value = plan==='windowed' ? 'day' : 'lifetime';
-}
-function onPkgWindow(){
-  const w = $('#pk-window');
-  const custom = $('#pk-window-custom');
-  if (custom) custom.disabled = !(w && w.value==='0');
-}
 
 async function savePackage(id){
+  const quota = qbRead('pk');
+  if (!quota) return;
   try {
-    let wh = 0;
-    if ($('#pk-plan').value === 'windowed'){
-      wh = parseInt($('#pk-window').value)||0;
-      if (wh === 0) wh = parseInt($('#pk-window-custom').value)||0;
-    }
+    // quota_kind/quota_scope/window_hours are the older single-line columns. They are
+    // still written, from the FIRST line, because the shop and the renew path read
+    // them; windows[] is what actually gets enforced.
+    const head = quota.lines[0];
     const body = { name: $('#pk-name').value, description: $('#pk-desc').value,
-      plan_type: $('#pk-plan').value, window_hours: wh,
-      quota_kind: $('#pk-kind').value, quota_scope: $('#pk-plan').value==='windowed' ? 'day' : $('#pk-scope').value,
-      quota_amount: parseInt($('#pk-amount').value)||0, duration_days: parseInt($('#pk-days').value)||0,
+      quota_mode: quota.mode,
+      plan_type: quota.mode === 'rolling' ? 'windowed' : 'lifetime',
+      window_hours: quota.mode === 'rolling' ? head.period_hours : 0,
+      quota_kind: head.unlimited ? 'unlimited' : head.dimension,
+      quota_scope: quota.mode === 'rolling' ? 'day' : 'lifetime',
+      quota_amount: head.total_amount || 0,
+      duration_days: parseInt($('#pk-days').value)||0,
       price_credit: parseInt($('#pk-price').value)||0, rpm: parseInt($('#pk-rpm').value)||60,
-      visible: $('#pk-visible').checked };
+      visible: $('#pk-visible').checked,
+      windows: quota.lines.map(l => ({
+        window_hours: l.period_hours, dimension: l.dimension, total_amount: l.total_amount,
+      })) };
     if (id) { body.id = id; await apiPost('/packages/update', body); }
     else await apiPost('/packages', body);
     closeModal(); toast('Đã lưu gói'); navigate('packages');
