@@ -240,6 +240,61 @@ const fixPlans = [
   checks.push('portal panel renders stored values and saves the right keys');
 }
 
+
+/* ===== Trang chi tiết một key ===== */
+const keyPageState = {
+  id: 'key_x1', prefix: 'sk-abc', masked: 'sk-abc…wxyz', name: 'Key chính',
+  user_id: 'u1', status: 'active', state: 'Đang dùng', state_tone: 'success',
+  plans: fixPlans,
+  created_at: 1, last_used_at: 2,
+  logs: [{ID: 7, RequestID: 'req_1', CreatedAt: 3, ModelServed: 'claude-fable-5',
+    InputTokens: 100, OutputTokens: 50, Cost: 12345, LatencyMs: 812, Outcome: 'ok'}],
+  quota_history: [{action: 'package_removed', actor: 'admin', created_at: 4}],
+  audit: [{action: 'key.create', actor: 'admin', detail: '{}', created_at: 5}],
+};
+
+{
+  _usersCache = [{id: 'u1', username: 'ha'}];
+  const savedGet = global.fetch;
+  // renderKeyPage reads /keys/state through apiGet -> fetch.
+  global.fetch = (url) => {
+    const path = String(url);
+    if (path.includes('/keys/state')) {
+      return Promise.resolve({ok: true, json: () => Promise.resolve(keyPageState)});
+    }
+    if (path.endsWith('/keys') || path.endsWith('/users') || path.endsWith('/packages')) {
+      // renderKeys fans out to three lists; only the key list matters here.
+      if (path.endsWith('/keys')) {
+        // A row must exist, or "does the row link to the page" asserts nothing.
+        return Promise.resolve({ok: true, json: () => Promise.resolve({keys: [{
+          id: keyPageState.id, masked: keyPageState.masked, prefix: keyPageState.prefix,
+          name: keyPageState.name, user_id: 'u1', status: 'active', expires_at: -1,
+          overflow_to_wallet: false,
+        }]})});
+      }
+      const what = path.endsWith('/users') ? 'users' : 'packages';
+      return Promise.resolve({ok: true, json: () => Promise.resolve({[what]: []})});
+    }
+    return savedGet(url);
+  };
+  try {
+    currentKeyID = keyPageState.id;
+    const html = await renderKeyPage();
+    for (const needle of ['Chuỗi gói', 'Request của key này', 'claude-fable-5', 'Lịch sử hạn mức',
+                          'Audit', 'package_removed', 'Mọi key']) {
+      if (!html.includes(needle)) throw new Error('key page missing ' + JSON.stringify(needle));
+    }
+    if (!html.includes('logDetailFull')) throw new Error('key page log rows lost their drill-down');
+    checks.push('key page renders chain + log + history + audit (' + html.length + ' chars)');
+
+    // The Keys list must send the operator to the PAGE, not a modal.
+    currentPage = 'keys';
+    const keysHtml = await renderKeys();
+    if (!keysHtml.includes('openKeyPage')) throw new Error('keys rows still open a modal');
+    checks.push('keys rows open the per-key page');
+  } finally { global.fetch = savedGet; }
+}
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

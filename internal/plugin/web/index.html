@@ -667,7 +667,7 @@ async function movePlanAdmin(keyID, index, delta){
   try {
     await apiPost('/keys/packages/group-priority', {key_id: keyID, order});
     toast('Đã đổi thứ tự gói');
-    closeModal(); keyDetail(keyID);
+    closeModal(); refreshKeyView(keyID);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
@@ -691,7 +691,7 @@ async function packageAction(pkgID, action){
     await apiPost('/keys/packages/update', body);
     toast('Đã cập nhật gói');
     const keyID = window._curKeyDetail ? window._curKeyDetail.id : '';
-    if (keyID){ closeModal(); keyDetail(keyID); }
+    if (keyID){ closeModal(); refreshKeyView(keyID); }
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
@@ -701,7 +701,7 @@ async function removePackage(pkgID){
     await apiDelete('/keys/packages?id='+encodeURIComponent(pkgID));
     toast('Đã bỏ gói');
     const keyID = window._curKeyDetail ? window._curKeyDetail.id : '';
-    if (keyID){ closeModal(); keyDetail(keyID); }
+    if (keyID){ closeModal(); refreshKeyView(keyID); }
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
@@ -759,11 +759,24 @@ async function createPackage(keyID){
     toast('Đã gán gói');
     closeModal(); // đóng form "Gán gói", giữ modal keyDetail bên dưới
     const kd = window._curKeyDetail;
-    if (kd && kd.id === keyID) keyDetail(keyID); else { closeModal(); keyDetail(keyID); }
+    if (kd && kd.id === keyID) keyDetail(keyID); else { closeModal(); refreshKeyView(keyID); }
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
 /* ===== KEY DETAIL ===== */
+
+/* Bấm vào một key ở bảng Keys: mở TRANG của nó, không phải modal. */
+function openKeyPage(id){ currentKeyID = id; navigate('key'); }
+
+
+/* Sau một hành động đổi key (gán gói, sắp thứ tự, binding...): làm mới đúng chỗ
+   đang đứng — trang key nếu đang mở trang đó, modal nếu đang mở modal. */
+function refreshKeyView(keyID){
+  currentKeyID = keyID;
+  if (currentPage === 'key') navigate('key');
+  else keyDetail(keyID);
+}
+
 async function keyDetail(id){
   try {
     // /keys/state returns everything already derived: percentages, remaining,
@@ -882,7 +895,7 @@ async function addBinding(keyID){
     const existing = (window._curKeyDetail && window._curKeyDetail.bindings||[]).map(b=>({account_ref:b.account_ref,account_type:b.account_type,share_percent:b.share_percent,priority:b.priority,enabled:b.enabled}));
     existing.push({account_ref: ref, account_type: $('#kb-type').value, share_percent: parseInt($('#kb-share').value)||100, priority: parseInt($('#kb-prio').value)||0, enabled: true});
     await apiPost('/keys/bindings', {key_id: keyID, bindings: existing});
-    toast('Đã gán account'); closeModal(); keyDetail(keyID);
+    toast('Đã gán account'); closeModal(); refreshKeyView(keyID);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function delBinding(bindingID){
@@ -892,7 +905,7 @@ async function delBinding(bindingID){
   try {
     const keep = (k.bindings||[]).filter(b=>b.id!==bindingID).map(b=>({account_ref:b.account_ref,account_type:b.account_type,share_percent:b.share_percent,priority:b.priority,enabled:b.enabled}));
     await apiPost('/keys/bindings', {key_id: k.id, bindings: keep});
-    toast('Đã xoá binding'); closeModal(); keyDetail(k.id);
+    toast('Đã xoá binding'); closeModal(); refreshKeyView(k.id);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 // The plan selector calls this on change. The declaration was missing, leaving a
@@ -912,6 +925,76 @@ function onWindowChange(){
 }
 
 let _usersCache = [], _catalogAccountsCache = [], _catalogModelsCache = [], _catalogProvidersCache = [], _keysCache = [];
+
+/* ===== Trang chi tiết một key =====
+ *
+ * Bấm từ bảng Keys. Đây là TRANG chứ không phải modal: log 50 dòng + lịch sử
+ * quota + audit cần chiều rộng và chiều dài mà modal không có. Dữ liệu là y
+ * hệt những gì modal từng dùng (/keys/state), khác ở chỗ KHÔNG bỏ đi phần nào.
+ */
+async function renderKeyPage(){
+  if (!currentKeyID) { navigate('keys'); return '<div class="page"></div>'; }
+  const k = await apiGet('/keys/state?id='+encodeURIComponent(currentKeyID));
+  window._curKeyDetail = k;
+  const uName = (_usersCache.find(u=>u.id===k.user_id)||{}).username || (k.user_id||'').slice(0,12);
+
+  const head = '<div class="page">'
+    + '<div class="page-head" style="flex-direction:column;align-items:flex-start;gap:6px">'
+      + '<button class="btn btn-ghost btn-sm" onclick="navigate(\'keys\')">← Mọi key</button>'
+      + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+        + '<h2 class="page-title">'+esc(k.name||'Key không tên')+'</h2>'
+        + '<span class="mono muted" style="font-size:13px">'+esc(k.masked || k.prefix)+'</span>'
+        + '<span class="badge '+stateBadgeClass(k.state)+'">'+esc(k.state||k.status)+'</span>'
+      + '</div>'
+      + '<p class="page-desc">Chủ: '+esc(uName)+' · tạo '+fmtShortDate(k.created_at)
+        +(k.last_used_at?' · dùng cuối '+fmtShortDate(k.last_used_at):'')+'</p>'
+    + '</div>'
+
+  // Quota chain first: it answers "is this key working and who is paying".
+  const chain = '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Hạn mức</span><h2 class="section-title">Chuỗi gói ('+fmtInt((k.plans||[]).length)+')</h2></div>'
+    + ((k.plans||[]).length ? packageGroupCards(k.plans, k.id) : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
+    + '<button class="btn btn-secondary btn-sm" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
+  + '</div>';
+
+  // The per-key log: the same 50 rows /keys/state always returned. Before this
+  // page existed they were fetched and dropped on the floor.
+  const logRows = (k.logs||[]).map(l => '<tr>'
+    + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
+    + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
+    + '<td class="mono" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
+    + '<td class="mono" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
+    + '<td class="mono muted" style="font-size:11px">' + (l.LatencyMs ? fmtInt(l.LatencyMs)+'ms' : '—') + '</td>'
+    + '<td>' + logOutcomeBadge({outcome: l.Outcome, error_type: l.ErrorType, error_code: l.ErrorCode}) + '</td>'
+    + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.RequestID||'') + '\',' + (l.ID||0) + ')">Chi tiết</button></td>'
+  + '</tr>').join('');
+  const logs = '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Luc</th><th>Model</th><th>Token</th><th>Chi phi</th><th>Toc do</th><th>Ket qua</th><th></th></tr></thead><tbody>'
+    + (logRows || '<tr><td colspan="7" class="tbl-empty">Key này chưa có request nào.</td></tr>')
+    + '</tbody></table></div></div>'
+    + '<p class="note muted" style="font-size:12px;margin-top:8px">50 request gần nhất. Lọc theo ngày/model/kết quả: tab Hệ thống → Log, ô Key ID.</p>'
+  + '</div>';
+
+  // quota_history rows are {action, before, after, actor, created_at} where
+  // before/after are JSON snapshots; show the action and who did it.
+  const histRows = (k.quota_history||[]).map(q => '<tr>'
+    + '<td class="mono muted" style="font-size:11px">'+fmtShortDate(q.created_at)+'</td>'
+    + '<td>'+esc(String(q.action||'—'))+'</td>'
+    + '<td class="muted mono" style="font-size:11px">'+esc(String(q.actor||'—'))+'</td>'
+  + '</tr>').join('');
+  const history = '<div class="grid-2">'
+    + '<div class="panel"><div class="panel-title">Lịch sử hạn mức</div><div class="tbl-wrap"><table><tbody>'
+      + (histRows || '<tr><td class="tbl-empty">Chưa có thay đổi nào.</td></tr>')+'</tbody></table></div></div>'
+    + '<div class="panel"><div class="panel-title">Audit</div><div class="tbl-wrap"><table><tbody>'
+      + ((k.audit||[]).map(a => '<tr><td class="mono muted" style="font-size:11px">'+fmtShortDate(a.created_at)+'</td>'
+        + '<td>'+esc(a.action||'—')+'</td><td class="mono muted" style="font-size:11px">'+esc(a.actor||'—')+'</td></tr>').join('')
+        || '<tr><td class="tbl-empty">Chưa có audit nào.</td></tr>')+'</tbody></table></div></div>'
+  + '</div>';
+
+  return head + chain + logs + history + '</div>';
+}
+
 async function renderKeys(){
   const [data, users, pkgs] = await Promise.all([apiGet('/keys'), apiGet('/users'), apiGet('/packages')]);
   _usersCache = users.users||[];
@@ -929,7 +1012,7 @@ async function renderKeys(){
       + '<td>'+badge+'<div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet ? '<span class="badge badge-success">bật</span>' : '<span class="badge">tắt</span>')+'</td>'
       + '<td><div class="actions">'
-        + '<button class="btn btn-primary btn-sm" onclick="keyDetail(\''+k.id+'\')">Chi tiết</button>'
+        + '<button class="btn btn-primary btn-sm" onclick="openKeyPage(\''+k.id+'\')">Chi tiết</button>'
 
         + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
         + '<button class="btn btn-danger btn-sm" onclick="deleteKey(\''+k.id+'\')">Xóa</button>'
@@ -2055,16 +2138,24 @@ const PAGES = {
   dashboard:'Tổng quan', keys:'Keys', users:'Người dùng',
   packages:'Gói & Đơn', pricing:'Bảng giá', system:'Hệ thống'
 };
+// 'key' is a real route but deliberately absent from the sidebar: it is reached
+// by clicking a row on the Keys page, the way the user page's tier 3 is reached.
+// A modal could not hold a per-key dashboard without scrolling forever. "" means
+// no key is open.
+let currentKeyID = '';
 
 async function navigate(page){
   currentPage = page;
-  $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page===page));
+  // While a key page is open the Keys entry stays lit: the operator reads it as
+  // "somewhere inside Keys".
+  $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page===(page==='key'?'keys':page)));
   const content = $('#page-content');
   content.innerHTML = '<div class="page"><div class="skel" style="height:34px;width:260px"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:300px"></div></div>';
   try {
     let html = '';
     if (page==='dashboard') html = await renderDashboard();
     else if (page==='keys') html = await renderKeys();
+    else if (page==='key') html = await renderKeyPage();
     else if (page==='users') html = await renderUsers();
     else if (page==='packages') html = await renderPackages();
     else if (page==='pricing') html = await renderPricing();
