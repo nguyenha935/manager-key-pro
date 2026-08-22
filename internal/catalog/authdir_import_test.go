@@ -24,7 +24,13 @@ func TestImportFromAuthDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("antigravity-one@example.com.json", map[string]any{"type": "antigravity", "email": "one@example.com"})
+	// Real files carry `expired` as a TIMESTAMP STRING. Decoding it as a bool
+	// failed every file at once — this shape stays in the fixture so a strict
+	// struct can never pass again.
+	write("antigravity-one@example.com.json", map[string]any{
+		"type": "antigravity", "email": "one@example.com",
+		"expired": "2026-08-22T20:56:08+07:00",
+	})
 	write("antigravity-two@example.com.json", map[string]any{"type": "antigravity", "email": "two@example.com", "disabled": true})
 	write("claude-oauth-three.json", map[string]any{"type": "claude"})
 	// The bare "gemini" type is renamed by CPA at synthesis; the catalog must
@@ -52,8 +58,10 @@ func TestImportFromAuthDir(t *testing.T) {
 	if !ok || got.Provider != "antigravity" {
 		t.Fatalf("antigravity row wrong: %+v", got)
 	}
+	// A timestamp in `expired` is not "disabled now" — CPA refreshes these
+	// credentials; only an explicit true or disabled flag counts.
 	if got.Status != "active" {
-		t.Fatalf("healthy account status = %q", got.Status)
+		t.Fatalf("account with expiry timestamp status = %q, want active", got.Status)
 	}
 	if two := byID["antigravity-two@example.com.json"]; two.Status != "disabled" {
 		t.Fatalf("disabled account status = %q", two.Status)
