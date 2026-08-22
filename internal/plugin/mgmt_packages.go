@@ -387,7 +387,10 @@ type createPackageBody struct {
 	WindowHours int64  `json:"window_hours"`
 	ValidUntil  int64  `json:"valid_until"`
 	Priority    int    `json:"priority"`
-	Unlimited   bool   `json:"unlimited"`
+	// GroupPriority places the whole plan in this key's fallback chain (lowest
+	// first). Priority above still orders the lines inside one plan.
+	GroupPriority int  `json:"group_priority"`
+	Unlimited     bool `json:"unlimited"`
 }
 
 // mgmtCreateKeyPackage attaches a quota package to a key.
@@ -442,12 +445,14 @@ func mgmtCreateKeyPackage(req managementRequest) ([]byte, error) {
 			gws := make([]store.GroupWindow, 0, len(windows))
 			for _, w := range windows {
 				gws = append(gws, store.GroupWindow{
-					QuotaMode: store.QuotaModeRolling, Dimension: w.Dimension,
-					TotalAmount: w.TotalAmount, WindowHours: w.WindowHours, Priority: w.Priority,
+					Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+					WindowHours: w.WindowHours, Priority: w.Priority,
 				})
 			}
-			group, errGroup := app.db.PackageGroups().CreateGroup(key.ID, key.UserID, plan.ID,
-				plan.Name, gws, "admin")
+			group, errGroup := app.db.PackageGroups().CreateGroup(store.CreateGroupInput{
+				KeyID: key.ID, UserID: key.UserID, PackageID: plan.ID, Label: plan.Name,
+				QuotaMode: plan.QuotaMode, GroupPriority: in.GroupPriority,
+				Windows: gws, CreatedBy: "admin"})
 			if errGroup != nil {
 				return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errGroup.Error()})
 			}

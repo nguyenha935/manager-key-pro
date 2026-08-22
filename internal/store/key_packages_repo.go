@@ -13,6 +13,11 @@ const (
 	QuotaModeRolling  = "rolling"
 )
 
+// defaultPackagePriority is the priority a caller gets when it does not ask for
+// one. Every package sharing it means the tie-break falls to creation order,
+// which is what an admin attaching packages one by one expects.
+const defaultPackagePriority = 100
+
 // Quota dimensions.
 const (
 	DimensionCredit  = "credit"
@@ -55,11 +60,15 @@ type KeyPackage struct {
 	ValidUntil  int64 // 0 = no deadline
 	Priority    int
 	Status      string
-	GroupID     string // windows of one plan share a group; AND-gated together
+	GroupID     string // sub-quota lines of one plan share a group; AND-gated together
 	GroupLabel  string
-	CreatedAt   int64
-	UpdatedAt   int64
-	CreatedBy   string
+	// GroupPriority orders the plan (group) in the key's fallback chain, lowest
+	// first; every member of a group carries the same value. Zero means the row
+	// predates v5, and callers fall back to Priority.
+	GroupPriority int
+	CreatedAt     int64
+	UpdatedAt     int64
+	CreatedBy     string
 }
 
 // IsUnlimited reports whether the package has no ceiling.
@@ -100,7 +109,8 @@ const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), quota_m
 	total_amount, used_amount, COALESCE(window_hours,0), COALESCE(cycle_start,0),
 	COALESCE(cycle_end,0), COALESCE(next_renewal,0), COALESCE(valid_from,0),
 	COALESCE(valid_until,0), priority, status,
-	COALESCE(group_id,''), COALESCE(group_label,''), created_at, updated_at, COALESCE(created_by,'')`
+	COALESCE(group_id,''), COALESCE(group_label,''), COALESCE(group_priority,0),
+	created_at, updated_at, COALESCE(created_by,'')`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
@@ -108,7 +118,7 @@ func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.QuotaMode, &p.Dimension,
 		&total, &p.UsedAmount, &p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.NextRenewal,
 		&p.ValidFrom, &p.ValidUntil, &p.Priority, &p.Status, &p.GroupID, &p.GroupLabel,
-		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
+		&p.GroupPriority, &p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
@@ -131,7 +141,10 @@ type CreateKeyPackageInput struct {
 	Priority    int
 	GroupID     string // empty = fresh single-member group
 	GroupLabel  string
-	CreatedBy   string
+	// GroupPriority orders the plan among the key's other plans; zero falls back
+	// to Priority so callers that only know about lines keep working.
+	GroupPriority int
+	CreatedBy     string
 }
 
 // Create attaches a new package to a key. For rolling packages it opens the
@@ -149,7 +162,10 @@ func (r *KeyPackagesRepo) Create(input CreateKeyPackageInput) (KeyPackage, error
 		return KeyPackage{}, fmt.Errorf("rolling package needs window_hours > 0")
 	}
 	if input.Priority <= 0 {
-		input.Priority = 100
+		input.Priority = defaultPackagePriority
+	}
+	if input.GroupPriority <= 0 {
+		input.GroupPriority = input.Priority
 	}
 
 	id := newID("kpkg")
@@ -184,13 +200,13 @@ func (r *KeyPackagesRepo) Create(input CreateKeyPackageInput) (KeyPackage, error
 	if _, errExec := r.db.sql.Exec(`
 		INSERT INTO key_packages (id, key_id, user_id, package_id, quota_mode, dimension,
 			total_amount, used_amount, window_hours, cycle_start, cycle_end, next_renewal,
-			valid_from, valid_until, priority, status, group_id, group_label,
+			valid_from, valid_until, priority, status, group_id, group_label, group_priority,
 			created_at, updated_at, created_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
 		id, input.KeyID, input.UserID, nullIfEmpty(input.PackageID), input.QuotaMode,
 		input.Dimension, total, windowHours, cycleStart, cycleEnd, nextRenewal,
 		validFrom, validUntil, input.Priority, groupID, nullIfEmpty(input.GroupLabel),
-		now, now, nullIfEmpty(input.CreatedBy)); errExec != nil {
+		input.GroupPriority, now, now, nullIfEmpty(input.CreatedBy)); errExec != nil {
 		return KeyPackage{}, fmt.Errorf("insert key package: %w", errExec)
 	}
 	return r.ByID(id)
@@ -588,6 +604,48 @@ func (r *KeyPackagesRepo) SetPriority(packageID string, priority int) error {
 		return fmt.Errorf("set package priority: %w", errExec)
 	}
 	return requireOneRow(result)
+}
+
+// SetGroupPriority reorders one plan in the key's fallback chain. Every member
+// of the group is written, because the group's priority is stored per member row
+// (v5 added the column additively rather than a groups table), and a group whose
+// members disagreed would sort unpredictably. One transaction, so a partial
+// reorder is never visible.
+//
+// keyID is required: group IDs are unique in practice but the chain is per key,
+// and scoping the UPDATE keeps a wrong group ID from touching another key's rows.
+func (r *KeyPackagesRepo) SetGroupPriority(keyID, groupID string, priority int) error {
+	if priority <= 0 {
+		return fmt.Errorf("priority must be positive, got %d", priority)
+	}
+	if keyID == "" || groupID == "" {
+		return fmt.Errorf("set group priority: key_id and group_id are required")
+	}
+	tx, errTx := r.db.sql.Begin()
+	if errTx != nil {
+		return fmt.Errorf("set group priority: begin: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result, errExec := tx.Exec(`
+		UPDATE key_packages
+		SET group_priority = ?, updated_at = ?
+		WHERE key_id = ? AND group_id = ? AND status NOT IN ('removed')`,
+		priority, Now(), keyID, groupID)
+	if errExec != nil {
+		return fmt.Errorf("set group priority: %w", errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return fmt.Errorf("set group priority: rows affected: %w", errRows)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("set group priority: commit: %w", errCommit)
+	}
+	return nil
 }
 
 // ExtendDeadline pushes a lifetime package's valid_until out and clears an

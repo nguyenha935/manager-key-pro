@@ -18,8 +18,11 @@ func TestMigrateV4FreshDatabase(t *testing.T) {
 	if errVersion != nil {
 		t.Fatalf("version: %v", errVersion)
 	}
-	if version != 4 {
-		t.Fatalf("version = %d, want 4", version)
+	// Fresh databases run every migration, so the version is whatever the newest
+	// one set. This test only owns v4, so it asserts the v4 gate has passed
+	// rather than pinning a number every later migration would have to bump.
+	if version < 4 {
+		t.Fatalf("version = %d, want at least 4", version)
 	}
 	for _, table := range []string{"package_windows", "reservation_packages", "upstream_accounts", "pricing_base"} {
 		var cnt int
