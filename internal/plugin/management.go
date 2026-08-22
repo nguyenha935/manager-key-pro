@@ -63,6 +63,9 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/fx"), route("POST", "/fx"),
 			route("POST", "/pricing/sync"), route("GET", "/pricing/base"),
 			route("GET", "/pricing/unpriced"),
+			// Hệ số giá theo nhà cung cấp / theo key (kiểu 9router).
+			route("GET", "/pricing/multipliers"), route("POST", "/pricing/multipliers"),
+			route("DELETE", "/pricing/multipliers"),
 			// Referral
 			route("GET", "/referral/config"), route("POST", "/referral/config"),
 			route("GET", "/referral/report"),
@@ -206,6 +209,12 @@ func handleManagement(payload []byte) ([]byte, error) {
 	// ---- Pricing sync & base catalog ----
 	case method == "POST" && path == "/pricing/sync":
 		return mgmtPricingSync()
+	case method == "GET" && path == "/pricing/multipliers":
+		return mgmtListMultipliers()
+	case method == "POST" && path == "/pricing/multipliers":
+		return mgmtPutMultiplier(req.Body)
+	case method == "DELETE" && path == "/pricing/multipliers":
+		return mgmtDeleteMultiplier(queryVal(req, "scope"), queryVal(req, "scope_id"))
 	case method == "GET" && path == "/pricing/base":
 		return mgmtPricingBase(queryVal(req, "model"), req)
 	case method == "GET" && path == "/pricing/unpriced":
@@ -1242,6 +1251,46 @@ func mgmtPutPricing(body []byte) ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{"model": in.Model, "status": "updated"})
 }
 
+// ---- Hệ số giá (multiplier) theo nhà cung cấp / theo key ----
+
+func mgmtListMultipliers() ([]byte, error) {
+	rows, errList := app.db.PriceMultipliers().List()
+	if errList != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"multipliers": rows})
+}
+
+func mgmtPutMultiplier(body []byte) ([]byte, error) {
+	var in struct {
+		Scope      string   `json:"scope"`
+		ScopeID    string   `json:"scope_id"`
+		Multiplier *float64 `json:"multiplier"`
+		Note       string   `json:"note"`
+	}
+	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	if in.Multiplier == nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "multiplier required"})
+	}
+	if errSet := app.db.PriceMultipliers().Set(in.Scope, strings.TrimSpace(in.ScopeID), *in.Multiplier, in.Note); errSet != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errSet.Error()})
+	}
+	audit("admin", "pricing.multiplier.set", "", "",
+		fmt.Sprintf(`{"scope":%q,"scope_id":%q,"multiplier":%g}`, in.Scope, in.ScopeID, *in.Multiplier))
+	return mgmtListMultipliers()
+}
+
+func mgmtDeleteMultiplier(scope, scopeID string) ([]byte, error) {
+	if errDel := app.db.PriceMultipliers().Delete(scope, scopeID); errDel != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errDel.Error()})
+	}
+	audit("admin", "pricing.multiplier.delete", "", "",
+		fmt.Sprintf(`{"scope":%q,"scope_id":%q}`, scope, scopeID))
+	return mgmtListMultipliers()
+}
+
 // mgmtPricingSync runs the full sweep (model sources + FX when auto) on
 // demand. Sync only ever runs here and in the janitor — never boot, never a
 // request path.
@@ -1277,7 +1326,31 @@ func mgmtPricingBase(model string, req managementRequest) ([]byte, error) {
 	if model == "" {
 		page, _ := strconv.Atoi(queryVal(req, "page"))
 		q := queryVal(req, "q")
+		// served=1 narrows the browse to models THIS deployment can actually
+		// serve: the union of every account's declared model list. The synced
+		// catalog carries thousands of published names this host has never
+		// routed, and they buried the ones the operator needed to price.
+		servedOnly := queryVal(req, "served") == "1"
+		var serveSet map[string]bool
+		if servedOnly {
+			serveSet = map[string]bool{}
+			models, errModels := app.db.UpstreamAccounts().Models()
+			if errModels == nil {
+				for _, m := range models {
+					serveSet[m] = true
+				}
+			}
+		}
 		browsed, errBrowse := app.db.PricingBase().ListPaged(page, 50, q)
+		if errBrowse == nil && servedOnly && len(serveSet) > 0 {
+			kept := browsed.Rows[:0]
+			for _, r := range browsed.Rows {
+				if serveSet[r.Model] {
+					kept = append(kept, r)
+				}
+			}
+			browsed.Rows = kept
+		}
 		if errBrowse != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errBrowse.Error()})
 		}

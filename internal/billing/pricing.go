@@ -69,6 +69,26 @@ func LoadPrice(db *store.DB, model string) (Price, error) {
 // ComputeCost calculates the micro-credit cost for a usage record. Prices are
 // micro-credit per million tokens, so cost = tokens * rate / 1_000_000.
 func ComputeCost(rec UsageRecord, price Price) int64 {
+	return ComputeCostScaled(rec, price, 1)
+}
+
+// ComputeCostScaled is ComputeCost with a price multiplier applied to the MONEY
+// figure only — see pricing.EffectiveMultiplier for what the factor means.
+//
+// The scaling happens BEFORE the final division, not after: multiplying the
+// already-truncated int64 would compound the truncation error, and on small
+// requests (a few hundred tokens) that error is a meaningful share of the
+// charge. Token counts are never touched — a multiplier is a price, not a meter,
+// so usage_records and every token-dimension quota still report exactly what the
+// upstream reported.
+//
+// A non-positive multiplier is treated as 1 rather than making the call free;
+// validation lives in the repo, and the charging path must never invent a
+// discount from a bad value.
+func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
+	if multiplier <= 0 {
+		multiplier = 1
+	}
 	input := float64(rec.Detail.InputTokens)
 	output := float64(rec.Detail.OutputTokens)
 	reasoning := float64(rec.Detail.ReasoningTokens)
@@ -89,7 +109,7 @@ func ComputeCost(rec UsageRecord, price Price) int64 {
 			output*price.OutputPerMtok +
 			reasoning*price.ReasoningPerMtok
 	}
-	return int64(micro / 1_000_000)
+	return int64(micro * multiplier / 1_000_000)
 }
 
 // isCacheAdditive reports whether cache tokens are additive (Anthropic) or a
