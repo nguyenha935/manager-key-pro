@@ -23,8 +23,14 @@ type Config struct {
 	DBPath    string
 	SecretKey string // 64 hex chars = 32 bytes for AES-256
 	// Portal settings.
-	PortalListen     string
-	PortalBaseURL    string
+	PortalListen string
+	// PortalBaseURL is the operator's declared public address, if any.
+	PortalBaseURL string
+	// PortalPath is where the user page answers; every tier lives inside it.
+	PortalPath string
+	// TunnelMode is portal.TunnelOff | TunnelQuick | TunnelNamed.
+	TunnelMode       string
+	TunnelBinary     string
 	TelegramBotToken string
 	WebhookSecret    string
 	RegistrationOpen bool
@@ -32,8 +38,11 @@ type Config struct {
 	MinPasswordLen   int
 	LoginLockAfter   int
 	SessionTTLDays   int
-	// CPAConfigPath points at the host's config.yaml; boot reads its credential
-	// blocks (base-url + models only) to seed the upstream account catalog.
+	// PortalPublicURL is the operator's declared public address; it wins over
+	// PortalBaseURL and over a tunnel's own URL.
+	PortalPublicURL string
+	// CPAConfigPath points at the host's config.yaml; boot hashes its credential
+	// blocks to name the same upstream account IDs the host uses.
 	CPAConfigPath string
 }
 
@@ -42,6 +51,13 @@ type App struct {
 	db        *store.DB
 	secretKey []byte
 	portal    *portal.Server
+	// tunnel is the cloudflared child of tunnel_mode: quick, nil otherwise. It is
+	// held here so Close can kill it — a CPA restart must not leave an orphaned
+	// process holding a tunnel open to a listener that is gone.
+	tunnel *portal.Tunnel
+	// portalCfg keeps the resolved path/mode/declared-URL so the panel can report
+	// the public address without re-reading the plugin config.
+	portalCfg Config
 	// onRecharge lets the management layer fire referral rewards without a
 	// direct import of the referral package from management.go.
 	onRecharge func(userID string, amount int64, refID string)
@@ -99,12 +115,17 @@ func Boot(cfg Config) (*App, error) {
 	}
 	setDBPath(cfg.DBPath)
 	log.Printf("[mkp] booted: schema v%d, db %s", version, cfg.DBPath)
-	a := &App{db: db, secretKey: secretKey, onRecharge: func(userID string, amount int64, refID string) { referral.OnRecharge(db, userID, amount, refID) }}
-	// Start the user portal listener when configured.
+	a := &App{
+		db: db, secretKey: secretKey, portalCfg: cfg,
+		onRecharge: func(userID string, amount int64, refID string) { referral.OnRecharge(db, userID, amount, refID) },
+	}
+	// Start the user page listener. Empty PortalListen still means "off", but the
+	// config layer now defaults it to ":8788", so switching it off is a deliberate
+	// choice rather than what a fresh install gets by accident.
 	if cfg.PortalListen != "" {
 		a.portal = portal.New(db, portal.Config{
 			Listen:           cfg.PortalListen,
-			BaseURL:          cfg.PortalBaseURL,
+			BaseURL:          a.publicURL(),
 			TelegramBotToken: cfg.TelegramBotToken,
 			WebhookSecret:    cfg.WebhookSecret,
 			RegistrationOpen: cfg.RegistrationOpen,
@@ -115,14 +136,50 @@ func Boot(cfg Config) (*App, error) {
 			SecretKey:        secretKey,
 		})
 		a.portal.Start()
+
+		if cfg.TunnelMode == portal.TunnelQuick {
+			// The tunnel points at the loopback side of our own listener, not at
+			// the configured bind address: ":8788" is not a destination, and
+			// cloudflared only has to reach us locally.
+			a.tunnel = portal.NewTunnel(cfg.TunnelBinary, "127.0.0.1"+listenPort(cfg.PortalListen))
+			if errTunnel := a.tunnel.Start(); errTunnel != nil {
+				// A tunnel that will not start is not a reason to have no plugin.
+				// The listener is up either way and the panel reports the failure.
+				log.Printf("[mkp] quick tunnel not started: %v", errTunnel)
+			} else if url := a.tunnel.URL(); url != "" {
+				a.portal.SetBaseURL(portal.PublicURL(cfg.PortalBaseURL, url, cfg.PortalListen, cfg.PortalPath))
+			}
+		}
 	}
 	return a, nil
+}
+
+// publicURL is the address to hand a user right now.
+func (a *App) publicURL() string {
+	declared := a.portalCfg.PortalPublicURL
+	if declared == "" {
+		declared = a.portalCfg.PortalBaseURL
+	}
+	return portal.PublicURL(declared, a.tunnel.URL(),
+		a.portalCfg.PortalListen, a.portalCfg.PortalPath)
+}
+
+// listenPort extracts ":8788" from any of ":8788", "0.0.0.0:8788",
+// "127.0.0.1:8788", so a tunnel can dial loopback whatever the bind address is.
+func listenPort(listen string) string {
+	if idx := strings.LastIndex(listen, ":"); idx >= 0 {
+		return listen[idx:]
+	}
+	return ":" + listen
 }
 
 // Close releases the database handle.
 func (a *App) Close() error {
 	if a == nil || a.db == nil {
 		return nil
+	}
+	if a.tunnel != nil {
+		a.tunnel.Stop()
 	}
 	if a.portal != nil {
 		a.portal.Stop()

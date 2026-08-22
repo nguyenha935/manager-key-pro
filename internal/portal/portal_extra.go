@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -437,52 +436,27 @@ type cfgJSON struct {
 	WebhookSecret string
 }
 
-var _ = log.Printf
-
-// handleIndex serves the embedded user portal SPA.
+// handleIndex serves the one user page.
+//
+// It answers on "/" AND on the whole /user subtree, because the page navigates its
+// three tiers with history.pushState: a reload or a shared link lands on a path the
+// server has never heard of, and 404-ing there would break the back button. The
+// tier is in the query string, so every URL the page produces is still /user.
+//
+// Any other path is a 404, not a redirect to the page: silently serving HTML for a
+// mistyped API route turns a clear error into a confusing one.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+	path := r.URL.Path
+	if path != "/" && path != "/index.html" &&
+		path != "/user" && !strings.HasPrefix(path, "/user/") {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write([]byte(portalUIHTML))
-}
-
-// handleKeyCheck is the public key-check endpoint (design §7): no session required.
-// Accepts Authorization Bearer / X-Api-Key / ?key= and returns status + remaining.
-func (s *Server) handleKeyCheck(w http.ResponseWriter, r *http.Request) {
-	plaintext := ""
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		plaintext = strings.TrimSpace(auth[7:])
+	if _, errWrite := w.Write([]byte(portalUIHTML)); errWrite != nil {
+		log.Printf("[mkp-portal] write index: %v", errWrite)
 	}
-	if plaintext == "" {
-		plaintext = r.Header.Get("X-Api-Key")
-	}
-	if plaintext == "" {
-		plaintext = r.URL.Query().Get("key")
-	}
-	if plaintext == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing key"})
-		return
-	}
-	k, errKey := s.db.Keys().ByHash(crypto.HashKey(plaintext))
-	if errKey != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_api_key"})
-		return
-	}
-	// Report the packages, not the frozen legacy columns: a key can hold several
-	// quota packages at once, and the old single quota_amount/quota_used pair no
-	// longer describes what the gate enforces.
-	packages := keyPackageViews(s.db, k.ID)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": k.Status, "prefix": k.Prefix, "name": k.Name,
-		"state":              keyStateLabel(k, packages, store.Now()),
-		"packages":           packages,
-		"expires_at":         k.ExpiresAt,
-		"overflow_to_wallet": k.OverflowToWallet, "rpm": k.RPM,
-	})
 }
 
 // --- Sessions (P8) ---
