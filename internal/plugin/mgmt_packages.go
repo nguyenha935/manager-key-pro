@@ -2,43 +2,31 @@ package plugin
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keyview"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Key state labels the UI renders verbatim. The server owns this vocabulary so
-// the admin page and the portal cannot drift apart, and so nothing is recomputed
-// from raw columns in JavaScript. stateTone maps each label to a badge tone
-// (success|warn|danger|muted) so the UI never matches on label text — i18n on
-// this side cannot break badge colors on the other.
+// The label vocabulary lives in internal/keyview, which both this page and the user
+// page read from. These aliases keep the call sites here short; they are not a second
+// copy — that copy is exactly what let the two pages describe the same key
+// differently, down to calling the same quota mode by two different names.
 const (
-	stateActive            = "Đang dùng"
-	stateSuspended         = "Tạm ngưng"
-	stateRevoked           = "Đã thu hồi"
-	stateExpired           = "Hết hạn"
-	stateQuotaExhausted    = "Hết hạn mức"
-	stateWaitingRenewal    = "Chờ gia hạn"
-	stateNoPackage         = "Chưa có gói"
-	stateInvalidAssignment = "Gán gói không hợp lệ"
+	stateActive            = keyview.StateActive
+	stateSuspended         = keyview.StateSuspended
+	stateRevoked           = keyview.StateRevoked
+	stateExpired           = keyview.StateExpired
+	stateQuotaExhausted    = keyview.StateQuotaExhausted
+	stateWaitingRenewal    = keyview.StateWaitingRenewal
+	stateNoPackage         = keyview.StateNoPackage
+	stateInvalidAssignment = keyview.StateInvalidAssignment
 )
 
-func stateTone(label string) string {
-	switch label {
-	case stateActive:
-		return "success"
-	case stateWaitingRenewal, stateSuspended, stateNoPackage:
-		return "warn"
-	case stateRevoked, stateExpired, stateQuotaExhausted, stateInvalidAssignment:
-		return "danger"
-	default:
-		return "muted"
-	}
-}
+func stateTone(label string) string { return keyview.Tone(label) }
 
 // packageView is one quota package, already reduced to what a screen needs.
 type packageView struct {
@@ -103,167 +91,28 @@ func toPackageView(pkg store.KeyPackage) packageView {
 	return view
 }
 
-func modeLabel(mode string) string {
-	switch mode {
-	case store.QuotaModeRolling:
-		return "Tự gia hạn"
-	case store.QuotaModeLifetime:
-		return "Dùng lần + thời hạn"
-	default:
-		return mode
-	}
-}
+func modeLabel(mode string) string { return keyview.ModeLabel(mode) }
 
-func packageStatusLabel(pkg store.KeyPackage) string {
-	switch pkg.Status {
-	case store.PackageActive:
-		if pkg.IsBlocked() {
-			return "Bị chặn (hạn mức 0)"
-		}
-		return stateActive
-	case store.PackageExhausted:
-		return stateQuotaExhausted
-	case store.PackageExpired:
-		return stateExpired
-	case store.PackageAwaitingRenewal:
-		return stateWaitingRenewal
-	case store.PackageDisabled:
-		return "Đã tắt"
-	case store.PackageRemoved:
-		return "Đã bỏ"
-	default:
-		return pkg.Status
-	}
-}
+func packageStatusLabel(pkg store.KeyPackage) string { return keyview.LineStatusLabel(pkg) }
 
-// keyState derives the single label that describes a key right now, in priority
-// order: lifecycle first, then quota.
+// keyState derives the single label that describes a key right now.
+//
+// It delegates to keyview so the admin page and the user page cannot disagree about
+// the same key. This used to be a second implementation of the same gate, and it read
+// a multi-package key wrong: it returned the first group with room, so a key whose
+// FIRST plan was drained but whose second was healthy looked exhausted on one page and
+// active on the other.
 func keyState(key store.Key, packages []store.KeyPackage, now int64) string {
-	// The keys table CHECK allows active | disabled | banned | expired | exhausted.
-	// 'banned' is the permanent withdrawal and 'disabled' the reversible pause, so
-	// they map onto Revoked and Suspended. The extra names are accepted too in case
-	// the constraint is ever widened.
-	switch key.Status {
-	case "banned", "revoked":
-		return stateRevoked
-	case "disabled", "suspended":
-		return stateSuspended
-	case "expired":
-		return stateExpired
-	}
-	if key.ExpiresAt > 0 && key.ExpiresAt <= now {
-		return stateExpired
-	}
-
-	live := make([]store.KeyPackage, 0, len(packages))
-	for _, pkg := range packages {
-		if pkg.Status != store.PackageRemoved {
-			live = append(live, pkg)
-		}
-	}
-	if len(live) == 0 {
-		return stateNoPackage
-	}
-
-	// Group-aware state: a group serves only when EVERY member window has room
-	// (AND-gate). A drained short window with a healthy long one is "waiting
-	// for renewal", not active — and not exhausted either.
-	byGroup := make(map[string][]store.KeyPackage, 2)
-	var order []string
-	for i, pkg := range live {
-		gid := pkg.GroupID
-		if gid == "" {
-			// Defensive: DB rows always carry a group after v4. In-memory views
-			// that lack one (tests, old snapshots) fall back to per-package
-			// groups keyed by position, never collapsing two packages together.
-			gid = fmt.Sprintf("pkg-%d", i)
-		}
-		if _, seen := byGroup[gid]; !seen {
-			order = append(order, gid)
-		}
-		byGroup[gid] = append(byGroup[gid], pkg)
-	}
-	hasWaiting := false
-	hasInvalid := false
-	for _, gid := range order {
-		members := byGroup[gid]
-		allRoom := true
-		anyWaiting := false
-		for _, pkg := range members {
-			switch {
-			case pkg.Status == store.PackageAwaitingRenewal:
-				anyWaiting = true
-				allRoom = false
-			case pkg.Status == store.PackageActive && !pkg.IsBlocked() && pkg.HasRoom():
-				// room in this window
-			case pkg.QuotaMode == store.QuotaModeRolling && pkg.WindowHours <= 0:
-				hasInvalid = true
-				allRoom = false
-			default:
-				allRoom = false
-			}
-		}
-		if allRoom {
-			return stateActive
-		}
-		if anyWaiting {
-			hasWaiting = true
-		}
-	}
-	if hasWaiting {
-		return stateWaitingRenewal
-	}
-	if hasInvalid {
-		return stateInvalidAssignment
-	}
-	return stateQuotaExhausted
+	plans := keyview.PlansAt(keyview.GroupsFromPackages(packages), now)
+	return keyview.KeyState(key, plans, now)
 }
 
-// mgmtKeyDetail returns everything the per-key page shows, already normalized.
+// mgmtKeyDetail returns everything the per-key admin page shows, already normalized.
 // The UI renders these fields as they arrive; it does not recompute quota.
-// mgmtPublicCheck answers the public key-status page. It is reachable without a
-// management key because the caller authenticates with the API key itself: the
-// key is hashed and looked up, so presenting it is the proof of ownership. The
-// response is deliberately narrower than mgmtKeyDetail — no logs, no audit, no
-// user record, no bindings — because this endpoint is world-reachable.
-func mgmtPublicCheck(req managementRequest) ([]byte, error) {
-	plaintext := extractKey(req.Headers, req.Query)
-	if plaintext == "" {
-		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "thiếu key"})
-	}
-	key, errKey := app.db.Keys().ByHash(crypto.HashKey(plaintext))
-	if errKey != nil {
-		// Same answer for "no such key" and a lookup failure: this endpoint must
-		// not become an oracle telling a stranger which keys exist.
-		return mgmtJSON(http.StatusUnauthorized, map[string]string{"error": "key không hợp lệ"})
-	}
-	now := store.Now()
-	if errRenew := app.db.KeyPackages().RenewDue(key.ID, now); errRenew != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
-	}
-	if errMark := app.db.KeyPackages().MarkStates(key.ID, now); errMark != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
-	}
-	packages, errPackages := app.db.KeyPackages().ListByKey(key.ID)
-	if errPackages != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "không đọc được hạn mức"})
-	}
-	views := make([]packageView, 0, len(packages))
-	for _, pkg := range packages {
-		if pkg.Status == store.PackageRemoved {
-			continue // retired packages are admin history, not user-facing
-		}
-		views = append(views, toPackageView(pkg))
-	}
-	state := keyState(key, packages, now)
-	return mgmtJSON(http.StatusOK, map[string]any{
-		"masked": crypto.Mask(key.Prefix, key.Last4), "name": key.Name,
-		"state": state, "state_tone": stateTone(state),
-		"expires_at": key.ExpiresAt, "rpm": key.RPM,
-		"packages": views,
-	})
-}
-
+//
+// The public counterpart that used to sit here is gone: it answered the same question
+// on a GET-only, unauthenticated route, so the page built on it could never log anyone
+// in. GET /v1/key/check on the portal replaces it, with the same proof (the key itself).
 func mgmtKeyDetail(id string) ([]byte, error) {
 	if id == "" {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id is required"})

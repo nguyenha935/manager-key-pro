@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-//go:embed web/index.html web/check.html
+//go:embed web/index.html
 var adminUI embed.FS
 
 // serveAdminUI returns the embedded SPA HTML, or nil if path is not the UI.
@@ -26,15 +26,6 @@ func serveAdminUI(path string) ([]byte, error) {
 		data, err := adminUI.ReadFile("web/index.html")
 		if err != nil {
 			return nil, fmt.Errorf("read admin UI: %w", err)
-		}
-		return data, nil
-	case "/check.html":
-		// Public key-status page. It is served from the same resource prefix as
-		// the admin SPA, so an operator who installs the plugin gets it without
-		// a second listener, a second domain or a tunnel.
-		data, err := adminUI.ReadFile("web/check.html")
-		if err != nil {
-			return nil, fmt.Errorf("read check UI: %w", err)
 		}
 		return data, nil
 	}

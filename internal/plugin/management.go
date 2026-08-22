@@ -75,13 +75,18 @@ func managementRegister() ([]byte, error) {
 			// Backup / restore / settings
 			route("GET", "/backup"), route("POST", "/restore"),
 			route("GET", "/settings"), route("POST", "/settings"),
+			// User page + tunnel
+			route("GET", "/portal/status"),
 		},
-		// Resource routes are browser-navigable and NOT management-authenticated,
-		// so the public key-status page lives here: one install, one port, no
-		// second domain. /check/state authenticates with the API key itself.
+		// Resource routes are browser-navigable and NOT management-authenticated.
+		// The user-facing page is no longer one of them: CPA only routes GET here
+		// (internal/pluginhost/management.go), so logging in and buying a package —
+		// both POST — could never have worked on this port. It lives on the plugin's
+		// own listener instead, and these two paths stay registered purely to forward
+		// the links that were already handed out.
 		"resources": []map[string]string{
 			{"Path": "/index.html", "Menu": "Manager Key Pro", "Description": "Admin dashboard"},
-			{"Path": "/check.html", "Menu": "Kiểm tra key (công khai)", "Description": "Trang user dán key để xem hạn mức"},
+			{"Path": "/check.html"},
 			{"Path": "/check/state"},
 		},
 	}
@@ -113,6 +118,12 @@ func handleManagement(payload []byte) ([]byte, error) {
 	var req managementRequest
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
+	}
+	// The old public check page moved to the plugin's own listener. Forwarding rather
+	// than 404ing matters because the previous version printed this URL in the panel
+	// with a copy button, so it is already pasted into other people's notes.
+	if isCheckPagePath(req.Path) {
+		return mgmtMovedToUserPage()
 	}
 	// Serve the embedded admin UI (resource route /index.html).
 	if ui, errUI := serveAdminUI(req.Path); errUI == nil && ui != nil {
@@ -164,9 +175,11 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtUpdateKey(req.Body)
 	case method == "POST" && path == "/keys/reveal":
 		return mgmtRevealKey(bodyStr(req, "id"))
-	case method == "GET" && path == "/check/state":
-		// Public: the caller proves ownership by presenting the key itself.
-		return mgmtPublicCheck(req)
+	case path == "/check/state":
+		// The page that called this is gone. Its replacement is GET /v1/key/check on
+		// the portal, which answers the same question with the same proof (the key
+		// itself) but from a listener that also accepts POST.
+		return mgmtMovedToUserPage()
 	case method == "GET" && path == "/keys/state":
 		// Normalized per-key view: the UI renders these fields, it does not
 		// recompute quota from raw columns.
@@ -289,6 +302,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtGetSettings()
 	case method == "POST" && path == "/settings":
 		return mgmtPutSettings(req.Body)
+	case method == "GET" && path == "/portal/status":
+		return mgmtPortalStatus()
 
 	default:
 		return mgmtJSON(http.StatusNotFound, map[string]string{"error": "route not found", "path": path})
@@ -325,6 +340,45 @@ func bodyStr(req managementRequest, key string) string {
 		}
 	}
 	return ""
+}
+
+// isCheckPagePath reports whether a request is for the retired check page, under any
+// of the prefixes CPA may hand us.
+func isCheckPagePath(path string) bool {
+	return strings.HasSuffix(path, "/check.html")
+}
+
+// mgmtMovedToUserPage sends a browser to the user page and tells a script where to
+// look. 301 is right: the move is permanent, and the old path will not come back.
+//
+// When the operator has not configured a public address there is nothing truthful to
+// redirect to, so it answers 410 with the reason instead of pointing at a loopback
+// address the visitor cannot reach.
+func mgmtMovedToUserPage() ([]byte, error) {
+	target := ""
+	if app != nil {
+		target = app.publicURL()
+	}
+	if target == "" {
+		return mgmtJSON(http.StatusGone, map[string]string{
+			"error": "trang kiểm tra key đã chuyển sang trang người dùng của plugin; " +
+				"admin cần đặt portal_public_url hoặc bật tunnel để có địa chỉ công khai",
+		})
+	}
+	resp := managementResponse{
+		StatusCode: http.StatusMovedPermanently,
+		Headers: map[string][]string{
+			"Location":      {target},
+			"Cache-Control": {"no-store"},
+			"Content-Type":  {"application/json"},
+		},
+		Body: []byte(`{"moved_to":` + strconv.Quote(target) + `}`),
+	}
+	out, errOut := json.Marshal(resp)
+	if errOut != nil {
+		return nil, fmt.Errorf("marshal redirect: %w", errOut)
+	}
+	return okEnvelopeJSON(string(out))
 }
 
 func mgmtJSON(status int, body any) ([]byte, error) {
@@ -1641,6 +1695,41 @@ func mgmtPutSettings(body []byte) ([]byte, error) {
 	}
 	audit("admin", "settings.update", "", "", "")
 	return mgmtGetSettings()
+}
+
+// mgmtPortalStatus describes the user page for the admin panel: where it answers,
+// whether it is actually reachable from outside, and how that address was arrived at.
+//
+// The panel needs the reasoning, not just the URL. "off" with a private bind address
+// looks identical to a working install until someone outside tries the link, so the
+// source and the listener are reported alongside it and the panel can say which one
+// the operator is relying on.
+func mgmtPortalStatus() ([]byte, error) {
+	cfg := app.portalCfg
+	declared := cfg.PortalPublicURL
+	if declared == "" {
+		declared = cfg.PortalBaseURL
+	}
+	tunnel := app.tunnel.Status()
+	tunnelURL, _ := tunnel["url"].(string)
+
+	source := "listen"
+	switch {
+	case declared != "":
+		source = "configured"
+	case tunnelURL != "":
+		source = "tunnel"
+	}
+
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"enabled":     cfg.PortalListen != "",
+		"listen":      cfg.PortalListen,
+		"path":        cfg.PortalPath,
+		"public_url":  app.publicURL(),
+		"source":      source,
+		"tunnel_mode": cfg.TunnelMode,
+		"tunnel":      tunnel,
+	})
 }
 
 // referralOnRecharge is a thin wrapper so management.go does not import the
