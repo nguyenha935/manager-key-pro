@@ -130,8 +130,12 @@ func (s *Server) Start() {
 	route("GET /me/keys/logs/detail", s.handleMyKeyLogDetail)
 	// T3: one owned key in full, its plan ordering, and T2's log across all keys.
 	route("GET /me/keys/detail", s.handleMyKeyDetail)
+	// Owner reveal: the page puts a working Copy button next to the key. Audited
+	// server-side like the admin endpoint; scoped to the session's own keys.
+	route("POST /me/keys/reveal", s.handleMyKeyReveal)
 	route("GET /me/logs", s.handleMyLogs)
 	route("POST /me/keys/packages/priority", s.handleMyPackagePriority)
+	route("POST /me/keys/packages/remove", s.handleMyKeyPackageRemove)
 	route("GET /me/referrals", s.handleMyReferrals)
 	route("POST /me/link-telegram", s.handleLinkTelegram)
 	route("POST /me/set-password", s.handleSetPassword)

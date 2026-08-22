@@ -26,6 +26,13 @@ const (
 	SettingPricingLastSync = "pricing_last_sync"
 	// SettingFXLastError records the last total FX failure (fx_mode=auto).
 	SettingFXLastError = "fx_last_error"
+	// Portal reachability, editable from the panel without a restart.
+	// portal_listen deliberately stays in config.yaml: it is a socket bind, and
+	// rebinding a live listener from a settings row is not something to do
+	// implicitly.
+	SettingPortalPath      = "portal_path"
+	SettingPortalPublicURL = "portal_public_url"
+	SettingTunnelMode      = "tunnel_mode"
 )
 
 type SettingsRepo struct{ db *DB }
@@ -45,6 +52,9 @@ func (r *SettingsRepo) InitDefaults() error {
 		SettingFullRetentionHours: "24",
 		SettingBackupDir:          "",
 		SettingBackupWarnDays:     "7",
+		SettingPortalPath:         "/user",
+		SettingPortalPublicURL:    "",
+		SettingTunnelMode:         "off",
 	}
 	tx, err := r.db.sql.Begin()
 	if err != nil {

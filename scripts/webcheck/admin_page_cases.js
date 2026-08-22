@@ -182,6 +182,64 @@ const fixPlans = [
   if (!toasts.some(t => t.isErr)) throw new Error('removing the last row failed silently');
   checks.push('last quota row is protected');
 
+
+// The portal panel is where an operator picks how the page gets a public URL. It
+// must render the three fields with the stored values and save them under the key
+// names the server whitelist accepts — a renamed key here would be dropped
+// silently by PUT /settings.
+{
+  // loadPortalStatus(true) always refetches, so the fixture goes where the
+  // harness's fetch stub reads from rather than into the cache variable.
+  global.currentStatus = {
+    enabled: true, listen: ':8788', path: '/user',
+    public_url: 'https://api.example.com/user', source: 'configured',
+    tunnel_mode: 'off', tunnel: {running: false},
+    settings: {portal_path: '/user', portal_public_url: 'https://api.example.com', tunnel_mode: 'named'},
+  };
+  const html = await sysPortalPanel();
+  for (const id of ['pt-path', 'pt-url', 'pt-mode']) {
+    if (!html.includes('id="' + id + '"')) throw new Error('portal panel missing field ' + id);
+  }
+  if (!html.includes('value="https://api.example.com"')) throw new Error('portal panel did not render the stored URL');
+  if (!html.includes("value=\"named\" selected")) throw new Error('portal panel did not select the stored tunnel mode');
+
+  // apiPost is a const inside the page's script, so it cannot be shadowed from
+  // here (the same lesson as apiGet). Stub one layer down: fetch.
+  const posts = [];
+  const savedFetch = global.fetch;
+  global.fetch = (url, opts) => {
+    if (String(url).endsWith('/settings')) {
+      posts.push([String(url), JSON.parse((opts && opts.body) || '{}')]);
+      return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+    }
+    return savedFetch(url, opts);
+  };
+  // The page reads fields through $ = querySelector('#id'), which the harness
+  // resolves against its byID registry — so the fields are planted there, the way
+  // a real render would have registered them.
+  const savedQ = document.querySelector;
+  const fields = {
+    'pt-path': {value: '/kh'}, 'pt-url': {value: 'https://x.example.com'},
+    'pt-mode': {value: 'quick'},
+  };
+  document.querySelector = (sel) => (sel.startsWith('#') && fields[sel.slice(1)]) || savedQ.call(document, sel);
+  try {
+    await savePortalSettings();
+  } finally { global.fetch = savedFetch; document.querySelector = savedQ; }
+  if (posts.length !== 1) throw new Error('savePortalSettings posted ' + posts.length + ' times');
+  const [path, body] = posts[0];
+  // The page prefixes every call with the management base; what matters is the
+  // route name at the end.
+  if (!path.endsWith('/settings')) throw new Error('posted to ' + path);
+  for (const k of ['portal_path', 'portal_public_url', 'tunnel_mode']) {
+    if (!(k in body)) throw new Error('payload missing ' + k + ': ' + JSON.stringify(body));
+  }
+  if (body.portal_path !== '/kh' || body.tunnel_mode !== 'quick') {
+    throw new Error('payload carried wrong values: ' + JSON.stringify(body));
+  }
+  checks.push('portal panel renders stored values and saves the right keys');
+}
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

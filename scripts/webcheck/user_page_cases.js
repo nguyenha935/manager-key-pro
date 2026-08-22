@@ -122,5 +122,72 @@ checks.push('api calls carry the mount prefix');
   }
 }
 
+
+// A lifetime line has no period to repeat. "mỗi trọn đời" was rendering on every
+// lifetime plan, glueing a rolling-line prefix onto a label that already said the
+// budget never renews.
+{
+  const k = fixKey({});
+  const lifetime = {unit_label: 'credit', period_label: 'trọn đời', period_hours: 0,
+    unlimited: true, status_label: 'Đang dùng', status_tone: 'success', blocking: false};
+  const rolling = Object.assign({}, lifetime, {period_label: '5 giờ', period_hours: 5});
+  if (qlineRow(lifetime).includes('mỗi trọn đời')) throw new Error('lifetime line still says "mỗi trọn đời"');
+  if (!qlineRow(lifetime).includes('trọn đời')) throw new Error('lifetime line lost its label');
+  if (!qlineRow(rolling).includes('mỗi 5 giờ')) throw new Error('rolling line lost its "mỗi" prefix');
+  checks.push('lifetime line reads "trọn đời", rolling keeps "mỗi"');
+}
+
+// The paste-key box is the one screen whose whole job is "paste your key", so its
+// placeholder must show the format this plugin actually issues: sk- + base32.
+{
+  probeData = null;
+  const html = tier1();
+  if (html.includes('mkp_')) throw new Error('probe box still advertises the mkp_ prefix');
+  if (!html.includes('placeholder="sk-')) throw new Error('probe box does not show the sk- format');
+  checks.push('paste-key box shows the sk- format');
+}
+
+// The owner must be able to copy the key itself, not the mask: nobody can call the
+// API with a string full of asterisks. And "Bỏ gói" only appears while another
+// plan remains — removing the last one would block every request, and the server
+// refuses it, so the button must not offer it.
+{
+  const k = fixKey({});
+  const many = planCard(k.plans[0], 0, 3, true, k.id);
+  const only = planCard(k.plans[0], 0, 1, true, k.id);
+  const guest = planCard(k.plans[0], 0, 3, false, k.id);
+  if (!many.includes('removePlan')) throw new Error('no remove button with several plans');
+  if (only.includes('removePlan')) throw new Error('remove offered on a key with one plan');
+  if (guest.includes('removePlan')) throw new Error('remove offered to someone who only pasted the key');
+  checks.push('Bỏ gói: owner with 2+ plans only');
+
+  view = {tier: 3, keyId: k.id, panel: 'overview'};
+  keyDetail = k;
+  const t3 = tier3();
+  if (t3.includes('Copy mask')) throw new Error('T3 still copies the unusable mask');
+  if (!t3.includes('revealMyKey')) throw new Error('T3 has no button to copy the real key');
+  checks.push('T3 copies the real key, not the mask');
+}
+
+
+// Model & provider are one restriction seen from two sides; a long list collapses
+// instead of running down the page, and a provider restriction says what it means
+// in plain words.
+{
+  const short = modelChips(['a', 'b']);
+  if (!short.includes('chip')) throw new Error('short model list lost its chips');
+  const manyModels = Array.from({length: 30}, (_, i) => 'm' + i);
+  const long = modelChips(manyModels);
+  if (!long.includes('<details')) throw new Error('long model list did not collapse');
+  if (!long.includes('30 model')) throw new Error('collapse summary lacks the count');
+  checks.push('model list collapses with a count');
+
+  const noProv = providerLine([]);
+  if (!noProv.includes('Không giới hạn')) throw new Error('empty providers should say unrestricted');
+  const provs = providerLine(['anthropic']);
+  if (!provs.includes('CHỈ')) throw new Error('provider restriction must say it restricts');
+  checks.push('provider line states the restriction plainly');
+}
+
 console.log(checks.join('\n'));
 console.log('\nOK: ' + checks.length + ' checks');

@@ -230,6 +230,8 @@ tbody tr:last-child td{border-bottom:none}
 .kv dd{font-family:var(--font-mono);font-size:12.5px;word-break:break-all}
 .section-title{font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--text-tertiary);margin:22px 0 10px}
 .order-btns{display:flex;flex-direction:column;gap:2px}
+.btn-remove{font-size:11.5px;color:var(--text-secondary);background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px}
+.btn-remove:hover{color:#c0392b;background:rgba(192,57,43,.08)}
 .order-btns button{width:26px;height:20px;border:1px solid var(--border-color);background:var(--bg-secondary);border-radius:5px;cursor:pointer;color:var(--text-secondary);font-size:10px;line-height:1;padding:0}
 .order-btns button:hover:not(:disabled){background:var(--bg-tertiary);color:var(--text-primary)}
 .order-btns button:disabled{opacity:.35;cursor:default}
@@ -501,7 +503,7 @@ function qlineRow(line){
     : '';
   return '<div class="qline' + (line.blocking ? ' blocking' : '') + '">'
     + '<div><div class="unit">' + esc(line.unit_label) + '</div>'
-      + '<div class="period">mỗi ' + esc(line.period_label) + '</div></div>'
+      + '<div class="period">' + (line.period_hours > 0 ? 'mỗi ' + esc(line.period_label) : esc(line.period_label)) + '</div></div>'
     + '<div>' + badge(line.status_label, line.status_tone) + '</div>'
     + '<div>' + nums + '</div>'
     + '<div class="chips">' + reopen + (line.blocking ? '<span class="chip">đang chặn</span>' : '') + '</div>'
@@ -510,7 +512,7 @@ function qlineRow(line){
 
 /* canReorder: chỉ chủ key ở tầng 3 mới sắp lại được thứ tự gói. Người dán key ở
    tầng 1 xem được nhưng không sửa — họ chưa chứng minh mình là chủ tài khoản. */
-function planCard(plan, index, total, canReorder){
+function planCard(plan, index, total, canReorder, keyId){
   const up = canReorder && index > 0;
   const down = canReorder && index < total - 1;
   const order = canReorder
@@ -531,7 +533,11 @@ function planCard(plan, index, total, canReorder){
       + '<h4>' + esc(plan.label || 'Gói không tên') + '</h4>'
       + badge(plan.mode_label, 'muted')
       + badge(plan.state, plan.tone)
-      + '<div class="plan-actions">' + order + '</div>'
+      + '<div class="plan-actions">' + order
+        + (canReorder && total > 1
+          ? '<button class="btn-remove" onclick="removePlan(\'' + esc(keyId) + '\',\'' + esc(plan.group_id) + '\')" title="Bỏ gói này khỏi key">Bỏ gói</button>'
+          : '')
+      + '</div>'
     + '</div>'
     + (note ? '<div class="plan-note">' + esc(note) + '</div>' : '')
     + '<div class="plan-body">' + plan.lines.map(qlineRow).join('') + '</div>'
@@ -541,7 +547,7 @@ function planCard(plan, index, total, canReorder){
 function planList(key, canReorder){
   if (!key.plans || !key.plans.length)
     return '<div class="empty">Key này chưa được gán gói nào.</div>';
-  return key.plans.map((p, i) => planCard(p, i, key.plans.length, canReorder)).join('');
+  return key.plans.map((p, i) => planCard(p, i, key.plans.length, canReorder, key.id)).join('');
 }
 
 /* Tóm tắt gói trên thẻ key ở tầng 2: đủ để nhận ra key nào là key nào mà không
@@ -567,10 +573,27 @@ function planSummary(key){
   }).join('') + '</div>';
 }
 
+/* Model & provider: cùng một hạn chế nhìn từ hai phía. Danh sách dài thì gọn
+   lại thành "N model" bấm ra mới trải — 200 chip chảy dài cả trang không đọc
+   được gì. Provider là nửa còn lại của cùng luật: khoá cả nhà cung cấp thì mọi
+   model của nhà đó đều bị khoá. */
 function modelChips(models){
   if (!models || !models.length)
-    return '<span class="muted">Không giới hạn model — key gọi được mọi model CPA đang phục vụ.</span>';
-  return '<div class="chips">' + models.map(m => '<span class="chip">' + esc(m) + '</span>').join('') + '</div>';
+    return '<span class="muted">Không giới hạn — key gọi được mọi model hệ thống đang phục vụ.</span>';
+  const chips = models.map(m => '<span class="chip">' + esc(m) + '</span>').join('');
+  if (models.length <= 12) return '<div class="chips">' + chips + '</div>';
+  return '<details class="model-more"><summary>' + models.length + ' model được phép — bấm để xem hết</summary>'
+    + '<div class="chips">' + chips + '</div></details>';
+}
+
+function providerLine(providers){
+  if (!providers || !providers.length)
+    return '<span class="muted">Không giới hạn nhà cung cấp.</span>';
+  const chips = providers.map(p => '<span class="chip">' + esc(p) + '</span>').join('');
+  return '<div class="chips">' + chips + '</div>'
+    + '<p class="note muted" style="font-size:12px;margin:6px 0 0">Key này CHỈ gọi được model của '
+    + (providers.length === 1 ? 'nhà cung cấp trên' : 'các nhà cung cấp trên')
+    + ' — model của nhà khác sẽ bị từ chối dù tên model có nằm trong danh sách.</p>';
 }
 
 
@@ -676,7 +699,7 @@ function tier1(){
         + '<span class="mono">Authorization: Bearer KEY</span>.</p>'
         + '<div class="probe-row">'
           + '<div class="form-group"><label>Key</label>'
-          + '<input id="probe-input" type="password" placeholder="mkp_..." autocomplete="off" '
+          + '<input id="probe-input" type="password" placeholder="sk-..." autocomplete="off" '
           + 'onkeydown="if(event.key===\'Enter\')doProbe()"></div>'
           + '<button class="btn btn-primary" onclick="doProbe()">Xem</button>'
         + '</div>'
@@ -730,8 +753,11 @@ function keyPanel(key, canReorder){
         + '<dt>Tràn sang ví</dt><dd>' + (key.overflow_to_wallet ? 'bật — hết gói thì trừ ví' : 'tắt — hết gói là dừng') + '</dd>'
         + '<dt>Gói đang trả</dt><dd>' + (key.serving_plan ? esc(servingLabel(key)) : 'không có gói nào còn chỗ') + '</dd>'
       + '</dl>'
-      + '<div class="section-title" style="margin-top:18px">Model được phép</div>'
+      + '<div class="section-title" style="margin-top:18px">Model & nhà cung cấp được phép</div>'
+      + '<div style="margin-bottom:8px"><span class="eyebrow" style="font-size:11px">MODEL</span></div>'
       + modelChips(key.allowed_models)
+      + '<div style="margin:14px 0 8px"><span class="eyebrow" style="font-size:11px">NHÀ CUNG CẤP</span></div>'
+      + providerLine(key.allowed_providers)
     + '</div></div>'
     + '<div class="section-title">Gói hạn mức'
       + (key.plans && key.plans.length > 1
@@ -865,7 +891,7 @@ function tier3(){
   return '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">'
       + '<button class="btn btn-secondary btn-sm" onclick="openKeySettings()">Cài đặt key</button>'
       + '<button class="btn btn-secondary btn-sm" onclick="openShop(\'' + key.id + '\')">Gia hạn / thêm gói</button>'
-      + '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(key.masked) + '\')">Copy mask</button>'
+      + '<button class="btn btn-primary btn-sm" onclick="revealMyKey(\'' + key.id + '\')">Copy key</button>'
     + '</div>'
     + keyPanel(key, (key.plans || []).length > 1)
     + '<div class="section-title">Log của key này</div>'
@@ -888,6 +914,22 @@ async function loadKeyDetail(){
 /* movePlan gửi CẢ thứ tự mới, không phải một lệnh "đổi chỗ hai gói": server ghi
    trong một lượt nên không có trạng thái nửa vời nếu lệnh sau lỗi. Thứ tự trả về
    là thứ tự server đã ghi, nên trang không tự đoán kết quả. */
+
+/* Bỏ một gói khỏi chuỗi của key. Hỏi trước vì quota của gói bị bỏ không chuyển
+   sang gói khác — nó biến mất. Server từ chối bỏ gói cuối cùng, nên nút này cũng
+   chỉ hiện khi key còn ít nhất hai gói. */
+async function removePlan(keyID, groupID){
+  if (!confirm('Bỏ gói này khỏi key? Quota còn lại của gói sẽ mất.')) return;
+  try {
+    const r = await api('POST', '/me/keys/packages/remove', {key_id: keyID, group_id: groupID});
+    const logs = keyDetail.logs;
+    keyDetail = r.key;
+    keyDetail.logs = logs;
+    toast('Đã bỏ gói');
+    render();
+  } catch(e){ toast(e.message, true); }
+}
+
 async function movePlan(index, delta){
   if (!keyDetail || !keyDetail.plans) return;
   const order = keyDetail.plans.map(p => p.group_id);
@@ -901,6 +943,18 @@ async function movePlan(index, delta){
     keyDetail.logs = logs;
     toast('Đã đổi thứ tự gói');
     render();
+  } catch(e){ toast(e.message, true); }
+}
+
+
+/* Copy key: giải mã key của CHÍNH MÌNH rồi copy. Mask chỉ để nhìn — không ai gọi
+   API được bằng chuỗi có dấu *. Trước đây plaintext chỉ hiện đúng một lúc mua,
+   sau đó chủ key không còn cách lấy lại cái mình sở hữu. */
+async function revealMyKey(keyID){
+  try {
+    const r = await api('POST', '/me/keys/reveal', {id: keyID});
+    if (!r.plain_key) throw new Error(r.error || 'không giải mã được');
+    await copyText(r.plain_key);
   } catch(e){ toast(e.message, true); }
 }
 
@@ -1035,8 +1089,8 @@ async function buy(pkgID, kind){
     if (r.plain_key){
       showModal(modalHead('Mua thành công')
         + '<div class="modal-body">'
-          + '<p class="note" style="color:var(--error-color);font-weight:600">Đây là lần duy nhất key hiện đầy đủ — '
-          + 'copy và cất ngay. Sau này chỉ còn bản mask.</p>'
+          + '<p class="note">Copy và cất key này. Về sau vẫn copy lại được bất cứ lúc nào ở chi tiết key '
+          + '(nút <strong>Copy key</strong>), mỗi lần lấy lại đều được ghi log.</p>'
           + '<div class="reveal">' + esc(r.plain_key) + '</div>'
           // esc() on the JSON literal, not raw: the attribute is double-quoted, so an
           // unescaped JSON string would close it at its own opening quote.

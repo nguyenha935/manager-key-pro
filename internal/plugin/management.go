@@ -13,6 +13,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -206,7 +207,7 @@ func handleManagement(payload []byte) ([]byte, error) {
 	case method == "POST" && path == "/pricing/sync":
 		return mgmtPricingSync()
 	case method == "GET" && path == "/pricing/base":
-		return mgmtPricingBase(queryVal(req, "model"))
+		return mgmtPricingBase(queryVal(req, "model"), req)
 	case method == "GET" && path == "/pricing/unpriced":
 		return mgmtPricingUnpriced()
 
@@ -1261,7 +1262,7 @@ func mgmtPricingSync() ([]byte, error) {
 
 // mgmtPricingBase lists synced base rows — all sources, or one model's rows
 // across sources with the chosen winner flagged.
-func mgmtPricingBase(model string) ([]byte, error) {
+func mgmtPricingBase(model string, req managementRequest) ([]byte, error) {
 	states, errStates := app.db.PricingBase().SourceStates()
 	if errStates != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errStates.Error()})
@@ -1269,6 +1270,30 @@ func mgmtPricingBase(model string) ([]byte, error) {
 	resp := map[string]any{
 		"states":    states,
 		"last_sync": app.db.Settings().GetInt(store.SettingPricingLastSync, 0),
+	}
+	// One model's rows across sources is the existing drill-down; a page of the
+	// whole catalog is the browse view the pricing tab opens with. Both leave the
+	// operator-owned `pricing` table alone.
+	if model == "" {
+		page, _ := strconv.Atoi(queryVal(req, "page"))
+		q := queryVal(req, "q")
+		browsed, errBrowse := app.db.PricingBase().ListPaged(page, 50, q)
+		if errBrowse != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errBrowse.Error()})
+		}
+		type browseRow struct {
+			Model         string   `json:"model"`
+			InputPerMtok  *float64 `json:"input_per_mtok"`
+			OutputPerMtok *float64 `json:"output_per_mtok"`
+			Source        string   `json:"source"`
+			SyncedAt      int64    `json:"synced_at"`
+		}
+		rows := make([]browseRow, 0, len(browsed.Rows))
+		for _, r := range browsed.Rows {
+			rows = append(rows, browseRow{r.Model, r.InputPerMtok, r.OutputPerMtok, r.Source, r.SyncedAt})
+		}
+		resp["models"] = rows
+		resp["models_total"] = browsed.Total
 	}
 	if model != "" {
 		rows, errRows := app.db.PricingBase().ByModel(model)
@@ -1684,6 +1709,8 @@ func mgmtPutSettings(body []byte) ([]byte, error) {
 		store.SettingReferralFixed: true, store.SettingReferralQualify: true,
 		store.SettingGlobalLogMode: true, store.SettingFullRetentionHours: true,
 		store.SettingBackupDir: true, store.SettingBackupWarnDays: true,
+		store.SettingPortalPath: true, store.SettingPortalPublicURL: true,
+		store.SettingTunnelMode: true,
 	}
 	for k, v := range in {
 		if !allowed[k] {
@@ -1696,6 +1723,15 @@ func mgmtPutSettings(body []byte) ([]byte, error) {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
 		}
 	}
+
+	// Portal reachability keys are applied to the RUNNING portal, not just
+	// stored: the point of putting them in the panel is that an operator does
+	// not restart CPA to fix a URL. Validation mirrors parseConfigYAML so both
+	// paths accept exactly the same values.
+	if errApply := applyPortalSettingsLive(); errApply != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errApply.Error()})
+	}
+
 	audit("admin", "settings.update", "", "", "")
 	return mgmtGetSettings()
 }
@@ -1732,7 +1768,40 @@ func mgmtPortalStatus() ([]byte, error) {
 		"source":      source,
 		"tunnel_mode": cfg.TunnelMode,
 		"tunnel":      tunnel,
+		// Current settings rows, so the editable form renders what is stored
+		// rather than what boot resolved - the two diverge once the panel can
+		// change a value without a restart.
+		"settings": map[string]string{
+			"portal_path":       app.db.Settings().Get(store.SettingPortalPath),
+			"portal_public_url": app.db.Settings().Get(store.SettingPortalPublicURL),
+			"tunnel_mode":       app.db.Settings().Get(store.SettingTunnelMode),
+		},
 	})
+}
+
+// applyPortalSettingsLive reads the three portal settings rows and, when they
+// differ from the running config, validates and applies them: Path and BaseURL on
+// the live portal server. tunnel_mode is recorded but NOT toggled live — starting
+// or killing a cloudflared child from a settings write is a boot decision, and the
+// panel says so next to the field.
+func applyPortalSettingsLive() error {
+	path := app.db.Settings().Get(store.SettingPortalPath)
+	publicURL := app.db.Settings().Get(store.SettingPortalPublicURL)
+	mode := app.db.Settings().Get(store.SettingTunnelMode)
+	cfg := app.portalCfg
+	switch mode {
+	case "":
+		mode = portal.TunnelOff
+	case portal.TunnelOff, portal.TunnelQuick, portal.TunnelNamed:
+	default:
+		return fmt.Errorf("tunnel_mode %q is not one of off, quick, named", mode)
+	}
+	cfg.PortalPath = normalizePortalPath(path)
+	cfg.PortalPublicURL = strings.TrimSpace(publicURL)
+	if app.portal != nil {
+		app.portal.SetBaseURL(app.publicURL())
+	}
+	return nil
 }
 
 // referralOnRecharge is a thin wrapper so management.go does not import the
@@ -1848,6 +1917,20 @@ func validateSettingValue(key, value string) string {
 	case store.SettingGlobalLogMode:
 		if value != "full" && value != "standard" && value != "error_only" {
 			return "log mode must be full, standard or error_only"
+		}
+	case store.SettingTunnelMode:
+		switch value {
+		case "", portal.TunnelOff, portal.TunnelQuick, portal.TunnelNamed:
+		default:
+			return fmt.Errorf("tunnel_mode %q is not one of off, quick, named", value).Error()
+		}
+	case store.SettingPortalPath:
+		if strings.TrimSpace(value) == "" {
+			return "portal_path must not be empty (use / for the site root)"
+		}
+	case store.SettingPortalPublicURL:
+		if v := strings.TrimSpace(value); v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+			return "portal_public_url must start with http:// or https:// (empty = derive it)"
 		}
 	}
 	return ""

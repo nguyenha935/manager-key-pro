@@ -455,7 +455,7 @@ function isValidIP(v){
 
 /* ===== DASHBOARD ===== */
 async function renderDashboard(){
-  const [s, u, k] = await Promise.all([apiGet('/stats'), apiGet('/usage'), apiGet('/keys')]);
+  const [s, u, k, up] = await Promise.all([apiGet('/stats'), apiGet('/usage'), apiGet('/keys'), apiGet('/pricing/unpriced')]);
   const usage = u.usage || [];
   const keyTotal = (k.keys||[]).length;
   const revenue = s.revenue_micro || 0;
@@ -482,7 +482,11 @@ async function renderDashboard(){
     + '<td>'+(x.billed ? '<span class="badge badge-success"><i class="badge-dot"></i>đã trừ</span>' : '<span class="badge">giữ chỗ</span>')+'</td>'
     + '</tr>').join('');
 
-  const keyPct = null; /* placeholder */
+  // The overview answers three questions in order: something need me?, is the
+  // money flowing?, and what did the last requests actually cost. Everything
+  // below comes from endpoints the other tabs already use.
+  const pendingUsers = s.pending_users || 0;
+  const unpricedCount = Number((up && up.count) || 0);
   return '<div class="page">'
   + '<div class="hero"><div class="ambient" aria-hidden="true"><span class="wash-top"></span><span class="grid-wash"></span></div>'
     + '<div class="hero-copy">'
@@ -510,11 +514,18 @@ async function renderDashboard(){
     + '</div>'
   + '</div>'
 
+  + (pendingUsers || unpricedCount
+      ? '<div class="section"><div class="panel" style="border-left:3px solid var(--amber-color)">'
+        + '<div class="panel-title">Cần xử lý</div>'
+        + (pendingUsers ? '<p class="note" style="margin:6px 0">'+fmtInt(pendingUsers)+' user đang chờ duyệt — <a href="#" onclick="navigate(\'users\');return false">mở mục Người dùng</a></p>' : '')
+        + (unpricedCount ? '<p class="note" style="margin:6px 0">'+fmtInt(unpricedCount)+' request bị tính 0 vì chưa có giá — <a href="#" onclick="navigate(\'pricing\');return false">đặt giá ở bảng giá</a></p>' : '')
+      + '</div></div>'
+      : '')
   + '<div class="kpi-row">'
+    + '<button class="kpi" style="--tile-accent:var(--amber-color);text-align:left;cursor:'+(pendingUsers?'pointer':'default')+'" onclick="'+(pendingUsers?"navigate('users')":"''")+'"><span class="kpi-label">Chờ duyệt</span><strong class="kpi-value">'+fmtInt(pendingUsers)+'</strong><span class="kpi-hint">'+(pendingUsers>0?'bấm để duyệt ngay':'không có ai chờ')+'</span></button>'
     + '<div class="kpi" style="--tile-accent:var(--viz-success)"><span class="kpi-label">Key hoạt động</span><strong class="kpi-value">'+fmtInt(s.active_keys)+'</strong><span class="kpi-hint">trên tổng '+fmtInt(keyTotal)+' key đã tạo</span></div>'
-    + '<div class="kpi" style="--tile-accent:var(--primary-color)"><span class="kpi-label">Tổng request đã trừ</span><strong class="kpi-value">'+fmtInt(s.total_requests)+'</strong><span class="kpi-hint">ghi nhận qua usage hook</span></div>'
-    + '<div class="kpi" style="--tile-accent:var(--amber-color)"><span class="kpi-label">Chờ duyệt</span><strong class="kpi-value">'+fmtInt(s.pending_users)+'</strong><span class="kpi-hint">'+(s.pending_users>0?'cần xử lý trong mục Người dùng':'không có ai chờ')+'</span></div>'
-    + '<div class="kpi" style="--tile-accent:var(--viz-failure)"><span class="kpi-label">Chi phí đã trừ</span><strong class="kpi-value" style="font-size:22px">'+fmtMicro(spent)+'</strong><span class="kpi-hint">'+fmtInt(s.total_requests)+' request tính tiền</span></div>'
+    + '<div class="kpi" style="--tile-accent:var(--primary-color)"><span class="kpi-label">Request đã phục vụ</span><strong class="kpi-value">'+fmtInt(s.total_requests)+'</strong><span class="kpi-hint">'+fmtInt(s.paid_orders)+' đơn đã trả tiền</span></div>'
+    + '<div class="kpi" style="--tile-accent:'+(revenue>=spent?'var(--viz-success)':'var(--viz-failure)')+'"><span class="kpi-label">Lãi gộp</span><strong class="kpi-value" style="font-size:22px">'+fmtMicro(revenue-spent)+'</strong><span class="kpi-hint">'+fmtMicro(revenue)+' nạp − '+fmtMicro(spent)+' trừ</span></div>'
   + '</div>'
 
   + '<div class="section">'
@@ -808,7 +819,20 @@ async function keyDetail(id){
         + '<div class="muted" style="font-size:12px;margin-top:10px">Tạo: '+fmtShortDate(k.created_at)+(k.last_used_at?' · dùng cuối: '+fmtShortDate(k.last_used_at):'')+'</div>'
         + '<button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
       + '</div>'
-      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gán tài khoản upstream ('+fmtInt((k.bindings||[]).length)+' bindings)</div>'
+      
+      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Log của key này</div>'
+        + '<p class="note" style="font-size:12px;margin:4px 0 8px">50 request gần nhất của riêng key này. Lọc sâu hơn: tab Hệ thống → Log, ô Key ID.</p>'
+        + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Luc</th><th>Model</th><th>Token</th><th>Chi phi</th><th>Ket qua</th></tr></thead><tbody>'
+        + ((k.logs||[]).map(l => '<tr>'
+            + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
+            + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
+            + '<td class="mono" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
+            + '<td class="mono" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
+            + '<td>' + logOutcomeBadge({outcome: l.Outcome, error_type: l.ErrorType, error_code: l.ErrorCode}) + '</td>'
+          + '</tr>').join('') || '<tr><td colspan="5" class="tbl-empty">Key này chưa có request nào.</td></tr>')
+        + '</tbody></table></div></div>'
+      + '</div>'
++ '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gán tài khoản upstream ('+fmtInt((k.bindings||[]).length)+' bindings)</div>'
         + '<p class="note" style="font-size:12px;margin:4px 0 8px">Định tuyến key theo % quota của từng CPA account. Không gán = key tự do chọn.</p>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Tài khoản (AuthID/file id)</th><th>Share %</th><th>Ưu tiên</th><th></th></tr></thead><tbody>'
         +(bindRows||'<tr><td colspan="4" class="tbl-empty">Chưa gán account nào.</td></tr>')+'</tbody></table></div></div>'
@@ -1501,11 +1525,32 @@ async function delPackage(id){
 }
 
 /* ===== PRICING & FX ===== */
+let priceBrowse = {q: '', page: 1};
+function priceSearch(){ priceBrowse.q = ($('#pb-q').value||'').trim(); priceBrowse.page = 1; navigate('pricing'); }
+function pricePage(delta){
+  const next = priceBrowse.page + delta;
+  if (next < 1) return;
+  priceBrowse.page = next; navigate('pricing');
+}
 async function renderPricing(){
   const [pr, fx, base, unpriced] = await Promise.all([
     apiGet('/pricing'), apiGet('/fx'),
-    apiGet('/pricing/base'), apiGet('/pricing/unpriced'),
+    apiGet('/pricing/base?page=' + priceBrowse.page + '&q=' + encodeURIComponent(priceBrowse.q)),
+    apiGet('/pricing/unpriced'),
   ]);
+  // The catalog: every model the sources publish, searchable. Before this the page
+  // only showed a COUNT of these rows, so an admin could not see or price a model
+  // until traffic had already been billed at zero for it.
+  const catalogTotal = base.models_total || 0;
+  const catalogPages = Math.max(1, Math.ceil(catalogTotal / 50));
+  const catalogRows = (base.models||[]).map(m => '<tr>'
+    + '<td class="mono" style="font-size:11.5px">'+esc(m.model)+'</td>'
+    + '<td class="mono">'+(m.input_per_mtok!=null?fmtInt(Math.round(m.input_per_mtok)):'—')+'</td>'
+    + '<td class="mono">'+(m.output_per_mtok!=null?fmtInt(Math.round(m.output_per_mtok)):'—')+'</td>'
+    + '<td><span class="badge">'+esc(m.source)+'</span></td>'
+    + '<td class="muted" style="font-size:11px">'+fmtShortDate(m.synced_at)+'</td>'
+    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify({model: m.model, input_per_mtok: Math.round(m.input_per_mtok||0), output_per_mtok: Math.round(m.output_per_mtok||0)}).replace(/'/g,"&#39;")+')\'>Đặt giá</button></td>'
+  + '</tr>').join('');
   const rows = (pr.pricing||[]).map(p => '<tr>'
     + '<td class="mono">'+esc(p.model)+'</td>'
     + '<td class="mono">'+fmtInt(p.input_per_mtok)+'</td>'
@@ -1540,6 +1585,26 @@ async function renderPricing(){
       + '<thead><tr><th>Nguồn</th><th>Số model</th><th>Lúc sync</th><th>Trạng thái</th></tr></thead>'
       + '<tbody>'+(stateRows || '<tr><td colspan="4" class="tbl-empty">Chưa có nguồn nào đồng bộ — bấm "Đồng bộ giá ngay".</td></tr>')+'</tbody>'
       + '</table></div></div></div>'
+    + '<div class="section">'
+      + '<div class="section-head" style="display:flex;flex-direction:column;gap:8px">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'
+          + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Catalog</span><h3 class="section-title" style="font-size:18px">Mọi model đang có trên hệ thống ('+fmtInt(catalogTotal)+')</h3></div>'
+          + '<div style="display:flex;gap:8px;align-items:center">'
+            + '<input id="pb-q" placeholder="tìm model…" value="' + esc(priceBrowse.q) + '" onkeydown="if(event.key===\'Enter\')priceSearch()">'
+            + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
+          + '</div>'
+        + '</div>'
+      + '</div>'
+      + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+      + '<thead><tr><th>Model</th><th>Input /1M tok</th><th>Output /1M tok</th><th>Nguồn</th><th>Sync</th><th></th></tr></thead>'
+      + '<tbody>'+(catalogRows || '<tr><td colspan="6" class="tbl-empty">'+(priceBrowse.q?'Không có model nào khớp “'+esc(priceBrowse.q)+'”.':'Chưa đồng bộ được nguồn nào — bấm “Đồng bộ giá ngay”.')+'</td></tr>')+'</tbody>'
+      + '</table></div></div>'
+      + '<div style="display:flex;gap:10px;align-items:center;margin-top:10px">'
+        + '<button class="btn btn-ghost btn-sm" onclick="pricePage(-1)"'+(priceBrowse.page<=1?' disabled':'')+'>← Trước</button>'
+        + '<span class="muted" style="font-size:12.5px">Trang '+fmtInt(priceBrowse.page)+' / '+fmtInt(catalogPages)+'</span>'
+        + '<button class="btn btn-ghost btn-sm" onclick="pricePage(1)"'+(priceBrowse.page>=catalogPages?' disabled':'')+'>Sau →</button>'
+      + '</div>'
+    + '</div>'
     + (unpricedRows ? '<div class="section"><div class="section-head"><span class="eyebrow">Cần xử lý</span><h3 class="section-title" style="font-size:18px">Model chưa có giá</h3>'
       + '<p class="section-desc">Đang có traffic nhưng không nguồn nào định giá — '+fmtInt(unpriced.count||0)+' request đã bị tính 0. Đặt giá admin để chấm dứt.</p></div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
@@ -1903,13 +1968,39 @@ async function sysPortalPanel(){
     + '</div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
       + '<input readonly value="' + esc(st.public_url || '') + '" onclick="this.select()">'
-      + '<button class="btn btn-primary" onclick="copyUserPageURL()">Copy</button>'
+      + '<button class="btn btn-secondary" onclick="copyUserPageURL()">Copy</button>'
     + '</div>'
+    + '<div class="form-row" style="margin-top:12px">'
+      + '<div class="form-group"><label>Đường dẫn trang (portal_path)</label><input id="pt-path" value="' + esc((st.settings && st.settings.portal_path) || st.path || '/user') + '"><div class="hint">Áp dụng NGAY, không cần restart. Trang và API của nó cùng nằm dưới đường này.</div></div>'
+      + '<div class="form-group"><label>URL công khai (portal_public_url)</label><input id="pt-url" placeholder="https://api.example.com" value="' + esc((st.settings && st.settings.portal_public_url) || '') + '"><div class="hint">Domain Cậu đã dựng sẵn tunnel/domain thì điền vào đây — áp dụng NGAY cho link giới thiệu và nút Copy.</div></div>'
+    + '</div>'
+    + '<div class="form-row">'
+      + '<div class="form-group"><label>Cách có URL công khai (tunnel_mode)</label><select id="pt-mode">'
+        + [['off','off — dùng thẳng địa chỉ listener'],['quick','quick — plugin tự chạy cloudflared, URL tạm miễn phí, đổi mỗi lần boot'],['named','named — tunnel/domain tự dựng, điền URL ở trên']]
+          .map(([v,l]) => '<option value="'+v+'"'+(v===((st.settings && st.settings.tunnel_mode) || st.tunnel_mode || 'off')?' selected':'')+'>'+l+'</option>').join('')
+      + '</select><div class="hint">Lưu ở đây; quick bật/tắt khi khởi động lại CPA. off + named không chạy process nào.</div></div>'
+    + '</div>'
+    + '<button class="btn btn-primary" onclick="savePortalSettings()">Lưu trang người dùng</button>'
     + '<p class="note" style="margin-top:10px">' + sourceNote + '</p>'
     + '<p class="note muted">Một trang duy nhất, ba tầng bên trong nó: dán key xem hạn mức (không cần tài khoản) → '
     + 'bảng điều khiển của user → chi tiết một key kèm log. Link cũ '
     + '<span class="mono">/check.html</span> đã chuyển hướng 301 về đây.</p>'
   + '</div>';
+}
+
+
+/* Lưu ba khoá reachability của trang người dùng. path và URL công khai áp dụng
+   ngay trên listener đang chạy; tunnel_mode chỉ được ghi lại và có tác dụng ở
+   lần boot sau — bật/tắt một tiến trình cloudflared con từ một cú bấm Lưu là
+   hành vi không ai đoán trước được. */
+async function savePortalSettings(){
+  const body = {
+    portal_path: $('#pt-path').value.trim() || '/user',
+    portal_public_url: $('#pt-url').value.trim(),
+    tunnel_mode: $('#pt-mode').value,
+  };
+  try { await apiPost('/settings', body); toast('Đã lưu — path và URL áp dụng ngay'); loadPortalStatus(true); }
+  catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
 async function saveSettingsForm(){
