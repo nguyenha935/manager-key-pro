@@ -95,5 +95,32 @@ if (!drained.includes('không giới hạn')) throw new Error('an unlimited line
   checks.push('render tier' + t);
 });
 
+
+// Every API call must carry the prefix the page was served from. The first deploy
+// behind a proxy rule for ^/user showed the cost of absolute paths: '/me/keys'
+// left the prefix, reached the host's other backend, and answered 404, so the
+// page rendered and nothing inside it worked.
+if (apiURL('/me/keys') !== '/user/me/keys') {
+  throw new Error("apiURL('/me/keys') = " + apiURL('/me/keys') + ', want /user/me/keys');
+}
+if (apiURL('/v1/key/check?key=x') !== '/user/v1/key/check?key=x') {
+  throw new Error('apiURL lost the query: ' + apiURL('/v1/key/check?key=x'));
+}
+checks.push('api calls carry the mount prefix');
+
+// A root install has nothing to prepend and must not build '//me/keys'.
+{
+  const saved = BASE_PATH;
+  try {
+    BASE_PATH = '/';
+    if (apiURL('/me/keys') !== '/me/keys') {
+      throw new Error("root install: apiURL('/me/keys') = " + apiURL('/me/keys'));
+    }
+    checks.push('root install calls stay unprefixed');
+  } finally {
+    BASE_PATH = saved;
+  }
+}
+
 console.log(checks.join('\n'));
 console.log('\nOK: ' + checks.length + ' checks');

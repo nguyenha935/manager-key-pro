@@ -124,7 +124,10 @@ func Boot(cfg Config) (*App, error) {
 	// choice rather than what a fresh install gets by accident.
 	if cfg.PortalListen != "" {
 		a.portal = portal.New(db, portal.Config{
-			Listen:           cfg.PortalListen,
+			Listen: cfg.PortalListen,
+			// The page and its API both answer under this prefix, so one proxy
+			// rule (path: ^/user) routes the whole thing to this listener.
+			Path:             cfg.PortalPath,
 			BaseURL:          a.publicURL(),
 			TelegramBotToken: cfg.TelegramBotToken,
 			WebhookSecret:    cfg.WebhookSecret,
