@@ -447,8 +447,10 @@ type cfgJSON struct {
 // mistyped API route turns a clear error into a confusing one.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if path != "/" && path != "/index.html" &&
-		path != "/user" && !strings.HasPrefix(path, "/user/") {
+	mount := s.MountPath()
+	atRoot := path == "/" || path == "/index.html"
+	atMount := mount != "" && (path == mount || strings.HasPrefix(path, mount+"/"))
+	if !atRoot && !atMount {
 		http.NotFound(w, r)
 		return
 	}

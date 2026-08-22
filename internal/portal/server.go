@@ -24,8 +24,12 @@ var portalUIHTML string
 
 // Config bundles the portal runtime settings.
 type Config struct {
-	Listen           string // e.g. "127.0.0.1:8788"
-	BaseURL          string // e.g. "https://key.nguyenthanhha.com"
+	Listen string // e.g. "127.0.0.1:8788"
+	// Path is the prefix the page and its API both answer under, e.g. "/user".
+	// Every route is registered twice, bare and prefixed, so a single
+	// reverse-proxy rule for ^/user carries the page AND its calls here.
+	Path             string
+	BaseURL          string // e.g. "https://api.nguyenthanhha.com"
 	TelegramBotToken string
 	RegistrationOpen bool
 	RequireApproval  bool
@@ -69,6 +73,7 @@ func New(db *store.DB, cfg Config) *Server {
 	if cfg.SessionTTLDays <= 0 {
 		cfg.SessionTTLDays = 14
 	}
+	cfg.Path = NormalizeMountPath(cfg.Path)
 	return &Server{
 		db:       db,
 		cfg:      cfg,
@@ -76,43 +81,77 @@ func New(db *store.DB, cfg Config) *Server {
 	}
 }
 
+// NormalizeMountPath reduces a configured prefix to "" or "/x" with no trailing
+// slash, so route patterns can concatenate it without doubling separators. "/"
+// means the site root, which is the same as no prefix at all.
+func NormalizeMountPath(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || trimmed == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	return strings.TrimRight(trimmed, "/")
+}
+
+// MountPath is the prefix this server answers under, "" when it serves the root.
+func (s *Server) MountPath() string { return s.cfg.Path }
+
 // Start begins listening. Non-blocking; errors are logged, not returned.
 func (s *Server) Start() {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /auth/register", s.handleRegister)
-	mux.HandleFunc("POST /auth/login", s.handleLogin)
-	mux.HandleFunc("POST /auth/logout", s.handleLogout)
-	mux.HandleFunc("POST /auth/telegram", s.handleTelegramLogin)
-	mux.HandleFunc("GET /me", s.handleMe)
-	mux.HandleFunc("GET /me/keys", s.handleMyKeys)
-	mux.HandleFunc("POST /me/keys/update", s.handleMyKeyUpdate)
-	mux.HandleFunc("GET /me/wallet", s.handleMyWallet)
-	mux.HandleFunc("GET /me/usage", s.handleMyUsage)
-	mux.HandleFunc("GET /me/stats", s.handleMyStats)
-	mux.HandleFunc("GET /me/keys/logs", s.handleMyKeyLogs)
-	mux.HandleFunc("GET /me/keys/logs/detail", s.handleMyKeyLogDetail)
+	// route registers one handler at both spellings of its path. Behind a proxy
+	// rule for ^/user the browser's GET /me/keys arrives as /user/me/keys; on a
+	// bare install it arrives as /me/keys. Both must reach the same handler, or
+	// the page loads and every call it makes 404s.
+	route := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, handler)
+		if s.cfg.Path == "" {
+			return
+		}
+		method, path, found := strings.Cut(pattern, " ")
+		if !found {
+			return
+		}
+		mux.HandleFunc(method+" "+s.cfg.Path+path, handler)
+	}
+	route("POST /auth/register", s.handleRegister)
+	route("POST /auth/login", s.handleLogin)
+	route("POST /auth/logout", s.handleLogout)
+	route("POST /auth/telegram", s.handleTelegramLogin)
+	route("GET /me", s.handleMe)
+	route("GET /me/keys", s.handleMyKeys)
+	route("POST /me/keys/update", s.handleMyKeyUpdate)
+	route("GET /me/wallet", s.handleMyWallet)
+	route("GET /me/usage", s.handleMyUsage)
+	route("GET /me/stats", s.handleMyStats)
+	route("GET /me/keys/logs", s.handleMyKeyLogs)
+	route("GET /me/keys/logs/detail", s.handleMyKeyLogDetail)
 	// T3: one owned key in full, its plan ordering, and T2's log across all keys.
-	mux.HandleFunc("GET /me/keys/detail", s.handleMyKeyDetail)
-	mux.HandleFunc("GET /me/logs", s.handleMyLogs)
-	mux.HandleFunc("POST /me/keys/packages/priority", s.handleMyPackagePriority)
-	mux.HandleFunc("GET /me/referrals", s.handleMyReferrals)
-	mux.HandleFunc("POST /me/link-telegram", s.handleLinkTelegram)
-	mux.HandleFunc("POST /me/set-password", s.handleSetPassword)
-	mux.HandleFunc("GET /me/sessions", s.handleMySessions)
-	mux.HandleFunc("POST /me/logout-others", s.handleLogoutOthers)
-	mux.HandleFunc("GET /me/packages", s.handlePublicPackages)
-	mux.HandleFunc("POST /me/orders", s.handleBuyPackage)
-	mux.HandleFunc("GET /me/orders", s.handleMyOrders)
-	mux.HandleFunc("POST /webhook/recharge", s.handleWebhookRecharge)
+	route("GET /me/keys/detail", s.handleMyKeyDetail)
+	route("GET /me/logs", s.handleMyLogs)
+	route("POST /me/keys/packages/priority", s.handleMyPackagePriority)
+	route("GET /me/referrals", s.handleMyReferrals)
+	route("POST /me/link-telegram", s.handleLinkTelegram)
+	route("POST /me/set-password", s.handleSetPassword)
+	route("GET /me/sessions", s.handleMySessions)
+	route("POST /me/logout-others", s.handleLogoutOthers)
+	route("GET /me/packages", s.handlePublicPackages)
+	route("POST /me/orders", s.handleBuyPackage)
+	route("GET /me/orders", s.handleMyOrders)
+	route("POST /webhook/recharge", s.handleWebhookRecharge)
 	// The page and every tier of it live at one path. "/" keeps working for
 	// installs whose reverse proxy sends the site root here.
 	mux.HandleFunc("GET /", s.handleIndex)
-	mux.HandleFunc("GET /user", s.handleIndex)
-	mux.HandleFunc("GET /user/", s.handleIndex)
+	if s.cfg.Path != "" {
+		mux.HandleFunc("GET "+s.cfg.Path, s.handleIndex)
+		mux.HandleFunc("GET "+s.cfg.Path+"/", s.handleIndex)
+	}
 	// T1: no session, the presented key is the proof.
-	mux.HandleFunc("GET /v1/key/check", s.handleKeyCheck)
-	mux.HandleFunc("GET /v1/key/logs", s.handleKeyLogs)
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+	route("GET /v1/key/check", s.handleKeyCheck)
+	route("GET /v1/key/logs", s.handleKeyLogs)
+	route("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok","service":"manager-key-pro-portal"}`))
 	})
