@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -110,6 +111,15 @@ func Boot(cfg Config) (*App, error) {
 		go func() {
 			if errImport := catalog.ImportFromCPAConfig(db, cfg.CPAConfigPath); errImport != nil {
 				log.Printf("[mkp] cpa config import skipped: %v", errImport)
+			}
+			// OAuth-style credentials live as files in the host's state
+			// directory, not in config.yaml — antigravity accounts are only ever
+			// files. Without this import they exist for the host but not for the
+			// catalog: an operator sees four live accounts in CPA and an empty
+			// provider list here.
+			authDir := filepath.Join(filepath.Dir(cfg.CPAConfigPath), "..", ".cli-proxy-api")
+			if errImport := catalog.ImportFromAuthDir(db, filepath.Clean(authDir)); errImport != nil {
+				log.Printf("[mkp] auth-dir import skipped: %v", errImport)
 			}
 		}()
 	}

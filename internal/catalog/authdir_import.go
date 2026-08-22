@@ -1,0 +1,103 @@
+package catalog
+
+import (
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// CPA keeps OAuth-style credentials as JSON files in auth-dir, not in config.yaml:
+// antigravity, claude oauth, codex, gemini-cli and the rest. The catalog only ever
+// read config.yaml, so an operator who added four antigravity accounts saw an
+// empty provider list and a models picker with nothing but the two claude api-key
+// blocks in it — the accounts existed, the host was serving them (CPA logged
+// "loaded 4 file-based clients"), and this plugin did not know they were there.
+//
+// The ID must be the one the host uses or bindings match nothing: CPA takes the
+// path RELATIVE to auth-dir as the auth id (synthesizer/file.go), e.g.
+// "antigravity-someone@example.com.json". Not a hash — that is only for api-key
+// credentials, whose id has to be derived from the secret itself.
+//
+// Nothing secret is read out of these files. access_token and refresh_token are
+// present in them and are deliberately never touched: the fields used are type,
+// email, disabled and the filename.
+
+// authFileMeta is the subset of an auth file this import looks at. The token
+// fields are intentionally absent — a struct that cannot hold a secret cannot
+// leak one.
+type authFileMeta struct {
+	Type     string `json:"type"`
+	Email    string `json:"email"`
+	Disabled bool   `json:"disabled"`
+	Expired  bool   `json:"expired"`
+	Prefix   string `json:"prefix"`
+}
+
+// ImportFromAuthDir upserts one catalog row per credential file in dir. Missing
+// or unreadable directories are not an error: an install with only api-key
+// credentials has no auth-dir at all.
+func ImportFromAuthDir(db *store.DB, dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	entries, errRead := os.ReadDir(dir)
+	if errRead != nil {
+		if os.IsNotExist(errRead) {
+			return nil
+		}
+		return errRead
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		full := filepath.Join(dir, entry.Name())
+		raw, errFile := os.ReadFile(full)
+		if errFile != nil {
+			log.Printf("[mkp] auth-dir read %s: %v", entry.Name(), errFile)
+			continue
+		}
+		var meta authFileMeta
+		if errParse := json.Unmarshal(raw, &meta); errParse != nil {
+			// Not every .json in there is an auth file (state caches live there
+			// too). A file that does not parse is simply not a credential.
+			continue
+		}
+		provider := strings.ToLower(strings.TrimSpace(meta.Type))
+		if provider == "" {
+			continue
+		}
+		// CPA renames the bare "gemini" type to gemini-cli when synthesizing, so
+		// the catalog has to agree or the provider filter will never match.
+		if provider == "gemini" {
+			provider = "gemini-cli"
+		}
+		// Status mirrors what scheduler-harvested rows carry, so the admin picker
+		// labels both kinds the same way.
+		status := "active"
+		switch {
+		case meta.Disabled:
+			status = "disabled"
+		case meta.Expired:
+			status = "expired"
+		}
+		if errUpsert := db.UpstreamAccounts().Upsert(store.UpstreamAccount{
+			ID:       entry.Name(),
+			Provider: provider,
+			Status:   status,
+			Source:   store.AccountSourceConfig,
+		}); errUpsert != nil {
+			log.Printf("[mkp] auth-dir import %s/%s: %v", provider, entry.Name(), errUpsert)
+			continue
+		}
+		count++
+	}
+	log.Printf("[mkp] catalog import: %d credential files from %s", count, dir)
+	return nil
+}
