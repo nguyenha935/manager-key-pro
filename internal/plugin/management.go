@@ -1788,7 +1788,6 @@ func applyPortalSettingsLive() error {
 	path := app.db.Settings().Get(store.SettingPortalPath)
 	publicURL := app.db.Settings().Get(store.SettingPortalPublicURL)
 	mode := app.db.Settings().Get(store.SettingTunnelMode)
-	cfg := app.portalCfg
 	switch mode {
 	case "":
 		mode = portal.TunnelOff
@@ -1796,8 +1795,11 @@ func applyPortalSettingsLive() error {
 	default:
 		return fmt.Errorf("tunnel_mode %q is not one of off, quick, named", mode)
 	}
-	cfg.PortalPath = normalizePortalPath(path)
-	cfg.PortalPublicURL = strings.TrimSpace(publicURL)
+	// Write back onto the app's own config: publicURL() reads portalCfg, so a
+	// local copy would make this function a no-op that still reports success.
+	app.portalCfg.PortalPath = normalizePortalPath(path)
+	app.portalCfg.PortalPublicURL = strings.TrimSpace(publicURL)
+	app.portalCfg.TunnelMode = mode
 	if app.portal != nil {
 		app.portal.SetBaseURL(app.publicURL())
 	}
