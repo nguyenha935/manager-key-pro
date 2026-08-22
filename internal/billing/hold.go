@@ -65,9 +65,15 @@ type HoldOutcome struct {
 // PlaceHold reserves an estimate for one request against the key's packages or
 // the owner's wallet, and records which package is on the hook.
 //
-// Unlike the previous version this reports a denial instead of silently letting
-// an exhausted key through: intercept_before turns that into a 402 before any
-// upstream call happens.
+// A key may hold several packages, and they form an ordered fallback chain: the
+// hold walks the chain and takes the first package that can cover the estimate.
+// Only when EVERY package fails does it deny. The previous version tried the
+// first package, denied on the spot if it had no room, and treated the other
+// packages as a rescue path for one specific race — so a key whose first package
+// was spent got a 402 while its second package sat unused.
+//
+// It reports a denial rather than silently letting an exhausted key through:
+// intercept_before turns that into a 402 before any upstream call happens.
 func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error) {
 	if requestID == "" || keyID == "" {
 		return HoldOutcome{}, nil
@@ -119,60 +125,74 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 		return HoldOutcome{Placed: true, Source: SourceWallet, Amount: creditEstimate}, nil
 	}
 
-	group := decision.Group
-	first := group.Members[0]
-	if !group.HasRoom() {
-		// EligibleGroups just said it had room; someone drained it between the
-		// check and here. Report a denial rather than a partial hold.
-		return HoldOutcome{Denied: true, Code: CodeQuotaExhausted,
-			Message: "quota window drained while reserving"}, nil
+	// Walk the key's packages in the owner's order and stop at the first one that
+	// can carry this request.
+	chain := decision.Groups
+	if len(chain) == 0 {
+		chain = []store.PackageGroup{decision.Group}
 	}
-	if group.AllUnlimited() {
-		// Nothing to reserve, but the reservation row still records which group
-		// serves the request so attribution stays correct.
-		if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-			0, SourceKeyQuota, first.ID); errInsert != nil {
-			return HoldOutcome{}, errInsert
+	for _, group := range chain {
+		if len(group.Members) == 0 {
+			continue
 		}
-		return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
-			GroupMembers: unlimitedMembers(group)}, nil
-	}
+		first := group.Members[0]
 
-	members, errHoldTx := holdGroupTx(db, requestID, keyID, key.UserID, model, group)
-	if errHoldTx != nil {
-		return HoldOutcome{}, errHoldTx
-	}
-	if members == nil {
-		// A member lost room mid-transaction; the whole hold rolled back. Try the
-		// next group before falling through to denial.
-		groups, errGroups := db.PackageGroups().EligibleGroups(keyID, now)
-		if errGroups == nil {
-			for _, alt := range groups {
-				if alt.ID == group.ID {
-					continue
-				}
-				members, errHoldTx = holdGroupTx(db, requestID, keyID, key.UserID, model, alt)
-				if errHoldTx != nil {
-					return HoldOutcome{}, errHoldTx
-				}
-				if members != nil {
-					group = alt
-					first = alt.Members[0]
-					break
-				}
+		if !group.HasRoom() {
+			// EligibleGroups said this one had room; a concurrent request drained
+			// it in between. Fall through to the next package.
+			continue
+		}
+		if group.AllUnlimited() {
+			// Nothing to reserve, but the reservation row still records which
+			// package serves the request so attribution stays correct.
+			if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
+				0, SourceKeyQuota, first.ID); errInsert != nil {
+				return HoldOutcome{}, errInsert
 			}
+			return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
+				GroupMembers: unlimitedMembers(group)}, nil
+		}
+
+		members, errHoldTx := holdGroupTx(db, requestID, keyID, key.UserID, model, group)
+		if errHoldTx != nil {
+			return HoldOutcome{}, errHoldTx
 		}
 		if members == nil {
-			return HoldOutcome{Denied: true, Code: CodeQuotaExhausted,
-				Message: "quota window drained while reserving"}, nil
+			// One line lost room mid-transaction and the whole hold rolled back
+			// (all-or-nothing inside a package). Try the next package.
+			continue
+		}
+		var total int64
+		for _, m := range members {
+			total += m.Amount
+		}
+		return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
+			Amount: total, GroupMembers: members}, nil
+	}
+
+	// The whole chain is spent. If the key opted into the wallet, that is the last
+	// tier before a denial — SelectQuota only offered the wallet when it saw no
+	// eligible package at all, and by now the packages it did see are gone too.
+	if key.OverflowToWallet {
+		user, errUser := db.Users().ByID(key.UserID)
+		if errUser != nil {
+			return HoldOutcome{}, fmt.Errorf("load user for wallet fallback: %w", errUser)
+		}
+		if user.CanSpend(creditEstimate) {
+			if _, errAdjust := db.Users().AdjustBalance(key.UserID, -creditEstimate,
+				store.ReasonHold, "hold:"+requestID, "system", keyID); errAdjust != nil {
+				return HoldOutcome{}, fmt.Errorf("hold wallet after chain drained: %w", errAdjust)
+			}
+			if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
+				creditEstimate, SourceWallet, ""); errInsert != nil {
+				refundWalletHold(db, key, creditEstimate, requestID)
+				return HoldOutcome{}, errInsert
+			}
+			return HoldOutcome{Placed: true, Source: SourceWallet, Amount: creditEstimate}, nil
 		}
 	}
-	var total int64
-	for _, m := range members {
-		total += m.Amount
-	}
-	return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
-		Amount: total, GroupMembers: members}, nil
+	return HoldOutcome{Denied: true, Code: CodeQuotaExhausted,
+		Message: "every quota package on this key was drained while reserving"}, nil
 }
 
 // holdGroupTx reserves every member window of one group inside a single
@@ -365,6 +385,15 @@ type SettleOutcome struct {
 // first and then spills down the chain. When it is smaller, the difference goes
 // back to whoever reserved it.
 func SettleHold(db *store.DB, requestID, keyID string, actualSpend int64, now int64) (SettleOutcome, error) {
+	return settleHoldIn(db, requestID, keyID, actualSpend, "", now)
+}
+
+// settleHoldIn is SettleHold with the unit actualSpend is measured in. Callers
+// that know it (Charge) pass it so a line metered in another unit is not charged
+// a number from the wrong scale; "" means "assume every line shares the unit",
+// which is the single-line case.
+func settleHoldIn(db *store.DB, requestID, keyID string, actualSpend int64,
+	primaryDimension string, now int64) (SettleOutcome, error) {
 	out := SettleOutcome{}
 	if requestID == "" {
 		return out, nil
@@ -412,7 +441,7 @@ func SettleHold(db *store.DB, requestID, keyID string, actualSpend int64, now in
 			// single-package semantics so nothing is stranded.
 			settleSinglePackage(db, held, requestID, keyID, actualSpend, now, &out)
 		} else {
-			settlePerWindow(db, rows, requestID, keyID, actualSpend, now, &out)
+			settlePerWindow(db, rows, requestID, keyID, actualSpend, primaryDimension, now, &out)
 		}
 	}
 
@@ -525,16 +554,26 @@ func loadReservationPackages(db *store.DB, requestID string) ([]reservedPackage,
 	return out, nil
 }
 
-// settlePerWindow settles each window against its own dimension. spendByDim is
-// the caller's conversion of the real spend into each dimension's units.
+// settlePerWindow settles each reserved line against the hold it took.
+//
+// It is reached from SettleHold, whose caller only has ONE number: the spend in
+// the paying package's primary unit. That number is only meaningful for lines
+// metered in that same unit, so a line in another unit is settled by releasing
+// its hold rather than by charging it a figure from the wrong scale. The
+// multi-unit case has a real conversion and goes through SettleWindows, which
+// gets the usage record itself.
+//
+// The old code had an if/else here whose two branches were identical, so every
+// line — tokens, requests, credits alike — was charged the same number. A
+// token-metered line then absorbed a credit figure, and vice versa.
 func settlePerWindow(db *store.DB, rows []reservedPackage, requestID, keyID string,
-	actualSpend int64, now int64, out *SettleOutcome) {
+	actualSpend int64, primaryDimension string, now int64, out *SettleOutcome) {
 	for _, row := range rows {
 		spend := actualSpend
-		if row.dimension != store.DimensionCredit {
-			// The caller passes spend in the primary dimension; per-window spends
-			// in other dimensions are reconciled by Charge via SettleWindows.
-			spend = actualSpend
+		if primaryDimension != "" && row.dimension != primaryDimension {
+			// Not this line's unit: give the hold back untouched instead of
+			// charging it a number measured in something else.
+			spend = 0
 		}
 		if spend >= row.amount {
 			out.Applied += row.amount
