@@ -74,19 +74,28 @@ func (t *Tunnel) Start() error {
 		return fmt.Errorf("tunnel already running")
 	}
 	cmd := exec.Command(t.binary, "tunnel", "--no-autoupdate", "--url", "http://"+t.target)
+	// Every failure below is also recorded in lastErr, not only returned: the
+	// caller logs the error and carries on booting, and the panel is then the only
+	// place an operator can find out why there is no URL.
 	stderr, errPipe := cmd.StderrPipe()
 	if errPipe != nil {
+		err := fmt.Errorf("tunnel stderr: %w", errPipe)
+		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return fmt.Errorf("tunnel stderr: %w", errPipe)
+		return err
 	}
 	stdout, errOut := cmd.StdoutPipe()
 	if errOut != nil {
+		err := fmt.Errorf("tunnel stdout: %w", errOut)
+		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return fmt.Errorf("tunnel stdout: %w", errOut)
+		return err
 	}
 	if errStart := cmd.Start(); errStart != nil {
+		err := fmt.Errorf("start %s: %w", t.binary, errStart)
+		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return fmt.Errorf("start %s: %w", t.binary, errStart)
+		return err
 	}
 	t.cmd = cmd
 	t.mu.Unlock()
@@ -153,6 +162,11 @@ func (t *Tunnel) scan(pipe io.ReadCloser, found chan<- string) {
 // Stop terminates the child process. Called from App.Close, so a CPA restart does
 // not leave an orphaned cloudflared holding the tunnel open.
 func (t *Tunnel) Stop() {
+	// App.Close runs on every shutdown path, including ones where no tunnel was
+	// ever constructed (tunnel_mode off), so a nil receiver is normal here.
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	cmd := t.cmd
 	t.cmd = nil

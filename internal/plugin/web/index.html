@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Manager Key Pro</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23c96f4a'/%3E%3Cpath d='M8 10.5a4 4 0 0 1 8 0v3a4 4 0 0 1-8 0z' fill='none' stroke='white' stroke-width='1.6'/%3E%3Cpath d='M16 11h2.2M5.8 13H8' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Manager Key Pro — Quản trị</title>
 <style>
 /* ===== Design tokens — đồng bộ panel CPA (warm grey, 3 theme) ===== */
 :root{
@@ -126,6 +127,17 @@ label{font-weight:600;font-size:13px;color:var(--text-primary);display:block;mar
 .tbl-scroll{overflow-x:auto}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;color:var(--text-primary)}
 thead{background:var(--muted-bg)}
+
+/* Bộ chọn-nhiều dạng ô tick */
+.mc{border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-primary)}
+.mc-filter{width:100%;border:none;border-bottom:1px solid var(--border-color);padding:9px 12px;background:transparent;color:var(--text-primary);font:13px var(--font-body);outline:none}
+.mc-count{padding:6px 12px;font-size:12px;color:var(--text-secondary);border-bottom:1px dashed var(--border-color)}
+.mc-list{max-height:190px;overflow-y:auto;padding:4px}
+.mc-row{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--text-primary)}
+.mc-row:hover{background:var(--bg-hover)}
+.mc-row.on{background:color-mix(in srgb, var(--primary-color) 10%, transparent)}
+.mc-row input{accent-color:var(--primary-color)}
+
 thead th{color:var(--muted-foreground);font-weight:500;font-size:12px;text-align:left;padding:10px 14px;border-bottom:1px solid var(--border-color);white-space:nowrap}
 tbody td{padding:12px 14px;border-bottom:1px solid var(--border-color);vertical-align:top}
 tbody tr{transition:background-color 150ms ease}
@@ -447,6 +459,55 @@ function pickerSelectHTML(id, label, current, opts, hint){
     + (hint?'<div class="hint">'+hint+'</div>':'') + '</div>';
 }
 
+
+/* Chọn nhiều bằng ô tick thay vì <select multiple>: danh sách có tìm riêng,
+ * số lượng đã chọn hiện ngay trên mặt, và bấm một dòng là chọn — không cần giữ
+ * Ctrl. Giá trị gửi đi không đổi: cùng mảng chuỗi như trước.
+ */
+function multiCheckHTML(id, opts, selected, placeholder){
+  const sel = new Set(selected);
+  const rows = (opts||[]).map(o =>
+    '<label class="mc-row'+(sel.has(o.v)?' on':'')+'">'
+    + '<input type="checkbox" value="'+esc(o.v)+'" data-mc="'+id+'"'+(sel.has(o.v)?' checked':'')+'>'
+    + '<span>'+esc(o.l)+(o.sub?' <em class="muted">'+esc(o.sub)+'</em>':'')+'</span>'
+    + '</label>').join('');
+  // A value the server knows but this catalog does not (stale/renamed) must stay
+  // visible and selectable-off, not silently disappear from the key's config.
+  const known = new Set((opts||[]).map(o=>o.v));
+  const ghost = selected.filter(v=>!known.has(v)).map(v =>
+    '<label class="mc-row on"><input type="checkbox" value="'+esc(v)+'" data-mc="'+id+'" checked>'
+    + '<span>'+esc(v)+' <em class="muted">(không còn trong catalog)</em></span></label>').join('');
+  return '<div class="mc" id="'+id+'">'
+    + '<input class="mc-filter" placeholder="'+esc(placeholder||'tìm…')+'" oninput="multiCheckFilter(this)">'
+    + '<div class="mc-count"></div>'
+    + '<div class="mc-list">'+ghost+rows+'</div>'
+    + '</div>';
+}
+function multiCheckFilter(box){
+  const q = box.value.toLowerCase();
+  box.parentElement.querySelectorAll('.mc-row').forEach(r => {
+    r.style.display = r.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+// Values to save: every checked box of this picker.
+function multiCheckValues(id){
+  return Array.from(document.querySelectorAll('[data-mc="'+id+'"]:checked')).map(c=>c.value).filter(Boolean);
+}
+// Wire the "đã chọn n/N" line; call once after the markup is in the DOM.
+function multiBindCounts(){
+  document.querySelectorAll('.mc').forEach(mc => {
+    const update = () => {
+      const total = mc.querySelectorAll('.mc-row').length;
+      const on = mc.querySelectorAll('input[data-mc]:checked').length;
+      const c = mc.querySelector('.mc-count');
+      if (c) c.textContent = on === 0 ? 'Không giới hạn' : ('Đã chọn ' + on + '/' + total);
+    };
+    mc.addEventListener('change', update);
+    update();
+  });
+}
+
+
 function isValidIP(v){
   const v4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v);
   const v6 = v.includes(':') && /^[0-9a-fA-F:]+$/.test(v);
@@ -538,7 +599,7 @@ async function renderDashboard(){
       + '<div class="panel">'
         + '<div class="panel-title">Request mới nhất</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>Thời gian</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Trạng thái</th></tr></thead>'
+        + '<thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Trạng thái</th></tr></thead>'
         + '<tbody>'+(recent || '<tr><td colspan="5" class="tbl-empty">Chưa có dữ liệu</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
@@ -641,7 +702,7 @@ function planLineRow(l){
       + '</div>'
       + '<div style="display:flex;gap:4px;flex-wrap:wrap">'
         + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'replenish\')">Nạp thêm</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'reset\')">Reset</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'reset\')">Đặt lại đã dùng</button>'
         + (l.status === 'disabled'
           ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'enable\')">Bật</button>'
           : '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'disable\')">Tắt</button>')
@@ -814,8 +875,12 @@ async function keyDetail(id){
       + '</div>'
       + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Tràn phần thừa sang ví user</label></div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Models cho phép</label><select id="kd-models" multiple size="5">'+modelPick.opts.map(o=>'<option value="'+esc(o.v)+'"'+((k.allowed_models||[]).includes(o.v)?' selected':'')+'>'+esc(o.l)+'</option>').join('')+'</select><div class="hint">Bỏ trống = cho mọi model. Catalog tự cập nhật từ traffic.</div></div>'
-        + '<div class="form-group"><label>Providers cho phép</label><select id="kd-providers" multiple size="5">'+providerPick.opts.map(o=>'<option value="'+esc(o.v)+'"'+((k.allowed_providers||[]).includes(o.v)?' selected':'')+'>'+esc(o.l)+'</option>').join('')+'</select><div class="hint">Bỏ trống = cho mọi provider</div></div>'
+        + '<div class="form-group"><label>Models cho phép</label>'
+          + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
+          + '<div class="hint">Bỏ trống = cho mọi model. Bấm tên để chọn/bỏ chọn; ô tìm chỉ lọc danh sách, không xoá lựa chọn.</div></div>'
+        + '<div class="form-group"><label>Providers cho phép</label>'
+          + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
+          + '<div class="hint">Khoá cả nhà cung cấp thì mọi model của nhà đó bị từ chối. Bỏ trống = cho mọi provider.</div></div>'
       + '</div>'
       + '<div class="form-group"><label>IP allowlist (mỗi IP một dòng hoặc phân cách phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'" placeholder="VD: 203.0.113.7, 2001:db8::1"><div class="hint">Bỏ trống = không giới hạn IP</div></div>'
       + '<div class="form-row">'
@@ -835,7 +900,7 @@ async function keyDetail(id){
       
       + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Log của key này</div>'
         + '<p class="note" style="font-size:12px;margin:4px 0 8px">50 request gần nhất của riêng key này. Lọc sâu hơn: tab Hệ thống → Log, ô Key ID.</p>'
-        + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Luc</th><th>Model</th><th>Token</th><th>Chi phi</th><th>Ket qua</th></tr></thead><tbody>'
+        + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Kết quả</th></tr></thead><tbody>'
         + ((k.logs||[]).map(l => '<tr>'
             + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
             + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
@@ -854,18 +919,19 @@ async function keyDetail(id){
           + '<div class="form-group"><label>Share %</label><input id="kb-share" type="number" value="100"></div>'
         + '</div>'
         + '<div class="form-row">'
-          + '<div class="form-group"><label>Loại</label><select id="kb-type"><option value="oauth">oauth</option><option value="apikey">apikey</option><option value="file">file</option><option value="resource">resource</option><option value="endpoint">endpoint</option></select></div>'
+          + '<div class="form-group"><label>Loại</label><select id="kb-type"><option value="oauth">OAuth (đăng nhập)</option><option value="apikey">API key</option><option value="file">File credential</option><option value="resource">Resource</option><option value="endpoint">Endpoint</option></select></div>'
           + '<div class="form-group"><label>Ưu tiên</label><input id="kb-prio" type="number" value="0"></div>'
         + '</div>'
         + '<button class="btn btn-secondary" onclick="addBinding(\''+k.id+'\')">Thêm binding</button>'
       + '</div>'
     + '</div>');
+    multiBindCounts();
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function saveKeyDetail(id){
   try {
-    const models = Array.from($('#kd-models').selectedOptions||[]).map(o=>o.value).filter(Boolean);
-    const providers = Array.from($('#kd-providers').selectedOptions||[]).map(o=>o.value).filter(Boolean);
+    const models = multiCheckValues('kd-models');
+    const providers = multiCheckValues('kd-providers');
     const ips = ($('#kd-ips').value||'').split(/[\n,]/).map(x=>x.trim()).filter(Boolean);
     for (const ip of ips){
       if (!isValidIP(ip)){ toast('IP không hợp lệ: '+ip, true); return; }
@@ -970,7 +1036,7 @@ async function renderKeyPage(){
   + '</tr>').join('');
   const logs = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Luc</th><th>Model</th><th>Token</th><th>Chi phi</th><th>Toc do</th><th>Ket qua</th><th></th></tr></thead><tbody>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Độ trễ</th><th>Kết quả</th><th></th></tr></thead><tbody>'
     + (logRows || '<tr><td colspan="7" class="tbl-empty">Key này chưa có request nào.</td></tr>')
     + '</tbody></table></div></div>'
     + '<p class="note muted" style="font-size:12px;margin-top:8px">50 request gần nhất. Lọc theo ngày/model/kết quả: tab Hệ thống → Log, ô Key ID.</p>'
@@ -1004,8 +1070,9 @@ async function renderKeys(){
   // several per key, so the per-key detail page is where it is summarised — and
   // the numbers there come from the server rather than being recomputed here.
   const rows = keys.map(k => {
-    const badge = k.status==='active' ? '<span class="badge badge-success"><i class="badge-dot"></i>active</span>'
-      : k.status==='expired' ? '<span class="badge badge-error"><i class="badge-dot"></i>expired</span>'
+    const badge = k.status==='active' ? '<span class="badge badge-success"><i class="badge-dot"></i>Đang hoạt động</span>'
+      : k.status==='expired' ? '<span class="badge badge-error"><i class="badge-dot"></i>Hết hạn</span>'
+      : k.status==='disabled' ? '<span class="badge badge-warn"><i class="badge-dot"></i>Đã tắt</span>'
       : '<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>';
     return '<tr>'
       + '<td><span class="mono">'+esc(k.masked || k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div></td>'
@@ -1030,7 +1097,7 @@ async function renderKeys(){
     + '<span class="muted" style="font-size:12.5px">'+fmtInt(keys.length)+' key</span></div>'
     + '<p class="note muted" style="margin:-4px 0 14px">User xem hạn mức, log và tự sắp thứ tự gói tại trang người dùng: <span class="mono" id="key-portal-url">đang đọc…</span> — đặt địa chỉ ở tab <strong>Hệ thống</strong>.</p>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Key</th><th>Trạng thái</th><th>Overflow</th><th></th></tr></thead>'
+    + '<thead><tr><th>Key</th><th>Trạng thái</th><th>Tràn sang ví</th><th>Hành động</th></tr></thead>'
     + '<tbody>'+(rows || '<tr><td colspan="4" class="tbl-empty">Chưa có key nào — bấm “Tạo key mới” để bắt đầu.</td></tr>')+'</tbody>'
     + '</table></div></div>'
   + '</div>';
@@ -1047,8 +1114,8 @@ function showCreateKey(){
       + '<div class="form-group"><label>Giờ tuỳ chỉnh</label><input id="ck-window-custom" type="number" placeholder="VD: 72" disabled></div>'
     + '</div></div>'
     + '<div class="form-row">'
-      + '<div class="form-group"><label>Loại quota</label><select id="ck-kind"><option value="token">token</option><option value="credit">credit</option><option value="request">request</option><option value="unlimited">unlimited</option></select></div>'
-      + '<div class="form-group"><label>Phạm vi (lifetime chỉ có lifetime)</label><select id="ck-scope"><option value="lifetime">lifetime</option><option value="day">day</option><option value="week">week</option><option value="month">month</option><option value="hour">hour</option></select></div>'
+      + '<div class="form-group"><label>Loại quota</label><select id="ck-kind"><option value="token">Token</option><option value="credit">Credit</option><option value="request">Request</option><option value="unlimited">Không giới hạn</option></select></div>'
+      + '<div class="form-group"><label>Phạm vi (lifetime chỉ có lifetime)</label><select id="ck-scope"><option value="lifetime">Trọn đời</option><option value="day">Mỗi ngày</option><option value="week">Mỗi tuần</option><option value="month">Mỗi tháng</option><option value="hour">Mỗi giờ</option></select></div>'
     + '</div>'
     + '<div class="form-row">'
       + '<div class="form-group"><label>Hạn mức</label><input id="ck-amount" type="number" value="100000" title="Tổng quota trong 1 cửa sổ (windowed) hoặc trọn đời (lifetime)"></div>'
@@ -1284,7 +1351,7 @@ function showCreateUser(){
   + '<div class="modal-body">'
     + '<div class="form-group"><label>Username</label><input id="cu-user" placeholder="username"></div>'
     + '<div class="form-group"><label>Mật khẩu</label><input id="cu-pass" type="password" placeholder="••••••••"></div>'
-    + '<div class="form-group"><label>Role</label><select id="cu-role"><option value="user">user</option><option value="admin">admin</option></select></div>'
+    + '<div class="form-group"><label>Role</label><select id="cu-role"><option value="user">Người dùng</option><option value="admin">Quản trị</option></select></div>'
     + '<button class="btn btn-primary btn-block" onclick="doCreateUser()">Tạo user</button>'
   + '</div>');
 }
@@ -1510,7 +1577,7 @@ async function renderPackages(){
     + '<td>'+esc(o.package_name)+'</td>'
     + '<td>'+(o.kind==='new_key' ? '<span class="badge">key mới</span>' : '<span class="badge badge-warn">gia hạn</span>')+'</td>'
     + '<td class="mono">'+fmtMicro(o.price_credit)+'</td>'
-    + '<td>'+(o.status==='paid' ? '<span class="badge badge-success"><i class="badge-dot"></i>paid</span>' : '<span class="badge badge-error">'+esc(o.status)+'</span>')+'</td>'
+    + '<td>'+(o.status==='paid' ? '<span class="badge badge-success"><i class="badge-dot"></i>Đã trả</span>' : o.status==='pending' ? '<span class="badge badge-warn">Chờ xử lý</span>' : '<span class="badge badge-error">'+esc(o.status)+'</span>')+'</td>'
   + '</tr>').join('');
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Sản phẩm</span><h2 class="page-title">Gói & Đơn hàng</h2>'
@@ -1608,7 +1675,15 @@ async function delPackage(id){
 }
 
 /* ===== PRICING & FX ===== */
-let priceBrowse = {q: '', page: 1};
+// served=true mặc định: trang mở lên là model HỆ THỐNG ĐANG PHỤC VỤ — cái admin
+// cần để đặt giá — chứ không phải 5.483 model mà các nguồn ngoài công bố, trong
+// đó đa số chưa từng chạy trên này.
+let priceBrowse = {q: '', page: 1, served: true};
+function priceToggleServed(){
+  priceBrowse.served = $('#pb-served').checked;
+  priceBrowse.page = 1;
+  navigate('pricing');
+}
 function priceSearch(){ priceBrowse.q = ($('#pb-q').value||'').trim(); priceBrowse.page = 1; navigate('pricing'); }
 function pricePage(delta){
   const next = priceBrowse.page + delta;
@@ -1616,11 +1691,15 @@ function pricePage(delta){
   priceBrowse.page = next; navigate('pricing');
 }
 async function renderPricing(){
-  const [pr, fx, base, unpriced] = await Promise.all([
+  const [pr, fx, base, unpriced, mults] = await Promise.all([
     apiGet('/pricing'), apiGet('/fx'),
-    apiGet('/pricing/base?page=' + priceBrowse.page + '&q=' + encodeURIComponent(priceBrowse.q)),
+    apiGet('/pricing/base?page=' + priceBrowse.page
+      + '&q=' + encodeURIComponent(priceBrowse.q)
+      + '&served=' + (priceBrowse.served ? '1' : '0')),
     apiGet('/pricing/unpriced'),
+    apiGet('/pricing/multipliers'),
   ]);
+  const multipliers = mults.multipliers || [];
   // The catalog: every model the sources publish, searchable. Before this the page
   // only showed a COUNT of these rows, so an admin could not see or price a model
   // until traffic had already been billed at zero for it.
@@ -1647,7 +1726,7 @@ async function renderPricing(){
     + '<td class="mono">'+esc(st.source)+'</td>'
     + '<td class="mono">'+fmtInt(st.count)+'</td>'
     + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(st.synced_at)+'</td>'
-    + '<td><span class="badge badge-success">ok</span></td>'
+    + '<td><span class="badge badge-success">Đồng bộ xong</span></td>'
   + '</tr>').join('');
   const unpricedRows = (unpriced.models||[]).map(m => '<tr>'
     + '<td class="mono">'+esc(m.model)+'</td>'
@@ -1669,11 +1748,32 @@ async function renderPricing(){
       + '<tbody>'+(stateRows || '<tr><td colspan="4" class="tbl-empty">Chưa có nguồn nào đồng bộ — bấm "Đồng bộ giá ngay".</td></tr>')+'</tbody>'
       + '</table></div></div></div>'
     + '<div class="section">'
+      + '<div class="section-head"><span class="eyebrow">Hệ số</span><h3 class="section-title" style="font-size:18px">Nhân giá theo nhà cung cấp / theo key</h3></div>'
+      + '<p class="section-desc">Giá cuối = giá gốc × hệ số nhà cung cấp × hệ số key. Ví dụ: nhân 1.5 cho provider đắt hơn, nhân 0.8 cho một key thân thiết — hai cái CỘNG TÁC, không ghi đè nhau.</p>'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">'
+        + '<select id="pm-scope"><option value="provider">Theo nhà cung cấp</option><option value="key">Theo key</option></select>'
+        + '<input id="pm-id" placeholder="'+esc('tên provider hoặc key_id')+'" style="min-width:220px">'
+        + '<input id="pm-mult" type="number" step="0.05" min="0.05" placeholder="1.25" style="width:120px">'
+        + '<input id="pm-note" placeholder="ghi chú (không bắt buộc)" style="min-width:200px">'
+        + '<button class="btn btn-primary btn-sm" onclick="saveMultiplier()">Đặt hệ số</button>'
+      + '</div>'
+      + '<div class="tbl-wrap"><table><thead><tr><th>Phạm vi</th><th>Đối tượng</th><th>Hệ số</th><th>Ghi chú</th><th></th></tr></thead><tbody>'
+      + ((multipliers||[]).map(mm => '<tr>'
+          + '<td>'+(mm.scope==='key'?'Key':'Nhà cung cấp')+'</td>'
+          + '<td class="mono">'+esc(mm.scope_id)+'</td>'
+          + '<td class="mono">'+Number(mm.multiplier).toLocaleString('vi-VN')+'×</td>'
+          + '<td class="muted">'+esc(mm.note||'')+'</td>'
+          + '<td><button class="btn btn-danger btn-sm" onclick="deleteMultiplier(\''+mm.scope+'\',\''+esc(mm.scope_id)+'\')">Bỏ</button></td>'
+        + '</tr>').join('') || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính theo giá gốc.</td></tr>')
+      + '</tbody></table></div>'
+    + '</div>'
+    + '<div class="section">'
       + '<div class="section-head" style="display:flex;flex-direction:column;gap:8px">'
         + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'
-          + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Catalog</span><h3 class="section-title" style="font-size:18px">Mọi model đang có trên hệ thống ('+fmtInt(catalogTotal)+')</h3></div>'
+          + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Catalog</span><h3 class="section-title" style="font-size:18px">'+(priceBrowse.served ? 'Model hệ thống đang phục vụ' : 'Toàn bộ model nguồn ngoài công bố')+' ('+fmtInt(catalogTotal)+')</h3></div>'
           + '<div style="display:flex;gap:8px;align-items:center">'
-            + '<input id="pb-q" placeholder="tìm model…" value="' + esc(priceBrowse.q) + '" onkeydown="if(event.key===\'Enter\')priceSearch()">'
+            + '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="pb-served" onchange="priceToggleServed()"'+(priceBrowse.served?' checked':'')+'>Chỉ model hệ thống đang phục vụ</label>'
+          + '<input id="pb-q" placeholder="tìm model…" value="' + esc(priceBrowse.q) + '" onkeydown="if(event.key===\'Enter\')priceSearch()">'
             + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
           + '</div>'
         + '</div>'
@@ -1711,6 +1811,27 @@ async function renderPricing(){
     + '</table></div></div></div>'
   + '</div>';
 }
+
+/* Hệ số giá: nhân vào GIÁ TIỀN của model khi tính chi phí, không đụng token.
+   Server từ chối hệ số <= 0 và > 1000. */
+async function saveMultiplier(){
+  const scope = $('#pm-scope').value;
+  const scopeID = ($('#pm-id').value||'').trim();
+  const mult = parseFloat($('#pm-mult').value);
+  if (!scopeID){ toast('Điền tên nhà cung cấp hoặc key_id', true); return; }
+  if (!(mult > 0)){ toast('Hệ số phải là số dương', true); return; }
+  try {
+    await apiPost('/pricing/multipliers', {scope, scope_id: scopeID, multiplier: mult, note: $('#pm-note').value.trim()});
+    toast('Đã đặt hệ số ' + mult.toLocaleString('vi-VN') + '×');
+    navigate('pricing');
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+async function deleteMultiplier(scope, scopeID){
+  if (!confirm('Bỏ hệ số cho '+scopeID+'? Giá trở về như chưa đặt.')) return;
+  try { await apiDelete('/pricing/multipliers?scope='+encodeURIComponent(scope)+'&scope_id='+encodeURIComponent(scopeID)); toast('Đã bỏ hệ số'); navigate('pricing'); }
+  catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
 async function syncPricing(){
   try {
     const r = await apiPost('/pricing/sync');
@@ -1828,7 +1949,7 @@ async function sysLogs(){
       + '</div>'
       + '<div class="form-inline" style="margin-top:12px">'
         + '<div class="form-group grow"><label>Override cho 1 key (trống = theo toàn cục)</label><input id="lg-key" placeholder="key_id"></div>'
-        + '<div class="form-group"><label>Chế độ</label><select id="lg-keymode"><option value="">theo toàn cục</option><option value="full">full</option><option value="standard">standard</option><option value="error_only">error_only</option></select></div>'
+        + '<div class="form-group"><label>Chế độ</label><select id="lg-keymode"><option value="">theo toàn cục</option><option value="full">full (ghi nội dung request)</option><option value="standard">standard</option><option value="error_only">chỉ khi lỗi</option></select></div>'
         + '<button class="btn btn-secondary" onclick="saveKeyLogMode()">Đặt</button>'
       + '</div>'
     + '</div>'
@@ -1892,7 +2013,7 @@ async function logDetailFull(requestID, logID){
       + '<td class="mono">'+fmtInt(a.input_tokens)+' / '+fmtInt(a.output_tokens)+'</td>'
       + '<td class="mono">'+fmtMicro(a.cost)+'</td>'
       + '<td class="mono muted">'+fmtInt(a.duration_ms)+'ms</td>'
-      + '<td>'+(a.outcome==='ok'?'<span class="badge badge-success">ok</span>':'<span class="badge badge-error">'+esc(a.error_type||a.error_code||a.outcome||('http '+a.http_status))+'</span>')+'</td>'
+      + '<td>'+(a.outcome==='ok'?'<span class="badge badge-success">Thành công</span>':'<span class="badge badge-error">'+esc(a.error_type||a.error_code||a.outcome||('http '+a.http_status))+'</span>')+'</td>'
     + '</tr>').join('');
     showModal(modalHead('Chi tiết log #'+logID)
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
@@ -2006,7 +2127,7 @@ async function sysBackup(){
     + await sysPortalPanel()
     + '<div class="panel"><div class="panel-title">Cấu hình hệ thống</div>'
       + '<div class="form-row"><div class="form-group"><label>Tỷ giá thủ công (VNĐ/USD)</label><input id="st-fx" value="'+esc((st.settings||{}).vnd_per_usd||'25000')+'"></div>'
-      + '<div class="form-group"><label>Chế độ FX</label><select id="st-fxmode"><option value="manual"'+(st.settings.fx_mode==='manual'?' selected':'')+'>manual</option><option value="auto"'+(st.settings.fx_mode==='auto'?' selected':'')+'>auto</option></select></div></div>'
+      + '<div class="form-group"><label>Chế độ FX</label><select id="st-fxmode"><option value="manual"'+(st.settings.fx_mode==='manual'?' selected':'')+'>Tự đặt tay</option><option value="auto"'+(st.settings.fx_mode==='auto'?' selected':'')+'>Tự động lấy tỷ giá</option></select></div></div>'
       + '<div class="form-row"><div class="form-group"><label>Chế độ thưởng affiliate</label><select id="st-refmode"><option value="percent"'+(st.settings.referral_mode==='percent'?' selected':'')+'>% theo tầng</option><option value="fixed"'+(st.settings.referral_mode==='fixed'?' selected':'')+'>Cố định</option></select></div>'
       + '<div class="form-group"><label>Tầng % (phẩy)</label><input id="st-reftiers" value="'+esc((st.settings.referral_tiers||'[10,3,1]'))+'"></div></div>'
       + '<div class="form-row"><div class="form-group"><label>Thưởng cố định (micro)</label><input id="st-reffixed" type="number" value="'+esc(st.settings.referral_fixed_credit||'1000000')+'"></div>'
@@ -2051,7 +2172,7 @@ async function sysPortalPanel(){
     + '</div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
       + '<input readonly value="' + esc(st.public_url || '') + '" onclick="this.select()">'
-      + '<button class="btn btn-secondary" onclick="copyUserPageURL()">Copy</button>'
+      + '<button class="btn btn-secondary" onclick="copyUserPageURL()">Copy link</button>'
     + '</div>'
     + '<div class="form-row" style="margin-top:12px">'
       + '<div class="form-group"><label>Đường dẫn trang (portal_path)</label><input id="pt-path" value="' + esc((st.settings && st.settings.portal_path) || st.path || '/user') + '"><div class="hint">Áp dụng NGAY, không cần restart. Trang và API của nó cùng nằm dưới đường này.</div></div>'

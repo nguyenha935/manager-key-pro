@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23c96f4a'/%3E%3Cpath d='M8 10.5a4 4 0 0 1 8 0v3a4 4 0 0 1-8 0z' fill='none' stroke='white' stroke-width='1.6'/%3E%3Cpath d='M16 11h2.2M5.8 13H8' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>Manager Key Pro — Trang người dùng</title>
 <style>
 /* ===== Design tokens — đồng bộ panel CPA ===== */
@@ -442,7 +443,7 @@ function shell(inner){
         ? '<button class="tab-btn' + (view.tier === 2 ? ' active' : '') + '" onclick="goTier(2)">Bảng điều khiển</button>'
           + '<button class="tab-btn" onclick="openShop()">Mua gói</button>'
           + '<button class="tab-btn" onclick="openWallet()">Ví</button>'
-          + '<button class="tab-btn" onclick="openReferral()">Affiliate</button>'
+          + '<button class="tab-btn" onclick="openReferral()">Giới thiệu</button>'
           + '<button class="tab-btn" onclick="openAccount()">Tài khoản</button>'
         : '<button class="tab-btn' + (view.tier === 1 ? ' active' : '') + '" onclick="goTier(1)">Kiểm tra key</button>')
     + '</div>'
@@ -609,7 +610,7 @@ function logFilters(prefix){
       + '<option value="">tất cả</option><option value="succeeded">thành công</option><option value="failed">thất bại</option>'
     + '</select></div>'
     + '<div class="form-group"><label>Model</label><input id="' + prefix + '-model" placeholder="lọc theo tên model"></div>'
-    + '<div class="form-group"><label>Request ID</label><input id="' + prefix + '-req" placeholder="req_..."></div>'
+    + '<div class="form-group"><label>Mã request</label><input id="' + prefix + '-req" placeholder="req_... (mã request trong log)"></div>'
     + '<div class="form-group"><button class="btn btn-secondary btn-block" onclick="applyLogFilter(\'' + prefix + '\')">Lọc</button></div>'
   + '</div>';
 }
@@ -698,7 +699,7 @@ function tier1(){
         + 'Đây cũng là API công khai: <span class="mono">GET /v1/key/check</span> với header '
         + '<span class="mono">Authorization: Bearer KEY</span>.</p>'
         + '<div class="probe-row">'
-          + '<div class="form-group"><label>Key</label>'
+          + '<div class="form-group"><label>Key cần kiểm tra</label>'
           + '<input id="probe-input" type="password" placeholder="sk-..." autocomplete="off" '
           + 'onkeydown="if(event.key===\'Enter\')doProbe()"></div>'
           + '<button class="btn btn-primary" onclick="doProbe()">Xem</button>'
@@ -754,9 +755,9 @@ function keyPanel(key, canReorder){
         + '<dt>Gói đang trả</dt><dd>' + (key.serving_plan ? esc(servingLabel(key)) : 'không có gói nào còn chỗ') + '</dd>'
       + '</dl>'
       + '<div class="section-title" style="margin-top:18px">Model & nhà cung cấp được phép</div>'
-      + '<div style="margin-bottom:8px"><span class="eyebrow" style="font-size:11px">MODEL</span></div>'
+      + '<div style="margin-bottom:8px"><span class="eyebrow" style="font-size:11px">Model</span></div>'
       + modelChips(key.allowed_models)
-      + '<div style="margin:14px 0 8px"><span class="eyebrow" style="font-size:11px">NHÀ CUNG CẤP</span></div>'
+      + '<div style="margin:14px 0 8px"><span class="eyebrow" style="font-size:11px">Nhà cung cấp</span></div>'
       + providerLine(key.allowed_providers)
     + '</div></div>'
     + '<div class="section-title">Gói hạn mức'
@@ -803,7 +804,7 @@ function tier2(){
       + stat('Request (' + rangeLabel + ')', fmtInt(totReq) + (totErr ? '<span class="muted" style="font-size:13px"> · ' + fmtInt(totErr) + ' lỗi</span>' : ''), 'var(--amber-color)')
       + stat('Chi phí đã trừ', fmtMicro(totCost), 'var(--viz-failure)')
     + '</div>'
-    + '<div class="card"><div class="card-head"><h2>Traffic</h2>'
+    + '<div class="card"><div class="card-head"><h2>Lưu lượng</h2>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + rangeBtns + '</div></div>'
       + '<div class="card-pad" style="padding-bottom:12px">'
       + (sparklineSVG((stats.buckets || []).map(b => b.executions))
@@ -1138,7 +1139,7 @@ async function openWallet(){
 async function openReferral(){
   try {
     const r = await api('GET', '/me/referrals');
-    showModal(modalHead('Affiliate')
+    showModal(modalHead('Giới thiệu &amp; hoa hồng')
       + '<div class="modal-body">'
         + '<div class="stats" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">'
           + stat('Mã', esc(r.referral_code || '—'), 'var(--primary-color)')
@@ -1148,7 +1149,7 @@ async function openReferral(){
         + '<div class="form-group"><label>Link giới thiệu</label>'
         + '<div style="display:flex;gap:8px">'
           + '<input id="ref-link" value="' + esc(r.referral_link || '') + '" readonly onclick="this.select()">'
-          + '<button class="btn btn-primary" onclick="copyText($(\'#ref-link\').value)">Copy</button>'
+          + '<button class="btn btn-primary" onclick="copyText($(\'#ref-link\').value)">Copy link giới thiệu</button>'
         + '</div></div>'
         + '<p class="note">Thưởng chỉ trả khi tuyến dưới nạp tiền thật, không thưởng cho đăng ký suông.</p>'
       + '</div>');

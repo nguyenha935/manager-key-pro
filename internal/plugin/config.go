@@ -85,6 +85,19 @@ func parseConfigYAML(raw string) (pluginConfig, error) {
 	if cfg.TunnelBinary == "" {
 		cfg.TunnelBinary = "cloudflared"
 	}
+	if cfg.TunnelMode == portal.TunnelNamed {
+		// A named tunnel is the operator's own tunnel or domain: the plugin cannot
+		// discover its address, it can only be told. Left empty, PublicURL falls
+		// back to the listener, and the panel then shows a link that looks
+		// configured and is unreachable from outside. Refuse it instead.
+		declared := strings.TrimSpace(cfg.PortalPublicURL)
+		if declared == "" {
+			declared = strings.TrimSpace(cfg.PortalBaseURL)
+		}
+		if declared == "" {
+			return cfg, fmt.Errorf("tunnel_mode %q requires portal_public_url to be set", portal.TunnelNamed)
+		}
+	}
 	if cfg.EncryptionKey == "" {
 		// Temporary fallback so the plugin can boot while the admin has not set
 		// encryption_key yet. Production deployments MUST set encryption_key

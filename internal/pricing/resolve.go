@@ -205,3 +205,48 @@ func UnpricedModels(db *store.DB) ([]UnpricedRow, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Model < out[j].Model })
 	return out, nil
 }
+
+// EffectiveMultiplier is the factor applied to the MONEY figure of a charge for
+// one (provider, key) pair. Missing scopes count as 1, so a database with no
+// multipliers at all returns exactly 1 and billing is unchanged.
+//
+// WHY THE TWO FACTORS MULTIPLY rather than one winning:
+//
+// They answer independent questions and both answers must survive.
+//
+//   - The provider factor is cost-of-goods: "this upstream is expensive / we
+//     mark it up 1.5x". It is a statement about the SUPPLY side, set once for
+//     everybody.
+//   - The key factor is the customer contract: "this account gets 50% off". It
+//     is a statement about the DEMAND side, set per customer.
+//
+// Picking one — say, most-specific-wins — would silently discard the other
+// decision. A key with a 0.5 discount would escape the provider markup entirely,
+// so the moment an operator gave one customer a discount, that customer would
+// also stop paying the markup on every expensive provider: two unrelated
+// business decisions collapsed into one, and the operator selling below cost
+// without being told. Multiplying keeps each decision meaning what it says:
+// 1.5 x 0.5 = 0.75 is "marked up, then discounted", which is precisely what the
+// operator declared. It is also order-independent and composes cleanly if a
+// third scope is ever added.
+//
+// Errors are deliberately swallowed to 1: this runs on the charging path, and a
+// transient read failure must not invent a price. 1 is the identity — it bills
+// the resolved rate, which is the same behaviour as before the feature existed.
+func EffectiveMultiplier(db *store.DB, provider, keyID string) float64 {
+	mult := 1.0
+	if provider != "" {
+		if v, ok, err := db.PriceMultipliers().Get(store.MultiplierScopeProvider, provider); err == nil && ok {
+			mult *= v
+		}
+	}
+	if keyID != "" {
+		if v, ok, err := db.PriceMultipliers().Get(store.MultiplierScopeKey, keyID); err == nil && ok {
+			mult *= v
+		}
+	}
+	if mult <= 0 {
+		return 1
+	}
+	return mult
+}

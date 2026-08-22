@@ -110,7 +110,11 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		_ = db.Settings().SetInt(store.SettingUnpricedCount,
 			db.Settings().GetInt(store.SettingUnpricedCount, 0)+1)
 	}
-	out.CostMicro = ComputeCost(rec, price)
+	// The money figure — and only the money figure — carries the operator's
+	// provider markup and the customer's per-key factor. Token counts below stay
+	// exactly as the upstream reported them.
+	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, key.ID)
+	out.CostMicro = ComputeCostScaled(rec, price, multiplier)
 
 	usage := store.AttemptUsage{
 		Provider:            rec.Provider,
