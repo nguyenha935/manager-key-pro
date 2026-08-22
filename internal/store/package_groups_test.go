@@ -34,10 +34,12 @@ func TestSingletonGroupPreservesLegacyBehaviour(t *testing.T) {
 func TestEligibleGroupsAndGate(t *testing.T) {
 	db := kpTestDB(t)
 	key := kpSeedKey(t, db, "andgate")
-	group, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Plan X", []GroupWindow{
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
-	}, "admin")
+	group, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Plan X", QuotaMode: QuotaModeRolling,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
+			{Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
+		}, CreatedBy: "admin"})
 	if errCreate != nil {
 		t.Fatalf("create group: %v", errCreate)
 	}
@@ -100,10 +102,12 @@ func TestEligibleGroupsAndGate(t *testing.T) {
 func TestIndependentWindowRenewal(t *testing.T) {
 	db := kpTestDB(t)
 	key := kpSeedKey(t, db, "renew")
-	group, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Plan Y", []GroupWindow{
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
-	}, "admin")
+	group, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Plan Y", QuotaMode: QuotaModeRolling,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
+			{Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
+		}, CreatedBy: "admin"})
 	if errCreate != nil {
 		t.Fatalf("create group: %v", errCreate)
 	}
@@ -159,14 +163,20 @@ func TestIndependentWindowRenewal(t *testing.T) {
 func TestGroupOrdering(t *testing.T) {
 	db := kpTestDB(t)
 	key := kpSeedKey(t, db, "order")
-	if _, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Low prio", []GroupWindow{
-		{QuotaMode: QuotaModeLifetime, Dimension: DimensionCredit, TotalAmount: amount(100), Priority: 200},
-	}, "admin"); errCreate != nil {
+	if _, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Low prio", QuotaMode: QuotaModeLifetime,
+		GroupPriority: 200,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100)},
+		}, CreatedBy: "admin"}); errCreate != nil {
 		t.Fatalf("create low: %v", errCreate)
 	}
-	if _, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "High prio", []GroupWindow{
-		{QuotaMode: QuotaModeLifetime, Dimension: DimensionCredit, TotalAmount: amount(100), Priority: 10},
-	}, "admin"); errCreate != nil {
+	if _, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "High prio", QuotaMode: QuotaModeLifetime,
+		GroupPriority: 10,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100)},
+		}, CreatedBy: "admin"}); errCreate != nil {
 		t.Fatalf("create high: %v", errCreate)
 	}
 	groups, errList := db.PackageGroups().ListGroups(key.ID)
@@ -186,10 +196,12 @@ func TestGroupOrdering(t *testing.T) {
 func TestConsumeTxAllOrNothing(t *testing.T) {
 	db := kpTestDB(t)
 	key := kpSeedKey(t, db, "aon")
-	group, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Plan Z", []GroupWindow{
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
-	}, "admin")
+	group, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Plan Z", QuotaMode: QuotaModeRolling,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
+			{Dimension: DimensionCredit, TotalAmount: amount(1000), WindowHours: 168},
+		}, CreatedBy: "admin"})
 	if errCreate != nil {
 		t.Fatalf("create group: %v", errCreate)
 	}
@@ -224,9 +236,11 @@ var errAbort = fmt.Errorf("abort")
 func TestConcurrentGroupConsume(t *testing.T) {
 	db := kpTestDB(t)
 	key := kpSeedKey(t, db, "race")
-	group, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Race", []GroupWindow{
-		{QuotaMode: QuotaModeRolling, Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
-	}, "admin")
+	group, errCreate := db.PackageGroups().CreateGroup(CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Race", QuotaMode: QuotaModeRolling,
+		Windows: []GroupWindow{
+			{Dimension: DimensionCredit, TotalAmount: amount(100), WindowHours: 5},
+		}, CreatedBy: "admin"})
 	if errCreate != nil {
 		t.Fatalf("create group: %v", errCreate)
 	}

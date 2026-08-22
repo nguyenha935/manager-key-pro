@@ -12,12 +12,13 @@ import (
 func seedGroupKey(t *testing.T, db *store.DB, fiveTotal, weekTotal int64) (store.Key, store.PackageGroup) {
 	t.Helper()
 	key := seedKeyOnly(t, db)
-	group, errCreate := db.PackageGroups().CreateGroup(key.ID, key.UserID, "", "Plan 5h+7d", []store.GroupWindow{
-		{QuotaMode: store.QuotaModeRolling, Dimension: store.DimensionCredit,
-			TotalAmount: &fiveTotal, WindowHours: 5},
-		{QuotaMode: store.QuotaModeRolling, Dimension: store.DimensionCredit,
-			TotalAmount: &weekTotal, WindowHours: 168},
-	}, "test")
+	group, errCreate := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: "Plan 5h+7d",
+		QuotaMode: store.QuotaModeRolling,
+		Windows: []store.GroupWindow{
+			{Dimension: store.DimensionCredit, TotalAmount: &fiveTotal, WindowHours: 5},
+			{Dimension: store.DimensionCredit, TotalAmount: &weekTotal, WindowHours: 168},
+		}, CreatedBy: "test"})
 	if errCreate != nil {
 		t.Fatalf("create group: %v", errCreate)
 	}

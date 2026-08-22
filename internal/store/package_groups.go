@@ -2,17 +2,33 @@ package store
 
 import (
 	"fmt"
+	"sort"
 )
 
-// PackageGroup is every window of one plan attached to a key. The members are
-// AND-gated: a request may only pass when EVERY member has room, and it debits
-// EVERY member in that member's own dimension. A single-member group is exactly
-// the pre-v4 behaviour.
+// PackageGroup is one plan attached to a key: the total kind (lifetime or
+// rolling) plus every sub-quota line declared inside it.
+//
+// Two rules, and they are different rules:
+//   - INSIDE a group the members are AND-gated. A request passes only when
+//     EVERY line still has room, and it debits every line in that line's own
+//     unit. Whichever line runs out first is what stops the request.
+//   - BETWEEN groups it is an ordered fallback. When this group is out, the key
+//     falls through to the next group by Priority. The key is only blocked once
+//     every group is out.
+//
+// A line with TotalAmount == nil is unlimited and never blocks.
 type PackageGroup struct {
-	ID      string
-	KeyID   string
-	Label   string
-	Members []KeyPackage
+	ID    string
+	KeyID string
+	Label string
+	// Priority orders the fallback chain, lowest first. It is the group's own
+	// value (key_packages.group_priority, shared by every member), so the owner
+	// can reorder whole plans instead of individual lines.
+	Priority int
+	// QuotaMode is the group's total kind: QuotaModeLifetime or QuotaModeRolling.
+	// It is read from the members, which all share it.
+	QuotaMode string
+	Members   []KeyPackage
 }
 
 // HasRoom reports whether every member window still has room.
@@ -42,9 +58,14 @@ type PackageGroupsRepo struct{ db *DB }
 // PackageGroups returns the repository handle.
 func (d *DB) PackageGroups() *PackageGroupsRepo { return &PackageGroupsRepo{db: d} }
 
-// ListGroups returns every group on a key, ordered by the group's best member
-// priority (lowest first), then earliest deadline, then oldest member. Members
-// that are removed/disabled are excluded; empty groups drop out.
+// ListGroups returns every group on a key in fallback order: group_priority
+// ascending, then the oldest group first as a stable tie-break.
+//
+// The order is applied here explicitly rather than inherited from the member
+// query. Relying on ListByKey's ORDER BY made the plan order a side effect of
+// individual line priorities, so reordering plans was not expressible; the
+// group now carries its own priority. Members that are removed/disabled are
+// excluded; empty groups drop out.
 func (r *PackageGroupsRepo) ListGroups(keyID string) ([]PackageGroup, error) {
 	pkgs, errList := r.db.KeyPackages().ListByKey(keyID)
 	if errList != nil {
@@ -64,18 +85,63 @@ func (r *PackageGroupsRepo) ListGroups(keyID string) ([]PackageGroup, error) {
 	groups := make([]PackageGroup, 0, len(order))
 	for _, gid := range order {
 		members := byGroup[gid]
-		label := members[0].GroupLabel
-		groups = append(groups, PackageGroup{ID: gid, KeyID: keyID, Label: label, Members: members})
+		groups = append(groups, PackageGroup{
+			ID: gid, KeyID: keyID,
+			Label:     members[0].GroupLabel,
+			Priority:  groupPriorityOf(members),
+			QuotaMode: members[0].QuotaMode,
+			Members:   members,
+		})
 	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Priority != groups[j].Priority {
+			return groups[i].Priority < groups[j].Priority
+		}
+		return groups[i].createdAt() < groups[j].createdAt()
+	})
 	return groups, nil
+}
+
+// groupPriorityOf reads the group's shared priority. Rows written before v5 have
+// no group_priority, so the lowest member priority stands in — the same value
+// that ordered them before the column existed.
+func groupPriorityOf(members []KeyPackage) int {
+	best := 0
+	found := false
+	for _, m := range members {
+		p := m.GroupPriority
+		if p == 0 {
+			p = m.Priority
+		}
+		if !found || p < best {
+			best = p
+			found = true
+		}
+	}
+	if !found {
+		return defaultPackagePriority
+	}
+	return best
+}
+
+// createdAt is the group's age, used only as a stable tie-break between groups
+// that share a priority.
+func (g PackageGroup) createdAt() int64 {
+	oldest := int64(0)
+	for _, m := range g.Members {
+		if oldest == 0 || m.CreatedAt < oldest {
+			oldest = m.CreatedAt
+		}
+	}
+	return oldest
 }
 
 // EligibleGroups filters ListGroups to groups whose EVERY member is active,
 // inside its window, and with room. Callers must run RenewDue + MarkStates
 // first, exactly like Eligible: this query does not advance cycles.
 //
-// Group ordering is by the members' own sort (priority, deadline, age), which
-// ListByKey already produced, so a group's position follows its best member.
+// Ordering is ListGroups' fallback order (group priority, then age), so the
+// first eligible group returned is the one a hold should try first.
 func (r *PackageGroupsRepo) EligibleGroups(keyID string, now int64) ([]PackageGroup, error) {
 	all, errAll := r.ListGroups(keyID)
 	if errAll != nil {
@@ -143,11 +209,17 @@ func (r *PackageGroupsRepo) BlockingMembers(keyID string, now int64) ([]GroupDet
 	return details, nil
 }
 
-// CreateGroup attaches a whole plan (one key_package per window) to a key in
-// one transaction. It is the P3 issuance path; P1 ships the store primitive so
-// P2's tests and P3's caller share one implementation. Windows are the plan's
-// package_windows rows, in priority order; empty windows falls back to the
-// single-package spec exactly like the pre-group behaviour.
+// GroupWindow is ONE sub-quota line inside a plan: how much of what unit, over
+// what period. A nil TotalAmount is the "left blank" case and means unlimited —
+// the line exists but never blocks.
+//
+// Period: WindowHours is the line's period and only means anything when the
+// plan's total kind is rolling. A lifetime plan's lines have no period at all;
+// they are bounded by the allowance and by ValidUntil.
+//
+// QuotaMode is normally left empty and inherited from the plan (see
+// CreateGroupInput.QuotaMode). It is kept per line only so the store can still
+// write a mixed group for a caller that genuinely wants one.
 type GroupWindow struct {
 	QuotaMode   string
 	Dimension   string
@@ -157,24 +229,69 @@ type GroupWindow struct {
 	Priority    int
 }
 
-// CreateGroup creates every member package of a group atomically.
-func (r *PackageGroupsRepo) CreateGroup(keyID, userID, packageID, label string, windows []GroupWindow, createdBy string) (PackageGroup, error) {
-	if len(windows) == 0 {
-		return PackageGroup{}, fmt.Errorf("group needs at least one window")
+// CreateGroupInput describes one whole plan being attached to a key.
+//
+// This mirrors the shape the owner actually configures: pick exactly ONE total
+// kind (QuotaMode: lifetime or rolling), then declare every sub-quota line of
+// that plan at once in Windows. Every line is AND-gated against the others, so
+// whichever line runs out first stops the request; a line left unlimited never
+// stops anything.
+//
+// GroupPriority places the plan in the key's fallback chain (lowest first). When
+// this plan is out, the key falls through to the next one instead of failing,
+// which is why the priority belongs to the plan and not to its lines.
+type CreateGroupInput struct {
+	KeyID     string
+	UserID    string
+	PackageID string // catalog plan it came from; empty for ad-hoc
+	Label     string
+	// QuotaMode is the plan's single total kind and is copied onto every line
+	// that did not name its own. Empty means "each line already says".
+	QuotaMode     string
+	GroupPriority int
+	Windows       []GroupWindow
+	CreatedBy     string
+}
+
+// CreateGroup attaches a whole plan to a key: one key_packages row per sub-quota
+// line, all sharing the group ID and the group's priority.
+//
+// It takes an input struct rather than positional arguments because the plan now
+// carries its own total kind and fallback position on top of the identifiers,
+// and a seven-argument call told the reader nothing about which string was which.
+//
+// Not a single SQL transaction: rows go in one at a time and a failure part-way
+// tombstones what landed, because a half-attached plan would AND-gate the key on
+// a line nobody asked for. Consumption is what has to be atomic, and that is
+// ConsumeTx's job.
+func (r *PackageGroupsRepo) CreateGroup(input CreateGroupInput) (PackageGroup, error) {
+	if len(input.Windows) == 0 {
+		return PackageGroup{}, fmt.Errorf("group needs at least one quota line")
+	}
+	if input.QuotaMode != "" &&
+		input.QuotaMode != QuotaModeLifetime && input.QuotaMode != QuotaModeRolling {
+		return PackageGroup{}, fmt.Errorf("invalid group quota_mode %q", input.QuotaMode)
+	}
+	priority := input.GroupPriority
+	if priority <= 0 {
+		priority = groupPriorityFromWindows(input.Windows)
 	}
 	groupID := newID("grp")
-	created := make([]string, 0, len(windows))
-	for _, w := range windows {
+	created := make([]string, 0, len(input.Windows))
+	for _, w := range input.Windows {
+		mode := w.QuotaMode
+		if mode == "" {
+			mode = input.QuotaMode
+		}
 		pkg, errCreate := r.db.KeyPackages().Create(CreateKeyPackageInput{
-			KeyID: keyID, UserID: userID, PackageID: packageID,
-			QuotaMode: w.QuotaMode, Dimension: w.Dimension,
+			KeyID: input.KeyID, UserID: input.UserID, PackageID: input.PackageID,
+			QuotaMode: mode, Dimension: w.Dimension,
 			TotalAmount: w.TotalAmount, WindowHours: w.WindowHours,
 			ValidUntil: w.ValidUntil, Priority: w.Priority,
-			GroupID: groupID, GroupLabel: label, CreatedBy: createdBy,
+			GroupID: groupID, GroupLabel: input.Label, GroupPriority: priority,
+			CreatedBy: input.CreatedBy,
 		})
 		if errCreate != nil {
-			// Compensate: a half-attached group would AND-gate on a window the
-			// caller never asked for, so tombstone whatever landed.
 			for _, id := range created {
 				_ = r.db.KeyPackages().SetStatus(id, PackageRemoved)
 			}
@@ -182,8 +299,29 @@ func (r *PackageGroupsRepo) CreateGroup(keyID, userID, packageID, label string, 
 		}
 		created = append(created, pkg.ID)
 	}
-	return PackageGroup{ID: groupID, KeyID: keyID, Label: label,
-		Members: mustLoadMembers(r.db, keyID, groupID)}, nil
+	members := mustLoadMembers(r.db, input.KeyID, groupID)
+	mode := input.QuotaMode
+	if mode == "" && len(members) > 0 {
+		mode = members[0].QuotaMode
+	}
+	return PackageGroup{ID: groupID, KeyID: input.KeyID, Label: input.Label,
+		Priority: priority, QuotaMode: mode, Members: members}, nil
+}
+
+// groupPriorityFromWindows keeps a caller that only set per-line priorities
+// working: the plan lands where its most urgent line would have put it, which is
+// the position it had before the group carried its own priority.
+func groupPriorityFromWindows(windows []GroupWindow) int {
+	best := 0
+	for _, w := range windows {
+		if w.Priority > 0 && (best == 0 || w.Priority < best) {
+			best = w.Priority
+		}
+	}
+	if best == 0 {
+		return defaultPackagePriority
+	}
+	return best
 }
 
 func mustLoadMembers(db *DB, keyID, groupID string) []KeyPackage {

@@ -117,18 +117,28 @@ func packageInputFor(key store.Key, spec Spec) store.CreateKeyPackageInput {
 	return in
 }
 
-// attachQuota applies spec to a key: a plan declaring several windows becomes
-// one AND-gated group; anything else stays the single-package shape.
+// attachQuota applies spec to a key: a plan declaring several sub-quota lines
+// becomes one AND-gated group; anything else stays the single-package shape.
 func attachQuota(db *store.DB, key store.Key, spec Spec) error {
-	if windows, errWindows := windowsOfSpec(db, spec); errWindows != nil {
+	windows, errWindows := windowsOfSpec(db, spec)
+	if errWindows != nil {
 		return errWindows
-	} else if len(windows) > 0 {
-		_, errGroup := db.PackageGroups().CreateGroup(key.ID, key.UserID, spec.PackageID,
-			spec.Name, windows, "issue")
-		return errGroup
 	}
-	_, errSingle := db.KeyPackages().Create(packageInputFor(key, spec))
-	return errSingle
+	if len(windows) == 0 {
+		_, errSingle := db.KeyPackages().Create(packageInputFor(key, spec))
+		return errSingle
+	}
+	// The plan owns the total kind; every line inherits it. Reading it from the
+	// plan row rather than assuming rolling is what lets a lifetime plan carry
+	// several sub-quota lines.
+	mode := store.QuotaModeRolling
+	if plan, errPlan := db.Packages().ByID(spec.PackageID); errPlan == nil && plan.QuotaMode != "" {
+		mode = plan.QuotaMode
+	}
+	_, errGroup := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, PackageID: spec.PackageID,
+		Label: spec.Name, QuotaMode: mode, Windows: windows, CreatedBy: "issue"})
+	return errGroup
 }
 
 // windowsOfSpec loads the plan's declared windows, translating them into group
@@ -146,18 +156,15 @@ func windowsOfSpec(db *store.DB, spec Spec) ([]store.GroupWindow, error) {
 	}
 	windows := make([]store.GroupWindow, 0, len(declared))
 	for _, w := range declared {
-		gw := store.GroupWindow{
-			QuotaMode:   store.QuotaModeRolling,
+		// QuotaMode is deliberately left empty: the caller fills it in from the
+		// plan so every line of one plan agrees on the total kind. A nil
+		// TotalAmount stays nil — that line is unlimited and never blocks.
+		windows = append(windows, store.GroupWindow{
 			Dimension:   w.Dimension,
 			TotalAmount: w.TotalAmount,
 			WindowHours: w.WindowHours,
 			Priority:    w.Priority,
-		}
-		if gw.TotalAmount == nil {
-			// unlimited window: no ceiling, still renews on its cycle
-			gw.TotalAmount = nil
-		}
-		windows = append(windows, gw)
+		})
 	}
 	return windows, nil
 }
@@ -376,11 +383,17 @@ func topUpGroup(db *store.DB, keyID string, pkg store.Package,
 	gws := make([]store.GroupWindow, 0, len(windows))
 	for _, w := range windows {
 		gws = append(gws, store.GroupWindow{
-			QuotaMode: store.QuotaModeRolling, Dimension: w.Dimension,
-			TotalAmount: w.TotalAmount, WindowHours: w.WindowHours, Priority: w.Priority,
+			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+			WindowHours: w.WindowHours, Priority: w.Priority,
 		})
 	}
-	_, errGroup := db.PackageGroups().CreateGroup(keyID, key.UserID, pkg.ID, pkg.Name, gws, "renew")
+	mode := pkg.QuotaMode
+	if mode == "" {
+		mode = store.QuotaModeRolling
+	}
+	_, errGroup := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: keyID, UserID: key.UserID, PackageID: pkg.ID, Label: pkg.Name,
+		QuotaMode: mode, Windows: gws, CreatedBy: "renew"})
 	return errGroup
 }
 

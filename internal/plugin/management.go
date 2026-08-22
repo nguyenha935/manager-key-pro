@@ -868,13 +868,17 @@ func mgmtListPackages() ([]byte, error) {
 		TotalAmount *int64 `json:"total_amount"`
 	}
 	type view struct {
-		ID           string       `json:"id"`
-		Name         string       `json:"name"`
-		Description  string       `json:"description"`
-		QuotaKind    string       `json:"quota_kind"`
-		QuotaScope   string       `json:"quota_scope"`
-		QuotaAmount  int64        `json:"quota_amount"`
-		PlanType     string       `json:"plan_type"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		QuotaKind   string `json:"quota_kind"`
+		QuotaScope  string `json:"quota_scope"`
+		QuotaAmount int64  `json:"quota_amount"`
+		PlanType    string `json:"plan_type"`
+		// QuotaMode is the plan's single total kind (lifetime | rolling). The
+		// form picks one of the two, and windows[] are the sub-quota lines inside
+		// that choice.
+		QuotaMode    string       `json:"quota_mode"`
 		WindowHours  int64        `json:"window_hours"`
 		DurationDays int64        `json:"duration_days"`
 		PriceCredit  int64        `json:"price_credit"`
@@ -899,7 +903,8 @@ func mgmtListPackages() ([]byte, error) {
 			windows = []windowView{}
 		}
 		out = append(out, view{p.ID, p.Name, p.Description, p.QuotaKind, p.QuotaScope,
-			p.QuotaAmount, p.PlanType, p.WindowHours, p.DurationDays, p.PriceCredit, models, p.RPM, p.Visible, p.CreatedAt, windows})
+			p.QuotaAmount, p.PlanType, p.QuotaMode, p.WindowHours, p.DurationDays,
+			p.PriceCredit, models, p.RPM, p.Visible, p.CreatedAt, windows})
 	}
 	if out == nil {
 		out = []view{}
@@ -908,21 +913,27 @@ func mgmtListPackages() ([]byte, error) {
 }
 
 type packageBody struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	QuotaKind    string   `json:"quota_kind"`
-	QuotaScope   string   `json:"quota_scope"`
-	QuotaAmount  int64    `json:"quota_amount"`
-	PlanType     string   `json:"plan_type"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	QuotaKind   string `json:"quota_kind"`
+	QuotaScope  string `json:"quota_scope"`
+	QuotaAmount int64  `json:"quota_amount"`
+	PlanType    string `json:"plan_type"`
+	// QuotaMode is the one total kind the form picked: "lifetime" or "rolling".
+	// Left empty it is derived from plan_type/quota_scope, so the older form
+	// still creates a coherent plan.
+	QuotaMode    string   `json:"quota_mode"`
 	WindowHours  int64    `json:"window_hours"`
 	DurationDays int64    `json:"duration_days"`
 	PriceCredit  int64    `json:"price_credit"`
 	Models       []string `json:"allowed_models"`
 	RPM          int      `json:"rpm"`
 	Visible      *bool    `json:"visible"`
-	// Windows declares multi-window plans (<=4, presets 5/168/240/720h). A
-	// non-empty list replaces the single quota_kind/window_hours shape.
+	// Windows are the plan's sub-quota lines, declared together: each one an
+	// allowance in one unit over one period. A non-empty list replaces the single
+	// quota_kind/window_hours shape. Whichever line runs out first stops the
+	// request; a line with no total_amount is unlimited.
 	Windows []windowBody `json:"windows"`
 }
 
@@ -940,7 +951,7 @@ func (b packageBody) toInput() store.CreatePackageInput {
 	return store.CreatePackageInput{
 		Name: b.Name, Description: b.Description, QuotaKind: b.QuotaKind,
 		QuotaScope: b.QuotaScope, QuotaAmount: b.QuotaAmount,
-		PlanType: b.PlanType, WindowHours: b.WindowHours,
+		PlanType: b.PlanType, QuotaMode: b.QuotaMode, WindowHours: b.WindowHours,
 		DurationDays: b.DurationDays, PriceCredit: b.PriceCredit,
 		Models: b.Models, RPM: b.RPM, Visible: visible,
 	}
@@ -962,8 +973,8 @@ func mgmtCreatePackage(body []byte) ([]byte, error) {
 	return mgmtJSON(http.StatusCreated, map[string]any{"id": pkg.ID, "name": pkg.Name})
 }
 
-// savePlanWindows persists the declared windows of a plan; nil/empty clears
-// them (back to the single-shape plan).
+// savePlanWindows persists a plan's sub-quota lines; nil leaves them alone and an
+// empty list clears them (back to the single-shape plan).
 func savePlanWindows(packageID string, windows []windowBody) error {
 	if windows == nil {
 		return nil
