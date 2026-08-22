@@ -67,6 +67,10 @@ type Key struct {
 	ExpiresAt     int64    `json:"expires_at"`
 	RPM           int      `json:"rpm"`
 	AllowedModels []string `json:"allowed_models"`
+	// AllowedProviders is the other half of the same restriction. It exists in
+	// the store and the policy gate; leaving it out of the view meant a user
+	// saw which models were limited but not that whole providers were.
+	AllowedProviders []string `json:"allowed_providers"`
 	// ServingPlan is the group that would pay for the next request, empty when
 	// nothing can.
 	ServingPlan      string `json:"serving_plan,omitempty"`

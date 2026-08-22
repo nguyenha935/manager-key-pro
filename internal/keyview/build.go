@@ -128,9 +128,13 @@ func Build(db *store.DB, key store.Key, now int64) (Key, error) {
 		ID: key.ID, Prefix: key.Prefix, Masked: crypto.Mask(key.Prefix, key.Last4),
 		Name: key.Name, Status: key.Status,
 		ExpiresAt: key.ExpiresAt, RPM: key.RPM,
-		AllowedModels: key.AllowedModels, Plans: plans,
+		AllowedModels: key.AllowedModels, AllowedProviders: key.AllowedProviders,
+		Plans: plans,
 		OverflowToWallet: key.OverflowToWallet,
 		CreatedAt:        key.CreatedAt, LastUsedAt: key.LastUsedAt,
+	}
+	if view.AllowedProviders == nil {
+		view.AllowedProviders = []string{}
 	}
 	if view.AllowedModels == nil {
 		view.AllowedModels = []string{}

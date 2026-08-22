@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // PricingBase is one source's published price for one model, in USD per 1M
@@ -103,6 +104,65 @@ func (r *PricingBaseRepo) ListSource(source string) ([]PricingBase, error) {
 		return nil, fmt.Errorf("iterate pricing base: %w", errRows)
 	}
 	return out, nil
+}
+
+// PriceBasePaged is one page of the merged catalog with the unfiltered total, so
+// a UI can paginate without a second request.
+type PriceBasePage struct {
+	Rows  []PricingBase
+	Total int
+}
+
+// ListPaged returns one page of the merged catalog, optionally filtered by a
+// model-name substring. The base table holds thousands of synced rows — every
+// model the sources publish, not just models this deployment has seen — and
+// sending all of them to a browser serves nobody.
+func (r *PricingBaseRepo) ListPaged(page, pageSize int, modelContains string) (PriceBasePage, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 50
+	}
+	where := ""
+	args := []any{}
+	if q := strings.TrimSpace(modelContains); q != "" {
+		where = " WHERE model LIKE ? ESCAPE '\\'"
+		args = append(args, "%"+escapeLike(q)+"%")
+	}
+	var total int
+	if errScan := r.db.sql.QueryRow(
+		`SELECT COUNT(1) FROM pricing_base`+where, args...).Scan(&total); errScan != nil {
+		return PriceBasePage{}, fmt.Errorf("count pricing base: %w", errScan)
+	}
+	args = append(args, pageSize, (page-1)*pageSize)
+	rows, errQuery := r.db.sql.Query(
+		`SELECT `+pricingBaseColumns+` FROM pricing_base`+where+
+			` ORDER BY model LIMIT ? OFFSET ?`, args...)
+	if errQuery != nil {
+		return PriceBasePage{}, fmt.Errorf("query pricing base paged: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]PricingBase, 0, pageSize)
+	for rows.Next() {
+		row, errScan := scanPricingBase(rows)
+		if errScan != nil {
+			return PriceBasePage{}, errScan
+		}
+		out = append(out, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return PriceBasePage{}, errRows
+	}
+	return PriceBasePage{Rows: out, Total: total}, nil
+}
+
+// escapeLike neutralises LIKE metacharacters so a model name containing % or _
+// still matches literally.
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	return strings.ReplaceAll(s, `_`, `\_`)
 }
 
 // SourceSyncState reports when each source last landed successfully.

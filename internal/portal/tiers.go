@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -121,6 +122,94 @@ func (s *Server) handleMyKeyDetail(w http.ResponseWriter, r *http.Request) {
 	if !owned {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
 		return
+	}
+	view, errView := keyview.Build(s.db, *key, store.Now())
+	if errView != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errView.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key": view})
+}
+
+// handleMyKeyReveal decrypts the caller's own key so the page can put a working
+// Copy button next to it. The mask is a display string — nobody can authenticate
+// with it — and the plaintext was previously shown exactly once at purchase,
+// after which the owner of the key could no longer retrieve what they own. Same
+// decryption as the admin endpoint; every use is audited against the user id.
+func (s *Server) handleMyKeyReveal(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		return
+	}
+	key, owned := s.ownedKey(sess.UserID, r.URL.Query().Get("id"))
+	if !owned {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
+		return
+	}
+	plain, errPlain := crypto.DecryptKey(key.KeyCipher, key.KeyNonce, s.cfg.SecretKey)
+	if errPlain != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "decrypt failed"})
+		return
+	}
+	if _, errAudit := s.db.SQL().Exec(
+		`INSERT INTO audit_log (actor, action, key_id, user_id, detail, created_at)
+		 VALUES (?, 'key.reveal', ?, ?, '{}', '')`,
+		"user:"+sess.UserID, key.ID, sess.UserID, store.Now()); errAudit != nil {
+		// A failed audit row must not block the owner from their own key, but it
+		// must be loud: reveal without a trail is what the audit exists for.
+		log.Printf("[mkp-portal] audit key.reveal %s: %v", key.ID, errAudit)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": key.ID, "plain_key": plain})
+}
+
+// handleMyKeyPackageRemove lets the owner drop one plan from their key's chain.
+// Same tombstone as the admin endpoint — rows stay for history and billing
+// records; the chain just stops counting them. Removing the LAST plan is refused:
+// a key without any quota blocks every request at 402, which is almost never what
+// "remove this package" meant to do, so it takes a deliberate admin action.
+func (s *Server) handleMyKeyPackageRemove(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		return
+	}
+	var in struct{ KeyID, GroupID string }
+	if errRead := readJSON(r, &in); errRead != nil || in.GroupID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	key, owned := s.ownedKey(sess.UserID, in.KeyID)
+	if !owned {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
+		return
+	}
+	groups, errGroups := s.db.PackageGroups().ListGroups(key.ID)
+	if errGroups != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errGroups.Error()})
+		return
+	}
+	target := -1
+	for i, g := range groups {
+		if g.ID == in.GroupID {
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "group not found"})
+		return
+	}
+	if len(groups) <= 1 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "không thể bỏ gói cuối cùng — key không còn gói nào sẽ chặn mọi request. Xoá key nếu đó là ý Cậu."})
+		return
+	}
+	for _, m := range groups[target].Members {
+		if errSet := s.db.KeyPackages().SetStatus(m.ID, store.PackageRemoved); errSet != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
+			return
+		}
 	}
 	view, errView := keyview.Build(s.db, *key, store.Now())
 	if errView != nil {
