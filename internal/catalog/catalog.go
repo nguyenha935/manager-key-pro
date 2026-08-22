@@ -65,19 +65,31 @@ func HarvestCandidates(db *store.DB, req scheduler.PickRequest) {
 	}
 }
 
-// RefKnown reports whether an account_ref (bare auth ID or "provider:kind:id")
-// matches a catalog row. SetBindings uses it to catch typos before a key
-// silently routes nowhere.
+// RefKnown reports whether an account_ref matches a catalog row. SetBindings uses
+// it to catch typos before a key silently routes nowhere.
+//
+// Two shapes are in circulation and both must resolve:
+//   - the full ID the host uses, "claude:apikey:fd74e9378020" — this is what
+//     config-imported rows are stored under, and what CPA reports as a candidate;
+//   - the bare tail, which is how OAuth rows harvested from scheduler.pick are
+//     stored (their ID is the auth file's own identifier).
+//
+// The full form is tried FIRST. Stripping to the tail unconditionally, which is
+// what this used to do, made every config-imported account look unknown once the
+// rows started carrying real IDs.
 func RefKnown(db *store.DB, ref string) bool {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return false
 	}
-	if parts := strings.Split(ref, ":"); len(parts) == 3 {
-		ref = parts[2]
+	if known, errKnown := db.UpstreamAccounts().ExistsID(ref); errKnown == nil && known {
+		return true
 	}
-	known, errKnown := db.UpstreamAccounts().ExistsID(ref)
-	return errKnown == nil && known
+	if parts := strings.Split(ref, ":"); len(parts) == 3 {
+		known, errKnown := db.UpstreamAccounts().ExistsID(parts[2])
+		return errKnown == nil && known
+	}
+	return false
 }
 
 func orDefault(value, fallback string) string {

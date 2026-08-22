@@ -9,16 +9,16 @@ import (
 )
 
 // TestImportFromCPAConfig: the import reads base-url and model names/aliases
-// from every credential block. The fixture deliberately contains an api-key
-// field — the parsed structs have no such field, and the account row must not
-// grow one either.
+// from every credential block, and names each row by the ID CPA itself will use.
+// The api-key values in the fixture are hashed into those IDs and must not be
+// stored anywhere — TestImportNeverLeaksKeyValues is what enforces that.
 func TestImportFromCPAConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	fixture := `port: 8317
 auth-dir: /root/.cli-proxy-api
 gemini-api-key:
-  - api-key: "GEM_SECRET_SHOULD_NOT_BE_READ"
+  - api-key: "GEM_SECRET_HASHED_ONLY"
     base-url: https://gem.example.com
     models:
       - name: gemini-3-pro
@@ -70,9 +70,12 @@ openai-compatibility:
 	if claude.BaseURL != "https://kiro.pix4k.com" || len(claude.Models) != 3 {
 		t.Fatalf("claude = %+v", claude)
 	}
-	relay := byProvider["my-relay"]
+	// CPA namespaces an openai-compatible provider as "openai-compatible-<name>"
+	// (util.OpenAICompatibleProviderKey), so that is the provider the catalog
+	// must record — matching the host is the whole point of these rows.
+	relay := byProvider["openai-compatible-my-relay"]
 	if relay.BaseURL != "https://relay.example.com/v1" || len(relay.Models) != 2 {
-		t.Fatalf("relay = %+v", relay)
+		t.Fatalf("relay = %+v (providers seen: %v)", relay, providerNames(byProvider))
 	}
 	models, errModels := db.UpstreamAccounts().Models()
 	if errModels != nil {
@@ -129,4 +132,12 @@ func TestImportIdempotent(t *testing.T) {
 	if len(accounts) != 1 {
 		t.Fatalf("accounts = %d, want 1", len(accounts))
 	}
+}
+
+func providerNames(byProvider map[string]store.UpstreamAccount) []string {
+	out := make([]string, 0, len(byProvider))
+	for name := range byProvider {
+		out = append(out, name)
+	}
+	return out
 }
