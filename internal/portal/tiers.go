@@ -142,7 +142,17 @@ func (s *Server) handleMyKeyReveal(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
 		return
 	}
-	key, owned := s.ownedKey(sess.UserID, r.URL.Query().Get("id"))
+	// The page posts the id in the body, not the query string — revealMyKey sends
+	// {id}. Accept both so a caller cannot 404 on the wrong envelope.
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		var body struct {
+			ID string `json:"id"`
+		}
+		_ = readJSON(r, &body)
+		id = body.ID
+	}
+	key, owned := s.ownedKey(sess.UserID, id)
 	if !owned {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
 		return
@@ -174,7 +184,10 @@ func (s *Server) handleMyKeyPackageRemove(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
 		return
 	}
-	var in struct{ KeyID, GroupID string }
+	var in struct {
+		KeyID   string `json:"key_id"`
+		GroupID string `json:"group_id"`
+	}
 	if errRead := readJSON(r, &in); errRead != nil || in.GroupID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
