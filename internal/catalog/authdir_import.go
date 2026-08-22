@@ -33,8 +33,26 @@ type authFileMeta struct {
 	Type     string `json:"type"`
 	Email    string `json:"email"`
 	Disabled bool   `json:"disabled"`
-	Expired  bool   `json:"expired"`
-	Prefix   string `json:"prefix"`
+	// Expired is a timestamp string in real files ("2026-08-22T20:56:08+07:00")
+	// and a bool in some older ones. Decoding it as either concrete type makes
+	// the WHOLE object fail to parse, which silently dropped every credential.
+	Expired json.RawMessage `json:"expired"`
+	Prefix  string          `json:"prefix"`
+}
+
+// expiredFlag interprets the two shapes `expired` appears in: a bool, or a
+// timestamp whose presence means the credential has an expiry recorded. A
+// timestamp alone is not "expired now" — CPA refreshes these — so only an
+// explicit true counts.
+func (m authFileMeta) expiredFlag() bool {
+	if len(m.Expired) == 0 {
+		return false
+	}
+	var asBool bool
+	if json.Unmarshal(m.Expired, &asBool) == nil {
+		return asBool
+	}
+	return false
 }
 
 // ImportFromAuthDir upserts one catalog row per credential file in dir and
@@ -89,7 +107,7 @@ func ImportFromAuthDir(db *store.DB, dir string) (int, error) {
 		switch {
 		case meta.Disabled:
 			status = "disabled"
-		case meta.Expired:
+		case meta.expiredFlag():
 			status = "expired"
 		}
 		if errUpsert := db.UpstreamAccounts().Upsert(store.UpstreamAccount{
