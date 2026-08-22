@@ -190,7 +190,8 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 			out.Charged = append(out.Charged, settled.Charged...)
 			settledUnits = settled.Applied
 		} else {
-			settled, errSettle := SettleHold(db, requestID, key.ID, out.UnitSpend, now)
+			settled, errSettle := settleHoldIn(db, requestID, key.ID, out.UnitSpend,
+				dimensions.primary, now)
 			if errSettle != nil {
 				return out, errSettle
 			}
@@ -201,7 +202,13 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 
 	remaining := out.UnitSpend - settledUnits
 	if remaining > 0 {
-		spill, uncovered, errSpill := ConsumePackages(db, key.ID, remaining, now)
+		// One request is served by ONE package. The settle above already drained
+		// the paying package's lines as far as they go, so anything left over must
+		// skip that package rather than be taken from it a second time through the
+		// generic chain walk — which is what the un-excluded ConsumePackages did,
+		// double-charging the lines that had just been settled.
+		spill, uncovered, errSpill := consumePackages(db, key.ID, remaining, now,
+			holdGroupID(db, held, hasHold))
 		if errSpill != nil {
 			return out, errSpill
 		}
@@ -241,6 +248,16 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		log.Printf("[mkp] record usage: %v", errRecord)
 	}
 	return out, nil
+}
+
+// holdGroupID names the package that paid for this request, so the spill path can
+// skip it. Empty when there was no key-quota hold, which lets the spill use the
+// whole chain — there is nothing to double-charge.
+func holdGroupID(db *store.DB, held heldReservation, hasHold bool) string {
+	if !hasHold || held.PackageID == "" {
+		return ""
+	}
+	return groupIDOf(db, held.PackageID)
 }
 
 // chargeWallet handles the case where admission reserved from the wallet: the

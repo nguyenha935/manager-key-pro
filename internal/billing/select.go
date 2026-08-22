@@ -16,10 +16,16 @@ const (
 // Decision is the outcome of picking quota for one request.
 type Decision struct {
 	Allowed bool
-	// Group is the package group that will pay, when Source is "key_quota".
-	// Its members are AND-gated: every window must have room, every window is
-	// debited in its own dimension.
+	// Group is the package the request should try FIRST, when Source is
+	// "key_quota". Its sub-quota lines are AND-gated: every line must have room,
+	// every line is debited in its own unit, and whichever line runs out first is
+	// what stops the request.
 	Group store.PackageGroup
+	// Groups is the key's whole fallback chain in priority order, Group included
+	// as its first entry. A key may hold several packages; when one is out the
+	// request falls through to the next instead of failing, so the caller needs
+	// the chain and not just the head of it.
+	Groups []store.PackageGroup
 	// Source is "key_quota" or "wallet".
 	Source string
 	// Code and Message describe a denial (402).
@@ -34,8 +40,10 @@ type Decision struct {
 //     was idle is current before eligibility is judged;
 //   - derived states are refreshed, so an exhausted or expired package stops
 //     being picked without waiting for a background job;
-//   - the first eligible package in (priority, deadline, age) order pays;
-//   - with no eligible package, the wallet pays only when the key opted in;
+//   - the first eligible package in the key's fallback order pays, and the rest
+//     of the chain comes back with it so the caller can fall through when that
+//     package turns out to be drained;
+//   - with no eligible package at all, the wallet pays only when the key opted in;
 //   - otherwise the request is denied with quota_exhausted or, when the wallet
 //     was allowed but too small, insufficient_balance.
 //
@@ -56,27 +64,14 @@ func SelectQuota(db *store.DB, key store.Key, estimate int64, now int64) (Decisi
 		return Decision{}, fmt.Errorf("list eligible groups: %w", errGroups)
 	}
 	if len(groups) > 0 {
-		return Decision{Allowed: true, Group: groups[0], Source: SourceKeyQuota}, nil
+		return Decision{Allowed: true, Group: groups[0], Groups: groups, Source: SourceKeyQuota}, nil
 	}
 
 	if !key.OverflowToWallet {
-		// Name the window that is actually blocking, with when it re-opens,
-		// instead of a generic "exhausted": with AND-gating the 7d window can
-		// still have room while the 5h one blocks the key.
-		message := "all quota packages on this key are exhausted or expired"
-		if details, errBlocking := db.PackageGroups().BlockingMembers(key.ID, now); errBlocking == nil {
-			if blocker := firstBlockingWindow(details); blocker != nil {
-				message = fmt.Sprintf(
-					"quota window blocked: %s (%dh) — used %d of %d, reopens at %s",
-					windowLabel(blocker), blocker.WindowHours,
-					blocker.UsedAmount, *blocker.TotalAmount,
-					store.FormatMillis(blocker.ReopensAt()))
-			}
-		}
 		return Decision{
 			Allowed: false,
 			Code:    CodeQuotaExhausted,
-			Message: message,
+			Message: exhaustedMessage(db, key.ID, now),
 		}, nil
 	}
 
@@ -209,25 +204,83 @@ func ConsumeFromPackage(db *store.DB, keyID, packageID string, amount int64, now
 	return charged, uncoveredSpill, nil
 }
 
-// firstBlockingWindow picks the blocking window of the best-priority group, so
-// the 402 message names the window the user can actually act on.
-func firstBlockingWindow(details []store.GroupDetail) *store.KeyPackage {
-	for _, d := range details {
-		if d.BlockedBy != nil {
-			return d.BlockedBy
-		}
+// exhaustedMessage explains a 402 to whoever is holding the key.
+//
+// Reaching here means EVERY package on the key is out — the request already fell
+// through the whole chain. The old message named the blocking line of the
+// best-priority package, which read as "your 5h window is full" when the real
+// situation was "nothing is left anywhere", and pointed at a reopen time that was
+// not the soonest one.
+//
+// So: say the chain is empty, and name the package and line that reopens FIRST,
+// because that is the only time the caller can act on.
+func exhaustedMessage(db *store.DB, keyID string, now int64) string {
+	const generic = "every quota package on this key is exhausted or expired"
+	details, errBlocking := db.PackageGroups().BlockingMembers(keyID, now)
+	if errBlocking != nil || len(details) == 0 {
+		return generic
 	}
-	return nil
+	soonest := earliestReopen(details)
+	if soonest == nil || soonest.BlockedBy == nil {
+		return generic
+	}
+	blocker := soonest.BlockedBy
+	label := soonest.Group.Label
+	if label == "" {
+		label = "package " + soonest.Group.ID
+	}
+	if soonest.ReopensAt <= 0 {
+		return fmt.Sprintf("%s; the soonest to free up is %q, blocked on its %s and it does not reopen on its own",
+			generic, label, lineLabel(blocker))
+	}
+	return fmt.Sprintf("%s; the soonest to free up is %q, blocked on its %s, which reopens at %s",
+		generic, label, lineLabel(blocker), store.FormatMillis(soonest.ReopensAt))
 }
 
-// windowLabel describes one window for a denial message.
-func windowLabel(p *store.KeyPackage) string {
+// earliestReopen picks the blocked package that comes back first. A package with
+// no reopen time at all (a lifetime one that is simply spent) is only reported
+// when nothing else is coming back, since telling someone about a package that
+// never reopens is no help while another one refills in an hour.
+func earliestReopen(details []store.GroupDetail) *store.GroupDetail {
+	var soonest *store.GroupDetail
+	var fallback *store.GroupDetail
+	for i := range details {
+		d := &details[i]
+		if d.BlockedBy == nil {
+			continue
+		}
+		if d.ReopensAt <= 0 {
+			if fallback == nil {
+				fallback = d
+			}
+			continue
+		}
+		if soonest == nil || d.ReopensAt < soonest.ReopensAt {
+			soonest = d
+		}
+	}
+	if soonest != nil {
+		return soonest
+	}
+	return fallback
+}
+
+// lineLabel describes one sub-quota line for a denial message: what it meters,
+// over what period, and how much of it is gone.
+func lineLabel(p *store.KeyPackage) string {
+	unit := "credit"
 	switch p.Dimension {
 	case store.DimensionToken:
-		return "token window"
+		unit = "token"
 	case store.DimensionRequest:
-		return "request window"
-	default:
-		return "credit window"
+		unit = "request"
 	}
+	period := "lifetime"
+	if p.WindowHours > 0 {
+		period = fmt.Sprintf("%dh", p.WindowHours)
+	}
+	if p.TotalAmount == nil {
+		return fmt.Sprintf("%s limit (%s)", unit, period)
+	}
+	return fmt.Sprintf("%s limit (%s): %d of %d used", unit, period, p.UsedAmount, *p.TotalAmount)
 }
