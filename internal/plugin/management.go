@@ -1210,6 +1210,10 @@ func mgmtListUsage(req managementRequest) ([]byte, error) {
 func mgmtStats() ([]byte, error) {
 	var totalCost, totalRequests, activeKeys, totalUsers, revenue, orderCount, pendingUsers int64
 	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(cost),0), COUNT(1) FROM usage_records WHERE billed = 1`).Scan(&totalCost, &totalRequests)
+	// Tổng token đã dùng: con số admin thực sự muốn nhìn đầu tiên — credit là
+	// tiền của NÀY, token là khối lượng công việc ĐÃ chạy. Hai trục khác nhau.
+	var totalTokens int64
+	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(input_tokens + output_tokens),0) FROM usage_records WHERE billed = 1`).Scan(&totalTokens)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys WHERE status = 'active'`).Scan(&activeKeys)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users`).Scan(&totalUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users WHERE status = 'pending'`).Scan(&pendingUsers)
@@ -1223,6 +1227,7 @@ func mgmtStats() ([]byte, error) {
 		"pending_users":    pendingUsers,
 		"revenue_micro":    revenue,
 		"paid_orders":      orderCount,
+		"total_tokens":     totalTokens,
 	})
 }
 

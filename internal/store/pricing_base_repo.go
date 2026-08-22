@@ -166,10 +166,12 @@ func escapeLike(s string) string {
 }
 
 // SourceSyncState reports when each source last landed successfully.
+// JSON tags: the panel reads st.source/st.count/st.synced_at. Without tags Go
+// marshals the exported names and every cell rendered "undefined".
 type SourceSyncState struct {
-	Source   string
-	Count    int
-	SyncedAt int64
+	Source   string `json:"source"`
+	Count    int    `json:"count"`
+	SyncedAt int64  `json:"synced_at"`
 }
 
 // SourceStates lists per-source row count and last sync time.

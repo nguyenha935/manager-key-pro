@@ -302,7 +302,7 @@ const fmtShortDate = ts => ts ? new Date(ts).toLocaleDateString('vi-VN',{day:'2-
 
 let mgmtKey = sessionStorage.getItem('mkp_key') || localStorage.getItem('mkp_admin_key') || '';
 let currentPage = 'dashboard';
-let sysTab = 'logs';
+let sysTab = 'portal';
 let logState = {page:1, pageSize:50, from:'', to:'', key_id:'', model:'', outcome:'', request_id:''};
 let _keysForLog = [];
 const MGMT_BASE = '/v0/management/plugins/manager-key-pro';
@@ -400,6 +400,26 @@ document.addEventListener('keydown', e => {
 const modalHead = t => '<div class="modal-head"><h3>'+t+'</h3><button class="close-x" onclick="closeModal()" aria-label="Đóng"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>';
 
 /* sparkline SVG từ mảng số */
+
+/* Cột theo giờ: mỗi cột một giờ, cao theo số request, hover hiện đúng con số.
+ * Trước đây là một đường sparkline dẹt không đọc được gì — trống trải đúng như
+ * phản hồi của Cậu. */
+function hourlyBars(values, hours){
+  const max = Math.max(...values, 1);
+  const rows = values.map((v,i) => {
+    const hh = new Date(hours[i]*3600000).toLocaleTimeString('vi-VN',{hour:'2-digit'});
+    const pct = Math.round((v/max)*100);
+    return '<tr>'
+      + '<td class="mono muted" style="white-space:nowrap">'+hh+'</td>'
+      + '<td><div style="display:flex;align-items:center;gap:8px">'
+        + '<div style="flex:1;height:10px;background:var(--bg-tertiary);border-radius:5px;overflow:hidden">'
+          + '<div style="width:'+pct+'%;height:100%;background:var(--primary-color);border-radius:5px"></div></div>'
+        + '<span class="mono" style="white-space:nowrap;min-width:52px;text-align:right">'+fmtInt(v)+'</span>'
+      + '</div></td></tr>';
+  }).join('');
+  return '<div class="tbl-wrap"><table>'+rows+'</table></div>';
+}
+
 function sparkSVG(values, h, ok){
   const w = 320;
   if (!values.length) return '';
@@ -523,11 +543,10 @@ async function renderDashboard(){
   const spent = s.total_cost_micro || 0;
   const live = s.total_requests > 0;
 
-  let verdict, accent;
-  if (revenue > 0){ verdict = 'Doanh thu đang chảy'; accent = 'var(--viz-success)'; }
-  else if (s.total_requests > 0){ verdict = 'Hệ thống đang phục vụ'; accent = 'var(--viz-success)'; }
-  else if (s.total_users > 0){ verdict = 'Sẵn sàng bán hàng'; accent = 'var(--quota-medium-color)'; }
-  else { verdict = 'Bắt đầu từ đây'; accent = 'var(--text-quaternary)'; }
+  // Hero = hai con số thật, không phải câu khẩu hiệu. Credit còn nợ user là
+  // nghĩa vụ của hệ thống; token đã dùng là khối lượng đã phục vụ.
+  const totalTokens = Number(s.total_tokens || 0);
+  const debtCredit = Math.max(0, revenue - spent);
 
   /* sparkline: nhóm usage theo giờ gần nhất */
   const buckets = {};
@@ -538,7 +557,7 @@ async function renderDashboard(){
   const recent = usage.slice(0,8).map(x => '<tr>'
     + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(x.created_at)+'</td>'
     + '<td>'+esc(x.requested_name || x.model || '—')+'</td>'
-    + '<td class="mono">'+fmtInt(x.input_tokens)+' / '+fmtInt(x.output_tokens)+'</td>'
+    + '<td class="mono" style="white-space:nowrap">'+fmtInt(x.input_tokens)+' / '+fmtInt(x.output_tokens)+'</td>'
     + '<td class="mono">'+fmtMicro(x.cost)+'</td>'
     + '<td>'+(x.billed ? '<span class="badge badge-success"><i class="badge-dot"></i>đã trừ</span>' : '<span class="badge">giữ chỗ</span>')+'</td>'
     + '</tr>').join('');
@@ -551,8 +570,11 @@ async function renderDashboard(){
   return '<div class="page">'
   + '<div class="hero"><div class="ambient" aria-hidden="true"><span class="wash-top"></span><span class="grid-wash"></span></div>'
     + '<div class="hero-copy">'
-      + '<h1 class="hero-title">'+verdict+'<span class="hero-period'+(live?' live':'')+'" style="color:'+accent+'">.</span></h1>'
-      + '<p class="hero-meta">v0.5.0 · '+fmtInt(s.active_keys)+' keys hoạt động · '+fmtInt(s.total_users)+' người dùng</p>'
+      + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token đã dùng'
+        + '<span class="hero-period'+(live?' live':'')+'" style="color:'+(live?'var(--viz-success)':'var(--text-quaternary)')+'">.</span></h1>'
+      + '<p class="hero-meta">Tổng nạp ví '+fmtMicro(revenue)+' · đã trừ '+fmtMicro(spent)
+        + ' · <strong>credit đang nợ user: '+fmtMicro(Math.max(0, revenue-spent))+'</strong></p>'
+      + '<p class="hero-meta muted" style="opacity:.75">v0.5.0 · '+fmtInt(s.active_keys)+' keys hoạt động · '+fmtInt(s.total_users)+' người dùng</p>'
       + '<div class="hero-actions">'
         + '<button class="pill-action" onclick="navigate(\'keys\');showCreateKey()">Tạo key mới</button>'
         + '<button class="ghost-link" onclick="navigate(\'system\')">Kiểm tra hệ thống <span class="arr">→</span></button>'
@@ -594,12 +616,19 @@ async function renderDashboard(){
     + '<div class="grid-2">'
       + '<div class="panel">'
         + '<div class="panel-title">24 giờ gần nhất</div>'
-        + (sparkVals.length ? sparkSVG(sparkVals, 120, true) : '<p class="note tbl-empty">Chưa có request nào — sparkline sẽ hiện khi có traffic.</p>')
+        + (sparkVals.length
+          ? '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px">'
+            + '<div><div class="muted" style="font-size:11.5px">Tổng request</div><strong style="font-size:17px">'+fmtInt(sparkVals.reduce((a,b)=>a+b,0))+'</strong></div>'
+            + '<div><div class="muted" style="font-size:11.5px">Giờ cao nhất</div><strong style="font-size:17px">'+fmtInt(Math.max(...sparkVals))+'</strong></div>'
+            + '<div><div class="muted" style="font-size:11.5px">Giờ có request cuối</div><strong style="font-size:17px">'+new Date(hrs[hrs.length-1]*3600000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</strong></div>'
+          + '</div>'
+          + hourlyBars(sparkVals, hrs)
+          : '<p class="note tbl-empty">Chưa có request nào trong 24 giờ — biểu đồ sẽ hiện khi có traffic.</p>')
       + '</div>'
       + '<div class="panel">'
         + '<div class="panel-title">Request mới nhất</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Trạng thái</th></tr></thead>'
+        + '<thead><tr><th style="white-space:nowrap">Thời điểm</th><th style="white-space:nowrap">Model</th><th style="white-space:nowrap">Token vào/ra</th><th style="white-space:nowrap">Chi phí</th><th style="white-space:nowrap">Trạng thái</th></tr></thead>'
         + '<tbody>'+(recent || '<tr><td colspan="5" class="tbl-empty">Chưa có dữ liệu</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
@@ -951,7 +980,7 @@ async function saveKeyDetail(id){
     // below, each with its own mode, dimension and window. Writing /keys/quota
     // here would only touch the frozen legacy columns.
     toast('Đã lưu cập nhật key');
-    closeModal(); navigate('keys');
+    if (currentPage === 'key'){ navigate('key'); } else { closeModal(); navigate('keys'); }
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function addBinding(keyID){
@@ -1058,7 +1087,51 @@ async function renderKeyPage(){
         || '<tr><td class="tbl-empty">Chưa có audit nào.</td></tr>')+'</tbody></table></div></div>'
   + '</div>';
 
-  return head + chain + logs + history + '</div>';
+  // Cài đặt: mọi trường chỉnh sửa mà modal từng có. Pickers model/provider dùng
+  // bộ ô tick; không field nào bị mất khi chuyển modal -> trang.
+  const [userPick, modelPick, providerPick] = await Promise.all([
+    pickerOptions('/users'), pickerOptions('/catalog/models'), pickerOptions('/catalog/providers'),
+  ]);
+  const settingsPanel = '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Cài đặt</span><h2 class="section-title">Thông tin & giới hạn của key</h2></div>'
+    + '<div class="panel" style="padding:16px">'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
+        + pickerSelectHTML('kd-user', 'User sở hữu', k.user_id, userPick.opts)
+      + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
+        + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
+      + '</div>'
+      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Tràn phần thừa sang ví user</label></div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Models cho phép</label>'
+          + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
+          + '<div class="hint">Bỏ trống = cho mọi model.</div></div>'
+        + '<div class="form-group"><label>Providers cho phép</label>'
+          + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
+          + '<div class="hint">Khoá cả nhà cung cấp thì mọi model của nhà đó bị từ chối. Bỏ trống = cho mọi provider.</div></div>'
+      + '</div>'
+      + '<div class="form-group"><label>IP allowlist (mỗi IP một dòng hoặc phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'" placeholder="203.0.113.7, 2001:db8::1"><div class="hint">Bỏ trống = không giới hạn IP</div></div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Chế độ ghi log</label><select id="kd-log"><option value="">theo toàn cục</option>'+[['full','full (ghi nội dung request)'],['standard','standard'],['error_only','chỉ khi lỗi']].map(([v,l])=>'<option value="'+v+'"'+(v===k.log_mode?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
+        + '<div class="form-group" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'
+          + '<button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
+          + '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\'kd-reveal-slot\',\''+k.id+'\')">Copy lại key</button>'
+          + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xóa key</button>'
+        + '</div>'
+      + '</div>'
+      + '<div id="kd-reveal-slot"></div>'
+    + '</div>'
+  + '</div>';
+
+  return head + chain + logs + settingsPanel + history + '</div>';
+}
+
+/* Xoá key từ trang chi tiết rồi quay về danh sách. */
+async function deleteKeyThenLeave(id){
+  await deleteKey(id);
+  navigate('keys');
 }
 
 async function renderKeys(){
@@ -1205,18 +1278,27 @@ function fallbackCopy(t){
   } catch(e){ toast('Không copy được — hãy bôi đen và copy tay', true); }
 }
 async function revealKey(id){
+  await revealKeyInto('kd-reveal-box', id);
+}
+/* Slot-aware: trang chi tiết và modal cùng dùng một logic, khác nhau chỉ chỗ
+ * innerHTML được vẽ vào. Mỗi lần giải mã đều hiện khối copy + ẩn lại. */
+async function revealKeyInto(slotId, id){
   try {
     const r = await apiPost('/keys/reveal', {id: id});
-    const box = $('#kd-reveal-box');
-    if (box){
-      box.innerHTML = '<div class="reveal-box" id="kd-plain" style="user-select:all">'+esc(r.key)+'</div>'
-        + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
-        + '<button class="btn btn-primary btn-sm" onclick="copyText($(\'#kd-plain\').textContent)">Copy key</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="hideRevealed(\''+id+'\')">Ẩn lại</button>'
-        + '</div>'
-        + '<p class="note" style="margin-top:6px">Mỗi lần hiện key đều được ghi vào Audit.</p>';
-    }
+    const box = $('#'+slotId);
+    if (!box){ toast('Không tìm thấy chỗ hiển thị key', true); return; }
+    box.innerHTML = '<div class="reveal-box" id="kd-plain" style="user-select:all">'+esc(r.key)+'</div>'
+      + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
+      + '<button class="btn btn-primary btn-sm" onclick="copyText($(\'#kd-plain\').textContent)">Copy key</button>'
+      + '<button class="btn btn-secondary btn-sm" onclick="hideRevealedInto(\''+slotId+'\',\''+id+'\')">Ẩn lại</button>'
+      + '</div>'
+      + '<p class="note" style="margin-top:6px">Mỗi lần hiện key đều được ghi vào Audit.</p>';
   } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+function hideRevealedInto(slotId, id){
+  const box = $('#'+slotId);
+  if (box) box.innerHTML = '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\''+slotId+'\',\''+id+'\')">Hiện & copy lại key</button>'
+    + '<div class="hint" style="margin-top:6px">Mỗi lần hiện key đều được ghi vào Audit.</div>';
 }
 function hideRevealed(id){
   const box = $('#kd-reveal-box');
@@ -1987,12 +2069,15 @@ async function sysLogs(){
   + '</div>';
 }
 async function renderSystem(){
-  const tabs = [['logs','Log'],['audit','Audit'],['referral','Affiliate'],['backup','Backup & Config']];
+  // Trang người dùng có tab riêng: nó là cấu hình sản phẩm, không phải backup.
+  const tabs = [['portal','Trang người dùng'],['logs','Log'],['audit','Audit'],['referral','Giới thiệu'],['backup','Backup']];
   let body = '';
   if (sysTab==='logs') body = await sysLogs();
   else if (sysTab==='audit') body = await sysAudit();
   else if (sysTab==='referral') body = await sysReferral();
-  else body = await sysBackup();
+  else if (sysTab==='backup') body = await sysBackup();
+  else if (sysTab==='portal') body = await sysPortalPanel();
+  else body = await sysPortalPanel();
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Vận hành</span><h2 class="page-title">Hệ thống</h2>'
     + '<p class="page-desc">Log 3 chế độ, audit mọi thao tác, cấu hình thưởng affiliate, và backup DB — vì xóa plugin là mất hết dữ liệu.</p></div>'
@@ -2116,7 +2201,7 @@ async function sysBackup(){
   const st = await apiGet('/settings');
   const rows = Object.entries(st.settings||{}).map(([k,v]) => '<tr><td class="mono">'+esc(k)+'</td><td class="mono">'+esc(v)+'</td></tr>').join('');
   return '<div class="section">'
-    + '<div class="panel"><div class="panel-title">Backup & Restore DB</div>'
+    + '<div class="panel"><div class="panel-title">Sao lưu & phục hồi DB</div>'
       + '<p class="note">Xóa plugin là mất toàn bộ user, ví và key. Tải DB về định kỳ và cất ở nơi riêng. Restore sẽ thay toàn bộ DB hiện tại.</p>'
       + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">'
         + '<button class="btn btn-primary" onclick="downloadBackup()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Tải DB backup</button>'
