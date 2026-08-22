@@ -1,16 +1,130 @@
-// Renders the admin panel's new user-page block against each address source, so a
-// broken template fails here rather than in the operator's browser.
+// Renders the admin panel's own pieces against fixtures, so a broken template or a
+// missing function fails here rather than in the operator's browser.
+//
+// Covered: the user-page/tunnel block at each address source, the plan-chain cards, and
+// the quota builder — including reading lines back out of it, which is the step that
+// decides what actually gets enforced.
+//
+// There is no jsdom on the build box, so this carries a deliberately small DOM: enough
+// to resolve ids, hold children, and turn the `<select>`/`<input>` markup the builder
+// writes into elements whose `.value` can be read. It parses only the tags the builder
+// produces, and it is not trying to be a browser.
 const fs = require('fs');
 const vm = require('vm');
 
+const byID = {};
+
+class El {
+  constructor(tag){
+    this.tagName = (tag || 'div').toUpperCase();
+    this.id = '';
+    this.className = '';
+    this.style = {};
+    this.value = '';
+    this.textContent = '';
+    this._html = '';
+    this.children = [];
+    this.parentElement = null;
+  }
+  set innerHTML(v){
+    this._html = String(v);
+    this.children = [];
+    for (const child of parseFields(this._html)) this.appendChild(child);
+  }
+  get innerHTML(){ return this._html; }
+  appendChild(child){
+    child.parentElement = this;
+    this.children.push(child);
+    if (child.id) byID[child.id] = child;
+    return child;
+  }
+  removeChild(child){ this.children = this.children.filter(c => c !== child); }
+  remove(){ if (this.parentElement) this.parentElement.removeChild(this); }
+  addEventListener(){}
+  setAttribute(name, value){ if (name === 'id'){ this.id = value; byID[value] = this; } }
+  removeAttribute(){}
+  getAttribute(){ return null; }
+  select(){}
+  focus(){}
+  click(){}
+  matches(selector){
+    const wanted = selector.replace(/^\./, '');
+    return String(this.className).split(/\s+/).includes(wanted);
+  }
+  querySelector(selector){ return this.querySelectorAll(selector)[0] || null; }
+  querySelectorAll(selector){
+    const out = [];
+    const walk = node => {
+      for (const child of node.children){
+        if (child.matches(selector)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+// parseFields pulls the form fields out of a markup string. A <select>'s value is its
+// selected <option>, matching how the builder reads it back.
+function parseFields(html){
+  const out = [];
+  const attr = (tag, name) => {
+    const m = tag.match(new RegExp(name + '="([^"]*)"'));
+    return m ? m[1] : '';
+  };
+  const inputs = html.match(/<input\b[^>]*>/g) || [];
+  for (const tag of inputs){
+    const el = new El('input');
+    el.className = attr(tag, 'class');
+    el.value = attr(tag, 'value');
+    if (attr(tag, 'id')) el.id = attr(tag, 'id');
+    out.push(el);
+  }
+  const selects = html.match(/<select\b[\s\S]*?<\/select>/g) || [];
+  for (const tag of selects){
+    const el = new El('select');
+    el.className = attr(tag, 'class');
+    if (attr(tag, 'id')) el.id = attr(tag, 'id');
+    const options = tag.match(/<option\b[^>]*>/g) || [];
+    let value = '';
+    for (let i = 0; i < options.length; i++){
+      const optValue = attr(options[i], 'value');
+      if (i === 0) value = optValue;
+      if (/\sselected/.test(options[i])) value = optValue;
+    }
+    el.value = value;
+    out.push(el);
+  }
+  return out;
+}
+
+function make(tag, id, className){
+  const el = new El(tag);
+  if (id){ el.id = id; byID[id] = el; }
+  if (className) el.className = className;
+  return el;
+}
+
+const documentBody = new El('body');
+// The panel boots by rendering into #root, so that element has to exist before its
+// script runs.
+const rootEl = new El('div');
+rootEl.id = 'root';
+byID.root = rootEl;
+documentBody.appendChild(rootEl);
 global.window = {location: {origin: 'http://127.0.0.1:8317'}, top: null, isSecureContext: false};
 global.document = {
-  documentElement: {setAttribute(){}, removeAttribute(){}, getAttribute(){ return null; }},
-  body: {appendChild(){}, removeChild(){}, style: {}},
-  getElementById(){ return {style: {}, innerHTML: '', textContent: '', classList: {toggle(){}, add(){}, remove(){}}}; },
-  createElement(){ return {style: {}, setAttribute(){}, select(){}, click(){}}; },
-  querySelector(){ return null; },
-  querySelectorAll(){ return []; },
+  documentElement: new El('html'),
+  body: documentBody,
+  cookie: '',
+  getElementById(id){ return byID[id] || null; },
+  createElement(tag){ return new El(tag); },
+  querySelector(selector){
+    if (selector.startsWith('#')) return byID[selector.slice(1)] || null;
+    return documentBody.querySelector(selector);
+  },
+  querySelectorAll(selector){ return documentBody.querySelectorAll(selector); },
   addEventListener(){},
 };
 global.location = {search: '', pathname: '/', origin: 'http://127.0.0.1:8317'};
@@ -18,56 +132,29 @@ global.localStorage = {getItem(){ return null; }, setItem(){}, removeItem(){}};
 global.sessionStorage = {getItem(){ return null; }, setItem(){}, removeItem(){}};
 global.navigator = {};
 global.matchMedia = () => ({matches: false});
-global.fetch = () => Promise.reject(new Error('no network in harness'));
 global.setTimeout = () => 0;
 global.setInterval = () => 0;
+global.makeEl = make;
+
+// Every request these tests can provoke, answered from a fixture. Anything else is a bug
+// in the test rather than something to stub away silently.
+global.currentStatus = null;
+global.fetch = (url) => {
+  const path = String(url);
+  if (path.endsWith('/portal/status')) {
+    return Promise.resolve({ok: true, json: () => Promise.resolve(global.currentStatus)});
+  }
+  if (path.endsWith('/keys/packages/options')) {
+    return Promise.resolve({ok: true, json: () => Promise.resolve({
+      window_presets: [{hours: 5, label: '5 giờ'}, {hours: 168, label: '7 ngày'}],
+      dimensions: [{value: 'token', label: 'Token'}],
+      modes: [{value: 'rolling', label: 'Hồi theo thời gian', needs_window: true}],
+    })});
+  }
+  return Promise.reject(new Error('unexpected request: ' + path));
+};
 
 const src = fs.readFileSync(process.env.PAGE_JS, 'utf8');
 vm.runInThisContext(src.replace(/^'use strict';/, ''), {filename: 'admin.js'});
-
-const cases = [
-  {name: 'configured address', status: {enabled: true, listen: ':8788', path: '/user',
-    public_url: 'https://api.example.com/user', source: 'configured', tunnel_mode: 'off',
-    tunnel: {running: false, url: '', error: ''}},
-    want: ['api.example.com/user', 'portal_public_url'], reject: ['undefined']},
-  {name: 'quick tunnel', status: {enabled: true, listen: ':8788', path: '/user',
-    public_url: 'https://x-y-z.trycloudflare.com/user', source: 'tunnel', tunnel_mode: 'quick',
-    tunnel: {running: true, url: 'https://x-y-z.trycloudflare.com', error: ''}},
-    want: ['trycloudflare.com/user', 'đang chạy', 'ĐỔI'], reject: ['undefined']},
-  {name: 'nothing configured warns', status: {enabled: true, listen: ':8788', path: '/user',
-    public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'off',
-    tunnel: {running: false, url: '', error: ''}},
-    want: ['badge-warn', 'KHÔNG vào được'], reject: ['undefined']},
-  {name: 'tunnel failed to start', status: {enabled: true, listen: ':8788', path: '/user',
-    public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'quick',
-    tunnel: {running: false, url: '', error: 'exec: "cloudflared": not found'}},
-    want: ['badge-error', 'cloudflared'], reject: ['undefined']},
-  {name: 'portal switched off', status: {enabled: false, listen: '', path: '', public_url: '',
-    source: 'listen', tunnel_mode: 'off', tunnel: {running: false, url: '', error: ''}},
-    want: ['portal_listen'], reject: ['undefined', 'Copy']},
-];
-
-// apiGet is a `const` in the panel's own scope, so assigning a global cannot shadow
-// it. The stub goes one level lower, at fetch, which is what apiGet calls.
-let currentStatus = null;
-global.fetch = (url) => {
-  if (String(url).endsWith('/portal/status')) {
-    return Promise.resolve({ok: true, json: () => Promise.resolve(currentStatus)});
-  }
-  return Promise.reject(new Error('unexpected request: ' + url));
-};
-
-(async () => {
-  for (const tc of cases) {
-    currentStatus = tc.status;
-    const html = await sysPortalPanel();
-    for (const want of tc.want) {
-      if (!html.includes(want)) throw new Error(tc.name + ': missing ' + JSON.stringify(want) + '\n' + html);
-    }
-    for (const bad of tc.reject) {
-      if (html.includes(bad)) throw new Error(tc.name + ': contains ' + JSON.stringify(bad) + '\n' + html);
-    }
-    console.log('ok  ' + tc.name + ' (' + html.length + ' chars)');
-  }
-  console.log('\nOK: ' + cases.length + ' panel states');
-})().catch(e => { console.error(e.message); process.exit(1); });
+vm.runInThisContext(fs.readFileSync(require('path').join(__dirname, 'admin_page_cases.js'), 'utf8'),
+  {filename: 'admin_cases.js'});

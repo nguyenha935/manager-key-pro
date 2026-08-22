@@ -2,7 +2,9 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -158,13 +160,20 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 		}
 	}
 
+	// plans is the same fallback chain the user page renders: ordered, with a serving
+	// plan, standby plans behind it, and the line that blocked any drained one. packages
+	// stays alongside it because the admin actions (replenish, reset, extend) address one
+	// line at a time.
+	plans := keyview.PlansAt(keyview.GroupsFromPackages(packages), now)
+	state := keyview.KeyState(key, plans, now)
+
 	masked := crypto.Mask(key.Prefix, key.Last4)
-	_ = masked
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"id": key.ID, "prefix": key.Prefix, "masked": masked, "name": key.Name,
 		"user_id": key.UserID, "user": user,
-		"status": key.Status, "state": keyState(key, packages, now),
-		"state_tone": stateTone(keyState(key, packages, now)),
+		"status": key.Status, "state": state,
+		"state_tone": keyview.Tone(state),
+		"plans":      plans,
 		"expires_at": key.ExpiresAt, "overflow_to_wallet": key.OverflowToWallet,
 		"rpm": key.RPM, "allowed_models": key.AllowedModels,
 		"allowed_providers": key.AllowedProviders, "ip_allowlist": key.IPAllowlist,
@@ -230,6 +239,7 @@ func keyAudit(keyID string) []map[string]any {
 type createPackageBody struct {
 	KeyID       string `json:"key_id"`
 	PackageID   string `json:"package_id"`
+	GroupLabel  string `json:"group_label"`
 	Mode        string `json:"mode"`      // lifetime | rolling
 	Dimension   string `json:"dimension"` // credit | token | request
 	TotalAmount *int64 `json:"total_amount"`
@@ -240,6 +250,21 @@ type createPackageBody struct {
 	// first). Priority above still orders the lines inside one plan.
 	GroupPriority int  `json:"group_priority"`
 	Unlimited     bool `json:"unlimited"`
+	// Lines are the plan's sub-quota lines, declared together. When present they
+	// replace the single Dimension/TotalAmount/WindowHours triple above: the plan
+	// picks ONE total kind (Mode) and every line is an allowance in one unit over
+	// one period inside it. Whichever line runs out first stops the request; a line
+	// with no amount is unlimited.
+	Lines []lineBody `json:"lines"`
+}
+
+// lineBody is one sub-quota line of an ad-hoc plan.
+type lineBody struct {
+	Dimension   string `json:"dimension"`
+	TotalAmount *int64 `json:"total_amount"`
+	PeriodHours int64  `json:"period_hours"`
+	Unlimited   bool   `json:"unlimited"`
+	Priority    int    `json:"priority"`
 }
 
 // mgmtCreateKeyPackage attaches a quota package to a key.
@@ -266,9 +291,14 @@ func mgmtCreateKeyPackage(req managementRequest) ([]byte, error) {
 			"error": "cannot assign a package to a revoked key",
 		})
 	}
+	// A multi-line plan validates its own lines and skips the single-line checks
+	// below, which describe a shape it is not using.
+	if in.PackageID == "" && len(in.Lines) > 0 {
+		return createAdHocPlan(key, in)
+	}
 	if in.Mode == store.QuotaModeRolling && in.WindowHours <= 0 {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{
-			"error": "a self-renewing package needs window_hours (5, 168 or 720)",
+			"error": "gói hồi theo thời gian phải có chu kỳ (period_hours > 0)",
 		})
 	}
 	if in.Unlimited {
@@ -346,6 +376,126 @@ func mgmtCreateKeyPackage(req managementRequest) ([]byte, error) {
 	recordQuotaChange(key.ID, "package_assigned", "", pkg.ID)
 	audit("admin", "package_assigned", key.ID, key.UserID, pkg.ID)
 	return mgmtJSON(http.StatusOK, toPackageView(pkg))
+}
+
+// createAdHocPlan attaches a plan the admin typed out line by line, rather than one
+// taken from the catalog.
+//
+// Every line goes in as one group, which is what makes them AND-gate each other: the
+// plan serves only while all of its lines have room. Rejecting the whole request when
+// any line is malformed matters more here than elsewhere — a plan that silently lost
+// its 5-hour line would look configured and enforce nothing.
+func createAdHocPlan(key store.Key, in createPackageBody) ([]byte, error) {
+	if in.Mode != store.QuotaModeLifetime && in.Mode != store.QuotaModeRolling {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "chọn một loại tổng: trọn đời hoặc hồi theo thời gian",
+		})
+	}
+	lines := make([]store.GroupWindow, 0, len(in.Lines))
+	for i, line := range in.Lines {
+		switch line.Dimension {
+		case store.DimensionCredit, store.DimensionToken, store.DimensionRequest:
+		default:
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("dòng %d: đơn vị %q không hợp lệ", i+1, line.Dimension),
+			})
+		}
+		if in.Mode == store.QuotaModeRolling && line.PeriodHours <= 0 {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("dòng %d: gói hồi theo thời gian thì mỗi dòng phải có chu kỳ", i+1),
+			})
+		}
+		total := line.TotalAmount
+		if line.Unlimited {
+			total = nil
+		} else if total == nil {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("dòng %d: nhập hạn mức, hoặc đánh dấu không giới hạn", i+1),
+			})
+		}
+		period := line.PeriodHours
+		if in.Mode == store.QuotaModeLifetime {
+			// A lifetime plan has no periods; carrying one over would look like a
+			// window that renews and never would.
+			period = 0
+		}
+		lines = append(lines, store.GroupWindow{
+			Dimension: line.Dimension, TotalAmount: total,
+			WindowHours: period, ValidUntil: in.ValidUntil, Priority: line.Priority,
+		})
+	}
+
+	group, errGroup := app.db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, Label: in.Label(),
+		QuotaMode: in.Mode, GroupPriority: in.GroupPriority,
+		Windows: lines, CreatedBy: "admin",
+	})
+	if errGroup != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errGroup.Error()})
+	}
+	recordQuotaChange(key.ID, "package_assigned", "", group.ID)
+	audit("admin", "package_assigned", key.ID, key.UserID, group.ID)
+	views := make([]packageView, 0, len(group.Members))
+	for _, m := range group.Members {
+		views = append(views, toPackageView(m))
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"group_id": group.ID, "members": views})
+}
+
+// Label names an ad-hoc plan. A plan with no name is indistinguishable from the others
+// on a key that has three of them, so one is derived rather than left blank.
+func (b createPackageBody) Label() string {
+	if label := strings.TrimSpace(b.GroupLabel); label != "" {
+		return label
+	}
+	if b.Mode == store.QuotaModeRolling {
+		return "Gói hồi theo thời gian"
+	}
+	return "Gói trọn đời"
+}
+
+// mgmtSetGroupPriority reorders one key's fallback chain from the admin side.
+//
+// The whole order arrives at once, like the portal's version: moving a plan to the top
+// changes every position, and applying those one at a time would leave the chain in
+// orders nobody asked for if a later write failed.
+func mgmtSetGroupPriority(req managementRequest) ([]byte, error) {
+	var in struct {
+		KeyID string   `json:"key_id"`
+		Order []string `json:"order"`
+	}
+	if errUnmarshal := json.Unmarshal(req.Body, &in); errUnmarshal != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	if in.KeyID == "" || len(in.Order) == 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "key_id and order are required"})
+	}
+	groups, errGroups := app.db.PackageGroups().ListGroups(in.KeyID)
+	if errGroups != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errGroups.Error()})
+	}
+	known := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		known[group.ID] = true
+	}
+	// The whole list is checked before anything is written, so a wrong id in the last
+	// position cannot leave the first few plans already moved.
+	for _, groupID := range in.Order {
+		if !known[groupID] {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": "gói " + groupID + " không thuộc key này",
+			})
+		}
+	}
+	// Spaced by 10 so a later single move can be slotted between two plans without
+	// renumbering the rest.
+	for i, groupID := range in.Order {
+		if errSet := app.db.KeyPackages().SetGroupPriority(in.KeyID, groupID, (i+1)*10); errSet != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
+		}
+	}
+	audit("admin", "package.reorder", in.KeyID, "", strings.Join(in.Order, ","))
+	return mgmtKeyDetail(in.KeyID)
 }
 
 // updatePackageBody carries one package mutation.
@@ -512,6 +662,16 @@ func recordQuotaChange(keyID, action, before, after string) {
 
 // dimensionsAndModes describes the choices the UI offers, so the form cannot
 // invent a combination the store would reject.
+// windowPresetOptions lists the period shortcuts the form offers, labelled by keyview
+// so a period reads the same in the panel and on the user page.
+func windowPresetOptions() []map[string]any {
+	out := make([]map[string]any, 0, len(store.WindowPresets))
+	for _, hours := range store.WindowPresets {
+		out = append(out, map[string]any{"hours": hours, "label": keyview.PeriodLabel(hours)})
+	}
+	return out
+}
+
 func mgmtPackageOptions() ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"modes": []map[string]any{
@@ -525,12 +685,9 @@ func mgmtPackageOptions() ([]byte, error) {
 			{"value": store.DimensionToken, "label": "Token"},
 			{"value": store.DimensionRequest, "label": "Request"},
 		},
-		"window_presets": []map[string]any{
-			{"hours": 5, "label": "5 giờ"},
-			{"hours": 168, "label": "7 ngày"},
-			{"hours": 240, "label": "10 ngày"},
-			{"hours": 720, "label": "30 ngày"},
-		},
-		"denial_codes": []string{billing.CodeQuotaExhausted, billing.CodeInsufficientBalance},
+		// Shortcuts, not a whitelist: the store accepts any period up to ten years, so
+		// the form offers these and still lets an admin type their own.
+		"window_presets": windowPresetOptions(),
+		"denial_codes":   []string{billing.CodeQuotaExhausted, billing.CodeInsufficientBalance},
 	})
 }
