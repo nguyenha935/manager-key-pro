@@ -125,13 +125,17 @@ func Boot(cfg Config) (*App, error) {
 				filepath.Dir(cfg.CPAConfigPath),
 				filepath.Clean(filepath.Join(filepath.Dir(cfg.CPAConfigPath), "..", ".cli-proxy-api")),
 			} {
-				if errImport := catalog.ImportFromAuthDir(db, dir); errImport != nil {
+				found, errImport := catalog.ImportFromAuthDir(db, dir)
+				if errImport != nil {
 					log.Printf("[mkp] auth-dir import skipped (%s): %v", dir, errImport)
 					continue
 				}
-				// The first directory that yields anything wins: importing both
-				// would double-count any credential file that exists in each.
-				break
+				// Stop at the directory that actually held credentials. Stopping
+				// at the first one that merely existed is what let the config
+				// directory hide the real auth directory.
+				if found > 0 {
+					break
+				}
 			}
 		}()
 	}

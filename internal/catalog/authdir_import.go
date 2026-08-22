@@ -37,20 +37,25 @@ type authFileMeta struct {
 	Prefix   string `json:"prefix"`
 }
 
-// ImportFromAuthDir upserts one catalog row per credential file in dir. Missing
-// or unreadable directories are not an error: an install with only api-key
-// credentials has no auth-dir at all.
-func ImportFromAuthDir(db *store.DB, dir string) error {
+// ImportFromAuthDir upserts one catalog row per credential file in dir and
+// returns how many it wrote. Missing or unreadable directories are not an error:
+// an install with only api-key credentials has no auth-dir at all.
+//
+// The count matters to the caller. A directory that exists but holds no
+// credential file must not stop the search — that is exactly how the CPA config
+// directory shadowed the real auth directory and left four live accounts
+// uncatalogued.
+func ImportFromAuthDir(db *store.DB, dir string) (int, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return nil
+		return 0, nil
 	}
 	entries, errRead := os.ReadDir(dir)
 	if errRead != nil {
 		if os.IsNotExist(errRead) {
-			return nil
+			return 0, nil
 		}
-		return errRead
+		return 0, errRead
 	}
 	count := 0
 	for _, entry := range entries {
@@ -98,6 +103,8 @@ func ImportFromAuthDir(db *store.DB, dir string) error {
 		}
 		count++
 	}
-	log.Printf("[mkp] catalog import: %d credential files from %s", count, dir)
-	return nil
+	if count > 0 {
+		log.Printf("[mkp] catalog import: %d credential files from %s", count, dir)
+	}
+	return count, nil
 }

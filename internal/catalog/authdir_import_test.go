@@ -33,7 +33,7 @@ func TestImportFromAuthDir(t *testing.T) {
 	// Not credentials: state caches share the directory.
 	write("_state.json", map[string]any{"some": "cache"})
 
-	if err := ImportFromAuthDir(db, dir); err != nil {
+	if _, err := ImportFromAuthDir(db, dir); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 
