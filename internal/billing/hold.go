@@ -554,6 +554,32 @@ func loadReservationPackages(db *store.DB, requestID string) ([]reservedPackage,
 	return out, nil
 }
 
+// attributedDimension is the unit a hold's single number is measured in: the
+// dimension of the package reservations.key_package_id points at. That is the
+// member SelectQuota estimated against, so its unit is the estimate's unit.
+//
+// Falls back to the only reserved row when there is exactly one (nothing to
+// disambiguate), and to "" when the attribution is missing — "" preserves the old
+// behaviour of charging every row, which is wrong but is not a regression, and a
+// missing attribution means the reservation predates per-window holds.
+func attributedDimension(db *store.DB, requestID string, rows []reservedPackage) string {
+	if len(rows) == 1 {
+		return rows[0].dimension
+	}
+	var packageID string
+	if errScan := db.SQL().QueryRow(
+		`SELECT COALESCE(key_package_id, '') FROM reservations WHERE reservation_id = ?`,
+		requestID).Scan(&packageID); errScan != nil || packageID == "" {
+		return ""
+	}
+	for _, row := range rows {
+		if row.keyPackageID == packageID {
+			return row.dimension
+		}
+	}
+	return ""
+}
+
 // settlePerWindow settles each reserved line against the hold it took.
 //
 // It is reached from SettleHold, whose caller only has ONE number: the spend in
@@ -568,6 +594,14 @@ func loadReservationPackages(db *store.DB, requestID string) ([]reservedPackage,
 // token-metered line then absorbed a credit figure, and vice versa.
 func settlePerWindow(db *store.DB, rows []reservedPackage, requestID, keyID string,
 	actualSpend int64, primaryDimension string, now int64, out *SettleOutcome) {
+	// Callers that know the unit pass it (Charge). SettleHold does not, and
+	// treating "" as "every line shares the unit" is what charged a token line a
+	// credit figure. The unit is the one the hold was ESTIMATED in, which is the
+	// dimension of the package the reservation is attributed to — not rows[0],
+	// whose order follows a random key_package_id and flips between runs.
+	if primaryDimension == "" {
+		primaryDimension = attributedDimension(db, requestID, rows)
+	}
 	for _, row := range rows {
 		spend := actualSpend
 		if primaryDimension != "" && row.dimension != primaryDimension {
