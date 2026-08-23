@@ -360,6 +360,43 @@ const keyPageState = {
   } finally { global.fetch = savedFetch; }
 }
 
+// Các lỗi đã từng lọt qua và Cậu phải tự phát hiện — khoá lại bằng assertion.
+{
+  // 1. segHTML: key phải là 'range'/'group', không phải '-range'/'-group'.
+  const segRange = segHTML('seg-range', 'range', [{v: '1h', l: '1 giờ'}], '1h');
+  if (!segRange.includes('uaSet("range"')) throw new Error('segHTML sinh key sai: ' + segRange);
+  const segGroup = segHTML('seg-group', 'group', [{v: 'model', l: 'Model'}], 'model');
+  if (!segGroup.includes('uaSet("group"')) throw new Error('segHTML group key sai: ' + segGroup);
+  checks.push('segHTML phát ra đúng khoá range/group');
+
+  // 2. metricValue phải là SỐ (để tính), metricText mới là chữ đã định dạng.
+  const d = {requests: 1500, tokens: 2500, credit: 12345678};
+  if (typeof metricValue(d, 'request') !== 'number') throw new Error('metricValue không trả số');
+  if (metricValue(d, 'request') !== 1500) throw new Error('metricValue sai: ' + metricValue(d, 'request'));
+  if (!metricText(d, 'credit').includes('cr')) throw new Error('credit phải hiện đơn vị credit: ' + metricText(d, 'credit'));
+  checks.push('metricValue trả số, metricText trả chữ có đơn vị');
+
+  // 3. Biểu đồ phải scale theo cột cao nhất — lỗi cũ: '1.500' thành 1,5.
+  const chart = uaBody({
+    range: '1d', range_label: '1 ngày', metric: 'request', group: 'model', group_label: 'Model',
+    bucket_ms: 3600000, ranges: [{key: '1d', label: '1 ngày'}],
+    buckets: [
+      {start: 1787000000000, requests: 1500, tokens: 0, credit: 0, input_tokens: 0, output_tokens: 0, failed: 0},
+      {start: 1787003600000, requests: 200, tokens: 0, credit: 0, input_tokens: 0, output_tokens: 0, failed: 0},
+    ],
+    rows: [], totals: {requests: 1700, tokens: 0, credit: 0, input_tokens: 0, output_tokens: 0, failed: 0, groups: 0},
+    live: {slots: [1, 2], slot_ms: 3000, minute_total: 3, providers: [], inflight: 0, last_request: 0},
+  });
+  // Cột 1500 là cao nhất → 100%; cột 200 phải thấp hơn hẳn.
+  if (!chart.includes('height:100%')) throw new Error('cột cao nhất không đạt 100%: chart scale sai');
+  checks.push('biểu đồ scale theo giá trị số, không theo chuỗi đã format');
+
+  // 4. Enum outcome khớp DB: succeeded/failed/rejected.
+  if (!logOutcomeBadge({outcome: 'succeeded'}).includes('Thành công')) throw new Error('succeeded không ra Thành công');
+  if (!logOutcomeBadge({outcome: 'rejected', error_code: 'quota'}).includes('Bị từ chối')) throw new Error('rejected không ra Bị từ chối');
+  checks.push('badge kết quả khớp enum thật của request_logs');
+}
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

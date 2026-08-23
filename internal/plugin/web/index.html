@@ -291,19 +291,22 @@ tbody tr:last-child td{border-bottom:none}
 .live-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--viz-success);font-weight:600;letter-spacing:.4px}
 .live-dot{width:7px;height:7px;border-radius:50%;background:var(--viz-success);animation:mkp-pulse 1.6s ease-in-out infinite;display:inline-block}
 @keyframes mkp-pulse{0%,100%{opacity:1}50%{opacity:.25}}
-.rr-wrap{max-height:330px;overflow-y:auto}
-.rr-wrap table{border-collapse:collapse;width:100%}
-.rr-wrap thead th{position:sticky;top:0;background:var(--bg-secondary,var(--bg));z-index:1}
+.rr-wrap{max-height:330px;overflow-y:auto;overflow-x:auto}
+.rr-wrap table{border-collapse:collapse;width:100%;min-width:420px}
+/* Header sticky PHẢI có nền đặc: nền trong suốt thì dòng cuộn qua đè lên chữ
+ * tiêu đề. var(--bg) không có trong bộ token nên fallback cũ là vô nghĩa. */
+.rr-wrap thead th{position:sticky;top:0;background:var(--bg-primary);z-index:1;
+  box-shadow:inset 0 -1px 0 var(--border-color)}
 
 /* ===== Usage analytics ===== */
 .ua-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .seg{display:inline-flex;background:var(--bg-tertiary);border-radius:8px;padding:2px;gap:2px;flex-wrap:wrap}
 .seg button{border:0;background:transparent;color:var(--text-secondary);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap}
-.seg button.on{background:var(--bg-elevated, #fff);color:var(--text-primary);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.seg button.on{background:var(--bg-primary);color:var(--text-primary);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .ua-chart{display:flex;align-items:flex-end;gap:2px;height:150px;margin:10px 0 4px}
 .ua-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-width:3px;position:relative;border-radius:2px 2px 0 0;background:var(--primary-color);opacity:.85}
 .ua-col:hover{opacity:1;outline:1px solid var(--text-primary)}
-.ua-col .tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:var(--bg-elevated,#111);color:var(--text-primary);padding:6px 9px;border-radius:6px;white-space:nowrap;font-size:11.5px;z-index:20;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none;text-align:left;line-height:1.5}
+.ua-col .tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:var(--bg-primary);border:1px solid var(--border-color);color:var(--text-primary);padding:6px 9px;border-radius:6px;white-space:nowrap;font-size:11.5px;z-index:20;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none;text-align:left;line-height:1.5}
 .ua-col:hover .tip{display:block}
 .ua-axis{display:flex;justify-content:space-between;margin-top:4px}
 .ua-axis span{font-size:10.5px;color:var(--text-quaternary)}
@@ -711,7 +714,14 @@ async function renderDashboard(){
   + '</div>';
 
   // Nạp dữ liệu sau khi DOM đã có mặt; các vòng lặp tự dọn khi rời trang.
-  setTimeout(() => { uaLoad(); refreshRecentRequests(); liveEvery(3000, refreshRecentRequests); }, 0);
+  // Nhịp 3 giây chỉ chạm phần LIVE (con số req/phút, dải nhịp, bảng Recent).
+  // Biểu đồ theo mốc 1h–90d vẽ lại toàn bộ mỗi 30 giây: vẽ lại mỗi 3 giây làm
+  // mất hover và nhảy chỗ đang đọc, mà số liệu cũng không đổi kịp.
+  setTimeout(() => {
+    uaLoad(); refreshRecentRequests();
+    liveEvery(3000, () => { uaTickLive(); refreshRecentRequests(); });
+    liveEvery(30000, uaLoad);
+  }, 0);
 }
 
 /* usageAnalyticsSection: vỏ của khối Lượng dùng. Nội dung do uaLoad() vẽ vào
@@ -736,6 +746,40 @@ async function usageAnalyticsSection(){
  */
 const ua = { range:'1d', group:'model', metric:'token', data:null };
 function uaSet(k, v){ ua[k] = v; uaLoad(); }
+
+/* uaTickLive: cập nhật riêng phần đang-chạy, không vẽ lại biểu đồ hay bảng.
+ * Đây là lý do các slot live có id riêng: ghi text vào chúng không làm mất
+ * hover trên cột, không cuộn lại bảng, và không nhấp nháy. */
+async function uaTickLive(){
+  const host = document.getElementById('ua-live-rate');
+  if (!host) return;
+  try {
+    const a = await apiGet('/usage/analytics?range='+encodeURIComponent(ua.range)
+      + '&group=' + encodeURIComponent(ua.group) + '&metric=' + encodeURIComponent(ua.metric));
+    ua.data = a;
+    const lv = a.live || {};
+    host.textContent = fmtInt(lv.minute_total||0) + ' req/phút';
+    const inflight = document.getElementById('ua-live-inflight');
+    if (inflight){
+      inflight.textContent = fmtInt(lv.inflight||0) + ' đang xử lý';
+      inflight.className = 'badge' + (lv.inflight>0 ? ' badge-success' : '');
+    }
+    const pulse = document.getElementById('ua-live-pulse');
+    if (pulse) pulse.innerHTML = uaPulseBars(lv);
+    const lastEl = document.getElementById('ua-live-last');
+    if (lastEl && lv.last_request) lastEl.innerHTML = 'cuối cùng: ' + agoCell(lv.last_request);
+  } catch(e){ /* mạng lỗi thì giữ số cũ, đừng xoá */ }
+}
+
+/* Dải nhịp 60 giây: 20 cột × 3 giây. Tách hàm để uaTickLive vẽ lại được một
+ * mình mà không cần dựng lại cả khối. */
+function uaPulseBars(lv){
+  const slots = lv.slots || [];
+  const m = Math.max(...slots, 1);
+  return slots.map(v =>
+    '<div class="ua-col" style="height:'+Math.max(Math.round(v*100/m),2)+'%;background:'
+    + (v>0?'var(--viz-success)':'var(--bg-tertiary)')+'" title="'+fmtInt(v)+' req"></div>').join('');
+}
 async function uaLoad(){
   const host = document.getElementById('ua-host');
   if (!host) return;
@@ -745,12 +789,21 @@ async function uaLoad(){
     host.innerHTML = uaBody(ua.data);
   } catch(e){ host.innerHTML = '<div class="panel"><p class="note">Không tải được phân tích lượng dùng: '+esc(e.message)+'</p></div>'; }
 }
-function segHTML(id, opts, current){
-  const key = id.slice(3);
+// key được TRUYỀN VÀO, không cắt từ id: 'seg-range'.slice(3) ra '-range' nên
+// uaSet ghi vào ua['-range'] và mọi nút chọn mốc/chiều nhóm đều vô tác dụng.
+function segHTML(id, key, opts, current){
   return '<div class="seg" id="'+id+'">' + opts.map(o =>
     '<button class="'+(o.v===current?'on':'')+'" onclick=\'uaSet("'+key+'","'+o.v+'")\'>'+esc(o.l)+'</button>').join('') + '</div>';
 }
-function metricCell(d, metric){
+// metricValue là SỐ dùng để tính (chiều cao cột, phần trăm). metricText là chữ
+// để hiện. Trộn hai việc này là lỗi cũ: fmtInt('1500') ra '1.500' theo vi-VN,
+// và '1.500' đưa vào phép chia thành 1,5 — mọi tỉ lệ trên biểu đồ sai hết.
+function metricValue(d, metric){
+  if (metric==='request') return Number(d.requests) || 0;
+  if (metric==='credit') return Number(d.credit) || 0;
+  return Number(d.tokens) || 0;
+}
+function metricText(d, metric){
   if (metric==='request') return fmtInt(d.requests);
   if (metric==='credit') return fmtMicro(d.credit);
   return fmtInt(d.tokens);
@@ -760,32 +813,33 @@ function metricTotalLabel(metric){
 }
 function uaBody(a){
   const buckets = a.buckets || [];
-  const maxV = Math.max(...buckets.map(b => metricCell(b, a.metric)), 1);
+  const maxV = Math.max(...buckets.map(b => metricValue(b, a.metric)), 1);
   // Nhãn trục: đầu – giữa – cuối, tránh nhồi cả dãy giờ vào hẹp.
   const axisLabel = t => {
     if (a.bucket_ms >= 86400000) return new Date(t).toLocaleDateString('vi-VN',{day:'2-digit',month:'short'});
     return new Date(t).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
   };
   const cols = buckets.map(b => {
-    const v = metricCell(b, a.metric);
+    const v = metricValue(b, a.metric);
     const pct = Math.round((v/maxV)*100);
     const tipTime = axisLabel(b.start);
     return '<div class="ua-col" style="height:'+Math.max(pct, v>0?4:1)+'%">'
-      + '<span class="tip"><b>'+fmtInt(v)+'</b> '+esc(metricTotalLabel(a.metric))+'<br>'
+      + '<span class="tip"><b>'+metricText(b, a.metric)+'</b> '+esc(metricTotalLabel(a.metric))+'<br>'
       + esc(tipTime)+' · '+fmtInt(b.requests)+' req'
       + (b.failed ? ' · <span style="color:var(--viz-failure)">'+fmtInt(b.failed)+' lỗi</span>' : '')
       + '<br>in '+fmtK(b.input_tokens)+' / out '+fmtK(b.output_tokens)+'</span></div>';
   }).join('');
   const rows = (a.rows||[]).map((r,i) => {
-    const share = a.totals[a.metric==='request'?'requests':a.metric==='credit'?'credit':'tokens'] || 1;
-    const val = a.metric==='request' ? r.requests : a.metric==='credit' ? r.credit : r.tokens;
+    const share = metricValue(a.totals, a.metric) || 1;
+    const val = metricValue(r, a.metric);
+    const pctOfTotal = Math.round(val*100/share);
     return '<tr>'
       + '<td class="mono muted" style="width:28px;font-size:11px">'+(i+1)+'</td>'
       + '<td style="max-width:230px"><div class="ellip" title="'+esc(r.key)+'">'+esc(r.label)+'</div>'
         +(r.sub?'<div class="muted ellip" style="font-size:10.5px" title="'+esc(r.sub)+'">'+esc(r.sub)+'</div>':'')+'</td>'
-      + '<td class="mono" style="text-align:right;white-space:nowrap">'+fmtInt(val)+'</td>'
-      + '<td style="width:110px"><div class="share-bar"><i style="width:'+Math.round(val*100/share)+'%"></i></div></td>'
-      + '<td class="mono muted" style="text-align:right;white-space:nowrap">'+Math.round(val*100/share)+'%</td>'
+      + '<td class="mono" style="text-align:right;white-space:nowrap">'+metricText(r, a.metric)+'</td>'
+      + '<td style="width:110px"><div class="share-bar"><i style="width:'+pctOfTotal+'%"></i></div></td>'
+      + '<td class="mono muted" style="text-align:right;white-space:nowrap">'+pctOfTotal+'%</td>'
       + '<td class="mono" style="text-align:right;white-space:nowrap;color:'+(r.failed?'var(--viz-failure)':'inherit')+'">'+(r.failed?fmtInt(r.failed):'—')+'</td>'
       + '<td class="muted" style="text-align:right;white-space:nowrap;font-size:11px">'+agoCell(r.last_used)+'</td>'
     + '</tr>';
@@ -801,25 +855,22 @@ function uaBody(a){
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">'
       + '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">'
         + '<span class="live-badge"><i class="live-dot"></i>đang chạy</span>'
-        + '<strong style="font-size:20px">'+fmtInt(lv.minute_total||0)+' req/phút</strong>'
-        + '<span class="badge '+(lv.inflight>0?'badge-success':'')+'">'+fmtInt(lv.inflight||0)+' đang xử lý</span>'
-        + (lv.last_request ? '<span class="muted" style="font-size:12px">cuối cùng: '+agoCell(lv.last_request)+'</span>' : '')
+        + '<strong style="font-size:20px" id="ua-live-rate">'+fmtInt(lv.minute_total||0)+' req/phút</strong>'
+        + '<span class="badge '+(lv.inflight>0?'badge-success':'')+'" id="ua-live-inflight">'+fmtInt(lv.inflight||0)+' đang xử lý</span>'
+        + '<span class="muted" style="font-size:12px" id="ua-live-last">'+(lv.last_request ? 'cuối cùng: '+agoCell(lv.last_request) : '')+'</span>'
       + '</div>'
       + '<div class="seg" id="seg-metric">'
         + [['token','Token'],['request','Request'],['credit','Credit']].map(([v,l]) =>
           '<button class="'+(v===a.metric?'on':'')+'" onclick=\'uaSet("metric","'+v+'")\'>'+l+'</button>').join('')
       + '</div>'
     + '</div>'
-    /* nhịp 60 giây: mỗi cột 3 giây, cập nhật cùng chu kỳ poll */
-    + '<div class="ua-chart" style="height:56px;margin-bottom:14px">'
-      + (lv.slots||[]).map(v => {
-          const m = Math.max(...(lv.slots||[]), 1);
-          return '<div class="ua-col" style="height:'+Math.max(Math.round(v*100/m),2)+'%;background:'+(v>0?'var(--viz-success)':'var(--bg-tertiary)')+'" title="'+fmtInt(v)+' req"></div>';
-        }).join('')
+    /* nhịp 60 giây: mỗi cột 3 giây; uaTickLive vẽ lại riêng khối này */
+    + '<div class="ua-chart" id="ua-live-pulse" style="height:56px;margin-bottom:14px">'
+      + uaPulseBars(lv)
     + '</div>'
     + '<div class="ua-controls">'
-      + segHTML('seg-range', (a.ranges||[]).map(r => ({v:r.key,l:r.label})), a.range)
-      + segHTML('seg-group', [
+      + segHTML('seg-range', 'range', (a.ranges||[]).map(r => ({v:r.key,l:r.label})), a.range)
+      + segHTML('seg-group', 'group', [
           {v:'model', l:'Theo model'},
           {v:'user_key', l:'Key của user'},
           {v:'provider', l:'Nhà cung cấp'},
@@ -827,7 +878,7 @@ function uaBody(a){
           {v:'user', l:'User'}], a.group)
     + '</div>'
     + '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px">'
-      + '<div><div class="muted" style="font-size:11.5px">Tổng '+esc(metricTotalLabel(a.metric))+' ('+esc(a.range_label)+')</div><strong style="font-size:18px">'+fmtInt(a.totals[a.metric==='request'?'requests':a.metric==='credit'?'credit':'tokens'])+'</strong></div>'
+      + '<div><div class="muted" style="font-size:11.5px">Tổng '+esc(metricTotalLabel(a.metric))+' ('+esc(a.range_label)+')</div><strong style="font-size:18px">'+metricText(a.totals, a.metric)+'</strong></div>'
       + '<div><div class="muted" style="font-size:11.5px">Request</div><strong style="font-size:18px">'+fmtInt(a.totals.requests)+'</strong></div>'
       + '<div><div class="muted" style="font-size:11.5px">Lỗi</div><strong style="font-size:18px;color:'+(a.totals.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.totals.failed)+'</strong></div>'
       + '<div><div class="muted" style="font-size:11.5px">Credit đã trừ</div><strong style="font-size:18px">'+fmtMicro(a.totals.credit)+'</strong></div>'
@@ -837,17 +888,17 @@ function uaBody(a){
     + '<div style="display:flex;gap:14px;align-items:flex-start;margin-top:14px;flex-wrap:wrap">'
       + '<div style="flex:2;min-width:320px">'
         + '<div class="panel-title">'+esc(a.group_label)+' dùng nhiều nhất</div>'
-        + '<div class="tbl-wrap"><table>'
+        + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
           + '<thead><tr><th>#</th><th>'+esc(a.group_label)+'</th><th style="text-align:right">'+esc(metricTotalLabel(a.metric))+'</th><th></th><th style="text-align:right">% tổng</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
           + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">Chưa có dùng nào trong khoảng này.</td></tr>')+'</tbody>'
-        + '</table></div>'
+        + '</table></div></div>'
       + '</div>'
       + '<div style="flex:1;min-width:220px">'
         + '<div class="panel-title">Nhà cung cấp — 5 phút gần nhất</div>'
-        + '<div class="tbl-wrap"><table>'
+        + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
           + '<thead><tr><th>NCC</th><th style="text-align:right">Req</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
-          + '<tbody>'+(provRows || '<tr><td colspan="4" class="tbl-empty">Im lặng.</td></tr>')+'</tbody>'
-        + '</table></div>'
+          + '<tbody>'+(provRows || '<tr><td colspan="4" class="tbl-empty">Chưa có request nào trong 5 phút qua.</td></tr>')+'</tbody>'
+        + '</table></div></div>'
       + '</div>'
     + '</div>'
   + '</div>';
@@ -1077,9 +1128,8 @@ async function createPackage(keyID){
   try {
     await apiPost('/keys/packages', body);
     toast('Đã gán gói');
-    closeModal(); // đóng form "Gán gói", giữ modal keyDetail bên dưới
-    const kd = window._curKeyDetail;
-    if (kd && kd.id === keyID) keyDetail(keyID); else { closeModal(); refreshKeyView(keyID); }
+    closeModal(); // đóng form "Gán gói"
+    refreshKeyView(keyID);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
@@ -1089,105 +1139,15 @@ async function createPackage(keyID){
 function openKeyPage(id){ currentKeyID = id; navigate('key'); }
 
 
-/* Sau một hành động đổi key (gán gói, sắp thứ tự, binding...): làm mới đúng chỗ
-   đang đứng — trang key nếu đang mở trang đó, modal nếu đang mở modal. */
+/* Sau một hành động đổi key (gán gói, sắp thứ tự, binding...): vẽ lại trang key. */
+// Chỉ còn MỘT đường xem chi tiết key: trang key. Modal keyDetail cũ đã bỏ —
+// nó đọc /catalog/models (nguồn suy đoán, thiếu model của account OAuth) và tồn
+// tại song song khiến cùng một key hiện hai bộ dữ liệu khác nhau.
 function refreshKeyView(keyID){
   currentKeyID = keyID;
-  if (currentPage === 'key') navigate('key');
-  else keyDetail(keyID);
+  navigate('key');
 }
 
-async function keyDetail(id){
-  try {
-    // /keys/state returns everything already derived: percentages, remaining,
-    // cycle state and the status labels. Nothing about quota is recomputed here —
-    // that duplication is exactly how this page and the portal drifted apart.
-    const k = await apiGet('/keys/state?id='+encodeURIComponent(id));
-    window._curKeyDetail = k;
-    const bindRows = (k.bindings||[]).map(b=>'<tr>'
-      + '<td><span class="mono" style="font-size:12px">'+esc(b.account_ref)+'</span><div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · tắt')+'</div></td>'
-      + '<td class="mono">'+fmtInt(b.share_percent)+'%</td>'
-      + '<td class="mono">'+fmtInt(b.priority)+'</td>'
-      + '<td><button class="btn btn-secondary btn-sm" onclick="delBinding('+b.id+')">Xoá</button></td>'
-      + '</tr>').join('');
-    // Picker load song song: user/model/provider/account đều chọn từ danh sách
-    // server trả về, không còn ô gõ tay id.
-    const [userPick, modelPick, providerPick, accountPick] = await Promise.all([
-      pickerOptions('/users'), pickerOptions('/catalog/models'),
-      pickerOptions('/catalog/providers'), pickerOptions('/catalog/accounts'),
-    ]);
-    showModal(modalHead('Key '+esc(k.masked || k.prefix))
-    + '<div class="modal-body" style="display:flex;flex-direction:column;gap:14px">'
-      + '<div class="panel" style="padding:16px">'
-        + '<div class="form-group"><label>Key (bản mask)</label><div class="mono" style="font-size:13px">'+esc(k.masked || k.prefix || '—')+'</div></div>'
-        + '<div class="form-group"><label>Copy lại key</label><div id="kd-reveal-box">'+revealBoxHTML(k.id)+'</div></div>'
-      + '</div>'
-      + '<div class="panel" style="padding:16px"><div class="form-row">'
-        + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
-        + pickerSelectHTML('kd-user', 'User sở hữu', k.user_id, userPick.opts)
-      + '</div>'
-      // Quota is edited per package below, not on the key: the old plan/kind/amount
-      // inputs wrote to the frozen legacy columns nothing reads any more.
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
-        + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
-      + '</div>'
-      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
-        + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói được trừ vào số dư ví của user sở hữu key.</div></div>'
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Models cho phép</label>'
-          + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
-          + '<div class="hint">Bỏ trống = cho mọi model. Bấm tên để chọn/bỏ chọn; ô tìm chỉ lọc danh sách, không xoá lựa chọn.</div></div>'
-        + '<div class="form-group"><label>Providers cho phép</label>'
-          + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
-          + '<div class="hint">Khoá cả nhà cung cấp thì mọi model của nhà đó bị từ chối. Bỏ trống = cho mọi provider.</div></div>'
-      + '</div>'
-      + '<div class="form-group"><label>IP allowlist (mỗi IP một dòng hoặc phân cách phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'" placeholder="VD: 203.0.113.7, 2001:db8::1"><div class="hint">Bỏ trống = không giới hạn IP</div></div>'
-      + '<div class="form-row">'
-        + '<div class="form-group"><label>Chế độ ghi log</label><select id="kd-log"><option value="">theo toàn cục</option>'+[['full','full (kèm nội dung request)'],['standard','standard'],['error_only','chỉ khi lỗi']].map(([v,l])=>'<option value="'+v+'"'+(v===k.log_mode?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
-        + '<div class="form-group"><label>Trạng thái</label><span class="badge '+stateBadgeClass(k.state)+'" style="margin-top:6px">'+esc(k.state||k.status)+'</span></div>'
-      + '</div>'
-      + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
-
-      + '<button class="btn btn-danger" onclick="deleteKey(\''+k.id+'\')">Xóa</button></div>'
-      + '</div>'
-      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gói hạn mức ('+fmtInt((k.plans||[]).length)+')</div>'
-        + '<p class="note" style="font-size:12px;margin:4px 0 8px">Các gói xếp theo thứ tự tiêu: gói đầu còn chỗ là gói đang trả tiền, gói sau là dự bị. Cạn gói trên thì request tự xuống gói dưới. Mũi ▲▼ đổi thứ tự đó.</p>'
-        + ((k.plans||[]).length ? packageGroupCards(k.plans, k.id) : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
-        + '<div class="muted" style="font-size:12px;margin-top:10px">Tạo: '+fmtShortDate(k.created_at)+(k.last_used_at?' · dùng cuối: '+fmtShortDate(k.last_used_at):'')+'</div>'
-        + '<button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
-      + '</div>'
-      
-      + '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Log của key này</div>'
-        + '<p class="note" style="font-size:12px;margin:4px 0 8px">50 request gần nhất của riêng key này. Lọc sâu hơn: tab Hệ thống → Log, ô Key ID.</p>'
-        + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Kết quả</th></tr></thead><tbody>'
-        + ((k.logs||[]).map(l => '<tr>'
-            + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
-            + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
-            + '<td class="mono" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
-            + '<td class="mono" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
-            + '<td>' + logOutcomeBadge({outcome: l.Outcome, error_type: l.ErrorType, error_code: l.ErrorCode}) + '</td>'
-          + '</tr>').join('') || '<tr><td colspan="5" class="tbl-empty">Key này chưa có request nào.</td></tr>')
-        + '</tbody></table></div></div>'
-      + '</div>'
-+ '<div class="panel" style="padding:16px"><div class="panel-title" style="font-size:14px">Gán tài khoản upstream ('+fmtInt((k.bindings||[]).length)+' bindings)</div>'
-        + '<p class="note" style="font-size:12px;margin:4px 0 8px">Định tuyến key theo % quota của từng CPA account. Không gán = key tự do chọn.</p>'
-        + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Tài khoản (AuthID/file id)</th><th>Share %</th><th>Ưu tiên</th><th></th></tr></thead><tbody>'
-        +(bindRows||'<tr><td colspan="4" class="tbl-empty">Chưa gán account nào.</td></tr>')+'</tbody></table></div></div>'
-        + '<div class="form-row" style="margin-top:10px">'
-          + pickerSelectHTML('kb-ref', 'Tài khoản upstream', '', accountPick.opts, 'Danh sách tự thu thập từ traffic và config CPA. Muốn gõ tay ref mới: dùng ?force=1 qua API.')
-          + '<div class="form-group"><label>Share %</label><input id="kb-share" type="number" value="100"></div>'
-        + '</div>'
-        + '<div class="form-row">'
-          + '<div class="form-group"><label>Loại</label><select id="kb-type"><option value="oauth">OAuth (đăng nhập)</option><option value="apikey">API key</option><option value="file">File credential</option><option value="resource">Resource</option><option value="endpoint">Endpoint</option></select></div>'
-          + '<div class="form-group"><label>Ưu tiên</label><input id="kb-prio" type="number" value="0"></div>'
-        + '</div>'
-        + '<button class="btn btn-secondary" onclick="addBinding(\''+k.id+'\')">Thêm binding</button>'
-      + '</div>'
-    + '</div>');
-    multiBindCounts();
-  } catch(e){ toast('Lỗi: '+e.message, true); }
-}
 async function saveKeyDetail(id){
   try {
     const models = multiCheckValues('kd-models');
@@ -1206,6 +1166,10 @@ async function saveKeyDetail(id){
       overflow_to_wallet: $('#kd-overflow').checked,
       expires_at: dateInputToEpoch($('#kd-expires').value),
       set_models: true,
+      // Handler phân biệt "gửi danh sách mới" với "để nguyên": thiếu cờ là danh
+      // sách bị BỎ QUA êm ru. Cả ba phải cùng cờ nếu form cùng chỉnh.
+      set_providers: true,
+      set_ip_allowlist: true,
     });
     // Quota is not saved from this form any more: it belongs to the packages
     // below, each with its own mode, dimension and window. Writing /keys/quota
@@ -1274,6 +1238,15 @@ async function renderKeyPage(){
       + '</div>'
       + '<p class="page-desc">Chủ: '+esc(uName)+' · tạo '+fmtShortDate(k.created_at)
         +(k.last_used_at?' · dùng cuối '+fmtShortDate(k.last_used_at):'')+'</p>'
+      // Hành động cấp-key nằm ở đầu trang, cạnh danh tính của key — không lẫn
+      // vào hàng "Lưu thay đổi" của form cài đặt phía dưới.
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">'
+        + '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\'kd-reveal-slot\',\''+k.id+'\')">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Hiện & copy key</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
+        + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xoá key này</button>'
+      + '</div>'
+      + '<div id="kd-reveal-slot" style="margin-top:6px"></div>'
     + '</div>'
 
   // Quota chain first: it answers "is this key working and who is paying".
@@ -1381,11 +1354,45 @@ async function renderKeyPage(){
           + '<button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
         + '</div>'
       + '</div>'
-      + '<div id="kd-reveal-slot"></div>'
     + '</div>'
   + '</div>';
 
-  return head + chain + logs + settingsPanel + history + '</div>';
+  // Bindings: định tuyến key này tới credential cụ thể của CPA. Nguồn danh sách
+  // là /cpa/auths — cùng nguồn với picker provider/model, nên không thể gán vào
+  // một account host không có.
+  const bindRows = (k.bindings||[]).map(b => '<tr>'
+    + '<td><div class="mono ellip" style="font-size:12px;max-width:280px" title="'+esc(b.account_ref)+'">'+esc(b.account_ref)+'</div>'
+      + '<div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · đang tắt')+'</div></td>'
+    + '<td class="mono" style="text-align:right">'+fmtInt(b.share_percent)+'%</td>'
+    + '<td class="mono" style="text-align:right">'+fmtInt(b.priority)+'</td>'
+    + '<td><button class="btn btn-danger btn-sm" onclick="delBinding('+b.id+')">Bỏ gán</button></td>'
+  + '</tr>').join('');
+  const authOpts = cpaAuths.map(a => ({
+    v: a.id, l: a.id,
+    sub: a.provider + (a.base_url ? ' · '+a.base_url : '') + (a.status!=='active' ? ' · '+a.status : ''),
+  }));
+  const bindings = '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Định tuyến</span><h2 class="section-title">Gán credential CPA cho key này ('+fmtInt((k.bindings||[]).length)+')</h2>'
+      + '<p class="section-desc">Không gán gì = key được dùng mọi credential host có. Gán rồi thì request của key chỉ đi qua các credential ở đây, theo % và thứ tự ưu tiên.</p></div>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+      + '<thead><tr><th>Credential</th><th style="text-align:right">Tỷ lệ</th><th style="text-align:right">Ưu tiên</th><th></th></tr></thead>'
+      + '<tbody>'+(bindRows || '<tr><td colspan="4" class="tbl-empty">Chưa gán credential nào — key dùng mọi account của host.</td></tr>')+'</tbody>'
+    + '</table></div></div>'
+    + '<div class="panel" style="padding:14px;margin-top:10px">'
+      + '<div class="form-row">'
+        + pickerSelectHTML('kb-ref', 'Credential của CPA', '', authOpts,
+            'Danh sách đọc từ host (host.auth.list). Không có account nào ở đây thì host chưa khai credential đó.')
+        + '<div class="form-group"><label>Tỷ lệ dùng (%)</label><input id="kb-share" type="number" value="100"></div>'
+      + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Loại credential</label><select id="kb-type"><option value="oauth">OAuth (đăng nhập)</option><option value="apikey">API key</option><option value="file">File credential</option><option value="resource">Resource</option><option value="endpoint">Endpoint</option></select></div>'
+        + '<div class="form-group"><label>Ưu tiên (nhỏ = dùng trước)</label><input id="kb-prio" type="number" value="0"></div>'
+      + '</div>'
+      + '<button class="btn btn-secondary" onclick="addBinding(\''+k.id+'\')">Thêm gán</button>'
+    + '</div>'
+  + '</div>';
+
+  return head + chain + logs + settingsPanel + bindings + history + '</div>';
 }
 
 /* Xoá key từ trang chi tiết rồi quay về danh sách. */
@@ -2179,9 +2186,9 @@ async function renderPricing(){
           + '<button class="btn btn-primary" onclick="saveMultiplier()">Đặt hệ số</button>'
         + '</div>'
       + '</div>'
-      + '<div class="tbl-wrap"><table><thead><tr><th>Phạm vi</th><th>Đối tượng</th><th>Hệ số</th><th>Ghi chú</th><th></th></tr></thead><tbody>'
+      + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Phạm vi</th><th>Đối tượng</th><th>Hệ số</th><th>Ghi chú</th><th></th></tr></thead><tbody>'
       + (multRows || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính theo giá gốc.</td></tr>')
-      + '</tbody></table></div>'
+      + '</tbody></table></div></div>'
     + '</div>'
 
     /* ---- 3. Giá gốc ---- */
@@ -2328,18 +2335,46 @@ async function saveFx(){
 }
 
 /* ===== SYSTEM ===== */
+// Enum thật mà plugin ghi vào request_logs (hooks.go): succeeded | failed |
+// rejected. 'ok' là enum của usage_records.status — khác bảng, khác ý nghĩa —
+// nên vẫn nhận để badge dùng chung được cho cả hai nguồn.
 function logOutcomeBadge(l){
   const o = (l && (l.outcome || '')) || '';
-  if (o === 'ok') return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
+  if (o === 'succeeded' || o === 'ok') return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
   if (o === 'failed' || o === 'error'){
     const why = (l.error_type || l.error_code || (l.upstream_status ? 'HTTP ' + l.upstream_status : 'lỗi'));
     return '<span class="badge badge-error">Thất bại · ' + esc(why) + '</span>';
   }
+  if (o === 'rejected'){
+    const why = (l.error_code || l.error_type || 'hết hạn mức');
+    return '<span class="badge badge-warn">Bị từ chối · ' + esc(why) + '</span>';
+  }
   if (o === 'blocked')  return '<span class="badge badge-warn">Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn">Dở dang</span>';
+  if (o === 'canceled') return '<span class="badge">Đã huỷ</span>';
   if (o === 'pending' || o === '') return '<span class="badge">Đang chờ</span>';
   return '<span class="badge">' + esc(o) + '</span>';
 }
+/* maskAuthID biến auth id của CPA thành dạng đọc được mà không phơi toàn bộ
+ * chuỗi băm: "claude:apikey:fd74e9378020" -> "claude:apikey:******8020".
+ * Đây KHÔNG phải api-key của provider (plugin không lưu key đó, chỉ băm nó để
+ * tính id) — nhãn "Key:" ở cột log nói về credential nào của nhà cung cấp đã
+ * phục vụ request. */
+function maskAuthID(id){
+  id = String(id||'');
+  if (!id) return '—';
+  // Credential dạng api-key: CPA đặt id là "provider:kind:<12 hex băm từ key>".
+  // Chỉ phần băm cần che.
+  const cut = id.lastIndexOf(':');
+  if (cut >= 0){
+    const head = id.slice(0, cut+1), tail = id.slice(cut+1);
+    return tail.length <= 4 ? head + tail : head + '******' + tail.slice(-4);
+  }
+  // Credential dạng OAuth: id là TÊN FILE, không chứa secret nào — che nó chỉ
+  // làm admin không biết account nào. Hiện nguyên, bỏ đuôi .json cho gọn.
+  return id.replace(/\.json$/, '');
+}
+
 function logModeBadge(mode){
   if (mode === 'full')       return '<span class="badge badge-error">full</span>';
   if (mode === 'error_only') return '<span class="badge badge-warn">error</span>';
@@ -2388,11 +2423,14 @@ async function sysLogs(){
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
     + '<td class="mono">' + fmtMicro(l.cost||0) + '</td>'
-    + '<td style="max-width:230px">'
+    + '<td style="max-width:250px">'
+      + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.upstream_account||'')+'">'
+        + (l.upstream_account
+            ? '<span class="muted">Key:</span> ' + esc(maskAuthID(l.upstream_account))
+            : '<span class="muted">Key: —</span>') + '</div>'
       + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.base_url||'')+'">'
+        + '<span class="muted">Base URL:</span> '
         + (l.base_url ? esc(l.base_url) : '<span class="muted">—</span>') + '</div>'
-      + '<div class="muted ellip" style="font-size:10.5px" title="'+esc(l.upstream_account||'')+'">'
-        + (l.upstream_account ? 'key: ' + esc(l.upstream_account) : '') + '</div>'
     + '</td>'
     + '<td>' + logOutcomeBadge(l) + '</td>'
     + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
@@ -2424,7 +2462,8 @@ async function sysLogs(){
       + '</div>'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Kết quả</label><select id="lf-outcome">'
-          + opt('', 'Tất cả') + opt('ok', 'Thành công') + opt('failed', 'Thất bại') + opt('blocked', 'Bị chặn')
+          + opt('', 'Tất cả') + opt('succeeded', 'Thành công') + opt('failed', 'Thất bại')
+          + opt('rejected', 'Bị từ chối (402/403)')
         + '</select></div>'
         + '<div class="form-group"><label>Request ID</label><input id="lf-req" value="' + esc(logState.request_id) + '" placeholder="uuid"></div>'
       + '</div>'
@@ -2468,29 +2507,44 @@ async function logDetailFull(requestID, logID){
     const d = await apiGet('/logs/attempts?request_id='+encodeURIComponent(requestID));
     const log = d.log || {};
     const attempts = d.attempts || [];
-    const sibs = (d.trace_group||[]).filter(x=>x.id!==log.id);
+    const logID = (log && (log.id !== undefined ? log.id : log.ID));
+    const sibs = (d.trace_group||[]).filter(x => (x.id !== undefined ? x.id : x.ID) !== logID);
+    // store.RequestAttempt / store.RequestLog không có json tag, nên server trả
+    // PascalCase. Đọc cả hai dạng: cùng modal này còn nhận dữ liệu từ /logs
+    // (có tag, snake_case).
+    const f = (o, snake, pascal) => (o && (o[snake] !== undefined ? o[snake] : o[pascal]));
     const attRows = attempts.map(a=>'<tr>'
-      + '<td class="mono">#'+fmtInt(a.attempt_no)+'</td>'
-      + '<td class="mono muted" style="font-size:11px">'+esc(a.upstream_account||'—')+'</td>'
-      + '<td class="mono" style="font-size:11.5px">'+esc(a.model||'')+'</td>'
-      + '<td class="mono">'+fmtInt(a.input_tokens)+' / '+fmtInt(a.output_tokens)+'</td>'
-      + '<td class="mono">'+fmtMicro(a.cost)+'</td>'
-      + '<td class="mono muted">'+fmtInt(a.duration_ms)+'ms</td>'
-      + '<td>'+(a.outcome==='ok'?'<span class="badge badge-success">Thành công</span>':'<span class="badge badge-error">'+esc(a.error_type||a.error_code||a.outcome||('http '+a.http_status))+'</span>')+'</td>'
+      + '<td class="mono">#'+fmtInt(f(a,'attempt_no','AttemptNo'))+'</td>'
+      + '<td class="mono muted" style="font-size:11px">'+esc(f(a,'upstream_account','UpstreamAccount')||'—')+'</td>'
+      + '<td class="mono" style="font-size:11.5px">'+esc(f(a,'model','Model')||'')+'</td>'
+      + '<td class="mono">'+fmtInt(f(a,'input_tokens','InputTokens'))+' / '+fmtInt(f(a,'output_tokens','OutputTokens'))+'</td>'
+      + '<td class="mono">'+fmtMicro(f(a,'cost','Cost'))+'</td>'
+      + '<td class="mono muted">'+fmtInt(f(a,'duration_ms','DurationMs'))+'ms</td>'
+      + '<td>'+logOutcomeBadge({
+          outcome: f(a,'outcome','Outcome'),
+          error_type: f(a,'error_type','ErrorType'),
+          error_code: f(a,'error_code','ErrorCode'),
+          upstream_status: f(a,'http_status','HTTPStatus'),
+        })+'</td>'
     + '</tr>').join('');
     showModal(modalHead('Chi tiết log #'+logID)
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Key</label><div class="mono" style="font-size:12px">'+esc(log.key_masked || log.key_id || '—')+'</div></div>'
-        + '<div class="form-group"><label>Model phục vụ</label><div class="mono" style="font-size:12px">'+esc(log.model_served || log.model || '—')+'</div></div>'
+        + '<div class="form-group"><label>Key</label><div class="mono" style="font-size:12px">'+esc(f(log,'key_masked','KeyMasked') || f(log,'key_id','KeyID') || '—')+'</div></div>'
+        + '<div class="form-group"><label>Model phục vụ</label><div class="mono" style="font-size:12px">'+esc(f(log,'model_served','ModelServed') || f(log,'model','Model') || '—')+'</div></div>'
       + '</div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Tokens</label><div class="mono">'+fmtInt(log.input_tokens)+' in / '+fmtInt(log.output_tokens)+' out / '+fmtInt(log.cache_read_tokens)+' cache-read</div></div>'
-        + '<div class="form-group"><label>Chi phí</label><div class="mono">'+fmtMicro(log.cost)+'</div></div>'
+        + '<div class="form-group"><label>Tokens</label><div class="mono">'+fmtInt(f(log,'input_tokens','InputTokens'))+' in / '+fmtInt(f(log,'output_tokens','OutputTokens'))+' out / '+fmtInt(f(log,'cache_read_tokens','CacheReadTokens'))+' cache-read</div></div>'
+        + '<div class="form-group"><label>Chi phí</label><div class="mono">'+fmtMicro(f(log,'cost','Cost'))+'</div></div>'
       + '</div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Kết quả</label><div>'+logOutcomeBadge(log)+'</div></div>'
-        + '<div class="form-group"><label>Provider · Request ID</label><div class="mono" style="font-size:11px">'+esc(log.provider||'—')+' · '+esc(log.request_id||'—')+'</div></div>'
+        + '<div class="form-group"><label>Kết quả</label><div>'+logOutcomeBadge({
+            outcome: f(log,'outcome','Outcome'),
+            error_type: f(log,'error_type','ErrorType'),
+            error_code: f(log,'error_code','ErrorCode'),
+            upstream_status: f(log,'upstream_status','HTTPStatus'),
+          })+'</div></div>'
+        + '<div class="form-group"><label>Nhà cung cấp · Mã request</label><div class="mono" style="font-size:11px">'+esc(f(log,'provider','Provider')||'—')+' · '+esc(f(log,'request_id','RequestID')||'—')+'</div></div>'
       + '</div>'
       + '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Chuỗi attempt ('+fmtInt(attempts.length)+(d.attempts_are_partial?' — có thể thiếu: vài đường retry không qua intercept':'')+')</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
@@ -2499,11 +2553,11 @@ async function logDetailFull(requestID, logID){
         + '</table></div></div>'
       + '</div>'
       + (sibs.length ? '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Cùng trace ('+fmtInt(sibs.length)+' execution khác)</div>'
-        + '<div class="muted" style="font-size:12px">'+sibs.map(x=>'#'+x.id+' · '+esc(x.model_served||'')+' · '+fmtShortDate(x.created_at)).join('<br>')+'</div></div>' : '')
+        + '<div class="muted" style="font-size:12px">'+sibs.map(x=>'#'+f(x,'id','ID')+' · '+esc(f(x,'model_served','ModelServed')||'')+' · '+fmtShortDate(f(x,'created_at','CreatedAt'))).join('<br>')+'</div></div>' : '')
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Request context (mode full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(log.request_context||'—')+'</pre></div>'
+        + '<div class="form-group"><label>Nội dung request (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(f(log,'request_context','RequestExcerpt')||'—')+'</pre></div>'
       + '</div>'
-      + '<div class="form-group"><label>Response body (mode full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(log.response_body||'—')+'</pre></div>'
+      + '<div class="form-group"><label>Nội dung trả về (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(f(log,'response_body','ResponseExcerpt')||'—')+'</pre></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
         + '<button class="btn btn-secondary" onclick="redactLog('+logID+')">Xoá nội dung nhạy cảm</button>'
         + '<button class="btn btn-danger" onclick="deleteOneLog('+logID+')">Xoá dòng log</button>'
