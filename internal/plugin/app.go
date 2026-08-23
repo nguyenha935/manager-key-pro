@@ -91,6 +91,21 @@ func Boot(cfg Config) (*App, error) {
 	if errDefaults := db.Settings().InitDefaults(); errDefaults != nil {
 		log.Printf("[mkp] init settings: %v", errDefaults)
 	}
+	// Lựa chọn admin đã lưu trong panel thắng config.yaml: panel là nơi đổi
+	// được không cần restart, nên nó cũng phải là nơi lựa chọn SỐNG QUA restart.
+	// config.yaml còn lại vai trò giá trị khởi tạo cho lần chạy đầu.
+	if stored := strings.TrimSpace(db.Settings().Get(store.SettingTunnelMode)); stored != "" {
+		switch stored {
+		case portal.TunnelOff, portal.TunnelQuick, portal.TunnelNamed:
+			cfg.TunnelMode = stored
+		}
+	}
+	if stored := strings.TrimSpace(db.Settings().Get(store.SettingPortalPublicURL)); stored != "" {
+		cfg.PortalPublicURL = stored
+	}
+	if stored := strings.TrimSpace(db.Settings().Get(store.SettingPortalPath)); stored != "" {
+		cfg.PortalPath = normalizePortalPath(stored)
+	}
 	if errSeed := billing.SeedPricing(db); errSeed != nil {
 		log.Printf("[mkp] seed pricing: %v", errSeed)
 	}
@@ -194,13 +209,18 @@ func Boot(cfg Config) (*App, error) {
 	return a, nil
 }
 
-// publicURL is the address to hand a user right now.
+// publicURL is the address to hand a user right now — theo ĐÚNG chế độ admin
+// đang chọn. Một domain còn sót trong config.yaml không được thắng lựa chọn
+// "native" hay "quick": panel sẽ hiện link mà user không vào được bằng đường đó.
 func (a *App) publicURL() string {
 	declared := a.portalCfg.PortalPublicURL
 	if declared == "" {
 		declared = a.portalCfg.PortalBaseURL
 	}
-	return portal.PublicURL(declared, a.tunnel.URL(),
+	// Mode rỗng được truyền NGUYÊN VẸN: resolveMode phân biệt "chưa ai chọn"
+	// (suy ra từ domain đã khai) với "chọn native". Đổi nó thành off ở đây là
+	// làm mất phân biệt đó và phá các cài đặt chỉ khai portal_public_url.
+	return portal.PublicURLForMode(a.portalCfg.TunnelMode, declared, a.tunnel.URL(),
 		a.portalCfg.PortalListen, a.portalCfg.PortalPath)
 }
 

@@ -234,3 +234,58 @@ func PublicURL(configured, tunnelURL, listen, path string) string {
 	}
 	return base + strings.TrimRight(path, "/")
 }
+
+// resolveMode phân biệt "chưa chọn" với "chọn native".
+//
+// Chuỗi rỗng nghĩa là chưa ai chọn: cài đặt cũ chỉ khai portal_public_url trong
+// config.yaml và trông đợi domain đó được dùng — suy ra là named. Còn "off" là
+// admin CHỦ ĐỘNG chọn native, khi đó domain còn sót trong file không được thắng.
+func resolveMode(mode, configured string) string {
+	if strings.TrimSpace(mode) != "" {
+		return mode
+	}
+	if strings.TrimSpace(configured) != "" {
+		return TunnelNamed
+	}
+	return TunnelOff
+}
+
+// PublicURLForMode is PublicURL với CHẾ ĐỘ là quyết định, không phải thứ tự tin
+// cậy. Đây mới là điều admin trông đợi: chọn "native" thì link phải là địa chỉ
+// cổng plugin, dù portal_public_url còn sót trong config.yaml; chọn "quick" thì
+// là link tunnel; chỉ "named" mới dùng domain admin khai.
+//
+// Trước đây mọi chế độ đều gọi PublicURL, nên một domain cũ trong file cấu hình
+// luôn thắng và bảng điều khiển hiện "domain admin đặt" ngay khi đang chọn
+// native — đúng lỗi Cậu gặp.
+func PublicURLForMode(mode, configured, tunnelURL, listen, path string) string {
+	switch resolveMode(mode, configured) {
+	case TunnelNamed:
+		return PublicURL(configured, "", listen, path)
+	case TunnelQuick:
+		// Tunnel chưa in URL thì rơi về listener để admin thấy cần làm gì, chứ
+		// không mượn domain của chế độ khác.
+		return PublicURL("", tunnelURL, listen, path)
+	default: // TunnelOff — native
+		return PublicURL("", "", listen, path)
+	}
+}
+
+// SourceForMode nói cho panel biết địa chỉ đang lấy từ đâu, cùng logic với
+// PublicURLForMode để hai chỗ không thể lệch nhau.
+func SourceForMode(mode, configured, tunnelURL string) string {
+	switch resolveMode(mode, configured) {
+	case TunnelNamed:
+		if strings.TrimSpace(configured) != "" {
+			return "configured"
+		}
+		return "listen"
+	case TunnelQuick:
+		if strings.TrimSpace(tunnelURL) != "" {
+			return "tunnel"
+		}
+		return "listen"
+	default:
+		return "listen"
+	}
+}

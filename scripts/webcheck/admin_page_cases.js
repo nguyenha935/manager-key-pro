@@ -34,7 +34,7 @@ const portalCases = [
     public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'off',
     settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'off'},
     tunnel: {running: false, url: '', error: ''}},
-    want: ['badge-warn', 'chưa cấu hình gì']},
+    want: ['badge-warn', 'địa chỉ cổng plugin']},
   {name: 'portal: quick selected but tunnel down', status: {enabled: true, listen: ':8788', path: '/user',
     public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'quick',
     settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'quick'},
@@ -43,6 +43,17 @@ const portalCases = [
   {name: 'portal: switched off', status: {enabled: false, listen: '', path: '', public_url: '',
     source: 'listen', tunnel_mode: 'off', tunnel: {running: false, url: '', error: ''}},
     want: ['portal_listen'], reject: []},
+  // Lỗi thật đã gặp: config.yaml còn portal_public_url nhưng admin chọn native.
+  // Link trên cùng phải là địa chỉ cổng plugin, KHÔNG được là domain kia.
+  {name: 'portal: native chosen while a domain is still declared',
+    status: {enabled: true, listen: '127.0.0.1:8788', path: '/user',
+      public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'off',
+      declared_url: 'https://api.nguyenthanhha.com',
+      native_url: 'http://localhost:8788/user',
+      settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'off'},
+      tunnel: {running: false, url: '', error: ''}},
+    want: ['localhost:8788/user', 'địa chỉ cổng plugin'],
+    reject: ['>https://api.nguyenthanhha.com/user<']},
 ];
 
 /* ===== Plan chain fixtures ===== */

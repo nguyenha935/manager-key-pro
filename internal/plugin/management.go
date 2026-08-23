@@ -75,6 +75,7 @@ func managementRegister() ([]byte, error) {
 			// Credential/provider list read from the HOST itself (host.auth.list),
 			// not from files or from traffic we happened to observe.
 			route("GET", "/cpa/auths"), route("POST", "/cpa/sync"),
+			route("GET", "/cpa/models"),
 			// Quota analytics: every dimension, over a chosen range.
 			route("GET", "/usage/analytics"),
 			// Logs & audit
@@ -236,6 +237,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtCPAAuths()
 	case method == "POST" && path == "/cpa/sync":
 		return mgmtCPASync()
+	case method == "GET" && path == "/cpa/models":
+		return mgmtCPAModels()
 	case method == "GET" && path == "/usage/analytics":
 		return mgmtUsageAnalytics(req)
 
@@ -1850,13 +1853,10 @@ func mgmtPortalStatus() ([]byte, error) {
 	tunnel := app.tunnel.Status()
 	tunnelURL, _ := tunnel["url"].(string)
 
-	source := "listen"
-	switch {
-	case declared != "":
-		source = "configured"
-	case tunnelURL != "":
-		source = "tunnel"
-	}
+	// Cùng một hàm quyết định cả địa chỉ và nguồn của nó, nên panel không thể
+	// hiện "domain admin đặt" bên cạnh một link listener. Mode rỗng giữ nguyên:
+	// resolveMode trong portal xử lý trường hợp "chưa ai chọn".
+	source := portal.SourceForMode(cfg.TunnelMode, declared, tunnelURL)
 
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"enabled":     cfg.PortalListen != "",
@@ -1874,6 +1874,11 @@ func mgmtPortalStatus() ([]byte, error) {
 			"portal_public_url": app.db.Settings().Get(store.SettingPortalPublicURL),
 			"tunnel_mode":       app.db.Settings().Get(store.SettingTunnelMode),
 		},
+		// Domain admin đã khai ở đâu đó (settings row hoặc config.yaml) — chỉ để
+		// mồi sẵn ô nhập khi chọn "named". KHÔNG dùng làm địa chỉ đang hoạt động:
+		// địa chỉ đó do chế độ quyết định (public_url ở trên).
+		"declared_url": declared,
+		"native_url":   portal.PublicURL("", "", cfg.PortalListen, cfg.PortalPath),
 	})
 }
 
