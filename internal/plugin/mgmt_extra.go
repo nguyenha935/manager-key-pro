@@ -55,6 +55,14 @@ func mgmtUpdateKey(body []byte) ([]byte, error) {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRename.Error()})
 		}
 	}
+	if in.UserID != nil && strings.TrimSpace(*in.UserID) == "" {
+		// Bỏ trống owner = trả key về user hệ thống (key không thuộc ai nữa).
+		sys, errSys := EnsureSystemUser(app.db)
+		if errSys != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSys.Error()})
+		}
+		*in.UserID = sys.ID
+	}
 	if in.UserID != nil && *in.UserID != k.UserID {
 		// Transfer to another user; block while a reservation is open.
 		var open int

@@ -104,12 +104,14 @@ func SyncHostAuths(db *store.DB) (int, error) {
 		return 0, errList
 	}
 	count := 0
+	hostIDs := map[string]bool{}
 	for _, entry := range entries {
 		id := authRefID(entry)
 		provider := authProvider(entry)
 		if id == "" || provider == "" {
 			continue
 		}
+		hostIDs[id] = true
 		if errUpsert := db.UpstreamAccounts().Upsert(store.UpstreamAccount{
 			ID:          id,
 			Provider:    provider,
@@ -120,6 +122,19 @@ func SyncHostAuths(db *store.DB) (int, error) {
 			continue
 		}
 		count++
+	}
+	// Hàng catalog host không liệt kê (đổi tên file OAuth, credential đã gỡ,
+	// hoặc id suy đoán thời cũ như config-claude-0): đánh dấu stale. Không xoá
+	// cứng — bindings và usage_records cũ có thể vẫn trỏ tới.
+	if accounts, errList := db.UpstreamAccounts().List(); errList == nil {
+		for _, acc := range accounts {
+			if hostIDs[acc.ID] || acc.Status == "stale" {
+				continue
+			}
+			_ = db.UpstreamAccounts().Upsert(store.UpstreamAccount{
+				ID: acc.ID, Provider: acc.Provider, Source: acc.Source, Status: "stale",
+			})
+		}
 	}
 	return count, nil
 }
