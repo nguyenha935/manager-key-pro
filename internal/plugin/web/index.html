@@ -666,7 +666,8 @@ async function renderDashboard(){
     + '<div class="hero-copy">'
       + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token đã dùng'
         + '<span class="hero-period'+(live?' live':'')+'" style="color:'+(live?'var(--viz-success)':'var(--text-quaternary)')+'">.</span></h1>'
-      + '<p class="hero-meta">Tổng nạp ví '+fmtMicro(revenue)+' · đã trừ '+fmtMicro(spent)
+      + '<p class="hero-meta">'+fmtInt(s.total_requests)+' request đã gọi · đã nạp '+fmtMicro(revenue)
+        + ' · đã trừ '+fmtMicro(spent)
         + ' · <strong>credit đang nợ user: '+fmtMicro(Math.max(0, revenue-spent))+'</strong></p>'
       + '<p class="hero-meta muted" style="opacity:.75">v0.5.0 · '+fmtInt(s.active_keys)+' keys hoạt động · '+fmtInt(s.total_users)+' người dùng</p>'
       + '<div class="hero-actions">'
