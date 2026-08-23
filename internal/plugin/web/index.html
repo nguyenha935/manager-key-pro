@@ -713,6 +713,20 @@ async function renderDashboard(){
   setTimeout(() => { uaLoad(); refreshRecentRequests(); liveEvery(3000, refreshRecentRequests); }, 0);
 }
 
+/* usageAnalyticsSection: vỏ của khối Lượng dùng. Nội dung do uaLoad() vẽ vào
+ * #ua-host sau khi trang đã vào DOM — tách ra để lần đổi mốc/đổi chiều sau đó
+ * chỉ vẽ lại một khối, không phải cả trang tổng quan.
+ */
+async function usageAnalyticsSection(){
+  return '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Lượng dùng</span>'
+      + '<h2 class="section-title">Tổng hợp mọi loại hạn mức đã dùng</h2>'
+      + '<p class="section-desc">Chọn khoảng thời gian, chọn đại lượng (token / request / credit), '
+      + 'và xem theo model, theo key của user, theo nhà cung cấp hoặc theo từng key của nhà cung cấp.</p></div>'
+    + '<div id="ua-host"><div class="panel"><p class="note">Đang tính…</p></div></div>'
+  + '</div>';
+}
+
 /* ===== Khối LƯỢNG DÙNG: tổng hợp mọi loại quota =====
  * Một endpoint (/usage/analytics) trả đủ: dãy cột theo thời gian, tổng ba đại
  * lượng (token / request / credit), bảng nhóm theo model / key user /
@@ -1308,25 +1322,36 @@ async function renderKeyPage(){
   // bộ ô tick. Nguồn danh sách là /cpa/auths — danh sách credential CHÍNH CPA
   // trả về (host.auth.list), không phải catalog suy đoán từ file/traffic: chọn
   // "provider" ở đây phải trùng khớp với provider mà CPA gán khi route request.
-  const [userPick, cpaData] = await Promise.all([
-    pickerOptions('/users'), apiGet('/cpa/auths').catch(() => null),
+  const [userPick, cpaData, cpaModels] = await Promise.all([
+    pickerOptions('/users'),
+    apiGet('/cpa/auths').catch(() => null),
+    apiGet('/cpa/models').catch(() => null),
   ]);
   const cpaAuths = (cpaData && cpaData.auths) || [];
-  // Model picker: hợp model của mọi credential host đang có (kèm provider để
-  // admin biết model này phục vụ bởi ai).
-  const _modelSeen = new Set();
-  const modelOpts = [];
-  cpaAuths.forEach(a => (a.models||[]).forEach(m => {
-    if (_modelSeen.has(m)) return;
-    _modelSeen.add(m);
-    modelOpts.push({v: m, l: m, sub: a.provider});
+  // Model picker: danh sách model host ĐANG PHỤC VỤ (/cpa/models đọc
+  // /v1/models của host). Không dùng models[] của upstream_accounts nữa: các
+  // account OAuth (antigravity) có mảng đó rỗng cho tới khi có traffic, nên
+  // toàn bộ model của chúng từng không hiện ra để chọn.
+  const modelOpts = ((cpaModels && cpaModels.models) || []).map(m => ({
+    v: m.model, l: m.model,
+    sub: (m.provider || m.owned_by || '') + (m.source === 'catalog' ? ' · chưa thấy host phục vụ' : ''),
   }));
-  modelOpts.sort((x,y) => x.v.localeCompare(y.v));
-  // Provider picker: đúng tên provider của credential thật, kèm số account.
-  const _provCount = {};
+  // Provider picker: đúng tên provider của credential thật, kèm số account và
+  // số model provider đó đang phục vụ.
+  const _provCount = {}, _provModels = {};
   cpaAuths.forEach(a => { _provCount[a.provider] = (_provCount[a.provider]||0)+1; });
-  const providerOpts = Object.keys(_provCount).sort().map(p => ({v: p, l: p, sub: _provCount[p]+' account'}));
+  ((cpaModels && cpaModels.models) || []).forEach(m => {
+    if (!m.provider) return;
+    _provModels[m.provider] = (_provModels[m.provider]||0)+1;
+  });
+  const providerOpts = Object.keys(_provCount).sort().map(p => ({
+    v: p, l: p,
+    sub: _provCount[p]+' account' + (_provModels[p] ? ' · '+_provModels[p]+' model' : ''),
+  }));
   const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
+  const modelSrcNote = (cpaModels && cpaModels.host_reachable)
+    ? fmtInt(cpaModels.served_count) + ' model host đang phục vụ'
+    : 'không đọc được /v1/models của host' + (cpaModels && cpaModels.host_error ? ': ' + esc(cpaModels.host_error) : '');
   const settingsPanel = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Cài đặt</span><h2 class="section-title">Thông tin & giới hạn của key</h2></div>'
     + '<div class="panel" style="padding:16px">'
@@ -1341,9 +1366,9 @@ async function renderKeyPage(){
       + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
         + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói được trừ vào số dư ví của user sở hữu key.</div></div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Models cho phép <span class="muted" style="font-weight:400">(danh sách model CPA đang phục vụ)</span></label>'
+        + '<div class="form-group"><label>Models cho phép <span class="muted" style="font-weight:400">('+modelSrcNote+')</span></label>'
           + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
-          + '<div class="hint">Bỏ trống = cho mọi model. Danh sách lấy từ các account/OAuth CPA đang có; model nào CPA không phục vụ thì chọn cũng vô ích.</div></div>'
+          + '<div class="hint">Bỏ trống = cho mọi model. Danh sách này là model CPA thực sự phục vụ (đọc <span class="mono">/v1/models</span> của host), nên chọn xong là chặn/cho đúng model có thật.</div></div>'
         + '<div class="form-group"><label>Providers cho phép <span class="muted" style="font-weight:400">(tên provider thật của account CPA)</span></label>'
           + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
           + '<div class="hint">Bỏ trống = cho mọi provider. Tên ở đây khớp chính xác provider CPA gán khi chọn credential (claude, codex, gemini, antigravity, openai-compatibility…).</div></div>'
@@ -2596,18 +2621,21 @@ async function sysPortalPanel(){
   }
   const settings = st.settings || {};
   const savedMode = settings.tunnel_mode || st.tunnel_mode || 'off';
-  const savedURL = settings.portal_public_url || '';
+  // Ô domain mồi từ declared_url: settings row có thể trống trong khi
+  // config.yaml vẫn khai domain, và admin cần thấy giá trị đang có.
+  const savedURL = settings.portal_public_url || st.declared_url || '';
   const tunnel = st.tunnel || {};
   const tunnelURL = tunnel.url || '';
-  const nativeURL = st.listen && st.listen.indexOf(':') >= 0
-    ? 'http://' + (location.hostname || 'server-ip') + ':' + st.listen.split(':').pop() + (st.path || '/user')
-    : '';
+  const nativeURL = st.native_url || '';
 
-  // Link đang hoạt động: đúng thứ tự ưu tiên server dùng (configured > tunnel > listen).
+  // Link đang hoạt động: server đã tính THEO CHẾ ĐỘ đang chọn, panel chỉ hiện
+  // lại. Trước đây panel tự suy ra nên chọn native mà vẫn khoe domain admin.
   const activeURL = st.public_url || '';
   const activeSrc = st.source === 'configured' ? 'domain admin đặt'
     : st.source === 'tunnel' ? 'tunnel free đang chạy'
-    : 'địa chỉ listener (chưa cấu hình gì)';
+    : savedMode === 'named' ? 'chưa điền domain — đang tạm dùng địa chỉ cổng plugin'
+    : savedMode === 'quick' ? 'tunnel chưa bật — đang tạm dùng địa chỉ cổng plugin'
+    : 'địa chỉ cổng plugin (chỉ trong mạng nội bộ)';
 
   const row = (value, title, desc, extraHTML) =>
     '<label class="linkmode-row'+(savedMode===value?' on':'')+'">'
