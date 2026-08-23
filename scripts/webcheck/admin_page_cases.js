@@ -305,6 +305,61 @@ const keyPageState = {
   } finally { global.fetch = savedGet; }
 }
 
+// Trang tổng quan: render thật với fixture. Đây là bài học từ lỗi
+// "usageAnalyticsSection is not defined" — trang này trước đây không nằm trong
+// harness, nên một hàm thiếu chỉ vỡ trên máy người dùng.
+{
+  const savedFetch = global.fetch;
+  const answer = (path) => {
+    if (path.endsWith('/stats')) return {
+      total_cost_micro: 5000000, total_requests: 20, active_keys: 4, total_users: 3,
+      pending_users: 1, revenue_micro: 9000000, paid_orders: 2, total_tokens: 123456,
+    };
+    if (path.includes('/usage/analytics')) return {
+      range: '1d', range_label: '1 ngày', metric: 'token', group: 'model',
+      group_label: 'Model', from: 1, to: 2, bucket_ms: 3600000,
+      ranges: [{key: '1h', label: '1 giờ'}, {key: '1d', label: '1 ngày'}],
+      buckets: [{start: 1787000000000, requests: 3, tokens: 900, credit: 120, input_tokens: 600, output_tokens: 300, failed: 0}],
+      rows: [{key: 'claude-fable-5', label: 'claude-fable-5', sub: 'claude', requests: 3,
+              tokens: 900, input_tokens: 600, output_tokens: 300, credit: 120, failed: 0, last_used: 1787000000000}],
+      totals: {requests: 3, tokens: 900, input_tokens: 600, output_tokens: 300, credit: 120, failed: 0, groups: 1},
+      live: {now: 1787000000000, slots: [0, 1, 2], slot_ms: 3000, minute_total: 3,
+             providers: [{provider: 'claude', requests: 3, failed: 0, last_used: 1787000000000}],
+             inflight: 1, last_request: 1787000000000},
+      recent: [{model: 'claude-fable-5', input_tokens: 600, output_tokens: 300, cost: 120,
+                status: 'ok', billed: 1, created_at: 1787000000000}],
+    };
+    if (path.endsWith('/usage')) return {usage: []};
+    if (path.endsWith('/keys')) return {keys: [{id: 'k1', masked: 'sk***1234', prefix: 'sk', name: 'A',
+      user_id: 'u1', status: 'active', expires_at: -1, overflow_to_wallet: false}]};
+    if (path.includes('/pricing/unpriced')) return {models: [], count: 0};
+    return {};
+  };
+  global.fetch = (url) => {
+    const path = String(url);
+    const body = answer(path);
+    return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+  };
+  try {
+    const html = await renderDashboard();
+    // Hero phải là SỐ REQUEST (yêu cầu của Cậu: bỏ tổng nạp ví).
+    for (const needle of ['Request đã gọi', 'ua-host', 'rr-tbody', 'Request mới nhất',
+                          'Tổng hợp mọi loại hạn mức đã dùng']) {
+      if (!html.includes(needle)) throw new Error('dashboard missing ' + JSON.stringify(needle));
+    }
+    if (html.includes('Tổng nạp ví')) throw new Error('hero still shows Tổng nạp ví');
+    checks.push('dashboard renders hero + usage analytics shell + realtime table (' + html.length + ' chars)');
+
+    // Khối phân tích: vẽ được từ payload thật của /usage/analytics.
+    const uaHtml = uaBody(answer('/usage/analytics'));
+    for (const needle of ['claude-fable-5', 'req/phút', 'đang xử lý', 'Theo model', '1 ngày']) {
+      if (!uaHtml.includes(needle)) throw new Error('uaBody missing ' + JSON.stringify(needle));
+    }
+    if (/undefined|NaN/.test(uaHtml)) throw new Error('uaBody rendered undefined/NaN');
+    checks.push('uaBody renders buckets + rows + live from the real payload shape');
+  } finally { global.fetch = savedFetch; }
+}
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
