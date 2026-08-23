@@ -1,0 +1,281 @@
+package plugin
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Nguồn provider/model là CPA, không phải danh sách ngoài.
+//
+// Trước đây catalog chỉ được nuôi bằng scheduler.pick (chỉ thấy account khi đã
+// có traffic) và bằng cách đọc file config/auth-dir. Cả hai đều là suy đoán về
+// cái host đang có. host.auth.list là câu trả lời của CHÍNH host: mọi credential
+// nó đang route tới, kèm provider, trạng thái, và số thành công/thất bại.
+//
+// Panel đọc thêm /v0/management/auth-files/models cho danh sách model của từng
+// auth (registry của host), vì host callback không có method tương ứng.
+
+// hostAuthEntry là các field của pluginapi.HostAuthFileEntry mà plugin dùng.
+type hostAuthEntry struct {
+	ID            string `json:"id"`
+	AuthIndex     string `json:"auth_index"`
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Provider      string `json:"provider"`
+	Label         string `json:"label"`
+	Status        string `json:"status"`
+	StatusMessage string `json:"status_message"`
+	Disabled      bool   `json:"disabled"`
+	Unavailable   bool   `json:"unavailable"`
+	RuntimeOnly   bool   `json:"runtime_only"`
+	Source        string `json:"source"`
+	Email         string `json:"email"`
+	ProjectID     string `json:"project_id"`
+	AccountType   string `json:"account_type"`
+	Account       string `json:"account"`
+	Priority      int    `json:"priority"`
+	Success       int64  `json:"success"`
+	Failed        int64  `json:"failed"`
+}
+
+// fetchHostAuths asks the host for its live credential list.
+func fetchHostAuths() ([]hostAuthEntry, error) {
+	raw, errCall := hostRPC("host.auth.list", map[string]any{})
+	if errCall != nil {
+		return nil, errCall
+	}
+	var resp struct {
+		Files []hostAuthEntry `json:"files"`
+	}
+	if errUnmarshal := json.Unmarshal(raw, &resp); errUnmarshal != nil {
+		return nil, errUnmarshal
+	}
+	return resp.Files, nil
+}
+
+// authRefID is the identity the rest of the plugin uses for one credential: the
+// same string CPA hands the scheduler as candidate ID, so bindings and
+// usage_records.upstream_account line up with it.
+func authRefID(entry hostAuthEntry) string {
+	if id := strings.TrimSpace(entry.ID); id != "" {
+		return id
+	}
+	if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
+		return idx
+	}
+	return strings.TrimSpace(entry.Name)
+}
+
+func authProvider(entry hostAuthEntry) string {
+	if p := strings.TrimSpace(entry.Provider); p != "" {
+		return p
+	}
+	return strings.TrimSpace(entry.Type)
+}
+
+// authStatus collapses the host's three flags into one word the panel shows.
+// disabled and unavailable are separate booleans upstream; an operator only
+// needs to know whether this credential can serve right now, and why not.
+func authStatus(entry hostAuthEntry) string {
+	switch {
+	case entry.Disabled:
+		return "disabled"
+	case entry.Unavailable:
+		return "unavailable"
+	case strings.TrimSpace(entry.Status) != "":
+		return strings.TrimSpace(entry.Status)
+	default:
+		return "active"
+	}
+}
+
+// SyncHostAuths mirrors the host's credential list into upstream_accounts so the
+// pickers, bindings validation and analytics labels all resolve names even when
+// no request has been routed yet. Models stay whatever the catalog already knew:
+// the host callback does not carry them, and overwriting with an empty list
+// would erase what scheduler.pick observed.
+func SyncHostAuths(db *store.DB) (int, error) {
+	entries, errList := fetchHostAuths()
+	if errList != nil {
+		return 0, errList
+	}
+	count := 0
+	for _, entry := range entries {
+		id := authRefID(entry)
+		provider := authProvider(entry)
+		if id == "" || provider == "" {
+			continue
+		}
+		if errUpsert := db.UpstreamAccounts().Upsert(store.UpstreamAccount{
+			ID:          id,
+			Provider:    provider,
+			AccountType: strings.TrimSpace(entry.AccountType),
+			Source:      store.AccountSourceConfig,
+			Status:      authStatus(entry),
+		}); errUpsert != nil {
+			continue
+		}
+		count++
+	}
+	return count, nil
+}
+
+// mgmtCPAAuths serves GET /cpa/auths: the host's own credential list, enriched
+// with what the plugin knows about each one (base_url and observed models from
+// the catalog). This is what the pricing page and the key pickers read.
+func mgmtCPAAuths() ([]byte, error) {
+	type authView struct {
+		ID          string   `json:"id"`
+		Provider    string   `json:"provider"`
+		Label       string   `json:"label"`
+		Name        string   `json:"name"`
+		Status      string   `json:"status"`
+		StatusNote  string   `json:"status_note"`
+		AccountType string   `json:"account_type"`
+		Email       string   `json:"email"`
+		Source      string   `json:"source"`
+		BaseURL     string   `json:"base_url"`
+		Models      []string `json:"models"`
+		Success     int64    `json:"success"`
+		Failed      int64    `json:"failed"`
+		Priority    int      `json:"priority"`
+		FromHost    bool     `json:"from_host"`
+	}
+
+	// Catalog rows first: they carry base_url and the models actually observed.
+	catalogByID := map[string]store.UpstreamAccount{}
+	if accounts, errList := app.db.UpstreamAccounts().List(); errList == nil {
+		for _, acc := range accounts {
+			catalogByID[acc.ID] = acc
+		}
+	}
+
+	out := make([]authView, 0, len(catalogByID)+4)
+	seen := map[string]bool{}
+	hostErr := ""
+	entries, errHost := fetchHostAuths()
+	if errHost != nil {
+		hostErr = errHost.Error()
+	}
+	for _, entry := range entries {
+		id := authRefID(entry)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		acc := catalogByID[id]
+		label := strings.TrimSpace(entry.Label)
+		if label == "" {
+			label = strings.TrimSpace(entry.Email)
+		}
+		if label == "" {
+			label = strings.TrimSpace(entry.Name)
+		}
+		out = append(out, authView{
+			ID: id, Provider: authProvider(entry), Label: label,
+			Name: strings.TrimSpace(entry.Name), Status: authStatus(entry),
+			StatusNote:  strings.TrimSpace(entry.StatusMessage),
+			AccountType: strings.TrimSpace(entry.AccountType),
+			Email:       strings.TrimSpace(entry.Email),
+			Source:      strings.TrimSpace(entry.Source),
+			BaseURL:     acc.BaseURL, Models: acc.Models,
+			Success: entry.Success, Failed: entry.Failed,
+			Priority: entry.Priority, FromHost: true,
+		})
+	}
+	// Anything the catalog knows but the host did not report: a credential that
+	// was removed, or a host too old for the callback. It stays visible and
+	// marked, because bindings may still point at it.
+	for id, acc := range catalogByID {
+		if seen[id] {
+			continue
+		}
+		out = append(out, authView{
+			ID: id, Provider: acc.Provider, Label: id, Name: id,
+			Status: orText(acc.Status, "unknown"), AccountType: acc.AccountType,
+			Source: acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
+			FromHost: false,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Provider != out[j].Provider {
+			return out[i].Provider < out[j].Provider
+		}
+		return out[i].ID < out[j].ID
+	})
+
+	// Provider summary: how many credentials each provider has, and how many can
+	// serve right now. The pricing page's provider multiplier picker is built
+	// from this instead of a hand-typed name.
+	type providerView struct {
+		Provider string   `json:"provider"`
+		Accounts int      `json:"accounts"`
+		Ready    int      `json:"ready"`
+		Models   []string `json:"models"`
+	}
+	byProvider := map[string]*providerView{}
+	for _, v := range out {
+		pv := byProvider[v.Provider]
+		if pv == nil {
+			pv = &providerView{Provider: v.Provider}
+			byProvider[v.Provider] = pv
+		}
+		pv.Accounts++
+		if v.Status == "active" {
+			pv.Ready++
+		}
+		pv.Models = append(pv.Models, v.Models...)
+	}
+	providers := make([]providerView, 0, len(byProvider))
+	for _, pv := range byProvider {
+		pv.Models = dedupeSorted(pv.Models)
+		providers = append(providers, *pv)
+	}
+	sort.Slice(providers, func(i, j int) bool { return providers[i].Provider < providers[j].Provider })
+
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"auths":          out,
+		"providers":      providers,
+		"host_reachable": errHost == nil,
+		"host_error":     hostErr,
+	})
+}
+
+// mgmtCPASync re-reads the host credential list on demand: an operator who just
+// added an account in CPA should not have to restart anything to see it here.
+func mgmtCPASync() ([]byte, error) {
+	count, errSync := SyncHostAuths(app.db)
+	if errSync != nil {
+		return mgmtJSON(http.StatusBadGateway, map[string]any{
+			"error": "không đọc được danh sách credential của CPA: " + errSync.Error(),
+		})
+	}
+	audit("admin", "cpa.auth_sync", "", "", "{}")
+	return mgmtJSON(http.StatusOK, map[string]any{"synced": count})
+}
+
+func orText(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func dedupeSorted(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}

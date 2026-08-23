@@ -107,6 +107,17 @@ func Boot(cfg Config) (*App, error) {
 	// Seed the upstream-account catalog from the host config. Missing file or
 	// parse failure only warns — the scheduler.pick feed fills the catalog
 	// regardless, and boot must not depend on the host's file layout.
+	// Ask the host who it is routing to. This is the authoritative list — files
+	// and observed traffic are both approximations of it — so it runs first and
+	// the file imports below only fill in metadata the callback does not carry
+	// (base_url, declared models).
+	go func() {
+		if count, errSync := SyncHostAuths(db); errSync != nil {
+			log.Printf("[mkp] host auth list unavailable: %v", errSync)
+		} else {
+			log.Printf("[mkp] host credentials synced: %d", count)
+		}
+	}()
 	if cfg.CPAConfigPath != "" {
 		go func() {
 			if errImport := catalog.ImportFromCPAConfig(db, cfg.CPAConfigPath); errImport != nil {

@@ -1,0 +1,440 @@
+package plugin
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Analytics: mọi loại quota đã dùng, theo khoảng thời gian, theo chiều nhóm.
+//
+// Đây là nguồn duy nhất cho khối "Lượng dùng" ở trang tổng quan. Ba đại lượng
+// (token / request / credit) được tính TRONG CÙNG một lần quét, vì admin đổi
+// đại lượng liên tục và không có lý do gì bắt DB quét lại ba lần.
+//
+// Chỉ đọc usage_records — bảng ghi thật sau khi CPA trả kết quả — nên số ở đây
+// khớp với số tiền đã trừ, không phải ước lượng lúc giữ chỗ.
+
+// analyticsRange mô tả một khoảng thời gian chọn được trên UI.
+type analyticsRange struct {
+	Key     string // 1h, 5h, 10h, 1d, 7d, 30d, 60d, 90d
+	Label   string
+	Hours   int64
+	BucketM int64 // độ rộng một cột, phút
+}
+
+// analyticsRanges là đúng tám mốc Cậu yêu cầu, theo thứ tự hiện trên UI.
+var analyticsRanges = []analyticsRange{
+	{"1h", "1 giờ", 1, 5},
+	{"5h", "5 giờ", 5, 15},
+	{"10h", "10 giờ", 10, 30},
+	{"1d", "1 ngày", 24, 60},
+	{"7d", "7 ngày", 24 * 7, 360},
+	{"30d", "30 ngày", 24 * 30, 1440},
+	{"60d", "60 ngày", 24 * 60, 1440},
+	{"90d", "90 ngày", 24 * 90, 1440},
+}
+
+func rangeByKey(key string) analyticsRange {
+	for _, r := range analyticsRanges {
+		if r.Key == key {
+			return r
+		}
+	}
+	return analyticsRanges[3] // 1d
+}
+
+// groupExpr trả về (biểu thức SQL nhóm, nhãn cột). Chiều nhóm là whitelist:
+// chuỗi từ query không bao giờ được ghép thẳng vào SQL.
+func groupExpr(group string) (string, string, bool) {
+	switch group {
+	case "model":
+		return `COALESCE(NULLIF(u.model,''), NULLIF(u.requested_name,''), '(không rõ)')`, "Model", true
+	case "provider":
+		return `COALESCE(NULLIF(u.provider,''), '(không rõ)')`, "Nhà cung cấp", true
+	case "provider_key":
+		// Key/OAuth của nhà cung cấp: đúng auth CPA đã chọn để gọi.
+		return `COALESCE(NULLIF(u.upstream_account,''), '(không rõ)')`, "Key nhà cung cấp", true
+	case "user_key":
+		return `u.key_id`, "Key của user", true
+	case "user":
+		return `u.user_id`, "User", true
+	default:
+		return "", "", false
+	}
+}
+
+// mgmtUsageAnalytics phục vụ GET /usage/analytics.
+func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
+	rng := rangeByKey(queryVal(req, "range"))
+	group := queryVal(req, "group")
+	if group == "" {
+		group = "model"
+	}
+	expr, groupLabel, okGroup := groupExpr(group)
+	if !okGroup {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "group phải là model | provider | provider_key | user_key | user",
+		})
+	}
+	metric := queryVal(req, "metric")
+	switch metric {
+	case "", "token":
+		metric = "token"
+	case "request", "credit":
+	default:
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "metric phải là token | request | credit",
+		})
+	}
+
+	now := store.Now()
+	from := now - rng.Hours*3600_000
+	bucketMs := rng.BucketM * 60_000
+
+	// Lọc thêm: một key, một user, một provider — cùng bộ lọc cho cả cột và bảng.
+	where := []string{"u.created_at >= ?", "u.created_at <= ?"}
+	args := []any{from, now}
+	if v := queryVal(req, "key_id"); v != "" {
+		where = append(where, "u.key_id = ?")
+		args = append(args, v)
+	}
+	if v := queryVal(req, "user_id"); v != "" {
+		where = append(where, "u.user_id = ?")
+		args = append(args, v)
+	}
+	if v := queryVal(req, "provider"); v != "" {
+		where = append(where, "u.provider = ?")
+		args = append(args, v)
+	}
+	if v := queryVal(req, "model"); v != "" {
+		where = append(where, "(u.model = ? OR u.requested_name = ?)")
+		args = append(args, v, v)
+	}
+	if v := queryVal(req, "upstream_account"); v != "" {
+		where = append(where, "u.upstream_account = ?")
+		args = append(args, v)
+	}
+	cond := strings.Join(where, " AND ")
+
+	buckets, errBuckets := analyticsBuckets(cond, args, from, now, bucketMs)
+	if errBuckets != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errBuckets.Error()})
+	}
+	rows, totals, errRows := analyticsGroupRows(expr, group, cond, args)
+	if errRows != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRows.Error()})
+	}
+	live, errLive := analyticsLive(now)
+	if errLive != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errLive.Error()})
+	}
+
+	recent := []map[string]any{}
+	// 20 request gần nhất trong khoảng — nguồn cho bảng "Request mới nhất"
+	// (realtime kiểu 9Router: poll vài giây một lần, không cần SSE).
+	recRows, errRec := app.db.SQL().Query(`
+		SELECT COALESCE(NULLIF(model,''), NULLIF(requested_name,''), '(không rõ)'),
+			input_tokens, output_tokens, cost, status, billed, created_at
+		FROM usage_records WHERE created_at >= ? AND created_at <= ?
+		ORDER BY created_at DESC LIMIT 20`, from, now)
+	if errRec == nil {
+		for recRows.Next() {
+			var model, status string
+			var inTok, outTok, cost, billed int64
+			var createdAt int64
+			if errScan := recRows.Scan(&model, &inTok, &outTok, &cost, &status, &billed, &createdAt); errScan == nil {
+				recent = append(recent, map[string]any{
+					"model": model, "input_tokens": inTok, "output_tokens": outTok,
+					"cost": cost, "status": status, "billed": billed, "created_at": createdAt,
+				})
+			}
+		}
+		_ = recRows.Close()
+	}
+
+	rangeOpts := make([]map[string]any, 0, len(analyticsRanges))
+	for _, r := range analyticsRanges {
+		rangeOpts = append(rangeOpts, map[string]any{"key": r.Key, "label": r.Label})
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"range":       rng.Key,
+		"range_label": rng.Label,
+		"ranges":      rangeOpts,
+		"metric":      metric,
+		"group":       group,
+		"group_label": groupLabel,
+		"from":        from,
+		"to":          now,
+		"bucket_ms":   bucketMs,
+		"buckets":     buckets,
+		"rows":        rows,
+		"totals":      totals,
+		"live":        live,
+		"recent":      recent,
+	})
+}
+
+// analyticsBucket là một cột trên biểu đồ: cả ba đại lượng cùng lúc.
+type analyticsBucket struct {
+	Start    int64 `json:"start"`
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	Credit   int64 `json:"credit"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Failed   int64 `json:"failed"`
+}
+
+// analyticsBuckets trả về dãy cột LIÊN TỤC: giờ không có request vẫn là một cột
+// bằng 0. Nếu bỏ cột rỗng, biểu đồ sẽ nén thời gian lại và đọc sai nhịp traffic.
+func analyticsBuckets(cond string, args []any, from, to, bucketMs int64) ([]analyticsBucket, error) {
+	count := int((to-from)/bucketMs) + 1
+	if count < 1 {
+		count = 1
+	}
+	if count > 400 {
+		count = 400
+	}
+	out := make([]analyticsBucket, count)
+	for i := range out {
+		out[i].Start = from + int64(i)*bucketMs
+	}
+	q := `SELECT ((u.created_at - ?) / ?) AS b,
+			COUNT(1),
+			COALESCE(SUM(u.input_tokens + u.output_tokens),0),
+			COALESCE(SUM(u.input_tokens),0),
+			COALESCE(SUM(u.output_tokens),0),
+			COALESCE(SUM(u.cost),0),
+			COALESCE(SUM(CASE WHEN u.status <> 'ok' THEN 1 ELSE 0 END),0)
+		FROM usage_records u WHERE ` + cond + ` GROUP BY b ORDER BY b`
+	qArgs := append([]any{from, bucketMs}, args...)
+	rows, errQuery := app.db.SQL().Query(q, qArgs...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("analytics buckets: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var idx int64
+		var reqs, tokens, inTok, outTok, credit, failed int64
+		if errScan := rows.Scan(&idx, &reqs, &tokens, &inTok, &outTok, &credit, &failed); errScan != nil {
+			return nil, fmt.Errorf("scan analytics bucket: %w", errScan)
+		}
+		if idx < 0 || int(idx) >= len(out) {
+			continue
+		}
+		out[idx].Requests = reqs
+		out[idx].Tokens = tokens
+		out[idx].InTok = inTok
+		out[idx].OutTok = outTok
+		out[idx].Credit = credit
+		out[idx].Failed = failed
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate analytics buckets: %w", errRows)
+	}
+	return out, nil
+}
+
+// analyticsRow là một dòng của bảng nhóm.
+type analyticsRow struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Sub      string `json:"sub"`
+	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
+	InTok    int64  `json:"input_tokens"`
+	OutTok   int64  `json:"output_tokens"`
+	Credit   int64  `json:"credit"`
+	Failed   int64  `json:"failed"`
+	LastUsed int64  `json:"last_used"`
+}
+
+// analyticsTotals là tổng của cả khoảng, dùng cho phần trăm từng dòng.
+type analyticsTotals struct {
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Credit   int64 `json:"credit"`
+	Failed   int64 `json:"failed"`
+	Groups   int   `json:"groups"`
+}
+
+func analyticsGroupRows(expr, group, cond string, args []any) ([]analyticsRow, analyticsTotals, error) {
+	var totals analyticsTotals
+	q := `SELECT ` + expr + ` AS g,
+			COUNT(1),
+			COALESCE(SUM(u.input_tokens + u.output_tokens),0),
+			COALESCE(SUM(u.input_tokens),0),
+			COALESCE(SUM(u.output_tokens),0),
+			COALESCE(SUM(u.cost),0),
+			COALESCE(SUM(CASE WHEN u.status <> 'ok' THEN 1 ELSE 0 END),0),
+			MAX(u.created_at)
+		FROM usage_records u WHERE ` + cond + `
+		GROUP BY g ORDER BY 2 DESC LIMIT 200`
+	rows, errQuery := app.db.SQL().Query(q, args...)
+	if errQuery != nil {
+		return nil, totals, fmt.Errorf("analytics rows: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]analyticsRow, 0, 32)
+	for rows.Next() {
+		var r analyticsRow
+		var last sql.NullInt64
+		if errScan := rows.Scan(&r.Key, &r.Requests, &r.Tokens, &r.InTok, &r.OutTok,
+			&r.Credit, &r.Failed, &last); errScan != nil {
+			return nil, totals, fmt.Errorf("scan analytics row: %w", errScan)
+		}
+		r.LastUsed = last.Int64
+		r.Label, r.Sub = analyticsLabel(group, r.Key)
+		out = append(out, r)
+		totals.Requests += r.Requests
+		totals.Tokens += r.Tokens
+		totals.InTok += r.InTok
+		totals.OutTok += r.OutTok
+		totals.Credit += r.Credit
+		totals.Failed += r.Failed
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, totals, fmt.Errorf("iterate analytics rows: %w", errRows)
+	}
+	totals.Groups = len(out)
+	return out, totals, nil
+}
+
+// analyticsLabel biến id thô thành tên người đọc được. Key hiện dạng masked
+// (không bao giờ là plaintext), user hiện username, account nhà cung cấp hiện
+// kèm base_url để phân biệt hai key cùng provider.
+func analyticsLabel(group, key string) (string, string) {
+	switch group {
+	case "user_key":
+		var masked, name, username string
+		errRow := app.db.SQL().QueryRow(`
+			SELECT COALESCE(k.last4,''), COALESCE(k.name,''), COALESCE(us.username,'')
+			FROM keys k LEFT JOIN users us ON us.id = k.user_id
+			WHERE k.id = ?`, key).Scan(&masked, &name, &username)
+		if errRow != nil {
+			return shortID(key), "key đã xoá"
+		}
+		label := name
+		if label == "" {
+			label = shortID(key)
+		}
+		sub := username
+		if masked != "" {
+			sub = strings.TrimSpace(sub + " · sk…" + masked)
+		}
+		return label, sub
+	case "user":
+		var username string
+		if errRow := app.db.SQL().QueryRow(`SELECT username FROM users WHERE id = ?`, key).
+			Scan(&username); errRow != nil || username == "" {
+			return shortID(key), "user đã xoá"
+		}
+		return username, shortID(key)
+	case "provider_key":
+		var provider, baseURL string
+		if errRow := app.db.SQL().QueryRow(`
+			SELECT provider, COALESCE(base_url,'') FROM upstream_accounts WHERE id = ? LIMIT 1`, key).
+			Scan(&provider, &baseURL); errRow == nil {
+			return key, strings.TrimSpace(provider + " " + baseURL)
+		}
+		return key, ""
+	default:
+		return key, ""
+	}
+}
+
+func shortID(id string) string {
+	if len(id) <= 12 {
+		return id
+	}
+	return id[:12] + "…"
+}
+
+// analyticsLive là phần "đang chạy": nhịp 60 giây gần nhất và các nhà cung cấp
+// vừa phục vụ. Plugin không có SSE, nên UI poll — nhưng số liệu vẫn là thật.
+func analyticsLive(now int64) (map[string]any, error) {
+	const minute = 60_000
+	// 20 ô, mỗi ô 3 giây: đủ mịn để thấy nhịp mà vẫn là một query.
+	slots := make([]int64, 20)
+	rows, errQuery := app.db.SQL().Query(`
+		SELECT ((? - created_at) / 3000) AS s, COUNT(1)
+		FROM usage_records WHERE created_at > ? GROUP BY s`, now, now-minute)
+	if errQuery != nil {
+		return nil, fmt.Errorf("live slots: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var slot, count int64
+		if errScan := rows.Scan(&slot, &count); errScan != nil {
+			return nil, fmt.Errorf("scan live slot: %w", errScan)
+		}
+		if slot >= 0 && int(slot) < len(slots) {
+			// slot 0 là mới nhất; đảo lại để mảng chạy từ cũ → mới.
+			slots[len(slots)-1-int(slot)] = count
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate live slots: %w", errRows)
+	}
+
+	type provLive struct {
+		Provider string `json:"provider"`
+		Requests int64  `json:"requests"`
+		Failed   int64  `json:"failed"`
+		LastUsed int64  `json:"last_used"`
+	}
+	provRows, errProv := app.db.SQL().Query(`
+		SELECT COALESCE(NULLIF(provider,''),'(không rõ)'), COUNT(1),
+			COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END),0), MAX(created_at)
+		FROM usage_records WHERE created_at > ?
+		GROUP BY 1 ORDER BY 2 DESC`, now-5*minute)
+	if errProv != nil {
+		return nil, fmt.Errorf("live providers: %w", errProv)
+	}
+	defer func() { _ = provRows.Close() }()
+	provs := make([]provLive, 0, 8)
+	for provRows.Next() {
+		var p provLive
+		var last sql.NullInt64
+		if errScan := provRows.Scan(&p.Provider, &p.Requests, &p.Failed, &last); errScan != nil {
+			return nil, fmt.Errorf("scan live provider: %w", errScan)
+		}
+		p.LastUsed = last.Int64
+		provs = append(provs, p)
+	}
+	if errRows := provRows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate live providers: %w", errRows)
+	}
+
+	// Giữ chỗ còn 'open' = request ĐANG chạy. Đây là con số "đang kết nối" thật
+	// sự: reservation mở lúc intercept_before và đóng ở request.complete.
+	var inflight int64
+	_ = app.db.SQL().QueryRow(
+		`SELECT COUNT(1) FROM reservations WHERE status = 'open'`).Scan(&inflight)
+	var lastAt sql.NullInt64
+	_ = app.db.SQL().QueryRow(`SELECT MAX(created_at) FROM usage_records`).Scan(&lastAt)
+
+	return map[string]any{
+		"now":          now,
+		"slots":        slots,
+		"slot_ms":      3000,
+		"minute_total": sumInt64(slots),
+		"providers":    provs,
+		"inflight":     inflight,
+		"last_request": lastAt.Int64,
+	}, nil
+}
+
+func sumInt64(in []int64) int64 {
+	var total int64
+	for _, v := range in {
+		total += v
+	}
+	return total
+}
