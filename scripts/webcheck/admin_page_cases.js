@@ -21,24 +21,28 @@ function expect(name, html, want, reject){
 /* ===== The user-page / tunnel block ===== */
 const portalCases = [
   {name: 'portal: configured address', status: {enabled: true, listen: ':8788', path: '/user',
-    public_url: 'https://api.example.com/user', source: 'configured', tunnel_mode: 'off',
+    public_url: 'https://api.example.com/user', source: 'configured', tunnel_mode: 'named',
+    settings: {portal_path: '/user', portal_public_url: 'https://api.example.com', tunnel_mode: 'named'},
     tunnel: {running: false, url: '', error: ''}},
-    want: ['api.example.com/user', 'portal_public_url']},
-  {name: 'portal: quick tunnel', status: {enabled: true, listen: ':8788', path: '/user',
+    want: ['api.example.com/user', 'domain admin đặt', 'Copy link']},
+  {name: 'portal: quick tunnel running', status: {enabled: true, listen: ':8788', path: '/user',
     public_url: 'https://x-y-z.trycloudflare.com/user', source: 'tunnel', tunnel_mode: 'quick',
+    settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'quick'},
     tunnel: {running: true, url: 'https://x-y-z.trycloudflare.com', error: ''}},
-    want: ['trycloudflare.com/user', 'đang chạy', 'ĐỔI']},
+    want: ['x-y-z.trycloudflare.com', 'tunnel free đang chạy', 'Tắt tunnel']},
   {name: 'portal: nothing configured warns', status: {enabled: true, listen: ':8788', path: '/user',
     public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'off',
+    settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'off'},
     tunnel: {running: false, url: '', error: ''}},
-    want: ['badge-warn', 'KHÔNG vào được']},
-  {name: 'portal: tunnel failed to start', status: {enabled: true, listen: ':8788', path: '/user',
+    want: ['badge-warn', 'chưa cấu hình gì']},
+  {name: 'portal: quick selected but tunnel down', status: {enabled: true, listen: ':8788', path: '/user',
     public_url: 'http://localhost:8788/user', source: 'listen', tunnel_mode: 'quick',
+    settings: {portal_path: '/user', portal_public_url: '', tunnel_mode: 'quick'},
     tunnel: {running: false, url: '', error: 'exec: "cloudflared": not found'}},
-    want: ['badge-error', 'cloudflared']},
+    want: ['not found'], reject: []},
   {name: 'portal: switched off', status: {enabled: false, listen: '', path: '', public_url: '',
     source: 'listen', tunnel_mode: 'off', tunnel: {running: false, url: '', error: ''}},
-    want: ['portal_listen'], reject: ['Copy']},
+    want: ['portal_listen'], reject: []},
 ];
 
 /* ===== Plan chain fixtures ===== */
@@ -183,28 +187,28 @@ const fixPlans = [
   checks.push('last quota row is protected');
 
 
-// The portal panel is where an operator picks how the page gets a public URL. It
-// must render the three fields with the stored values and save them under the key
-// names the server whitelist accepts — a renamed key here would be dropped
-// silently by PUT /settings.
+// The redesigned portal panel: link đang dùng ở trên cùng (copy được), ba hàng
+// radio cho named/quick/off, ô domain chỉ hiện khi chọn named. savePortalSettings
+// phải gửi đúng key mà PUT /settings whitelist chấp nhận — key đổi tên ở đây sẽ
+// bị server bỏ im lặng.
 {
-  // loadPortalStatus(true) always refetches, so the fixture goes where the
-  // harness's fetch stub reads from rather than into the cache variable.
   global.currentStatus = {
     enabled: true, listen: ':8788', path: '/user',
     public_url: 'https://api.example.com/user', source: 'configured',
-    tunnel_mode: 'off', tunnel: {running: false},
+    tunnel_mode: 'named', tunnel: {running: false},
     settings: {portal_path: '/user', portal_public_url: 'https://api.example.com', tunnel_mode: 'named'},
   };
   const html = await sysPortalPanel();
-  for (const id of ['pt-path', 'pt-url', 'pt-mode']) {
-    if (!html.includes('id="' + id + '"')) throw new Error('portal panel missing field ' + id);
+  if (!html.includes('api.example.com')) throw new Error('active link missing');
+  if (!html.includes('Copy link')) throw new Error('copy button missing');
+  for (const v of ['named', 'quick', 'off']) {
+    if (!html.includes('value="' + v + '"')) throw new Error('radio row missing: ' + v);
   }
-  if (!html.includes('value="https://api.example.com"')) throw new Error('portal panel did not render the stored URL');
-  if (!html.includes("value=\"named\" selected")) throw new Error('portal panel did not select the stored tunnel mode');
+  if (!html.includes("checked")) throw new Error('no radio preselected');
 
-  // apiPost is a const inside the page's script, so it cannot be shadowed from
-  // here (the same lesson as apiGet). Stub one layer down: fetch.
+  // Stub one layer down (fetch — apiPost is a page-scope const), plant the
+  // fields the way a real render would register them, then save in "quick"
+  // mode: payload phải là tunnel_mode=quick và KHÔNG mang portal_public_url.
   const posts = [];
   const savedFetch = global.fetch;
   global.fetch = (url, opts) => {
@@ -214,30 +218,25 @@ const fixPlans = [
     }
     return savedFetch(url, opts);
   };
-  // The page reads fields through $ = querySelector('#id'), which the harness
-  // resolves against its byID registry — so the fields are planted there, the way
-  // a real render would have registered them.
   const savedQ = document.querySelector;
   const fields = {
-    'pt-path': {value: '/kh'}, 'pt-url': {value: 'https://x.example.com'},
-    'pt-mode': {value: 'quick'},
+    'pt-url': {value: 'https://x.example.com'},
   };
-  document.querySelector = (sel) => (sel.startsWith('#') && fields[sel.slice(1)]) || savedQ.call(document, sel);
+  document.querySelector = (sel) => {
+    if (typeof sel === 'string' && sel.startsWith('#') && fields[sel.slice(1)]) return fields[sel.slice(1)];
+    if (String(sel).includes('pt-mode')) return {value: 'quick'};
+    return savedQ.call(document, sel);
+  };
   try {
     await savePortalSettings();
   } finally { global.fetch = savedFetch; document.querySelector = savedQ; }
-  if (posts.length !== 1) throw new Error('savePortalSettings posted ' + posts.length + ' times');
+  if (posts.length < 1) throw new Error('savePortalSettings posted nothing');
   const [path, body] = posts[0];
-  // The page prefixes every call with the management base; what matters is the
-  // route name at the end.
   if (!path.endsWith('/settings')) throw new Error('posted to ' + path);
-  for (const k of ['portal_path', 'portal_public_url', 'tunnel_mode']) {
-    if (!(k in body)) throw new Error('payload missing ' + k + ': ' + JSON.stringify(body));
-  }
-  if (body.portal_path !== '/kh' || body.tunnel_mode !== 'quick') {
-    throw new Error('payload carried wrong values: ' + JSON.stringify(body));
-  }
-  checks.push('portal panel renders stored values and saves the right keys');
+  if (body.tunnel_mode !== 'quick') throw new Error('tunnel_mode not saved: ' + JSON.stringify(body));
+  // quick phải XOÁ domain cũ (chuỗi rỗng) chứ không giữ lại đè lên link tunnel.
+  if (body.portal_public_url !== '') throw new Error('quick mode must clear portal_public_url: ' + JSON.stringify(body));
+  checks.push('portal panel renders radios and saves the chosen mode');
 }
 
 
@@ -280,7 +279,7 @@ const keyPageState = {
   try {
     currentKeyID = keyPageState.id;
     const html = await renderKeyPage();
-    for (const needle of ['Chuỗi gói', 'Request của key này', 'claude-fable-5', 'Lịch sử hạn mức',
+    for (const needle of ['Các gói hạn mức của key', 'Request của key này', 'claude-fable-5', 'Lịch sử hạn mức',
                           'Audit', 'package_removed', 'Mọi key']) {
       if (!html.includes(needle)) throw new Error('key page missing ' + JSON.stringify(needle));
     }

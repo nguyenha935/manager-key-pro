@@ -72,6 +72,11 @@ func managementRegister() ([]byte, error) {
 			// Upstream account catalog (config import + scheduler.pick harvest)
 			route("GET", "/catalog/accounts"), route("GET", "/catalog/models"),
 			route("GET", "/catalog/providers"),
+			// Credential/provider list read from the HOST itself (host.auth.list),
+			// not from files or from traffic we happened to observe.
+			route("GET", "/cpa/auths"), route("POST", "/cpa/sync"),
+			// Quota analytics: every dimension, over a chosen range.
+			route("GET", "/usage/analytics"),
 			// Logs & audit
 			route("GET", "/logs"), route("GET", "/logs/detail"),
 			route("GET", "/logs/attempts"), route("GET", "/logs/orphans"), route("POST", "/logs/config"),
@@ -81,7 +86,7 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/backup"), route("POST", "/restore"),
 			route("GET", "/settings"), route("POST", "/settings"),
 			// User page + tunnel
-			route("GET", "/portal/status"),
+			route("GET", "/portal/status"), route("POST", "/portal/tunnel"),
 		},
 		// Resource routes are browser-navigable and NOT management-authenticated.
 		// The user-facing page is no longer one of them: CPA only routes GET here
@@ -227,6 +232,12 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtCatalogModels()
 	case method == "GET" && path == "/catalog/providers":
 		return mgmtCatalogProviders()
+	case method == "GET" && path == "/cpa/auths":
+		return mgmtCPAAuths()
+	case method == "POST" && path == "/cpa/sync":
+		return mgmtCPASync()
+	case method == "GET" && path == "/usage/analytics":
+		return mgmtUsageAnalytics(req)
 
 	// ---- Users ----
 	case method == "GET" && path == "/users":
@@ -317,6 +328,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtPutSettings(req.Body)
 	case method == "GET" && path == "/portal/status":
 		return mgmtPortalStatus()
+	case method == "POST" && path == "/portal/tunnel":
+		return mgmtPortalTunnel(req.Body)
 
 	default:
 		return mgmtJSON(http.StatusNotFound, map[string]string{"error": "route not found", "path": path})
@@ -1359,6 +1372,13 @@ func mgmtPricingBase(model string, req managementRequest) ([]byte, error) {
 		if errBrowse != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errBrowse.Error()})
 		}
+		// Số model CPA thực sự phục vụ (độc với phân trang) — nhãn đếm trên UI
+		// phải nói về cùng tập hợp với các dòng bên dưới.
+		servedTotal := 0
+		if models, errModels := app.db.UpstreamAccounts().Models(); errModels == nil {
+			servedTotal = len(models)
+		}
+		resp["served_total"] = servedTotal
 		type browseRow struct {
 			Model         string   `json:"model"`
 			InputPerMtok  *float64 `json:"input_per_mtok"`

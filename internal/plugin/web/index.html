@@ -285,6 +285,40 @@ tbody tr:last-child td{border-bottom:none}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+/* ===== Live & biểu đồ ===== */
+.req-dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+.ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--viz-success);font-weight:600;letter-spacing:.4px}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--viz-success);animation:mkp-pulse 1.6s ease-in-out infinite;display:inline-block}
+@keyframes mkp-pulse{0%,100%{opacity:1}50%{opacity:.25}}
+.rr-wrap{max-height:330px;overflow-y:auto}
+.rr-wrap table{border-collapse:collapse;width:100%}
+.rr-wrap thead th{position:sticky;top:0;background:var(--bg-secondary,var(--bg));z-index:1}
+
+/* ===== Usage analytics ===== */
+.ua-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.seg{display:inline-flex;background:var(--bg-tertiary);border-radius:8px;padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--text-secondary);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap}
+.seg button.on{background:var(--bg-elevated, #fff);color:var(--text-primary);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.ua-chart{display:flex;align-items:flex-end;gap:2px;height:150px;margin:10px 0 4px}
+.ua-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-width:3px;position:relative;border-radius:2px 2px 0 0;background:var(--primary-color);opacity:.85}
+.ua-col:hover{opacity:1;outline:1px solid var(--text-primary)}
+.ua-col .tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:var(--bg-elevated,#111);color:var(--text-primary);padding:6px 9px;border-radius:6px;white-space:nowrap;font-size:11.5px;z-index:20;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none;text-align:left;line-height:1.5}
+.ua-col:hover .tip{display:block}
+.ua-axis{display:flex;justify-content:space-between;margin-top:4px}
+.ua-axis span{font-size:10.5px;color:var(--text-quaternary)}
+.share-bar{height:6px;border-radius:3px;background:var(--bg-tertiary);overflow:hidden;min-width:70px}
+.share-bar i{display:block;height:100%;background:var(--primary-color)}
+
+/* ===== Portal settings: chọn loại link bằng ô tick ===== */
+.linkmode-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border-color);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.linkmode-row.on{border-color:var(--primary-color);background:color-mix(in srgb, var(--primary-color) 7%, transparent)}
+.linkmode-row input[type=radio]{width:16px;height:16px;accent-color:var(--primary-color);flex:none}
+.linkmode-title{font-weight:600;font-size:13.5px}
+.linkmode-desc{font-size:12px;color:var(--text-tertiary);margin-top:2px}
+.public-link-box{display:flex;gap:8px;align-items:center;padding:12px 14px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-secondary);margin-bottom:12px;flex-wrap:wrap}
+.public-link-box .mono{font-size:13px;word-break:break-all;flex:1;min-width:200px}
+
 </style>
 </head>
 <body>
@@ -299,6 +333,79 @@ const fmtInt = n => (n||0).toLocaleString('vi-VN');
 const fmtMicro = n => ((n||0)/1e6).toLocaleString('vi-VN',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' cr';
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '∞';
 const fmtShortDate = ts => ts ? new Date(ts).toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'}) + ' ' + new Date(ts).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}) : '—';
+
+/* ===== Đếm giây kiểu 9Router ===== */
+// timeAgoText: "vừa xong" → "Ns trước" → "Np trước" → "Nh trước" → ngày.
+function timeAgoText(ts){
+  if (!ts) return '—';
+  const d = Math.max(0, Math.floor((Date.now() - ts)/1000));
+  if (d < 5) return 'vừa xong';
+  if (d < 60) return d + 's trước';
+  if (d < 3600) return Math.floor(d/60) + 'p trước';
+  if (d < 86400) return Math.floor(d/3600) + 'h trước';
+  return Math.floor(d/86400) + 'ngày trước';
+}
+// tickTimeAgo chỉ cập nhật text của các phần tử .ta-ago — KHÔNG vẽ lại bảng,
+// vì vẽ lại cả khối mỗi giây là thứ làm bảng nhấp nháy và mất hover.
+function tickTimeAgo(){
+  document.querySelectorAll('.ta-ago[data-ts]').forEach(el => {
+    el.textContent = timeAgoText(Number(el.dataset.ts));
+  });
+}
+function agoCell(ts){
+  return '<span class="ta-ago" data-ts="'+(ts||0)+'">'+timeAgoText(ts)+'</span>';
+}
+setInterval(tickTimeAgo, 1000);
+
+/* ===== Recent requests realtime =====
+ * Giống 9Router: request mới tự nhảy lên đầu bảng, mỗi dòng đếm thời gian trôi
+ * qua. Dữ liệu lấy từ /usage/analytics?range=1h&group=model — endpoint trả
+ * recent[] gồm 20 request gần nhất. Poll mỗi 3s là đủ: SSE thì plugin không có,
+ * còn poll 1s chỉ làm DB quét vô ích.
+ */
+let _recentCache = [];
+async function refreshRecentRequests(){
+  const tbody = document.getElementById('rr-tbody');
+  if (!tbody) return;
+  try {
+    const r = await apiGet('/usage/analytics?range=1h&group=model');
+    const rows = r.recent || [];
+    _recentCache = rows;
+    renderRecentRows(rows);
+    const liveEl = document.getElementById('rr-live-count');
+    if (liveEl && r.live){
+      liveEl.textContent = '· ' + fmtInt(r.live.minute_total) + ' req/phút gần nhất';
+      const dot = document.getElementById('rr-live-dot');
+      if (dot) dot.style.opacity = r.live.minute_total > 0 ? '1' : '.25';
+    }
+  } catch(e){ /* giữ nguyên bảng cũ khi lỗi mạng — đừng xoá dữ liệu đang hiện */ }
+}
+function renderRecentRows(rows){
+  const tbody = document.getElementById('rr-tbody');
+  if (!tbody) return;
+  if (!rows.length){
+    tbody.innerHTML = '<tr><td colspan="5" class="tbl-empty">Chưa có request nào trong giờ vừa qua.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(x => {
+    const ok = x.status === 'ok' && x.billed !== 0;
+    return '<tr>'
+      + '<td style="white-space:nowrap"><span class="req-dot" style="background:'+(ok?'var(--viz-success)':'var(--viz-failure)')+'"></span></td>'
+      + '<td style="max-width:170px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div></td>'
+      + '<td class="mono" style="white-space:nowrap;text-align:right;font-size:11.5px">'
+        + '<span style="color:var(--primary-color)">↑'+fmtK(x.input_tokens)+'</span> '
+        + '<span style="color:var(--viz-success)">↓'+fmtK(x.output_tokens)+'</span></td>'
+      + '<td class="mono" style="white-space:nowrap;text-align:right">'+fmtMicro(x.cost)+'</td>'
+      + '<td style="white-space:nowrap;text-align:right" class="muted">'+agoCell(x.created_at)+'</td>'
+      + '</tr>';
+  }).join('');
+}
+function fmtK(n){
+  n = n||0;
+  if (n >= 1000000) return (n/1000000).toFixed(1)+'M';
+  if (n >= 1000) return (n/1000).toFixed(1)+'k';
+  return String(n);
+}
 
 let mgmtKey = sessionStorage.getItem('mkp_key') || localStorage.getItem('mkp_admin_key') || '';
 let currentPage = 'dashboard';
@@ -548,19 +655,6 @@ async function renderDashboard(){
   const totalTokens = Number(s.total_tokens || 0);
   const debtCredit = Math.max(0, revenue - spent);
 
-  /* sparkline: nhóm usage theo giờ gần nhất */
-  const buckets = {};
-  usage.forEach(x => { const hr = Math.floor(x.created_at/3600000); buckets[hr] = (buckets[hr]||0)+1; });
-  const hrs = Object.keys(buckets).map(Number).sort((a,b)=>a-b).slice(-24);
-  const sparkVals = hrs.map(h=>buckets[h]);
-
-  const recent = usage.slice(0,8).map(x => '<tr>'
-    + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(x.created_at)+'</td>'
-    + '<td>'+esc(x.requested_name || x.model || '—')+'</td>'
-    + '<td class="mono" style="white-space:nowrap">'+fmtInt(x.input_tokens)+' / '+fmtInt(x.output_tokens)+'</td>'
-    + '<td class="mono">'+fmtMicro(x.cost)+'</td>'
-    + '<td>'+(x.billed ? '<span class="badge badge-success"><i class="badge-dot"></i>đã trừ</span>' : '<span class="badge">giữ chỗ</span>')+'</td>'
-    + '</tr>').join('');
 
   // The overview answers three questions in order: something need me?, is the
   // money flowing?, and what did the last requests actually cost. Everything
@@ -581,11 +675,11 @@ async function renderDashboard(){
       + '</div>'
     + '</div>'
     + '<div class="hero-panel">'
-      + '<div class="hero-panel-top"><span class="panel-label">Tổng nạp ví</span>'
+      + '<div class="hero-panel-top"><span class="panel-label">Request đã gọi</span>'
         + (live ? '<span class="live-badge"><i class="live-dot"></i>live</span>' : '<span class="badge">chờ dữ liệu</span>')
       + '</div>'
-      + '<strong class="hero-figure">'+fmtMicro(revenue)+'</strong>'
-      + '<span class="hero-panel-meta">'+fmtInt(s.paid_orders)+' đơn đã trả · '+fmtInt(s.pending_users)+' user chờ duyệt</span>'
+      + '<strong class="hero-figure">'+fmtInt(s.total_requests)+'</strong>'
+      + '<span class="hero-panel-meta">'+fmtMicro(revenue)+' nạp · '+fmtMicro(spent)+' trừ · '+fmtInt(s.paid_orders)+' đơn đã trả</span>'
       + '<div class="ratio-bar" aria-hidden="true">'
         + '<span class="ratio-seg" style="flex:'+(revenue||1)+'"></span>'
         + '<span class="ratio-seg fail" style="flex:'+(spent||1)+'"></span>'
@@ -611,29 +705,150 @@ async function renderDashboard(){
     + '<div class="kpi" style="--tile-accent:'+(revenue>=spent?'var(--viz-success)':'var(--viz-failure)')+'"><span class="kpi-label">Lãi gộp</span><strong class="kpi-value" style="font-size:22px">'+fmtMicro(revenue-spent)+'</strong><span class="kpi-hint">'+fmtMicro(revenue)+' nạp − '+fmtMicro(spent)+' trừ</span></div>'
   + '</div>'
 
-  + '<div class="section">'
-    + '<div class="section-head"><span class="eyebrow">Lưu lượng</span><h2 class="section-title">Request theo giờ</h2></div>'
-    + '<div class="grid-2">'
-      + '<div class="panel">'
-        + '<div class="panel-title">24 giờ gần nhất</div>'
-        + (sparkVals.length
-          ? '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px">'
-            + '<div><div class="muted" style="font-size:11.5px">Tổng request</div><strong style="font-size:17px">'+fmtInt(sparkVals.reduce((a,b)=>a+b,0))+'</strong></div>'
-            + '<div><div class="muted" style="font-size:11.5px">Giờ cao nhất</div><strong style="font-size:17px">'+fmtInt(Math.max(...sparkVals))+'</strong></div>'
-            + '<div><div class="muted" style="font-size:11.5px">Giờ có request cuối</div><strong style="font-size:17px">'+new Date(hrs[hrs.length-1]*3600000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</strong></div>'
-          + '</div>'
-          + hourlyBars(sparkVals, hrs)
-          : '<p class="note tbl-empty">Chưa có request nào trong 24 giờ — biểu đồ sẽ hiện khi có traffic.</p>')
+  + await usageAnalyticsSection()
+  + recentRequestsPanel()
+  + '</div>';
+
+  // Nạp dữ liệu sau khi DOM đã có mặt; các vòng lặp tự dọn khi rời trang.
+  setTimeout(() => { uaLoad(); refreshRecentRequests(); liveEvery(3000, refreshRecentRequests); }, 0);
+}
+
+/* ===== Khối LƯỢNG DÙNG: tổng hợp mọi loại quota =====
+ * Một endpoint (/usage/analytics) trả đủ: dãy cột theo thời gian, tổng ba đại
+ * lượng (token / request / credit), bảng nhóm theo model / key user /
+ * provider / key provider. Đổi mốc hay đổi chiều là đổi query — không có trạng
+ * thái nào được tính lại phía client, để số ở biểu đồ và bảng luôn là một.
+ */
+const ua = { range:'1d', group:'model', metric:'token', data:null };
+function uaSet(k, v){ ua[k] = v; uaLoad(); }
+async function uaLoad(){
+  const host = document.getElementById('ua-host');
+  if (!host) return;
+  try {
+    ua.data = await apiGet('/usage/analytics?range='+encodeURIComponent(ua.range)
+      + '&group=' + encodeURIComponent(ua.group) + '&metric=' + encodeURIComponent(ua.metric));
+    host.innerHTML = uaBody(ua.data);
+  } catch(e){ host.innerHTML = '<div class="panel"><p class="note">Không tải được phân tích lượng dùng: '+esc(e.message)+'</p></div>'; }
+}
+function segHTML(id, opts, current){
+  const key = id.slice(3);
+  return '<div class="seg" id="'+id+'">' + opts.map(o =>
+    '<button class="'+(o.v===current?'on':'')+'" onclick=\'uaSet("'+key+'","'+o.v+'")\'>'+esc(o.l)+'</button>').join('') + '</div>';
+}
+function metricCell(d, metric){
+  if (metric==='request') return fmtInt(d.requests);
+  if (metric==='credit') return fmtMicro(d.credit);
+  return fmtInt(d.tokens);
+}
+function metricTotalLabel(metric){
+  return metric==='request' ? 'request' : metric==='credit' ? 'credit' : 'token';
+}
+function uaBody(a){
+  const buckets = a.buckets || [];
+  const maxV = Math.max(...buckets.map(b => metricCell(b, a.metric)), 1);
+  // Nhãn trục: đầu – giữa – cuối, tránh nhồi cả dãy giờ vào hẹp.
+  const axisLabel = t => {
+    if (a.bucket_ms >= 86400000) return new Date(t).toLocaleDateString('vi-VN',{day:'2-digit',month:'short'});
+    return new Date(t).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+  };
+  const cols = buckets.map(b => {
+    const v = metricCell(b, a.metric);
+    const pct = Math.round((v/maxV)*100);
+    const tipTime = axisLabel(b.start);
+    return '<div class="ua-col" style="height:'+Math.max(pct, v>0?4:1)+'%">'
+      + '<span class="tip"><b>'+fmtInt(v)+'</b> '+esc(metricTotalLabel(a.metric))+'<br>'
+      + esc(tipTime)+' · '+fmtInt(b.requests)+' req'
+      + (b.failed ? ' · <span style="color:var(--viz-failure)">'+fmtInt(b.failed)+' lỗi</span>' : '')
+      + '<br>in '+fmtK(b.input_tokens)+' / out '+fmtK(b.output_tokens)+'</span></div>';
+  }).join('');
+  const rows = (a.rows||[]).map((r,i) => {
+    const share = a.totals[a.metric==='request'?'requests':a.metric==='credit'?'credit':'tokens'] || 1;
+    const val = a.metric==='request' ? r.requests : a.metric==='credit' ? r.credit : r.tokens;
+    return '<tr>'
+      + '<td class="mono muted" style="width:28px;font-size:11px">'+(i+1)+'</td>'
+      + '<td style="max-width:230px"><div class="ellip" title="'+esc(r.key)+'">'+esc(r.label)+'</div>'
+        +(r.sub?'<div class="muted ellip" style="font-size:10.5px" title="'+esc(r.sub)+'">'+esc(r.sub)+'</div>':'')+'</td>'
+      + '<td class="mono" style="text-align:right;white-space:nowrap">'+fmtInt(val)+'</td>'
+      + '<td style="width:110px"><div class="share-bar"><i style="width:'+Math.round(val*100/share)+'%"></i></div></td>'
+      + '<td class="mono muted" style="text-align:right;white-space:nowrap">'+Math.round(val*100/share)+'%</td>'
+      + '<td class="mono" style="text-align:right;white-space:nowrap;color:'+(r.failed?'var(--viz-failure)':'inherit')+'">'+(r.failed?fmtInt(r.failed):'—')+'</td>'
+      + '<td class="muted" style="text-align:right;white-space:nowrap;font-size:11px">'+agoCell(r.last_used)+'</td>'
+    + '</tr>';
+  }).join('');
+  const lv = a.live || {};
+  const provRows = (lv.providers||[]).map(p => '<tr>'
+    + '<td>'+esc(p.provider)+'</td>'
+    + '<td class="mono" style="text-align:right">'+fmtInt(p.requests)+'</td>'
+    + '<td class="mono" style="text-align:right;color:'+(p.failed?'var(--viz-failure)':'inherit')+'">'+(p.failed?fmtInt(p.failed):'—')+'</td>'
+    + '<td class="muted" style="text-align:right;white-space:nowrap;font-size:11px">'+agoCell(p.last_used)+'</td>'
+  + '</tr>').join('');
+  return '<div class="panel" style="padding:16px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">'
+      + '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">'
+        + '<span class="live-badge"><i class="live-dot"></i>đang chạy</span>'
+        + '<strong style="font-size:20px">'+fmtInt(lv.minute_total||0)+' req/phút</strong>'
+        + '<span class="badge '+(lv.inflight>0?'badge-success':'')+'">'+fmtInt(lv.inflight||0)+' đang xử lý</span>'
+        + (lv.last_request ? '<span class="muted" style="font-size:12px">cuối cùng: '+agoCell(lv.last_request)+'</span>' : '')
       + '</div>'
-      + '<div class="panel">'
-        + '<div class="panel-title">Request mới nhất</div>'
-        + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th style="white-space:nowrap">Thời điểm</th><th style="white-space:nowrap">Model</th><th style="white-space:nowrap">Token vào/ra</th><th style="white-space:nowrap">Chi phí</th><th style="white-space:nowrap">Trạng thái</th></tr></thead>'
-        + '<tbody>'+(recent || '<tr><td colspan="5" class="tbl-empty">Chưa có dữ liệu</td></tr>')+'</tbody>'
-        + '</table></div></div>'
+      + '<div class="seg" id="seg-metric">'
+        + [['token','Token'],['request','Request'],['credit','Credit']].map(([v,l]) =>
+          '<button class="'+(v===a.metric?'on':'')+'" onclick=\'uaSet("metric","'+v+'")\'>'+l+'</button>').join('')
       + '</div>'
     + '</div>'
-  + '</div>'
+    /* nhịp 60 giây: mỗi cột 3 giây, cập nhật cùng chu kỳ poll */
+    + '<div class="ua-chart" style="height:56px;margin-bottom:14px">'
+      + (lv.slots||[]).map(v => {
+          const m = Math.max(...(lv.slots||[]), 1);
+          return '<div class="ua-col" style="height:'+Math.max(Math.round(v*100/m),2)+'%;background:'+(v>0?'var(--viz-success)':'var(--bg-tertiary)')+'" title="'+fmtInt(v)+' req"></div>';
+        }).join('')
+    + '</div>'
+    + '<div class="ua-controls">'
+      + segHTML('seg-range', (a.ranges||[]).map(r => ({v:r.key,l:r.label})), a.range)
+      + segHTML('seg-group', [
+          {v:'model', l:'Theo model'},
+          {v:'user_key', l:'Key của user'},
+          {v:'provider', l:'Nhà cung cấp'},
+          {v:'provider_key', l:'Key nhà cung cấp'},
+          {v:'user', l:'User'}], a.group)
+    + '</div>'
+    + '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px">'
+      + '<div><div class="muted" style="font-size:11.5px">Tổng '+esc(metricTotalLabel(a.metric))+' ('+esc(a.range_label)+')</div><strong style="font-size:18px">'+fmtInt(a.totals[a.metric==='request'?'requests':a.metric==='credit'?'credit':'tokens'])+'</strong></div>'
+      + '<div><div class="muted" style="font-size:11.5px">Request</div><strong style="font-size:18px">'+fmtInt(a.totals.requests)+'</strong></div>'
+      + '<div><div class="muted" style="font-size:11.5px">Lỗi</div><strong style="font-size:18px;color:'+(a.totals.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.totals.failed)+'</strong></div>'
+      + '<div><div class="muted" style="font-size:11.5px">Credit đã trừ</div><strong style="font-size:18px">'+fmtMicro(a.totals.credit)+'</strong></div>'
+    + '</div>'
+    + '<div class="ua-chart">'+cols+'</div>'
+    + '<div class="ua-axis"><span>'+esc(axisLabel(buckets.length?buckets[0].start:0))+'</span><span>'+esc(axisLabel(buckets.length?buckets[buckets.length-1].start:0))+'</span></div>'
+    + '<div style="display:flex;gap:14px;align-items:flex-start;margin-top:14px;flex-wrap:wrap">'
+      + '<div style="flex:2;min-width:320px">'
+        + '<div class="panel-title">'+esc(a.group_label)+' dùng nhiều nhất</div>'
+        + '<div class="tbl-wrap"><table>'
+          + '<thead><tr><th>#</th><th>'+esc(a.group_label)+'</th><th style="text-align:right">'+esc(metricTotalLabel(a.metric))+'</th><th></th><th style="text-align:right">% tổng</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
+          + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">Chưa có dùng nào trong khoảng này.</td></tr>')+'</tbody>'
+        + '</table></div>'
+      + '</div>'
+      + '<div style="flex:1;min-width:220px">'
+        + '<div class="panel-title">Nhà cung cấp — 5 phút gần nhất</div>'
+        + '<div class="tbl-wrap"><table>'
+          + '<thead><tr><th>NCC</th><th style="text-align:right">Req</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
+          + '<tbody>'+(provRows || '<tr><td colspan="4" class="tbl-empty">Im lặng.</td></tr>')+'</tbody>'
+        + '</table></div>'
+      + '</div>'
+    + '</div>'
+  + '</div>';
+}
+
+/* ===== Request mới nhất — realtime kiểu 9Router ===== */
+function recentRequestsPanel(){
+  return '<div class="section">'
+    + '<div class="section-head"><span class="eyebrow">Realtime</span><h2 class="section-title">Request mới nhất '
+      + '<span class="live-badge" style="margin-left:6px"><i class="live-dot" id="rr-live-dot"></i><span id="rr-live-count">…</span></span></h2></div>'
+    + '<div class="panel" style="padding:0">'
+      + '<div class="rr-wrap"><table>'
+      + '<thead><tr><th style="width:26px"></th><th style="white-space:nowrap">Model</th><th style="white-space:nowrap;text-align:right">In/Out</th><th style="white-space:nowrap;text-align:right">Chi phí</th><th style="white-space:nowrap;text-align:right">Khi</th></tr></thead>'
+      + '<tbody id="rr-tbody"><tr><td colspan="5" class="tbl-empty">Đang tải…</td></tr></tbody>'
+      + '</table></div>'
+    + '</div>'
   + '</div>';
 }
 
@@ -735,7 +950,7 @@ function planLineRow(l){
         + (l.status === 'disabled'
           ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'enable\')">Bật</button>'
           : '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'disable\')">Tắt</button>')
-        + '<button class="btn btn-danger btn-sm" onclick="removePackage(\'' + l.id + '\')">Bỏ dòng</button>'
+        + '<button class="btn btn-danger btn-sm" onclick="removePackage(\'' + l.id + '\')">Gỡ gói này khỏi key</button>'
       + '</div>'
     + '</div>'
     + '<div style="font-size:12.5px;margin-top:4px">' + amount + '</div>'
@@ -902,7 +1117,8 @@ async function keyDetail(id){
         + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
         + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
       + '</div>'
-      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Tràn phần thừa sang ví user</label></div>'
+      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
+        + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói được trừ vào số dư ví của user sở hữu key.</div></div>'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Models cho phép</label>'
           + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
@@ -1047,7 +1263,8 @@ async function renderKeyPage(){
 
   // Quota chain first: it answers "is this key working and who is paying".
   const chain = '<div class="section">'
-    + '<div class="section-head"><span class="eyebrow">Hạn mức</span><h2 class="section-title">Chuỗi gói ('+fmtInt((k.plans||[]).length)+')</h2></div>'
+    + '<div class="section-head"><span class="eyebrow">Hạn mức</span><h2 class="section-title">Các gói hạn mức của key ('+fmtInt((k.plans||[]).length)+')</h2>'
+      + '<p class="section-desc">Request đi theo thứ tự từ trên xuống: gói đầu còn chỗ thì dùng gói đầu, gói cạn tự chuyển xuống gói dưới.</p></div>'
     + ((k.plans||[]).length ? packageGroupCards(k.plans, k.id) : '<div class="tbl-empty">Key này chưa có gói hạn mức nào — mọi request sẽ bị chặn 402.</div>')
     + '<button class="btn btn-secondary btn-sm" onclick="showAddPackage(\''+k.id+'\')">Gán gói mới</button>'
   + '</div>';
@@ -1088,10 +1305,28 @@ async function renderKeyPage(){
   + '</div>';
 
   // Cài đặt: mọi trường chỉnh sửa mà modal từng có. Pickers model/provider dùng
-  // bộ ô tick; không field nào bị mất khi chuyển modal -> trang.
-  const [userPick, modelPick, providerPick] = await Promise.all([
-    pickerOptions('/users'), pickerOptions('/catalog/models'), pickerOptions('/catalog/providers'),
+  // bộ ô tick. Nguồn danh sách là /cpa/auths — danh sách credential CHÍNH CPA
+  // trả về (host.auth.list), không phải catalog suy đoán từ file/traffic: chọn
+  // "provider" ở đây phải trùng khớp với provider mà CPA gán khi route request.
+  const [userPick, cpaData] = await Promise.all([
+    pickerOptions('/users'), apiGet('/cpa/auths').catch(() => null),
   ]);
+  const cpaAuths = (cpaData && cpaData.auths) || [];
+  // Model picker: hợp model của mọi credential host đang có (kèm provider để
+  // admin biết model này phục vụ bởi ai).
+  const _modelSeen = new Set();
+  const modelOpts = [];
+  cpaAuths.forEach(a => (a.models||[]).forEach(m => {
+    if (_modelSeen.has(m)) return;
+    _modelSeen.add(m);
+    modelOpts.push({v: m, l: m, sub: a.provider});
+  }));
+  modelOpts.sort((x,y) => x.v.localeCompare(y.v));
+  // Provider picker: đúng tên provider của credential thật, kèm số account.
+  const _provCount = {};
+  cpaAuths.forEach(a => { _provCount[a.provider] = (_provCount[a.provider]||0)+1; });
+  const providerOpts = Object.keys(_provCount).sort().map(p => ({v: p, l: p, sub: _provCount[p]+' account'}));
+  const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
   const settingsPanel = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Cài đặt</span><h2 class="section-title">Thông tin & giới hạn của key</h2></div>'
     + '<div class="panel" style="padding:16px">'
@@ -1103,22 +1338,21 @@ async function renderKeyPage(){
         + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
         + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
       + '</div>'
-      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Tràn phần thừa sang ví user</label></div>'
+      + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
+        + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói được trừ vào số dư ví của user sở hữu key.</div></div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Models cho phép</label>'
+        + '<div class="form-group"><label>Models cho phép <span class="muted" style="font-weight:400">(danh sách model CPA đang phục vụ)</span></label>'
           + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
-          + '<div class="hint">Bỏ trống = cho mọi model.</div></div>'
-        + '<div class="form-group"><label>Providers cho phép</label>'
+          + '<div class="hint">Bỏ trống = cho mọi model. Danh sách lấy từ các account/OAuth CPA đang có; model nào CPA không phục vụ thì chọn cũng vô ích.</div></div>'
+        + '<div class="form-group"><label>Providers cho phép <span class="muted" style="font-weight:400">(tên provider thật của account CPA)</span></label>'
           + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
-          + '<div class="hint">Khoá cả nhà cung cấp thì mọi model của nhà đó bị từ chối. Bỏ trống = cho mọi provider.</div></div>'
+          + '<div class="hint">Bỏ trống = cho mọi provider. Tên ở đây khớp chính xác provider CPA gán khi chọn credential (claude, codex, gemini, antigravity, openai-compatibility…).</div></div>'
       + '</div>'
       + '<div class="form-group"><label>IP allowlist (mỗi IP một dòng hoặc phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'" placeholder="203.0.113.7, 2001:db8::1"><div class="hint">Bỏ trống = không giới hạn IP</div></div>'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Chế độ ghi log</label><select id="kd-log"><option value="">theo toàn cục</option>'+[['full','full (ghi nội dung request)'],['standard','standard'],['error_only','chỉ khi lỗi']].map(([v,l])=>'<option value="'+v+'"'+(v===k.log_mode?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
         + '<div class="form-group" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'
           + '<button class="btn btn-primary" onclick="saveKeyDetail(\''+k.id+'\')">Lưu thay đổi</button>'
-          + '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\'kd-reveal-slot\',\''+k.id+'\')">Copy lại key</button>'
-          + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xóa key</button>'
         + '</div>'
       + '</div>'
       + '<div id="kd-reveal-slot"></div>'
@@ -1148,7 +1382,10 @@ async function renderKeys(){
       : k.status==='disabled' ? '<span class="badge badge-warn"><i class="badge-dot"></i>Đã tắt</span>'
       : '<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>';
     return '<tr>'
-      + '<td><span class="mono">'+esc(k.masked || k.prefix)+'</span><div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div></td>'
+      + '<td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="mono">'+esc(k.masked || k.prefix)+'</span>'
+        + '<button class="btn btn-ghost btn-sm" title="Copy key này (giải mã và ghi audit)" onclick=\'revealKeyInto("kl-reveal-'+k.id+'","'+k.id+'")\'><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy</button></div>'
+        + '<div class="muted" style="font-size:11.5px;margin-top:2px">'+esc(k.name||'')+' · '+esc(uName(k.user_id))+'</div>'
+        + '<div id="kl-reveal-'+k.id+'" style="margin-top:4px"></div></td>'
       + '<td>'+badge+'<div class="muted" style="font-size:11.5px;margin-top:3px">hạn: '+(k.expires_at>0?fmtDate(k.expires_at):'∞')+'</div></td>'
       + '<td>'+(k.overflow_to_wallet ? '<span class="badge badge-success">bật</span>' : '<span class="badge">tắt</span>')+'</td>'
       + '<td><div class="actions">'
@@ -1757,34 +1994,98 @@ async function delPackage(id){
 }
 
 /* ===== PRICING & FX ===== */
-// served=true mặc định: trang mở lên là model HỆ THỐNG ĐANG PHỤC VỤ — cái admin
-// cần để đặt giá — chứ không phải 5.483 model mà các nguồn ngoài công bố, trong
-// đó đa số chưa từng chạy trên này.
-let priceBrowse = {q: '', page: 1, served: true};
+let priceBrowse = {page:1, q:'', served:true};
 function priceToggleServed(){
   priceBrowse.served = $('#pb-served').checked;
   priceBrowse.page = 1;
   navigate('pricing');
 }
-function priceSearch(){ priceBrowse.q = ($('#pb-q').value||'').trim(); priceBrowse.page = 1; navigate('pricing'); }
+function priceSearch(){
+  priceBrowse.q = ($('#pb-q') ? $('#pb-q').value : '').trim();
+  priceBrowse.page = 1;
+  navigate('pricing');
+}
 function pricePage(delta){
   const next = priceBrowse.page + delta;
   if (next < 1) return;
   priceBrowse.page = next; navigate('pricing');
 }
+
+/* Bảng giá — cấu trúc đúng luồng CPA:
+ *  1. ACCOUNT: credential thật của host (/cpa/auths = host.auth.list). Đây là
+ *     nguồn sự thật cho "hệ thống có gì": provider nào, bao nhiêu account,
+ *     account nào đang sẵn sàng. Nút Quét đọc lại host ngay lập tức.
+ *  2. HỆ SỐ: nhân lên GIÁ theo provider hoặc theo key. Chọn từ danh sách thật
+ *     (provider của account; key của plugin), không gõ tay tên.
+ *  3. GIÁ GỐC: bảng đơn giá /1M token. Danh sách model hiển thị mặc định là
+ *     model CPA đang phục vụ; nguồn ngoài (sync) chỉ là NGUỒN GIÁ tham khảo —
+ *     nó không quyết định model nào tồn tại trên hệ thống.
+ *  4. GIÁ ADMIN: đè giá gốc cho model cụ thể ("Giá hiệu lực" cũ — giờ giải
+ *     thích rõ: đây là giá admin tự đặt, ưu tiên cao nhất khi tính tiền).
+ */
 async function renderPricing(){
-  const [pr, fx, base, unpriced, mults] = await Promise.all([
+  const [pr, fx, base, unpriced, mults, cpa] = await Promise.all([
     apiGet('/pricing'), apiGet('/fx'),
     apiGet('/pricing/base?page=' + priceBrowse.page
       + '&q=' + encodeURIComponent(priceBrowse.q)
       + '&served=' + (priceBrowse.served ? '1' : '0')),
     apiGet('/pricing/unpriced'),
     apiGet('/pricing/multipliers'),
+    apiGet('/cpa/auths').catch(() => null),
   ]);
   const multipliers = mults.multipliers || [];
-  // The catalog: every model the sources publish, searchable. Before this the page
-  // only showed a COUNT of these rows, so an admin could not see or price a model
-  // until traffic had already been billed at zero for it.
+  const auths = (cpa && cpa.auths) || [];
+  const providers = (cpa && cpa.providers) || [];
+
+  // ---- 1. Account của CPA ----
+  const statusBadge = a => {
+    if (a.status === 'active') return '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>';
+    if (a.status === 'disabled') return '<span class="badge">bị tắt</span>';
+    if (a.status === 'unavailable') return '<span class="badge badge-warn">không khả dụng</span>';
+    if (!a.from_host) return '<span class="badge badge-warn">' + esc(a.status || 'chỉ còn trong catalog') + '</span>';
+    return '<span class="badge badge-warn">' + esc(a.status) + '</span>';
+  };
+  const authRows = auths.map(a => {
+    const kind = a.label && a.label !== a.id ? a.label : (a.email || '');
+    return '<tr>'
+      + '<td><div class="ellip mono" style="font-size:12px;max-width:260px" title="'+esc(a.id)+'">'+esc(a.id)+'</div>'
+        +(kind && kind !== a.id ? '<div class="muted ellip" style="font-size:10.5px;max-width:260px">'+esc(kind)+'</div>' : '')+'</td>'
+      + '<td>'+esc(a.provider)+'<div class="muted" style="font-size:10.5px">'+(a.account_type?esc(a.account_type):'OAuth/API')+'</div></td>'
+      + '<td class="mono muted ellip" style="font-size:11px;max-width:180px">'+esc(a.base_url||'—')+'</td>'
+      + '<td style="white-space:nowrap">'+statusBadge(a)+(a.source?' <span class="muted" style="font-size:10.5px">'+esc(a.source)+'</span>':'')+'</td>'
+      + '<td class="mono" style="text-align:right;white-space:nowrap">'
+        + (a.models && a.models.length ? '<button class="btn btn-ghost btn-sm" onclick="showAuthModels(\''+esc(a.id).replace(/'/g,'')+'\')">'+fmtInt(a.models.length)+' model</button>' : '—')
+      + '</td>'
+      + '<td class="mono muted" style="text-align:right;white-space:nowrap;font-size:11px">'+fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
+    + '</tr>';
+  }).join('');
+  const provChips = providers.map(p =>
+    '<span class="badge" style="font-size:11.5px;padding:4px 8px">'+esc(p.provider)
+    +' <b>'+fmtInt(p.accounts)+'</b> account · '+fmtInt(p.ready)+' sẵn sàng · '+((p.models||[]).length)+' model</span>').join(' ');
+
+  // ---- 2. Hệ số: chọn từ danh sách THẬT ----
+  const provOpts = providers.map(p =>
+    '<option value="'+esc(p.provider)+'">'+esc(p.provider)+' — '+p.accounts+' account</option>').join('');
+  _keysCacheForMult = (await apiGet('/keys').then(r => r.keys||[]).catch(() => []));
+  const keyOpts = _keysCacheForMult.map(k =>
+    '<option value="'+esc(k.id)+'">'+esc(k.masked||k.prefix)+(k.name?' — '+esc(k.name):'')+'</option>').join('');
+
+  const multRows = (multipliers||[]).map(mm => {
+    let label = mm.scope_id;
+    if (mm.scope==='key'){
+      const k = _keysCacheForMult.find(x => x.id===mm.scope_id);
+      label = (k ? (k.masked||k.prefix)+(k.name?' — '+k.name:'') : mm.scope_id);
+    }
+    return '<tr>'
+      + '<td>'+(mm.scope==='key'?'Key':'Nhà cung cấp')+'</td>'
+      + '<td class="mono ellip" style="max-width:240px">'+esc(label)+'</td>'
+      + '<td class="mono">'+Number(mm.multiplier).toLocaleString('vi-VN')+'×</td>'
+      + '<td class="muted">'+esc(mm.note||'')+'</td>'
+      + '<td><button class="btn btn-danger btn-sm" onclick="deleteMultiplier(\''+mm.scope+'\',\''+esc(mm.scope_id)+'\')">Bỏ</button></td>'
+    + '</tr>';
+  }).join('');
+
+  // ---- 3. Giá gốc (catalog) ----
   const catalogTotal = base.models_total || 0;
   const catalogPages = Math.max(1, Math.ceil(catalogTotal / 50));
   const catalogRows = (base.models||[]).map(m => '<tr>'
@@ -1793,16 +2094,7 @@ async function renderPricing(){
     + '<td class="mono">'+(m.output_per_mtok!=null?fmtInt(Math.round(m.output_per_mtok)):'—')+'</td>'
     + '<td><span class="badge">'+esc(m.source)+'</span></td>'
     + '<td class="muted" style="font-size:11px">'+fmtShortDate(m.synced_at)+'</td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify({model: m.model, input_per_mtok: Math.round(m.input_per_mtok||0), output_per_mtok: Math.round(m.output_per_mtok||0)}).replace(/'/g,"&#39;")+')\'>Đặt giá</button></td>'
-  + '</tr>').join('');
-  const rows = (pr.pricing||[]).map(p => '<tr>'
-    + '<td class="mono">'+esc(p.model)+'</td>'
-    + '<td class="mono">'+fmtInt(p.input_per_mtok)+'</td>'
-    + '<td class="mono">'+fmtInt(p.output_per_mtok)+'</td>'
-    + '<td class="mono">'+fmtInt(p.cache_read_per_mtok)+'</td>'
-    + '<td class="mono">'+(p.hold_multiplier||1.5)+'×</td>'
-    + '<td><span class="badge badge-warn">Admin override</span></td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify(p).replace(/\'/g,"\\'")+')\'>Sửa</button></td>'
+    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify({model: m.model, input_per_mtok: Math.round(m.input_per_mtok||0), output_per_mtok: Math.round(m.output_per_mtok||0)}).replace(/'/g,"&#39;")+')\'>Đặt giá admin</button></td>'
   + '</tr>').join('');
   const stateRows = (base.states||[]).map(st => '<tr>'
     + '<td class="mono">'+esc(st.source)+'</td>'
@@ -1810,59 +2102,80 @@ async function renderPricing(){
     + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(st.synced_at)+'</td>'
     + '<td><span class="badge badge-success">Đồng bộ xong</span></td>'
   + '</tr>').join('');
+
+  // ---- 4. Giá admin đặt (trước đây "Giá hiệu lực") ----
+  const rows = (pr.pricing||[]).map(p => '<tr>'
+    + '<td class="mono">'+esc(p.model)+'</td>'
+    + '<td class="mono">'+fmtInt(p.input_per_mtok)+'</td>'
+    + '<td class="mono">'+fmtInt(p.output_per_mtok)+'</td>'
+    + '<td class="mono">'+fmtInt(p.cache_read_per_mtok)+'</td>'
+    + '<td class="mono">'+(p.hold_multiplier||1.5)+'×</td>'
+    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify(p).replace(/\'/g,"\\'")+')\'>Sửa</button></td>'
+  + '</tr>').join('');
   const unpricedRows = (unpriced.models||[]).map(m => '<tr>'
     + '<td class="mono">'+esc(m.model)+'</td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick="editPrice({model: \''+esc(m.model).replace(/'/g,'')+'\'})">Đặt giá</button></td>'
+    + '<td><button class="btn btn-secondary btn-sm" onclick="editPrice({model: \''+esc(m.model).replace(/'/g,'')+'\'})">Đặt giá admin</button></td>'
   + '</tr>').join('');
+
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá & Tỷ giá</h2>'
-      + '<p class="page-desc">Thứ tự áp dụng: giá admin > giá nguồn đồng bộ > giá mặc định > báo "chưa có giá" (tính 0, đếm lỗi). 1 USD = 1.000.000 micro-credit.</p></div>'
+      + '<p class="page-desc">Thứ tự tính tiền một request: giá admin đặt (nếu có) → hệ số provider × hệ số key → giá gốc từ nguồn sync → không có giá thì tính 0 và đếm vào "Model chưa có giá". 1 USD = 1.000.000 micro-credit.</p></div>'
+
+    /* ---- 1. Account CPA ---- */
     + '<div class="section">'
-      + '<div class="section-head" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
-        + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Nguồn ngoài</span><h3 class="section-title" style="font-size:18px">Giá gốc</h3></div>'
-        + '<div style="display:flex;gap:8px;align-items:center">'
-          + '<span class="muted" style="font-size:12px">'+(base.last_sync?'Đồng bộ cuối: '+fmtShortDate(base.last_sync):'chưa từng đồng bộ')+'</span>'
-          + '<button class="btn btn-primary btn-sm" onclick="syncPricing()">Đồng bộ giá ngay</button>'
-        + '</div>'
+      + '<div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
+        + '<div><span class="eyebrow">Hệ thống đang có gì</span><h3 class="section-title" style="font-size:18px">Account & nhà cung cấp của CPA</h3></div>'
+        + '<button class="btn btn-primary btn-sm" onclick="syncCPAAuths()">↻ Quét CPA ngay</button>'
       + '</div>'
+      + '<p class="section-desc">Đây là danh sách credential CHÍNH CPA đang route tới ('+((cpa&&cpa.host_reachable)?'đọc trực tiếp từ host':'<b style="color:var(--viz-failure)">host trả lời lỗi: '+esc(cpa?cpa.host_error:'?')+'</b>')+'). Mọi lựa chọn provider/key/model trong plugin đều dựa trên danh sách này.</p>'
+      + (provChips ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">'+provChips+'</div>' : '')
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Nguồn</th><th>Số model</th><th>Lúc sync</th><th>Trạng thái</th></tr></thead>'
-      + '<tbody>'+(stateRows || '<tr><td colspan="4" class="tbl-empty">Chưa có nguồn nào đồng bộ — bấm "Đồng bộ giá ngay".</td></tr>')+'</tbody>'
-      + '</table></div></div></div>'
+      + '<thead><tr><th>Credential</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th style="text-align:right">Models</th><th style="text-align:right">Thành / Lỗi</th></tr></thead>'
+      + '<tbody>'+(authRows || '<tr><td colspan="6" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
+      + '</table></div></div>'
+    + '</div>'
+
+    /* ---- 2. Hệ số ---- */
     + '<div class="section">'
-      + '<div class="section-head"><span class="eyebrow">Hệ số</span><h3 class="section-title" style="font-size:18px">Nhân giá theo nhà cung cấp / theo key</h3></div>'
-      + '<p class="section-desc">Giá cuối = giá gốc × hệ số nhà cung cấp × hệ số key. Ví dụ: nhân 1.5 cho provider đắt hơn, nhân 0.8 cho một key thân thiết — hai cái CỘNG TÁC, không ghi đè nhau.</p>'
-      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">'
-        + '<select id="pm-scope"><option value="provider">Theo nhà cung cấp</option><option value="key">Theo key</option></select>'
-        + '<input id="pm-id" placeholder="'+esc('tên provider hoặc key_id')+'" style="min-width:220px">'
-        + '<input id="pm-mult" type="number" step="0.05" min="0.05" placeholder="1.25" style="width:120px">'
-        + '<input id="pm-note" placeholder="ghi chú (không bắt buộc)" style="min-width:200px">'
-        + '<button class="btn btn-primary btn-sm" onclick="saveMultiplier()">Đặt hệ số</button>'
+      + '<div class="section-head"><span class="eyebrow">Nhân giá</span><h3 class="section-title" style="font-size:18px">Hệ số theo nhà cung cấp / theo key</h3>'
+      + '<p class="section-desc">Giá cuối của một request = giá gốc × hệ số provider × hệ số key. Ví dụ nhân 1.5 cho provider đắt hơn, nhân 0.8 cho key thân thiết — hai cái NHÂN CỘNG, không ghi đè nhau.</p></div>'
+      + '<div class="panel" style="padding:14px;margin-bottom:10px">'
+        + '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'
+          + '<div class="form-group" style="margin:0"><label>Áp dụng cho</label>'
+            + '<select id="pm-scope" onchange="$(\'pm-target-row\').style.display=this.value===\'provider\'?\'\':\'none\';$(\'pm-key-row\').style.display=this.value===\'key\'?\'\':\'none\'">'
+              + '<option value="provider">Nhà cung cấp (từ account CPA)</option><option value="key">Một key cụ thể</option></select></div>'
+          + '<div class="form-group grow" id="pm-target-row" style="margin:0"><label>Nhà cung cấp</label>'
+            + '<select id="pm-provider">'+(provOpts || '<option value="">— chưa có provider nào —</option>')+'</select></div>'
+          + '<div class="form-group grow" id="pm-key-row" style="margin:0;display:none"><label>Key</label>'
+            + '<select id="pm-key">'+(keyOpts || '<option value="">— chưa có key nào —</option>')+'</select></div>'
+          + '<div class="form-group" style="margin:0;width:120px"><label>Hệ số</label><input id="pm-mult" type="number" step="0.05" min="0.05" placeholder="1.25"></div>'
+          + '<div class="form-group grow" style="margin:0"><label>Ghi chú (không bắt buộc)</label><input id="pm-note"></div>'
+          + '<button class="btn btn-primary" onclick="saveMultiplier()">Đặt hệ số</button>'
+        + '</div>'
       + '</div>'
       + '<div class="tbl-wrap"><table><thead><tr><th>Phạm vi</th><th>Đối tượng</th><th>Hệ số</th><th>Ghi chú</th><th></th></tr></thead><tbody>'
-      + ((multipliers||[]).map(mm => '<tr>'
-          + '<td>'+(mm.scope==='key'?'Key':'Nhà cung cấp')+'</td>'
-          + '<td class="mono">'+esc(mm.scope_id)+'</td>'
-          + '<td class="mono">'+Number(mm.multiplier).toLocaleString('vi-VN')+'×</td>'
-          + '<td class="muted">'+esc(mm.note||'')+'</td>'
-          + '<td><button class="btn btn-danger btn-sm" onclick="deleteMultiplier(\''+mm.scope+'\',\''+esc(mm.scope_id)+'\')">Bỏ</button></td>'
-        + '</tr>').join('') || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính theo giá gốc.</td></tr>')
+      + (multRows || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính theo giá gốc.</td></tr>')
       + '</tbody></table></div>'
     + '</div>'
+
+    /* ---- 3. Giá gốc ---- */
     + '<div class="section">'
-      + '<div class="section-head" style="display:flex;flex-direction:column;gap:8px">'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'
-          + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Catalog</span><h3 class="section-title" style="font-size:18px">'+(priceBrowse.served ? 'Model hệ thống đang phục vụ' : 'Toàn bộ model nguồn ngoài công bố')+' ('+fmtInt(catalogTotal)+')</h3></div>'
-          + '<div style="display:flex;gap:8px;align-items:center">'
-            + '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="pb-served" onchange="priceToggleServed()"'+(priceBrowse.served?' checked':'')+'>Chỉ model hệ thống đang phục vụ</label>'
+      + '<div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
+        + '<div><span class="eyebrow">Giá gốc /1M token</span><h3 class="section-title" style="font-size:18px">'
+          + (priceBrowse.served ? 'Model CPA đang phục vụ' : 'Toàn bộ model các nguồn giá công bố')
+          + ' ('+fmtInt(priceBrowse.served ? (base.served_total!=null?base.served_total:catalogTotal) : catalogTotal)+')</h3></div>'
+        + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+          + '<span class="muted" style="font-size:12px">'+(base.last_sync?'Sync cuối: '+fmtShortDate(base.last_sync):'chưa từng sync giá')+'</span>'
+          + '<button class="btn btn-secondary btn-sm" onclick="syncPricing()">↻ Sync giá</button>'
+          + '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="pb-served" onchange="priceToggleServed()"'+(priceBrowse.served?' checked':'')+'>Chỉ model CPA phục vụ</label>'
           + '<input id="pb-q" placeholder="tìm model…" value="' + esc(priceBrowse.q) + '" onkeydown="if(event.key===\'Enter\')priceSearch()">'
-            + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
-          + '</div>'
+          + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
         + '</div>'
       + '</div>'
+      + '<p class="section-desc">Nguồn ngoài (sync) chỉ cung CẤP ĐƠN GIÁ. Model nào "tồn tại" trên hệ thống do account CPA ở khối trên quyết định — tick "Chỉ model CPA phục vụ" để bỏ hết model trăm nghìn tên mà host không bao giờ route.</p>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Model</th><th>Input /1M tok</th><th>Output /1M tok</th><th>Nguồn</th><th>Sync</th><th></th></tr></thead>'
-      + '<tbody>'+(catalogRows || '<tr><td colspan="6" class="tbl-empty">'+(priceBrowse.q?'Không có model nào khớp “'+esc(priceBrowse.q)+'”.':'Chưa đồng bộ được nguồn nào — bấm “Đồng bộ giá ngay”.')+'</td></tr>')+'</tbody>'
+      + '<thead><tr><th>Model</th><th>Input /1M tok</th><th>Output /1M tok</th><th>Nguồn giá</th><th>Sync</th><th></th></tr></thead>'
+      + '<tbody>'+(catalogRows || '<tr><td colspan="6" class="tbl-empty">'+(priceBrowse.q?'Không có model nào khớp “'+esc(priceBrowse.q)+'”.':'Chưa có dữ liệu — bấm “Sync giá” để tải đơn giá từ nguồn công bố.')+'</td></tr>')+'</tbody>'
       + '</table></div></div>'
       + '<div style="display:flex;gap:10px;align-items:center;margin-top:10px">'
         + '<button class="btn btn-ghost btn-sm" onclick="pricePage(-1)"'+(priceBrowse.page<=1?' disabled':'')+'>← Trước</button>'
@@ -1870,11 +2183,14 @@ async function renderPricing(){
         + '<button class="btn btn-ghost btn-sm" onclick="pricePage(1)"'+(priceBrowse.page>=catalogPages?' disabled':'')+'>Sau →</button>'
       + '</div>'
     + '</div>'
+
     + (unpricedRows ? '<div class="section"><div class="section-head"><span class="eyebrow">Cần xử lý</span><h3 class="section-title" style="font-size:18px">Model chưa có giá</h3>'
-      + '<p class="section-desc">Đang có traffic nhưng không nguồn nào định giá — '+fmtInt(unpriced.count||0)+' request đã bị tính 0. Đặt giá admin để chấm dứt.</p></div>'
+      + '<p class="section-desc">Đang có traffic nhưng không có giá nào khớp — '+fmtInt(unpriced.count||0)+' request đã bị tính 0. Đặt giá admin để chấm dứt.</p></div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
       + '<thead><tr><th>Model</th><th></th></tr></thead><tbody>'+unpricedRows+'</tbody>'
       + '</table></div></div></div>' : '')
+
+    /* ---- Tỷ giá ---- */
     + '<div class="panel"><div class="panel-title">Tỷ giá VNĐ/USD</div>'
       + '<div class="form-inline">'
         + '<div class="form-group grow"><label>Giá 1 USD (VNĐ)</label><input id="fx-vnd" value="'+esc(fx.vnd_per_usd||'')+'"></div>'
@@ -1883,31 +2199,62 @@ async function renderPricing(){
       + '</div>'
       + (fx.fx_mode==='auto' ? '<p class="note">Chế độ tự động: đồng bộ mỗi 24h từ open.er-api.com → exchangerate.host. Lỗi cả hai thì giữ tỷ giá cũ.</p>' : '')
     + '</div>'
-    + '<div class="section"><div class="section-head" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
-      + '<div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Đơn giá</span><h3 class="section-title" style="font-size:18px">Giá hiệu lực (admin override)</h3></div>'
-      + '<button class="btn btn-secondary btn-sm" onclick="editPrice({})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Thêm model</button>'
+
+    /* ---- 4. Giá admin đặt ---- */
+    + '<div class="section"><div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
+      + '<div><span class="eyebrow">Giá admin tự đặt</span><h3 class="section-title" style="font-size:18px">Giá đè theo model</h3>'
+      + '<p class="section-desc">Giá admin đặt sẽ ĐÈ lên giá gốc của mọi nguồn khi tính tiền request dùng model này. Dùng khi muốn tự định giá bất kể nguồn công bố bao nhiêu.</p></div>'
+      + '<button class="btn btn-secondary btn-sm" onclick="editPrice({})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Thêm / sửa giá model</button>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Model</th><th>Input /1M</th><th>Output /1M</th><th>Cache read /1M</th><th>Hold</th><th>Nguồn</th><th></th></tr></thead>'
-    + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">Chưa có override nào — model không nằm trong nguồn ngoài sẽ dùng giá mặc định của hệ thống.</td></tr>')+'</tbody>'
-    + '</table></div></div></div>'
+    + '<thead><tr><th>Model</th><th>Input /1M</th><th>Output /1M</th><th>Cache read /1M</th><th>Hold</th><th></th></tr></thead>'
+    + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có giá nào admin tự đặt — mọi model dùng giá gốc từ khối trên.</td></tr>')
+    + '</tbody></table></div></div></div>'
   + '</div>';
 }
 
+/* Hiện models của một credential (từ /cpa/auths đã nạp). */
+function showAuthModels(authID){
+  apiGet('/cpa/auths').then(data => {
+    const a = ((data.auths)||[]).find(x => x.id === authID);
+    if (!a){ toast('Không thấy credential', true); return; }
+    showModal(modalHead('Models của '+authID)
+      + '<div class="modal-body"><p class="note">Registry của CPA cấp cho credential này '
+      + fmtInt((a.models||[]).length) + ' model:</p>'
+      + '<div class="tbl-wrap" style="max-height:50vh;overflow-y:auto"><table><tbody>'
+      + ((a.models||[]).map(m => '<tr><td class="mono" style="font-size:12px">'+esc(m)+'</td></tr>').join('')
+        || '<tr><td class="tbl-empty">Chưa quan sát được model nào — chưa có traffic tới credential này.</td></tr>')
+      + '</tbody></table></div></div>', true);
+  }).catch(e => toast('Lỗi: '+e.message, true));
+}
+
+/* Quét lại credential của CPA ngay từ panel. */
+async function syncCPAAuths(){
+  try {
+    const r = await apiPost('/cpa/sync', {});
+    toast('Đã quét: '+fmtInt(r.synced)+' credential từ CPA');
+    navigate('pricing');
+  } catch(e){ toast('Lỗi quét CPA: '+e.message, true); }
+}
+
+let _keysCacheForMult = [];
 /* Hệ số giá: nhân vào GIÁ TIỀN của model khi tính chi phí, không đụng token.
    Server từ chối hệ số <= 0 và > 1000. */
 async function saveMultiplier(){
-  const scope = $('#pm-scope').value;
-  const scopeID = ($('#pm-id').value||'').trim();
-  const mult = parseFloat($('#pm-mult').value);
-  if (!scopeID){ toast('Điền tên nhà cung cấp hoặc key_id', true); return; }
-  if (!(mult > 0)){ toast('Hệ số phải là số dương', true); return; }
   try {
-    await apiPost('/pricing/multipliers', {scope, scope_id: scopeID, multiplier: mult, note: $('#pm-note').value.trim()});
+    const scope = $('#pm-scope').value;
+    // Đối tượng chọn từ danh sách THẬT (provider của account CPA, key của
+    // plugin) — không còn ô gõ tay để sai chính tả.
+    const scope_id = scope === 'key' ? $('#pm-key').value : $('#pm-provider').value;
+    if (!scope_id){ toast('Chưa chọn đối tượng áp dụng', true); return; }
+    const mult = parseFloat($('#pm-mult').value);
+    if (!(mult > 0)){ toast('Hệ số phải lớn hơn 0', true); return; }
+    await apiPost('/pricing/multipliers', {scope, scope_id, multiplier: mult, note: ($('#pm-note').value||'').trim()});
     toast('Đã đặt hệ số ' + mult.toLocaleString('vi-VN') + '×');
     navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
+
 async function deleteMultiplier(scope, scopeID){
   if (!confirm('Bỏ hệ số cho '+scopeID+'? Giá trở về như chưa đặt.')) return;
   try { await apiDelete('/pricing/multipliers?scope='+encodeURIComponent(scope)+'&scope_id='+encodeURIComponent(scopeID)); toast('Đã bỏ hệ số'); navigate('pricing'); }
@@ -2015,7 +2362,12 @@ async function sysLogs(){
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
     + '<td class="mono">' + fmtMicro(l.cost||0) + '</td>'
-    + '<td class="mono muted" style="font-size:11px">' + esc(l.upstream_account || '—') + '</td>'
+    + '<td style="max-width:230px">'
+      + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.base_url||'')+'">'
+        + (l.base_url ? esc(l.base_url) : '<span class="muted">—</span>') + '</div>'
+      + '<div class="muted ellip" style="font-size:10.5px" title="'+esc(l.upstream_account||'')+'">'
+        + (l.upstream_account ? 'key: ' + esc(l.upstream_account) : '') + '</div>'
+    + '</td>'
     + '<td>' + logOutcomeBadge(l) + '</td>'
     + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
   + '</tr>').join('');
@@ -2056,7 +2408,7 @@ async function sysLogs(){
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Tài khoản</th><th>Kết quả</th><th></th></tr></thead>'
+    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Base URL + key</th><th>Kết quả</th><th></th></tr></thead>'
     + '<tbody>' + (rows || '<tr><td colspan="9" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
     + '</table></div></div>'
     + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
@@ -2226,6 +2578,14 @@ async function sysBackup(){
 // how that address was decided. The source matters as much as the URL — a private bind
 // address looks fine in the panel and is unreachable for every user, and that is the
 // failure the previous version shipped with.
+/* Trang người dùng — chọn loại link bằng ô tick, link đang dùng ở trên cùng.
+ *
+ * Ba cách có link công khai, đúng như yêu cầu:
+ *   1. Domain riêng  : admin điền URL (đã dựng proxy/tunnel sẵn).
+ *   2. Tunnel free   : plugin tự chạy cloudflared; bấm "Bật tunnel" là có link.
+ *   3. Native        : thẳng địa chỉ listener (http://ip:8788) — chỉ dùng trong mạng nội bộ.
+ * Link đang hoạt động nằm ở trên cùng để copy; lưu lựa chọn thì link trên đổi theo.
+ */
 async function sysPortalPanel(){
   const st = await loadPortalStatus(true);
   if (!st.enabled){
@@ -2234,62 +2594,106 @@ async function sysPortalPanel(){
       + 'Bật lại trong cài đặt plugin của CPA (mặc định <span class="mono">:8788</span>) '
       + 'thì user có chỗ xem hạn mức, log và tự sắp thứ tự gói.</p></div>';
   }
-  const sourceNote = {
-    configured: 'Địa chỉ do admin đặt (<span class="mono">portal_public_url</span>) — tin cậy nhất, dùng cái này.',
-    tunnel: 'Địa chỉ do quick tunnel sinh ra lúc boot. Nó ĐỔI mỗi lần khởi động lại, nên đừng in ra tài liệu hay gửi cho user.',
-    listen: 'Chưa cấu hình gì: đây chỉ là địa chỉ listener. Người ngoài mạng nội bộ KHÔNG vào được — '
-      + 'đặt <span class="mono">portal_public_url</span> hoặc bật <span class="mono">tunnel_mode=quick</span>.',
-  }[st.source] || '';
-  const tone = st.source === 'listen' ? 'badge-warn' : 'badge-success';
+  const settings = st.settings || {};
+  const savedMode = settings.tunnel_mode || st.tunnel_mode || 'off';
+  const savedURL = settings.portal_public_url || '';
   const tunnel = st.tunnel || {};
-  const tunnelRow = st.tunnel_mode === 'off'
-    ? '<span class="badge">tunnel: tắt</span>'
-    : '<span class="badge ' + (tunnel.running ? 'badge-success' : 'badge-error') + '">tunnel '
-      + esc(st.tunnel_mode) + ': ' + (tunnel.running ? 'đang chạy' : 'không chạy') + '</span>'
-      + (tunnel.error ? '<span class="muted" style="font-size:12px">' + esc(tunnel.error) + '</span>' : '');
+  const tunnelURL = tunnel.url || '';
+  const nativeURL = st.listen && st.listen.indexOf(':') >= 0
+    ? 'http://' + (location.hostname || 'server-ip') + ':' + st.listen.split(':').pop() + (st.path || '/user')
+    : '';
 
-  return '<div class="panel"><div class="panel-title">Trang người dùng</div>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
-      + '<span class="badge ' + tone + '">nguồn: ' + esc(st.source) + '</span>'
-      + tunnelRow
-      + '<span class="badge">listen ' + esc(st.listen) + '</span>'
-      + '<span class="badge">path ' + esc(st.path || '/user') + '</span>'
-    + '</div>'
+  // Link đang hoạt động: đúng thứ tự ưu tiên server dùng (configured > tunnel > listen).
+  const activeURL = st.public_url || '';
+  const activeSrc = st.source === 'configured' ? 'domain admin đặt'
+    : st.source === 'tunnel' ? 'tunnel free đang chạy'
+    : 'địa chỉ listener (chưa cấu hình gì)';
+
+  const row = (value, title, desc, extraHTML) =>
+    '<label class="linkmode-row'+(savedMode===value?' on':'')+'">'
+    + '<input type="radio" name="pt-mode" value="'+value+'"'+(savedMode===value?' checked':'')+'>'
+    + '<div style="flex:1;min-width:0"><div class="linkmode-title">'+title+'</div><div class="linkmode-desc">'+desc+'</div>'
+    + (extraHTML || '') + '</div>'
+    + '</label>';
+
+  const domainInput = '<div id="pt-domain-wrap" style="margin-top:8px;display:'+(savedMode==='named'?'':'none')+'">'
+    + '<input id="pt-url" placeholder="https://api.nguyenthanhha.com" value="'+esc(savedURL)+'" style="width:100%">'
+    + '<div class="hint">URL công khai Cậu đã dựng sẵn (proxy/tunnel riêng). Lưu là áp dụng ngay.</div></div>';
+
+  const tunnelBtn = '<div id="pt-quick-wrap" style="margin-top:8px;display:'+(savedMode==='quick'?'':'none')+'">'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
-      + '<input readonly value="' + esc(st.public_url || '') + '" onclick="this.select()">'
-      + '<button class="btn btn-secondary" onclick="copyUserPageURL()">Copy link</button>'
+      + '<button class="btn '+(tunnel.running?'btn-secondary':'btn-primary')+' btn-sm" id="pt-tunnel-btn" onclick="toggleQuickTunnel()">'
+        + (tunnel.running ? '↻ Tắt tunnel' : '▶ Bật tunnel free ngay') + '</button>'
+      + (tunnel.running
+          ? (tunnelURL ? '<span class="mono" style="font-size:12px">'+esc(tunnelURL)+'</span>'
+                       : '<span class="muted" style="font-size:12px">cloudflared đang chạy, chưa in URL…</span>')
+          : '')
+      + (tunnel.error ? '<span class="muted" style="font-size:12px;color:var(--viz-failure)">'+esc(tunnel.error)+'</span>' : '')
     + '</div>'
-    + '<div class="form-row" style="margin-top:12px">'
-      + '<div class="form-group"><label>Đường dẫn trang (portal_path)</label><input id="pt-path" value="' + esc((st.settings && st.settings.portal_path) || st.path || '/user') + '"><div class="hint">Áp dụng NGAY, không cần restart. Trang và API của nó cùng nằm dưới đường này.</div></div>'
-      + '<div class="form-group"><label>URL công khai (portal_public_url)</label><input id="pt-url" placeholder="https://api.example.com" value="' + esc((st.settings && st.settings.portal_public_url) || '') + '"><div class="hint">Domain Cậu đã dựng sẵn tunnel/domain thì điền vào đây — áp dụng NGAY cho link giới thiệu và nút Copy.</div></div>'
+    + '<div class="hint">Bấm là tunnel chạy NGAY, không cần restart. Link free đổi mỗi lần bật lại — chỉ dùng để chia sẻ tạm.</div></div>';
+
+  return '<div class="page" style="max-width:760px">'
+    + '<div class="panel-title" style="margin-bottom:8px">Link trang người dùng đang hoạt động</div>'
+    + '<div class="public-link-box">'
+      + '<span class="mono">'+esc(activeURL || 'chưa có')+'</span>'
+      + '<span class="badge '+(st.source==='listen'?'badge-warn':'badge-success')+'">'+esc(activeSrc)+'</span>'
+      + '<button class="btn btn-primary btn-sm" onclick="copyText(\''+esc(activeURL)+'\')"'+(activeURL?'':' disabled')+'>Copy link</button>'
     + '</div>'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Cách có URL công khai (tunnel_mode)</label><select id="pt-mode">'
-        + [['off','off — dùng thẳng địa chỉ listener'],['quick','quick — plugin tự chạy cloudflared, URL tạm miễn phí, đổi mỗi lần boot'],['named','named — tunnel/domain tự dựng, điền URL ở trên']]
-          .map(([v,l]) => '<option value="'+v+'"'+(v===((st.settings && st.settings.tunnel_mode) || st.tunnel_mode || 'off')?' selected':'')+'>'+l+'</option>').join('')
-      + '</select><div class="hint">Lưu ở đây; quick bật/tắt khi khởi động lại CPA. off + named không chạy process nào.</div></div>'
+    + '<div class="panel-title" style="margin:14px 0 8px">Cách cung cấp link</div>'
+    + row('named', 'Domain riêng của Cậu', 'Dùng khi đã có domain/proxy riêng trỏ về plugin. Ổn định nhất, link không bao giờ đổi.', domainInput)
+    + row('quick', 'Tunnel free (trycloudflare.com)', 'Miễn phí, không cần cài gì. Link ĐỔI mỗi lần bật lại — chỉ dùng tạm hoặc chia sẻ nhanh.', tunnelBtn)
+    + row('off', 'Native — thẳng cổng plugin', 'Link nội bộ '+ (nativeURL ? '<span class="mono">'+esc(nativeURL)+'</span>' : '(theo cổng portal_listen)') + '. Máy ngoài mạng nội bộ không vào được.', '')
+    + '<div style="display:flex;gap:8px;margin-top:12px;align-items:center">'
+      + '<button class="btn btn-primary" onclick="savePortalSettings()">Lưu lựa chọn</button>'
+      + '<span class="muted" style="font-size:12px">Lưu xong link phía trên tự đổi theo lựa chọn mới.</span>'
     + '</div>'
-    + '<button class="btn btn-primary" onclick="savePortalSettings()">Lưu trang người dùng</button>'
-    + '<p class="note" style="margin-top:10px">' + sourceNote + '</p>'
-    + '<p class="note muted">Một trang duy nhất, ba tầng bên trong nó: dán key xem hạn mức (không cần tài khoản) → '
-    + 'bảng điều khiển của user → chi tiết một key kèm log. Link cũ '
-    + '<span class="mono">/check.html</span> đã chuyển hướng 301 về đây.</p>'
+    + '<p class="note muted" style="margin-top:14px">Một trang duy nhất, ba tầng bên trong nó: dán key xem hạn mức (không cần tài khoản) → '
+    + 'bảng điều khiển của user → chi tiết một key kèm log. Đường dẫn hiện tại: <span class="mono">'+esc(st.path || '/user')+'</span>.</p>'
   + '</div>';
 }
 
+/* Bật/tắt quick tunnel NGAY, không đợi restart. */
+let _tunnelBusy = false;
+async function toggleQuickTunnel(){
+  if (_tunnelBusy) return;
+  _tunnelBusy = true;
+  const btn = document.getElementById('pt-tunnel-btn');
+  if (btn){ btn.disabled = true; btn.textContent = 'Đang xử lý…'; }
+  try {
+    const st = await loadPortalStatus(false);
+    const running = st.tunnel && st.tunnel.running;
+    await apiPost('/portal/tunnel', {action: running ? 'stop' : 'start'});
+    if (!running){
+      // start trả về ngay khi cloudflared chạy; URL có thể cần vài giây nữa mới in ra.
+      for (let i = 0; i < 10; i++){
+        await new Promise(r => setTimeout(r, 1500));
+        const fresh = await loadPortalStatus(true);
+        if (fresh.tunnel && fresh.tunnel.url) break;
+      }
+    }
+    toast(running ? 'Đã tắt tunnel' : 'Đã bật tunnel');
+  } catch(e){ toast('Lỗi tunnel: '+e.message, true); }
+  _tunnelBusy = false;
+  navigate('system');
+}
 
-/* Lưu ba khoá reachability của trang người dùng. path và URL công khai áp dụng
-   ngay trên listener đang chạy; tunnel_mode chỉ được ghi lại và có tác dụng ở
-   lần boot sau — bật/tắt một tiến trình cloudflared con từ một cú bấm Lưu là
-   hành vi không ai đoán trước được. */
 async function savePortalSettings(){
-  const body = {
-    portal_path: $('#pt-path').value.trim() || '/user',
-    portal_public_url: $('#pt-url').value.trim(),
-    tunnel_mode: $('#pt-mode').value,
-  };
-  try { await apiPost('/settings', body); toast('Đã lưu — path và URL áp dụng ngay'); loadPortalStatus(true); }
-  catch(e){ toast('Lỗi: '+e.message, true); }
+  const modeEl = document.querySelector('input[name="pt-mode"]:checked');
+  const mode = modeEl ? modeEl.value : 'off';
+  // Domain riêng chỉ có ý nghĩa khi mode là named; quick tự sinh link riêng.
+  const body = { tunnel_mode: mode };
+  if (mode === 'named') body.portal_public_url = ($('#pt-url') ? $('#pt-url').value.trim() : '');
+  // quick/off: chủ động XOÁ domain cũ (gửi chuỗi rỗng) để nó không còn đè lên
+  // link tunnel/listener — publicURL() ưu tiên giá trị configured cao nhất.
+  else body.portal_public_url = '';
+  try {
+    await apiPost('/settings', body);
+    toast('Đã lưu — link phía trên đã đổi theo lựa chọn mới');
+    await loadPortalStatus(true);
+    // Vẽ lại panel để link trên cùng đổi theo; trang có thể đã rời DOM (tab khác
+    // đang mở) — khi đó lần navigate kế tiếp sẽ dùng status mới.
+    if ($('#page-content')) navigate('system');
+  } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
 async function saveSettingsForm(){
@@ -2350,7 +2754,24 @@ const PAGES = {
 // no key is open.
 let currentKeyID = '';
 
+/* ===== Bộ hẹn giờ của các khối live =====
+ * Mọi setInterval của trang phải đăng ký ở đây. navigate() dọn sạch trước khi
+ * vẽ trang mới: nếu không, mỗi lần đổi trang lại để lại một vòng lặp cũ ghi vào
+ * DOM đã bị thay, và trang tổng quan sẽ bị nhiều closure chết cùng cập nhật.
+ */
+let _liveTimers = [];
+function liveEvery(ms, fn){
+  const id = setInterval(fn, ms);
+  _liveTimers.push(id);
+  return id;
+}
+function stopLiveTimers(){
+  _liveTimers.forEach(clearInterval);
+  _liveTimers = [];
+}
+
 async function navigate(page){
+  stopLiveTimers();
   currentPage = page;
   // While a key page is open the Keys entry stays lit: the operator reads it as
   // "somewhere inside Keys".
