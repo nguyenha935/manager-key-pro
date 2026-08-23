@@ -536,6 +536,59 @@ type createKeyBody struct {
 	Providers   []string `json:"allowed_providers"`
 	IPAllowlist []string `json:"ip_allowlist"`
 	Overflow    bool     `json:"overflow_to_wallet"`
+	// Quota theo model mới: MỘT loại tổng + N dòng hạn mức. Có Lines thì các
+	// cột kind/scope/amount phía trên bị bỏ qua — chúng chỉ còn là đường lùi
+	// cho portal mua gói cũ.
+	Mode  string          `json:"quota_mode"` // lifetime | rolling
+	Lines []createKeyLine `json:"lines"`
+}
+
+// createKeyLine là một dòng hạn mức của form tạo key. Đặt cạnh body để cùng
+// đọc được với lineBody của /keys/packages.
+type createKeyLine struct {
+	Dimension   string `json:"dimension"`
+	TotalAmount *int64 `json:"total_amount"`
+	PeriodHours int64  `json:"period_hours"`
+	Unlimited   bool   `json:"unlimited"`
+}
+
+// keyLinesToWindows chuẩn hoá các dòng của form tạo key thành GroupWindow.
+// Trả nil,nil khi form không khai dòng nào (đường cũ vẫn chạy như trước).
+func keyLinesToWindows(raw []createKeyLine, mode string) ([]store.GroupWindow, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if mode != store.QuotaModeLifetime && mode != store.QuotaModeRolling {
+		return nil, fmt.Errorf("chọn một loại tổng: trọn đời hoặc hồi theo thời gian")
+	}
+	windows := make([]store.GroupWindow, 0, len(raw))
+	for i, line := range raw {
+		switch line.Dimension {
+		case store.DimensionCredit, store.DimensionToken, store.DimensionRequest:
+		default:
+			return nil, fmt.Errorf("dòng %d: đơn vị %q không hợp lệ", i+1, line.Dimension)
+		}
+		if mode == store.QuotaModeRolling && line.PeriodHours <= 0 {
+			return nil, fmt.Errorf("dòng %d: gói hồi theo thời gian thì mỗi dòng phải có chu kỳ (số giờ)", i+1)
+		}
+		total := line.TotalAmount
+		if line.Unlimited {
+			total = nil
+		} else if total == nil {
+			return nil, fmt.Errorf("dòng %d: nhập hạn mức (bỏ trống ô hạn mức = không giới hạn)", i+1)
+		}
+		period := line.PeriodHours
+		if mode == store.QuotaModeLifetime {
+			period = 0 // trọn đời không có chu kỳ; giữ lại sẽ nhìn như rolling
+		}
+		windows = append(windows, store.GroupWindow{
+			QuotaMode:   mode,
+			Dimension:   line.Dimension,
+			TotalAmount: total,
+			WindowHours: period,
+		})
+	}
+	return windows, nil
 }
 
 func mgmtCreateKey(body []byte) ([]byte, error) {
@@ -606,6 +659,35 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 	if errIssue != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errIssue.Error()})
 	}
+	// Quota nhiều dòng của form tạo key: thay nhóm một dòng mà attachQuota vừa
+	// dựng bằng đúng các dòng admin khai. Chạy TRƯỚC SetOverflow để một key hỏng
+	// quota không bao giờ ở trạng thái "đã bật tràn ví".
+	if len(in.Lines) > 0 {
+		windows, errLines := keyLinesToWindows(in.Lines, in.Mode)
+		if errLines != nil {
+			// Key đã tạo nhưng quota sai ý admin — xoá key này đi, báo lỗi rõ:
+			// tạo lại rẻ hơn là để một key với hạn mức không phải cái ai cũng muốn.
+			if errDel := app.db.Keys().Delete(k.ID); errDel != nil {
+				log.Printf("[mkp] rollback key after bad lines: %v", errDel)
+			}
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errLines.Error()})
+		}
+		if len(windows) > 0 {
+			// Gỡ nhóm một dòng mặc định rồi dựng nhóm theo khai báo.
+			if errDrop := dropDefaultIssueGroup(app.db, k.ID); errDrop != nil {
+				log.Printf("[mkp] drop default group: %v", errDrop)
+			}
+			if _, errGroup := app.db.PackageGroups().CreateGroup(store.CreateGroupInput{
+				KeyID: k.ID, UserID: k.UserID, PackageID: in.PackageID,
+				Label: in.Name, QuotaMode: in.Mode, Windows: windows, CreatedBy: "admin",
+			}); errGroup != nil {
+				if errDel := app.db.Keys().Delete(k.ID); errDel != nil {
+					log.Printf("[mkp] rollback key after group error: %v", errDel)
+				}
+				return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errGroup.Error()})
+			}
+		}
+	}
 	if in.Overflow {
 		if errOverflow := app.db.Keys().SetOverflow(k.ID, true); errOverflow != nil {
 			log.Printf("[mkp] set overflow: %v", errOverflow)
@@ -623,6 +705,26 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 		"plan_type": k.PlanType, "window_hours": k.WindowHours,
 		"expires_at": k.ExpiresAt,
 	})
+}
+
+// dropDefaultIssueGroup retires the single-line group that attachQuota created
+// for the fresh key. Status 'removed' keeps the rows: reservations and
+// usage_records point at these ids, so a hard delete would orphan them. A key
+// issued seconds ago has neither, but the cheap status flip is correct for both
+// worlds.
+func dropDefaultIssueGroup(db *store.DB, keyID string) error {
+	groups, errList := db.PackageGroups().ListGroups(keyID)
+	if errList != nil {
+		return errList
+	}
+	for _, g := range groups {
+		for _, pkg := range g.Members {
+			if errSet := db.KeyPackages().SetStatus(pkg.ID, store.PackageRemoved); errSet != nil {
+				return errSet
+			}
+		}
+	}
+	return nil
 }
 
 func mgmtDeleteKey(id string) ([]byte, error) {

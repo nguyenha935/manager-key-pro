@@ -1204,22 +1204,6 @@ async function delBinding(bindingID){
     toast('Đã xoá binding'); closeModal(); refreshKeyView(k.id);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-// The plan selector calls this on change. The declaration was missing, leaving a
-// bare block that ran once at parse time and threw a ReferenceError whenever an
-// admin actually switched the plan.
-function toggleCreatePlan(){
-  const plan = $('#ck-plan') ? $('#ck-plan').value : 'windowed';
-  const winRow = $('#ck-window-row');
-  if (winRow) winRow.style.display = plan === 'windowed' ? '' : 'none';
-  const scopeSel = $('#ck-scope');
-  if (scopeSel) scopeSel.value = plan === 'windowed' ? 'day' : 'lifetime';
-}
-function onWindowChange(){
-  const w = $('#ck-window');
-  const custom = $('#ck-window-custom');
-  if (custom) custom.disabled = !(w && w.value === '0');
-}
-
 let _usersCache = [], _catalogAccountsCache = [], _catalogModelsCache = [], _catalogProvidersCache = [], _keysCache = [];
 
 /* ===== Trang chi tiết một key =====
@@ -1454,46 +1438,47 @@ async function renderKeys(){
 function showCreateKey(){
   showModal(modalHead('Tạo key mới')
   + '<div class="modal-body">'
-    + '<div class="form-group"><label>User sở hữu</label><select id="ck-user"><option value="">— chọn user —</option>'+window._keyUserOpts+'</select></div>'
-    + '<div class="form-group"><label>Tên key</label><input id="ck-name" placeholder="VD: Gói Pro 30 ngày"></div>'
-    + '<div class="form-group"><label>Gói (chọn gói thì quota theo gói)</label><select id="ck-pkg"><option value="">— tự đặt quota —</option>'+window._keyPkgOpts+'</select></div>'
-    + '<div class="form-group"><label>Dạng sản phẩm — cửa sổ thời gian (5 giờ / 7 ngày / 10 ngày) hoặc lifetime</label><select id="ck-plan" onchange="toggleCreatePlan()"><option value="windowed">Cửa sổ thời gian</option><option value="lifetime">Lifetime (pool theo loại quota)</option></select></div>'
-    + '<div id="ck-window-row"><div class="form-row">'
-      + '<div class="form-group"><label>Cửa sổ</label><select id="ck-window" onchange="onWindowChange()"><option value="5">5 giờ</option><option value="168">7 ngày</option><option value="240">10 ngày</option><option value="0">Tuỳ chỉnh…</option></select></div>'
-      + '<div class="form-group"><label>Giờ tuỳ chỉnh</label><input id="ck-window-custom" type="number" placeholder="VD: 72" disabled></div>'
-    + '</div></div>'
     + '<div class="form-row">'
-      + '<div class="form-group"><label>Loại quota</label><select id="ck-kind"><option value="token">Token</option><option value="credit">Credit</option><option value="request">Request</option><option value="unlimited">Không giới hạn</option></select></div>'
-      + '<div class="form-group"><label>Phạm vi (lifetime chỉ có lifetime)</label><select id="ck-scope"><option value="lifetime">Trọn đời</option><option value="day">Mỗi ngày</option><option value="week">Mỗi tuần</option><option value="month">Mỗi tháng</option><option value="hour">Mỗi giờ</option></select></div>'
+      + '<div class="form-group"><label>User sở hữu</label><select id="ck-user"><option value="">— chọn user —</option>'+window._keyUserOpts+'</select></div>'
+      + '<div class="form-group"><label>Tên key</label><input id="ck-name" placeholder="VD: Gói Pro 30 ngày"></div>'
     + '</div>'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Hạn mức</label><input id="ck-amount" type="number" value="100000" title="Tổng quota trong 1 cửa sổ (windowed) hoặc trọn đời (lifetime)"></div>'
-      + '<div class="form-group"><label>Hạn dùng key (ngày, 0 = ∞)</label><input id="ck-days" type="number" value="0" title="Tuổi thọ key — tách riêng cửa sổ quota"></div>'
-    + '</div>'
-    + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ck-overflow"> Cho tràn phần thừa sang ví user</label></div>'
+    + '<div class="form-group"><label>Gói có sẵn</label>'
+      + '<select id="ck-pkg" onchange="toggleCreatePlan()"><option value="">— tự đặt quota —</option>'+window._keyPkgOpts+'</select>'
+      + '<div class="hint">Chọn gói thì server áp nguyên bộ hạn mức mà gói khai báo; phần bên dưới chỉ dùng khi tự đặt.</div></div>'
+    + '<div id="ck-custom-rows">' + quotaBuilder('ck', 'rolling', null) + '</div>'
+    + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ck-overflow"> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
+      + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói trừ vào ví user sở hữu key.</div></div>'
     + '<button class="btn btn-primary btn-block" onclick="doCreateKey()">Tạo key</button>'
   + '</div>');
+  qbInit('ck', null);
+}
+
+/* Builder quota chỉ có nghĩa khi KHÔNG chọn gói có sẵn. */
+function toggleCreatePlan(){
+  const box = document.getElementById('ck-custom-rows');
+  if (!box) return;
+  const usingPkg = $('#ck-pkg') && $('#ck-pkg').value;
+  box.style.display = usingPkg ? 'none' : '';
 }
 async function doCreateKey(){
+  const body = { user_id: $('#ck-user').value, name: $('#ck-name').value,
+    package_id: $('#ck-pkg') ? $('#ck-pkg').value : '',
+    overflow_to_wallet: $('#ck-overflow').checked };
+  if (!body.user_id) { toast('Chọn user sở hữu trước', true); return; }
+  if (!body.package_id){
+    // Tự đặt quota: N dòng trong một gói, cùng một loại tổng — y hệt form
+    // "Gán gói" của trang key. qbRead đã tự chặn trùng dòng và thiếu chu kỳ.
+    const quota = qbRead('ck');
+    if (!quota) return;
+    body.quota_mode = quota.mode;
+    body.lines = quota.lines.map(l => ({
+      dimension: l.dimension,
+      total_amount: l.unlimited ? null : l.total_amount,
+      period_hours: l.period_hours || 0,
+      unlimited: !!l.unlimited,
+    }));
+  }
   try {
-    const body = { user_id: $('#ck-user').value, name: $('#ck-name').value,
-      package_id: $('#ck-pkg').value || undefined, overflow_to_wallet: $('#ck-overflow').checked };
-    if (!body.package_id){
-      body.plan_type = $('#ck-plan').value;
-      if (body.plan_type === 'windowed'){
-        let wh = parseInt($('#ck-window').value)||0;
-        if (wh === 0) wh = parseInt($('#ck-window-custom').value)||0;
-        body.window_hours = wh || 5;
-        body.quota_kind = $('#ck-kind').value;
-        body.quota_amount = parseInt($('#ck-amount').value)||0;
-      } else {
-        body.quota_kind = $('#ck-kind').value; body.quota_scope = $('#ck-scope').value;
-        body.quota_amount = parseInt($('#ck-amount').value)||0;
-      }
-      const days = parseInt($('#ck-days').value)||0;
-      if (days > 0) body.expires_at = Date.now() + days*86400000;
-    }
-    if (!body.user_id) { toast('Chọn user trước', true); return; }
     const r = await apiPost('/keys', body);
     closeModal();
     showModal(modalHead('Key đã tạo')
