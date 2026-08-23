@@ -232,6 +232,7 @@ const fixPlans = [
   const savedQ = document.querySelector;
   const fields = {
     'pt-url': {value: 'https://x.example.com'},
+    'pt-path': {value: '/khach-hang'},
   };
   document.querySelector = (sel) => {
     if (typeof sel === 'string' && sel.startsWith('#') && fields[sel.slice(1)]) return fields[sel.slice(1)];
@@ -247,7 +248,10 @@ const fixPlans = [
   if (body.tunnel_mode !== 'quick') throw new Error('tunnel_mode not saved: ' + JSON.stringify(body));
   // quick phải XOÁ domain cũ (chuỗi rỗng) chứ không giữ lại đè lên link tunnel.
   if (body.portal_public_url !== '') throw new Error('quick mode must clear portal_public_url: ' + JSON.stringify(body));
-  checks.push('portal panel renders radios and saves the chosen mode');
+  // portal_path phải được gửi kèm — từng bị bỏ rơi khiến "cài đặt /user" mất
+  // khỏi panel và không bao giờ lưu.
+  if (body.portal_path !== '/khach-hang') throw new Error('portal_path not saved: ' + JSON.stringify(body));
+  checks.push('portal panel renders radios and saves mode + path');
 }
 
 
@@ -358,6 +362,34 @@ const keyPageState = {
     if (/undefined|NaN/.test(uaHtml)) throw new Error('uaBody rendered undefined/NaN');
     checks.push('uaBody renders buckets + rows + live from the real payload shape');
   } finally { global.fetch = savedFetch; }
+}
+
+// Trang người dùng có TAB RIÊNG; tab Backup chèn lại sysPortalPanel là lỗi trùng
+// lặp đã từng xảy ra — khoá lại ở đây.
+{
+  global.currentStatus = {
+    enabled: true, listen: ':8788', path: '/user',
+    public_url: 'https://api.example.com/user', source: 'configured',
+    tunnel_mode: 'named', tunnel: {running: false},
+    settings: {portal_path: '/user', portal_public_url: 'https://api.example.com', tunnel_mode: 'named'},
+  };
+  // sysBackup đọc GET /settings; harness chưa stub route này.
+  const savedFetch2 = global.fetch;
+  global.fetch = (url) => {
+    if (String(url).endsWith('/settings')) {
+      return Promise.resolve({ok: true, json: () => Promise.resolve({
+        settings: {vnd_per_usd: '25000', fx_mode: 'manual',
+                   referral_mode: 'percent', referral_tiers: '[10,3,1]',
+                   referral_fixed_credit: '1000000', referral_qualify_recharge: '10000000'},
+      })});
+    }
+    return savedFetch2(url);
+  };
+  try {
+    const html = await sysBackup();
+    if (html.includes('Link trang người dùng đang hoạt động')) throw new Error('Backup tab renders the user-page panel again');
+    checks.push('backup tab no longer duplicates the user-page settings');
+  } finally { global.fetch = savedFetch2; }
 }
 
 // Các lỗi đã từng lọt qua và Cậu phải tự phát hiện — khoá lại bằng assertion.

@@ -664,6 +664,22 @@ async function renderDashboard(){
   // below comes from endpoints the other tabs already use.
   const pendingUsers = s.pending_users || 0;
   const unpricedCount = Number((up && up.count) || 0);
+
+  // Nạp dữ liệu sau khi navigate() đã gắn HTML vào DOM. setTimeout(...,0) chạy
+  // sau lượt đồng bộ hiện tại, nên #ua-host và #rr-tbody đã tồn tại.
+  //
+  // Lịch này phải đặt TRƯỚC return: đặt sau là code chết — đúng lỗi đã xảy ra,
+  // khối Lượng dùng và bảng Request mới nhất đứng ở "đang tải" vĩnh viễn.
+  //
+  // Nhịp 3 giây chỉ chạm phần LIVE (req/phút, dải nhịp, bảng Recent). Biểu đồ
+  // theo mốc 1h–90d vẽ lại mỗi 30 giây: vẽ lại mỗi 3 giây làm mất hover và nhảy
+  // chỗ đang đọc, mà số liệu cũng không đổi kịp.
+  setTimeout(() => {
+    uaLoad(); refreshRecentRequests();
+    liveEvery(3000, () => { uaTickLive(); refreshRecentRequests(); });
+    liveEvery(30000, uaLoad);
+  }, 0);
+
   return '<div class="page">'
   + '<div class="hero"><div class="ambient" aria-hidden="true"><span class="wash-top"></span><span class="grid-wash"></span></div>'
     + '<div class="hero-copy">'
@@ -712,16 +728,6 @@ async function renderDashboard(){
   + await usageAnalyticsSection()
   + recentRequestsPanel()
   + '</div>';
-
-  // Nạp dữ liệu sau khi DOM đã có mặt; các vòng lặp tự dọn khi rời trang.
-  // Nhịp 3 giây chỉ chạm phần LIVE (con số req/phút, dải nhịp, bảng Recent).
-  // Biểu đồ theo mốc 1h–90d vẽ lại toàn bộ mỗi 30 giây: vẽ lại mỗi 3 giây làm
-  // mất hover và nhảy chỗ đang đọc, mà số liệu cũng không đổi kịp.
-  setTimeout(() => {
-    uaLoad(); refreshRecentRequests();
-    liveEvery(3000, () => { uaTickLive(); refreshRecentRequests(); });
-    liveEvery(30000, uaLoad);
-  }, 0);
 }
 
 /* usageAnalyticsSection: vỏ của khối Lượng dùng. Nội dung do uaLoad() vẽ vào
@@ -2641,7 +2647,6 @@ async function sysBackup(){
         + '<button class="btn btn-danger" onclick="doRestore()">Restore từ file</button>'
       + '</div>'
     + '</div>'
-    + await sysPortalPanel()
     + '<div class="panel"><div class="panel-title">Cấu hình hệ thống</div>'
       + '<div class="form-row"><div class="form-group"><label>Tỷ giá thủ công (VNĐ/USD)</label><input id="st-fx" value="'+esc((st.settings||{}).vnd_per_usd||'25000')+'"></div>'
       + '<div class="form-group"><label>Chế độ FX</label><select id="st-fxmode"><option value="manual"'+(st.settings.fx_mode==='manual'?' selected':'')+'>Tự đặt tay</option><option value="auto"'+(st.settings.fx_mode==='auto'?' selected':'')+'>Tự động lấy tỷ giá</option></select></div></div>'
@@ -2726,9 +2731,12 @@ async function sysPortalPanel(){
     + row('named', 'Domain riêng của Cậu', 'Dùng khi đã có domain/proxy riêng trỏ về plugin. Ổn định nhất, link không bao giờ đổi.', domainInput)
     + row('quick', 'Tunnel free (trycloudflare.com)', 'Miễn phí, không cần cài gì. Link ĐỔI mỗi lần bật lại — chỉ dùng tạm hoặc chia sẻ nhanh.', tunnelBtn)
     + row('off', 'Native — thẳng cổng plugin', 'Link nội bộ '+ (nativeURL ? '<span class="mono">'+esc(nativeURL)+'</span>' : '(theo cổng portal_listen)') + '. Máy ngoài mạng nội bộ không vào được.', '')
-    + '<div style="display:flex;gap:8px;margin-top:12px;align-items:center">'
+    + '<div style="display:flex;gap:10px;margin-top:12px;align-items:flex-end;flex-wrap:wrap">'
+      + '<div class="form-group" style="margin:0;width:180px"><label>Đường dẫn trang (/user)</label>'
+        + '<input id="pt-path" value="'+esc((st.settings && st.settings.portal_path) || st.path || '/user')+'">'
+      + '</div>'
       + '<button class="btn btn-primary" onclick="savePortalSettings()">Lưu lựa chọn</button>'
-      + '<span class="muted" style="font-size:12px">Lưu xong link phía trên tự đổi theo lựa chọn mới.</span>'
+      + '<span class="muted" style="font-size:12px">Lưu xong link phía trên tự đổi theo lựa chọn mới. Đổi đường dẫn áp dụng ngay, không cần restart.</span>'
     + '</div>'
     + '<p class="note muted" style="margin-top:14px">Một trang duy nhất, ba tầng bên trong nó: dán key xem hạn mức (không cần tài khoản) → '
     + 'bảng điều khiển của user → chi tiết một key kèm log. Đường dẫn hiện tại: <span class="mono">'+esc(st.path || '/user')+'</span>.</p>'
@@ -2765,10 +2773,17 @@ async function savePortalSettings(){
   const mode = modeEl ? modeEl.value : 'off';
   // Domain riêng chỉ có ý nghĩa khi mode là named; quick tự sinh link riêng.
   const body = { tunnel_mode: mode };
-  if (mode === 'named') body.portal_public_url = ($('#pt-url') ? $('#pt-url').value.trim() : '');
-  // quick/off: chủ động XOÁ domain cũ (gửi chuỗi rỗng) để nó không còn đè lên
-  // link tunnel/listener — publicURL() ưu tiên giá trị configured cao nhất.
-  else body.portal_public_url = '';
+  // Domain chỉ có nghĩa khi named. Rời named (quick/off) thì phải XOÁ domain đã
+  // lưu — gửi chuỗi rỗng — nếu không nó nằm lại DB và đè link khi admin quay về
+  // named mà quên điền lại.
+  if (mode === 'named') {
+    body.portal_public_url = ($('#pt-url') ? $('#pt-url').value.trim() : '');
+  } else {
+    body.portal_public_url = '';
+  }
+  // Đường dẫn trang: gửi kịp khi có ô nhập, để "cài đặt /user lúc ban đầu" quay
+  // lại đầy đủ. Server chuẩn hoá và áp dụng NGAY qua applyPortalSettingsLive.
+  if ($('#pt-path')) body.portal_path = $('#pt-path').value.trim() || '/user';
   try {
     await apiPost('/settings', body);
     toast('Đã lưu — link phía trên đã đổi theo lựa chọn mới');
