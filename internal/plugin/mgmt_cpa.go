@@ -123,20 +123,44 @@ func SyncHostAuths(db *store.DB) (int, error) {
 		}
 		count++
 	}
-	// Hàng catalog host không liệt kê (đổi tên file OAuth, credential đã gỡ,
-	// hoặc id suy đoán thời cũ như config-claude-0): đánh dấu stale. Không xoá
-	// cứng — bindings và usage_records cũ có thể vẫn trỏ tới.
-	if accounts, errList := db.UpstreamAccounts().List(); errList == nil {
-		for _, acc := range accounts {
-			if hostIDs[acc.ID] || acc.Status == "stale" {
-				continue
-			}
-			_ = db.UpstreamAccounts().Upsert(store.UpstreamAccount{
-				ID: acc.ID, Provider: acc.Provider, Source: acc.Source, Status: "stale",
-			})
-		}
+	// Chỉ đánh dấu stale các hàng id kiểu config-* — id bịa thời trước khi biết
+	// cách tính ID bằng hash, remapLegacyBindings đã chuyển mọi binding sang id
+	// hash nên chúng không còn đại diện credential nào thật.
+	//
+	// KHÔNG đánh dấu theo "vắng mặt trong host list": host.auth.list chỉ trả
+	// credential CÓ FILE. API key khai trong config.yaml host tổng hợp lúc chạy
+	// và không xuất hiện ở đó — luật cũ đã tự sai khi đóng dấu stale lên chính
+	// hai id hash claude:apikey:* đang được gán.
+	for _, acc := range accountsWithoutHost(configDirIDs(db), hostIDs) {
+		_ = db.UpstreamAccounts().Upsert(store.UpstreamAccount{
+			ID: acc.ID, Provider: acc.Provider, Source: acc.Source, Status: "stale",
+		})
 	}
 	return count, nil
+}
+
+// accountsWithoutHost returns catalog rows whose id starts with "config-" (the
+// invented legacy shape) — those are the only ids provably dead.
+func accountsWithoutHost(all []store.UpstreamAccount, hostIDs map[string]bool) []store.UpstreamAccount {
+	out := make([]store.UpstreamAccount, 0)
+	for _, acc := range all {
+		if hostIDs[acc.ID] {
+			continue
+		}
+		if strings.HasPrefix(acc.ID, "config-") {
+			out = append(out, acc)
+		}
+	}
+	return out
+}
+
+// configDirIDs is a thin indirection so the loop above reads clearly.
+func configDirIDs(db *store.DB) []store.UpstreamAccount {
+	accounts, errList := db.UpstreamAccounts().List()
+	if errList != nil {
+		return nil
+	}
+	return accounts
 }
 
 // mgmtCPAAuths serves GET /cpa/auths: the host's own credential list, enriched

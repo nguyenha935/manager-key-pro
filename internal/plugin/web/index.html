@@ -1304,7 +1304,7 @@ async function renderKeyPage(){
   // phẳng: mỗi key/OAuth một hàng, không nhóm). Mỗi dòng = một key cụ thể kèm
   // base_url. GIÁ TRỊ chọn vẫn là tên provider — đơn vị mà CPA so khi route —
   // nên hai credential cùng provider có trạng thái tick luôn đồng bộ.
-  const providerOpts = cpaAuths.map(a => ({
+  const providerOpts = cpaAuths.filter(a => a.status !== 'stale').map(a => ({
     v: a.provider,
     l: a.provider + ' · ' + a.id,
     sub: (a.base_url || '') + ((a.models||[]).length ? ' · '+a.models.length+' model' : '')
@@ -1370,10 +1370,11 @@ async function renderKeyPage(){
     + '<td class="mono" style="text-align:right">'+fmtInt(b.priority)+'</td>'
     + '<td><button class="btn btn-danger btn-sm" onclick="delBinding('+b.id+')">Bỏ gán</button></td>'
   + '</tr>').join('');
-  // Chỉ credential host ĐANG route mới được gán: các hàng 'from_host:false'
-  // là rác thời cũ (config-claude-0/1 suy đoán trước khi tính ID bằng hash),
-  // từng khiến CÙNG MỘT key hiện hai dòng trong danh sách gán.
-  const authOpts = cpaAuths.filter(a => a.from_host).map(a => ({
+  // Ẩn các hàng 'stale' — id bịa thời cũ (config-claude-0/1, trước khi biết
+  // tính ID bằng hash). Chúng từng khiến CÙNG MỘT credential hiện hai dòng.
+  // KHÔNG lọc theo from_host: host.auth.list chỉ liệt kê credential có file,
+  // nên api-key khai trong config.yaml luôn from_host=false dù đang chạy thật.
+  const authOpts = cpaAuths.filter(a => a.status !== 'stale').map(a => ({
     v: a.id, l: a.id,
     sub: a.provider + (a.base_url ? ' · '+a.base_url : '') + (a.status!=='active' ? ' · '+a.status : ''),
   }));
@@ -2088,7 +2089,9 @@ async function renderPricing(){
       return '<span class="badge badge-warn">' + (a.status==='stale' ? 'không còn trên host' : esc(a.status)) + '</span>';
     return '<span class="badge badge-warn">' + esc(a.status) + '</span>';
   };
-  const authRows = auths.map(a => {
+  // Hàng stale xuống cuối bảng: chúng là rác thời cũ, không phải credential.
+  const authRows = auths.slice().sort((x,y) =>
+      (x.status==='stale'?1:0) - (y.status==='stale'?1:0)).map(a => {
     const kind = a.label && a.label !== a.id ? a.label : (a.email || '');
     return '<tr>'
       + '<td><div class="ellip mono" style="font-size:12px;max-width:260px" title="'+esc(a.id)+'">'+esc(a.id)+'</div>'
