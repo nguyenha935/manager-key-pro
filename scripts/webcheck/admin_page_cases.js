@@ -429,6 +429,146 @@ const keyPageState = {
   checks.push('badge kết quả khớp enum thật của request_logs');
 }
 
+/* ===== TRANG BẢNG GIÁ =====
+ * Vòng trước Cậu bắt được 4 lỗi cùng lúc trên trang này: model thật không hiện
+ * giá nào, hàng config-* thừa vẫn nằm trong bảng CPA, chọn phạm vi "key" không
+ * hiện ô key, và form giá đè không ai hiểu. Cả bốn khoá lại ở đây.
+ */
+{
+  const effPayload = {
+    rows: [
+      // Model host phục vụ thật, giá đến từ nguồn sync — PHẢI hiện ra số.
+      {model: 'claude-fable-5', provider: 'claude', owned_by: 'anthropic',
+       input_per_mtok: 10000000, output_per_mtok: 50000000, cache_read_per_mtok: 1000000,
+       hold_multiplier: 1.5, origin: 'base:models.dev', admin_set: false, served: true},
+      // Model admin tự đặt giá.
+      {model: 'claude-opus-5', provider: 'claude', owned_by: 'anthropic',
+       input_per_mtok: 15000000, output_per_mtok: 75000000, cache_read_per_mtok: 2000000,
+       hold_multiplier: 1.5, origin: 'admin', admin_set: true, served: true},
+      // Model host phục vụ mà KHÔNG nguồn nào có giá → phải cảnh báo tính 0.
+      {model: 'gemini-3-pro-preview', provider: 'antigravity', owned_by: 'google',
+       input_per_mtok: 0, output_per_mtok: 0, cache_read_per_mtok: 0,
+       hold_multiplier: 0, origin: 'unpriced', admin_set: false, served: true},
+    ],
+    served_count: 3, unpriced_count: 1, host_reachable: true, host_error: '',
+    last_sync: 1787000000000,
+  };
+  const savedFetch3 = global.fetch;
+  global.fetch = (url) => {
+    const path = String(url);
+    let body = {};
+    if (path.includes('/pricing/effective')) body = effPayload;
+    else if (path.endsWith('/fx')) body = {vnd_per_usd: '25000', fx_mode: 'manual'};
+    else if (path.includes('/pricing/multipliers')) body = {multipliers: [
+      {scope: 'provider', scope_id: 'claude', multiplier: 1.5, note: 'nhà đắt'},
+      {scope: 'key', scope_id: 'k1', multiplier: 0.8, note: 'khách thân'},
+    ]};
+    else if (path.includes('/cpa/auths')) body = {
+      auths: [
+        {id: 'claude:apikey:fd74e9378020', provider: 'claude', status: 'active',
+         base_url: 'https://kiro.pix4k.com', email: '', success: 12, failed: 1},
+        // Hai hàng rác thời cũ: KHÔNG được xuất hiện trong bảng.
+        {id: 'config-claude-0', provider: 'claude', status: 'stale', base_url: '', success: 0, failed: 0},
+        {id: 'config-claude-1', provider: 'claude', status: 'stale', base_url: '', success: 0, failed: 0},
+      ],
+      providers: [{provider: 'claude', accounts: 1, ready: 1, models: []}],
+      host_reachable: true, host_error: '',
+    };
+    else if (path.endsWith('/keys')) body = {keys: [
+      {id: 'k1', masked: 'sk***1234', prefix: 'sk', name: 'Key của Cậu'},
+    ]};
+    return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+  };
+  try {
+    const html = await renderPricing();
+
+    // 1. Model thật phải hiện GIÁ, không phải bảng trống.
+    for (const needle of ['claude-fable-5', 'claude-opus-5', '$/1M', 'nguồn models.dev', 'admin tự đặt']) {
+      if (!html.includes(needle)) throw new Error('bảng giá thiếu ' + JSON.stringify(needle));
+    }
+    // 10.000.000 micro = 10 $/1M — số phải quy đổi, không in micro thô.
+    if (!html.includes('10,00')) throw new Error('giá không quy đổi ra USD: thiếu 10,00');
+    // Micro thô chỉ được phép nằm trong payload JSON của nút "Sửa giá" (modal
+    // cần con số gốc); ô giá mà admin ĐỌC thì phải là USD.
+    if (/>\s*10000000\s*</.test(html) || html.includes('>10.000.000<')) {
+      throw new Error('ô giá còn in micro thô thay vì USD');
+    }
+
+    // 2. Model chưa có giá phải nói thẳng là đang bị tính 0.
+    if (!html.includes('chưa có giá')) throw new Error('không cảnh báo model chưa có giá');
+
+    // 3. Hàng config-* stale KHÔNG được xuất hiện ở bất cứ đâu.
+    if (html.includes('config-claude-0') || html.includes('config-claude-1')) {
+      throw new Error('bảng CPA vẫn hiện hàng config-* thừa');
+    }
+    if (!html.includes('claude:apikey:fd74e9378020')) throw new Error('thiếu credential thật');
+
+    // 4. Hệ số theo key phải hiện MASK của key, không phải id thô.
+    if (!html.includes('sk***1234')) throw new Error('hệ số theo key không hiện mask key');
+    // Ô chọn key phải có sẵn trong DOM (ẩn), để pmScopeChanged bật lên được.
+    for (const needle of ['id="pm-key-row"', 'id="pm-key"', 'pmScopeChanged()']) {
+      if (!html.includes(needle)) throw new Error('thiếu ' + JSON.stringify(needle));
+    }
+    if (/undefined|NaN/.test(html)) throw new Error('bảng giá render undefined/NaN');
+    checks.push('bảng giá hiện giá hiệu lực từng model, lọc hàng config-* (' + html.length + ' chars)');
+  } finally { global.fetch = savedFetch3; }
+
+  // pmScopeChanged phải thực sự đổi display — lỗi cũ là $('pm-target-row')
+  // THIẾU '#' nên querySelector đi tìm THẺ và ném lỗi giữa handler.
+  //
+  // $ là `const` trong panel nên không đè được bằng global.$; phải dựng element
+  // thật để document.querySelector('#id') tìm ra — đúng đường mà trình duyệt đi.
+  {
+    const scope = makeEl('select', 'pm-scope');
+    const provRow = makeEl('div', 'pm-target-row');
+    const keyRow = makeEl('div', 'pm-key-row');
+    keyRow.style.display = 'none';
+
+    scope.value = 'key';
+    pmScopeChanged();
+    if (provRow.style.display !== 'none') throw new Error('chọn key mà ô nhà cung cấp vẫn hiện');
+    if (keyRow.style.display !== '') throw new Error('chọn key mà ô key vẫn bị ẩn');
+
+    scope.value = 'provider';
+    pmScopeChanged();
+    if (provRow.style.display !== '') throw new Error('quay lại nhà cung cấp mà ô vẫn ẩn');
+    if (keyRow.style.display !== 'none') throw new Error('quay lại nhà cung cấp mà ô key vẫn hiện');
+    checks.push('pmScopeChanged bật đúng ô chọn key / nhà cung cấp');
+  }
+
+  // Form giá admin: nhập USD, gửi micro. Lỗi cũ là hỏi thẳng micro-credit
+  // (mặc định 3000000) nên không ai hiểu đang nhập đơn vị gì.
+  {
+    const inUsd = makeEl('input', 'pr-in');
+    inUsd.value = '2.5';
+    makeEl('input', 'pr-out').value = '';
+    if (priceUsdToMicro('pr-in') !== 2500000) {
+      throw new Error('2.5 USD phải ra 2.500.000 micro, ra ' + priceUsdToMicro('pr-in'));
+    }
+    if (priceUsdToMicro('pr-out') !== 0) throw new Error('ô trống phải ra 0');
+
+    // Modal của model đã có giá admin phải có đường BỎ giá.
+    const opened = [];
+    const savedModal = global.showModal;
+    global.showModal = (html) => { opened.push(html); };
+    try {
+      editPrice({model: 'claude-opus-5', input_per_mtok: 15000000, output_per_mtok: 75000000,
+                 origin: 'admin', admin_set: true, hold_multiplier: 1.5});
+      const m = opened[0] || '';
+      if (!m.includes('delPrice(')) throw new Error('model có giá admin mà không có nút bỏ giá');
+      // Giá phải hiện lại bằng USD (15), không phải micro (15000000).
+      if (!m.includes('value="15"')) throw new Error('form không đổ lại giá bằng USD: ' + m);
+      if (m.includes('value="15000000"')) throw new Error('form vẫn đổ micro thô');
+      if (!m.includes('USD cho 1 triệu token')) throw new Error('form không nói rõ đơn vị');
+      opened.length = 0;
+      editPrice({});
+      if ((opened[0] || '').includes('delPrice(')) throw new Error('model mới không được có nút bỏ giá');
+      if (/undefined|NaN/.test(opened[0] || '')) throw new Error('form giá render undefined/NaN');
+    } finally { global.showModal = savedModal; }
+    checks.push('form giá admin nhập USD, đổ lại USD, có đường bỏ giá');
+  }
+}
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

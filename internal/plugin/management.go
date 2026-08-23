@@ -60,9 +60,13 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/usage"), route("GET", "/stats"),
 			// Pricing & FX
 			route("GET", "/pricing"), route("POST", "/pricing"),
+			// Bỏ giá admin của một model → giá quay về nguồn sync/mặc định.
+			route("DELETE", "/pricing"),
 			route("GET", "/fx"), route("POST", "/fx"),
 			route("POST", "/pricing/sync"), route("GET", "/pricing/base"),
 			route("GET", "/pricing/unpriced"),
+			// Bảng giá HIỆU LỰC: model host đang phục vụ + giá thật đang dùng.
+			route("GET", "/pricing/effective"),
 			// Hệ số giá theo nhà cung cấp / theo key (kiểu 9router).
 			route("GET", "/pricing/multipliers"), route("POST", "/pricing/multipliers"),
 			route("DELETE", "/pricing/multipliers"),
@@ -225,6 +229,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtPricingBase(queryVal(req, "model"), req)
 	case method == "GET" && path == "/pricing/unpriced":
 		return mgmtPricingUnpriced()
+	case method == "GET" && path == "/pricing/effective":
+		return mgmtPricingEffective(req)
 
 	// ---- Upstream account catalog ----
 	case method == "GET" && path == "/catalog/accounts":
@@ -287,6 +293,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtListPricing()
 	case method == "POST" && path == "/pricing":
 		return mgmtPutPricing(req.Body)
+	case method == "DELETE" && path == "/pricing":
+		return mgmtDeletePricing(req)
 	case method == "GET" && path == "/fx":
 		return mgmtGetFX()
 	case method == "POST" && path == "/fx":
@@ -1364,6 +1372,19 @@ func mgmtListPricing() ([]byte, error) {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 	}
 	return mgmtJSON(http.StatusOK, map[string]any{"pricing": prices})
+}
+
+// mgmtDeletePricing bỏ giá admin cho một model (?model=...).
+func mgmtDeletePricing(req managementRequest) ([]byte, error) {
+	model := strings.TrimSpace(queryVal(req, "model"))
+	if model == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "model required"})
+	}
+	if errDelete := billing.DeletePrice(app.db, model); errDelete != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errDelete.Error()})
+	}
+	audit("admin", "pricing.delete", "", "", fmt.Sprintf(`{"model":%q}`, model))
+	return mgmtJSON(http.StatusOK, map[string]any{"model": model, "status": "deleted"})
 }
 
 func mgmtPutPricing(body []byte) ([]byte, error) {
