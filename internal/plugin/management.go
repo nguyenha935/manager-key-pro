@@ -596,8 +596,15 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
 	}
+	// Key KHÔNG bắt buộc phải có owner: bỏ trống user thì key thuộc về user hệ
+	// thống và vẫn hoạt động bình thường (gate/quota/log như key thường). Muốn
+	// chuyển cho ai đó thì sửa "User sở hữu" ở trang chi tiết — transfer sẵn.
 	if in.UserID == "" {
-		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "user_id required"})
+		sys, errSys := EnsureSystemUser(app.db)
+		if errSys != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": "tạo user hệ thống: " + errSys.Error()})
+		}
+		in.UserID = sys.ID
 	}
 	if _, errUser := app.db.Users().ByID(in.UserID); errUser != nil {
 		return mgmtJSON(http.StatusNotFound, map[string]string{"error": "user not found"})

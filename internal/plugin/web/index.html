@@ -1300,18 +1300,31 @@ async function renderKeyPage(){
     v: m.model, l: m.model,
     sub: (m.provider || m.owned_by || '') + (m.source === 'catalog' ? ' · chưa thấy host phục vụ' : ''),
   }));
-  // Provider picker: đúng tên provider của credential thật, kèm số account và
-  // số model provider đó đang phục vụ.
-  const _provCount = {}, _provModels = {};
-  cpaAuths.forEach(a => { _provCount[a.provider] = (_provCount[a.provider]||0)+1; });
+  // Provider picker hiển thị TỪNG CREDENTIAL (providers của CPA là danh sách
+  // phẳng: mỗi key/OAuth một hàng, không nhóm). Mỗi dòng = một key cụ thể kèm
+  // base_url. GIÁ TRỊ chọn vẫn là tên provider — đơn vị mà CPA so khi route —
+  // nên hai credential cùng provider có trạng thái tick luôn đồng bộ.
+  const providerOpts = cpaAuths.map(a => ({
+    v: a.provider,
+    l: a.provider + ' · ' + a.id,
+    sub: (a.base_url || '') + ((a.models||[]).length ? ' · '+a.models.length+' model' : '')
+       + (a.status!=='active' ? ' · '+a.status : ''),
+  }));
+  // Hai credential cùng provider: chỉ giữ một ô cho giá trị đã chọn.
+  {
+    const seenProv = new Set(k.allowed_providers||[]);
+    for (let i = providerOpts.length - 1; i >= 0; i--){
+      if (!seenProv.has(providerOpts[i].v)) continue;
+      // giữ ô đầu tiên khớp giá trị đang chọn, bỏ các ô trùng phía sau
+      const firstIdx = providerOpts.findIndex(o => o.v === providerOpts[i].v);
+      if (firstIdx !== i && firstIdx >= 0) providerOpts.splice(i, 1);
+    }
+  }
+  const provModelNote = {};
   ((cpaModels && cpaModels.models) || []).forEach(m => {
     if (!m.provider) return;
-    _provModels[m.provider] = (_provModels[m.provider]||0)+1;
+    provModelNote[m.provider] = (provModelNote[m.provider]||0)+1;
   });
-  const providerOpts = Object.keys(_provCount).sort().map(p => ({
-    v: p, l: p,
-    sub: _provCount[p]+' account' + (_provModels[p] ? ' · '+_provModels[p]+' model' : ''),
-  }));
   const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
   const modelSrcNote = (cpaModels && cpaModels.host_reachable)
     ? fmtInt(cpaModels.served_count) + ' model host đang phục vụ'
@@ -1321,7 +1334,7 @@ async function renderKeyPage(){
     + '<div class="panel" style="padding:16px">'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Tên key</label><input id="kd-name" value="'+esc(k.name||'')+'"></div>'
-        + pickerSelectHTML('kd-user', 'User sở hữu', k.user_id, userPick.opts)
+        + pickerSelectHTML('kd-user', 'User sở hữu (để trống = key hệ thống)', k.user_id, userPick.opts)
       + '</div>'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
@@ -1357,7 +1370,10 @@ async function renderKeyPage(){
     + '<td class="mono" style="text-align:right">'+fmtInt(b.priority)+'</td>'
     + '<td><button class="btn btn-danger btn-sm" onclick="delBinding('+b.id+')">Bỏ gán</button></td>'
   + '</tr>').join('');
-  const authOpts = cpaAuths.map(a => ({
+  // Chỉ credential host ĐANG route mới được gán: các hàng 'from_host:false'
+  // là rác thời cũ (config-claude-0/1 suy đoán trước khi tính ID bằng hash),
+  // từng khiến CÙNG MỘT key hiện hai dòng trong danh sách gán.
+  const authOpts = cpaAuths.filter(a => a.from_host).map(a => ({
     v: a.id, l: a.id,
     sub: a.provider + (a.base_url ? ' · '+a.base_url : '') + (a.status!=='active' ? ' · '+a.status : ''),
   }));
@@ -1439,7 +1455,9 @@ function showCreateKey(){
   showModal(modalHead('Tạo key mới')
   + '<div class="modal-body">'
     + '<div class="form-row">'
-      + '<div class="form-group"><label>User sở hữu</label><select id="ck-user"><option value="">— chọn user —</option>'+window._keyUserOpts+'</select></div>'
+      + '<div class="form-group"><label>User sở hữu <span class="muted" style="font-weight:400">(tuỳ chọn)</span></label>'
+        + '<select id="ck-user"><option value="">— không gán user (key hệ thống) —</option>'+window._keyUserOpts+'</select>'
+        + '<div class="hint">Không chọn user thì key vẫn hoạt động bình thường. Sau này chuyển cho ai đó: mở key → Cài đặt → User sở hữu.</div></div>'
       + '<div class="form-group"><label>Tên key</label><input id="ck-name" placeholder="VD: Gói Pro 30 ngày"></div>'
     + '</div>'
     + '<div class="form-group"><label>Gói có sẵn</label>'
@@ -1464,7 +1482,7 @@ async function doCreateKey(){
   const body = { user_id: $('#ck-user').value, name: $('#ck-name').value,
     package_id: $('#ck-pkg') ? $('#ck-pkg').value : '',
     overflow_to_wallet: $('#ck-overflow').checked };
-  if (!body.user_id) { toast('Chọn user sở hữu trước', true); return; }
+
   if (!body.package_id){
     // Tự đặt quota: N dòng trong một gói, cùng một loại tổng — y hệt form
     // "Gán gói" của trang key. qbRead đã tự chặn trùng dòng và thiếu chu kỳ.
@@ -2066,7 +2084,8 @@ async function renderPricing(){
     if (a.status === 'active') return '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>';
     if (a.status === 'disabled') return '<span class="badge">bị tắt</span>';
     if (a.status === 'unavailable') return '<span class="badge badge-warn">không khả dụng</span>';
-    if (!a.from_host) return '<span class="badge badge-warn">' + esc(a.status || 'chỉ còn trong catalog') + '</span>';
+    if (!a.from_host || a.status === 'stale')
+      return '<span class="badge badge-warn">' + (a.status==='stale' ? 'không còn trên host' : esc(a.status)) + '</span>';
     return '<span class="badge badge-warn">' + esc(a.status) + '</span>';
   };
   const authRows = auths.map(a => {
