@@ -180,6 +180,29 @@ func (r *UpstreamAccountsRepo) query(q string, args ...any) ([]UpstreamAccount, 
 	return out, nil
 }
 
+// DeleteLegacyConfigRows xoá hẳn các hàng catalog có id kiểu "config-*" — id do
+// bản cũ tự bịa trước khi biết CPA tính ID bằng hash. Chúng không đại diện
+// credential nào thật, nhưng vẫn khiến CÙNG một api-key hiện hai dòng trong mọi
+// bảng và picker.
+//
+// Chỉ xoá hàng KHÔNG còn binding nào trỏ tới. Hàng còn binding được giữ lại (và
+// đánh dấu stale ở lớp trên) để admin thấy mà gán lại — xoá nó đi sẽ làm binding
+// trỏ vào hư không mà không ai biết.
+func (r *UpstreamAccountsRepo) DeleteLegacyConfigRows() (int64, error) {
+	res, errExec := r.db.sql.Exec(
+		`DELETE FROM upstream_accounts
+		  WHERE id LIKE 'config-%'
+		    AND id NOT IN (SELECT account_ref FROM key_account_bindings)`)
+	if errExec != nil {
+		return 0, fmt.Errorf("delete legacy config accounts: %w", errExec)
+	}
+	n, errRows := res.RowsAffected()
+	if errRows != nil {
+		return 0, nil
+	}
+	return n, nil
+}
+
 // PruneStale removes scheduler-sourced rows not seen for ttlMillis, so a
 // credential removed from CPA eventually disappears from the catalog. Config
 // rows survive until the next config import re-asserts or drops them.

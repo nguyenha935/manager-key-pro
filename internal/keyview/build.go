@@ -129,7 +129,7 @@ func Build(db *store.DB, key store.Key, now int64) (Key, error) {
 		Name: key.Name, Status: key.Status,
 		ExpiresAt: key.ExpiresAt, RPM: key.RPM,
 		AllowedModels: key.AllowedModels, AllowedProviders: key.AllowedProviders,
-		Plans: plans,
+		Plans:            plans,
 		OverflowToWallet: key.OverflowToWallet,
 		CreatedAt:        key.CreatedAt, LastUsedAt: key.LastUsedAt,
 	}

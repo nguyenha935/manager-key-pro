@@ -2037,241 +2037,186 @@ async function delPackage(id){
 }
 
 /* ===== PRICING & FX ===== */
-let priceBrowse = {page:1, q:'', served:true};
-function priceToggleServed(){
-  priceBrowse.served = $('#pb-served').checked;
-  priceBrowse.page = 1;
-  navigate('pricing');
-}
+/* ===== BẢNG GIÁ =====
+ *
+ * Trang này trả lời đúng một câu hỏi, theo thứ tự:
+ *   1. Model nào CPA đang phục vụ, và MỖI CÁI ĐANG TÍNH BAO NHIÊU (giá hiệu
+ *      lực, lấy từ pricing.Resolve — cùng hàm mà đường tính tiền dùng).
+ *   2. Giá đó đến từ đâu: admin tự đặt > nguồn sync > mặc định > chưa có giá.
+ *   3. Hệ số nhân đang áp cho nhà cung cấp / cho key nào.
+ *   4. Tỷ giá.
+ *
+ * Bản trước bày ba bảng rời (nguồn sync / catalog nguồn ngoài / "giá đè theo
+ * model") và không bảng nào nói model đang tính bao nhiêu, nên "Giá đè theo
+ * model" trông như một bảng trống vô nghĩa. Giờ giá admin là một CỘT và một
+ * nút "Đặt giá" trên chính dòng model.
+ */
+let priceBrowse = {q: ''};
 function priceSearch(){
   priceBrowse.q = ($('#pb-q') ? $('#pb-q').value : '').trim();
-  priceBrowse.page = 1;
   navigate('pricing');
 }
-function pricePage(delta){
-  const next = priceBrowse.page + delta;
-  if (next < 1) return;
-  priceBrowse.page = next; navigate('pricing');
+function priceClearSearch(){ priceBrowse.q = ''; navigate('pricing'); }
+
+function priceOriginBadge(origin, adminSet){
+  if (adminSet) return '<span class="badge badge-success">admin tự đặt</span>';
+  if (!origin || origin === 'unpriced') return '<span class="badge badge-error">chưa có giá — tính 0</span>';
+  if (origin === 'default') return '<span class="badge badge-warn">giá mặc định của plugin</span>';
+  if (origin.indexOf('base:') === 0) return '<span class="badge">nguồn ' + esc(origin.slice(5)) + '</span>';
+  return '<span class="badge">' + esc(origin) + '</span>';
+}
+// Giá lưu ở micro-credit cho 1M token. 1 USD = 1.000.000 micro, nên chia 1e6 ra
+// đúng số USD — hiện cả hai để admin đối chiếu với bảng giá nhà cung cấp.
+function priceCell(v){
+  if (!v) return '<span class="muted">—</span>';
+  const usd = v / 1e6;
+  return '<span class="mono">' + usd.toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2})
+    + '</span> <span class="muted" style="font-size:10.5px">$/1M</span>';
 }
 
-/* Bảng giá — cấu trúc đúng luồng CPA:
- *  1. ACCOUNT: credential thật của host (/cpa/auths = host.auth.list). Đây là
- *     nguồn sự thật cho "hệ thống có gì": provider nào, bao nhiêu account,
- *     account nào đang sẵn sàng. Nút Quét đọc lại host ngay lập tức.
- *  2. HỆ SỐ: nhân lên GIÁ theo provider hoặc theo key. Chọn từ danh sách thật
- *     (provider của account; key của plugin), không gõ tay tên.
- *  3. GIÁ GỐC: bảng đơn giá /1M token. Danh sách model hiển thị mặc định là
- *     model CPA đang phục vụ; nguồn ngoài (sync) chỉ là NGUỒN GIÁ tham khảo —
- *     nó không quyết định model nào tồn tại trên hệ thống.
- *  4. GIÁ ADMIN: đè giá gốc cho model cụ thể ("Giá hiệu lực" cũ — giờ giải
- *     thích rõ: đây là giá admin tự đặt, ưu tiên cao nhất khi tính tiền).
- */
 async function renderPricing(){
-  const [pr, fx, base, unpriced, mults, cpa] = await Promise.all([
-    apiGet('/pricing'), apiGet('/fx'),
-    apiGet('/pricing/base?page=' + priceBrowse.page
-      + '&q=' + encodeURIComponent(priceBrowse.q)
-      + '&served=' + (priceBrowse.served ? '1' : '0')),
-    apiGet('/pricing/unpriced'),
+  const [eff, fx, mults, cpa] = await Promise.all([
+    apiGet('/pricing/effective?q=' + encodeURIComponent(priceBrowse.q)),
+    apiGet('/fx'),
     apiGet('/pricing/multipliers'),
     apiGet('/cpa/auths').catch(() => null),
   ]);
+  const rows = eff.rows || [];
   const multipliers = mults.multipliers || [];
-  const auths = (cpa && cpa.auths) || [];
-  const providers = (cpa && cpa.providers) || [];
+  // Hàng stale (id config-* thời cũ) không phải credential — bỏ khỏi mọi nơi.
+  const auths = ((cpa && cpa.auths) || []).filter(a => a.status !== 'stale');
+  const providers = ((cpa && cpa.providers) || []);
 
-  // ---- 1. Account của CPA ----
-  const statusBadge = a => {
-    if (a.status === 'active') return '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>';
-    if (a.status === 'disabled') return '<span class="badge">bị tắt</span>';
-    if (a.status === 'unavailable') return '<span class="badge badge-warn">không khả dụng</span>';
-    if (!a.from_host || a.status === 'stale')
-      return '<span class="badge badge-warn">' + (a.status==='stale' ? 'không còn trên host' : esc(a.status)) + '</span>';
-    return '<span class="badge badge-warn">' + esc(a.status) + '</span>';
-  };
-  // Hàng stale xuống cuối bảng: chúng là rác thời cũ, không phải credential.
-  const authRows = auths.slice().sort((x,y) =>
-      (x.status==='stale'?1:0) - (y.status==='stale'?1:0)).map(a => {
-    const kind = a.label && a.label !== a.id ? a.label : (a.email || '');
-    return '<tr>'
-      + '<td><div class="ellip mono" style="font-size:12px;max-width:260px" title="'+esc(a.id)+'">'+esc(a.id)+'</div>'
-        +(kind && kind !== a.id ? '<div class="muted ellip" style="font-size:10.5px;max-width:260px">'+esc(kind)+'</div>' : '')+'</td>'
-      + '<td>'+esc(a.provider)+'<div class="muted" style="font-size:10.5px">'+(a.account_type?esc(a.account_type):'OAuth/API')+'</div></td>'
-      + '<td class="mono muted ellip" style="font-size:11px;max-width:180px">'+esc(a.base_url||'—')+'</td>'
-      + '<td style="white-space:nowrap">'+statusBadge(a)+(a.source?' <span class="muted" style="font-size:10.5px">'+esc(a.source)+'</span>':'')+'</td>'
-      + '<td class="mono" style="text-align:right;white-space:nowrap">'
-        + (a.models && a.models.length ? '<button class="btn btn-ghost btn-sm" onclick="showAuthModels(\''+esc(a.id).replace(/'/g,'')+'\')">'+fmtInt(a.models.length)+' model</button>' : '—')
-      + '</td>'
-      + '<td class="mono muted" style="text-align:right;white-space:nowrap;font-size:11px">'+fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
-    + '</tr>';
-  }).join('');
-  const provChips = providers.map(p =>
-    '<span class="badge" style="font-size:11.5px;padding:4px 8px">'+esc(p.provider)
-    +' <b>'+fmtInt(p.accounts)+'</b> account · '+fmtInt(p.ready)+' sẵn sàng · '+((p.models||[]).length)+' model</span>').join(' ');
+  /* ---- 1. Giá hiệu lực theo model ---- */
+  const priceRows = rows.map(r => '<tr'+(r.origin==='unpriced'?' style="background:var(--warning-bg)"':'')+'>'
+    + '<td><div class="mono ellip" style="max-width:250px" title="'+esc(r.model)+'">'+esc(r.model)+'</div>'
+      + '<div class="muted" style="font-size:10.5px">'+esc(r.provider || r.owned_by || '')
+        + (r.served ? '' : ' · host không phục vụ model này')+'</div></td>'
+    + '<td style="text-align:right;white-space:nowrap">'+priceCell(r.input_per_mtok)+'</td>'
+    + '<td style="text-align:right;white-space:nowrap">'+priceCell(r.output_per_mtok)+'</td>'
+    + '<td style="text-align:right;white-space:nowrap">'+priceCell(r.cache_read_per_mtok)+'</td>'
+    + '<td style="white-space:nowrap">'+priceOriginBadge(r.origin, r.admin_set)+'</td>'
+    + '<td style="text-align:right"><button class="btn '+(r.admin_set?'btn-secondary':'btn-primary')+' btn-sm" '
+      + 'onclick=\'editPrice('+JSON.stringify(r).replace(/'/g, "&#39;")+')\'>'
+      + (r.admin_set ? 'Sửa giá' : 'Đặt giá') + '</button></td>'
+  + '</tr>').join('');
 
-  // ---- 2. Hệ số: chọn từ danh sách THẬT ----
-  const provOpts = providers.map(p =>
-    '<option value="'+esc(p.provider)+'">'+esc(p.provider)+' — '+p.accounts+' account</option>').join('');
-  _keysCacheForMult = (await apiGet('/keys').then(r => r.keys||[]).catch(() => []));
+  /* ---- 2. Hệ số ---- */
+  const provOpts = providers.filter(p => p.provider).map(p =>
+    '<option value="'+esc(p.provider)+'">'+esc(p.provider)+' — '+p.accounts+' credential</option>').join('');
+  _keysCacheForMult = await apiGet('/keys').then(r => r.keys || []).catch(() => []);
   const keyOpts = _keysCacheForMult.map(k =>
     '<option value="'+esc(k.id)+'">'+esc(k.masked||k.prefix)+(k.name?' — '+esc(k.name):'')+'</option>').join('');
-
-  const multRows = (multipliers||[]).map(mm => {
+  const multRows = multipliers.map(mm => {
     let label = mm.scope_id;
-    if (mm.scope==='key'){
-      const k = _keysCacheForMult.find(x => x.id===mm.scope_id);
-      label = (k ? (k.masked||k.prefix)+(k.name?' — '+k.name:'') : mm.scope_id);
+    if (mm.scope === 'key'){
+      const k = _keysCacheForMult.find(x => x.id === mm.scope_id);
+      label = k ? ((k.masked||k.prefix) + (k.name ? ' — '+k.name : '')) : mm.scope_id + ' (key đã xoá)';
     }
     return '<tr>'
-      + '<td>'+(mm.scope==='key'?'Key':'Nhà cung cấp')+'</td>'
-      + '<td class="mono ellip" style="max-width:240px">'+esc(label)+'</td>'
-      + '<td class="mono">'+Number(mm.multiplier).toLocaleString('vi-VN')+'×</td>'
+      + '<td>'+(mm.scope==='key'?'Một key':'Nhà cung cấp')+'</td>'
+      + '<td class="mono ellip" style="max-width:240px" title="'+esc(mm.scope_id)+'">'+esc(label)+'</td>'
+      + '<td class="mono" style="text-align:right">'+Number(mm.multiplier).toLocaleString('vi-VN')+'×</td>'
       + '<td class="muted">'+esc(mm.note||'')+'</td>'
       + '<td><button class="btn btn-danger btn-sm" onclick="deleteMultiplier(\''+mm.scope+'\',\''+esc(mm.scope_id)+'\')">Bỏ</button></td>'
     + '</tr>';
   }).join('');
 
-  // ---- 3. Giá gốc (catalog) ----
-  const catalogTotal = base.models_total || 0;
-  const catalogPages = Math.max(1, Math.ceil(catalogTotal / 50));
-  const catalogRows = (base.models||[]).map(m => '<tr>'
-    + '<td class="mono" style="font-size:11.5px">'+esc(m.model)+'</td>'
-    + '<td class="mono">'+(m.input_per_mtok!=null?fmtInt(Math.round(m.input_per_mtok)):'—')+'</td>'
-    + '<td class="mono">'+(m.output_per_mtok!=null?fmtInt(Math.round(m.output_per_mtok)):'—')+'</td>'
-    + '<td><span class="badge">'+esc(m.source)+'</span></td>'
-    + '<td class="muted" style="font-size:11px">'+fmtShortDate(m.synced_at)+'</td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify({model: m.model, input_per_mtok: Math.round(m.input_per_mtok||0), output_per_mtok: Math.round(m.output_per_mtok||0)}).replace(/'/g,"&#39;")+')\'>Đặt giá admin</button></td>'
-  + '</tr>').join('');
-  const stateRows = (base.states||[]).map(st => '<tr>'
-    + '<td class="mono">'+esc(st.source)+'</td>'
-    + '<td class="mono">'+fmtInt(st.count)+'</td>'
-    + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(st.synced_at)+'</td>'
-    + '<td><span class="badge badge-success">Đồng bộ xong</span></td>'
-  + '</tr>').join('');
-
-  // ---- 4. Giá admin đặt (trước đây "Giá hiệu lực") ----
-  const rows = (pr.pricing||[]).map(p => '<tr>'
-    + '<td class="mono">'+esc(p.model)+'</td>'
-    + '<td class="mono">'+fmtInt(p.input_per_mtok)+'</td>'
-    + '<td class="mono">'+fmtInt(p.output_per_mtok)+'</td>'
-    + '<td class="mono">'+fmtInt(p.cache_read_per_mtok)+'</td>'
-    + '<td class="mono">'+(p.hold_multiplier||1.5)+'×</td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick=\'editPrice('+JSON.stringify(p).replace(/\'/g,"\\'")+')\'>Sửa</button></td>'
-  + '</tr>').join('');
-  const unpricedRows = (unpriced.models||[]).map(m => '<tr>'
-    + '<td class="mono">'+esc(m.model)+'</td>'
-    + '<td><button class="btn btn-secondary btn-sm" onclick="editPrice({model: \''+esc(m.model).replace(/'/g,'')+'\'})">Đặt giá admin</button></td>'
+  /* ---- 3. Credential CPA ---- */
+  const authRows = auths.map(a => '<tr>'
+    + '<td><div class="ellip mono" style="font-size:12px;max-width:260px" title="'+esc(a.id)+'">'+esc(a.id)+'</div>'
+      + (a.email && a.email !== a.id ? '<div class="muted ellip" style="font-size:10.5px;max-width:260px">'+esc(a.email)+'</div>' : '')+'</td>'
+    + '<td>'+esc(a.provider)+'</td>'
+    + '<td class="mono muted ellip" style="font-size:11px;max-width:200px">'+esc(a.base_url||'—')+'</td>'
+    + '<td style="white-space:nowrap">'+(a.status==='active'
+        ? '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>'
+        : '<span class="badge badge-warn">'+esc(a.status||'?')+'</span>')+'</td>'
+    + '<td class="mono muted" style="text-align:right;white-space:nowrap;font-size:11px">'
+      + fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
   + '</tr>').join('');
 
   return '<div class="page">'
-    + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá & Tỷ giá</h2>'
-      + '<p class="page-desc">Thứ tự tính tiền một request: giá admin đặt (nếu có) → hệ số provider × hệ số key → giá gốc từ nguồn sync → không có giá thì tính 0 và đếm vào "Model chưa có giá". 1 USD = 1.000.000 micro-credit.</p></div>'
+    + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá</h2>'
+      + '<p class="page-desc">Giá một request = <strong>giá hiệu lực của model</strong> × hệ số nhà cung cấp × hệ số key. '
+      + 'Giá hiệu lực lấy theo thứ tự: giá admin tự đặt → giá từ nguồn sync → giá mặc định của plugin → chưa có giá (tính 0). '
+      + '1 USD = 1.000.000 micro-credit.</p></div>'
 
-    /* ---- 1. Account CPA ---- */
+    /* ---- Khối 1: giá hiệu lực ---- */
     + '<div class="section">'
       + '<div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
-        + '<div><span class="eyebrow">Hệ thống đang có gì</span><h3 class="section-title" style="font-size:18px">Account & nhà cung cấp của CPA</h3></div>'
-        + '<button class="btn btn-primary btn-sm" onclick="syncCPAAuths()">↻ Quét CPA ngay</button>'
+        + '<div><span class="eyebrow">Đang tính bao nhiêu</span><h3 class="section-title" style="font-size:18px">Giá hiệu lực theo model ('+fmtInt(rows.length)+')</h3></div>'
+        + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+          + '<input id="pb-q" placeholder="tìm model…" value="'+esc(priceBrowse.q)+'" onkeydown="if(event.key===\'Enter\')priceSearch()">'
+          + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
+          + (priceBrowse.q ? '<button class="btn btn-ghost btn-sm" onclick="priceClearSearch()">Xoá lọc</button>' : '')
+          + '<button class="btn btn-secondary btn-sm" onclick="syncPricing()">↻ Sync giá nguồn</button>'
+          + '<button class="btn btn-primary btn-sm" onclick="editPrice({})">+ Đặt giá cho model khác</button>'
+        + '</div>'
       + '</div>'
-      + '<p class="section-desc">Đây là danh sách credential CHÍNH CPA đang route tới ('+((cpa&&cpa.host_reachable)?'đọc trực tiếp từ host':'<b style="color:var(--viz-failure)">host trả lời lỗi: '+esc(cpa?cpa.host_error:'?')+'</b>')+'). Mọi lựa chọn provider/key/model trong plugin đều dựa trên danh sách này.</p>'
-      + (provChips ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">'+provChips+'</div>' : '')
+      + '<p class="section-desc">'
+        + (eff.host_reachable
+            ? fmtInt(eff.served_count)+' model host đang phục vụ (đọc <span class="mono">/v1/models</span> của CPA)'
+            : '<b style="color:var(--viz-failure)">không đọc được /v1/models của host'+(eff.host_error?': '+esc(eff.host_error):'')+'</b>')
+        + (eff.unpriced_count ? ' · <b style="color:var(--viz-failure)">'+fmtInt(eff.unpriced_count)+' model chưa có giá</b> (request dùng chúng bị tính 0)' : ' · mọi model đều có giá')
+        + (eff.last_sync ? ' · sync nguồn lần cuối '+fmtShortDate(eff.last_sync) : ' · chưa từng sync nguồn')
+      + '</p>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Credential</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th style="text-align:right">Models</th><th style="text-align:right">Thành / Lỗi</th></tr></thead>'
-      + '<tbody>'+(authRows || '<tr><td colspan="6" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
+        + '<thead><tr><th>Model</th><th style="text-align:right">Input</th><th style="text-align:right">Output</th>'
+        + '<th style="text-align:right">Cache read</th><th>Giá đến từ</th><th></th></tr></thead>'
+        + '<tbody>'+(priceRows || '<tr><td colspan="6" class="tbl-empty">'
+          + (priceBrowse.q ? 'Không có model nào khớp “'+esc(priceBrowse.q)+'”.' : 'Host chưa phục vụ model nào và admin chưa đặt giá nào.')
+          + '</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>'
 
-    /* ---- 2. Hệ số ---- */
+    /* ---- Khối 2: hệ số ---- */
     + '<div class="section">'
-      + '<div class="section-head"><span class="eyebrow">Nhân giá</span><h3 class="section-title" style="font-size:18px">Hệ số theo nhà cung cấp / theo key</h3>'
-      + '<p class="section-desc">Giá cuối của một request = giá gốc × hệ số provider × hệ số key. Ví dụ nhân 1.5 cho provider đắt hơn, nhân 0.8 cho key thân thiết — hai cái NHÂN CỘNG, không ghi đè nhau.</p></div>'
+      + '<div class="section-head"><span class="eyebrow">Nhân giá</span><h3 class="section-title" style="font-size:18px">Hệ số theo nhà cung cấp / theo key ('+fmtInt(multipliers.length)+')</h3>'
+      + '<p class="section-desc">Hai hệ số NHÂN VỚI NHAU, không ghi đè: nhân 1.5 cho nhà cung cấp đắt, nhân 0.8 cho key thân thiết thì key đó trả 1.2× giá gốc.</p></div>'
       + '<div class="panel" style="padding:14px;margin-bottom:10px">'
         + '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'
-          + '<div class="form-group" style="margin:0"><label>Áp dụng cho</label>'
-            + '<select id="pm-scope" onchange="$(\'pm-target-row\').style.display=this.value===\'provider\'?\'\':\'none\';$(\'pm-key-row\').style.display=this.value===\'key\'?\'\':\'none\'">'
-              + '<option value="provider">Nhà cung cấp (từ account CPA)</option><option value="key">Một key cụ thể</option></select></div>'
+          + '<div class="form-group" style="margin:0;min-width:210px"><label>Áp dụng cho</label>'
+            + '<select id="pm-scope" onchange="pmScopeChanged()">'
+              + '<option value="provider">Nhà cung cấp (mọi key của nhà đó)</option>'
+              + '<option value="key">Một key cụ thể của user</option></select></div>'
           + '<div class="form-group grow" id="pm-target-row" style="margin:0"><label>Nhà cung cấp</label>'
-            + '<select id="pm-provider">'+(provOpts || '<option value="">— chưa có provider nào —</option>')+'</select></div>'
+            + '<select id="pm-provider">'+(provOpts || '<option value="">— chưa có credential nào —</option>')+'</select></div>'
           + '<div class="form-group grow" id="pm-key-row" style="margin:0;display:none"><label>Key</label>'
             + '<select id="pm-key">'+(keyOpts || '<option value="">— chưa có key nào —</option>')+'</select></div>'
           + '<div class="form-group" style="margin:0;width:120px"><label>Hệ số</label><input id="pm-mult" type="number" step="0.05" min="0.05" placeholder="1.25"></div>'
-          + '<div class="form-group grow" style="margin:0"><label>Ghi chú (không bắt buộc)</label><input id="pm-note"></div>'
+          + '<div class="form-group grow" style="margin:0"><label>Ghi chú</label><input id="pm-note" placeholder="không bắt buộc"></div>'
           + '<button class="btn btn-primary" onclick="saveMultiplier()">Đặt hệ số</button>'
         + '</div>'
       + '</div>'
-      + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Phạm vi</th><th>Đối tượng</th><th>Hệ số</th><th>Ghi chú</th><th></th></tr></thead><tbody>'
-      + (multRows || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính theo giá gốc.</td></tr>')
-      + '</tbody></table></div></div>'
+      + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+        + '<thead><tr><th>Phạm vi</th><th>Đối tượng</th><th style="text-align:right">Hệ số</th><th>Ghi chú</th><th></th></tr></thead>'
+        + '<tbody>'+(multRows || '<tr><td colspan="5" class="tbl-empty">Chưa có hệ số nào — mọi model tính đúng giá hiệu lực ở trên.</td></tr>')+'</tbody>'
+      + '</table></div></div>'
     + '</div>'
 
-    /* ---- 3. Giá gốc ---- */
+    /* ---- Khối 3: credential CPA ---- */
     + '<div class="section">'
       + '<div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
-        + '<div><span class="eyebrow">Giá gốc /1M token</span><h3 class="section-title" style="font-size:18px">'
-          + (priceBrowse.served ? 'Model CPA đang phục vụ' : 'Toàn bộ model các nguồn giá công bố')
-          + ' ('+fmtInt(priceBrowse.served ? (base.served_total!=null?base.served_total:catalogTotal) : catalogTotal)+')</h3></div>'
-        + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
-          + '<span class="muted" style="font-size:12px">'+(base.last_sync?'Sync cuối: '+fmtShortDate(base.last_sync):'chưa từng sync giá')+'</span>'
-          + '<button class="btn btn-secondary btn-sm" onclick="syncPricing()">↻ Sync giá</button>'
-          + '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="pb-served" onchange="priceToggleServed()"'+(priceBrowse.served?' checked':'')+'>Chỉ model CPA phục vụ</label>'
-          + '<input id="pb-q" placeholder="tìm model…" value="' + esc(priceBrowse.q) + '" onkeydown="if(event.key===\'Enter\')priceSearch()">'
-          + '<button class="btn btn-secondary btn-sm" onclick="priceSearch()">Tìm</button>'
-        + '</div>'
+        + '<div><span class="eyebrow">Nguồn phục vụ</span><h3 class="section-title" style="font-size:18px">Credential CPA đang có ('+fmtInt(auths.length)+')</h3></div>'
+        + '<button class="btn btn-secondary btn-sm" onclick="syncCPAAuths()">↻ Quét lại CPA</button>'
       + '</div>'
-      + '<p class="section-desc">Nguồn ngoài (sync) chỉ cung CẤP ĐƠN GIÁ. Model nào "tồn tại" trên hệ thống do account CPA ở khối trên quyết định — tick "Chỉ model CPA phục vụ" để bỏ hết model trăm nghìn tên mà host không bao giờ route.</p>'
+      + '<p class="section-desc">Đọc trực tiếp từ host. Mọi lựa chọn provider/model/gán credential trong plugin đều dựa trên danh sách này.</p>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Model</th><th>Input /1M tok</th><th>Output /1M tok</th><th>Nguồn giá</th><th>Sync</th><th></th></tr></thead>'
-      + '<tbody>'+(catalogRows || '<tr><td colspan="6" class="tbl-empty">'+(priceBrowse.q?'Không có model nào khớp “'+esc(priceBrowse.q)+'”.':'Chưa có dữ liệu — bấm “Sync giá” để tải đơn giá từ nguồn công bố.')+'</td></tr>')+'</tbody>'
+        + '<thead><tr><th>Credential</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th style="text-align:right">Thành / Lỗi</th></tr></thead>'
+        + '<tbody>'+(authRows || '<tr><td colspan="5" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
       + '</table></div></div>'
-      + '<div style="display:flex;gap:10px;align-items:center;margin-top:10px">'
-        + '<button class="btn btn-ghost btn-sm" onclick="pricePage(-1)"'+(priceBrowse.page<=1?' disabled':'')+'>← Trước</button>'
-        + '<span class="muted" style="font-size:12.5px">Trang '+fmtInt(priceBrowse.page)+' / '+fmtInt(catalogPages)+'</span>'
-        + '<button class="btn btn-ghost btn-sm" onclick="pricePage(1)"'+(priceBrowse.page>=catalogPages?' disabled':'')+'>Sau →</button>'
-      + '</div>'
     + '</div>'
 
-    + (unpricedRows ? '<div class="section"><div class="section-head"><span class="eyebrow">Cần xử lý</span><h3 class="section-title" style="font-size:18px">Model chưa có giá</h3>'
-      + '<p class="section-desc">Đang có traffic nhưng không có giá nào khớp — '+fmtInt(unpriced.count||0)+' request đã bị tính 0. Đặt giá admin để chấm dứt.</p></div>'
-      + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Model</th><th></th></tr></thead><tbody>'+unpricedRows+'</tbody>'
-      + '</table></div></div></div>' : '')
-
-    /* ---- Tỷ giá ---- */
+    /* ---- Khối 4: tỷ giá ---- */
     + '<div class="panel"><div class="panel-title">Tỷ giá VNĐ/USD</div>'
       + '<div class="form-inline">'
         + '<div class="form-group grow"><label>Giá 1 USD (VNĐ)</label><input id="fx-vnd" value="'+esc(fx.vnd_per_usd||'')+'"></div>'
         + '<div class="form-group"><label>Chế độ</label><select id="fx-mode"><option value="manual"'+(fx.fx_mode==='manual'?' selected':'')+'>Thủ công</option><option value="auto"'+(fx.fx_mode==='auto'?' selected':'')+'>Tự động (24h, 2 nguồn miễn phí)</option></select></div>'
         + '<button class="btn btn-primary" onclick="saveFx()">Lưu tỷ giá</button>'
       + '</div>'
-      + (fx.fx_mode==='auto' ? '<p class="note">Chế độ tự động: đồng bộ mỗi 24h từ open.er-api.com → exchangerate.host. Lỗi cả hai thì giữ tỷ giá cũ.</p>' : '')
+      + (fx.fx_mode==='auto' ? '<p class="note">Tự động: đồng bộ mỗi 24h từ open.er-api.com → exchangerate.host. Lỗi cả hai thì giữ tỷ giá cũ.</p>' : '')
     + '</div>'
-
-    /* ---- 4. Giá admin đặt ---- */
-    + '<div class="section"><div class="section-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'
-      + '<div><span class="eyebrow">Giá admin tự đặt</span><h3 class="section-title" style="font-size:18px">Giá đè theo model</h3>'
-      + '<p class="section-desc">Giá admin đặt sẽ ĐÈ lên giá gốc của mọi nguồn khi tính tiền request dùng model này. Dùng khi muốn tự định giá bất kể nguồn công bố bao nhiêu.</p></div>'
-      + '<button class="btn btn-secondary btn-sm" onclick="editPrice({})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Thêm / sửa giá model</button>'
-    + '</div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Model</th><th>Input /1M</th><th>Output /1M</th><th>Cache read /1M</th><th>Hold</th><th></th></tr></thead>'
-    + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có giá nào admin tự đặt — mọi model dùng giá gốc từ khối trên.</td></tr>')
-    + '</tbody></table></div></div></div>'
   + '</div>';
-}
-
-/* Hiện models của một credential (từ /cpa/auths đã nạp). */
-function showAuthModels(authID){
-  apiGet('/cpa/auths').then(data => {
-    const a = ((data.auths)||[]).find(x => x.id === authID);
-    if (!a){ toast('Không thấy credential', true); return; }
-    showModal(modalHead('Models của '+authID)
-      + '<div class="modal-body"><p class="note">Registry của CPA cấp cho credential này '
-      + fmtInt((a.models||[]).length) + ' model:</p>'
-      + '<div class="tbl-wrap" style="max-height:50vh;overflow-y:auto"><table><tbody>'
-      + ((a.models||[]).map(m => '<tr><td class="mono" style="font-size:12px">'+esc(m)+'</td></tr>').join('')
-        || '<tr><td class="tbl-empty">Chưa quan sát được model nào — chưa có traffic tới credential này.</td></tr>')
-      + '</tbody></table></div></div>', true);
-  }).catch(e => toast('Lỗi: '+e.message, true));
 }
 
 /* Quét lại credential của CPA ngay từ panel. */
@@ -2284,8 +2229,21 @@ async function syncCPAAuths(){
 }
 
 let _keysCacheForMult = [];
+
 /* Hệ số giá: nhân vào GIÁ TIỀN của model khi tính chi phí, không đụng token.
    Server từ chối hệ số <= 0 và > 1000. */
+/* Đổi phạm vi hệ số: hiện đúng một ô đối tượng.
+ * Bản cũ nhúng JS vào onchange và gọi $('pm-target-row') THIẾU '#' — $ là
+ * querySelector nên nó tìm thẻ tên pm-target-row, trả null, ném lỗi giữa
+ * handler và ô chọn key không bao giờ hiện. */
+function pmScopeChanged(){
+  const scope = $('#pm-scope') ? $('#pm-scope').value : 'provider';
+  const provRow = $('#pm-target-row');
+  const keyRow = $('#pm-key-row');
+  if (provRow) provRow.style.display = scope === 'provider' ? '' : 'none';
+  if (keyRow) keyRow.style.display = scope === 'key' ? '' : 'none';
+}
+
 async function saveMultiplier(){
   try {
     const scope = $('#pm-scope').value;
@@ -2316,30 +2274,89 @@ async function syncPricing(){
     navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-function editPrice(p){
-  p = p || {};
-  showModal(modalHead('Đơn giá: '+(p.model?'':'model mới'))
+/* Đặt giá admin cho một model — "giá đè" của bản cũ.
+ *
+ * Vì sao bản cũ không ai hiểu: form hỏi 6 con số micro-credit (mặc định
+ * 3000000, 15000000) mà không nói đơn vị, không nói model đang tính bao nhiêu,
+ * không nói đè lên cái gì, và không có đường bỏ giá đã đặt. Đặt sai một lần là
+ * mắc kẹt.
+ *
+ * Giờ: nhập bằng USD cho 1 triệu token — đúng đơn vị nhà cung cấp niêm yết —
+ * kèm dòng nói rõ model này ĐANG tính bao nhiêu và giá đó đến từ đâu, và nút
+ * "Bỏ giá admin" để trả model về giá nguồn sync.
+ */
+function priceUsdInput(id, label, micro, hint){
+  const usd = micro ? (micro / 1e6) : '';
+  return '<div class="form-group"><label>' + label + '</label>'
+    + '<input id="' + id + '" type="number" step="0.01" min="0" placeholder="0.00" value="' + usd + '">'
+    + (hint ? '<div class="hint">' + hint + '</div>' : '')
+  + '</div>';
+}
+function editPrice(row){
+  row = row || {};
+  const isNew = !row.model;
+  const nowText = row.model
+    ? ('Hiện tại model này tính <b>' + (row.input_per_mtok ? (row.input_per_mtok/1e6).toLocaleString('vi-VN') : 0)
+       + ' $ / 1M token vào</b> và <b>' + (row.output_per_mtok ? (row.output_per_mtok/1e6).toLocaleString('vi-VN') : 0)
+       + ' $ / 1M token ra</b>, giá lấy từ: ' + (row.admin_set ? 'giá admin tự đặt'
+         : row.origin === 'unpriced' ? 'KHÔNG CÓ giá nào — mọi request model này đang bị tính 0'
+         : row.origin === 'default' ? 'giá mặc định của plugin'
+         : String(row.origin || '').indexOf('base:') === 0 ? 'nguồn sync ' + esc(String(row.origin).slice(5))
+         : esc(String(row.origin || '?'))) + '.')
+    : 'Dùng khi host sắp phục vụ một model mà bảng trên chưa có, hoặc muốn đặt giá riêng cho tên model tự đặt.';
+  showModal(modalHead(isNew ? 'Đặt giá cho một model' : 'Giá admin: ' + esc(row.model))
   + '<div class="modal-body">'
-    + '<div class="form-group"><label>Model</label><input id="pr-model" value="'+esc(p.model||'')+'"'+(p.model?' readonly':'')+'></div>'
-    + '<div class="form-row">'
-      + '<div class="form-group"><label>Input /1M</label><input id="pr-in" type="number" value="'+(p.input_per_mtok||3000000)+'"></div>'
-      + '<div class="form-group"><label>Output /1M</label><input id="pr-out" type="number" value="'+(p.output_per_mtok||15000000)+'"></div>'
+    + '<p class="note" style="margin-top:0">' + nowText + '</p>'
+    + '<p class="note">Giá nhập ở đây <b>đè lên mọi nguồn khác</b> (nguồn sync, giá mặc định) và là giá dùng để tính tiền thật. '
+      + 'Đơn vị: <b>USD cho 1 triệu token</b> — copy thẳng từ bảng giá nhà cung cấp. Để trống hoặc 0 = không tính chiều đó.</p>'
+    + '<div class="form-group"><label>Model</label>'
+      + '<input id="pr-model" value="' + esc(row.model || '') + '"' + (row.model ? ' readonly' : ' placeholder="ví dụ: claude-fable-5"') + '>'
+      + (isNew ? '<div class="hint">Tên phải khớp đúng tên model host phục vụ, nếu không giá sẽ không bao giờ được dùng.</div>' : '')
     + '</div>'
     + '<div class="form-row">'
-      + '<div class="form-group"><label>Cache read /1M</label><input id="pr-cr" type="number" value="'+(p.cache_read_per_mtok||0)+'"></div>'
-      + '<div class="form-group"><label>Cache write /1M</label><input id="pr-cw" type="number" value="'+(p.cache_write_per_mtok||0)+'"></div>'
+      + priceUsdInput('pr-in', 'Token vào ($/1M)', row.input_per_mtok, '')
+      + priceUsdInput('pr-out', 'Token ra ($/1M)', row.output_per_mtok, '')
     + '</div>'
-    + '<div class="form-group"><label>Hold multiplier</label><input id="pr-hm" type="number" step="0.1" value="'+(p.hold_multiplier||1.5)+'"><div class="hint">Số tiền giữ chỗ = chi phí ước tính × hệ số này</div></div>'
-    + '<button class="btn btn-primary btn-block" onclick="savePrice()">Lưu đơn giá</button>'
+    + '<div class="form-row">'
+      + priceUsdInput('pr-cr', 'Đọc cache ($/1M)', row.cache_read_per_mtok, 'Thường rẻ hơn token vào nhiều lần.')
+      + priceUsdInput('pr-cw', 'Ghi cache ($/1M)', row.cache_write_per_mtok, 'Bỏ trống nếu nhà cung cấp không tính riêng.')
+    + '</div>'
+    + '<div class="form-group"><label>Hệ số giữ chỗ</label>'
+      + '<input id="pr-hm" type="number" step="0.1" min="1" value="' + (row.hold_multiplier || 1.5) + '">'
+      + '<div class="hint">Trước khi biết request tốn bao nhiêu, hệ thống giữ tạm <b>chi phí ước tính × hệ số này</b> trong hạn mức, xong request thì hoàn phần thừa. 1.5 là an toàn cho hầu hết model.</div>'
+    + '</div>'
+    + '<button class="btn btn-primary btn-block" onclick="savePrice()">Lưu giá admin</button>'
+    + (row.admin_set
+        ? '<button class="btn btn-danger btn-block" style="margin-top:8px" onclick="delPrice(\'' + esc(row.model) + '\')">Bỏ giá admin — trả về giá nguồn sync</button>'
+        : '')
   + '</div>');
+}
+// USD nhập vào → micro-credit lưu trong DB. 1 USD = 1.000.000 micro nên chỉ là
+// phép nhân, nhưng phải làm TRƯỚC khi gửi vì backend lưu thẳng con số nhận được.
+function priceUsdToMicro(id){
+  const v = parseFloat(($('#' + id) ? $('#' + id).value : '') || '0');
+  if (!(v > 0)) return 0;
+  return Math.round(v * 1e6);
 }
 async function savePrice(){
   try {
-    await apiPost('/pricing', { model: $('#pr-model').value,
-      input_per_mtok: parseInt($('#pr-in').value)||0, output_per_mtok: parseInt($('#pr-out').value)||0,
-      cache_read_per_mtok: parseInt($('#pr-cr').value)||0, cache_write_per_mtok: parseInt($('#pr-cw').value)||0,
-      hold_multiplier: parseFloat($('#pr-hm').value)||1.5 });
-    closeModal(); toast('Đã lưu đơn giá'); navigate('pricing');
+    const model = ($('#pr-model').value || '').trim();
+    if (!model){ toast('Chưa nhập tên model', true); return; }
+    const out = priceUsdToMicro('pr-out');
+    await apiPost('/pricing', { model,
+      input_per_mtok: priceUsdToMicro('pr-in'), output_per_mtok: out,
+      // Token suy luận tính bằng giá token ra — CPA không tách hai chiều này.
+      reasoning_per_mtok: out,
+      cache_read_per_mtok: priceUsdToMicro('pr-cr'), cache_write_per_mtok: priceUsdToMicro('pr-cw'),
+      hold_multiplier: parseFloat($('#pr-hm').value) || 1.5 });
+    closeModal(); toast('Đã đặt giá admin cho ' + model); navigate('pricing');
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+async function delPrice(model){
+  if (!confirm('Bỏ giá admin của ' + model + '?\n\nGiá model này sẽ quay về nguồn sync hoặc giá mặc định.')) return;
+  try {
+    await apiDelete('/pricing?model=' + encodeURIComponent(model));
+    closeModal(); toast('Đã bỏ giá admin của ' + model); navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function saveFx(){

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -131,6 +132,17 @@ func SyncHostAuths(db *store.DB) (int, error) {
 	// credential CÓ FILE. API key khai trong config.yaml host tổng hợp lúc chạy
 	// và không xuất hiện ở đó — luật cũ đã tự sai khi đóng dấu stale lên chính
 	// hai id hash claude:apikey:* đang được gán.
+	//
+	// Đánh dấu stale là chưa đủ: hàng vẫn nằm trong DB nên mọi bảng/picker đọc
+	// UpstreamAccounts().List() vẫn phải nhớ lọc nó ra, và chỗ nào quên lọc thì
+	// CÙNG một api-key lại hiện hai dòng "không còn trên host". Xoá hẳn hàng nào
+	// không còn binding trỏ tới; hàng còn binding thì giữ + đóng dấu stale để
+	// admin thấy mà gán lại.
+	if n, errDel := db.UpstreamAccounts().DeleteLegacyConfigRows(); errDel != nil {
+		log.Printf("[mkp] xoa hang catalog config-* that bai: %v", errDel)
+	} else if n > 0 {
+		log.Printf("[mkp] da xoa %d hang catalog config-* khong con binding", n)
+	}
 	for _, acc := range accountsWithoutHost(configDirIDs(db), hostIDs) {
 		_ = db.UpstreamAccounts().Upsert(store.UpstreamAccount{
 			ID: acc.ID, Provider: acc.Provider, Source: acc.Source, Status: "stale",

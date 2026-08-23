@@ -158,6 +158,14 @@ func UpdatePrice(db *store.DB, p Price) error {
 	return err
 }
 
+// DeletePrice bỏ hàng giá admin của một model, để giá quay về nguồn dưới nó
+// (pricing_base đã sync → mặc định plugin → chưa có giá). Không có đường này thì
+// admin đặt sai một model là mắc kẹt vĩnh viễn với con số đó.
+func DeletePrice(db *store.DB, model string) error {
+	_, err := db.SQL().Exec(`DELETE FROM pricing WHERE model = ?`, model)
+	return err
+}
+
 // ListPrices returns all rows in the pricing table.
 func ListPrices(db *store.DB) ([]Price, error) {
 	rows, err := db.SQL().Query(`SELECT ` + priceColumns + ` FROM pricing ORDER BY model`)
