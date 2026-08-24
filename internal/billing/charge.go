@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -135,9 +136,20 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		LatencyMs:           nsToMs(rec.Latency),
 		EndedAt:             now,
 	}
-	if rec.Failed {
+	// Lỗi của LƯỢT GỌI này. CPA retry sang credential khác khi một lượt lỗi, nên
+	// đây là nơi duy nhất đúng để ghi: mỗi attempt giữ lỗi của chính nó, và hàng
+	// request chỉ mang kết quả cuối do request.complete ghi.
+	switch {
+	case rec.Failed:
 		usage.ErrorType = "upstream"
-		usage.ErrorMessage = rec.Failure.Body
+		usage.ErrorCode = logging.ClassifyError("failed", rec.Failure.StatusCode, rec.Failure.Body)
+		usage.ErrorMessage = logging.RedactSecrets(logging.ErrorSummary(rec.Failure.Body))
+	case rec.Detail.TotalTokens == 0:
+		// Không lỗi mà cũng không token: upstream trả về rỗng. Nói đúng như thế,
+		// đừng để trống rồi UI đoán.
+		usage.ErrorType = "empty"
+		usage.ErrorCode = logging.CodeNoTokens
+		usage.ErrorMessage = "upstream trả về mà không có token nào"
 	}
 
 	// Claim the attempt intercept_after registered for this credential. This is
