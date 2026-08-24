@@ -365,15 +365,16 @@ const keyPageState = {
     // Cặp nạp/trừ chỉ nằm ở hero-split, không lặp ở meta hay KPI.
     if (countOf('9,00 cr') > 2) throw new Error('số đã nạp lặp quá nhiều: ' + countOf('9,00 cr'));
 
-    // Chênh lệch phục vụ / thu được phải được nêu thẳng, không im lặng.
-    if (!html.includes('6 request đã phục vụ mà không thu được')) {
-      throw new Error('không nêu chênh lệch phục vụ vs thu được');
+    // Chênh lệch phục vụ / thu được là MỘT Ô, bấm được, không phải một khối
+    // thông báo lặp lại những gì hàng ô đã nói.
+    if (!html.includes('Chưa thu được tiền')) throw new Error('không có ô "Chưa thu được tiền"');
+    if (html.includes('Cần xử lý')) throw new Error('khối "Cần xử lý" thừa vẫn còn');
+    if (!html.includes('openUnbilledLogs(')) throw new Error('ô chưa-thu không bấm được để xem log');
+    // Ô nào có việc thì phải là <button> (bấm được); ô 0 thì không.
+    if (!/<button class="kpi"[^>]*onclick="openUnbilledLogs/.test(html)) {
+      throw new Error('ô chưa-thu không phải nút bấm dù đang có 6 lượt');
     }
-    // Số "đã thu được" phải kèm tỉ lệ để so được với số đã phục vụ.
-    if (!html.includes('70% của 20 request đã phục vụ')) {
-      throw new Error('ô Đã thu được không nêu tỉ lệ: ' + html.slice(html.indexOf('Đã thu được'), html.indexOf('Đã thu được') + 400));
-    }
-    checks.push('hero không lặp số, nêu rõ chênh lệch phục vụ vs thu được');
+    checks.push('hero không lặp số; việc cần làm là ô KPI bấm được, không phải khối thông báo');
 
     // Khối phân tích: vẽ được từ payload thật của /usage/analytics.
     const uaHtml = uaBody(answer('/usage/analytics'));
@@ -693,49 +694,44 @@ const keyPageState = {
   checks.push('ô mã lỗi hiện nhãn + câu ngắn, không in JSON thô');
 }
 
-/* ===== "ĐÃ PHỤC VỤ MÀ KHÔNG THU ĐƯỢC" PHẢI NÓI TỪNG NGUYÊN NHÂN =====
- * Bản trước gộp thành một câu, không nói vì sao và không có chỗ nào bấm vào xem.
+/* ===== "CHƯA THU ĐƯỢC" LÀ MỘT Ô, MỘT CÂU =====
+ * Bản trước là một khối thông báo nhiều đoạn văn, lặp lại hàng ô ngay dưới. Giờ
+ * gói thành một câu trong ô KPI: nguyên nhân lớn nhất + lần cuối + có phải dữ
+ * liệu cũ hay không.
  */
 {
   const now = Date.now();
-  const recent = now - 60 * 1000;          // vừa xảy ra
-  const old = now - 30 * 3600 * 1000;      // 30 giờ trước → dữ liệu cũ
-  const html = unbilledReasonLines({
-    client_canceled: {count: 6, latest_at: old},
-    hold_released:   {count: 30, latest_at: old},
-    no_reservation:  {count: 3, latest_at: recent},
-  }, 39);
-  for (const needle of ['client ngắt kết nối', 'hạn mức đã được hoàn',
-                        'không có hold nào', 'openUnbilledLogs(']) {
-    if (!html.includes(needle)) throw new Error('thiếu ' + JSON.stringify(needle));
-  }
-  // Sắp theo số lượng giảm dần: nguyên nhân lớn nhất đọc trước.
-  if (html.indexOf('hạn mức đã được hoàn') > html.indexOf('client ngắt kết nối')) {
-    throw new Error('không sắp theo số lượng giảm dần');
-  }
-  // Nguyên nhân đã ngừng xảy ra phải được đánh dấu là DỮ LIỆU CŨ — nếu không,
-  // cùng một con số hiện mãi và admin tưởng chưa ai sửa gì.
-  if (!html.includes('đây là dữ liệu cũ')) throw new Error('không đánh dấu dữ liệu cũ');
-  // Nguyên nhân vừa xảy ra thì vẫn phải nói cách xử lý, không được đánh dấu cũ.
-  const freshPart = html.slice(html.indexOf('không có hold nào'));
-  if (freshPart.includes('đây là dữ liệu cũ')) {
-    throw new Error('nguyên nhân vừa xảy ra bị đánh dấu là dữ liệu cũ');
-  }
-  if (!html.includes('Lần cuối')) throw new Error('không nói lần cuối xảy ra khi nào');
-  if (/undefined|NaN/.test(html)) throw new Error('render undefined/NaN');
+  const recent = now - 60 * 1000;
+  const old = now - 30 * 3600 * 1000;
 
-  // Dạng số trần (server cũ hơn panel) vẫn phải đọc được.
-  if (!unbilledReasonLines({quota_exhausted: 4}, 4).includes('4 request')) {
+  // Nguyên nhân còn đang xảy ra: nói nguyên nhân, KHÔNG gắn nhãn dữ liệu cũ.
+  const fresh = unbilledHint({no_reservation: {count: 3, latest_at: recent}}, 3);
+  if (!fresh.includes('không có hold')) throw new Error('không nêu nguyên nhân: ' + fresh);
+  if (fresh.includes('dữ liệu cũ')) throw new Error('nguyên nhân vừa xảy ra bị gọi là dữ liệu cũ');
+  if (!fresh.includes('lần cuối')) throw new Error('không nói lần cuối xảy ra khi nào');
+
+  // Nguyên nhân đã dừng: phải nói rõ là dữ liệu cũ, nếu không cùng con số hiện
+  // mãi và trông như lỗi chưa ai chạm tới — đúng chỗ Cậu hỏi lại.
+  const stale = unbilledHint({
+    client_canceled: {count: 6, latest_at: old},
+    hold_released: {count: 33, latest_at: old},
+  }, 39);
+  if (!stale.startsWith('dữ liệu cũ')) throw new Error('không đánh dấu dữ liệu cũ: ' + stale);
+  // Nguyên nhân LỚN NHẤT được nêu, không phải cái đầu tiên trong object.
+  if (!stale.includes('hạn mức đã hoàn')) throw new Error('không nêu nguyên nhân lớn nhất: ' + stale);
+
+  // Không lệch: nói thu đủ.
+  if (!unbilledHint({}, 0).includes('thu đủ')) throw new Error('không lệch mà không nói thu đủ');
+  // Lệch mà chưa quy được: vẫn phải chỉ đường.
+  if (!unbilledHint({}, 5).includes('xem log')) throw new Error('chưa quy được mà không chỉ đường');
+  // Dạng số trần (server cũ hơn panel).
+  if (unbilledHint({quota_exhausted: 4}, 4).includes('undefined')) {
     throw new Error('không đọc được dạng số trần');
   }
-
-  // Không lệch thì không hiện gì.
-  if (unbilledReasonLines({}, 0) !== '') throw new Error('không lệch mà vẫn hiện dòng');
-  // Lệch mà chưa quy được nguyên nhân: vẫn phải nói, kèm đường mở log.
-  const unknown = unbilledReasonLines({}, 5);
-  if (!unknown.includes('chưa quy được nguyên nhân')) throw new Error('im lặng khi chưa quy được');
-  if (!unknown.includes('openUnbilledLogs(')) throw new Error('không có đường mở log');
-  checks.push('dòng "chưa thu được" tách nguyên nhân, nêu lần cuối, đánh dấu dữ liệu cũ');
+  for (const t of [fresh, stale]) {
+    if (/undefined|NaN/.test(t)) throw new Error('câu chưa-thu render undefined/NaN: ' + t);
+  }
+  checks.push('câu "chưa thu được" nêu nguyên nhân lớn nhất, lần cuối, đánh dấu dữ liệu cũ');
 }
 
 /* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
