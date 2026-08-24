@@ -2859,6 +2859,9 @@ function attemptChainRows(attempts, reqID){
       tone = 'warn'; verb = 'không có token';
     } else if (outcome === 'in_flight'){
       tone = ''; verb = 'đang xử lý';
+    } else if (outcome === 'abandoned'){
+      // Lượt đã gọi nhưng CPA không publish usage nào — janitor đóng sau 15 phút.
+      tone = 'warn'; verb = 'không có kết quả trả về';
     } else {
       tone = ''; verb = outcome || 'không rõ';
     }

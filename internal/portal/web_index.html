@@ -670,6 +670,13 @@ function logResultCell(l){
  * trả số thứ tự (slot), không trả id. Lỗi hiện ở đây là lỗi của CHÍNH lượt đó,
  * không phải lỗi chung của request.
  */
+/* Trạng thái lượt gọi khi không có mã lỗi nào: enum thật của request_attempts. */
+function attemptStateLabel(outcome){
+  if (outcome === 'in_flight') return 'đang gọi';
+  if (outcome === 'abandoned') return 'không có kết quả trả về';
+  if (outcome === 'succeeded') return 'xong';
+  return outcome || '—';
+}
 function attemptChainRow(chain, cols){
   if (!Array.isArray(chain) || chain.length < 2) return '';
   const steps = chain.map((a, i) => {
@@ -681,7 +688,7 @@ function attemptChainRow(chain, cols){
     const durText = dur ? (dur >= 10000 ? (Math.round(dur / 100) / 10) + 's' : fmtInt(dur) + 'ms') : '';
     return '<span class="chain-step">'
       + '<span class="muted mono" style="font-size:11px">tài khoản ' + fmtInt(a.slot || (i + 1)) + '</span>'
-      + badge(ok ? 'thành công' : (meta ? meta.label : (a.outcome === 'in_flight' ? 'đang gọi' : (a.outcome || '—'))),
+      + badge(ok ? 'thành công' : (meta ? meta.label : attemptStateLabel(a.outcome)),
               ok ? 'success' : (a.outcome === 'failed' ? 'danger' : 'muted'))
       + (durText ? '<span class="muted mono" style="font-size:11px">' + durText + '</span>' : '')
       + '</span>'

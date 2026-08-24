@@ -849,6 +849,8 @@ const keyPageState = {
     if (!html.includes('Upstream đang lỗi')) throw new Error('mã lỗi của lượt 1 chưa được dịch');
     if (!html.includes('336.')) throw new Error('token lượt thành công không hiện');
     if (!html.includes('32.1s')) throw new Error('thời lượng lượt thành công không hiện');
+    if (/>(abandoned|in_flight|failed|succeeded)</.test(html))
+      throw new Error('lọt enum thô của attempt ra badge thay vì câu tiếng Việt');
     if (/undefined|NaN/.test(html)) throw new Error('chuỗi retry render undefined/NaN');
     checks.push('chuỗi retry nhóm dưới dòng request, che credential, nối mũi tên từng lượt');
   } finally { global.fetch = savedFetchC; }

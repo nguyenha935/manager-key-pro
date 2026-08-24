@@ -174,6 +174,19 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			upstream_account, created_at)
 		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
+			-- request.complete có thể về TRƯỚC usage record cuối (hai hook đi trên
+			-- hai hàng đợi). Lúc đó AnyTokensServed chưa thấy token nào nên nó đánh
+			-- no_tokens; usage về sau mới đem token thật tới. Nhãn đó ra đời trước
+			-- số liệu, tức là sai — lượt gọi này vừa chứng minh điều ngược lại.
+			error_code = CASE WHEN request_logs.error_code = 'no_tokens'
+			                       AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			                  THEN NULL ELSE request_logs.error_code END,
+			error_type = CASE WHEN request_logs.error_code = 'no_tokens'
+			                       AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			                  THEN NULL ELSE request_logs.error_type END,
+			error_message = CASE WHEN request_logs.error_code = 'no_tokens'
+			                          AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			                     THEN NULL ELSE request_logs.error_message END,
 			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
 			provider = COALESCE(excluded.provider, request_logs.provider),
 			model_served = COALESCE(excluded.model_served, request_logs.model_served),
