@@ -13,6 +13,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
+	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -1367,6 +1368,42 @@ func mgmtStats() ([]byte, error) {
 	_ = app.db.SQL().QueryRow(`
 		SELECT COUNT(1) FROM usage_records WHERE status = 'failed'`).Scan(&failedRequests)
 
+	// Credit ƯỚC TÍNH chia theo nơi nó được trừ. Đây là con số đầu trang: tổng
+	// giá trị công việc đã phục vụ, tính theo bảng giá đang áp.
+	//
+	// Vì sao không còn dùng "credit đang nợ user" (nạp − trừ): hệ thống giờ chạy
+	// chủ yếu bằng hạn mức gói, ví chỉ là bậc cuối, nên hiệu số đó không nói lên
+	// điều gì. Ba con số dưới đây cộng lại đúng bằng tổng ước tính.
+	var costQuota, costWallet, costUnbilled int64
+	_ = app.db.SQL().QueryRow(`
+		SELECT
+			COALESCE(SUM(CASE WHEN billed = 1 AND source = 'key_quota' THEN cost ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN billed = 1 AND source = 'wallet'    THEN cost ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN billed = 0                          THEN cost ELSE 0 END), 0)
+		FROM usage_records WHERE input_tokens + output_tokens > 0`).
+		Scan(&costQuota, &costWallet, &costUnbilled)
+
+	// Lý do một lượt đã phục vụ mà không thu được. Dòng "Cần xử lý" phải nói
+	// được TỪNG nguyên nhân, không gộp thành một con số vô nghĩa.
+	unbilledByReason := map[string]int64{}
+	if rows, errRows := app.db.SQL().Query(`
+		SELECT COALESCE(rl.error_code, ''), COALESCE(r.status, 'no_reservation'), COUNT(1)
+		  FROM usage_records u
+		  LEFT JOIN reservations r  ON r.reservation_id = u.request_id
+		  LEFT JOIN request_logs rl ON rl.request_id   = u.request_id
+		 WHERE u.billed = 0 AND u.input_tokens + u.output_tokens > 0
+		 GROUP BY 1, 2`); errRows == nil {
+		for rows.Next() {
+			var code, resStatus string
+			var n int64
+			if errScan := rows.Scan(&code, &resStatus, &n); errScan != nil {
+				continue
+			}
+			unbilledByReason[unbilledReasonKey(code, resStatus)] += n
+		}
+		_ = rows.Close()
+	}
+
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys WHERE status = 'active'`).Scan(&activeKeys)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users`).Scan(&totalUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users WHERE status = 'pending'`).Scan(&pendingUsers)
@@ -1386,7 +1423,40 @@ func mgmtStats() ([]byte, error) {
 		"revenue_micro":   revenue,
 		"paid_orders":     orderCount,
 		"total_tokens":    totalTokens,
+		// Credit ước tính: tổng + chia theo nơi bị trừ.
+		"cost_quota_micro":    costQuota,
+		"cost_wallet_micro":   costWallet,
+		"cost_unbilled_micro": costUnbilled,
+		"unbilled_reasons":    unbilledByReason,
 	})
+}
+
+// unbilledReasonKey gom một lượt "đã phục vụ mà không thu được" về đúng nguyên
+// nhân, để admin biết phải làm gì:
+//
+//   - client_canceled: client ngắt giữa đường trong khi upstream đã sinh token.
+//     Từ Q23 hạn mức được trừ lại nên nhóm này chỉ còn dữ liệu cũ.
+//   - quota_exhausted: hạn mức cạn và ví không đủ — admin nạp gói hoặc bật
+//     tràn-ví.
+//   - hold_released: hold bị hoàn (janitor dọn hold treo) rồi usage về muộn.
+//   - no_reservation: không có hold nào — request đi qua mà cổng không chặn.
+//   - settle_missed: hold settled nhưng không dòng gói nào ghi nhận.
+func unbilledReasonKey(errorCode, reservationStatus string) string {
+	switch errorCode {
+	case logging.CodeClientCanceled:
+		return "client_canceled"
+	case logging.CodeQuotaExhausted, logging.CodeWalletEmpty:
+		return "quota_exhausted"
+	}
+	switch reservationStatus {
+	case "no_reservation":
+		return "no_reservation"
+	case "released":
+		return "hold_released"
+	case "settled":
+		return "settle_missed"
+	}
+	return "other"
 }
 
 // ---- Pricing & FX handlers ----
@@ -1733,17 +1803,21 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 	}
 	logs, total, errList := app.db.RequestLogs().ListPaged(store.ListPagedInput{
 		Page: page, PageSize: pageSize,
-		KeyID:      queryVal(req, "key_id"),
-		UserID:     queryVal(req, "user_id"),
-		Mode:       queryVal(req, "mode"),
-		Provider:   queryVal(req, "provider"),
-		Model:      queryVal(req, "model"),
-		Outcome:    queryVal(req, "outcome"),
-		Status:     queryVal(req, "status"),
-		RequestID:  queryVal(req, "request_id"),
-		TraceID:    queryVal(req, "trace_id"),
-		Account:    queryVal(req, "upstream_account"),
-		FromMillis: fromMillis, ToMillis: toMillis,
+		KeyID:     queryVal(req, "key_id"),
+		UserID:    queryVal(req, "user_id"),
+		Mode:      queryVal(req, "mode"),
+		Provider:  queryVal(req, "provider"),
+		Model:     queryVal(req, "model"),
+		Outcome:   queryVal(req, "outcome"),
+		Status:    queryVal(req, "status"),
+		RequestID: queryVal(req, "request_id"),
+		TraceID:   queryVal(req, "trace_id"),
+		Account:   queryVal(req, "upstream_account"),
+		ErrorCode: queryVal(req, "error_code"),
+		// unbilled=1 → chỉ lượt đã phục vụ mà không thu được tiền. Đây là đích
+		// của dòng "Cần xử lý" trên trang tổng quan.
+		UnbilledOnly: queryVal(req, "unbilled") == "1",
+		FromMillis:   fromMillis, ToMillis: toMillis,
 	})
 	if errList != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
@@ -1768,14 +1842,48 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 		HTTPStatus          int    `json:"upstream_status"`
 		ErrorType           string `json:"error_type"`
 		ErrorCode           string `json:"error_code"`
-		Provider            string `json:"provider"`
-		UpstreamAccount     string `json:"upstream_account"`
-		BaseURL             string `json:"base_url"`
-		LatencyMs           int64  `json:"latency_ms"`
-		TTFTMs              int64  `json:"ttft_ms"`
-		KeyPackageID        string `json:"key_package_id"`
-		CreatedAt           int64  `json:"created_at"`
+		// ErrorMessage đã là câu tóm tắt (logging.ErrorSummary bóc vỏ JSON của
+		// upstream trước khi lưu), không còn là khối JSON thô như bản trước.
+		ErrorMessage string `json:"error_message"`
+		// Billed nói lượt này có được tính vào hạn mức/ví hay không. Bảng log cũ
+		// không có cột nào nói điều đó, nên "phục vụ mà không thu được" vô hình.
+		Billed          bool   `json:"billed"`
+		Provider        string `json:"provider"`
+		UpstreamAccount string `json:"upstream_account"`
+		BaseURL         string `json:"base_url"`
+		LatencyMs       int64  `json:"latency_ms"`
+		TTFTMs          int64  `json:"ttft_ms"`
+		KeyPackageID    string `json:"key_package_id"`
+		CreatedAt       int64  `json:"created_at"`
 	}
+	// Cờ billed đọc từ usage_records — bảng giữ nó — bằng một truy vấn cho cả
+	// trang. request_logs không có cột này và không nên có: cùng một request có
+	// thể có nhiều usage record.
+	billedByRequest := map[string]bool{}
+	if len(logs) > 0 {
+		ids := make([]any, 0, len(logs))
+		marks := make([]string, 0, len(logs))
+		for _, lg := range logs {
+			if lg.RequestID != "" {
+				ids = append(ids, lg.RequestID)
+				marks = append(marks, "?")
+			}
+		}
+		if len(ids) > 0 {
+			query := `SELECT request_id FROM usage_records
+				WHERE billed = 1 AND request_id IN (` + strings.Join(marks, ",") + `)`
+			if rows, errRows := app.db.SQL().Query(query, ids...); errRows == nil {
+				for rows.Next() {
+					var id string
+					if errScan := rows.Scan(&id); errScan == nil {
+						billedByRequest[id] = true
+					}
+				}
+				_ = rows.Close()
+			}
+		}
+	}
+
 	out := make([]row, 0, len(logs))
 	for _, lg := range logs {
 		out = append(out, row{
@@ -1786,6 +1894,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 			CacheReadTokens: lg.CacheReadTokens, CacheCreationTokens: lg.CacheCreationTokens,
 			Cost: lg.Cost, Outcome: lg.Outcome,
 			HTTPStatus: lg.HTTPStatus, ErrorType: lg.ErrorType, ErrorCode: lg.ErrorCode,
+			ErrorMessage: lg.ErrorMessage, Billed: billedByRequest[lg.RequestID],
 			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
 			BaseURL: lg.BaseURL, LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
 			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,

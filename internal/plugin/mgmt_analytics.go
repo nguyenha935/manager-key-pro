@@ -165,19 +165,30 @@ func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
 	// 20 request gần nhất TRÊN TOÀN BỘ bảng — nguồn cho "Request mới nhất".
 	// KHÔNG lọc theo mốc đang xem: chọn mốc 1 giờ mà lần gọi cuối là hôm qua thì
 	// bảng này rỗng, và người xem tưởng trang lỗi chứ không hiểu là do mốc.
+	// Mã lỗi lấy từ request_logs của cùng request: bảng "Request mới nhất" phải
+	// nói được VÌ SAO một lượt không thành, không chỉ đỏ hay xanh. Không có mã
+	// thì mọi loại lỗi trông giống nhau — đúng chỗ Cậu chỉ ra.
 	recRows, errRec := app.db.SQL().Query(`
-		SELECT COALESCE(NULLIF(model,''), NULLIF(requested_name,''), '(không rõ)'),
-			input_tokens, output_tokens, cost, status, billed, created_at
-		FROM usage_records ORDER BY created_at DESC LIMIT 20`)
+		SELECT COALESCE(NULLIF(u.model,''), NULLIF(u.requested_name,''), '(không rõ)'),
+			u.input_tokens, u.output_tokens, u.cost, u.status, u.billed, u.created_at,
+			COALESCE(u.failure_status_code, 0),
+			COALESCE(rl.error_code, ''), COALESCE(rl.error_message, '')
+		FROM usage_records u
+		LEFT JOIN request_logs rl ON rl.request_id = u.request_id
+		ORDER BY u.created_at DESC LIMIT 20`)
 	if errRec == nil {
 		for recRows.Next() {
-			var model, status string
-			var inTok, outTok, cost, billed int64
+			var model, status, errCode, errMessage string
+			var inTok, outTok, cost, billed, failStatus int64
 			var createdAt int64
-			if errScan := recRows.Scan(&model, &inTok, &outTok, &cost, &status, &billed, &createdAt); errScan == nil {
+			if errScan := recRows.Scan(&model, &inTok, &outTok, &cost, &status, &billed,
+				&createdAt, &failStatus, &errCode, &errMessage); errScan == nil {
 				recent = append(recent, map[string]any{
 					"model": model, "input_tokens": inTok, "output_tokens": outTok,
 					"cost": cost, "status": status, "billed": billed, "created_at": createdAt,
+					"failure_status_code": failStatus,
+					"error_code":          errCode,
+					"error_message":       errMessage,
 				})
 			}
 		}

@@ -189,5 +189,45 @@ checks.push('api calls carry the mount prefix');
   checks.push('provider line states the restriction plainly');
 }
 
+// Trang user cũng phải nói VÌ SAO lượt gọi không thành. Trước đây chỉ có badge
+// "failed" + số HTTP, nên user không biết vì hết hạn mức, model đang nghỉ, hay
+// nhà cung cấp lỗi — ba việc cần ba hành động khác nhau từ phía họ.
+{
+  const rowOf = (over) => Object.assign({
+    id: 1, created_at: 1787000000000, model: 'claude-opus-5', provider: 'claude',
+    outcome: 'failed', http_status: 0, input_tokens: 0, output_tokens: 0,
+    cost: 0, latency_ms: 120, error_code: '',
+  }, over);
+
+  const ok = logResultCell(rowOf({outcome: 'succeeded', input_tokens: 100, output_tokens: 20}));
+  if (!ok.includes('thành công')) throw new Error('lượt thành công mất nhãn');
+
+  const quota = logResultCell(rowOf({error_code: 'quota_exhausted', http_status: 402}));
+  if (!quota.includes('Hết hạn mức')) throw new Error('không dịch mã quota_exhausted');
+  if (!quota.includes('Mua thêm gói')) throw new Error('không nói user nên làm gì');
+
+  const cooldown = logResultCell(rowOf({error_code: 'model_cooldown', http_status: 500}));
+  if (!cooldown.includes('Model đang nghỉ')) throw new Error('không dịch mã model_cooldown');
+  if (cooldown === quota) throw new Error('hai nguyên nhân khác nhau ra cùng một ô');
+
+  // Client ngắt giữa đường nhưng token đã dùng: phải nói rõ vẫn bị tính.
+  const canceled = logResultCell(rowOf({
+    outcome: 'canceled', error_code: 'client_canceled',
+    input_tokens: 5000, output_tokens: 100,
+  }));
+  if (!canceled.includes('Bị ngắt giữa đường')) throw new Error('không dịch mã client_canceled');
+  if (!canceled.includes('vẫn được tính')) throw new Error('không nói token đã dùng vẫn bị tính');
+
+  // 0 token: không được hiện là thành công.
+  const zero = logResultCell(rowOf({outcome: 'succeeded', error_code: 'no_tokens'}));
+  if (zero.includes('thành công')) throw new Error('0 token vẫn báo thành công ở trang user');
+
+  for (const cell of [ok, quota, cooldown, canceled, zero]) {
+    if (/undefined|NaN/.test(cell)) throw new Error('ô kết quả render undefined/NaN: ' + cell);
+    if (cell.includes('{"error"')) throw new Error('trang user in JSON thô của upstream');
+  }
+  checks.push('trang user nói rõ nguyên nhân từng lượt gọi, không in JSON thô');
+}
+
 console.log(checks.join('\n'));
 console.log('\nOK: ' + checks.length + ' checks');

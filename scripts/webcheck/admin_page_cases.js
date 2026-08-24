@@ -642,6 +642,83 @@ const keyPageState = {
   checks.push('mốc mặc định để server tự chọn theo dữ liệu thật');
 }
 
+/* ===== MÃ LỖI PHẢI NÓI ĐÚNG NGUYÊN NHÂN =====
+ * Cậu chỉ ra: mã lỗi báo chưa đúng, 0/0 token vẫn tính là thành công, và chỗ nào
+ * có chi tiết thì in text thô. Cả ba khoá lại ở đây.
+ */
+{
+  // Mỗi mã lỗi phải ra một nhãn RIÊNG — không được gộp về "lỗi upstream".
+  const codes = ['model_cooldown', 'auth_unavailable', 'upstream_credit',
+                 'model_disabled', 'upstream_failing', 'client_canceled',
+                 'quota_exhausted', 'no_tokens'];
+  const labels = new Set();
+  for (const code of codes) {
+    const label = errorCodeLabel(code);
+    if (!label || label === code) throw new Error('mã ' + code + ' chưa có nhãn tiếng Việt');
+    if (labels.has(label)) throw new Error('hai mã khác nhau dùng cùng nhãn: ' + label);
+    labels.add(label);
+    if (!errorCodeWhy(code, '')) throw new Error('mã ' + code + ' không có câu giải thích');
+  }
+  checks.push('mỗi mã lỗi có nhãn và giải thích riêng (' + codes.length + ' mã)');
+
+  // 0 token KHÔNG được hiện "Thành công" — lỗi Cậu bắt được.
+  const zero = logOutcomeBadge({outcome: 'succeeded', error_code: 'no_tokens'});
+  if (zero.includes('Thành công')) throw new Error('0/0 token vẫn báo Thành công');
+  if (!zero.includes('Không có token')) throw new Error('không nói rõ là không có token: ' + zero);
+  // Thành công thật thì vẫn phải là Thành công.
+  if (!logOutcomeBadge({outcome: 'succeeded'}).includes('Thành công')) {
+    throw new Error('lượt thành công thật bị đổi nhãn');
+  }
+  checks.push('0 token không còn được tính là thành công');
+
+  // Badge của hai lỗi khác nhau phải khác nhau, và mang tooltip giải thích.
+  const cooldown = logOutcomeBadge({outcome: 'failed', error_code: 'model_cooldown',
+    error_message: 'All credentials for model claude-opus-5 are cooling down'});
+  const credit = logOutcomeBadge({outcome: 'failed', error_code: 'upstream_credit',
+    error_message: 'API key credit exhausted'});
+  if (cooldown === credit) throw new Error('hai lỗi khác nhau ra badge giống nhau');
+  if (!cooldown.includes('title=')) throw new Error('badge không có tooltip giải thích');
+  // Client ngắt không được hiện như lỗi upstream.
+  const canceled = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled'});
+  if (canceled.includes('Thất bại')) throw new Error('client ngắt bị hiện là Thất bại');
+  checks.push('badge phân biệt được từng nguyên nhân, client ngắt không phải lỗi');
+
+  // errorCell không được in JSON thô.
+  const cell = errorCell('model_cooldown',
+    'All credentials for model claude-opus-5 are cooling down (mở lại sau 2s)', 500);
+  if (cell.includes('{"error"')) throw new Error('errorCell in JSON thô');
+  if (!cell.includes('Model đang nguội')) throw new Error('errorCell thiếu nhãn tiếng Việt');
+  if (!cell.includes('HTTP 500')) throw new Error('errorCell mất HTTP status');
+  if (/undefined|NaN/.test(cell)) throw new Error('errorCell render undefined/NaN');
+  checks.push('ô mã lỗi hiện nhãn + câu ngắn, không in JSON thô');
+}
+
+/* ===== "ĐÃ PHỤC VỤ MÀ KHÔNG THU ĐƯỢC" PHẢI NÓI TỪNG NGUYÊN NHÂN =====
+ * Bản trước gộp thành một câu, không nói vì sao và không có chỗ nào bấm vào xem.
+ */
+{
+  const html = unbilledReasonLines({
+    client_canceled: 6, hold_released: 30, no_reservation: 3,
+  }, 39);
+  for (const needle of ['client ngắt kết nối', 'hạn mức đã được hoàn',
+                        'không có hold nào', 'openUnbilledLogs(']) {
+    if (!html.includes(needle)) throw new Error('thiếu ' + JSON.stringify(needle));
+  }
+  // Sắp theo số lượng giảm dần: nguyên nhân lớn nhất đọc trước.
+  if (html.indexOf('hạn mức đã được hoàn') > html.indexOf('client ngắt kết nối')) {
+    throw new Error('không sắp theo số lượng giảm dần');
+  }
+  if (/undefined|NaN/.test(html)) throw new Error('render undefined/NaN');
+
+  // Không lệch thì không hiện gì.
+  if (unbilledReasonLines({}, 0) !== '') throw new Error('không lệch mà vẫn hiện dòng');
+  // Lệch mà chưa quy được nguyên nhân: vẫn phải nói, kèm đường mở log.
+  const unknown = unbilledReasonLines({}, 5);
+  if (!unknown.includes('chưa quy được nguyên nhân')) throw new Error('im lặng khi chưa quy được');
+  if (!unknown.includes('openUnbilledLogs(')) throw new Error('không có đường mở log');
+  checks.push('dòng "chưa thu được" tách từng nguyên nhân + có đường xem log');
+}
+
 /* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
  * Trang bảng giá nói "hệ số ưu đãi theo key đặt ở trang Quản lý Key", nên chỗ đó
  * phải thực sự có — nếu không thì scope 'key' thành đường chết: tính tiền vẫn

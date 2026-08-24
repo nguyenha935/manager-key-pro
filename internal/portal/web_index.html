@@ -615,6 +615,49 @@ function logFilters(prefix){
   + '</div>';
 }
 
+/* USER_ERROR_CODES: mã lỗi → câu người dùng đọc được.
+ *
+ * Mã do plugin sinh (internal/logging/errcodes.go). Cùng bộ mã với trang admin
+ * nhưng câu chữ viết cho user: nói họ nên làm gì, không nói chuyện nội bộ.
+ */
+const USER_ERROR_CODES = {
+  quota_exhausted:  {label: 'Hết hạn mức',        why: 'Mọi gói của key đã cạn hoặc hết hạn. Mua thêm gói để tiếp tục.'},
+  wallet_empty:     {label: 'Ví không đủ',        why: 'Hạn mức đã cạn và số dư ví không đủ bù. Nạp thêm để tiếp tục.'},
+  key_disabled:     {label: 'Key đã tắt',         why: 'Key này đang bị tắt.'},
+  key_expired:      {label: 'Key hết hạn',        why: 'Key đã qua ngày hết hạn — gia hạn để dùng lại.'},
+  model_not_allowed:{label: 'Model không được phép', why: 'Key này không được dùng model đó.'},
+  provider_not_allowed: {label: 'Nhà cung cấp không được phép', why: 'Key này không được dùng nhà cung cấp đó.'},
+  ip_not_allowed:   {label: 'IP không được phép', why: 'IP gọi không nằm trong danh sách cho phép của key.'},
+  rate_limited:     {label: 'Gọi quá nhanh',      why: 'Vượt giới hạn số request mỗi phút — thử lại sau ít giây.'},
+  model_cooldown:   {label: 'Model đang nghỉ',    why: 'Model này tạm thời quá tải. Thử lại sau, hoặc đổi model.'},
+  auth_unavailable: {label: 'Model chưa sẵn sàng', why: 'Hệ thống chưa có tài khoản nào phục vụ được model này.'},
+  upstream_credit:  {label: 'Nguồn hết credit',   why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
+  model_disabled:   {label: 'Model đã tắt',       why: 'Model này đã bị tắt trên hệ thống.'},
+  upstream_failing: {label: 'Nhà cung cấp đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
+  upstream_timeout: {label: 'Quá thời gian',      why: 'Nhà cung cấp không trả lời kịp.'},
+  upstream_refused: {label: 'Không kết nối được', why: 'Không mở được kết nối tới nhà cung cấp.'},
+  upstream_other:   {label: 'Lỗi nhà cung cấp',   why: 'Nhà cung cấp trả về lỗi.'},
+  client_canceled:  {label: 'Bị ngắt giữa đường', why: 'Kết nối bị đóng trước khi nhận xong. Token đã dùng vẫn được tính.'},
+  no_tokens:        {label: 'Không có kết quả',   why: 'Lượt gọi không sinh ra token nào.'},
+};
+/* Ô kết quả: badge + lý do đọc được, thay cho "failed 502" trơ trọi. */
+function logResultCell(l){
+  const code = l.error_code || '';
+  const meta = USER_ERROR_CODES[code];
+  const served = Number(l.input_tokens || 0) + Number(l.output_tokens || 0) > 0;
+
+  if (l.outcome === 'succeeded' && code !== 'no_tokens'){
+    return badge('thành công', 'success');
+  }
+  const tone = code === 'client_canceled' ? 'muted'
+    : (l.outcome === 'failed' ? 'danger' : 'muted');
+  const label = meta ? meta.label : (l.outcome || '—');
+  return badge(label, tone)
+    + (meta ? '<div class="muted" style="font-size:11.5px;max-width:280px">' + esc(meta.why) + '</div>' : '')
+    + (l.http_status ? '<div class="mono muted" style="font-size:11px">HTTP ' + fmtInt(l.http_status) + '</div>' : '')
+    + (served ? '<div class="muted" style="font-size:11px">đã dùng token, vẫn được tính</div>' : '');
+}
+
 function logTable(rows, withKey){
   if (!rows.length) return '<div class="tbl-empty">Chưa có lượt gọi nào khớp bộ lọc.</div>';
   return '<div class="tbl-scroll"><table><thead><tr>'
@@ -625,9 +668,7 @@ function logTable(rows, withKey){
     + '<td class="mono">' + esc(fmtDate(l.created_at)) + '</td>'
     + (withKey ? '<td class="mono">' + esc(l.key_masked || l.key_id || '—') + '</td>' : '')
     + '<td>' + esc(l.model || l.alias || '—') + (l.provider ? '<div class="muted mono" style="font-size:11.5px">' + esc(l.provider) + '</div>' : '') + '</td>'
-    + '<td>' + badge(l.outcome === 'succeeded' ? 'thành công' : (l.outcome || '—'),
-        l.outcome === 'succeeded' ? 'success' : (l.outcome === 'failed' ? 'danger' : 'muted'))
-      + (l.http_status ? ' <span class="mono muted">' + l.http_status + '</span>' : '') + '</td>'
+    + '<td>' + logResultCell(l) + '</td>'
     + '<td class="mono">' + fmtInt(l.input_tokens) + ' / ' + fmtInt(l.output_tokens) + '</td>'
     + '<td class="mono">' + esc(fmtMicro(l.cost)) + '</td>'
     + '<td class="mono">' + (l.latency_ms ? fmtInt(l.latency_ms) + ' ms' : '—') + '</td>'

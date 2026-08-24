@@ -46,13 +46,17 @@ type RequestLog struct {
 	KeyPackageID        string
 	Alias               string
 	FallbackFrom        string
-	ClientIP            string
-	RequestExcerpt      string
-	ResponseExcerpt     string
-	StartedAt           int64
-	CompletedAt         int64
-	PurgeAfter          int64
-	CreatedAt           int64
+	// UpstreamAccount là credential CPA đã phục vụ request (id kiểu
+	// "claude:apikey:fd74e9378020"). Từ bản này AttachUsage ghi thẳng vào hàng
+	// log, nên bảng log không còn phải suy ra qua usage_records.
+	UpstreamAccount string
+	ClientIP        string
+	RequestExcerpt  string
+	ResponseExcerpt string
+	StartedAt       int64
+	CompletedAt     int64
+	PurgeAfter      int64
+	CreatedAt       int64
 }
 
 // RequestLogsRepo reads and writes the primary log rows.
@@ -136,6 +140,16 @@ type UsageUpdate struct {
 	LatencyMs           int64
 	Status              string
 	FallbackFrom        string
+	// UpstreamAccount là credential CPA đã phục vụ lượt này. Trước đây cột này
+	// không bao giờ được ghi từ đường usage (chỉ 5/595 hàng có giá trị), nên
+	// bảng log phải đi vòng qua usage_records để lấy key + base_url — hàng nào
+	// chưa có usage là mất cả hai.
+	UpstreamAccount string
+	// Lỗi của chính lượt gọi này, đã phân loại thành mã ổn định.
+	HTTPStatus   int
+	ErrorCode    string
+	ErrorType    string
+	ErrorMessage string
 }
 
 // AttachUsage folds one usage record into the primary row.
@@ -151,9 +165,15 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 		INSERT INTO request_logs (request_id, mode, provider, model_served, alias,
 			key_package_id, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens, total_tokens, cost,
-			quota_charged, quota_refunded, ttft_ms, latency_ms, status, fallback_from, created_at)
-		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			quota_charged, quota_refunded, ttft_ms, latency_ms, status, fallback_from,
+			upstream_account, upstream_status, error_code, error_type, error_message, created_at)
+		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
+			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
+			upstream_status = COALESCE(NULLIF(excluded.upstream_status, 0), request_logs.upstream_status),
+			error_code = COALESCE(excluded.error_code, request_logs.error_code),
+			error_type = COALESCE(excluded.error_type, request_logs.error_type),
+			error_message = COALESCE(excluded.error_message, request_logs.error_message),
 			provider = COALESCE(excluded.provider, request_logs.provider),
 			model_served = COALESCE(excluded.model_served, request_logs.model_served),
 			alias = COALESCE(excluded.alias, request_logs.alias),
@@ -177,7 +197,9 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 		in.InputTokens, in.OutputTokens, in.ReasoningTokens, in.CachedTokens,
 		in.CacheReadTokens, in.CacheCreationTokens, in.TotalTokens, in.Cost,
 		in.QuotaCharged, in.QuotaRefunded, nullIfZero(in.TTFTMs), nullIfZero(in.LatencyMs),
-		nullIfEmpty(in.Status), nullIfEmpty(in.FallbackFrom), Now())
+		nullIfEmpty(in.Status), nullIfEmpty(in.FallbackFrom),
+		nullIfEmpty(in.UpstreamAccount), in.HTTPStatus,
+		nullIfEmpty(in.ErrorCode), nullIfEmpty(in.ErrorType), nullIfEmpty(in.ErrorMessage), Now())
 	if errExec != nil {
 		return fmt.Errorf("attach usage to log: %w", errExec)
 	}
@@ -286,6 +308,7 @@ const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	cache_read_tokens, cache_creation_tokens, total_tokens, cost,
 	quota_reserved, quota_charged, quota_refunded,
 	COALESCE(key_package_id,''), COALESCE(alias,''), COALESCE(fallback_from,''),
+	COALESCE(upstream_account,''),
 	COALESCE(client_ip,''), COALESCE(request_context,''), COALESCE(response_body,''),
 	COALESCE(started_at,0), COALESCE(completed_at,0), COALESCE(purge_after,0), created_at`
 
@@ -298,7 +321,8 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 		&l.TTFTMs, &l.LatencyMs, &l.InputTokens, &l.OutputTokens, &l.ReasoningTokens,
 		&l.CachedTokens, &l.CacheReadTokens, &l.CacheCreationTokens, &l.TotalTokens,
 		&l.Cost, &l.QuotaReserved, &l.QuotaCharged, &l.QuotaRefunded, &l.KeyPackageID,
-		&l.Alias, &l.FallbackFrom, &l.ClientIP, &l.RequestExcerpt, &l.ResponseExcerpt,
+		&l.Alias, &l.FallbackFrom, &l.UpstreamAccount,
+		&l.ClientIP, &l.RequestExcerpt, &l.ResponseExcerpt,
 		&l.StartedAt, &l.CompletedAt, &l.PurgeAfter, &l.CreatedAt); errScan != nil {
 		return RequestLog{}, errScan
 	}

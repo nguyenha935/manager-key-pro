@@ -371,6 +371,13 @@ type SettleOutcome struct {
 	Settled bool
 	// Applied is how much of the spend the hold absorbed.
 	Applied int64
+	// HoldWasReleased đúng khi hold có thật và đã bị HOÀN (status 'released')
+	// trước khi usage record tới. Chỉ trường hợp này mới cần trừ lại: token đã
+	// tiêu thật mà hạn mức đã được trả về.
+	//
+	// KHÔNG gộp với 'settled': hold settled nghĩa là đã trừ xong, trừ lại là
+	// tính tiền hai lần cho cùng một lượt gọi.
+	HoldWasReleased bool
 	// Charged lists extra packages that covered a spend larger than the hold.
 	Charged []Charged
 }
@@ -403,6 +410,7 @@ func settleHoldIn(db *store.DB, requestID, keyID string, actualSpend int64,
 		return out, errHold
 	}
 	if !hasHold || held.Status != "open" {
+		out.HoldWasReleased = hasHold && held.Status == "released"
 		return out, nil
 	}
 
@@ -520,6 +528,54 @@ func Release(db *store.DB, requestID string) {
 			}
 		}
 	}
+}
+
+// rechargeAfterRelease trừ lại hạn mức cho một lượt gọi mà hold đã bị hoàn
+// trước khi usage record tới.
+//
+// Hai đường dẫn tới đây, cả hai đều là thật:
+//   - client ngắt kết nối giữa đường: host báo outcome=canceled, handleComplete
+//     gọi Release, nhưng upstream ĐÃ sinh token và usage record vẫn về sau đó;
+//   - janitor dọn hold treo quá 15 phút, rồi usage record về muộn.
+//
+// Trong cả hai, token của nhà cung cấp đã bị tiêu thật, nên bỏ qua là cho không.
+// Trên DB thật, 73 lượt gọi trong một chu kỳ 5 giờ đã lọt qua đường này.
+//
+// Trừ theo ĐÚNG đơn vị của từng cửa sổ (unitSpendFor), không quy về micro-credit
+// — quy sai đơn vị là lỗi đã gây ra vòng sửa trước.
+func rechargeAfterRelease(db *store.DB, requestID, keyID string, rec UsageRecord,
+	costMicro int64, now int64) (SettleOutcome, error) {
+	out := SettleOutcome{}
+	rows, errRows := loadReservationPackages(db, requestID)
+	if errRows != nil {
+		return out, errRows
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	for _, row := range rows {
+		spend := unitSpendFor(row.dimension, rec, costMicro)
+		if spend <= 0 {
+			continue
+		}
+		taken, errConsume := db.KeyPackages().Consume(row.keyPackageID, spend)
+		if errConsume != nil {
+			log.Printf("[mkp] tru lai cua so %s: %v", row.keyPackageID, errConsume)
+			continue
+		}
+		if taken > 0 {
+			out.Charged = append(out.Charged, Charged{PackageID: row.keyPackageID, Amount: taken})
+			out.Applied += taken
+		}
+	}
+	if len(out.Charged) > 0 {
+		log.Printf("[mkp] request %s: hold da hoan nhung ton %d token — da tru lai han muc",
+			requestID, rec.Detail.TotalTokens)
+		if errMark := db.KeyPackages().MarkStates(keyID, now); errMark != nil {
+			log.Printf("[mkp] mark states sau khi tru lai: %v", errMark)
+		}
+	}
+	return out, nil
 }
 
 // reservedPackage is one window's slice of a hold.

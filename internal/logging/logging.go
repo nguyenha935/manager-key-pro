@@ -23,29 +23,6 @@ const (
 // MaxBodyCapture caps stored request/response context at 32KB (full mode only).
 const MaxBodyCapture = 32 * 1024
 
-// Entry describes one request to be logged.
-type Entry struct {
-	KeyID           string
-	UserID          string
-	Model           string
-	Alias           string
-	AliasModel      string
-	Provider        string
-	UpstreamAccount string
-	Status          string // ok|failed
-	ErrorMessage    string
-	UpstreamStatus  int
-	InputTokens     int64
-	OutputTokens    int64
-	CacheRead       int64
-	CacheWrite      int64
-	Cost            int64
-	Source          string
-	Attempt         int
-	RequestContext  string // raw context, only stored when mode=full
-	ResponseBody    string // raw response, only stored when mode=full
-}
-
 // secretPatterns are substrings that mark a JSON key as holding a credential.
 //
 // Both separator styles must be listed: HTTP headers use "api-key" while JSON
@@ -182,42 +159,6 @@ func EffectiveMode(db *store.DB, keyID string) string {
 	return global
 }
 
-// Write persists a plain entry (charge errors, plugin faults) according to mode.
-func Write(db *store.DB, e Entry) {
-	mode := EffectiveMode(db, e.KeyID)
-	if mode == ModeErrorOnly && e.Status == "ok" {
-		return
-	}
-
-	context := ""
-	response := ""
-	if mode == ModeFull {
-		context = RedactSecrets(e.RequestContext)
-		response = RedactSecrets(e.ResponseBody)
-	}
-
-	var purgeAfter any
-	if mode == ModeFull {
-		hours := db.Settings().GetInt(store.SettingFullRetentionHours, 24)
-		purgeAfter = store.Now() + int64(hours)*3600*1000
-	}
-
-	_, err := db.SQL().Exec(`
-		INSERT INTO request_logs (key_id, user_id, mode, model, alias, alias_model,
-			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-			cost, source, status, request_context, response_body,
-			error_code, upstream_status, provider, attempt, purge_after, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		nullStr(e.KeyID), nullStr(e.UserID), mode, nullStr(e.Model), nullStr(e.Alias), nullStr(e.AliasModel),
-		e.InputTokens, e.OutputTokens, e.CacheRead, e.CacheWrite,
-		e.Cost, nullStr(e.Source), e.Status, nullStr(context), nullStr(response),
-		nullStr(e.ErrorMessage), nullInt(e.UpstreamStatus), nullStr(e.Provider),
-		e.Attempt, purgeAfter, store.Now())
-	if err != nil {
-		log.Printf("[mkp] write request_log: %v", err)
-	}
-}
-
 // Purge clears expired full-mode CONTENT without deleting the log rows.
 //
 // It used to DELETE them, which is no longer safe: request_attempts reference
@@ -234,18 +175,4 @@ func Purge(db *store.DB) int {
 		log.Printf("[mkp] cleared content of %d expired full-mode logs", n)
 	}
 	return int(n)
-}
-
-func nullStr(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func nullInt(n int) any {
-	if n == 0 {
-		return nil
-	}
-	return n
 }

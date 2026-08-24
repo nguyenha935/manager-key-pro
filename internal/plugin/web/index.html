@@ -399,14 +399,25 @@ function renderRecentRows(rows){
   const tbody = document.getElementById('rr-tbody');
   if (!tbody) return;
   if (!rows.length){
-    tbody.innerHTML = '<tr><td colspan="5" class="tbl-empty">Chưa có request nào đi qua hệ thống.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="tbl-empty">Chưa có request nào đi qua hệ thống.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(x => {
-    const ok = x.status === 'ok' && x.billed !== 0;
+    // Chấm màu theo TRẠNG THÁI THẬT, không theo cờ billed: một lượt thành công
+    // mà chưa thu được tiền vẫn là phục vụ thành công — nó có dòng riêng ở khối
+    // "Cần xử lý". Bản cũ trộn hai chuyện nên chấm đỏ cho cả lượt chạy tốt.
+    const served = x.status === 'ok' && Number(x.input_tokens || 0) + Number(x.output_tokens || 0) > 0;
+    const dot = served ? 'var(--viz-success)'
+      : (x.error_code === 'client_canceled' ? 'var(--text-quaternary)' : 'var(--viz-failure)');
     return '<tr>'
-      + '<td style="white-space:nowrap"><span class="req-dot" style="background:'+(ok?'var(--viz-success)':'var(--viz-failure)')+'"></span></td>'
-      + '<td style="max-width:170px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div></td>'
+      + '<td style="white-space:nowrap"><span class="req-dot" style="background:'+dot+'"'
+        + (x.error_code ? ' title="'+esc(errorCodeWhy(x.error_code, x.error_message))+'"' : '')+'></span></td>'
+      + '<td style="max-width:150px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div>'
+        + (x.billed === 0 && served ? '<div class="muted" style="font-size:10px">chưa thu được</div>' : '')+'</td>'
+      + '<td style="max-width:190px;font-size:11.5px">'
+        + (served && !x.error_code
+            ? '<span class="badge badge-success" style="font-size:10.5px"><i class="badge-dot"></i>ok</span>'
+            : errorCell(x.error_code, x.error_message, x.failure_status_code))+'</td>'
       + '<td class="mono" style="white-space:nowrap;text-align:right;font-size:11.5px">'
         + '<span style="color:var(--primary-color)">↑'+fmtK(x.input_tokens)+'</span> '
         + '<span style="color:var(--viz-success)">↓'+fmtK(x.output_tokens)+'</span></td>'
@@ -425,7 +436,7 @@ function fmtK(n){
 let mgmtKey = sessionStorage.getItem('mkp_key') || localStorage.getItem('mkp_admin_key') || '';
 let currentPage = 'dashboard';
 let sysTab = 'portal';
-let logState = {page:1, pageSize:50, from:'', to:'', key_id:'', model:'', outcome:'', request_id:''};
+let logState = {page:1, pageSize:50, from:'', to:'', key_id:'', model:'', outcome:'', request_id:'', error_code:'', unbilled:''};
 let _keysForLog = [];
 const MGMT_BASE = '/v0/management/plugins/manager-key-pro';
 
@@ -482,6 +493,9 @@ const apiGet  = p => api('GET', p);
 const apiPost = (p,b) => api('POST', p, b||{});
 const apiDelete = p => api('DELETE', p);
 
+// Ô "Từ ngày" phải là 00:00:00 của ngày đó. dateInputToEpoch trả 23:59:59 —
+// đúng cho "Đến ngày" nhưng dùng cho "Từ ngày" sẽ bỏ mất cả ngày đầu.
+const dateInputToStartEpoch = v => v ? new Date(v + 'T00:00:00').getTime() : 0;
 const epochToDateInput = ts => ts > 0 ? new Date(ts - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10) : '';
 const dateInputToEpoch = v => v ? new Date(v+'T23:59:59').getTime() : 0;
 function toast(msg, isErr){
@@ -688,6 +702,15 @@ async function renderDashboard(){
   const unbilledServed = Math.max(0, servedRequests - billedRequests);
   const billedPercent = servedRequests ? Math.round(billedRequests * 100 / servedRequests) : 0;
 
+  // Credit ƯỚC TÍNH, chia theo nơi bị trừ. Ba số này cộng lại đúng bằng tổng —
+  // "đã nạp − đã trừ" của bản trước không còn nghĩa khi hạn mức gói là đường
+  // tính tiền chính và ví chỉ là bậc cuối.
+  const costQuota = Number(s.cost_quota_micro || 0);
+  const costWallet = Number(s.cost_wallet_micro || 0);
+  const costUnbilled = Number(s.cost_unbilled_micro || 0);
+  const costTotal = costQuota + costWallet + costUnbilled;
+  const unbilledReasons = s.unbilled_reasons || {};
+
   // Nạp dữ liệu sau khi navigate() đã gắn HTML vào DOM. setTimeout(...,0) chạy
   // sau lượt đồng bộ hiện tại, nên #ua-host và #rr-tbody đã tồn tại.
   //
@@ -727,19 +750,25 @@ async function renderDashboard(){
       + '</div>'
     + '</div>'
     + '<div class="hero-panel">'
-      + '<div class="hero-panel-top"><span class="panel-label">Credit đang nợ user</span>'
+      + '<div class="hero-panel-top"><span class="panel-label">Tổng credit ước tính</span>'
         + (live ? '<span class="live-badge"><i class="live-dot"></i>live</span>' : '<span class="badge">chờ dữ liệu</span>')
       + '</div>'
-      + '<strong class="hero-figure">'+fmtMicro(debtCredit)+'</strong>'
-      + '<span class="hero-panel-meta">user đã nạp mà chưa tiêu hết — nghĩa vụ của hệ thống</span>'
+      + '<strong class="hero-figure">'+fmtMicro(costTotal)+'</strong>'
+      + '<span class="hero-panel-meta">giá trị công việc đã phục vụ, tính theo bảng giá đang áp</span>'
       + '<div class="ratio-bar" aria-hidden="true">'
-        + '<span class="ratio-seg" style="flex:'+(revenue||1)+'"></span>'
-        + '<span class="ratio-seg fail" style="flex:'+(spent||1)+'"></span>'
+        + '<span class="ratio-seg" style="flex:'+(costQuota||0.001)+'"></span>'
+        + '<span class="ratio-seg" style="flex:'+(costWallet||0.001)+';background:var(--primary-color)"></span>'
+        + '<span class="ratio-seg fail" style="flex:'+(costUnbilled||0.001)+'"></span>'
       + '</div>'
       + '<div class="hero-split">'
-        + '<span><i class="swatch" style="background:var(--viz-success)"></i>Đã nạp <b>'+fmtMicro(revenue)+'</b></span>'
-        + '<span><i class="swatch" style="background:var(--viz-failure)"></i>Đã trừ <b>'+fmtMicro(spent)+'</b></span>'
-        + '<span class="muted">'+fmtInt(s.paid_orders)+' đơn đã trả tiền</span>'
+        + '<span><i class="swatch" style="background:var(--viz-success)"></i>Trừ hạn mức <b>'+fmtMicro(costQuota)+'</b></span>'
+        + '<span><i class="swatch" style="background:var(--primary-color)"></i>Trừ ví <b>'+fmtMicro(costWallet)+'</b></span>'
+        + (costUnbilled
+            ? '<span><i class="swatch" style="background:var(--viz-failure)"></i>Chưa thu <b>'+fmtMicro(costUnbilled)+'</b></span>'
+            : '<span class="muted">thu đủ, không sót lượt nào</span>')
+      + '</div>'
+      + '<div class="hero-split" style="border-top:none;padding-top:0">'
+        + '<span class="muted">User đã nạp '+fmtMicro(revenue)+' · '+fmtInt(s.paid_orders)+' đơn đã trả tiền</span>'
       + '</div>'
     + '</div>'
   + '</div>'
@@ -749,7 +778,7 @@ async function renderDashboard(){
         + '<div class="panel-title">Cần xử lý</div>'
         + (pendingUsers ? '<p class="note" style="margin:6px 0">'+fmtInt(pendingUsers)+' user đang chờ duyệt — <a href="#" onclick="navigate(\'users\');return false">mở mục Người dùng</a></p>' : '')
         + (unpricedCount ? '<p class="note" style="margin:6px 0">'+fmtInt(unpricedCount)+' request bị tính 0 vì model chưa có giá — <a href="#" onclick="navigate(\'pricing\');return false">đặt giá ở bảng giá</a></p>' : '')
-        + (unbilledServed ? '<p class="note" style="margin:6px 0"><b>'+fmtInt(unbilledServed)+' request đã phục vụ mà không thu được</b> — hạn mức cạn và ví user không đủ, hoặc key tắt tràn-ví. Xem chi tiết ở từng key.</p>' : '')
+        + unbilledReasonLines(unbilledReasons, unbilledServed)
       + '</div></div>'
       : '')
   + '<div class="kpi-row">'
@@ -770,6 +799,70 @@ async function renderDashboard(){
   + await usageAnalyticsSection()
   + recentRequestsPanel()
   + '</div>';
+}
+
+/* Từng nguyên nhân của "đã phục vụ mà không thu được", kèm đường mở log đã lọc.
+ *
+ * Vì sao phải tách: bốn nguyên nhân dưới đây cần bốn cách xử lý khác nhau. Gộp
+ * thành một con số thì admin không biết nên nạp gói, bật tràn-ví, hay đi xem lại
+ * lõi tính tiền.
+ */
+const UNBILLED_REASONS = {
+  client_canceled: {
+    label: 'client ngắt kết nối giữa đường',
+    fix: 'upstream đã sinh token trước khi client ngắt. Từ bản này hạn mức được trừ lại, nên nhóm này chỉ còn là dữ liệu cũ.',
+    code: 'client_canceled',
+  },
+  quota_exhausted: {
+    label: 'hạn mức cạn và ví user không đủ',
+    fix: 'nạp thêm gói cho key, hoặc bật “tiếp tục trừ ví” ở trang chi tiết key.',
+    code: 'quota_exhausted',
+  },
+  hold_released: {
+    label: 'hạn mức đã được hoàn rồi usage mới về',
+    fix: 'request chạy quá 15 phút nên janitor dọn hold. Từ bản này hạn mức được trừ lại khi usage về muộn.',
+    code: '',
+  },
+  no_reservation: {
+    label: 'không có hold nào cho request',
+    fix: 'request đi qua mà cổng hạn mức không chặn — xem log để biết đường nào lọt.',
+    code: '',
+  },
+  settle_missed: {
+    label: 'hold đã settle nhưng không gói nào ghi nhận',
+    fix: 'lỗi lõi tính tiền, cần xem log chi tiết của các request này.',
+    code: '',
+  },
+  other: {label: 'chưa phân loại được', fix: 'mở log để xem từng request.', code: ''},
+};
+function unbilledReasonLines(reasons, total){
+  const keys = Object.keys(reasons || {}).filter(k => Number(reasons[k]) > 0);
+  if (!keys.length){
+    // Không có lý do nào nhưng vẫn lệch: nói thẳng là chưa quy được nguyên nhân,
+    // đừng im lặng.
+    if (!total) return '';
+    return '<p class="note" style="margin:6px 0"><b>'+fmtInt(total)+' request đã phục vụ mà không thu được</b>'
+      + ' — chưa quy được nguyên nhân. <a href="#" onclick="openUnbilledLogs(\'\');return false">Mở log để xem</a></p>';
+  }
+  keys.sort((a, b) => Number(reasons[b]) - Number(reasons[a]));
+  return keys.map(k => {
+    const meta = UNBILLED_REASONS[k] || UNBILLED_REASONS.other;
+    return '<p class="note" style="margin:6px 0">'
+      + '<b>'+fmtInt(reasons[k])+' request</b> đã phục vụ mà không thu được — '+esc(meta.label)+'. '
+      + '<span class="muted">'+esc(meta.fix)+'</span> '
+      + '<a href="#" onclick="openUnbilledLogs(\''+esc(meta.code)+'\');return false">Xem log</a>'
+    + '</p>';
+  }).join('');
+}
+/* Mở trang log, lọc theo mã lỗi của nhóm. Không có mã thì mở toàn bộ log để
+ * admin tự soi — vẫn hơn là không có đường nào. */
+function openUnbilledLogs(errorCode){
+  logState = Object.assign({}, logState, {
+    page: 1, from: '', to: '', key_id: '', model: '', outcome: '', request_id: '',
+    error_code: errorCode || '',
+  });
+  sysTab = 'logs';
+  navigate('system');
 }
 
 /* usageAnalyticsSection: vỏ của khối Lượng dùng. Nội dung do uaLoad() vẽ vào
@@ -977,8 +1070,12 @@ function recentRequestsPanel(){
       + '<span class="live-badge" style="margin-left:6px"><i class="live-dot" id="rr-live-dot"></i><span id="rr-live-count">…</span></span></h2></div>'
     + '<div class="panel" style="padding:0">'
       + '<div class="rr-wrap"><table>'
-      + '<thead><tr><th style="width:26px"></th><th style="white-space:nowrap">Model</th><th style="white-space:nowrap;text-align:right">In/Out</th><th style="white-space:nowrap;text-align:right">Chi phí</th><th style="white-space:nowrap;text-align:right">Khi</th></tr></thead>'
-      + '<tbody id="rr-tbody"><tr><td colspan="5" class="tbl-empty">Đang tải…</td></tr></tbody>'
+      + '<thead><tr><th style="width:26px"></th><th style="white-space:nowrap">Model</th>'
+      + '<th style="white-space:nowrap">Kết quả</th>'
+      + '<th style="white-space:nowrap;text-align:right">In/Out</th>'
+      + '<th style="white-space:nowrap;text-align:right">Chi phí</th>'
+      + '<th style="white-space:nowrap;text-align:right">Khi</th></tr></thead>'
+      + '<tbody id="rr-tbody"><tr><td colspan="6" class="tbl-empty">Đang tải…</td></tr></tbody>'
       + '</table></div>'
     + '</div>'
   + '</div>';
@@ -1318,18 +1415,33 @@ async function renderKeyPage(){
   const logRows = (k.logs||[]).map(l => '<tr>'
     + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
     + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
-    + '<td class="mono" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
-    + '<td class="mono" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
+    + '<td class="num" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
+    + '<td class="num" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
+    + '<td class="mono muted ellip" style="font-size:11px;max-width:180px" title="'+esc(l.UpstreamAccount||'')+'">'
+      + (l.UpstreamAccount ? esc(maskAuthID(l.UpstreamAccount)) : '—') + '</td>'
     + '<td class="mono muted" style="font-size:11px">' + (l.LatencyMs ? fmtInt(l.LatencyMs)+'ms' : '—') + '</td>'
-    + '<td>' + logOutcomeBadge({outcome: l.Outcome, error_type: l.ErrorType, error_code: l.ErrorCode}) + '</td>'
-    + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.RequestID||'') + '\',' + (l.ID||0) + ')">Chi tiết</button></td>'
+    + '<td>' + logOutcomeBadge({
+        outcome: l.Outcome, error_type: l.ErrorType,
+        error_code: l.ErrorCode, error_message: l.ErrorMessage,
+        upstream_status: l.HTTPStatus,
+      }) + '</td>'
+    + '<td>' + (l.ErrorCode || l.ErrorMessage || l.HTTPStatus
+        ? errorCell(l.ErrorCode, l.ErrorMessage, l.HTTPStatus)
+        : '<span class="muted">—</span>') + '</td>'
+    + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.RequestID||'') + '\',' + (l.ID||0) + ')">Chi tiết</button></td>'
   + '</tr>').join('');
   const logs = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào/ra</th><th>Chi phí</th><th>Độ trễ</th><th>Kết quả</th><th></th></tr></thead><tbody>'
-    + (logRows || '<tr><td colspan="7" class="tbl-empty">Key này chưa có request nào.</td></tr>')
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th>'
+    + '<th class="num">Token vào/ra</th><th class="num">Chi phí</th><th>Credential</th>'
+    + '<th>Độ trễ</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead><tbody>'
+    + (logRows || '<tr><td colspan="9" class="tbl-empty">Key này chưa có request nào.</td></tr>')
     + '</tbody></table></div></div>'
-    + '<p class="note muted" style="font-size:12px;margin-top:8px">50 request gần nhất. Lọc theo ngày/model/kết quả: tab Hệ thống → Log, ô Key ID.</p>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">'
+      + '<button class="btn btn-secondary btn-sm" onclick="openKeyLogs(\''+k.id+'\')">Mở log đầy đủ của key này</button>'
+      + '<button class="btn btn-ghost btn-sm" onclick="openKeyLogsUnbilled(\''+k.id+'\')">Chỉ lượt chưa thu được tiền</button>'
+      + '<span class="muted" style="font-size:12px">Bảng trên là 50 request gần nhất.</span>'
+    + '</div>'
   + '</div>';
 
   // quota_history rows are {action, before, after, actor, created_at} where
@@ -1504,6 +1616,23 @@ async function saveKeyMultiplier(keyID){
     toast('Đã đặt hệ số ' + mult.toLocaleString('vi-VN') + '× cho key này');
     refreshKeyView(keyID);
   } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
+/* Mở tab Log của trang Hệ thống, đã lọc theo key này. Trước đây trang key chỉ
+ * ghi "gõ Key ID vào ô lọc" — bắt admin copy id thủ công cho một việc plugin tự
+ * làm được. */
+function openKeyLogs(keyID){
+  logState = Object.assign({}, logState, {
+    page: 1, from: '', to: '', model: '', outcome: '', request_id: '',
+    error_code: '', unbilled: '', key_id: keyID,
+  });
+  sysTab = 'logs';
+  navigate('system');
+}
+function openKeyLogsUnbilled(keyID){
+  openKeyLogs(keyID);
+  logState.unbilled = '1';
+  navigate('system');
 }
 
 /* Xoá key từ trang chi tiết rồi quay về danh sách. */
@@ -2510,22 +2639,97 @@ async function saveFx(){
 // Enum thật mà plugin ghi vào request_logs (hooks.go): succeeded | failed |
 // rejected. 'ok' là enum của usage_records.status — khác bảng, khác ý nghĩa —
 // nên vẫn nhận để badge dùng chung được cho cả hai nguồn.
+/* ERROR_CODES: mã lỗi → nhãn ngắn (badge) + câu giải thích (tooltip/chi tiết).
+ *
+ * Mã do internal/logging/errcodes.go sinh ra, cùng một bộ cho cả plugin. Đây là
+ * nơi DUY NHẤT dịch mã sang tiếng Việt, nên mọi bảng log nói giống nhau.
+ */
+const ERROR_CODES = {
+  // Plugin tự quyết định
+  quota_exhausted:      {label: 'Hết hạn mức',        why: 'Mọi gói hạn mức của key đã cạn hoặc hết hạn, và ví user không bù được.', tone: 'warn'},
+  wallet_empty:         {label: 'Ví không đủ',        why: 'Hạn mức cạn, key có bật tràn-ví nhưng số dư ví user không đủ.', tone: 'warn'},
+  key_disabled:         {label: 'Key đã tắt',         why: 'Key bị admin tắt.', tone: 'warn'},
+  key_expired:          {label: 'Key hết hạn',        why: 'Key đã qua ngày hết hạn.', tone: 'warn'},
+  model_not_allowed:    {label: 'Model bị chặn',      why: 'Model này không nằm trong danh sách model cho phép của key.', tone: 'warn'},
+  provider_not_allowed: {label: 'Provider bị chặn',   why: 'Nhà cung cấp này không nằm trong danh sách cho phép của key.', tone: 'warn'},
+  ip_not_allowed:       {label: 'IP bị chặn',         why: 'IP gọi không nằm trong allowlist của key.', tone: 'warn'},
+  rate_limited:         {label: 'Quá tần suất',       why: 'Vượt giới hạn request/phút.', tone: 'warn'},
+  // CPA / nhà cung cấp
+  model_cooldown:       {label: 'Model đang nguội',   why: 'Mọi credential phục vụ model này đang trong thời gian nghỉ. Đợi hết cooldown hoặc thêm credential.', tone: 'error'},
+  auth_unavailable:     {label: 'Không còn credential', why: 'CPA không tìm được credential nào dùng được cho model này. Kiểm tra OAuth/api-key và trạng thái cooldown.', tone: 'error'},
+  upstream_credit:      {label: 'Nhà cung cấp hết credit', why: 'API key phía nhà cung cấp đã hết credit — phải nạp ở phía họ.', tone: 'error'},
+  model_disabled:       {label: 'Model bị tắt',       why: 'Model này bị tắt trên host CPA.', tone: 'error'},
+  upstream_failing:     {label: 'Upstream đang lỗi',  why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
+  upstream_timeout:     {label: 'Upstream quá hạn',   why: 'Nhà cung cấp không trả lời kịp.', tone: 'error'},
+  upstream_refused:     {label: 'Không kết nối được', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},
+  upstream_other:       {label: 'Lỗi upstream khác',  why: 'Nhà cung cấp trả lỗi chưa phân loại được.', tone: 'error'},
+  // Client
+  client_canceled:      {label: 'Client ngắt',        why: 'Client đóng kết nối giữa đường. Upstream thường đã sinh token, nên lượt này vẫn bị tính.', tone: 'muted'},
+  // Không có kết quả
+  no_tokens:            {label: 'Không có token',     why: 'Upstream trả về mà không sinh token nào — không có gì được phục vụ.', tone: 'warn'},
+};
+function errorCodeMeta(code){
+  return ERROR_CODES[code] || null;
+}
+/* Nhãn ngắn cho một mã lỗi; mã lạ thì in thẳng mã (vẫn hơn là chữ "lỗi"). */
+function errorCodeLabel(code){
+  const meta = errorCodeMeta(code);
+  return meta ? meta.label : (code || '');
+}
+/* Câu giải thích đầy đủ, dùng cho tooltip và ô chi tiết. */
+function errorCodeWhy(code, message){
+  const meta = errorCodeMeta(code);
+  const parts = [];
+  if (meta) parts.push(meta.why);
+  if (message && message !== (meta && meta.why)) parts.push(message);
+  return parts.join(' · ');
+}
+
+// Enum thật mà plugin ghi vào request_logs: succeeded | failed | rejected |
+// canceled | in_flight. 'ok' là enum của usage_records.status — khác bảng, khác
+// ý nghĩa — nên vẫn nhận để badge dùng chung được cho cả hai nguồn.
 function logOutcomeBadge(l){
-  const o = (l && (l.outcome || '')) || '';
-  if (o === 'succeeded' || o === 'ok') return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
+  l = l || {};
+  const o = String(l.outcome || '');
+  const code = String(l.error_code || '');
+  const meta = errorCodeMeta(code);
+  const title = errorCodeWhy(code, l.error_message) || '';
+  const attr = title ? ' title="' + esc(title) + '"' : '';
+
+  if (o === 'succeeded' || o === 'ok'){
+    // Thành công mà không có token nào KHÔNG phải thành công: bản cũ ghi 0/0 là
+    // 'ok' nên bảng log nói "Thành công" cho một lượt chẳng phục vụ gì.
+    if (code === 'no_tokens'){
+      return '<span class="badge badge-warn"' + attr + '>Không có token</span>';
+    }
+    return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
+  }
   if (o === 'failed' || o === 'error'){
-    const why = (l.error_type || l.error_code || (l.upstream_status ? 'HTTP ' + l.upstream_status : 'lỗi'));
-    return '<span class="badge badge-error">Thất bại · ' + esc(why) + '</span>';
+    const why = meta ? meta.label : (l.upstream_status ? 'HTTP ' + l.upstream_status : 'chưa rõ');
+    return '<span class="badge badge-error"' + attr + '>Thất bại · ' + esc(why) + '</span>';
   }
   if (o === 'rejected'){
-    const why = (l.error_code || l.error_type || 'hết hạn mức');
-    return '<span class="badge badge-warn">Bị từ chối · ' + esc(why) + '</span>';
+    const why = meta ? meta.label : 'hết hạn mức';
+    return '<span class="badge badge-warn"' + attr + '>Bị từ chối · ' + esc(why) + '</span>';
   }
-  if (o === 'blocked')  return '<span class="badge badge-warn">Bị chặn</span>';
-  if (o === 'partial')  return '<span class="badge badge-warn">Dở dang</span>';
-  if (o === 'canceled') return '<span class="badge">Đã huỷ</span>';
+  if (o === 'canceled'){
+    return '<span class="badge"' + attr + '>Client ngắt</span>';
+  }
+  if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
+  if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
+  if (o === 'in_flight') return '<span class="badge">Đang chạy</span>';
   if (o === 'pending' || o === '') return '<span class="badge">Đang chờ</span>';
   return '<span class="badge">' + esc(o) + '</span>';
+}
+/* Ô mã lỗi cho bảng log: mã + câu ngắn, không in JSON thô. */
+function errorCell(code, message, httpStatus){
+  if (!code && !message && !httpStatus) return '<span class="muted">—</span>';
+  const meta = errorCodeMeta(code);
+  const head = meta ? meta.label : (code || (httpStatus ? 'HTTP ' + httpStatus : '—'));
+  const sub = message || (meta ? meta.why : '');
+  return '<div class="ellip" style="max-width:210px" title="'+esc(errorCodeWhy(code, message))+'">'+esc(head)+'</div>'
+    + (sub ? '<div class="muted ellip" style="font-size:10.5px;max-width:210px">'+esc(sub)+'</div>' : '')
+    + (httpStatus ? '<div class="muted mono" style="font-size:10.5px">HTTP '+fmtInt(httpStatus)+'</div>' : '');
 }
 /* maskAuthID biến auth id của CPA thành dạng đọc được mà không phơi toàn bộ
  * chuỗi băm: "claude:apikey:fd74e9378020" -> "claude:apikey:******8020".
@@ -2556,10 +2760,14 @@ function logFilterQuery(){
   const p = new URLSearchParams();
   p.set('page', logState.page);
   p.set('page_size', logState.pageSize);
-  ['from','to','key_id','model','outcome','request_id'].forEach(k => {
+  // from/to là ô <input type=date> nên phải đổi sang epoch ms — server đọc số.
+  ['key_id','model','outcome','request_id','error_code'].forEach(k => {
     const v = (logState[k] || '').trim();
     if (v) p.set(k, v);
   });
+  if (logState.from) p.set('from', dateInputToStartEpoch(logState.from));
+  if (logState.to) p.set('to', dateInputToEpoch(logState.to));
+  if (logState.unbilled) p.set('unbilled', '1');
   return p.toString();
 }
 function applyLogFilter(){
@@ -2570,10 +2778,12 @@ function applyLogFilter(){
   logState.model      = $('#lf-model').value;
   logState.outcome    = $('#lf-outcome').value;
   logState.request_id = $('#lf-req').value;
+  logState.error_code = $('#lf-code') ? $('#lf-code').value : '';
+  logState.unbilled   = $('#lf-unbilled') ? $('#lf-unbilled').value : '';
   navigate('system');
 }
 function resetLogFilter(){
-  logState = {page:1, pageSize:logState.pageSize, from:'', to:'', key_id:'', model:'', outcome:'', request_id:''};
+  logState = {page:1, pageSize:logState.pageSize, from:'', to:'', key_id:'', model:'', outcome:'', request_id:'', error_code:'', unbilled:''};
   navigate('system');
 }
 function logPage(delta){
@@ -2594,7 +2804,10 @@ async function sysLogs(){
     + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
-    + '<td class="mono">' + fmtMicro(l.cost||0) + '</td>'
+    + '<td class="num">' + fmtMicro(l.cost||0)
+      + (l.billed === false && (l.input_tokens||l.output_tokens)
+          ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
+      + '</td>'
     + '<td style="max-width:250px">'
       + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.upstream_account||'')+'">'
         + (l.upstream_account
@@ -2605,7 +2818,10 @@ async function sysLogs(){
         + (l.base_url ? esc(l.base_url) : '<span class="muted">—</span>') + '</div>'
     + '</td>'
     + '<td>' + logOutcomeBadge(l) + '</td>'
-    + '<td><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
+    + '<td>' + (l.error_code || l.error_message || l.upstream_status
+        ? errorCell(l.error_code, l.error_message, l.upstream_status)
+        : '<span class="muted">—</span>') + '</td>'
+    + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
   + '</tr>').join('');
   const opt = (v, label) => '<option value="' + v + '"' + (logState.outcome === v ? ' selected' : '') + '>' + label + '</option>';
   return '<div class="section">'
@@ -2639,14 +2855,26 @@ async function sysLogs(){
         + '</select></div>'
         + '<div class="form-group"><label>Request ID</label><input id="lf-req" value="' + esc(logState.request_id) + '" placeholder="uuid"></div>'
       + '</div>'
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Mã lỗi</label><select id="lf-code">'
+          + '<option value="">Tất cả</option>'
+          + Object.keys(ERROR_CODES).map(c => '<option value="'+c+'"'+(logState.error_code===c?' selected':'')+'>'
+              + esc(ERROR_CODES[c].label)+' ('+c+')</option>').join('')
+        + '</select></div>'
+        + '<div class="form-group"><label>Trạng thái thu tiền</label><select id="lf-unbilled">'
+          + '<option value="">Tất cả</option>'
+          + '<option value="1"'+(logState.unbilled?' selected':'')+'>Chỉ lượt đã phục vụ mà chưa thu được</option>'
+        + '</select></div>'
+      + '</div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
         + '<button class="btn btn-primary" onclick="applyLogFilter()">Áp dụng</button>'
         + '<button class="btn btn-secondary" onclick="resetLogFilter()">Xoá lọc</button>'
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Base URL + key</th><th>Kết quả</th><th></th></tr></thead>'
-    + '<tbody>' + (rows || '<tr><td colspan="9" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
+    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
+    + '<th class="num">Chi phí</th><th>Credential + Base URL</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead>'
+    + '<tbody>' + (rows || '<tr><td colspan="10" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
     + '</table></div></div>'
     + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
       + '<span class="muted" style="font-size:12px">Tổng ' + fmtInt(total) + ' dòng · trang ' + fmtInt(logState.page) + '/' + fmtInt(pages) + '</span>'
@@ -2696,8 +2924,11 @@ async function logDetailFull(requestID, logID){
           outcome: f(a,'outcome','Outcome'),
           error_type: f(a,'error_type','ErrorType'),
           error_code: f(a,'error_code','ErrorCode'),
+          error_message: f(a,'error_message','ErrorMessage'),
           upstream_status: f(a,'http_status','HTTPStatus'),
         })+'</td>'
+      + '<td>'+errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
+          f(a,'http_status','HTTPStatus'))+'</td>'
     + '</tr>').join('');
     showModal(modalHead('Chi tiết log #'+logID)
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
@@ -2718,10 +2949,29 @@ async function logDetailFull(requestID, logID){
           })+'</div></div>'
         + '<div class="form-group"><label>Nhà cung cấp · Mã request</label><div class="mono" style="font-size:11px">'+esc(f(log,'provider','Provider')||'—')+' · '+esc(f(log,'request_id','RequestID')||'—')+'</div></div>'
       + '</div>'
+      + (f(log,'error_code','ErrorCode') || f(log,'error_message','ErrorMessage')
+        ? '<div class="form-group"><label>Nguyên nhân</label>'
+          + '<div>'+(f(log,'error_code','ErrorCode')
+              ? '<span class="badge badge-warn" style="margin-bottom:6px">'+esc(errorCodeLabel(f(log,'error_code','ErrorCode')))
+                + ' <span class="muted mono" style="font-size:10px">'+esc(f(log,'error_code','ErrorCode'))+'</span></span>'
+              : '')+'</div>'
+          + '<div class="note" style="margin-top:4px">'
+            + esc(errorCodeWhy(f(log,'error_code','ErrorCode'), f(log,'error_message','ErrorMessage')) || '—')
+          + '</div></div>'
+        : '')
+      + '<div class="form-row">'
+        + '<div class="form-group"><label>Credential đã phục vụ</label><div class="mono" style="font-size:11.5px">'
+          + esc(maskAuthID(f(log,'upstream_account','UpstreamAccount')))+'</div></div>'
+        + '<div class="form-group"><label>Đã tính vào hạn mức</label><div>'
+          + (f(log,'quota_charged','QuotaCharged')
+              ? '<span class="badge badge-success">có · '+fmtInt(f(log,'quota_charged','QuotaCharged'))+' đơn vị</span>'
+              : '<span class="badge badge-warn">chưa thu được</span>')+'</div></div>'
+      + '</div>'
       + '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Chuỗi attempt ('+fmtInt(attempts.length)+(d.attempts_are_partial?' — có thể thiếu: vài đường retry không qua intercept':'')+')</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>#</th><th>Tài khoản</th><th>Model</th><th>In / Out</th><th>Chi phí</th><th>Latency</th><th>Kết quả</th></tr></thead>'
-        + '<tbody>'+(attRows || '<tr><td colspan="7" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
+        + '<thead><tr><th>#</th><th>Credential</th><th>Model</th><th class="num">In / Out</th>'
+        + '<th class="num">Chi phí</th><th class="num">Latency</th><th>Kết quả</th><th>Mã lỗi</th></tr></thead>'
+        + '<tbody>'+(attRows || '<tr><td colspan="8" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
       + (sibs.length ? '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Cùng trace ('+fmtInt(sibs.length)+' execution khác)</div>'

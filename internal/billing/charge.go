@@ -190,7 +190,17 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// settledInOwnUnits: hold nhiều cửa sổ đã settle TRỌN VẸN, mỗi cửa sổ trong
 	// đơn vị của chính nó. Applied của nó KHÔNG cùng thang với out.UnitSpend
 	// (micro-credit), nên không được trừ hai số đó cho nhau.
-	settledInOwnUnits := false
+	// Hold nhiều cửa sổ được settle theo đơn vị của TỪNG cửa sổ, nên out.UnitSpend
+	// (micro-credit) không bao giờ so được với settledUnits. Đặt cờ theo HÌNH DẠNG
+	// của hold, không theo việc lần này có settle được hay không — lần hai của
+	// cùng một request cũng phải giữ nguyên kết luận đó.
+	settledInOwnUnits := hasHold && dimensions.multi
+	// holdWasReleased: hold của lượt này đã bị HOÀN trước khi usage tới. Xảy ra
+	// khi client ngắt giữa đường hoặc janitor dọn hold treo quá 15 phút. Token
+	// thì upstream đã tiêu thật, nên hạn mức đang THIẾU và phải trừ lại.
+	//
+	// Hold đã 'settled' KHÔNG vào đây: nó đã trừ xong, trừ lại là tính hai lần.
+	holdWasReleased := false
 	if hasHold {
 		if dimensions.multi {
 			settled, errSettle := SettleWindows(db, requestID, key.ID, rec, out.CostMicro, now)
@@ -199,7 +209,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 			}
 			out.Charged = append(out.Charged, settled.Charged...)
 			settledUnits = settled.Applied
-			settledInOwnUnits = settled.Settled
+			holdWasReleased = settled.HoldWasReleased
 		} else {
 			settled, errSettle := settleHoldIn(db, requestID, key.ID, out.UnitSpend,
 				dimensions.primary, now)
@@ -208,13 +218,38 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 			}
 			out.Charged = append(out.Charged, settled.Charged...)
 			settledUnits = settled.Applied
+			holdWasReleased = settled.HoldWasReleased
+		}
+	}
+
+	// Hold đã hoàn mà token vẫn tiêu: trừ lại theo ĐÚNG đơn vị của từng cửa sổ,
+	// giống hệt đường settle bình thường. Không dùng out.UnitSpend (micro-credit)
+	// cho cửa sổ đo bằng request/token — đó chính là phép trộn đơn vị đã gây lỗi
+	// vòng trước.
+	if holdWasReleased {
+		recharged, errRecharge := rechargeAfterRelease(db, requestID, key.ID, rec, out.CostMicro, now)
+		if errRecharge != nil {
+			log.Printf("[mkp] tru lai sau khi hold bi hoan: %v", errRecharge)
+		} else if len(recharged.Charged) > 0 {
+			out.Charged = append(out.Charged, recharged.Charged...)
+			settledUnits = recharged.Applied
+			settledInOwnUnits = true
+		}
+	}
+
+	// Hold đã 'settled' từ trước: lượt gọi này đã được ghi nhận đủ. Không spill
+	// thêm, nếu không mỗi lần usage record về lại là một lần trừ nữa.
+	holdAlreadyAccounted := false
+	if hasHold {
+		if current, ok, errCurrent := loadHold(db, requestID); errCurrent == nil && ok {
+			holdAlreadyAccounted = current.Status == "settled" && settledUnits == 0 && !holdWasReleased
 		}
 	}
 
 	// Chỉ trừ khi hai số CÙNG đơn vị: nhánh một cửa sổ có UnitSpend và Applied
 	// cùng dimension. Nhánh nhiều cửa sổ đã xong, remaining phải là 0.
 	remaining := int64(0)
-	if !settledInOwnUnits {
+	if !settledInOwnUnits && !holdAlreadyAccounted {
 		remaining = out.UnitSpend - settledUnits
 	}
 	if remaining > 0 {
@@ -251,6 +286,9 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// Không có nó thì mọi request "vừa đủ hold" bị ghi là chưa tính tiền, và mọi
 	// thống kê lọc billed=1 đứng im — đúng lỗi trang tổng quan đã gặp.
 	settledFromQuota := settledUnits > 0 && (!hasHold || held.Source != SourceWallet)
+	if holdWasReleased && len(out.Charged) > 0 {
+		settledFromQuota = true
+	}
 	out.Source = chargeSource(out, settledFromQuota)
 	out.Billed = settledFromQuota || len(out.Charged) > 0 || out.Source == SourceWallet
 	billed := 0
@@ -377,6 +415,21 @@ func holdDimensions(db *store.DB, held heldReservation, keyID string, now int64)
 // record converted into that window's dimension.
 func SettleWindows(db *store.DB, requestID, keyID string, rec UsageRecord, costMicro int64, now int64) (SettleOutcome, error) {
 	out := SettleOutcome{}
+	if requestID == "" {
+		return out, nil
+	}
+	// Cùng chốt mà settleHoldIn đã có: hold không còn 'open' thì KHÔNG được
+	// settle. Thiếu chốt này, một hold vừa bị Release (request.complete tới
+	// trước usage.handle) vẫn bị đánh dấu settled và bị trừ/hoàn lần nữa —
+	// đúng cái làm 59 reservation trên DB thật vừa 'released' vừa settled=1.
+	held, hasHold, errHold := loadHold(db, requestID)
+	if errHold != nil {
+		return out, errHold
+	}
+	if !hasHold || held.Status != "open" {
+		out.HoldWasReleased = hasHold && held.Status == "released"
+		return out, nil
+	}
 	rows, errRows := loadReservationPackages(db, requestID)
 	if errRows != nil {
 		return out, errRows
