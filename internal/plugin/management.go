@@ -1340,27 +1340,52 @@ func mgmtListUsage(req managementRequest) ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{"usage": out})
 }
 
+// mgmtStats: các con số của trang tổng quan.
+//
+// Bản trước lọc `WHERE billed = 1` cho MỌI con số, nên khi cờ billed bị ghi sai
+// (xem chú thích ở billing/charge.go: hold nhiều cửa sổ settle xong vẫn để
+// billed=0) trang tổng quan đứng im ở dữ liệu ngày cũ trong khi request thật
+// vẫn chạy. Hai chuyện đó phải tách:
+//
+//   - "đã phục vụ" = mọi request CÓ TOKEN đi qua hệ thống. Đây là khối lượng
+//     công việc, không phụ thuộc chuyện tính tiền thành hay không.
+//   - "đã tính tiền" = hàng billed=1. Chênh lệch giữa hai số là điều admin cần
+//     THẤY (request phục vụ mà không thu được), không phải điều bị ẩn đi.
 func mgmtStats() ([]byte, error) {
-	var totalCost, totalRequests, activeKeys, totalUsers, revenue, orderCount, pendingUsers int64
-	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(cost),0), COUNT(1) FROM usage_records WHERE billed = 1`).Scan(&totalCost, &totalRequests)
-	// Tổng token đã dùng: con số admin thực sự muốn nhìn đầu tiên — credit là
-	// tiền của NÀY, token là khối lượng công việc ĐÃ chạy. Hai trục khác nhau.
-	var totalTokens int64
-	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(input_tokens + output_tokens),0) FROM usage_records WHERE billed = 1`).Scan(&totalTokens)
+	var totalCost, servedRequests, billedRequests, failedRequests int64
+	var activeKeys, totalUsers, revenue, orderCount, pendingUsers int64
+	var totalTokens, lastRequestAt int64
+
+	// Request có token: một lượt gọi thật sự được upstream phục vụ.
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1), COALESCE(SUM(input_tokens + output_tokens),0),
+			COALESCE(SUM(cost),0), COALESCE(MAX(created_at),0)
+		FROM usage_records WHERE input_tokens + output_tokens > 0`).
+		Scan(&servedRequests, &totalTokens, &totalCost, &lastRequestAt)
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM usage_records WHERE billed = 1`).Scan(&billedRequests)
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM usage_records WHERE status = 'failed'`).Scan(&failedRequests)
+
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys WHERE status = 'active'`).Scan(&activeKeys)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users`).Scan(&totalUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users WHERE status = 'pending'`).Scan(&pendingUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(delta),0) FROM credit_ledger WHERE reason = 'recharge' AND delta > 0`).Scan(&revenue)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM orders WHERE status = 'paid'`).Scan(&orderCount)
+
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"total_cost_micro": totalCost,
-		"total_requests":   totalRequests,
-		"active_keys":      activeKeys,
-		"total_users":      totalUsers,
-		"pending_users":    pendingUsers,
-		"revenue_micro":    revenue,
-		"paid_orders":      orderCount,
-		"total_tokens":     totalTokens,
+		// total_requests giữ tên cũ nhưng giờ là request ĐÃ PHỤC VỤ.
+		"total_requests":  servedRequests,
+		"billed_requests": billedRequests,
+		"failed_requests": failedRequests,
+		"last_request_at": lastRequestAt,
+		"active_keys":     activeKeys,
+		"total_users":     totalUsers,
+		"pending_users":   pendingUsers,
+		"revenue_micro":   revenue,
+		"paid_orders":     orderCount,
+		"total_tokens":    totalTokens,
 	})
 }
 

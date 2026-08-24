@@ -372,8 +372,8 @@ setInterval(tickTimeAgo, 1000);
 
 /* ===== Recent requests realtime =====
  * Giống 9Router: request mới tự nhảy lên đầu bảng, mỗi dòng đếm thời gian trôi
- * qua. Dữ liệu lấy từ /usage/analytics?range=1h&group=model — endpoint trả
- * recent[] gồm 20 request gần nhất. Poll mỗi 3s là đủ: SSE thì plugin không có,
+ * qua. Dữ liệu lấy từ /usage/analytics — recent[] là 20 request mới nhất TOÀN
+ * BẢNG, không lọc theo mốc đang xem. Poll mỗi 3s là đủ: SSE thì plugin không có,
  * còn poll 1s chỉ làm DB quét vô ích.
  */
 let _recentCache = [];
@@ -663,7 +663,7 @@ async function renderDashboard(){
   const keyTotal = (k.keys||[]).length;
   const revenue = s.revenue_micro || 0;
   const spent = s.total_cost_micro || 0;
-  const live = s.total_requests > 0;
+  const live = Number(s.total_requests || 0) > 0;
 
   // Hero = hai con số thật, không phải câu khẩu hiệu. Credit còn nợ user là
   // nghĩa vụ của hệ thống; token đã dùng là khối lượng đã phục vụ.
@@ -676,6 +676,17 @@ async function renderDashboard(){
   // below comes from endpoints the other tabs already use.
   const pendingUsers = s.pending_users || 0;
   const unpricedCount = Number((up && up.count) || 0);
+
+  // "Đã phục vụ" và "đã thu được" là HAI con số. Trước đây /stats lọc billed=1
+  // cho mọi thứ, nên khi cờ billed ghi sai thì trang này đứng im ở dữ liệu ngày
+  // cũ trong khi request thật vẫn chạy — Cậu nhìn thấy đúng chỗ đó. Giờ hiện cả
+  // hai và chênh lệch được nêu thẳng ở khối "Cần xử lý".
+  const servedRequests = Number(s.total_requests || 0);
+  const billedRequests = Number(s.billed_requests || 0);
+  const failedRequests = Number(s.failed_requests || 0);
+  const lastRequestAt = Number(s.last_request_at || 0);
+  const unbilledServed = Math.max(0, servedRequests - billedRequests);
+  const billedPercent = servedRequests ? Math.round(billedRequests * 100 / servedRequests) : 0;
 
   // Nạp dữ liệu sau khi navigate() đã gắn HTML vào DOM. setTimeout(...,0) chạy
   // sau lượt đồng bộ hiện tại, nên #ua-host và #rr-tbody đã tồn tại.
@@ -692,49 +703,68 @@ async function renderDashboard(){
     liveEvery(30000, uaLoad);
   }, 0);
 
+  // Số nào nói ở ĐÚNG MỘT CHỖ.
+  //
+  // Bản trước lặp: total_requests hiện ba lần (dòng meta, con số lớn bên phải,
+  // và một ô KPI), nạp/trừ hiện bốn lần (meta, meta của panel, hero-split, hint
+  // của ô Lãi gộp). Đọc xong không biết ba con số giống nhau là ba chuyện khác
+  // nhau hay một chuyện. Giờ chia trục rõ:
+  //   · trái  = KHỐI LƯỢNG đã phục vụ (token, request, lần gọi cuối)
+  //   · phải  = TIỀN (nạp, trừ, còn nợ user)
+  //   · KPI   = những việc CẦN LÀM / tỉ lệ, không lặp lại hai số trên
   return '<div class="page">'
   + '<div class="hero"><div class="ambient" aria-hidden="true"><span class="wash-top"></span><span class="grid-wash"></span></div>'
     + '<div class="hero-copy">'
-      + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token đã dùng'
+      + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token đã phục vụ'
         + '<span class="hero-period'+(live?' live':'')+'" style="color:'+(live?'var(--viz-success)':'var(--text-quaternary)')+'">.</span></h1>'
-      + '<p class="hero-meta">'+fmtInt(s.total_requests)+' request đã gọi · đã nạp '+fmtMicro(revenue)
-        + ' · đã trừ '+fmtMicro(spent)
-        + ' · <strong>credit đang nợ user: '+fmtMicro(Math.max(0, revenue-spent))+'</strong></p>'
-      + '<p class="hero-meta muted" style="opacity:.75">v0.5.0 · '+fmtInt(s.active_keys)+' keys hoạt động · '+fmtInt(s.total_users)+' người dùng</p>'
+      + '<p class="hero-meta">'+fmtInt(servedRequests)+' request có token'
+        + (failedRequests ? ' · <span style="color:var(--viz-failure)">'+fmtInt(failedRequests)+' lượt lỗi</span>' : '')
+        + (lastRequestAt ? ' · lần gọi cuối ' + agoCell(lastRequestAt) : ' · chưa có lượt gọi nào')+'</p>'
+      + '<p class="hero-meta muted" style="opacity:.75">v0.5.0 · '+fmtInt(s.active_keys)+' key đang hoạt động trên '+fmtInt(keyTotal)+' key · '+fmtInt(s.total_users)+' người dùng</p>'
       + '<div class="hero-actions">'
         + '<button class="pill-action" onclick="navigate(\'keys\');showCreateKey()">Tạo key mới</button>'
         + '<button class="ghost-link" onclick="navigate(\'system\')">Kiểm tra hệ thống <span class="arr">→</span></button>'
       + '</div>'
     + '</div>'
     + '<div class="hero-panel">'
-      + '<div class="hero-panel-top"><span class="panel-label">Request đã gọi</span>'
+      + '<div class="hero-panel-top"><span class="panel-label">Credit đang nợ user</span>'
         + (live ? '<span class="live-badge"><i class="live-dot"></i>live</span>' : '<span class="badge">chờ dữ liệu</span>')
       + '</div>'
-      + '<strong class="hero-figure">'+fmtInt(s.total_requests)+'</strong>'
-      + '<span class="hero-panel-meta">'+fmtMicro(revenue)+' nạp · '+fmtMicro(spent)+' trừ · '+fmtInt(s.paid_orders)+' đơn đã trả</span>'
+      + '<strong class="hero-figure">'+fmtMicro(debtCredit)+'</strong>'
+      + '<span class="hero-panel-meta">user đã nạp mà chưa tiêu hết — nghĩa vụ của hệ thống</span>'
       + '<div class="ratio-bar" aria-hidden="true">'
         + '<span class="ratio-seg" style="flex:'+(revenue||1)+'"></span>'
         + '<span class="ratio-seg fail" style="flex:'+(spent||1)+'"></span>'
       + '</div>'
       + '<div class="hero-split">'
-        + '<span><i class="swatch" style="background:var(--viz-success)"></i>Nạp vào <b>'+fmtMicro(revenue)+'</b></span>'
-        + '<span><i class="swatch" style="background:var(--viz-failure)"></i>Chi phí trừ <b>'+fmtMicro(spent)+'</b></span>'
+        + '<span><i class="swatch" style="background:var(--viz-success)"></i>Đã nạp <b>'+fmtMicro(revenue)+'</b></span>'
+        + '<span><i class="swatch" style="background:var(--viz-failure)"></i>Đã trừ <b>'+fmtMicro(spent)+'</b></span>'
+        + '<span class="muted">'+fmtInt(s.paid_orders)+' đơn đã trả tiền</span>'
       + '</div>'
     + '</div>'
   + '</div>'
 
-  + (pendingUsers || unpricedCount
+  + (pendingUsers || unpricedCount || unbilledServed
       ? '<div class="section"><div class="panel" style="border-left:3px solid var(--amber-color)">'
         + '<div class="panel-title">Cần xử lý</div>'
         + (pendingUsers ? '<p class="note" style="margin:6px 0">'+fmtInt(pendingUsers)+' user đang chờ duyệt — <a href="#" onclick="navigate(\'users\');return false">mở mục Người dùng</a></p>' : '')
-        + (unpricedCount ? '<p class="note" style="margin:6px 0">'+fmtInt(unpricedCount)+' request bị tính 0 vì chưa có giá — <a href="#" onclick="navigate(\'pricing\');return false">đặt giá ở bảng giá</a></p>' : '')
+        + (unpricedCount ? '<p class="note" style="margin:6px 0">'+fmtInt(unpricedCount)+' request bị tính 0 vì model chưa có giá — <a href="#" onclick="navigate(\'pricing\');return false">đặt giá ở bảng giá</a></p>' : '')
+        + (unbilledServed ? '<p class="note" style="margin:6px 0"><b>'+fmtInt(unbilledServed)+' request đã phục vụ mà không thu được</b> — hạn mức cạn và ví user không đủ, hoặc key tắt tràn-ví. Xem chi tiết ở từng key.</p>' : '')
       + '</div></div>'
       : '')
   + '<div class="kpi-row">'
-    + '<button class="kpi" style="--tile-accent:var(--amber-color);text-align:left;cursor:'+(pendingUsers?'pointer':'default')+'" onclick="'+(pendingUsers?"navigate('users')":"''")+'"><span class="kpi-label">Chờ duyệt</span><strong class="kpi-value">'+fmtInt(pendingUsers)+'</strong><span class="kpi-hint">'+(pendingUsers>0?'bấm để duyệt ngay':'không có ai chờ')+'</span></button>'
-    + '<div class="kpi" style="--tile-accent:var(--viz-success)"><span class="kpi-label">Key hoạt động</span><strong class="kpi-value">'+fmtInt(s.active_keys)+'</strong><span class="kpi-hint">trên tổng '+fmtInt(keyTotal)+' key đã tạo</span></div>'
-    + '<div class="kpi" style="--tile-accent:var(--primary-color)"><span class="kpi-label">Request đã phục vụ</span><strong class="kpi-value">'+fmtInt(s.total_requests)+'</strong><span class="kpi-hint">'+fmtInt(s.paid_orders)+' đơn đã trả tiền</span></div>'
-    + '<div class="kpi" style="--tile-accent:'+(revenue>=spent?'var(--viz-success)':'var(--viz-failure)')+'"><span class="kpi-label">Lãi gộp</span><strong class="kpi-value" style="font-size:22px">'+fmtMicro(revenue-spent)+'</strong><span class="kpi-hint">'+fmtMicro(revenue)+' nạp − '+fmtMicro(spent)+' trừ</span></div>'
+    + '<button class="kpi" style="--tile-accent:var(--amber-color);text-align:left;cursor:'+(pendingUsers?'pointer':'default')+'" onclick="'+(pendingUsers?"navigate('users')":"''")+'">'
+      + '<span class="kpi-label">Chờ duyệt</span><strong class="kpi-value">'+fmtInt(pendingUsers)+'</strong>'
+      + '<span class="kpi-hint">'+(pendingUsers>0?'bấm để duyệt ngay':'không có ai chờ')+'</span></button>'
+    + '<div class="kpi" style="--tile-accent:var(--viz-success)"><span class="kpi-label">Đã thu được</span>'
+      + '<strong class="kpi-value">'+fmtInt(billedRequests)+'</strong>'
+      + '<span class="kpi-hint">'+(servedRequests ? billedPercent+'% của '+fmtInt(servedRequests)+' request đã phục vụ' : 'chưa có request nào')+'</span></div>'
+    + '<div class="kpi" style="--tile-accent:'+(failedRequests?'var(--viz-failure)':'var(--border-hover)')+'"><span class="kpi-label">Lượt lỗi upstream</span>'
+      + '<strong class="kpi-value">'+fmtInt(failedRequests)+'</strong>'
+      + '<span class="kpi-hint">'+(failedRequests?'không tính tiền, nhưng nên xem log':'chưa có lượt nào lỗi')+'</span></div>'
+    + '<div class="kpi" style="--tile-accent:var(--primary-color)"><span class="kpi-label">Model chưa có giá</span>'
+      + '<strong class="kpi-value">'+fmtInt(unpricedCount)+'</strong>'
+      + '<span class="kpi-hint">'+(unpricedCount?'các request này đang bị tính 0':'mọi model đều có giá')+'</span></div>'
   + '</div>'
 
   + await usageAnalyticsSection()

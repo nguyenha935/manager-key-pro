@@ -318,6 +318,9 @@ const keyPageState = {
     if (path.endsWith('/stats')) return {
       total_cost_micro: 5000000, total_requests: 20, active_keys: 4, total_users: 3,
       pending_users: 1, revenue_micro: 9000000, paid_orders: 2, total_tokens: 123456,
+      // total_requests (20) giờ là request ĐÃ PHỤC VỤ; billed_requests là số thu
+      // được. Chênh lệch 20 - 14 = 6 phải hiện ra ở khối "Cần xử lý".
+      billed_requests: 14, failed_requests: 2, last_request_at: 1787000000000,
     };
     if (path.includes('/usage/analytics')) return {
       range: '1d', range_label: '1 ngày', metric: 'token', group: 'model',
@@ -346,13 +349,31 @@ const keyPageState = {
   };
   try {
     const html = await renderDashboard();
-    // Hero phải là SỐ REQUEST (yêu cầu của Cậu: bỏ tổng nạp ví).
-    for (const needle of ['Request đã gọi', 'ua-host', 'rr-tbody', 'Request mới nhất',
+    for (const needle of ['token đã phục vụ', 'ua-host', 'rr-tbody', 'Request mới nhất',
                           'Tổng hợp mọi loại hạn mức đã dùng']) {
       if (!html.includes(needle)) throw new Error('dashboard missing ' + JSON.stringify(needle));
     }
     if (html.includes('Tổng nạp ví')) throw new Error('hero still shows Tổng nạp ví');
     checks.push('dashboard renders hero + usage analytics shell + realtime table (' + html.length + ' chars)');
+
+    // Mỗi con số nói ĐÚNG MỘT LẦN. Bản cũ lặp total_requests ba lần và cặp
+    // nạp/trừ bốn lần, nên đọc xong không biết chúng là một chuyện hay ba chuyện.
+    const countOf = (needle) => html.split(needle).length - 1;
+    // '10' là total_requests trong fixture: chỉ được xuất hiện ở dòng meta bên
+    // trái (kèm 'request có token') và trong hint của ô "Đã thu được".
+    if (countOf('request có token') !== 1) throw new Error('số request phục vụ hiện nhiều lần');
+    // Cặp nạp/trừ chỉ nằm ở hero-split, không lặp ở meta hay KPI.
+    if (countOf('9,00 cr') > 2) throw new Error('số đã nạp lặp quá nhiều: ' + countOf('9,00 cr'));
+
+    // Chênh lệch phục vụ / thu được phải được nêu thẳng, không im lặng.
+    if (!html.includes('6 request đã phục vụ mà không thu được')) {
+      throw new Error('không nêu chênh lệch phục vụ vs thu được');
+    }
+    // Số "đã thu được" phải kèm tỉ lệ để so được với số đã phục vụ.
+    if (!html.includes('70% của 20 request đã phục vụ')) {
+      throw new Error('ô Đã thu được không nêu tỉ lệ: ' + html.slice(html.indexOf('Đã thu được'), html.indexOf('Đã thu được') + 400));
+    }
+    checks.push('hero không lặp số, nêu rõ chênh lệch phục vụ vs thu được');
 
     // Khối phân tích: vẽ được từ payload thật của /usage/analytics.
     const uaHtml = uaBody(answer('/usage/analytics'));
