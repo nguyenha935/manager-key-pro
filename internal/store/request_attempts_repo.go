@@ -232,6 +232,28 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 	return requestID, attemptNo, ok, nil
 }
 
+// AnyTokensServed cho biết request này có LƯỢT GỌI NÀO sinh token hay không.
+//
+// request.complete cần nó để phân biệt hai thứ CPA đều gọi là 'succeeded':
+// request thật sự có kết quả, và request mà mọi lượt gọi đều trả rỗng (CPA retry
+// hết credential rồi trả về). Cái sau không phải lỗi của ai, nhưng cũng không
+// phải thành công — hàng log phải nói rõ là không có kết quả nào.
+//
+// Đọc từ request_attempts vì bảng đó giữ token của từng lượt và được ghi ngay ở
+// Claim, nên câu trả lời có sẵn không phụ thuộc thứ tự hook.
+func (r *RequestAttemptsRepo) AnyTokensServed(requestID string) (bool, error) {
+	if requestID == "" {
+		return false, nil
+	}
+	var n int64
+	if errRow := r.db.sql.QueryRow(`
+		SELECT COUNT(1) FROM request_attempts
+		 WHERE request_id = ? AND total_tokens > 0`, requestID).Scan(&n); errRow != nil {
+		return false, fmt.Errorf("count served attempts: %w", errRow)
+	}
+	return n > 0, nil
+}
+
 // RecordOrphan stores a usage record that could not be matched to any registered
 // attempt. It is never dropped: the row carries token counts and cost that must
 // stay auditable even when correlation failed.

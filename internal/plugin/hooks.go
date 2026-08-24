@@ -394,25 +394,13 @@ func handleUsage(payload []byte) ([]byte, error) {
 		}
 		// Trạng thái của LƯỢT GỌI này, không phải của cả request.
 		//
-		// Lỗi cũ: một lượt trả về 0 token vẫn được ghi status='ok' ở đây trong khi
-		// request_logs.outcome nói 'succeeded' — hai bảng nói ngược nhau, và bảng
-		// log hiện "thành công" cho một lượt chẳng phục vụ gì. Không token và
-		// không lỗi upstream nghĩa là lượt đó không sinh ra kết quả nào.
+		// CPA retry sang credential khác khi một lượt lỗi — đó là việc đúng của
+		// router. Nên lỗi ở đây thuộc ATTEMPT, và nó được ghi vào
+		// request_attempts (qua Claim ở billing.Charge), KHÔNG ghi lên hàng
+		// request_logs. Hàng request chỉ mang kết quả cuối, do request.complete ghi.
 		status := "ok"
-		errCode := ""
-		errType := ""
-		errMessage := ""
-		switch {
-		case rec.Failed:
+		if rec.Failed || rec.Detail.TotalTokens == 0 {
 			status = "failed"
-			errType = "upstream"
-			errCode = logging.ClassifyError("failed", rec.Failure.StatusCode, rec.Failure.Body)
-			errMessage = logging.RedactSecrets(logging.ErrorSummary(rec.Failure.Body))
-		case rec.Detail.TotalTokens == 0:
-			status = "failed"
-			errType = "empty"
-			errCode = logging.CodeNoTokens
-			errMessage = "upstream trả về mà không có token nào"
 		}
 		if errAttach := app.db.RequestLogs().AttachUsage(store.UsageUpdate{
 			RequestID:           result.RequestID,
@@ -432,15 +420,10 @@ func handleUsage(payload []byte) ([]byte, error) {
 			TTFTMs:              rec.TTFT / 1_000_000,
 			LatencyMs:           rec.Latency / 1_000_000,
 			Status:              status,
-			// Credential đã phục vụ + mã lỗi ghi THẲNG vào hàng log. Trước đây cột
-			// upstream_account chỉ có giá trị ở 5/595 hàng, nên bảng log phải suy ra
-			// key và base_url qua usage_records — hàng nào chưa có usage là trống cả
-			// hai cột, đúng lỗi Cậu thấy.
+			// Credential đã phục vụ. Trước đây cột upstream_account chỉ có giá trị ở
+			// 5/595 hàng, nên bảng log phải suy ra key và base_url qua usage_records
+			// — hàng nào chưa có usage là trống cả hai cột.
 			UpstreamAccount: rec.AuthID,
-			HTTPStatus:      rec.Failure.StatusCode,
-			ErrorCode:       errCode,
-			ErrorType:       errType,
-			ErrorMessage:    errMessage,
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
@@ -480,14 +463,27 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// Mã lỗi ổn định + câu tóm tắt đọc được. Trước đây chỉ ghi error_type thô
 	// ("upstream") và error_message là NGUYÊN VĂN thân JSON của nhà cung cấp, nên
 	// cột error_code NULL ở 495/501 hàng và UI in cả khối JSON ra bảng.
-	if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
+	final := store.FinalizeInput{
 		RequestID:    req.RequestID,
 		Outcome:      req.Outcome,
 		HTTPStatus:   req.StatusCode,
 		ErrorCode:    logging.ClassifyError(req.Outcome, req.StatusCode, req.Error),
 		ErrorMessage: logging.RedactSecrets(logging.ErrorSummary(req.Error)),
 		ErrorType:    errorTypeFor(req.Outcome, req.Error),
-	}); errFinal != nil {
+	}
+	// CPA báo 'succeeded' cho cả request mà MỌI lượt gọi đều không sinh token
+	// (retry hết credential rồi trả rỗng) — đúng ở tầng của nó, nhưng hàng log
+	// phải nói rõ là không có kết quả nào chứ không im lặng gọi là thành công.
+	// request_attempts giữ token của từng lượt nên nó trả lời được ngay, không
+	// cần đợi usage record.
+	if req.Outcome == "succeeded" && final.ErrorCode == "" {
+		if served, errServed := app.db.RequestAttempts().AnyTokensServed(req.RequestID); errServed == nil && !served {
+			final.ErrorCode = logging.CodeNoTokens
+			final.ErrorType = "empty"
+			final.ErrorMessage = "không lượt gọi nào sinh token"
+		}
+	}
+	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
 	}
 
