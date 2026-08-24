@@ -367,7 +367,15 @@ const keyPageState = {
 
     // Chênh lệch phục vụ / thu được là MỘT Ô, bấm được, không phải một khối
     // thông báo lặp lại những gì hàng ô đã nói.
-    if (!html.includes('Chưa thu được tiền')) throw new Error('không có ô "Chưa thu được tiền"');
+    if (!html.includes('Request lỗ')) throw new Error('không có ô "Request lỗ"');
+    // Ô này hiện SỐ TIỀN lỗ, không phải số lượt: tiền là thứ admin cần thấy.
+    if (!html.includes('Request lỗ</span><strong class="kpi-value">')) {
+      throw new Error('ô Request lỗ không có giá trị');
+    }
+    if (!/Request lỗ<\/span><strong class="kpi-value">[\d.,]+ cr</.test(html)) {
+      throw new Error('ô Request lỗ không hiện số tiền: '
+        + html.slice(html.indexOf('Request lỗ'), html.indexOf('Request lỗ') + 160));
+    }
     if (html.includes('Cần xử lý')) throw new Error('khối "Cần xử lý" thừa vẫn còn');
     if (!html.includes('openUnbilledLogs(')) throw new Error('ô chưa-thu không bấm được để xem log');
     // Ô nào có việc thì phải là <button> (bấm được); ô 0 thì không.
@@ -704,26 +712,26 @@ const keyPageState = {
   const recent = now - 60 * 1000;
   const old = now - 30 * 3600 * 1000;
 
-  // Nguyên nhân còn đang xảy ra: nói nguyên nhân, KHÔNG gắn nhãn dữ liệu cũ.
+  // Nguyên nhân còn đang xảy ra: nói nguyên nhân, KHÔNG gắn nhãn đã ngừng.
   const fresh = unbilledHint({no_reservation: {count: 3, latest_at: recent}}, 3);
   if (!fresh.includes('không có hold')) throw new Error('không nêu nguyên nhân: ' + fresh);
-  if (fresh.includes('dữ liệu cũ')) throw new Error('nguyên nhân vừa xảy ra bị gọi là dữ liệu cũ');
+  if (fresh.includes('đã ngừng xảy ra')) throw new Error('nguyên nhân vừa xảy ra bị gọi là đã ngừng');
   if (!fresh.includes('lần cuối')) throw new Error('không nói lần cuối xảy ra khi nào');
 
-  // Nguyên nhân đã dừng: phải nói rõ là dữ liệu cũ, nếu không cùng con số hiện
+  // Nguyên nhân đã dừng: phải nói rõ là đã ngừng, nếu không cùng con số hiện
   // mãi và trông như lỗi chưa ai chạm tới — đúng chỗ Cậu hỏi lại.
   const stale = unbilledHint({
     client_canceled: {count: 6, latest_at: old},
     hold_released: {count: 33, latest_at: old},
   }, 39);
-  if (!stale.startsWith('dữ liệu cũ')) throw new Error('không đánh dấu dữ liệu cũ: ' + stale);
+  if (!stale.startsWith('đã ngừng xảy ra')) throw new Error('không đánh dấu đã ngừng: ' + stale);
   // Nguyên nhân LỚN NHẤT được nêu, không phải cái đầu tiên trong object.
   if (!stale.includes('hạn mức đã hoàn')) throw new Error('không nêu nguyên nhân lớn nhất: ' + stale);
 
-  // Không lệch: nói thu đủ.
-  if (!unbilledHint({}, 0).includes('thu đủ')) throw new Error('không lệch mà không nói thu đủ');
-  // Lệch mà chưa quy được: vẫn phải chỉ đường.
-  if (!unbilledHint({}, 5).includes('xem log')) throw new Error('chưa quy được mà không chỉ đường');
+  // Không lệch thì không sinh câu hint nào — nhãn ô đã nói "mọi lượt thu được".
+  if (unbilledHint({}, 0) !== '') throw new Error('không lệch mà vẫn sinh câu hint');
+  // Lệch mà chưa quy được nguyên nhân: vẫn phải nói ra, đừng để trống.
+  if (!unbilledHint({}, 5).includes('chưa rõ nguyên nhân')) throw new Error('chưa quy được mà không nói');
   // Dạng số trần (server cũ hơn panel).
   if (unbilledHint({quota_exhausted: 4}, 4).includes('undefined')) {
     throw new Error('không đọc được dạng số trần');
