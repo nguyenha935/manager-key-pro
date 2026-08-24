@@ -67,9 +67,37 @@ func groupExpr(group string) (string, string, bool) {
 	}
 }
 
+// autoRange chọn mốc hẹp nhất còn chứa usage, dùng khi admin chưa tự chọn mốc.
+// Trả về ok=false khi bảng rỗng hoàn toàn.
+func autoRange(now int64) (analyticsRange, bool) {
+	var latest int64
+	if errRow := app.db.SQL().QueryRow(
+		`SELECT COALESCE(MAX(created_at), 0) FROM usage_records`).Scan(&latest); errRow != nil {
+		return analyticsRanges[3], false
+	}
+	if latest <= 0 {
+		return analyticsRanges[3], false
+	}
+	for _, r := range analyticsRanges {
+		if latest >= now-r.Hours*3600_000 {
+			return r, true
+		}
+	}
+	// Dữ liệu cũ hơn cả mốc rộng nhất: vẫn mở mốc rộng nhất để thấy được.
+	return analyticsRanges[len(analyticsRanges)-1], true
+}
+
 // mgmtUsageAnalytics phục vụ GET /usage/analytics.
 func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
-	rng := rangeByKey(queryVal(req, "range"))
+	rangeKey := queryVal(req, "range")
+	rng := rangeByKey(rangeKey)
+	rangeAuto := false
+	if strings.TrimSpace(rangeKey) == "" {
+		if picked, ok := autoRange(store.Now()); ok {
+			rng = picked
+			rangeAuto = picked.Key != analyticsRanges[3].Key
+		}
+	}
 	group := queryVal(req, "group")
 	if group == "" {
 		group = "model"
@@ -134,13 +162,13 @@ func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
 	}
 
 	recent := []map[string]any{}
-	// 20 request gần nhất trong khoảng — nguồn cho bảng "Request mới nhất"
-	// (realtime kiểu 9Router: poll vài giây một lần, không cần SSE).
+	// 20 request gần nhất TRÊN TOÀN BỘ bảng — nguồn cho "Request mới nhất".
+	// KHÔNG lọc theo mốc đang xem: chọn mốc 1 giờ mà lần gọi cuối là hôm qua thì
+	// bảng này rỗng, và người xem tưởng trang lỗi chứ không hiểu là do mốc.
 	recRows, errRec := app.db.SQL().Query(`
 		SELECT COALESCE(NULLIF(model,''), NULLIF(requested_name,''), '(không rõ)'),
 			input_tokens, output_tokens, cost, status, billed, created_at
-		FROM usage_records WHERE created_at >= ? AND created_at <= ?
-		ORDER BY created_at DESC LIMIT 20`, from, now)
+		FROM usage_records ORDER BY created_at DESC LIMIT 20`)
 	if errRec == nil {
 		for recRows.Next() {
 			var model, status string
@@ -160,9 +188,18 @@ func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
 	for _, r := range analyticsRanges {
 		rangeOpts = append(rangeOpts, map[string]any{"key": r.Key, "label": r.Label})
 	}
+	// Tổng số bản ghi và mốc gần nhất trên TOÀN bảng: để UI phân biệt được
+	// "chưa có request nào" với "có request nhưng nằm ngoài khoảng đang xem".
+	var allTime, latestAt int64
+	_ = app.db.SQL().QueryRow(
+		`SELECT COUNT(1), COALESCE(MAX(created_at), 0) FROM usage_records`).Scan(&allTime, &latestAt)
+
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"range":       rng.Key,
 		"range_label": rng.Label,
+		"range_auto":  rangeAuto,
+		"all_time":    allTime,
+		"latest_at":   latestAt,
 		"ranges":      rangeOpts,
 		"metric":      metric,
 		"group":       group,

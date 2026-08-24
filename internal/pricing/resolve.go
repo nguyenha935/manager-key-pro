@@ -162,22 +162,80 @@ func lookupNames(model string) []string {
 	if name == "" {
 		return nil
 	}
-	seen := map[string]bool{}
+	seen := map[string]bool{name: true}
 	out := []string{name}
 	add := func(s string) {
+		s = strings.Trim(s, "-")
 		if s != "" && !seen[s] {
 			seen[s] = true
 			out = append(out, s)
 		}
 	}
+	// Tên có tiền tố nhà bán lại: "deepinfra/google/gemini-2.5-flash" cũng phải
+	// tìm được dưới "google/gemini-2.5-flash" và "gemini-2.5-flash".
 	for i := len(name) - 1; i > 0; i-- {
 		if name[i] == '/' {
 			add(name[i+1:])
 		}
 	}
-	for _, suffix := range []string{"-thinking", "-agentic", "-reasoning"} {
-		if strings.HasSuffix(name, suffix) {
-			add(strings.TrimSuffix(name, suffix))
+
+	// Hậu tố CPA gắn thêm mà bảng giá nhà cung cấp KHÔNG có.
+	//
+	// Vì sao cần: host phục vụ "gemini-3.5-flash-low", "gemini-3.1-pro-low",
+	// "gpt-oss-120b-medium" — đó là cùng một model với TẦNG PHỤC VỤ khác nhau
+	// (mức reasoning/nỗ lực), còn nhà cung cấp niêm yết giá dưới tên gốc
+	// "gemini-3.5-flash". Trước khi có danh sách này, mọi model gemini của host
+	// đều rơi vào "chưa có giá" và bị tính 0 dù pricing_base đã có giá của chúng.
+	//
+	// Cắt LẶP LẠI vì tên có thể mang hai hậu tố ("...-low-thinking"), và cắt
+	// -extra-low trước -low để không để lại chữ "extra" lửng.
+	tierSuffixes := []string{
+		"-extra-low", "-extra-high",
+		"-low", "-medium", "-high",
+		"-thinking", "-nothinking", "-nothink",
+		"-agentic", "-agent", "-reasoning", "-reasoner",
+	}
+	// Mỗi tên đã có trong out cũng được thử ở dạng đổi '.' ↔ '-': nguồn giá ghi
+	// "claude-opus-4-8" còn host gọi "claude-opus-4.8" (và ngược lại).
+	variants := func(s string) []string {
+		v := []string{s}
+		if strings.Contains(s, ".") {
+			v = append(v, strings.ReplaceAll(s, ".", "-"))
+		}
+		if strings.Contains(s, "-") {
+			// Chỉ đổi dấu '-' NẰM GIỮA HAI CHỮ SỐ: "claude-opus-4-8" → "…-4.8",
+			// đổi bừa mọi dấu '-' sẽ ra "claude.opus.4.8" không khớp gì cả.
+			runes := []rune(s)
+			changed := false
+			for i := 1; i < len(runes)-1; i++ {
+				if runes[i] == '-' && runes[i-1] >= '0' && runes[i-1] <= '9' &&
+					runes[i+1] >= '0' && runes[i+1] <= '9' {
+					runes[i] = '.'
+					changed = true
+				}
+			}
+			if changed {
+				v = append(v, string(runes))
+			}
+		}
+		return v
+	}
+
+	// Duyệt theo chiều rộng: bản thân tên, rồi từng lần cắt một hậu tố. Thứ tự
+	// bảo đảm tên cụ thể hơn luôn được thử trước tên đã cắt.
+	for i := 0; i < len(out); i++ {
+		base := out[i]
+		for _, v := range variants(base) {
+			add(v)
+		}
+		for _, suffix := range tierSuffixes {
+			if strings.HasSuffix(base, suffix) && len(base) > len(suffix) {
+				trimmed := strings.TrimSuffix(base, suffix)
+				add(trimmed)
+				for _, v := range variants(trimmed) {
+					add(v)
+				}
+			}
 		}
 	}
 	return out
@@ -207,10 +265,11 @@ func UnpricedModels(db *store.DB) ([]UnpricedRow, error) {
 }
 
 // EffectiveMultiplier is the factor applied to the MONEY figure of a charge for
-// one (provider, key) pair. Missing scopes count as 1, so a database with no
-// multipliers at all returns exactly 1 and billing is unchanged.
+// one (provider, upstream credential, key) triple. Missing scopes count as 1, so
+// a database with no multipliers at all returns exactly 1 and billing is
+// unchanged.
 //
-// WHY THE TWO FACTORS MULTIPLY rather than one winning:
+// WHY THE FACTORS MULTIPLY rather than one winning:
 //
 // They answer independent questions and both answers must survive.
 //
@@ -233,10 +292,18 @@ func UnpricedModels(db *store.DB) ([]UnpricedRow, error) {
 // Errors are deliberately swallowed to 1: this runs on the charging path, and a
 // transient read failure must not invent a price. 1 is the identity — it bills
 // the resolved rate, which is the same behaviour as before the feature existed.
-func EffectiveMultiplier(db *store.DB, provider, keyID string) float64 {
+func EffectiveMultiplier(db *store.DB, provider, upstreamID, keyID string) float64 {
 	mult := 1.0
 	if provider != "" {
 		if v, ok, err := db.PriceMultipliers().Get(store.MultiplierScopeProvider, provider); err == nil && ok {
+			mult *= v
+		}
+	}
+	// Credential cụ thể của CPA (api-key hoặc OAuth đã add vào host). Cùng một
+	// nhà cung cấp có thể có credential rẻ và credential đắt, nên hệ số này nhân
+	// TIẾP vào hệ số nhà cung cấp thay vì thay thế nó — cùng lý do như đoạn trên.
+	if upstreamID != "" {
+		if v, ok, err := db.PriceMultipliers().Get(store.MultiplierScopeUpstream, upstreamID); err == nil && ok {
 			mult *= v
 		}
 	}
