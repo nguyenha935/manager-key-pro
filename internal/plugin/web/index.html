@@ -405,7 +405,7 @@ function renderRecentRows(rows){
   tbody.innerHTML = rows.map(x => {
     // Chấm màu theo TRẠNG THÁI THẬT, không theo cờ billed: một lượt thành công
     // mà chưa thu được tiền vẫn là phục vụ thành công — nó có dòng riêng ở khối
-    // "Cần xử lý". Bản cũ trộn hai chuyện nên chấm đỏ cho cả lượt chạy tốt.
+    // ô "Chưa thu được tiền". Bản cũ trộn hai chuyện nên chấm đỏ cho cả lượt tốt.
     const served = x.status === 'ok' && Number(x.input_tokens || 0) + Number(x.output_tokens || 0) > 0;
     const dot = served ? 'var(--viz-success)'
       : (x.error_code === 'client_canceled' ? 'var(--text-quaternary)' : 'var(--viz-failure)');
@@ -691,7 +691,7 @@ async function renderDashboard(){
   // "Đã phục vụ" và "đã thu được" là HAI con số. Trước đây /stats lọc billed=1
   // cho mọi thứ, nên khi cờ billed ghi sai thì trang này đứng im ở dữ liệu ngày
   // cũ trong khi request thật vẫn chạy — Cậu nhìn thấy đúng chỗ đó. Giờ hiện cả
-  // hai và chênh lệch được nêu thẳng ở khối "Cần xử lý".
+  // hai và chênh lệch được nêu ở ô KPI "Chưa thu được tiền".
   const servedRequests = Number(s.total_requests || 0);
   const billedRequests = Number(s.billed_requests || 0);
   const failedRequests = Number(s.failed_requests || 0);
@@ -805,7 +805,7 @@ async function renderDashboard(){
 
 /* Ô KPI: một việc, một con số, bấm được khi có việc.
  *
- * Thay khối "Cần xử lý" cũ — khối đó lặp lại đúng những gì hàng ô này đã nói, và
+ * Thay khối thông báo cũ — nó lặp lại đúng những gì hàng ô này đã nói, và
  * viết bằng đoạn văn dài phải đọc mới hiểu. Việc cần làm thì bấm vào là tới, chứ
  * không phải đọc một thông báo rồi tự tìm đường.
  */
