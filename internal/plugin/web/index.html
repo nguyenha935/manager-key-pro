@@ -441,6 +441,7 @@ function fmtK(n){
 
 let mgmtKey = sessionStorage.getItem('mkp_key') || localStorage.getItem('mkp_admin_key') || '';
 let currentPage = 'dashboard';
+// sysTab không còn giá trị 'logs': log là trang riêng.
 let sysTab = 'portal';
 let logState = {page:1, pageSize:50, from:'', to:'', key_id:'', model:'', outcome:'', request_id:'', error_code:'', unbilled:''};
 let _keysForLog = [];
@@ -875,22 +876,21 @@ function reasonLatest(v){
   if (v && typeof v === 'object') return Number(v.latest_at || 0);
   return 0;
 }
-/* Mở trang log, lọc theo mã lỗi. Không có mã thì mở danh sách "chưa thu được". */
+/* Mở TRANG Log (mục trên header), lọc theo mã lỗi. Không có mã thì mở danh
+ * sách "chưa thu được". */
 function openUnbilledLogs(errorCode){
   logState = Object.assign({}, logState, {
     page: 1, from: '', to: '', key_id: '', model: '', outcome: '', request_id: '',
     error_code: errorCode || '', unbilled: errorCode ? '' : '1',
   });
-  sysTab = 'logs';
-  navigate('system');
+  navigate('logs');
 }
 function openFailedLogs(){
   logState = Object.assign({}, logState, {
     page: 1, from: '', to: '', key_id: '', model: '', request_id: '',
     error_code: '', unbilled: '', outcome: 'failed',
   });
-  sysTab = 'logs';
-  navigate('system');
+  navigate('logs');
 }
 
 /* usageAnalyticsSection: vỏ của khối Lượng dùng. Nội dung do uaLoad() vẽ vào
@@ -1646,21 +1646,20 @@ async function saveKeyMultiplier(keyID){
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 
-/* Mở tab Log của trang Hệ thống, đã lọc theo key này. Trước đây trang key chỉ
+/* Mở trang Log, đã lọc theo key này. Trước đây trang key chỉ
  * ghi "gõ Key ID vào ô lọc" — bắt admin copy id thủ công cho một việc plugin tự
- * làm được. */
+ * làm được. Mở trang Log trên header, đã lọc theo key. */
 function openKeyLogs(keyID){
   logState = Object.assign({}, logState, {
     page: 1, from: '', to: '', model: '', outcome: '', request_id: '',
     error_code: '', unbilled: '', key_id: keyID,
   });
-  sysTab = 'logs';
-  navigate('system');
+  navigate('logs');
 }
 function openKeyLogsUnbilled(keyID){
   openKeyLogs(keyID);
   logState.unbilled = '1';
-  navigate('system');
+  navigate('logs');
 }
 
 /* Xoá key từ trang chi tiết rồi quay về danh sách. */
@@ -2808,18 +2807,35 @@ function applyLogFilter(){
   logState.request_id = $('#lf-req').value;
   logState.error_code = $('#lf-code') ? $('#lf-code').value : '';
   logState.unbilled   = $('#lf-unbilled') ? $('#lf-unbilled').value : '';
-  navigate('system');
+  navigate('logs');
 }
 function resetLogFilter(){
   logState = {page:1, pageSize:logState.pageSize, from:'', to:'', key_id:'', model:'', outcome:'', request_id:'', error_code:'', unbilled:''};
-  navigate('system');
+  navigate('logs');
 }
 function logPage(delta){
   const next = logState.page + delta;
   if (next < 1) return;
   logState.page = next;
-  navigate('system');
+  navigate('logs');
 }
+/* Trang Log — mục riêng trên header.
+ *
+ * Trước đây nằm trong Hệ thống → tab Log, tức hai lần bấm mới tới thứ admin mở
+ * nhiều nhất khi có sự cố. Giờ là trang ngang hàng với Tổng quan / Keys, và mọi
+ * đường dẫn từ trang khác (ô KPI, nút trên trang key) trỏ thẳng vào đây.
+ */
+async function renderLogs(){
+  const body = await sysLogs();
+  return '<div class="page">'
+    + '<div class="page-head"><span class="eyebrow">Vận hành</span><h2 class="page-title">Log request</h2>'
+    + '<p class="page-desc">Mỗi dòng là một request đi qua hệ thống: key nào gọi, model nào phục vụ, '
+    + 'credential nào của nhà cung cấp, tốn bao nhiêu token và tiền, kết quả và mã lỗi. '
+    + 'Bấm “Chi tiết” để xem chuỗi attempt và nội dung request (chỉ ở chế độ log full).</p></div>'
+    + body
+  + '</div>';
+}
+
 async function sysLogs(){
   const r = await apiGet('/logs?' + logFilterQuery());
   const logs = r.logs || [];
@@ -2915,17 +2931,18 @@ async function sysLogs(){
 }
 async function renderSystem(){
   // Trang người dùng có tab riêng: nó là cấu hình sản phẩm, không phải backup.
-  const tabs = [['portal','Trang người dùng'],['logs','Log'],['audit','Audit'],['referral','Giới thiệu'],['backup','Backup']];
+  // Log KHÔNG còn là tab ở đây: nó là trang riêng trên header, vì đó là thứ mở
+  // nhiều nhất khi có sự cố. Để hai đường tới cùng một chỗ là để chúng lệch nhau.
+  const tabs = [['portal','Trang người dùng'],['audit','Audit'],['referral','Giới thiệu'],['backup','Backup']];
   let body = '';
-  if (sysTab==='logs') body = await sysLogs();
-  else if (sysTab==='audit') body = await sysAudit();
+  if (sysTab==='audit') body = await sysAudit();
   else if (sysTab==='referral') body = await sysReferral();
   else if (sysTab==='backup') body = await sysBackup();
   else if (sysTab==='portal') body = await sysPortalPanel();
   else body = await sysPortalPanel();
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Vận hành</span><h2 class="page-title">Hệ thống</h2>'
-    + '<p class="page-desc">Log 3 chế độ, audit mọi thao tác, cấu hình thưởng affiliate, và backup DB — vì xóa plugin là mất hết dữ liệu.</p></div>'
+    + '<p class="page-desc">Cấu hình trang người dùng, audit mọi thao tác của admin, thưởng affiliate, và backup DB — vì xoá plugin là mất hết dữ liệu. Log request nằm ở mục <strong>Log</strong> trên header.</p></div>'
     + '<div class="tabs">'+tabs.map(([id,label])=>'<button class="tab'+(sysTab===id?' active':'')+'" onclick="sysTab=\''+id+'\';navigate(\'system\')">'+label+'</button>').join('')+'</div>'
     + body
   + '</div>';
@@ -3017,16 +3034,16 @@ async function logDetailFull(requestID, logID){
 }
 async function redactLog(id){
   if (!confirm('Xoá request context, response body, IP… của dòng này? Dòng log vẫn còn.')) return;
-  try { await api('PUT','/logs?id='+id); toast('Đã làm sạch nội dung'); closeModal(); navigate('system'); }
+  try { await api('PUT','/logs?id='+id); toast('Đã làm sạch nội dung'); closeModal(); navigate('logs'); }
   catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function deleteOneLog(id){
   if (!confirm('Xoá dòng log này?')) return;
-  try { await apiDelete('/logs?id='+id); toast('Đã xoá'); closeModal(); navigate('system'); }
+  try { await apiDelete('/logs?id='+id); toast('Đã xoá'); closeModal(); navigate('logs'); }
   catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function saveLogConfig(){
-  try { await apiPost('/logs/config', {mode: $('#lg-mode').value, full_retention_hours: parseInt($('#lg-ttl').value)||24}); toast('Đã lưu cấu hình log'); navigate('system'); }
+  try { await apiPost('/logs/config', {mode: $('#lg-mode').value, full_retention_hours: parseInt($('#lg-ttl').value)||24}); toast('Đã lưu cấu hình log'); navigate('logs'); }
   catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function saveKeyLogMode(){
@@ -3098,7 +3115,7 @@ async function sysBackup(){
       + '<div class="form-group"><label>Tầng % (phẩy)</label><input id="st-reftiers" value="'+esc((st.settings.referral_tiers||'[10,3,1]'))+'"></div></div>'
       + '<div class="form-row"><div class="form-group"><label>Thưởng cố định (micro)</label><input id="st-reffixed" type="number" value="'+esc(st.settings.referral_fixed_credit||'1000000')+'"></div>'
       + '<div class="form-group"><label>Ngưỡng qualify (micro)</label><input id="st-refqualify" type="number" value="'+esc(st.settings.referral_qualify_recharge||'10000000')+'"></div></div>'
-      + '<p class="note">Chế độ log toàn cục giờ quản ở tab <strong>Log</strong> — một nơi ghi, hết lệch nhau.</p>'
+      + '<p class="note">Chế độ log toàn cục quản ở trang <strong>Log</strong> trên header — một nơi ghi, hết lệch nhau.</p>'
       + '<button class="btn btn-primary" onclick="saveSettingsForm()">Lưu cấu hình</button>'
     + '</div>'
   + '</div>';
@@ -3284,11 +3301,12 @@ const ICONS = {
   users:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   packages:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
   pricing:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
+  logs:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>',
   system:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
 };
 const PAGES = {
   dashboard:'Tổng quan', keys:'Keys', users:'Người dùng',
-  packages:'Gói & Đơn', pricing:'Bảng giá', system:'Hệ thống'
+  packages:'Gói & Đơn', pricing:'Bảng giá', logs:'Log', system:'Hệ thống'
 };
 // 'key' is a real route but deliberately absent from the sidebar: it is reached
 // by clicking a row on the Keys page, the way the user page's tier 3 is reached.
@@ -3328,6 +3346,7 @@ async function navigate(page){
     else if (page==='users') html = await renderUsers();
     else if (page==='packages') html = await renderPackages();
     else if (page==='pricing') html = await renderPricing();
+    else if (page==='logs') html = await renderLogs();
     else if (page==='system') html = await renderSystem();
     content.innerHTML = html;
     // The user-page address comes from a second request, so pages that show it leave a
