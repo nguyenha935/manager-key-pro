@@ -187,6 +187,10 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// hold settles every member in its own dimension; SettleWindows converts
 	// the usage record into each dimension's units.
 	settledUnits := int64(0)
+	// settledInOwnUnits: hold nhiều cửa sổ đã settle TRỌN VẸN, mỗi cửa sổ trong
+	// đơn vị của chính nó. Applied của nó KHÔNG cùng thang với out.UnitSpend
+	// (micro-credit), nên không được trừ hai số đó cho nhau.
+	settledInOwnUnits := false
 	if hasHold {
 		if dimensions.multi {
 			settled, errSettle := SettleWindows(db, requestID, key.ID, rec, out.CostMicro, now)
@@ -195,6 +199,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 			}
 			out.Charged = append(out.Charged, settled.Charged...)
 			settledUnits = settled.Applied
+			settledInOwnUnits = settled.Settled
 		} else {
 			settled, errSettle := settleHoldIn(db, requestID, key.ID, out.UnitSpend,
 				dimensions.primary, now)
@@ -206,7 +211,12 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		}
 	}
 
-	remaining := out.UnitSpend - settledUnits
+	// Chỉ trừ khi hai số CÙNG đơn vị: nhánh một cửa sổ có UnitSpend và Applied
+	// cùng dimension. Nhánh nhiều cửa sổ đã xong, remaining phải là 0.
+	remaining := int64(0)
+	if !settledInOwnUnits {
+		remaining = out.UnitSpend - settledUnits
+	}
 	if remaining > 0 {
 		// One request is served by ONE package. The settle above already drained
 		// the paying package's lines as far as they go, so anything left over must
@@ -237,15 +247,28 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		}
 	}
 
-	out.Source = chargeSource(out)
-	out.Billed = len(out.Charged) > 0 || out.Source == SourceWallet
+	// Hold đã settle = quota ĐÃ bị trừ (PlaceHold trừ ngay lúc nhận request).
+	// Không có nó thì mọi request "vừa đủ hold" bị ghi là chưa tính tiền, và mọi
+	// thống kê lọc billed=1 đứng im — đúng lỗi trang tổng quan đã gặp.
+	settledFromQuota := settledUnits > 0 && (!hasHold || held.Source != SourceWallet)
+	out.Source = chargeSource(out, settledFromQuota)
+	out.Billed = settledFromQuota || len(out.Charged) > 0 || out.Source == SourceWallet
 	billed := 0
 	if out.Billed {
 		billed = 1
 	}
+	// Gói nào trả: ưu tiên gói đã ghi nhận trong Charged, nếu không thì gói mà
+	// reservation gán cho. Bỏ trống làm usage_records mất đường quy về gói.
 	packageID := ""
 	if len(out.Charged) > 0 {
 		packageID = out.Charged[0].PackageID
+	} else if hasHold {
+		packageID = held.PackageID
+		if packageID == "" {
+			if rows, errRows := loadReservationPackages(db, requestID); errRows == nil && len(rows) > 0 {
+				packageID = rows[0].keyPackageID
+			}
+		}
 	}
 	if errRecord := recordUsage(db, key, rec, recordInput{
 		cost: out.CostMicro, source: out.Source, billed: billed,
@@ -412,11 +435,15 @@ func unitSpendFor(dimension string, rec UsageRecord, costMicro int64) int64 {
 	}
 }
 
-func chargeSource(out ChargeResult) string {
+// chargeSource nói tiền ra từ đâu. settledFromQuota là trường hợp hold của hạn
+// mức key đã settle: không có entry nào trong Charged (hold vừa đủ) nhưng quota
+// vẫn bị trừ, nên nguồn vẫn là key_quota — bỏ sót nó làm cột source rỗng và
+// mọi báo cáo theo nguồn đều lệch.
+func chargeSource(out ChargeResult, settledFromQuota bool) string {
 	if out.Source != "" {
 		return out.Source
 	}
-	if len(out.Charged) > 0 {
+	if len(out.Charged) > 0 || settledFromQuota {
 		return SourceKeyQuota
 	}
 	return ""
