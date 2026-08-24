@@ -12,15 +12,19 @@ import (
 // template: request_context, response_body, upstream_body_excerpt,
 // client_ip and raw error_message stay admin-only.
 type portalLogView struct {
-	ID           int64  `json:"id"`
-	RequestID    string `json:"request_id"`
-	TraceID      string `json:"trace_id"`
-	Model        string `json:"model"`
-	Alias        string `json:"alias"`
-	Provider     string `json:"provider"`
-	Outcome      string `json:"outcome"`
-	HTTPStatus   int    `json:"http_status"`
-	ErrorType    string `json:"error_type"`
+	ID         int64  `json:"id"`
+	RequestID  string `json:"request_id"`
+	TraceID    string `json:"trace_id"`
+	Model      string `json:"model"`
+	Alias      string `json:"alias"`
+	Provider   string `json:"provider"`
+	Outcome    string `json:"outcome"`
+	HTTPStatus int    `json:"http_status"`
+	ErrorType  string `json:"error_type"`
+	// ErrorCode là enum của plugin (logging.Code*), KHÔNG mang dữ liệu request
+	// nào — nên user được thấy để biết vì sao lượt gọi của mình không thành.
+	// error_message thô vẫn admin-only vì nó có thể chứa nội dung upstream.
+	ErrorCode    string `json:"error_code"`
 	InputTokens  int64  `json:"input_tokens"`
 	OutputTokens int64  `json:"output_tokens"`
 	Cost         int64  `json:"cost"`
@@ -34,6 +38,7 @@ func toPortalLogView(l store.RequestLog) portalLogView {
 		ID: l.ID, RequestID: l.RequestID, TraceID: l.TraceID,
 		Model: l.ModelServed, Alias: l.Alias, Provider: l.Provider,
 		Outcome: l.Outcome, HTTPStatus: l.HTTPStatus, ErrorType: l.ErrorType,
+		ErrorCode:   l.ErrorCode,
 		InputTokens: l.InputTokens, OutputTokens: l.OutputTokens,
 		Cost: l.Cost, LatencyMs: l.LatencyMs, TTFTMs: l.TTFTMs,
 		CreatedAt: l.CreatedAt,

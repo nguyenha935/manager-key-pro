@@ -392,9 +392,27 @@ func handleUsage(payload []byte) ([]byte, error) {
 		if len(result.Charged) > 0 {
 			packageID = result.Charged[0].PackageID
 		}
+		// Trạng thái của LƯỢT GỌI này, không phải của cả request.
+		//
+		// Lỗi cũ: một lượt trả về 0 token vẫn được ghi status='ok' ở đây trong khi
+		// request_logs.outcome nói 'succeeded' — hai bảng nói ngược nhau, và bảng
+		// log hiện "thành công" cho một lượt chẳng phục vụ gì. Không token và
+		// không lỗi upstream nghĩa là lượt đó không sinh ra kết quả nào.
 		status := "ok"
-		if rec.Failed {
+		errCode := ""
+		errType := ""
+		errMessage := ""
+		switch {
+		case rec.Failed:
 			status = "failed"
+			errType = "upstream"
+			errCode = logging.ClassifyError("failed", rec.Failure.StatusCode, rec.Failure.Body)
+			errMessage = logging.RedactSecrets(logging.ErrorSummary(rec.Failure.Body))
+		case rec.Detail.TotalTokens == 0:
+			status = "failed"
+			errType = "empty"
+			errCode = logging.CodeNoTokens
+			errMessage = "upstream trả về mà không có token nào"
 		}
 		if errAttach := app.db.RequestLogs().AttachUsage(store.UsageUpdate{
 			RequestID:           result.RequestID,
@@ -414,6 +432,15 @@ func handleUsage(payload []byte) ([]byte, error) {
 			TTFTMs:              rec.TTFT / 1_000_000,
 			LatencyMs:           rec.Latency / 1_000_000,
 			Status:              status,
+			// Credential đã phục vụ + mã lỗi ghi THẲNG vào hàng log. Trước đây cột
+			// upstream_account chỉ có giá trị ở 5/595 hàng, nên bảng log phải suy ra
+			// key và base_url qua usage_records — hàng nào chưa có usage là trống cả
+			// hai cột, đúng lỗi Cậu thấy.
+			UpstreamAccount: rec.AuthID,
+			HTTPStatus:      rec.Failure.StatusCode,
+			ErrorCode:       errCode,
+			ErrorType:       errType,
+			ErrorMessage:    errMessage,
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
@@ -441,24 +468,41 @@ func handleComplete(payload []byte) ([]byte, error) {
 		RequestID string `json:"RequestID"`
 		Outcome   string `json:"Outcome"`
 		Error     string `json:"Error"`
+		// StatusCode host gửi kèm (pluginapi.RequestCompletion) — trước đây bỏ
+		// không đọc, nên mọi phân loại lỗi mất một manh mối rất rẻ.
+		StatusCode int `json:"StatusCode"`
 	}
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
 	}
 	// Record the terminal outcome for every request, success included, so no row is
 	// left sitting at in_flight.
+	// Mã lỗi ổn định + câu tóm tắt đọc được. Trước đây chỉ ghi error_type thô
+	// ("upstream") và error_message là NGUYÊN VĂN thân JSON của nhà cung cấp, nên
+	// cột error_code NULL ở 495/501 hàng và UI in cả khối JSON ra bảng.
 	if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
 		RequestID:    req.RequestID,
 		Outcome:      req.Outcome,
-		ErrorMessage: logging.RedactSecrets(req.Error),
+		HTTPStatus:   req.StatusCode,
+		ErrorCode:    logging.ClassifyError(req.Outcome, req.StatusCode, req.Error),
+		ErrorMessage: logging.RedactSecrets(logging.ErrorSummary(req.Error)),
 		ErrorType:    errorTypeFor(req.Outcome, req.Error),
 	}); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
 	}
 
-	// Only a terminal failure releases its own hold. A failure never produces a
-	// usage record carrying tokens, so there is nothing racing us here.
-	if req.Outcome != "succeeded" {
+	// Chỉ THẤT BẠI và BỊ TỪ CHỐI mới tự hoàn hold của mình.
+	//
+	// 'canceled' KHÔNG được hoàn: đó là client tự ngắt kết nối, mà upstream
+	// thường đã sinh xong token trước lúc đó — usage record vẫn về sau, mang
+	// token thật. Hoàn hold ở đây rồi usage tới sau là cho không đúng một lượt
+	// gọi. Trên DB thật, 73 lượt trong một chu kỳ 5 giờ đã lọt qua đường này.
+	// Nếu 'canceled' mà thật sự không có usage nào về, janitor ReleaseStale dọn
+	// hold sau 15 phút — chậm hơn nhưng không mất tiền.
+	//
+	// 'succeeded' cũng không hoàn, vì complete có thể tới TRƯỚC usage.handle.
+	switch req.Outcome {
+	case "failed", "rejected":
 		billing.Release(app.db, req.RequestID)
 	}
 	return okEnvelopeJSON(`{}`)
@@ -470,7 +514,12 @@ func errorTypeFor(outcome, errMsg string) string {
 	case outcome == "succeeded":
 		return ""
 	case outcome == "rejected":
-		return "rejected"
+		// Plugin tự chặn — không phải lỗi của upstream.
+		return "policy"
+	case outcome == "canceled":
+		// Client ngắt kết nối. Gộp vào "upstream" như trước làm nó trông như nhà
+		// cung cấp có lỗi, trong khi upstream thường đã phục vụ xong.
+		return "client"
 	case errMsg != "":
 		return "upstream"
 	default:

@@ -20,8 +20,13 @@ type ListPagedInput struct {
 	RequestID  string
 	TraceID    string
 	Account    string // upstream_account
+	ErrorCode  string // mã lỗi đã phân loại (logging.Code*)
 	FromMillis int64  // created_at >=
 	ToMillis   int64  // created_at <
+	// UnbilledOnly chỉ lấy lượt ĐÃ PHỤC VỤ (có token) mà không thu được tiền.
+	// Đây là bộ lọc mà dòng "Cần xử lý" trên trang tổng quan trỏ tới; không có
+	// nó thì admin không có đường nào xem danh sách đó.
+	UnbilledOnly bool
 }
 
 // PagedLog is one row of the paged log view plus the server-computed display
@@ -31,9 +36,6 @@ type PagedLog struct {
 	RequestLog
 	KeyMasked string
 	BaseURL   string
-	// UpstreamAccount is the normalized account id the BaseURL resolved
-	// through; the view shows it when no catalog row exists yet.
-	UpstreamAccount string
 }
 
 // ListPaged returns one page of logs, newest first, with the total row count
@@ -134,6 +136,18 @@ func logPageConds(in ListPagedInput) ([]string, []any) {
 		conds = append(conds, "l.created_at < ?")
 		args = append(args, in.ToMillis)
 	}
+	if in.ErrorCode != "" {
+		conds = append(conds, "l.error_code = ?")
+		args = append(args, in.ErrorCode)
+	}
+	if in.UnbilledOnly {
+		// "Đã phục vụ mà không thu được": có token thật, và usage_records của nó
+		// không hàng nào billed. Đọc từ usage_records vì đó là bảng giữ cờ billed.
+		conds = append(conds, `EXISTS (SELECT 1 FROM usage_records u
+			WHERE u.request_id = l.request_id
+			  AND u.input_tokens + u.output_tokens > 0
+			  AND u.billed = 0)`)
+	}
 	return conds, args
 }
 
@@ -151,6 +165,7 @@ const pagedLogColumns = `l.id, COALESCE(l.request_id,''), COALESCE(l.trace_id,''
 	l.cache_read_tokens, l.cache_creation_tokens, l.total_tokens, l.cost,
 	l.quota_reserved, l.quota_charged, l.quota_refunded,
 	COALESCE(l.key_package_id,''), COALESCE(l.alias,''), COALESCE(l.fallback_from,''),
+	COALESCE(l.upstream_account,''),
 	COALESCE(l.client_ip,''), COALESCE(l.request_context,''), COALESCE(l.response_body,''),
 	COALESCE(l.started_at,0), COALESCE(l.completed_at,0), COALESCE(l.purge_after,0), l.created_at,
 	CASE WHEN k.last4 IS NOT NULL AND k.last4 <> ''
@@ -168,7 +183,7 @@ func scanPagedLog(row interface{ Scan(...any) error }, out *PagedLog) error {
 		&out.InputTokens, &out.OutputTokens, &out.ReasoningTokens, &out.CachedTokens,
 		&out.CacheReadTokens, &out.CacheCreationTokens, &out.TotalTokens, &out.Cost,
 		&out.QuotaReserved, &out.QuotaCharged, &out.QuotaRefunded,
-		&out.KeyPackageID, &out.Alias, &out.FallbackFrom,
+		&out.KeyPackageID, &out.Alias, &out.FallbackFrom, &out.UpstreamAccount,
 		&out.ClientIP, &out.RequestExcerpt, &out.ResponseExcerpt,
 		&out.StartedAt, &out.CompletedAt, &out.PurgeAfter, &out.CreatedAt,
 		&out.KeyMasked)
@@ -215,7 +230,13 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 	refs := make([]string, 0, len(page))
 	seen := map[string]bool{}
 	for i := range page {
-		ref := normalizeAccountRef(haveLegacy[page[i].RequestID])
+		// Ưu tiên giá trị request_logs.upstream_account đã đọc từ DB: từ bản này
+		// AttachUsage ghi thẳng vào đó. usage_records chỉ là đường dự phòng cho
+		// hàng cũ (trước đây cột kia chỉ có giá trị ở 5/595 hàng).
+		ref := normalizeAccountRef(page[i].UpstreamAccount)
+		if ref == "" {
+			ref = normalizeAccountRef(haveLegacy[page[i].RequestID])
+		}
 		page[i].UpstreamAccount = ref
 		if ref == "" || seen[ref] {
 			continue

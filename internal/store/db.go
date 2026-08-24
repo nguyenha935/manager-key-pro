@@ -81,6 +81,11 @@ func (d *DB) migrate() error {
 			return errV7
 		}
 	}
+	if version < 8 {
+		if errV8 := d.migrateV8(); errV8 != nil {
+			return errV8
+		}
+	}
 	// Runs on every boot: databases already at v3 but created before the
 	// widening still carry the old reason CHECK, and the fix is idempotent.
 	return d.rebuildLedgerCheck()
