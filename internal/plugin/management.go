@@ -1385,9 +1385,17 @@ func mgmtStats() ([]byte, error) {
 
 	// Lý do một lượt đã phục vụ mà không thu được. Dòng "Cần xử lý" phải nói
 	// được TỪNG nguyên nhân, không gộp thành một con số vô nghĩa.
-	unbilledByReason := map[string]int64{}
+	// Mỗi nguyên nhân kèm LẦN GẦN NHẤT nó xảy ra. Không có mốc thời gian thì admin
+	// không phân biệt được "lỗi đang tiếp diễn" với "dữ liệu cũ đã sửa nguyên
+	// nhân" — và sẽ nhìn thấy cùng một con số mãi mà tưởng chưa ai làm gì.
+	type unbilledReason struct {
+		Count    int64 `json:"count"`
+		LatestAt int64 `json:"latest_at"`
+	}
+	unbilledByReason := map[string]*unbilledReason{}
 	if rows, errRows := app.db.SQL().Query(`
-		SELECT COALESCE(rl.error_code, ''), COALESCE(r.status, 'no_reservation'), COUNT(1)
+		SELECT COALESCE(rl.error_code, ''), COALESCE(r.status, 'no_reservation'),
+			COUNT(1), COALESCE(MAX(u.created_at), 0)
 		  FROM usage_records u
 		  LEFT JOIN reservations r  ON r.reservation_id = u.request_id
 		  LEFT JOIN request_logs rl ON rl.request_id   = u.request_id
@@ -1395,11 +1403,20 @@ func mgmtStats() ([]byte, error) {
 		 GROUP BY 1, 2`); errRows == nil {
 		for rows.Next() {
 			var code, resStatus string
-			var n int64
-			if errScan := rows.Scan(&code, &resStatus, &n); errScan != nil {
+			var n, latest int64
+			if errScan := rows.Scan(&code, &resStatus, &n, &latest); errScan != nil {
 				continue
 			}
-			unbilledByReason[unbilledReasonKey(code, resStatus)] += n
+			key := unbilledReasonKey(code, resStatus)
+			entry := unbilledByReason[key]
+			if entry == nil {
+				entry = &unbilledReason{}
+				unbilledByReason[key] = entry
+			}
+			entry.Count += n
+			if latest > entry.LatestAt {
+				entry.LatestAt = latest
+			}
 		}
 		_ = rows.Close()
 	}

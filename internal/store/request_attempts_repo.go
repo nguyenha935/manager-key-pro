@@ -148,10 +148,21 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 			foundReq  sql.NullString
 			foundNo   int
 		)
+		// Ưu tiên attempt của request CÒN ĐANG CHẠY: sắp những attempt mà
+		// request_logs chưa có kết thúc lên trước. Không có ORDER BY này thì một
+		// attempt không bao giờ sinh usage sẽ chặn đầu hàng đợi vĩnh viễn, và mọi
+		// usage sau đó claim sai request — hold của request vừa xong bị bỏ lại
+		// 'open' tới khi janitor dọn sau 15 phút.
+		const stillRunning = `
+			CASE WHEN EXISTS (SELECT 1 FROM request_logs rl
+			                   WHERE rl.request_id = a.request_id
+			                     AND rl.outcome IS NOT NULL
+			                     AND rl.outcome <> 'in_flight')
+			     THEN 1 ELSE 0 END`
 		query := `
-			SELECT id, request_id, attempt_no, started_at FROM request_attempts
-			WHERE key_id = ? AND claimed_at IS NULL AND upstream_account IS ?
-			ORDER BY attempt_no ASC, id ASC LIMIT 1`
+			SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+			WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
+			ORDER BY ` + stillRunning + ` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`
 		errRow := tx.QueryRow(query, keyID, nullIfEmpty(upstreamAccount)).
 			Scan(&id, &foundReq, &foundNo, &startedAt)
 		if errRow == sql.ErrNoRows {
@@ -160,9 +171,9 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 			// (in-executor retries, the Antigravity credits path), so an exact
 			// credential match is not guaranteed.
 			errRow = tx.QueryRow(`
-				SELECT id, request_id, attempt_no, started_at FROM request_attempts
-				WHERE key_id = ? AND claimed_at IS NULL
-				ORDER BY attempt_no ASC, id ASC LIMIT 1`, keyID).
+				SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+				WHERE a.key_id = ? AND a.claimed_at IS NULL
+				ORDER BY `+stillRunning+` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`, keyID).
 				Scan(&id, &foundReq, &foundNo, &startedAt)
 		}
 		if errRow != nil {
