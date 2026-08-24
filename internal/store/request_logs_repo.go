@@ -170,10 +170,22 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
-			upstream_status = COALESCE(NULLIF(excluded.upstream_status, 0), request_logs.upstream_status),
-			error_code = COALESCE(excluded.error_code, request_logs.error_code),
-			error_type = COALESCE(excluded.error_type, request_logs.error_type),
-			error_message = COALESCE(excluded.error_message, request_logs.error_message),
+			-- Lượt thành công XOÁ dấu lỗi của các attempt đã bị retry qua.
+			-- COALESCE giữ giá trị đầu tiên khác NULL, nên nếu không có nhánh này
+			-- thì mã lỗi của attempt 1 (502) dính lại dù attempt 3 đã thành công
+			-- và đã trừ tiền — log nói lỗi trong khi thực tế thu tiền thành công.
+			upstream_status = CASE WHEN excluded.status = 'ok'
+				THEN NULLIF(excluded.upstream_status, 0)
+				ELSE COALESCE(NULLIF(excluded.upstream_status, 0), request_logs.upstream_status) END,
+			error_code = CASE WHEN excluded.status = 'ok'
+				THEN excluded.error_code
+				ELSE COALESCE(excluded.error_code, request_logs.error_code) END,
+			error_type = CASE WHEN excluded.status = 'ok'
+				THEN excluded.error_type
+				ELSE COALESCE(excluded.error_type, request_logs.error_type) END,
+			error_message = CASE WHEN excluded.status = 'ok'
+				THEN excluded.error_message
+				ELSE COALESCE(excluded.error_message, request_logs.error_message) END,
 			provider = COALESCE(excluded.provider, request_logs.provider),
 			model_served = COALESCE(excluded.model_served, request_logs.model_served),
 			alias = COALESCE(excluded.alias, request_logs.alias),
@@ -231,10 +243,28 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			outcome = excluded.outcome,
-			upstream_status = COALESCE(NULLIF(excluded.upstream_status, 0), request_logs.upstream_status),
-			error_type = COALESCE(excluded.error_type, request_logs.error_type),
-			error_code = COALESCE(excluded.error_code, request_logs.error_code),
-			error_message = COALESCE(excluded.error_message, request_logs.error_message),
+			-- Request kết thúc THÀNH CÔNG thì xoá dấu lỗi của các attempt đã bị
+			-- retry qua. COALESCE giữ giá trị đầu tiên khác NULL, nên không có
+			-- nhánh này thì một request retry-rồi-thành-công vẫn mang mã lỗi 502
+			-- của lượt đầu — log nói lỗi trong khi thực tế đã thu tiền thành công.
+			-- Trường hợp 'no_tokens' là ngoại lệ: nó do handleUsage đặt và nói
+			-- đúng rằng lượt đó không sinh token nào.
+			upstream_status = CASE WHEN excluded.outcome = 'succeeded'
+					AND COALESCE(request_logs.error_code,'') <> 'no_tokens'
+				THEN NULL
+				ELSE COALESCE(NULLIF(excluded.upstream_status, 0), request_logs.upstream_status) END,
+			error_type = CASE WHEN excluded.outcome = 'succeeded'
+					AND COALESCE(request_logs.error_code,'') <> 'no_tokens'
+				THEN NULL
+				ELSE COALESCE(excluded.error_type, request_logs.error_type) END,
+			error_code = CASE WHEN excluded.outcome = 'succeeded'
+					AND COALESCE(request_logs.error_code,'') <> 'no_tokens'
+				THEN NULL
+				ELSE COALESCE(excluded.error_code, request_logs.error_code) END,
+			error_message = CASE WHEN excluded.outcome = 'succeeded'
+					AND COALESCE(request_logs.error_code,'') <> 'no_tokens'
+				THEN NULL
+				ELSE COALESCE(excluded.error_message, request_logs.error_message) END,
 			latency_ms = COALESCE(excluded.latency_ms, request_logs.latency_ms),
 			completed_at = excluded.completed_at`,
 		in.RequestID, nullIfEmpty(in.Outcome), in.HTTPStatus, nullIfEmpty(in.ErrorType),

@@ -213,7 +213,13 @@ tbody tr:last-child td{border-bottom:none}
 .kpi:hover{border-color:var(--border-hover)}
 .kpi::before{content:'';width:28px;height:3px;margin-bottom:2px;border-radius:99px;background:var(--tile-accent,var(--border-hover))}
 .kpi-label{font-size:12px;font-weight:600;color:var(--text-secondary)}
-.kpi-value{font:600 27px/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.kpi-value{font:600 27px/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--text-primary)}
+/* Ô KPI bấm được là <button>: trình duyệt áp màu và font riêng của button
+ * (chữ đen, font hệ thống) nên số trong ô bị đen và lệch kiểu. Ép về màu
+ * và font của trang. */
+button.kpi{font-family:var(--font-body);color:var(--text-primary);text-align:left}
+button.kpi:hover{border-color:var(--border-hover)}
+button.kpi .kpi-value{color:var(--text-primary)}
 .kpi-hint{font-size:12px;line-height:1.45;color:var(--text-tertiary)}
 .meter{height:5px;border-radius:99px;background:var(--bg-tertiary);overflow:hidden;margin:2px 0}
 .meter i{display:block;height:100%;border-radius:99px;background:var(--viz-success)}
@@ -774,26 +780,36 @@ async function renderDashboard(){
    * bằng 0 thì nằm im, không cần một khối thông báo riêng nhắc lại. */
   + '<div class="kpi-row">'
     + kpiTile({
-        accent: 'var(--amber-color)', label: 'Chờ duyệt', value: fmtInt(pendingUsers),
-        hint: pendingUsers > 0 ? 'bấm để duyệt ngay' : 'không có ai chờ',
+        accent: pendingUsers ? 'var(--amber-color)' : 'var(--border-hover)',
+        label: 'User chờ duyệt', value: fmtInt(pendingUsers),
+        hint: pendingUsers > 0
+          ? 'đã đăng ký, chưa được cấp quyền dùng — bấm để duyệt'
+          : 'không có ai đang chờ',
         go: pendingUsers > 0 ? "navigate('users')" : '',
       })
     + kpiTile({
         accent: unbilledServed ? 'var(--viz-failure)' : 'var(--viz-success)',
-        label: 'Chưa thu được tiền', value: fmtInt(unbilledServed),
-        hint: unbilledHint(unbilledReasons, unbilledServed),
+        label: 'Request lỗ', value: fmtMicro(costUnbilled),
+        hint: unbilledServed
+          ? fmtInt(unbilledServed) + ' lượt đã trả kết quả cho user mà không thu được tiền · '
+            + unbilledHint(unbilledReasons, unbilledServed)
+          : 'mọi lượt đã phục vụ đều thu được tiền',
         go: unbilledServed > 0 ? "openUnbilledLogs('')" : '',
       })
     + kpiTile({
         accent: failedRequests ? 'var(--viz-failure)' : 'var(--border-hover)',
-        label: 'Lượt lỗi upstream', value: fmtInt(failedRequests),
-        hint: failedRequests ? 'bấm để xem log lỗi' : 'chưa có lượt nào lỗi',
+        label: 'Request lỗi', value: fmtInt(failedRequests),
+        hint: failedRequests
+          ? 'nhà cung cấp không trả được kết quả · không tính tiền · bấm để xem log'
+          : 'chưa có lượt nào lỗi',
         go: failedRequests > 0 ? "openFailedLogs()" : '',
       })
     + kpiTile({
         accent: unpricedCount ? 'var(--primary-color)' : 'var(--border-hover)',
-        label: 'Model chưa có giá', value: fmtInt(unpricedCount),
-        hint: unpricedCount ? 'bấm để đặt giá' : 'mọi model đều có giá',
+        label: 'Model tính giá 0', value: fmtInt(unpricedCount),
+        hint: unpricedCount
+          ? 'chưa đặt giá nên mọi request dùng chúng đang miễn phí — bấm để đặt giá'
+          : 'mọi model host phục vụ đều đã có giá',
         go: unpricedCount > 0 ? "navigate('pricing')" : '',
       })
   + '</div>'
@@ -836,17 +852,17 @@ const UNBILLED_REASONS = {
   other:           {label: 'chưa phân loại', code: ''},
 };
 function unbilledHint(reasons, total){
-  if (!total) return 'thu đủ, không sót lượt nào';
+  if (!total) return '';
   const keys = Object.keys(reasons || {}).filter(k => reasonCount(reasons[k]) > 0);
-  if (!keys.length) return 'chưa quy được nguyên nhân — bấm để xem log';
+  if (!keys.length) return 'chưa rõ nguyên nhân';
   keys.sort((a, b) => reasonCount(reasons[b]) - reasonCount(reasons[a]));
   const top = keys[0];
   const meta = UNBILLED_REASONS[top] || UNBILLED_REASONS.other;
   const latest = reasonLatest(reasons[top]);
-  // Ngừng quá 6 giờ = nguyên nhân đã sửa, những hàng này là dữ liệu cũ. Không nói
-  // rõ thì cùng một con số hiện mãi và trông như lỗi chưa ai chạm tới.
+  // Ngừng quá 6 giờ = nguyên nhân đã sửa, đây là dữ liệu cũ. Không nói rõ thì
+  // cùng con số hiện mãi và trông như lỗi chưa ai chạm tới.
   const stale = latest > 0 && (Date.now() - latest) > 6 * 3600 * 1000;
-  return (stale ? 'dữ liệu cũ · ' : '') + meta.label
+  return (stale ? 'đã ngừng xảy ra · ' : '') + meta.label
     + (latest ? ' · lần cuối ' + fmtShortDate(latest) : '');
 }
 /* /stats trả {count, latest_at} cho mỗi nguyên nhân. Nhận cả dạng số trần để
