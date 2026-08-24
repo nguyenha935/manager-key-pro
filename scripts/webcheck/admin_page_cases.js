@@ -461,6 +461,9 @@ const keyPageState = {
     else if (path.endsWith('/fx')) body = {vnd_per_usd: '25000', fx_mode: 'manual'};
     else if (path.includes('/pricing/multipliers')) body = {multipliers: [
       {scope: 'provider', scope_id: 'claude', multiplier: 1.5, note: 'nhà đắt'},
+      {scope: 'upstream', scope_id: 'claude:apikey:fd74e9378020', multiplier: 2, note: 'credential đắt'},
+      // Hàng scope 'key' của bản cũ: trang này không đặt được nữa, nhưng phải
+      // hiện ra để admin bỏ được chứ không biến mất im lặng.
       {scope: 'key', scope_id: 'k1', multiplier: 0.8, note: 'khách thân'},
     ]};
     else if (path.includes('/cpa/auths')) body = {
@@ -483,7 +486,8 @@ const keyPageState = {
     const html = await renderPricing();
 
     // 1. Model thật phải hiện GIÁ, không phải bảng trống.
-    for (const needle of ['claude-fable-5', 'claude-opus-5', '$/1M', 'nguồn models.dev', 'admin tự đặt']) {
+    for (const needle of ['claude-fable-5', 'claude-opus-5', 'USD cho 1 triệu token',
+                          'nguồn models.dev', 'admin tự đặt']) {
       if (!html.includes(needle)) throw new Error('bảng giá thiếu ' + JSON.stringify(needle));
     }
     // 10.000.000 micro = 10 $/1M — số phải quy đổi, không in micro thô.
@@ -503,11 +507,20 @@ const keyPageState = {
     }
     if (!html.includes('claude:apikey:fd74e9378020')) throw new Error('thiếu credential thật');
 
-    // 4. Hệ số theo key phải hiện MASK của key, không phải id thô.
-    if (!html.includes('sk***1234')) throw new Error('hệ số theo key không hiện mask key');
-    // Ô chọn key phải có sẵn trong DOM (ẩn), để pmScopeChanged bật lên được.
-    for (const needle of ['id="pm-key-row"', 'id="pm-key"', 'pmScopeChanged()']) {
+    // 4. Hệ số áp cho NGUỒN CUNG: nhà cung cấp, hoặc credential CPA cụ thể.
+    //    Không phải key của user — đó là hợp đồng khách hàng, thuộc trang Key.
+    for (const needle of ['id="pm-upstream-row"', 'id="pm-upstream"', 'pmScopeChanged()',
+                          'Một credential CPA cụ thể']) {
       if (!html.includes(needle)) throw new Error('thiếu ' + JSON.stringify(needle));
+    }
+    if (html.includes('id="pm-key"')) throw new Error('trang bảng giá vẫn cho chọn key của user');
+    // Hàng hệ số theo credential phải hiện nhãn có base_url, không phải id trần.
+    if (!html.includes('kiro.pix4k.com')) throw new Error('hàng hệ số credential không hiện base_url');
+    // Bố cục: hàng tiêu đề phải dùng .head-row, không đè flex lên .section-head
+    // (lớp đó là cột — đè vào là ra "căn giữa lung tung").
+    if (!html.includes('class="head-row"')) throw new Error('không dùng .head-row cho hàng tiêu đề');
+    if (/section-head" style="display:flex/.test(html)) {
+      throw new Error('vẫn đè display:flex lên .section-head');
     }
     if (/undefined|NaN/.test(html)) throw new Error('bảng giá render undefined/NaN');
     checks.push('bảng giá hiện giá hiệu lực từng model, lọc hàng config-* (' + html.length + ' chars)');
@@ -521,19 +534,19 @@ const keyPageState = {
   {
     const scope = makeEl('select', 'pm-scope');
     const provRow = makeEl('div', 'pm-target-row');
-    const keyRow = makeEl('div', 'pm-key-row');
-    keyRow.style.display = 'none';
+    const upRow = makeEl('div', 'pm-upstream-row');
+    upRow.style.display = 'none';
 
-    scope.value = 'key';
+    scope.value = 'upstream';
     pmScopeChanged();
-    if (provRow.style.display !== 'none') throw new Error('chọn key mà ô nhà cung cấp vẫn hiện');
-    if (keyRow.style.display !== '') throw new Error('chọn key mà ô key vẫn bị ẩn');
+    if (provRow.style.display !== 'none') throw new Error('chọn credential mà ô nhà cung cấp vẫn hiện');
+    if (upRow.style.display !== '') throw new Error('chọn credential mà ô credential vẫn bị ẩn');
 
     scope.value = 'provider';
     pmScopeChanged();
     if (provRow.style.display !== '') throw new Error('quay lại nhà cung cấp mà ô vẫn ẩn');
-    if (keyRow.style.display !== 'none') throw new Error('quay lại nhà cung cấp mà ô key vẫn hiện');
-    checks.push('pmScopeChanged bật đúng ô chọn key / nhà cung cấp');
+    if (upRow.style.display !== 'none') throw new Error('quay lại nhà cung cấp mà ô credential vẫn hiện');
+    checks.push('pmScopeChanged bật đúng ô credential CPA / nhà cung cấp');
   }
 
   // Form giá admin: nhập USD, gửi micro. Lỗi cũ là hỏi thẳng micro-credit
@@ -567,6 +580,86 @@ const keyPageState = {
     } finally { global.showModal = savedModal; }
     checks.push('form giá admin nhập USD, đổ lại USD, có đường bỏ giá');
   }
+}
+
+/* ===== TRANG TỔNG QUAN: KHOẢNG RỖNG PHẢI NÓI THẬT =====
+ * Cậu báo trang tổng quan trắng trơn dù hệ thống đã tính 8 request. Dữ liệu vẫn
+ * còn — nó nằm ngoài mốc 1 ngày mặc định. Bảng chỉ ghi "Chưa có dùng nào trong
+ * khoảng này" nên trông y như hỏng.
+ */
+{
+  const emptyInRange = {
+    range: '1d', range_label: '1 ngày', metric: 'token', group: 'model', group_label: 'Model',
+    bucket_ms: 3600000, ranges: [{key: '1d', label: '1 ngày'}, {key: '30d', label: '30 ngày'}],
+    buckets: [{start: 1787500000000, requests: 0, tokens: 0, credit: 0,
+               input_tokens: 0, output_tokens: 0, failed: 0}],
+    rows: [],
+    totals: {requests: 0, tokens: 0, input_tokens: 0, output_tokens: 0, credit: 0, failed: 0, groups: 0},
+    live: {slots: [0], slot_ms: 3000, minute_total: 0, providers: [], inflight: 0, last_request: 0},
+    // Có 20 bản ghi, mới nhất là ba ngày trước.
+    all_time: 20, latest_at: 1787256306510,
+  };
+  const html = uaBody(emptyInRange);
+  if (!html.includes('20 request đã ghi nhận')) {
+    throw new Error('khoảng rỗng không nói là có dữ liệu ngoài khoảng: ' + html.slice(0, 400));
+  }
+  if (!html.includes('chọn mốc rộng hơn')) throw new Error('không chỉ đường cho người xem');
+  if (html.includes('Chưa có request nào đi qua hệ thống')) {
+    throw new Error('có dữ liệu mà lại báo chưa có request nào');
+  }
+  if (/undefined|NaN/.test(html)) throw new Error('uaEmptyText render undefined/NaN');
+
+  // DB trắng thật thì phải nói đúng là chưa có gì.
+  const trulyEmpty = Object.assign({}, emptyInRange, {all_time: 0, latest_at: 0});
+  if (!uaBody(trulyEmpty).includes('Chưa có request nào đi qua hệ thống')) {
+    throw new Error('DB trắng mà không báo chưa có request nào');
+  }
+  checks.push('khoảng rỗng phân biệt "chưa có gì" với "có nhưng ngoài mốc"');
+
+  // ua.range khởi tạo là '' để server tự chọn mốc hẹp nhất còn dữ liệu.
+  if (ua.range !== '') throw new Error('ua.range phải rỗng lúc đầu, đang là ' + JSON.stringify(ua.range));
+  checks.push('mốc mặc định để server tự chọn theo dữ liệu thật');
+}
+
+/* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
+ * Trang bảng giá nói "hệ số ưu đãi theo key đặt ở trang Quản lý Key", nên chỗ đó
+ * phải thực sự có — nếu không thì scope 'key' thành đường chết: tính tiền vẫn
+ * dùng nó mà admin không có cửa nào đặt.
+ */
+{
+  const savedFetch4 = global.fetch;
+  const keyState = {
+    id: 'k1', name: 'Key của Cậu', masked: 'sk***1234', prefix: 'sk', user_id: 'u1',
+    status: 'active', state: 'Đang dùng', state_tone: 'success',
+    expires_at: -1, rpm: 60, overflow_to_wallet: false,
+    allowed_models: [], allowed_providers: [], ip_allowlist: [],
+    created_at: 1787000000000, plans: [], bindings: [], quota_history: [], audit: [],
+  };
+  global.currentKeyID = 'k1';
+  global.fetch = (url) => {
+    const path = String(url);
+    let body = {};
+    if (path.includes('/keys/state')) body = keyState;
+    else if (path.includes('/pricing/multipliers')) body = {multipliers: [
+      {scope: 'key', scope_id: 'k1', multiplier: 0.8, note: 'khách thân'},
+    ]};
+    else if (path.includes('/cpa/auths')) body = {auths: [], providers: [], host_reachable: true};
+    else if (path.includes('/cpa/models')) body = {models: [], served_count: 0, host_reachable: true};
+    else if (path.endsWith('/users')) body = {users: [{id: 'u1', username: 'cau'}]};
+    else if (path.includes('/logs')) body = {logs: [], total: 0};
+    return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+  };
+  try {
+    const html = await renderKeyPage();
+    for (const needle of ['Hệ số giá riêng cho key này', 'id="kd-mult"',
+                          'saveKeyMultiplier(', 'value="0.8"']) {
+      if (!html.includes(needle)) throw new Error('trang key thiếu ' + JSON.stringify(needle));
+    }
+    // Key đã có hệ số thì phải có đường bỏ.
+    if (!html.includes("deleteMultiplier('key'")) throw new Error('không có đường bỏ hệ số của key');
+    if (/undefined|NaN/.test(html)) throw new Error('khối hệ số render undefined/NaN');
+    checks.push('trang key đặt được hệ số giá riêng của key');
+  } finally { global.fetch = savedFetch4; }
 }
 
   console.log(checks.join('\n'));

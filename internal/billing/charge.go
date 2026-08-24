@@ -113,7 +113,9 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// The money figure — and only the money figure — carries the operator's
 	// provider markup and the customer's per-key factor. Token counts below stay
 	// exactly as the upstream reported them.
-	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, key.ID)
+	// rec.AuthID là credential CPA đã thực sự gọi ("claude:apikey:fd74e9378020"),
+	// nên hệ số theo credential áp đúng lượt gọi đó chứ không áp cả nhà cung cấp.
+	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, rec.AuthID, key.ID)
 	out.CostMicro = ComputeCostScaled(rec, price, multiplier)
 
 	usage := store.AttemptUsage{

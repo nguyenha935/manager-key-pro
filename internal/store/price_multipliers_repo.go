@@ -7,10 +7,19 @@ import (
 	"strings"
 )
 
-// Multiplier scopes. 'provider' is a markup on one upstream provider,
-// 'key' is a per-customer factor on one API key.
+// Multiplier scopes.
+//
+//   - 'provider' là hệ số cho MỘT nhà cung cấp upstream (mọi credential của nhà
+//     đó): giá vốn, "nhà này đắt, nhân 1.5".
+//   - 'upstream' là hệ số cho MỘT credential cụ thể của CPA (một api-key hoặc
+//     một OAuth đã add vào host, id kiểu "claude:apikey:fd74e9378020"). Cùng một
+//     nhà cung cấp có thể có credential rẻ và credential đắt — đây là chỗ nói
+//     điều đó.
+//   - 'key' là hệ số cho MỘT key của user: hợp đồng khách hàng, "khách này giảm
+//     50%". Không hiện trong trang bảng giá vì bảng giá nói về NGUỒN CUNG.
 const (
 	MultiplierScopeProvider = "provider"
+	MultiplierScopeUpstream = "upstream"
 	MultiplierScopeKey      = "key"
 )
 
@@ -36,7 +45,7 @@ type PriceMultipliersRepo struct{ db *DB }
 func (d *DB) PriceMultipliers() *PriceMultipliersRepo { return &PriceMultipliersRepo{db: d} }
 
 // ErrInvalidMultiplierScope means the scope was neither 'provider' nor 'key'.
-var ErrInvalidMultiplierScope = errors.New("price multiplier scope must be 'provider' or 'key'")
+var ErrInvalidMultiplierScope = errors.New("price multiplier scope must be 'provider', 'upstream' or 'key'")
 
 // ErrInvalidMultiplier means the factor is outside (0, MaxPriceMultiplier].
 var ErrInvalidMultiplier = errors.New("price multiplier out of range")
@@ -45,7 +54,8 @@ var ErrInvalidMultiplier = errors.New("price multiplier out of range")
 func validateScope(scope, scopeID string) (string, string, error) {
 	scope = strings.ToLower(strings.TrimSpace(scope))
 	scopeID = strings.TrimSpace(scopeID)
-	if scope != MultiplierScopeProvider && scope != MultiplierScopeKey {
+	if scope != MultiplierScopeProvider && scope != MultiplierScopeUpstream &&
+		scope != MultiplierScopeKey {
 		return "", "", fmt.Errorf("%w: got %q", ErrInvalidMultiplierScope, scope)
 	}
 	if scopeID == "" {
