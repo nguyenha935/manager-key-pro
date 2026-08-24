@@ -679,10 +679,7 @@ async function renderDashboard(){
   const spent = s.total_cost_micro || 0;
   const live = Number(s.total_requests || 0) > 0;
 
-  // Hero = hai con số thật, không phải câu khẩu hiệu. Credit còn nợ user là
-  // nghĩa vụ của hệ thống; token đã dùng là khối lượng đã phục vụ.
   const totalTokens = Number(s.total_tokens || 0);
-  const debtCredit = Math.max(0, revenue - spent);
 
 
   // The overview answers three questions in order: something need me?, is the
@@ -836,7 +833,7 @@ const UNBILLED_REASONS = {
   other: {label: 'chưa phân loại được', fix: 'mở log để xem từng request.', code: ''},
 };
 function unbilledReasonLines(reasons, total){
-  const keys = Object.keys(reasons || {}).filter(k => Number(reasons[k]) > 0);
+  const keys = Object.keys(reasons || {}).filter(k => reasonCount(reasons[k]) > 0);
   if (!keys.length){
     // Không có lý do nào nhưng vẫn lệch: nói thẳng là chưa quy được nguyên nhân,
     // đừng im lặng.
@@ -844,15 +841,34 @@ function unbilledReasonLines(reasons, total){
     return '<p class="note" style="margin:6px 0"><b>'+fmtInt(total)+' request đã phục vụ mà không thu được</b>'
       + ' — chưa quy được nguyên nhân. <a href="#" onclick="openUnbilledLogs(\'\');return false">Mở log để xem</a></p>';
   }
-  keys.sort((a, b) => Number(reasons[b]) - Number(reasons[a]));
+  keys.sort((a, b) => reasonCount(reasons[b]) - reasonCount(reasons[a]));
   return keys.map(k => {
     const meta = UNBILLED_REASONS[k] || UNBILLED_REASONS.other;
-    return '<p class="note" style="margin:6px 0">'
-      + '<b>'+fmtInt(reasons[k])+' request</b> đã phục vụ mà không thu được — '+esc(meta.label)+'. '
-      + '<span class="muted">'+esc(meta.fix)+'</span> '
+    const n = reasonCount(reasons[k]);
+    const latest = reasonLatest(reasons[k]);
+    // Nguyên nhân đã ngừng xảy ra là DỮ LIỆU CŨ, không phải việc đang cần làm.
+    // Không nói rõ điều này thì cùng một con số hiện mãi và admin tưởng chưa ai
+    // sửa gì — đúng chỗ Cậu hỏi "sao vẫn hiện 39 request".
+    const stale = latest > 0 && (Date.now() - latest) > 6 * 3600 * 1000;
+    return '<p class="note" style="margin:6px 0'+(stale ? ';opacity:.72' : '')+'">'
+      + '<b>'+fmtInt(n)+' request</b> đã phục vụ mà không thu được — '+esc(meta.label)+'. '
+      + (latest ? '<span class="muted">Lần cuối '+fmtShortDate(latest)+'. </span>' : '')
+      + (stale
+          ? '<span class="badge badge-success" style="font-size:10.5px">đã sửa nguyên nhân — đây là dữ liệu cũ</span> '
+          : '<span class="muted">'+esc(meta.fix)+'</span> ')
       + '<a href="#" onclick="openUnbilledLogs(\''+esc(meta.code)+'\');return false">Xem log</a>'
     + '</p>';
   }).join('');
+}
+/* /stats trả {count, latest_at} cho mỗi nguyên nhân. Nhận cả dạng số trần để
+ * không vỡ nếu server cũ hơn panel. */
+function reasonCount(v){
+  if (v && typeof v === 'object') return Number(v.count || 0);
+  return Number(v || 0);
+}
+function reasonLatest(v){
+  if (v && typeof v === 'object') return Number(v.latest_at || 0);
+  return 0;
 }
 /* Mở trang log, lọc theo mã lỗi của nhóm. Không có mã thì mở toàn bộ log để
  * admin tự soi — vẫn hơn là không có đường nào. */
@@ -907,6 +923,16 @@ async function uaTickLive(){
     if (inflight){
       inflight.textContent = fmtInt(lv.inflight||0) + ' đang xử lý';
       inflight.className = 'badge' + (lv.inflight>0 ? ' badge-success' : '');
+    }
+    const stranded = document.getElementById('ua-live-stranded');
+    if (stranded){
+      if (lv.stranded_holds){
+        stranded.textContent = fmtInt(lv.stranded_holds) + ' hold treo';
+        stranded.className = 'badge badge-warn';
+        stranded.style.display = '';
+      } else {
+        stranded.style.display = 'none';
+      }
     }
     const pulse = document.getElementById('ua-live-pulse');
     if (pulse) pulse.innerHTML = uaPulseBars(lv);
@@ -1016,6 +1042,10 @@ function uaBody(a){
         + '<span class="live-badge"><i class="live-dot"></i>đang chạy</span>'
         + '<strong style="font-size:20px" id="ua-live-rate">'+fmtInt(lv.minute_total||0)+' req/phút</strong>'
         + '<span class="badge '+(lv.inflight>0?'badge-success':'')+'" id="ua-live-inflight">'+fmtInt(lv.inflight||0)+' đang xử lý</span>'
+        + (lv.stranded_holds
+            ? '<span class="badge badge-warn" id="ua-live-stranded" title="Hold hạn mức của request ĐÃ kết thúc mà chưa được đóng. Janitor dọn mỗi 5 phút; hạn mức bị giữ oan tới lúc đó.">'
+              + fmtInt(lv.stranded_holds)+' hold treo</span>'
+            : '<span class="badge" id="ua-live-stranded" style="display:none"></span>')
         + '<span class="muted" style="font-size:12px" id="ua-live-last">'+(lv.last_request ? 'cuối cùng: '+agoCell(lv.last_request) : '')+'</span>'
       + '</div>'
       + '<div class="seg" id="seg-metric">'

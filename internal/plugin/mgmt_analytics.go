@@ -460,22 +460,51 @@ func analyticsLive(now int64) (map[string]any, error) {
 		return nil, fmt.Errorf("iterate live providers: %w", errRows)
 	}
 
-	// Giữ chỗ còn 'open' = request ĐANG chạy. Đây là con số "đang kết nối" thật
-	// sự: reservation mở lúc intercept_before và đóng ở request.complete.
+	// "Đang xử lý" = request THẬT SỰ còn đang chạy.
+	//
+	// Bản trước đếm mọi reservation 'open', ra 27-30 trong khi hệ thống chỉ chạy
+	// một hai lượt cùng lúc. Lý do: hold đóng ở usage.handle, mà hook đó claim
+	// attempt theo (key_id, upstream_account) và lấy attempt CHƯA CLAIM CŨ NHẤT —
+	// không phải attempt của chính nó. Khi nhiều request chạy song song trên cùng
+	// một key, usage của request mới settle hold của request cũ, nên hold của
+	// request vừa xong bị bỏ lại 'open' cho tới khi janitor dọn sau 15 phút.
+	// Đếm chúng là đếm rác, không phải đếm việc đang chạy.
+	//
+	// Định nghĩa đúng: hold còn 'open' VÀ request của nó chưa có kết thúc trong
+	// request_logs (outcome NULL hoặc 'in_flight'). Một request đã 'succeeded'
+	// thì không còn "đang xử lý" bất kể hold của nó đã đóng hay chưa.
 	var inflight int64
-	_ = app.db.SQL().QueryRow(
-		`SELECT COUNT(1) FROM reservations WHERE status = 'open'`).Scan(&inflight)
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM reservations r
+		 WHERE r.status = 'open'
+		   AND NOT EXISTS (SELECT 1 FROM request_logs rl
+		                    WHERE rl.request_id = r.reservation_id
+		                      AND rl.outcome IS NOT NULL
+		                      AND rl.outcome <> 'in_flight')`).Scan(&inflight)
+
+	// Hold bị bỏ lại: đã kết thúc nhưng hold chưa đóng. Con số này KHÔNG phải
+	// "đang xử lý" nhưng admin cần thấy — nó là thước đo trực tiếp của lỗi lệch
+	// claim ở trên, và là hạn mức đang bị giữ oan cho tới khi janitor dọn.
+	var strandedHolds int64
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM reservations r
+		 WHERE r.status = 'open'
+		   AND EXISTS (SELECT 1 FROM request_logs rl
+		                WHERE rl.request_id = r.reservation_id
+		                  AND rl.outcome IS NOT NULL
+		                  AND rl.outcome <> 'in_flight')`).Scan(&strandedHolds)
 	var lastAt sql.NullInt64
 	_ = app.db.SQL().QueryRow(`SELECT MAX(created_at) FROM usage_records`).Scan(&lastAt)
 
 	return map[string]any{
-		"now":          now,
-		"slots":        slots,
-		"slot_ms":      3000,
-		"minute_total": sumInt64(slots),
-		"providers":    provs,
-		"inflight":     inflight,
-		"last_request": lastAt.Int64,
+		"now":            now,
+		"slots":          slots,
+		"slot_ms":        3000,
+		"minute_total":   sumInt64(slots),
+		"providers":      provs,
+		"inflight":       inflight,
+		"stranded_holds": strandedHolds,
+		"last_request":   lastAt.Int64,
 	}, nil
 }
 

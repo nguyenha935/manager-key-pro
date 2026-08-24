@@ -736,9 +736,21 @@ func settleSinglePackage(db *store.DB, held heldReservation, requestID, keyID st
 // ReleaseStale frees reservations left open past maxAgeMs, for requests that died
 // without a usage record. Run from the background janitor.
 func ReleaseStale(db *store.DB, maxAgeMs int64) {
+	// Hai nhóm cần dọn:
+	//   1. Hold quá tuổi: request có thể vẫn đang chạy nhưng đã quá lâu.
+	//   2. Hold của request ĐÃ KẾT THÚC (request_logs có outcome terminal): chắc
+	//      chắn không còn chạy, dọn NGAY chứ không chờ 15 phút. Đây là nhóm sinh
+	//      ra do lệch claim ở usage.handle; giữ chúng 'open' là giữ oan hạn mức
+	//      của user và làm số "đang xử lý" trên trang tổng quan sai suốt thời
+	//      gian đó (đo được: 30 hold treo trong khi chỉ 1-2 lượt chạy thật).
 	rows, errQuery := db.SQL().Query(`
-		SELECT reservation_id FROM reservations
-		WHERE status = 'open' AND created_at < ?`, store.Now()-maxAgeMs)
+		SELECT reservation_id FROM reservations r
+		 WHERE r.status = 'open'
+		   AND (r.created_at < ?
+		        OR EXISTS (SELECT 1 FROM request_logs rl
+		                    WHERE rl.request_id = r.reservation_id
+		                      AND rl.outcome IS NOT NULL
+		                      AND rl.outcome <> 'in_flight'))`, store.Now()-maxAgeMs)
 	if errQuery != nil {
 		return
 	}

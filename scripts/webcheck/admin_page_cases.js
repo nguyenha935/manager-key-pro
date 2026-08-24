@@ -697,8 +697,13 @@ const keyPageState = {
  * Bản trước gộp thành một câu, không nói vì sao và không có chỗ nào bấm vào xem.
  */
 {
+  const now = Date.now();
+  const recent = now - 60 * 1000;          // vừa xảy ra
+  const old = now - 30 * 3600 * 1000;      // 30 giờ trước → dữ liệu cũ
   const html = unbilledReasonLines({
-    client_canceled: 6, hold_released: 30, no_reservation: 3,
+    client_canceled: {count: 6, latest_at: old},
+    hold_released:   {count: 30, latest_at: old},
+    no_reservation:  {count: 3, latest_at: recent},
   }, 39);
   for (const needle of ['client ngắt kết nối', 'hạn mức đã được hoàn',
                         'không có hold nào', 'openUnbilledLogs(']) {
@@ -708,7 +713,21 @@ const keyPageState = {
   if (html.indexOf('hạn mức đã được hoàn') > html.indexOf('client ngắt kết nối')) {
     throw new Error('không sắp theo số lượng giảm dần');
   }
+  // Nguyên nhân đã ngừng xảy ra phải được đánh dấu là DỮ LIỆU CŨ — nếu không,
+  // cùng một con số hiện mãi và admin tưởng chưa ai sửa gì.
+  if (!html.includes('đây là dữ liệu cũ')) throw new Error('không đánh dấu dữ liệu cũ');
+  // Nguyên nhân vừa xảy ra thì vẫn phải nói cách xử lý, không được đánh dấu cũ.
+  const freshPart = html.slice(html.indexOf('không có hold nào'));
+  if (freshPart.includes('đây là dữ liệu cũ')) {
+    throw new Error('nguyên nhân vừa xảy ra bị đánh dấu là dữ liệu cũ');
+  }
+  if (!html.includes('Lần cuối')) throw new Error('không nói lần cuối xảy ra khi nào');
   if (/undefined|NaN/.test(html)) throw new Error('render undefined/NaN');
+
+  // Dạng số trần (server cũ hơn panel) vẫn phải đọc được.
+  if (!unbilledReasonLines({quota_exhausted: 4}, 4).includes('4 request')) {
+    throw new Error('không đọc được dạng số trần');
+  }
 
   // Không lệch thì không hiện gì.
   if (unbilledReasonLines({}, 0) !== '') throw new Error('không lệch mà vẫn hiện dòng');
@@ -716,7 +735,7 @@ const keyPageState = {
   const unknown = unbilledReasonLines({}, 5);
   if (!unknown.includes('chưa quy được nguyên nhân')) throw new Error('im lặng khi chưa quy được');
   if (!unknown.includes('openUnbilledLogs(')) throw new Error('không có đường mở log');
-  checks.push('dòng "chưa thu được" tách từng nguyên nhân + có đường xem log');
+  checks.push('dòng "chưa thu được" tách nguyên nhân, nêu lần cuối, đánh dấu dữ liệu cũ');
 }
 
 /* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
