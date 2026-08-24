@@ -770,27 +770,32 @@ async function renderDashboard(){
     + '</div>'
   + '</div>'
 
-  + (pendingUsers || unpricedCount || unbilledServed
-      ? '<div class="section"><div class="panel" style="border-left:3px solid var(--amber-color)">'
-        + '<div class="panel-title">Cần xử lý</div>'
-        + (pendingUsers ? '<p class="note" style="margin:6px 0">'+fmtInt(pendingUsers)+' user đang chờ duyệt — <a href="#" onclick="navigate(\'users\');return false">mở mục Người dùng</a></p>' : '')
-        + (unpricedCount ? '<p class="note" style="margin:6px 0">'+fmtInt(unpricedCount)+' request bị tính 0 vì model chưa có giá — <a href="#" onclick="navigate(\'pricing\');return false">đặt giá ở bảng giá</a></p>' : '')
-        + unbilledReasonLines(unbilledReasons, unbilledServed)
-      + '</div></div>'
-      : '')
+  /* Bốn ô = bốn việc. Ô nào có số thì bấm được và đi thẳng tới chỗ xử lý; ô nào
+   * bằng 0 thì nằm im, không cần một khối thông báo riêng nhắc lại. */
   + '<div class="kpi-row">'
-    + '<button class="kpi" style="--tile-accent:var(--amber-color);text-align:left;cursor:'+(pendingUsers?'pointer':'default')+'" onclick="'+(pendingUsers?"navigate('users')":"''")+'">'
-      + '<span class="kpi-label">Chờ duyệt</span><strong class="kpi-value">'+fmtInt(pendingUsers)+'</strong>'
-      + '<span class="kpi-hint">'+(pendingUsers>0?'bấm để duyệt ngay':'không có ai chờ')+'</span></button>'
-    + '<div class="kpi" style="--tile-accent:var(--viz-success)"><span class="kpi-label">Đã thu được</span>'
-      + '<strong class="kpi-value">'+fmtInt(billedRequests)+'</strong>'
-      + '<span class="kpi-hint">'+(servedRequests ? billedPercent+'% của '+fmtInt(servedRequests)+' request đã phục vụ' : 'chưa có request nào')+'</span></div>'
-    + '<div class="kpi" style="--tile-accent:'+(failedRequests?'var(--viz-failure)':'var(--border-hover)')+'"><span class="kpi-label">Lượt lỗi upstream</span>'
-      + '<strong class="kpi-value">'+fmtInt(failedRequests)+'</strong>'
-      + '<span class="kpi-hint">'+(failedRequests?'không tính tiền, nhưng nên xem log':'chưa có lượt nào lỗi')+'</span></div>'
-    + '<div class="kpi" style="--tile-accent:var(--primary-color)"><span class="kpi-label">Model chưa có giá</span>'
-      + '<strong class="kpi-value">'+fmtInt(unpricedCount)+'</strong>'
-      + '<span class="kpi-hint">'+(unpricedCount?'các request này đang bị tính 0':'mọi model đều có giá')+'</span></div>'
+    + kpiTile({
+        accent: 'var(--amber-color)', label: 'Chờ duyệt', value: fmtInt(pendingUsers),
+        hint: pendingUsers > 0 ? 'bấm để duyệt ngay' : 'không có ai chờ',
+        go: pendingUsers > 0 ? "navigate('users')" : '',
+      })
+    + kpiTile({
+        accent: unbilledServed ? 'var(--viz-failure)' : 'var(--viz-success)',
+        label: 'Chưa thu được tiền', value: fmtInt(unbilledServed),
+        hint: unbilledHint(unbilledReasons, unbilledServed),
+        go: unbilledServed > 0 ? "openUnbilledLogs('')" : '',
+      })
+    + kpiTile({
+        accent: failedRequests ? 'var(--viz-failure)' : 'var(--border-hover)',
+        label: 'Lượt lỗi upstream', value: fmtInt(failedRequests),
+        hint: failedRequests ? 'bấm để xem log lỗi' : 'chưa có lượt nào lỗi',
+        go: failedRequests > 0 ? "openFailedLogs()" : '',
+      })
+    + kpiTile({
+        accent: unpricedCount ? 'var(--primary-color)' : 'var(--border-hover)',
+        label: 'Model chưa có giá', value: fmtInt(unpricedCount),
+        hint: unpricedCount ? 'bấm để đặt giá' : 'mọi model đều có giá',
+        go: unpricedCount > 0 ? "navigate('pricing')" : '',
+      })
   + '</div>'
 
   + await usageAnalyticsSection()
@@ -798,67 +803,51 @@ async function renderDashboard(){
   + '</div>';
 }
 
-/* Từng nguyên nhân của "đã phục vụ mà không thu được", kèm đường mở log đã lọc.
+/* Ô KPI: một việc, một con số, bấm được khi có việc.
  *
- * Vì sao phải tách: bốn nguyên nhân dưới đây cần bốn cách xử lý khác nhau. Gộp
- * thành một con số thì admin không biết nên nạp gói, bật tràn-ví, hay đi xem lại
- * lõi tính tiền.
+ * Thay khối "Cần xử lý" cũ — khối đó lặp lại đúng những gì hàng ô này đã nói, và
+ * viết bằng đoạn văn dài phải đọc mới hiểu. Việc cần làm thì bấm vào là tới, chứ
+ * không phải đọc một thông báo rồi tự tìm đường.
+ */
+function kpiTile(o){
+  const clickable = !!o.go;
+  const tag = clickable ? 'button' : 'div';
+  return '<' + tag + ' class="kpi" style="--tile-accent:' + o.accent + ';text-align:left'
+    + (clickable ? ';cursor:pointer' : '') + '"'
+    + (clickable ? ' onclick="' + o.go + '"' : '') + '>'
+    + '<span class="kpi-label">' + esc(o.label) + '</span>'
+    + '<strong class="kpi-value">' + o.value + '</strong>'
+    + '<span class="kpi-hint">' + esc(o.hint) + '</span>'
+  + '</' + tag + '>';
+}
+
+/* Nguyên nhân của "chưa thu được", gói trong MỘT câu cho ô KPI.
+ *
+ * Mỗi nguyên nhân cần một hành động khác nhau, nên câu này nêu nguyên nhân lớn
+ * nhất và nói nó còn đang xảy ra hay đã dừng — đủ để biết có phải đi làm gì
+ * không. Chi tiết từng lượt thì bấm vào ô để mở log đã lọc.
  */
 const UNBILLED_REASONS = {
-  client_canceled: {
-    label: 'client ngắt kết nối giữa đường',
-    fix: 'upstream đã sinh token trước khi client ngắt. Từ bản này hạn mức được trừ lại, nên nhóm này chỉ còn là dữ liệu cũ.',
-    code: 'client_canceled',
-  },
-  quota_exhausted: {
-    label: 'hạn mức cạn và ví user không đủ',
-    fix: 'nạp thêm gói cho key, hoặc bật “tiếp tục trừ ví” ở trang chi tiết key.',
-    code: 'quota_exhausted',
-  },
-  hold_released: {
-    label: 'hạn mức đã được hoàn rồi usage mới về',
-    fix: 'request chạy quá 15 phút nên janitor dọn hold. Từ bản này hạn mức được trừ lại khi usage về muộn.',
-    code: '',
-  },
-  no_reservation: {
-    label: 'không có hold nào cho request',
-    fix: 'request đi qua mà cổng hạn mức không chặn — xem log để biết đường nào lọt.',
-    code: '',
-  },
-  settle_missed: {
-    label: 'hold đã settle nhưng không gói nào ghi nhận',
-    fix: 'lỗi lõi tính tiền, cần xem log chi tiết của các request này.',
-    code: '',
-  },
-  other: {label: 'chưa phân loại được', fix: 'mở log để xem từng request.', code: ''},
+  client_canceled: {label: 'client ngắt giữa đường', code: 'client_canceled'},
+  quota_exhausted: {label: 'hạn mức cạn, ví không đủ', code: 'quota_exhausted'},
+  hold_released:   {label: 'hạn mức đã hoàn rồi usage về muộn', code: ''},
+  no_reservation:  {label: 'không có hold cho request', code: ''},
+  settle_missed:   {label: 'hold settled mà không gói nào ghi nhận', code: ''},
+  other:           {label: 'chưa phân loại', code: ''},
 };
-function unbilledReasonLines(reasons, total){
+function unbilledHint(reasons, total){
+  if (!total) return 'thu đủ, không sót lượt nào';
   const keys = Object.keys(reasons || {}).filter(k => reasonCount(reasons[k]) > 0);
-  if (!keys.length){
-    // Không có lý do nào nhưng vẫn lệch: nói thẳng là chưa quy được nguyên nhân,
-    // đừng im lặng.
-    if (!total) return '';
-    return '<p class="note" style="margin:6px 0"><b>'+fmtInt(total)+' request đã phục vụ mà không thu được</b>'
-      + ' — chưa quy được nguyên nhân. <a href="#" onclick="openUnbilledLogs(\'\');return false">Mở log để xem</a></p>';
-  }
+  if (!keys.length) return 'chưa quy được nguyên nhân — bấm để xem log';
   keys.sort((a, b) => reasonCount(reasons[b]) - reasonCount(reasons[a]));
-  return keys.map(k => {
-    const meta = UNBILLED_REASONS[k] || UNBILLED_REASONS.other;
-    const n = reasonCount(reasons[k]);
-    const latest = reasonLatest(reasons[k]);
-    // Nguyên nhân đã ngừng xảy ra là DỮ LIỆU CŨ, không phải việc đang cần làm.
-    // Không nói rõ điều này thì cùng một con số hiện mãi và admin tưởng chưa ai
-    // sửa gì — đúng chỗ Cậu hỏi "sao vẫn hiện 39 request".
-    const stale = latest > 0 && (Date.now() - latest) > 6 * 3600 * 1000;
-    return '<p class="note" style="margin:6px 0'+(stale ? ';opacity:.72' : '')+'">'
-      + '<b>'+fmtInt(n)+' request</b> đã phục vụ mà không thu được — '+esc(meta.label)+'. '
-      + (latest ? '<span class="muted">Lần cuối '+fmtShortDate(latest)+'. </span>' : '')
-      + (stale
-          ? '<span class="badge badge-success" style="font-size:10.5px">đã sửa nguyên nhân — đây là dữ liệu cũ</span> '
-          : '<span class="muted">'+esc(meta.fix)+'</span> ')
-      + '<a href="#" onclick="openUnbilledLogs(\''+esc(meta.code)+'\');return false">Xem log</a>'
-    + '</p>';
-  }).join('');
+  const top = keys[0];
+  const meta = UNBILLED_REASONS[top] || UNBILLED_REASONS.other;
+  const latest = reasonLatest(reasons[top]);
+  // Ngừng quá 6 giờ = nguyên nhân đã sửa, những hàng này là dữ liệu cũ. Không nói
+  // rõ thì cùng một con số hiện mãi và trông như lỗi chưa ai chạm tới.
+  const stale = latest > 0 && (Date.now() - latest) > 6 * 3600 * 1000;
+  return (stale ? 'dữ liệu cũ · ' : '') + meta.label
+    + (latest ? ' · lần cuối ' + fmtShortDate(latest) : '');
 }
 /* /stats trả {count, latest_at} cho mỗi nguyên nhân. Nhận cả dạng số trần để
  * không vỡ nếu server cũ hơn panel. */
@@ -870,12 +859,19 @@ function reasonLatest(v){
   if (v && typeof v === 'object') return Number(v.latest_at || 0);
   return 0;
 }
-/* Mở trang log, lọc theo mã lỗi của nhóm. Không có mã thì mở toàn bộ log để
- * admin tự soi — vẫn hơn là không có đường nào. */
+/* Mở trang log, lọc theo mã lỗi. Không có mã thì mở danh sách "chưa thu được". */
 function openUnbilledLogs(errorCode){
   logState = Object.assign({}, logState, {
     page: 1, from: '', to: '', key_id: '', model: '', outcome: '', request_id: '',
-    error_code: errorCode || '',
+    error_code: errorCode || '', unbilled: errorCode ? '' : '1',
+  });
+  sysTab = 'logs';
+  navigate('system');
+}
+function openFailedLogs(){
+  logState = Object.assign({}, logState, {
+    page: 1, from: '', to: '', key_id: '', model: '', request_id: '',
+    error_code: '', unbilled: '', outcome: 'failed',
   });
   sysTab = 'logs';
   navigate('system');
@@ -923,16 +919,6 @@ async function uaTickLive(){
     if (inflight){
       inflight.textContent = fmtInt(lv.inflight||0) + ' đang xử lý';
       inflight.className = 'badge' + (lv.inflight>0 ? ' badge-success' : '');
-    }
-    const stranded = document.getElementById('ua-live-stranded');
-    if (stranded){
-      if (lv.stranded_holds){
-        stranded.textContent = fmtInt(lv.stranded_holds) + ' hold treo';
-        stranded.className = 'badge badge-warn';
-        stranded.style.display = '';
-      } else {
-        stranded.style.display = 'none';
-      }
     }
     const pulse = document.getElementById('ua-live-pulse');
     if (pulse) pulse.innerHTML = uaPulseBars(lv);
@@ -1042,10 +1028,6 @@ function uaBody(a){
         + '<span class="live-badge"><i class="live-dot"></i>đang chạy</span>'
         + '<strong style="font-size:20px" id="ua-live-rate">'+fmtInt(lv.minute_total||0)+' req/phút</strong>'
         + '<span class="badge '+(lv.inflight>0?'badge-success':'')+'" id="ua-live-inflight">'+fmtInt(lv.inflight||0)+' đang xử lý</span>'
-        + (lv.stranded_holds
-            ? '<span class="badge badge-warn" id="ua-live-stranded" title="Hold hạn mức của request ĐÃ kết thúc mà chưa được đóng. Janitor dọn mỗi 5 phút; hạn mức bị giữ oan tới lúc đó.">'
-              + fmtInt(lv.stranded_holds)+' hold treo</span>'
-            : '<span class="badge" id="ua-live-stranded" style="display:none"></span>')
         + '<span class="muted" style="font-size:12px" id="ua-live-last">'+(lv.last_request ? 'cuối cùng: '+agoCell(lv.last_request) : '')+'</span>'
       + '</div>'
       + '<div class="seg" id="seg-metric">'

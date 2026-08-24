@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -473,6 +474,11 @@ func analyticsLive(now int64) (map[string]any, error) {
 	// Định nghĩa đúng: hold còn 'open' VÀ request của nó chưa có kết thúc trong
 	// request_logs (outcome NULL hoặc 'in_flight'). Một request đã 'succeeded'
 	// thì không còn "đang xử lý" bất kể hold của nó đã đóng hay chưa.
+	// Dọn trước khi đếm: hold của request ĐÃ kết thúc thì chắc chắn không còn
+	// chạy. Đóng ngay ở đây (một câu UPDATE) chứ không chờ janitor 5 phút, để
+	// con số "đang xử lý" là con số đúng chứ không phải con số cần chú thích.
+	billing.ReleaseFinished(app.db)
+
 	var inflight int64
 	_ = app.db.SQL().QueryRow(`
 		SELECT COUNT(1) FROM reservations r
@@ -482,29 +488,17 @@ func analyticsLive(now int64) (map[string]any, error) {
 		                      AND rl.outcome IS NOT NULL
 		                      AND rl.outcome <> 'in_flight')`).Scan(&inflight)
 
-	// Hold bị bỏ lại: đã kết thúc nhưng hold chưa đóng. Con số này KHÔNG phải
-	// "đang xử lý" nhưng admin cần thấy — nó là thước đo trực tiếp của lỗi lệch
-	// claim ở trên, và là hạn mức đang bị giữ oan cho tới khi janitor dọn.
-	var strandedHolds int64
-	_ = app.db.SQL().QueryRow(`
-		SELECT COUNT(1) FROM reservations r
-		 WHERE r.status = 'open'
-		   AND EXISTS (SELECT 1 FROM request_logs rl
-		                WHERE rl.request_id = r.reservation_id
-		                  AND rl.outcome IS NOT NULL
-		                  AND rl.outcome <> 'in_flight')`).Scan(&strandedHolds)
 	var lastAt sql.NullInt64
 	_ = app.db.SQL().QueryRow(`SELECT MAX(created_at) FROM usage_records`).Scan(&lastAt)
 
 	return map[string]any{
-		"now":            now,
-		"slots":          slots,
-		"slot_ms":        3000,
-		"minute_total":   sumInt64(slots),
-		"providers":      provs,
-		"inflight":       inflight,
-		"stranded_holds": strandedHolds,
-		"last_request":   lastAt.Int64,
+		"now":          now,
+		"slots":        slots,
+		"slot_ms":      3000,
+		"minute_total": sumInt64(slots),
+		"providers":    provs,
+		"inflight":     inflight,
+		"last_request": lastAt.Int64,
 	}, nil
 }
 

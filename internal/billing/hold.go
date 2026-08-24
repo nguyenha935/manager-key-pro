@@ -733,6 +733,50 @@ func settleSinglePackage(db *store.DB, held heldReservation, requestID, keyID st
 	}
 }
 
+// ReleaseFinished đóng hold của những request ĐÃ kết thúc.
+//
+// Vì sao cần: hold đóng ở usage.handle, nhưng hook đó claim attempt theo
+// (key_id, upstream_account) và lấy attempt chưa claim cũ nhất — không phải
+// attempt của chính nó. Khi nhiều request chạy song song trên cùng một key, usage
+// của request mới settle hold của request cũ, để hold của request vừa xong nằm
+// lại 'open'. Đo được: 30 hold treo trong khi chỉ 1-2 lượt chạy thật.
+//
+// Một request đã có outcome terminal trong request_logs thì chắc chắn không còn
+// chạy. Hold của nó là hạn mức đang bị giữ oan, và là lý do con số "đang xử lý"
+// từng sai. Gọi ở đường đọc analytics (mỗi 3 giây) nên nó tự hết trước khi ai kịp
+// nhìn thấy, thay vì chờ janitor 5 phút.
+//
+// Release() giữ nguyên tính idempotent nhờ chốt status = 'open', nên gọi nhiều
+// lần hay gọi song song với usage.handle đều an toàn.
+func ReleaseFinished(db *store.DB) {
+	rows, errQuery := db.SQL().Query(`
+		SELECT reservation_id FROM reservations r
+		 WHERE r.status = 'open'
+		   AND EXISTS (SELECT 1 FROM request_logs rl
+		                WHERE rl.request_id = r.reservation_id
+		                  AND rl.outcome IS NOT NULL
+		                  AND rl.outcome <> 'in_flight')`)
+	if errQuery != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan == nil {
+			ids = append(ids, id)
+		}
+	}
+	if errClose := rows.Close(); errClose != nil {
+		return
+	}
+	for _, id := range ids {
+		Release(db, id)
+	}
+	if len(ids) > 0 {
+		log.Printf("[mkp] dong %d hold cua request da ket thuc", len(ids))
+	}
+}
+
 // ReleaseStale frees reservations left open past maxAgeMs, for requests that died
 // without a usage record. Run from the background janitor.
 func ReleaseStale(db *store.DB, maxAgeMs int64) {

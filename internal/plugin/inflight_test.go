@@ -59,10 +59,31 @@ func TestAnalyticsInflightCountsOnlyRunningRequests(t *testing.T) {
 	if live["inflight"] != float64(2) {
 		t.Errorf("inflight = %v, muon 2 (chi request con chay)", live["inflight"])
 	}
-	// Hold bị bỏ lại được báo riêng — admin cần thấy, nhưng nó KHÔNG phải "đang
-	// xử lý".
-	if live["stranded_holds"] != float64(2) {
-		t.Errorf("stranded_holds = %v, muon 2", live["stranded_holds"])
+
+	// Hold của request ĐÃ kết thúc phải TỰ ĐÓNG ngay ở đường đọc analytics —
+	// không nằm lại 'open' rồi cần một badge cảnh báo để giải thích.
+	var stillOpen int64
+	if errRow := db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM reservations r
+		 WHERE r.status = 'open'
+		   AND EXISTS (SELECT 1 FROM request_logs rl
+		                WHERE rl.request_id = r.reservation_id
+		                  AND rl.outcome IS NOT NULL
+		                  AND rl.outcome <> 'in_flight')`).Scan(&stillOpen); errRow != nil {
+		t.Fatalf("dem hold treo: %v", errRow)
+	}
+	if stillOpen != 0 {
+		t.Errorf("con %d hold cua request da ket thuc chua duoc dong", stillOpen)
+	}
+
+	// Hold của request còn chạy KHÔNG được đóng oan.
+	var runningOpen int64
+	if errRow := db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM reservations WHERE status = 'open'`).Scan(&runningOpen); errRow != nil {
+		t.Fatalf("dem hold open: %v", errRow)
+	}
+	if runningOpen != 2 {
+		t.Errorf("con %d hold open, muon 2 (dung cac request con chay)", runningOpen)
 	}
 }
 
