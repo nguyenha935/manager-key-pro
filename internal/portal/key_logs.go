@@ -45,6 +45,58 @@ func toPortalLogView(l store.RequestLog) portalLogView {
 	}
 }
 
+// portalAttemptView is one upstream call inside a request, as the owner may see
+// it. It deliberately carries NO credential id: which of the system's accounts
+// served the call is operator information, and the owner's question is only "how
+// many tries did my request take, and why did the earlier ones fail".
+type portalAttemptView struct {
+	AttemptNo int `json:"attempt_no"`
+	// Slot là số thứ tự tài khoản trong chuỗi (1, 2, 3…), thay cho auth id thật.
+	Slot         int    `json:"slot"`
+	Outcome      string `json:"outcome"`
+	ErrorCode    string `json:"error_code"`
+	HTTPStatus   int    `json:"http_status"`
+	DurationMs   int64  `json:"duration_ms"`
+	TotalTokens  int64  `json:"total_tokens"`
+	Cost         int64  `json:"cost"`
+	SwitchedAway bool   `json:"switched_away"`
+}
+
+// attemptChainsFor builds the per-request chains for a page of logs, hiding
+// credential ids behind a slot number. Requests with a single attempt are left
+// out entirely: a "chain" of one is noise, not information.
+func (s *Server) attemptChainsFor(requestIDs []string) map[string][]portalAttemptView {
+	out := map[string][]portalAttemptView{}
+	chains, errChains := s.db.RequestAttempts().ListByRequests(requestIDs)
+	if errChains != nil {
+		return out
+	}
+	for requestID, attempts := range chains {
+		if len(attempts) < 2 {
+			continue
+		}
+		slots := map[string]int{}
+		views := make([]portalAttemptView, 0, len(attempts))
+		for i, a := range attempts {
+			slot, seen := slots[a.UpstreamAccount]
+			if !seen {
+				slot = len(slots) + 1
+				slots[a.UpstreamAccount] = slot
+			}
+			views = append(views, portalAttemptView{
+				AttemptNo: a.AttemptNo, Slot: slot, Outcome: a.Outcome,
+				ErrorCode: a.ErrorCode, HTTPStatus: a.HTTPStatus,
+				DurationMs: a.DurationMs, TotalTokens: a.TotalTokens, Cost: a.Cost,
+				// Lượt không phải cuối cùng = hệ thống đã chuyển sang tài khoản khác
+				// sau lượt này. Lỗi của nó là của RIÊNG nó.
+				SwitchedAway: i < len(attempts)-1,
+			})
+		}
+		out[requestID] = views
+	}
+	return out
+}
+
 // ownedKey loads a key and enforces ownership. A miss returns 404 — never 403,
 // so the portal does not confirm which key ids exist.
 func (s *Server) ownedKey(userID, keyID string) (*store.Key, bool) {
@@ -86,12 +138,17 @@ func (s *Server) handleMyKeyLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]portalLogView, 0, len(logs))
+	requestIDs := make([]string, 0, len(logs))
 	for _, lg := range logs {
 		out = append(out, toPortalLogView(lg.RequestLog))
+		if lg.RequestID != "" {
+			requestIDs = append(requestIDs, lg.RequestID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key_id": k.ID, "key_name": k.Name,
 		"logs": out, "total": total, "page": page,
+		"chains": s.attemptChainsFor(requestIDs),
 	})
 }
 

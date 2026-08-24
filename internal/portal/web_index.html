@@ -134,6 +134,10 @@ tbody td{padding:12px 14px;border-bottom:1px solid var(--border-color);vertical-
 tbody tr{transition:background 150ms ease}
 tbody tr:hover td{background:color-mix(in srgb,var(--accent-bg) 50%,transparent)}
 tbody tr:last-child td{border-bottom:none}
+.chain-row td{border-top:1px dashed var(--border-color);padding-top:5px;padding-bottom:7px}
+.chain-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chain-step{display:inline-flex;align-items:center;gap:6px}
+.chain-sep{font-weight:700;color:var(--warning-color)}
 .tbl-empty{padding:34px;text-align:center;color:var(--text-tertiary);font-size:13px}
 .meter{height:5px;border-radius:99px;background:var(--bg-tertiary);overflow:hidden;margin-top:5px}
 .meter i{display:block;height:100%;background:var(--viz-success)}
@@ -658,8 +662,42 @@ function logResultCell(l){
     + (served ? '<div class="muted" style="font-size:11px">đã dùng token, vẫn được tính</div>' : '');
 }
 
-function logTable(rows, withKey){
+/* Chuỗi thử tài khoản của MỘT lượt gọi.
+ *
+ * Hệ thống có nhiều tài khoản cho cùng một model; khi một tài khoản lỗi nó tự
+ * chuyển sang tài khoản khác. Người dùng cần thấy điều đó để hiểu vì sao request
+ * chậm hoặc vì sao nó thất bại, nhưng KHÔNG cần biết tài khoản nào — server chỉ
+ * trả số thứ tự (slot), không trả id. Lỗi hiện ở đây là lỗi của CHÍNH lượt đó,
+ * không phải lỗi chung của request.
+ */
+function attemptChainRow(chain, cols){
+  if (!Array.isArray(chain) || chain.length < 2) return '';
+  const steps = chain.map((a, i) => {
+    const code = a.error_code || '';
+    const meta = USER_ERROR_CODES[code];
+    const last = i === chain.length - 1;
+    const ok = !last ? false : (a.outcome === 'succeeded' && Number(a.total_tokens || 0) > 0);
+    const dur = Number(a.duration_ms || 0);
+    const durText = dur ? (dur >= 10000 ? (Math.round(dur / 100) / 10) + 's' : fmtInt(dur) + 'ms') : '';
+    return '<span class="chain-step">'
+      + '<span class="muted mono" style="font-size:11px">tài khoản ' + fmtInt(a.slot || (i + 1)) + '</span>'
+      + badge(ok ? 'thành công' : (meta ? meta.label : (a.outcome === 'in_flight' ? 'đang gọi' : (a.outcome || '—'))),
+              ok ? 'success' : (a.outcome === 'failed' ? 'danger' : 'muted'))
+      + (durText ? '<span class="muted mono" style="font-size:11px">' + durText + '</span>' : '')
+      + '</span>'
+      + (last ? '' : '<span class="chain-sep" title="lượt này lỗi — hệ thống chuyển sang tài khoản khác">\u21bb</span>');
+  }).join('');
+  return '<tr class="chain-row"><td colspan="' + cols + '">'
+    + '<div class="chain-line">'
+      + '<span class="muted" style="font-size:11.5px">Đã thử ' + fmtInt(chain.length) + ' tài khoản:</span>'
+      + steps
+    + '</div>'
+  + '</td></tr>';
+}
+function logTable(rows, withKey, chains){
   if (!rows.length) return '<div class="tbl-empty">Chưa có lượt gọi nào khớp bộ lọc.</div>';
+  chains = chains || {};
+  const cols = withKey ? 7 : 6;
   return '<div class="tbl-scroll"><table><thead><tr>'
     + '<th>Thời điểm</th>' + (withKey ? '<th>Key</th>' : '') + '<th>Model</th><th>Kết quả</th>'
     + '<th>Token vào/ra</th><th>Chi phí</th><th>Độ trễ</th>'
@@ -672,7 +710,7 @@ function logTable(rows, withKey){
     + '<td class="mono">' + fmtInt(l.input_tokens) + ' / ' + fmtInt(l.output_tokens) + '</td>'
     + '<td class="mono">' + esc(fmtMicro(l.cost)) + '</td>'
     + '<td class="mono">' + (l.latency_ms ? fmtInt(l.latency_ms) + ' ms' : '—') + '</td>'
-  + '</tr>').join('')
+  + '</tr>' + attemptChainRow(chains[l.request_id], cols)).join('')
   + '</tbody></table></div>';
 }
 
@@ -753,7 +791,7 @@ function tier1(){
   return keyPanel(key, false)
     + '<div class="section-title">Log gần đây</div>'
     + logFilters('t1')
-    + logTable((probeData.logs && probeData.logs.logs) || [], false)
+    + logTable((probeData.logs && probeData.logs.logs) || [], false, probeData.logs && probeData.logs.chains)
     + pager('t1', (probeData.logs && probeData.logs.total) || 0, logState.page, 25)
     + '<div class="card" style="margin-top:18px"><div class="card-pad">'
       + '<p class="note">Muốn đổi thứ tự gói, bật overflow ví hay đổi tên key thì cần đăng nhập bằng tài khoản sở hữu key. '
@@ -860,7 +898,7 @@ function tier2(){
         + '<button class="btn btn-primary btn-sm" onclick="openShop()">Mua gói đầu tiên</button></p></div></div>')
     + '<div class="section-title">Log của tất cả key</div>'
     + logFilters('t2')
-    + logTable((dashboard.logs && dashboard.logs.logs) || [], true)
+    + logTable((dashboard.logs && dashboard.logs.logs) || [], true, dashboard.logs && dashboard.logs.chains)
     + pager('t2', (dashboard.logs && dashboard.logs.total) || 0, logState.page, 25);
 }
 
@@ -938,7 +976,7 @@ function tier3(){
     + keyPanel(key, (key.plans || []).length > 1)
     + '<div class="section-title">Log của key này</div>'
     + logFilters('t3')
-    + logTable((keyDetail.logs && keyDetail.logs.logs) || [], false)
+    + logTable((keyDetail.logs && keyDetail.logs.logs) || [], false, keyDetail.logs && keyDetail.logs.chains)
     + pager('t3', (keyDetail.logs && keyDetail.logs.total) || 0, logState.page, 25);
 }
 

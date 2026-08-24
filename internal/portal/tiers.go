@@ -102,12 +102,17 @@ func (s *Server) writeKeyLogs(w http.ResponseWriter, r *http.Request, key store.
 		return
 	}
 	out := make([]portalLogView, 0, len(logs))
+	requestIDs := make([]string, 0, len(logs))
 	for _, row := range logs {
 		out = append(out, toPortalLogView(row.RequestLog))
+		if row.RequestID != "" {
+			requestIDs = append(requestIDs, row.RequestID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key_id": key.ID, "key_name": key.Name,
 		"logs": out, "total": total, "page": page, "page_size": 25,
+		"chains": s.attemptChainsFor(requestIDs),
 	})
 }
 
@@ -279,14 +284,19 @@ func (s *Server) handleMyLogs(w http.ResponseWriter, r *http.Request) {
 		KeyMasked string `json:"key_masked"`
 	}
 	out := make([]row, 0, len(logs))
+	requestIDs := make([]string, 0, len(logs))
 	for _, entry := range logs {
 		out = append(out, row{
 			portalLogView: toPortalLogView(entry.RequestLog),
 			KeyID:         entry.KeyID, KeyMasked: entry.KeyMasked,
 		})
+		if entry.RequestID != "" {
+			requestIDs = append(requestIDs, entry.RequestID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"logs": out, "total": total, "page": page, "page_size": 25,
+		"chains": s.attemptChainsFor(requestIDs),
 	})
 }
 

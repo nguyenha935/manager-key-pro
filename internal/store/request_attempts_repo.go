@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // RequestAttempt is one upstream attempt inside a single model execution.
@@ -341,6 +342,39 @@ func (r *RequestAttemptsRepo) ListByRequest(requestID string) ([]RequestAttempt,
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("iterate attempts: %w", errRows)
+	}
+	return out, nil
+}
+
+// ListByRequests returns the attempt chains of many requests in ONE query, keyed
+// by request id. The log page renders every row's retry chain, so it needs the
+// whole page's chains at once — one round-trip instead of one query per row.
+func (r *RequestAttemptsRepo) ListByRequests(requestIDs []string) (map[string][]RequestAttempt, error) {
+	out := make(map[string][]RequestAttempt, len(requestIDs))
+	if len(requestIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(requestIDs)), ",")
+	args := make([]any, 0, len(requestIDs))
+	for _, id := range requestIDs {
+		args = append(args, id)
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT `+requestAttemptColumns+` FROM request_attempts
+		 WHERE request_id IN (`+placeholders+`) ORDER BY request_id ASC, attempt_no ASC`, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("list attempts of many requests: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		attempt, errScan := scanRequestAttempt(rows)
+		if errScan != nil {
+			return nil, fmt.Errorf("scan attempt: %w", errScan)
+		}
+		out[attempt.RequestID] = append(out[attempt.RequestID], attempt)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate attempts of many requests: %w", errRows)
 	}
 	return out, nil
 }

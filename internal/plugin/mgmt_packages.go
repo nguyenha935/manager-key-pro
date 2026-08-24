@@ -609,10 +609,34 @@ func mgmtListKeyPackages(req managementRequest) ([]byte, error) {
 
 // mgmtLogDetailWithAttempts returns one logical call plus its attempt chain.
 //
-// The list view never shows attempts; they belong to this detail view, where the
-// fallback order is what the operator is looking for.
+// Two modes share this endpoint. With request_id it returns that one log row,
+// its attempts and trace siblings — the detail modal's shape. With request_ids
+// (comma-separated, capped) it returns a chains map for MANY requests so the
+// log page can group each row's retries underneath it in one query; the page
+// then knows which credentials failed and which one served, per attempt.
 func mgmtLogDetailWithAttempts(req managementRequest) ([]byte, error) {
 	requestID := queryVal(req, "request_id")
+	// Chế độ batch: request_ids=a,b,… trả chuỗi attempt của NHIỀU request trong
+	// một phản hồi, để trang log nhóm các lượt retry ngay dưới từng dòng mà không
+	// phải gọi lại từng dòng một. Tối đa 100 id — một trang log không bao giờ
+	// vượt, phần thừa bỏ qua thay vì trả lỗi cả trang.
+	if idsParam := queryVal(req, "request_ids"); requestID == "" && idsParam != "" {
+		ids := strings.Split(idsParam, ",")
+		if len(ids) > 100 {
+			ids = ids[:100]
+		}
+		clean := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if id = strings.TrimSpace(id); id != "" {
+				clean = append(clean, id)
+			}
+		}
+		chains, errChains := app.db.RequestAttempts().ListByRequests(clean)
+		if errChains != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errChains.Error()})
+		}
+		return mgmtJSON(http.StatusOK, map[string]any{"chains": chains})
+	}
 	if requestID == "" {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "request_id is required"})
 	}
