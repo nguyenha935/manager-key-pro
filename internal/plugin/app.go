@@ -310,6 +310,14 @@ func startJanitor(db *store.DB) {
 		for range ticker.C {
 			billing.ReleaseStale(db, staleHoldMaxAgeMs)
 			logging.Purge(db)
+			// Attempt đã đăng ký mà không bao giờ có usage (vài đường upstream
+			// của CPA không publish) phải được đóng, nếu không chuỗi retry của
+			// request đó hiện "đang xử lý" vĩnh viễn. Cùng trần 15 phút với hold.
+			if n, errExpire := db.RequestAttempts().ExpireStaleInFlight(staleHoldMaxAgeMs); errExpire != nil {
+				log.Printf("[mkp] expire stale attempts: %v", errExpire)
+			} else if n > 0 {
+				log.Printf("[mkp] closed %d stale in-flight attempts", n)
+			}
 			if _, errPrune := db.Sessions().DeleteExpired(); errPrune != nil {
 				log.Printf("[mkp] prune sessions: %v", errPrune)
 			}

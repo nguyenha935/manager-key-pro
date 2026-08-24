@@ -801,6 +801,86 @@ const keyPageState = {
   } finally { global.fetch = savedFetch6; global.currentStatus = savedStatus; }
 }
 
+/* ===== CHUỖI RETRY NHÓM NGAY DƯỚI DÒNG REQUEST =====
+ * CPA đổi credential khi một lượt gọi lỗi — việc đúng của router. Trang log phải
+ * kể đúng câu chuyện đó: mỗi lượt một hàng con mang credential và mã lỗi của
+ * CHÍNH NÓ, mũi tên nối sang lượt kế, lượt thành công được làm nổi. Request chỉ
+ * có một lượt thì KHÔNG được sinh hàng con vô nghĩa.
+ */
+{
+  const savedFetchC = global.fetch;
+  global.fetch = (url) => {
+    const path = String(url);
+    if (path.includes('/logs/attempts')) return Promise.resolve({ok: true, json: () => Promise.resolve({chains: {
+      'req-multi': [
+        {AttemptNo: 1, UpstreamAccount: 'claude:apikey:abb721f2740e', Outcome: 'failed',
+         ErrorCode: 'upstream_failing', ErrorType: 'upstream', ErrorMessage: 'server busy',
+         HTTPStatus: 502, DurationMs: 940, TotalTokens: 0, Cost: 0},
+        {AttemptNo: 2, UpstreamAccount: 'claude:apikey:ea2322723ffa', Outcome: 'succeeded',
+         ErrorCode: '', ErrorType: '', ErrorMessage: '', HTTPStatus: 200,
+         DurationMs: 32100, TotalTokens: 336343, Cost: 1692535, IsFinal: true},
+      ],
+      'req-single': [
+        {AttemptNo: 1, UpstreamAccount: 'claude:apikey:fd74e9378020', Outcome: 'succeeded',
+         HTTPStatus: 200, DurationMs: 1200, TotalTokens: 55, Cost: 900},
+      ],
+    }})});
+    if (path.includes('/logs?')) return Promise.resolve({ok: true, json: () => Promise.resolve({logs: [
+        {id: 1, request_id: 'req-multi', key_id: 'k1', key_masked: 'sk***1234', mode: 'standard',
+         model: 'claude-fable-5', input_tokens: 300, output_tokens: 800, cost: 1692535,
+         outcome: 'succeeded', created_at: 1787000000000, billed: true},
+        {id: 2, request_id: 'req-single', key_id: 'k1', key_masked: 'sk***1234', mode: 'standard',
+         model: 'claude-fable-5', input_tokens: 20, output_tokens: 35, cost: 900,
+         outcome: 'succeeded', created_at: 1787000000001, billed: true},
+      ], total: 2, page: 1, page_size: 50, global_mode: 'standard', full_retention_hours: 24})});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+  };
+  try {
+    const html = await sysLogs();
+    if (!html.includes('toggleChain(')) throw new Error('không có nút mở chuỗi retry');
+    const chainCount = html.split('class="chain-row"').length - 1;
+    if (chainCount !== 2) throw new Error('phải đúng 2 hàng con cho request 2 lượt, có ' + chainCount);
+    if (!html.includes('#1') || !html.includes('#2')) throw new Error('chuỗi thiếu số lượt');
+    if (!html.includes('2 lượt gọi')) throw new Error('hàng chính không có nút đếm lượt');
+    if (!html.includes('******740e') || !html.includes('******3ffa'))
+      throw new Error('credential từng lượt không bị che bớt');
+    if (!html.includes('chuyển key')) throw new Error('lượt lỗi không nói sẽ chuyển key');
+    if (!html.includes('thành công ở lượt này')) throw new Error('không làm nổi lượt thành công');
+    if (!html.includes('Upstream đang lỗi')) throw new Error('mã lỗi của lượt 1 chưa được dịch');
+    if (!html.includes('336.')) throw new Error('token lượt thành công không hiện');
+    if (!html.includes('32.1s')) throw new Error('thời lượng lượt thành công không hiện');
+    if (/undefined|NaN/.test(html)) throw new Error('chuỗi retry render undefined/NaN');
+    checks.push('chuỗi retry nhóm dưới dòng request, che credential, nối mũi tên từng lượt');
+  } finally { global.fetch = savedFetchC; }
+}
+
+/* Endpoint batch phải được gọi đúng một lần với cả trang, và dòng nào không có
+ * chuỗi (request_id trống, hoặc chỉ một lượt) vẫn render bình thường. */
+{
+  const savedFetchB = global.fetch;
+  let askedIDs = '', callCount = 0;
+  global.fetch = (url) => {
+    const path = String(url);
+    if (path.includes('/logs/attempts')) {
+      askedIDs = path; callCount++;
+      return Promise.resolve({ok: true, json: () => Promise.resolve({chains: {r1: [{AttemptNo: 1, Outcome: 'failed'}]}})});
+    }
+    if (path.includes('/logs?')) return Promise.resolve({ok: true, json: () => Promise.resolve({logs: [
+      {id: 1, request_id: 'r1', mode: 'standard', outcome: 'failed', created_at: 1787000000000},
+      {id: 2, request_id: '', mode: 'standard', outcome: 'succeeded', created_at: 1787000000000},
+    ], total: 2, page: 1, page_size: 50})});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+  };
+  try {
+    const html = await sysLogs();
+    if (!askedIDs.includes('request_ids=r1')) throw new Error('batch không gửi đúng danh sách request_id: ' + askedIDs);
+    if (callCount !== 1) throw new Error('phải gọi chuỗi một lần cho cả trang, gọi ' + callCount + ' lần');
+    if (html.includes('chain-row')) throw new Error('request một lượt không được sinh hàng con');
+    if (/undefined|NaN/.test(html)) throw new Error('trang render undefined/NaN khi thiếu chain');
+    checks.push('lấy chuỗi cả trang bằng một truy vấn request_ids, dòng một lượt không sinh hàng con');
+  } finally { global.fetch = savedFetchB; }
+}
+
 /* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
  * Trang bảng giá nói "hệ số ưu đãi theo key đặt ở trang Quản lý Key", nên chỗ đó
  * phải thực sự có — nếu không thì scope 'key' thành đường chết: tính tiền vẫn

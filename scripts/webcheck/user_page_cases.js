@@ -229,5 +229,41 @@ checks.push('api calls carry the mount prefix');
   checks.push('trang user nói rõ nguyên nhân từng lượt gọi, không in JSON thô');
 }
 
+/* ===== CHUỖI THỬ TÀI KHOẢN Ở TRANG USER =====
+ * User cần biết request của mình đã phải thử mấy tài khoản và vì sao từng lượt
+ * trước đó lỗi — nhưng KHÔNG được thấy id tài khoản nội bộ (server chỉ trả slot).
+ * Request một lượt thì không sinh hàng con.
+ */
+{
+  const rows = [
+    {request_id: 'r-multi', created_at: 1787000000000, model: 'claude-fable-5',
+     outcome: 'succeeded', input_tokens: 300, output_tokens: 800, cost: 1692535, latency_ms: 33000},
+    {request_id: 'r-one', created_at: 1787000000001, model: 'claude-fable-5',
+     outcome: 'succeeded', input_tokens: 10, output_tokens: 20, cost: 900, latency_ms: 1200},
+  ];
+  const chains = {
+    'r-multi': [
+      {attempt_no: 1, slot: 1, outcome: 'failed', error_code: 'upstream_failing',
+       http_status: 502, duration_ms: 940, total_tokens: 0, cost: 0, switched_away: true},
+      {attempt_no: 2, slot: 2, outcome: 'succeeded', error_code: '', http_status: 200,
+       duration_ms: 32100, total_tokens: 336343, cost: 1692535, switched_away: false},
+    ],
+    'r-one': [
+      {attempt_no: 1, slot: 1, outcome: 'succeeded', http_status: 200, duration_ms: 1200,
+       total_tokens: 30, cost: 900, switched_away: false},
+    ],
+  };
+  const html = logTable(rows, false, chains);
+  const chainRows = html.split('class="chain-row"').length - 1;
+  if (chainRows !== 1) throw new Error('phải đúng 1 hàng chuỗi (chỉ request nhiều lượt), có ' + chainRows);
+  if (!html.includes('Đã thử 2 tài khoản')) throw new Error('không nói đã thử mấy tài khoản');
+  if (!html.includes('tài khoản 1') || !html.includes('tài khoản 2')) throw new Error('thiếu số thứ tự tài khoản');
+  if (!html.includes('Nhà cung cấp đang lỗi')) throw new Error('lượt lỗi không được dịch sang câu user đọc được');
+  if (!html.includes('thành công')) throw new Error('không đánh dấu lượt thành công');
+  if (html.includes('apikey:')) throw new Error('phơi id tài khoản nội bộ ra trang user');
+  if (/undefined|NaN/.test(html)) throw new Error('chuỗi trang user render undefined/NaN');
+  checks.push('trang user hiện chuỗi thử tài khoản, che id nội bộ, một lượt không sinh hàng con');
+}
+
 console.log(checks.join('\n'));
 console.log('\nOK: ' + checks.length + ' checks');
