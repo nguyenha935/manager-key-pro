@@ -742,6 +742,65 @@ const keyPageState = {
   checks.push('câu "chưa thu được" nêu nguyên nhân lớn nhất, lần cuối, đánh dấu dữ liệu cũ');
 }
 
+/* ===== LOG LÀ TRANG RIÊNG TRÊN HEADER =====
+ * Log là thứ admin mở nhiều nhất khi có sự cố, mà trước đây nằm sau hai lần bấm
+ * (Hệ thống → tab Log).
+ */
+{
+  // Có mục trên header, ngang hàng với Tổng quan / Keys.
+  if (!PAGES.logs) throw new Error('không có mục Log trên header');
+  if (!ICONS.logs) throw new Error('mục Log không có icon');
+
+  const savedFetch5 = global.fetch;
+  global.fetch = (url) => {
+    const path = String(url);
+    let body = {};
+    if (path.includes('/logs?')) body = {
+      logs: [{
+        id: 7, request_id: 'req-1', key_id: 'k1', key_masked: 'sk***1234',
+        mode: 'standard', model: 'claude-opus-5', input_tokens: 100, output_tokens: 20,
+        cost: 5000, outcome: 'failed', error_code: 'model_cooldown',
+        error_message: 'All credentials are cooling down', upstream_status: 500,
+        upstream_account: 'claude:apikey:fd74e9378020', base_url: 'https://kiro.pix4k.com',
+        billed: false, created_at: 1787000000000,
+      }],
+      total: 1, page: 1, page_size: 50,
+      global_mode: 'standard', full_retention_hours: 24,
+    };
+    return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+  };
+  try {
+    const html = await renderLogs();
+    // Là một TRANG đầy đủ: có tiêu đề trang riêng, không phải một tab.
+    for (const needle of ['page-title', 'Log request', 'lf-code', 'lf-unbilled',
+                          'Mã lỗi', 'Credential + Base URL']) {
+      if (!html.includes(needle)) throw new Error('trang Log thiếu ' + JSON.stringify(needle));
+    }
+    // Dòng log phải mang credential + base_url + mã lỗi đã dịch.
+    if (!html.includes('kiro.pix4k.com')) throw new Error('không hiện base URL');
+    if (!html.includes('Model đang nguội')) throw new Error('không dịch mã lỗi');
+    if (!html.includes('chưa thu được')) throw new Error('không đánh dấu lượt chưa thu tiền');
+    if (/undefined|NaN/.test(html)) throw new Error('trang Log render undefined/NaN');
+    checks.push('Log là trang riêng, đủ cột credential/base URL/mã lỗi (' + html.length + ' chars)');
+  } finally { global.fetch = savedFetch5; }
+
+  // Trang Hệ thống KHÔNG còn tab Log — hai đường tới cùng một chỗ là chỗ để lệch.
+  const savedStatus = global.currentStatus;
+  global.currentStatus = {
+    enabled: true, listen: ':8788', path: '/user',
+    public_url: 'https://api.example.com/user', source: 'configured', tunnel_mode: 'named',
+    settings: {portal_path: '/user', portal_public_url: 'https://api.example.com', tunnel_mode: 'named'},
+    tunnel: {running: false},
+  };
+  const savedFetch6 = global.fetch;
+  global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve(global.currentStatus)});
+  try {
+    const sys = await renderSystem();
+    if (/onclick="sysTab='logs'/.test(sys)) throw new Error('trang Hệ thống vẫn còn tab Log');
+    checks.push('trang Hệ thống không còn tab Log trùng lặp');
+  } finally { global.fetch = savedFetch6; global.currentStatus = savedStatus; }
+}
+
 /* ===== HỆ SỐ THEO KEY NẰM Ở TRANG KEY =====
  * Trang bảng giá nói "hệ số ưu đãi theo key đặt ở trang Quản lý Key", nên chỗ đó
  * phải thực sự có — nếu không thì scope 'key' thành đường chết: tính tiền vẫn
