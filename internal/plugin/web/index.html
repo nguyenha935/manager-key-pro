@@ -733,6 +733,7 @@ async function renderDashboard(){
   const costQuota = Number(s.cost_quota_micro || 0);
   const costWallet = Number(s.cost_wallet_micro || 0);
   const costUnbilled = Number(s.cost_unbilled_micro || 0);
+  const cachedTokens = Number(s.cached_tokens || 0);
   const costTotal = costQuota + costWallet + costUnbilled;
   const unbilledReasons = s.unbilled_reasons || {};
 
@@ -810,13 +811,12 @@ async function renderDashboard(){
         go: pendingUsers > 0 ? "navigate('users')" : '',
       })
     + kpiTile({
-        accent: unbilledServed ? 'var(--viz-failure)' : 'var(--viz-success)',
-        label: 'Request lỗ', value: fmtMicro(costUnbilled),
-        hint: unbilledServed
-          ? fmtInt(unbilledServed) + ' lượt đã trả kết quả cho user mà không thu được tiền · '
-            + unbilledHint(unbilledReasons, unbilledServed)
-          : 'mọi lượt đã phục vụ đều thu được tiền',
-        go: unbilledServed > 0 ? "openUnbilledLogs('')" : '',
+        accent: cachedTokens ? 'var(--viz-success)' : 'var(--border-hover)',
+        label: 'Token qua cache', value: fmtInt(cachedTokens),
+        hint: cachedTokens
+          ? 'phần prompt upstream phục vụ từ cache — rẻ hơn input thường, đã cộng vào tổng vào ở Log'
+          : 'chưa có request nào dùng cache',
+        go: '',
       })
     + kpiTile({
         accent: failedRequests ? 'var(--viz-failure)' : 'var(--border-hover)',
@@ -1426,6 +1426,13 @@ async function renderKeyPage(){
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
     apiGet('/pricing/multipliers').catch(() => null),
   ]);
+  // Chuỗi retry của 50 request gần nhất — cùng nguồn với trang Log, một truy
+  // vấn batch; nút "N lượt gọi" trong ô Kết quả cần nó.
+  let keyLogChains = {};
+  try {
+    const ids = (k.logs||[]).map(l => l.RequestID).filter(Boolean).join(',');
+    if (ids) keyLogChains = (await apiGet('/logs/attempts?request_ids=' + encodeURIComponent(ids))).chains || {};
+  } catch(e) { /* mất chuỗi thì hàng vẫn render phẳng */ }
   _keyMultCache = (multData && multData.multipliers) || [];
   window._curKeyDetail = k;
   const uName = (_usersCache.find(u=>u.id===k.user_id)||{}).username || (k.user_id||'').slice(0,12);
@@ -1443,8 +1450,8 @@ async function renderKeyPage(){
       // Hành động cấp-key nằm ở đầu trang, cạnh danh tính của key — không lẫn
       // vào hàng "Lưu thay đổi" của form cài đặt phía dưới.
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">'
-        + '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\'kd-reveal-slot\',\''+k.id+'\')">'
-          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Hiện & copy key</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="copyKeyNow(\''+k.id+'\')">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy key</button>'
         + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
         + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xoá key này</button>'
       + '</div>'
@@ -1461,30 +1468,35 @@ async function renderKeyPage(){
 
   // The per-key log: the same 50 rows /keys/state always returned. Before this
   // page existed they were fetched and dropped on the floor.
-  const logRows = (k.logs||[]).map(l => '<tr>'
-    + '<td class="mono muted" style="font-size:11px">' + fmtShortDate(l.CreatedAt) + '</td>'
-    + '<td class="mono" style="font-size:11.5px">' + esc(l.ModelServed || l.ModelRequested || '—') + '</td>'
-    + '<td class="num" style="font-size:11px">' + fmtInt(l.InputTokens||0)+'/'+fmtInt(l.OutputTokens||0) + '</td>'
-    + '<td class="num" style="font-size:11px">' + fmtMicro(l.Cost||0) + '</td>'
-    + '<td class="mono muted ellip" style="font-size:11px;max-width:180px" title="'+esc(l.UpstreamAccount||'')+'">'
-      + (l.UpstreamAccount ? esc(maskAuthID(l.UpstreamAccount)) : '—') + '</td>'
-    + '<td class="mono muted" style="font-size:11px">' + (l.LatencyMs ? fmtInt(l.LatencyMs)+'ms' : '—') + '</td>'
-    + '<td>' + logOutcomeBadge({
-        outcome: l.Outcome, error_type: l.ErrorType,
-        error_code: l.ErrorCode, error_message: l.ErrorMessage,
-        upstream_status: l.HTTPStatus,
-      }) + '</td>'
-    + '<td>' + (l.ErrorCode || l.ErrorMessage || l.HTTPStatus
-        ? errorCell(l.ErrorCode, l.ErrorMessage, l.HTTPStatus)
-        : '<span class="muted">—</span>') + '</td>'
-    + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.RequestID||'') + '\',' + (l.ID||0) + ')">Chi tiết</button></td>'
-  + '</tr>').join('');
+  //
+  // Chuẩn chung: render bằng CHÍNH logRow của trang Log (snake_case), không vẽ
+  // bảng riêng nữa — bảng riêng là nơi lệch chuẩn sinh ra (token thiếu cache,
+  // credential băm vô danh, cột Mã lỗi tách rời). Bỏ cột Key vì đang ở trang
+  // của chính key đó; chuỗi retry xem qua nút "N lượt gọi" trong ô Kết quả.
+  const keyLogRows = (k.logs||[]).map(l => {
+    const chain = keyLogChains[l.RequestID] || [];
+    return logRow({
+      created_at: l.CreatedAt,
+      model: l.ModelServed || l.ModelRequested || '',
+      alias: '',
+      input_tokens: l.InputTokens, output_tokens: l.OutputTokens,
+      cache_creation_tokens: l.CacheCreationTokens, cache_read_tokens: l.CacheReadTokens,
+      cost: l.Cost,
+      upstream_account: l.UpstreamAccount,
+      base_url: l.BaseURL, credential_label: l.CredentialLabel, credential_tail: l.CredentialTail,
+      latency_ms: l.LatencyMs,
+      outcome: l.Outcome, error_type: l.ErrorType,
+      error_code: l.ErrorCode, error_message: l.ErrorMessage,
+      upstream_status: l.HTTPStatus,
+      request_id: l.RequestID, id: l.ID, billed: l.Billed,
+    }, chain);
+  });
   const logs = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table><thead><tr><th>Thời điểm</th><th>Model</th>'
-    + '<th class="num">Token vào/ra</th><th class="num">Chi phí</th><th>Credential</th>'
-    + '<th>Độ trễ</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead><tbody>'
-    + (logRows || '<tr><td colspan="9" class="tbl-empty">Key này chưa có request nào.</td></tr>')
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px"><thead><tr>'
+    + '<th>Thời gian</th><th>Model</th><th class="num">In / Out</th><th class="num">Chi phí</th>'
+    + '<th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead><tbody>'
+    + (keyLogRows.join('') || '<tr><td colspan="7" class="tbl-empty">Key này chưa có request nào.</td></tr>')
     + '</tbody></table></div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">'
       + '<button class="btn btn-secondary btn-sm" onclick="openKeyLogs(\''+k.id+'\')">Mở log đầy đủ của key này</button>'
@@ -1841,6 +1853,15 @@ function fallbackCopy(t){
 async function revealKey(id){
   await revealKeyInto('kd-reveal-box', id);
 }
+/* Copy key NGAY vào clipboard — KHÔNG hiện key lên màn hình. Server vẫn ghi
+ * audit cho lần giải mã này (/keys/reveal là đường duy nhất lấy được key), nên
+ * hành vi bảo vệ không đổi; chỉ bỏ phần hiển thị thừa Cậu không yêu cầu. */
+async function copyKeyNow(id){
+  try {
+    const r = await apiPost('/keys/reveal', {id: id});
+    copyText(r.key);
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
 /* Slot-aware: trang chi tiết và modal cùng dùng một logic, khác nhau chỉ chỗ
  * innerHTML được vẽ vào. Mỗi lần giải mã đều hiện khối copy + ẩn lại. */
 async function revealKeyInto(slotId, id){
@@ -1860,10 +1881,6 @@ function hideRevealedInto(slotId, id){
   const box = $('#'+slotId);
   if (box) box.innerHTML = '<button class="btn btn-secondary btn-sm" onclick="revealKeyInto(\''+slotId+'\',\''+id+'\')">Hiện & copy lại key</button>'
     + '<div class="hint" style="margin-top:6px">Mỗi lần hiện key đều được ghi vào Audit.</div>';
-}
-function hideRevealed(id){
-  const box = $('#kd-reveal-box');
-  if (box) box.innerHTML = revealBoxHTML(id);
 }
 function revealBoxHTML(id){
   return '<button class="btn btn-secondary btn-sm" onclick="revealKey(\''+id+'\')">Hiện & copy lại key</button>'
@@ -2837,11 +2854,6 @@ function maskAuthID(id){
   return id.replace(/\.json$/, '');
 }
 
-function logModeBadge(mode){
-  if (mode === 'full')       return '<span class="badge badge-error">full</span>';
-  if (mode === 'error_only') return '<span class="badge badge-warn">error</span>';
-  return '<span class="badge">std</span>';
-}
 function logFilterQuery(){
   const p = new URLSearchParams();
   p.set('page', logState.page);
@@ -2949,6 +2961,18 @@ function attemptChainRows(attempts){
     + '</tr>';
   }).join('');
 }
+/* Tổng token VÀO thật = input chưa-cache + cache tạo mới + cache đọc.
+ * input_tokens đơn thuần chỉ là phần KHÔNG cache — request dùng cache thì
+ * upstream báo input = 2 trong khi cả prompt nằm ở cache_creation/read, nên
+ * cột In hiện "2" và trông như mất dữ liệu. Đây là chỗ duy nhất được cộng
+ * ba nguồn: bảng giá tính tiền theo từng nguồn riêng biệt, không cộng chung. */
+function totalInTokens(l){
+  return Number(l.input_tokens||0) + Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+}
+function cacheShareOfInput(l){
+  const cached = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+  return cached > 0 ? cached : 0;
+}
 function logRow(l, attempts){
   attempts = Array.isArray(attempts) ? attempts : [];
   const retried = attempts.length > 1;
@@ -2960,7 +2984,9 @@ function logRow(l, attempts){
     + '</div></td>'
     + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
-    + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
+    + '<td class="mono">' + fmtInt(totalInTokens(l)) + ' / ' + fmtInt(l.output_tokens||0)
+      + (cacheShareOfInput(l) ? '<div class="muted" style="font-size:10px">vào gồm ' + fmtInt(cacheShareOfInput(l)) + ' cache</div>' : '')
+    + '</td>'
     + '<td class="num">' + fmtMicro(l.cost||0)
       + (l.billed === false && (l.input_tokens||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')

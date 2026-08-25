@@ -1367,6 +1367,14 @@ func mgmtStats() ([]byte, error) {
 			COALESCE(SUM(cost),0), COALESCE(MAX(created_at),0)
 		FROM usage_records WHERE input_tokens + output_tokens > 0`).
 		Scan(&servedRequests, &totalTokens, &totalCost, &lastRequestAt)
+	// Token cache: phần khối lượng upstream KHÔNG tính vào input chưa-cache.
+	// Ô KPI thay "Request lỗ" (số lỗ vẫn ở thanh tỉ lệ của hero + bộ lọc
+	// unbilled trang Log) bằng chỉ số này — nó cho biết bao nhiêu prompt đã đi
+	// qua đường cache rẻ hơn, việc mà admin chủ động tối ưu được.
+	var cachedTokens int64
+	_ = app.db.SQL().QueryRow(`
+		SELECT COALESCE(SUM(cached_tokens + cache_creation_tokens + cache_read_tokens),0)
+		FROM usage_records WHERE input_tokens + output_tokens > 0`).Scan(&cachedTokens)
 	_ = app.db.SQL().QueryRow(`
 		SELECT COUNT(1) FROM usage_records WHERE billed = 1`).Scan(&billedRequests)
 	_ = app.db.SQL().QueryRow(`
@@ -1448,6 +1456,7 @@ func mgmtStats() ([]byte, error) {
 		"cost_quota_micro":    costQuota,
 		"cost_wallet_micro":   costWallet,
 		"cost_unbilled_micro": costUnbilled,
+		"cached_tokens":       cachedTokens,
 		"unbilled_reasons":    unbilledByReason,
 	})
 }
