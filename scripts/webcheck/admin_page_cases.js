@@ -673,7 +673,7 @@ const keyPageState = {
   // 0 token KHÔNG được hiện "Thành công" — lỗi Cậu bắt được.
   const zero = logOutcomeBadge({outcome: 'succeeded', error_code: 'no_tokens'});
   if (zero.includes('Thành công')) throw new Error('0/0 token vẫn báo Thành công');
-  if (!zero.includes('Không có token')) throw new Error('không nói rõ là không có token: ' + zero);
+  if (!zero.includes('Không token')) throw new Error('không nói rõ là không có token: ' + zero);
   // Thành công thật thì vẫn phải là Thành công.
   if (!logOutcomeBadge({outcome: 'succeeded'}).includes('Thành công')) {
     throw new Error('lượt thành công thật bị đổi nhãn');
@@ -696,10 +696,31 @@ const keyPageState = {
   const cell = errorCell('model_cooldown',
     'All credentials for model claude-opus-5 are cooling down (mở lại sau 2s)', 500);
   if (cell.includes('{"error"')) throw new Error('errorCell in JSON thô');
-  if (!cell.includes('Model đang nguội')) throw new Error('errorCell thiếu nhãn tiếng Việt');
-  if (!cell.includes('HTTP 500')) throw new Error('errorCell mất HTTP status');
+  if (!cell.includes('Đang nguội')) throw new Error('errorCell thiếu nhãn tiếng Việt');
+  if (!cell.includes('500')) throw new Error('errorCell mất HTTP status');
   if (/undefined|NaN/.test(cell)) throw new Error('errorCell render undefined/NaN');
-  checks.push('ô mã lỗi hiện nhãn + câu ngắn, không in JSON thô');
+  // Ô bảng phải là MỘT dòng: bản cũ in ba <div> xếp dọc nên mỗi hàng log cao gấp
+  // ba mà chữ vẫn bị cắt. Câu giải thích đầy đủ chuyển vào tooltip.
+  if ((cell.match(/<div/g) || []).length > 0) throw new Error('ô mã lỗi còn khối xếp dọc: ' + cell);
+  if (!cell.includes('title=')) throw new Error('ô mã lỗi mất câu giải thích ở tooltip');
+  if (!cell.includes('cooling down')) throw new Error('tooltip mất thân lỗi gốc');
+  checks.push('ô mã lỗi một dòng, nhãn ngắn, giải thích đầy đủ ở tooltip');
+
+  // Nhãn ngắn dùng cho ô bảng phải NGẮN THẬT — nhãn 20+ ký tự là thứ làm hàng
+  // xuống dòng ("Nhà cung cấp hết credit", "Không còn credential").
+  for (const code of Object.keys(ERROR_CODES)) {
+    const short = errorCodeShort(code);
+    if (!short) throw new Error('mã ' + code + ' không có nhãn ngắn');
+    if (short.length > 15) throw new Error('nhãn ô bảng của ' + code + ' quá dài (' + short.length + '): ' + short);
+    if (!errorCodeWhy(code, '')) throw new Error('mã ' + code + ' mất câu giải thích đầy đủ');
+  }
+  checks.push('mọi nhãn ô bảng ≤ 15 ký tự, câu đầy đủ vẫn còn (' + Object.keys(ERROR_CODES).length + ' mã)');
+
+  // Badge kết quả không được nối lý do vào: cột "Mã lỗi" ngay bên cạnh đã nói.
+  const failBadge = logOutcomeBadge({outcome: 'failed', error_code: 'upstream_credit'});
+  if (failBadge.includes('·')) throw new Error('badge còn nối lý do làm nó dài ra: ' + failBadge);
+  if (!failBadge.includes('title=')) throw new Error('badge mất tooltip giải thích');
+  checks.push('badge kết quả gọn một từ, lý do nằm ở cột mã lỗi');
 }
 
 /* ===== "CHƯA THU ĐƯỢC" LÀ MỘT Ô, MỘT CÂU =====
@@ -773,12 +794,17 @@ const keyPageState = {
     const html = await renderLogs();
     // Là một TRANG đầy đủ: có tiêu đề trang riêng, không phải một tab.
     for (const needle of ['page-title', 'Log request', 'lf-code', 'lf-unbilled',
-                          'Mã lỗi', 'Credential + Base URL']) {
+                          'Mã lỗi', '>Credential</']) {
       if (!html.includes(needle)) throw new Error('trang Log thiếu ' + JSON.stringify(needle));
     }
     // Dòng log phải mang credential + base_url + mã lỗi đã dịch.
     if (!html.includes('kiro.pix4k.com')) throw new Error('không hiện base URL');
-    if (!html.includes('Model đang nguội')) throw new Error('không dịch mã lỗi');
+    // Base URL bỏ scheme cho gọn, nhưng địa chỉ đầy đủ phải còn ở tooltip.
+    if (!html.includes('title="https://kiro.pix4k.com"')) throw new Error('base URL đầy đủ mất khỏi tooltip');
+    // Credential phải giữ TIỀN TỐ PROVIDER: "claude:apikey:******8020" nhận ra
+    // được nhà cung cấp; cắt còn phần băm trơ thì không ai biết là của ai.
+    if (!html.includes('claude:apikey:')) throw new Error('credential mất tiền tố provider');
+    if (!html.includes('Đang nguội')) throw new Error('không dịch mã lỗi');
     if (!html.includes('chưa thu được')) throw new Error('không đánh dấu lượt chưa thu tiền');
     if (/undefined|NaN/.test(html)) throw new Error('trang Log render undefined/NaN');
     checks.push('Log là trang riêng, đủ cột credential/base URL/mã lỗi (' + html.length + ' chars)');
@@ -846,7 +872,7 @@ const keyPageState = {
       throw new Error('credential từng lượt không bị che bớt');
     if (!html.includes('chuyển key')) throw new Error('lượt lỗi không nói sẽ chuyển key');
     if (!html.includes('thành công ở lượt này')) throw new Error('không làm nổi lượt thành công');
-    if (!html.includes('Upstream đang lỗi')) throw new Error('mã lỗi của lượt 1 chưa được dịch');
+    if (!html.includes('Upstream lỗi')) throw new Error('mã lỗi của lượt 1 chưa được dịch');
     if (!html.includes('336.')) throw new Error('token lượt thành công không hiện');
     if (!html.includes('32.1s')) throw new Error('thời lượng lượt thành công không hiện');
     if (/>(abandoned|in_flight|failed|succeeded)</.test(html))

@@ -207,7 +207,7 @@ checks.push('api calls carry the mount prefix');
   if (!quota.includes('Mua thêm gói')) throw new Error('không nói user nên làm gì');
 
   const cooldown = logResultCell(rowOf({error_code: 'model_cooldown', http_status: 500}));
-  if (!cooldown.includes('Model đang nghỉ')) throw new Error('không dịch mã model_cooldown');
+  if (!cooldown.includes('Đang nghỉ')) throw new Error('không dịch mã model_cooldown');
   if (cooldown === quota) throw new Error('hai nguyên nhân khác nhau ra cùng một ô');
 
   // Client ngắt giữa đường nhưng token đã dùng: phải nói rõ vẫn bị tính.
@@ -215,7 +215,7 @@ checks.push('api calls carry the mount prefix');
     outcome: 'canceled', error_code: 'client_canceled',
     input_tokens: 5000, output_tokens: 100,
   }));
-  if (!canceled.includes('Bị ngắt giữa đường')) throw new Error('không dịch mã client_canceled');
+  if (!canceled.includes('Bị ngắt')) throw new Error('không dịch mã client_canceled');
   if (!canceled.includes('vẫn được tính')) throw new Error('không nói token đã dùng vẫn bị tính');
 
   // 0 token: không được hiện là thành công.
@@ -227,6 +227,22 @@ checks.push('api calls carry the mount prefix');
     if (cell.includes('{"error"')) throw new Error('trang user in JSON thô của upstream');
   }
   checks.push('trang user nói rõ nguyên nhân từng lượt gọi, không in JSON thô');
+
+  // Ô kết quả phải là MỘT badge: bản cũ xếp bốn khối dọc nên hàng cao gấp bốn mà
+  // chữ vẫn ngắt giữa từ. Mọi câu giải thích chuyển vào tooltip.
+  for (const cell of [quota, cooldown, canceled, zero]) {
+    if ((cell.match(/<div/g) || []).length > 0) throw new Error('ô kết quả còn khối xếp dọc: ' + cell);
+    if (!cell.includes('title=')) throw new Error('ô kết quả mất câu giải thích ở tooltip: ' + cell);
+  }
+  // Nhãn ô bảng phải ngắn thật — nhãn 20 ký tự ("Bị ngắt giữa đường",
+  // "Nhà cung cấp không được phép") là thứ làm hàng xuống dòng.
+  for (const code of Object.keys(USER_ERROR_CODES)) {
+    const meta = USER_ERROR_CODES[code];
+    const short = meta.short || meta.label;
+    if (short.length > 16) throw new Error('nhãn ô bảng của ' + code + ' quá dài (' + short.length + '): ' + short);
+    if (!meta.why) throw new Error('mã ' + code + ' mất câu giải thích đầy đủ');
+  }
+  checks.push('nhãn ô kết quả ≤ 16 ký tự, giải thích đầy đủ ở tooltip (' + Object.keys(USER_ERROR_CODES).length + ' mã)');
 }
 
 /* ===== CHUỖI THỬ TÀI KHOẢN Ở TRANG USER =====

@@ -233,9 +233,13 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 		// Ưu tiên giá trị request_logs.upstream_account đã đọc từ DB: từ bản này
 		// AttachUsage ghi thẳng vào đó. usage_records chỉ là đường dự phòng cho
 		// hàng cũ (trước đây cột kia chỉ có giá trị ở 5/595 hàng).
-		ref := normalizeAccountRef(page[i].UpstreamAccount)
+		//
+		// GIỮ NGUYÊN dạng đầy đủ "provider:kind:hash". Đó là dạng CPA đặt id và
+		// cũng là dạng upstream_accounts.id lưu, nên cắt bớt vừa làm tra base_url
+		// trượt hết vừa làm cột credential mất tiền tố provider.
+		ref := strings.TrimSpace(page[i].UpstreamAccount)
 		if ref == "" {
-			ref = normalizeAccountRef(haveLegacy[page[i].RequestID])
+			ref = strings.TrimSpace(haveLegacy[page[i].RequestID])
 		}
 		page[i].UpstreamAccount = ref
 		if ref == "" || seen[ref] {
@@ -247,14 +251,11 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 	if len(refs) == 0 {
 		return nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(refs)), ",")
-	args := make([]any, 0, len(refs))
-	for _, ref := range refs {
-		args = append(args, ref)
-	}
+	// Đọc CẢ BẢNG catalog (chục hàng, không phải nghìn) rồi khớp trong bộ nhớ theo
+	// hai khoá: id đầy đủ và phần băm trơ. Hàng log cũ từng lưu dạng trơ, hàng mới
+	// lưu dạng đầy đủ — một câu IN theo một dạng thì luôn trượt một nửa.
 	rows, errQuery := r.db.sql.Query(
-		`SELECT id, COALESCE(base_url,'') FROM upstream_accounts WHERE id IN (`+placeholders+`)`,
-		args...)
+		`SELECT id, COALESCE(base_url,'') FROM upstream_accounts`)
 	if errQuery != nil {
 		return fmt.Errorf("query base urls: %w", errQuery)
 	}
@@ -266,22 +267,29 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 			return fmt.Errorf("scan base url: %w", errScan)
 		}
 		byID[id] = baseURL
+		if bare := bareAccountRef(id); bare != id {
+			byID[bare] = baseURL
+		}
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return fmt.Errorf("iterate base urls: %w", errRows)
 	}
 	for i := range page {
-		page[i].BaseURL = byID[page[i].UpstreamAccount]
+		ref := page[i].UpstreamAccount
+		if url, ok := byID[ref]; ok {
+			page[i].BaseURL = url
+			continue
+		}
+		page[i].BaseURL = byID[bareAccountRef(ref)]
 	}
 	return nil
 }
 
-// normalizeAccountRef reduces "provider:kind:id" to the bare id.
-func normalizeAccountRef(ref string) string {
+// bareAccountRef reduces "provider:kind:hash" to the bare hash, for matching
+// legacy rows that stored only that part. It is NEVER used for display: the
+// prefix is what tells an operator which provider served the call.
+func bareAccountRef(ref string) string {
 	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return ""
-	}
 	if parts := strings.Split(ref, ":"); len(parts) == 3 {
 		return parts[2]
 	}

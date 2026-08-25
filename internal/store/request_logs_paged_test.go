@@ -92,8 +92,11 @@ func TestListPagedFiltersAndMask(t *testing.T) {
 	}
 }
 
-// TestListPagedBaseURL: the base_url comes from the catalog via the correlated
-// usage_records row; full "provider:kind:id" refs normalize to the bare id.
+// TestListPagedBaseURL: base_url resolves from the catalog for BOTH stored forms —
+// full "provider:kind:id" (what AttachUsage writes now and what upstream_accounts.id
+// stores) and a bare legacy hash. The account value itself is NEVER trimmed:
+// cutting the prefix erased the provider from the credential column and broke
+// every base_url lookup at once.
 func TestListPagedBaseURL(t *testing.T) {
 	db := pagedTestDB(t)
 	seedLogRow(t, db, "r1", "keyA", "success", 1000)
@@ -103,20 +106,35 @@ func TestListPagedBaseURL(t *testing.T) {
 	}); errAccount != nil {
 		t.Fatalf("seed account: %v", errAccount)
 	}
+	if _, errExec := db.sql.Exec(`INSERT INTO request_logs
+		(request_id, key_id, mode, outcome, created_at)
+		VALUES ('r-bare', 'keyA', 'standard', 'succeeded', 2)`); errExec != nil {
+		t.Fatalf("seed legacy log: %v", errExec)
+	}
 	if _, errExec := db.sql.Exec(`INSERT INTO usage_records
 		(key_id, user_id, provider, model, upstream_account, status, request_id, created_at)
-		VALUES ('keyA', 'u1', 'claude', 'claude-fable-5', 'claude:oauth:auth-1', 'ok', 'r1', 1)`); errExec != nil {
+		VALUES ('keyA', 'u1', 'claude', 'claude-fable-5', 'claude:oauth:auth-1', 'ok', 'r1', 1),
+		       ('keyA', 'u1', 'claude', 'claude-fable-5', 'auth-1', 'ok', 'r-bare', 2)`); errExec != nil {
 		t.Fatalf("seed usage: %v", errExec)
 	}
 	logs, _, errList := db.RequestLogs().ListPaged(ListPagedInput{})
-	if errList != nil || len(logs) != 1 {
+	if errList != nil || len(logs) != 2 {
 		t.Fatalf("list: %v %d", errList, len(logs))
 	}
-	if logs[0].UpstreamAccount != "auth-1" {
-		t.Fatalf("account = %q, want auth-1", logs[0].UpstreamAccount)
+	byReq := map[string]PagedLog{}
+	for _, row := range logs {
+		byReq[row.RequestID] = row
 	}
-	if logs[0].BaseURL != "https://kiro.pix4k.com" {
-		t.Fatalf("base_url = %q", logs[0].BaseURL)
+	full := byReq["r1"]
+	if full.UpstreamAccount != "claude:oauth:auth-1" {
+		t.Errorf("id day du bi cat mat tien to: %q", full.UpstreamAccount)
+	}
+	if full.BaseURL != "https://kiro.pix4k.com" {
+		t.Errorf("base_url tu id day du = %q", full.BaseURL)
+	}
+	bare := byReq["r-bare"]
+	if bare.BaseURL != "https://kiro.pix4k.com" {
+		t.Errorf("base_url tu id tro = %q", bare.BaseURL)
 	}
 }
 
