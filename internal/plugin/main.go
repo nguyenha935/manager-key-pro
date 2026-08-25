@@ -303,13 +303,14 @@ func handleRegister(payload []byte) ([]byte, error) {
 		"schema_version": 1,
 		"metadata":       meta,
 		"capabilities": map[string]any{
-			"frontend_auth_provider":    true,
-			"scheduler":                 true,
-			"request_interceptor":       true,
-			"response_interceptor":      true,
-			"usage_plugin":              true,
-			"request_lifecycle_plugin":  true,
-			"management_api":            true,
+			"frontend_auth_provider":      true,
+			"scheduler":                   true,
+			"request_interceptor":         true,
+			"response_interceptor":        true,
+			"response_stream_interceptor": true,
+			"usage_plugin":                true,
+			"request_lifecycle_plugin":    true,
+			"management_api":              true,
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)
