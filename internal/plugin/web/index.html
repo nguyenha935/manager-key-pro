@@ -2358,6 +2358,26 @@ function priceCell(v){
   return (v / 1e6).toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 // Nhãn credential CPA: id dài, nên hiện phần đuôi có nghĩa + nhà cung cấp.
+let _credLabels = {};
+/* Đặt tên gọi cho credential CPA: tên này hiện làm dòng chính ở cột Credential
+ * của trang Log — băm id của CPA không ai đọc được để biết là key nào. */
+function editCredLabel(id, current){
+  showModal(modalHead('Tên gọi credential')
+    + '<div class="modal-body">'
+      + '<div class="form-group"><label>Credential</label><div class="mono" style="font-size:12px">'+esc(maskAuthID(id))+'</div></div>'
+      + '<div class="form-group"><label>Tên gọi (bỏ trống để xoá)</label>'
+        + '<input id="cl-name" placeholder="vd: Kiro chính · Gorouter dự phòng" value="'+esc(current||'')+'"></div>'
+      + '<p class="note">Tên chỉ để hiển thị — không đụng vào api-key thật của nhà cung cấp.</p>'
+    + '</div>'
+    + '<div class="modal-foot"><button class="btn btn-secondary" onclick="closeModal()">Bỏ</button>'
+      + '<button class="btn btn-primary" onclick="saveCredLabel(\''+esc(id)+'\')">Lưu</button></div>', true);
+}
+async function saveCredLabel(id){
+  try {
+    await apiPost('/upstream/labels', {labels: {[id]: $('#cl-name').value.trim()}});
+    toast('Đã lưu tên gọi'); closeModal(); navigate('pricing');
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
 function upstreamLabel(a){
   const id = a.id || '';
   const tail = id.length > 30 ? '…' + id.slice(-24) : id;
@@ -2365,12 +2385,14 @@ function upstreamLabel(a){
 }
 
 async function renderPricing(){
-  const [eff, fx, mults, cpa] = await Promise.all([
+  const [eff, fx, mults, cpa, labels] = await Promise.all([
     apiGet('/pricing/effective?q=' + encodeURIComponent(priceBrowse.q)),
     apiGet('/fx'),
     apiGet('/pricing/multipliers'),
     apiGet('/cpa/auths').catch(() => null),
+    apiGet('/upstream/labels').catch(() => null),
   ]);
+  _credLabels = (labels && labels.labels) || {};
   let rows = eff.rows || [];
   if (priceBrowse.onlyUnpriced) rows = rows.filter(r => r.origin === 'unpriced');
   const multipliers = mults.multipliers || [];
@@ -2511,7 +2533,7 @@ async function renderPricing(){
         + '<div class="head-tools"><button class="btn btn-secondary btn-sm" onclick="syncCPAAuths()">↻ Quét lại CPA</button></div>'
       + '</div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>Credential</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th></tr></thead>'
+        + '<thead><tr><th>Credential</th><th>Tên gọi (hiện trong Log)</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th><th class="col-act"></th></tr></thead>'
         + '<tbody>'+(authRows || '<tr><td colspan="5" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>'
@@ -2859,6 +2881,14 @@ function logPage(delta){
  * sang lượt kế. ↻ là CPA đang chuyển key, → là lượt nhận nhiệm vụ thành công
  * (dòng được tô nổi), ✕ là hết lượt vẫn thất bại. Lỗi của từng lượt thuộc về
  * CHÍNH lượt đó — tách tầng Q28 bảo đảm ở store; đây là chỗ admin nhìn thấy. */
+/* Thời lượng lượt gọi: <10s hiện ms, từ 10s hiện giây (một dấu thập phân).
+ * Bản đầu định nghĩa nằm trong vùng code đã bị thay thế khi chuyển chuỗi sang
+ * modal — modal mở là văng "attemptDur is not defined". Giờ là hàm tự do. */
+function attemptDur(ms){
+  ms = Number(ms) || 0;
+  if (!ms) return '';
+  return ms >= 10000 ? (Math.round(ms / 100) / 10) + 's' : fmtInt(ms) + 'ms';
+}
 function attemptChainRows(attempts){
   const f = (o, snake, pascal) => (o && o[snake] !== undefined ? o[snake] : o[pascal]);
   return attempts.map((a, i) => {
@@ -2923,12 +2953,7 @@ function logRow(l, attempts){
       + (l.billed === false && (l.input_tokens||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
       + '</td>'
-    + '<td style="max-width:260px"><div class="acct-cell">'
-      + '<span title="'+esc(l.upstream_account||'')+'">'
-        + (l.upstream_account ? esc(maskAuthID(l.upstream_account)) : '<span class="muted">—</span>') + '</span>'
-      + '<span class="acct-label" title="'+esc(l.base_url||'')+'">'
-        + (l.base_url ? esc(shortURL(l.base_url)) : '—') + '</span>'
-    + '</div></td>'
+    + credCell(l)
     + '<td><div class="acct-cell">'
       + logOutcomeBadge(l)
       + (l.error_code || l.error_message || l.upstream_status
@@ -2938,6 +2963,28 @@ function logRow(l, attempts){
     + '</div></td>'
     + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
   + '</tr>';
+}
+/* Ô Credential: nói bằng từ vựng của người vận hành.
+ *
+ * Id của CPA ("claude:apikey:47615d85c637") là BĂM của api-key user đã add vào
+ * config.yaml — không ai đọc được băm để biết đó là key nào. Admin đặt tên cho
+ * từng credential ở trang Bảng giá ("Kiro chính", "Gorouter dự phòng"…), tên đó
+ * là dòng chính của ô. Chưa đặt tên thì hiện host của base-url + đuôi băm, vẫn
+ * đủ phân biệt hai key cùng một nhà cung cấp.
+ */
+function credCell(l){
+  const acct = l.upstream_account || '';
+  if (!acct) return '<span class="muted">—</span>';
+  const label = l.credential_label || '';
+  const head = label
+    || (l.base_url ? shortURL(l.base_url) : maskAuthID(acct));
+  const sub = label
+    ? (l.base_url ? shortURL(l.base_url) : '')
+    : (l.base_url ? maskAuthID(acct).split(':').pop() : '');
+  return '<div class="acct-cell">'
+    + '<span title="'+esc(maskAuthID(acct))+'"'+(label?' style="font-weight:600"':'')+'>'+esc(head)+'</span>'
+    + (sub && sub !== head ? '<span class="acct-label">'+esc(sub)+'</span>' : '')
+  + '</div>';
 }
 /* Trang Log — mục riêng trên header.
  *
