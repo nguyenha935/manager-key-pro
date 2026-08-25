@@ -386,13 +386,41 @@ func analyticsLabel(group, key string) (string, string) {
 		}
 		return username, shortID(key)
 	case "provider_key":
+		// Gọi tên credential đúng như cột Credential của trang Log: tên admin đặt
+		// → dạng key thật "sk******<2 ký tự cuối api-key>" → host. Băm id của CPA
+		// chỉ còn ở dòng phụ, vì không ai đối chiếu băm với config.yaml được.
 		var provider, baseURL string
-		if errRow := app.db.SQL().QueryRow(`
+		_ = app.db.SQL().QueryRow(`
 			SELECT provider, COALESCE(base_url,'') FROM upstream_accounts WHERE id = ? LIMIT 1`, key).
-			Scan(&provider, &baseURL); errRow == nil {
-			return key, strings.TrimSpace(provider + " " + baseURL)
+			Scan(&provider, &baseURL)
+		label := app.db.Settings().Get(upstreamLabelSettingPrefix + key)
+		tail := app.db.Settings().Get(upstreamTailSettingPrefix + key)
+		keyForm := ""
+		if tail != "" {
+			keyForm = "sk******" + tail
 		}
-		return key, ""
+		host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(baseURL, "https://"), "http://"), "/")
+		main := label
+		if main == "" {
+			main = keyForm
+		}
+		if main == "" {
+			main = host
+		}
+		if main == "" {
+			main = shortID(key)
+		}
+		subParts := make([]string, 0, 3)
+		if keyForm != "" && keyForm != main {
+			subParts = append(subParts, keyForm)
+		}
+		if host != "" && host != main {
+			subParts = append(subParts, host)
+		}
+		if provider != "" {
+			subParts = append(subParts, provider)
+		}
+		return main, strings.Join(subParts, " · ")
 	default:
 		return key, ""
 	}
