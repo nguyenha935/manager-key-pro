@@ -213,6 +213,10 @@ func handleMethod(method string, payload []byte) ([]byte, error) {
 		return handleUsage(payload)
 	case "request.complete":
 		return handleComplete(payload)
+	case "response.intercept_after":
+		return handleResponseAfter(payload)
+	case "response.intercept_stream_chunk":
+		return handleStreamChunk(payload)
 	default:
 		return errorEnvelope("unknown_method", "unknown method: "+method), nil
 	}
@@ -299,12 +303,13 @@ func handleRegister(payload []byte) ([]byte, error) {
 		"schema_version": 1,
 		"metadata":       meta,
 		"capabilities": map[string]any{
-			"frontend_auth_provider":   true,
-			"scheduler":                true,
-			"request_interceptor":      true,
-			"usage_plugin":             true,
-			"request_lifecycle_plugin": true,
-			"management_api":           true,
+			"frontend_auth_provider":    true,
+			"scheduler":                 true,
+			"request_interceptor":       true,
+			"response_interceptor":      true,
+			"usage_plugin":              true,
+			"request_lifecycle_plugin":  true,
+			"management_api":            true,
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)

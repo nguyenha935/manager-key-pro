@@ -270,6 +270,59 @@ const (
 	metaSelectedAuthIndex = "selected_auth_index"
 )
 
+// handleResponseAfter captures the COMPLETE non-streaming response body for the
+// log's "out" side. CPA only fires it when a ResponseInterceptor capability is
+// registered — before Q32 no plugin ever declared one, so request_logs.response_body
+// sat empty on every row while request_context filled up ("chế độ full mà chỉ thấy in").
+//
+// The hook must stay read-only: an empty StreamChunkInterceptResponse/ResponseInterceptResponse
+// means "no modification", which is exactly what a logger wants to return.
+func handleResponseAfter(payload []byte) ([]byte, error) {
+	if app == nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	var req interceptRequest // RequestID + Body; field names match pluginapi types
+	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	if req.RequestID == "" {
+		return okEnvelopeJSON(`{}`)
+	}
+	excerpt := logging.CappedBody(string(req.Body))
+	if excerpt != "" {
+		if errSet := app.db.RequestLogs().SetResponseBody(req.RequestID, excerpt); errSet != nil {
+			log.Printf("[mkp] set response body: %v", errSet)
+		}
+	}
+	return okEnvelopeJSON(`{}`)
+}
+
+// handleStreamChunk reassembles a streaming response from its chunks. The first
+// call has ChunkIndex < 0 (header-init, empty body); every payload chunk after
+// that carries one SSE frame. Appending capped keeps the row bounded no matter
+// how long the stream runs.
+func handleStreamChunk(payload []byte) ([]byte, error) {
+	if app == nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	var req struct {
+		RequestID  string `json:"RequestID"`
+		ChunkIndex int    `json:"ChunkIndex"`
+		Body       []byte `json:"Body"`
+	}
+	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
+		return okEnvelopeJSON(`{}`)
+	}
+	if req.RequestID == "" || req.ChunkIndex < 0 || len(req.Body) == 0 {
+		return okEnvelopeJSON(`{}`)
+	}
+	excerpt := logging.CappedBody(string(req.Body))
+	if errAppend := app.db.RequestLogs().AppendResponseBody(req.RequestID, excerpt); errAppend != nil {
+		log.Printf("[mkp] append response body: %v", errAppend)
+	}
+	return okEnvelopeJSON(`{}`)
+}
+
 // handleInterceptAfter records one upstream attempt.
 //
 // This hook fires once per (credential x upstream-model) attempt and carries a

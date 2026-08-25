@@ -265,6 +265,47 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 	return nil
 }
 
+// SetResponseBody stores the captured response body of a finished call.
+// Full mode only — the column exists for it and the purge job blanks it.
+func (r *RequestLogsRepo) SetResponseBody(requestID, body string) error {
+	if requestID == "" || body == "" {
+		return nil
+	}
+	_, errExec := r.db.sql.Exec(`
+		UPDATE request_logs SET response_body = ? WHERE request_id = ?`,
+		body, requestID)
+	if errExec != nil {
+		return fmt.Errorf("set response body: %w", errExec)
+	}
+	return nil
+}
+
+// responseBodyCap bounds the reassembled streaming body per row. It matches the
+// capture ceiling used elsewhere; the SQL substr keeps a burst of chunks from
+// overshooting it between appends.
+const responseBodyCap = 64 * 1024
+
+// AppendResponseBody reassembles a streamed response from its intercepted
+// chunks, in arrival order. Streaming responses are line-oriented SSE frames,
+// so newline-joining keeps them readable in the detail view.
+func (r *RequestLogsRepo) AppendResponseBody(requestID, chunk string) error {
+	if requestID == "" || chunk == "" {
+		return nil
+	}
+	_, errExec := r.db.sql.Exec(`
+		UPDATE request_logs SET response_body =
+			substr(
+				COALESCE(response_body,'')
+				|| CASE WHEN COALESCE(response_body,'') = '' THEN '' ELSE char(10) END
+				|| ?, 1, ?)
+		WHERE request_id = ?`,
+		chunk, responseBodyCap, requestID)
+	if errExec != nil {
+		return fmt.Errorf("append response body: %w", errExec)
+	}
+	return nil
+}
+
 // SetReserved records what admission held, for the per-key view.
 func (r *RequestLogsRepo) SetReserved(requestID string, reserved int64, packageID string) error {
 	if requestID == "" {

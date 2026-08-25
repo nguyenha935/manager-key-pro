@@ -233,24 +233,25 @@ button.kpi .kpi-value{color:var(--text-primary)}
  * hẹp. KHÔNG đè display lên .section-head — lớp đó là cột. */
 .head-row{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
 /* Chuỗi retry trên trang Log: hàng con ẩn dưới mỗi request, mở bằng nút đếm lượt. */
-.chain-toggle{border:1px solid var(--border-color);background:transparent;border-radius:999px;padding:1px 8px;font:600 10.5px var(--font-body);color:var(--text-secondary);cursor:pointer}
-.chain-toggle:hover{color:var(--text-primary);border-color:var(--border-hover)}
-.chain-row td{border-top-style:dashed;padding-top:4px;padding-bottom:4px;background:var(--bg-quinary)}
+.chain-toggle{border:1px solid var(--border-color);background:transparent;border-radius:999px;padding:1px 8px;font:600 10.5px var(--font-body);color:var(--text-secondary);cursor:pointer;white-space:nowrap;width:-moz-fit-content;width:fit-content;margin-top:2px}
+.chain-toggle:hover{color:var(--primary-color);border-color:var(--primary-color)}
 .chain-cell{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 /* Ô mã lỗi: một dòng, không bao giờ xuống hàng. Câu đầy đủ ở tooltip. */
-.err-cell{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.err-cell{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;margin-top:2px;color:var(--text-secondary)}
 .err-http{font:600 10px var(--font-mono);color:var(--text-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:0 4px;flex-shrink:0}
 /* Badge trong bảng không được co lại rồi ngắt chữ giữa từ. */
 td .badge{white-space:nowrap;flex-shrink:0}
 /* Cột credential: id đầy đủ "provider:kind:hash" cần chỗ, và Base URL nằm dòng
  * dưới nó — hai dòng CÓ CHỦ Ý, mỗi dòng tự cắt bằng ellipsis chứ không wrap. */
-.acct-cell{display:flex;flex-direction:column;gap:1px;min-width:0}
+.acct-cell{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
 .acct-cell > span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--font-mono)}
 .acct-cell .acct-label{color:var(--text-quaternary);font-size:10px;letter-spacing:.03em}
 .chain-arrow{font-weight:700;color:var(--warning-color)}
 .chain-arrow-ok{color:var(--success-color)}
 .chain-arrow-dead{color:var(--error-color)}
 .chain-final td{background:color-mix(in srgb,var(--success-color) 7%,transparent)}
+/* Mã lỗi hiển thị trong badge: chữ nhỏ, cùng màu, không lấn át nhãn. */
+.badge-code{font-weight:400;font-size:9.5px;color:inherit;opacity:.75;margin-left:3px}
 .head-row>.section-head{flex:1 1 320px;min-width:0}
 .head-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .head-tools input,.head-tools select{width:auto;min-width:150px}
@@ -2766,7 +2767,9 @@ function logOutcomeBadge(l){
     return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
   }
   if (o === 'canceled'){
-    return '<span class="badge"' + attr + '>Client ngắt</span>';
+    // Không còn cột "Mã lỗi" riêng nên badge phải tự nêu mã, kèm câu giải thích
+    // ở tooltip. Mã là enum ổn định của plugin, tra cứu được về nguyên nhân gốc.
+    return '<span class="badge"' + attr + '>Client ngắt <span class="badge-code">client_canceled</span></span>';
   }
   if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
@@ -2852,27 +2855,21 @@ function logPage(delta){
   logState.page = next;
   navigate('logs');
 }
-/* Một hàng chính = một REQUEST. Nếu CPA đã retry qua nhiều credential, bên dưới
- * là các hàng con (chain-row): mỗi lượt gọi một hàng, mang credential và mã lỗi
- * của CHÍNH lượt đó, nối nhau bằng mũi tên đến lượt thành công. Lỗi của lượt
- * trước không bao giờ dán lên lượt sau hay lên hàng request — tách tầng Q28 bảo
- * đảm ở store; đây là chỗ admin nhìn thấy điều đó. */
-function attemptDur(ms){
-  ms = Number(ms)||0;
-  if (!ms) return '';
-  return ms >= 10000 ? (Math.round(ms/100)/10) + 's' : fmtInt(ms) + 'ms';
-}
-function attemptChainRows(attempts, reqID){
-  if (!Array.isArray(attempts) || attempts.length < 2) return '';
+/* Mỗi lượt gọi trong chuỗi retry: một dòng trong modal chi tiết, mũi tên nối
+ * sang lượt kế. ↻ là CPA đang chuyển key, → là lượt nhận nhiệm vụ thành công
+ * (dòng được tô nổi), ✕ là hết lượt vẫn thất bại. Lỗi của từng lượt thuộc về
+ * CHÍNH lượt đó — tách tầng Q28 bảo đảm ở store; đây là chỗ admin nhìn thấy. */
+function attemptChainRows(attempts){
   const f = (o, snake, pascal) => (o && o[snake] !== undefined ? o[snake] : o[pascal]);
   return attempts.map((a, i) => {
     const outcome = String(f(a,'outcome','Outcome') || '');
     const tokens = f(a,'total_tokens','TotalTokens') || 0;
     const last = i === attempts.length - 1;
-    let arrow = '', tone = '', verb = '', verbTip = '';
+    let arrow = '', tone = '', verb = '', tip = '';
     if (!last){
       arrow = '<span class="chain-arrow" title="lượt này lỗi — CPA thử credential khác">\u21bb</span>';
       tone = 'warn'; verb = 'chuyển key';
+      tip = 'Lượt này lỗi nên hệ thống tự chuyển sang credential khác.';
     } else if (outcome === 'failed'){
       arrow = '<span class="chain-arrow chain-arrow-dead" title="hết lượt — vẫn thất bại">\u2715</span>';
       tone = 'error'; verb = 'vẫn thất bại';
@@ -2881,13 +2878,9 @@ function attemptChainRows(attempts, reqID){
       tone = 'success'; verb = 'thành công ở lượt này';
     } else if (outcome === 'succeeded'){
       tone = 'warn'; verb = 'không có token';
-    } else if (outcome === 'in_flight'){
-      tone = ''; verb = 'đang xử lý';
     } else if (outcome === 'abandoned'){
-      // Lượt đã gọi nhưng CPA không publish usage nào — janitor đóng sau 15 phút.
-      tone = 'warn'; verb = 'không phản hồi'; verbTip = 'Lượt này không nhận được phản hồi từ nhà cung cấp.';
-    } else if (outcome === 'succeeded'){
-      tone = 'warn'; verb = 'không có token'; verbTip = 'Upstream trả về mà không sinh token nào.';
+      tone = 'warn'; verb = 'không phản hồi';
+      tip = 'Lượt này không nhận được phản hồi từ nhà cung cấp.';
     } else if (outcome === 'in_flight'){
       tone = ''; verb = 'đang xử lý';
     } else {
@@ -2897,50 +2890,34 @@ function attemptChainRows(attempts, reqID){
     const durMs = f(a,'duration_ms','DurationMs') || 0;
     const cost = f(a,'cost','Cost') || 0;
     const hasErr = f(a,'error_code','ErrorCode') || f(a,'error_message','ErrorMessage') || f(a,'http_status','HTTPStatus');
-    return '<tr class="chain-row" style="display:none"><td></td>'
-      + '<td colspan="9" style="padding-left:38px">'
-        + '<div class="chain-cell">'
-          + '<span class="mono" style="color:var(--text-quaternary);font-size:10.5px">#' + fmtInt(f(a,'attempt_no','AttemptNo')) + '</span>'
-          + arrow
-          + '<span class="badge badge-' + tone + '"'
-            + (verbTip ? ' title="' + esc(verbTip) + '"' : '') + '>' + esc(verb) + '</span>'
-          + '<span class="ellip mono" style="max-width:200px;font-size:11px" title="'+esc(acct)+'">'
-            + esc(acct ? maskAuthID(acct) : '—') + '</span>'
-          + (durMs ? '<span class="mono muted" style="font-size:11px">' + attemptDur(durMs) + '</span>' : '')
-          + (tokens ? '<span class="mono muted" style="font-size:11px">' + fmtInt(tokens) + ' token</span>' : '')
-          + (cost ? '<span class="mono muted" style="font-size:11px">' + fmtMicro(cost) + '</span>' : '')
-          + (hasErr ? errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
-              f(a,'http_status','HTTPStatus')) : '')
-        + '</div>'
-      + '</td>'
-      + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + reqID + '\',0)">Chi tiết</button></td>'
+    return '<tr>'
+      + '<td class="mono" style="color:var(--text-quaternary)">#' + fmtInt(f(a,'attempt_no','AttemptNo')) + '</td>'
+      + '<td style="width:26px;text-align:center">' + arrow + '</td>'
+      + '<td><div class="acct-cell">'
+        + '<span>' + esc(acct ? maskAuthID(acct) : '—') + '</span>'
+        + '<span class="badge badge-' + tone + '"'
+          + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(verb) + '</span>'
+      + '</div></td>'
+      + '<td class="mono" style="font-size:11.5px">' + esc(f(a,'model','Model')||'') + '</td>'
+      + '<td class="mono">' + fmtInt(f(a,'input_tokens','InputTokens')) + ' / ' + fmtInt(f(a,'output_tokens','OutputTokens')) + '</td>'
+      + '<td class="num">' + fmtMicro(cost) + '</td>'
+      + '<td class="mono muted">' + (attemptDur(durMs) || '—') + '</td>'
+      + '<td>' + (hasErr ? errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
+          f(a,'http_status','HTTPStatus')) : '<span class="muted">—</span>') + '</td>'
     + '</tr>';
   }).join('');
-}
-function toggleChain(btn){
-  const row = btn.closest('tr');
-  let n = row.nextElementSibling, show = null;
-  while (n && n.classList.contains('chain-row')){
-    if (show === null) show = n.style.display === 'none';
-    n.style.display = show ? '' : 'none';
-    n = n.nextElementSibling;
-  }
-  if (show !== null) btn.textContent = show
-    ? btn.textContent.replace('\u25b8', '\u25be')
-    : btn.textContent.replace('\u25be', '\u25b8');
 }
 function logRow(l, attempts){
   attempts = Array.isArray(attempts) ? attempts : [];
   const retried = attempts.length > 1;
   return '<tr>'
     + '<td class="mono muted" style="font-size:11.5px">' + fmtShortDate(l.created_at) + '</td>'
-    + '<td>' + logModeBadge(l.mode) + '</td>'
-    + '<td class="mono" style="font-size:11px">' + esc(l.key_masked || l.key_id || '—') + '</td>'
+    + '<td><div class="acct-cell">'
+      + '<span title="'+esc(l.key_masked || l.key_id || '')+'">' + esc(l.key_name || l.key_masked || l.key_id || '—') + '</span>'
+      + (l.key_name ? '<span class="acct-label">' + esc(l.key_masked || '') + '</span>' : '')
+    + '</div></td>'
     + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
-      + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '')
-      + (retried ? '<div style="margin-top:3px"><button class="chain-toggle" onclick="toggleChain(this)">'
-          + fmtInt(attempts.length) + ' lượt gọi \u25b8</button></div>' : '')
-      + '</td>'
+      + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(l.input_tokens||0) + ' / ' + fmtInt(l.output_tokens||0) + '</td>'
     + '<td class="num">' + fmtMicro(l.cost||0)
       + (l.billed === false && (l.input_tokens||l.output_tokens)
@@ -2952,12 +2929,15 @@ function logRow(l, attempts){
       + '<span class="acct-label" title="'+esc(l.base_url||'')+'">'
         + (l.base_url ? esc(shortURL(l.base_url)) : '—') + '</span>'
     + '</div></td>'
-    + '<td>' + logOutcomeBadge(l) + '</td>'
-    + '<td>' + (l.error_code || l.error_message || l.upstream_status
-        ? errorCell(l.error_code, l.error_message, l.upstream_status)
-        : '<span class="muted">—</span>') + '</td>'
+    + '<td><div class="acct-cell">'
+      + logOutcomeBadge(l)
+      + (l.error_code || l.error_message || l.upstream_status
+          ? errorCell(l.error_code, l.error_message, l.upstream_status) : '')
+      + (retried ? '<button class="chain-toggle" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',0)">'
+          + fmtInt(attempts.length) + ' lượt gọi</button>' : '')
+    + '</div></td>'
     + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
-  + '</tr>' + attemptChainRows(attempts, esc(l.request_id||''));
+  + '</tr>';
 }
 /* Trang Log — mục riêng trên header.
  *
@@ -3040,9 +3020,9 @@ async function sysLogs(){
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
-    + '<th class="num">Chi phí</th><th>Credential</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead>'
-    + '<tbody>' + (rows || '<tr><td colspan="10" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
+    + '<thead><tr><th>Thời gian</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
+    + '<th class="num">Chi phí</th><th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead>'
+    + '<tbody>' + (rows || '<tr><td colspan="8" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
     + '</table></div></div>'
     + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
       + '<span class="muted" style="font-size:12px">Tổng ' + fmtInt(total) + ' dòng · trang ' + fmtInt(logState.page) + '/' + fmtInt(pages) + '</span>'

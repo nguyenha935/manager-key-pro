@@ -31,9 +31,12 @@ type ListPagedInput struct {
 
 // PagedLog is one row of the paged log view plus the server-computed display
 // fields. KeyMasked and BaseURL are joined/computed here so no UI ever glues
-// key parts or account metadata together itself (design §R11).
+// key parts or account metadata together itself (design §R11). KeyName is the
+// human name the operator gave the key — the log must speak in the operator's
+// vocabulary, not in generated ids.
 type PagedLog struct {
 	RequestLog
+	KeyName   string
 	KeyMasked string
 	BaseURL   string
 }
@@ -168,6 +171,7 @@ const pagedLogColumns = `l.id, COALESCE(l.request_id,''), COALESCE(l.trace_id,''
 	COALESCE(l.upstream_account,''),
 	COALESCE(l.client_ip,''), COALESCE(l.request_context,''), COALESCE(l.response_body,''),
 	COALESCE(l.started_at,0), COALESCE(l.completed_at,0), COALESCE(l.purge_after,0), l.created_at,
+	COALESCE(NULLIF(k.name,''),'—'),
 	CASE WHEN k.last4 IS NOT NULL AND k.last4 <> ''
 		THEN COALESCE(k.prefix,'') || '******' || k.last4
 		ELSE COALESCE(k.prefix,'') END`
@@ -186,7 +190,7 @@ func scanPagedLog(row interface{ Scan(...any) error }, out *PagedLog) error {
 		&out.KeyPackageID, &out.Alias, &out.FallbackFrom, &out.UpstreamAccount,
 		&out.ClientIP, &out.RequestExcerpt, &out.ResponseExcerpt,
 		&out.StartedAt, &out.CompletedAt, &out.PurgeAfter, &out.CreatedAt,
-		&out.KeyMasked)
+		&out.KeyName, &out.KeyMasked)
 }
 
 // attachBaseURLs resolves each row's upstream account to its catalog base_url.
