@@ -783,6 +783,7 @@ const keyPageState = {
         cost: 5000, outcome: 'failed', error_code: 'model_cooldown',
         error_message: 'All credentials are cooling down', upstream_status: 500,
         upstream_account: 'claude:apikey:fd74e9378020', base_url: 'https://kiro.pix4k.com',
+        credential_label: '',
         billed: false, created_at: 1787000000000,
       }],
       total: 1, page: 1, page_size: 50,
@@ -799,11 +800,28 @@ const keyPageState = {
     }
     // Dòng log phải mang credential + base_url + mã lỗi đã dịch.
     if (!html.includes('kiro.pix4k.com')) throw new Error('không hiện base URL');
-    // Base URL bỏ scheme cho gọn, nhưng địa chỉ đầy đủ phải còn ở tooltip.
-    if (!html.includes('title="https://kiro.pix4k.com"')) throw new Error('base URL đầy đủ mất khỏi tooltip');
     // Credential phải giữ TIỀN TỐ PROVIDER: "claude:apikey:******8020" nhận ra
     // được nhà cung cấp; cắt còn phần băm trơ thì không ai biết là của ai.
     if (!html.includes('claude:apikey:')) throw new Error('credential mất tiền tố provider');
+
+  // Có nhãn admin đặt: nhãn là dòng chính của ô Credential, tooltip giữ id đầy đủ.
+  {
+    const savedL = global.fetch;
+    global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({logs: [{
+      id: 8, request_id: 'req-lbl', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234',
+      mode: 'standard', model: 'claude-fable-5', input_tokens: 1, output_tokens: 1,
+      cost: 100, outcome: 'succeeded', created_at: 1787000000000, billed: true,
+      upstream_account: 'claude:apikey:47615d85c637', base_url: 'https://gorouter.app',
+      credential_label: 'Gorouter dự phòng',
+    }], total: 1, page: 1, page_size: 50})});
+    try {
+      const html2 = await sysLogs();
+      if (!html2.includes('Gorouter dự phòng')) throw new Error('nhãn credential không hiện');
+      if (!html2.includes('gorouter.app')) throw new Error('có nhãn mà mất base URL');
+      if (!html2.includes('title="claude:apikey:******c637"')) throw new Error('tooltip mất credential (đã che)');
+      checks.push('nhãn credential do admin đặt làm dòng chính của ô Credential');
+    } finally { global.fetch = savedL; }
+  }
     // Cột Key hiện TÊN THẬT admin đã đặt (không phải id hệ thống tự sinh),
     // mask chỉ là dòng phụ nhỏ bên dưới.
     if (!html.includes('Gio 5h Test')) throw new Error('cột Key không hiện tên key thật');

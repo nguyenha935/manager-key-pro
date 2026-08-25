@@ -310,6 +310,10 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtReferralReport()
 
 	// ---- Logs & audit ----
+	case method == "GET" && path == "/upstream/labels":
+		return mgmtUpstreamLabels()
+	case method == "POST" && path == "/upstream/labels":
+		return mgmtSetUpstreamLabels(req.Body)
 	case method == "GET" && path == "/logs":
 		return mgmtListLogs(req)
 	case method == "GET" && path == "/logs/attempts":
@@ -1795,6 +1799,56 @@ func mgmtReferralReport() ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{"report": out})
 }
 
+
+
+// upstreamLabelSettingPrefix namespaces the operator's display names for CPA
+// credentials in the settings table. The id is the full "provider:kind:hash"
+// CPA mints — opaque to humans, which is exactly why the label exists.
+const upstreamLabelSettingPrefix = "upstream_label."
+
+func mgmtUpstreamLabels() ([]byte, error) {
+	rows, errQuery := app.db.SQL().Query(
+		`SELECT key, value FROM settings WHERE key LIKE ?`, upstreamLabelSettingPrefix+"%")
+	if errQuery != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
+	}
+	defer func() { _ = rows.Close() }()
+	labels := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if errScan := rows.Scan(&k, &v); errScan == nil && v != "" {
+			labels[strings.TrimPrefix(k, upstreamLabelSettingPrefix)] = v
+		}
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"labels": labels})
+}
+
+// mgmtSetUpstreamLabels stores operator-chosen names for CPA credentials.
+// Empty value removes the label. Values are plain display text: they never go
+// near the api-key itself, which the plugin does not store.
+func mgmtSetUpstreamLabels(body []byte) ([]byte, error) {
+	var in struct {
+		Labels map[string]string `json:"labels"`
+	}
+	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil || len(in.Labels) == 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	for id, label := range in.Labels {
+		label = strings.TrimSpace(label)
+		key := upstreamLabelSettingPrefix + strings.TrimSpace(id)
+		var errSet error
+		if label == "" {
+			_, errSet = app.db.SQL().Exec(`DELETE FROM settings WHERE key = ?`, key)
+		} else {
+			errSet = app.db.Settings().Set(key, label)
+		}
+		if errSet != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
+		}
+	}
+	return mgmtJSON(http.StatusOK, map[string]any{"ok": true})
+}
+
 // ---- Logs & audit handlers ----
 
 func mgmtListLogs(req managementRequest) ([]byte, error) {
@@ -1869,6 +1923,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 		Provider        string `json:"provider"`
 		UpstreamAccount string `json:"upstream_account"`
 		BaseURL         string `json:"base_url"`
+		CredentialLabel string `json:"credential_label"`
 		LatencyMs       int64  `json:"latency_ms"`
 		TTFTMs          int64  `json:"ttft_ms"`
 		KeyPackageID    string `json:"key_package_id"`
@@ -1915,7 +1970,8 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 			HTTPStatus: lg.HTTPStatus, ErrorType: lg.ErrorType, ErrorCode: lg.ErrorCode,
 			ErrorMessage: lg.ErrorMessage, Billed: billedByRequest[lg.RequestID],
 			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
-			BaseURL: lg.BaseURL, LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
+			BaseURL: lg.BaseURL, CredentialLabel: lg.CredentialLabel,
+			LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
 			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,
 		})
 	}

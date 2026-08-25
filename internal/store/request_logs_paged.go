@@ -39,6 +39,10 @@ type PagedLog struct {
 	KeyName   string
 	KeyMasked string
 	BaseURL   string
+	// CredentialLabel là tên admin đã đặt cho credential CPA ("Kiro chính",
+	// "Gorouter 2"…). Băm id của CPA là vô danh với con người, nên log phải gọi
+	// credential bằng từ vựng của người vận hành, không phải bằng băm.
+	CredentialLabel string
 }
 
 // ListPaged returns one page of logs, newest first, with the total row count
@@ -278,13 +282,28 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 	if errRows := rows.Err(); errRows != nil {
 		return fmt.Errorf("iterate base urls: %w", errRows)
 	}
+	labels := map[string]string{}
+	if len(refs) > 0 {
+		rows2, errLabels := r.db.sql.Query(
+			`SELECT key, value FROM settings WHERE key LIKE ?`, `upstream_label.%`)
+		if errLabels == nil {
+			for rows2.Next() {
+				var k, v string
+				if errScan := rows2.Scan(&k, &v); errScan == nil && v != "" {
+					labels[strings.TrimPrefix(k, "upstream_label.")] = v
+				}
+			}
+			_ = rows2.Close()
+		}
+	}
 	for i := range page {
 		ref := page[i].UpstreamAccount
 		if url, ok := byID[ref]; ok {
 			page[i].BaseURL = url
-			continue
+		} else {
+			page[i].BaseURL = byID[bareAccountRef(ref)]
 		}
-		page[i].BaseURL = byID[bareAccountRef(ref)]
+		page[i].CredentialLabel = labels[ref]
 	}
 	return nil
 }
