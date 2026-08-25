@@ -321,6 +321,8 @@ const keyPageState = {
       // total_requests (20) giờ là request ĐÃ PHỤC VỤ; billed_requests là số thu
       // được. Chênh lệch 20 - 14 = 6 phải hiện ra ở khối "Cần xử lý".
       billed_requests: 14, failed_requests: 2, last_request_at: 1787000000000,
+      cached_tokens: 11928660, cost_quota_micro: 3000000, cost_wallet_micro: 1000000,
+      cost_unbilled_micro: 600000,
     };
     if (path.includes('/usage/analytics')) return {
       range: '1d', range_label: '1 ngày', metric: 'token', group: 'model',
@@ -365,24 +367,17 @@ const keyPageState = {
     // Cặp nạp/trừ chỉ nằm ở hero-split, không lặp ở meta hay KPI.
     if (countOf('9,00 cr') > 2) throw new Error('số đã nạp lặp quá nhiều: ' + countOf('9,00 cr'));
 
-    // Chênh lệch phục vụ / thu được là MỘT Ô, bấm được, không phải một khối
-    // thông báo lặp lại những gì hàng ô đã nói.
-    if (!html.includes('Request lỗ')) throw new Error('không có ô "Request lỗ"');
-    // Ô này hiện SỐ TIỀN lỗ, không phải số lượt: tiền là thứ admin cần thấy.
-    if (!html.includes('Request lỗ</span><strong class="kpi-value">')) {
-      throw new Error('ô Request lỗ không có giá trị');
-    }
-    if (!/Request lỗ<\/span><strong class="kpi-value">[\d.,]+ cr</.test(html)) {
-      throw new Error('ô Request lỗ không hiện số tiền: '
-        + html.slice(html.indexOf('Request lỗ'), html.indexOf('Request lỗ') + 160));
-    }
     if (html.includes('Cần xử lý')) throw new Error('khối "Cần xử lý" thừa vẫn còn');
-    if (!html.includes('openUnbilledLogs(')) throw new Error('ô chưa-thu không bấm được để xem log');
-    // Ô nào có việc thì phải là <button> (bấm được); ô 0 thì không.
-    if (!/<button class="kpi"[^>]*onclick="openUnbilledLogs/.test(html)) {
-      throw new Error('ô chưa-thu không phải nút bấm dù đang có 6 lượt');
-    }
-    checks.push('hero không lặp số; việc cần làm là ô KPI bấm được, không phải khối thông báo');
+
+    // Ô "Request lỗ" đã thay bằng "Token qua cache" — con số CẦN nhìn hằng ngày.
+    // Số tiền lỗ KHÔNG mất: nó nằm ở thanh tỉ lệ của hero ("Chưa thu").
+    if (html.includes('>Request lỗ<')) throw new Error('ô Request lỗ còn sót');
+    if (!html.includes('Token qua cache')) throw new Error('không có ô Token qua cache');
+    if (!html.includes('11.928.660')) throw new Error('ô Token qua cache thiếu giá trị từ fixture');
+    // Số lỗ vẫn phải thấy ở hero: nhãn Chưa thu + số tiền.
+    if (!html.includes('Chưa thu')) throw new Error('hero mất phần Chưa thu (số lỗ)');
+    if (!html.includes('0,60 cr')) throw new Error('số tiền chưa thu không hiện ở hero');
+    checks.push('ô KPI là Token qua cache; số lỗ nằm ở hero');
 
     // Khối phân tích: vẽ được từ payload thật của /usage/analytics.
     const uaHtml = uaBody(answer('/usage/analytics'));
@@ -779,7 +774,8 @@ const keyPageState = {
     if (path.includes('/logs?')) body = {
       logs: [{
         id: 7, request_id: 'req-1', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234',
-        mode: 'standard', model: 'claude-opus-5', input_tokens: 100, output_tokens: 20,
+        mode: 'standard', model: 'claude-opus-5', input_tokens: 2, output_tokens: 20,
+        cache_creation_tokens: 561602,
         cost: 5000, outcome: 'failed', error_code: 'model_cooldown',
         error_message: 'All credentials are cooling down', upstream_status: 500,
         upstream_account: 'claude:apikey:fd74e9378020', base_url: 'https://kiro.pix4k.com',
@@ -803,6 +799,15 @@ const keyPageState = {
     // Credential phải giữ TIỀN TỐ PROVIDER: "claude:apikey:******8020" nhận ra
     // được nhà cung cấp; cắt còn phần băm trơ thì không ai biết là của ai.
     if (!html.includes('claude:apikey:')) throw new Error('credential mất tiền tố provider');
+    // Bộ lọc "Trạng thái thu tiền" vẫn nằm trên trang Log.
+    if (!html.includes('lf-unbilled')) throw new Error('mất bộ lọc chưa-thu-tiền trên trang Log');
+    // Ô In / Out hiện TỔNG VÀO gồm cache (fixture có 561.602 token cache,
+    // input chưa-cache chỉ 2 — đúng trường hợp Cậu bắt "chỉ hiện số 2").
+    // input chưa-cache = 2, cache tạo mới = 561.602 → In phải hiện 561.604
+    // kèm ghi chú phần cache; nếu vẫn hiện "2" là hàm tổng gãy.
+    if (!html.includes('561.604 / ')) throw new Error('cột In không cộng cache tokens: '
+      + html.slice(html.indexOf('In / Out'), html.indexOf('In / Out') + 600));
+    if (!html.includes('vào gồm 561.602 cache')) throw new Error('mất ghi chú phần cache');
 
   // Có nhãn admin đặt: nhãn là dòng chính của ô Credential, tooltip giữ id đầy đủ.
   {
