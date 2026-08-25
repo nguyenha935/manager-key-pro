@@ -2991,7 +2991,7 @@ function logRow(l, attempts){
       + (l.billed === false && (l.input_tokens||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
       + '</td>'
-    + credCell(l)
+    + '<td>' + credCell(l) + '</td>'
     + '<td><div class="acct-cell">'
       + logOutcomeBadge(l)
       + (l.error_code || l.error_message || l.upstream_status

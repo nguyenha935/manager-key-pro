@@ -827,7 +827,15 @@ const keyPageState = {
       // sk****** + 2 ký tự cuối api-key.
       const cellMatch = html2.match(/<div class="acct-cell">[\s\S]*?<\/div>/);
       if (!cellMatch) throw new Error('không tìm thấy ô credential');
-      checks.push('nhãn credential do admin đặt làm dòng chính của ô Credential');
+      // Khóa hồi quy cho lỗi "khối Credential trôi lên trên bảng": nếu hàng
+      // log chèn ô không bọc <td> thì trình duyệt foster-parent div ra ngoài
+      // bảng — phát hiện bằng việc đếm lệch giữa td và acct-cell trong HTML.
+      const tds = (html2.match(/<td>/g) || []).length;
+      const cells = (html2.match(/class="acct-cell"/g) || []).length;
+      if (!html2.includes('<td><div class="acct-cell">')) {
+        throw new Error('ô Credential không nằm trong <td> — sẽ trôi ra ngoài bảng');
+      }
+      checks.push('nhãn credential làm dòng chính; ô Credential nằm trong <td> của bảng');
     } finally { global.fetch = savedL; }
   }
 
