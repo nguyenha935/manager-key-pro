@@ -134,6 +134,7 @@ tbody td{padding:12px 14px;border-bottom:1px solid var(--border-color);vertical-
 tbody tr{transition:background 150ms ease}
 tbody tr:hover td{background:color-mix(in srgb,var(--accent-bg) 50%,transparent)}
 tbody tr:last-child td{border-bottom:none}
+td .badge{white-space:nowrap;flex-shrink:0}
 .chain-row td{border-top:1px dashed var(--border-color);padding-top:5px;padding-bottom:7px}
 .chain-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .chain-step{display:inline-flex;align-items:center;gap:6px}
@@ -481,8 +482,9 @@ function crumbs(){
   return '<div class="crumbs">' + parts.join('') + '</div>';
 }
 
-function badge(label, tone){
-  return '<span class="badge badge-' + esc(tone || 'muted') + '">' + esc(label) + '</span>';
+function badge(label, tone, tip){
+  return '<span class="badge badge-' + esc(tone || 'muted') + '"'
+    + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(label) + '</span>';
 }
 function meterClass(percent){
   if (percent >= 100) return 'bad';
@@ -625,26 +627,31 @@ function logFilters(prefix){
  * nhưng câu chữ viết cho user: nói họ nên làm gì, không nói chuyện nội bộ.
  */
 const USER_ERROR_CODES = {
-  quota_exhausted:  {label: 'Hết hạn mức',        why: 'Mọi gói của key đã cạn hoặc hết hạn. Mua thêm gói để tiếp tục.'},
-  wallet_empty:     {label: 'Ví không đủ',        why: 'Hạn mức đã cạn và số dư ví không đủ bù. Nạp thêm để tiếp tục.'},
-  key_disabled:     {label: 'Key đã tắt',         why: 'Key này đang bị tắt.'},
-  key_expired:      {label: 'Key hết hạn',        why: 'Key đã qua ngày hết hạn — gia hạn để dùng lại.'},
-  model_not_allowed:{label: 'Model không được phép', why: 'Key này không được dùng model đó.'},
-  provider_not_allowed: {label: 'Nhà cung cấp không được phép', why: 'Key này không được dùng nhà cung cấp đó.'},
-  ip_not_allowed:   {label: 'IP không được phép', why: 'IP gọi không nằm trong danh sách cho phép của key.'},
-  rate_limited:     {label: 'Gọi quá nhanh',      why: 'Vượt giới hạn số request mỗi phút — thử lại sau ít giây.'},
-  model_cooldown:   {label: 'Model đang nghỉ',    why: 'Model này tạm thời quá tải. Thử lại sau, hoặc đổi model.'},
-  auth_unavailable: {label: 'Model chưa sẵn sàng', why: 'Hệ thống chưa có tài khoản nào phục vụ được model này.'},
-  upstream_credit:  {label: 'Nguồn hết credit',   why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
-  model_disabled:   {label: 'Model đã tắt',       why: 'Model này đã bị tắt trên hệ thống.'},
-  upstream_failing: {label: 'Nhà cung cấp đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
-  upstream_timeout: {label: 'Quá thời gian',      why: 'Nhà cung cấp không trả lời kịp.'},
-  upstream_refused: {label: 'Không kết nối được', why: 'Không mở được kết nối tới nhà cung cấp.'},
-  upstream_other:   {label: 'Lỗi nhà cung cấp',   why: 'Nhà cung cấp trả về lỗi.'},
-  client_canceled:  {label: 'Bị ngắt giữa đường', why: 'Kết nối bị đóng trước khi nhận xong. Token đã dùng vẫn được tính.'},
-  no_tokens:        {label: 'Không có kết quả',   why: 'Lượt gọi không sinh ra token nào.'},
+  quota_exhausted:  {label: 'Hết hạn mức',        short: 'Hết hạn mức', why: 'Mọi gói của key đã cạn hoặc hết hạn. Mua thêm gói để tiếp tục.'},
+  wallet_empty:     {label: 'Ví không đủ',        short: 'Ví không đủ', why: 'Hạn mức đã cạn và số dư ví không đủ bù. Nạp thêm để tiếp tục.'},
+  key_disabled:     {label: 'Key đã tắt',         short: 'Key đã tắt', why: 'Key này đang bị tắt.'},
+  key_expired:      {label: 'Key hết hạn',        short: 'Key hết hạn', why: 'Key đã qua ngày hết hạn — gia hạn để dùng lại.'},
+  model_not_allowed:{label: 'Model không được phép', short: 'Model bị chặn', why: 'Key này không được dùng model đó.'},
+  provider_not_allowed: {label: 'Nhà cung cấp không được phép', short: 'Nguồn bị chặn', why: 'Key này không được dùng nhà cung cấp đó.'},
+  ip_not_allowed:   {label: 'IP không được phép', short: 'IP bị chặn', why: 'IP gọi không nằm trong danh sách cho phép của key.'},
+  rate_limited:     {label: 'Gọi quá nhanh',      short: 'Gọi quá nhanh', why: 'Vượt giới hạn số request mỗi phút — thử lại sau ít giây.'},
+  model_cooldown:   {label: 'Model đang nghỉ',    short: 'Đang nghỉ', why: 'Model này tạm thời quá tải. Thử lại sau, hoặc đổi model.'},
+  auth_unavailable: {label: 'Model chưa sẵn sàng', short: 'Chưa sẵn sàng', why: 'Hệ thống chưa có tài khoản nào phục vụ được model này.'},
+  upstream_credit:  {label: 'Nguồn hết credit',   short: 'Nguồn hết credit', why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
+  model_disabled:   {label: 'Model đã tắt',       short: 'Model đã tắt', why: 'Model này đã bị tắt trên hệ thống.'},
+  upstream_failing: {label: 'Nhà cung cấp đang lỗi', short: 'Nguồn đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
+  upstream_timeout: {label: 'Quá thời gian',      short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.'},
+  upstream_refused: {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.'},
+  upstream_other:   {label: 'Lỗi nhà cung cấp',   short: 'Lỗi từ nguồn', why: 'Nhà cung cấp trả về lỗi.'},
+  client_canceled:  {label: 'Bị ngắt giữa đường', short: 'Bị ngắt', why: 'Kết nối bị đóng trước khi nhận xong. Token đã dùng vẫn được tính.'},
+  no_tokens:        {label: 'Không có kết quả',   short: 'Không kết quả', why: 'Lượt gọi không sinh ra token nào.'},
 };
-/* Ô kết quả: badge + lý do đọc được, thay cho "failed 502" trơ trọi. */
+/* Ô kết quả: MỘT badge, lý do đầy đủ ở tooltip.
+ *
+ * Bản cũ xếp bốn khối dọc trong một ô bảng (badge, câu giải thích, HTTP, ghi chú
+ * "vẫn được tính") nên mỗi hàng cao gấp bốn mà chữ vẫn ngắt giữa từ. Cột Chi phí
+ * ngay bên cạnh đã cho thấy họ bị tính bao nhiêu, nên ghi chú đó thuộc tooltip.
+ */
 function logResultCell(l){
   const code = l.error_code || '';
   const meta = USER_ERROR_CODES[code];
@@ -655,11 +662,13 @@ function logResultCell(l){
   }
   const tone = code === 'client_canceled' ? 'muted'
     : (l.outcome === 'failed' ? 'danger' : 'muted');
-  const label = meta ? meta.label : (l.outcome || '—');
-  return badge(label, tone)
-    + (meta ? '<div class="muted" style="font-size:11.5px;max-width:280px">' + esc(meta.why) + '</div>' : '')
-    + (l.http_status ? '<div class="mono muted" style="font-size:11px">HTTP ' + fmtInt(l.http_status) + '</div>' : '')
-    + (served ? '<div class="muted" style="font-size:11px">đã dùng token, vẫn được tính</div>' : '');
+  const label = meta ? (meta.short || meta.label) : (l.outcome || '—');
+  const tip = [
+    meta ? meta.why : '',
+    l.http_status ? 'HTTP ' + fmtInt(l.http_status) : '',
+    served ? 'Lượt này đã dùng token nên vẫn được tính tiền.' : '',
+  ].filter(Boolean).join(' ');
+  return badge(label, tone, tip);
 }
 
 /* Chuỗi thử tài khoản của MỘT lượt gọi.

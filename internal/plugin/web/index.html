@@ -237,6 +237,16 @@ button.kpi .kpi-value{color:var(--text-primary)}
 .chain-toggle:hover{color:var(--text-primary);border-color:var(--border-hover)}
 .chain-row td{border-top-style:dashed;padding-top:4px;padding-bottom:4px;background:var(--bg-quinary)}
 .chain-cell{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+/* Ô mã lỗi: một dòng, không bao giờ xuống hàng. Câu đầy đủ ở tooltip. */
+.err-cell{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.err-http{font:600 10px var(--font-mono);color:var(--text-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:0 4px;flex-shrink:0}
+/* Badge trong bảng không được co lại rồi ngắt chữ giữa từ. */
+td .badge{white-space:nowrap;flex-shrink:0}
+/* Cột credential: id đầy đủ "provider:kind:hash" cần chỗ, và Base URL nằm dòng
+ * dưới nó — hai dòng CÓ CHỦ Ý, mỗi dòng tự cắt bằng ellipsis chứ không wrap. */
+.acct-cell{display:flex;flex-direction:column;gap:1px;min-width:0}
+.acct-cell > span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--font-mono)}
+.acct-cell .acct-label{color:var(--text-quaternary);font-size:10px;letter-spacing:.03em}
 .chain-arrow{font-weight:700;color:var(--warning-color)}
 .chain-arrow-ok{color:var(--success-color)}
 .chain-arrow-dead{color:var(--error-color)}
@@ -1686,7 +1696,7 @@ async function renderKeys(){
   // several per key, so the per-key detail page is where it is summarised — and
   // the numbers there come from the server rather than being recomputed here.
   const rows = keys.map(k => {
-    const badge = k.status==='active' ? '<span class="badge badge-success"><i class="badge-dot"></i>Đang hoạt động</span>'
+    const badge = k.status==='active' ? '<span class="badge badge-success"><i class="badge-dot"></i>Hoạt động</span>'
       : k.status==='expired' ? '<span class="badge badge-error"><i class="badge-dot"></i>Hết hạn</span>'
       : k.status==='disabled' ? '<span class="badge badge-warn"><i class="badge-dot"></i>Đã tắt</span>'
       : '<span class="badge badge-warn"><i class="badge-dot"></i>'+esc(k.status)+'</span>';
@@ -2334,8 +2344,8 @@ function priceToggleUnpriced(){
 
 function priceOriginBadge(origin, adminSet){
   if (adminSet) return '<span class="badge badge-success">admin tự đặt</span>';
-  if (!origin || origin === 'unpriced') return '<span class="badge badge-error">chưa có giá — tính 0</span>';
-  if (origin === 'default') return '<span class="badge badge-warn">giá mặc định của plugin</span>';
+  if (!origin || origin === 'unpriced') return '<span class="badge badge-error" title="Model này chưa có giá ở bất kỳ nguồn nào nên được tính 0">chưa có giá</span>';
+  if (origin === 'default') return '<span class="badge badge-warn" title="Dùng giá mặc định của plugin vì không nguồn nào niêm yết model này">mặc định</span>';
   if (origin.indexOf('base:') === 0) return '<span class="badge">nguồn ' + esc(origin.slice(5)) + '</span>';
   return '<span class="badge">' + esc(origin) + '</span>';
 }
@@ -2682,27 +2692,27 @@ async function saveFx(){
  */
 const ERROR_CODES = {
   // Plugin tự quyết định
-  quota_exhausted:      {label: 'Hết hạn mức',        why: 'Mọi gói hạn mức của key đã cạn hoặc hết hạn, và ví user không bù được.', tone: 'warn'},
-  wallet_empty:         {label: 'Ví không đủ',        why: 'Hạn mức cạn, key có bật tràn-ví nhưng số dư ví user không đủ.', tone: 'warn'},
-  key_disabled:         {label: 'Key đã tắt',         why: 'Key bị admin tắt.', tone: 'warn'},
-  key_expired:          {label: 'Key hết hạn',        why: 'Key đã qua ngày hết hạn.', tone: 'warn'},
-  model_not_allowed:    {label: 'Model bị chặn',      why: 'Model này không nằm trong danh sách model cho phép của key.', tone: 'warn'},
-  provider_not_allowed: {label: 'Provider bị chặn',   why: 'Nhà cung cấp này không nằm trong danh sách cho phép của key.', tone: 'warn'},
-  ip_not_allowed:       {label: 'IP bị chặn',         why: 'IP gọi không nằm trong allowlist của key.', tone: 'warn'},
-  rate_limited:         {label: 'Quá tần suất',       why: 'Vượt giới hạn request/phút.', tone: 'warn'},
+  quota_exhausted:      {label: 'Hết hạn mức',        short: 'Hết hạn mức', why: 'Mọi gói hạn mức của key đã cạn hoặc hết hạn, và ví user không bù được.', tone: 'warn'},
+  wallet_empty:         {label: 'Ví không đủ',        short: 'Ví không đủ', why: 'Hạn mức cạn, key có bật tràn-ví nhưng số dư ví user không đủ.', tone: 'warn'},
+  key_disabled:         {label: 'Key đã tắt',         short: 'Key đã tắt', why: 'Key bị admin tắt.', tone: 'warn'},
+  key_expired:          {label: 'Key hết hạn',        short: 'Key hết hạn', why: 'Key đã qua ngày hết hạn.', tone: 'warn'},
+  model_not_allowed:    {label: 'Model bị chặn',      short: 'Model bị chặn', why: 'Model này không nằm trong danh sách model cho phép của key.', tone: 'warn'},
+  provider_not_allowed: {label: 'Provider bị chặn',   short: 'Provider chặn', why: 'Nhà cung cấp này không nằm trong danh sách cho phép của key.', tone: 'warn'},
+  ip_not_allowed:       {label: 'IP bị chặn',         short: 'IP bị chặn', why: 'IP gọi không nằm trong allowlist của key.', tone: 'warn'},
+  rate_limited:         {label: 'Quá tần suất',       short: 'Quá tần suất', why: 'Vượt giới hạn request/phút.', tone: 'warn'},
   // CPA / nhà cung cấp
-  model_cooldown:       {label: 'Model đang nguội',   why: 'Mọi credential phục vụ model này đang trong thời gian nghỉ. Đợi hết cooldown hoặc thêm credential.', tone: 'error'},
-  auth_unavailable:     {label: 'Không còn credential', why: 'CPA không tìm được credential nào dùng được cho model này. Kiểm tra OAuth/api-key và trạng thái cooldown.', tone: 'error'},
-  upstream_credit:      {label: 'Nhà cung cấp hết credit', why: 'API key phía nhà cung cấp đã hết credit — phải nạp ở phía họ.', tone: 'error'},
-  model_disabled:       {label: 'Model bị tắt',       why: 'Model này bị tắt trên host CPA.', tone: 'error'},
-  upstream_failing:     {label: 'Upstream đang lỗi',  why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
-  upstream_timeout:     {label: 'Upstream quá hạn',   why: 'Nhà cung cấp không trả lời kịp.', tone: 'error'},
-  upstream_refused:     {label: 'Không kết nối được', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},
-  upstream_other:       {label: 'Lỗi upstream khác',  why: 'Nhà cung cấp trả lỗi chưa phân loại được.', tone: 'error'},
+  model_cooldown:       {label: 'Model đang nguội',   short: 'Đang nguội', why: 'Mọi credential phục vụ model này đang trong thời gian nghỉ. Đợi hết cooldown hoặc thêm credential.', tone: 'error'},
+  auth_unavailable:     {label: 'Không còn credential', short: 'Hết credential', why: 'CPA không tìm được credential nào dùng được cho model này. Kiểm tra OAuth/api-key và trạng thái cooldown.', tone: 'error'},
+  upstream_credit:      {label: 'Nhà cung cấp hết credit', short: 'Hết credit', why: 'API key phía nhà cung cấp đã hết credit — phải nạp ở phía họ.', tone: 'error'},
+  model_disabled:       {label: 'Model bị tắt',       short: 'Model đã tắt', why: 'Model này bị tắt trên host CPA.', tone: 'error'},
+  upstream_failing:     {label: 'Upstream đang lỗi',  short: 'Upstream lỗi', why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
+  upstream_timeout:     {label: 'Upstream quá hạn',   short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.', tone: 'error'},
+  upstream_refused:     {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},
+  upstream_other:       {label: 'Lỗi upstream khác',  short: 'Lỗi upstream', why: 'Nhà cung cấp trả lỗi chưa phân loại được.', tone: 'error'},
   // Client
-  client_canceled:      {label: 'Client ngắt',        why: 'Client đóng kết nối giữa đường. Upstream thường đã sinh token, nên lượt này vẫn bị tính.', tone: 'muted'},
+  client_canceled:      {label: 'Client ngắt',        short: 'Client ngắt', why: 'Client đóng kết nối giữa đường. Upstream thường đã sinh token, nên lượt này vẫn bị tính.', tone: 'muted'},
   // Không có kết quả
-  no_tokens:            {label: 'Không có token',     why: 'Upstream trả về mà không sinh token nào — không có gì được phục vụ.', tone: 'warn'},
+  no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Upstream trả về mà không sinh token nào — không có gì được phục vụ.', tone: 'warn'},
 };
 function errorCodeMeta(code){
   return ERROR_CODES[code] || null;
@@ -2711,6 +2721,13 @@ function errorCodeMeta(code){
 function errorCodeLabel(code){
   const meta = errorCodeMeta(code);
   return meta ? meta.label : (code || '');
+}
+/* Nhãn CHO Ô BẢNG: ngắn nhất còn nhận ra được, để một hàng luôn cao một dòng.
+ * Câu đầy đủ nằm ở tooltip và ô chi tiết — chỗ có không gian cho nó. */
+function errorCodeShort(code){
+  const meta = errorCodeMeta(code);
+  if (!meta) return code || '';
+  return meta.short || meta.label;
 }
 /* Câu giải thích đầy đủ, dùng cho tooltip và ô chi tiết. */
 function errorCodeWhy(code, message){
@@ -2736,17 +2753,17 @@ function logOutcomeBadge(l){
     // Thành công mà không có token nào KHÔNG phải thành công: bản cũ ghi 0/0 là
     // 'ok' nên bảng log nói "Thành công" cho một lượt chẳng phục vụ gì.
     if (code === 'no_tokens'){
-      return '<span class="badge badge-warn"' + attr + '>Không có token</span>';
+      return '<span class="badge badge-warn"' + attr + '>Không token</span>';
     }
     return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
   }
+  // Lý do KHÔNG nối vào badge: cột "Mã lỗi" ngay bên cạnh đã nói, và nối vào đây
+  // làm badge dài gấp ba rồi ép cả cột xuống dòng. Tooltip vẫn mang câu đầy đủ.
   if (o === 'failed' || o === 'error'){
-    const why = meta ? meta.label : (l.upstream_status ? 'HTTP ' + l.upstream_status : 'chưa rõ');
-    return '<span class="badge badge-error"' + attr + '>Thất bại · ' + esc(why) + '</span>';
+    return '<span class="badge badge-error"' + attr + '>Thất bại</span>';
   }
   if (o === 'rejected'){
-    const why = meta ? meta.label : 'hết hạn mức';
-    return '<span class="badge badge-warn"' + attr + '>Bị từ chối · ' + esc(why) + '</span>';
+    return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
   }
   if (o === 'canceled'){
     return '<span class="badge"' + attr + '>Client ngắt</span>';
@@ -2760,18 +2777,25 @@ function logOutcomeBadge(l){
 /* Ô mã lỗi cho bảng log: mã + câu ngắn, không in JSON thô. */
 function errorCell(code, message, httpStatus){
   if (!code && !message && !httpStatus) return '<span class="muted">—</span>';
-  const meta = errorCodeMeta(code);
-  const head = meta ? meta.label : (code || (httpStatus ? 'HTTP ' + httpStatus : '—'));
-  const sub = message || (meta ? meta.why : '');
-  return '<div class="ellip" style="max-width:210px" title="'+esc(errorCodeWhy(code, message))+'">'+esc(head)+'</div>'
-    + (sub ? '<div class="muted ellip" style="font-size:10.5px;max-width:210px">'+esc(sub)+'</div>' : '')
-    + (httpStatus ? '<div class="muted mono" style="font-size:10.5px">HTTP '+fmtInt(httpStatus)+'</div>' : '');
+  const head = code ? errorCodeShort(code) : (httpStatus ? 'HTTP ' + fmtInt(httpStatus) : '—');
+  // MỘT dòng, không xuống dòng: nhãn ngắn + mã HTTP nhỏ bên cạnh. Câu giải thích
+  // và thân lỗi thô nằm trong tooltip; bản cũ in chúng thành hai dòng nữa nên
+  // mỗi hàng log cao gấp ba mà vẫn bị cắt.
+  const full = errorCodeWhy(code, message) || head;
+  return '<span class="err-cell" title="'+esc(full)+'">'+esc(head)
+    + (httpStatus && code ? '<span class="err-http">'+fmtInt(httpStatus)+'</span>' : '')
+  + '</span>';
 }
 /* maskAuthID biến auth id của CPA thành dạng đọc được mà không phơi toàn bộ
  * chuỗi băm: "claude:apikey:fd74e9378020" -> "claude:apikey:******8020".
  * Đây KHÔNG phải api-key của provider (plugin không lưu key đó, chỉ băm nó để
  * tính id) — nhãn "Key:" ở cột log nói về credential nào của nhà cung cấp đã
  * phục vụ request. */
+/* Base URL trong ô bảng: bỏ "https://" và dấu / cuối — phần đó giống nhau ở mọi
+ * hàng nên chỉ chiếm chỗ. Địa chỉ đầy đủ vẫn nằm trong tooltip. */
+function shortURL(url){
+  return String(url||'').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+}
 function maskAuthID(id){
   id = String(id||'');
   if (!id) return '—';
@@ -2845,7 +2869,7 @@ function attemptChainRows(attempts, reqID){
     const outcome = String(f(a,'outcome','Outcome') || '');
     const tokens = f(a,'total_tokens','TotalTokens') || 0;
     const last = i === attempts.length - 1;
-    let arrow = '', tone = '', verb = '';
+    let arrow = '', tone = '', verb = '', verbTip = '';
     if (!last){
       arrow = '<span class="chain-arrow" title="lượt này lỗi — CPA thử credential khác">\u21bb</span>';
       tone = 'warn'; verb = 'chuyển key';
@@ -2861,7 +2885,11 @@ function attemptChainRows(attempts, reqID){
       tone = ''; verb = 'đang xử lý';
     } else if (outcome === 'abandoned'){
       // Lượt đã gọi nhưng CPA không publish usage nào — janitor đóng sau 15 phút.
-      tone = 'warn'; verb = 'không có kết quả trả về';
+      tone = 'warn'; verb = 'không phản hồi'; verbTip = 'Lượt này không nhận được phản hồi từ nhà cung cấp.';
+    } else if (outcome === 'succeeded'){
+      tone = 'warn'; verb = 'không có token'; verbTip = 'Upstream trả về mà không sinh token nào.';
+    } else if (outcome === 'in_flight'){
+      tone = ''; verb = 'đang xử lý';
     } else {
       tone = ''; verb = outcome || 'không rõ';
     }
@@ -2874,7 +2902,8 @@ function attemptChainRows(attempts, reqID){
         + '<div class="chain-cell">'
           + '<span class="mono" style="color:var(--text-quaternary);font-size:10.5px">#' + fmtInt(f(a,'attempt_no','AttemptNo')) + '</span>'
           + arrow
-          + '<span class="badge badge-' + tone + '">' + esc(verb) + '</span>'
+          + '<span class="badge badge-' + tone + '"'
+            + (verbTip ? ' title="' + esc(verbTip) + '"' : '') + '>' + esc(verb) + '</span>'
           + '<span class="ellip mono" style="max-width:200px;font-size:11px" title="'+esc(acct)+'">'
             + esc(acct ? maskAuthID(acct) : '—') + '</span>'
           + (durMs ? '<span class="mono muted" style="font-size:11px">' + attemptDur(durMs) + '</span>' : '')
@@ -2917,15 +2946,12 @@ function logRow(l, attempts){
       + (l.billed === false && (l.input_tokens||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
       + '</td>'
-    + '<td style="max-width:250px">'
-      + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.upstream_account||'')+'">'
-        + (l.upstream_account
-            ? '<span class="muted">Key:</span> ' + esc(maskAuthID(l.upstream_account))
-            : '<span class="muted">Key: —</span>') + '</div>'
-      + '<div class="ellip mono" style="font-size:11px" title="'+esc(l.base_url||'')+'">'
-        + '<span class="muted">Base URL:</span> '
-        + (l.base_url ? esc(l.base_url) : '<span class="muted">—</span>') + '</div>'
-    + '</td>'
+    + '<td style="max-width:260px"><div class="acct-cell">'
+      + '<span title="'+esc(l.upstream_account||'')+'">'
+        + (l.upstream_account ? esc(maskAuthID(l.upstream_account)) : '<span class="muted">—</span>') + '</span>'
+      + '<span class="acct-label" title="'+esc(l.base_url||'')+'">'
+        + (l.base_url ? esc(shortURL(l.base_url)) : '—') + '</span>'
+    + '</div></td>'
     + '<td>' + logOutcomeBadge(l) + '</td>'
     + '<td>' + (l.error_code || l.error_message || l.upstream_status
         ? errorCell(l.error_code, l.error_message, l.upstream_status)
@@ -3015,7 +3041,7 @@ async function sysLogs(){
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
     + '<thead><tr><th>Thời gian</th><th>Mode</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
-    + '<th class="num">Chi phí</th><th>Credential + Base URL</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead>'
+    + '<th class="num">Chi phí</th><th>Credential</th><th>Kết quả</th><th>Mã lỗi</th><th class="col-act"></th></tr></thead>'
     + '<tbody>' + (rows || '<tr><td colspan="10" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
     + '</table></div></div>'
     + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
