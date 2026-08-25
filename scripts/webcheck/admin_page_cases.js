@@ -7,6 +7,60 @@ const toasts = [];
 // builder's rejections get asserted rather than silently swallowed.
 toast = (msg, isErr) => { toasts.push({msg: String(msg), isErr: !!isErr}); };
 
+/* Bản đồ gọi tên credential dùng chung cho MỌI trang: nhãn admin + đuôi api-key
+ * (2 ký tự cuối). Đây là nguồn của assertion "mọi nơi phải hiện sk******<đuôi>". */
+const CRED_ID = 'claude:apikey:a56771e1761a';
+const CRED_TAIL = 'FA';
+global.fetch = ((orig) => (url) => {
+  const path = String(url);
+  if (path.includes('/upstream/labels')) {
+    return Promise.resolve({ok: true, json: () => Promise.resolve({
+      labels: {[CRED_ID]: 'Apiforcode'},
+      tails: {[CRED_ID]: CRED_TAIL},
+      credentials: [{id: CRED_ID, label: 'Apiforcode', tail: CRED_TAIL,
+                     provider: 'claude', base_url: 'https://api.apiforcode.com'}],
+    })});
+  }
+  return orig(url);
+})(global.fetch);
+
+/* auditTables đếm <th> của thead so với <td> của từng hàng tbody trên HTML ĐÃ
+ * RENDER. Lệch số ô = tiêu đề đứng trên dữ liệu của cột khác — đúng lỗi "header
+ * và title các cột đều lệch vị trí". Đây là khóa hồi quy cho MỌI bảng, không
+ * phải riêng bảng log: cùng một lỗi đã xuất hiện ở bảng Credential CPA (7 tiêu
+ * đề / 5 ô), bảng attempt trong modal (8 tiêu đề / 9 ô) và bảng log trang key
+ * (7 tiêu đề / 8 ô). */
+function auditTables(html){
+  const out = [];
+  html.split(/<table/i).slice(1).forEach((chunk, idx) => {
+    const body = chunk.split(/<\/table>/i)[0];
+    const theadM = body.match(/<thead>([\s\S]*?)<\/thead>/i);
+    if (!theadM) return;
+    const nTh = (theadM[1].match(/<th[\s>]/gi) || []).length;
+    if (!nTh) return;
+    const tbodyM = body.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i);
+    const tbody = tbodyM ? tbodyM[1] : '';
+    const rowCounts = new Set();
+    const colspans = new Set();
+    tbody.split(/<tr[^>]*>/i).slice(1).forEach(tr => {
+      const cell = tr.split(/<\/tr>/i)[0];
+      const cs = cell.match(/colspan="?(\d+)/i);
+      if (cs) { colspans.add(Number(cs[1])); return; }
+      const n = (cell.match(/<td[\s>]/gi) || []).length;
+      if (n) rowCounts.add(n);
+    });
+    const tds = [...rowCounts];
+    const bad = tds.some(n => n !== nTh) || [...colspans].some(n => n !== nTh);
+    if (bad) out.push('bảng#' + idx + ' th=' + nTh + ' td=[' + tds.join(',')
+      + '] colspan=[' + [...colspans].join(',') + ']');
+  });
+  return out;
+}
+function assertTablesAligned(name, html){
+  const bad = auditTables(html);
+  if (bad.length) throw new Error(name + ': tiêu đề lệch cột — ' + bad.join('; '));
+}
+
 function expect(name, html, want, reject){
   if (typeof html !== 'string' || !html.length) throw new Error(name + ': empty render');
   for (const needle of want || []) {
@@ -299,7 +353,11 @@ const keyPageState = {
       if (!html.includes(needle)) throw new Error('key page missing ' + JSON.stringify(needle));
     }
     if (!html.includes('logDetailFull')) throw new Error('key page log rows lost their drill-down');
-    checks.push('key page renders chain + log + history + audit (' + html.length + ' chars)');
+    // Bảng log của trang key bỏ cột "Key" (đang ở trang của chính key đó) —
+    // tiêu đề và hàng phải cùng đếm 7 ô, không phải 7 tiêu đề / 8 ô.
+    assertTablesAligned('trang key', html);
+    checks.push('key page renders chain + log + history + audit; mọi bảng thẳng cột ('
+      + html.length + ' chars)');
 
     // The Keys list must send the operator to the PAGE, not a modal.
     currentPage = 'keys';
@@ -548,7 +606,11 @@ const keyPageState = {
       throw new Error('vẫn đè display:flex lên .section-head');
     }
     if (/undefined|NaN/.test(html)) throw new Error('bảng giá render undefined/NaN');
-    checks.push('bảng giá hiện giá hiệu lực từng model, lọc hàng config-* (' + html.length + ' chars)');
+    // Bảng "Credential CPA" từng khai 7 tiêu đề mà hàng chỉ vẽ 5 ô — cột "Tên
+    // gọi" không có ô nào nên nút đặt tên không bao giờ hiện ra được.
+    assertTablesAligned('bảng giá', html);
+    checks.push('bảng giá hiện giá hiệu lực từng model, lọc hàng config-*, mọi bảng thẳng cột ('
+      + html.length + ' chars)');
   } finally { global.fetch = savedFetch3; }
 
   // pmScopeChanged phải thực sự đổi display — lỗi cũ là $('pm-target-row')
@@ -1002,6 +1064,124 @@ const keyPageState = {
     checks.push('trang key đặt được hệ số giá riêng của key');
   } finally { global.fetch = savedFetch4; }
 }
+
+  /* ===== MỌI NƠI GỌI TÊN CREDENTIAL CÙNG MỘT KIỂU =====================
+   * Lỗi Cậu bắt: cùng một credential mà nơi thì "claude:apikey:47615d85c637",
+   * nơi thì "claude:apikey:******c637", nơi lại "Apiforcode" — và KHÔNG nơi nào
+   * hiện được dạng key thật sk******FA để đối chiếu với config.yaml. */
+  {
+    // loadCredMeta đã nạp fixture ở đầu file: nhãn Apiforcode + tail FA.
+    await loadCredMeta(true);
+    if (keyFormOf(CRED_ID) !== 'sk******FA') {
+      throw new Error('keyFormOf sai: ' + keyFormOf(CRED_ID));
+    }
+    // credMain ưu tiên NHÃN; credSub LUÔN nêu sk******<đuôi> khi biết.
+    const main = credMain(CRED_ID);
+    const sub = credSub(CRED_ID);
+    if (main !== 'Apiforcode') throw new Error('credMain không dùng nhãn: ' + main);
+    if (!sub.includes('sk******FA')) throw new Error('credSub mất dạng key thật: ' + sub);
+
+    // Trang Log: ô Credential hiện nhãn + dòng phụ có sk******FA.
+    const savedLogs = global.fetch;
+    global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({logs: [{
+      id: 10, request_id: 'req-fa', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234',
+      mode: 'standard', model: 'claude-fable-5', input_tokens: 1, output_tokens: 1,
+      cost: 100, outcome: 'succeeded', created_at: 1787000000000, billed: true,
+      upstream_account: CRED_ID, base_url: '',
+      // Server không join kịp nhãn/đuôi cho credential này: UI phải tự đọc từ
+      // _credMeta — đúng trường hợp log cũ trước khi seed.
+      credential_label: '', credential_tail: '',
+    }], total: 1, page: 1, page_size: 50})});
+    try {
+      const h = await sysLogs();
+      if (!h.includes('Apiforcode')) throw new Error('trang Log không dùng nhãn từ _credMeta');
+      if (!h.includes('sk******FA')) throw new Error('trang Log không hiện sk******FA');
+      assertTablesAligned('trang Log', h);
+      checks.push('trang Log: credential mới không join vẫn hiện Apiforcode · sk******FA');
+    } finally { global.fetch = savedLogs; }
+
+    // Modal lượt gọi: bảng attempt từng 8 tiêu đề / 9 ô — tiêu đề đứng lệch
+    // một cột từ Credential trở đi. Giờ 9/9 và ô credential là khối hai dòng.
+    const savedAtt = global.fetch;
+    global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      log: {ID: 11, RequestID: 'req-att', KeyMasked: 'sk***1234', ModelServed: 'claude-fable-5',
+        InputTokens: 5, OutputTokens: 5, Cost: 100, Outcome: 'succeeded',
+        UpstreamAccount: CRED_ID, BaseURL: 'https://api.apiforcode.com'},
+      attempts: [{AttemptNo: 1, Outcome: 'succeeded', UpstreamAccount: CRED_ID,
+        Model: 'claude-fable-5', InputTokens: 5, OutputTokens: 5, Cost: 100,
+        DurationMs: 900}],
+      trace_group: [], attempts_are_partial: false,
+    })});
+    try {
+      let modalHTML = '';
+      showModal = (htmlArg) => { modalHTML = htmlArg; };
+      await logDetailFull('req-att', 0);
+      if (!modalHTML.includes('Apiforcode') || !modalHTML.includes('sk******FA')) {
+        throw new Error('modal lượt gọi không gọi tên credential bằng sk******FA');
+      }
+      if (/<td class="mono muted"[^>]*claude:apikey:/.test(modalHTML)) {
+        throw new Error('modal lượt gọi vẫn in băm id trần trong ô credential');
+      }
+      assertTablesAligned('modal lượt gọi', modalHTML);
+      checks.push('modal lượt gọi: chuỗi attempt thẳng cột, credential là sk******FA');
+    } finally { global.fetch = savedAtt; }
+
+    // Bảng giá: hàng credential phải có cột "Tên gọi" + nút Đặt tên hoạt động.
+    const savedP = global.fetch;
+    global.fetch = (url) => {
+      const path = String(url);
+      let body = {};
+      if (path.includes('/pricing/effective')) body = {rows: []};
+      else if (path.endsWith('/fx')) body = {vnd_per_usd: '25000', fx_mode: 'manual'};
+      else if (path.includes('/pricing/multipliers')) body = {multipliers: []};
+      else if (path.includes('/cpa/auths')) body = {auths: [
+        {id: CRED_ID, provider: 'claude', status: 'active',
+         base_url: 'https://api.apiforcode.com', email: '', success: 3, failed: 0},
+      ], providers: [], host_reachable: true};
+      else return Promise.reject(new Error('unexpected ' + path));
+      return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+    };
+    try {
+      const hp = await renderPricing();
+      for (const needle of ['Apiforcode', 'sk******FA', 'Đặt tên']) {
+        if (!hp.includes(needle)) throw new Error('bảng giá thiếu ' + JSON.stringify(needle));
+      }
+      if (!hp.includes("editCredLabel('" + CRED_ID + "'")) {
+        throw new Error('nút Đặt tên không truyền đúng credential');
+      }
+      assertTablesAligned('bảng giá credential', hp);
+      checks.push('bảng giá: ô credential = Apiforcode · sk******FA, nút Đặt tên có ô riêng');
+    } finally { global.fetch = savedP; }
+
+    // Phân tích nhóm "Key nhà cung cấp": server trả nhãn theo cùng chuẩn.
+    const savedUa = global.fetch;
+    global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      metric: 'token', range: '24h', range_label: '24 giờ',
+      totals: {tokens: 10}, rows: [
+        {key: CRED_ID, label: 'Apiforcode', sub: 'sk******FA · api.apiforcode.com · claude',
+         tokens: 10, requests: 2, failed: 0, last_used: 1787000000000},
+      ],
+      buckets: [], live: {}, providers: [], group_label: 'Key nhà cung cấp',
+      ranges: [], group: 'provider_key',
+    })});
+    try {
+      const ha = await uaBody({
+        metric: 'token', range: '24h', range_label: '24 giờ',
+        totals: {tokens: 10}, rows: [
+          {key: CRED_ID, label: 'Apiforcode', sub: 'sk******FA · api.apiforcode.com · claude',
+           tokens: 10, requests: 2, failed: 0, last_used: 1787000000000},
+        ],
+        buckets: [], live: {}, providers: [], group_label: 'Key nhà cung cấp',
+        ranges: [], group: 'provider_key',
+      });
+      if (!ha.includes('Apiforcode')) throw new Error('phân tích không hiện nhãn credential');
+      if (ha.includes('claude:apikey:a56771')) {
+        throw new Error('phân tích vẫn in băm id trần trong bảng');
+      }
+      assertTablesAligned('phân tích', ha);
+      checks.push('phân tích "Key nhà cung cấp": nhãn Apiforcode + phụ sk******FA');
+    } finally { global.fetch = savedUa; }
+  }
 
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');

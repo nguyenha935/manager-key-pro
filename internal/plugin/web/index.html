@@ -612,7 +612,13 @@ async function pickerOptions(endpoint){
     }
     if (endpoint === '/catalog/accounts'){
       _catalogAccountsCache = r.accounts || [];
-      return {opts: _catalogAccountsCache.map(a=>({v:a.id, l:a.id, sub:(a.provider||'')+(a.base_url?' · '+a.base_url:'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')+(a.status && a.status!=='active'?' · '+a.status:'')}))};
+      return {opts: _catalogAccountsCache.map(a=>({
+        v: a.id,
+        l: credMain(a.id, '', '', a.base_url),
+        sub: (credSub(a.id, '', '', a.base_url) ? credSub(a.id, '', '', a.base_url)+' · ' : '')
+           + (a.provider||'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')
+           + (a.status && a.status!=='active'?' · '+a.status:''),
+      }))};
     }
     if (endpoint === '/catalog/models'){
       _catalogModelsCache = r.models || [];
@@ -1043,7 +1049,9 @@ function uaBody(a){
     const pctOfTotal = Math.round(val*100/share);
     return '<tr>'
       + '<td class="mono muted" style="width:28px;font-size:11px">'+(i+1)+'</td>'
-      + '<td style="max-width:230px"><div class="ellip" title="'+esc(r.key)+'">'+esc(r.label)+'</div>'
+      // Tooltip nêu dòng phụ đã dịch (đuôi key · host · provider), không lặp
+      // băm id CPA — băm đó không giúp ai nhận ra credential.
+      + '<td style="max-width:230px"><div class="ellip" title="'+esc(r.sub || '')+'">'+esc(r.label)+'</div>'
         +(r.sub?'<div class="muted ellip" style="font-size:10.5px" title="'+esc(r.sub)+'">'+esc(r.sub)+'</div>':'')+'</td>'
       + '<td class="mono" style="text-align:right;white-space:nowrap">'+metricText(r, a.metric)+'</td>'
       + '<td style="width:110px"><div class="share-bar"><i style="width:'+pctOfTotal+'%"></i></div></td>'
@@ -1489,14 +1497,13 @@ async function renderKeyPage(){
       error_code: l.ErrorCode, error_message: l.ErrorMessage,
       upstream_status: l.HTTPStatus,
       request_id: l.RequestID, id: l.ID, billed: l.Billed,
-    }, chain);
+    }, chain, {hideKey: true});
   });
   const logs = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px"><thead><tr>'
-    + '<th>Thời gian</th><th>Model</th><th class="num">In / Out</th><th class="num">Chi phí</th>'
-    + '<th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead><tbody>'
-    + (keyLogRows.join('') || '<tr><td colspan="7" class="tbl-empty">Key này chưa có request nào.</td></tr>')
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px">'
+    + logTableHead({hideKey: true}) + '<tbody>'
+    + (keyLogRows.join('') || '<tr><td colspan="'+logColCount({hideKey:true})+'" class="tbl-empty">Key này chưa có request nào.</td></tr>')
     + '</tbody></table></div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">'
       + '<button class="btn btn-secondary btn-sm" onclick="openKeyLogs(\''+k.id+'\')">Mở log đầy đủ của key này</button>'
@@ -1545,8 +1552,9 @@ async function renderKeyPage(){
   // nên hai credential cùng provider có trạng thái tick luôn đồng bộ.
   const providerOpts = cpaAuths.filter(a => a.status !== 'stale').map(a => ({
     v: a.provider,
-    l: a.provider + ' · ' + a.id,
-    sub: (a.base_url || '') + ((a.models||[]).length ? ' · '+a.models.length+' model' : '')
+    // Nói rõ ĐANG NÓI VỀ KEY NÀO: nhãn admin hoặc sk******<đuôi>, không phải băm.
+    l: a.provider + ' · ' + (a.cred_label || keyFormOf(a.id, a.tail) || maskAuthID(a.id)),
+    sub: (a.base_url ? shortURL(a.base_url) : '') + ((a.models||[]).length ? ' · '+a.models.length+' model' : '')
        + (a.status!=='active' ? ' · '+a.status : ''),
   }));
   // Hai credential cùng provider: chỉ giữ một ô cho giá trị đã chọn.
@@ -1603,7 +1611,7 @@ async function renderKeyPage(){
   // là /cpa/auths — cùng nguồn với picker provider/model, nên không thể gán vào
   // một account host không có.
   const bindRows = (k.bindings||[]).map(b => '<tr>'
-    + '<td><div class="mono ellip" style="font-size:12px;max-width:280px" title="'+esc(b.account_ref)+'">'+esc(b.account_ref)+'</div>'
+    + '<td style="max-width:280px">' + credBlock(b.account_ref)
       + '<div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · đang tắt')+'</div></td>'
     + '<td class="mono" style="text-align:right">'+fmtInt(b.share_percent)+'%</td>'
     + '<td class="mono" style="text-align:right">'+fmtInt(b.priority)+'</td>'
@@ -1614,8 +1622,11 @@ async function renderKeyPage(){
   // KHÔNG lọc theo from_host: host.auth.list chỉ liệt kê credential có file,
   // nên api-key khai trong config.yaml luôn from_host=false dù đang chạy thật.
   const authOpts = cpaAuths.filter(a => a.status !== 'stale').map(a => ({
-    v: a.id, l: a.id,
-    sub: a.provider + (a.base_url ? ' · '+a.base_url : '') + (a.status!=='active' ? ' · '+a.status : ''),
+    v: a.id,
+    // Nhãn admin đặt hoặc dạng key thật sk******<đuôi> — không phải băm id, vì
+    // băm không đối chiếu được với config.yaml của host.
+    l: (a.cred_label || keyFormOf(a.id, a.tail) || maskAuthID(a.id)),
+    sub: a.provider + (a.base_url ? ' · '+shortURL(a.base_url) : '') + (a.status!=='active' ? ' · '+a.status : ''),
   }));
   const bindings = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Định tuyến</span><h2 class="section-title">Gán credential CPA cho key này ('+fmtInt((k.bindings||[]).length)+')</h2>'
@@ -2396,10 +2407,20 @@ async function saveCredLabel(id){
     toast('Đã lưu tên gọi'); closeModal(); navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
+/* upstreamLabel: tên credential cho picker/toast — cùng từ vựng với ô
+ * Credential trên trang Log. Ưu tiên: tên admin đặt → sk******<đuôi key> → host.
+ * Băm id chỉ còn là phương án cuối. */
 function upstreamLabel(a){
   const id = a.id || '';
-  const tail = id.length > 30 ? '…' + id.slice(-24) : id;
-  return tail + (a.base_url ? ' · ' + a.base_url.replace(/^https?:\/\//, '') : '');
+  if (!id) return '—';
+  const label = a.cred_label || (_credMeta[id] || {}).label || '';
+  const keyForm = keyFormOf(id, a.tail);
+  const host = a.base_url ? shortURL(a.base_url) : '';
+  const main = label || keyForm || host || maskAuthID(id);
+  const bits = [];
+  if (keyForm && keyForm !== main) bits.push(keyForm);
+  if (host && host !== main) bits.push(host);
+  return main + (bits.length ? ' · ' + bits.join(' · ') : '');
 }
 
 async function renderPricing(){
@@ -2444,7 +2465,7 @@ async function renderPricing(){
     if (mm.scope === 'upstream'){
       scopeText = 'Credential CPA';
       const a = auths.find(x => x.id === mm.scope_id);
-      label = a ? upstreamLabel(a) : mm.scope_id + ' (không còn trên host)';
+      label = a ? upstreamLabel(a) : credInline(mm.scope_id) + ' (không còn trên host)';
     } else if (mm.scope === 'key'){
       // Hệ số theo key của user KHÔNG đặt ở trang này (trang này nói về nguồn
       // cung), nhưng hàng cũ vẫn phải hiện ra để bỏ được.
@@ -2461,9 +2482,16 @@ async function renderPricing(){
   }).join('');
 
   /* ---- 3. Credential CPA ---- */
-  const authRows = auths.map(a => '<tr>'
-    + '<td><div class="ellip mono" style="font-size:12px;max-width:280px" title="'+esc(a.id)+'">'+esc(a.id)+'</div>'
+  const authRows = auths.map(a => {
+    const label = _credLabels[a.id] || '';
+    return '<tr>'
+    // Cột 1 nói credential này là KEY NÀO: dạng sk******<đuôi> đối chiếu được
+    // với config.yaml; băm id của CPA chỉ còn ở dòng phụ và tooltip.
+    + '<td style="max-width:280px">' + credBlock(a.id, label, a.tail, a.base_url)
       + (a.email && a.email !== a.id ? '<div class="muted ellip" style="font-size:10.5px;max-width:280px">'+esc(a.email)+'</div>' : '')+'</td>'
+    + '<td style="max-width:200px">'
+      + (label ? '<div class="ellip" title="'+esc(label)+'">'+esc(label)+'</div>'
+               : '<span class="muted" style="font-size:11.5px">chưa đặt</span>')+'</td>'
     + '<td style="white-space:nowrap">'+esc(a.provider)+'</td>'
     + '<td class="mono muted ellip" style="font-size:11px;max-width:210px">'+esc(a.base_url||'—')+'</td>'
     + '<td style="white-space:nowrap">'+(a.status==='active'
@@ -2471,7 +2499,10 @@ async function renderPricing(){
         : '<span class="badge badge-warn">'+esc(a.status||'?')+'</span>')+'</td>'
     + '<td class="num" style="font-size:11.5px">'
       + fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
-  + '</tr>').join('');
+    + '<td class="col-act"><button class="btn btn-secondary btn-sm" onclick="editCredLabel(\''+esc(a.id)+'\',\''+esc(label)+'\')">'
+      + (label ? 'Đổi tên' : 'Đặt tên') + '</button></td>'
+  + '</tr>';
+  }).join('');
 
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá</h2>'
@@ -2552,7 +2583,7 @@ async function renderPricing(){
       + '</div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
         + '<thead><tr><th>Credential</th><th>Tên gọi (hiện trong Log)</th><th>Nhà cung cấp</th><th>Base URL</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th><th class="col-act"></th></tr></thead>'
-        + '<tbody>'+(authRows || '<tr><td colspan="5" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
+        + '<tbody>'+(authRows || '<tr><td colspan="7" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>'
 
@@ -2839,6 +2870,78 @@ function errorCell(code, message, httpStatus){
 function shortURL(url){
   return String(url||'').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
+/* _credMeta: id credential CPA -> {label, tail, provider, base_url}.
+ * Nạp một lần mỗi vòng render (loadCredMeta) để mọi trang gọi tên credential
+ * giống nhau. Trước bản này chỉ trang Log có nhãn + đuôi key, nên cùng một
+ * credential mang bốn cái tên khác nhau ở bốn trang. */
+let _credMeta = {};
+async function loadCredMeta(force){
+  if (!force && Object.keys(_credMeta).length) return _credMeta;
+  try {
+    const r = await apiGet('/upstream/labels');
+    const map = {};
+    (r.credentials || []).forEach(c => { map[c.id] = c; });
+    // Nhãn/đuôi của credential không còn trong catalog vẫn phải đọc được.
+    Object.entries(r.labels || {}).forEach(([id, label]) => {
+      map[id] = Object.assign({id: id}, map[id] || {}, {label: label});
+    });
+    Object.entries(r.tails || {}).forEach(([id, tail]) => {
+      map[id] = Object.assign({id: id}, map[id] || {}, {tail: tail});
+    });
+    _credMeta = map;
+  } catch(e) { /* mất nhãn thì vẫn hiện băm đã che, không làm vỡ trang */ }
+  return _credMeta;
+}
+/* keyFormOf: dạng so khớp KEY THẬT của nhà cung cấp — "sk******FA", trong đó FA
+ * là 2 ký tự cuối api-key mà catalog import ghi lại. Đây là thứ admin đối chiếu
+ * với config.yaml; băm id của CPA thì không ai đối chiếu được. */
+function keyFormOf(id, tailOverride){
+  const tail = tailOverride || (_credMeta[id] || {}).tail || '';
+  return tail ? 'sk******' + tail : '';
+}
+/* credMain: dòng CHÍNH của ô credential — tên admin đặt nếu có, không thì dạng
+ * key thật, không thì host, cuối cùng mới là băm đã che. */
+function credMain(id, labelOverride, tailOverride, baseOverride){
+  if (!id) return '—';
+  const meta = _credMeta[id] || {};
+  const label = labelOverride || meta.label || '';
+  if (label) return label;
+  const keyForm = keyFormOf(id, tailOverride);
+  if (keyForm) return keyForm;
+  const base = baseOverride || meta.base_url || '';
+  return base ? shortURL(base) : maskAuthID(id);
+}
+/* credSub: dòng phụ — LUÔN nêu dạng key thật khi biết (đó là yêu cầu: mọi nơi
+ * phải đọc được sk******<đuôi>), kèm host để phân biệt hai key cùng provider. */
+function credSub(id, labelOverride, tailOverride, baseOverride){
+  if (!id) return '';
+  const meta = _credMeta[id] || {};
+  const main = credMain(id, labelOverride, tailOverride, baseOverride);
+  const bits = [];
+  const keyForm = keyFormOf(id, tailOverride);
+  if (keyForm && keyForm !== main) bits.push(keyForm);
+  const base = baseOverride || meta.base_url || '';
+  const host = base ? shortURL(base) : '';
+  if (host && host !== main) bits.push(host);
+  return bits.join(' · ');
+}
+/* credInline: một dòng, cho chỗ hẹp (modal, toast, option trong select). */
+function credInline(id){
+  const sub = credSub(id);
+  return credMain(id) + (sub ? ' · ' + sub : '');
+}
+/* credBlock: khối hai dòng dùng TRONG một <td> đã mở sẵn. */
+function credBlock(id, labelOverride, tailOverride, baseOverride){
+  if (!id) return '<span class="muted">—</span>';
+  const main = credMain(id, labelOverride, tailOverride, baseOverride);
+  const sub = credSub(id, labelOverride, tailOverride, baseOverride);
+  const named = !!(labelOverride || (_credMeta[id] || {}).label);
+  return '<div class="acct-cell">'
+    + '<span title="' + esc(maskAuthID(id)) + '"' + (named ? ' style="font-weight:600"' : '') + '>'
+      + esc(main) + '</span>'
+    + (sub ? '<span class="acct-label">' + esc(sub) + '</span>' : '')
+  + '</div>';
+}
 function maskAuthID(id){
   id = String(id||'');
   if (!id) return '—';
@@ -2902,65 +3005,6 @@ function attemptDur(ms){
   if (!ms) return '';
   return ms >= 10000 ? (Math.round(ms / 100) / 10) + 's' : fmtInt(ms) + 'ms';
 }
-function attemptChainRows(attempts){
-  const f = (o, snake, pascal) => (o && o[snake] !== undefined ? o[snake] : o[pascal]);
-  return attempts.map((a, i) => {
-    const outcome = String(f(a,'outcome','Outcome') || '');
-    const tokens = f(a,'total_tokens','TotalTokens') || 0;
-    const last = i === attempts.length - 1;
-    // Outcome của LƯỢT KẾ quyết định câu chuyện: có lượt kế sau một lượt lỗi
-    // nghĩa là router đã đổi credential; nhưng lượt canceled thì client tự
-    // ngắt — tuyệt đối không nói "chuyển key".
-    const nextOutcome = last ? '' : String(f(attempts[i+1],'outcome','Outcome') || '');
-    let arrow = '', tone = '', verb = '', tip = '';
-    if (outcome === 'succeeded' && tokens > 0){
-      arrow = '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
-      tone = 'success'; verb = 'thành công ở lượt này';
-    } else if (outcome === 'canceled'){
-      arrow = '<span class="chain-arrow chain-arrow-dead" title="client tự ngắt kết nối">\u23f9</span>';
-      tone = ''; verb = 'client ngắt';
-      tip = 'Client đóng kết nối ở lượt này — hệ thống không chuyển credential.';
-    } else if (!last && nextOutcome && nextOutcome !== 'canceled'){
-      arrow = '<span class="chain-arrow" title="lượt này lỗi — CPA thử credential khác">\u21bb</span>';
-      tone = 'warn'; verb = 'chuyển key';
-      tip = 'Lượt này lỗi nên hệ thống tự chuyển sang credential khác.';
-    } else if (outcome === 'failed'){
-      arrow = '<span class="chain-arrow chain-arrow-dead" title="hết lượt — vẫn thất bại">\u2715</span>';
-      tone = 'error'; verb = 'vẫn thất bại';
-    } else if (outcome === 'succeeded' && tokens > 0){
-      arrow = '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
-      tone = 'success'; verb = 'thành công ở lượt này';
-    } else if (outcome === 'succeeded'){
-      tone = 'warn'; verb = 'không có token';
-    } else if (outcome === 'abandoned'){
-      tone = 'warn'; verb = 'không phản hồi';
-      tip = 'Lượt này không nhận được phản hồi từ nhà cung cấp.';
-    } else if (outcome === 'in_flight'){
-      tone = ''; verb = 'đang xử lý';
-    } else {
-      tone = ''; verb = outcome || 'không rõ';
-    }
-    const acct = f(a,'upstream_account','UpstreamAccount') || '';
-    const durMs = f(a,'duration_ms','DurationMs') || 0;
-    const cost = f(a,'cost','Cost') || 0;
-    const hasErr = f(a,'error_code','ErrorCode') || f(a,'error_message','ErrorMessage') || f(a,'http_status','HTTPStatus');
-    return '<tr>'
-      + '<td class="mono" style="color:var(--text-quaternary)">#' + fmtInt(f(a,'attempt_no','AttemptNo')) + '</td>'
-      + '<td style="width:26px;text-align:center">' + arrow + '</td>'
-      + '<td><div class="acct-cell">'
-        + '<span>' + esc(acct ? maskAuthID(acct) : '—') + '</span>'
-        + '<span class="badge badge-' + tone + '"'
-          + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(verb) + '</span>'
-      + '</div></td>'
-      + '<td class="mono" style="font-size:11.5px">' + esc(f(a,'model','Model')||'') + '</td>'
-      + '<td class="mono">' + fmtInt(f(a,'input_tokens','InputTokens')) + ' / ' + fmtInt(f(a,'output_tokens','OutputTokens')) + '</td>'
-      + '<td class="num">' + fmtMicro(cost) + '</td>'
-      + '<td class="mono muted">' + (attemptDur(durMs) || '—') + '</td>'
-      + '<td>' + (hasErr ? errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
-          f(a,'http_status','HTTPStatus')) : '<span class="muted">—</span>') + '</td>'
-    + '</tr>';
-  }).join('');
-}
 /* Tổng token VÀO thật = input chưa-cache + cache tạo mới + cache đọc.
  * input_tokens đơn thuần chỉ là phần KHÔNG cache — request dùng cache thì
  * upstream báo input = 2 trong khi cả prompt nằm ở cache_creation/read, nên
@@ -2973,15 +3017,19 @@ function cacheShareOfInput(l){
   const cached = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
   return cached > 0 ? cached : 0;
 }
-function logRow(l, attempts){
+/* logRow vẽ MỘT hàng của bảng log. opts.hideKey bỏ ô "Key" cho trang chi tiết
+ * key (đang ở trang của chính key đó) — tiêu đề bảng phải khai đúng số cột
+ * tương ứng, xem logTableHead(). */
+function logRow(l, attempts, opts){
   attempts = Array.isArray(attempts) ? attempts : [];
+  opts = opts || {};
   const retried = attempts.length > 1;
   return '<tr>'
     + '<td class="mono muted" style="font-size:11.5px">' + fmtShortDate(l.created_at) + '</td>'
-    + '<td><div class="acct-cell">'
+    + (opts.hideKey ? '' : '<td><div class="acct-cell">'
       + '<span title="'+esc(l.key_masked || l.key_id || '')+'">' + esc(l.key_name || l.key_masked || l.key_id || '—') + '</span>'
       + (l.key_name ? '<span class="acct-label">' + esc(l.key_masked || '') + '</span>' : '')
-    + '</div></td>'
+    + '</div></td>')
     + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(totalInTokens(l)) + ' / ' + fmtInt(l.output_tokens||0)
@@ -3002,6 +3050,18 @@ function logRow(l, attempts){
     + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
   + '</tr>';
 }
+/* logTableHead sinh tiêu đề của bảng log — cùng nguồn với logRow, nên số cột
+ * không thể lệch. logColCount là số ô để hàng "trống" dùng đúng colspan. */
+function logTableHead(opts){
+  opts = opts || {};
+  return '<thead><tr><th>Thời gian</th>'
+    + (opts.hideKey ? '' : '<th>Key</th>')
+    + '<th>Model</th><th class="num">In / Out</th><th class="num">Chi phí</th>'
+    + '<th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead>';
+}
+function logColCount(opts){
+  return (opts && opts.hideKey) ? 7 : 8;
+}
 /* Ô Credential: nói bằng từ vựng của người vận hành.
  *
  * Id của CPA ("claude:apikey:47615d85c637") là BĂM của api-key user đã add vào
@@ -3011,22 +3071,10 @@ function logRow(l, attempts){
  * đủ phân biệt hai key cùng một nhà cung cấp.
  */
 function credCell(l){
-  const acct = l.upstream_account || '';
-  if (!acct) return '<span class="muted">—</span>';
-  const label = l.credential_label || '';
-  // Dạng so khớp KEY THẬT admin đang dùng: sk******<2 ký tự cuối api-key>
-  // (được catalog import ghi lại lúc khởi động — chỉ 2 ký tự cuối, không đủ
-  // tái tạo key). Đây là thứ nhận ra được key nào phục vụ, không phải băm id.
-  const tail = l.credential_tail || '';
-  const keyForm = tail ? 'sk******' + esc(tail) : '';
-  const head = label || keyForm || (l.base_url ? shortURL(l.base_url) : maskAuthID(acct));
-  // Base URL LUÔN là dòng phụ khi nó không phải chính dòng đầu — hai key cùng
-  // một provider chỉ phân biệt được bằng cặp (đuôi key, base URL).
-  const sub = l.base_url ? shortURL(l.base_url) : '';
-  return '<div class="acct-cell">'
-    + '<span title="'+esc(maskAuthID(acct))+'"'+(label?' style="font-weight:600"':'')+'>'+esc(head)+'</span>'
-    + (sub && sub !== head ? '<span class="acct-label">'+esc(sub)+'</span>' : '')
-  + '</div>';
+  // Hàng log mang sẵn nhãn/đuôi/base do server join (nhanh hơn tra _credMeta),
+  // nhưng cách GỌI TÊN là của credBlock — một nguồn duy nhất cho mọi trang.
+  return credBlock(l.upstream_account || '', l.credential_label || '',
+    l.credential_tail || '', l.base_url || '');
 }
 /* Trang Log — mục riêng trên header.
  *
@@ -3109,9 +3157,8 @@ async function sysLogs(){
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px">'
-    + '<thead><tr><th>Thời gian</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
-    + '<th class="num">Chi phí</th><th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead>'
-    + '<tbody>' + (rows || '<tr><td colspan="8" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
+    + logTableHead()
+    + '<tbody>' + (rows || '<tr><td colspan="'+logColCount()+'" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
     + '</table></div></div>'
     + '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px">'
       + '<span class="muted" style="font-size:12px">Tổng ' + fmtInt(total) + ' dòng · trang ' + fmtInt(logState.page) + '/' + fmtInt(pages) + '</span>'
@@ -3165,7 +3212,7 @@ async function logDetailFull(requestID, logID){
     const attRows = attempts.map((a,i)=>'<tr'+(i === attempts.length-1 && String(f(a,'outcome','Outcome'))==='succeeded' && attempts.length>1 ? ' class="chain-final"':'')+'>'
       + '<td class="mono">#'+fmtInt(f(a,'attempt_no','AttemptNo'))+'</td>'
       + '<td style="width:26px;text-align:center">'+arrowFor(i)+'</td>'
-      + '<td class="mono muted" style="font-size:11px">'+esc(maskAuthID(f(a,'upstream_account','UpstreamAccount')))+'</td>'
+      + '<td style="font-size:11px">'+credBlock(f(a,'upstream_account','UpstreamAccount'))+'</td>'
       + '<td class="mono" style="font-size:11.5px">'+esc(f(a,'model','Model')||'')+'</td>'
       + '<td class="mono">'+fmtInt(f(a,'input_tokens','InputTokens'))+' / '+fmtInt(f(a,'output_tokens','OutputTokens'))+'</td>'
       + '<td class="mono">'+fmtMicro(f(a,'cost','Cost'))+'</td>'
@@ -3210,8 +3257,11 @@ async function logDetailFull(requestID, logID){
           + '</div></div>'
         : '')
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Credential đã phục vụ</label><div class="mono" style="font-size:11.5px">'
-          + esc(maskAuthID(f(log,'upstream_account','UpstreamAccount')))+'</div></div>'
+        + '<div class="form-group"><label>Credential đã phục vụ</label><div style="font-size:11.5px">'
+          + credBlock(f(log,'upstream_account','UpstreamAccount'),
+              f(log,'credential_label','CredentialLabel'),
+              f(log,'credential_tail','CredentialTail'),
+              f(log,'base_url','BaseURL'))+'</div></div>'
         + '<div class="form-group"><label>Đã tính vào hạn mức</label><div>'
           + (f(log,'quota_charged','QuotaCharged')
               ? '<span class="badge badge-success">có · '+fmtInt(f(log,'quota_charged','QuotaCharged'))+' đơn vị</span>'
@@ -3219,7 +3269,7 @@ async function logDetailFull(requestID, logID){
       + '</div>'
       + '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Chuỗi attempt ('+fmtInt(attempts.length)+(d.attempts_are_partial?' — có thể thiếu: vài đường retry không qua intercept':'')+')</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>#</th><th></th><th>Credential</th><th class="num">In / Out</th>'
+        + '<thead><tr><th>#</th><th></th><th>Credential</th><th>Model</th><th class="num">In / Out</th>'
         + '<th class="num">Chi phí</th><th class="num">Latency</th><th>Kết quả</th><th>Mã lỗi</th></tr></thead>'
         + '<tbody>'+(attRows || '<tr><td colspan="9" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
         + '</table></div></div>'
@@ -3544,6 +3594,9 @@ async function navigate(page){
   const content = $('#page-content');
   content.innerHTML = '<div class="page"><div class="skel" style="height:34px;width:260px"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:300px"></div></div>';
   try {
+    // Nạp trước bản đồ gọi tên credential (nhãn + đuôi api-key) mỗi lần đổi
+    // trang: mọi nơi trong panel phải gọi credential cùng một kiểu.
+    await loadCredMeta();
     let html = '';
     if (page==='dashboard') html = await renderDashboard();
     else if (page==='keys') html = await renderKeys();

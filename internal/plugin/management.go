@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -1815,21 +1816,75 @@ func mgmtReferralReport() ([]byte, error) {
 // CPA mints — opaque to humans, which is exactly why the label exists.
 const upstreamLabelSettingPrefix = "upstream_label."
 
+// upstreamTailSettingPrefix namespaces the last-2 characters of each upstream
+// api-key, written by the catalog import. Two characters identify which key an
+// operator is looking at ("sk******FA") without being enough to reconstruct it —
+// the same boundary as keys.last4 for plugin-issued keys.
+const upstreamTailSettingPrefix = "upstream_tail."
+
+// mgmtUpstreamLabels returns everything the panel needs to NAME a credential:
+// the operator's label, the api-key tail, and the catalog's provider/base-url.
+// One payload, because every page that shows a credential must show the same
+// thing: the log table used to be the only place that knew the tail, so the
+// pricing page, the binding table and the attempt modal each invented their own
+// rendering of the raw CPA hash.
 func mgmtUpstreamLabels() ([]byte, error) {
 	rows, errQuery := app.db.SQL().Query(
-		`SELECT key, value FROM settings WHERE key LIKE ?`, upstreamLabelSettingPrefix+"%")
+		`SELECT key, value FROM settings WHERE key LIKE ? OR key LIKE ?`,
+		upstreamLabelSettingPrefix+"%", upstreamTailSettingPrefix+"%")
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}
 	defer func() { _ = rows.Close() }()
 	labels := map[string]string{}
+	tails := map[string]string{}
 	for rows.Next() {
 		var k, v string
-		if errScan := rows.Scan(&k, &v); errScan == nil && v != "" {
+		if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(k, upstreamLabelSettingPrefix):
 			labels[strings.TrimPrefix(k, upstreamLabelSettingPrefix)] = v
+		case strings.HasPrefix(k, upstreamTailSettingPrefix):
+			tails[strings.TrimPrefix(k, upstreamTailSettingPrefix)] = v
 		}
 	}
-	return mgmtJSON(http.StatusOK, map[string]any{"labels": labels})
+	type credential struct {
+		ID       string `json:"id"`
+		Label    string `json:"label"`
+		Tail     string `json:"tail"`
+		Provider string `json:"provider"`
+		BaseURL  string `json:"base_url"`
+	}
+	creds := make([]credential, 0, len(tails)+len(labels))
+	seen := map[string]bool{}
+	if accounts, errList := app.db.UpstreamAccounts().List(); errList == nil {
+		for _, acc := range accounts {
+			seen[acc.ID] = true
+			creds = append(creds, credential{
+				ID: acc.ID, Label: labels[acc.ID], Tail: tails[acc.ID],
+				Provider: acc.Provider, BaseURL: acc.BaseURL,
+			})
+		}
+	}
+	// Credential đã rời catalog nhưng còn nhãn/đuôi: vẫn trả ra, vì log cũ vẫn
+	// trỏ tới nó và admin cần đọc được hàng log đó.
+	for id := range labels {
+		if !seen[id] {
+			seen[id] = true
+			creds = append(creds, credential{ID: id, Label: labels[id], Tail: tails[id]})
+		}
+	}
+	for id := range tails {
+		if !seen[id] {
+			creds = append(creds, credential{ID: id, Label: labels[id], Tail: tails[id]})
+		}
+	}
+	sort.Slice(creds, func(i, j int) bool { return creds[i].ID < creds[j].ID })
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"labels": labels, "tails": tails, "credentials": creds,
+	})
 }
 
 // mgmtSetUpstreamLabels stores operator-chosen names for CPA credentials.
