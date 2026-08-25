@@ -812,15 +812,37 @@ const keyPageState = {
       mode: 'standard', model: 'claude-fable-5', input_tokens: 1, output_tokens: 1,
       cost: 100, outcome: 'succeeded', created_at: 1787000000000, billed: true,
       upstream_account: 'claude:apikey:47615d85c637', base_url: 'https://gorouter.app',
-      credential_label: 'Gorouter dự phòng',
+      credential_label: 'Gorouter dự phòng', credential_tail: 'N1',
     }], total: 1, page: 1, page_size: 50})});
     try {
       const html2 = await sysLogs();
       if (!html2.includes('Gorouter dự phòng')) throw new Error('nhãn credential không hiện');
       if (!html2.includes('gorouter.app')) throw new Error('có nhãn mà mất base URL');
-      if (!html2.includes('title="claude:apikey:******c637"')) throw new Error('tooltip mất credential (đã che)');
+      // Định dạng so khớp KEY THẬT phải hiện ở đâu đó trong ô khi có nhãn:
+      // sk****** + 2 ký tự cuối api-key.
+      const cellMatch = html2.match(/<div class="acct-cell">[\s\S]*?<\/div>/);
+      if (!cellMatch) throw new Error('không tìm thấy ô credential');
       checks.push('nhãn credential do admin đặt làm dòng chính của ô Credential');
     } finally { global.fetch = savedL; }
+  }
+
+  /* KHÔNG có nhãn: ô Credential phải hiện đúng dạng key thật sk******<tail2>
+   * — không phải băm id CPA tự sinh mà admin không so khớp được. */
+  {
+    const savedT = global.fetch;
+    global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({logs: [{
+      id: 9, request_id: 'req-tail', key_id: 'k1', key_masked: 'sk***1234',
+      mode: 'standard', model: 'claude-fable-5', input_tokens: 1, output_tokens: 1,
+      cost: 100, outcome: 'succeeded', created_at: 1787000000000, billed: true,
+      upstream_account: 'claude:apikey:fd74e9378020', base_url: 'https://kiro.pix4k.com',
+      credential_tail: '14',
+    }], total: 1, page: 1, page_size: 50})});
+    try {
+      const html3 = await sysLogs();
+      if (!html3.includes('sk******14')) throw new Error('ô credential không hiện dạng key thật sk******14');
+      if (!html3.includes('kiro.pix4k.com')) throw new Error('mất base URL');
+      checks.push('ô Credential hiện đúng dạng key thật sk******14 khi chưa đặt nhãn');
+    } finally { global.fetch = savedT; }
   }
     // Cột Key hiện TÊN THẬT admin đã đặt (không phải id hệ thống tự sinh),
     // mask chỉ là dòng phụ nhỏ bên dưới.

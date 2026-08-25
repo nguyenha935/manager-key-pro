@@ -82,6 +82,24 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 	count := 0
 	seen := make(map[string]bool)
 
+	// saveTail ghi 2 ký tự CUỐI của api-key vào settings để log hiển thị đúng
+	// dạng "sk******14" mà admin so khớp được key nào đang phục vụ. Giống
+	// keys.last4 của key hệ thống: đủ nhận ra, không đủ tái tạo — bản thân
+	// api-key vẫn không bao giờ được lưu hay log.
+	saveTail := func(id, apiKey string) {
+		tail := ""
+		if len(apiKey) >= 2 {
+			tail = apiKey[len(apiKey)-2:]
+		}
+		if tail == "" {
+			return
+		}
+		key := "upstream_tail." + id
+		if db.Settings().Get(key) != tail {
+			_ = db.Settings().Set(key, tail)
+		}
+	}
+
 	upsert := func(id, provider, baseURL string, models []hostModelSpec) {
 		flat := make([]string, 0, 2*len(models))
 		for _, m := range models {
@@ -126,6 +144,7 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 			}
 			id := idGen.next(group.kind, key, block.BaseURL)
 			upsert(id, group.provider, block.BaseURL, block.Models)
+			saveTail(id, key)
 		}
 	}
 
@@ -143,6 +162,7 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 			for _, entry := range compat.APIKeyEntries {
 				id := idGen.next(kind, entry.APIKey, compat.BaseURL, entry.ProxyURL)
 				upsert(id, provider, compat.BaseURL, compat.Models)
+				saveTail(id, entry.APIKey)
 			}
 			continue
 		}

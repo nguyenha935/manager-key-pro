@@ -244,6 +244,7 @@ td .badge{white-space:nowrap;flex-shrink:0}
 /* Cột credential: id đầy đủ "provider:kind:hash" cần chỗ, và Base URL nằm dòng
  * dưới nó — hai dòng CÓ CHỦ Ý, mỗi dòng tự cắt bằng ellipsis chứ không wrap. */
 .acct-cell{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+.acct-cell > span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .acct-cell > span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--font-mono)}
 .acct-cell .acct-label{color:var(--text-quaternary);font-size:10px;letter-spacing:.03em}
 .chain-arrow{font-weight:700;color:var(--warning-color)}
@@ -2895,8 +2896,19 @@ function attemptChainRows(attempts){
     const outcome = String(f(a,'outcome','Outcome') || '');
     const tokens = f(a,'total_tokens','TotalTokens') || 0;
     const last = i === attempts.length - 1;
+    // Outcome của LƯỢT KẾ quyết định câu chuyện: có lượt kế sau một lượt lỗi
+    // nghĩa là router đã đổi credential; nhưng lượt canceled thì client tự
+    // ngắt — tuyệt đối không nói "chuyển key".
+    const nextOutcome = last ? '' : String(f(attempts[i+1],'outcome','Outcome') || '');
     let arrow = '', tone = '', verb = '', tip = '';
-    if (!last){
+    if (outcome === 'succeeded' && tokens > 0){
+      arrow = '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
+      tone = 'success'; verb = 'thành công ở lượt này';
+    } else if (outcome === 'canceled'){
+      arrow = '<span class="chain-arrow chain-arrow-dead" title="client tự ngắt kết nối">\u23f9</span>';
+      tone = ''; verb = 'client ngắt';
+      tip = 'Client đóng kết nối ở lượt này — hệ thống không chuyển credential.';
+    } else if (!last && nextOutcome && nextOutcome !== 'canceled'){
       arrow = '<span class="chain-arrow" title="lượt này lỗi — CPA thử credential khác">\u21bb</span>';
       tone = 'warn'; verb = 'chuyển key';
       tip = 'Lượt này lỗi nên hệ thống tự chuyển sang credential khác.';
@@ -2976,11 +2988,15 @@ function credCell(l){
   const acct = l.upstream_account || '';
   if (!acct) return '<span class="muted">—</span>';
   const label = l.credential_label || '';
-  const head = label
-    || (l.base_url ? shortURL(l.base_url) : maskAuthID(acct));
-  const sub = label
-    ? (l.base_url ? shortURL(l.base_url) : '')
-    : (l.base_url ? maskAuthID(acct).split(':').pop() : '');
+  // Dạng so khớp KEY THẬT admin đang dùng: sk******<2 ký tự cuối api-key>
+  // (được catalog import ghi lại lúc khởi động — chỉ 2 ký tự cuối, không đủ
+  // tái tạo key). Đây là thứ nhận ra được key nào phục vụ, không phải băm id.
+  const tail = l.credential_tail || '';
+  const keyForm = tail ? 'sk******' + esc(tail) : '';
+  const head = label || keyForm || (l.base_url ? shortURL(l.base_url) : maskAuthID(acct));
+  // Base URL LUÔN là dòng phụ khi nó không phải chính dòng đầu — hai key cùng
+  // một provider chỉ phân biệt được bằng cặp (đuôi key, base URL).
+  const sub = l.base_url ? shortURL(l.base_url) : '';
   return '<div class="acct-cell">'
     + '<span title="'+esc(maskAuthID(acct))+'"'+(label?' style="font-weight:600"':'')+'>'+esc(head)+'</span>'
     + (sub && sub !== head ? '<span class="acct-label">'+esc(sub)+'</span>' : '')
@@ -3066,7 +3082,7 @@ async function sysLogs(){
         + '<button class="btn btn-secondary" onclick="resetLogFilter()">Xoá lọc</button>'
       + '</div>'
     + '</div>'
-    + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
+    + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px">'
     + '<thead><tr><th>Thời gian</th><th>Key</th><th>Model</th><th class="num">In / Out</th>'
     + '<th class="num">Chi phí</th><th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead>'
     + '<tbody>' + (rows || '<tr><td colspan="8" class="tbl-empty">Không có log nào khớp bộ lọc.</td></tr>') + '</tbody>'
