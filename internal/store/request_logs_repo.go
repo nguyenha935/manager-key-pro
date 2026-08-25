@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // RequestLog is the primary record of one model execution.
@@ -57,6 +58,13 @@ type RequestLog struct {
 	CompletedAt     int64
 	PurgeAfter      int64
 	CreatedAt       int64
+
+	// Display-only fields filled by AttachCredentialMeta (not DB columns):
+	// /keys/state serves these structs straight to the panel, which names a
+	// credential by label + api-key tail instead of the raw CPA hash.
+	BaseURL         string
+	CredentialLabel string
+	CredentialTail  string
 }
 
 // RequestLogsRepo reads and writes the primary log rows.
@@ -401,6 +409,66 @@ func (r *RequestLogsRepo) ByRequestID(requestID string) (RequestLog, error) {
 		return RequestLog{}, fmt.Errorf("load request log: %w", errScan)
 	}
 	return logRow, nil
+}
+
+// AttachCredentialMeta fills BaseURL/CredentialLabel/CredentialTail for plain
+// RequestLog rows using the same settings/catalog lookups as ListPaged's
+// PagedLog attachment. /keys/state serves RequestLog directly, so without this
+// its log table has no way to name a credential.
+func (r *RequestLogsRepo) AttachCredentialMeta(logs []RequestLog) {
+	if len(logs) == 0 {
+		return
+	}
+	refs := make([]string, 0, len(logs))
+	for i := range logs {
+		if logs[i].UpstreamAccount != "" {
+			refs = append(refs, logs[i].UpstreamAccount)
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(refs)), ",")
+	args := make([]any, 0, len(refs))
+	for _, ref := range refs {
+		args = append(args, ref)
+	}
+	baseByID := map[string]string{}
+	if rows, errQuery := r.db.sql.Query(
+		`SELECT id, COALESCE(base_url,'') FROM upstream_accounts WHERE id IN (`+marks+`)`,
+		args...); errQuery == nil {
+		for rows.Next() {
+			var id, baseURL string
+			if errScan := rows.Scan(&id, &baseURL); errScan == nil {
+				baseByID[id] = baseURL
+			}
+		}
+		_ = rows.Close()
+	}
+	labels := map[string]string{}
+	tails := map[string]string{}
+	if rows, errMeta := r.db.sql.Query(
+		`SELECT key, value FROM settings WHERE key LIKE 'upstream_label.%' OR key LIKE 'upstream_tail.%'`); errMeta == nil {
+		for rows.Next() {
+			var k, v string
+			if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(k, "upstream_label."):
+				labels[strings.TrimPrefix(k, "upstream_label.")] = v
+			case strings.HasPrefix(k, "upstream_tail."):
+				tails[strings.TrimPrefix(k, "upstream_tail.")] = v
+			}
+		}
+		_ = rows.Close()
+	}
+	for i := range logs {
+		ref := logs[i].UpstreamAccount
+		logs[i].BaseURL = baseByID[ref]
+		logs[i].CredentialLabel = labels[ref]
+		logs[i].CredentialTail = tails[ref]
+	}
 }
 
 // ListByKey returns the newest executions for one key. Attempt rows are never

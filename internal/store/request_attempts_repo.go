@@ -42,6 +42,12 @@ type RequestAttempt struct {
 	IsFinal             bool
 	ClaimedAt           int64
 	CreatedAt           int64
+
+	// Display-only fields filled by AttachCredentialMeta (not DB columns): the
+	// attempt modal names a credential by label + api-key tail, not the raw hash.
+	CredentialLabel string
+	CredentialTail  string
+	BaseURL         string
 }
 
 // RequestAttemptsRepo reads and writes per-attempt rows.
@@ -323,6 +329,64 @@ func scanRequestAttempt(row interface{ Scan(...any) error }) (RequestAttempt, er
 }
 
 // ListByRequest returns the attempt chain for one model execution, in order.
+// AttachCredentialMeta fills CredentialLabel/CredentialTail/BaseURL for plain
+// attempt rows from the same settings/catalog lookups the log page uses. The
+// attempt modal serves these structs straight to the panel.
+func (r *RequestAttemptsRepo) AttachCredentialMeta(attempts []RequestAttempt) {
+	if len(attempts) == 0 {
+		return
+	}
+	labels := map[string]string{}
+	tails := map[string]string{}
+	if rows, errMeta := r.db.sql.Query(
+		`SELECT key, value FROM settings WHERE key LIKE 'upstream_label.%' OR key LIKE 'upstream_tail.%'`); errMeta == nil {
+		for rows.Next() {
+			var k, v string
+			if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(k, "upstream_label."):
+				labels[strings.TrimPrefix(k, "upstream_label.")] = v
+			case strings.HasPrefix(k, "upstream_tail."):
+				tails[strings.TrimPrefix(k, "upstream_tail.")] = v
+			}
+		}
+		_ = rows.Close()
+	}
+	refs := make([]string, 0, len(attempts))
+	for i := range attempts {
+		if attempts[i].UpstreamAccount != "" {
+			refs = append(refs, attempts[i].UpstreamAccount)
+		}
+	}
+	baseByID := map[string]string{}
+	if len(refs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(refs)), ",")
+		args := make([]any, 0, len(refs))
+		for _, ref := range refs {
+			args = append(args, ref)
+		}
+		if rows, errQuery := r.db.sql.Query(
+			`SELECT id, COALESCE(base_url,'') FROM upstream_accounts WHERE id IN (`+marks+`)`,
+			args...); errQuery == nil {
+			for rows.Next() {
+				var id, baseURL string
+				if errScan := rows.Scan(&id, &baseURL); errScan == nil {
+					baseByID[id] = baseURL
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+	for i := range attempts {
+		ref := attempts[i].UpstreamAccount
+		attempts[i].CredentialLabel = labels[ref]
+		attempts[i].CredentialTail = tails[ref]
+		attempts[i].BaseURL = baseByID[ref]
+	}
+}
+
 func (r *RequestAttemptsRepo) ListByRequest(requestID string) ([]RequestAttempt, error) {
 	rows, errQuery := r.db.sql.Query(
 		`SELECT `+requestAttemptColumns+` FROM request_attempts

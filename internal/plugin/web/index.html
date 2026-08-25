@@ -615,8 +615,7 @@ async function pickerOptions(endpoint){
       return {opts: _catalogAccountsCache.map(a=>({
         v: a.id,
         l: credMain(a.id, '', '', a.base_url),
-        sub: (credSub(a.id, '', '', a.base_url) ? credSub(a.id, '', '', a.base_url)+' · ' : '')
-           + (a.provider||'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')
+        sub: (a.provider||'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')
            + (a.status && a.status!=='active'?' · '+a.status:''),
       }))};
     }
@@ -2465,7 +2464,7 @@ async function renderPricing(){
     if (mm.scope === 'upstream'){
       scopeText = 'Credential CPA';
       const a = auths.find(x => x.id === mm.scope_id);
-      label = a ? upstreamLabel(a) : credInline(mm.scope_id) + ' (không còn trên host)';
+      label = a ? upstreamLabel(a) : credText(mm.scope_id) + ' (không còn trên host)';
     } else if (mm.scope === 'key'){
       // Hệ số theo key của user KHÔNG đặt ở trang này (trang này nói về nguồn
       // cung), nhưng hàng cũ vẫn phải hiện ra để bỏ được.
@@ -2911,35 +2910,39 @@ function credMain(id, labelOverride, tailOverride, baseOverride){
   const base = baseOverride || meta.base_url || '';
   return base ? shortURL(base) : maskAuthID(id);
 }
-/* credSub: dòng phụ — LUÔN nêu dạng key thật khi biết (đó là yêu cầu: mọi nơi
- * phải đọc được sk******<đuôi>), kèm host để phân biệt hai key cùng provider. */
-function credSub(id, labelOverride, tailOverride, baseOverride){
-  if (!id) return '';
+/* credText: MỘT dòng gọi tên credential cho chỗ hẹp (option, toast, hàng hệ
+ * số): nhãn admin → sk******<đuôi> → host → băm đã che. */
+function credText(id){
+  if (!id) return '—';
   const meta = _credMeta[id] || {};
-  const main = credMain(id, labelOverride, tailOverride, baseOverride);
-  const bits = [];
-  const keyForm = keyFormOf(id, tailOverride);
-  if (keyForm && keyForm !== main) bits.push(keyForm);
-  const base = baseOverride || meta.base_url || '';
+  const label = meta.label || '';
+  const keyForm = keyFormOf(id);
+  const base = meta.base_url || '';
   const host = base ? shortURL(base) : '';
-  if (host && host !== main) bits.push(host);
-  return bits.join(' · ');
-}
-/* credInline: một dòng, cho chỗ hẹp (modal, toast, option trong select). */
-function credInline(id){
-  const sub = credSub(id);
-  return credMain(id) + (sub ? ' · ' + sub : '');
+  return label || keyForm || host || maskAuthID(id);
 }
 /* credBlock: khối hai dòng dùng TRONG một <td> đã mở sẵn. */
 function credBlock(id, labelOverride, tailOverride, baseOverride){
   if (!id) return '<span class="muted">—</span>';
   const main = credMain(id, labelOverride, tailOverride, baseOverride);
-  const sub = credSub(id, labelOverride, tailOverride, baseOverride);
-  const named = !!(labelOverride || (_credMeta[id] || {}).label);
+  // Ô MỘT DÒNG: mọi thứ còn lại (băm id, host khi không phải dòng chính)
+  // nằm trong tooltip — trước đây dòng phụ đẩy hàng log cao gấp đôi và trùng
+  // ý với nhãn ("Apiforcode · sk******FA · api.apiforcode.com").
+  const meta = _credMeta[id] || {};
+  const tipBits = [maskAuthID(id)];
+  // Tooltip nêu đủ bộ nhận diện: băm id (tra binding), sk******<đuôi> (đối
+  // chiếu config.yaml), host (phân biệt hai key cùng provider).
+  const tail = tailOverride || meta.tail || '';
+  if (tail) {
+    const kf = 'sk******' + tail;
+    if (kf !== main) tipBits.push(kf);
+  }
+  const hostForTip = baseOverride || meta.base_url || '';
+  if (hostForTip && main !== shortURL(hostForTip)) tipBits.push(shortURL(hostForTip));
   return '<div class="acct-cell">'
-    + '<span title="' + esc(maskAuthID(id)) + '"' + (named ? ' style="font-weight:600"' : '') + '>'
-      + esc(main) + '</span>'
-    + (sub ? '<span class="acct-label">' + esc(sub) + '</span>' : '')
+    + '<span title="' + esc(tipBits.join(' · ')) + '"'
+      + (main !== maskAuthID(id) && main !== shortURL(hostForTip || '') ? ' style="font-weight:600"' : '')
+      + '>' + esc(main) + '</span>'
   + '</div>';
 }
 function maskAuthID(id){
@@ -3212,7 +3215,10 @@ async function logDetailFull(requestID, logID){
     const attRows = attempts.map((a,i)=>'<tr'+(i === attempts.length-1 && String(f(a,'outcome','Outcome'))==='succeeded' && attempts.length>1 ? ' class="chain-final"':'')+'>'
       + '<td class="mono">#'+fmtInt(f(a,'attempt_no','AttemptNo'))+'</td>'
       + '<td style="width:26px;text-align:center">'+arrowFor(i)+'</td>'
-      + '<td style="font-size:11px">'+credBlock(f(a,'upstream_account','UpstreamAccount'))+'</td>'
+      + '<td style="font-size:11px">'+credBlock(f(a,'upstream_account','UpstreamAccount'),
+          f(a,'credential_label','CredentialLabel'),
+          f(a,'credential_tail','CredentialTail'),
+          f(a,'base_url','BaseURL'))+'</td>'
       + '<td class="mono" style="font-size:11.5px">'+esc(f(a,'model','Model')||'')+'</td>'
       + '<td class="mono">'+fmtInt(f(a,'input_tokens','InputTokens'))+' / '+fmtInt(f(a,'output_tokens','OutputTokens'))+'</td>'
       + '<td class="mono">'+fmtMicro(f(a,'cost','Cost'))+'</td>'
