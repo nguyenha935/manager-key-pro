@@ -1924,6 +1924,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 		UpstreamAccount string `json:"upstream_account"`
 		BaseURL         string `json:"base_url"`
 		CredentialLabel string `json:"credential_label"`
+		CredentialTail  string `json:"credential_tail"`
 		LatencyMs       int64  `json:"latency_ms"`
 		TTFTMs          int64  `json:"ttft_ms"`
 		KeyPackageID    string `json:"key_package_id"`
@@ -1971,6 +1972,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 			ErrorMessage: lg.ErrorMessage, Billed: billedByRequest[lg.RequestID],
 			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
 			BaseURL: lg.BaseURL, CredentialLabel: lg.CredentialLabel,
+			CredentialTail: lg.CredentialTail,
 			LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
 			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,
 		})
