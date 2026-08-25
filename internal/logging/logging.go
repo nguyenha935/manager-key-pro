@@ -109,6 +109,11 @@ func redactText(raw string) string {
 }
 
 // cap truncates a captured body to MaxBodyCapture bytes.
+// CappedBody caps any captured body at MaxBodyCapture bytes. Response bodies
+// arrive through two different hooks (whole-body and per-chunk) plus the request
+// side; all three must share one ceiling or a chatty endpoint can still bloat a row.
+func CappedBody(raw string) string { return capExcerpt(RedactSecrets(raw)) }
+
 func capExcerpt(raw string) string {
 	if len(raw) <= MaxBodyCapture {
 		return raw

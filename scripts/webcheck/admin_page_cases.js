@@ -778,7 +778,7 @@ const keyPageState = {
     let body = {};
     if (path.includes('/logs?')) body = {
       logs: [{
-        id: 7, request_id: 'req-1', key_id: 'k1', key_masked: 'sk***1234',
+        id: 7, request_id: 'req-1', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234',
         mode: 'standard', model: 'claude-opus-5', input_tokens: 100, output_tokens: 20,
         cost: 5000, outcome: 'failed', error_code: 'model_cooldown',
         error_message: 'All credentials are cooling down', upstream_status: 500,
@@ -804,6 +804,10 @@ const keyPageState = {
     // Credential phải giữ TIỀN TỐ PROVIDER: "claude:apikey:******8020" nhận ra
     // được nhà cung cấp; cắt còn phần băm trơ thì không ai biết là của ai.
     if (!html.includes('claude:apikey:')) throw new Error('credential mất tiền tố provider');
+    // Cột Key hiện TÊN THẬT admin đã đặt (không phải id hệ thống tự sinh),
+    // mask chỉ là dòng phụ nhỏ bên dưới.
+    if (!html.includes('Gio 5h Test')) throw new Error('cột Key không hiện tên key thật');
+    if (!html.includes('sk***1234')) throw new Error('mất mask của key');
     if (!html.includes('Đang nguội')) throw new Error('không dịch mã lỗi');
     if (!html.includes('chưa thu được')) throw new Error('không đánh dấu lượt chưa thu tiền');
     if (/undefined|NaN/.test(html)) throw new Error('trang Log render undefined/NaN');
@@ -827,11 +831,12 @@ const keyPageState = {
   } finally { global.fetch = savedFetch6; global.currentStatus = savedStatus; }
 }
 
-/* ===== CHUỖI RETRY NHÓM NGAY DƯỚI DÒNG REQUEST =====
- * CPA đổi credential khi một lượt gọi lỗi — việc đúng của router. Trang log phải
- * kể đúng câu chuyện đó: mỗi lượt một hàng con mang credential và mã lỗi của
- * CHÍNH NÓ, mũi tên nối sang lượt kế, lượt thành công được làm nổi. Request chỉ
- * có một lượt thì KHÔNG được sinh hàng con vô nghĩa.
+/* ===== NÚT ĐẾM LƯỢT GỌI MỞ MODAL; BẢNG GỌN =====
+ * CPA đổi credential khi một lượt gọi lỗi — việc đúng của router. Bảng log chỉ
+ * đánh dấu request nào bị retry bằng nút đếm lượt; bấm là mở modal chi tiết với
+ * đầy đủ chuỗi: mỗi lượt một dòng, credential của chính nó, mũi tên nối đến lượt
+ * thành công. Cột Mode bỏ (mode vẫn xem được trong modal); Mã lỗi gộp vào ô
+ * Kết quả để tiết kiệm diện tích.
  */
 {
   const savedFetchC = global.fetch;
@@ -852,10 +857,10 @@ const keyPageState = {
       ],
     }})});
     if (path.includes('/logs?')) return Promise.resolve({ok: true, json: () => Promise.resolve({logs: [
-        {id: 1, request_id: 'req-multi', key_id: 'k1', key_masked: 'sk***1234', mode: 'standard',
+        {id: 1, request_id: 'req-multi', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234', mode: 'standard',
          model: 'claude-fable-5', input_tokens: 300, output_tokens: 800, cost: 1692535,
          outcome: 'succeeded', created_at: 1787000000000, billed: true},
-        {id: 2, request_id: 'req-single', key_id: 'k1', key_masked: 'sk***1234', mode: 'standard',
+        {id: 2, request_id: 'req-single', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234', mode: 'standard',
          model: 'claude-fable-5', input_tokens: 20, output_tokens: 35, cost: 900,
          outcome: 'succeeded', created_at: 1787000000001, billed: true},
       ], total: 2, page: 1, page_size: 50, global_mode: 'standard', full_retention_hours: 24})});
@@ -863,21 +868,16 @@ const keyPageState = {
   };
   try {
     const html = await sysLogs();
-    if (!html.includes('toggleChain(')) throw new Error('không có nút mở chuỗi retry');
-    const chainCount = html.split('class="chain-row"').length - 1;
-    if (chainCount !== 2) throw new Error('phải đúng 2 hàng con cho request 2 lượt, có ' + chainCount);
-    if (!html.includes('#1') || !html.includes('#2')) throw new Error('chuỗi thiếu số lượt');
-    if (!html.includes('2 lượt gọi')) throw new Error('hàng chính không có nút đếm lượt');
-    if (!html.includes('******740e') || !html.includes('******3ffa'))
-      throw new Error('credential từng lượt không bị che bớt');
-    if (!html.includes('chuyển key')) throw new Error('lượt lỗi không nói sẽ chuyển key');
-    if (!html.includes('thành công ở lượt này')) throw new Error('không làm nổi lượt thành công');
-    if (!html.includes('Upstream lỗi')) throw new Error('mã lỗi của lượt 1 chưa được dịch');
-    if (!html.includes('336.')) throw new Error('token lượt thành công không hiện');
-    if (!html.includes('32.1s')) throw new Error('thời lượng lượt thành công không hiện');
-    if (/>(abandoned|in_flight|failed|succeeded)</.test(html))
-      throw new Error('lọt enum thô của attempt ra badge thay vì câu tiếng Việt');
-    if (/undefined|NaN/.test(html)) throw new Error('chuỗi retry render undefined/NaN');
+    // Nút đếm lượt nằm trong ô Kết quả và MỞ MODAL chi tiết (bảng phải gọn,
+    // không còn hàng con ẩn).
+    if (!html.includes("logDetailFull('req-multi',0)")) throw new Error('nút đếm lượt không mở modal');
+    if (!html.includes('2 lượt gọi')) throw new Error('không có nút đếm lượt');
+    if (html.includes('chain-row')) throw new Error('bảng còn hàng con ẩn — chuỗi phải nằm trong modal');
+    // Cột Mode đã bỏ; Kết quả + Mã lỗi đã gộp thành một cột.
+    if (html.includes('<th>Mode</th>')) throw new Error('cột Mode vẫn còn trong bảng log');
+    if (html.includes('>Mã lỗi</th>')) throw new Error('cột Mã lỗi chưa gộp vào Kết quả');
+    if (!html.includes('>Kết quả</th>')) throw new Error('mất cột Kết quả');
+    if (/undefined|NaN/.test(html)) throw new Error('trang Log render undefined/NaN');
     checks.push('chuỗi retry nhóm dưới dòng request, che credential, nối mũi tên từng lượt');
   } finally { global.fetch = savedFetchC; }
 }

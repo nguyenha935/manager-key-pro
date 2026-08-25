@@ -1844,6 +1844,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 		RequestID           string `json:"request_id"`
 		TraceID             string `json:"trace_id"`
 		KeyID               string `json:"key_id"`
+		KeyName             string `json:"key_name"`
 		KeyMasked           string `json:"key_masked"`
 		UserID              string `json:"user_id"`
 		Mode                string `json:"mode"`
@@ -1905,7 +1906,8 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 	for _, lg := range logs {
 		out = append(out, row{
 			ID: lg.ID, RequestID: lg.RequestID, TraceID: lg.TraceID,
-			KeyID: lg.KeyID, KeyMasked: lg.KeyMasked, UserID: lg.UserID, Mode: lg.Mode,
+			KeyID: lg.KeyID, KeyName: lg.KeyName, KeyMasked: lg.KeyMasked,
+			UserID: lg.UserID, Mode: lg.Mode,
 			Model: lg.ModelServed, Alias: lg.Alias,
 			InputTokens: lg.InputTokens, OutputTokens: lg.OutputTokens,
 			CacheReadTokens: lg.CacheReadTokens, CacheCreationTokens: lg.CacheCreationTokens,
