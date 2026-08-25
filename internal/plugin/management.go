@@ -82,6 +82,10 @@ func managementRegister() ([]byte, error) {
 			// not from files or from traffic we happened to observe.
 			route("GET", "/cpa/auths"), route("POST", "/cpa/sync"),
 			route("GET", "/cpa/models"),
+			// Tên gọi credential: nhãn admin + đuôi api-key — nguồn cho MỌI ô
+			// credential trong panel. Thiếu dòng này host chặn 404 NO ROUTE trước
+			// khi dispatch case bên dưới bao giờ chạy (Q38 từng dính).
+			route("GET", "/upstream/labels"), route("POST", "/upstream/labels"),
 			// Quota analytics: every dimension, over a chosen range.
 			route("GET", "/usage/analytics"),
 			// Logs & audit

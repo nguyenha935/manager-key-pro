@@ -150,6 +150,9 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 	if errLogs != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errLogs.Error()})
 	}
+	// Nhãn admin + đuôi api-key + base_url cho từng hàng log: bảng log của
+	// trang key phải gọi credential bằng cùng từ vựng với trang Log tổng.
+	app.db.RequestLogs().AttachCredentialMeta(logs)
 	bindings, _ := scheduler.ListBindings(app.db, key.ID)
 
 	var user any
@@ -635,6 +638,9 @@ func mgmtLogDetailWithAttempts(req managementRequest) ([]byte, error) {
 		if errChains != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errChains.Error()})
 		}
+		for _, chain := range chains {
+			app.db.RequestAttempts().AttachCredentialMeta(chain)
+		}
 		return mgmtJSON(http.StatusOK, map[string]any{"chains": chains})
 	}
 	if requestID == "" {
@@ -651,6 +657,9 @@ func mgmtLogDetailWithAttempts(req managementRequest) ([]byte, error) {
 	if errAttempts != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errAttempts.Error()})
 	}
+	// Bảng attempt trong modal phải gọi credential bằng nhãn/đuôi key như trang
+	// Log — không phải băm đã che.
+	app.db.RequestAttempts().AttachCredentialMeta(attempts)
 	// Sibling executions of the same inbound HTTP call, when CPA minted several.
 	var siblings []store.RequestLog
 	if logRow.TraceID != "" {

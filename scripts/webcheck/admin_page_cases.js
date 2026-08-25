@@ -1075,13 +1075,25 @@ const keyPageState = {
     if (keyFormOf(CRED_ID) !== 'sk******FA') {
       throw new Error('keyFormOf sai: ' + keyFormOf(CRED_ID));
     }
-    // credMain ưu tiên NHÃN; credSub LUÔN nêu sk******<đuôi> khi biết.
+    // credMain ưu tiên NHÃN; credText là dạng MỘT DÒNG cho chỗ hẹp.
     const main = credMain(CRED_ID);
-    const sub = credSub(CRED_ID);
     if (main !== 'Apiforcode') throw new Error('credMain không dùng nhãn: ' + main);
-    if (!sub.includes('sk******FA')) throw new Error('credSub mất dạng key thật: ' + sub);
+    if (credText(CRED_ID) !== 'Apiforcode') {
+      throw new Error('credText sai: ' + credText(CRED_ID));
+    }
 
-    // Trang Log: ô Credential hiện nhãn + dòng phụ có sk******FA.
+    /* Ô credential là MỘT DÒNG: nhãn làm dòng chính, sk******FA phải nằm ở
+     * đâu đó trong HTML trang Log (tooltip) — KHÔNG vẽ thành dòng thứ hai đẩy
+     * hàng cao gấp đôi, cũng KHÔNG xếp host cạnh nhãn thành ba khúc ngang. */
+    const blockHTML = credBlock(CRED_ID, '', '', 'https://api.apiforcode.com');
+    if ((blockHTML.match(/<span/g) || []).length > 1) {
+      throw new Error('credBlock vẽ nhiều hơn một dòng: ' + blockHTML);
+    }
+    if (!blockHTML.includes('api.apiforcode.com')) {
+      throw new Error('mất host trong tooltip của ô credential');
+    }
+
+    // Trang Log: ô Credential hiện nhãn; sk******FA vẫn đọc được qua tooltip.
     const savedLogs = global.fetch;
     global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({logs: [{
       id: 10, request_id: 'req-fa', key_id: 'k1', key_name: 'Gio 5h Test', key_masked: 'sk***1234',
@@ -1095,13 +1107,19 @@ const keyPageState = {
     try {
       const h = await sysLogs();
       if (!h.includes('Apiforcode')) throw new Error('trang Log không dùng nhãn từ _credMeta');
-      if (!h.includes('sk******FA')) throw new Error('trang Log không hiện sk******FA');
+      if (!h.includes('sk******FA')) throw new Error('trang Log mất sk******FA (tooltip)');
+      // Hàng log KHÔNG được cao gấp đôi vì dòng phụ: acct-cell chỉ một <span>.
+      const credCellM = h.match(/<div class="acct-cell"><span title="claude:apikey:[^"]*"[^>]*>[\s\S]*?<\/span><\/div>/);
+      if (!credCellM) throw new Error('không tìm thấy ô credential trong HTML');
+      if ((credCellM[0].match(/<span/g) || []).length > 1) {
+        throw new Error('ô credential còn nhiều dòng: ' + credCellM[0]);
+      }
       assertTablesAligned('trang Log', h);
-      checks.push('trang Log: credential mới không join vẫn hiện Apiforcode · sk******FA');
+      checks.push('trang Log: credential một dòng (nhãn chính, sk******FA + host ở tooltip)');
     } finally { global.fetch = savedLogs; }
 
     // Modal lượt gọi: bảng attempt từng 8 tiêu đề / 9 ô — tiêu đề đứng lệch
-    // một cột từ Credential trở đi. Giờ 9/9 và ô credential là khối hai dòng.
+    // một cột từ Credential trở đi. Giờ 9/9 và ô credential là MỘT dòng.
     const savedAtt = global.fetch;
     global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({
       log: {ID: 11, RequestID: 'req-att', KeyMasked: 'sk***1234', ModelServed: 'claude-fable-5',
