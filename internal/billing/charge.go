@@ -301,6 +301,13 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	if holdWasReleased && len(out.Charged) > 0 {
 		settledFromQuota = true
 	}
+	// Hold đã 'settled' ở lượt TRƯỚC: quota đã bị trừ rồi, nên usage record của
+	// lượt này vẫn là "đã thu" — settledUnits=0 chỉ nói "lần này không trừ thêm".
+	// Không có dòng này thì request nhiều lượt (retry) có lượt sau mang token mà
+	// bảng log dán nhãn "chưa thu được" dù tiền đã tính đủ.
+	if holdAlreadyAccounted && hasHold && held.Source != SourceWallet {
+		settledFromQuota = true
+	}
 	out.Source = chargeSource(out, settledFromQuota)
 	out.Billed = settledFromQuota || len(out.Charged) > 0 || out.Source == SourceWallet
 	billed := 0

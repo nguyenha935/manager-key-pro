@@ -125,3 +125,24 @@ func TestClassifyErrorNeutralAndSpecific(t *testing.T) {
 		}
 	}
 }
+
+
+// Q45: "succeeded mà không token" phải mang nguyên nhân của LƯỢT CUỐI. 502
+// (trang lỗi HTML của Cloudflare) là trường hợp đo được nhiều nhất — 323 hàng
+// từng bị dán nhãn "không có token" trong khi con số cần thấy là 502.
+func TestClassifyErrorKeeps502FromLastAttempt(t *testing.T) {
+	cloudflare502 := `<!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->
+<title>502 Bad Gateway</title>`
+	got := ClassifyError("failed", 502, cloudflare502)
+	if got == CodeNoTokens {
+		t.Fatalf("502 không được biến thành %q", CodeNoTokens)
+	}
+	if got == "" {
+		t.Fatal("502 phải có mã lỗi, không được để rỗng")
+	}
+	// 502 là bad gateway: upstream không trả lời đúng — nhóm upstream_failing.
+	if got != CodeUpstreamFailing {
+		t.Errorf("502 -> %q, muốn %q", got, CodeUpstreamFailing)
+	}
+}

@@ -380,6 +380,36 @@ func (r *RequestAttemptsRepo) AttachCredentialMeta(attempts []RequestAttempt) {
 	}
 }
 
+// LastAttemptOutcome trả (outcome, httpStatus, errorMessage) của lượt gọi
+// cuối cùng của request. Khi một request "succeeded" mà không lượt nào sinh
+// token, lượt cuối là MANH MỐI DUY NHẤT nói vì sao: 502 trang lỗi Cloudflare,
+// đứt kết nối… Hàng log phải mang nguyên nhân đó thay vì chỉ "không token".
+type LastAttempt struct {
+	Outcome      string
+	HTTPStatus   int
+	ErrorMessage string
+}
+
+func (r *RequestAttemptsRepo) LastAttempt(requestID string) (LastAttempt, bool) {
+	if requestID == "" {
+		return LastAttempt{}, false
+	}
+	var last LastAttempt
+	var msg sql.NullString
+	errRow := r.db.sql.QueryRow(`
+		SELECT COALESCE(outcome,''), COALESCE(http_status,0), error_message
+		  FROM request_attempts WHERE request_id = ?
+		 ORDER BY attempt_no DESC LIMIT 1`, requestID).
+		Scan(&last.Outcome, &last.HTTPStatus, &msg)
+	if errRow != nil {
+		return LastAttempt{}, false
+	}
+	if msg.Valid {
+		last.ErrorMessage = msg.String
+	}
+	return last, true
+}
+
 func (r *RequestAttemptsRepo) ListByRequest(requestID string) ([]RequestAttempt, error) {
 	rows, errQuery := r.db.sql.Query(
 		`SELECT `+requestAttemptColumns+` FROM request_attempts

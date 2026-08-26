@@ -2764,7 +2764,8 @@ const ERROR_CODES = {
   // Client
   client_canceled:      {label: 'Client ngắt',        short: 'Client ngắt', why: 'Client đóng kết nối giữa đường. Upstream thường đã sinh token, nên lượt này vẫn bị tính.', tone: 'muted'},
   // Không có kết quả
-  no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Upstream trả về mà không sinh token nào — không có gì được phục vụ.', tone: 'warn'},
+  no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Không lượt gọi nào sinh token và lượt cuối cũng không để lại mã lỗi nào. Xem chuỗi lượt gọi để biết thêm.', tone: 'warn'},
+  upstream_no_reply:    {label: 'Upstream không trả lời', short: 'Không phản hồi', why: 'Lượt gọi đã mở nhưng upstream không trả phản hồi nào: không có mã HTTP, không có thân lỗi.', tone: 'error'},
 };
 function errorCodeMeta(code){
   return ERROR_CODES[code] || null;

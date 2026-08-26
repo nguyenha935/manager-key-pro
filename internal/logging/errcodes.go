@@ -63,6 +63,9 @@ const (
 
 	// Không phân loại được: vẫn tốt hơn là để rỗng, vì nó nói "đã thử phân loại".
 	CodeUpstreamOther = "upstream_other"
+	// Upstream KHÔNG trả phản hồi nào: lượt gọi chưa bao giờ được claim bởi
+	// usage.handle nên không có status, không có thân lỗi.
+	CodeUpstreamNoReply = "upstream_no_reply"
 	CodeNoTokens      = "no_tokens" // upstream trả về mà không có token nào
 )
 
