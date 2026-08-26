@@ -1157,12 +1157,17 @@ const keyPageState = {
     };
     try {
       const hp = await renderPricing();
+      // Ô API key của bảng credential: dòng đầu là KEY, KHÔNG có dòng thứ ba
+      // (email OAuth v.v.) chen vào — Cậu chốt đúng 2 dòng: key trên, endpoint dưới.
+      const rowM = hp.match(/<span class="mono" style="font-weight:600">sk\*\*\*\*\*\*[A-Za-z0-9]+<\/span><\/td>/);
+      if (!rowM) throw new Error('ô key bảng giá có nội dung thừa sau key: '
+        + (hp.match(/font-weight:600">[^<]*<\/span>[\s\S]{0,120}/) || ['?'])[0]);
       if (!hp.includes('>sk******FA<')) throw new Error('bảng giá không hiện key');
       if (!hp.includes('api.apiforcode.com')) throw new Error('bảng giá không hiện endpoint');
       if (hp.includes('Tên gọi')) throw new Error('cột bí danh vẫn còn');
       if (hp.includes('Apiforcode')) throw new Error('bí danh vẫn xuất hiện ở bảng giá');
       assertTablesAligned('bảng giá credential', hp);
-      checks.push('bảng giá: bảng credential = API key + Endpoint, không cột bí danh');
+      checks.push('bảng giá: bảng credential = API key + Endpoint, đúng hai dòng');
     } finally { global.fetch = savedP; }
 
     // Phân tích nhóm "Key nhà cung cấp": server trả key + endpoint.

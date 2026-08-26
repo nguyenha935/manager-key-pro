@@ -1611,7 +1611,7 @@ async function renderKeyPage(){
   // một account host không có.
   const bindRows = (k.bindings||[]).map(b => '<tr>'
     + '<td style="max-width:280px">' + credCellHTML(b.account_ref)
-      + '<div class="muted" style="font-size:11px">'+esc(b.account_type||'—')+(b.enabled?'':' · đang tắt')+'</div></td>'
+      + (b.enabled ? '' : '<span class="badge badge-warn">đang tắt</span>')+'</td>'
     + '<td class="mono" style="text-align:right">'+fmtInt(b.share_percent)+'%</td>'
     + '<td class="mono" style="text-align:right">'+fmtInt(b.priority)+'</td>'
     + '<td><button class="btn btn-danger btn-sm" onclick="delBinding('+b.id+')">Bỏ gán</button></td>'
@@ -2446,9 +2446,8 @@ async function renderPricing(){
   // Bảng credential: CHỈ key admin add vào + endpoint admin add vào. Không có
   // cột bí danh — không ai đặt được và nó chỉ che mất thứ cần đọc.
   const authRows = auths.map(a => '<tr>'
-    + '<td style="max-width:220px"><span class="mono" style="font-weight:600">'
-      + esc(keyFormOf(a.tail) || 'không đọc được key') + '</span>'
-      + (a.email && a.email !== a.id ? '<div class="muted ellip" style="font-size:10.5px;max-width:220px">'+esc(a.email)+'</div>' : '')+'</td>'
+    + '<td><span class="mono" style="font-weight:600">'
+      + esc(keyFormOf(a.tail) || 'không đọc được key') + '</span></td>'
     + '<td class="mono ellip" style="font-size:11.5px;max-width:250px">'+esc(a.base_url||'—')+'</td>'
     + '<td style="white-space:nowrap">'+esc(a.provider)+'</td>'
     + '<td style="white-space:nowrap">'+(a.status==='active'
