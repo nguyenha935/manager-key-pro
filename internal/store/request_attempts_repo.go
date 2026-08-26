@@ -44,10 +44,10 @@ type RequestAttempt struct {
 	CreatedAt           int64
 
 	// Display-only fields filled by AttachCredentialMeta (not DB columns): the
-	// attempt modal names a credential by label + api-key tail, not the raw hash.
-	CredentialLabel string
-	CredentialTail  string
-	BaseURL         string
+	// attempt modal names a credential by api-key tail + endpoint, never by the
+	// opaque hash CPA generated.
+	CredentialTail string
+	BaseURL        string
 }
 
 // RequestAttemptsRepo reads and writes per-attempt rows.
@@ -329,28 +329,22 @@ func scanRequestAttempt(row interface{ Scan(...any) error }) (RequestAttempt, er
 }
 
 // ListByRequest returns the attempt chain for one model execution, in order.
-// AttachCredentialMeta fills CredentialLabel/CredentialTail/BaseURL for plain
-// attempt rows from the same settings/catalog lookups the log page uses. The
-// attempt modal serves these structs straight to the panel.
+// AttachCredentialMeta fills CredentialTail/BaseURL for plain attempt rows from
+// the same settings/catalog lookups the log page uses. The attempt modal serves
+// these structs straight to the panel.
 func (r *RequestAttemptsRepo) AttachCredentialMeta(attempts []RequestAttempt) {
 	if len(attempts) == 0 {
 		return
 	}
-	labels := map[string]string{}
 	tails := map[string]string{}
 	if rows, errMeta := r.db.sql.Query(
-		`SELECT key, value FROM settings WHERE key LIKE 'upstream_label.%' OR key LIKE 'upstream_tail.%'`); errMeta == nil {
+		`SELECT key, value FROM settings WHERE key LIKE 'upstream_tail.%'`); errMeta == nil {
 		for rows.Next() {
 			var k, v string
 			if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
 				continue
 			}
-			switch {
-			case strings.HasPrefix(k, "upstream_label."):
-				labels[strings.TrimPrefix(k, "upstream_label.")] = v
-			case strings.HasPrefix(k, "upstream_tail."):
-				tails[strings.TrimPrefix(k, "upstream_tail.")] = v
-			}
+			tails[strings.TrimPrefix(k, "upstream_tail.")] = v
 		}
 		_ = rows.Close()
 	}
@@ -381,7 +375,6 @@ func (r *RequestAttemptsRepo) AttachCredentialMeta(attempts []RequestAttempt) {
 	}
 	for i := range attempts {
 		ref := attempts[i].UpstreamAccount
-		attempts[i].CredentialLabel = labels[ref]
 		attempts[i].CredentialTail = tails[ref]
 		attempts[i].BaseURL = baseByID[ref]
 	}

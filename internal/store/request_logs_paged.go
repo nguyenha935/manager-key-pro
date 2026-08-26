@@ -39,12 +39,9 @@ type PagedLog struct {
 	KeyName   string
 	KeyMasked string
 	BaseURL   string
-	// CredentialLabel là tên admin đã đặt cho credential CPA ("Kiro chính",
-	// "Gorouter 2"…). Băm id của CPA là vô danh với con người, nên log phải gọi
-	// credential bằng từ vựng của người vận hành, không phải bằng băm.
-	CredentialLabel string
-	// CredentialTail là 2 ký tự CUỐI của api-key (ghi lúc catalog import), để
-	// hiển thị đúng dạng "sk******14" mà admin so khớp được key nào phục vụ.
+	// CredentialTail là 2 ký tự CUỐI của api-key (ghi lúc catalog import). Cùng
+	// với BaseURL, đây là hai thứ nhận diện credential cho người vận hành, vì cả
+	// hai đều do chính họ gõ vào config.yaml — hiển thị dạng "sk******14".
 	CredentialTail string
 }
 
@@ -285,21 +282,15 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 	if errRows := rows.Err(); errRows != nil {
 		return fmt.Errorf("iterate base urls: %w", errRows)
 	}
-	labels := map[string]string{}
 	tails := map[string]string{}
 	if len(refs) > 0 {
 		rows2, errMeta := r.db.sql.Query(
-			`SELECT key, value FROM settings WHERE key LIKE 'upstream_label.%' OR key LIKE 'upstream_tail.%'`)
+			`SELECT key, value FROM settings WHERE key LIKE 'upstream_tail.%'`)
 		if errMeta == nil {
 			for rows2.Next() {
 				var k, v string
 				if errScan := rows2.Scan(&k, &v); errScan == nil && v != "" {
-					switch {
-					case strings.HasPrefix(k, "upstream_label."):
-						labels[strings.TrimPrefix(k, "upstream_label.")] = v
-					case strings.HasPrefix(k, "upstream_tail."):
-						tails[strings.TrimPrefix(k, "upstream_tail.")] = v
-					}
+					tails[strings.TrimPrefix(k, "upstream_tail.")] = v
 				}
 			}
 			_ = rows2.Close()
@@ -312,7 +303,6 @@ func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
 		} else {
 			page[i].BaseURL = byID[bareAccountRef(ref)]
 		}
-		page[i].CredentialLabel = labels[ref]
 		page[i].CredentialTail = tails[ref]
 	}
 	return nil
