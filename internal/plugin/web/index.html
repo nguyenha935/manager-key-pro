@@ -2443,19 +2443,39 @@ async function renderPricing(){
   }).join('');
 
   /* ---- 3. Credential CPA ---- */
-  // Bảng credential: CHỈ key admin add vào + endpoint admin add vào. Không có
-  // cột bí danh — không ai đặt được và nó chỉ che mất thứ cần đọc.
-  const authRows = auths.map(a => '<tr>'
-    + '<td><span class="mono" style="font-weight:600">'
-      + esc(keyFormOf(a.tail) || 'không đọc được key') + '</span></td>'
-    + '<td class="mono ellip" style="font-size:11.5px;max-width:250px">'+esc(a.base_url||'—')+'</td>'
-    + '<td style="white-space:nowrap">'+esc(a.provider)+'</td>'
+  // Bảng credential — theo LOẠI credential:
+  //   api-key: dòng chính = sk******<đuôi key>, phụ = endpoint;
+  //   OAuth  : KHÔNG có api-key (nó là tài khoản user đăng nhập), dòng chính =
+  //            email tài khoản, phụ = provider. Không bao giờ "không đọc được
+  //            key" cho OAuth — email nằm ngay trong dữ liệu host trả.
+  const credMainOf = a => {
+    if ((a.account_type || '') === 'oauth' || !a.tail) {
+      return a.email || '';
+    }
+    return keyFormOf(a.tail);
+  };
+  const credSubOf = a => {
+    if ((a.account_type || '') === 'oauth' || !a.tail) {
+      return a.provider || '';
+    }
+    return a.base_url ? shortURL(a.base_url) : '';
+  };
+  const authRows = auths.map(a => {
+    const main = credMainOf(a);
+    const sub = credSubOf(a);
+    return '<tr>'
+    + '<td><div class="acct-cell">'
+      + (main ? '<span class="mono" style="font-weight:600">'+esc(main)+'</span>'
+              : '<span class="muted" style="font-size:11px">không đọc được nhận diện</span>')
+    + '</div></td>'
+    + '<td style="white-space:nowrap">'+(sub ? esc(sub) : '<span class="muted">—</span>')+'</td>'
     + '<td style="white-space:nowrap">'+(a.status==='active'
         ? '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>'
         : '<span class="badge badge-warn">'+esc(a.status||'?')+'</span>')+'</td>'
     + '<td class="num" style="font-size:11.5px">'
       + fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
-  + '</tr>').join('');
+  + '</tr>';
+  }).join('');
 
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá</h2>'
@@ -2535,8 +2555,8 @@ async function renderPricing(){
         + '<div class="head-tools"><button class="btn btn-secondary btn-sm" onclick="syncCPAAuths()">↻ Quét lại CPA</button></div>'
       + '</div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>API key</th><th>Endpoint</th><th>Nhà cung cấp</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th></tr></thead>'
-        + '<tbody>'+(authRows || '<tr><td colspan="5" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
+        + '<thead><tr><th>API key · Tài khoản</th><th>Endpoint · Nhà cung cấp</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th></tr></thead>'
+        + '<tbody>'+(authRows || '<tr><td colspan="4" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>'
 
@@ -2819,14 +2839,19 @@ function errorCell(code, message, httpStatus){
 function shortURL(url){
   return String(url||'').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
-/* GỌI TÊN CREDENTIAL — CHỈ HAI THỨ ADMIN TỰ ADD VÀO config.yaml:
- *   dòng 1: KEY ở dạng sk******<2 ký tự cuối api-key>
- *   dòng 2: ENDPOINT (base-url)
- * Không bí danh do plugin bày ra, không băm id CPA tự sinh, và KHÔNG bắt rê
- * chuột mới thấy — trên mobile không có hover.
+/* GỌI TÊN CREDENTIAL — THEO LOẠI, nhưng luôn là dữ liệu USER TỰ TẠO:
  *
- * _credKeys: id credential CPA -> {tail, base_url}. Chỉ để TRA CỨU: hàng log
- * cũ chỉ lưu id, còn đuôi key và endpoint nằm ở settings/catalog.
+ *   API-key credential : dòng 1 = KEY dạng sk******<2 ký tự cuối api-key>
+ *                        dòng 2 = ENDPOINT (base-url user add vào config)
+ *   OAuth credential   : credential này KHÔNG có api-key — bản thân nó là MỘT
+ *                        TÀI KHOẢN user đã đăng nhập. Nhận diện của nó là
+ *                        EMAIL của tài khoản đó; dòng 2 = provider.
+ *
+ * Không bí danh do plugin bày ra, không băm id CPA tự sinh, không bắt rê chuột
+ * mới thấy (mobile không có hover).
+ *
+ * _credKeys: id credential CPA -> {kind, tail, email, base_url}. Chỉ để TRA
+ * CỨU: hàng log cũ chỉ lưu id, các nhận diện nằm ở settings/catalog/host.
  */
 let _credKeys = {};
 async function loadCredKeys(force){
@@ -2836,41 +2861,56 @@ async function loadCredKeys(force){
     const map = {};
     (r.credentials || []).forEach(c => { map[c.id] = c; });
     _credKeys = map;
-  } catch(e) { /* thiếu bảng tra thì hàng vẫn hiện endpoint đã join sẵn */ }
+  } catch(e) { /* thiếu bảng tra thì hàng vẫn hiện dữ liệu join sẵn */ }
   return _credKeys;
 }
 function keyFormOf(tail){
   return tail ? 'sk******' + tail : '';
 }
-/* credKeyLine: dòng KEY. Thiếu đuôi (credential đã bị xoá khỏi config) thì nói
- * thẳng "không còn trong config" — không bịa băm id ra làm mốc. */
+/* credKeyLine: dòng CHÍNH của ô — key thật với loại api-key, email tài khoản
+ * với loại OAuth. Thiếu cả hai (credential đã rời config) thì nói thẳng. */
 function credKeyLine(id, tailOverride){
-  const tail = tailOverride || (_credKeys[id] || {}).tail || '';
+  const meta = _credKeys[id] || {};
+  if ((meta.kind || '') === 'oauth') {
+    return meta.email ? meta.email : '';
+  }
+  const tail = tailOverride || meta.tail || '';
   return keyFormOf(tail);
 }
 function credEndpoint(id, baseOverride){
-  const base = baseOverride || (_credKeys[id] || {}).base_url || '';
+  const meta = _credKeys[id] || {};
+  const base = baseOverride || meta.base_url || '';
   return base ? shortURL(base) : '';
+}
+/* credSubLine: dòng PHỤ — endpoint cho loại api-key; provider cho OAuth. */
+function credSubLine(id, baseOverride){
+  const meta = _credKeys[id] || {};
+  const endpoint = credEndpoint(id, baseOverride);
+  if ((meta.kind || '') === 'oauth') {
+    return meta.provider || '';
+  }
+  return endpoint;
 }
 /* credCellHTML: ô credential dùng cho MỌI bảng — hai dòng, cả hai đều HIỆN. */
 function credCellHTML(id, tailOverride, baseOverride){
   if (!id) return '<span class="muted">\u2014</span>';
   const keyLine = credKeyLine(id, tailOverride);
-  const endpoint = credEndpoint(id, baseOverride);
-  if (!keyLine && !endpoint) {
+  let sub = credSubLine(id, baseOverride);
+  if (sub === keyLine) sub = '';
+  if (!keyLine && !sub) {
     return '<span class="muted" style="font-size:11px">không còn trong config</span>';
   }
   return '<div class="acct-cell">'
     + (keyLine ? '<span style="font-weight:600">' + esc(keyLine) + '</span>' : '')
-    + (endpoint ? '<span class="acct-label">' + esc(endpoint) + '</span>' : '')
+    + (sub ? '<span class="acct-label">' + esc(sub) + '</span>' : '')
   + '</div>';
 }
-/* credOneLine: chỗ hẹp (option trong select, toast) — key · endpoint. */
+/* credOneLine: chỗ hẹp (option trong select, toast). */
 function credOneLine(id, tailOverride, baseOverride){
   const keyLine = credKeyLine(id, tailOverride);
-  const endpoint = credEndpoint(id, baseOverride);
-  if (!keyLine && !endpoint) return 'không còn trong config';
-  return [keyLine, endpoint].filter(Boolean).join(' \u00b7 ');
+  const sub = credSubLine(id, baseOverride);
+  if (!keyLine && !sub) return 'không còn trong config';
+  return [keyLine, sub].filter(Boolean).join(' \u00b7 ');
 }
 
 function logFilterQuery(){

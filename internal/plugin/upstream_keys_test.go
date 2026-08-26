@@ -65,6 +65,58 @@ func TestUpstreamKeysReturnsTailAndEndpoint(t *testing.T) {
 	}
 }
 
+// Credential OAuth KHÔNG có api-key — kind phải là "oauth" và Email phải bóc
+// được từ tên file credential, để panel hiện email tài khoản thay vì đuôi key.
+func TestUpstreamKeysMarksOAuthByEmail(t *testing.T) {
+	bootTestApp(t)
+
+	if _, errExec := app.db.SQL().Exec(`INSERT INTO upstream_accounts
+		(id, provider, account_type, source, status, first_seen, last_seen)
+		VALUES ('antigravity-thanhnhan727b@gmail.com.json', 'antigravity', 'oauth', 'config', 'active', 1, 1)`); errExec != nil {
+		t.Fatalf("seed catalog: %v", errExec)
+	}
+
+	raw, errList := mgmtUpstreamKeys()
+	if errList != nil {
+		t.Fatalf("list: %v", errList)
+	}
+	var env struct {
+		Result managementResponse `json:"result"`
+	}
+	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
+		t.Fatalf("envelope: %v", errUnmarshal)
+	}
+	var body struct {
+		Credentials []struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Email string `json:"email"`
+			Tail  string `json:"tail"`
+		} `json:"credentials"`
+	}
+	if errDecode := json.Unmarshal(env.Result.Body, &body); errDecode != nil {
+		t.Fatalf("decode: %v", errDecode)
+	}
+	found := false
+	for _, c := range body.Credentials {
+		if c.ID == "antigravity-thanhnhan727b@gmail.com.json" {
+			found = true
+			if c.Kind != "oauth" {
+				t.Errorf("kind = %q, muốn \"oauth\"", c.Kind)
+			}
+			if c.Email != "thanhnhan727b@gmail.com" {
+				t.Errorf("email = %q, muốn \"thanhnhan727b@gmail.com\"", c.Email)
+			}
+			if c.Tail != "" {
+				t.Errorf("OAuth không có api-key nhưng tail = %q", c.Tail)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("không trả credential OAuth: %s", env.Result.Body)
+	}
+}
+
 // Route phải nằm trong danh sách đăng ký với host: CPA giữ bản đồ route riêng
 // và trả 404 NO ROUTE cho path chưa khai báo, TRƯỚC khi dispatch case chạy.
 // Q38 từng dính đúng lỗi này — endpoint có code mà không bao giờ gọi được.

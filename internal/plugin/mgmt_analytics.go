@@ -386,17 +386,31 @@ func analyticsLabel(group, key string) (string, string) {
 		}
 		return username, shortID(key)
 	case "provider_key":
-		// Credential được gọi bằng HAI thứ người vận hành tự gõ vào config.yaml:
-		// api-key (2 ký tự cuối, "sk******FA") làm dòng chính và endpoint làm dòng
-		// phụ. Không có bí danh, và băm id của CPA không xuất hiện — nó là chuỗi
-		// hệ thống tự sinh, không đối chiếu được với gì.
-		var provider, baseURL string
+		// Credential được gọi bằng nhận diện USER TỰ TẠO, theo LOẠI credential:
+		//   OAuth  (id là tên file "<email>.json", không có ":") — email tài khoản
+		//          user đã đăng nhập; phụ = provider.
+		//   api-key — đuôi key ("sk******FA") user gõ vào config.yaml; phụ =
+		//          endpoint · provider. Băm id của CPA không bao giờ xuất hiện.
+		var provider, accountType, baseURL string
 		_ = app.db.SQL().QueryRow(`
-			SELECT provider, COALESCE(base_url,'') FROM upstream_accounts WHERE id = ? LIMIT 1`, key).
-			Scan(&provider, &baseURL)
-		tail := app.db.Settings().Get(upstreamTailSettingPrefix + key)
+			SELECT provider, COALESCE(account_type,''), COALESCE(base_url,'')
+			FROM upstream_accounts WHERE id = ? LIMIT 1`, key).
+			Scan(&provider, &accountType, &baseURL)
 		host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(baseURL, "https://"), "http://"), "/")
-		main := ""
+		isOAuth := !strings.Contains(key, ":")
+		var main string
+		subParts := make([]string, 0, 2)
+		if isOAuth {
+			main = oauthEmailFromID(key)
+			if main == "" {
+				main = "tài khoản đã gỡ"
+			}
+			if provider != "" {
+				subParts = append(subParts, provider)
+			}
+			return main, strings.Join(subParts, " · ")
+		}
+		tail := app.db.Settings().Get(upstreamTailSettingPrefix + key)
 		if tail != "" {
 			main = "sk******" + tail
 		}
@@ -404,7 +418,7 @@ func analyticsLabel(group, key string) (string, string) {
 			// Không đọc được đuôi key: nói thẳng, đừng thay bằng băm id.
 			main = "không đọc được key"
 		}
-		subParts := make([]string, 0, 2)
+		_ = accountType
 		if host != "" {
 			subParts = append(subParts, host)
 		}
