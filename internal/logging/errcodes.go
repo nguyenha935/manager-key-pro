@@ -34,19 +34,32 @@ const (
 	CodeModelCooldown   = "model_cooldown"   // mọi credential của model đang nguội
 	CodeAuthUnavailable = "auth_unavailable" // không còn credential nào dùng được
 	CodeUpstreamCredit  = "upstream_credit"  // api-key nhà cung cấp hết credit
-	// Upstream tự khai model không phục vụ nữa ("model is disabled: <tên>").
-	// Đo được trên kiro.pix4k.com: HTTP 400 invalid_request_error, chuỗi KHÔNG
-	// nằm trong binary CPA — tức là quyết định phía nhà cung cấp, không phải
-	// cấu hình host.
-	CodeModelDisabled = "upstream_model_disabled"
+	// Upstream TỪ CHỐI model này ("model is disabled: X" — kiro; "No available
+	// channel for model X" — apiforcode). KHÔNG kết luận nguyên nhân sâu hơn:
+	// cùng một câu có thể là ngừng phục vụ hoặc quá tải tạm thời — câu gốc của
+	// upstream nằm trong error_message để admin tự đọc.
+	CodeModelDisabled = "upstream_model_rejected"
 	// Host thật sự chặn model trước khi gọi ra ngoài (khác upstream từ chối).
 	CodeHostModelDisabled = "host_model_disabled"
 	CodeUpstreamFailing = "upstream_failing" // upstream đang lỗi, bảo retry
 	CodeUpstreamTimeout = "upstream_timeout"
 	CodeUpstreamRefused = "upstream_refused"
+	// Upstream nhận request nhưng báo đang quá tải / endpoint không sẵn sàng
+	// (đo được: 503 "Endpoint is unavailable", "overloaded_error", "server is
+	// busy"). Khác upstream_failing: đây là trạng thái tạm thời do tải.
+	CodeUpstreamOverloaded = "upstream_overloaded"
+	// Kết nối ĐỨT GIỮA lúc nhận phản hồi ("read: connection reset by peer",
+	// "unexpected EOF"). Token có thể ĐÃ sinh — nên đây không phải "upstream
+	// lỗi" mà là đường truyền gãy nửa đường.
+	CodeConnectionBroken = "connection_broken"
 
 	// Phía client.
 	CodeClientCanceled = "client_canceled" // client ngắt kết nối giữa đường
+
+	// Request từng có lượt lỗi nhưng MỘT lượt retry đã phục vụ thật (usage OK
+	// mang token, tiền đã thu). Đặt ở đây vì nó là kết quả CUỐI theo bằng chứng
+	// tiền/token, không phải theo câu lỗi của lượt đầu.
+	CodeRetrySucceeded = "retry_succeeded"
 
 	// Không phân loại được: vẫn tốt hơn là để rỗng, vì nó nói "đã thử phân loại".
 	CodeUpstreamOther = "upstream_other"
@@ -185,10 +198,22 @@ func classifyMessage(msg string) string {
 	case strings.Contains(low, "model is disabled"), strings.Contains(low, "model disabled"),
 		strings.Contains(low, "no available channel for model"),
 		strings.Contains(low, "model_not_found"):
-		// Câu chữ của NHÀ CUNG CẤP ("model is disabled: claude-fable-5" — đo
-		// được trên kiro; "No available channel for model X" — đo được trên
-		// apiforcode). Model đó không còn ở phía họ, không phải host tắt.
+		// Câu chữ của NHÀ CUNG CẤP khi họ từ chối model. Chỉ nói đúng điều đó:
+		// upstream từ chối model — KHÔNG phán "ngừng" hay "đóng", vì không đọc
+		// được ý định của họ; câu gốc vẫn nằm trong error_message.
 		return CodeModelDisabled
+	// Đứt kết nối giữa response: xét TRƯỚC mọi luật 5xx, vì câu này thường đi
+	// kèm status 500 do host quy đổi — mà nguyên nhân là đường truyền, không
+	// phải upstream trả lỗi.
+	case strings.Contains(low, "connection reset by peer"), strings.Contains(low, "read: connection reset"),
+		strings.Contains(low, "unexpected eof"), strings.Contains(low, "broken pipe"),
+		strings.Contains(low, "http2: client connection lost"):
+		return CodeConnectionBroken
+	// Quá tải / endpoint chưa sẵn sàng: upstream NHẬN request rồi báo bận.
+	case strings.Contains(low, "overloaded"), strings.Contains(low, "endpoint is unavailable"),
+		strings.Contains(low, "server is busy"), strings.Contains(low, "capacity"),
+		strings.Contains(low, "try again later") && !strings.Contains(low, "rate limit"):
+		return CodeUpstreamOverloaded
 	case strings.Contains(low, "upstream provider is failing"), strings.Contains(low, "please retry"):
 		return CodeUpstreamFailing
 	case strings.Contains(low, "timeout"), strings.Contains(low, "deadline exceeded"):
@@ -215,7 +240,11 @@ func classifyStatus(status int) string {
 	case status == 429:
 		return CodeRateLimited
 	case status == 503:
-		return CodeAuthUnavailable
+		// 503 = service unavailable. Trước đây trả auth_unavailable, nhưng đó là
+		// kết luận về NGUYÊN NHÂN mà status không nói. Câu chữ có chữ
+		// "auth_unavailable"/"no auth available" thì classifyMessage đã bắt
+		// TRƯỚC khi tới đây; còn lại 503 nghĩa là upstream đang không phục vụ.
+		return CodeUpstreamOverloaded
 	case status >= 500:
 		return CodeUpstreamFailing
 	case status >= 400:

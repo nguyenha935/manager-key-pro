@@ -487,6 +487,21 @@ func handleUsage(payload []byte) ([]byte, error) {
 	return okEnvelopeJSON(`{}`)
 }
 
+// lastOkUsage trả tổng token của các usage record OK đã ghi cho request —
+// BẰNG CHỨNG độc lập rằng request ĐÃ được phục vụ dù CPA có báo failed (lượt
+// đầu lỗi, lượt retry sau thành công). 0 = không có bằng chứng phục vụ.
+func lastOkUsage(requestID string) (int64, error) {
+	if requestID == "" || app == nil {
+		return 0, fmt.Errorf("no request")
+	}
+	var total int64
+	errRow := app.db.SQL().QueryRow(`
+		SELECT COALESCE(SUM(input_tokens + output_tokens), 0)
+		  FROM usage_records WHERE request_id = ? AND status = 'ok'`,
+		requestID).Scan(&total)
+	return total, errRow
+}
+
 func handleComplete(payload []byte) ([]byte, error) {
 	if app == nil {
 		return okEnvelopeJSON(`{}`)
@@ -534,6 +549,20 @@ func handleComplete(payload []byte) ([]byte, error) {
 			final.ErrorCode = logging.CodeNoTokens
 			final.ErrorType = "empty"
 			final.ErrorMessage = "không lượt gọi nào sinh token"
+		}
+	}
+	// "Retry xong lại thành công mà log báo lỗi" (Cậu bắt): CPA có thể báo
+	// failed với câu lỗi của LƯỢT ĐẦU ngay cả khi một lượt sau đã phục vụ thật
+	// (usage record ok mang token, tiền đã thu). Kết quả cuối phải theo BẰNG
+	// CHỨNG tiền/token chứ không theo câu chữ của lượt đầu: hạ thành succeeded,
+	// kèm nhãn retry_succeeded để hàng vẫn nói lên là nó từng lỗi.
+	if req.Outcome != "succeeded" && req.Outcome != "canceled" {
+		if usage, errUsage := lastOkUsage(req.RequestID); errUsage == nil && usage > 0 {
+			final.Outcome = "succeeded"
+			final.HTTPStatus = 0
+			final.ErrorCode = logging.CodeRetrySucceeded
+			final.ErrorMessage = ""
+			final.ErrorType = "retry"
 		}
 	}
 	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {

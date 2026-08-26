@@ -2750,8 +2750,13 @@ const ERROR_CODES = {
   model_cooldown:       {label: 'Model đang nguội',   short: 'Đang nguội', why: 'Mọi credential phục vụ model này đang trong thời gian nghỉ. Đợi hết cooldown hoặc thêm credential.', tone: 'error'},
   auth_unavailable:     {label: 'Không còn credential', short: 'Hết credential', why: 'CPA không tìm được credential nào dùng được cho model này. Kiểm tra OAuth/api-key và trạng thái cooldown.', tone: 'error'},
   upstream_credit:      {label: 'Nhà cung cấp hết credit', short: 'Hết credit', why: 'API key phía nhà cung cấp đã hết credit — phải nạp ở phía họ.', tone: 'error'},
-  upstream_model_disabled: {label: 'NCC ngừng model',   short: 'NCC ngừng model', why: 'Nhà cung cấp ngừng phục vụ model này (đo được: kiro trả "model is disabled", apiforcode trả "no available channel"). Không phải cấu hình CPA — liên hệ NCC hoặc chọn model khác.', tone: 'error'},
+  // Upstream TỪ CHỐI model (400 "model is disabled" / "no available channel").
+  // KHÔNG kết luận ngừng-bán hay đóng — câu gốc của upstream nằm trong chi tiết.
+  upstream_model_rejected: {label: 'NCC từ chối model', short: 'NCC từ chối', why: 'Upstream trả lỗi từ chối model này (ví dụ "model is disabled", "no available channel"). Có thể là ngừng phục vụ hoặc quá tải tạm thời — đọc câu gốc trong chi tiết log.', tone: 'error'},
   host_model_disabled:  {label: 'Model bị tắt trên host', short: 'Host tắt model', why: 'Model bị chặn ngay trên CPA trước khi gọi ra ngoài.', tone: 'error'},
+  upstream_overloaded:  {label: 'Quá tải / chưa sẵn sàng', short: 'Đang quá tải', why: 'Upstream nhận request nhưng báo đang bận hoặc endpoint chưa sẵn sàng (503). Thử lại sau ít phút.', tone: 'warn'},
+  connection_broken:    {label: 'Mất kết nối giữa đường', short: 'Mất kết nối', why: 'Kết nối tới upstream đứt trong lúc nhận phản hồi. Token có thể đã sinh một phần — xem chi tiết lượt gọi.', tone: 'error'},
+  retry_succeeded:      {label: 'Thành công sau thử lại', short: 'OK sau thử lại', why: 'Lượt đầu gặp lỗi nhưng một lượt retry đã phục vụ thành công (token + tiền đã ghi). Chuỗi các lượt nằm ở nút "lượt gọi".', tone: 'success'},
   upstream_failing:     {label: 'Upstream đang lỗi',  short: 'Upstream lỗi', why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
   upstream_timeout:     {label: 'Upstream quá hạn',   short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.', tone: 'error'},
   upstream_refused:     {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},

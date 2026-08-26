@@ -83,3 +83,45 @@ func TestErrorSummaryStripsJSON(t *testing.T) {
 		t.Errorf("khong cat bot chuoi dai: %d ky tu", len(long))
 	}
 }
+
+
+// Các mã Q44: không phán nguyên nhân sâu hơn câu gốc của upstream.
+func TestClassifyErrorNeutralAndSpecific(t *testing.T) {
+	cases := []struct {
+		name    string
+		outcome string
+		status  int
+		body    string
+		want    string
+	}{
+		// Kiro trả đúng câu này với 400 — upstream TỪ CHỐI model, không kết
+		// luận "ngừng"/"đóng".
+		{"kiro model disabled", "failed", 400,
+			`{"error":{"message":"model is disabled: claude-fable-5","type":"invalid_request_error"}}`,
+			CodeModelDisabled},
+		// Apiforcode diễn đạt cùng ý bằng câu khác.
+		{"apiforcode no channel", "failed", 503,
+			`{"error":{"code":"model_not_found","message":"No available channel for model claude-opus-4-8 under group kr (distributor)","type":"new_api_error"}}`,
+			CodeModelDisabled},
+		// Đứt kết nối giữa response — đường truyền, không phải upstream lỗi.
+		{"connection reset mid-response", "failed", 500,
+			`read tcp 192.168.1.25:55002->168.144.38.73:443: read: connection reset by peer`,
+			CodeConnectionBroken},
+		// 503 kèm câu "Endpoint is unavailable" — quá tải/chưa sẵn sàng.
+		{"endpoint unavailable", "failed", 503,
+			`Error from provider (Console): Upstream request failed: Endpoint is unavailable.`,
+			CodeUpstreamOverloaded},
+		// 503 trần không câu chữ — KHÔNG được đoán mò là hết credential.
+		{"bare 503", "failed", 503, ``, CodeUpstreamOverloaded},
+		// Rate limit vẫn đúng (đi trước overloaded).
+		{"rate limit 429", "failed", 429,
+			`Rate limit exceeded. Please try again later.`,
+			CodeRateLimited},
+	}
+	for _, tc := range cases {
+		got := ClassifyError(tc.outcome, tc.status, tc.body)
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

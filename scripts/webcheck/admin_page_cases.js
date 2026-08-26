@@ -718,15 +718,28 @@ const keyPageState = {
 {
   // Mỗi mã lỗi phải ra một nhãn RIÊNG — không được gộp về "lỗi upstream".
   const codes = ['model_cooldown', 'auth_unavailable', 'upstream_credit',
-                 'upstream_model_disabled', 'host_model_disabled',
-                 'upstream_failing', 'client_canceled',
+                 'upstream_model_rejected', 'host_model_disabled',
+                 'upstream_overloaded', 'connection_broken',
+                 'retry_succeeded', 'upstream_failing', 'client_canceled',
                  'quota_exhausted', 'no_tokens'];
-  // Nhãn của upstream_model_disabled phải NÓI ĐÚNG NGUYÊN NHÂN: nhà cung cấp
-  // ngừng phục vụ model (đo được trên kiro), KHÔNG phải "tắt trên host CPA".
+  /* KHÔNG PHÁN quá câu gốc của upstream (Cậu bắt: "ngừng model"/"model đã
+   * đóng" chưa bao giờ là thông báo chuẩn):
+   * - upstream_model_rejected chỉ được nói "từ chối", phải nêu khả năng quá
+   *   tải tạm thời và trỏ tới câu gốc trong chi tiết.
+   * - retry_succeeded phải nói RÕ request ĐÃ phục vụ thành công. */
   {
-    const why = errorCodeWhy('upstream_model_disabled', '');
-    if (!why.includes('Nhà cung cấp')) throw new Error('nhãn model-disabled không nêu đúng nguyên nhân: ' + why);
-    if (why.includes('trên host CPA')) throw new Error('vẫn nói sai là tắt trên host');
+    const why = errorCodeWhy('upstream_model_rejected', '');
+    if (!why.includes('từ chối')) throw new Error('nhãn không nói upstream từ chối: ' + why);
+    // Chỉ cấm dạng KHẲNG ĐỊNH ("đã ngừng", "model đã đóng"), không cấm việc
+    // LIỆT KÊ khả năng ("có thể là ngừng phục vụ hoặc quá tải").
+    if (/đã ngừng|đã đóng|đã bị tắt/.test(why)) {
+      throw new Error('nhãn vẫn khẳng định nguyên nhân sâu hơn câu gốc: ' + why);
+    }
+    if (!why.includes('quá tải')) throw new Error('nhãn phải nêu khả năng quá tải tạm thời');
+    const whyRetry = errorCodeWhy('retry_succeeded', '');
+    if (!whyRetry.includes('phục vụ thành công')) {
+      throw new Error('retry_succeeded không nói rõ đã phục vụ: ' + whyRetry);
+    }
   }
   const labels = new Set();
   for (const code of codes) {
