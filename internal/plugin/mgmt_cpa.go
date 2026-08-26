@@ -195,30 +195,24 @@ func mgmtCPAAuths() ([]byte, error) {
 		Failed      int64    `json:"failed"`
 		Priority    int      `json:"priority"`
 		FromHost    bool     `json:"from_host"`
-		// Tail là 2 ký tự cuối api-key (settings upstream_tail.<id>) và CredLabel
-		// là tên admin đặt. Không có hai thứ này thì panel chỉ còn băm id của CPA
-		// để hiện, và không ai đối chiếu được với config.yaml.
-		Tail      string `json:"tail"`
-		CredLabel string `json:"cred_label"`
+		// Tail là 2 ký tự cuối api-key (settings upstream_tail.<id>) — cùng với
+		// BaseURL, đây là HAI thứ duy nhất nhận diện credential cho người vận
+		// hành, vì cả hai đều do chính họ gõ vào config.yaml. Băm id của CPA thì
+		// không đối chiếu được với gì cả.
+		Tail string `json:"tail"`
 	}
 
-	// Nhãn + đuôi key đọc một lượt cho cả danh sách.
-	credLabels := map[string]string{}
+	// Đuôi key đọc một lượt cho cả danh sách.
 	credTails := map[string]string{}
 	if rows, errMeta := app.db.SQL().Query(
-		`SELECT key, value FROM settings WHERE key LIKE ? OR key LIKE ?`,
-		upstreamLabelSettingPrefix+"%", upstreamTailSettingPrefix+"%"); errMeta == nil {
+		`SELECT key, value FROM settings WHERE key LIKE ?`,
+		upstreamTailSettingPrefix+"%"); errMeta == nil {
 		for rows.Next() {
 			var k, v string
 			if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
 				continue
 			}
-			switch {
-			case strings.HasPrefix(k, upstreamLabelSettingPrefix):
-				credLabels[strings.TrimPrefix(k, upstreamLabelSettingPrefix)] = v
-			case strings.HasPrefix(k, upstreamTailSettingPrefix):
-				credTails[strings.TrimPrefix(k, upstreamTailSettingPrefix)] = v
-			}
+			credTails[strings.TrimPrefix(k, upstreamTailSettingPrefix)] = v
 		}
 		_ = rows.Close()
 	}
@@ -262,7 +256,7 @@ func mgmtCPAAuths() ([]byte, error) {
 			BaseURL:     acc.BaseURL, Models: acc.Models,
 			Success: entry.Success, Failed: entry.Failed,
 			Priority: entry.Priority, FromHost: true,
-			Tail:     credTails[id], CredLabel: credLabels[id],
+			Tail:     credTails[id],
 		})
 	}
 	// Anything the catalog knows but the host did not report: a credential that
@@ -277,7 +271,7 @@ func mgmtCPAAuths() ([]byte, error) {
 			Status: orText(acc.Status, "unknown"), AccountType: acc.AccountType,
 			Source: acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
 			FromHost: false,
-			Tail:     credTails[id], CredLabel: credLabels[id],
+			Tail:     credTails[id],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

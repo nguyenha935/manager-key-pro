@@ -5,10 +5,11 @@ import (
 	"testing"
 )
 
-// Nhãn credential do admin đặt phải đi kèm từng hàng log — cột Credential nói
-// bằng tên admin đã đặt, băm chỉ là tooltip.
-func TestPagedLogCarriesCredentialLabel(t *testing.T) {
-	db := openTestDB(t, filepath.Join(t.TempDir(), "label.db"))
+// Hàng log phải mang ĐUÔI API-KEY và ENDPOINT — hai thứ người vận hành tự gõ
+// vào config.yaml. Không có bí danh nào: một cái tên chỉ plugin biết thì không
+// đối chiếu được với config, và nó che mất chính cái key cần đọc.
+func TestPagedLogCarriesKeyTailAndEndpoint(t *testing.T) {
+	db := openTestDB(t, filepath.Join(t.TempDir(), "credkey.db"))
 	seedKeyForLog(t, db, "k_lbl", "u_lbl")
 	if _, errExec := db.SQL().Exec(`INSERT INTO upstream_accounts
 		(id, provider, base_url, source, status, first_seen, last_seen)
@@ -16,8 +17,8 @@ func TestPagedLogCarriesCredentialLabel(t *testing.T) {
 		t.Fatalf("seed catalog: %v", errExec)
 	}
 	if _, errExec := db.SQL().Exec(`INSERT INTO settings (key, value)
-		VALUES ('upstream_label.claude:apikey:47615d85c637', 'Gorouter dự phòng')`); errExec != nil {
-		t.Fatalf("seed label: %v", errExec)
+		VALUES ('upstream_tail.claude:apikey:47615d85c637', 'N1')`); errExec != nil {
+		t.Fatalf("seed tail: %v", errExec)
 	}
 	if _, errExec := db.SQL().Exec(`INSERT INTO request_logs
 		(request_id, key_id, mode, outcome, upstream_account, created_at)
@@ -29,8 +30,8 @@ func TestPagedLogCarriesCredentialLabel(t *testing.T) {
 	if errList != nil || len(page) != 1 {
 		t.Fatalf("list: %v n=%d", errList, len(page))
 	}
-	if page[0].CredentialLabel != "Gorouter dự phòng" {
-		t.Errorf("CredentialLabel = %q", page[0].CredentialLabel)
+	if page[0].CredentialTail != "N1" {
+		t.Errorf("CredentialTail = %q, muốn \"N1\" (2 ký tự cuối api-key)", page[0].CredentialTail)
 	}
 	if page[0].BaseURL != "https://gorouter.app" {
 		t.Errorf("BaseURL = %q", page[0].BaseURL)

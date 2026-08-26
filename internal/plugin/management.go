@@ -82,10 +82,10 @@ func managementRegister() ([]byte, error) {
 			// not from files or from traffic we happened to observe.
 			route("GET", "/cpa/auths"), route("POST", "/cpa/sync"),
 			route("GET", "/cpa/models"),
-			// Tên gọi credential: nhãn admin + đuôi api-key — nguồn cho MỌI ô
+			// Đuôi api-key + endpoint của từng credential — nguồn cho MỌI ô
 			// credential trong panel. Thiếu dòng này host chặn 404 NO ROUTE trước
 			// khi dispatch case bên dưới bao giờ chạy (Q38 từng dính).
-			route("GET", "/upstream/labels"), route("POST", "/upstream/labels"),
+			route("GET", "/upstream/keys"),
 			// Quota analytics: every dimension, over a chosen range.
 			route("GET", "/usage/analytics"),
 			// Logs & audit
@@ -315,10 +315,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtReferralReport()
 
 	// ---- Logs & audit ----
-	case method == "GET" && path == "/upstream/labels":
-		return mgmtUpstreamLabels()
-	case method == "POST" && path == "/upstream/labels":
-		return mgmtSetUpstreamLabels(req.Body)
+	case method == "GET" && path == "/upstream/keys":
+		return mgmtUpstreamKeys()
 	case method == "GET" && path == "/logs":
 		return mgmtListLogs(req)
 	case method == "GET" && path == "/logs/attempts":
@@ -1815,106 +1813,61 @@ func mgmtReferralReport() ([]byte, error) {
 
 
 
-// upstreamLabelSettingPrefix namespaces the operator's display names for CPA
-// credentials in the settings table. The id is the full "provider:kind:hash"
-// CPA mints — opaque to humans, which is exactly why the label exists.
-const upstreamLabelSettingPrefix = "upstream_label."
-
 // upstreamTailSettingPrefix namespaces the last-2 characters of each upstream
 // api-key, written by the catalog import. Two characters identify which key an
 // operator is looking at ("sk******FA") without being enough to reconstruct it —
 // the same boundary as keys.last4 for plugin-issued keys.
+//
+// There is deliberately NO operator-chosen alias for a credential. An alias is
+// a name only this plugin knows: it cannot be matched against config.yaml, and
+// showing it in place of the key hides the one identifier the operator actually
+// controls. A credential is named by the two things the operator typed into
+// config.yaml themselves: the api-key (last two characters) and the endpoint.
 const upstreamTailSettingPrefix = "upstream_tail."
 
-// mgmtUpstreamLabels returns everything the panel needs to NAME a credential:
-// the operator's label, the api-key tail, and the catalog's provider/base-url.
-// One payload, because every page that shows a credential must show the same
-// thing: the log table used to be the only place that knew the tail, so the
-// pricing page, the binding table and the attempt modal each invented their own
-// rendering of the raw CPA hash.
-func mgmtUpstreamLabels() ([]byte, error) {
+// mgmtUpstreamKeys returns, for every credential, the two things that identify
+// it to the operator: the api-key tail and the endpoint. The log tables need
+// this because a log row only stores CPA's opaque auth id.
+func mgmtUpstreamKeys() ([]byte, error) {
+	tails := map[string]string{}
 	rows, errQuery := app.db.SQL().Query(
-		`SELECT key, value FROM settings WHERE key LIKE ? OR key LIKE ?`,
-		upstreamLabelSettingPrefix+"%", upstreamTailSettingPrefix+"%")
+		`SELECT key, value FROM settings WHERE key LIKE ?`, upstreamTailSettingPrefix+"%")
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}
-	defer func() { _ = rows.Close() }()
-	labels := map[string]string{}
-	tails := map[string]string{}
 	for rows.Next() {
 		var k, v string
-		if errScan := rows.Scan(&k, &v); errScan != nil || v == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(k, upstreamLabelSettingPrefix):
-			labels[strings.TrimPrefix(k, upstreamLabelSettingPrefix)] = v
-		case strings.HasPrefix(k, upstreamTailSettingPrefix):
+		if errScan := rows.Scan(&k, &v); errScan == nil && v != "" {
 			tails[strings.TrimPrefix(k, upstreamTailSettingPrefix)] = v
 		}
 	}
+	_ = rows.Close()
+
 	type credential struct {
 		ID       string `json:"id"`
-		Label    string `json:"label"`
 		Tail     string `json:"tail"`
 		Provider string `json:"provider"`
 		BaseURL  string `json:"base_url"`
 	}
-	creds := make([]credential, 0, len(tails)+len(labels))
+	creds := make([]credential, 0, len(tails))
 	seen := map[string]bool{}
 	if accounts, errList := app.db.UpstreamAccounts().List(); errList == nil {
 		for _, acc := range accounts {
 			seen[acc.ID] = true
 			creds = append(creds, credential{
-				ID: acc.ID, Label: labels[acc.ID], Tail: tails[acc.ID],
+				ID: acc.ID, Tail: tails[acc.ID],
 				Provider: acc.Provider, BaseURL: acc.BaseURL,
 			})
 		}
 	}
-	// Credential đã rời catalog nhưng còn nhãn/đuôi: vẫn trả ra, vì log cũ vẫn
-	// trỏ tới nó và admin cần đọc được hàng log đó.
-	for id := range labels {
+	// Credential đã rời catalog nhưng còn đuôi key: log cũ vẫn trỏ tới nó.
+	for id, tail := range tails {
 		if !seen[id] {
-			seen[id] = true
-			creds = append(creds, credential{ID: id, Label: labels[id], Tail: tails[id]})
-		}
-	}
-	for id := range tails {
-		if !seen[id] {
-			creds = append(creds, credential{ID: id, Label: labels[id], Tail: tails[id]})
+			creds = append(creds, credential{ID: id, Tail: tail})
 		}
 	}
 	sort.Slice(creds, func(i, j int) bool { return creds[i].ID < creds[j].ID })
-	return mgmtJSON(http.StatusOK, map[string]any{
-		"labels": labels, "tails": tails, "credentials": creds,
-	})
-}
-
-// mgmtSetUpstreamLabels stores operator-chosen names for CPA credentials.
-// Empty value removes the label. Values are plain display text: they never go
-// near the api-key itself, which the plugin does not store.
-func mgmtSetUpstreamLabels(body []byte) ([]byte, error) {
-	var in struct {
-		Labels map[string]string `json:"labels"`
-	}
-	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil || len(in.Labels) == 0 {
-		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
-	}
-	for id, label := range in.Labels {
-		label = strings.TrimSpace(label)
-		key := upstreamLabelSettingPrefix + strings.TrimSpace(id)
-		var errSet error
-		if label == "" {
-			_, errSet = app.db.SQL().Exec(`DELETE FROM settings WHERE key = ?`, key)
-		} else {
-			errSet = app.db.Settings().Set(key, label)
-		}
-		if errSet != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
-		}
-	}
-	return mgmtJSON(http.StatusOK, map[string]any{"ok": true})
+	return mgmtJSON(http.StatusOK, map[string]any{"credentials": creds})
 }
 
 // ---- Logs & audit handlers ----
@@ -1991,7 +1944,6 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 		Provider        string `json:"provider"`
 		UpstreamAccount string `json:"upstream_account"`
 		BaseURL         string `json:"base_url"`
-		CredentialLabel string `json:"credential_label"`
 		CredentialTail  string `json:"credential_tail"`
 		LatencyMs       int64  `json:"latency_ms"`
 		TTFTMs          int64  `json:"ttft_ms"`
@@ -2039,7 +1991,7 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 			HTTPStatus: lg.HTTPStatus, ErrorType: lg.ErrorType, ErrorCode: lg.ErrorCode,
 			ErrorMessage: lg.ErrorMessage, Billed: billedByRequest[lg.RequestID],
 			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
-			BaseURL: lg.BaseURL, CredentialLabel: lg.CredentialLabel,
+			BaseURL: lg.BaseURL,
 			CredentialTail: lg.CredentialTail,
 			LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
 			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,
