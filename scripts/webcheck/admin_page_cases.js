@@ -718,8 +718,16 @@ const keyPageState = {
 {
   // Mỗi mã lỗi phải ra một nhãn RIÊNG — không được gộp về "lỗi upstream".
   const codes = ['model_cooldown', 'auth_unavailable', 'upstream_credit',
-                 'model_disabled', 'upstream_failing', 'client_canceled',
+                 'upstream_model_disabled', 'host_model_disabled',
+                 'upstream_failing', 'client_canceled',
                  'quota_exhausted', 'no_tokens'];
+  // Nhãn của upstream_model_disabled phải NÓI ĐÚNG NGUYÊN NHÂN: nhà cung cấp
+  // ngừng phục vụ model (đo được trên kiro), KHÔNG phải "tắt trên host CPA".
+  {
+    const why = errorCodeWhy('upstream_model_disabled', '');
+    if (!why.includes('Nhà cung cấp')) throw new Error('nhãn model-disabled không nêu đúng nguyên nhân: ' + why);
+    if (why.includes('trên host CPA')) throw new Error('vẫn nói sai là tắt trên host');
+  }
   const labels = new Set();
   for (const code of codes) {
     const label = errorCodeLabel(code);
