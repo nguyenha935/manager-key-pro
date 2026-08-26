@@ -203,6 +203,57 @@ func (r *UpstreamAccountsRepo) DeleteLegacyConfigRows() (int64, error) {
 	return n, nil
 }
 
+// DeleteSynthesizedNotIn xoá các credential SUY RA TỪ CONFIG mà lần import gần
+// nhất không còn thấy: id của chúng là băm (kind, api-key, base-url), nên khi
+// admin bỏ key khỏi config.yaml thì cái id đó không bao giờ phục vụ được nữa —
+// giữ lại chỉ làm mọi chỗ đếm credential sai.
+//
+// Chỉ áp cho id dạng "<provider>:apikey:<hash>" và "openai-compatibility:*" —
+// đúng những dạng do config sinh ra. Credential OAuth (id là tên file) và hàng
+// do scheduler quan sát ở provider khác không bị đụng tới.
+//
+// keep RỖNG thì không xoá gì: import thất bại hoặc config trống không phải là
+// bằng chứng để dọn.
+func (r *UpstreamAccountsRepo) DeleteSynthesizedNotIn(keep map[string]bool) (int64, []string, error) {
+	if len(keep) == 0 {
+		return 0, nil, nil
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT id FROM upstream_accounts
+		  WHERE id LIKE '%:apikey:%' OR id LIKE 'openai-compatibility:%'`)
+	if errQuery != nil {
+		return 0, nil, fmt.Errorf("list synthesized accounts: %w", errQuery)
+	}
+	stale := make([]string, 0, 4)
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan != nil {
+			continue
+		}
+		if !keep[id] {
+			stale = append(stale, id)
+		}
+	}
+	_ = rows.Close()
+	if len(stale) == 0 {
+		return 0, nil, nil
+	}
+	var removed int64
+	for _, id := range stale {
+		res, errDel := r.db.sql.Exec(`DELETE FROM upstream_accounts WHERE id = ?`, id)
+		if errDel != nil {
+			return removed, stale, fmt.Errorf("delete stale account %s: %w", id, errDel)
+		}
+		if n, errRows := res.RowsAffected(); errRows == nil {
+			removed += n
+		}
+		// Đuôi api-key của credential đã biến mất cũng phải đi theo, nếu không
+		// hàng log cũ vẫn tra ra một cái đuôi không còn thuộc về ai.
+		_, _ = r.db.sql.Exec(`DELETE FROM settings WHERE key = ?`, "upstream_tail."+id)
+	}
+	return removed, stale, nil
+}
+
 // PruneStale removes scheduler-sourced rows not seen for ttlMillis, so a
 // credential removed from CPA eventually disappears from the catalog. Config
 // rows survive until the next config import re-asserts or drops them.

@@ -179,6 +179,16 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 	}
 
 	remapped := remapLegacyBindings(db, seen)
+	// Credential SUY RA TỪ CONFIG mà lần import này không còn thấy = admin đã bỏ
+	// key khỏi config.yaml. Id của nó là băm (kind, api-key, base-url) nên nó
+	// không bao giờ phục vụ được nữa; giữ lại chỉ làm mọi chỗ đếm credential sai
+	// (đo được: kiro hiện 3 credential trong khi config chỉ còn 2).
+	if removed, stale, errPrune := db.UpstreamAccounts().DeleteSynthesizedNotIn(seen); errPrune != nil {
+		log.Printf("[mkp] catalog import: don credential da bo khoi config that bai: %v", errPrune)
+	} else if removed > 0 {
+		log.Printf("[mkp] catalog import: xoa %d credential khong con trong config (%s)",
+			removed, strings.Join(stale, ", "))
+	}
 	log.Printf("[mkp] catalog import: %d accounts from %s (%d legacy bindings remapped)",
 		count, path, remapped)
 	return nil

@@ -1268,6 +1268,62 @@ const keyPageState = {
     } finally { global.fetch = savedUa; }
   }
 
+  /* ===== Q46: ô KPI vận hành + badge canceled không lặp ================== */
+  {
+    // Badge canceled: MỘT dòng, KHÔNG in kèm chuỗi mã, và ô Kết quả không thêm
+    // errorCell nữa (trước đây thành 3 dòng nói cùng một điều).
+    const badge = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled',
+      error_message: 'context canceled'});
+    if ((badge.match(/<span/g) || []).length !== 1) {
+      throw new Error('badge canceled nhiều hơn một dòng: ' + badge);
+    }
+    if (badge.includes('client_canceled')) {
+      throw new Error('badge còn in chuỗi mã, sẽ lặp với ô mã lỗi: ' + badge);
+    }
+    if (!badgeSaysItAll({error_code: 'client_canceled'})) {
+      throw new Error('client_canceled phải được coi là badge đã nói trọn');
+    }
+    // Còn mã HTTP đáng nói thì vẫn cho errorCell hiện.
+    if (badgeSaysItAll({error_code: 'client_canceled', upstream_status: 502})) {
+      throw new Error('502 vẫn phải hiện mã lỗi bên cạnh badge');
+    }
+    checks.push('badge "Client ngắt" một dòng, không lặp mã lỗi');
+  }
+  {
+    // Trang tổng quan: hai ô KPI vô nghĩa đã thay bằng chỉ số vận hành.
+    const savedD = global.fetch;
+    global.fetch = (url) => {
+      const path = String(url);
+      let body = {};
+      if (path.endsWith('/stats')) body = {
+        total_cost_micro: 1000000, total_requests: 10, billed_requests: 9,
+        failed_requests: 1, active_keys: 2, total_users: 3, pending_users: 0,
+        revenue_micro: 0, paid_orders: 0, total_tokens: 100,
+        cost_quota_micro: 900000, cost_wallet_micro: 0, cost_unbilled_micro: 100000,
+        cached_tokens: 50, unbilled_reasons: {},
+        upstream_ready: 2, upstream_total: 4,
+      };
+      else if (path.endsWith('/usage')) body = {rows: []};
+      else if (path.endsWith('/keys')) body = {keys: []};
+      else if (path.includes('/usage/analytics')) body = {metric: 'token', rows: [], buckets: [],
+        live: {}, providers: [], ranges: [], group: 'model', totals: {}, range_label: '', group_label: ''};
+      else if (path.includes('/pricing/unpriced')) {
+        throw new Error('trang tổng quan vẫn gọi /pricing/unpriced đã bỏ');
+      }
+      return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+    };
+    try {
+      const hd = await renderDashboard();
+      for (const needle of ['Credential sẵn sàng', '2 / 4', 'Chưa thu được']) {
+        if (!hd.includes(needle)) throw new Error('trang tổng quan thiếu ' + JSON.stringify(needle));
+      }
+      for (const gone of ['User chờ duyệt', 'Model tính giá 0']) {
+        if (hd.includes(gone)) throw new Error('ô KPI vô nghĩa vẫn còn: ' + gone);
+      }
+      checks.push('trang tổng quan: ô Credential sẵn sàng + Chưa thu được thay hai ô cũ');
+    } finally { global.fetch = savedD; }
+  }
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
