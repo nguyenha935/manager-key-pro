@@ -546,9 +546,26 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// cần đợi usage record.
 	if req.Outcome == "succeeded" && final.ErrorCode == "" {
 		if served, errServed := app.db.RequestAttempts().AnyTokensServed(req.RequestID); errServed == nil && !served {
+			// Không lượt nào sinh token. Nguyên nhân nằm ở LƯỢT CUỐI, không phải ở
+			// chữ "không token": đo được 323 hàng mà lượt cuối là HTTP 502 (thân
+			// lỗi là trang HTML của Cloudflare) — client vẫn nhận 200 rỗng nên CPA
+			// báo succeeded, và nhãn no_tokens che mất con số 502.
 			final.ErrorCode = logging.CodeNoTokens
 			final.ErrorType = "empty"
 			final.ErrorMessage = "không lượt gọi nào sinh token"
+			if last, ok := app.db.RequestAttempts().LastAttempt(req.RequestID); ok {
+				if code := logging.ClassifyError(last.Outcome, last.HTTPStatus, last.ErrorMessage); code != "" && code != logging.CodeNoTokens {
+					final.ErrorCode = code
+					final.ErrorType = "upstream"
+					final.ErrorMessage = logging.RedactSecrets(logging.ErrorSummary(last.ErrorMessage))
+					final.HTTPStatus = last.HTTPStatus
+				} else if last.Outcome == "in_flight" {
+					// Lượt cuối chưa bao giờ được claim: upstream không trả gì.
+					final.ErrorCode = logging.CodeUpstreamNoReply
+					final.ErrorType = "empty"
+					final.ErrorMessage = "upstream không trả phản hồi nào"
+				}
+			}
 		}
 	}
 	// "Retry xong lại thành công mà log báo lỗi" (Cậu bắt): CPA có thể báo
