@@ -50,7 +50,9 @@ func (d *DB) migrateV8() error {
 		{"auth_unavailable", "%no auth available%"},
 		{"model_cooldown", "%cooling down%"},
 		{"upstream_credit", "%credit exhausted%"},
-		{"model_disabled", "%model is disabled%"},
+		{"upstream_model_disabled", "%model is disabled%"},
+		{"upstream_model_disabled", "%no available channel for model%"},
+		{"upstream_model_disabled", "%model_not_found%"},
 		{"upstream_failing", "%upstream provider is failing%"},
 		{"quota_exhausted", "%all quota packages%"},
 	}

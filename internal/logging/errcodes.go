@@ -34,7 +34,13 @@ const (
 	CodeModelCooldown   = "model_cooldown"   // mọi credential của model đang nguội
 	CodeAuthUnavailable = "auth_unavailable" // không còn credential nào dùng được
 	CodeUpstreamCredit  = "upstream_credit"  // api-key nhà cung cấp hết credit
-	CodeModelDisabled   = "model_disabled"   // model bị tắt trên host
+	// Upstream tự khai model không phục vụ nữa ("model is disabled: <tên>").
+	// Đo được trên kiro.pix4k.com: HTTP 400 invalid_request_error, chuỗi KHÔNG
+	// nằm trong binary CPA — tức là quyết định phía nhà cung cấp, không phải
+	// cấu hình host.
+	CodeModelDisabled = "upstream_model_disabled"
+	// Host thật sự chặn model trước khi gọi ra ngoài (khác upstream từ chối).
+	CodeHostModelDisabled = "host_model_disabled"
 	CodeUpstreamFailing = "upstream_failing" // upstream đang lỗi, bảo retry
 	CodeUpstreamTimeout = "upstream_timeout"
 	CodeUpstreamRefused = "upstream_refused"
@@ -176,7 +182,12 @@ func classifyMessage(msg string) string {
 	case strings.Contains(low, "credit exhausted"), strings.Contains(low, "insufficient credit"),
 		strings.Contains(low, "quota exceeded"):
 		return CodeUpstreamCredit
-	case strings.Contains(low, "model is disabled"), strings.Contains(low, "model disabled"):
+	case strings.Contains(low, "model is disabled"), strings.Contains(low, "model disabled"),
+		strings.Contains(low, "no available channel for model"),
+		strings.Contains(low, "model_not_found"):
+		// Câu chữ của NHÀ CUNG CẤP ("model is disabled: claude-fable-5" — đo
+		// được trên kiro; "No available channel for model X" — đo được trên
+		// apiforcode). Model đó không còn ở phía họ, không phải host tắt.
 		return CodeModelDisabled
 	case strings.Contains(low, "upstream provider is failing"), strings.Contains(low, "please retry"):
 		return CodeUpstreamFailing
