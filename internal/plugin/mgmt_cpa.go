@@ -266,10 +266,15 @@ func mgmtCPAAuths() ([]byte, error) {
 		if seen[id] {
 			continue
 		}
+		email := ""
+		if strings.EqualFold(acc.AccountType, "oauth") {
+			email = oauthEmailFromID(id)
+		}
 		out = append(out, authView{
-			ID: id, Provider: acc.Provider, Label: id, Name: id,
+			ID: id, Provider: acc.Provider, Label: orText(email, id), Name: id,
 			Status: orText(acc.Status, "unknown"), AccountType: acc.AccountType,
-			Source: acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
+			Email:    email,
+			Source:   acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
 			FromHost: false,
 			Tail:     credTails[id],
 		})

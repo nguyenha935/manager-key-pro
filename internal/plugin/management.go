@@ -1845,7 +1845,13 @@ func mgmtUpstreamKeys() ([]byte, error) {
 
 	type credential struct {
 		ID       string `json:"id"`
+		// Kind chọn cách HIỂN THỊ đúng bản chất của credential:
+		//   "apikey" — có api-key, nhận diện = đuôi key (Tail) + endpoint;
+		//   "oauth"  — là một tài khoản user đăng nhập, KHÔNG có api-key,
+		//              nhận diện = Email tài khoản (+ provider làm dòng phụ).
+		Kind     string `json:"kind"`
 		Tail     string `json:"tail"`
+		Email    string `json:"email"`
 		Provider string `json:"provider"`
 		BaseURL  string `json:"base_url"`
 	}
@@ -1854,8 +1860,16 @@ func mgmtUpstreamKeys() ([]byte, error) {
 	if accounts, errList := app.db.UpstreamAccounts().List(); errList == nil {
 		for _, acc := range accounts {
 			seen[acc.ID] = true
+			kind := "apikey"
+			email := ""
+			if isOAuthAccountID(acc.ID) || strings.EqualFold(acc.AccountType, "oauth") {
+				kind = "oauth"
+				// OAuth id là tên file credential ("<email>.json") — email nằm
+				// ngay trong đó; catalog không lưu email riêng.
+				email = oauthEmailFromID(acc.ID)
+			}
 			creds = append(creds, credential{
-				ID: acc.ID, Tail: tails[acc.ID],
+				ID: acc.ID, Kind: kind, Tail: tails[acc.ID], Email: email,
 				Provider: acc.Provider, BaseURL: acc.BaseURL,
 			})
 		}
@@ -1868,6 +1882,26 @@ func mgmtUpstreamKeys() ([]byte, error) {
 	}
 	sort.Slice(creds, func(i, j int) bool { return creds[i].ID < creds[j].ID })
 	return mgmtJSON(http.StatusOK, map[string]any{"credentials": creds})
+}
+
+// isOAuthAccountID: CPA mint id OAuth từ TÊN FILE credential
+// ("antigravity-<email>.json"), khác hẳn dạng "provider:kind:<hash>" của api-key.
+func isOAuthAccountID(id string) bool {
+	return !strings.Contains(id, ":")
+}
+
+// oauthEmailFromID bóc email từ tên file credential OAuth. Chuỗi gốc vẫn chỉ
+// là định danh hiển thị user tự tạo khi đăng nhập — không phải secret.
+func oauthEmailFromID(id string) string {
+	id = strings.TrimSuffix(id, ".json")
+	// Bỏ tiền tố "<provider>-" nếu có.
+	if i := strings.Index(id, "-"); i >= 0 && strings.Contains(id[i+1:], "@") {
+		id = id[i+1:]
+	}
+	if strings.Contains(id, "@") {
+		return id
+	}
+	return ""
 }
 
 // ---- Logs & audit handlers ----

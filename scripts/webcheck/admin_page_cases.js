@@ -1157,26 +1157,66 @@ const keyPageState = {
     };
     try {
       const hp = await renderPricing();
-      // Ô API key của bảng credential: dòng đầu là KEY, KHÔNG có dòng thứ ba
-      // (email OAuth v.v.) chen vào — Cậu chốt đúng 2 dòng: key trên, endpoint dưới.
-      const rowM = hp.match(/<span class="mono" style="font-weight:600">sk\*\*\*\*\*\*[A-Za-z0-9]+<\/span><\/td>/);
-      if (!rowM) throw new Error('ô key bảng giá có nội dung thừa sau key: '
-        + (hp.match(/font-weight:600">[^<]*<\/span>[\s\S]{0,120}/) || ['?'])[0]);
-      if (!hp.includes('>sk******FA<')) throw new Error('bảng giá không hiện key');
-      if (!hp.includes('api.apiforcode.com')) throw new Error('bảng giá không hiện endpoint');
+      // Ô credential bảng giá: api-key credential = KEY đậm rồi ĐÓNG ô ngay,
+      // không cho nội dung nào chen vào trong cùng ô.
+      const keyCellM = hp.match(/<div class="acct-cell"><span class="mono" style="font-weight:600">sk\*\*\*\*\*\*FA<\/span><\/div><\/td>/);
+      if (!keyCellM) {
+        throw new Error('ô key bảng giá sai cấu trúc: '
+          + (hp.match(/font-weight:600">[\s\S]{0,160}/) || ['?'])[0]);
+      }
+      // Dòng phụ endpoint nằm ở CỘT RIÊNG (cột "Endpoint · Nhà cung cấp").
+      if (!hp.includes('>api.apiforcode.com</td>')) throw new Error('bảng giá không hiện endpoint');
       if (hp.includes('Tên gọi')) throw new Error('cột bí danh vẫn còn');
       if (hp.includes('Apiforcode')) throw new Error('bí danh vẫn xuất hiện ở bảng giá');
       assertTablesAligned('bảng giá credential', hp);
-      checks.push('bảng giá: bảng credential = API key + Endpoint, đúng hai dòng');
+      checks.push('bảng giá: credential api-key = sk******FA + endpoint cột riêng');
     } finally { global.fetch = savedP; }
+
+    // Credential OAuth KHÔNG có api-key — nhận diện là EMAIL tài khoản, dòng
+    // phụ = provider. Không bao giờ "không đọc được key" cho OAuth.
+    {
+      const savedO = global.fetch;
+      global.fetch = (url) => {
+        const path = String(url);
+        let body = {};
+        if (path.includes('/pricing/effective')) body = {rows: []};
+        else if (path.endsWith('/fx')) body = {vnd_per_usd: '25000', fx_mode: 'manual'};
+        else if (path.includes('/pricing/multipliers')) body = {multipliers: []};
+        else if (path.includes('/cpa/auths')) body = {auths: [
+          {id: 'antigravity-thanhnhan727b@gmail.com.json', provider: 'antigravity',
+           status: 'active', account_type: 'oauth',
+           email: 'thanhnhan727b@gmail.com', base_url: '', success: 2, failed: 0},
+        ], providers: [], host_reachable: true};
+        else return Promise.reject(new Error('unexpected ' + path));
+        return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+      };
+      try {
+        const ho = await renderPricing();
+        for (const needle of ['>thanhnhan727b@gmail.com<', '>antigravity</td>',
+                              'API key · Tài khoản']) {
+          if (!ho.includes(needle)) {
+            throw new Error('OAuth thiếu ' + JSON.stringify(needle)
+              + ': ' + (ho.match(/thanhnhan727b[\s\S]{0,120}/) || ['(không thấy email)'])[0]);
+          }
+        }
+        if (ho.includes('không đọc được key')) {
+          throw new Error('OAuth bị gắn nhãn "không đọc được key"');
+        }
+        assertTablesAligned('bảng giá OAuth', ho);
+        checks.push('bảng giá: credential OAuth = email tài khoản + provider');
+      } finally { global.fetch = savedO; }
+    }
 
     // Phân tích nhóm "Key nhà cung cấp": server trả key + endpoint.
     const savedUa = global.fetch;
     global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({
       metric: 'token', range: '24h', range_label: '24 giờ',
-      totals: {tokens: 10}, rows: [
+      totals: {tokens: 12}, rows: [
         {key: CRED_ID, label: 'sk******FA', sub: 'api.apiforcode.com · claude',
          tokens: 10, requests: 2, failed: 0, last_used: 1787000000000},
+        {key: 'antigravity-thanhnhan727b@gmail.com.json',
+         label: 'thanhnhan727b@gmail.com', sub: 'antigravity',
+         tokens: 2, requests: 1, failed: 0, last_used: 1787000000000},
       ],
       buckets: [], live: {}, providers: [], group_label: 'Key nhà cung cấp',
       ranges: [], group: 'provider_key',
@@ -1184,19 +1224,26 @@ const keyPageState = {
     try {
       const uaRowsData = {
         metric: 'token', range: '24h', range_label: '24 giờ',
-        totals: {tokens: 10}, rows: [
+        totals: {tokens: 12}, rows: [
           {key: CRED_ID, label: 'sk******FA', sub: 'api.apiforcode.com · claude',
            tokens: 10, requests: 2, failed: 0, last_used: 1787000000000},
+          // OAuth: nhận diện là EMAIL tài khoản; phụ = provider.
+          {key: 'antigravity-thanhnhan727b@gmail.com.json',
+           label: 'thanhnhan727b@gmail.com', sub: 'antigravity',
+           tokens: 2, requests: 1, failed: 0, last_used: 1787000000000},
         ],
         buckets: [], live: {}, providers: [], group_label: 'Key nhà cung cấp',
         ranges: [], group: 'provider_key',
       };
       const ha = await uaBody(uaRowsData);
       if (!ha.includes('sk******FA')) throw new Error('phân tích không hiện key');
+      if (!ha.includes('thanhnhan727b@gmail.com')) throw new Error('phân tích không hiện email OAuth');
       if (ha.includes('Apiforcode')) throw new Error('phân tích vẫn có bí danh');
-      if (ha.includes('claude:apikey:')) throw new Error('phân tích vẫn in băm id');
+      if (ha.includes('claude:apikey:') || ha.includes('.json<')) {
+        throw new Error('phân tích vẫn in định danh hệ thống');
+      }
       assertTablesAligned('phân tích', ha);
-      checks.push('phân tích "Key nhà cung cấp": sk******FA + endpoint');
+      checks.push('phân tích "Key nhà cung cấp": api-key = sk******FA · endpoint, OAuth = email · provider');
     } finally { global.fetch = savedUa; }
   }
 
