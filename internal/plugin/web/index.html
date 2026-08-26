@@ -705,7 +705,7 @@ function isValidIP(v){
 
 /* ===== DASHBOARD ===== */
 async function renderDashboard(){
-  const [s, u, k, up] = await Promise.all([apiGet('/stats'), apiGet('/usage'), apiGet('/keys'), apiGet('/pricing/unpriced')]);
+  const [s, u, k] = await Promise.all([apiGet('/stats'), apiGet('/usage'), apiGet('/keys')]);
   const usage = u.usage || [];
   const keyTotal = (k.keys||[]).length;
   const revenue = s.revenue_micro || 0;
@@ -719,7 +719,8 @@ async function renderDashboard(){
   // money flowing?, and what did the last requests actually cost. Everything
   // below comes from endpoints the other tabs already use.
   const pendingUsers = s.pending_users || 0;
-  const unpricedCount = Number((up && up.count) || 0);
+  const upstreamReady = Number(s.upstream_ready || 0);
+  const upstreamTotal = Number(s.upstream_total || 0);
 
   // "Đã phục vụ" và "đã thu được" là HAI con số. Trước đây /stats lọc billed=1
   // cho mọi thứ, nên khi cờ billed ghi sai thì trang này đứng im ở dữ liệu ngày
@@ -807,13 +808,20 @@ async function renderDashboard(){
   /* Bốn ô = bốn việc. Ô nào có số thì bấm được và đi thẳng tới chỗ xử lý; ô nào
    * bằng 0 thì nằm im, không cần một khối thông báo riêng nhắc lại. */
   + '<div class="kpi-row">'
+    /* Credential của nhà cung cấp: một cái chết là mọi key đi qua nó dừng, nên
+     * đây là con số phải nhìn hằng ngày. Ô "User chờ duyệt" cũ luôn bằng 0 vì
+     * đăng ký đang mở tự do — một ô KPI không bao giờ đổi thì vô dụng. */
     + kpiTile({
-        accent: pendingUsers ? 'var(--amber-color)' : 'var(--border-hover)',
-        label: 'User chờ duyệt', value: fmtInt(pendingUsers),
-        hint: pendingUsers > 0
-          ? 'đã đăng ký, chưa được cấp quyền dùng — bấm để duyệt'
-          : 'không có ai đang chờ',
-        go: pendingUsers > 0 ? "navigate('users')" : '',
+        accent: upstreamTotal === 0 ? 'var(--viz-failure)'
+          : (upstreamReady < upstreamTotal ? 'var(--amber-color)' : 'var(--viz-success)'),
+        label: 'Credential sẵn sàng',
+        value: fmtInt(upstreamReady) + ' / ' + fmtInt(upstreamTotal),
+        hint: upstreamTotal === 0
+          ? 'chưa đọc được credential nào của host — kiểm tra config.yaml'
+          : (upstreamReady < upstreamTotal
+              ? 'có credential đang lỗi hoặc nguội — bấm để xem chi tiết từng cái'
+              : 'mọi credential đang phục vụ được'),
+        go: "navigate('pricing')",
       })
     + kpiTile({
         accent: cachedTokens ? 'var(--viz-success)' : 'var(--border-hover)',
@@ -831,13 +839,15 @@ async function renderDashboard(){
           : 'chưa có lượt nào lỗi',
         go: failedRequests > 0 ? "openFailedLogs()" : '',
       })
+    /* Tiền ĐÃ PHỤC VỤ mà không thu được — việc thật phải xử lý, thay cho ô
+     * "Model tính giá 0" vốn đếm cả trăm model host khai mà không ai dùng. */
     + kpiTile({
-        accent: unpricedCount ? 'var(--primary-color)' : 'var(--border-hover)',
-        label: 'Model tính giá 0', value: fmtInt(unpricedCount),
-        hint: unpricedCount
-          ? 'chưa đặt giá nên mọi request dùng chúng đang miễn phí — bấm để đặt giá'
-          : 'mọi model host phục vụ đều đã có giá',
-        go: unpricedCount > 0 ? "navigate('pricing')" : '',
+        accent: costUnbilled ? 'var(--viz-failure)' : 'var(--border-hover)',
+        label: 'Chưa thu được', value: fmtMicro(costUnbilled),
+        hint: costUnbilled
+          ? 'đã phục vụ nhưng không trừ được hạn mức lẫn ví — bấm để xem danh sách'
+          : 'mọi lượt đã phục vụ đều thu được',
+        go: costUnbilled ? "openUnbilledLogs()" : '',
       })
   + '</div>'
 
@@ -2819,9 +2829,10 @@ function logOutcomeBadge(l){
     return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
   }
   if (o === 'canceled'){
-    // Không còn cột "Mã lỗi" riêng nên badge phải tự nêu mã, kèm câu giải thích
-    // ở tooltip. Mã là enum ổn định của plugin, tra cứu được về nguyên nhân gốc.
-    return '<span class="badge"' + attr + '>Client ngắt <span class="badge-code">client_canceled</span></span>';
+    // MỘT dòng, MỘT lần: badge nói "Client ngắt", tooltip mang câu đầy đủ. Bản
+    // trước in kèm chuỗi mã "client_canceled" ngay trong badge, rồi errorCell
+    // bên dưới lại in nhãn của chính mã đó — thành ba dòng nói cùng một điều.
+    return '<span class="badge"' + attr + '>Client ngắt</span>';
   }
   if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
@@ -2983,6 +2994,17 @@ function cacheShareOfInput(l){
 /* logRow vẽ MỘT hàng của bảng log. opts.hideKey bỏ ô "Key" cho trang chi tiết
  * key (đang ở trang của chính key đó) — tiêu đề bảng phải khai đúng số cột
  * tương ứng, xem logTableHead(). */
+/* badgeSaysItAll: những mã mà badge kết quả đã diễn đạt trọn nghĩa, nên ô Kết
+ * quả không cần thêm dòng mã lỗi nữa. Giữ danh sách ở một chỗ để badge và ô
+ * không bao giờ nói hai lần cùng một điều. */
+const BADGE_SELF_EXPLAINING = ['client_canceled', 'no_tokens', 'retry_succeeded'];
+function badgeSaysItAll(l){
+  const code = String((l && l.error_code) || '');
+  if (!code) return false;
+  if (!BADGE_SELF_EXPLAINING.includes(code)) return false;
+  // Còn mã HTTP đáng nói (>=400) thì vẫn cho errorCell hiện, vì badge không nêu.
+  return !(Number((l && l.upstream_status) || 0) >= 400);
+}
 function logRow(l, attempts, opts){
   attempts = Array.isArray(attempts) ? attempts : [];
   opts = opts || {};
@@ -3005,8 +3027,12 @@ function logRow(l, attempts, opts){
     + '<td>' + credCell(l) + '</td>'
     + '<td><div class="acct-cell">'
       + logOutcomeBadge(l)
-      + (l.error_code || l.error_message || l.upstream_status
-          ? errorCell(l.error_code, l.error_message, l.upstream_status) : '')
+      // errorCell CHỈ thêm khi nó nói được điều badge chưa nói. Với các mã mà
+      // badge đã diễn đạt trọn (client ngắt, không token, thành công sau thử
+      // lại) thì thêm nó là lặp lại và đẩy hàng cao thêm một dòng.
+      + (badgeSaysItAll(l) ? ''
+          : (l.error_code || l.error_message || l.upstream_status
+              ? errorCell(l.error_code, l.error_message, l.upstream_status) : ''))
       + (retried ? '<button class="chain-toggle" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',0)">'
           + fmtInt(attempts.length) + ' lượt gọi</button>' : '')
     + '</div></td>'

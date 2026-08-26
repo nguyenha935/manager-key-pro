@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 )
 
 // Nguồn provider/model là CPA, không phải danh sách ngoài.
@@ -256,7 +258,7 @@ func mgmtCPAAuths() ([]byte, error) {
 			BaseURL:     acc.BaseURL, Models: acc.Models,
 			Success: entry.Success, Failed: entry.Failed,
 			Priority: entry.Priority, FromHost: true,
-			Tail:     credTails[id],
+			Tail: credTails[id],
 		})
 	}
 	// Anything the catalog knows but the host did not report: a credential that
@@ -273,8 +275,8 @@ func mgmtCPAAuths() ([]byte, error) {
 		out = append(out, authView{
 			ID: id, Provider: acc.Provider, Label: orText(email, id), Name: id,
 			Status: orText(acc.Status, "unknown"), AccountType: acc.AccountType,
-			Email:    email,
-			Source:   acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
+			Email:  email,
+			Source: acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
 			FromHost: false,
 			Tail:     credTails[id],
 		})
@@ -326,6 +328,18 @@ func mgmtCPAAuths() ([]byte, error) {
 // mgmtCPASync re-reads the host credential list on demand: an operator who just
 // added an account in CPA should not have to restart anything to see it here.
 func mgmtCPASync() ([]byte, error) {
+	// Đọc config.yaml TRƯỚC: đó là nơi duy nhất biết đuôi api-key (2 ký tự cuối)
+	// và là căn cứ để dọn credential admin đã bỏ. Chỉ gọi host.auth.list thì key
+	// vừa thêm vào config sẽ không có đuôi để hiện, và key vừa xoá vẫn nằm lại
+	// làm mọi chỗ đếm sai.
+	imported := 0
+	if path := app.portalCfg.CPAConfigPath; path != "" {
+		if errImport := catalog.ImportFromCPAConfig(app.db, path); errImport != nil {
+			log.Printf("[mkp] cpa sync: doc config that bai: %v", errImport)
+		} else {
+			imported = 1
+		}
+	}
 	count, errSync := SyncHostAuths(app.db)
 	if errSync != nil {
 		return mgmtJSON(http.StatusBadGateway, map[string]any{
@@ -333,7 +347,9 @@ func mgmtCPASync() ([]byte, error) {
 		})
 	}
 	audit("admin", "cpa.auth_sync", "", "", "{}")
-	return mgmtJSON(http.StatusOK, map[string]any{"synced": count})
+	return mgmtJSON(http.StatusOK, map[string]any{
+		"synced": count, "config_reloaded": imported == 1,
+	})
 }
 
 func orText(value, fallback string) string {

@@ -1436,6 +1436,14 @@ func mgmtStats() ([]byte, error) {
 		_ = rows.Close()
 	}
 
+	// Credential của nhà cung cấp: bao nhiêu đang sẵn sàng trên tổng số. Đây là
+	// con số admin cần nhìn hằng ngày (một credential chết là mọi key dùng nó
+	// dừng), thay cho ô "User chờ duyệt" vốn luôn 0 khi mở đăng ký tự do.
+	var upstreamReady, upstreamTotal int64
+	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts`).Scan(&upstreamTotal)
+	_ = app.db.SQL().QueryRow(
+		`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'active'`).Scan(&upstreamReady)
+
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys WHERE status = 'active'`).Scan(&activeKeys)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users`).Scan(&totalUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users WHERE status = 'pending'`).Scan(&pendingUsers)
@@ -1461,6 +1469,8 @@ func mgmtStats() ([]byte, error) {
 		"cost_unbilled_micro": costUnbilled,
 		"cached_tokens":       cachedTokens,
 		"unbilled_reasons":    unbilledByReason,
+		"upstream_ready":      upstreamReady,
+		"upstream_total":      upstreamTotal,
 	})
 }
 
