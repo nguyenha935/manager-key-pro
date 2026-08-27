@@ -169,7 +169,7 @@ tbody tr:last-child td{border-bottom:none}
 .eyebrow{display:inline-flex;align-items:center;gap:7px;font:700 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-tertiary)}
 .eyebrow::before{content:'▍';color:var(--viz-success);font-size:12px;line-height:1}
 .page-title{font-size:clamp(24px,3vw,32px);font-weight:650;letter-spacing:-.02em;line-height:1.15}
-.page-desc{font-size:14px;color:var(--text-secondary);max-width:64ch;line-height:1.6}
+.page-desc{font-size:14px;color:var(--text-secondary);line-height:1.6}
 .page-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px}
 
 /* Dashboard hero */
@@ -254,6 +254,10 @@ td .badge{white-space:nowrap;flex-shrink:0}
 /* Mã lỗi hiển thị trong badge: chữ nhỏ, cùng màu, không lấn át nhãn. */
 .badge-code{font-weight:400;font-size:9.5px;color:inherit;opacity:.75;margin-left:3px}
 .head-row>.section-head{flex:1 1 320px;min-width:0}
+/* Chỉ khi mô tả nằm cạnh hàng công cụ bên phải thì mới cần trần dòng, để câu
+ * không chạy dưới gầm mấy cái nút. */
+.head-row .section-desc,.head-row .page-desc{max-width:72ch}
+.hero .page-desc,.hero .section-desc{max-width:72ch}
 .head-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .head-tools input,.head-tools select{width:auto;min-width:150px}
 /* Bảng số: cột giá phải thẳng hàng phải và không co lại. */
@@ -261,7 +265,10 @@ td .badge{white-space:nowrap;flex-shrink:0}
 th.num{text-align:right;font-family:var(--font-body);font-weight:500}
 .col-act{width:1%;white-space:nowrap;text-align:right}
 .section-title{font-size:clamp(19px,2.2vw,24px);font-weight:650;letter-spacing:-.02em}
-.section-desc{font-size:13.5px;color:var(--text-secondary);max-width:64ch}
+/* KHÔNG đặt trần cứng: câu mô tả ở trang một cột (Log, Bảng giá, Keys) bị cắt
+ * xuống dòng sớm trong khi bên phải trống hẳn. Trần chỉ có nghĩa khi khối mô tả
+ * đứng CẠNH hàng công cụ (.head-row) — quy định ngay ở đó. */
+.section-desc{font-size:13.5px;color:var(--text-secondary)}
 .panel{display:flex;flex-direction:column;gap:16px;padding:clamp(20px,2.2vw,26px);border-radius:16px;border:1px solid var(--border-color);background:color-mix(in srgb,var(--bg-primary) 82%,transparent)}
 .panel-title{font-size:16px;font-weight:650;letter-spacing:-.01em}
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
@@ -2836,7 +2843,20 @@ function logOutcomeBadge(l){
   }
   if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
-  if (o === 'in_flight') return '<span class="badge">Đang chạy</span>';
+  if (o === 'abandoned'){
+    // Lượt được mở nhưng không usage record nào claim: CPA bỏ nó để thử
+    // credential khác. Không phải lỗi upstream, cũng không phải đang chạy.
+    return '<span class="badge badge-warn" title="Lượt này bị bỏ giữa đường: CPA chuyển sang credential khác nên không có kết quả nào được ghi nhận cho nó.">Bỏ giữa đường</span>';
+  }
+  if (o === 'in_flight'){
+    // Chỉ nói "Đang chạy" khi request cha CHƯA kết thúc. Lượt của một request
+    // đã xong thì không thể còn chạy — nói vậy là sai (Cậu bắt: log lỗi 500 mà
+    // modal vẫn báo đang chạy).
+    if (l.parent_finished) {
+      return '<span class="badge badge-warn" title="Lượt này không bao giờ được ghi nhận kết quả: request đã kết thúc trước khi upstream trả lời.">Không có kết quả</span>';
+    }
+    return '<span class="badge">Đang chạy</span>';
+  }
   if (o === 'pending' || o === '') return '<span class="badge">Đang chờ</span>';
   return '<span class="badge">' + esc(o) + '</span>';
 }
@@ -3189,12 +3209,18 @@ async function logDetailFull(requestID, logID){
     // Mỗi lượt một hàng, mũi tên nối sang lượt kế: ↻ là CPA đang chuyển key,
     // → là lượt nhận nhiệm vụ thành công (hàng được tô nổi), ✕ là hết lượt vẫn
     // thất bại. Credential hiển thị dạng đã che, mã lỗi thuộc về đúng lượt đó.
+    // Request cha đã kết thúc chưa: quyết định cách gọi lượt treo in_flight.
+    const parentOutcome = String(f(log,'outcome','Outcome') || '');
+    const parentFinished = parentOutcome !== '' && parentOutcome !== 'in_flight';
     const arrowFor = i => {
       const out = String(f(attempts[i],'outcome','Outcome')||'');
       const last = i === attempts.length - 1;
-      if (!last) return '<span class="chain-arrow" title="lượt này lỗi — CPA thử credential khác">\u21bb</span>';
+      if (!last) return '<span class="chain-arrow" title="lượt này không thành — CPA thử credential khác">\u21bb</span>';
       if (out === 'succeeded') return '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
       if (out === 'failed') return '<span class="chain-arrow chain-arrow-dead" title="hết lượt — vẫn thất bại">\u2715</span>';
+      if (out === 'abandoned' || out === 'in_flight') {
+        return '<span class="chain-arrow chain-arrow-dead" title="lượt cuối không có kết quả nào được ghi nhận">\u2296</span>';
+      }
       return '';
     };
     const attRows = attempts.map((a,i)=>'<tr'+(i === attempts.length-1 && String(f(a,'outcome','Outcome'))==='succeeded' && attempts.length>1 ? ' class="chain-final"':'')+'>'
@@ -3213,6 +3239,8 @@ async function logDetailFull(requestID, logID){
           error_code: f(a,'error_code','ErrorCode'),
           error_message: f(a,'error_message','ErrorMessage'),
           upstream_status: f(a,'http_status','HTTPStatus'),
+          // Request cha đã kết thúc thì lượt treo in_flight KHÔNG còn chạy.
+          parent_finished: parentFinished,
         })+'</td>'
       + '<td>'+errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
           f(a,'http_status','HTTPStatus'))+'</td>'

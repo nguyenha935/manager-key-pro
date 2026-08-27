@@ -37,7 +37,7 @@ func TestClassifyErrorRealBodies(t *testing.T) {
 			CodeQuotaExhausted},
 		// Không thân lỗi, chỉ có HTTP status: vẫn phải phân loại được ở mức thô.
 		{"chi co status 429", "failed", 429, "", CodeRateLimited},
-		{"chi co status 502", "failed", 502, "", CodeUpstreamFailing},
+		{"chi co status 502", "failed", 502, "", CodeUpstreamGatewayError},
 		{"thanh cong", "succeeded", 200, "", CodeNone},
 	}
 	for _, tc := range cases {
@@ -141,8 +141,10 @@ func TestClassifyErrorKeeps502FromLastAttempt(t *testing.T) {
 	if got == "" {
 		t.Fatal("502 phải có mã lỗi, không được để rỗng")
 	}
-	// 502 là bad gateway: upstream không trả lời đúng — nhóm upstream_failing.
-	if got != CodeUpstreamFailing {
-		t.Errorf("502 -> %q, muốn %q", got, CodeUpstreamFailing)
+	// 502 = Bad Gateway: gateway trước upstream lỗi, chính upstream còn chưa
+	// nhận request — mã riêng để phân biệt với upstream_failing (upstream nhận
+	// rồi tự báo lỗi).
+	if got != CodeUpstreamGatewayError {
+		t.Errorf("502 -> %q, muốn %q", got, CodeUpstreamGatewayError)
 	}
 }

@@ -106,6 +106,33 @@ func SyncHostAuths(db *store.DB) (int, error) {
 	if errList != nil {
 		return 0, errList
 	}
+	// Admin vừa thêm api-key vào config.yaml: CPA tự nạp (file watcher) nên
+	// credential phục vụ được ngay, nhưng plugin chỉ đọc file lúc boot nên panel
+	// chưa có đuôi key và hiện "không đọc được key". Đọc lại file NGAY khi thấy
+	// dấu hiệu — id lạ hoặc credential thiếu đuôi — thay vì bắt admin bấm
+	// "Quét lại". Chỉ đọc khi có dấu hiệu, không đọc mỗi lần đồng bộ.
+	// app có thể CHƯA được gán khi hàm này chạy trong goroutine lúc boot; lúc đó
+	// Boot đã có đường import config riêng nên bỏ qua ở đây là đủ.
+	configPath := ""
+	if app != nil {
+		configPath = app.portalCfg.CPAConfigPath
+	}
+	if path := configPath; path != "" {
+		ids := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if id := authRefID(entry); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if catalog.HasUnknownSynthesizedID(db, ids) || len(catalog.MissingTailIDs(db)) > 0 {
+			if errImport := catalog.ImportFromCPAConfig(db, path); errImport != nil {
+				log.Printf("[mkp] doc lai config sau khi thay credential moi: %v", errImport)
+			} else {
+				log.Printf("[mkp] doc lai config.yaml: co credential moi hoac thieu duoi key")
+			}
+		}
+	}
+
 	count := 0
 	hostIDs := map[string]bool{}
 	for _, entry := range entries {

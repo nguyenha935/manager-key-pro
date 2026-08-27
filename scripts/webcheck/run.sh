@@ -34,4 +34,4 @@ node --check "$out/user_page.js"
 node --check "$out/admin_page.js"
 
 PAGE_JS="$out/user_page.js" node scripts/webcheck/user_page.js
-PAGE_JS="$out/admin_page.js" node scripts/webcheck/admin_page.js
+PAGE_JS="$out/admin_page.js" PAGE_HTML="internal/plugin/web/index.html" node scripts/webcheck/admin_page.js

@@ -1324,6 +1324,40 @@ const keyPageState = {
     } finally { global.fetch = savedD; }
   }
 
+  /* ===== Q47: modal lượt gọi không nói sai trạng thái; mô tả không bị cắt === */
+  {
+    // Lượt bị bỏ giữa đường (CPA chuyển credential) KHÔNG được in "abandoned"
+    // thô, cũng không được gọi là "Đang chạy".
+    const ab = logOutcomeBadge({outcome: 'abandoned'});
+    if (ab.includes('abandoned')) throw new Error('badge in enum thô: ' + ab);
+    if (ab.includes('Đang chạy')) throw new Error('lượt bị bỏ vẫn báo đang chạy: ' + ab);
+    if (!ab.includes('Bỏ giữa đường')) throw new Error('thiếu nhãn "Bỏ giữa đường": ' + ab);
+
+    // Lượt treo in_flight của một request ĐÃ kết thúc: không còn "Đang chạy".
+    const done = logOutcomeBadge({outcome: 'in_flight', parent_finished: true});
+    if (done.includes('Đang chạy')) {
+      throw new Error('request đã kết thúc mà lượt vẫn báo đang chạy: ' + done);
+    }
+    // Request CHƯA kết thúc thì "Đang chạy" là đúng.
+    const live = logOutcomeBadge({outcome: 'in_flight'});
+    if (!live.includes('Đang chạy')) throw new Error('lượt đang chạy thật phải nói đang chạy');
+    checks.push('modal lượt gọi: bỏ giữa đường / hết hạn không còn báo "Đang chạy"');
+  }
+  {
+    // Mô tả KHÔNG bị trần cứng 64ch nữa; trần chỉ áp trong .head-row / .hero.
+    const css = PAGE_CSS || '';
+    if (/\.section-desc\{[^}]*max-width:64ch/.test(css)) {
+      throw new Error('.section-desc còn trần 64ch — câu bị cắt ở trang một cột');
+    }
+    if (/\.page-desc\{[^}]*max-width:64ch/.test(css)) {
+      throw new Error('.page-desc còn trần 64ch');
+    }
+    if (!css.includes('.head-row .section-desc')) {
+      throw new Error('thiếu trần dòng cho mô tả nằm cạnh hàng công cụ');
+    }
+    checks.push('mô tả chỉ bị giới hạn dòng khi nằm cạnh hàng công cụ');
+  }
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

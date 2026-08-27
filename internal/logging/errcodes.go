@@ -48,6 +48,10 @@ const (
 	// (đo được: 503 "Endpoint is unavailable", "overloaded_error", "server is
 	// busy"). Khác upstream_failing: đây là trạng thái tạm thời do tải.
 	CodeUpstreamOverloaded = "upstream_overloaded"
+	// Gateway trước upstream trả lỗi (502 Bad Gateway — thường là trang HTML của
+	// Cloudflare/nginx). Khác upstream_failing: chính upstream còn chưa nhận được
+	// request, nên retry sang credential khác thường có tác dụng.
+	CodeUpstreamGatewayError = "upstream_gateway_error"
 	// Kết nối ĐỨT GIỮA lúc nhận phản hồi ("read: connection reset by peer",
 	// "unexpected EOF"). Token có thể ĐÃ sinh — nên đây không phải "upstream
 	// lỗi" mà là đường truyền gãy nửa đường.
@@ -79,6 +83,36 @@ type upstreamErrorBody struct {
 		Model        string `json:"model"`
 		ResetSeconds int    `json:"reset_seconds"`
 	} `json:"error"`
+}
+
+// isHTMLBody nhận ra thân lỗi là một trang HTML thay vì JSON/câu ngắn.
+func isHTMLBody(body string) bool {
+	head := strings.ToLower(body)
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	return strings.Contains(head, "<!doctype html") || strings.Contains(head, "<html")
+}
+
+// htmlTitle bóc nội dung <title> của trang lỗi.
+func htmlTitle(body string) string {
+	low := strings.ToLower(body)
+	start := strings.Index(low, "<title>")
+	if start < 0 {
+		return ""
+	}
+	start += len("<title>")
+	end := strings.Index(low[start:], "</title>")
+	if end < 0 {
+		return ""
+	}
+	title := strings.TrimSpace(body[start : start+end])
+	// Trang lỗi Cloudflare gói tiêu đề nhiều dòng/khoảng trắng.
+	title = strings.Join(strings.Fields(title), " ")
+	if len(title) > 120 {
+		title = title[:120] + "…"
+	}
+	return title
 }
 
 // ClassifyError biến (outcome, http status, thân lỗi) thành một mã ổn định.
@@ -205,6 +239,12 @@ func classifyMessage(msg string) string {
 		// upstream từ chối model — KHÔNG phán "ngừng" hay "đóng", vì không đọc
 		// được ý định của họ; câu gốc vẫn nằm trong error_message.
 		return CodeModelDisabled
+	// Trang lỗi HTML của gateway (Cloudflare/nginx): mã nằm trong <title>.
+	case strings.Contains(low, "502 bad gateway"), strings.Contains(low, "bad gateway"):
+		return CodeUpstreamGatewayError
+	case strings.Contains(low, "504 gateway"), strings.Contains(low, "gateway time-out"),
+		strings.Contains(low, "gateway timeout"):
+		return CodeUpstreamTimeout
 	// Đứt kết nối giữa response: xét TRƯỚC mọi luật 5xx, vì câu này thường đi
 	// kèm status 500 do host quy đổi — mà nguyên nhân là đường truyền, không
 	// phải upstream trả lỗi.
@@ -248,6 +288,8 @@ func classifyStatus(status int) string {
 		// "auth_unavailable"/"no auth available" thì classifyMessage đã bắt
 		// TRƯỚC khi tới đây; còn lại 503 nghĩa là upstream đang không phục vụ.
 		return CodeUpstreamOverloaded
+	case status == 502:
+		return CodeUpstreamGatewayError
 	case status >= 500:
 		return CodeUpstreamFailing
 	case status >= 400:
@@ -262,6 +304,15 @@ func ErrorSummary(rawBody string) string {
 	body := strings.TrimSpace(rawBody)
 	if body == "" {
 		return ""
+	}
+	// Thân lỗi là TRANG HTML (Cloudflare/nginx trả 502/503 kèm cả trang): in
+	// nguyên "<!DOCTYPE html>…" vào bảng log là vô nghĩa. Bóc <title> ra — đó
+	// đúng là câu upstream muốn nói ("502 Bad Gateway").
+	if isHTMLBody(body) {
+		if title := htmlTitle(body); title != "" {
+			return title
+		}
+		return "upstream trả về trang lỗi HTML"
 	}
 	if strings.HasPrefix(body, "{") {
 		var parsed upstreamErrorBody
