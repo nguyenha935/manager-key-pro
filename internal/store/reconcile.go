@@ -19,7 +19,31 @@ import (
 // cost được cập nhật theo từng cặp (trừ cũ + cộng mới trong cùng tx) để tổng
 // toàn cục không đổi. Sau đó ReaggregateRequestLogs sẽ tổng hợp từ attempt
 // lên request_logs.
-func (d *DB) BackfillUsageAttribution() (int, error) {
+// SettingBackfillCursor là id usage_record cuối cùng đã xét. Việc dọn chạy theo
+// lô nên phải nhớ chỗ dừng; không có nó thì mỗi lô lại quét từ đầu.
+const SettingBackfillCursor = "q49_backfill_cursor"
+
+// BackfillDone báo việc dọn đã đi hết bảng chưa.
+func (d *DB) BackfillDone() bool {
+	var maxID int64
+	if errRow := d.sql.QueryRow(`SELECT COALESCE(MAX(id),0) FROM usage_records`).
+		Scan(&maxID); errRow != nil {
+		return false
+	}
+	return d.Settings().GetInt(SettingBackfillCursor, 0) >= maxID
+}
+
+// BackfillUsageAttribution xử lý MỘT LÔ, bắt đầu từ con trỏ đã lưu, và trả về
+// (số hàng đã chuyển, con trỏ mới). Gọi lại tới khi BackfillDone() là true.
+//
+// Vì sao theo lô: nạp cả 9.700 hàng rồi chạy một mạch mất hơn 4 phút trên DB
+// 160MB đang bị CPA tranh chấp. Đặt việc đó ở boot đã làm CPA không mở được cổng
+// và cả hệ thống trả 502.
+func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	cursor := d.Settings().GetInt(SettingBackfillCursor, 0)
 	rows, errQuery := d.sql.Query(`
 		SELECT u.id, u.key_id, u.upstream_account,
 		       u.request_id, u.attempt_no,
@@ -30,9 +54,11 @@ func (d *DB) BackfillUsageAttribution() (int, error) {
 		       COALESCE(u.cache_read_tokens,0), COALESCE(u.cache_creation_tokens,0),
 		       COALESCE(u.cost, 0)
 		  FROM usage_records u
-		 WHERE u.request_id IS NOT NULL
+		 WHERE u.id > ?
+		   AND u.request_id IS NOT NULL
 		   AND u.upstream_account IS NOT NULL
-		   AND (u.ref_requested_at > 0 OR u.latency_ms IS NOT NULL)`)
+		   AND (u.ref_requested_at > 0 OR u.latency_ms IS NOT NULL)
+		 ORDER BY u.id ASC LIMIT ?`, cursor, limit)
 	if errQuery != nil {
 		return 0, fmt.Errorf("backfill list: %w", errQuery)
 	}
@@ -82,6 +108,14 @@ func (d *DB) BackfillUsageAttribution() (int, error) {
 		return 0, fmt.Errorf("backfill iterate: %w", errRows)
 	}
 	if len(items) == 0 {
+		// Hết hàng đủ điều kiện trong lô này, nhưng bảng có thể còn hàng KHÔNG đủ
+		// điều kiện ở phía sau. Đẩy con trỏ tới hết bảng để BackfillDone chốt
+		// được, thay vì quét lại vô ích mỗi 5 phút.
+		var maxID int64
+		if errMax := d.sql.QueryRow(`SELECT COALESCE(MAX(id),0) FROM usage_records`).
+			Scan(&maxID); errMax == nil && maxID > cursor {
+			_ = d.Settings().SetInt(SettingBackfillCursor, maxID)
+		}
 		return 0, nil
 	}
 
@@ -153,6 +187,11 @@ func (d *DB) BackfillUsageAttribution() (int, error) {
 		if _, errDerive := d.DeriveAttemptTotals(); errDerive != nil {
 			return moved, errDerive
 		}
+	}
+	// Con trỏ tiến lên tới hàng cuối của lô — kể cả những hàng không phải chuyển,
+	// vì chúng đã được xét.
+	if last := items[len(items)-1].id; last > cursor {
+		_ = d.Settings().SetInt(SettingBackfillCursor, last)
 	}
 	return moved, nil
 }

@@ -20,58 +20,25 @@ import (
 // bị thu hai lần — chỉ là gán sai người gánh, làm bảng log đọc như "một request
 // bị tính tiền hai lần".
 //
-// v18 làm năm việc, theo đúng thứ tự đó:
-//  1. thêm cột mang mốc thời gian per-attempt (Claim mới ghi vào đây);
-//  2. gán lại usage record về đúng attempt theo mốc bắt đầu;
-//  3. dẫn xuất lại total_tokens của từng lượt từ các cột thành phần;
-//  4. đồng bộ outcome của từng attempt theo token/status của chính nó;
-//  5. tổng hợp lại token/tiền/trạng thái của từng request TỪ các attempt của nó.
+// v18 CHỈ THÊM CỘT. Việc dọn dữ liệu cũ nằm ở janitor, không nằm ở đây.
 //
-// Thứ tự là bắt buộc: bước 3 đọc cột mà bước 2 vừa dồn, bước 4 đọc total mà
-// bước 3 vừa dẫn xuất, bước 5 đọc outcome mà bước 4 vừa sửa.
+// BÀI HỌC ĐẮT: lần deploy Q49 đầu tiên đặt cả việc dọn vào migrate. Nó quét
+// 9.700 usage record, mỗi record một truy vấn tìm chủ và một transaction gán
+// lại, trên DB 160MB đang bị CPA tranh chấp. Boot chạy quá 4 phút mà CPA CHƯA MỞ
+// CỔNG NÀO — Cloudflare trả 502 cho toàn bộ hệ thống, không chỉ plugin. Phải lùi
+// cả .so lẫn DB.
+//
+// Nguyên tắc từ đây: boot là đường CHẶN CỬA. Chỉ được làm việc tức thì (ALTER
+// TABLE, UPDATE có index). Mọi việc quét toàn bảng phải chạy sau khi cổng đã mở,
+// theo lô, và dừng được giữa chừng.
 func (d *DB) migrateV18() error {
 	if errCols := d.migrateV18Columns(); errCols != nil {
 		return errCols
 	}
-	moved, errFix := d.BackfillUsageAttribution()
-	if errFix != nil {
-		return fmt.Errorf("migrate v18 backfill attribution: %w", errFix)
-	}
-	if moved > 0 {
-		log.Printf("[mkp] migrate v18: gan lai %d usage record ve dung request", moved)
-	}
-	// total_tokens phải được DẪN XUẤT lại từ các cột thành phần, không phải dồn
-	// tay: CPA gửi total riêng nên nó và in/out/cache là hai nguồn số độc lập.
-	// Dồn một bên mà quên bên kia là chỗ sinh ra "nhãn nói không có token mà cột
-	// In/Out vẫn có số" (đo được 569 hàng).
-	derived, errDer := d.DeriveAttemptTotals()
-	if errDer != nil {
-		return fmt.Errorf("migrate v18 derive totals: %w", errDer)
-	}
-	if derived > 0 {
-		log.Printf("[mkp] migrate v18: dan xuat lai total_tokens cho %d luot goi", derived)
-	}
-	// Dồn token xong thì cột outcome của từng attempt phải đi theo: attempt vừa
-	// nhận token không còn là 'failed', attempt vừa mất token không còn là
-	// 'succeeded'. Bỏ bước này thì bảng log đọc mâu thuẫn với chính số liệu
-	// của nó (đo được 826 attempt failed mang 210 triệu token).
-	att, errAtt := d.ReconcileAttemptOutcomes()
-	if errAtt != nil {
-		return fmt.Errorf("migrate v18 reconcile attempts: %w", errAtt)
-	}
-	if att > 0 {
-		log.Printf("[mkp] migrate v18: dong bo trang thai %d luot goi theo token thuc", att)
-	}
-	rows, errAgg := d.ReaggregateRequestLogs()
-	if errAgg != nil {
-		return fmt.Errorf("migrate v18 reaggregate: %w", errAgg)
-	}
-	if rows > 0 {
-		log.Printf("[mkp] migrate v18: tong hop lai %d hang request tu attempt", rows)
-	}
 	if _, errVersion := d.sql.Exec(`UPDATE schema_meta SET version = 18 WHERE id = 1`); errVersion != nil {
 		return fmt.Errorf("migrate v18 stamp version: %w", errVersion)
 	}
+	log.Printf("[mkp] migrate v18: da them cot moc thoi gian; don du lieu cu chay o janitor")
 	return nil
 }
 
