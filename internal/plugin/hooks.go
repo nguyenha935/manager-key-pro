@@ -573,6 +573,9 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// (usage record ok mang token, tiền đã thu). Kết quả cuối phải theo BẰNG
 	// CHỨNG tiền/token chứ không theo câu chữ của lượt đầu: hạ thành succeeded,
 	// kèm nhãn retry_succeeded để hàng vẫn nói lên là nó từng lỗi.
+	// Lưu ý: usage record CÓ THỂ về sau complete, nên nhánh này chỉ bắt được
+	// trường hợp usage đã tới trước. Trường hợp ngược lại do AttachUsage tự sửa
+	// (store: RetrySucceededFromUsage) — chỗ duy nhất biết token/tiền thật.
 	if req.Outcome != "succeeded" && req.Outcome != "canceled" {
 		if usage, errUsage := lastOkUsage(req.RequestID); errUsage == nil && usage > 0 {
 			final.Outcome = "succeeded"

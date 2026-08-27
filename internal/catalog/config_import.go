@@ -194,6 +194,51 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 	return nil
 }
 
+// HasUnknownSynthesizedID cho biết trong danh sách id host báo có credential
+// dạng api-key mà catalog CHƯA biết — dấu hiệu admin vừa thêm key vào
+// config.yaml. Dùng để quyết định có cần đọc lại file hay không, thay vì đọc
+// mỗi lần đồng bộ.
+func HasUnknownSynthesizedID(db *store.DB, hostIDs []string) bool {
+	if len(hostIDs) == 0 {
+		return false
+	}
+	known := map[string]bool{}
+	if accounts, errList := db.UpstreamAccounts().List(); errList == nil {
+		for _, acc := range accounts {
+			known[acc.ID] = true
+		}
+	}
+	for _, id := range hostIDs {
+		if id == "" || !strings.Contains(id, ":") {
+			continue // OAuth: id là tên file, không sinh từ config
+		}
+		if !known[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// MissingTailIDs trả các credential dạng api-key trong catalog mà chưa có đuôi
+// key trong settings — panel không hiện được key cho chúng ("không đọc được
+// key"). Đây là dấu hiệu thứ hai cần đọc lại config.yaml.
+func MissingTailIDs(db *store.DB) []string {
+	accounts, errList := db.UpstreamAccounts().List()
+	if errList != nil {
+		return nil
+	}
+	out := make([]string, 0, 2)
+	for _, acc := range accounts {
+		if !strings.Contains(acc.ID, ":") {
+			continue
+		}
+		if db.Settings().Get("upstream_tail."+acc.ID) == "" {
+			out = append(out, acc.ID)
+		}
+	}
+	return out
+}
+
 // compatProviderKey mirrors util.OpenAICompatibleProviderKey: CPA namespaces an
 // openai-compatible provider as "openai-compatible-<name>" unless the name is
 // already that, or is the generic one.

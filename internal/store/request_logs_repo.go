@@ -185,15 +185,37 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			-- hai hàng đợi). Lúc đó AnyTokensServed chưa thấy token nào nên nó đánh
 			-- no_tokens; usage về sau mới đem token thật tới. Nhãn đó ra đời trước
 			-- số liệu, tức là sai — lượt gọi này vừa chứng minh điều ngược lại.
-			error_code = CASE WHEN request_logs.error_code = 'no_tokens'
-			                       AND (excluded.total_tokens > 0 OR excluded.cost > 0)
-			                  THEN NULL ELSE request_logs.error_code END,
-			error_type = CASE WHEN request_logs.error_code = 'no_tokens'
-			                       AND (excluded.total_tokens > 0 OR excluded.cost > 0)
-			                  THEN NULL ELSE request_logs.error_type END,
+			error_code = CASE
+			               WHEN request_logs.error_code = 'no_tokens'
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN NULL
+			               WHEN request_logs.outcome IN ('failed','rejected')
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN 'retry_succeeded'
+			               ELSE request_logs.error_code END,
+			error_type = CASE
+			               WHEN request_logs.error_code = 'no_tokens'
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN NULL
+			               WHEN request_logs.outcome IN ('failed','rejected')
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN 'retry'
+			               ELSE request_logs.error_type END,
 			error_message = CASE WHEN request_logs.error_code = 'no_tokens'
 			                          AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			                     THEN NULL ELSE request_logs.error_message END,
+			-- "Thất bại mà vẫn có token, vẫn có credit": request.complete có thể
+			-- chạy TRƯỚC usage record (hai hàng đợi khác nhau), nên lúc đó nó chưa
+			-- có bằng chứng nào để hạ kết quả. Usage này CHÍNH LÀ bằng chứng: một
+			-- lượt đã phục vụ thật. Kết quả cuối theo tiền/token, không theo câu
+			-- lỗi của lượt đầu. Chỉ đụng hàng đang failed/rejected — 'canceled' giữ
+			-- nguyên vì client tự ngắt là sự thật khác.
+			outcome = CASE WHEN request_logs.outcome IN ('failed','rejected')
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN 'succeeded' ELSE request_logs.outcome END,
+			upstream_status = CASE WHEN request_logs.outcome IN ('failed','rejected')
+			                            AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			                       THEN NULL ELSE request_logs.upstream_status END,
 			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
 			provider = COALESCE(excluded.provider, request_logs.provider),
 			model_served = COALESCE(excluded.model_served, request_logs.model_served),

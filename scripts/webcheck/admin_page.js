@@ -154,6 +154,15 @@ global.fetch = (url) => {
   return Promise.reject(new Error('unexpected request: ' + path));
 };
 
+// PAGE_CSS: khối <style> của trang, để case kiểm được cả CSS (ví dụ trần dòng
+// của mô tả) chứ không chỉ HTML do JS sinh ra.
+global.PAGE_CSS = '';
+if (process.env.PAGE_HTML) {
+  const html = fs.readFileSync(process.env.PAGE_HTML, 'utf8');
+  const styles = html.match(/<style>[\s\S]*?<\/style>/g) || [];
+  global.PAGE_CSS = styles.join('\n');
+}
+
 const src = fs.readFileSync(process.env.PAGE_JS, 'utf8');
 vm.runInThisContext(src.replace(/^'use strict';/, ''), {filename: 'admin.js'});
 vm.runInThisContext(fs.readFileSync(require('path').join(__dirname, 'admin_page_cases.js'), 'utf8'),
