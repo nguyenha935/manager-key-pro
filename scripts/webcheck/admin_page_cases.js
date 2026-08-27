@@ -1358,6 +1358,33 @@ const keyPageState = {
     checks.push('mô tả chỉ bị giới hạn dòng khi nằm cạnh hàng công cụ');
   }
 
+  /* ===== Q48: client ngắt SAU khi đã phục vụ không được đọc như mất trắng == */
+  {
+    // Ngắt khi CHƯA có gì: nhãn nói rõ "sớm", tone trung tính.
+    const early = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled'});
+    if (!early.includes('Client ngắt sớm')) {
+      throw new Error('ngắt-khi-chưa-có-gì phải nói rõ là sớm: ' + early);
+    }
+    // Ngắt SAU khi đã nhận kết quả: phải đọc ra là ĐÃ PHỤC VỤ, không phải lỗi.
+    const served = logOutcomeBadge({outcome: 'canceled',
+      error_code: 'client_canceled_after_serve'});
+    if (!served.includes('Đã phục vụ')) {
+      throw new Error('ngắt-sau-khi-phục-vụ phải nói đã phục vụ: ' + served);
+    }
+    if (served.includes('ngắt')) {
+      throw new Error('badge vẫn đọc như mất trắng: ' + served);
+    }
+    if ((served.match(/<span/g) || []).length > 2) {
+      throw new Error('badge nhiều hơn một dòng: ' + served);
+    }
+    // Câu giải thích phải nêu token/tiền đã ghi.
+    const why = errorCodeWhy('client_canceled_after_serve', '');
+    if (!/token/.test(why) || !/không phải lỗi/.test(why)) {
+      throw new Error('câu giải thích chưa nói rõ đã phục vụ: ' + why);
+    }
+    checks.push('client ngắt: phân biệt ngắt sớm (mất trắng) và ngắt sau khi đã phục vụ');
+  }
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

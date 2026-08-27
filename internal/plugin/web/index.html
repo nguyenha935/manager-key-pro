@@ -2779,7 +2779,8 @@ const ERROR_CODES = {
   upstream_refused:     {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},
   upstream_other:       {label: 'Lỗi upstream khác',  short: 'Lỗi upstream', why: 'Nhà cung cấp trả lỗi chưa phân loại được.', tone: 'error'},
   // Client
-  client_canceled:      {label: 'Client ngắt',        short: 'Client ngắt', why: 'Client đóng kết nối giữa đường. Upstream thường đã sinh token, nên lượt này vẫn bị tính.', tone: 'muted'},
+  client_canceled:      {label: 'Client ngắt sớm',     short: 'Ngắt sớm', why: 'Client đóng kết nối trước khi nhận được kết quả nào. Không có token nào được ghi cho request này.', tone: 'muted'},
+  client_canceled_after_serve: {label: 'Đã phục vụ · client đóng', short: 'Đã phục vụ', why: 'Upstream đã trả kết quả (token và tiền đã ghi) rồi client mới đóng kết nối — hành vi bình thường của client stream, không phải lỗi.', tone: 'success'},
   // Không có kết quả
   no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Không lượt gọi nào sinh token và lượt cuối cũng không để lại mã lỗi nào. Xem chuỗi lượt gọi để biết thêm.', tone: 'warn'},
   upstream_no_reply:    {label: 'Upstream không trả lời', short: 'Không phản hồi', why: 'Lượt gọi đã mở nhưng upstream không trả phản hồi nào: không có mã HTTP, không có thân lỗi.', tone: 'error'},
@@ -2836,10 +2837,13 @@ function logOutcomeBadge(l){
     return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
   }
   if (o === 'canceled'){
-    // MỘT dòng, MỘT lần: badge nói "Client ngắt", tooltip mang câu đầy đủ. Bản
-    // trước in kèm chuỗi mã "client_canceled" ngay trong badge, rồi errorCell
-    // bên dưới lại in nhãn của chính mã đó — thành ba dòng nói cùng một điều.
-    return '<span class="badge"' + attr + '>Client ngắt</span>';
+    // MỘT dòng, MỘT lần; và phân biệt theo MÃ: ngắt khi chưa có gì (mất trắng)
+    // khác hẳn ngắt sau khi đã nhận kết quả (bình thường, tiền đã thu). Nói
+    // chung "Client ngắt" cho cả hai làm admin đọc hàng 197k token mà tưởng mất.
+    if (code === 'client_canceled_after_serve'){
+      return '<span class="badge badge-success"' + attr + '><i class="badge-dot"></i>Đã phục vụ</span>';
+    }
+    return '<span class="badge"' + attr + '>Client ngắt sớm</span>';
   }
   if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
@@ -3017,7 +3021,8 @@ function cacheShareOfInput(l){
 /* badgeSaysItAll: những mã mà badge kết quả đã diễn đạt trọn nghĩa, nên ô Kết
  * quả không cần thêm dòng mã lỗi nữa. Giữ danh sách ở một chỗ để badge và ô
  * không bao giờ nói hai lần cùng một điều. */
-const BADGE_SELF_EXPLAINING = ['client_canceled', 'no_tokens', 'retry_succeeded'];
+const BADGE_SELF_EXPLAINING = ['client_canceled', 'client_canceled_after_serve',
+  'no_tokens', 'retry_succeeded'];
 function badgeSaysItAll(l){
   const code = String((l && l.error_code) || '');
   if (!code) return false;

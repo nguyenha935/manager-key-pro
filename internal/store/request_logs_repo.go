@@ -185,23 +185,36 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			-- hai hàng đợi). Lúc đó AnyTokensServed chưa thấy token nào nên nó đánh
 			-- no_tokens; usage về sau mới đem token thật tới. Nhãn đó ra đời trước
 			-- số liệu, tức là sai — lượt gọi này vừa chứng minh điều ngược lại.
+			-- Nhóm nhãn SUY RA KHI CHƯA CÓ DỮ LIỆU: cả ba sinh ra vì
+			-- request.complete chạy trước usage record nên chưa thấy token nào.
+			-- Usage này chứng minh ngược lại ⇒ xoá cả nhóm, không chỉ no_tokens.
+			-- ('upstream_no_reply' từng để lại hàng succeeded/200 mang 194k token
+			--  mà bảng log vẫn nói "upstream không trả lời".)
 			error_code = CASE
-			               WHEN request_logs.error_code = 'no_tokens'
+			               WHEN request_logs.error_code IN ('no_tokens','upstream_no_reply')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN NULL
 			               WHEN request_logs.outcome IN ('failed','rejected')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN 'retry_succeeded'
+			               -- 'canceled' KHÔNG hạ thành succeeded (client thật sự đã
+			               -- ngắt), nhưng phải phân biệt ngắt-khi-chưa-có-gì với
+			               -- ngắt-SAU-KHI-đã-nhận-kết-quả: 173 hàng "Client ngắt"
+			               -- đang mang 54 triệu token và 296 credit đã thu, đọc như
+			               -- thể mất trắng.
+			               WHEN request_logs.outcome = 'canceled'
+			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			               THEN 'client_canceled_after_serve'
 			               ELSE request_logs.error_code END,
 			error_type = CASE
-			               WHEN request_logs.error_code = 'no_tokens'
+			               WHEN request_logs.error_code IN ('no_tokens','upstream_no_reply')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN NULL
 			               WHEN request_logs.outcome IN ('failed','rejected')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN 'retry'
 			               ELSE request_logs.error_type END,
-			error_message = CASE WHEN request_logs.error_code = 'no_tokens'
+			error_message = CASE WHEN request_logs.error_code IN ('no_tokens','upstream_no_reply')
 			                          AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			                     THEN NULL ELSE request_logs.error_message END,
 			-- "Thất bại mà vẫn có token, vẫn có credit": request.complete có thể
