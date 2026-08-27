@@ -58,7 +58,12 @@ const (
 	CodeConnectionBroken = "connection_broken"
 
 	// Phía client.
-	CodeClientCanceled = "client_canceled" // client ngắt kết nối giữa đường
+	CodeClientCanceled = "client_canceled" // client ngắt khi CHƯA nhận được gì
+	// Client đóng kết nối SAU KHI upstream đã trả kết quả (token đã sinh, tiền
+	// đã thu). Đây là hành vi bình thường của client stream — không phải lỗi, và
+	// nhãn phải nói rõ là đã phục vụ, nếu không admin đọc "Client ngắt" trên một
+	// hàng 197k token thì tưởng mất trắng.
+	CodeClientCanceledAfterServe = "client_canceled_after_serve"
 
 	// Request từng có lượt lỗi nhưng MỘT lượt retry đã phục vụ thật (usage OK
 	// mang token, tiền đã thu). Đặt ở đây vì nó là kết quả CUỐI theo bằng chứng
