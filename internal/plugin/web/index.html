@@ -429,6 +429,14 @@ async function refreshRecentRequests(){
     }
   } catch(e){ /* giữ nguyên bảng cũ khi lỗi mạng — đừng xoá dữ liệu đang hiện */ }
 }
+/* MỘT HÀNG = MỘT REQUEST, dùng chung chuẩn với trang Log.
+ *
+ * Bản trước đọc thẳng usage_records nên một request có fallback hiện thành
+ * NHIỀU hàng rời: Tổng quan kể khác trang Log về cùng một lượt gọi, và không có
+ * đường nào bấm vào để xem chuỗi lượt. Giờ dùng đúng logOutcomeBadge /
+ * errorCell / badgeSaysItAll như logRow, và bấm hàng mở đúng modal
+ * logDetailFull — request nào có >1 lượt thì modal đó chính là chuỗi lượt gọi.
+ */
 function renderRecentRows(rows){
   const tbody = document.getElementById('rr-tbody');
   if (!tbody) return;
@@ -437,21 +445,37 @@ function renderRecentRows(rows){
     return;
   }
   tbody.innerHTML = rows.map(x => {
-    // Chấm màu theo TRẠNG THÁI THẬT, không theo cờ billed: một lượt thành công
-    // mà chưa thu được tiền vẫn là phục vụ thành công — nó có dòng riêng ở khối
-    // ô "Chưa thu được tiền". Bản cũ trộn hai chuyện nên chấm đỏ cho cả lượt tốt.
-    const served = x.status === 'ok' && Number(x.input_tokens || 0) + Number(x.output_tokens || 0) > 0;
+    // Chấm màu theo BẰNG CHỨNG: có token là đã phục vụ, bất kể cờ billed —
+    // một lượt phục vụ xong mà chưa thu được tiền vẫn là phục vụ thành công.
+    const tokens = Number(x.input_tokens || 0) + Number(x.output_tokens || 0);
+    const served = tokens > 0;
     const dot = served ? 'var(--viz-success)'
-      : (x.error_code === 'client_canceled' ? 'var(--text-quaternary)' : 'var(--viz-failure)');
-    return '<tr>'
+      : (x.outcome === 'canceled' ? 'var(--text-quaternary)' : 'var(--viz-failure)');
+    const attempts = Number(x.attempt_count || 0);
+    const servedAttempts = Number(x.attempts_served || 0);
+    const openModal = 'logDetailFull(\'' + esc(x.request_id || '') + '\','
+      + (x.id || 0) + ')';
+    const why = x.error_code ? errorCodeWhy(x.error_code, x.error_message) : '';
+    return '<tr class="rr-row" style="cursor:pointer" onclick="' + openModal + '">'
       + '<td style="white-space:nowrap"><span class="req-dot" style="background:'+dot+'"'
-        + (x.error_code ? ' title="'+esc(errorCodeWhy(x.error_code, x.error_message))+'"' : '')+'></span></td>'
+        + (why ? ' title="'+esc(why)+'"' : '')+'></span></td>'
       + '<td style="max-width:150px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div>'
-        + (x.billed === 0 && served ? '<div class="muted" style="font-size:10px">chưa thu được</div>' : '')+'</td>'
-      + '<td style="max-width:190px;font-size:11.5px">'
-        + (served && !x.error_code
-            ? '<span class="badge badge-success" style="font-size:10.5px"><i class="badge-dot"></i>ok</span>'
-            : errorCell(x.error_code, x.error_message, x.failure_status_code))+'</td>'
+        + (served && !Number(x.quota_charged || 0)
+            ? '<div class="muted" style="font-size:10px">chưa thu được</div>' : '')+'</td>'
+      + '<td style="max-width:210px;font-size:11.5px">'
+        + logOutcomeBadge(x)
+        + (badgeSaysItAll(x) ? ''
+            : (x.error_code || x.error_message || x.upstream_status
+                ? errorCell(x.error_code, x.error_message, x.upstream_status) : ''))
+        // >1 lượt: nói rõ đã fallback mấy lượt và mấy lượt sinh token. Bấm vào
+        // đâu trong hàng cũng mở đúng modal chuỗi lượt gọi của trang Log.
+        + (attempts > 1
+            ? '<button class="chain-toggle" onclick="event.stopPropagation();' + openModal + '">'
+              + fmtInt(attempts) + ' lượt gọi'
+              + (servedAttempts > 1 ? ' · ' + fmtInt(servedAttempts) + ' lượt sinh token' : '')
+              + '</button>'
+            : '')
+      + '</td>'
       + '<td class="mono" style="white-space:nowrap;text-align:right;font-size:11.5px">'
         + '<span style="color:var(--primary-color)">↑'+fmtK(x.input_tokens)+'</span> '
         + '<span style="color:var(--viz-success)">↓'+fmtK(x.output_tokens)+'</span></td>'

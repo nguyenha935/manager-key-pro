@@ -1385,6 +1385,80 @@ const keyPageState = {
     checks.push('client ngắt: phân biệt ngắt sớm (mất trắng) và ngắt sau khi đã phục vụ');
   }
 
+  /* ===== Q49: bảng "Request mới nhất" trên Tổng quan phải GỘP theo request == */
+  {
+    // Fixture: hai request. Một cái fallback 3 lượt, 2 lượt sinh token (đúng
+    // hình dạng đã đo trên production: lượt 1 OK 198k token, lượt 2 lỗi 500,
+    // lượt 3 OK 409k token). Một cái mọi lượt đều lỗi upstream.
+    const rows = [
+      {id: 24781, request_id: 'req-multi', model: 'claude-opus-5',
+       input_tokens: 300000, output_tokens: 308000, cost: 3040000,
+       outcome: 'succeeded', created_at: 1787000000000, upstream_status: 0,
+       error_code: '', error_message: '',
+       attempt_count: 3, attempts_served: 2, quota_charged: 3040000},
+      {id: 24780, request_id: 'req-allfail', model: 'claude-fable-5',
+       input_tokens: 0, output_tokens: 0, cost: 0,
+       outcome: 'failed', created_at: 1787000000000, upstream_status: 502,
+       error_code: 'upstream_gateway_error',
+       error_message: 'pix4k.com | 502: Bad gateway',
+       attempt_count: 2, attempts_served: 0, quota_charged: 0},
+    ];
+    const tbody = makeEl('tbody', 'rr-tbody');
+    renderRecentRows(rows);
+    const html = tbody.innerHTML;
+
+    // 1. MỘT hàng cho MỘT request — không phải một hàng cho mỗi lượt gọi.
+    const trCount = (html.match(/<tr/g) || []).length;
+    if (trCount !== 2) {
+      throw new Error('bảng Tổng quan vẽ ' + trCount + ' hàng cho 2 request '
+        + '(phải gộp theo request, không phải theo lượt gọi)');
+    }
+    // 2. Dùng CHUẨN CHUNG với trang Log: badge của logOutcomeBadge, không phải
+    //    chuỗi 'ok' tự vẽ.
+    if (html.includes('>ok<')) {
+      throw new Error('vẫn dùng nhãn "ok" tự vẽ thay vì logOutcomeBadge');
+    }
+    if (!html.includes('Thành công')) {
+      throw new Error('request đã phục vụ không hiện badge Thành công của chuẩn chung');
+    }
+    // 3. Request lỗi phải nói ĐÚNG lỗi upstream, không nuốt thành đỏ chung.
+    if (!html.includes('Thất bại')) {
+      throw new Error('request lỗi không hiện badge Thất bại');
+    }
+    if (!html.includes('502')) {
+      throw new Error('mất mã HTTP 502 của upstream trên bảng Tổng quan');
+    }
+    // 4. Nhiều lượt ⇒ có nút mở modal chuỗi lượt gọi, y hệt trang Log.
+    if (!html.includes('3 lượt gọi')) {
+      throw new Error('request fallback 3 lượt không hiện nút "3 lượt gọi"');
+    }
+    if (!html.includes('2 lượt sinh token')) {
+      throw new Error('không nói rõ có 2 lượt sinh token — đúng chỗ Cậu bắt '
+        + '"1 req tính tiền 2 lần"');
+    }
+    // 5. Bấm hàng mở ĐÚNG modal của trang Log.
+    if (!html.includes('logDetailFull(')) {
+      throw new Error('hàng không mở logDetailFull — Tổng quan lại thành trang rời');
+    }
+    if (!html.includes("logDetailFull('req-multi',24781)")) {
+      throw new Error('modal không nhận đúng request_id + log id');
+    }
+    // 6. Request một lượt KHÔNG được có nút chuỗi (một lượt là nhiễu).
+    const single = [{id: 1, request_id: 'req-one', model: 'm', input_tokens: 5,
+      output_tokens: 5, cost: 10, outcome: 'succeeded', created_at: 1787000000000,
+      upstream_status: 0, error_code: '', error_message: '',
+      attempt_count: 1, attempts_served: 1, quota_charged: 10}];
+    renderRecentRows(single);
+    if (tbody.innerHTML.includes('lượt gọi')) {
+      throw new Error('request một lượt vẫn hiện nút chuỗi lượt gọi');
+    }
+    if (/undefined|NaN/.test(tbody.innerHTML)) {
+      throw new Error('renderRecentRows in undefined/NaN');
+    }
+    checks.push('Tổng quan: một hàng một request, chuẩn chung với trang Log, '
+      + 'bấm mở chuỗi lượt gọi');
+  }
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

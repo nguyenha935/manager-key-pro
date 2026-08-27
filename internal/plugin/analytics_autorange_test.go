@@ -42,7 +42,13 @@ func decodeAnalytics(t *testing.T, query map[string][]string) map[string]any {
 	return out
 }
 
-// seedUsageAt ghi một usage_record vào thời điểm cho trước.
+// seedUsageAt ghi một lượt gọi hoàn chỉnh vào thời điểm cho trước: hàng
+// request_logs (do intercept_before tạo) + usage_record của nó.
+//
+// Hai bảng đều cần vì chúng phục vụ hai câu hỏi khác nhau: totals/all_time đọc
+// usage_records (tiền và token đã ghi), còn bảng "Request mới nhất" đọc
+// request_logs (một hàng một REQUEST — trước Q49 nó đọc usage_records nên một
+// request có fallback hiện thành nhiều hàng rời).
 func seedUsageAt(t *testing.T, db *store.DB, refID string, at int64) {
 	t.Helper()
 	if _, errExec := db.SQL().Exec(`INSERT INTO users
@@ -51,11 +57,21 @@ func seedUsageAt(t *testing.T, db *store.DB, refID string, at int64) {
 		ON CONFLICT(id) DO NOTHING`); errExec != nil {
 		t.Fatalf("seed user: %v", errExec)
 	}
+	requestID := "req_" + refID
+	if _, errExec := db.SQL().Exec(`INSERT INTO request_logs
+		(request_id, key_id, user_id, mode, provider, model, model_served,
+		 input_tokens, output_tokens, total_tokens, cost, outcome,
+		 created_at, completed_at)
+		VALUES (?, 'k_an', 'u_an', 'standard', 'claude', 'claude-sonnet-5',
+		        'claude-sonnet-5', 100, 10, 110, 500, 'succeeded', ?, ?)`,
+		requestID, at, at); errExec != nil {
+		t.Fatalf("seed log: %v", errExec)
+	}
 	if _, errExec := db.SQL().Exec(`INSERT INTO usage_records
 		(key_id, user_id, provider, model, input_tokens, output_tokens, cost,
-		 billed, status, created_at, ref_id)
-		VALUES ('k_an', 'u_an', 'claude', 'claude-sonnet-5', 100, 10, 500, 1, 'ok', ?, ?)`,
-		at, refID); errExec != nil {
+		 billed, status, created_at, ref_id, request_id, attempt_no)
+		VALUES ('k_an', 'u_an', 'claude', 'claude-sonnet-5', 100, 10, 500, 1, 'ok', ?, ?, ?, 1)`,
+		at, refID, requestID); errExec != nil {
 		t.Fatalf("seed usage: %v", errExec)
 	}
 }
@@ -104,6 +120,27 @@ func TestAnalyticsAutoRangeOpensWhereDataIs(t *testing.T) {
 	recent, _ := manual["recent"].([]any)
 	if len(recent) != 1 {
 		t.Errorf("recent phải có 1 dòng bất kể mốc, có %d", len(recent))
+	}
+	// MỘT HÀNG = MỘT REQUEST, mang đủ thứ để bấm mở modal chuỗi lượt gọi (Q49).
+	// Trước đó bảng đọc usage_records nên không có request_id lẫn id log — không
+	// có đường nào bấm vào để xem chuỗi.
+	if len(recent) == 1 {
+		row, _ := recent[0].(map[string]any)
+		if row == nil {
+			t.Fatal("dòng recent không phải object")
+		}
+		if row["request_id"] == nil || row["request_id"] == "" {
+			t.Error("dòng recent thiếu request_id — không mở được modal lượt gọi")
+		}
+		if row["id"] == nil {
+			t.Error("dòng recent thiếu id log")
+		}
+		if _, ok := row["attempt_count"]; !ok {
+			t.Error("dòng recent thiếu attempt_count — không biết đã fallback mấy lượt")
+		}
+		if row["outcome"] != "succeeded" {
+			t.Errorf("outcome = %v, muốn succeeded", row["outcome"])
+		}
 	}
 }
 

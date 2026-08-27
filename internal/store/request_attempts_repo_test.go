@@ -143,7 +143,7 @@ func TestClaimMatchesByUpstreamAccount(t *testing.T) {
 	// The usage record for the SECOND credential arrives first. It must claim
 	// acct-2's attempt, not the oldest row.
 	requestID, attemptNo, ok, errClaim := db.RequestAttempts().Claim("key-c", "openai:api:acct-2",
-		AttemptUsage{Model: "gpt-5", TotalTokens: 500, Cost: 1200, Outcome: "succeeded", HTTPStatus: 200})
+		AttemptUsage{Model: "gpt-5", TotalTokens: 500, Cost: 1200, Outcome: "succeeded", HTTPStatus: 200}, 0)
 	if errClaim != nil {
 		t.Fatalf("claim: %v", errClaim)
 	}
@@ -183,12 +183,12 @@ func TestClaimIsOnceOnly(t *testing.T) {
 	}
 
 	_, _, firstOK, errFirst := db.RequestAttempts().Claim("key-o", "auth-1",
-		AttemptUsage{TotalTokens: 100})
+		AttemptUsage{TotalTokens: 100}, 0)
 	if errFirst != nil || !firstOK {
 		t.Fatalf("first claim = %v/%v, want true/nil", firstOK, errFirst)
 	}
 	_, _, secondOK, errSecond := db.RequestAttempts().Claim("key-o", "auth-1",
-		AttemptUsage{TotalTokens: 999})
+		AttemptUsage{TotalTokens: 999}, 0)
 	if errSecond != nil {
 		t.Fatalf("second claim errored: %v", errSecond)
 	}
@@ -226,7 +226,7 @@ func TestConcurrentClaimsEachTakeOneAttempt(t *testing.T) {
 		go func(n int) {
 			defer wg.Done()
 			_, no, ok, errClaim := db.RequestAttempts().Claim("key-m", "auth-shared",
-				AttemptUsage{TotalTokens: int64(10 + n)})
+				AttemptUsage{TotalTokens: int64(10 + n)}, 0)
 			if errClaim != nil {
 				t.Errorf("claim: %v", errClaim)
 				return
@@ -268,7 +268,7 @@ func TestClaimFallsBackToKeyQueue(t *testing.T) {
 
 	// A usage record for a credential nobody registered.
 	requestID, attemptNo, ok, errClaim := db.RequestAttempts().Claim("key-f", "auth-never-seen",
-		AttemptUsage{TotalTokens: 77})
+		AttemptUsage{TotalTokens: 77}, 0)
 	if errClaim != nil {
 		t.Fatalf("claim: %v", errClaim)
 	}
@@ -286,7 +286,7 @@ func TestClaimWithNoAttemptsReportsMiss(t *testing.T) {
 	db := raTestDB(t)
 
 	_, _, ok, errClaim := db.RequestAttempts().Claim("key-empty", "auth-1",
-		AttemptUsage{TotalTokens: 42})
+		AttemptUsage{TotalTokens: 42}, 0)
 	if errClaim != nil {
 		t.Fatalf("claim: %v", errClaim)
 	}
@@ -295,7 +295,7 @@ func TestClaimWithNoAttemptsReportsMiss(t *testing.T) {
 	}
 
 	// An empty key id is a miss, never a wildcard match.
-	if _, _, okEmpty, _ := db.RequestAttempts().Claim("", "auth-1", AttemptUsage{}); okEmpty {
+	if _, _, okEmpty, _ := db.RequestAttempts().Claim("", "auth-1", AttemptUsage{}, 0); okEmpty {
 		t.Error("claim with an empty key id matched something")
 	}
 }
@@ -307,13 +307,13 @@ func TestOrphanRecordsKeepBillingData(t *testing.T) {
 	if errOrphan := db.RequestAttempts().RecordOrphan("key-orphan", "auth-ghost", AttemptUsage{
 		Provider: "anthropic", Model: "claude", TotalTokens: 1234, Cost: 5678,
 		Outcome: "succeeded", HTTPStatus: 200,
-	}); errOrphan != nil {
+	}, 0); errOrphan != nil {
 		t.Fatalf("record orphan: %v", errOrphan)
 	}
 	// A second orphan must coexist: the unique index treats NULLs as distinct.
 	if errOrphan := db.RequestAttempts().RecordOrphan("key-orphan", "auth-ghost", AttemptUsage{
 		TotalTokens: 99, Cost: 100,
-	}); errOrphan != nil {
+	}, 0); errOrphan != nil {
 		t.Fatalf("record second orphan: %v", errOrphan)
 	}
 
@@ -404,7 +404,7 @@ func TestExpireStaleInFlightStopsShadowing(t *testing.T) {
 	}
 
 	// It must no longer be claimable.
-	if _, _, ok, _ := db.RequestAttempts().Claim("key-s", "auth-1", AttemptUsage{}); ok {
+	if _, _, ok, _ := db.RequestAttempts().Claim("key-s", "auth-1", AttemptUsage{}, 0); ok {
 		t.Error("an abandoned attempt was still claimable")
 	}
 	attempts, _ := db.RequestAttempts().ListByRequest("req-stale")

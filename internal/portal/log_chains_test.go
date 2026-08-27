@@ -46,11 +46,11 @@ func TestLogListCarriesAttemptChains(t *testing.T) {
 	}
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k1", "claude:apikey:aaaa1111bbbb",
 		store.AttemptUsage{Outcome: "failed", HTTPStatus: 502,
-			ErrorCode: "upstream_failing", ErrorType: "upstream"}); errClaim != nil || !ok {
+			ErrorCode: "upstream_failing", ErrorType: "upstream"}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim 1: %v ok=%v", errClaim, ok)
 	}
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k1", "claude:apikey:cccc2222dddd",
-		store.AttemptUsage{Outcome: "succeeded", TotalTokens: 500}); errClaim != nil || !ok {
+		store.AttemptUsage{Outcome: "succeeded", TotalTokens: 500}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim 2: %v ok=%v", errClaim, ok)
 	}
 	if _, errReg := db.RequestAttempts().Register(store.RegisterAttemptInput{

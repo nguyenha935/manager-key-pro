@@ -125,21 +125,40 @@ type AttemptUsage struct {
 	TTFTMs              int64
 	LatencyMs           int64
 	EndedAt             int64
+	// RequestedAt là mốc CPA MỞ lượt gọi này (UsageRecord.RequestedAt, đặt ở
+	// runtime/executor/helps/usage_helpers.go khi reporter được tạo). Đây là khoá
+	// ghép duy nhất đúng: host không gửi request_id trong usage.handle, nhưng mốc
+	// bắt đầu của một lượt gọi là RIÊNG của lượt đó, còn (key_id, credential) thì
+	// không — nhiều request cùng key và cùng credential chạy song song.
+	//
+	// 0 = host không gửi; Claim khi đó quay về hàng đợi cũ.
+	RequestedAt int64
 }
 
-// Claim attaches a usage record to the oldest unclaimed attempt of the given key
-// that used the same upstream credential, and reports which request it belonged
-// to.
+// Claim attaches a usage record to the unclaimed attempt of the given key whose
+// upstream_account matches AND whose started_at sits within ±2s of usageStartMs.
 //
-// Why this shape: UsageRecord has no request id and its Model is suffix-stripped
-// (intercept_after sees "gpt-5(16384)", the usage record sees "gpt-5"), so model
-// is unusable as a join column. AuthID is the only field both sides agree on, and
-// it can repeat within one request, so ties break on attempt order. A time window
-// is deliberately NOT used: the two hooks stamp different clocks.
+// Background: host CPA không gửi request_id trong usage.handle (xác minh ở
+// cliproxyapi-src/sdk/pluginapi/types.go:1317), nên plugin phải ghép usage ↔ attempt
+// theo (key_id, upstream_account) + lấy "oldest unclaimed". Trước Q49 con đo được
+// trên DB thật: 3.872 / 9.216 cặp gán SAI (670 triệu token, 4.018 credit rơi vào
+// request sai chủ) vì nhiều request cùng key+credential chạy song song, còn host
+// chỉ gửi credential chứ không gửi request id.
 //
-// Returns ok=false when nothing matched. The caller must then store the record as
-// an orphan rather than guess — the numbers are real money either way.
-func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage AttemptUsage) (requestID string, attemptNo int, ok bool, err error) {
+// Mỏ vàng: UsageRecord mang RequestedAt (per-attempt, runtime/executor/helps
+// /usage_helpers.go:71), còn attempt.started_at (plugin đặt ở intercept_after)
+// cũng là per-attempt. Hai mốc lệch nhau < 500ms trong 95% cặp. Ghép theo mốc
+// bắt đầu thuộc cửa sổ ±2s là duy nhất trong ~93% cặp. Còn lại rơi về hàng
+// đợi cũ (an toàn, không tệ hơn trước).
+//
+// usageStartMs = 0 nghĩa là host không gửi RequestedAt (đường in-executor retry):
+// Claim rơi về hàng đợi cũ ngay. Cũng rơi về cũ nếu không tìm được attempt
+// nào trong ±2s — vẫn tốt hơn là bỏ qua vì host vẫn sẽ gọi RecordOrphan nếu
+// ok=false.
+//
+// Returns ok=false khi không match. Caller phải gọi RecordOrphan — số liệu là
+// tiền thật, không được đoán.
+func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage AttemptUsage, usageStartMs int64) (requestID string, attemptNo int, ok bool, err error) {
 	if keyID == "" {
 		return "", 0, false, nil
 	}
@@ -166,22 +185,70 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 			                     AND rl.outcome IS NOT NULL
 			                     AND rl.outcome <> 'in_flight')
 			     THEN 1 ELSE 0 END`
-		query := `
-			SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
-			WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
-			ORDER BY ` + stillRunning + ` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`
-		errRow := tx.QueryRow(query, keyID, nullIfEmpty(upstreamAccount)).
+
+		var query string
+		var queryArgs []any
+		if usageStartMs > 0 {
+			// Có mốc bắt đầu từ CPA (UsageRecord.RequestedAt). Ưu tiên 1: tìm
+			// attempt cùng key + cùng credential + started_at trong ±2s. ORDER BY
+			// theo khoảng cách thời gian, attempt_no là tie-break (cùng pha
+			// intercept_after thì attempt nhỏ hơn đến trước).
+			query = `
+				SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+				WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
+				  AND a.started_at BETWEEN ? AND ?
+				ORDER BY ` + stillRunning + ` ASC,
+				         ABS(a.started_at - ?) ASC,
+				         a.attempt_no ASC, a.id ASC LIMIT 1`
+			queryArgs = []any{keyID, nullIfEmpty(upstreamAccount),
+				usageStartMs - 2000, usageStartMs + 2000, usageStartMs}
+		} else {
+			query = `
+				SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+				WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
+				ORDER BY ` + stillRunning + ` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`
+			queryArgs = []any{keyID, nullIfEmpty(upstreamAccount)}
+		}
+		errRow := tx.QueryRow(query, queryArgs...).
 			Scan(&id, &foundReq, &foundNo, &startedAt)
 		if errRow == sql.ErrNoRows {
-			// No attempt registered for that credential: try any unclaimed attempt
-			// of this key. Attempts can happen without an intercept_after call
-			// (in-executor retries, the Antigravity credits path), so an exact
-			// credential match is not guaranteed.
-			errRow = tx.QueryRow(`
-				SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
-				WHERE a.key_id = ? AND a.claimed_at IS NULL
-				ORDER BY `+stillRunning+` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`, keyID).
-				Scan(&id, &foundReq, &foundNo, &startedAt)
+			if usageStartMs > 0 {
+				// Có mốc bắt đầu nhưng cửa sổ ±2s rỗng: thử rộng hơn ±30s trước
+				// khi rơi hẳn về hàng đợi cũ. Cửa sổ này đo được ~5% cặp — chủ
+				// yếu do intercept_after (T1) đến SAU lúc CPA bắt đầu lượt gọi
+				// (T0) hơn 2s khi stream bị host can thiệp; vẫn an toàn vì match
+				// (key, credential) đã hẹp rồi.
+				errRow = tx.QueryRow(`
+					SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+					WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
+					  AND a.started_at BETWEEN ? AND ?
+					ORDER BY `+stillRunning+` ASC,
+					         ABS(a.started_at - ?) ASC,
+					         a.attempt_no ASC, a.id ASC LIMIT 1`,
+					keyID, nullIfEmpty(upstreamAccount),
+					usageStartMs-30000, usageStartMs+30000, usageStartMs).
+					Scan(&id, &foundReq, &foundNo, &startedAt)
+			}
+			if errRow == sql.ErrNoRows {
+				// Rơi về hàng đợi cũ: ưu tiên attempt của request còn chạy,
+				// không có cửa sổ thời gian. Vẫn hạn chế theo (key, credential)
+				// trước, rồi mới tới key-only.
+				errRow = tx.QueryRow(`
+					SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+					WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
+					ORDER BY `+stillRunning+` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`,
+					keyID, nullIfEmpty(upstreamAccount)).
+					Scan(&id, &foundReq, &foundNo, &startedAt)
+				if errRow == sql.ErrNoRows {
+					// Không có attempt cho credential đó (in-executor retry,
+					// Antigravity credits path): thử theo key.
+					errRow = tx.QueryRow(`
+						SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
+						WHERE a.key_id = ? AND a.claimed_at IS NULL
+						ORDER BY `+stillRunning+` ASC, a.attempt_no ASC, a.id ASC LIMIT 1`, keyID).
+						Scan(&id, &foundReq, &foundNo, &startedAt)
+				}
+			}
 		}
 		if errRow != nil {
 			if errRow == sql.ErrNoRows {
@@ -206,7 +273,8 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 				error_message = ?, upstream_body_excerpt = ?,
 				input_tokens = ?, output_tokens = ?, reasoning_tokens = ?,
 				cached_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?,
-				total_tokens = ?, cost = ?
+				total_tokens = ?, cost = ?,
+				usage_requested_at = COALESCE(NULLIF(?, 0), usage_requested_at)
 			WHERE id = ? AND claimed_at IS NULL`,
 			Now(), usage.EndedAt, duration,
 			usage.Provider, usage.Model,
@@ -215,7 +283,8 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 			nullIfEmpty(usage.UpstreamBodyExcerpt),
 			usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens,
 			usage.CachedTokens, usage.CacheReadTokens, usage.CacheCreationTokens,
-			usage.TotalTokens, usage.Cost, id)
+			usage.TotalTokens, usage.Cost,
+			usageStartMs, id)
 		if errExec != nil {
 			return fmt.Errorf("claim attempt: %w", errExec)
 		}
@@ -264,27 +333,35 @@ func (r *RequestAttemptsRepo) AnyTokensServed(requestID string) (bool, error) {
 // RecordOrphan stores a usage record that could not be matched to any registered
 // attempt. It is never dropped: the row carries token counts and cost that must
 // stay auditable even when correlation failed.
-func (r *RequestAttemptsRepo) RecordOrphan(keyID, upstreamAccount string, usage AttemptUsage) error {
+func (r *RequestAttemptsRepo) RecordOrphan(keyID, upstreamAccount string, usage AttemptUsage,
+	usageStartMs int64) error {
 	if usage.EndedAt == 0 {
 		usage.EndedAt = Now()
 	}
 	now := Now()
+	// started_at của hàng orphan lấy theo mốc CPA mở lượt gọi khi có — nhờ vậy
+	// một lần dọn về sau vẫn ghép được nó với request thật nếu attempt xuất hiện
+	// muộn. Không có mốc thì giữ nguyên hành vi cũ (dùng ended_at).
+	startedAt := usage.EndedAt
+	if usageStartMs > 0 {
+		startedAt = usageStartMs
+	}
 	if _, errExec := r.db.sql.Exec(`
 		INSERT INTO request_attempts (request_id, attempt_no, key_id, provider, upstream_account,
 			model, started_at, ended_at, http_status, outcome, error_code, error_type,
 			error_message, upstream_body_excerpt,
 			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens, total_tokens, cost,
-			is_final, claimed_at, created_at)
-		VALUES (NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+			is_final, claimed_at, created_at, usage_requested_at)
+		VALUES (NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
 		nullIfEmpty(keyID), nullIfEmpty(usage.Provider), nullIfEmpty(upstreamAccount),
-		nullIfEmpty(usage.Model), usage.EndedAt, usage.EndedAt,
+		nullIfEmpty(usage.Model), startedAt, usage.EndedAt,
 		usage.HTTPStatus, nullIfEmpty(usage.Outcome), nullIfEmpty(usage.ErrorCode),
 		nullIfEmpty(usage.ErrorType), nullIfEmpty(usage.ErrorMessage),
 		nullIfEmpty(usage.UpstreamBodyExcerpt),
 		usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens, usage.CachedTokens,
 		usage.CacheReadTokens, usage.CacheCreationTokens, usage.TotalTokens, usage.Cost,
-		now, now); errExec != nil {
+		now, now, nullIfZero(usageStartMs)); errExec != nil {
 		return fmt.Errorf("record orphan attempt: %w", errExec)
 	}
 	return nil

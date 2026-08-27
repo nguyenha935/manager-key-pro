@@ -163,33 +163,55 @@ func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
 	}
 
 	recent := []map[string]any{}
-	// 20 request gần nhất TRÊN TOÀN BỘ bảng — nguồn cho "Request mới nhất".
+	// 20 REQUEST gần nhất TRÊN TOÀN BỘ bảng — nguồn cho "Request mới nhất".
+	//
+	// MỘT HÀNG = MỘT REQUEST, giống hệt trang Log. Bản trước đọc từ
+	// usage_records nên một request có fallback hiện thành NHIỀU hàng rời — cùng
+	// một lượt gọi mà Tổng quan kể khác trang Log, và không bấm được vào đâu để
+	// xem chuỗi lượt gọi.
+	//
 	// KHÔNG lọc theo mốc đang xem: chọn mốc 1 giờ mà lần gọi cuối là hôm qua thì
-	// bảng này rỗng, và người xem tưởng trang lỗi chứ không hiểu là do mốc.
-	// Mã lỗi lấy từ request_logs của cùng request: bảng "Request mới nhất" phải
-	// nói được VÌ SAO một lượt không thành, không chỉ đỏ hay xanh. Không có mã
-	// thì mọi loại lỗi trông giống nhau — đúng chỗ Cậu chỉ ra.
+	// bảng rỗng, người xem tưởng trang lỗi chứ không hiểu là do mốc.
+	//
+	// attempt_count / attempts_served đọc từ request_attempts để bảng nói được
+	// "request này đã fallback bao nhiêu lượt, mấy lượt sinh token" — và để hàng
+	// nào >1 lượt thì hiện nút mở modal chuỗi lượt gọi.
 	recRows, errRec := app.db.SQL().Query(`
-		SELECT COALESCE(NULLIF(u.model,''), NULLIF(u.requested_name,''), '(không rõ)'),
-			u.input_tokens, u.output_tokens, u.cost, u.status, u.billed, u.created_at,
-			COALESCE(u.failure_status_code, 0),
-			COALESCE(rl.error_code, ''), COALESCE(rl.error_message, '')
-		FROM usage_records u
-		LEFT JOIN request_logs rl ON rl.request_id = u.request_id
-		ORDER BY u.created_at DESC LIMIT 20`)
+		SELECT rl.id, COALESCE(rl.request_id, ''),
+			COALESCE(NULLIF(rl.model_served,''), NULLIF(rl.model,''),
+			         NULLIF(rl.model_requested,''), '(không rõ)'),
+			COALESCE(rl.input_tokens,0) + COALESCE(rl.cache_read_tokens,0)
+				+ COALESCE(rl.cache_creation_tokens,0),
+			COALESCE(rl.output_tokens,0),
+			COALESCE(rl.cost,0), COALESCE(rl.outcome,''),
+			COALESCE(rl.created_at,0), COALESCE(rl.upstream_status,0),
+			COALESCE(rl.error_code,''), COALESCE(rl.error_message,''),
+			(SELECT COUNT(*) FROM request_attempts a WHERE a.request_id = rl.request_id),
+			(SELECT COUNT(*) FROM request_attempts a WHERE a.request_id = rl.request_id
+			   AND COALESCE(a.total_tokens,0) > 0),
+			COALESCE(rl.quota_charged,0)
+		FROM request_logs rl
+		WHERE rl.request_id IS NOT NULL AND rl.request_id <> ''
+		ORDER BY rl.id DESC LIMIT 20`)
 	if errRec == nil {
 		for recRows.Next() {
-			var model, status, errCode, errMessage string
-			var inTok, outTok, cost, billed, failStatus int64
-			var createdAt int64
-			if errScan := recRows.Scan(&model, &inTok, &outTok, &cost, &status, &billed,
-				&createdAt, &failStatus, &errCode, &errMessage); errScan == nil {
+			var logID, inTok, outTok, cost, createdAt, upstreamStatus int64
+			var attemptCount, attemptsServed, quotaCharged int64
+			var requestID, model, outcome, errCode, errMessage string
+			if errScan := recRows.Scan(&logID, &requestID, &model,
+				&inTok, &outTok, &cost, &outcome, &createdAt, &upstreamStatus,
+				&errCode, &errMessage, &attemptCount, &attemptsServed,
+				&quotaCharged); errScan == nil {
 				recent = append(recent, map[string]any{
-					"model": model, "input_tokens": inTok, "output_tokens": outTok,
-					"cost": cost, "status": status, "billed": billed, "created_at": createdAt,
-					"failure_status_code": failStatus,
-					"error_code":          errCode,
-					"error_message":       errMessage,
+					"id": logID, "request_id": requestID, "model": model,
+					"input_tokens": inTok, "output_tokens": outTok,
+					"cost": cost, "outcome": outcome, "created_at": createdAt,
+					"upstream_status": upstreamStatus,
+					"error_code":      errCode,
+					"error_message":   errMessage,
+					"attempt_count":   attemptCount,
+					"attempts_served": attemptsServed,
+					"quota_charged":   quotaCharged,
 				})
 			}
 		}

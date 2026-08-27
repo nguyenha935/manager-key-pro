@@ -58,7 +58,7 @@ func TestRetriedRequestLogShowsFinalOutcomeOnly(t *testing.T) {
 		{Outcome: "failed", HTTPStatus: 500, ErrorCode: "upstream_other", ErrorType: "upstream"},
 		{Outcome: "succeeded", TotalTokens: 300568, Cost: 1529560},
 	} {
-		if _, _, ok, errClaim := db.RequestAttempts().Claim("k_rt", "claude:apikey:a", u); errClaim != nil || !ok {
+		if _, _, ok, errClaim := db.RequestAttempts().Claim("k_rt", "claude:apikey:a", u, 0); errClaim != nil || !ok {
 			t.Fatalf("claim %d: %v ok=%v", i+1, errClaim, ok)
 		}
 	}
@@ -107,7 +107,7 @@ func TestSucceededWithNoTokensIsMarked(t *testing.T) {
 		t.Fatalf("register: %v", errReg)
 	}
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k_nt2", "claude:apikey:a",
-		store.AttemptUsage{Outcome: "succeeded", TotalTokens: 0}); errClaim != nil || !ok {
+		store.AttemptUsage{Outcome: "succeeded", TotalTokens: 0}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim: %v ok=%v", errClaim, ok)
 	}
 
