@@ -76,12 +76,12 @@ func TestAttemptKeepsItsOwnError(t *testing.T) {
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k_att", "claude:apikey:a", AttemptUsage{
 		Outcome: "failed", HTTPStatus: 502, ErrorCode: "upstream_failing",
 		ErrorType: "upstream", ErrorMessage: "upstream is failing",
-	}); errClaim != nil || !ok {
+	}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim 1: %v ok=%v", errClaim, ok)
 	}
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k_att", "claude:apikey:a", AttemptUsage{
 		Outcome: "succeeded", TotalTokens: 1000, Cost: 5000,
-	}); errClaim != nil || !ok {
+	}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim 2: %v ok=%v", errClaim, ok)
 	}
 

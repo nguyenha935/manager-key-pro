@@ -28,6 +28,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+
+	"time"
 )
 
 // UsageRecord mirrors the payload CPA sends to usage.handle.
@@ -46,6 +48,14 @@ type UsageRecord struct {
 	AuthType  string `json:"AuthType"`
 	Source    string `json:"Source"`
 	Failed    bool   `json:"Failed"`
+	// RequestedAt là lúc CPA MỞ lượt gọi này. Host đặt nó khi tạo reporter cho
+	// từng attempt (runtime/executor/helps/usage_helpers.go:71), nên đây là mốc
+	// RIÊNG của một lượt gọi — khác hẳn (key, credential) vốn dùng chung giữa
+	// nhiều request chạy song song. Plugin dùng nó để ghép usage ↔ attempt.
+	//
+	// JSON của host là chuỗi RFC3339 (time.Time), zero value nghĩa là host không
+	// gửi — Claim khi đó quay về hàng đợi cũ.
+	RequestedAt time.Time `json:"RequestedAt"`
 	// Latency / TTFT are nanoseconds when CPA provides them.
 	Latency int64 `json:"Latency"`
 	TTFT    int64 `json:"TTFT"`
@@ -119,6 +129,13 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, rec.AuthID, key.ID)
 	out.CostMicro = ComputeCostScaled(rec, price, multiplier)
 
+	// RequestedAt là mốc CPA MỞ lượt gọi này (per-attempt), dùng làm khoá ghép
+	// usage ↔ attempt vì host không gửi request_id. Convert sang ms; 0 = host
+	// không gửi (khi đó Claim rơi về hàng đợi cũ, an toàn).
+	var usageStartMs int64
+	if !rec.RequestedAt.IsZero() {
+		usageStartMs = rec.RequestedAt.UnixMilli()
+	}
 	usage := store.AttemptUsage{
 		Provider:            rec.Provider,
 		Model:               rec.Model,
@@ -135,6 +152,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		TTFTMs:              nsToMs(rec.TTFT),
 		LatencyMs:           nsToMs(rec.Latency),
 		EndedAt:             now,
+		RequestedAt:         usageStartMs,
 	}
 	// Lỗi của LƯỢT GỌI này. CPA retry sang credential khác khi một lượt lỗi, nên
 	// đây là nơi duy nhất đúng để ghi: mỗi attempt giữ lỗi của chính nó, và hàng
@@ -154,14 +172,14 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 
 	// Claim the attempt intercept_after registered for this credential. This is
 	// the only link back to a request id, since the record carries none.
-	requestID, attemptNo, claimed, errClaim := db.RequestAttempts().Claim(key.ID, rec.AuthID, usage)
+	requestID, attemptNo, claimed, errClaim := db.RequestAttempts().Claim(key.ID, rec.AuthID, usage, usageStartMs)
 	if errClaim != nil {
 		return out, fmt.Errorf("claim attempt: %w", errClaim)
 	}
 	if !claimed {
 		// Nothing matched: keep the numbers as an orphan row so they stay
 		// auditable, and do not settle a hold we cannot identify.
-		if errOrphan := db.RequestAttempts().RecordOrphan(key.ID, rec.AuthID, usage); errOrphan != nil {
+		if errOrphan := db.RequestAttempts().RecordOrphan(key.ID, rec.AuthID, usage, usageStartMs); errOrphan != nil {
 			log.Printf("[mkp] record orphan usage: %v", errOrphan)
 		}
 	}
