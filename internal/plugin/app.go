@@ -310,6 +310,32 @@ func startJanitor(db *store.DB) {
 		for range ticker.C {
 			billing.ReleaseStale(db, staleHoldMaxAgeMs)
 			logging.Purge(db)
+			// Q49: dọn lại việc gán usage ↔ attempt của dữ liệu cũ. Chạy Ở ĐÂY,
+			// không ở boot: lần deploy đầu đặt nó trong migrate v18 và nó chặn cửa
+			// hơn 4 phút — CPA không mở được cổng, cả hệ thống trả 502. Mỗi vòng
+			// janitor một lô nhỏ, giữa các lô CPA phục vụ bình thường; con trỏ
+			// tiến độ nằm trong settings nên restart không mất chỗ dừng.
+			if !db.BackfillDone() {
+				moved, errBackfill := db.BackfillUsageAttribution(200)
+				if errBackfill != nil {
+					log.Printf("[mkp] q49 backfill: %v", errBackfill)
+				} else if moved > 0 {
+					log.Printf("[mkp] q49 backfill: gan lai %d usage record ve dung request", moved)
+				}
+				// Hai bước tổng hợp là UPDATE TOÀN BẢNG — đo được ~8 giây mỗi lần
+				// trên DB thật. Chạy chúng mỗi lô là giữ khoá ghi 8 giây × 40 lô
+				// một cách vô ích, vì kết quả chỉ đúng khi đã dồn hết. Chỉ chạy
+				// MỘT LẦN, ở lô cuối.
+				if db.BackfillDone() {
+					if _, errAtt := db.ReconcileAttemptOutcomes(); errAtt != nil {
+						log.Printf("[mkp] q49 dong bo nhan luot goi: %v", errAtt)
+					}
+					if _, errAgg := db.ReaggregateRequestLogs(); errAgg != nil {
+						log.Printf("[mkp] q49 tong hop hang request: %v", errAgg)
+					}
+					log.Printf("[mkp] q49 backfill: XONG toan bo bang")
+				}
+			}
 			// Attempt đã đăng ký mà không bao giờ có usage (vài đường upstream
 			// của CPA không publish) phải được đóng, nếu không chuỗi retry của
 			// request đó hiện "đang xử lý" vĩnh viễn. Cùng trần 15 phút với hold.

@@ -69,7 +69,7 @@ func TestBackfillMovesUsageToTrueOwner(t *testing.T) {
 	seedUsage(t, db, "key-b", cred, "req-wrong", 1,
 		base+61_000, 1_000, 500, 1200)
 
-	moved, errFix := db.BackfillUsageAttribution()
+	moved, errFix := db.BackfillUsageAttribution(1000)
 	if errFix != nil {
 		t.Fatalf("backfill: %v", errFix)
 	}
@@ -98,7 +98,7 @@ func TestBackfillMovesUsageToTrueOwner(t *testing.T) {
 	}
 
 	// Chạy lần hai: idempotent, không dồn tiếp.
-	moved2, errFix2 := db.BackfillUsageAttribution()
+	moved2, errFix2 := db.BackfillUsageAttribution(1000)
 	if errFix2 != nil {
 		t.Fatalf("backfill lần 2: %v", errFix2)
 	}
@@ -129,7 +129,7 @@ func TestBackfillKeepsBilledFlag(t *testing.T) {
 	}
 	seedUsage(t, db, "key-c", cred, "req-b1", 1, base+51_000, 1_000, 100, 200)
 
-	if _, errFix := db.BackfillUsageAttribution(); errFix != nil {
+	if _, errFix := db.BackfillUsageAttribution(1000); errFix != nil {
 		t.Fatalf("backfill: %v", errFix)
 	}
 	var billed int
