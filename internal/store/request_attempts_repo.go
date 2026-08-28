@@ -212,24 +212,12 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 		errRow := tx.QueryRow(query, queryArgs...).
 			Scan(&id, &foundReq, &foundNo, &startedAt)
 		if errRow == sql.ErrNoRows {
-			if usageStartMs > 0 {
-				// Có mốc bắt đầu nhưng cửa sổ ±2s rỗng: thử rộng hơn ±30s trước
-				// khi rơi hẳn về hàng đợi cũ. Cửa sổ này đo được ~5% cặp — chủ
-				// yếu do intercept_after (T1) đến SAU lúc CPA bắt đầu lượt gọi
-				// (T0) hơn 2s khi stream bị host can thiệp; vẫn an toàn vì match
-				// (key, credential) đã hẹp rồi.
-				errRow = tx.QueryRow(`
-					SELECT a.id, a.request_id, a.attempt_no, a.started_at FROM request_attempts a
-					WHERE a.key_id = ? AND a.claimed_at IS NULL AND a.upstream_account IS ?
-					  AND a.started_at BETWEEN ? AND ?
-					ORDER BY `+stillRunning+` ASC,
-					         ABS(a.started_at - ?) ASC,
-					         a.attempt_no ASC, a.id ASC LIMIT 1`,
-					keyID, nullIfEmpty(upstreamAccount),
-					usageStartMs-30000, usageStartMs+30000, usageStartMs).
-					Scan(&id, &foundReq, &foundNo, &startedAt)
-			}
-			if errRow == sql.ErrNoRows {
+			// KHÔNG nới cửa sổ. Bản đầu nới ±30s và cửa sổ đó đủ rộng để bắt
+			// attempt của REQUEST KHÁC đang chạy song song trên cùng credential —
+			// đo được 9 hàng bị dồn token đi rồi mất 1.974.146 token / 9,90
+			// credit. Cửa sổ ±2s rỗng thì đi thẳng về hàng đợi cũ: hành vi đó có
+			// thể gán nhầm (lỗi cũ) nhưng không TẠO RA mất số.
+			{
 				// Rơi về hàng đợi cũ: ưu tiên attempt của request còn chạy,
 				// không có cửa sổ thời gian. Vẫn hạn chế theo (key, credential)
 				// trước, rồi mới tới key-only.

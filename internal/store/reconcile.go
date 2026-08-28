@@ -48,11 +48,7 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 		SELECT u.id, u.key_id, u.upstream_account,
 		       u.request_id, u.attempt_no,
 		       u.created_at, COALESCE(u.latency_ms, 0), u.status,
-		       COALESCE(u.ref_requested_at, 0),
-		       COALESCE(u.input_tokens,0), COALESCE(u.output_tokens,0),
-		       COALESCE(u.reasoning_tokens,0), COALESCE(u.cached_tokens,0),
-		       COALESCE(u.cache_read_tokens,0), COALESCE(u.cache_creation_tokens,0),
-		       COALESCE(u.cost, 0)
+		       COALESCE(u.ref_requested_at, 0)
 		  FROM usage_records u
 		 WHERE u.id > ?
 		   AND u.request_id IS NOT NULL
@@ -64,21 +60,16 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	// Mọi cột token phải đi cùng nhau. Bản đầu chỉ chuyển tổng (total_tokens) nên
-	// hàng cũ giữ lại in/out của request khác — đo được 1.062 hàng có in/out > 0
-	// mà total_tokens = 0, và 1.040 hàng ngược lại: hai cột kể hai chuyện.
+	// KHÔNG mang theo cột token: hàm này chỉ ĐỔI CHỦ của usage record. Con số trên
+	// attempt do RebuildAttemptTotalsFromUsage đặt lại từ nguồn usage_records.
+	// Mang token theo là mời gọi phép cộng-trừ tăng dần quay lại — chính nó đã
+	// làm mất 1.974.146 token khi chọn sai chủ.
 	type item struct {
 		id          int64
 		keyID, cred string
 		wrongRID    string
 		wrongANO    int
 		ustart      int64
-		in, out     int64
-		reasoning   int64
-		cached      int64
-		cacheRead   int64
-		cacheCreate int64
-		cost        int64
 	}
 	var items []item
 	for rows.Next() {
@@ -87,9 +78,7 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 		var createdAt, latencyMs, refReqAt int64
 		if errScan := rows.Scan(&it.id, &it.keyID, &it.cred,
 			&it.wrongRID, &it.wrongANO,
-			&createdAt, &latencyMs, &status, &refReqAt,
-			&it.in, &it.out, &it.reasoning, &it.cached,
-			&it.cacheRead, &it.cacheCreate, &it.cost); errScan != nil {
+			&createdAt, &latencyMs, &status, &refReqAt); errScan != nil {
 			return 0, fmt.Errorf("backfill scan: %w", errScan)
 		}
 		// Tính mốc bắt đầu: ưu tiên ref_requested_at (Claim mới ghi),
@@ -129,42 +118,12 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 		if rightRID == it.wrongRID && rightANO == it.wrongANO {
 			continue
 		}
+		// CHỈ đổi chủ của usage record. Con số trên attempt KHÔNG cộng-trừ tay:
+		// phép cộng-trừ tăng dần là chính nguồn của việc mất số (khi chọn sai chủ,
+		// hàng gốc bị trừ mà không ai cộng lại — 9 hàng mất 1.974.146 token).
+		// RebuildAttemptTotalsFromUsage đặt lại con số TỪ NGUỒN usage_records sau
+		// mỗi lô, nên sai chủ chỉ còn là gán sai, không làm bốc hơi số liệu.
 		errTx := d.Tx(func(tx *sql.Tx) error {
-			// total_tokens KHÔNG được dồn tay: nó là số DẪN XUẤT từ các cột
-			// thành phần (DeriveAttemptTotals chạy ngay sau vòng này). Tự tính ở
-			// đây là chỗ đã sinh lỗi: con chỉ trừ (in+out) nên phần cache bị bỏ
-			// lại, hàng cũ còn total > 0 trong khi in/out đã về 0 — bảng log đọc
-			// thành "không token" mà cột In/Out vẫn có số.
-			if _, errSub := tx.Exec(`
-				UPDATE request_attempts SET
-				  input_tokens          = MAX(0, COALESCE(input_tokens,0) - ?),
-				  output_tokens         = MAX(0, COALESCE(output_tokens,0) - ?),
-				  reasoning_tokens      = MAX(0, COALESCE(reasoning_tokens,0) - ?),
-				  cached_tokens         = MAX(0, COALESCE(cached_tokens,0) - ?),
-				  cache_read_tokens     = MAX(0, COALESCE(cache_read_tokens,0) - ?),
-				  cache_creation_tokens = MAX(0, COALESCE(cache_creation_tokens,0) - ?),
-				  cost                  = MAX(0, COALESCE(cost,0) - ?)
-				 WHERE request_id = ? AND attempt_no = ?`,
-				it.in, it.out, it.reasoning, it.cached,
-				it.cacheRead, it.cacheCreate, it.cost,
-				it.wrongRID, it.wrongANO); errSub != nil {
-				return fmt.Errorf("backfill subtract: %w", errSub)
-			}
-			if _, errAdd := tx.Exec(`
-				UPDATE request_attempts SET
-				  input_tokens          = COALESCE(input_tokens,0) + ?,
-				  output_tokens         = COALESCE(output_tokens,0) + ?,
-				  reasoning_tokens      = COALESCE(reasoning_tokens,0) + ?,
-				  cached_tokens         = COALESCE(cached_tokens,0) + ?,
-				  cache_read_tokens     = COALESCE(cache_read_tokens,0) + ?,
-				  cache_creation_tokens = COALESCE(cache_creation_tokens,0) + ?,
-				  cost                  = COALESCE(cost,0) + ?
-				 WHERE request_id = ? AND attempt_no = ?`,
-				it.in, it.out, it.reasoning, it.cached,
-				it.cacheRead, it.cacheCreate, it.cost,
-				rightRID, rightANO); errAdd != nil {
-				return fmt.Errorf("backfill add: %w", errAdd)
-			}
 			if _, errUp := tx.Exec(`
 				UPDATE usage_records
 				   SET request_id = ?, attempt_no = ?, ref_requested_at = ?
@@ -180,10 +139,13 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 		}
 		moved++
 	}
-	// Dẫn xuất lại total_tokens NGAY tại đây: hàm này vừa đổi các cột thành phần
-	// nên để total cũ nằm lại là tự tạo ra đúng loại lỗi đang sửa (số dẫn xuất
-	// lệch khỏi số nó được dẫn ra từ). Người gọi không phải nhớ gọi thêm.
+	// Sau khi đổi chủ: ĐẶT LẠI con số của attempt từ nguồn usage_records, rồi dẫn
+	// xuất cột tổng. Cả hai đều idempotent, nên một lô chạy lại không tích lũy
+	// sai số — khác hẳn phép cộng-trừ tăng dần đã làm mất 1.974.146 token.
 	if moved > 0 {
+		if _, errRebuild := d.RebuildAttemptTotalsFromUsage(); errRebuild != nil {
+			return moved, errRebuild
+		}
 		if _, errDerive := d.DeriveAttemptTotals(); errDerive != nil {
 			return moved, errDerive
 		}
@@ -216,18 +178,13 @@ func (d *DB) findRightAttempt(keyID, cred string, ustart int64, skipRID string) 
 	if err == nil {
 		return rid, ano, true
 	}
-	err = d.sql.QueryRow(`
-		SELECT request_id, attempt_no FROM request_attempts
-		 WHERE key_id = ? AND upstream_account = ?
-		   AND request_id <> ?
-		   AND started_at BETWEEN ? AND ?
-		 ORDER BY ABS(started_at - ?) ASC, attempt_no ASC, id ASC
-		 LIMIT 1`,
-		keyID, cred, skipRID,
-		ustart-30000, ustart+30000, ustart).Scan(&rid, &ano)
-	if err == nil {
-		return rid, ano, true
-	}
+	// KHÔNG nới cửa sổ. Bản đầu nới ±30s và nó gán token cho lượt của request
+	// KHÁC: usage lệch 5,3s so với attempt thật vẫn rơi vào ±30s, ORDER BY khoảng
+	// cách chọn sai chủ, token bị dồn đi rồi trừ khỏi hàng gốc — 9 hàng mất
+	// 1.974.146 token / 9,90 credit.
+	//
+	// Không tìm được chủ trong ±2s thì để nguyên chỗ đang gán. Để nguyên có thể
+	// vẫn sai (đó là lỗi cũ), nhưng dồn bừa thì TẠO RA lỗi mới và làm mất số.
 	return "", 0, false
 }
 
@@ -256,6 +213,55 @@ func (d *DB) DeriveAttemptTotals() (int, error) {
 	affected, errRows := res.RowsAffected()
 	if errRows != nil {
 		return 0, fmt.Errorf("derive attempt totals rows: %w", errRows)
+	}
+	return int(affected), nil
+}
+
+// RebuildAttemptTotalsFromUsage ĐẶT LẠI token/tiền của mọi attempt bằng tổng các
+// usage record đang trỏ vào chính nó.
+//
+// Vì sao cần: bản đầu của backfill dồn token bằng cách CỘNG-TRỪ tăng dần, và khi
+// nó chọn sai chủ (cửa sổ ±30s quá rộng) thì hàng gốc bị trừ mất số mà không ai
+// cộng lại — đo được 9 hàng mất 1.974.146 token / 9,90 credit.
+//
+// usage_records là NGUỒN, không hàng nào bị xoá, nên dựng lại từ đó là phép sửa
+// đúng. Và ĐẶT LẠI thì idempotent: chạy bao nhiêu lần cũng một kết quả, khác hẳn
+// cộng-trừ vốn tích lũy sai số mỗi lần chạy.
+//
+// KHÔNG lọc "chỉ attempt có usage": attempt vừa BỊ MẤT usage (usage đã chuyển
+// sang chủ khác) cũng phải về 0, nếu không nó tiếp tục ôm token của request khác.
+// Tổng con (SUM của tập rỗng) là 0 nhờ COALESCE, nên một câu UPDATE lo cả hai.
+func (d *DB) RebuildAttemptTotalsFromUsage() (int, error) {
+	res, errExec := d.sql.Exec(`
+		UPDATE request_attempts SET
+		  input_tokens = (SELECT COALESCE(SUM(u.input_tokens),0) FROM usage_records u
+		                   WHERE u.request_id = request_attempts.request_id
+		                     AND u.attempt_no = request_attempts.attempt_no),
+		  output_tokens = (SELECT COALESCE(SUM(u.output_tokens),0) FROM usage_records u
+		                    WHERE u.request_id = request_attempts.request_id
+		                      AND u.attempt_no = request_attempts.attempt_no),
+		  reasoning_tokens = (SELECT COALESCE(SUM(u.reasoning_tokens),0) FROM usage_records u
+		                       WHERE u.request_id = request_attempts.request_id
+		                         AND u.attempt_no = request_attempts.attempt_no),
+		  cached_tokens = (SELECT COALESCE(SUM(u.cached_tokens),0) FROM usage_records u
+		                    WHERE u.request_id = request_attempts.request_id
+		                      AND u.attempt_no = request_attempts.attempt_no),
+		  cache_read_tokens = (SELECT COALESCE(SUM(u.cache_read_tokens),0) FROM usage_records u
+		                        WHERE u.request_id = request_attempts.request_id
+		                          AND u.attempt_no = request_attempts.attempt_no),
+		  cache_creation_tokens = (SELECT COALESCE(SUM(u.cache_creation_tokens),0) FROM usage_records u
+		                            WHERE u.request_id = request_attempts.request_id
+		                              AND u.attempt_no = request_attempts.attempt_no),
+		  cost = (SELECT COALESCE(SUM(u.cost),0) FROM usage_records u
+		           WHERE u.request_id = request_attempts.request_id
+		             AND u.attempt_no = request_attempts.attempt_no)
+		 WHERE request_attempts.request_id IS NOT NULL`)
+	if errExec != nil {
+		return 0, fmt.Errorf("rebuild attempt totals: %w", errExec)
+	}
+	affected, errRows := res.RowsAffected()
+	if errRows != nil {
+		return 0, fmt.Errorf("rebuild attempt totals rows: %w", errRows)
 	}
 	return int(affected), nil
 }
