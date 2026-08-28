@@ -20,10 +20,13 @@ func TestImportStoresKeyTailNotKey(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
+	// KEY TRONG TEST PHẢI LÀ KEY GIẢ. Bản đầu của test này dùng đúng api-key
+	// thật của một credential đang chạy — repo là public, đẩy lên là công khai
+	// key. Test chỉ cần 2 ký tự cuối, nên chuỗi giả kết thúc bằng "14" là đủ.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	yaml := `claude-api-key:
-  - api-key: sk-fake-redacted-000000-khong-phai-key-that-14
+  - api-key: sk-test0000000000000000000000000000000000000000a14
     base-url: https://kiro.pix4k.com
     models:
       - name: claude-fable-5
