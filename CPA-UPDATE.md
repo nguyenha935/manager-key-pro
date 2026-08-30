@@ -1,0 +1,79 @@
+# Quy trình cập nhật CLIProxyAPI trên tiny-server
+
+Tài liệu này là nguồn hướng dẫn trong repository `manager-key-pro`. CPA trên
+`tiny-server` không được cập nhật bằng quy trình của 9router.
+
+## Phạm vi vận hành
+
+- Server: `tiny-server` (truy cập bằng Tailscale SSH).
+- Runtime root duy nhất: `/root/cliproxyapi`.
+- Binary: `/root/cliproxyapi/cli-proxy-api`.
+- Config: `/root/cliproxyapi/config.yaml`.
+- Service: user service `cliproxyapi.service`.
+- Updater duy nhất: `/usr/local/bin/update-cpa`.
+
+Không build CPA từ worktree của plugin. Không sửa trực tiếp binary, config hoặc
+MKP plugin để vượt qua kiểm tra. Script `/opt/9router-ops/auto-update.sh` chỉ
+dành cho 9router và tuyệt đối không dùng cho CPA.
+
+## Quy trình bắt buộc
+
+Đăng nhập và kiểm tra trước:
+
+```bash
+tailscale ssh root@tiny-server
+/usr/local/bin/update-cpa --check
+```
+
+Chỉ khi `--check` thành công mới được cập nhật:
+
+```bash
+/usr/local/bin/update-cpa --update
+```
+
+`--check` là read-only. Nó phải kiểm tra tất cả các mục sau:
+
+1. Release CPA mới nhất có asset `linux_amd64` và checksum GitHub hợp lệ.
+2. Binary đang chạy có version thật; `dev` là lỗi và phải dừng.
+3. Mọi patch CPA trong `/root/cliproxyapi/patches/*.patch` có header:
+   `# CPA-MIN-VERSION: <version>` và tùy chọn
+   `# CPA-MAX-VERSION: <version>`. Compatibility phải xét theo version đích.
+4. Config có ít nhất một native `api-keys`, để endpoint `/v1/models` không bị
+   `401 Missing API key`.
+5. MKP còn file đúng kiến trúc và symbol `cliproxy_plugin_init`.
+6. Panel release `management.html` có version thật, digest hợp lệ và không
+   chứa fallback version `dev`.
+7. `cliproxyapi.service` đang `active`.
+
+## Cập nhật và rollback
+
+`--update` phải tải asset vào thư mục tạm, xác minh checksum và version candidate,
+sau đó backup trước khi thay đổi. Backup nằm ở:
+
+```text
+/root/cliproxyapi/backups/cpa-update-<version>-<UTC timestamp>/
+```
+
+Backup gồm binary CPA, `config.yaml`, MKP plugin, `version.txt` và panel hiện tại.
+Sau khi thay binary, updater restart service và kiểm tra service active cùng version
+đúng release. Nếu health gate thất bại, binary cũ được khôi phục và service được
+restart lại. Panel chỉ được thay sau khi asset mới đã qua kiểm tra.
+
+Khi CPA và panel đã mới nhất, `--update` phải kết thúc mà không thay runtime.
+
+## Kiểm tra sau cập nhật
+
+```bash
+systemctl --user is-active cliproxyapi.service
+/root/cliproxyapi/cli-proxy-api --config /root/cliproxyapi/config.yaml 2>&1 | head -1
+curl -sS http://127.0.0.1:8317/management.html -o /tmp/management.html
+```
+
+Không ghi API key vào log hoặc tài liệu. Khi kiểm tra `/v1/models`, truyền native
+key qua biến tạm và chỉ báo HTTP status cùng số model, không in giá trị key.
+
+## Trạng thái đã xác nhận
+
+Lần kiểm tra gần nhất: CPA `7.2.145`, panel
+`vi-20260830-043245-8182bc5`, service active. Backup gần nhất:
+`/root/cliproxyapi/backups/cpa-update-7.2.145-20260830-043440`.
