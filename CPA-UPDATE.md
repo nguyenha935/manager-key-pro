@@ -59,6 +59,10 @@ Sau khi thay binary, updater restart service và kiểm tra service active cùng
 đúng release. Nếu health gate thất bại, binary cũ được khôi phục và service được
 restart lại. Panel chỉ được thay sau khi asset mới đã qua kiểm tra.
 
+Health gate panel phải tải toàn bộ `/management.html` vào file tạm rồi mới kiểm
+tra tag version. Không dùng pipeline `curl | grep -q` dưới `pipefail`: khi `grep`
+tìm thấy sớm và đóng pipe, `curl` có thể trả mã 23 dù panel hoàn toàn hợp lệ.
+
 Khi CPA và panel đã mới nhất, `--update` phải kết thúc mà không thay runtime.
 
 ## Kiểm tra sau cập nhật
