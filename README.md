@@ -39,6 +39,12 @@ plugins:
       registration_open: true
 ```
 
+## Vận hành CPA
+
+Quy trình cập nhật CPA có kiểm tra checksum, version, patch compatibility, MKP ABI,
+panel và rollback được ghi tại [CPA-UPDATE.md](CPA-UPDATE.md). Chỉ dùng updater
+`/usr/local/bin/update-cpa`; không dùng script update của 9router.
+
 ## License
 
 MIT
