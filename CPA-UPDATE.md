@@ -10,7 +10,7 @@ Tài liệu này là nguồn hướng dẫn trong repository `manager-key-pro`. 
 - Binary: `/root/cliproxyapi/cli-proxy-api`.
 - Config: `/root/cliproxyapi/config.yaml`.
 - Service: user service `cliproxyapi.service`.
-- Updater duy nhất: `/usr/local/bin/update-cpa`.
+- Updater duy nhất: `/usr/local/bin/update-cpa` (không tách thành các lệnh con).
 
 Không build CPA từ worktree của plugin. Không sửa trực tiếp binary, config hoặc
 MKP plugin để vượt qua kiểm tra. Script `/opt/9router-ops/auto-update.sh` chỉ
@@ -31,19 +31,31 @@ Chỉ khi `--check` thành công mới được cập nhật:
 /usr/local/bin/update-cpa --update
 ```
 
-`--check` là read-only. Nó phải kiểm tra tất cả các mục sau:
+`--check` là read-only. Nó phải kiểm tra tất cả các mục sau, theo đúng từng
+thành phần nhưng vẫn trong **một lệnh duy nhất**:
 
 1. Release CPA mới nhất có asset `linux_amd64` và checksum GitHub hợp lệ.
 2. Binary đang chạy có version thật; `dev` là lỗi và phải dừng.
-3. Mọi patch CPA trong `/root/cliproxyapi/patches/*.patch` có header:
-   `# CPA-MIN-VERSION: <version>` và tùy chọn
-   `# CPA-MAX-VERSION: <version>`. Compatibility phải xét theo version đích.
-4. Config có ít nhất một native `api-keys`, để endpoint `/v1/models` không bị
+3. Config có ít nhất một native `api-keys`, để endpoint `/v1/models` không bị
    `401 Missing API key`.
-5. MKP còn file đúng kiến trúc và symbol `cliproxy_plugin_init`.
-6. Panel release `management.html` có version thật, digest hợp lệ và không
-   chứa fallback version `dev`.
-7. `cliproxyapi.service` đang `active`.
+4. Panel Việt Hóa từ repo `nguyenha935/Cli-Proxy-API-Management-Center` có
+   release `management.html`, version thật và digest hợp lệ; bản `dev` bị chặn.
+5. MKP còn file đúng kiến trúc và symbol `cliproxy_plugin_init`. MKP là plugin
+   độc lập: lệnh này chỉ kiểm tra tương thích, không build/ghi đè plugin.
+6. Kiro plugin (`plugins/linux/amd64/kiro.so`) còn đúng kiến trúc và symbol
+   `cliproxy_plugin_init`; chỉ kiểm tra ABI, không tự build/thay plugin.
+7. Không có bước nào dùng quy trình hoặc script của 9router.
+8. `cliproxyapi.service` đang `active`.
+
+CPA core, panel Việt Hóa và MKP là ba thành phần khác nhau. Panel Việt Hóa
+không nằm trong CPA binary và MKP patch không phải CPA core patch. Lệnh thống
+nhất chỉ giúp cập nhật vận hành thuận tiện; mỗi thành phần vẫn được báo riêng,
+backup chung và health gate cho CPA.
+
+Kiro là plugin độc lập thứ tư. Bản phát hành được cài từ registry cá nhân sau
+khi đã test; `/usr/local/bin/update-cpa` chỉ kiểm tra file và ABI của Kiro,
+không tải hoặc ghi đè plugin. Cooldown nội bộ của Kiro bảo vệ tài khoản và
+không bị thay thế bởi cài đặt cooldown của CPA.
 
 ## Cập nhật và rollback
 
@@ -79,5 +91,5 @@ key qua biến tạm và chỉ báo HTTP status cùng số model, không in giá
 ## Trạng thái đã xác nhận
 
 Lần kiểm tra gần nhất: CPA `7.2.145`, panel
-`vi-20260830-043245-8182bc5`, service active. Backup gần nhất:
-`/root/cliproxyapi/backups/cpa-update-7.2.145-20260830-043440`.
+`vi-20260830-142907-c046a29`, Kiro `0.8.0-ha1`, service active. Backup CPA/panel
+gần nhất: `/root/cliproxyapi/backups/cpa-update-7.2.145-20260830-145102`.
