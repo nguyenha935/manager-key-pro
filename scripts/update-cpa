@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# CPA-only updater. It deliberately never edits config.yaml or plugin state.
+# Install on tiny-server as /usr/local/bin/update-cpa.
+
+ROOT=/root/cliproxyapi
+BIN="$ROOT/cli-proxy-api"
+CFG="$ROOT/config.yaml"
+PLUGIN="$ROOT/plugins/linux/amd64/manager-key-pro.so"
+PATCH_DIR="$ROOT/patches"
+SERVICE=cliproxyapi.service
+CPA_REPO=router-for-me/CLIProxyAPI
+PANEL_REPO=nguyenha935/Cli-Proxy-API-Management-Center
+ARCHIVE=""
+RELEASE_TAG=""
+PANEL_TAG=""
+BACKUP=""
+LOCK=/run/lock/update-cpa.lock
+
+die(){ echo "update-cpa: $*" >&2; exit 1; }
+need(){ command -v "$1" >/dev/null 2>&1 || die "thiếu lệnh bắt buộc: $1"; }
+version_of(){ "$1" --config /nonexistent/update-cpa-config.yaml 2>&1 | sed -n '1p' | sed -n 's/^CLIProxyAPI Version: \([^,]*\).*/\1/p'; }
+version_norm(){ printf '%s' "$1" | sed 's/^v//'; }
+version_ge(){ [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]; }
+
+release_json(){ curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1/releases/latest"; }
+
+load_release(){
+  local json="$1"
+  RELEASE_TAG=$(printf '%s' "$json" | jq -r '.tag_name // empty')
+  [ -n "$RELEASE_TAG" ] || die "GitHub không trả tag release";
+  ARCHIVE=$(printf '%s' "$json" | jq -r --arg n "CLIProxyAPI_${RELEASE_TAG#v}_linux_amd64.tar.gz" '.assets[] | select(.name==$n) | .browser_download_url' | head -n1)
+  [ -n "$ARCHIVE" ] || die "release $RELEASE_TAG không có asset linux_amd64";
+}
+
+native_key_count(){
+  awk '
+    /^api-keys:[[:space:]]*$/ { inkeys=1; next }
+    inkeys && /^[^[:space:]-][^:]*:/ { inkeys=0 }
+    inkeys && /^[[:space:]]*-[[:space:]]*[^[:space:]]/ { n++ }
+    END { print n+0 }
+  ' "$CFG"
+}
+
+download_panel_candidate(){
+  local output="$1" json asset digest
+  json=$(release_json "$PANEL_REPO")
+  PANEL_TAG=$(printf '%s' "$json" | jq -r '.tag_name // empty')
+  [ -n "$PANEL_TAG" ] || die "GitHub không trả panel release tag"
+  asset=$(printf '%s' "$json" | jq -r '.assets[] | select(.name=="management.html") | .browser_download_url' | head -n1)
+  digest=$(printf '%s' "$json" | jq -r '.assets[] | select(.name=="management.html") | .digest // empty' | head -n1)
+  [ -n "$asset" ] || die "panel release không có management.html"
+  curl -fsSL --retry 3 "$asset" -o "$output"
+  [ -s "$output" ] || die "panel asset rỗng"
+  grep -Fq "$PANEL_TAG" "$output" || die "panel asset không chứa version $PANEL_TAG; chặn bản dev"
+  if [ -n "$digest" ]; then
+    local want got
+    want=${digest#sha256:}; got=$(sha256sum "$output" | awk '{print $1}')
+    [ "$want" = "$got" ] || die "panel digest mismatch"
+  fi
+}
+
+check_panel_asset(){
+  local tmp
+  tmp=$(mktemp)
+  download_panel_candidate "$tmp"
+  rm -f "$tmp"
+  echo "OK panel release: $PANEL_TAG"
+}
+
+check_plugin(){
+  [ -r "$PLUGIN" ] || die "không có MKP plugin: $PLUGIN"
+  nm -D "$PLUGIN" | grep -q 'cliproxy_plugin_init' || die "MKP thiếu symbol plugin ABI"
+  echo "OK MKP plugin ABI"
+}
+
+check_patches(){
+  local target="${1:-$current}"
+  [ -d "$PATCH_DIR" ] || { echo "OK CPA patch stack: empty (no local CPA patches)"; return 0; }
+  local found=0 p min max
+  while IFS= read -r -d '' p; do
+    found=1
+    min=$(sed -n 's/^# CPA-MIN-VERSION:[[:space:]]*//p' "$p" | head -n1)
+    max=$(sed -n 's/^# CPA-MAX-VERSION:[[:space:]]*//p' "$p" | head -n1)
+    [ -n "$min" ] || die "patch $(basename "$p") thiếu header CPA-MIN-VERSION"
+    version_ge "$(version_norm "$target")" "$(version_norm "$min")" || die "patch $(basename "$p") cần CPA >= $min (target $target)"
+    if [ -n "$max" ] && version_ge "$(version_norm "$target")" "$(version_norm "$max")"; then
+      die "patch $(basename "$p") chỉ tương thích trước $max"
+    fi
+  done < <(find "$PATCH_DIR" -maxdepth 1 -type f -name '*.patch' -print0 | sort -z)
+  [ "$found" = 1 ] || echo "OK CPA patch stack: empty"
+}
+
+check(){
+  need curl; need jq; need sha256sum; need tar; need systemctl; need nm
+  [ "$(id -u)" = 0 ] || die "phải chạy bằng root"
+  [ -x "$BIN" ] || die "không có CPA binary"
+  [ -r "$CFG" ] || die "không có config.yaml"
+  local current latest
+  current=$(version_of "$BIN"); [ -n "$current" ] || die "không đọc được version binary"
+  latest=$(release_json "$CPA_REPO")
+  load_release "$latest"
+  echo "CPA hiện tại: $current"
+  echo "CPA release mới nhất: $RELEASE_TAG"
+  version_ge "$(version_norm "$current")" "$(version_norm "$RELEASE_TAG")" || echo "Có bản mới cần update"
+  check_patches "$RELEASE_TAG"
+  [ "$(native_key_count)" -gt 0 ] || die "config không có native api-keys; /v1/models sẽ 401"
+  check_plugin
+  check_panel_asset
+  systemctl --user is-active --quiet "$SERVICE" || die "CPA service không active"
+  echo "OK service đang chạy"
+}
+
+download_candidate(){
+  local dir="$1" expected actual
+  curl -fsSL --retry 3 "$ARCHIVE" -o "$dir/cpa.tar.gz"
+  curl -fsSL --retry 3 "https://github.com/$CPA_REPO/releases/download/$RELEASE_TAG/checksums.txt" -o "$dir/checksums.txt"
+  expected=$(grep "CLIProxyAPI_${RELEASE_TAG#v}_linux_amd64.tar.gz" "$dir/checksums.txt" | awk '{print $1}')
+  [ -n "$expected" ] || die "không tìm thấy checksum asset"
+  actual=$(sha256sum "$dir/cpa.tar.gz" | awk '{print $1}')
+  [ "$expected" = "$actual" ] || die "CPA asset digest mismatch"
+  mkdir "$dir/unpack"
+  tar -xzf "$dir/cpa.tar.gz" -C "$dir/unpack"
+  find "$dir/unpack" -type f -name 'cli-proxy-api' -exec cp {} "$dir/candidate" \; -quit
+  [ -x "$dir/candidate" ] || die "archive không có cli-proxy-api"
+  local got
+  got=$(version_of "$dir/candidate")
+  [ "$(version_norm "$got")" = "$(version_norm "$RELEASE_TAG")" ] || die "candidate version $got lệch tag $RELEASE_TAG"
+}
+
+update(){
+  exec 9>"$LOCK"; flock -n 9 || die "đang có update-cpa khác chạy"
+  check
+  local current backend_change=0 panel_change=0 stage panel_path
+  current=$(version_of "$BIN")
+  if ! version_ge "$(version_norm "$current")" "$(version_norm "$RELEASE_TAG")"; then backend_change=1; fi
+  stage=$(mktemp -d "$ROOT/.cpa-update.XXXXXX")
+  trap "rm -rf '$stage'" EXIT
+  download_panel_candidate "$stage/management.html"
+  panel_path="$ROOT/static/management.html"
+  if [ ! -f "$panel_path" ] || ! cmp -s "$stage/management.html" "$panel_path"; then panel_change=1; fi
+  if [ "$backend_change" = 0 ] && [ "$panel_change" = 0 ] && [ "$(cat "$ROOT/version.txt" 2>/dev/null || true)" = "$(version_norm "$current")" ]; then
+    echo "CPA và panel đã ở bản mới nhất; không có gì cần đổi"
+    return 0
+  fi
+  BACKUP="$ROOT/backups/cpa-update-${RELEASE_TAG#v}-$(date -u +%Y%m%d-%H%M%S)"
+  mkdir -p "$BACKUP"
+  cp -a "$BIN" "$CFG" "$PLUGIN" "$ROOT/version.txt" "$BACKUP/" 2>/dev/null || true
+  [ ! -f "$panel_path" ] || cp -a "$panel_path" "$BACKUP/management.html"
+  if [ "$backend_change" = 1 ]; then
+    download_candidate "$stage"
+    install -m 0755 "$stage/candidate" "$BIN.new"
+    mv -f "$BIN.new" "$BIN"
+    systemctl --user restart "$SERVICE"
+    sleep 2
+    if ! systemctl --user is-active --quiet "$SERVICE" || [ "$(version_norm "$(version_of "$BIN")")" != "$(version_norm "$RELEASE_TAG")" ]; then
+      echo "Health gate thất bại; rollback từ $BACKUP" >&2
+      cp -f "$BACKUP/cli-proxy-api" "$BIN"
+      systemctl --user restart "$SERVICE" || true
+      die "đã rollback CPA"
+    fi
+  fi
+  printf '%s\n' "$(version_norm "$(version_of "$BIN")")" > "$ROOT/version.txt"
+  if [ "$panel_change" = 1 ]; then
+    install -m 0644 "$stage/management.html" "$panel_path.new"
+    mv -f "$panel_path.new" "$panel_path"
+  fi
+  [ "$backend_change" = 0 ] || echo "Đã cập nhật CPA $current -> $RELEASE_TAG"
+  [ "$panel_change" = 0 ] || echo "Đã cập nhật panel -> $PANEL_TAG"
+  echo "Backup: $BACKUP"
+}
+
+case "${1:---check}" in
+  --check) check ;;
+  --update) update ;;
+  *) echo "Dùng: update-cpa --check | update-cpa --update" >&2; exit 2 ;;
+esac
