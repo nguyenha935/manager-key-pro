@@ -136,6 +136,56 @@ func (d *DB) migrate() error {
 			return errV18
 		}
 	}
+	if version < 19 {
+		if errV19 := d.migrateV19(); errV19 != nil {
+			return errV19
+		}
+	}
+	if version < 20 {
+		if errV20 := d.migrateV20(); errV20 != nil {
+			return errV20
+		}
+	}
+	if version < 21 {
+		if errV21 := d.migrateV21(); errV21 != nil {
+			return errV21
+		}
+	}
+	if version < 22 {
+		if errV22 := d.migrateV22(); errV22 != nil {
+			return errV22
+		}
+	}
+	if version < 23 {
+		if errV23 := d.migrateV23(); errV23 != nil {
+			return errV23
+		}
+	}
+	if version < 24 {
+		if errV24 := d.migrateV24(); errV24 != nil {
+			return errV24
+		}
+	}
+	if version < 25 {
+		if errV25 := d.migrateV25(); errV25 != nil {
+			return errV25
+		}
+	}
+	if version < 26 {
+		if errV26 := d.migrateV26(); errV26 != nil {
+			return errV26
+		}
+	}
+	if version < 27 {
+		if errV27 := d.migrateV27(); errV27 != nil {
+			return errV27
+		}
+	}
+	if version < 28 {
+		if errV28 := d.migrateV28(); errV28 != nil {
+			return errV28
+		}
+	}
 	// Runs on every boot: databases already at v3 but created before the
 	// widening still carry the old reason CHECK, and the fix is idempotent.
 	return d.rebuildLedgerCheck()

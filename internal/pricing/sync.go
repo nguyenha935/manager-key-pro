@@ -57,6 +57,7 @@ type SourceResult struct {
 	Models   int    `json:"models"`
 	Error    string `json:"error,omitempty"`
 	SyncedAt int64  `json:"synced_at"`
+	State    string `json:"state,omitempty"`
 }
 
 // SyncResult reports the whole sweep plus the FX leg.
@@ -77,7 +78,7 @@ func SyncSources(db *store.DB) SyncResult {
 		raw, errFetch := httpGet(src.URL)
 		if errFetch != nil {
 			result.Sources = append(result.Sources, SourceResult{
-				Source: src.ID, OK: false, Error: errFetch.Error(), SyncedAt: store.Now(),
+				Source: src.ID, OK: false, State: "error", Error: errFetch.Error(), SyncedAt: store.Now(),
 			})
 			log.Printf("[mkp] pricing sync %s: %v", src.ID, errFetch)
 			continue
@@ -85,33 +86,70 @@ func SyncSources(db *store.DB) SyncResult {
 		rows, errParse := src.Parse(raw)
 		if errParse != nil {
 			result.Sources = append(result.Sources, SourceResult{
-				Source: src.ID, OK: false, Error: errParse.Error(), SyncedAt: store.Now(),
+				Source: src.ID, OK: false, State: "error", Error: errParse.Error(), SyncedAt: store.Now(),
 			})
 			log.Printf("[mkp] pricing sync %s: %v", src.ID, errParse)
 			continue
 		}
 		if len(rows) == 0 {
 			result.Sources = append(result.Sources, SourceResult{
-				Source: src.ID, OK: false, Error: "empty catalog", SyncedAt: store.Now(),
+				Source: src.ID, OK: false, State: "error", Error: "empty catalog", SyncedAt: store.Now(),
 			})
 			log.Printf("[mkp] pricing sync %s: empty catalog, keeping previous rows", src.ID)
 			continue
+		}
+		rows, errNormalize := normalizeSourceRows(rows)
+		if errNormalize != nil {
+			result.Sources = append(result.Sources, SourceResult{Source: src.ID, OK: false, State: "error", Error: errNormalize.Error(), SyncedAt: store.Now()})
+			log.Printf("[mkp] pricing sync %s: %v", src.ID, errNormalize)
+			continue
+		}
+		// Never replace a healthy snapshot with a suspiciously truncated feed.
+		// Public catalogs occasionally return a partial page while still returning
+		// HTTP 200; retaining the last good snapshot is safer than silently making
+		// hundreds of models unpriced.
+		if previous, errPrev := db.PricingBase().ListSource(src.ID); errPrev == nil && len(previous) >= 100 {
+			minimum := len(previous) / 2
+			if minimum < 100 {
+				minimum = 100
+			}
+			if len(rows) < minimum {
+				result.Sources = append(result.Sources, SourceResult{Source: src.ID, OK: false,
+					State: "degraded", Error: fmt.Sprintf("degraded catalog: %d rows, previous %d", len(rows), len(previous)), SyncedAt: store.Now()})
+				log.Printf("[mkp] pricing sync %s: degraded catalog (%d rows, previous %d), keeping previous", src.ID, len(rows), len(previous))
+				continue
+			}
 		}
 		if len(rows) > maxModelsPerSource {
 			rows = rows[:maxModelsPerSource]
 		}
 		if errReplace := db.PricingBase().ReplaceSource(src.ID, rows); errReplace != nil {
 			result.Sources = append(result.Sources, SourceResult{
-				Source: src.ID, OK: false, Error: errReplace.Error(), SyncedAt: store.Now(),
+				Source: src.ID, OK: false, State: "error", Error: errReplace.Error(), SyncedAt: store.Now(),
 			})
 			log.Printf("[mkp] pricing sync %s: %v", src.ID, errReplace)
 			continue
 		}
 		result.Sources = append(result.Sources, SourceResult{
-			Source: src.ID, OK: true, Models: len(rows), SyncedAt: store.Now(),
+			Source: src.ID, OK: true, State: "ok", Models: len(rows), SyncedAt: store.Now(),
 		})
 	}
 	return result
+}
+
+func normalizeSourceRows(rows []store.PricingBase) ([]store.PricingBase, error) {
+	out := make([]store.PricingBase, 0, len(rows))
+	for _, row := range rows {
+		row.Model = CanonicalModelName(row.Model)
+		if row.Model == "" || len(row.Model) > 200 {
+			return nil, fmt.Errorf("invalid model name in source")
+		}
+		if !rowComplete(row) {
+			return nil, fmt.Errorf("invalid or incomplete price for model %s", row.Model)
+		}
+		out = append(out, row)
+	}
+	return dedupeRows(out), nil
 }
 
 // ---- FX ----

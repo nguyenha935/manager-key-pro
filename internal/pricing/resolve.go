@@ -2,6 +2,8 @@ package pricing
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -27,16 +29,36 @@ type Rate struct {
 var ErrUnpriced = errors.New("model has no stated price")
 
 // ResolvedPrice is the effective price with its origin, mirroring the 9router
-// patch's origin taxonomy so the admin page can label every row.
+// patch's origin taxonomy so the admin page can label every row. "default:tier"
+// là bậc mkp thêm: giá của một TẦNG PHỤC VỤ, xem builtin.go.
 type ResolvedPrice struct {
 	Rate
-	Model  string `json:"model"`
-	Origin string `json:"origin"` // admin | base:<source> | default | unpriced
+	Model    string `json:"model"`
+	Origin   string `json:"origin"` // admin | default:tier | base:<source> | default | unpriced
+	Revision string `json:"pricing_revision,omitempty"`
 }
 
 // usdPerMtokToMicro converts a USD-per-1M-token rate to micro-credit per 1M
 // tokens. 1 USD = 1,000,000 micro-credit, so the numbers coincide 1:1.
 func usdPerMtokToMicro(v float64) float64 { return v * 1_000_000 }
+
+// CanonicalModelName is the single storage/lookup form for model identifiers.
+// Provider namespaces and serving-tier suffixes are deliberately preserved;
+// only whitespace and case are normalised here.
+func CanonicalModelName(model string) string {
+	return strings.ToLower(strings.TrimSpace(model))
+}
+
+func validRate(r Rate) bool {
+	values := []float64{r.InputPerMtok, r.OutputPerMtok, r.ReasoningPerMtok,
+		r.CacheReadPerMtok, r.CacheWritePerMtok, r.PerCallCredit, r.HoldMultiplier}
+	for _, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return false
+		}
+	}
+	return r.InputPerMtok > 0 && r.OutputPerMtok > 0 && r.HoldMultiplier >= 1 && r.HoldMultiplier <= 1000
+}
 
 // resolveBaseRow builds a resolved rate from one synced base row. A nil input
 // rate means the source states no rate for that direction.
@@ -58,20 +80,11 @@ func resolveBaseRow(row store.PricingBase) Rate {
 	return p
 }
 
-// Resolve finds the effective price for a model name. Precedence:
-//
-//  1. admin `pricing` row            (origin "admin")
-//  2. publisher quote in pricing_base (origin "base:<source>")
-//  3. cheapest complete reseller row (origin "base:<source>")
-//  4. built-in DefaultPrices          (origin "default")
-//  5. ErrUnpriced
-//
-// Name lookup degrades exactly like the 9router patch: exact name, then each
-// "/"-suffix, then variant suffixes (-thinking/-agentic) stripped. Nothing is
-// guessed beyond that — a name nobody prices is reported unpriced, not billed
-// at another model's rate.
 // defaultRates mirrors billing.DefaultPrices without importing billing. The
 // values are the same seed table; both sides note the pairing.
+//
+// Đây KHÔNG còn là toàn bộ đáy đỡ: ba tên này chỉ là bảng tên chính xác, phần
+// phủ theo họ model nằm ở builtin.go. Xem Resolve.
 var defaultRates = map[string]Rate{
 	"claude-sonnet-5": {InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, ReasoningPerMtok: 15_000_000, CacheReadPerMtok: 1_000_000, CacheWritePerMtok: 4_000_000, HoldMultiplier: 1.5},
 	"claude-opus-5":   {InputPerMtok: 15_000_000, OutputPerMtok: 75_000_000, ReasoningPerMtok: 75_000_000, CacheReadPerMtok: 2_000_000, CacheWritePerMtok: 19_000_000, HoldMultiplier: 1.5},
@@ -80,36 +93,59 @@ var defaultRates = map[string]Rate{
 
 // Resolve finds the effective rate for a model name. Precedence:
 //
-//  1. admin `pricing` row             (origin "admin")
-//  2. publisher quote in pricing_base (origin "base:<source>")
-//  3. best reseller row in pricing_base, by source priority (origin "base:<source>")
-//  4. built-in defaults               (origin "default")
-//  5. ErrUnpriced
+//  1. admin `pricing` row                  (origin "admin")
+//  2. built-in pattern NÊU TẦNG, tên chính xác (origin "default:tier")
+//  3. publisher quote in pricing_base      (origin "base:<source>")
+//  4. best reseller row in pricing_base, by source priority (origin "base:<source>")
+//  5. built-in: tên chính xác rồi pattern họ (origin "default")
+//  6. ErrUnpriced
 //
-// Name lookup degrades exactly like the 9router patch: exact name, then each
-// "/"-suffix, then variant suffixes (-thinking/-agentic) stripped. Nothing is
-// guessed beyond that — a name nobody prices is reported unpriced, not billed
-// at another model's rate.
+// Name lookup degrades như 9router patch: tên chính xác, rồi từng "/"-suffix, rồi
+// hậu tố biến thể được cắt. Không đoán gì thêm — tên không ai niêm yết thì báo
+// chưa có giá, chứ không tính theo giá của model khác.
+//
+// TẦNG 4 KHÔNG CÒN LÀ BA CÁI TÊN. Trước bản này nó là defaultRates với đúng 3
+// model, nên 38% lưu lượng đo được (12.689/33.512 lượt trong 7 ngày) chỉ có giá
+// nhờ pricing_base tình cờ đã sync; sync lỗi hoặc máy vừa cài là 38% đó tính 0.
+// Giờ nó là builtinRate: 3 tên chính xác + 51 pattern lấy từ 9Router. Xem
+// builtin.go.
 func Resolve(db *store.DB, model string) (ResolvedPrice, error) {
-	for _, candidate := range lookupNames(model) {
-		if p, err := loadAdminRow(db, candidate); err == nil {
-			return ResolvedPrice{Rate: p, Model: model, Origin: "admin"}, nil
+	canonical := CanonicalModelName(model)
+	if canonical == "" {
+		return ResolvedPrice{Model: model, Origin: "unpriced"}, ErrUnpriced
+	}
+	names := lookupNames(canonical)
+	// Exact admin and exact synced prices always win. A stripped/base price must
+	// never leak into a serving tier when an exact quote exists.
+	if p, rev, err := loadAdminRow(db, canonical); err == nil && validRate(p) {
+		return ResolvedPrice{Rate: p, Model: model, Origin: "admin", Revision: rev}, nil
+	}
+	if rows, errRows := db.PricingBase().ByModel(canonical); errRows == nil {
+		if chosen, ok := chooseBaseRow(rows); ok {
+			return ResolvedPrice{Rate: resolveBaseRow(chosen), Model: model,
+				Origin: "base:" + chosen.Source, Revision: fmt.Sprintf("%d", chosen.SyncedAt)}, nil
 		}
 	}
-	for _, candidate := range lookupNames(model) {
+	if p, ok := builtinTierRate(canonical); ok {
+		return ResolvedPrice{Rate: p, Model: model, Origin: "default:tier", Revision: "builtin"}, nil
+	}
+	for _, candidate := range names[1:] {
+		if p, rev, err := loadAdminRow(db, candidate); err == nil && validRate(p) {
+			return ResolvedPrice{Rate: p, Model: model, Origin: "admin", Revision: rev}, nil
+		}
 		rows, errRows := db.PricingBase().ByModel(candidate)
 		if errRows == nil {
 			if chosen, ok := chooseBaseRow(rows); ok {
 				return ResolvedPrice{
 					Rate: resolveBaseRow(chosen), Model: model,
-					Origin: "base:" + chosen.Source,
+					Origin: "base:" + chosen.Source, Revision: fmt.Sprintf("%d", chosen.SyncedAt),
 				}, nil
 			}
 		}
 	}
-	for _, candidate := range lookupNames(model) {
-		if p, ok := defaultRates[candidate]; ok {
-			return ResolvedPrice{Rate: p, Model: model, Origin: "default"}, nil
+	for _, candidate := range names {
+		if p, ok := builtinRate(candidate); ok {
+			return ResolvedPrice{Rate: p, Model: model, Origin: "default", Revision: "builtin"}, nil
 		}
 	}
 	return ResolvedPrice{Model: model, Origin: "unpriced"}, ErrUnpriced
@@ -117,15 +153,21 @@ func Resolve(db *store.DB, model string) (ResolvedPrice, error) {
 
 // loadAdminRow reads the operator-owned pricing table directly. Reading via
 // billing would need the billing import — cycle — so the SELECT lives here.
-func loadAdminRow(db *store.DB, model string) (Rate, error) {
+func loadAdminRow(db *store.DB, model string) (Rate, string, error) {
+	model = CanonicalModelName(model)
 	var r Rate
+	var updated int64
 	err := db.SQL().QueryRow(`
 		SELECT input_per_mtok, output_per_mtok, reasoning_per_mtok,
 			cache_read_per_mtok, cache_write_per_mtok, COALESCE(per_call_credit,0), hold_multiplier
 		FROM pricing WHERE model = ?`, model).
 		Scan(&r.InputPerMtok, &r.OutputPerMtok, &r.ReasoningPerMtok,
 			&r.CacheReadPerMtok, &r.CacheWritePerMtok, &r.PerCallCredit, &r.HoldMultiplier)
-	return r, err
+	if err != nil {
+		return r, "", err
+	}
+	_ = db.SQL().QueryRow(`SELECT updated_at FROM pricing WHERE model = ?`, model).Scan(&updated)
+	return r, fmt.Sprintf("%d", updated), nil
 }
 
 // chooseBaseRow applies publisher-outranks-reseller and price tie-breaking
@@ -189,6 +231,29 @@ func lookupNames(model string) []string {
 	//
 	// Cắt LẶP LẠI vì tên có thể mang hai hậu tố ("...-low-thinking"), và cắt
 	// -extra-low trước -low để không để lại chữ "extra" lửng.
+	//
+	// AN TOÀN CỦA DANH SÁCH NÀY ĐÃ ĐƯỢC ĐO, không phải chọn theo cảm giác.
+	// 9Router cố tình CHỈ cắt -thinking/-agentic và ghi rõ vì sao không cắt
+	// -high/-max/-fast: những tầng đó là giá KHÁC, cắt là thu thiếu 2–6 lần. Bản
+	// mkp trước dẫn nguyên câu "exactly like the 9router patch" rồi cắt 12 hậu tố,
+	// tức làm đúng cái nó cấm.
+	//
+	// Nay hai vế cùng đúng, nhờ chia việc: TẦNG PHỤC VỤ CÓ GIÁ RIÊNG được
+	// builtinTierPatterns bắt bằng TÊN CHÍNH XÁC ở Resolve, TRƯỚC khi tới đây
+	// (gpt-5.1-codex-high 8,00/32,00 không bao giờ rơi về gpt-5.1-codex
+	// 1,25/10,00). Còn danh sách dưới chỉ chạy cho những tên mà cắt là ĐÚNG.
+	//
+	// Đo trên pricing_base thật (5.802 hàng) từng hậu tố, đếm cặp <tên có hậu tố,
+	// tên đã cắt> mà CÙNG nguồn niêm yết GIÁ KHÁC nhau:
+	//   -low 0/2 cặp, -high 0/6, -medium 0/0, -extra-* 0/0, -agentic 0/0,
+	//   -agent 0/0, -reasoner 0/0, -nothink(ing) 0/1 → cắt an toàn;
+	//   -thinking 11/39 và -reasoning 6/9 → CÓ tên đắt hơn bản gốc.
+	// Hai hậu tố cuối vẫn ở đây, và vẫn đúng, vì tên chính xác luôn được thử
+	// TRƯỚC: mọi cặp lệch giá đó (deepseek-v3.2-thinking, kimi-k2-thinking,
+	// qwen3-*-thinking, sonar-reasoning…) đều CÓ hàng riêng trong nguồn, nên
+	// đường cắt không bao giờ được hỏi tới. Đo thêm trên lưu lượng thật: 0 model
+	// nào có traffic mà phải nhờ cắt -thinking/-reasoning mới ra giá, ngoài
+	// claude-opus-*-thinking — mà họ claude không có hàng "-thinking" đắt hơn.
 	tierSuffixes := []string{
 		"-extra-low", "-extra-high",
 		"-low", "-medium", "-high",

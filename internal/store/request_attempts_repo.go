@@ -13,41 +13,46 @@ import (
 // The usage.handle hook later claims one and fills in the numbers. That split is
 // deliberate: pluginapi.UsageRecord carries no request id, so the only reliable
 // link is a row that was already waiting for it.
+// Mọi field có json tag snake_case, CÙNG lối viết với store.LogView. Không có
+// tag thì encoding/json trả PascalCase, và modal chi tiết phải mang một helper
+// đọc cả hai lối viết cho từng field (`f(o,'error_code','ErrorCode')`) vì nó
+// nhận hàng từ hai endpoint khác dạng — chính chỗ một lỗi chính tả trong tên
+// Pascal biến thành ô trống im lặng.
 type RequestAttempt struct {
-	ID                  int64
-	RequestID           string // empty for an orphan (unclaimable) row
-	AttemptNo           int
-	KeyID               string
-	Provider            string
-	UpstreamAccount     string
-	Model               string
-	UpstreamModel       string
-	StartedAt           int64
-	EndedAt             int64
-	DurationMs          int64
-	HTTPStatus          int
-	Outcome             string
-	ErrorCode           string
-	ErrorType           string
-	ErrorMessage        string
-	UpstreamBodyExcerpt string
-	InputTokens         int64
-	OutputTokens        int64
-	ReasoningTokens     int64
-	CachedTokens        int64
-	CacheReadTokens     int64
-	CacheCreationTokens int64
-	TotalTokens         int64
-	Cost                int64
-	IsFinal             bool
-	ClaimedAt           int64
-	CreatedAt           int64
+	ID                  int64  `json:"id"`
+	RequestID           string `json:"request_id"` // empty for an orphan (unclaimable) row
+	AttemptNo           int    `json:"attempt_no"`
+	KeyID               string `json:"key_id"`
+	Provider            string `json:"provider"`
+	UpstreamAccount     string `json:"upstream_account"`
+	Model               string `json:"model"`
+	UpstreamModel       string `json:"upstream_model"`
+	StartedAt           int64  `json:"started_at"`
+	EndedAt             int64  `json:"ended_at"`
+	DurationMs          int64  `json:"duration_ms"`
+	HTTPStatus          int    `json:"http_status"`
+	Outcome             string `json:"outcome"`
+	ErrorCode           string `json:"error_code"`
+	ErrorType           string `json:"error_type"`
+	ErrorMessage        string `json:"error_message"`
+	UpstreamBodyExcerpt string `json:"upstream_body_excerpt"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	ReasoningTokens     int64  `json:"reasoning_tokens"`
+	CachedTokens        int64  `json:"cached_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens"`
+	TotalTokens         int64  `json:"total_tokens"`
+	Cost                int64  `json:"cost"`
+	IsFinal             bool   `json:"is_final"`
+	ClaimedAt           int64  `json:"claimed_at"`
+	CreatedAt           int64  `json:"created_at"`
 
 	// Display-only fields filled by AttachCredentialMeta (not DB columns): the
 	// attempt modal names a credential by api-key tail + endpoint, never by the
 	// opaque hash CPA generated.
-	CredentialTail string
-	BaseURL        string
+	CredentialTail string `json:"credential_tail"`
+	BaseURL        string `json:"base_url"`
 }
 
 // RequestAttemptsRepo reads and writes per-attempt rows.
@@ -283,6 +288,27 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 		if affected == 0 {
 			return nil // someone claimed it first; ok stays false
 		}
+		// KHÔNG dọn cột recovered_* của hàng log ở đây.
+		//
+		// Bản Q58 có một khối UPDATE request_logs đúng chỗ này, với lý do "usage về
+		// muộn không đi qua AttachUsage". Lý do đó SAI: hooks.handleUsage gọi
+		// billing.Charge (→ Claim) rồi NGAY SAU đó gọi AttachUsage với cùng
+		// requestID mà Claim vừa trả về, nên mọi usage nhận diện được request đều
+		// đi qua AttachUsage.
+		//
+		// Và khối đó TẠO RA đúng lỗi nó định chữa: nó xoá recovered_* TRƯỚC khi
+		// AttachUsage chạy, nên vế trừ của AttachUsage (`- CASE WHEN
+		// excluded.input_tokens > 0 THEN recovered_input_tokens`) đọc được 0 và
+		// không trừ gì — token vào tổng HAI LẦN. Đó là lý do janitor bản trước
+		// phải chạy một vòng dọn total mỗi nhịp và vẫn thấy hàng mới mỗi lần;
+		// vòng dọn đó đã bỏ khi bịt đường sinh này.
+		//
+		// Nó còn mở một đường MẤT TRẮNG số liệu: lỗi ở UPDATE này rollback cả phép
+		// ghi token vào request_attempts phía trên, rồi billing.Charge return sớm
+		// ở nhánh errClaim nên không chạy RecordOrphan cũng không chạy recordUsage
+		// — token và tiền của lượt đó không vào bất cứ đâu.
+		//
+		// Chủ duy nhất của việc "host đã khai nên bỏ phần cứu" là AttachUsage.
 		if foundReq.Valid {
 			requestID = foundReq.String
 		}
@@ -453,6 +479,15 @@ type LastAttempt struct {
 	Outcome      string
 	HTTPStatus   int
 	ErrorMessage string
+	// ErrorCode là mã của CHÍNH lượt cuối, nếu Claim đã ghi được. Nó là bậc đầu
+	// tiên của chuẩn phân loại: kết quả của request nói theo lượt fallback CUỐI.
+	ErrorCode string
+	// AttemptNo cho biết lượt cuối là lượt thứ mấy — dùng để phân biệt "thất bại
+	// ngay lượt đầu" với "đã thử nhiều credential mới thất bại".
+	AttemptNo int
+	// TotalTokens của lượt cuối: có token thì request ĐÃ được phục vụ, bất kể
+	// câu chữ của bất kỳ lượt nào.
+	TotalTokens int64
 }
 
 func (r *RequestAttemptsRepo) LastAttempt(requestID string) (LastAttempt, bool) {
@@ -460,17 +495,21 @@ func (r *RequestAttemptsRepo) LastAttempt(requestID string) (LastAttempt, bool) 
 		return LastAttempt{}, false
 	}
 	var last LastAttempt
-	var msg sql.NullString
+	var msg, code sql.NullString
 	errRow := r.db.sql.QueryRow(`
-		SELECT COALESCE(outcome,''), COALESCE(http_status,0), error_message
+		SELECT COALESCE(outcome,''), COALESCE(http_status,0), error_message, error_code,
+		       COALESCE(attempt_no,0), COALESCE(total_tokens,0)
 		  FROM request_attempts WHERE request_id = ?
 		 ORDER BY attempt_no DESC LIMIT 1`, requestID).
-		Scan(&last.Outcome, &last.HTTPStatus, &msg)
+		Scan(&last.Outcome, &last.HTTPStatus, &msg, &code, &last.AttemptNo, &last.TotalTokens)
 	if errRow != nil {
 		return LastAttempt{}, false
 	}
 	if msg.Valid {
 		last.ErrorMessage = msg.String
+	}
+	if code.Valid {
+		last.ErrorCode = code.String
 	}
 	return last, true
 }
@@ -588,10 +627,42 @@ func (r *RequestAttemptsRepo) DistinctModels() ([]string, error) {
 // all are normal: CPA has upstream paths that never publish one.
 func (r *RequestAttemptsRepo) ExpireStaleInFlight(olderThanMs int64) (int64, error) {
 	cutoff := Now() - olderThanMs
+	now := Now()
+	// ended_at + duration_ms được điền luôn.
+	//
+	// Không điền thì bảng "Chuỗi attempt" của modal hiện "—" ở cột Latency trên
+	// đúng những lượt hay gặp nhất: đo trên DB thật 349/1076 lượt gần đây là
+	// 'abandoned' và chỉ 2 trong số đó có duration. Lượt bị bỏ giữa đường VẪN
+	// chiếm thời gian thật — nó mở kết nối rồi bị CPA thôi không dùng nữa — nên
+	// khoảng cách từ started_at tới lúc đóng là con số đúng để nói "lượt này treo
+	// bao lâu trước khi bị bỏ".
+	//
+	// COALESCE(started_at, created_at): hàng cũ có thể thiếu started_at.
+	// Hai điều kiện đóng, KHÔNG chỉ một:
+	//
+	//  (a) quá tuổi (trần 15 phút) — dùng khi chưa biết gì về request cha;
+	//  (b) request CHA đã có kết quả cuối — lúc đó không còn gì để chờ nữa.
+	//
+	// Có (b) vì trần 15 phút quá dài để HIỂN THỊ: mở modal trong khoảng đó thì
+	// chuỗi attempt hiện "đang xử lý" cho một request đã xong từ lâu (đúng hiện
+	// tượng đo được ở hàng 38487 và các hàng usage_missing). Trần 15 phút vẫn
+	// giữ nguyên cho nhánh (a) — nó cố ý cao hơn cuộc gọi upstream chậm nhất để
+	// không bao giờ đóng oan một lượt đang stream thật, và nhánh (b) không phá
+	// tính chất đó: log cha đã đóng thì lượt này chắc chắn không còn stream.
 	result, errExec := r.db.sql.Exec(`
 		UPDATE request_attempts
-		SET outcome = 'abandoned', claimed_at = ?
-		WHERE claimed_at IS NULL AND created_at < ?`, Now(), cutoff)
+		SET outcome = 'abandoned', claimed_at = ?, ended_at = ?,
+		    duration_ms = CASE
+		                    WHEN COALESCE(started_at, created_at) > 0
+		                     AND ? > COALESCE(started_at, created_at)
+		                    THEN ? - COALESCE(started_at, created_at)
+		                    ELSE duration_ms END
+		WHERE claimed_at IS NULL
+		  AND (created_at < ?
+		       OR EXISTS (SELECT 1 FROM request_logs rl
+		                   WHERE rl.request_id = request_attempts.request_id
+		                     AND COALESCE(rl.outcome,'') NOT IN ('', 'in_flight')))`,
+		now, now, now, now, cutoff)
 	if errExec != nil {
 		return 0, fmt.Errorf("expire stale attempts: %w", errExec)
 	}
@@ -600,4 +671,35 @@ func (r *RequestAttemptsRepo) ExpireStaleInFlight(olderThanMs int64) (int64, err
 		return 0, fmt.Errorf("expire stale rows affected: %w", errRows)
 	}
 	return affected, nil
+}
+
+// HadFailedAttemptBeforeServe: chuỗi attempt của request này CÓ một lượt 'failed'
+// trước lượt thành công đầu tiên hay không.
+//
+// Đây là bằng chứng duy nhất hợp lệ cho nhãn "thử lại thành công". Đọc từ
+// request_attempts vì chỉ ở đó mới thấy được CHUỖI — HostOutcome của CPA và lượt
+// cuối đều không nói được điều này, và suy từ chúng đã cho ra 23/24 nhãn sai
+// (hàng chỉ có ĐÚNG MỘT attempt succeeded vẫn bị gán "thử lại", nên modal mở ra
+// không có log lỗi nào để hiện).
+//
+// attempt_no đáng tin cho việc so sánh thứ tự: đo trên DB thật 6499/6499 lượt
+// khớp đúng thứ tự thời gian. Ngược lại ended_at KHÔNG đáng tin (1090 lượt trong
+// các chuỗi nhiều lượt để trống), nên đừng dùng mốc thời gian ở đây.
+func (r *RequestAttemptsRepo) HadFailedAttemptBeforeServe(requestID string) (bool, error) {
+	if requestID == "" {
+		return false, nil
+	}
+	var found int
+	if errRow := r.db.sql.QueryRow(`
+		SELECT EXISTS (
+		    SELECT 1 FROM request_attempts f
+		     WHERE f.request_id = ?
+		       AND f.outcome = 'failed'
+		       AND f.attempt_no < (
+		           SELECT MIN(s.attempt_no) FROM request_attempts s
+		            WHERE s.request_id = ? AND s.outcome = 'succeeded'))`,
+		requestID, requestID).Scan(&found); errRow != nil {
+		return false, fmt.Errorf("check failed attempt before serve: %w", errRow)
+	}
+	return found == 1, nil
 }

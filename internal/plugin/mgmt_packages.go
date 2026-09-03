@@ -150,9 +150,14 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 	if errLogs != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errLogs.Error()})
 	}
-	// Nhãn admin + đuôi api-key + base_url cho từng hàng log: bảng log của
-	// trang key phải gọi credential bằng cùng từ vựng với trang Log tổng.
-	app.db.RequestLogs().AttachCredentialMeta(logs)
+	// CÙNG hình dạng hàng log với trang Log tổng và Tổng quan: store.LogView.
+	//
+	// Trang này từng trả store.RequestLog TRẦN — PascalCase, và không có cờ billed
+	// nào cả, nên UI map `billed: l.Billed` vào một field KHÔNG TỒN TẠI và nhãn
+	// "chưa thu được" chưa bao giờ hiện ở đây. Nó cũng dùng một resolver credential
+	// riêng chỉ đọc request_logs.upstream_account, nên 219 hàng có credential nằm ở
+	// usage_records hiện "—".
+	logViews := app.db.RequestLogs().BuildLogViews(logs)
 	bindings, _ := scheduler.ListBindings(app.db, key.ID)
 
 	var user any
@@ -184,7 +189,7 @@ func mgmtKeyDetail(id string) ([]byte, error) {
 		"created_at": key.CreatedAt, "last_used_at": key.LastUsedAt,
 		"packages":      views,
 		"bindings":      bindings,
-		"logs":          logs,
+		"logs":          logViews,
 		"quota_history": keyQuotaHistory(key.ID),
 		"audit":         keyAudit(key.ID),
 	})
@@ -661,12 +666,20 @@ func mgmtLogDetailWithAttempts(req managementRequest) ([]byte, error) {
 	// Log — không phải băm đã che.
 	app.db.RequestAttempts().AttachCredentialMeta(attempts)
 	// Sibling executions of the same inbound HTTP call, when CPA minted several.
-	var siblings []store.RequestLog
+	// Cùng hình dạng LogView với hàng chính: modal không phải đọc hai lối viết.
+	var siblings []store.LogView
 	if logRow.TraceID != "" {
-		siblings, _ = app.db.RequestLogs().ListByTrace(logRow.TraceID)
+		if rows, errTrace := app.db.RequestLogs().ListByTrace(logRow.TraceID); errTrace == nil {
+			siblings = app.db.RequestLogs().BuildLogViews(rows)
+		}
 	}
+	// `log` là store.LogView — CÙNG hình dạng snake_case mà trang Log và trang key
+	// nhận. Trước bản này chỗ này trả store.RequestLog TRẦN (PascalCase), nên modal
+	// phải mang một helper đọc cả hai lối viết cho từng field, và cờ "đã thu" của
+	// nó không có nên nó đọc quota_charged — thứ chỉ đếm phần tiêu VƯỢT hold.
 	return mgmtJSON(http.StatusOK, map[string]any{
-		"log": logRow, "attempts": attempts, "trace_group": siblings,
+		"log":      app.db.RequestLogs().LogViewDetail(logRow),
+		"attempts": attempts, "trace_group": siblings,
 		// Attempts we observed can be fewer than the upstream calls CPA actually
 		// made: some retry paths never reach intercept_after.
 		"attempts_are_partial": true,

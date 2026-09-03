@@ -157,6 +157,60 @@ func (r *PricingBaseRepo) ListPaged(page, pageSize int, modelContains string) (P
 	return PriceBasePage{Rows: out, Total: total}, nil
 }
 
+// ListPagedModels returns the merged catalog filtered by an explicit model set
+// before pagination. This avoids dropping served models after LIMIT/OFFSET.
+func (r *PricingBaseRepo) ListPagedModels(page, pageSize int, modelContains string, models map[string]bool) (PriceBasePage, error) {
+	rows, err := r.db.sql.Query(`SELECT ` + pricingBaseColumns + ` FROM pricing_base ORDER BY model`)
+	if err != nil {
+		return PriceBasePage{}, fmt.Errorf("query pricing base models: %w", err)
+	}
+	defer rows.Close()
+	needle := strings.ToLower(strings.TrimSpace(modelContains))
+	filtered := make([]PricingBase, 0, 128)
+	seen := map[string]bool{}
+	for rows.Next() {
+		row, scanErr := scanPricingBase(rows)
+		if scanErr != nil {
+			return PriceBasePage{}, scanErr
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(row.Model), needle) {
+			continue
+		}
+		key := CanonicalModel(row.Model)
+		if len(models) > 0 && !models[key] {
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		filtered = append(filtered, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return PriceBasePage{}, errRows
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 50
+	}
+	total := len(filtered)
+	start := (page - 1) * pageSize
+	if start >= total {
+		filtered = nil
+	} else {
+		end := start + pageSize
+		if end > total {
+			end = total
+		}
+		filtered = filtered[start:end]
+	}
+	return PriceBasePage{Rows: filtered, Total: total}, nil
+}
+
+func CanonicalModel(model string) string { return strings.ToLower(strings.TrimSpace(model)) }
+
 // escapeLike neutralises LIKE metacharacters so a model name containing % or _
 // still matches literally.
 func escapeLike(s string) string {

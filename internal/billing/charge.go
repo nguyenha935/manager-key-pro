@@ -22,6 +22,7 @@ package billing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -93,6 +94,55 @@ type ChargeResult struct {
 // settle the hold placed at admission, then charge whatever the hold did not
 // cover. Nothing is charged twice because ref_id is unique per attempt.
 func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
+	return charge(db, rec, chargeTarget{})
+}
+
+// chargeTarget nói request nào nhận lượt thu này, KHI NGƯỜI GỌI ĐÃ BIẾT.
+//
+// Đường của host không biết: pluginapi.UsageRecord không mang request_id, nên nó
+// phải claim một attempt để tìm ra (xem chú thích đầu file). Đường TỰ ĐẾM thì
+// biết — nó xuất phát từ chính hàng log — và với nó việc claim là SAI, không chỉ
+// dư:
+//
+// Lúc đường tự đếm chạy, attempt của request đó ĐÃ bị claim (usage 0 token của
+// host về trước và lấy nó), nên Claim rơi xuống hàng đợi theo key và bắt attempt
+// của MỘT REQUEST KHÁC đang chạy trên cùng credential. Hậu quả đo được trên hệ
+// thật 2026-09-02: 42 hàng có số tự đếm nằm trên attempt của request khác — hàng
+// 83565 mang 289.332 token trong khi attempt của chính nó ghi 72.929, và hàng
+// 83572 mang đúng cặp ngược lại; và 178 usage record thu 118.740.500 micro nằm ở
+// ref 'usage:orphan:<ms>' không thuộc request nào, nên cờ billed của hàng đã thu
+// tiền vẫn đọc ra 0 — đúng badge "chưa thu được" anh Hà bắt.
+type chargeTarget struct {
+	known     bool
+	requestID string
+	refID     string
+}
+
+// EstimateRefID là khoá chống-trùng của một lần thu trên số TỰ ĐẾM.
+//
+// Khác hẳn UsageRefID: hàng tự đếm gần như luôn ĐÃ có một usage record của host
+// mang ref 'usage:<rid>:1' (0 token, billed 0 — host về nhưng không đọc được số),
+// nên dùng chung khuôn đó thì ON CONFLICT(ref_id) DO NOTHING bỏ IM LẶNG hàng thu
+// tiền thật và không có lỗi nào để đọc.
+func EstimateRefID(requestID string) string {
+	return "estimate:" + requestID
+}
+
+// ChargeEstimated thu tiền cho số PLUGIN TỰ ĐẾM của một request đã biết.
+//
+// Đi qua ĐÚNG bậc thang tiền của Charge — giá theo model, hệ số theo credential và
+// theo key, settle hold, tràn gói, tràn ví, cờ billed — chỉ bỏ đúng một bước không
+// thuộc về nó: đi tìm chủ. Không có đường tính tiền thứ hai.
+func ChargeEstimated(db *store.DB, rec UsageRecord, requestID string) (ChargeResult, error) {
+	if requestID == "" {
+		return ChargeResult{}, fmt.Errorf("charge estimated: request_id is required")
+	}
+	return charge(db, rec, chargeTarget{
+		known: true, requestID: requestID, refID: EstimateRefID(requestID),
+	})
+}
+
+func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, error) {
 	out := ChargeResult{}
 	now := store.Now()
 
@@ -111,15 +161,16 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// costs 0 and is tallied so the pricing page can flag it — never a guessed
 	// fallback rate.
 	resolved, errResolve := pricing.Resolve(db, rec.Model)
+	if errResolve != nil && !errors.Is(errResolve, pricing.ErrUnpriced) {
+		return out, fmt.Errorf("resolve price: %w", errResolve)
+	}
+	// Legacy usage can arrive without a reservation snapshot. New requests are
+	// stopped by PlaceHold before reaching upstream, so preserve legacy rows here.
 	price := Price{
 		Model: rec.Model, InputPerMtok: resolved.InputPerMtok,
 		OutputPerMtok: resolved.OutputPerMtok, ReasoningPerMtok: resolved.ReasoningPerMtok,
 		CacheReadPerMtok: resolved.CacheReadPerMtok, CacheWritePerMtok: resolved.CacheWritePerMtok,
 		PerCallCredit: resolved.PerCallCredit, HoldMultiplier: resolved.HoldMultiplier,
-	}
-	if errResolve != nil {
-		_ = db.Settings().SetInt(store.SettingUnpricedCount,
-			db.Settings().GetInt(store.SettingUnpricedCount, 0)+1)
 	}
 	// The money figure — and only the money figure — carries the operator's
 	// provider markup and the customer's per-key factor. Token counts below stay
@@ -128,6 +179,9 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// nên hệ số theo credential áp đúng lượt gọi đó chứ không áp cả nhà cung cấp.
 	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, rec.AuthID, key.ID)
 	out.CostMicro = ComputeCostScaled(rec, price, multiplier)
+	priceSnapshotJSON := marshalSnapshot(snapshotFromResolved(rec.Model, resolved, multiplier))
+	origin, revision := resolved.Origin, resolved.Revision
+	multiplierSnapshotJSON := fmt.Sprintf("{\"provider\":%q,\"credential\":%q,\"key\":%q,\"multiplier\":%v}", rec.Provider, rec.AuthID, key.ID, multiplier)
 
 	// RequestedAt là mốc CPA MỞ lượt gọi này (per-attempt), dùng làm khoá ghép
 	// usage ↔ attempt vì host không gửi request_id. Convert sang ms; 0 = host
@@ -162,26 +216,68 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		usage.ErrorType = "upstream"
 		usage.ErrorCode = logging.ClassifyError("failed", rec.Failure.StatusCode, rec.Failure.Body)
 		usage.ErrorMessage = logging.RedactSecrets(logging.ErrorSummary(rec.Failure.Body))
-	case rec.Detail.TotalTokens == 0:
-		// Không lỗi mà cũng không token: upstream trả về rỗng. Nói đúng như thế,
-		// đừng để trống rồi UI đoán.
-		usage.ErrorType = "empty"
-		usage.ErrorCode = logging.CodeNoTokens
-		usage.ErrorMessage = "upstream trả về mà không có token nào"
+		// THÂN LỖI GỐC của upstream, lưu nguyên văn (đã lọc secret và chặn độ dài).
+		//
+		// ErrorMessage ở trên là câu ĐÃ TÓM TẮT: ErrorSummary bóc `error.message`
+		// ra khỏi vỏ JSON, hoặc lấy <title> khi upstream trả cả trang HTML. Câu đó
+		// tốt cho một ô bảng, nhưng nó ĐÃ MẤT phần còn lại — mã lỗi riêng của nhà
+		// cung cấp, request-id của họ, trường retry-after, gợi ý xử lý.
+		//
+		// Cột upstream_body_excerpt tồn tại từ lâu cho đúng việc này nhưng CHƯA BAO
+		// GIỜ được ghi: đo trên DB thật 0/14576 lượt gọi có giá trị. Nên bảng "Chuỗi
+		// attempt" trong modal chi tiết — chỗ đáng ra đầy đủ nhất về một lượt gọi —
+		// không có gì ngoài câu tóm tắt, đúng chỗ Cậu bắt.
+		usage.UpstreamBodyExcerpt = logging.CappedBody(rec.Failure.Body)
 	}
+	// KHÔNG có nhánh "TotalTokens == 0 thì gán mã lỗi".
+	//
+	// Bản trước gán ErrorType="empty" + ErrorCode=no_tokens cho MỌI lượt gọi về
+	// với 0 token, kể cả lượt không hề lỗi. Đó là gộp hai chuyện khác nhau vào
+	// một mã:
+	//   - upstream thật sự không sinh token nào;
+	//   - đường usage của host KHÔNG ĐỌC ĐƯỢC số, dù upstream đã trả nội dung.
+	//
+	// Chuyện thứ hai có thật và đo được: 38/38 hàng gpt-5.6-sol có tool_calls
+	// trong thân đều 0 token, và thân của chúng không chứa khung usage nào — CPA
+	// đọc usage theo TỪNG DÒNG (ObserveOpenAIStream → jsonPayload,
+	// usage_helpers.go:1152) trong khi khung SSE của gateway đó trải nhiều dòng,
+	// nên khung usage bị bỏ im lặng. Cùng file, chính executor đó đã biết chuyện
+	// nhiều dòng: nó gom frameData rồi Join("\n") — chỉ có đường đọc usage là
+	// không.
+	//
+	// Cái mã này rồi leo lên hàng log: bậc 1 của resolveFailureCode đọc mã của
+	// lượt cuối, và ClassifyFinal biến hàng thành 'failed'. Đo trên hệ thật
+	// 2026-09-01: 170 hàng usage_missing, 155 hàng ghi 'failed' với lượt cuối tự
+	// báo 'succeeded' và thân đủ nội dung. Client nhận đủ câu trả lời, admin thấy
+	// badge đỏ.
+	//
+	// Một lượt gọi KHÔNG LỖI thì không có mã lỗi. Việc "hàng này thiếu số liệu"
+	// là kết luận ở tầng request, và ClassifyFinal đã nói đúng bằng mã
+	// usage_missing (bậc 7) — không cần một mã thứ hai ở tầng attempt bịa ra
+	// rằng lượt gọi đã lỗi.
 
 	// Claim the attempt intercept_after registered for this credential. This is
 	// the only link back to a request id, since the record carries none.
-	requestID, attemptNo, claimed, errClaim := db.RequestAttempts().Claim(key.ID, rec.AuthID, usage, usageStartMs)
-	if errClaim != nil {
-		return out, fmt.Errorf("claim attempt: %w", errClaim)
-	}
-	if !claimed {
-		// Nothing matched: keep the numbers as an orphan row so they stay
-		// auditable, and do not settle a hold we cannot identify.
-		if errOrphan := db.RequestAttempts().RecordOrphan(key.ID, rec.AuthID, usage, usageStartMs); errOrphan != nil {
-			log.Printf("[mkp] record orphan usage: %v", errOrphan)
+	//
+	// KHÔNG claim khi người gọi đã biết chủ: xem chú thích ở chargeTarget. Số của
+	// đường tự đếm đi thẳng vào request của nó, và attempt của request đó không bị
+	// ghi đè bằng con số suy ra — con số đó thuộc HÀNG REQUEST (cột recovered_*),
+	// không thuộc một lượt gọi upstream mà host mới là nguồn duy nhất.
+	requestID, attemptNo := target.requestID, 0
+	if !target.known {
+		claimedRID, claimedNo, claimed, errClaim := db.RequestAttempts().Claim(
+			key.ID, rec.AuthID, usage, usageStartMs)
+		if errClaim != nil {
+			return out, fmt.Errorf("claim attempt: %w", errClaim)
 		}
+		if !claimed {
+			// Nothing matched: keep the numbers as an orphan row so they stay
+			// auditable, and do not settle a hold we cannot identify.
+			if errOrphan := db.RequestAttempts().RecordOrphan(key.ID, rec.AuthID, usage, usageStartMs); errOrphan != nil {
+				log.Printf("[mkp] record orphan usage: %v", errOrphan)
+			}
+		}
+		requestID, attemptNo = claimedRID, claimedNo
 	}
 	out.RequestID, out.AttemptNo = requestID, attemptNo
 
@@ -191,6 +287,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 		if errRecord := recordUsage(db, key, rec, recordInput{
 			cost: out.CostMicro, source: "", billed: 0,
 			requestID: requestID, attemptNo: attemptNo,
+			refID: target.refID, notAttempt: target.known,
 		}); errRecord != nil {
 			log.Printf("[mkp] record zero-token usage: %v", errRecord)
 		}
@@ -202,6 +299,23 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	if errHold != nil {
 		return out, errHold
 	}
+	if hasHold && held.PriceSnapshotJSON != "" {
+		if snapshot, errSnapshot := unmarshalSnapshot(held.PriceSnapshotJSON); errSnapshot == nil {
+			price = priceFromSnapshot(snapshot)
+			priceSnapshotJSON = held.PriceSnapshotJSON
+			origin, revision = snapshot.Origin, snapshot.Revision
+			multiplier := snapshot.Multiplier
+			if multiplier <= 0 {
+				multiplier = pricing.EffectiveMultiplier(db, rec.Provider, rec.AuthID, key.ID)
+				snapshot.Multiplier = multiplier
+				updated := marshalSnapshot(snapshot)
+				if _, errUpdate := db.SQL().Exec(`UPDATE reservations SET price_snapshot_json = ? WHERE reservation_id = ? AND price_snapshot_json = ?`, updated, requestID, held.PriceSnapshotJSON); errUpdate == nil {
+					priceSnapshotJSON = updated
+				}
+			}
+			out.CostMicro = ComputeCostScaled(rec, price, multiplier)
+		}
+	}
 
 	// Spend is expressed per window dimension now: the AND-gated group debits
 	// every member window in its own unit. UnitSpend keeps the primary
@@ -210,7 +324,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	out.UnitSpend = unitSpendFor(dimensions.primary, rec, out.CostMicro)
 
 	if hasHold && held.Source == SourceWallet {
-		return chargeWallet(db, key, rec, held, out, now)
+		return chargeWallet(db, key, rec, held, out, now, target)
 	}
 
 	// Settle the hold against the window(s) that reserved it. A multi-window
@@ -257,7 +371,7 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	// cho cửa sổ đo bằng request/token — đó chính là phép trộn đơn vị đã gây lỗi
 	// vòng trước.
 	if holdWasReleased {
-		recharged, errRecharge := rechargeAfterRelease(db, requestID, key.ID, rec, out.CostMicro, now)
+		recharged, errRecharge := rechargeAfterRelease(db, held, requestID, key.ID, rec, out.CostMicro, now)
 		if errRecharge != nil {
 			log.Printf("[mkp] tru lai sau khi hold bi hoan: %v", errRecharge)
 		} else if len(recharged.Charged) > 0 {
@@ -300,7 +414,8 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 			// opted in; otherwise the excess is unbilled and logged loudly — the
 			// admission gate is what should have stopped this request.
 			if key.OverflowToWallet {
-				if errWallet := debitWallet(db, key, uncovered, requestID, attemptNo); errWallet != nil {
+				if errWallet := debitWallet(db, key, uncovered, requestID, attemptNo,
+					target.refID); errWallet != nil {
 					log.Printf("[mkp] overflow wallet debit: %v", errWallet)
 				} else {
 					out.Source = SourceWallet
@@ -348,6 +463,8 @@ func Charge(db *store.DB, rec UsageRecord) (ChargeResult, error) {
 	if errRecord := recordUsage(db, key, rec, recordInput{
 		cost: out.CostMicro, source: out.Source, billed: billed,
 		requestID: requestID, attemptNo: attemptNo, packageID: packageID,
+		refID: target.refID, notAttempt: target.known,
+		priceSnapshot: priceSnapshotJSON, origin: origin, revision: revision, multiplierSnapshot: multiplierSnapshotJSON,
 	}); errRecord != nil {
 		log.Printf("[mkp] record usage: %v", errRecord)
 	}
@@ -367,13 +484,14 @@ func holdGroupID(db *store.DB, held heldReservation, hasHold bool) string {
 // chargeWallet handles the case where admission reserved from the wallet: the
 // hold is in micro-credit, so the settle compares against cost, not units.
 func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReservation,
-	out ChargeResult, now int64) (ChargeResult, error) {
+	out ChargeResult, now int64, target chargeTarget) (ChargeResult, error) {
 	settled, errSettle := SettleHold(db, out.RequestID, key.ID, out.CostMicro, now)
 	if errSettle != nil {
 		return out, errSettle
 	}
 	if extra := out.CostMicro - settled.Applied; extra > 0 {
-		if errDebit := debitWallet(db, key, extra, out.RequestID, out.AttemptNo); errDebit != nil {
+		if errDebit := debitWallet(db, key, extra, out.RequestID, out.AttemptNo,
+			target.refID); errDebit != nil {
 			log.Printf("[mkp] wallet extra debit: %v", errDebit)
 		}
 	}
@@ -382,6 +500,7 @@ func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReserva
 	if errRecord := recordUsage(db, key, rec, recordInput{
 		cost: out.CostMicro, source: SourceWallet, billed: 1,
 		requestID: out.RequestID, attemptNo: out.AttemptNo,
+		refID: target.refID, notAttempt: target.known,
 	}); errRecord != nil {
 		log.Printf("[mkp] record wallet usage: %v", errRecord)
 	}
@@ -390,7 +509,12 @@ func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReserva
 
 // debitWallet takes micro-credit from the owner using a deterministic ref_id, so
 // a replayed usage record cannot debit twice.
-func debitWallet(db *store.DB, key store.Key, amount int64, requestID string, attemptNo int) error {
+//
+// refID rỗng thì suy ra từ (requestID, attemptNo). Đường tự đếm truyền khoá riêng
+// của nó (EstimateRefID) để dòng sổ ví nói đúng lượt thu nào đã trừ — không đội
+// khoá của một lượt gọi upstream mà nó không thuộc về.
+func debitWallet(db *store.DB, key store.Key, amount int64, requestID string,
+	attemptNo int, refID string) error {
 	if amount <= 0 {
 		return nil
 	}
@@ -402,7 +526,9 @@ func debitWallet(db *store.DB, key store.Key, amount int64, requestID string, at
 		return fmt.Errorf("insufficient wallet for %s: need %d, have %d",
 			user.ID, amount, user.Balance)
 	}
-	refID := UsageRefID(requestID, attemptNo)
+	if refID == "" {
+		refID = UsageRefID(requestID, attemptNo)
+	}
 	if _, errAdjust := db.Users().AdjustBalance(user.ID, -amount, store.ReasonUsage,
 		refID, "system", key.ID); errAdjust != nil {
 		return fmt.Errorf("debit wallet: %w", errAdjust)
@@ -561,6 +687,34 @@ type recordInput struct {
 	requestID string
 	attemptNo int
 	packageID string
+	// notAttempt: hàng usage này KHÔNG thuộc một lượt gọi upstream nào, nên nó ghi
+	// attempt_no = 0 thay vì bị attemptOrOne nâng lên 1.
+	//
+	// VÌ SAO PHẢI PHÂN BIỆT: hai vòng dọn ghép usage <-> attempt bằng CẶP
+	// (request_id, attempt_no). RebuildAttemptTotalsFromUsage đặt lại token của
+	// attempt bằng SUM các usage record cùng cặp đó, rồi ReaggregateRequestLogs ghi
+	// từ attempt trở lại hàng — nên một hàng usage của đường TỰ ĐẾM đội attempt_no=1
+	// sẽ chảy vào attempt của lượt gọi thật, và vòng tổng hợp ghi con số suy ra lên
+	// hàng như thể host đã đo. Đúng lớp lỗi "một vòng sửa, một vòng phá".
+	//
+	// attempt_no = 0 an toàn vì nó chưa từng thuộc về một lượt gọi có chủ: Register
+	// đánh số từ 1, và 263/263 hàng attempt_no=0 trên hệ thật đều là hàng orphan
+	// (request_id NULL), nên không cặp nào khớp.
+	notAttempt bool
+	// refID ghi đè khoá chống-trùng khi lời gọi có một khoá riêng. Rỗng thì dùng
+	// UsageRefID(requestID, attemptNo) như cũ.
+	//
+	// Cần cho đường TỰ ĐẾM: hàng đó đã có một usage record của host (0 token,
+	// billed 0) mang đúng ref 'usage:<rid>:<no>', nên ON CONFLICT DO NOTHING sẽ
+	// bỏ IM LẶNG hàng thu tiền thật. Đo trên hệ thật 2026-09-02: 178 hàng thu
+	// 118.740.500 micro nằm ở ref 'usage:orphan:<ms>' không thuộc request nào,
+	// nên cờ billed của chính hàng đó đọc ra 0 — badge "chưa thu được" trên một
+	// request đã thu đủ tiền.
+	refID              string
+	priceSnapshot      string
+	origin             string
+	revision           string
+	multiplierSnapshot string
 }
 
 func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) error {
@@ -568,7 +722,14 @@ func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) e
 	if rec.Failed {
 		status = "failed"
 	}
-	refID := UsageRefID(in.requestID, in.attemptNo)
+	refID := in.refID
+	if refID == "" {
+		refID = UsageRefID(in.requestID, in.attemptNo)
+	}
+	attemptNo := attemptOrOne(in.attemptNo)
+	if in.notAttempt {
+		attemptNo = 0
+	}
 	_, errExec := db.SQL().Exec(`
 		INSERT INTO usage_records (
 			key_id, user_id, provider, model, requested_name, upstream_account,
@@ -576,17 +737,19 @@ func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) e
 			cache_read_tokens, cache_creation_tokens,
 			cost, source, billed, client_request_id, request_id, ref_id,
 			key_package_id, attempt_no, status, failure_status_code,
-			ttft_ms, latency_ms, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ttft_ms, latency_ms, created_at, price_snapshot_json, pricing_origin,
+			pricing_revision, multiplier_snapshot_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(ref_id) DO NOTHING`,
 		key.ID, key.UserID, rec.Provider, rec.Model, rec.Alias, rec.AuthID,
 		rec.Detail.InputTokens, rec.Detail.OutputTokens, rec.Detail.ReasoningTokens,
 		rec.Detail.CachedTokens, rec.Detail.CacheReadTokens, rec.Detail.CacheCreationTokens,
 		in.cost, nullIfEmpty(in.source), in.billed,
 		nullIfEmpty(in.requestID), nullIfEmpty(in.requestID), refID,
-		nullIfEmpty(in.packageID), attemptOrOne(in.attemptNo), status,
+		nullIfEmpty(in.packageID), attemptNo, status,
 		nullInt64(int64(rec.Failure.StatusCode)),
-		nullInt64(nsToMs(rec.TTFT)), nullInt64(nsToMs(rec.Latency)), store.Now())
+		nullInt64(nsToMs(rec.TTFT)), nullInt64(nsToMs(rec.Latency)), store.Now(),
+		nullIfEmpty(in.priceSnapshot), nullIfEmpty(in.origin), nullIfEmpty(in.revision), nullIfEmpty(in.multiplierSnapshot))
 	if errExec != nil {
 		return fmt.Errorf("insert usage_records: %w", errExec)
 	}

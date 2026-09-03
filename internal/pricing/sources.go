@@ -9,6 +9,7 @@ package pricing
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -287,12 +288,49 @@ func familyProvider(name string) string {
 
 // rowComplete: both directions stated. Half a rate is no rate.
 func rowComplete(row store.PricingBase) bool {
-	return row.InputPerMtok != nil && row.OutputPerMtok != nil
+	if row.InputPerMtok == nil || row.OutputPerMtok == nil {
+		return false
+	}
+	for _, p := range []*float64{row.InputPerMtok, row.OutputPerMtok, row.CachedPerMtok, row.CacheCreationPerMtok} {
+		if p != nil && (math.IsNaN(*p) || math.IsInf(*p, 0) || *p < 0) {
+			return false
+		}
+	}
+	return *row.InputPerMtok > 0 && *row.OutputPerMtok > 0
 }
 
-// dedupeRows collapses same-name rows within one source, preferring complete
-// rates, and sorts by model for stable sync output.
+// dedupeRows collapses same-name rows within one source and sorts by model for
+// stable sync output.
+//
+// Thứ tự ưu tiên: hàng ĐỦ HAI CHIỀU trước, rồi hàng của NHÀ PHÁT HÀNH, rồi
+// gặp-trước-thắng.
+//
+// Vế "nhà phát hành" là bản sửa, không phải trang trí. models.dev xếp giá theo
+// khối provider, nên cùng một tên xuất hiện ở khối "anthropic" (giá niêm yết) và
+// ở khối nhà bán lại sau khi normalizeName gỡ tiền tố. Bản trước chỉ có vế
+// "gặp-trước-thắng", mà Go duyệt map theo thứ tự NGẪU NHIÊN — nên cờ publisher
+// của một model rơi vào hàng nào là chuyện của may mắn từng lần chạy.
+//
+// Đo trên pricing_base thật: trong 462 hàng models.dev thuộc các họ do chính nhà
+// phát hành làm ra (claude/gpt/gemini/deepseek/grok), chỉ 9 hàng còn cờ
+// publisher — 453 hàng đã mất. Mất cờ không phải chuyện nhãn: chooseBaseRow chọn
+// hàng theo đúng cờ đó, nên giá đang dùng có thể là báo giá của nhà bán lại thay
+// vì giá niêm yết. Đây cũng là lý do TestParseModelsDev đỏ ngắt quãng (đo được 3
+// lần đỏ trong 40 lần chạy) — cùng một lỗi, chỉ khác chỗ nhìn thấy.
+//
+// 9Router có sẵn luật này trong fetchSource: "a publisher entry replaces a
+// non-publisher one for the same name; otherwise first-seen wins".
 func dedupeRows(rows []store.PricingBase) []store.PricingBase {
+	// betterRow: hàng mới có thay được hàng đang giữ không?
+	betterRow := func(candidate, existing store.PricingBase) bool {
+		if rowComplete(candidate) != rowComplete(existing) {
+			// Nửa giá là không có giá: hàng đủ luôn thắng, kể cả khi hàng đang giữ
+			// là của nhà phát hành — chooseBaseRow bỏ hàng thiếu, giữ nó lại là tự
+			// biến model thành "chưa có giá" ở nguồn này.
+			return rowComplete(candidate)
+		}
+		return candidate.IsPublisher && !existing.IsPublisher
+	}
 	byName := make(map[string]store.PricingBase, len(rows))
 	order := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -300,7 +338,7 @@ func dedupeRows(rows []store.PricingBase) []store.PricingBase {
 			continue
 		}
 		existing, seen := byName[row.Model]
-		if !seen || (rowComplete(row) && !rowComplete(existing)) {
+		if !seen || betterRow(row, existing) {
 			byName[row.Model] = row
 			if !seen {
 				order = append(order, row.Model)

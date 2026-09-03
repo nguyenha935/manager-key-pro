@@ -162,60 +162,16 @@ func mgmtUsageAnalytics(req managementRequest) ([]byte, error) {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errLive.Error()})
 	}
 
-	recent := []map[string]any{}
 	// 20 REQUEST gần nhất TRÊN TOÀN BỘ bảng — nguồn cho "Request mới nhất".
 	//
-	// MỘT HÀNG = MỘT REQUEST, giống hệt trang Log. Bản trước đọc từ
-	// usage_records nên một request có fallback hiện thành NHIỀU hàng rời — cùng
-	// một lượt gọi mà Tổng quan kể khác trang Log, và không bấm được vào đâu để
-	// xem chuỗi lượt gọi.
-	//
-	// KHÔNG lọc theo mốc đang xem: chọn mốc 1 giờ mà lần gọi cuối là hôm qua thì
-	// bảng rỗng, người xem tưởng trang lỗi chứ không hiểu là do mốc.
-	//
-	// attempt_count / attempts_served đọc từ request_attempts để bảng nói được
-	// "request này đã fallback bao nhiêu lượt, mấy lượt sinh token" — và để hàng
-	// nào >1 lượt thì hiện nút mở modal chuỗi lượt gọi.
-	recRows, errRec := app.db.SQL().Query(`
-		SELECT rl.id, COALESCE(rl.request_id, ''),
-			COALESCE(NULLIF(rl.model_served,''), NULLIF(rl.model,''),
-			         NULLIF(rl.model_requested,''), '(không rõ)'),
-			COALESCE(rl.input_tokens,0) + COALESCE(rl.cache_read_tokens,0)
-				+ COALESCE(rl.cache_creation_tokens,0),
-			COALESCE(rl.output_tokens,0),
-			COALESCE(rl.cost,0), COALESCE(rl.outcome,''),
-			COALESCE(rl.created_at,0), COALESCE(rl.upstream_status,0),
-			COALESCE(rl.error_code,''), COALESCE(rl.error_message,''),
-			(SELECT COUNT(*) FROM request_attempts a WHERE a.request_id = rl.request_id),
-			(SELECT COUNT(*) FROM request_attempts a WHERE a.request_id = rl.request_id
-			   AND COALESCE(a.total_tokens,0) > 0),
-			COALESCE(rl.quota_charged,0)
-		FROM request_logs rl
-		WHERE rl.request_id IS NOT NULL AND rl.request_id <> ''
-		ORDER BY rl.id DESC LIMIT 20`)
-	if errRec == nil {
-		for recRows.Next() {
-			var logID, inTok, outTok, cost, createdAt, upstreamStatus int64
-			var attemptCount, attemptsServed, quotaCharged int64
-			var requestID, model, outcome, errCode, errMessage string
-			if errScan := recRows.Scan(&logID, &requestID, &model,
-				&inTok, &outTok, &cost, &outcome, &createdAt, &upstreamStatus,
-				&errCode, &errMessage, &attemptCount, &attemptsServed,
-				&quotaCharged); errScan == nil {
-				recent = append(recent, map[string]any{
-					"id": logID, "request_id": requestID, "model": model,
-					"input_tokens": inTok, "output_tokens": outTok,
-					"cost": cost, "outcome": outcome, "created_at": createdAt,
-					"upstream_status": upstreamStatus,
-					"error_code":      errCode,
-					"error_message":   errMessage,
-					"attempt_count":   attemptCount,
-					"attempts_served": attemptsServed,
-					"quota_charged":   quotaCharged,
-				})
-			}
-		}
-		_ = recRows.Close()
+	// MỘT HÀNG = MỘT REQUEST, cùng HÌNH DẠNG store.LogView mà trang Log và trang
+	// key dùng. Bản trước dựng map[string]any từ SQL thô ngay tại đây, nên Tổng
+	// quan là hình dạng hàng log THỨ BA: nó không có cờ billed nên lấy
+	// quota_charged làm cờ "đã thu", và quota_charged chỉ đếm phần tiêu VƯỢT hold
+	// — 1908/1926 request đã thu tiền đúng vẫn bị dán "chưa thu được".
+	recent, errRecent := app.db.RequestLogs().RecentLogViews(20)
+	if errRecent != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRecent.Error()})
 	}
 
 	rangeOpts := make([]map[string]any, 0, len(analyticsRanges))

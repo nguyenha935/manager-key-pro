@@ -318,8 +318,13 @@ const keyPageState = {
   user_id: 'u1', status: 'active', state: 'Đang dùng', state_tone: 'success',
   plans: fixPlans,
   created_at: 1, last_used_at: 2,
-  logs: [{ID: 7, RequestID: 'req_1', CreatedAt: 3, ModelServed: 'claude-fable-5',
-    InputTokens: 100, OutputTokens: 50, Cost: 12345, LatencyMs: 812, Outcome: 'ok'}],
+  // /keys/state trả store.LogView — snake_case, ĐÚNG hình dạng logRow đọc. Fixture
+  // này từng viết PascalCase vì endpoint trả store.RequestLog trần, và trang phải
+  // dịch 16 field bằng tay; `billed` là field khối dịch đó gọi sai tên nên nhãn
+  // "chưa thu được" chưa bao giờ hiện.
+  logs: [{id: 7, request_id: 'req_1', created_at: 3, model: 'claude-fable-5',
+    input_tokens: 100, output_tokens: 50, cost: 12345, latency_ms: 812,
+    outcome: 'succeeded', billed: false}],
   quota_history: [{action: 'package_removed', actor: 'admin', created_at: 4}],
   audit: [{action: 'key.create', actor: 'admin', detail: '{}', created_at: 5}],
 };
@@ -412,8 +417,8 @@ const keyPageState = {
   };
   try {
     const html = await renderDashboard();
-    for (const needle of ['token đã phục vụ', 'ua-host', 'rr-tbody', 'Request mới nhất',
-                          'Tổng hợp mọi loại hạn mức đã dùng']) {
+    for (const needle of ['token thành công', 'ua-host', 'rr-tbody', 'Request gần nhất',
+                          'Hạn mức đã dùng']) {
       if (!html.includes(needle)) throw new Error('dashboard missing ' + JSON.stringify(needle));
     }
     if (html.includes('Tổng nạp ví')) throw new Error('hero still shows Tổng nạp ví');
@@ -423,8 +428,13 @@ const keyPageState = {
     // nạp/trừ bốn lần, nên đọc xong không biết chúng là một chuyện hay ba chuyện.
     const countOf = (needle) => html.split(needle).length - 1;
     // '10' là total_requests trong fixture: chỉ được xuất hiện ở dòng meta bên
-    // trái (kèm 'request có token') và trong hint của ô "Đã thu được".
-    if (countOf('request có token') !== 1) throw new Error('số request phục vụ hiện nhiều lần');
+    // trái (kèm 'req thành công') và trong hint của ô "Đã thu được".
+    if (countOf('req thành công') !== 1) throw new Error('số request phục vụ hiện nhiều lần');
+    // Dòng meta phải nói CÙNG MỘT ĐƠN VỊ ĐO ở cả hai số: 'req' cho cả thành công
+    // và lỗi. Bản trước ghép 'request có token' với 'lượt lỗi' — hai đơn vị, và
+    // số lỗi lấy từ usage_records nên nó đếm LƯỢT GỌI (4061) chứ không đếm
+    // request (1859).
+    if (html.includes('lượt lỗi')) throw new Error('dòng meta vẫn dùng đơn vị "lượt" cho số lỗi');
     // Cặp nạp/trừ chỉ nằm ở hero-split, không lặp ở meta hay KPI.
     if (countOf('9,00 cr') > 2) throw new Error('số đã nạp lặp quá nhiều: ' + countOf('9,00 cr'));
 
@@ -433,12 +443,12 @@ const keyPageState = {
     // Ô "Request lỗ" đã thay bằng "Token qua cache" — con số CẦN nhìn hằng ngày.
     // Số tiền lỗ KHÔNG mất: nó nằm ở thanh tỉ lệ của hero ("Chưa thu").
     if (html.includes('>Request lỗ<')) throw new Error('ô Request lỗ còn sót');
-    if (!html.includes('Token qua cache')) throw new Error('không có ô Token qua cache');
+    if (!html.includes('Token từ cache')) throw new Error('không có ô Token từ cache');
     if (!html.includes('11.928.660')) throw new Error('ô Token qua cache thiếu giá trị từ fixture');
     // Số lỗ vẫn phải thấy ở hero: nhãn Chưa thu + số tiền.
     if (!html.includes('Chưa thu')) throw new Error('hero mất phần Chưa thu (số lỗ)');
     if (!html.includes('0,60 cr')) throw new Error('số tiền chưa thu không hiện ở hero');
-    checks.push('ô KPI là Token qua cache; số lỗ nằm ở hero');
+    checks.push('ô KPI là Token từ cache; số lỗ nằm ở hero');
 
     // Khối phân tích: vẽ được từ payload thật của /usage/analytics.
     const uaHtml = uaBody(answer('/usage/analytics'));
@@ -694,14 +704,14 @@ const keyPageState = {
     throw new Error('khoảng rỗng không nói là có dữ liệu ngoài khoảng: ' + html.slice(0, 400));
   }
   if (!html.includes('chọn mốc rộng hơn')) throw new Error('không chỉ đường cho người xem');
-  if (html.includes('Chưa có request nào đi qua hệ thống')) {
+  if (html.includes('Chưa có request nào.')) {
     throw new Error('có dữ liệu mà lại báo chưa có request nào');
   }
   if (/undefined|NaN/.test(html)) throw new Error('uaEmptyText render undefined/NaN');
 
   // DB trắng thật thì phải nói đúng là chưa có gì.
   const trulyEmpty = Object.assign({}, emptyInRange, {all_time: 0, latest_at: 0});
-  if (!uaBody(trulyEmpty).includes('Chưa có request nào đi qua hệ thống')) {
+  if (!uaBody(trulyEmpty).includes('Chưa có request nào.')) {
     throw new Error('DB trắng mà không báo chưa có request nào');
   }
   checks.push('khoảng rỗng phân biệt "chưa có gì" với "có nhưng ngoài mốc"');
@@ -751,25 +761,26 @@ const keyPageState = {
   }
   checks.push('mỗi mã lỗi có nhãn và giải thích riêng (' + codes.length + ' mã)');
 
-  // 0 token KHÔNG được hiện "Thành công" — lỗi Cậu bắt được.
-  const zero = logOutcomeBadge({outcome: 'succeeded', error_code: 'no_tokens'});
+  // 0 token KHÔNG được hiện "Thành công" — lỗi Cậu bắt được. Ô của BẢNG là
+  // logResultCell (một badge); logOutcomeBadge chỉ dùng ở modal, chỗ có cột riêng.
+  const zero = logResultCell({outcome: 'succeeded', error_code: 'no_tokens'});
   if (zero.includes('Thành công')) throw new Error('0/0 token vẫn báo Thành công');
   if (!zero.includes('Không token')) throw new Error('không nói rõ là không có token: ' + zero);
   // Thành công thật thì vẫn phải là Thành công.
-  if (!logOutcomeBadge({outcome: 'succeeded'}).includes('Thành công')) {
+  if (!logResultCell({outcome: 'succeeded'}).includes('Thành công')) {
     throw new Error('lượt thành công thật bị đổi nhãn');
   }
   checks.push('0 token không còn được tính là thành công');
 
-  // Badge của hai lỗi khác nhau phải khác nhau, và mang tooltip giải thích.
-  const cooldown = logOutcomeBadge({outcome: 'failed', error_code: 'model_cooldown',
+  // Ô của hai lỗi khác nhau phải khác nhau, và mang tooltip giải thích.
+  const cooldown = logResultCell({outcome: 'failed', error_code: 'model_cooldown',
     error_message: 'All credentials for model claude-opus-5 are cooling down'});
-  const credit = logOutcomeBadge({outcome: 'failed', error_code: 'upstream_credit',
+  const credit = logResultCell({outcome: 'failed', error_code: 'upstream_credit',
     error_message: 'API key credit exhausted'});
   if (cooldown === credit) throw new Error('hai lỗi khác nhau ra badge giống nhau');
   if (!cooldown.includes('title=')) throw new Error('badge không có tooltip giải thích');
   // Client ngắt không được hiện như lỗi upstream.
-  const canceled = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled'});
+  const canceled = logResultCell({outcome: 'canceled', error_code: 'client_canceled'});
   if (canceled.includes('Thất bại')) throw new Error('client ngắt bị hiện là Thất bại');
   checks.push('badge phân biệt được từng nguyên nhân, client ngắt không phải lỗi');
 
@@ -826,7 +837,7 @@ const keyPageState = {
     client_canceled: {count: 6, latest_at: old},
     hold_released: {count: 33, latest_at: old},
   }, 39);
-  if (!stale.startsWith('đã ngừng xảy ra')) throw new Error('không đánh dấu đã ngừng: ' + stale);
+  if (!stale.startsWith('đã ngừng')) throw new Error('không đánh dấu đã ngừng: ' + stale);
   // Nguyên nhân LỚN NHẤT được nêu, không phải cái đầu tiên trong object.
   if (!stale.includes('hạn mức đã hoàn')) throw new Error('không nêu nguyên nhân lớn nhất: ' + stale);
 
@@ -1141,14 +1152,17 @@ const keyPageState = {
     const overlays = [];
     const savedAppend = global.document.body.appendChild;
     global.document.body.appendChild = (ov) => { overlays.push(ov); };
+    // MỘT lối viết: snake_case. Fixture này từng là PascalCase vì /logs/attempts trả
+    // struct không có json tag, nên modal phải mang helper đọc cả hai lối viết —
+    // và một tên Pascal viết sai biến thành ô trống im lặng.
     global.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve({
-      log: {ID: 11, RequestID: 'req-att', KeyMasked: 'sk***1234',
-        ModelServed: 'claude-fable-5', InputTokens: 5, OutputTokens: 5,
-        Cost: 100, Outcome: 'succeeded', UpstreamAccount: CRED_ID},
-      attempts: [{AttemptNo: 1, Outcome: 'succeeded', UpstreamAccount: CRED_ID,
-        Model: 'claude-fable-5', InputTokens: 5, OutputTokens: 5, Cost: 100,
-        DurationMs: 900, CredentialTail: 'FA',
-        BaseURL: 'https://api.apiforcode.com'}],
+      log: {id: 11, request_id: 'req-att', key_masked: 'sk***1234',
+        model: 'claude-fable-5', input_tokens: 5, output_tokens: 5,
+        cost: 100, outcome: 'succeeded', billed: true, upstream_account: CRED_ID},
+      attempts: [{attempt_no: 1, outcome: 'succeeded', upstream_account: CRED_ID,
+        model: 'claude-fable-5', input_tokens: 5, output_tokens: 5, cost: 100,
+        duration_ms: 900, credential_tail: 'FA',
+        base_url: 'https://api.apiforcode.com'}],
       trace_group: [], attempts_are_partial: false,
     })});
     try {
@@ -1268,26 +1282,66 @@ const keyPageState = {
     } finally { global.fetch = savedUa; }
   }
 
-  /* ===== Q46: ô KPI vận hành + badge canceled không lặp ================== */
+  /* ===== Q46/Q51: ô Kết quả của BẢNG là MỘT badge, không bao giờ hai ======
+   *
+   * Chuẩn Cậu đặt: thành công thì KHÔNG mã lỗi và KHÔNG mã HTTP (200 thì khỏi
+   * nói); thất bại thì hiện MÃ, không hiện thêm chữ "Thất bại". Chỉ modal chi
+   * tiết — chỗ duy nhất có hai cột riêng — mới hiện đủ cả hai.
+   *
+   * badgeSaysItAll đã bỏ: nó là danh sách mã mà badge "đã nói trọn", và danh
+   * sách đó không bao giờ đủ (thiếu upstream_failing, upstream_gateway_error,
+   * model_cooldown…) nên đúng những hàng thường gặp nhất hiện hai lần cùng một
+   * chuyện. Ô một badge thì không còn gì phải đoán. */
   {
-    // Badge canceled: MỘT dòng, KHÔNG in kèm chuỗi mã, và ô Kết quả không thêm
-    // errorCell nữa (trước đây thành 3 dòng nói cùng một điều).
-    const badge = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled',
+    // 1. THÀNH CÔNG: một badge, không mã, không HTTP.
+    const okCell = logResultCell({outcome: 'succeeded', upstream_status: 200});
+    if ((okCell.match(/<span class="badge/g) || []).length !== 1) {
+      throw new Error('ô thành công nhiều hơn một badge: ' + okCell);
+    }
+    if (/200/.test(okCell)) throw new Error('thành công vẫn in HTTP 200: ' + okCell);
+    if (/http-chip/.test(okCell)) throw new Error('thành công vẫn mang ô HTTP: ' + okCell);
+
+    // 2. THẤT BẠI: badge mang TÊN NGUYÊN NHÂN, không kèm chữ "Thất bại".
+    const failCell = logResultCell({outcome: 'failed', error_code: 'upstream_gateway_error',
+      error_message: 'pix4k.com | 502: Bad gateway', upstream_status: 502});
+    if (failCell.includes('Thất bại')) {
+      throw new Error('ô lỗi vẫn in thêm chữ "Thất bại" cạnh mã: ' + failCell);
+    }
+    if (!failCell.includes('Gateway lỗi')) {
+      throw new Error('ô lỗi không nói tên nguyên nhân: ' + failCell);
+    }
+    if ((failCell.match(/<span class="badge/g) || []).length !== 1) {
+      throw new Error('ô lỗi nhiều hơn một badge: ' + failCell);
+    }
+    // Mã HTTP lỗi vẫn phải còn — nó là con số admin cần.
+    if (!failCell.includes('502')) throw new Error('mất mã HTTP 502: ' + failCell);
+    if (!failCell.includes('title=')) throw new Error('ô lỗi mất câu giải thích ở tooltip');
+
+    // 3. Client ngắt: MỘT badge, mang cả nhãn đọc được lẫn MÃ tra cứu được.
+    //
+    // Vòng trước ô này cố tình bỏ mã kỹ thuật, và đó là sai: mã mới là thứ tra
+    // được và lọc được (bộ lọc error_code của trang Log nhận đúng chuỗi này), nên
+    // bỏ nó đi là "log mất mã lỗi". Quy tắc đúng: THÀNH CÔNG không mã, THẤT
+    // BẠI/NGẮT hiện mã — và không kèm thêm chữ chung như "Thất bại".
+    const cxCell = logResultCell({outcome: 'canceled', error_code: 'client_canceled',
       error_message: 'context canceled'});
-    if ((badge.match(/<span/g) || []).length !== 1) {
-      throw new Error('badge canceled nhiều hơn một dòng: ' + badge);
+    if ((cxCell.match(/<span class="badge/g) || []).length !== 1) {
+      throw new Error('ô client ngắt nhiều hơn một badge: ' + cxCell);
     }
-    if (badge.includes('client_canceled')) {
-      throw new Error('badge còn in chuỗi mã, sẽ lặp với ô mã lỗi: ' + badge);
+    if (!cxCell.includes('client_canceled')) {
+      throw new Error('ô mất MÃ lỗi (thứ tra cứu/lọc được): ' + cxCell);
     }
-    if (!badgeSaysItAll({error_code: 'client_canceled'})) {
-      throw new Error('client_canceled phải được coi là badge đã nói trọn');
+    if (!cxCell.includes('Ngắt sớm')) throw new Error('ô không nói ngắt sớm: ' + cxCell);
+    if (cxCell.includes('>Thất bại<')) {
+      throw new Error('ô vừa hiện mã vừa hiện chữ chung "Thất bại": ' + cxCell);
     }
-    // Còn mã HTTP đáng nói thì vẫn cho errorCell hiện.
-    if (badgeSaysItAll({error_code: 'client_canceled', upstream_status: 502})) {
-      throw new Error('502 vẫn phải hiện mã lỗi bên cạnh badge');
+
+    // 4. badgeSaysItAll phải KHÔNG còn tồn tại: nó là cơ chế đoán đã bỏ.
+    if (typeof badgeSaysItAll !== 'undefined') {
+      throw new Error('badgeSaysItAll vẫn còn — ô Kết quả lại in hai thứ');
     }
-    checks.push('badge "Client ngắt" một dòng, không lặp mã lỗi');
+    checks.push('ô Kết quả bảng log: một badge — thành công không HTTP, thất bại '
+      + 'chỉ mã, không chữ "Thất bại"');
   }
   {
     // Trang tổng quan: hai ô KPI vô nghĩa đã thay bằng chỉ số vận hành.
@@ -1314,13 +1368,13 @@ const keyPageState = {
     };
     try {
       const hd = await renderDashboard();
-      for (const needle of ['Credential sẵn sàng', '2 / 4', 'Chưa thu được']) {
+      for (const needle of ['Credential sẵn sàng', '2 / 4', 'Chưa thu']) {
         if (!hd.includes(needle)) throw new Error('trang tổng quan thiếu ' + JSON.stringify(needle));
       }
       for (const gone of ['User chờ duyệt', 'Model tính giá 0']) {
         if (hd.includes(gone)) throw new Error('ô KPI vô nghĩa vẫn còn: ' + gone);
       }
-      checks.push('trang tổng quan: ô Credential sẵn sàng + Chưa thu được thay hai ô cũ');
+      checks.push('trang tổng quan: ô Credential sẵn sàng + Chưa thu thay hai ô cũ');
     } finally { global.fetch = savedD; }
   }
 
@@ -1361,21 +1415,26 @@ const keyPageState = {
   /* ===== Q48: client ngắt SAU khi đã phục vụ không được đọc như mất trắng == */
   {
     // Ngắt khi CHƯA có gì: nhãn nói rõ "sớm", tone trung tính.
-    const early = logOutcomeBadge({outcome: 'canceled', error_code: 'client_canceled'});
-    if (!early.includes('Client ngắt sớm')) {
+    const early = logResultCell({outcome: 'canceled', error_code: 'client_canceled'});
+    if (!early.includes('Ngắt sớm')) {
       throw new Error('ngắt-khi-chưa-có-gì phải nói rõ là sớm: ' + early);
     }
-    // Ngắt SAU khi đã nhận kết quả: phải đọc ra là ĐÃ PHỤC VỤ, không phải lỗi.
-    const served = logOutcomeBadge({outcome: 'canceled',
+    if (/badge-error/.test(early)) throw new Error('client ngắt bị tô như lỗi: ' + early);
+    // Ngắt SAU khi đã nhận kết quả: ClassifyFinal cho outcome 'succeeded' (token
+    // đã sinh, tiền đã thu), nên ô phải đọc ra là ĐÃ PHỤC VỤ — badge XANH.
+    const served = logResultCell({outcome: 'succeeded',
       error_code: 'client_canceled_after_serve'});
     if (!served.includes('Đã phục vụ')) {
       throw new Error('ngắt-sau-khi-phục-vụ phải nói đã phục vụ: ' + served);
     }
+    if (!served.includes('badge-success')) {
+      throw new Error('lượt đã phục vụ không được tô xanh: ' + served);
+    }
     if (served.includes('ngắt')) {
       throw new Error('badge vẫn đọc như mất trắng: ' + served);
     }
-    if ((served.match(/<span/g) || []).length > 2) {
-      throw new Error('badge nhiều hơn một dòng: ' + served);
+    if ((served.match(/<span class="badge/g) || []).length !== 1) {
+      throw new Error('ô nhiều hơn một badge: ' + served);
     }
     // Câu giải thích phải nêu token/tiền đã ghi.
     const why = errorCodeWhy('client_canceled_after_serve', '');
@@ -1413,17 +1472,24 @@ const keyPageState = {
       throw new Error('bảng Tổng quan vẽ ' + trCount + ' hàng cho 2 request '
         + '(phải gộp theo request, không phải theo lượt gọi)');
     }
-    // 2. Dùng CHUẨN CHUNG với trang Log: badge của logOutcomeBadge, không phải
-    //    chuỗi 'ok' tự vẽ.
+    // 2. Dùng CHUẨN CHUNG với trang Log: ô Kết quả vẽ bằng CHÍNH logResultCell,
+    //    không phải chuỗi 'ok' tự vẽ.
     if (html.includes('>ok<')) {
-      throw new Error('vẫn dùng nhãn "ok" tự vẽ thay vì logOutcomeBadge');
+      throw new Error('vẫn dùng nhãn "ok" tự vẽ thay vì chuẩn chung');
     }
     if (!html.includes('Thành công')) {
       throw new Error('request đã phục vụ không hiện badge Thành công của chuẩn chung');
     }
-    // 3. Request lỗi phải nói ĐÚNG lỗi upstream, không nuốt thành đỏ chung.
-    if (!html.includes('Thất bại')) {
-      throw new Error('request lỗi không hiện badge Thất bại');
+    if (/http-chip">200/.test(html)) {
+      throw new Error('hàng thành công vẫn in HTTP 200 cạnh badge xanh');
+    }
+    // 3. Request lỗi nói ĐÚNG TÊN nguyên nhân, KHÔNG kèm chữ "Thất bại" — chuẩn
+    //    Cậu đặt: thất bại thì hiện mã, chữ "Thất bại" là thừa.
+    if (!html.includes('Gateway lỗi')) {
+      throw new Error('request lỗi không nói tên nguyên nhân upstream');
+    }
+    if (html.includes('Thất bại')) {
+      throw new Error('ô lỗi vẫn in thêm chữ "Thất bại" cạnh mã');
     }
     if (!html.includes('502')) {
       throw new Error('mất mã HTTP 502 của upstream trên bảng Tổng quan');
@@ -1457,6 +1523,338 @@ const keyPageState = {
     }
     checks.push('Tổng quan: một hàng một request, chuẩn chung với trang Log, '
       + 'bấm mở chuỗi lượt gọi');
+  }
+
+  /* ===== Q51: "chưa thu được" ở ĐÚNG Ô, đọc ĐÚNG NGUỒN ==================
+   *
+   * Ba lỗi Cậu bắt, khoá cả ba:
+   *   - câu đó từng nằm DƯỚI TÊN MODEL, chỗ không ai hiểu nó nói về cái gì;
+   *   - nó đọc quota_charged, thứ chỉ đếm phần tiêu VƯỢT hold, nên 1908/1926
+   *     request đã thu tiền đúng vẫn bị dán nhãn;
+   *   - ô Kết quả của bảng Tổng quan không có lớp nào xếp dọc, nên badge + nút
+   *     "N lượt gọi" nối thành một hàng chữ dính sát nhau.
+   */
+  {
+    const tbody = makeEl('tbody', 'rr-tbody');
+    // Đã phục vụ VÀ đã thu: không câu nào cả, dù quota_charged = 0 (bình thường —
+    // tiền nằm trong hold, quota_charged chỉ đếm phần VƯỢT hold).
+    renderRecentRows([{id: 1, request_id: 'r-ok', model: 'claude-opus-5',
+      input_tokens: 500, output_tokens: 200, cost: 900, outcome: 'succeeded',
+      created_at: 1787000000000, billed: true, quota_charged: 0,
+      attempt_count: 1, attempts_served: 1}]);
+    if (tbody.innerHTML.includes('chưa thu được')) {
+      throw new Error('hàng ĐÃ THU vẫn bị dán "chưa thu được" (đang đọc quota_charged?)');
+    }
+    // Đã phục vụ mà CHƯA thu: câu hiện, và hiện ở Ô CHI PHÍ — cạnh con số tiền.
+    renderRecentRows([{id: 2, request_id: 'r-unb', model: 'claude-opus-5',
+      input_tokens: 500, output_tokens: 200, cost: 900, outcome: 'succeeded',
+      created_at: 1787000000000, billed: false, quota_charged: 0,
+      attempt_count: 1, attempts_served: 1}]);
+    const unb = tbody.innerHTML;
+    if (!unb.includes('chưa thu được')) {
+      throw new Error('hàng chưa thu được không có nhãn nào');
+    }
+    // Ô model KHÔNG được chứa câu đó nữa: cắt từ đầu <td> model tới hết ô đó.
+    const modelCell = (unb.match(/<td style="max-width:150px">[\s\S]*?<\/td>/) || [''])[0];
+    if (modelCell.includes('chưa thu được')) {
+      throw new Error('"chưa thu được" vẫn nằm dưới tên model: ' + modelCell);
+    }
+    // Nó phải nằm trong ô CHI PHÍ (ô có fmtMicro — chuỗi " cr").
+    const costCell = (unb.match(/<td class="mono" style="white-space:nowrap;text-align:right">[\s\S]*?<\/td>/) || [''])[0];
+    if (!costCell.includes('chưa thu được')) {
+      throw new Error('"chưa thu được" không nằm cạnh con số tiền: ' + costCell);
+    }
+    // 0 token thì KHÔNG có gì để thu — đừng nói "chưa thu được".
+    renderRecentRows([{id: 3, request_id: 'r-zero', model: 'm',
+      input_tokens: 0, output_tokens: 0, cost: 0, outcome: 'failed',
+      created_at: 1787000000000, billed: false, error_code: 'upstream_failing',
+      attempt_count: 1, attempts_served: 0}]);
+    if (tbody.innerHTML.includes('chưa thu được')) {
+      throw new Error('hàng 0 token bị dán "chưa thu được" — không có gì để thu');
+    }
+    checks.push('"chưa thu được" nằm ở ô Chi phí, đọc cờ billed, không dán lên '
+      + 'hàng đã thu hay hàng 0 token');
+  }
+  {
+    // Ô Kết quả phải có lớp XẾP DỌC ở CẢ HAI bảng. Không có nó thì badge, mã lỗi
+    // và nút "N lượt gọi" nối thành một hàng chữ dính sát nhau — lỗi Cậu bắt ở
+    // bảng Tổng quan.
+    const css = PAGE_CSS || '';
+    if (!/\.result-cell\{[^}]*flex-direction:column/.test(css)) {
+      throw new Error('.result-cell không xếp dọc — các phần sẽ dính vào nhau');
+    }
+    if (!/\.result-cell\{[^}]*gap:/.test(css)) {
+      throw new Error('.result-cell không có khoảng cách giữa các phần');
+    }
+    const tbody = makeEl('tbody', 'rr-tbody');
+    renderRecentRows([{id: 4, request_id: 'r-multi', model: 'm',
+      input_tokens: 1, output_tokens: 1, cost: 5, outcome: 'succeeded',
+      created_at: 1787000000000, billed: true,
+      attempt_count: 3, attempts_served: 2}]);
+    if (!tbody.innerHTML.includes('<div class="result-cell">')) {
+      throw new Error('ô Kết quả của bảng Tổng quan không có khối xếp dọc');
+    }
+    const rowHTML = logRow({id: 5, request_id: 'r-log', created_at: 1787000000000,
+      model: 'm', input_tokens: 1, output_tokens: 1, cost: 5, outcome: 'failed',
+      error_code: 'upstream_failing', upstream_status: 500, billed: false},
+      [{attempt_no: 1}, {attempt_no: 2}], {});
+    if (!rowHTML.includes('<div class="result-cell">')) {
+      throw new Error('ô Kết quả của bảng Log không có khối xếp dọc');
+    }
+    checks.push('ô Kết quả xếp dọc ở cả bảng Log và bảng Tổng quan');
+  }
+
+  // ===== Q52: token vào cứu được, entity của host, model có bậc lùi =====
+  {
+    // Cột "In" phải CỘNG recovered_input_tokens. Không cộng thì 330 hàng đã cứu
+    // được vẫn hiện "0" đúng như trước khi sửa — tức phép cứu vô hình.
+    if (totalInTokens({input_tokens: 0, cache_read_tokens: 0,
+        cache_creation_tokens: 0, recovered_input_tokens: 197692}) !== 197692) {
+      throw new Error('cột In không cộng token vào cứu được');
+    }
+    // QUY ƯỚC CACHE ĐỌC TỪ total_tokens, không từ độ lớn con số.
+    //
+    // Hai hàng dưới đây là hai HÌNH DẠNG khác nhau, và không phép so số nào
+    // phân biệt đúng cả hai: đo trên DB thật 2026-09-01, 2.281/2.307 hàng
+    // claude:apikey có input > cache CHỈ VÌ prompt lớn hơn phần cache, nên phép
+    // so `input < cache` kết luận sai "đã gồm" và bỏ mất 254.371.691 token; 14
+    // hàng CÙNG nhà cung cấp có input=2 / cache=748.437 lại kết luận ngược.
+    //
+    // Hình dạng Anthropic Messages: cache TÁCH RỜI, CPA cho total = 10+900+90.
+    if (totalInTokens({input_tokens: 10, cache_read_tokens: 900,
+        cache_creation_tokens: 90, recovered_input_tokens: 0,
+        total_tokens: 1000, output_tokens: 0}) !== 1000) {
+      throw new Error('cột In tính sai khi cache tách rời input');
+    }
+    // Hình dạng OpenAI: cache là TẬP CON của input, CPA cho total = input. Hàng
+    // 59568 đo được input 1.198.022 với cache_read 1.197.991 phải hiện
+    // 1.198.022, không phải 2.396.013.
+    if (totalInTokens({input_tokens: 1198022, cache_read_tokens: 1197991,
+        cache_creation_tokens: 0, recovered_input_tokens: 0,
+        total_tokens: 1198022, output_tokens: 0}) !== 1198022) {
+      throw new Error('cột In gấp đôi khi cache đã gồm trong input');
+    }
+    // Không có total_tokens: cộng trơn. Bỏ cache là chắc chắn mất token của
+    // khách; cộng chỉ sai khi cache là tập con — chọn phía không làm mất số.
+    if (totalInTokens({input_tokens: 10, cache_read_tokens: 900,
+        cache_creation_tokens: 90, recovered_input_tokens: 0}) !== 1000) {
+      throw new Error('không có total_tokens thì cột In phải cộng trơn');
+    }
+    const row = logRow({id: 9, request_id: 'r-rec', created_at: 1787000000000,
+      model: 'm', input_tokens: 0, output_tokens: 838, recovered_input_tokens: 265678,
+      cost: 5, outcome: 'succeeded', billed: true}, [], {});
+    if (!row.includes('265.678')) throw new Error('hàng log không hiện token vào đã cứu');
+    if (/>0 \/ 838</.test(row)) throw new Error('hàng log vẫn báo 0 / 838');
+    checks.push('token vào cứu được vào đúng cột In (bảng Log + hàm tổng)');
+
+    // Host escape mọi chuỗi trong JSON quản trị (htmlsanitize.JSONBodyIfLikely),
+    // nên chuỗi tới trang này mang &#34; &#39;. Phải gỡ ĐÚNG MỘT LỚP.
+    if (unescapeFromHost('{&#34;a&#34;:1}') !== '{"a":1}') {
+      throw new Error('không gỡ được &#34; của host');
+    }
+    if (unescapeFromHost('provider&#39;s policy') !== "provider's policy") {
+      throw new Error('không gỡ được &#39; của host');
+    }
+    // &amp; gỡ CUỐI: '&amp;lt;' ban đầu là '&lt;', không được thành '<'.
+    if (unescapeFromHost('&amp;lt;') !== '&lt;') {
+      throw new Error('gỡ &amp; sai thứ tự, tạo ký tự chưa từng có trong dữ liệu gốc');
+    }
+    // escFromHost gỡ rồi escape LẠI: ký tự hiện đúng mà không mở đường cho HTML lạ.
+    if (escFromHost('&#34;x&#34;') !== '&quot;x&quot;') {
+      throw new Error('escFromHost không escape lại sau khi gỡ');
+    }
+    if (escFromHost('&lt;script&gt;') !== '&lt;script&gt;') {
+      throw new Error('escFromHost để lọt thẻ script');
+    }
+    checks.push('gỡ đúng một lớp entity do host escape, rồi escape lại cho HTML');
+
+    // Nội dung request/phản hồi phải đọc được: JSON in đẹp, SSE in đẹp từng khung.
+    const pretty = prettyBody('{&#34;messages&#34;:[{&#34;content&#34;:&#34;hi&#34;}]}');
+    if (!pretty.includes('\n') || !pretty.includes('"messages"')) {
+      throw new Error('prettyBody không in đẹp JSON đã bị host escape: ' + pretty);
+    }
+    if (pretty.includes('&#34;')) throw new Error('prettyBody còn để lại entity thô');
+    const sse = prettyBody('data: {&#34;type&#34;:&#34;message_start&#34;}\ndata: [DONE]');
+    if (!sse.includes('"type"')) throw new Error('prettyBody không xử lý khung SSE: ' + sse);
+    // Không parse được thì trả nguyên văn, KHÔNG mất dữ liệu.
+    if (prettyBody('khong phai json') !== 'khong phai json') {
+      throw new Error('prettyBody làm mất nội dung không phải JSON');
+    }
+    if (prettyBody('') !== '—') throw new Error('prettyBody rỗng phải trả dấu gạch');
+    checks.push('nội dung request/phản hồi được in đẹp và gỡ entity trước khi hiện');
+
+    // errorCodeWhy: câu của hệ thống và câu GỐC của upstream phải phân biệt được.
+    const why = errorCodeWhy('upstream_other', 'The request was rejected by policy.');
+    if (!why.includes('Upstream báo:')) {
+      throw new Error('không gắn nhãn nguồn cho câu gốc của upstream: ' + why);
+    }
+    // Không có câu gốc thì không sinh nhãn rỗng.
+    if (errorCodeWhy('upstream_other', '').includes('Upstream báo:')) {
+      throw new Error('gắn nhãn "Upstream báo" khi không có câu gốc nào');
+    }
+    // Trùng nhau thì nói một lần, không in hai lần cùng một câu.
+    const meta = ERROR_CODES.upstream_other;
+    if (errorCodeWhy('upstream_other', meta.why) !== meta.why) {
+      throw new Error('in hai lần cùng một câu khi tóm tắt trùng giải thích');
+    }
+    checks.push('câu gốc upstream là trích dẫn có nhãn, không lẫn vào câu của hệ thống');
+
+    // THÀNH CÔNG vẫn không mã, không HTTP — quy tắc cũ không được nới ra khi
+    // thêm mã cho hàng lỗi.
+    const okCell = logResultCell({outcome: 'succeeded', upstream_status: 200});
+    if (okCell.includes('code-chip') || okCell.includes('200')) {
+      throw new Error('hàng thành công vẫn in mã/HTTP: ' + okCell);
+    }
+    // Hàng lỗi: có nhãn, có mã, có HTTP, và vẫn chỉ MỘT badge.
+    const errCell = logResultCell({outcome: 'failed', error_code: 'upstream_failing',
+      error_message: 'boom', upstream_status: 500});
+    for (const needle of ['Upstream lỗi', 'upstream_failing', '500']) {
+      if (!errCell.includes(needle)) {
+        throw new Error('ô lỗi thiếu ' + JSON.stringify(needle) + ': ' + errCell);
+      }
+    }
+    if ((errCell.match(/<span class="badge/g) || []).length !== 1) {
+      throw new Error('ô lỗi nhiều hơn một badge: ' + errCell);
+    }
+    checks.push('thành công không mã; lỗi mang đủ nhãn + mã + HTTP trong một badge');
+
+    // Model chưa xác nhận phải NÓI RÕ, không im lặng hiện như model đã phục vụ.
+    const unconfirmed = logRow({id: 11, request_id: 'r-unconf', created_at: 1787000000000,
+      model: 'claude-opus-5', model_confirmed: false, input_tokens: 0, output_tokens: 0,
+      cost: 0, outcome: 'failed', error_code: 'auth_unavailable'}, [], {});
+    if (!unconfirmed.includes('claude-opus-5')) {
+      throw new Error('hàng không có model_served vẫn để trống cột Model');
+    }
+    if (!unconfirmed.includes('được yêu cầu')) {
+      throw new Error('không phân biệt model đã phục vụ với model được yêu cầu');
+    }
+    const confirmed = logRow({id: 12, request_id: 'r-conf', created_at: 1787000000000,
+      model: 'claude-opus-5', model_confirmed: true, input_tokens: 1, output_tokens: 1,
+      cost: 1, outcome: 'succeeded', billed: true}, [], {});
+    if (confirmed.includes('được yêu cầu')) {
+      throw new Error('model đã phục vụ bị gắn nhãn "được yêu cầu": ' + confirmed);
+    }
+    checks.push('model được yêu cầu hiện ngay và tự khai là chưa xác nhận');
+
+    // Bảng Tổng quan cũng phải cộng token cứu được: cùng một request không được
+    // hiện 0 ở trang này và 265.678 ở trang Log.
+    const tb = makeEl('tbody', 'rr-tbody');
+    renderRecentRows([{id: 7, request_id: 'r-rec2', model: 'm',
+      input_tokens: 0, output_tokens: 838, recovered_input_tokens: 265678,
+      cost: 9, outcome: 'succeeded', created_at: 1787000000000, billed: true,
+      attempt_count: 1, attempts_served: 1}]);
+    if (!tb.innerHTML.includes('265.7k')) {
+      throw new Error('bảng Tổng quan không cộng token vào cứu được: ' + tb.innerHTML);
+    }
+    // Và nó phải được coi là ĐÃ PHỤC VỤ (chấm xanh), không phải thất bại.
+    if (tb.innerHTML.includes('viz-failure')) {
+      throw new Error('hàng đã phục vụ bằng token cứu được bị chấm như thất bại');
+    }
+    checks.push('bảng Tổng quan: token cứu được vào cột In và chấm đúng màu đã phục vụ');
+  }
+
+  {
+    // Lượt 'abandoned' KHÔNG có error_code (đo trên DB thật: 2034/2038 hàng),
+    // nên ô Mã của chuỗi attempt từng trả về "—" trên đúng loại lượt hay gặp
+    // nhất — người đọc thấy "bỏ giữa chừng" mà không có lý do nào.
+    const ab = errorCell('', '', 0, 'abandoned');
+    if (ab.includes('>—<')) {
+      throw new Error('lượt bị bỏ vẫn để ô mã trống: ' + ab);
+    }
+    if (!ab.includes('không có mã')) {
+      throw new Error('lượt bị bỏ không nói rõ vì sao không có mã: ' + ab);
+    }
+    if (!ab.includes('credential khác')) {
+      throw new Error('tooltip lượt bị bỏ không giải thích nguyên nhân thật: ' + ab);
+    }
+    // Nhưng kết quả KHÁC mà cũng rỗng thì vẫn phải là "—": không được bịa lý do
+    // "bị bỏ" cho một lượt chưa biết gì.
+    const unknown = errorCell('', '', 0, 'in_flight');
+    if (unknown.includes('không có mã')) {
+      throw new Error('lượt in_flight bị gán lý do của lượt bị bỏ: ' + unknown);
+    }
+    checks.push('lượt bị bỏ giữa đường nói rõ vì sao không có mã lỗi');
+  }
+
+  {
+    // Cache ĐÃ GỒM trong input (host khai in 251.921 với cache_read 251.496 +
+    // cache_creation 423, tức input >= cache): cột In là 251.921, KHÔNG cộng
+    // thêm cache. Bản trước cộng ba khoản ra 503.840 — gấp đôi phần cache.
+    // recovered_input_tokens bị BỎ QUA khi host đã khai (phần cứu chỉ dùng khi
+    // host im lặng) — nên có mặt nó cũng không được cộng vào.
+    const merged = totalInTokens({input_tokens: 251921, cache_read_tokens: 251496,
+      cache_creation_tokens: 423, recovered_input_tokens: 168229, output_tokens: 1567,
+      total_tokens: 253488});
+    if (merged !== 251921) {
+      throw new Error('cột In cộng thêm cache/phần cứu khi cache đã gồm trong input: ' + merged);
+    }
+    // Host không khai gì thì PHẢI dùng phần cứu được, nếu không hàng đã cứu hiện 0.
+    const onlyRecovered = totalInTokens({input_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, recovered_input_tokens: 265678, output_tokens: 838});
+    if (onlyRecovered !== 265678) {
+      throw new Error('bỏ mất token vào đã cứu khi host không khai: ' + onlyRecovered);
+    }
+    checks.push('token vào: cache đã gồm không tính hai lần, không khai thì dùng phần cứu');
+  // HÀNG ĐÃ CỨU: vòng cứu điền CẢ cache_read/cache_creation từ thân phản hồi, nên
+  // hàng đó có input=0 mà cache>0. Nếu phép cache chạy trước phép "dùng phần cứu"
+  // thì cột In trả về CACHE thay vì số cứu được — đo trên bản sao DB thật
+  // 2026-08-31: 13 hàng, lệch 14.067 token. Hàng 57736 là ví dụ: cứu 71.593,
+  // cache_read 71.591.
+  if (totalInTokens({input_tokens: 0, cache_read_tokens: 71591, cache_creation_tokens: 0,
+      recovered_input_tokens: 71593}) !== 71593) {
+    throw new Error('cột In của hàng đã cứu trả về cache thay vì số cứu được: '
+      + totalInTokens({input_tokens: 0, cache_read_tokens: 71591, recovered_input_tokens: 71593}));
+  }
+  // Và khi host ĐÃ khai thì số của host vẫn thắng, kể cả lúc hàng còn cột cứu.
+  if (totalInTokens({input_tokens: 251921, cache_read_tokens: 251496,
+      recovered_input_tokens: 168229, total_tokens: 253488,
+      output_tokens: 1567}) !== 251921) {
+    throw new Error('host đã khai mà cột In vẫn dùng phần cứu');
+  }
+  checks.push('hàng đã cứu: cột In dùng số cứu được (đã gộp cache), không trả về cache');
+
+  }
+
+  {
+    // Token RA cứu được: modal phải ghi chú nguồn, giống dòng token vào. Không
+    // có dòng này thì admin không phân biệt được "838 do host khai" với "838
+    // plugin đọc lại từ thân" — hai con số khác nhau về nghĩa khi đối chiếu
+    // tiền. output_tokens của hàng ĐÃ gồm phần cứu (SaveRecoveredOutput ghi cả
+    // hai cột), nên dòng chú thích là cách duy nhất nói lên nguồn.
+    const withOut = logDetailTokenNotes({output_tokens: 838, recovered_output_tokens: 838,
+      input_tokens: 251921, recovered_input_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0});
+    if (!withOut.includes('đọc lại từ phản hồi')) {
+      throw new Error('modal không ghi chú nguồn token ra cứu được');
+    }
+    const withoutOut = logDetailTokenNotes({output_tokens: 838, recovered_output_tokens: 0,
+      input_tokens: 251921, recovered_input_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0});
+    if (withoutOut.includes('ra: 838')) {
+      throw new Error('modal ghi chú token ra khi không có phần cứu');
+    }
+    checks.push('modal ghi chú nguồn token ra cứu được');
+
+    // SỐ TỰ ĐẾM PHẢI NÓI LÀ SỐ TỰ ĐẾM. Cả hai nguồn nằm trong cùng cột
+    // recovered_*, nên nếu câu chú thích không đọc usage_source thì một con số
+    // chia-4 hiện lên y như số upstream đo — đúng lỗi cột usage_source ra đời để
+    // đóng (v24). Đo trên hệ thật 2026-09-01: hàng 77538 hiện "8.195 đọc lại từ
+    // phản hồi" trong khi 8.195 là ước lượng, còn thân nó khai 104.324.
+    const est = logDetailTokenNotes({usage_source: 'estimated', output_tokens: 36,
+      recovered_output_tokens: 36, input_tokens: 0, recovered_input_tokens: 8195,
+      cache_read_tokens: 0, cache_creation_tokens: 0});
+    if (est.includes('đọc lại từ phản hồi')) {
+      throw new Error('số plugin TỰ ĐẾM bị chú thích là "đọc lại từ phản hồi" —'
+        + ' admin không phân biệt được số suy ra với số upstream đo');
+    }
+    if (!est.includes('tự đếm')) {
+      throw new Error('số ước lượng không có nhãn nào nói nó là ước lượng');
+    }
+    const body = logDetailTokenNotes({usage_source: 'body', output_tokens: 1416,
+      recovered_output_tokens: 1416, input_tokens: 0, recovered_input_tokens: 104324,
+      cache_read_tokens: 0, cache_creation_tokens: 0});
+    if (!body.includes('đọc lại từ phản hồi') || body.includes('tự đếm')) {
+      throw new Error('số ĐỌC ĐƯỢC từ thân bị gọi là ước lượng');
+    }
+    checks.push('modal phân biệt số đọc lại từ thân với số plugin tự đếm');
   }
 
   console.log(checks.join('\n'));

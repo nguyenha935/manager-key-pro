@@ -118,7 +118,7 @@ func capExcerpt(raw string) string {
 	if len(raw) <= MaxBodyCapture {
 		return raw
 	}
-	return raw[:MaxBodyCapture] + "…[truncated]"
+	return raw[:MaxBodyCapture] + store.BodyTruncSuffix
 }
 
 // CapturedRequest is the redacted, capped request body plus its retention
@@ -127,6 +127,17 @@ type CapturedRequest struct {
 	Excerpt    string
 	PurgeAfter int64
 	Mode       string
+	// Bytes là ĐỘ DÀI THẬT của thân request, đo TRƯỚC capExcerpt.
+	//
+	// Vì sao nó phải là một field riêng chứ không phải len(Excerpt): Excerpt bị
+	// chặn ở MaxBodyCapture, nên với mọi prompt vượt trần len(Excerpt) là độ dài
+	// của CÁI TRẦN, không của prompt. Đường tự đếm đọc chính con số này, và đó là
+	// vế duy nhất cho phép nó đo đủ 100% context — xem migrate_v25.go để biết con
+	// số 8.195 mà bản trước ghi cho mọi hàng đến từ đâu.
+	//
+	// Đo TRƯỚC RedactSecrets cũng vậy: phép lọc secret đổi độ dài chuỗi ([REDACTED]
+	// dài khác token nó thay), mà upstream tính tiền trên thân THẬT đã gửi.
+	Bytes int64
 }
 
 // CaptureRequest prepares the full-mode request context for one request.
@@ -139,6 +150,14 @@ type CapturedRequest struct {
 func CaptureRequest(db *store.DB, keyID, requestID, body string) CapturedRequest {
 	mode := EffectiveMode(db, keyID)
 	out := CapturedRequest{Mode: mode}
+	// ĐỘ DÀI đo ở MỌI chế độ log, không chỉ 'full'.
+	//
+	// Nó là một con số, không phải nội dung khách hàng — chế độ 'standard' hứa
+	// không lưu nội dung, và một độ dài không tiết lộ nội dung nào. Gác nó sau
+	// vế mode != ModeFull thì mọi key chạy chế độ standard mất hẳn đường tự đếm:
+	// thân không lưu, độ dài cũng không, nên hàng nào host im lặng là cột In hiện
+	// 0 vĩnh viễn — đúng lớp lỗi mà bậc thang này ra đời để đóng.
+	out.Bytes = int64(len(body))
 	if requestID == "" || body == "" || mode != ModeFull {
 		return out
 	}

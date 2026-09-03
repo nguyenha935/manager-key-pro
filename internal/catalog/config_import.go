@@ -100,7 +100,7 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 		}
 	}
 
-	upsert := func(id, provider, baseURL string, models []hostModelSpec) {
+	upsert := func(id, provider, baseURL, status string, models []hostModelSpec) {
 		flat := make([]string, 0, 2*len(models))
 		for _, m := range models {
 			if m.Name != "" {
@@ -112,7 +112,7 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 		}
 		if errUpsert := db.UpstreamAccounts().Upsert(store.UpstreamAccount{
 			ID:       id,
-			Provider: provider, BaseURL: baseURL,
+			Provider: provider, BaseURL: baseURL, Status: status,
 			Models: dedupeStrings(flat), Source: store.AccountSourceConfig,
 		}); errUpsert != nil {
 			log.Printf("[mkp] catalog import %s/%s: %v", provider, id, errUpsert)
@@ -143,14 +143,41 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 				continue
 			}
 			id := idGen.next(group.kind, key, block.BaseURL)
-			upsert(id, group.provider, block.BaseURL, block.Models)
+			upsert(id, group.provider, block.BaseURL, "", block.Models)
 			saveTail(id, key)
 		}
 	}
 
 	for _, compat := range cfg.OpenAICompat {
+		// Provider bị TẮT vẫn được nhập, đánh dấu "disabled".
+		//
+		// Bản trước `continue` ở đây vì "CPA bỏ qua provider disabled" — đúng về
+		// định tuyến, sai về SỔ SÁCH. Id của credential là băm (kind, api-key,
+		// base-url) nên nó KHÔNG đổi khi admin tắt provider: hàng log cũ vẫn trỏ
+		// đúng cái id đó. Bỏ qua ở đây khiến id vắng mặt trong `seen`, và
+		// DeleteSynthesizedNotIn xoá cả hàng catalog LẪN settings
+		// upstream_tail.<id> — tức tắt một provider là xoá sạch nhận diện của mọi
+		// lượt gọi đã đi qua nó.
+		//
+		// Đo trên bản copy DB thật (VACUUM INTO, 2026-09-03): chạy import này đưa
+		// số đuôi key từ 7 lên 16 — phủ đủ 16/16 credential đang khai trong
+		// config — và kéo số lượt "không đọc được nhận diện" từ 31.122/43.015
+		// (72,4%) xuống 25.883/43.015 (60,2%): 5.239 lượt đọc lại được chủ.
+		//
+		// Riêng phần do provider TẮT: 6 credential của bddevlab/hermesgate/ttmapi/
+		// xpiki đang gánh 6.160 hàng usage. Trước bản này, mỗi vòng import lại xoá
+		// đuôi key của chúng, nên 6.160 hàng đó mù vĩnh viễn dù key vẫn nằm trong
+		// config.
+		//
+		// Phần còn mù (25.883 hàng, 76 id) là credential ĐÃ BỊ GỠ khỏi config —
+		// không suy lại được từ config nữa; muốn cứu phải giữ đuôi key ngay lúc
+		// ghi log, và đó là việc của bản sửa retention trong store.
+		//
+		// Nhập kèm status để UI nói đúng "provider đang tắt" thay vì để credential
+		// biến mất không dấu vết.
+		status := ""
 		if compat.Disabled {
-			continue // CPA skips disabled providers entirely
+			status = "disabled"
 		}
 		providerName := strings.ToLower(strings.TrimSpace(compat.Name))
 		if providerName == "" {
@@ -161,21 +188,21 @@ func ImportFromCPAConfig(db *store.DB, path string) error {
 		if len(compat.APIKeyEntries) > 0 {
 			for _, entry := range compat.APIKeyEntries {
 				id := idGen.next(kind, entry.APIKey, compat.BaseURL, entry.ProxyURL)
-				upsert(id, provider, compat.BaseURL, compat.Models)
+				upsert(id, provider, compat.BaseURL, status, compat.Models)
 				saveTail(id, entry.APIKey)
 			}
 			continue
 		}
 		// No keys declared: CPA still synthesizes one auth, hashing the base URL
 		// alone.
-		upsert(idGen.next(kind, compat.BaseURL), provider, compat.BaseURL, compat.Models)
+		upsert(idGen.next(kind, compat.BaseURL), provider, compat.BaseURL, status, compat.Models)
 	}
 
 	for _, block := range cfg.VertexKey {
 		// Vertex does NOT skip an empty key — CPA synthesizes the auth either way,
 		// so an empty key must still be hashed.
 		id := idGen.next("vertex:apikey", block.APIKey, block.BaseURL, block.ProxyURL)
-		upsert(id, "vertex", block.BaseURL, block.Models)
+		upsert(id, "vertex", block.BaseURL, "", block.Models)
 	}
 
 	remapped := remapLegacyBindings(db, seen)

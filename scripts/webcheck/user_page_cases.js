@@ -281,5 +281,66 @@ checks.push('api calls carry the mount prefix');
   checks.push('trang user hiện chuỗi thử tài khoản, che id nội bộ, một lượt không sinh hàng con');
 }
 
+// ===== Q52: trang user nói CÙNG MỘT chuyện với trang quản trị =====
+{
+  // Token vào cứu được phải vào cột In. Không cộng thì request mà nhà cung cấp
+  // không khai token vào sẽ hiện "0 / 838" — user đọc thành "bị tính tiền mà
+  // không dùng gì".
+  if (userInTokens({input_tokens: 0, recovered_input_tokens: 265678}) !== 265678) {
+    throw new Error('cột In của trang user không cộng token vào cứu được');
+  }
+  // QUY ƯỚC CACHE: hai hàng dưới đây có cùng quan hệ độ lớn KHÁC nhau nhưng
+  // không phép so số nào phân biệt được chúng đúng cả hai — đó là lý do UI thôi
+  // đoán và đọc total_tokens, con số CPA tính từ THÂN GỐC nơi còn biết hình dạng.
+  //
+  // Hàng kiểu Anthropic Messages: cache TÁCH RỜI input, nên CPA cho
+  // total = 10 + 900 + 90 = 1000 (parseClaudeUsageNode cộng cả cache).
+  if (userInTokens({input_tokens: 10, cache_read_tokens: 900, cache_creation_tokens: 90,
+      total_tokens: 1000, output_tokens: 0}) !== 1000) {
+    throw new Error('cột In của trang user tính sai khi cache tách rời input');
+  }
+  // Hàng kiểu OpenAI: cache là TẬP CON của input, nên CPA cho total = input
+  // (parseOpenAIStyleUsageNode lấy total thẳng từ node). Cộng thêm là gấp đôi.
+  if (userInTokens({input_tokens: 1198022, cache_read_tokens: 1197991, cache_creation_tokens: 0,
+      total_tokens: 1198022, output_tokens: 0}) !== 1198022) {
+    throw new Error('cột In của trang user gấp đôi khi cache đã gồm trong input');
+  }
+  // KHÔNG có total (hàng cũ trước khi CPA gửi total, hoặc usage chưa về): cộng
+  // trơn. Bỏ cache là chắc chắn MẤT token, cộng chỉ sai khi cache là tập con —
+  // nên chọn phía không mất số của khách.
+  if (userInTokens({input_tokens: 10, cache_read_tokens: 900, cache_creation_tokens: 90}) !== 1000) {
+    throw new Error('không có total_tokens thì cột In phải cộng trơn, không bỏ cache');
+  }
+  // Hàng chỉ có token cứu được vẫn phải được coi là ĐÃ PHỤC VỤ.
+  const recovered = logResultCell({outcome: 'succeeded', input_tokens: 0,
+    output_tokens: 838, recovered_input_tokens: 265678});
+  if (!recovered.includes('thành công')) {
+    throw new Error('lượt chỉ có token cứu được không được coi là thành công: ' + recovered);
+  }
+  // Hàng lỗi mang MÃ tra cứu được, giống trang quản trị.
+  const failed = logResultCell({outcome: 'failed', error_code: 'quota_exhausted',
+    http_status: 402, input_tokens: 0, output_tokens: 0});
+  if (!failed.includes('quota_exhausted')) {
+    throw new Error('trang user mất mã lỗi: ' + failed);
+  }
+  // Thành công vẫn KHÔNG mã.
+  const okRow = logResultCell({outcome: 'succeeded', input_tokens: 5, output_tokens: 5});
+  if (/quota_exhausted|no_tokens|_/.test(okRow.replace(/class="[^"]*"/g, ''))) {
+    throw new Error('hàng thành công của trang user in mã lỗi: ' + okRow);
+  }
+  // Hàng đã cứu có input=0 mà cache>0 (vòng cứu điền cả hai cột), nên phép "dùng
+  // phần cứu" phải chạy TRƯỚC phép cache — nếu không cột In trả về cache.
+  if (userInTokens({input_tokens: 0, cache_read_tokens: 71591, cache_creation_tokens: 0,
+      recovered_input_tokens: 71593}) !== 71593) {
+    throw new Error('cột In trang user của hàng đã cứu trả về cache thay vì số cứu được');
+  }
+  if (userInTokens({input_tokens: 251921, cache_read_tokens: 251496,
+      recovered_input_tokens: 168229, total_tokens: 253488,
+      output_tokens: 1567}) !== 251921) {
+    throw new Error('host đã khai mà cột In trang user vẫn dùng phần cứu');
+  }
+  checks.push('trang user: token cứu được vào cột In, hàng lỗi mang mã, thành công không mã');
+}
+
 console.log(checks.join('\n'));
 console.log('\nOK: ' + checks.length + ' checks');

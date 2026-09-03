@@ -152,3 +152,68 @@ func TestNormalizeName(t *testing.T) {
 		}
 	}
 }
+
+// Cùng một tên xuất hiện ở khối NHÀ PHÁT HÀNH và ở khối nhà bán lại (models.dev
+// xếp giá theo provider, normalizeName gỡ tiền tố nên hai khối đụng nhau). Hàng
+// giữ lại phải là hàng của nhà phát hành, KHÔNG phụ thuộc thứ tự duyệt map.
+//
+// Bản trước chỉ có "gặp-trước-thắng", mà Go duyệt map ngẫu nhiên: đo được 3/40
+// lần chạy TestParseModelsDev đỏ, và trên pricing_base thật 453/462 hàng thuộc
+// họ của chính nhà phát hành đã MẤT cờ publisher. chooseBaseRow chọn theo cờ đó,
+// nên mất cờ là dùng báo giá nhà bán lại thay cho giá niêm yết.
+func TestDedupePrefersPublisherRegardlessOfMapOrder(t *testing.T) {
+	raw := []byte(`{
+		"anthropic": {"models": {
+			"claude-fable-5": {"cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}}
+		}},
+		"openrouter": {"models": {
+			"anthropic/claude-fable-5": {"cost": {"input": 3.2, "output": 16}}
+		}},
+		"deepinfra": {"models": {
+			"anthropic/claude-fable-5": {"cost": {"input": 3.9, "output": 19}}
+		}}
+	}`)
+	// Chạy nhiều lần: thứ tự duyệt map đổi mỗi lần, kết quả không được đổi.
+	for run := 0; run < 60; run++ {
+		rows, errParse := parseModelsDev(raw)
+		if errParse != nil {
+			t.Fatalf("parse: %v", errParse)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("rows = %d, want 1: %+v", len(rows), rows)
+		}
+		if !rows[0].IsPublisher {
+			t.Fatalf("lần %d: giữ hàng nhà bán lại (%v/%v) thay vì giá niêm yết",
+				run, *rows[0].InputPerMtok, *rows[0].OutputPerMtok)
+		}
+		if *rows[0].InputPerMtok != 3 || *rows[0].OutputPerMtok != 15 {
+			t.Fatalf("lần %d: giá = %v/%v, muốn 3/15", run, *rows[0].InputPerMtok, *rows[0].OutputPerMtok)
+		}
+	}
+}
+
+// Nửa giá là không có giá: hàng ĐỦ HAI CHIỀU thắng hàng của nhà phát hành chỉ
+// khai một chiều — nếu không, chooseBaseRow bỏ hàng thiếu và model thành "chưa có
+// giá" ở nguồn này dù nguồn đó có số đầy đủ.
+func TestDedupeCompleteRowBeatsHalfStatedPublisher(t *testing.T) {
+	raw := []byte(`{
+		"anthropic": {"models": {
+			"anthropic/claude-fable-5": {"cost": {"input": 3}}
+		}},
+		"openrouter": {"models": {
+			"claude-fable-5": {"cost": {"input": 3.2, "output": 16}}
+		}}
+	}`)
+	for run := 0; run < 60; run++ {
+		rows, errParse := parseModelsDev(raw)
+		if errParse != nil {
+			t.Fatalf("parse: %v", errParse)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("rows = %+v", rows)
+		}
+		if !rowComplete(rows[0]) {
+			t.Fatalf("lần %d: giữ hàng nửa giá — model thành chưa có giá ở nguồn này", run)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1364,24 +1365,60 @@ func mgmtStats() ([]byte, error) {
 	var activeKeys, totalUsers, revenue, orderCount, pendingUsers int64
 	var totalTokens, lastRequestAt int64
 
-	// Request có token: một lượt gọi thật sự được upstream phục vụ.
+	// ĐẾM THEO REQUEST, không theo bản ghi usage.
+	//
+	// Trang Tổng quan viết "N req thành công", nên con số phải là số REQUEST. Bản
+	// trước đếm hàng usage_records: một request fallback nhiều lượt sinh nhiều bản
+	// ghi, nên chữ nói "request" mà số đếm "lượt". Đo trên DB thật, chênh lệch
+	// không nhỏ: 8960 bản ghi usage so với 8830 request đã phục vụ, và tệ hơn ở
+	// phía lỗi — 4061 bản ghi so với 1859 request. Hai con số cạnh nhau trên cùng
+	// một dòng mà khác đơn vị đo là dòng đó tự nói sai.
+	//
+	// total_tokens/cost vẫn cộng từ usage_records vì tiền và token thuộc về từng
+	// LƯỢT GỌI — cộng theo request sẽ bỏ mất lượt thứ hai của một request retry.
 	_ = app.db.SQL().QueryRow(`
-		SELECT COUNT(1), COALESCE(SUM(input_tokens + output_tokens),0),
+		SELECT COALESCE(SUM(input_tokens + output_tokens),0),
 			COALESCE(SUM(cost),0), COALESCE(MAX(created_at),0)
 		FROM usage_records WHERE input_tokens + output_tokens > 0`).
-		Scan(&servedRequests, &totalTokens, &totalCost, &lastRequestAt)
-	// Token cache: phần khối lượng upstream KHÔNG tính vào input chưa-cache.
-	// Ô KPI thay "Request lỗ" (số lỗ vẫn ở thanh tỉ lệ của hero + bộ lọc
-	// unbilled trang Log) bằng chỉ số này — nó cho biết bao nhiêu prompt đã đi
-	// qua đường cache rẻ hơn, việc mà admin chủ động tối ưu được.
+		Scan(&totalTokens, &totalCost, &lastRequestAt)
+	// Request ĐÃ PHỤC VỤ: có token thật, đếm trên hàng request.
+	// recovered_input_tokens cộng vào vì đó là token vào plugin đọc lại được khi
+	// đường usage của host không mang nó về — request đó đã phục vụ thật.
+	_ = app.db.SQL().QueryRow(`
+		SELECT COUNT(1) FROM request_logs
+		 WHERE COALESCE(input_tokens,0) + COALESCE(output_tokens,0)
+		     + COALESCE(recovered_input_tokens,0)
+		     + COALESCE(recovered_output_tokens,0) > 0`).Scan(&servedRequests)
+	// Token cache: phần khối lượng phục vụ từ cache (đọc lại + tạo mới), việc mà
+	// admin chủ động tối ưu được. Ô KPI thay "Request lỗ" (số lỗ vẫn ở thanh tỉ lệ
+	// của hero + bộ lọc unbilled trang Log) bằng chỉ số này.
+	//
+	// CHỈ cộng cache_read + cache_creation. cached_tokens là cột BÁO TRÙNG của
+	// cache_read (đo trên DB thật 2026-08-31: 6.540/6.544 hàng có cached_tokens =
+	// cache_read_tokens), nên cộng cả ba là tính phần cache đọc HAI LẦN — tổng phồng
+	// từ ~854 triệu lên ~1,66 tỷ. cache_creation tách riêng và không trùng.
 	var cachedTokens int64
 	_ = app.db.SQL().QueryRow(`
-		SELECT COALESCE(SUM(cached_tokens + cache_creation_tokens + cache_read_tokens),0)
+		SELECT COALESCE(SUM(cache_creation_tokens + cache_read_tokens),0)
 		FROM usage_records WHERE input_tokens + output_tokens > 0`).Scan(&cachedTokens)
+	// CÙNG ĐƠN VỊ ĐO với servedRequests: đếm REQUEST, không đếm bản ghi usage.
+	//
+	// Hai lần sửa cùng một chỗ, hai lỗi khác nhau: bản đầu đếm mọi hàng billed=1
+	// kể cả hàng 0 token (mẫu số khác nhau, tỉ lệ vượt 100%); bản sau đúng mẫu số
+	// nhưng vẫn đếm bản ghi, nên "đã thu / đã phục vụ" so lượt-gọi với request.
+	// Một request chỉ cần MỘT lượt thu được là đã thu — nên EXISTS, không COUNT.
 	_ = app.db.SQL().QueryRow(`
-		SELECT COUNT(1) FROM usage_records WHERE billed = 1`).Scan(&billedRequests)
+		SELECT COUNT(1) FROM request_logs rl
+		 WHERE EXISTS (SELECT 1 FROM usage_records u
+		                WHERE u.request_id = rl.request_id
+		                  AND u.billed = 1
+		                  AND u.input_tokens + u.output_tokens > 0)`).Scan(&billedRequests)
+	// Request LỖI: đếm trên hàng request, cùng đơn vị với servedRequests ở trên.
+	// usage_records.status='failed' đếm LƯỢT GỌI lỗi — một request retry ba lượt
+	// rồi thành công vẫn góp hai lượt lỗi vào đó, nên con số cũ (4061) nói về
+	// chuyện khác hẳn con số ô "Request lỗi" cần nói (1859).
 	_ = app.db.SQL().QueryRow(`
-		SELECT COUNT(1) FROM usage_records WHERE status = 'failed'`).Scan(&failedRequests)
+		SELECT COUNT(1) FROM request_logs WHERE outcome = 'failed'`).Scan(&failedRequests)
 
 	// Credit ƯỚC TÍNH chia theo nơi nó được trừ. Đây là con số đầu trang: tổng
 	// giá trị công việc đã phục vụ, tính theo bảng giá đang áp.
@@ -1530,8 +1567,20 @@ func mgmtPutPricing(body []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
 	}
-	if in.Model == "" {
+	in.Model = pricing.CanonicalModelName(in.Model)
+	if in.Model == "" || len(in.Model) > 200 {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "model required"})
+	}
+	for _, v := range []float64{in.InputPerMtok, in.OutputPerMtok, in.ReasoningPerMtok, in.CacheReadPerMtok, in.CacheWritePerMtok, in.PerCallCredit, in.HoldMultiplier} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "pricing values must be finite and non-negative"})
+		}
+	}
+	if in.InputPerMtok == 0 && in.OutputPerMtok == 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "input or output price must be greater than zero"})
+	}
+	if in.HoldMultiplier < 1 || in.HoldMultiplier > 1000 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "hold_multiplier must be between 1 and 1000"})
 	}
 	if errUpdate := billing.UpdatePrice(app.db, in); errUpdate != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errUpdate.Error()})
@@ -1585,15 +1634,18 @@ func mgmtDeleteMultiplier(scope, scopeID string) ([]byte, error) {
 // request path.
 func mgmtPricingSync() ([]byte, error) {
 	result := pricing.SyncAll(app.db)
-	if errMark := app.db.Settings().SetInt(store.SettingPricingLastSync, store.Now()); errMark != nil {
-		log.Printf("[mkp] pricing sync stamp: %v", errMark)
-	}
 	okCount := 0
 	for _, src := range result.Sources {
 		if src.OK {
 			okCount++
 		}
 	}
+	if okCount > 0 {
+		if errMark := app.db.Settings().SetInt(store.SettingPricingLastSync, result.At); errMark != nil {
+			log.Printf("[mkp] pricing sync stamp: %v", errMark)
+		}
+	}
+	_ = app.db.Settings().SetJSON(store.SettingPricingSyncState, result.Sources)
 	audit("admin", "pricing.sync", "", "", fmt.Sprintf(`{"ok":%d}`, okCount))
 	return mgmtJSON(http.StatusOK, result)
 }
@@ -1630,15 +1682,12 @@ func mgmtPricingBase(model string, req managementRequest) ([]byte, error) {
 				}
 			}
 		}
-		browsed, errBrowse := app.db.PricingBase().ListPaged(page, 50, q)
-		if errBrowse == nil && servedOnly && len(serveSet) > 0 {
-			kept := browsed.Rows[:0]
-			for _, r := range browsed.Rows {
-				if serveSet[r.Model] {
-					kept = append(kept, r)
-				}
-			}
-			browsed.Rows = kept
+		var browsed store.PriceBasePage
+		var errBrowse error
+		if servedOnly && len(serveSet) > 0 {
+			browsed, errBrowse = app.db.PricingBase().ListPagedModels(page, 50, q, serveSet)
+		} else {
+			browsed, errBrowse = app.db.PricingBase().ListPaged(page, 50, q)
 		}
 		if errBrowse != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errBrowse.Error()})
@@ -1821,8 +1870,6 @@ func mgmtReferralReport() ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]any{"report": out})
 }
 
-
-
 // upstreamTailSettingPrefix namespaces the last-2 characters of each upstream
 // api-key, written by the catalog import. Two characters identify which key an
 // operator is looking at ("sk******FA") without being enough to reconstruct it —
@@ -1854,7 +1901,7 @@ func mgmtUpstreamKeys() ([]byte, error) {
 	_ = rows.Close()
 
 	type credential struct {
-		ID       string `json:"id"`
+		ID string `json:"id"`
 		// Kind chọn cách HIỂN THỊ đúng bản chất của credential:
 		//   "apikey" — có api-key, nhận diện = đuôi key (Tail) + endpoint;
 		//   "oauth"  — là một tài khoản user đăng nhập, KHÔNG có api-key,
@@ -1958,89 +2005,14 @@ func mgmtListLogs(req managementRequest) ([]byte, error) {
 	if errList != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 	}
-	type row struct {
-		ID                  int64  `json:"id"`
-		RequestID           string `json:"request_id"`
-		TraceID             string `json:"trace_id"`
-		KeyID               string `json:"key_id"`
-		KeyName             string `json:"key_name"`
-		KeyMasked           string `json:"key_masked"`
-		UserID              string `json:"user_id"`
-		Mode                string `json:"mode"`
-		Model               string `json:"model"`
-		Alias               string `json:"alias"`
-		InputTokens         int64  `json:"input_tokens"`
-		OutputTokens        int64  `json:"output_tokens"`
-		CacheReadTokens     int64  `json:"cache_read_tokens"`
-		CacheCreationTokens int64  `json:"cache_creation_tokens"`
-		Cost                int64  `json:"cost"`
-		Source              string `json:"source"`
-		Outcome             string `json:"outcome"`
-		HTTPStatus          int    `json:"upstream_status"`
-		ErrorType           string `json:"error_type"`
-		ErrorCode           string `json:"error_code"`
-		// ErrorMessage đã là câu tóm tắt (logging.ErrorSummary bóc vỏ JSON của
-		// upstream trước khi lưu), không còn là khối JSON thô như bản trước.
-		ErrorMessage string `json:"error_message"`
-		// Billed nói lượt này có được tính vào hạn mức/ví hay không. Bảng log cũ
-		// không có cột nào nói điều đó, nên "phục vụ mà không thu được" vô hình.
-		Billed          bool   `json:"billed"`
-		Provider        string `json:"provider"`
-		UpstreamAccount string `json:"upstream_account"`
-		BaseURL         string `json:"base_url"`
-		CredentialTail  string `json:"credential_tail"`
-		LatencyMs       int64  `json:"latency_ms"`
-		TTFTMs          int64  `json:"ttft_ms"`
-		KeyPackageID    string `json:"key_package_id"`
-		CreatedAt       int64  `json:"created_at"`
-	}
-	// Cờ billed đọc từ usage_records — bảng giữ nó — bằng một truy vấn cho cả
-	// trang. request_logs không có cột này và không nên có: cùng một request có
-	// thể có nhiều usage record.
-	billedByRequest := map[string]bool{}
-	if len(logs) > 0 {
-		ids := make([]any, 0, len(logs))
-		marks := make([]string, 0, len(logs))
-		for _, lg := range logs {
-			if lg.RequestID != "" {
-				ids = append(ids, lg.RequestID)
-				marks = append(marks, "?")
-			}
-		}
-		if len(ids) > 0 {
-			query := `SELECT request_id FROM usage_records
-				WHERE billed = 1 AND request_id IN (` + strings.Join(marks, ",") + `)`
-			if rows, errRows := app.db.SQL().Query(query, ids...); errRows == nil {
-				for rows.Next() {
-					var id string
-					if errScan := rows.Scan(&id); errScan == nil {
-						billedByRequest[id] = true
-					}
-				}
-				_ = rows.Close()
-			}
-		}
-	}
-
-	out := make([]row, 0, len(logs))
-	for _, lg := range logs {
-		out = append(out, row{
-			ID: lg.ID, RequestID: lg.RequestID, TraceID: lg.TraceID,
-			KeyID: lg.KeyID, KeyName: lg.KeyName, KeyMasked: lg.KeyMasked,
-			UserID: lg.UserID, Mode: lg.Mode,
-			Model: lg.ModelServed, Alias: lg.Alias,
-			InputTokens: lg.InputTokens, OutputTokens: lg.OutputTokens,
-			CacheReadTokens: lg.CacheReadTokens, CacheCreationTokens: lg.CacheCreationTokens,
-			Cost: lg.Cost, Outcome: lg.Outcome,
-			HTTPStatus: lg.HTTPStatus, ErrorType: lg.ErrorType, ErrorCode: lg.ErrorCode,
-			ErrorMessage: lg.ErrorMessage, Billed: billedByRequest[lg.RequestID],
-			Provider: lg.Provider, UpstreamAccount: lg.UpstreamAccount,
-			BaseURL: lg.BaseURL,
-			CredentialTail: lg.CredentialTail,
-			LatencyMs: lg.LatencyMs, TTFTMs: lg.TTFTMs,
-			KeyPackageID: lg.KeyPackageID, CreatedAt: lg.CreatedAt,
-		})
-	}
+	// MỘT HÌNH DẠNG HÀNG LOG cho mọi trang: store.LogView.
+	//
+	// Trang này từng khai một struct `row` cục bộ 30 field kèm một phép join
+	// billed riêng. Hệ quả: trang key trả store.RequestLog TRẦN (PascalCase, không
+	// có billed) và Tổng quan tự dựng map từ SQL thô — ba hình dạng cho cùng một
+	// dòng log, nên modal chi tiết phải mang helper đọc cả hai lối viết và nhãn
+	// "chưa thu được" hiện sai ở hai trang.
+	out := app.db.RequestLogs().BuildLogViewsFromPaged(logs)
 	// R10 fix: the UI reads the effective config from this same response —
 	// previously global_mode was missing so the select always showed
 	// "standard" right after saving "full".

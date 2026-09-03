@@ -276,3 +276,57 @@ func TestChargeSpillsAcrossPackagesWithAttribution(t *testing.T) {
 		t.Error("charge result records no attribution")
 	}
 }
+
+// TestZeroTokenAttemptCarriesNoInventedPhrase khoá lại phần GỐC của một lỗi mà
+// bản trước chữa ở tầng phân loại.
+//
+// Lỗi: hàm này từng ghi câu tiếng Việt "upstream trả về mà không có token nào"
+// vào request_attempts.error_message cho lượt 0 token. Cột đó là BẰNG CHỨNG mà
+// bậc 3 của logging.ClassifyFinal đọc bằng ClassifyError — câu tiếng Việt không
+// khớp luật từ khoá nào nên nó trả về upstream_other, BỊA ra một lỗi upstream chưa
+// từng có. Đo trên DB thật: 43 hàng đang mang nhãn 'succeeded' sẽ bị hạ thành
+// failed/upstream_other ở lần quét lại tiếp theo.
+//
+// Cách chữa cũ là một danh sách câu cần lọc (isPluginPhrase) ở tầng phân loại —
+// hai chỗ phải nhớ cùng một danh sách. Cách chữa gốc là ở đây: cột câu lỗi chỉ
+// được chứa câu do UPSTREAM viết.
+//
+// BẢN NÀY ĐI XA HƠN, và vì một lỗi ĐO ĐƯỢC: lượt 0 token cũng KHÔNG được mang
+// MÃ nào. Bản trước gán no_tokens ở đây với lập luận "mã là chỗ nói việc này";
+// lập luận đó gộp hai chuyện khác nhau — upstream thật sự không sinh token, và
+// đường usage của host KHÔNG ĐỌC ĐƯỢC số dù upstream đã trả nội dung. Mã đó leo
+// lên hàng log qua bậc 1 của resolveFailureCode và biến hàng thành 'failed': đo
+// trên hệ thật 2026-09-01, 170 hàng usage_missing, 155 hàng ghi 'failed' với
+// lượt cuối tự báo 'succeeded' và thân đủ nội dung. Việc "hàng này thiếu số
+// liệu" là kết luận ở tầng REQUEST và ClassifyFinal đã nói bằng mã usage_missing
+// (bậc 7) — tầng attempt không cần một mã thứ hai bịa ra rằng lượt gọi đã lỗi.
+func TestZeroTokenAttemptCarriesNoInventedPhrase(t *testing.T) {
+	db := newTestDB(t)
+	key, _ := seedKeyWithPackage(t, db, 1_000_000)
+
+	registerAttempt(t, db, "req-empty", key.ID, "openai:api:a1")
+	mustPlaceHold(t, db, "req-empty", key)
+
+	// Không lỗi, không token: upstream trả về rỗng.
+	rec := UsageRecord{APIKey: key.ID, AuthID: "openai:api:a1", Model: "gpt-4o"}
+	if _, errCharge := Charge(db, rec); errCharge != nil {
+		t.Fatalf("charge: %v", errCharge)
+	}
+
+	var code, message string
+	if errRow := db.SQL().QueryRow(`
+		SELECT COALESCE(error_code,''), COALESCE(error_message,'')
+		  FROM request_attempts WHERE request_id = 'req-empty'`).
+		Scan(&code, &message); errRow != nil {
+		t.Fatalf("read attempt: %v", errRow)
+	}
+	if code != "" {
+		t.Errorf("error_code = %q — lượt gọi KHÔNG LỖI thì không có mã lỗi. Mã ở đây"+
+			" leo lên hàng log qua bậc 1 của resolveFailureCode và làm 155 hàng đã"+
+			" phục vụ đủ nội dung mang nhãn 'failed'", code)
+	}
+	if message != "" {
+		t.Errorf("error_message = %q — cột bằng chứng phải TRỐNG, câu do plugin viết ở đó"+
+			" bị ClassifyError dịch thành một lỗi upstream chưa từng có", message)
+	}
+}

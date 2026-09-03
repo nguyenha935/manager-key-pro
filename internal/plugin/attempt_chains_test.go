@@ -98,10 +98,12 @@ func TestAttemptChainsEndpointKeepsErrorsPerAttempt(t *testing.T) {
 	if chain[1].TotalTokens != 4200 {
 		t.Errorf("lượt thành công mất token: %d", chain[1].TotalTokens)
 	}
-	// Hàng request chỉ mang kết quả cuối.
+	// Hàng request chỉ mang kết quả cuối: chuỗi có lượt lỗi trước lượt thành công
+	// nên mang nhãn thông tin retry_succeeded (chuẩn HadFailedAttemptBeforeServe),
+	// KHÔNG phải mã lỗi của lượt đã retry qua.
 	code, errType := logErrorCode(t, db, reqRetried)
-	if code != "" || errType != "" {
-		t.Errorf("hàng request mang lỗi của lượt đã retry qua: code=%q type=%q", code, errType)
+	if code != "retry_succeeded" || errType != "retry" {
+		t.Errorf("hàng request mang mã của lượt đã retry qua: code=%q type=%q", code, errType)
 	}
 	// Request một lượt vẫn có mặt trong map (UI tự bỏ chuỗi độ dài 1).
 	if len(body.Chains[reqSolo]) != 1 {

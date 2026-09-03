@@ -42,13 +42,20 @@ thành phần nhưng vẫn trong **một lệnh duy nhất**:
    release `management.html`, version thật và digest hợp lệ; bản `dev` bị chặn.
 5. MKP còn file đúng kiến trúc và symbol `cliproxy_plugin_init`. MKP là plugin
    độc lập: lệnh này chỉ kiểm tra tương thích, không build/ghi đè plugin.
-6. Không có bước nào dùng quy trình hoặc script của 9router.
-7. `cliproxyapi.service` đang `active`.
+6. Kiro plugin (`plugins/linux/amd64/kiro.so`) còn đúng kiến trúc và symbol
+   `cliproxy_plugin_init`; chỉ kiểm tra ABI, không tự build/thay plugin.
+7. Không có bước nào dùng quy trình hoặc script của 9router.
+8. `cliproxyapi.service` đang `active`.
 
 CPA core, panel Việt Hóa và MKP là ba thành phần khác nhau. Panel Việt Hóa
 không nằm trong CPA binary và MKP patch không phải CPA core patch. Lệnh thống
 nhất chỉ giúp cập nhật vận hành thuận tiện; mỗi thành phần vẫn được báo riêng,
 backup chung và health gate cho CPA.
+
+Kiro là plugin độc lập thứ tư. Bản phát hành được cài từ registry cá nhân sau
+khi đã test; `/usr/local/bin/update-cpa` chỉ kiểm tra file và ABI của Kiro,
+không tải hoặc ghi đè plugin. Cooldown nội bộ của Kiro bảo vệ tài khoản và
+không bị thay thế bởi cài đặt cooldown của CPA.
 
 ## Cập nhật và rollback
 

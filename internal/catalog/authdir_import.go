@@ -64,18 +64,28 @@ func (m authFileMeta) expiredFlag() bool {
 // directory shadowed the real auth directory and left four live accounts
 // uncatalogued.
 func ImportFromAuthDir(db *store.DB, dir string) (int, error) {
+	count, _, err := importAuthDir(db, dir)
+	return count, err
+}
+
+// importAuthDir làm phần GHI, và trả về đúng tập tên file nó đã ghi. Vế dọn nằm
+// ở SyncAuthDirs, không nằm ở đây: app.go thử NHIỀU thư mục ứng viên, nên chỉ
+// hợp của tất cả các thư mục mới là "tập credential đang có". Dọn ngay trong một
+// thư mục sẽ xoá hàng của thư mục kia.
+func importAuthDir(db *store.DB, dir string) (int, map[string]bool, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return 0, nil
+		return 0, nil, nil
 	}
 	entries, errRead := os.ReadDir(dir)
 	if errRead != nil {
 		if os.IsNotExist(errRead) {
-			return 0, nil
+			return 0, nil, nil
 		}
-		return 0, errRead
+		return 0, nil, errRead
 	}
 	count := 0
+	seen := make(map[string]bool)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -119,10 +129,72 @@ func ImportFromAuthDir(db *store.DB, dir string) (int, error) {
 			log.Printf("[mkp] auth-dir import %s/%s: %v", provider, entry.Name(), errUpsert)
 			continue
 		}
+		seen[entry.Name()] = true
 		count++
 	}
 	if count > 0 {
 		log.Printf("[mkp] catalog import: %d credential files from %s", count, dir)
 	}
-	return count, nil
+	return count, seen, nil
+}
+
+// SyncAuthDirs quét lần lượt các thư mục ứng viên, rồi dọn hàng catalog dạng TÊN
+// FILE mà KHÔNG thư mục nào còn chứa.
+//
+// Vì sao phải có hàm này thay vì dọn ngay trong importAuthDir: app.go không biết
+// chắc auth-dir nằm ở đâu (thư mục của config.yaml, hay .cli-proxy-api cạnh nó)
+// nên nó thử từng cái. Dọn trong từng thư mục thì thư mục thứ hai sẽ xoá hết hàng
+// của thư mục thứ nhất. Chỉ HỢP của tất cả các thư mục mới là "tập credential
+// đang có".
+//
+// Lý do phải dọn: CPA ĐỔI TÊN file credential khi nạp lại — chèn 8 ký tự hex và
+// hậu tố "-free", "codex-a@b.com.json" thành "codex-ab9410db-a@b.com-free.json".
+// Bản trước chỉ có vế ghi thêm nên mỗi lần đổi tên là catalog phình một hàng cho
+// CÙNG một tài khoản: đo trên DB thật 2026-09-03 là 41 hàng cho 26 credential
+// thật, 6 tài khoản codex bị đếm gấp đôi (tên cũ + tên mới), nên panel đếm sai và
+// picker hiện hai dòng cho một tài khoản.
+//
+// Trả về tổng số hàng đã ghi. Không tìm thấy credential nào ở bất kỳ thư mục nào
+// thì KHÔNG dọn gì — đó là dấu hiệu quét sai chỗ, không phải bằng chứng credential
+// đã biến mất.
+func SyncAuthDirs(db *store.DB, dirs []string) int {
+	// Mốc lấy TRƯỚC khi quét: host sync và scheduler.pick chạy song song trong
+	// goroutine khác, nên hàng chúng vừa ghi phải mới hơn mốc này và không bị vế
+	// dọn coi là "không ai xác nhận".
+	since := store.Now()
+	total := 0
+	readFailed := false
+	seen := make(map[string]bool)
+	for _, dir := range dirs {
+		count, ids, errImport := importAuthDir(db, dir)
+		if errImport != nil {
+			// Thư mục KHÔNG TỒN TẠI không phải lỗi (importAuthDir trả nil) — tới
+			// đây là lỗi đọc thật: quyền, mount, I/O. Thư mục đó có thể đang giữ
+			// credential mà ta không thấy, nên cả lượt này mất quyền dọn.
+			log.Printf("[mkp] auth-dir import skipped (%s): %v", dir, errImport)
+			readFailed = true
+			continue
+		}
+		total += count
+		for id := range ids {
+			seen[id] = true
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	if readFailed {
+		// Bỏ vế dọn, giữ vế ghi. Đọc lỗi một thư mục mà vẫn dọn thì hàng của
+		// chính thư mục đó bị xoá oan — và điều kiện last_seen < since không đỡ
+		// được, vì chúng được ghi từ lượt boot TRƯỚC nên đã cũ hơn mốc.
+		log.Printf("[mkp] bo qua don catalog: co thu muc auth-dir doc khong duoc")
+		return total
+	}
+	if removed, stale, errPrune := db.UpstreamAccounts().DeleteFileShapedNotIn(seen, since); errPrune != nil {
+		log.Printf("[mkp] don hang catalog theo ten file that bai: %v", errPrune)
+	} else if removed > 0 {
+		log.Printf("[mkp] catalog: xoa %d hang credential khong con file (%s)",
+			removed, strings.Join(stale, ", "))
+	}
+	return total
 }
