@@ -188,6 +188,78 @@ func (r *UpstreamAccountsRepo) query(q string, args ...any) ([]UpstreamAccount, 
 // Chỉ xoá hàng KHÔNG còn binding nào trỏ tới. Hàng còn binding được giữ lại (và
 // đánh dấu stale ở lớp trên) để admin thấy mà gán lại — xoá nó đi sẽ làm binding
 // trỏ vào hư không mà không ai biết.
+// DeleteFileShapedNotIn xoá các hàng catalog dạng TÊN FILE mà lần quét auth-dir
+// vừa rồi không còn thấy file tương ứng, và không ai xác nhận từ lúc quét
+// (since) tới giờ.
+//
+// Vì sao cần: CPA ĐỔI TÊN file credential khi nó nạp lại — chèn 8 ký tự hex và
+// hậu tố "-free", ví dụ "codex-a@b.com.json" thành
+// "codex-ab9410db-a@b.com-free.json". ImportFromAuthDir chỉ có vế GHI THÊM, nên
+// mỗi lần đổi tên là catalog phình thêm một hàng cho CÙNG một tài khoản.
+// SyncHostAuths cố tình không dọn theo "vắng mặt trong host list" (host chỉ trả
+// credential CÓ FILE, api-key trong config.yaml không xuất hiện ở đó) nên nó chỉ
+// dọn dạng "config-*" thời trước. Kết quả: hàng dạng tên file không bao giờ được
+// dọn.
+//
+// Đo trên DB thật 2026-09-03: 41 hàng catalog cho 26 credential thật — 15 hàng
+// là tên file đã bị đổi hoặc đã xoá. 6 hàng trong đó là bản trùng của 6 tài
+// khoản codex vẫn đang chạy dưới tên mới, nên panel đếm gấp đôi và picker hiện
+// hai dòng cho cùng một tài khoản.
+//
+// An toàn dựa trên 3 điều kiện, thiếu một là không xoá:
+//
+//   - CHỈ id dạng tên file (không có ':'). Id dạng băm là của api-key khai trong
+//     config.yaml, đã có DeleteSynthesizedNotIn lo, và luật "vắng mặt là chết"
+//     KHÔNG đúng với chúng.
+//   - last_seen < since: since là mốc TRƯỚC khi quét, nên mọi hàng do lần quét
+//     này (hoặc host sync / scheduler.pick chạy song song) ghi vào đều mới hơn.
+//     Hàng cũ hơn mốc đó là hàng không ai xác nhận.
+//   - không binding nào trỏ tới. Hàng còn binding thì xoá là làm key route vào
+//     chỗ trống; giữ lại để admin thấy mà gán lại.
+//
+// Không đụng tới settings upstream_tail.*: nhận diện của id dạng tên file nằm
+// NGAY TRONG id (tên file chứa email), panel bóc ra được mà không cần hàng
+// catalog — nên xoá hàng ở đây không làm log mù.
+//
+// keep RỖNG thì không xoá gì: quét thất bại hoặc thư mục trống không phải bằng
+// chứng để dọn.
+func (r *UpstreamAccountsRepo) DeleteFileShapedNotIn(keep map[string]bool, since int64) (int64, []string, error) {
+	if len(keep) == 0 {
+		return 0, nil, nil
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT id FROM upstream_accounts
+		  WHERE id NOT LIKE '%:%'
+		    AND last_seen < ?
+		    AND id NOT IN (SELECT account_ref FROM key_account_bindings)`, since)
+	if errQuery != nil {
+		return 0, nil, fmt.Errorf("list file-shaped accounts: %w", errQuery)
+	}
+	stale := make([]string, 0, 4)
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan != nil {
+			continue
+		}
+		if !keep[id] {
+			stale = append(stale, id)
+		}
+	}
+	_ = rows.Close()
+
+	var removed int64
+	for _, id := range stale {
+		res, errDel := r.db.sql.Exec(`DELETE FROM upstream_accounts WHERE id = ?`, id)
+		if errDel != nil {
+			return removed, stale, fmt.Errorf("delete file-shaped account %s: %w", id, errDel)
+		}
+		if n, errRows := res.RowsAffected(); errRows == nil {
+			removed += n
+		}
+	}
+	return removed, stale, nil
+}
+
 func (r *UpstreamAccountsRepo) DeleteLegacyConfigRows() (int64, error) {
 	res, errExec := r.db.sql.Exec(
 		`DELETE FROM upstream_accounts
@@ -247,9 +319,31 @@ func (r *UpstreamAccountsRepo) DeleteSynthesizedNotIn(keep map[string]bool) (int
 		if n, errRows := res.RowsAffected(); errRows == nil {
 			removed += n
 		}
-		// Đuôi api-key của credential đã biến mất cũng phải đi theo, nếu không
-		// hàng log cũ vẫn tra ra một cái đuôi không còn thuộc về ai.
-		_, _ = r.db.sql.Exec(`DELETE FROM settings WHERE key = ?`, "upstream_tail."+id)
+		// Đuôi api-key CHỈ được xoá khi KHÔNG hàng log nào còn trỏ tới id này.
+		//
+		// Bản trước xoá vô điều kiện, với lý do "hàng log cũ vẫn tra ra một cái
+		// đuôi không còn thuộc về ai". Lý do đó ngược: đuôi key là thứ DUY NHẤT
+		// nhận diện credential trong log đã ghi — id là băm, admin không đối chiếu
+		// được với gì cả. Xoá nó không làm log sạch hơn, nó làm log MÙ.
+		//
+		// Đo được 2026-09-03: 82 credential từng phục vụ, chỉ 25 còn tra ra được;
+		// 31.122/42.581 lượt gọi đã ghi hiện "không đọc được nhận diện". Đường đi:
+		// admin tắt provider trong config.yaml → import bỏ qua nó → id vắng trong
+		// `seen` → tới đây xoá cả hàng lẫn đuôi. Journal ghi cú này nổ 58 lần trong
+		// 30 ngày.
+		//
+		// Nay: credential không còn phục vụ thì hàng catalog vẫn xoá (nó thật sự
+		// không route được nữa), nhưng đuôi ở lại chừng nào lịch sử còn nhắc tới
+		// nó. Không hàng log nào nhắc thì mới xoá — lúc đó nó đúng là rác.
+		var refs int
+		_ = r.db.sql.QueryRow(`
+			SELECT EXISTS (SELECT 1 FROM usage_records  WHERE upstream_account = ?)
+			    OR EXISTS (SELECT 1 FROM request_logs   WHERE upstream_account = ?)
+			    OR EXISTS (SELECT 1 FROM request_attempts WHERE upstream_account = ?)`,
+			id, id, id).Scan(&refs)
+		if refs == 0 {
+			_, _ = r.db.sql.Exec(`DELETE FROM settings WHERE key = ?`, "upstream_tail."+id)
+		}
 	}
 	return removed, stale, nil
 }

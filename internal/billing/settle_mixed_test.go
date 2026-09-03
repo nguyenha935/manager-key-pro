@@ -20,6 +20,9 @@ func TestSettleHoldMixedUnitsChargesOnlyItsOwnUnit(t *testing.T) {
 	db := openBillingDB(t)
 	tok, cr := int64(10_000), int64(50)
 	key := seedKeyOnly(t, db)
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 1_000_000, OutputPerMtok: 1_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("seed price: %v", err)
+	}
 	if _, err := db.PackageGroups().CreateGroup(store.CreateGroupInput{
 		KeyID: key.ID, UserID: key.UserID, Label: "mixed", QuotaMode: store.QuotaModeLifetime,
 		Windows: []store.GroupWindow{

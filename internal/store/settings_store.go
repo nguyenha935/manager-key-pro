@@ -23,7 +23,8 @@ const (
 	// The pricing page surfaces it so the admin can set a rate deliberately.
 	SettingUnpricedCount = "unpriced_count"
 	// SettingPricingLastSync records the last successful model-price sweep.
-	SettingPricingLastSync = "pricing_last_sync"
+	SettingPricingLastSync  = "pricing_last_sync"
+	SettingPricingSyncState = "pricing_sync_state"
 	// SettingFXLastError records the last total FX failure (fx_mode=auto).
 	SettingFXLastError = "fx_last_error"
 	// Portal reachability, editable from the panel without a restart.

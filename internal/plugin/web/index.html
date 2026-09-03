@@ -239,6 +239,29 @@ button.kpi .kpi-value{color:var(--text-primary)}
 /* Ô mã lỗi: một dòng, không bao giờ xuống hàng. Câu đầy đủ ở tooltip. */
 .err-cell{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;margin-top:2px;color:var(--text-secondary)}
 .err-http{font:600 10px var(--font-mono);color:var(--text-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:0 4px;flex-shrink:0}
+/* Ô "Kết quả" của bảng log: các phần XẾP DỌC, cách nhau thật.
+ *
+ * Bản trước dùng .acct-cell (lớp của ô Credential) cho ô này, và bảng Tổng quan
+ * thì không bọc gì cả — badge, mã lỗi và nút "N lượt gọi" nối thành MỘT hàng chữ
+ * dính sát nhau. Lớp riêng để đổi khoảng cách ở đây không kéo theo ô Credential. */
+.result-cell{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
+/* Hàng phụ của chuỗi attempt: câu lỗi + thân gốc upstream, trải hết chiều ngang.
+ * Nền chìm và không viền trên để mắt đọc nó là PHẦN TIẾP của hàng ngay trên, chứ
+ * không phải một lượt gọi khác. */
+.chain-detail>td{border-top:none;padding-top:0;padding-bottom:9px}
+.chain-why{font-size:11.5px;color:var(--text-secondary);line-height:1.45;margin-bottom:5px}
+.chain-raw{margin:0;padding:7px 9px;border-radius:6px;background:var(--bg-subtle,rgba(127,127,127,.08));
+  font:11px/1.5 var(--font-mono);color:var(--text-tertiary);white-space:pre-wrap;word-break:break-word;
+  max-height:150px;overflow:auto}
+/* Mã HTTP đi KÈM badge lỗi (không phải một badge riêng): nó là con số của cùng
+ * một chuyện. Chỉ hiện khi >= 400 — thành công thì HTTP luôn 200 và in nó ra là
+ * một ô thừa trên mọi hàng. Tên lớp KHÔNG bắt đầu bằng "badge-": nó không phải
+ * một biến thể của .badge, và đếm badge trong một ô là cách test khoá luật
+ * "một ô = một badge". */
+.http-chip{font:600 9.5px var(--font-mono);opacity:.75;margin-left:1px}
+/* Mã lỗi kỹ thuật trong badge: nhỏ và mờ hơn nhãn, vì nhãn để ĐỌC còn mã để
+ * TRA (bộ lọc error_code của trang Log nhận đúng chuỗi này). */
+.code-chip{font:500 9.5px var(--font-mono);opacity:.62;margin-left:5px;letter-spacing:-.1px}
 /* Badge trong bảng không được co lại rồi ngắt chữ giữa từ. */
 td .badge{white-space:nowrap;flex-shrink:0}
 /* Cột credential: id đầy đủ "provider:kind:hash" cần chỗ, và Base URL nằm dòng
@@ -376,6 +399,65 @@ th.num{text-align:right;font-family:var(--font-body);font-weight:500}
 const $  = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/* GIẢI MÃ ENTITY DO HOST ĐÃ ESCAPE.
+ *
+ * CPA chạy htmlsanitize.JSONBodyIfLikely trên MỌI phản hồi management
+ * (pluginhost/management.go), tức nó html.EscapeString từng chuỗi trong JSON
+ * trước khi gửi ra. Nên dữ liệu tới trang này đã mang &#34; &#39; &amp; &lt;
+ * &gt; — đúng như Cậu thấy: nội dung request hiện
+ *   {&#34;messages&#34;:[{&#34;content&#34;:[{&#34;text&#34;:&#34;You are Codex…
+ * và câu lỗi của upstream hiện provider&#39;s thay vì provider's.
+ *
+ * Đã kiểm: DB lưu SẠCH (0 hàng nào chứa &#34;), nên đây thuần là việc hiển thị.
+ *
+ * unescapeFromHost gỡ đúng một lớp escape đó, để chuỗi trở lại nguyên văn. Nó
+ * KHÔNG thay thế esc(): mọi chỗ chèn chuỗi vào HTML vẫn phải esc() sau khi gỡ,
+ * và thứ tự đó là bắt buộc — gỡ rồi esc() lại cho ra đúng ký tự trên màn hình,
+ * còn bỏ esc() thì mở đường cho HTML lạ trong nội dung khách.
+ *
+ * &amp; phải gỡ CUỐI: gỡ trước thì "&amp;lt;" (một chuỗi ban đầu là "&lt;")
+ * biến thành "&lt;" rồi bị gỡ lần hai thành "<" — tạo ra ký tự chưa từng có
+ * trong dữ liệu gốc.
+ */
+function unescapeFromHost(v){
+  return String(v ?? '')
+    .replace(/&#34;|&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#160;|&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+/* escFromHost: gỡ escape của host RỒI escape lại cho HTML. Dùng ở mọi chỗ hiện
+ * chuỗi do upstream/khách sinh ra — câu lỗi, thân request, thân phản hồi. */
+function escFromHost(v){ return esc(unescapeFromHost(v)); }
+/* prettyBody: in nội dung request/phản hồi ở dạng đọc được.
+ *
+ * JSON thì xuống dòng thụt lề 2; SSE (nhiều khung "data: {…}") thì in đẹp TỪNG
+ * khung và giữ nguyên thứ tự, vì cả thân không phải một JSON hợp lệ. Không parse
+ * được thì trả nguyên văn — thà thô còn hơn mất dữ liệu.
+ *
+ * Lưu THÔ trong DB là đúng (Cậu nói rõ), nên việc làm đẹp chỉ ở tầng hiển thị. */
+function prettyBody(raw){
+  const text = unescapeFromHost(raw).trim();
+  if (!text) return '—';
+  const once = t => { try { return JSON.stringify(JSON.parse(t), null, 2); } catch(e){ return null; } };
+  const whole = once(text);
+  if (whole) return whole;
+  const lines = text.split('\n');
+  let touched = false;
+  const out = lines.map(line => {
+    const t = line.trim();
+    if (!t) return '';
+    const body = t.startsWith('data:') ? t.slice(5).trim() : t;
+    if (!body.startsWith('{')) return line;
+    const p = once(body);
+    if (!p) return line;
+    touched = true;
+    return (t.startsWith('data:') ? 'data: ' : '') + p;
+  });
+  return touched ? out.filter(l => l !== '').join('\n') : text;
+}
 const fmtInt = n => (n||0).toLocaleString('vi-VN');
 const fmtMicro = n => ((n||0)/1e6).toLocaleString('vi-VN',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' cr';
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '∞';
@@ -423,7 +505,7 @@ async function refreshRecentRequests(){
     renderRecentRows(rows);
     const liveEl = document.getElementById('rr-live-count');
     if (liveEl && r.live){
-      liveEl.textContent = '· ' + fmtInt(r.live.minute_total) + ' req/phút gần nhất';
+      liveEl.textContent = '· ' + fmtInt(r.live.minute_total) + ' req/phút';
       const dot = document.getElementById('rr-live-dot');
       if (dot) dot.style.opacity = r.live.minute_total > 0 ? '1' : '.25';
     }
@@ -431,24 +513,41 @@ async function refreshRecentRequests(){
 }
 /* MỘT HÀNG = MỘT REQUEST, dùng chung chuẩn với trang Log.
  *
- * Bản trước đọc thẳng usage_records nên một request có fallback hiện thành
- * NHIỀU hàng rời: Tổng quan kể khác trang Log về cùng một lượt gọi, và không có
- * đường nào bấm vào để xem chuỗi lượt. Giờ dùng đúng logOutcomeBadge /
- * errorCell / badgeSaysItAll như logRow, và bấm hàng mở đúng modal
- * logDetailFull — request nào có >1 lượt thì modal đó chính là chuỗi lượt gọi.
+ * Bảng này có ÍT CỘT hơn trang Log (nó là ô realtime cao 330px trong Tổng quan,
+ * không phải bảng đầy đủ) — nhưng mọi Ô đều vẽ bằng CHÍNH hàm của trang Log:
+ * logResultCell cho ô Kết quả, cùng quy tắc "chưa thu được" ở ô Chi phí. Trang
+ * nào cần ít hơn thì ẨN CỘT, không định nghĩa lại cách nói.
+ *
+ * Hai lỗi đã sửa ở đây:
+ *   - ô Kết quả từng nối badge + mã lỗi + nút "N lượt gọi" thành MỘT hàng chữ
+ *     dính sát nhau (không có lớp nào xếp dọc chúng);
+ *   - "chưa thu được" từng nằm DƯỚI TÊN MODEL và đọc bằng quota_charged — vừa
+ *     sai chỗ (không ai hiểu nó nói về cái gì) vừa sai nguồn (quota_charged chỉ
+ *     đếm phần tiêu VƯỢT hold, nên 1908/1926 request đã thu vẫn bị dán nhãn).
+ *     Giờ nó ở ô CHI PHÍ — cạnh con số tiền mà nó nói về — và đọc cờ billed.
  */
 function renderRecentRows(rows){
   const tbody = document.getElementById('rr-tbody');
   if (!tbody) return;
   if (!rows.length){
-    tbody.innerHTML = '<tr><td colspan="6" class="tbl-empty">Chưa có request nào đi qua hệ thống.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="tbl-empty">Chưa có request nào.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(x => {
-    // Chấm màu theo BẰNG CHỨNG: có token là đã phục vụ, bất kể cờ billed —
-    // một lượt phục vụ xong mà chưa thu được tiền vẫn là phục vụ thành công.
-    const tokens = Number(x.input_tokens || 0) + Number(x.output_tokens || 0);
-    const served = tokens > 0;
+    /* Chấm màu theo KẾT QUẢ, không theo token.
+     *
+     * Bản trước chấm theo "có token" với lý do "330 hàng đã cứu bị chấm đỏ". Lý do
+     * đó đúng năm ngoái nhưng sai bây giờ: khi việc đếm token có thể TRỄ (thân chưa
+     * hết, usage về muộn), dùng token làm màu là để việc trễ quyết định cả thành
+     * bại — đo trên hệ thật 2026-09-01: 12 hàng succeeded bị chấm ĐỎ trong khi
+     * request_bytes 656.527–756.997 byte nằm sẵn để đếm, chỉ là vòng dọn chưa chạy.
+     * Kết quả là lời tuyên bố về LỌT REQUEST; token là số liệu về KHỐI LƯỢNG. Hai
+     * chuyện khác nhau, không được lẫn.
+     *
+     * succeeded chấm xanh dù token 0 — cột In nói chuyện thiếu số, chấm màu nói
+     * chuyện kết quả. Còn hàng FAILED mà lại có token thì bậc 2 của ClassifyFinal
+     * đã không cho outcome 'failed' tồn tại với token dương. */
+    const served = x.outcome === 'succeeded';
     const dot = served ? 'var(--viz-success)'
       : (x.outcome === 'canceled' ? 'var(--text-quaternary)' : 'var(--viz-failure)');
     const attempts = Number(x.attempt_count || 0);
@@ -459,14 +558,9 @@ function renderRecentRows(rows){
     return '<tr class="rr-row" style="cursor:pointer" onclick="' + openModal + '">'
       + '<td style="white-space:nowrap"><span class="req-dot" style="background:'+dot+'"'
         + (why ? ' title="'+esc(why)+'"' : '')+'></span></td>'
-      + '<td style="max-width:150px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div>'
-        + (served && !Number(x.quota_charged || 0)
-            ? '<div class="muted" style="font-size:10px">chưa thu được</div>' : '')+'</td>'
-      + '<td style="max-width:210px;font-size:11.5px">'
-        + logOutcomeBadge(x)
-        + (badgeSaysItAll(x) ? ''
-            : (x.error_code || x.error_message || x.upstream_status
-                ? errorCell(x.error_code, x.error_message, x.upstream_status) : ''))
+      + '<td style="max-width:150px"><div class="mono ellip" title="'+esc(x.model || '')+'" style="font-size:12px">'+esc(x.model || '—')+'</div></td>'
+      + '<td style="max-width:210px;font-size:11.5px"><div class="result-cell">'
+        + logResultCell(x)
         // >1 lượt: nói rõ đã fallback mấy lượt và mấy lượt sinh token. Bấm vào
         // đâu trong hàng cũng mở đúng modal chuỗi lượt gọi của trang Log.
         + (attempts > 1
@@ -475,11 +569,23 @@ function renderRecentRows(rows){
               + (servedAttempts > 1 ? ' · ' + fmtInt(servedAttempts) + ' lượt sinh token' : '')
               + '</button>'
             : '')
-      + '</td>'
+      + '</div></td>'
       + '<td class="mono" style="white-space:nowrap;text-align:right;font-size:11.5px">'
-        + '<span style="color:var(--primary-color)">↑'+fmtK(x.input_tokens)+'</span> '
+        + '<span style="color:var(--primary-color)">↑'+fmtK(totalInTokens(x))+'</span> '
         + '<span style="color:var(--viz-success)">↓'+fmtK(x.output_tokens)+'</span></td>'
-      + '<td class="mono" style="white-space:nowrap;text-align:right">'+fmtMicro(x.cost)+'</td>'
+      + '<td class="mono" style="white-space:nowrap;text-align:right">'+fmtMicro(x.cost)
+        // Cùng quy tắc với logRow: chỉ nói "chưa thu được" khi CÓ token mà cờ
+        // billed nói chưa thu. Đứng cạnh con số tiền nên câu tự đủ nghĩa.
+        /* "chưa thu được" đọc CÓ TOKEN, không đọc `served`.
+         *
+         * Hai câu hỏi khác nhau không được dùng chung một biến. `served` giờ nghĩa là
+         * "kết quả là thành công" (dùng cho chấm màu); còn câu này nói về TIỀN, và nó
+         * chỉ có nghĩa khi hàng đã có khối lượng để tính tiền. Dùng chung thì đổi một
+         * chỗ làm hỏng chỗ kia — đúng thứ vừa xảy ra khi chấm màu chuyển sang đọc
+         * outcome: mọi hàng succeeded chưa thu tiền bỗng hiện "chưa thu được". */
+        + (x.billed === false && (totalInTokens(x) + Number(x.output_tokens || 0)) > 0
+            ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
+      + '</td>'
       + '<td style="white-space:nowrap;text-align:right" class="muted">'+agoCell(x.created_at)+'</td>'
       + '</tr>';
   }).join('');
@@ -778,7 +884,7 @@ async function renderDashboard(){
   // sau lượt đồng bộ hiện tại, nên #ua-host và #rr-tbody đã tồn tại.
   //
   // Lịch này phải đặt TRƯỚC return: đặt sau là code chết — đúng lỗi đã xảy ra,
-  // khối Lượng dùng và bảng Request mới nhất đứng ở "đang tải" vĩnh viễn.
+  // khối Hạn mức đã dùng và bảng Request gần nhất đứng ở "đang tải" vĩnh viễn.
   //
   // Nhịp 3 giây chỉ chạm phần LIVE (req/phút, dải nhịp, bảng Recent). Biểu đồ
   // theo mốc 1h–90d vẽ lại mỗi 30 giây: vẽ lại mỗi 3 giây làm mất hover và nhảy
@@ -801,11 +907,15 @@ async function renderDashboard(){
   return '<div class="page">'
   + '<div class="hero"><div class="ambient" aria-hidden="true"><span class="wash-top"></span><span class="grid-wash"></span></div>'
     + '<div class="hero-copy">'
-      + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token đã phục vụ'
+      + '<h1 class="hero-title">'+fmtInt(totalTokens)+' token thành công'
         + '<span class="hero-period'+(live?' live':'')+'" style="color:'+(live?'var(--viz-success)':'var(--text-quaternary)')+'">.</span></h1>'
-      + '<p class="hero-meta">'+fmtInt(servedRequests)+' request có token'
-        + (failedRequests ? ' · <span style="color:var(--viz-failure)">'+fmtInt(failedRequests)+' lượt lỗi</span>' : '')
-        + (lastRequestAt ? ' · lần gọi cuối ' + agoCell(lastRequestAt) : ' · chưa có lượt gọi nào')+'</p>'
+      /* MỘT DÒNG, MỘT ĐƠN VỊ ĐO: cả ba số đều đếm REQUEST.
+       * Bản trước viết "N request có token · M lượt lỗi" — hai đơn vị cạnh nhau
+       * (request vs lượt gọi), và số lỗi lấy từ usage_records nên nó đếm lượt:
+       * 4061 lượt so với 1859 request. Giờ /stats trả cả hai theo request. */
+      + '<p class="hero-meta">'+fmtInt(servedRequests)+' req thành công'
+        + (failedRequests ? ' · <span style="color:var(--viz-failure)">'+fmtInt(failedRequests)+' req lỗi</span>' : '')
+        + '<span id="hero-last">'+(lastRequestAt ? ' · gọi cuối ' + agoCell(lastRequestAt) : ' · chưa có request nào')+'</span></p>'
       + '<p class="hero-meta muted" style="opacity:.75">v0.5.0 · '+fmtInt(s.active_keys)+' key đang hoạt động trên '+fmtInt(keyTotal)+' key · '+fmtInt(s.total_users)+' người dùng</p>'
       + '<div class="hero-actions">'
         + '<button class="pill-action" onclick="navigate(\'keys\');showCreateKey()">Tạo key mới</button>'
@@ -813,11 +923,11 @@ async function renderDashboard(){
       + '</div>'
     + '</div>'
     + '<div class="hero-panel">'
-      + '<div class="hero-panel-top"><span class="panel-label">Tổng credit ước tính</span>'
+      + '<div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'
         + (live ? '<span class="live-badge"><i class="live-dot"></i>live</span>' : '<span class="badge">chờ dữ liệu</span>')
       + '</div>'
       + '<strong class="hero-figure">'+fmtMicro(costTotal)+'</strong>'
-      + '<span class="hero-panel-meta">giá trị công việc đã phục vụ, tính theo bảng giá đang áp</span>'
+      + '<span class="hero-panel-meta">theo bảng giá đang áp</span>'
       + '<div class="ratio-bar" aria-hidden="true">'
         + '<span class="ratio-seg" style="flex:'+(costQuota||0.001)+'"></span>'
         + '<span class="ratio-seg" style="flex:'+(costWallet||0.001)+';background:var(--primary-color)"></span>'
@@ -828,10 +938,10 @@ async function renderDashboard(){
         + '<span><i class="swatch" style="background:var(--primary-color)"></i>Trừ ví <b>'+fmtMicro(costWallet)+'</b></span>'
         + (costUnbilled
             ? '<span><i class="swatch" style="background:var(--viz-failure)"></i>Chưa thu <b>'+fmtMicro(costUnbilled)+'</b></span>'
-            : '<span class="muted">thu đủ, không sót lượt nào</span>')
+            : '<span class="muted">đã thu đủ</span>')
       + '</div>'
       + '<div class="hero-split" style="border-top:none;padding-top:0">'
-        + '<span class="muted">User đã nạp '+fmtMicro(revenue)+' · '+fmtInt(s.paid_orders)+' đơn đã trả tiền</span>'
+        + '<span class="muted">User nạp '+fmtMicro(revenue)+' · '+fmtInt(s.paid_orders)+' đơn đã trả</span>'
       + '</div>'
     + '</div>'
   + '</div>'
@@ -848,36 +958,36 @@ async function renderDashboard(){
         label: 'Credential sẵn sàng',
         value: fmtInt(upstreamReady) + ' / ' + fmtInt(upstreamTotal),
         hint: upstreamTotal === 0
-          ? 'chưa đọc được credential nào của host — kiểm tra config.yaml'
+          ? 'chưa đọc được credential nào — kiểm tra config.yaml'
           : (upstreamReady < upstreamTotal
-              ? 'có credential đang lỗi hoặc nguội — bấm để xem chi tiết từng cái'
-              : 'mọi credential đang phục vụ được'),
+              ? 'có credential lỗi hoặc đang nguội'
+              : 'tất cả đang phục vụ'),
         go: "navigate('pricing')",
       })
     + kpiTile({
         accent: cachedTokens ? 'var(--viz-success)' : 'var(--border-hover)',
-        label: 'Token qua cache', value: fmtInt(cachedTokens),
+        label: 'Token từ cache', value: fmtInt(cachedTokens),
         hint: cachedTokens
-          ? 'phần prompt upstream phục vụ từ cache — rẻ hơn input thường, đã cộng vào tổng vào ở Log'
-          : 'chưa có request nào dùng cache',
+          ? 'prompt phục vụ từ cache — giá thấp hơn input thường'
+          : 'chưa request nào dùng cache',
         go: '',
       })
     + kpiTile({
         accent: failedRequests ? 'var(--viz-failure)' : 'var(--border-hover)',
         label: 'Request lỗi', value: fmtInt(failedRequests),
         hint: failedRequests
-          ? 'nhà cung cấp không trả được kết quả · không tính tiền · bấm để xem log'
-          : 'chưa có lượt nào lỗi',
+          ? 'upstream không trả kết quả · không tính tiền'
+          : 'chưa request nào lỗi',
         go: failedRequests > 0 ? "openFailedLogs()" : '',
       })
     /* Tiền ĐÃ PHỤC VỤ mà không thu được — việc thật phải xử lý, thay cho ô
      * "Model tính giá 0" vốn đếm cả trăm model host khai mà không ai dùng. */
     + kpiTile({
         accent: costUnbilled ? 'var(--viz-failure)' : 'var(--border-hover)',
-        label: 'Chưa thu được', value: fmtMicro(costUnbilled),
+        label: 'Chưa thu', value: fmtMicro(costUnbilled),
         hint: costUnbilled
-          ? 'đã phục vụ nhưng không trừ được hạn mức lẫn ví — bấm để xem danh sách'
-          : 'mọi lượt đã phục vụ đều thu được',
+          ? 'đã phục vụ nhưng chưa trừ được hạn mức lẫn ví'
+          : 'đã thu đủ mọi lượt phục vụ',
         go: costUnbilled ? "openUnbilledLogs()" : '',
       })
   + '</div>'
@@ -914,9 +1024,9 @@ function kpiTile(o){
 const UNBILLED_REASONS = {
   client_canceled: {label: 'client ngắt giữa đường', code: 'client_canceled'},
   quota_exhausted: {label: 'hạn mức cạn, ví không đủ', code: 'quota_exhausted'},
-  hold_released:   {label: 'hạn mức đã hoàn rồi usage về muộn', code: ''},
-  no_reservation:  {label: 'không có hold cho request', code: ''},
-  settle_missed:   {label: 'hold settled mà không gói nào ghi nhận', code: ''},
+  hold_released:   {label: 'usage về sau khi hạn mức đã hoàn', code: ''},
+  no_reservation:  {label: 'request không có hold', code: ''},
+  settle_missed:   {label: 'hold đã trừ nhưng không gói nào ghi nhận', code: ''},
   other:           {label: 'chưa phân loại', code: ''},
 };
 function unbilledHint(reasons, total){
@@ -930,7 +1040,7 @@ function unbilledHint(reasons, total){
   // Ngừng quá 6 giờ = nguyên nhân đã sửa, đây là dữ liệu cũ. Không nói rõ thì
   // cùng con số hiện mãi và trông như lỗi chưa ai chạm tới.
   const stale = latest > 0 && (Date.now() - latest) > 6 * 3600 * 1000;
-  return (stale ? 'đã ngừng xảy ra · ' : '') + meta.label
+  return (stale ? 'đã ngừng · ' : '') + meta.label
     + (latest ? ' · lần cuối ' + fmtShortDate(latest) : '');
 }
 /* /stats trả {count, latest_at} cho mỗi nguyên nhân. Nhận cả dạng số trần để
@@ -967,9 +1077,9 @@ function openFailedLogs(){
 async function usageAnalyticsSection(){
   return '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Lượng dùng</span>'
-      + '<h2 class="section-title">Tổng hợp mọi loại hạn mức đã dùng</h2>'
-      + '<p class="section-desc">Chọn khoảng thời gian, chọn đại lượng (token / request / credit), '
-      + 'và xem theo model, theo key của user, theo nhà cung cấp hoặc theo từng key của nhà cung cấp.</p></div>'
+      + '<h2 class="section-title">Hạn mức đã dùng</h2>'
+      + '<p class="section-desc">Chọn khoảng thời gian và đại lượng (token / request / credit), '
+      + 'xem theo model, key của user, nhà cung cấp hoặc từng credential.</p></div>'
     + '<div id="ua-host"><div class="panel"><p class="note">Đang tính…</p></div></div>'
   + '</div>';
 }
@@ -1007,6 +1117,17 @@ async function uaTickLive(){
     if (pulse) pulse.innerHTML = uaPulseBars(lv);
     const lastEl = document.getElementById('ua-live-last');
     if (lastEl && lv.last_request) lastEl.innerHTML = 'cuối cùng: ' + agoCell(lv.last_request);
+    /* Dòng "gọi cuối" của hero cũng cập nhật ở đây.
+     *
+     * Trước bản này nó chỉ được vẽ MỘT LẦN lúc renderDashboard() rồi đứng im:
+     * tickTimeAgo() mỗi giây chỉ đổi CHỮ "x phút trước" theo mốc đã chốt, nên khi
+     * có request mới, mốc không đổi và con số cứ tăng mãi — đúng chỗ Cậu nói
+     * "không cập nhật realtime". Nhịp 3 giây này đã có sẵn số mới, chỉ cần ghi
+     * vào; ghi bằng innerHTML của MỘT span nên không vẽ lại trang. */
+    const heroLast = document.getElementById('hero-last');
+    if (heroLast && lv.last_request){
+      heroLast.innerHTML = ' · gọi cuối ' + agoCell(lv.last_request);
+    }
   } catch(e){ /* mạng lỗi thì giữ số cũ, đừng xoá */ }
 }
 
@@ -1015,7 +1136,7 @@ async function uaTickLive(){
  * là 1 ngày mà lần gọi cuối là ba ngày trước, trang trông y như hỏng. */
 function uaEmptyText(a){
   const total = Number((a && a.all_time) || 0);
-  if (!total) return 'Chưa có request nào đi qua hệ thống.';
+  if (!total) return 'Chưa có request nào.';
   const when = (a && a.latest_at) ? fmtShortDate(a.latest_at) : '';
   return 'Có ' + fmtInt(total) + ' request đã ghi nhận, nhưng không cái nào nằm trong '
     + (a.range_label || 'khoảng này') + '. Lần gọi gần nhất: ' + (when || 'không rõ')
@@ -1160,10 +1281,10 @@ function uaBody(a){
   + '</div>';
 }
 
-/* ===== Request mới nhất — realtime kiểu 9Router ===== */
+/* ===== Request gần nhất — realtime kiểu 9Router ===== */
 function recentRequestsPanel(){
   return '<div class="section">'
-    + '<div class="section-head"><span class="eyebrow">Realtime</span><h2 class="section-title">Request mới nhất '
+    + '<div class="section-head"><span class="eyebrow">Realtime</span><h2 class="section-title">Request gần nhất '
       + '<span class="live-badge" style="margin-left:6px"><i class="live-dot" id="rr-live-dot"></i><span id="rr-live-count">…</span></span></h2></div>'
     + '<div class="panel" style="padding:0">'
       + '<div class="rr-wrap"><table>'
@@ -1478,7 +1599,7 @@ async function renderKeyPage(){
   // vấn batch; nút "N lượt gọi" trong ô Kết quả cần nó.
   let keyLogChains = {};
   try {
-    const ids = (k.logs||[]).map(l => l.RequestID).filter(Boolean).join(',');
+    const ids = (k.logs||[]).map(l => l.request_id).filter(Boolean).join(',');
     if (ids) keyLogChains = (await apiGet('/logs/attempts?request_ids=' + encodeURIComponent(ids))).chains || {};
   } catch(e) { /* mất chuỗi thì hàng vẫn render phẳng */ }
   _keyMultCache = (multData && multData.multipliers) || [];
@@ -1521,24 +1642,12 @@ async function renderKeyPage(){
   // bảng riêng nữa — bảng riêng là nơi lệch chuẩn sinh ra (token thiếu cache,
   // credential băm vô danh, cột Mã lỗi tách rời). Bỏ cột Key vì đang ở trang
   // của chính key đó; chuỗi retry xem qua nút "N lượt gọi" trong ô Kết quả.
-  const keyLogRows = (k.logs||[]).map(l => {
-    const chain = keyLogChains[l.RequestID] || [];
-    return logRow({
-      created_at: l.CreatedAt,
-      model: l.ModelServed || l.ModelRequested || '',
-      alias: '',
-      input_tokens: l.InputTokens, output_tokens: l.OutputTokens,
-      cache_creation_tokens: l.CacheCreationTokens, cache_read_tokens: l.CacheReadTokens,
-      cost: l.Cost,
-      upstream_account: l.UpstreamAccount,
-      base_url: l.BaseURL, credential_label: l.CredentialLabel, credential_tail: l.CredentialTail,
-      latency_ms: l.LatencyMs,
-      outcome: l.Outcome, error_type: l.ErrorType,
-      error_code: l.ErrorCode, error_message: l.ErrorMessage,
-      upstream_status: l.HTTPStatus,
-      request_id: l.RequestID, id: l.ID, billed: l.Billed,
-    }, chain, {hideKey: true});
-  });
+  // KHÔNG còn phép dịch field nào ở đây: /keys/state trả store.LogView, ĐÚNG hình
+  // dạng logRow đọc. Khối cũ dịch 16 field từ PascalCase sang snake_case bằng tay,
+  // và `billed: l.Billed` trỏ vào một field KHÔNG TỒN TẠI — nên nhãn "chưa thu
+  // được" chưa bao giờ hiện ở trang này, kể cả trên lượt thật sự chưa thu.
+  const keyLogRows = (k.logs||[]).map(l =>
+    logRow(l, keyLogChains[l.request_id] || [], {hideKey: true}));
   const logs = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Log</span><h2 class="section-title">Request của key này</h2></div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table style="min-width:1080px">'
@@ -2415,7 +2524,8 @@ function priceToggleUnpriced(){
 function priceOriginBadge(origin, adminSet){
   if (adminSet) return '<span class="badge badge-success">admin tự đặt</span>';
   if (!origin || origin === 'unpriced') return '<span class="badge badge-error" title="Model này chưa có giá ở bất kỳ nguồn nào nên được tính 0">chưa có giá</span>';
-  if (origin === 'default') return '<span class="badge badge-warn" title="Dùng giá mặc định của plugin vì không nguồn nào niêm yết model này">mặc định</span>';
+  if (origin === 'default:tier') return '<span class="badge" title="Giá của TẦNG PHỤC VỤ này trong bảng dựng sẵn của plugin — cao hơn giá model gốc, nên nó được dùng trước cả giá nguồn sync">tầng dựng sẵn</span>';
+  if (origin === 'default') return '<span class="badge badge-warn" title="Dùng giá dựng sẵn của plugin (bảng tên + họ model) vì không nguồn nào niêm yết model này">mặc định</span>';
   if (origin.indexOf('base:') === 0) return '<span class="badge">nguồn ' + esc(origin.slice(5)) + '</span>';
   return '<span class="badge">' + esc(origin) + '</span>';
 }
@@ -2490,16 +2600,24 @@ async function renderPricing(){
   //            email tài khoản, phụ = provider. Không bao giờ "không đọc được
   //            key" cho OAuth — email nằm ngay trong dữ liệu host trả.
   const credMainOf = a => {
-    if ((a.account_type || '') === 'oauth' || !a.tail) {
-      return a.email || '';
-    }
-    return keyFormOf(a.tail);
+    // OAuth: nhận diện là email tài khoản. Host thiếu email thì dùng TÊN FILE
+    // credential — CPA mint id OAuth từ chính tên file ("codex-<email>.json"),
+    // nên nó vẫn là nhận diện thật, không phải chuỗi bịa.
+    if ((a.account_type || '') === 'oauth') return a.email || a.id || '';
+    if (a.tail) return keyFormOf(a.tail);
+    // Credential api-key CHƯA có đuôi: email nếu host báo, còn không thì phần
+    // BĂM của id. Băm không đẹp, nhưng nó là nhận diện THẬT — hàng log ghi đúng
+    // chuỗi đó, nên admin đối chiếu được. Bản trước trả '' và ô in "không đọc
+    // được nhận diện", tức tự bỏ thông tin mình đang giữ trong tay.
+    if (a.email) return a.email;
+    const parts = String(a.id || '').split(':');
+    return parts.length > 1 ? parts[parts.length - 1] : (a.id || '');
   };
   const credSubOf = a => {
-    if ((a.account_type || '') === 'oauth' || !a.tail) {
-      return a.provider || '';
-    }
-    return a.base_url ? shortURL(a.base_url) : '';
+    if ((a.account_type || '') === 'oauth') return a.provider || '';
+    // Endpoint là nửa còn lại của nhận diện; thiếu nó thì nói tên nhà cung cấp.
+    if (a.base_url) return shortURL(a.base_url);
+    return a.provider || '';
   };
   const authRows = auths.map(a => {
     const main = credMainOf(a);
@@ -2796,6 +2914,10 @@ const ERROR_CODES = {
   upstream_model_rejected: {label: 'NCC từ chối model', short: 'NCC từ chối', why: 'Upstream trả lỗi từ chối model này (ví dụ "model is disabled", "no available channel"). Có thể là ngừng phục vụ hoặc quá tải tạm thời — đọc câu gốc trong chi tiết log.', tone: 'error'},
   host_model_disabled:  {label: 'Model bị tắt trên host', short: 'Host tắt model', why: 'Model bị chặn ngay trên CPA trước khi gọi ra ngoài.', tone: 'error'},
   upstream_overloaded:  {label: 'Quá tải / chưa sẵn sàng', short: 'Đang quá tải', why: 'Upstream nhận request nhưng báo đang bận hoặc endpoint chưa sẵn sàng (503). Thử lại sau ít phút.', tone: 'warn'},
+  // 502 của gateway TRƯỚC upstream (thường là trang HTML của Cloudflare/nginx):
+  // chính upstream còn chưa nhận được request, nên retry sang credential khác
+  // thường có tác dụng — khác hẳn upstream_failing.
+  upstream_gateway_error: {label: 'Gateway lỗi (502)', short: 'Gateway lỗi', why: 'Gateway đứng trước nhà cung cấp trả 502 — chính upstream còn chưa nhận được request. Thử lại hoặc đổi credential thường có tác dụng.', tone: 'error'},
   connection_broken:    {label: 'Mất kết nối giữa đường', short: 'Mất kết nối', why: 'Kết nối tới upstream đứt trong lúc nhận phản hồi. Token có thể đã sinh một phần — xem chi tiết lượt gọi.', tone: 'error'},
   retry_succeeded:      {label: 'Thành công sau thử lại', short: 'OK sau thử lại', why: 'Lượt đầu gặp lỗi nhưng một lượt retry đã phục vụ thành công (token + tiền đã ghi). Chuỗi các lượt nằm ở nút "lượt gọi".', tone: 'success'},
   upstream_failing:     {label: 'Upstream đang lỗi',  short: 'Upstream lỗi', why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
@@ -2806,8 +2928,11 @@ const ERROR_CODES = {
   client_canceled:      {label: 'Client ngắt sớm',     short: 'Ngắt sớm', why: 'Client đóng kết nối trước khi nhận được kết quả nào. Không có token nào được ghi cho request này.', tone: 'muted'},
   client_canceled_after_serve: {label: 'Đã phục vụ · client đóng', short: 'Đã phục vụ', why: 'Upstream đã trả kết quả (token và tiền đã ghi) rồi client mới đóng kết nối — hành vi bình thường của client stream, không phải lỗi.', tone: 'success'},
   // Không có kết quả
-  no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Không lượt gọi nào sinh token và lượt cuối cũng không để lại mã lỗi nào. Xem chuỗi lượt gọi để biết thêm.', tone: 'warn'},
+  no_tokens:            {label: 'Không có token',     short: 'Không token', why: 'Không nguồn nào nói được nguyên nhân: lượt cuối không có mã, không có HTTP, không có câu lỗi. Đây là bậc CUỐI của bộ phân loại — nghĩa "không rõ", không phải một chẩn đoán.', tone: 'warn'},
   upstream_no_reply:    {label: 'Upstream không trả lời', short: 'Không phản hồi', why: 'Lượt gọi đã mở nhưng upstream không trả phản hồi nào: không có mã HTTP, không có thân lỗi.', tone: 'error'},
+  // Upstream ĐÃ trả nội dung mà không usage record nào về: token không được ghi
+  // nên không đồng nào thu được. MẤT SỐ LIỆU, không phải upstream không phục vụ.
+  usage_missing:        {label: 'Mất số liệu usage',  short: 'Mất usage', why: 'Upstream đã trả nội dung thật (thân phản hồi có chữ do model sinh) nhưng không usage record nào về, nên không token nào được ghi và không đồng nào thu được. Đây là mất số liệu ở đường usage — tức mất doanh thu — không phải upstream không phục vụ.', tone: 'error'},
 };
 function errorCodeMeta(code){
   return ERROR_CODES[code] || null;
@@ -2824,15 +2949,36 @@ function errorCodeShort(code){
   if (!meta) return code || '';
   return meta.short || meta.label;
 }
-/* Câu giải thích đầy đủ, dùng cho tooltip và ô chi tiết. */
+/* Câu giải thích đầy đủ, dùng cho tooltip và ô chi tiết.
+ *
+ * Hai câu, hai nguồn, và phải phân biệt được:
+ *   · meta.why  — GIẢI THÍCH của hệ thống, tiếng Việt, do bảng ERROR_CODES viết;
+ *   · message   — CÂU GỐC upstream trả về, thường là tiếng Anh, nguyên văn.
+ *
+ * Bản trước nối hai câu bằng ' · ' nên chúng đọc như MỘT câu: một nửa tiếng Việt
+ * viết hoa đầu, nửa sau tiếng Anh cũng viết hoa đầu, không ai biết nửa nào là
+ * của ai — đúng cái Cậu gọi là "viết hoa và dịch lung tung". Giờ câu gốc được
+ * ĐÓNG NGOẶC và gắn nhãn nguồn, nên nó là một trích dẫn, không phải một mệnh đề
+ * do hệ thống viết ra. */
 function errorCodeWhy(code, message){
   const meta = errorCodeMeta(code);
-  const parts = [];
-  if (meta) parts.push(meta.why);
-  if (message && message !== (meta && meta.why)) parts.push(message);
-  return parts.join(' · ');
+  const raw = String(message || '').trim();
+  const why = meta ? String(meta.why || '').trim() : '';
+  if (!raw || raw === why) return why;
+  if (!why) return 'Upstream báo: ' + raw;
+  return why + ' Upstream báo: ' + raw;
 }
 
+// HAI CÁCH NÓI KẾT QUẢ, dùng ở hai chỗ khác nhau:
+//
+//   logOutcomeBadge(l) — CHỈ nói kết quả (Thành công / Thất bại / …). Dùng ở
+//     modal chi tiết, chỗ DUY NHẤT có hai cột riêng "Kết quả" và "Mã lỗi": ở đó
+//     hiện đủ cả hai là đúng.
+//   logResultCell(l)   — ô "Kết quả" của MỌI BẢNG log. Bảng chỉ có một cột, nên:
+//     THÀNH CÔNG thì không mã lỗi, không mã HTTP (thành công thì HTTP luôn 200 —
+//     in nó cạnh badge xanh là một ô thừa trên mọi hàng);
+//     THẤT BẠI thì hiện MÃ, không hiện thêm chữ "Thất bại" (badge đỏ đã nói).
+//
 // Enum thật mà plugin ghi vào request_logs: succeeded | failed | rejected |
 // canceled | in_flight. 'ok' là enum của usage_records.status — khác bảng, khác
 // ý nghĩa — nên vẫn nhận để badge dùng chung được cho cả hai nguồn.
@@ -2840,35 +2986,15 @@ function logOutcomeBadge(l){
   l = l || {};
   const o = String(l.outcome || '');
   const code = String(l.error_code || '');
-  const meta = errorCodeMeta(code);
   const title = errorCodeWhy(code, l.error_message) || '';
   const attr = title ? ' title="' + esc(title) + '"' : '';
 
   if (o === 'succeeded' || o === 'ok'){
-    // Thành công mà không có token nào KHÔNG phải thành công: bản cũ ghi 0/0 là
-    // 'ok' nên bảng log nói "Thành công" cho một lượt chẳng phục vụ gì.
-    if (code === 'no_tokens'){
-      return '<span class="badge badge-warn"' + attr + '>Không token</span>';
-    }
     return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
   }
-  // Lý do KHÔNG nối vào badge: cột "Mã lỗi" ngay bên cạnh đã nói, và nối vào đây
-  // làm badge dài gấp ba rồi ép cả cột xuống dòng. Tooltip vẫn mang câu đầy đủ.
-  if (o === 'failed' || o === 'error'){
-    return '<span class="badge badge-error"' + attr + '>Thất bại</span>';
-  }
-  if (o === 'rejected'){
-    return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
-  }
-  if (o === 'canceled'){
-    // MỘT dòng, MỘT lần; và phân biệt theo MÃ: ngắt khi chưa có gì (mất trắng)
-    // khác hẳn ngắt sau khi đã nhận kết quả (bình thường, tiền đã thu). Nói
-    // chung "Client ngắt" cho cả hai làm admin đọc hàng 197k token mà tưởng mất.
-    if (code === 'client_canceled_after_serve'){
-      return '<span class="badge badge-success"' + attr + '><i class="badge-dot"></i>Đã phục vụ</span>';
-    }
-    return '<span class="badge"' + attr + '>Client ngắt sớm</span>';
-  }
+  if (o === 'failed' || o === 'error')  return '<span class="badge badge-error"' + attr + '>Thất bại</span>';
+  if (o === 'rejected') return '<span class="badge badge-warn"' + attr + '>Bị từ chối</span>';
+  if (o === 'canceled') return '<span class="badge"' + attr + '>Client ngắt</span>';
   if (o === 'blocked')  return '<span class="badge badge-warn"' + attr + '>Bị chặn</span>';
   if (o === 'partial')  return '<span class="badge badge-warn"' + attr + '>Dở dang</span>';
   if (o === 'abandoned'){
@@ -2888,15 +3014,102 @@ function logOutcomeBadge(l){
   if (o === 'pending' || o === '') return '<span class="badge">Đang chờ</span>';
   return '<span class="badge">' + esc(o) + '</span>';
 }
+/* logResultCell: ô "Kết quả" của bảng log — MỘT badge, không bao giờ hai.
+ *
+ * Đây là chỗ sửa lỗi Cậu bắt: bảng cũ in badge kết quả RỒI in thêm ô mã lỗi bên
+ * cạnh, nên hàng thành công hiện "Thành công · HTTP 200" (200 thì khỏi cần nói)
+ * và hàng lỗi hiện "Thất bại · Upstream lỗi" (hai lần cùng một chuyện). Giờ:
+ *
+ *   thành công → badge xanh "Thành công", KHÔNG mã, KHÔNG HTTP;
+ *   thất bại   → badge đỏ mang CHÍNH TÊN NGUYÊN NHÂN ("Upstream lỗi", "Hết
+ *                credit"…), kèm mã HTTP nhỏ bên trong khi có (>=400);
+ *   không mã   → mới lùi về chữ chung ("Thất bại").
+ *
+ * Mã kỹ thuật (`upstream_gateway_error`) và câu gốc của upstream nằm ở tooltip
+ * và ở modal chi tiết — chỗ có không gian cho chúng.
+ */
+function logResultCell(l){
+  l = l || {};
+  const o = String(l.outcome || '');
+  const code = String(l.error_code || '');
+  const meta = errorCodeMeta(code);
+  const title = errorCodeWhy(code, l.error_message) || '';
+  // Câu lỗi tới đây đã bị host escape (xem unescapeFromHost) — gỡ trước rồi mới
+  // esc() cho attribute, nếu không tooltip hiện provider&#39;s.
+  const attr = title ? ' title="' + escFromHost(title) + '"' : '';
+  // HTTP chỉ đáng in khi nó là mã LỖI. 200/201 thì badge đã nói xong.
+  const status = Number(l.upstream_status || 0);
+  const http = status >= 400 ? '<span class="http-chip">' + fmtInt(status) + '</span>' : '';
+
+  if (o === 'succeeded' || o === 'ok'){
+    // Dữ liệu cũ (trước vòng gán lại nhãn) còn hàng ghi succeeded mà 0 token.
+    // Không gọi nó là thành công: nó chẳng phục vụ gì.
+    if (code === 'no_tokens'){
+      return '<span class="badge badge-warn"' + attr + '>Không token</span>';
+    }
+    // Thành công CÓ SẮC THÁI: "OK sau thử lại", "Đã phục vụ · client đóng". Vẫn
+    // là MỘT badge xanh, vẫn không mã lỗi, không HTTP — chỉ là chữ nói đúng hơn.
+    if (meta && meta.tone === 'success'){
+      return '<span class="badge badge-success"' + attr + '><i class="badge-dot"></i>'
+        + esc(meta.short || meta.label) + '</span>';
+    }
+    return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
+  }
+  // Lỗi/bị chặn/bị ngắt: badge MANG TÊN NGUYÊN NHÂN. Không có mã thì mới nói chữ
+  // chung — và chữ chung không bao giờ đứng cạnh một mã.
+  const tone = o === 'failed' || o === 'error' ? 'badge-error'
+    : o === 'rejected' ? 'badge-warn'
+    : o === 'canceled' ? ''
+    : '';
+  if (code && meta){
+    // BADGE MANG CẢ MÃ, không chỉ nhãn dịch.
+    //
+    // Quy tắc đã thống nhất: thành công không có mã, thất bại HIỆN MÃ. Bản trước
+    // chỉ in nhãn tiếng Việt ('Upstream lỗi') nên mã kỹ thuật
+    // ('upstream_failing') biến mất khỏi mọi bảng — mà mã mới là thứ tra cứu
+    // được, lọc được (bộ lọc error_code của trang Log), và nói chuyện với nhau
+    // được. Mã in nhỏ và mờ hơn nhãn: nhãn để đọc nhanh, mã để tra.
+    //
+    // Cùng cách trình bày với modal chi tiết, nên hai chỗ không kể hai chuyện.
+    return '<span class="badge ' + (meta.tone === 'warn' ? 'badge-warn' : tone) + '"' + attr + '>'
+      + esc(meta.short || meta.label)
+      + '<span class="code-chip">' + esc(code) + '</span>'
+      + http + '</span>';
+  }
+  if (code){
+    // Mã lạ (plugin mới sinh, UI chưa dịch): in thẳng mã — vẫn hơn chữ "lỗi".
+    return '<span class="badge ' + tone + '"' + attr + '>' + esc(code) + http + '</span>';
+  }
+  // Không mã nào: lùi về badge kết quả, thêm HTTP nếu đó là tất cả những gì biết.
+  if (!o && status >= 400){
+    return '<span class="badge badge-error">HTTP ' + fmtInt(status) + '</span>';
+  }
+  const plain = logOutcomeBadge(l);
+  return http ? plain.replace('</span>', http + '</span>') : plain;
+}
 /* Ô mã lỗi cho bảng log: mã + câu ngắn, không in JSON thô. */
-function errorCell(code, message, httpStatus){
-  if (!code && !message && !httpStatus) return '<span class="muted">—</span>';
+/* errorCell nhận thêm `outcome` vì có kết quả KHÔNG BAO GIỜ mang mã lỗi mà vẫn
+ * cần giải thích: 'abandoned' (đo trên DB thật: 2034/2038 lượt không có
+ * error_code, so với 'failed' thì mã vẫn ghi bình thường). Không có nhánh này
+ * thì cột Mã của chuỗi attempt trả về "—" trên đúng loại lượt hay gặp nhất —
+ * đúng hiện tượng "báo bỏ giữa chừng và không có mã lỗi".
+ *
+ * Lượt bị bỏ không phải lỗi upstream: CPA mở lượt rồi chuyển sang credential
+ * khác, nên không usage record nào claim nó. Nói "không có mã" là đúng sự thật,
+ * nhưng phải nói RÕ LÝ DO thay vì để ô trống. */
+function errorCell(code, message, httpStatus, outcome){
+  if (!code && !message && !httpStatus) {
+    if (String(outcome||'') === 'abandoned') {
+      return '<span class="err-cell muted" title="Lượt này không có mã lỗi vì upstream chưa từng trả lời nó: CPA bỏ lượt giữa đường để chuyển sang credential khác. Không phải lỗi của nhà cung cấp.">bị bỏ, không có mã</span>';
+    }
+    return '<span class="muted">—</span>';
+  }
   const head = code ? errorCodeShort(code) : (httpStatus ? 'HTTP ' + fmtInt(httpStatus) : '—');
   // MỘT dòng, không xuống dòng: nhãn ngắn + mã HTTP nhỏ bên cạnh. Câu giải thích
   // và thân lỗi thô nằm trong tooltip; bản cũ in chúng thành hai dòng nữa nên
   // mỗi hàng log cao gấp ba mà vẫn bị cắt.
   const full = errorCodeWhy(code, message) || head;
-  return '<span class="err-cell" title="'+esc(full)+'">'+esc(head)
+  return '<span class="err-cell" title="'+escFromHost(full)+'">'+esc(head)
     + (httpStatus && code ? '<span class="err-http">'+fmtInt(httpStatus)+'</span>' : '')
   + '</span>';
 }
@@ -2933,15 +3146,42 @@ async function loadCredKeys(force){
 function keyFormOf(tail){
   return tail ? 'sk******' + tail : '';
 }
+/* idIdentity: bóc nhận diện RA TỪ CHÍNH id khi bảng tra không có hàng cho nó.
+ *
+ * Cần vế này vì hàng catalog dạng tên file GIỜ ĐƯỢC DỌN: CPA đổi tên file
+ * credential khi nạp lại ("codex-a@b.com.json" -> "codex-ab9410db-a@b.com-free
+ * .json") nên tên cũ bị xoá khỏi catalog, trong khi hàng log cũ vẫn trỏ tới tên
+ * cũ. Không có vế này thì mọi hàng log đó hiện "không còn trong config" — tức
+ * dọn trùng xong lại làm mù lịch sử, đúng cái lỗi vừa sửa ở chỗ khác.
+ *
+ * Không bịa gì: id OAuth CHÍNH LÀ tên file credential, email nằm ngay trong đó.
+ * Không có '@' thì trả tên file đã bỏ .json — vẫn là chuỗi host tự đặt. */
+function idIdentity(id){
+  if (!id || id.indexOf(':') >= 0) return { main:'', sub:'' };  // id băm: api-key, không suy được
+  let core = String(id).replace(/\.json$/, '').replace(/-free$/, '');
+  const at = core.indexOf('@');
+  let provider = '';
+  const dash = core.indexOf('-');
+  if (dash > 0 && (at < 0 || dash < at)) provider = core.slice(0, dash);
+  if (at >= 0) {
+    // CPA chèn 8 ký tự hex khi đổi tên: "codex-ab9410db-a@b.com". Bỏ nó đi để
+    // tên cũ và tên mới của CÙNG tài khoản hiện ra giống nhau.
+    const email = core.replace(/^[a-z]+-(?:[0-9a-f]{8}-)?/, '');
+    return { main: email, sub: provider };
+  }
+  return { main: core, sub: provider };
+}
 /* credKeyLine: dòng CHÍNH của ô — key thật với loại api-key, email tài khoản
  * với loại OAuth. Thiếu cả hai (credential đã rời config) thì nói thẳng. */
 function credKeyLine(id, tailOverride){
   const meta = _credKeys[id] || {};
   if ((meta.kind || '') === 'oauth') {
-    return meta.email ? meta.email : '';
+    return meta.email ? meta.email : idIdentity(id).main;
   }
   const tail = tailOverride || meta.tail || '';
-  return keyFormOf(tail);
+  if (tail) return keyFormOf(tail);
+  // Không có đuôi key: id dạng tên file thì tự nó là nhận diện (xem idIdentity).
+  return idIdentity(id).main;
 }
 function credEndpoint(id, baseOverride){
   const meta = _credKeys[id] || {};
@@ -2953,9 +3193,9 @@ function credSubLine(id, baseOverride){
   const meta = _credKeys[id] || {};
   const endpoint = credEndpoint(id, baseOverride);
   if ((meta.kind || '') === 'oauth') {
-    return meta.provider || '';
+    return meta.provider || idIdentity(id).sub;
   }
-  return endpoint;
+  return endpoint || idIdentity(id).sub;
 }
 /* credCellHTML: ô credential dùng cho MỌI bảng — hai dòng, cả hai đều HIỆN. */
 function credCellHTML(id, tailOverride, baseOverride){
@@ -3027,13 +3267,97 @@ function attemptDur(ms){
   if (!ms) return '';
   return ms >= 10000 ? (Math.round(ms / 100) / 10) + 's' : fmtInt(ms) + 'ms';
 }
-/* Tổng token VÀO thật = input chưa-cache + cache tạo mới + cache đọc.
- * input_tokens đơn thuần chỉ là phần KHÔNG cache — request dùng cache thì
- * upstream báo input = 2 trong khi cả prompt nằm ở cache_creation/read, nên
- * cột In hiện "2" và trông như mất dữ liệu. Đây là chỗ duy nhất được cộng
- * ba nguồn: bảng giá tính tiền theo từng nguồn riêng biệt, không cộng chung. */
+/* Tổng token VÀO thật — đọc theo CHÍNH BỘ SỐ, không cộng mù.
+ *
+ * Quy ước cache đọc từ số, giống hệt billing.cacheSeparateFromInput: với gần
+ * như mọi nhà cung cấp, host CỘNG cache vào input_tokens trước khi gửi (đo trên
+ * DB thật 2026-08-31: 6.527/6.546 hàng có cache đều thoả input >= cache). Khi đó
+ * input ĐÃ GỒM cache — cộng thêm cache là đếm HAI LẦN, và vì cache ≈ toàn bộ
+ * input với request dùng cache, cột In ra đúng gấp đôi (hàng 59568: input
+ * 1.198.022, cache_read 1.197.991 → hiện 2.396.013).
+ *
+ * Chỉ 19 hàng claude cũ theo quy ước TÁCH RỜI: input là phần tươi và nhỏ hơn
+ * cache (ví dụ input 2, cache_creation 561.602). Nhận diện đúng bằng input <
+ * cache — khi đó ba khoản mới cộng lại. Bản trước cộng ba nguồn VÔ ĐIỀU KIỆN,
+ * sai đúng lớp lỗi tiền vừa vá ở pricing.go. */
+/* Khối "Tokens" trong modal chi tiết log, tách thành hàm để webcheck gọi
+ * trực tiếp. Nội dung gồm số chính và hai dòng chú thích nguồn — phần cứu được
+ * phải tự nói "đọc lại từ phản hồi", vì output_tokens của hàng ĐÃ gồm phần cứu
+ * (SaveRecoveredOutput ghi cả hai cột) nên không có dòng chú thích là admin
+ * không còn cách nào phân biệt nguồn của con số. */
+function logDetailTokenNotes(log){
+  let html = '<div class="form-group"><label>Tokens</label><div class="mono">'
+    + fmtInt(totalInTokens(log)) + ' in / ' + fmtInt(log.output_tokens) + ' out / '
+    + fmtInt(log.cache_read_tokens) + ' cache-read</div>';
+  /* NGUỒN của con số quyết định CÂU CHÚ THÍCH. Hai nguồn khác nhau nằm trong
+   * cùng cột recovered_*: 'body' là số upstream tự khai, plugin chỉ đọc lại;
+   * 'estimated' là số plugin TỰ ĐẾM (~4 ký tự một token) vì không nguồn nào báo.
+   * Gọi cả hai là "đọc lại từ phản hồi" là nói dối về cái thứ hai — admin không
+   * còn cách nào phân biệt số đo với số suy ra, đúng lý do cột usage_source ra
+   * đời (v24, khuôn usageSource của 9Router). */
+  const estimated = (log.usage_source || '') === 'estimated';
+  const inNote = estimated
+    ? {label: 'plugin tự đếm (ước lượng)',
+       tip: 'Không nguồn nào khai token: host im lặng và thân phản hồi cũng không'
+          + ' mang khung usage. Plugin tự đếm từ ĐỘ DÀI THẬT của thân request'
+          + ' (~4 ký tự một token). Là số suy ra, không phải số upstream đo.'}
+    : {label: 'đọc lại từ phản hồi',
+       tip: 'Nhà cung cấp không khai token vào qua đường usage của host; plugin'
+          + ' đọc lại từ thân phản hồi đã lưu.'};
+  if (Number(log.recovered_input_tokens||0)) {
+    html += '<div class="muted" style="font-size:10.5px" title="' + inNote.tip + '">trong đó '
+      + fmtInt(log.recovered_input_tokens) + ' ' + inNote.label + '</div>';
+  }
+  if (Number(log.recovered_output_tokens||0)) {
+    const outTip = estimated
+      ? 'Không nguồn nào khai token ra; plugin tự đếm từ nội dung upstream đã trả'
+        + ' (text, reasoning, và byte của tool-call).'
+      : 'Host không mang token ra về qua đường usage; plugin đọc lại từ thân phản'
+        + ' hồi đã lưu (usage.output_tokens của khung cuối).';
+    html += '<div class="muted" style="font-size:10.5px" title="' + outTip + '">ra: '
+      + fmtInt(log.recovered_output_tokens) + ' ' + inNote.label + '</div>';
+  }
+  return html + '';
+}
 function totalInTokens(l){
-  return Number(l.input_tokens||0) + Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+  // recovered_input_tokens: token vào plugin ĐỌC LẠI từ thân phản hồi khi đường
+  // usage của host không mang nó về (lỗi phía host, phụ thuộc nhà cung cấp —
+  // xem internal/logging/usage_recovery.go). Nó nằm ở CỘT RIÊNG trong DB để
+  // không bị AttachUsage cộng dồn hai lần, nên cột "In" phải tự cộng nó vào;
+  // không cộng thì hàng đã cứu được vẫn hiện "0" đúng như trước khi sửa.
+  //
+  // NHƯNG chỉ cộng khi host THẬT SỰ không khai gì. Usage của host có thể về SAU
+  // lúc plugin đã cứu (hai hook, hai hàng đợi), và khi đó hàng mang CẢ HAI con
+  // số cho CÙNG một lượng token — đo được trên DB thật: hàng 39158 có
+  // input_tokens=251921 và recovered=168229, cộng cả hai thì cột In nói 420.150
+  // trong khi upstream chỉ tính 251.921. Host đã khai thì số của host thắng:
+  // nó là nguồn tính tiền, phần cứu chỉ là bản đọc lại.
+  const input = Number(l.input_tokens||0);
+  const recovered = Number(l.recovered_input_tokens||0);
+  // HOST KHÔNG KHAI GÌ: phần cứu là con số duy nhất đúng, và nó ĐÃ GỘP cache theo
+  // cùng quy ước với input_tokens của host (xem store.SaveRecoveredInput).
+  //
+  // Vế này phải đứng TRƯỚC phép cache dưới đây. Chính vòng cứu điền cả
+  // cache_read/cache_creation từ thân phản hồi, nên hàng đã cứu có input=0 mà
+  // cache>0 — nhánh "cache tách rời" nổ và cột In trả về CACHE thay vì số cứu
+  // được. Đo trên bản sao DB thật 2026-08-31: 13 hàng, lệch 14.067 token.
+  if (input === 0 && recovered > 0) return recovered;
+  // Quy ước cache KHÔNG suy từ độ lớn con số. total_tokens là con số CPA tính từ
+  // THÂN GỐC, nơi duy nhất còn biết hình dạng usage (parseClaudeUsageNode cộng cả
+  // cache vào total — "cache fields are independent from input_tokens in the
+  // Messages API"; parseOpenAIStyleUsageNode lấy total thẳng từ node, cache là tập
+  // con). Nên phần VÀO = total − phần RA, và UI không được đoán lại quy ước.
+  //
+  // Bản trước so `input < cache` ở đây: 2.281/2.307 hàng claude:apikey có
+  // input > cache chỉ vì prompt lớn hơn phần cache nên phép so kết luận sai "đã
+  // gồm"; 14 hàng cùng nhà cung cấp lại kết luận ngược.
+  const out = Number(l.output_tokens||0);
+  const total = Number(l.total_tokens||0);
+  const cache = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+  if (total > out) return total - out;
+  // Không có total (hàng cũ, hoặc chưa kịp về): cộng trơn là lựa chọn AN TOÀN hơn
+  // bỏ cache — bỏ là chắc chắn mất, cộng chỉ sai khi cache là tập con.
+  return input + cache;
 }
 function cacheShareOfInput(l){
   const cached = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
@@ -3041,19 +3365,14 @@ function cacheShareOfInput(l){
 }
 /* logRow vẽ MỘT hàng của bảng log. opts.hideKey bỏ ô "Key" cho trang chi tiết
  * key (đang ở trang của chính key đó) — tiêu đề bảng phải khai đúng số cột
- * tương ứng, xem logTableHead(). */
-/* badgeSaysItAll: những mã mà badge kết quả đã diễn đạt trọn nghĩa, nên ô Kết
- * quả không cần thêm dòng mã lỗi nữa. Giữ danh sách ở một chỗ để badge và ô
- * không bao giờ nói hai lần cùng một điều. */
-const BADGE_SELF_EXPLAINING = ['client_canceled', 'client_canceled_after_serve',
-  'no_tokens', 'retry_succeeded'];
-function badgeSaysItAll(l){
-  const code = String((l && l.error_code) || '');
-  if (!code) return false;
-  if (!BADGE_SELF_EXPLAINING.includes(code)) return false;
-  // Còn mã HTTP đáng nói (>=400) thì vẫn cho errorCell hiện, vì badge không nêu.
-  return !(Number((l && l.upstream_status) || 0) >= 400);
-}
+ * tương ứng, xem logTableHead().
+ *
+ * badgeSaysItAll đã BỎ. Nó là một danh sách mã mà badge "đã nói trọn", tồn tại
+ * chỉ vì ô Kết quả in HAI thứ (badge + mã lỗi) và phải đoán khi nào thì đừng in
+ * cái thứ hai. Danh sách đó không bao giờ đủ: nó không có upstream_failing,
+ * upstream_gateway_error, model_cooldown… nên đúng những hàng thường gặp nhất
+ * hiện "Thất bại · Upstream lỗi". Giờ ô Kết quả in MỘT badge (logResultCell),
+ * nên không còn gì phải đoán. */
 function logRow(l, attempts, opts){
   attempts = Array.isArray(attempts) ? attempts : [];
   opts = opts || {};
@@ -3064,24 +3383,26 @@ function logRow(l, attempts, opts){
       + '<span title="'+esc(l.key_masked || l.key_id || '')+'">' + esc(l.key_name || l.key_masked || l.key_id || '—') + '</span>'
       + (l.key_name ? '<span class="acct-label">' + esc(l.key_masked || '') + '</span>' : '')
     + '</div></td>')
+    /* Model: server đã chọn theo bậc thang (đã phục vụ → alias → được yêu cầu),
+     * và model_confirmed nói nó thuộc bậc nào. Bậc chưa xác nhận được ghi rõ chứ
+     * không im lặng: 1215 hàng chỉ có model_requested, và trước đây cột này hiện
+     * "—" trên tất cả chúng, đọc như mất dữ liệu. */
     + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
+      + (l.model && l.model_confirmed === false
+          ? '<div class="muted" style="font-size:10.5px" title="Model client yêu cầu. Lượt gọi chưa có usage record nào nên chưa biết model nào thật sự phục vụ.">được yêu cầu</div>'
+          : '')
       + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(totalInTokens(l)) + ' / ' + fmtInt(l.output_tokens||0)
       + (cacheShareOfInput(l) ? '<div class="muted" style="font-size:10px">vào gồm ' + fmtInt(cacheShareOfInput(l)) + ' cache</div>' : '')
     + '</td>'
     + '<td class="num">' + fmtMicro(l.cost||0)
-      + (l.billed === false && (l.input_tokens||l.output_tokens)
+      + (l.billed === false && (totalInTokens(l)||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
       + '</td>'
     + '<td>' + credCell(l) + '</td>'
-    + '<td><div class="acct-cell">'
-      + logOutcomeBadge(l)
-      // errorCell CHỈ thêm khi nó nói được điều badge chưa nói. Với các mã mà
-      // badge đã diễn đạt trọn (client ngắt, không token, thành công sau thử
-      // lại) thì thêm nó là lặp lại và đẩy hàng cao thêm một dòng.
-      + (badgeSaysItAll(l) ? ''
-          : (l.error_code || l.error_message || l.upstream_status
-              ? errorCell(l.error_code, l.error_message, l.upstream_status) : ''))
+    // MỘT badge nói kết quả, và chỉ nó. Mã kỹ thuật + câu gốc ở tooltip và modal.
+    + '<td><div class="result-cell">'
+      + logResultCell(l)
       + (retried ? '<button class="chain-toggle" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',0)">'
           + fmtInt(attempts.length) + ' lượt gọi</button>' : '')
     + '</div></td>'
@@ -3229,20 +3550,21 @@ async function logDetailFull(requestID, logID){
     const d = await apiGet('/logs/attempts?request_id='+encodeURIComponent(requestID));
     const log = d.log || {};
     const attempts = d.attempts || [];
-    const logID = (log && (log.id !== undefined ? log.id : log.ID));
-    const sibs = (d.trace_group||[]).filter(x => (x.id !== undefined ? x.id : x.ID) !== logID);
-    // store.RequestAttempt / store.RequestLog không có json tag, nên server trả
-    // PascalCase. Đọc cả hai dạng: cùng modal này còn nhận dữ liệu từ /logs
-    // (có tag, snake_case).
-    const f = (o, snake, pascal) => (o && (o[snake] !== undefined ? o[snake] : o[pascal]));
+    const logID = log.id;
+    const sibs = (d.trace_group||[]).filter(x => x.id !== logID);
+    // MỘT LỐI VIẾT: snake_case. Modal này từng mang helper `f(o,snake,Pascal)` gọi
+    // ở 30 chỗ, vì /logs trả snake_case (struct có tag) còn /logs/attempts và
+    // /keys/state trả PascalCase (struct không tag). Giờ store.LogView và
+    // store.RequestAttempt đều có tag, nên helper đó đã bỏ — và một field viết sai
+    // tên không còn im lặng biến thành ô trống.
     // Mỗi lượt một hàng, mũi tên nối sang lượt kế: ↻ là CPA đang chuyển key,
     // → là lượt nhận nhiệm vụ thành công (hàng được tô nổi), ✕ là hết lượt vẫn
     // thất bại. Credential hiển thị dạng đã che, mã lỗi thuộc về đúng lượt đó.
     // Request cha đã kết thúc chưa: quyết định cách gọi lượt treo in_flight.
-    const parentOutcome = String(f(log,'outcome','Outcome') || '');
+    const parentOutcome = String(log.outcome || '');
     const parentFinished = parentOutcome !== '' && parentOutcome !== 'in_flight';
     const arrowFor = i => {
-      const out = String(f(attempts[i],'outcome','Outcome')||'');
+      const out = String((attempts[i]||{}).outcome || '');
       const last = i === attempts.length - 1;
       if (!last) return '<span class="chain-arrow" title="lượt này không thành — CPA thử credential khác">\u21bb</span>';
       if (out === 'succeeded') return '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
@@ -3252,80 +3574,115 @@ async function logDetailFull(requestID, logID){
       }
       return '';
     };
-    const attRows = attempts.map((a,i)=>'<tr'+(i === attempts.length-1 && String(f(a,'outcome','Outcome'))==='succeeded' && attempts.length>1 ? ' class="chain-final"':'')+'>'
-      + '<td class="mono">#'+fmtInt(f(a,'attempt_no','AttemptNo'))+'</td>'
-      + '<td style="width:26px;text-align:center">'+arrowFor(i)+'</td>'
-      + '<td style="font-size:11px">'+credCellHTML(f(a,'upstream_account','UpstreamAccount'),
-          f(a,'credential_tail','CredentialTail'),
-          f(a,'base_url','BaseURL'))+'</td>'
-      + '<td class="mono" style="font-size:11.5px">'+esc(f(a,'model','Model')||'')+'</td>'
-      + '<td class="mono">'+fmtInt(f(a,'input_tokens','InputTokens'))+' / '+fmtInt(f(a,'output_tokens','OutputTokens'))+'</td>'
-      + '<td class="mono">'+fmtMicro(f(a,'cost','Cost'))+'</td>'
-      + '<td class="mono muted">'+(attemptDur(f(a,'duration_ms','DurationMs'))||'—')+'</td>'
-      + '<td>'+logOutcomeBadge({
-          outcome: f(a,'outcome','Outcome'),
-          error_type: f(a,'error_type','ErrorType'),
-          error_code: f(a,'error_code','ErrorCode'),
-          error_message: f(a,'error_message','ErrorMessage'),
-          upstream_status: f(a,'http_status','HTTPStatus'),
-          // Request cha đã kết thúc thì lượt treo in_flight KHÔNG còn chạy.
-          parent_finished: parentFinished,
-        })+'</td>'
-      + '<td>'+errorCell(f(a,'error_code','ErrorCode'), f(a,'error_message','ErrorMessage'),
-          f(a,'http_status','HTTPStatus'))+'</td>'
-    + '</tr>').join('');
+    // ĐÂY là chỗ duy nhất có HAI CỘT riêng "Kết quả" và "Mã lỗi", nên ở đây hiện
+    // đủ cả hai là ĐÚNG: logOutcomeBadge nói kết quả, errorCell nói mã. Mọi BẢNG
+    // log chỉ có một cột nên chúng dùng logResultCell (một badge).
+    /* MỘT LƯỢT GỌI = HAI HÀNG khi có gì để nói thêm.
+     *
+     * Hàng 1 là các con số (lượt, credential, model, token, tiền, latency, kết
+     * quả, mã). Hàng 2 chỉ hiện khi lượt đó có câu lỗi hoặc thân lỗi gốc, và nó
+     * trải hết chiều ngang — vì câu gốc của upstream dài, nhồi vào một ô của
+     * hàng 1 thì hoặc bị cắt hoặc làm mọi hàng cao gấp ba.
+     *
+     * Đây là chỗ Cậu bắt "quá sơ sài": bản trước chỉ có badge + nhãn ngắn của
+     * mã, tức đúng những gì bảng log ngoài kia đã nói. Thông tin RIÊNG của một
+     * lượt gọi — upstream trả về nguyên văn cái gì — có cột trong DB
+     * (upstream_body_excerpt) nhưng chưa bao giờ được ghi lẫn được hiện. */
+    const attemptCols = 9;
+    const attRows = attempts.map((a,i)=>{
+      const isFinal = i === attempts.length-1 && String(a.outcome)==='succeeded' && attempts.length>1;
+      const summary = String(a.error_message||'');
+      const rawBody = String(a.upstream_body_excerpt||'');
+      // Chỉ hiện thân gốc khi nó NÓI THÊM so với câu tóm tắt. Bằng nhau thì in
+      // hai lần cùng một câu, và đó là cách làm một bảng trông đầy mà rỗng.
+      const rawAdds = rawBody && rawBody.trim() !== summary.trim();
+      const head = '<tr'+(isFinal ? ' class="chain-final"':'')+'>'
+        + '<td class="mono">#'+fmtInt(a.attempt_no)+'</td>'
+        + '<td style="width:26px;text-align:center">'+arrowFor(i)+'</td>'
+        + '<td style="font-size:11px">'+credCellHTML(a.upstream_account, a.credential_tail, a.base_url)+'</td>'
+        + '<td class="mono" style="font-size:11.5px">'+esc(a.model||'')+'</td>'
+        + '<td class="mono">'+fmtInt(a.input_tokens)+' / '+fmtInt(a.output_tokens)+'</td>'
+        + '<td class="mono">'+fmtMicro(a.cost)+'</td>'
+        + '<td class="mono muted">'+(attemptDur(a.duration_ms)||'—')+'</td>'
+        + '<td>'+logOutcomeBadge({
+            outcome: a.outcome, error_type: a.error_type,
+            error_code: a.error_code, error_message: a.error_message,
+            upstream_status: a.http_status,
+            // Request cha đã kết thúc thì lượt treo in_flight KHÔNG còn chạy.
+            parent_finished: parentFinished,
+          })+'</td>'
+        + '<td>'+errorCell(a.error_code, a.error_message, a.http_status, a.outcome)+'</td>'
+      + '</tr>';
+      if (!summary && !rawAdds) return head;
+      return head + '<tr class="chain-detail"><td></td><td colspan="'+(attemptCols-1)+'">'
+        + (summary ? '<div class="chain-why">'+escFromHost(summary)+'</div>' : '')
+        + (rawAdds ? '<pre class="chain-raw">'+esc(prettyBody(rawBody))+'</pre>' : '')
+      + '</td></tr>';
+    }).join('');
     showModal(modalHead('Chi tiết log #'+logID)
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Key</label><div class="mono" style="font-size:12px">'+esc(f(log,'key_masked','KeyMasked') || f(log,'key_id','KeyID') || '—')+'</div></div>'
-        + '<div class="form-group"><label>Model phục vụ</label><div class="mono" style="font-size:12px">'+esc(f(log,'model_served','ModelServed') || f(log,'model','Model') || '—')+'</div></div>'
+        + '<div class="form-group"><label>Key</label><div class="mono" style="font-size:12px">'+esc(log.key_masked || log.key_id || '—')+'</div></div>'
+        + '<div class="form-group"><label>Model phục vụ</label><div class="mono" style="font-size:12px">'+esc(log.model || log.model_requested || '—')+'</div></div>'
       + '</div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Tokens</label><div class="mono">'+fmtInt(f(log,'input_tokens','InputTokens'))+' in / '+fmtInt(f(log,'output_tokens','OutputTokens'))+' out / '+fmtInt(f(log,'cache_read_tokens','CacheReadTokens'))+' cache-read</div></div>'
-        + '<div class="form-group"><label>Chi phí</label><div class="mono">'+fmtMicro(f(log,'cost','Cost'))+'</div></div>'
+        /* Dòng Tokens của modal nói ĐỦ NGUỒN: tổng vào (đã gồm cache và phần
+         * đọc lại được), rồi tách riêng phần plugin tự đọc — để luôn trả lời được
+         * "con số này ở đâu ra" thay vì trộn im lặng. */
+        + logDetailTokenNotes(log)
+        + '</div>'
+        + '<div class="form-group"><label>Chi phí</label><div class="mono">'+fmtMicro(log.cost)+'</div></div>'
       + '</div>'
       + '<div class="form-row">'
+        // Modal là chỗ DUY NHẤT có cột "Kết quả" và cột "Mã lỗi" riêng, nên nó
+        // hiện đủ cả hai — badge chỉ nói kết quả, khối "Nguyên nhân" dưới nói mã.
         + '<div class="form-group"><label>Kết quả</label><div>'+logOutcomeBadge({
-            outcome: f(log,'outcome','Outcome'),
-            error_type: f(log,'error_type','ErrorType'),
-            error_code: f(log,'error_code','ErrorCode'),
-            upstream_status: f(log,'upstream_status','HTTPStatus'),
+            outcome: log.outcome, error_type: log.error_type,
+            error_code: log.error_code, upstream_status: log.upstream_status,
+            parent_finished: log.parent_finished,
           })+'</div></div>'
-        + '<div class="form-group"><label>Nhà cung cấp · Mã request</label><div class="mono" style="font-size:11px">'+esc(f(log,'provider','Provider')||'—')+' · '+esc(f(log,'request_id','RequestID')||'—')+'</div></div>'
+        + '<div class="form-group"><label>Nhà cung cấp · Mã request</label><div class="mono" style="font-size:11px">'+esc(log.provider||'—')+' · '+esc(log.request_id||'—')+'</div></div>'
       + '</div>'
-      + (f(log,'error_code','ErrorCode') || f(log,'error_message','ErrorMessage')
+      + (log.error_code || log.error_message
         ? '<div class="form-group"><label>Nguyên nhân</label>'
-          + '<div>'+(f(log,'error_code','ErrorCode')
-              ? '<span class="badge badge-warn" style="margin-bottom:6px">'+esc(errorCodeLabel(f(log,'error_code','ErrorCode')))
-                + ' <span class="muted mono" style="font-size:10px">'+esc(f(log,'error_code','ErrorCode'))+'</span></span>'
+          + '<div>'+(log.error_code
+              ? '<span class="badge badge-warn" style="margin-bottom:6px">'+esc(errorCodeLabel(log.error_code))
+                + ' <span class="muted mono" style="font-size:10px">'+esc(log.error_code)+'</span>'
+                + (Number(log.upstream_status||0) >= 400 ? '<span class="http-chip">'+fmtInt(log.upstream_status)+'</span>' : '')
+                + '</span>'
               : '')+'</div>'
           + '<div class="note" style="margin-top:4px">'
-            + esc(errorCodeWhy(f(log,'error_code','ErrorCode'), f(log,'error_message','ErrorMessage')) || '—')
+            + escFromHost(errorCodeWhy(log.error_code, log.error_message) || '—')
           + '</div></div>'
         : '')
       + '<div class="form-row">'
         + '<div class="form-group"><label>API key · endpoint đã phục vụ</label><div style="font-size:11.5px">'
-          + credCellHTML(f(log,'upstream_account','UpstreamAccount'),
-              f(log,'credential_tail','CredentialTail'),
-              f(log,'base_url','BaseURL'))+'</div></div>'
+          + credCellHTML(log.upstream_account, log.credential_tail, log.base_url)+'</div></div>'
+        // "Đã thu" đọc CỜ BILLED của usage_records — bảng giữ cờ đó. Bản cũ đọc
+        // quota_charged, thứ chỉ đếm phần tiêu VƯỢT hold, nên nó báo "chưa thu
+        // được" trên 1908/1926 request đã thu tiền đúng.
         + '<div class="form-group"><label>Đã tính vào hạn mức</label><div>'
-          + (f(log,'quota_charged','QuotaCharged')
-              ? '<span class="badge badge-success">có · '+fmtInt(f(log,'quota_charged','QuotaCharged'))+' đơn vị</span>'
-              : '<span class="badge badge-warn">chưa thu được</span>')+'</div></div>'
+          + (log.billed
+              ? '<span class="badge badge-success"><i class="badge-dot"></i>đã thu'
+                + (Number(log.quota_charged||0) ? ' · '+fmtInt(log.quota_charged)+' đơn vị vượt hold' : '')
+                + '</span>'
+              : (totalInTokens(log) || Number(log.output_tokens||0)
+                  ? '<span class="badge badge-warn" title="Lượt này đã sinh token nhưng không usage record nào của nó được đánh dấu đã thu — hạn mức/ví chưa bị trừ.">chưa thu được</span>'
+                  : '<span class="badge">không có token để thu</span>'))+'</div></div>'
       + '</div>'
       + '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Chuỗi attempt ('+fmtInt(attempts.length)+(d.attempts_are_partial?' — có thể thiếu: vài đường retry không qua intercept':'')+')</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
         + '<thead><tr><th>#</th><th></th><th>Credential</th><th>Model</th><th class="num">In / Out</th>'
         + '<th class="num">Chi phí</th><th class="num">Latency</th><th>Kết quả</th><th>Mã lỗi</th></tr></thead>'
-        + '<tbody>'+(attRows || '<tr><td colspan="9" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
+        + '<tbody>'+(attRows || '<tr><td colspan="'+attemptCols+'" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
       + (sibs.length ? '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Cùng trace ('+fmtInt(sibs.length)+' execution khác)</div>'
-        + '<div class="muted" style="font-size:12px">'+sibs.map(x=>'#'+f(x,'id','ID')+' · '+esc(f(x,'model_served','ModelServed')||'')+' · '+fmtShortDate(f(x,'created_at','CreatedAt'))).join('<br>')+'</div></div>' : '')
+        + '<div class="muted" style="font-size:12px">'+sibs.map(x=>'#'+x.id+' · '+esc(x.model||'')+' · '+fmtShortDate(x.created_at)).join('<br>')+'</div></div>' : '')
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Nội dung request (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(f(log,'request_context','RequestExcerpt')||'—')+'</pre></div>'
+        + '<div class="form-group"><label>Nội dung request (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(log.request_context))+'</pre></div>'
       + '</div>'
-      + '<div class="form-group"><label>Nội dung trả về (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(f(log,'response_body','ResponseExcerpt')||'—')+'</pre></div>'
+      + '<div class="form-group"><label>Nội dung trả về (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(log.response_body))+'</pre></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
         + '<button class="btn btn-secondary" onclick="redactLog('+logID+')">Xoá nội dung nhạy cảm</button>'
         + '<button class="btn btn-danger" onclick="deleteOneLog('+logID+')">Xoá dòng log</button>'

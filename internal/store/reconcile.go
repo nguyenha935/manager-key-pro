@@ -23,7 +23,22 @@ import (
 // lô nên phải nhớ chỗ dừng; không có nó thì mỗi lô lại quét từ đầu.
 const SettingBackfillCursor = "q49_backfill_cursor"
 
-// BackfillDone báo việc dọn đã đi hết bảng chưa.
+// SettingBackfillFinalDone chốt "đã chạy xong lô cuối của phần DỌN LỊCH SỬ" —
+// hai câu UPDATE toàn bảng (ReconcileAttemptOutcomes + ReaggregateRequestLogs)
+// chỉ chạy đúng MỘT LẦN trong đời một DB.
+//
+// Vì sao cần cờ riêng thay vì chỉ dựa vào BackfillDone: BackfillDone so con trỏ
+// với MAX(id) của usage_records — một bảng CÒN ĐƯỢC GHI liên tục. Có lưu lượng
+// thật thì hàng mới đẩy MAX(id) vượt con trỏ mỗi nhịp janitor, khối if mở lại,
+// và hai câu ~8 giây giữ khoá ghi chạy gần như MỖI 5 PHÚT. Đo trên journal sau
+// deploy Q58: "q49 backfill: XONG toan bo bang" xuất hiện ở gần như mọi tick từ
+// 16:21 tới 19:00. Chú thích trong startJanitor nói "chỉ chạy MỘT LẦN, ở lô
+// cuối" — mã không giữ được lời đó vì điều kiện của nó luôn tự mở lại.
+//
+// Cờ ghi NGAY trong cùng lượt chạy cuối, nên restart không làm nó chạy lại.
+const SettingBackfillFinalDone = "q49_backfill_final_done"
+
+// BackfillDone báo việc dọn đã đi hết bảng hiện có chưa.
 func (d *DB) BackfillDone() bool {
 	var maxID int64
 	if errRow := d.sql.QueryRow(`SELECT COALESCE(MAX(id),0) FROM usage_records`).
@@ -31,6 +46,17 @@ func (d *DB) BackfillDone() bool {
 		return false
 	}
 	return d.Settings().GetInt(SettingBackfillCursor, 0) >= maxID
+}
+
+// BackfillFinalDone báo hai câu tổng hợp TOÀN BẢNG đã chạy xong chưa. Janitor
+// dùng nó để không bao giờ mở lại khối đó trên dữ liệu sống.
+func (d *DB) BackfillFinalDone() bool {
+	return d.Settings().GetInt(SettingBackfillFinalDone, 0) != 0
+}
+
+// MarkBackfillFinalDone chốt cờ một-lần, gọi ngay khi khối cuối vừa chạy xong.
+func (d *DB) MarkBackfillFinalDone() {
+	_ = d.Settings().SetInt(SettingBackfillFinalDone, 1)
 }
 
 // BackfillUsageAttribution xử lý MỘT LÔ, bắt đầu từ con trỏ đã lưu, và trả về
@@ -53,6 +79,11 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 		 WHERE u.id > ?
 		   AND u.request_id IS NOT NULL
 		   AND u.upstream_account IS NOT NULL
+		   -- attempt_no = 0 là hàng KHÔNG thuộc một lượt gọi upstream nào (đường tự
+		   -- đếm — xem recordInput.notAttempt). Nó không có lượt gọi nào để đi tìm,
+		   -- và findRightAttempt so theo mốc thời gian sẽ gán nó cho một lượt gọi thật
+		   -- rồi RebuildAttemptTotalsFromUsage đổ con số suy ra vào đó.
+		   AND u.attempt_no > 0
 		   AND (u.ref_requested_at > 0 OR u.latency_ms IS NOT NULL)
 		 ORDER BY u.id ASC LIMIT ?`, cursor, limit)
 	if errQuery != nil {
@@ -111,7 +142,7 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 	moved := 0
 	for _, it := range items {
 		rightRID, rightANO, ok := d.findRightAttempt(it.keyID, it.cred,
-			it.ustart, it.wrongRID)
+			it.ustart, it.wrongRID, it.wrongANO)
 		if !ok {
 			continue
 		}
@@ -158,24 +189,84 @@ func (d *DB) BackfillUsageAttribution(limit int) (int, error) {
 	return moved, nil
 }
 
-// findRightAttempt tìm attempt đúng theo mốc bắt đầu. Cửa sổ ±2s trước, ±30s
-// sau. KHÔNG rơi về hàng đợi cũ — chính hàng đợi cũ đã sinh ra lỗi gán nhầm.
+// findRightAttempt tìm attempt ĐÚNG NHẤT theo mốc bắt đầu, trong cửa sổ ±2s của
+// cùng (key, credential).
 //
-// Trả (request_id, attempt_no, ok). ok=false khi không tìm được attempt nào
-// khác request hiện tại trong (key, credential) và cùng cửa sổ.
-func (d *DB) findRightAttempt(keyID, cred string, ustart int64, skipRID string) (string, int, bool) {
+// LUẬT CỐT LÕI: chỗ usage đang nằm CŨNG LÀ MỘT ỨNG VIÊN.
+//
+// Bản trước loại nó ra bằng `request_id <> ?`, và đó là một lỗi HIGH đo được trên
+// dữ liệu thật: usage.handle đã ghép usage ↔ attempt qua Claim với đúng cửa sổ ±2s
+// và đúng phép ORDER BY khoảng cách, nên phần lớn usage GÁN ĐÚNG NGAY TỪ ĐẦU. Loại
+// chính nó ra khỏi danh sách ứng viên biến hàm này thành "luôn tìm một request
+// KHÁC", nên chỉ cần có một lượt gọi song song trên cùng credential trong cửa sổ là
+// usage bị CƯỠNG CHUYỂN sang chủ sai.
+//
+// Đo trên DB thật (2026-08-30): usage 16497 gán đúng acb5ba3b attempt 3 (lệch 64ms)
+// nhưng trong cửa sổ có c9c324b7 attempt 3 (lệch 1914ms) — bản cũ chuyển sang hàng
+// lệch xa hơn 30 lần. usage 16470 đã bị chuyển như vậy: attempt 3 của acb5ba3b ôm
+// HAI usage (87818+36983 in) trong khi c9c324b7 mất trắng, để lại hàng log 44650 có
+// input_tokens=87818 mồ côi. 39/39 usage sinh trong 10 phút đều có hàng xóm song
+// song, và journal đếm 49→108→64→38 usage "gán lại" mỗi tick 5 phút trong khi tổng
+// usage mới chỉ ~400/20 phút. Hậu quả người vận hành thấy: chuỗi attempt loạn (lượt
+// đầu succeeded rồi vẫn còn 2 lượt failed phía sau), 16 attempt succeeded không còn
+// usage nào, và hàng có in/out mà không thu được tiền.
+//
+// Cách sửa: cho chỗ đang nằm vào cuộc so sánh và chỉ chuyển khi ứng viên mới GẦN
+// HƠN THẬT SỰ. Ngưỡng lệch tối thiểu 250ms để nhiễu đo thời gian không tạo ra một
+// vòng chuyển qua chuyển lại giữa hai attempt gần bằng nhau.
+//
+// Trả (request_id, attempt_no, ok). ok=false khi không có ứng viên nào tốt hơn rõ
+// rệt — khi đó để nguyên chỗ đang gán.
+func (d *DB) findRightAttempt(keyID, cred string, ustart int64, curRID string, curANO int) (string, int, bool) {
+	// Khoảng lệch của chỗ usage ĐANG nằm. Không đọc được (attempt đã bị xoá) thì
+	// coi như vô cùng để ứng viên nào cũng tốt hơn.
+	curDelta := int64(1) << 62
+	var curStarted int64
+	if errCur := d.sql.QueryRow(
+		`SELECT COALESCE(started_at,0) FROM request_attempts
+		  WHERE request_id = ? AND attempt_no = ?`, curRID, curANO).
+		Scan(&curStarted); errCur == nil && curStarted > 0 {
+		curDelta = ustart - curStarted
+		if curDelta < 0 {
+			curDelta = -curDelta
+		}
+	}
+	// minImprovement: ứng viên phải gần hơn ÍT NHẤT chừng này mới đáng chuyển.
+	// Không có ngưỡng thì hai attempt lệch nhau vài chục ms đủ để mỗi vòng janitor
+	// chuyển usage qua lại một lần, và mỗi lần chuyển là RebuildAttemptTotals đổi
+	// chủ token — bảng log nhảy số mà không ai chạm vào dữ liệu.
+	const minImprovement = 250
+
 	var rid string
 	var ano int
 	err := d.sql.QueryRow(`
 		SELECT request_id, attempt_no FROM request_attempts
 		 WHERE key_id = ? AND upstream_account = ?
-		   AND request_id <> ?
 		   AND started_at BETWEEN ? AND ?
 		 ORDER BY ABS(started_at - ?) ASC, attempt_no ASC, id ASC
 		 LIMIT 1`,
-		keyID, cred, skipRID,
+		keyID, cred,
 		ustart-2000, ustart+2000, ustart).Scan(&rid, &ano)
 	if err == nil {
+		if rid == curRID && ano == curANO {
+			// Chỗ đang nằm CHÍNH LÀ ứng viên tốt nhất: không chuyển.
+			return "", 0, false
+		}
+		var bestStarted int64
+		if errBest := d.sql.QueryRow(
+			`SELECT COALESCE(started_at,0) FROM request_attempts
+			  WHERE request_id = ? AND attempt_no = ?`, rid, ano).
+			Scan(&bestStarted); errBest != nil || bestStarted == 0 {
+			return "", 0, false
+		}
+		bestDelta := ustart - bestStarted
+		if bestDelta < 0 {
+			bestDelta = -bestDelta
+		}
+		if curDelta-bestDelta < minImprovement {
+			// Không tốt hơn rõ rệt: để nguyên. Đây là vế chặn vòng chuyển qua lại.
+			return "", 0, false
+		}
 		return rid, ano, true
 	}
 	// KHÔNG nới cửa sổ. Bản đầu nới ±30s và nó gán token cho lượt của request
@@ -189,24 +280,70 @@ func (d *DB) findRightAttempt(keyID, cred string, ustart int64, skipRID string) 
 }
 
 // DeriveAttemptTotals dẫn xuất total_tokens của từng lượt gọi TỪ các cột thành
-// phần, thay vì để nó là một con số ghi rời có thể lệch.
+// phần, theo ĐÚNG quy ước cache của từng nhà cung cấp.
 //
-// Công thức đối chiếu trên DB thật: 11.136 / 11.138 lượt có
-// total = in + out + cache_read + cache_creation (hai lượt còn lại là dạng cũ
-// cộng cả reasoning). CPA gửi total_tokens riêng, nên trước đây nó và các cột
-// thành phần là hai nguồn số độc lập — dồn một bên mà quên bên kia thì bảng log
-// kể hai chuyện: nhãn nói "không có token" trong khi cột In/Out vẫn có số.
+// GỐC CỦA LỖI ĐẾM HAI LẦN (đo trên DB thật 2026-08-30): công thức cũ là
+// in + out + cache_read + cache_creation cho MỌI hàng. Nhưng cột input_tokens
+// của gần như mọi nhà cung cấp ĐÃ BAO GỒM phần cache — 18/18 lượt CPA gửi chưa
+// bị hàm này chạm có total = in + out, và 22.437 lượt đã bị chạm có
+// total = in + out + cache. Cộng cache lần nữa thổi tổng gần gấp đôi:
+// hàng 52557 tự khai total 73.607, DB ghi 146.793; toàn nhóm non-Anthropic thừa
+// ~383 triệu token.
 //
-// Chỉ chạy trong migrate (dữ liệu cũ). Luồng chạy thật vẫn nhận total từ CPA.
+// Quy ước phân biệt bằng CHÍNH số liệu, không theo tên nhà cung cấp (cùng
+// 'claude' có cả hai kiểu): nếu input_tokens >= cache_read + cache_creation thì
+// cache đã nằm TRONG input (kiểu OpenAI, và luồng claude hiện tại) — total chỉ
+// là in + out. Nếu input_tokens < cache_read + cache_creation thì input là phần
+// TƯƠI tách rời (kiểu Anthropic cũ, 19 hàng id 3000–8000) — total phải cộng cả
+// cache. reasoning_tokens KHÔNG cộng: nó nằm trong output (802/802 lượt rz>0 có
+// total = in + out, không phải in + out + rz).
+//
+// Chỉ chạy trong migrate/janitor để dọn số CŨ. Luồng chạy thật nhận total thẳng
+// từ CPA qua Claim và không đi qua đây.
 func (d *DB) DeriveAttemptTotals() (int, error) {
+	// CHỈ điền hàng total_tokens ĐANG TRỐNG, và điền bằng phép cộng trơn.
+	//
+	// Bản trước GHI ĐÈ total_tokens của MỌI hàng bằng một phép so số
+	// (input >= cache ? bỏ cache : cộng cache). Hai chuyện sai ở đó:
+	//
+	//  1. Nó là bản thứ HAI của quy ước cache, cạnh bản ở SaveRecoveredInput và
+	//     hai bản ở UI. Bốn bản của một luật thì chắc chắn lệch nhau.
+	//  2. Nó ghi đè con số CPA đã tính đúng theo hình dạng. CPA biết hình dạng vì
+	//     nó đọc thân gốc (parseClaudeUsageNode cộng cả cache vào total và nói rõ
+	//     "cache fields are independent from input_tokens in the Messages API";
+	//     parseOpenAIStyleUsageNode lấy total_tokens thẳng từ node và dựng
+	//     NewSubsetTokenBreakdown). Tầng dọn KHÔNG có hình dạng đó — nó chỉ còn
+	//     các con số — nên mọi kết luận về quy ước ở đây là suy diễn. Đo được hậu
+	//     quả: 2.281 hàng claude:apikey bị coi là "input đã gồm cache", bỏ mất
+	//     254.371.691 token.
+	//
+	// Nên hàm này chỉ làm hai việc, và CẢ HAI đều không cần biết quy ước cache:
+	//
+	//  a. XOÁ số ĐÃ CHẾT. Lượt gọi không còn khoản token nào (mọi cột thành phần
+	//     bằng 0) mà total vẫn dương thì con số đó không thuộc về nó nữa — đúng
+	//     hình dạng sau khi BackfillUsageAttribution chuyển usage sang chủ thật:
+	//     usage rời đi, các cột thành phần về 0, còn total đứng lại. Không có vế
+	//     này thì bảng log cộng lại số của lần gán sai. Cả hai quy ước cache đều
+	//     cho 0 ở đây, nên không phải đoán gì.
+	//  b. ĐIỀN hàng total đang trống mà có khoản: cộng trơn input+output. Không
+	//     cộng cache: hàng không có total của CPA cũng không còn hình dạng để
+	//     biết cache là tập con hay tách rời, và cộng vào là rủi ro đếm hai lần.
+	//
+	// Hàng có CẢ total và các khoản thì GIỮ NGUYÊN: đó là con số CPA tính từ thân
+	// gốc, chính xác hơn mọi phép cộng lại ở đây.
 	res, errExec := d.sql.Exec(`
 		UPDATE request_attempts
 		   SET total_tokens = COALESCE(input_tokens,0) + COALESCE(output_tokens,0)
-		                    + COALESCE(cache_read_tokens,0)
-		                    + COALESCE(cache_creation_tokens,0)
-		 WHERE COALESCE(total_tokens,0) <>
-		       COALESCE(input_tokens,0) + COALESCE(output_tokens,0)
-		     + COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)`)
+		 WHERE (
+		         COALESCE(total_tokens,0) > 0
+		         AND COALESCE(input_tokens,0) + COALESCE(output_tokens,0)
+		             + COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)
+		             + COALESCE(reasoning_tokens,0) = 0
+		       )
+		    OR (
+		         COALESCE(total_tokens,0) = 0
+		         AND COALESCE(input_tokens,0) + COALESCE(output_tokens,0) > 0
+		       )`)
 	if errExec != nil {
 		return 0, fmt.Errorf("derive attempt totals: %w", errExec)
 	}
@@ -338,135 +475,137 @@ func (d *DB) ReconcileAttemptOutcomes() (int, error) {
 // key_package_id, upstream_account, started_at, created_at, request_context,
 // response_body. Hàng log không có attempt → bỏ qua.
 func (d *DB) ReaggregateRequestLogs() (int, error) {
+	// attemptRatioInSQL là số ĐEM ĐI SO với request_bytes: phần vào theo quy ước
+	// total − output, cùng phép mà CalibrateBytesPerToken và implausibleInputSQL dùng.
+	// Không cộng ba cột thành phần, để không có bản thứ hai của quy ước cache ở đây.
+	const attemptRatioInSQL = `(SELECT COALESCE(SUM(a.total_tokens), 0)
+		                                - COALESCE(SUM(a.output_tokens), 0)
+		                            FROM request_attempts a
+		                           WHERE a.request_id = request_logs.request_id)`
+	// attemptBadSQL: số khai của attempt KHÔNG qua được kiểm chéo.
+	attemptBadSQL := implausibleAttemptInputSQL(attemptRatioInSQL)
+	// attemptInSumSQL giữ nguyên phép của bản trước — SUM(input_tokens) — vì nó ghi
+	// vào ĐÚNG cột input_tokens, còn cache có cột riêng ngay dưới. Dùng total − output
+	// ở đây là gộp cache vào input cho họ Anthropic rồi cộng lại một lần nữa ở hai
+	// cột cache.
+	const attemptInSumSQL = `(SELECT COALESCE(SUM(a.input_tokens), 0)
+		                          FROM request_attempts a
+		                         WHERE a.request_id = request_logs.request_id)`
+	// attemptInUsableSQL: phần vào SAU kiểm chéo — 0 khi số khai bị loại, nên vế
+	// "SUM = 0 thì giữ phần plugin tự đếm" tự động đúng cho CẢ HAI trường hợp
+	// (attempt không khai gì, và attempt khai một con số không thể đúng).
+	attemptInUsableSQL := `CASE WHEN ` + attemptBadSQL + `
+		                        THEN 0 ELSE ` + attemptInSumSQL + ` END`
 	res, errExec := d.sql.Exec(`
 		UPDATE request_logs SET
 		  -- MỌI cột token đều tổng hợp lại từ attempt. Bản đầu chỉ làm
 		  -- total_tokens/cost nên cột In/Out giữ số của lần gán cũ: bảng log hiện
 		  -- "in 1.286.877 / out 2.664" trên hàng mà tổng token = 0 và nhãn nói
 		  -- "không có token". Hai cột kể hai chuyện là lỗi Cậu bắt.
-		  input_tokens = (SELECT COALESCE(SUM(a.input_tokens), 0)
-		                    FROM request_attempts a
-		                   WHERE a.request_id = request_logs.request_id),
+		  -- Cột In/Out có HAI nguồn: số host khai (total qua attempt) và số
+		  -- plugin đọc lại được khi host không mang về. Đo trên DB thật: hàng có
+		  -- attempt 'abandoned' không token, token ra đọc từ thân = 2.495, vòng
+		  -- tổng hợp ghi output = SUM(attempts) = 0 NGAY SAU khi vòng cứu vừa
+		  -- điền — tổng hợp xóa công của cứu, hai vòng đánh nhau.
+		  --
+		  -- Luật như AttachUsage: phần cứu chỉ điền KHOẢNG TRỐNG. Host khai
+		  -- (SUM > 0) thì số của host thắng và phần cứu đã bị trừ tại đó; host
+		  -- không khai thì SUM = 0 và phần cứu là con số duy nhất đúng.
+		  --
+		  -- KIỂM CHÉO SỐ CỦA ATTEMPT TRƯỚC KHI GHI LẠI LÊN HÀNG. Con số khai của
+		  -- host được ghi vào attempt (Claim), nên nếu vòng này không kiểm thì nó ghi
+		  -- lại đúng con số giả lên hàng vừa đếm xong, và vế "SUM > 0 nên bỏ phần
+		  -- recovered" ngay dưới xoá luôn số đếm — một vòng sửa, một vòng phá.
+		  --
+		  -- attemptInUsableSQL trả 0 khi số của attempt KHÔNG dùng được; khi đó hàng
+		  -- giữ phần plugin tự đếm, đúng như khi attempt không khai gì.
+		  input_tokens = ` + attemptInUsableSQL + `
+		                 + CASE WHEN ` + attemptInUsableSQL + ` = 0
+		                        THEN COALESCE(request_logs.recovered_input_tokens, 0)
+		                        ELSE 0 END,
 		  output_tokens = (SELECT COALESCE(SUM(a.output_tokens), 0)
 		                     FROM request_attempts a
-		                    WHERE a.request_id = request_logs.request_id),
+		                    WHERE a.request_id = request_logs.request_id)
+		                 + CASE WHEN (SELECT COALESCE(SUM(a.output_tokens), 0)
+		                                FROM request_attempts a
+		                               WHERE a.request_id = request_logs.request_id) = 0
+		                        THEN COALESCE(request_logs.recovered_output_tokens, 0)
+		                        ELSE 0 END,
 		  reasoning_tokens = (SELECT COALESCE(SUM(a.reasoning_tokens), 0)
 		                        FROM request_attempts a
 		                       WHERE a.request_id = request_logs.request_id),
-		  cached_tokens = (SELECT COALESCE(SUM(a.cached_tokens), 0)
-		                     FROM request_attempts a
-		                    WHERE a.request_id = request_logs.request_id),
-		  cache_read_tokens = (SELECT COALESCE(SUM(a.cache_read_tokens), 0)
-		                         FROM request_attempts a
-		                        WHERE a.request_id = request_logs.request_id),
-		  cache_creation_tokens = (SELECT COALESCE(SUM(a.cache_creation_tokens), 0)
-		                             FROM request_attempts a
-		                            WHERE a.request_id = request_logs.request_id),
-		  total_tokens = (SELECT COALESCE(SUM(a.total_tokens), 0)
-		                    FROM request_attempts a
-		                   WHERE a.request_id = request_logs.request_id),
+		  cached_tokens = CASE WHEN ` + attemptBadSQL + `
+		                      THEN 0
+		                      ELSE (SELECT COALESCE(SUM(a.cached_tokens), 0)
+		                              FROM request_attempts a
+		                             WHERE a.request_id = request_logs.request_id) END,
+		  cache_read_tokens = CASE WHEN ` + attemptBadSQL + `
+		                      THEN 0
+		                      ELSE (SELECT COALESCE(SUM(a.cache_read_tokens), 0)
+		                              FROM request_attempts a
+		                             WHERE a.request_id = request_logs.request_id) END,
+		  cache_creation_tokens = CASE WHEN ` + attemptBadSQL + `
+		                      THEN 0
+		                      ELSE (SELECT COALESCE(SUM(a.cache_creation_tokens), 0)
+		                              FROM request_attempts a
+		                             WHERE a.request_id = request_logs.request_id) END,
+		  -- total_tokens CỘNG THÊM phần token đã cứu được — nhưng theo TỪNG CHIỀU
+		  -- và chỉ khi chiều đó còn trống, giống hệt hai cột In/Out ở trên.
+		  --
+		  -- Không cộng gì thì vòng tổng hợp này XOÁ công của vòng cứu token: attempt
+		  -- không mang token vào (đúng — host chưa bao giờ khai nó), nên SUM trên
+		  -- attempt trả về đúng phần out. Đo trên DB thật: 330 hàng có
+		  -- recovered_input_tokens = 265.678 mà total_tokens vẫn là 838, tức tổng
+		  -- nhỏ hơn cả một thành phần của chính nó.
+		  --
+		  -- Nhưng cộng VÔ ĐIỀU KIỆN thì đếm hai lần. Lập luận của bản trước —
+		  -- "recovered_* chỉ khác 0 khi host chưa bao giờ khai" — sai ở chỗ usage về
+		  -- MUỘN không đi qua AttachUsage (chỗ có vế trừ phần cứu) mà đi qua
+		  -- RequestAttempts().Claim, nên cột cứu nằm lại trong khi attempt đã mang
+		  -- số thật. Đo trên DB thật: 21 hàng có total_tokens lớn hơn
+		  -- in+out+cache, thừa 80.827 token, và 20/21 hàng có phần thừa ĐÚNG BẰNG
+		  -- recovered_input + recovered_output. Ví dụ hàng 47196: attempt SUM =
+		  -- 183.339, recovered_output = 6, total ghi 183.345 — trong khi usage
+		  -- record của nó đã khai đủ 183.333/6 và billed=1.
+		  --
+		  -- Vậy luật đúng là luật của hai cột In/Out: phần cứu chỉ điền KHOẢNG
+		  -- TRỐNG của chính chiều đó. Claim nay cũng dọn cột cứu khi số thật về,
+		  -- nên hai đường không còn chồng nhau.
+		  total_tokens = CASE WHEN ` + attemptBadSQL + `
+		                      -- Số khai bị loại: tổng của attempt cũng bị loại và chỉ
+		                      -- phần RA được giữ, nếu không thì total của hàng không
+		                      -- còn bằng các thành phần của chính nó.
+		                      THEN (SELECT COALESCE(SUM(a.output_tokens), 0)
+		                              FROM request_attempts a
+		                             WHERE a.request_id = request_logs.request_id)
+		                      ELSE (SELECT COALESCE(SUM(a.total_tokens), 0)
+		                              FROM request_attempts a
+		                             WHERE a.request_id = request_logs.request_id) END
+		                 + CASE WHEN ` + attemptInUsableSQL + ` = 0
+		                        THEN COALESCE(request_logs.recovered_input_tokens, 0)
+		                        ELSE 0 END
+		                 + CASE WHEN (SELECT COALESCE(SUM(a.output_tokens), 0)
+		                                FROM request_attempts a
+		                               WHERE a.request_id = request_logs.request_id) = 0
+		                        THEN COALESCE(request_logs.recovered_output_tokens, 0)
+		                        ELSE 0 END,
 		  cost        = (SELECT COALESCE(SUM(a.cost), 0)
 		                   FROM request_attempts a
-		                  WHERE a.request_id = request_logs.request_id),
-		  outcome     = CASE
-		                  WHEN COALESCE(request_logs.outcome,'') = 'rejected' THEN 'rejected'
-		                  WHEN EXISTS (SELECT 1 FROM request_attempts a
-		                                WHERE a.request_id = request_logs.request_id
-		                                  AND (COALESCE(a.total_tokens,0) > 0
-		                                       OR COALESCE(a.input_tokens,0) > 0
-		                                       OR COALESCE(a.output_tokens,0) > 0))
-		                    THEN 'succeeded'
-		                  WHEN EXISTS (SELECT 1 FROM request_attempts a
-		                                WHERE a.request_id = request_logs.request_id
-		                                  AND a.outcome = 'failed'
-		                                  AND a.http_status BETWEEN 400 AND 599)
-		                    THEN 'failed'
-		                  -- Client TỰ NGẮT mà không lượt nào lỗi upstream: 'canceled'
-		                  -- vẫn là câu đúng nhất, giữ nguyên. (Hàng canceled mà CÓ
-		                  -- lỗi upstream đã rơi vào nhánh 'failed' bên trên — đó là
-		                  -- 249 hàng từng che mã 500/502/429.)
-		                  WHEN COALESCE(request_logs.outcome,'') = 'canceled'
-		                    THEN 'canceled'
-		                  -- Không lượt nào sinh token và CÓ lượt lỗi: request này
-		                  -- không phục vụ được gì. CPA báo 'succeeded' vì client
-		                  -- nhận 200 rỗng, nhưng hàng log phải nói theo bằng chứng
-		                  -- (đo được 1.336 hàng succeeded mà mọi lượt là
-		                  -- abandoned/failed).
-		                  WHEN EXISTS (SELECT 1 FROM request_attempts a
-		                                WHERE a.request_id = request_logs.request_id
-		                                  AND a.outcome = 'failed')
-		                    THEN 'failed'
-		                  WHEN request_logs.completed_at IS NULL
-		                       AND EXISTS (SELECT 1 FROM request_attempts a
-		                                    WHERE a.request_id = request_logs.request_id
-		                                      AND a.outcome IN ('abandoned','in_flight'))
-		                    THEN 'in_flight'
-		                  -- Đã kết thúc, không lượt nào sinh token, mọi lượt bị CPA
-		                  -- bỏ giữa đường: cũng không phải thành công.
-		                  WHEN request_logs.completed_at IS NOT NULL
-		                       AND EXISTS (SELECT 1 FROM request_attempts a
-		                                    WHERE a.request_id = request_logs.request_id
-		                                      AND a.outcome = 'abandoned')
-		                    THEN 'failed'
-		                  ELSE request_logs.outcome
-		                END,
-		  error_code  = CASE
-		                  WHEN COALESCE(request_logs.outcome,'') = 'rejected' THEN request_logs.error_code
-		                  WHEN EXISTS (SELECT 1 FROM request_attempts a
-		                                WHERE a.request_id = request_logs.request_id
-		                                  AND a.outcome = 'succeeded'
-		                                  AND a.total_tokens > 0)
-		                    THEN NULL
-		                  ELSE COALESCE(
-		                         (SELECT a.error_code FROM request_attempts a
-		                           WHERE a.request_id = request_logs.request_id
-		                             AND a.outcome IN ('failed','abandoned')
-		                             AND a.error_code IS NOT NULL AND a.error_code <> ''
-		                           ORDER BY a.attempt_no DESC LIMIT 1),
-		                         (SELECT CASE
-		                                   WHEN a.http_status = 402 THEN 'upstream_credit'
-		                                   WHEN a.http_status IN (408, 504) THEN 'upstream_timeout'
-		                                   WHEN a.http_status = 429 THEN 'rate_limited'
-		                                   WHEN a.http_status = 502 THEN 'upstream_gateway_error'
-		                                   WHEN a.http_status = 503 THEN 'upstream_overloaded'
-		                                   WHEN a.http_status >= 500 THEN 'upstream_failing'
-		                                   WHEN a.http_status >= 400 THEN 'upstream_other'
-		                                   ELSE NULL END
-		                            FROM request_attempts a
-		                           WHERE a.request_id = request_logs.request_id
-		                             AND a.http_status BETWEEN 400 AND 599
-		                           ORDER BY a.attempt_no DESC LIMIT 1),
-		                         -- Client tự ngắt, 0 token, không lỗi upstream: nói
-		                         -- đúng là client ngắt. Nhãn này giờ chỉ còn đúng
-		                         -- nghĩa, vì hàng canceled CÓ token đã thành succeeded
-		                         -- ở nhánh đầu — đúng chỗ Cậu bắt "ngắt sớm mà vẫn có
-		                         -- in/out".
-		                         CASE WHEN COALESCE(request_logs.outcome,'') = 'canceled'
-		                              THEN 'client_canceled' ELSE NULL END,
-		                         -- Không lượt nào sinh token và không lượt nào có mã
-		                         -- HTTP lỗi: request này chẳng phục vụ được gì. Mã sẵn
-		                         -- có cho đúng chuyện đó là no_tokens. Nhánh này cũng
-		                         -- dọn nhãn 'retry_succeeded' trên hàng 0 token — nhãn
-		                         -- đó khẳng định một lượt retry đã phục vụ thật.
-		                         CASE WHEN NOT EXISTS (SELECT 1 FROM request_attempts a
-		                                                WHERE a.request_id = request_logs.request_id
-		                                                  AND COALESCE(a.total_tokens,0) > 0)
-		                                   AND NOT EXISTS (SELECT 1 FROM request_attempts a
-		                                                    WHERE a.request_id = request_logs.request_id
-		                                                      AND a.http_status BETWEEN 400 AND 599)
-		                              THEN 'no_tokens' ELSE NULL END,
-		                         CASE WHEN request_logs.error_code IN
-		                                   ('retry_succeeded','no_tokens','upstream_no_reply',
-		                                    'client_canceled','client_canceled_after_serve')
-		                              THEN NULL ELSE request_logs.error_code END)
-		                END,
-		  upstream_status = CASE
-		                     WHEN COALESCE(request_logs.outcome,'') = 'rejected' THEN request_logs.upstream_status
-		                     ELSE (
-		                       SELECT a.http_status FROM request_attempts a
-		                        WHERE a.request_id = request_logs.request_id
-		                        ORDER BY a.attempt_no DESC LIMIT 1)
-		                   END
+		                  WHERE a.request_id = request_logs.request_id)
+		  -- NHÃN (outcome/error_code/error_type/error_message/upstream_status) KHÔNG
+		  -- còn quyết định ở đây. Trước bản này khối CASE dài 6.700 ký tự nằm đúng
+		  -- chỗ này, và nó quyết định bằng EXISTS(bất kỳ lượt nào) chứ không theo
+		  -- lượt fallback CUỐI — đo được 1.327 hàng ghi 'failed' khi lượt cuối là
+		  -- 'abandoned' và 3 hàng ghi 'failed' khi lượt cuối THÀNH CÔNG.
+		  --
+		  -- Nó cũng không thể làm đúng: bậc quan trọng nhất của chuẩn phân loại là
+		  -- ĐỌC CÂU LỖI ("model is disabled: X", "context canceled",
+		  -- "connection reset by peer"…), việc mà logging.classifyMessage làm bằng
+		  -- 20 luật từ khoá. Viết lại 20 luật đó bằng LIKE trong SQL là tạo ra bản
+		  -- thứ hai chắc chắn sẽ lệch bản gốc.
+		  --
+		  -- Nhãn giờ do logging.RelabelBatch đặt, dùng CHÍNH logging.ClassifyFinal mà
+		  -- hook request.complete dùng. Hàm này chỉ còn làm một việc: tổng hợp CON SỐ.
 		 WHERE request_logs.request_id IS NOT NULL
 		   AND EXISTS (SELECT 1 FROM request_attempts a
 		                WHERE a.request_id = request_logs.request_id)

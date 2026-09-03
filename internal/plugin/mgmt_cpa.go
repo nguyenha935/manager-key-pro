@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 
@@ -204,10 +205,69 @@ func configDirIDs(db *store.DB) []store.UpstreamAccount {
 	return accounts
 }
 
+// catalogFresh giữ mốc lần cuối catalog được đối chiếu với host, để đường ĐỌC
+// tự làm tươi thay vì chờ admin bấm nút.
+//
+// Vì sao cần: trước bản này chỉ có HAI chỗ gọi SyncHostAuths — lúc boot và nút
+// "Quét lại CPA". Giữa hai lần đó danh sách credential đóng băng, nên admin thêm
+// key vào config.yaml (CPA nạp ngay, phục vụ được ngay) mà trang vẫn hiện danh
+// sách cũ, và tải lại trang bao nhiêu lần cũng không đổi. Luồng đúng là mỗi lần
+// tải trang đều đối chiếu lại.
+//
+// TTL 5 giây lấy đúng con số của bảng giá 9Router (CACHE_TTL_MS): đủ để một lần
+// tải trang gọi bốn endpoint mà chỉ đối chiếu một lần, và đủ ngắn để F5 sau khi
+// sửa config là thấy ngay.
+var catalogFresh struct {
+	mu       sync.Mutex
+	last     int64
+	inFlight bool
+}
+
+const catalogFreshTTLMs = 5_000
+
+// ensureCatalogFresh đối chiếu catalog với host nếu lần gần nhất đã quá TTL.
+//
+// KHÔNG giữ lock trong lúc gọi host. Đây là điểm quan trọng: hostRPC là một lời
+// gọi C không có deadline, nên nếu giữ lock suốt lời gọi thì một host treo sẽ
+// treo CẢ BỐN endpoint của trang — biến việc "làm tươi khi đọc" thành cách mới
+// để trang chết. Thay vào đó lock chỉ bảo vệ hai biến: ai đến sau mà thấy có
+// người đang đối chiếu thì ĐI TIẾP với dữ liệu hiện có, không xếp hàng.
+//
+// Mốc được ghi TRƯỚC khi gọi, kể cả khi lát nữa gọi lỗi: host không trả lời thì
+// thử lại ngay trong cùng lần tải trang cũng không làm nó trả lời, chỉ làm trang
+// chậm gấp đôi. Hết TTL thì thử lại.
+func ensureCatalogFresh() {
+	if app == nil || app.db == nil {
+		return
+	}
+	catalogFresh.mu.Lock()
+	now := store.Now()
+	if catalogFresh.inFlight || now-catalogFresh.last < catalogFreshTTLMs {
+		catalogFresh.mu.Unlock()
+		return
+	}
+	catalogFresh.last = now
+	catalogFresh.inFlight = true
+	catalogFresh.mu.Unlock()
+
+	defer func() {
+		catalogFresh.mu.Lock()
+		catalogFresh.inFlight = false
+		catalogFresh.mu.Unlock()
+	}()
+	if _, errSync := SyncHostAuths(app.db); errSync != nil {
+		log.Printf("[mkp] doi chieu catalog voi host that bai: %v", errSync)
+	}
+}
+
 // mgmtCPAAuths serves GET /cpa/auths: the host's own credential list, enriched
 // with what the plugin knows about each one (base_url and observed models from
 // the catalog). This is what the pricing page and the key pickers read.
 func mgmtCPAAuths() ([]byte, error) {
+	// Đường ĐỌC tự làm tươi: nút "Quét lại CPA" còn đó để ép ngay, nhưng nó
+	// không còn là đường DUY NHẤT để danh sách đúng.
+	ensureCatalogFresh()
+
 	type authView struct {
 		ID          string   `json:"id"`
 		Provider    string   `json:"provider"`
@@ -366,6 +426,11 @@ func mgmtCPASync() ([]byte, error) {
 		} else {
 			imported = 1
 		}
+		// Quét lại cả auth-dir: credential OAuth chỉ nằm ở file, và CPA ĐỔI TÊN
+		// file khi nạp lại nên tên cũ phải được dọn ngay tại đây. Không có vế này
+		// thì nút "Quét lại" sửa được api-key nhưng để nguyên hàng trùng của
+		// tài khoản OAuth cho tới lần restart sau.
+		catalog.SyncAuthDirs(app.db, authDirCandidates(path))
 	}
 	count, errSync := SyncHostAuths(app.db)
 	if errSync != nil {
@@ -374,6 +439,11 @@ func mgmtCPASync() ([]byte, error) {
 		})
 	}
 	audit("admin", "cpa.auth_sync", "", "", "{}")
+	// Nút vừa đối chiếu xong: dập mốc để lần đọc ngay sau đó không đối chiếu lần
+	// nữa cho cùng một trạng thái.
+	catalogFresh.mu.Lock()
+	catalogFresh.last = store.Now()
+	catalogFresh.mu.Unlock()
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"synced": count, "config_reloaded": imported == 1,
 	})

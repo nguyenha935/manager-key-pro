@@ -29,20 +29,20 @@ type ListPagedInput struct {
 	UnbilledOnly bool
 }
 
-// PagedLog is one row of the paged log view plus the server-computed display
-// fields. KeyMasked and BaseURL are joined/computed here so no UI ever glues
-// key parts or account metadata together itself (design §R11). KeyName is the
-// human name the operator gave the key — the log must speak in the operator's
-// vocabulary, not in generated ids.
+// PagedLog is one row of the paged log view plus the two fields that only this
+// query can supply: the key's human name and its masked form, both joined from
+// the keys table.
+//
+// It deliberately adds NOTHING else. It used to redeclare BaseURL and
+// CredentialTail, which RequestLog already has — Go silently shadowed the inner
+// pair, so attachBaseURLs wrote the outer copy while AttachCredentialMeta wrote
+// the inner one, and which of the two a page saw depended on which endpoint
+// served it. Credential metadata and the billed flag now come from
+// RequestLogs.AttachDisplayMeta for every surface alike.
 type PagedLog struct {
 	RequestLog
 	KeyName   string
 	KeyMasked string
-	BaseURL   string
-	// CredentialTail là 2 ký tự CUỐI của api-key (ghi lúc catalog import). Cùng
-	// với BaseURL, đây là hai thứ nhận diện credential cho người vận hành, vì cả
-	// hai đều do chính họ gõ vào config.yaml — hiển thị dạng "sk******14".
-	CredentialTail string
 }
 
 // ListPaged returns one page of logs, newest first, with the total row count
@@ -86,8 +86,16 @@ func (r *RequestLogsRepo) ListPaged(in ListPagedInput) ([]PagedLog, int64, error
 	if errRows := rows.Err(); errRows != nil {
 		return nil, 0, fmt.Errorf("iterate log page: %w", errRows)
 	}
-	if errURLs := r.attachBaseURLs(out); errURLs != nil {
-		return nil, 0, errURLs
+	// Display metadata comes from the ONE shared resolver, same as every other
+	// log surface. Passing the embedded RequestLog by pointer would need a copy
+	// round-trip, so hand it the slice of embedded structs directly.
+	embedded := make([]RequestLog, len(out))
+	for i := range out {
+		embedded[i] = out[i].RequestLog
+	}
+	r.AttachDisplayMeta(embedded)
+	for i := range out {
+		out[i].RequestLog = embedded[i]
 	}
 	return out, total, nil
 }
@@ -169,7 +177,8 @@ const pagedLogColumns = `l.id, COALESCE(l.request_id,''), COALESCE(l.trace_id,''
 	COALESCE(l.error_code,''), COALESCE(l.error_message,''),
 	COALESCE(l.ttft_ms,0), COALESCE(l.latency_ms,0),
 	l.input_tokens, l.output_tokens, l.reasoning_tokens, l.cached_tokens,
-	l.cache_read_tokens, l.cache_creation_tokens, l.total_tokens, l.cost,
+	l.cache_read_tokens, l.cache_creation_tokens, l.total_tokens,
+	COALESCE(l.usage_source,''), l.cost,
 	l.quota_reserved, l.quota_charged, l.quota_refunded,
 	COALESCE(l.key_package_id,''), COALESCE(l.alias,''), COALESCE(l.fallback_from,''),
 	COALESCE(l.upstream_account,''),
@@ -189,123 +198,13 @@ func scanPagedLog(row interface{ Scan(...any) error }, out *PagedLog) error {
 		&out.ErrorCode, &out.ErrorMessage,
 		&out.TTFTMs, &out.LatencyMs,
 		&out.InputTokens, &out.OutputTokens, &out.ReasoningTokens, &out.CachedTokens,
-		&out.CacheReadTokens, &out.CacheCreationTokens, &out.TotalTokens, &out.Cost,
+		&out.CacheReadTokens, &out.CacheCreationTokens, &out.TotalTokens,
+		&out.UsageSource, &out.Cost,
 		&out.QuotaReserved, &out.QuotaCharged, &out.QuotaRefunded,
 		&out.KeyPackageID, &out.Alias, &out.FallbackFrom, &out.UpstreamAccount,
 		&out.ClientIP, &out.RequestExcerpt, &out.ResponseExcerpt,
 		&out.StartedAt, &out.CompletedAt, &out.PurgeAfter, &out.CreatedAt,
 		&out.KeyName, &out.KeyMasked)
-}
-
-// attachBaseURLs resolves each row's upstream account to its catalog base_url.
-// The account id comes from the correlated usage_records row when there is
-// one, falling back to request_logs' legacy v2 upstream_account column. Both
-// the bare-auth-id and "provider:kind:id" forms map through the catalog's id.
-// Two queries per page total, never row-wise.
-func (r *RequestLogsRepo) attachBaseURLs(page []PagedLog) error {
-	// Collect request ids whose account we need.
-	requestIDs := make([]string, 0, len(page))
-	haveLegacy := map[string]string{}
-	for i := range page {
-		if page[i].RequestID != "" {
-			requestIDs = append(requestIDs, page[i].RequestID)
-		}
-	}
-	if len(requestIDs) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(requestIDs)), ",")
-		args := make([]any, 0, len(requestIDs))
-		for _, id := range requestIDs {
-			args = append(args, id)
-		}
-		rows, errQuery := r.db.sql.Query(
-			`SELECT request_id, COALESCE(upstream_account,'') FROM usage_records
-			 WHERE request_id IN (`+placeholders+`)`, args...)
-		if errQuery != nil {
-			return fmt.Errorf("query usage accounts: %w", errQuery)
-		}
-		for rows.Next() {
-			var reqID, account string
-			if errScan := rows.Scan(&reqID, &account); errScan != nil {
-				rows.Close()
-				return fmt.Errorf("scan usage account: %w", errScan)
-			}
-			if account != "" {
-				haveLegacy[reqID] = account
-			}
-		}
-		_ = rows.Close()
-	}
-	refs := make([]string, 0, len(page))
-	seen := map[string]bool{}
-	for i := range page {
-		// Ưu tiên giá trị request_logs.upstream_account đã đọc từ DB: từ bản này
-		// AttachUsage ghi thẳng vào đó. usage_records chỉ là đường dự phòng cho
-		// hàng cũ (trước đây cột kia chỉ có giá trị ở 5/595 hàng).
-		//
-		// GIỮ NGUYÊN dạng đầy đủ "provider:kind:hash". Đó là dạng CPA đặt id và
-		// cũng là dạng upstream_accounts.id lưu, nên cắt bớt vừa làm tra base_url
-		// trượt hết vừa làm cột credential mất tiền tố provider.
-		ref := strings.TrimSpace(page[i].UpstreamAccount)
-		if ref == "" {
-			ref = strings.TrimSpace(haveLegacy[page[i].RequestID])
-		}
-		page[i].UpstreamAccount = ref
-		if ref == "" || seen[ref] {
-			continue
-		}
-		seen[ref] = true
-		refs = append(refs, ref)
-	}
-	if len(refs) == 0 {
-		return nil
-	}
-	// Đọc CẢ BẢNG catalog (chục hàng, không phải nghìn) rồi khớp trong bộ nhớ theo
-	// hai khoá: id đầy đủ và phần băm trơ. Hàng log cũ từng lưu dạng trơ, hàng mới
-	// lưu dạng đầy đủ — một câu IN theo một dạng thì luôn trượt một nửa.
-	rows, errQuery := r.db.sql.Query(
-		`SELECT id, COALESCE(base_url,'') FROM upstream_accounts`)
-	if errQuery != nil {
-		return fmt.Errorf("query base urls: %w", errQuery)
-	}
-	defer func() { _ = rows.Close() }()
-	byID := map[string]string{}
-	for rows.Next() {
-		var id, baseURL string
-		if errScan := rows.Scan(&id, &baseURL); errScan != nil {
-			return fmt.Errorf("scan base url: %w", errScan)
-		}
-		byID[id] = baseURL
-		if bare := bareAccountRef(id); bare != id {
-			byID[bare] = baseURL
-		}
-	}
-	if errRows := rows.Err(); errRows != nil {
-		return fmt.Errorf("iterate base urls: %w", errRows)
-	}
-	tails := map[string]string{}
-	if len(refs) > 0 {
-		rows2, errMeta := r.db.sql.Query(
-			`SELECT key, value FROM settings WHERE key LIKE 'upstream_tail.%'`)
-		if errMeta == nil {
-			for rows2.Next() {
-				var k, v string
-				if errScan := rows2.Scan(&k, &v); errScan == nil && v != "" {
-					tails[strings.TrimPrefix(k, "upstream_tail.")] = v
-				}
-			}
-			_ = rows2.Close()
-		}
-	}
-	for i := range page {
-		ref := page[i].UpstreamAccount
-		if url, ok := byID[ref]; ok {
-			page[i].BaseURL = url
-		} else {
-			page[i].BaseURL = byID[bareAccountRef(ref)]
-		}
-		page[i].CredentialTail = tails[ref]
-	}
-	return nil
 }
 
 // bareAccountRef reduces "provider:kind:hash" to the bare hash, for matching

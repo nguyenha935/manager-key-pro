@@ -53,13 +53,23 @@ func TestServedModelsAllResolveWithSeededSources(t *testing.T) {
 		"gemini-3-flash", "gemini-3-flash-agent", "gemini-3.1-flash-image",
 		"gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3.5-flash-extra-low",
 		"gemini-3.5-flash-low", "gemini-3.6-flash-high", "gemini-3.7-flash-high",
-		"gemini-pro-agent", "gpt-oss-120b-medium",
+		"gpt-oss-120b-medium",
 		"claude-fable-5", "claude-opus-4.8", "claude-opus-4-8",
 		"claude-opus-4-8-thinking", "claude-sonnet-4-6",
 	}
-	// gemini-pro-agent không có tên gốc nào trong nguồn — nó PHẢI vẫn báo unpriced
-	// chứ không được vơ giá của model khác họ.
-	unpricedExpected := map[string]bool{"gemini-pro-agent": true}
+	// gemini-pro-agent không có tên gốc nào trong nguồn.
+	//
+	// ĐỔI KỲ VỌNG, có chủ đích: trước đây nó phải báo unpriced. Nay bảng đáy đỡ
+	// builtin.go có glob theo HỌ ("gemini-*"), nên nó ra giá sàn với origin
+	// "default". Đó đúng là điều 9Router làm — PATTERN_PRICING của nó cũng có
+	// "gemini-*" — và đối với một hệ đang thu tiền thật thì tính giá sàn của đúng
+	// họ model tốt hơn tính 0: hàng unpriced là mất tiền, còn sàn thì nhìn thấy
+	// được ở cột nguồn và sửa được bằng giá admin.
+	//
+	// Điều bất biến KHÔNG đổi: tên không thuộc họ nào cả thì vẫn phải unpriced —
+	// đáy đỡ là bảng có thật, không phải chỗ bịa giá. Xem unknownFamily dưới.
+	unpricedExpected := map[string]bool{}
+	served = append(served, "gemini-pro-agent")
 
 	for _, model := range served {
 		resolved, errResolve := Resolve(db, model)
@@ -76,6 +86,14 @@ func TestServedModelsAllResolveWithSeededSources(t *testing.T) {
 		}
 		if resolved.InputPerMtok <= 0 || resolved.OutputPerMtok <= 0 {
 			t.Errorf("%s: gia 0 (origin %s)", model, resolved.Origin)
+		}
+	}
+
+	// Tên không thuộc họ model nào: đáy đỡ KHÔNG được bịa giá cho nó.
+	for _, unknownFamily := range []string{"aurora-vx-1", "tenkhonghieu-9"} {
+		if resolved, errResolve := Resolve(db, unknownFamily); errResolve == nil {
+			t.Errorf("%s: ra gia %v (origin %q) — day do chi duoc phu cac ho model co that",
+				unknownFamily, resolved.InputPerMtok, resolved.Origin)
 		}
 	}
 }

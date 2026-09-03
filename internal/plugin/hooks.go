@@ -219,6 +219,7 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		Stream:         req.Stream,
 		ClientIP:       clientIP(req.Headers),
 		RequestExcerpt: captured.Excerpt,
+		RequestBytes:   captured.Bytes,
 		PurgeAfter:     captured.PurgeAfter,
 	}); errOpen != nil {
 		log.Printf("[mkp] open request log: %v", errOpen)
@@ -230,18 +231,22 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 	// unchanged (only codes outside 200-599 are clamped).
 	hold, errHold := billing.PlaceHold(app.db, req.RequestID, key.ID, req.Model)
 	if errHold != nil {
-		// Never fail a request because accounting broke; log and let it through.
 		log.Printf("[mkp] place hold: %v", errHold)
-		return okEnvelopeJSON(`{}`)
+		_ = app.db.RequestLogs().Finalize(store.FinalizeInput{RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: 503, ErrorType: "accounting", ErrorCode: "accounting_unavailable", ErrorMessage: "unable to reserve quota"})
+		return okEnvelopeJSON(terminateJSON(503, "accounting_unavailable", "unable to reserve quota", 0))
 	}
 	if hold.Denied {
+		status := 402
+		if hold.Code == "model_unpriced" {
+			status = 503
+		}
 		if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
-			RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: 402,
+			RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: status,
 			ErrorType: "quota", ErrorCode: hold.Code, ErrorMessage: hold.Message,
 		}); errFinal != nil {
 			log.Printf("[mkp] finalize denied request: %v", errFinal)
 		}
-		return okEnvelopeJSON(terminateJSON(402, hold.Code, hold.Message, 0))
+		return okEnvelopeJSON(terminateJSON(status, hold.Code, hold.Message, 0))
 	}
 	if hold.Placed {
 		if errReserved := app.db.RequestLogs().SetReserved(req.RequestID, hold.Amount, hold.PackageID); errReserved != nil {
@@ -451,8 +456,13 @@ func handleUsage(payload []byte) ([]byte, error) {
 		// router. Nên lỗi ở đây thuộc ATTEMPT, và nó được ghi vào
 		// request_attempts (qua Claim ở billing.Charge), KHÔNG ghi lên hàng
 		// request_logs. Hàng request chỉ mang kết quả cuối, do request.complete ghi.
+		// 'failed' CHỈ khi host báo lỗi. 0 token KHÔNG phải lỗi của lượt gọi:
+		// đó có thể là đường usage của host không đọc được số (xem chú thích dài
+		// ở billing.Charge). Cùng một lớp lỗi, cùng một cách chữa — nếu chỉ sửa ở
+		// charge.go thì cột status của usage_records vẫn nói lượt gọi đã lỗi, và
+		// lastOkUsage lọc theo status='ok' nên bằng chứng "đã phục vụ" biến mất.
 		status := "ok"
-		if rec.Failed || rec.Detail.TotalTokens == 0 {
+		if rec.Failed {
 			status = "failed"
 		}
 		if errAttach := app.db.RequestLogs().AttachUsage(store.UsageUpdate{
@@ -526,68 +536,99 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
 	}
-	// Record the terminal outcome for every request, success included, so no row is
-	// left sitting at in_flight.
-	// Mã lỗi ổn định + câu tóm tắt đọc được. Trước đây chỉ ghi error_type thô
-	// ("upstream") và error_message là NGUYÊN VĂN thân JSON của nhà cung cấp, nên
-	// cột error_code NULL ở 495/501 hàng và UI in cả khối JSON ra bảng.
-	final := store.FinalizeInput{
-		RequestID:    req.RequestID,
-		Outcome:      req.Outcome,
-		HTTPStatus:   req.StatusCode,
-		ErrorCode:    logging.ClassifyError(req.Outcome, req.StatusCode, req.Error),
-		ErrorMessage: logging.RedactSecrets(logging.ErrorSummary(req.Error)),
-		ErrorType:    errorTypeFor(req.Outcome, req.Error),
+	// KẾT LUẬN THEO MỘT CHUẨN DUY NHẤT: logging.ClassifyFinal.
+	//
+	// Trước bản này khối phân loại nằm ngay ở đây, dài ba nhánh if lồng nhau, và
+	// nó chỉ xét lượt cuối trong MỘT nhánh (outcome == "succeeded"). Hệ quả đo
+	// được trên DB thật: 1.327 hàng ghi 'failed' khi lượt cuối là 'abandoned',
+	// 22 hàng ghi 'succeeded' khi lượt cuối bị bỏ giữa đường, và 390/754 hàng
+	// 'no_tokens' có nguyên nhân thật nằm ngay trong error_message của chính
+	// hàng đó — vì không bậc nào đọc tới thân lỗi host gửi kèm.
+	//
+	// Giờ mọi bằng chứng được gom lại rồi đưa cho một hàm quyết định, và hàm đó
+	// dùng chung với đường dọn dữ liệu cũ (store.ReaggregateRequestLogs).
+	ev := logging.FinalEvidence{
+		HostOutcome: req.Outcome,
+		HostStatus:  req.StatusCode,
+		HostError:   req.Error,
 	}
-	// CPA báo 'succeeded' cho cả request mà MỌI lượt gọi đều không sinh token
-	// (retry hết credential rồi trả rỗng) — đúng ở tầng của nó, nhưng hàng log
-	// phải nói rõ là không có kết quả nào chứ không im lặng gọi là thành công.
-	// request_attempts giữ token của từng lượt nên nó trả lời được ngay, không
-	// cần đợi usage record.
-	if req.Outcome == "succeeded" && final.ErrorCode == "" {
-		if served, errServed := app.db.RequestAttempts().AnyTokensServed(req.RequestID); errServed == nil && !served {
-			// Không lượt nào sinh token. Nguyên nhân nằm ở LƯỢT CUỐI, không phải ở
-			// chữ "không token": đo được 323 hàng mà lượt cuối là HTTP 502 (thân
-			// lỗi là trang HTML của Cloudflare) — client vẫn nhận 200 rỗng nên CPA
-			// báo succeeded, và nhãn no_tokens che mất con số 502.
-			final.ErrorCode = logging.CodeNoTokens
-			final.ErrorType = "empty"
-			final.ErrorMessage = "không lượt gọi nào sinh token"
-			if last, ok := app.db.RequestAttempts().LastAttempt(req.RequestID); ok {
-				if code := logging.ClassifyError(last.Outcome, last.HTTPStatus, last.ErrorMessage); code != "" && code != logging.CodeNoTokens {
-					final.ErrorCode = code
-					final.ErrorType = "upstream"
-					final.ErrorMessage = logging.RedactSecrets(logging.ErrorSummary(last.ErrorMessage))
-					final.HTTPStatus = last.HTTPStatus
-				} else if last.Outcome == "in_flight" {
-					// Lượt cuối chưa bao giờ được claim: upstream không trả gì.
-					final.ErrorCode = logging.CodeUpstreamNoReply
-					final.ErrorType = "empty"
-					final.ErrorMessage = "upstream không trả phản hồi nào"
-				}
+	if last, ok := app.db.RequestAttempts().LastAttempt(req.RequestID); ok {
+		ev.HasLastAttempt = true
+		ev.LastOutcome = last.Outcome
+		ev.LastStatus = last.HTTPStatus
+		ev.LastCode = last.ErrorCode
+		ev.LastMessage = last.ErrorMessage
+	}
+	// Bằng chứng CHUỖI cho nhãn "thử lại thành công": phải có lượt lỗi TRƯỚC lượt
+	// thành công đầu tiên. Không suy từ req.Outcome — host báo 'failed' vì hook
+	// này chạy trước khi usage record về, tức trước khi có số liệu, và suy kiểu đó
+	// đã cho ra 23/24 nhãn sai.
+	if had, errHad := app.db.RequestAttempts().HadFailedAttemptBeforeServe(req.RequestID); errHad == nil {
+		ev.HadFailedAttemptBeforeServe = had
+	}
+	// Bằng chứng tiền/token, hai nguồn độc lập vì chúng đến từ hai hàng đợi khác
+	// nhau: attempt (do Claim ghi) và usage_records (do billing ghi). Complete có
+	// thể chạy TRƯỚC usage.handle, nên thiếu một nguồn không có nghĩa là không có
+	// token — phải hỏi cả hai.
+	if served, errServed := app.db.RequestAttempts().AnyTokensServed(req.RequestID); errServed == nil && served {
+		ev.AnyTokensServed = true
+	}
+	if !ev.AnyTokensServed {
+		if usage, errUsage := lastOkUsage(req.RequestID); errUsage == nil && usage > 0 {
+			ev.AnyTokensServed = true
+		}
+	}
+	// Thân phản hồi đã lưu: chỉ hỏi khi KHÔNG có token nào, vì đây là bậc dùng để
+	// phân biệt "upstream không phục vụ" với "token bị mất ở đường usage".
+	//
+	// Cùng lượt đọc này lấy luôn NGUỒN THỨ BA của bằng chứng đã phục vụ: token
+	// plugin tự cứu và token đã ghi trên hàng log. Chúng đọc từ thân phản hồi
+	// chính upstream gửi, nên thật hơn cả usage record — đường usage chính là chỗ
+	// số liệu bị mất. Thiếu vế này thì cứu được token ra chỉ đổi nhãn 15 hàng từ
+	// upstream_no_reply sang usage_missing: bậc 2 không thấy token nên bậc 7 bắt.
+	//
+	// ĐẾM TOKEN TRƯỚC KHI PHÂN LOẠI. Thứ tự này là bắt buộc, không phải sở thích:
+	// bậc 2 của ClassifyFinal coi TOKEN là bằng chứng "đã phục vụ", nên phân loại
+	// trước khi đếm là kết luận trên một hàng còn trống rồi để nguyên đó — hàng nhận
+	// nhãn 'no_tokens' trong khi vài dòng sau chính hook này đếm ra 278.726 token.
+	// Đo trên hệ thật 2026-09-01 ngay sau khi bật đường đếm-ngay: hàng 83317, 83314,
+	// 83309, 83303 đều mang succeeded/no_tokens VỚI token và tiền đã ghi đầy đủ.
+	// Vòng gán nhãn của janitor sẽ sửa lại sau 5 phút, nhưng đó lại đúng cái độ trễ
+	// mà bản này ra đời để bỏ.
+	recoverInputTokens(req.RequestID)
+	if !ev.AnyTokensServed {
+		if logRow, errLog := app.db.RequestLogs().ByRequestID(req.RequestID); errLog == nil {
+			if logRow.RecoveredInputTokens > 0 || logRow.OutputTokens > 0 ||
+				logRow.InputTokens > 0 {
+				ev.AnyTokensServed = true
+			} else {
+				ev.ResponseHasContent = logging.ResponseHasRealContent(logRow.ResponseExcerpt)
 			}
 		}
 	}
-	// "Retry xong lại thành công mà log báo lỗi" (Cậu bắt): CPA có thể báo
-	// failed với câu lỗi của LƯỢT ĐẦU ngay cả khi một lượt sau đã phục vụ thật
-	// (usage record ok mang token, tiền đã thu). Kết quả cuối phải theo BẰNG
-	// CHỨNG tiền/token chứ không theo câu chữ của lượt đầu: hạ thành succeeded,
-	// kèm nhãn retry_succeeded để hàng vẫn nói lên là nó từng lỗi.
-	// Lưu ý: usage record CÓ THỂ về sau complete, nên nhánh này chỉ bắt được
-	// trường hợp usage đã tới trước. Trường hợp ngược lại do AttachUsage tự sửa
-	// (store: RetrySucceededFromUsage) — chỗ duy nhất biết token/tiền thật.
-	if req.Outcome != "succeeded" && req.Outcome != "canceled" {
-		if usage, errUsage := lastOkUsage(req.RequestID); errUsage == nil && usage > 0 {
-			final.Outcome = "succeeded"
-			final.HTTPStatus = 0
-			final.ErrorCode = logging.CodeRetrySucceeded
-			final.ErrorMessage = ""
-			final.ErrorType = "retry"
-		}
+	verdict := logging.ClassifyFinal(ev)
+	final := store.FinalizeInput{
+		RequestID:    req.RequestID,
+		Outcome:      verdict.Outcome,
+		HTTPStatus:   verdict.HTTPStatus,
+		ErrorCode:    verdict.Code,
+		ErrorMessage: verdict.Message,
+		ErrorType:    verdict.Type,
+		// CÂU CỦA HOST, vào cột riêng và bất biến.
+		//
+		// verdict.Message là câu HIỂN THỊ: với phần lớn hàng nó là câu host đã tóm
+		// tắt, nhưng ở các bậc cuối nó là câu do CHÍNH plugin viết ("không lượt gọi
+		// nào sinh token"…). Vòng gán nhãn ghi đè cột đó mỗi lần chạy, rồi lần sau
+		// đọc lại chính nó làm bằng chứng — đúng vòng tròn mà v23 cắt. Cột này giữ
+		// nguyên văn req.Error nên bằng chứng không bao giờ bị kết luận xoá.
+		HostErrorMessage: logging.RedactSecrets(logging.ErrorSummary(req.Error)),
 	}
 	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
 	}
+
+	// Cứu token VÀO nếu đường usage của host không mang nó về.
+	//
 
 	// Chỉ THẤT BẠI và BỊ TỪ CHỐI mới tự hoàn hold của mình.
 	//
@@ -606,21 +647,161 @@ func handleComplete(payload []byte) ([]byte, error) {
 	return okEnvelopeJSON(`{}`)
 }
 
-// errorTypeFor classifies a terminal outcome for the log.
-func errorTypeFor(outcome, errMsg string) string {
-	switch {
-	case outcome == "succeeded":
-		return ""
-	case outcome == "rejected":
-		// Plugin tự chặn — không phải lỗi của upstream.
-		return "policy"
-	case outcome == "canceled":
-		// Client ngắt kết nối. Gộp vào "upstream" như trước làm nó trông như nhà
-		// cung cấp có lỗi, trong khi upstream thường đã phục vụ xong.
-		return "client"
-	case errMsg != "":
-		return "upstream"
-	default:
-		return outcome
+// recoverInputTokens đọc lại token VÀO từ thân phản hồi đã lưu và ghi vào cột
+// riêng khi đường usage của host không mang nó về.
+//
+// Dùng chung cho hai đường: hook request.complete (hàng mới) và vòng dọn của
+// janitor (hàng cũ + hàng mà usage về muộn hơn complete). Cả hai gọi cùng một
+// hàm nên không có hai định nghĩa "thế nào là cứu được".
+//
+// Rẻ: chỉ đọc MỘT hàng và chỉ khi hàng đó thật sự thiếu token vào. Hàng nào đã
+// có số của host, hoặc đã xét rồi, thì thoát trước khi chạm tới thân phản hồi —
+// việc quan trọng vì thân có thể tới 64KB và hook này nằm trên đường phục vụ.
+func recoverInputTokens(requestID string) {
+	if app == nil || requestID == "" {
+		return
 	}
+	logRow, errLog := app.db.RequestLogs().ByRequestID(requestID)
+	if errLog != nil {
+		return
+	}
+	if !needsInputRecovery(logRow) {
+		return
+	}
+	found := logging.RecoverInputTokens(logRow.ResponseExcerpt)
+	// KIỂM CHÉO NGAY Ở ĐÂY, cùng một phép với vòng janitor: con số thân khai phải
+	// tương xứng độ dài request. Nhóm khai giả đặt đúng khung usage của nó vào thân
+	// (đo 2026-09-02: 107 hàng hermesgate, "prompt_tokens":20 cho 500.312 byte), nên
+	// không kiểm ở đây thì hook ghi lại y nguyên con số giả rồi hàng rời tập ứng viên.
+	if !store.InputTokensPlausible(logRow.RequestBytes, found.Total()) {
+		found.Found = false
+		found.InputTokens, found.CacheReadTokens, found.CacheCreationTokens = 0, 0, 0
+	}
+	// Token RA, độc lập với token vào. Cùng lý do như vòng dọn: host không mang
+	// token ra về cho những hàng này (đo được 15 hàng mất 6.328 token, tất cả đang
+	// mang nhãn upstream_no_reply sai dù thân có content_block_delta+message_stop).
+	if !found.AmbiguousOutput && found.OutputTokens > 0 {
+		if _, errOut := app.db.RequestLogs().SaveRecoveredOutput(requestID, found.OutputTokens); errOut != nil {
+			log.Printf("[mkp] cuu token ra: %v", errOut)
+		}
+	}
+	// HOOK CHỈ GHI CON SỐ, KHÔNG GHI KẾT LUẬN.
+	//
+	// Hook chạy trên đường phục vụ, và handleStreamChunk VẪN ĐANG nối thêm thân —
+	// nhà cung cấp đặt khung usage ở khung CUỐI ('usage' nằm cùng dòng với
+	// "finish_reason":"tool_calls"). Nên ở đây chỉ có một câu trả lời đáng tin: đọc
+	// được một con số, hay chưa. Đọc được thì ghi (guard ở lúc GHI vẫn chặn đè lên số
+	// của host); chưa thì để nguyên cột và vòng janitor xét lại khi thân đã hết.
+	//
+	// Không còn nhãn 'ambiguous'/'none' nào ghi từ đây: bản trước ghi chúng vào một
+	// cột vừa là kết luận vừa là cửa gác, nên một kết luận sinh trước bằng chứng
+	// khoá luôn hàng đó — đo được 9 hàng mang 'none' mà thân của chúng khai
+	// 14.835 → 82.688 token vào, sạch.
+	if found.Ambiguous || found.Total() <= 0 {
+		// NHÁNH 2 NGAY TẠI ĐÂY: upstream không gửi token thì TỰ ĐẾM, không đợi janitor.
+		//
+		// Bản trước để nhánh này CHỈ chạy ở janitor, với lý do đã tự viết ra: "hook
+		// chạy khi thân vẫn đang nối thêm nên đếm ở đó là đếm nửa câu trả lời". Lý do
+		// đó chỉ đúng cho chiều RA. Chiều VÀO đọc request_bytes, mà cột đó đo ở
+		// intercept_before — nó ĐÃ XONG HOÀN TOÀN từ trước khi upstream trả byte đầu
+		// tiên. Không có gì phải đợi.
+		//
+		// Hậu quả của việc đợi, đo trên hệ thật 2026-09-01: janitor chạy mỗi 5 phút,
+		// nên MỌI request vừa xong đều hiện 0 token trong tối đa 5 phút — 8/15 hàng
+		// của 5 phút gần nhất đang 0 trong khi request_bytes của chúng có sẵn
+		// 1.023.264 byte (255.816 token). Đó đúng là khoảng thời gian admin mở màn
+		// hình ra xem, nên "đã sửa" mà nhìn vào vẫn thấy 0.
+		estimateUsageNow(requestID, logRow)
+		return
+	}
+	in := store.RecoveredInput{
+		RequestID:           requestID,
+		CacheSeparate:       found.CacheSeparate,
+		InputTokens:         found.InputTokens,
+		CacheReadTokens:     found.CacheReadTokens,
+		CacheCreationTokens: found.CacheCreationTokens,
+	}
+	if _, errSave := app.db.RequestLogs().SaveRecoveredInput(in); errSave != nil {
+		log.Printf("[mkp] cuu token vao: %v", errSave)
+	}
+}
+
+// estimateUsageNow là NHÁNH 2 của bậc thang, chạy ngay trên đường phục vụ.
+//
+// Cùng một luật với vòng janitor (logging.RecoverBatch) và gọi cùng những hàm đó,
+// nên không có hai định nghĩa "thế nào là đếm được". Vòng janitor vẫn giữ nguyên vai
+// trò của nó: hàng cũ, và hàng mà thân phản hồi tới SAU request.complete.
+//
+// Điều kiện y hệt: phải có NỘI DUNG ĐÃ PHỤC VỤ trên thân. Lượt chưa trả gì thì chưa
+// phục vụ, và đếm cho nó là tính tiền một việc chưa xảy ra.
+func estimateUsageNow(requestID string, logRow store.RequestLog) {
+	if logRow.RequestBytes <= 0 || !store.HasContentEvidence(logRow.ResponseExcerpt) {
+		return
+	}
+	est := logging.EstimateUsage(logging.EstimateInput{
+		RequestBytes: logRow.RequestBytes,
+		BytesPerToken: app.db.BytesPerTokenFor(logRow.Provider,
+			firstNonEmpty(logRow.ModelServed, logRow.ModelRequested)),
+		ResponseBody: logRow.ResponseExcerpt,
+	})
+	if !est.Any() {
+		return
+	}
+	saved, errEst := app.db.RequestLogs().SaveEstimatedUsage(store.EstimatedUsageInput{
+		RequestID:    requestID,
+		InputTokens:  est.InputTokens,
+		OutputTokens: est.OutputTokens,
+	})
+	if errEst != nil {
+		log.Printf("[mkp] tu dem token: %v", errEst)
+		return
+	}
+	if saved {
+		// ĐẾM ĐƯỢC THÌ THU ĐƯỢC. Xem estimate_charge.go: nhà cung cấp không gửi token
+		// mà không thu tiền là để MỌI request qua nó miễn phí.
+		chargeEstimatedUsage(logRow, est)
+	}
+}
+
+// needsInputRecovery: hàng này có đáng đọc lại thân phản hồi hay không.
+//
+// Điều kiện là "host chưa nói gì về token VÀO và có thân phản hồi để đọc".
+//
+// KHÔNG đòi thêm "đã có token ra". Bản đầu đòi, với lập luận "có token ra thì
+// mới là lượt gọi thật sự phục vụ" — lập luận đó sai với đúng nhóm cần cứu
+// nhất: upstream nhận prompt, tính tiền token vào, rồi KHÔNG trả lời (mã
+// upstream_no_reply). Đo được 68 hàng như vậy, thân phản hồi là usage-node trần
+// {"input_tokens":22902} mà cột In vẫn hiện 0.
+func needsInputRecovery(l store.RequestLog) bool {
+	if l.ResponseExcerpt == "" {
+		return false
+	}
+	// "ĐÃ CÓ SỐ" PHẢI LÀ "ĐÃ CÓ SỐ ĐÁNG TIN", và vế này đứng TRƯỚC mọi vế "cột đã
+	// có giá trị" — kể cả vế token RA. Cùng một phép kiểm chéo với vòng cứu và với
+	// AttachUsage: store.InputTokensPlausible.
+	//
+	// Vì sao phải đứng đầu: nhóm khai giả đo được trên hệ thật 2026-09-02 khai
+	// CẢ HAI chiều trong cùng một khung ("prompt_tokens":20,"completion_tokens":5),
+	// nên hàng có output_tokens = 5 và vế token RA ở dưới sẽ trả false trước khi ai
+	// kịp xét chiều VÀO — 107 hàng đứng ở 20 token cho request 500.312 byte, và
+	// janitor 5 phút sau mới sửa. Anh Hà đã bắt đúng chuyện đợi 5 phút đó.
+	if !store.InputTokensPlausible(l.RequestBytes, l.TotalTokens-l.OutputTokens) {
+		return true
+	}
+	// Chiều RA độc lập với recovery_state: cả 15 hàng mất token ra đều mang
+	// state 'ambiguous' (kết luận đúng về chiều VÀO) trong khi vẫn còn thiếu token
+	// ra. Gác sớm bằng state là bỏ sót đúng 100% số hàng cần cứu chiều này.
+	if l.OutputTokens > 0 || l.RecoveredOutputTokens > 0 {
+		return false
+	}
+	// Không đọc CỘT TRẠNG THÁI nữa: điều kiện dưới (mọi cột token của host và của
+	// phần đọc lại đều bằng 0) LÀ cửa gác. Bản trước gác thêm bằng recovery_state và
+	// cột đó mang ba việc một lúc, nên một trong ba lệch là hàng bị khoá vĩnh viễn.
+	if l.InputTokens > 0 || l.CacheReadTokens > 0 || l.CacheCreationTokens > 0 {
+		return false
+	}
+	if l.RecoveredInputTokens > 0 {
+		return false
+	}
+	return true
 }

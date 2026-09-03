@@ -66,9 +66,13 @@ func TestRetriedRequestLogShowsFinalOutcomeOnly(t *testing.T) {
 	// Host báo request thành công.
 	completeRequest(t, reqID, "succeeded", "", 200)
 
+	// Chuẩn hiện tại: chuỗi THẬT SỰ có lượt lỗi trước lượt thành công thì mang
+	// nhãn retry_succeeded (bằng chứng chuỗi, xem HadFailedAttemptBeforeServe).
+	// Điều test này bảo vệ không đổi: hàng request KHÔNG mang mã LỖI của lượt đã
+	// bị retry qua (upstream_failing/upstream_other) — mã lỗi chỉ thuộc về attempt.
 	code, errType := logErrorCode(t, db, reqID)
-	if code != "" || errType != "" {
-		t.Errorf("request thanh cong ma hang log mang loi: code=%q type=%q", code, errType)
+	if code != "retry_succeeded" || errType != "retry" {
+		t.Errorf("thu lai that phai mang nhan retry_succeeded/retry, duoc %q/%q", code, errType)
 	}
 
 	// Nhưng từng lượt gọi vẫn giữ lỗi của chính nó — đó là nơi đúng.

@@ -84,7 +84,6 @@ func TestErrorSummaryStripsJSON(t *testing.T) {
 	}
 }
 
-
 // Các mã Q44: không phán nguyên nhân sâu hơn câu gốc của upstream.
 func TestClassifyErrorNeutralAndSpecific(t *testing.T) {
 	cases := []struct {
@@ -125,7 +124,6 @@ func TestClassifyErrorNeutralAndSpecific(t *testing.T) {
 		}
 	}
 }
-
 
 // Q45: "succeeded mà không token" phải mang nguyên nhân của LƯỢT CUỐI. 502
 // (trang lỗi HTML của Cloudflare) là trường hợp đo được nhiều nhất — 323 hàng

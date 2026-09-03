@@ -83,6 +83,16 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 		return HoldOutcome{}, fmt.Errorf("load key for hold: %w", errKey)
 	}
 	now := store.Now()
+	resolved, errPrice := pricing.Resolve(db, model)
+	if errPrice != nil {
+		if errors.Is(errPrice, pricing.ErrUnpriced) {
+			return HoldOutcome{Denied: true, Code: "model_unpriced", Message: "model has no configured price"}, nil
+		}
+		return HoldOutcome{}, fmt.Errorf("resolve price for hold: %w", errPrice)
+	}
+	// CPA selects the credential after this hook; the concrete multiplier is
+	// captured by Charge when AuthID is known. Zero means not yet classified.
+	priceSnapshot := marshalSnapshot(snapshotFromResolved(model, resolved, 0))
 
 	// Estimate in credit first: that is the unit the wallet path needs, and
 	// SelectQuota compares it against the balance.
@@ -115,8 +125,8 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 			store.ReasonHold, "hold:"+requestID, "system", keyID); errAdjust != nil {
 			return HoldOutcome{}, fmt.Errorf("hold wallet: %w", errAdjust)
 		}
-		if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-			creditEstimate, SourceWallet, ""); errInsert != nil {
+		if errInsert := insertReservationSnapshot(db, requestID, keyID, key.UserID, model,
+			creditEstimate, SourceWallet, "", priceSnapshot); errInsert != nil {
 			// The reservation did not stick, so give the money back rather than
 			// leaving a silent debit with nothing to settle it.
 			refundWalletHold(db, key, creditEstimate, requestID)
@@ -145,15 +155,15 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 		if group.AllUnlimited() {
 			// Nothing to reserve, but the reservation row still records which
 			// package serves the request so attribution stays correct.
-			if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-				0, SourceKeyQuota, first.ID); errInsert != nil {
+			if errInsert := insertReservationSnapshot(db, requestID, keyID, key.UserID, model,
+				0, SourceKeyQuota, first.ID, priceSnapshot); errInsert != nil {
 				return HoldOutcome{}, errInsert
 			}
 			return HoldOutcome{Placed: true, Source: SourceKeyQuota, PackageID: first.ID,
 				GroupMembers: unlimitedMembers(group)}, nil
 		}
 
-		members, errHoldTx := holdGroupTx(db, requestID, keyID, key.UserID, model, group)
+		members, errHoldTx := holdGroupTx(db, requestID, keyID, key.UserID, model, group, priceSnapshot)
 		if errHoldTx != nil {
 			return HoldOutcome{}, errHoldTx
 		}
@@ -183,8 +193,8 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 				store.ReasonHold, "hold:"+requestID, "system", keyID); errAdjust != nil {
 				return HoldOutcome{}, fmt.Errorf("hold wallet after chain drained: %w", errAdjust)
 			}
-			if errInsert := insertReservation(db, requestID, keyID, key.UserID, model,
-				creditEstimate, SourceWallet, ""); errInsert != nil {
+			if errInsert := insertReservationSnapshot(db, requestID, keyID, key.UserID, model,
+				creditEstimate, SourceWallet, "", priceSnapshot); errInsert != nil {
 				refundWalletHold(db, key, creditEstimate, requestID)
 				return HoldOutcome{}, errInsert
 			}
@@ -199,7 +209,7 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 // transaction: either every window gives up its slice or none does. Returns nil
 // members (no error) when a member could not cover its slice.
 func holdGroupTx(db *store.DB, requestID, keyID, userID, model string,
-	group store.PackageGroup) ([]HeldMember, error) {
+	group store.PackageGroup, priceSnapshot string) ([]HeldMember, error) {
 	var members []HeldMember
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		members = nil
@@ -235,8 +245,8 @@ func holdGroupTx(db *store.DB, requestID, keyID, userID, model string,
 		if len(group.Members) > 0 {
 			firstID = group.Members[0].ID
 		}
-		if errInsert := insertReservationTx(tx, requestID, keyID, userID, model,
-			holdTotal, SourceKeyQuota, firstID); errInsert != nil {
+		if errInsert := insertReservationTxSnapshot(tx, requestID, keyID, userID, model,
+			holdTotal, SourceKeyQuota, firstID, priceSnapshot); errInsert != nil {
 			return errInsert
 		}
 		for _, m := range members {
@@ -274,13 +284,18 @@ func unlimitedMembers(group store.PackageGroup) []HeldMember {
 // insertReservationTx is insertReservation inside a caller-owned transaction.
 func insertReservationTx(tx *sql.Tx, requestID, keyID, userID, model string,
 	amount int64, source, packageID string) error {
+	return insertReservationTxSnapshot(tx, requestID, keyID, userID, model, amount, source, packageID, "")
+}
+
+func insertReservationTxSnapshot(tx *sql.Tx, requestID, keyID, userID, model string,
+	amount int64, source, packageID, priceSnapshot string) error {
 	result, errExec := tx.Exec(`
 		INSERT INTO reservations (reservation_id, key_id, user_id, model, hold, source,
-			status, key_package_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+			status, key_package_id, created_at, price_snapshot_json)
+		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
 		ON CONFLICT(reservation_id) DO NOTHING`,
 		requestID, keyID, userID, model, amount, source,
-		nullIfEmpty(packageID), store.Now())
+		nullIfEmpty(packageID), store.Now(), nullIfEmpty(priceSnapshot))
 	if errExec != nil {
 		return fmt.Errorf("insert reservation: %w", errExec)
 	}
@@ -299,13 +314,18 @@ func insertReservationTx(tx *sql.Tx, requestID, keyID, userID, model string,
 // quota it consumed.
 func insertReservation(db *store.DB, requestID, keyID, userID, model string,
 	amount int64, source, packageID string) error {
+	return insertReservationSnapshot(db, requestID, keyID, userID, model, amount, source, packageID, "")
+}
+
+func insertReservationSnapshot(db *store.DB, requestID, keyID, userID, model string,
+	amount int64, source, packageID, priceSnapshot string) error {
 	result, errExec := db.SQL().Exec(`
 		INSERT INTO reservations (reservation_id, key_id, user_id, model, hold, source,
-			status, key_package_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+			status, key_package_id, created_at, price_snapshot_json)
+		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
 		ON CONFLICT(reservation_id) DO NOTHING`,
 		requestID, keyID, userID, model, amount, source,
-		nullIfEmpty(packageID), store.Now())
+		nullIfEmpty(packageID), store.Now(), nullIfEmpty(priceSnapshot))
 	if errExec != nil {
 		return fmt.Errorf("insert reservation: %w", errExec)
 	}
@@ -331,13 +351,14 @@ func refundWalletHold(db *store.DB, key store.Key, amount int64, requestID strin
 
 // heldReservation is the reservation belonging to one request.
 type heldReservation struct {
-	RequestID string
-	KeyID     string
-	UserID    string
-	Source    string
-	PackageID string
-	Hold      int64
-	Status    string
+	RequestID         string
+	KeyID             string
+	UserID            string
+	Source            string
+	PackageID         string
+	Hold              int64
+	Status            string
+	PriceSnapshotJSON string
 }
 
 // loadHold reads the reservation for a request. Callers treat "not found" as
@@ -348,12 +369,12 @@ func loadHold(db *store.DB, requestID string) (heldReservation, bool, error) {
 		return heldReservation{}, false, nil
 	}
 	var held heldReservation
-	var packageID sql.NullString
+	var packageID, snapshot sql.NullString
 	errRow := db.SQL().QueryRow(`
-		SELECT reservation_id, key_id, user_id, source, key_package_id, hold, status
+		SELECT reservation_id, key_id, user_id, source, key_package_id, hold, status, price_snapshot_json
 		FROM reservations WHERE reservation_id = ?`, requestID).
 		Scan(&held.RequestID, &held.KeyID, &held.UserID, &held.Source,
-			&packageID, &held.Hold, &held.Status)
+			&packageID, &held.Hold, &held.Status, &snapshot)
 	if errRow != nil {
 		if errRow == sql.ErrNoRows {
 			return heldReservation{}, false, nil
@@ -362,6 +383,9 @@ func loadHold(db *store.DB, requestID string) (heldReservation, bool, error) {
 	}
 	if packageID.Valid {
 		held.PackageID = packageID.String
+	}
+	if snapshot.Valid {
+		held.PriceSnapshotJSON = snapshot.String
 	}
 	return held, true, nil
 }
@@ -543,15 +567,36 @@ func Release(db *store.DB, requestID string) {
 //
 // Trừ theo ĐÚNG đơn vị của từng cửa sổ (unitSpendFor), không quy về micro-credit
 // — quy sai đơn vị là lỗi đã gây ra vòng sửa trước.
-func rechargeAfterRelease(db *store.DB, requestID, keyID string, rec UsageRecord,
-	costMicro int64, now int64) (SettleOutcome, error) {
+func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID string,
+	rec UsageRecord, costMicro int64, now int64) (SettleOutcome, error) {
 	out := SettleOutcome{}
 	rows, errRows := loadReservationPackages(db, requestID)
 	if errRows != nil {
 		return out, errRows
 	}
 	if len(rows) == 0 {
-		return out, nil
+		// KHÔNG có hàng per-window KHÔNG có nghĩa là không có gói phải trả.
+		// PlaceHold đi nhánh AllUnlimited() khi gói không giới hạn: nó ghi
+		// reservation với amount 0 và CỐ TÌNH không ghi reservation_packages (không
+		// có gì để giữ chỗ), chỉ để lại tên gói ở reservations.key_package_id.
+		//
+		// Thiếu vế này thì mọi lượt gọi trên gói không giới hạn mà hold bị hoàn
+		// trước khi usage tới đều KHÔNG AI TRỪ: recharge trả về rỗng nên
+		// settledInOwnUnits vẫn false, remaining = UnitSpend, rồi vòng spill lại
+		// LOẠI đúng group đáng ra phải trả (holdGroupID loại group của hold) — hết
+		// người trả, out.Charged rỗng, out.Billed = false dù cost đã tính xong.
+		//
+		// Đo được trên DB thật 2026-09-02: 18 lượt (2026-08-29 → 09-02) trên hai gói
+		// không giới hạn đo bằng request đứng ở billed = 0 đúng hình dạng này, và
+		// journal ghi đúng hai nhánh chết cuối đường: "units unbilled (packages
+		// exhausted, overflow off)" cho key không bật overflow, "insufficient wallet
+		// ... need 1, have 0" cho key có bật mà ví rỗng.
+		//
+		// ĐỐI XỨNG với Release: đường HOÀN đã có sẵn vế dự phòng cho hold không có
+		// hàng per-window (hold.go, nhánh SourceKeyQuota) để hoàn vào chính gói mà
+		// reservation ghi. Đường TRỪ LẠI phải soi đúng gương đó, nếu không hoàn và
+		// trừ nói hai chuyện khác nhau về cùng một hold.
+		return out, rechargeSinglePackage(db, held, keyID, rec, costMicro, now, &out)
 	}
 	for _, row := range rows {
 		spend := unitSpendFor(row.dimension, rec, costMicro)
@@ -576,6 +621,41 @@ func rechargeAfterRelease(db *store.DB, requestID, keyID string, rec UsageRecord
 		}
 	}
 	return out, nil
+}
+
+// rechargeSinglePackage trừ lại vào ĐÚNG gói mà reservation đã ghi, dùng cho hold
+// không có hàng per-window (gói không giới hạn).
+//
+// Đơn vị lấy từ chính gói đó qua unitSpendFor — cùng phép mà đường per-window
+// dùng — nên gói đo bằng request nhận 1, gói đo bằng token nhận số token, và
+// không chỗ nào quy về micro-credit sai thang.
+func rechargeSinglePackage(db *store.DB, held heldReservation, keyID string,
+	rec UsageRecord, costMicro int64, now int64, out *SettleOutcome) error {
+	if held.PackageID == "" {
+		return nil
+	}
+	pkg, errPkg := db.KeyPackages().ByID(held.PackageID)
+	if errPkg != nil {
+		return fmt.Errorf("load goi de tru lai sau khi hold bi hoan: %w", errPkg)
+	}
+	spend := unitSpendFor(pkg.Dimension, rec, costMicro)
+	if spend <= 0 {
+		return nil
+	}
+	taken, errConsume := db.KeyPackages().Consume(held.PackageID, spend)
+	if errConsume != nil {
+		return fmt.Errorf("tru lai goi %s: %w", held.PackageID, errConsume)
+	}
+	if taken > 0 {
+		out.Charged = append(out.Charged, Charged{PackageID: held.PackageID, Amount: taken})
+		out.Applied += taken
+		log.Printf("[mkp] hold da hoan tren goi khong gioi han %s: da tru lai %d %s",
+			held.PackageID, taken, pkg.Dimension)
+		if errMark := db.KeyPackages().MarkStates(keyID, now); errMark != nil {
+			log.Printf("[mkp] mark states sau khi tru lai goi don: %v", errMark)
+		}
+	}
+	return nil
 }
 
 // reservedPackage is one window's slice of a hold.

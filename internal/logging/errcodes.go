@@ -41,9 +41,9 @@ const (
 	CodeModelDisabled = "upstream_model_rejected"
 	// Host thật sự chặn model trước khi gọi ra ngoài (khác upstream từ chối).
 	CodeHostModelDisabled = "host_model_disabled"
-	CodeUpstreamFailing = "upstream_failing" // upstream đang lỗi, bảo retry
-	CodeUpstreamTimeout = "upstream_timeout"
-	CodeUpstreamRefused = "upstream_refused"
+	CodeUpstreamFailing   = "upstream_failing" // upstream đang lỗi, bảo retry
+	CodeUpstreamTimeout   = "upstream_timeout"
+	CodeUpstreamRefused   = "upstream_refused"
 	// Upstream nhận request nhưng báo đang quá tải / endpoint không sẵn sàng
 	// (đo được: 503 "Endpoint is unavailable", "overloaded_error", "server is
 	// busy"). Khác upstream_failing: đây là trạng thái tạm thời do tải.
@@ -75,8 +75,38 @@ const (
 	// Upstream KHÔNG trả phản hồi nào: lượt gọi chưa bao giờ được claim bởi
 	// usage.handle nên không có status, không có thân lỗi.
 	CodeUpstreamNoReply = "upstream_no_reply"
-	CodeNoTokens      = "no_tokens" // upstream trả về mà không có token nào
+	CodeNoTokens        = "no_tokens" // upstream trả về mà không có token nào
+	// Upstream ĐÃ trả nội dung (thân phản hồi có "content") nhưng KHÔNG có usage
+	// record nào về, nên không token nào được ghi và không đồng nào thu được.
+	// Đây KHÔNG phải lỗi upstream — nó là số liệu bị mất ở đường usage, tức mất
+	// doanh thu. Đo được 5 hàng dạng này trên DB thật; nhãn no_tokens che mất
+	// chúng vì "không token" nghe như upstream không phục vụ.
+	CodeUsageMissing = "usage_missing"
 )
+
+// retiredCodes ánh xạ mã ĐÃ BỎ về mã hiện hành.
+//
+// Vì sao cần: migrate v12/v13 đổi tên các mã này TRONG request_logs, nhưng KHÔNG
+// đổi trong request_attempts. Chừng nào nhãn của request được suy ra từ chính hàng
+// log thì không ai thấy; từ khi nó nói theo LƯỢT CUỐI, mã cũ nằm trên attempt lại
+// leo lên hàng log — đo được 16 hàng quay về 'model_disabled' ngay sau vòng gán
+// nhãn đầu tiên, một mã mà bảng dịch của UI không có nên nó in ra chuỗi thô.
+//
+// Chuẩn hoá Ở ĐÂY chứ không ở SQL: đây là chỗ duy nhất biết bộ mã, nên một lần
+// đổi tên về sau chỉ phải sửa một chỗ.
+var retiredCodes = map[string]string{
+	"model_disabled":          CodeModelDisabled,
+	"upstream_model_disabled": CodeModelDisabled,
+}
+
+// CanonicalCode trả mã hiện hành cho một mã đọc từ DB. Mã không nằm trong danh
+// sách đã bỏ thì trả về nguyên vẹn — kể cả mã lạ, vì in mã lạ vẫn hơn xoá nó.
+func CanonicalCode(code string) string {
+	if current, retired := retiredCodes[code]; retired {
+		return current
+	}
+	return code
+}
 
 // upstreamErrorBody là hình dạng lỗi mà CPA trả xuống. Cả `code` và `type` đều
 // xuất hiện tuỳ nhà cung cấp, nên đọc cả hai.
@@ -295,6 +325,11 @@ func classifyStatus(status int) string {
 		return CodeUpstreamOverloaded
 	case status == 502:
 		return CodeUpstreamGatewayError
+	case status == statusClientClosed:
+		// 499 nằm trong dải 4xx nhưng là quy ước của nginx cho "client đóng kết
+		// nối". Để nó rơi xuống nhánh `>= 400` là gán upstream_other cho một lượt
+		// mà upstream không hề từ chối gì — đúng nhóm hàng đo được trên DB thật.
+		return CodeClientCanceled
 	case status >= 500:
 		return CodeUpstreamFailing
 	case status >= 400:

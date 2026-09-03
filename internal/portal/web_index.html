@@ -266,6 +266,36 @@ td .badge{white-space:nowrap;flex-shrink:0}
  */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/* Tổng token VÀO như trang quản trị tính — đọc TỪ SỐ, không cộng mù.
+ *
+ * recovered_input_tokens nằm ở cột riêng trong DB (để AttachUsage không cộng dồn
+ * hai lần), nên nơi hiển thị phải tự cộng vào. Không cộng thì đúng những request
+ * mà nhà cung cấp không khai token vào sẽ hiện "0 / 838" — người dùng đọc thành
+ * "tôi bị tính tiền mà không dùng gì". */
+/* Token VÀO của một lượt gọi. Xem totalInTokens ở trang admin — cùng luật.
+   Quy ước cache KHÔNG đọc từ độ lớn con số: total_tokens là con số CPA tính từ
+   thân gốc, nơi duy nhất còn biết hình dạng usage, nên phần VÀO = total − phần RA.
+   Chỉ dùng phần plugin đọc lại khi host KHÔNG khai gì: usage của host có thể về
+   sau lúc plugin đã cứu, và cộng cả hai là đếm cùng một lượng token hai lần (đo
+   được: hàng input 251.921 + cứu 168.229 cho cùng một lượt). */
+function userInTokens(l){
+  const input = Number(l.input_tokens||0);
+  const recovered = Number(l.recovered_input_tokens||0);
+  // Host không khai gì thì phần cứu là con số duy nhất đúng, và nó ĐÃ GỘP cache
+  // theo cùng quy ước với input_tokens (store.SaveRecoveredInput). Vế này đứng
+  // TRƯỚC phép cache: chính vòng cứu điền cache_read/cache_creation từ thân, nên
+  // hàng đã cứu có input=0 mà cache>0, và nhánh "cache tách rời" sẽ trả về CACHE
+  // thay vì số cứu được — 13 hàng, lệch 14.067 token trên DB thật.
+  if (input === 0 && recovered > 0) return recovered;
+  // Cùng luật với totalInTokens ở trang admin: total_tokens là con số CPA tính từ
+  // thân gốc (nơi duy nhất biết hình dạng usage), nên phần VÀO = total − phần RA.
+  // UI không suy lại quy ước cache từ độ lớn con số.
+  const out = Number(l.output_tokens||0);
+  const total = Number(l.total_tokens||0);
+  const cache = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+  if (total > out) return total - out;
+  return input + cache;
+}
 const fmtInt = n => (n||0).toLocaleString('vi-VN');
 const fmtMicro = n => ((n||0)/1e6).toLocaleString('vi-VN',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' cr';
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
@@ -638,13 +668,25 @@ const USER_ERROR_CODES = {
   model_cooldown:   {label: 'Model đang nghỉ',    short: 'Đang nghỉ', why: 'Model này tạm thời quá tải. Thử lại sau, hoặc đổi model.'},
   auth_unavailable: {label: 'Model chưa sẵn sàng', short: 'Chưa sẵn sàng', why: 'Hệ thống chưa có tài khoản nào phục vụ được model này.'},
   upstream_credit:  {label: 'Nguồn hết credit',   short: 'Nguồn hết credit', why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
-  model_disabled:   {label: 'Model đã tắt',       short: 'Model đã tắt', why: 'Model này đã bị tắt trên hệ thống.'},
+  // Mã THẬT mà plugin ghi cho "upstream từ chối model" là upstream_model_rejected
+  // (xem logging.CodeModelDisabled). Khoá cũ ở đây là `model_disabled` — một mã
+  // KHÔNG TỒN TẠI, nên 29 hàng đo được rơi xuống nhánh in enum thô.
+  upstream_model_rejected: {label: 'Nguồn từ chối model', short: 'Nguồn từ chối', why: 'Nhà cung cấp từ chối model này — có thể đã ngừng phục vụ hoặc đang quá tải. Thử model khác.'},
+  host_model_disabled: {label: 'Model đã tắt',    short: 'Model đã tắt', why: 'Model này đã bị tắt trên hệ thống.'},
   upstream_failing: {label: 'Nhà cung cấp đang lỗi', short: 'Nguồn đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
   upstream_timeout: {label: 'Quá thời gian',      short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.'},
   upstream_refused: {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.'},
+  upstream_overloaded: {label: 'Nguồn đang quá tải', short: 'Đang quá tải', why: 'Nhà cung cấp báo đang bận — thử lại sau ít phút.'},
+  upstream_gateway_error: {label: 'Nguồn không vào được', short: 'Không vào được', why: 'Cổng đứng trước nhà cung cấp trả lỗi — request chưa tới được nơi xử lý. Thử lại.'},
+  connection_broken: {label: 'Mất kết nối giữa đường', short: 'Mất kết nối', why: 'Kết nối đứt trong lúc nhận kết quả. Phần token đã sinh vẫn được tính.'},
   upstream_other:   {label: 'Lỗi nhà cung cấp',   short: 'Lỗi từ nguồn', why: 'Nhà cung cấp trả về lỗi.'},
-  client_canceled:  {label: 'Bị ngắt giữa đường', short: 'Bị ngắt', why: 'Kết nối bị đóng trước khi nhận xong. Token đã dùng vẫn được tính.'},
-  no_tokens:        {label: 'Không có kết quả',   short: 'Không kết quả', why: 'Lượt gọi không sinh ra token nào.'},
+  client_canceled:  {label: 'Bị ngắt giữa đường', short: 'Bị ngắt', why: 'Kết nối bị đóng trước khi nhận được kết quả nào. Không token nào được tính cho lượt này.'},
+  // Ngắt SAU khi đã nhận kết quả: token đã sinh, tiền đã tính — KHÔNG phải lỗi.
+  client_canceled_after_serve: {label: 'Đã xong · bị ngắt', short: 'Đã xong', why: 'Kết quả đã trả về đủ rồi kết nối mới đóng — bình thường, không phải lỗi. Token đã dùng được tính.'},
+  retry_succeeded:  {label: 'Xong sau khi thử lại', short: 'Xong', why: 'Lượt đầu gặp lỗi nhưng hệ thống tự chuyển tài khoản và phục vụ xong.'},
+  no_tokens:        {label: 'Không có kết quả',   short: 'Không kết quả', why: 'Lượt gọi không sinh ra token nào và không nguồn nào nói được vì sao.'},
+  upstream_no_reply: {label: 'Nguồn không trả lời', short: 'Không trả lời', why: 'Lượt gọi đã mở nhưng nhà cung cấp không trả về gì cả.'},
+  usage_missing:    {label: 'Chưa ghi được usage', short: 'Chưa ghi usage', why: 'Kết quả đã trả về nhưng hệ thống chưa ghi nhận được số token — lượt này chưa bị tính tiền.'},
 };
 /* Ô kết quả: MỘT badge, lý do đầy đủ ở tooltip.
  *
@@ -655,20 +697,28 @@ const USER_ERROR_CODES = {
 function logResultCell(l){
   const code = l.error_code || '';
   const meta = USER_ERROR_CODES[code];
-  const served = Number(l.input_tokens || 0) + Number(l.output_tokens || 0) > 0;
+  const served = userInTokens(l) + Number(l.output_tokens || 0) > 0;
 
   if (l.outcome === 'succeeded' && code !== 'no_tokens'){
+    // Thành công CÓ SẮC THÁI: "Đã xong" (bị ngắt sau khi nhận đủ), "Xong sau khi
+    // thử lại". Vẫn MỘT badge xanh, vẫn không mã HTTP — thành công thì HTTP luôn
+    // 200 và in nó ra là một ô thừa trên mọi hàng.
+    if (meta && (code === 'retry_succeeded' || code === 'client_canceled_after_serve')){
+      return badge(meta.short || meta.label, 'success', meta.why);
+    }
     return badge('thành công', 'success');
   }
   const tone = code === 'client_canceled' ? 'muted'
     : (l.outcome === 'failed' ? 'danger' : 'muted');
+  // Nhãn để ĐỌC, mã để TRA — cùng quy tắc với trang quản trị, nên hai trang
+  // không kể hai chuyện về cùng một request. Mã đứng sau nhãn, nhỏ và mờ hơn.
   const label = meta ? (meta.short || meta.label) : (l.outcome || '—');
   const tip = [
     meta ? meta.why : '',
     l.http_status ? 'HTTP ' + fmtInt(l.http_status) : '',
     served ? 'Lượt này đã dùng token nên vẫn được tính tiền.' : '',
   ].filter(Boolean).join(' ');
-  return badge(label, tone, tip);
+  return badge(label + (code ? ' · ' + code : ''), tone, tip);
 }
 
 /* Chuỗi thử tài khoản của MỘT lượt gọi.
@@ -701,7 +751,7 @@ function attemptChainRow(chain, cols){
               ok ? 'success' : (a.outcome === 'failed' ? 'danger' : 'muted'))
       + (durText ? '<span class="muted mono" style="font-size:11px">' + durText + '</span>' : '')
       + '</span>'
-      + (last ? '' : '<span class="chain-sep" title="lượt này lỗi — hệ thống chuyển sang tài khoản khác">\u21bb</span>');
+      + (last ? '' : '<span class="chain-sep" title="lượt này lỗi — hệ thống chuyển sang tài khoản khác">↻</span>');
   }).join('');
   return '<tr class="chain-row"><td colspan="' + cols + '">'
     + '<div class="chain-line">'
@@ -723,7 +773,7 @@ function logTable(rows, withKey, chains){
     + (withKey ? '<td class="mono">' + esc(l.key_masked || l.key_id || '—') + '</td>' : '')
     + '<td>' + esc(l.model || l.alias || '—') + (l.provider ? '<div class="muted mono" style="font-size:11.5px">' + esc(l.provider) + '</div>' : '') + '</td>'
     + '<td>' + logResultCell(l) + '</td>'
-    + '<td class="mono">' + fmtInt(l.input_tokens) + ' / ' + fmtInt(l.output_tokens) + '</td>'
+    + '<td class="mono">' + fmtInt(userInTokens(l)) + ' / ' + fmtInt(l.output_tokens) + '</td>'
     + '<td class="mono">' + esc(fmtMicro(l.cost)) + '</td>'
     + '<td class="mono">' + (l.latency_ms ? fmtInt(l.latency_ms) + ' ms' : '—') + '</td>'
   + '</tr>' + attemptChainRow(chains[l.request_id], cols)).join('')

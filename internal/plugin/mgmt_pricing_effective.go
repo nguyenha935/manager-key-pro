@@ -28,10 +28,11 @@ type effectivePriceRow struct {
 	Provider string `json:"provider"`
 	OwnedBy  string `json:"owned_by"`
 	// Giá đơn vị, micro-credit cho 1 triệu token.
-	InputPerMtok  float64 `json:"input_per_mtok"`
-	OutputPerMtok float64 `json:"output_per_mtok"`
-	CacheRead     float64 `json:"cache_read_per_mtok"`
-	HoldMult      float64 `json:"hold_multiplier"`
+	InputPerMtok    float64 `json:"input_per_mtok"`
+	OutputPerMtok   float64 `json:"output_per_mtok"`
+	CacheRead       float64 `json:"cache_read_per_mtok"`
+	HoldMult        float64 `json:"hold_multiplier"`
+	PricingRevision string  `json:"pricing_revision,omitempty"`
 	// Origin: admin | base:<source> | default | unpriced.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng `pricing` (giá admin tự đặt).
@@ -43,6 +44,9 @@ type effectivePriceRow struct {
 // mgmtPricingEffective phục vụ GET /pricing/effective.
 func mgmtPricingEffective(req managementRequest) ([]byte, error) {
 	q := strings.ToLower(strings.TrimSpace(queryVal(req, "q")))
+
+	// Read-only endpoint: do not synchronously call host RPC or mutate the
+	// catalog. Refresh is handled by the explicit sync action/janitor.
 
 	// Model host đang phục vụ + provider suy ra, dùng chung logic với /cpa/models.
 	known := map[string]bool{}
@@ -67,7 +71,7 @@ func mgmtPricingEffective(req managementRequest) ([]byte, error) {
 		for rows.Next() {
 			var m string
 			if errScan := rows.Scan(&m); errScan == nil {
-				adminModels[m] = true
+				adminModels[pricing.CanonicalModelName(m)] = true
 			}
 		}
 		_ = rows.Close()
@@ -87,7 +91,7 @@ func mgmtPricingEffective(req managementRequest) ([]byte, error) {
 		row := effectivePriceRow{
 			Model: model, OwnedBy: ownedBy,
 			Provider: ownedByToProvider(ownedBy, known),
-			AdminSet: adminModels[model], Served: isServed,
+			AdminSet: adminModels[pricing.CanonicalModelName(model)], Served: isServed,
 		}
 		resolved, errResolve := pricing.Resolve(app.db, model)
 		row.Origin = resolved.Origin
@@ -96,6 +100,7 @@ func mgmtPricingEffective(req managementRequest) ([]byte, error) {
 			row.OutputPerMtok = resolved.OutputPerMtok
 			row.CacheRead = resolved.CacheReadPerMtok
 			row.HoldMult = resolved.HoldMultiplier
+			row.PricingRevision = resolved.Revision
 		}
 		out = append(out, row)
 	}
@@ -125,7 +130,17 @@ func mgmtPricingEffective(req managementRequest) ([]byte, error) {
 		"served_count":   len(served),
 		"unpriced_count": unpriced,
 		"host_reachable": errServed == nil,
-		"host_error":     hostErr,
-		"last_sync":      app.db.Settings().GetInt(store.SettingPricingLastSync, 0),
+		"host_state": func() string {
+			if errServed != nil {
+				return "host_unreachable"
+			}
+			if len(served) == 0 {
+				return "host_empty"
+			}
+			return "served"
+		}(),
+		"host_error": hostErr,
+		"last_sync":  app.db.Settings().GetInt(store.SettingPricingLastSync, 0),
+		"sync_state": app.db.Settings().Get(store.SettingPricingSyncState),
 	})
 }

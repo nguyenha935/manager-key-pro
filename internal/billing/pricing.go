@@ -3,7 +3,8 @@ package billing
 import (
 	"fmt"
 	"log"
-	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -46,24 +47,14 @@ func scanPrice(row interface{ Scan(...any) error }) (Price, error) {
 // LoadPrice looks up the price for a model from the pricing table, falling back
 // to defaults. Returns micro-credit per million tokens (no pre-division).
 func LoadPrice(db *store.DB, model string) (Price, error) {
-	p, err := scanPrice(db.SQL().QueryRow(`SELECT `+priceColumns+` FROM pricing WHERE model = ?`, model))
-	if err == nil {
-		return p, nil
+	resolved, err := pricing.Resolve(db, model)
+	if err != nil {
+		return Price{Model: model}, err
 	}
-
-	defaults := DefaultPrices()
-	if dp, ok := defaults[model]; ok {
-		return dp, nil
-	}
-	// Fallback: any model sharing the family prefix.
-	family := strings.Split(model, "-")[0]
-	for key, dp := range defaults {
-		if strings.HasPrefix(key, family) {
-			return dp, nil
-		}
-	}
-	// Absolute fallback: sonnet pricing.
-	return Price{Model: model, InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}, nil
+	return Price{Model: model, InputPerMtok: resolved.InputPerMtok,
+		OutputPerMtok: resolved.OutputPerMtok, ReasoningPerMtok: resolved.ReasoningPerMtok,
+		CacheReadPerMtok: resolved.CacheReadPerMtok, CacheWritePerMtok: resolved.CacheWritePerMtok,
+		PerCallCredit: resolved.PerCallCredit, HoldMultiplier: resolved.HoldMultiplier}, nil
 }
 
 // ComputeCost calculates the micro-credit cost for a usage record. Prices are
@@ -95,28 +86,48 @@ func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
 	cacheRead := float64(rec.Detail.CacheReadTokens)
 	cacheWrite := float64(rec.Detail.CacheCreationTokens)
 
-	var micro float64
-	if isCacheAdditive(rec.Provider) {
-		// Anthropic: cache tokens are additive on top of input.
-		micro = input*price.InputPerMtok +
-			output*price.OutputPerMtok +
-			reasoning*price.ReasoningPerMtok +
+	micro := output*price.OutputPerMtok + reasoning*price.ReasoningPerMtok
+	if cacheSeparateFromInput(rec.Detail.InputTokens,
+		rec.Detail.CacheReadTokens, rec.Detail.CacheCreationTokens) {
+		// input là phần TƯƠI, cache nằm ngoài: ba khoản cộng lại.
+		micro += input*price.InputPerMtok +
 			cacheRead*price.CacheReadPerMtok +
 			cacheWrite*price.CacheWritePerMtok
 	} else {
-		// Subset providers (OpenAI/Gemini): cache tokens already counted in input.
-		micro = input*price.InputPerMtok +
-			output*price.OutputPerMtok +
-			reasoning*price.ReasoningPerMtok
+		// input ĐÃ GỒM cache: cộng thêm giá cache là thu tiền hai lần cho cùng
+		// một lượng token.
+		micro += input * price.InputPerMtok
 	}
 	return int64(micro * multiplier / 1_000_000)
 }
 
-// isCacheAdditive reports whether cache tokens are additive (Anthropic) or a
-// subset of input (OpenAI/Gemini).
-func isCacheAdditive(provider string) bool {
-	provider = strings.ToLower(provider)
-	return provider == "anthropic" || provider == "claude"
+// cacheSeparateFromInput nói phần cache có nằm NGOÀI input_tokens hay không.
+//
+// Bản trước quyết định bằng TÊN nhà cung cấp (`provider == "anthropic"` hoặc
+// `"claude"` thì cộng thêm giá cache). Tên không phải bằng chứng, và đo trên DB
+// thật 2026-08-30 cho thấy nó sai: cột input_tokens của gần như mọi hàng — kể cả
+// provider 'claude' — ĐÃ BAO GỒM phần cache, vì chính host cộng vào trước khi
+// gửi (hàng genspark khai trong thân input_tokens=1639 + cache_read=119838, DB
+// ghi In=121477). Nên nhánh "cộng thêm" thu tiền cache HAI LẦN: 264.520.703
+// token cache đọc của nhóm anthropic/claude bị tính thêm ~147,7 triệu
+// micro-credit trên tổng 10,78 tỷ đã tính cho nhóm đó.
+//
+// Bằng chứng đúng nằm trong CHÍNH BỘ SỐ: cache đã gồm trong input thì
+// input >= cache_read + cache_creation, phần dôi ra là token tươi (đo được 0 đến
+// vài nghìn trên mọi nhà cung cấp). Còn quy ước tách rời thì input CHỈ là phần
+// tươi và nhỏ hơn cache — 19 hàng claude cũ (id 3000–8000) đều có dạng đó, ví dụ
+// input 2 với cache_creation 561.602.
+//
+// Ranh giới này có thể đọc sai đúng một trường hợp: quy ước tách rời mà phần
+// tươi tình cờ lớn hơn cache. Khi đó hàm trả false và phần cache không được tính
+// tiền. Chọn đúng chiều sai đó có chủ đích — thà thu thiếu một ít còn hơn thu
+// hai lần của khách.
+func cacheSeparateFromInput(inputTokens, cacheRead, cacheWrite int64) bool {
+	cache := cacheRead + cacheWrite
+	if cache == 0 {
+		return false
+	}
+	return inputTokens < cache
 }
 
 // SeedPricing populates the pricing table with DefaultPrices if empty.
