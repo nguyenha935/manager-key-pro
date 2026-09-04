@@ -242,12 +242,55 @@ func (r *KeysRepo) Rename(keyID, name string) error {
 }
 
 // Delete removes a key permanently. Usage records remain for audit.
+//
+// DEPRECATED for callers: orders.key_id REFERENCES keys(id) KHÔNG có ON DELETE
+// hành vi gì (schema.sql-comment ghi "key created, or key renewed" — định giữ
+// đơn làm lịch sử) nên SQLite mặc định RESTRICT và Delete này nổ FOREIGN KEY
+// constraint trên MỌI key từng có đơn hàng. Đo trên DB thật 2026-09-04: đúng 2
+// key có đơn là 2 key admin không xoá được từ 19/8. Dùng DeleteWithOrderHistory.
 func (r *KeysRepo) Delete(keyID string) error {
 	result, errExec := r.db.sql.Exec(`DELETE FROM keys WHERE id = ?`, keyID)
 	if errExec != nil {
 		return fmt.Errorf("delete key: %w", errExec)
 	}
 	return requireOneRow(result)
+}
+
+// DeleteWithOrderHistory xoá key NHƯNG GIỮ LẠI đơn hàng đã trả tiền, trong
+// MỘT transaction.
+//
+// Vì sao phải có phương thức riêng thay vì sửa Delete: orders.key_id là FK trần
+// (không cascade, không SET NULL) — schema muốn đơn sống lâu hơn key để tính
+// doanh thu, nhưng không khai hành vi cho FK nên SQLite RESTRICT, và xóa key
+// từng có đơn là phạm rào. Ngắt liên kết TRƯỚC khi xoá key, cùng transaction,
+// là cách duy nhất giữ được cả hai ý định đó.
+//
+// Đã chứng minh trên bản copy DB thật 2026-09-04: chỉ orders chặn; key_packages
+// và reservations đều ON DELETE CASCADE nên tự theo; đơn vẫn nguyên, key_id
+// thành NULL. usage_records/request_logs không có FK tới keys nên lịch sử gọi
+// của key vẫn nguyên (chỉ còn key_id dạng chuỗi).
+func (r *KeysRepo) DeleteWithOrderHistory(keyID string) error {
+	tx, errBegin := r.db.sql.Begin()
+	if errBegin != nil {
+		return fmt.Errorf("begin delete key: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, errNull := tx.Exec(
+		`UPDATE orders SET key_id = NULL WHERE key_id = ?`, keyID); errNull != nil {
+		return fmt.Errorf("detach key from orders: %w", errNull)
+	}
+	result, errExec := tx.Exec(`DELETE FROM keys WHERE id = ?`, keyID)
+	if errExec != nil {
+		return fmt.Errorf("delete key: %w", errExec)
+	}
+	if affected, errRows := result.RowsAffected(); errRows == nil && affected == 0 {
+		return ErrNotFound
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("commit delete key: %w", errCommit)
+	}
+	return nil
 }
 
 // derivePlanType falls back to deriving the plan form from the scope when the

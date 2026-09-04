@@ -296,7 +296,7 @@ func rowComplete(row store.PricingBase) bool {
 			return false
 		}
 	}
-	return *row.InputPerMtok > 0 && *row.OutputPerMtok > 0
+	return *row.InputPerMtok > 0 || *row.OutputPerMtok > 0
 }
 
 // dedupeRows collapses same-name rows within one source and sorts by model for

@@ -157,10 +157,15 @@ global.fetch = (url) => {
 // PAGE_CSS: khối <style> của trang, để case kiểm được cả CSS (ví dụ trần dòng
 // của mô tả) chứ không chỉ HTML do JS sinh ra.
 global.PAGE_CSS = '';
+// PAGE_MARKUP: toàn bộ HTML của trang, để case kiểm được cả những chuỗi KHÔNG do
+// hàm render nào sinh ra tại thời điểm chạy — ví dụ tiêu đề <th> nằm trong nhiều
+// hàm khác nhau, quét một lượt trên file là cách duy nhất phủ hết.
+global.PAGE_MARKUP = '';
 if (process.env.PAGE_HTML) {
   const html = fs.readFileSync(process.env.PAGE_HTML, 'utf8');
   const styles = html.match(/<style>[\s\S]*?<\/style>/g) || [];
   global.PAGE_CSS = styles.join('\n');
+  global.PAGE_MARKUP = html;
 }
 
 const src = fs.readFileSync(process.env.PAGE_JS, 'utf8');

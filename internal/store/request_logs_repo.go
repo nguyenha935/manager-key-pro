@@ -68,11 +68,17 @@ type RequestLog struct {
 	ResponseExcerpt string
 	// RequestBytes là ĐỘ DÀI THẬT của thân request (cột request_bytes, v25). Cần ở
 	// đây vì hook request.complete tự đếm ngay trên đường phục vụ — không đợi janitor.
-	RequestBytes int64
-	StartedAt    int64
-	CompletedAt  int64
-	PurgeAfter   int64
-	CreatedAt    int64
+	RequestBytes      int64
+	StartedAt         int64
+	CompletedAt       int64
+	PurgeAfter        int64
+	CreatedAt         int64
+	UpstreamAttempted bool   `json:"upstream_attempted"`
+	UpstreamServed    bool   `json:"upstream_served"`
+	TokenSource       string `json:"token_source"`
+	TokenQuality      string `json:"token_quality"`
+	BillingStatus     string `json:"billing_status"`
+	FinalErrorCode    string `json:"final_error_code"`
 
 	// Display-only fields filled by AttachDisplayMeta (not DB columns).
 	//
@@ -160,6 +166,21 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 	return nil
 }
 
+// MarkUpstreamAttempted records the first point at which CPA has selected a
+// credential and is about to call upstream. This is intentionally separate
+// from outcome: an attempted request may later fail, be canceled, or have no
+// usage record at all.
+func (r *RequestLogsRepo) MarkUpstreamAttempted(requestID string) error {
+	if strings.TrimSpace(requestID) == "" {
+		return nil
+	}
+	_, err := r.db.sql.Exec(`UPDATE request_logs SET upstream_attempted = 1 WHERE request_id = ?`, requestID)
+	if err != nil {
+		return fmt.Errorf("mark upstream attempted: %w", err)
+	}
+	return nil
+}
+
 // UsageUpdate carries the accounting numbers of one model execution.
 type UsageUpdate struct {
 	RequestID           string
@@ -186,6 +207,10 @@ type UsageUpdate struct {
 	// bảng log phải đi vòng qua usage_records để lấy key + base_url — hàng nào
 	// chưa có usage là mất cả hai.
 	UpstreamAccount string
+	UpstreamServed  bool
+	TokenSource     string
+	TokenQuality    string
+	BillingStatus   string
 	// KHÔNG có trường lỗi ở đây, và đó là chủ đích.
 	//
 	// Lỗi của MỘT LƯỢT GỌI upstream thuộc request_attempts — bảng đó đã có
@@ -212,8 +237,8 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			key_package_id, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens, total_tokens, cost,
 			quota_charged, quota_refunded, ttft_ms, latency_ms, status, fallback_from,
-			upstream_account, created_at)
-		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			upstream_account, upstream_served, token_source, token_quality, billing_status, created_at)
+		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			-- request.complete có thể về TRƯỚC usage record cuối (hai hook đi trên
 			-- hai hàng đợi). Lúc đó AnyTokensServed chưa thấy token nào nên nó đánh
@@ -267,10 +292,11 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			-- lượt đã phục vụ thật. Kết quả cuối theo tiền/token, không theo câu
 			-- lỗi của lượt đầu. Chỉ đụng hàng đang failed/rejected — 'canceled' giữ
 			-- nguyên vì client tự ngắt là sự thật khác.
-			outcome = CASE WHEN request_logs.outcome IN ('failed','rejected')
+			outcome = CASE WHEN request_logs.outcome = 'failed'
+			                    AND request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN 'succeeded' ELSE request_logs.outcome END,
-			upstream_status = CASE WHEN request_logs.outcome IN ('failed','rejected')
+			upstream_status = CASE WHEN request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
 			                            AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			                       THEN NULL ELSE request_logs.upstream_status END,
 			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
@@ -345,14 +371,19 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			ttft_ms = COALESCE(request_logs.ttft_ms, excluded.ttft_ms),
 			latency_ms = COALESCE(excluded.latency_ms, request_logs.latency_ms),
 			status = COALESCE(excluded.status, request_logs.status),
-			fallback_from = COALESCE(excluded.fallback_from, request_logs.fallback_from)`,
+			fallback_from = COALESCE(excluded.fallback_from, request_logs.fallback_from),
+			upstream_served = MAX(request_logs.upstream_served, excluded.upstream_served),
+			token_source = CASE WHEN excluded.token_source = 'host' THEN 'host' ELSE COALESCE(request_logs.token_source, excluded.token_source) END,
+			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality),
+			billing_status = COALESCE(excluded.billing_status, request_logs.billing_status)`,
 		in.RequestID, nullIfEmpty(in.Provider), nullIfEmpty(in.ModelServed),
 		nullIfEmpty(in.Alias), nullIfEmpty(in.KeyPackageID),
 		in.InputTokens, in.OutputTokens, in.ReasoningTokens, in.CachedTokens,
 		in.CacheReadTokens, in.CacheCreationTokens, in.TotalTokens, in.Cost,
 		in.QuotaCharged, in.QuotaRefunded, nullIfZero(in.TTFTMs), nullIfZero(in.LatencyMs),
 		nullIfEmpty(in.Status), nullIfEmpty(in.FallbackFrom),
-		nullIfEmpty(in.UpstreamAccount), Now())
+		nullIfEmpty(in.UpstreamAccount), boolToInt(in.UpstreamServed), nullIfEmpty(in.TokenSource),
+		nullIfEmpty(in.TokenQuality), nullIfEmpty(in.BillingStatus), Now())
 	if errExec != nil {
 		return fmt.Errorf("attach usage to log: %w", errExec)
 	}
@@ -371,8 +402,14 @@ type FinalizeInput struct {
 	// lọc secret). KHÁC ErrorMessage: cột kia là câu HIỂN THỊ, do plugin viết và
 	// được phép đổi mỗi lần gán nhãn lại; cột này là BẰNG CHỨNG và không bao giờ
 	// được ghi lần thứ hai. Xem migrate v23 để biết vòng tròn nó cắt.
-	HostErrorMessage string
-	LatencyMs        int64
+	HostErrorMessage  string
+	LatencyMs         int64
+	UpstreamAttempted bool
+	UpstreamServed    bool
+	TokenSource       string
+	TokenQuality      string
+	BillingStatus     string
+	FinalErrorCode    string
 }
 
 // Finalize records the terminal outcome of one model execution. It runs for
@@ -385,8 +422,9 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 	now := Now()
 	_, errExec := r.db.sql.Exec(`
 		INSERT INTO request_logs (request_id, mode, outcome, upstream_status, error_type,
-			error_code, error_message, host_error_message, latency_ms, completed_at, created_at)
-		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		error_code, error_message, host_error_message, latency_ms, completed_at, created_at,
+		upstream_attempted, upstream_served, token_source, token_quality, billing_status, final_error_code)
+		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			outcome = excluded.outcome,
 			-- GHI ĐÈ, không COALESCE: Finalize là chủ duy nhất của error_* trên hàng
@@ -408,11 +446,19 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 			host_error_message = COALESCE(request_logs.host_error_message,
 			                              excluded.host_error_message),
 			latency_ms = COALESCE(excluded.latency_ms, request_logs.latency_ms),
-			completed_at = excluded.completed_at`,
+			completed_at = excluded.completed_at,
+			upstream_attempted = MAX(request_logs.upstream_attempted, excluded.upstream_attempted),
+			upstream_served = MAX(request_logs.upstream_served, excluded.upstream_served),
+			token_source = COALESCE(excluded.token_source, request_logs.token_source),
+			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality),
+			billing_status = COALESCE(excluded.billing_status, request_logs.billing_status),
+			final_error_code = COALESCE(excluded.final_error_code, request_logs.final_error_code)`,
 		in.RequestID, nullIfEmpty(in.Outcome), in.HTTPStatus, nullIfEmpty(in.ErrorType),
 		nullIfEmpty(in.ErrorCode), nullIfEmpty(in.ErrorMessage),
 		nullIfEmpty(in.HostErrorMessage), nullIfZero(in.LatencyMs),
-		now, now)
+		now, now, boolToInt(in.UpstreamAttempted), boolToInt(in.UpstreamServed),
+		nullIfEmpty(in.TokenSource), nullIfEmpty(in.TokenQuality), nullIfEmpty(in.BillingStatus),
+		nullIfEmpty(in.FinalErrorCode))
 	if errExec != nil {
 		return fmt.Errorf("finalize request log: %w", errExec)
 	}
@@ -813,7 +859,9 @@ const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	COALESCE(recovered_output_tokens,0),
 	COALESCE(client_ip,''), COALESCE(request_context,''), COALESCE(response_body,''),
 	COALESCE(request_bytes,0),
-	COALESCE(started_at,0), COALESCE(completed_at,0), COALESCE(purge_after,0), created_at`
+	COALESCE(started_at,0), COALESCE(completed_at,0), COALESCE(purge_after,0), created_at,
+	COALESCE(upstream_attempted,0), COALESCE(upstream_served,0), COALESCE(token_source,''),
+	COALESCE(token_quality,''), COALESCE(billing_status,''), COALESCE(final_error_code,'')`
 
 func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 	var l RequestLog
@@ -828,7 +876,9 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 		&l.Alias, &l.FallbackFrom, &l.UpstreamAccount,
 		&l.RecoveredOutputTokens,
 		&l.ClientIP, &l.RequestExcerpt, &l.ResponseExcerpt, &l.RequestBytes,
-		&l.StartedAt, &l.CompletedAt, &l.PurgeAfter, &l.CreatedAt); errScan != nil {
+		&l.StartedAt, &l.CompletedAt, &l.PurgeAfter, &l.CreatedAt,
+		&l.UpstreamAttempted, &l.UpstreamServed, &l.TokenSource, &l.TokenQuality,
+		&l.BillingStatus, &l.FinalErrorCode); errScan != nil {
 		return RequestLog{}, errScan
 	}
 	l.Stream = stream == 1

@@ -294,8 +294,8 @@ func TestRelabelRecentIsTwoWayAndStable(t *testing.T) {
 		}
 		return outcome, code
 	}
-	if oc, code := read("req-upgrade"); oc != "succeeded" || code == CodeClientCanceled {
-		t.Errorf("req-upgrade → %q/%q, muốn succeeded và bỏ nhãn client_canceled", oc, code)
+	if oc, code := read("req-upgrade"); oc != "canceled" || code != CodeClientCanceledAfterServe {
+		t.Errorf("req-upgrade → %q/%q, muốn canceled_after_serve", oc, code)
 	}
 	if oc, code := read("req-keep"); oc != "canceled" || code != CodeClientCanceled {
 		t.Errorf("req-keep → %q/%q — hàng ngắt thật không token PHẢI giữ nguyên", oc, code)

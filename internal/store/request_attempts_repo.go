@@ -47,6 +47,7 @@ type RequestAttempt struct {
 	IsFinal             bool   `json:"is_final"`
 	ClaimedAt           int64  `json:"claimed_at"`
 	CreatedAt           int64  `json:"created_at"`
+	UpstreamServed      bool   `json:"upstream_served"`
 
 	// Display-only fields filled by AttachCredentialMeta (not DB columns): the
 	// attempt modal names a credential by api-key tail + endpoint, never by the
@@ -264,6 +265,7 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 				model = COALESCE(NULLIF(?, ''), model),
 				http_status = ?, outcome = ?, error_code = ?, error_type = ?,
 				error_message = ?, upstream_body_excerpt = ?,
+				upstream_served = CASE WHEN ? > 0 OR ? <> '' THEN 1 ELSE upstream_served END,
 				input_tokens = ?, output_tokens = ?, reasoning_tokens = ?,
 				cached_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?,
 				total_tokens = ?, cost = ?,
@@ -273,7 +275,7 @@ func (r *RequestAttemptsRepo) Claim(keyID, upstreamAccount string, usage Attempt
 			usage.Provider, usage.Model,
 			usage.HTTPStatus, nullIfEmpty(usage.Outcome), nullIfEmpty(usage.ErrorCode),
 			nullIfEmpty(usage.ErrorType), nullIfEmpty(usage.ErrorMessage),
-			nullIfEmpty(usage.UpstreamBodyExcerpt),
+			nullIfEmpty(usage.UpstreamBodyExcerpt), usage.TotalTokens, usage.UpstreamBodyExcerpt,
 			usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens,
 			usage.CachedTokens, usage.CacheReadTokens, usage.CacheCreationTokens,
 			usage.TotalTokens, usage.Cost,
@@ -402,7 +404,7 @@ const requestAttemptColumns = `id, COALESCE(request_id,''), attempt_no, COALESCE
 	COALESCE(error_code,''), COALESCE(error_type,''), COALESCE(error_message,''),
 	COALESCE(upstream_body_excerpt,''), input_tokens, output_tokens, reasoning_tokens,
 	cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost,
-	is_final, COALESCE(claimed_at,0), created_at`
+	is_final, COALESCE(claimed_at,0), created_at, COALESCE(upstream_served,0)`
 
 func scanRequestAttempt(row interface{ Scan(...any) error }) (RequestAttempt, error) {
 	var a RequestAttempt
@@ -412,7 +414,7 @@ func scanRequestAttempt(row interface{ Scan(...any) error }) (RequestAttempt, er
 		&a.DurationMs, &a.HTTPStatus, &a.Outcome, &a.ErrorCode, &a.ErrorType,
 		&a.ErrorMessage, &a.UpstreamBodyExcerpt, &a.InputTokens, &a.OutputTokens,
 		&a.ReasoningTokens, &a.CachedTokens, &a.CacheReadTokens, &a.CacheCreationTokens,
-		&a.TotalTokens, &a.Cost, &isFinal, &a.ClaimedAt, &a.CreatedAt); errScan != nil {
+		&a.TotalTokens, &a.Cost, &isFinal, &a.ClaimedAt, &a.CreatedAt, &a.UpstreamServed); errScan != nil {
 		return RequestAttempt{}, errScan
 	}
 	a.IsFinal = isFinal == 1

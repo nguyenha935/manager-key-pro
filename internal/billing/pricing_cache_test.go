@@ -18,6 +18,7 @@ func TestComputeCostCacheConventionByNumbers(t *testing.T) {
 	// cộng thêm giá cache. Đúng hình dạng claude/genspark gây thu hai lần.
 	var gop UsageRecord
 	gop.Provider = "claude"
+	gop.Semantics = string(SemanticsCacheSubset)
 	gop.Detail.InputTokens = 100000 // đã gồm 90.000 cache
 	gop.Detail.OutputTokens = 500
 	gop.Detail.CacheReadTokens = 90000
@@ -30,6 +31,7 @@ func TestComputeCostCacheConventionByNumbers(t *testing.T) {
 	// Đúng hình dạng 19 hàng claude cũ (id 3000–8000).
 	var roi UsageRecord
 	roi.Provider = "claude"
+	roi.Semantics = string(SemanticsCacheSeparate)
 	roi.Detail.InputTokens = 2
 	roi.Detail.OutputTokens = 685
 	roi.Detail.CacheCreationTokens = 561602
@@ -42,6 +44,7 @@ func TestComputeCostCacheConventionByNumbers(t *testing.T) {
 	// phụ thuộc tên nhà cung cấp.
 	var oai UsageRecord
 	oai.Provider = "openai-compatible-genspark"
+	oai.Semantics = string(SemanticsCacheSubset)
 	oai.Detail.InputTokens = 121477
 	oai.Detail.OutputTokens = 978
 	oai.Detail.CacheReadTokens = 119838
@@ -52,6 +55,7 @@ func TestComputeCostCacheConventionByNumbers(t *testing.T) {
 	// Ca D — không có cache: reasoning vẫn được tính, và không nhánh nào đổi.
 	var noCache UsageRecord
 	noCache.Provider = "claude"
+	noCache.Semantics = string(SemanticsUnclassified)
 	noCache.Detail.InputTokens = 1000
 	noCache.Detail.OutputTokens = 200
 	noCache.Detail.ReasoningTokens = 50
