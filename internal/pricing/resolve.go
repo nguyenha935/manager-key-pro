@@ -57,7 +57,7 @@ func validRate(r Rate) bool {
 			return false
 		}
 	}
-	return r.InputPerMtok > 0 && r.OutputPerMtok > 0 && r.HoldMultiplier >= 1 && r.HoldMultiplier <= 1000
+	return (r.InputPerMtok > 0 || r.OutputPerMtok > 0) && r.HoldMultiplier >= 1 && r.HoldMultiplier <= 1000
 }
 
 // resolveBaseRow builds a resolved rate from one synced base row. A nil input

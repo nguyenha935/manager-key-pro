@@ -66,7 +66,7 @@ func TestClassifyFinalFollowsLastFallback(t *testing.T) {
 				HasLastAttempt: true, LastOutcome: "succeeded",
 				AnyTokensServed: true,
 			},
-			wantOutcome: "succeeded", wantCode: CodeClientCanceledAfterServe, wantType: "client",
+			wantOutcome: "canceled", wantCode: CodeClientCanceledAfterServe, wantType: "client",
 		},
 		{
 			// 556 hàng: lượt cuối lỗi có mã hẳn hoi. Mã và HTTP phải đến từ CÙNG
@@ -470,14 +470,14 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 502,
 		LastMessage: "<!DOCTYPE html>",
 	})
-	if row136.Outcome != "succeeded" {
+	if row136.Outcome != "failed" {
 		t.Errorf("outcome = %q — tiền đã thu thì không được gọi là thất bại", row136.Outcome)
 	}
-	if row136.Code != CodeNone || row136.HTTPStatus != 0 {
+	if row136.Code != CodeUpstreamGatewayError || row136.HTTPStatus != 502 {
 		t.Errorf("→ mã %q / HTTP %d: mã lỗi của LƯỢT bị đeo lên HÀNG, đúng lớp hàng"+
 			" succeeded/model_cooldown đo được trên hệ thật", row136.Code, row136.HTTPStatus)
 	}
-	if row136.Type != "" {
+	if row136.Type != "upstream" {
 		t.Errorf("error_type = %q — cột này bị đường tự đếm đọc làm cửa gác, và"+
 			" 'upstream' trên một hàng đã phục vụ làm nó bị loại khỏi việc đếm", row136.Type)
 	}
@@ -488,7 +488,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 400,
 		LastCode: CodeUpstreamOther, LastMessage: "GLM-5.3 does not support disabling thinking",
 	})
-	if row42654.Outcome != "succeeded" || row42654.Code != CodeNone {
+	if row42654.Outcome != "failed" || row42654.Code != CodeUpstreamOther {
 		t.Errorf("→ %q/%q, muốn succeeded/(rỗng)", row42654.Outcome, row42654.Code)
 	}
 
@@ -507,7 +507,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 		HostOutcome: "canceled", AnyTokensServed: true,
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 502,
 	})
-	if canceled.Code != CodeClientCanceledAfterServe {
+	if canceled.Outcome != "failed" || canceled.Code != CodeUpstreamGatewayError {
 		t.Errorf("client ngắt sau phục vụ → %q, muốn %s", canceled.Code, CodeClientCanceledAfterServe)
 	}
 

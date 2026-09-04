@@ -87,8 +87,7 @@ func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
 	cacheWrite := float64(rec.Detail.CacheCreationTokens)
 
 	micro := output*price.OutputPerMtok + reasoning*price.ReasoningPerMtok
-	if cacheSeparateFromInput(rec.Detail.InputTokens,
-		rec.Detail.CacheReadTokens, rec.Detail.CacheCreationTokens) {
+	if rec.Semantics == string(SemanticsCacheSeparate) {
 		// input là phần TƯƠI, cache nằm ngoài: ba khoản cộng lại.
 		micro += input*price.InputPerMtok +
 			cacheRead*price.CacheReadPerMtok +
@@ -101,6 +100,10 @@ func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
 	return int64(micro * multiplier / 1_000_000)
 }
 
+// cacheSeparateFromInput is retained only for backwards-compatible tests and
+// migration tooling. Production cost calculation no longer calls it: without
+// explicit CPA semantics, cache is treated as unclassified/subset.
+//
 // cacheSeparateFromInput nói phần cache có nằm NGOÀI input_tokens hay không.
 //
 // Bản trước quyết định bằng TÊN nhà cung cấp (`provider == "anthropic"` hoặc

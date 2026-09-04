@@ -232,7 +232,7 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 	hold, errHold := billing.PlaceHold(app.db, req.RequestID, key.ID, req.Model)
 	if errHold != nil {
 		log.Printf("[mkp] place hold: %v", errHold)
-		_ = app.db.RequestLogs().Finalize(store.FinalizeInput{RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: 503, ErrorType: "accounting", ErrorCode: "accounting_unavailable", ErrorMessage: "unable to reserve quota"})
+		_ = app.db.RequestLogs().Finalize(store.FinalizeInput{RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: 503, ErrorType: "accounting", ErrorCode: "accounting_unavailable", ErrorMessage: "unable to reserve quota", UpstreamAttempted: false, UpstreamServed: false, TokenSource: "none", TokenQuality: "missing", BillingStatus: "not_applicable", FinalErrorCode: "accounting_unavailable"})
 		return okEnvelopeJSON(terminateJSON(503, "accounting_unavailable", "unable to reserve quota", 0))
 	}
 	if hold.Denied {
@@ -243,6 +243,8 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
 			RequestID: req.RequestID, Outcome: "rejected", HTTPStatus: status,
 			ErrorType: "quota", ErrorCode: hold.Code, ErrorMessage: hold.Message,
+			UpstreamAttempted: false, UpstreamServed: false,
+			BillingStatus: "not_applicable", FinalErrorCode: hold.Code,
 		}); errFinal != nil {
 			log.Printf("[mkp] finalize denied request: %v", errFinal)
 		}
@@ -358,6 +360,12 @@ func handleInterceptAfter(payload []byte) ([]byte, error) {
 		// Not one of our keys, or the header is gone: nothing to attribute.
 		return okEnvelopeJSON(`{}`)
 	}
+	// intercept_after is the definitive admission boundary for upstream: once
+	// this hook runs CPA has selected a credential and will invoke it. Keep this
+	// evidence even when usage is missing or the client cancels.
+	if errMark := app.db.RequestLogs().MarkUpstreamAttempted(req.RequestID); errMark != nil {
+		log.Printf("[mkp] mark upstream attempt: %v", errMark)
+	}
 
 	if _, errRegister := app.db.RequestAttempts().Register(store.RegisterAttemptInput{
 		RequestID: req.RequestID,
@@ -431,6 +439,12 @@ func handleUsage(payload []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(payload, &rec); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
 	}
+	normalized, errNormalize := billing.NormalizeAndValidateUsage(rec)
+	if errNormalize != nil {
+		log.Printf("[mkp] usage rejected by validation: %v", errNormalize)
+		return okEnvelopeJSON(`{}`)
+	}
+	rec = normalized.Record
 
 	result, errCharge := billing.Charge(app.db, rec)
 	if errCharge != nil {
@@ -487,6 +501,15 @@ func handleUsage(payload []byte) ([]byte, error) {
 			// 5/595 hàng, nên bảng log phải suy ra key và base_url qua usage_records
 			// — hàng nào chưa có usage là trống cả hai cột.
 			UpstreamAccount: rec.AuthID,
+			UpstreamServed:  normalized.Served,
+			TokenSource:     normalized.TokenSource,
+			TokenQuality:    string(normalized.Quality),
+			BillingStatus: func() string {
+				if result.Billed {
+					return "charged"
+				}
+				return "unverified"
+			}(),
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
@@ -596,11 +619,15 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// Vòng gán nhãn của janitor sẽ sửa lại sau 5 phút, nhưng đó lại đúng cái độ trễ
 	// mà bản này ra đời để bỏ.
 	recoverInputTokens(req.RequestID)
+	// Recovery may have produced usable token evidence synchronously. Re-read
+	// the request after recovery so final classification never reports a false
+	// zero-token result merely because usage.handle is asynchronous.
 	if !ev.AnyTokensServed {
 		if logRow, errLog := app.db.RequestLogs().ByRequestID(req.RequestID); errLog == nil {
 			if logRow.RecoveredInputTokens > 0 || logRow.OutputTokens > 0 ||
 				logRow.InputTokens > 0 {
 				ev.AnyTokensServed = true
+				ev.ResponseHasContent = false
 			} else {
 				ev.ResponseHasContent = logging.ResponseHasRealContent(logRow.ResponseExcerpt)
 			}
@@ -621,7 +648,37 @@ func handleComplete(payload []byte) ([]byte, error) {
 		// nào sinh token"…). Vòng gán nhãn ghi đè cột đó mỗi lần chạy, rồi lần sau
 		// đọc lại chính nó làm bằng chứng — đúng vòng tròn mà v23 cắt. Cột này giữ
 		// nguyên văn req.Error nên bằng chứng không bao giờ bị kết luận xoá.
-		HostErrorMessage: logging.RedactSecrets(logging.ErrorSummary(req.Error)),
+		HostErrorMessage:  logging.RedactSecrets(logging.ErrorSummary(req.Error)),
+		UpstreamAttempted: ev.HasLastAttempt,
+		UpstreamServed:    ev.AnyTokensServed || ev.ResponseHasContent,
+		TokenSource: func() string {
+			if ev.AnyTokensServed {
+				return "provider"
+			}
+			if ev.ResponseHasContent {
+				return "response_body"
+			}
+			return "none"
+		}(),
+		TokenQuality: func() string {
+			if ev.AnyTokensServed {
+				return "verified"
+			}
+			if ev.ResponseHasContent {
+				return "recovered"
+			}
+			return "missing"
+		}(),
+		BillingStatus: func() string {
+			if !ev.HasLastAttempt {
+				return "released"
+			}
+			if ev.AnyTokensServed || ev.ResponseHasContent {
+				return "charged"
+			}
+			return "unverified"
+		}(),
+		FinalErrorCode: verdict.Code,
 	}
 	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
@@ -641,8 +698,23 @@ func handleComplete(payload []byte) ([]byte, error) {
 	//
 	// 'succeeded' cũng không hoàn, vì complete có thể tới TRƯỚC usage.handle.
 	switch req.Outcome {
-	case "failed", "rejected":
+	case "rejected":
 		billing.Release(app.db, req.RequestID)
+	case "failed":
+		// An attempted request may have consumed upstream tokens even when the
+		// final status is an error. Release immediately only when there is no
+		// attempt, or when the attempt has no served/content evidence. Otherwise
+		// keep the hold for Charge/late recovery to settle.
+		if !ev.HasLastAttempt || (!ev.AnyTokensServed && !ev.ResponseHasContent) {
+			billing.Release(app.db, req.RequestID)
+		}
+	case "canceled":
+		// A cancel before CPA selected any credential never reached upstream;
+		// release its admission hold immediately. A cancel after intercept_after
+		// keeps the hold until usage/settlement arrives.
+		if !ev.HasLastAttempt {
+			billing.Release(app.db, req.RequestID)
+		}
 	}
 	return okEnvelopeJSON(`{}`)
 }

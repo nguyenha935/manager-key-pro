@@ -1857,6 +1857,80 @@ const keyPageState = {
     checks.push('modal phân biệt số đọc lại từ thân với số plugin tự đếm');
   }
 
+
+  /* Bảng "Credential CPA đang có": cột Thành công / Lỗi phải đọc số BỀN từ
+   * request_logs, không phải số trong RAM của host.
+   *
+   * Host khai Success/Failed là `json:"-"` (sdk/cliproxy/auth/types.go) nên chúng
+   * chỉ nằm trong bộ nhớ và về 0 mỗi lần restart CPA. Đo sau lần restart
+   * 2026-09-04 02:47: 16/18 credential hiện "0 / 0" dù đã phục vụ hàng nghìn
+   * lượt — số có thật mà đọc như chưa từng chạy. Fixture dưới tái hiện đúng đó. */
+  {
+    const savedCred = global.fetch;
+    const AUTHS = [
+      // vừa restart: host chưa đếm được gì, log có 2.186/163
+      {id: 'openai-compatibility:gorouter:898e3be59042', provider: 'gorouter', status: 'active',
+       account_type: '', tail: '7C', base_url: 'https://gorouter.app/v1',
+       success: 0, failed: 0, log_success: 2186, log_failed: 163},
+      // host đã đếm được trong phiên đang chạy: cả hai con số đều phải hiện
+      {id: 'openai-compatibility:nexusmmo:4866f3e859f0', provider: 'nexusmmo', status: 'active',
+       account_type: '', tail: 'AA', base_url: 'https://api.nexusmmo.store/v1',
+       success: 546, failed: 0, log_success: 1876, log_failed: 0},
+    ];
+    global.fetch = (url) => {
+      const p = String(url);
+      const body = p.includes('/pricing/effective')
+          ? {rows: [], served_count: 0, host_reachable: true, unpriced_count: 0}
+        : p.includes('/pricing/multipliers') ? {multipliers: []}
+        : p.includes('/cpa/auths') ? {auths: AUTHS, providers: []}
+        : p.includes('/fx') ? {rate: 26000}
+        : {};
+      return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+    };
+    try {
+      const html = await renderPricing();
+      const heading = html.indexOf('>Request / Attempt thành công · lỗi</th>');
+      if (heading < 0) throw new Error('mất bảng Credential CPA');
+      const block = html.slice(Math.max(0, html.lastIndexOf('<table>', heading)), html.indexOf('</table>', heading));
+      if (!block.includes('Request / Attempt thành công · lỗi')) throw new Error('tiêu đề cột chưa viết đủ chữ');
+      if (block.includes('>Thành / Lỗi<')) throw new Error('tiêu đề viết tắt vẫn còn');
+      // Credential vừa restart: phải hiện số từ log, không phải 0 của host.
+      if (!block.includes('2.186 / ')) {
+        throw new Error('không dùng số bền từ log: ' + block.slice(0, 400));
+      }
+      if (!block.includes('163')) throw new Error('mất số lỗi từ log');
+      // Số của phiên host chỉ hiện khi khác 0, và phải tự khai là số phiên.
+      if (!block.includes('phiên này: 546 / 0')) {
+        throw new Error('mất dòng phụ số phiên của host');
+      }
+      const sessionLines = (block.match(/phiên này:/g) || []).length;
+      if (sessionLines !== 1) {
+        throw new Error('dòng phụ in ' + sessionLines + ' lần, phải đúng 1 (credential không có số phiên thì im)');
+      }
+      checks.push('bảng giá: Thành công / Lỗi đọc log bền, số phiên host là dòng phụ');
+    } finally { global.fetch = savedCred; }
+  }
+
+  /* Tiêu đề bảng phải là chữ đủ nghĩa. Khoá hồi quy cho đúng những chỗ đã sửa:
+   * "Khi", "NCC", "Req", "In/Out", "Latency", "Quota", "Kênh", "Mã GT", "Ai",
+   * "Tầng sâu nhất", "Thành / Lỗi" — chữ cắt cụt buộc người đọc phải đoán cột
+   * đang nói về cái gì. */
+  {
+    const pageHTML = PAGE_MARKUP || '';
+    // Chỉ cấm các nhãn cũ chắc chắn là viết tắt/không đủ nghĩa. Các từ như
+    // “Tỷ lệ” hoặc “Loại” có thể là tiêu đề hợp lệ ở những bảng khác.
+    const banned = ['Khi', 'NCC', 'Req', 'In/Out', 'In / Out', 'Latency', 'Quota',
+                    'Mã GT', 'Ai', 'Tầng sâu nhất', 'Thành / Lỗi', 'Gần nhất', 'Tạo lúc'];
+    const heads = pageHTML.match(/<th[^>]*>[^<]+<\/th>/g) || [];
+    const bad = [];
+    for (const head of heads) {
+      const text = head.replace(/<th[^>]*>/, '').replace('</th>', '').trim();
+      if (banned.includes(text)) bad.push(text);
+    }
+    if (bad.length) throw new Error('tiêu đề còn cắt cụt: ' + bad.join(', '));
+    checks.push('mọi tiêu đề bảng viết đủ chữ, không cắt cụt (' + heads.length + ' tiêu đề)');
+  }
+
   console.log(checks.join('\n'));
   console.log('\nOK: ' + checks.length + ' checks');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

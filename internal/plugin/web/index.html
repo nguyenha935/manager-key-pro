@@ -1266,14 +1266,14 @@ function uaBody(a){
       + '<div style="flex:2;min-width:320px">'
         + '<div class="panel-title">'+esc(a.group_label)+' dùng nhiều nhất</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-          + '<thead><tr><th>#</th><th>'+esc(a.group_label)+'</th><th style="text-align:right">'+esc(metricTotalLabel(a.metric))+'</th><th></th><th style="text-align:right">% tổng</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
+          + '<thead><tr><th>#</th><th>'+esc(a.group_label)+'</th><th style="text-align:right">'+esc(metricTotalLabel(a.metric))+'</th><th></th><th style="text-align:right">% tổng</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gọi gần nhất</th></tr></thead>'
           + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">'+esc(uaEmptyText(a))+'</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
       + '<div style="flex:1;min-width:220px">'
         + '<div class="panel-title">Nhà cung cấp — 5 phút gần nhất</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-          + '<thead><tr><th>NCC</th><th style="text-align:right">Req</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gần nhất</th></tr></thead>'
+          + '<thead><tr><th>Nhà cung cấp</th><th style="text-align:right">Request</th><th style="text-align:right">Lỗi</th><th style="text-align:right">Gọi gần nhất</th></tr></thead>'
           + '<tbody>'+(provRows || '<tr><td colspan="4" class="tbl-empty">Chưa có request nào trong 5 phút qua.</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
@@ -1290,9 +1290,9 @@ function recentRequestsPanel(){
       + '<div class="rr-wrap"><table>'
       + '<thead><tr><th style="width:26px"></th><th style="white-space:nowrap">Model</th>'
       + '<th style="white-space:nowrap">Kết quả</th>'
-      + '<th style="white-space:nowrap;text-align:right">In/Out</th>'
+      + '<th style="white-space:nowrap;text-align:right">Token vào / ra</th>'
       + '<th style="white-space:nowrap;text-align:right">Chi phí</th>'
-      + '<th style="white-space:nowrap;text-align:right">Khi</th></tr></thead>'
+      + '<th style="white-space:nowrap;text-align:right">Thời điểm</th></tr></thead>'
       + '<tbody id="rr-tbody"><tr><td colspan="6" class="tbl-empty">Đang tải…</td></tr></tbody>'
       + '</table></div>'
     + '</div>'
@@ -2159,7 +2159,7 @@ async function renderUsers(){
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Username</th><th>Kênh</th><th>Trạng thái</th><th>Số dư</th><th>Mã GT</th><th>Tạo lúc</th><th></th></tr></thead>'
+    + '<thead><tr><th>Username</th><th>Nguồn</th><th>Trạng thái</th><th>Số dư</th><th>Mã giới thiệu</th><th>Ngày tạo</th><th></th></tr></thead>'
     + '<tbody>'+(rows || '<tr><td colspan="7" class="tbl-empty">Không có user khớp bộ lọc.</td></tr>')+'</tbody>'
     + '</table></div></div>'
   + '</div>';
@@ -2212,7 +2212,7 @@ async function showLedger(id, name){
     showModal(modalHead('Sổ cái: '+name)
     + '<div class="modal-body">'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-      + '<thead><tr><th>Thời gian</th><th>Lý do</th><th>Biến động</th><th>Số dư</th><th>Kênh</th></tr></thead>'
+      + '<thead><tr><th>Thời gian</th><th>Lý do</th><th>Biến động</th><th>Số dư</th><th>Nguồn</th></tr></thead>'
       + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Chưa có giao dịch</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>', true);
@@ -2405,7 +2405,7 @@ async function renderPackages(){
     + '<div class="page-tools"><button class="btn btn-primary" onclick="showPackageForm()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Tạo gói</button></div>'
     + '<div class="section"><div class="section-head"><span class="eyebrow">Catalog</span><h3 class="section-title" style="font-size:18px">Gói đang bán</h3></div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Gói</th><th>Quota</th><th>Thời hạn</th><th>Giá</th><th></th></tr></thead>'
+    + '<thead><tr><th>Gói</th><th>Hạn mức</th><th>Thời hạn</th><th>Giá</th><th></th></tr></thead>'
     + '<tbody>'+(pkgRows || '<tr><td colspan="5" class="tbl-empty">Chưa có gói nào — tạo gói đầu tiên để mở portal bán hàng.</td></tr>')+'</tbody>'
     + '</table></div></div></div>'
     + '<div class="section"><div class="section-head"><span class="eyebrow">Giao dịch</span><h3 class="section-title" style="font-size:18px">Đơn hàng gần đây</h3></div>'
@@ -2632,14 +2632,15 @@ async function renderPricing(){
         ? '<span class="badge badge-success"><i class="badge-dot"></i>sẵn sàng</span>'
         : '<span class="badge badge-warn">'+esc(a.status||'?')+'</span>')+'</td>'
     + '<td class="num" style="font-size:11.5px">'
-      + fmtInt(a.success)+' / <span style="color:'+(a.failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.failed)+'</span></td>'
+      + fmtInt(a.log_success||0)+' / <span style="color:'+(a.log_failed?'var(--viz-failure)':'inherit')+'">'+fmtInt(a.log_failed||0)+'</span>'
+      + ((a.success || a.failed) ? '<div class="muted" style="font-size:10px">phiên này: '+fmtInt(a.success||0)+' / '+fmtInt(a.failed||0)+'</div>' : '')+'</td>'
   + '</tr>';
   }).join('');
 
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá</h2>'
       + '<p class="page-desc">Giá một request = <strong>giá hiệu lực của model</strong> × hệ số nhà cung cấp × hệ số credential × hệ số key của user. '
-      + 'Giá hiệu lực lấy theo thứ tự: admin tự đặt → nguồn sync → mặc định của plugin → chưa có giá (tính 0). '
+      + 'Giá hiệu lực lấy theo thứ tự: admin tự đặt → nguồn sync → mặc định của plugin → chưa có giá (request bị chặn trước upstream). '
       + 'Mọi số tiền trên trang này là <strong>USD cho 1 triệu token</strong>.</p></div>'
 
     /* ---- Khối 1: giá hiệu lực ---- */
@@ -2662,7 +2663,7 @@ async function renderPricing(){
         + '</div>'
       + '</div>'
       + (eff.unpriced_count
-          ? '<p class="note" style="color:var(--viz-failure)"><b>'+fmtInt(eff.unpriced_count)+' model chưa có giá</b> — request dùng chúng đang được tính 0. '
+          ? '<p class="note" style="color:var(--viz-failure)"><b>'+fmtInt(eff.unpriced_count)+' model chưa có giá</b> — request dùng chúng bị chặn trước khi gọi upstream. '
             + '<button class="btn btn-ghost btn-sm" onclick="priceToggleUnpriced()">'
             + (priceBrowse.onlyUnpriced ? 'Xem lại tất cả' : 'Chỉ xem các model đó')+'</button></p>'
           : '<p class="note">Mọi model host phục vụ đều đã có giá.</p>')
@@ -2714,7 +2715,7 @@ async function renderPricing(){
         + '<div class="head-tools"><button class="btn btn-secondary btn-sm" onclick="syncCPAAuths()">↻ Quét lại CPA</button></div>'
       + '</div>'
       + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>API key · Tài khoản</th><th>Endpoint · Nhà cung cấp</th><th>Trạng thái</th><th class="num">Thành / Lỗi</th></tr></thead>'
+        + '<thead><tr><th>API key · Tài khoản</th><th>Endpoint · Nhà cung cấp</th><th>Trạng thái</th><th class="num" title="Đếm từ log bền và số phiên CPA">Request / Attempt thành công · lỗi</th></tr></thead>'
         + '<tbody>'+(authRows || '<tr><td colspan="4" class="tbl-empty">Không đọc được credential nào từ CPA.</td></tr>')+'</tbody>'
       + '</table></div></div>'
     + '</div>'
@@ -2821,7 +2822,7 @@ function editPrice(row){
     ? ('Hiện tại model này tính <b>' + (row.input_per_mtok ? (row.input_per_mtok/1e6).toLocaleString('vi-VN') : 0)
        + ' $ / 1M token vào</b> và <b>' + (row.output_per_mtok ? (row.output_per_mtok/1e6).toLocaleString('vi-VN') : 0)
        + ' $ / 1M token ra</b>, giá lấy từ: ' + (row.admin_set ? 'giá admin tự đặt'
-         : row.origin === 'unpriced' ? 'KHÔNG CÓ giá nào — mọi request model này đang bị tính 0'
+         : row.origin === 'unpriced' ? 'KHÔNG CÓ giá nào — request model này bị chặn trước khi gọi upstream'
          : row.origin === 'default' ? 'giá mặc định của plugin'
          : String(row.origin || '').indexOf('base:') === 0 ? 'nguồn sync ' + esc(String(row.origin).slice(5))
          : esc(String(row.origin || '?'))) + '.')
@@ -3415,7 +3416,7 @@ function logTableHead(opts){
   opts = opts || {};
   return '<thead><tr><th>Thời gian</th>'
     + (opts.hideKey ? '' : '<th>Key</th>')
-    + '<th>Model</th><th class="num">In / Out</th><th class="num">Chi phí</th>'
+    + '<th>Model</th><th class="num">Token vào / ra</th><th class="num">Chi phí</th>'
     + '<th>Credential</th><th>Kết quả</th><th class="col-act"></th></tr></thead>';
 }
 function logColCount(opts){
@@ -3672,8 +3673,8 @@ async function logDetailFull(requestID, logID){
       + '</div>'
       + '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Chuỗi attempt ('+fmtInt(attempts.length)+(d.attempts_are_partial?' — có thể thiếu: vài đường retry không qua intercept':'')+')</div>'
         + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-        + '<thead><tr><th>#</th><th></th><th>Credential</th><th>Model</th><th class="num">In / Out</th>'
-        + '<th class="num">Chi phí</th><th class="num">Latency</th><th>Kết quả</th><th>Mã lỗi</th></tr></thead>'
+        + '<thead><tr><th>#</th><th></th><th>Credential</th><th>Model</th><th class="num">Token vào / ra</th>'
+        + '<th class="num">Chi phí</th><th class="num">Độ trễ</th><th>Kết quả</th><th>Mã lỗi</th></tr></thead>'
         + '<tbody>'+(attRows || '<tr><td colspan="'+attemptCols+'" class="tbl-empty">Không ghi nhận attempt nào.</td></tr>')+'</tbody>'
         + '</table></div></div>'
       + '</div>'
@@ -3718,7 +3719,7 @@ async function sysAudit(){
     + '<td class="mono muted" style="font-size:11px">'+esc(a.detail||'')+'</td>'
   + '</tr>').join('');
   return '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Thời gian</th><th>Ai</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>'
+    + '<thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>'
     + '<tbody>'+(rows || '<tr><td colspan="5" class="tbl-empty">Audit trống.</td></tr>')+'</tbody>'
     + '</table></div></div>';
 }
@@ -3741,7 +3742,7 @@ async function sysReferral(){
       + '</div>'
     + '</div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
-    + '<thead><tr><th>Người nhận</th><th>Số lượt thưởng</th><th>Tầng sâu nhất</th><th>Tổng thưởng</th></tr></thead>'
+    + '<thead><tr><th>Người nhận</th><th>Số lượt thưởng</th><th>Tầng giới thiệu sâu nhất</th><th>Tổng thưởng</th></tr></thead>'
     + '<tbody>'+(rows || '<tr><td colspan="4" class="tbl-empty">Chưa có thưởng nào.</td></tr>')+'</tbody>'
     + '</table></div></div>'
   + '</div>';

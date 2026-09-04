@@ -266,7 +266,7 @@ func ensureCatalogFresh() {
 func mgmtCPAAuths() ([]byte, error) {
 	// Đường ĐỌC tự làm tươi: nút "Quét lại CPA" còn đó để ép ngay, nhưng nó
 	// không còn là đường DUY NHẤT để danh sách đúng.
-	ensureCatalogFresh()
+	// Read-only path: use the current catalog snapshot; refresh is explicit.
 
 	type authView struct {
 		ID          string   `json:"id"`

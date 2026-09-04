@@ -201,12 +201,19 @@ func ClassifyFinal(ev FinalEvidence) FinalVerdict {
 // từng lỗi hoặc client đã ngắt, vì đó là thông tin thật — nhưng nhãn không được
 // làm admin tưởng mất tiền.
 func servedVerdict(ev FinalEvidence, host string) FinalVerdict {
+	// Có token không xoá được lỗi upstream. Một stream có thể đã trả một phần
+	// rồi mới nhận 5xx/EOF; request vẫn failed, còn token đã có bằng chứng vẫn
+	// được charge ở tầng attempt.
+	if hasUpstreamFault(ev) {
+		code, msg, status := resolveFailureCode(ev, "failed")
+		return FinalVerdict{Outcome: "failed", Code: code, Type: errorTypeForCode(code), Message: msg, HTTPStatus: status}
+	}
 	switch {
 	case host == "canceled":
 		// Client đóng kết nối SAU KHI upstream đã trả kết quả: token đã sinh, tiền
 		// đã thu. Đây là hành vi bình thường của client stream.
 		return FinalVerdict{
-			Outcome: "succeeded",
+			Outcome: "canceled",
 			Code:    CodeClientCanceledAfterServe,
 			Type:    "client",
 			Message: "",

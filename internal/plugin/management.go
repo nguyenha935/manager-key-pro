@@ -752,7 +752,7 @@ func dropDefaultIssueGroup(db *store.DB, keyID string) error {
 }
 
 func mgmtDeleteKey(id string) ([]byte, error) {
-	if errDel := app.db.Keys().Delete(id); errDel != nil {
+	if errDel := app.db.Keys().DeleteWithOrderHistory(id); errDel != nil {
 		if store.IsNotFound(errDel) {
 			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "key not found"})
 		}

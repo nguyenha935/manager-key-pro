@@ -75,6 +75,10 @@ type UsageRecord struct {
 		CacheCreationTokens int64 `json:"CacheCreationTokens"`
 		TotalTokens         int64 `json:"TotalTokens"`
 	} `json:"Detail"`
+	// Semantics is supplied by CPA when it knows whether cache/reasoning counts
+	// are independent. Empty is deliberately unclassified; billing must not
+	// infer semantics from provider names or relative magnitudes.
+	Semantics string `json:"Semantics"`
 }
 
 // ChargeResult reports what one usage record cost and where it was booked.
