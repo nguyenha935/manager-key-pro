@@ -41,6 +41,25 @@ static const cliproxy_host_api* stored_host;
 static void store_host_api(const cliproxy_host_api* host) {
 	stored_host = host;
 }
+
+// host_call forwards one RPC to the host. Returns non-zero when the host API is
+// missing (plugin loaded without a host, i.e. tests) or the call itself failed.
+static int host_call(const char* method, const uint8_t* req, size_t len, cliproxy_buffer* out) {
+	if (stored_host == NULL || stored_host->call == NULL) {
+		return 1;
+	}
+	return stored_host->call(stored_host->host_ctx, method, req, len, out);
+}
+
+static void host_release(void* ptr, size_t len) {
+	if (stored_host != NULL && stored_host->free_buffer != NULL) {
+		stored_host->free_buffer(ptr, len);
+	}
+}
+
+static int host_available(void) {
+	return (stored_host != NULL && stored_host->call != NULL) ? 1 : 0;
+}
 */
 import "C"
 
@@ -100,6 +119,59 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	return 0
 }
 
+// hostAvailable reports whether the host handed us a callable API. Unit tests load
+// the package without a host, so every caller must tolerate false.
+func hostAvailable() bool { return C.host_available() != 0 }
+
+// hostRPC calls one host method and returns the raw result JSON out of the RPC
+// envelope. The host owns the response buffer, so it is copied and released
+// before returning — keeping the C memory alive past this call would leak on
+// every panel refresh.
+func hostRPC(method string, request any) ([]byte, error) {
+	if !hostAvailable() {
+		return nil, fmt.Errorf("host api unavailable")
+	}
+	payload := []byte("{}")
+	if request != nil {
+		encoded, errMarshal := json.Marshal(request)
+		if errMarshal != nil {
+			return nil, fmt.Errorf("marshal %s request: %w", method, errMarshal)
+		}
+		payload = encoded
+	}
+	cMethod := C.CString(method)
+	defer C.free(unsafe.Pointer(cMethod))
+
+	var out C.cliproxy_buffer
+	rc := C.host_call(cMethod, (*C.uint8_t)(unsafe.Pointer(&payload[0])), C.size_t(len(payload)), &out)
+	var raw []byte
+	if out.ptr != nil {
+		raw = C.GoBytes(out.ptr, C.int(out.len))
+		C.host_release(out.ptr, out.len)
+	}
+	if rc != 0 {
+		return nil, fmt.Errorf("host call %s failed (rc=%d)", method, int(rc))
+	}
+	var env struct {
+		OK     bool            `json:"ok"`
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
+		return nil, fmt.Errorf("decode %s envelope: %w", method, errUnmarshal)
+	}
+	if !env.OK {
+		if env.Error != nil {
+			return nil, fmt.Errorf("host %s: %s: %s", method, env.Error.Code, env.Error.Message)
+		}
+		return nil, fmt.Errorf("host %s returned not-ok", method)
+	}
+	return env.Result, nil
+}
+
 //export cliproxyPluginFree
 func cliproxyPluginFree(ptr unsafe.Pointer, size C.size_t) {
 	if ptr != nil {
@@ -141,6 +213,10 @@ func handleMethod(method string, payload []byte) ([]byte, error) {
 		return handleUsage(payload)
 	case "request.complete":
 		return handleComplete(payload)
+	case "response.intercept_after":
+		return handleResponseAfter(payload)
+	case "response.intercept_stream_chunk":
+		return handleStreamChunk(payload)
 	default:
 		return errorEnvelope("unknown_method", "unknown method: "+method), nil
 	}
@@ -204,6 +280,10 @@ func handleRegister(payload []byte) ([]byte, error) {
 			SecretKey:        cfg.EncryptionKey,
 			PortalListen:     cfg.PortalListen,
 			PortalBaseURL:    cfg.PortalBaseURL,
+			PortalPublicURL:  cfg.PortalPublicURL,
+			PortalPath:       cfg.PortalPath,
+			TunnelMode:       cfg.TunnelMode,
+			TunnelBinary:     cfg.TunnelBinary,
 			TelegramBotToken: cfg.TelegramBotToken,
 			WebhookSecret:    cfg.TelegramWebhookSecret,
 			RegistrationOpen: cfg.RegistrationOpen,
@@ -211,6 +291,7 @@ func handleRegister(payload []byte) ([]byte, error) {
 			MinPasswordLen:   cfg.MinPasswordLen,
 			LoginLockAfter:   cfg.LoginLockAfter,
 			SessionTTLDays:   cfg.SessionTTLDays,
+			CPAConfigPath:    cfg.CPAConfigPath,
 		})
 		if errBoot != nil {
 			return nil, fmt.Errorf("boot: %w", errBoot)
@@ -222,12 +303,14 @@ func handleRegister(payload []byte) ([]byte, error) {
 		"schema_version": 1,
 		"metadata":       meta,
 		"capabilities": map[string]any{
-			"frontend_auth_provider":   true,
-			"scheduler":                true,
-			"request_interceptor":      true,
-			"usage_plugin":             true,
-			"request_lifecycle_plugin": true,
-			"management_api":           true,
+			"frontend_auth_provider":      true,
+			"scheduler":                   true,
+			"request_interceptor":         true,
+			"response_interceptor":        true,
+			"response_stream_interceptor": true,
+			"usage_plugin":                true,
+			"request_lifecycle_plugin":    true,
+			"management_api":              true,
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)

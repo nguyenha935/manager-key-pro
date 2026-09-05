@@ -5,7 +5,7 @@ package plugin
 func registrationMetadata() map[string]any {
 	return map[string]any{
 		"Name":             "Manager Key Pro",
-		"Version":          "0.3.0",
+		"Version":          "0.5.0",
 		"Author":           "nguyenha935",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
 		"ConfigFields": []map[string]any{
@@ -38,12 +38,33 @@ func registrationMetadata() map[string]any {
 			{
 				"Name":        "portal_listen",
 				"Type":        "string",
-				"Description": "Địa chỉ listener cho portal người dùng. VD: 127.0.0.1:8788. Để trống = tắt portal.",
+				"Description": "Địa chỉ listener cho trang người dùng. Mặc định :8788 (mọi interface) nên cài xong là vào được http://<ip>:8788/user. Đặt 127.0.0.1:8788 nếu chỉ cho reverse proxy nội bộ vào.",
+			},
+			{
+				"Name":        "portal_path",
+				"Type":        "string",
+				"Description": "Đường dẫn của trang người dùng. Mặc định /user — mọi tầng (kiểm tra key, dashboard user, chi tiết key) đều nằm TRONG đường dẫn này, không tách trang riêng.",
+			},
+			{
+				"Name":        "portal_public_url",
+				"Type":        "string",
+				"Description": "URL công khai người dùng truy cập thật, VD https://api.example.com. Dùng để dựng link trang user và link giới thiệu. Để trống = tự suy ra từ tunnel (nếu bật) hoặc từ portal_listen.",
 			},
 			{
 				"Name":        "portal_base_url",
 				"Type":        "string",
-				"Description": "URL công khai của portal (để tạo link giới thiệu). VD: https://key.example.com.",
+				"Description": "Tên cũ của portal_public_url, giữ để cấu hình cũ không vỡ. Nếu đã đặt portal_public_url thì trường này bị bỏ qua.",
+			},
+			{
+				"Name":        "tunnel_mode",
+				"Type":        "enum",
+				"EnumValues":  []string{"off", "quick", "named"},
+				"Description": "Cách để trang người dùng có URL công khai. off = dùng thẳng địa chỉ listener (xấu nhưng chạy). quick = plugin tự chạy cloudflared tạo tunnel tạm, không cần tài khoản, không cần DNS — URL hiện ngay trong panel. named = Cậu tự dựng tunnel/domain rồi điền portal_public_url.",
+			},
+			{
+				"Name":        "tunnel_binary",
+				"Type":        "string",
+				"Description": "Đường dẫn cloudflared cho tunnel_mode=quick. Mặc định tìm 'cloudflared' trong PATH.",
 			},
 			{
 				"Name":        "registration_open",
@@ -79,6 +100,11 @@ func registrationMetadata() map[string]any {
 				"Name":        "telegram_webhook_secret",
 				"Type":        "string",
 				"Description": "Secret chung cho webhook nạp ví Telegram (header X-Webhook-Secret).",
+			},
+			{
+				"Name":        "cpa_config_path",
+				"Type":        "string",
+				"Description": "Đường dẫn config.yaml của CPA để nạp danh sách tài khoản upstream (chỉ đọc base-url + models). Mặc định: /root/cliproxyapi/config.yaml. Thiếu file = chỉ cảnh báo.",
 			},
 		},
 	}

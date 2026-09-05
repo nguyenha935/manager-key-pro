@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -197,33 +196,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// --- Key reveal / update ---
-
-func (s *Server) handleMyKeyReveal(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.getSession(r)
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
-		return
-	}
-	var in struct {
-		ID string `json:"id"`
-	}
-	if err := readJSON(r, &in); err != nil || in.ID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id required"})
-		return
-	}
-	k, err := s.db.Keys().ByID(in.ID)
-	if err != nil || k.UserID != sess.UserID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "key not found"})
-		return
-	}
-	plain, err := crypto.DecryptKey(k.KeyCipher, k.KeyNonce, s.cfg.SecretKey)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "decrypt failed"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": k.ID, "plain_key": plain, "prefix": k.Prefix})
-}
+// --- Key update ---
 
 func (s *Server) handleMyKeyUpdate(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.getSession(r)
@@ -463,51 +436,88 @@ type cfgJSON struct {
 	WebhookSecret string
 }
 
-var _ = log.Printf
-
-// handleIndex serves the embedded user portal SPA.
+// handleIndex serves the one user page.
+//
+// It answers on "/" AND on the whole /user subtree, because the page navigates its
+// three tiers with history.pushState: a reload or a shared link lands on a path the
+// server has never heard of, and 404-ing there would break the back button. The
+// tier is in the query string, so every URL the page produces is still /user.
+//
+// Any other path is a 404, not a redirect to the page: silently serving HTML for a
+// mistyped API route turns a clear error into a confusing one.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+	path := r.URL.Path
+	mount := s.MountPath()
+	atRoot := path == "/" || path == "/index.html"
+	atMount := mount != "" && (path == mount || strings.HasPrefix(path, mount+"/"))
+	if !atRoot && !atMount {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write([]byte(portalUIHTML))
+	if _, errWrite := w.Write([]byte(portalUIHTML)); errWrite != nil {
+		log.Printf("[mkp-portal] write index: %v", errWrite)
+	}
 }
 
-// handleKeyCheck is the public key-check endpoint (design §7): no session required.
-// Accepts Authorization Bearer / X-Api-Key / ?key= and returns status + remaining.
-func (s *Server) handleKeyCheck(w http.ResponseWriter, r *http.Request) {
-	plaintext := ""
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		plaintext = strings.TrimSpace(auth[7:])
+// --- Sessions (P8) ---
+
+// sessionView is one live session row as the user sees it. The token hash is
+// truncated to stay identifiable without being usable.
+func sessionView(s store.Session) map[string]any {
+	label := s.TokenHash
+	if len(label) > 12 {
+		label = label[:12]
 	}
-	if plaintext == "" {
-		plaintext = r.Header.Get("X-Api-Key")
+	return map[string]any{
+		"id": label, "ip": s.IP, "user_agent": s.UserAgent,
+		"created_at": s.CreatedAt, "expires_at": s.ExpiresAt,
 	}
-	if plaintext == "" {
-		plaintext = r.URL.Query().Get("key")
-	}
-	if plaintext == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing key"})
+}
+
+func (s *Server) handleMySessions(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
 		return
 	}
-	k, errKey := s.db.Keys().ByHash(crypto.HashKey(plaintext))
-	if errKey != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_api_key"})
+	rows, errList := s.db.Sessions().ListByUser(sess.UserID)
+	if errList != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 		return
 	}
-	remaining := k.QuotaAmount - k.QuotaUsed
-	if remaining < 0 {
-		remaining = 0
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, sessionView(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": k.Status, "prefix": k.Prefix, "name": k.Name,
-		"quota_kind": k.QuotaKind, "quota_scope": k.QuotaScope,
-		"quota_amount": k.QuotaAmount, "quota_used": k.QuotaUsed, "quota_remaining": remaining,
-		"plan_type": k.PlanType, "window_hours": k.WindowHours,
-		"period_end": k.PeriodEnd, "expires_at": k.ExpiresAt,
-		"overflow_to_wallet": k.OverflowToWallet, "rpm": k.RPM,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.getSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+		return
+	}
+	removed, errDelete := s.db.Sessions().DeleteOthers(sess.UserID, sess.TokenHash)
+	if errDelete != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errDelete.Error()})
+		return
+	}
+	// Evict the same sessions from the in-memory cache too.
+	s.mu.Lock()
+	for hash, cached := range s.sessions {
+		if cached.UserID == sess.UserID && hash != sess.TokenHash {
+			delete(s.sessions, hash)
+		}
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
+// sha256Sum hex-digests a token the same way the session layer does.
+func sha256Sum(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }

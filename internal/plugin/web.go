@@ -21,7 +21,8 @@ func serveAdminUI(path string) ([]byte, error) {
 			break
 		}
 	}
-	if path == "" || path == "/" || path == "/index.html" {
+	switch path {
+	case "", "/", "/index.html":
 		data, err := adminUI.ReadFile("web/index.html")
 		if err != nil {
 			return nil, fmt.Errorf("read admin UI: %w", err)

@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 )
@@ -21,6 +22,12 @@ func handleSchedulerPick(payload []byte) ([]byte, error) {
 	plaintext := extractKey(req.Options.Headers, nil)
 	if plaintext == "" {
 		return okEnvelopeJSON(`{"Handled":false}`)
+	}
+	// Feed the upstream-account catalog. Fire-and-forget: the pick path must
+	// never wait on a catalog write, and every pick is throttled per provider
+	// inside HarvestCandidates anyway.
+	if len(req.Candidates) > 0 {
+		go catalog.HarvestCandidates(app.db, req)
 	}
 	resp := scheduler.HandlePick(app.db, req, crypto.HashKey(plaintext))
 	return okEnvelopeJSON(scheduler.MarshalPick(resp))
