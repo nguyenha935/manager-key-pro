@@ -47,8 +47,9 @@ import (
 // Cùng một gốc với (2): khi Claim rơi về hàng đợi theo key, nó bắt attempt của một
 // REQUEST KHÁC đang chạy trên cùng credential. Đo được 42 hàng — hàng 83565 mang
 // 289.332 token trong khi attempt của chính nó ghi 72.929, và hàng 83572 mang đúng
-// cặp ngược lại. Không dọn thì ReaggregateRequestLogs đổ con số suy ra đó lên hàng
-// của người khác như thể host đã đo.
+// cặp ngược lại. Không dọn thì vòng tổng hợp của janitor thời đó
+// (ReaggregateRequestLogs — ĐÃ XOÁ khỏi nguồn cùng janitor, đừng đi tìm) đổ con số
+// suy ra đó lên hàng của người khác như thể host đã đo.
 //
 // Đường sinh của cả ba đã bịt ở bản này: store.InputTokensPlausible (kiểm chéo mọi
 // con số vào), billing.ChargeEstimated (biết chủ thì không đi tìm chủ), và

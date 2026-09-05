@@ -41,7 +41,7 @@ func managementRegister() ([]byte, error) {
 			route("GET", "/keys"), route("POST", "/keys"), route("DELETE", "/keys"),
 			route("GET", "/keys/detail"),
 			route("POST", "/keys/renew"), route("POST", "/keys/quota"),
-			route("POST", "/keys/update"),
+			route("POST", "/keys/update"), route("POST", "/keys/status"),
 			route("GET", "/keys/bindings"), route("POST", "/keys/bindings"),
 			// Quota packages. Paths carry ids in the query or body: CPA's route
 			// normalizer rejects ':' so :id params are impossible.
@@ -196,6 +196,8 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtSwitchQuota(bodyStr(req, "id"), req.Body)
 	case method == "POST" && path == "/keys/update":
 		return mgmtUpdateKey(req.Body)
+	case method == "POST" && path == "/keys/status":
+		return mgmtSetKeyStatus(req.Body)
 	case method == "POST" && path == "/keys/reveal":
 		return mgmtRevealKey(bodyStr(req, "id"))
 	case path == "/check/state":
@@ -573,6 +575,31 @@ type createKeyLine struct {
 	Unlimited   bool   `json:"unlimited"`
 }
 
+// legacyScopeOf dịch loại tổng + chu kỳ của dòng đầu về ba cột cũ
+// (quota_scope, plan_type, window_hours).
+//
+// Ba cột đó không còn chặn gì — không billing, không keyview đọc chúng — nhưng
+// response tạo key và audit log vẫn in ra, nên chúng phải nói đúng cái admin khai.
+// Trước bản này chúng nói "token/lifetime/1000" cho MỌI key tạo bằng form.
+func legacyScopeOf(mode string, windowHours int64) (scope, planType string, hours int64) {
+	if mode != store.QuotaModeRolling || windowHours <= 0 {
+		return "lifetime", "lifetime", 0
+	}
+	switch windowHours {
+	case 1:
+		return "hour", "windowed", windowHours
+	case 24:
+		return "day", "windowed", windowHours
+	case 168:
+		return "week", "windowed", windowHours
+	case 24 * 30:
+		return "month", "windowed", windowHours
+	}
+	// Chu kỳ tự nhập không có tên cũ nào khớp; "day" là cái scopeHours cũ vẫn dùng
+	// cho cửa sổ tuỳ ý, và window_hours mới là con số thật.
+	return "day", "windowed", windowHours
+}
+
 // keyLinesToWindows chuẩn hoá các dòng của form tạo key thành GroupWindow.
 // Trả nil,nil khi form không khai dòng nào (đường cũ vẫn chạy như trước).
 func keyLinesToWindows(raw []createKeyLine, mode string) ([]store.GroupWindow, error) {
@@ -656,14 +683,39 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 		}
 	}
 
-	if in.QuotaKind == "" {
-		in.QuotaKind = "token"
+	// Dòng hạn mức được dịch TRƯỚC khi key tồn tại. Bản cũ tạo key rồi mới dịch,
+	// nên một dòng khai sai buộc phải xoá key vừa tạo để lùi lại — một đường lùi
+	// có thể tự hỏng. Sai cú pháp thì không có gì được sinh ra cả.
+	windows, errLines := keyLinesToWindows(in.Lines, in.Mode)
+	if errLines != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errLines.Error()})
 	}
-	if in.QuotaScope == "" {
-		in.QuotaScope = "lifetime"
+
+	// KHÔNG bịa hạn mức. Trần hạn mức là thứ quyết định request bị chặn hay không,
+	// nên nó phải do người gọi khai, không phải do đây đoán.
+	//
+	// Bản cũ đặt quota_kind=token, quota_scope=lifetime, quota_amount=1000 khi thân
+	// request không nói gì (từ f8c8eaa, 18/08). Hệ quả: một key tạo ra mang cái trần
+	// 1000 token không ai yêu cầu, audit log ghi lại đúng con số bịa đó như thể admin
+	// đã khai, và chính file này đã biết cách đúng — PackagesRepo.Create từ chối
+	// thẳng "quota_amount must be > 0" cho đường tạo gói bán.
+	//
+	// Ba đường hợp lệ để khai: lines (form nhiều dòng), package_id (copy hạn mức của
+	// gói bán), hoặc quota_amount > 0 (đường cũ một dòng).
+	if len(windows) == 0 && in.PackageID == "" && in.QuotaAmount <= 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "phải khai hạn mức cho key: gửi lines, package_id, hoặc quota_amount > 0"})
 	}
-	if in.QuotaAmount <= 0 {
-		in.QuotaAmount = 1000
+	if len(windows) > 0 {
+		// Ba cột keys.quota_* không còn được cổng chặn hay keyview đọc, nhưng response
+		// và audit vẫn in chúng, nên chúng phải nói ĐÚNG dòng đầu admin khai thay vì
+		// một mặc định nào đó.
+		in.QuotaKind = windows[0].Dimension
+		in.QuotaAmount = 0
+		if windows[0].TotalAmount != nil {
+			in.QuotaAmount = *windows[0].TotalAmount
+		}
+		in.QuotaScope, in.PlanType, in.WindowHours = legacyScopeOf(in.Mode, windows[0].WindowHours)
 	}
 	if in.ExpiresAt == 0 {
 		in.ExpiresAt = -1
@@ -683,38 +735,10 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 		QuotaAmount: in.QuotaAmount, PlanType: in.PlanType, WindowHours: in.WindowHours,
 		ExpiresAt: in.ExpiresAt, RPM: in.RPM,
 		Models: in.Models, PackageID: in.PackageID,
+		Windows: windows, QuotaMode: in.Mode,
 	}, "admin")
 	if errIssue != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errIssue.Error()})
-	}
-	// Quota nhiều dòng của form tạo key: thay nhóm một dòng mà attachQuota vừa
-	// dựng bằng đúng các dòng admin khai. Chạy TRƯỚC SetOverflow để một key hỏng
-	// quota không bao giờ ở trạng thái "đã bật tràn ví".
-	if len(in.Lines) > 0 {
-		windows, errLines := keyLinesToWindows(in.Lines, in.Mode)
-		if errLines != nil {
-			// Key đã tạo nhưng quota sai ý admin — xoá key này đi, báo lỗi rõ:
-			// tạo lại rẻ hơn là để một key với hạn mức không phải cái ai cũng muốn.
-			if errDel := app.db.Keys().Delete(k.ID); errDel != nil {
-				log.Printf("[mkp] rollback key after bad lines: %v", errDel)
-			}
-			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errLines.Error()})
-		}
-		if len(windows) > 0 {
-			// Gỡ nhóm một dòng mặc định rồi dựng nhóm theo khai báo.
-			if errDrop := dropDefaultIssueGroup(app.db, k.ID); errDrop != nil {
-				log.Printf("[mkp] drop default group: %v", errDrop)
-			}
-			if _, errGroup := app.db.PackageGroups().CreateGroup(store.CreateGroupInput{
-				KeyID: k.ID, UserID: k.UserID, PackageID: in.PackageID,
-				Label: in.Name, QuotaMode: in.Mode, Windows: windows, CreatedBy: "admin",
-			}); errGroup != nil {
-				if errDel := app.db.Keys().Delete(k.ID); errDel != nil {
-					log.Printf("[mkp] rollback key after group error: %v", errDel)
-				}
-				return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errGroup.Error()})
-			}
-		}
 	}
 	if in.Overflow {
 		if errOverflow := app.db.Keys().SetOverflow(k.ID, true); errOverflow != nil {
@@ -733,26 +757,6 @@ func mgmtCreateKey(body []byte) ([]byte, error) {
 		"plan_type": k.PlanType, "window_hours": k.WindowHours,
 		"expires_at": k.ExpiresAt,
 	})
-}
-
-// dropDefaultIssueGroup retires the single-line group that attachQuota created
-// for the fresh key. Status 'removed' keeps the rows: reservations and
-// usage_records point at these ids, so a hard delete would orphan them. A key
-// issued seconds ago has neither, but the cheap status flip is correct for both
-// worlds.
-func dropDefaultIssueGroup(db *store.DB, keyID string) error {
-	groups, errList := db.PackageGroups().ListGroups(keyID)
-	if errList != nil {
-		return errList
-	}
-	for _, g := range groups {
-		for _, pkg := range g.Members {
-			if errSet := db.KeyPackages().SetStatus(pkg.ID, store.PackageRemoved); errSet != nil {
-				return errSet
-			}
-		}
-	}
-	return nil
 }
 
 func mgmtDeleteKey(id string) ([]byte, error) {

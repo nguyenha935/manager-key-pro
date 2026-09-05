@@ -191,11 +191,10 @@ func TestTransferMovesPackagesButNotUsageHistory(t *testing.T) {
 		t.Fatalf("insert usage: %v", errUsage)
 	}
 
-	if errTransfer := db.Keys().Transfer(key.ID, newOwner.ID); errTransfer != nil {
+	// Một lần gọi, một transaction: chính quy tắc mà test này ghim (gói đi theo key,
+	// lịch sử usage giữ chủ cũ) từng phải do người gọi tự nhớ bằng hai câu rời.
+	if errTransfer := db.Keys().TransferWithPackages(key.ID, newOwner.ID); errTransfer != nil {
 		t.Fatalf("transfer: %v", errTransfer)
-	}
-	if errRepoint := db.KeyPackages().TransferOwner(key.ID, newOwner.ID); errRepoint != nil {
-		t.Fatalf("repoint packages: %v", errRepoint)
 	}
 
 	movedPkg, errLoad := db.KeyPackages().ByID(pkg.ID)

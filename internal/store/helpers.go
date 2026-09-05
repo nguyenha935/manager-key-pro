@@ -71,6 +71,12 @@ func encodeJSONList(values []string) string {
 	return string(raw)
 }
 
+// EncodeJSONList là encodeJSONList cho người gọi ngoài package: các cột danh sách
+// (allowed_models, allowed_providers, ip_allowlist) phải được mã hoá y hệt cách
+// scanKey giải mã, nên tầng HTTP dựng giá trị cho KeysRepo.UpdateFields buộc phải
+// dùng chung đúng hàm này chứ không tự json.Marshal.
+func EncodeJSONList(values []string) string { return encodeJSONList(values) }
+
 // decodeJSONList reads a JSON array column back into a slice.
 func decodeJSONList(raw string) []string {
 	raw = strings.TrimSpace(raw)

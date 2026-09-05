@@ -209,16 +209,25 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
 	}
 	// No provider gate here: at intercept_before CPA has not selected a credential
-	// yet, so the provider is genuinely unknown. providerFromCandidate used to be a
-	// stub returning "", which made policy.CheckProvider short-circuit to allow —
-	// a gate that looked enforced but never was. The real enforcement point is the
-	// scheduler hook, which runs after selection.
+	// yet, so the provider is genuinely unknown — policy.CheckProvider was deleted
+	// for exactly that reason. Nơi thi hành là scheduler.HandlePick, chạy sau khi
+	// host đã có danh sách credential, và nó từ chối bằng ENVELOPE LỖI vì một
+	// PickResponse rỗng bị host đọc thành "plugin không xử lý".
 
 	if d := policy.CheckIP(key, clientIP(req.Headers)); !d.Allowed {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
 	}
-	if d := policy.CheckRPM(key); !d.Allowed {
-		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, d.RetryAfterSec))
+	requestPath := requestPathFromMetadata(req.Metadata)
+	kind := requestKindFromPath(requestPath)
+	// RPM ĐẾM LƯỢT GỌI THẬT, không đếm lượt hỏi số token.
+	//
+	// policy.CheckRPM vừa kiểm vừa GHI một nhịp vào cửa sổ 60 giây. Claude Code gọi
+	// count_tokens rất dày trước mỗi lượt chat, nên tính chúng vào RPM là để một key
+	// RPM 60 bị chặn 429 vì những lượt không hề chạm upstream model nào.
+	if kind != requestKindCount {
+		if d := policy.CheckRPM(key); !d.Allowed {
+			return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, d.RetryAfterSec))
+		}
 	}
 
 	// Open the primary log row for this model execution. request_id keys the row;
@@ -237,9 +246,28 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		ClientIP:       clientIP(req.Headers),
 		RequestExcerpt: captured.Excerpt,
 		RequestBytes:   captured.Bytes,
+		RequestChars:   captured.Chars,
+		RequestPath:    requestPath,
+		RequestKind:    kind,
 		PurgeAfter:     captured.PurgeAfter,
 	}); errOpen != nil {
 		log.Printf("[mkp] open request log: %v", errOpen)
+	}
+
+	// LƯỢT ĐẾM DỪNG Ở ĐÂY. Không hold, không tiền, và hàng được đóng ngay bằng một
+	// kết quả riêng — không đi qua ClassifyFinal, vì bậc thang đó đọc "không token"
+	// là bằng chứng upstream không phục vụ, mà một lượt đếm thì đúng là không có
+	// token nào để mà phục vụ.
+	if kind == requestKindCount {
+		if errFinal := app.db.RequestLogs().Finalize(store.FinalizeInput{
+			RequestID: req.RequestID, Outcome: store.OutcomeCounted, HTTPStatus: 200,
+			UpstreamAttempted: false, UpstreamServed: false,
+			TokenSource: "none", TokenQuality: "not_applicable",
+			BillingStatus: "not_applicable",
+		}); errFinal != nil {
+			log.Printf("[mkp] finalize count request: %v", errFinal)
+		}
+		return okEnvelopeJSON(`{}`)
 	}
 
 	// Quota gate. This is the admission point: intercept_before is synchronous and
@@ -312,9 +340,25 @@ func handleResponseAfter(payload []byte) ([]byte, error) {
 	if req.RequestID == "" {
 		return okEnvelopeJSON(`{}`)
 	}
-	excerpt := logging.CappedBody(string(req.Body))
+	// LƯỢT ĐẾM DỪNG Ở ĐÂY, và vế này bắt buộc chứ không phải cho gọn.
+	//
+	// applyResponseInterceptors của CPA chạy cho CẢ đường count (xem
+	// executeCountWithAuthManager), nên nếu không gác thì hook này làm đúng hai việc
+	// sai: (1) recomputeRequestState chạy ClassifyFinal và ghi đè nhãn 'counted'
+	// bằng 'failed' — bậc 2 đọc "không token" là upstream không phục vụ; (2)
+	// recoverInputTokens đọc thân phản hồi của lượt đếm, mà thân đó CHÍNH LÀ một
+	// khung {"input_tokens":N} — rồi tính tiền số token của một prompt chưa hề được
+	// gửi đi. Đó đúng là "count tokens tự trừ tiền của user", chỉ đi qua cửa khác.
+	if kind, errKind := app.db.RequestLogs().KindByRequest(req.RequestID); errKind == nil &&
+		kind == requestKindCount {
+		return okEnvelopeJSON(`{}`)
+	}
+	full := string(req.Body)
+	excerpt := logging.CappedBody(full)
 	if excerpt != "" {
-		if errSet := app.db.RequestLogs().SetResponseBody(req.RequestID, excerpt); errSet != nil {
+		// Cùng lý do như đường stream: đếm trên thân GỐC, ghi bản đã cắt.
+		if errSet := app.db.RequestLogs().SetResponseBody(req.RequestID, excerpt,
+			logging.ServedContentChars(full)); errSet != nil {
 			log.Printf("[mkp] set response body: %v", errSet)
 		}
 		// Non-streaming responses have no later stream chunk to trigger recovery.
@@ -345,8 +389,21 @@ func handleStreamChunk(payload []byte) ([]byte, error) {
 	if req.RequestID == "" || req.ChunkIndex < 0 || len(req.Body) == 0 {
 		return okEnvelopeJSON(`{}`)
 	}
-	excerpt := logging.CappedBody(string(req.Body))
-	if errAppend := app.db.RequestLogs().AppendResponseBody(req.RequestID, excerpt); errAppend != nil {
+	// ĐẾM TRÊN KHUNG GỐC, KHÔNG TRÊN BẢN ĐÃ CẮT. CappedBody chặn chuỗi ĐEM LƯU;
+	// khung gốc là thứ upstream thật sự gửi, và bộ đếm phải đo cái đó — nếu không
+	// thì mọi khung vượt trần bị đếm thiếu đúng phần bị cắt.
+	frame := string(req.Body)
+	// KHÔNG GÁC request_kind Ở ĐÂY, và đó là một quyết định có đo.
+	//
+	// Bản đầu của làn count có gác, và nó là một lỗi con tự tạo: lượt đếm KHÔNG BAO
+	// GIỜ stream (executeCountWithAuthManager đặt Stream: false, và hook này chỉ được
+	// gọi từ handlers_stream.go), nên vế gác không chặn được gì — nhưng nó thêm MỘT
+	// CÂU TRUY VẤN vào MỖI KHUNG SSE. Đường nối thân đã là đường giành khoá nặng
+	// nhất của plugin (~917 nghìn lần trong 15 ngày), và pool chỉ có 4 kết nối, nên
+	// đây đúng là chỗ không được thêm việc.
+	excerpt := logging.CappedBody(frame)
+	if errAppend := app.db.RequestLogs().AppendResponseBody(req.RequestID, excerpt,
+		logging.ServedContentChars(frame)); errAppend != nil {
 		log.Printf("[mkp] append response body: %v", errAppend)
 	}
 	return okEnvelopeJSON(`{}`)
@@ -380,6 +437,24 @@ func handleInterceptAfter(payload []byte) ([]byte, error) {
 	keyID := keyIDForRequest(app.db, req)
 	if keyID == "" {
 		// Not one of our keys, or the header is gone: nothing to attribute.
+		return okEnvelopeJSON(`{}`)
+	}
+	// LƯỢT ĐẾM KHÔNG ĐƯỢC GHI ATTEMPT.
+	//
+	// Đây là vế quan trọng nhất của việc phân loại, không phải cái nhãn. Claim của
+	// billing tìm chủ cho một usage record bằng cách quét hàng đợi attempt theo
+	// (key, credential, thời điểm) — usage record của host KHÔNG mang request_id.
+	// Một attempt của lượt đếm nằm trong hàng đợi đó là một cái bẫy: nó luôn "đang
+	// chạy", luôn ở gần đúng thời điểm (Claude Code đếm ngay trước khi chat), nên nó
+	// bắt usage của lượt chat thật ngay bên cạnh. Đo 2026-09-05: 6 hàng count mang
+	// 66.703 token và 2,019 credit không phải của chúng.
+	//
+	// Không ghi attempt thì không có gì để bắt, và lượt chat thật lấy lại được usage
+	// của chính nó. Bằng chứng "đã thử upstream" cũng không ghi: lượt đếm có chạm
+	// upstream, nhưng nó không phải một lượt PHỤC VỤ, và cột đó là bằng chứng cho
+	// bậc thang kết luận "upstream có trả lời hay không".
+	if kind, errKind := app.db.RequestLogs().KindByRequest(req.RequestID); errKind == nil &&
+		kind == requestKindCount {
 		return okEnvelopeJSON(`{}`)
 	}
 	// intercept_after is the definitive admission boundary for upstream: once
@@ -423,6 +498,49 @@ func keyIDForRequest(db *store.DB, req interceptRequest) string {
 	}
 	return key.ID
 }
+
+// Loại lượt gọi, rút ra từ đường HTTP host đã nhận.
+//
+// CPA gửi sẵn đường đó trong Metadata["request_path"]
+// (executor.RequestPathMetadataKey, đặt ở requestExecutionMetadata) và mkp chưa bao
+// giờ đọc. Hậu quả đo trên hệ thật 2026-09-05:
+//
+//   - /v1/messages/count_tokens là một lượt gọi ĐẾM. Nó không sinh token, không có
+//     usage record, và host báo succeeded. mkp không phân biệt được nên kết luận
+//     'failed/upstream_no_reply' cho 80/86 hàng — 80 dòng đỏ giả trong log.
+//   - Tệ hơn: attempt của hàng count vẫn nằm trong hàng đợi Claim, nên usage của
+//     một request KHÁC bám vào nó. 6 hàng count mang 66.703 token vào và 2,019
+//     credit cho một thân 22.559 byte — 0,34 byte/token, bất khả. Đó chính là
+//     "count tokens tự trừ tiền của user" mà anh Hà bắt: tiền không phải của lượt
+//     đếm, nhưng nó bị GHI LÊN lượt đếm và mất khỏi request thật.
+//
+// Cách chặn là ở CỬA, không phải sửa hậu quả: hàng count được đánh dấu ngay lúc
+// mở, rồi mọi đường sau đọc dấu đó — không hold, không tính RPM, không ghi attempt
+// (nên không có gì để Claim bám vào), không tự đếm, không tính tiền.
+const (
+	requestKindChat  = "chat"
+	requestKindCount = "count_tokens"
+)
+
+// requestKindFromPath phân loại một đường HTTP.
+//
+// Nhận cả hai cách viết vì hai giao thức viết khác nhau: Anthropic dùng
+// /v1/messages/count_tokens, Gemini dùng /v1beta/models/{model}:countTokens.
+func requestKindFromPath(path string) string {
+	lowered := strings.ToLower(path)
+	if strings.Contains(lowered, "count_tokens") || strings.Contains(lowered, "counttokens") {
+		return requestKindCount
+	}
+	return requestKindChat
+}
+
+// requestPathFromMetadata đọc đường HTTP host gửi kèm.
+func requestPathFromMetadata(meta map[string]any) string {
+	return metadataString(meta, metaRequestPath)
+}
+
+// metaRequestPath là khoá host dùng — executor.RequestPathMetadataKey.
+const metaRequestPath = "request_path"
 
 // metadataString reads a string value out of the hook metadata map.
 func metadataString(meta map[string]any, key string) string {
@@ -642,6 +760,16 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
 	}
+	// LƯỢT ĐẾM ĐÃ ĐÓNG TỪ intercept_before và không đi qua bậc thang nào ở đây.
+	//
+	// Bậc 2 của ClassifyFinal coi "không token" là bằng chứng upstream không phục
+	// vụ, nên chạy nó trên một lượt đếm là bảo đảm ra nhãn đỏ: đo 2026-09-05,
+	// 80/86 hàng count đang mang 'failed/upstream_no_reply'. Không có hold nào để
+	// hoàn, không có thân nào cần tự đếm, không có tiền nào để thu.
+	if kind, errKind := app.db.RequestLogs().KindByRequest(req.RequestID); errKind == nil &&
+		kind == requestKindCount {
+		return okEnvelopeJSON(`{}`)
+	}
 	// KẾT LUẬN THEO MỘT CHUẨN DUY NHẤT: logging.ClassifyFinal.
 	//
 	// Trước bản này khối phân loại nằm ngay ở đây, dài ba nhánh if lồng nhau, và
@@ -651,8 +779,10 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// 'no_tokens' có nguyên nhân thật nằm ngay trong error_message của chính
 	// hàng đó — vì không bậc nào đọc tới thân lỗi host gửi kèm.
 	//
-	// Giờ mọi bằng chứng được gom lại rồi đưa cho một hàm quyết định, và hàm đó
-	// dùng chung với đường dọn dữ liệu cũ (store.ReaggregateRequestLogs).
+	// Giờ mọi bằng chứng được gom lại rồi đưa cho MỘT hàm quyết định
+	// (logging.ClassifyFinal), và đây là chỗ DUY NHẤT gọi nó trên đường sống. Bản
+	// trước còn một đường thứ hai — vòng gán nhãn của janitor gọi cùng hàm này trên
+	// hàng cũ — đường đó đã xoá.
 	ev := logging.FinalEvidence{
 		HostOutcome: req.Outcome,
 		HostStatus:  req.StatusCode,
@@ -755,6 +885,20 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
 	}
+	// TÍNH TIỀN Ở ĐÂY, SAU KHI KẾT QUẢ ĐÃ CHỐT. Một chỗ, một lần, và câu hỏi "đã
+	// phục vụ chưa" có câu trả lời xác định. Cửa tự bỏ qua hàng mang số của host
+	// (chúng có đường tiền riêng qua usage.handle) và hàng đã thu.
+	chargeRecoveredRow(req.RequestID)
+	// ĐÁNH DẤU LƯỢT CUỐI Ở ĐÂY, không chỉ khi usage về.
+	//
+	// Trước bản này MarkFinal chỉ được gọi từ handleUsage, nên mọi request mà đường
+	// usage của host im lặng KHÔNG có lượt nào mang is_final — đo 2026-09-05: 1.424
+	// request. Modal chi tiết không tô đậm lượt nào, và câu "trạng thái của lượt cuối"
+	// không có neo nào trên dữ liệu. request.complete thì luôn chạy, nên đây là chỗ
+	// duy nhất đảm bảo mọi chuỗi đã đóng đều có đúng một lượt cuối.
+	if errMark := app.db.RequestAttempts().MarkFinal(req.RequestID, 0); errMark != nil {
+		log.Printf("[mkp] mark final attempt: %v", errMark)
+	}
 
 	// Cứu token VÀO nếu đường usage của host không mang nó về.
 	//
@@ -779,9 +923,9 @@ func handleComplete(payload []byte) ([]byte, error) {
 // recoverInputTokens đọc lại token VÀO từ thân phản hồi đã lưu và ghi vào cột
 // riêng khi đường usage của host không mang nó về.
 //
-// Dùng chung cho hai đường: hook request.complete (hàng mới) và vòng dọn của
-// janitor (hàng cũ + hàng mà usage về muộn hơn complete). Cả hai gọi cùng một
-// hàm nên không có hai định nghĩa "thế nào là cứu được".
+// MỘT ĐƯỜNG DUY NHẤT: hook trên đường phục vụ. Vòng dọn của janitor đã bị xoá, nên
+// không còn định nghĩa thứ hai nào về "thế nào là cứu được" — trước đây có hai bản
+// và chúng lệch nhau.
 //
 // Rẻ: chỉ đọc MỘT hàng và chỉ khi hàng đó thật sự thiếu token vào. Hàng nào đã
 // có số của host, hoặc đã xét rồi, thì thoát trước khi chạm tới thân phản hồi —
@@ -826,7 +970,7 @@ func recoverInputTokens(requestID string) {
 	// cột vừa là kết luận vừa là cửa gác, nên một kết luận sinh trước bằng chứng
 	// khoá luôn hàng đó — đo được 9 hàng mang 'none' mà thân của chúng khai
 	// 14.835 → 82.688 token vào, sạch.
-	if found.Ambiguous || found.Total() <= 0 {
+	if found.Total() <= 0 {
 		// NHÁNH 2 NGAY TẠI ĐÂY: upstream không gửi token thì TỰ ĐẾM, không đợi janitor.
 		//
 		// Bản trước để nhánh này CHỈ chạy ở janitor, với lý do đã tự viết ra: "hook
@@ -850,6 +994,13 @@ func recoverInputTokens(requestID string) {
 		CacheReadTokens:     found.CacheReadTokens,
 		CacheCreationTokens: found.CacheCreationTokens,
 	}
+	// CHỈ GHI SỐ, KHÔNG TÍNH TIỀN Ở ĐÂY.
+	//
+	// Hàm này chạy SỚM — trước Finalize ở handleComplete, và giữa dòng ở
+	// handleResponseAfter — để màn hình có số ngay. Nhưng cửa tiền phải hỏi "lượt gọi
+	// này đã phục vụ chưa", mà câu đó chỉ có câu trả lời sau Finalize. Tính tiền ở đây
+	// là để kết quả phụ thuộc hook nào về trước: đo được 32 hàng chỉ thu token RA
+	// trong khi 633 hàng cùng loại thu cả hai chiều. Xem chargeRecoveredRow.
 	if _, errSave := app.db.RequestLogs().SaveRecoveredInput(in); errSave != nil {
 		log.Printf("[mkp] cuu token vao: %v", errSave)
 	}
@@ -857,21 +1008,21 @@ func recoverInputTokens(requestID string) {
 
 // estimateUsageNow là NHÁNH 2 của bậc thang, chạy ngay trên đường phục vụ.
 //
-// Cùng một luật với vòng janitor (logging.RecoverBatch) và gọi cùng những hàm đó,
-// nên không có hai định nghĩa "thế nào là đếm được". Vòng janitor vẫn giữ nguyên vai
-// trò của nó: hàng cũ, và hàng mà thân phản hồi tới SAU request.complete.
+// Đây là chỗ DUY NHẤT tự đếm token. Vòng janitor từng có một bản thứ hai của cùng
+// luật này (logging.RecoverBatch) — nó đã bị xoá cùng năm vòng vá ngọn khác.
 //
 // Điều kiện y hệt: phải có NỘI DUNG ĐÃ PHỤC VỤ trên thân. Lượt chưa trả gì thì chưa
 // phục vụ, và đếm cho nó là tính tiền một việc chưa xảy ra.
 func estimateUsageNow(requestID string, logRow store.RequestLog, knownOutputTokens int64) {
-	if logRow.RequestBytes <= 0 || !store.HasContentEvidence(logRow.ResponseExcerpt) {
+	if (logRow.RequestChars <= 0 && logRow.RequestBytes <= 0) ||
+		!store.HasContentEvidence(logRow.ResponseExcerpt) {
 		return
 	}
 	est := logging.EstimateUsage(logging.EstimateInput{
-		RequestBytes: logRow.RequestBytes,
-		BytesPerToken: app.db.BytesPerTokenFor(logRow.Provider,
-			firstNonEmpty(logRow.ModelServed, logRow.ModelRequested)),
-		ResponseBody: logRow.ResponseExcerpt,
+		RequestChars:       logRow.RequestChars,
+		RequestBytes:       logRow.RequestBytes,
+		ServedContentChars: logRow.ServedContentChars,
+		ResponseBody:       logRow.ResponseExcerpt,
 	})
 	if !est.Any() {
 		return
@@ -893,11 +1044,9 @@ func estimateUsageNow(requestID string, logRow store.RequestLog, knownOutputToke
 		log.Printf("[mkp] tu dem token: %v", errEst)
 		return
 	}
-	if saved {
-		// ĐẾM ĐƯỢC THÌ THU ĐƯỢC. Xem estimate_charge.go: nhà cung cấp không gửi token
-		// mà không thu tiền là để MỌI request qua nó miễn phí.
-		chargeEstimatedUsage(logRow, est)
-	}
+	// Không tính tiền ở đây, cùng lý do như nhánh đọc-từ-thân: cửa tiền chạy sau
+	// Finalize. `saved` vẫn đọc để giữ hợp đồng của hàm ghi.
+	_ = saved
 }
 
 // needsInputRecovery: hàng này có đáng đọc lại thân phản hồi hay không.

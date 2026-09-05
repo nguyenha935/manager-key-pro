@@ -71,7 +71,7 @@ func ratioSQL(bytesExpr, inExpr string) string {
 // giả", hoặc ngược lại.
 //
 // SỐ KHAI ĐỌC THEO QUY ƯỚC total − output, KHÔNG cộng ba cột thành phần. Đó là
-// cùng một phép mà CalibrateBytesPerToken dùng để lấy mẫu, và nó là phép duy nhất
+// một phép duy nhất
 // không phải tái tạo quy ước cache (input đã gồm cache với họ OpenAI, tách rời với
 // họ Anthropic). Biểu thức chỉ đúng khi recovered_input_tokens = 0 — vế đó luôn
 // đứng cùng trong mọi câu dùng hàm này, vì phần plugin tự ghi đã cộng vào total.
@@ -114,20 +114,4 @@ func hostTotalSQL() string {
 	return `CASE WHEN ` + implausibleExcludedInputSQL() + `
 			                THEN COALESCE(excluded.output_tokens,0)
 			                ELSE COALESCE(excluded.total_tokens,0) END`
-}
-
-// implausibleAttemptInputSQL là CÙNG phép so cho con số TỔNG HỢP TỪ ATTEMPT của một
-// hàng request_logs. Thước vẫn là request_bytes của hàng; inExpr do mã nguồn cấp.
-//
-// Vì sao cần bản này: ReaggregateRequestLogs dựng lại mọi cột token TỪ SUM trên
-// request_attempts, và attempt chính là nơi con số khai của host được ghi (Claim).
-// Không kiểm ở đó thì vòng tổng hợp ghi lại đúng con số giả lên hàng vừa đếm xong,
-// rồi vế "SUM > 0 nên bỏ phần recovered" xoá luôn số đếm — đúng lớp lỗi "một vòng
-// sửa, một vòng phá" đã đo được giữa vòng cứu và vòng tổng hợp.
-//
-// Đối chiếu trên bảng thật 2026-09-02: phép so này bắt 108 hàng, và 0 hàng trong đó
-// có tỉ lệ của HÀNG nằm dưới ngưỡng — hai phép nói cùng một chuyện, không sinh ra
-// một tập thứ hai.
-func implausibleAttemptInputSQL(inExpr string) string {
-	return ratioSQL(`COALESCE(request_logs.request_bytes,0)`, inExpr)
 }

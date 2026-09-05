@@ -5,9 +5,12 @@ import (
 	"testing"
 )
 
-// Tạo key với quota NHIỀU DÒNG phải tạo đúng các dòng admin khai, và NHÓM MỘT
-// DÒNG MẶC ĐỊNH của issue.Key phải bị rút (status 'removed') — nếu không key
-// sẽ mang hai nhóm song song và hạn mức thực tế không ai kiểm soát nổi.
+// Tạo key với quota NHIỀU DÒNG phải tạo ĐÚNG các dòng admin khai và KHÔNG GÌ KHÁC.
+//
+// Trước bản 2026-09-05, issue.Key luôn dựng một gói mặc định trước, rồi management
+// đánh dấu nó 'removed' và mới dựng nhóm thật — mỗi key tạo bằng form để lại một
+// hàng rác. Giờ dòng khai được đưa thẳng vào issue.Spec.Windows, nên số hàng
+// 'removed' phải bằng 0: có hàng nào là màn tạo-rồi-xoá đã quay lại.
 func TestCreateKeyWithMultipleQuotaLines(t *testing.T) {
 	booted := bootTestApp(t)
 	booted.portalCfg = Config{PortalPath: "/user"}
@@ -91,5 +94,18 @@ func TestCreateKeyWithMultipleQuotaLines(t *testing.T) {
 	}
 	if !dims["token"] || !dims["request"] {
 		t.Fatalf("live rows missing declared dimensions: %v", dims)
+	}
+	all, errAll := booted.db.KeyPackages().ListByKey(out.ID)
+	if errAll != nil {
+		t.Fatalf("list packages: %v", errAll)
+	}
+	for _, pkg := range all {
+		if pkg.Status == "removed" {
+			t.Fatalf("còn hàng 'removed' (%s, %s): gói mặc định lại được tạo ra rồi xoá đi",
+				pkg.ID, pkg.Dimension)
+		}
+	}
+	if len(all) != 2 {
+		t.Fatalf("key có %d hàng key_packages, muốn đúng 2 dòng admin khai", len(all))
 	}
 }

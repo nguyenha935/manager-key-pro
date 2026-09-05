@@ -122,20 +122,53 @@ data: {"type":"message_delta","usage":{"input_tokens":100,"output_tokens":7}}
 	}
 }
 
-// Thân chứa khung của HAI lượt gọi (CPA retry, chunk nối tiếp vào cùng hàng):
-// không con số nào thuộc riêng hàng này. Đo trên DB thật cho thấy 50/55 hàng đọc
-// lệch so với DB đều thuộc nhóm này, nên nó phải bị chặn chứ không được đoán.
-func TestTwoDifferentInputsIsAmbiguous(t *testing.T) {
+// Thân khai HAI giá trị token vào khác nhau: GỘP MAX, và đánh dấu Mixed.
+//
+// Bản trước trả về 0 cho ca này ("không con số nào thuộc riêng hàng"), và sự từ chối
+// đó làm 86/388 hàng mất trắng token — hàng nào không tự đếm được nữa thì miễn phí
+// luôn. Max là input của lượt LỚN NHẤT trong chuỗi: thu THIẾU so với hai lượt đã
+// chạy, nhưng cả hai lượt đều thuộc chính request này, nên đây là thu thiếu chứ
+// không phải thu sai người. Phép kiểm chéo request_bytes vẫn đứng sau.
+func TestTwoDifferentInputsMergesToMax(t *testing.T) {
 	body := `data: {"message":{"usage":{"input_tokens":191396}},"type":"message_start"}
 
 data: {"message":{"usage":{"input_tokens":204545}},"type":"message_start"}
 `
 	got := RecoverInputTokens(body)
-	if !got.Ambiguous {
-		t.Errorf("Ambiguous = false trên thân hai giá trị; got %+v", got)
+	if !got.Mixed {
+		t.Errorf("Mixed = false trên thân hai giá trị; got %+v", got)
 	}
-	if got.InputTokens != 0 {
-		t.Errorf("InputTokens = %d, muốn 0: không được đoán khi nhập nhằng", got.InputTokens)
+	if got.InputTokens != 204545 {
+		t.Errorf("InputTokens = %d, muốn 204545 (max theo từng trường)", got.InputTokens)
+	}
+}
+
+// KHUNG TÁCH USAGE CỦA ANTHROPIC — chính ca anh Hà mô tả: "model gửi cache chứ
+// không gửi tổng context khiến log ghi sai".
+//
+// message_start mang input + cache thật; khung sau đã dịch sang dạng OpenAI và chỉ
+// mang phần cache. Lấy một khung là mất nửa số liệu; gộp max theo TỪNG trường thì
+// cả ba số đều về đủ.
+func TestSplitUsageFramesMergePerField(t *testing.T) {
+	body := `data: {"message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":48000}},"type":"message_start"}
+
+data: {"type":"message_delta","usage":{"cache_creation_input_tokens":900,"output_tokens":314}}
+`
+	got := RecoverInputTokens(body)
+	if got.InputTokens != 1200 {
+		t.Errorf("InputTokens = %d, muốn 1200", got.InputTokens)
+	}
+	if got.CacheReadTokens != 48000 {
+		t.Errorf("CacheReadTokens = %d, muốn 48000", got.CacheReadTokens)
+	}
+	if got.CacheCreationTokens != 900 {
+		t.Errorf("CacheCreationTokens = %d, muốn 900", got.CacheCreationTokens)
+	}
+	if !got.CacheSeparate {
+		t.Error("CacheSeparate = false: hình dạng Anthropic phải được nhận ra")
+	}
+	if want := int64(1200 + 48000 + 900); got.Total() != want {
+		t.Errorf("Total = %d, muốn %d", got.Total(), want)
 	}
 }
 
@@ -146,8 +179,8 @@ func TestSameInputRepeatedIsNotAmbiguous(t *testing.T) {
 data: {"type":"message_delta","usage":{"input_tokens":100,"output_tokens":7}}
 `
 	got := RecoverInputTokens(body)
-	if got.Ambiguous || got.InputTokens != 100 {
-		t.Errorf("got %+v, muốn in=100 và không nhập nhằng", got)
+	if got.Mixed || got.InputTokens != 100 {
+		t.Errorf("got %+v, muốn in=100 và không lẫn nhiều giá trị", got)
 	}
 }
 
@@ -159,8 +192,8 @@ func TestZeroFrameDoesNotCreateAmbiguity(t *testing.T) {
 data: {"type":"message_delta","usage":{"input_tokens":8080,"output_tokens":7}}
 `
 	got := RecoverInputTokens(body)
-	if got.Ambiguous || got.InputTokens != 8080 {
-		t.Errorf("got %+v, muốn in=8080 và không nhập nhằng", got)
+	if got.Mixed || got.InputTokens != 8080 {
+		t.Errorf("got %+v, muốn in=8080 và không lẫn nhiều giá trị", got)
 	}
 }
 
@@ -256,5 +289,49 @@ func TestRecoverOutputTokens(t *testing.T) {
 				t.Errorf("AmbiguousOutput = %v, muốn %v", got.AmbiguousOutput, tc.wantAmbiguous)
 			}
 		})
+	}
+}
+
+// THÂN TRỘN HAI QUY ƯỚC CACHE KHÔNG ĐƯỢC ĐẾM CACHE HAI LẦN.
+//
+// Đây là lỗ mà phép gộp max mở ra, và nó là lỗ THU VƯỢT chứ không phải thu thiếu —
+// nên nó nặng hơn mọi ca khác trong file này.
+//
+// Hình dạng thật, đã ghi trong chú thích của chính parser này: xpiki khai kiểu
+// Anthropic ở message_start (input 1.200, cache_read 48.000 TÁCH RỜI) rồi khung cuối
+// đã dịch sang kiểu OpenAI (prompt_tokens 49.200 ĐÃ GỘP cache, cached_tokens 48.000).
+// Gộp max lấy input = 49.200 của khung sau, mà cờ tách-rời vẫn bật vì khung đầu bật
+// nó, nên Total() cộng 48.000 lần nữa: 97.200 cho một prompt 49.200 token.
+//
+// Phép kiểm chéo request_bytes KHÔNG bắt được (2,06 byte/token, ngưỡng 40), nên test
+// này là lớp bảo vệ duy nhất.
+func TestMixedCacheConventionsNeverDoubleCount(t *testing.T) {
+	body := `data: {"message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":48000}},"type":"message_start"}
+
+data: {"usage":{"prompt_tokens":49200,"prompt_tokens_details":{"cached_tokens":48000},"completion_tokens":300}}
+`
+	got := RecoverInputTokens(body)
+	if got.CacheSeparate {
+		t.Error("CacheSeparate = true trên thân trộn hai quy ước: khung đã dịch nói" +
+			" input ĐÃ GỒM cache, nên cộng cache lần nữa là thu gấp đôi")
+	}
+	if got.Total() != 49200 {
+		t.Errorf("Total = %d, muốn 49200 (không phải 97200)", got.Total())
+	}
+}
+
+// Thân Anthropic THUẦN (mọi khung tách rời) vẫn phải cộng cả ba khoản: vế chống
+// thu-vượt ở trên không được biến thành vế thu-thiếu.
+func TestPureSeparateCacheStillSums(t *testing.T) {
+	body := `data: {"message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":48000}},"type":"message_start"}
+
+data: {"type":"message_delta","usage":{"cache_creation_input_tokens":900,"output_tokens":300}}
+`
+	got := RecoverInputTokens(body)
+	if !got.CacheSeparate {
+		t.Fatal("CacheSeparate = false trên thân Anthropic thuần — mất phần cache")
+	}
+	if want := int64(1200 + 48000 + 900); got.Total() != want {
+		t.Errorf("Total = %d, muốn %d", got.Total(), want)
 	}
 }

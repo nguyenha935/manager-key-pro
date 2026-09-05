@@ -460,6 +460,20 @@ function prettyBody(raw){
 }
 const fmtInt = n => (n||0).toLocaleString('vi-VN');
 const fmtMicro = n => ((n||0)/1e6).toLocaleString('vi-VN',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' cr';
+// fmtQuota in một con số hạn mức theo ĐÚNG đơn vị của dòng đó.
+//
+// Chiều credit lưu trong DB là micro-credit: unitSpendFor() trừ gói bằng costMicro,
+// cùng thang với ví (1 cr = 1.000.000). Token và request là số đếm trần. Trước đây
+// mọi dòng đều in bằng fmtInt, nên một gói 3.000.000.000 micro hiện ra "3.000.000.000
+// credit" và một gói 3000 micro hiện ra "3000 credit" — cùng chữ "credit" cho hai
+// thang khác nhau một triệu lần. Anh gõ 3000 nghĩ là 3000 credit, gói nhận 0,003.
+const fmtQuota = (n, unit) => unit === 'credit' ? fmtMicro(n) : fmtInt(n);
+// quotaToInput / quotaFromInput là hai nửa của cùng một quy đổi ở BIÊN form: người
+// gõ credit, DB nhận micro-credit. Chỉ chiều credit được quy đổi.
+const quotaToInput = (n, unit) => (n === null || n === undefined) ? '' : (unit === 'credit' ? n/1e6 : n);
+const quotaFromInput = (raw, unit) => unit === 'credit'
+  ? Math.round(parseFloat(String(raw).replace(',', '.')) * 1e6)
+  : parseInt(raw, 10);
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '∞';
 const fmtShortDate = ts => ts ? new Date(ts).toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'}) + ' ' + new Date(ts).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}) : '—';
 
@@ -1404,11 +1418,11 @@ function keyListUsageCell(k){
   const line = lines.find(l => l.blocking)
     || lines.slice().sort((a,b) => (b.used_percent||0) - (a.used_percent||0))[0];
   if (line.unlimited){
-    return '<div style="font-size:12.5px"><span class="mono">'+fmtInt(line.used_amount)+'</span>'
+    return '<div style="font-size:12.5px"><span class="mono">'+fmtQuota(line.used_amount, line.unit)+'</span>'
       + ' <span class="muted">/ không giới hạn</span></div>'
       + '<div class="muted" style="font-size:11px">'+esc(line.unit_label)+' · mỗi '+esc(line.period_label)+'</div>';
   }
-  return '<div style="font-size:12.5px"><span class="mono">'+fmtInt(line.used_amount)+' / '+fmtInt(line.total_amount)+'</span>'
+  return '<div style="font-size:12.5px"><span class="mono">'+fmtQuota(line.used_amount, line.unit)+' / '+fmtQuota(line.total_amount, line.unit)+'</span>'
       + ' <span class="muted">('+fmtInt(line.used_percent)+'%)</span></div>'
     + '<div class="meter" style="height:5px;margin:4px 0"><i class="'+meterClassFor(line.used_percent)
       + '" style="width:'+line.used_percent+'%"></i></div>'
@@ -1472,9 +1486,9 @@ function packageGroupCards(plans, keyID){
 // while another still has room.
 function planLineRow(l){
   const amount = l.unlimited
-    ? '<span class="mono">không giới hạn</span> · đã dùng <span class="mono">' + fmtInt(l.used_amount) + '</span>'
-    : '<span class="mono">' + fmtInt(l.used_amount) + ' / ' + fmtInt(l.total_amount) + '</span>'
-      + ' (' + fmtInt(l.used_percent) + '%) · còn <span class="mono">' + fmtInt(l.remaining) + '</span>';
+    ? '<span class="mono">không giới hạn</span> · đã dùng <span class="mono">' + fmtQuota(l.used_amount, l.unit) + '</span>'
+    : '<span class="mono">' + fmtQuota(l.used_amount, l.unit) + ' / ' + fmtQuota(l.total_amount, l.unit) + '</span>'
+      + ' (' + fmtInt(l.used_percent) + '%) · còn <span class="mono">' + fmtQuota(l.remaining, l.unit) + '</span>';
   const meter = l.unlimited ? ''
     : '<div class="meter" style="height:6px;margin:6px 0"><i class="' + meterClassFor(l.used_percent)
       + '" style="width:' + l.used_percent + '%"></i></div>';
@@ -1493,7 +1507,7 @@ function planLineRow(l){
         + (l.blocking ? ' <span class="badge badge-warn">đang chặn</span>' : '')
       + '</div>'
       + '<div style="display:flex;gap:4px;flex-wrap:wrap">'
-        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'replenish\')">Nạp thêm</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'replenish\',\'' + l.unit + '\')">Nạp thêm</button>'
         + '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'reset\')">Đặt lại đã dùng</button>'
         + (l.status === 'disabled'
           ? '<button class="btn btn-secondary btn-sm" onclick="packageAction(\'' + l.id + '\',\'enable\')">Bật</button>'
@@ -1525,13 +1539,18 @@ async function movePlanAdmin(keyID, index, delta){
 }
 
 
-async function packageAction(pkgID, action){
+// unit là đơn vị của dòng đang bấm. Nó bắt buộc phải đi theo: ô "Nạp thêm" gửi
+// thẳng số vào Replenish, nên nhận 3000 cho một dòng credit là nạp 0,003 cr —
+// đúng cái bẫy đơn vị đã giết gói KIÊN, chỉ ở một cửa khác.
+async function packageAction(pkgID, action, unit){
   try {
     const body = {id: pkgID, action: action};
     if (action === 'replenish') {
-      const raw = prompt('Nạp thêm bao nhiêu vào hạn mức gói này?');
+      const raw = prompt(unit === 'credit'
+        ? 'Nạp thêm bao nhiêu CREDIT vào dòng này? (1 cr = 1.000.000 micro)'
+        : 'Nạp thêm bao nhiêu vào hạn mức gói này?');
       if (raw === null) return;
-      body.amount = parseInt(raw, 10);
+      body.amount = quotaFromInput(raw, unit);
       if (!(body.amount > 0)) { toast('Số lượng phải lớn hơn 0', true); return; }
     }
     if (action === 'priority') {
@@ -1638,15 +1657,31 @@ async function saveKeyDetail(id){
     for (const ip of ips){
       if (!isValidIP(ip)){ toast('IP không hợp lệ: '+ip, true); return; }
     }
+    // Tên rỗng phải nói ra tại đây. Handler cũ bỏ qua tên rỗng rồi trả 200, nên
+    // admin xoá tên, thấy "đã lưu", tải lại thì tên cũ vẫn nguyên.
+    const name = ($('#kd-name').value||'').trim();
+    if (!name){ toast('Tên key không được để trống', true); return; }
+    // RPM: KHÔNG bịa 60 nữa. `parseInt(...)||60` cũ biến ô trống, ô có chữ, và cả
+    // số 0 (nghĩa là "không giới hạn") thành 60 — một giới hạn admin chưa từng gõ,
+    // ghi thẳng vào DB và im lặng.
+    const rpmRaw = ($('#kd-rpm').value||'').trim();
+    const rpm = parseInt(rpmRaw, 10);
+    if (rpmRaw === '' || !Number.isFinite(rpm) || rpm < 0){
+      toast('Giới hạn request/phút phải là số ≥ 0 (0 = không giới hạn)', true); return;
+    }
+    const expRaw = $('#kd-expires').value;
     await apiPost('/keys/update', {
       id,
-      name: $('#kd-name').value,
+      name: name,
       user_id: $('#kd-user').value,
       allowed_models: models, allowed_providers: providers, ip_allowlist: ips,
-      rpm: parseInt($('#kd-rpm').value)||60,
+      rpm: rpm,
       log_mode: $('#kd-log').value || null,
       overflow_to_wallet: $('#kd-overflow').checked,
-      expires_at: dateInputToEpoch($('#kd-expires').value),
+      // Ô trống = BỎ hạn dùng, và -1 là cách duy nhất nói ra điều đó: handler đọc
+      // 0 là "để nguyên". Trước đây ô trống gửi 0, nên hint "Bỏ trống = không giới
+      // hạn" là câu không đúng — xoá ngày rồi lưu thì hạn cũ vẫn còn.
+      expires_at: expRaw ? dateInputToEpoch(expRaw) : -1,
       set_models: true,
       // Handler phân biệt "gửi danh sách mới" với "để nguyên": thiếu cờ là danh
       // sách bị BỎ QUA êm ru. Cả ba phải cùng cờ nếu form cùng chỉnh.
@@ -1708,23 +1743,49 @@ async function renderKeyPage(){
   const uName = (_usersCache.find(u=>u.id===k.user_id)||{}).username
     || (k.user_id ? String(k.user_id).slice(0,12) : 'không gán user');
 
+  // Khối đầu trang đúng HAI dòng, không phải ba.
+  //
+  // Bản trước xếp dọc bốn khối: nút quay lại, danh tính, dòng "Chủ · tạo", rồi
+  // hàng nút — nên phần trên màn hình chỉ để nói key này là key nào đã ăn hết
+  // chiều cao trước khi tới hạn mức, thứ người mở trang cần đọc đầu tiên.
+  //
+  // Dòng 1 là DANH TÍNH: tên + key rút gọn + trạng thái.
+  // Dòng 2 là NGỮ CẢNH bên trái và HÀNH ĐỘNG bên phải, cùng một dòng: chúng cùng
+  // nói về cả key nên đứng cùng hàng, và justify-content đẩy nút sang phải để mắt
+  // không phải nhảy giữa chữ và nút.
+  //
+  // align-items:stretch (không phải flex-start) là điều kiện để hàng thứ hai rộng
+  // hết khổ — thiếu nó thì space-between không có gì để chia, và nút dán luôn vào
+  // chữ. Nút quay lại vì thế phải tự neo bằng align-self.
   const head = '<div class="page">'
-    + '<div class="page-head" style="flex-direction:column;align-items:flex-start;gap:6px">'
-      + '<button class="btn btn-ghost btn-sm" onclick="navigate(\'keys\')">← Mọi key</button>'
+    + '<div class="page-head" style="flex-direction:column;align-items:stretch;gap:8px">'
+      + '<button class="btn btn-ghost btn-sm" style="align-self:flex-start" onclick="navigate(\'keys\')">← Mọi key</button>'
       + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
-        + '<h2 class="page-title">'+esc(k.name||'Key không tên')+'</h2>'
+        + '<h2 class="page-title" style="margin:0">'+esc(k.name||'Key không tên')+'</h2>'
         + '<span class="mono muted" style="font-size:13px">'+esc(k.masked || k.prefix)+'</span>'
         + '<span class="badge '+stateBadgeClass(k.state)+'">'+esc(k.state||k.status)+'</span>'
       + '</div>'
-      + '<p class="page-desc">Chủ: '+esc(uName)+' · tạo '+fmtShortDate(k.created_at)
-        +(k.last_used_at?' · dùng cuối '+fmtShortDate(k.last_used_at):'')+'</p>'
-      // Hành động cấp-key nằm ở đầu trang, cạnh danh tính của key — không lẫn
-      // vào hàng "Lưu thay đổi" của form cài đặt phía dưới.
-      + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">'
-        + '<button class="btn btn-secondary btn-sm" onclick="copyKeyNow(\''+k.id+'\')">'
-          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy key</button>'
-        + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
-        + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xoá key này</button>'
+      + '<div style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">'
+        + '<p class="page-desc" style="margin:0">Chủ: '+esc(uName)+' · tạo '+fmtShortDate(k.created_at)
+          +(k.last_used_at?' · dùng cuối '+fmtShortDate(k.last_used_at):'')+'</p>'
+        // Hành động cấp-key ở ngay đây, cạnh danh tính của key — không lẫn vào
+        // hàng "Lưu thay đổi" của form cài đặt phía dưới.
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+          + '<button class="btn btn-secondary btn-sm" onclick="copyKeyNow(\''+k.id+'\')">'
+            + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy key</button>'
+          + '<button class="btn btn-secondary btn-sm" onclick="renewKey(\''+k.id+'\')">Gia hạn</button>'
+          // Tắt một key KHÔNG phải là xoá nó. Trước đây trang này chỉ có "Xoá key
+          // này", nên muốn dừng một key đang bị lạm dụng thì phải xoá vĩnh viễn,
+          // mất luôn gói và liên kết đơn hàng. Thu hồi là một chiều nên nó có xác
+          // nhận riêng, và key đã thu hồi không hiện nút trạng thái nào nữa.
+          + (k.status === 'banned' ? ''
+             : k.status === 'active'
+               ? '<button class="btn btn-secondary btn-sm" onclick="setKeyStatus(\''+k.id+'\',\'disabled\')">Tạm tắt</button>'
+                 + '<button class="btn btn-danger btn-sm" onclick="setKeyStatus(\''+k.id+'\',\'banned\')">Thu hồi</button>'
+               : '<button class="btn btn-primary btn-sm" onclick="setKeyStatus(\''+k.id+'\',\'active\')">Bật lại</button>'
+                 + '<button class="btn btn-danger btn-sm" onclick="setKeyStatus(\''+k.id+'\',\'banned\')">Thu hồi</button>')
+          + '<button class="btn btn-danger btn-sm" onclick="deleteKeyThenLeave(\''+k.id+'\')">Xoá key này</button>'
+        + '</div>'
       + '</div>'
     + '</div>'
 
@@ -1834,8 +1895,8 @@ async function renderKeyPage(){
         + pickerSelectHTML('kd-user', 'User sở hữu (để trống = key hệ thống)', k.user_id, userPick.opts)
       + '</div>'
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống = không giới hạn</div></div>'
-        + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" value="'+k.rpm+'"></div>'
+        + '<div class="form-group"><label>Hết hạn key</label><input id="kd-expires" type="date" value="'+epochToDateInput(k.expires_at)+'"><div class="hint">Bỏ trống rồi lưu = bỏ hạn dùng, key sống mãi. Đây là hạn của KEY, khác hạn của từng gói hạn mức.</div></div>'
+        + '<div class="form-group"><label>Giới hạn request/phút</label><input id="kd-rpm" type="number" min="0" value="'+k.rpm+'"><div class="hint">0 = không giới hạn. Đếm trong bộ nhớ tiến trình CPA theo cửa sổ 60 giây trượt, nên restart CPA là bộ đếm về 0 — nó chống bùng nổ tức thời, không phải hạn mức tính tiền.</div></div>'
       + '</div>'
       + '<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="kd-overflow" '+(k.overflow_to_wallet?'checked':'')+'> Khi hết hạn mức gói: tiếp tục trừ ví của user</label>'
         + '<div class="hint">Tắt thì request dừng bằng 402 khi mọi gói cạn. Bật thì phần vượt gói được trừ vào số dư ví của user sở hữu key.</div></div>'
@@ -1880,7 +1941,7 @@ async function renderKeyPage(){
   }));
   const bindings = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Định tuyến</span><h2 class="section-title">Gán credential CPA cho key này ('+fmtInt((k.bindings||[]).length)+')</h2>'
-      + '<p class="section-desc">Không gán gì = key được dùng mọi credential host có. Gán rồi thì request của key chỉ đi qua các credential ở đây, theo % và thứ tự ưu tiên.</p></div>'
+      + '<p class="section-desc">Không gán gì = key dùng mọi credential host có. Gán rồi thì key chỉ đi qua các credential ở đây theo % và ưu tiên; không cái nào dùng được thì request bị từ chối 503, CPA không tự đổi account.</p></div>'
     + '<div class="tbl-wrap"><div class="tbl-scroll"><table>'
       + '<thead><tr><th>Credential</th><th style="text-align:right">Tỷ lệ dùng</th><th style="text-align:right">Ưu tiên</th><th></th></tr></thead>'
       + '<tbody>'+(bindRows || '<tr><td colspan="4" class="tbl-empty">Chưa gán credential nào — key dùng mọi account của host.</td></tr>')+'</tbody>'
@@ -1957,6 +2018,20 @@ function openKeyLogsUnbilled(keyID){
 }
 
 /* Xoá key từ trang chi tiết rồi quay về danh sách. */
+// setKeyStatus: tạm tắt / bật lại / thu hồi. Cổng admission đã tôn trọng
+// keys.status từ lâu (hooks.go đọc Key.IsActive), nên đây là thêm cái nút cho một
+// hành vi backend vốn đã có, không phải thêm hành vi mới.
+async function setKeyStatus(id, status){
+  const label = {active:'bật lại', disabled:'tạm tắt', banned:'thu hồi'}[status] || status;
+  if (status === 'banned'
+      && !confirm('Thu hồi key này? Key ngừng hoạt động ngay và KHÔNG bật lại được — muốn dùng lại phải tạo key mới.')) return;
+  try {
+    await apiPost('/keys/status', {id: id, status: status});
+    toast('Đã ' + label + ' key');
+    navigate('key');
+  } catch(e){ toast('Lỗi: '+e.message, true); }
+}
+
 async function deleteKeyThenLeave(id){
   await deleteKey(id);
   navigate('keys');
@@ -2718,7 +2793,7 @@ function quotaBuilder(prefix, mode, lines){
     + '</table></div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">'
       + '<button type="button" class="btn btn-secondary btn-sm" onclick="qbAddRow(\''+prefix+'\')">+ Thêm dòng quota</button>'
-      + '<span class="muted" style="font-size:12px">Dòng nào cạn trước thì dòng đó chặn request. Bỏ trống hạn mức = không giới hạn.</span>'
+      + '<span class="muted" style="font-size:12px">Dòng nào cạn trước thì dòng đó chặn request. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng cr (được phép số thập phân).</span>'
     + '</div>'
   + '</div>';
 }
@@ -2748,11 +2823,11 @@ function qbAddRow(prefix, line){
   tr.id = id;
   tr.innerHTML =
     '<td><select class="'+prefix+'-dim">'
-      + [['token','Token'],['request','Request'],['credit','Credit']].map(([v,l]) =>
+      + [['token','Token'],['request','Request'],['credit','Credit (cr)']].map(([v,l]) =>
         '<option value="'+v+'"'+(v===(line.dimension||'token')?' selected':'')+'>'+l+'</option>').join('')
     + '</select></td>'
-    + '<td><input type="number" class="'+prefix+'-amt" placeholder="để trống = không giới hạn" '
-      + 'value="'+(unlimited || line.total_amount==null ? '' : line.total_amount)+'"></td>'
+    + '<td><input type="number" step="any" class="'+prefix+'-amt" placeholder="để trống = không giới hạn" '
+      + 'value="'+(unlimited || line.total_amount==null ? '' : quotaToInput(line.total_amount, line.dimension))+'"></td>'
     + '<td class="'+prefix+'-period-col">'
       + '<select class="'+prefix+'-period" onchange="qbPeriodChanged(this, \''+prefix+'\')">'
         + _qbPresets.map(pp => '<option value="'+pp.hours+'"'+(String(pp.hours)===String(period)?' selected':'')+'>'+esc(pp.label)+'</option>').join('')
@@ -2828,7 +2903,9 @@ function qbRead(prefix){
     const unlimited = rawAmount === '';
     let total = null;
     if (!unlimited){
-      total = parseInt(rawAmount, 10);
+      // Chiều credit nhận số credit người gõ và gửi đi bằng micro-credit — đúng thang
+      // DB trừ gói. Hai chiều còn lại là số đếm, gửi nguyên.
+      total = quotaFromInput(rawAmount, dimension);
       if (!(total >= 0)){ toast('Hạn mức phải là số ≥ 0, hoặc để trống cho không giới hạn', true); return null; }
     }
     lines.push({dimension, total_amount: total, period_hours: period, unlimited});
@@ -2887,14 +2964,14 @@ function planQuotaCell(p){
   const lines = p.windows || [];
   if (!lines.length){
     return modeBadge + '<div class="mono" style="font-size:12px;margin-top:3px">'
-      + esc(p.quota_kind) + ' · ' + fmtInt(p.quota_amount)
+      + esc(p.quota_kind) + ' · ' + fmtQuota(p.quota_amount, p.quota_kind)
       + (p.window_hours > 0 ? ' mỗi ' + fmtInt(p.window_hours) + 'h' : '') + '</div>';
   }
   return modeBadge
     + (lines.length > 1 ? ' <span class="muted" style="font-size:11.5px">'
         + fmtInt(lines.length) + ' dòng — cạn dòng nào là chặn</span>' : '')
     + lines.map(w => '<div class="mono" style="font-size:12px;margin-top:3px">'
-        + (w.total_amount == null ? 'không giới hạn' : fmtInt(w.total_amount))
+        + (w.total_amount == null ? 'không giới hạn' : fmtQuota(w.total_amount, w.dimension))
         + ' ' + esc(w.dimension)
         + (w.window_hours > 0 ? ' mỗi ' + fmtInt(w.window_hours) + 'h' : '')
       + '</div>').join('');
@@ -3455,6 +3532,16 @@ function logOutcomeBadge(l){
   const title = errorCodeWhy(code, l.error_message) || '';
   const attr = title ? ' title="' + esc(title) + '"' : '';
 
+  // LƯỢT ĐẾM TOKEN — không phải thành công, không phải lỗi.
+  //
+  // /v1/messages/count_tokens (và :countTokens của Gemini) hỏi số token của một
+  // prompt; nó không gọi model nào, không sinh token, không có usage record. Trước
+  // khi có nhãn này, 80/86 hàng như vậy hiện badge đỏ 'upstream không trả lời' —
+  // đúng chỗ Cậu thấy log đầy dòng đỏ giả. Badge xám vì nó là việc đã xong đúng, chỉ
+  // không phải một lượt phục vụ.
+  if (o === 'counted'){
+    return '<span class="badge" title="Lượt hỏi số token của prompt (count_tokens). Không gọi model, không sinh token, không tính tiền và không tính vào RPM.">Đếm token</span>';
+  }
   if (o === 'succeeded' || o === 'ok'){
     return '<span class="badge badge-success"><i class="badge-dot"></i>Thành công</span>';
   }
@@ -3507,6 +3594,16 @@ function logResultCell(l){
   const status = Number(l.upstream_status || 0);
   const http = status >= 400 ? '<span class="http-chip">' + fmtInt(status) + '</span>' : '';
 
+  // LƯỢT ĐẾM TOKEN — không phải thành công, không phải lỗi.
+  //
+  // /v1/messages/count_tokens (và :countTokens của Gemini) hỏi số token của một
+  // prompt; nó không gọi model nào, không sinh token, không có usage record. Trước
+  // khi có nhãn này, 80/86 hàng như vậy hiện badge đỏ 'upstream không trả lời' —
+  // đúng chỗ Cậu thấy log đầy dòng đỏ giả. Badge xám vì nó là việc đã xong đúng, chỉ
+  // không phải một lượt phục vụ.
+  if (o === 'counted'){
+    return '<span class="badge" title="Lượt hỏi số token của prompt (count_tokens). Không gọi model, không sinh token, không tính tiền và không tính vào RPM.">Đếm token</span>';
+  }
   if (o === 'succeeded' || o === 'ok'){
     // Dữ liệu cũ (trước vòng gán lại nhãn) còn hàng ghi succeeded mà 0 token.
     // Không gọi nó là thành công: nó chẳng phục vụ gì.
@@ -3991,6 +4088,10 @@ async function sysLogs(){
         + '<div class="form-group"><label>Kết quả</label><select id="lf-outcome">'
           + opt('', 'Tất cả') + opt('succeeded', 'Thành công') + opt('failed', 'Thất bại')
           + opt('rejected', 'Bị từ chối (402/403)')
+          // Lượt ĐẾM TOKEN là một kết quả có thật trong cột outcome, nên nó phải lọc
+          // được: nếu không, hàng loại này hiện lẫn trong bảng mà không có cách nào
+          // tách ra, và cũng không có cách nào xem riêng chúng.
+          + opt('counted', 'Đếm token')
         + '</select></div>'
         + '<div class="form-group"><label>Request ID</label><input id="lf-req" value="' + esc(logState.request_id) + '" placeholder="uuid"></div>'
       + '</div>'

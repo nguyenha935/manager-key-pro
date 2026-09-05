@@ -245,6 +245,64 @@ const fixPlans = [
   }
   checks.push('lifetime lines carry no period');
 
+  /* ===== Đơn vị của chiều credit =====
+   *
+   * DB trừ gói chiều credit bằng micro-credit (unitSpendFor → costMicro, cùng thang
+   * ví: 1 cr = 1.000.000). Form thì nhận số trần và gửi nguyên, mà cột đơn vị chỉ
+   * ghi "Credit" — mọi ô micro khác trong trang đều ghi rõ "(micro)". Hệ quả đo được
+   * trên DB thật 2026-09-05: gói gán "3000 credit" thành 0,003 cr và chết ở request
+   * đầu tiên, trong khi trang vẫn hiện "3000 credit".
+   *
+   * Hai nửa của quy đổi phải khớp nhau, nên cả hai đều bị khoá ở đây. */
+  rows.children[0].querySelector('.t-dim').value = 'credit';
+  rows.children[0].querySelector('.t-amt').value = '3000';
+  const credRead = qbRead('t');
+  if (!credRead) throw new Error('qbRead từ chối dòng credit hợp lệ: ' + JSON.stringify(toasts));
+  if (credRead.lines[0].total_amount !== 3000000000) {
+    throw new Error('3000 cr phải gửi đi 3.000.000.000 micro, nhận '
+      + credRead.lines[0].total_amount);
+  }
+  // Số thập phân và dấu phẩy kiểu Việt đều phải đi được: nửa credit là số thật.
+  rows.children[0].querySelector('.t-amt').value = '0,5';
+  if (qbRead('t').lines[0].total_amount !== 500000) {
+    throw new Error('0,5 cr phải gửi đi 500.000 micro');
+  }
+  // Token vẫn là số đếm trần, không được nhân theo.
+  rows.children[0].querySelector('.t-dim').value = 'token';
+  rows.children[0].querySelector('.t-amt').value = '1000';
+  if (qbRead('t').lines[0].total_amount !== 1000) {
+    throw new Error('dòng token bị quy đổi như credit');
+  }
+  checks.push('form credit: gõ cr, gửi micro-credit; token/request giữ số đếm');
+
+  // Nửa còn lại: mở gói cũ ra sửa phải thấy lại đúng con số đã gõ, không phải micro.
+  await qbInit('t', [{dimension: 'credit', total_amount: 3000000000, window_hours: 0}]);
+  const seeded = rows.children[0].querySelector('.t-amt').value;
+  if (String(seeded) !== '3000') {
+    throw new Error('mở lại dòng credit hiện ' + JSON.stringify(seeded) + ', muốn "3000"');
+  }
+  checks.push('mở lại dòng credit hiện số cr, không phải micro');
+
+  // Và chỗ hiển thị: một dòng credit không được in số micro trần kèm chữ "credit".
+  const credCard = packageGroupCards([fixPlan({
+    mode: 'lifetime', mode_label: 'Trọn đời',
+    lines: [fixLine({unit: 'credit', unit_label: 'credit', period_hours: 0,
+      period_label: 'trọn đời', total_amount: 3000000000, used_amount: 820000000,
+      remaining: 2180000000, used_percent: 27})],
+  })], 'k1');
+  if (!credCard.includes('cr')) throw new Error('dòng credit không hiện đơn vị cr');
+  if (credCard.includes('3.000.000.000')) {
+    throw new Error('dòng credit in số micro trần: người đọc hiểu là 3 tỉ credit');
+  }
+  if (!credCard.includes('3.000,00')) throw new Error('dòng credit không hiện 3.000,00 cr');
+  checks.push('hiển thị dòng credit theo cr, không phải micro trần');
+
+  // Dựng lại hai hàng: các case dưới đây bắt đầu từ một builder có đúng hai dòng.
+  await qbInit('t', [
+    {dimension: 'token', total_amount: 1000000, window_hours: 0},
+    {dimension: 'request', total_amount: 200, window_hours: 0},
+  ]);
+
   // The last row cannot be removed: a plan with no lines enforces nothing while looking
   // configured.
   qbRemoveRow(rows.children[1].id, 't');
@@ -370,6 +428,104 @@ const keyPageState = {
     assertTablesAligned('trang key', html);
     checks.push('key page renders chain + log + history + audit; mọi bảng thẳng cột ('
       + html.length + ' chars)');
+
+    /* Khối đầu trang phải là ĐÚNG HAI dòng: danh tính, rồi ngữ cảnh + hành động.
+     *
+     * Phép kiểm là cấu trúc, không phải chữ: giữa hai thứ phải cùng một dòng thì
+     * KHÔNG được có thẻ div nào đóng lại. Bản trước xếp dọc "Chủ · tạo" rồi mới tới
+     * hàng nút, nên riêng phần nói key này là key nào đã ăn hết chiều cao màn hình
+     * trước khi tới hạn mức — thứ người mở trang cần đọc trước nhất. */
+    const idSeg = html.slice(html.indexOf('page-title'), html.indexOf(keyPageState.masked));
+    if (idSeg.includes('</div>')) {
+      throw new Error('tên key và key rút gọn bị tách khỏi cùng một dòng');
+    }
+    const metaSeg = html.slice(html.indexOf('Chủ:'), html.indexOf('copyKeyNow('));
+    if (metaSeg.includes('</div>')) {
+      throw new Error('chủ/ngày tạo và hàng nút lại tách thành hai dòng');
+    }
+    if (!html.includes('justify-content:space-between')) {
+      throw new Error('hàng thứ hai không đẩy nút sang phải, chữ và nút dán vào nhau');
+    }
+    checks.push('đầu trang key đúng hai dòng: danh tính; chủ/ngày + nút cùng hàng');
+
+    /* Nút trạng thái: tắt một key phải làm được mà không xoá nó.
+     *
+     * Trước đây trang key chỉ có "Xoá key này" nên dừng một key đang bị lạm dụng
+     * là xoá vĩnh viễn — mất gói, mất liên kết đơn hàng. Ba trạng thái, ba bộ nút
+     * khác nhau, và key đã thu hồi KHÔNG được có đường bật lại. */
+    if (!html.includes('Tạm tắt') || !html.includes('Thu hồi')) {
+      throw new Error('key đang hoạt động thiếu nút tạm tắt/thu hồi');
+    }
+    if (html.includes('Bật lại')) throw new Error('key đang hoạt động lại hiện nút Bật lại');
+    keyPageState.status = 'disabled';
+    const offHtml = await renderKeyPage();
+    if (!offHtml.includes('Bật lại')) throw new Error('key đã tắt thiếu nút Bật lại');
+    if (offHtml.includes('Tạm tắt')) throw new Error('key đã tắt vẫn hiện nút Tạm tắt');
+    keyPageState.status = 'banned';
+    const goneHtml = await renderKeyPage();
+    for (const dead of ['Bật lại', 'Tạm tắt']) {
+      if (goneHtml.includes(dead)) throw new Error('key đã thu hồi vẫn có đường "' + dead + '"');
+    }
+    if (!goneHtml.includes('Xoá key này')) throw new Error('key đã thu hồi mất luôn nút xoá');
+    keyPageState.status = 'active';
+    checks.push('nút trạng thái key: tắt/bật/thu hồi đúng theo trạng thái, thu hồi một chiều');
+
+    /* saveKeyDetail gửi đúng cái admin gõ — và KHÔNG gửi cái admin không gõ.
+     *
+     * Ba lỗi cùng nằm ở một hàm: ô ngày trống gửi 0 (handler đọc là "để nguyên")
+     * nên không có cách nào bỏ hạn dùng; `parseInt(rpm)||60` biến ô trống VÀ số 0
+     * thành 60, một giới hạn admin chưa từng gõ; còn tên rỗng thì handler bỏ qua
+     * êm rồi trả 200 nên màn hình báo đã lưu trong khi không có gì đổi. */
+    {
+      const posts = [];
+      const savedFetch2 = global.fetch;
+      global.fetch = (url, opts) => {
+        if (String(url).includes('/keys/update')) {
+          posts.push(JSON.parse((opts && opts.body) || '{}'));
+          return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+        }
+        return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+      };
+      // navigate() vẽ lại cả trang vào DOM thật; ở đây chỉ cần hàm lưu chạy xong.
+      const savedNav2 = global.navigate;
+      global.navigate = () => {};
+      const savedQ2 = document.querySelector;
+      const fields = {
+        'kd-name': {value: 'Key chính'}, 'kd-user': {value: 'u1'},
+        'kd-ips': {value: ''}, 'kd-rpm': {value: '0'}, 'kd-expires': {value: ''},
+        'kd-log': {value: ''}, 'kd-overflow': {checked: false},
+      };
+      document.querySelector = (sel) => {
+        if (typeof sel === 'string' && sel.startsWith('#') && fields[sel.slice(1)]) return fields[sel.slice(1)];
+        return savedQ2.call(document, sel);
+      };
+      try {
+        await saveKeyDetail(keyPageState.id);
+        if (posts.length !== 1) throw new Error('saveKeyDetail không gửi gì');
+        if (posts[0].expires_at !== -1) {
+          throw new Error('ô ngày trống phải gửi -1 (bỏ hạn dùng), nhận ' + posts[0].expires_at);
+        }
+        if (posts[0].rpm !== 0) throw new Error('RPM 0 bị đổi thành ' + posts[0].rpm);
+
+        fields['kd-rpm'].value = '';
+        await saveKeyDetail(keyPageState.id);
+        if (posts.length !== 1) throw new Error('RPM trống vẫn được gửi lên: ' + JSON.stringify(posts[1]));
+
+        fields['kd-rpm'].value = '60';
+        fields['kd-name'].value = '   ';
+        await saveKeyDetail(keyPageState.id);
+        if (posts.length !== 1) throw new Error('tên rỗng vẫn được gửi lên: ' + JSON.stringify(posts[1]));
+
+        fields['kd-name'].value = 'Key chính';
+        fields['kd-expires'].value = '2026-12-31';
+        await saveKeyDetail(keyPageState.id);
+        if (posts.length !== 2) throw new Error('có ngày mà không gửi được');
+        if (posts[1].expires_at <= 0) throw new Error('ngày cụ thể phải là mốc dương: ' + posts[1].expires_at);
+      } finally {
+        global.fetch = savedFetch2; document.querySelector = savedQ2; global.navigate = savedNav2;
+      }
+      checks.push('saveKeyDetail: ngày trống = bỏ hạn dùng (-1), RPM 0 giữ nguyên, RPM/tên rỗng bị chặn');
+    }
 
     // The Keys list must send the operator to the PAGE, not a modal.
     currentPage = 'keys';
@@ -1497,6 +1653,29 @@ const keyPageState = {
       }
       checks.push('trang tổng quan: ô Credential sẵn sàng + Chưa thu thay hai ô cũ');
     } finally { global.fetch = savedD; }
+  }
+
+  /* ===== Lượt ĐẾM TOKEN có badge riêng, ở CẢ HAI chỗ nói kết quả =========== */
+  {
+    // /v1/messages/count_tokens không gọi model nào nên không sinh token. Trước khi
+    // có làn riêng, 80/86 hàng như vậy hiện badge đỏ "upstream không trả lời" — log
+    // đầy dòng đỏ giả. Nó cũng không phải "Thành công": không có lượt phục vụ nào.
+    const row = {outcome: 'counted'};
+    for (const [name, fn] of [['logOutcomeBadge', logOutcomeBadge], ['logResultCell', logResultCell]]) {
+      const out = fn(row);
+      if (!out.includes('Đếm token')) throw new Error(name + ' thiếu nhãn "Đếm token": ' + out);
+      if (out.includes('counted')) throw new Error(name + ' in enum thô: ' + out);
+      if (out.includes('Thất bại')) throw new Error(name + ' vẫn gọi lượt đếm là thất bại: ' + out);
+      if (out.includes('Thành công')) throw new Error(name + ' gọi lượt đếm là thành công: ' + out);
+    }
+    checks.push('lượt đếm token có badge riêng, không đỏ và cũng không xanh');
+
+    // Và nó phải LỌC ĐƯỢC: một kết quả có thật trong cột outcome mà không có trong
+    // bộ lọc là hàng hiện lẫn trong bảng, không tách ra được, cũng không xem riêng được.
+    if (!/opt\('counted',/.test(PAGE_MARKUP || '')) {
+      throw new Error('bộ lọc Kết quả thiếu lựa chọn "Đếm token" (counted)');
+    }
+    checks.push('bộ lọc Kết quả có lựa chọn Đếm token');
   }
 
   /* ===== Q47: modal lượt gọi không nói sai trạng thái; mô tả không bị cắt === */

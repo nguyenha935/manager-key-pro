@@ -65,17 +65,34 @@ type RecoveredUsage struct {
 	// không mang usage" (không cứu được, đừng thử lại) với "usage nói 0 token"
 	// (đã có câu trả lời, và câu trả lời là 0).
 	Found bool
-	// Ambiguous: thân khai NHIỀU giá trị token vào khác nhau, nên không con số
-	// nào là câu trả lời chắc chắn cho hàng này.
+	// Mixed: thân khai NHIỀU giá trị token vào khác nhau. Con số trả về khi đó là
+	// GỘP MAX THEO TỪNG TRƯỜNG, không phải một lời từ chối.
 	//
-	// Vì sao cần cờ này: response_body của một hàng request có thể chứa khung của
-	// NHIỀU lượt gọi (CPA retry sang credential khác thì handleStreamChunk vẫn
-	// nối tiếp vào cùng hàng). Khi đó "lấy giá trị lớn nhất" là đoán, không phải
-	// đọc. Đo trên DB thật: 86/388 hàng có thân mang hơn một giá trị input, và
-	// 50/55 hàng đọc lệch so với DB nằm đúng trong nhóm đó. Ngược lại, 330/330
-	// hàng CẦN cứu chỉ khai đúng một giá trị — nên chặn nhóm nhập nhằng không làm
-	// mất một hàng cứu được nào.
-	Ambiguous bool
+	// BẢN TRƯỚC TỪ CHỐI, VÀ SỰ TỪ CHỐI ĐÓ LÀ MỘT LỖI TIỀN. Lập luận cũ: response_body
+	// của một hàng có thể chứa khung của NHIỀU lượt gọi (CPA retry sang credential
+	// khác mà handleStreamChunk vẫn nối vào cùng hàng), nên "lấy giá trị lớn nhất là
+	// đoán". Hệ quả: 86/388 hàng bị bỏ về 0 token, và hàng nào không tự đếm được nữa
+	// thì miễn phí luôn.
+	//
+	// Lập luận đó bỏ qua hai chuyện:
+	//
+	//  1. NGUYÊN NHÂN THƯỜNG GẶP HƠN không phải hai lượt trộn, mà MỘT lượt khai usage
+	//     qua NHIỀU KHUNG với các trường KHÁC NHAU. 9Router ghi thẳng lý do trong
+	//     mergeUsage (usageTracking.js): "Anthropic splits usage across events:
+	//     message_start has real input+cache (output is a placeholder 1),
+	//     message_delta has the real cumulative output (input/cache absent)". Đúng
+	//     trường hợp anh Hà mô tả: "model gửi cache chứ không gửi tổng context khiến
+	//     log ghi sai". Từ chối cả nhóm này là bỏ đúng chỗ cần đọc.
+	//  2. Với thân THẬT SỰ trộn hai lượt, max là input của lượt LỚN NHẤT — tức thu
+	//     tiền MỘT lượt trong khi đã chạy hai. Đó là thu THIẾU, không phải thu sai
+	//     người: cả hai lượt đều thuộc cùng request này. Thu thiếu một lượt vẫn hơn
+	//     miễn phí cả hàng.
+	//
+	// Phép kiểm chéo request_bytes (store.InputTokensPlausible) vẫn đứng sau, nên một
+	// con số gộp mà lệch thước vẫn bị loại và hàng rơi xuống bậc tự đếm.
+	//
+	// Cờ này KHÔNG gác gì nữa; nó chỉ để hiện chất lượng số liệu trên màn hình.
+	Mixed bool
 	// CacheSeparate: hình dạng đọc được thuộc họ mà cache TÁCH RỜI input, nên tổng
 	// phải cộng cả ba khoản. Đọc từ TÊN TRƯỜNG (usageNode.cacheSeparate), không
 	// suy từ độ lớn các con số.
@@ -243,6 +260,24 @@ func (u usageNode) cacheSeparate() bool {
 	return u.CacheReadInputTokens != nil || u.CacheCreationInputTok != nil
 }
 
+// cacheSubset báo node này dùng hình dạng mà cache ĐÃ NẰM TRONG input.
+//
+// Cần một phép dò RIÊNG, không phải !cacheSeparate(): một node chỉ khai input mà
+// không khai cache nào thì KHÔNG nói gì về quy ước — nó không phải bằng chứng cho
+// bên nào. Ba trạng thái, không phải hai.
+func (u usageNode) cacheSubset() bool {
+	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens != nil {
+		return true
+	}
+	if u.PromptCacheHitTokens != nil {
+		return true
+	}
+	if d := u.PromptTokensDetails; d != nil {
+		return d.CachedTokens != nil || d.CachedCreationTokens != nil || d.CacheCreationTokens != nil
+	}
+	return false
+}
+
 func (u usageNode) inputOf() (in, cacheRead, cacheCreate int64, any bool) {
 	if u.InputTokens != nil {
 		in, any = *u.InputTokens, true
@@ -347,14 +382,15 @@ func (f sseFrame) nodesOf() []usageNode {
 
 // RecoverInputTokens đọc token VÀO mà thân phản hồi khai.
 //
-// Nó chỉ trả về một con số khi thân khai DUY NHẤT một giá trị token vào khác 0.
-// Cùng một lượt gọi khai lại nhiều lần thì không sao (message_start và
-// message_delta đều mang input_tokens=N là chuyện thường); nhưng HAI giá trị
-// khác nhau nghĩa là thân này chứa khung của hai lượt gọi khác nhau, và khi đó
-// không con số nào thuộc riêng hàng này — trả Ambiguous để người gọi bỏ qua.
+// Nhiều khung khai nhiều giá trị được GỘP MAX THEO TỪNG TRƯỜNG, đúng khuôn
+// mergeUsage của 9Router: Anthropic tách usage qua hai khung — message_start mang
+// input + cache thật (output là số giả 1), message_delta mang output tích luỹ thật
+// mà không nhắc lại input. Lấy một khung là mất nửa số liệu, bất kể lấy khung nào.
+// Xem RecoveredUsage.Mixed để biết vì sao bản trước từ chối cả nhóm này và vì sao
+// sự từ chối đó là một lỗi tiền.
 //
 // Bậc thang này được chọn bằng ĐO, không bằng suy luận: xem chú thích ở
-// RecoveredUsage.Ambiguous.
+// RecoveredUsage.Mixed.
 //
 // Trả Found=false khi không khung nào khai token vào: khi đó không có gì để cứu
 // và người gọi không nên ghi gì cả.
@@ -370,6 +406,9 @@ func RecoverInputTokens(responseBody string) RecoveredUsage {
 		cacheRead, cacheCreate int64
 		separate               bool
 	}
+	// subsetSeen là bằng chứng CẢ THÂN: chỉ cần MỘT node khai kiểu tập-con là quy
+	// ước của thân này đã rõ. Xem chỗ dùng nó ở cuối hàm.
+	subsetSeen := false
 	byInput := map[int64]buckets{}
 	// Token ra đi theo cùng luật: tập các giá trị khác 0 gặp trong thân. Một phần
 	// tử ⇒ đó là câu trả lời; nhiều hơn ⇒ nhập nhằng, không đoán.
@@ -409,6 +448,7 @@ func RecoverInputTokens(responseBody string) RecoveredUsage {
 		// sang kiểu OpenAI (xpiki làm đúng thế). Khung tách rời là khung nói đúng
 		// quy ước của upstream gốc, còn khung đã dịch là bản dịch của gateway.
 		got.separate = got.separate || node.cacheSeparate()
+		subsetSeen = subsetSeen || node.cacheSubset()
 		byInput[in] = got
 	}
 	for _, payload := range jsonPayloads(body) {
@@ -448,21 +488,54 @@ func RecoverInputTokens(responseBody string) RecoveredUsage {
 		// (> 1), thì mới là hai lượt trộn vào nhau.
 		out.OutputTokens, out.AmbiguousOutput = resolveCumulativeOutput(byOutput)
 	}
-	switch len(byInput) {
-	case 0:
-		return out
-	case 1:
-		for in, b := range byInput {
-			out.InputTokens = in
-			out.CacheReadTokens = b.cacheRead
-			out.CacheCreationTokens = b.cacheCreate
-			out.CacheSeparate = b.separate
-		}
-		return out
-	default:
-		out.Ambiguous = true
+	// GỘP MAX THEO TỪNG TRƯỜNG — khuôn mergeUsage của 9Router.
+	//
+	// Từng trường một, không phải "chọn khung thắng": khung message_start khai
+	// input+cache, khung message_delta khai output và bỏ trống input/cache. Chọn một
+	// khung là mất nửa số liệu, bất kể chọn khung nào.
+	//
+	// CacheSeparate là phép HOẶC chứ không phải max: một khung khai kiểu tách rời là
+	// đủ để chốt quy ước của upstream gốc, vì khung đã dịch sang dạng OpenAI là bản
+	// dịch của gateway, không phải lời của nhà cung cấp.
+	if len(byInput) == 0 {
 		return out
 	}
+	out.Mixed = len(byInput) > 1
+	for in, b := range byInput {
+		if in > out.InputTokens {
+			out.InputTokens = in
+		}
+		if b.cacheRead > out.CacheReadTokens {
+			out.CacheReadTokens = b.cacheRead
+		}
+		if b.cacheCreate > out.CacheCreationTokens {
+			out.CacheCreationTokens = b.cacheCreate
+		}
+		out.CacheSeparate = out.CacheSeparate || b.separate
+	}
+	// HÌNH DẠNG TẬP-CON THẮNG HÌNH DẠNG TÁCH-RỜI, và vế này là vế chống THU VƯỢT.
+	//
+	// Một thân có thể mang CẢ HAI quy ước: xpiki khai kiểu Anthropic ở message_start
+	// rồi khung cuối đã dịch sang kiểu OpenAI. Với gộp max, hai khung đó cho
+	// input = max(1200, 49200) = 49200 (số của khung đã dịch, ĐÃ GỘP cache) trong khi
+	// cờ tách-rời vẫn bật vì khung đầu bật nó — Total() cộng thêm 48000 cache lần
+	// nữa và ra 97.200 cho một prompt 49.200 token. THU GẤP ĐÔI.
+	//
+	// Phép kiểm chéo request_bytes KHÔNG bắt được: 200KB / 97.200 = 2,06 byte/token,
+	// còn ngưỡng là 40. Nó chỉ chặn số giả lệch hàng nghìn lần, không chặn sai gấp đôi.
+	//
+	// 9Router giải đúng chuyện này và giải bằng SỰ CÓ MẶT của trường: mergeUsage gộp
+	// max các trường thô, rồi canonicalizeUsage hỏi `usage.cached_tokens === undefined`
+	// — có mặt thì đi nhánh passthrough, tức coi input đã gồm cache. Vế dưới đây là
+	// đúng câu hỏi đó, viết ở mkp.
+	//
+	// Không dùng !cacheSeparate() vì cần BA trạng thái: khai tách-rời, khai tập-con,
+	// và không khai gì (một khung chỉ có input thì không phải bằng chứng cho bên nào,
+	// và coi nó là tập-con sẽ làm mất phần cache của thân Anthropic thuần).
+	if subsetSeen {
+		out.CacheSeparate = false
+	}
+	return out
 }
 
 // jsonPayloads bóc mọi khối JSON đáng thử trong thân phản hồi.

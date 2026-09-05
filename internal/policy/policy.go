@@ -42,16 +42,11 @@ func CheckModel(key store.Key, requestedModel, resolvedModel string) Decision {
 		"model "+firstNonEmpty(requestedModel, resolvedModel)+" is not allowed for this key")
 }
 
-// CheckProvider validates the upstream provider against the key allowlist.
-func CheckProvider(key store.Key, provider string) Decision {
-	if len(key.AllowedProviders) == 0 || provider == "" {
-		return allow()
-	}
-	if matchList(key.AllowedProviders, provider) {
-		return allow()
-	}
-	return deny(403, "provider_not_allowed", "provider "+provider+" is not allowed for this key")
-}
+// CheckProvider từng ở đây và đã bị XOÁ, không phải để nguyên như một hàm "chưa
+// dùng tới": tầng này không bao giờ biết provider (CPA chọn credential sau
+// intercept_before) nên nó luôn được gọi với chuỗi rỗng và luôn cho qua. Một cổng
+// mang tên đúng, trả Decision đúng hình dạng, và không chặn được gì là thứ khó
+// phát hiện nhất. Nơi thi hành thật là scheduler.HandlePick.
 
 // CheckIP validates the client IP against the allowlist. Empty allowlist
 // permits all. CIDR is not supported in v1 — exact match or wildcard suffix.

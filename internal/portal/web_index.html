@@ -298,6 +298,10 @@ function userInTokens(l){
 }
 const fmtInt = n => (n||0).toLocaleString('vi-VN');
 const fmtMicro = n => ((n||0)/1e6).toLocaleString('vi-VN',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' cr';
+// fmtQuota: dòng quota chiều credit lưu bằng micro-credit (cùng thang ví, 1 cr =
+// 1.000.000), token/request là số đếm. In cả hai bằng fmtInt như trước là dán một
+// chữ "credit" lên hai thang lệch nhau một triệu lần.
+const fmtQuota = (n, unit) => unit === 'credit' ? fmtMicro(n) : fmtInt(n);
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
 
 /* Token vẫn giữ trong localStorage cho script gọi API trực tiếp, nhưng server
@@ -533,7 +537,7 @@ function meterClass(percent){
 function qlineRow(line){
   const nums = line.unlimited
     ? '<span class="qline-unlimited">không giới hạn</span>'
-    : '<span class="nums"><b>' + fmtInt(line.used_amount) + '</b> / ' + fmtInt(line.total_amount) + '</span>'
+    : '<span class="nums"><b>' + fmtQuota(line.used_amount, line.unit) + '</b> / ' + fmtQuota(line.total_amount, line.unit) + '</span>'
       + '<div class="meter"><i class="' + meterClass(line.used_percent) + '" style="width:' + line.used_percent + '%"></i></div>';
   const reopen = line.reopens_at
     ? '<span class="chip" title="Mở lại lúc">↻ ' + esc(fmtDate(line.reopens_at)) + '</span>'
@@ -600,7 +604,7 @@ function planSummary(key){
     }
     const meter = show && !show.unlimited
       ? '<div class="meter"><i class="' + meterClass(show.used_percent) + '" style="width:' + show.used_percent + '%"></i></div>'
-        + '<span class="nums">' + fmtInt(show.used_amount) + '/' + fmtInt(show.total_amount) + ' ' + esc(show.unit_label) + '</span>'
+        + '<span class="nums">' + fmtQuota(show.used_amount, show.unit) + '/' + fmtQuota(show.total_amount, show.unit) + ' ' + esc(show.unit_label) + '</span>'
       : '<span class="qline-unlimited">không giới hạn</span>';
     return '<div class="keycard-plan">'
       + '<span class="pl">' + esc(plan.label || ('Gói ' + plan.position)) + '</span>'
@@ -1200,7 +1204,7 @@ async function openShop(keyID){
         + '<h3>' + esc(p.name) + '</h3>'
         + '<div class="desc">' + esc(p.description || '') + '</div>'
         + '<div class="specs">' + badge(period, 'muted')
-          + '<span class="mono" style="font-size:12px">' + fmtInt(p.quota_amount) + ' ' + esc(p.quota_scope) + '</span>'
+          + '<span class="mono" style="font-size:12px">' + fmtQuota(p.quota_amount, p.quota_kind) + ' ' + esc(p.quota_scope) + '</span>'
           + '<span class="muted" style="font-size:12px">' + (p.duration_days > 0 ? p.duration_days + ' ngày' : 'không giới hạn ngày') + '</span>'
         + '</div>'
         + '<div class="price">' + fmtMicro(p.price_credit) + '</div>'

@@ -266,7 +266,7 @@ func TestEstimateMeasuresWholeContextNotTheCap(t *testing.T) {
 	// Prompt 104.324 token thật ⇒ ~417.296 byte. Đây là hình dạng hàng 77538.
 	const realBytes = 417296
 	got := EstimateUsage(EstimateInput{RequestBytes: realBytes, ResponseBody: body})
-	if want := int64(float64(realBytes) / bytesPerTokenFallback); got.InputTokens != want {
+	if want := int64(float64(realBytes) / CharsPerToken); got.InputTokens != want {
 		t.Fatalf("token VÀO = %d, muốn %d", got.InputTokens, want)
 	}
 	// Sai số so với số upstream thật đo (104.324) phải nhỏ, và tuyệt đối không
@@ -290,5 +290,100 @@ func TestEstimateMeasuresWholeContextNotTheCap(t *testing.T) {
 	if small.InputTokens == large.InputTokens {
 		t.Errorf("hai prompt vượt trần ra cùng một con số (%d) — vẫn đang đo cái trần",
 			small.InputTokens)
+	}
+}
+
+// SỐ KÝ TỰ THẮNG SỐ BYTE, và đó là điều kiện để prompt tiếng Việt không bị đếm phồng.
+//
+// 9Router chia JSON.stringify(body).length cho 4 — length của JS đếm ĐƠN VỊ MÃ. Một
+// ký tự tiếng Việt là 1 ký tự và 3 byte, nên chia số byte cho 4 là đếm gần gấp ba.
+// Với thân toàn ASCII hai con số bằng nhau và không có gì để phân biệt; test này
+// dựng đúng cái chênh đó.
+func TestEstimatePrefersCharsOverBytes(t *testing.T) {
+	body := `{"choices":[{"delta":{"content":"xong"}}]}`
+	// 20.000 ký tự tiếng Việt ⇒ khoảng 60.000 byte.
+	got := EstimateUsage(EstimateInput{
+		RequestChars: 20000, RequestBytes: 60000, ResponseBody: body,
+	})
+	if want := int64(20000 / CharsPerToken); got.InputTokens != want {
+		t.Fatalf("token VÀO = %d, muốn %d (đếm theo ký tự)", got.InputTokens, want)
+	}
+	if got.InputTokens == int64(60000/CharsPerToken) {
+		t.Fatal("vẫn đang chia số BYTE — prompt tiếng Việt bị đếm phồng gấp ba")
+	}
+	// Hàng cũ (trước v30) không có số ký tự: bậc dự phòng đọc số byte, vẫn hơn 0.
+	old := EstimateUsage(EstimateInput{RequestBytes: 60000, ResponseBody: body})
+	if want := int64(60000 / CharsPerToken); old.InputTokens != want {
+		t.Errorf("bậc dự phòng cho hàng cũ = %d, muốn %d", old.InputTokens, want)
+	}
+}
+
+// CHIỀU RA ĐỌC BỘ ĐẾM CỘNG DỒN, KHÔNG ĐẾM LẠI THÂN ĐÃ CẮT.
+//
+// Cột response_body bị chặn ở 64KB (đầu 32 + đuôi 32), nên đếm lại trên nó là đếm
+// thiếu đúng phần giữa đã bị cắt — sai số một chiều, luôn về phía thất thu, và càng
+// lớn khi stream càng dài. served_content_chars được cộng ngay lúc khung đi qua nên
+// nó không phụ thuộc trần lưu trữ.
+func TestEstimatePrefersAccumulatedServedChars(t *testing.T) {
+	// Thân ĐÃ CẮT chỉ còn một khung 4 ký tự, còn stream thật đã trả 120.000 ký tự.
+	truncated := `{"choices":[{"delta":{"content":"xong"}}]}`
+	got := EstimateUsage(EstimateInput{
+		RequestChars: 1000, ServedContentChars: 120000, ResponseBody: truncated,
+	})
+	if want := int64(120000 / CharsPerToken); got.OutputTokens != want {
+		t.Fatalf("token RA = %d, muốn %d (đọc bộ đếm cộng dồn)", got.OutputTokens, want)
+	}
+	// Không có bộ đếm (hàng cũ) thì mới rơi về đếm lại trên thân.
+	fallback := EstimateUsage(EstimateInput{RequestChars: 1000, ResponseBody: truncated})
+	if fallback.OutputTokens != 1 {
+		t.Errorf("bậc dự phòng token RA = %d, muốn 1 (4 ký tự / 4)", fallback.OutputTokens)
+	}
+}
+
+// PHẢN HỒI KHÔNG STREAM PHẢI ĐẾM ĐƯỢC KÝ TỰ RA.
+//
+// Bộ đếm cũ chỉ biết các hình dạng của SSE (delta, content_block, choices[].delta),
+// nên với MỌI lượt không stream nó trả 0. Đo trên hệ thật 2026-09-05 ngay sau khi bật
+// cột served_content_chars: hàng 76e94f64 và 61d631b2 có thân 247 byte và
+// output_tokens 7 của host, mà bộ đếm ghi 0 — nhà cung cấp nào im lặng thì chiều RA
+// của những hàng đó miễn phí.
+func TestServedCharsCountsNonStreamingShapes(t *testing.T) {
+	cases := []struct {
+		ten  string
+		body string
+		muon int64
+	}{
+		{
+			"Anthropic Messages không stream (content[] cấp cao nhất)",
+			`{"id":"msg_1","type":"message","content":[{"type":"text","text":"mot hai ba"}],` +
+				`"usage":{"input_tokens":10,"output_tokens":3}}`,
+			int64(len("mot hai ba")),
+		},
+		{
+			"Anthropic tool_use không stream: tên tool + input là output có tính tiền",
+			`{"content":[{"type":"tool_use","name":"Read","input":{"path":"/a/b"}}]}`,
+			int64(len("Read") + len(`{"path":"/a/b"}`)),
+		},
+		{
+			"OpenAI không stream: message.tool_calls",
+			`{"choices":[{"message":{"content":"","tool_calls":[{"function":` +
+				`{"name":"grep","arguments":"{\"q\":\"x\"}"}}]}}]}`,
+			int64(len("grep") + len(`{"q":"x"}`)),
+		},
+		{
+			"Gemini: candidates[].content.parts[].text",
+			`{"candidates":[{"content":{"parts":[{"text":"xin chao"}]}}]}`,
+			int64(len([]rune("xin chao"))),
+		},
+	}
+	for _, c := range cases {
+		got := ServedContentChars(c.body)
+		if got == 0 {
+			t.Errorf("%s: đếm 0 ký tự ra — chiều RA của mọi hàng dạng này sẽ miễn phí", c.ten)
+			continue
+		}
+		if got != c.muon {
+			t.Errorf("%s: đếm %d ký tự, muốn %d", c.ten, got, c.muon)
+		}
 	}
 }

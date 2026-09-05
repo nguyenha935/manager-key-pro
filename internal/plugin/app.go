@@ -112,6 +112,18 @@ func Boot(cfg Config) (*App, error) {
 	backfillLast4(db, secretKey)
 	// Free holds left open by a crash (older than one hour).
 	billing.ReleaseStale(db, staleHoldMaxAgeMs)
+	// ĐÓNG HÀNG TREO Ở ĐÂY, MỘT LẦN, KHÔNG MỖI 5 PHÚT.
+	//
+	// Một hàng request hoặc một lượt gọi còn 'in_flight' sau khi tiến trình chết có
+	// đúng MỘT nguyên nhân: plugin bị khởi động lại giữa lượt gọi (request.complete
+	// là hook duy nhất đóng hàng, và nó không bao giờ chạy nữa). Sự kiện đúng để dọn
+	// là LÚC BOOT — chính lúc này — chứ không phải một vòng chạy mãi mãi soi lại hàng
+	// đang sống. Vòng 5 phút chỉ tồn tại vì trước đây không ai móc việc này vào boot.
+	//
+	// Trần tuổi vẫn giữ và vẫn cần: một lượt gọi thật có thể đang chạy khi CPA nạp
+	// lại plugin, và đóng nó là báo sai "không có kết quả" cho một request vẫn đang
+	// stream.
+	closeStrandedInFlight(db)
 	// Keep reclaiming stale holds and expiring full-mode logs in the background.
 	// Neither belongs on the request path: Purge is a full-table predicate and
 	// ReleaseStale scans every open reservation.
@@ -296,172 +308,56 @@ func startJanitor(db *store.DB) {
 		for range ticker.C {
 			billing.ReleaseStale(db, staleHoldMaxAgeMs)
 			logging.Purge(db)
-			// Q49: dọn lại việc gán usage ↔ attempt của DỮ LIỆU CŨ, đúng MỘT LẦN
-			// trong đời một DB. Chạy Ở ĐÂY, không ở boot: lần deploy đầu đặt nó
-			// trong migrate v18 và nó chặn cửa hơn 4 phút — CPA không mở được cổng,
-			// cả hệ thống trả 502. Mỗi vòng janitor một lô nhỏ, giữa các lô CPA
-			// phục vụ bình thường; con trỏ tiến độ nằm trong settings nên restart
-			// không mất chỗ dừng.
+			// KHÔNG CÒN MỘT BƯỚC NÀO SỬA SỐ LIỆU HAY NHÃN CỦA REQUEST Ở ĐÂY.
 			//
-			// Gác bằng BackfillFinalDone, KHÔNG chỉ BackfillDone: usage_records còn
-			// được ghi liên tục nên MAX(id) luôn vượt con trỏ khi có lưu lượng, và
-			// BackfillDone mở lại khối này mỗi nhịp. Đo trên journal sau Q58: hai
-			// câu UPDATE toàn bảng (mỗi câu ~8 giây giữ khoá ghi) chạy gần như mọi
-			// tick 5 phút — và ReaggregateRequestLogs chính là bước xoá input về 0
-			// khép vòng lặp 62 hàng. Luồng chạy thật KHÔNG cần backfill: Claim ghép
-			// usage ↔ attempt ngay khi usage về; đây chỉ là phần dọn lịch sử.
-			if !db.BackfillFinalDone() {
-				moved, errBackfill := db.BackfillUsageAttribution(200)
-				if errBackfill != nil {
-					log.Printf("[mkp] q49 backfill: %v", errBackfill)
-				} else if moved > 0 {
-					log.Printf("[mkp] q49 backfill: gan lai %d usage record ve dung request", moved)
-				}
-				// Ba bước tổng hợp là UPDATE TOÀN BẢNG (~8 giây/câu). Chỉ chạy khi
-				// đã dồn hết lịch sử, rồi CHỐT CỜ để không bao giờ chạy lại — kể cả
-				// khi lưu lượng mới đẩy MAX(id) lên và BackfillDone lại thành false.
-				if db.BackfillDone() {
-					// DeriveAttemptTotals chạy Ở ĐÂY để dọn hàng bị ĐẾM CACHE HAI
-					// LẦN: công thức cũ của nó cộng cache lên trên input trong khi
-					// input đã gồm cache, làm 22.437 lượt mang tổng gần gấp đôi.
-					// Trước bản này nó chỉ chạy khi một lô có usage đổi chủ, nên
-					// hàng x2 cũ không bao giờ được sửa lại.
-					if n, errDer := db.DeriveAttemptTotals(); errDer != nil {
-						log.Printf("[mkp] q49 dan xuat tong token luot goi: %v", errDer)
-					} else if n > 0 {
-						log.Printf("[mkp] q49 dan xuat lai tong token cho %d luot goi", n)
-					}
-					if _, errAtt := db.ReconcileAttemptOutcomes(); errAtt != nil {
-						log.Printf("[mkp] q49 dong bo nhan luot goi: %v", errAtt)
-					}
-					if _, errAgg := db.ReaggregateRequestLogs(); errAgg != nil {
-						log.Printf("[mkp] q49 tong hop hang request: %v", errAgg)
-					}
-					db.MarkBackfillFinalDone()
-					log.Printf("[mkp] q49 backfill: XONG toan bo bang (chot mot lan)")
-				}
-			}
-			// Q59: điền CÂU LỖI CỦA HOST vào cột bất biến host_error_message cho hàng
-			// cũ. Chạy TRƯỚC mọi vòng gán nhãn, và vòng gán nhãn có cờ đợi riêng —
-			// evidenceOf từ nay đọc CHÍNH cột đó làm bậc 4 của chuẩn phân loại, nên
-			// gán nhãn trước khi điền là đọc một cột rỗng rồi kết luận "không nguồn
-			// nào biết nguyên nhân", và con trỏ gán nhãn đi một chiều nên kết luận đó
-			// đứng lại vĩnh viễn. Đo trên DB thật: 3.633 hàng còn câu thật ở
-			// error_message, 104 hàng nữa cứu lại được từ request_attempts.
-			if !db.HostErrorBackfillDone() {
-				filled, errHost := db.BackfillHostErrorSweep()
-				if errHost != nil {
-					log.Printf("[mkp] q59 dien cau loi host: %v", errHost)
-				} else if filled > 0 {
-					log.Printf("[mkp] q59 dien cau loi host cho %d hang", filled)
-				}
-				if db.HostErrorBackfillDone() {
-					log.Printf("[mkp] q59 dien cau loi host: XONG toan bo bang")
-				}
-			}
-			// Q61: hiệu chuẩn tỉ lệ byte/token từ chính hàng mà nhà cung cấp ĐÃ tự đo.
-			// Chạy TRƯỚC vòng cứu vì vòng cứu đọc tỉ lệ này. Rẻ: một câu GROUP BY, và
-			// chỉ ghi khi trung vị thật sự đổi.
-			if _, errCal := db.CalibrateBytesPerToken(); errCal != nil {
-				log.Printf("[mkp] q61 hieu chuan ty le byte/token: %v", errCal)
-			}
-			// Q61: đọc token cho hàng mà đường usage của host không mang về. HAI nhánh,
-			// hết: thân upstream khai thì dùng luôn, không khai thì tự đếm từ
-			// request_bytes. Chạy TRƯỚC vòng gán nhãn — bậc 2 của ClassifyFinal coi
-			// token đọc được là bằng chứng ĐÃ PHỤC VỤ.
+			// Anh Hà bỏ toàn bộ chúng, và câu của anh là câu đúng: "Đúng duy nhất 1 luồng
+			// log phải chuẩn từ đầu đến cuối từng lượt gọi đều chuẩn và xong luôn."
 			//
-			// CỔNG CHỈ ĐẾM ỨNG VIÊN, không hỏi con trỏ ở đâu và luật bản mấy: điều kiện
-			// ứng viên tự nó là cửa gác (hàng có token thì tự rời tập), nên không còn
-			// con trỏ để đóng băng và không còn epoch để phá cái đóng băng đó. Bản trước
-			// cần hai vế ở đây chính vì cổng đếm-sau-con-trỏ khoá việc đặt lại con trỏ.
-			if db.RequestLogs().RecoveryPending() > 0 {
-				fixed, seen, estimated := logging.RecoverSweep(db)
-				if seen > 0 {
-					log.Printf("[mkp] q61 doc token: xet %d hang, sua %d hang", seen, fixed)
-				}
-				// Hàng TỰ ĐẾM phải được tính tiền, bằng ĐÚNG hàm mà hook dùng. Vòng dọn
-				// không tự làm được: internal/billing đã import internal/logging nên gọi
-				// ngược lại là vòng tròn import — tầng này là chỗ duy nhất import cả hai.
-				for _, row := range estimated {
-					chargeEstimatedUsage(row.LogRow, row.Usage)
-				}
-			}
-			// Q51: gán lại nhãn cho hàng log cũ theo chuẩn "kết quả nói theo lượt
-			// fallback CUỐI". Chạy SAU Q49 (dồn usage về đúng request) và SAU Q52
-			// (cứu token) — nhãn phụ thuộc token: bậc 2 của ClassifyFinal coi
-			// TOKEN CỨU ĐƯỢC là bằng chứng đã phục vụ. Gán nhãn trước khi cứu là
-			// ghi nhãn sai rồi để nó đứng yên: con trỏ gán nhãn đã đi qua, không
-			// ai quay lại. Dry-run trên bản sao DB thật đã cho thấy đúng lỗi đó —
-			// 15 hàng cứu được token ra mà nhãn không đổi.
+			// SÁU việc đã xoá, tất cả đều là VÁ NGỌN — hàng đã sai rồi, 5 phút sau sửa lại:
 			//
-			// RelabelSweep chạy NHIỀU lô nhỏ trong một vòng, mỗi lô một giao dịch,
-			// dừng ở trần 20 giây. 200 hàng mỗi 5 phút thì 34.874 hàng mất hơn 14
-			// tiếng — admin phải đợi qua đêm mới thấy nhãn đúng; còn một câu quét cả
-			// bảng là đúng lỗi Q49b (khoá ghi hàng phút, CPA trả 502). Giữa hai lô
-			// khoá được nhả nên CPA vẫn phục vụ bình thường.
-			// Gác bằng BackfillFinalDone, KHÔNG bằng BackfillDone — cùng bài học đã
-			// ghi ở khối Q49 phía trên, chỉ đi theo chiều ngược.
+			//   Q49  dọn gán usage ↔ lượt gọi cho dữ liệu cũ, kèm 3 bước tổng hợp lại
+			//        (DeriveAttemptTotals, ReconcileAttemptOutcomes, ReaggregateRequestLogs);
+			//   Q59  điền câu lỗi của host cho hàng cũ;
+			//   Q61  vòng cứu token — chính là bậc "đọc lại token 5 phút sau";
+			//   Q51  gán lại nhãn toàn bảng theo con trỏ;
+			//   Q57  gán lại nhãn cửa sổ mới nhất, MỖI 5 PHÚT, trên hàng ĐANG SỐNG.
 			//
-			// BackfillDone so con trỏ q49_backfill_cursor với MAX(usage_records.id).
-			// Chỗ DUY NHẤT đẩy con trỏ đó nằm TRONG khối Q49, mà khối đó đã bị chính
-			// cờ q49_backfill_final_done khoá MỘT LẦN cho cả đời DB (đúng thiết kế —
-			// hai câu UPDATE toàn bảng không được chạy lại trên dữ liệu sống). Nên sau
-			// phút cờ đó bật, con trỏ đóng băng vĩnh viễn, MAX(id) cứ tăng theo lưu
-			// lượng, và BackfillDone false MÃI MÃI.
+			// Q57 là cái tệ nhất trong sáu: nó tồn tại chỉ vì luồng cũ kết luận TRƯỚC khi
+			// bằng chứng về, nên phải có một vòng chạy mãi để sửa lại kết luận của chính
+			// mình. Luồng giờ không cần: token chốt ngay khi lượt gọi kết thúc hoặc bị ngắt
+			// (recoverInputTokens + estimateUsageNow tại request.complete), nhãn chốt SAU khi
+			// đã có token, và usage về muộn hơn complete thì recomputeRequestState chạy NGAY
+			// trong hook usage.handle — không phải 5 phút sau.
 			//
-			// Đo trên hệ thật 2026-08-31: q51 chạy lần cuối 07:58:35 — đúng tick cờ
-			// bật — rồi im lặng suốt 5 tiếng. 20.500 hàng không được gán lại theo luật
-			// mới, và mọi lần tăng RelabelStandardVersion vô hiệu lực từ khoá này.
+			// HỆ QUẢ, nói rõ chứ không giấu: hàng CŨ đứng nguyên như hiện tại. Cột token
+			// trống vẫn trống, nhãn sai vẫn sai, 1.196 request mang cờ lượt-cuối sai chỗ vẫn
+			// sai. Đó là lựa chọn của anh Hà: "chỉ cần fix lỗi để không lặp lại chứ không cần
+			// xử lý các req đã lỗi rồi."
 			//
-			// BackfillFinalDone là CỜ BỀN: "lịch sử đã dồn xong" là một sự đã xong,
-			// không phải một phép so động. Đó cũng chính là từ khoá mà khối Q49 dùng để
-			// tự khoá — cùng một câu hỏi thì phải cùng một câu trả lời.
-			if db.BackfillFinalDone() && db.HostErrorBackfillDone() && !db.RelabelDone() {
-				changed, seen := logging.RelabelSweep(db)
-				if seen > 0 {
-					log.Printf("[mkp] q51 relabel: xet %d hang, sua nhan %d hang", seen, changed)
-				}
-				if db.RelabelDone() {
-					log.Printf("[mkp] q51 relabel: XONG toan bo bang")
-				}
-			}
-			// Q57: gán lại nhãn cho CỬA SỔ HÀNG MỚI NHẤT, mỗi vòng, KHÔNG theo con trỏ.
+			// Mã của sáu vòng đó đã XOÁ KHỎI NGUỒN, không phải chỉ ngắt lời gọi: một vòng
+			// dọn còn nằm đó là một vòng người sau sẽ bật lại.
+			// HÀNG REQUEST treo đã chuyển hẳn về BOOT (closeStrandedInFlight): nguyên
+			// nhân duy nhất là tiến trình chết giữa lượt gọi, và sự kiện đó xảy ra
+			// đúng một lần — lúc khởi động lại.
 			//
-			// Con trỏ Q51 đi một chiều nên nó KHÔNG BAO GIỜ quay lại một hàng đã xét.
-			// Hàng nào được xét trước khi bằng chứng của nó về thì mang nhãn sai vĩnh
-			// viễn — và bằng chứng về muộn là chuyện thường xuyên (request.complete và
-			// usage.handle đi trên hai hàng đợi, usage về trung bình ~1,2 giây sau khi
-			// hàng log sinh). Đo được hàng 47196/47070 mang 'failed/client_canceled'
-			// trong khi có 183.333 / 180.813 token vào và đã thu tiền, và 14 hàng
-			// 'usage_missing' đứng lại cùng cơ chế.
+			// LƯỢT GỌI treo thì KHÔNG chuyển được, và con phải nói thẳng chỗ này thay vì
+			// gộp nó vào nhóm "đã bỏ". Nó có nguyên nhân thứ hai: vài đường upstream của
+			// CPA (retry trong executor, đường credits của Antigravity) gọi executor
+			// trực tiếp và KHÔNG BAO GIỜ publish usage. Với những lượt đó không có sự
+			// kiện nào để chờ, nên chỉ còn HẠN GIỜ.
 			//
-			// Chạy SAU Q51 và SAU Q52 vì cùng lý do: nhãn phụ thuộc token.
+			// Vì sao không đóng luôn ở request.complete: usage.handle có thể về SAU
+			// complete (hai hàng đợi khác nhau, đo được ~1,2 giây). Đóng ngay ở complete
+			// là cắt mất khả năng usage muộn nhận lại lượt gọi của CHÍNH nó, và con số
+			// đó thành hàng mồ côi — thu tiền vào một hàng không thuộc request nào.
 			//
-			// CŨNG ĐỢI cờ Q59 như vòng Q51: từ bản 7 vòng này được HAI CHIỀU (nó có
-			// thể HẠ nhãn), nên chạy nó trên một cột host_error_message chưa điền là
-			// hạ nhãn của hàng cũ bằng một cột rỗng — đúng thứ mà cái chặn một hướng
-			// vừa bỏ đã từng che.
-			if db.HostErrorBackfillDone() {
-				if changed, seen := logging.RelabelRecent(db); changed > 0 {
-					log.Printf("[mkp] q57 gan nhan lai cua so moi: xet %d hang, sua %d hang",
-						seen, changed)
-				}
-			}
-			// Attempt đã đăng ký mà không bao giờ có usage (vài đường upstream
-			// của CPA không publish) phải được đóng, nếu không chuỗi retry của
-			// request đó hiện "đang xử lý" vĩnh viễn. Cùng trần 15 phút với hold.
+			// Đây là HẠN GIỜ, không phải một vòng sửa số liệu: nó không đổi một con số
+			// hay một nhãn nào của request, nó chỉ đóng một hàng đang đợi thứ sẽ không
+			// bao giờ tới. Cùng loại với việc hoàn lại tiền giữ bị treo ngay bên trên.
 			if n, errExpire := db.RequestAttempts().ExpireStaleInFlight(staleHoldMaxAgeMs); errExpire != nil {
-				log.Printf("[mkp] expire stale attempts: %v", errExpire)
+				log.Printf("[mkp] dong luot goi treo: %v", errExpire)
 			} else if n > 0 {
-				log.Printf("[mkp] closed %d stale in-flight attempts", n)
-			}
-			// Hàng REQUEST treo, cùng lý do và cùng trần tuổi: request.complete là
-			// hook duy nhất đóng hàng, nên restart giữa lượt gọi để lại hàng
-			// 'in_flight' vĩnh viễn (10 hàng trên DB thật, cũ nhất mười ngày).
-			if n, errExpire := db.RequestLogs().ExpireStaleInFlight(staleHoldMaxAgeMs); errExpire != nil {
-				log.Printf("[mkp] expire stale request logs: %v", errExpire)
-			} else if n > 0 {
-				log.Printf("[mkp] closed %d stale in-flight request logs", n)
+				log.Printf("[mkp] dong %d luot goi treo", n)
 			}
 			if _, errPrune := db.Sessions().DeleteExpired(); errPrune != nil {
 				log.Printf("[mkp] prune sessions: %v", errPrune)
@@ -533,5 +429,30 @@ func authDirCandidates(cpaConfigPath string) []string {
 	return []string{
 		base,
 		filepath.Clean(filepath.Join(base, "..", ".cli-proxy-api")),
+	}
+}
+
+// closeStrandedInFlight đóng những hàng mà một lần chết tiến trình bỏ lại.
+//
+// Chạy MỘT LẦN lúc boot, không phải mỗi nhịp janitor. Lý do: một hàng request hoặc
+// một lượt gọi còn 'in_flight' sau khi plugin chết chỉ có đúng một nguyên nhân —
+// request.complete là hook duy nhất đóng hàng, và với request đó nó sẽ không bao giờ
+// chạy nữa. Không có nguyên nhân nào khác sinh ra hàng treo trong lúc hệ đang chạy
+// bình thường, nên một vòng soi mỗi 5 phút là soi lại hàng ĐANG SỐNG mà không có
+// việc gì để làm.
+//
+// TRẦN TUỔI vẫn giữ, và nó là vế bắt buộc: CPA nạp lại plugin trong khi vài lượt gọi
+// đang stream, và đóng một hàng như thế là dán "không có kết quả" lên một request vẫn
+// đang chạy. Cùng trần 15 phút với hold, cùng lý do.
+func closeStrandedInFlight(db *store.DB) {
+	if n, errExpire := db.RequestAttempts().ExpireStaleInFlight(staleHoldMaxAgeMs); errExpire != nil {
+		log.Printf("[mkp] dong luot goi treo tu lan chay truoc: %v", errExpire)
+	} else if n > 0 {
+		log.Printf("[mkp] dong %d luot goi treo tu lan chay truoc", n)
+	}
+	if n, errExpire := db.RequestLogs().ExpireStaleInFlight(staleHoldMaxAgeMs); errExpire != nil {
+		log.Printf("[mkp] dong hang request treo tu lan chay truoc: %v", errExpire)
+	} else if n > 0 {
+		log.Printf("[mkp] dong %d hang request treo tu lan chay truoc", n)
 	}
 }

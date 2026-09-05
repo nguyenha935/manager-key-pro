@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"log"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -29,6 +30,14 @@ func handleSchedulerPick(payload []byte) ([]byte, error) {
 	if len(req.Candidates) > 0 {
 		go catalog.HarvestCandidates(app.db, req)
 	}
-	resp := scheduler.HandlePick(app.db, req, crypto.HashKey(plaintext))
-	return okEnvelopeJSON(scheduler.MarshalPick(resp))
+	decision := scheduler.HandlePick(app.db, req, crypto.HashKey(plaintext))
+	if decision.Refuse {
+		// Từ chối phải đi bằng ENVELOPE LỖI. Một PickResponse rỗng bị host đọc
+		// thành "plugin không xử lý" và nó tự chọn credential — xem chú thích ở
+		// scheduler.Decision.
+		log.Printf("[mkp] pick refused: %s (%s) provider=%q model=%q",
+			decision.Code, decision.Reason, req.Provider, req.Model)
+		return errorEnvelopeStatus(decision.Code, decision.Reason, decision.Status), nil
+	}
+	return okEnvelopeJSON(scheduler.MarshalPick(decision.Resp))
 }

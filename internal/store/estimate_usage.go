@@ -111,17 +111,26 @@ func (r *RequestLogsRepo) SaveEstimatedUsage(in EstimatedUsageInput) (bool, erro
 // Guard usage_source = 'estimated': nếu số của host về giữa lúc tính tiền thì
 // AttachUsage đã ghi tiền THẬT của nó và nâng nhãn lên 'host' — ghi đè ở đây là thay
 // một con số đo được bằng một con số suy ra.
-func (r *RequestLogsRepo) SetEstimatedCost(requestID string, costMicro, quotaCharged int64) error {
+func (r *RequestLogsRepo) SetRecoveredCost(requestID, source string, costMicro, quotaCharged int64) error {
 	if requestID == "" {
 		return nil
+	}
+	// NGUỒN NÀO THU TIỀN THÌ GUARD THEO ĐÚNG NGUỒN ĐÓ.
+	//
+	// Bản trước chốt cứng 'estimated', nên khi nhánh ĐỌC TỪ THÂN bắt đầu thu tiền
+	// (hàng mang nhãn 'body') thì câu này không khớp hàng nào: tiền đã trừ vào ví
+	// nhưng cột cost của hàng log vẫn 0, và badge "chưa thu được" hiện trên hàng đã
+	// thu đủ — đúng lớp lỗi đã đo được ở 178 usage record ref 'usage:orphan:*'.
+	if source == "" {
+		source = "estimated"
 	}
 	if _, errExec := r.db.sql.Exec(`
 		UPDATE request_logs
 		   SET cost = ?, quota_charged = ?
 		 WHERE request_id = ?
-		   AND COALESCE(usage_source,'') = 'estimated'`,
-		costMicro, quotaCharged, requestID); errExec != nil {
-		return fmt.Errorf("set estimated cost: %w", errExec)
+		   AND COALESCE(usage_source,'') = ?`,
+		costMicro, quotaCharged, requestID, source); errExec != nil {
+		return fmt.Errorf("set recovered cost: %w", errExec)
 	}
 	return nil
 }

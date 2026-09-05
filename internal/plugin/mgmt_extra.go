@@ -29,12 +29,21 @@ type updateKeyBody struct {
 	RPM              *int     `json:"rpm"`
 	LogMode          *string  `json:"log_mode"`
 	Overflow         *bool    `json:"overflow_to_wallet"`
-	ExpiresAt        *int64   `json:"expires_at"` // -1 = never, 0 = leave alone
+	ExpiresAt        *int64   `json:"expires_at"` // -1 = không bao giờ, 0 = để nguyên
 	SetProviders     bool     `json:"set_providers"`
 	SetModels        bool     `json:"set_models"`
 	SetIP            bool     `json:"set_ip_allowlist"`
 }
 
+// mgmtUpdateKey ghi mọi thay đổi của một key trong MỘT transaction.
+//
+// Bản trước gọi tám phương thức Set* nối nhau, mỗi cái commit riêng. LogMode là
+// cái duy nhất tự kiểm giá trị và nó nằm gần CUỐI chuỗi: gửi log_mode sai chính
+// tả thì tên, chủ, hạn dùng, model, IP, RPM đều đã đổi xong, admin nhận đúng một
+// câu 400 và không có gì trên màn hình nói cho họ biết bảy cột kia đã đổi.
+//
+// Chuyển chủ vẫn là một transaction RIÊNG (TransferWithPackages) đặt trước, vì nó
+// phải kéo theo key_packages và có rào "đang có reservation mở" của riêng nó.
 func mgmtUpdateKey(body []byte) ([]byte, error) {
 	var in updateKeyBody
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
@@ -51,11 +60,23 @@ func mgmtUpdateKey(body []byte) ([]byte, error) {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
 	}
 
-	if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
-		if errRename := app.db.Keys().Rename(in.ID, *in.Name); errRename != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRename.Error()})
+	// Tên rỗng bị TỪ CHỐI, không bỏ qua êm. Bản trước lặng lẽ giữ tên cũ rồi trả
+	// 200 "updated", nên admin xoá tên, thấy báo đã lưu, tải lại thì tên cũ vẫn ở
+	// đó và không hiểu vì sao.
+	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "tên key không được để trống"})
+	}
+	// Kiểm mọi giá trị TRƯỚC khi ghi bất cứ thứ gì: một transaction không cứu được
+	// cái đã commit ở lần gọi trước, nên rào phải đứng trước cả lần ghi đầu tiên.
+	if in.RPM != nil && *in.RPM < 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "RPM không được âm (0 = không giới hạn)"})
+	}
+	if in.LogMode != nil {
+		if errMode := validLogMode(*in.LogMode); errMode != nil {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errMode.Error()})
 		}
 	}
+
 	if in.UserID != nil && strings.TrimSpace(*in.UserID) == "" {
 		// Bỏ trống owner = trả key về user hệ thống (key không thuộc ai nữa).
 		sys, errSys := EnsureSystemUser(app.db)
@@ -75,57 +96,118 @@ func mgmtUpdateKey(body []byte) ([]byte, error) {
 		if _, errTarget := app.db.Users().ByID(*in.UserID); errTarget != nil {
 			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "target user not found"})
 		}
-		if errTransfer := app.db.Keys().Transfer(in.ID, *in.UserID); errTransfer != nil {
+		// Gói hạn mức mang bản chụp chủ nên phải đi cùng key, trong cùng transaction.
+		// usage_records cố ý giữ chủ cũ: đó là lịch sử đã thu tiền.
+		if errTransfer := app.db.Keys().TransferWithPackages(in.ID, *in.UserID); errTransfer != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errTransfer.Error()})
-		}
-		// Quota packages carry an owner snapshot, so they must follow the key.
-		// Historical usage_records deliberately keep the previous owner.
-		if errRepoint := app.db.KeyPackages().TransferOwner(in.ID, *in.UserID); errRepoint != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errRepoint.Error()})
 		}
 		audit("admin", "key.transfer", in.ID, *in.UserID, "")
 	}
-	// 0 means "leave the current expiry alone"; -1 is the explicit never.
+
+	cols := []string{}
+	vals := []any{}
+	if in.Name != nil {
+		cols = append(cols, "name")
+		vals = append(vals, strings.TrimSpace(*in.Name))
+	}
+	// 0 nghĩa là "để nguyên hạn dùng", -1 là "không bao giờ hết hạn".
 	if in.ExpiresAt != nil && *in.ExpiresAt != 0 {
-		if errExpiry := app.db.Keys().SetExpiry(in.ID, *in.ExpiresAt); errExpiry != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExpiry.Error()})
-		}
+		cols = append(cols, "expires_at")
+		vals = append(vals, *in.ExpiresAt)
 	}
 	if in.SetModels {
-		if errSet := app.db.Keys().SetModels(in.ID, in.AllowedModels); errSet != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
-		}
+		cols = append(cols, "allowed_models")
+		vals = append(vals, store.EncodeJSONList(in.AllowedModels))
 	}
-	if in.SetProviders || in.SetIP {
-		providers := k.AllowedProviders
-		ips := k.IPAllowlist
-		if in.SetProviders {
-			providers = in.AllowedProviders
-		}
-		if in.SetIP {
-			ips = in.IPAllowlist
-		}
-		if errSet := app.db.Keys().SetAccess(in.ID, providers, ips); errSet != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
-		}
+	if in.SetProviders {
+		cols = append(cols, "allowed_providers")
+		vals = append(vals, store.EncodeJSONList(in.AllowedProviders))
+	}
+	if in.SetIP {
+		cols = append(cols, "ip_allowlist")
+		vals = append(vals, store.EncodeJSONList(in.IPAllowlist))
 	}
 	if in.RPM != nil {
-		if errSet := app.db.Keys().SetRPM(in.ID, *in.RPM); errSet != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
-		}
+		cols = append(cols, "rpm")
+		vals = append(vals, *in.RPM)
 	}
 	if in.LogMode != nil {
-		if errSet := app.db.Keys().SetLogMode(in.ID, *in.LogMode); errSet != nil {
-			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errSet.Error()})
-		}
+		cols = append(cols, "log_mode")
+		vals = append(vals, nullableLogMode(*in.LogMode))
 	}
 	if in.Overflow != nil {
-		if errSet := app.db.Keys().SetOverflow(in.ID, *in.Overflow); errSet != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errSet.Error()})
+		flag := 0
+		if *in.Overflow {
+			flag = 1
+		}
+		cols = append(cols, "overflow_to_wallet")
+		vals = append(vals, flag)
+	}
+	if len(cols) > 0 {
+		if errUpdate := app.db.Keys().UpdateFields(in.ID, cols, vals); errUpdate != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errUpdate.Error()})
 		}
 	}
-	audit("admin", "key.update", in.ID, k.UserID, "")
+	audit("admin", "key.update", in.ID, k.UserID, strings.Join(cols, ","))
 	return mgmtJSON(http.StatusOK, map[string]string{"id": in.ID, "status": "updated"})
+}
+
+// validLogMode và nullableLogMode nhân đôi rào của KeysRepo.SetLogMode, vì bản
+// transaction không đi qua phương thức ấy nữa. Giữ nguyên tập giá trị: rỗng =
+// theo cấu hình toàn cục.
+func validLogMode(mode string) error {
+	switch strings.TrimSpace(mode) {
+	case "", "full", "standard", "error_only":
+		return nil
+	}
+	return fmt.Errorf("chế độ ghi log không hợp lệ: %q (chỉ full|standard|error_only hoặc rỗng)", mode)
+}
+
+func nullableLogMode(mode string) any {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return nil
+	}
+	return mode
+}
+
+// ---- Key status (tạm tắt / bật lại / thu hồi) ----
+
+// mgmtSetKeyStatus là đường DUY NHẤT để tắt một key mà không xoá nó.
+//
+// Trước endpoint này, trang admin chỉ có "Xoá key này": muốn dừng một key đang bị
+// lạm dụng thì phải xoá vĩnh viễn, mất luôn cả gói và liên kết đơn hàng. Cổng
+// admission đã tôn trọng Key.IsActive từ lâu (hooks.go), tức DB đã hiểu 'disabled'
+// và 'banned' — chỉ thiếu đúng một cái nút.
+func mgmtSetKeyStatus(body []byte) ([]byte, error) {
+	var in struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	if strings.TrimSpace(in.ID) == "" {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id required"})
+	}
+	k, errKey := app.db.Keys().ByID(in.ID)
+	if errKey != nil {
+		if store.IsNotFound(errKey) {
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "key not found"})
+		}
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
+	}
+	// Thu hồi là một chiều: bật lại một key đã thu hồi thì cái nhãn "đã thu hồi"
+	// mất hết ý nghĩa với người từng được thông báo là key đó đã chết.
+	if k.Status == store.KeyStatusBanned && in.Status != store.KeyStatusBanned {
+		return mgmtJSON(http.StatusConflict, map[string]string{
+			"error": "key đã thu hồi thì không bật lại được, hãy tạo key mới"})
+	}
+	if errSet := app.db.Keys().SetStatus(in.ID, in.Status); errSet != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errSet.Error()})
+	}
+	audit("admin", "key.status", in.ID, k.UserID, in.Status)
+	return mgmtJSON(http.StatusOK, map[string]string{"id": in.ID, "status": strings.TrimSpace(in.Status)})
 }
 
 // ---- Key account bindings (% share of upstream accounts) ----

@@ -391,33 +391,59 @@ func (r *KeyPackagesRepo) ConsumeTx(tx *sql.Tx, packageID string, amount int64) 
 	return want, nil
 }
 
+// refundSQL trả lại phần hold không dùng, và MỞ LẠI gói khi chỗ đã có lại.
+//
+// Vế status là phần thiếu suốt từ đầu. ConsumeTx cắt hold xuống bằng ĐÚNG chỗ
+// còn lại (want > room → want = room), nên một request có estimate lớn hơn chỗ
+// còn sẽ đẩy used_amount chạm trần, và MarkStates đóng dấu 'exhausted'. Settle
+// trả lại phần không dùng — gói còn chỗ thật — nhưng dấu vẫn nằm đó, và Eligible
+// lọc status = 'active', nên một gói còn 2180/3000 chết vĩnh viễn: mọi request
+// sau đó là 402 quota_exhausted trên một gói chưa dùng hết. Đo trên DB thật
+// 2026-09-05: kpkg_4ikxnqx4mmyte333 đứng đúng ở thế đó, và trang key hiện
+// "Hết hạn mức" ngay cạnh thanh 27%.
+//
+// 'exhausted' và 'awaiting_renewal' là trạng thái DẪN XUẤT từ used >= total, nên
+// khi vế đó không còn đúng thì bỏ dấu mới là đúng — Replenish và Reset vốn đã làm
+// thế. 'disabled', 'removed', 'expired' là quyết định của admin hoặc của hạn chót,
+// không bao giờ bị chạm ở đây.
+//
+// Hạn chót KHÔNG cần kiểm trong câu này: Eligible vẫn lọc valid_until/cycle_end,
+// và MarkStates hồi sinh trước rồi mới đóng dấu expired trong cùng một lần chạy,
+// nên không có đường nào để một gói quá hạn được phục vụ.
+//
+// MAX(used_amount - ?, 0) giữ CHECK (used_amount >= 0) an toàn kể cả khi một
+// refund về hai lần.
+const refundSQL = `
+	UPDATE key_packages
+	SET used_amount = MAX(used_amount - ?, 0),
+		status = CASE
+			WHEN status IN ('exhausted','awaiting_renewal')
+			 AND total_amount IS NOT NULL
+			 AND MAX(used_amount - ?, 0) < total_amount THEN 'active'
+			ELSE status END,
+		updated_at = ?
+	WHERE id = ?`
+
 // RefundTx is Refund inside a caller-owned transaction, so a multi-window
 // settle refunds every member window atomically.
 func (r *KeyPackagesRepo) RefundTx(tx *sql.Tx, packageID string, amount int64) error {
 	if amount <= 0 {
 		return nil
 	}
-	if _, errExec := tx.Exec(`
-		UPDATE key_packages
-		SET used_amount = MAX(used_amount - ?, 0), updated_at = ?
-		WHERE id = ?`, amount, Now(), packageID); errExec != nil {
+	if _, errExec := tx.Exec(refundSQL, amount, amount, Now(), packageID); errExec != nil {
 		return fmt.Errorf("refund package: %w", errExec)
 	}
 	return nil
 }
 
-// Refund gives amount back to a package, never below zero. Used when a hold is
-// released or settled for less than it reserved.
+// Refund gives amount back to a package, never below zero, and lifts a dry flag
+// the refund just made false. Used when a hold is released or settled for less
+// than it reserved.
 func (r *KeyPackagesRepo) Refund(packageID string, amount int64) error {
 	if amount <= 0 {
 		return nil
 	}
-	// MAX(used_amount - ?, 0) keeps the CHECK (used_amount >= 0) constraint safe
-	// even if a refund arrives twice.
-	if _, errExec := r.db.sql.Exec(`
-		UPDATE key_packages
-		SET used_amount = MAX(used_amount - ?, 0), updated_at = ?
-		WHERE id = ?`, amount, Now(), packageID); errExec != nil {
+	if _, errExec := r.db.sql.Exec(refundSQL, amount, amount, Now(), packageID); errExec != nil {
 		return fmt.Errorf("refund package: %w", errExec)
 	}
 	return nil
@@ -531,6 +557,19 @@ func (r *KeyPackagesRepo) MarkStates(keyID string, now int64) error {
 		query string
 		args  []any
 	}{
+		{
+			// Chỗ đã có lại thì bỏ dấu cạn. Chạy ĐẦU TIÊN có chủ ý: hai câu dưới
+			// xét lại ngay hàng vừa hồi sinh trong cùng một lần chạy, nên một gói
+			// quá hạn chót ra khỏi hàm này là 'expired', không phải 'active'.
+			//
+			// Câu này cũng là đường TỰ CHỮA cho những hàng đã mắc từ trước: refund
+			// cũ không mở dấu, nên trước bản này chúng nằm 'exhausted' vĩnh viễn dù
+			// còn chỗ. Lần đầu mở trang key là chúng sống lại, không cần sửa tay DB.
+			`UPDATE key_packages SET status = 'active', updated_at = ?
+			 WHERE key_id = ? AND status IN ('exhausted','awaiting_renewal')
+			   AND total_amount IS NOT NULL AND used_amount < total_amount`,
+			[]any{now, keyID},
+		},
 		{
 			// Deadline passed: expired, regardless of remaining allowance.
 			`UPDATE key_packages SET status = 'expired', updated_at = ?

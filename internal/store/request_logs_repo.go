@@ -68,7 +68,18 @@ type RequestLog struct {
 	ResponseExcerpt string
 	// RequestBytes là ĐỘ DÀI THẬT của thân request (cột request_bytes, v25). Cần ở
 	// đây vì hook request.complete tự đếm ngay trên đường phục vụ — không đợi janitor.
-	RequestBytes      int64
+	RequestBytes int64
+	// RequestChars là SỐ KÝ TỰ của thân request (v30) — nguồn của phép chia khi
+	// phải tự đếm. 0 với hàng cũ, và bậc đếm rơi về RequestBytes cho nhóm đó.
+	RequestChars int64
+	// ServedContentChars là số ký tự nội dung upstream ĐÃ TRẢ, cộng dồn theo từng
+	// khung SSE (v30). Đây là chiều RA của phép tự đếm, và nó KHÔNG phụ thuộc trần
+	// 64KB của cột response_body như phép đếm cũ.
+	ServedContentChars int64
+	// RequestPath / RequestKind: đường HTTP host nhận, và loại lượt gọi rút ra từ
+	// nó. Kind rỗng đọc như "chat".
+	RequestPath       string
+	RequestKind       string
 	StartedAt         int64
 	CompletedAt       int64
 	PurgeAfter        int64
@@ -103,6 +114,12 @@ type RequestLogsRepo struct{ db *DB }
 func (d *DB) RequestLogs() *RequestLogsRepo { return &RequestLogsRepo{db: d} }
 
 // OpenLogInput is what intercept_before knows when a request arrives.
+// OutcomeCounted là kết quả của một lượt gọi ĐẾM TOKEN (/v1/messages/count_tokens,
+// :countTokens). Nó không phải succeeded và cũng không phải failed: không lượt gọi
+// upstream nào sinh token, nên mọi bậc thang phân loại đọc nó như "không có gì để
+// phân loại". Xem requestKindFromPath ở internal/plugin/hooks.go.
+const OutcomeCounted = "counted"
+
 type OpenLogInput struct {
 	RequestID      string
 	TraceID        string
@@ -118,7 +135,16 @@ type OpenLogInput struct {
 	// lọc secret. Xem migrate_v25.go: nó là nguồn duy nhất cho phép đường tự đếm
 	// đo đủ context của một prompt vượt trần 32KB.
 	RequestBytes int64
-	PurgeAfter   int64
+	// RequestChars là SỐ KÝ TỰ của thân request, đo cùng chỗ với RequestBytes. Đây
+	// là nguồn của phép chia khi phải tự đếm; RequestBytes chỉ còn là thước kiểm
+	// chéo. Xem migrate_v30.go.
+	RequestChars int64
+	// RequestPath là đường HTTP host đã nhận (CPA gửi trong Metadata:"request_path").
+	RequestPath string
+	// RequestKind là loại lượt gọi rút ra từ đường đó: "chat" hoặc "count_tokens".
+	// Rỗng nghĩa là chưa phân loại (hàng cũ) và mọi tầng đọc nó như "chat".
+	RequestKind string
+	PurgeAfter  int64
 }
 
 // Open creates or refreshes the in-flight row for one model execution.
@@ -138,8 +164,9 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 	_, errExec := r.db.sql.Exec(`
 		INSERT INTO request_logs (request_id, trace_id, key_id, user_id, mode,
 			model_requested, source_format, stream, client_ip, request_context,
-			request_bytes, outcome, started_at, purge_after, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)
+			request_bytes, request_chars, request_path, request_kind,
+			outcome, started_at, purge_after, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			-- Usage attaches facts only. Lifecycle fields are owned by Finalize
 			-- and requeststate.Resolve; never rewrite the request outcome here.
@@ -169,10 +196,15 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 			-- và ghi đè bằng 0 là xoá mất số đo duy nhất của prompt đó.
 			request_bytes = MAX(COALESCE(request_logs.request_bytes,0),
 			                    COALESCE(excluded.request_bytes,0)),
+			request_chars = MAX(COALESCE(request_logs.request_chars,0),
+			                    COALESCE(excluded.request_chars,0)),
+			request_path = COALESCE(excluded.request_path, request_logs.request_path),
+			request_kind = COALESCE(excluded.request_kind, request_logs.request_kind),
 			started_at = COALESCE(request_logs.started_at, excluded.started_at)`,
 		in.RequestID, nullIfEmpty(in.TraceID), nullIfEmpty(in.KeyID), nullIfEmpty(in.UserID),
 		in.Mode, nullIfEmpty(in.ModelRequested), nullIfEmpty(in.SourceFormat), boolToInt(in.Stream),
-		nullIfEmpty(in.ClientIP), nullIfEmpty(in.RequestExcerpt), in.RequestBytes, now,
+		nullIfEmpty(in.ClientIP), nullIfEmpty(in.RequestExcerpt), in.RequestBytes,
+		in.RequestChars, nullIfEmpty(in.RequestPath), nullIfEmpty(in.RequestKind), now,
 		nullIfZero(in.PurgeAfter), now)
 	if errExec != nil {
 		return fmt.Errorf("open request log: %w", errExec)
@@ -486,13 +518,25 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 
 // SetResponseBody stores the captured response body of a finished call.
 // Full mode only — the column exists for it and the purge job blanks it.
-func (r *RequestLogsRepo) SetResponseBody(requestID, body string) error {
+// SetResponseBody ghi thân phản hồi KHÔNG stream, kèm số ký tự nội dung nó mang.
+//
+// GHI ĐÈ chứ không cộng dồn cho bộ đếm: đường này nhận CẢ thân trong một lần, nên
+// cộng dồn là cộng thêm vào một con số có thể đã được đường stream ghi cho cùng
+// request. Một lượt gọi chỉ đi một trong hai đường, nhưng CPA gọi lại hook được
+// (retry ở tầng trên), và ghi đè thì lần nào cũng ra đúng con số của thân hiện có.
+func (r *RequestLogsRepo) SetResponseBody(requestID, body string, contentChars int64) error {
 	if requestID == "" || body == "" {
 		return nil
 	}
+	if contentChars < 0 {
+		contentChars = 0
+	}
 	_, errExec := r.db.sql.Exec(`
-		UPDATE request_logs SET response_body = ? WHERE request_id = ?`,
-		body, requestID)
+		UPDATE request_logs
+		   SET response_body = ?,
+		       served_content_chars = ?
+		 WHERE request_id = ?`,
+		body, contentChars, requestID)
 	if errExec != nil {
 		return fmt.Errorf("set response body: %w", errExec)
 	}
@@ -543,9 +587,24 @@ const bodyTruncMarker = `...[thân bị cắt giữa: giữ đầu và đuôi]..
 // Viết thẳng biểu thức nối vào cả năm chỗ của khối CASE cũng ra kết quả đúng,
 // nhưng khi đó một lần sửa lệch giữa các bản sao là ghi sai thân của mọi request
 // — và SQLite phải dựng lại chuỗi 64KB năm lượt cho mỗi chunk.
-func (r *RequestLogsRepo) AppendResponseBody(requestID, chunk string) error {
+// AppendResponseBody nối một khung SSE vào thân đã lưu VÀ cộng dồn số ký tự nội
+// dung khung đó mang.
+//
+// Hai việc trong MỘT câu UPDATE, không phải hai câu. Mỗi khung SSE là một lần giành
+// khoá ghi SQLite, và đường này đã là nguồn nghẽn khoá lớn nhất của plugin (đo
+// 2026-09-05: 2,767ms mỗi lần ở mức trần thân, ~917 nghìn lần trong 15 ngày, và cả
+// 13 lần khoá vỡ trong 30 ngày đều trong cửa sổ có nó chạy dày). Thêm một câu riêng
+// cho bộ đếm là nhân đôi con số đó để lấy một cột.
+//
+// VÌ SAO PHẢI CỘNG DỒN thay vì đếm lại thân lúc kết thúc: cột response_body bị chặn
+// ở 64KB (đầu 32 + đuôi 32), nên đếm lại trên nó là đếm thiếu đúng phần giữa đã cắt.
+// Sai số một chiều và luôn về phía thất thu — stream càng dài càng thiếu.
+func (r *RequestLogsRepo) AppendResponseBody(requestID, chunk string, contentChars int64) error {
 	if requestID == "" || chunk == "" {
 		return nil
+	}
+	if contentChars < 0 {
+		contentChars = 0
 	}
 	// Thân đang lưu luôn đã bị chặn ở lần nối trước, nên chuỗi trung gian không
 	// bao giờ lớn hơn (đầu + đuôi + marker + một chunk).
@@ -560,12 +619,14 @@ func (r *RequestLogsRepo) AppendResponseBody(requestID, chunk string) error {
 		                   || CASE WHEN COALESCE(request_logs.response_body,'') = ''
 		                           THEN '' ELSE char(10) END
 		                   || :chunk AS joined)
-		)
+		),
+		    served_content_chars = COALESCE(served_content_chars,0) + :chars
 		WHERE request_id = :rid`,
 		sql.Named("head", responseBodyHead),
 		sql.Named("tail", responseBodyTail),
 		sql.Named("marker", bodyTruncMarker),
 		sql.Named("chunk", chunk),
+		sql.Named("chars", contentChars),
 		sql.Named("rid", requestID))
 	if errExec != nil {
 		return fmt.Errorf("append response body: %w", errExec)
@@ -709,8 +770,8 @@ func (r *RequestLogsRepo) SaveRecoveredInput(in RecoveredInput) (bool, error) {
 	}
 	// recovered_input_tokens giữ con số ĐÃ GỘP, cùng một quy ước với input_tokens của
 	// host. Đó là điều kiện để mọi chỗ đọc nó (total_tokens ở đây, totalInTokens và
-	// userInTokens ở UI, ReaggregateRequestLogs) áp ĐÚNG MỘT phép, không phải mỗi chỗ
-	// một phép trên ba số rời.
+	// userInTokens ở UI, cửa tính tiền chargeRecoveredRow) áp ĐÚNG MỘT phép, không
+	// phải mỗi chỗ một phép trên ba số rời.
 	// SỐ ĐỌC ĐƯỢC THAY THẾ SỐ ƯỚC LƯỢNG, và phải TRỪ phần ước lượng ra.
 	//
 	// Vế recovered_input_tokens = 0 một mình khoá luôn nhóm 'estimated': bậc tự đếm
@@ -861,6 +922,27 @@ func (r *RequestLogsRepo) ExcerptFor(requestID string) (string, error) {
 	return excerpt.String, nil
 }
 
+// KindByRequest trả loại lượt gọi của một hàng ('chat' | 'count_tokens'), rỗng khi
+// hàng chưa phân loại. Một câu đọc MỘT cột: hook nào cũng gọi được mà không phải
+// đọc cả hàng log — nó nằm trên đường phục vụ.
+func (r *RequestLogsRepo) KindByRequest(requestID string) (string, error) {
+	if requestID == "" {
+		return "", nil
+	}
+	var kind sql.NullString
+	if errRow := r.db.sql.QueryRow(
+		`SELECT request_kind FROM request_logs WHERE request_id = ?`, requestID).Scan(&kind); errRow != nil {
+		if errRow == sql.ErrNoRows {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read request kind: %w", errRow)
+	}
+	if !kind.Valid {
+		return "", nil
+	}
+	return kind.String, nil
+}
+
 const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	COALESCE(key_id,''), COALESCE(user_id,''), mode,
 	COALESCE(model_requested, model, ''), COALESCE(model_served, model, ''),
@@ -877,7 +959,9 @@ const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	COALESCE(upstream_account,''),
 	COALESCE(recovered_output_tokens,0),
 	COALESCE(client_ip,''), COALESCE(request_context,''), COALESCE(response_body,''),
-	COALESCE(request_bytes,0),
+	COALESCE(request_bytes,0), COALESCE(request_chars,0),
+	COALESCE(served_content_chars,0),
+	COALESCE(request_path,''), COALESCE(request_kind,''),
 	COALESCE(started_at,0), COALESCE(completed_at,0), COALESCE(purge_after,0), created_at,
 	COALESCE(upstream_attempted,0), COALESCE(upstream_served,0), COALESCE(token_source,''),
 	COALESCE(token_quality,''), COALESCE(billing_status,''), COALESCE(final_error_code,'')`
@@ -895,6 +979,7 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 		&l.Alias, &l.FallbackFrom, &l.UpstreamAccount,
 		&l.RecoveredOutputTokens,
 		&l.ClientIP, &l.RequestExcerpt, &l.ResponseExcerpt, &l.RequestBytes,
+		&l.RequestChars, &l.ServedContentChars, &l.RequestPath, &l.RequestKind,
 		&l.StartedAt, &l.CompletedAt, &l.PurgeAfter, &l.CreatedAt,
 		&l.UpstreamAttempted, &l.UpstreamServed, &l.TokenSource, &l.TokenQuality,
 		&l.BillingStatus, &l.FinalErrorCode); errScan != nil {

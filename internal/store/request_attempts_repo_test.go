@@ -359,7 +359,13 @@ func TestMarkFinalFlagsTheDecidingAttempt(t *testing.T) {
 		}
 	}
 
-	// Re-marking a different attempt moves the flag rather than adding a second.
+	// GỌI LẠI VỚI MỘT LƯỢT KHÁC KHÔNG DỜI ĐƯỢC CỜ, và đó là chủ đích.
+	//
+	// "Lượt cuối" giờ có đúng một định nghĩa — attempt_no lớn nhất — nên nó không
+	// phụ thuộc người gọi. Bản trước để người gọi quyết định, và người gọi duy nhất
+	// (handleUsage) truyền lượt SINH TIỀN: hai khái niệm khác nhau nhồi vào một cột,
+	// lệch ở 157 request trên hệ thật. Xem MarkFinal và
+	// TestMarkFinalAlwaysMarksTheLastAttempt.
 	if errFinal := db.RequestAttempts().MarkFinal("req-final", 2); errFinal != nil {
 		t.Fatalf("re-mark: %v", errFinal)
 	}
@@ -368,8 +374,8 @@ func TestMarkFinalFlagsTheDecidingAttempt(t *testing.T) {
 	for _, a := range attempts {
 		if a.IsFinal {
 			finals++
-			if a.AttemptNo != 2 {
-				t.Errorf("final flag on attempt %d, want 2", a.AttemptNo)
+			if a.AttemptNo != 3 {
+				t.Errorf("final flag on attempt %d, want 3 (lượt cuối của chuỗi)", a.AttemptNo)
 			}
 		}
 	}
@@ -421,5 +427,59 @@ func TestRegisterRequiresRequestID(t *testing.T) {
 		KeyID: "key-x", UpstreamAccount: "auth-1",
 	}); errRegister == nil {
 		t.Error("Register accepted an empty request_id")
+	}
+}
+
+// MỘT ĐỊNH NGHĨA DUY NHẤT CHO "LƯỢT CUỐI": attempt_no lớn nhất.
+//
+// Bản trước đánh dấu is_final lên lượt mà Claim vừa bắt (lượt SINH TIỀN), trong khi
+// LastAttempt — nguồn của trạng thái hiện trên hàng log — đọc ORDER BY attempt_no
+// DESC. Hai định nghĩa trong cùng một hệ, và đo trên hệ thật 2026-09-05 chúng lệch
+// ở 157 request: hàng log hiện trạng thái của một lượt, modal chi tiết tô đậm một
+// lượt khác. Đó đúng là "trạng thái bên ngoài với chuỗi lượt gọi bên trong bị lệch".
+func TestMarkFinalAlwaysMarksTheLastAttempt(t *testing.T) {
+	db := raTestDB(t)
+	const reqID = "req-final"
+	seedLog(t, db, reqID, "key-final")
+	for _, auth := range []string{"auth-a", "auth-b", "auth-c"} {
+		if _, errRegister := db.RequestAttempts().Register(RegisterAttemptInput{
+			RequestID: reqID, KeyID: "key-final", Provider: "claude",
+			UpstreamAccount: auth, Model: "claude-opus-5",
+		}); errRegister != nil {
+			t.Fatalf("register %s: %v", auth, errRegister)
+		}
+	}
+
+	// Gọi với attemptNo của lượt GIỮA: định nghĩa không được phụ thuộc người gọi.
+	if errMark := db.RequestAttempts().MarkFinal(reqID, 2); errMark != nil {
+		t.Fatalf("MarkFinal: %v", errMark)
+	}
+	var finalNo int
+	if errRow := db.SQL().QueryRow(
+		`SELECT attempt_no FROM request_attempts WHERE request_id = ? AND is_final = 1`, reqID).
+		Scan(&finalNo); errRow != nil {
+		t.Fatalf("đọc lượt cuối: %v", errRow)
+	}
+	if finalNo != 3 {
+		t.Errorf("is_final trên lượt %d, muốn 3 (attempt_no lớn nhất)", finalNo)
+	}
+	// Và nó phải khớp với chính hàm sinh ra trạng thái ngoài.
+	last, ok := db.RequestAttempts().LastAttempt(reqID)
+	if !ok {
+		t.Fatal("LastAttempt không trả gì")
+	}
+	if last.AttemptNo != finalNo {
+		t.Errorf("LastAttempt = %d nhưng is_final = %d — hai định nghĩa lại lệch",
+			last.AttemptNo, finalNo)
+	}
+	// Đúng MỘT lượt được đánh dấu.
+	var marked int64
+	if errRow := db.SQL().QueryRow(
+		`SELECT COUNT(1) FROM request_attempts WHERE request_id = ? AND is_final = 1`, reqID).
+		Scan(&marked); errRow != nil {
+		t.Fatalf("đếm is_final: %v", errRow)
+	}
+	if marked != 1 {
+		t.Errorf("%d lượt mang is_final, muốn đúng 1", marked)
 	}
 }
