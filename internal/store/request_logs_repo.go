@@ -141,6 +141,20 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 			request_bytes, outcome, started_at, purge_after, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
+			-- Usage attaches facts only. Lifecycle fields are owned by Finalize
+			-- and requeststate.Resolve; never rewrite the request outcome here.
+			error_code = CASE WHEN excluded.output_tokens > 0
+			                   AND request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
+			                  THEN NULL ELSE request_logs.error_code END,
+			error_type = CASE WHEN excluded.output_tokens > 0
+			                  AND request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
+			                 THEN NULL ELSE request_logs.error_type END,
+			error_message = CASE WHEN excluded.output_tokens > 0
+			                     AND request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
+			                    THEN NULL ELSE request_logs.error_message END,
+			upstream_status = CASE WHEN excluded.output_tokens > 0
+			                       AND request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
+			                      THEN NULL ELSE request_logs.upstream_status END,
 			trace_id = COALESCE(excluded.trace_id, request_logs.trace_id),
 			key_id = COALESCE(excluded.key_id, request_logs.key_id),
 			user_id = COALESCE(excluded.user_id, request_logs.user_id),
@@ -266,13 +280,13 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			               WHEN request_logs.outcome IN ('failed','rejected')
 			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			               THEN NULL
-			               -- 'canceled' KHÔNG hạ thành succeeded (client thật sự đã
+			-- 'canceled' KHÔNG hạ thành succeeded (client thật sự đã
 			               -- ngắt), nhưng phải phân biệt ngắt-khi-chưa-có-gì với
 			               -- ngắt-SAU-KHI-đã-nhận-kết-quả: 173 hàng "Client ngắt"
 			               -- đang mang 54 triệu token và 296 credit đã thu, đọc như
 			               -- thể mất trắng.
 			               WHEN request_logs.outcome = 'canceled'
-			                    AND (excluded.total_tokens > 0 OR excluded.cost > 0)
+			                    AND (excluded.output_tokens > 0 OR excluded.reasoning_tokens > 0)
 			               THEN 'client_canceled_after_serve'
 			               ELSE request_logs.error_code END,
 			error_type = CASE
@@ -299,6 +313,11 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			upstream_status = CASE WHEN request_logs.error_code IN ('no_tokens','upstream_no_reply','usage_missing')
 			                            AND (excluded.total_tokens > 0 OR excluded.cost > 0)
 			                       THEN NULL ELSE request_logs.upstream_status END,
+			-- Lifecycle is resolved by requeststate after facts are attached. Keep
+			-- the existing request outcome and service evidence here; usage alone
+			-- must never turn an input-only canceled request into served.
+			outcome = request_logs.outcome,
+			upstream_served = request_logs.upstream_served,
 			upstream_account = COALESCE(excluded.upstream_account, request_logs.upstream_account),
 			provider = COALESCE(excluded.provider, request_logs.provider),
 			model_served = COALESCE(excluded.model_served, request_logs.model_served),
@@ -372,7 +391,7 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			latency_ms = COALESCE(excluded.latency_ms, request_logs.latency_ms),
 			status = COALESCE(excluded.status, request_logs.status),
 			fallback_from = COALESCE(excluded.fallback_from, request_logs.fallback_from),
-			upstream_served = MAX(request_logs.upstream_served, excluded.upstream_served),
+			upstream_served = request_logs.upstream_served,
 			token_source = CASE WHEN excluded.token_source = 'host' THEN 'host' ELSE COALESCE(request_logs.token_source, excluded.token_source) END,
 			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality),
 			billing_status = COALESCE(excluded.billing_status, request_logs.billing_status)`,

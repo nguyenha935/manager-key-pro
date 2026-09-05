@@ -17,6 +17,13 @@ func TestNormalizeAndValidateUsage(t *testing.T) {
 	if err != nil || n.Served || n.Quality != UsageMissing {
 		t.Fatalf("missing usage = %+v, err=%v", n, err)
 	}
+	inputOnly := UsageRecord{}
+	inputOnly.Detail.InputTokens = 380561
+	inputOnly.Detail.TotalTokens = 380561
+	n, err = NormalizeAndValidateUsage(inputOnly)
+	if err != nil || n.Served {
+		t.Fatalf("input-only usage must not prove service: %+v, err=%v", n, err)
+	}
 	bad := UsageRecord{}
 	bad.Detail.OutputTokens = -1
 	if _, err = NormalizeAndValidateUsage(bad); err == nil {

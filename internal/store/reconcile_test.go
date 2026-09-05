@@ -223,7 +223,7 @@ func TestRelabelCandidatesReadsEveryEvidenceSource(t *testing.T) {
 		t.Fatalf("seed last attempt: %v", errExec)
 	}
 	if _, errExec := db.SQL().Exec(`
-		UPDATE request_attempts SET total_tokens = 120
+		UPDATE request_attempts SET input_tokens = 100, output_tokens = 20, total_tokens = 120
 		 WHERE request_id = 'req-ev' AND attempt_no = 1`); errExec != nil {
 		t.Fatalf("seed first attempt: %v", errExec)
 	}
@@ -278,7 +278,7 @@ func TestRelabelCandidatesReadsEveryEvidenceSource(t *testing.T) {
 		{"HTTP lượt cuối", got.LastStatus == 502, got.LastStatus},
 		{"mã lượt cuối", got.LastCode == "upstream_gateway_error", got.LastCode},
 		{"câu lỗi lượt cuối", got.LastMessage == "502 Bad Gateway", got.LastMessage},
-		{"đã có token phục vụ", got.AnyTokensServed, got.AnyTokensServed},
+		{"đã có token phục vụ", got.AnyOutputServed, got.AnyOutputServed},
 		{"thân phản hồi có content", got.ResponseHasContent, got.ResponseHasContent},
 	}
 	for _, c := range checks {

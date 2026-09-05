@@ -1,9 +1,6 @@
 package billing
 
 import (
-	"fmt"
-	"log"
-
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -22,16 +19,6 @@ type Price struct {
 	CacheWritePerMtok float64 `json:"cache_write_per_mtok"`
 	PerCallCredit     float64 `json:"per_call_credit"`
 	HoldMultiplier    float64 `json:"hold_multiplier"`
-}
-
-// DefaultPrices returns sensible defaults in micro-credit per million tokens.
-// 1 USD = 1,000,000 micro-credit.
-func DefaultPrices() map[string]Price {
-	return map[string]Price{
-		"claude-sonnet-5": {Model: "claude-sonnet-5", InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, ReasoningPerMtok: 15_000_000, CacheReadPerMtok: 1_000_000, CacheWritePerMtok: 4_000_000, HoldMultiplier: 1.5},
-		"claude-opus-5":   {Model: "claude-opus-5", InputPerMtok: 15_000_000, OutputPerMtok: 75_000_000, ReasoningPerMtok: 75_000_000, CacheReadPerMtok: 2_000_000, CacheWritePerMtok: 19_000_000, HoldMultiplier: 1.5},
-		"claude-haiku-5":  {Model: "claude-haiku-5", InputPerMtok: 1_000_000, OutputPerMtok: 4_000_000, ReasoningPerMtok: 4_000_000, CacheReadPerMtok: 1_000_000, CacheWritePerMtok: 1_000_000, HoldMultiplier: 1.5},
-	}
 }
 
 const priceColumns = `model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
@@ -133,28 +120,28 @@ func cacheSeparateFromInput(inputTokens, cacheRead, cacheWrite int64) bool {
 	return inputTokens < cache
 }
 
-// SeedPricing populates the pricing table with DefaultPrices if empty.
-func SeedPricing(db *store.DB) error {
-	var count int
-	if errQuery := db.SQL().QueryRow(`SELECT COUNT(1) FROM pricing`).Scan(&count); errQuery != nil {
-		return fmt.Errorf("count pricing: %w", errQuery)
-	}
-	if count > 0 {
-		return nil
-	}
-	for _, p := range DefaultPrices() {
-		if _, errExec := db.SQL().Exec(`
-			INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
-				cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.Model, p.InputPerMtok, p.OutputPerMtok, p.ReasoningPerMtok,
-			p.CacheReadPerMtok, p.CacheWritePerMtok, p.HoldMultiplier, store.Now()); errExec != nil {
-			return fmt.Errorf("seed pricing %s: %w", p.Model, errExec)
-		}
-		log.Printf("[mkp] seeded pricing for %s", p.Model)
-	}
-	return nil
-}
+// KHÔNG CÓ SeedPricing, VÀ ĐỪNG THÊM LẠI.
+//
+// Bảng `pricing` là SỔ TAY CỦA ADMIN: một hàng ở đây nghĩa là "người vận hành đã
+// tự quyết giá này", và nó là tầng cao nhất trong pricing.Resolve nên nó thắng cả
+// giá đã sync. Vì thế chỉ UpdatePrice (route quản trị) được viết vào đây.
+//
+// Bản trước có SeedPricing() chạy lúc boot, chèn 3 giá hardcoded khi bảng rỗng.
+// Hai chỗ sai, đo trên DB thật 2026-09-04:
+//
+//  1. `count == 0` không phân biệt "DB mới" với "ADMIN VỪA CỐ Ý XOÁ". Admin xoá
+//     lúc 22:48:16, boot lúc 22:48:35 đặt lại y nguyên — audit_log ghi cả ba lần
+//     vòng lặp này (10:17→16:41, 22:46→02:47, 22:48:16→22:48:35). Không đường nào
+//     xoá được cái mà mỗi lần khởi động lại viết lại.
+//  2. Con số hardcoded là giá ĐỜI TRƯỚC. claude-opus-5 được seed 15/75 trong khi
+//     cả litellm, models.dev và openrouter đều niêm yết 5/25 — tức hàng mang nhãn
+//     "admin" lại là con số đắt gấp 3 và cũ nhất trong hệ thống, trên 22.282 lượt
+//     gọi. Ba tên đó cũng hardcoded chứ không đọc /v1/models của host, nên bảng
+//     giá hiện cả model host không hề phục vụ.
+//
+// Đáy đỡ khi admin chưa đặt gì đã có sẵn và nằm ĐÚNG TẦNG: pricing_base (giá
+// sync từ nhà cung cấp) rồi pricing.builtinRate. Xem internal/pricing/resolve.go.
+// Bảng rỗng là trạng thái ĐÚNG, không phải trạng thái cần vá.
 
 // UpdatePrice upserts one model's pricing row (admin management route).
 func UpdatePrice(db *store.DB, p Price) error {

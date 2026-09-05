@@ -66,13 +66,30 @@ func handleAuthenticate(payload []byte) ([]byte, error) {
 	}
 	// The owning user gates the key too: pending/disabled/banned owners are
 	// rejected even while the key row itself is still "active" (design §9).
-	if user, errUser := app.db.Users().ByID(key.UserID); errUser == nil {
-		if d := policy.CheckUserStatus(user); !d.Allowed {
-			log.Printf("[mkp] auth denied key %s: user %s status %s", key.ID, user.ID, user.Status)
+	//
+	// Chủ KHÔNG TỒN TẠI cũng phải chặn, không phải bỏ qua. Nhánh này từng là
+	// `if errUser == nil { … }`, nên mọi lỗi đọc user — kể cả "không có hàng nào"
+	// — đều rơi xuống nhánh cho qua: một key mà chủ đã biến mất vẫn phục vụ, và
+	// phục vụ bằng ví của một hàng không còn ở đó. keys.user_id là CASCADE nên
+	// đường xoá user bình thường không sinh ra được trạng thái này, nhưng
+	// PRAGMA foreign_keys có thể tắt trong một lần khôi phục DB, và đúng loại hàng
+	// mồ côi ấy đã từng lọt vào bảng key_packages (xem orphan_package_guard_test).
+	user, errUser := app.db.Users().ByID(key.UserID)
+	if errUser != nil {
+		if store.IsNotFound(errUser) {
+			log.Printf("[mkp] auth denied key %s: owner %s không còn tồn tại", key.ID, key.UserID)
 			resp := frontendAuthResponse{Authenticated: false}
 			raw, _ := json.Marshal(resp)
 			return okEnvelopeJSON(string(raw))
 		}
+		// Lỗi đọc tạm thời thì KHÔNG chặn: chặn ở đây biến một lần DB nghẽn thành
+		// mất toàn bộ lưu lượng, mà key và trạng thái key thì đã kiểm ở trên rồi.
+		log.Printf("[mkp] auth: không đọc được chủ key %s: %v", key.ID, errUser)
+	} else if d := policy.CheckUserStatus(user); !d.Allowed {
+		log.Printf("[mkp] auth denied key %s: user %s status %s", key.ID, user.ID, user.Status)
+		resp := frontendAuthResponse{Authenticated: false}
+		raw, _ := json.Marshal(resp)
+		return okEnvelopeJSON(string(raw))
 	}
 
 	// Principal flows into UsageRecord.APIKey — PoC confirmed this works.
@@ -300,6 +317,11 @@ func handleResponseAfter(payload []byte) ([]byte, error) {
 		if errSet := app.db.RequestLogs().SetResponseBody(req.RequestID, excerpt); errSet != nil {
 			log.Printf("[mkp] set response body: %v", errSet)
 		}
+		// Non-streaming responses have no later stream chunk to trigger recovery.
+		// Run the same bounded recovery path immediately so missing usage is not
+		// left for the janitor.
+		recoverInputTokens(req.RequestID)
+		recomputeRequestState(req.RequestID)
 	}
 	return okEnvelopeJSON(`{}`)
 }
@@ -508,7 +530,7 @@ func handleUsage(payload []byte) ([]byte, error) {
 				if result.Billed {
 					return "charged"
 				}
-				return "unverified"
+				return normalized.BillingStatus
 			}(),
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
@@ -516,8 +538,54 @@ func handleUsage(payload []byte) ([]byte, error) {
 		if errFinal := app.db.RequestAttempts().MarkFinal(result.RequestID, result.AttemptNo); errFinal != nil {
 			log.Printf("[mkp] mark final attempt: %v", errFinal)
 		}
+		// Usage can arrive after request.complete. Re-run the same resolver with
+		// the newly persisted facts; AttachUsage itself never mutates lifecycle.
+		recomputeRequestState(result.RequestID)
 	}
 	return okEnvelopeJSON(`{}`)
+}
+
+// recomputeRequestState is the late-evidence path for usage.handle. It is
+// synchronous and idempotent; the janitor is only a crash backstop.
+func recomputeRequestState(requestID string) {
+	if app == nil || requestID == "" {
+		return
+	}
+	row, errRow := app.db.RequestLogs().ByRequestID(requestID)
+	if errRow != nil {
+		return
+	}
+	ev := logging.FinalEvidence{HostOutcome: row.Outcome, HostStatus: row.HTTPStatus,
+		HasLastAttempt: false, AnyOutputServed: false, TokenSource: row.UsageSource}
+	if last, ok := app.db.RequestAttempts().LastAttempt(requestID); ok {
+		ev.HasLastAttempt, ev.LastOutcome, ev.LastStatus = true, last.Outcome, last.HTTPStatus
+		ev.LastCode, ev.LastMessage = last.ErrorCode, last.ErrorMessage
+	}
+	if had, err := app.db.RequestAttempts().HadFailedAttemptBeforeServe(requestID); err == nil {
+		ev.HadFailedAttemptBeforeServe = had
+	}
+	if served, err := app.db.RequestAttempts().AnyOutputServed(requestID); err == nil {
+		ev.AnyOutputServed = served
+	}
+	if providerOut, recoveredOut, err := outputTokenEvidence(requestID); err == nil {
+		ev.ProviderOutputTokens = providerOut
+		ev.RecoveredOutputTokens = recoveredOut
+	}
+	if !ev.AnyOutputServed {
+		if total, err := lastOkUsage(requestID); err == nil && total > 0 {
+			ev.AnyOutputServed = true
+			ev.TokenSource = "provider"
+		}
+	}
+	ev.ResponseHasContent = logging.ResponseHasRealContent(row.ResponseExcerpt)
+	verdict := logging.ClassifyFinal(ev)
+	_ = app.db.RequestLogs().Finalize(store.FinalizeInput{
+		RequestID: requestID, Outcome: verdict.Outcome, HTTPStatus: verdict.HTTPStatus,
+		ErrorType: verdict.Type, ErrorCode: verdict.Code, ErrorMessage: verdict.Message,
+		UpstreamAttempted: verdict.UpstreamAttempted, UpstreamServed: verdict.UpstreamServed,
+		TokenSource: verdict.TokenSource, TokenQuality: verdict.TokenQuality,
+		BillingStatus: verdict.BillingStatus, FinalErrorCode: verdict.Code,
+	})
 }
 
 // lastOkUsage trả tổng token của các usage record OK đã ghi cho request —
@@ -529,10 +597,25 @@ func lastOkUsage(requestID string) (int64, error) {
 	}
 	var total int64
 	errRow := app.db.SQL().QueryRow(`
-		SELECT COALESCE(SUM(input_tokens + output_tokens), 0)
+		SELECT COALESCE(SUM(output_tokens + reasoning_tokens), 0)
 		  FROM usage_records WHERE request_id = ? AND status = 'ok'`,
 		requestID).Scan(&total)
 	return total, errRow
+}
+
+// outputTokenEvidence returns real output/reasoning counts without collapsing
+// response-content evidence into a fake billable token. Attempts and usage
+// records are provider facts; recovered_output_tokens is body evidence.
+func outputTokenEvidence(requestID string) (provider, recovered int64, err error) {
+	if requestID == "" || app == nil {
+		return 0, 0, fmt.Errorf("no request")
+	}
+	err = app.db.SQL().QueryRow(`
+		SELECT COALESCE((SELECT SUM(output_tokens + reasoning_tokens)
+		                  FROM request_attempts WHERE request_id = ?), 0),
+		       COALESCE((SELECT recovered_output_tokens FROM request_logs WHERE request_id = ?), 0)`,
+		requestID, requestID).Scan(&provider, &recovered)
+	return provider, recovered, err
 }
 
 func handleComplete(payload []byte) ([]byte, error) {
@@ -593,12 +676,18 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// nhau: attempt (do Claim ghi) và usage_records (do billing ghi). Complete có
 	// thể chạy TRƯỚC usage.handle, nên thiếu một nguồn không có nghĩa là không có
 	// token — phải hỏi cả hai.
-	if served, errServed := app.db.RequestAttempts().AnyTokensServed(req.RequestID); errServed == nil && served {
-		ev.AnyTokensServed = true
+	if served, errServed := app.db.RequestAttempts().AnyOutputServed(req.RequestID); errServed == nil && served {
+		ev.AnyOutputServed = true
+		ev.TokenSource = "provider"
 	}
-	if !ev.AnyTokensServed {
+	if providerOut, recoveredOut, err := outputTokenEvidence(req.RequestID); err == nil {
+		ev.ProviderOutputTokens = providerOut
+		ev.RecoveredOutputTokens = recoveredOut
+	}
+	if !ev.AnyOutputServed {
 		if usage, errUsage := lastOkUsage(req.RequestID); errUsage == nil && usage > 0 {
-			ev.AnyTokensServed = true
+			ev.AnyOutputServed = true
+			ev.TokenSource = "provider"
 		}
 	}
 	// Thân phản hồi đã lưu: chỉ hỏi khi KHÔNG có token nào, vì đây là bậc dùng để
@@ -622,16 +711,23 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// Recovery may have produced usable token evidence synchronously. Re-read
 	// the request after recovery so final classification never reports a false
 	// zero-token result merely because usage.handle is asynchronous.
-	if !ev.AnyTokensServed {
+	if !ev.AnyOutputServed {
 		if logRow, errLog := app.db.RequestLogs().ByRequestID(req.RequestID); errLog == nil {
-			if logRow.RecoveredInputTokens > 0 || logRow.OutputTokens > 0 ||
-				logRow.InputTokens > 0 {
-				ev.AnyTokensServed = true
+			ev.TokenSource = logRow.UsageSource
+			if logRow.RecoveredOutputTokens > 0 || logRow.OutputTokens > 0 {
+				ev.AnyOutputServed = true
 				ev.ResponseHasContent = false
 			} else {
 				ev.ResponseHasContent = logging.ResponseHasRealContent(logRow.ResponseExcerpt)
 			}
 		}
+	}
+	// Recovery above may have written output evidence synchronously. Refresh the
+	// numeric fields before ClassifyFinal so requeststate can distinguish a real
+	// recovered token from content-only evidence (which is not billable yet).
+	if providerOut, recoveredOut, err := outputTokenEvidence(req.RequestID); err == nil {
+		ev.ProviderOutputTokens = providerOut
+		ev.RecoveredOutputTokens = recoveredOut
 	}
 	verdict := logging.ClassifyFinal(ev)
 	final := store.FinalizeInput{
@@ -650,35 +746,11 @@ func handleComplete(payload []byte) ([]byte, error) {
 		// nguyên văn req.Error nên bằng chứng không bao giờ bị kết luận xoá.
 		HostErrorMessage:  logging.RedactSecrets(logging.ErrorSummary(req.Error)),
 		UpstreamAttempted: ev.HasLastAttempt,
-		UpstreamServed:    ev.AnyTokensServed || ev.ResponseHasContent,
-		TokenSource: func() string {
-			if ev.AnyTokensServed {
-				return "provider"
-			}
-			if ev.ResponseHasContent {
-				return "response_body"
-			}
-			return "none"
-		}(),
-		TokenQuality: func() string {
-			if ev.AnyTokensServed {
-				return "verified"
-			}
-			if ev.ResponseHasContent {
-				return "recovered"
-			}
-			return "missing"
-		}(),
-		BillingStatus: func() string {
-			if !ev.HasLastAttempt {
-				return "released"
-			}
-			if ev.AnyTokensServed || ev.ResponseHasContent {
-				return "charged"
-			}
-			return "unverified"
-		}(),
-		FinalErrorCode: verdict.Code,
+		UpstreamServed:    verdict.UpstreamServed,
+		TokenSource:       verdict.TokenSource,
+		TokenQuality:      verdict.TokenQuality,
+		BillingStatus:     verdict.BillingStatus,
+		FinalErrorCode:    verdict.Code,
 	}
 	if errFinal := app.db.RequestLogs().Finalize(final); errFinal != nil {
 		log.Printf("[mkp] finalize request log: %v", errFinal)
@@ -697,24 +769,9 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// hold sau 15 phút — chậm hơn nhưng không mất tiền.
 	//
 	// 'succeeded' cũng không hoàn, vì complete có thể tới TRƯỚC usage.handle.
-	switch req.Outcome {
-	case "rejected":
+	switch verdict.Settlement {
+	case "release":
 		billing.Release(app.db, req.RequestID)
-	case "failed":
-		// An attempted request may have consumed upstream tokens even when the
-		// final status is an error. Release immediately only when there is no
-		// attempt, or when the attempt has no served/content evidence. Otherwise
-		// keep the hold for Charge/late recovery to settle.
-		if !ev.HasLastAttempt || (!ev.AnyTokensServed && !ev.ResponseHasContent) {
-			billing.Release(app.db, req.RequestID)
-		}
-	case "canceled":
-		// A cancel before CPA selected any credential never reached upstream;
-		// release its admission hold immediately. A cancel after intercept_after
-		// keeps the hold until usage/settlement arrives.
-		if !ev.HasLastAttempt {
-			billing.Release(app.db, req.RequestID)
-		}
 	}
 	return okEnvelopeJSON(`{}`)
 }
@@ -783,7 +840,7 @@ func recoverInputTokens(requestID string) {
 		// của 5 phút gần nhất đang 0 trong khi request_bytes của chúng có sẵn
 		// 1.023.264 byte (255.816 token). Đó đúng là khoảng thời gian admin mở màn
 		// hình ra xem, nên "đã sửa" mà nhìn vào vẫn thấy 0.
-		estimateUsageNow(requestID, logRow)
+		estimateUsageNow(requestID, logRow, found.OutputTokens)
 		return
 	}
 	in := store.RecoveredInput{
@@ -806,7 +863,7 @@ func recoverInputTokens(requestID string) {
 //
 // Điều kiện y hệt: phải có NỘI DUNG ĐÃ PHỤC VỤ trên thân. Lượt chưa trả gì thì chưa
 // phục vụ, và đếm cho nó là tính tiền một việc chưa xảy ra.
-func estimateUsageNow(requestID string, logRow store.RequestLog) {
+func estimateUsageNow(requestID string, logRow store.RequestLog, knownOutputTokens int64) {
 	if logRow.RequestBytes <= 0 || !store.HasContentEvidence(logRow.ResponseExcerpt) {
 		return
 	}
@@ -817,6 +874,14 @@ func estimateUsageNow(requestID string, logRow store.RequestLog) {
 		ResponseBody: logRow.ResponseExcerpt,
 	})
 	if !est.Any() {
+		return
+	}
+	// Input-only estimate is not proof that upstream served anything. A
+	// canceled/failed stream can leave a large request body and a single empty
+	// delta frame; charging the whole input in that case turns an unsuccessful
+	// request into a huge debit. Only estimate when the captured response
+	// contains actual generated output.
+	if est.OutputTokens <= 0 && knownOutputTokens <= 0 {
 		return
 	}
 	saved, errEst := app.db.RequestLogs().SaveEstimatedUsage(store.EstimatedUsageInput{

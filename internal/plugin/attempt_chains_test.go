@@ -41,7 +41,7 @@ func TestAttemptChainsEndpointKeepsErrorsPerAttempt(t *testing.T) {
 		t.Fatalf("claim 1: %v ok=%v", errClaim, ok)
 	}
 	if _, _, ok, errClaim := db.RequestAttempts().Claim("k_chain", "claude:apikey:second000",
-		store.AttemptUsage{Outcome: "succeeded", TotalTokens: 4200,
+		store.AttemptUsage{Outcome: "succeeded", InputTokens: 4190, OutputTokens: 10, TotalTokens: 4200,
 			Cost: 99000}, 0); errClaim != nil || !ok {
 		t.Fatalf("claim 2: %v ok=%v", errClaim, ok)
 	}

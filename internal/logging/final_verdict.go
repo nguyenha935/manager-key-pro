@@ -3,6 +3,7 @@ package logging
 import (
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/requeststate"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -45,7 +46,16 @@ type FinalEvidence struct {
 	LastMessage    string
 
 	// Bằng chứng tiền/token: có lượt nào sinh token không.
-	AnyTokensServed bool
+	AnyOutputServed bool
+	// AnyTokensServed is the legacy name retained for relabel callers compiled
+	// against the previous evidence struct. It is normalized immediately and
+	// never treated as a separate rule.
+	AnyTokensServed       bool
+	TokenSource           string
+	TokenQuality          string
+	AnyBilledUsage        bool
+	ProviderOutputTokens  int64
+	RecoveredOutputTokens int64
 
 	// HadFailedAttemptBeforeServe: trong chuỗi attempt của request này CÓ một lượt
 	// 'failed' TRƯỚC lượt thành công đầu tiên. Đây là bằng chứng DUY NHẤT hợp lệ
@@ -66,11 +76,18 @@ type FinalEvidence struct {
 
 // FinalVerdict là kết luận: bốn thứ đi thành một bộ, không được lệch nhau.
 type FinalVerdict struct {
-	Outcome    string
-	Code       string
-	Type       string
-	Message    string
-	HTTPStatus int
+	Outcome           string
+	Code              string
+	Type              string
+	Message           string
+	HTTPStatus        int
+	UpstreamAttempted bool
+	UpstreamServed    bool
+	Billable          bool
+	TokenSource       string
+	TokenQuality      string
+	BillingStatus     string
+	Settlement        string
 }
 
 // ClassifyFinal áp chuẩn trên cho một request.
@@ -97,6 +114,9 @@ type FinalVerdict struct {
 //  7. lượt cuối chưa bao giờ được claim → upstream_no_reply;
 //  8. no_tokens.
 func ClassifyFinal(ev FinalEvidence) FinalVerdict {
+	if !ev.AnyOutputServed {
+		ev.AnyOutputServed = ev.AnyTokensServed
+	}
 	host := strings.ToLower(strings.TrimSpace(ev.HostOutcome))
 	// Mã đọc từ DB có thể là mã ĐÃ BỎ: migrate v12/v13 đổi tên chúng trong
 	// request_logs nhưng không trong request_attempts, và bậc 1 của chuỗi dưới đây
@@ -105,17 +125,17 @@ func ClassifyFinal(ev FinalEvidence) FinalVerdict {
 
 	// 1. Plugin tự từ chối: quyết định đã đưa ra trước khi gọi upstream.
 	if host == "rejected" {
-		return FinalVerdict{
+		return withLifecycle(FinalVerdict{
 			Outcome:    "rejected",
 			Code:       ClassifyError("rejected", ev.HostStatus, ev.HostError),
 			Type:       "policy",
 			Message:    RedactSecrets(ErrorSummary(ev.HostError)),
 			HTTPStatus: ev.HostStatus,
-		}
+		}, ev)
 	}
 
 	// 2. Có token = đã phục vụ. Đây là bằng chứng mạnh nhất và nó thắng mọi câu chữ.
-	if ev.AnyTokensServed {
+	if ev.AnyOutputServed {
 		return servedVerdict(ev, host)
 	}
 
@@ -188,13 +208,13 @@ func ClassifyFinal(ev FinalEvidence) FinalVerdict {
 	if errorTypeForCode(code) == "upstream" && outcome == "canceled" {
 		outcome = "failed"
 	}
-	return FinalVerdict{
+	return withLifecycle(FinalVerdict{
 		Outcome:    outcome,
 		Code:       code,
 		Type:       errorTypeForCode(code),
 		Message:    msg,
 		HTTPStatus: status,
-	}
+	}, ev)
 }
 
 // servedVerdict xử lý nhánh ĐÃ PHỤC VỤ. Nó vẫn phải nói lên chuyện request này
@@ -206,18 +226,18 @@ func servedVerdict(ev FinalEvidence, host string) FinalVerdict {
 	// được charge ở tầng attempt.
 	if hasUpstreamFault(ev) {
 		code, msg, status := resolveFailureCode(ev, "failed")
-		return FinalVerdict{Outcome: "failed", Code: code, Type: errorTypeForCode(code), Message: msg, HTTPStatus: status}
+		return withLifecycle(FinalVerdict{Outcome: "failed", Code: code, Type: errorTypeForCode(code), Message: msg, HTTPStatus: status}, ev)
 	}
 	switch {
 	case host == "canceled":
 		// Client đóng kết nối SAU KHI upstream đã trả kết quả: token đã sinh, tiền
 		// đã thu. Đây là hành vi bình thường của client stream.
-		return FinalVerdict{
+		return withLifecycle(FinalVerdict{
 			Outcome: "canceled",
 			Code:    CodeClientCanceledAfterServe,
 			Type:    "client",
 			Message: "",
-		}
+		}, ev)
 	case ev.HadFailedAttemptBeforeServe:
 		// Thử lại THẬT: chuỗi attempt có lượt lỗi trước lượt thành công.
 		//
@@ -227,12 +247,12 @@ func servedVerdict(ev FinalEvidence, host string) FinalVerdict {
 		// về, tức nhãn ra đời trước số liệu. Đo được hàng 39146 (sinh 22:09:54,
 		// sau khi đã sửa nhánh SQL) vẫn mang nhãn này với ĐÚNG MỘT attempt
 		// succeeded không mã lỗi — mở modal ra không có log lỗi nào để hiện.
-		return FinalVerdict{
+		return withLifecycle(FinalVerdict{
 			Outcome: "succeeded",
 			Code:    CodeRetrySucceeded,
 			Type:    "retry",
 			Message: "",
-		}
+		}, ev)
 	}
 	// ĐÃ PHỤC VỤ, MÀ LƯỢT CUỐI VẪN LỖI. Đây là chuyện thật và phải nói ra.
 	//
@@ -270,18 +290,74 @@ func servedVerdict(ev FinalEvidence, host string) FinalVerdict {
 	// chính REQUEST này (client đóng kết nối), không phải lỗi của một credential.
 	if ev.HasLastAttempt && ev.LastOutcome == "failed" {
 		if code, _, _ := resolveFailureCode(ev, "succeeded"); code == CodeClientCanceled {
-			return FinalVerdict{
+			return withLifecycle(FinalVerdict{
 				Outcome: "succeeded",
 				Code:    CodeClientCanceledAfterServe,
 				Type:    "client",
-			}
+			}, ev)
 		}
 	}
 	// Thành công thẳng: KHÔNG mã lỗi, KHÔNG câu lỗi, KHÔNG mã HTTP.
 	//
 	// HTTPStatus để 0 có chủ đích: thành công thì HTTP luôn 200, in nó ra cạnh
 	// badge xanh là một ô thừa trên mọi hàng log.
-	return FinalVerdict{Outcome: "succeeded"}
+	return withLifecycle(FinalVerdict{Outcome: "succeeded"}, ev)
+}
+
+// withLifecycle is the sole request-level state/accounting resolver. The code
+// classifier above only explains an error; it cannot override lifecycle facts.
+func withLifecycle(v FinalVerdict, ev FinalEvidence) FinalVerdict {
+	upstreamFault := hasUpstreamFault(ev)
+	hostErrorIsClientCancel := isClientCode(ClassifyError(ev.HostOutcome, ev.HostStatus, ev.HostError))
+	if !upstreamFault && strings.EqualFold(ev.HostOutcome, "failed") &&
+		ev.LastOutcome != "succeeded" && !ev.AnyOutputServed && !hostErrorIsClientCancel {
+		upstreamFault = true
+	}
+	clientCanceled := !upstreamFault && (strings.EqualFold(ev.HostOutcome, "canceled") ||
+		isClientCode(CanonicalCode(v.Code)))
+	providerOutput, recoveredOutput := ev.ProviderOutputTokens, ev.RecoveredOutputTokens
+	responseContent := ev.ResponseHasContent
+	if ev.AnyOutputServed && providerOutput == 0 && recoveredOutput == 0 {
+		responseContent = true
+	}
+	d := requeststate.Resolve(requeststate.Evidence{
+		HostOutcome:                 ev.HostOutcome,
+		UpstreamAttempted:           ev.HasLastAttempt,
+		HasLastAttempt:              ev.HasLastAttempt,
+		LastOutcome:                 ev.LastOutcome,
+		HadFailedAttemptBeforeServe: ev.HadFailedAttemptBeforeServe,
+		UpstreamFault:               upstreamFault,
+		ClientCanceled:              clientCanceled,
+		ProviderOutputTokens:        providerOutput,
+		RecoveredOutputTokens:       recoveredOutput,
+		ResponseHasContent:          responseContent,
+		UsageBilled:                 ev.AnyBilledUsage,
+	})
+	v.Outcome = d.Outcome
+	v.UpstreamAttempted = d.UpstreamAttempted
+	v.UpstreamServed = d.UpstreamServed
+	v.Billable = d.Billable
+	v.TokenSource = d.TokenSource
+	v.TokenQuality = d.TokenQuality
+	v.BillingStatus = d.BillingStatus
+	v.Settlement = d.Settlement
+	switch d.Outcome {
+	case "in_flight":
+		v.Code, v.Type, v.Message, v.HTTPStatus = "", "", "", 0
+	case "canceled":
+		message := v.Message
+		v.Code, v.Type, v.Message, v.HTTPStatus = CodeClientCanceled, "client", message, 0
+		if d.UpstreamServed {
+			v.Code = CodeClientCanceledAfterServe
+		}
+	case "succeeded":
+		if ev.HadFailedAttemptBeforeServe {
+			v.Code, v.Type, v.Message, v.HTTPStatus = CodeRetrySucceeded, "retry", "", 0
+		} else {
+			v.Code, v.Type, v.Message, v.HTTPStatus = "", "", "", 0
+		}
+	}
+	return v
 }
 
 // hasUpstreamFault nói lượt cuối có dấu hiệu lỗi phía upstream hay không. Dùng

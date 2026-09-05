@@ -149,6 +149,24 @@ func ChargeEstimated(db *store.DB, rec UsageRecord, requestID string) (ChargeRes
 func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, error) {
 	out := ChargeResult{}
 	now := store.Now()
+	normalized, errNormalize := NormalizeAndValidateUsage(rec)
+	if errNormalize != nil {
+		return out, errNormalize
+	}
+	rec = normalized.Record
+	// For an upstream-failed attempt, request input is evidence that CPA tried
+	// the call, not evidence that the provider served a response. Keep the raw
+	// input on the attempt for audit, but exclude it from the default debit. This
+	// prevents a 499/5xx with an empty or tiny output from charging the entire
+	// prompt. Generated output/reasoning remains billable when present.
+	costRec := rec
+	if rec.Failed {
+		costRec.Detail.InputTokens = 0
+		costRec.Detail.CachedTokens = 0
+		costRec.Detail.CacheReadTokens = 0
+		costRec.Detail.CacheCreationTokens = 0
+		costRec.Detail.TotalTokens = rec.Detail.OutputTokens + rec.Detail.ReasoningTokens
+	}
 
 	key, errKey := db.Keys().ByID(rec.APIKey)
 	if errKey != nil {
@@ -182,7 +200,14 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	// rec.AuthID là credential CPA đã thực sự gọi ("claude:apikey:fd74e9378020"),
 	// nên hệ số theo credential áp đúng lượt gọi đó chứ không áp cả nhà cung cấp.
 	multiplier := pricing.EffectiveMultiplier(db, rec.Provider, rec.AuthID, key.ID)
-	out.CostMicro = ComputeCostScaled(rec, price, multiplier)
+	out.CostMicro = ComputeCostScaled(costRec, price, multiplier)
+	// A failed input-only record proves an attempt was measured, but not that any
+	// result was served. Preserve its token evidence on the attempt/log while
+	// keeping customer billing at zero. Failed partial responses with generated
+	// output remain billable for the evidenced portion.
+	if !normalized.Billable {
+		out.CostMicro = 0
+	}
 	priceSnapshotJSON := marshalSnapshot(snapshotFromResolved(rec.Model, resolved, multiplier))
 	origin, revision := resolved.Origin, resolved.Revision
 	multiplierSnapshotJSON := fmt.Sprintf("{\"provider\":%q,\"credential\":%q,\"key\":%q,\"multiplier\":%v}", rec.Provider, rec.AuthID, key.ID, multiplier)
@@ -287,7 +312,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 
 	// Rule: charge by tokens, not by hook invocations. A failed attempt always
 	// arrives with an empty Detail, so this is also what makes failures free.
-	if rec.Detail.TotalTokens == 0 {
+	if !normalized.Billable {
 		if errRecord := recordUsage(db, key, rec, recordInput{
 			cost: out.CostMicro, source: "", billed: 0,
 			requestID: requestID, attemptNo: attemptNo,
@@ -317,7 +342,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 					priceSnapshotJSON = updated
 				}
 			}
-			out.CostMicro = ComputeCostScaled(rec, price, multiplier)
+			out.CostMicro = ComputeCostScaled(costRec, price, multiplier)
 		}
 	}
 

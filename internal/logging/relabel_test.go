@@ -50,9 +50,9 @@ func TestRelabelBatchFollowsLastFallback(t *testing.T) {
 		}
 		if _, errExec := db.SQL().Exec(`
 			UPDATE request_attempts SET outcome = ?, error_code = ?, error_message = ?,
-				http_status = ?, total_tokens = ?, input_tokens = ?
+				http_status = ?, total_tokens = ?, input_tokens = ?, output_tokens = CASE WHEN ? > 0 THEN 1 ELSE 0 END
 			 WHERE request_id = ? AND attempt_no = ?`,
-			outcome, code, message, status, tokens, tokens, requestID, no); errExec != nil {
+			outcome, code, message, status, tokens, tokens, tokens, requestID, no); errExec != nil {
 			t.Fatalf("seed attempt %s/%d: %v", requestID, no, errExec)
 		}
 	}
@@ -127,7 +127,7 @@ func TestRelabelBatchFollowsLastFallback(t *testing.T) {
 // Đây là hình dạng của 15 hàng đo được trên DB thật: thân phản hồi có
 // content_block_delta + message_stop và khai output_tokens thật, nhưng đường usage
 // của host không mang số về nên request_attempts và usage_records đều trống. Bậc 2
-// của ClassifyFinal (AnyTokensServed) chỉ hỏi đúng hai bảng đó, nên cứu được token
+// của ClassifyFinal (AnyOutputServed) chỉ hỏi đúng hai bảng đó, nên cứu được token
 // mà không dạy bậc 2 đọc cột cứu thì nhãn chỉ chuyển từ upstream_no_reply sang
 // usage_missing — vẫn sai, chỉ đổi tên.
 func TestRelabelCountsRecoveredTokensAsServed(t *testing.T) {
@@ -232,7 +232,7 @@ func TestRelabelRecentIsTwoWayAndStable(t *testing.T) {
 	}
 	if _, errMark := db.SQL().Exec(`
 		UPDATE request_attempts SET outcome = 'succeeded', input_tokens = 183333,
-			total_tokens = 183339 WHERE request_id = 'req-upgrade' AND attempt_no = ?`,
+			output_tokens = 6, total_tokens = 183339 WHERE request_id = 'req-upgrade' AND attempt_no = ?`,
 		no); errMark != nil {
 		t.Fatalf("mark: %v", errMark)
 	}

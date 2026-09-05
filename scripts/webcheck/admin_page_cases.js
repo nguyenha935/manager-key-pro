@@ -342,10 +342,14 @@ const keyPageState = {
       // renderKeys fans out to three lists; only the key list matters here.
       if (path.endsWith('/keys')) {
         // A row must exist, or "does the row link to the page" asserts nothing.
+        // /keys trả keyview.Key: có state/state_tone/plans/serving_plan. Fixture cũ
+        // chỉ có status + overflow_to_wallet, đúng hình dạng 19-cột-thô mà endpoint
+        // trả trước đây, nên không case nào phát hiện được bảng không hiện hạn mức.
         return Promise.resolve({ok: true, json: () => Promise.resolve({keys: [{
           id: keyPageState.id, masked: keyPageState.masked, prefix: keyPageState.prefix,
-          name: keyPageState.name, user_id: 'u1', status: 'active', expires_at: -1,
-          overflow_to_wallet: false,
+          name: keyPageState.name, user_id: 'u1', status: 'active',
+          state: 'Đang dùng', state_tone: 'success', expires_at: -1,
+          overflow_to_wallet: false, serving_plan: 'g1', plans: fixPlans,
         }]})});
       }
       const what = path.endsWith('/users') ? 'users' : 'packages';
@@ -372,6 +376,98 @@ const keyPageState = {
     const keysHtml = await renderKeys();
     if (!keysHtml.includes('openKeyPage')) throw new Error('keys rows still open a modal');
     checks.push('keys rows open the per-key page');
+
+    // Nút Copy ở bảng key phải copy THẲNG vào clipboard. Bản trước gọi
+    // revealKeyInto để mở thêm một hàng hiện lại key rồi bắt bấm Copy lần hai —
+    // một bước không ai yêu cầu, và bốn hàm phục vụ nó (một hàm trỏ vào id không
+    // tồn tại, một hàm không ai gọi) đã bị xoá cùng.
+    if (!keysHtml.includes('copyKeyNow(')) throw new Error('nút Copy ở bảng key không copy thẳng');
+    for (const dead of ['revealKeyInto(', 'kl-reveal-', 'hideRevealedInto(', 'revealBoxHTML(']) {
+      if (PAGE_MARKUP.includes(dead)) throw new Error('còn sót đường mở khối reveal: ' + dead);
+    }
+    checks.push('bảng key: Copy đi thẳng clipboard, không mở thêm hàng hiện key');
+
+    // Bảng key phải hiện GÓI và LƯỢNG ĐÃ DÙNG bằng số thật từ keyview, không phải
+    // cột quota đóng băng. "Tràn sang ví" không còn chiếm một cột riêng.
+    for (const needle of ['Gói đang dùng', 'Hạn mức', 'Gói A', 'gói 1/3', '400 / 1.000', '(40%)']) {
+      if (!keysHtml.includes(needle)) throw new Error('bảng key thiếu ' + JSON.stringify(needle));
+    }
+    if (keysHtml.includes('<th>Tràn sang ví</th>')) throw new Error('Tràn sang ví vẫn chiếm một cột riêng');
+    // Tiêu đề cột KHÔNG được là "Hạn mức đang chặn": keyListUsageCell rơi về dòng
+    // dùng nhiều nhất khi không dòng nào chặn, nên tên ấy đứng trên một con số
+    // không chặn gì — sai đúng vào lúc mọi thứ đang ổn.
+    if (keysHtml.includes('Hạn mức đang chặn')) throw new Error('tiêu đề nói "đang chặn" cho cả hàng không bị chặn');
+    assertTablesAligned('bảng key', keysHtml);
+    checks.push('bảng key hiện gói đang phục vụ + lượng đã dùng có thật, thẳng cột');
+
+    // Chủ key phải hiện, và một key KHÔNG gán user không được làm trắng trang.
+    //
+    // Lỗi thật đã gặp: /keys đổi sang keyview.Key — struct đó cố tình KHÔNG có
+    // user_id, vì chính nó là thứ trang kiểm tra key công khai trả cho người lạ —
+    // nên uName(k.user_id) chạy .slice trên undefined và cả trang key trắng bóc
+    // với "Cannot read properties of undefined (reading 'slice')".
+    // Fixture /users trả rỗng, nên ô chủ key rơi về 12 ký tự đầu của id — vẫn
+    // phải hiện MỘT cái gì nhận diện được chủ, không được là undefined.
+    if (!keysHtml.includes('u1')) throw new Error('bảng key không hiện chủ key');
+    const savedFetch2 = global.fetch;
+    global.fetch = (url) => {
+      const path = String(url);
+      if (path.endsWith('/keys')) {
+        // Key hệ thống: không user_id, không plans — hai thứ vắng cùng lúc.
+        return Promise.resolve({ok: true, json: () => Promise.resolve({keys: [{
+          id: 'k_sys', masked: 'sk***9', prefix: 'sk', name: 'Key hệ thống',
+          state: 'Chưa có gói', state_tone: 'warn', expires_at: -1,
+        }]})});
+      }
+      const what = path.endsWith('/users') ? 'users' : 'packages';
+      return Promise.resolve({ok: true, json: () => Promise.resolve({[what]: []})});
+    };
+    let sysHtml = '';
+    try { sysHtml = await renderKeys(); } finally { global.fetch = savedFetch2; }
+    if (!sysHtml.includes('không gán user')) throw new Error('key không gán user không được nói rõ');
+    if (!sysHtml.includes('chưa có gói')) throw new Error('key không có gói phải nói rõ là chưa có gói');
+    checks.push('key không gán user / chưa có gói vẫn render, không làm trắng trang');
+
+    // Địa chỉ trang người dùng phải TƯƠI, cả ở nút Copy và ở dòng chữ dưới đầu
+    // trang Key. Lỗi thật: fillPortalURL là chỗ DUY NHẤT đọc cache
+    // (loadPortalStatus không force), nên sau khi đổi địa chỉ ở tab Hệ thống thì
+    // dòng chữ hiện link CŨ trong khi nút Copy ngay trên đưa link MỚI.
+    const savedFetch3 = global.fetch;
+    let portalHits = 0;
+    global.fetch = (url) => {
+      const path = String(url);
+      if (path.includes('/portal/status')) {
+        portalHits += 1;
+        // Lần đọc thứ hai trả địa chỉ ĐÃ ĐỔI: chỉ bản đọc tươi mới thấy nó.
+        const publicURL = portalHits === 1 ? 'https://cu.example.com/user' : 'https://moi.example.com/user';
+        return Promise.resolve({ok: true, json: () => Promise.resolve(
+          {enabled: true, public_url: publicURL, tunnel: {running: false, url: ''}})});
+      }
+      return Promise.resolve({ok: true, json: () => Promise.resolve({})});
+    };
+    const slot = new El('span');
+    slot.id = 'key-portal-url';
+    byID['key-portal-url'] = slot;
+    try {
+      await fillPortalURL();                       // lần 1: nạp cache
+      await fillPortalURL();                       // lần 2: phải đọc lại, không dùng cache
+    } finally { global.fetch = savedFetch3; delete byID['key-portal-url']; }
+    if (portalHits < 2) throw new Error('fillPortalURL dùng lại cache, không đọc lại địa chỉ (' + portalHits + ' lượt gọi)');
+    if (!String(slot.textContent).includes('moi.example.com')) {
+      throw new Error('dòng địa chỉ trang người dùng còn hiện link cũ: ' + slot.textContent);
+    }
+    checks.push('địa chỉ trang người dùng đọc tươi, không đứng ở link cũ sau khi đổi cài đặt');
+
+    // Modal gia hạn không được còn ô ghi vào cột đóng băng keys.quota_amount.
+    const savedModal = global.showModal;
+    let renewHTML = '';
+    global.showModal = (html) => { renewHTML = html; };
+    try {
+      await renewKey(keyPageState.id);
+    } finally { global.showModal = savedModal; }
+    if (!renewHTML.includes('rk-pkg')) throw new Error('modal gia hạn không cho chọn gói');
+    if (renewHTML.includes('rk-quota')) throw new Error('modal gia hạn vẫn có ô quota tự do (ghi vào cột đóng băng)');
+    checks.push('modal gia hạn nạp theo gói, không còn ô quota tự do');
   } finally { global.fetch = savedGet; }
 }
 
@@ -788,7 +884,7 @@ const keyPageState = {
   const cell = errorCell('model_cooldown',
     'All credentials for model claude-opus-5 are cooling down (mở lại sau 2s)', 500);
   if (cell.includes('{"error"')) throw new Error('errorCell in JSON thô');
-  if (!cell.includes('Đang nguội')) throw new Error('errorCell thiếu nhãn tiếng Việt');
+  if (!cell.includes('Đang nghỉ')) throw new Error('errorCell thiếu nhãn tiếng Việt');
   if (!cell.includes('500')) throw new Error('errorCell mất HTTP status');
   if (/undefined|NaN/.test(cell)) throw new Error('errorCell render undefined/NaN');
   // Ô bảng phải là MỘT dòng: bản cũ in ba <div> xếp dọc nên mỗi hàng log cao gấp
@@ -905,7 +1001,16 @@ const keyPageState = {
     // kèm ghi chú phần cache; nếu vẫn hiện "2" là hàm tổng gãy.
     if (!html.includes('561.604 / ')) throw new Error('cột In không cộng cache tokens: '
       + html.slice(html.indexOf('In / Out'), html.indexOf('In / Out') + 600));
-    if (!html.includes('vào gồm 561.602 cache')) throw new Error('mất ghi chú phần cache');
+    // Ghi chú cache phải TÁCH đọc-lại khỏi tạo-mới: hai nửa có tác dụng giá ngược
+    // nhau (cache-read rẻ hơn input, cache-creation đắt hơn — pricing.resolve),
+    // nên một số gộp không trả lời được "rẻ đi hay đắt lên". Fixture chỉ có
+    // tạo-mới, nên ghi chú phải nói đúng "tạo mới" và KHÔNG được nói "đọc lại".
+    if (!html.includes('trong đó cache: 561.602 tạo mới')) {
+      throw new Error('ghi chú cache không tách được loại: ' + html.slice(html.indexOf('561.604'), html.indexOf('561.604') + 260));
+    }
+    if (html.includes('đọc lại')) throw new Error('gán sai loại cache: fixture không có cache đọc lại');
+    // Và nó phải nói rõ đây là TẬP CON của cột vào, không phải phần cộng thêm.
+    if (!html.includes('nằm TRONG số token vào')) throw new Error('ghi chú cache không nói rõ là tập con');
 
   /* Ô Credential = HAI DÒNG HIỆN: key thật sk******<2 ký tự cuối> + endpoint.
    * Khóa hồi quy cho lỗi "khối Credential trôi lên trên bảng": hàng log phải
@@ -953,7 +1058,7 @@ const keyPageState = {
     // mask chỉ là dòng phụ nhỏ bên dưới.
     if (!html.includes('Gio 5h Test')) throw new Error('cột Key không hiện tên key thật');
     if (!html.includes('sk***1234')) throw new Error('mất mask của key');
-    if (!html.includes('Đang nguội')) throw new Error('không dịch mã lỗi');
+    if (!html.includes('Đang nghỉ')) throw new Error('không dịch mã lỗi');
     if (!html.includes('chưa thu được')) throw new Error('không đánh dấu lượt chưa thu tiền');
     if (/undefined|NaN/.test(html)) throw new Error('trang Log render undefined/NaN');
     checks.push('Log là trang riêng, đủ cột credential/base URL/mã lỗi (' + html.length + ' chars)');
@@ -1356,6 +1461,12 @@ const keyPageState = {
         cost_quota_micro: 900000, cost_wallet_micro: 0, cost_unbilled_micro: 100000,
         cached_tokens: 50, unbilled_reasons: {},
         upstream_ready: 2, upstream_total: 4,
+        // 2/4 sẵn sàng: hai cái kia là MỘT bị tắt và MỘT lỗi. Ô KPI phải nói
+        // đúng hai trạng thái đó, không được suy ra "lỗi hoặc đang nguội".
+        upstream_by_status: {disabled: 1, error: 1},
+        // total_keys đếm CẢ BẢNG; /keys chặn ở 100 hàng nên độ dài danh sách
+        // không dùng làm mẫu số được. Ở đây 5 key, 2 đang hoạt động.
+        total_keys: 5,
       };
       else if (path.endsWith('/usage')) body = {rows: []};
       else if (path.endsWith('/keys')) body = {keys: []};
@@ -1370,6 +1481,16 @@ const keyPageState = {
       const hd = await renderDashboard();
       for (const needle of ['Credential sẵn sàng', '2 / 4', 'Chưa thu']) {
         if (!hd.includes(needle)) throw new Error('trang tổng quan thiếu ' + JSON.stringify(needle));
+      }
+      // Chú thích ô KPI phải ĐỌC dữ liệu, không phát một câu dựng sẵn. Kiểm ở
+      // đây (không chỉ ở hàm rời) vì chính phần NỐI VÀO là chỗ từng sai.
+      if (!hd.includes('1 đã tắt') || !hd.includes('1 lỗi')) {
+        throw new Error('ô Credential không nói trạng thái thật của phần chưa sẵn sàng');
+      }
+      if (/lỗi hoặc đang nguội/.test(hd)) throw new Error('vẫn phát câu bịa ra cooldown');
+      // Mẫu số là tổng key từ server, không phải độ dài danh sách đã chặn ở 100.
+      if (!hd.includes('2 / 5 key đang hoạt động')) {
+        throw new Error('dòng số key không dùng tổng thật từ /stats');
       }
       for (const gone of ['User chờ duyệt', 'Model tính giá 0']) {
         if (hd.includes(gone)) throw new Error('ô KPI vô nghĩa vẫn còn: ' + gone);
@@ -1708,7 +1829,7 @@ const keyPageState = {
     // Hàng lỗi: có nhãn, có mã, có HTTP, và vẫn chỉ MỘT badge.
     const errCell = logResultCell({outcome: 'failed', error_code: 'upstream_failing',
       error_message: 'boom', upstream_status: 500});
-    for (const needle of ['Upstream lỗi', 'upstream_failing', '500']) {
+    for (const needle of ['Đang lỗi', 'upstream_failing', '500']) {
       if (!errCell.includes(needle)) {
         throw new Error('ô lỗi thiếu ' + JSON.stringify(needle) + ': ' + errCell);
       }
@@ -1889,10 +2010,10 @@ const keyPageState = {
     };
     try {
       const html = await renderPricing();
-      const heading = html.indexOf('>Request / Attempt thành công · lỗi</th>');
+      const heading = html.indexOf('>Lượt gọi upstream (thành công / lỗi)</th>');
       if (heading < 0) throw new Error('mất bảng Credential CPA');
       const block = html.slice(Math.max(0, html.lastIndexOf('<table>', heading)), html.indexOf('</table>', heading));
-      if (!block.includes('Request / Attempt thành công · lỗi')) throw new Error('tiêu đề cột chưa viết đủ chữ');
+      if (!block.includes('Lượt gọi upstream (thành công / lỗi)')) throw new Error('tiêu đề cột chưa viết đủ chữ');
       if (block.includes('>Thành / Lỗi<')) throw new Error('tiêu đề viết tắt vẫn còn');
       // Credential vừa restart: phải hiện số từ log, không phải 0 của host.
       if (!block.includes('2.186 / ')) {
@@ -1911,24 +2032,388 @@ const keyPageState = {
     } finally { global.fetch = savedCred; }
   }
 
-  /* Tiêu đề bảng phải là chữ đủ nghĩa. Khoá hồi quy cho đúng những chỗ đã sửa:
-   * "Khi", "NCC", "Req", "In/Out", "Latency", "Quota", "Kênh", "Mã GT", "Ai",
-   * "Tầng sâu nhất", "Thành / Lỗi" — chữ cắt cụt buộc người đọc phải đoán cột
-   * đang nói về cái gì. */
+  /* Từ vựng tiêu đề bảng KHÔNG kiểm ở đây — nó là phép kiểm tĩnh trên văn bản
+   * của cả HAI trang, nên nó sống ở scripts/webcheck/th_vocab.js và run.sh gọi
+   * riêng. Để một bản duy nhất: danh sách nằm hai chỗ thì một chỗ sẽ lạc hậu,
+   * và chỗ lạc hậu chính là chỗ không ai chạy. */
+
+  /* ===== CÂU CHÚ THÍCH KHÔNG ĐƯỢC SUY RA ĐIỀU MÌNH KHÔNG BIẾT =====
+   *
+   * Hai câu dưới đây từng nói sai theo hai kiểu khác nhau, và cả hai đều là kiểu
+   * lỗi mà fixture "đẹp" không bắt được — phải kiểm bằng chính dữ liệu xấu.
+   */
   {
-    const pageHTML = PAGE_MARKUP || '';
-    // Chỉ cấm các nhãn cũ chắc chắn là viết tắt/không đủ nghĩa. Các từ như
-    // “Tỷ lệ” hoặc “Loại” có thể là tiêu đề hợp lệ ở những bảng khác.
-    const banned = ['Khi', 'NCC', 'Req', 'In/Out', 'In / Out', 'Latency', 'Quota',
-                    'Mã GT', 'Ai', 'Tầng sâu nhất', 'Thành / Lỗi', 'Gần nhất', 'Tạo lúc'];
-    const heads = pageHTML.match(/<th[^>]*>[^<]+<\/th>/g) || [];
-    const bad = [];
-    for (const head of heads) {
-      const text = head.replace(/<th[^>]*>/, '').replace('</th>', '').trim();
-      if (banned.includes(text)) bad.push(text);
+    // (1) 'có credential lỗi hoặc đang nguội' là một SUY ĐOÁN: /stats không mang
+    // dữ liệu cooldown nào. Đo trên DB thật 2026-09-05: 7 'disabled', 1 'error',
+    // 1 NULL — nói "lỗi hoặc đang nguội" là sai với 7 hàng trên 9.
+    const note = upstreamNotReadyNote({disabled: 7, error: 1, unknown: 1});
+    for (const needle of ['7 đã tắt', '1 lỗi', '1 chưa rõ trạng thái']) {
+      if (!note.includes(needle)) throw new Error('chú thích credential thiếu ' + JSON.stringify(needle) + ': ' + note);
     }
-    if (bad.length) throw new Error('tiêu đề còn cắt cụt: ' + bad.join(', '));
-    checks.push('mọi tiêu đề bảng viết đủ chữ, không cắt cụt (' + heads.length + ' tiêu đề)');
+    if (/nguội|nghỉ/.test(note)) throw new Error('chú thích vẫn bịa ra cooldown: ' + note);
+    // Trạng thái nhiều nhất đứng trước — đó là câu trả lời cho "9 cái kia sao rồi".
+    if (note.indexOf('7 đã tắt') > note.indexOf('1 lỗi')) {
+      throw new Error('không xếp trạng thái phổ biến nhất lên trước: ' + note);
+    }
+    // Trạng thái LẠ (mã mới của CPA) phải in ra tên thật, không bị gộp vào "khác":
+    // gộp là cách một trạng thái mới biến mất khỏi màn hình mà không ai biết.
+    if (!upstreamNotReadyNote({quarantined: 3}).includes('quarantined')) {
+      throw new Error('trạng thái lạ bị gộp mất tên');
+    }
+    // Không có gì để nói thì đừng dựng câu rỗng.
+    if (!upstreamNotReadyNote({}).length) throw new Error('chú thích rỗng khi thiếu dữ liệu');
+    if (!upstreamNotReadyNote(null).length) throw new Error('chú thích vỡ khi thiếu trường');
+
+    // (2) Tỷ lệ chỉ có nghĩa khi hai vế KHÁC nhau. Hệ thống 2 key từng đọc thành
+    // "2 key đang hoạt động trên 2 key" — lặp danh từ để nói một điều hiển nhiên.
+    const all = keyCountNote(2, 2);
+    if (/trên/.test(all) || (all.match(/key/g) || []).length > 1) {
+      throw new Error('vẫn in tỷ lệ khi mọi key đều hoạt động: ' + all);
+    }
+    if (!all.includes('2 key')) throw new Error('mất số key: ' + all);
+    const some = keyCountNote(2, 5);
+    if (!some.includes('2 / 5')) throw new Error('mất tỷ lệ khi hai vế khác nhau: ' + some);
+    const none = keyCountNote(0, 0);
+  if (!none.includes('chưa có key nào')) throw new Error('hệ thống rỗng không nói rõ: ' + none);
+  if (/hoạt động|\//.test(none)) throw new Error('hệ thống rỗng vẫn in tỷ lệ hoặc "hoạt động": ' + none);
+
+    // (3) Dòng phụ "tràn sang ví" phải nói HẬU QUẢ, không gọi tên cơ chế.
+    // Neo vào dạng ĐÃ RENDER (>...<) chứ không vào mặt chữ: PAGE_MARKUP gồm cả
+    // comment nguồn, và comment giải thích thay đổi này có trích lại chuỗi cũ.
+    if (/>\s*tràn sang ví: bật\s*</.test(PAGE_MARKUP)) {
+      throw new Error('dòng phụ vẫn gọi tên cơ chế thay vì nói hậu quả');
+    }
+    if (!/>\s*hết gói: trừ tiếp vào ví\s*</.test(PAGE_MARKUP)) {
+      throw new Error('mất dòng phụ nói hậu quả của tràn-ví');
+    }
+    checks.push('chú thích chỉ nói điều đọc được từ dữ liệu: trạng thái credential, số key, tràn-ví');
+  }
+
+  /* ===== TRANG NGƯỜI DÙNG: XOÁ ĐƯỢC, VÀ QUẢN ĐƯỢC =====
+   *
+   * Trang này trước đây không có đường xoá user ở BẤT KỲ tầng nào, và từ một hàng
+   * user không tới được key, log, đơn hay phiên của user đó. Nhóm case dưới đây
+   * khoá cả hai phía: cái gì phải hiện, và cái gì phải BỊ TỪ CHỐI.
+   */
+  {
+    const savedFetch = global.fetch;
+    const savedModal = global.showModal;
+    const savedConfirm = global.confirm;
+    const savedNavigate = global.navigate;
+    // navigate() vẽ lại cả trang vào DOM thật; ở đây chỉ cần biết nó ĐƯỢC GỌI và
+    // gọi sang trang nào, nên nó được ghi lại thay vì chạy.
+    let navigations = [];
+    global.navigate = (page) => { navigations.push(page); };
+
+    // Bảy user, mỗi hàng khoá một tình huống khác nhau.
+    const fixUsers = [
+      {id: 'u_clean', username: 'alice', role: 'user', status: 'active', balance: 0,
+       wallet_mode: 'prepaid', credit_limit: 0, referral_code: 'AAAA1111',
+       created_at: 1756000000000, last_login_at: 0, referred_by: '', failed_logins: 0,
+       locked_until: 0, referrer_name: '', referral_count: 0, key_count: 0, has_password: true},
+      {id: 'u_rich', username: 'testuser', role: 'user', status: 'active', balance: 5000000,
+       wallet_mode: 'postpaid', credit_limit: 1000000, referral_code: 'BBBB2222',
+       created_at: 1756000001000, last_login_at: 1756900000000, referred_by: 'u_clean',
+       failed_logins: 0, locked_until: 0, referrer_name: 'alice', referral_count: 2,
+       key_count: 3, has_password: true},
+      {id: 'u_locked', username: 'bob', role: 'user', status: 'active', balance: 0,
+       wallet_mode: 'prepaid', credit_limit: 0, referral_code: 'CCCC3333',
+       created_at: 1756000002000, last_login_at: 0, referred_by: '', failed_logins: 5,
+       // Khoá còn hiệu lực: mốc nằm ở tương lai xa để case không phụ thuộc đồng hồ.
+       locked_until: Date.now() + 9e5, referrer_name: '', referral_count: 0,
+       key_count: 0, has_password: true},
+      {id: 'u_arch', username: 'olduser', role: 'user', status: 'disabled', balance: 0,
+       wallet_mode: 'prepaid', credit_limit: 0, referral_code: 'DDDD4444',
+       created_at: 1756000003000, last_login_at: 0, referred_by: '', failed_logins: 0,
+       locked_until: 0, referrer_name: '', referral_count: 0, key_count: 0, has_password: true},
+      {id: 'u_tg', username: 'tguser', role: 'user', status: 'pending', balance: 0,
+       wallet_mode: 'prepaid', credit_limit: 0, referral_code: 'EEEE5555',
+       created_at: 1756000004000, last_login_at: 0, referred_by: '', failed_logins: 0,
+       locked_until: 0, referrer_name: '', referral_count: 0, key_count: 0,
+       has_password: false, telegram_id: '99887766'},
+      {id: 'u_sys', username: 'system', role: 'admin', status: 'active', balance: 0,
+       wallet_mode: 'prepaid', credit_limit: 0, referral_code: 'FFFF6666',
+       created_at: 1756000005000, last_login_at: 0, referred_by: '', failed_logins: 0,
+       locked_until: 0, referrer_name: '', referral_count: 0, key_count: 2, has_password: false},
+    ];
+    const fixPreflightClean = {user_id: 'u_clean', username: 'alice', protected: false,
+                               blockers: [], allowed: true};
+    const fixPreflightBusy = {user_id: 'u_rich', username: 'testuser', protected: false,
+      blockers: [{table: 'credit_ledger', label: 'dòng sổ cái ví', count: 4},
+                 {table: 'usage_records', label: 'bản ghi thu tiền', count: 8}],
+      allowed: false};
+    const fixPreflightSystem = {user_id: 'u_sys', username: 'system', protected: true,
+      reason: 'user hệ thống giữ mọi key không có chủ, xoá nó là làm mồ côi số key đó',
+      blockers: [], allowed: false};
+    const fixSessions = {sessions: [
+      {id: 'a1b2c3d4e5f6', ip: '203.0.113.9', user_agent: 'Mozilla/5.0 (iPhone)',
+       created_at: 1756900000000, expires_at: 1757900000000}]};
+    const fixUserKeys = {user_id: 'u_rich', keys: [{
+      id: 'k1', masked: 'sk***77', prefix: 'sk', name: 'Key chính', user_id: 'u_rich',
+      status: 'active', state: 'Đang dùng', state_tone: 'success', expires_at: -1,
+      overflow_to_wallet: false, serving_plan: 'g1', plans: fixPlans}]};
+    const fixUserOrders = {orders: [{id: 'o1', user_id: 'u_rich', username: 'testuser',
+      package_id: 'p1', package_name: 'Gói A', key_id: 'k1', kind: 'buy',
+      price_credit: 2000000, status: 'paid', created_at: 1756800000000}]};
+
+    // requests ghi lại MỌI lần gọi mạng, nên case khẳng định được đường đi chứ
+    // không chỉ khẳng định chữ trên màn hình.
+    let requests = [];
+    let bodies = [];
+    let deleteCalls = 0;
+    global.fetch = (url, opts) => {
+      const path = String(url);
+      const method = (opts && opts.method) || 'GET';
+      requests.push(method + ' ' + path);
+      if (opts && opts.body) { try { bodies.push({path, body: JSON.parse(opts.body)}); } catch(e){} }
+      if (path.includes('/users/delete-preflight')) {
+        const body = path.includes('u_sys') ? fixPreflightSystem
+          : path.includes('u_rich') ? fixPreflightBusy : fixPreflightClean;
+        return Promise.resolve({ok: true, json: () => Promise.resolve(body)});
+      }
+      if (path.includes('/users/sessions')) {
+        return Promise.resolve({ok: true, json: () => Promise.resolve(
+          method === 'DELETE' ? {removed: 1} : fixSessions)});
+      }
+      if (path.includes('/users/keys')) {
+        return Promise.resolve({ok: true, json: () => Promise.resolve(fixUserKeys)});
+      }
+      if (path.includes('/users/unlock') || path.includes('/users/update')) {
+        return Promise.resolve({ok: true, json: () => Promise.resolve({status: 'updated'})});
+      }
+      if (path.includes('/orders')) {
+        return Promise.resolve({ok: true, json: () => Promise.resolve(fixUserOrders)});
+      }
+      if (method === 'DELETE' && path.includes('/users?')) {
+        deleteCalls += 1;
+        return Promise.resolve({ok: true, json: () => Promise.resolve({status: 'deleted'})});
+      }
+      if (path.includes('/users')) {
+        return Promise.resolve({ok: true, json: () => Promise.resolve({
+          users: fixUsers, total: fixUsers.length, page: 1, page_size: 200,
+          admin_info: {system_username: 'system', role_grants_admin: false},
+        })});
+      }
+      return savedFetch(url, opts);
+    };
+
+    try {
+      const html = await renderUsers();
+
+      // (1) Bảng phải THẲNG CỘT. Thêm hai cột (Key, Giới thiệu) mà quên sửa colspan
+      // của hàng rỗng là đúng loại lỗi auditTables tồn tại để bắt.
+      assertTablesAligned('bảng người dùng', html);
+
+      // (2) Nút Xoá phải có — và KHÔNG có ở user hệ thống. Nút xoá cho user hệ thống
+      // là đường làm mồ côi mọi key không có chủ; chặn nó ở cổng nghĩa là admin
+      // không thấy nút, chứ không phải bấm rồi nhận 409.
+      if (!html.includes('confirmDeleteUser(')) throw new Error('bảng người dùng không có đường xoá user');
+      if (!html.includes('openUserManage(')) throw new Error('bảng người dùng không có đường quản lý user');
+      const sysRow = html.split('<tr>').find(r => r.includes('>system<'));
+      if (!sysRow) throw new Error('fixture user hệ thống không render');
+      if (sysRow.includes('confirmDeleteUser(')) throw new Error('user hệ thống vẫn có nút xoá');
+
+      // (3) Khoá đăng nhập phải HIỆN. locked_until nằm trong bảng users từ đầu mà
+      // chưa từng ra tới cổng, nên người dùng "không vào được" trong khi trang ghi
+      // "hoạt động" — không có chỗ nào nói khác đi.
+      const lockRow = html.split('<tr>').find(r => r.includes('>bob<'));
+      if (!/đang khoá đăng nhập/.test(lockRow)) throw new Error('user đang bị khoá không hiện gì');
+      const cleanRow = html.split('<tr>').find(r => r.includes('>alice<'));
+      if (/đang khoá đăng nhập/.test(cleanRow)) throw new Error('user không bị khoá vẫn hiện khoá');
+
+      // (4) 'disabled' phải đọc được thành chữ, không rơi về nhánh in nguyên mã.
+      const archRow = html.split('<tr>').find(r => r.includes('>olduser<'));
+      if (!archRow.includes('đã lưu trữ')) throw new Error('trạng thái disabled không có tên tiếng Việt');
+      if (/badge-warn"><i class="badge-dot"><\/i>disabled/.test(archRow)) {
+        throw new Error('trạng thái disabled in nguyên mã máy');
+      }
+
+      // (5) Ô Key: có số thì bấm được, không có thì nói rõ — không in "0 key".
+      if (!/3 key<\/button>/.test(html)) throw new Error('ô Key không hiện số key bấm được');
+      if (!cleanRow.includes('chưa có key')) throw new Error('user không key không nói rõ');
+      if (/>0 key</.test(html)) throw new Error('vẫn in "0 key" thay vì nói chưa có key nào');
+
+      // (6) Ô Giới thiệu nói cả tuyến trên và tuyến dưới, không chỉ mã.
+      const richRow = html.split('<tr>').find(r => r.includes('>testuser<'));
+      if (!richRow.includes('do alice giới thiệu')) throw new Error('không hiện ai giới thiệu user này');
+      if (!richRow.includes('2 người đã giới thiệu')) throw new Error('không hiện user này đã giới thiệu ai');
+      checks.push('bảng người dùng: có nút xoá (trừ user hệ thống), hiện khoá đăng nhập, số key bấm được, tuyến giới thiệu');
+
+      // (7) Modal quản lý phải có ĐỦ năm khối và nói thật về ô Vai trò.
+      let opened = [];
+      global.showModal = (h) => { opened.push(h); return new El('div'); };
+      _usersCache = fixUsers;
+      _userAdminInfo = {system_username: 'system', role_grants_admin: false};
+      await openUserManage('u_rich');
+      const manage = opened[0] || '';
+      for (const needle of ['Thông tin', 'Cài đặt', 'Xem dữ liệu của user', 'Phiên đăng nhập', 'Hành động',
+                            'Sổ cái ví', 'Key của user', 'Đơn mua gói', 'Log của user',
+                            'Đăng xuất mọi thiết bị', 'Lưu trữ', 'Xoá user']) {
+        if (!manage.includes(needle)) throw new Error('modal quản lý thiếu ' + JSON.stringify(needle));
+      }
+      // Ô Vai trò KHÔNG cấp quyền gì: IsAdmin() không được gọi ở đâu trong plugin.
+      // Để trống lời giải thích là để admin tin mình vừa phong quyền cho ai.
+      if (!/Quyền vào trang quản trị đến từ khoá quản trị của host/.test(manage)) {
+        throw new Error('ô Vai trò không nói rõ nó không cấp quyền gì');
+      }
+      // 'disabled' phải có trong ô trạng thái VÀ nói hậu quả, vì nó là đường lưu trữ.
+      if (!/value="disabled"/.test(manage)) throw new Error('modal không cho chọn lưu trữ');
+      if (!/đã lưu trữ — chặn đăng nhập và chặn key/.test(manage)) {
+        throw new Error('tuỳ chọn lưu trữ không nói nó chặn cả key');
+      }
+
+      // (8) User hệ thống: không nút xoá, không nút lưu trữ, ô tên bị khoá.
+      opened = [];
+      await openUserManage('u_sys');
+      const sysManage = opened[0] || '';
+      if (sysManage.includes('confirmDeleteUser(')) throw new Error('modal user hệ thống vẫn cho xoá');
+      if (sysManage.includes('archiveUser(')) throw new Error('modal user hệ thống vẫn cho lưu trữ');
+      if (!/id="us-user"[^>]*disabled/.test(sysManage)) throw new Error('ô tên user hệ thống không bị khoá');
+      checks.push('modal quản lý: đủ 5 khối, nói thật ô Vai trò, cho chọn lưu trữ; user hệ thống bị khoá tên và không xoá được');
+
+      // (9) Xoá user CÒN DỮ LIỆU: phải hiện đúng con số và mời sang lưu trữ, không
+      // hiện ô gõ tên. Đây là ranh giới quan trọng nhất của cả nhóm case.
+      opened = [];
+      await confirmDeleteUser('u_rich', 'testuser');
+      const blocked = opened[0] || '';
+      if (!blocked.includes('dòng sổ cái ví')) throw new Error('không nói tên vật chặn');
+      if (!blocked.includes('4')) throw new Error('không nói SỐ vật chặn');
+      if (!blocked.includes('bản ghi thu tiền')) throw new Error('bỏ sót vật chặn thứ hai');
+      if (!blocked.includes('archiveUser(')) throw new Error('không mời đường lưu trữ thay thế');
+      if (blocked.includes('du-name')) throw new Error('user còn dữ liệu vẫn mở được ô gõ tên để xoá');
+
+      // (10) User hệ thống: nói lý do được bảo vệ, không mở ô gõ tên.
+      opened = [];
+      await confirmDeleteUser('u_sys', 'system');
+      const prot = opened[0] || '';
+      if (!prot.includes('mồ côi')) throw new Error('không nói lý do user hệ thống được bảo vệ');
+      if (prot.includes('du-name')) throw new Error('user hệ thống vẫn mở được ô gõ tên để xoá');
+
+      // (11) User SẠCH: mở ô gõ tên, và tên gõ sai thì KHÔNG gọi DELETE.
+      opened = [];
+      await confirmDeleteUser('u_clean', 'alice');
+      const clean = opened[0] || '';
+      if (!clean.includes('du-name')) throw new Error('user sạch không mở được ô xác nhận');
+      if (!clean.includes('doDeleteUser(')) throw new Error('user sạch không có nút xoá thật');
+      const nameBox = new El('input');
+      nameBox.id = 'du-name';
+      byID['du-name'] = nameBox;
+      const beforeWrong = deleteCalls;
+      nameBox.value = 'alic';
+      await doDeleteUser('u_clean', 'alice');
+      if (deleteCalls !== beforeWrong) throw new Error('tên gõ sai vẫn gọi DELETE');
+      if (!toasts.some(t => t.isErr && /không khớp/.test(t.msg))) {
+        throw new Error('tên gõ sai không báo gì');
+      }
+      nameBox.value = 'alice';
+      await doDeleteUser('u_clean', 'alice');
+      if (deleteCalls !== beforeWrong + 1) throw new Error('tên gõ đúng vẫn không xoá');
+      checks.push('xoá user: còn dữ liệu thì nói đủ con số + mời lưu trữ, user hệ thống được bảo vệ, user sạch phải gõ đúng tên');
+
+      // (12) Phiên đăng nhập: GET /users/sessions phải ĐƯỢC GỌI và vẽ ra bảng.
+      // Endpoint này có từ trước và chưa từng được cổng gọi — admin thu hồi phiên
+      // mà không thấy mình vừa cắt bao nhiêu thiết bị, từ IP nào.
+      const box = new El('div');
+      box.id = 'us-sessions';
+      byID['us-sessions'] = box;
+      requests = [];
+      await loadUserSessions('u_rich');
+      if (!requests.some(r => r.startsWith('GET') && r.includes('/users/sessions'))) {
+        throw new Error('không gọi danh sách phiên');
+      }
+      if (!box.innerHTML.includes('203.0.113.9')) throw new Error('không vẽ IP của phiên');
+      if (!box.innerHTML.includes('a1b2c3d4e5f6')) throw new Error('không vẽ danh tính phiên');
+      assertTablesAligned('bảng phiên', box.innerHTML);
+
+      // (13) Key và đơn của user đi qua endpoint LỌC THEO USER, không lọc phía cổng.
+      // /keys chặn 100 hàng và /orders chặn 200 hàng, nên lọc phía cổng sẽ ra bảng
+      // rỗng cho user cũ — sai theo kiểu im lặng.
+      opened = []; requests = [];
+      await showUserKeys('u_rich', 'testuser');
+      if (!requests.some(r => r.includes('/users/keys?user_id=u_rich'))) {
+        throw new Error('không gọi endpoint key theo user');
+      }
+      if (!opened[0].includes('sk***77')) throw new Error('không hiện key của user');
+      assertTablesAligned('bảng key của user', opened[0]);
+
+      opened = []; requests = [];
+      await showUserOrders('u_rich', 'testuser');
+      if (!requests.some(r => r.includes('/orders?user_id=u_rich'))) {
+        throw new Error('không lọc đơn theo user ở server');
+      }
+      if (!opened[0].includes('Gói A')) throw new Error('không hiện đơn của user');
+      assertTablesAligned('bảng đơn của user', opened[0]);
+      checks.push('từ một user tới được phiên, key và đơn của chính user đó, lọc ở server');
+
+      // (13b) Mọi đường ĐI KHỎI TRANG phải đóng cả chồng modal, không chỉ modal
+      // trên cùng. "Key của user" mở modal thứ hai trên modal "Quản lý"; bấm Chi
+      // tiết mà chỉ closeModal() thì modal Quản lý còn nguyên và phủ lên trang key.
+      opened = [];
+      await showUserKeys('u_rich');
+      if (/closeModal\(\);openKeyPage/.test(opened[0])) {
+        throw new Error('nút Chi tiết chỉ đóng modal trên cùng, để lại modal Quản lý phủ lên trang key');
+      }
+      if (!/closeAllModals\(\);openKeyPage/.test(opened[0])) {
+        throw new Error('nút Chi tiết không đóng chồng modal trước khi sang trang key');
+      }
+      for (const fn of ['function archiveUser', 'function unlockUser', 'function openUserLogs',
+                        'async function doDeleteUser', 'async function saveUserSettings']) {
+        const at = PAGE_MARKUP.indexOf(fn);
+        if (at < 0) throw new Error('mất hàm ' + fn);
+        const body = PAGE_MARKUP.slice(at, at + 700);
+        if (/[^l]closeModal\(\)/.test(body)) {
+          throw new Error(fn + ' navigate đi mà chỉ đóng modal trên cùng');
+        }
+      }
+      checks.push('mọi hành động đi khỏi trang đóng cả chồng modal, không để modal cũ phủ lên trang mới');
+
+      // (14) Log của user: server đã nhận user_id từ đầu, cổng phải GỬI nó.
+      global.showModal = savedModal;
+      navigations = [];
+      openUserLogs('u_rich');
+      if (logState.user_id !== 'u_rich') throw new Error('không đặt bộ lọc log theo user');
+      if (!navigations.includes('logs')) throw new Error('không sang trang log');
+      if (!logFilterQuery().includes('user_id=u_rich')) {
+        throw new Error('truy vấn log không mang user_id — server nhận tham số này từ đầu');
+      }
+      // Ô lọc phải HIỆN RA để admin thấy và xoá được, không phải một bộ lọc tàng
+      // hình: sang trang log với user_id đã đặt mà không có ô nào hiện nó thì lần
+      // sau admin xem log toàn hệ thống mà vẫn đang lọc một user.
+      //
+      // Kiểm tĩnh trên PAGE_MARKUP chứ không render trang log: renderLogs fan-out
+      // sang sysLogs và bốn endpoint khác, dựng đủ fixture cho chúng chỉ để tìm một
+      // thẻ input là đổi phạm vi case này thành phạm vi khác.
+      if (!PAGE_MARKUP.includes('id="lf-user"')) throw new Error('trang log không có ô lọc user hiện ra');
+      if (!/'key_id','user_id'/.test(PAGE_MARKUP)) throw new Error('applyLogFilter không đọc ô lọc user');
+      logState = Object.assign({}, logState, {user_id: ''});
+      checks.push('log lọc được theo user, và bộ lọc đó hiện ra để xoá');
+
+      // (15) Lưu cài đặt: user hệ thống KHÔNG được gửi username lên.
+      // Host từ chối đổi tên user hệ thống, nên gửi tên lên là mất cả lần lưu —
+      // admin sửa chế độ ví rồi nhận 400 vì một ô mình không sửa.
+      global.showModal = (h) => { opened.push(h); return new El('div'); };
+      opened = [];
+      await openUserManage('u_sys');
+      for (const [id, val] of [['us-user','system'],['us-role','admin'],['us-wallet','prepaid'],
+                               ['us-limit','0'],['us-status','active'],['us-pass','']]) {
+        const el = new El(id === 'us-limit' ? 'input' : 'input');
+        el.id = id; el.value = val;
+        if (id === 'us-user') el.disabled = true;
+        byID[id] = el;
+      }
+      requests = []; bodies = [];
+      await saveUserSettings('u_sys');
+      const sent = bodies.filter(b => b.path.includes('/users/update'));
+      if (!sent.length) throw new Error('không gửi lần lưu nào');
+      if ('username' in sent[0].body) throw new Error('vẫn gửi username của user hệ thống lên');
+      if (sent[0].body.wallet_mode !== 'prepaid') throw new Error('lần lưu mất mất trường khác');
+      checks.push('lưu cài đặt user hệ thống không gửi username lên, nên không bị từ chối cả lần lưu');
+    } finally {
+      global.fetch = savedFetch;
+      global.showModal = savedModal;
+      global.confirm = savedConfirm;
+      global.navigate = savedNavigate;
+    }
   }
 
   console.log(checks.join('\n'));

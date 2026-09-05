@@ -346,6 +346,21 @@ func (r *RequestAttemptsRepo) AnyTokensServed(requestID string) (bool, error) {
 	return n > 0, nil
 }
 
+// AnyOutputServed reports whether any observed attempt produced output or
+// reasoning tokens. Input-only usage is deliberately excluded.
+func (r *RequestAttemptsRepo) AnyOutputServed(requestID string) (bool, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return false, nil
+	}
+	var count int64
+	if err := r.db.sql.QueryRow(`
+		SELECT COUNT(1) FROM request_attempts
+		 WHERE request_id = ? AND (COALESCE(output_tokens,0) > 0 OR COALESCE(reasoning_tokens,0) > 0)`, requestID).Scan(&count); err != nil {
+		return false, fmt.Errorf("count served attempts: %w", err)
+	}
+	return count > 0, nil
+}
+
 // RecordOrphan stores a usage record that could not be matched to any registered
 // attempt. It is never dropped: the row carries token counts and cost that must
 // stay auditable even when correlation failed.
@@ -704,4 +719,63 @@ func (r *RequestAttemptsRepo) HadFailedAttemptBeforeServe(requestID string) (boo
 		return false, fmt.Errorf("check failed attempt before serve: %w", errRow)
 	}
 	return found == 1, nil
+}
+
+// CredentialOutcomes là số lượt gọi upstream ĐÃ KẾT LUẬN của một credential.
+type CredentialOutcomes struct {
+	Succeeded int64 `json:"succeeded"`
+	Failed    int64 `json:"failed"`
+}
+
+// OutcomeCountsByCredential đếm lượt gọi upstream theo từng credential, để bảng
+// credential ở trang bảng giá nói được credential nào đang hỏng.
+//
+// ĐẾM THEO LƯỢT (request_attempts) CHỨ KHÔNG THEO REQUEST (request_logs), có chủ
+// đích: cột này nằm trong bảng credential nên nó phải đánh giá CREDENTIAL. Một
+// request được lượt retry thứ hai phục vụ thành công vẫn là một lần credential
+// thứ nhất hỏng — theo request_logs thì lần hỏng đó biến mất, và credential tồi
+// trông y như credential tốt.
+//
+// 'abandoned' KHÔNG được tính vào vế nào.
+//
+// Đó là trạng thái SỔ SÁCH của plugin, không phải phán quyết của upstream:
+// ExpireStaleInFlight đóng một lượt thành 'abandoned' khi lượt đó đăng ký rồi
+// không usage record nào nhận, và chính ghi chú của hàm đó nói rõ CPA có đường
+// upstream không bao giờ phát usage. Tính nó thành lỗi là bắt credential chịu
+// tội cho chỗ plugin thiếu số. Đo trên DB thật 2026-09-05: credential
+// claude:apikey:47615d85c637 có 396 lượt 'abandoned' trên 2.673 — tính vào là
+// vống tỷ lệ lỗi từ 34% lên 44%, tức nhìn vào bảng sẽ đi thay một credential
+// đang chạy được.
+//
+// GROUP BY trên CỘT THÔ, không bọc COALESCE: dạng bọc làm SQLite quét toàn bảng
+// (SCAN + TEMP B-TREE), dạng này dùng idx_attempts_claim(upstream_account,...)
+// — đo được SEARCH USING INDEX, 0,03s trên 52.034 hàng.
+//
+// Con số là "xa nhất mà request_attempts còn giữ", không phải từ lúc khai sinh:
+// janitor có dọn hàng cũ nên chúng sẽ tụt khi tới hạn dọn.
+func (r *RequestAttemptsRepo) OutcomeCountsByCredential() (map[string]CredentialOutcomes, error) {
+	rows, errQuery := r.db.sql.Query(`
+		SELECT upstream_account,
+		       SUM(CASE WHEN outcome = 'succeeded' THEN 1 ELSE 0 END),
+		       SUM(CASE WHEN outcome = 'failed'    THEN 1 ELSE 0 END)
+		FROM request_attempts
+		WHERE upstream_account IS NOT NULL AND upstream_account <> ''
+		GROUP BY upstream_account`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("outcome counts by credential: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]CredentialOutcomes, 16)
+	for rows.Next() {
+		var id string
+		var counts CredentialOutcomes
+		if errScan := rows.Scan(&id, &counts.Succeeded, &counts.Failed); errScan != nil {
+			return nil, fmt.Errorf("scan credential outcomes: %w", errScan)
+		}
+		out[id] = counts
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate credential outcomes: %w", errRows)
+	}
+	return out, nil
 }

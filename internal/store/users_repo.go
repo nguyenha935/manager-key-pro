@@ -90,8 +90,10 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 // an empty telegramID for password-only accounts.
 func (r *UsersRepo) Create(username, passwordHash, telegramID, role string) (User, error) {
 	username = strings.TrimSpace(username)
-	if username == "" {
-		return User{}, errors.New("username is required")
+	// Kiểm ở đây là chốt duy nhất: management API và portal signup đều đi qua hàm
+	// này, nên không đường nào tạo được một username phá cú pháp trang admin.
+	if errName := ValidateUsername(username); errName != nil {
+		return User{}, errName
 	}
 	if role == "" {
 		role = "user"

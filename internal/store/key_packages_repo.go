@@ -225,12 +225,33 @@ func (r *KeyPackagesRepo) ByID(id string) (KeyPackage, error) {
 	return pkg, nil
 }
 
+// keyPackageOwnedClause loại các hàng key_packages trỏ tới một key không còn tồn
+// tại.
+//
+// Vì sao cần dù FK đã có ON DELETE CASCADE: cascade chỉ chạy khi hàng key bị xoá
+// QUA một kết nối bật foreign_keys. Đo trên DB thật 2026-09-04 — một hàng
+// (kpkg_dmjr22jpse6kdf5c, tạo 21/8) trỏ tới key_qv2bkk7r4uuh3whn đã biến mất,
+// audit_log KHÔNG có key.delete cho nó dù 6 lần xoá key khác đều được ghi, tức
+// key đó mất NGOÀI đường plugin. PRAGMA foreign_key_check thấy vi phạm; cascade
+// thì không, vì nó đã không có cơ hội chạy.
+//
+// Cạnh sắc thật: hàng đó status='active', và hai truy vấn này lọc theo key_id
+// chứ không nối bảng keys — nên nó là một hạn mức CÒN SỐNG của một key không tồn
+// tại. Eligible là đường cổng chặn đọc để quyết định request có đi được không.
+//
+// EXISTS chứ không JOIN: giữ nguyên hình dạng cột (keyPackageColumns) nên
+// scanKeyPackage không phải đổi, và SQLite dùng ngay khoá chính của keys.
+const keyPackageOwnedClause = `EXISTS (SELECT 1 FROM keys k WHERE k.id = key_packages.key_id)`
+
 // ListByKey returns every package on a key, newest state first in consumption
 // order, including removed ones so the UI can show history.
+//
+// Hàng nào trỏ tới key KHÔNG CÒN TỒN TẠI thì không trả về. Xem
+// keyPackageOwnedClause để biết vì sao lọc ở đây thay vì tin vào cascade.
 func (r *KeyPackagesRepo) ListByKey(keyID string) ([]KeyPackage, error) {
 	rows, errQuery := r.db.sql.Query(`
 		SELECT `+keyPackageColumns+` FROM key_packages
-		WHERE key_id = ?
+		WHERE key_id = ? AND `+keyPackageOwnedClause+`
 		ORDER BY priority ASC, COALESCE(valid_until, cycle_end, 9223372036854775807) ASC, created_at ASC`,
 		keyID)
 	if errQuery != nil {
@@ -263,7 +284,7 @@ func (r *KeyPackagesRepo) ListByKey(keyID string) ([]KeyPackage, error) {
 func (r *KeyPackagesRepo) Eligible(keyID string, now int64) ([]KeyPackage, error) {
 	rows, errQuery := r.db.sql.Query(`
 		SELECT `+keyPackageColumns+` FROM key_packages
-		WHERE key_id = ?
+		WHERE key_id = ? AND `+keyPackageOwnedClause+`
 		  AND status = 'active'
 		  AND (total_amount IS NULL OR used_amount < total_amount)
 		  AND (quota_mode <> 'lifetime' OR valid_until IS NULL OR valid_until > ?)

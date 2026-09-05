@@ -6,7 +6,7 @@ import (
 )
 
 // no_tokens bị gắn cho request thật ra đã có kết quả: request.complete chạy
-// TRƯỚC usage record cuối, nên lúc nó hỏi AnyTokensServed thì chưa lượt nào có
+// TRƯỚC usage record cuối, nên lúc nó hỏi AnyOutputServed thì chưa lượt nào có
 // token. v11 sửa nhãn theo request_attempts — nguồn giữ token của từng lượt.
 func TestMigrateV11FixesNoTokensAgainstAttempts(t *testing.T) {
 	db := openTestDB(t, filepath.Join(t.TempDir(), "v11.db"))

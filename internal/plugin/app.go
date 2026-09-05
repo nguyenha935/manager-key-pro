@@ -106,9 +106,6 @@ func Boot(cfg Config) (*App, error) {
 	if stored := strings.TrimSpace(db.Settings().Get(store.SettingPortalPath)); stored != "" {
 		cfg.PortalPath = normalizePortalPath(stored)
 	}
-	if errSeed := billing.SeedPricing(db); errSeed != nil {
-		log.Printf("[mkp] seed pricing: %v", errSeed)
-	}
 	// One-shot: backfill keys.last4 by decrypting each ciphertext one final
 	// time. After this boot no code path reads the plaintext again — the reveal
 	// endpoints are gone and only the masked form is ever returned.
