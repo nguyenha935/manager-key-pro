@@ -46,10 +46,14 @@ func TestCanceledEmptyDeltaNeverBecomesServedOrCharged(t *testing.T) {
 	completeRequest(t, requestID, "canceled", "context canceled", 499)
 	assertCanceledInputOnlyState(t, db, requestID)
 
-	if fixed, _, estimated := logging.RecoverBatch(db); fixed != 0 || len(estimated) != 0 {
-		t.Fatalf("janitor changed empty canceled request: fixed=%d estimated=%d", fixed, len(estimated))
-	}
-	logging.RelabelRecent(db)
+	// KHÔNG CÒN VÒNG JANITOR NÀO ĐỂ GỌI LẠI Ở ĐÂY, và đó chính là điều test này giờ
+	// khoá: trạng thái đúng phải do LUỒNG CHÍNH chốt, một lần, xong luôn.
+	//
+	// Bản trước gọi logging.RecoverBatch và logging.RelabelRecent sau khi request đã
+	// đóng, để chứng minh hai vòng đó không phá trạng thái. Cả hai vòng đã bị xoá
+	// (anh Hà: "Đúng duy nhất 1 luồng log phải chuẩn từ đầu đến cuối"), nên bằng chứng
+	// bây giờ mạnh hơn: gọi lại chính hook đóng hàng cũng không được đổi gì.
+	completeRequest(t, requestID, "canceled", "context canceled", 499)
 	assertCanceledInputOnlyState(t, db, requestID)
 }
 

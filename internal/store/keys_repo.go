@@ -34,7 +34,6 @@ type Key struct {
 	IPAllowlist      []string
 	RPM              int
 	LogMode          string
-	PricingOverrides string
 	CreatedAt        int64
 	UpdatedAt        int64
 	LastUsedAt       int64
@@ -42,6 +41,14 @@ type Key struct {
 
 // IsActive reports whether the key can authenticate and spend.
 func (k Key) IsActive() bool { return k.Status == "active" }
+
+// PricingOverrides từng là một field ở đây, đọc cột keys.pricing_overrides. Cột
+// ấy CHƯA BAO GIỜ được ghi bởi bất cứ đường nào — đo trên DB thật 2026-09-05: cả
+// 3 key đều NULL — và không tầng tính giá nào đọc nó (giá riêng của key đi qua
+// price_multipliers, xem pricing.EffectiveMultiplier). Giữ một field luôn rỗng
+// nhưng có tên nghe như "giá riêng của key" chỉ tạo ra một câu trả lời sai cho
+// người đọc code sau này. Cột vẫn nằm trong DB: xoá cột trong SQLite phải dựng lại
+// bảng, và không có lợi ích nào xứng với rủi ro đó.
 
 // Quota accessors used to live here (HasQuota, QuotaRemaining). They read the
 // frozen quota_kind/quota_amount/quota_used columns, which nothing enforces any
@@ -59,7 +66,7 @@ const keyColumns = `id, user_id, key_hash, key_cipher, key_nonce, prefix, COALES
 	quota_kind, quota_scope, quota_amount, quota_used,
 	COALESCE(period_start,0), COALESCE(period_end,0), plan_type, COALESCE(window_hours,0), expires_at, overflow_to_wallet,
 	COALESCE(package_id,''), COALESCE(allowed_models,'[]'), COALESCE(allowed_providers,'[]'),
-	COALESCE(ip_allowlist,'[]'), rpm, COALESCE(log_mode,''), COALESCE(pricing_overrides,''),
+	COALESCE(ip_allowlist,'[]'), rpm, COALESCE(log_mode,''),
 	created_at, updated_at, COALESCE(last_used_at,0)`
 
 func scanKey(row interface{ Scan(...any) error }) (Key, error) {
@@ -70,7 +77,7 @@ func scanKey(row interface{ Scan(...any) error }) (Key, error) {
 		&k.QuotaKind, &k.QuotaScope, &k.QuotaAmount, &k.QuotaUsed,
 		&k.PeriodStart, &k.PeriodEnd, &k.PlanType, &k.WindowHours, &k.ExpiresAt, &overflow,
 		&k.PackageID, &allowedModelsJSON, &allowedProvidersJSON,
-		&ipAllowlistJSON, &k.RPM, &k.LogMode, &k.PricingOverrides,
+		&ipAllowlistJSON, &k.RPM, &k.LogMode,
 		&k.CreatedAt, &k.UpdatedAt, &k.LastUsedAt)
 	if errors.Is(errScan, sql.ErrNoRows) {
 		return Key{}, ErrNotFound
@@ -217,8 +224,40 @@ func (r *KeysRepo) List(limit int) ([]Key, error) {
 	return keys, nil
 }
 
-// SetStatus enables, disables or bans a key.
+// KeyStatus* là toàn bộ trạng thái admin được đặt cho một key.
+//
+// Chỉ ba giá trị, vì đó là ba việc khác nhau thật:
+//
+//	active   — dùng bình thường
+//	disabled — TẠM tắt, bật lại được, không mất gì
+//	banned   — thu hồi vĩnh viễn, giữ lại key và log để còn đối chiếu
+//
+// Tên trạng thái thu hồi là 'banned' chứ không phải 'revoked' vì CHECK của bảng
+// keys chỉ nhận active|disabled|banned|expired|exhausted; keyview đã dịch sẵn cả
+// ba giá trị admin đặt được (disabled → "Tạm ngưng", banned → "Đã thu hồi"), và
+// cổng admission chặn mọi trạng thái khác 'active' bằng Key.IsActive.
+//
+// expired và exhausted KHÔNG có ở đây: chúng là kết luận suy ra từ hạn dùng và
+// hạn mức, không phải quyết định của admin.
+const (
+	KeyStatusActive   = "active"
+	KeyStatusDisabled = "disabled"
+	KeyStatusBanned   = "banned"
+)
+
+// SetStatus bật, tạm tắt hoặc thu hồi một key.
+//
+// Danh sách được kiểm ở ĐÂY chứ không chỉ ở tầng HTTP: câu UPDATE trần nhận mọi
+// chuỗi, nên một lỗi chính tả ("Disabled", "revoke") vẫn ghi được vào DB, và vì
+// IsActive so đúng chữ 'active' thì key ấy bị chặn im lặng bằng một trạng thái
+// không màn hình nào dịch nổi.
 func (r *KeysRepo) SetStatus(keyID, status string) error {
+	status = strings.TrimSpace(status)
+	switch status {
+	case KeyStatusActive, KeyStatusDisabled, KeyStatusBanned:
+	default:
+		return fmt.Errorf("trạng thái key không hợp lệ: %q (chỉ active|disabled|banned)", status)
+	}
 	result, errExec := r.db.sql.Exec(`UPDATE keys SET status = ?, updated_at = ? WHERE id = ?`, status, Now(), keyID)
 	if errExec != nil {
 		return fmt.Errorf("set status: %w", errExec)
@@ -358,26 +397,10 @@ func (r *KeysRepo) SetAccess(keyID string, providers, ips []string) error {
 	return requireOneRow(result)
 }
 
-// SetModels updates the model allowlist.
-func (r *KeysRepo) SetModels(keyID string, models []string) error {
-	result, errExec := r.db.sql.Exec(
-		`UPDATE keys SET allowed_models = ?, updated_at = ? WHERE id = ?`,
-		encodeJSONList(models), Now(), keyID)
-	if errExec != nil {
-		return fmt.Errorf("set models: %w", errExec)
-	}
-	return requireOneRow(result)
-}
-
-// SetRPM updates the per-key requests-per-minute limit.
-func (r *KeysRepo) SetRPM(keyID string, rpm int) error {
-	result, errExec := r.db.sql.Exec(
-		`UPDATE keys SET rpm = ?, updated_at = ? WHERE id = ?`, rpm, Now(), keyID)
-	if errExec != nil {
-		return fmt.Errorf("set rpm: %w", errExec)
-	}
-	return requireOneRow(result)
-}
+// SetModels và SetRPM đã bị XOÁ cùng lúc với việc mgmtUpdateKey chuyển sang
+// UpdateFields: chúng không còn người gọi nào, và mỗi cái là một câu UPDATE tự
+// commit — đúng loại hàm mà lần sau ai đó sẽ gọi thêm vào giữa một chuỗi ghi và
+// dựng lại nguyên vẹn cái lỗi vừa vá (đổi được nửa số cột rồi báo lỗi).
 
 // Transfer moves a key to another user (admin action, audited by the caller).
 // SetExpiry changes when the key itself stops working. This is the key's
@@ -392,11 +415,70 @@ func (r *KeysRepo) SetExpiry(keyID string, expiresAt int64) error {
 	return requireOneRow(result)
 }
 
-func (r *KeysRepo) Transfer(keyID, userID string) error {
-	result, errExec := r.db.sql.Exec(
-		`UPDATE keys SET user_id = ?, updated_at = ? WHERE id = ?`, userID, Now(), keyID)
-	if errExec != nil {
-		return fmt.Errorf("transfer key: %w", errExec)
+// UpdateFields ghi nhiều cột của một key trong MỘT câu lệnh, trong MỘT transaction.
+//
+// Bản trước ở mgmt_extra.go gọi TÁM phương thức Set* nối nhau, mỗi cái một câu
+// UPDATE đã commit riêng: Rename, Transfer, SetExpiry, SetModels, SetAccess,
+// SetRPM, SetLogMode, SetOverflow. Chỉ cần một cái giữa chuỗi trả lỗi — SetLogMode
+// từ chối mode lạ là đường có thật — là admin nhận "lỗi" trong khi các cột phía
+// trước ĐÃ đổi. Không có cách nào nhìn vào form mà biết đã đổi được đến đâu.
+//
+// cols phải là tên cột do người gọi chốt cứng, không lấy từ input người dùng.
+// Cùng khuôn với UsersRepo.UpdateFields, cùng một lý do.
+func (r *KeysRepo) UpdateFields(keyID string, cols []string, vals []any) error {
+	if len(cols) == 0 {
+		return nil
 	}
-	return requireOneRow(result)
+	if len(cols) != len(vals) {
+		return fmt.Errorf("số cột (%d) khác số giá trị (%d)", len(cols), len(vals))
+	}
+	set := ""
+	for i, col := range cols {
+		if i > 0 {
+			set += ", "
+		}
+		set += col + " = ?"
+	}
+	set += ", updated_at = ?"
+	args := append(append([]any{}, vals...), Now(), keyID)
+	return r.db.Tx(func(tx *sql.Tx) error {
+		result, errExec := tx.Exec(`UPDATE keys SET `+set+` WHERE id = ?`, args...)
+		if errExec != nil {
+			return fmt.Errorf("cập nhật key: %w", errExec)
+		}
+		return requireOneRow(result)
+	})
 }
+
+// TransferWithPackages chuyển key sang user khác VÀ dời chủ của các gói hạn mức
+// trong cùng một transaction.
+//
+// Hai câu này không được rời nhau: key_packages giữ một bản chụp user_id để tính
+// tiền, nên nếu câu thứ hai hỏng thì key thuộc người mới mà gói vẫn ghi người cũ,
+// và mọi lượt trừ tiền sau đó trừ vào ví sai người. Bản trước gọi Keys().Transfer
+// rồi KeyPackages().TransferOwner như hai lần commit độc lập.
+//
+// usage_records CỐ Ý không đổi: chúng là lịch sử đã thu tiền của chủ cũ.
+func (r *KeysRepo) TransferWithPackages(keyID, userID string) error {
+	return r.db.Tx(func(tx *sql.Tx) error {
+		result, errKey := tx.Exec(
+			`UPDATE keys SET user_id = ?, updated_at = ? WHERE id = ?`, userID, Now(), keyID)
+		if errKey != nil {
+			return fmt.Errorf("chuyển key: %w", errKey)
+		}
+		if errRow := requireOneRow(result); errRow != nil {
+			return errRow
+		}
+		if _, errPkg := tx.Exec(
+			`UPDATE key_packages SET user_id = ?, updated_at = ? WHERE key_id = ?`,
+			userID, Now(), keyID); errPkg != nil {
+			return fmt.Errorf("dời chủ gói của key: %w", errPkg)
+		}
+		return nil
+	})
+}
+
+// Transfer trần cũng đã bị xoá: nó đổi keys.user_id mà KHÔNG kéo key_packages
+// theo, nên mọi người gọi đều phải nhớ gọi thêm một câu thứ hai — và nếu quên,
+// hoặc câu thứ hai hỏng, thì key thuộc người mới trong khi gói vẫn ghi người cũ và
+// tiền bị trừ sai ví. TransferWithPackages làm cả hai trong một transaction.

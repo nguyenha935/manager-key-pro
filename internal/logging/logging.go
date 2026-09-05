@@ -9,6 +9,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -138,6 +139,14 @@ type CapturedRequest struct {
 	// Đo TRƯỚC RedactSecrets cũng vậy: phép lọc secret đổi độ dài chuỗi ([REDACTED]
 	// dài khác token nó thay), mà upstream tính tiền trên thân THẬT đã gửi.
 	Bytes int64
+	// Chars là SỐ KÝ TỰ của thân request, đo cùng lúc và cùng chỗ với Bytes.
+	//
+	// Vì sao cần cả hai: Bytes là THƯỚC KIỂM CHÉO (store.InputTokensPlausible so
+	// token khai với số byte), còn Chars là NGUỒN CỦA PHÉP CHIA khi phải tự đếm.
+	// 9Router đếm tạm bằng JSON.stringify(body).length / 4, và length của JS đếm
+	// đơn vị mã chứ không đếm byte — một ký tự tiếng Việt là 1 ký tự và 3 byte, nên
+	// chia byte cho 4 là đếm phồng gần gấp ba cho mọi prompt tiếng Việt.
+	Chars int64
 }
 
 // CaptureRequest prepares the full-mode request context for one request.
@@ -158,6 +167,7 @@ func CaptureRequest(db *store.DB, keyID, requestID, body string) CapturedRequest
 	// thân không lưu, độ dài cũng không, nên hàng nào host im lặng là cột In hiện
 	// 0 vĩnh viễn — đúng lớp lỗi mà bậc thang này ra đời để đóng.
 	out.Bytes = int64(len(body))
+	out.Chars = int64(utf8.RuneCountInString(body))
 	if requestID == "" || body == "" || mode != ModeFull {
 		return out
 	}

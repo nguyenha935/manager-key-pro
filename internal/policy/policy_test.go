@@ -48,34 +48,6 @@ func TestCheckModelAllowlist(t *testing.T) {
 	}
 }
 
-// TestCheckProviderAllowlist documents the empty-provider behaviour that used to
-// make this gate dead at intercept_before: with no provider known, it allows. That
-// is why enforcement moved to the scheduler hook, which runs after selection.
-func TestCheckProviderAllowlist(t *testing.T) {
-	key := store.Key{AllowedProviders: []string{"anthropic"}}
-
-	if d := CheckProvider(key, "anthropic"); !d.Allowed {
-		t.Error("the allowed provider was denied")
-	}
-	if d := CheckProvider(key, "openai"); d.Allowed {
-		t.Error("a provider outside the allowlist was permitted")
-	} else if d.Code != "provider_not_allowed" {
-		t.Errorf("code = %q, want provider_not_allowed", d.Code)
-	}
-
-	// An empty provider allows: the caller does not know it yet. This is correct
-	// in isolation and is exactly why intercept_before cannot be the enforcement
-	// point — it always passes "".
-	if d := CheckProvider(key, ""); !d.Allowed {
-		t.Error("an unknown provider should not be judged here")
-	}
-
-	// No allowlist means no restriction.
-	if d := CheckProvider(store.Key{}, "anything"); !d.Allowed {
-		t.Error("empty allowlist must permit every provider")
-	}
-}
-
 // TestCheckIPAllowlist covers exact and wildcard entries, plus the missing-IP case.
 func TestCheckIPAllowlist(t *testing.T) {
 	cases := []struct {

@@ -231,6 +231,9 @@ type envelope struct {
 type envelopeError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// http_status là tên trường host đọc (sdk/pluginabi.Error). Có nó thì lỗi của
+	// plugin tới client mang đúng mã trạng thái; thiếu nó host chỉ có một câu chữ.
+	HTTPStatus int `json:"http_status,omitempty"`
 }
 
 func okEnvelopeJSON(result string) ([]byte, error) {
@@ -239,6 +242,15 @@ func okEnvelopeJSON(result string) ([]byte, error) {
 
 func errorEnvelope(code, message string) []byte {
 	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message}})
+	return raw
+}
+
+// errorEnvelopeStatus là errorEnvelope kèm mã HTTP. Dùng cho những hook mà "từ
+// chối" là câu trả lời hợp lệ chứ không phải sự cố — scheduler.pick chặn provider
+// là ví dụ: client phải thấy 403, không phải 500.
+func errorEnvelopeStatus(code, message string, status int) []byte {
+	raw, _ := json.Marshal(envelope{OK: false,
+		Error: &envelopeError{Code: code, Message: message, HTTPStatus: status}})
 	return raw
 }
 
@@ -266,8 +278,13 @@ func handleRegister(payload []byte) ([]byte, error) {
 	// Parse the config YAML delivered by CPA and boot once.
 	if app == nil {
 		log.Printf("[mkp] booting app...")
-		// Dump the raw YAML once for debugging.
-		log.Printf("[mkp] config_yaml len=%d: %q", len(req.ConfigYAML), req.ConfigYAML)
+		// KHÔNG IN CẤU HÌNH RA LOG. Dòng cũ ("dump the raw YAML once for debugging")
+		// in nguyên khối cấu hình CPA gửi, mà khối đó mang `encryption_key` — khoá
+		// dùng để giải mã MỌI key khách hàng trong DB. Nó đi thẳng vào journal của
+		// systemd: lưu trên đĩa, giữ theo chính sách rotate của hệ, và ai đọc được
+		// journal thì đọc được khoá. Chỉ in ĐỘ DÀI, đủ để biết host có gửi cấu hình
+		// hay không — đó là toàn bộ việc mà dòng gỡ lỗi kia thật sự cần làm.
+		log.Printf("[mkp] config_yaml len=%d", len(req.ConfigYAML))
 		cfg, errCfg := parseConfigYAML(req.ConfigYAML)
 		if errCfg != nil {
 			log.Printf("[mkp] parse config error: %v", errCfg)

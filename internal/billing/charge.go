@@ -719,12 +719,17 @@ type recordInput struct {
 	// notAttempt: hàng usage này KHÔNG thuộc một lượt gọi upstream nào, nên nó ghi
 	// attempt_no = 0 thay vì bị attemptOrOne nâng lên 1.
 	//
-	// VÌ SAO PHẢI PHÂN BIỆT: hai vòng dọn ghép usage <-> attempt bằng CẶP
-	// (request_id, attempt_no). RebuildAttemptTotalsFromUsage đặt lại token của
-	// attempt bằng SUM các usage record cùng cặp đó, rồi ReaggregateRequestLogs ghi
-	// từ attempt trở lại hàng — nên một hàng usage của đường TỰ ĐẾM đội attempt_no=1
-	// sẽ chảy vào attempt của lượt gọi thật, và vòng tổng hợp ghi con số suy ra lên
-	// hàng như thể host đã đo. Đúng lớp lỗi "một vòng sửa, một vòng phá".
+	// VÌ SAO PHẢI PHÂN BIỆT: attempt_no là SỐ THỨ TỰ của một lượt gọi upstream thật,
+	// và một hàng usage của đường tự đếm chưa từng có lượt gọi nào — nó sinh ra từ
+	// chính hàng log. Cho nó đội attempt_no = 1 là khai rằng nó thuộc lượt gọi thứ
+	// nhất, nên mọi chỗ đọc theo CẶP (request_id, attempt_no) sẽ trộn con số suy ra
+	// với con số host đo được: bảng lượt gọi ở trang user hiện hai hàng cùng số 1,
+	// và một vòng tổng hợp bất kỳ viết về sau sẽ cộng cả hai vào một lượt.
+	//
+	// Hai vòng dọn từng đọc theo cặp này (RebuildAttemptTotalsFromUsage rồi
+	// ReaggregateRequestLogs) đã bị XOÁ cùng janitor, nên hôm nay vế này là vế
+	// PHÒNG. Nó vẫn phải ở lại: nó không phải một vòng sửa dữ liệu, nó là việc ghi
+	// đúng ngay từ đầu — đúng cái mà chỗ này đang đòi.
 	//
 	// attempt_no = 0 an toàn vì nó chưa từng thuộc về một lượt gọi có chủ: Register
 	// đánh số từ 1, và 263/263 hàng attempt_no=0 trên hệ thật đều là hàng orphan

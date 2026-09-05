@@ -22,13 +22,13 @@ func TestAppendResponseBodyKeepsTail(t *testing.T) {
 	// Đẩy quá trần bằng nhiều frame nội dung, giống stream dài thật.
 	filler := `{"choices":[{"delta":{"content":"` + strings.Repeat("x", 900) + `"}}]}`
 	for written := 0; written < responseBodyHead+responseBodyTail+8*1024; written += len(filler) + 1 {
-		if errAppend := db.RequestLogs().AppendResponseBody("req-tail", filler); errAppend != nil {
+		if errAppend := db.RequestLogs().AppendResponseBody("req-tail", filler, 0); errAppend != nil {
 			t.Fatalf("append filler: %v", errAppend)
 		}
 	}
 	// Frame CUỐI mang usage — đây là thứ phải sống sót.
 	const usageFrame = `{"choices":[{"delta":{}}],"usage":{"prompt_tokens":180568,"completion_tokens":4213,"total_tokens":184781}}`
-	if errAppend := db.RequestLogs().AppendResponseBody("req-tail", usageFrame); errAppend != nil {
+	if errAppend := db.RequestLogs().AppendResponseBody("req-tail", usageFrame, 0); errAppend != nil {
 		t.Fatalf("append usage frame: %v", errAppend)
 	}
 
@@ -67,7 +67,7 @@ func TestAppendResponseBodyShortStaysWhole(t *testing.T) {
 		`{"choices":[{"delta":{}}],"usage":{"prompt_tokens":288413,"completion_tokens":5}}`,
 	}
 	for _, frame := range frames {
-		if errAppend := db.RequestLogs().AppendResponseBody("req-short", frame); errAppend != nil {
+		if errAppend := db.RequestLogs().AppendResponseBody("req-short", frame, 0); errAppend != nil {
 			t.Fatalf("append: %v", errAppend)
 		}
 	}

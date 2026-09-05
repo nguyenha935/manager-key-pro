@@ -400,13 +400,33 @@ func (r *RequestAttemptsRepo) RecordOrphan(keyID, upstreamAccount string, usage 
 
 // MarkFinal flags which attempt ended the request, so the UI can show the
 // fallback chain and which link finally succeeded.
+// MarkFinal đánh dấu LƯỢT CUỐI của chuỗi — và "lượt cuối" chỉ có MỘT định nghĩa:
+// lượt có attempt_no lớn nhất.
+//
+// BẢN TRƯỚC ĐÁNH DẤU LƯỢT ĐÃ SINH TIỀN (attempt mà Claim vừa bắt), và đó là hai
+// khái niệm khác nhau bị nhồi vào một cột. Hậu quả đo trên hệ thật 2026-09-05: 157
+// request có "lượt cuối theo attempt_no" khác "lượt cuối theo cột is_final". Trạng
+// thái ngoài của hàng log đọc LastAttempt (ORDER BY attempt_no DESC) còn modal chi
+// tiết tô đậm hàng is_final — nên đúng 157 request hiện trạng thái ngoài của một
+// lượt và tô đậm một lượt khác. Đó chính là "trạng thái bên ngoài với các chuỗi lượt
+// gọi bên trong bị lệch" anh Hà bắt.
+//
+// Câu hỏi "lượt nào sinh ra tiền" KHÔNG mất: nó đã có câu trả lời riêng trên chính
+// hàng attempt — claimed_at khác NULL và các cột token/cost khác 0. Không cần một
+// cột thứ hai nói cùng chuyện, và một cột nói hai chuyện thì luôn có một chuyện sai.
+//
+// Tham số attemptNo giữ lại để lời gọi đọc được ý định, nhưng câu lệnh KHÔNG dùng
+// nó: nếu dùng thì định nghĩa lại phụ thuộc người gọi, và đó đúng là cái vừa bỏ.
 func (r *RequestAttemptsRepo) MarkFinal(requestID string, attemptNo int) error {
 	if requestID == "" {
 		return nil
 	}
 	if _, errExec := r.db.sql.Exec(`
-		UPDATE request_attempts SET is_final = CASE WHEN attempt_no = ? THEN 1 ELSE 0 END
-		WHERE request_id = ?`, attemptNo, requestID); errExec != nil {
+		UPDATE request_attempts
+		   SET is_final = CASE WHEN attempt_no = (
+		           SELECT MAX(attempt_no) FROM request_attempts WHERE request_id = ?
+		       ) THEN 1 ELSE 0 END
+		 WHERE request_id = ?`, requestID, requestID); errExec != nil {
 		return fmt.Errorf("mark final attempt: %w", errExec)
 	}
 	return nil

@@ -143,84 +143,197 @@ var (
 	cursors = map[string]int{}
 )
 
-// HandlePick resolves the MKP key from the request headers, applies its
-// bindings to the candidate list, and returns a weighted pick. When the key has
-// no bindings or the headers carry no MKP key, it declines (Handled=false) so
-// the host scheduler stays in charge — non-MKP traffic is never touched.
-func HandlePick(db *store.DB, req PickRequest, keyHash string) PickResponse {
+// Decision là kết quả của một lần pick. Ba lối ra, không phải hai.
+//
+//	Refuse=false, Resp.Handled=false  → host tự chọn (không phải traffic của mkp,
+//	                                    hoặc key này không khai gì để mkp phải chen vào)
+//	Refuse=false, Resp có AuthID      → mkp chọn credential
+//	Refuse=true                       → mkp TỪ CHỐI, request phải dừng
+//
+// Lối thứ ba bắt buộc là một ERROR trả về từ scheduler.pick, không phải một
+// PickResponse rỗng. Đo trên nguồn host: normalizeSchedulerResponse
+// (internal/pluginhost/scheduler.go) chấm Handled=true mà AuthID và
+// DelegateBuiltin đều rỗng là "missing auth id or delegate" rồi ĐỔI NÓ THÀNH
+// not-handled, nên host chạy selector của chính nó và request vẫn đi qua đúng
+// cái provider vừa bị chặn. Ngược lại errPick != nil được callScheduler trả
+// nguyên lên pickViaPluginScheduler (conductor_selection.go) và request dừng.
+type Decision struct {
+	Resp   PickResponse
+	Refuse bool
+	Code   string // provider_not_allowed | binding_unavailable
+	Reason string // câu hiện cho client, tiếng Việt như mọi lỗi khác của plugin
+	Status int    // HTTP status gửi kèm envelope lỗi (host đọc http_status)
+}
+
+func refuse(code, reason string, status int) Decision {
+	return Decision{Refuse: true, Code: code, Reason: reason, Status: status}
+}
+
+// HandlePick resolves the MKP key from the request headers, applies its provider
+// allowlist and credential bindings, and returns one of the three decisions
+// above. Requests without an MKP key are never touched.
+//
+// Thứ tự CÓ CHỦ Ý: allowlist provider chạy trước bindings. Allowlist là câu trả
+// lời "key này được phép đi qua nhà cung cấp nào", bindings là "trong số được
+// phép thì đi qua credential nào" — lọc theo thứ tự ngược lại sẽ để một binding
+// trỏ vào provider bị cấm vẫn chạy.
+func HandlePick(db *store.DB, req PickRequest, keyHash string) Decision {
 	if keyHash == "" {
-		return PickResponse{Handled: false}
+		return Decision{}
 	}
 	key, errKey := db.Keys().ByHash(keyHash)
 	if errKey != nil {
-		return PickResponse{Handled: false}
+		return Decision{}
 	}
-	// Enforce the provider allowlist here, not at intercept_before. Admission has
-	// no provider to check — CPA picks the credential later — so the old gate at
-	// that layer was passed an empty string and always allowed. This hook is the
-	// first point where the provider is actually known.
-	if !providerAllowed(key, req.Provider) {
-		// Refuse every candidate for a disallowed provider by handling the pick
-		// with no AuthID; the host then has nothing to route to.
-		return PickResponse{Handled: true}
+
+	// Allowlist provider được thi hành Ở ĐÂY, không phải ở intercept_before: tầng
+	// admission không có provider nào để xét (CPA chọn credential sau đó), nên
+	// cổng cũ ở tầng ấy luôn được truyền chuỗi rỗng và luôn cho qua. Hook này là
+	// điểm đầu tiên provider thật sự đã biết.
+	candidates := req.Candidates
+	narrowed := false
+	if len(key.AllowedProviders) > 0 {
+		if strings.TrimSpace(req.Provider) != "" {
+			if !providerListed(key, req.Provider) {
+				return refuse("provider_not_allowed",
+					"key này không được phép dùng nhà cung cấp "+strings.TrimSpace(req.Provider),
+					403)
+			}
+		} else {
+			// Chế độ "mixed": host gộp nhiều provider vào một lần pick và để
+			// Provider rỗng, provider thật nằm ở TỪNG candidate. Ở đây từ chối cả
+			// lượt là quá tay — chỉ cần cắt danh sách xuống phần được phép. Một
+			// candidate không khai provider bị cắt luôn: không đọc được provider
+			// thì không chứng minh được nó nằm trong allowlist.
+			allowed := make([]AuthCandidate, 0, len(candidates))
+			for _, cand := range candidates {
+				if providerListed(key, cand.Provider) {
+					allowed = append(allowed, cand)
+				}
+			}
+			if len(allowed) == 0 {
+				return refuse("provider_not_allowed",
+					"không có credential nào thuộc nhà cung cấp key này được phép dùng", 403)
+			}
+			narrowed = len(allowed) != len(candidates)
+			candidates = allowed
+		}
 	}
 
 	bindings, errList := ListBindings(db, key.ID)
-	if errList != nil || len(bindings) == 0 {
-		return PickResponse{Handled: false}
+	if errList != nil {
+		// Đọc bindings lỗi mà allowlist đã cắt danh sách thì KHÔNG được trả lại
+		// cho host: host không biết allowlist và sẽ chọn lại trong cả danh sách
+		// gốc. Chọn trong phần đã lọc là lựa chọn an toàn duy nhất còn lại.
+		if narrowed {
+			return pickAmong(key.ID, equalShares(candidates))
+		}
+		return Decision{}
 	}
+	eligible := matchBindings(candidates, bindings, req.Provider)
+	if hasEnabled(bindings) {
+		if len(eligible) == 0 {
+			// Trước đây chỗ này delegate round-robin trên TOÀN BỘ credential của
+			// host, trong khi trang admin viết "gán rồi thì request của key chỉ đi
+			// qua các credential ở đây". Gán credential là một quyết định, không
+			// phải một gợi ý: không có cái nào dùng được thì dừng, chứ không lặng
+			// lẽ đi qua account khác.
+			return refuse("binding_unavailable",
+				"không credential nào được gán cho key này đang dùng được", 503)
+		}
+		return pickAmong(key.ID, eligible)
+	}
+	if narrowed {
+		// Không có binding nào, nhưng allowlist đã cắt danh sách: phải tự chọn.
+		return pickAmong(key.ID, equalShares(candidates))
+	}
+	return Decision{}
+}
 
-	// Map candidate IDs for this provider. Candidate IDs arrive as the auth file
-	// ID; AuthIDs look like "provider:kind:id" — match either tail or exact.
-	eligible := make([]struct {
-		candidate AuthCandidate
-		share     int64
-	}, 0, len(bindings))
-	for _, cand := range req.Candidates {
+// weighted là một candidate kèm trọng số dùng để chia lượt.
+type weighted struct {
+	candidate AuthCandidate
+	share     int64
+}
+
+func equalShares(candidates []AuthCandidate) []weighted {
+	out := make([]weighted, 0, len(candidates))
+	for _, cand := range candidates {
+		out = append(out, weighted{candidate: cand, share: 1})
+	}
+	return out
+}
+
+func hasEnabled(bindings []Binding) bool {
+	for _, b := range bindings {
+		if b.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// matchBindings giữ lại các candidate được một binding đang bật trỏ tới.
+func matchBindings(candidates []AuthCandidate, bindings []Binding, provider string) []weighted {
+	out := make([]weighted, 0, len(candidates))
+	for _, cand := range candidates {
 		for _, b := range bindings {
 			if !b.Enabled {
 				continue
 			}
-			if candidateMatches(cand.ID, b.AccountRef, req.Provider) {
-				share := b.SharePercent
-				if share <= 0 {
-					share = 1
-				}
-				eligible = append(eligible, struct {
-					candidate AuthCandidate
-					share     int64
-				}{cand, share})
-				break
+			if !candidateMatches(cand.ID, b.AccountRef, providerOf(cand, provider)) {
+				continue
 			}
+			share := b.SharePercent
+			if share <= 0 {
+				share = 1
+			}
+			out = append(out, weighted{candidate: cand, share: share})
+			break
 		}
 	}
+	return out
+}
+
+// providerOf trả provider của một candidate, lùi về provider của cả lượt pick khi
+// candidate không khai. Cần cho candidateMatches ở chế độ mixed, nơi req.Provider
+// rỗng nhưng account_ref lại lưu dạng "provider:kind:id".
+func providerOf(cand AuthCandidate, fallback string) string {
+	if strings.TrimSpace(cand.Provider) != "" {
+		return cand.Provider
+	}
+	return fallback
+}
+
+// pickAmong chia lượt theo trọng số bằng một con trỏ quay theo key.
+func pickAmong(keyID string, eligible []weighted) Decision {
 	if len(eligible) == 0 {
-		// No bound account is currently a candidate: delegate rather than fail.
-		return PickResponse{DelegateBuiltin: "round-robin", Handled: true}
+		return Decision{}
 	}
 	if len(eligible) == 1 {
-		return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+		return Decision{Resp: PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}}
 	}
-
-	// Weighted round-robin: pick by cumulative share using a rotating cursor.
 	mu.Lock()
-	cursor := cursors[key.ID]
-	cursors[key.ID] = cursor + 1
+	cursor := cursors[keyID]
+	cursors[keyID] = cursor + 1
 	mu.Unlock()
 
 	var total int64
 	for _, e := range eligible {
 		total += e.share
 	}
+	if total <= 0 {
+		return Decision{Resp: PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}}
+	}
 	slot := int64(cursor) % total
 	var acc int64
 	for _, e := range eligible {
 		acc += e.share
 		if slot < acc {
-			return PickResponse{AuthID: e.candidate.ID, Handled: true}
+			return Decision{Resp: PickResponse{AuthID: e.candidate.ID, Handled: true}}
 		}
 	}
-	return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+	return Decision{Resp: PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}}
 }
 
 // candidateMatches reports whether a host candidate matches a stored binding
@@ -259,14 +372,18 @@ func MarshalPick(resp PickResponse) string {
 	return string(raw)
 }
 
-// providerAllowed reports whether the key may use this upstream provider. An
-// empty allowlist permits everything, matching policy.CheckProvider.
-func providerAllowed(key store.Key, provider string) bool {
-	if len(key.AllowedProviders) == 0 || strings.TrimSpace(provider) == "" {
-		return true
+// providerListed reports whether provider is named in the key's allowlist.
+//
+// Khác providerAllowed cũ ở một điểm quan trọng: provider RỖNG trả false. Bản cũ
+// coi rỗng là "cho qua", nên ở chế độ mixed một candidate không khai provider sẽ
+// lọt qua allowlist mà không ai chứng minh được nó thuộc nhà cung cấp nào.
+func providerListed(key store.Key, provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return false
 	}
 	for _, allowed := range key.AllowedProviders {
-		if strings.EqualFold(strings.TrimSpace(allowed), strings.TrimSpace(provider)) {
+		if strings.EqualFold(strings.TrimSpace(allowed), provider) {
 			return true
 		}
 	}

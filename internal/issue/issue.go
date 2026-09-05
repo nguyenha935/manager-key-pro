@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -23,6 +25,18 @@ type Spec struct {
 	RPM         int
 	Models      []string
 	PackageID   string
+
+	// Windows là các dòng hạn mức người gọi khai TRỰC TIẾP (form tạo key của
+	// admin). Có nó thì key được gắn đúng nhóm đó ngay từ đầu; bốn cột kind/
+	// scope/amount/plan_type phía trên chỉ còn là bản ghi cho các cột cũ.
+	//
+	// Trước bản này management dựng key với một gói mặc định, rồi gọi
+	// dropDefaultIssueGroup đánh dấu 'removed' và mới dựng nhóm thật. Mỗi key tạo
+	// bằng form vì thế để lại một hàng key_packages rác, và ba cột keys.quota_*
+	// giữ đúng con số mặc định management bịa ra thay vì con số admin khai — con số
+	// đó đi luôn vào audit log và vào response tạo key.
+	Windows   []store.GroupWindow
+	QuotaMode string // lifetime | rolling, bắt buộc khi có Windows
 }
 
 // Key creates one key for userID applying spec. Returns the key row and the
@@ -69,8 +83,32 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 		return store.Key{}, "", fmt.Errorf("attach quota: %w", errAttach)
 	}
 
-	audit(db, actor, "key.create", k.ID, userID, fmt.Sprintf(`{"name":%q,"quota_kind":%q,"quota_amount":%d}`, spec.Name, spec.QuotaKind, spec.QuotaAmount))
+	audit(db, actor, "key.create", k.ID, userID, auditDetailFor(spec))
 	return k, plain, nil
+}
+
+// auditDetailFor mô tả hạn mức THẬT của key vừa tạo.
+//
+// Bản cũ luôn in {"name","quota_kind","quota_amount"} lấy từ ba cột cũ, nên một
+// key tạo bằng form nhiều dòng để lại vết "token/1000" — đúng con số mặc định mà
+// management bịa ra, không phải con số admin khai. Một vết sai còn tệ hơn không
+// có vết: nó là bằng chứng cho việc chưa từng xảy ra.
+func auditDetailFor(spec Spec) string {
+	if len(spec.Windows) == 0 {
+		return fmt.Sprintf(`{"name":%q,"quota_kind":%q,"quota_amount":%d}`,
+			spec.Name, spec.QuotaKind, spec.QuotaAmount)
+	}
+	lines := make([]string, 0, len(spec.Windows))
+	for _, w := range spec.Windows {
+		total := "null" // null = dòng không giới hạn, khác hẳn 0 = chặn tất
+		if w.TotalAmount != nil {
+			total = strconv.FormatInt(*w.TotalAmount, 10)
+		}
+		lines = append(lines, fmt.Sprintf(`{"dimension":%q,"total_amount":%s,"period_hours":%d}`,
+			w.Dimension, total, w.WindowHours))
+	}
+	return fmt.Sprintf(`{"name":%q,"quota_mode":%q,"lines":[%s]}`,
+		spec.Name, spec.QuotaMode, strings.Join(lines, ","))
 }
 
 // packageInputFor translates a legacy Spec into the package model.
@@ -120,6 +158,18 @@ func packageInputFor(key store.Key, spec Spec) store.CreateKeyPackageInput {
 // attachQuota applies spec to a key: a plan declaring several sub-quota lines
 // becomes one AND-gated group; anything else stays the single-package shape.
 func attachQuota(db *store.DB, key store.Key, spec Spec) error {
+	// Dòng người gọi khai thắng mọi suy diễn: không tra gói, không đoán loại tổng,
+	// không dựng gói mặc định để xoá đi ngay sau đó.
+	if len(spec.Windows) > 0 {
+		if spec.QuotaMode != store.QuotaModeLifetime && spec.QuotaMode != store.QuotaModeRolling {
+			return fmt.Errorf("khai dòng hạn mức thì phải khai loại tổng (lifetime|rolling), nhận %q", spec.QuotaMode)
+		}
+		_, errDeclared := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+			KeyID: key.ID, UserID: key.UserID, PackageID: spec.PackageID,
+			Label: spec.Name, QuotaMode: spec.QuotaMode,
+			Windows: spec.Windows, CreatedBy: "issue"})
+		return errDeclared
+	}
 	windows, errWindows := windowsOfSpec(db, spec)
 	if errWindows != nil {
 		return errWindows
