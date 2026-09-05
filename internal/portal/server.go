@@ -215,8 +215,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
-	if in.Username == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username required"})
+	// store.Create cũng kiểm tên (đó là chốt duy nhất mọi đường tạo user đi qua),
+	// nhưng lỗi từ đó rơi vào nhánh 500 phía dưới. Kiểm lại ở đây để tên sai là
+	// 400 — lỗi của người gửi, không phải lỗi của máy.
+	if errName := store.ValidateUsername(in.Username); errName != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errName.Error()})
 		return
 	}
 	if len(in.Password) < s.cfg.MinPasswordLen {

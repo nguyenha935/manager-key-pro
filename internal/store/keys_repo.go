@@ -185,6 +185,38 @@ func (r *KeysRepo) ListByUser(userID string, limit int) ([]Key, error) {
 	return keys, nil
 }
 
+// List returns the newest keys across every owner, for the admin key list.
+//
+// Vì sao có hàm này thay vì SQL thô trong handler: handler cũ tự SELECT 19 cột
+// rồi trả nguyên si ra JSON, trong đó 8 cột là quota ĐÓNG BĂNG (quota_kind,
+// quota_scope, quota_amount, quota_used, plan_type, window_hours, period_start,
+// period_end) — không đường nào đọc chúng để chặn request nữa. Trang key vì thế
+// không có cách nào hiện hạn mức thật. Trả về store.Key để handler dựng
+// keyview.Key, đúng hình dạng trang người dùng đang dùng.
+func (r *KeysRepo) List(limit int) ([]Key, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, errQuery := r.db.sql.Query(
+		`SELECT `+keyColumns+` FROM keys ORDER BY created_at DESC LIMIT ?`, limit)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query keys: %w", errQuery)
+	}
+	defer rows.Close()
+	keys := make([]Key, 0, 16)
+	for rows.Next() {
+		k, errScan := scanKey(rows)
+		if errScan != nil {
+			return nil, errScan
+		}
+		keys = append(keys, k)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate keys: %w", errRows)
+	}
+	return keys, nil
+}
+
 // SetStatus enables, disables or bans a key.
 func (r *KeysRepo) SetStatus(keyID, status string) error {
 	result, errExec := r.db.sql.Exec(`UPDATE keys SET status = ?, updated_at = ? WHERE id = ?`, status, Now(), keyID)

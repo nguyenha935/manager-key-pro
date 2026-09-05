@@ -60,18 +60,21 @@ func HasContentEvidence(body string) bool {
 	if body == "" {
 		return false
 	}
+	// Remove empty content forms before checking frame markers. Otherwise the
+	// generic OpenAI marker `delta.content` matches a placeholder frame such as
+	// `{"delta":{"content":""}}` and falsely proves that upstream served output.
+	normalized := body
+	for _, empty := range emptyContentForms {
+		normalized = strings.ReplaceAll(normalized, empty, "")
+	}
 	for _, marker := range contentFrameMarkers {
-		if strings.Contains(body, marker) {
+		if strings.Contains(normalized, marker) {
 			return true
 		}
 	}
 	// Phản hồi KHÔNG phải stream (JSON một cục): lúc đó "content" có giá trị thật
 	// chứ không phải mảng rỗng của message_start.
-	trimmed := body
-	for _, empty := range emptyContentForms {
-		trimmed = strings.ReplaceAll(trimmed, empty, "")
-	}
-	return strings.Contains(trimmed, `"content":`)
+	return strings.Contains(normalized, `"content":`)
 }
 
 // contentEvidenceSQL sinh biểu thức SQL tương đương HasContentEvidence cho một
@@ -85,25 +88,24 @@ func HasContentEvidence(body string) bool {
 // LIKE được nối bằng dấu nháy đôi trong JSON nên không có nháy đơn nào cần thoát;
 // escapeSQLLiteral vẫn chặn phòng khi danh sách được thêm mẫu có nháy đơn.
 func contentEvidenceSQL(col string) string {
+	normalized := "COALESCE(" + col + ",'')"
+	for _, empty := range emptyContentForms {
+		normalized = "REPLACE(" + normalized + ", '" + escapeSQLLiteral(empty) + "', '')"
+	}
 	var b strings.Builder
 	b.WriteString("CASE WHEN ")
 	for i, marker := range contentFrameMarkers {
 		if i > 0 {
 			b.WriteString("\n     OR ")
 		}
-		b.WriteString("COALESCE(")
-		b.WriteString(col)
-		b.WriteString(",'') LIKE '%")
+		b.WriteString(normalized)
+		b.WriteString(" LIKE '%")
 		b.WriteString(escapeSQLLiteral(marker))
 		b.WriteString("%'")
 	}
 	// Bốn dạng rỗng bị gỡ hết trước khi hỏi `"content":`, giống hệt bản Go.
 	b.WriteString("\n     OR ")
-	expr := "COALESCE(" + col + ",'')"
-	for _, empty := range emptyContentForms {
-		expr = "REPLACE(" + expr + ", '" + escapeSQLLiteral(empty) + "', '')"
-	}
-	b.WriteString(expr)
+	b.WriteString(normalized)
 	b.WriteString(" LIKE '%\"content\":%'")
 	b.WriteString("\n   THEN 1 ELSE 0 END")
 	return b.String()

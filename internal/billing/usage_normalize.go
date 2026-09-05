@@ -1,6 +1,10 @@
 package billing
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/requeststate"
+)
 
 // TokenSemantics describes whether cache/reasoning fields are independent from
 // the host's input/output totals. Empty means the provider did not specify the
@@ -29,10 +33,12 @@ const (
 )
 
 type UsageNormalization struct {
-	Record      UsageRecord
-	Quality     UsageQuality
-	TokenSource string
-	Served      bool
+	Record        UsageRecord
+	Quality       UsageQuality
+	TokenSource   string
+	Served        bool
+	Billable      bool
+	BillingStatus string
 }
 
 // NormalizeAndValidateUsage rejects negative/overflowing counts and keeps the
@@ -48,10 +54,26 @@ func NormalizeAndValidateUsage(rec UsageRecord) (UsageNormalization, error) {
 	if rec.Detail.TotalTokens > 0 && rec.Detail.TotalTokens < rec.Detail.OutputTokens {
 		return UsageNormalization{}, fmt.Errorf("usage total is smaller than output")
 	}
-	served := rec.Detail.TotalTokens > 0 || rec.Detail.InputTokens > 0 || rec.Detail.OutputTokens > 0 || rec.Detail.CachedTokens > 0 || rec.Detail.CacheReadTokens > 0 || rec.Detail.CacheCreationTokens > 0
+	hostOutcome := requeststate.OutcomeSucceeded
+	if rec.Failed {
+		hostOutcome = requeststate.OutcomeFailed
+	}
+	decision := requeststate.Resolve(requeststate.Evidence{
+		HostOutcome:             hostOutcome,
+		UpstreamAttempted:       true,
+		HasLastAttempt:          true,
+		ProviderUsageValid:      true,
+		ProviderUsageFailed:     rec.Failed,
+		ProviderOutputTokens:    rec.Detail.OutputTokens,
+		ProviderReasoningTokens: rec.Detail.ReasoningTokens,
+	})
 	quality := UsageVerified
 	if rec.Detail.TotalTokens == 0 && !rec.Failed {
 		quality = UsageMissing
 	}
-	return UsageNormalization{Record: rec, Quality: quality, TokenSource: "provider", Served: served}, nil
+	return UsageNormalization{
+		Record: rec, Quality: quality, TokenSource: decision.TokenSource,
+		Served: decision.UpstreamServed, Billable: decision.Billable,
+		BillingStatus: decision.BillingStatus,
+	}, nil
 }

@@ -70,7 +70,10 @@ type RelabelRow struct {
 	LastCode       string
 	LastMessage    string
 
-	AnyTokensServed    bool
+	AnyTokensServed bool
+	// AnyOutputServed is the canonical name; keep the legacy alias above while
+	// callers migrate so old store tests and API consumers remain source-safe.
+	AnyOutputServed    bool
 	ResponseHasContent bool
 
 	// HadFailedAttemptBeforeServe: chuỗi attempt có lượt 'failed' TRƯỚC lượt thành
@@ -193,6 +196,7 @@ func (d *DB) RelabelCandidates(afterID int64, limit int) ([]RelabelRow, error) {
 			r.LastMessage = lastMessage.String
 		}
 		r.AnyTokensServed = served != 0
+		r.AnyOutputServed = r.AnyTokensServed
 		r.ResponseHasContent = hasContent != 0
 		r.HadFailedAttemptBeforeServe = hadFailedFirst != 0
 		out = append(out, r)

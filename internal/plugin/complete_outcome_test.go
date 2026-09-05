@@ -56,7 +56,7 @@ func TestRetriedRequestLogShowsFinalOutcomeOnly(t *testing.T) {
 	for i, u := range []store.AttemptUsage{
 		{Outcome: "failed", HTTPStatus: 502, ErrorCode: "upstream_failing", ErrorType: "upstream"},
 		{Outcome: "failed", HTTPStatus: 500, ErrorCode: "upstream_other", ErrorType: "upstream"},
-		{Outcome: "succeeded", TotalTokens: 300568, Cost: 1529560},
+		{Outcome: "succeeded", InputTokens: 300000, OutputTokens: 568, TotalTokens: 300568, Cost: 1529560},
 	} {
 		if _, _, ok, errClaim := db.RequestAttempts().Claim("k_rt", "claude:apikey:a", u, 0); errClaim != nil || !ok {
 			t.Fatalf("claim %d: %v ok=%v", i+1, errClaim, ok)

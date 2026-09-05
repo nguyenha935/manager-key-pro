@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
+	"github.com/nguyenha935/manager-key-pro/internal/keyview"
 	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -276,6 +277,18 @@ func handleManagement(payload []byte) ([]byte, error) {
 		return mgmtDeleteUserSessions(queryVal(req, "user_id"))
 	case method == "POST" && path == "/users/reset-password":
 		return mgmtResetPassword(req.Body)
+	// Xoá user đi qua HAI bước cố ý: cổng đếm trước bằng GET để admin thấy chính
+	// xác cái gì sẽ mất hoặc cái gì đang chặn, rồi mới DELETE. Bản đếm được chạy
+	// lại bên trong transaction của DELETE, nên bước GET là để NHÌN, không phải
+	// để cấp phép.
+	case method == "GET" && path == "/users/delete-preflight":
+		return mgmtUserDeletePreflight(queryVal(req, "id"))
+	case method == "DELETE" && path == "/users":
+		return mgmtDeleteUser(queryVal(req, "id"))
+	case method == "POST" && path == "/users/unlock":
+		return mgmtUnlockUser(bodyStr(req, "id"))
+	case method == "GET" && path == "/users/keys":
+		return mgmtListUserKeys(queryVal(req, "user_id"))
 
 	// ---- Packages & orders ----
 	case method == "GET" && path == "/packages":
@@ -287,7 +300,7 @@ func handleManagement(payload []byte) ([]byte, error) {
 	case method == "POST" && path == "/packages/delete":
 		return mgmtDeletePackage(bodyStr(req, "id"))
 	case method == "GET" && path == "/orders":
-		return mgmtListOrders()
+		return mgmtListOrders(queryVal(req, "user_id"))
 
 	// ---- Data ----
 	case method == "GET" && path == "/usage":
@@ -463,54 +476,45 @@ func mgmtBinary(status int, contentType string, body []byte) ([]byte, error) {
 
 // ---- Keys handlers ----
 
+// mgmtListKeys là danh sách key của trang quản trị.
+//
+// Trả về keyview.Key — CÙNG struct mà trang người dùng (portal.handleMyKeys) và
+// trang chi tiết (mgmtKeyDetail) đã dựng — nên một key trông giống nhau ở mọi
+// trang. Bản trước trả 19 cột thô, trong đó 8 cột quota là cột ĐÓNG BĂNG mà
+// keys_repo.go tự ghi "nothing enforces any more": trang key vì thế không có
+// con số hạn mức thật nào để hiện, chỉ còn tuỳ chọn cấu hình.
+//
+// LIMIT 100 chứ không 500: keyview.Build chạy RenewDue + MarkStates + ListGroups
+// cho TỪNG key, nên 500 key là 1.500 truy vấn cho một lần tải trang. Đo trên DB
+// thật 2026-09-04 (2 key): 5,0 ms cho cả endpoint. Khi nào vượt 100 key thì việc
+// phải làm là phân trang, không phải nâng trần rồi chờ trang treo.
 func mgmtListKeys() ([]byte, error) {
-	rows, errQuery := app.db.SQL().Query(`
-		SELECT id, user_id, prefix, COALESCE(last4,''), name, status, quota_kind, quota_scope,
-			quota_amount, quota_used, expires_at, overflow_to_wallet, rpm,
-			plan_type, COALESCE(window_hours,0),
-			COALESCE(period_start,0), COALESCE(period_end,0),
-			created_at, COALESCE(last_used_at,0)
-		FROM keys ORDER BY created_at DESC LIMIT 500`)
-	if errQuery != nil {
-		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
+	keys, errList := app.db.Keys().List(100)
+	if errList != nil {
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 	}
-	defer rows.Close()
-	type row struct {
-		ID               string `json:"id"`
-		UserID           string `json:"user_id"`
-		Prefix           string `json:"prefix"`
-		Last4            string `json:"-"`
-		Masked           string `json:"masked"`
-		Name             string `json:"name"`
-		Status           string `json:"status"`
-		QuotaKind        string `json:"quota_kind"`
-		QuotaScope       string `json:"quota_scope"`
-		QuotaAmount      int64  `json:"quota_amount"`
-		QuotaUsed        int64  `json:"quota_used"`
-		ExpiresAt        int64  `json:"expires_at"`
-		OverflowToWallet int    `json:"overflow_to_wallet"`
-		RPM              int    `json:"rpm"`
-		PlanType         string `json:"plan_type"`
-		WindowHours      int64  `json:"window_hours"`
-		PeriodStart      int64  `json:"period_start"`
-		PeriodEnd        int64  `json:"period_end"`
-		CreatedAt        int64  `json:"created_at"`
-		LastUsedAt       int64  `json:"last_used_at"`
+	// adminKeyRow là keyview.Key CỘNG chủ sở hữu.
+	//
+	// user_id KHÔNG được thêm vào keyview.Key: đúng struct đó là thứ trang kiểm
+	// tra key công khai trả cho người lạ (portal/tiers.go handleCheck), nên thêm
+	// vào đó là rò id chủ key cho bất kỳ ai cầm key. Bảng của admin cần cột chủ,
+	// nên nó bọc thêm ở tầng admin — chỉ nơi này.
+	//
+	// Thiếu chính field này là lỗi đã gặp: bảng key gọi uName(k.user_id) và nổ
+	// "Cannot read properties of undefined (reading 'slice')" khi endpoint đổi
+	// sang keyview.Key.
+	type adminKeyRow struct {
+		keyview.Key
+		UserID string `json:"user_id"`
 	}
-	var out []row
-	for rows.Next() {
-		var r row
-		if errScan := rows.Scan(&r.ID, &r.UserID, &r.Prefix, &r.Last4, &r.Name, &r.Status,
-			&r.QuotaKind, &r.QuotaScope, &r.QuotaAmount, &r.QuotaUsed, &r.ExpiresAt,
-			&r.OverflowToWallet, &r.RPM, &r.PlanType, &r.WindowHours,
-			&r.PeriodStart, &r.PeriodEnd, &r.CreatedAt, &r.LastUsedAt); errScan != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errScan.Error()})
+	now := store.Now()
+	out := make([]adminKeyRow, 0, len(keys))
+	for _, k := range keys {
+		view, errView := keyview.Build(app.db, k, now)
+		if errView != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errView.Error()})
 		}
-		r.Masked = crypto.Mask(r.Prefix, r.Last4)
-		out = append(out, r)
-	}
-	if out == nil {
-		out = []row{}
+		out = append(out, adminKeyRow{Key: view, UserID: k.UserID})
 	}
 	return mgmtJSON(http.StatusOK, map[string]any{"keys": out})
 }
@@ -762,16 +766,45 @@ func mgmtDeleteKey(id string) ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]string{"status": "deleted", "id": id})
 }
 
+// renewBody là thân của POST /keys/renew.
+//
+// PackageID là đường ĐÚNG: gia hạn nghĩa là cấp lại đúng bộ hạn mức mà một gói
+// khai báo. AddQuota giữ tên cũ nhưng KHÔNG còn được nhận — xem mgmtRenewKey.
 type renewBody struct {
-	AddQuota   int64 `json:"add_quota"`
-	ExtendDays int   `json:"extend_days"`
-	SetExpires int64 `json:"set_expires_at"` // absolute epoch ms; 0 = ignore
+	PackageID  string `json:"package_id"`
+	AddQuota   int64  `json:"add_quota"`
+	ExtendDays int    `json:"extend_days"`
+	SetExpires int64  `json:"set_expires_at"` // absolute epoch ms; 0 = ignore
 }
 
+// mgmtRenewKey gia hạn một key: nạp lại hạn mức thật của gói, và gia hạn key.
+//
+// Bản trước chỉ chạy một câu:
+//
+//	UPDATE keys SET quota_amount = ?, expires_at = ?, status='active' …
+//
+// expires_at thì có tác dụng (hooks.go và keyview/build.go đều đọc), nhưng
+// quota_amount là cột ĐÓNG BĂNG — keys_repo.go tự ghi "nothing enforces any
+// more". Nên admin gõ "thêm 1000" là API trả 200, key_quota_history ghi "renew",
+// còn cổng chặn request không đổi một đơn vị nào. Cùng loại lỗi với
+// mgmtSwitchQuota bên dưới, và đó là lý do hàm kia đã bị cho về 410.
+//
+// Giờ hạn mức đi qua issue.RenewIntoPackages — CHUNG thân với đường mua gói của
+// user (issue.BuyPackage kind="renew") — nên nó nạp vào đúng gói cùng dimension
+// và window_hours, hoặc gắn gói mới nếu key chưa có gói nào khớp.
 func mgmtRenewKey(id string, body []byte) ([]byte, error) {
 	var in renewBody
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	// add_quota bị từ chối THẲNG thay vì bỏ qua im lặng: một script cũ gửi nó
+	// xứng đáng được biết con số đó chưa bao giờ có tác dụng, chứ không phải nhận
+	// 200 lần thứ hai.
+	if in.AddQuota != 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "add_quota không còn dùng được: hạn mức nằm ở gói của key. " +
+				"Gửi package_id để gia hạn theo gói, hoặc dùng /keys/packages/update để nạp một dòng.",
+		})
 	}
 	k, errKey := app.db.Keys().ByID(id)
 	if errKey != nil {
@@ -780,27 +813,56 @@ func mgmtRenewKey(id string, body []byte) ([]byte, error) {
 		}
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errKey.Error()})
 	}
-	newAmount := k.QuotaAmount + in.AddQuota
+	if in.PackageID == "" && in.ExtendDays <= 0 && in.SetExpires == 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{
+			"error": "cần package_id (nạp hạn mức) hoặc extend_days/set_expires_at (gia hạn thời gian)",
+		})
+	}
+
+	// Hạn của KEY tính trước, vì hạn của gói lifetime phải khớp với nó.
 	newExpires := k.ExpiresAt
-	if in.SetExpires != 0 {
+	switch {
+	case in.SetExpires != 0:
 		newExpires = in.SetExpires
-	} else if in.ExtendDays > 0 {
+	case in.ExtendDays > 0:
 		base := k.ExpiresAt
 		if base < 0 || base < store.Now() {
 			base = store.Now()
 		}
 		newExpires = base + int64(in.ExtendDays)*24*60*60*1000
 	}
+
+	pkgName := ""
+	if in.PackageID != "" {
+		pkg, errPkg := app.db.Packages().ByID(in.PackageID)
+		if errPkg != nil {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "không tìm thấy gói " + in.PackageID})
+		}
+		pkgName = pkg.Name
+		// Gói không khai thời hạn thì đừng áp hạn của key lên nó: một gói rolling
+		// không có deadline, và ExtendDeadline chỉ có nghĩa với gói lifetime.
+		pkgExpires := int64(0)
+		if pkg.DurationDays > 0 {
+			pkgExpires = newExpires
+		}
+		if errTopUp := issue.RenewIntoPackages(app.db, id, pkg, pkgExpires); errTopUp != nil {
+			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errTopUp.Error()})
+		}
+	}
+
+	// status về 'active': một key đã hết hạn được gia hạn thì phải phục vụ lại.
 	if _, errExec := app.db.SQL().Exec(
-		`UPDATE keys SET quota_amount = ?, expires_at = ?, status = 'active', updated_at = ? WHERE id = ?`,
-		newAmount, newExpires, store.Now(), id); errExec != nil {
+		`UPDATE keys SET expires_at = ?, status = 'active', updated_at = ? WHERE id = ?`,
+		newExpires, store.Now(), id); errExec != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
 	}
 	quotaHistory(id, "renew",
-		fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, k.QuotaAmount, k.ExpiresAt),
-		fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, newAmount, newExpires), "admin")
+		fmt.Sprintf(`{"expires_at":%d}`, k.ExpiresAt),
+		fmt.Sprintf(`{"expires_at":%d,"package_id":%q}`, newExpires, in.PackageID), "admin")
+	audit("admin", "key.renew", id, k.UserID, in.PackageID)
 	return mgmtJSON(http.StatusOK, map[string]any{
-		"id": id, "quota_amount": newAmount, "expires_at": newExpires,
+		"id": id, "expires_at": newExpires,
+		"package_id": in.PackageID, "package_name": pkgName,
 	})
 }
 
@@ -856,31 +918,46 @@ func mgmtListUsers(req managementRequest) ([]byte, error) {
 	if errSize != nil || pageSize <= 0 || pageSize > 200 {
 		pageSize = 50
 	}
+	// Mọi cột trong cond phải mang tiền tố u. : câu liệt kê bên dưới có câu con
+	// cũng chạy trên bảng users (referrer_name, referral_count), nên "username"
+	// trần sẽ dính vào bảng của câu con thay vì hàng đang xét.
 	where, args := []string{"1=1"}, []any{}
 	if q != "" {
-		where = append(where, "(username LIKE ? OR COALESCE(telegram_id,'') LIKE ? OR id LIKE ?)")
+		where = append(where, "(u.username LIKE ? OR COALESCE(u.telegram_id,'') LIKE ? OR u.id LIKE ?)")
 		like := "%" + q + "%"
 		args = append(args, like, like, like)
 	}
 	if status != "" {
-		where = append(where, "status = ?")
+		where = append(where, "u.status = ?")
 		args = append(args, status)
 	}
 	if role != "" {
-		where = append(where, "role = ?")
+		where = append(where, "u.role = ?")
 		args = append(args, role)
 	}
 	cond := strings.Join(where, " AND ")
 	var total int64
 	if errCount := app.db.SQL().QueryRow(
-		`SELECT COUNT(*) FROM users WHERE `+cond, args...).Scan(&total); errCount != nil {
+		`SELECT COUNT(*) FROM users u WHERE `+cond, args...).Scan(&total); errCount != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errCount.Error()})
 	}
+	// locked_until / failed_logins ĐƯỢC trả về: trước đây cột này có trong bảng và
+	// trong store.User nhưng không đi ra tới cổng, nên admin không có cách nào
+	// biết ai đang bị khoá đăng nhập — người dùng gọi lên nói "không vào được" mà
+	// trang user thì vẫn ghi "hoạt động".
+	//
+	// referrer_name và referral_count là hai câu con: mã giới thiệu đã hiện sẵn ở
+	// bảng nhưng nó chỉ là chuỗi, không nói được ai giới thiệu user này và user
+	// này đã kéo được ai. Đây là 200 hàng một trang nên hai câu con là đủ rẻ.
 	rows, errQuery := app.db.SQL().Query(`
-		SELECT id, username, COALESCE(telegram_id,''), role, status, balance,
-			wallet_mode, credit_limit, referral_code, created_at, COALESCE(last_login_at,0),
-			COALESCE(referred_by,'')
-		FROM users WHERE `+cond+` ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		SELECT u.id, u.username, COALESCE(u.telegram_id,''), u.role, u.status, u.balance,
+			u.wallet_mode, u.credit_limit, u.referral_code, u.created_at, COALESCE(u.last_login_at,0),
+			COALESCE(u.referred_by,''), u.failed_logins, COALESCE(u.locked_until,0),
+			COALESCE((SELECT r.username FROM users r WHERE r.id = u.referred_by), ''),
+			(SELECT COUNT(1) FROM users d WHERE d.referred_by = u.id),
+			(SELECT COUNT(1) FROM keys k WHERE k.user_id = u.id),
+			COALESCE(u.password_hash,'') <> ''
+		FROM users u WHERE `+cond+` ORDER BY u.created_at DESC LIMIT ? OFFSET ?`,
 		append(args, pageSize, (page-1)*pageSize)...)
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
@@ -899,13 +976,21 @@ func mgmtListUsers(req managementRequest) ([]byte, error) {
 		CreatedAt    int64  `json:"created_at"`
 		LastLoginAt  int64  `json:"last_login_at"`
 		ReferredBy   string `json:"referred_by"`
+		FailedLogins int    `json:"failed_logins"`
+		LockedUntil  int64  `json:"locked_until"`
+		ReferrerName string `json:"referrer_name"`
+		Referrals    int64  `json:"referral_count"`
+		KeyCount     int64  `json:"key_count"`
+		HasPassword  bool   `json:"has_password"`
 	}
 	var out []row
 	for rows.Next() {
 		var r row
 		if errScan := rows.Scan(&r.ID, &r.Username, &r.TelegramID, &r.Role, &r.Status,
 			&r.Balance, &r.WalletMode, &r.CreditLimit, &r.ReferralCode,
-			&r.CreatedAt, &r.LastLoginAt, &r.ReferredBy); errScan != nil {
+			&r.CreatedAt, &r.LastLoginAt, &r.ReferredBy,
+			&r.FailedLogins, &r.LockedUntil, &r.ReferrerName, &r.Referrals,
+			&r.KeyCount, &r.HasPassword); errScan != nil {
 			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errScan.Error()})
 		}
 		out = append(out, r)
@@ -915,6 +1000,9 @@ func mgmtListUsers(req managementRequest) ([]byte, error) {
 	}
 	return mgmtJSON(http.StatusOK, map[string]any{
 		"users": out, "total": total, "page": page, "page_size": pageSize,
+		// Kèm luôn ở đây thay vì một endpoint riêng: cổng cần biết hàng nào không
+		// có nút xoá TRƯỚC khi vẽ bảng, và trang này chỉ có một lần tải.
+		"admin_info": userAdminInfoJSON(),
 	})
 }
 
@@ -946,8 +1034,11 @@ func mgmtCreateUser(body []byte) ([]byte, error) {
 	if errUnmarshal := json.Unmarshal(body, &in); errUnmarshal != nil {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
 	}
-	if in.Username == "" {
-		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "username required"})
+	// Kiểm ở ĐÂY, không chỉ ở cổng: một username có dấu ' làm vỡ thuộc tính onclick
+	// của cả hàng nút trên trang admin (esc() không escape nháy đơn), và trang admin
+	// không phải đường duy nhất tạo user.
+	if errName := store.ValidateUsername(in.Username); errName != nil {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errName.Error()})
 	}
 	if in.Role == "" {
 		in.Role = "user"
@@ -1059,6 +1150,14 @@ func mgmtSetUserStatus(id, status string) ([]byte, error) {
 			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "user not found"})
 		}
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errStatus.Error()})
+	}
+	// Cùng lý do như mgmtUpdateUser: mọi trạng thái khác active đều chặn đăng nhập,
+	// nên phiên đang mở phải bị thu hồi. Hai đường đổi trạng thái này để lệch nhau
+	// nghĩa là hiệu lực của một lệnh chặn phụ thuộc vào cổng nào gọi nó.
+	if status != "active" {
+		if _, errRevoke := app.db.Sessions().DeleteByUser(id); errRevoke != nil {
+			log.Printf("[mkp] revoke sessions on status change: %v", errRevoke)
+		}
 	}
 	audit("admin", "user.status", "", id, fmt.Sprintf(`{"status":%q}`, status))
 	return mgmtJSON(http.StatusOK, map[string]string{"id": id, "status": status})
@@ -1232,14 +1331,24 @@ func mgmtDeletePackage(id string) ([]byte, error) {
 	return mgmtJSON(http.StatusOK, map[string]string{"status": "deleted", "id": id})
 }
 
-func mgmtListOrders() ([]byte, error) {
+// mgmtListOrders trả đơn mua gói, lọc theo user khi có user_id.
+//
+// Lọc phải làm Ở ĐÂY chứ không lọc phía cổng: câu này chặn ở 200 hàng mới nhất,
+// nên với một hệ thống có nhiều đơn thì đơn của một user cũ không nằm trong 200
+// hàng đó và cổng lọc ra danh sách rỗng — sai theo kiểu im lặng.
+func mgmtListOrders(userID string) ([]byte, error) {
+	where, args := "", []any{}
+	if userID != "" {
+		where = " WHERE o.user_id = ?"
+		args = append(args, userID)
+	}
 	rows, errQuery := app.db.SQL().Query(`
 		SELECT o.id, o.user_id, COALESCE(u.username,''), o.package_id, COALESCE(p.name,''),
 			COALESCE(o.key_id,''), o.kind, o.price_credit, o.status, o.created_at
 		FROM orders o
 		LEFT JOIN users u ON u.id = o.user_id
-		LEFT JOIN packages p ON p.id = o.package_id
-		ORDER BY o.created_at DESC LIMIT 200`)
+		LEFT JOIN packages p ON p.id = o.package_id`+where+`
+		ORDER BY o.created_at DESC LIMIT 200`, args...)
 	if errQuery != nil {
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errQuery.Error()})
 	}
@@ -1481,7 +1590,42 @@ func mgmtStats() ([]byte, error) {
 	_ = app.db.SQL().QueryRow(
 		`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'active'`).Scan(&upstreamReady)
 
+	// Phân tích CHÍN credential không hoạt động thành từng trạng thái.
+	//
+	// Vì sao cần: ô KPI trước đây chỉ có hai con số (13 / 22) và câu chú thích tự
+	// suy ra nguyên nhân — "có credential lỗi hoặc đang nguội". Cả hai đều bịa:
+	// truy vấn này KHÔNG có dữ liệu cooldown nào, và đo trên DB thật 2026-09-05
+	// thì 7/9 hàng là 'disabled' (người vận hành tự tắt), 1 'error', 1 NULL. Nói
+	// "lỗi hoặc đang nguội" là sai với 7 hàng trên 9.
+	//
+	// Không thay câu bịa bằng câu đếm lại ("9 credential không hoạt động"): đó chỉ
+	// là phép trừ mà hai con số bên trên đã cho thấy. Trạng thái thật là thứ duy
+	// nhất trả lời được "9 cái kia sao rồi".
+	upstreamByStatus := map[string]int64{}
+	if rows, errRows := app.db.SQL().Query(
+		`SELECT COALESCE(NULLIF(status, ''), 'unknown'), COUNT(1)
+		   FROM upstream_accounts
+		  WHERE status IS NULL OR status <> 'active'
+		  GROUP BY COALESCE(NULLIF(status, ''), 'unknown')`); errRows == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var status string
+			var count int64
+			if errScan := rows.Scan(&status, &count); errScan == nil {
+				upstreamByStatus[status] = count
+			}
+		}
+	} else {
+		log.Printf("[mkp] dem trang thai credential that bai: %v", errRows)
+	}
+
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys WHERE status = 'active'`).Scan(&activeKeys)
+	// Tổng key phải đếm ở ĐÂY, không lấy độ dài danh sách /keys: mgmtListKeys
+	// trả tối đa 100 hàng (Keys().List(100)), nên trang tổng quan từng so một
+	// con số đếm CẢ BẢNG với một danh sách bị chặn ở 100 — quá 100 key thì mẫu
+	// số đứng yên trong khi tử số vẫn tăng, và dòng đó đọc thành "137 / 100".
+	var totalKeys int64
+	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM keys`).Scan(&totalKeys)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users`).Scan(&totalUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COUNT(1) FROM users WHERE status = 'pending'`).Scan(&pendingUsers)
 	_ = app.db.SQL().QueryRow(`SELECT COALESCE(SUM(delta),0) FROM credit_ledger WHERE reason = 'recharge' AND delta > 0`).Scan(&revenue)
@@ -1495,6 +1639,7 @@ func mgmtStats() ([]byte, error) {
 		"failed_requests": failedRequests,
 		"last_request_at": lastRequestAt,
 		"active_keys":     activeKeys,
+		"total_keys":      totalKeys,
 		"total_users":     totalUsers,
 		"pending_users":   pendingUsers,
 		"revenue_micro":   revenue,
@@ -1508,6 +1653,8 @@ func mgmtStats() ([]byte, error) {
 		"unbilled_reasons":    unbilledByReason,
 		"upstream_ready":      upstreamReady,
 		"upstream_total":      upstreamTotal,
+		// Chỉ những trạng thái KHÔNG hoạt động; 'active' đã là upstream_ready.
+		"upstream_by_status": upstreamByStatus,
 	})
 }
 

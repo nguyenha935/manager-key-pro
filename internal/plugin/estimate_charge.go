@@ -56,7 +56,16 @@ func chargeEstimatedUsage(logRow store.RequestLog, est logging.EstimatedUsage) {
 		AuthID:   logRow.UpstreamAccount,
 		Failed:   false,
 	}
-	rec.Detail.InputTokens = est.InputTokens
+	// Estimation is allowed to recover/display the input for every served
+	// response, but a failed/canceled request must not turn a speculative
+	// request-size estimate into a large debit.  The only default-billable
+	// evidence for those terminal outcomes is generated output.  Successful
+	// requests may charge both dimensions; this is the conservative policy for
+	// missing provider usage and prevents an early client cancel with an empty
+	// delta from being charged hundreds of thousands of input tokens.
+	if logRow.Outcome == "succeeded" {
+		rec.Detail.InputTokens = est.InputTokens
+	}
 	rec.Detail.OutputTokens = est.OutputTokens
 	rec.Detail.TotalTokens = est.InputTokens + est.OutputTokens
 

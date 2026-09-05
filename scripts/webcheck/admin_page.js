@@ -127,6 +127,10 @@ global.document = {
   querySelectorAll(selector){ return documentBody.querySelectorAll(selector); },
   addEventListener(){},
 };
+// Case cần dựng phần tử riêng (ví dụ một ô placeholder mà render thật sẽ điền
+// vào), nên El và byID mở ra cho file case thay vì mỗi case tự bịa một stub khác.
+global.El = El;
+global.byID = byID;
 global.location = {search: '', pathname: '/', origin: 'http://127.0.0.1:8317'};
 global.localStorage = {getItem(){ return null; }, setItem(){}, removeItem(){}};
 global.sessionStorage = {getItem(){ return null; }, setItem(){}, removeItem(){}};

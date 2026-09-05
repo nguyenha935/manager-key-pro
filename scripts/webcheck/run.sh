@@ -35,3 +35,12 @@ node --check "$out/admin_page.js"
 
 PAGE_JS="$out/user_page.js" node scripts/webcheck/user_page.js
 PAGE_JS="$out/admin_page.js" PAGE_HTML="internal/plugin/web/index.html" node scripts/webcheck/admin_page.js
+
+# Từ vựng tiêu đề bảng: phép kiểm TĨNH trên văn bản của cả hai trang, không cần
+# harness render. Chạy sau cùng để lỗi tên cột không lấp mất lỗi render.
+node scripts/webcheck/th_vocab.js
+
+# Tu vung CHU HIEN THI (mo ta, chu thich, giai thich) + tran do dai. Cung khuon
+# tinh nhu th_vocab.js va cung ly do: cac cau nay nam rai trong hang chuc ham
+# render, nhieu cau chi hien o nhanh loi ma fixture khong dung toi.
+node scripts/webcheck/glossary.js

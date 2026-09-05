@@ -22,7 +22,7 @@ func TestClassifyFinalFollowsLastFallback(t *testing.T) {
 			ev: FinalEvidence{
 				HostOutcome: "succeeded", HostStatus: 200,
 				HasLastAttempt: true, LastOutcome: "succeeded", LastStatus: 200,
-				AnyTokensServed: true,
+				AnyOutputServed: true,
 			},
 			wantOutcome: "succeeded", wantCode: "", wantType: "", wantStatus: 0,
 		},
@@ -34,7 +34,7 @@ func TestClassifyFinalFollowsLastFallback(t *testing.T) {
 				HostOutcome: "failed", HostStatus: 500,
 				HostError:      "upstream error: do request failed",
 				HasLastAttempt: true, LastOutcome: "succeeded",
-				AnyTokensServed: true,
+				AnyOutputServed: true,
 				// Bằng chứng CHUỖI là điều kiện duy nhất cho nhãn này. Trước đây chỉ
 				// cần HostOutcome='failed' và nó sai 23/24 hàng trên DB thật.
 				HadFailedAttemptBeforeServe: true,
@@ -52,7 +52,7 @@ func TestClassifyFinalFollowsLastFallback(t *testing.T) {
 				HostOutcome: "failed", HostStatus: 500,
 				HostError:      "upstream error: do request failed",
 				HasLastAttempt: true, LastOutcome: "succeeded",
-				AnyTokensServed:             true,
+				AnyOutputServed:             true,
 				HadFailedAttemptBeforeServe: false,
 			},
 			wantOutcome: "succeeded", wantCode: "", wantType: "",
@@ -64,7 +64,7 @@ func TestClassifyFinalFollowsLastFallback(t *testing.T) {
 			ev: FinalEvidence{
 				HostOutcome:    "canceled",
 				HasLastAttempt: true, LastOutcome: "succeeded",
-				AnyTokensServed: true,
+				AnyOutputServed: true,
 			},
 			wantOutcome: "canceled", wantCode: CodeClientCanceledAfterServe, wantType: "client",
 		},
@@ -192,7 +192,7 @@ func TestSuccessCarriesNoHTTPAndNoCode(t *testing.T) {
 		got := ClassifyFinal(FinalEvidence{
 			HostOutcome: "succeeded", HostStatus: status,
 			HasLastAttempt: true, LastOutcome: "succeeded", LastStatus: status,
-			AnyTokensServed: true,
+			AnyOutputServed: true,
 		})
 		if got.Code != "" {
 			t.Errorf("status %d: thành công mà vẫn có mã lỗi %q", status, got.Code)
@@ -466,7 +466,7 @@ func TestNoTokensRungDoesNotInventAnUpstreamFault(t *testing.T) {
 func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 	// Lượt cuối 502: hàng vẫn succeeded, và KHÔNG mã, KHÔNG http status.
 	row136 := ClassifyFinal(FinalEvidence{
-		HostOutcome: "succeeded", AnyTokensServed: true,
+		HostOutcome: "succeeded", AnyOutputServed: true,
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 502,
 		LastMessage: "<!DOCTYPE html>",
 	})
@@ -484,7 +484,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 
 	// Lượt cuối 400 CÓ mã sẵn: cũng không đeo lên hàng.
 	row42654 := ClassifyFinal(FinalEvidence{
-		HostOutcome: "succeeded", AnyTokensServed: true,
+		HostOutcome: "succeeded", AnyOutputServed: true,
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 400,
 		LastCode: CodeUpstreamOther, LastMessage: "GLM-5.3 does not support disabling thinking",
 	})
@@ -494,7 +494,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 
 	// Thành công thẳng: vẫn không mã.
 	clean := ClassifyFinal(FinalEvidence{
-		HostOutcome: "succeeded", AnyTokensServed: true,
+		HostOutcome: "succeeded", AnyOutputServed: true,
 		HasLastAttempt: true, LastOutcome: "succeeded", LastStatus: 200,
 	})
 	if clean.Code != CodeNone || clean.HTTPStatus != 0 {
@@ -504,7 +504,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 	// NGOẠI LỆ DUY NHẤT: client ngắt sau khi đã phục vụ. Đó là kết luận về chính
 	// REQUEST này (client đóng kết nối), không phải lỗi của một credential.
 	canceled := ClassifyFinal(FinalEvidence{
-		HostOutcome: "canceled", AnyTokensServed: true,
+		HostOutcome: "canceled", AnyOutputServed: true,
 		HasLastAttempt: true, LastOutcome: "failed", LastStatus: 502,
 	})
 	if canceled.Outcome != "failed" || canceled.Code != CodeUpstreamGatewayError {
@@ -514,7 +514,7 @@ func TestServedRequestCarriesNoAttemptErrorCode(t *testing.T) {
 	// Thử lại THẬT vẫn mang nhãn của nó: đó là khẳng định về CHUỖI của request này,
 	// không phải mã lỗi của một lượt.
 	retry := ClassifyFinal(FinalEvidence{
-		HostOutcome: "failed", AnyTokensServed: true,
+		HostOutcome: "failed", AnyOutputServed: true,
 		HasLastAttempt: true, LastOutcome: "succeeded",
 		HadFailedAttemptBeforeServe: true,
 	})

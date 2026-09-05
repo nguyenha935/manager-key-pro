@@ -288,6 +288,20 @@ func compensatePurchase(db *store.DB, userID string, pkg store.Package, refID, r
 // topUpPackages adds a renewal's allowance to the key's quota. It tops up the
 // first live package of the matching dimension, and attaches a new package when
 // the key has none to extend — either way the user gets what they paid for.
+// RenewIntoPackages nạp lại hạn mức THẬT cho một key theo khai báo của một gói.
+//
+// Vì sao export: đường gia hạn của admin (mgmtRenewKey) trước đây chỉ ghi
+// keys.quota_amount — cột ĐÓNG BĂNG không ai đọc — nên API trả 200, lịch sử ghi
+// "renew", mà cổng chặn request không hề đổi. Đúng cái bẫy mà BuyPackage đã tự
+// ghi chú: "Writing only the frozen keys.quota_amount would take the user's money
+// and grant nothing." Hai đường gia hạn phải dùng CHUNG một thân, nên thân đó
+// được mở ra thay vì nhân bản.
+//
+// newExpires <= 0 nghĩa là không đổi hạn của gói.
+func RenewIntoPackages(db *store.DB, keyID string, pkg store.Package, newExpires int64) error {
+	return topUpPackages(db, keyID, pkg, newExpires)
+}
+
 func topUpPackages(db *store.DB, keyID string, pkg store.Package, newExpires int64) error {
 	packages, errList := db.KeyPackages().ListByKey(keyID)
 	if errList != nil {

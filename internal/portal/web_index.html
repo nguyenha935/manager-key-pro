@@ -662,30 +662,30 @@ const USER_ERROR_CODES = {
   key_disabled:     {label: 'Key đã tắt',         short: 'Key đã tắt', why: 'Key này đang bị tắt.'},
   key_expired:      {label: 'Key hết hạn',        short: 'Key hết hạn', why: 'Key đã qua ngày hết hạn — gia hạn để dùng lại.'},
   model_not_allowed:{label: 'Model không được phép', short: 'Model bị chặn', why: 'Key này không được dùng model đó.'},
-  provider_not_allowed: {label: 'Nhà cung cấp không được phép', short: 'Nguồn bị chặn', why: 'Key này không được dùng nhà cung cấp đó.'},
+  provider_not_allowed: {label: 'Nhà cung cấp không được phép', short: 'Bị chặn', why: 'Key này không được dùng nhà cung cấp đó.'},
   ip_not_allowed:   {label: 'IP không được phép', short: 'IP bị chặn', why: 'IP gọi không nằm trong danh sách cho phép của key.'},
   rate_limited:     {label: 'Gọi quá nhanh',      short: 'Gọi quá nhanh', why: 'Vượt giới hạn số request mỗi phút — thử lại sau ít giây.'},
   model_cooldown:   {label: 'Model đang nghỉ',    short: 'Đang nghỉ', why: 'Model này tạm thời quá tải. Thử lại sau, hoặc đổi model.'},
   auth_unavailable: {label: 'Model chưa sẵn sàng', short: 'Chưa sẵn sàng', why: 'Hệ thống chưa có tài khoản nào phục vụ được model này.'},
-  upstream_credit:  {label: 'Nguồn hết credit',   short: 'Nguồn hết credit', why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
+  upstream_credit:  {label: 'Nhà cung cấp hết credit', short: 'Hết credit', why: 'Tài khoản nhà cung cấp phía hệ thống đã hết credit.'},
   // Mã THẬT mà plugin ghi cho "upstream từ chối model" là upstream_model_rejected
   // (xem logging.CodeModelDisabled). Khoá cũ ở đây là `model_disabled` — một mã
   // KHÔNG TỒN TẠI, nên 29 hàng đo được rơi xuống nhánh in enum thô.
-  upstream_model_rejected: {label: 'Nguồn từ chối model', short: 'Nguồn từ chối', why: 'Nhà cung cấp từ chối model này — có thể đã ngừng phục vụ hoặc đang quá tải. Thử model khác.'},
+  upstream_model_rejected: {label: 'Nhà cung cấp từ chối model', short: 'Từ chối model', why: 'Nhà cung cấp từ chối model này — có thể đã ngừng phục vụ hoặc đang quá tải. Thử model khác.'},
   host_model_disabled: {label: 'Model đã tắt',    short: 'Model đã tắt', why: 'Model này đã bị tắt trên hệ thống.'},
-  upstream_failing: {label: 'Nhà cung cấp đang lỗi', short: 'Nguồn đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
+  upstream_failing: {label: 'Nhà cung cấp đang lỗi', short: 'Đang lỗi', why: 'Nhà cung cấp đang gặp sự cố — thử lại sau.'},
   upstream_timeout: {label: 'Quá thời gian',      short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.'},
   upstream_refused: {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.'},
-  upstream_overloaded: {label: 'Nguồn đang quá tải', short: 'Đang quá tải', why: 'Nhà cung cấp báo đang bận — thử lại sau ít phút.'},
-  upstream_gateway_error: {label: 'Nguồn không vào được', short: 'Không vào được', why: 'Cổng đứng trước nhà cung cấp trả lỗi — request chưa tới được nơi xử lý. Thử lại.'},
+  upstream_overloaded: {label: 'Nhà cung cấp quá tải', short: 'Đang quá tải', why: 'Nhà cung cấp báo đang bận — thử lại sau ít phút.'},
+  upstream_gateway_error: {label: 'Không tới được nhà cung cấp', short: 'Không vào được', why: 'Cổng đứng trước nhà cung cấp trả lỗi — request chưa tới được nơi xử lý. Thử lại.'},
   connection_broken: {label: 'Mất kết nối giữa đường', short: 'Mất kết nối', why: 'Kết nối đứt trong lúc nhận kết quả. Phần token đã sinh vẫn được tính.'},
-  upstream_other:   {label: 'Lỗi nhà cung cấp',   short: 'Lỗi từ nguồn', why: 'Nhà cung cấp trả về lỗi.'},
+  upstream_other:   {label: 'Lỗi nhà cung cấp',   short: 'Lỗi khác', why: 'Nhà cung cấp trả về lỗi.'},
   client_canceled:  {label: 'Bị ngắt giữa đường', short: 'Bị ngắt', why: 'Kết nối bị đóng trước khi nhận được kết quả nào. Không token nào được tính cho lượt này.'},
   // Ngắt SAU khi đã nhận kết quả: token đã sinh, tiền đã tính — KHÔNG phải lỗi.
   client_canceled_after_serve: {label: 'Đã xong · bị ngắt', short: 'Đã xong', why: 'Kết quả đã trả về đủ rồi kết nối mới đóng — bình thường, không phải lỗi. Token đã dùng được tính.'},
-  retry_succeeded:  {label: 'Xong sau khi thử lại', short: 'Xong', why: 'Lượt đầu gặp lỗi nhưng hệ thống tự chuyển tài khoản và phục vụ xong.'},
+  retry_succeeded:  {label: 'Xong sau khi gọi lại', short: 'Xong', why: 'Lượt đầu gặp lỗi nhưng hệ thống tự chuyển tài khoản và phục vụ xong.'},
   no_tokens:        {label: 'Không có kết quả',   short: 'Không kết quả', why: 'Lượt gọi không sinh ra token nào và không nguồn nào nói được vì sao.'},
-  upstream_no_reply: {label: 'Nguồn không trả lời', short: 'Không trả lời', why: 'Lượt gọi đã mở nhưng nhà cung cấp không trả về gì cả.'},
+  upstream_no_reply: {label: 'Nhà cung cấp không trả lời', short: 'Không trả lời', why: 'Lượt gọi đã mở nhưng nhà cung cấp không trả về gì cả.'},
   usage_missing:    {label: 'Chưa ghi được usage', short: 'Chưa ghi usage', why: 'Kết quả đã trả về nhưng hệ thống chưa ghi nhận được số token — lượt này chưa bị tính tiền.'},
 };
 /* Ô kết quả: MỘT badge, lý do đầy đủ ở tooltip.
@@ -701,7 +701,7 @@ function logResultCell(l){
 
   if (l.outcome === 'succeeded' && code !== 'no_tokens'){
     // Thành công CÓ SẮC THÁI: "Đã xong" (bị ngắt sau khi nhận đủ), "Xong sau khi
-    // thử lại". Vẫn MỘT badge xanh, vẫn không mã HTTP — thành công thì HTTP luôn
+    // gọi lại". Vẫn MỘT badge xanh, vẫn không mã HTTP — thành công thì HTTP luôn
     // 200 và in nó ra là một ô thừa trên mọi hàng.
     if (meta && (code === 'retry_succeeded' || code === 'client_canceled_after_serve')){
       return badge(meta.short || meta.label, 'success', meta.why);
@@ -766,7 +766,7 @@ function logTable(rows, withKey, chains){
   const cols = withKey ? 7 : 6;
   return '<div class="tbl-scroll"><table><thead><tr>'
     + '<th>Thời điểm</th>' + (withKey ? '<th>Key</th>' : '') + '<th>Model</th><th>Kết quả</th>'
-    + '<th>Token vào/ra</th><th>Chi phí</th><th>Độ trễ</th>'
+    + '<th>Token vào / ra</th><th>Chi phí</th><th>Độ trễ</th>'
   + '</tr></thead><tbody>'
   + rows.map(l => '<tr>'
     + '<td class="mono">' + esc(fmtDate(l.created_at)) + '</td>'
@@ -1274,7 +1274,7 @@ async function openWallet(){
         + '<p class="note" style="margin-bottom:12px">Nạp ví qua admin hoặc webhook Telegram. '
         + 'Mọi biến động đều nằm trong sổ cái dưới đây.</p>'
         + '<div class="tbl-scroll"><table>'
-          + '<thead><tr><th>Thời điểm</th><th>Lý do</th><th>Biến động</th><th>Số dư</th></tr></thead>'
+          + '<thead><tr><th>Thời điểm</th><th>Lý do</th><th>Biến động</th><th>Số dư sau</th></tr></thead>'
           + '<tbody>' + (rows || '<tr><td colspan="4" class="tbl-empty">Chưa có giao dịch nào.</td></tr>') + '</tbody>'
         + '</table></div>'
       + '</div>');

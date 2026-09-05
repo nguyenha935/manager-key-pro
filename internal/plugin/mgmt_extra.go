@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -230,7 +231,7 @@ type updateUserBody struct {
 	WalletMode  *string `json:"wallet_mode"`
 	CreditLimit *int64  `json:"credit_limit"`
 	Username    *string `json:"username"`
-	Status      *string `json:"status"` // active|pending|banned
+	Status      *string `json:"status"` // active|pending|disabled|banned
 }
 
 func mgmtUpdateUser(body []byte) ([]byte, error) {
@@ -241,52 +242,91 @@ func mgmtUpdateUser(body []byte) ([]byte, error) {
 	if in.ID == "" {
 		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "id required"})
 	}
-	if _, errUser := app.db.Users().ByID(in.ID); errUser != nil {
+	current, errUser := app.db.Users().ByID(in.ID)
+	if errUser != nil {
 		if store.IsNotFound(errUser) {
-			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "user not found"})
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "không tìm thấy user"})
 		}
 		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errUser.Error()})
 	}
-	updates := map[string]any{}
+	cols, vals := []string{}, []any{}
 	if in.Role != nil {
 		if *in.Role != "user" && *in.Role != "admin" {
-			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "role must be user or admin"})
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "vai trò phải là user hoặc admin"})
 		}
-		updates["role"] = *in.Role
+		cols, vals = append(cols, "role"), append(vals, *in.Role)
 	}
 	if in.WalletMode != nil {
 		if *in.WalletMode != "prepaid" && *in.WalletMode != "postpaid" {
-			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "wallet_mode must be prepaid or postpaid"})
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "chế độ ví phải là prepaid hoặc postpaid"})
 		}
-		updates["wallet_mode"] = *in.WalletMode
+		cols, vals = append(cols, "wallet_mode"), append(vals, *in.WalletMode)
 	}
 	if in.CreditLimit != nil {
-		updates["credit_limit"] = *in.CreditLimit
+		if *in.CreditLimit < 0 {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "hạn mức nợ không được âm"})
+		}
+		cols, vals = append(cols, "credit_limit"), append(vals, *in.CreditLimit)
 	}
 	if in.Username != nil && strings.TrimSpace(*in.Username) != "" {
-		updates["username"] = strings.TrimSpace(*in.Username)
+		newName := strings.TrimSpace(*in.Username)
+		if errName := store.ValidateUsername(newName); errName != nil {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": errName.Error()})
+		}
+		// Đổi tên user hệ thống là một cái bẫy im lặng: EnsureSystemUser tìm nó
+		// THEO USERNAME, nên sau khi đổi tên, lần tạo key không chọn chủ tiếp theo
+		// sẽ tạo một user 'system' THỨ HAI, và số key cũ vẫn thuộc hàng đã đổi tên
+		// — mồ côi khỏi đường key-không-chủ mà không có lỗi nào hiện ra.
+		if current.Username == systemUsername && newName != systemUsername {
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": "không đổi tên được user hệ thống: mọi key không có chủ đang gán vào tên này",
+			})
+		}
+		cols, vals = append(cols, "username"), append(vals, newName)
 	}
+	revokeSessions := false
 	if in.Status != nil {
+		// 'disabled' PHẢI nằm ở đây. Schema cho phép nó, UsersRepo.SetStatus cho
+		// phép nó, modal cài đặt của cổng có sẵn option "tạm ngưng" — nhưng nhánh
+		// này từng chỉ nhận active|pending|banned, nên chọn "tạm ngưng" rồi bấm Lưu
+		// là chắc chắn nhận 400. Đó cũng là đường lưu trữ của user không xoá được,
+		// nên thiếu nó thì không còn đường nào.
 		switch *in.Status {
-		case "active", "pending", "banned":
-			updates["status"] = *in.Status
+		case "active", "pending", "disabled", "banned":
+			cols, vals = append(cols, "status"), append(vals, *in.Status)
 		default:
-			return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "status must be active, pending or banned"})
+			return mgmtJSON(http.StatusBadRequest, map[string]string{
+				"error": "trạng thái phải là active, pending, disabled hoặc banned",
+			})
 		}
-		// Banning a user kills their logins immediately.
-		if *in.Status == "banned" {
-			if _, errRevoke := app.db.Sessions().DeleteByUser(in.ID); errRevoke != nil {
-				log.Printf("[mkp] revoke sessions on ban: %v", errRevoke)
-			}
+		// Mọi trạng thái khác active đều CHẶN đăng nhập (portal_extra.go) và chặn
+		// luôn key phục vụ (policy.CheckUserStatus tại handleAuthenticate). Nên
+		// phiên đang mở phải bị thu hồi cho cả ba, không riêng banned: để lại phiên
+		// nghĩa là người bị tạm ngưng vẫn xem được trang mình cho tới khi hết hạn.
+		revokeSessions = *in.Status != "active"
+	}
+	if len(cols) == 0 {
+		return mgmtJSON(http.StatusBadRequest, map[string]string{"error": "không có gì để cập nhật"})
+	}
+	// MỘT câu UPDATE trong MỘT transaction. Bản trước lặp trên một map và chạy
+	// mỗi cột một câu riêng: đổi username sang tên đã có người dùng thì câu đó nổ
+	// vì UNIQUE, còn các câu chạy trước nó ĐÃ commit, và thứ tự lặp trên map là
+	// ngẫu nhiên nên lần nào cũng hỏng một nửa khác nhau.
+	if errUpdate := app.db.Users().UpdateFields(in.ID, cols, vals); errUpdate != nil {
+		if errors.Is(errUpdate, store.ErrDuplicate) {
+			return duplicateUsernameJSON()
+		}
+		if store.IsNotFound(errUpdate) {
+			return mgmtJSON(http.StatusNotFound, map[string]string{"error": "không tìm thấy user"})
+		}
+		return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errUpdate.Error()})
+	}
+	if revokeSessions {
+		if _, errRevoke := app.db.Sessions().DeleteByUser(in.ID); errRevoke != nil {
+			log.Printf("[mkp] revoke sessions on status change: %v", errRevoke)
 		}
 	}
-	for col, val := range updates {
-		if _, errExec := app.db.SQL().Exec(
-			`UPDATE users SET `+col+` = ? WHERE id = ?`, val, in.ID); errExec != nil {
-			return mgmtJSON(http.StatusInternalServerError, map[string]string{"error": errExec.Error()})
-		}
-	}
-	audit("admin", "user.update", "", in.ID, "")
+	audit("admin", "user.update", "", in.ID, mustMarshalCompact(map[string]any{"fields": cols}))
 	return mgmtJSON(http.StatusOK, map[string]string{"id": in.ID, "status": "updated"})
 }
 

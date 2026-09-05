@@ -289,6 +289,26 @@ func mgmtCPAAuths() ([]byte, error) {
 		// hành, vì cả hai đều do chính họ gõ vào config.yaml. Băm id của CPA thì
 		// không đối chiếu được với gì cả.
 		Tail string `json:"tail"`
+		// Success/Failed ở trên là số CỦA PHIÊN HOST hiện tại — CPA đếm lại từ 0
+		// mỗi lần khởi động, nên chúng không nói được credential nào tồi.
+		// LogSuccess/LogFailed là số BỀN, đếm từ request_attempts của plugin.
+		//
+		// Vì sao phải có: trang bảng giá đã đọc log_success/log_failed từ f002851
+		// nhưng KHÔNG dòng Go nào phát ra chúng, nên cột hiện 0 / 0 cho mọi hàng —
+		// kể cả openai-compatibility:qwencoder:1309e3b953d5 với 0 thành công trên
+		// 2.380 lượt, đúng cái credential mà cột này tồn tại để chỉ ra.
+		LogSuccess int64 `json:"log_success"`
+		LogFailed  int64 `json:"log_failed"`
+	}
+
+	// Đếm một lượt cho cả danh sách, như credTails ở dưới. Lỗi đọc chỉ làm cột
+	// hiện 0 chứ không được làm sập cả trang: danh sách credential vẫn là thông
+	// tin dùng được khi thiếu con số thống kê.
+	credOutcomes := map[string]store.CredentialOutcomes{}
+	if counts, errCounts := app.db.RequestAttempts().OutcomeCountsByCredential(); errCounts == nil {
+		credOutcomes = counts
+	} else {
+		log.Printf("[mkp] dem ket qua theo credential that bai: %v", errCounts)
 	}
 
 	// Đuôi key đọc một lượt cho cả danh sách.
@@ -345,7 +365,9 @@ func mgmtCPAAuths() ([]byte, error) {
 			BaseURL:     acc.BaseURL, Models: acc.Models,
 			Success: entry.Success, Failed: entry.Failed,
 			Priority: entry.Priority, FromHost: true,
-			Tail: credTails[id],
+			Tail:       credTails[id],
+			LogSuccess: credOutcomes[id].Succeeded,
+			LogFailed:  credOutcomes[id].Failed,
 		})
 	}
 	// Anything the catalog knows but the host did not report: a credential that
@@ -366,6 +388,10 @@ func mgmtCPAAuths() ([]byte, error) {
 			Source: acc.Source, BaseURL: acc.BaseURL, Models: acc.Models,
 			FromHost: false,
 			Tail:     credTails[id],
+			// Credential đã rút khỏi host VẪN phải hiện số: nó chính là hàng cần
+			// soi, và số lượt nó từng hỏng không mất đi khi nó rời config.
+			LogSuccess: credOutcomes[id].Succeeded,
+			LogFailed:  credOutcomes[id].Failed,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
