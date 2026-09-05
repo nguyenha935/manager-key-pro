@@ -81,3 +81,21 @@ func DecryptKey(ciphertext, nonce, secret []byte) (string, error) {
 	}
 	return string(plaintext), nil
 }
+
+// Mask renders the copy-safe display form of a key: prefix + stars + last4,
+// e.g. "sk-abc1******k9f2". The plaintext never leaves storage again — reveal
+// endpoints were removed in v4.
+func Mask(prefix, last4 string) string {
+	if last4 == "" {
+		return prefix + "******"
+	}
+	return prefix + "******" + last4
+}
+
+// Last4 extracts the display suffix from a plaintext key, once, at creation.
+func Last4(plaintext string) string {
+	if len(plaintext) <= 4 {
+		return plaintext
+	}
+	return plaintext[len(plaintext)-4:]
+}

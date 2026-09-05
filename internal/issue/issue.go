@@ -19,7 +19,7 @@ type Spec struct {
 	QuotaAmount int64
 	PlanType    string // lifetime | windowed
 	WindowHours int64  // >0 custom window (5h / 10d presets)
-	ExpiresAt   int64 // -1 = never
+	ExpiresAt   int64  // -1 = never
 	RPM         int
 	Models      []string
 	PackageID   string
@@ -45,6 +45,7 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 		KeyCipher:     cipher,
 		KeyNonce:      nonce,
 		Prefix:        crypto.Prefix(plain),
+		Last4:         crypto.Last4(plain),
 		Name:          spec.Name,
 		QuotaKind:     spec.QuotaKind,
 		QuotaScope:    spec.QuotaScope,
@@ -59,8 +60,129 @@ func Key(db *store.DB, secretKey []byte, userID string, spec Spec, actor string)
 	if errCreate != nil {
 		return store.Key{}, "", errCreate
 	}
+
+	// Attach the quota package(s). Quota lives in key_packages, so a key issued
+	// without one would be admitted nowhere: the gate answers 402 for a key with
+	// no eligible package. The legacy columns above are written for continuity but
+	// nothing reads them.
+	if errAttach := attachQuota(db, k, spec); errAttach != nil {
+		return store.Key{}, "", fmt.Errorf("attach quota: %w", errAttach)
+	}
+
 	audit(db, actor, "key.create", k.ID, userID, fmt.Sprintf(`{"name":%q,"quota_kind":%q,"quota_amount":%d}`, spec.Name, spec.QuotaKind, spec.QuotaAmount))
 	return k, plain, nil
+}
+
+// packageInputFor translates a legacy Spec into the package model.
+//
+// The mapping mirrors migration v3 so a key issued today and a key migrated from
+// v2 describe their quota the same way: a windowed plan or a cyclic scope becomes
+// a self-renewing package, everything else a use-count package bounded by the
+// key's own expiry.
+func packageInputFor(key store.Key, spec Spec) store.CreateKeyPackageInput {
+	in := store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, PackageID: spec.PackageID,
+		Dimension: spec.QuotaKind, Priority: 100, CreatedBy: "issue",
+	}
+
+	// 'unlimited' is not a dimension; it is a credit package with no ceiling.
+	if spec.QuotaKind == "unlimited" || spec.QuotaKind == "" {
+		in.Dimension = store.DimensionCredit
+	}
+	if spec.QuotaKind != "unlimited" {
+		amount := spec.QuotaAmount
+		in.TotalAmount = &amount
+	}
+
+	hours := spec.WindowHours
+	if hours <= 0 {
+		hours = scopeHours(spec.QuotaScope)
+	}
+	if spec.PlanType == "windowed" || hours > 0 {
+		in.QuotaMode = store.QuotaModeRolling
+		in.WindowHours = hours
+		if in.WindowHours <= 0 {
+			// A windowed plan with no resolvable length cannot renew; fall back to a
+			// use-count package rather than inventing a cycle.
+			in.QuotaMode = store.QuotaModeLifetime
+			in.WindowHours = 0
+		}
+		return in
+	}
+
+	in.QuotaMode = store.QuotaModeLifetime
+	if spec.ExpiresAt > 0 {
+		in.ValidUntil = spec.ExpiresAt
+	}
+	return in
+}
+
+// attachQuota applies spec to a key: a plan declaring several sub-quota lines
+// becomes one AND-gated group; anything else stays the single-package shape.
+func attachQuota(db *store.DB, key store.Key, spec Spec) error {
+	windows, errWindows := windowsOfSpec(db, spec)
+	if errWindows != nil {
+		return errWindows
+	}
+	if len(windows) == 0 {
+		_, errSingle := db.KeyPackages().Create(packageInputFor(key, spec))
+		return errSingle
+	}
+	// The plan owns the total kind; every line inherits it. Reading it from the
+	// plan row rather than assuming rolling is what lets a lifetime plan carry
+	// several sub-quota lines.
+	mode := store.QuotaModeRolling
+	if plan, errPlan := db.Packages().ByID(spec.PackageID); errPlan == nil && plan.QuotaMode != "" {
+		mode = plan.QuotaMode
+	}
+	_, errGroup := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: key.ID, UserID: key.UserID, PackageID: spec.PackageID,
+		Label: spec.Name, QuotaMode: mode, Windows: windows, CreatedBy: "issue"})
+	return errGroup
+}
+
+// windowsOfSpec loads the plan's declared windows, translating them into group
+// members. An ad-hoc spec (no package windows) returns nil.
+func windowsOfSpec(db *store.DB, spec Spec) ([]store.GroupWindow, error) {
+	if spec.PackageID == "" {
+		return nil, nil
+	}
+	declared, errList := db.PackageWindows().ListByPackage(spec.PackageID)
+	if errList != nil {
+		return nil, errList
+	}
+	if len(declared) == 0 {
+		return nil, nil
+	}
+	windows := make([]store.GroupWindow, 0, len(declared))
+	for _, w := range declared {
+		// QuotaMode is deliberately left empty: the caller fills it in from the
+		// plan so every line of one plan agrees on the total kind. A nil
+		// TotalAmount stays nil — that line is unlimited and never blocks.
+		windows = append(windows, store.GroupWindow{
+			Dimension:   w.Dimension,
+			TotalAmount: w.TotalAmount,
+			WindowHours: w.WindowHours,
+			Priority:    w.Priority,
+		})
+	}
+	return windows, nil
+}
+
+// scopeHours maps a legacy quota_scope onto a window length in hours.
+func scopeHours(scope string) int64 {
+	switch scope {
+	case "hour":
+		return 1
+	case "day":
+		return 24
+	case "week":
+		return 168
+	case "month":
+		return 24 * 30
+	default:
+		return 0
+	}
 }
 
 // BuyPackage debits the user wallet and either issues a fresh key or renews an
@@ -118,6 +240,11 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 			newAmount, newExpires, store.Now(), renewKeyID); errExec != nil {
 			return "", "", "", fmt.Errorf("renew key: %w", errExec)
 		}
+		// Top up the quota that is actually enforced. Writing only the frozen
+		// keys.quota_amount above would take the user's money and grant nothing.
+		if errTopUp := topUpPackages(db, renewKeyID, pkg, newExpires); errTopUp != nil {
+			return "", "", "", errTopUp
+		}
 		quotaHistory(db, renewKeyID, "renew",
 			fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, k.QuotaAmount, k.ExpiresAt),
 			fmt.Sprintf(`{"quota_amount":%d,"expires_at":%d}`, newAmount, newExpires), "user:"+userID)
@@ -131,19 +258,157 @@ func BuyPackage(db *store.DB, secretKey []byte, userID, packageID, kind, renewKe
 	spec := Spec{
 		Name: pkg.Name, QuotaKind: pkg.QuotaKind, QuotaScope: scope,
 		QuotaAmount: pkg.QuotaAmount,
-		PlanType: pkg.PlanType, WindowHours: pkg.WindowHours,
+		PlanType:    pkg.PlanType, WindowHours: pkg.WindowHours,
 		ExpiresAt: expires, RPM: pkg.RPM,
 		Models: models, PackageID: pkg.ID,
 	}
 	k, plainKey, errKey := Key(db, secretKey, userID, spec, "user:"+userID)
 	if errKey != nil {
-		return "", "", "", errKey
+		return "", "", "", compensatePurchase(db, userID, pkg, refID, "issue failed: "+errKey.Error())
 	}
 	ord, errOrder := db.Orders().Create(userID, packageID, k.ID, "new_key", pkg.PriceCredit, "paid")
 	if errOrder != nil {
-		return "", "", "", errOrder
+		return "", k.ID, "", compensatePurchase(db, userID, pkg, refID, "order record failed")
 	}
 	return ord.ID, k.ID, plainKey, nil
+}
+
+// compensatePurchase refunds a wallet debit whose purchase could not complete
+// and records a failed order, so money and grant never diverge silently.
+func compensatePurchase(db *store.DB, userID string, pkg store.Package, refID, reason string) error {
+	undoRef := "order-undo:" + refID
+	if _, errRefund := db.Users().AdjustBalance(userID, pkg.PriceCredit, store.ReasonRefund,
+		undoRef, "portal", ""); errRefund != nil {
+		return fmt.Errorf("purchase failed (%s) AND refund failed: %v", reason, errRefund)
+	}
+	_, _ = db.Orders().Create(userID, pkg.ID, "", "new_key", pkg.PriceCredit, "failed")
+	return fmt.Errorf("purchase failed, wallet refunded: %s", reason)
+}
+
+// topUpPackages adds a renewal's allowance to the key's quota. It tops up the
+// first live package of the matching dimension, and attaches a new package when
+// the key has none to extend — either way the user gets what they paid for.
+// RenewIntoPackages nạp lại hạn mức THẬT cho một key theo khai báo của một gói.
+//
+// Vì sao export: đường gia hạn của admin (mgmtRenewKey) trước đây chỉ ghi
+// keys.quota_amount — cột ĐÓNG BĂNG không ai đọc — nên API trả 200, lịch sử ghi
+// "renew", mà cổng chặn request không hề đổi. Đúng cái bẫy mà BuyPackage đã tự
+// ghi chú: "Writing only the frozen keys.quota_amount would take the user's money
+// and grant nothing." Hai đường gia hạn phải dùng CHUNG một thân, nên thân đó
+// được mở ra thay vì nhân bản.
+//
+// newExpires <= 0 nghĩa là không đổi hạn của gói.
+func RenewIntoPackages(db *store.DB, keyID string, pkg store.Package, newExpires int64) error {
+	return topUpPackages(db, keyID, pkg, newExpires)
+}
+
+func topUpPackages(db *store.DB, keyID string, pkg store.Package, newExpires int64) error {
+	packages, errList := db.KeyPackages().ListByKey(keyID)
+	if errList != nil {
+		return fmt.Errorf("list packages for renew: %w", errList)
+	}
+	dimension := pkg.QuotaKind
+	if dimension == "unlimited" || dimension == "" {
+		dimension = store.DimensionCredit
+	}
+
+	// A plan declaring several windows renews as a whole group: every member
+	// window is replenished by its own declared amount.
+	if windows, errWindows := db.PackageWindows().ListByPackage(pkg.ID); errWindows == nil && len(windows) > 0 {
+		return topUpGroup(db, keyID, pkg, windows, newExpires)
+	}
+
+	for _, existing := range packages {
+		if existing.Status == store.PackageRemoved || existing.Status == store.PackageDisabled {
+			continue
+		}
+		if existing.Dimension != dimension || existing.WindowHours != pkg.WindowHours {
+			continue
+		}
+		if pkg.QuotaAmount > 0 && !existing.IsUnlimited() {
+			if errReplenish := db.KeyPackages().Replenish(existing.ID, pkg.QuotaAmount); errReplenish != nil {
+				return fmt.Errorf("replenish package: %w", errReplenish)
+			}
+		}
+		if existing.QuotaMode == store.QuotaModeLifetime && newExpires > 0 {
+			if errExtend := db.KeyPackages().ExtendDeadline(existing.ID, newExpires); errExtend != nil {
+				return fmt.Errorf("extend package: %w", errExtend)
+			}
+		}
+		return nil
+	}
+
+	// Nothing to extend: give the renewal its own package.
+	key, errKey := db.Keys().ByID(keyID)
+	if errKey != nil {
+		return fmt.Errorf("load key for renew: %w", errKey)
+	}
+	scope := pkg.QuotaScope
+	if pkg.WindowHours > 0 && scope == "lifetime" {
+		scope = "day"
+	}
+	spec := Spec{
+		QuotaKind: pkg.QuotaKind, QuotaScope: scope, QuotaAmount: pkg.QuotaAmount,
+		PlanType: pkg.PlanType, WindowHours: pkg.WindowHours,
+		ExpiresAt: newExpires, PackageID: pkg.ID,
+	}
+	if _, errCreate := db.KeyPackages().Create(packageInputFor(key, spec)); errCreate != nil {
+		return fmt.Errorf("attach renewal package: %w", errCreate)
+	}
+	return nil
+}
+
+// topUpGroup replenishes every member window of a group renewal, each by its
+// own declared amount, and attaches a fresh group when the key has none.
+func topUpGroup(db *store.DB, keyID string, pkg store.Package,
+	windows []store.PackageWindow, newExpires int64) error {
+	packages, errList := db.KeyPackages().ListByKey(keyID)
+	if errList != nil {
+		return errList
+	}
+	byWindow := make(map[int64]store.KeyPackage, len(windows))
+	for _, existing := range packages {
+		if existing.Status == store.PackageRemoved || existing.Status == store.PackageDisabled {
+			continue
+		}
+		for _, w := range windows {
+			if existing.WindowHours == w.WindowHours && existing.PackageID == pkg.ID {
+				byWindow[w.WindowHours] = existing
+			}
+		}
+	}
+	if len(byWindow) == len(windows) {
+		for _, w := range windows {
+			existing := byWindow[w.WindowHours]
+			if w.TotalAmount == nil {
+				continue // unlimited window needs no replenish
+			}
+			if errReplenish := db.KeyPackages().Replenish(existing.ID, *w.TotalAmount); errReplenish != nil {
+				return fmt.Errorf("replenish window %dh: %w", w.WindowHours, errReplenish)
+			}
+		}
+		return nil
+	}
+	// No matching group on the key: attach a fresh one.
+	key, errKey := db.Keys().ByID(keyID)
+	if errKey != nil {
+		return errKey
+	}
+	gws := make([]store.GroupWindow, 0, len(windows))
+	for _, w := range windows {
+		gws = append(gws, store.GroupWindow{
+			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+			WindowHours: w.WindowHours, Priority: w.Priority,
+		})
+	}
+	mode := pkg.QuotaMode
+	if mode == "" {
+		mode = store.QuotaModeRolling
+	}
+	_, errGroup := db.PackageGroups().CreateGroup(store.CreateGroupInput{
+		KeyID: keyID, UserID: key.UserID, PackageID: pkg.ID, Label: pkg.Name,
+		QuotaMode: mode, Windows: gws, CreatedBy: "renew"})
+	return errGroup
 }
 
 func audit(db *store.DB, actor, action, keyID, userID, detail string) {

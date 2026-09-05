@@ -1,9 +1,7 @@
 package billing
 
 import (
-	"fmt"
-	"log"
-	"strings"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -23,16 +21,6 @@ type Price struct {
 	HoldMultiplier    float64 `json:"hold_multiplier"`
 }
 
-// DefaultPrices returns sensible defaults in micro-credit per million tokens.
-// 1 USD = 1,000,000 micro-credit.
-func DefaultPrices() map[string]Price {
-	return map[string]Price{
-		"claude-sonnet-5": {Model: "claude-sonnet-5", InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, ReasoningPerMtok: 15_000_000, CacheReadPerMtok: 1_000_000, CacheWritePerMtok: 4_000_000, HoldMultiplier: 1.5},
-		"claude-opus-5":   {Model: "claude-opus-5", InputPerMtok: 15_000_000, OutputPerMtok: 75_000_000, ReasoningPerMtok: 75_000_000, CacheReadPerMtok: 2_000_000, CacheWritePerMtok: 19_000_000, HoldMultiplier: 1.5},
-		"claude-haiku-5":  {Model: "claude-haiku-5", InputPerMtok: 1_000_000, OutputPerMtok: 4_000_000, ReasoningPerMtok: 4_000_000, CacheReadPerMtok: 1_000_000, CacheWritePerMtok: 1_000_000, HoldMultiplier: 1.5},
-	}
-}
-
 const priceColumns = `model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
 	cache_read_per_mtok, cache_write_per_mtok, COALESCE(per_call_credit,0), hold_multiplier`
 
@@ -46,81 +34,114 @@ func scanPrice(row interface{ Scan(...any) error }) (Price, error) {
 // LoadPrice looks up the price for a model from the pricing table, falling back
 // to defaults. Returns micro-credit per million tokens (no pre-division).
 func LoadPrice(db *store.DB, model string) (Price, error) {
-	p, err := scanPrice(db.SQL().QueryRow(`SELECT `+priceColumns+` FROM pricing WHERE model = ?`, model))
-	if err == nil {
-		return p, nil
+	resolved, err := pricing.Resolve(db, model)
+	if err != nil {
+		return Price{Model: model}, err
 	}
-
-	defaults := DefaultPrices()
-	if dp, ok := defaults[model]; ok {
-		return dp, nil
-	}
-	// Fallback: any model sharing the family prefix.
-	family := strings.Split(model, "-")[0]
-	for key, dp := range defaults {
-		if strings.HasPrefix(key, family) {
-			return dp, nil
-		}
-	}
-	// Absolute fallback: sonnet pricing.
-	return Price{Model: model, InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}, nil
+	return Price{Model: model, InputPerMtok: resolved.InputPerMtok,
+		OutputPerMtok: resolved.OutputPerMtok, ReasoningPerMtok: resolved.ReasoningPerMtok,
+		CacheReadPerMtok: resolved.CacheReadPerMtok, CacheWritePerMtok: resolved.CacheWritePerMtok,
+		PerCallCredit: resolved.PerCallCredit, HoldMultiplier: resolved.HoldMultiplier}, nil
 }
 
 // ComputeCost calculates the micro-credit cost for a usage record. Prices are
 // micro-credit per million tokens, so cost = tokens * rate / 1_000_000.
 func ComputeCost(rec UsageRecord, price Price) int64 {
+	return ComputeCostScaled(rec, price, 1)
+}
+
+// ComputeCostScaled is ComputeCost with a price multiplier applied to the MONEY
+// figure only — see pricing.EffectiveMultiplier for what the factor means.
+//
+// The scaling happens BEFORE the final division, not after: multiplying the
+// already-truncated int64 would compound the truncation error, and on small
+// requests (a few hundred tokens) that error is a meaningful share of the
+// charge. Token counts are never touched — a multiplier is a price, not a meter,
+// so usage_records and every token-dimension quota still report exactly what the
+// upstream reported.
+//
+// A non-positive multiplier is treated as 1 rather than making the call free;
+// validation lives in the repo, and the charging path must never invent a
+// discount from a bad value.
+func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
+	if multiplier <= 0 {
+		multiplier = 1
+	}
 	input := float64(rec.Detail.InputTokens)
 	output := float64(rec.Detail.OutputTokens)
 	reasoning := float64(rec.Detail.ReasoningTokens)
 	cacheRead := float64(rec.Detail.CacheReadTokens)
 	cacheWrite := float64(rec.Detail.CacheCreationTokens)
 
-	var micro float64
-	if isCacheAdditive(rec.Provider) {
-		// Anthropic: cache tokens are additive on top of input.
-		micro = input*price.InputPerMtok +
-			output*price.OutputPerMtok +
-			reasoning*price.ReasoningPerMtok +
+	micro := output*price.OutputPerMtok + reasoning*price.ReasoningPerMtok
+	if rec.Semantics == string(SemanticsCacheSeparate) {
+		// input là phần TƯƠI, cache nằm ngoài: ba khoản cộng lại.
+		micro += input*price.InputPerMtok +
 			cacheRead*price.CacheReadPerMtok +
 			cacheWrite*price.CacheWritePerMtok
 	} else {
-		// Subset providers (OpenAI/Gemini): cache tokens already counted in input.
-		micro = input*price.InputPerMtok +
-			output*price.OutputPerMtok +
-			reasoning*price.ReasoningPerMtok
+		// input ĐÃ GỒM cache: cộng thêm giá cache là thu tiền hai lần cho cùng
+		// một lượng token.
+		micro += input * price.InputPerMtok
 	}
-	return int64(micro / 1_000_000)
+	return int64(micro * multiplier / 1_000_000)
 }
 
-// isCacheAdditive reports whether cache tokens are additive (Anthropic) or a
-// subset of input (OpenAI/Gemini).
-func isCacheAdditive(provider string) bool {
-	provider = strings.ToLower(provider)
-	return provider == "anthropic" || provider == "claude"
+// cacheSeparateFromInput is retained only for backwards-compatible tests and
+// migration tooling. Production cost calculation no longer calls it: without
+// explicit CPA semantics, cache is treated as unclassified/subset.
+//
+// cacheSeparateFromInput nói phần cache có nằm NGOÀI input_tokens hay không.
+//
+// Bản trước quyết định bằng TÊN nhà cung cấp (`provider == "anthropic"` hoặc
+// `"claude"` thì cộng thêm giá cache). Tên không phải bằng chứng, và đo trên DB
+// thật 2026-08-30 cho thấy nó sai: cột input_tokens của gần như mọi hàng — kể cả
+// provider 'claude' — ĐÃ BAO GỒM phần cache, vì chính host cộng vào trước khi
+// gửi (hàng genspark khai trong thân input_tokens=1639 + cache_read=119838, DB
+// ghi In=121477). Nên nhánh "cộng thêm" thu tiền cache HAI LẦN: 264.520.703
+// token cache đọc của nhóm anthropic/claude bị tính thêm ~147,7 triệu
+// micro-credit trên tổng 10,78 tỷ đã tính cho nhóm đó.
+//
+// Bằng chứng đúng nằm trong CHÍNH BỘ SỐ: cache đã gồm trong input thì
+// input >= cache_read + cache_creation, phần dôi ra là token tươi (đo được 0 đến
+// vài nghìn trên mọi nhà cung cấp). Còn quy ước tách rời thì input CHỈ là phần
+// tươi và nhỏ hơn cache — 19 hàng claude cũ (id 3000–8000) đều có dạng đó, ví dụ
+// input 2 với cache_creation 561.602.
+//
+// Ranh giới này có thể đọc sai đúng một trường hợp: quy ước tách rời mà phần
+// tươi tình cờ lớn hơn cache. Khi đó hàm trả false và phần cache không được tính
+// tiền. Chọn đúng chiều sai đó có chủ đích — thà thu thiếu một ít còn hơn thu
+// hai lần của khách.
+func cacheSeparateFromInput(inputTokens, cacheRead, cacheWrite int64) bool {
+	cache := cacheRead + cacheWrite
+	if cache == 0 {
+		return false
+	}
+	return inputTokens < cache
 }
 
-// SeedPricing populates the pricing table with DefaultPrices if empty.
-func SeedPricing(db *store.DB) error {
-	var count int
-	if errQuery := db.SQL().QueryRow(`SELECT COUNT(1) FROM pricing`).Scan(&count); errQuery != nil {
-		return fmt.Errorf("count pricing: %w", errQuery)
-	}
-	if count > 0 {
-		return nil
-	}
-	for _, p := range DefaultPrices() {
-		if _, errExec := db.SQL().Exec(`
-			INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
-				cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.Model, p.InputPerMtok, p.OutputPerMtok, p.ReasoningPerMtok,
-			p.CacheReadPerMtok, p.CacheWritePerMtok, p.HoldMultiplier, store.Now()); errExec != nil {
-			return fmt.Errorf("seed pricing %s: %w", p.Model, errExec)
-		}
-		log.Printf("[mkp] seeded pricing for %s", p.Model)
-	}
-	return nil
-}
+// KHÔNG CÓ SeedPricing, VÀ ĐỪNG THÊM LẠI.
+//
+// Bảng `pricing` là SỔ TAY CỦA ADMIN: một hàng ở đây nghĩa là "người vận hành đã
+// tự quyết giá này", và nó là tầng cao nhất trong pricing.Resolve nên nó thắng cả
+// giá đã sync. Vì thế chỉ UpdatePrice (route quản trị) được viết vào đây.
+//
+// Bản trước có SeedPricing() chạy lúc boot, chèn 3 giá hardcoded khi bảng rỗng.
+// Hai chỗ sai, đo trên DB thật 2026-09-04:
+//
+//  1. `count == 0` không phân biệt "DB mới" với "ADMIN VỪA CỐ Ý XOÁ". Admin xoá
+//     lúc 22:48:16, boot lúc 22:48:35 đặt lại y nguyên — audit_log ghi cả ba lần
+//     vòng lặp này (10:17→16:41, 22:46→02:47, 22:48:16→22:48:35). Không đường nào
+//     xoá được cái mà mỗi lần khởi động lại viết lại.
+//  2. Con số hardcoded là giá ĐỜI TRƯỚC. claude-opus-5 được seed 15/75 trong khi
+//     cả litellm, models.dev và openrouter đều niêm yết 5/25 — tức hàng mang nhãn
+//     "admin" lại là con số đắt gấp 3 và cũ nhất trong hệ thống, trên 22.282 lượt
+//     gọi. Ba tên đó cũng hardcoded chứ không đọc /v1/models của host, nên bảng
+//     giá hiện cả model host không hề phục vụ.
+//
+// Đáy đỡ khi admin chưa đặt gì đã có sẵn và nằm ĐÚNG TẦNG: pricing_base (giá
+// sync từ nhà cung cấp) rồi pricing.builtinRate. Xem internal/pricing/resolve.go.
+// Bảng rỗng là trạng thái ĐÚNG, không phải trạng thái cần vá.
 
 // UpdatePrice upserts one model's pricing row (admin management route).
 func UpdatePrice(db *store.DB, p Price) error {
@@ -135,6 +156,14 @@ func UpdatePrice(db *store.DB, p Price) error {
 			hold_multiplier=excluded.hold_multiplier, updated_at=excluded.updated_at`,
 		p.Model, p.InputPerMtok, p.OutputPerMtok, p.ReasoningPerMtok,
 		p.CacheReadPerMtok, p.CacheWritePerMtok, p.PerCallCredit, p.HoldMultiplier, store.Now())
+	return err
+}
+
+// DeletePrice bỏ hàng giá admin của một model, để giá quay về nguồn dưới nó
+// (pricing_base đã sync → mặc định plugin → chưa có giá). Không có đường này thì
+// admin đặt sai một model là mắc kẹt vĩnh viễn với con số đó.
+func DeletePrice(db *store.DB, model string) error {
+	_, err := db.SQL().Exec(`DELETE FROM pricing WHERE model = ?`, model)
 	return err
 }
 

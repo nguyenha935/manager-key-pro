@@ -3,49 +3,37 @@ package portal
 import (
 	"encoding/json"
 	"net/http"
+
+	"github.com/nguyenha935/manager-key-pro/internal/keyview"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // --- Authenticated handlers ---
 
+// handleMyKeys is T2's key list. Each entry is the SAME keyview.Key the public
+// check and the per-key dashboard render, so a key's state and its plan meters
+// read identically wherever the user is looking. The two sides used to build their
+// own view structs and disagreed about the same key.
 func (s *Server) handleMyKeys(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.getSession(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
 		return
 	}
-	keys, err := s.db.Keys().ListByUser(sess.UserID, 100)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	keys, errList := s.db.Keys().ListByUser(sess.UserID, 100)
+	if errList != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errList.Error()})
 		return
 	}
-	type keyView struct {
-		ID               string `json:"id"`
-		Prefix           string `json:"prefix"`
-		Name             string `json:"name"`
-		Status           string `json:"status"`
-		QuotaKind        string `json:"quota_kind"`
-		QuotaScope       string `json:"quota_scope"`
-		QuotaAmount      int64  `json:"quota_amount"`
-		QuotaUsed        int64  `json:"quota_used"`
-		PlanType         string `json:"plan_type"`
-		WindowHours      int64  `json:"window_hours"`
-		PeriodEnd        int64  `json:"period_end"`
-		ExpiresAt        int64  `json:"expires_at"`
-		OverflowToWallet bool   `json:"overflow_to_wallet"`
-		RPM              int    `json:"rpm"`
-		CreatedAt        int64  `json:"created_at"`
-		LastUsedAt       int64  `json:"last_used_at"`
-	}
-	out := make([]keyView, 0, len(keys))
+	now := store.Now()
+	out := make([]keyview.Key, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, keyView{
-			ID: k.ID, Prefix: k.Prefix, Name: k.Name, Status: k.Status,
-			QuotaKind: k.QuotaKind, QuotaScope: k.QuotaScope,
-			QuotaAmount: k.QuotaAmount, QuotaUsed: k.QuotaUsed,
-			PlanType: k.PlanType, WindowHours: k.WindowHours, PeriodEnd: k.PeriodEnd,
-			ExpiresAt: k.ExpiresAt, OverflowToWallet: k.OverflowToWallet,
-			RPM: k.RPM, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt,
-		})
+		view, errView := keyview.Build(s.db, k, now)
+		if errView != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errView.Error()})
+			return
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
 }
@@ -116,7 +104,9 @@ func (s *Server) handleMyReferrals(w http.ResponseWriter, r *http.Request) {
 	var totalEarned int64
 	_ = s.db.SQL().QueryRow(`SELECT COALESCE(SUM(reward),0) FROM referral_earnings WHERE user_id = ?`, sess.UserID).Scan(&totalEarned)
 
-	link := s.cfg.BaseURL + "/?ref=" + u.ReferralCode
+	// Through BaseURL(), not the field: a quick tunnel rewrites the public address
+	// after start, and reading the field directly races that write.
+	link := s.BaseURL() + "/?ref=" + u.ReferralCode
 	writeJSON(w, http.StatusOK, map[string]any{
 		"referral_code":  u.ReferralCode,
 		"referral_link":  link,

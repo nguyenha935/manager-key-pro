@@ -129,9 +129,20 @@ func CheckRPM(key store.Key) Decision {
 	}
 	if len(kept) >= key.RPM {
 		rpm.seen[key.ID] = kept
+		// Retry when the oldest hit leaves the window. Round up so the caller does
+		// not retry a few milliseconds early, but cap at the window length: the
+		// previous "+1" made a request that had just arrived report 61s, which is
+		// longer than the window it is waiting on.
 		retry := 1
 		if earliest := kept[0]; earliest > windowStart {
-			retry = int((earliest+60_000-now)/1000) + 1
+			waitMs := earliest + 60_000 - now
+			retry = int((waitMs + 999) / 1000)
+			if retry < 1 {
+				retry = 1
+			}
+			if retry > 60 {
+				retry = 60
+			}
 		}
 		return Decision{Allowed: false, Status: 429, Code: "rate_limit_exceeded",
 			Message: "RPM limit exceeded for this key", RetryAfterSec: retry}
