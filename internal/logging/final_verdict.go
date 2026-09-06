@@ -351,9 +351,30 @@ func withLifecycle(v FinalVerdict, ev FinalEvidence) FinalVerdict {
 			v.Code = CodeClientCanceledAfterServe
 		}
 	case "succeeded":
-		if ev.HadFailedAttemptBeforeServe {
+		switch {
+		case ev.HadFailedAttemptBeforeServe:
 			v.Code, v.Type, v.Message, v.HTTPStatus = CodeRetrySucceeded, "retry", "", 0
-		} else {
+		case ev.HasLastAttempt && ev.LastOutcome == "abandoned":
+			// LƯỢT CUỐI BỊ BỎ GIỮA CHỪNG phải được nói ra ở ĐÂY, không phải ở
+			// servedVerdict.
+			//
+			// withLifecycle là quyền CUỐI về cặp (Code, Type): nhánh 'succeeded' xoá
+			// sạch mã của mọi hàng không thuộc diện retry. Nên một nhánh đặt mã ở
+			// servedVerdict — chỗ trực giác nhất — bị xoá ngay sau đó, và test đỏ mà
+			// mã vẫn rỗng. Đo được đúng như vậy khi làm vế này.
+			//
+			// Vì sao cần: 'abandoned' là nhãn ExpireStaleInFlight đóng cho lượt gọi
+			// đã đăng ký mà không bao giờ publish usage. Hàng request vẫn phải là
+			// 'succeeded' (token đã sinh, tiền đã thu — bậc 2 của chuẩn), nhưng nếu
+			// không mã thì bảng log nói "thành công" trơn trong khi modal lượt gọi
+			// hiện một lượt bị bỏ. Đo trên hệ thật 2026-09-06, request 930bcf82:
+			// 471.336 token, 2.521.560 micro đã thu, lượt DUY NHẤT mang 'abandoned',
+			// 0 token, 0 status.
+			//
+			// Type 'retry' vì đây là ghi chú về CHUỖI lượt gọi, không phải lỗi của
+			// request — cùng nhóm với retry_succeeded.
+			v.Code, v.Type, v.Message, v.HTTPStatus = CodeLastAttemptAbandoned, "retry", "", 0
+		default:
 			v.Code, v.Type, v.Message, v.HTTPStatus = "", "", "", 0
 		}
 	}
@@ -485,6 +506,11 @@ func errorTypeForCode(code string) string {
 		return "retry"
 	case CodeNoTokens, CodeUpstreamNoReply, CodeUsageMissing:
 		return "empty"
+	case CodeLastAttemptAbandoned:
+		// Ghi chú về CHUỖI lượt gọi, cùng nhóm với retry_succeeded: request đã phục
+		// vụ, chỉ là lượt cuối không đóng bình thường. Rơi vào default là bị dán
+		// 'upstream' — đọc như thể nhà cung cấp gây lỗi cho một request thành công.
+		return "retry"
 	case CodeQuotaExhausted, CodeWalletEmpty, CodeKeyDisabled, CodeKeyExpired,
 		CodeModelNotAllowed, CodeProviderNotAllowed, CodeIPNotAllowed,
 		// model_unpriced là quyết định của CHÍNH hệ này (chưa có giá thì không cho
