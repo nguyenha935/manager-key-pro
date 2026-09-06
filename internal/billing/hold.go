@@ -86,7 +86,15 @@ func PlaceHold(db *store.DB, requestID, keyID, model string) (HoldOutcome, error
 	resolved, errPrice := pricing.Resolve(db, model)
 	if errPrice != nil {
 		if errors.Is(errPrice, pricing.ErrUnpriced) {
-			return HoldOutcome{Denied: true, Code: "model_unpriced", Message: "model has no configured price"}, nil
+			// NÓI RA TÊN ĐÃ TRA, không chỉ nói "chưa có giá". Admin phải biết tra
+			// dưới tên nào mới thêm giá đúng chỗ: tên client gửi và tên dùng để tra
+			// có thể khác nhau (hoa/thường, khoảng trắng, namespace nhà bán lại).
+			// Không có tên trong câu thì mọi hàng bị chặn đều đọc giống nhau.
+			canonical := pricing.CanonicalModelName(model)
+			return HoldOutcome{
+				Denied: true, Code: "model_unpriced",
+				Message: fmt.Sprintf("model %q has no configured price in any source", canonical),
+			}, nil
 		}
 		return HoldOutcome{}, fmt.Errorf("resolve price for hold: %w", errPrice)
 	}

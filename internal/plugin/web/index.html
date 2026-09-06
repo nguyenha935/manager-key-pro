@@ -3442,6 +3442,7 @@ const ERROR_CODES = {
   // Plugin tự quyết định
   quota_exhausted:      {label: 'Hết hạn mức',        short: 'Hết hạn mức', why: 'Mọi gói hạn mức của key đã cạn hoặc hết hạn, và ví user không bù được.', tone: 'warn'},
   wallet_empty:         {label: 'Ví không đủ',        short: 'Ví không đủ', why: 'Hạn mức cạn, key có bật tràn-ví nhưng số dư ví user không đủ.', tone: 'warn'},
+  model_unpriced:       {label: 'Model chưa có giá',  short: 'Chưa có giá', why: 'Không nguồn giá nào (admin, đã đồng bộ, mặc định) có model này, nên cổng nhận chặn ngay, không có lượt gọi upstream nào. Thêm giá ở trang Giá, hoặc đợi đồng bộ nguồn ngoài.', tone: 'warn'},
   key_disabled:         {label: 'Key đã tắt',         short: 'Key đã tắt', why: 'Key bị admin tắt.', tone: 'warn'},
   key_expired:          {label: 'Key hết hạn',        short: 'Key hết hạn', why: 'Key đã qua ngày hết hạn.', tone: 'warn'},
   model_not_allowed:    {label: 'Model bị chặn',      short: 'Model bị chặn', why: 'Model này không nằm trong danh sách model cho phép của key.', tone: 'warn'},

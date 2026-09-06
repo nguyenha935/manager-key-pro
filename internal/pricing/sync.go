@@ -55,6 +55,7 @@ type SourceResult struct {
 	Source   string `json:"source"`
 	OK       bool   `json:"ok"`
 	Models   int    `json:"models"`
+	Rejected int    `json:"rejected,omitempty"`
 	Error    string `json:"error,omitempty"`
 	SyncedAt int64  `json:"synced_at"`
 	State    string `json:"state,omitempty"`
@@ -98,10 +99,15 @@ func SyncSources(db *store.DB) SyncResult {
 			log.Printf("[mkp] pricing sync %s: empty catalog, keeping previous rows", src.ID)
 			continue
 		}
-		rows, errNormalize := normalizeSourceRows(rows)
+		rows, rejected, errNormalize := normalizeSourceRowsPartial(rows)
 		if errNormalize != nil {
 			result.Sources = append(result.Sources, SourceResult{Source: src.ID, OK: false, State: "error", Error: errNormalize.Error(), SyncedAt: store.Now()})
 			log.Printf("[mkp] pricing sync %s: %v", src.ID, errNormalize)
+			continue
+		}
+		if len(rows) == 0 {
+			result.Sources = append(result.Sources, SourceResult{Source: src.ID, OK: false, Rejected: rejected, State: "error", Error: "no valid priced models", SyncedAt: store.Now()})
+			log.Printf("[mkp] pricing sync %s: no valid rows (%d rejected), keeping previous rows", src.ID, rejected)
 			continue
 		}
 		// Never replace a healthy snapshot with a suspiciously truncated feed.
@@ -115,7 +121,8 @@ func SyncSources(db *store.DB) SyncResult {
 			}
 			if len(rows) < minimum {
 				result.Sources = append(result.Sources, SourceResult{Source: src.ID, OK: false,
-					State: "degraded", Error: fmt.Sprintf("degraded catalog: %d rows, previous %d", len(rows), len(previous)), SyncedAt: store.Now()})
+					Rejected: rejected,
+					State:    "degraded", Error: fmt.Sprintf("degraded catalog: %d rows, previous %d", len(rows), len(previous)), SyncedAt: store.Now()})
 				log.Printf("[mkp] pricing sync %s: degraded catalog (%d rows, previous %d), keeping previous", src.ID, len(rows), len(previous))
 				continue
 			}
@@ -131,25 +138,36 @@ func SyncSources(db *store.DB) SyncResult {
 			continue
 		}
 		result.Sources = append(result.Sources, SourceResult{
-			Source: src.ID, OK: true, State: "ok", Models: len(rows), SyncedAt: store.Now(),
+			Source: src.ID, OK: true, State: "ok", Models: len(rows), Rejected: rejected, SyncedAt: store.Now(),
 		})
 	}
 	return result
 }
 
 func normalizeSourceRows(rows []store.PricingBase) ([]store.PricingBase, error) {
+	valid, _, err := normalizeSourceRowsPartial(rows)
+	return valid, err
+}
+
+// normalizeSourceRowsPartial isolates malformed records from a valid catalog.
+// A source-level error is reserved for an unusable payload; one bad row must not
+// discard every other provider/model in the same feed.
+func normalizeSourceRowsPartial(rows []store.PricingBase) ([]store.PricingBase, int, error) {
 	out := make([]store.PricingBase, 0, len(rows))
+	rejected := 0
 	for _, row := range rows {
 		row.Model = CanonicalModelName(row.Model)
 		if row.Model == "" || len(row.Model) > 200 {
-			return nil, fmt.Errorf("invalid model name in source")
+			rejected++
+			continue
 		}
 		if !rowComplete(row) {
-			return nil, fmt.Errorf("invalid or incomplete price for model %s", row.Model)
+			rejected++
+			continue
 		}
 		out = append(out, row)
 	}
-	return dedupeRows(out), nil
+	return dedupeRows(out), rejected, nil
 }
 
 // ---- FX ----

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Build manager-key-pro thành plugin c-shared VÀ ghi manifest liên kết
+# commit → build → artifact → deploy.
+#
+# VÌ SAO CÓ FILE NÀY. Trước đó việc build là một dòng lệnh gõ tay, nên khi audit
+# hỏi "binary đang chạy sinh từ commit nào" thì không có câu trả lời — phải đi
+# so checksum, so mtime, so `strings`, và ba phép đó đều là SUY LUẬN. Đo trên hệ
+# thật 2026-09-06: một binary runtime mang mốc 14:02 trong khi lần deploy ghi
+# nhận là 11:12, và cách duy nhất để biết nó chứa gì là grep chuỗi trong file.
+#
+# Manifest chấm dứt việc đó: nó ghi đúng những gì chỉ lúc build mới biết.
+#
+# Dùng:
+#   scripts/build-plugin                 # build ra /tmp/manager-key-pro-<commit>.so
+#   scripts/build-plugin /duong/dan.so   # build ra đường dẫn chỉ định
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+GO=${GO:-/usr/local/go/bin/go}
+cd "$ROOT"
+
+command -v "$GO" >/dev/null 2>&1 || { echo "build-plugin: thiếu go tại $GO" >&2; exit 1; }
+
+COMMIT=$(git rev-parse HEAD)
+COMMIT_SHORT=$(git rev-parse --short HEAD)
+# DIRTY là vế quan trọng nhất của manifest. Một build từ working tree có thay đổi
+# chưa commit KHÔNG tái tạo được từ commit đó, nên nó phải được ghi rõ, kèm danh
+# sách file và hash của chính diff — đủ để đối chiếu về sau.
+DIRTY_FILES=$(git status --porcelain | wc -l | tr -d ' ')
+DIFF_SHA="none"
+if [ "$DIRTY_FILES" != "0" ]; then
+	DIFF_SHA=$( { git diff; git diff --cached; git ls-files --others --exclude-standard | sort | xargs -r cat; } | sha256sum | cut -d' ' -f1)
+fi
+
+OUT=${1:-/tmp/manager-key-pro-$COMMIT_SHORT.so}
+BUILD_CMD="CGO_ENABLED=1 $GO build -buildmode=c-shared -o $OUT ./cmd/manager-key-pro"
+
+CGO_ENABLED=1 "$GO" build -buildmode=c-shared -o "$OUT" ./cmd/manager-key-pro
+
+ARTIFACT_SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+BUILD_ID=$(file "$OUT" | grep -oE 'BuildID\[sha1\]=[0-9a-f]+' | cut -d= -f2 || echo "unknown")
+GO_VERSION=$("$GO" version | awk '{print $3}')
+SCHEMA_VERSION=$(grep -oP '"schema_version": \K\d+' internal/plugin/main.go | head -1)
+ABI_VERSION=$(grep -oP 'const abiVersion uint32 = \K\d+' internal/plugin/main.go | head -1)
+
+MANIFEST="$OUT.manifest.json"
+cat > "$MANIFEST" <<JSON
+{
+  "commit": "$COMMIT",
+  "commit_short": "$COMMIT_SHORT",
+  "dirty_files": $DIRTY_FILES,
+  "uncommitted_diff_sha256": "$DIFF_SHA",
+  "build_command": "$BUILD_CMD",
+  "go_version": "$GO_VERSION",
+  "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "artifact": "$OUT",
+  "artifact_sha256": "$ARTIFACT_SHA",
+  "build_id_sha1": "$BUILD_ID",
+  "plugin_abi_version": ${ABI_VERSION:-0},
+  "plugin_schema_version": ${SCHEMA_VERSION:-0}
+}
+JSON
+
+echo "artifact : $OUT"
+echo "manifest : $MANIFEST"
+echo "commit   : $COMMIT_SHORT (dirty files: $DIRTY_FILES)"
+echo "sha256   : $ARTIFACT_SHA"
+echo "abi/schema: ${ABI_VERSION:-?}/${SCHEMA_VERSION:-?}"
+if [ "$DIRTY_FILES" != "0" ]; then
+	echo "CHÚ Ý: build từ working tree CÓ thay đổi chưa commit — artifact này không tái tạo được từ commit $COMMIT_SHORT một mình." >&2
+fi
