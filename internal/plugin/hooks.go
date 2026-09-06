@@ -592,6 +592,36 @@ func handleUsage(payload []byte) ([]byte, error) {
 		return okEnvelopeJSON(`{}`)
 	}
 
+	// HOÀN PHẦN ƯỚC LƯỢNG KHI SỐ THẬT VỀ SAU — SAU Charge, TRƯỚC AttachUsage.
+	//
+	// Vị trí này là bắt buộc, không phải chỗ tiện tay:
+	//
+	//   - TRƯỚC Charge thì không được: hàng usage của host chưa tồn tại, nên không có
+	//     bằng chứng nào để kết luận "số đo đã về".
+	//   - SAU AttachUsage thì không được: câu đó CỘNG DỒN (cost = cost + excluded.cost),
+	//     nên hoàn sau nó là để cột cost của hàng log giữ vĩnh viễn tổng hai lần thu.
+	//
+	// VÌ SAO CẦN, đo trên hệ thật 2026-09-06: trên đường stream, CPA gọi
+	// request.complete TRƯỚC rồi mới publish usage (hàng đợi bất đồng bộ, trễ tới 32
+	// GIÂY), nên cửa ước lượng gần như luôn thu trước. Khoá charge_claims chỉ chặn
+	// đường ước lượng tự thu hai lần; nó KHÔNG chặn được hai đường KHÁC NHAU cùng thu,
+	// vì đường host cố tình không đi qua khoá (một request retry có nhiều lượt gọi,
+	// mỗi lượt phải thu thật). Sau bản khoá vẫn còn 9/241 request mang cả hai hàng.
+	//
+	// Vế này cũng là chỗ THAY SỐ SUY RA BẰNG SỐ ĐO: hàng a7bcacb2 plugin đếm
+	// 232.957 vào / 111 ra trong khi host đo 255.652 / 967 — lệch 8,7 lần chiều ra.
+	//
+	// CHỈ hoàn khi host mang TOKEN THẬT. Một usage record 0-token không phải số đo
+	// (host về nhưng không đọc được số), và chính những request đó là lý do đường ước
+	// lượng tồn tại — hoàn theo nó là xoá đúng khoản thu duy nhất đúng.
+	if result.RequestID != "" && (rec.Detail.InputTokens > 0 || rec.Detail.OutputTokens > 0) {
+		if errReverse := billing.ReverseEstimatedCharge(app.db, result.RequestID); errReverse != nil {
+			// Không chặn đường tiền của host: hoàn thất bại thì phần ước lượng vẫn
+			// nằm đó, còn số đo vẫn phải được ghi. Đó là hướng đúng của sai số.
+			log.Printf("[mkp] hoan tien uoc luong: %v", errReverse)
+		}
+	}
+
 	// Fold the numbers onto the primary row. A record that claimed no attempt has
 	// no request id: its data lives on as an orphan attempt row, and there is no
 	// primary row to attribute it to.

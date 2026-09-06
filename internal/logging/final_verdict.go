@@ -486,7 +486,11 @@ func errorTypeForCode(code string) string {
 	case CodeNoTokens, CodeUpstreamNoReply, CodeUsageMissing:
 		return "empty"
 	case CodeQuotaExhausted, CodeWalletEmpty, CodeKeyDisabled, CodeKeyExpired,
-		CodeModelNotAllowed, CodeProviderNotAllowed, CodeIPNotAllowed:
+		CodeModelNotAllowed, CodeProviderNotAllowed, CodeIPNotAllowed,
+		// model_unpriced là quyết định của CHÍNH hệ này (chưa có giá thì không cho
+		// đi), nên nó thuộc nhóm 'policy'. Rơi vào default là bị dán 'upstream' —
+		// đọc như thể nhà cung cấp gây lỗi, trong khi upstream chưa hề được gọi.
+		CodeModelUnpriced:
 		return "policy"
 	default:
 		return "upstream"

@@ -317,7 +317,11 @@ func handleRegister(payload []byte) ([]byte, error) {
 	}
 	meta := registrationMetadata()
 	reg := map[string]any{
-		"schema_version": 1,
+		// CPA 7.2.151 dùng schema 5: plugin này không đọc HistoryChunks,
+		// OriginalRequest hay RequestBody trên payload chunk, nên khai đúng bậc
+		// mới để host không phải clone tối đa 1MiB lịch sử + cả request cho mỗi
+		// khung SSE chỉ vì một plugin legacy khác.
+		"schema_version": 5,
 		"metadata":       meta,
 		"capabilities": map[string]any{
 			"frontend_auth_provider":      true,

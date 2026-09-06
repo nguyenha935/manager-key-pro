@@ -87,6 +87,24 @@ func chargeRecoveredRow(requestID string) {
 	if row.Cost > 0 {
 		return
 	}
+	// Giành quyền bằng MỘT INSERT có request_id là khoá chính. Không hỏi rồi mới
+	// ghi nữa: câu hỏi cũ đã trượt 6 lần trong 8-107ms vì đường host chạy song song.
+	claimed, errClaim := app.db.ChargeClaims().ClaimForEstimate(requestID)
+	if errClaim != nil {
+		log.Printf("[mkp] tranh quyen tinh tien uoc luong: %v", errClaim)
+		return
+	}
+	if !claimed {
+		return
+	}
+	releaseClaim := true
+	defer func() {
+		if releaseClaim {
+			if errRelease := app.db.ChargeClaims().ReleaseClaim(requestID); errRelease != nil {
+				log.Printf("[mkp] bo quyen tinh tien uoc luong: %v", errRelease)
+			}
+		}
+	}()
 	// HỎI usage_records, KHÔNG CHỈ HỎI HÀNG LOG. Đây là vế chống THU HAI LẦN, và nó
 	// bắt buộc vì hai đường tiền cập nhật hai bảng ở hai thời điểm khác nhau.
 	//
@@ -162,5 +180,10 @@ func chargeRecoveredRow(requestID string) {
 	if errCost := app.db.RequestLogs().SetRecoveredCost(requestID, row.UsageSource,
 		result.CostMicro, charged); errCost != nil {
 		log.Printf("[mkp] ghi tien so tu doc: %v", errCost)
+		return
 	}
+	// Chỉ giữ claim sau khi hàng usage đã được ghi và hàng log đã dán cost. Nếu
+	// giữa đường thất bại, release cho phép chính request này thử lại trong cùng
+	// lượt; không có vòng dọn nào thử hộ sau này.
+	releaseClaim = false
 }

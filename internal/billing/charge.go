@@ -425,6 +425,9 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	if !settledInOwnUnits && !holdAlreadyAccounted {
 		remaining = out.UnitSpend - settledUnits
 	}
+	// Phần trừ NGOÀI settle, theo dõi riêng: settledUnits đã gồm mọi thứ settle trừ,
+	// nên chỉ nhánh spill dưới đây là phần cần cộng thêm vào charged_units.
+	var spilledOutsideSettle []Charged
 	if remaining > 0 {
 		// One request is served by ONE package. The settle above already drained
 		// the paying package's lines as far as they go, so anything left over must
@@ -437,6 +440,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 			return out, errSpill
 		}
 		out.Charged = append(out.Charged, spill...)
+		spilledOutsideSettle = append(spilledOutsideSettle, spill...)
 
 		if uncovered > 0 {
 			// Packages could not cover it all. Overflow to the wallet when the key
@@ -489,10 +493,29 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 			}
 		}
 	}
+	// SỐ ĐƠN VỊ ĐÃ TRỪ.
+	//
+	// KHÔNG cộng settledUnits với out.Charged: settle trả về Applied vốn ĐÃ GỒM mọi
+	// entry nó đẩy vào Charged (xem settlePerWindow và settleSinglePackage — mỗi lần
+	// append vào Charged đều kèm một `out.Applied += ...`). Cộng hai số đó là đếm
+	// cùng một lần trừ hai lượt.
+	//
+	// Đo trên hệ thật 2026-09-06 sau khi cột này lên: gói kpkg_bvirh4n4l2grbw73 đo
+	// bằng REQUEST, nên mỗi request phải trừ đúng 1 đơn vị — mà 456 request ghi 2 và
+	// 16 request ghi 4. Chính phép cộng này, không phải một lần trừ thật thứ hai:
+	// used_amount của gói không hề tăng theo con số đó.
+	//
+	// settledUnits là tổng cuối cùng theo đơn vị của gói. Phần spill NGOÀI settle
+	// (nhánh remaining > 0 ở dưới) mới là phần settle chưa biết, nên chỉ phần đó
+	// được cộng thêm.
+	chargedUnits := settledUnits
+	for _, entry := range spilledOutsideSettle {
+		chargedUnits += entry.Amount
+	}
 	if errRecord := recordUsage(db, key, rec, recordInput{
 		cost: out.CostMicro, source: out.Source, billed: billed,
 		requestID: requestID, attemptNo: attemptNo, packageID: packageID,
-		refID: target.refID, notAttempt: target.known,
+		refID: target.refID, notAttempt: target.known, chargedUnits: chargedUnits,
 		priceSnapshot: priceSnapshotJSON, origin: origin, revision: revision, multiplierSnapshot: multiplierSnapshotJSON,
 	}); errRecord != nil {
 		log.Printf("[mkp] record usage: %v", errRecord)
@@ -526,10 +549,12 @@ func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReserva
 	}
 	out.Source = SourceWallet
 	out.Billed = true
+	// Ví đo bằng micro-credit, nên "đơn vị đã trừ" ở đây CHÍNH LÀ số tiền: hold đã
+	// dùng cộng phần trừ thêm. Cùng thang, không phải phép đổi đơn vị.
 	if errRecord := recordUsage(db, key, rec, recordInput{
 		cost: out.CostMicro, source: SourceWallet, billed: 1,
 		requestID: out.RequestID, attemptNo: out.AttemptNo,
-		refID: target.refID, notAttempt: target.known,
+		refID: target.refID, notAttempt: target.known, chargedUnits: out.CostMicro,
 	}); errRecord != nil {
 		log.Printf("[mkp] record wallet usage: %v", errRecord)
 	}
@@ -744,7 +769,18 @@ type recordInput struct {
 	// 118.740.500 micro nằm ở ref 'usage:orphan:<ms>' không thuộc request nào,
 	// nên cờ billed của chính hàng đó đọc ra 0 — badge "chưa thu được" trên một
 	// request đã thu đủ tiền.
-	refID              string
+	refID string
+	// chargedUnits là SỐ ĐƠN VỊ đã thật sự trừ vào gói cho hàng usage này — đơn vị
+	// của gói trả tiền (credit, token, hay request), không phải micro-credit.
+	//
+	// VÌ SAO PHẢI GHI, KHÔNG SUY LẠI: cost và số đơn vị là hai thang khác nhau. Với
+	// gói dimension='request' một lượt gọi trừ đúng 1 đơn vị bất kể tiền là 394.000
+	// hay 1.302.435 micro. Và consumePackages có thể chỉ phủ được MỘT PHẦN (gói hết
+	// chỗ giữa đường), nên con số thật đã lấy chỉ có chính lúc lấy mới biết.
+	//
+	// Vế hoàn ngược (bước còn lại của việc sửa thu-hai-lần) phải hoàn về ĐÚNG số đã
+	// lấy. Suy lại từ dimension là dựng một con số rồi hoàn theo nó.
+	chargedUnits       int64
 	priceSnapshot      string
 	origin             string
 	revision           string
@@ -772,8 +808,8 @@ func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) e
 			cost, source, billed, client_request_id, request_id, ref_id,
 			key_package_id, attempt_no, status, failure_status_code,
 			ttft_ms, latency_ms, created_at, price_snapshot_json, pricing_origin,
-			pricing_revision, multiplier_snapshot_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pricing_revision, multiplier_snapshot_json, charged_units
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(ref_id) DO NOTHING`,
 		key.ID, key.UserID, rec.Provider, rec.Model, rec.Alias, rec.AuthID,
 		rec.Detail.InputTokens, rec.Detail.OutputTokens, rec.Detail.ReasoningTokens,
@@ -783,7 +819,8 @@ func recordUsage(db *store.DB, key store.Key, rec UsageRecord, in recordInput) e
 		nullIfEmpty(in.packageID), attemptNo, status,
 		nullInt64(int64(rec.Failure.StatusCode)),
 		nullInt64(nsToMs(rec.TTFT)), nullInt64(nsToMs(rec.Latency)), store.Now(),
-		nullIfEmpty(in.priceSnapshot), nullIfEmpty(in.origin), nullIfEmpty(in.revision), nullIfEmpty(in.multiplierSnapshot))
+		nullIfEmpty(in.priceSnapshot), nullIfEmpty(in.origin), nullIfEmpty(in.revision),
+		nullIfEmpty(in.multiplierSnapshot), in.chargedUnits)
 	if errExec != nil {
 		return fmt.Errorf("insert usage_records: %w", errExec)
 	}

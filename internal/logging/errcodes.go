@@ -21,8 +21,20 @@ const (
 	CodeNone = ""
 
 	// Phía plugin quyết định.
-	CodeQuotaExhausted     = "quota_exhausted" // hạn mức key cạn
-	CodeWalletEmpty        = "wallet_empty"    // ví user không đủ
+	CodeQuotaExhausted = "quota_exhausted" // hạn mức key cạn
+	CodeWalletEmpty    = "wallet_empty"    // ví user không đủ
+	// CodeModelUnpriced: KHÔNG có giá cho model, nên cổng nhận không dám cho đi.
+	//
+	// Đây KHÔNG phải lỗi hạn mức, và trước bản này nó bị đọc thành quota_exhausted.
+	// Lý do: ClassifyError với outcome 'rejected' mặc định trả quota_exhausted khi
+	// không nhánh nào nhận ra câu lỗi, và không nhánh nào biết mã này tồn tại. Đo
+	// trên hệ thật 2026-09-06: 26/26 hàng gpt-6-astra bị chặn vì chưa có giá đều
+	// mang quota_exhausted trong DB, trong khi response gốc trả model_unpriced.
+	//
+	// Hai mã này dẫn tới hai hành động khác nhau hoàn toàn: quota_exhausted thì
+	// admin nạp gói, model_unpriced thì admin phải thêm giá hoặc chờ sync. Trộn
+	// chúng lại là dẫn admin đi sai đường.
+	CodeModelUnpriced      = "model_unpriced" // model chưa có giá ở mọi nguồn
 	CodeKeyDisabled        = "key_disabled"
 	CodeKeyExpired         = "key_expired"
 	CodeModelNotAllowed    = "model_not_allowed"
@@ -200,6 +212,14 @@ func ClassifyError(outcome string, httpStatus int, rawBody string) string {
 func classifyPluginReject(body string) string {
 	low := strings.ToLower(body)
 	switch {
+	// MÃ DO CHÍNH PLUGIN VIẾT RA ĐỨNG TRƯỚC MỌI PHÉP ĐOÁN THEO CÂU CHỮ.
+	//
+	// terminateJSON đặt mã vào error.type, nên với hàng 'rejected' cái mã đó là sự
+	// thật, không phải một manh mối để suy. Bản trước không có vế này: mọi mã plugin
+	// tự sinh mà không khớp một chuỗi tiếng Anh nào ở dưới đều rơi về nhánh mặc định
+	// quota_exhausted ở cuối ClassifyError.
+	case strings.Contains(low, CodeModelUnpriced):
+		return CodeModelUnpriced
 	case strings.Contains(low, "quota") && (strings.Contains(low, "exhaust") || strings.Contains(low, "expired")):
 		return CodeQuotaExhausted
 	case strings.Contains(low, "wallet") || strings.Contains(low, "balance"):

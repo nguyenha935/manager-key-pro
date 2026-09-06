@@ -85,6 +85,24 @@ func TestSyncSourcesEmptyCatalog(t *testing.T) {
 	}
 }
 
+// A single malformed record must not hide valid models from the same provider
+// feed. This guards the production failure where one incomplete row rejected an
+// otherwise usable catalog and left newly published models unpriced.
+func TestSyncSourcesKeepsValidRowsWhenOneRowIsMalformed(t *testing.T) {
+	db := pricingTestDB(t)
+	withSources(t, []Source{{ID: "mixed", Priority: 10, URL: "https://mixed.example/x", Parse: parseModelsDev}}, map[string]string{
+		"https://mixed.example/x": `{"openai":{"models":{"gpt-6-astra":{"cost":{"input":1.25,"output":10}},"broken":{"cost":{"input":1.25}}}}}`,
+	})
+	result := SyncSources(db)
+	if got := result.Sources[0]; !got.OK || got.Models != 1 || got.Rejected != 1 {
+		t.Fatalf("mixed source result = %+v", got)
+	}
+	rows, errRows := db.PricingBase().ListSource("mixed")
+	if errRows != nil || len(rows) != 1 || rows[0].Model != "gpt-6-astra" {
+		t.Fatalf("valid row was not synced: %v %+v", errRows, rows)
+	}
+}
+
 // TestSyncFX: first source wins; total failure reports error.
 func TestSyncFX(t *testing.T) {
 	withSources(t, nil, map[string]string{

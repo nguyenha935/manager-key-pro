@@ -497,7 +497,10 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 			host_error_message = COALESCE(request_logs.host_error_message,
 			                              excluded.host_error_message),
 			latency_ms = COALESCE(excluded.latency_ms, request_logs.latency_ms),
-			completed_at = excluded.completed_at,
+			-- completed_at là mốc sự kiện đầu tiên request kết thúc. Các đường usage
+			-- và recompute có thể chạy sau đó; không được biến lần tính lại thành mốc
+			-- kết thúc mới, nếu không latency và thứ tự bằng chứng bị bịa lại.
+			completed_at = COALESCE(request_logs.completed_at, excluded.completed_at),
 			upstream_attempted = MAX(request_logs.upstream_attempted, excluded.upstream_attempted),
 			upstream_served = MAX(request_logs.upstream_served, excluded.upstream_served),
 			token_source = COALESCE(excluded.token_source, request_logs.token_source),
