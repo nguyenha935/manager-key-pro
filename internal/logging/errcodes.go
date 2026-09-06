@@ -82,6 +82,26 @@ const (
 	// tiền/token, không phải theo câu lỗi của lượt đầu.
 	CodeRetrySucceeded = "retry_succeeded"
 
+	// ĐÃ PHỤC VỤ, MÀ LƯỢT CUỐI KHÔNG BAO GIỜ ĐƯỢC ĐÓNG BÌNH THƯỜNG.
+	//
+	// 'abandoned' là nhãn ExpireStaleInFlight đóng cho một lượt gọi đã đăng ký rồi
+	// không bao giờ publish usage — CPA có những đường upstream gọi executor trực
+	// tiếp (retry trong executor, đường credits của Antigravity) và chúng không
+	// publish gì, nên chỉ còn hạn giờ đóng hộ.
+	//
+	// Vì sao cần một mã riêng: nhãn của REQUEST phải giữ 'succeeded' (token đã sinh,
+	// tiền đã thu — đó là bậc 2 của chuẩn), nhưng nếu không có mã thì hàng rơi xuống
+	// "thành công thẳng: không mã, không câu lỗi, không status". Đo trên hệ thật
+	// 2026-09-06, request 930bcf82: hàng ghi succeeded sạch với 471.336 token và
+	// 2.521.560 micro đã thu, trong khi lượt gọi DUY NHẤT của nó mang 'abandoned',
+	// 0 token, 0 status. Admin mở modal thấy một lượt bị bỏ giữa chừng mà hàng trên
+	// vẫn xanh trơn, không có gì giải thích.
+	//
+	// Khác CodeUpstreamNoReply: mã đó dành cho request KHÔNG có token nào. Đây là
+	// request ĐÃ phục vụ — nên nó là ghi chú về chuỗi lượt gọi, không phải kết luận
+	// thất bại.
+	CodeLastAttemptAbandoned = "last_attempt_abandoned"
+
 	// Không phân loại được: vẫn tốt hơn là để rỗng, vì nó nói "đã thử phân loại".
 	CodeUpstreamOther = "upstream_other"
 	// Upstream KHÔNG trả phản hồi nào: lượt gọi chưa bao giờ được claim bởi

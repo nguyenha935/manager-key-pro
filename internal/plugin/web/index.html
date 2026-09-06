@@ -3464,6 +3464,7 @@ const ERROR_CODES = {
   upstream_gateway_error: {label: 'Gateway lỗi (502)', short: 'Gateway lỗi', why: 'Gateway đứng trước nhà cung cấp trả 502 — chính nhà cung cấp còn chưa nhận được request. Thử lại hoặc đổi credential thường có tác dụng.', tone: 'error'},
   connection_broken:    {label: 'Mất kết nối giữa đường', short: 'Mất kết nối', why: 'Kết nối tới nhà cung cấp đứt trong lúc nhận phản hồi. Token có thể đã sinh một phần — xem chi tiết lượt gọi.', tone: 'error'},
   retry_succeeded:      {label: 'Thành công sau khi gọi lại', short: 'Gọi lại xong', why: 'Lượt đầu gặp lỗi nhưng một lượt gọi lại đã phục vụ thành công (token + tiền đã ghi). Chuỗi các lượt nằm ở nút "lượt gọi".', tone: 'success'},
+  last_attempt_abandoned: {label: 'Lượt cuối bị bỏ', short: 'Lượt cuối bị bỏ', why: 'Đã phục vụ và đã thu tiền, nhưng lượt gọi cuối không đóng bình thường: CPA đăng ký lượt đó rồi không gửi số liệu, nên hạn giờ đóng hộ.', tone: 'warn'},
   upstream_failing:     {label: 'Nhà cung cấp đang lỗi', short: 'Đang lỗi', why: 'Nhà cung cấp đang lỗi và yêu cầu thử lại.', tone: 'error'},
   upstream_timeout:     {label: 'Nhà cung cấp quá hạn', short: 'Quá thời gian', why: 'Nhà cung cấp không trả lời kịp.', tone: 'error'},
   upstream_refused:     {label: 'Không kết nối được', short: 'Không kết nối', why: 'Không mở được kết nối tới nhà cung cấp.', tone: 'error'},
