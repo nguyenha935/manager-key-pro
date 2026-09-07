@@ -1849,39 +1849,73 @@ async function renderKeyPage(){
     apiGet('/cpa/models').catch(() => null),
   ]);
   const cpaAuths = (cpaData && cpaData.auths) || [];
-  // Model picker: danh sách model host ĐANG PHỤC VỤ (/cpa/models đọc
-  // /v1/models của host). Không dùng models[] của upstream_accounts nữa: các
-  // account OAuth (antigravity) có mảng đó rỗng cho tới khi có traffic, nên
-  // toàn bộ model của chúng từng không hiện ra để chọn.
-  const modelOpts = ((cpaModels && cpaModels.models) || []).map(m => ({
-    v: m.model, l: m.model,
-    sub: (m.provider || m.owned_by || '') + (m.source === 'catalog' ? ' · chưa thấy host phục vụ' : ''),
-  }));
-  // Provider picker hiển thị TỪNG CREDENTIAL (providers của CPA là danh sách
-  // phẳng: mỗi key/OAuth một hàng, không nhóm). Mỗi dòng = một key cụ thể kèm
-  // base_url. GIÁ TRỊ chọn vẫn là tên provider — đơn vị mà CPA so khi route —
-  // nên hai credential cùng provider có trạng thái tick luôn đồng bộ.
-  const providerOpts = cpaAuths.filter(a => a.status !== 'stale').map(a => ({
-    v: a.provider,
-    // Nói rõ ĐANG NÓI VỀ KEY NÀO: nhãn admin hoặc sk******<đuôi>, không phải băm.
-    l: a.provider + ' · ' + credOneLine(a.id, a.tail, a.base_url),
-    sub: (a.base_url ? shortURL(a.base_url) : '') + ((a.models||[]).length ? ' · '+a.models.length+' model' : '')
-       + (a.status!=='active' ? ' · '+a.status : ''),
-  }));
-  // Hai credential cùng provider: chỉ giữ một ô cho giá trị đã chọn.
-  {
-    const seenProv = new Set(k.allowed_providers||[]);
-    for (let i = providerOpts.length - 1; i >= 0; i--){
-      if (!seenProv.has(providerOpts[i].v)) continue;
-      // giữ ô đầu tiên khớp giá trị đang chọn, bỏ các ô trùng phía sau
-      const firstIdx = providerOpts.findIndex(o => o.v === providerOpts[i].v);
-      if (firstIdx !== i && firstIdx >= 0) providerOpts.splice(i, 1);
-    }
-  }
-  const provModelNote = {};
-  ((cpaModels && cpaModels.models) || []).forEach(m => {
-    if (!m.provider) return;
-    provModelNote[m.provider] = (provModelNote[m.provider]||0)+1;
+  // Model picker: ĐÚNG danh sách /v1/models của host, không thêm không bớt.
+  //
+  // BỎ nhóm 'catalog' (model chỉ khai trong config mà host không route tới). Đo
+  // 2026-09-07: host phục vụ 27 model, picker cũ hiện 32 — admin tick vào 5 model
+  // không tồn tại ở /v1/models, chọn xong thì vô nghĩa. Từ bản này cổng nhận cũng
+  // chặn chúng bằng mã model_not_served, nên hiện ra để chọn là dẫn admin vào bẫy.
+  //
+  // BỎ CỘT 'host phục vụ' cạnh mỗi model, và đây là vế quan trọng hơn. /v1/models chỉ
+  // trả MỘT owned_by cho mỗi model, nhưng một model thật sự được nhiều credential
+  // phục vụ: đo trên lưu lượng thật, claude-opus-5 chạy qua 4 credential thuộc 2
+  // provider (kiro, claude) trong khi host khai owned_by='kiro'. Ghi một tên vào đó
+  // là chỉ ra một cái và làm ba cái còn lại biến mất.
+  //
+  // Sai về BẢN CHẤT, không chỉ sai dữ liệu: CPA chọn credential SAU khi admin đã
+  // chọn model, nên tại thời điểm chọn không tồn tại một host xác định.
+  //
+  // Thay bằng thông tin CÓ NGHĨA lúc tick: model đã có giá chưa. Chưa có giá thì cổng
+  // nhận chặn bằng model_unpriced — đó là thứ admin cần biết trước khi chọn.
+  const modelOpts = ((cpaModels && cpaModels.models) || [])
+    .filter(m => m.source !== 'catalog')
+    .map(m => ({
+      v: m.model, l: m.model,
+      sub: m.priced === false ? 'chưa có giá — sẽ bị chặn' : '',
+    }));
+  // Provider picker: CẢ NHÀ CUNG CẤP và TỪNG CREDENTIAL, mỗi dòng một GIÁ TRỊ THẬT.
+  //
+  // Bản đầu hiện một dòng cho mỗi credential nhưng giá trị chọn là TÊN PROVIDER — nên
+  // codex hiện 7 dòng mà tick cái nào cũng cho phép cả 7. 23 ô cho 11 giá trị thật:
+  // ô hứa nhiều hơn nó làm được.
+  //
+  // Bản sau con gộp về 11 dòng, và anh Hà bắt đúng: gộp thế thì mất khả năng chọn
+  // từng key, quá hẹp. Một provider có nhiều credential và admin cần chọn đúng cái.
+  //
+  // Nay allowlist nhận hai hình dạng (xem scheduler.splitProviderEntry):
+  //
+  //   "codex"                 — cả nhà cung cấp, mọi credential của nó
+  //   "codex:<credential-id>" — ĐÚNG một credential
+  //
+  // Nên picker hiện HAI TẦNG: một dòng "cả nhà cung cấp" rồi từng credential của nó.
+  // Mỗi dòng là một giá trị khác nhau, tick cái nào chỉ ảnh hưởng cái đó.
+  //
+  // Cột phụ LUÔN CÙNG MỘT DẠNG trong mỗi tầng — dòng nhà cung cấp đếm credential,
+  // dòng credential nói tình trạng của chính nó. Bản đầu ghép có điều kiện (base_url,
+  // rồi "N model" nếu có, rồi status nếu khác active) nên ba dòng cạnh nhau nói ba loại
+  // thông tin khác nhau.
+  const provGroups = new Map();
+  cpaAuths.filter(a => a.status !== 'stale').forEach(a => {
+    const prov = a.provider || '';
+    if (!prov) return;
+    if (!provGroups.has(prov)) provGroups.set(prov, []);
+    provGroups.get(prov).push(a);
+  });
+  const providerOpts = [];
+  [...provGroups.keys()].sort().forEach(prov => {
+    const creds = provGroups.get(prov);
+    const live = creds.filter(a => a.status === 'active').length;
+    providerOpts.push({
+      v: prov, l: prov + ' — cả nhà cung cấp',
+      sub: fmtInt(creds.length) + ' credential · ' + fmtInt(live) + ' đang hoạt động',
+    });
+    creds.forEach(a => providerOpts.push({
+      v: prov + ':' + a.id,
+      // Nói rõ ĐANG NÓI VỀ KEY NÀO: nhãn admin đặt hoặc dạng sk******<đuôi>.
+      l: '　↳ ' + credOneLine(a.id, a.tail, a.base_url),
+      sub: (a.status === 'active' ? 'đang hoạt động' : a.status)
+         + (a.base_url ? ' · ' + shortURL(a.base_url) : ''),
+    }));
   });
   const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
   const modelSrcNote = (cpaModels && cpaModels.host_reachable)
@@ -1903,10 +1937,10 @@ async function renderKeyPage(){
       + '<div class="form-row">'
         + '<div class="form-group"><label>Models cho phép <span class="muted" style="font-weight:400">('+modelSrcNote+')</span></label>'
           + multiCheckHTML('kd-models', modelPick.opts, k.allowed_models||[], 'tìm model…')
-          + '<div class="hint">Bỏ trống = cho mọi model. Danh sách này là model CPA thực sự phục vụ (đọc <span class="mono">/v1/models</span> của host), nên chọn xong là chặn/cho đúng model có thật.</div></div>'
+          + '<div class="hint">Bỏ trống = cho mọi model host đang phục vụ. Danh sách này là ĐÚNG <span class="mono">/v1/models</span> của host, không thêm không bớt. Model không có trong đó bị cổng nhận chặn sẵn, kể cả khi để trống.</div></div>'
         + '<div class="form-group"><label>Providers cho phép <span class="muted" style="font-weight:400">(tên nhà cung cấp thật của tài khoản CPA)</span></label>'
           + multiCheckHTML('kd-providers', providerPick.opts, k.allowed_providers||[], 'tìm nhà cung cấp…')
-          + '<div class="hint">Bỏ trống = cho mọi nhà cung cấp. Tên ở đây khớp chính xác tên nhà cung cấp CPA gán khi chọn credential (claude, codex, gemini, antigravity, openai-compatibility…).</div></div>'
+          + '<div class="hint">Bỏ trống = cho mọi nhà cung cấp. Chọn dòng <b>cả nhà cung cấp</b> = mọi credential của nó; chọn một dòng credential = chỉ đúng credential đó. Trộn được: cho cả một nhà cung cấp và ghim một credential của nhà cung cấp khác.</div></div>'
       + '</div>'
       + '<div class="form-group"><label>IP được phép (mỗi IP một dòng hoặc phẩy)</label><input id="kd-ips" value="'+esc((k.ip_allowlist||[]).join(', '))+'" placeholder="203.0.113.7, 2001:db8::1"><div class="hint">Bỏ trống = không giới hạn IP</div></div>'
       + '<div class="form-row">'
@@ -3443,6 +3477,7 @@ const ERROR_CODES = {
   quota_exhausted:      {label: 'Hết hạn mức',        short: 'Hết hạn mức', why: 'Mọi gói hạn mức của key đã cạn hoặc hết hạn, và ví user không bù được.', tone: 'warn'},
   wallet_empty:         {label: 'Ví không đủ',        short: 'Ví không đủ', why: 'Hạn mức cạn, key có bật tràn-ví nhưng số dư ví user không đủ.', tone: 'warn'},
   model_unpriced:       {label: 'Model chưa có giá',  short: 'Chưa có giá', why: 'Không nguồn giá nào (admin, đã đồng bộ, mặc định) có model này, nên cổng nhận chặn ngay, không có lượt gọi upstream nào. Thêm giá ở trang Giá, hoặc đợi đồng bộ nguồn ngoài.', tone: 'warn'},
+  model_not_served:     {label: 'Model không phục vụ', short: 'Không phục vụ', why: 'Model này không nằm trong danh sách host đang phục vụ, nên cổng nhận chặn ngay. Bật model hoặc thêm credential ở host, rồi đợi tối đa 5 phút để bảng chọn nạp lại.', tone: 'warn'},
   key_disabled:         {label: 'Key đã tắt',         short: 'Key đã tắt', why: 'Key bị admin tắt.', tone: 'warn'},
   key_expired:          {label: 'Key hết hạn',        short: 'Key hết hạn', why: 'Key đã qua ngày hết hạn.', tone: 'warn'},
   model_not_allowed:    {label: 'Model bị chặn',      short: 'Model bị chặn', why: 'Model này không nằm trong danh sách model cho phép của key.', tone: 'warn'},

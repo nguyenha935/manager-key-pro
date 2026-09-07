@@ -199,6 +199,29 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) Decision {
 					"key này không được phép dùng nhà cung cấp "+strings.TrimSpace(req.Provider),
 					403)
 			}
+			// NHÀ CUNG CẤP ĐƯỢC PHÉP RỒI VẪN PHẢI CẮT THEO CREDENTIAL.
+			//
+			// Bản trước dừng ở đây, nên một mục "codex:<id>" chỉ chặn được ở chế độ
+			// mixed — đường một-provider bỏ qua nó và cho cả 7 credential codex đi
+			// qua. Cùng một allowlist mà hai đường thi hành khác nhau là lỗi khó
+			// thấy nhất: nó chỉ sai ở đúng những request host gửi kèm Provider.
+			//
+			// Chỉ cắt khi key thật sự khai credential cho provider này; khai tên
+			// provider thuần thì mọi candidate của nó vẫn đi qua nguyên vẹn.
+			if keyPinsCredential(key, req.Provider) {
+				allowed := make([]AuthCandidate, 0, len(candidates))
+				for _, cand := range candidates {
+					if candidateListed(key, cand) {
+						allowed = append(allowed, cand)
+					}
+				}
+				if len(allowed) == 0 {
+					return refuse("provider_not_allowed",
+						"không credential nào của nhà cung cấp này được phép dùng cho key", 403)
+				}
+				narrowed = len(allowed) != len(candidates)
+				candidates = allowed
+			}
 		} else {
 			// Chế độ "mixed": host gộp nhiều provider vào một lần pick và để
 			// Provider rỗng, provider thật nằm ở TỪNG candidate. Ở đây từ chối cả
@@ -207,7 +230,9 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) Decision {
 			// thì không chứng minh được nó nằm trong allowlist.
 			allowed := make([]AuthCandidate, 0, len(candidates))
 			for _, cand := range candidates {
-				if providerListed(key, cand.Provider) {
+				// Vế CHẶT: đọc cả id, nên mục "provider:<id>" cắt được xuống đúng
+				// một credential. Đây là chỗ duy nhất có đủ dữ kiện để làm việc đó.
+				if candidateListed(key, cand) {
 					allowed = append(allowed, cand)
 				}
 			}
@@ -372,19 +397,109 @@ func MarshalPick(resp PickResponse) string {
 	return string(raw)
 }
 
+// ALLOWLIST NHẬN HAI HÌNH DẠNG, và đây là điểm khác bản trước.
+//
+// Trước bản này allowlist chỉ lưu được TÊN PROVIDER, nên một key muốn chỉ dùng MỘT
+// trong 7 credential codex thì không có cách nào khai. Trang admin lại hiện một dòng
+// cho mỗi credential trong khi giá trị chọn là tên provider — tick một dòng là cho
+// phép cả 7, và 7 ô đó chỉ là một giá trị thật. Ô hứa nhiều hơn nó làm được.
+//
+// Hai hình dạng hợp lệ:
+//
+//	"codex"                 — cả nhà cung cấp, mọi credential của nó
+//	"codex:<credential-id>" — ĐÚNG một credential
+//
+// Tên provider thuần vẫn phải hoạt động: mọi key đang chạy đều khai theo dạng đó, và
+// đổi ý nghĩa của dữ liệu cũ là chặn oan lưu lượng thật.
+const providerCredSep = ":"
+
+// splitProviderEntry tách một mục allowlist thành (provider, credential-id).
+// credential-id rỗng nghĩa là mục đó nói về CẢ nhà cung cấp.
+//
+// Tách bằng dấu ":" ĐẦU TIÊN: id credential của CPA có dạng "claude:apikey:8da3a8c3"
+// — chính nó chứa nhiều dấu hai chấm, nên tách từ phải sang là cắt sai.
+func splitProviderEntry(entry string) (string, string) {
+	entry = strings.TrimSpace(entry)
+	if idx := strings.Index(entry, providerCredSep); idx > 0 {
+		return strings.TrimSpace(entry[:idx]), strings.TrimSpace(entry[idx+1:])
+	}
+	return entry, ""
+}
+
 // providerListed reports whether provider is named in the key's allowlist.
 //
-// Khác providerAllowed cũ ở một điểm quan trọng: provider RỖNG trả false. Bản cũ
-// coi rỗng là "cho qua", nên ở chế độ mixed một candidate không khai provider sẽ
-// lọt qua allowlist mà không ai chứng minh được nó thuộc nhà cung cấp nào.
+// Dùng cho chỗ CHỈ biết tên provider (host gửi req.Provider, không có candidate nào
+// để đọc id). Một mục dạng "codex:<id>" vẫn khớp ở đây: nhà cung cấp ĐÚNG là nhà cung
+// cấp đó, và việc cắt xuống credential nào diễn ra ở vòng lọc candidate bên dưới.
+// Từ chối cả lượt ở đây là chặn oan một request mà key vẫn có credential dùng được.
+//
+// provider RỖNG trả false. Bản cũ hơn coi rỗng là "cho qua", nên ở chế độ mixed một
+// candidate không khai provider sẽ lọt qua allowlist mà không ai chứng minh được nó
+// thuộc nhà cung cấp nào.
 func providerListed(key store.Key, provider string) bool {
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
 		return false
 	}
 	for _, allowed := range key.AllowedProviders {
-		if strings.EqualFold(strings.TrimSpace(allowed), provider) {
+		prov, _ := splitProviderEntry(allowed)
+		if strings.EqualFold(prov, provider) {
 			return true
+		}
+	}
+	return false
+}
+
+// keyPinsCredential nói key có khai credential CỤ THỂ cho provider này hay không.
+//
+// Cần để phân biệt hai ý định khác nhau trên cùng một ô: "cho cả nhà cung cấp" và
+// "chỉ credential này". Không có nó thì đường một-provider phải cắt candidate cho MỌI
+// key có allowlist, kể cả key chỉ khai tên provider thuần — và một candidate không
+// khai provider (Provider rỗng) sẽ bị cắt oan dù key cho phép cả nhà cung cấp.
+func keyPinsCredential(key store.Key, provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return false
+	}
+	for _, allowed := range key.AllowedProviders {
+		prov, credID := splitProviderEntry(allowed)
+		if credID != "" && strings.EqualFold(prov, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// candidateListed là vế CHẶT: nó biết cả provider và id của credential, nên nó thi
+// hành được mục "chỉ credential này".
+//
+// Luật, đọc theo đúng thứ tự:
+//
+//  1. một mục dạng "<provider>" cho phép MỌI credential của provider đó;
+//  2. một mục dạng "<provider>:<id>" chỉ cho phép credential có đúng id đó;
+//  3. không mục nào khớp → cắt candidate này ra.
+//
+// Nghĩa là hai dạng SỐNG CHUNG được: khai "codex" thì cả 7 credential đi qua, khai
+// "codex:abc" thì chỉ một cái. Một key có thể khai cả hai cho hai provider khác nhau.
+//
+// Candidate không khai provider bị cắt, cùng lý do như providerListed: không đọc được
+// provider thì không chứng minh được nó nằm trong allowlist.
+func candidateListed(key store.Key, cand AuthCandidate) bool {
+	provider := strings.TrimSpace(cand.Provider)
+	if provider == "" {
+		return false
+	}
+	id := strings.TrimSpace(cand.ID)
+	for _, allowed := range key.AllowedProviders {
+		prov, credID := splitProviderEntry(allowed)
+		if !strings.EqualFold(prov, provider) {
+			continue
+		}
+		if credID == "" {
+			return true // cả nhà cung cấp
+		}
+		if id != "" && strings.EqualFold(credID, id) {
+			return true // đúng credential này
 		}
 	}
 	return false

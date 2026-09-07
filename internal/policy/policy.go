@@ -42,6 +42,40 @@ func CheckModel(key store.Key, requestedModel, resolvedModel string) Decision {
 		"model "+firstNonEmpty(requestedModel, resolvedModel)+" is not allowed for this key")
 }
 
+// CheckModelServed chặn model mà host KHÔNG phục vụ.
+//
+// Khác CheckModel: hàm đó thi hành quyết định của admin ("key này được dùng model
+// nào"), hàm này thi hành trạng thái của hệ ("hệ có model đó không"). Hai chuyện
+// khác nhau nên hai mã khác nhau — admin đọc mã là biết phải sửa danh sách của key
+// hay phải bật model ở host.
+//
+// ── FAIL-OPEN, VÀ ĐÓ LÀ HƯỚNG ĐÚNG ──────────────────────────────────────────
+//
+// hasEvidence = false nghĩa là chưa đọc được danh sách model của host. Khi đó hàm
+// CHO QUA. Lý do anh Hà chốt, và nó đúng: nếu model thật sự không khả dụng thì CHÍNH
+// HOST từ chối — cổng này chỉ để đỡ một vòng đi ra ngoài, nó không phải nơi duy nhất
+// biết. Đổi chiều thì một lần đọc loopback lỗi (host đang restart) thành mất TOÀN BỘ
+// lưu lượng.
+//
+// KIỂM CẢ HAI TÊN, giống CheckModel: client gửi alias còn host phục vụ tên đã giải,
+// nên chỉ cần MỘT trong hai nằm trong danh sách là cho qua. Chặt hơn thế là chặn oan
+// mọi request đi bằng alias.
+func CheckModelServed(requestedModel, resolvedModel string, served func(string) (bool, bool)) Decision {
+	if served == nil {
+		return allow()
+	}
+	okRequested, haveRequested := served(requestedModel)
+	okResolved, haveResolved := served(resolvedModel)
+	if !haveRequested && !haveResolved {
+		return allow() // chưa có bằng chứng: không kết luận
+	}
+	if okRequested || okResolved {
+		return allow()
+	}
+	return deny(404, "model_not_served",
+		"model "+firstNonEmpty(requestedModel, resolvedModel)+" is not served by this host")
+}
+
 // CheckProvider từng ở đây và đã bị XOÁ, không phải để nguyên như một hàm "chưa
 // dùng tới": tầng này không bao giờ biết provider (CPA chọn credential sau
 // intercept_before) nên nó luôn được gọi với chuỗi rỗng và luôn cho qua. Một cổng
