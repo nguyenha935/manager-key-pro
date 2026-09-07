@@ -34,10 +34,25 @@ const (
 	// Hai mã này dẫn tới hai hành động khác nhau hoàn toàn: quota_exhausted thì
 	// admin nạp gói, model_unpriced thì admin phải thêm giá hoặc chờ sync. Trộn
 	// chúng lại là dẫn admin đi sai đường.
-	CodeModelUnpriced      = "model_unpriced" // model chưa có giá ở mọi nguồn
-	CodeKeyDisabled        = "key_disabled"
-	CodeKeyExpired         = "key_expired"
-	CodeModelNotAllowed    = "model_not_allowed"
+	CodeModelUnpriced   = "model_unpriced" // model chưa có giá ở mọi nguồn
+	CodeKeyDisabled     = "key_disabled"
+	CodeKeyExpired      = "key_expired"
+	CodeModelNotAllowed = "model_not_allowed"
+	// MODEL KHÔNG NẰM TRONG DANH SÁCH HOST ĐANG PHỤC VỤ.
+	//
+	// Khác model_not_allowed: mã đó nói "key này không được dùng model đó" (quyết
+	// định của admin), còn mã này nói "hệ không phục vụ model đó" (trạng thái của
+	// host). Hai chuyện dẫn tới hai việc khác nhau — sửa danh sách của key, hay bật
+	// model/thêm credential ở host.
+	//
+	// Đo trên hệ thật 2026-09-07: host phục vụ 27 model, còn bảng chọn của trang key
+	// hiện 32 — 5 model chỉ có trong config mà host không route tới. Admin tick vào
+	// một trong 5 cái đó thì key mang một model không tồn tại ở /v1/models.
+	//
+	// Cổng này FAIL-OPEN: không đọc được /v1/models thì cho qua. Nếu model thật sự
+	// không khả dụng thì chính host từ chối — mkp chặn trước chỉ để đỡ một vòng đi ra
+	// ngoài, chứ nó không phải nơi duy nhất biết.
+	CodeModelNotServed     = "model_not_served"
 	CodeProviderNotAllowed = "provider_not_allowed"
 	CodeIPNotAllowed       = "ip_not_allowed"
 	CodeRateLimited        = "rate_limited"
@@ -240,6 +255,8 @@ func classifyPluginReject(body string) string {
 	// quota_exhausted ở cuối ClassifyError.
 	case strings.Contains(low, CodeModelUnpriced):
 		return CodeModelUnpriced
+	case strings.Contains(low, CodeModelNotServed):
+		return CodeModelNotServed
 	case strings.Contains(low, "quota") && (strings.Contains(low, "exhaust") || strings.Contains(low, "expired")):
 		return CodeQuotaExhausted
 	case strings.Contains(low, "wallet") || strings.Contains(low, "balance"):

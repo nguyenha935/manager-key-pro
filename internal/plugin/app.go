@@ -128,6 +128,10 @@ func Boot(cfg Config) (*App, error) {
 	// Neither belongs on the request path: Purge is a full-table predicate and
 	// ReleaseStale scans every open reservation.
 	startJanitor(db)
+	// Bộ đệm danh sách model host đang phục vụ, cho cổng chặn ở intercept_before.
+	// Không đặt trong janitor: đây không phải một vòng dọn dữ liệu — nó không sửa một
+	// con số hay một nhãn nào của request, chỉ giữ một bản chụp cấu hình host.
+	startServedModelRefresh(cfg.CPAConfigPath)
 	// Seed the upstream-account catalog from the host config. Missing file or
 	// parse failure only warns — the scheduler.pick feed fills the catalog
 	// regardless, and boot must not depend on the host's file layout.

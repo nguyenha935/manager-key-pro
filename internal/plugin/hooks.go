@@ -208,6 +208,19 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 	if d := policy.CheckModel(key, req.RequestedModel, req.Model); !d.Allowed {
 		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
 	}
+	// MODEL HOST KHÔNG PHỤC VỤ: chặn ở đây thay vì để đi ra ngoài rồi nhận lỗi.
+	//
+	// Đọc từ bộ đệm trong bộ nhớ (servedModels), không gọi HTTP — hook này nằm trên
+	// đường request. Cổng FAIL-OPEN: bộ đệm chưa đọc được gì thì cho qua, vì host
+	// vẫn tự từ chối nếu model không khả dụng.
+	//
+	// Đo trên hệ thật 2026-09-07: host phục vụ 27 model nhưng bảng chọn của trang key
+	// hiện 32 — 5 model chỉ có trong config mà host không route tới. Không có cổng này
+	// thì một key mang model như thế đi tới host rồi mới bị chặn, và hàng log ghi lỗi
+	// upstream cho một chuyện hệ đã biết trước.
+	if d := policy.CheckModelServed(req.RequestedModel, req.Model, servedModels.Allows); !d.Allowed {
+		return okEnvelopeJSON(terminateJSON(d.Status, d.Code, d.Message, 0))
+	}
 	// No provider gate here: at intercept_before CPA has not selected a credential
 	// yet, so the provider is genuinely unknown — policy.CheckProvider was deleted
 	// for exactly that reason. Nơi thi hành là scheduler.HandlePick, chạy sau khi

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 )
 
 // Danh sách model CPA ĐANG PHỤC VỤ, hỏi chính host.
@@ -116,6 +118,13 @@ func mgmtCPAModels() ([]byte, error) {
 		OwnedBy  string `json:"owned_by"`
 		Provider string `json:"provider"`
 		Source   string `json:"source"`
+		// Priced: model này có giá ở BẤT KỲ nguồn nào chưa (admin, đã đồng bộ, builtin).
+		//
+		// Đây là thông tin duy nhất có nghĩa cạnh một model lúc admin CHỌN nó: chưa có
+		// giá thì cổng nhận chặn bằng model_unpriced, nên tick vào là chọn một model
+		// sẽ bị từ chối. Khác hẳn owned_by — trường đó chỉ ra MỘT credential trong khi
+		// một model được nhiều credential phục vụ, nên nó sai về bản chất.
+		Priced bool `json:"priced"`
 	}
 
 	// Provider thật của host, để ánh xạ owned_by và để đánh dấu model chỉ có
@@ -146,10 +155,12 @@ func mgmtCPAModels() ([]byte, error) {
 			continue
 		}
 		seen[id] = true
+		_, errPrice := pricing.Resolve(app.db, id)
 		out = append(out, modelView{
 			Model: id, OwnedBy: m.OwnedBy,
 			Provider: ownedByToProvider(m.OwnedBy, known),
 			Source:   "host",
+			Priced:   errPrice == nil,
 		})
 	}
 	// Model chỉ có trong catalog (credential khai trong config, host chưa route
@@ -159,8 +170,10 @@ func mgmtCPAModels() ([]byte, error) {
 			continue
 		}
 		seen[model] = true
+		_, errPrice := pricing.Resolve(app.db, model)
 		out = append(out, modelView{
 			Model: model, OwnedBy: "", Provider: provider, Source: "catalog",
+			Priced: errPrice == nil,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
