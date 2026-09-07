@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"golang.org/x/crypto/argon2"
 )
@@ -145,6 +146,10 @@ func (s *Server) Start() {
 	route("POST /me/orders", s.handleBuyPackage)
 	route("GET /me/orders", s.handleMyOrders)
 	route("POST /webhook/recharge", s.handleWebhookRecharge)
+	// The logo. Registered through route() like the API calls so it resolves under
+	// the path prefix as well, and more specific than the "GET /" below so the mux
+	// does not answer it with the page HTML.
+	route("GET /brand/{file}", s.handleBrandAsset)
 	// The page and every tier of it live at one path. "/" keeps working for
 	// installs whose reverse proxy sends the site root here.
 	mux.HandleFunc("GET /", s.handleIndex)
@@ -507,4 +512,21 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr[:i]
 	}
 	return r.RemoteAddr
+}
+
+// handleBrandAsset serves the Manager Key Pro logo to the portal page.
+//
+// Both web surfaces read from internal/brand, so the portal and the admin UI
+// cannot end up showing different artwork.
+func (s *Server) handleBrandAsset(w http.ResponseWriter, r *http.Request) {
+	data, contentType, ok := brand.Asset(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	// The artwork is immutable and named for the variant it carries, so it may be
+	// cached; without this the page re-fetches the mark on every navigation.
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
 }

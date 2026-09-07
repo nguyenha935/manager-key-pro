@@ -143,14 +143,17 @@ func TestRedirectWithoutPublicAddressExplainsItself(t *testing.T) {
 // TestCheckPageIsNoLongerEmbedded: the redirect is the only thing left of it. A stale
 // copy in the binary would keep serving a page that talks to a removed endpoint.
 func TestCheckPageIsNoLongerEmbedded(t *testing.T) {
-	if data, _ := serveAdminUI("/v0/resource/plugins/manager-key-pro/check.html"); data != nil {
+	if data, _, _ := serveAdminUI("/v0/resource/plugins/manager-key-pro/check.html"); data != nil {
 		t.Errorf("check.html is still embedded (%d bytes)", len(data))
 	}
-	data, errServe := serveAdminUI("/v0/resource/plugins/manager-key-pro/index.html")
+	data, dataType, errServe := serveAdminUI("/v0/resource/plugins/manager-key-pro/index.html")
 	if errServe != nil || len(data) == 0 {
 		t.Fatalf("admin page no longer serves: %d bytes, err %v", len(data), errServe)
 	}
-	if data, _ := serveAdminUI("/v0/resource/plugins/manager-key-pro/nope.html"); data != nil {
+	if dataType != "text/html; charset=utf-8" {
+		t.Errorf("admin page content type: %q", dataType)
+	}
+	if data, _, _ := serveAdminUI("/v0/resource/plugins/manager-key-pro/nope.html"); data != nil {
 		t.Error("serveAdminUI served an unknown path")
 	}
 }

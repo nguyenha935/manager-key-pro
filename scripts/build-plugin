@@ -34,9 +34,12 @@ if [ "$DIRTY_FILES" != "0" ]; then
 fi
 
 OUT=${1:-/tmp/manager-key-pro-$COMMIT_SHORT.so}
-BUILD_CMD="CGO_ENABLED=1 $GO build -buildmode=c-shared -o $OUT ./cmd/manager-key-pro"
+BUILD_CMD="CGO_ENABLED=1 $GO build -buildvcs=false -buildmode=c-shared -o $OUT ./cmd/manager-key-pro"
 
-CGO_ENABLED=1 "$GO" build -buildmode=c-shared -o "$OUT" ./cmd/manager-key-pro
+# -buildvcs=false: stamping fails inside a linked worktree (exit 128), and the
+# manifest below already records commit + dirty state, which is more than the
+# stamp carries. build-release.yml builds the same way.
+CGO_ENABLED=1 "$GO" build -buildvcs=false -buildmode=c-shared -o "$OUT" ./cmd/manager-key-pro
 
 ARTIFACT_SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
 BUILD_ID=$(file "$OUT" | grep -oE 'BuildID\[sha1\]=[0-9a-f]+' | cut -d= -f2 || echo "unknown")
