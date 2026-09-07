@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/issue"
 	"github.com/nguyenha935/manager-key-pro/internal/keyview"
@@ -107,11 +108,11 @@ func managementRegister() ([]byte, error) {
 		// both POST — could never have worked on this port. It lives on the plugin's
 		// own listener instead, and these two paths stay registered purely to forward
 		// the links that were already handed out.
-		"resources": []map[string]string{
+		"resources": append([]map[string]string{
 			{"Path": "/index.html", "Menu": "Manager Key Pro", "Description": "Admin dashboard"},
 			{"Path": "/check.html"},
 			{"Path": "/check/state"},
-		},
+		}, brandResources()...),
 	}
 	raw, errMarshal := json.Marshal(reg)
 	if errMarshal != nil {
@@ -148,11 +149,18 @@ func handleManagement(payload []byte) ([]byte, error) {
 	if isCheckPagePath(req.Path) {
 		return mgmtMovedToUserPage()
 	}
-	// Serve the embedded admin UI (resource route /index.html).
-	if ui, errUI := serveAdminUI(req.Path); errUI == nil && ui != nil {
+	// Serve the embedded admin UI (resource route /index.html) and the logo files
+	// the page references.
+	if ui, uiType, errUI := serveAdminUI(req.Path); errUI == nil && ui != nil {
+		// The HTML must never be cached; the artwork is immutable, so caching it
+		// stops the panel re-fetching the mark on every navigation.
+		cache := "no-store"
+		if uiType != "text/html; charset=utf-8" {
+			cache = "public, max-age=86400"
+		}
 		resp := managementResponse{
 			StatusCode: 200,
-			Headers:    map[string][]string{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}},
+			Headers:    map[string][]string{"Content-Type": {uiType}, "Cache-Control": {cache}},
 			Body:       ui,
 		}
 		out, errOut := json.Marshal(resp)
@@ -2567,4 +2575,23 @@ func validateSettingValue(key, value string) string {
 		}
 	}
 	return ""
+}
+
+// brandResources declares each logo file as a resource route.
+//
+// CPA routes only the resource paths a plugin registers, so a file that is not
+// named here is answered by the host with a 404 and the plugin never sees the
+// request — measured on the running service, where the page loaded and every logo
+// 404'd. Generated from brand.Names() so the declaration cannot fall behind the
+// files: serveAdminUI answers any of them when called directly, so a missing entry
+// is invisible to a unit test and visible only as a hole in the page.
+//
+// No Menu key, like /check.html, so these do not reach the panel navigation.
+func brandResources() []map[string]string {
+	names := brand.Names()
+	out := make([]map[string]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, map[string]string{"Path": "/brand/" + name})
+	}
+	return out
 }
