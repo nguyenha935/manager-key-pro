@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23c96f4a'/%3E%3Cpath d='M8 10.5a4 4 0 0 1 8 0v3a4 4 0 0 1-8 0z' fill='none' stroke='white' stroke-width='1.6'/%3E%3Cpath d='M16 11h2.2M5.8 13H8' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<!-- Favicon theo prefers-color-scheme, KHÔNG theo data-theme: tab icon vẽ ngoài
+     trang nên không thấy được theme của app. Href tương đối vì serveAdminUI cắt
+     tiền tố /v0/resource/plugins/manager-key-pro trước khi tra file. -->
+<link rel="icon" href="brand/pearl-black.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" href="brand/pearl-white.svg" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="brand/pearl-black-512.png">
 <title>Manager Key Pro — Quản trị</title>
 <style>
 /* ===== Design tokens — đồng bộ panel CPA (warm grey, 3 theme) ===== */
@@ -152,6 +157,13 @@ tbody tr:last-child td{border-bottom:none}
 .brand{display:flex;align-items:center;gap:10px;margin-right:6px}
 .brand-mark{width:32px;height:32px;border-radius:9px;background:var(--primary-10);border:1px solid var(--primary-30);display:flex;align-items:center;justify-content:center;color:var(--primary-active);flex-shrink:0}
 .brand-mark svg{width:17px;height:17px}
+.brand-mark.brand-logo{background:none;border:none;padding:0;overflow:hidden}
+.brand-mark.brand-logo img{width:100%;height:100%;display:block}
+/* Mực đen phục vụ CẢ HAI theme sáng — :root (warm, mặc định) và [data-theme='white'].
+   Mực trắng chỉ cho theme tối, nên nó phải là vế được bật thêm, không phải mặc định. */
+.brand-mark.brand-logo .on-dark{display:none}
+html[data-theme='dark'] .brand-mark.brand-logo .on-light{display:none}
+html[data-theme='dark'] .brand-mark.brand-logo .on-dark{display:block}
 .brand h1{font-size:13.5px;font-weight:700;letter-spacing:-.01em;line-height:1.2}
 .brand p{font:500 10px var(--font-mono);color:var(--text-tertiary);letter-spacing:.06em;margin-top:2px}
 .topnav{display:flex;gap:2px;overflow-x:auto;flex:1;min-width:0}
@@ -4587,6 +4599,14 @@ async function doRestore(){
 }
 
 /* ===== NAV / SHELL ===== */
+// Mark full-frame nên nó LÀ cái tile, không phải glyph nằm trong tile — .brand-logo
+// bỏ nền và viền của .brand-mark. alt rỗng vì <h1> ngay cạnh đã đọc đúng cái tên này,
+// để trình đọc màn hình không phát hai lần.
+const BRAND_MARK = '<div class="brand-mark brand-logo">'
+  + '<img class="on-light" src="brand/pearl-black.svg" alt="">'
+  + '<img class="on-dark" src="brand/pearl-white.svg" alt="">'
+  + '</div>';
+
 const ICONS = {
   dashboard:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>',
   keys:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
@@ -4660,7 +4680,7 @@ function renderApp(){
   document.getElementById('root').innerHTML =
   '<div class="shell">'
     + '<header class="topbar">'
-      + '<div class="brand"><div class="brand-mark">'+ICONS.keys+'</div><div><h1>Manager Key Pro</h1><p>ADMIN · v0.5.0</p></div></div>'
+      + '<div class="brand">'+BRAND_MARK+'<div><h1>Manager Key Pro</h1><p>ADMIN · v0.5.0</p></div></div>'
       + '<nav class="topnav">'+navItems+'</nav>'
       + '<div class="side-foot"><span class="conn-dot"></span><span>connected</span></div>'
     + '</header>'
@@ -4672,7 +4692,7 @@ function renderApp(){
 function showLogin(){
   document.getElementById('root').innerHTML =
   '<div class="login-wrap"><div class="login-card">'
-    + '<div class="brand"><div class="brand-mark">'+ICONS.keys+'</div><div><h1>Manager Key Pro</h1><p>QUẢN TRỊ</p></div></div>'
+    + '<div class="brand">'+BRAND_MARK+'<div><h1>Manager Key Pro</h1><p>QUẢN TRỊ</p></div></div>'
     + '<p>Nhập Management Key của CPA để vào trang quản trị. Key này chính là key Cậu dùng đăng nhập panel CPA.</p>'
     + '<div id="login-err"></div>'
     + '<div class="form-group"><label>Management Key</label><input id="login-key" type="password" placeholder="••••••••" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'
