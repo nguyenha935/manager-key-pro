@@ -6,18 +6,22 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/requeststate"
 )
 
-// TokenSemantics describes whether cache/reasoning fields are independent from
-// the host's input/output totals. Empty means the provider did not specify the
-// contract and must remain unclassified.
-type TokenSemantics string
-
-const (
-	SemanticsUnclassified      TokenSemantics = "unclassified"
-	SemanticsCacheSubset       TokenSemantics = "cache_subset"
-	SemanticsCacheSeparate     TokenSemantics = "cache_independent"
-	SemanticsReasoningInOutput TokenSemantics = "reasoning_in_output"
-	SemanticsReasoningSeparate TokenSemantics = "reasoning_separate"
-)
+// KHÔNG CÓ BỘ HẰNG SỐ TokenSemantics NỮA, VÀ ĐỪNG THÊM LẠI.
+//
+// Bản trước có 5 hằng số riêng (`cache_subset`, `cache_independent`,
+// `reasoning_in_output`, `reasoning_separate`, `unclassified`) song song với
+// Convention của cổng phân loại. Hai bộ tên cho cùng một khái niệm là một cái
+// bẫy tiền, và nó đã sập ngay trong lượt refactor này:
+//
+// UsageRecord.Shape() nhận chuỗi Semantics rồi so với Convention. Chuỗi
+// "cache_subset" KHÔNG khớp hằng nào của Convention (`subset`), nên nó rơi xuống
+// nhánh mặc định — suy quy ước từ Provider. Với provider "claude" điều đó cho
+// INDEPENDENT, tức cộng thêm giá cache vào một bộ số mà input ĐÃ GỒM cache:
+// đúng lại lỗi thu hai lần 147,7 triệu micro mà pricing.go đã ghi.
+//
+// TestComputeCostCacheConventionByNumbers bắt đúng ca này (100.000 input đã gồm
+// 90.000 cache tính ra 190.500 thay vì 100.500). Nên chỉ còn MỘT bộ tên:
+// billing.Convention ở usageshape.go.
 
 // UsageQuality is a conservative assessment of provider usage. It never
 // replaces host numbers with a guess; it only records whether they are safe to

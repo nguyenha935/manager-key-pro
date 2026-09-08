@@ -1518,10 +1518,30 @@ func mgmtStats() ([]byte, error) {
 	// cache_read (đo trên DB thật 2026-08-31: 6.540/6.544 hàng có cached_tokens =
 	// cache_read_tokens), nên cộng cả ba là tính phần cache đọc HAI LẦN — tổng phồng
 	// từ ~854 triệu lên ~1,66 tỷ. cache_creation tách riêng và không trùng.
+	// ĐỌC TỪ HÀNG KẾT TOÁN KHI CÓ, RƠI VỀ usage_records KHI CHƯA CÓ.
+	//
+	// request_settlements là bảng của cửa kết toán duy nhất, và ở đó cache ĐÃ được
+	// cổng phân loại tách khỏi input — cache_read và cache_write là hai khoản rời,
+	// không chồng lên uncached_input. Nên phép cộng ở đây không còn phải biết gì về
+	// quy ước của từng nhà cung cấp: đó chính là điều cổng ra đời để làm.
+	//
+	// Vế COALESCE sang usage_records giữ số liệu LỊCH SỬ đọc được: bảng settlements
+	// chỉ có hàng từ lúc bản này lên, còn dashboard phải hiện cả 30 ngày trước đó.
+	// Không có vế này thì ô KPI tụt về gần 0 ngay sau khi deploy và đọc như một sự cố.
+	//
+	// Phép cộng ở nhánh cũ CHỈ lấy cache_read + cache_creation, KHÔNG lấy cached_tokens:
+	// cột đó báo TRÙNG cache_read. Đo lại trên DB thật hôm nay: 12.622/12.638 hàng có
+	// cached_tokens = cache_read_tokens, và cộng cả ba cho 3.962.347.743 thay vì
+	// 2.010.772.490 — phồng gần đúng gấp đôi.
 	var cachedTokens int64
 	_ = app.db.SQL().QueryRow(`
-		SELECT COALESCE(SUM(cache_creation_tokens + cache_read_tokens),0)
-		FROM usage_records WHERE input_tokens + output_tokens > 0`).Scan(&cachedTokens)
+		SELECT COALESCE((SELECT SUM(cache_read + cache_write) FROM request_settlements), 0)
+		     + COALESCE((SELECT SUM(u.cache_creation_tokens + u.cache_read_tokens)
+		                   FROM usage_records u
+		                  WHERE u.input_tokens + u.output_tokens > 0
+		                    AND NOT EXISTS (SELECT 1 FROM request_settlements s
+		                                     WHERE s.request_id = u.request_id)), 0)`).
+		Scan(&cachedTokens)
 	// CÙNG ĐƠN VỊ ĐO với servedRequests: đếm REQUEST, không đếm bản ghi usage.
 	//
 	// Hai lần sửa cùng một chỗ, hai lỗi khác nhau: bản đầu đếm mọi hàng billed=1

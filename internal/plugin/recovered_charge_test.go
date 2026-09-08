@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -80,13 +81,19 @@ func TestNonStreamingBodyTokensChargeInputDeterministically(t *testing.T) {
 		t.Fatalf("token vào đọc từ thân = %d, muốn 40000 (nguồn %q, kết quả %q)",
 			recovered, src, outcome)
 	}
-	// VẾ CHÍNH: có token vào trong hàng usage_records, không chỉ token ra.
+	// VẾ CHÍNH: có token vào trong hàng KẾT TOÁN, không chỉ token ra.
+	//
+	// Đọc từ request_settlements: cửa kết toán duy nhất ghi vào đó. Bảng cũ
+	// (usage_records ref 'estimate:<rid>') là của đường tiền thứ hai đã bị xoá.
+	// uncached_input là token vào SAU khi cổng phân loại trừ cache — thân này không
+	// khai cache nên nó bằng đúng input.
 	var uIn, uOut int64
 	if errRow := db.SQL().QueryRow(`
-		SELECT COALESCE(input_tokens,0), COALESCE(output_tokens,0)
-		  FROM usage_records WHERE ref_id = ?`, "estimate:"+reqID).
+		SELECT COALESCE(uncached_input,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0),
+		       COALESCE(output_tokens,0)+COALESCE(reasoning_tokens,0)
+		  FROM request_settlements WHERE request_id = ?`, reqID).
 		Scan(&uIn, &uOut); errRow != nil {
-		t.Fatalf("đọc hàng thu tiền (ref estimate:%s): %v", reqID, errRow)
+		t.Fatalf("đọc hàng kết toán %s: %v", reqID, errRow)
 	}
 	if uIn != 40000 {
 		t.Errorf("hàng thu tiền ghi token vào = %d, muốn 40000 — đây đúng là 32 hàng"+
@@ -132,13 +139,16 @@ func TestRecoveredChargeCarriesCache(t *testing.T) {
 		t.Fatalf("handleComplete: %v", errComplete)
 	}
 
-	var uIn, uCacheRead, uCacheCreate int64
+	// Đọc từ hàng KẾT TOÁN. Ở đây cache đã được cổng phân loại TÁCH khỏi input,
+	// nên uncached_input là phần TƯƠI và ba khoản không chồng nhau — đó chính là
+	// điều làm tầng giá áp đúng giá cache mà không thu hai lần.
+	var uUncached, uCacheRead, uCacheCreate int64
 	if errRow := db.SQL().QueryRow(`
-		SELECT COALESCE(input_tokens,0), COALESCE(cache_read_tokens,0),
-		       COALESCE(cache_creation_tokens,0)
-		  FROM usage_records WHERE ref_id = ?`, "estimate:"+reqID).
-		Scan(&uIn, &uCacheRead, &uCacheCreate); errRow != nil {
-		t.Fatalf("đọc hàng thu tiền: %v", errRow)
+		SELECT COALESCE(uncached_input,0), COALESCE(cache_read,0),
+		       COALESCE(cache_write,0)
+		  FROM request_settlements WHERE request_id = ?`, reqID).
+		Scan(&uUncached, &uCacheRead, &uCacheCreate); errRow != nil {
+		t.Fatalf("đọc hàng kết toán: %v", errRow)
 	}
 	if uCacheRead != 36000 {
 		t.Errorf("hàng thu tiền ghi cache đọc = %d, muốn 36000 — thiếu vế này là thu"+
@@ -147,9 +157,14 @@ func TestRecoveredChargeCarriesCache(t *testing.T) {
 	if uCacheCreate != 800 {
 		t.Errorf("hàng thu tiền ghi cache ghi = %d, muốn 800", uCacheCreate)
 	}
-	// input đã GỘP cache theo quy ước tách-rời của thân (xem SaveRecoveredInput).
-	if want := int64(4000 + 36000 + 800); uIn != want {
-		t.Errorf("hàng thu tiền ghi token vào = %d, muốn %d", uIn, want)
+	// PHẦN TƯƠI phải TÁCH khỏi cache. recovered_input_tokens gộp cả ba (4000+36000+800
+	// = 40800) theo quy ước của thân Anthropic; cổng phân loại trừ cache ra để tầng giá
+	// áp giá riêng cho từng khoản. Cộng ba khoản lại vẫn đúng tổng, không chồng nhau.
+	if want := int64(4000); uUncached != want {
+		t.Errorf("hàng kết toán ghi token vào TƯƠI = %d, muốn %d (đã trừ cache)", uUncached, want)
+	}
+	if total := uUncached + uCacheRead + uCacheCreate; total != 40800 {
+		t.Errorf("ba khoản cộng lại = %d, muốn 40800 — các khoản phải không chồng nhau", total)
 	}
 }
 
@@ -174,20 +189,43 @@ func TestRecoveredChargeSkipsRowsHostAlreadyCharged(t *testing.T) {
 		interceptPayloadForKey(t, reqID, plaintext, "/v1/messages")); errBefore != nil {
 		t.Fatalf("intercept_before: %v", errBefore)
 	}
+	// intercept_after BẮT BUỘC cho đường host, và thiếu nó là lý do bản trước của
+	// test này đọc ra hạng 2.
+	//
+	// pluginapi.UsageRecord KHÔNG mang request_id (đã xác nhận trong CPA source:
+	// sdk/pluginapi/types.go:1346 — không có trường nào như vậy), nên billing.Charge
+	// phải đi TÌM chủ bằng RequestAttempts().Claim, và chỗ duy nhất ghi một lượt gọi
+	// để claim là hook intercept_after. Không có nó thì Charge trả RequestID rỗng,
+	// nên vế `if result.RequestID != ""` bỏ qua cửa kết toán và hàng settlement
+	// không bao giờ mang hạng host.
+	if _, errAfter := handleInterceptAfter(
+		interceptPayloadForKey(t, reqID, plaintext, "/v1/messages")); errAfter != nil {
+		t.Fatalf("intercept_after: %v", errAfter)
+	}
 	body := `{"id":"msg_1","type":"message","content":[{"type":"text","text":"tra loi"}],` +
 		`"usage":{"input_tokens":30000,"output_tokens":90}}`
 	respPayload, _ := json.Marshal(map[string]any{"RequestID": reqID, "Body": []byte(body)})
 	if _, errAfter := handleResponseAfter(respPayload); errAfter != nil {
 		t.Fatalf("handleResponseAfter: %v", errAfter)
 	}
-	// HOST ĐÃ THU: hàng usage_records có mặt, nhưng cột cost của hàng log CHƯA cập
-	// nhật — đúng khoảng 46ms đo được trên hệ thật.
-	if _, errSeed := db.SQL().Exec(`
-		INSERT INTO usage_records (key_id, user_id, provider, model, input_tokens,
-			output_tokens, cost, source, billed, request_id, ref_id, attempt_no, status, created_at)
-		VALUES ('k_dbl','u_dbl','claude','claude-opus-5',30000,90,225000,'key_quota',1,?,?,1,'ok',?)`,
-		reqID, "usage:"+reqID+":1", 1); errSeed != nil {
-		t.Fatalf("seed hàng thu của host: %v", errSeed)
+	// HOST ĐÃ NỘP SỐ, qua đúng đường của nó: hook usage.handle.
+	//
+	// Bản trước của test này seed thẳng một hàng vào usage_records, vì cửa tiền CŨ
+	// phân xử bằng cách ĐẾM hàng ở bảng đó ("host đã thu chưa?"). Cửa mới không hỏi
+	// usage_records nữa — nó phân xử bằng HẠNG NGUỒN trên hàng settlement — nên seed
+	// vào bảng đó không còn mô phỏng được đường host, và hàng settlement đúng ra vẫn
+	// mang hạng body vì host chưa hề nộp gì.
+	//
+	// Đi qua handleUsage là cách duy nhất đúng: nó là chỗ host nộp số thật.
+	usagePayload, _ := json.Marshal(map[string]any{
+		"Provider": "claude", "Model": "claude-opus-5", "APIKey": "k_dbl",
+		"AuthID": "claude:apikey:test", "ExecutorType": "ClaudeExecutor",
+		"Detail": map[string]any{
+			"InputTokens": 30000, "OutputTokens": 90, "TotalTokens": 30090,
+		},
+	})
+	if _, errUsage := handleUsage(usagePayload); errUsage != nil {
+		t.Fatalf("handleUsage: %v", errUsage)
 	}
 
 	completePayload, _ := json.Marshal(map[string]any{
@@ -197,14 +235,24 @@ func TestRecoveredChargeSkipsRowsHostAlreadyCharged(t *testing.T) {
 		t.Fatalf("handleComplete: %v", errComplete)
 	}
 
-	var estRows int64
+	// GIỜ VẾ NÀY ĐƯỢC CANH BẰNG HẠNG NGUỒN, không bằng "có sinh hàng hay không".
+	//
+	// Bản cũ phải đếm hàng usage_records ref 'estimate:%' và mong nó bằng 0, tức
+	// đường tự đọc phải TỰ BIẾT im lặng — nó làm việc đó bằng một truy vấn hỏi
+	// usage_records cộng một khoá charge_claims, và vẫn hở (9/241 request mang cả
+	// hai hàng sau bản khoá).
+	//
+	// Giờ đường tự đọc cứ nộp số, còn cửa phân xử: hàng settlement phải mang hạng
+	// HOST (3), không phải hạng body/estimated. Đó là vế chống thu hai lần, và nó
+	// không phụ thuộc hook nào về trước.
+	var rank int
 	if errRow := db.SQL().QueryRow(
-		`SELECT COUNT(1) FROM usage_records WHERE ref_id = ?`, "estimate:"+reqID).
-		Scan(&estRows); errRow != nil {
-		t.Fatalf("đếm hàng ước lượng: %v", errRow)
+		`SELECT source_rank FROM request_settlements WHERE request_id = ?`, reqID).
+		Scan(&rank); errRow != nil {
+		t.Fatalf("đọc hạng nguồn đã chốt: %v", errRow)
 	}
-	if estRows != 0 {
-		t.Errorf("sinh %d hàng thu theo số tự đọc trong khi host ĐÃ thu — đây đúng là"+
-			" 270 request bị thu hai lần trên hệ thật", estRows)
+	if rank != int(billing.SourceHost) {
+		t.Errorf("hạng nguồn đã chốt = %d, muốn %d (host) — số tự đọc đè lên số đo của host",
+			rank, int(billing.SourceHost))
 	}
 }

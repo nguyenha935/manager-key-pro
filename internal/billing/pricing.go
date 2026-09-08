@@ -64,26 +64,35 @@ func ComputeCost(rec UsageRecord, price Price) int64 {
 // validation lives in the repo, and the charging path must never invent a
 // discount from a bad value.
 func ComputeCostScaled(rec UsageRecord, price Price, multiplier float64) int64 {
+	return ComputeCostOfShape(rec.Shape(), price, multiplier)
+}
+
+// ComputeCostOfShape là PHÉP TÍNH TIỀN DUY NHẤT, và nó không còn một nhánh if nào
+// về cache.
+//
+// Đó là toàn bộ mục đích của cổng phân loại: Shape đảm bảo năm khoản KHÔNG CHỒNG
+// NHAU, nên tiền là một phép nhân thẳng. Bản trước phải hỏi "cache nằm trong input
+// chưa?" ngay tại đây — và vì câu hỏi đó được hỏi lại ở bốn tầng khác nhau, bốn
+// tầng đã trả lời lệch nhau.
+//
+// KHÔNG CÓ GIÁ THÌ BỎ QUA KHOẢN ĐÓ, không rơi về giá input. Đo trên bảng giá thật:
+// pricing_base có cache_read cho deepseek-v4-pro (0,165) và glm-5.3 (0,26) nhưng
+// cache_creation NULL, nên khoản ghi cache của hai model đó không được tính. Rơi về
+// giá input sẽ thu 1,65 và 1,45 cho một khoản nhà cung cấp chưa niêm yết giá — tự
+// bịa ra tiền.
+//
+// Unclassified KHÔNG BAO GIỜ vào phép nhân. Nó là phần token có thật mà không quy
+// được về khoản nào; gán cho nó bất kỳ giá nào cũng là đoán, và đoán ở đây là trừ
+// tiền thật của khách.
+func ComputeCostOfShape(shape Shape, price Price, multiplier float64) int64 {
 	if multiplier <= 0 {
 		multiplier = 1
 	}
-	input := float64(rec.Detail.InputTokens)
-	output := float64(rec.Detail.OutputTokens)
-	reasoning := float64(rec.Detail.ReasoningTokens)
-	cacheRead := float64(rec.Detail.CacheReadTokens)
-	cacheWrite := float64(rec.Detail.CacheCreationTokens)
-
-	micro := output*price.OutputPerMtok + reasoning*price.ReasoningPerMtok
-	if rec.Semantics == string(SemanticsCacheSeparate) {
-		// input là phần TƯƠI, cache nằm ngoài: ba khoản cộng lại.
-		micro += input*price.InputPerMtok +
-			cacheRead*price.CacheReadPerMtok +
-			cacheWrite*price.CacheWritePerMtok
-	} else {
-		// input ĐÃ GỒM cache: cộng thêm giá cache là thu tiền hai lần cho cùng
-		// một lượng token.
-		micro += input * price.InputPerMtok
-	}
+	micro := float64(shape.UncachedInput)*price.InputPerMtok +
+		float64(shape.CacheRead)*price.CacheReadPerMtok +
+		float64(shape.CacheWrite)*price.CacheWritePerMtok +
+		float64(shape.Output)*price.OutputPerMtok +
+		float64(shape.Reasoning)*price.ReasoningPerMtok
 	return int64(micro * multiplier / 1_000_000)
 }
 

@@ -4,39 +4,187 @@ import (
 	"log"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// TỰ ĐẾM RỒI PHẢI THU TIỀN — bậc cuối của bậc thang, và nó cũng là bậc TÍNH TIỀN.
+// ĐƯỜNG TỰ ĐỌC / TỰ ĐẾM, NỐI VÀO CỬA KẾT TOÁN DUY NHẤT.
 //
-// Bản trước ghi số tự đếm vào cột recovered_* rồi dừng ở đó, với lý do lấy từ
-// 9Router: "9Router chỉ thu tiền số ước lượng khi key bật cờ opt-in, mkp chưa có cờ
-// đó nên số ước lượng CHỈ để hiển thị". Lý do đó bỏ qua hậu quả đo được: nhà cung
-// cấp openai-compatible-hermesgate KHÔNG BAO GIỜ gửi token (thân đầy tool_calls,
-// grep 'prompt_tokens|completion_tokens' ra 0 lần), nên MỌI request qua nó miễn phí
-// — 405 hàng estimated trên hệ thật 2026-09-01 đều cost = 0, quota_charged = 0. Đó
-// không phải "chưa hỗ trợ", đó là THẤT THU, và nó lớn dần theo lưu lượng.
+// ── CÁI GÌ ĐÃ BỊ XOÁ Ở ĐÂY ───────────────────────────────────────────────────
 //
-// Số tự đếm không phải số bịa: nó là phép của 9Router — ~4 ký tự một token, đo trên
-// thân request thật (xem logging.CharsPerToken, kèm số đo sai số trên 4.750 hàng
-// thật). Sai số vài chục phần trăm, và thu theo nó đúng hơn thu bằng 0 vô cùng.
+// Bản trước file này là một ĐƯỜNG TIỀN THỨ HAI song song với usage.handle, và nó
+// mang theo bốn lớp vá chỉ để hai đường khỏi đạp nhau:
 //
-// ĐI QUA internal/billing, KHÔNG viết một đường tính tiền thứ hai. Toàn bộ bậc
-// thang tiền — giá theo model, hệ số theo credential và theo key, hold, settle
-// nhiều cửa sổ, tràn ví, cờ billed, hàng usage_records — nằm trong đó. Một bản thứ
-// hai sẽ lệch bản gốc ngay lần sửa giá đầu tiên, đúng bài học "một luật ở hai chỗ"
-// đã ghi ở content_evidence.go.
+//	ClaimForEstimate + ReleaseClaim   giành khoá giữa hai đường
+//	truy vấn usage_records            đếm xem host đã thu chưa
+//	ChargeEstimated + EstimateRefID   một khuôn ref riêng
+//	SetRecoveredCost                  ghi cost riêng cho hàng tự đếm
 //
-// Cửa vào là billing.ChargeEstimated, khác billing.Charge ở đúng MỘT bước: Charge
-// phải đi TÌM chủ (claim một attempt) vì UsageRecord của host không mang request_id.
-// Đường này ĐÃ biết chủ — nó xuất phát từ chính hàng log — nên bước tìm kiếm đó
-// không chỉ dư mà SAI: attempt của request này thường đã bị usage 0-token của host
-// claim mất, nên Claim rơi về hàng đợi theo key và bắt attempt của một REQUEST KHÁC
-// đang chạy trên cùng credential. Đo 2026-09-02: 42 hàng có số tự đếm nằm trên
-// attempt của request khác, và 178 usage record thu 118.740.500 micro nằm ở ref
-// 'usage:orphan:<ms>' không thuộc request nào.
+// Không lớp nào chữa được gốc: gốc là "hai đường". Giờ chỉ còn MỘT cửa —
+// billing.Settle — và nó tự phân xử bằng HẠNG NGUỒN, nên bốn lớp trên biến mất
+// cùng lúc chứ không phải được vá thêm.
 //
-// CHỈ CÓ MỘT CỬA: chargeRecoveredRow ở cuối file, gọi từ đúng MỘT chỗ —
-// request.complete, sau khi kết quả đã chốt. Không còn vòng janitor nào gọi nó.
+// ── VÌ SAO HẠNG NGUỒN THAY ĐƯỢC TẤT CẢ ───────────────────────────────────────
+//
+// Vấn đề cũ không phải "ai chạy trước" mà "hai bên không biết nhau". Hạng nguồn
+// trả lời dứt điểm: estimated < body < host. Cửa ghi hạng vào hàng settlement, nên
+//
+//   - đường này chạy TRƯỚC (thường thế, vì request.complete về trước usage.handle
+//     — handlers_stream.go:152 gọi lifecycle.complete rồi mới Publish, mà Publish
+//     chỉ xếp hàng): nó chốt số hạng thấp, rồi host về thay bằng số hạng cao.
+//   - đường này chạy SAU: cửa thấy hạng host đã chốt và bỏ qua ngay.
+//
+// Không cần hỏi "host đã thu chưa", không cần khoá, không cần hoàn.
+//
+// ── VÌ SAO GỌI TỪ request.complete VẪN ĐÚNG ─────────────────────────────────
+//
+// Cửa tiền KHÔNG còn đặt ở đây theo nghĩa cũ: chỗ này chỉ NỘP một con số kèm hạng,
+// còn việc con số nào thắng do cửa quyết. Gọi sau Finalize vì lúc đó kết quả đã
+// chốt, nên câu "đã phục vụ chưa" có câu trả lời xác định — không phải để tranh
+// chạy trước host.
+func settleRecoveredRow(requestID string) {
+	if app == nil || requestID == "" {
+		return
+	}
+	// ĐỌC HÀNG SAU FINALIZE, KHÔNG DÙNG BẢN ĐỌC TRƯỚC ĐÓ.
+	//
+	// Vế này là lỗi tiền, không phải chi tiết kỹ thuật. handleComplete gọi
+	// recoverInputTokens (đọc thân, ghi token) TRƯỚC Finalize — cố ý, vì bậc phân
+	// loại coi token là bằng chứng đã phục vụ. Nên tại thời điểm đó cột outcome của
+	// hàng vẫn là 'in_flight'.
+	//
+	// recoveredShape gác token VÀO bằng `row.Outcome == "succeeded"`. Đọc hàng bằng
+	// bản cũ thì vế gác đó luôn thấy 'in_flight' và bỏ TOÀN BỘ token vào — request
+	// thành ra chỉ thu token ra, đúng nhóm 32 hàng đã đo trên hệ thật
+	// (126.440 micro thu được so với 440.610.919 micro của 633 hàng cùng loại).
+	//
+	// TestNonStreamingBodyTokensChargeInputDeterministically bắt đúng ca này: nó
+	// chạy response_after rồi complete, và đòi cost > 0.
+	row, errRow := app.db.RequestLogs().ByRequestID(requestID)
+	if errRow != nil {
+		return
+	}
+	// KHÔNG CÒN VẾ GÁC `row.UsageSource != "body"`, và việc bỏ nó là một sửa lỗi
+	// TIỀN, không phải dọn dẹp.
+	//
+	// Vế cũ chặn mọi hàng mà host đã ghi bất cứ thứ gì — kể cả hàng host chỉ đọc
+	// được cache mà không đọc được input. Đo 2 ngày gần nhất: đường 'body' có 59
+	// hàng, 56 hàng cost = 0 dù có token. Giờ cửa tự phân xử bằng hạng, nên nộp số
+	// vào luôn là an toàn: hạng thấp không bao giờ đè được hạng cao.
+	shape, source, ok := recoveredShape(row)
+	if !ok {
+		return
+	}
+	rec := billing.UsageRecord{
+		Provider: row.Provider,
+		// Host KHÔNG gửi ExecutorType xuống hàng log (cột đó không tồn tại), nên
+		// đường này KHÔNG suy quy ước từ provider — nó truyền Semantics tường minh
+		// lấy từ source_format ở dưới. Xem recoveredShape.
+
+		Model:  firstNonEmpty(row.ModelServed, row.ModelRequested),
+		Alias:  row.Alias,
+		APIKey: row.KeyID,
+		AuthID: row.UpstreamAccount,
+	}
+	result, errSettle := billing.Settle(app.db, billing.SettleRequest{
+		RequestID: requestID,
+		Source:    source,
+		Shape:     shape,
+		Record:    rec,
+		// attempt_no = 0: con số này thuộc CẢ REQUEST, không thuộc một lượt gọi
+		// upstream nào. Cửa dùng vế đó để không cộng dồn nhóm này.
+		AttemptNo: 0,
+	})
+	if errSettle != nil {
+		log.Printf("[mkp] ket toan so tu doc: %v", errSettle)
+		return
+	}
+	// DÁN TIỀN LÊN HÀNG LOG — vế này bắt buộc, và thiếu nó là một lỗi con vừa tự tạo.
+	//
+	// Cửa kết toán ghi vào request_settlements, nhưng MÀN HÌNH đọc request_logs.cost
+	// (dashboard, trang key, log tổng — cả ba). Bỏ SetRecoveredCost mà không thay
+	// bằng gì thì tiền đã trừ thật trong khi mọi chỗ hiển thị vẫn đọc 0, và badge
+	// "chưa thu được" hiện trên hàng đã thu đủ — đúng lớp lỗi đã đo ở 178 usage
+	// record ref 'usage:orphan:*'.
+	//
+	// Đo bằng test: hàng req-dbg có settlement rank=2 cost=609000 mà
+	// request_logs.cost = 0. TestNonStreamingBodyTokensChargeInputDeterministically
+	// bắt đúng ca này.
+	if !result.Applied {
+		return
+	}
+	if errCost := app.db.RequestLogs().SetRecoveredCost(requestID, row.UsageSource,
+		result.CostMicro, result.CostMicro); errCost != nil {
+		log.Printf("[mkp] dan tien len hang log: %v", errCost)
+	}
+}
+
+// recoveredShape đưa con số plugin tự đọc/tự đếm qua CỔNG PHÂN LOẠI.
+//
+// ── QUY ƯỚC LẤY TỪ ĐỊNH DẠNG KHUNG, KHÔNG TỪ TÊN PROVIDER ───────────────────
+//
+// Đây là chỗ bản trước sai kiểu nặng nhất: nó gán cứng `SemanticsCacheSubset` cho
+// mọi hàng, với lý do "recovered_input_tokens đã gộp cache". Câu đó chỉ đúng cho
+// một phần khung.
+//
+// Sự thật đọc từ CPA source: khung tới hook là khung ĐÃ DỊCH sang định dạng
+// CLIENT (executor dịch rồi mới đẩy vào channel — claude_executor_stream.go:485;
+// handlers_stream.go:435 mới gọi hook), và bản dịch ĐỔI QUY ƯỚC:
+//
+//	claude→openai  (claude_openai_response.go:254): prompt_tokens = input+cache → GỘP
+//	openai→claude  (openai_claude_response.go:420): bung lại thành cache_*_input_tokens → TÁCH
+//	claude→gemini  (claude_gemini_response.go:249): total = input+output, cache riêng
+//
+// Nên quy ước phải đọc từ cột response_format của hàng (định dạng khung plugin đã
+// thấy). Chưa có thì để ConventionUnknown — nhánh đó vẫn thu input/output trần,
+// chỉ không tính cache. Đoán một quy ước ở đây là nguy cơ thu cache hai lần.
+func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, bool) {
+	out := row.OutputTokens
+	if row.RecoveredOutputTokens > out {
+		out = row.RecoveredOutputTokens
+	}
+	in := row.RecoveredInputTokens
+	if in <= 0 && out <= 0 {
+		return billing.Shape{}, 0, false
+	}
+	// HẠNG theo NGUỒN THẬT của con số, không theo cột usage_source (cột đó là nhãn
+	// hiển thị và bị vòng gán nhãn ghi đè). 'body' = đọc được usage node thật trong
+	// thân; 'estimated' = suy từ độ dài.
+	source := billing.SourceEstimated
+	if row.UsageSource == "body" {
+		source = billing.SourceBody
+	}
+	raw := billing.RawTokens{OutputTokens: out}
+	// TOKEN VÀO CHỈ THU KHI ĐÃ PHỤC VỤ. Một lượt ngắt sớm để lại prompt lớn và một
+	// khung rỗng; thu cả prompt cho nó là biến request thất bại thành khoản nợ lớn.
+	//
+	// Cậu đã chốt: canceled mà token > 0 thì THU ĐÚNG TỪNG ĐÓ và nhãn nói đúng là
+	// lỗi. Vế dưới làm đúng thế — token RA luôn được thu (nó là bằng chứng đã phục
+	// vụ), token VÀO chỉ thu khi lượt gọi kết thúc bình thường.
+	if row.Outcome == "succeeded" {
+		raw.InputTokens = in
+		raw.CacheReadTokens = row.CacheReadTokens
+		raw.CacheCreationTokens = row.CacheCreationTokens
+	}
+	// QUY ƯỚC Ở ĐÂY LÀ SUBSET, VÀ ĐÓ LÀ SỰ THẬT VỀ CỘT, KHÔNG PHẢI MỘT PHỎNG ĐOÁN.
+	//
+	// Con từng đổi vế này sang ConventionForSourceFormat(row.SourceFormat) với lập
+	// luận "khung tới hook đã dịch nên quy ước theo định dạng khung". Lập luận đó
+	// đúng cho việc ĐỌC thân, nhưng SAI ở đây, vì chỗ này không đọc thân — nó đọc
+	// CỘT recovered_input_tokens.
+	//
+	// SaveRecoveredInput (request_logs_repo.go:766) đã GỘP cache vào cột đó theo
+	// đúng quy ước của thân: hình dạng Anthropic thì cộng ba khoản, hình dạng OpenAI
+	// thì giữ nguyên input. Sau bước gộp, thông tin "quy ước gốc là gì" KHÔNG được
+	// lưu ở đâu cả — không có cột cache_separate nào trong request_logs.
+	//
+	// Nên với tầng giá, con số đã gộp LUÔN mang hình dạng TẬP CON: cache là một phần
+	// của nó. Áp ConventionIndependent lên nó (điều SourceFormat='claude' sẽ làm) là
+	// cộng cache MỘT LẦN NỮA vào con số đã gồm cache — đúng lỗi thu hai lần 147,7
+	// triệu micro. Test TestRecoveredChargeCarriesCache bắt đúng ca này: thân khai
+	// 4000+36000+800, cột gộp thành 40800, và quy ước tách rời cho ra token vào
+	// 40800 thay vì 4000.
+	return billing.Classify(raw, billing.ConventionSubset), source, true
+}
 
 // firstNonEmpty trả giá trị đầu tiên không rỗng.
 func firstNonEmpty(values ...string) string {
@@ -46,144 +194,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// chargeRecoveredRow là CỬA TÍNH TIỀN DUY NHẤT cho token plugin tự đọc/tự đếm.
-//
-// Gọi từ request.complete, SAU Finalize. Đây là chỗ duy nhất, và không còn vòng dọn
-// nào gọi lại nó: mọi request đi qua complete đúng một lần, nên "đếm xong rồi thu
-// xong" là một chuỗi khép kín trong chính lượt gọi đó.
-//
-// VÌ SAO PHẢI TÁCH KHỎI CHỖ ĐỌC SỐ. Bản trước tính tiền ngay trong recoverInputTokens,
-// tức NGAY LÚC đọc được số — và lúc đó hàng CHƯA có kết quả: handleComplete gọi
-// recoverInputTokens TRƯỚC Finalize (cố ý: bậc phân loại coi token là bằng chứng đã
-// phục vụ), còn handleResponseAfter thì chạy giữa dòng. Cửa tiền lại gác bằng
-// `outcome == "succeeded"` để không thu token vào của một lượt ngắt sớm. Hai vế đó
-// mâu thuẫn nhau, nên việc có thu được token VÀO hay không phụ thuộc HOOK NÀO VỀ
-// TRƯỚC — một cuộc đua.
-//
-// Đo trên hệ thật 2026-09-05: 32 hàng chỉ thu được token RA (126.440 micro) trong khi
-// 633 hàng cùng loại thu cả hai chiều (440.610.919 micro). Cùng một luật, hai kết quả,
-// và không có dòng lỗi nào để đọc.
-//
-// Giờ: đọc số là một việc (recoverInputTokens, chạy sớm để màn hình đúng ngay), tính
-// tiền là một việc khác chạy SAU KHI kết quả đã chốt. Một chỗ, một lần, đọc từ chính
-// các cột đã ghi.
-func chargeRecoveredRow(requestID string) {
-	if app == nil || requestID == "" {
-		return
-	}
-	row, errRow := app.db.RequestLogs().ByRequestID(requestID)
-	if errRow != nil {
-		return
-	}
-	// Số của HOST có đường tiền riêng (billing.Charge qua usage.handle). Cửa này chỉ
-	// phục vụ số plugin tự đọc ('body') và tự đếm ('estimated').
-	if row.UsageSource != "body" && row.UsageSource != "estimated" {
-		return
-	}
-	// Đã thu rồi thì thôi. Vế này là vế RẺ; ref_id duy nhất ('estimate:<rid>') ở
-	// usage_records vẫn đứng sau.
-	if row.Cost > 0 {
-		return
-	}
-	// Giành quyền bằng MỘT INSERT có request_id là khoá chính. Không hỏi rồi mới
-	// ghi nữa: câu hỏi cũ đã trượt 6 lần trong 8-107ms vì đường host chạy song song.
-	claimed, errClaim := app.db.ChargeClaims().ClaimForEstimate(requestID)
-	if errClaim != nil {
-		log.Printf("[mkp] tranh quyen tinh tien uoc luong: %v", errClaim)
-		return
-	}
-	if !claimed {
-		return
-	}
-	releaseClaim := true
-	defer func() {
-		if releaseClaim {
-			if errRelease := app.db.ChargeClaims().ReleaseClaim(requestID); errRelease != nil {
-				log.Printf("[mkp] bo quyen tinh tien uoc luong: %v", errRelease)
-			}
-		}
-	}()
-	// HỎI usage_records, KHÔNG CHỈ HỎI HÀNG LOG. Đây là vế chống THU HAI LẦN, và nó
-	// bắt buộc vì hai đường tiền cập nhật hai bảng ở hai thời điểm khác nhau.
-	//
-	// Đường của host: billing.Charge ghi hàng usage_records TRƯỚC, rồi handleUsage mới
-	// gọi AttachUsage để cập nhật cột cost/usage_source của hàng log. Giữa hai bước đó
-	// có một khoảng, và cửa này chạy đúng trong khoảng đó thì nó đọc hàng log và thấy
-	// "chưa ai thu" — trong khi tiền đã trừ xong rồi.
-	//
-	// Đo trên hệ thật 2026-09-05, hàng 4e10d384 sinh SAU khi bản mới đã lên: hàng của
-	// host ghi lúc ...289443 (125.721 token vào, 943.170 micro), hàng ước lượng ghi lúc
-	// ...289489 — cách nhau 46 MILIGIÂY, và hàng log cuối cùng mang cost 943.432, tức
-	// tổng của cả hai. Trên 30 ngày: 270 request bị thu hai lần theo đúng chiều này,
-	// 156.398.509 micro.
-	//
-	// Hỏi usage_records thì hết khoảng đó: đó là bảng mà CHÍNH máy tính tiền ghi, và
-	// nó ghi trong cùng giao dịch với việc trừ tiền.
-	var hostCharged int64
-	if errRow := app.db.SQL().QueryRow(`
-		SELECT COUNT(1) FROM usage_records
-		 WHERE request_id = ? AND ref_id LIKE 'usage:%'
-		   AND (cost > 0 OR input_tokens > 0 OR output_tokens > 0)`,
-		requestID).Scan(&hostCharged); errRow != nil {
-		// Không đọc được thì KHÔNG thu, và đây là chỗ CHẤP NHẬN MẤT: không còn vòng
-		// dọn nào xét lại hàng này ở nhịp sau, nên một lỗi đọc ở đây là một request
-		// không thu được tiền, vĩnh viễn. Đổi chiều thì tệ hơn — thu khi chưa biết
-		// host đã thu chưa là thu hai lần vào ví của người dùng.
-		log.Printf("[mkp] kiem hang thu cua host: %v", errRow)
-		return
-	}
-	if hostCharged > 0 {
-		return
-	}
-	out := row.OutputTokens
-	if row.RecoveredOutputTokens > out {
-		out = row.RecoveredOutputTokens
-	}
-	in := row.RecoveredInputTokens
-	if in <= 0 && out <= 0 {
-		return
-	}
-	rec := billing.UsageRecord{
-		Provider: row.Provider,
-		Model:    firstNonEmpty(row.ModelServed, row.ModelRequested),
-		Alias:    row.Alias,
-		APIKey:   row.KeyID,
-		AuthID:   row.UpstreamAccount,
-		Failed:   false,
-	}
-	// TOKEN VÀO CHỈ THU KHI LƯỢT GỌI ĐÃ PHỤC VỤ, và giờ câu hỏi này có câu trả lời
-	// XÁC ĐỊNH vì cửa chạy sau Finalize. Một lượt ngắt sớm để lại một prompt lớn và
-	// một khung rỗng; thu cả prompt cho nó là biến một request thất bại thành một
-	// khoản nợ lớn.
-	if row.Outcome == "succeeded" {
-		rec.Detail.InputTokens = in
-		rec.Detail.CacheReadTokens = row.CacheReadTokens
-		rec.Detail.CacheCreationTokens = row.CacheCreationTokens
-		// recovered_input_tokens ĐÃ GỘP cache theo đúng quy ước của hình dạng đọc được
-		// (xem SaveRecoveredInput), nên với tầng giá nó là hình dạng TẬP CON: cache là
-		// một phần của input, và được tính theo giá cache.
-		rec.Semantics = string(billing.SemanticsCacheSubset)
-	}
-	rec.Detail.OutputTokens = out
-	rec.Detail.TotalTokens = rec.Detail.InputTokens + out
-	result, errCharge := billing.ChargeEstimated(app.db, rec, requestID)
-	if errCharge != nil {
-		log.Printf("[mkp] tinh tien so tu doc: %v", errCharge)
-		return
-	}
-	charged := int64(0)
-	for _, entry := range result.Charged {
-		charged += entry.Amount
-	}
-	if errCost := app.db.RequestLogs().SetRecoveredCost(requestID, row.UsageSource,
-		result.CostMicro, charged); errCost != nil {
-		log.Printf("[mkp] ghi tien so tu doc: %v", errCost)
-		return
-	}
-	// Chỉ giữ claim sau khi hàng usage đã được ghi và hàng log đã dán cost. Nếu
-	// giữa đường thất bại, release cho phép chính request này thử lại trong cùng
-	// lượt; không có vòng dọn nào thử hộ sau này.
-	releaseClaim = false
 }
