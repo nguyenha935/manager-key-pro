@@ -330,9 +330,28 @@ type sseFrame struct {
 	Response *struct {
 		Usage         *usageNode   `json:"usage"`
 		UsageMetadata *geminiUsage `json:"usageMetadata"`
+		// cpaUsageMetadata: xem chú thích ở CPAUsageMetadata dưới.
+		CPAUsageMetadata *geminiUsage `json:"cpaUsageMetadata"`
 	} `json:"response"`
 	// usageMetadata: Gemini trực tiếp, không bọc.
 	UsageMetadata *geminiUsage `json:"usageMetadata"`
+	// cpaUsageMetadata — CHÍNH CPA ĐỔI TÊN TRƯỜNG NÀY, và thiếu nó là bỏ mất usage.
+	//
+	// FilterSSEUsageMetadata (usage_helpers.go:1135) chạy trên đường aistudio,
+	// gemini và antigravity. Với mọi khung KHÔNG-terminal (chưa có finishReason) nó
+	// đổi tên `usageMetadata` → `cpaUsageMetadata` rồi mới gửi xuôi dòng
+	// (StripUsageMetadataFromJSON dòng 1199: SetRawBytes "cpaUsageMetadata" +
+	// DeleteBytes "usageMetadata"). Lý do của host là để client không cộng dồn usage
+	// giữa dòng.
+	//
+	// Hệ quả cho plugin: khung đi qua response.intercept_stream_chunk mang tên ĐÃ
+	// ĐỔI, nên parser chỉ tìm `usageMetadata` đọc ra rỗng ở mọi khung trừ khung
+	// cuối. Với một stream bị ngắt trước khung terminal thì KHÔNG khung nào còn tên
+	// gốc — mất toàn bộ số liệu, và hàng rơi xuống bậc tự đếm.
+	//
+	// Hai tên trỏ về CÙNG một hình dạng geminiUsage, nên đọc cả hai là đủ; nodesOf
+	// gộp MAX theo từng trường nên khung terminal và khung giữa dòng không đánh nhau.
+	CPAUsageMetadata *geminiUsage `json:"cpaUsageMetadata"`
 	// Ollama NDJSON: khung cuối tự nhận bằng "done": true, không có node usage.
 	Done            *bool  `json:"done"`
 	PromptEvalCount *int64 `json:"prompt_eval_count"`
@@ -360,19 +379,24 @@ func (f sseFrame) nodesOf() []usageNode {
 	for i := range f.Choices {
 		add(f.Choices[i].Usage)
 	}
-	if f.Response != nil {
-		add(f.Response.Usage)
-		if f.Response.UsageMetadata != nil {
-			if node, ok := f.Response.UsageMetadata.toNode(); ok {
-				out = append(out, node)
-			}
+	// addGemini nhận CẢ HAI tên: usageMetadata (khung terminal) và cpaUsageMetadata
+	// (khung giữa dòng, do FilterSSEUsageMetadata của CPA đổi tên). Một hàm cho cả
+	// hai vì chúng là cùng một hình dạng — xem chú thích ở sseFrame.CPAUsageMetadata.
+	addGemini := func(g *geminiUsage) {
+		if g == nil {
+			return
 		}
-	}
-	if f.UsageMetadata != nil {
-		if node, ok := f.UsageMetadata.toNode(); ok {
+		if node, ok := g.toNode(); ok {
 			out = append(out, node)
 		}
 	}
+	if f.Response != nil {
+		add(f.Response.Usage)
+		addGemini(f.Response.UsageMetadata)
+		addGemini(f.Response.CPAUsageMetadata)
+	}
+	addGemini(f.UsageMetadata)
+	addGemini(f.CPAUsageMetadata)
 	if node, ok := (ollamaUsage{Done: f.Done, PromptEvalCount: f.PromptEvalCount,
 		EvalCount: f.EvalCount}).toNode(); ok {
 		out = append(out, node)

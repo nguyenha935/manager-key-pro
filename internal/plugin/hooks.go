@@ -395,6 +395,13 @@ func handleStreamChunk(payload []byte) ([]byte, error) {
 		RequestID  string `json:"RequestID"`
 		ChunkIndex int    `json:"ChunkIndex"`
 		Body       []byte `json:"Body"`
+		// SourceFormat là ĐỊNH DẠNG KHUNG này, và bản trước bỏ trắng nó.
+		//
+		// Host luôn gửi (handlers_stream.go:441 đặt SourceFormat: responseProtocol trên
+		// MỌI khung), và nó là thứ duy nhất nói được quy ước cache của khung — vì khung
+		// tới đây đã được translator dịch sang định dạng CLIENT, không còn là hình dạng
+		// upstream. Xem ConventionForSourceFormat.
+		SourceFormat string `json:"SourceFormat"`
 	}
 	if errUnmarshal := json.Unmarshal(payload, &req); errUnmarshal != nil {
 		return okEnvelopeJSON(`{}`)
@@ -419,7 +426,76 @@ func handleStreamChunk(payload []byte) ([]byte, error) {
 		logging.ServedContentChars(frame)); errAppend != nil {
 		log.Printf("[mkp] append response body: %v", errAppend)
 	}
+	// ĐỌC USAGE NGAY TRÊN KHUNG ĐANG CHẢY, KHÔNG ĐỢI ĐỌC LẠI TỪ DB.
+	//
+	// Đây là vế trả lời câu "tắt full log thì tính token đường nào".
+	//
+	// Bản trước chỉ LƯU thân rồi để một lượt sau đọc lại cột response_body mà tính.
+	// Đường đó phụ thuộc vào việc thân có được lưu hay không, và thân bị chặn ở ba
+	// chỗ: logging.go:171 bỏ hẳn body khi mode != full, CappedBody cắt ở 32KiB, và
+	// Purge bôi trống nội dung sau 24h. Nên với log_mode != full thì KHÔNG có gì để
+	// đọc lại — đo được 239 hàng mode 'standard' có 0 hàng lưu được body và 0 hàng
+	// cứu được token.
+	//
+	// Khung ở đây là khung NGUYÊN, trong RAM, trước mọi vế cắt và lưu. Đếm tại đây là
+	// việc độc lập hoàn toàn với chính sách log — đúng như Cậu chốt: phần log ghi hay
+	// không ghi không liên quan đến việc tính tiền.
+	observeStreamUsage(req.RequestID, req.SourceFormat, frame)
 	return okEnvelopeJSON(`{}`)
+}
+
+// observeStreamUsage đọc usage từ MỘT khung SSE và gộp vào cột của hàng.
+//
+// TÁI DÙNG BỘ PARSER CÓ SẴN (logging.RecoverInputTokens), không viết parser thứ hai:
+// nó đã đọc sáu hình dạng (Anthropic, OpenAI-Chat, Responses, DeepSeek, Gemini/
+// Antigravity, Ollama) và đã gộp MAX theo từng trường như mergeUsage của 9Router —
+// cần thiết vì Anthropic tách usage qua nhiều khung (message_start mang input+cache
+// thật với output là số giả 1; message_delta mang output tích luỹ thật mà không nhắc
+// lại input).
+//
+// KHÔNG tính tiền ở đây. Hook này chạy giữa dòng, hàng chưa chốt kết quả, và cửa
+// kết toán cần câu trả lời xác định cho "đã phục vụ chưa". Chỗ này chỉ GHI SỐ; tiền
+// do settleRecoveredRow nộp qua billing.Settle sau Finalize.
+func observeStreamUsage(requestID, sourceFormat, frame string) {
+	found := logging.RecoverInputTokens(frame)
+	if !found.Found {
+		return
+	}
+	// Token RA: ghi khi khung khai rõ một giá trị.
+	if !found.AmbiguousOutput && found.OutputTokens > 0 {
+		if _, errOut := app.db.RequestLogs().SaveRecoveredOutput(requestID,
+			found.OutputTokens); errOut != nil {
+			log.Printf("[mkp] cuu token ra tu khung: %v", errOut)
+		}
+	}
+	total := found.Total()
+	if total <= 0 {
+		return
+	}
+	// KIỂM CHÉO TRƯỚC KHI GHI, cùng một phép với mọi đường cứu khác: con số thân khai
+	// phải tương xứng độ dài request. Nhóm khai giả đặt đúng khung usage của nó vào
+	// thân (đo 107 hàng hermesgate khai "prompt_tokens":20 cho 500.312 byte), nên
+	// không kiểm ở đây là ghi lại y nguyên con số giả.
+	row, errRow := app.db.RequestLogs().ByRequestID(requestID)
+	if errRow != nil {
+		return
+	}
+	if !store.InputTokensPlausible(row.RequestBytes, total) {
+		return
+	}
+	// CacheSeparate đọc từ TÊN TRƯỜNG của khung (usageNode.cacheSeparate), không từ
+	// phép so số — xem chú thích ở đó. SaveRecoveredInput dùng cờ này để gộp cache
+	// theo đúng quy ước của khung.
+	if _, errSave := app.db.RequestLogs().SaveRecoveredInput(store.RecoveredInput{
+		RequestID:           requestID,
+		InputTokens:         found.InputTokens,
+		CacheReadTokens:     found.CacheReadTokens,
+		CacheCreationTokens: found.CacheCreationTokens,
+		CacheSeparate:       found.CacheSeparate,
+	}); errSave != nil {
+		log.Printf("[mkp] ghi token vao tu khung: %v", errSave)
+	}
+	_ = sourceFormat
 }
 
 // handleInterceptAfter records one upstream attempt.
@@ -605,6 +681,33 @@ func handleUsage(payload []byte) ([]byte, error) {
 		return okEnvelopeJSON(`{}`)
 	}
 
+	// KẾT TOÁN QUA CỬA DUY NHẤT, hạng 'host' — hạng cao nhất.
+	//
+	// Đây là chỗ thay cho ReverseEstimatedCharge. Cửa tự biết phải làm gì với con số
+	// mà đường tự đọc/tự đếm đã chốt trước đó: nó THAY con số ấy và chỉ dịch chuyển
+	// phần CHÊNH, trong khi bản cũ phải thu đủ rồi gọi một vế hoàn riêng.
+	//
+	// Vì sao vế hoàn cũ không thể đúng: trên đường stream host gọi request.complete
+	// TRƯỚC rồi mới publish usage (handlers_stream.go:152 — cùng một defer, complete
+	// đứng trước Publish, và Publish chỉ xếp hàng). Nên đường ước lượng gần như luôn
+	// thu trước, và mỗi request phải đi qua một lần thu + một lần hoàn. Đo được
+	// 1.073 request mang cả hai hàng usage, tổng 835.998.984 micro.
+	if result.RequestID != "" {
+		if _, errSettle := billing.Settle(app.db, billing.SettleRequest{
+			RequestID: result.RequestID,
+			Source:    billing.SourceHost,
+			Shape:     rec.Shape(),
+			Record:    rec,
+			AttemptNo: result.AttemptNo,
+			// billing.Charge NGAY TRÊN đã trừ tiền cho con số này (settle hold, tràn
+			// gói, tràn ví, ghi usage_records). Cờ này nói cửa CHỈ phân xử, đừng trừ
+			// lần nữa — thiếu nó thì mỗi request qua đường host bị trừ đúng hai lần.
+			MoneyAlreadyMoved: true,
+		}); errSettle != nil {
+			log.Printf("[mkp] ket toan so host: %v", errSettle)
+		}
+	}
+
 	// HOÀN PHẦN ƯỚC LƯỢNG KHI SỐ THẬT VỀ SAU — SAU Charge, TRƯỚC AttachUsage.
 	//
 	// Vị trí này là bắt buộc, không phải chỗ tiện tay:
@@ -624,16 +727,18 @@ func handleUsage(payload []byte) ([]byte, error) {
 	// Vế này cũng là chỗ THAY SỐ SUY RA BẰNG SỐ ĐO: hàng a7bcacb2 plugin đếm
 	// 232.957 vào / 111 ra trong khi host đo 255.652 / 967 — lệch 8,7 lần chiều ra.
 	//
-	// CHỈ hoàn khi host mang TOKEN THẬT. Một usage record 0-token không phải số đo
-	// (host về nhưng không đọc được số), và chính những request đó là lý do đường ước
-	// lượng tồn tại — hoàn theo nó là xoá đúng khoản thu duy nhất đúng.
-	if result.RequestID != "" && (rec.Detail.InputTokens > 0 || rec.Detail.OutputTokens > 0) {
-		if errReverse := billing.ReverseEstimatedCharge(app.db, result.RequestID); errReverse != nil {
-			// Không chặn đường tiền của host: hoàn thất bại thì phần ước lượng vẫn
-			// nằm đó, còn số đo vẫn phải được ghi. Đó là hướng đúng của sai số.
-			log.Printf("[mkp] hoan tien uoc luong: %v", errReverse)
-		}
-	}
+	// KHÔNG CÒN VẾ HOÀN Ở ĐÂY, và đó là điều cửa kết toán ra đời để làm.
+	//
+	// Bản trước gọi ReverseEstimatedCharge tại đúng chỗ này, kẹp giữa Charge và
+	// AttachUsage, vì thứ tự đó là thứ tự DUY NHẤT chạy đúng: trước Charge thì hàng
+	// của host chưa tồn tại nên không có gì để đối chiếu, sau AttachUsage thì câu
+	// UPDATE cộng dồn đã khoá vĩnh viễn tổng hai lần thu vào cột cost.
+	//
+	// Một vế phải nằm đúng một chỗ giữa hai lời gọi khác mới chạy đúng là dấu hiệu
+	// của kiến trúc sai, không phải của một vế khó. Giờ billing.Settle phân xử bằng
+	// HẠNG NGUỒN nên không còn thứ tự nào cần bảo vệ: hạng thấp về sau bị bỏ qua,
+	// hạng cao về sau thay số và chỉ dịch chuyển phần chênh. Không có lúc nào ví bị
+	// trừ hai lần rồi chờ một vế hoàn chạy đúng để về lại.
 
 	// Fold the numbers onto the primary row. A record that claimed no attempt has
 	// no request id: its data lives on as an orphan attempt row, and there is no
@@ -931,7 +1036,7 @@ func handleComplete(payload []byte) ([]byte, error) {
 	// TÍNH TIỀN Ở ĐÂY, SAU KHI KẾT QUẢ ĐÃ CHỐT. Một chỗ, một lần, và câu hỏi "đã
 	// phục vụ chưa" có câu trả lời xác định. Cửa tự bỏ qua hàng mang số của host
 	// (chúng có đường tiền riêng qua usage.handle) và hàng đã thu.
-	chargeRecoveredRow(req.RequestID)
+	settleRecoveredRow(req.RequestID)
 	// ĐÁNH DẤU LƯỢT CUỐI Ở ĐÂY, không chỉ khi usage về.
 	//
 	// Trước bản này MarkFinal chỉ được gọi từ handleUsage, nên mọi request mà đường
@@ -1043,7 +1148,7 @@ func recoverInputTokens(requestID string) {
 	// handleResponseAfter — để màn hình có số ngay. Nhưng cửa tiền phải hỏi "lượt gọi
 	// này đã phục vụ chưa", mà câu đó chỉ có câu trả lời sau Finalize. Tính tiền ở đây
 	// là để kết quả phụ thuộc hook nào về trước: đo được 32 hàng chỉ thu token RA
-	// trong khi 633 hàng cùng loại thu cả hai chiều. Xem chargeRecoveredRow.
+	// trong khi 633 hàng cùng loại thu cả hai chiều. Xem settleRecoveredRow.
 	if _, errSave := app.db.RequestLogs().SaveRecoveredInput(in); errSave != nil {
 		log.Printf("[mkp] cuu token vao: %v", errSave)
 	}

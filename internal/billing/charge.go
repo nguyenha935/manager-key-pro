@@ -75,10 +75,48 @@ type UsageRecord struct {
 		CacheCreationTokens int64 `json:"CacheCreationTokens"`
 		TotalTokens         int64 `json:"TotalTokens"`
 	} `json:"Detail"`
-	// Semantics is supplied by CPA when it knows whether cache/reasoning counts
-	// are independent. Empty is deliberately unclassified; billing must not
-	// infer semantics from provider names or relative magnitudes.
+	// ExecutorType là tên kiểu Go của executor CPA đã dùng ("OpenAICompatExecutor",
+	// "ClaudeExecutor"…), host gửi ở pluginapi.UsageRecord.ExecutorType.
+	//
+	// ĐÂY LÀ TRƯỜNG QUYẾT ĐỊNH QUY ƯỚC CACHE, và bản trước bỏ trắng nó.
+	//
+	// Chỗ cũ khai `Semantics string` kèm chú thích "supplied by CPA". Câu đó SAI:
+	// grep `Semantics` và `TokenBreakdown` trong toàn bộ sdk/pluginapi cho 0 kết
+	// quả — CPA chưa bao giờ gửi trường ấy. Nên nhánh cache-tách-rời ở
+	// ComputeCostScaled vĩnh viễn không chạy, và 100% usage của host bị tính theo
+	// một quy ước duy nhất.
+	//
+	// Cái host THẬT SỰ gửi là Provider + ExecutorType — đúng hai tham số hàm
+	// tokenAccountingSemanticsFor của CPA dùng (accounting.go:340). Xem ConventionFor.
+	ExecutorType string `json:"ExecutorType"`
+	// Semantics là đường VÀO cho người gọi ĐÃ BIẾT quy ước (đường tự đọc thân, nơi
+	// quy ước do định dạng khung quyết định). Để trống thì quy ước suy từ
+	// Provider + ExecutorType. KHÔNG BAO GIỜ suy từ tên model.
 	Semantics string `json:"Semantics"`
+}
+
+// Shape đưa bộ số thô của một usage record qua CỔNG PHÂN LOẠI DUY NHẤT.
+//
+// Mọi tầng tính tiền phải gọi hàm này thay vì đọc rec.Detail.* trực tiếp — đó là
+// điều làm quy ước cache chỉ được quyết định ĐÚNG MỘT LẦN cho cả plugin.
+func (r UsageRecord) Shape() Shape {
+	convention := Convention(r.Semantics)
+	switch convention {
+	case ConventionSubset, ConventionIndependent, ConventionSeparateReasoning, ConventionUnknown:
+		// Người gọi đã nói rõ quy ước; tin họ.
+	default:
+		// Chưa nói thì suy từ chính hai đầu vào host gửi.
+		convention = ConventionFor(r.Provider, r.ExecutorType)
+	}
+	return Classify(RawTokens{
+		InputTokens:         r.Detail.InputTokens,
+		OutputTokens:        r.Detail.OutputTokens,
+		ReasoningTokens:     r.Detail.ReasoningTokens,
+		CachedTokens:        r.Detail.CachedTokens,
+		CacheReadTokens:     r.Detail.CacheReadTokens,
+		CacheCreationTokens: r.Detail.CacheCreationTokens,
+		TotalTokens:         r.Detail.TotalTokens,
+	}, convention)
 }
 
 // ChargeResult reports what one usage record cost and where it was booked.
