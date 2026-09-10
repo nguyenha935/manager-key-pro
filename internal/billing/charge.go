@@ -128,6 +128,15 @@ type ChargeResult struct {
 	Billed    bool
 	RequestID string // resolved by claiming an attempt; empty for an orphan
 	AttemptNo int
+	// WalletMicro là số VÍ đã trừ thật cho lượt này, quy về micro-credit. Đây là
+	// con số cửa kết toán ghi vào money_moved_micro và hoàn lại khi bị nguồn hạng
+	// cao thay thế — KHÔNG dùng CostMicro, vì Charge có thể thu được ít hơn (gói
+	// cạn, key tắt tràn ví). Phần trừ từ GÓI không nằm ở đây: nó đo bằng đơn vị
+	// token/request, không hoàn được qua kênh ví (xem Charged, và Bậc 3).
+	WalletMicro int64
+	// Uncovered là số đơn vị KHÔNG thu được đồng nào: gói cạn và key tắt tràn ví.
+	// Cổng nhận request đáng ra đã chặn, nên đây là bằng chứng một request lọt lưới.
+	Uncovered int64
 }
 
 // Charge applies one usage record to the key's packages or the owner's wallet.
@@ -490,8 +499,13 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 					log.Printf("[mkp] overflow wallet debit: %v", errWallet)
 				} else {
 					out.Source = SourceWallet
+					// Tràn ví đo bằng micro-credit (out.UnitSpend là credit khi
+					// dimension chính là credit; nhánh này chỉ chạy cho phần cost chưa
+					// được gói phủ), nên uncovered CHÍNH LÀ số micro đã trừ ví.
+					out.WalletMicro += uncovered
 				}
 			} else {
+				out.Uncovered += uncovered
 				log.Printf("[mkp] key %s: %d units unbilled (packages exhausted, overflow off)",
 					key.ID, uncovered)
 			}
@@ -587,6 +601,10 @@ func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReserva
 	}
 	out.Source = SourceWallet
 	out.Billed = true
+	// Ví đo bằng micro-credit và cả request này trừ từ ví: số tiền ròng đã dịch
+	// chuyển là out.CostMicro (hold đặt lúc nhận + phần trừ thêm, hoặc trừ hoàn khi
+	// hold thừa). Cửa kết toán hoàn đúng con số này khi bị nguồn hạng cao thay thế.
+	out.WalletMicro = out.CostMicro
 	// Ví đo bằng micro-credit, nên "đơn vị đã trừ" ở đây CHÍNH LÀ số tiền: hold đã
 	// dùng cộng phần trừ thêm. Cùng thang, không phải phép đổi đơn vị.
 	if errRecord := recordUsage(db, key, rec, recordInput{

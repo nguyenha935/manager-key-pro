@@ -712,7 +712,10 @@ func handleUsage(payload []byte) ([]byte, error) {
 			// billing.Charge NGAY TRÊN đã trừ tiền cho con số này (settle hold, tràn
 			// gói, tràn ví, ghi usage_records). Cờ này nói cửa CHỈ phân xử, đừng trừ
 			// lần nữa — thiếu nó thì mỗi request qua đường host bị trừ đúng hai lần.
-			MoneyAlreadyMoved: true,
+			MoneyMoved: true,
+			// Số VÍ đã trừ THẬT, để cửa ghi money_moved_micro và hoàn đúng khoản này
+			// khi bị nguồn hạng cao thay thế — không hoàn theo cost (phần chưa thu).
+			MoneyMovedMicro: result.WalletMicro,
 		}); errSettle != nil {
 			log.Printf("[mkp] ket toan so host: %v", errSettle)
 		}
