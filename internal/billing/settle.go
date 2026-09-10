@@ -293,30 +293,69 @@ func refundSupersededCharge(db *store.DB, key store.Key, requestID string, amoun
 // Trả về phần VÍ ròng đã dịch chuyển (dương = trừ ví, âm = hoàn ví); phần trừ từ
 // GÓI không nằm trong con số này vì nó đo bằng token/credit của gói. Người gọi
 // cộng nó vào money_moved_micro để lần host về sau hoàn đúng khoản ví đã lấy.
+//
+// ── delta LÀ MICRO-CREDIT; GÓI ĐO BẰNG TOKEN/REQUEST ────────────────────────
+//
+// Đây là chỗ Bậc 2 chữa. Bản trước đưa THẲNG delta (micro) làm actualSpend cho
+// SettleHold và consumePackages, nên gói đo bằng TOKEN bị trừ số micro-cost thay
+// vì số token thật (đo trên hệ thật: gói kpkg đo bằng request bị ghi 6000 thay vì
+// 1). Đường host (billing.Charge) KHÔNG mắc lỗi này vì nó trừ theo out.UnitSpend
+// = unitSpendFor(dimension, ...) — số TUYỆT ĐỐI theo đơn vị gói. Cửa kết toán phải
+// soi đúng gương đó.
+//
+// Đường tự đọc/tự đếm nộp qua settleRecoveredRow ĐÚNG MỘT LẦN mỗi request
+// (AttemptNo = 0, một handleComplete), nên nhánh này luôn là lần chốt ĐẦU:
+// delta == cost và req.Shape là hình dạng đầy đủ. Nguồn hạng cao (host) về sau đi
+// nhánh MoneyMoved=true (hoàn qua refundSupersededCharge), KHÔNG vào đây. Vì thế
+// unitSpendFor(dimension, req.Shape, delta) ra đúng số token/request/credit tuyệt
+// đối để settle hold, y hệt out.UnitSpend của Charge.
 func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 	delta int64, snapshotJSON string) int64 {
+	now := store.Now()
 	if delta > 0 {
-		settled, errSettle := SettleHold(db, req.RequestID, key.ID, delta, store.Now())
+		held, hasHold, errHold := loadHold(db, req.RequestID)
+		if errHold != nil {
+			log.Printf("[mkp] settle: doc hold %s: %v", req.RequestID, errHold)
+		}
+		dimension := holdDimensions(db, held, key.ID, now).primary
+		// ĐỔI PHẦN CHÊNH SANG ĐƠN VỊ GÓI trước khi chạm hold/gói. Trên đường này
+		// delta == cost nên đây là số tuyệt đối theo đơn vị của gói phải trả.
+		spend := unitSpendFor(dimension, req.Shape, delta)
+		if spend <= 0 {
+			return 0
+		}
+		// Settle theo ĐÚNG đơn vị: settleHoldIn nhận primaryDimension nên hold nhiều
+		// cửa sổ chỉ trừ cửa sổ cùng đơn vị, các cửa sổ khác được HOÀN chứ không bị
+		// tính số sai thang (xem settlePerWindow).
+		settled, errSettle := settleHoldIn(db, req.RequestID, key.ID, spend, dimension, now)
 		if errSettle != nil {
 			log.Printf("[mkp] settle: settle hold %s: %v", req.RequestID, errSettle)
 		}
-		remaining := delta - settled.Applied
+		remaining := spend - settled.Applied
 		if remaining > 0 {
+			// Tràn gói LOẠI nhóm vừa settle — giống Charge dùng holdGroupID — nếu không
+			// phần tràn quay lại trừ chính gói vừa chốt một lần nữa.
 			spill, uncovered, errSpill := consumePackages(db, key.ID, remaining,
-				store.Now(), "")
+				now, holdGroupID(db, held, hasHold))
 			if errSpill != nil {
 				log.Printf("[mkp] settle: tran goi %s: %v", req.RequestID, errSpill)
 				return 0
 			}
 			_ = spill
-			// Gói không phủ nổi thì phần còn lại vào ví — cùng bậc thang như Charge.
-			if uncovered > 0 {
+			// CHỈ chiều credit mới tràn ví: uncovered của gói token/request đo bằng
+			// token/request, không quy ra micro để trừ ví được — trừ ví bằng số token
+			// chính là phép trộn đơn vị Bậc 2 chữa. (Vế gác OverflowToWallet là Bậc 3.)
+			if uncovered > 0 && dimension == store.DimensionCredit {
 				if errDebit := debitWallet(db, key, uncovered, req.RequestID,
 					req.AttemptNo, SettlementRefID(req.RequestID)); errDebit != nil {
 					log.Printf("[mkp] settle: tru vi %s: %v", req.RequestID, errDebit)
 					return 0
 				}
 				return uncovered
+			}
+			if uncovered > 0 {
+				log.Printf("[mkp] settle %s: %d %s khong phu (goi can)",
+					req.RequestID, uncovered, dimension)
 			}
 		}
 		return 0
