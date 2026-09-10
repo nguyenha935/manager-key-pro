@@ -197,6 +197,16 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 		// gói đã bị trừ theo Shape/cost ước lượng này, giờ phải chỉnh về số host.
 		// superseding = has: lần đầu (không có hàng cũ) thì không có gì để đối soát.
 		prevShape, prevCost, superseding = prev.Shape, prev.CostMicro, has
+		// GHÉP-GIỮ-CHIỀU (P1-7): nguồn hạng cao THAY số, nhưng chiều nào nó báo 0 mà
+		// nguồn cũ đã đo >0 thì GIỮ số cũ. Một khung host chỉ có output (input=0) không
+		// được XOÁ chiều input mà body đã đọc — writeSettlement thay TRỌN cột shape nên
+		// nếu không ghép, con số body tốt hơn biến mất. Chỉ ghép khi có hàng cũ (has);
+		// lần đầu không có gì để giữ. Cost TÁI TÍNH từ shape đã ghép để cột tiền khớp
+		// đúng hình dạng thật — cost tính ở trên (chỉ từ req.Shape) không còn đúng nữa.
+		if has {
+			req.Shape = mergePreservingDimensions(req.Shape, prev.Shape)
+			cost = ComputeCostOfShape(req.Shape, price, multiplier)
+		}
 		delta := cost - prev.CostMicro
 		// money_moved_micro của hàng mới:
 		//   - đường host: Charge đã trừ ví trọn số này (req.MoneyMovedMicro). Ghi thẳng.
@@ -636,6 +646,55 @@ func mergeShapes(a, b Shape) Shape {
 		// Hai lượt đi hai nhà cung cấp khác quy ước: tổng vẫn đúng (các khoản đã
 		// được chuẩn hoá), nhưng không còn MỘT quy ước nào mô tả hàng này.
 		out.Convention = ConventionUnknown
+	}
+	return out
+}
+
+// mergePreservingDimensions ghép shape của nguồn hạng CAO (next) đè lên nguồn cũ
+// (prev), nhưng GIỮ chiều nào next báo 0 mà prev đã đo >0.
+//
+// Khác mergeShapes (cộng dồn cùng hạng): đây là phép THAY theo hạng, không cộng.
+// Chiều nào next có số thì THAY hẳn (rank là thứ tự độc quyền); chỉ chiều next bỏ
+// trống (=0) mới lấy lại số prev. Đóng đúng P1-7: khung host chỉ có output không
+// xoá được chiều input body đã đọc, nhưng host báo input khác 0 thì vẫn thay trọn.
+//
+// Chỉ chiều CÓ GIÁ mới giữ. Unclassified lấy thẳng của next: next báo 0 nghĩa là
+// "phân loại hết", một tín hiệu thật, không phải chiều bỏ trống. Total tái tính từ
+// các chiều đã ghép để đẳng thức tổng luôn khớp. Chất lượng lấy mức THẤP hơn khi
+// có ghép — hàng lai không còn "complete" trọn vẹn của một nguồn.
+func mergePreservingDimensions(next, prev Shape) Shape {
+	keep := func(n, p int64) int64 {
+		if n != 0 {
+			return n
+		}
+		return p
+	}
+	out := Shape{
+		UncachedInput: keep(next.UncachedInput, prev.UncachedInput),
+		CacheRead:     keep(next.CacheRead, prev.CacheRead),
+		CacheWrite:    keep(next.CacheWrite, prev.CacheWrite),
+		Output:        keep(next.Output, prev.Output),
+		Reasoning:     keep(next.Reasoning, prev.Reasoning),
+		Unclassified:  next.Unclassified,
+		Convention:    next.Convention,
+		Quality:       next.Quality,
+	}
+	out.Total = out.Billable() + out.Unclassified
+	borrowed := out.UncachedInput != next.UncachedInput || out.CacheRead != next.CacheRead ||
+		out.CacheWrite != next.CacheWrite || out.Output != next.Output ||
+		out.Reasoning != next.Reasoning
+	if borrowed {
+		// Có mượn chiều của prev: hàng là bộ số lai của hai nguồn. Nhãn chất lượng nói
+		// đúng chỗ yếu nhất, và quy ước không còn là MỘT nếu hai nguồn khác quy ước.
+		switch {
+		case next.Quality == ShapeUnclassified || prev.Quality == ShapeUnclassified:
+			out.Quality = ShapeUnclassified
+		case next.Quality == ShapeInconsistent || prev.Quality == ShapeInconsistent:
+			out.Quality = ShapeInconsistent
+		}
+		if next.Convention != prev.Convention {
+			out.Convention = ConventionUnknown
+		}
 	}
 	return out
 }
