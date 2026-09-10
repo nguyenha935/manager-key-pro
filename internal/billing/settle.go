@@ -98,8 +98,9 @@ type SettleRequest struct {
 	// khi nguồn hạng cao THAY hàng này, refundSupersededCharge hoàn ĐÚNG số ví đã
 	// trừ — không hoàn theo cost_micro như bản trước (hoàn cả phần chưa từng thu).
 	//
-	// Chỉ đếm phần VÍ: phần gói (đơn vị token/credit) là việc của Bậc 3
-	// (charged_package_id + charged_from_wallet), không hoàn được qua kênh ví.
+	// Chỉ đếm phần VÍ. Phần GÓI (đơn vị token/credit) không hoàn qua kênh ví: khi
+	// nguồn hạng cao THAY số, reconcileSupersededPackages đối soát gói THẲNG trên
+	// reservation_packages + Shape đã lưu, đưa used_amount ước lượng về số host.
 	MoneyMovedMicro int64
 }
 
@@ -154,7 +155,9 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 	// cộng dồn cùng hạng để nguyên 0 vì tiền của các lượt cùng hạng đều là tiền thu
 	// đúng. Là money_moved_micro của hàng cũ (ví đã trừ THẬT), KHÔNG phải cost_micro
 	// (số đáng giá) — bản trước hoàn theo cost, hoàn cả phần chưa từng thu.
-	var refundable int64
+	var refundable, prevCost int64
+	var prevShape Shape
+	var superseding bool
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		prev, has, errPrev := loadSettlement(tx, req.RequestID)
 		if errPrev != nil {
@@ -190,6 +193,10 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 		// phải được HOÀN, vì Charge đã trừ trọn số host một cách độc lập rồi. Lần đầu
 		// thì prev là zero value nên refundable = 0.
 		refundable = prev.MoneyMovedMicro
+		// Số ĐÃ CHỐT của nguồn hạng thấp, giữ lại để đối soát GÓI ngoài giao dịch:
+		// gói đã bị trừ theo Shape/cost ước lượng này, giờ phải chỉnh về số host.
+		// superseding = has: lần đầu (không có hàng cũ) thì không có gì để đối soát.
+		prevShape, prevCost, superseding = prev.Shape, prev.CostMicro, has
 		delta := cost - prev.CostMicro
 		// money_moved_micro của hàng mới:
 		//   - đường host: Charge đã trừ ví trọn số này (req.MoneyMovedMicro). Ghi thẳng.
@@ -248,6 +255,14 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 			if refundable > 0 {
 				refundSupersededCharge(db, key, req.RequestID, refundable)
 			}
+			// ĐỐI SOÁT GÓI: refundable ở trên chỉ chạm VÍ. Nếu nguồn hạng thấp đã
+			// trừ GÓI (đường tự đọc settle hold rồi đánh dấu reservation settled),
+			// gói đang mắc ở số ước lượng — đưa nó về số host qua reservation_packages
+			// + Shape đã lưu của hàng cũ. superseding sai ở lần chốt đầu: không có
+			// hàng cũ nào để đối soát.
+			if superseding {
+				reconcileSupersededPackages(db, key, req, prevShape, prevCost, cost)
+			}
 		} else if out.DeltaMicro != 0 {
 			// Đường tự đọc/tự đếm: cửa TỰ dịch chuyển phần chênh. Ghi lại phần VÍ thực
 			// sự đã trừ vào money_moved_micro để lần host về sau hoàn đúng khoản đó.
@@ -276,6 +291,81 @@ func refundSupersededCharge(db *store.DB, key store.Key, requestID string, amoun
 	if _, errAdjust := db.Users().AdjustBalance(key.UserID, amount, store.ReasonRefund,
 		SettlementRefID(requestID)+":superseded", "system", key.ID); errAdjust != nil {
 		log.Printf("[mkp] settle: hoan phan bi thay the %s: %v", requestID, errAdjust)
+	}
+}
+
+// reconcileSupersededPackages đối soát GÓI mà nguồn hạng THẤP (đường tự đọc) đã
+// trừ theo số ƯỚC LƯỢNG, về số của nguồn hạng cao vừa thay (host).
+//
+// Vì sao cần: đường tự đọc settle hold ở số ước lượng rồi đánh dấu reservation
+// 'settled'. Host về sau qua billing.Charge thấy hold đã settled nên KHÔNG trừ gói
+// đồng nào (MoneyMovedMicro = 0), và refundSupersededCharge chỉ chạm VÍ. Gói vì
+// thế mắc kẹt ở số ước lượng, không bao giờ chỉnh về số host.
+//
+// Cửa đối soát bằng phần CHÊNH host − ước_lượng, tính trên chính các hàng
+// reservation_packages đã giữ chỗ và Shape đã lưu của hàng cũ — cùng đơn vị mà
+// settleHoldIn đã trừ, nên Consume/Refund đưa used_amount về đúng số host. Không
+// thêm cột, không migration: reservation_packages đã là nguồn sự thật của việc
+// "gói nào đã trả cho hold này".
+//
+// Chỉ đối soát cửa sổ CÙNG đơn vị chính, vì đường tự đọc (settleHoldIn nhận
+// primaryDimension) cũng chỉ trừ cửa sổ đó, các cửa sổ khác được HOÀN chứ không
+// tính. Đối soát đúng những cửa sổ đã bị trừ.
+//
+// GIỚI HẠN ĐÃ BIẾT: chỉ đối soát gói NẰM TRONG reservation. Nếu đường tự đọc tràn
+// sang gói NGOÀI reservation (consumePackages khi hold không phủ), phần tràn đó
+// không được đối soát — chọn chiều lệch nhỏ thay vì viết lại toàn bộ đường spill.
+func reconcileSupersededPackages(db *store.DB, key store.Key, req SettleRequest,
+	prevShape Shape, prevCost, newCost int64) {
+	now := store.Now()
+	rows, errRows := loadReservationPackages(db, req.RequestID)
+	if errRows != nil {
+		log.Printf("[mkp] settle: doc reservation_packages de doi soat %s: %v", req.RequestID, errRows)
+		return
+	}
+	if len(rows) == 0 {
+		// Hold nguồn ví hoặc gói không giới hạn: không có gói đo đơn vị để đối soát.
+		return
+	}
+	held, _, errHold := loadHold(db, req.RequestID)
+	if errHold != nil {
+		log.Printf("[mkp] settle: doc hold de doi soat %s: %v", req.RequestID, errHold)
+		return
+	}
+	primary := holdDimensions(db, held, key.ID, now).primary
+	changed := false
+	for _, row := range rows {
+		if primary != "" && row.dimension != primary {
+			continue
+		}
+		delta := unitSpendFor(row.dimension, req.Shape, newCost) -
+			unitSpendFor(row.dimension, prevShape, prevCost)
+		switch {
+		case delta > 0:
+			taken, errConsume := db.KeyPackages().Consume(row.keyPackageID, delta)
+			if errConsume != nil {
+				log.Printf("[mkp] settle: doi soat tru them %s: %v", row.keyPackageID, errConsume)
+				continue
+			}
+			if short := delta - taken; short > 0 {
+				// Gói gần cạn: phần chênh dương không phủ hết. Chọn thu thiếu, KHÔNG
+				// quy đơn vị gói ra micro để trừ ví (phép trộn đơn vị Bậc 2 đã chữa).
+				log.Printf("[mkp] settle %s: doi soat con thieu %d %s (goi can)",
+					req.RequestID, short, row.dimension)
+			}
+			changed = true
+		case delta < 0:
+			if errRefund := db.KeyPackages().Refund(row.keyPackageID, -delta); errRefund != nil {
+				log.Printf("[mkp] settle: doi soat hoan %s: %v", row.keyPackageID, errRefund)
+				continue
+			}
+			changed = true
+		}
+	}
+	if changed {
+		if errMark := db.KeyPackages().MarkStates(key.ID, now); errMark != nil {
+			log.Printf("[mkp] settle: mark states sau doi soat %s: %v", req.RequestID, errMark)
+		}
 	}
 }
 
@@ -342,10 +432,12 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 				return 0
 			}
 			_ = spill
-			// CHỈ chiều credit mới tràn ví: uncovered của gói token/request đo bằng
-			// token/request, không quy ra micro để trừ ví được — trừ ví bằng số token
-			// chính là phép trộn đơn vị Bậc 2 chữa. (Vế gác OverflowToWallet là Bậc 3.)
-			if uncovered > 0 && dimension == store.DimensionCredit {
+			// CHỈ chiều credit mới tràn ví, và CHỈ khi key BẬT tràn ví: uncovered của
+			// gói token/request đo bằng token/request, không quy ra micro để trừ ví
+			// được — trừ ví bằng số token chính là phép trộn đơn vị Bậc 2 chữa. Key
+			// tắt tràn ví thì phần không phủ là THẤT THU, KHÔNG được lén trừ ví (soi
+			// đúng gương Charge, charge.go:496).
+			if uncovered > 0 && dimension == store.DimensionCredit && key.OverflowToWallet {
 				if errDebit := debitWallet(db, key, uncovered, req.RequestID,
 					req.AttemptNo, SettlementRefID(req.RequestID)); errDebit != nil {
 					log.Printf("[mkp] settle: tru vi %s: %v", req.RequestID, errDebit)
@@ -354,7 +446,7 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 				return uncovered
 			}
 			if uncovered > 0 {
-				log.Printf("[mkp] settle %s: %d %s khong phu (goi can)",
+				log.Printf("[mkp] settle %s: %d %s khong phu (goi can hoac tran vi tat)",
 					req.RequestID, uncovered, dimension)
 			}
 		}
