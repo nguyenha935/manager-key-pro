@@ -814,6 +814,19 @@ func handleUsage(payload []byte) ([]byte, error) {
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
+		// DÁN TIỀN HIỂN THỊ TỪ SỔ CÁI. AttachUsage vừa CỘNG DỒN excluded.cost lên
+		// số đường tự đọc đã SET, nên cột cost đang là est + host — đúng motif 1.073
+		// hàng đôi. Cửa kết toán (request_settlements) vừa chốt hạng 'host' ở trên
+		// là nguồn chuẩn (SettledCost đã gồm cả cộng dồn retry qua addWithinRank),
+		// nên SET thẳng số đó đè lại con số cộng dồn trung gian, đưa cột hiển thị về
+		// đúng sổ cái. Thiếu vế này thì badge tiền lệch sổ cái trên mọi request stream.
+		if settled, _, has, errSettled := billing.SettledCost(app.db, result.RequestID); errSettled != nil {
+			log.Printf("[mkp] doc tien da chot de dan len log: %v", errSettled)
+		} else if has {
+			if errCost := app.db.RequestLogs().SetSettledCost(result.RequestID, settled); errCost != nil {
+				log.Printf("[mkp] dan tien da chot len log: %v", errCost)
+			}
+		}
 		if errFinal := app.db.RequestAttempts().MarkFinal(result.RequestID, result.AttemptNo); errFinal != nil {
 			log.Printf("[mkp] mark final attempt: %v", errFinal)
 		}
