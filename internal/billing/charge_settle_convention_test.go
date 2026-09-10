@@ -91,7 +91,7 @@ func TestChargeAndSettleAgreeOnHostConvention(t *testing.T) {
 			}
 			settled, errSettle := Settle(db, SettleRequest{
 				RequestID: reqID, Source: SourceHost, Shape: rec.Shape(), Record: rec,
-				AttemptNo: charged.AttemptNo, MoneyAlreadyMoved: true,
+				AttemptNo: charged.AttemptNo, MoneyMoved: true, MoneyMovedMicro: charged.WalletMicro,
 			})
 			if errSettle != nil {
 				t.Fatalf("settle: %v", errSettle)

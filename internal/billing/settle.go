@@ -87,17 +87,20 @@ type SettleRequest struct {
 	Record UsageRecord
 	// AttemptNo > 0 khi người gọi đã biết lượt gọi (đường host sau khi claim).
 	AttemptNo int
-	// MoneyAlreadyMoved: người gọi ĐÃ tự trừ tiền cho con số này, nên cửa chỉ làm
-	// việc PHÂN XỬ chứ không trừ thêm.
+	// MoneyMoved: người gọi ĐÃ tự dịch chuyển tiền cho con số này (đường host, qua
+	// billing.Charge — settle hold, tràn gói, trừ ví). Cửa chỉ PHÂN XỬ, không trừ
+	// thêm. Thiếu vế này là thu HAI LẦN. Đường tự đọc/tự đếm KHÔNG đặt cờ này: cửa
+	// tự dịch chuyển tiền qua applySettlementMoney.
+	MoneyMoved bool
+	// MoneyMovedMicro là số VÍ người gọi đã trừ thật cho con số này, quy về
+	// micro-credit. Nó KHÔNG phải cost: Charge có thể thu 0 (gói cạn, key tắt tràn
+	// ví), thu một phần, hay thu đủ ví. Cửa ghi nó vào money_moved_micro của hàng;
+	// khi nguồn hạng cao THAY hàng này, refundSupersededCharge hoàn ĐÚNG số ví đã
+	// trừ — không hoàn theo cost_micro như bản trước (hoàn cả phần chưa từng thu).
 	//
-	// Đường host đặt cờ này, và nếu thiếu nó thì thu HAI LẦN: handleUsage gọi
-	// billing.Charge — hàm đó đã settle hold, tràn gói, trừ ví và ghi hàng
-	// usage_records — rồi gọi Settle. Không có cờ, Settle lại chạy tiếp
-	// SettleHold + consumePackages + debitWallet cho cùng con số đó.
-	//
-	// Với cờ này, phần tiền duy nhất cửa còn phải dịch chuyển là HOÀN LẠI khoản mà
-	// nguồn hạng thấp đã thu trước đó (nếu có) — xem applySettlementMoney.
-	MoneyAlreadyMoved bool
+	// Chỉ đếm phần VÍ: phần gói (đơn vị token/credit) là việc của Bậc 3
+	// (charged_package_id + charged_from_wallet), không hoàn được qua kênh ví.
+	MoneyMovedMicro int64
 }
 
 // SettlementResult nói lần kết toán này đã làm gì.
@@ -146,9 +149,11 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 	}
 	cost := ComputeCostOfShape(req.Shape, price, multiplier)
 
-	// refundable là số mà nguồn hạng THẤP HƠN đã thu và giờ bị thay thế. Đọc trong
-	// giao dịch, dùng ở ngoài. Chỉ nhánh THAY SỐ đặt nó; nhánh cộng dồn cùng hạng để
-	// nguyên 0 vì tiền của các lượt cùng hạng đều là tiền thu đúng.
+	// refundable là số VÍ mà nguồn hạng THẤP HƠN đã thu và giờ bị thay thế. Đọc
+	// trong giao dịch, dùng ở ngoài. Chỉ nhánh THAY SỐ trên đường host đặt nó; nhánh
+	// cộng dồn cùng hạng để nguyên 0 vì tiền của các lượt cùng hạng đều là tiền thu
+	// đúng. Là money_moved_micro của hàng cũ (ví đã trừ THẬT), KHÔNG phải cost_micro
+	// (số đáng giá) — bản trước hoàn theo cost, hoàn cả phần chưa từng thu.
 	var refundable int64
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		prev, has, errPrev := loadSettlement(tx, req.RequestID)
@@ -181,19 +186,29 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 		// Hạng cao hơn (hoặc lần đầu): con số này THAY con số cũ. Chỉ dịch chuyển
 		// phần CHÊNH — không trừ lại toàn bộ rồi hoàn toàn bộ.
 		//
-		// prev.CostMicro là tiền nguồn hạng thấp đã thu. Nó phải được HOÀN, vì con số
-		// vừa chốt thay hẳn nó chứ không cộng vào nó. Lần đầu thì prev là zero value
-		// nên refundable = 0.
-		refundable = prev.CostMicro
+		// prev.MoneyMovedMicro là VÍ nguồn hạng thấp đã trừ thật. Trên đường host nó
+		// phải được HOÀN, vì Charge đã trừ trọn số host một cách độc lập rồi. Lần đầu
+		// thì prev là zero value nên refundable = 0.
+		refundable = prev.MoneyMovedMicro
 		delta := cost - prev.CostMicro
+		// money_moved_micro của hàng mới:
+		//   - đường host: Charge đã trừ ví trọn số này (req.MoneyMovedMicro). Ghi thẳng.
+		//   - đường tự đọc/tự đếm: cửa mới là nơi trừ tiền, và nó chỉ trừ phần CHÊNH
+		//     (applySettlementMoney ở pha 2). Mang prev sang, rồi pha 2 cộng phần ví
+		//     thực tế đã dịch chuyển — "UPDATE sau pha 2".
+		movedForRow := prev.MoneyMovedMicro
+		if req.MoneyMoved {
+			movedForRow = req.MoneyMovedMicro
+		}
 		if errWrite := writeSettlement(tx, settlementRow{
-			RequestID:  req.RequestID,
-			Source:     req.Source,
-			CostMicro:  cost,
-			Shape:      req.Shape,
-			KeyID:      key.ID,
-			AttemptNo:  req.AttemptNo,
-			SnapshotJS: snapshotJSON,
+			RequestID:       req.RequestID,
+			Source:          req.Source,
+			CostMicro:       cost,
+			MoneyMovedMicro: movedForRow,
+			Shape:           req.Shape,
+			KeyID:           key.ID,
+			AttemptNo:       req.AttemptNo,
+			SnapshotJS:      snapshotJSON,
 		}); errWrite != nil {
 			return errWrite
 		}
@@ -218,23 +233,32 @@ func Settle(db *store.DB, req SettleRequest) (SettlementResult, error) {
 	//   - đảo thứ tự thì thành: tiền đã trừ mà sổ chưa ghi → lần sau trừ LẦN NỮA.
 	// Chọn chiều thu thiếu, không chọn chiều thu hai lần.
 	if out.Applied {
-		if req.MoneyAlreadyMoved {
+		if req.MoneyMoved {
 			// NGƯỜI GỌI ĐÃ TRỪ TIỀN CHO CON SỐ NÀY. Cửa chỉ còn một việc về tiền: HOÀN
-			// lại khoản mà nguồn hạng thấp đã thu, vì con số vừa chốt THAY nó.
+			// lại khoản VÍ mà nguồn hạng thấp đã thu, vì con số vừa chốt THAY nó.
 			//
 			// Thiếu vế phân biệt này là thu HAI LẦN trên đường host: handleUsage gọi
 			// billing.Charge (đã settle hold, tràn gói, trừ ví, ghi usage_records) rồi
 			// gọi Settle — nếu Settle lại chạy tiếp cả bậc thang đó cho cùng con số thì
 			// mỗi request qua đường host bị trừ đúng hai lần.
 			//
-			// Đây cũng chính là chỗ thay cho ReverseEstimatedCharge: nó hoàn đúng phần
-			// nguồn hạng thấp đã lấy, trong khi bản cũ phải là một hàm riêng chạy đúng
-			// một vị trí giữa Charge và AttachUsage mới đúng.
+			// refundable là money_moved_micro của hàng cũ (VÍ đã trừ THẬT), không phải
+			// cost_micro — nên hold đã bị đường ước lượng settle trước (thu ròng ví = 0)
+			// KHÔNG bị hoàn khống. Đây là chỗ thay cho ReverseEstimatedCharge.
 			if refundable > 0 {
 				refundSupersededCharge(db, key, req.RequestID, refundable)
 			}
 		} else if out.DeltaMicro != 0 {
-			applySettlementMoney(db, key, req, out.DeltaMicro, snapshotJSON)
+			// Đường tự đọc/tự đếm: cửa TỰ dịch chuyển phần chênh. Ghi lại phần VÍ thực
+			// sự đã trừ vào money_moved_micro để lần host về sau hoàn đúng khoản đó.
+			walletMoved := applySettlementMoney(db, key, req, out.DeltaMicro, snapshotJSON)
+			if walletMoved != 0 {
+				if _, errUpd := db.SQL().Exec(
+					`UPDATE request_settlements SET money_moved_micro = money_moved_micro + ?
+					   WHERE request_id = ?`, walletMoved, req.RequestID); errUpd != nil {
+					log.Printf("[mkp] settle: cap nhat money_moved_micro %s: %v", req.RequestID, errUpd)
+				}
+			}
 		}
 	}
 	return out, nil
@@ -265,8 +289,12 @@ func refundSupersededCharge(db *store.DB, key store.Key, requestID string, amoun
 // delta > 0: trừ thêm. delta < 0: hoàn lại (nguồn hạng cao hơn báo số NHỎ hơn số
 // đã chốt — ví dụ plugin tự đếm 232.957 token vào trong khi host đo 255.652/967,
 // hoặc ngược lại đếm thừa).
+//
+// Trả về phần VÍ ròng đã dịch chuyển (dương = trừ ví, âm = hoàn ví); phần trừ từ
+// GÓI không nằm trong con số này vì nó đo bằng token/credit của gói. Người gọi
+// cộng nó vào money_moved_micro để lần host về sau hoàn đúng khoản ví đã lấy.
 func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
-	delta int64, snapshotJSON string) {
+	delta int64, snapshotJSON string) int64 {
 	if delta > 0 {
 		settled, errSettle := SettleHold(db, req.RequestID, key.ID, delta, store.Now())
 		if errSettle != nil {
@@ -278,7 +306,7 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 				store.Now(), "")
 			if errSpill != nil {
 				log.Printf("[mkp] settle: tran goi %s: %v", req.RequestID, errSpill)
-				return
+				return 0
 			}
 			_ = spill
 			// Gói không phủ nổi thì phần còn lại vào ví — cùng bậc thang như Charge.
@@ -286,10 +314,12 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 				if errDebit := debitWallet(db, key, uncovered, req.RequestID,
 					req.AttemptNo, SettlementRefID(req.RequestID)); errDebit != nil {
 					log.Printf("[mkp] settle: tru vi %s: %v", req.RequestID, errDebit)
+					return 0
 				}
+				return uncovered
 			}
 		}
-		return
+		return 0
 	}
 	// delta < 0: hoàn phần đã thu quá. Hoàn vào ví qua ReasonRefund — cùng kênh
 	// debitWallet đã trừ, nên sổ ví đọc được cả hai chiều.
@@ -297,7 +327,9 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 	if _, errAdjust := db.Users().AdjustBalance(key.UserID, refund, store.ReasonRefund,
 		SettlementRefID(req.RequestID)+":refund", "system", key.ID); errAdjust != nil {
 		log.Printf("[mkp] settle: hoan %s: %v", req.RequestID, errAdjust)
+		return 0
 	}
+	return -refund
 }
 
 // SettlementRefID là khoá chống-trùng của cửa kết toán trong sổ ví.
@@ -338,23 +370,26 @@ func resolveSettlePrice(db *store.DB, req SettleRequest, keyID string) (Price, f
 }
 
 type settlementRow struct {
-	RequestID  string
-	Source     SettleSource
-	CostMicro  int64
-	Shape      Shape
-	KeyID      string
-	AttemptNo  int
-	SnapshotJS string
+	RequestID string
+	Source    SettleSource
+	CostMicro int64
+	// MoneyMovedMicro là số VÍ đã trừ thật cho request này (net hoàn), micro-credit.
+	// Khác cost_micro (số ĐÁNG giá): là số phải HOÀN khi bị nguồn hạng cao thay thế.
+	MoneyMovedMicro int64
+	Shape           Shape
+	KeyID           string
+	AttemptNo       int
+	SnapshotJS      string
 }
 
 func loadSettlement(tx *sql.Tx, requestID string) (settlementRow, bool, error) {
 	var row settlementRow
 	var source int
 	errScan := tx.QueryRow(`
-		SELECT source_rank, cost_micro, uncached_input, cache_read, cache_write,
-		       output_tokens, reasoning_tokens, unclassified, total_tokens, key_id
+		SELECT source_rank, cost_micro, money_moved_micro, uncached_input, cache_read,
+		       cache_write, output_tokens, reasoning_tokens, unclassified, total_tokens, key_id
 		  FROM request_settlements WHERE request_id = ?`, requestID).
-		Scan(&source, &row.CostMicro, &row.Shape.UncachedInput, &row.Shape.CacheRead,
+		Scan(&source, &row.CostMicro, &row.MoneyMovedMicro, &row.Shape.UncachedInput, &row.Shape.CacheRead,
 			&row.Shape.CacheWrite, &row.Shape.Output, &row.Shape.Reasoning,
 			&row.Shape.Unclassified, &row.Shape.Total, &row.KeyID)
 	if errors.Is(errScan, sql.ErrNoRows) {
@@ -369,14 +404,15 @@ func loadSettlement(tx *sql.Tx, requestID string) (settlementRow, bool, error) {
 
 func writeSettlement(tx *sql.Tx, row settlementRow) error {
 	_, errExec := tx.Exec(`
-		INSERT INTO request_settlements (request_id, source_rank, cost_micro,
+		INSERT INTO request_settlements (request_id, source_rank, cost_micro, money_moved_micro,
 			uncached_input, cache_read, cache_write, output_tokens, reasoning_tokens,
 			unclassified, total_tokens, quality, convention, key_id, attempt_no,
 			price_snapshot_json, settled_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			source_rank = excluded.source_rank,
 			cost_micro = excluded.cost_micro,
+			money_moved_micro = excluded.money_moved_micro,
 			uncached_input = excluded.uncached_input,
 			cache_read = excluded.cache_read,
 			cache_write = excluded.cache_write,
@@ -389,7 +425,7 @@ func writeSettlement(tx *sql.Tx, row settlementRow) error {
 			attempt_no = excluded.attempt_no,
 			price_snapshot_json = excluded.price_snapshot_json,
 			settled_at = excluded.settled_at`,
-		row.RequestID, int(row.Source), row.CostMicro,
+		row.RequestID, int(row.Source), row.CostMicro, row.MoneyMovedMicro,
 		row.Shape.UncachedInput, row.Shape.CacheRead, row.Shape.CacheWrite,
 		row.Shape.Output, row.Shape.Reasoning, row.Shape.Unclassified, row.Shape.Total,
 		string(row.Shape.Quality), string(row.Shape.Convention),
