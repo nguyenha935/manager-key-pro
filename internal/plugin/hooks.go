@@ -693,23 +693,16 @@ func handleUsage(payload []byte) ([]byte, error) {
 	// thu trước, và mỗi request phải đi qua một lần thu + một lần hoàn. Đo được
 	// 1.073 request mang cả hai hàng usage, tổng 835.998.984 micro.
 	if result.RequestID != "" {
-		// QUY ƯỚC CACHE: đọc từ source_format của hàng, KHÔNG suy từ provider.
+		// QUY ƯỚC CACHE của số host là ConventionFor(Provider, ExecutorType), do
+		// rec.Shape() tự suy — KHÔNG tra request_logs.source_format ở đây.
 		//
-		// CPA dịch khung giữa các định dạng (claude→openai GỘP cache, openai→claude TÁCH),
-		// và plugin nhận khung ĐÃ DỊCH. Suy từ provider cho kết quả sai: một request
-		// provider=claude nhưng source_format=openai có cache ĐÃ GỘM, mà áp Independent
-		// (quy ước của provider claude) lên nó là tính cache hai lần.
-		row, errRow := app.db.RequestLogs().ByRequestID(result.RequestID)
-		convention := billing.ConventionUnknown
-		if errRow == nil {
-			convention = billing.ConventionForSourceFormat(row.SourceFormat)
-		} else {
-			log.Printf("[mkp] handleUsage: khong doc duoc source_format cua %s: %v", result.RequestID, errRow)
-		}
-		// Ghi đè Semantics để Shape() dùng convention vừa tra, không phải fallback provider.
-		if convention != billing.ConventionUnknown {
-			rec.Semantics = string(convention)
-		}
+		// Số host được CPA đọc từ khung THÔ của upstream trước khi dịch
+		// (claude_executor_stream.go:428 parse, :486 mới translate), nên hình dạng
+		// của nó là hình dạng executor. source_format là định dạng CLIENT, chỉ đúng
+		// cho khung đã dịch tới response.intercept_stream_chunk (đường tự đọc thân).
+		// Bản 18afaa0 ghi đè Semantics theo source_format tại đây, SAU Charge: Charge
+		// trừ tiền theo quy ước executor, Settle chốt theo quy ước client — cùng bộ
+		// token, hai số tiền; đo trên hệ thật 187 settlement host bị 'unclassified'.
 		if _, errSettle := billing.Settle(app.db, billing.SettleRequest{
 			RequestID: result.RequestID,
 			Source:    billing.SourceHost,
