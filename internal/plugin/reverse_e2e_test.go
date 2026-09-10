@@ -154,6 +154,55 @@ func TestHostUsageSupersedesTheEstimatedNumber(t *testing.T) {
 	}
 }
 
+// BẬC 4 (P1-6): CỘT TIỀN HIỂN THỊ PHẢI BÁM SỔ CÁI, KHÔNG ĐẾM HAI LẦN.
+//
+// Sổ cái request_settlements đã đúng nhờ Bậc 1–3: host THAY số ước lượng, cost_micro
+// giữ đúng số host. Nhưng cột request_logs.cost — thứ dashboard, trang key và log
+// tổng đọc — đi qua HAI vế ghi khác ngữ nghĩa:
+//
+//	đường tự đọc: SetRecoveredCost → SET cost = estCost
+//	đường host:   AttachUsage      → cost = cost + hostCost   (CỘNG DỒN)
+//
+// Không vế nào gỡ số est khi host thắng, nên cột hiển thị đọng lại est + host —
+// đúng motif 1.073 hàng đôi (835.998.984 micro), lần này sống ở cột hiển thị. Đo
+// bằng probe: settlement=84000 mà request_logs.cost=84555.
+//
+// Luật đúng: sổ cái làm chủ. request_logs.cost phải BẰNG cost_micro đã chốt.
+func TestDisplayCostFollowsSettlementAfterSupersede(t *testing.T) {
+	booted := bootTestApp(t)
+	db := booted.db
+	plaintext := seedRealKey(t, db, "k_disp", "u_disp")
+	seedWalletForTest(t, db, "u_disp", 500_000_000)
+	seedPackageForKey(t, db, "k_disp", "u_disp", 500_000_000)
+
+	const reqID = "req-e2e-display"
+	runEstimatedThenComplete(t, db, reqID, plaintext,
+		`{"id":"msg_1","type":"message","content":[{"type":"text","text":"cau tra loi that"}]}`)
+
+	_, costLow, found := settlementOf(t, db, reqID)
+	if !found || costLow <= 0 {
+		t.Skipf("điều kiện test không thành: đường tự đếm chưa nộp số (cost = %d)", costLow)
+	}
+
+	// Số thật của host về sau — cao hơn hẳn số suy ra.
+	if _, errUsage := handleUsage(hostUsagePayload(t, "k_disp", 5000, 120, 5120)); errUsage != nil {
+		t.Fatalf("handleUsage: %v", errUsage)
+	}
+
+	_, costHigh, foundHigh := settlementOf(t, db, reqID)
+	if !foundHigh {
+		t.Fatalf("hàng kết toán biến mất sau khi host về")
+	}
+	logRow, errLog := db.RequestLogs().ByRequestID(reqID)
+	if errLog != nil {
+		t.Fatalf("đọc hàng log: %v", errLog)
+	}
+	if logRow.Cost != costHigh {
+		t.Errorf("request_logs.cost = %d, muốn %d (= cost_micro đã chốt) — cột hiển thị"+
+			" đếm est + host thay vì bám sổ cái (chênh %d)", logRow.Cost, costHigh, logRow.Cost-costHigh)
+	}
+}
+
 // USAGE 0-TOKEN KHÔNG ĐƯỢC LÀM MẤT KHOẢN THU ĐÚNG.
 //
 // Nhà cung cấp im lặng về token là lý do đường tự đếm tồn tại. Host vẫn gửi một usage

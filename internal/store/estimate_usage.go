@@ -134,3 +134,28 @@ func (r *RequestLogsRepo) SetRecoveredCost(requestID, source string, costMicro, 
 	}
 	return nil
 }
+
+// SetSettledCost dán số tiền ĐÃ CHỐT của cửa kết toán lên cột hiển thị.
+//
+// request_logs.cost là thứ dashboard, trang key và log tổng đọc — nhưng nó đi qua
+// HAI vế ghi khác ngữ nghĩa: SetRecoveredCost SET số ước lượng, AttachUsage CỘNG
+// DỒN số host. Không vế nào gỡ số ước lượng khi host thắng, nên cột đọng lại
+// est + host — đúng motif 1.073 hàng đôi, sống ở cột hiển thị (đo bằng probe:
+// settlement 84000 mà cột hiển thị 84555).
+//
+// Cửa kết toán (request_settlements) là nguồn chuẩn: nó THAY số theo hạng và tự
+// cộng dồn retry qua addWithinRank, nên cost_micro của nó là số đúng của CẢ
+// request. SET thẳng — không cộng — đè lại con số CỘNG DỒN trung gian mà
+// AttachUsage vừa ghi, đưa cột hiển thị về đúng sổ cái. Gọi SAU AttachUsage (host
+// ghi nhãn/token xong) và chỉ trên đường host, nơi Settle vừa chốt hạng cao nhất.
+func (r *RequestLogsRepo) SetSettledCost(requestID string, costMicro int64) error {
+	if requestID == "" {
+		return nil
+	}
+	if _, errExec := r.db.sql.Exec(
+		`UPDATE request_logs SET cost = ? WHERE request_id = ?`,
+		costMicro, requestID); errExec != nil {
+		return fmt.Errorf("set settled cost: %w", errExec)
+	}
+	return nil
+}

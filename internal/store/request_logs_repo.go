@@ -416,6 +416,15 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			                       ELSE 0 END,
 			recovered_output_tokens = CASE WHEN excluded.output_tokens > 0 THEN 0
 			                                ELSE COALESCE(request_logs.recovered_output_tokens,0) END,
+			-- cost CỘNG DỒN vì một model execution publish nhiều usage record
+			-- (PublishAdditionalModel) — xem migrate_v32. NHƯNG trên đường host, con
+			-- số cộng dồn ở đây là TRUNG GIAN: nó có thể đọng lại số ước lượng đường
+			-- tự đọc đã SET trước đó (est + host, đúng motif 1.073 hàng đôi). Ngay
+			-- SAU câu này handleUsage dán request_logs.cost = SettledCost qua
+			-- SetSettledCost — cửa kết toán là nguồn chuẩn, nó THAY số theo hạng và
+			-- tự cộng dồn retry (addWithinRank), nên số dán đó đè lại giá trị trung
+			-- gian này về đúng sổ cái. Giữ vế cộng dồn cho đường KHÔNG qua cửa (test
+			-- tầng store, hàng chưa có settlement) vẫn ghi nhận được cost đưa vào.
 			cost = request_logs.cost + excluded.cost,
 			quota_charged = request_logs.quota_charged + excluded.quota_charged,
 			quota_refunded = request_logs.quota_refunded + excluded.quota_refunded,
