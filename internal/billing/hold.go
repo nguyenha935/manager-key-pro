@@ -606,8 +606,9 @@ func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID s
 		// trừ nói hai chuyện khác nhau về cùng một hold.
 		return out, rechargeSinglePackage(db, held, keyID, rec, costMicro, now, &out)
 	}
+	shape := rec.Shape()
 	for _, row := range rows {
-		spend := unitSpendFor(row.dimension, rec, costMicro)
+		spend := unitSpendFor(row.dimension, shape, costMicro)
 		if spend <= 0 {
 			continue
 		}
@@ -646,7 +647,7 @@ func rechargeSinglePackage(db *store.DB, held heldReservation, keyID string,
 	if errPkg != nil {
 		return fmt.Errorf("load goi de tru lai sau khi hold bi hoan: %w", errPkg)
 	}
-	spend := unitSpendFor(pkg.Dimension, rec, costMicro)
+	spend := unitSpendFor(pkg.Dimension, rec.Shape(), costMicro)
 	if spend <= 0 {
 		return nil
 	}

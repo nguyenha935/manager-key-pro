@@ -20,7 +20,7 @@ import (
 func TestChargeAndSettleAgreeOnHostConvention(t *testing.T) {
 	cases := []struct {
 		name, provider, executor, sourceFormat string
-		want                                    Convention
+		want                                   Convention
 	}{
 		{"indep", "claude", "ClaudeExecutor", "openai", ConventionIndependent},
 		{"subset", "openai", "OpenAIExecutor", "claude", ConventionSubset},

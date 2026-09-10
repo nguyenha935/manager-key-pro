@@ -397,7 +397,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	// every member window in its own unit. UnitSpend keeps the primary
 	// (credit) figure for reporting.
 	dimensions := holdDimensions(db, held, key.ID, now)
-	out.UnitSpend = unitSpendFor(dimensions.primary, rec, out.CostMicro)
+	out.UnitSpend = unitSpendFor(dimensions.primary, rec.Shape(), out.CostMicro)
 
 	if hasHold && held.Source == SourceWallet {
 		return chargeWallet(db, key, rec, held, out, now, target)
@@ -707,8 +707,9 @@ func SettleWindows(db *store.DB, requestID, keyID string, rec UsageRecord, costM
 	if errRows != nil {
 		return out, errRows
 	}
+	shape := rec.Shape()
 	for _, row := range rows {
-		spend := unitSpendFor(row.dimension, rec, costMicro)
+		spend := unitSpendFor(row.dimension, shape, costMicro)
 		if spend >= row.amount {
 			out.Applied += row.amount
 			extra := spend - row.amount
@@ -748,14 +749,22 @@ func SettleWindows(db *store.DB, requestID, keyID string, rec UsageRecord, costM
 }
 
 // unitSpendFor converts a usage record into the given dimension.
-func unitSpendFor(dimension string, rec UsageRecord, costMicro int64) int64 {
+func unitSpendFor(dimension string, shape Shape, costMicro int64) int64 {
 	switch dimension {
 	case store.DimensionToken:
-		return rec.Detail.TotalTokens
+		// Shape.Total, KHÔNG rec.Detail.TotalTokens: đường tự đọc/ước lượng dựng
+		// UsageRecord với Detail rỗng và chỉ mang Shape đã phân loại. Đọc Detail ở đó
+		// ra 0 token — gói token bị tính 0. Shape là con số duy nhất mọi tầng sau
+		// cổng phân loại được phép đọc (xem ComputeCostOfShape).
+		return shape.Total
 	case store.DimensionRequest:
-		// One usage record is one attempt; a request-dimension package counts
-		// attempts that actually consumed tokens.
-		return 1
+		// Một request là một đơn vị khi nó đã phục vụ; Billable() > 0 chính là bằng
+		// chứng đó. Trả 0 cho shape rỗng để phép trừ CHÊNH (đơn vị mới trừ đơn vị cũ)
+		// ra đúng 1 ở lần chốt đầu và 0 khi bị thay số cùng đơn vị.
+		if shape.Billable() > 0 {
+			return 1
+		}
+		return 0
 	default:
 		return costMicro
 	}

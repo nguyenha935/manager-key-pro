@@ -63,6 +63,128 @@ func TestSettleHoldMixedUnitsChargesOnlyItsOwnUnit(t *testing.T) {
 	}
 }
 
+// ĐƯỜNG TỰ ĐỌC/ƯỚC LƯỢNG TRỪ GÓI THEO ĐÚNG ĐƠN VỊ — KHÔNG THEO MICRO-CREDIT.
+//
+// Settle() của nguồn tự đọc (MoneyMoved=false) tự dịch chuyển tiền qua
+// applySettlementMoney. Bản trước đưa THẲNG delta (micro-credit) vào SettleHold và
+// consumePackages, nên gói đo bằng TOKEN bị trừ số micro-cost thay vì số token
+// thật — cùng lớp lỗi trộn đơn vị mà TestSettleHoldMixedUnits ghim cho đường host.
+//
+// Shape 1000 in + 200 out (Independent) = 1200 token; giá 3/15 per Mtok ra 6000
+// micro. Gói token phải trừ 1200 token, không phải 6000.
+func TestSettleSelfReadChargesTokenPackageInTokens(t *testing.T) {
+	db := openBillingDB(t)
+	key := seedKeyOnly(t, db)
+	total := int64(1_000_000)
+	pkg, errPkg := db.KeyPackages().Create(store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, QuotaMode: store.QuotaModeLifetime,
+		Dimension: store.DimensionToken, TotalAmount: &total,
+	})
+	if errPkg != nil {
+		t.Fatalf("goi token: %v", errPkg)
+	}
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-self-token"
+	if _, errHold := PlaceHold(db, reqID, key.ID, "m"); errHold != nil {
+		t.Fatalf("hold: %v", errHold)
+	}
+
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200}, ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	res, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	})
+	if errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+	if !res.Applied {
+		t.Fatal("settle khong ap")
+	}
+	if used := packageUsed(t, db, pkg.ID); used != shape.Total {
+		t.Errorf("goi token tru %d, muon %d token that (bug cu: tru %d micro-cost)",
+			used, shape.Total, res.CostMicro)
+	}
+}
+
+// Gói đo bằng REQUEST: một request tự đọc trừ đúng 1, không phải micro-cost.
+func TestSettleSelfReadChargesRequestPackageOne(t *testing.T) {
+	db := openBillingDB(t)
+	key := seedKeyOnly(t, db)
+	total := int64(1_000_000)
+	pkg, errPkg := db.KeyPackages().Create(store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, QuotaMode: store.QuotaModeLifetime,
+		Dimension: store.DimensionRequest, TotalAmount: &total,
+	})
+	if errPkg != nil {
+		t.Fatalf("goi request: %v", errPkg)
+	}
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-self-request"
+	if _, errHold := PlaceHold(db, reqID, key.ID, "m"); errHold != nil {
+		t.Fatalf("hold: %v", errHold)
+	}
+
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200}, ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	res, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	})
+	if errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+	if !res.Applied {
+		t.Fatal("settle khong ap")
+	}
+	if used := packageUsed(t, db, pkg.ID); used != 1 {
+		t.Errorf("goi request tru %d, muon 1 (bug cu: tru %d = 1 + tran micro-cost)",
+			used, res.CostMicro)
+	}
+}
+
+// Gói đo bằng CREDIT: micro-cost CHÍNH LÀ đơn vị của gói, nên phải trừ đúng
+// cost_micro. Vế này pin rằng phép đổi đơn vị KHÔNG làm hồi quy chiều credit.
+func TestSettleSelfReadChargesCreditPackageInMicro(t *testing.T) {
+	db := openBillingDB(t)
+	key := seedKeyOnly(t, db)
+	total := int64(1_000_000)
+	pkg, errPkg := db.KeyPackages().Create(store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, QuotaMode: store.QuotaModeLifetime,
+		Dimension: store.DimensionCredit, TotalAmount: &total,
+	})
+	if errPkg != nil {
+		t.Fatalf("goi credit: %v", errPkg)
+	}
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-self-credit"
+	if _, errHold := PlaceHold(db, reqID, key.ID, "m"); errHold != nil {
+		t.Fatalf("hold: %v", errHold)
+	}
+
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200}, ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	res, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	})
+	if errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+	if !res.Applied {
+		t.Fatal("settle khong ap")
+	}
+	if used := packageUsed(t, db, pkg.ID); used != res.CostMicro {
+		t.Errorf("goi credit tru %d, muon %d micro-cost", used, res.CostMicro)
+	}
+}
+
 func openBillingDB(t *testing.T) *store.DB {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "billing.db"))
