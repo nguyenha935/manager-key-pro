@@ -421,10 +421,10 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			-- số cộng dồn ở đây là TRUNG GIAN: nó có thể đọng lại số ước lượng đường
 			-- tự đọc đã SET trước đó (est + host, đúng motif 1.073 hàng đôi). Ngay
 			-- SAU câu này handleUsage dán request_logs.cost = SettledCost qua
-			-- SetSettledCost — cửa kết toán là nguồn chuẩn, nó THAY số theo hạng và
-			-- tự cộng dồn retry (addWithinRank), nên số dán đó đè lại giá trị trung
-			-- gian này về đúng sổ cái. Giữ vế cộng dồn cho đường KHÔNG qua cửa (test
-			-- tầng store, hàng chưa có settlement) vẫn ghi nhận được cost đưa vào.
+			-- SetSettledCost — cửa kết toán là nguồn chuẩn, cost_micro của nó là số
+			-- đã chốt của CẢ request, nên số dán đó đè lại giá trị trung gian này về
+			-- đúng sổ cái. Giữ vế cộng dồn cho đường KHÔNG qua cửa (test tầng store,
+			-- hàng chưa có settlement) vẫn ghi nhận được cost đưa vào.
 			cost = request_logs.cost + excluded.cost,
 			quota_charged = request_logs.quota_charged + excluded.quota_charged,
 			quota_refunded = request_logs.quota_refunded + excluded.quota_refunded,
