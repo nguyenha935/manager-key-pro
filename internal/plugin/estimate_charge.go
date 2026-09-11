@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/nguyenha935/manager-key-pro/internal/billing"
+	"github.com/nguyenha935/manager-key-pro/internal/logging"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -165,9 +166,56 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 	if row.RecoveredOutputTokens > out {
 		out = row.RecoveredOutputTokens
 	}
+	// TOKEN VÀO ĐỌC ĐỐI XỨNG VỚI TOKEN RA — CẢ HAI CỘT, KHÔNG CHỈ recovered_*.
+	//
+	// Bản trước chỉ đọc recovered_input_tokens, và đó là một lỗi TIỀN, không phải
+	// thiếu sót phong cách. Đường của host ghi token vào cột input_tokens và để
+	// recovered_input_tokens = 0 (SaveRecoveredInput chỉ ghi cột recovered khi host
+	// IM LẶNG về input — xem needsInputRecovery). Nên với hàng host phục vụ, chỉ đọc
+	// recovered_* là đọc ra 0 và cửa kết toán thu ĐÚNG MỖI token ra.
+	//
+	// Đo trên hệ thật: 531 hàng host succeeded có input_tokens > 0 mà settlement
+	// uncached_input = 0 — 56,1 triệu token vào bị bỏ, thu 10,8 triệu micro thay vì
+	// ~291 triệu. req b89fcdf9 là một hàng trong nhóm này: host khai 57.719 in +
+	// 85 out, cửa cũ thu 2.125 micro (chỉ 85×25) trong khi giá đúng 290.720.
+	//
+	// recovered_* ĐỨNG TRƯỚC vì nó là số đọc lại từ THÂN (đã gộp cache theo quy ước
+	// subset — xem chú thích Classify bên dưới); rơi về input_tokens của host khi
+	// đường tự đọc không ghi gì. Hai cột gần như loại trừ nhau (đo được đúng 12 hàng
+	// mang cả hai), nên đây là "cột nào có số thì dùng", không phải tranh chấp.
 	in := row.RecoveredInputTokens
+	usingHostInput := false
+	if in <= 0 {
+		in = row.InputTokens
+		usingHostInput = true
+	}
 	if in <= 0 && out <= 0 {
 		return billing.Shape{}, 0, false
+	}
+	// KHÔNG TIN 100% SỐ VÀO — KIỂM CHÉO VỚI THƯỚC ĐỘC LẬP TẠI CỬA KẾT TOÁN.
+	//
+	// request_bytes đo ở intercept_before, độc lập với mọi nguồn khai token. Khi con
+	// số vào TRƯỢT thước (lệch quá 40 byte/token — ngưỡng hiệu chuẩn ở
+	// store.InputTokensPlausible), nguồn đang khai láo: đo được 929 hàng claude khai
+	// tổng 268.851 token cho prompt mà thước ước ~63,8 TRIỆU. Cậu đã chốt: khi nghi
+	// ngờ thì TÍNH THEO SỐ CAO HƠN. Số thay thế là ước lượng từ độ dài thân
+	// (chars/CharsPerToken) — cùng phép bậc tự đếm dùng, đã hiệu chuẩn.
+	//
+	// Chỉ thay khi TRƯỢT thước, không thay mọi hàng: ước lượng chạy cao (JSON
+	// overhead) nên với hàng thật thà nó vượt số host ở ~8.800/46.900 hàng — thay đại
+	// trà là thu nhầm khách. Thước là cửa: hàng hợp lý (ratio ≤ 40, gồm b89fcdf9 ở
+	// 3,29) giữ nguyên số đã khai.
+	suspectInput := usingHostInput && !store.InputTokensPlausible(row.RequestBytes, in)
+	if suspectInput {
+		chars := row.RequestChars
+		if chars <= 0 {
+			chars = row.RequestBytes
+		}
+		if est := int64(float64(chars) / logging.CharsPerToken); est > in {
+			log.Printf("[mkp] SUSPECT input req=%s host_in=%d bytes=%d est_in=%d — tinh theo so cao hon",
+				row.RequestID, in, row.RequestBytes, est)
+			in = est
+		}
 	}
 	// HẠNG theo NGUỒN THẬT của con số, không theo cột usage_source (cột đó là nhãn
 	// hiển thị và bị vòng gán nhãn ghi đè). 'body' = đọc được usage node thật trong
@@ -188,24 +236,30 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 		raw.CacheReadTokens = row.CacheReadTokens
 		raw.CacheCreationTokens = row.CacheCreationTokens
 	}
-	// QUY ƯỚC Ở ĐÂY LÀ SUBSET, VÀ ĐÓ LÀ SỰ THẬT VỀ CỘT, KHÔNG PHẢI MỘT PHỎNG ĐOÁN.
+	// QUY ƯỚC Ở ĐÂY LÀ SUBSET CHO CẢ HAI CỘT, VÀ ĐÓ LÀ SỰ THẬT VỀ CỘT, KHÔNG PHẢI
+	// MỘT PHỎNG ĐOÁN.
 	//
 	// Con từng đổi vế này sang ConventionForSourceFormat(row.SourceFormat) với lập
 	// luận "khung tới hook đã dịch nên quy ước theo định dạng khung". Lập luận đó
 	// đúng cho việc ĐỌC thân, nhưng SAI ở đây, vì chỗ này không đọc thân — nó đọc
-	// CỘT recovered_input_tokens.
+	// CỘT recovered_input_tokens hoặc input_tokens.
 	//
-	// SaveRecoveredInput (request_logs_repo.go:766) đã GỘP cache vào cột đó theo
-	// đúng quy ước của thân: hình dạng Anthropic thì cộng ba khoản, hình dạng OpenAI
-	// thì giữ nguyên input. Sau bước gộp, thông tin "quy ước gốc là gì" KHÔNG được
-	// lưu ở đâu cả — không có cột cache_separate nào trong request_logs.
+	// SaveRecoveredInput (request_logs_repo.go:766) đã GỘP cache vào
+	// recovered_input_tokens theo đúng quy ước của thân: hình dạng Anthropic thì cộng
+	// ba khoản, hình dạng OpenAI thì giữ nguyên input. Sau bước gộp, thông tin "quy
+	// ước gốc là gì" KHÔNG được lưu ở đâu cả — không có cột cache_separate nào trong
+	// request_logs.
 	//
-	// Nên với tầng giá, con số đã gộp LUÔN mang hình dạng TẬP CON: cache là một phần
-	// của nó. Áp ConventionIndependent lên nó (điều SourceFormat='claude' sẽ làm) là
+	// Cột input_tokens của host CŨNG mang hình dạng tập con, đo trên hệ thật:
+	// 13.709/14.979 hàng host có cache thoả total = input + output với cache ⊂ input
+	// (kể cả claude thật — hàng 5b9a4ee9: cache 199.448 ≤ input 199.450). Nên áp một
+	// quy ước SUBSET cho cả hai nguồn là đúng; áp ConventionIndependent lên chúng là
 	// cộng cache MỘT LẦN NỮA vào con số đã gồm cache — đúng lỗi thu hai lần 147,7
-	// triệu micro. Test TestRecoveredChargeCarriesCache bắt đúng ca này: thân khai
-	// 4000+36000+800, cột gộp thành 40800, và quy ước tách rời cho ra token vào
-	// 40800 thay vì 4000.
+	// triệu micro. Classify tự hạ về input+output trần nếu một hàng lệch (cache >
+	// input), nên nhánh này không bao giờ thu vượt.
+	//
+	// Test TestRecoveredChargeCarriesCache bắt ca thân Anthropic: khai 4000+36000+800,
+	// recovered_input_tokens gộp thành 40800, cache tách ra để tính giá riêng.
 	return billing.Classify(raw, billing.ConventionSubset), source, true
 }
 
