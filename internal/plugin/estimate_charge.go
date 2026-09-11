@@ -225,6 +225,16 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 		source = billing.SourceBody
 	}
 	raw := billing.RawTokens{OutputTokens: out}
+	// CACHE THU LUÔN, KHÔNG PHỤ THUỘC OUTCOME.
+	//
+	// Cache hit = upstream đã đọc cache và trả về — chi phí phát sinh bất kể request
+	// succeeded hay failed. Nếu gác cache trong guard outcome thì request failed (hoặc
+	// canceled nhưng có output) sẽ BỎ cache → thiếu thu. Đo trên hệ thật: request
+	// 82bfd35a có cache_read 24516 (6129 micro × multiplier) nhưng settlement.cache_read
+	// = 0 vì settleRecoveredRow chạy trước Finalize → outcome vẫn 'in_flight' → guard
+	// chặn cache.
+	raw.CacheReadTokens = row.CacheReadTokens
+	raw.CacheCreationTokens = row.CacheCreationTokens
 	// TOKEN VÀO CHỈ THU KHI ĐÃ PHỤC VỤ. Một lượt ngắt sớm để lại prompt lớn và một
 	// khung rỗng; thu cả prompt cho nó là biến request thất bại thành khoản nợ lớn.
 	//
@@ -233,8 +243,6 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 	// vụ), token VÀO chỉ thu khi lượt gọi kết thúc bình thường.
 	if row.Outcome == "succeeded" {
 		raw.InputTokens = in
-		raw.CacheReadTokens = row.CacheReadTokens
-		raw.CacheCreationTokens = row.CacheCreationTokens
 	}
 	// QUY ƯỚC Ở ĐÂY LÀ SUBSET CHO CẢ HAI CỘT, VÀ ĐÓ LÀ SỰ THẬT VỀ CỘT, KHÔNG PHẢI
 	// MỘT PHỎNG ĐOÁN.
