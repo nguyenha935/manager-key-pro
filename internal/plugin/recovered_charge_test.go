@@ -258,3 +258,138 @@ func TestRecoveredChargeSkipsRowsHostAlreadyCharged(t *testing.T) {
 			" host cùng chồng lên một request: thu hai lần", sum, costMicro)
 	}
 }
+
+// TOKEN VÀO CỦA HOST KHÔNG ĐƯỢC RƠI Ở CỬA KẾT TOÁN.
+//
+// Đường của host ghi token vào cột input_tokens và để recovered_input_tokens = 0
+// (SaveRecoveredInput chỉ ghi cột recovered khi host IM LẶNG về input). Bản trước
+// của recoveredShape chỉ đọc recovered_input_tokens, nên với MỌI hàng host phục vụ
+// nó đọc token vào = 0 và cửa thu ĐÚNG MỖI token ra.
+//
+// Đo trên hệ thật: 531 hàng host succeeded có input_tokens > 0 mà settlement
+// uncached_input = 0 — 56,1 triệu token vào bị bỏ. req b89fcdf9 là một hàng: host
+// khai 57.719 in + 85 out, cửa cũ thu 2.125 micro (chỉ 85×25) thay vì 290.720.
+//
+// Đi đúng đường b89fcdf9 (KHÔNG stream): usage.handle của host về TRƯỚC complete,
+// mang số vào; thân không có usage node nên recovered_input_tokens ở nguyên 0.
+func TestHostServedInputIsChargedNotDropped(t *testing.T) {
+	booted := bootTestApp(t)
+	db := booted.db
+	plaintext := seedRealKey(t, db, "k_hin", "u_hin")
+	seedWalletForTest(t, db, "u_hin", 500_000_000)
+
+	const reqID = "req-host-input"
+	if _, errBefore := handleInterceptBefore(
+		interceptPayloadForKey(t, reqID, plaintext, "/v1/messages")); errBefore != nil {
+		t.Fatalf("intercept_before: %v", errBefore)
+	}
+	// intercept_after ghi lượt gọi để handleUsage claim được chủ (usage record của
+	// host không mang request_id).
+	if _, errAfter := handleInterceptAfter(
+		interceptPayloadForKey(t, reqID, plaintext, "/v1/messages")); errAfter != nil {
+		t.Fatalf("intercept_after: %v", errAfter)
+	}
+	// HOST NỘP SỐ VÀO qua đúng hook của nó. Thân KHÔNG được đọc (không gọi
+	// handleResponseAfter), nên recovered_input_tokens ở nguyên 0 — đúng hàng host
+	// thuần như b89fcdf9.
+	usagePayload, _ := json.Marshal(map[string]any{
+		"Provider": "claude", "Model": "claude-opus-5", "APIKey": "k_hin",
+		"AuthID": "claude:apikey:test", "ExecutorType": "ClaudeExecutor",
+		"Detail": map[string]any{
+			"InputTokens": 57719, "OutputTokens": 85, "TotalTokens": 57804,
+		},
+	})
+	if _, errUsage := handleUsage(usagePayload); errUsage != nil {
+		t.Fatalf("handleUsage: %v", errUsage)
+	}
+
+	completePayload, _ := json.Marshal(map[string]any{
+		"RequestID": reqID, "Outcome": "succeeded", "StatusCode": 200,
+	})
+	if _, errComplete := handleComplete(completePayload); errComplete != nil {
+		t.Fatalf("handleComplete: %v", errComplete)
+	}
+
+	// Điều kiện test phải đúng như b89fcdf9: host ghi input_tokens, recovered = 0.
+	var hostIn, recovered int64
+	var outcome string
+	if errRow := db.SQL().QueryRow(`
+		SELECT COALESCE(input_tokens,0), COALESCE(recovered_input_tokens,0),
+		       COALESCE(outcome,'')
+		  FROM request_logs WHERE request_id = ?`, reqID).
+		Scan(&hostIn, &recovered, &outcome); errRow != nil {
+		t.Fatalf("đọc hàng log: %v", errRow)
+	}
+	if hostIn != 57719 || recovered != 0 || outcome != "succeeded" {
+		t.Fatalf("điều kiện test không dựng đúng hàng host thuần: input=%d recovered=%d outcome=%q"+
+			" — muốn 57719/0/succeeded", hostIn, recovered, outcome)
+	}
+
+	// VẾ CHÍNH: token vào của host PHẢI vào hàng kết toán, không bị bỏ.
+	var uIn, uOut int64
+	if errRow := db.SQL().QueryRow(`
+		SELECT COALESCE(uncached_input,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0),
+		       COALESCE(output_tokens,0)+COALESCE(reasoning_tokens,0)
+		  FROM request_settlements WHERE request_id = ?`, reqID).
+		Scan(&uIn, &uOut); errRow != nil {
+		t.Fatalf("đọc hàng kết toán %s: %v", reqID, errRow)
+	}
+	if uIn != 57719 {
+		t.Errorf("hàng kết toán ghi token vào = %d, muốn 57719 — đây đúng là 531 hàng host"+
+			" bị bỏ token vào trên hệ thật (req b89fcdf9)", uIn)
+	}
+	if uOut != 85 {
+		t.Errorf("hàng kết toán ghi token ra = %d, muốn 85", uOut)
+	}
+}
+
+// KHÔNG TIN 100% SỐ VÀO CỦA HOST — CỬA KẾT TOÁN TÍNH THEO SỐ CAO HƠN KHI NGHI NGỜ.
+//
+// Yêu cầu gốc: token gửi về trong body phải được kiểm lại với số thực tế, tránh
+// upstream gửi nhầm/gửi láo. Thước độc lập là request_bytes (đo ở intercept_before):
+// một con số vào lệch quá 40 byte/token là khai láo — đo được 929 hàng claude khai
+// tổng 268.851 token cho prompt mà thước ước ~63,8 TRIỆU.
+//
+// Anh Hà đã chốt: khi nghi ngờ thì THU THEO SỐ CAO HƠN (ước lượng từ độ dài thân),
+// không giữ số láo. Chỉ đổi khi TRƯỢT thước; hàng hợp lý giữ nguyên số đã khai.
+//
+// Seed thẳng một hàng host trượt thước rồi chạy complete — đường settleRecoveredRow
+// là cửa kết toán duy nhất, nên đây là chỗ phòng thủ cuối cho số lọt các thước ghi.
+func TestSuspectHostInputChargesByHigherByteEstimate(t *testing.T) {
+	booted := bootTestApp(t)
+	db := booted.db
+	seedRealKey(t, db, "k_susp", "u_susp")
+	seedWalletForTest(t, db, "u_susp", 500_000_000)
+
+	const reqID = "req-suspect-input"
+	// Hàng host trượt thước: khai 20 token vào cho prompt 500.000 byte (25.000
+	// byte/token, gấp 625 lần ngưỡng 40). recovered = 0, host ghi thẳng input_tokens.
+	if _, errSeed := db.SQL().Exec(`
+		INSERT INTO request_logs (
+			request_id, key_id, user_id, mode, provider, source_format, outcome,
+			usage_source, input_tokens, output_tokens, total_tokens,
+			recovered_input_tokens, request_bytes, request_chars, created_at
+		) VALUES (?, 'k_susp', 'u_susp', 'standard', 'claude', 'claude', 'succeeded',
+			'host', 20, 85, 105, 0, 500000, 500000, 1)`, reqID); errSeed != nil {
+		t.Fatalf("seed hàng host trượt thước: %v", errSeed)
+	}
+
+	settleRecoveredRow(reqID)
+
+	// Số vào phải là ƯỚC LƯỢNG TỪ BYTE (500000/4 = 125000), không phải 20 của host.
+	var uIn, uOut int64
+	if errRow := db.SQL().QueryRow(`
+		SELECT COALESCE(uncached_input,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0),
+		       COALESCE(output_tokens,0)+COALESCE(reasoning_tokens,0)
+		  FROM request_settlements WHERE request_id = ?`, reqID).
+		Scan(&uIn, &uOut); errRow != nil {
+		t.Fatalf("đọc hàng kết toán %s: %v", reqID, errRow)
+	}
+	if uIn != 125000 {
+		t.Errorf("hàng kết toán ghi token vào = %d, muốn 125000 (500000 byte / 4) — cửa"+
+			" đang tin số láo 20 của host thay vì tính theo số cao hơn", uIn)
+	}
+	if uOut != 85 {
+		t.Errorf("hàng kết toán ghi token ra = %d, muốn 85", uOut)
+	}
+}
