@@ -21,7 +21,6 @@
 package billing
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -193,12 +192,33 @@ func ChargeEstimated(db *store.DB, rec UsageRecord, requestID string) (ChargeRes
 	})
 }
 
-func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, error) {
+// chargeContext là phần TIỀN-CHƯA-CHẠM mà charge() và RecordUsageOnly dùng chung:
+// chuẩn hoá, định giá, dựng hàng attempt và claim (hoặc ghi orphan). Nó KHÔNG dịch
+// chuyển tiền và KHÔNG ghi usage_records — người gọi quyết hai việc đó. Tách ra để
+// đường ghi-bằng-chứng không lặp lại logic Claim/orphan vốn là chỗ duy nhất tìm ra
+// request_id cho một usage record của host.
+type chargeContext struct {
+	now                    int64
+	rec                    UsageRecord // đã chuẩn hoá
+	costRec                UsageRecord // bản dùng để tính tiền (input=0 khi Failed)
+	key                    store.Key
+	price                  Price
+	multiplier             float64
+	billable               bool
+	priceSnapshotJSON      string
+	origin                 string
+	revision               string
+	multiplierSnapshotJSON string
+}
+
+// chargePrefix chạy phần money-free. done=true nghĩa là không còn gì để làm (key
+// không tìm thấy → bỏ qua); khi đó out là kết quả người gọi trả nguyên.
+func chargePrefix(db *store.DB, rec UsageRecord, target chargeTarget) (chargeContext, ChargeResult, bool, error) {
 	out := ChargeResult{}
 	now := store.Now()
 	normalized, errNormalize := NormalizeAndValidateUsage(rec)
 	if errNormalize != nil {
-		return out, errNormalize
+		return chargeContext{}, out, false, errNormalize
 	}
 	rec = normalized.Record
 	// For an upstream-failed attempt, request input is evidence that CPA tried
@@ -219,9 +239,9 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	if errKey != nil {
 		if store.IsNotFound(errKey) {
 			log.Printf("[mkp] usage: key %s not found, skipping charge", rec.APIKey)
-			return out, nil
+			return chargeContext{}, out, true, nil
 		}
-		return out, fmt.Errorf("lookup key for usage: %w", errKey)
+		return chargeContext{}, out, false, fmt.Errorf("lookup key for usage: %w", errKey)
 	}
 
 	// Price the call even when it will not be billed: the log shows what it was
@@ -231,7 +251,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	// fallback rate.
 	resolved, errResolve := pricing.Resolve(db, rec.Model)
 	if errResolve != nil && !errors.Is(errResolve, pricing.ErrUnpriced) {
-		return out, fmt.Errorf("resolve price: %w", errResolve)
+		return chargeContext{}, out, false, fmt.Errorf("resolve price: %w", errResolve)
 	}
 	// Legacy usage can arrive without a reservation snapshot. New requests are
 	// stopped by PlaceHold before reaching upstream, so preserve legacy rows here.
@@ -344,7 +364,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 		claimedRID, claimedNo, claimed, errClaim := db.RequestAttempts().Claim(
 			key.ID, rec.AuthID, usage, usageStartMs)
 		if errClaim != nil {
-			return out, fmt.Errorf("claim attempt: %w", errClaim)
+			return chargeContext{}, out, false, fmt.Errorf("claim attempt: %w", errClaim)
 		}
 		if !claimed {
 			// Nothing matched: keep the numbers as an orphan row so they stay
@@ -356,10 +376,34 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 		requestID, attemptNo = claimedRID, claimedNo
 	}
 	out.RequestID, out.AttemptNo = requestID, attemptNo
+	return chargeContext{
+		now: now, rec: rec, costRec: costRec, key: key,
+		price: price, multiplier: multiplier, billable: normalized.Billable,
+		priceSnapshotJSON: priceSnapshotJSON, origin: origin, revision: revision,
+		multiplierSnapshotJSON: multiplierSnapshotJSON,
+	}, out, false, nil
+}
+
+// charge dịch chuyển tiền cho một usage record: chạy phần chung rồi settle hold,
+// tràn gói, tràn ví và ghi usage_records với cost/source/billed thật.
+func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, error) {
+	ctx, out, done, errPrefix := chargePrefix(db, rec, target)
+	if errPrefix != nil || done {
+		return out, errPrefix
+	}
+	now := ctx.now
+	rec = ctx.rec
+	costRec := ctx.costRec
+	key := ctx.key
+	priceSnapshotJSON := ctx.priceSnapshotJSON
+	origin, revision := ctx.origin, ctx.revision
+	multiplierSnapshotJSON := ctx.multiplierSnapshotJSON
+	price := ctx.price
+	requestID, attemptNo := out.RequestID, out.AttemptNo
 
 	// Rule: charge by tokens, not by hook invocations. A failed attempt always
 	// arrives with an empty Detail, so this is also what makes failures free.
-	if !normalized.Billable {
+	if !ctx.billable {
 		if errRecord := recordUsage(db, key, rec, recordInput{
 			cost: out.CostMicro, source: "", billed: 0,
 			requestID: requestID, attemptNo: attemptNo,
@@ -575,6 +619,34 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	return out, nil
 }
 
+// RecordUsageOnly ghi MỘT hàng bằng chứng per-attempt mà KHÔNG chuyển tiền.
+//
+// Đây là vai mới của usage.handle sau khi request.complete thành cửa chốt tiền duy
+// nhất: host về mang số token thật của từng lượt gọi, plugin ghi lại đúng số đó để
+// đối chiếu và để trang thống kê có hàng per-attempt, nhưng cost/source/billed để
+// TRỐNG — cửa kết toán ở complete mới dán vào (PasteUsageSettlement). Không settle
+// hold, không trừ gói, không trừ ví.
+//
+// Dùng chung chargePrefix với charge() nên logic Claim/orphan — chỗ duy nhất tìm ra
+// request_id cho một record không mang id — không bị lặp. ChargeResult.CostMicro trả
+// về là GIÁ host-would-be, CHỈ để handleUsage đối chiếu với số đã chốt, KHÔNG ghi
+// vào hàng.
+func RecordUsageOnly(db *store.DB, rec UsageRecord) (ChargeResult, error) {
+	ctx, out, done, errPrefix := chargePrefix(db, rec, chargeTarget{})
+	if errPrefix != nil || done {
+		return out, errPrefix
+	}
+	if errRecord := recordUsage(db, ctx.key, ctx.rec, recordInput{
+		cost: 0, source: "", billed: 0,
+		requestID: out.RequestID, attemptNo: out.AttemptNo,
+		priceSnapshot: ctx.priceSnapshotJSON, origin: ctx.origin, revision: ctx.revision,
+		multiplierSnapshot: ctx.multiplierSnapshotJSON,
+	}); errRecord != nil {
+		log.Printf("[mkp] record usage-only: %v", errRecord)
+	}
+	return out, nil
+}
+
 // holdGroupID names the package that paid for this request, so the spill path can
 // skip it. Empty when there was no key-quota hold, which lets the spill use the
 // whole chain — there is nothing to double-charge.
@@ -603,7 +675,7 @@ func chargeWallet(db *store.DB, key store.Key, rec UsageRecord, held heldReserva
 	out.Billed = true
 	// Ví đo bằng micro-credit và cả request này trừ từ ví: số tiền ròng đã dịch
 	// chuyển là out.CostMicro (hold đặt lúc nhận + phần trừ thêm, hoặc trừ hoàn khi
-	// hold thừa). Cửa kết toán hoàn đúng con số này khi bị nguồn hạng cao thay thế.
+	// hold thừa).
 	out.WalletMicro = out.CostMicro
 	// Ví đo bằng micro-credit, nên "đơn vị đã trừ" ở đây CHÍNH LÀ số tiền: hold đã
 	// dùng cộng phần trừ thêm. Cùng thang, không phải phép đổi đơn vị.
@@ -760,7 +832,7 @@ func unitSpendFor(dimension string, shape Shape, costMicro int64) int64 {
 	case store.DimensionRequest:
 		// Một request là một đơn vị khi nó đã phục vụ; Billable() > 0 chính là bằng
 		// chứng đó. Trả 0 cho shape rỗng để phép trừ CHÊNH (đơn vị mới trừ đơn vị cũ)
-		// ra đúng 1 ở lần chốt đầu và 0 khi bị thay số cùng đơn vị.
+		// ra đúng 1 ở lần chốt đầu và 0 khi cùng request chốt lại (retry) cùng đơn vị.
 		if shape.Billable() > 0 {
 			return 1
 		}
@@ -911,16 +983,4 @@ func nullInt64(n int64) any {
 		return nil
 	}
 	return n
-}
-
-// HandleUsageJSON is the public entry point called by plugin.handleUsage.
-func HandleUsageJSON(db *store.DB, payload []byte) error {
-	var rec UsageRecord
-	if errUnmarshal := json.Unmarshal(payload, &rec); errUnmarshal != nil {
-		return fmt.Errorf("unmarshal usage: %w", errUnmarshal)
-	}
-	if _, errCharge := Charge(db, rec); errCharge != nil {
-		return fmt.Errorf("charge: %w", errCharge)
-	}
-	return nil
 }

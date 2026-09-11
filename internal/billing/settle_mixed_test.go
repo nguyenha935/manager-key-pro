@@ -65,7 +65,7 @@ func TestSettleHoldMixedUnitsChargesOnlyItsOwnUnit(t *testing.T) {
 
 // ĐƯỜNG TỰ ĐỌC/ƯỚC LƯỢNG TRỪ GÓI THEO ĐÚNG ĐƠN VỊ — KHÔNG THEO MICRO-CREDIT.
 //
-// Settle() của nguồn tự đọc (MoneyMoved=false) tự dịch chuyển tiền qua
+// Settle() của nguồn tự đọc tự dịch chuyển tiền qua
 // applySettlementMoney. Bản trước đưa THẲNG delta (micro-credit) vào SettleHold và
 // consumePackages, nên gói đo bằng TOKEN bị trừ số micro-cost thay vì số token
 // thật — cùng lớp lỗi trộn đơn vị mà TestSettleHoldMixedUnits ghim cho đường host.
@@ -193,4 +193,52 @@ func openBillingDB(t *testing.T) *store.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// VẾ GÁC TRÀN VÍ Ở ĐƯỜNG TỰ ĐỌC: gói credit cạn + key TẮT tràn ví thì
+// phần không phủ là THẤT THU, không được lén trừ ví.
+//
+// applySettlementMoney (lần chốt đầu của đường tự đọc) khi gói credit không phủ
+// nổi vẫn trừ ví BẤT KỂ key có bật tràn ví hay không — lệch với billing.Charge
+// (charge.go:496 gác đúng cờ). Test seed ví dư để phân biệt: nếu vế gác thiếu, ví
+// bị trừ; có vế gác, ví nguyên vẹn.
+func TestSelfReadCreditRespectsOverflowFlag(t *testing.T) {
+	db := openBillingDB(t)
+	key := seedKeyOnly(t, db) // mặc định OverflowToWallet = false
+	if _, errBal := db.Users().AdjustBalance(key.UserID, 1_000_000_000, store.ReasonRecharge,
+		"seed-bal", "system", key.ID); errBal != nil {
+		t.Fatalf("nap vi: %v", errBal)
+	}
+	tiny := int64(1)
+	if _, errPkg := db.KeyPackages().Create(store.CreateKeyPackageInput{
+		KeyID: key.ID, UserID: key.UserID, QuotaMode: store.QuotaModeLifetime,
+		Dimension: store.DimensionCredit, TotalAmount: &tiny,
+	}); errPkg != nil {
+		t.Fatalf("goi credit can: %v", errPkg)
+	}
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-self-credit-nooverflow"
+	if _, errHold := PlaceHold(db, reqID, key.ID, "m"); errHold != nil {
+		t.Fatalf("hold: %v", errHold)
+	}
+
+	start := walletBalance(t, db, key.UserID)
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200}, ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	if _, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	}); errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+
+	if end := walletBalance(t, db, key.UserID); end != start {
+		t.Errorf("vi tru %d — key TAT tran vi thi phan credit khong phu phai that thu, khong cham vi",
+			start-end)
+	}
+	if _, moved := settlementMoneyMoved(t, db, reqID); moved != 0 {
+		t.Errorf("money_moved_micro = %d, muon 0 — khong dong nao vao vi khi tran vi tat", moved)
+	}
 }

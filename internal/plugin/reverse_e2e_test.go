@@ -80,25 +80,36 @@ func settlementOf(t *testing.T, db *store.DB, reqID string) (rank int, cost int6
 	return rank, cost, true
 }
 
-// ĐẦU–CUỐI: SỐ ĐO CỦA HOST THAY SỐ SUY RA, KHÔNG CỘNG VÀO NÓ.
+// usageCostSum cộng cost của MỌI hàng usage_records của một request — đây là con số
+// các trang thống kê (analytics, portal) hiển thị, nên nó phải bằng đúng cost_micro
+// đã chốt, không nhân theo số lượt.
+func usageCostSum(t *testing.T, db *store.DB, reqID string) int64 {
+	t.Helper()
+	var sum int64
+	if errScan := db.SQL().QueryRow(
+		`SELECT COALESCE(SUM(cost),0) FROM usage_records WHERE request_id = ?`, reqID).
+		Scan(&sum); errScan != nil {
+		t.Fatalf("cộng cost usage_records %s: %v", reqID, errScan)
+	}
+	return sum
+}
+
+// ĐẦU–CUỐI: USAGE CỦA HOST LÀ BẰNG CHỨNG, KHÔNG QUYẾT TIỀN.
 //
-// Đi đúng trình tự đường STREAM trên hệ thật, và đó là trình tự gây lỗi:
+// Đi đúng trình tự đường STREAM trên hệ thật:
 //
-//	intercept_before → stream_chunk → request.complete (plugin nộp số TỰ ĐẾM)
+//	intercept_before → stream_chunk → request.complete (cửa CHỐT tiền, số tự đọc)
 //	                                → usage.handle    (số host về SAU, tới 32 giây)
 //
-// Thứ tự đó KHÔNG phải ngẫu nhiên: handlers_stream.go:152 gọi lifecycle.complete()
-// trước rồi mới streamUsage.Publish(), mà Publish chỉ XẾP HÀNG (usage/manager.go:338).
-// Nên đường tự đếm gần như luôn nộp trước.
+// Thứ tự đó nằm trong mã host: handlers_stream.go:152 gọi lifecycle.complete() trước
+// rồi mới streamUsage.Publish(), mà Publish chỉ XẾP HÀNG (usage/manager.go:338).
 //
-// BẢN TRƯỚC CỦA TEST NÀY canh một vế HOÀN: nó đọc usage_records ref 'estimate:%' và
-// đòi hàng đó bị hạ billed=0/cost=0. Vế hoàn đó đã bị xoá cùng ReverseEstimatedCharge,
-// vì nó chỉ đúng khi nằm ở đúng MỘT vị trí giữa Charge và AttachUsage — dấu hiệu của
-// kiến trúc sai, không phải của một vế khó.
-//
-// Giờ luật là HẠNG NGUỒN: estimated < body < host. Cửa giữ MỘT hàng settlement, và
-// nguồn hạng cao THAY con số chứ không cộng vào. Test canh đúng điều đó.
-func TestHostUsageSupersedesTheEstimatedNumber(t *testing.T) {
+// SAU KHI HẠ usage.handle: request.complete là cửa chốt tiền DUY NHẤT. usage.handle
+// thôi gọi Settle — nó chỉ ghi hàng bằng chứng per-attempt rồi dán số đã chốt xuống.
+// Nên hạng settlement KHÔNG lên host, và tiền chốt là số cửa complete đã tính. Test
+// canh: (1) host không đổi số đã chốt; (2) SUM(usage_records.cost) == cost_micro —
+// hội tụ, không nhân đôi (chính là 1.073 request mang cả hai hàng usage trên hệ thật).
+func TestHostUsageIsEvidenceOnlyNotSettlement(t *testing.T) {
 	booted := bootTestApp(t)
 	db := booted.db
 	plaintext := seedRealKey(t, db, "k_rev", "u_rev")
@@ -112,15 +123,22 @@ func TestHostUsageSupersedesTheEstimatedNumber(t *testing.T) {
 		`{"id":"msg_1","type":"message","content":[{"type":"text","text":"cau tra loi that"}]}`)
 
 	rankLow, costLow, found := settlementOf(t, db, reqID)
-	if !found {
-		t.Skipf("điều kiện test không thành: đường tự đếm chưa nộp số nào")
+	if !found || costLow <= 0 {
+		t.Skipf("điều kiện test không thành: đường tự đếm chưa nộp số (cost = %d)", costLow)
 	}
-	if rankLow >= int(billing.SourceHost) {
-		t.Fatalf("hạng trước khi host về = %d, muốn thấp hơn %d",
-			rankLow, int(billing.SourceHost))
+	// Hạng chốt là của đường tự đọc/tự đếm (estimated hoặc body) — host không còn
+	// vào ledger nên không có hạng nào cao hơn body.
+	if rankLow > int(billing.SourceBody) {
+		t.Fatalf("hạng khi complete chốt = %d, muốn <= %d (body)",
+			rankLow, int(billing.SourceBody))
+	}
+	// Cửa complete đã chốt, và số đó đã được dán xuống usage_records (hàng bằng
+	// chứng tự sinh khi host im lặng).
+	if sum := usageCostSum(t, db, reqID); sum != costLow {
+		t.Errorf("SUM(usage_records.cost) = %d sau complete, muốn %d (= cost_micro)", sum, costLow)
 	}
 
-	// SỐ THẬT CỦA HOST VỀ SAU.
+	// SỐ THẬT CỦA HOST VỀ SAU — usage.handle ghi bằng chứng, KHÔNG chuyển tiền.
 	if _, errUsage := handleUsage(hostUsagePayload(t, "k_rev", 5000, 120, 5120)); errUsage != nil {
 		t.Fatalf("handleUsage: %v", errUsage)
 	}
@@ -129,15 +147,18 @@ func TestHostUsageSupersedesTheEstimatedNumber(t *testing.T) {
 	if !foundHigh {
 		t.Fatalf("hàng kết toán biến mất sau khi host về")
 	}
-	// VẾ CHÍNH 1: hạng phải lên host — số đo thay số suy ra.
-	if rankHigh != int(billing.SourceHost) {
-		t.Errorf("hạng sau khi host về = %d, muốn %d (host) — số suy ra vẫn đè số đo",
-			rankHigh, int(billing.SourceHost))
+	// VẾ CHÍNH 1: host KHÔNG đổi số đã chốt — nó chỉ là bằng chứng + đối chiếu.
+	if rankHigh != rankLow {
+		t.Errorf("hạng đổi từ %d thành %d vì host về — host không còn quyết tiền", rankLow, rankHigh)
 	}
-	// VẾ CHÍNH 2: tiền chốt KHÔNG được là tổng hai lần thu. Đây chính là 1.073 request
-	// mang cả hai hàng usage (835.998.984 micro) trên hệ thật.
-	if costHigh == costLow+costHigh {
-		t.Errorf("tiền chốt = %d là tổng của cả hai nguồn: thu hai lần", costHigh)
+	if costHigh != costLow {
+		t.Errorf("tiền chốt đổi từ %d thành %d vì host về — host không còn quyết tiền", costLow, costHigh)
+	}
+	// VẾ CHÍNH 2: SUM(usage_records.cost) HỘI TỤ về đúng cost_micro, KHÔNG nhân đôi.
+	// Đây chính là 1.073 request mang cả hai hàng usage (835.998.984 micro) trên hệ thật.
+	if sum := usageCostSum(t, db, reqID); sum != costHigh {
+		t.Errorf("SUM(usage_records.cost) = %d, muốn %d (= cost_micro) — dán trùng hoặc thu hai lần",
+			sum, costHigh)
 	}
 	if costHigh <= 0 {
 		t.Errorf("tiền chốt = %d, muốn > 0", costHigh)
@@ -156,19 +177,19 @@ func TestHostUsageSupersedesTheEstimatedNumber(t *testing.T) {
 
 // BẬC 4 (P1-6): CỘT TIỀN HIỂN THỊ PHẢI BÁM SỔ CÁI, KHÔNG ĐẾM HAI LẦN.
 //
-// Sổ cái request_settlements đã đúng nhờ Bậc 1–3: host THAY số ước lượng, cost_micro
-// giữ đúng số host. Nhưng cột request_logs.cost — thứ dashboard, trang key và log
-// tổng đọc — đi qua HAI vế ghi khác ngữ nghĩa:
+// Sổ cái request_settlements làm chủ số tiền. Nhưng cột request_logs.cost — thứ
+// dashboard, trang key và log tổng đọc — đi qua HAI vế ghi khác ngữ nghĩa:
 //
 //	đường tự đọc: SetRecoveredCost → SET cost = estCost
 //	đường host:   AttachUsage      → cost = cost + hostCost   (CỘNG DỒN)
 //
-// Không vế nào gỡ số est khi host thắng, nên cột hiển thị đọng lại est + host —
+// Không vế nào gỡ số est khi host về, nên cột hiển thị từng đọng lại est + host —
 // đúng motif 1.073 hàng đôi (835.998.984 micro), lần này sống ở cột hiển thị. Đo
 // bằng probe: settlement=84000 mà request_logs.cost=84555.
 //
-// Luật đúng: sổ cái làm chủ. request_logs.cost phải BẰNG cost_micro đã chốt.
-func TestDisplayCostFollowsSettlementAfterSupersede(t *testing.T) {
+// Luật đúng: sổ cái làm chủ. request_logs.cost phải BẰNG cost_micro đã chốt, dù
+// host có về sau (host giờ chỉ là bằng chứng, không đổi sổ cái).
+func TestDisplayCostFollowsSettlement(t *testing.T) {
 	booted := bootTestApp(t)
 	db := booted.db
 	plaintext := seedRealKey(t, db, "k_disp", "u_disp")

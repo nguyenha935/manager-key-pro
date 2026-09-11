@@ -19,28 +19,25 @@ import (
 //	ChargeEstimated + EstimateRefID   một khuôn ref riêng
 //	SetRecoveredCost                  ghi cost riêng cho hàng tự đếm
 //
-// Không lớp nào chữa được gốc: gốc là "hai đường". Giờ chỉ còn MỘT cửa —
-// billing.Settle — và nó tự phân xử bằng HẠNG NGUỒN, nên bốn lớp trên biến mất
-// cùng lúc chứ không phải được vá thêm.
+// Không lớp nào chữa được gốc: gốc là "hai đường". Giờ chỉ còn MỘT cửa CHỐT TIỀN —
+// billing.Settle, gọi TỪ ĐÂY và chỉ từ đây — nên bốn lớp trên biến mất cùng lúc
+// chứ không phải được vá thêm.
 //
-// ── VÌ SAO HẠNG NGUỒN THAY ĐƯỢC TẤT CẢ ───────────────────────────────────────
+// ── VÌ SAO MỘT CỬA MỘT NGƯỜI GỌI LÀ ĐỦ ──────────────────────────────────────
 //
-// Vấn đề cũ không phải "ai chạy trước" mà "hai bên không biết nhau". Hạng nguồn
-// trả lời dứt điểm: estimated < body < host. Cửa ghi hạng vào hàng settlement, nên
+// Vấn đề cũ không phải "ai chạy trước" mà "hai bên không biết nhau". usage.handle
+// đã thôi quyết tiền: nó xuống vai ghi bằng chứng per-attempt rồi dán số đã chốt
+// xuống. Nên số host KHÔNG còn vào cửa, và request.complete là chỗ DUY NHẤT chốt
+// tiền — không còn hai con số tranh nhau để phải phân xử bằng hạng.
 //
-//   - đường này chạy TRƯỚC (thường thế, vì request.complete về trước usage.handle
-//     — handlers_stream.go:152 gọi lifecycle.complete rồi mới Publish, mà Publish
-//     chỉ xếp hàng): nó chốt số hạng thấp, rồi host về thay bằng số hạng cao.
-//   - đường này chạy SAU: cửa thấy hạng host đã chốt và bỏ qua ngay.
-//
-// Không cần hỏi "host đã thu chưa", không cần khoá, không cần hoàn.
+// Hạng nguồn (estimated/body) vẫn ghi vào hàng settlement làm NHÃN chất lượng, còn
+// việc chốt tiền chỉ chạy đúng một lần mỗi request (AttemptNo=0, một handleComplete).
 //
 // ── VÌ SAO GỌI TỪ request.complete VẪN ĐÚNG ─────────────────────────────────
 //
-// Cửa tiền KHÔNG còn đặt ở đây theo nghĩa cũ: chỗ này chỉ NỘP một con số kèm hạng,
-// còn việc con số nào thắng do cửa quyết. Gọi sau Finalize vì lúc đó kết quả đã
-// chốt, nên câu "đã phục vụ chưa" có câu trả lời xác định — không phải để tranh
-// chạy trước host.
+// Gọi sau Finalize vì lúc đó kết quả đã chốt, nên câu "đã phục vụ chưa" có câu trả
+// lời xác định. Số tiền chốt ở đây là số cuối; usage.handle về sau (nếu có) chỉ
+// dán lại số này xuống usage_records, không đổi nó.
 func settleRecoveredRow(requestID string) {
 	if app == nil || requestID == "" {
 		return
@@ -85,7 +82,7 @@ func settleRecoveredRow(requestID string) {
 		APIKey: row.KeyID,
 		AuthID: row.UpstreamAccount,
 	}
-	result, errSettle := billing.Settle(app.db, billing.SettleRequest{
+	_, errSettle := billing.Settle(app.db, billing.SettleRequest{
 		RequestID: requestID,
 		Source:    source,
 		Shape:     shape,
@@ -98,23 +95,49 @@ func settleRecoveredRow(requestID string) {
 		log.Printf("[mkp] ket toan so tu doc: %v", errSettle)
 		return
 	}
-	// DÁN TIỀN LÊN HÀNG LOG — vế này bắt buộc, và thiếu nó là một lỗi con vừa tự tạo.
+	// KHÔNG CÒN GUARD `!result.Applied`, và bỏ nó là một sửa lỗi hội tụ.
+	//
+	// Guard cũ trả về khi lần nộp này không đổi số (đã có nguồn hạng ≥ chốt trước).
+	// Nhưng dán cost lên usage_records phải chạy DÙ lần này không đổi settlement: ca
+	// usage-về-trước-complete, hàng usage đã tồn tại với cost=0, và chính lần Settle
+	// này (dù chỉ xác nhận lại hạng) là lúc số đã sẵn để dán. Cửa vẫn là nguồn chuẩn
+	// — PasteUsageSettlement đọc thẳng từ request_settlements, không từ result.
+	//
+	// HOST IM LẶNG: ~5% request kết thúc mà usage.handle không hề về, nên không có
+	// hàng usage_records nào để dán. Sinh MỘT hàng bằng chứng attempt_no=0 từ hàng
+	// log để SUM(usage_records.cost) khớp sổ cái ngay khi request kết thúc. Host về
+	// sau (nếu có) đè qua MAX(attempt_no).
+	if _, errSynth := app.db.RequestLogs().SynthesizeUsageRow(requestID); errSynth != nil {
+		log.Printf("[mkp] sinh hang bang chung: %v", errSynth)
+	}
+	// DÁN TIỀN LÊN usage_records + HÀNG LOG — vế này bắt buộc, và thiếu nó là một lỗi
+	// con vừa tự tạo.
 	//
 	// Cửa kết toán ghi vào request_settlements, nhưng MÀN HÌNH đọc request_logs.cost
-	// (dashboard, trang key, log tổng — cả ba). Bỏ SetRecoveredCost mà không thay
-	// bằng gì thì tiền đã trừ thật trong khi mọi chỗ hiển thị vẫn đọc 0, và badge
-	// "chưa thu được" hiện trên hàng đã thu đủ — đúng lớp lỗi đã đo ở 178 usage
-	// record ref 'usage:orphan:*'.
+	// (dashboard, trang key, log tổng) và các trang thống kê SUM usage_records.cost.
+	// Bỏ dán mà không thay bằng gì thì tiền đã trừ thật trong khi mọi chỗ hiển thị
+	// vẫn đọc 0, và badge "chưa thu được" hiện trên hàng đã thu đủ.
 	//
 	// Đo bằng test: hàng req-dbg có settlement rank=2 cost=609000 mà
 	// request_logs.cost = 0. TestNonStreamingBodyTokensChargeInputDeterministically
 	// bắt đúng ca này.
-	if !result.Applied {
+	if _, errPaste := app.db.RequestLogs().PasteUsageSettlement(requestID); errPaste != nil {
+		log.Printf("[mkp] dan tien len usage: %v", errPaste)
+	}
+	// TIỀN HIỂN THỊ LẤY TỪ SỔ CÁI, KHÔNG TỪ result. Sau khi bỏ guard !Applied, một lần
+	// Settle không đổi số (đã có nguồn hạng ≥ chốt trước) trả result.CostMicro = 0 —
+	// dán 0 lên hàng log là xoá số đã thu đúng. request_settlements là nguồn chuẩn:
+	// đọc thẳng cost đã chốt để cột hiển thị luôn bám sổ cái.
+	settled, _, has, errSettled := billing.SettledCost(app.db, requestID)
+	if errSettled != nil {
+		log.Printf("[mkp] doc tien da chot de dan len log: %v", errSettled)
 		return
 	}
-	if errCost := app.db.RequestLogs().SetRecoveredCost(requestID, row.UsageSource,
-		result.CostMicro, result.CostMicro); errCost != nil {
-		log.Printf("[mkp] dan tien len hang log: %v", errCost)
+	if has {
+		if errCost := app.db.RequestLogs().SetRecoveredCost(requestID, row.UsageSource,
+			settled, settled); errCost != nil {
+			log.Printf("[mkp] dan tien len hang log: %v", errCost)
+		}
 	}
 }
 

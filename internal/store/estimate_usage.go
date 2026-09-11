@@ -1,6 +1,9 @@
 package store
 
-import "fmt"
+import (
+	"database/sql"
+	"fmt"
+)
 
 // EstimatedUsageInput là kết quả một lần TỰ ĐẾM token, sẵn sàng để ghi.
 type EstimatedUsageInput struct {
@@ -143,11 +146,10 @@ func (r *RequestLogsRepo) SetRecoveredCost(requestID, source string, costMicro, 
 // est + host — đúng motif 1.073 hàng đôi, sống ở cột hiển thị (đo bằng probe:
 // settlement 84000 mà cột hiển thị 84555).
 //
-// Cửa kết toán (request_settlements) là nguồn chuẩn: nó THAY số theo hạng và tự
-// cộng dồn retry qua addWithinRank, nên cost_micro của nó là số đúng của CẢ
-// request. SET thẳng — không cộng — đè lại con số CỘNG DỒN trung gian mà
-// AttachUsage vừa ghi, đưa cột hiển thị về đúng sổ cái. Gọi SAU AttachUsage (host
-// ghi nhãn/token xong) và chỉ trên đường host, nơi Settle vừa chốt hạng cao nhất.
+// Cửa kết toán (request_settlements) là nguồn chuẩn: cost_micro của nó là số đã
+// chốt của CẢ request. SET thẳng — không cộng — đè lại con số CỘNG DỒN trung gian
+// mà AttachUsage vừa ghi, đưa cột hiển thị về đúng sổ cái. Gọi SAU AttachUsage
+// (host ghi nhãn/token xong).
 func (r *RequestLogsRepo) SetSettledCost(requestID string, costMicro int64) error {
 	if requestID == "" {
 		return nil
@@ -158,4 +160,123 @@ func (r *RequestLogsRepo) SetSettledCost(requestID string, costMicro int64) erro
 		return fmt.Errorf("set settled cost: %w", errExec)
 	}
 	return nil
+}
+
+// PasteUsageSettlement dán số tiền ĐÃ CHỐT của cửa kết toán lên usage_records,
+// HỘI TỤ giữa hai goroutine không ràng buộc thứ tự.
+//
+// VÌ SAO CẦN: sau khi usage.handle thôi quyết tiền, các hàng usage_records của một
+// request mang cost=0/source=NULL. Nhưng trang thống kê (analytics, portal) tính
+// TIỀN bằng SUM(usage_records.cost), và bảng admin chia cost theo source. Nên số đã
+// chốt ở request_settlements phải được DÁN xuống các hàng đó — đúng MỘT LẦN cho cả
+// request, không nhân theo số lượt.
+//
+// HỘI TỤ: cả handleUsage (sau khi ghi hàng) VÀ settleRecoveredRow (sau khi Settle)
+// đều gọi hàm này. Ai chạy trước mà thiếu vế kia (chưa có settlement, hoặc chưa có
+// hàng phục vụ) → no-op; ai chạy sau cùng có đủ cả hai → dán đúng. Idempotent, bất
+// biến thứ tự.
+//
+// HÀNG CHUẨN = lượt đã PHỤC VỤ (input+output>0) có attempt_no LỚN NHẤT — khớp lượt
+// cuối mà MarkFinal chọn. Nó nhận TRỌN tổng; mọi hàng phục vụ khác về 0. Hàng
+// failed/0-token giữ nguyên (billed=0). Retry trickle: MAX(attempt_no) tính lại mỗi
+// lần nên hàng chuẩn dời sang lượt mới nhất, lượt cũ re-zero. Orphan (request_id
+// NULL) không khớp.
+func (r *RequestLogsRepo) PasteUsageSettlement(requestID string) (bool, error) {
+	if requestID == "" {
+		return false, nil
+	}
+	var costMicro int64
+	var paymentSource string
+	errRead := r.db.sql.QueryRow(
+		`SELECT cost_micro, COALESCE(payment_source,'')
+		   FROM request_settlements WHERE request_id = ?`, requestID).
+		Scan(&costMicro, &paymentSource)
+	if errRead == sql.ErrNoRows {
+		return false, nil // chưa chốt tiền — vế kia sẽ dán khi settlement về
+	}
+	if errRead != nil {
+		return false, fmt.Errorf("read settlement for paste: %w", errRead)
+	}
+	applied := false
+	errTx := r.db.Tx(func(tx *sql.Tx) error {
+		const servedFilter = `request_id = ? AND input_tokens + output_tokens > 0`
+		const maxServed = `(SELECT MAX(attempt_no) FROM usage_records WHERE ` + servedFilter + `)`
+		res, errCanon := tx.Exec(`
+			UPDATE usage_records SET cost = ?, source = NULLIF(?, ''), billed = 1
+			 WHERE `+servedFilter+` AND attempt_no = `+maxServed,
+			costMicro, paymentSource, requestID, requestID)
+		if errCanon != nil {
+			return fmt.Errorf("paste canonical usage cost: %w", errCanon)
+		}
+		affected, errRows := res.RowsAffected()
+		if errRows != nil {
+			return fmt.Errorf("paste canonical rows: %w", errRows)
+		}
+		applied = affected > 0
+		if _, errZero := tx.Exec(`
+			UPDATE usage_records SET cost = 0, source = NULLIF(?, ''), billed = 1
+			 WHERE `+servedFilter+` AND attempt_no <> `+maxServed,
+			paymentSource, requestID, requestID); errZero != nil {
+			return fmt.Errorf("zero other usage cost: %w", errZero)
+		}
+		return nil
+	})
+	if errTx != nil {
+		return false, errTx
+	}
+	return applied, nil
+}
+
+// SynthesizeUsageRow sinh MỘT hàng usage_records attempt_no=0 khi host im lặng.
+//
+// VÌ SAO: ~5% request kết thúc mà usage.handle KHÔNG hề về (host đọc không ra khung
+// usage), nên không có hàng nào để PasteUsageSettlement dán. Không có hàng thì
+// SUM(usage_records.cost) của request đó = 0 dù tiền đã trừ thật — badge "chưa thu
+// được" trên request đã thu đủ. settleRecoveredRow gọi hàm này khi đếm được 0 hàng,
+// dựng bằng chứng từ chính hàng log (token đã cứu/đọc) rồi để PasteUsageSettlement
+// dán số. Host về sau (nếu có) đè qua MAX(attempt_no) vì nó đánh số từ 1.
+//
+// attempt_no=0 an toàn: Register đánh số từ 1, nên hàng này không đè lượt gọi có chủ
+// nào và cũng không bị lượt nào đè cho tới khi host thật về.
+//
+// TỰ GÁC bằng NOT EXISTS: chỉ sinh khi CHƯA có hàng phục vụ nào (host im lặng).
+// Nếu host đã ghi một hàng có token thì sinh thêm là nhân đôi token — ref_id riêng
+// nên ON CONFLICT không chặn được ca đó, phải gác bằng chính điều kiện "chưa có
+// bằng chứng". Idempotent: gọi lại sau khi host về không sinh thêm.
+func (r *RequestLogsRepo) SynthesizeUsageRow(requestID string) (bool, error) {
+	if requestID == "" {
+		return false, nil
+	}
+	res, errExec := r.db.sql.Exec(`
+		INSERT INTO usage_records (
+			key_id, user_id, provider, model, requested_name, upstream_account,
+			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
+			cache_read_tokens, cache_creation_tokens,
+			cost, source, billed, client_request_id, request_id, ref_id,
+			attempt_no, status, created_at
+		)
+		SELECT key_id, user_id, provider,
+		       COALESCE(NULLIF(model_served,''), model_requested), alias, upstream_account,
+		       CASE WHEN COALESCE(recovered_input_tokens,0) > 0
+		            THEN recovered_input_tokens ELSE COALESCE(input_tokens,0) END,
+		       CASE WHEN COALESCE(recovered_output_tokens,0) > COALESCE(output_tokens,0)
+		            THEN recovered_output_tokens ELSE COALESCE(output_tokens,0) END,
+		       COALESCE(reasoning_tokens,0), COALESCE(cached_tokens,0),
+		       COALESCE(cache_read_tokens,0), COALESCE(cache_creation_tokens,0),
+		       0, NULL, 0, request_id, request_id, 'usage:' || request_id || ':0',
+		       0, 'ok', ?
+		  FROM request_logs
+		 WHERE request_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM usage_records
+		                    WHERE request_id = ? AND input_tokens + output_tokens > 0)
+		ON CONFLICT(ref_id) DO NOTHING`,
+		Now(), requestID, requestID)
+	if errExec != nil {
+		return false, fmt.Errorf("synthesize usage row: %w", errExec)
+	}
+	affected, errRows := res.RowsAffected()
+	if errRows != nil {
+		return false, fmt.Errorf("synthesize usage rows: %w", errRows)
+	}
+	return affected > 0, nil
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nguyenha935/manager-key-pro/internal/billing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -235,24 +234,27 @@ func TestRecoveredChargeSkipsRowsHostAlreadyCharged(t *testing.T) {
 		t.Fatalf("handleComplete: %v", errComplete)
 	}
 
-	// GIỜ VẾ NÀY ĐƯỢC CANH BẰNG HẠNG NGUỒN, không bằng "có sinh hàng hay không".
+	// GIỜ VẾ CHỐNG THU HAI LẦN ĐƯỢC CANH BẰNG SUM(usage_records.cost) == cost_micro.
 	//
-	// Bản cũ phải đếm hàng usage_records ref 'estimate:%' và mong nó bằng 0, tức
-	// đường tự đọc phải TỰ BIẾT im lặng — nó làm việc đó bằng một truy vấn hỏi
-	// usage_records cộng một khoá charge_claims, và vẫn hở (9/241 request mang cả
-	// hai hàng sau bản khoá).
+	// Bản cũ đếm hàng usage_records ref 'estimate:%' và mong nó bằng 0, hoặc canh
+	// hạng nguồn lên host — cả hai đều là hình dạng của kiến trúc "hai đường tiền".
 	//
-	// Giờ đường tự đọc cứ nộp số, còn cửa phân xử: hàng settlement phải mang hạng
-	// HOST (3), không phải hạng body/estimated. Đó là vế chống thu hai lần, và nó
-	// không phụ thuộc hook nào về trước.
-	var rank int
+	// Sau khi hạ usage.handle: chỉ còn MỘT cửa chốt tiền (request.complete). Host ghi
+	// hàng bằng chứng qua handleUsage rồi dán số đã chốt xuống — nên tổng cost của mọi
+	// hàng usage_records phải HỘI TỤ về đúng cost_micro, dù handleUsage và complete
+	// chạy thứ tự nào. Tổng gấp đôi chính là 1.073 request mang cả hai hàng usage
+	// (835.998.984 micro) trên hệ thật.
+	var costMicro int64
 	if errRow := db.SQL().QueryRow(
-		`SELECT source_rank FROM request_settlements WHERE request_id = ?`, reqID).
-		Scan(&rank); errRow != nil {
-		t.Fatalf("đọc hạng nguồn đã chốt: %v", errRow)
+		`SELECT cost_micro FROM request_settlements WHERE request_id = ?`, reqID).
+		Scan(&costMicro); errRow != nil {
+		t.Fatalf("đọc tiền đã chốt: %v", errRow)
 	}
-	if rank != int(billing.SourceHost) {
-		t.Errorf("hạng nguồn đã chốt = %d, muốn %d (host) — số tự đọc đè lên số đo của host",
-			rank, int(billing.SourceHost))
+	if costMicro <= 0 {
+		t.Fatalf("tiền đã chốt = %d, muốn > 0", costMicro)
+	}
+	if sum := usageCostSum(t, db, reqID); sum != costMicro {
+		t.Errorf("SUM(usage_records.cost) = %d, muốn %d (= cost_micro) — số tự đọc và số"+
+			" host cùng chồng lên một request: thu hai lần", sum, costMicro)
 	}
 }

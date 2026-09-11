@@ -6,18 +6,15 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// MỘT BỘ TOKEN, MỘT QUY ƯỚC, MỘT SỐ TIỀN — trên cả hai cửa.
-//
-// Charge (trừ tiền) và Settle (chốt sổ) cùng nhận một usage record của host. Bản
-// 18afaa0 ghi đè rec.Semantics theo request_logs.source_format SAU Charge, nên
-// Charge tính theo quy ước của executor còn Settle tính theo quy ước của định dạng
-// client: cùng bộ token, hai số tiền, và hàng settlement lệch với tiền đã trừ.
+// MỘT BỘ TOKEN, MỘT QUY ƯỚC — Charge đọc đúng quy ước của host.
 //
 // Số host đọc từ khung THÔ của upstream (claude_executor_stream.go:428 parse trước
 // khi dịch ở :486), nên quy ước của nó là ConventionFor(Provider, ExecutorType) —
 // source_format là định dạng CLIENT và chỉ đúng cho đường tự đọc thân. Test này
-// gài source_format NGƯỢC với executor để bắt bất kỳ vế nào lén tra lại nó.
-func TestChargeAndSettleAgreeOnHostConvention(t *testing.T) {
+// gài source_format NGƯỢC với executor để bắt bất kỳ vế nào lén tra lại nó: bản
+// 18afaa0 ghi đè rec.Semantics theo request_logs.source_format, cho ra số tiền sai
+// quy ước.
+func TestChargeReadsHostConvention(t *testing.T) {
 	cases := []struct {
 		name, provider, executor, sourceFormat string
 		want                                   Convention
@@ -88,27 +85,6 @@ func TestChargeAndSettleAgreeOnHostConvention(t *testing.T) {
 			}
 			if charged.RequestID != reqID || charged.CostMicro <= 0 {
 				t.Fatalf("charge: request=%q cost=%d, muốn %q và > 0", charged.RequestID, charged.CostMicro, reqID)
-			}
-			settled, errSettle := Settle(db, SettleRequest{
-				RequestID: reqID, Source: SourceHost, Shape: rec.Shape(), Record: rec,
-				AttemptNo: charged.AttemptNo, MoneyMoved: true, MoneyMovedMicro: charged.WalletMicro,
-			})
-			if errSettle != nil {
-				t.Fatalf("settle: %v", errSettle)
-			}
-			if settled.CostMicro != charged.CostMicro {
-				t.Errorf("Settle chốt %d, Charge đã trừ %d — hai cửa tính cùng bộ token"+
-					" theo hai quy ước", settled.CostMicro, charged.CostMicro)
-			}
-			var stored int64
-			var convention string
-			if errRow := db.SQL().QueryRow(`SELECT cost_micro, convention FROM request_settlements
-				WHERE request_id = ?`, reqID).Scan(&stored, &convention); errRow != nil {
-				t.Fatalf("đọc settlement: %v", errRow)
-			}
-			if stored != charged.CostMicro || convention != string(tc.want) {
-				t.Errorf("settlement ghi cost=%d convention=%q, muốn %d/%q",
-					stored, convention, charged.CostMicro, tc.want)
 			}
 		})
 	}

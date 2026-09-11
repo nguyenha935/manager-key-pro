@@ -655,11 +655,15 @@ func providerFromMetadata(meta map[string]any) string {
 	return ""
 }
 
-// handleUsage charges one usage record and folds its numbers into the log.
+// handleUsage ghi BẰNG CHỨNG per-attempt của host và gấp số token vào hàng log.
 //
-// The host publishes one record per upstream attempt on a single FIFO worker, and
-// the queue is unbounded, so this hook stays deliberately thin: claim, charge,
-// update. Anything expensive here becomes memory pressure inside CPA.
+// KHÔNG còn quyết tiền. request.complete là cửa chốt tiền DUY NHẤT; usage.handle chỉ
+// còn ba việc: ghi con số thật của từng lượt gọi vào usage_records (cost để trống),
+// đối chiếu số host với số đã chốt để phát hiện lệch, và dán số đã chốt xuống hàng
+// usage khi cả hai vế đã sẵn (PasteUsageSettlement — hội tụ với settleRecoveredRow).
+//
+// Host publish một record mỗi lượt gọi trên một worker FIFO, hàng đợi không giới
+// hạn, nên hook này giữ mỏng: mọi việc nặng ở đây thành áp lực bộ nhớ trong CPA.
 func handleUsage(payload []byte) ([]byte, error) {
 	if app == nil {
 		return okEnvelopeJSON(`{}`)
@@ -675,117 +679,39 @@ func handleUsage(payload []byte) ([]byte, error) {
 	}
 	rec = normalized.Record
 
-	result, errCharge := billing.Charge(app.db, rec)
-	if errCharge != nil {
-		log.Printf("[mkp] charge error: %v", errCharge)
+	// GHI HÀNG BẰNG CHỨNG, KHÔNG CHUYỂN TIỀN. result.CostMicro là giá host-would-be,
+	// chỉ dùng để đối chiếu ở dưới — không hàng nào mang nó cho tới khi cửa dán.
+	result, errRecord := billing.RecordUsageOnly(app.db, rec)
+	if errRecord != nil {
+		log.Printf("[mkp] record usage-only error: %v", errRecord)
 		return okEnvelopeJSON(`{}`)
 	}
-
-	// KẾT TOÁN QUA CỬA DUY NHẤT, hạng 'host' — hạng cao nhất.
-	//
-	// Đây là chỗ thay cho ReverseEstimatedCharge. Cửa tự biết phải làm gì với con số
-	// mà đường tự đọc/tự đếm đã chốt trước đó: nó THAY con số ấy và chỉ dịch chuyển
-	// phần CHÊNH, trong khi bản cũ phải thu đủ rồi gọi một vế hoàn riêng.
-	//
-	// Vì sao vế hoàn cũ không thể đúng: trên đường stream host gọi request.complete
-	// TRƯỚC rồi mới publish usage (handlers_stream.go:152 — cùng một defer, complete
-	// đứng trước Publish, và Publish chỉ xếp hàng). Nên đường ước lượng gần như luôn
-	// thu trước, và mỗi request phải đi qua một lần thu + một lần hoàn. Đo được
-	// 1.073 request mang cả hai hàng usage, tổng 835.998.984 micro.
-	if result.RequestID != "" {
-		// QUY ƯỚC CACHE của số host là ConventionFor(Provider, ExecutorType), do
-		// rec.Shape() tự suy — KHÔNG tra request_logs.source_format ở đây.
-		//
-		// Số host được CPA đọc từ khung THÔ của upstream trước khi dịch
-		// (claude_executor_stream.go:428 parse, :486 mới translate), nên hình dạng
-		// của nó là hình dạng executor. source_format là định dạng CLIENT, chỉ đúng
-		// cho khung đã dịch tới response.intercept_stream_chunk (đường tự đọc thân).
-		// Bản 18afaa0 ghi đè Semantics theo source_format tại đây, SAU Charge: Charge
-		// trừ tiền theo quy ước executor, Settle chốt theo quy ước client — cùng bộ
-		// token, hai số tiền; đo trên hệ thật 187 settlement host bị 'unclassified'.
-		if _, errSettle := billing.Settle(app.db, billing.SettleRequest{
-			RequestID: result.RequestID,
-			Source:    billing.SourceHost,
-			Shape:     rec.Shape(),
-			Record:    rec,
-			AttemptNo: result.AttemptNo,
-			// billing.Charge NGAY TRÊN đã trừ tiền cho con số này (settle hold, tràn
-			// gói, tràn ví, ghi usage_records). Cờ này nói cửa CHỈ phân xử, đừng trừ
-			// lần nữa — thiếu nó thì mỗi request qua đường host bị trừ đúng hai lần.
-			MoneyMoved: true,
-			// Số VÍ đã trừ THẬT, để cửa ghi money_moved_micro và hoàn đúng khoản này
-			// khi bị nguồn hạng cao thay thế — không hoàn theo cost (phần chưa thu).
-			MoneyMovedMicro: result.WalletMicro,
-		}); errSettle != nil {
-			log.Printf("[mkp] ket toan so host: %v", errSettle)
-		}
-	}
-
-	// HOÀN PHẦN ƯỚC LƯỢNG KHI SỐ THẬT VỀ SAU — SAU Charge, TRƯỚC AttachUsage.
-	//
-	// Vị trí này là bắt buộc, không phải chỗ tiện tay:
-	//
-	//   - TRƯỚC Charge thì không được: hàng usage của host chưa tồn tại, nên không có
-	//     bằng chứng nào để kết luận "số đo đã về".
-	//   - SAU AttachUsage thì không được: câu đó CỘNG DỒN (cost = cost + excluded.cost),
-	//     nên hoàn sau nó là để cột cost của hàng log giữ vĩnh viễn tổng hai lần thu.
-	//
-	// VÌ SAO CẦN, đo trên hệ thật 2026-09-06: trên đường stream, CPA gọi
-	// request.complete TRƯỚC rồi mới publish usage (hàng đợi bất đồng bộ, trễ tới 32
-	// GIÂY), nên cửa ước lượng gần như luôn thu trước. Khoá charge_claims chỉ chặn
-	// đường ước lượng tự thu hai lần; nó KHÔNG chặn được hai đường KHÁC NHAU cùng thu,
-	// vì đường host cố tình không đi qua khoá (một request retry có nhiều lượt gọi,
-	// mỗi lượt phải thu thật). Sau bản khoá vẫn còn 9/241 request mang cả hai hàng.
-	//
-	// Vế này cũng là chỗ THAY SỐ SUY RA BẰNG SỐ ĐO: hàng a7bcacb2 plugin đếm
-	// 232.957 vào / 111 ra trong khi host đo 255.652 / 967 — lệch 8,7 lần chiều ra.
-	//
-	// KHÔNG CÒN VẾ HOÀN Ở ĐÂY, và đó là điều cửa kết toán ra đời để làm.
-	//
-	// Bản trước gọi ReverseEstimatedCharge tại đúng chỗ này, kẹp giữa Charge và
-	// AttachUsage, vì thứ tự đó là thứ tự DUY NHẤT chạy đúng: trước Charge thì hàng
-	// của host chưa tồn tại nên không có gì để đối chiếu, sau AttachUsage thì câu
-	// UPDATE cộng dồn đã khoá vĩnh viễn tổng hai lần thu vào cột cost.
-	//
-	// Một vế phải nằm đúng một chỗ giữa hai lời gọi khác mới chạy đúng là dấu hiệu
-	// của kiến trúc sai, không phải của một vế khó. Giờ billing.Settle phân xử bằng
-	// HẠNG NGUỒN nên không còn thứ tự nào cần bảo vệ: hạng thấp về sau bị bỏ qua,
-	// hạng cao về sau thay số và chỉ dịch chuyển phần chênh. Không có lúc nào ví bị
-	// trừ hai lần rồi chờ một vế hoàn chạy đúng để về lại.
 
 	// Fold the numbers onto the primary row. A record that claimed no attempt has
 	// no request id: its data lives on as an orphan attempt row, and there is no
 	// primary row to attribute it to.
 	if result.RequestID != "" {
-		charged := int64(0)
-		for _, entry := range result.Charged {
-			charged += entry.Amount
-		}
-		packageID := ""
-		if len(result.Charged) > 0 {
-			packageID = result.Charged[0].PackageID
-		}
 		// Trạng thái của LƯỢT GỌI này, không phải của cả request.
 		//
 		// CPA retry sang credential khác khi một lượt lỗi — đó là việc đúng của
-		// router. Nên lỗi ở đây thuộc ATTEMPT, và nó được ghi vào
-		// request_attempts (qua Claim ở billing.Charge), KHÔNG ghi lên hàng
-		// request_logs. Hàng request chỉ mang kết quả cuối, do request.complete ghi.
-		// 'failed' CHỈ khi host báo lỗi. 0 token KHÔNG phải lỗi của lượt gọi:
-		// đó có thể là đường usage của host không đọc được số (xem chú thích dài
-		// ở billing.Charge). Cùng một lớp lỗi, cùng một cách chữa — nếu chỉ sửa ở
-		// charge.go thì cột status của usage_records vẫn nói lượt gọi đã lỗi, và
-		// lastOkUsage lọc theo status='ok' nên bằng chứng "đã phục vụ" biến mất.
+		// router. Nên lỗi ở đây thuộc ATTEMPT, và nó được ghi vào request_attempts
+		// (qua Claim ở RecordUsageOnly), KHÔNG ghi lên hàng request_logs. Hàng request
+		// chỉ mang kết quả cuối, do request.complete ghi. 'failed' CHỈ khi host báo
+		// lỗi. 0 token KHÔNG phải lỗi của lượt gọi: đó có thể là đường usage của host
+		// không đọc được số (xem chú thích dài ở billing.Charge).
 		status := "ok"
 		if rec.Failed {
 			status = "failed"
 		}
+		// Cost/QuotaCharged để TRỐNG: usage.handle không còn quyết tiền, và
+		// PasteUsageSettlement ở dưới mới dán số đã chốt xuống hàng. Gấp số TOKEN thật
+		// của host vào hàng log là việc vẫn thuộc về hook này — nó là nguồn token
+		// đáng tin nhất.
 		if errAttach := app.db.RequestLogs().AttachUsage(store.UsageUpdate{
 			RequestID:           result.RequestID,
 			Provider:            rec.Provider,
 			ModelServed:         rec.Model,
 			Alias:               rec.Alias,
-			KeyPackageID:        packageID,
 			InputTokens:         rec.Detail.InputTokens,
 			OutputTokens:        rec.Detail.OutputTokens,
 			ReasoningTokens:     rec.Detail.ReasoningTokens,
@@ -793,8 +719,7 @@ func handleUsage(payload []byte) ([]byte, error) {
 			CacheReadTokens:     rec.Detail.CacheReadTokens,
 			CacheCreationTokens: rec.Detail.CacheCreationTokens,
 			TotalTokens:         rec.Detail.TotalTokens,
-			Cost:                result.CostMicro,
-			QuotaCharged:        charged,
+			Cost:                0,
 			TTFTMs:              rec.TTFT / 1_000_000,
 			LatencyMs:           rec.Latency / 1_000_000,
 			Status:              status,
@@ -805,26 +730,30 @@ func handleUsage(payload []byte) ([]byte, error) {
 			UpstreamServed:  normalized.Served,
 			TokenSource:     normalized.TokenSource,
 			TokenQuality:    string(normalized.Quality),
-			BillingStatus: func() string {
-				if result.Billed {
-					return "charged"
-				}
-				return normalized.BillingStatus
-			}(),
+			BillingStatus:   normalized.BillingStatus,
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
-		// DÁN TIỀN HIỂN THỊ TỪ SỔ CÁI. AttachUsage vừa CỘNG DỒN excluded.cost lên
-		// số đường tự đọc đã SET, nên cột cost đang là est + host — đúng motif 1.073
-		// hàng đôi. Cửa kết toán (request_settlements) vừa chốt hạng 'host' ở trên
-		// là nguồn chuẩn (SettledCost đã gồm cả cộng dồn retry qua addWithinRank),
-		// nên SET thẳng số đó đè lại con số cộng dồn trung gian, đưa cột hiển thị về
-		// đúng sổ cái. Thiếu vế này thì badge tiền lệch sổ cái trên mọi request stream.
-		if settled, _, has, errSettled := billing.SettledCost(app.db, result.RequestID); errSettled != nil {
-			log.Printf("[mkp] doc tien da chot de dan len log: %v", errSettled)
-		} else if has {
-			if errCost := app.db.RequestLogs().SetSettledCost(result.RequestID, settled); errCost != nil {
-				log.Printf("[mkp] dan tien da chot len log: %v", errCost)
+		// ĐỐI CHIẾU: so giá host-would-be với số cửa đã chốt. Lệch là dấu hiệu upstream
+		// gửi sai hoặc quy ước cache lệch — ghi log để soi, KHÔNG sửa số (cửa chốt là
+		// nguồn chuẩn). Chỉ so khi cửa ĐÃ chốt; chưa chốt thì vế complete về sau lo.
+		if settled, rank, has, errSettled := billing.SettledCost(app.db, result.RequestID); errSettled != nil {
+			log.Printf("[mkp] doc tien da chot de doi chieu: %v", errSettled)
+		} else if has && settled != result.CostMicro {
+			log.Printf("[mkp] DIVERGENCE req=%s host_micro=%d settled_micro=%d settled_rank=%s",
+				result.RequestID, result.CostMicro, settled, rank)
+		}
+		// DÁN SỐ ĐÃ CHỐT XUỐNG usage_records + hàng log. Hội tụ với settleRecoveredRow:
+		// nếu cửa chưa chốt (complete chưa chạy) thì no-op, vế complete sẽ dán khi nó
+		// settle xong; nếu đã chốt thì dán ngay. request_logs.cost lấy cùng số đó để
+		// mọi trang hiển thị khớp sổ cái.
+		if applied, errPaste := app.db.RequestLogs().PasteUsageSettlement(result.RequestID); errPaste != nil {
+			log.Printf("[mkp] dan tien da chot len usage: %v", errPaste)
+		} else if applied {
+			if settled, _, has, errSettled := billing.SettledCost(app.db, result.RequestID); errSettled == nil && has {
+				if errCost := app.db.RequestLogs().SetSettledCost(result.RequestID, settled); errCost != nil {
+					log.Printf("[mkp] dan tien da chot len log: %v", errCost)
+				}
 			}
 		}
 		if errFinal := app.db.RequestAttempts().MarkFinal(result.RequestID, result.AttemptNo); errFinal != nil {
