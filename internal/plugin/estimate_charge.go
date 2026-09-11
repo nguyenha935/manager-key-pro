@@ -205,7 +205,14 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 	// overhead) nên với hàng thật thà nó vượt số host ở ~8.800/46.900 hàng — thay đại
 	// trà là thu nhầm khách. Thước là cửa: hàng hợp lý (ratio ≤ 40, gồm b89fcdf9 ở
 	// 3,29) giữ nguyên số đã khai.
-	suspectInput := usingHostInput && !store.InputTokensPlausible(row.RequestBytes, in)
+	//
+	// KHÔNG KIỂM CHÉO KHI CÓ CACHE. Cache là bằng chứng input không láo — upstream
+	// phải có input đủ lớn mới cache được. Nếu thay input bằng estimate mà cache >
+	// estimate thì vi phạm `cache ⊂ input` (ConventionSubset) → Classify hạ về
+	// unclassified → bỏ cache. Đo trên hệ thật: request 0dedea27 cache 136k > estimate
+	// 46k → settlement.cache=0 thiếu thu ~34k micro.
+	hasCache := row.CacheReadTokens > 0 || row.CacheCreationTokens > 0
+	suspectInput := usingHostInput && !hasCache && !store.InputTokensPlausible(row.RequestBytes, in)
 	if suspectInput {
 		chars := row.RequestChars
 		if chars <= 0 {
