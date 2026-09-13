@@ -26,14 +26,19 @@
     });
   }
 
-  // fmtMicro hiển thị tiền. Giữ sáu chữ số thập phân khi số nhỏ, vì một lượt
-  // gọi rẻ có thể chỉ vài trăm micro và làm tròn về 0 thì bảng toàn số không.
+  // fmtMicro hiển thị tiền, theo cách viết số của tiếng Việt: dấu chấm ngăn
+  // hàng nghìn, dấu phẩy ngăn phần lẻ. Viết kiểu Anh ở đây không phải chuyện
+  // thẩm mỹ — "101.3372" đọc trên một trang tiếng Việt ra một trăm linh một
+  // nghìn, tức là sai một trăm lần so với con số thật.
+  //
+  // Giữ tới sáu chữ số thập phân khi số nhỏ hơn một credit, vì một lượt gọi rẻ
+  // có thể chỉ vài trăm micro và làm tròn về 0 thì bảng toàn số không.
   function fmtMicro(v) {
     var n = Number(v || 0);
     if (n === 0) return '0';
     var credits = n / MICRO;
-    if (Math.abs(credits) >= 1) return credits.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
-    return credits.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    return credits.toLocaleString('vi-VN',
+      { maximumFractionDigits: Math.abs(credits) >= 1 ? 4 : 6 });
   }
 
   function fmtTokens(v) {

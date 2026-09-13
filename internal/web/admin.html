@@ -797,13 +797,25 @@ var Router = (function () {
     }
     return { path: raw, query: q };
   }
+  // Hai hình dạng đường dẫn: '/key' là danh sách, '/key/<mã>' là một key. Route
+  // của màn hình chi tiết đăng ký dưới tên '/key/' — có gạch chéo cuối — nên
+  // phép tra phải thử đúng tên đó trước khi lùi về danh sách. Thiếu bước ấy thì
+  // mọi đường dẫn chi tiết đều vẽ ra danh sách, im lặng, không báo lỗi gì.
+  function resolve(path) {
+    if (routes[path]) return { fn: routes[path], section: path };
+    var seg = path.split('/');
+    var section = '/' + (seg[1] || '');
+    if (seg.length > 2 && routes[section + '/']) return { fn: routes[section + '/'], section: section };
+    return { fn: routes[section] || routes['#404'], section: section };
+  }
   function render() {
     var r = parse();
     current = r.path;
+    var hit = resolve(r.path);
     document.querySelectorAll('nav.tabs a').forEach(function (a) {
-      a.classList.toggle('on', a.getAttribute('href') === '#' + r.path.split('/').slice(0, 2).join('/'));
+      a.classList.toggle('on', a.getAttribute('href') === '#' + hit.section);
     });
-    var fn = routes[r.path] || routes[r.path.split('/').slice(0, 2).join('/')] || routes['#404'];
+    var fn = hit.fn;
     var view = document.getElementById('view');
     view.innerHTML = '<div class="empty">Đang tải…</div>';
     Promise.resolve()
