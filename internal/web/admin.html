@@ -468,9 +468,15 @@ var Panel = (function () {
 /* ------------------------------------------------------------------ Api */
 // Mọi lời gọi đi qua đây, và đây là chỗ DUY NHẤT biết hình dạng câu trả lời.
 //
-// Có HAI hình dạng lỗi, và nhầm lẫn giữa chúng từng làm mọi sự cố hiện ra thành
-// một câu "lỗi không rõ": plugin trả envelope với error là một ĐỐI TƯỢNG, còn
-// chính máy chủ trả {"error": "câu chữ"} với error là một CHUỖI. Nhận cả hai.
+// Máy chủ BÓC vỏ của plugin trước khi trả về trình duyệt: plugin gửi lên một vỏ
+// {StatusCode, Headers, Body}, máy chủ mở nó ra và phát Body thành một câu trả
+// lời HTTP bình thường. Nên ở đây thân chính là kết quả, và mã HTTP chính là
+// kết luận — không có vỏ nào nữa để mở. Bản trước đi tìm một trường "ok" trong
+// thân, và vì thân của /stats có sẵn một trường tên ok đếm số lượt thành công,
+// mọi màn hình đều báo "lỗi không rõ" trên một câu trả lời hoàn toàn đúng.
+//
+// Câu lỗi thì có HAI hình dạng: plugin trả {"error": "câu", "code": "mã"}, còn
+// chính máy chủ trả {"error": "câu"}. Nhận cả hai.
 var Api = (function () {
   var here = location.pathname.replace(/\/(index\.html)?$/, '') || '';
   // Đường TÀI NGUYÊN và đường QUẢN TRỊ khác nhau: máy chủ phục vụ trang này ở
@@ -490,18 +496,21 @@ var Api = (function () {
     }
     return u;
   }
-  function messageOf(env, status) {
-    if (env && typeof env.error === 'string') return env.error;
-    if (env && env.error && env.error.message) return env.error.message;
-    if (env && typeof env.message === 'string') return env.message;
+  function messageOf(body, status) {
+    if (body && typeof body.error === 'string') return body.error;
+    if (body && body.error && typeof body.error.message === 'string') return body.error.message;
+    if (body && typeof body.message === 'string') return body.message;
     return 'máy chủ trả lỗi ' + status + ' mà không nói lý do';
   }
   function unwrap(res) {
     return res.text().then(function (raw) {
-      var env = null;
-      try { env = JSON.parse(raw); } catch (e) {}
+      var text = raw.trim();
+      var body = null, readable = false;
+      if (text) {
+        try { body = JSON.parse(text); readable = true; } catch (e) {}
+      }
       if (res.status === 401 || res.status === 403) {
-        var why = messageOf(env, res.status);
+        var why = messageOf(body, res.status);
         // Máy chủ cấm địa chỉ sau vài lần xác thực hỏng. Nói thẳng ra, vì lúc
         // đó dán khoá đúng cũng vô ích cho tới khi hết hạn cấm.
         if (/banned|too many/i.test(why)) {
@@ -514,14 +523,17 @@ var Api = (function () {
         denied.auth = true;
         throw denied;
       }
-      if (!env) throw new Error('máy chủ trả dữ liệu không đọc được (' + res.status + ')');
-      if (env.ok !== true) {
-        var e = new Error(messageOf(env, res.status));
-        e.code = (env.error && env.error.code) || '';
-        e.status = (env.error && env.error.http_status) || res.status;
+      if (res.status >= 400) {
+        var e = new Error(readable ? messageOf(body, res.status) : (text || 'lỗi ' + res.status));
+        e.code = (body && typeof body.code === 'string') ? body.code : '';
+        e.status = res.status;
         throw e;
       }
-      return env.result;
+      // Thân rỗng là câu trả lời hợp lệ của những tuyến chỉ làm việc chứ không
+      // trả gì, nên đừng bắt lỗi nó.
+      if (!text) return null;
+      if (!readable) throw new Error('máy chủ trả dữ liệu không đọc được (' + res.status + ')');
+      return body;
     });
   }
   function headers(withBody) {
