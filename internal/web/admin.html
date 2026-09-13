@@ -40,6 +40,7 @@
   --glass-bg-secondary:color-mix(in srgb,var(--bg-secondary) 82%,transparent);
   --glass-border:color-mix(in srgb,var(--border-color) 60%,transparent);
   --viz-success:#10b981;--viz-failure:#c65746;
+  --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
   --ease-out-strong:cubic-bezier(.23,1,.32,1);--dur-press:160ms;--dur-hover:200ms;
   --font-body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
   --font-mono:ui-monospace,'SF Mono','Cascadia Mono','JetBrains Mono',Menlo,Consolas,monospace;
@@ -80,7 +81,13 @@ html[data-theme='dark']{
 
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{background:var(--bg-secondary);color:var(--text-primary);font:14px/1.5 var(--font-body);-webkit-font-smoothing:antialiased}
+/* Nền giấy kẻ ô, dựng bằng hai dải màu chứ không bằng một tệp ảnh: trang này
+   được phục vụ từ chính tiến trình plugin và máy chủ đó không ra được internet,
+   nên mọi thứ phải nằm trong một tệp. Ô 24px là cùng nhịp với trang Model
+   Router, để hai plugin cạnh nhau trong bảng điều khiển không đá nhau. */
+body{background-color:var(--bg-secondary);color:var(--text-primary);font:14px/1.5 var(--font-body);-webkit-font-smoothing:antialiased;
+  background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+  background-size:24px 24px}
 a{color:var(--primary-active);text-decoration:none}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track{background:var(--bg-secondary)}
@@ -153,6 +160,18 @@ tbody tr:last-child td{border-bottom:none}
 
 /* Top navigation (content-only iframe) */
 .shell{display:flex;flex-direction:column;min-height:100vh}
+/* Menu của TRANG CON: căn giữa, gạch chân mảnh, cùng hình với trang Model
+   Router. Nó khác thanh menu chính ở trên cùng — thanh trên chuyển trang, thanh
+   này chuyển phần bên trong một trang — và hai thanh khác hình là cách nhanh
+   nhất để người đọc biết mình đang bấm cái nào. */
+.page-tabs{display:flex;justify-content:center;gap:2px;margin:0 auto 22px;border-bottom:1px solid var(--border-color);overflow-x:auto;scrollbar-width:none}
+.page-tabs::-webkit-scrollbar{display:none}
+.page-tab{position:relative;flex:0 0 auto;padding:9px 15px 12px;color:var(--text-secondary);font-size:13px;font-weight:600;background:transparent;border:0;border-radius:8px 8px 0 0;cursor:pointer;font-family:var(--font-body);white-space:nowrap}
+.page-tab::after{content:"";position:absolute;right:11px;bottom:-1px;left:11px;height:2px;background:transparent;border-radius:99px}
+.page-tab:hover{color:var(--text-primary);background:color-mix(in srgb,var(--bg-tertiary) 55%,transparent)}
+.page-tab[aria-selected="true"]{color:var(--text-primary);font-weight:700}
+.page-tab[aria-selected="true"]::after{background:var(--text-primary)}
+.tab-panel[hidden]{display:none}
 .topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:14px;padding:12px 22px;border-bottom:1px solid var(--border-color);background:var(--glass-bg-secondary);backdrop-filter:var(--glass-backdrop-filter);-webkit-backdrop-filter:var(--glass-backdrop-filter);flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;margin-right:6px}
 .brand-mark{width:32px;height:32px;border-radius:9px;background:var(--primary-10);border:1px solid var(--primary-30);display:flex;align-items:center;justify-content:center;color:var(--primary-active);flex-shrink:0}
@@ -627,6 +646,7 @@ let mgmtKey = sessionStorage.getItem('mkp_key') || localStorage.getItem('mkp_adm
 let currentPage = 'dashboard';
 // sysTab không còn giá trị 'logs': log là trang riêng.
 let sysTab = 'portal';
+let priceTab = 'gia';
 let logState = {page:1, pageSize:50, from:'', to:'', key_id:'', user_id:'', model:'', outcome:'', request_id:'', error_code:'', unbilled:''};
 let _keysForLog = [];
 const MGMT_BASE = '/v0/management/plugins/manager-key-pro';
@@ -637,13 +657,55 @@ function applyTheme(t, fromParent){
   else document.documentElement.removeAttribute('data-theme');
   if (!fromParent) { try{localStorage.setItem('mkp_theme', t||'');}catch(e){} }
 }
+/* INHERITED: những biến màu mà trang này ĐỌC LẠI từ bảng điều khiển đang bọc
+ * nó, thay vì tự quyết.
+ *
+ * Bảng màu khai trong :root ở trên là ĐÁY ĐỠ — nó đúng với chủ đề mặc định và
+ * giữ cho trang mở thẳng bằng trình duyệt vẫn đọc được. Nhưng bảng điều khiển
+ * cho người dùng đổi chủ đề, kể cả chủ đề tự đặt, và khi đó một bảng màu chép
+ * cứng sẽ lệch khỏi khung bọc nó. Biến ở đây trùng TÊN với biến của bảng điều
+ * khiển, nên việc đọc lại chỉ là chép giá trị cùng tên — không suy diễn, không
+ * ánh xạ.
+ *
+ * Biến CSS KHÔNG đi qua ranh giới khung nhúng: trang con không kế thừa gì từ
+ * trang cha. Phải đọc bằng getComputedStyle rồi ghi lại từng biến một. */
+const INHERITED = [
+  '--bg-primary','--bg-secondary','--bg-tertiary','--bg-quinary','--floating-surface',
+  '--text-primary','--text-secondary','--text-tertiary','--text-quaternary',
+  '--border-color','--border-primary','--border-hover',
+  '--primary-color','--primary-hover','--primary-active','--primary-contrast',
+  '--success-color','--warning-color','--error-color','--amber-color',
+];
+function inheritPanelColors(){
+  let src = null;
+  try {
+    if (window.parent && window.parent !== window && window.parent.document) {
+      src = window.parent.document.documentElement;
+    }
+  } catch(e){ return; }
+  if (!src) return;
+  const from = getComputedStyle(src);
+  const root = document.documentElement;
+  for (const name of INHERITED) {
+    const v = (from.getPropertyValue(name) || '').trim();
+    // Chỉ ghi đè khi bảng điều khiển THẬT SỰ khai biến đó. Ghi một chuỗi rỗng
+    // vào sẽ xoá sạch đáy đỡ và cho ra một trang không màu.
+    if (v) root.style.setProperty(name, v);
+  }
+}
 function syncTheme(){
   try {
     const p = (window.parent && window.parent !== window) ? window.parent.document.documentElement : null;
     if (p) {
-      applyTheme(p.getAttribute('data-theme')||'', true);
-      new MutationObserver(()=>applyTheme(p.getAttribute('data-theme')||'', true))
-        .observe(p, {attributes:true, attributeFilter:['data-theme']});
+      const follow = () => {
+        applyTheme(p.getAttribute('data-theme')||'', true);
+        inheritPanelColors();
+      };
+      follow();
+      // Theo dõi cả class và style: vài phiên bản bảng điều khiển đổi chủ đề
+      // bằng class, vài phiên bản ghi thẳng biến vào thuộc tính style.
+      new MutationObserver(follow)
+        .observe(p, {attributes:true, attributeFilter:['data-theme','class','style']});
       return;
     }
   } catch(e){}
@@ -809,7 +871,7 @@ async function pickerOptions(endpoint){
       _catalogAccountsCache = r.accounts || [];
       return {opts: _catalogAccountsCache.map(a=>({
         v: a.id,
-        l: credOneLine(a.id, a.tail, a.auth_base_url),
+        l: credOneLine(a.id, a.tail, a.base_url),
         sub: (a.provider||'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')
            + (a.status && a.status!=='active'?' · '+a.status:''),
       }))};
@@ -1946,9 +2008,9 @@ async function renderKeyPage(){
     creds.forEach(a => providerOpts.push({
       v: prov + ':' + a.id,
       // Nói rõ ĐANG NÓI VỀ KEY NÀO: nhãn admin đặt hoặc dạng sk******<đuôi>.
-      l: '　↳ ' + credOneLine(a.id, a.tail, a.auth_base_url),
+      l: '　↳ ' + credOneLine(a.id, a.tail, a.base_url),
       sub: (a.status === 'active' ? 'đang hoạt động' : a.status)
-         + (a.auth_base_url ? ' · ' + shortURL(a.auth_base_url) : ''),
+         + (a.base_url ? ' · ' + shortURL(a.base_url) : ''),
     }));
   });
   const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
@@ -2004,8 +2066,8 @@ async function renderKeyPage(){
     v: a.id,
     // Nhãn admin đặt hoặc dạng key thật sk******<đuôi> — không phải băm id, vì
     // băm không đối chiếu được với config.yaml của host.
-    l: credOneLine(a.id, a.tail, a.auth_base_url),
-    sub: a.provider + (a.auth_base_url ? ' · '+shortURL(a.auth_base_url) : '') + (a.status!=='active' ? ' · '+a.status : ''),
+    l: credOneLine(a.id, a.tail, a.base_url),
+    sub: a.provider + (a.base_url ? ' · '+shortURL(a.base_url) : '') + (a.status!=='active' ? ' · '+a.status : ''),
   }));
   const bindings = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Định tuyến</span><h2 class="section-title">Gán credential CPA cho key này ('+fmtInt((k.bindings||[]).length)+')</h2>'
@@ -3172,14 +3234,14 @@ async function renderPricing(){
   const provOpts = providers.filter(p => p.provider).map(p =>
     '<option value="'+esc(p.provider)+'">'+esc(p.provider)+' — '+fmtInt(p.accounts)+' credential</option>').join('');
   const upOpts = auths.map(a =>
-    '<option value="'+esc(a.id)+'">'+esc(credOneLine(a.id, a.tail, a.auth_base_url))+'</option>').join('');
+    '<option value="'+esc(a.id)+'">'+esc(credOneLine(a.id, a.tail, a.base_url))+'</option>').join('');
   const multRows = multipliers.map(mm => {
     let scopeText = 'Nhà cung cấp';
     let label = mm.scope_id;
     if (mm.scope === 'upstream'){
       scopeText = 'Credential CPA';
       const a = auths.find(x => x.id === mm.scope_id);
-      label = a ? credOneLine(a.id, a.tail, a.auth_base_url)
+      label = a ? credOneLine(a.id, a.tail, a.base_url)
                 : credOneLine(mm.scope_id) + ' (không còn trên host)';
     } else if (mm.scope === 'key'){
       // Hệ số theo key của user KHÔNG đặt ở trang này (trang này nói về nguồn
@@ -3219,7 +3281,7 @@ async function renderPricing(){
   const credSubOf = a => {
     if ((a.account_type || '') === 'oauth') return a.provider || '';
     // Endpoint là nửa còn lại của nhận diện; thiếu nó thì nói tên nhà cung cấp.
-    if (a.auth_base_url) return shortURL(a.auth_base_url);
+    if (a.base_url) return shortURL(a.base_url);
     return a.provider || '';
   };
   const authRows = auths.map(a => {
@@ -3240,14 +3302,23 @@ async function renderPricing(){
   + '</tr>';
   }).join('');
 
+  // Bốn phần của trang này trả lời bốn câu hỏi khác nhau — giá bao nhiêu, nhân
+  // thêm bao nhiêu, nguồn nào đang phục vụ, quy ra tiền Việt thế nào — và xếp
+  // chồng cả bốn lên một trang dài làm ba phần dưới không ai cuộn tới. Mỗi phần
+  // một mục trên thanh menu, và mục đang mở nằm trên thanh địa chỉ của trang.
+  const priceTabs = [['gia','Giá hiệu lực'],['heso','Hệ số nguồn cung'],
+                     ['cred','Credential CPA'],['tygia','Tỷ giá']];
+  const show = id => priceTab === id ? '' : ' hidden';
+
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Doanh thu</span><h2 class="page-title">Bảng giá</h2>'
       + '<p class="page-desc">Giá một request = <strong>giá hiệu lực của model</strong> × hệ số nhà cung cấp × hệ số credential × hệ số key của user. '
       + 'Giá hiệu lực lấy theo thứ tự: admin tự đặt → nguồn sync → mặc định của plugin → chưa có giá (request bị chặn trước upstream). '
       + 'Mọi số tiền trên trang này là <strong>USD cho 1 triệu token</strong>.</p></div>'
+    + pageTabs(priceTabs, priceTab, id => 'priceTab=\''+id+'\';navigate(\'pricing\')')
 
     /* ---- Khối 1: giá hiệu lực ---- */
-    + '<div class="section">'
+    + '<div class="tab-panel section" data-tab="gia"'+show('gia')+'>'
       + '<div class="head-row">'
         + '<div class="section-head"><span class="eyebrow">Đang tính bao nhiêu</span>'
           + '<h3 class="section-title" style="font-size:18px">Giá hiệu lực theo model ('+fmtInt(rows.length)+')</h3>'
@@ -3282,7 +3353,7 @@ async function renderPricing(){
     + '</div>'
 
     /* ---- Khối 2: hệ số theo nguồn cung ---- */
-    + '<div class="section">'
+    + '<div class="tab-panel section" data-tab="heso"'+show('heso')+'>'
       + '<div class="section-head"><span class="eyebrow">Nhân giá</span>'
         + '<h3 class="section-title" style="font-size:18px">Hệ số theo nguồn cung ('+fmtInt(multipliers.length)+')</h3>'
         + '<p class="section-desc">Hệ số ở đây áp cho <strong>nguồn cung</strong>: một nhà cung cấp, hoặc một credential cụ thể (api-key / OAuth) đã add vào CPA. '
@@ -3310,7 +3381,7 @@ async function renderPricing(){
     + '</div>'
 
     /* ---- Khối 3: credential CPA ---- */
-    + '<div class="section">'
+    + '<div class="tab-panel section" data-tab="cred"'+show('cred')+'>'
       + '<div class="head-row">'
         + '<div class="section-head"><span class="eyebrow">Nguồn phục vụ</span>'
           + '<h3 class="section-title" style="font-size:18px">Credential CPA đang có ('+fmtInt(auths.length)+')</h3>'
@@ -3331,7 +3402,7 @@ async function renderPricing(){
     + '</div>'
 
     /* ---- Khối 4: tỷ giá ---- */
-    + '<div class="section">'
+    + '<div class="tab-panel section" data-tab="tygia"'+show('tygia')+'>'
       + '<div class="section-head"><span class="eyebrow">Quy đổi</span>'
         + '<h3 class="section-title" style="font-size:18px">Tỷ giá VNĐ/USD</h3>'
         + '<p class="section-desc">Dùng khi hiện số tiền bằng VNĐ cho user. Không ảnh hưởng cách tính credit.</p></div>'
@@ -3387,7 +3458,7 @@ async function saveMultiplier(){
     await apiPost('/pricing/multipliers', {scope, scope_id, multiplier: mult, note: ($('#pm-note').value||'').trim()});
     const a = _authsCacheForMult.find(x => x.id === scope_id);
     toast('Đã đặt hệ số ' + mult.toLocaleString('vi-VN') + '× cho '
-      + (a ? credOneLine(a.id, a.tail, a.auth_base_url) : credOneLine(scope_id)));
+      + (a ? credOneLine(a.id, a.tail, a.base_url) : credOneLine(scope_id)));
     navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
@@ -3787,7 +3858,7 @@ function credKeyLine(id, tailOverride){
 }
 function credEndpoint(id, baseOverride){
   const meta = _credKeys[id] || {};
-  const base = baseOverride || meta.auth_base_url || '';
+  const base = baseOverride || meta.base_url || '';
   return base ? shortURL(base) : '';
 }
 /* credSubLine: dòng PHỤ — endpoint cho loại api-key; provider cho OAuth. */
@@ -4174,7 +4245,7 @@ async function renderSystem(){
   return '<div class="page">'
     + '<div class="page-head"><span class="eyebrow">Vận hành</span><h2 class="page-title">Hệ thống</h2>'
     + '<p class="page-desc">Cấu hình trang người dùng, ghi sổ mọi thao tác của admin, thưởng affiliate, và backup DB — vì xoá plugin là mất hết dữ liệu. Log request nằm ở mục <strong>Log</strong> trên header.</p></div>'
-    + '<div class="tabs">'+tabs.map(([id,label])=>'<button class="tab'+(sysTab===id?' active':'')+'" onclick="sysTab=\''+id+'\';navigate(\'system\')">'+label+'</button>').join('')+'</div>'
+    + pageTabs(tabs, sysTab, id => 'sysTab=\''+id+'\';navigate(\'system\')')
     + body
   + '</div>';
 }
@@ -4626,6 +4697,21 @@ function liveEvery(ms, fn){
 function stopLiveTimers(){
   _liveTimers.forEach(clearInterval);
   _liveTimers = [];
+}
+
+/* pageTabs dựng thanh menu của TRANG CON: căn giữa, gạch chân mảnh.
+ *
+ * Một hàm cho mọi trang có phần bên trong, thay vì mỗi trang tự viết một thanh:
+ * ba thanh viết tay là ba chỗ để khoảng cách, cỡ chữ và cách đánh dấu mục đang
+ * mở trôi ra xa nhau. aria-selected là thứ CSS bám vào, nên trạng thái nhìn
+ * thấy và trạng thái trình đọc màn hình đọc được luôn là một.
+ */
+function pageTabs(tabs, current, onPick){
+  return '<div class="page-tabs" role="tablist">'
+    + tabs.map(([id,label]) =>
+        '<button class="page-tab" role="tab" aria-selected="'+(current===id)+'"'
+        + ' onclick="'+onPick(id)+'">'+esc(label)+'</button>').join('')
+  + '</div>';
 }
 
 async function navigate(page){
