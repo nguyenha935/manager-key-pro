@@ -1,0 +1,378 @@
+package plans
+
+import (
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Bề mặt đọc của hạn mức. Đây là chỗ DUY NHẤT suy ra nhãn, tông màu và phần
+// trăm đã dùng.
+//
+// Nó tồn tại vì trang quản trị và trang người dùng của bản trước mỗi bên giữ
+// một bản sao của cùng phép suy đó, và hai bản sao trôi ra khỏi nhau: hai trang
+// cạnh nhau nói hai điều về cùng một key. Suy một lần ở máy chủ cũng là thứ giữ
+// cho không mẩu nào của phép suy này rơi vào JavaScript.
+//
+// Tông màu (success | warn | danger | muted) đi kèm mọi nhãn, để giao diện
+// không bao giờ phải so khớp chữ: dịch một nhãn không được làm hỏng màu huy hiệu.
+
+// Nhãn trạng thái của key.
+const (
+	StateActive            = "Đang dùng"
+	StateSuspended         = "Tạm ngưng"
+	StateRevoked           = "Đã thu hồi"
+	StateExpired           = "Hết hạn"
+	StateQuotaExhausted    = "Hết hạn mức"
+	StateWaitingRenewal    = "Chờ gia hạn"
+	StateNoPackage         = "Chưa có gói"
+	StateInvalidAssignment = "Gán gói không hợp lệ"
+)
+
+// Nhãn trạng thái của một gói trong chuỗi dự phòng.
+//
+// Một key có nhiều gói thì tiêu chúng theo thứ tự, nên một gói mới chỉ đứng kế
+// tiếp là gói DỰ BỊ — không phải một vấn đề, và nhất là không phải chuyện key
+// hết hạn mức, thứ duy nhất mà lối nói một-gói của bản trước diễn đạt được.
+//
+// "Đang dùng", "Hết hạn mức" và "Chờ gia hạn" cố ý dùng lại đúng chữ của mức
+// key: một gói đang trả tiền và một key đang chạy nói cùng một điều với người
+// đọc, và cho chúng hai chuỗi riêng chỉ mời hai chuỗi đó trôi khỏi nhau.
+const (
+	PlanServing   = StateActive
+	PlanStandby   = "Dự bị"
+	PlanExhausted = StateQuotaExhausted
+	PlanWaiting   = StateWaitingRenewal
+	PlanDisabled  = "Đã tắt"
+
+	// Một dòng có trần đúng bằng 0 thì không bao giờ đi qua được; nói "hết hạn
+	// mức" sẽ khiến người đọc ngồi chờ một lần nạp thêm không giúp được gì.
+	LineBlocked = "Bị chặn (hạn mức 0)"
+	LineRemoved = "Đã bỏ"
+)
+
+// KeyFacts là phần vòng đời của key mà bề mặt đọc cần biết. Hạn mức không quyết
+// được những điều này, nên chúng đi vào từ ngoài.
+type KeyFacts struct {
+	ID        string
+	Status    string
+	ExpiresAt int64 // -1 là không hết hạn
+}
+
+// LineView là một dòng hạn mức đã rút gọn về đúng thứ màn hình hiện.
+type LineView struct {
+	ID          string `json:"id"`
+	Unit        string `json:"unit"`
+	UnitLabel   string `json:"unit_label"`
+	PeriodHours int64  `json:"period_hours"`
+	PeriodLabel string `json:"period_label"`
+	Total       *int64 `json:"total_amount"`
+	Used        int64  `json:"used_amount"`
+	Remaining   *int64 `json:"remaining"`
+	Unlimited   bool   `json:"unlimited"`
+	UsedPercent int    `json:"used_percent"`
+	// Blocking đánh dấu dòng đang chặn gói này, tức trần nào chạm trước. Đúng
+	// một dòng mang dấu đó khi gói đã cạn.
+	Blocking    bool   `json:"blocking"`
+	ReopensAt   int64  `json:"reopens_at,omitempty"`
+	CycleStart  int64  `json:"cycle_start,omitempty"`
+	CycleEnd    int64  `json:"cycle_end,omitempty"`
+	ValidUntil  int64  `json:"valid_until,omitempty"`
+	Status      string `json:"status"`
+	StatusLabel string `json:"status_label"`
+	StatusTone  string `json:"status_tone"`
+}
+
+// PlanView là một gói đang gắn vào key: kiểu tổng, chỗ đứng trong chuỗi dự
+// phòng, và mọi dòng hạn mức bên trong.
+type PlanView struct {
+	GroupID   string `json:"group_id"`
+	PackageID string `json:"package_id,omitempty"`
+	Mode      string `json:"mode"`
+	ModeLabel string `json:"mode_label"`
+	Priority  int    `json:"priority"`
+	// Position là thứ hạng 1-based của gói trong chuỗi như đang hiện, để màn
+	// hình nói được "gói 2/3" mà không phải tính lại thứ tự.
+	Position int    `json:"position"`
+	State    string `json:"state"`
+	Tone     string `json:"tone"`
+	// BlockedBy gọi tên dòng đã chặn gói này, rỗng khi gói còn chỗ.
+	BlockedBy string     `json:"blocked_by,omitempty"`
+	ReopensAt int64      `json:"reopens_at,omitempty"`
+	Lines     []LineView `json:"lines"`
+	CreatedAt int64      `json:"created_at,omitempty"`
+}
+
+// View là toàn bộ phần hạn mức mà một màn hình hiện về một key.
+type View struct {
+	KeyID     string `json:"key_id"`
+	Status    string `json:"status"`
+	State     string `json:"state"`
+	StateTone string `json:"state_tone"`
+	ExpiresAt int64  `json:"expires_at"`
+	// ServingPlan là gói sẽ trả cho request kế tiếp, rỗng khi không gói nào trả
+	// được.
+	ServingPlan string     `json:"serving_plan,omitempty"`
+	Plans       []PlanView `json:"plans"`
+}
+
+// LineStatusLabel gọi tên trạng thái của một dòng.
+func LineStatusLabel(line KeyPackage) string {
+	switch line.Status {
+	case StatusActive:
+		if line.IsBlocked() {
+			return LineBlocked
+		}
+		return StateActive
+	case StatusExhausted:
+		return StateQuotaExhausted
+	case StatusExpired:
+		return StateExpired
+	case StatusAwaitingRenewal:
+		return StateWaitingRenewal
+	case StatusDisabled:
+		return PlanDisabled
+	case StatusRemoved:
+		return LineRemoved
+	default:
+		return line.Status
+	}
+}
+
+// Tone đổi một nhãn thành tông màu huy hiệu.
+func Tone(label string) string {
+	switch label {
+	case StateActive: // trùng PlanServing
+		return "success"
+	case StateWaitingRenewal, StateSuspended, StateNoPackage, PlanStandby:
+		return "warn"
+	case StateRevoked, StateExpired, StateQuotaExhausted, StateInvalidAssignment, LineBlocked:
+		return "danger"
+	default:
+		return "muted"
+	}
+}
+
+// ModeLabel gọi tên một trong hai kiểu tổng.
+func ModeLabel(mode string) string {
+	switch mode {
+	case ModeRolling:
+		return "Hồi theo thời gian"
+	case ModeLifetime:
+		return "Trọn đời"
+	default:
+		return mode
+	}
+}
+
+// UnitLabel gọi tên đơn vị đo của một dòng.
+func UnitLabel(dimension string) string {
+	switch dimension {
+	case DimensionToken:
+		return "token"
+	case DimensionRequest:
+		return "request"
+	case DimensionCredit:
+		return "credit"
+	default:
+		return dimension
+	}
+}
+
+// PeriodLabel gọi tên chu kỳ của một dòng. Chu kỳ rỗng không phải một giá trị
+// còn thiếu: đó là dòng không có chu kỳ, hình dạng của một gói trọn đời.
+func PeriodLabel(hours int64) string {
+	switch {
+	case hours <= 0:
+		return "trọn đời"
+	case hours%(24*30) == 0:
+		return fmt.Sprintf("%d tháng", hours/(24*30))
+	case hours%24 == 0:
+		return fmt.Sprintf("%d ngày", hours/24)
+	default:
+		return fmt.Sprintf("%d giờ", hours)
+	}
+}
+
+// toLineView suy các trường hiển thị của một dòng. Phần trăm đã dùng tính ở
+// đây vì bốn chỗ khác nhau của bản trước cùng tính nó trong JavaScript, và cho
+// ba câu trả lời khác nhau ở dòng không giới hạn.
+func toLineView(line KeyPackage) LineView {
+	view := LineView{
+		ID: line.ID, Unit: line.Dimension, UnitLabel: UnitLabel(line.Dimension),
+		PeriodHours: line.WindowHours, PeriodLabel: PeriodLabel(line.WindowHours),
+		Total: line.TotalAmount, Used: line.UsedAmount, Unlimited: line.IsUnlimited(),
+		CycleStart: line.CycleStart, CycleEnd: line.CycleEnd,
+		Status: line.Status, StatusLabel: LineStatusLabel(line),
+	}
+	if line.ValidUntil > 0 {
+		view.ValidUntil = line.ValidUntil
+	}
+	view.StatusTone = Tone(view.StatusLabel)
+	if line.IsUnlimited() {
+		// Dòng không giới hạn không có thanh nào để đầy; để phần trăm ở 0 là
+		// thứ giữ cho thanh tiến trình khỏi vẽ một thanh đầy.
+		return view
+	}
+	remaining := line.Remaining()
+	view.Remaining = &remaining
+	if total := *line.TotalAmount; total > 0 {
+		percent := int(line.UsedAmount * 100 / total)
+		if percent > 100 {
+			percent = 100
+		}
+		view.UsedPercent = percent
+	} else {
+		// Trần 0 là quy ước chặn hẳn, và nó đọc ra như một thanh đã đầy.
+		view.UsedPercent = 100
+	}
+	if line.ReopensAt() > 0 {
+		view.ReopensAt = line.ReopensAt()
+	}
+	return view
+}
+
+// PlansAt đổi chuỗi nhóm thành chuỗi hiển thị, giữ nguyên thứ tự dự phòng.
+//
+// Các trạng thái ở đây là thứ làm cho một key nhiều gói đọc được: gói ĐẦU TIÊN
+// còn chỗ là gói đang dùng, các gói còn chỗ phía sau là dự bị, và key chỉ hết
+// hạn mức khi không gói nào phục vụ được. Đánh dấu một gói dự bị là có vấn đề
+// chính là điều lối nói một-gói của bản trước đã làm, và nó khiến một key khoẻ
+// mạnh trông như đang hỏng.
+func PlansAt(groups []Group, now int64) []PlanView {
+	out := make([]PlanView, 0, len(groups))
+	servingFound := false
+	for i, group := range groups {
+		plan := PlanView{
+			GroupID: group.ID, PackageID: group.PackageID,
+			Mode: group.QuotaMode, ModeLabel: ModeLabel(group.QuotaMode),
+			Priority: group.Priority, Position: i + 1,
+			Lines: make([]LineView, 0, len(group.Members)),
+		}
+		if len(group.Members) > 0 {
+			plan.CreatedAt = group.CreatedAt()
+			if plan.Mode == "" {
+				plan.Mode = group.Members[0].QuotaMode
+				plan.ModeLabel = ModeLabel(plan.Mode)
+			}
+		}
+		for _, member := range group.Members {
+			if member.Status == StatusRemoved {
+				continue
+			}
+			plan.Lines = append(plan.Lines, toLineView(member))
+		}
+		if len(plan.Lines) == 0 {
+			continue
+		}
+
+		blocked := group.BlockingLine(now)
+		switch {
+		case blocked == nil && !servingFound:
+			plan.State = PlanServing
+			servingFound = true
+		case blocked == nil:
+			plan.State = PlanStandby
+		default:
+			plan.State = PlanExhausted
+			for at := range plan.Lines {
+				if plan.Lines[at].ID == blocked.ID {
+					plan.Lines[at].Blocking = true
+					plan.BlockedBy = fmt.Sprintf("%s / %s",
+						plan.Lines[at].UnitLabel, plan.Lines[at].PeriodLabel)
+				}
+			}
+			if blocked.Status == StatusAwaitingRenewal {
+				plan.State = PlanWaiting
+			}
+			// Một dòng rolling không có chu kỳ thì không bao giờ làm mới được,
+			// nên đó không phải gói đã cạn mà là gói bị gán sai, và chỉ admin gỡ
+			// được. Nói "hết hạn mức" sẽ khiến chủ key ngồi chờ vô ích.
+			if blocked.QuotaMode == ModeRolling && blocked.WindowHours <= 0 {
+				plan.State = StateInvalidAssignment
+			}
+			if blocked.ReopensAt() > 0 {
+				plan.ReopensAt = blocked.ReopensAt()
+			}
+		}
+		plan.Tone = Tone(plan.State)
+		out = append(out, plan)
+	}
+	return out
+}
+
+// KeyState là nhãn duy nhất mô tả một key.
+//
+// Vòng đời của key thắng hạn mức: một key đã thu hồi là đã thu hồi, gói của nó
+// nói gì không quan trọng. Sau đó mới tới chuỗi gói, và chỉ cần MỘT gói còn
+// phục vụ được là key "Đang dùng" — đó cũng chính là ý nghĩa của dự phòng, nói
+// ở tầng hiển thị.
+func KeyState(key KeyFacts, plans []PlanView, now int64) string {
+	switch key.Status {
+	case "banned", "revoked":
+		return StateRevoked
+	case "disabled", "suspended":
+		return StateSuspended
+	case "expired":
+		return StateExpired
+	}
+	if key.ExpiresAt > 0 && key.ExpiresAt <= now {
+		return StateExpired
+	}
+	if len(plans) == 0 {
+		return StateNoPackage
+	}
+	waiting := false
+	invalid := false
+	for _, plan := range plans {
+		switch plan.State {
+		case PlanServing, PlanStandby:
+			return StateActive
+		case PlanWaiting:
+			waiting = true
+		case StateInvalidAssignment:
+			invalid = true
+		}
+	}
+	// "Chờ gia hạn" đứng trên "gán sai": nếu trên key có thứ sẽ tự quay lại thì
+	// đó là điều chủ key cần biết trước.
+	if waiting {
+		return StateWaitingRenewal
+	}
+	if invalid {
+		return StateInvalidAssignment
+	}
+	return StateQuotaExhausted
+}
+
+// BuildView dựng trọn bề mặt đọc của một key.
+//
+// Chu kỳ được đẩy và trạng thái dẫn xuất được tính lại TRƯỚC, đúng thứ tự mà
+// cổng chặn dùng trước khi nó quyết: một màn hình không bao giờ được nói "hết
+// hạn mức" cho một cửa sổ đã quay vòng xong.
+func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
+	if errRenew := RenewDue(db, key.ID, now); errRenew != nil {
+		return View{}, fmt.Errorf("làm mới chu kỳ tới hạn: %w", errRenew)
+	}
+	if errMark := MarkStates(db, key.ID, now); errMark != nil {
+		return View{}, fmt.Errorf("tính lại trạng thái: %w", errMark)
+	}
+	groups, errChain := Chain(db, key.ID)
+	if errChain != nil {
+		return View{}, fmt.Errorf("đọc chuỗi gói: %w", errChain)
+	}
+
+	plans := PlansAt(groups, now)
+	view := View{
+		KeyID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt, Plans: plans,
+	}
+	for _, plan := range plans {
+		if plan.State == PlanServing {
+			view.ServingPlan = plan.GroupID
+			break
+		}
+	}
+	view.State = KeyState(key, plans, now)
+	view.StateTone = Tone(view.State)
+	return view, nil
+}

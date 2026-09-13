@@ -1,0 +1,268 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// DANH SÁCH MODEL PHẢI HỎI RIÊNG, và đây là vế bản trước thiếu.
+//
+// Đường lấy credential từ máy chủ cho biết máy chủ có credential nào nhưng
+// KHÔNG mang theo model nào — chỉ sổ đăng ký của máy chủ mới biết. Giao diện
+// gọi lại của plugin không có phương thức nào trả model, còn đầu mối quản trị
+// trả model thì đòi khoá quản trị mà config.yaml chỉ lưu bản băm.
+//
+// Đường còn lại là chính đầu mối công khai của máy chủ: GET /v1/models, gọi
+// qua loopback bằng một api-key vào khai trong config.yaml. Khoá đó chỉ tồn
+// tại trong biến cục bộ của lần gọi: không lưu, không ghi nhật ký, không trả
+// ra — cùng quy tắc áp cho api-key của nhà cung cấp trong cpa_authid.go.
+//
+// Hậu quả đo được của việc thiếu vế này ở bản trước: 147 trong 161 credential
+// không có model nào, nên mọi bộ chọn model trên giao diện đều trống.
+
+// modelFetchTimeout là hạn của lần gọi loopback. Đây là một lần gọi trong cùng
+// máy; quá 8 giây nghĩa là máy chủ đang không trả lời, và chờ lâu hơn chỉ làm
+// lần làm tươi đồng bộ giữ người gọi lâu hơn.
+const modelFetchTimeout = 8 * time.Second
+
+// defaultHostPort là cổng máy chủ dùng khi config.yaml không khai.
+const defaultHostPort = 8317
+
+// Model là một model máy chủ đang phục vụ.
+type Model struct {
+	Model        string
+	OwnedBy      string
+	ProviderHint string
+	SeenAt       int64
+}
+
+// hostServeConfig là ba trường duy nhất cần đọc thêm từ config.yaml.
+type hostServeConfig struct {
+	Port    int      `yaml:"port"`
+	APIKeys []string `yaml:"api-keys"`
+}
+
+// hostModel là một mục trong câu trả lời /v1/models.
+type hostModel struct {
+	ID      string `json:"id"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// RefreshModels đọc /v1/models của chính máy chủ này và ghi lại bảng
+// host_models. Trả về số model đang phục vụ.
+//
+// Chỉ ghi khi lần gọi TRÓT LỌT. Một lần gọi hỏng không được đụng tới bảng: nếu
+// nó xoá bảng thì cổng kiểm model sẽ mất bằng chứng và chuyển sang cho qua tất
+// cả, tức một lần máy chủ khởi động lại làm cổng ấy vô hiệu cho tới lần làm
+// tươi sau.
+func RefreshModels(ctx context.Context, db *store.DB, hostConfigPath string) (int, error) {
+	if db == nil {
+		return 0, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
+	}
+	served, errFetch := fetchServedModels(ctx, hostConfigPath)
+	if errFetch != nil {
+		return 0, errFetch
+	}
+
+	hints, errHints := providerHints(db)
+	if errHints != nil {
+		return 0, errHints
+	}
+
+	now := store.Now()
+	count := 0
+	errWrite := db.Tx(func(tx *sql.Tx) error {
+		seen := make(map[string]bool, len(served))
+		for _, m := range served {
+			id := strings.TrimSpace(m.ID)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if _, errExec := tx.Exec(`
+				INSERT INTO host_models (model, owned_by, provider_hint, seen_at)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT(model) DO UPDATE SET
+					owned_by      = excluded.owned_by,
+					provider_hint = excluded.provider_hint,
+					seen_at       = excluded.seen_at`,
+				id, m.OwnedBy, ownedByToProvider(m.OwnedBy, hints), now); errExec != nil {
+				return fmt.Errorf("ghi model %s: %w", id, errExec)
+			}
+			count++
+		}
+		// Model không còn trong câu trả lời = máy chủ đã ngừng phục vụ nó. Xoá,
+		// vì bảng này là câu trả lời cho "hệ có model đó không" và một hàng cũ ở
+		// đây làm cổng kiểm model cho qua một model sẽ bị máy chủ từ chối.
+		if _, errDel := tx.Exec(`DELETE FROM host_models WHERE seen_at < ?`, now); errDel != nil {
+			return fmt.Errorf("dọn model không còn phục vụ: %w", errDel)
+		}
+		return nil
+	})
+	if errWrite != nil {
+		return 0, errWrite
+	}
+	return count, nil
+}
+
+// fetchServedModels gọi /v1/models qua loopback.
+func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel, error) {
+	raw, errRead := os.ReadFile(hostConfigPath)
+	if errRead != nil {
+		return nil, fmt.Errorf("đọc tệp cấu hình máy chủ: %w", errRead)
+	}
+	var cfg hostServeConfig
+	if errParse := yaml.Unmarshal(raw, &cfg); errParse != nil {
+		return nil, fmt.Errorf("phân tích tệp cấu hình máy chủ: %w", errParse)
+	}
+	if len(cfg.APIKeys) == 0 {
+		return nil, fmt.Errorf("tệp cấu hình máy chủ không khai api-keys nào, không gọi được /v1/models")
+	}
+	port := cfg.Port
+	if port == 0 {
+		port = defaultHostPort
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, modelFetchTimeout)
+	defer cancel()
+
+	// Loopback: request không bao giờ ra khỏi máy, nên api-key không đi đâu
+	// khác.
+	url := fmt.Sprintf("http://127.0.0.1:%d/v1/models", port)
+	req, errReq := http.NewRequestWithContext(callCtx, http.MethodGet, url, nil)
+	if errReq != nil {
+		return nil, errReq
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKeys[0]))
+
+	resp, errDo := http.DefaultClient.Do(req)
+	if errDo != nil {
+		return nil, fmt.Errorf("gọi /v1/models: %w", errDo)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("/v1/models trả %d", resp.StatusCode)
+	}
+	var body struct {
+		Data []hostModel `json:"data"`
+	}
+	if errDecode := json.NewDecoder(resp.Body).Decode(&body); errDecode != nil {
+		return nil, fmt.Errorf("giải câu trả lời /v1/models: %w", errDecode)
+	}
+	return body.Data, nil
+}
+
+// providerHints đọc tập tên nhà cung cấp thật trong danh mục, để ownedByToProvider
+// chỉ gợi ý những tên hệ này thật sự có.
+func providerHints(db *store.DB) (map[string]bool, error) {
+	rows, errQuery := db.SQL().Query(`SELECT DISTINCT provider FROM upstream_accounts`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc danh sách nhà cung cấp: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := map[string]bool{}
+	for rows.Next() {
+		var provider string
+		if errScan := rows.Scan(&provider); errScan != nil {
+			return nil, fmt.Errorf("đọc tên nhà cung cấp: %w", errScan)
+		}
+		out[strings.ToLower(strings.TrimSpace(provider))] = true
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt nhà cung cấp: %w", errRows)
+	}
+	return out, nil
+}
+
+// ownedByToProvider ánh xạ owned_by của /v1/models về tên nhà cung cấp mà việc
+// chọn credential dùng.
+//
+// HAI KHÔNG GIAN TÊN KHÁC NHAU: owned_by là "ai làm ra model" (anthropic,
+// google), còn nhà cung cấp là "credential loại nào" (claude, antigravity).
+// Ánh xạ này chỉ để GỢI Ý nhóm trên giao diện, KHÔNG dùng để chặn — dùng nó để
+// chặn là chặn theo một câu trả lời cho câu hỏi khác.
+func ownedByToProvider(ownedBy string, known map[string]bool) string {
+	owner := strings.ToLower(strings.TrimSpace(ownedBy))
+	if known[owner] {
+		return owner
+	}
+	switch owner {
+	case "anthropic":
+		if known["claude"] {
+			return "claude"
+		}
+	case "google", "google-ai", "googleai":
+		if known["gemini"] {
+			return "gemini"
+		}
+		if known["antigravity"] {
+			return "antigravity"
+		}
+	case "openai":
+		if known["codex"] {
+			return "codex"
+		}
+	}
+	return owner
+}
+
+// ServedModels đọc bảng host_models.
+func ServedModels(db *store.DB) ([]Model, error) {
+	if db == nil {
+		return nil, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
+	}
+	rows, errQuery := db.SQL().Query(
+		`SELECT model, owned_by, provider_hint, seen_at FROM host_models ORDER BY model`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc danh sách model: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]Model, 0, 32)
+	for rows.Next() {
+		var m Model
+		if errScan := rows.Scan(&m.Model, &m.OwnedBy, &m.ProviderHint, &m.SeenAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng model: %w", errScan)
+		}
+		out = append(out, m)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt model: %w", errRows)
+	}
+	return out, nil
+}
+
+// ServedLookup dựng hàm tra cứu cho policy.CheckModelServed.
+//
+// Hàm trả về (cóPhụcVụ, cóBằngChứng). BẢNG RỖNG LÀ KHÔNG CÓ BẰNG CHỨNG, không
+// phải "không phục vụ gì cả": chưa lần làm tươi nào chạy trót lọt thì cổng
+// kiểm model phải cho qua, để một lần máy chủ khởi động lại không chặn sạch
+// lưu lượng. Đọc lỗi cũng trả về không có bằng chứng, cùng lý do.
+func ServedLookup(db *store.DB) func(string) (bool, bool) {
+	models, errList := ServedModels(db)
+	if errList != nil || len(models) == 0 {
+		return func(string) (bool, bool) { return false, false }
+	}
+	set := make(map[string]bool, len(models))
+	for _, m := range models {
+		set[strings.ToLower(strings.TrimSpace(m.Model))] = true
+	}
+	return func(name string) (bool, bool) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			return false, false
+		}
+		return set[name], true
+	}
+}

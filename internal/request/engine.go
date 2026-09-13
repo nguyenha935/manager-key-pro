@@ -1,0 +1,172 @@
+// Package request là máy trạng thái của một lượt gọi.
+//
+// MỘT request đi qua ĐÚNG MỘT luồng: nhận, chạy, chốt. Không có vòng kiểm tra
+// thứ hai, không có bước tính lại, không có ai đi sửa con số đã chốt. Khi
+// request kết thúc thì số liệu đã đủ chuẩn để ghi log ngay tại nhịp đó.
+//
+// Bản trước làm ngược: nó ghi log trước rồi đi vá sau. Đo trên dữ liệu thật của
+// một ngày, 952 trên 1.720 request chốt tiền muộn hơn năm giây kể từ lúc đã
+// hiện trên log, chậm nhất là năm phút, và 1.004 request bị ghi đè số liệu sau
+// khi người vận hành đã nhìn thấy chúng.
+//
+// Chốt tiền xảy ra ở đúng MỘT hàm, Finalize, và ba đường đều có quyền gọi nó:
+// khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết thúc máy chủ báo.
+// Đường nào tới trước thì chốt, hai đường sau thấy đã chốt rồi và lui.
+package request
+
+import (
+	"sync"
+
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Hai loại request. Lượt đếm token không gọi model, nên nó không giữ chỗ,
+// không tính tiền, và không sinh lượt gọi nào.
+//
+// Phân loại này phải làm ở CỬA chứ không sửa hậu quả về sau. Bản trước không
+// phân biệt, nên 80 trên 86 lượt đếm bị kết luận là thất bại, và tệ hơn: bản
+// ghi mức dùng của một request KHÁC bám vào hàng của lượt đếm, mang theo 66.703
+// token vào cho một thân 22.559 byte. Tiền đó không phải của lượt đếm, nhưng nó
+// bị ghi lên lượt đếm và biến mất khỏi request thật.
+const (
+	KindChat  = "chat"
+	KindCount = "count"
+)
+
+// Chỗ đã chốt. Cột này để ĐO chứ không để quyết: tỷ lệ 'complete' cao lên
+// nghĩa là có một định dạng khung mới mà lớp token chưa nhận ra khung kết thúc.
+const (
+	ByFinalFrame = "final_frame"
+	ByBody       = "body"
+	ByComplete   = "complete"
+	ByPolicy     = "policy"
+	ByBoot       = "boot"
+)
+
+// Gate là cổng canh ở cửa vào: trạng thái chủ key, danh sách model, địa chỉ
+// gọi, số lượt mỗi phút.
+type Gate interface {
+	Check(in GateInput) Decision
+}
+
+// GateInput là những gì cổng cần biết.
+type GateInput struct {
+	Key           keys.Key
+	Model         string
+	ResolvedModel string
+	ClientIP      string
+	IsCount       bool
+}
+
+// Decision là câu trả lời của cổng.
+type Decision struct {
+	Allowed    bool
+	Code       outcome.Code
+	Message    string
+	HTTPStatus int
+	RetryAfter int
+}
+
+// ServedModels trả lời máy chủ có đang phục vụ model này không.
+type ServedModels interface {
+	// Serves trả (có phục vụ, có biết). Chưa biết thì CHO QUA: chặn ở đây biến
+	// một lần đọc hỏng thành mất toàn bộ lưu lượng, mà máy chủ thì vẫn tự từ
+	// chối được model nó không có.
+	Serves(model string) (serves bool, known bool)
+}
+
+// Settings đọc cài đặt chung, mỗi request một lần.
+type Settings interface {
+	// LogMode là chế độ log toàn cục khi key không đặt riêng.
+	LogMode() string
+	// FullLogRetentionHours là số giờ giữ bản chụp nội dung.
+	FullLogRetentionHours() int
+}
+
+// Engine giữ mọi thứ cần để chạy một request.
+type Engine struct {
+	DB       *store.DB
+	Ledger   money.Ledger
+	Gate     Gate
+	Served   ServedModels
+	Settings Settings
+
+	// flows giữ bộ gom số liệu của các request ĐANG chạy, theo mã request.
+	// Hàng bị xoá ngay sau khi giao dịch chốt kết thúc.
+	flows sync.Map
+}
+
+// flow là bộ gom số liệu trong bộ nhớ của một request đang chạy.
+//
+// Nó tồn tại vì máy chủ không cho hook nào chặn phản hồi lại để tính xong: số
+// liệu tới rải rác theo từng khung, và phải có chỗ cộng dồn để tới khung cuối
+// là đã đủ.
+type flow struct {
+	mu sync.Mutex
+
+	RequestID     string
+	KeyID         string
+	UserID        string
+	Kind          string
+	SourceFormat  string
+	Stream        bool
+	Model         string
+	ModelResolved string
+	LogMode       string
+	StartedAt     int64
+
+	RequestBytes    int64
+	RequestChars    int64
+	HasCacheControl bool
+
+	SelectedAuthID string
+	Provider       string
+
+	// Usage gom lời khai của nhà cung cấp theo từng trường, lấy giá trị lớn
+	// nhất. Lấy lớn nhất vì có nhà cung cấp khai cộng dồn và có nhà cung cấp
+	// khai từng phần, và lớn nhất đúng cho cả hai.
+	Usage       usageAccumulator
+	ServedChars int64
+	Frames      int
+
+	FirstChunkAt int64
+	ResponseBuf  []byte
+
+	// HoldPlaced nói request này có phần giữ chỗ cần đóng hay không.
+	HoldPlaced bool
+	// Finalized chặn hai đường cùng chốt. Khoá chính của bảng chốt tiền mới là
+	// phép canh thật; cờ này chỉ để khỏi mở giao dịch một cách vô ích.
+	Finalized bool
+
+	RateSnapshot string
+	Multiplier   float64
+	Price        priceSnapshot
+
+	OverflowToWallet bool
+}
+
+// register đưa một request đang chạy vào bộ nhớ.
+func (e *Engine) register(f *flow) { e.flows.Store(f.RequestID, f) }
+
+// lookup tìm request đang chạy. Không thấy nghĩa là request này không phải của
+// plugin, hoặc đã chốt và dọn xong.
+func (e *Engine) lookup(requestID string) (*flow, bool) {
+	v, ok := e.flows.Load(requestID)
+	if !ok {
+		return nil, false
+	}
+	f, ok := v.(*flow)
+	return f, ok
+}
+
+func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
+
+// InFlight đếm số request đang chạy trong bộ nhớ, cho màn hình tổng quan.
+func (e *Engine) InFlight() int {
+	n := 0
+	e.flows.Range(func(any, any) bool { n++; return true })
+	return n
+}

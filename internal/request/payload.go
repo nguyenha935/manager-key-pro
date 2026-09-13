@@ -1,0 +1,177 @@
+package request
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// Các kiểu dưới đây khai đúng hình dạng máy chủ gửi sang. Plugin KHÔNG nhập bộ
+// công cụ của máy chủ, nên tên trường phải khớp từng chữ, kể cả chữ hoa.
+
+// InterceptPayload là thân của hai hook request.intercept_before và
+// request.intercept_after, và cũng là của response.intercept_after.
+type InterceptPayload struct {
+	RequestID      string              `json:"RequestID"`
+	TraceID        string              `json:"TraceID"`
+	SourceFormat   string              `json:"SourceFormat"`
+	Model          string              `json:"Model"`
+	RequestedModel string              `json:"RequestedModel"`
+	Stream         bool                `json:"Stream"`
+	Headers        map[string][]string `json:"Headers"`
+	Body           []byte              `json:"Body"`
+	Metadata       map[string]any      `json:"Metadata"`
+	StatusCode     int                 `json:"StatusCode"`
+}
+
+// ChunkPayload là thân của response.intercept_stream_chunk.
+//
+// ChunkIndex nhỏ hơn 0 là lời gọi mở đầu, mang tiêu đề chứ không mang nội
+// dung. SourceFormat là định dạng của CHÍNH KHUNG NÀY: khung tới đây đã được
+// máy chủ dịch sang định dạng trình khách, nên nó không còn là hình dạng của
+// nhà cung cấp nữa. Bản trước bỏ trắng trường này rồi tra quy ước bộ nhớ đệm
+// theo tên nhà cung cấp, tức tra một bảng không còn đúng với thứ đang cầm.
+type ChunkPayload struct {
+	RequestID    string `json:"RequestID"`
+	ChunkIndex   int    `json:"ChunkIndex"`
+	Body         []byte `json:"Body"`
+	SourceFormat string `json:"SourceFormat"`
+}
+
+// CompletionPayload là thân của request.complete. Nó KHÔNG mang token.
+type CompletionPayload struct {
+	RequestID  string `json:"RequestID"`
+	Outcome    string `json:"Outcome"`
+	Error      string `json:"Error"`
+	StatusCode int    `json:"StatusCode"`
+}
+
+// UsagePayload là một bản ghi mức dùng: một lượt gọi nhà cung cấp.
+//
+// Nó KHÔNG mang mã request, nên phải ghép lại bằng key, credential và mốc thời
+// gian. RequestedAt là lúc máy chủ MỞ lượt gọi đó, nên nó riêng cho từng lượt,
+// khác với cặp key và credential vốn dùng chung giữa nhiều request song song.
+type UsagePayload struct {
+	Provider     string `json:"Provider"`
+	Model        string `json:"Model"`
+	Alias        string `json:"Alias"`
+	APIKey       string `json:"APIKey"`
+	AuthID       string `json:"AuthID"`
+	ExecutorType string `json:"ExecutorType"`
+	Failed       bool   `json:"Failed"`
+	RequestedAt  string `json:"RequestedAt"`
+	Latency      int64  `json:"Latency"`
+	TTFT         int64  `json:"TTFT"`
+
+	Failure struct {
+		StatusCode int    `json:"StatusCode"`
+		Body       string `json:"Body"`
+	} `json:"Failure"`
+
+	Detail struct {
+		InputTokens         int64 `json:"InputTokens"`
+		OutputTokens        int64 `json:"OutputTokens"`
+		ReasoningTokens     int64 `json:"ReasoningTokens"`
+		CachedTokens        int64 `json:"CachedTokens"`
+		CacheReadTokens     int64 `json:"CacheReadTokens"`
+		CacheCreationTokens int64 `json:"CacheCreationTokens"`
+		TotalTokens         int64 `json:"TotalTokens"`
+	} `json:"Detail"`
+}
+
+// Khoá siêu dữ liệu máy chủ đặt. Chúng là toàn bộ cầu nối giữa một request và
+// credential đã chọn.
+const (
+	metaKeyID          = "mkp.key_id"
+	metaUserID         = "mkp.user_id"
+	metaRequestPath    = "request_path"
+	metaSelectedAuthID = "selected_auth_id"
+)
+
+func metaString(meta map[string]any, key string) string {
+	if meta == nil {
+		return ""
+	}
+	if v, ok := meta[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// KindFromPath phân loại một đường HTTP.
+//
+// Nhận cả hai cách viết vì hai giao thức viết khác nhau: một bên dùng
+// count_tokens, bên kia dùng countTokens.
+func KindFromPath(path string) string {
+	lowered := strings.ToLower(path)
+	if strings.Contains(lowered, "count_tokens") || strings.Contains(lowered, "counttokens") {
+		return KindCount
+	}
+	return KindChat
+}
+
+// clientIP đọc địa chỉ người gọi từ các tiêu đề proxy thường gặp.
+func clientIP(headers map[string][]string) string {
+	for _, name := range []string{"X-Forwarded-For", "X-Real-Ip", "Cf-Connecting-Ip"} {
+		for k, v := range headers {
+			if strings.EqualFold(k, name) && len(v) > 0 {
+				return strings.TrimSpace(strings.Split(v[0], ",")[0])
+			}
+		}
+	}
+	return ""
+}
+
+// terminate dựng câu trả lời chặn request.
+//
+// ResponseBody phải là []byte chứ không phải chuỗi: Go mã hoá []byte thành
+// base64, và đó chính là thứ máy chủ giải mã. Đưa chuỗi thường vào thì máy chủ
+// báo dữ liệu base64 không hợp lệ, và cổng chặn im lặng mở toang.
+func terminate(status int, code, message string, retryAfter int) ([]byte, error) {
+	headers := map[string][]string{"Content-Type": {"application/json"}}
+	if retryAfter > 0 {
+		headers["Retry-After"] = []string{itoa(retryAfter)}
+	}
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{"type": code, "message": message},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"Terminate":       true,
+		"StatusCode":      status,
+		"ResponseHeaders": headers,
+		"ResponseBody":    body,
+	})
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// usageAccumulator gom lời khai của nhà cung cấp qua nhiều khung.
+type usageAccumulator = tokens.Usage
+
+// priceSnapshot giữ đơn giá đã giải tại cửa vào.
+type priceSnapshot = pricing.Resolved

@@ -1,0 +1,371 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// harness dựng một plugin đầy đủ trên tệp dữ liệu tạm, rồi cho gọi thẳng các
+// hook như máy chủ vẫn gọi.
+//
+// Không giả lập gì ở giữa: cùng gói tiền, cùng gói hạn mức, cùng lớp token,
+// cùng cơ sở dữ liệu thật. Chỉ có cổng cgo là không có mặt, vì nó không mang
+// luật nghiệp vụ nào.
+type harness struct {
+	t      *testing.T
+	app    *App
+	engine *request.Engine
+	db     *store.DB
+	userID string
+	keyID  string
+}
+
+const testModel = "claude-opus-5"
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở cơ sở dữ liệu: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("đóng cơ sở dữ liệu: %v", err)
+		}
+	})
+
+	app := &App{DB: db, Secret: []byte("0123456789abcdef0123456789abcdef")}
+	app.Engine = &request.Engine{
+		DB:       db,
+		Ledger:   money.Ledger{Quota: quotaAdapter{}, Wallet: walletAdapter{}},
+		Gate:     gateAdapter{db: db, served: func(string) (bool, bool) { return true, true }},
+		Served:   alwaysServed{},
+		Settings: settingsAdapter{db: db},
+	}
+	app.booted = true
+
+	h := &harness{t: t, app: app, engine: app.Engine, db: db}
+	h.seedPricing()
+	h.seedUserAndKey()
+	return h
+}
+
+type alwaysServed struct{}
+
+func (alwaysServed) Serves(string) (bool, bool) { return true, true }
+
+// seedPricing đặt một đơn giá biết trước, để mọi khẳng định về tiền là con số
+// tính được bằng tay chứ không phải con số chương trình tự sinh ra.
+func (h *harness) seedPricing() {
+	h.t.Helper()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
+			origin, updated_at)
+		VALUES (?, 1000000, 10000000, 10000000, 100000, 1250000, NULL, 1.5, 'admin', ?)`,
+		testModel, store.Now()); err != nil {
+		h.t.Fatalf("đặt giá thử: %v", err)
+	}
+}
+
+func (h *harness) seedUserAndKey() {
+	h.t.Helper()
+	user, err := account.Create(h.db, account.CreateUserInput{
+		Username: "nguoi-thu", PasswordHash: "x", Role: "user", Status: "active",
+	})
+	if err != nil {
+		h.t.Fatalf("tạo người dùng: %v", err)
+	}
+	h.userID = user.ID
+
+	key, _, err := keys.Create(h.db, h.app.Secret, keys.CreateInput{
+		ID: "k_thu", UserID: user.ID, Name: "key thử", ExpiresAt: keys.NeverExpires,
+	})
+	if err != nil {
+		h.t.Fatalf("tạo key: %v", err)
+	}
+	h.keyID = key.ID
+}
+
+// attachCredit gắn một gói đo bằng tiền với hạn mức cho trước.
+func (h *harness) attachCredit(total int64) {
+	h.t.Helper()
+	h.attach(plans.Line{Dimension: plans.DimensionCredit, TotalAmount: &total})
+}
+
+func (h *harness) attach(lines ...plans.Line) {
+	h.t.Helper()
+	if _, err := plans.Attach(h.db, plans.AttachInput{
+		KeyID: h.keyID, UserID: h.userID, QuotaMode: plans.ModeLifetime,
+		Lines: lines, CreatedBy: "thu",
+	}); err != nil {
+		h.t.Fatalf("gắn gói: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------- gọi hook
+
+func (h *harness) admit(requestID string, stream bool, body string) []byte {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID":      requestID,
+		"TraceID":        "trace-" + requestID,
+		"SourceFormat":   "claude",
+		"Model":          testModel,
+		"RequestedModel": testModel,
+		"Stream":         stream,
+		"Headers":        map[string][]string{"X-Forwarded-For": {"10.0.0.1"}},
+		"Body":           []byte(body),
+		"Metadata": map[string]any{
+			"mkp.key_id":   h.keyID,
+			"mkp.user_id":  h.userID,
+			"request_path": "/v1/messages",
+		},
+	})
+	raw, err := h.engine.Admit(payload)
+	if err != nil {
+		h.t.Fatalf("cổng vào: %v", err)
+	}
+	return raw
+}
+
+func (h *harness) admitCount(requestID string) {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID, "SourceFormat": "claude", "Model": testModel,
+		"Body": []byte(`{"messages":[]}`),
+		"Metadata": map[string]any{
+			"mkp.key_id": h.keyID, "mkp.user_id": h.userID,
+			"request_path": "/v1/messages/count_tokens",
+		},
+	})
+	if _, err := h.engine.Admit(payload); err != nil {
+		h.t.Fatalf("cổng vào lượt đếm: %v", err)
+	}
+}
+
+func (h *harness) picked(requestID, authID string) {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID,
+		"Metadata":  map[string]any{"selected_auth_id": authID},
+	})
+	if _, err := h.engine.Picked(payload); err != nil {
+		h.t.Fatalf("ghi credential đã chọn: %v", err)
+	}
+}
+
+func (h *harness) chunk(requestID string, index int, frame string) {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID, "ChunkIndex": index,
+		"Body": []byte(frame), "SourceFormat": "claude",
+	})
+	if _, err := h.engine.Chunk(payload); err != nil {
+		h.t.Fatalf("khung luồng: %v", err)
+	}
+}
+
+func (h *harness) body(requestID string, status int, raw string) {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID, "StatusCode": status, "Body": []byte(raw),
+	})
+	if _, err := h.engine.Body(payload); err != nil {
+		h.t.Fatalf("thân phản hồi: %v", err)
+	}
+}
+
+func (h *harness) complete(requestID, hostOutcome string, status int, errText string) {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID, "Outcome": hostOutcome,
+		"StatusCode": status, "Error": errText,
+	})
+	if _, err := h.engine.Complete(payload); err != nil {
+		h.t.Fatalf("lượt kết thúc: %v", err)
+	}
+}
+
+func (h *harness) usage(authID string, failed bool, in, out int64, requestedAt string) {
+	h.t.Helper()
+	rec := map[string]any{
+		"Provider": "claude", "Model": testModel, "APIKey": h.keyID,
+		"AuthID": authID, "ExecutorType": "ClaudeExecutor", "Failed": failed,
+		"RequestedAt": requestedAt,
+		"Detail": map[string]any{
+			"InputTokens": in, "OutputTokens": out, "TotalTokens": in + out,
+		},
+	}
+	if failed {
+		rec["Failure"] = map[string]any{"StatusCode": 500, "Body": "đứt giữa chừng"}
+	}
+	if _, err := h.engine.Usage(mustJSON(h.t, rec)); err != nil {
+		h.t.Fatalf("bản ghi mức dùng: %v", err)
+	}
+}
+
+// ------------------------------------------------------------- đọc lại số
+
+type requestRow struct {
+	Outcome     string
+	ErrorCode   string
+	FinalizedAt int64
+	FinalizedBy string
+	HasFinal    bool
+}
+
+func (h *harness) requestRow(requestID string) requestRow {
+	h.t.Helper()
+	var r requestRow
+	var finalized *int64
+	err := h.db.SQL().QueryRow(`
+		SELECT outcome, error_code, finalized_at, finalized_by
+		  FROM requests WHERE request_id = ?`, requestID).
+		Scan(&r.Outcome, &r.ErrorCode, &finalized, &r.FinalizedBy)
+	if err != nil {
+		h.t.Fatalf("đọc hàng request %s: %v", requestID, err)
+	}
+	if finalized != nil {
+		r.FinalizedAt, r.HasFinal = *finalized, true
+	}
+	return r
+}
+
+type settlementRow struct {
+	Kind          string
+	CostMicro     int64
+	ChargedWallet int64
+	ChargedQuota  int64
+	Uncovered     int64
+	SettledAt     int64
+	TotalTokens   int64
+	Output        int64
+}
+
+func (h *harness) settlement(requestID, attemptKey string) (settlementRow, bool) {
+	h.t.Helper()
+	var s settlementRow
+	err := h.db.SQL().QueryRow(`
+		SELECT kind, cost_micro, charged_wallet_micro, charged_quota_micro_equiv,
+		       uncovered_micro, settled_at, total_tokens, output
+		  FROM settlements WHERE request_id = ? AND attempt_key = ?`,
+		requestID, attemptKey).
+		Scan(&s.Kind, &s.CostMicro, &s.ChargedWallet, &s.ChargedQuota,
+			&s.Uncovered, &s.SettledAt, &s.TotalTokens, &s.Output)
+	if err != nil {
+		return s, false
+	}
+	return s, true
+}
+
+func (h *harness) countSettlements(requestID string) int {
+	h.t.Helper()
+	var n int
+	if err := h.db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM settlements WHERE request_id = ?`, requestID).Scan(&n); err != nil {
+		h.t.Fatalf("đếm dòng chốt: %v", err)
+	}
+	return n
+}
+
+func (h *harness) holdStatus(requestID string) string {
+	h.t.Helper()
+	var s string
+	if err := h.db.SQL().QueryRow(
+		`SELECT status FROM holds WHERE request_id = ?`, requestID).Scan(&s); err != nil {
+		return ""
+	}
+	return s
+}
+
+func (h *harness) usedAmount() int64 {
+	h.t.Helper()
+	var used int64
+	if err := h.db.SQL().QueryRow(
+		`SELECT COALESCE(SUM(used_amount),0) FROM key_packages WHERE key_id = ?`,
+		h.keyID).Scan(&used); err != nil {
+		h.t.Fatalf("đọc hạn mức đã dùng: %v", err)
+	}
+	return used
+}
+
+func (h *harness) balance() int64 {
+	h.t.Helper()
+	var b int64
+	if err := h.db.SQL().QueryRow(
+		`SELECT balance FROM users WHERE id = ?`, h.userID).Scan(&b); err != nil {
+		h.t.Fatalf("đọc số dư: %v", err)
+	}
+	return b
+}
+
+func (h *harness) ledgerSum() int64 {
+	h.t.Helper()
+	var s int64
+	if err := h.db.SQL().QueryRow(
+		`SELECT COALESCE(SUM(delta),0) FROM credit_ledger WHERE user_id = ?`,
+		h.userID).Scan(&s); err != nil {
+		h.t.Fatalf("cộng sổ cái: %v", err)
+	}
+	return s
+}
+
+// viewRow đọc qua khung nhìn, tức đúng bề mặt mà mọi màn hình đọc.
+func (h *harness) viewCost(requestID string) int64 {
+	h.t.Helper()
+	var c int64
+	if err := h.db.SQL().QueryRow(
+		`SELECT cost_micro FROM request_view WHERE request_id = ?`, requestID).Scan(&c); err != nil {
+		h.t.Fatalf("đọc khung nhìn: %v", err)
+	}
+	return c
+}
+
+// --------------------------------------------------------------- khung mẫu
+
+// Khung của định dạng claude. Chúng là hình dạng thật máy chủ gửi sang sau khi
+// đã dịch, chứ không phải hình dạng rút gọn tự nghĩ ra.
+func frameStart(input, cacheRead int64) string {
+	return fmt.Sprintf(`event: message_start
+data: {"type":"message_start","message":{"usage":{"input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":1}}}
+
+`, input, cacheRead)
+}
+
+func frameText(text string) string {
+	return fmt.Sprintf(`event: content_block_delta
+data: {"type":"content_block_delta","delta":{"type":"text_delta","text":%q}}
+
+`, text)
+}
+
+func frameDelta(output int64) string {
+	return fmt.Sprintf(`event: message_delta
+data: {"type":"message_delta","usage":{"output_tokens":%d}}
+
+`, output)
+}
+
+const frameStop = `event: message_stop
+data: {"type":"message_stop"}
+
+`
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("mã hoá thân hook: %v", err)
+	}
+	return raw
+}

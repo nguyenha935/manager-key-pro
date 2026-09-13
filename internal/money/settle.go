@@ -1,0 +1,367 @@
+package money
+
+import (
+	"database/sql"
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// SettleInput là mọi thứ cần để chốt một lượt.
+type SettleInput struct {
+	RequestID string
+	// AttemptKey phân biệt các lượt của cùng một request. 'served' là lượt đã
+	// phục vụ người dùng; các lượt khác mang khoá '<credential>@<mốc gọi>'.
+	AttemptKey string
+	Kind       string
+	KeyID      string
+	UserID     string
+	Model      string
+	AuthID     string
+	Provider   string
+
+	Shape        tokens.Shape
+	TokenSource  string
+	ServedChars  int64
+	Price        pricing.Resolved
+	Multiplier   float64
+	RateSnapshot string
+
+	OverflowToWallet bool
+	SettledBy        string
+
+	// At là mốc chốt. Người gọi truyền vào để hàng trạng thái request và dòng
+	// chốt tiền mang ĐÚNG CÙNG MỘT con số. Hai mốc lệch nhau dù chỉ một mili
+	// giây là dấu hiệu tiền chốt ở một nhịp khác với lúc log hiện, và chính
+	// khoảng lệch đó là thứ bản trước để trôi tới năm phút. Bằng 0 thì lấy giờ
+	// hiện tại.
+	At int64
+}
+
+// Result nói lần chốt này đã làm gì.
+type Result struct {
+	// Already = true nghĩa là một đường khác đã chốt lượt này trước, và lần gọi
+	// này không đụng vào đồng nào. Đây là kết quả BÌNH THƯỜNG, không phải lỗi:
+	// ba đường đều có quyền thử chốt, và đúng một đường thắng.
+	Already bool
+
+	CostMicro       int64
+	ChargedWallet   int64
+	ChargedQuota    int64
+	UncoveredMicro  int64
+	UncoveredReason string
+}
+
+// Settle chốt một lượt: ghi dòng chốt tiền, trừ hạn mức và ví, đóng phần giữ
+// chỗ. Tất cả trong giao dịch mà người gọi đưa vào.
+//
+// Phép chống ghi hai lần nằm ở đúng một chỗ: khoá chính của bảng chốt tiền gồm
+// cả khoá lượt, và chỉ luồng nào CHÈN được dòng mới có quyền đụng vào tiền. Hai
+// luồng kia thấy xung đột và lui, không cần khoá nào khác.
+//
+// Dòng chốt được chèn TRƯỚC khi trừ tiền, rồi mới điền số đã thu vào. Chèn
+// trước là để giành quyền; điền sau là vì con số thu được chỉ biết sau khi trừ.
+// Cả hai nằm trong một giao dịch nên bên ngoài chỉ nhìn thấy một hàng hoàn
+// chỉnh, đúng một lần.
+func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
+	at := in.At
+	if at == 0 {
+		at = now()
+	}
+	var out Result
+
+	if in.Kind != KindReleased {
+		out.CostMicro = pricing.Cost(in.Shape, in.Price.Rate, in.Multiplier)
+	}
+
+	claimed, err := claim(tx, in, out.CostMicro, at)
+	if err != nil {
+		return out, err
+	}
+	if !claimed {
+		return Result{Already: true}, nil
+	}
+
+	if err := applyCharges(tx, l, in, &out, at); err != nil {
+		return out, err
+	}
+
+	if _, err := tx.Exec(`
+		UPDATE settlements
+		   SET charged_wallet_micro      = ?,
+		       charged_quota_micro_equiv = ?,
+		       uncovered_micro           = ?,
+		       uncovered_reason          = ?
+		 WHERE request_id = ? AND attempt_key = ?`,
+		out.ChargedWallet, out.ChargedQuota, out.UncoveredMicro, out.UncoveredReason,
+		in.RequestID, in.AttemptKey); err != nil {
+		return out, fmt.Errorf("điền số đã thu cho %s/%s: %w", in.RequestID, in.AttemptKey, err)
+	}
+
+	if err := l.Quota.MarkStates(tx, in.KeyID, at); err != nil {
+		return out, fmt.Errorf("tính lại trạng thái gói: %w", err)
+	}
+	return out, nil
+}
+
+// claim chèn dòng chốt. Trả false khi một đường khác đã chèn trước.
+func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
+	snapshot := in.RateSnapshot
+	if snapshot == "" {
+		snapshot = pricing.Snapshot(in.Price, in.Multiplier)
+	}
+	res, err := tx.Exec(`
+		INSERT INTO settlements (
+			request_id, attempt_key, kind, key_id, user_id, model, auth_id, provider,
+			uncached_input, cache_read, cache_write, output, reasoning, unclassified,
+			total_tokens, token_source, token_quality, convention, served_chars,
+			rate_json, multiplier, cost_micro, settled_at, settled_by)
+		VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?)
+		ON CONFLICT (request_id, attempt_key) DO NOTHING`,
+		in.RequestID, in.AttemptKey, in.Kind, in.KeyID, in.UserID, in.Model, in.AuthID, in.Provider,
+		in.Shape.UncachedInput, in.Shape.CacheRead, in.Shape.CacheWrite,
+		in.Shape.Output, in.Shape.Reasoning, in.Shape.Unclassified,
+		in.Shape.Total, in.TokenSource, string(in.Shape.Quality), string(in.Shape.Convention),
+		in.ServedChars, snapshot, in.Multiplier, cost, at, in.SettledBy)
+	if err != nil {
+		return false, fmt.Errorf("ghi dòng chốt %s/%s: %w", in.RequestID, in.AttemptKey, err)
+	}
+	n, err := rowsAffected(res)
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}
+
+// applyCharges trừ hạn mức và ví theo đúng phần giữ chỗ đã có.
+func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) error {
+	held, hasHold, err := loadHold(tx, in.RequestID)
+	if err != nil {
+		return err
+	}
+
+	if !hasHold {
+		// Không có phần giữ chỗ: đây là một lượt khác bị ngắt, phát hiện qua
+		// bản ghi mức dùng về sau. Trừ thẳng, không có gì để hoàn.
+		if in.Kind == KindReleased || out.CostMicro <= 0 {
+			return nil
+		}
+		return chargeDirect(tx, l, in, out, at)
+	}
+
+	if in.Kind == KindReleased {
+		return releaseAll(tx, l, in, held, at)
+	}
+	return settleAgainstHold(tx, l, in, held, out, at)
+}
+
+// releaseAll hoàn nguyên phần giữ chỗ: request này không phục vụ được gì.
+func releaseAll(tx *sql.Tx, l Ledger, in SettleInput, held Hold, at int64) error {
+	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "release", Actor: in.SettledBy}
+	for _, line := range held.Lines {
+		if line.Amount <= 0 {
+			continue
+		}
+		if err := l.Quota.Refund(tx, line.KeyPackageID, line.Amount, meta); err != nil {
+			return fmt.Errorf("hoàn chỗ gói %s: %w", line.KeyPackageID, err)
+		}
+	}
+	if held.WalletMicro > 0 {
+		if _, err := l.Wallet.Adjust(tx, in.UserID, held.WalletMicro,
+			"release", in.RequestID, "", in.KeyID); err != nil {
+			return fmt.Errorf("hoàn ví: %w", err)
+		}
+	}
+	return closeHold(tx, in.RequestID, "released", at)
+}
+
+// settleAgainstHold đối chiếu từng dòng đã giữ với số thật sự dùng.
+//
+// Mỗi dòng làm việc bằng ĐƠN VỊ CỦA CHÍNH NÓ, nên một dòng đo bằng token không
+// bao giờ lãnh một con số đo bằng tiền. Phần vượt của một dòng được trừ tiếp
+// vào chính dòng đó, hết chỗ thì tràn sang NHÓM KẾ chứ không sang dòng anh em:
+// các dòng trong một nhóm là các ngân sách độc lập, cộng chúng lại là sai
+// nghĩa.
+func settleAgainstHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Result, at int64) error {
+	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "settle", Actor: in.SettledBy}
+	worstShortfall := 0.0
+
+	for _, line := range held.Lines {
+		spend := UnitSpend(line.Dimension, in.Shape, out.CostMicro)
+		if spend < 0 {
+			spend = 0
+		}
+		switch {
+		case spend == line.Amount:
+			// Giữ đúng bằng dùng. Không làm gì.
+		case spend < line.Amount:
+			refund := line.Amount - spend
+			if err := l.Quota.Refund(tx, line.KeyPackageID, refund,
+				MoveMeta{in.KeyID, in.RequestID, "refund", in.SettledBy}); err != nil {
+				return fmt.Errorf("hoàn chênh gói %s: %w", line.KeyPackageID, err)
+			}
+		default:
+			extra := spend - line.Amount
+			taken, err := l.Quota.Consume(tx, line.KeyPackageID, extra, meta)
+			if err != nil {
+				return fmt.Errorf("trừ phần vượt gói %s: %w", line.KeyPackageID, err)
+			}
+			if taken < extra {
+				spilled, errSpill := spill(tx, l, in, held.GroupID, line.Dimension, extra-taken, at)
+				if errSpill != nil {
+					return errSpill
+				}
+				if short := extra - taken - spilled; short > 0 && spend > 0 {
+					if ratio := float64(short) / float64(spend); ratio > worstShortfall {
+						worstShortfall = ratio
+					}
+				}
+			}
+		}
+	}
+
+	// Phần tiền mà hạn mức không phủ nổi, quy về micro theo đúng tỷ lệ thiếu
+	// của dòng thiếu nhiều nhất.
+	uncovered := int64(float64(out.CostMicro) * worstShortfall)
+	if uncovered > out.CostMicro {
+		uncovered = out.CostMicro
+	}
+
+	if held.Source == SourceWallet {
+		return settleWalletHold(tx, l, in, held, out, at)
+	}
+
+	out.ChargedQuota = out.CostMicro - uncovered
+	if uncovered > 0 {
+		if in.OverflowToWallet {
+			if _, err := l.Wallet.Adjust(tx, in.UserID, -uncovered,
+				"usage", in.RequestID, "", in.KeyID); err != nil {
+				out.UncoveredMicro = uncovered
+				out.UncoveredReason = "hạn mức không đủ và ví cũng không đủ"
+			} else {
+				out.ChargedWallet = uncovered
+			}
+		} else {
+			out.UncoveredMicro = uncovered
+			out.UncoveredReason = "hạn mức không đủ, và key không cho tính tiếp vào ví"
+		}
+	}
+	return closeHold(tx, in.RequestID, "settled", at)
+}
+
+// settleWalletHold xử lý phần giữ chỗ bằng ví: hoàn nguyên phần đã giữ rồi trừ
+// đúng số thật.
+//
+// Hai dòng sổ thay vì một dòng chênh lệch, vì sổ cái phải đọc được: "đã giữ
+// bấy nhiêu, trả lại, rồi thu bấy nhiêu" nói rõ chuyện gì đã xảy ra, còn một
+// dòng chênh thì không.
+func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Result, at int64) error {
+	if held.WalletMicro > 0 {
+		if _, err := l.Wallet.Adjust(tx, in.UserID, held.WalletMicro,
+			"release", in.RequestID, "", in.KeyID); err != nil {
+			return fmt.Errorf("hoàn phần giữ chỗ ví: %w", err)
+		}
+	}
+	if out.CostMicro > 0 {
+		if _, err := l.Wallet.Adjust(tx, in.UserID, -out.CostMicro,
+			"usage", in.RequestID, "", in.KeyID); err != nil {
+			out.UncoveredMicro = out.CostMicro
+			out.UncoveredReason = "ví không đủ để thanh toán lượt đã phục vụ"
+		} else {
+			out.ChargedWallet = out.CostMicro
+		}
+	}
+	return closeHold(tx, in.RequestID, "settled", at)
+}
+
+// chargeDirect trừ tiền khi không có phần giữ chỗ nào.
+//
+// Đây là đường của một lượt gọi KHÁC đã trả chữ rồi bị ngắt, chỉ lộ ra khi bản
+// ghi mức dùng của máy chủ về tới. Nó có thật, người dùng đã nhận chữ, nhà
+// cung cấp đã tính tiền, nên hệ này cũng phải tính.
+func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) error {
+	remaining := out.CostMicro
+	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "interrupted", Actor: in.SettledBy}
+
+	groups, err := l.Quota.Groups(tx, in.KeyID, at)
+	if err != nil {
+		return fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
+	}
+	for _, group := range groups {
+		if remaining <= 0 {
+			break
+		}
+		for _, line := range group.Lines {
+			want := UnitSpend(line.Dimension, in.Shape, remaining)
+			if want <= 0 {
+				continue
+			}
+			taken, errConsume := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
+			if errConsume != nil {
+				return fmt.Errorf("trừ gói %s: %w", line.KeyPackageID, errConsume)
+			}
+			if line.Dimension == DimensionCredit {
+				out.ChargedQuota += taken
+				remaining -= taken
+			} else if taken >= want {
+				// Dòng không đo bằng tiền đã nuốt trọn lượt này.
+				out.ChargedQuota += remaining
+				remaining = 0
+			}
+			if remaining <= 0 {
+				break
+			}
+		}
+	}
+
+	if remaining > 0 {
+		if in.OverflowToWallet {
+			if _, err := l.Wallet.Adjust(tx, in.UserID, -remaining,
+				"usage", in.RequestID, "", in.KeyID); err == nil {
+				out.ChargedWallet = remaining
+				remaining = 0
+			}
+		}
+	}
+	if remaining > 0 {
+		out.UncoveredMicro = remaining
+		out.UncoveredReason = "lượt bị ngắt sau khi đã trả chữ, nhưng không còn hạn mức lẫn số dư"
+	}
+	return nil
+}
+
+// spill trừ phần vượt sang các nhóm KHÁC.
+//
+// Không tràn sang dòng anh em cùng nhóm: các dòng trong một nhóm là những ngân
+// sách độc lập đo bằng những đơn vị khác nhau, và cộng chúng lại là sai nghĩa.
+func spill(tx *sql.Tx, l Ledger, in SettleInput, excludeGroup, dimension string,
+	amount int64, at int64) (int64, error) {
+	if amount <= 0 {
+		return 0, nil
+	}
+	groups, err := l.Quota.Groups(tx, in.KeyID, at)
+	if err != nil {
+		return 0, fmt.Errorf("đọc nhóm gói để tràn: %w", err)
+	}
+	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "settle", Actor: in.SettledBy}
+
+	var total int64
+	for _, group := range groups {
+		if group.ID == excludeGroup || amount <= 0 {
+			continue
+		}
+		for _, line := range group.Lines {
+			if line.Dimension != dimension || amount <= 0 {
+				continue
+			}
+			taken, errConsume := l.Quota.Consume(tx, line.KeyPackageID, amount, meta)
+			if errConsume != nil {
+				return total, fmt.Errorf("tràn sang gói %s: %w", line.KeyPackageID, errConsume)
+			}
+			total += taken
+			amount -= taken
+		}
+	}
+	return total, nil
+}

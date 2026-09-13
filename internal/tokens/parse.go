@@ -46,9 +46,9 @@ type node struct {
 	// DeepSeek: phần đệm mang tên riêng, đã nằm trong prompt_tokens.
 	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
 	// Token ra. Hai họ dùng hai tên cho cùng một thứ.
-	OutputTokens         *int64 `json:"output_tokens"`
-	CompletionTokens     *int64 `json:"completion_tokens"`
-	OutputTokensDetails  *struct {
+	OutputTokens        *int64 `json:"output_tokens"`
+	CompletionTokens    *int64 `json:"completion_tokens"`
+	OutputTokensDetails *struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
 	CompletionTokensDetails *struct {

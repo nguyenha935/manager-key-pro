@@ -1,0 +1,94 @@
+package outcome
+
+import (
+	"encoding/json"
+	"sort"
+)
+
+// Label là chữ hiển thị cho một mã lỗi.
+//
+// Bảng dịch nằm ở tầng Go, không nằm trong tệp giao diện. Bản trước có HAI bảng
+// dịch viết tay, một cho trang quản trị và một cho trang người dùng, và chúng
+// lệch nhau: ba mã chỉ có ở bảng thứ nhất nên trang người dùng in ra nguyên
+// chuỗi tiếng Anh. Ở đây một bảng duy nhất, và nó được nhúng vào cả hai trang
+// lúc phục vụ.
+type Label struct {
+	// Short là chữ trên huy hiệu ở bảng danh sách. Ngắn, không quá 15 ký tự.
+	Short string `json:"short"`
+	// Long là chữ đầy đủ ở màn hình chi tiết.
+	Long string `json:"long"`
+	// Why giải thích nguyên nhân cho người vận hành. Rỗng khi mã đã tự rõ.
+	Why string `json:"why"`
+	// Tone quyết định màu: warn là chuyện của người dùng hoặc hạn mức, error là
+	// chuyện của nhà cung cấp, muted là chuyện bình thường.
+	Tone string `json:"tone"`
+	// Billed cho biết mã này CÓ trừ tiền hay không. Chỉ một mã có.
+	Billed bool `json:"billed"`
+}
+
+var labels = map[Code]Label{
+	CodeKeyDisabled:     {"Key đã tắt", "Key đã bị tắt", "", "warn", false},
+	CodeKeyExpired:      {"Key hết hạn", "Key đã hết hạn", "", "warn", false},
+	CodeUserBlocked:     {"Tài khoản khoá", "Tài khoản bị khoá", "", "warn", false},
+	CodeModelNotAllowed: {"Model bị chặn", "Model không nằm trong danh sách cho phép của key", "", "warn", false},
+	CodeModelNotServed: {"Không phục vụ", "Máy chủ không phục vụ model này",
+		"Không nhà cung cấp nào đang bật model này.", "warn", false},
+	CodeIPNotAllowed: {"IP bị chặn", "Địa chỉ gọi không nằm trong danh sách cho phép", "", "warn", false},
+	CodeRateLimited:  {"Gọi quá nhanh", "Vượt số lượt cho phép mỗi phút", "", "warn", false},
+	CodeQuotaExhausted: {"Hết hạn mức", "Đã dùng hết hạn mức của key",
+		"Mọi gói gắn vào key đều đã cạn, và key không cho tính tiếp vào ví.", "warn", false},
+	CodeInsufficientBalance: {"Ví không đủ", "Số dư ví không đủ để nhận yêu cầu", "", "warn", false},
+	CodeModelUnpriced: {"Chưa có giá", "Model chưa có giá nên bị chặn",
+		"Hệ này từ chối phục vụ khi chưa biết tính tiền thế nào. Thêm giá hoặc" +
+			" thêm một tên gọi khác trỏ về model đã có giá.", "warn", false},
+	CodeAccountingUnavailable: {"Lỗi hệ thống", "Không kiểm được hạn mức",
+		"Không đọc được sổ hạn mức nên từ chối, thay vì phục vụ mà không tính tiền.", "error", false},
+
+	CodeProviderNotAllowed: {"NCC bị chặn", "Nhà cung cấp không nằm trong danh sách cho phép", "", "warn", false},
+	CodeBindingUnavailable: {"Hết credential", "Không credential nào được gán còn dùng được", "", "error", false},
+
+	CodeInterruptedAfterOutput: {"Đứt giữa chừng", "Đã trả chữ rồi mới đứt",
+		"Người dùng đã nhận được một phần trả lời trước khi kết nối đứt, nên" +
+			" phần đã trả vẫn được tính tiền.", "warn", true},
+	CodeClientCanceled:      {"Đã huỷ", "Người gọi đóng kết nối trước khi có kết quả", "", "muted", false},
+	CodeUpstreamRateLimited: {"NCC quá tải", "Nhà cung cấp chặn vì gọi quá nhanh", "", "error", false},
+	CodeUpstreamAuth:        {"NCC từ chối", "Nhà cung cấp từ chối credential", "", "error", false},
+	CodeUpstreamTimeout:     {"Quá thời gian", "Nhà cung cấp không trả lời kịp", "", "error", false},
+	CodeUpstreamOverloaded:  {"NCC quá tải", "Nhà cung cấp đang quá tải", "", "error", false},
+	CodeUpstreamError:       {"NCC lỗi", "Nhà cung cấp báo lỗi", "", "error", false},
+	CodeUpstreamRejected:    {"NCC từ chối", "Nhà cung cấp từ chối yêu cầu", "", "error", false},
+	CodeNoOutput: {"Không kết quả", "Xong nhưng không có chữ nào",
+		"Nhà cung cấp báo hoàn tất mà không gửi nội dung nào.", "warn", false},
+	CodePluginRestarted: {"Khởi động lại", "Tiến trình khởi động lại giữa chừng",
+		"Yêu cầu đang chạy khi tiến trình dừng, nên được đóng lại và hoàn hạn mức.", "muted", false},
+}
+
+// LabelOf trả chữ hiển thị của một mã.
+func LabelOf(code Code) (Label, bool) {
+	l, ok := labels[code]
+	return l, ok
+}
+
+// AllCodes trả mọi mã đã khai, sắp theo thứ tự chữ cái.
+func AllCodes() []Code {
+	out := make([]Code, 0, len(labels))
+	for c := range labels {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// LabelsJSON trả bảng dịch dưới dạng JSON để nhúng vào trang.
+//
+// Một nguồn cho cả trang quản trị lẫn trang người dùng: bản trước có hai bảng
+// viết tay lệch nhau, nên cùng một mã hiện hai chữ khác nhau, và ba mã không có
+// trong bảng thứ hai thì in ra chuỗi tiếng Anh thô.
+func LabelsJSON() []byte {
+	out := make(map[string]Label, len(labels))
+	for c, l := range labels {
+		out[string(c)] = l
+	}
+	raw, _ := json.Marshal(out)
+	return raw
+}

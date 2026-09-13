@@ -1,0 +1,271 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/config"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/policy"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// App là toàn bộ trạng thái sống của plugin.
+type App struct {
+	mu sync.Mutex
+
+	DB      *store.DB
+	Engine  *request.Engine
+	Cfg     config.Config
+	Secret  []byte
+	Started int64
+
+	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Đây là
+	// callback DUY NHẤT máy chủ cho phép, và nó KHÔNG mang danh sách model, nên
+	// model phải lấy riêng qua cổng loopback.
+	HostAuths func() ([]catalog.HostAuth, error)
+
+	// Mgmt là mặt tiếp xúc của tuyến quản trị. Tách ra để cổng ABI không phải
+	// biết gì về đường HTTP.
+	Mgmt Management
+
+	booted bool
+}
+
+// Management là mặt tiếp xúc mà tầng tuyến quản trị cung cấp.
+type Management interface {
+	Registration() ([]byte, error)
+	Handle(payload []byte) ([]byte, error)
+}
+
+// Boot mở cơ sở dữ liệu và dựng mọi thứ. Gọi lại là không làm gì.
+//
+// Việc duy nhất chạy lúc khởi động là những việc có chi phí cố định: mở tệp,
+// áp lược đồ, nạp giá mồi nếu bảng giá trống, và đóng những request còn treo
+// từ lần chạy trước. Không quét bảng, không điền cột, không dựng lại số liệu.
+// Bản trước có một bậc nâng cấp quét 9.700 hàng trên tệp 160MB, làm khởi động
+// mất hơn bốn phút, và suốt bốn phút đó máy chủ chưa mở cổng nào.
+func (a *App) Boot(cfg config.Config) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.booted {
+		return nil
+	}
+
+	db, err := store.Open(cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("mở cơ sở dữ liệu: %w", err)
+	}
+	a.DB = db
+	a.Cfg = cfg
+	a.Secret = []byte(cfg.EncryptionKey)
+	a.Started = store.Now()
+
+	a.Engine = &request.Engine{
+		DB: db,
+		Ledger: money.Ledger{
+			Quota:  quotaAdapter{},
+			Wallet: walletAdapter{},
+		},
+		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
+		Served:   servedAdapter{db: db},
+		Settings: settingsAdapter{db: db},
+	}
+
+	if n, errSeed := pricing.Seed(db); errSeed != nil {
+		log.Printf("[mkp] nạp giá mồi: %v", errSeed)
+	} else if n > 0 {
+		log.Printf("[mkp] đã nạp %d dòng giá mồi", n)
+	}
+
+	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
+		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
+	} else if n > 0 {
+		log.Printf("[mkp] đã đóng %d request còn treo từ lần chạy trước", n)
+	}
+
+	a.booted = true
+	go a.refreshCatalog(true)
+	return nil
+}
+
+// refreshCatalog làm tươi danh mục credential và danh sách model.
+//
+// Chạy trên luồng riêng vì nó đọc tệp và gọi mạng, còn đường khởi động thì
+// phải trả quyền lại cho máy chủ ngay.
+func (a *App) refreshCatalog(force bool) {
+	if a.DB == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	report, err := catalog.Refresh(ctx, a.DB, catalog.Config{
+		HostConfigPath: a.Cfg.CPAConfigPath,
+		FetchHostAuths: a.HostAuths,
+	}, force)
+	if err != nil {
+		log.Printf("[mkp] làm tươi danh mục: %v", err)
+		return
+	}
+	for _, e := range report.Errors {
+		log.Printf("[mkp] danh mục: %s", e)
+	}
+}
+
+// Close đóng cơ sở dữ liệu.
+func (a *App) Close() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.DB == nil {
+		return nil
+	}
+	err := a.DB.Close()
+	a.DB = nil
+	a.booted = false
+	return err
+}
+
+// Ready nói plugin đã khởi động xong chưa.
+func (a *App) Ready() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.booted
+}
+
+// ---------------------------------------------------------------- xác thực
+
+type authRequest struct {
+	Method  string              `json:"Method"`
+	Path    string              `json:"Path"`
+	Headers map[string][]string `json:"Headers"`
+	Query   map[string][]string `json:"Query"`
+}
+
+type authResponse struct {
+	Authenticated bool              `json:"Authenticated"`
+	Principal     string            `json:"Principal,omitempty"`
+	Metadata      map[string]string `json:"Metadata,omitempty"`
+}
+
+// Authenticate trả lời máy chủ chuỗi khách gửi có phải key của plugin không.
+//
+// Principal chảy thẳng vào trường APIKey của bản ghi mức dùng, nên nó phải là
+// mã key: đó là sợi dây duy nhất nối một bản ghi mức dùng về đúng key.
+func (a *App) Authenticate(payload []byte) (authResponse, error) {
+	var req authRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return authResponse{}, nil
+	}
+	plaintext := extractKey(req.Headers, req.Query)
+	if plaintext == "" || a.DB == nil {
+		return authResponse{}, nil
+	}
+	key, err := keys.ByHash(a.DB, crypto.HashKey(plaintext))
+	if err != nil {
+		if isNotFound(err) {
+			// Không phải key của plugin. Máy chủ thử nhà cung cấp danh tính kế.
+			return authResponse{}, nil
+		}
+		return authResponse{}, fmt.Errorf("tra key: %w", err)
+	}
+	if !key.Active() || key.Expired(store.Now()) {
+		return authResponse{}, nil
+	}
+	// Chủ key cũng là một cửa: chủ đang bị khoá thì key không phục vụ, dù hàng
+	// key vẫn đang bật. Chủ KHÔNG TỒN TẠI cũng chặn, vì phục vụ tiếp nghĩa là
+	// tiêu ví của một hàng không còn ở đó.
+	if user, errUser := account.ByID(a.DB, key.UserID); errUser == nil {
+		if ok, _, _, _ := policy.CheckUserStatus(user.Status); !ok {
+			return authResponse{}, nil
+		}
+	} else if isNotFound(errUser) {
+		return authResponse{}, nil
+	}
+
+	return authResponse{
+		Authenticated: true,
+		Principal:     key.ID,
+		Metadata: map[string]string{
+			"mkp.key_id":  key.ID,
+			"mkp.user_id": key.UserID,
+		},
+	}, nil
+}
+
+// extractKey đọc chuỗi khách gửi từ năm chỗ máy chủ chấp nhận.
+func extractKey(headers, query map[string][]string) string {
+	if auth := headerValue(headers, "Authorization"); auth != "" {
+		if v := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); v != "" && v != auth {
+			return v
+		}
+	}
+	for _, name := range []string{"X-Goog-Api-Key", "X-Api-Key"} {
+		if v := headerValue(headers, name); v != "" {
+			return v
+		}
+	}
+	for _, name := range []string{"key", "auth_token"} {
+		if v := headerValue(query, name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func headerValue(m map[string][]string, name string) string {
+	for k, v := range m {
+		if strings.EqualFold(k, name) && len(v) > 0 {
+			return strings.TrimSpace(v[0])
+		}
+	}
+	return ""
+}
+
+// ------------------------------------------------------- chọn credential
+
+// pickPayload là thân hook scheduler.pick. Nó mang thêm khối Options chứa tiêu
+// đề, và đó là chỗ duy nhất lấy được chuỗi key ở hook này.
+type pickPayload struct {
+	scheduler.PickRequest
+	Options struct {
+		Headers map[string][]string `json:"Headers"`
+	} `json:"Options"`
+}
+
+// Pick chọn credential cho một request.
+func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
+	if a.DB == nil {
+		return scheduler.PickResponse{}, nil, nil
+	}
+	var req pickPayload
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return scheduler.PickResponse{}, nil, nil
+	}
+	plaintext := extractKey(req.Options.Headers, nil)
+	if plaintext == "" {
+		return scheduler.PickResponse{}, nil, nil
+	}
+	// Nuôi danh mục credential, bắn đi rồi quên. Đường chọn credential không
+	// bao giờ được chờ một lần ghi danh mục, và phép ghi đó tự hạn chế tần suất
+	// theo từng nhà cung cấp.
+	if len(req.Candidates) > 0 {
+		go func(provider string, candidates []scheduler.Candidate) {
+			if err := catalog.Harvest(a.DB, provider, candidates); err != nil {
+				log.Printf("[mkp] nuôi danh mục: %v", err)
+			}
+		}(req.Provider, req.Candidates)
+	}
+	return scheduler.HandlePick(a.DB, req.PickRequest, crypto.HashKey(plaintext))
+}
