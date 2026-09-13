@@ -52,7 +52,14 @@ func TestBangDichNhungVaoTrang(t *testing.T) {
 // mất khỏi màn hình mà không ai báo.
 func TestCotNhatKyDayDu(t *testing.T) {
 	page := string(AdminHTML())
-	for _, col := range []string{"Khi", "Key", "Model", "Nhà cung cấp", "Vào", "Ra", "Tiền", "Kết quả", "Lượt"} {
+	// Tên cột phải nằm trong từ vựng tiêu đề đã chốt ở scripts/webcheck. Đó là
+	// danh sách CHO PHÉP: một tên lạ là đỏ, chứ không phải chỉ những tên đã bị
+	// cấm mới đỏ. Bản trước dùng danh sách cấm và nó xanh suốt trong khi mười
+	// bảy bảng mọc ra năm mươi bảy tên khác nhau.
+	for _, col := range []string{
+		"Thời điểm", "Key", "Model", "Nhà cung cấp",
+		"Token vào", "Token ra", "Chi phí", "Kết quả", "Lượt gọi",
+	} {
 		if !strings.Contains(page, "title: '"+col+"'") {
 			t.Errorf("bảng nhật ký thiếu cột %q", col)
 		}

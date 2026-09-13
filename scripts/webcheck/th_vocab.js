@@ -49,6 +49,49 @@
 const fs = require('fs');
 
 const VOCAB = [
+  // Ba tên của bảng hoa hồng trên trang người dùng. Bảng đó trả lời ba câu
+  // khác nhau về cùng một dòng thưởng, nên ba tên chứ không một.
+  'Người giới thiệu',      // quy tắc 3: ô chứa NGƯỜI, không phải mã
+  'Tầng giới thiệu',       // quy tắc 1: 'Tầng' một mình mơ hồ
+  'Số tiền nạp',           // quy tắc 3: số tiền nạp đã sinh ra khoản thưởng này
+  // --- Tên thêm ở bản viết lại ---
+  //
+  // Bảng dịch mã lỗi và bốn khoản token là hai thứ bản trước không có màn hình
+  // riêng, nên phần lớn tên dưới đây là tên của khái niệm mới chứ không phải
+  // tên khác cho khái niệm cũ. Mỗi tên kèm quy tắc mà nó theo.
+  //
+  // Quy tắc 3, nói đúng thứ TRONG Ô, là quy tắc bị phạm nhiều nhất khi viết
+  // nhanh: 'Thu từ ví' và 'Thu từ gói' là hai cột riêng vì một lượt có thể thu
+  // từ cả hai nguồn, và gộp lại thành 'Đã thu' sẽ giấu mất chuyện đó.
+  'Loại dòng chốt',        // quy tắc 3: ô chứa loại của DÒNG CHỐT, không phải loại request
+  'Token không phân loại', // quy tắc 1 và 3: phần tổng không quy được về khoản nào
+  'Nguồn số liệu',         // quy tắc 1: 'Nguồn số' là câu cắt cụt
+  'Thu từ ví',             // quy tắc 3: hai nguồn thu là hai cột riêng
+  'Thu từ gói',
+  'Chưa thu',              // quy tắc 3: phần tiền không thu được, khác 'Chi phí'
+  'Thời điểm chốt',        // quy tắc 2: cùng gốc 'Thời điểm', khác câu hỏi
+  'Thời điểm gọi',
+  'Thời điểm nhận',
+  'Cách ghép',             // quy tắc 1: 'Ghép bằng' là ngữ động từ
+  'Độ lệch',               // quy tắc 1
+  'Dạng phản hồi',         // quy tắc 1: 'Dạng' một mình không nói được dạng của gì
+  'Tên gọi',               // quy tắc 1: 'Tên' một mình mơ hồ với 'Username'
+  'Chủ sở hữu',            // quy tắc 1 và 2: khác 'Người mua' vì khác câu hỏi
+  'Giới hạn',              // quy tắc 3: ô gom các trần của key
+  'Tràn sang ví',          // quy tắc 3: cờ cho phép tính tiếp vào ví
+  'Vai trò',
+  'Lần đăng nhập cuối',    // quy tắc 2: cùng khuôn với 'Lần gọi cuối'
+  'Khoá đến',              // quy tắc 3: mốc hết khoá, không phải cờ khoá
+  'Tham chiếu',            // quy tắc 4: mã giao dịch bên ngoài
+  'Hiện bán',              // quy tắc 3: gói có nằm trên quầy hay không
+  'Số lần chặn',           // quy tắc 1
+  'Tên đã tra',            // quy tắc 3: danh sách tên hệ đã thử khi tìm giá
+  'Tên gọi khác',          // quy tắc 1: thay cho 'alias'
+  'Model đích',            // quy tắc 4: đích của một tên gọi khác
+  'Ghi cache',             // quy tắc 2: cùng cặp với 'Đọc cache' đã có
+  'Nguồn phát hiện',       // quy tắc 1: credential thấy được từ những nguồn nào
+  'Người dùng',            // quy tắc 2: khác 'Username' vì đây là MÃ người dùng
+
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
   'Hành động', 'Hạn mức', 'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
@@ -92,8 +135,8 @@ const SYNONYMS = [
 ];
 
 const PAGES = [
-  ['trang admin', 'internal/plugin/web/index.html'],
-  ['trang user', 'internal/portal/web_index.html'],
+  ['trang quản trị', 'internal/web/admin.html'],
+  ['trang người dùng', 'internal/portal/portal.html'],
 ];
 
 const revived = SYNONYMS.filter(([oldName]) => VOCAB.includes(oldName)).map(([o]) => o);
@@ -106,7 +149,18 @@ let failed = false;
 const lines = [];
 for (const [label, path] of PAGES) {
   const html = fs.readFileSync(path, 'utf8');
-  const heads = html.match(/<th[^>]*>[^<]+<\/th>/g) || [];
+  // Tiêu đề cột tới từ HAI chỗ: thẻ th viết thẳng trong trang, và khai báo
+  // cột trong mã kịch bản. Bản trước chỉ đọc thẻ th, nên khi bảng chuyển sang
+  // dựng bằng mã thì phép kiểm này lặng lẽ không còn kiểm gì: nó báo không
+  // tiêu đề nào ngoài từ vựng, đơn giản vì nó không thấy tiêu đề nào cả.
+  const heads = (html.match(/<th[^>]*>[^<]+<\/th>/g) || [])
+    .concat((html.match(/title:\s*'[^']+'/g) || [])
+      .map((m) => '<th>' + m.replace(/^title:\s*'/, '').replace(/'$/, '') + '</th>'))
+    // Trang người dùng dựng bảng bằng head(["...", "..."]). Đọc cả khuôn đó,
+    // nếu không thì phép kiểm xanh trên một trang mà nó chưa từng nhìn vào.
+    .concat((html.match(/head\(\[[^\]]*\]\)/g) || [])
+      .flatMap((m) => (m.match(/"[^"]*"/g) || []))
+      .map((q) => '<th>' + q.slice(1, -1) + '</th>'));
   const unknown = [];
   let checked = 0;
   for (const head of heads) {

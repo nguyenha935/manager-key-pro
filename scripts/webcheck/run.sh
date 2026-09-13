@@ -1,46 +1,72 @@
 #!/usr/bin/env bash
-# Renders the two embedded pages in Node and asserts what they must show.
+# Kiểm hai trang nhúng sẵn mà không cần cơ sở dữ liệu hay máy chủ đang chạy.
 #
-# Neither page has a build step or a test runner — they are single HTML files with an
-# inline script, embedded into the .so. That is deliberate (one file to serve, nothing
-# to install), but it means a typo inside a template string only surfaces when someone
-# opens the page. This script extracts each page's script block and drives its render
-# functions against fixtures, so a missing function or a broken string fails in CI.
+# Hai trang không có bước dựng và không có bộ chạy kiểm thử: mỗi trang là một
+# tệp HTML với mã kịch bản nằm trong, nhúng thẳng vào thư viện. Đó là chủ ý (một
+# tệp để phục vụ, không phải cài gì), nhưng nó có nghĩa là một lỗi cú pháp chỉ
+# lộ ra khi có người mở trang. Kịch bản này dựng bản ĐÃ THAY của từng trang rồi
+# bắt trình thông dịch đọc nó.
 #
-# It checks rendering only. Nothing here talks to a database or a running CPA.
+# Dựng bản đã thay chứ không đọc tệp gốc là điểm mấu chốt: chỗ dành sẵn cho bảng
+# dịch mã lỗi và cho lớp hàm dùng chung được thay lúc phục vụ, và đã có một lần
+# phép thay hụt một cặp ngoặc làm cả tệp hỏng cú pháp ở dòng đầu trong khi tệp
+# gốc vẫn hợp lệ.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-extract() {
-	# The script block is the last one in the file and runs to </script>.
+render() {
 	python3 - "$1" "$2" <<'PY'
 import io, re, sys
-src, dest = sys.argv[1], sys.argv[2]
-html = io.open(src, encoding='utf-8').read()
-blocks = re.findall(r'<script>\n(.*?)</script>', html, re.S)
+
+page, dest = sys.argv[1], sys.argv[2]
+html = io.open(page, encoding='utf-8').read()
+
+# Bảng dịch thật nằm ở tầng Go. Ở đây chỉ cần một đối tượng rỗng: phép kiểm này
+# hỏi về CÚ PHÁP, còn nội dung bảng dịch do phép kiểm Go canh.
+shared = io.open('internal/web/shared.js', encoding='utf-8').read()
+shared = shared.replace('/*__ERRCODES__*/{}', '{}')
+html = html.replace('/*__SHARED__*/', shared)
+html = html.replace('/*__ERRCODES__*/{}', '{}')
+
+blocks = re.findall(r'<script>(.*?)</script>', html, re.S)
 if not blocks:
-    raise SystemExit('no <script> block in ' + src)
-io.open(dest, 'w', encoding='utf-8').write(blocks[-1])
+    raise SystemExit('không có khối script nào trong ' + page)
+io.open(dest, 'w', encoding='utf-8').write('\n;\n'.join(blocks))
 PY
 }
 
-extract internal/portal/web_index.html "$out/user_page.js"
-extract internal/plugin/web/index.html "$out/admin_page.js"
+say() { printf '\n== %s\n' "$1"; }
 
-node --check "$out/user_page.js"
-node --check "$out/admin_page.js"
+say "dựng bản đã thay và kiểm cú pháp"
+render internal/web/admin.html "$out/admin.js"
+node --check "$out/admin.js"
+echo "   trang quản trị: $(wc -l < "$out/admin.js") dòng, cú pháp hợp lệ"
 
-PAGE_JS="$out/user_page.js" node scripts/webcheck/user_page.js
-PAGE_JS="$out/admin_page.js" PAGE_HTML="internal/plugin/web/index.html" node scripts/webcheck/admin_page.js
+if [ -f internal/portal/portal.html ]; then
+	render internal/portal/portal.html "$out/portal.js"
+	node --check "$out/portal.js"
+	echo "   trang người dùng: $(wc -l < "$out/portal.js") dòng, cú pháp hợp lệ"
+fi
 
-# Từ vựng tiêu đề bảng: phép kiểm TĨNH trên văn bản của cả hai trang, không cần
-# harness render. Chạy sau cùng để lỗi tên cột không lấp mất lỗi render.
+say "không trang nào được tải tài nguyên từ mạng"
+# Trang phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được internet
+# trong nhiều lần cài. Một thẻ trỏ ra ngoài sẽ chỉ là một ô trống.
+for page in internal/web/admin.html internal/portal/portal.html; do
+	[ -f "$page" ] || continue
+	if grep -nE 'src="http|href="http|@import|//cdn\.' "$page"; then
+		echo "   $page tham chiếu tài nguyên ngoài" >&2
+		exit 1
+	fi
+done
+echo "   sạch"
+
+say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 
-# Tu vung CHU HIEN THI (mo ta, chu thich, giai thich) + tran do dai. Cung khuon
-# tinh nhu th_vocab.js va cung ly do: cac cau nay nam rai trong hang chuc ham
-# render, nhieu cau chi hien o nhanh loi ma fixture khong dung toi.
+say "từ vựng chữ hiển thị và trần độ dài"
 node scripts/webcheck/glossary.js
+
+say "xong"

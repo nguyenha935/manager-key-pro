@@ -5,11 +5,10 @@
 // POST cho đăng nhập, mua gói và nạp ví. Đó là lý do kỹ thuật duy nhất, và nó
 // không đổi.
 //
-// Ở bậc này cổng chỉ trả lời hai việc: một mốc sống để quy trình triển khai
-// biết tiến trình đã dựng xong, và một câu nói rõ trang người dùng đang được
-// viết lại. Trả 503 kèm câu chữ tử tế chứ không để cổng im lặng: cổng im lặng
-// bị đọc thành tiến trình chết, và quy trình triển khai sẽ lùi bản dù plugin
-// vẫn đang phục vụ bình thường.
+// Mọi con số tiền và token của một request đọc từ khung nhìn request_view,
+// đúng những cột mà trang quản trị đọc. Bản trước để trang người dùng cộng lại
+// từ một bảng khác, nên hai màn hình cạnh nhau nói hai con số cho cùng một
+// request.
 package portal
 
 import (
@@ -20,44 +19,142 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Server là cổng người dùng.
-type Server struct {
-	http *http.Server
-	addr string
-	db   *store.DB
-	// startedAt là mốc tiến trình dựng cổng, để trang tình trạng nói được
-	// plugin đã chạy bao lâu.
-	startedAt int64
+// Khoá cài đặt trang người dùng đọc từ bảng settings.
+//
+// Chúng nằm trong BẢNG chứ không trong khối cấu hình YAML vì người vận hành
+// phải bật tắt được ngay từ trang quản trị: một lần khởi động lại plugin là
+// một lần ngắt phục vụ mọi khách đang gọi.
+const (
+	settingPortalPath            = "portal_path"
+	settingPortalPublicURL       = "portal_public_url"
+	settingRegistrationOpen      = "registration_open"
+	settingRequireApproval       = "require_approval"
+	settingMinPasswordLen        = "min_password_len"
+	settingLoginLockAfter        = "login_lock_after"
+	settingSessionTTLDays        = "session_ttl_days"
+	settingTelegramBotToken      = "telegram_bot_token"
+	settingTelegramWebhookSecret = "telegram_webhook_secret"
+	settingTunnelMode            = "tunnel_mode"
+	settingTunnelBinary          = "tunnel_binary"
+)
+
+// Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường
+// nạp tiền đọc cùng một cấu hình; lệch một ký tự là đường Telegram trả hoa hồng
+// theo một cấu hình rỗng mà không ai thấy.
+const (
+	settingReferralMode    = "referral.mode"
+	settingReferralTiers   = "referral.tiers"
+	settingReferralFixed   = "referral.fixed_credit"
+	settingReferralQualify = "referral.qualify_recharge"
+)
+
+// Mặc định khi chưa ai đặt cài đặt tương ứng.
+const (
+	// DefaultPortalPath là tiền tố trang người dùng trả lời dưới nó.
+	DefaultPortalPath = "/user"
+	// sessionCookie không mang cờ Secure: cổng này đứng sau proxy và tự nó
+	// không có TLS, nên gắn cờ đó là tự chặn chính mình.
+	sessionCookie  = "mkp_session"
+	referralCookie = "mkp_ref"
+
+	defaultMinPasswordLen = 8
+	defaultLoginLockAfter = 5
+	defaultSessionTTLDays = 14
+	// loginLockMs là thời gian khoá sau khi sai mật khẩu đủ số lần.
+	loginLockMs int64 = 15 * 60 * 1000
+)
+
+// Config là những gì cổng cần mà bảng cài đặt KHÔNG được giữ.
+type Config struct {
+	// Listen là địa chỉ nghe. Rỗng nghĩa là tắt cổng.
+	Listen string
+	// Secret là khoá giải mã chuỗi key. Nó KHÔNG nằm trong bảng cài đặt và
+	// không bao giờ được nằm ở đó: bảng cài đặt ở cùng tệp dữ liệu với bản mã
+	// của key, nên cất khoá cạnh bản mã là bỏ luôn lớp mã hoá.
+	//
+	// Rỗng thì mọi tuyến khác vẫn chạy, chỉ tuyến lộ lại key từ chối với một
+	// câu nói rõ lý do.
+	Secret []byte
 }
 
-// Start dựng và chạy cổng trên một luồng riêng.
+// Server là cổng người dùng.
+type Server struct {
+	http      *http.Server
+	addr      string
+	db        *store.DB
+	secret    []byte
+	startedAt int64
+	mux       *http.ServeMux
+
+	// mu canh con trỏ đường hầm: tuyến quản trị bật tắt nó trong khi đường đọc
+	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
+	mu     sync.RWMutex
+	tunnel *Tunnel
+}
+
+// current là cổng đang chạy trong tiến trình này.
+//
+// Tuyến quản trị nằm ở gói api, và cấu trúc App của gói đó KHÔNG có chỗ cho
+// một con trỏ cổng. Một biến gói là đường duy nhất còn lại để trang quản trị
+// hỏi được "cổng đang nghe ở đâu" mà không phải cất trạng thái chạy vào bảng
+// cài đặt, nơi nó sẽ lẫn với cấu hình người vận hành đặt.
+var (
+	currentMu sync.RWMutex
+	current   *Server
+)
+
+// Current trả cổng đang chạy, nil khi cổng tắt.
+func Current() *Server {
+	currentMu.RLock()
+	defer currentMu.RUnlock()
+	return current
+}
+
+// Start dựng và chạy cổng trên một luồng riêng, không mang khoá giải mã.
+//
+// Chữ ký này là chữ ký gói core đang gọi. Tuyến lộ lại chuỗi key cần khoá, nên
+// bản dựng đầy đủ là StartWith.
+func Start(db *store.DB, addr string) (*Server, error) {
+	return StartWith(db, Config{Listen: addr})
+}
+
+// StartWith dựng và chạy cổng với đầy đủ cấu hình.
 //
 // Địa chỉ rỗng nghĩa là tắt cổng, và đó là lựa chọn hợp lệ chứ không phải lỗi
 // cấu hình. Lỗi mở cổng KHÔNG làm hỏng cả plugin: mất trang người dùng thì
 // khách vẫn gọi được API, còn dừng plugin vì một cổng phụ là biến một phiền
 // toái thành một lần ngừng phục vụ.
-func Start(db *store.DB, addr string) (*Server, error) {
-	if addr == "" {
+func StartWith(db *store.DB, cfg Config) (*Server, error) {
+	if cfg.Listen == "" {
 		return nil, nil
 	}
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("mở cổng người dùng tại %s: %w", addr, err)
+	listener, errListen := net.Listen("tcp", cfg.Listen)
+	if errListen != nil {
+		return nil, fmt.Errorf("mở cổng người dùng tại %s: %w", cfg.Listen, errListen)
 	}
 
 	// Địa chỉ lấy từ chính listener chứ không từ tham số: cấu hình có thể ghi
 	// cổng 0 để hệ tự chọn, và khi đó tham số không nói được cổng thật.
-	s := &Server{addr: listener.Addr().String(), db: db, startedAt: store.Now()}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", s.health)
-	mux.HandleFunc("/", s.upgrading)
+	s := &Server{
+		addr:      listener.Addr().String(),
+		db:        db,
+		secret:    cfg.Secret,
+		startedAt: store.Now(),
+	}
+	s.mux = s.routes()
 	s.http = &http.Server{
-		Handler:           mux,
+		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -65,50 +162,92 @@ func Start(db *store.DB, addr string) (*Server, error) {
 	}
 
 	go func() {
-		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("[mkp] cổng người dùng dừng: %v", err)
+		if errServe := s.http.Serve(listener); errServe != nil &&
+			!errors.Is(errServe, http.ErrServerClosed) {
+			log.Printf("[mkp] cổng người dùng dừng: %v", errServe)
 		}
 	}()
-	log.Printf("[mkp] cổng người dùng đang nghe tại %s", addr)
+	currentMu.Lock()
+	current = s
+	currentMu.Unlock()
+	s.startTunnelIfEnabled()
+	log.Printf("[mkp] cổng người dùng đang nghe tại %s", s.addr)
 	return s, nil
 }
 
-// health là mốc sống mà quy trình triển khai chờ.
+// routes khai bảng tuyến. Mọi đường dẫn ở đây là đường TRẦN, không tiền tố:
+// ServeHTTP bóc tiền tố trước khi tra, nên đổi portal_path có hiệu lực ngay mà
+// không phải dựng lại bảng.
+func (s *Server) routes() *http.ServeMux {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("POST /auth/register", s.authRegister)
+	mux.HandleFunc("POST /auth/login", s.authLogin)
+	mux.HandleFunc("POST /auth/logout", s.authLogout)
+	mux.HandleFunc("POST /auth/telegram", s.authTelegram)
+
+	mux.HandleFunc("GET /me", s.meProfile)
+	mux.HandleFunc("GET /me/wallet", s.meWallet)
+	mux.HandleFunc("GET /me/keys", s.meKeys)
+	mux.HandleFunc("GET /me/keys/detail", s.meKeyDetail)
+	mux.HandleFunc("GET /me/logs", s.meLogs)
+	mux.HandleFunc("GET /me/logs/detail", s.meLogDetail)
+	mux.HandleFunc("GET /me/stats", s.meStats)
+	mux.HandleFunc("GET /me/packages", s.mePackages)
+	mux.HandleFunc("GET /me/orders", s.meOrders)
+	mux.HandleFunc("GET /me/referrals", s.meReferrals)
+	mux.HandleFunc("GET /me/sessions", s.meSessions)
+
+	mux.HandleFunc("POST /me/keys/update", s.meKeyUpdate)
+	mux.HandleFunc("POST /me/keys/reveal", s.meKeyReveal)
+	mux.HandleFunc("POST /me/keys/packages/priority", s.mePackagePriority)
+	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
+	mux.HandleFunc("POST /me/orders", s.meBuy)
+	mux.HandleFunc("POST /me/set-password", s.meSetPassword)
+	mux.HandleFunc("POST /me/link-telegram", s.meLinkTelegram)
+	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
+
+	mux.HandleFunc("GET /v1/key/check", s.keyCheck)
+	mux.HandleFunc("GET /v1/key/logs", s.keyLogs)
+
+	mux.HandleFunc("POST /webhook/recharge", s.webhookRecharge)
+
+	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /brand", s.brandAsset)
+	mux.HandleFunc("GET /brand/{file}", s.brandAsset)
+	mux.HandleFunc("GET /", s.index)
+	return mux
+}
+
+// ServeHTTP bóc tiền tố trang rồi giao lại cho bảng tuyến.
 //
-// Nó trả 200 ngay cả khi trang người dùng chưa có, vì nó trả lời một câu khác:
-// tiến trình đã dựng xong và đang nhận kết nối.
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	body := map[string]any{
-		"status":         "ok",
-		"schema_version": store.SchemaVersion,
-		"started_at":     s.startedAt,
-		"uptime_ms":      store.Now() - s.startedAt,
-		"portal":         "upgrading",
-	}
-	if s.db != nil {
-		if err := s.db.SQL().PingContext(r.Context()); err != nil {
-			body["status"] = "degraded"
-			body["database"] = "không đọc được"
+// Tiền tố đọc từ bảng cài đặt ở MỖI request chứ không chốt lúc dựng: reverse
+// proxy của người vận hành mới quyết định đường dẫn nào được chuyển tiếp, và
+// đổi nó không được bắt cả plugin khởi động lại. Một lần đọc khoá chính trên
+// SQLite rẻ hơn nhiều lần so với phần việc còn lại của một request.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if prefix := MountPath(s.setting(settingPortalPath, DefaultPortalPath)); prefix != "" {
+		path := r.URL.Path
+		if path == prefix {
+			r.URL.Path = "/"
+		} else if strings.HasPrefix(path, prefix+"/") {
+			r.URL.Path = strings.TrimPrefix(path, prefix)
 		}
 	}
-	writeJSON(w, http.StatusOK, body)
+	s.mux.ServeHTTP(w, r)
 }
 
-// upgrading trả lời mọi đường khác.
-func (s *Server) upgrading(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Retry-After", "3600")
-	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-		"status":  "upgrading",
-		"message": "Trang người dùng đang được viết lại. API vẫn phục vụ bình thường.",
-	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		log.Printf("[mkp] ghi câu trả lời cổng người dùng: %v", err)
+// MountPath rút một tiền tố cấu hình về dạng "" hoặc "/x" không có gạch chéo
+// cuối. "/" nghĩa là trang nằm ngay gốc site, tức không có tiền tố nào.
+func MountPath(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || trimmed == "/" {
+		return ""
 	}
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	return strings.TrimRight(trimmed, "/")
 }
 
 // Close đóng cổng, chờ các kết nối đang dở tối đa năm giây.
@@ -116,6 +255,12 @@ func (s *Server) Close() error {
 	if s == nil || s.http == nil {
 		return nil
 	}
+	s.currentTunnel().Stop()
+	currentMu.Lock()
+	if current == s {
+		current = nil
+	}
+	currentMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.http.Shutdown(ctx); err != nil {
@@ -130,4 +275,197 @@ func (s *Server) Addr() string {
 		return ""
 	}
 	return s.addr
+}
+
+// DB trả kết nối cổng đang dùng. Tuyến quản trị cần nó để đọc cài đặt của
+// chính cổng mà không phải mở một kết nối thứ hai.
+func (s *Server) DB() *store.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
+// ------------------------------------------------------------------ cài đặt
+
+// setting đọc một cài đặt. Thiếu hàng là chuyện bình thường, không phải lỗi:
+// nó nghĩa là chưa ai đặt, và nơi gọi có giá trị mặc định của mình.
+func (s *Server) setting(key, def string) string {
+	if s == nil || s.db == nil {
+		return def
+	}
+	var v string
+	if err := s.db.SQL().QueryRow(
+		`SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil {
+		return def
+	}
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+func (s *Server) settingInt(key string, def int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s.setting(key, "")))
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+// settingBool đọc một cờ bật tắt.
+//
+// Thiếu hàng là TẮT, không phải bật. Cờ duy nhất chịu ảnh hưởng của lựa chọn
+// này là registration_open, và một trang tự mở cửa đăng ký vì chưa ai đặt gì
+// là cách hỏng tệ hơn hẳn một trang phải bật tay một lần.
+func (s *Server) settingBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(s.setting(key, ""))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// referralConfig đọc cấu hình hoa hồng từ bảng cài đặt.
+//
+// Giá trị không đọc được coi như tắt hoa hồng chứ không phải lỗi: một khoản
+// nạp tiền thật không được hỏng vì một ô cấu hình gõ sai.
+func (s *Server) referralConfig() account.ReferralConfig {
+	cfg := account.ReferralConfig{Mode: s.setting(settingReferralMode, "")}
+	if raw := s.setting(settingReferralTiers, ""); raw != "" {
+		var tiers []int
+		if json.Unmarshal([]byte(raw), &tiers) == nil {
+			cfg.Tiers = tiers
+		}
+	}
+	if n, err := strconv.ParseInt(s.setting(settingReferralFixed, "0"), 10, 64); err == nil {
+		cfg.FixedCredit = n
+	}
+	if n, err := strconv.ParseInt(s.setting(settingReferralQualify, "0"), 10, 64); err == nil {
+		cfg.QualifyRecharge = n
+	}
+	return cfg
+}
+
+// ------------------------------------------------------------------ trả lời
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		log.Printf("[mkp] ghi câu trả lời cổng người dùng: %v", err)
+	}
+}
+
+// writeErr trả một lỗi cho trình duyệt. Câu chữ tiếng Việt vì người đọc nó là
+// khách hàng, không phải người vận hành.
+func writeErr(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// fail đổi một lỗi của tầng dưới thành mã HTTP.
+//
+// Chỉ những lỗi người gọi sửa được mới thành 4xx; phần còn lại là 500, vì nói
+// "bạn gõ sai" cho một sự cố của hệ là đẩy việc sang cho người không sửa được.
+func fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "không tìm thấy")
+	case errors.Is(err, account.ErrDuplicate):
+		writeErr(w, http.StatusConflict, "đã tồn tại")
+	case errors.Is(err, account.ErrInsufficientBalance):
+		writeErr(w, http.StatusPaymentRequired, "số dư không đủ")
+	case errors.Is(err, account.ErrInvalidValue), errors.Is(err, plans.ErrUnlimitedTopup):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, plans.ErrNoRoom):
+		writeErr(w, http.StatusConflict, "hạn mức không còn chỗ")
+	default:
+		log.Printf("[mkp] cổng người dùng: %v", err)
+		writeErr(w, http.StatusInternalServerError, "hệ thống đang trục trặc, thử lại sau")
+	}
+}
+
+// readJSON đọc thân yêu cầu, chặn thân quá lớn trước khi giải mã.
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("đọc thân yêu cầu: %w", err)
+	}
+	return nil
+}
+
+// ------------------------------------------------------------------ mốc sống
+
+// health là mốc sống mà quy trình triển khai chờ.
+//
+// Nó trả 200 kể cả khi cơ sở dữ liệu đang trục trặc, vì nó trả lời một câu
+// khác: tiến trình đã dựng xong và đang nhận kết nối. Trạng thái cơ sở dữ liệu
+// nằm trong thân trả lời.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	body := map[string]any{
+		"status":         "ok",
+		"schema_version": store.SchemaVersion,
+		"started_at":     s.startedAt,
+		"uptime_ms":      store.Now() - s.startedAt,
+	}
+	if s.db != nil {
+		if err := s.db.SQL().PingContext(r.Context()); err != nil {
+			body["status"] = "degraded"
+			body["database"] = "không đọc được"
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// ---------------------------------------------------------------- kiểm toán
+
+// audit ghi một dòng nhật ký kiểm toán cho việc người dùng vừa làm.
+//
+// Actor là "portal" chứ không phải tên người dùng: cột user_id đã nói ai làm,
+// còn cột actor nói việc đó tới từ đường nào. Lỗi ghi chỉ log chứ không làm
+// hỏng câu trả lời — người dùng đã được phục vụ xong rồi.
+func (s *Server) audit(userID, keyID, action, ip string) {
+	if s == nil || s.db == nil {
+		return
+	}
+	if _, err := s.db.SQL().Exec(`
+		INSERT INTO audit_log (user_id, key_id, actor, action, detail, ip, created_at)
+		VALUES (?, ?, 'portal', ?, '', ?, ?)`,
+		userID, keyID, action, ip, store.Now()); err != nil {
+		log.Printf("[mkp] ghi nhật ký kiểm toán %s: %v", action, err)
+	}
+}
+
+// logRefundFailure kêu lên khi một khoản tiền không hoàn lại được.
+//
+// Đây là dòng log duy nhất của gói này mang số tiền, và nó có mặt vì chỉ người
+// vận hành mới trả lại được khoản đó; im lặng ở đây là để một người dùng mất
+// tiền mà không ai biết.
+func logRefundFailure(userID, orderID string, amount int64, err error) {
+	log.Printf("[mkp] KHÔNG hoàn được %d micro cho đơn %s của %s: %v",
+		amount, orderID, userID, err)
+}
+
+// ------------------------------------------------------------ quyền sở hữu
+
+// ownedKey đọc một key và canh nó thuộc về đúng người đang hỏi.
+//
+// Mọi tuyến /me/* đụng tới key đi qua đây. Một hàm duy nhất chứ không phải một
+// dòng kiểm ở mỗi tuyến: bản trước bỏ sót phép kiểm ở hai tuyến, và hai tuyến
+// đó đọc được key của người khác chỉ bằng cách đoán mã.
+func (s *Server) ownedKey(userID, keyID string) (keys.Key, error) {
+	if strings.TrimSpace(keyID) == "" {
+		return keys.Key{}, fmt.Errorf("%w: thiếu mã key", account.ErrInvalidValue)
+	}
+	key, errKey := keys.ByID(s.db, keyID)
+	if errKey != nil {
+		return keys.Key{}, errKey
+	}
+	if key.UserID != userID {
+		// Trả "không tìm thấy" chứ không "không có quyền": phân biệt hai câu
+		// đó cho người ngoài biết mã nào có thật.
+		return keys.Key{}, store.ErrNotFound
+	}
+	return key, nil
 }

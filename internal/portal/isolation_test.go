@@ -1,0 +1,147 @@
+package portal
+
+import (
+	"database/sql"
+	"net/http"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// seedRequest dựng một request đã chốt tiền cho một key.
+//
+// Viết thẳng bằng SQL chứ không đi qua máy trạng thái request: phép kiểm này
+// nói về quyền đọc, và một máy trạng thái đầy đủ ở giữa chỉ làm mờ điều đó.
+func seedRequest(t *testing.T, db *store.DB, requestID, keyID, userID string,
+	tokens, costMicro, chargedMicro int64) {
+	t.Helper()
+	now := store.Now()
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, kind, model_requested,
+				model_resolved, started_at, finalized_at, outcome, http_status)
+			VALUES (?, ?, ?, 'chat', 'mo-hinh-thu', 'mo-hinh-thu', ?, ?, 'ok', 200)`,
+			requestID, keyID, userID, now, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`
+			INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id, model,
+				uncached_input, output, total_tokens, cost_micro,
+				charged_wallet_micro, charged_quota_micro_equiv, settled_at)
+			VALUES (?, 'served', 'served', ?, ?, 'mo-hinh-thu', ?, ?, ?, ?, ?, 0, ?)`,
+			requestID, keyID, userID, tokens/2, tokens-tokens/2, tokens,
+			costMicro, chargedMicro, now)
+		return err
+	})
+	if errTx != nil {
+		t.Fatalf("dựng request mẫu: %v", errTx)
+	}
+}
+
+// TestNguoiDungAKhongDocDuocDuLieuCuaB là phép kiểm trung tâm của cổng này.
+//
+// Mọi tuyến /me/* lọc theo mã người dùng lấy TỪ PHIÊN, không lấy từ tham số.
+// Phép kiểm đi qua từng cửa mà một người tò mò sẽ gõ vào: mã key, mã request,
+// bộ lọc theo key, và cửa lộ lại chuỗi key.
+func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+
+	clientA := h.register("nguoia", "matkhaurat-dai")
+	clientB := h.register("nguoib", "matkhaurat-dai")
+	userA, userB := h.userID(clientA), h.userID(clientB)
+
+	keyB := h.makeKey(userB, "key cua B")
+	// Gói có thật, để cửa mua hàng trượt vì QUYỀN SỞ HỮU chứ không vì một mã
+	// gói không tồn tại: một phép kiểm trượt vì lý do khác thì nó không canh gì.
+	pkg := h.makePackage("goi thu", 1_000_000)
+	seedRequest(t, h.db, "req_cua_b", keyB.ID, userB, 1000, 2_000_000, 1_500_000)
+
+	// Ví của B phải có tiền để chắc chắn phép kiểm không đang so hai số 0.
+	if _, err := account.Recharge(h.db, userB, 5_000_000, account.ReasonRecharge,
+		"nap_cho_b", "test", account.ReferralConfig{}); err != nil {
+		t.Fatalf("nạp ví cho B: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"chi tiết key của B", "GET", "/me/keys/detail?id=" + keyB.ID, nil},
+		{"nhật ký lọc theo key của B", "GET", "/me/logs?key_id=" + keyB.ID, nil},
+		{"chi tiết request của B", "GET", "/me/logs/detail?request_id=req_cua_b", nil},
+		{"lộ lại key của B", "POST", "/me/keys/reveal", map[string]string{"id": keyB.ID}},
+		{"gỡ gói trên key của B", "POST", "/me/keys/packages/remove",
+			map[string]string{"key_id": keyB.ID, "group_id": "grp_bat_ky"}},
+		{"đổi thứ tự gói trên key của B", "POST", "/me/keys/packages/priority",
+			map[string]any{"key_id": keyB.ID, "group_id": "grp_bat_ky", "priority": 1}},
+		{"sửa key của B", "POST", "/me/keys/update",
+			map[string]any{"id": keyB.ID, "name": "bi chiem"}},
+		{"mua thêm gói vào key của B", "POST", "/me/orders",
+			map[string]any{"package_id": pkg.ID, "kind": "topup", "key_id": keyB.ID}},
+	}
+	for _, c := range cases {
+		status, body := h.call(clientA, c.method, c.path, c.body, nil)
+		if status != http.StatusNotFound {
+			t.Errorf("%s: A nhận %d %v, phải là 404", c.name, status, body)
+		}
+	}
+
+	// Tên key của B phải còn nguyên: một lời gọi bị từ chối mà vẫn kịp ghi là
+	// một lời gọi đã kiểm quyền SAU khi ghi.
+	_, detail := h.call(clientB, "GET", "/me/keys/detail?id="+keyB.ID, nil, nil)
+	if key, _ := detail["key"].(map[string]any); key == nil || key["name"] != "key cua B" {
+		t.Fatalf("tên key của B đã đổi thành %v", detail["key"])
+	}
+
+	// Danh sách và các bảng tổng hợp của A phải trống trơn.
+	_, list := h.call(clientA, "GET", "/me/keys", nil, nil)
+	if items, _ := list["keys"].([]any); len(items) != 0 {
+		t.Fatalf("A thấy %d key, phải là 0", len(items))
+	}
+	_, logs := h.call(clientA, "GET", "/me/logs", nil, nil)
+	if items, _ := logs["logs"].([]any); len(items) != 0 {
+		t.Fatalf("A thấy %d dòng nhật ký của người khác", len(items))
+	}
+	_, wallet := h.call(clientA, "GET", "/me/wallet", nil, nil)
+	if balance, _ := wallet["balance"].(float64); balance != 0 {
+		t.Fatalf("ví của A báo số dư %v, mà tiền đó là của B", balance)
+	}
+	_, stats := h.call(clientA, "GET", "/me/stats", nil, nil)
+	totals, _ := stats["totals"].(map[string]any)
+	if requests, _ := totals["requests"].(float64); requests != 0 {
+		t.Fatalf("thống kê của A đếm %v lượt gọi của người khác", requests)
+	}
+
+	// Và B vẫn đọc được đúng dữ liệu của chính mình: một phép cách ly chặn cả
+	// chủ sở hữu thì không phải là cách ly, mà là hỏng.
+	status, mine := h.call(clientB, "GET", "/me/logs", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("B đọc nhật ký của mình trả %d", status)
+	}
+	if items, _ := mine["logs"].([]any); len(items) != 1 {
+		t.Fatalf("B thấy %d dòng nhật ký của mình, muốn 1", len(items))
+	}
+	if userA == userB {
+		t.Fatal("hai tài khoản thử lại có cùng một mã")
+	}
+}
+
+// TestPhienCuaNguoiBiKhoaDungNgayLapTuc canh phép xét trạng thái nằm ở MỖI
+// request chứ không chỉ ở lúc đăng nhập.
+func TestPhienCuaNguoiBiKhoaDungNgayLapTuc(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoidung", "matkhaurat-dai")
+	userID := h.userID(c)
+
+	if err := account.SetStatus(h.db, userID, account.StatusDisabled); err != nil {
+		t.Fatalf("khoá tài khoản: %v", err)
+	}
+	if status, _ := h.call(c, "GET", "/me", nil, nil); status != http.StatusForbidden {
+		t.Fatalf("người đã bị khoá vẫn đọc được /me: %d", status)
+	}
+}

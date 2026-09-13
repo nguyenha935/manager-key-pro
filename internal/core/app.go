@@ -83,7 +83,20 @@ func (a *App) Boot(cfg config.Config) error {
 	}
 	a.DB = db
 	a.Cfg = cfg
-	a.Secret = []byte(cfg.EncryptionKey)
+	// Khoá mã hoá PHẢI đi qua phép giải, không ép kiểu thẳng. Cấu hình ghi 64 ký
+	// tự hex, và ép kiểu thẳng cho ra 64 byte trong khi phép mã hoá chỉ nhận 32:
+	// trên bản chạy thật, tạo key và lộ lại key đều hỏng, còn công cụ dòng lệnh
+	// thì chạy được vì nó tự giải đúng. Hai phép giải khác nhau ở hai nơi chính
+	// là cách lỗi đó sống sót.
+	//
+	// Khoá hỏng KHÔNG chặn khởi động: phần lớn hệ thống vẫn chạy được mà không
+	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
+	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
+	secret, errSecret := crypto.ParseSecret(cfg.EncryptionKey)
+	if errSecret != nil {
+		log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errSecret)
+	}
+	a.Secret = secret
 	a.Started = store.Now()
 
 	a.Engine = &request.Engine{
@@ -116,7 +129,10 @@ func (a *App) Boot(cfg config.Config) error {
 	// Lỗi mở cổng không làm hỏng plugin: mất trang người dùng thì khách vẫn gọi
 	// được API, còn dừng plugin vì một cổng phụ là biến phiền toái thành một
 	// lần ngừng phục vụ.
-	if p, errPortal := portal.Start(db, cfg.PortalListen); errPortal != nil {
+	if p, errPortal := portal.StartWith(db, portal.Config{
+		Listen: cfg.PortalListen,
+		Secret: a.Secret,
+	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
 		a.Portal = p

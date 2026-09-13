@@ -20,8 +20,8 @@
 const fs = require('fs');
 
 const PAGES = [
-  ['admin', 'internal/plugin/web/index.html'],
-  ['user',  'internal/portal/web_index.html'],
+  ['quản trị', 'internal/web/admin.html'],
+  ['người dùng', 'internal/portal/portal.html'],
 ];
 
 // Tên đã bỏ → tên dùng. Khớp theo biên chữ, không phân biệt hoa thường.

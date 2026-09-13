@@ -1,0 +1,217 @@
+package portal
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+)
+
+// TestMuaGoiTruTienDungMotLanVaGanGoiVaoKey đi trọn một lần mua: ví bị trừ
+// đúng giá, đơn hàng được ghi, key mới ra đời và gói nằm trên nó.
+func TestMuaGoiTruTienDungMotLanVaGanGoiVaoKey(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	userID := h.userID(c)
+
+	const price int64 = 3_000_000
+	pkg := h.makePackage("goi co ban", price)
+	if _, err := account.Recharge(h.db, userID, 10_000_000, account.ReasonRecharge,
+		"nap-thu", "test", account.ReferralConfig{}); err != nil {
+		t.Fatalf("nạp ví: %v", err)
+	}
+
+	status, body := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("mua gói trả %d: %v", status, body)
+	}
+	if plaintext, _ := body["plaintext"].(string); plaintext == "" {
+		t.Fatal("mua gói sinh key mới mà không trả chuỗi nguyên văn lần nào")
+	}
+	key, _ := body["key"].(map[string]any)
+	keyID, _ := key["id"].(string)
+	if keyID == "" {
+		t.Fatalf("trả lời không nói key nào vừa sinh: %v", body)
+	}
+
+	user, errRead := account.ByID(h.db, userID)
+	if errRead != nil {
+		t.Fatalf("đọc lại tài khoản: %v", errRead)
+	}
+	if user.Balance != 10_000_000-price {
+		t.Fatalf("số dư còn %d, muốn %d", user.Balance, 10_000_000-price)
+	}
+	sum, errSum := account.LedgerSum(h.db, userID)
+	if errSum != nil {
+		t.Fatalf("cộng sổ cái: %v", errSum)
+	}
+	if sum != user.Balance {
+		t.Fatalf("số dư %d khác tổng sổ cái %d", user.Balance, sum)
+	}
+
+	lines, errLines := plans.List(h.db, keyID)
+	if errLines != nil {
+		t.Fatalf("đọc hạn mức của key mới: %v", errLines)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("key mới có %d dòng hạn mức, muốn 1", len(lines))
+	}
+
+	// Đơn hàng phải nằm trong lịch sử, và phải nối được về chính key vừa sinh.
+	_, orders := h.call(c, "GET", "/me/orders", nil, nil)
+	list, _ := orders["orders"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("có %d đơn hàng, muốn 1", len(list))
+	}
+	order, _ := list[0].(map[string]any)
+	if order["key_id"] != keyID {
+		t.Fatalf("đơn hàng trỏ về key %v, muốn %s", order["key_id"], keyID)
+	}
+	if order["status"] != "paid" {
+		t.Fatalf("đơn hàng ở trạng thái %v, muốn paid", order["status"])
+	}
+}
+
+// TestQuayBanGoiDungTenTruongTrangDoc canh một lỗi lặng: plans.Package và
+// plans.Window KHÔNG khai thẻ JSON nào, nên trả thẳng chúng ra sẽ cho tên
+// trường viết hoa kiểu Go, và trang hiện một quầy hàng toàn ô trống mà không
+// có lỗi nào ở đâu cả.
+func TestQuayBanGoiDungTenTruongTrangDoc(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	h.makePackage("goi co ban", 2_000_000)
+
+	_, body := h.call(c, "GET", "/me/packages", nil, nil)
+	list, _ := body["packages"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("quầy bày %d gói, muốn 1", len(list))
+	}
+	pkg, _ := list[0].(map[string]any)
+	for _, field := range []string{"id", "name", "price_credit", "duration_days", "windows"} {
+		if _, found := pkg[field]; !found {
+			t.Errorf("gói thiếu trường %q: %v", field, pkg)
+		}
+	}
+	if pkg["name"] != "goi co ban" {
+		t.Errorf("tên gói là %v, muốn goi co ban", pkg["name"])
+	}
+	if pkg["price_credit"] != float64(2_000_000) {
+		t.Errorf("giá gói là %v, muốn 2000000", pkg["price_credit"])
+	}
+	windows, _ := pkg["windows"].([]any)
+	if len(windows) != 1 {
+		t.Fatalf("gói có %d dòng hạn mức, muốn 1", len(windows))
+	}
+	line, _ := windows[0].(map[string]any)
+	for _, field := range []string{"dimension", "unit_label", "total_amount", "window_hours", "period_label"} {
+		if _, found := line[field]; !found {
+			t.Errorf("dòng hạn mức thiếu trường %q: %v", field, line)
+		}
+	}
+}
+
+func TestMuaGoiKhiViKhongDuThiKhongDongGiCa(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoingheo", "matkhaurat-dai")
+	userID := h.userID(c)
+	pkg := h.makePackage("goi dat", 9_000_000)
+
+	status, _ := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status != http.StatusPaymentRequired {
+		t.Fatalf("mua khi ví rỗng trả %d, muốn 402", status)
+	}
+	user, errRead := account.ByID(h.db, userID)
+	if errRead != nil {
+		t.Fatalf("đọc lại tài khoản: %v", errRead)
+	}
+	if user.Balance != 0 {
+		t.Fatalf("ví đổi thành %d sau một lần mua hỏng", user.Balance)
+	}
+	// Và không có key hay đơn hàng nào được sinh ra dở dang.
+	_, keysBody := h.call(c, "GET", "/me/keys", nil, nil)
+	if items, _ := keysBody["keys"].([]any); len(items) != 0 {
+		t.Fatalf("một lần mua hỏng vẫn sinh %d key", len(items))
+	}
+	_, orders := h.call(c, "GET", "/me/orders", nil, nil)
+	if items, _ := orders["orders"].([]any); len(items) != 0 {
+		t.Fatalf("một lần mua hỏng vẫn ghi %d đơn hàng", len(items))
+	}
+}
+
+func TestGoiDaAnThiKhongMuaDuoc(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	pkg := h.makePackage("goi da go khoi quay", 0)
+	pkg.Visible = false
+	if err := plans.UpdatePackage(h.db, pkg); err != nil {
+		t.Fatalf("ẩn gói: %v", err)
+	}
+	status, _ := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("mua gói đã ẩn trả %d, muốn 404", status)
+	}
+	// Quầy cũng không được bày nó nữa.
+	_, shop := h.call(c, "GET", "/me/packages", nil, nil)
+	if items, _ := shop["packages"].([]any); len(items) != 0 {
+		t.Fatalf("quầy vẫn bày %d gói đã ẩn", len(items))
+	}
+}
+
+// TestKiemKeyCongKhaiKhongCanDangNhap canh tầng công khai: chuỗi key LÀ bằng
+// chứng, và nó chỉ mở ra tình trạng của chính key đó.
+func TestKiemKeyCongKhaiKhongCanDangNhap(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("chukey", "matkhaurat-dai")
+	userID := h.userID(c)
+	const price int64 = 0
+	pkg := h.makePackage("goi mien phi", price)
+
+	status, body := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("mua gói miễn phí trả %d: %v", status, body)
+	}
+	plaintext, _ := body["plaintext"].(string)
+
+	// Một trình duyệt hoàn toàn mới, không cookie nào.
+	guest := h.client()
+	status, info := h.call(guest, "GET", "/v1/key/check?key="+plaintext, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("kiểm key công khai trả %d: %v", status, info)
+	}
+	if masked, _ := info["masked"].(string); masked == "" || masked == plaintext {
+		t.Fatalf("tuyến công khai trả %v, phải là dạng che chứ không phải chuỗi gốc", info["masked"])
+	}
+	// Không được lộ chủ key ra ngoài.
+	if _, leaked := info["user_id"]; leaked {
+		t.Fatal("tuyến kiểm key công khai lộ mã chủ sở hữu")
+	}
+	if _, leakedName := info["username"]; leakedName {
+		t.Fatal("tuyến kiểm key công khai lộ tên chủ sở hữu")
+	}
+
+	status, logs := h.call(guest, "GET", "/v1/key/logs?key="+plaintext, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("nhật ký công khai trả %d: %v", status, logs)
+	}
+	if _, ok := logs["logs"].([]any); !ok {
+		t.Fatalf("nhật ký công khai không trả danh sách: %v", logs)
+	}
+
+	// Chuỗi key sai thì không mở được gì.
+	if status, _ := h.call(guest, "GET", "/v1/key/check?key=sk-doan-bua", nil, nil); status != http.StatusNotFound {
+		t.Fatalf("chuỗi key bịa trả %d, muốn 404", status)
+	}
+	if userID == "" {
+		t.Fatal("không đọc được mã người dùng")
+	}
+}

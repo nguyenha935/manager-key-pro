@@ -1,0 +1,584 @@
+package portal
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// keyRow là một key trên màn hình người dùng.
+//
+// Chuỗi key KHÔNG bao giờ có mặt ở đây, kể cả dạng mã hoá: chỉ tuyến lộ lại
+// key trả nguyên văn, và nó trả đúng một chuỗi cho đúng một lần hỏi.
+type keyRow struct {
+	keys.Key
+	Masked string `json:"masked"`
+}
+
+func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	list, errList := keys.ByUser(s.db, who.User.ID)
+	if errList != nil {
+		fail(w, errList)
+		return
+	}
+	now := store.Now()
+	type item struct {
+		keyRow
+		State     string `json:"state"`
+		StateTone string `json:"state_tone"`
+		PlanCount int    `json:"plan_count"`
+	}
+	out := make([]item, 0, len(list))
+	for _, k := range list {
+		view, errView := plans.BuildView(s.db, plans.KeyFacts{
+			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
+		}, now)
+		if errView != nil {
+			fail(w, errView)
+			return
+		}
+		out = append(out, item{
+			keyRow:    keyRow{Key: k, Masked: k.Masked()},
+			State:     view.State,
+			StateTone: view.StateTone,
+			PlanCount: len(view.Plans),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
+}
+
+func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	key, errKey := s.ownedKey(who.User.ID, r.URL.Query().Get("id"))
+	if errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	view, errView := plans.BuildView(s.db, plans.KeyFacts{
+		ID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt,
+	}, store.Now())
+	if errView != nil {
+		fail(w, errView)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key":  keyRow{Key: key, Masked: key.Masked()},
+		"view": view,
+	})
+}
+
+// meKeyUpdate sửa những gì CHỦ key được sửa.
+//
+// Danh sách cố ý ngắn. Hạn dùng, trần số lượt mỗi phút, danh sách model và nhà
+// cung cấp là điều khoản người vận hành bán ra; để chủ key tự ghi chúng là để
+// khách tự nâng hợp đồng của mình. Ba trường ở đây không đụng tới điều đó: tên
+// gọi là nhãn, danh sách IP là tự siết chặt, và tràn sang ví là tiêu tiền của
+// chính mình.
+func (s *Server) meKeyUpdate(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID               string   `json:"id"`
+		Name             string   `json:"name"`
+		IPAllowlist      []string `json:"ip_allowlist"`
+		OverflowToWallet bool     `json:"overflow_to_wallet"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	key, errKey := s.ownedKey(who.User.ID, in.ID)
+	if errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	// Mọi trường khác chép NGUYÊN từ hàng đang có: keys.Update ghi đè cả hàng,
+	// nên bỏ trống một trường ở đây là xoá nó khỏi key.
+	if errUpdate := keys.Update(s.db, key.ID, keys.CreateInput{
+		ID:               key.ID,
+		UserID:           key.UserID,
+		Name:             strings.TrimSpace(in.Name),
+		ExpiresAt:        key.ExpiresAt,
+		OverflowToWallet: in.OverflowToWallet,
+		AllowedModels:    key.AllowedModels,
+		AllowedProviders: key.AllowedProviders,
+		IPAllowlist:      in.IPAllowlist,
+		RPM:              key.RPM,
+		LogMode:          key.LogMode,
+	}); errUpdate != nil {
+		fail(w, errUpdate)
+		return
+	}
+	updated, errRead := keys.ByID(s.db, key.ID)
+	if errRead != nil {
+		fail(w, errRead)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key": keyRow{Key: updated, Masked: updated.Masked()},
+	})
+}
+
+// meKeyReveal trả lại chuỗi key nguyên văn cho CHỦ của nó.
+//
+// Đây là tuyến DUY NHẤT trả chuỗi nguyên văn, và nó chỉ trả sau khi đã tra chủ
+// sở hữu. Mỗi lần lộ đều để lại một dòng kiểm toán, vì "ai đã đọc lại key này"
+// là câu hỏi luôn được hỏi sau một vụ rò rỉ.
+func (s *Server) meKeyReveal(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if len(s.secret) == 0 {
+		writeErr(w, http.StatusServiceUnavailable,
+			"cổng người dùng chưa có khoá giải mã nên không lộ lại key được")
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	key, errKey := s.ownedKey(who.User.ID, in.ID)
+	if errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	plaintext, errReveal := keys.Reveal(s.db, s.secret, key.ID)
+	if errReveal != nil {
+		fail(w, errReveal)
+		return
+	}
+	s.audit(who.User.ID, key.ID, "portal.key.reveal", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"id": key.ID, "plaintext": plaintext})
+}
+
+// ------------------------------------------------------------ gói của key
+
+func (s *Server) mePackagePriority(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		KeyID    string `json:"key_id"`
+		GroupID  string `json:"group_id"`
+		Priority int    `json:"priority"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	if _, errKey := s.ownedKey(who.User.ID, in.KeyID); errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	if errSet := plans.SetGroupPriority(s.db, in.KeyID, in.GroupID, in.Priority); errSet != nil {
+		fail(w, errSet)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key_id": in.KeyID, "group_id": in.GroupID})
+}
+
+func (s *Server) mePackageRemove(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		KeyID   string `json:"key_id"`
+		GroupID string `json:"group_id"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	if _, errKey := s.ownedKey(who.User.ID, in.KeyID); errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	if errRemove := plans.Remove(s.db, in.KeyID, in.GroupID); errRemove != nil {
+		fail(w, errRemove)
+		return
+	}
+	s.audit(who.User.ID, in.KeyID, "portal.key.package.remove", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"removed": true})
+}
+
+// --------------------------------------------------------------- quầy bán
+
+func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r); !ok {
+		return
+	}
+	// Chỉ gói đang bày: gói đã ẩn là gói người vận hành gỡ khỏi quầy, và người
+	// đã mua nó vẫn dùng tiếp được.
+	list, errList := plans.ListPackages(s.db, true)
+	if errList != nil {
+		fail(w, errList)
+		return
+	}
+	out := make([]packageView, 0, len(list))
+	for _, p := range list {
+		windows, errWindows := plans.ListWindows(s.db, p.ID)
+		if errWindows != nil {
+			fail(w, errWindows)
+			return
+		}
+		out = append(out, packageViewOf(p, windows))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
+}
+
+// packageView là một gói trên quầy, dưới đúng tên trường mà trang đọc.
+//
+// Kiểu riêng chứ không nhúng thẳng plans.Package: gói đó không khai thẻ JSON
+// nào, nên nhúng thẳng sẽ cho ra tên trường viết hoa kiểu Go và trang lặng lẽ
+// hiện ô trống ở mọi chỗ.
+type packageView struct {
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Description  string       `json:"description"`
+	PriceCredit  int64        `json:"price_credit"`
+	DurationDays int64        `json:"duration_days"`
+	RPM          int          `json:"rpm"`
+	Windows      []windowView `json:"windows"`
+}
+
+// windowView là một dòng hạn mức của gói đang bày bán.
+type windowView struct {
+	Dimension   string `json:"dimension"`
+	UnitLabel   string `json:"unit_label"`
+	TotalAmount *int64 `json:"total_amount"`
+	WindowHours int64  `json:"window_hours"`
+	PeriodLabel string `json:"period_label"`
+}
+
+func packageViewOf(p plans.Package, windows []plans.Window) packageView {
+	lines := make([]windowView, 0, len(windows))
+	for _, window := range windows {
+		lines = append(lines, windowView{
+			Dimension:   window.Dimension,
+			UnitLabel:   plans.UnitLabel(window.Dimension),
+			TotalAmount: window.TotalAmount,
+			WindowHours: window.WindowHours,
+			PeriodLabel: plans.PeriodLabel(window.WindowHours),
+		})
+	}
+	return packageView{
+		ID: p.ID, Name: p.Name, Description: p.Description,
+		PriceCredit: p.PriceCredit, DurationDays: p.DurationDays, RPM: p.RPM,
+		Windows: lines,
+	}
+}
+
+func (s *Server) meOrders(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	rows, errQuery := s.db.SQL().Query(`
+		SELECT o.id, o.package_id, COALESCE(p.name, ''), COALESCE(o.key_id, ''),
+		       o.kind, o.price_credit, o.status, o.created_at
+		  FROM orders o
+		  LEFT JOIN packages p ON p.id = o.package_id
+		 WHERE o.user_id = ?
+		 ORDER BY o.created_at DESC
+		 LIMIT ?`, who.User.ID, limitOf(r, 100, 500))
+	if errQuery != nil {
+		fail(w, fmt.Errorf("đọc đơn hàng: %w", errQuery))
+		return
+	}
+	defer func() { _ = rows.Close() }()
+
+	type row struct {
+		ID          string `json:"id"`
+		PackageID   string `json:"package_id"`
+		PackageName string `json:"package_name"`
+		KeyID       string `json:"key_id"`
+		Kind        string `json:"kind"`
+		PriceCredit int64  `json:"price_credit"`
+		Status      string `json:"status"`
+		CreatedAt   int64  `json:"created_at"`
+	}
+	out := make([]row, 0, 32)
+	for rows.Next() {
+		var item row
+		if errScan := rows.Scan(&item.ID, &item.PackageID, &item.PackageName, &item.KeyID,
+			&item.Kind, &item.PriceCredit, &item.Status, &item.CreatedAt); errScan != nil {
+			fail(w, fmt.Errorf("đọc hàng đơn hàng: %w", errScan))
+			return
+		}
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		fail(w, fmt.Errorf("duyệt đơn hàng: %w", errRows))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"orders": out})
+}
+
+// Hai kiểu đơn hàng. Chúng khác nhau ở đúng một chỗ: đơn mới sinh thêm một
+// key, đơn thêm gói gắn vào key đã có.
+const (
+	orderNewKey = "new_key"
+	orderTopup  = "topup"
+)
+
+// meBuy mua một gói bằng tiền trong ví.
+//
+// THỨ TỰ là phần quan trọng nhất của hàm này. Tiền trừ TRƯỚC, gói gắn SAU, và
+// gắn hỏng thì tiền được hoàn ngay trong cùng lời gọi. Làm ngược lại — gắn
+// trước, trừ sau — thì một lần trừ hỏng để lại một gói đã phục vụ mà không ai
+// trả tiền, và đó là mất mát không dựng lại được; còn ở thứ tự này, trường hợp
+// xấu nhất là một dòng hoàn tiền nằm trong sổ cái, thứ đọc lại được.
+//
+// plans.Attach mở giao dịch của riêng nó nên không gộp chung được với phép trừ
+// ví. Đó là lý do có bước hoàn tiền đền bù ở đây thay vì một giao dịch duy
+// nhất.
+func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		PackageID string `json:"package_id"`
+		Kind      string `json:"kind"`
+		KeyID     string `json:"key_id"`
+		Name      string `json:"name"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	if in.Kind == "" {
+		in.Kind = orderNewKey
+	}
+	if in.Kind != orderNewKey && in.Kind != orderTopup {
+		writeErr(w, http.StatusBadRequest, "kiểu đơn hàng không hợp lệ")
+		return
+	}
+
+	pkg, errPkg := plans.GetPackage(s.db, strings.TrimSpace(in.PackageID))
+	if errPkg != nil {
+		fail(w, errPkg)
+		return
+	}
+	if !pkg.Visible {
+		writeErr(w, http.StatusNotFound, "gói không còn bán")
+		return
+	}
+	windows, errWindows := plans.ListWindows(s.db, pkg.ID)
+	if errWindows != nil {
+		fail(w, errWindows)
+		return
+	}
+	if len(windows) == 0 {
+		writeErr(w, http.StatusConflict, "gói chưa khai dòng hạn mức nào")
+		return
+	}
+
+	// Key đích tra TRƯỚC khi trừ tiền: hỏi một mã key không thuộc về mình thì
+	// phải bị từ chối mà ví không suy suyển.
+	var target keys.Key
+	if in.Kind == orderNewKey && len(s.secret) == 0 {
+		// Sinh key cần khoá mã hoá. Dừng ở đây chứ không trừ tiền rồi mới phát
+		// hiện, vì một lần hoàn tiền đền bù là chuyện chỉ nên xảy ra khi có gì
+		// đó thật sự bất thường.
+		writeErr(w, http.StatusServiceUnavailable,
+			"cổng người dùng chưa có khoá mã hoá nên chưa sinh key mới được")
+		return
+	}
+	if in.Kind == orderTopup {
+		found, errKey := s.ownedKey(who.User.ID, in.KeyID)
+		if errKey != nil {
+			fail(w, errKey)
+			return
+		}
+		target = found
+	}
+
+	orderID := newID("ord")
+	if errCharge := s.chargeOrder(who.User.ID, orderID, pkg, in.Kind, target.ID); errCharge != nil {
+		fail(w, errCharge)
+		return
+	}
+
+	plaintext := ""
+	if in.Kind == orderNewKey {
+		created, secret, errCreate := keys.Create(s.db, s.secret, keys.CreateInput{
+			ID:            newKeyID(),
+			UserID:        who.User.ID,
+			Name:          keyNameOf(in.Name, pkg.Name),
+			ExpiresAt:     keys.NeverExpires,
+			AllowedModels: pkg.AllowedModels,
+			RPM:           pkg.RPM,
+		})
+		if errCreate != nil {
+			s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
+			fail(w, fmt.Errorf("sinh key cho đơn hàng: %w", errCreate))
+			return
+		}
+		target, plaintext = created, secret
+		if _, errLink := s.db.SQL().Exec(
+			`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
+			fail(w, fmt.Errorf("nối đơn hàng với key: %w", errLink))
+			return
+		}
+	}
+
+	group, errAttach := plans.Attach(s.db, attachFor(pkg, windows, target, who.User.ID))
+	if errAttach != nil {
+		s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
+		fail(w, fmt.Errorf("gắn gói vào key: %w", errAttach))
+		return
+	}
+	s.audit(who.User.ID, target.ID, "portal.order.paid", clientIP(r))
+
+	body := map[string]any{
+		"order_id": orderID,
+		"key":      keyRow{Key: target, Masked: target.Masked()},
+		"group":    group,
+	}
+	if plaintext != "" {
+		// Chuỗi nguyên văn đi ra ĐÚNG MỘT LẦN, ngay tại đây.
+		body["plaintext"] = plaintext
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// attachFor dịch một gói rao bán thành lời gắn vào key.
+//
+// Kiểu tổng suy ra từ chính các dòng: chỉ khi MỌI dòng có chu kỳ thì gói mới
+// là gói làm mới theo chu kỳ. Một dòng không chu kỳ nằm trong gói rolling sẽ
+// không bao giờ làm mới được, và chủ key chỉ thấy "hết hạn mức" rồi ngồi chờ
+// một lần làm mới không bao giờ tới.
+func attachFor(pkg plans.Package, windows []plans.Window, key keys.Key, userID string) plans.AttachInput {
+	mode := plans.ModeRolling
+	lines := make([]plans.Line, 0, len(windows))
+	for _, window := range windows {
+		if window.WindowHours <= 0 {
+			mode = plans.ModeLifetime
+		}
+		lines = append(lines, plans.Line{
+			Dimension:   window.Dimension,
+			TotalAmount: window.TotalAmount,
+			WindowHours: window.WindowHours,
+		})
+	}
+	validUntil := plans.NoDeadline
+	if mode == plans.ModeLifetime && pkg.DurationDays > 0 {
+		validUntil = store.Now() + pkg.DurationDays*24*60*60*1000
+	}
+	return plans.AttachInput{
+		KeyID:         key.ID,
+		UserID:        userID,
+		PackageID:     pkg.ID,
+		QuotaMode:     mode,
+		GroupPriority: plans.DefaultPriority,
+		ValidUntil:    validUntil,
+		Lines:         lines,
+		CreatedBy:     "portal",
+	}
+}
+
+// chargeOrder trừ tiền và ghi đơn hàng trong MỘT giao dịch.
+//
+// Gói giá 0 không sinh dòng sổ cái nào: một dòng delta 0 chỉ làm sổ dài ra mà
+// không nói gì, còn đơn hàng thì vẫn được ghi để lịch sử mua đầy đủ.
+func (s *Server) chargeOrder(userID, orderID string, pkg plans.Package, kind, keyID string) error {
+	return s.db.Tx(func(tx *sql.Tx) error {
+		if pkg.PriceCredit > 0 {
+			if _, errAdjust := account.AdjustBalance(tx, userID, -pkg.PriceCredit,
+				account.ReasonPurchase, orderID, "portal", keyID); errAdjust != nil {
+				return errAdjust
+			}
+		}
+		var keyColumn any
+		if keyID != "" {
+			keyColumn = keyID
+		}
+		if _, errExec := tx.Exec(`
+			INSERT INTO orders (id, user_id, package_id, key_id, kind, price_credit, status, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'paid', ?)`,
+			orderID, userID, pkg.ID, keyColumn, kind, pkg.PriceCredit, store.Now()); errExec != nil {
+			return fmt.Errorf("ghi đơn hàng: %w", errExec)
+		}
+		return nil
+	})
+}
+
+// refundOrder hoàn tiền một đơn hàng không giao được hàng.
+//
+// Lỗi ở đây chỉ được GHI LOG chứ không nuốt im: người gọi đang trên đường trả
+// lỗi cho người dùng rồi, và một lỗi thứ hai chồng lên không giúp họ. Nhưng
+// một khoản tiền không hoàn được thì người vận hành phải đọc thấy, vì chỉ họ
+// mới trả lại được.
+func (s *Server) refundOrder(userID, orderID string, amount int64) {
+	errTx := s.db.Tx(func(tx *sql.Tx) error {
+		if amount > 0 {
+			if _, errAdjust := account.AdjustBalance(tx, userID, amount,
+				account.ReasonRefund, orderID, "portal", ""); errAdjust != nil {
+				return errAdjust
+			}
+		}
+		if _, errExec := tx.Exec(
+			`UPDATE orders SET status = 'refunded' WHERE id = ?`, orderID); errExec != nil {
+			return fmt.Errorf("đánh dấu đơn hàng đã hoàn: %w", errExec)
+		}
+		return nil
+	})
+	if errTx != nil {
+		logRefundFailure(userID, orderID, amount, errTx)
+	}
+}
+
+// keyNameOf đặt tên cho key mới: tên người dùng gõ, hoặc tên gói.
+func keyNameOf(given, packageName string) string {
+	if name := strings.TrimSpace(given); name != "" {
+		return name
+	}
+	return packageName
+}
+
+// newKeyID sinh mã key. Cùng hình dạng với mã gói api sinh, vì hai đường cùng
+// ghi vào một bảng và hai hình dạng mã cho cùng một bảng chỉ lộ ra khi đã có
+// dữ liệu thật.
+func newKeyID() string {
+	return "k_" + randomHex(10)
+}
+
+func newID(prefix string) string {
+	return prefix + "_" + randomHex(8)
+}
+
+// randomHex trả n byte ngẫu nhiên dạng hệ mười sáu.
+//
+// crypto/rand không hỏng trên một hệ đang chạy được; nếu nó hỏng thì tiếp tục
+// với một mã đoán được là tệ hơn dừng hẳn.
+func randomHex(n int) string {
+	raw := make([]byte, n)
+	if _, errRand := rand.Read(raw); errRand != nil {
+		panic(fmt.Sprintf("sinh mã ngẫu nhiên: %v", errRand))
+	}
+	return hex.EncodeToString(raw)
+}

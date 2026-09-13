@@ -1,0 +1,385 @@
+package portal
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// logRow là MỘT dòng nhật ký trên trang người dùng.
+//
+// Nó đọc ĐÚNG những cột trang quản trị đọc, từ ĐÚNG khung nhìn request_view.
+// Hai màn hình phải nói cùng một con số cho cùng một request; bản trước cho
+// mỗi màn hình đọc một cột tiền ở một bảng khác nhau, nên chúng nói hai con số
+// và không ai biết con số nào đúng.
+type logRow struct {
+	RequestID       string `json:"request_id"`
+	StartedAt       int64  `json:"started_at"`
+	FinalizedAt     *int64 `json:"finalized_at"`
+	KeyID           string `json:"key_id"`
+	Kind            string `json:"kind"`
+	Stream          bool   `json:"stream"`
+	ModelRequested  string `json:"model_requested"`
+	ModelResolved   string `json:"model_resolved"`
+	Provider        string `json:"provider"`
+	InputTokens     int64  `json:"input_tokens"`
+	UncachedInput   int64  `json:"uncached_input"`
+	CacheRead       int64  `json:"cache_read"`
+	CacheWrite      int64  `json:"cache_write"`
+	OutputTokens    int64  `json:"output_tokens"`
+	ReasoningTokens int64  `json:"reasoning_tokens"`
+	TotalTokens     int64  `json:"total_tokens"`
+	TokenSource     string `json:"token_source"`
+	TokenQuality    string `json:"token_quality"`
+	CostMicro       int64  `json:"cost_micro"`
+	ChargedMicro    int64  `json:"charged_micro"`
+	UncoveredMicro  int64  `json:"uncovered_micro"`
+	SettlementLines int64  `json:"settlement_lines"`
+	// Outcome chỉ có hai giá trị: ok hoặc failed. ErrorCode chỉ khác rỗng khi
+	// failed, và nhãn tiếng Việt của nó do outcome.LabelsJSON cấp cho trang.
+	Outcome    string `json:"outcome"`
+	ErrorCode  string `json:"error_code"`
+	HTTPStatus int    `json:"http_status"`
+}
+
+// logColumns đọc từ request_view, với ĐÚNG những biểu thức tiền và token mà
+// trang quản trị dùng. Khác duy nhất là cột user_id: trang người dùng đã lọc
+// theo chủ sở hữu nên không cần in lại mã đó ra. Một phép kiểm đối chiếu hai
+// bề mặt trên cùng một request canh phần con số.
+const logColumns = `request_id, started_at, finalized_at, key_id, kind, stream,
+	model_requested, model_resolved, provider,
+	uncached_input + cache_read + cache_write AS input_tokens,
+	uncached_input, cache_read, cache_write, output_tokens, reasoning_tokens,
+	total_tokens, token_source, token_quality,
+	cost_micro, charged_micro, uncovered_micro, settlement_lines,
+	outcome, error_code, http_status`
+
+func scanLogRow(rows *sql.Rows) (logRow, error) {
+	var (
+		row    logRow
+		stream int
+	)
+	if errScan := rows.Scan(&row.RequestID, &row.StartedAt, &row.FinalizedAt, &row.KeyID,
+		&row.Kind, &stream, &row.ModelRequested, &row.ModelResolved, &row.Provider,
+		&row.InputTokens, &row.UncachedInput, &row.CacheRead, &row.CacheWrite,
+		&row.OutputTokens, &row.ReasoningTokens, &row.TotalTokens, &row.TokenSource,
+		&row.TokenQuality, &row.CostMicro, &row.ChargedMicro, &row.UncoveredMicro,
+		&row.SettlementLines, &row.Outcome, &row.ErrorCode, &row.HTTPStatus); errScan != nil {
+		return row, fmt.Errorf("đọc hàng nhật ký: %w", errScan)
+	}
+	row.Stream = stream != 0
+	return row, nil
+}
+
+func (s *Server) queryLogs(where string, args []any) ([]logRow, error) {
+	rows, errQuery := s.db.SQL().Query(
+		`SELECT `+logColumns+` FROM request_view `+where, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc nhật ký: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]logRow, 0, 64)
+	for rows.Next() {
+		row, errScan := scanLogRow(rows)
+		if errScan != nil {
+			return nil, errScan
+		}
+		out = append(out, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt nhật ký: %w", errRows)
+	}
+	return out, nil
+}
+
+func (s *Server) meLogs(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	// Mệnh đề đầu tiên LUÔN là chủ sở hữu, và nó lấy từ phiên chứ không từ
+	// tham số: một mã người dùng nhận từ trình duyệt là một cánh cửa mở.
+	clauses := []string{"user_id = ?"}
+	args := []any{who.User.ID}
+	if keyID := strings.TrimSpace(r.URL.Query().Get("key_id")); keyID != "" {
+		if _, errKey := s.ownedKey(who.User.ID, keyID); errKey != nil {
+			fail(w, errKey)
+			return
+		}
+		clauses = append(clauses, "key_id = ?")
+		args = append(args, keyID)
+	}
+	if value := strings.TrimSpace(r.URL.Query().Get("outcome")); value != "" {
+		clauses = append(clauses, "outcome = ?")
+		args = append(args, value)
+	}
+	args = append(args, limitOf(r, 100, 500), offsetOf(r))
+
+	list, errList := s.queryLogs(
+		" WHERE "+strings.Join(clauses, " AND ")+
+			" ORDER BY started_at DESC LIMIT ? OFFSET ?", args)
+	if errList != nil {
+		fail(w, errList)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"logs": list})
+}
+
+// settlementRow là một dòng chốt tiền của một request.
+//
+// Đây là chỗ con số tiền SINH RA, nên màn hình chi tiết đọc thẳng nó thay vì
+// cộng lại từ token và bảng giá hiện hành: bảng giá đổi sau đó thì phép cộng
+// lại sẽ ra một con số chưa ai từng bị thu.
+type settlementRow struct {
+	AttemptKey     string  `json:"attempt_key"`
+	Kind           string  `json:"kind"`
+	Model          string  `json:"model"`
+	Provider       string  `json:"provider"`
+	UncachedInput  int64   `json:"uncached_input"`
+	CacheRead      int64   `json:"cache_read"`
+	CacheWrite     int64   `json:"cache_write"`
+	Output         int64   `json:"output"`
+	Reasoning      int64   `json:"reasoning"`
+	TotalTokens    int64   `json:"total_tokens"`
+	Multiplier     float64 `json:"multiplier"`
+	CostMicro      int64   `json:"cost_micro"`
+	ChargedMicro   int64   `json:"charged_micro"`
+	UncoveredMicro int64   `json:"uncovered_micro"`
+	SettledAt      int64   `json:"settled_at"`
+}
+
+func (s *Server) meLogDetail(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	requestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
+	if requestID == "" {
+		writeErr(w, http.StatusBadRequest, "thiếu request_id")
+		return
+	}
+	list, errList := s.queryLogs(" WHERE request_id = ? AND user_id = ?",
+		[]any{requestID, who.User.ID})
+	if errList != nil {
+		fail(w, errList)
+		return
+	}
+	if len(list) == 0 {
+		writeErr(w, http.StatusNotFound, "không tìm thấy")
+		return
+	}
+	settlements, errSettle := s.settlementsOf(requestID)
+	if errSettle != nil {
+		fail(w, errSettle)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"log":         list[0],
+		"settlements": settlements,
+	})
+}
+
+func (s *Server) settlementsOf(requestID string) ([]settlementRow, error) {
+	rows, errQuery := s.db.SQL().Query(`
+		SELECT attempt_key, kind, model, provider,
+		       uncached_input, cache_read, cache_write, output, reasoning, total_tokens,
+		       multiplier, cost_micro,
+		       charged_wallet_micro + charged_quota_micro_equiv AS charged_micro,
+		       uncovered_micro, settled_at
+		  FROM settlements
+		 WHERE request_id = ?
+		 ORDER BY settled_at ASC`, requestID)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc dòng chốt: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]settlementRow, 0, 4)
+	for rows.Next() {
+		var row settlementRow
+		if errScan := rows.Scan(&row.AttemptKey, &row.Kind, &row.Model, &row.Provider,
+			&row.UncachedInput, &row.CacheRead, &row.CacheWrite, &row.Output,
+			&row.Reasoning, &row.TotalTokens, &row.Multiplier, &row.CostMicro,
+			&row.ChargedMicro, &row.UncoveredMicro, &row.SettledAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng chốt: %w", errScan)
+		}
+		out = append(out, row)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt dòng chốt: %w", errRows)
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- thống kê
+
+// Ba khung thời gian của biểu đồ nhỏ, cùng bề rộng cột của từng khung.
+//
+// Cột rộng theo khung chứ không cố định: 30 ngày chia theo giờ là 720 điểm
+// trên một biểu đồ rộng vài trăm điểm ảnh, tức là vẽ ra thứ không ai đọc được
+// và bắt trình duyệt dựng 720 phần tử để làm việc đó.
+const (
+	hourMs = int64(60 * 60 * 1000)
+	dayMs  = 24 * hourMs
+)
+
+func rangeOf(name string) (span, bucket int64) {
+	switch name {
+	case "7d":
+		return 7 * dayMs, dayMs
+	case "30d":
+		return 30 * dayMs, dayMs
+	default:
+		return dayMs, hourMs
+	}
+}
+
+func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("range"))
+	span, bucket := rangeOf(name)
+	to := store.Now()
+	from := to - span
+
+	var totals struct {
+		Requests     int64 `json:"requests"`
+		OK           int64 `json:"ok"`
+		Failed       int64 `json:"failed"`
+		TotalTokens  int64 `json:"total_tokens"`
+		ChargedMicro int64 `json:"charged_micro"`
+	}
+	// Một câu duy nhất, đọc từ request_view: tiền của một request chỉ có một
+	// nguồn, và khung nhìn đó là chỗ duy nhất cộng nó.
+	if errRow := s.db.SQL().QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(total_tokens), 0),
+		       COALESCE(SUM(charged_micro), 0)
+		  FROM request_view
+		 WHERE user_id = ? AND started_at BETWEEN ? AND ?`,
+		who.User.ID, from, to).Scan(&totals.Requests, &totals.OK, &totals.Failed,
+		&totals.TotalTokens, &totals.ChargedMicro); errRow != nil {
+		fail(w, fmt.Errorf("đọc thống kê: %w", errRow))
+		return
+	}
+
+	rows, errQuery := s.db.SQL().Query(`
+		SELECT (started_at / ?) * ? AS slot,
+		       COUNT(*),
+		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(total_tokens), 0),
+		       COALESCE(SUM(charged_micro), 0)
+		  FROM request_view
+		 WHERE user_id = ? AND started_at BETWEEN ? AND ?
+		 GROUP BY slot
+		 ORDER BY slot`, bucket, bucket, who.User.ID, from, to)
+	if errQuery != nil {
+		fail(w, fmt.Errorf("đọc chuỗi thống kê: %w", errQuery))
+		return
+	}
+	defer func() { _ = rows.Close() }()
+
+	type point struct {
+		At           int64 `json:"at"`
+		Requests     int64 `json:"requests"`
+		Failed       int64 `json:"failed"`
+		TotalTokens  int64 `json:"total_tokens"`
+		ChargedMicro int64 `json:"charged_micro"`
+	}
+	points := make([]point, 0, 32)
+	for rows.Next() {
+		var p point
+		if errScan := rows.Scan(&p.At, &p.Requests, &p.Failed, &p.TotalTokens,
+			&p.ChargedMicro); errScan != nil {
+			fail(w, fmt.Errorf("đọc điểm thống kê: %w", errScan))
+			return
+		}
+		points = append(points, p)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		fail(w, fmt.Errorf("duyệt chuỗi thống kê: %w", errRows))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"from": from, "to": to, "bucket_ms": bucket,
+		"totals": totals, "points": points,
+	})
+}
+
+// ------------------------------------------------------ kiểm key công khai
+
+// keyFromRequest đọc chuỗi key khách đưa và tra hàng key của nó.
+//
+// Không cần phiên đăng nhập: chính chuỗi key LÀ bằng chứng. Người cầm key được
+// xem tình trạng và hạn mức của key đó, và không gì khác — không tên chủ,
+// không số dư ví, không key nào khác của cùng chủ.
+func (s *Server) keyFromRequest(r *http.Request) (keys.Key, error) {
+	plaintext := strings.TrimSpace(r.URL.Query().Get("key"))
+	if plaintext == "" {
+		plaintext = strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	}
+	if plaintext == "" {
+		return keys.Key{}, fmt.Errorf("%w: thiếu chuỗi key", store.ErrNotFound)
+	}
+	return keys.ByHash(s.db, crypto.HashKey(plaintext))
+}
+
+func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
+	key, errKey := s.keyFromRequest(r)
+	if errKey != nil {
+		if errors.Is(errKey, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "không có key nào khớp chuỗi này")
+			return
+		}
+		fail(w, errKey)
+		return
+	}
+	now := store.Now()
+	view, errView := plans.BuildView(s.db, plans.KeyFacts{
+		ID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt,
+	}, now)
+	if errView != nil {
+		fail(w, errView)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"masked":     key.Masked(),
+		"name":       key.Name,
+		"status":     key.Status,
+		"expires_at": key.ExpiresAt,
+		"expired":    key.Expired(now),
+		"view":       view,
+	})
+}
+
+func (s *Server) keyLogs(w http.ResponseWriter, r *http.Request) {
+	key, errKey := s.keyFromRequest(r)
+	if errKey != nil {
+		if errors.Is(errKey, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "không có key nào khớp chuỗi này")
+			return
+		}
+		fail(w, errKey)
+		return
+	}
+	list, errList := s.queryLogs(" WHERE key_id = ? ORDER BY started_at DESC LIMIT ?",
+		[]any{key.ID, limitOf(r, 50, 200)})
+	if errList != nil {
+		fail(w, errList)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"masked": key.Masked(), "logs": list})
+}
