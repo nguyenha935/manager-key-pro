@@ -81,6 +81,9 @@ func importLegacy(args []string) error {
 		if errPricing := importPricing(old, tx, counts); errPricing != nil {
 			return errPricing
 		}
+		if errBase := importPricingBase(old, tx, counts); errBase != nil {
+			return errBase
+		}
 		return importSettings(old, tx, counts)
 	})
 	if errTx != nil {
@@ -549,4 +552,63 @@ func importSettings(old *sql.DB, tx *sql.Tx, counts map[string]int) error {
 		return fmt.Errorf("duyệt settings cũ: %w", errRows)
 	}
 	return nil
+}
+
+// importPricingBase chép bảng giá ĐÃ ĐỒNG BỘ từ các nguồn công khai.
+//
+// Bản kế hoạch đầu không chép bảng này, vì nó là dữ liệu sinh ra chứ không phải
+// dữ liệu chủ, và một vòng đồng bộ sẽ dựng lại nó. Nhưng vòng đồng bộ thuộc bậc
+// sau, nên giữa hai bậc thì bảng giá chỉ còn giá mồi và những gì người vận hành
+// tự đặt. Đo ngay sau lần chuyển đổi đầu: bảng giá có đúng một hàng, và request
+// thật đầu tiên bị từ chối vì model chưa có giá.
+//
+// Chép nó sang là chép một bản chụp, và bản chụp đó sẽ bị vòng đồng bộ ghi đè
+// khi bậc sau tới. Trong lúc chờ, nó là thứ giữ cho hệ phục vụ được.
+func importPricingBase(old *sql.DB, tx *sql.Tx, counts map[string]int) error {
+	rows, errQuery := old.Query(`
+		SELECT source, model, input_per_mtok, output_per_mtok,
+			cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at
+		  FROM pricing_base`)
+	if errQuery != nil {
+		// Tệp cũ không có bảng này là chuyện bình thường, không phải lỗi.
+		return nil
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var (
+			source, model                  string
+			input, output, cached, created sql.NullFloat64
+			isPublisher                    int
+			syncedAt                       int64
+		)
+		if errScan := rows.Scan(&source, &model, &input, &output, &cached,
+			&created, &isPublisher, &syncedAt); errScan != nil {
+			return fmt.Errorf("đọc hàng pricing_base cũ: %w", errScan)
+		}
+		if _, errExec := tx.Exec(`
+			INSERT INTO pricing_base (source, model, input_per_mtok, output_per_mtok,
+				cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at)
+			VALUES (?,?,?,?,?,?,?,?)
+			ON CONFLICT(source, model) DO NOTHING`,
+			source, model, nullFloat(input), nullFloat(output), nullFloat(cached),
+			nullFloat(created), isPublisher, syncedAt); errExec != nil {
+			return fmt.Errorf("ghi giá đã đồng bộ %s/%s: %w", source, model, errExec)
+		}
+		counts["pricing_base"]++
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return fmt.Errorf("duyệt pricing_base cũ: %w", errRows)
+	}
+	return nil
+}
+
+// nullFloat giữ nguyên NULL thay vì biến nó thành 0. Nguồn không nêu giá một
+// chiều là chuyện khác hẳn với nêu giá bằng 0, và lớp giải giá đọc đúng sự
+// khác đó.
+func nullFloat(v sql.NullFloat64) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Float64
 }

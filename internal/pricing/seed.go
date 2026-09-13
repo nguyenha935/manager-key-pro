@@ -29,16 +29,28 @@ type seedRow struct {
 	CacheWrite float64 `json:"cache_write"`
 }
 
-// Seed nạp bảng giá mồi khi bảng pricing chưa có hàng nào.
+// seededFlag đánh dấu giá mồi đã nạp một lần rồi.
+const seededFlag = "pricing_seeded"
+
+// Seed nạp bảng giá mồi, đúng MỘT LẦN trong đời một tệp dữ liệu.
 //
-// Có hàng rồi thì không làm gì: người vận hành đã đặt giá, và giá mồi không
-// bao giờ được phép đè lên quyết định của họ.
+// Điều kiện dừng là một dấu trong bảng cài đặt, KHÔNG phải "bảng giá còn
+// trống". Hai lý do, và lý do thứ hai đã thành sự cố thật:
+//
+// Thứ nhất, người vận hành có quyền XOÁ một dòng giá, và lần khởi động sau
+// không được lặng lẽ dựng nó lại. Dấu trong cài đặt giữ được điều đó, còn phép
+// đếm hàng thì không.
+//
+// Thứ hai, lệnh nhập dữ liệu cũ mang sang một dòng giá duy nhất mà người vận
+// hành từng đặt. Bảng vì thế KHÔNG trống, nên phép đếm hàng bỏ qua toàn bộ giá
+// mồi, và ngay sau lần chuyển đổi cơ sở dữ liệu thì mọi model đều bị từ chối
+// với lý do chưa có giá. Đo ngay tại request thật đầu tiên sau khi triển khai.
+//
+// Dòng đã có sẵn vẫn được giữ nguyên nhờ mệnh đề bỏ qua khi trùng khoá.
 func Seed(db *store.DB) (int, error) {
-	var count int
-	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM pricing`).Scan(&count); err != nil {
-		return 0, fmt.Errorf("đếm bảng giá: %w", err)
-	}
-	if count > 0 {
+	var seeded string
+	if err := db.SQL().QueryRow(
+		`SELECT value FROM settings WHERE key = ?`, seededFlag).Scan(&seeded); err == nil && seeded != "" {
 		return 0, nil
 	}
 
@@ -79,6 +91,11 @@ func Seed(db *store.DB) (int, error) {
 	})
 	if err != nil {
 		return 0, err
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO settings (key, value) VALUES (?, '1')
+		ON CONFLICT(key) DO UPDATE SET value = '1'`, seededFlag); err != nil {
+		return inserted, fmt.Errorf("đánh dấu đã nạp giá mồi: %w", err)
 	}
 	return inserted, nil
 }
