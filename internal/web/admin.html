@@ -1038,6 +1038,11 @@ async function renderDashboard(){
   const costWallet = Number(s.cost_wallet_micro || 0);
   const costUnbilled = Number(s.cost_unbilled_micro || 0);
   const cachedTokens = Number(s.cached_tokens || 0);
+  // Số request ĐÃ HỎI bộ nhớ đệm nhắc. Không có nó thì một số 0 ở ô cache đọc
+  // thành "không ai dùng đệm", trong khi sự thật có thể là "ai cũng dùng đệm mà
+  // nhà cung cấp không trả một lượt đọc lại nào" — và chuyện thứ hai tốn tiền
+  // thật, vì phần lẽ ra tính giá đọc đệm đang bị tính giá token vào đầy đủ.
+  const cacheAsked = Number(s.cache_control_requests || 0);
   const costTotal = costQuota + costWallet + costUnbilled;
   const unbilledReasons = s.unbilled_reasons || {};
 
@@ -1126,11 +1131,14 @@ async function renderDashboard(){
         go: "navigate('pricing')",
       })
     + kpiTile({
-        accent: cachedTokens ? 'var(--viz-success)' : 'var(--border-hover)',
+        accent: cachedTokens ? 'var(--viz-success)'
+              : cacheAsked ? 'var(--amber-color)' : 'var(--border-hover)',
         label: 'Token từ cache', value: fmtInt(cachedTokens),
         hint: cachedTokens
-          ? 'prompt phục vụ từ cache — giá thấp hơn input thường'
-          : 'chưa request nào dùng cache',
+          ? 'prompt phục vụ từ cache — giá thấp hơn token vào thường'
+          : cacheAsked
+            ? fmtInt(cacheAsked)+' request có gửi cache_control, nhà cung cấp trả 0 lượt đọc lại'
+            : 'chưa request nào hỏi cache',
         go: '',
       })
     + kpiTile({
