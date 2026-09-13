@@ -16,6 +16,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -40,6 +41,9 @@ type App struct {
 	// Mgmt là mặt tiếp xúc của tuyến quản trị. Tách ra để cổng ABI không phải
 	// biết gì về đường HTTP.
 	Mgmt Management
+
+	// Portal là cổng HTTP riêng cho người dùng cuối. Nil khi cấu hình tắt nó.
+	Portal *portal.Server
 
 	booted bool
 }
@@ -96,6 +100,19 @@ func (a *App) Boot(cfg config.Config) error {
 		log.Printf("[mkp] đã đóng %d request còn treo từ lần chạy trước", n)
 	}
 
+	// Cổng người dùng dựng SAU khi mọi thứ khác đã sẵn sàng, vì mốc sống của
+	// nó chính là tín hiệu mà quy trình triển khai chờ để kết luận bản mới đã
+	// lên. Dựng sớm hơn thì nó báo khoẻ trong lúc cơ sở dữ liệu còn chưa mở.
+	//
+	// Lỗi mở cổng không làm hỏng plugin: mất trang người dùng thì khách vẫn gọi
+	// được API, còn dừng plugin vì một cổng phụ là biến phiền toái thành một
+	// lần ngừng phục vụ.
+	if p, errPortal := portal.Start(db, cfg.PortalListen); errPortal != nil {
+		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
+	} else {
+		a.Portal = p
+	}
+
 	a.booted = true
 	go a.refreshCatalog(true)
 	return nil
@@ -128,6 +145,12 @@ func (a *App) refreshCatalog(force bool) {
 func (a *App) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.Portal != nil {
+		if err := a.Portal.Close(); err != nil {
+			log.Printf("[mkp] đóng cổng người dùng: %v", err)
+		}
+		a.Portal = nil
+	}
 	if a.DB == nil {
 		return nil
 	}
