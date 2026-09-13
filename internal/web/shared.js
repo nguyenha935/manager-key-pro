@@ -56,6 +56,18 @@
       pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
+  // fmtClock viết mốc thời gian của trục biểu đồ. Độ dài một cột quyết định
+  // cách viết: cột năm phút cần giờ và phút, cột một ngày chỉ cần ngày, và in
+  // cả hai ở mọi cỡ thì trục dài tới mức phải cắt bớt.
+  function fmtClock(ms, bucketMs) {
+    var n = Number(ms || 0);
+    if (!n) return '';
+    var d = new Date(n);
+    var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
+    if (Number(bucketMs || 0) >= 86400000) return pad(d.getDate()) + '/' + pad(d.getMonth() + 1);
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
   function fmtAgo(ms) {
     var n = Number(ms || 0);
     if (!n) return '';
@@ -119,6 +131,7 @@
     fmtTokens: fmtTokens,
     fmtVND: fmtVND,
     fmtWhen: fmtWhen,
+    fmtClock: fmtClock,
     fmtAgo: fmtAgo,
     fmtMs: fmtMs,
     codeLabel: codeLabel,
