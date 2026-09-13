@@ -8,7 +8,12 @@
   'use strict';
 
   // Bảng dịch mã lỗi, thay vào lúc phục vụ từ outcome.LabelsJSON.
-  var CODES = /*__ERRCODES__*/ {};
+  //
+  // Cả chỗ dành sẵn LẪN cặp ngoặc rỗng ngay sau nó cùng bị thay, chứ không chỉ
+  // riêng khối chú thích. Thay mỗi khối chú thích sẽ để lại cặp ngoặc rỗng đứng
+  // ngay sau khối JSON vừa chèn, và cả tệp hỏng cú pháp ngay dòng đầu. Lỗi đó
+  // đã lọt tới lúc mở trang trên trình duyệt mới lộ.
+  var CODES = /*__ERRCODES__*/{};
 
   // Một credit bằng một triệu micro. Mọi con số tiền trên đường truyền là
   // micro, và phép chia chỉ xảy ra ở đúng đây, lúc hiển thị.

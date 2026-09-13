@@ -1,0 +1,182 @@
+# Manager Key Pro — kiến trúc bản v1
+
+Tài liệu này nói bản v1 hoạt động thế nào và VÌ SAO nó như vậy. Phần "vì sao"
+quan trọng hơn phần "thế nào": gần như mọi quyết định ở đây là câu trả lời cho
+một lỗi đã đo được trên hệ thật, và không có phần đó thì lần sửa sau sẽ gỡ mất
+chính thứ đang giữ hệ đứng vững.
+
+## Một câu tóm tắt
+
+Một request đi qua ĐÚNG MỘT luồng. Nó được nhận ở cổng vào, chạy, rồi chốt ở
+đúng một hàm. Không có vòng kiểm tra thứ hai, không có bước tính lại, không có
+ai đi sửa con số đã chốt.
+
+## Vấn đề của bản trước, bằng số
+
+Đo trực tiếp trên dữ liệu thật, 1.720 request của một ngày:
+
+| Hiện tượng | Số đo |
+|---|---|
+| Request chốt tiền muộn hơn 5 giây sau khi đã hiện trên log | 952 |
+| Chậm nhất | 5 phút |
+| Request bị ghi đè số liệu sau khi người vận hành đã nhìn thấy | 1.004 |
+| Dòng "thành công" vẫn mang kèm một mã lỗi | 55% |
+| Số cách đếm lỗi cho cùng một khoảng thời gian | 4 (77 / 1.167 / 1.248 / 0) |
+| Phần giữ chỗ bị hoàn rồi phải trừ lại | 766 / 1.802 |
+| Request lệch giữa log tổng và chuỗi lượt gọi | 241 / 1.786 |
+| Credential không có model nào | 147 / 161 |
+| Tuyến giao diện gọi mà máy chủ không đăng ký | 4 |
+
+Gốc chung của mọi con số trên là một: bảng log gánh ba vai cùng lúc (trạng thái,
+bản chụp nội dung, sổ cộng dồn tiền), và nhiều đường cùng có quyền ghi vào nó.
+
+## Bốn vai của một request, bốn bảng
+
+| Bảng | Vai | Ghi được bởi |
+|---|---|---|
+| `requests` | trạng thái vòng đời | cổng vào, rồi hàm chốt |
+| `request_bodies` | bản chụp nội dung, có hạn xoá | cổng vào, rồi hàm chốt |
+| `settlements` | chốt tiền, CHỈ THÊM DÒNG | duy nhất gói `money` |
+| `attempts` | bằng chứng từng lượt gọi | đường bản ghi mức dùng |
+
+`finalized_at IS NULL` là cách DUY NHẤT nói "đang chạy". Không giá trị nào khác
+mang nghĩa đó.
+
+Khung nhìn `request_view` là bề mặt đọc DUY NHẤT của mọi màn hình hiển thị số
+liệu request. Tiền chỉ có một nguồn, và khung nhìn đó là chỗ duy nhất cộng nó.
+
+## Chốt tiền: một hàm, một cửa
+
+Ba đường có quyền chốt một request:
+
+1. **khung kết thúc của luồng** — hook đồng bộ, chạy TRƯỚC khi máy chủ ghi khung
+   cuối cho trình khách. Khi người dùng nhận được chữ cuối thì tiền đã chốt xong.
+2. **thân phản hồi đầy đủ** — đường không phải luồng.
+3. **lượt kết thúc máy chủ báo** — lưới đỡ cho định dạng khung chưa nhận ra được.
+
+Đường nào tới trước thì chốt. Phép chống ghi hai lần nằm ở đúng một chỗ: khoá
+chính của `settlements` gồm cả `attempt_key`, và chỉ luồng nào CHÈN được dòng
+mới có quyền đụng vào tiền. Hai luồng kia thấy xung đột và lui. Không có khoá
+nào khác, không có cờ nào khác.
+
+Một phép kiểm đi khắp cây mã và khẳng định chỉ gói `money` chứa câu lệnh chèn
+vào `settlements`. Đó là canh kiến trúc chứ không canh hành vi: một câu lệnh
+chèn mọc ở gói khác sẽ vô hiệu hoá phép chặn mà không phép kiểm hành vi nào bắt
+được, vì mỗi đường chạy riêng thì đều đúng.
+
+`finalized_at` đặt ĐÚNG BẰNG `settled_at`. Hai mốc lệch nhau dù một mili giây là
+dấu hiệu tiền chốt ở một nhịp khác với lúc log hiện.
+
+## Kết quả: đúng hai giá trị
+
+`outcome` chỉ có `ok` hoặc `failed`. Mã lỗi chỉ đi kèm khi `failed`. Mỗi mã có
+đúng MỘT nơi sinh ra nó, và mọi màn hình đọc thẳng cột đã lưu chứ không tự suy.
+
+Luật xuyên suốt: **đã trả chữ cho người dùng thì chuyện gì xảy ra sau đó cũng
+không xoá được việc đã phục vụ.** Người dùng nhận được chữ, nhà cung cấp đã tính
+tiền, nên hệ này cũng phải tính. Mã `interrupted_after_output` là mã DUY NHẤT
+vừa báo thất bại vừa có trừ tiền.
+
+Bảng dịch mã lỗi sinh từ gói `outcome` và được nhúng vào cả trang quản trị lẫn
+trang người dùng lúc phục vụ. Một bảng, không sao chép.
+
+## Token: một chỗ quyết định
+
+`tokens.Reconcile` là chỗ DUY NHẤT quyết định số token của một lượt. Nó:
+
+- gom lời khai qua nhiều khung, lấy giá trị lớn nhất theo từng trường;
+- **kiểm chéo chiều vào** bằng độ dài thân request, thứ plugin tự đo và nhà cung
+  cấp không chạm được. Ngưỡng 40 byte một token, chọn từ số đo: nhóm khai thật
+  nằm trong 0,33 tới 5,31; nhóm khai gian nằm từ 87 tới 25.315;
+- **kiểm chéo chiều ra** bằng số ký tự đã phục vụ, đếm ngay khi khung đi qua;
+- ước lượng khi nhà cung cấp im lặng, và nói rõ là ước lượng.
+
+Quy ước bộ nhớ đệm đọc từ TÊN TRƯỜNG trong chính khung, không tra bảng theo tên
+nhà cung cấp: khung tới plugin đã được máy chủ dịch sang định dạng trình khách,
+và phép dịch ĐỔI quy ước.
+
+Kết quả là `Shape` với năm khoản KHÔNG chồng lấn. Nhờ vậy tầng tính giá chỉ còn
+một phép nhân thẳng, không còn nhánh rẽ nào về bộ nhớ đệm.
+
+## Hạn mức: phép VÀ trong nhóm, dự phòng giữa các nhóm
+
+Các dòng cùng `group_id` hợp thành một gói: request chỉ đi qua khi MỌI dòng còn
+chỗ, và mỗi dòng bị trừ theo ĐƠN VỊ RIÊNG của nó. Giữa các nhóm là dự phòng có
+thứ tự; key chỉ bị chặn khi mọi nhóm cạn.
+
+Giữ chỗ là tất-cả-hoặc-không-gì. Một nhóm giữ được nửa số dòng nghĩa là request
+đó đã tiêu hạn mức của những dòng kia mà không bao giờ chạy.
+
+`total_amount` NULL là không giới hạn; 0 là chặn hẳn. Hai chuyện khác nhau.
+
+Mọi thay đổi `used_amount` đi qua một hàm và để lại một dòng `quota_ledger`.
+Đối xứng với ví: mọi chuyển động số dư đi qua `AdjustBalance` và để lại một dòng
+`credit_ledger`. Hai bất biến được canh tự động: số dư bằng tổng sổ cái, hạn mức
+đã dùng bằng tổng sổ hạn mức.
+
+## Giá: không đoán
+
+Thứ tự tra: tên gọi khác người vận hành khai, rồi bảng giá người vận hành đặt,
+rồi giá đã đồng bộ từ nguồn công khai. Mỗi bậc thử tên chính xác TRƯỚC rồi mới
+tới các tên đã nới.
+
+**Không có phép đoán theo họ model.** Bản trước có 51 mẫu khớp theo họ ship cứng
+trong mã, và đó là lý do một model mới đắt gấp đôi vẫn lặng lẽ tính theo giá
+model cũ cùng họ, mà người vận hành không bao giờ thấy nó ở màn hình "chưa có
+giá". Giờ một tên chưa ai niêm yết thì bị TỪ CHỐI và ghi vào bảng chưa có giá.
+
+Tên chính xác luôn thắng tên đã cắt hậu tố. Để tên đã cắt thắng là thu thiếu
+đúng bằng bội số giữa hai tầng phục vụ; đã đo một trường hợp lệch 6,4 lần.
+
+Ba phạm vi hệ số giá NHÂN CHỒNG chứ không cái nào thay cái nào. Hệ số nhà cung
+cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một cái thắng sẽ để khách
+được giảm giá đồng thời thoát luôn phần cộng giá vốn.
+
+## Vòng nền: đúng hai, và cả hai đều hẹp
+
+1. **Đóng request còn treo lúc khởi động** — chạy ĐÚNG MỘT LẦN, chỉ đụng những
+   hàng mà tiến trình cũ chết giữa chừng để lại.
+2. **Đồng bộ giá theo chu kỳ** — số giờ bằng 0 là tắt hẳn, và khi đó không luồng
+   nào được tạo ra.
+
+Không có gì khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một
+trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một lần.
+
+Dọn bản chụp nội dung quá hạn được rải đều theo lưu lượng, tối đa 50 hàng mỗi
+lần chốt, thay vì một vòng quét riêng.
+
+## Hợp đồng với máy chủ
+
+- Symbol `cliproxy_plugin_init`, `abiVersion = 1`, `schema_version = 5`. Hai hằng
+  sau được kịch bản dựng đọc bằng biểu thức chính quy TRÊN VĂN BẢN của
+  `internal/plugin/main.go`, nên chúng phải giữ nguyên dạng khai báo và chỉ được
+  có MỘT bản.
+- `plugin.reconfigure` phải trả lại trọn vẹn envelope đăng ký. Trả rỗng làm máy
+  chủ bỏ toàn bộ năng lực và không hook nào được gọi nữa.
+- Plugin KHÔNG nhập bộ công cụ của máy chủ; nó tự khai struct payload khớp từng
+  chữ, kể cả chữ hoa.
+- Máy chủ KHÔNG chuyển siêu dữ liệu của bước xác thực sang hook nhận request, nên
+  cổng vào phải băm lại chuỗi khách gửi trong tiêu đề.
+- Chuỗi truy vấn tới ở một TRƯỜNG RIÊNG, không nằm trong đường dẫn.
+- Từ chối ở hook chọn credential phải đi bằng envelope lỗi kèm mã trạng thái. Một
+  câu trả lời rỗng bị máy chủ đọc thành "plugin không xử lý" và nó tự chọn, tức
+  cổng chặn thành vô hiệu.
+- Callback duy nhất về máy chủ là `host.auth.list`, và nó KHÔNG mang danh sách
+  model. Model lấy riêng qua cổng loopback.
+- Plugin khởi động BÊN TRONG tiến trình máy chủ, TRƯỚC khi máy chủ mở cổng nghe.
+
+## Bảng tuyến: một bảng
+
+`api.Routes` sinh ra cả bản đăng ký lẫn bảng điều phối. Một phép kiểm so hai
+chiều, và một phép kiểm khác đọc mọi đường dẫn THẲNG TỪ tệp giao diện rồi đối
+chiếu. Bản trước có ba danh sách viết tay và chúng lệch nhau.
+
+## Triển khai
+
+Dựng ra tệp tạm cùng thư mục rồi ĐỔI TÊN. Không bao giờ ghi đè tệp đang được
+tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì đúng việc đó, mỗi lần
+trùng một lệnh chép đè.
+
+Lược đồ mang phiên bản 1 và mã nguồn TỪ CHỐI mở tệp mang phiên bản khác. Không
+có bậc nâng cấp nào; bản trước cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả của
+lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động.

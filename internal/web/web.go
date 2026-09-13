@@ -26,10 +26,13 @@ var adminTemplate string
 var sharedTemplate string
 
 const (
-	// errCodesPlaceholder là chỗ bảng dịch được thay vào. Nó nằm trong một
-	// biểu thức JavaScript hợp lệ, nên tệp gốc vẫn mở bằng trình duyệt được khi
-	// cần soi giao diện mà không chạy cả plugin.
-	errCodesPlaceholder = "/*__ERRCODES__*/"
+	// errCodesPlaceholder là chỗ bảng dịch được thay vào.
+	//
+	// Nó gồm CẢ cặp ngoặc rỗng ngay sau khối chú thích, không chỉ khối chú
+	// thích. Nhờ vậy tệp gốc vẫn là JavaScript hợp lệ (một đối tượng rỗng) khi
+	// mở thẳng bằng trình duyệt, mà bản đã thay cũng hợp lệ. Thay mỗi khối chú
+	// thích sẽ để lại cặp ngoặc rỗng đứng ngay sau khối JSON vừa chèn.
+	errCodesPlaceholder = "/*__ERRCODES__*/{}"
 	// sharedPlaceholder là chỗ lớp hàm dùng chung được thay vào.
 	sharedPlaceholder = "/*__SHARED__*/"
 )
