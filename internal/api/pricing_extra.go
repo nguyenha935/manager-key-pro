@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -22,26 +24,173 @@ const syncTimeout = 5 * time.Minute
 // việc ba máy chủ ngoài kia có sống hay không.
 var syncPricing = pricing.SyncAll
 
-// pricingEffective trả giá HIỆU LỰC của một model: đúng con số đường tính tiền
-// sẽ dùng, kèm tên đã thật sự khớp và cả danh sách tên đã tra.
+// effectivePriceRow là MỘT model trên bảng giá hiệu lực: giá thật đang dùng, và
+// giá đó đến từ đâu.
 //
-// Danh sách tên đi kèm vì câu hỏi tiếp theo của người vận hành luôn là "nó đã
-// tìm dưới những tên nào", và không có nó thì một model bị từ chối chỉ còn là
-// một lời từ chối không giải thích được.
+// Trang giá từng bày ba bảng rời — nguồn đã đồng bộ, danh mục nguồn ngoài, và
+// giá admin đặt đè — mà không bảng nào trả lời câu hỏi duy nhất người vận hành
+// cần: "model này đang tính bao nhiêu". Bảng này gọi chính pricing.Resolve, tức
+// đúng hàm mà đường tính tiền dùng, nên con số trên màn hình là con số sẽ thu.
+type effectivePriceRow struct {
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
+	OwnedBy  string `json:"owned_by"`
+	// Đơn giá tính bằng micro-credit cho một triệu token.
+	InputPerMtok    float64 `json:"input_per_mtok"`
+	OutputPerMtok   float64 `json:"output_per_mtok"`
+	CacheRead       float64 `json:"cache_read_per_mtok"`
+	HoldMult        float64 `json:"hold_multiplier"`
+	PricingRevision string  `json:"pricing_revision,omitempty"`
+	// Origin: admin | seed | alias:<đích> | base:<nguồn> | unpriced.
+	Origin string `json:"origin"`
+	// AdminSet đúng khi model có hàng trong bảng giá của admin.
+	AdminSet bool `json:"admin_set"`
+	// Served đúng khi máy chủ đang thật sự phục vụ model này.
+	Served bool `json:"served"`
+}
+
+// pricingEffective trả giá HIỆU LỰC.
+//
+// Không tham số: cả bảng — mọi model máy chủ đang phục vụ, cộng mọi model admin
+// đã đặt giá kể cả khi máy chủ chưa phục vụ (giá vẫn có hiệu lực nếu sau này
+// thêm). Tham số q lọc theo tên.
+//
+// Có tham số model: đúng một model, kèm tên đã thật sự khớp và cả danh sách tên
+// đã tra. Danh sách tên đi kèm vì câu hỏi tiếp theo của người vận hành luôn là
+// "nó đã tìm dưới những tên nào", và không có nó thì một model bị từ chối chỉ
+// còn là một lời từ chối không giải thích được.
 func pricingEffective(a *App, c *Ctx) (any, error) {
-	model, errModel := c.Require("model")
-	if errModel != nil {
-		return nil, errModel
+	if model := c.Str("model"); model != "" {
+		resolved, errResolve := pricing.Resolve(a.DB, model)
+		if errResolve != nil {
+			return nil, errResolve
+		}
+		return map[string]any{
+			"model":        model,
+			"resolved":     resolved,
+			"lookup_names": pricing.Candidates(model),
+		}, nil
 	}
-	resolved, errResolve := pricing.Resolve(a.DB, model)
-	if errResolve != nil {
-		return nil, errResolve
+
+	needle := strings.ToLower(strings.TrimSpace(c.Str("q")))
+
+	// Model admin đã đặt giá. Tra bằng tên đã chuẩn hoá, cùng phép chuẩn hoá mà
+	// đường tính tiền dùng, nếu không thì một model viết hoa khác đi sẽ hiện là
+	// "chưa ai đặt giá" trong khi giá vẫn đang áp.
+	adminModels := map[string]bool{}
+	adminRows, errAdmin := a.DB.SQL().Query(`SELECT model FROM pricing WHERE origin = 'admin'`)
+	if errAdmin != nil {
+		return nil, fmt.Errorf("đọc giá admin: %w", errAdmin)
+	}
+	for adminRows.Next() {
+		var m string
+		if errScan := adminRows.Scan(&m); errScan != nil {
+			_ = adminRows.Close()
+			return nil, fmt.Errorf("đọc hàng giá admin: %w", errScan)
+		}
+		adminModels[pricing.Canonical(m)] = true
+	}
+	if errRows := adminRows.Err(); errRows != nil {
+		_ = adminRows.Close()
+		return nil, fmt.Errorf("duyệt giá admin: %w", errRows)
+	}
+	_ = adminRows.Close()
+
+	// Model máy chủ đang phục vụ, đọc từ danh mục đã quét. Đây là tuyến CHỈ ĐỌC:
+	// nó không gọi máy chủ và không sửa danh mục, vì một trang bảng giá mở ra là
+	// một lần quét lại thì mỗi lần mở trang là một lần chờ.
+	servedRows, errServed := a.DB.SQL().Query(
+		`SELECT model, COALESCE(owned_by, ''), COALESCE(provider_hint, '') FROM host_models`)
+	if errServed != nil {
+		return nil, fmt.Errorf("đọc model máy chủ phục vụ: %w", errServed)
+	}
+	type hostModel struct{ model, ownedBy, provider string }
+	served := make([]hostModel, 0, 64)
+	for servedRows.Next() {
+		var h hostModel
+		if errScan := servedRows.Scan(&h.model, &h.ownedBy, &h.provider); errScan != nil {
+			_ = servedRows.Close()
+			return nil, fmt.Errorf("đọc hàng model máy chủ: %w", errScan)
+		}
+		served = append(served, h)
+	}
+	if errRows := servedRows.Err(); errRows != nil {
+		_ = servedRows.Close()
+		return nil, fmt.Errorf("duyệt model máy chủ: %w", errRows)
+	}
+	_ = servedRows.Close()
+
+	seen := map[string]bool{}
+	out := make([]effectivePriceRow, 0, len(served)+len(adminModels))
+	add := func(model, ownedBy, provider string, isServed bool) {
+		model = strings.TrimSpace(model)
+		if model == "" || seen[model] {
+			return
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(model), needle) {
+			return
+		}
+		seen[model] = true
+		row := effectivePriceRow{
+			Model: model, OwnedBy: ownedBy, Provider: provider,
+			AdminSet: adminModels[pricing.Canonical(model)], Served: isServed,
+			Origin: "unpriced",
+		}
+		if resolved, errResolve := pricing.Resolve(a.DB, model); errResolve == nil {
+			row.Origin = resolved.Origin
+			row.InputPerMtok = resolved.InputPerMtok
+			row.OutputPerMtok = resolved.OutputPerMtok
+			row.CacheRead = resolved.CacheReadPerMtok
+			row.HoldMult = resolved.HoldMultiplier
+			row.PricingRevision = resolved.Revision
+		}
+		out = append(out, row)
+	}
+	for _, h := range served {
+		add(h.model, h.ownedBy, h.provider, true)
+	}
+	for model := range adminModels {
+		add(model, "", "", false)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Provider != out[j].Provider {
+			return out[i].Provider < out[j].Provider
+		}
+		return out[i].Model < out[j].Model
+	})
+
+	// Đếm để dòng tóm tắt nói thật: bao nhiêu model chưa có giá nào.
+	unpriced := 0
+	for _, r := range out {
+		if r.Origin == "unpriced" {
+			unpriced++
+		}
+	}
+
+	settings, errSettings := readSettings(a)
+	if errSettings != nil {
+		return nil, errSettings
 	}
 	return map[string]any{
-		"model":        model,
-		"resolved":     resolved,
-		"lookup_names": pricing.Candidates(model),
+		"rows":           out,
+		"served_count":   len(served),
+		"unpriced_count": unpriced,
+		"host_reachable": len(served) > 0,
+		"host_state":     hostState(len(served)),
+		// Báo cáo lần đồng bộ gần nhất đi kèm ở đây thay vì ở một tuyến riêng:
+		// câu hỏi "vì sao model này chưa có giá" và câu trả lời "nguồn giá hỏng
+		// từ hôm kia" luôn đi cùng nhau.
+		"sync_state": settings[pricing.SettingSyncState],
 	}, nil
+}
+
+// hostState nói bằng một chữ vì sao bảng có thể trống, để màn hình khỏi phải
+// đoán: không model nào không có nghĩa là không có giá nào.
+func hostState(servedCount int) string {
+	if servedCount == 0 {
+		return "host_empty"
+	}
+	return "served"
 }
 
 // baseRow là một hàng giá đã đồng bộ.
