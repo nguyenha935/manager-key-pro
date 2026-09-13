@@ -5,169 +5,241 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manager Key Pro</title>
 <style>
+/* Bảng màu mặc định. Mọi giá trị ở đây là ĐÁY ĐỠ: khi trang chạy trong bảng
+   điều khiển của máy chủ, applyHostTheme đọc biến CSS THẬT của bảng điều khiển
+   rồi ghi đè từng biến một. Nhờ vậy trang trông như người nhà thay vì như một
+   khung nhúng lạc lõng, và nó tự đi theo mọi chủ đề bảng điều khiển đổi sang.
+   Đây là cách plugin Model Router làm, và nó là lý do plugin đó nhìn liền mạch. */
 :root {
-  color-scheme: light dark;
-  --bg: #ffffff; --fg: #16181d; --muted: #6b7280; --line: #e3e6ea;
-  --soft: #f6f7f9; --accent: #2563eb; --accent-soft: #eff4ff;
-  --ok: #15803d; --ok-soft: #eaf6ee; --warn: #b45309; --warn-soft: #fdf3e6;
-  --error: #b91c1c; --error-soft: #fdecec;
-  --radius: 8px; --nav: 208px;
+  color-scheme: light;
+  --fog: #f4f6f8;
+  --paper: #ffffff;
+  --surface-soft: #eef1f5;
+  --input: #ffffff;
+  --ink: #173042;
+  --muted: #62798a;
+  --line: #d5dee6;
+  --line-strong: #a9bac7;
+  --blue: #2d6cdf;
+  --amber: #a96708;
+  --teal: #24836b;
+  --danger: #b83b43;
+
+  --blue-soft: color-mix(in srgb, var(--blue) 10%, var(--paper));
+  --amber-soft: color-mix(in srgb, var(--amber) 12%, var(--paper));
+  --teal-soft: color-mix(in srgb, var(--teal) 12%, var(--paper));
+  --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--paper));
+  --grid-line: color-mix(in srgb, var(--muted) 7%, transparent);
+  --shadow: 0 12px 34px color-mix(in srgb, var(--ink) 9%, transparent);
+  --shadow-soft: 0 5px 18px color-mix(in srgb, var(--ink) 5%, transparent);
+  --radius: 14px;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15171c; --fg: #e6e8ec; --muted: #9aa1ab; --line: #2a2e36;
-    --soft: #1c1f26; --accent: #6ea0ff; --accent-soft: #1d2635;
-    --ok: #55c27f; --ok-soft: #17291f; --warn: #e0a458; --warn-soft: #2c2415;
-    --error: #f07a7a; --error-soft: #2d1a1a;
-  }
+:root[data-host-theme="dark"] {
+  color-scheme: dark;
+  --fog: #151412;
+  --paper: #1d1b18;
+  --surface-soft: #262320;
+  --input: #24211e;
+  --ink: #f6f4f1;
+  --muted: #c9c3bb;
+  --line: #3a3530;
+  --line-strong: #4a453f;
+  --blue: #8eafff;
+  --amber: #f0bd57;
+  --teal: #34c99a;
+  --danger: #e47c70;
+  --shadow: 0 14px 34px rgba(0, 0, 0, .34);
+  --shadow-soft: 0 6px 18px rgba(0, 0, 0, .22);
 }
+
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html { min-width: 320px; background: var(--fog); }
 body {
-  margin: 0; background: var(--bg); color: var(--fg);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  min-height: 100vh; margin: 0; color: var(--ink);
+  background-color: var(--fog);
+  /* Nền giấy kẻ ô. Nó làm nền có chiều sâu mà không tốn một tệp ảnh nào, và
+     trang này không tải được gì từ mạng. */
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  font: 14px/1.55 inherit;
 }
-a { color: var(--accent); text-decoration: none; }
+a { color: var(--blue); text-decoration: none; }
 a:hover { text-decoration: underline; }
-button, input, select, textarea { font: inherit; color: inherit; }
-
-/* ---------------------------------------------------------------- khung */
-#app { display: flex; min-height: 100vh; }
-nav {
-  width: var(--nav); flex: 0 0 var(--nav); border-right: 1px solid var(--line);
-  background: var(--soft); padding: 14px 10px; position: sticky; top: 0;
-  height: 100vh; overflow-y: auto;
+button, input, select, textarea { font: inherit; color: inherit; outline: none; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .48; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 24%, transparent);
+  border-color: var(--blue);
 }
-nav .brand { display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; font-weight: 600; }
-nav .brand img { width: 22px; height: 22px; border-radius: 5px; }
-nav a.item {
-  display: block; padding: 7px 10px; border-radius: 6px; color: var(--fg);
-  margin-bottom: 2px; white-space: nowrap;
-}
-nav a.item:hover { background: var(--bg); text-decoration: none; }
-nav a.item.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-nav .sep { border-top: 1px solid var(--line); margin: 10px 6px; }
-nav .foot { padding: 8px; color: var(--muted); font-size: 12px; }
 
-main { flex: 1; min-width: 0; padding: 18px 22px 60px; }
-header.page { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
-header.page h1 { font-size: 19px; margin: 0; font-weight: 650; }
+/* ------------------------------------------------------------------ khung */
+.shell { width: min(1220px, calc(100% - 32px)); margin: 0 auto; padding: 26px 0 64px; }
+
+.masthead { display: block; margin-bottom: 20px; }
+.masthead.needs-auth {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);
+  gap: 24px; align-items: end;
+}
+.eyebrow {
+  margin: 0 0 6px; color: var(--blue); letter-spacing: .13em; text-transform: uppercase;
+  font: 700 11px/1.2 "Cascadia Code", "SFMono-Regular", ui-monospace, monospace;
+}
+.masthead h1 { margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1; letter-spacing: -.04em; }
+.lede { max-width: 660px; margin: 12px 0 0; color: var(--muted); font-size: 15px; }
+
+.auth-dock {
+  padding: 16px; background: var(--paper); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.auth-dock[hidden] { display: none; }
+.auth-dock label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 700; }
+.auth-row { display: grid; grid-template-columns: 1fr auto; gap: 9px; }
+.auth-row input {
+  width: 100%; min-width: 0; padding: 10px 12px; background: var(--input);
+  border: 1px solid var(--line-strong); border-radius: 9px;
+}
+.auth-note { min-height: 18px; margin: 9px 0 0; color: var(--muted); font-size: 12px; }
+.auth-note[data-tone="error"] { color: var(--danger); }
+
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 18px; }
+.tabs a {
+  padding: 7px 14px; border-radius: 999px; color: var(--muted); font-weight: 600;
+  border: 1px solid transparent;
+}
+.tabs a:hover { background: var(--surface-soft); text-decoration: none; }
+.tabs a.on {
+  color: var(--ink); background: var(--paper); border-color: var(--line);
+  box-shadow: var(--shadow-soft);
+}
+
+header.page { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+header.page h2 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: -.01em; }
 header.page .sub { color: var(--muted); font-size: 13px; }
 header.page .grow { flex: 1; }
 
 /* --------------------------------------------------------------- phần tử */
 .card {
-  border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 14px 16px; margin-bottom: 14px; background: var(--bg);
+  padding: 16px 18px; margin-bottom: 14px; background: var(--paper);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-soft);
 }
-.card > h2 { font-size: 14px; margin: 0 0 10px; font-weight: 650; }
-.card > h2 .hint { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
+.card > h3 { font-size: 13px; margin: 0 0 12px; font-weight: 700; letter-spacing: -.01em; }
+.card > h3 .hint { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.kpi { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-.kpi .label { color: var(--muted); font-size: 12px; }
-.kpi .value { font-size: 22px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
-.kpi .note { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi {
+  padding: 14px 16px; background: linear-gradient(148deg, var(--paper), color-mix(in srgb, var(--surface-soft) 60%, var(--paper)));
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-soft);
+}
+.kpi .label { color: var(--muted); font-size: 11px; letter-spacing: .09em; text-transform: uppercase; font-weight: 700; }
+.kpi .value { font-size: 26px; font-weight: 700; margin-top: 4px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.kpi .note { color: var(--muted); font-size: 12px; margin-top: 3px; }
 
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
-th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; white-space: nowrap; font-size: 12px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th {
+  color: var(--muted); font-weight: 700; white-space: nowrap; font-size: 11px;
+  letter-spacing: .07em; text-transform: uppercase;
+  border-bottom-color: var(--line-strong);
+}
+tbody tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 tr.clickable { cursor: pointer; }
-tr.clickable:hover td { background: var(--soft); }
-td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.empty { color: var(--muted); padding: 18px 4px; }
+tr.clickable:hover td { background: var(--surface-soft); }
+td.mono, .mono { font-family: "Cascadia Code", "SFMono-Regular", ui-monospace, Menlo, monospace; font-size: 12px; }
+.empty { color: var(--muted); padding: 22px 4px; }
 
 .badge {
-  display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px;
-  white-space: nowrap; border: 1px solid transparent;
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px;
+  font-weight: 600; white-space: nowrap; border: 1px solid transparent;
 }
-.badge.ok { background: var(--ok-soft); color: var(--ok); }
-.badge.warn { background: var(--warn-soft); color: var(--warn); }
-.badge.error { background: var(--error-soft); color: var(--error); }
-.badge.muted { background: var(--soft); color: var(--muted); }
-.dot { color: var(--warn); font-size: 11px; }
+.badge.ok { background: var(--teal-soft); color: var(--teal); border-color: color-mix(in srgb, var(--teal) 30%, transparent); }
+.badge.warn { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 30%, transparent); }
+.badge.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+.badge.muted { background: var(--surface-soft); color: var(--muted); border-color: var(--line); }
+.dot { color: var(--amber); font-size: 11px; }
 .tag { color: var(--muted); font-size: 11px; margin-left: 4px; }
 
 button {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
-  padding: 5px 11px; cursor: pointer;
+  background: var(--paper); border: 1px solid var(--line-strong); border-radius: 9px;
+  padding: 7px 13px; font-weight: 600;
 }
-button:hover { background: var(--soft); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover { filter: brightness(1.06); }
-button.danger { color: var(--error); border-color: var(--error); }
-button.danger:hover { background: var(--error-soft); }
-button.link { border: 0; background: none; color: var(--accent); padding: 2px 4px; }
-button:disabled { opacity: .5; cursor: not-allowed; }
+button:hover { background: var(--surface-soft); }
+button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+:root[data-host-theme="dark"] button.primary { color: #16150f; }
+button.primary:hover { filter: brightness(1.08); }
+button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+button.danger:hover { background: var(--danger-soft); }
+button.link { border: 0; background: none; color: var(--blue); padding: 2px 5px; font-weight: 600; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
 
 input[type=text], input[type=number], input[type=password], input[type=search], select, textarea {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+  background: var(--input); border: 1px solid var(--line-strong); border-radius: 9px; padding: 7px 10px;
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-label.field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
-label.field > input, label.field > select, label.field > textarea { color: var(--fg); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+label.field > input, label.field > select, label.field > textarea { color: var(--ink); font-weight: 400; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 11px; }
 
 .modal-back {
-  position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex;
-  align-items: flex-start; justify-content: center; padding: 40px 16px; z-index: 40; overflow-y: auto;
+  position: fixed; inset: 0; background: color-mix(in srgb, var(--ink) 55%, transparent);
+  display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px;
+  z-index: 40; overflow-y: auto; backdrop-filter: blur(3px);
 }
 .modal {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
-  width: min(760px, 100%); padding: 18px 20px;
+  background: var(--paper); border: 1px solid var(--line-strong); border-radius: 16px;
+  width: min(820px, 100%); padding: 20px 22px; box-shadow: var(--shadow);
 }
-.modal h2 { margin: 0 0 12px; font-size: 16px; }
+.modal h3 { margin: 0 0 12px; font-size: 17px; letter-spacing: -.02em; }
 
-#toast {
-  position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column;
-  gap: 8px; z-index: 60; max-width: min(420px, 90vw);
-}
-#toast div {
-  border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px;
-  background: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,.14);
-}
-#toast div.err { border-color: var(--error); color: var(--error); }
-#toast div.ok { border-color: var(--ok); color: var(--ok); }
+#toast { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: min(430px, 90vw); }
+#toast div { border: 1px solid var(--line-strong); border-radius: 11px; padding: 10px 13px; background: var(--paper); box-shadow: var(--shadow); }
+#toast div.err { border-color: var(--danger); color: var(--danger); }
+#toast div.ok { border-color: var(--teal); color: var(--teal); }
 
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.chip {
-  border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px;
-  cursor: pointer; background: var(--bg);
-}
-.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.bar { height: 6px; background: var(--soft); border-radius: 999px; overflow: hidden; }
-.bar > i { display: block; height: 100%; background: var(--accent); }
-.spark { display: flex; align-items: flex-end; gap: 2px; height: 36px; }
-.spark > i { flex: 1; background: var(--accent); border-radius: 1px 1px 0 0; min-height: 1px; opacity: .75; }
+.chip { border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; background: var(--paper); color: var(--muted); }
+.chip.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); }
+.bar { height: 6px; background: var(--surface-soft); border-radius: 999px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--blue); }
 
-@media (max-width: 760px) {
-  #app { flex-direction: column; }
-  nav { width: auto; flex: none; height: auto; position: static; display: flex;
-        gap: 4px; overflow-x: auto; padding: 8px; }
-  nav .brand, nav .sep, nav .foot { display: none; }
-  main { padding: 14px; }
+@media (max-width: 720px) {
+  .shell { width: calc(100% - 20px); padding: 16px 0 48px; }
+  .masthead.needs-auth { grid-template-columns: 1fr; }
 }
 </style>
 </head>
 <body>
-<div id="app">
-  <nav>
-    <div class="brand"><img src="brand?file=logo" alt="" onerror="this.style.display='none'"><span>Manager Key Pro</span></div>
-    <a class="item" href="#/tong-quan">Tổng quan</a>
-    <a class="item" href="#/key">Key</a>
-    <a class="item" href="#/nguoi-dung">Người dùng</a>
-    <a class="item" href="#/goi">Gói &amp; đơn</a>
-    <a class="item" href="#/bang-gia">Bảng giá</a>
-    <a class="item" href="#/nhat-ky">Nhật ký</a>
-    <a class="item" href="#/he-thong">Hệ thống</a>
-    <div class="sep"></div>
-    <div class="foot" id="navFoot"></div>
+<div class="shell">
+  <div class="masthead" id="masthead">
+    <div>
+      <p class="eyebrow">Manager Key Pro</p>
+      <h1>Bảng quản trị</h1>
+      <p class="lede">Key, ví, gói hạn mức và tiền theo token. Mọi con số trên trang này đọc từ một nguồn duy nhất.</p>
+    </div>
+    <div class="auth-dock" id="authDock" hidden>
+      <label for="mgmtKey">Khoá quản trị CPA</label>
+      <div class="auth-row">
+        <input id="mgmtKey" type="password" autocomplete="off" spellcheck="false" placeholder="dán khoá vào đây">
+        <button class="primary" id="mgmtSave">Dùng khoá</button>
+      </div>
+      <p class="auth-note" id="authNote"></p>
+    </div>
+  </div>
+  <nav class="tabs">
+    <a href="#/tong-quan">Tổng quan</a>
+    <a href="#/key">Key</a>
+    <a href="#/nguoi-dung">Người dùng</a>
+    <a href="#/goi">Gói &amp; đơn</a>
+    <a href="#/bang-gia">Bảng giá</a>
+    <a href="#/nhat-ky">Nhật ký</a>
+    <a href="#/he-thong">Hệ thống</a>
   </nav>
   <main id="view"><div class="empty">Đang tải…</div></main>
 </div>
@@ -180,82 +252,231 @@ var S = window.Shared;
 var esc = S.esc, fmtMicro = S.fmtMicro, fmtTokens = S.fmtTokens, fmtWhen = S.fmtWhen;
 var fmtAgo = S.fmtAgo, fmtMs = S.fmtMs, outcomeBadge = S.outcomeBadge, codeLabel = S.codeLabel;
 
-/* --------------------------------------------- khoá quản trị và giao diện mẹ */
-// Trang này chạy trong một khung nhúng bên trong bảng điều khiển của máy chủ, và
-// MỌI tuyến quản trị đều đòi khoá. Bảng điều khiển cất khoá đó trong kho cục bộ
-// của chính nó, đã làm rối bằng một phép XOR đơn giản; cùng nguồn nên đọc được.
-//
-// Thiếu đoạn này thì trang hiện ra bình thường nhưng mọi lời gọi trả về không
-// được phép, và màn hình trống trơn mà không nói vì sao.
-var Panel = (function () {
-  var PREFIX = 'enc::v1::';
-  var SALT = 'cli-proxy-api-webui::secure-storage';
-  var STORAGE_KEY = 'cli-proxy-auth';
-
-  function embedded() {
-    try { return window.self !== window.top; } catch (e) { return true; }
-  }
-  function xorKey() {
-    return new TextEncoder().encode(SALT + '|' + window.location.host + '|' + navigator.userAgent);
-  }
-  function deobfuscate(raw) {
-    if (!raw || raw.indexOf(PREFIX) !== 0) return raw;
-    var bytes = atob(raw.slice(PREFIX.length)), key = xorKey(), out = '';
-    for (var i = 0; i < bytes.length; i++) {
-      out += String.fromCharCode(bytes.charCodeAt(i) ^ key[i % key.length]);
-    }
-    return out;
-  }
-  function mgmtKey() {
-    if (!embedded()) return '';
-    var raw;
-    try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { return ''; }
-    if (!raw) return '';
-    try {
-      var obj = JSON.parse(deobfuscate(raw));
-      var state = (obj && obj.state) || obj;
-      if (state && typeof state.managementKey === 'string') return state.managementKey;
-    } catch (e) {}
+/* ------------------------------------------------- chủ đề của bảng điều khiển */
+// Trang chạy trong một khung nhúng bên trong bảng điều khiển của máy chủ. Thay
+// vì tự chọn màu rồi hy vọng trùng, nó ĐỌC biến CSS thật của bảng điều khiển và
+// ghi đè từng biến của mình. Nhờ vậy nó đi theo mọi chủ đề bảng điều khiển đổi
+// sang, kể cả chủ đề người dùng tự đặt.
+var Theme = (function () {
+  function normalize(value) {
+    var c = String(value || '').trim();
+    if (!c) return '';
+    if (/^#|^rgb|^hsl|^oklch|^color\(/i.test(c)) return c;
+    if (/^-?\d+(\.\d+)?\s+\d+(\.\d+)?%\s+\d+(\.\d+)?%/.test(c)) return 'hsl(' + c + ')';
     return '';
   }
-  // Chủ đề đi theo bảng điều khiển mẹ: hai khung cạnh nhau mà một sáng một tối
-  // thì người dùng tưởng trang hỏng.
-  function syncTheme() {
-    function apply(t) {
-      if (t) document.documentElement.setAttribute('data-theme', t);
-      else document.documentElement.removeAttribute('data-theme');
+  function isDark(value) {
+    var c = String(value || '').trim(), r = NaN, g = NaN, b = NaN;
+    if (c.charAt(0) === '#') {
+      if (c.length === 4) {
+        r = parseInt(c[1] + c[1], 16); g = parseInt(c[2] + c[2], 16); b = parseInt(c[3] + c[3], 16);
+      } else if (c.length >= 7) {
+        r = parseInt(c.slice(1, 3), 16); g = parseInt(c.slice(3, 5), 16); b = parseInt(c.slice(5, 7), 16);
+      }
+    } else {
+      var m = c.match(/rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+      if (m) { r = +m[1]; g = +m[2]; b = +m[3]; }
     }
+    return isFinite(r) && isFinite(g) && isFinite(b) && (r * 299 + g * 587 + b * 114) / 1000 < 128;
+  }
+  function apply() {
+    var root = document.documentElement;
+    var sources = [document.documentElement, document.body];
+    var looksDark = false, looksLight = false;
     try {
-      var parent = (window.parent && window.parent !== window)
-        ? window.parent.document.documentElement : null;
-      if (parent) {
-        apply(parent.getAttribute('data-theme') || '');
-        new MutationObserver(function () {
-          apply(parent.getAttribute('data-theme') || '');
-        }).observe(parent, { attributes: true, attributeFilter: ['data-theme'] });
+      if (window.parent && window.parent !== window && window.parent.document) {
+        var pdoc = window.parent.document;
+        sources.unshift(pdoc.documentElement, pdoc.body);
+        var t = (pdoc.documentElement.getAttribute('data-theme') ||
+                 pdoc.documentElement.getAttribute('class') || '').toLowerCase();
+        looksDark = t.indexOf('dark') >= 0 || t.indexOf('black') >= 0;
+        looksLight = t.indexOf('light') >= 0 || t.indexOf('white') >= 0;
+      }
+    } catch (e) {}
+
+    function pick(names) {
+      for (var i = 0; i < sources.length; i++) {
+        if (!sources[i]) continue;
+        var styles = getComputedStyle(sources[i]);
+        for (var j = 0; j < names.length; j++) {
+          var v = normalize(styles.getPropertyValue(names[j]));
+          if (v) return v;
+        }
+      }
+      return '';
+    }
+    function set(name, names) { var v = pick(names); if (v) root.style.setProperty(name, v); }
+
+    var bg = pick(['--bg-secondary', '--cpa-bg', '--background', '--color-background', '--body-bg']);
+    var prefersDark = false;
+    try { prefersDark = matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) {}
+    var dark = looksDark || (!looksLight && (isDark(bg) || (!bg && prefersDark)));
+    root.dataset.hostTheme = dark ? 'dark' : 'light';
+
+    set('--fog', ['--bg-secondary', '--cpa-bg', '--background', '--color-background', '--body-bg']);
+    set('--paper', ['--bg-primary', '--surface', '--color-surface']);
+    set('--surface-soft', ['--bg-tertiary', '--muted-bg', '--surface-2']);
+    set('--input', ['--floating-surface', '--bg-primary', '--surface']);
+    set('--ink', ['--text-primary', '--foreground', '--color-text']);
+    set('--muted', ['--text-secondary', '--muted-foreground', '--color-text-secondary']);
+    set('--line', ['--border-color', '--border-secondary', '--color-border']);
+    set('--line-strong', ['--border-primary', '--border-hover', '--color-border-strong']);
+    set('--blue', ['--primary-color', '--cpa-primary', '--color-primary']);
+    set('--amber', ['--amber-color', '--warning-color', '--cpa-warning', '--color-warning']);
+    set('--teal', ['--success-color', '--cpa-success', '--color-success']);
+    set('--danger', ['--danger-color', '--error-color', '--cpa-danger', '--color-destructive']);
+  }
+  function observe() {
+    try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply); } catch (e) {}
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) {
+        new MutationObserver(apply).observe(window.parent.document.documentElement,
+          { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
       }
     } catch (e) {}
   }
-  return { mgmtKey: mgmtKey, embedded: embedded, syncTheme: syncTheme };
+  return { apply: apply, observe: observe };
+})();
+
+/* ----------------------------------------------------------- khoá quản trị */
+// Mọi tuyến quản trị đều đòi khoá, và bảng điều khiển cất khoá đó ở BỐN chỗ tuỳ
+// phiên bản. Đọc thiếu một chỗ là trang chết lặng, nên đọc cả bốn.
+//
+// Không có khoá thì KHÔNG gọi API. Gọi rồi hỏng là cách nhanh nhất để máy chủ
+// cấm địa chỉ vì quá nhiều lần xác thực sai, và lúc đó cả trang lẫn bảng điều
+// khiển đều hỏng trong nửa tiếng. Thay vào đó hiện ô nhập khoá.
+var Panel = (function () {
+  var PREFIX = 'enc::v1::';
+  var SALT = 'cli-proxy-api-webui::secure-storage';
+  var SESSION_KEY = 'mkp.mgmt_key';
+  var REJECTED_KEY = 'mkp.mgmt_key_rejected';
+  var REJECTED_AT = 'mkp.mgmt_key_rejected_at';
+
+  function store(kind) {
+    try { return kind === 'session' ? window.sessionStorage : window.localStorage; } catch (e) { return null; }
+  }
+  function read(s, name) {
+    try { return String((s && s.getItem(name)) || '').trim(); } catch (e) { return ''; }
+  }
+  function write(s, name, value) { try { if (s) s.setItem(name, value); } catch (e) {} }
+  function drop(s, name) { try { if (s) s.removeItem(name); } catch (e) {} }
+
+  function decode(raw) {
+    if (!raw || raw.indexOf(PREFIX) !== 0) return raw;
+    try {
+      var bytes = atob(raw.slice(PREFIX.length));
+      var key = new TextEncoder().encode(SALT + '|' + window.location.host + '|' + navigator.userAgent);
+      var out = '';
+      for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes.charCodeAt(i) ^ key[i % key.length]);
+      return out;
+    } catch (e) { return ''; }
+  }
+  function parsed(s, name) {
+    var raw = read(s, name);
+    if (!raw) return null;
+    var decoded = decode(raw) || raw;
+    try { return JSON.parse(decoded); } catch (e) { return decoded; }
+  }
+  function fromAuthStore(s) {
+    var auth = parsed(s, 'cli-proxy-auth');
+    if (!auth || typeof auth !== 'object') return '';
+    var state = auth.state || auth;
+    return (state && typeof state.managementKey === 'string') ? state.managementKey.trim() : '';
+  }
+  function stored() {
+    var ss = store('session'), ls = store('local');
+    var candidates = [parsed(ss, 'managementKey'), parsed(ls, 'managementKey'),
+                      fromAuthStore(ss), fromAuthStore(ls), read(ss, SESSION_KEY)];
+    for (var i = 0; i < candidates.length; i++) {
+      var v = candidates[i];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  }
+  // Khoá vừa bị từ chối được nhớ trong năm phút, để trang không thử lại đúng cái
+  // khoá sai ở mỗi lần chuyển màn hình và tự chuốc lấy một lệnh cấm địa chỉ.
+  function rejected() {
+    var ss = store('session');
+    var key = read(ss, REJECTED_KEY);
+    if (!key) return '';
+    var at = Number(read(ss, REJECTED_AT) || 0);
+    if (!at || Date.now() - at > 5 * 60 * 1000) { drop(ss, REJECTED_KEY); drop(ss, REJECTED_AT); return ''; }
+    return key;
+  }
+
+  var current = '';
+  function key() {
+    if (current) return current;
+    var typed = (document.getElementById('mgmtKey') || {}).value || '';
+    typed = typed.trim();
+    var bad = rejected();
+    var found = typed || '';
+    if (!found) {
+      var s = stored();
+      if (s && s !== bad) found = s;
+    }
+    if (found) {
+      current = found;
+      write(store('session'), SESSION_KEY, found);
+      hideDock();
+    }
+    return found;
+  }
+  function reject() {
+    var ss = store('session');
+    if (current) { write(ss, REJECTED_KEY, current); write(ss, REJECTED_AT, String(Date.now())); }
+    drop(ss, SESSION_KEY);
+    current = '';
+    var input = document.getElementById('mgmtKey');
+    if (input) input.value = '';
+    showDock('Khoá quản trị đã lưu bị từ chối. Dán khoá hiện tại vào đây.', 'error');
+  }
+  function showDock(message, tone) {
+    var dock = document.getElementById('authDock');
+    var note = document.getElementById('authNote');
+    if (!dock) return;
+    dock.hidden = false;
+    document.getElementById('masthead').classList.add('needs-auth');
+    if (note) { note.textContent = message || ''; note.setAttribute('data-tone', tone || ''); }
+  }
+  function hideDock() {
+    var dock = document.getElementById('authDock');
+    if (!dock) return;
+    dock.hidden = true;
+    document.getElementById('masthead').classList.remove('needs-auth');
+  }
+  function wire() {
+    var save = document.getElementById('mgmtSave');
+    var input = document.getElementById('mgmtKey');
+    if (!save || !input) return;
+    function use() {
+      var v = input.value.trim();
+      if (!v) { showDock('Chưa nhập khoá.', 'error'); return; }
+      current = v;
+      write(store('session'), SESSION_KEY, v);
+      drop(store('session'), REJECTED_KEY);
+      drop(store('session'), REJECTED_AT);
+      hideDock();
+      Router.reload();
+    }
+    save.onclick = use;
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') use(); });
+  }
+  return { key: key, reject: reject, showDock: showDock, hideDock: hideDock, wire: wire };
 })();
 
 /* ------------------------------------------------------------------ Api */
-// Mọi lời gọi đi qua đây, và đây là chỗ DUY NHẤT biết hình dạng envelope.
+// Mọi lời gọi đi qua đây, và đây là chỗ DUY NHẤT biết hình dạng câu trả lời.
 //
-// Envelope luôn có ok, và khi không ok thì có error.code cộng error.message.
-// Ném lỗi kèm nguyên văn thông điệp máy chủ trả về, không thay bằng câu chung
-// chung: câu của máy chủ nói được chuyện gì đã xảy ra, câu chung chung thì
-// không.
+// Có HAI hình dạng lỗi, và nhầm lẫn giữa chúng từng làm mọi sự cố hiện ra thành
+// một câu "lỗi không rõ": plugin trả envelope với error là một ĐỐI TƯỢNG, còn
+// chính máy chủ trả {"error": "câu chữ"} với error là một CHUỖI. Nhận cả hai.
 var Api = (function () {
-  // Đường TÀI NGUYÊN và đường QUẢN TRỊ khác nhau: máy chủ phục vụ trang này ở
-  // /v0/resource/plugins/<tên>, còn các tuyến của plugin nằm ở
-  // /v0/management/plugins/<tên>. Suy ra bằng cách đổi đúng một đoạn của chính
-  // đường đang mở, chứ không viết cứng cả chuỗi: viết cứng thì đổi tiền tố ở
-  // máy chủ là mọi lời gọi chết, và bản trước đã viết cứng.
   var here = location.pathname.replace(/\/(index\.html)?$/, '') || '';
-  var base = here.indexOf('/resource/') >= 0
-    ? here.replace('/resource/', '/management/')
-    : here;
+  // Đường TÀI NGUYÊN và đường QUẢN TRỊ khác nhau: máy chủ phục vụ trang này ở
+  // /v0/resource/plugins/<tên>, còn các tuyến nằm ở /v0/management/plugins/<tên>.
+  var base = here.indexOf('/resource/') >= 0 ? here.replace('/resource/', '/management/') : here;
+
   function url(path, query) {
     var u = base + path;
     if (query) {
@@ -269,27 +490,35 @@ var Api = (function () {
     }
     return u;
   }
+  function messageOf(env, status) {
+    if (env && typeof env.error === 'string') return env.error;
+    if (env && env.error && env.error.message) return env.error.message;
+    if (env && typeof env.message === 'string') return env.message;
+    return 'máy chủ trả lỗi ' + status + ' mà không nói lý do';
+  }
   function unwrap(res) {
     return res.text().then(function (raw) {
+      var env = null;
+      try { env = JSON.parse(raw); } catch (e) {}
       if (res.status === 401 || res.status === 403) {
-        // Đây là lời từ chối của CHÍNH máy chủ, không phải của plugin, nên nó
-        // không mang vỏ envelope. Nói thẳng nguyên nhân thay vì để người vận
-        // hành nhìn một câu lỗi không rõ.
-        var e = new Error(Panel.embedded()
-          ? 'máy chủ từ chối: khoá quản trị trong bảng điều khiển đã hết hạn, hãy đăng nhập lại'
-          : 'trang này phải mở từ bên trong bảng điều khiển của máy chủ, vì khoá quản trị nằm ở đó');
-        e.status = res.status;
-        throw e;
+        var why = messageOf(env, res.status);
+        // Máy chủ cấm địa chỉ sau vài lần xác thực hỏng. Nói thẳng ra, vì lúc
+        // đó dán khoá đúng cũng vô ích cho tới khi hết hạn cấm.
+        if (/banned|too many/i.test(why)) {
+          var banned = new Error('máy chủ đang tạm cấm địa chỉ này: ' + why);
+          banned.fatal = true;
+          throw banned;
+        }
+        Panel.reject();
+        var denied = new Error(why);
+        denied.auth = true;
+        throw denied;
       }
-      var env;
-      try { env = JSON.parse(raw); } catch (e) {
-        throw new Error('máy chủ trả về dữ liệu không đọc được (' + res.status + ')');
-      }
-      if (!env || env.ok !== true) {
-        var err = (env && env.error) || {};
-        var e = new Error(err.message || 'lỗi không rõ');
-        e.code = err.code || '';
-        e.status = err.http_status || res.status;
+      if (!env) throw new Error('máy chủ trả dữ liệu không đọc được (' + res.status + ')');
+      if (env.ok !== true) {
+        var e = new Error(messageOf(env, res.status));
+        e.code = (env.error && env.error.code) || '';
+        e.status = (env.error && env.error.http_status) || res.status;
         throw e;
       }
       return env.result;
@@ -297,19 +526,29 @@ var Api = (function () {
   }
   function headers(withBody) {
     var h = {};
-    var key = Panel.mgmtKey();
-    if (key) h['Authorization'] = 'Bearer ' + key;
+    var k = Panel.key();
+    if (k) h['Authorization'] = 'Bearer ' + k;
     if (withBody) h['Content-Type'] = 'application/json';
     return h;
   }
+  function guard() {
+    if (Panel.key()) return null;
+    Panel.showDock('Trang cần khoá quản trị của bảng điều khiển. Dán khoá vào đây một lần cho phiên này.');
+    var e = new Error('chưa có khoá quản trị');
+    e.auth = true;
+    return e;
+  }
   return {
     get: function (path, query) {
+      var blocked = guard();
+      if (blocked) return Promise.reject(blocked);
       return fetch(url(path, query), { headers: headers(false) }).then(unwrap);
     },
     send: function (method, path, body, query) {
+      var blocked = guard();
+      if (blocked) return Promise.reject(blocked);
       return fetch(url(path, query), {
-        method: method,
-        headers: headers(body !== undefined),
+        method: method, headers: headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body)
       }).then(unwrap);
     },
@@ -319,6 +558,9 @@ var Api = (function () {
     url: url
   };
 })();
+</script>
+<script>
+'use strict';
 
 /* ----------------------------------------------------------------- UI */
 function toast(msg, kind) {
@@ -326,21 +568,22 @@ function toast(msg, kind) {
   if (kind) box.className = kind;
   box.textContent = msg;
   document.getElementById('toast').appendChild(box);
-  setTimeout(function () { box.remove(); }, kind === 'err' ? 7000 : 3500);
+  setTimeout(function () { box.remove(); }, kind === 'err' ? 8000 : 3500);
 }
 function fail(err) {
+  // Lỗi thiếu khoá đã có ô nhập khoá nói hộ; nhắc lại bằng một hộp nổi chỉ làm
+  // người vận hành nhìn hai chỗ cho cùng một chuyện.
+  if (err && err.auth) return;
   var text = err && err.message ? err.message : String(err);
   if (err && err.code) text += ' (' + err.code + ')';
   toast(text, 'err');
 }
 function ok(msg) { toast(msg, 'ok'); }
 
-// modal mở một hộp thoại. Trả về một hàm đóng, để nơi gọi tự quyết lúc nào
-// đóng thay vì hộp thoại tự đoán.
 function modal(title, bodyHTML, onMount) {
   var back = document.createElement('div');
   back.className = 'modal-back';
-  back.innerHTML = '<div class="modal"><h2>' + esc(title) + '</h2><div class="body"></div></div>';
+  back.innerHTML = '<div class="modal"><h3>' + esc(title) + '</h3><div class="body"></div></div>';
   back.querySelector('.body').innerHTML = bodyHTML;
   function close() { back.remove(); }
   back.addEventListener('click', function (e) { if (e.target === back) close(); });
@@ -420,9 +663,13 @@ function copy(text, what) {
   }).catch(function () { toast('Trình duyệt không cho chép tự động', 'err'); });
 }
 
+function kpi(label, value, note) {
+  return '<div class="kpi"><div class="label">' + esc(label) + '</div>' +
+    '<div class="value">' + esc(String(value)) + '</div>' +
+    '<div class="note">' + esc(note || '') + '</div></div>';
+}
+
 /* -------------------------------------------------------------- Router */
-// Bộ định tuyến theo dấu thăng, không phụ thuộc máy chủ. Máy chủ chỉ phục vụ
-// một trang duy nhất, nên mọi đường dẫn con phải nằm sau dấu thăng.
 var Router = (function () {
   var routes = {};
   var current = '';
@@ -442,7 +689,7 @@ var Router = (function () {
   function render() {
     var r = parse();
     current = r.path;
-    document.querySelectorAll('nav a.item').forEach(function (a) {
+    document.querySelectorAll('nav.tabs a').forEach(function (a) {
       a.classList.toggle('on', a.getAttribute('href') === '#' + r.path.split('/').slice(0, 2).join('/'));
     });
     var fn = routes[r.path] || routes[r.path.split('/').slice(0, 2).join('/')] || routes['#404'];
@@ -452,8 +699,12 @@ var Router = (function () {
       .then(function () { return fn(view, r.query, r.path); })
       .catch(function (err) {
         fail(err);
-        view.innerHTML = '<div class="card"><h2>Không tải được trang</h2><p class="muted">' +
-          esc(err && err.message ? err.message : String(err)) + '</p></div>';
+        var why = err && err.message ? err.message : String(err);
+        var hint = err && err.auth
+          ? 'Dán khoá quản trị ở ô phía trên rồi trang sẽ tự tải lại.'
+          : 'Thử lại, hoặc xem nhật ký của máy chủ nếu lỗi lặp lại.';
+        view.innerHTML = '<div class="card"><h3>Không tải được màn hình này</h3>' +
+          '<p class="muted">' + esc(why) + '</p><p class="small muted">' + esc(hint) + '</p></div>';
       });
   }
   return {
@@ -466,12 +717,13 @@ var Router = (function () {
 })();
 
 function page(title, sub, bodyHTML) {
-  return '<header class="page"><h1>' + esc(title) + '</h1>' +
+  return '<header class="page"><h2>' + esc(title) + '</h2>' +
     (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') +
     '<span class="grow"></span><span id="pageTools"></span></header>' + bodyHTML;
 }
 </script>
 <script>
+
 'use strict';
 
 /* ------------------------------------------------------- cột nhật ký chung */
@@ -640,8 +892,10 @@ function showRequest(requestID) {
       });
   }).catch(fail);
 }
+
 </script>
 <script>
+
 'use strict';
 
 /* =========================================================== Tổng quan */
@@ -673,11 +927,11 @@ Router.on('/tong-quan', function (view) {
         kpi('Đang chạy', inflight.length, inflight.length ? 'có request chưa kết thúc' : 'không còn request nào treo') +
       '</div>' +
       (errorRows
-        ? '<div class="card"><h2>Lý do thất bại<span class="hint">đếm theo mã, không suy diễn</span></h2>' +
+        ? '<div class="card"><h3>Lý do thất bại<span class="hint">đếm theo mã, không suy diễn</span></h3>' +
           '<div class="scroll"><table><tbody>' + errorRows + '</tbody></table></div></div>'
         : '') +
       (inflight.length
-        ? '<div class="card"><h2>Đang chạy<span class="hint">' + inflight.length + ' request</span></h2>' +
+        ? '<div class="card"><h3>Đang chạy<span class="hint">' + inflight.length + ' request</span></h3>' +
           table([
             { title: 'Thời điểm', cell: function (r) { return esc(fmtAgo(r.started_at)); } },
             { title: 'Key', mono: true, key: 'key_id' },
@@ -685,17 +939,12 @@ Router.on('/tong-quan', function (view) {
             { title: 'Dạng phản hồi', cell: function (r) { return r.stream ? 'luồng' : 'một lần'; } }
           ], inflight, { empty: '' }) + '</div>'
         : '') +
-      '<div class="card"><h2>Hai mươi request gần nhất<span class="hint">bấm một dòng để xem chuỗi lượt gọi</span></h2>' +
+      '<div class="card"><h3>Hai mươi request gần nhất<span class="hint">bấm một dòng để xem chuỗi lượt gọi</span></h3>' +
       '<div id="recent">' + logTable(logs) + '</div></div>');
     wireLogRows(view);
   });
 });
 
-function kpi(label, value, note) {
-  return '<div class="kpi"><div class="label">' + esc(label) + '</div>' +
-    '<div class="value">' + esc(String(value)) + '</div>' +
-    '<div class="note">' + esc(note || '') + '</div></div>';
-}
 
 /* ============================================================= Nhật ký */
 Router.on('/nhat-ky', function (view, q) {
@@ -710,7 +959,7 @@ Router.on('/nhat-ky', function (view, q) {
     }));
 
   view.innerHTML = page('Nhật ký', 'mọi con số ở đây đọc từ một nguồn duy nhất',
-    '<div class="card"><h2>Bộ lọc</h2><div class="grid2" id="filters">' +
+    '<div class="card"><h3>Bộ lọc</h3><div class="grid2" id="filters">' +
       field('Key', 'key_id', { value: filters.key_id, placeholder: 'k_...' }) +
       field('Người dùng', 'user_id', { value: filters.user_id, placeholder: 'u_...' }) +
       field('Model', 'model', { value: filters.model }) +
@@ -723,7 +972,7 @@ Router.on('/nhat-ky', function (view, q) {
     '</div><div class="row end" style="margin-top:10px">' +
       '<button data-reset>Xoá lọc</button>' +
       '<button class="primary" data-apply>Lọc</button></div></div>' +
-    '<div class="card"><h2>Kết quả</h2><div id="rows"><div class="empty">Đang tải…</div></div></div>');
+    '<div class="card"><h3>Kết quả</h3><div id="rows"><div class="empty">Đang tải…</div></div></div>');
 
   var tools = document.getElementById('pageTools');
   tools.innerHTML = '<button data-orphans>Lượt gọi mồ côi</button> ' +
@@ -802,8 +1051,10 @@ function showLogConfig() {
       });
   }).catch(fail);
 }
+
 </script>
 <script>
+
 'use strict';
 
 var DIMENSIONS = [
@@ -981,8 +1232,10 @@ function revealBox(keyID, plaintext) {
       body.querySelector('[data-ok]').onclick = close;
     });
 }
+
 </script>
 <script>
+
 'use strict';
 
 /* ====================================================== Chi tiết một key */
@@ -1007,16 +1260,16 @@ Router.on('/key/', function (view, q, path) {
         kpi('Hết hạn', key.expires_at === -1 ? 'không' : fmtWhen(key.expires_at), '') +
         kpi('Chủ', key.user_id, '') +
       '</div>' +
-      '<div class="card"><h2>Hạn mức<span class="hint">' +
+      '<div class="card"><h3>Hạn mức<span class="hint">' +
         (plans.serving_plan ? 'gói đang phục vụ: ' + esc(plans.serving_plan) : 'không gói nào phục vụ được') +
-        '</span></h2><div id="plans">' + planChain(plans) + '</div>' +
+        '</span></h3><div id="plans">' + planChain(plans) + '</div>' +
         '<div class="row" style="margin-top:10px"><button data-addplan class="primary">Gắn gói</button></div></div>' +
-      '<div class="card"><h2>Thông tin và giới hạn</h2><div id="settings"></div></div>' +
-      '<div class="card"><h2>Credential được gán<span class="hint">' +
+      '<div class="card"><h3>Thông tin và giới hạn</h3><div id="settings"></div></div>' +
+      '<div class="card"><h3>Credential được gán<span class="hint">' +
         (bindings.length ? bindings.length + ' ràng buộc' : 'chưa gán, key đi qua mọi credential được phép') +
-        '</span></h2><div id="bindings">' + bindingTable(bindings) + '</div>' +
+        '</span></h3><div id="bindings">' + bindingTable(bindings) + '</div>' +
         '<div class="row" style="margin-top:10px"><button data-bind>Sửa ràng buộc</button></div></div>' +
-      '<div class="card"><h2>Nhật ký của key<span class="hint">năm mươi dòng gần nhất</span></h2>' +
+      '<div class="card"><h3>Nhật ký của key<span class="hint">năm mươi dòng gần nhất</span></h3>' +
         '<div id="klogs">' + logTable(logs, { dropKey: true }) + '</div>' +
         '<div class="row" style="margin-top:8px"><a href="#/nhat-ky?key_id=' + encodeURIComponent(key.id) +
         '">xem đầy đủ trong nhật ký</a></div></div>');
@@ -1273,8 +1526,10 @@ function renewDialog(key) {
       };
     });
 }
+
 </script>
 <script>
+
 'use strict';
 
 /* ========================================================= Người dùng */
@@ -1372,8 +1627,8 @@ Router.on('/nguoi-dung/', function (view, q, path) {
         kpi('Phiên đăng nhập', sessions.length, '') +
         kpi('Mã giới thiệu', user.referral_code || '', user.referred_by ? 'được giới thiệu bởi ' + user.referred_by : '') +
       '</div>' +
-      '<div class="card"><h2>Thông tin</h2><div id="uform"></div></div>' +
-      '<div class="card"><h2>Sổ cái ví<span class="hint">số dư luôn bằng tổng cột thay đổi</span></h2>' +
+      '<div class="card"><h3>Thông tin</h3><div id="uform"></div></div>' +
+      '<div class="card"><h3>Sổ cái ví<span class="hint">số dư luôn bằng tổng cột thay đổi</span></h3>' +
       table([
         { title: 'Thời điểm', cell: function (e) { return esc(fmtWhen(e.created_at)); } },
         { title: 'Lý do', cell: function (e) { return esc(ledgerReason(e.reason)); } },
@@ -1387,7 +1642,7 @@ Router.on('/nguoi-dung/', function (view, q, path) {
           } },
         { title: 'Kênh', cell: function (e) { return esc(e.channel || ''); } }
       ], ledger, { empty: 'Chưa có chuyển động nào.' }) + '</div>' +
-      '<div class="card"><h2>Key của tài khoản</h2>' +
+      '<div class="card"><h3>Key của tài khoản</h3>' +
       table([
         { title: 'Key', mono: true, cell: function (k) {
             return '<a href="#/key/' + encodeURIComponent(k.id) + '">' + esc(k.id) + '</a>';
@@ -1395,7 +1650,7 @@ Router.on('/nguoi-dung/', function (view, q, path) {
         { title: 'Tên gọi', key: 'name' },
         { title: 'Trạng thái', cell: function (k) { return keyStatusBadge(k.status); } }
       ], keys, { empty: 'Chưa có key nào.' }) + '</div>' +
-      '<div class="card"><h2>Phiên đăng nhập</h2>' +
+      '<div class="card"><h3>Phiên đăng nhập</h3>' +
       table([
         { title: 'Ngày tạo', cell: function (s) { return esc(fmtWhen(s.created_at)); } },
         { title: 'Thời hạn', cell: function (s) { return esc(fmtWhen(s.expires_at)); } },
@@ -1521,8 +1776,10 @@ function deleteUserDialog(user, counts) {
       };
     });
 }
+
 </script>
 <script>
+
 'use strict';
 
 /* ======================================================== Gói và đơn */
@@ -1533,7 +1790,7 @@ Router.on('/goi', function (view) {
   ]).then(function (r) {
     var packages = r[0].packages || [], orders = r[1].orders || [];
     view.innerHTML = page('Gói và đơn', packages.length + ' gói bán',
-      '<div class="card"><h2>Gói bán</h2><div id="pkgs">' +
+      '<div class="card"><h3>Gói bán</h3><div id="pkgs">' +
       table([
         { title: 'Tên gọi', cell: function (p) {
             return esc(p.name) + (p.description ? '<div class="small muted">' + esc(p.description) + '</div>' : '');
@@ -1558,7 +1815,7 @@ Router.on('/goi', function (view) {
               '<button class="link danger" data-del="' + esc(p.id) + '">xoá</button>';
           } }
       ], packages, { empty: 'Chưa có gói nào rao bán.' }) + '</div></div>' +
-      '<div class="card"><h2>Đơn hàng gần đây</h2>' +
+      '<div class="card"><h3>Đơn hàng gần đây</h3>' +
       table([
         { title: 'Thời điểm', cell: function (o) { return esc(fmtWhen(o.created_at)); } },
         { title: 'Người mua', mono: true, cell: function (o) {
@@ -1649,8 +1906,8 @@ Router.on('/bang-gia', function (view) {
 
     view.innerHTML = page('Bảng giá', prices.length + ' model có giá',
       (unpriced.length
-        ? '<div class="card" style="border-color:var(--warn)"><h2>Model chưa có giá' +
-          '<span class="hint">đang bị từ chối phục vụ</span></h2>' +
+        ? '<div class="card" style="border-color:var(--warn)"><h3>Model chưa có giá' +
+          '<span class="hint">đang bị từ chối phục vụ</span></h3>' +
           '<p class="small muted">Hệ này không đoán giá theo họ model. Một tên chưa ai niêm yết thì bị chặn, ' +
           'và cách mở là đặt giá hoặc khai một tên gọi khác trỏ về model đã có giá.</p>' +
           table([
@@ -1666,13 +1923,13 @@ Router.on('/bang-gia', function (view) {
               } }
           ], unpriced, { empty: '' }) + '</div>'
         : '') +
-      '<div class="card"><h2>Tra giá hiệu lực<span class="hint">đúng con số sẽ dùng khi tính tiền</span></h2>' +
+      '<div class="card"><h3>Tra giá hiệu lực<span class="hint">đúng con số sẽ dùng khi tính tiền</span></h3>' +
       '<div class="row"><input id="probe" placeholder="gõ tên model" style="flex:1;min-width:200px">' +
       '<button data-probe class="primary">Tra</button></div><div id="probeOut" style="margin-top:10px"></div></div>' +
-      '<div class="card"><h2>Giá người vận hành đặt</h2><div class="row" style="margin-bottom:8px">' +
+      '<div class="card"><h3>Giá người vận hành đặt</h3><div class="row" style="margin-bottom:8px">' +
       '<input type="search" id="pq" placeholder="lọc model" style="flex:1;min-width:180px"></div>' +
       '<div id="prices"></div></div>' +
-      '<div class="card"><h2>Tên gọi khác<span class="hint">dạy hệ thống một tên lạ thật ra là model nào</span></h2>' +
+      '<div class="card"><h3>Tên gọi khác<span class="hint">dạy hệ thống một tên lạ thật ra là model nào</span></h3>' +
       table([
         { title: 'Tên gọi khác', mono: true, key: 'alias' },
         { title: 'Model đích', mono: true, key: 'target' },
@@ -1680,7 +1937,7 @@ Router.on('/bang-gia', function (view) {
         { title: '', cell: function (a) { return '<button class="link danger" data-delalias="' + esc(a.alias) + '">xoá</button>'; } }
       ], aliases, { empty: 'Chưa khai tên gọi khác nào.' }) +
       '<div class="row" style="margin-top:8px"><button data-newalias>Thêm</button></div></div>' +
-      '<div class="card"><h2>Hệ số giá<span class="hint">ba phạm vi nhân chồng lên nhau</span></h2>' +
+      '<div class="card"><h3>Hệ số giá<span class="hint">ba phạm vi nhân chồng lên nhau</span></h3>' +
       '<p class="small muted">Hệ số nhà cung cấp và credential là giá vốn; hệ số key là hợp đồng với khách. ' +
       'Chúng nhân vào nhau chứ không cái nào thay cái nào, vì chúng trả lời hai câu hỏi độc lập.</p>' +
       table([
@@ -1693,9 +1950,9 @@ Router.on('/bang-gia', function (view) {
           } }
       ], mults, { empty: 'Chưa đặt hệ số nào, tức mọi thứ tính theo đúng đơn giá.' }) +
       '<div class="row" style="margin-top:8px"><button data-newmult>Thêm</button></div></div>' +
-      '<div class="card"><h2>Credential máy chủ<span class="hint">' + auths.length + ' credential</span></h2>' +
+      '<div class="card"><h3>Credential máy chủ<span class="hint">' + auths.length + ' credential</span></h3>' +
       '<div id="auths"></div></div>' +
-      '<div class="card"><h2>Tỷ giá</h2><div class="row">' +
+      '<div class="card"><h3>Tỷ giá</h3><div class="row">' +
       '<input id="fx" type="number" value="' + esc(fx.rate || 0) + '" style="width:160px">' +
       '<span class="muted small">đồng cho mỗi credit, chỉ dùng để hiển thị, không nhân vào đường tiền</span>' +
       '<button data-savefx class="primary">Lưu</button></div></div>');
@@ -1889,8 +2146,10 @@ function multiplierDialog() {
       };
     });
 }
+
 </script>
 <script>
+
 'use strict';
 
 /* =========================================================== Hệ thống */
@@ -1942,7 +2201,7 @@ var SETTINGS_FIELDS = [
 function tabSettings(box) {
   return Api.get('/settings').then(function (data) {
     var s = data.settings || data;
-    box.innerHTML = '<div class="card"><h2>Cài đặt chung</h2><div id="sf">' +
+    box.innerHTML = '<div class="card"><h3>Cài đặt chung</h3><div id="sf">' +
       SETTINGS_FIELDS.map(function (f) {
         var v = s[f.key];
         var input;
@@ -1978,7 +2237,7 @@ function tabReferral(box) {
     Api.get('/referral/report').catch(function () { return { rows: [] }; })
   ]).then(function (r) {
     var cfg = r[0], rows = r[1].rows || r[1].report || [];
-    box.innerHTML = '<div class="card"><h2>Cấu hình hoa hồng</h2>' +
+    box.innerHTML = '<div class="card"><h3>Cấu hình hoa hồng</h3>' +
       '<p class="small muted">Hoa hồng chỉ trả trên tiền nạp THẬT. Dòng hoa hồng được ghi trước rồi mới cộng ví, ' +
       'nên một lần nạp gửi lại hai lần cũng chỉ trả thưởng một lần.</p>' +
       '<div class="grid2">' +
@@ -1989,7 +2248,7 @@ function tabReferral(box) {
       field('Thưởng cố định', 'referral_fixed_credit', { type: 'number', value: cfg.fixed_credit }) +
       field('Nạp đủ mới thưởng', 'referral_qualify_recharge', { type: 'number', value: cfg.qualify_recharge }) +
       '</div><div class="row end" style="margin-top:10px"><button class="primary" data-save>Lưu</button></div></div>' +
-      '<div class="card"><h2>Hoa hồng đã trả</h2>' +
+      '<div class="card"><h3>Hoa hồng đã trả</h3>' +
       table([
         { title: 'Người nhận', mono: true, cell: function (x) {
             return '<a href="#/nguoi-dung/' + encodeURIComponent(x.user_id) + '">' + esc(x.user_id) + '</a>';
@@ -2011,8 +2270,8 @@ function tabReferral(box) {
 
 function tabAudit(box) {
   return Api.get('/audit', { limit: 200 }).then(function (data) {
-    box.innerHTML = '<div class="card"><h2>Nhật ký kiểm toán<span class="hint">' +
-      'ghi mọi thao tác thay đổi trạng thái</span></h2>' +
+    box.innerHTML = '<div class="card"><h3>Nhật ký kiểm toán<span class="hint">' +
+      'ghi mọi thao tác thay đổi trạng thái</span></h3>' +
       table([
         { title: 'Thời điểm', cell: function (a) { return esc(fmtWhen(a.created_at)); } },
         { title: 'Hành động', mono: true, key: 'action' },
@@ -2027,7 +2286,7 @@ function tabAudit(box) {
 
 function tabPortal(box) {
   return Api.get('/portal/status').catch(function () { return {}; }).then(function (st) {
-    box.innerHTML = '<div class="card"><h2>Trang người dùng</h2>' +
+    box.innerHTML = '<div class="card"><h3>Trang người dùng</h3>' +
       '<table><tbody>' +
       '<tr><td>đang nghe</td><td class="mono">' + esc(st.listen || 'tắt') + '</td></tr>' +
       '<tr><td>đường dẫn</td><td class="mono">' + esc(st.path || '') + '</td></tr>' +
@@ -2048,7 +2307,7 @@ function tabPortal(box) {
 }
 
 function tabBackup(box) {
-  box.innerHTML = '<div class="card"><h2>Sao lưu</h2>' +
+  box.innerHTML = '<div class="card"><h3>Sao lưu</h3>' +
     '<p class="small muted">Bản sao được tạo bằng câu lệnh chụp của chính SQLite, nên nó nhất quán ' +
     'ngay cả khi hệ đang ghi. Khôi phục KHÔNG ghi đè tệp đang dùng: nó đặt tệp mới cạnh tệp cũ ' +
     'và báo phải khởi động lại, vì ghi đè một tệp đang được tiến trình ánh xạ là hỏng dữ liệu.</p>' +
@@ -2081,7 +2340,20 @@ Router.on('#404', function (view) {
   view.innerHTML = page('Không có trang này', '', '<div class="card"><p>Đường dẫn không tồn tại. ' +
     '<a href="#/tong-quan">về tổng quan</a></p></div>');
 });
-Panel.syncTheme();
+
+
+</script>
+<script>
+'use strict';
+
+Router.on('#404', function (view) {
+  view.innerHTML = page('Không có màn hình này', '',
+    '<div class="card"><p>Đường dẫn không tồn tại. <a href="#/tong-quan">về tổng quan</a></p></div>');
+});
+
+Theme.apply();
+Theme.observe();
+Panel.wire();
 Router.start();
 </script>
 </body>
