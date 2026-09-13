@@ -34,6 +34,20 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	f.SelectedAuthID = authID
 	f.Provider = provider
 	f.mu.Unlock()
+
+	// Ghi xuống hàng request NGAY, không đợi tới lúc chốt.
+	//
+	// Bản ghi mức dùng của máy chủ tới qua một hàng đợi riêng và thường tới
+	// TRƯỚC lúc chốt. Phép ghép mạnh nhất là so credential, nhưng nếu cột đó chỉ
+	// được điền lúc chốt thì lúc ghép nó còn rỗng và phép ghép phải rơi xuống
+	// đường yếu hơn. Đo trên máy thật: 147 trên 152 lượt gọi của một key không
+	// ghép được về request nào, nên màn hình chuỗi lượt gọi của những request đó
+	// trống trơn.
+	if _, err := e.DB.SQL().Exec(
+		`UPDATE requests SET selected_auth_id = ? WHERE request_id = ? AND selected_auth_id = ''`,
+		authID, in.RequestID); err != nil {
+		logf("ghi credential đã chọn cho %s: %v", in.RequestID, err)
+	}
 	return noChange, nil
 }
 

@@ -103,9 +103,27 @@ info "tỷ lệ chốt tại khung cuối hoặc thân (phần trăm)" \
 	 END FROM requests WHERE finalized_at IS NOT NULL AND kind = 'chat' AND started_at >= $SINCE;"
 info "chốt tại lượt kết thúc của máy chủ" \
 	"SELECT COUNT(*) FROM requests WHERE finalized_by = 'complete' AND started_at >= $SINCE;"
+# Chỉ đếm những lượt ĐÃ nhận được khung đầu tiên mà vẫn phải chờ lượt kết thúc
+# của máy chủ. Một lượt hỏng trước khi có khung nào thì không có khung cuối để
+# nhận ra, nên gọi nó là "chưa nhận ra định dạng" là nói sai: nó làm mọi lần nhà
+# cung cấp từ chối trông như một lỗ hổng của lớp token.
+info "luồng có khung nhưng vẫn chốt muộn" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE finalized_by = 'complete' AND stream = 1 AND first_chunk_at > 0
+	    AND started_at >= $SINCE;"
 info "định dạng chưa nhận ra khung cuối" \
 	"SELECT COALESCE(GROUP_CONCAT(DISTINCT source_format), 'không có') FROM requests
-	  WHERE finalized_by = 'complete' AND stream = 1 AND started_at >= $SINCE;"
+	  WHERE finalized_by = 'complete' AND stream = 1 AND first_chunk_at > 0
+	    AND started_at >= $SINCE;"
+# Tỷ lệ chốt sớm tính trên những lượt CÓ THỂ chốt sớm, tức đã nhận được gì đó.
+# Tính trên tất cả sẽ trộn lẫn chất lượng nhận diện khung với tỷ lệ hỏng của nhà
+# cung cấp, và hai chuyện đó không liên quan gì nhau.
+info "chốt sớm trên số lượt có nhận được chữ (phần trăm)" \
+	"SELECT CASE WHEN COUNT(*) = 0 THEN 0 ELSE
+	   ROUND(100.0 * SUM(CASE WHEN finalized_by IN ('final_frame','body') THEN 1 ELSE 0 END) / COUNT(*), 1)
+	 END FROM requests
+	  WHERE finalized_at IS NOT NULL AND kind = 'chat' AND first_chunk_at > 0
+	    AND started_at >= $SINCE;"
 info "request đang chạy" \
 	"SELECT COUNT(*) FROM requests WHERE finalized_at IS NULL;"
 info "lượt gọi mồ côi" \

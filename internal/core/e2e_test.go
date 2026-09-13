@@ -491,3 +491,73 @@ func TestKhoaMaHoaPhaiDungDangSauKhiKhoiDong(t *testing.T) {
 		t.Fatal("khoá ép kiểu thẳng lại được nhận; phép canh độ dài đã mất")
 	}
 }
+
+// TestLuotGoiGhepDuocVeRequestDuTenModelLech canh hai lỗi ghép đã đo trên máy
+// thật: 147 trên 152 lượt gọi của một key không ghép được về request nào, nên
+// màn hình chuỗi lượt gọi của những request đó trống trơn.
+//
+// Hai nguyên nhân, và phép kiểm này canh cả hai:
+//
+//   - credential đã chọn chỉ được ghi xuống lúc CHỐT, mà bản ghi mức dùng
+//     thường tới trước lúc đó, nên phép ghép mạnh nhất luôn thấy cột rỗng;
+//   - tên model lệch vì khách gọi một tên còn máy chủ giải ra tên khác, và
+//     đường dự phòng từ chối ghép khi tên không khớp.
+func TestLuotGoiGhepDuocVeRequestDuTenModelLech(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r20", true, `{"messages":[]}`)
+	h.picked("r20", "claude:apikey:abc")
+
+	// Credential phải có mặt trong hàng request NGAY, trước khi chốt.
+	var stored string
+	if err := h.db.SQL().QueryRow(
+		`SELECT selected_auth_id FROM requests WHERE request_id = ?`, "r20").Scan(&stored); err != nil {
+		t.Fatalf("đọc credential đã chọn: %v", err)
+	}
+	if stored != "claude:apikey:abc" {
+		t.Fatalf("credential trong hàng request = %q, muốn ghi ngay lúc chọn", stored)
+	}
+
+	// Bản ghi mức dùng mang TÊN MODEL KHÁC và một credential khác: đường ghép
+	// mạnh không dùng được, đường theo tên cũng không, nhưng chỉ có một request
+	// trong cửa sổ nên vẫn phải ghép được.
+	h.usageModel("claude:apikey:xyz", "mot-ten-model-hoan-toan-khac", 100, 20)
+
+	var method string
+	var requestID *string
+	if err := h.db.SQL().QueryRow(
+		`SELECT request_id, match_method FROM attempts WHERE auth_id = ?`,
+		"claude:apikey:xyz").Scan(&requestID, &method); err != nil {
+		t.Fatalf("đọc lượt gọi: %v", err)
+	}
+	if requestID == nil {
+		t.Fatal("lượt gọi thành mồ côi dù chỉ có một request trong cửa sổ")
+	}
+	if *requestID != "r20" {
+		t.Fatalf("ghép về %q, muốn r20", *requestID)
+	}
+	if method != "time_only" {
+		t.Fatalf("cách ghép = %q, muốn time_only để soi được", method)
+	}
+}
+
+// TestGhepBangCredentialThangDuongYeuHon canh thứ tự ưu tiên.
+func TestGhepBangCredentialThangDuongYeuHon(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r21", true, `{"messages":[]}`)
+	h.picked("r21", "claude:apikey:dung")
+	h.usage("claude:apikey:dung", false, 100, 20, "")
+
+	var method string
+	if err := h.db.SQL().QueryRow(
+		`SELECT match_method FROM attempts WHERE auth_id = ?`, "claude:apikey:dung").
+		Scan(&method); err != nil {
+		t.Fatalf("đọc lượt gọi: %v", err)
+	}
+	if method != "auth_id" {
+		t.Fatalf("cách ghép = %q, muốn auth_id", method)
+	}
+}

@@ -87,7 +87,10 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	}
 	defer rows.Close()
 
-	var fallback string
+	var (
+		byModel    string
+		candidates []string
+	)
 	for rows.Next() {
 		var id, authID, model string
 		if err := rows.Scan(&id, &authID, &model); err != nil {
@@ -96,12 +99,24 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		if in.AuthID != "" && authID == in.AuthID {
 			return id, "auth_id"
 		}
-		if fallback == "" && (in.Model == "" || tokens.SameModel(model, in.Model)) {
-			fallback = id
+		candidates = append(candidates, id)
+		if byModel == "" && (in.Model == "" || tokens.SameModel(model, in.Model)) {
+			byModel = id
 		}
 	}
-	if fallback != "" {
-		return fallback, "time_model"
+	if byModel != "" {
+		return byModel, "time_model"
+	}
+	// Tên model KHÔNG khớp, nhưng chỉ có đúng một request của key này trong cửa
+	// sổ thời gian. Nhận, và ghi rõ đã ghép bằng đường yếu hơn.
+	//
+	// Tên lệch là chuyện thường chứ không phải dấu hiệu ghép sai: khách gọi
+	// "claude-fable-5" còn máy chủ giải ra "claude-fable-5-1", và phép cắt hậu
+	// tố không quy hai tên đó về một vì chúng là hai phiên bản khác nhau thật.
+	// Từ chối ghép ở đây thì bằng chứng biến mất khỏi màn hình, mà tiền thì
+	// không sai đi đâu cả: đường này chỉ ghi bằng chứng.
+	if len(candidates) == 1 {
+		return candidates[0], "time_only"
 	}
 	return "", ""
 }
