@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
@@ -20,10 +21,17 @@ type management struct{ app *api.App }
 func (m management) Registration() ([]byte, error) { return api.Registration() }
 
 // managementCall là thân máy chủ gửi khi có người gọi một tuyến quản trị.
+//
+// Query đi RIÊNG, không nằm trong Path. Bỏ sót trường đó thì mọi tuyến mang mã
+// định danh trên chuỗi truy vấn đều mất tham số và trả về "thiếu id": lộ key,
+// sổ cái của một người dùng, chuỗi lượt gọi của một request. Bản trước đọc
+// tham số thẳng từ trường này, nên phép so khớp đường dẫn tuyệt đối của nó vẫn
+// chạy được trên máy thật.
 type managementCall struct {
-	Method string `json:"Method"`
-	Path   string `json:"Path"`
-	Body   []byte `json:"Body"`
+	Method string              `json:"Method"`
+	Path   string              `json:"Path"`
+	Query  map[string][]string `json:"Query"`
+	Body   []byte              `json:"Body"`
 }
 
 // Handle điều phối một lời gọi.
@@ -32,7 +40,13 @@ func (m management) Handle(payload []byte) ([]byte, error) {
 	if err := json.Unmarshal(payload, &call); err != nil {
 		return api.Err("bad_request", "không đọc được yêu cầu"), nil
 	}
-	raw, err := m.app.Dispatch(call.Method, call.Path, call.Body)
+	// Ghép chuỗi truy vấn trở lại vào đường dẫn: bảng tuyến nhận một đường dẫn
+	// duy nhất và tự tách, nên nó chỉ cần biết một hình dạng.
+	path := call.Path
+	if len(call.Query) > 0 {
+		path += "?" + url.Values(call.Query).Encode()
+	}
+	raw, err := m.app.Dispatch(call.Method, path, call.Body)
 	if err != nil {
 		return nil, fmt.Errorf("điều phối %s %s: %w", call.Method, call.Path, err)
 	}
