@@ -3919,7 +3919,7 @@ function logDetailTokenNotes(log){
   // plugin tự ước lượng là hai thứ khác nhau, và người vận hành phải phân biệt
   // được số đo với số suy ra.
   if (log.token_source === 'estimated'){
-    html += '<div class="muted" style="font-size:10.5px" title="Nhà cung cấp không khai, hoặc khai không tương xứng với lượng chữ đã đi qua; plugin ước lượng từ độ dài thật (~4 ký tự một token). Là số suy ra, không phải số đo.">plugin ước lượng — nhà cung cấp không khai hoặc khai không khớp</div>';
+    html += '<div class="muted" style="font-size:10.5px" title="Nhà cung cấp không khai, hoặc khai không khớp lượng chữ đã đi qua; plugin ước lượng từ độ dài thật (~4 ký tự một token). Là số suy ra, không phải số đo.">plugin ước lượng — nhà cung cấp không khai hoặc khai không khớp</div>';
   } else if (log.token_source === 'none'){
     html += '<div class="muted" style="font-size:10.5px">không có số liệu token nào để tính</div>';
   }
