@@ -38,11 +38,19 @@ check "request treo quá 15 phút" \
 	  WHERE finalized_at IS NULL
 	    AND started_at < (CAST(strftime('%s','now') AS INTEGER) * 1000 - 900000);"
 
-check "request chat đã chốt mà thiếu dòng tiền" \
+# Loại các lần bị chặn ngay ở cổng. Chúng chưa hề gọi nhà cung cấp và chưa hề
+# giữ chỗ, nên không có gì để chốt; đòi một dòng tiền ở đó là đòi sai.
+check "request chat đã chạy mà thiếu dòng tiền" \
 	"SELECT COUNT(*) FROM requests r
-	  WHERE r.kind = 'chat' AND r.finalized_at IS NOT NULL AND r.started_at >= $SINCE
+	  WHERE r.kind = 'chat' AND r.finalized_at IS NOT NULL
+	    AND r.finalized_by <> 'policy' AND r.started_at >= $SINCE
 	    AND NOT EXISTS (SELECT 1 FROM settlements s
 	                     WHERE s.request_id = r.request_id AND s.attempt_key = 'served');"
+
+check "request bị chặn ở cổng mà vẫn thu tiền" \
+	"SELECT COUNT(*) FROM requests r
+	  WHERE r.finalized_by = 'policy' AND r.started_at >= $SINCE
+	    AND EXISTS (SELECT 1 FROM settlements s WHERE s.request_id = r.request_id);"
 
 check "mốc chốt log lệch mốc chốt tiền" \
 	"SELECT COUNT(*) FROM requests r

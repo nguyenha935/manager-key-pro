@@ -2,6 +2,7 @@ package request
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -27,23 +28,35 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	if authID == "" {
 		return noChange, nil
 	}
+	provider := e.providerOf(authID)
+
 	f.mu.Lock()
 	f.SelectedAuthID = authID
-	f.Provider = providerOf(authID)
+	f.Provider = provider
 	f.mu.Unlock()
 	return noChange, nil
 }
 
-// providerOf lấy phần nhà cung cấp từ mã credential dạng
-// "<nhà cung cấp>:<loại>:<mã>".
+// providerOf tìm tên nhà cung cấp của một credential.
 //
-// Cắt ở dấu hai chấm ĐẦU TIÊN, vì phần mã ở cuối tự nó có thể chứa thêm dấu
-// hai chấm.
-func providerOf(authID string) string {
-	for i := 0; i < len(authID); i++ {
-		if authID[i] == ':' {
-			return authID[:i]
-		}
+// Hỏi danh mục trước, vì mã credential có HAI dạng: dạng
+// "<nhà cung cấp>:<loại>:<mã>" và dạng tên tệp xác thực như
+// "kiro-builder-id-d-9067642ac7-0428a408.json". Dạng thứ hai không có dấu hai
+// chấm nào, nên phép cắt chuỗi trả về nguyên tên tệp, và cột nhà cung cấp trên
+// log hiện một chuỗi bốn mươi ký tự thay vì chữ "kiro". Đo ngay ở request thật
+// đầu tiên chạy trọn vẹn.
+//
+// Không tra được thì mới cắt chuỗi, và cắt ở dấu hai chấm ĐẦU TIÊN vì phần mã ở
+// cuối tự nó có thể chứa thêm dấu hai chấm.
+func (e *Engine) providerOf(authID string) string {
+	var provider string
+	if err := e.DB.SQL().QueryRow(
+		`SELECT provider FROM upstream_accounts WHERE id = ?`, authID).Scan(&provider); err == nil &&
+		provider != "" {
+		return provider
+	}
+	if i := strings.IndexByte(authID, ':'); i > 0 {
+		return authID[:i]
 	}
 	return authID
 }
