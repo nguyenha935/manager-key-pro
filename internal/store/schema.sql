@@ -1,272 +1,586 @@
--- Manager Key Pro — schema v0.1
--- Design: manager-key-pro-design.md (v4.0). Findings that shaped this file:
---   * usage_records.upstream_account holds UsageRecord.AuthID, which CPA formats as
---     "provider:kind:id" (e.g. "claude:apikey:fd74e9378020"), so no separate type column.
---   * One client request can produce several usage records (CPA retries other credentials),
---     hence client_request_id + attempt_no + billed.
---   * Wallet belongs to a user; quota belongs to a key, exactly one at a time.
+-- Lược đồ Manager Key Pro v1.
+--
+-- Một tệp duy nhất, không có bậc nâng cấp nào. Bản trước tích 44 tệp nâng cấp
+-- vì bảng request_logs gánh ba vai cùng lúc: hàng trạng thái, bản chụp nội
+-- dung, và sổ cộng dồn tiền/token. Mỗi lần một vai đổi là cả ba phải đổi theo.
+-- Ở đây bốn vai của một request nằm ở bốn bảng riêng, và chỉ bảng chốt tiền
+-- được cộng để ra con số tiền.
+--
+-- Ba quy ước xuyên suốt:
+--
+--   1. KHÔNG ràng buộc CHECK trên các trường chữ có thể đổi giá trị (trạng
+--      thái, lý do, mã lỗi). SQLite không sửa được CHECK bằng ALTER, nên mỗi
+--      lần thêm một giá trị là phải dựng lại cả bảng — bản trước phải chạy
+--      việc đó ở MỌI lần khởi động. Các giá trị hợp lệ được canh ở tầng kho
+--      dữ liệu. CHECK chỉ dùng cho bất biến số học, thứ không bao giờ đổi.
+--
+--   2. Thời gian là mili giây kể từ mốc Unix, kiểu INTEGER. Không có cột nào
+--      lưu chuỗi thời gian.
+--
+--   3. Tiền là micro-credit, kiểu INTEGER. 1 credit = 1.000.000 micro. Không
+--      có số thực nào trên đường tiền; số thực chỉ xuất hiện ở bảng giá, nơi
+--      nó là đơn giá chứ không phải số tiền đã thu.
 
-PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
 
--- Users own the wallet. Sign in with Telegram or username+password; no email anywhere.
+-- ---------------------------------------------------------------- tài khoản
+
 CREATE TABLE IF NOT EXISTS users (
-    id                 TEXT PRIMARY KEY,
-    username           TEXT NOT NULL UNIQUE,
-    password_hash      TEXT,                                  -- argon2id; NULL = Telegram only
-    telegram_id        TEXT UNIQUE,                           -- NULL = password only
-    role               TEXT NOT NULL DEFAULT 'user',          -- user | admin
-    status             TEXT NOT NULL DEFAULT 'active',        -- active | pending | disabled | banned
-    balance            INTEGER NOT NULL DEFAULT 0,            -- micro-credit; 1 USD = 1 credit
-    wallet_mode        TEXT NOT NULL DEFAULT 'prepaid',       -- prepaid | postpaid
-    credit_limit       INTEGER NOT NULL DEFAULT 0,            -- postpaid floor, micro-credit
-    referral_code      TEXT NOT NULL UNIQUE,
-    referred_by        TEXT REFERENCES users(id),
-    failed_logins      INTEGER NOT NULL DEFAULT 0,
-    locked_until       INTEGER,
-    created_at         INTEGER NOT NULL,
-    last_login_at      INTEGER,
-    CHECK (role IN ('user','admin')),
-    CHECK (status IN ('active','pending','disabled','banned')),
-    CHECK (wallet_mode IN ('prepaid','postpaid')),
-    CHECK (id <> referred_by)                                 -- nobody refers themselves
+    id              TEXT PRIMARY KEY,
+    username        TEXT NOT NULL UNIQUE,
+    -- Rỗng khi tài khoản chỉ đăng nhập bằng Telegram.
+    password_hash   TEXT NOT NULL DEFAULT '',
+    telegram_id     INTEGER UNIQUE,
+    role            TEXT NOT NULL DEFAULT 'user',
+    status          TEXT NOT NULL DEFAULT 'active',
+    -- Số dư ví, micro-credit. Âm được khi wallet_mode = 'postpaid', và chỉ âm
+    -- tới -credit_limit; phép canh nằm trong chính câu cập nhật số dư.
+    balance         INTEGER NOT NULL DEFAULT 0,
+    wallet_mode     TEXT NOT NULL DEFAULT 'prepaid',
+    credit_limit    INTEGER NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),
+    referral_code   TEXT NOT NULL UNIQUE,
+    -- Người giới thiệu. Xoá người giới thiệu thì tuyến dưới vẫn còn, chỉ mất
+    -- liên kết. CHECK chặn tự giới thiệu chính mình.
+    referred_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+    failed_logins   INTEGER NOT NULL DEFAULT 0,
+    locked_until    INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    last_login_at   INTEGER NOT NULL DEFAULT 0,
+    CHECK (referred_by IS NULL OR referred_by <> id)
 );
-CREATE INDEX IF NOT EXISTS idx_users_upline ON users(referred_by);
+CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
 
 CREATE TABLE IF NOT EXISTS sessions (
-    token_hash  TEXT PRIMARY KEY,                             -- sha256 of the cookie value
+    -- Chỉ lưu băm của cookie. Rò rỉ bảng này không cho ai đăng nhập được.
+    token_hash  TEXT PRIMARY KEY,
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    ip          TEXT,
-    user_agent  TEXT,
+    ip          TEXT NOT NULL DEFAULT '',
+    user_agent  TEXT NOT NULL DEFAULT '',
     created_at  INTEGER NOT NULL,
     expires_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
--- Admin-authored catalogue. Buying one applies its quota onto a fresh or existing key.
-CREATE TABLE IF NOT EXISTS packages (
-    id             TEXT PRIMARY KEY,
-    name           TEXT NOT NULL,
-    description    TEXT,
-    quota_kind     TEXT NOT NULL,                             -- credit | token | request | unlimited
-    quota_scope    TEXT NOT NULL,                             -- lifetime | hour | day | week | month
-    quota_amount   INTEGER NOT NULL,
-    duration_days  INTEGER NOT NULL DEFAULT -1,               -- -1 = no time limit
-    price_credit   INTEGER NOT NULL,                          -- micro-credit
-    allowed_models TEXT NOT NULL DEFAULT '[]',
-    rpm            INTEGER NOT NULL DEFAULT 60,
-    visible        INTEGER NOT NULL DEFAULT 1,                -- 0 = hidden from portal, still assignable
-    created_at     INTEGER NOT NULL,
-    CHECK (quota_kind IN ('credit','token','request','unlimited')),
-    CHECK (quota_scope IN ('lifetime','hour','day','week','month')),
-    CHECK (quota_amount >= 0),
-    CHECK (price_credit >= 0)
-);
-
--- Keys carry exactly one quota state. Stored twice: hash to authenticate, cipher to re-reveal.
-CREATE TABLE IF NOT EXISTS keys (
-    id                 TEXT PRIMARY KEY,
-    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    key_hash           TEXT NOT NULL UNIQUE,                  -- sha256(plaintext)
-    key_cipher         BLOB NOT NULL,                         -- AES-256-GCM ciphertext
-    key_nonce          BLOB NOT NULL,
-    prefix             TEXT NOT NULL,                         -- first chars, for display only
-    name               TEXT NOT NULL,
-    status             TEXT NOT NULL DEFAULT 'active',        -- active|disabled|banned|expired|exhausted
-    quota_kind         TEXT NOT NULL DEFAULT 'credit',
-    quota_scope        TEXT NOT NULL DEFAULT 'lifetime',
-    quota_amount       INTEGER NOT NULL DEFAULT 0,
-    quota_used         INTEGER NOT NULL DEFAULT 0,
-    period_start       INTEGER,
-    period_end         INTEGER,
-    expires_at         INTEGER NOT NULL DEFAULT -1,           -- -1 = never
-    overflow_to_wallet INTEGER NOT NULL DEFAULT 0,            -- user-controlled switch
-    package_id         TEXT REFERENCES packages(id),
-    allowed_models     TEXT NOT NULL DEFAULT '[]',
-    allowed_providers  TEXT NOT NULL DEFAULT '[]',
-    ip_allowlist       TEXT NOT NULL DEFAULT '[]',
-    rpm                INTEGER NOT NULL DEFAULT 60,
-    log_mode           TEXT,                                  -- NULL = follow global setting
-    pricing_overrides  TEXT,
-    created_at         INTEGER NOT NULL,
-    updated_at         INTEGER NOT NULL,
-    last_used_at       INTEGER,
-    CHECK (status IN ('active','disabled','banned','expired','exhausted')),
-    CHECK (quota_kind IN ('credit','token','request','unlimited')),
-    CHECK (quota_scope IN ('lifetime','hour','day','week','month')),
-    CHECK (quota_amount >= 0),
-    CHECK (quota_used >= 0),
-    CHECK (log_mode IS NULL OR log_mode IN ('full','standard','error_only'))
-);
-CREATE INDEX IF NOT EXISTS idx_keys_user ON keys(user_id, status);
-CREATE INDEX IF NOT EXISTS idx_keys_hash ON keys(key_hash);
-
--- Every quota change leaves a trace: assign, switch kind, renew, period reset, expiry.
-CREATE TABLE IF NOT EXISTS key_quota_history (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    key_id      TEXT NOT NULL REFERENCES keys(id) ON DELETE CASCADE,
-    action      TEXT NOT NULL,                                -- assign|switch|renew|reset|expire
-    before_json TEXT,
-    after_json  TEXT,
-    actor       TEXT NOT NULL,                                -- admin:<id> | user:<id> | system
-    created_at  INTEGER NOT NULL,
-    CHECK (action IN ('assign','switch','renew','reset','expire'))
-);
-CREATE INDEX IF NOT EXISTS idx_quota_history_key ON key_quota_history(key_id, created_at);
-
-CREATE TABLE IF NOT EXISTS orders (
-    id           TEXT PRIMARY KEY,
-    user_id      TEXT NOT NULL REFERENCES users(id),
-    package_id   TEXT NOT NULL REFERENCES packages(id),
-    key_id       TEXT REFERENCES keys(id),                    -- key created, or key renewed
-    kind         TEXT NOT NULL,                               -- new_key | renew
-    price_credit INTEGER NOT NULL,
-    status       TEXT NOT NULL,                               -- paid | failed | refunded
-    created_at   INTEGER NOT NULL,
-    CHECK (kind IN ('new_key','renew')),
-    CHECK (status IN ('paid','failed','refunded'))
-);
-CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at);
-
--- Wallet ledger: every movement, independently auditable.
+-- SỔ CÁI VÍ, chỉ thêm dòng, không bao giờ sửa hay xoá.
+--
+-- Số dư của người dùng phải luôn bằng tổng cột delta của họ. Bất biến đó được
+-- một phép kiểm tự động canh sau mỗi kịch bản thử. Vì vậy mọi chuyển động ví
+-- đi qua đúng một hàm, và hàm đó ghi hai nơi trong cùng một giao dịch.
 CREATE TABLE IF NOT EXISTS credit_ledger (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id       TEXT NOT NULL REFERENCES users(id),
-    key_id        TEXT,                                       -- key that caused it, when relevant
-    delta         INTEGER NOT NULL,                           -- micro-credit, signed
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- Không phải khoá ngoại: dòng sổ phải sống tiếp sau khi key bị xoá.
+    key_id        TEXT NOT NULL DEFAULT '',
+    delta         INTEGER NOT NULL,
     reason        TEXT NOT NULL,
-    ref_id        TEXT,                                       -- usage id | order id | tx id
-    channel       TEXT,                                       -- dashboard|telegram|portal|system
+    ref_id        TEXT NOT NULL DEFAULT '',
+    channel       TEXT NOT NULL DEFAULT '',
     balance_after INTEGER NOT NULL,
-    created_at    INTEGER NOT NULL,
-    CHECK (reason IN ('recharge','usage','purchase','renew','refund','overflow','referral_bonus','adjust','hold'))
+    created_at    INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_ledger_user ON credit_ledger(user_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_tx ON credit_ledger(ref_id)
-    WHERE channel = 'telegram' AND ref_id IS NOT NULL;        -- webhook idempotency
+CREATE INDEX IF NOT EXISTS idx_ledger_user_time ON credit_ledger(user_id, created_at DESC);
+-- Nạp tiền qua Telegram gửi lại cùng một mã giao dịch là chuyện thường; chỉ số
+-- này biến việc đó thành vô hại.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_telegram_txn
+    ON credit_ledger(ref_id) WHERE channel = 'telegram';
 
 CREATE TABLE IF NOT EXISTS referral_earnings (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id      TEXT NOT NULL REFERENCES users(id),          -- receives the reward
-    from_user_id TEXT NOT NULL REFERENCES users(id),          -- downline that generated it
-    tier         INTEGER NOT NULL,                            -- 1 = direct
-    mode         TEXT NOT NULL,                               -- percent | fixed
-    base_amount  INTEGER,                                     -- recharge amount when percent
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    from_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tier         INTEGER NOT NULL CHECK (tier >= 1),
+    mode         TEXT NOT NULL,
+    base_amount  INTEGER NOT NULL,
     reward       INTEGER NOT NULL,
-    ref_id       TEXT,
-    created_at   INTEGER NOT NULL,
-    CHECK (mode IN ('percent','fixed')),
-    CHECK (tier >= 1)
+    ref_id       TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_ref_earn_user ON referral_earnings(user_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_ref_earn_fixed_once
+-- Thưởng cố định trả đúng một lần cho mỗi cặp người giới thiệu và tuyến dưới.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_fixed_once
     ON referral_earnings(user_id, from_user_id) WHERE mode = 'fixed';
+CREATE INDEX IF NOT EXISTS idx_referral_user ON referral_earnings(user_id);
 
--- Open holds. Persisted so a crash between hold and settle can be reconciled at boot.
-CREATE TABLE IF NOT EXISTS reservations (
-    reservation_id TEXT PRIMARY KEY,                          -- host RequestID
+-- -------------------------------------------------------------------- gói
+
+-- Gói rao bán. Hạn mức KHÔNG nằm ở đây mà nằm trọn ở package_windows: một gói
+-- có thể vừa giới hạn token theo giờ vừa giới hạn lượt gọi theo ngày, nên nó
+-- là quan hệ một-nhiều chứ không phải vài cột.
+CREATE TABLE IF NOT EXISTS packages (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    price_credit   INTEGER NOT NULL DEFAULT 0 CHECK (price_credit >= 0),
+    duration_days  INTEGER NOT NULL DEFAULT 0,
+    allowed_models TEXT NOT NULL DEFAULT '[]',
+    rpm            INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
+    visible        INTEGER NOT NULL DEFAULT 1,
+    created_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS package_windows (
+    id           TEXT PRIMARY KEY,
+    package_id   TEXT NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+    -- Số giờ của cửa sổ đo. 0 nghĩa là không có chu kỳ: hạn mức tính trọn đời
+    -- gói. Đây là con số giờ bất kỳ, không phải một danh sách chọn sẵn.
+    window_hours INTEGER NOT NULL CHECK (window_hours >= 0),
+    -- credit | token | request: đơn vị đo của chính dòng này.
+    dimension    TEXT NOT NULL,
+    -- NULL là không giới hạn; 0 là chặn hẳn. Hai chuyện khác nhau, nên không
+    -- dùng một con số nào làm dấu hiệu thay.
+    total_amount INTEGER,
+    priority     INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
+    ON package_windows(package_id, window_hours, dimension);
+
+-- ------------------------------------------------------------------- key
+
+CREATE TABLE IF NOT EXISTS keys (
+    id                 TEXT PRIMARY KEY,
+    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- Băm để tra khi request tới; bản mã để lộ lại cho chủ key khi cần.
+    key_hash           TEXT NOT NULL UNIQUE,
+    key_cipher         BLOB NOT NULL,
+    key_nonce          BLOB NOT NULL,
+    prefix             TEXT NOT NULL DEFAULT '',
+    last4              TEXT NOT NULL DEFAULT '',
+    name               TEXT NOT NULL DEFAULT '',
+    status             TEXT NOT NULL DEFAULT 'active',
+    -- -1 là không hết hạn.
+    expires_at         INTEGER NOT NULL DEFAULT -1,
+    -- Khi mọi gói đã cạn: tính tiếp vào ví, hay dừng lại.
+    overflow_to_wallet INTEGER NOT NULL DEFAULT 0,
+    allowed_models     TEXT NOT NULL DEFAULT '[]',
+    allowed_providers  TEXT NOT NULL DEFAULT '[]',
+    ip_allowlist       TEXT NOT NULL DEFAULT '[]',
+    rpm                INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
+    -- Rỗng nghĩa là theo cài đặt chung.
+    log_mode           TEXT NOT NULL DEFAULT '',
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL,
+    last_used_at       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_keys_user ON keys(user_id, status);
+
+-- Hạn mức THẬT đang gắn vào một key. Đây là nguồn sự thật của cổng chặn.
+--
+-- Các dòng cùng group_id hợp thành một gói: request chỉ đi qua khi MỌI dòng
+-- trong nhóm còn chỗ, và mỗi dòng bị trừ theo đơn vị riêng của nó. Giữa các
+-- nhóm là dự phòng có thứ tự: nhóm cạn thì rơi xuống nhóm kế theo
+-- group_priority, và key chỉ bị chặn khi mọi nhóm đều cạn.
+CREATE TABLE IF NOT EXISTS key_packages (
+    id             TEXT PRIMARY KEY,
     key_id         TEXT NOT NULL REFERENCES keys(id) ON DELETE CASCADE,
-    user_id        TEXT NOT NULL REFERENCES users(id),
-    model          TEXT NOT NULL,
-    hold           INTEGER NOT NULL,                          -- micro-credit held
-    source         TEXT NOT NULL,                             -- key_quota | wallet
-    status         TEXT NOT NULL DEFAULT 'open',              -- open | settled | released
+    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    package_id     TEXT REFERENCES packages(id) ON DELETE SET NULL,
+    group_id       TEXT NOT NULL,
+    group_priority INTEGER NOT NULL DEFAULT 0,
+    -- lifetime: cạn là thôi, không tự làm mới.
+    -- rolling: làm mới theo chu kỳ window_hours.
+    quota_mode     TEXT NOT NULL DEFAULT 'lifetime',
+    dimension      TEXT NOT NULL,
+    total_amount   INTEGER,
+    used_amount    INTEGER NOT NULL DEFAULT 0 CHECK (used_amount >= 0),
+    window_hours   INTEGER NOT NULL DEFAULT 0 CHECK (window_hours >= 0),
+    cycle_start    INTEGER NOT NULL DEFAULT 0,
+    cycle_end      INTEGER NOT NULL DEFAULT 0,
+    valid_until    INTEGER NOT NULL DEFAULT -1,
+    status         TEXT NOT NULL DEFAULT 'active',
     created_at     INTEGER NOT NULL,
-    CHECK (source IN ('key_quota','wallet')),
-    CHECK (status IN ('open','settled','released'))
+    updated_at     INTEGER NOT NULL,
+    created_by     TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_reservations_open ON reservations(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_keypkg_key ON key_packages(key_id, group_priority, group_id);
+CREATE INDEX IF NOT EXISTS idx_keypkg_user ON key_packages(user_id);
 
-CREATE TABLE IF NOT EXISTS usage_records (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-    key_id              TEXT NOT NULL,
-    user_id             TEXT NOT NULL,
-    provider            TEXT,
-    model               TEXT,
-    requested_name      TEXT,                                 -- UsageRecord.Alias: what the client asked for
-    upstream_account    TEXT,                                 -- UsageRecord.AuthID, "provider:kind:id"
-    input_tokens        INTEGER NOT NULL DEFAULT 0,
-    output_tokens       INTEGER NOT NULL DEFAULT 0,
-    reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
-    cached_tokens       INTEGER NOT NULL DEFAULT 0,
-    cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
-    cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
-    cost                INTEGER NOT NULL DEFAULT 0,           -- micro-credit charged
-    source              TEXT,                                 -- key_quota | wallet | NULL when unbilled
-    billed              INTEGER NOT NULL DEFAULT 1,           -- 0 = failed attempt with no tokens
-    client_request_id   TEXT,                                 -- groups retries of one client request
-    attempt_no          INTEGER NOT NULL DEFAULT 1,
-    status              TEXT NOT NULL,                        -- ok|failed|canceled|rejected
-    failure_status_code INTEGER,
-    ttft_ms             INTEGER,
-    latency_ms          INTEGER,
-    created_at          INTEGER NOT NULL,
-    CHECK (source IS NULL OR source IN ('key_quota','wallet')),
-    CHECK (status IN ('ok','failed','canceled','rejected'))
-);
-CREATE INDEX IF NOT EXISTS idx_usage_key_time ON usage_records(key_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_usage_user_time ON usage_records(user_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_usage_client_req ON usage_records(client_request_id);
-
--- Detailed logs. Only mode=full stores customer content, and only briefly.
-CREATE TABLE IF NOT EXISTS request_logs (
+-- SỔ CÁI HẠN MỨC, chỉ thêm dòng. Đối xứng với sổ cái ví: mọi thay đổi của
+-- used_amount hay total_amount đều để lại một dòng ở đây, kèm request đã gây
+-- ra nó. Nhờ vậy câu hỏi "hạn mức này đi đâu mất" luôn có câu trả lời mà
+-- không phải suy từ log.
+--
+-- key_package_id cố ý KHÔNG phải khoá ngoại: lịch sử phải sống tiếp sau khi
+-- gói bị gỡ khỏi key.
+CREATE TABLE IF NOT EXISTS quota_ledger (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    usage_id        INTEGER,
-    key_id          TEXT,
-    user_id         TEXT,
-    mode            TEXT NOT NULL,                            -- full | standard | error_only
-    request_context TEXT,                                     -- full only, secrets redacted
-    response_body   TEXT,                                     -- full only
-    error_code      TEXT,
-    upstream_status INTEGER,
-    upstream_body   TEXT,                                     -- redacted
-    provider        TEXT,
-    attempt         INTEGER,
-    fallback_from   TEXT,
-    purge_after     INTEGER,                                  -- TTL for mode=full rows
-    created_at      INTEGER NOT NULL,
-    CHECK (mode IN ('full','standard','error_only'))
+    key_package_id  TEXT NOT NULL,
+    key_id          TEXT NOT NULL DEFAULT '',
+    request_id      TEXT NOT NULL DEFAULT '',
+    action          TEXT NOT NULL,
+    delta           INTEGER NOT NULL,
+    used_after      INTEGER NOT NULL,
+    actor           TEXT NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_reqlog_purge ON request_logs(purge_after);
-CREATE INDEX IF NOT EXISTS idx_reqlog_key ON request_logs(key_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_quotaledger_pkg ON quota_ledger(key_package_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_quotaledger_request ON quota_ledger(request_id);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    package_id   TEXT NOT NULL REFERENCES packages(id) ON DELETE RESTRICT,
+    -- Xoá key thì đơn hàng vẫn còn, chỉ mất liên kết. Bản trước khai ràng buộc
+    -- này ở mức chặn, nên key nào từng có đơn hàng là không xoá nổi.
+    key_id       TEXT REFERENCES keys(id) ON DELETE SET NULL,
+    kind         TEXT NOT NULL,
+    price_credit INTEGER NOT NULL,
+    status       TEXT NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS key_account_bindings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_id        TEXT NOT NULL REFERENCES keys(id) ON DELETE CASCADE,
+    account_ref   TEXT NOT NULL,
+    share_percent INTEGER NOT NULL DEFAULT 100 CHECK (share_percent BETWEEN 0 AND 100),
+    priority      INTEGER NOT NULL DEFAULT 0,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    created_at    INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_binding_unique ON key_account_bindings(key_id, account_ref);
+
+-- --------------------------------------------------------------- request
+--
+-- Bốn vai, bốn bảng:
+--   requests      trạng thái vòng đời, một hàng một request
+--   request_bodies bản chụp nội dung, có hạn xoá
+--   settlements   chốt tiền, chỉ thêm dòng
+--   attempts      bằng chứng từng lượt gọi nhà cung cấp
+
+CREATE TABLE IF NOT EXISTS requests (
+    request_id       TEXT PRIMARY KEY,
+    trace_id         TEXT NOT NULL DEFAULT '',
+    key_id           TEXT NOT NULL REFERENCES keys(id) ON DELETE RESTRICT,
+    user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- chat | count. Lượt đếm token không gọi model, không giữ hạn mức, không
+    -- tính tiền, và không ghi lượt gọi nào.
+    kind             TEXT NOT NULL DEFAULT 'chat',
+    source_format    TEXT NOT NULL DEFAULT '',
+    stream           INTEGER NOT NULL DEFAULT 0,
+    model_requested  TEXT NOT NULL DEFAULT '',
+    model_resolved   TEXT NOT NULL DEFAULT '',
+    client_ip        TEXT NOT NULL DEFAULT '',
+    request_path     TEXT NOT NULL DEFAULT '',
+    -- Ba con số đo được ở cửa vào, ghi ở MỌI chế độ log vì chúng là số đo chứ
+    -- không phải nội dung: độ dài thân, số ký tự thân, và cờ thân có dùng bộ
+    -- nhớ đệm nhắc hay không. Thiếu chúng thì không còn gì để kiểm chéo số mà
+    -- nhà cung cấp khai.
+    request_bytes    INTEGER NOT NULL DEFAULT 0,
+    request_chars    INTEGER NOT NULL DEFAULT 0,
+    has_cache_control INTEGER NOT NULL DEFAULT 0,
+    log_mode         TEXT NOT NULL DEFAULT '',
+    selected_auth_id TEXT NOT NULL DEFAULT '',
+    started_at       INTEGER NOT NULL,
+    first_chunk_at   INTEGER NOT NULL DEFAULT 0,
+    -- NULL nghĩa là đang chạy. Không có giá trị nào khác mang nghĩa đó.
+    finalized_at     INTEGER,
+    -- Chỗ đã chốt: final_frame | body | complete | policy | boot. Cột này để
+    -- đo, không để quyết: nếu tỷ lệ 'complete' cao lên thì nghĩa là có một
+    -- định dạng khung mới chưa nhận diện được khung cuối.
+    finalized_by     TEXT NOT NULL DEFAULT '',
+    -- Đúng hai giá trị: ok | failed. Mã lỗi chỉ có khi failed.
+    outcome          TEXT NOT NULL DEFAULT '',
+    error_code       TEXT NOT NULL DEFAULT '',
+    error_detail     TEXT NOT NULL DEFAULT '',
+    http_status      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_requests_key_time ON requests(key_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_requests_user_time ON requests(user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_requests_trace ON requests(trace_id);
+CREATE INDEX IF NOT EXISTS idx_requests_time ON requests(started_at DESC);
+-- Chỉ số riêng cho hàng đang chạy: nó nhỏ, và câu hỏi "đang chạy cái gì" hỏi
+-- rất thường xuyên trên màn hình tổng quan.
+CREATE INDEX IF NOT EXISTS idx_requests_inflight ON requests(started_at) WHERE finalized_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS request_bodies (
+    request_id       TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    request_excerpt  TEXT NOT NULL DEFAULT '',
+    response_excerpt TEXT NOT NULL DEFAULT '',
+    -- Mốc hết hạn. Hàng nào cũng có, kể cả chế độ log thường: bản trước chỉ
+    -- đặt mốc này cho chế độ đầy đủ, nên hàng của chế độ thường giữ nội dung
+    -- khách hàng vĩnh viễn — đúng ngược với điều chế độ đó hứa.
+    purge_after      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bodies_purge ON request_bodies(purge_after);
+
+-- CHỐT TIỀN. Chỉ thêm dòng, không bao giờ sửa.
+--
+-- Khoá chính gồm cả attempt_key, và đó là toàn bộ cơ chế chống ghi hai lần:
+-- ba đường có thể cùng muốn chốt một request (khung cuối, lượt kết thúc của
+-- host, bản ghi mức dùng về muộn), nhưng chỉ đường nào chèn được dòng mới
+-- được đụng vào tiền. Hai đường kia thấy xung đột và lui.
+--
+--   attempt_key = 'served'                      lượt đã phục vụ người dùng
+--   attempt_key = '<auth_id>@<requested_at>'    một lượt khác bị ngắt giữa chừng
+--
+-- kind = served | interrupted | released.
+CREATE TABLE IF NOT EXISTS settlements (
+    request_id  TEXT NOT NULL REFERENCES requests(request_id) ON DELETE CASCADE,
+    attempt_key TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    key_id      TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    model       TEXT NOT NULL DEFAULT '',
+    auth_id     TEXT NOT NULL DEFAULT '',
+    provider    TEXT NOT NULL DEFAULT '',
+    -- Bốn khoản có đơn giá riêng, cộng phần suy luận và phần không phân loại
+    -- được. Chúng KHÔNG chồng lấn nhau, nên cộng lại là ra tổng.
+    uncached_input INTEGER NOT NULL DEFAULT 0,
+    cache_read     INTEGER NOT NULL DEFAULT 0,
+    cache_write    INTEGER NOT NULL DEFAULT 0,
+    output         INTEGER NOT NULL DEFAULT 0,
+    reasoning      INTEGER NOT NULL DEFAULT 0,
+    -- Phần không chia được về bốn khoản trên. Không bao giờ tính tiền.
+    unclassified   INTEGER NOT NULL DEFAULT 0,
+    total_tokens   INTEGER NOT NULL DEFAULT 0,
+    -- upstream | estimated | none: số này đọc được từ nhà cung cấp, hay tự
+    -- ước lượng từ số ký tự đã phục vụ.
+    token_source   TEXT NOT NULL DEFAULT '',
+    token_quality  TEXT NOT NULL DEFAULT '',
+    convention     TEXT NOT NULL DEFAULT '',
+    served_chars   INTEGER NOT NULL DEFAULT 0,
+    -- Ảnh chụp đơn giá và hệ số đã dùng. Sửa bảng giá sau này không làm đổi
+    -- con số đã chốt, và luôn dựng lại được phép tính.
+    rate_json      TEXT NOT NULL DEFAULT '',
+    multiplier     REAL NOT NULL DEFAULT 1,
+    -- Số tiền của lượt này.
+    cost_micro     INTEGER NOT NULL DEFAULT 0,
+    -- Đã thu thật ở đâu. Tổng hai cột này là con số trả lời "đã thu bao nhiêu".
+    charged_wallet_micro       INTEGER NOT NULL DEFAULT 0,
+    charged_quota_micro_equiv  INTEGER NOT NULL DEFAULT 0,
+    -- Phần không thu được, kèm lý do nói thẳng ra.
+    uncovered_micro  INTEGER NOT NULL DEFAULT 0,
+    uncovered_reason TEXT NOT NULL DEFAULT '',
+    settled_at   INTEGER NOT NULL,
+    settled_by   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (request_id, attempt_key)
+);
+CREATE INDEX IF NOT EXISTS idx_settle_time ON settlements(settled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_settle_key ON settlements(key_id, settled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_settle_user ON settlements(user_id, settled_at DESC);
+
+-- BẰNG CHỨNG TỪNG LƯỢT GỌI. Host gửi một bản ghi cho mỗi lượt nó gọi nhà
+-- cung cấp, và bản ghi đó KHÔNG mang mã request, nên phải ghép lại bằng key,
+-- credential và mốc thời gian. Cột match_method ghi lại đã ghép bằng cách
+-- nào, để chỗ nào ghép nhầm thì soi ra được.
+--
+-- Hàng ở đây không quyết định tiền. Nó đối chiếu với dòng đã chốt và ghi độ
+-- lệch; chỉ khi nó là một lượt KHÁC có kết quả thật thì mới sinh thêm một
+-- dòng chốt riêng.
+CREATE TABLE IF NOT EXISTS attempts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- NULL khi không ghép được về request nào.
+    request_id      TEXT REFERENCES requests(request_id) ON DELETE SET NULL,
+    attempt_key     TEXT NOT NULL DEFAULT '',
+    key_id          TEXT NOT NULL DEFAULT '',
+    auth_id         TEXT NOT NULL DEFAULT '',
+    provider        TEXT NOT NULL DEFAULT '',
+    executor_type   TEXT NOT NULL DEFAULT '',
+    model           TEXT NOT NULL DEFAULT '',
+    alias           TEXT NOT NULL DEFAULT '',
+    failed          INTEGER NOT NULL DEFAULT 0,
+    failure_status  INTEGER NOT NULL DEFAULT 0,
+    failure_body    TEXT NOT NULL DEFAULT '',
+    input           INTEGER NOT NULL DEFAULT 0,
+    output          INTEGER NOT NULL DEFAULT 0,
+    reasoning       INTEGER NOT NULL DEFAULT 0,
+    cached          INTEGER NOT NULL DEFAULT 0,
+    cache_read      INTEGER NOT NULL DEFAULT 0,
+    cache_creation  INTEGER NOT NULL DEFAULT 0,
+    total           INTEGER NOT NULL DEFAULT 0,
+    requested_at    INTEGER NOT NULL DEFAULT 0,
+    latency_ms      INTEGER NOT NULL DEFAULT 0,
+    ttft_ms         INTEGER NOT NULL DEFAULT 0,
+    match_method    TEXT NOT NULL DEFAULT '',
+    -- NULL khi chưa đối chiếu được; số khi đã đối chiếu và thấy lệch.
+    divergence_micro INTEGER,
+    received_at     INTEGER NOT NULL
+);
+-- Host phát lại cùng một bản ghi là chuyện thường; chỉ số này làm việc đó vô hại.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_attempt_unique ON attempts(key_id, auth_id, requested_at);
+CREATE INDEX IF NOT EXISTS idx_attempt_request ON attempts(request_id);
+CREATE INDEX IF NOT EXISTS idx_attempt_time ON attempts(received_at DESC);
+
+-- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
+-- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
+-- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó
+-- thường xuyên hoàn tiền ngay trước khi cửa chốt kịp trừ.
+CREATE TABLE IF NOT EXISTS holds (
+    request_id     TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    key_id         TEXT NOT NULL,
+    user_id        TEXT NOT NULL,
+    model          TEXT NOT NULL DEFAULT '',
+    -- key_quota | wallet
+    source         TEXT NOT NULL,
+    -- open | settled | released
+    status         TEXT NOT NULL DEFAULT 'open',
+    group_id       TEXT NOT NULL DEFAULT '',
+    wallet_micro   INTEGER NOT NULL DEFAULT 0,
+    rate_json      TEXT NOT NULL DEFAULT '',
+    key_multiplier REAL NOT NULL DEFAULT 1,
+    created_at     INTEGER NOT NULL,
+    closed_at      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_holds_open ON holds(created_at) WHERE status = 'open';
+
+CREATE TABLE IF NOT EXISTS hold_lines (
+    request_id     TEXT NOT NULL REFERENCES holds(request_id) ON DELETE CASCADE,
+    key_package_id TEXT NOT NULL REFERENCES key_packages(id) ON DELETE RESTRICT,
+    dimension      TEXT NOT NULL,
+    amount         INTEGER NOT NULL,
+    PRIMARY KEY (request_id, key_package_id)
+);
+
+-- ------------------------------------------------------------------- giá
 
 CREATE TABLE IF NOT EXISTS pricing (
-    model                 TEXT PRIMARY KEY,
-    input_per_mtok        REAL NOT NULL DEFAULT 0,
-    output_per_mtok       REAL NOT NULL DEFAULT 0,
-    reasoning_per_mtok    REAL NOT NULL DEFAULT 0,
-    cache_read_per_mtok   REAL NOT NULL DEFAULT 0,
-    cache_write_per_mtok  REAL NOT NULL DEFAULT 0,
-    per_call_credit       REAL,                                -- non-NULL = charge per call
-    hold_multiplier       REAL NOT NULL DEFAULT 1.5,
-    updated_at            INTEGER NOT NULL
+    model                TEXT PRIMARY KEY,
+    input_per_mtok       REAL NOT NULL DEFAULT 0,
+    output_per_mtok      REAL NOT NULL DEFAULT 0,
+    reasoning_per_mtok   REAL NOT NULL DEFAULT 0,
+    cache_read_per_mtok  REAL NOT NULL DEFAULT 0,
+    cache_write_per_mtok REAL NOT NULL DEFAULT 0,
+    -- Khác NULL nghĩa là tính theo lượt gọi thay vì theo token.
+    per_call_credit      REAL,
+    hold_multiplier      REAL NOT NULL DEFAULT 1.5,
+    -- admin | seed: người vận hành đặt, hay là giá mồi lúc khởi tạo.
+    origin               TEXT NOT NULL DEFAULT 'admin',
+    updated_at           INTEGER NOT NULL
+);
+
+-- Tên gọi khác của cùng một model. Đây là chỗ người vận hành dạy hệ thống
+-- rằng một tên lạ thật ra là model nào — thay cho việc đoán theo họ tên, thứ
+-- khiến một model mới đắt gấp đôi vẫn lặng lẽ được tính theo giá cũ.
+CREATE TABLE IF NOT EXISTS pricing_alias (
+    alias      TEXT PRIMARY KEY,
+    target     TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pricing_base (
+    source                  TEXT NOT NULL,
+    model                   TEXT NOT NULL,
+    input_per_mtok          REAL,
+    output_per_mtok         REAL,
+    cached_per_mtok         REAL,
+    cache_creation_per_mtok REAL,
+    is_publisher            INTEGER NOT NULL DEFAULT 0,
+    synced_at               INTEGER NOT NULL,
+    PRIMARY KEY (source, model)
+);
+CREATE INDEX IF NOT EXISTS idx_pricebase_model ON pricing_base(model);
+
+CREATE TABLE IF NOT EXISTS price_multipliers (
+    -- provider | upstream | key. Ba phạm vi nhân chồng lên nhau.
+    scope      TEXT NOT NULL,
+    scope_id   TEXT NOT NULL,
+    multiplier REAL NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, scope_id)
+);
+
+-- Model đã bị từ chối vì chưa có giá. Ghi ngay lúc từ chối, nên màn hình
+-- "chưa có giá" nói đúng cái đang xảy ra chứ không phải một con số đếm được
+-- cập nhật ở đâu đó khác.
+CREATE TABLE IF NOT EXISTS unpriced_models (
+    model        TEXT PRIMARY KEY,
+    lookup_names TEXT NOT NULL DEFAULT '',
+    first_seen   INTEGER NOT NULL,
+    last_seen    INTEGER NOT NULL,
+    hits         INTEGER NOT NULL DEFAULT 0
+);
+
+-- --------------------------------------------------------------- danh mục
+
+CREATE TABLE IF NOT EXISTS upstream_accounts (
+    id              TEXT PRIMARY KEY,
+    provider        TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT '',
+    label           TEXT NOT NULL DEFAULT '',
+    base_url        TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT '',
+    disabled        INTEGER NOT NULL DEFAULT 0,
+    -- Cờ bit ghi credential này thấy được từ đâu: 1 host, 2 tệp cấu hình,
+    -- 4 thư mục xác thực, 8 quan sát lúc chọn credential. Bằng 0 nghĩa là
+    -- không nguồn nào còn thấy nó.
+    sources         INTEGER NOT NULL DEFAULT 0,
+    first_seen      INTEGER NOT NULL,
+    last_seen       INTEGER NOT NULL,
+    host_seen_at    INTEGER NOT NULL DEFAULT 0,
+    config_seen_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_upstream_provider ON upstream_accounts(provider);
+
+CREATE TABLE IF NOT EXISTS host_models (
+    model         TEXT PRIMARY KEY,
+    owned_by      TEXT NOT NULL DEFAULT '',
+    provider_hint TEXT NOT NULL DEFAULT '',
+    seen_at       INTEGER NOT NULL
+);
+
+-- ---------------------------------------------------------------- chung
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    TEXT,
-    key_id     TEXT,
-    actor      TEXT NOT NULL,
-    action     TEXT NOT NULL,                                 -- key.reveal, quota.switch, log.mode…
-    detail     TEXT NOT NULL,                                 -- JSON, secrets redacted
-    ip         TEXT,
+    user_id    TEXT NOT NULL DEFAULT '',
+    key_id     TEXT NOT NULL DEFAULT '',
+    actor      TEXT NOT NULL DEFAULT '',
+    action     TEXT NOT NULL,
+    detail     TEXT NOT NULL DEFAULT '',
+    ip         TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_key ON audit_log(key_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at DESC);
 
--- Runtime-adjustable settings (fx, referral mode, log mode, backup).
-CREATE TABLE IF NOT EXISTS settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
--- Single-row table tracking the applied schema version.
 CREATE TABLE IF NOT EXISTS schema_meta (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     version INTEGER NOT NULL
 );
-INSERT INTO schema_meta (id, version) VALUES (1, 1)
-    ON CONFLICT(id) DO NOTHING;
+
+-- Bề mặt đọc DUY NHẤT của mọi màn hình hiển thị số liệu request: bảng log của
+-- người vận hành, bảng log của người dùng, trang thống kê, biểu đồ.
+--
+-- Bản trước để bốn cột tiền ở bốn bảng khác nhau và mỗi màn hình đọc một cột,
+-- nên hai màn hình cạnh nhau nói hai con số. Ở đây tiền chỉ có một nguồn, và
+-- khung nhìn này là chỗ duy nhất cộng nó.
+CREATE VIEW IF NOT EXISTS request_view AS
+SELECT
+    r.*,
+    COALESCE(s.cost_micro, 0)      AS cost_micro,
+    COALESCE(s.charged_micro, 0)   AS charged_micro,
+    COALESCE(s.uncovered_micro, 0) AS uncovered_micro,
+    COALESCE(s.lines, 0)           AS settlement_lines,
+    COALESCE(v.uncached_input, 0)  AS uncached_input,
+    COALESCE(v.cache_read, 0)      AS cache_read,
+    COALESCE(v.cache_write, 0)     AS cache_write,
+    COALESCE(v.output, 0)          AS output_tokens,
+    COALESCE(v.reasoning, 0)       AS reasoning_tokens,
+    COALESCE(v.unclassified, 0)    AS unclassified_tokens,
+    COALESCE(v.total_tokens, 0)    AS total_tokens,
+    COALESCE(v.token_source, '')   AS token_source,
+    COALESCE(v.token_quality, '')  AS token_quality,
+    COALESCE(v.provider, '')       AS provider
+FROM requests r
+LEFT JOIN (
+    SELECT request_id,
+           SUM(cost_micro) AS cost_micro,
+           SUM(charged_wallet_micro + charged_quota_micro_equiv) AS charged_micro,
+           SUM(uncovered_micro) AS uncovered_micro,
+           COUNT(*) AS lines
+      FROM settlements
+     GROUP BY request_id
+) s ON s.request_id = r.request_id
+-- Số token hiển thị lấy từ dòng đã phục vụ. Các dòng của lượt bị ngắt có tiền
+-- riêng (đã cộng ở trên) nhưng không gộp token vào đây, vì cột token trên một
+-- dòng log nói về cái người dùng nhận được.
+LEFT JOIN settlements v
+       ON v.request_id = r.request_id AND v.attempt_key = 'served';

@@ -1,0 +1,246 @@
+// Package tokens đọc số token từ khung phản hồi, đếm lượng nội dung đã phục
+// vụ, và nhận ra khung cuối của một luồng.
+//
+// Đây là gói THUẦN: không chạm cơ sở dữ liệu, không biết tiền, không biết
+// request. Nhờ vậy nó kiểm được bằng khung thật lấy từ hệ đang chạy, và mọi
+// quyết định về token chỉ nằm ở một chỗ.
+//
+// Vì sao gói này tồn tại: nhà cung cấp khai số token theo sáu hình dạng khác
+// nhau, và cùng một con số mang hai nghĩa khác nhau tuỳ hình dạng. Cụ thể,
+// phần đọc lại từ bộ nhớ đệm có khi nằm TRONG số token vào, có khi nằm NGOÀI.
+// Đoán sai chiều đó là thu thiếu hoặc thu gấp đôi.
+package tokens
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// PlaceholderOutput là giá trị token ra mà Anthropic đặt ở khung mở đầu, trước
+// khi model sinh chữ nào. Nó là hằng của giao thức, không phải ngưỡng tự chọn,
+// và là lý do "có kết quả thật hay không" phải hỏi output > 1 chứ không phải
+// output > 0.
+const PlaceholderOutput = 1
+
+// node là hình dạng chung mà mọi cách khai đều được dịch về.
+//
+// Đọc CẢ HAI lối viết trong một cấu trúc vì một nhà cung cấp có thể trả lối
+// Anthropic ở khung mở đầu và lối OpenAI ở khung cuối.
+type node struct {
+	// Anthropic Messages: phần bộ nhớ đệm nằm NGOÀI input_tokens.
+	InputTokens           *int64 `json:"input_tokens"`
+	CacheReadInputTokens  *int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTok *int64 `json:"cache_creation_input_tokens"`
+	// OpenAI Chat: phần bộ nhớ đệm nằm TRONG prompt_tokens.
+	PromptTokens        *int64 `json:"prompt_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens         *int64 `json:"cached_tokens"`
+		CachedCreationTokens *int64 `json:"cached_creation_tokens"`
+		CacheCreationTokens  *int64 `json:"cache_creation_tokens"`
+	} `json:"prompt_tokens_details"`
+	// OpenAI Responses: cùng tên input_tokens như Anthropic nhưng phần đệm nằm
+	// ở input_tokens_details, và ở đó nó ĐÃ nằm trong input_tokens.
+	InputTokensDetails *struct {
+		CachedTokens *int64 `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
+	// DeepSeek: phần đệm mang tên riêng, đã nằm trong prompt_tokens.
+	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
+	// Token ra. Hai họ dùng hai tên cho cùng một thứ.
+	OutputTokens         *int64 `json:"output_tokens"`
+	CompletionTokens     *int64 `json:"completion_tokens"`
+	OutputTokensDetails  *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+	TotalTokens *int64 `json:"total_tokens"`
+}
+
+// geminiNode là hình dạng Gemini và Antigravity. Tên trường không trùng gì với
+// hai họ trên nên nó là một cấu trúc riêng.
+type geminiNode struct {
+	PromptTokenCount        *int64 `json:"promptTokenCount"`
+	CandidatesTokenCount    *int64 `json:"candidatesTokenCount"`
+	TotalTokenCount         *int64 `json:"totalTokenCount"`
+	CachedContentTokenCount *int64 `json:"cachedContentTokenCount"`
+	ThoughtsTokenCount      *int64 `json:"thoughtsTokenCount"`
+}
+
+// toNode dịch hình dạng Gemini về hình dạng chung.
+//
+// Tổng là TRỌNG TÀI chứ không phải một con số nữa: có bề mặt khai đủ ba khoản,
+// có bề mặt chỉ khai tổng và để phần ra bằng 0. Và chuyện phần suy luận đã nằm
+// trong phần ra hay chưa cũng không nhất quán giữa các bề mặt, nên tổng là thứ
+// duy nhất phân xử được.
+//
+// cachedContentTokenCount ĐÃ nằm trong promptTokenCount, khác Anthropic, nên nó
+// đi vào nhánh "đã gồm".
+func (g geminiNode) toNode() (node, bool) {
+	if g.PromptTokenCount == nil && g.TotalTokenCount == nil {
+		return node{}, false
+	}
+	prompt := deref(g.PromptTokenCount)
+	thoughts := deref(g.ThoughtsTokenCount)
+	total := deref(g.TotalTokenCount)
+	candidates := deref(g.CandidatesTokenCount)
+
+	// Chỉ khai tổng: suy ra phần ra, nếu không hàng đó đọc thành 0 token ra
+	// trong khi tổng nói khác.
+	if candidates == 0 && total > 0 {
+		candidates = total - prompt - thoughts
+		if candidates < 0 {
+			candidates = 0
+		}
+	}
+	// Phần suy luận đã nằm trong phần ra hay chưa: để tổng phân xử.
+	if thoughts > 0 && total > 0 &&
+		prompt+candidates+thoughts == total && prompt+candidates != total {
+		candidates += thoughts
+	}
+
+	out := node{PromptTokens: &prompt, CompletionTokens: &candidates}
+	if total > 0 {
+		out.TotalTokens = &total
+	}
+	if thoughts > 0 {
+		out.CompletionTokensDetails = &struct {
+			ReasoningTokens *int64 `json:"reasoning_tokens"`
+		}{ReasoningTokens: &thoughts}
+	}
+	if cached := deref(g.CachedContentTokenCount); cached > 0 {
+		out.PromptTokensDetails = &struct {
+			CachedTokens         *int64 `json:"cached_tokens"`
+			CachedCreationTokens *int64 `json:"cached_creation_tokens"`
+			CacheCreationTokens  *int64 `json:"cache_creation_tokens"`
+		}{CachedTokens: &cached}
+	}
+	return out, true
+}
+
+// frame là một khung đã tách khỏi luồng. Các trường ở đây là mọi chỗ mà sáu
+// hình dạng có thể giấu số liệu.
+type frame struct {
+	Type    string `json:"type"`
+	Usage   *node  `json:"usage"`
+	Message *struct {
+		Usage *node `json:"usage"`
+	} `json:"message"`
+	Choices []struct {
+		Usage        *node   `json:"usage"`
+		FinishReason *string `json:"finish_reason"`
+	} `json:"choices"`
+	Response *struct {
+		Usage         *node       `json:"usage"`
+		UsageMetadata *geminiNode `json:"usageMetadata"`
+		// Chính máy chủ đổi tên trường này ở các khung giữa dòng, để trình
+		// khách không tự cộng dồn. Khung tới tay plugin vì thế mang tên đã
+		// đổi, và chỉ đọc tên gốc là mất số liệu của mọi luồng bị ngắt trước
+		// khung cuối.
+		CPAUsageMetadata *geminiNode `json:"cpaUsageMetadata"`
+	} `json:"response"`
+	UsageMetadata    *geminiNode `json:"usageMetadata"`
+	CPAUsageMetadata *geminiNode `json:"cpaUsageMetadata"`
+	// Gemini trực tiếp: phần kết thúc nằm ở candidates.
+	Candidates []struct {
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	// Ollama: khung cuối tự nhận bằng done, và số liệu nằm ngay trên khung.
+	Done            *bool  `json:"done"`
+	PromptEvalCount *int64 `json:"prompt_eval_count"`
+	EvalCount       *int64 `json:"eval_count"`
+}
+
+func deref(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+// nodesOf trả mọi chỗ khai số liệu trong một khung, đã dịch về hình dạng chung.
+func (f frame) nodesOf() []node {
+	out := make([]node, 0, 4)
+	add := func(n *node) {
+		if n != nil {
+			out = append(out, *n)
+		}
+	}
+	addGemini := func(g *geminiNode) {
+		if g == nil {
+			return
+		}
+		if n, ok := g.toNode(); ok {
+			out = append(out, n)
+		}
+	}
+
+	add(f.Usage)
+	if f.Message != nil {
+		add(f.Message.Usage)
+	}
+	for i := range f.Choices {
+		add(f.Choices[i].Usage)
+	}
+	if f.Response != nil {
+		add(f.Response.Usage)
+		addGemini(f.Response.UsageMetadata)
+		addGemini(f.Response.CPAUsageMetadata)
+	}
+	addGemini(f.UsageMetadata)
+	addGemini(f.CPAUsageMetadata)
+
+	// Ollama khai thẳng trên khung cuối.
+	if f.Done != nil && *f.Done && f.PromptEvalCount != nil {
+		prompt := deref(f.PromptEvalCount)
+		eval := deref(f.EvalCount)
+		out = append(out, node{PromptTokens: &prompt, CompletionTokens: &eval})
+	}
+	return out
+}
+
+// Payloads bóc mọi khối JSON đáng đọc trong một đoạn thân phản hồi.
+//
+// Thân tới đây có ba dạng và cùng một hàm phải đọc được cả ba:
+//
+//  1. không luồng: cả thân là một đối tượng JSON;
+//  2. luồng thô: dòng "event: …" rồi "data: {…}";
+//  3. luồng đã dịch: các đối tượng JSON trần, nối bằng xuống dòng, không có
+//     tiền tố "data:", vì máy chủ đã dịch khung sang định dạng trình khách
+//     trước khi đưa cho plugin.
+//
+// Dạng 1 và dạng 3 không phân biệt được bằng ký tự đầu, nên đừng cố: cứ tách
+// theo dòng, rồi mới thử cả đoạn như một khối khi tách dòng không ra gì. Một
+// đối tượng JSON do máy sinh không chứa xuống dòng thô ngoài chuỗi, nên tách
+// dòng an toàn với dạng 1 thật.
+func Payloads(body string) []string {
+	out := make([]string, 0, 8)
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, ":") {
+			continue
+		}
+		if rest, isData := strings.CutPrefix(line, "data:"); isData {
+			line = strings.TrimSpace(rest)
+		}
+		if line == "" || !strings.HasPrefix(line, "{") {
+			continue
+		}
+		out = append(out, line)
+	}
+	if len(out) == 0 && strings.HasPrefix(strings.TrimSpace(body), "{") {
+		return []string{strings.TrimSpace(body)}
+	}
+	return out
+}
+
+// parseFrame đọc một khối JSON thành khung. Khối hỏng trả về không có gì thay
+// vì lỗi: thân bị cắt giữa chừng là chuyện thường, và một khối hỏng không nói
+// gì về các khối còn lại.
+func parseFrame(payload string) (frame, bool) {
+	var f frame
+	if err := json.Unmarshal([]byte(payload), &f); err != nil {
+		return frame{}, false
+	}
+	return f, true
+}
