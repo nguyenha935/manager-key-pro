@@ -148,9 +148,49 @@ func TestClassifyCacheVuotInputLaMauThuan(t *testing.T) {
 	if shape.UncachedInput < 0 || shape.CacheRead < 0 {
 		t.Errorf("có khoản âm: UncachedInput=%d CacheRead=%d", shape.UncachedInput, shape.CacheRead)
 	}
+	// CHỐT TIỀN: thu in+out trần, KHÔNG thu 0. Đây là điểm phân biệt bản sửa với
+	// bản trước: vế flip Subset→Independent gặp host total bác bỏ nó (150 < in+cache+out
+	// = 5150) từng rơi xuống nhánh thu 0 — vứt cả input/output mà host đã khai.
+	if shape.Billable() != 150 {
+		t.Errorf("Billable = %d, muốn 150 (in+out trần, không thu 0)", shape.Billable())
+	}
+	if shape.CacheRead != 0 || shape.CacheWrite != 0 {
+		t.Errorf("cache mâu thuẫn phải bỏ: CacheRead=%d CacheWrite=%d", shape.CacheRead, shape.CacheWrite)
+	}
 	// Tổng là chặn dưới đọc được, không phải con số host khai sai.
 	if shape.Total != 5050 {
 		t.Errorf("Total = %d, muốn 5050 (max(input,cache)+output)", shape.Total)
+	}
+}
+
+// TestClassifyCacheVuotInputTotalKhongKhaiThuCache: cũng bộ số cache>input nhưng host
+// KHÔNG khai tổng (TotalTokens=0) — đây đúng là đường tự đọc (recoveredShape) nộp vào
+// cửa kết toán. Không có total để bác, vế flip Subset→Independent đứng vững: cache nằm
+// NGOÀI input là thật, nên PHẢI thu cache. Đây là Lỗi B (cache bị vứt) được chữa:
+// 1.499 hàng host khai cache>input trên hệ thật rơi vào ca này.
+func TestClassifyCacheVuotInputTotalKhongKhaiThuCache(t *testing.T) {
+	raw := RawTokens{InputTokens: 47, OutputTokens: 0,
+		CacheReadTokens: 9979, CacheCreationTokens: 37692, TotalTokens: 0}
+	shape := Classify(raw, ConventionSubset)
+	if shape.Convention != ConventionIndependent {
+		t.Fatalf("convention = %q, muốn independent (flip từ subset vì cache>input)", shape.Convention)
+	}
+	if shape.Quality != ShapeComplete {
+		t.Fatalf("quality = %q, muốn complete (total=0 nên đẳng thức quy ước trả lời)", shape.Quality)
+	}
+	// input giữ tươi (không trừ cache), cache thu đủ hai khoản.
+	if shape.UncachedInput != 47 {
+		t.Errorf("UncachedInput = %d, muốn 47 (independent: không trừ cache)", shape.UncachedInput)
+	}
+	if shape.CacheRead != 9979 || shape.CacheWrite != 37692 {
+		t.Errorf("cache = %d/%d, muốn 9979/37692", shape.CacheRead, shape.CacheWrite)
+	}
+	// Tổng = in + cache + out (đẳng thức independent).
+	if shape.Total != 47718 {
+		t.Errorf("Total = %d, muốn 47718 (47+9979+37692+0)", shape.Total)
+	}
+	if shape.Billable() != shape.Total {
+		t.Errorf("Billable=%d != Total=%d — cache bị bỏ rơi", shape.Billable(), shape.Total)
 	}
 }
 

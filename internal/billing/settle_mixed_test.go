@@ -185,6 +185,121 @@ func TestSettleSelfReadChargesCreditPackageInMicro(t *testing.T) {
 	}
 }
 
+// HOLD BỊ HOÀN TRƯỚC KHI CỬA KỊP CHỐT: HẠN MỨC VẪN PHẢI BỊ TRỪ.
+//
+// Đây là vế mà đường host (Charge → rechargeAfterRelease) đã có từ 2026-09-02 còn
+// CỬA KẾT TOÁN chưa soi gương, nên nó là lỗ hạn mức của đúng luồng mới.
+//
+// Thứ tự trên hệ thật, đọc từ journal 2026-09-12: handleComplete ghi outcome
+// terminal (Finalize) TRƯỚC khi gọi settleRecoveredRow; ReleaseFinished chạy trên
+// đường đọc analytics mỗi 3 giây nên nó chen đúng vào giữa — dòng "dong 1 hold cua
+// request da ket thuc" luôn đứng TRƯỚC dòng "khong phu" của cùng request 20–150ms.
+//
+// Hold hoàn rồi thì settleHoldIn thoát ngay ở chốt status != 'open' (Applied = 0),
+// còn đường tràn LOẠI chính nhóm của hold (excludeGroupID) — key một nhóm thì
+// không còn ai trả, toàn bộ phần chi thành 'khong phu'. Tiền vào sổ cái vẫn đúng
+// nhưng GÓI KHÔNG BỊ TRỪ: đo 7/71 hàng cost_micro > 0 dùng miễn phí hạn mức.
+//
+// Test dựng đúng thứ tự đó — hold, release, rồi mới Settle — và đòi gói bị trừ
+// đúng 1 request. Không chữa được bằng cách chặn vòng dọn: lúc nó chạy, hàng
+// request_settlements chưa tồn tại.
+func TestSettleRechargesQuotaWhenHoldWasReleasedFirst(t *testing.T) {
+	db := openBillingDB(t)
+	key := seedRequestGroup(t, db)
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-released-then-settle"
+	if out := mustPlaceHold(t, db, reqID, key); !out.Placed {
+		t.Fatalf("hold bi tu choi: %+v", out)
+	}
+	if used := usedByWindow(t, db, key.ID); used[5] != 1 || used[168] != 1 {
+		t.Fatalf("hold phai giu 1 moi cua so, dang %v", used)
+	}
+
+	// Vòng dọn chen vào GIỮA Finalize và settleRecoveredRow.
+	Release(db, reqID)
+	if used := usedByWindow(t, db, key.ID); used[5] != 0 || used[168] != 0 {
+		t.Fatalf("Release phai hoan het, con %v", used)
+	}
+
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200},
+		ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	res, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	})
+	if errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+	if !res.Applied || res.CostMicro <= 0 {
+		t.Fatalf("chuan bi sai: cua khong chot tien (Applied=%v cost=%d)", res.Applied, res.CostMicro)
+	}
+
+	// VẾ CHÍNH: cả hai cửa sổ phải bị trừ đúng 1 request.
+	used := usedByWindow(t, db, key.ID)
+	if used[5] != 1 {
+		t.Errorf("cua so 5h dung %d, muon 1 — hold bi hoan roi cua khong tru lai,"+
+			" request nay dung mien phi han muc (7/71 hang tren he that)", used[5])
+	}
+	if used[168] != 1 {
+		t.Errorf("cua so 7d dung %d, muon 1", used[168])
+	}
+	// Và nguồn thanh toán phải lập được, vì nó chính là cot payment_source rong.
+	if res.PaymentSource != SourceKeyQuota {
+		t.Errorf("PaymentSource = %q, muon %q — cot payment_source rong thi bang admin"+
+			" khong chia duoc tien theo nguon", res.PaymentSource, SourceKeyQuota)
+	}
+}
+
+// CÙNG LỖI, TRÊN ĐÚNG HÌNH DẠNG KEY ĐANG CHẠY THẬT.
+//
+// Test trên dùng gói CÓ giới hạn nên hold có hàng reservation_packages và phần trừ
+// lại đi đường per-window. Nhưng key đang chạy trên server mang gói KHÔNG GIỚI HẠN
+// đo bằng request (đo 2026-09-12: kpkg_srvwewthqbsa5nav, dimension request,
+// total_amount NULL, rolling 5h) — PlaceHold đi nhánh AllUnlimited() nên KHÔNG ghi
+// hàng per-window nào, và phần trừ lại đi đường rechargeSinglePackage.
+//
+// Hai đường khác nhau, nên vế ghim phải có cả hai: đúng 158 reservation trong một
+// giờ trên hệ thật không có hàng reservation_packages nào.
+func TestSettleRechargesUnlimitedPackageWhenHoldWasReleasedFirst(t *testing.T) {
+	db := openBillingDB(t)
+	key, pkgID := seedUnlimitedRequestGroup(t, db)
+	if err := UpdatePrice(db, Price{Model: "m", InputPerMtok: 3_000_000,
+		OutputPerMtok: 15_000_000, HoldMultiplier: 1.5}); err != nil {
+		t.Fatalf("gia: %v", err)
+	}
+	const reqID = "req-unl-released-then-settle"
+	if out := mustPlaceHold(t, db, reqID, key); !out.Placed {
+		t.Fatalf("hold bi tu choi: %+v", out)
+	}
+	// Gói không giới hạn không giữ chỗ gì, nên không có gì để hoàn — hold vẫn bị
+	// chuyển sang 'released' và đó là đủ để settleHoldIn thoát.
+	Release(db, reqID)
+
+	shape := Classify(RawTokens{InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200},
+		ConventionIndependent)
+	rec := UsageRecord{Provider: "claude", Model: "m", Alias: "m", APIKey: key.ID, AuthID: "a1"}
+	res, errSettle := Settle(db, SettleRequest{
+		RequestID: reqID, Source: SourceEstimated, Shape: shape, Record: rec, AttemptNo: 0,
+	})
+	if errSettle != nil {
+		t.Fatalf("settle: %v", errSettle)
+	}
+	if !res.Applied || res.CostMicro <= 0 {
+		t.Fatalf("chuan bi sai: cua khong chot tien (Applied=%v cost=%d)", res.Applied, res.CostMicro)
+	}
+
+	if used := packageUsed(t, db, pkgID); used != 1 {
+		t.Errorf("goi dung %d, muon 1 — hold bi hoan roi cua khong tru lai, day la"+
+			" hinh dang key dang chay that", used)
+	}
+	if res.PaymentSource != SourceKeyQuota {
+		t.Errorf("PaymentSource = %q, muon %q", res.PaymentSource, SourceKeyQuota)
+	}
+}
+
 func openBillingDB(t *testing.T) *store.DB {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "billing.db"))

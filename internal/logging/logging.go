@@ -147,6 +147,12 @@ type CapturedRequest struct {
 	// đơn vị mã chứ không đếm byte — một ký tự tiếng Việt là 1 ký tự và 3 byte, nên
 	// chia byte cho 4 là đếm phồng gần gấp ba cho mọi prompt tiếng Việt.
 	Chars int64
+	// HadCacheControl: thân request có dùng prompt caching (cache_control) hay
+	// không. Khi true, Bytes (request_bytes) KHÔNG còn là thước hợp lệ cho phần
+	// input host khai — thân gồm cả phần đã cache mà host không tính vào
+	// input_tokens — nên mọi cửa gác plausibility phải tha hàng này. Xem
+	// store/migrate_v37.go.
+	HadCacheControl bool
 }
 
 // CaptureRequest prepares the full-mode request context for one request.
@@ -168,6 +174,13 @@ func CaptureRequest(db *store.DB, keyID, requestID, body string) CapturedRequest
 	// 0 vĩnh viễn — đúng lớp lỗi mà bậc thang này ra đời để đóng.
 	out.Bytes = int64(len(body))
 	out.Chars = int64(utf8.RuneCountInString(body))
+	// cache_control đo ở MỌI chế độ log, cùng lý do với Bytes/Chars: nó là một cờ,
+	// không phải nội dung khách hàng, và đường tính tiền cần nó dù key chạy chế độ
+	// 'standard'. Một request có prompt caching thì thân mang khoá "cache_control"
+	// (Anthropic Messages: {"cache_control":{"type":"ephemeral"}}). Dò chuỗi thô là
+	// đủ và rẻ: hook này nằm trên đường request nên không parse JSON đầy đủ, và khoá
+	// đó không xuất hiện ở đâu khác trong thân hợp lệ.
+	out.HadCacheControl = strings.Contains(body, `"cache_control"`)
 	if requestID == "" || body == "" || mode != ModeFull {
 		return out
 	}

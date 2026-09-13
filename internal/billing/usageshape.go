@@ -196,11 +196,38 @@ func Classify(raw RawTokens, convention Convention) Shape {
 		return shape
 	}
 
+	// cache > input LÀ BẰNG CHỨNG SỐ HỌC, KHÔNG PHẢI LÝ DO ĐỂ VỨT CACHE.
+	//
+	// Quy ước tập con nói cache NẰM TRONG input. Một bộ số có cache lớn hơn input thì
+	// bất khả thi dưới quy ước đó — nên nó không phải "số lạ không hiểu được", nó là
+	// một bộ số ĐÃ TỰ KHAI rằng cache nằm NGOÀI, tức hình dạng độc lập.
+	//
+	// Bản trước cho nhánh subset rơi xuống unclassifiedShape ở đúng ca này, và
+	// unclassifiedShape thì không tính cache. Đó là THẤT THU, không phải phòng thu hai
+	// lần: rủi ro thu hai lần chỉ có thật khi cache THẬT SỰ nằm trong input, mà ca này
+	// đã loại trừ điều đó bằng chính bất đẳng thức. Đo trên hệ thật sau khi deploy:
+	// request a16f69f5 (in 19.536, cache_read 95.660) và 9054e381 (in 13.432,
+	// cache_read 29.896) đều ra settlement.cache_read = 0.
+	//
+	// Sửa ở ĐÂY chứ không ở người gọi: đây là câu hỏi về BỘ SỐ, không về ai hỏi. Cả
+	// đường host (ConventionFor) lẫn đường tự đọc (recoveredShape) đều được chữa bằng
+	// một vế, và không nhánh nào phía sau phải biết chuyện này.
+	//
+	// flippedFromSubset đánh dấu phép suy này, để vế kiểm tổng bên dưới biết khi nào
+	// quy ước độc lập là SUY RA chứ không phải host khai — xem nhánh tổng < expected.
+	flippedFromSubset := false
+	if convention == ConventionSubset && cache > raw.InputTokens {
+		convention = ConventionIndependent
+		shape.Convention = convention
+		flippedFromSubset = true
+	}
+
 	var expected int64
 	switch convention {
 	case ConventionSubset:
-		// cache ⊂ input, reasoning ⊂ output.
-		if cache > raw.InputTokens || raw.ReasoningTokens > raw.OutputTokens {
+		// cache ⊂ input, reasoning ⊂ output. Vế `cache > input` đã được vế trên chuyển
+		// sang quy ước độc lập, nên tới đây chỉ còn đẳng thức reasoning phải kiểm.
+		if raw.ReasoningTokens > raw.OutputTokens {
 			return unclassifiedShape(raw, convention)
 		}
 		shape.UncachedInput = raw.InputTokens - cache
@@ -254,6 +281,17 @@ func Classify(raw RawTokens, convention Convention) Shape {
 	}
 	// Host khai tổng NHỎ HƠN phần phân loại được — bộ số tự mâu thuẫn. Không tin
 	// phép chia nữa, chỉ giữ con số lớn hơn làm tổng.
+	//
+	// NGOẠI LỆ: khi quy ước độc lập là SUY RA từ `cache > input` (flippedFromSubset)
+	// mà host total lại nhỏ hơn in+cache+out, chính host đang BÁC bỏ phép suy đó —
+	// tổng của host không gồm cache như quy ước độc lập đòi hỏi. Hai bằng chứng trái
+	// nhau nghĩa là bộ số rác, không phải hình dạng độc lập. Trả về 0 ở đây là vứt
+	// cả input/output — đúng bài học unclassifiedShape đã ghi (thu 0 cho in+out là
+	// lỗi tiền lớn hơn lỗi nó chữa: 624 request / 67,6 triệu micro). Lùi về
+	// unclassifiedShape: thu in+out trần, không tin cache, không thu 0.
+	if flippedFromSubset {
+		return unclassifiedShape(raw, convention)
+	}
 	return Shape{
 		Convention:   convention,
 		Total:        expected,

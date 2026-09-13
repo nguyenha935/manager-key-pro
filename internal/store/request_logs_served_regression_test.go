@@ -20,7 +20,6 @@ func TestAttachInputOnlyUsageDoesNotMarkCanceledRequestServed(t *testing.T) {
 		UpstreamServed: false,
 		TokenSource:    "provider",
 		TokenQuality:   "partial",
-		BillingStatus:  "unverified",
 	}); errAttach != nil {
 		t.Fatalf("attach usage: %v", errAttach)
 	}

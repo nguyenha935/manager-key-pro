@@ -257,13 +257,50 @@ func applySettlementMoney(db *store.DB, key store.Key, req SettleRequest,
 		if errSettle != nil {
 			log.Printf("[mkp] settle: settle hold %s: %v", req.RequestID, errSettle)
 		}
+		// HOLD ĐÃ BỊ HOÀN TRƯỚC KHI CỬA KỊP CHỐT: TRỪ LẠI HẠN MỨC.
+		//
+		// Đây là vế mà đường host (Charge, charge.go:493) đã có từ lâu còn cửa kết
+		// toán chưa soi gương. handleComplete ghi outcome terminal (Finalize) TRƯỚC
+		// khi gọi settleRecoveredRow, nên giữa hai bước đó hàng đã thoả điều kiện
+		// "đã kết thúc" mà hold vẫn 'open' — và ReleaseFinished chạy trên đường đọc
+		// analytics, mỗi 3 giây, nên nó trúng cửa sổ ấy thường xuyên. Journal
+		// 2026-09-12 đọc đúng thứ tự đó: "dong 1 hold cua request da ket thuc" luôn
+		// đứng TRƯỚC dòng "khong phu" của cùng request 20–150ms.
+		//
+		// Hold hoàn rồi thì settleHoldIn thoát ngay ở chốt status != 'open' nên
+		// Applied = 0; đường tràn bên dưới lại LOẠI chính nhóm của hold
+		// (excludeGroupID), mà key một nhóm thì không còn ai trả — toàn bộ phần chi
+		// thành 'khong phu'. Tiền vào sổ cái vẫn đúng, nhưng HẠN MỨC GÓI KHÔNG BỊ TRỪ:
+		// đo 7/71 hàng cost_micro > 0 dùng miễn phí hạn mức.
+		//
+		// Không bịt bằng cách chặn vòng dọn: vòng dọn chạy TRƯỚC khi hàng
+		// request_settlements tồn tại, nên không chốt nào ở đó nhìn thấy được nó.
+		// Chỗ duy nhất biết đủ là chính cửa kết toán, sau khi settle trả Applied = 0.
+		//
+		// Phần trừ lại đo bằng ĐƠN VỊ CỦA TỪNG CỬA SỔ và cộng qua nhiều cửa sổ, nên nó
+		// KHÔNG cùng thang với spend — trừ hai số đó cho nhau là đúng phép trộn đơn vị
+		// Bậc 2 đã chữa. Soi gương settledInOwnUnits của Charge: trừ lại xong thì phần
+		// còn lại là 0, không tràn thêm.
+		rechargedInOwnUnits := false
+		if settled.Applied == 0 && settled.HoldWasReleased {
+			recharged, errRecharge := rechargeAfterRelease(db, held, req.RequestID, key.ID,
+				req.Shape, delta, now)
+			if errRecharge != nil {
+				log.Printf("[mkp] settle: tru lai sau khi hold bi hoan %s: %v", req.RequestID, errRecharge)
+			} else if len(recharged.Charged) > 0 {
+				rechargedInOwnUnits = true
+			}
+		}
 		// NGUỒN THANH TOÁN theo cùng gương chargeSource (charge.go:777): gói settle
 		// hoặc tràn gói → key_quota; ví → wallet (ưu tiên khi cả hai đều động).
 		source := ""
-		if settled.Applied > 0 {
+		if settled.Applied > 0 || rechargedInOwnUnits {
 			source = SourceKeyQuota
 		}
 		remaining := spend - settled.Applied
+		if rechargedInOwnUnits {
+			remaining = 0
+		}
 		if remaining > 0 {
 			// Tràn gói LOẠI nhóm vừa settle — giống Charge dùng holdGroupID — nếu không
 			// phần tràn quay lại trừ chính gói vừa chốt một lần nữa.

@@ -491,7 +491,7 @@ func charge(db *store.DB, rec UsageRecord, target chargeTarget) (ChargeResult, e
 	// cho cửa sổ đo bằng request/token — đó chính là phép trộn đơn vị đã gây lỗi
 	// vòng trước.
 	if holdWasReleased {
-		recharged, errRecharge := rechargeAfterRelease(db, held, requestID, key.ID, rec, out.CostMicro, now)
+		recharged, errRecharge := rechargeAfterRelease(db, held, requestID, key.ID, rec.Shape(), out.CostMicro, now)
 		if errRecharge != nil {
 			log.Printf("[mkp] tru lai sau khi hold bi hoan: %v", errRecharge)
 		} else if len(recharged.Charged) > 0 {
