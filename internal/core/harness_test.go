@@ -418,3 +418,19 @@ func (h *harness) settlementByKind(requestID, kind string) settlementRow {
 	}
 	return s
 }
+
+// usageModel gửi một bản ghi mức dùng mang TÊN MODEL KHÁC với tên request đã
+// hỏi, đúng như máy chủ vẫn gửi khi nó giải một tên gọi sang tên thật.
+func (h *harness) usageModel(authID, model string, in, out int64) {
+	h.t.Helper()
+	rec := map[string]any{
+		"Provider": "claude", "Model": model, "APIKey": h.keyID,
+		"AuthID": authID, "ExecutorType": "ClaudeExecutor", "Failed": false,
+		"Detail": map[string]any{
+			"InputTokens": in, "OutputTokens": out, "TotalTokens": in + out,
+		},
+	}
+	if _, err := h.engine.Usage(mustJSON(h.t, rec)); err != nil {
+		h.t.Fatalf("bản ghi mức dùng: %v", err)
+	}
+}
