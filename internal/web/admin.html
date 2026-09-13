@@ -180,6 +180,65 @@ var S = window.Shared;
 var esc = S.esc, fmtMicro = S.fmtMicro, fmtTokens = S.fmtTokens, fmtWhen = S.fmtWhen;
 var fmtAgo = S.fmtAgo, fmtMs = S.fmtMs, outcomeBadge = S.outcomeBadge, codeLabel = S.codeLabel;
 
+/* --------------------------------------------- khoá quản trị và giao diện mẹ */
+// Trang này chạy trong một khung nhúng bên trong bảng điều khiển của máy chủ, và
+// MỌI tuyến quản trị đều đòi khoá. Bảng điều khiển cất khoá đó trong kho cục bộ
+// của chính nó, đã làm rối bằng một phép XOR đơn giản; cùng nguồn nên đọc được.
+//
+// Thiếu đoạn này thì trang hiện ra bình thường nhưng mọi lời gọi trả về không
+// được phép, và màn hình trống trơn mà không nói vì sao.
+var Panel = (function () {
+  var PREFIX = 'enc::v1::';
+  var SALT = 'cli-proxy-api-webui::secure-storage';
+  var STORAGE_KEY = 'cli-proxy-auth';
+
+  function embedded() {
+    try { return window.self !== window.top; } catch (e) { return true; }
+  }
+  function xorKey() {
+    return new TextEncoder().encode(SALT + '|' + window.location.host + '|' + navigator.userAgent);
+  }
+  function deobfuscate(raw) {
+    if (!raw || raw.indexOf(PREFIX) !== 0) return raw;
+    var bytes = atob(raw.slice(PREFIX.length)), key = xorKey(), out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes.charCodeAt(i) ^ key[i % key.length]);
+    }
+    return out;
+  }
+  function mgmtKey() {
+    if (!embedded()) return '';
+    var raw;
+    try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { return ''; }
+    if (!raw) return '';
+    try {
+      var obj = JSON.parse(deobfuscate(raw));
+      var state = (obj && obj.state) || obj;
+      if (state && typeof state.managementKey === 'string') return state.managementKey;
+    } catch (e) {}
+    return '';
+  }
+  // Chủ đề đi theo bảng điều khiển mẹ: hai khung cạnh nhau mà một sáng một tối
+  // thì người dùng tưởng trang hỏng.
+  function syncTheme() {
+    function apply(t) {
+      if (t) document.documentElement.setAttribute('data-theme', t);
+      else document.documentElement.removeAttribute('data-theme');
+    }
+    try {
+      var parent = (window.parent && window.parent !== window)
+        ? window.parent.document.documentElement : null;
+      if (parent) {
+        apply(parent.getAttribute('data-theme') || '');
+        new MutationObserver(function () {
+          apply(parent.getAttribute('data-theme') || '');
+        }).observe(parent, { attributes: true, attributeFilter: ['data-theme'] });
+      }
+    } catch (e) {}
+  }
+  return { mgmtKey: mgmtKey, embedded: embedded, syncTheme: syncTheme };
+})();
+
 /* ------------------------------------------------------------------ Api */
 // Mọi lời gọi đi qua đây, và đây là chỗ DUY NHẤT biết hình dạng envelope.
 //
@@ -212,6 +271,16 @@ var Api = (function () {
   }
   function unwrap(res) {
     return res.text().then(function (raw) {
+      if (res.status === 401 || res.status === 403) {
+        // Đây là lời từ chối của CHÍNH máy chủ, không phải của plugin, nên nó
+        // không mang vỏ envelope. Nói thẳng nguyên nhân thay vì để người vận
+        // hành nhìn một câu lỗi không rõ.
+        var e = new Error(Panel.embedded()
+          ? 'máy chủ từ chối: khoá quản trị trong bảng điều khiển đã hết hạn, hãy đăng nhập lại'
+          : 'trang này phải mở từ bên trong bảng điều khiển của máy chủ, vì khoá quản trị nằm ở đó');
+        e.status = res.status;
+        throw e;
+      }
       var env;
       try { env = JSON.parse(raw); } catch (e) {
         throw new Error('máy chủ trả về dữ liệu không đọc được (' + res.status + ')');
@@ -226,12 +295,21 @@ var Api = (function () {
       return env.result;
     });
   }
+  function headers(withBody) {
+    var h = {};
+    var key = Panel.mgmtKey();
+    if (key) h['Authorization'] = 'Bearer ' + key;
+    if (withBody) h['Content-Type'] = 'application/json';
+    return h;
+  }
   return {
-    get: function (path, query) { return fetch(url(path, query)).then(unwrap); },
+    get: function (path, query) {
+      return fetch(url(path, query), { headers: headers(false) }).then(unwrap);
+    },
     send: function (method, path, body, query) {
       return fetch(url(path, query), {
         method: method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body)
       }).then(unwrap);
     },
@@ -2003,6 +2081,7 @@ Router.on('#404', function (view) {
   view.innerHTML = page('Không có trang này', '', '<div class="card"><p>Đường dẫn không tồn tại. ' +
     '<a href="#/tong-quan">về tổng quan</a></p></div>');
 });
+Panel.syncTheme();
 Router.start();
 </script>
 </body>
