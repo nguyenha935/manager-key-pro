@@ -48,6 +48,12 @@ type App struct {
 	// Portal là cổng HTTP riêng cho người dùng cuối. Nil khi cấu hình tắt nó.
 	Portal *portal.Server
 
+	// stopPriceSync dừng vòng đồng bộ giá. Đây là LUỒNG NỀN DUY NHẤT của
+	// plugin, và nó chỉ tồn tại vì bảng giá phải theo kịp giá công khai. Bản
+	// trước có thêm hai vòng quét dọn chạy suốt, một trong hai nằm trên đường
+	// đọc màn hình tổng quan, và chúng tranh chấp với cửa chốt tiền.
+	stopPriceSync func()
+
 	booted bool
 }
 
@@ -118,6 +124,10 @@ func (a *App) Boot(cfg config.Config) error {
 
 	// Bảng tuyến quản trị gắn sau khi cơ sở dữ liệu đã mở, vì nó cần kết nối.
 	AttachManagement(a)
+
+	// Vòng đồng bộ giá. Số giờ bằng 0 là tắt hẳn, và hàm dừng trả về nil khi
+	// đó, nên không có luồng nào được tạo ra một cách âm thầm.
+	a.stopPriceSync = pricing.StartSyncTicker(db, pricing.SyncHours(db))
 
 	a.booted = true
 	go a.firstRefresh()
@@ -192,6 +202,10 @@ func (a *App) refreshCatalog(force bool) {
 func (a *App) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.stopPriceSync != nil {
+		a.stopPriceSync()
+		a.stopPriceSync = nil
+	}
 	if a.Portal != nil {
 		if err := a.Portal.Close(); err != nil {
 			log.Printf("[mkp] đóng cổng người dùng: %v", err)

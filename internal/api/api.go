@@ -77,6 +77,11 @@ type Response struct {
 	Status      int
 	ContentType string
 	Body        []byte
+	// Headers là các tiêu đề thêm, ví dụ tên tệp gợi ý khi tải về. Chúng ghi đè
+	// tiêu đề mặc định cùng tên.
+	Headers map[string]string
+	// NoStore cấm mọi lớp đệm giữ lại câu trả lời này.
+	NoStore bool
 }
 
 // errBadRequest là lỗi do người gọi, không phải do hệ. Nó ra 400.
@@ -120,8 +125,12 @@ func bind(app *App, fn func(*App, *Ctx) (any, error)) func(*Ctx) (any, error) {
 }
 
 // Routes là BẢNG TUYẾN DUY NHẤT. Registration và Dispatch đều đọc từ đây.
+//
+// Phần thân chia thành mấy mảnh nằm ở tệp riêng. Chia không phải để cho gọn mà
+// để nhiều người sửa được cùng lúc mà không giẫm lên nhau: mỗi mảnh là một tệp,
+// và chỗ duy nhất chúng gặp nhau là mấy dòng nối ở cuối hàm này.
 func Routes(app *App) []Route {
-	return []Route{
+	out := []Route{
 		{"GET", "/health", bind(app, health), ""},
 
 		{"GET", "/keys", bind(app, keysList), ""},
@@ -188,6 +197,10 @@ func Routes(app *App) []Route {
 		{"GET", "/index.html", bind(app, adminPage), ""},
 		{"GET", "/", bind(app, adminPage), ""},
 	}
+	out = append(out, pricingExtraRoutes(app)...)
+	out = append(out, systemExtraRoutes(app)...)
+	out = append(out, portalAdminRoutes(app)...)
+	return out
 }
 
 // regRoute là một tuyến trong bản khai. Tên trường viết hoa vì máy chủ đọc
@@ -304,7 +317,7 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 		a.audit(route.Audit, ctx)
 	}
 	if res, ok := result.(Response); ok {
-		return reply(res.Status, res.ContentType, res.Body)
+		return replyWith(res)
 	}
 	payload, errMarshal := json.Marshal(result)
 	if errMarshal != nil {
@@ -324,22 +337,44 @@ type hostResponse struct {
 }
 
 // reply bọc một câu trả lời HTTP vào envelope.
+// cacheableTypes là các kiểu nội dung được phép nằm trong bộ nhớ đệm công
+// khai. Đây là danh sách CHO PHÉP chứ không phải danh sách cấm, và sự khác
+// biệt đó là một lỗi bảo mật đã suýt lọt: luật cũ viết là "mọi thứ không phải
+// JSON và không phải HTML thì đệm công khai một ngày", nên bản sao cơ sở dữ
+// liệu tải qua tuyến sao lưu cũng đi ra kèm lệnh cho mọi proxy trên đường giữ
+// lại một ngày. Với danh sách cho phép, một kiểu nội dung mới mặc định là
+// không đệm, và đó là chiều an toàn.
+var cacheableTypes = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/gif": true,
+	"image/webp": true, "image/svg+xml": true, "image/x-icon": true,
+	"font/woff2": true, "font/woff": true,
+}
+
 func reply(status int, contentType string, body []byte) ([]byte, error) {
-	// Trang quản trị không được nằm bộ nhớ đệm, còn ảnh thì bất biến nên đệm
-	// được lâu: thiếu điều này bảng điều khiển tải lại ảnh ở mọi lần chuyển
-	// trang.
+	return replyWith(Response{Status: status, ContentType: contentType, Body: body})
+}
+
+// replyWith dựng câu trả lời không phải JSON.
+//
+// Ảnh thương hiệu là bất biến nên đệm được lâu; thiếu điều đó thì bảng điều
+// khiển tải lại ảnh ở mọi lần chuyển trang. Mọi thứ khác không đệm.
+func replyWith(r Response) ([]byte, error) {
 	cache := "no-store"
-	if contentType != "application/json" && !strings.HasPrefix(contentType, "text/html") {
+	if !r.NoStore && cacheableTypes[r.ContentType] {
 		cache = "public, max-age=86400"
 	}
-	return OK(hostResponse{
-		StatusCode: status,
-		Headers: map[string][]string{
-			"Content-Type":  {contentType},
-			"Cache-Control": {cache},
-		},
-		Body: body,
-	})
+	headers := map[string][]string{
+		"Content-Type":  {r.ContentType},
+		"Cache-Control": {cache},
+	}
+	for k, v := range r.Headers {
+		headers[k] = []string{v}
+	}
+	status := r.Status
+	if status == 0 {
+		status = 200
+	}
+	return OK(hostResponse{StatusCode: status, Headers: headers, Body: r.Body})
 }
 
 // statusOf đổi lỗi thành mã HTTP và mã lỗi ngắn.

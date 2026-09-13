@@ -5,233 +5,1997 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manager Key Pro</title>
 <style>
-:root { color-scheme: light dark; --line: #d8dbe0; --muted: #6b7280;
-  --warn: #b45309; --error: #b91c1c; --ok: #15803d; --bg-soft: rgba(127,127,127,.08); }
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #16181d; --muted: #6b7280; --line: #e3e6ea;
+  --soft: #f6f7f9; --accent: #2563eb; --accent-soft: #eff4ff;
+  --ok: #15803d; --ok-soft: #eaf6ee; --warn: #b45309; --warn-soft: #fdf3e6;
+  --error: #b91c1c; --error-soft: #fdecec;
+  --radius: 8px; --nav: 208px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171c; --fg: #e6e8ec; --muted: #9aa1ab; --line: #2a2e36;
+    --soft: #1c1f26; --accent: #6ea0ff; --accent-soft: #1d2635;
+    --ok: #55c27f; --ok-soft: #17291f; --warn: #e0a458; --warn-soft: #2c2415;
+    --error: #f07a7a; --error-soft: #2d1a1a;
+  }
+}
 * { box-sizing: border-box; }
-body { margin: 0; padding: 16px; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-h1 { font-size: 18px; margin: 0 0 12px; }
-h2 { font-size: 15px; margin: 20px 0 8px; }
-.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-.health { display: flex; flex-wrap: wrap; gap: 16px; }
-.health div { min-width: 110px; }
-.health span { display: block; color: var(--muted); font-size: 12px; }
-.health b { font-size: 16px; font-variant-numeric: tabular-nums; }
-button, input, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line);
-  border-radius: 6px; background: transparent; color: inherit; }
-button { cursor: pointer; }
-.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
-table { border-collapse: collapse; width: 100%; min-width: 720px; }
-th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line);
-  white-space: nowrap; }
-th { font-size: 12px; color: var(--muted); font-weight: 600; }
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--bg-soft); }
-td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 12px;
-  border: 1px solid currentColor; }
-.tone-ok { color: var(--ok); }
-.tone-warn { color: var(--warn); }
-.tone-error { color: var(--error); }
-.tone-muted { color: var(--muted); }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+/* ---------------------------------------------------------------- khung */
+#app { display: flex; min-height: 100vh; }
+nav {
+  width: var(--nav); flex: 0 0 var(--nav); border-right: 1px solid var(--line);
+  background: var(--soft); padding: 14px 10px; position: sticky; top: 0;
+  height: 100vh; overflow-y: auto;
+}
+nav .brand { display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; font-weight: 600; }
+nav .brand img { width: 22px; height: 22px; border-radius: 5px; }
+nav a.item {
+  display: block; padding: 7px 10px; border-radius: 6px; color: var(--fg);
+  margin-bottom: 2px; white-space: nowrap;
+}
+nav a.item:hover { background: var(--bg); text-decoration: none; }
+nav a.item.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+nav .sep { border-top: 1px solid var(--line); margin: 10px 6px; }
+nav .foot { padding: 8px; color: var(--muted); font-size: 12px; }
+
+main { flex: 1; min-width: 0; padding: 18px 22px 60px; }
+header.page { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+header.page h1 { font-size: 19px; margin: 0; font-weight: 650; }
+header.page .sub { color: var(--muted); font-size: 13px; }
+header.page .grow { flex: 1; }
+
+/* --------------------------------------------------------------- phần tử */
+.card {
+  border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px 16px; margin-bottom: 14px; background: var(--bg);
+}
+.card > h2 { font-size: 14px; margin: 0 0 10px; font-weight: 650; }
+.card > h2 .hint { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.kpi .label { color: var(--muted); font-size: 12px; }
+.kpi .value { font-size: 22px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.kpi .note { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--soft); }
+td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.empty { color: var(--muted); padding: 18px 4px; }
+
+.badge {
+  display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px;
+  white-space: nowrap; border: 1px solid transparent;
+}
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.error { background: var(--error-soft); color: var(--error); }
+.badge.muted { background: var(--soft); color: var(--muted); }
+.dot { color: var(--warn); font-size: 11px; }
+.tag { color: var(--muted); font-size: 11px; margin-left: 4px; }
+
+button {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 11px; cursor: pointer;
+}
+button:hover { background: var(--soft); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { filter: brightness(1.06); }
+button.danger { color: var(--error); border-color: var(--error); }
+button.danger:hover { background: var(--error-soft); }
+button.link { border: 0; background: none; color: var(--accent); padding: 2px 4px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; }
+
+input[type=text], input[type=number], input[type=password], input[type=search], select, textarea {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+label.field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+label.field > input, label.field > select, label.field > textarea { color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+
+.modal-back {
+  position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex;
+  align-items: flex-start; justify-content: center; padding: 40px 16px; z-index: 40; overflow-y: auto;
+}
+.modal {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  width: min(760px, 100%); padding: 18px 20px;
+}
+.modal h2 { margin: 0 0 12px; font-size: 16px; }
+
+#toast {
+  position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column;
+  gap: 8px; z-index: 60; max-width: min(420px, 90vw);
+}
+#toast div {
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px;
+  background: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,.14);
+}
+#toast div.err { border-color: var(--error); color: var(--error); }
+#toast div.ok { border-color: var(--ok); color: var(--ok); }
+
 .muted { color: var(--muted); }
-.note { color: var(--error); margin: 8px 0; }
-dialog { border: 1px solid var(--line); border-radius: 10px; padding: 14px;
-  max-width: 96vw; width: 900px; }
-dialog::backdrop { background: rgba(0,0,0,.4); }
-.detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-@media (max-width: 640px) { body { padding: 10px; } th, td { padding: 5px 6px; } }
+.small { font-size: 12px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px;
+  cursor: pointer; background: var(--bg);
+}
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.bar { height: 6px; background: var(--soft); border-radius: 999px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 36px; }
+.spark > i { flex: 1; background: var(--accent); border-radius: 1px 1px 0 0; min-height: 1px; opacity: .75; }
+
+@media (max-width: 760px) {
+  #app { flex-direction: column; }
+  nav { width: auto; flex: none; height: auto; position: static; display: flex;
+        gap: 4px; overflow-x: auto; padding: 8px; }
+  nav .brand, nav .sep, nav .foot { display: none; }
+  main { padding: 14px; }
+}
 </style>
 </head>
 <body>
-<h1>Manager Key Pro — trang quản trị</h1>
-
-<section class="card health" id="health">
-  <div class="muted">Đang đọc tình trạng…</div>
-</section>
-
-<h2>Nhật ký request</h2>
-<div class="bar">
-  <input id="filter-key" placeholder="Mã key" size="14">
-  <input id="filter-model" placeholder="Model" size="18">
-  <select id="filter-outcome">
-    <option value="">Mọi kết quả</option>
-    <option value="ok">Thành công</option>
-    <option value="failed">Thất bại</option>
-  </select>
-  <button id="reload">Đọc lại</button>
-  <span class="muted" id="count"></span>
+<div id="app">
+  <nav>
+    <div class="brand"><img src="brand?file=logo" alt="" onerror="this.style.display='none'"><span>Manager Key Pro</span></div>
+    <a class="item" href="#/tong-quan">Tổng quan</a>
+    <a class="item" href="#/key">Key</a>
+    <a class="item" href="#/nguoi-dung">Người dùng</a>
+    <a class="item" href="#/goi">Gói &amp; đơn</a>
+    <a class="item" href="#/bang-gia">Bảng giá</a>
+    <a class="item" href="#/nhat-ky">Nhật ký</a>
+    <a class="item" href="#/he-thong">Hệ thống</a>
+    <div class="sep"></div>
+    <div class="foot" id="navFoot"></div>
+  </nav>
+  <main id="view"><div class="empty">Đang tải…</div></main>
 </div>
-<div id="error" class="note" hidden></div>
-<div class="scroll">
-  <table>
-    <thead><tr>
-      <th>Khi</th><th>Key</th><th>Model</th><th>Nhà cung cấp</th>
-      <th class="num">Vào</th><th class="num">Ra</th><th class="num">Tiền</th>
-      <th>Kết quả</th><th class="num">Số lượt</th>
-    </tr></thead>
-    <tbody id="rows"><tr><td colspan="9" class="muted">Đang đọc…</td></tr></tbody>
-  </table>
-</div>
-
-<dialog id="detail">
-  <div class="detail-head">
-    <h2 style="margin:0">Chuỗi lượt gọi</h2>
-    <button id="close">Đóng</button>
-  </div>
-  <div id="detail-body" class="muted">Đang đọc…</div>
-</dialog>
-
+<div id="toast"></div>
+<div id="modalRoot"></div>
+<script>/*__SHARED__*/</script>
 <script>
-// Bảng dịch mã lỗi do máy chủ nhúng vào lúc phục vụ. Trang này KHÔNG giữ bảng
-// dịch thứ hai: một mã chỉ có một cách gọi tên, và nó nằm ở tầng Go.
-const ERRCODES = /*__ERRCODES__*/{};
+'use strict';
+var S = window.Shared;
+var esc = S.esc, fmtMicro = S.fmtMicro, fmtTokens = S.fmtTokens, fmtWhen = S.fmtWhen;
+var fmtAgo = S.fmtAgo, fmtMs = S.fmtMs, outcomeBadge = S.outcomeBadge, codeLabel = S.codeLabel;
 
-// Trang được phục vụ dưới cùng tiền tố với mọi tuyến của nó, nên đường gọi là
-// đường tương đối. Ghi cứng tiền tố ở đây sẽ hỏng ngay khi máy chủ đổi cách
-// chuẩn hoá đường dẫn.
-const BASE = location.pathname.replace(/\/[^/]*$/, '/');
-
-async function api(path) {
-  const res = await fetch(BASE + path, { headers: { 'Accept': 'application/json' } });
-  const text = await res.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
-  return data;
-}
-
-const fmtTime = ms => !ms ? '—' : new Date(ms).toLocaleString('vi-VN', { hour12: false });
-const fmtInt = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString('vi-VN');
-// Tiền lưu bằng micro-credit, số nguyên. Chia ở đây là phép chia DUY NHẤT trên
-// đường hiển thị; không con số nào được cộng lại từ chỗ khác trước khi tới đây.
-const fmtMoney = micro => (Number(micro || 0) / 1e6).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-
-function outcomeCell(row) {
-  if (row.outcome === 'ok') return '<span class="tag tone-ok">Thành công</span>';
-  if (row.outcome !== 'failed') {
-    return row.finalized_at ? '<span class="tag tone-muted">—</span>'
-                            : '<span class="tag tone-muted">Đang chạy</span>';
-  }
-  const label = ERRCODES[row.error_code];
-  if (!label) return '<span class="tag tone-error">' + esc(row.error_code || 'Thất bại') + '</span>';
-  return '<span class="tag tone-' + esc(label.tone || 'error') + '" title="' +
-    esc(label.long + (label.why ? ' — ' + label.why : '')) + '">' + esc(label.short) + '</span>';
-}
-
-function esc(s) {
-  return String(s === null || s === undefined ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function showError(err) {
-  const box = document.getElementById('error');
-  box.textContent = 'Lỗi: ' + err.message;
-  box.hidden = false;
-}
-
-async function loadHealth() {
-  const box = document.getElementById('health');
-  try {
-    const h = await api('health');
-    box.innerHTML =
-      '<div><span>Phiên bản lược đồ</span><b>' + fmtInt(h.schema_version) + '</b></div>' +
-      '<div><span>Đang chạy</span><b>' + fmtInt(h.in_flight) + '</b></div>' +
-      '<div><span>Khởi động lúc</span><b>' + esc(fmtTime(h.started_at)) + '</b></div>';
-  } catch (err) {
-    box.innerHTML = '<div class="note">Không đọc được tình trạng: ' + esc(err.message) + '</div>';
-  }
-}
-
-async function loadLogs() {
-  const body = document.getElementById('rows');
-  document.getElementById('error').hidden = true;
-  const params = new URLSearchParams({ limit: '100' });
-  const keyID = document.getElementById('filter-key').value.trim();
-  const model = document.getElementById('filter-model').value.trim();
-  const outcome = document.getElementById('filter-outcome').value;
-  if (keyID) params.set('key_id', keyID);
-  if (model) params.set('model', model);
-  if (outcome) params.set('outcome', outcome);
-
-  body.innerHTML = '<tr><td colspan="9" class="muted">Đang đọc…</td></tr>';
-  try {
-    const data = await api('logs?' + params.toString());
-    const logs = (data && data.logs) || [];
-    document.getElementById('count').textContent = logs.length + ' dòng';
-    if (!logs.length) {
-      body.innerHTML = '<tr><td colspan="9" class="muted">Chưa có request nào.</td></tr>';
-      return;
+/* ------------------------------------------------------------------ Api */
+// Mọi lời gọi đi qua đây, và đây là chỗ DUY NHẤT biết hình dạng envelope.
+//
+// Envelope luôn có ok, và khi không ok thì có error.code cộng error.message.
+// Ném lỗi kèm nguyên văn thông điệp máy chủ trả về, không thay bằng câu chung
+// chung: câu của máy chủ nói được chuyện gì đã xảy ra, câu chung chung thì
+// không.
+var Api = (function () {
+  var base = location.pathname.replace(/\/(index\.html)?$/, '') || '';
+  function url(path, query) {
+    var u = base + path;
+    if (query) {
+      var parts = [];
+      Object.keys(query).forEach(function (k) {
+        var v = query[k];
+        if (v === undefined || v === null || v === '') return;
+        parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+      });
+      if (parts.length) u += '?' + parts.join('&');
     }
-    body.innerHTML = logs.map(r =>
-      '<tr data-id="' + esc(r.request_id) + '">' +
-      '<td>' + esc(fmtTime(r.started_at)) + '</td>' +
-      '<td>' + esc(r.key_id) + '</td>' +
-      '<td>' + esc(r.model_resolved || r.model_requested) + '</td>' +
-      '<td>' + esc(r.provider || '—') + '</td>' +
-      '<td class="num">' + fmtInt(r.input_tokens) + '</td>' +
-      '<td class="num">' + fmtInt(r.output_tokens) + '</td>' +
-      '<td class="num">' + fmtMoney(r.cost_micro) + '</td>' +
-      '<td>' + outcomeCell(r) + '</td>' +
-      '<td class="num">' + fmtInt(r.settlement_lines) + '</td>' +
-      '</tr>').join('');
-    body.querySelectorAll('tr').forEach(tr =>
-      tr.addEventListener('click', () => openDetail(tr.dataset.id)));
-  } catch (err) {
-    body.innerHTML = '<tr><td colspan="9" class="muted">Không đọc được.</td></tr>';
-    showError(err);
+    return u;
   }
-}
-
-async function openDetail(requestID) {
-  const dialog = document.getElementById('detail');
-  const box = document.getElementById('detail-body');
-  box.innerHTML = '<div class="muted">Đang đọc…</div>';
-  dialog.showModal();
-  try {
-    const data = await api('logs/attempts?request_id=' + encodeURIComponent(requestID));
-    const attempts = data.attempts || [];
-    const settlements = data.settlements || [];
-    box.innerHTML =
-      '<p class="muted">Request ' + esc(requestID) + '</p>' +
-      '<h2>Lượt gọi nhà cung cấp (' + attempts.length + ')</h2>' +
-      (attempts.length ? table(
-        ['Khi', 'Credential', 'Nhà cung cấp', 'Model', 'Hỏng', 'Vào', 'Ra', 'Ghép bằng', 'Lệch'],
-        attempts.map(t => [
-          fmtTime(t.requested_at), t.auth_id || '—', t.provider || '—', t.model || '—',
-          t.failed ? ('có (' + t.failure_status + ')') : 'không',
-          fmtInt(t.input), fmtInt(t.output), t.match_method || '—',
-          t.divergence_micro === null ? '—' : fmtMoney(t.divergence_micro),
-        ])) : '<p class="muted">Chưa có lượt gọi nào được ghi.</p>') +
-      '<h2>Dòng chốt tiền (' + settlements.length + ')</h2>' +
-      (settlements.length ? table(
-        ['Khoá lượt', 'Loại', 'Model', 'Vào', 'Đọc đệm', 'Ghi đệm', 'Ra', 'Suy luận', 'Tiền', 'Đã thu', 'Chưa thu'],
-        settlements.map(s => [
-          s.attempt_key, s.kind, s.model || '—',
-          fmtInt(s.uncached_input), fmtInt(s.cache_read), fmtInt(s.cache_write),
-          fmtInt(s.output), fmtInt(s.reasoning), fmtMoney(s.cost_micro),
-          fmtMoney(s.charged_wallet_micro + s.charged_quota_micro_equiv),
-          fmtMoney(s.uncovered_micro),
-        ])) : '<p class="muted">Request này chưa có dòng chốt nào.</p>');
-  } catch (err) {
-    box.innerHTML = '<div class="note">Không đọc được: ' + esc(err.message) + '</div>';
+  function unwrap(res) {
+    return res.text().then(function (raw) {
+      var env;
+      try { env = JSON.parse(raw); } catch (e) {
+        throw new Error('máy chủ trả về dữ liệu không đọc được (' + res.status + ')');
+      }
+      if (!env || env.ok !== true) {
+        var err = (env && env.error) || {};
+        var e = new Error(err.message || 'lỗi không rõ');
+        e.code = err.code || '';
+        e.status = err.http_status || res.status;
+        throw e;
+      }
+      return env.result;
+    });
   }
+  return {
+    get: function (path, query) { return fetch(url(path, query)).then(unwrap); },
+    send: function (method, path, body, query) {
+      return fetch(url(path, query), {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      }).then(unwrap);
+    },
+    post: function (path, body, query) { return Api.send('POST', path, body, query); },
+    put: function (path, body, query) { return Api.send('PUT', path, body, query); },
+    del: function (path, query) { return Api.send('DELETE', path, undefined, query); },
+    url: url
+  };
+})();
+
+/* ----------------------------------------------------------------- UI */
+function toast(msg, kind) {
+  var box = document.createElement('div');
+  if (kind) box.className = kind;
+  box.textContent = msg;
+  document.getElementById('toast').appendChild(box);
+  setTimeout(function () { box.remove(); }, kind === 'err' ? 7000 : 3500);
+}
+function fail(err) {
+  var text = err && err.message ? err.message : String(err);
+  if (err && err.code) text += ' (' + err.code + ')';
+  toast(text, 'err');
+}
+function ok(msg) { toast(msg, 'ok'); }
+
+// modal mở một hộp thoại. Trả về một hàm đóng, để nơi gọi tự quyết lúc nào
+// đóng thay vì hộp thoại tự đoán.
+function modal(title, bodyHTML, onMount) {
+  var back = document.createElement('div');
+  back.className = 'modal-back';
+  back.innerHTML = '<div class="modal"><h2>' + esc(title) + '</h2><div class="body"></div></div>';
+  back.querySelector('.body').innerHTML = bodyHTML;
+  function close() { back.remove(); }
+  back.addEventListener('click', function (e) { if (e.target === back) close(); });
+  document.addEventListener('keydown', function onKey(e) {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
+  });
+  document.getElementById('modalRoot').appendChild(back);
+  if (onMount) onMount(back.querySelector('.body'), close);
+  return close;
 }
 
-function table(headers, rows) {
-  return '<div class="scroll"><table><thead><tr>' +
-    headers.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
-    rows.map(cells => '<tr>' + cells.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') +
-    '</tbody></table></div>';
+function confirmBox(title, message, onYes) {
+  modal(title,
+    '<p>' + esc(message) + '</p><div class="row end"><button data-no>Huỷ</button>' +
+    '<button class="danger" data-yes>Đồng ý</button></div>',
+    function (body, close) {
+      body.querySelector('[data-no]').onclick = close;
+      body.querySelector('[data-yes]').onclick = function () { close(); onYes(); };
+    });
 }
 
-document.getElementById('reload').addEventListener('click', loadLogs);
-document.getElementById('close').addEventListener('click', () =>
-  document.getElementById('detail').close());
-document.getElementById('filter-outcome').addEventListener('change', loadLogs);
+// table dựng một bảng từ định nghĩa cột. Gom về một chỗ để mọi bảng trên trang
+// có cùng khoảng cách, cùng cách canh số, và cùng cách nói "không có gì".
+function table(cols, rows, opts) {
+  opts = opts || {};
+  if (!rows || !rows.length) return '<div class="empty">' + esc(opts.empty || 'Chưa có dữ liệu.') + '</div>';
+  var head = cols.map(function (c) {
+    return '<th' + (c.num ? ' class="num"' : '') + '>' + esc(c.title) + '</th>';
+  }).join('');
+  var body = rows.map(function (r, i) {
+    var tds = cols.map(function (c) {
+      var v = c.cell ? c.cell(r, i) : esc(r[c.key]);
+      var cls = [];
+      if (c.num) cls.push('num');
+      if (c.mono) cls.push('mono');
+      return '<td' + (cls.length ? ' class="' + cls.join(' ') + '"' : '') + '>' + v + '</td>';
+    }).join('');
+    var attrs = opts.rowAttrs ? opts.rowAttrs(r, i) : '';
+    return '<tr' + (opts.clickable ? ' class="clickable"' : '') + ' ' + attrs + '>' + tds + '</tr>';
+  }).join('');
+  return '<div class="scroll"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+}
 
-loadHealth();
-loadLogs();
+function field(label, name, opts) {
+  opts = opts || {};
+  var tag;
+  if (opts.options) {
+    tag = '<select name="' + esc(name) + '">' + opts.options.map(function (o) {
+      var val = o.value !== undefined ? o.value : o;
+      var text = o.label !== undefined ? o.label : o;
+      return '<option value="' + esc(val) + '"' +
+        (String(val) === String(opts.value) ? ' selected' : '') + '>' + esc(text) + '</option>';
+    }).join('') + '</select>';
+  } else if (opts.textarea) {
+    tag = '<textarea name="' + esc(name) + '" rows="' + (opts.rows || 3) + '">' + esc(opts.value || '') + '</textarea>';
+  } else {
+    tag = '<input type="' + (opts.type || 'text') + '" name="' + esc(name) + '" value="' +
+      esc(opts.value === undefined ? '' : opts.value) + '"' +
+      (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + '>';
+  }
+  return '<label class="field"><span>' + esc(label) + (opts.hint ? ' <span class="muted">' + esc(opts.hint) + '</span>' : '') +
+    '</span>' + tag + '</label>';
+}
+
+function formValues(root) {
+  var out = {};
+  root.querySelectorAll('[name]').forEach(function (el) {
+    if (el.type === 'checkbox') out[el.name] = el.checked;
+    else out[el.name] = el.value;
+  });
+  return out;
+}
+
+function copy(text, what) {
+  navigator.clipboard.writeText(text).then(function () {
+    ok((what || 'Đã chép') + ' vào bộ nhớ tạm');
+  }).catch(function () { toast('Trình duyệt không cho chép tự động', 'err'); });
+}
+
+/* -------------------------------------------------------------- Router */
+// Bộ định tuyến theo dấu thăng, không phụ thuộc máy chủ. Máy chủ chỉ phục vụ
+// một trang duy nhất, nên mọi đường dẫn con phải nằm sau dấu thăng.
+var Router = (function () {
+  var routes = {};
+  var current = '';
+  function parse() {
+    var raw = (location.hash || '#/tong-quan').slice(1);
+    var q = {};
+    var qi = raw.indexOf('?');
+    if (qi >= 0) {
+      raw.slice(qi + 1).split('&').forEach(function (pair) {
+        var kv = pair.split('=');
+        q[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+      });
+      raw = raw.slice(0, qi);
+    }
+    return { path: raw, query: q };
+  }
+  function render() {
+    var r = parse();
+    current = r.path;
+    document.querySelectorAll('nav a.item').forEach(function (a) {
+      a.classList.toggle('on', a.getAttribute('href') === '#' + r.path.split('/').slice(0, 2).join('/'));
+    });
+    var fn = routes[r.path] || routes[r.path.split('/').slice(0, 2).join('/')] || routes['#404'];
+    var view = document.getElementById('view');
+    view.innerHTML = '<div class="empty">Đang tải…</div>';
+    Promise.resolve()
+      .then(function () { return fn(view, r.query, r.path); })
+      .catch(function (err) {
+        fail(err);
+        view.innerHTML = '<div class="card"><h2>Không tải được trang</h2><p class="muted">' +
+          esc(err && err.message ? err.message : String(err)) + '</p></div>';
+      });
+  }
+  return {
+    on: function (path, fn) { routes[path] = fn; },
+    start: function () { window.addEventListener('hashchange', render); render(); },
+    reload: render,
+    go: function (path) { if (location.hash === '#' + path) render(); else location.hash = path; },
+    path: function () { return current; }
+  };
+})();
+
+function page(title, sub, bodyHTML) {
+  return '<header class="page"><h1>' + esc(title) + '</h1>' +
+    (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') +
+    '<span class="grow"></span><span id="pageTools"></span></header>' + bodyHTML;
+}
+</script>
+<script>
+'use strict';
+
+/* ------------------------------------------------------- cột nhật ký chung */
+// Một định nghĩa cột, dùng cho cả bảng tổng quan lẫn bảng nhật ký đầy đủ.
+//
+// Cộng riêng ba khoản đầu vào ở đây là sai chỗ: máy chủ đã cộng sẵn trong câu
+// truy vấn trên khung nhìn, và giao diện chỉ đọc. Bản trước để mỗi màn hình tự
+// cộng lại theo cách riêng, nên hai bảng cạnh nhau nói hai con số.
+function logColumns(opts) {
+  opts = opts || {};
+  var cols = [
+    { title: 'Khi', cell: function (r) {
+        return '<span title="' + esc(fmtWhen(r.started_at)) + '">' + esc(fmtAgo(r.started_at)) + '</span>';
+      } },
+    { title: 'Key', mono: true, cell: function (r) {
+        return '<a href="#/key/' + encodeURIComponent(r.key_id) + '">' + esc(r.key_id) + '</a>';
+      } },
+    { title: 'Model', cell: function (r) {
+        var name = r.model_resolved || r.model_requested || '';
+        var alias = (r.model_requested && r.model_requested !== r.model_resolved)
+          ? '<div class="small muted">khách gọi: ' + esc(r.model_requested) + '</div>' : '';
+        return esc(name) + alias;
+      } },
+    { title: 'Nhà cung cấp', cell: function (r) { return esc(r.provider || ''); } },
+    { title: 'Vào', num: true, cell: function (r) {
+        var detail = (r.cache_read || r.cache_write)
+          ? '<div class="small muted">đệm ' + fmtTokens(r.cache_read + r.cache_write) + '</div>' : '';
+        return fmtTokens(r.input_tokens) + detail;
+      } },
+    { title: 'Ra', num: true, cell: function (r) {
+        var think = r.reasoning_tokens
+          ? '<div class="small muted">suy luận ' + fmtTokens(r.reasoning_tokens) + '</div>' : '';
+        return fmtTokens(r.output_tokens) + think;
+      } },
+    { title: 'Tiền', num: true, cell: function (r) {
+        var extra = r.uncovered_micro
+          ? '<div class="small" style="color:var(--warn)">chưa thu ' + fmtMicro(r.uncovered_micro) + '</div>' : '';
+        return fmtMicro(r.cost_micro) + S.tokenSourceLabel(r.token_source) + extra;
+      } },
+    { title: 'Kết quả', cell: function (r) { return outcomeBadge(r); } },
+    { title: 'Lượt', num: true, cell: function (r) {
+        return r.settlement_lines > 1
+          ? '<b title="Request này có nhiều lượt đã tính tiền">' + r.settlement_lines + '</b>'
+          : String(r.settlement_lines || 0);
+      } }
+  ];
+  if (opts.dropKey) cols.splice(1, 1);
+  return cols;
+}
+
+function logTable(rows, opts) {
+  return table(logColumns(opts), rows, {
+    clickable: true,
+    empty: 'Chưa có request nào.',
+    rowAttrs: function (r) { return 'data-req="' + esc(r.request_id) + '"'; }
+  });
+}
+
+function wireLogRows(root) {
+  root.querySelectorAll('tr[data-req]').forEach(function (tr) {
+    tr.addEventListener('click', function (e) {
+      if (e.target.closest('a')) return;
+      showRequest(tr.getAttribute('data-req'));
+    });
+  });
+}
+
+/* -------------------------------------------- chi tiết một request */
+// Màn hình này là chỗ trả lời câu "tiền đó ở đâu ra".
+//
+// Nó hiện HAI danh sách tách bạch: các lượt gọi nhà cung cấp (bằng chứng máy
+// chủ gửi về) và các dòng đã chốt tiền (thứ thật sự trừ tiền). Bản trước trộn
+// hai thứ đó vào một bảng, nên một request có hai lượt gọi hiện ra như đã tính
+// tiền hai lần, còn một lượt bị ngắt có tính tiền thì lẫn vào đám bằng chứng.
+function showRequest(requestID) {
+  Api.get('/logs/attempts', { request_id: requestID }).then(function (data) {
+    var attempts = data.attempts || [];
+    var settlements = data.settlements || [];
+
+    var settleHTML = table([
+      { title: 'Lượt', mono: true, cell: function (s) {
+          return esc(s.attempt_key === 'served' ? 'đã phục vụ' : s.attempt_key);
+        } },
+      { title: 'Loại', cell: function (s) {
+          var map = { served: 'Đã phục vụ', interrupted: 'Bị ngắt giữa chừng', released: 'Hoàn nguyên' };
+          return esc(map[s.kind] || s.kind);
+        } },
+      { title: 'Vào', num: true, cell: function (s) {
+          return fmtTokens(s.uncached_input) +
+            (s.cache_read ? '<div class="small muted">đọc đệm ' + fmtTokens(s.cache_read) + '</div>' : '') +
+            (s.cache_write ? '<div class="small muted">ghi đệm ' + fmtTokens(s.cache_write) + '</div>' : '');
+        } },
+      { title: 'Ra', num: true, cell: function (s) {
+          return fmtTokens(s.output) +
+            (s.reasoning ? '<div class="small muted">suy luận ' + fmtTokens(s.reasoning) + '</div>' : '');
+        } },
+      { title: 'Không phân loại', num: true, cell: function (s) {
+          return s.unclassified
+            ? '<span title="Phần tổng không quy được về khoản nào. Không tính tiền.">' +
+              fmtTokens(s.unclassified) + '</span>' : '0';
+        } },
+      { title: 'Nguồn số', cell: function (s) {
+          return esc(s.token_source) + (s.token_quality ? '<div class="small muted">' + esc(s.token_quality) + '</div>' : '');
+        } },
+      { title: 'Hệ số', num: true, cell: function (s) { return String(s.multiplier || 1); } },
+      { title: 'Tiền', num: true, cell: function (s) { return fmtMicro(s.cost_micro); } },
+      { title: 'Thu từ ví', num: true, cell: function (s) { return fmtMicro(s.charged_wallet_micro); } },
+      { title: 'Thu từ gói', num: true, cell: function (s) { return fmtMicro(s.charged_quota_micro_equiv); } },
+      { title: 'Chưa thu', num: true, cell: function (s) {
+          if (!s.uncovered_micro) return '0';
+          return '<span style="color:var(--warn)" title="' + esc(s.uncovered_reason) + '">' +
+            fmtMicro(s.uncovered_micro) + '</span>';
+        } },
+      { title: 'Chốt lúc', cell: function (s) {
+          return esc(fmtWhen(s.settled_at)) + '<div class="small muted">' + esc(s.settled_by) + '</div>';
+        } }
+    ], settlements, { empty: 'Request này chưa chốt tiền lần nào.' });
+
+    var attemptHTML = table([
+      { title: 'Gọi lúc', cell: function (a) { return esc(fmtWhen(a.requested_at)); } },
+      { title: 'Nhà cung cấp', cell: function (a) {
+          return esc(a.provider) + '<div class="small muted mono">' + esc(a.auth_id) + '</div>';
+        } },
+      { title: 'Model', cell: function (a) { return esc(a.model); } },
+      { title: 'Kết quả', cell: function (a) {
+          return a.failed
+            ? '<span class="badge error">Hỏng ' + (a.failure_status || '') + '</span>'
+            : '<span class="badge ok">Xong</span>';
+        } },
+      { title: 'Vào', num: true, cell: function (a) { return fmtTokens(a.input); } },
+      { title: 'Ra', num: true, cell: function (a) { return fmtTokens(a.output); } },
+      { title: 'Chờ', num: true, cell: function (a) {
+          return esc(fmtMs(a.ttft_ms)) + '<div class="small muted">' + esc(fmtMs(a.latency_ms)) + '</div>';
+        } },
+      { title: 'Ghép bằng', cell: function (a) { return esc(a.match_method || ''); } },
+      { title: 'Lệch', num: true, cell: function (a) {
+          if (a.divergence_micro === null || a.divergence_micro === undefined) return '';
+          return '<span style="color:var(--warn)" title="Số nhà cung cấp khai lệch so với con số đã chốt">' +
+            fmtMicro(a.divergence_micro) + '</span>';
+        } },
+      { title: 'Lỗi', cell: function (a) {
+          return a.failure_body ? '<span class="small mono">' + esc(a.failure_body.slice(0, 160)) + '</span>' : '';
+        } }
+    ], attempts, { empty: 'Máy chủ chưa gửi bản ghi lượt gọi nào cho request này.' });
+
+    modal('Chuỗi lượt gọi',
+      '<p class="mono small muted">' + esc(requestID) + '</p>' +
+      '<h3 style="font-size:13px;margin:14px 0 6px">Dòng đã chốt tiền (' + settlements.length + ')</h3>' +
+      '<p class="small muted">Đây là thứ thật sự trừ tiền. Mỗi dòng là một lượt đã tính.</p>' +
+      settleHTML +
+      '<h3 style="font-size:13px;margin:18px 0 6px">Lượt gọi nhà cung cấp (' + attempts.length + ')</h3>' +
+      '<p class="small muted">Bằng chứng máy chủ gửi về. Chúng không quyết định tiền; chúng đối chiếu với dòng trên.</p>' +
+      attemptHTML +
+      '<div class="row end" style="margin-top:14px">' +
+      '<button data-clean class="danger">Làm sạch nội dung đã lưu</button>' +
+      '<button data-close class="primary">Đóng</button></div>',
+      function (body, close) {
+        body.querySelector('[data-close]').onclick = close;
+        body.querySelector('[data-clean]').onclick = function () {
+          confirmBox('Làm sạch nội dung', 'Xoá nội dung câu hỏi và câu trả lời đã lưu của request này. Số liệu tiền và token giữ nguyên.', function () {
+            Api.put('/logs', { request_id: requestID })
+              .then(function () { ok('Đã làm sạch nội dung'); close(); })
+              .catch(fail);
+          });
+        };
+      });
+  }).catch(fail);
+}
+</script>
+<script>
+'use strict';
+
+/* =========================================================== Tổng quan */
+Router.on('/tong-quan', function (view) {
+  var now = Date.now();
+  return Promise.all([
+    Api.get('/stats', { from: now - 86400000, to: now }),
+    Api.get('/logs', { limit: 20 }),
+    Api.get('/logs/inflight'),
+    Api.get('/health')
+  ]).then(function (r) {
+    var st = r[0], logs = r[1].logs || [], inflight = r[2].inflight || [], health = r[3];
+    document.getElementById('navFoot').textContent =
+      'lược đồ v' + health.schema_version + ' · chạy ' + fmtAgo(health.started_at).replace(' trước', '');
+
+    var errorRows = (st.errors || []).map(function (e) {
+      var l = codeLabel(e.code);
+      return '<tr><td>' + outcomeBadge({ outcome: 'failed', error_code: e.code }) +
+        '</td><td class="small muted">' + esc(l ? l.long : e.code) +
+        '</td><td class="num">' + e.hits + '</td></tr>';
+    }).join('');
+
+    view.innerHTML = page('Tổng quan', 'hai mươi tư giờ gần nhất',
+      '<div class="kpis">' +
+        kpi('Request', st.requests, st.ok + ' thành công · ' + st.failed + ' thất bại') +
+        kpi('Đã thu', fmtMicro(st.charged_micro) + ' credit',
+            st.uncovered_micro ? 'chưa thu được ' + fmtMicro(st.uncovered_micro) : 'thu đủ') +
+        kpi('Token', fmtTokens(st.total_tokens), 'cộng từ dòng đã chốt') +
+        kpi('Đang chạy', inflight.length, inflight.length ? 'có request chưa kết thúc' : 'không còn request nào treo') +
+      '</div>' +
+      (errorRows
+        ? '<div class="card"><h2>Lý do thất bại<span class="hint">đếm theo mã, không suy diễn</span></h2>' +
+          '<div class="scroll"><table><tbody>' + errorRows + '</tbody></table></div></div>'
+        : '') +
+      (inflight.length
+        ? '<div class="card"><h2>Đang chạy<span class="hint">' + inflight.length + ' request</span></h2>' +
+          table([
+            { title: 'Bắt đầu', cell: function (r) { return esc(fmtAgo(r.started_at)); } },
+            { title: 'Key', mono: true, key: 'key_id' },
+            { title: 'Model', key: 'model_resolved' },
+            { title: 'Dạng', cell: function (r) { return r.stream ? 'luồng' : 'một lần'; } }
+          ], inflight, { empty: '' }) + '</div>'
+        : '') +
+      '<div class="card"><h2>Hai mươi request gần nhất<span class="hint">bấm một dòng để xem chuỗi lượt gọi</span></h2>' +
+      '<div id="recent">' + logTable(logs) + '</div></div>');
+    wireLogRows(view);
+  });
+});
+
+function kpi(label, value, note) {
+  return '<div class="kpi"><div class="label">' + esc(label) + '</div>' +
+    '<div class="value">' + esc(String(value)) + '</div>' +
+    '<div class="note">' + esc(note || '') + '</div></div>';
+}
+
+/* ============================================================= Nhật ký */
+Router.on('/nhat-ky', function (view, q) {
+  var filters = {
+    key_id: q.key_id || '', user_id: q.user_id || '', model: q.model || '',
+    outcome: q.outcome || '', error_code: q.error_code || '',
+    from: q.from || '', to: q.to || '', limit: q.limit || '100'
+  };
+  var codeOptions = [{ value: '', label: 'mọi mã lỗi' }].concat(
+    Object.keys(S.CODES).sort().map(function (c) {
+      return { value: c, label: S.CODES[c].short + ' (' + c + ')' };
+    }));
+
+  view.innerHTML = page('Nhật ký', 'mọi con số ở đây đọc từ một nguồn duy nhất',
+    '<div class="card"><h2>Bộ lọc</h2><div class="grid2" id="filters">' +
+      field('Key', 'key_id', { value: filters.key_id, placeholder: 'k_...' }) +
+      field('Người dùng', 'user_id', { value: filters.user_id, placeholder: 'u_...' }) +
+      field('Model', 'model', { value: filters.model }) +
+      field('Kết quả', 'outcome', { value: filters.outcome, options: [
+        { value: '', label: 'tất cả' }, { value: 'ok', label: 'thành công' }, { value: 'failed', label: 'thất bại' }] }) +
+      field('Mã lỗi', 'error_code', { value: filters.error_code, options: codeOptions }) +
+      field('Từ', 'from', { value: filters.from, placeholder: 'mili giây hoặc bỏ trống' }) +
+      field('Đến', 'to', { value: filters.to, placeholder: 'mili giây hoặc bỏ trống' }) +
+      field('Số dòng', 'limit', { value: filters.limit, options: ['50', '100', '200', '500', '1000'] }) +
+    '</div><div class="row end" style="margin-top:10px">' +
+      '<button data-reset>Xoá lọc</button>' +
+      '<button class="primary" data-apply>Lọc</button></div></div>' +
+    '<div class="card"><h2>Kết quả</h2><div id="rows"><div class="empty">Đang tải…</div></div></div>');
+
+  var tools = document.getElementById('pageTools');
+  tools.innerHTML = '<button data-orphans>Lượt gọi mồ côi</button> ' +
+    '<button data-diverge>Độ lệch</button> <button data-cfg>Chế độ ghi log</button>';
+  tools.querySelector('[data-orphans]').onclick = showOrphans;
+  tools.querySelector('[data-diverge]').onclick = showDivergences;
+  tools.querySelector('[data-cfg]').onclick = showLogConfig;
+
+  function load() {
+    var vals = formValues(document.getElementById('filters'));
+    var rows = document.getElementById('rows');
+    rows.innerHTML = '<div class="empty">Đang tải…</div>';
+    Api.get('/logs', vals).then(function (data) {
+      rows.innerHTML = logTable(data.logs || []);
+      wireLogRows(rows);
+    }).catch(function (e) { fail(e); rows.innerHTML = '<div class="empty">Không đọc được.</div>'; });
+  }
+  view.querySelector('[data-apply]').onclick = load;
+  view.querySelector('[data-reset]').onclick = function () {
+    document.querySelectorAll('#filters [name]').forEach(function (el) { el.value = ''; });
+    load();
+  };
+  load();
+});
+
+// showOrphans hiện các lượt gọi KHÔNG ghép được về request nào.
+//
+// Ghép dựa vào key, credential và mốc thời gian, vì bản ghi mức dùng của máy
+// chủ không mang mã request. Số này lớn lên nghĩa là phép ghép đang trượt, và
+// đó là thứ phải nhìn thấy chứ không phải giấu đi.
+function showOrphans() {
+  Api.get('/logs/orphans', { limit: 200 }).then(function (data) {
+    modal('Lượt gọi mồ côi', table([
+      { title: 'Nhận lúc', cell: function (a) { return esc(fmtWhen(a.received_at)); } },
+      { title: 'Key', mono: true, key: 'key_id' },
+      { title: 'Nhà cung cấp', key: 'provider' },
+      { title: 'Model', key: 'model' },
+      { title: 'Vào', num: true, cell: function (a) { return fmtTokens(a.input); } },
+      { title: 'Ra', num: true, cell: function (a) { return fmtTokens(a.output); } },
+      { title: 'Hỏng', cell: function (a) { return a.failed ? 'có' : ''; } }
+    ], data.attempts || [], { empty: 'Không có lượt gọi nào mồ côi. Phép ghép đang đúng.' }));
+  }).catch(fail);
+}
+
+function showDivergences() {
+  Api.get('/logs/divergences', { limit: 200 }).then(function (data) {
+    modal('Độ lệch giữa lời khai và con số đã chốt',
+      '<p class="small muted">Đây chỉ là ghi nhận. Con số đã chốt KHÔNG bị sửa theo lời khai về sau.</p>' +
+      table([
+        { title: 'Request', mono: true, cell: function (a) { return esc((a.request_id || '').slice(0, 8)); } },
+        { title: 'Nhà cung cấp', key: 'provider' },
+        { title: 'Model', key: 'model' },
+        { title: 'Lệch', num: true, cell: function (a) { return fmtMicro(a.divergence_micro); } },
+        { title: 'Nhận lúc', cell: function (a) { return esc(fmtWhen(a.received_at)); } }
+      ], data.attempts || [], { empty: 'Không có độ lệch nào đáng ghi.' }));
+  }).catch(fail);
+}
+
+function showLogConfig() {
+  Api.get('/logs/config').then(function (cfg) {
+    modal('Chế độ ghi log',
+      '<p class="small muted">Chế độ đầy đủ lưu thêm nội dung câu hỏi và câu trả lời, có hạn xoá. ' +
+      'Số liệu token và tiền được ghi ở MỌI chế độ, vì chúng là số đo chứ không phải nội dung.</p>' +
+      '<div class="grid2">' +
+      field('Chế độ chung', 'log_mode_global', { value: cfg.global, options: [
+        { value: 'normal', label: 'thường' }, { value: 'full', label: 'đầy đủ' },
+        { value: 'error_only', label: 'chỉ khi lỗi' }] }) +
+      field('Giữ nội dung (giờ)', 'full_log_retention_hours', { value: cfg.retention_hours, type: 'number' }) +
+      '</div>' +
+      '<div class="row end" style="margin-top:12px"><button data-save class="primary">Lưu</button></div>',
+      function (body, close) {
+        body.querySelector('[data-save]').onclick = function () {
+          Api.post('/logs/config', formValues(body))
+            .then(function () { ok('Đã lưu'); close(); }).catch(fail);
+        };
+      });
+  }).catch(fail);
+}
+</script>
+<script>
+'use strict';
+
+var DIMENSIONS = [
+  { value: 'credit', label: 'tiền (micro-credit)' },
+  { value: 'token', label: 'token' },
+  { value: 'request', label: 'lượt gọi' }
+];
+
+/* ================================================================= Key */
+Router.on('/key', function (view, q) {
+  return Api.get('/keys', { limit: 500 }).then(function (data) {
+    var keys = data.keys || [];
+    view.innerHTML = page('Key', keys.length + ' key',
+      '<div class="card"><div class="row" style="margin-bottom:10px">' +
+      '<input type="search" id="q" placeholder="lọc theo mã, tên hoặc chủ" style="flex:1;min-width:180px">' +
+      '</div><div id="rows"></div></div>');
+    document.getElementById('pageTools').innerHTML = '<button class="primary" data-new>Tạo key</button>';
+    document.querySelector('[data-new]').onclick = function () { newKeyDialog(); };
+
+    function draw() {
+      var needle = document.getElementById('q').value.trim().toLowerCase();
+      var rows = keys.filter(function (k) {
+        if (!needle) return true;
+        return (k.id + ' ' + k.name + ' ' + k.user_id).toLowerCase().indexOf(needle) >= 0;
+      });
+      document.getElementById('rows').innerHTML = table([
+        { title: 'Key', mono: true, cell: function (k) {
+            return '<a href="#/key/' + encodeURIComponent(k.id) + '">' + esc(k.id) + '</a>' +
+              '<div class="small muted">' + esc(k.masked) + '</div>';
+          } },
+        { title: 'Tên', cell: function (k) { return esc(k.name || ''); } },
+        { title: 'Chủ', mono: true, cell: function (k) {
+            return '<a href="#/nguoi-dung/' + encodeURIComponent(k.user_id) + '">' + esc(k.user_id) + '</a>';
+          } },
+        { title: 'Trạng thái', cell: function (k) { return keyStatusBadge(k.status); } },
+        { title: 'Hết hạn', cell: function (k) {
+            return k.expires_at === -1 ? '<span class="muted">không</span>' : esc(fmtWhen(k.expires_at));
+          } },
+        { title: 'Giới hạn', cell: function (k) {
+            var bits = [];
+            if (k.rpm > 0) bits.push(k.rpm + ' lượt/phút');
+            if (k.allowed_models && k.allowed_models.length) bits.push(k.allowed_models.length + ' model');
+            if (k.allowed_providers && k.allowed_providers.length) bits.push(k.allowed_providers.length + ' nhà cung cấp');
+            if (k.ip_allowlist && k.ip_allowlist.length) bits.push(k.ip_allowlist.length + ' IP');
+            return bits.length ? '<span class="small">' + esc(bits.join(' · ')) + '</span>' : '<span class="muted">không</span>';
+          } },
+        { title: 'Tràn sang ví', cell: function (k) {
+            return k.overflow_to_wallet ? 'có' : '<span class="muted">không</span>';
+          } },
+        { title: 'Dùng lần cuối', cell: function (k) {
+            return k.last_used_at ? esc(fmtAgo(k.last_used_at)) : '<span class="muted">chưa</span>';
+          } }
+      ], rows, { empty: 'Chưa có key nào.' });
+    }
+    document.getElementById('q').addEventListener('input', draw);
+    draw();
+  });
+});
+
+function keyStatusBadge(status) {
+  var map = {
+    active: ['ok', 'Đang bật'], disabled: ['muted', 'Đã tắt'],
+    banned: ['error', 'Bị cấm'], expired: ['warn', 'Hết hạn']
+  };
+  var m = map[status] || ['muted', status];
+  return '<span class="badge ' + m[0] + '">' + esc(m[1]) + '</span>';
+}
+
+// quotaBuilder dựng bộ soạn hạn mức nhiều dòng.
+//
+// Nhiều dòng vì một gói thật có thể vừa giới hạn token theo giờ vừa giới hạn
+// lượt gọi theo ngày, và các dòng hợp thành phép VÀ: request chỉ đi qua khi mọi
+// dòng còn chỗ. Bộ soạn một dòng của bản trước không diễn tả được điều đó.
+function quotaBuilder(id) {
+  return '<div id="' + id + '"><div class="lines"></div>' +
+    '<button type="button" data-add class="link">+ thêm dòng hạn mức</button></div>';
+}
+
+function wireQuotaBuilder(root, id) {
+  var box = root.querySelector('#' + id);
+  var lines = box.querySelector('.lines');
+  function addLine() {
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.style.marginBottom = '6px';
+    row.innerHTML =
+      '<select class="dim">' + DIMENSIONS.map(function (d) {
+        return '<option value="' + d.value + '">' + d.label + '</option>';
+      }).join('') + '</select>' +
+      '<input class="total" type="number" min="0" placeholder="hạn mức, bỏ trống là không giới hạn" style="flex:1;min-width:150px">' +
+      '<input class="hours" type="number" min="0" value="0" title="số giờ của chu kỳ, 0 là trọn đời gói" style="width:110px">' +
+      '<button type="button" class="link" data-del>bỏ</button>';
+    row.querySelector('[data-del]').onclick = function () { row.remove(); };
+    lines.appendChild(row);
+  }
+  box.querySelector('[data-add]').onclick = addLine;
+  addLine();
+  return function read() {
+    return Array.prototype.map.call(lines.querySelectorAll('.row'), function (row) {
+      var total = row.querySelector('.total').value.trim();
+      return {
+        dimension: row.querySelector('.dim').value,
+        total_amount: total === '' ? null : Number(total),
+        window_hours: Number(row.querySelector('.hours').value || 0)
+      };
+    });
+  };
+}
+
+function newKeyDialog(presetUser) {
+  Promise.all([Api.get('/users', { limit: 500 }), Api.get('/keys/packages/options').catch(function () { return { packages: [] }; })])
+    .then(function (r) {
+      var users = r[0].users || [];
+      modal('Tạo key mới',
+        '<div class="grid2">' +
+        field('Chủ key', 'user_id', { value: presetUser || '', options: users.map(function (u) {
+          return { value: u.id, label: u.username + ' (' + u.id + ')' };
+        }) }) +
+        field('Tên gọi', 'name', { placeholder: 'ví dụ: máy trạm của Nam' }) +
+        field('Hết hạn sau (ngày)', 'days', { type: 'number', placeholder: 'bỏ trống là không hết hạn' }) +
+        field('Số lượt mỗi phút', 'rpm', { type: 'number', value: '0', hint: '0 là không giới hạn' }) +
+        field('Model cho phép', 'allowed_models', { placeholder: 'mỗi tên một dòng, bỏ trống là tất cả', textarea: true }) +
+        field('Nhà cung cấp cho phép', 'allowed_providers', { placeholder: 'mỗi dòng một tên', textarea: true }) +
+        field('IP cho phép', 'ip_allowlist', { placeholder: 'mỗi dòng một địa chỉ, hậu tố * được', textarea: true }) +
+        '</div>' +
+        '<label class="row" style="margin:10px 0"><input type="checkbox" name="overflow_to_wallet"> ' +
+        '<span>Hết hạn mức thì tính tiếp vào ví</span></label>' +
+        '<h3 style="font-size:13px;margin:14px 0 6px">Hạn mức</h3>' +
+        '<p class="small muted">Các dòng trong một nhóm hợp thành phép VÀ: request chỉ đi qua khi mọi dòng còn chỗ, ' +
+        'và mỗi dòng bị trừ theo đơn vị riêng của nó.</p>' +
+        quotaBuilder('qb') +
+        '<div class="row end" style="margin-top:14px"><button data-cancel>Huỷ</button>' +
+        '<button class="primary" data-save>Tạo</button></div>',
+        function (body, close) {
+          var readLines = wireQuotaBuilder(body, 'qb');
+          body.querySelector('[data-cancel]').onclick = close;
+          body.querySelector('[data-save]').onclick = function () {
+            var v = formValues(body);
+            var payload = {
+              user_id: v.user_id, name: v.name,
+              rpm: Number(v.rpm || 0),
+              overflow_to_wallet: !!v.overflow_to_wallet,
+              allowed_models: splitLines(v.allowed_models),
+              allowed_providers: splitLines(v.allowed_providers),
+              ip_allowlist: splitLines(v.ip_allowlist)
+            };
+            if (v.days) payload.expires_at = Date.now() + Number(v.days) * 86400000;
+            Api.post('/keys', payload).then(function (res) {
+              close();
+              var lines = readLines().filter(function (l) { return l.total_amount !== null || l.window_hours; });
+              var after = lines.length
+                ? Api.post('/keys/packages', { key_id: res.key.id, lines: lines })
+                : Promise.resolve();
+              return after.then(function () { revealBox(res.key.id, res.plaintext); Router.reload(); });
+            }).catch(fail);
+          };
+        });
+    }).catch(fail);
+}
+
+function splitLines(text) {
+  return String(text || '').split('\n').map(function (s) { return s.trim(); })
+    .filter(function (s) { return s.length > 0; });
+}
+
+// revealBox hiện chuỗi key nguyên văn ĐÚNG MỘT LẦN và nói rõ điều đó.
+function revealBox(keyID, plaintext) {
+  modal('Chuỗi key',
+    '<p class="small muted">Chép ngay bây giờ. Chuỗi này lưu dưới dạng đã mã hoá, và chỉ lộ lại được qua nút riêng.</p>' +
+    '<p class="mono" style="word-break:break-all;padding:10px;background:var(--soft);border-radius:6px">' +
+    esc(plaintext) + '</p>' +
+    '<div class="row end"><button data-copy class="primary">Chép</button><button data-ok>Xong</button></div>',
+    function (body, close) {
+      body.querySelector('[data-copy]').onclick = function () { copy(plaintext, 'Đã chép key'); };
+      body.querySelector('[data-ok]').onclick = close;
+    });
+}
+</script>
+<script>
+'use strict';
+
+/* ====================================================== Chi tiết một key */
+Router.on('/key/', function (view, q, path) {
+  var keyID = decodeURIComponent(path.split('/')[2] || '');
+  if (!keyID) { Router.go('/key'); return; }
+  return Promise.all([
+    Api.get('/keys', { id: keyID }),
+    Api.get('/keys/packages', { key_id: keyID }),
+    Api.get('/keys/bindings', { key_id: keyID }),
+    Api.get('/logs', { key_id: keyID, limit: 50 })
+  ]).then(function (r) {
+    var key = (r[0].keys || [])[0];
+    if (!key) throw new Error('không thấy key ' + keyID);
+    var plans = r[1], bindings = r[2].bindings || [], logs = r[3].logs || [];
+
+    view.innerHTML = page('Key ' + key.id, key.name || '',
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="label">Trạng thái</div><div class="value" style="font-size:16px">' +
+          keyStatusBadge(key.status) + '</div><div class="note">' + esc(plans.state || '') + '</div></div>' +
+        kpi('Chuỗi key', key.masked, 'bấm Lộ lại để xem nguyên văn') +
+        kpi('Hết hạn', key.expires_at === -1 ? 'không' : fmtWhen(key.expires_at), '') +
+        kpi('Chủ', key.user_id, '') +
+      '</div>' +
+      '<div class="card"><h2>Hạn mức<span class="hint">' +
+        (plans.serving_plan ? 'gói đang phục vụ: ' + esc(plans.serving_plan) : 'không gói nào phục vụ được') +
+        '</span></h2><div id="plans">' + planChain(plans) + '</div>' +
+        '<div class="row" style="margin-top:10px"><button data-addplan class="primary">Gắn gói</button></div></div>' +
+      '<div class="card"><h2>Thông tin và giới hạn</h2><div id="settings"></div></div>' +
+      '<div class="card"><h2>Credential được gán<span class="hint">' +
+        (bindings.length ? bindings.length + ' ràng buộc' : 'chưa gán, key đi qua mọi credential được phép') +
+        '</span></h2><div id="bindings">' + bindingTable(bindings) + '</div>' +
+        '<div class="row" style="margin-top:10px"><button data-bind>Sửa ràng buộc</button></div></div>' +
+      '<div class="card"><h2>Nhật ký của key<span class="hint">năm mươi dòng gần nhất</span></h2>' +
+        '<div id="klogs">' + logTable(logs, { dropKey: true }) + '</div>' +
+        '<div class="row" style="margin-top:8px"><a href="#/nhat-ky?key_id=' + encodeURIComponent(key.id) +
+        '">xem đầy đủ trong nhật ký</a></div></div>');
+
+    document.getElementById('pageTools').innerHTML =
+      '<button data-reveal>Lộ lại chuỗi</button> <button data-renew>Gia hạn</button> ' +
+      '<button data-status>Đổi trạng thái</button> <button data-del class="danger">Xoá</button>';
+    var tools = document.getElementById('pageTools');
+    tools.querySelector('[data-reveal]').onclick = function () {
+      Api.post('/keys/reveal', { id: key.id })
+        .then(function (res) { revealBox(key.id, res.plaintext); }).catch(fail);
+    };
+    tools.querySelector('[data-renew]').onclick = function () { renewDialog(key); };
+    tools.querySelector('[data-status]').onclick = function () { statusDialog(key); };
+    tools.querySelector('[data-del]').onclick = function () {
+      confirmBox('Xoá key', 'Xoá key ' + key.id + '. Hạn mức gắn vào nó mất theo; nhật ký và sổ cái giữ nguyên.', function () {
+        Api.del('/keys', { id: key.id }).then(function () { ok('Đã xoá'); Router.go('/key'); }).catch(fail);
+      });
+    };
+    view.querySelector('[data-addplan]').onclick = function () { attachPlanDialog(key.id); };
+    view.querySelector('[data-bind]').onclick = function () { bindingDialog(key.id, bindings); };
+    renderKeySettings(document.getElementById('settings'), key);
+    wireLogRows(view);
+    wirePlanActions(view, key.id);
+  });
+});
+
+// planChain vẽ chuỗi gói theo đúng thứ tự dự phòng.
+//
+// Thứ tự là thông tin thật chứ không phải cách sắp xếp cho đẹp: nhóm cạn thì
+// rơi xuống nhóm kế, và key chỉ bị chặn khi mọi nhóm đều cạn.
+function planChain(view) {
+  var list = view.plans || [];
+  if (!list.length) return '<div class="empty">Key này chưa gắn gói nào.</div>';
+  return list.map(function (p) {
+    var lines = p.lines.map(function (l) {
+      var cap = l.unlimited ? 'không giới hạn'
+        : fmtTokens(l.used_amount) + ' / ' + fmtTokens(l.total_amount);
+      var bar = l.unlimited ? ''
+        : '<div class="bar" style="margin-top:4px"><i style="width:' + Math.min(100, l.used_percent) + '%"></i></div>';
+      return '<div style="margin:6px 0">' +
+        '<div class="row"><b>' + esc(l.unit_label) + '</b>' +
+        '<span class="muted small">' + esc(l.period_label) + '</span>' +
+        (l.blocking ? '<span class="badge warn">đang chặn</span>' : '') +
+        '<span class="grow" style="flex:1"></span>' +
+        '<span class="small mono">' + esc(cap) + '</span></div>' + bar +
+        (l.reopens_at ? '<div class="small muted">mở lại ' + esc(fmtWhen(l.reopens_at)) + '</div>' : '') +
+        '</div>';
+    }).join('');
+    return '<div class="card" style="margin-bottom:10px" data-group="' + esc(p.group_id) + '">' +
+      '<div class="row"><b>Gói ' + p.position + '</b>' +
+      '<span class="badge ' + (p.tone === 'ok' ? 'ok' : p.tone === 'error' ? 'error' : p.tone === 'warn' ? 'warn' : 'muted') + '">' +
+      esc(p.state) + '</span>' +
+      '<span class="muted small">' + esc(p.mode_label) + ' · thứ tự ' + p.priority + '</span>' +
+      '<span style="flex:1"></span>' +
+      '<button class="link" data-up>lên</button><button class="link" data-down>xuống</button>' +
+      '<button class="link" data-replenish>nạp thêm</button>' +
+      '<button class="link" data-reset>đặt lại</button>' +
+      '<button class="link danger" data-remove>bỏ</button></div>' +
+      (p.blocked_by ? '<div class="small muted">bị chặn bởi: ' + esc(p.blocked_by) + '</div>' : '') +
+      lines + '</div>';
+  }).join('');
+}
+
+function wirePlanActions(root, keyID) {
+  root.querySelectorAll('[data-group]').forEach(function (box) {
+    var groupID = box.getAttribute('data-group');
+    function move(delta) {
+      var cur = Number((box.querySelector('.muted.small') || {}).textContent.match(/thứ tự (\d+)/) ?
+        box.textContent.match(/thứ tự (\d+)/)[1] : 100);
+      Api.post('/keys/packages/group-priority', { key_id: keyID, group_id: groupID, priority: cur + delta })
+        .then(function () { Router.reload(); }).catch(fail);
+    }
+    box.querySelector('[data-up]').onclick = function () { move(-10); };
+    box.querySelector('[data-down]').onclick = function () { move(10); };
+    box.querySelector('[data-remove]').onclick = function () {
+      confirmBox('Bỏ gói', 'Gỡ gói này khỏi key. Lịch sử hạn mức giữ nguyên.', function () {
+        Api.del('/keys/packages', { key_id: keyID, group_id: groupID })
+          .then(function () { ok('Đã gỡ'); Router.reload(); }).catch(fail);
+      });
+    };
+    box.querySelector('[data-replenish]').onclick = function () { planAdjustDialog(keyID, box, 'replenish'); };
+    box.querySelector('[data-reset]').onclick = function () { planAdjustDialog(keyID, box, 'reset'); };
+  });
+}
+
+function planAdjustDialog(keyID, box, action) {
+  var lines = Array.prototype.map.call(box.querySelectorAll('[style*="margin:6px 0"]'), function (el, i) {
+    return { label: el.querySelector('b').textContent, index: i };
+  });
+  var title = action === 'replenish' ? 'Nạp thêm hạn mức' : 'Đặt lại hạn mức đã dùng';
+  modal(title,
+    '<p class="small muted">' +
+    (action === 'replenish'
+      ? 'Cộng thêm vào trần của một dòng. Dòng nào cũng chỉ nhận con số đo bằng đơn vị của chính nó.'
+      : 'Đưa phần đã dùng của một dòng về 0. Trần giữ nguyên.') + '</p>' +
+    field('Mã dòng hạn mức', 'key_package_id', { placeholder: 'lấy từ danh sách bên dưới' }) +
+    (action === 'replenish' ? field('Cộng thêm', 'amount', { type: 'number' }) : '') +
+    '<div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Thực hiện</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        Api.post('/keys/packages/update', {
+          key_package_id: v.key_package_id, action: action,
+          amount: Number(v.amount || 0)
+        }).then(function () { ok('Xong'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+function attachPlanDialog(keyID) {
+  Api.get('/keys/packages/options').catch(function () { return { packages: [] }; }).then(function (data) {
+    var packages = data.packages || [];
+    modal('Gắn gói vào key',
+      '<div class="grid2">' +
+      field('Gói bán sẵn', 'package_id', { options: [{ value: '', label: 'gắn tay, không theo gói nào' }]
+        .concat(packages.map(function (p) { return { value: p.id, label: p.name }; })) }) +
+      field('Kiểu hạn mức', 'quota_mode', { options: [
+        { value: 'lifetime', label: 'trọn đời gói, cạn là thôi' },
+        { value: 'rolling', label: 'theo chu kỳ, tự làm mới' }] }) +
+      field('Thứ tự dự phòng', 'group_priority', { type: 'number', value: '100', hint: 'số nhỏ chạy trước' }) +
+      field('Hạn chót (ngày)', 'days', { type: 'number', placeholder: 'bỏ trống là không hạn chót' }) +
+      '</div>' +
+      '<h3 style="font-size:13px;margin:14px 0 6px">Các dòng hạn mức</h3>' +
+      '<p class="small muted">Kiểu theo chu kỳ bắt buộc mỗi dòng phải khai số giờ lớn hơn 0, ' +
+      'không thì chu kỳ không bao giờ làm mới được.</p>' +
+      quotaBuilder('qb2') +
+      '<div class="row end" style="margin-top:14px"><button data-cancel>Huỷ</button>' +
+      '<button class="primary" data-save>Gắn</button></div>',
+      function (body, close) {
+        var readLines = wireQuotaBuilder(body, 'qb2');
+        body.querySelector('[data-cancel]').onclick = close;
+        body.querySelector('[data-save]').onclick = function () {
+          var v = formValues(body);
+          var payload = {
+            key_id: keyID, package_id: v.package_id, quota_mode: v.quota_mode,
+            group_priority: Number(v.group_priority || 100), lines: readLines()
+          };
+          if (v.days) payload.valid_until = Date.now() + Number(v.days) * 86400000;
+          Api.post('/keys/packages', payload)
+            .then(function () { ok('Đã gắn gói'); close(); Router.reload(); }).catch(fail);
+        };
+      });
+  }).catch(fail);
+}
+
+function renderKeySettings(box, key) {
+  box.innerHTML = '<div class="grid2">' +
+    field('Tên gọi', 'name', { value: key.name }) +
+    field('Số lượt mỗi phút', 'rpm', { type: 'number', value: key.rpm, hint: '0 là không giới hạn' }) +
+    field('Hết hạn', 'expires_at', { type: 'number', value: key.expires_at, hint: '-1 là không hết hạn' }) +
+    field('Chế độ ghi log', 'log_mode', { value: key.log_mode, options: [
+      { value: '', label: 'theo cài đặt chung' }, { value: 'normal', label: 'thường' },
+      { value: 'full', label: 'đầy đủ' }, { value: 'error_only', label: 'chỉ khi lỗi' }] }) +
+    field('Model cho phép', 'allowed_models', { textarea: true, value: (key.allowed_models || []).join('\n'),
+      placeholder: 'bỏ trống là tất cả; hậu tố * được' }) +
+    field('Nhà cung cấp cho phép', 'allowed_providers', { textarea: true, value: (key.allowed_providers || []).join('\n') }) +
+    field('IP cho phép', 'ip_allowlist', { textarea: true, value: (key.ip_allowlist || []).join('\n') }) +
+    '</div>' +
+    '<label class="row" style="margin:10px 0"><input type="checkbox" name="overflow_to_wallet"' +
+    (key.overflow_to_wallet ? ' checked' : '') + '> <span>Hết hạn mức thì tính tiếp vào ví</span></label>' +
+    '<div class="row end"><button class="primary" data-save>Lưu</button></div>';
+  box.querySelector('[data-save]').onclick = function () {
+    var v = formValues(box);
+    Api.post('/keys/update', {
+      id: key.id, name: v.name, rpm: Number(v.rpm || 0),
+      expires_at: Number(v.expires_at), log_mode: v.log_mode,
+      overflow_to_wallet: !!v.overflow_to_wallet,
+      allowed_models: splitLines(v.allowed_models),
+      allowed_providers: splitLines(v.allowed_providers),
+      ip_allowlist: splitLines(v.ip_allowlist)
+    }).then(function () { ok('Đã lưu'); Router.reload(); }).catch(fail);
+  };
+}
+
+function bindingTable(bindings) {
+  return table([
+    { title: 'Credential', mono: true, key: 'account_ref' },
+    { title: 'Chia lượt', num: true, cell: function (b) { return b.share_percent + '%'; } },
+    { title: 'Thứ tự', num: true, key: 'priority' },
+    { title: 'Bật', cell: function (b) { return b.enabled ? 'có' : '<span class="muted">không</span>'; } }
+  ], bindings, { empty: 'Chưa gán credential nào. Key đi qua mọi credential mà danh sách nhà cung cấp cho phép.' });
+}
+
+function bindingDialog(keyID, current) {
+  Api.get('/cpa/auths').then(function (data) {
+    var auths = data.accounts || data.auths || [];
+    var text = current.map(function (b) {
+      return b.account_ref + ' ' + b.share_percent + ' ' + b.priority;
+    }).join('\n');
+    modal('Ràng buộc credential',
+      '<p class="small muted">Mỗi dòng: mã credential, phần trăm chia lượt, thứ tự. ' +
+      'Phần trăm chia lượt theo vòng tròn có trọng số; thứ tự chỉ để sắp xếp, không ảnh hưởng phép chia.</p>' +
+      field('Danh sách', 'text', { textarea: true, rows: 8, value: text }) +
+      '<details style="margin-top:8px"><summary class="small muted">' + auths.length + ' credential máy chủ đang có</summary>' +
+      '<div class="scroll" style="max-height:220px"><table><tbody>' +
+      auths.map(function (a) {
+        return '<tr><td class="mono small">' + esc(a.id) + '</td><td class="small">' + esc(a.provider || '') + '</td></tr>';
+      }).join('') + '</tbody></table></div></details>' +
+      '<div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+      '<button class="primary" data-save>Lưu</button></div>',
+      function (body, close) {
+        body.querySelector('[data-cancel]').onclick = close;
+        body.querySelector('[data-save]').onclick = function () {
+          var list = splitLines(formValues(body).text).map(function (line) {
+            var parts = line.split(/\s+/);
+            return {
+              account_ref: parts[0],
+              share_percent: Number(parts[1] || 100),
+              priority: Number(parts[2] || 0),
+              enabled: true
+            };
+          });
+          Api.post('/keys/bindings', { key_id: keyID, bindings: list, force: true })
+            .then(function () { ok('Đã lưu'); close(); Router.reload(); }).catch(fail);
+        };
+      });
+  }).catch(fail);
+}
+
+function statusDialog(key) {
+  modal('Đổi trạng thái key',
+    field('Trạng thái', 'status', { value: key.status, options: [
+      { value: 'active', label: 'đang bật' }, { value: 'disabled', label: 'tắt' },
+      { value: 'banned', label: 'cấm' }] }) +
+    '<div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Lưu</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        Api.post('/keys/status', { id: key.id, status: formValues(body).status })
+          .then(function () { ok('Đã đổi'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+function renewDialog(key) {
+  modal('Gia hạn key',
+    '<p class="small muted">Kéo dài hạn dùng và nạp thêm hạn mức cho các gói đang gắn.</p>' +
+    '<div class="grid2">' +
+    field('Thêm số ngày', 'days', { type: 'number', value: '30' }) +
+    field('Nạp thêm hạn mức', 'amount', { type: 'number', placeholder: 'bỏ trống là chỉ kéo dài hạn dùng' }) +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Gia hạn</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        Api.post('/keys/renew', {
+          id: key.id, days: Number(v.days || 0), amount: Number(v.amount || 0)
+        }).then(function () { ok('Đã gia hạn'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+</script>
+<script>
+'use strict';
+
+/* ========================================================= Người dùng */
+Router.on('/nguoi-dung', function (view, q) {
+  return Api.get('/users', { limit: 500, q: q.q || '' }).then(function (data) {
+    var users = data.users || [];
+    view.innerHTML = page('Người dùng', users.length + ' tài khoản',
+      '<div class="card"><div class="row" style="margin-bottom:10px">' +
+      '<input type="search" id="q" placeholder="lọc theo tên hoặc mã" style="flex:1;min-width:180px">' +
+      '</div><div id="rows"></div></div>');
+    document.getElementById('pageTools').innerHTML = '<button class="primary" data-new>Tạo tài khoản</button>';
+    document.querySelector('[data-new]').onclick = newUserDialog;
+
+    function draw() {
+      var needle = document.getElementById('q').value.trim().toLowerCase();
+      var rows = users.filter(function (u) {
+        return !needle || (u.username + ' ' + u.id).toLowerCase().indexOf(needle) >= 0;
+      });
+      document.getElementById('rows').innerHTML = table([
+        { title: 'Tên', cell: function (u) {
+            return '<a href="#/nguoi-dung/' + encodeURIComponent(u.id) + '">' + esc(u.username) + '</a>' +
+              '<div class="small muted mono">' + esc(u.id) + '</div>';
+          } },
+        { title: 'Vai trò', cell: function (u) {
+            return u.role === 'admin' ? '<span class="badge warn">quản trị</span>' : 'người dùng';
+          } },
+        { title: 'Trạng thái', cell: function (u) {
+            var map = { active: ['ok', 'hoạt động'], disabled: ['muted', 'đã tắt'],
+                        banned: ['error', 'bị cấm'], pending: ['warn', 'chờ duyệt'] };
+            var m = map[u.status] || ['muted', u.status];
+            return '<span class="badge ' + m[0] + '">' + esc(m[1]) + '</span>';
+          } },
+        { title: 'Số dư', num: true, cell: function (u) {
+            var style = u.balance < 0 ? ' style="color:var(--warn)"' : '';
+            return '<span' + style + '>' + fmtMicro(u.balance) + '</span>' +
+              (u.wallet_mode === 'postpaid'
+                ? '<div class="small muted">trả sau, trần ' + fmtMicro(u.credit_limit) + '</div>' : '');
+          } },
+        { title: 'Mã giới thiệu', mono: true, cell: function (u) { return esc(u.referral_code || ''); } },
+        { title: 'Đăng nhập cuối', cell: function (u) {
+            return u.last_login_at ? esc(fmtAgo(u.last_login_at)) : '<span class="muted">chưa</span>';
+          } },
+        { title: 'Khoá tới', cell: function (u) {
+            return u.locked_until > Date.now()
+              ? '<span class="badge warn">' + esc(fmtWhen(u.locked_until)) + '</span>' : '';
+          } }
+      ], rows, { empty: 'Chưa có tài khoản nào.' });
+    }
+    document.getElementById('q').addEventListener('input', draw);
+    draw();
+  });
+});
+
+function newUserDialog() {
+  modal('Tạo tài khoản',
+    '<div class="grid2">' +
+    field('Tên đăng nhập', 'username') +
+    field('Mật khẩu', 'password', { type: 'password' }) +
+    field('Vai trò', 'role', { options: [{ value: 'user', label: 'người dùng' }, { value: 'admin', label: 'quản trị' }] }) +
+    field('Kiểu ví', 'wallet_mode', { options: [
+      { value: 'prepaid', label: 'trả trước, không âm' },
+      { value: 'postpaid', label: 'trả sau, âm tới hạn mức' }] }) +
+    field('Trần nợ', 'credit_limit', { type: 'number', value: '0', hint: 'micro-credit, chỉ dùng khi trả sau' }) +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Tạo</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        v.credit_limit = Number(v.credit_limit || 0);
+        Api.post('/users', v).then(function () { ok('Đã tạo'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+Router.on('/nguoi-dung/', function (view, q, path) {
+  var userID = decodeURIComponent(path.split('/')[2] || '');
+  return Promise.all([
+    Api.get('/users', { id: userID }),
+    Api.get('/users/ledger', { id: userID, limit: 100 }),
+    Api.get('/users/keys', { id: userID }),
+    Api.get('/users/sessions', { id: userID }),
+    Api.get('/users/delete-preflight', { id: userID })
+  ]).then(function (r) {
+    var user = (r[0].users || [])[0];
+    if (!user) throw new Error('không thấy tài khoản ' + userID);
+    var ledger = r[1].entries || [], keys = r[2].keys || [],
+        sessions = r[3].sessions || [], preflight = r[4].counts || r[4];
+
+    view.innerHTML = page('Tài khoản ' + user.username, user.id,
+      '<div class="kpis">' +
+        kpi('Số dư', fmtMicro(user.balance) + ' credit',
+            user.wallet_mode === 'postpaid' ? 'trả sau, trần ' + fmtMicro(user.credit_limit) : 'trả trước') +
+        kpi('Key', keys.length, '') +
+        kpi('Phiên đăng nhập', sessions.length, '') +
+        kpi('Mã giới thiệu', user.referral_code || '', user.referred_by ? 'được giới thiệu bởi ' + user.referred_by : '') +
+      '</div>' +
+      '<div class="card"><h2>Thông tin</h2><div id="uform"></div></div>' +
+      '<div class="card"><h2>Sổ cái ví<span class="hint">số dư luôn bằng tổng cột thay đổi</span></h2>' +
+      table([
+        { title: 'Khi', cell: function (e) { return esc(fmtWhen(e.created_at)); } },
+        { title: 'Lý do', cell: function (e) { return esc(ledgerReason(e.reason)); } },
+        { title: 'Thay đổi', num: true, cell: function (e) {
+            var color = e.delta < 0 ? 'var(--warn)' : 'var(--ok)';
+            return '<span style="color:' + color + '">' + (e.delta > 0 ? '+' : '') + fmtMicro(e.delta) + '</span>';
+          } },
+        { title: 'Sau đó', num: true, cell: function (e) { return fmtMicro(e.balance_after); } },
+        { title: 'Tham chiếu', mono: true, cell: function (e) {
+            return '<span class="small">' + esc((e.ref_id || '').slice(0, 20)) + '</span>';
+          } },
+        { title: 'Kênh', cell: function (e) { return esc(e.channel || ''); } }
+      ], ledger, { empty: 'Chưa có chuyển động nào.' }) + '</div>' +
+      '<div class="card"><h2>Key của tài khoản</h2>' +
+      table([
+        { title: 'Key', mono: true, cell: function (k) {
+            return '<a href="#/key/' + encodeURIComponent(k.id) + '">' + esc(k.id) + '</a>';
+          } },
+        { title: 'Tên', key: 'name' },
+        { title: 'Trạng thái', cell: function (k) { return keyStatusBadge(k.status); } }
+      ], keys, { empty: 'Chưa có key nào.' }) + '</div>' +
+      '<div class="card"><h2>Phiên đăng nhập</h2>' +
+      table([
+        { title: 'Tạo lúc', cell: function (s) { return esc(fmtWhen(s.created_at)); } },
+        { title: 'Hết hạn', cell: function (s) { return esc(fmtWhen(s.expires_at)); } },
+        { title: 'Địa chỉ', mono: true, key: 'ip' },
+        { title: 'Trình duyệt', cell: function (s) {
+            return '<span class="small">' + esc((s.user_agent || '').slice(0, 60)) + '</span>';
+          } }
+      ], sessions, { empty: 'Không có phiên nào.' }) +
+      '<div class="row end" style="margin-top:8px"><button data-logout>Đăng xuất mọi thiết bị</button></div></div>');
+
+    document.getElementById('pageTools').innerHTML =
+      '<button data-recharge class="primary">Nạp ví</button> <button data-unlock>Mở khoá</button> ' +
+      '<button data-pass>Đặt lại mật khẩu</button> <button data-del class="danger">Xoá</button>';
+    var tools = document.getElementById('pageTools');
+    tools.querySelector('[data-recharge]').onclick = function () { rechargeDialog(user); };
+    tools.querySelector('[data-unlock]').onclick = function () {
+      Api.post('/users/unlock', { id: user.id }).then(function () { ok('Đã mở khoá'); Router.reload(); }).catch(fail);
+    };
+    tools.querySelector('[data-pass]').onclick = function () { passwordDialog(user); };
+    tools.querySelector('[data-del]').onclick = function () { deleteUserDialog(user, preflight); };
+    view.querySelector('[data-logout]').onclick = function () {
+      Api.del('/users/sessions', { id: user.id })
+        .then(function (res) { ok('Đã xoá ' + (res.sessions_dropped || 0) + ' phiên'); Router.reload(); }).catch(fail);
+    };
+
+    var form = document.getElementById('uform');
+    form.innerHTML = '<div class="grid2">' +
+      field('Tên đăng nhập', 'username', { value: user.username }) +
+      field('Vai trò', 'role', { value: user.role, options: [
+        { value: 'user', label: 'người dùng' }, { value: 'admin', label: 'quản trị' }] }) +
+      field('Trạng thái', 'status', { value: user.status, options: [
+        { value: 'active', label: 'hoạt động' }, { value: 'pending', label: 'chờ duyệt' },
+        { value: 'disabled', label: 'đã tắt' }, { value: 'banned', label: 'bị cấm' }] }) +
+      field('Kiểu ví', 'wallet_mode', { value: user.wallet_mode, options: [
+        { value: 'prepaid', label: 'trả trước' }, { value: 'postpaid', label: 'trả sau' }] }) +
+      field('Trần nợ', 'credit_limit', { type: 'number', value: user.credit_limit }) +
+      '</div><div class="row end"><button class="primary" data-save>Lưu</button></div>';
+    form.querySelector('[data-save]').onclick = function () {
+      var v = formValues(form);
+      v.id = user.id;
+      v.credit_limit = Number(v.credit_limit || 0);
+      Api.post('/users/update', v).then(function () { ok('Đã lưu'); Router.reload(); }).catch(fail);
+    };
+  });
+});
+
+function ledgerReason(reason) {
+  var map = {
+    recharge: 'nạp tiền', usage: 'trừ theo lượt dùng', purchase: 'mua gói',
+    refund: 'hoàn lại', referral_bonus: 'hoa hồng giới thiệu', adjust: 'điều chỉnh tay',
+    hold: 'giữ chỗ', release: 'trả lại phần giữ chỗ'
+  };
+  return map[reason] || reason;
+}
+
+function rechargeDialog(user) {
+  modal('Nạp ví cho ' + user.username,
+    '<p class="small muted">Số tiền tính bằng micro-credit. Một credit bằng một triệu micro. ' +
+    'Nạp với lý do nạp tiền sẽ kích hoạt hoa hồng giới thiệu nếu có cấu hình.</p>' +
+    '<div class="grid2">' +
+    field('Số tiền', 'amount', { type: 'number', placeholder: 'ví dụ 50000000 cho 50 credit' }) +
+    field('Lý do', 'reason', { options: [
+      { value: 'recharge', label: 'nạp tiền' }, { value: 'adjust', label: 'điều chỉnh tay' },
+      { value: 'refund', label: 'hoàn lại' }] }) +
+    field('Tham chiếu', 'ref_id', { placeholder: 'mã giao dịch, tuỳ chọn' }) +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Nạp</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        Api.post('/users/recharge', {
+          user_id: user.id, amount: Number(v.amount || 0), reason: v.reason, ref_id: v.ref_id
+        }).then(function (res) { ok('Số dư mới ' + fmtMicro(res.balance)); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+function passwordDialog(user) {
+  modal('Đặt lại mật khẩu',
+    field('Mật khẩu mới', 'password', { type: 'password' }) +
+    '<div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Đặt</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        Api.post('/users/reset-password', { id: user.id, password: formValues(body).password })
+          .then(function () { ok('Đã đặt lại'); close(); }).catch(fail);
+      };
+    });
+}
+
+// deleteUserDialog hiện phép đếm trước khi xoá.
+//
+// Xoá được chỉ khi MỌI mục bằng 0, và phép đếm chạy lại một lần nữa bên trong
+// giao dịch xoá. Nhiều bảng mang mã người dùng mà không có ràng buộc khoá ngoại,
+// nên cơ sở dữ liệu không tự chặn được; chỗ chặn phải nằm ở đây.
+function deleteUserDialog(user, counts) {
+  var labels = {
+    keys: 'key', key_packages: 'gói hạn mức', orders: 'đơn hàng',
+    credit_ledger: 'dòng sổ cái', referral_earned: 'hoa hồng nhận',
+    referral_given: 'hoa hồng đã trả', sessions: 'phiên đăng nhập',
+    requests: 'request', settlements: 'dòng chốt tiền', downline: 'tuyến dưới'
+  };
+  var rows = Object.keys(counts || {}).map(function (k) {
+    var n = counts[k];
+    return '<tr><td>' + esc(labels[k] || k) + '</td><td class="num">' +
+      (n ? '<b style="color:var(--warn)">' + n + '</b>' : '0') + '</td></tr>';
+  }).join('');
+  var blocked = Object.keys(counts || {}).some(function (k) { return counts[k] > 0; });
+  modal('Xoá tài khoản ' + user.username,
+    '<p class="small muted">Chỉ xoá được khi mọi mục bằng 0. Nhật ký kiểm toán KHÔNG bị xoá theo.</p>' +
+    '<div class="scroll"><table><tbody>' + rows + '</tbody></table></div>' +
+    (blocked ? '<p style="color:var(--warn)">Còn dữ liệu liên quan, chưa xoá được.</p>' : '') +
+    '<div class="row end" style="margin-top:12px"><button data-cancel>Đóng</button>' +
+    '<button class="danger" data-del' + (blocked ? ' disabled' : '') + '>Xoá</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      var btn = body.querySelector('[data-del]');
+      if (btn && !blocked) btn.onclick = function () {
+        Api.del('/users', { id: user.id })
+          .then(function () { ok('Đã xoá'); close(); Router.go('/nguoi-dung'); }).catch(fail);
+      };
+    });
+}
+</script>
+<script>
+'use strict';
+
+/* ======================================================== Gói và đơn */
+Router.on('/goi', function (view) {
+  return Promise.all([
+    Api.get('/packages'),
+    Api.get('/orders', { limit: 100 }).catch(function () { return { orders: [] }; })
+  ]).then(function (r) {
+    var packages = r[0].packages || [], orders = r[1].orders || [];
+    view.innerHTML = page('Gói và đơn', packages.length + ' gói bán',
+      '<div class="card"><h2>Gói bán</h2><div id="pkgs">' +
+      table([
+        { title: 'Tên', cell: function (p) {
+            return esc(p.name) + (p.description ? '<div class="small muted">' + esc(p.description) + '</div>' : '');
+          } },
+        { title: 'Giá', num: true, cell: function (p) { return fmtMicro(p.price_credit); } },
+        { title: 'Thời hạn', num: true, cell: function (p) {
+            return p.duration_days ? p.duration_days + ' ngày' : '<span class="muted">không</span>';
+          } },
+        { title: 'Hạn mức', cell: function (p) {
+            var w = p.windows || [];
+            if (!w.length) return '<span class="muted">chưa khai dòng nào</span>';
+            return w.map(function (x) {
+              var cap = x.total_amount === null || x.total_amount === undefined
+                ? 'không giới hạn' : fmtTokens(x.total_amount);
+              var period = x.window_hours ? x.window_hours + ' giờ' : 'trọn gói';
+              return '<div class="small">' + esc(x.dimension) + ' · ' + esc(cap) + ' · ' + esc(period) + '</div>';
+            }).join('');
+          } },
+        { title: 'Hiện bán', cell: function (p) { return p.visible ? 'có' : '<span class="muted">ẩn</span>'; } },
+        { title: '', cell: function (p) {
+            return '<button class="link" data-edit="' + esc(p.id) + '">sửa</button>' +
+              '<button class="link danger" data-del="' + esc(p.id) + '">xoá</button>';
+          } }
+      ], packages, { empty: 'Chưa có gói nào rao bán.' }) + '</div></div>' +
+      '<div class="card"><h2>Đơn hàng gần đây</h2>' +
+      table([
+        { title: 'Khi', cell: function (o) { return esc(fmtWhen(o.created_at)); } },
+        { title: 'Người mua', mono: true, cell: function (o) {
+            return '<a href="#/nguoi-dung/' + encodeURIComponent(o.user_id) + '">' + esc(o.user_id) + '</a>';
+          } },
+        { title: 'Gói', key: 'package_id' },
+        { title: 'Kiểu', cell: function (o) {
+            return o.kind === 'new_key' ? 'key mới' : o.kind === 'renew' ? 'gia hạn' : esc(o.kind);
+          } },
+        { title: 'Giá', num: true, cell: function (o) { return fmtMicro(o.price_credit); } },
+        { title: 'Trạng thái', cell: function (o) {
+            var m = { paid: ['ok', 'đã trả'], failed: ['error', 'hỏng'], pending: ['warn', 'đang chờ'] };
+            var x = m[o.status] || ['muted', o.status];
+            return '<span class="badge ' + x[0] + '">' + esc(x[1]) + '</span>';
+          } }
+      ], orders, { empty: 'Chưa có đơn nào.' }) + '</div>');
+
+    document.getElementById('pageTools').innerHTML = '<button class="primary" data-new>Tạo gói</button>';
+    document.querySelector('[data-new]').onclick = function () { packageDialog(null); };
+    view.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.onclick = function () {
+        packageDialog(packages.filter(function (p) { return p.id === b.getAttribute('data-edit'); })[0]);
+      };
+    });
+    view.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () {
+        confirmBox('Xoá gói', 'Gỡ gói khỏi quầy. Hạn mức đã bán cho khách KHÔNG bị cắt.', function () {
+          Api.post('/packages/delete', { id: b.getAttribute('data-del') })
+            .then(function () { ok('Đã xoá'); Router.reload(); }).catch(fail);
+        });
+      };
+    });
+  });
+});
+
+function packageDialog(pkg) {
+  var editing = !!pkg;
+  modal(editing ? 'Sửa gói' : 'Tạo gói',
+    '<div class="grid2">' +
+    field('Tên', 'name', { value: editing ? pkg.name : '' }) +
+    field('Giá', 'price_credit', { type: 'number', value: editing ? pkg.price_credit : '0', hint: 'micro-credit' }) +
+    field('Thời hạn (ngày)', 'duration_days', { type: 'number', value: editing ? pkg.duration_days : '30' }) +
+    field('Số lượt mỗi phút', 'rpm', { type: 'number', value: editing ? pkg.rpm : '0' }) +
+    '</div>' +
+    field('Mô tả', 'description', { textarea: true, value: editing ? pkg.description : '' }) +
+    '<label class="row" style="margin:10px 0"><input type="checkbox" name="visible"' +
+    (!editing || pkg.visible ? ' checked' : '') + '> <span>Hiện trên quầy</span></label>' +
+    '<h3 style="font-size:13px;margin:14px 0 6px">Dòng hạn mức</h3>' +
+    '<p class="small muted">Tối đa mười hai dòng. Không trùng cặp chu kỳ và đơn vị đo.</p>' +
+    quotaBuilder('qb3') +
+    '<div class="row end" style="margin-top:14px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Lưu</button></div>',
+    function (body, close) {
+      var readLines = wireQuotaBuilder(body, 'qb3');
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        var payload = {
+          name: v.name, description: v.description,
+          price_credit: Number(v.price_credit || 0),
+          duration_days: Number(v.duration_days || 0),
+          rpm: Number(v.rpm || 0), visible: !!v.visible,
+          windows: readLines().map(function (l) {
+            return { dimension: l.dimension, total_amount: l.total_amount, window_hours: l.window_hours };
+          })
+        };
+        var call = editing
+          ? Api.post('/packages/update', Object.assign({ id: pkg.id }, payload))
+          : Api.post('/packages', payload);
+        call.then(function () { ok('Đã lưu'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+/* ============================================================ Bảng giá */
+Router.on('/bang-gia', function (view) {
+  return Promise.all([
+    Api.get('/pricing', { limit: 500 }),
+    Api.get('/pricing/unpriced'),
+    Api.get('/pricing/alias'),
+    Api.get('/pricing/multipliers'),
+    Api.get('/cpa/auths').catch(function () { return { accounts: [] }; }),
+    Api.get('/fx').catch(function () { return { rate: 0 }; })
+  ]).then(function (r) {
+    var prices = r[0].prices || r[0].pricing || [], unpriced = r[1].models || r[1].unpriced || [];
+    var aliases = r[2].aliases || [], mults = r[3].multipliers || [];
+    var auths = r[4].accounts || r[4].auths || [], fx = r[5];
+
+    view.innerHTML = page('Bảng giá', prices.length + ' model có giá',
+      (unpriced.length
+        ? '<div class="card" style="border-color:var(--warn)"><h2>Model chưa có giá' +
+          '<span class="hint">đang bị từ chối phục vụ</span></h2>' +
+          '<p class="small muted">Hệ này không đoán giá theo họ model. Một tên chưa ai niêm yết thì bị chặn, ' +
+          'và cách mở là đặt giá hoặc khai một tên gọi khác trỏ về model đã có giá.</p>' +
+          table([
+            { title: 'Model', mono: true, key: 'model' },
+            { title: 'Số lần bị chặn', num: true, key: 'hits' },
+            { title: 'Lần cuối', cell: function (m) { return esc(fmtAgo(m.last_seen)); } },
+            { title: 'Đã tra dưới tên', cell: function (m) {
+                return '<span class="small muted">' + esc((m.lookup_names || '').split(',').slice(0, 6).join(', ')) + '</span>';
+              } },
+            { title: '', cell: function (m) {
+                return '<button class="link" data-price="' + esc(m.model) + '">đặt giá</button>' +
+                  '<button class="link" data-alias="' + esc(m.model) + '">trỏ về model khác</button>';
+              } }
+          ], unpriced, { empty: '' }) + '</div>'
+        : '') +
+      '<div class="card"><h2>Tra giá hiệu lực<span class="hint">đúng con số sẽ dùng khi tính tiền</span></h2>' +
+      '<div class="row"><input id="probe" placeholder="gõ tên model" style="flex:1;min-width:200px">' +
+      '<button data-probe class="primary">Tra</button></div><div id="probeOut" style="margin-top:10px"></div></div>' +
+      '<div class="card"><h2>Giá người vận hành đặt</h2><div class="row" style="margin-bottom:8px">' +
+      '<input type="search" id="pq" placeholder="lọc model" style="flex:1;min-width:180px"></div>' +
+      '<div id="prices"></div></div>' +
+      '<div class="card"><h2>Tên gọi khác<span class="hint">dạy hệ thống một tên lạ thật ra là model nào</span></h2>' +
+      table([
+        { title: 'Tên lạ', mono: true, key: 'alias' },
+        { title: 'Trỏ về', mono: true, key: 'target' },
+        { title: 'Ghi chú', key: 'note' },
+        { title: '', cell: function (a) { return '<button class="link danger" data-delalias="' + esc(a.alias) + '">xoá</button>'; } }
+      ], aliases, { empty: 'Chưa khai tên gọi khác nào.' }) +
+      '<div class="row" style="margin-top:8px"><button data-newalias>Thêm</button></div></div>' +
+      '<div class="card"><h2>Hệ số giá<span class="hint">ba phạm vi nhân chồng lên nhau</span></h2>' +
+      '<p class="small muted">Hệ số nhà cung cấp và credential là giá vốn; hệ số key là hợp đồng với khách. ' +
+      'Chúng nhân vào nhau chứ không cái nào thay cái nào, vì chúng trả lời hai câu hỏi độc lập.</p>' +
+      table([
+        { title: 'Phạm vi', key: 'scope' },
+        { title: 'Đối tượng', mono: true, key: 'scope_id' },
+        { title: 'Hệ số', num: true, key: 'multiplier' },
+        { title: 'Ghi chú', key: 'note' },
+        { title: '', cell: function (m) {
+            return '<button class="link danger" data-delmult="' + esc(m.scope) + '|' + esc(m.scope_id) + '">xoá</button>';
+          } }
+      ], mults, { empty: 'Chưa đặt hệ số nào, tức mọi thứ tính theo đúng đơn giá.' }) +
+      '<div class="row" style="margin-top:8px"><button data-newmult>Thêm</button></div></div>' +
+      '<div class="card"><h2>Credential máy chủ<span class="hint">' + auths.length + ' credential</span></h2>' +
+      '<div id="auths"></div></div>' +
+      '<div class="card"><h2>Tỷ giá</h2><div class="row">' +
+      '<input id="fx" type="number" value="' + esc(fx.rate || 0) + '" style="width:160px">' +
+      '<span class="muted small">đồng cho mỗi credit, chỉ dùng để hiển thị, không nhân vào đường tiền</span>' +
+      '<button data-savefx class="primary">Lưu</button></div></div>');
+
+    document.getElementById('pageTools').innerHTML =
+      '<button data-sync>Đồng bộ giá</button> <button data-scan>Quét lại credential</button> ' +
+      '<button class="primary" data-newprice>Đặt giá</button>';
+    var tools = document.getElementById('pageTools');
+    tools.querySelector('[data-sync]').onclick = function () {
+      toast('Đang đồng bộ…');
+      Api.post('/pricing/sync').then(function (rep) {
+        ok('Đồng bộ xong');
+        if (rep && rep.errors && rep.errors.length) rep.errors.forEach(function (e) { toast(e, 'err'); });
+        Router.reload();
+      }).catch(fail);
+    };
+    tools.querySelector('[data-scan]').onclick = function () {
+      Api.post('/cpa/sync').then(function (rep) {
+        ok('Đã quét: ' + (rep.host_count || 0) + ' từ máy chủ, ' + (rep.model_count || 0) + ' model');
+        if (rep && rep.errors) rep.errors.forEach(function (e) { toast(e, 'err'); });
+        Router.reload();
+      }).catch(fail);
+    };
+    tools.querySelector('[data-newprice]').onclick = function () { priceDialog(''); };
+
+    function drawPrices() {
+      var needle = document.getElementById('pq').value.trim().toLowerCase();
+      var rows = prices.filter(function (p) { return !needle || p.model.toLowerCase().indexOf(needle) >= 0; });
+      document.getElementById('prices').innerHTML = table([
+        { title: 'Model', mono: true, key: 'model' },
+        { title: 'Vào', num: true, cell: function (p) { return fmtMicro(p.input_per_mtok); } },
+        { title: 'Ra', num: true, cell: function (p) { return fmtMicro(p.output_per_mtok); } },
+        { title: 'Đọc đệm', num: true, cell: function (p) { return fmtMicro(p.cache_read_per_mtok); } },
+        { title: 'Ghi đệm', num: true, cell: function (p) { return fmtMicro(p.cache_write_per_mtok); } },
+        { title: 'Xuất xứ', cell: function (p) {
+            return p.origin === 'seed'
+              ? '<span class="badge muted" title="Giá mồi nạp lúc khởi tạo">mồi</span>'
+              : '<span class="badge ok">người vận hành đặt</span>';
+          } },
+        { title: '', cell: function (p) {
+            return '<button class="link" data-editprice="' + esc(p.model) + '">sửa</button>' +
+              '<button class="link danger" data-delprice="' + esc(p.model) + '">xoá</button>';
+          } }
+      ], rows, { empty: 'Chưa có giá nào.' });
+      document.querySelectorAll('[data-editprice]').forEach(function (b) {
+        b.onclick = function () {
+          priceDialog(b.getAttribute('data-editprice'),
+            prices.filter(function (p) { return p.model === b.getAttribute('data-editprice'); })[0]);
+        };
+      });
+      document.querySelectorAll('[data-delprice]').forEach(function (b) {
+        b.onclick = function () {
+          confirmBox('Xoá giá', 'Xoá giá của ' + b.getAttribute('data-delprice') + '.', function () {
+            Api.del('/pricing', { model: b.getAttribute('data-delprice') })
+              .then(function () { ok('Đã xoá'); Router.reload(); }).catch(fail);
+          });
+        };
+      });
+    }
+    document.getElementById('pq').addEventListener('input', drawPrices);
+    drawPrices();
+
+    document.getElementById('auths').innerHTML = table([
+      { title: 'Credential', mono: true, key: 'id' },
+      { title: 'Nhà cung cấp', key: 'provider' },
+      { title: 'Loại', key: 'kind' },
+      { title: 'Thấy từ', cell: function (a) {
+          var names = [];
+          if (a.sources & 1) names.push('máy chủ');
+          if (a.sources & 2) names.push('tệp cấu hình');
+          if (a.sources & 4) names.push('thư mục xác thực');
+          if (a.sources & 8) names.push('quan sát lúc chọn');
+          return names.length
+            ? '<span class="small">' + esc(names.join(', ')) + '</span>'
+            : '<span class="badge warn">không nguồn nào còn thấy</span>';
+        } },
+      { title: 'Trạng thái', cell: function (a) {
+          return a.status === 'gone' ? '<span class="badge error">đã biến mất</span>' : esc(a.status || '');
+        } }
+    ], auths, { empty: 'Chưa đọc được credential nào.' });
+
+    view.querySelector('[data-savefx]').onclick = function () {
+      Api.post('/fx', { rate: Number(document.getElementById('fx').value || 0) })
+        .then(function () { ok('Đã lưu tỷ giá'); }).catch(fail);
+    };
+    view.querySelector('[data-probe]').onclick = function () {
+      var model = document.getElementById('probe').value.trim();
+      if (!model) return;
+      Api.get('/pricing/effective', { model: model }).then(function (res) {
+        document.getElementById('probeOut').innerHTML =
+          '<table><tbody>' +
+          '<tr><td>khớp với</td><td class="mono">' + esc(res.matched || res.model) + '</td></tr>' +
+          '<tr><td>xuất xứ</td><td>' + esc(res.origin) + '</td></tr>' +
+          '<tr><td>vào</td><td class="num">' + fmtMicro(res.input_per_mtok) + '</td></tr>' +
+          '<tr><td>ra</td><td class="num">' + fmtMicro(res.output_per_mtok) + '</td></tr>' +
+          '<tr><td>đọc đệm</td><td class="num">' + fmtMicro(res.cache_read_per_mtok) + '</td></tr>' +
+          '<tr><td>ghi đệm</td><td class="num">' + fmtMicro(res.cache_write_per_mtok) + '</td></tr>' +
+          '</tbody></table>';
+      }).catch(function (e) {
+        document.getElementById('probeOut').innerHTML =
+          '<p style="color:var(--warn)">' + esc(e.message) + '</p>';
+      });
+    };
+    view.querySelectorAll('[data-price]').forEach(function (b) {
+      b.onclick = function () { priceDialog(b.getAttribute('data-price')); };
+    });
+    view.querySelectorAll('[data-alias]').forEach(function (b) {
+      b.onclick = function () { aliasDialog(b.getAttribute('data-alias')); };
+    });
+    view.querySelector('[data-newalias]').onclick = function () { aliasDialog(''); };
+    view.querySelectorAll('[data-delalias]').forEach(function (b) {
+      b.onclick = function () {
+        Api.del('/pricing/alias', { alias: b.getAttribute('data-delalias') })
+          .then(function () { ok('Đã xoá'); Router.reload(); }).catch(fail);
+      };
+    });
+    view.querySelector('[data-newmult]').onclick = multiplierDialog;
+    view.querySelectorAll('[data-delmult]').forEach(function (b) {
+      b.onclick = function () {
+        var parts = b.getAttribute('data-delmult').split('|');
+        Api.del('/pricing/multipliers', { scope: parts[0], scope_id: parts[1] })
+          .then(function () { ok('Đã xoá'); Router.reload(); }).catch(fail);
+      };
+    });
+  });
+});
+
+function priceDialog(model, existing) {
+  modal('Đặt giá',
+    '<p class="small muted">Đơn giá tính bằng micro-credit cho mỗi triệu token. ' +
+    'Một credit bằng một đô, nên giá đô cho mỗi triệu token nhân với một triệu.</p>' +
+    '<div class="grid2">' +
+    field('Model', 'model', { value: existing ? existing.model : model }) +
+    field('Vào', 'input_per_mtok', { type: 'number', value: existing ? existing.input_per_mtok : '' }) +
+    field('Ra', 'output_per_mtok', { type: 'number', value: existing ? existing.output_per_mtok : '' }) +
+    field('Suy luận', 'reasoning_per_mtok', { type: 'number', value: existing ? existing.reasoning_per_mtok : '' }) +
+    field('Đọc đệm', 'cache_read_per_mtok', { type: 'number', value: existing ? existing.cache_read_per_mtok : '' }) +
+    field('Ghi đệm', 'cache_write_per_mtok', { type: 'number', value: existing ? existing.cache_write_per_mtok : '' }) +
+    field('Hệ số giữ chỗ', 'hold_multiplier', { type: 'number', value: existing ? existing.hold_multiplier : '1.5' }) +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Lưu</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        ['input_per_mtok', 'output_per_mtok', 'reasoning_per_mtok', 'cache_read_per_mtok',
+         'cache_write_per_mtok', 'hold_multiplier'].forEach(function (k) { v[k] = Number(v[k] || 0); });
+        Api.post('/pricing', v).then(function () { ok('Đã lưu'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+function aliasDialog(alias) {
+  modal('Tên gọi khác',
+    '<p class="small muted">Khai rằng một tên lạ thật ra chính là model nào. ' +
+    'Lời khai này thắng mọi phép suy, và nó thay cho phép đoán theo họ model đã bỏ.</p>' +
+    '<div class="grid2">' +
+    field('Tên lạ', 'alias', { value: alias || '' }) +
+    field('Trỏ về model', 'target') +
+    field('Ghi chú', 'note') +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Lưu</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        Api.post('/pricing/alias', formValues(body))
+          .then(function () { ok('Đã lưu'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+
+function multiplierDialog() {
+  modal('Hệ số giá',
+    '<div class="grid2">' +
+    field('Phạm vi', 'scope', { options: [
+      { value: 'provider', label: 'nhà cung cấp' },
+      { value: 'upstream', label: 'credential cụ thể' },
+      { value: 'key', label: 'key của khách' }] }) +
+    field('Đối tượng', 'scope_id', { placeholder: 'tên nhà cung cấp, mã credential hoặc mã key' }) +
+    field('Hệ số', 'multiplier', { type: 'number', value: '1', hint: '1,5 là cộng năm mươi phần trăm' }) +
+    field('Ghi chú', 'note') +
+    '</div><div class="row end" style="margin-top:12px"><button data-cancel>Huỷ</button>' +
+    '<button class="primary" data-save>Lưu</button></div>',
+    function (body, close) {
+      body.querySelector('[data-cancel]').onclick = close;
+      body.querySelector('[data-save]').onclick = function () {
+        var v = formValues(body);
+        v.multiplier = Number(v.multiplier || 1);
+        Api.post('/pricing/multipliers', v)
+          .then(function () { ok('Đã lưu'); close(); Router.reload(); }).catch(fail);
+      };
+    });
+}
+</script>
+<script>
+'use strict';
+
+/* =========================================================== Hệ thống */
+Router.on('/he-thong', function (view, q) {
+  var tab = q.tab || 'cai-dat';
+  var tabs = [
+    { id: 'cai-dat', label: 'Cài đặt' },
+    { id: 'gioi-thieu', label: 'Giới thiệu' },
+    { id: 'kiem-toan', label: 'Kiểm toán' },
+    { id: 'trang-nguoi-dung', label: 'Trang người dùng' },
+    { id: 'sao-luu', label: 'Sao lưu' }
+  ];
+  view.innerHTML = page('Hệ thống', '',
+    '<div class="chips" style="margin-bottom:14px">' +
+    tabs.map(function (t) {
+      return '<a class="chip' + (t.id === tab ? ' on' : '') + '" href="#/he-thong?tab=' + t.id + '">' +
+        esc(t.label) + '</a>';
+    }).join('') + '</div><div id="tab"><div class="empty">Đang tải…</div></div>');
+  var box = document.getElementById('tab');
+  var render = {
+    'cai-dat': tabSettings, 'gioi-thieu': tabReferral, 'kiem-toan': tabAudit,
+    'trang-nguoi-dung': tabPortal, 'sao-luu': tabBackup
+  }[tab] || tabSettings;
+  return render(box);
+});
+
+// SETTINGS_FIELDS mô tả từng cài đặt bằng lời người vận hành đọc được.
+//
+// Mô tả nằm ở đây chứ không ở tên khoá, vì tên khoá phải giữ nguyên để tương
+// thích với tệp cấu hình đang chạy, còn lời giải thích thì phải rõ.
+var SETTINGS_FIELDS = [
+  { key: 'log_mode_global', label: 'Chế độ ghi log chung', type: 'select',
+    options: ['normal', 'full', 'error_only'],
+    note: 'đầy đủ lưu thêm nội dung câu hỏi và câu trả lời; số liệu token và tiền ghi ở mọi chế độ' },
+  { key: 'full_log_retention_hours', label: 'Giữ nội dung (giờ)', type: 'number',
+    note: 'quá hạn thì nội dung bị xoá, hàng số liệu vẫn còn' },
+  { key: 'pricing_sync_hours', label: 'Đồng bộ giá mỗi (giờ)', type: 'number',
+    note: '0 là tắt hẳn vòng đồng bộ' },
+  { key: 'registration_open', label: 'Cho đăng ký', type: 'bool',
+    note: 'đọc lại ở mỗi lượt, bật tắt có hiệu lực ngay' },
+  { key: 'require_approval', label: 'Tài khoản mới cần duyệt', type: 'bool' },
+  { key: 'min_password_len', label: 'Độ dài mật khẩu tối thiểu', type: 'number' },
+  { key: 'login_lock_after', label: 'Khoá sau bao nhiêu lần sai', type: 'number' },
+  { key: 'session_ttl_days', label: 'Phiên sống bao nhiêu ngày', type: 'number' },
+  { key: 'portal_path', label: 'Đường dẫn trang người dùng', type: 'text' },
+  { key: 'portal_public_url', label: 'Địa chỉ công khai', type: 'text' }
+];
+
+function tabSettings(box) {
+  return Api.get('/settings').then(function (data) {
+    var s = data.settings || data;
+    box.innerHTML = '<div class="card"><h2>Cài đặt chung</h2><div id="sf">' +
+      SETTINGS_FIELDS.map(function (f) {
+        var v = s[f.key];
+        var input;
+        if (f.type === 'bool') {
+          input = '<label class="row"><input type="checkbox" name="' + f.key + '"' +
+            (String(v) === 'true' || v === true || String(v) === '1' ? ' checked' : '') + '> <span>bật</span></label>';
+        } else if (f.type === 'select') {
+          input = '<select name="' + f.key + '">' + f.options.map(function (o) {
+            return '<option value="' + o + '"' + (String(v) === o ? ' selected' : '') + '>' + o + '</option>';
+          }).join('') + '</select>';
+        } else {
+          input = '<input type="' + (f.type === 'number' ? 'number' : 'text') + '" name="' + f.key +
+            '" value="' + esc(v === undefined || v === null ? '' : v) + '">';
+        }
+        return '<div style="margin-bottom:12px"><div><b>' + esc(f.label) + '</b></div>' +
+          (f.note ? '<div class="small muted" style="margin-bottom:4px">' + esc(f.note) + '</div>' : '') +
+          input + '</div>';
+      }).join('') +
+      '</div><div class="row end"><button class="primary" data-save>Lưu</button></div></div>';
+    box.querySelector('[data-save]').onclick = function () {
+      var raw = formValues(document.getElementById('sf'));
+      var out = {};
+      Object.keys(raw).forEach(function (k) { out[k] = typeof raw[k] === 'boolean' ? String(raw[k]) : raw[k]; });
+      Api.post('/settings', { settings: out })
+        .then(function () { ok('Đã lưu, có hiệu lực ngay'); }).catch(fail);
+    };
+  });
+}
+
+function tabReferral(box) {
+  return Promise.all([
+    Api.get('/referral/config').catch(function () { return {}; }),
+    Api.get('/referral/report').catch(function () { return { rows: [] }; })
+  ]).then(function (r) {
+    var cfg = r[0], rows = r[1].rows || r[1].report || [];
+    box.innerHTML = '<div class="card"><h2>Cấu hình hoa hồng</h2>' +
+      '<p class="small muted">Hoa hồng chỉ trả trên tiền nạp THẬT. Dòng hoa hồng được ghi trước rồi mới cộng ví, ' +
+      'nên một lần nạp gửi lại hai lần cũng chỉ trả thưởng một lần.</p>' +
+      '<div class="grid2">' +
+      field('Cách tính', 'referral_mode', { value: cfg.mode, options: [
+        { value: 'percent', label: 'phần trăm theo tầng' },
+        { value: 'fixed', label: 'thưởng cố định một lần' }] }) +
+      field('Các tầng', 'referral_tiers', { value: (cfg.tiers || []).join(','), hint: 'phần trăm, ngăn bằng dấu phẩy' }) +
+      field('Thưởng cố định', 'referral_fixed_credit', { type: 'number', value: cfg.fixed_credit }) +
+      field('Nạp đủ mới thưởng', 'referral_qualify_recharge', { type: 'number', value: cfg.qualify_recharge }) +
+      '</div><div class="row end" style="margin-top:10px"><button class="primary" data-save>Lưu</button></div></div>' +
+      '<div class="card"><h2>Hoa hồng đã trả</h2>' +
+      table([
+        { title: 'Người nhận', mono: true, cell: function (x) {
+            return '<a href="#/nguoi-dung/' + encodeURIComponent(x.user_id) + '">' + esc(x.user_id) + '</a>';
+          } },
+        { title: 'Số lượt', num: true, key: 'count' },
+        { title: 'Tổng thưởng', num: true, cell: function (x) { return fmtMicro(x.reward); } }
+      ], rows, { empty: 'Chưa trả hoa hồng lần nào.' }) + '</div>';
+    box.querySelector('[data-save]').onclick = function () {
+      var v = formValues(box);
+      Api.post('/referral/config', {
+        mode: v.referral_mode,
+        tiers: splitLines(String(v.referral_tiers).replace(/,/g, '\n')).map(Number),
+        fixed_credit: Number(v.referral_fixed_credit || 0),
+        qualify_recharge: Number(v.referral_qualify_recharge || 0)
+      }).then(function () { ok('Đã lưu'); }).catch(fail);
+    };
+  });
+}
+
+function tabAudit(box) {
+  return Api.get('/audit', { limit: 200 }).then(function (data) {
+    box.innerHTML = '<div class="card"><h2>Nhật ký kiểm toán<span class="hint">' +
+      'ghi mọi thao tác thay đổi trạng thái</span></h2>' +
+      table([
+        { title: 'Khi', cell: function (a) { return esc(fmtWhen(a.created_at)); } },
+        { title: 'Thao tác', mono: true, key: 'action' },
+        { title: 'Người dùng', mono: true, key: 'user_id' },
+        { title: 'Key', mono: true, key: 'key_id' },
+        { title: 'Chi tiết', cell: function (a) {
+            return '<span class="small mono">' + esc((a.detail || '').slice(0, 120)) + '</span>';
+          } }
+      ], data.entries || data.audit || [], { empty: 'Chưa có thao tác nào được ghi.' }) + '</div>';
+  });
+}
+
+function tabPortal(box) {
+  return Api.get('/portal/status').catch(function () { return {}; }).then(function (st) {
+    box.innerHTML = '<div class="card"><h2>Trang người dùng</h2>' +
+      '<table><tbody>' +
+      '<tr><td>đang nghe</td><td class="mono">' + esc(st.listen || 'tắt') + '</td></tr>' +
+      '<tr><td>đường dẫn</td><td class="mono">' + esc(st.path || '') + '</td></tr>' +
+      '<tr><td>địa chỉ công khai</td><td class="mono">' + esc(st.public_url || '') + '</td></tr>' +
+      '<tr><td>đường hầm</td><td>' + esc(st.tunnel_mode || 'tắt') +
+      (st.tunnel_url ? ' · <span class="mono">' + esc(st.tunnel_url) + '</span>' : '') + '</td></tr>' +
+      '</tbody></table>' +
+      '<div class="row" style="margin-top:12px">' +
+      field('Chế độ đường hầm', 'tunnel_mode', { value: st.tunnel_mode, options: [
+        { value: 'off', label: 'tắt' }, { value: 'quick', label: 'nhanh, địa chỉ ngẫu nhiên' },
+        { value: 'named', label: 'có tên, theo cấu hình' }] }) +
+      '<button class="primary" data-save style="align-self:flex-end">Áp dụng</button></div></div>';
+    box.querySelector('[data-save]').onclick = function () {
+      Api.post('/portal/tunnel', { mode: formValues(box).tunnel_mode })
+        .then(function () { ok('Đã áp dụng'); Router.reload(); }).catch(fail);
+    };
+  });
+}
+
+function tabBackup(box) {
+  box.innerHTML = '<div class="card"><h2>Sao lưu</h2>' +
+    '<p class="small muted">Bản sao được tạo bằng câu lệnh chụp của chính SQLite, nên nó nhất quán ' +
+    'ngay cả khi hệ đang ghi. Khôi phục KHÔNG ghi đè tệp đang dùng: nó đặt tệp mới cạnh tệp cũ ' +
+    'và báo phải khởi động lại, vì ghi đè một tệp đang được tiến trình ánh xạ là hỏng dữ liệu.</p>' +
+    '<div class="row"><button class="primary" data-dl>Tải bản sao</button>' +
+    '<button data-rs>Khôi phục từ tệp</button></div>' +
+    '<input type="file" id="rsfile" style="display:none" accept=".db,.sqlite,application/octet-stream"></div>';
+  box.querySelector('[data-dl]').onclick = function () {
+    window.location = Api.url('/backup');
+  };
+  box.querySelector('[data-rs]').onclick = function () { document.getElementById('rsfile').click(); };
+  document.getElementById('rsfile').onchange = function (e) {
+    var file = e.target.files[0];
+    if (!file) return;
+    confirmBox('Khôi phục', 'Nạp tệp ' + file.name + '. Tệp đang chạy giữ nguyên; bản khôi phục đặt cạnh nó.', function () {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result);
+        var b64 = btoa(Array.prototype.map.call(bytes, function (c) { return String.fromCharCode(c); }).join(''));
+        Api.post('/restore', { data: b64 })
+          .then(function (res) { ok(res.message || 'Đã nạp, hãy khởi động lại'); }).catch(fail);
+      };
+      reader.readAsArrayBuffer(file);
+    });
+  };
+  return Promise.resolve();
+}
+
+/* ------------------------------------------------------------- khởi động */
+Router.on('#404', function (view) {
+  view.innerHTML = page('Không có trang này', '', '<div class="card"><p>Đường dẫn không tồn tại. ' +
+    '<a href="#/tong-quan">về tổng quan</a></p></div>');
+});
+Router.start();
 </script>
 </body>
 </html>

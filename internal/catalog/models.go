@@ -249,10 +249,14 @@ func ServedModels(db *store.DB) ([]Model, error) {
 // phải "không phục vụ gì cả": chưa lần làm tươi nào chạy trót lọt thì cổng
 // kiểm model phải cho qua, để một lần máy chủ khởi động lại không chặn sạch
 // lưu lượng. Đọc lỗi cũng trả về không có bằng chứng, cùng lý do.
+//
+// Khi chưa có bằng chứng thì vế đầu trả TRUE, dù nó vô nghĩa theo hợp đồng.
+// Đó là chiều an toàn: một người gọi lỡ bỏ vế thứ hai sẽ cho qua chứ không
+// chặn sạch lưu lượng vì một bảng chưa kịp làm tươi.
 func ServedLookup(db *store.DB) func(string) (bool, bool) {
 	models, errList := ServedModels(db)
 	if errList != nil || len(models) == 0 {
-		return func(string) (bool, bool) { return false, false }
+		return func(string) (bool, bool) { return true, false }
 	}
 	set := make(map[string]bool, len(models))
 	for _, m := range models {
@@ -261,7 +265,7 @@ func ServedLookup(db *store.DB) func(string) (bool, bool) {
 	return func(name string) (bool, bool) {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if name == "" {
-			return false, false
+			return true, false
 		}
 		return set[name], true
 	}

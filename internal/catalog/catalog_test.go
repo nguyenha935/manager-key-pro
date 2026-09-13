@@ -345,11 +345,14 @@ func TestAuthIDCollisionCounter(t *testing.T) {
 // TestServedLookupFailsOpenOnEmptyTable canh hợp đồng với
 // policy.CheckModelServed: bảng rỗng là KHÔNG CÓ BẰNG CHỨNG, không phải "không
 // phục vụ gì".
+//
+// Vế đầu trả true khi chưa có bằng chứng, dù theo hợp đồng nó vô nghĩa: một
+// người gọi lỡ bỏ vế thứ hai sẽ cho qua chứ không chặn sạch lưu lượng.
 func TestServedLookupFailsOpenOnEmptyTable(t *testing.T) {
 	db := openTestDB(t)
 	lookup := ServedLookup(db)
-	if served, haveEvidence := lookup("claude-opus-4-1"); served || haveEvidence {
-		t.Fatalf("bảng rỗng phải trả (false, false), nhận (%v, %v)", served, haveEvidence)
+	if served, haveEvidence := lookup("claude-opus-4-1"); !served || haveEvidence {
+		t.Fatalf("bảng rỗng phải trả (true, false), nhận (%v, %v)", served, haveEvidence)
 	}
 
 	now := store.Now()

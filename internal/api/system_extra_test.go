@@ -1,0 +1,469 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// seedAnalyticsNoise thêm đúng những thứ một màn hình thống kê KHÔNG được cộng:
+// một lượt gọi nhà cung cấp với số token khổng lồ, và một request không có dòng
+// chốt nào. Bản trước cộng từ những chỗ như thế, nên hai màn hình cạnh nhau nói
+// hai con số.
+//
+// Kèm theo là một dòng chốt thứ hai của CÙNG request r1 — lượt bị ngắt giữa
+// chừng vẫn có tiền riêng — vì đó là phần mà một phép cộng chỉ nhìn dòng 'served'
+// sẽ bỏ sót.
+func seedAnalyticsNoise(t *testing.T, db *store.DB) {
+	t.Helper()
+	now := store.Now()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, errExec := db.SQL().Exec(query, args...); errExec != nil {
+			t.Fatalf("dựng dữ liệu nhiễu: %v", errExec)
+		}
+	}
+	exec(`INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id, model,
+			auth_id, provider, uncached_input, output, total_tokens, cost_micro,
+			charged_wallet_micro, settled_at)
+		VALUES ('r1','auth-2@1','interrupted','k1','u1','claude-opus-4','auth-2','anthropic',
+			60,40,100,800,800,?)`, now)
+	exec(`INSERT INTO requests (request_id, key_id, user_id, model_requested, model_resolved,
+			started_at, finalized_at, outcome)
+		VALUES ('r2','k1','u1','claude-opus-4','claude-opus-4',?,?,'ok')`, now, now)
+	exec(`INSERT INTO attempts (request_id, attempt_key, key_id, auth_id, provider, model,
+			input, output, total, requested_at, received_at)
+		VALUES ('r2','served','k1','auth-9','anthropic','claude-opus-4',
+			999000,999000,1998000,?,?)`, now+1, now+1)
+}
+
+// analyticsTotal gọi tuyến thống kê và trả tổng của đường duy nhất trong kết quả.
+func analyticsTotal(t *testing.T, app *App, metric string) (int64, int) {
+	t.Helper()
+	status, body := call(t, app, "GET", "/usage/analytics?range=24h&group=model&metric="+metric, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /usage/analytics metric=%s trả %d: %s", metric, status, body)
+	}
+	var out struct {
+		BucketMs int64             `json:"bucket_ms"`
+		Buckets  []int64           `json:"buckets"`
+		Series   []analyticsSeries `json:"series"`
+	}
+	if errBody := json.Unmarshal(body, &out); errBody != nil {
+		t.Fatalf("đọc trả lời thống kê: %v", errBody)
+	}
+	if len(out.Buckets) != 24 {
+		t.Fatalf("mong 24 mốc cho khoảng 24h, có %d", len(out.Buckets))
+	}
+	if len(out.Series) != 1 {
+		t.Fatalf("mong đúng một đường (một model), có %d", len(out.Series))
+	}
+	series := out.Series[0]
+	if series.Key != "claude-opus-4" {
+		t.Errorf("tên đường = %q, mong claude-opus-4", series.Key)
+	}
+	if len(series.Values) != len(out.Buckets) {
+		t.Fatalf("số giá trị (%d) không khớp số mốc (%d)", len(series.Values), len(out.Buckets))
+	}
+	// Tổng của đường phải bằng tổng các mốc của chính nó: hai con số này ra từ
+	// cùng một câu lệnh, và lệch nhau nghĩa là phép dựng mốc đã đánh rơi hàng.
+	var summed int64
+	for _, v := range series.Values {
+		summed += v
+	}
+	if summed != series.Total {
+		t.Errorf("tổng các mốc = %d, tổng đường = %d", summed, series.Total)
+	}
+	return series.Total, len(out.Series)
+}
+
+// TestAnalyticsReadsOnlyFromSettlements canh luật số liệu: mọi con số của biểu
+// đồ đi ra từ bảng chốt tiền, không từ requests và không từ attempts.
+func TestAnalyticsReadsOnlyFromSettlements(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	seedAnalyticsNoise(t, app.DB)
+
+	// 4200 của dòng đã phục vụ cộng 800 của lượt bị ngắt.
+	if total, _ := analyticsTotal(t, app, "cost"); total != 5000 {
+		t.Errorf("tiền = %d, mong 5000 (4200 dòng served + 800 dòng interrupted)", total)
+	}
+	// 1900 cộng 100. Con số 1.998.000 của bảng attempts không được lọt vào.
+	if total, _ := analyticsTotal(t, app, "tokens"); total != 2000 {
+		t.Errorf("token = %d, mong 2000 (KHÔNG lấy từ attempts)", total)
+	}
+	// Hai dòng chốt của cùng một request là một lượt, và r2 không có dòng chốt
+	// nào nên nó không tồn tại với màn hình này.
+	if total, _ := analyticsTotal(t, app, "requests"); total != 1 {
+		t.Errorf("số lượt = %d, mong 1 (r2 không có dòng chốt)", total)
+	}
+}
+
+// TestAnalyticsRejectsUnknownParams canh bảng tra tham số: nó vừa là phép canh
+// vừa là chỗ duy nhất biết tên cột, nên một tham số lạ phải ra 400 chứ không đi
+// tới câu lệnh.
+func TestAnalyticsRejectsUnknownParams(t *testing.T) {
+	app := newTestApp(t)
+	for _, query := range []string{
+		"/usage/analytics?range=1y",
+		"/usage/analytics?group=key_id",
+		"/usage/analytics?metric=money",
+	} {
+		status, body := call(t, app, "GET", query, nil)
+		if status != http.StatusBadRequest {
+			t.Errorf("GET %s trả %d, mong 400: %s", query, status, body)
+		}
+	}
+}
+
+// TestLogsScrubKeepsSettlement canh việc làm sạch nội dung KHÔNG đụng tới dòng
+// chốt tiền và không làm mất hàng request.
+func TestLogsScrubKeepsSettlement(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	if _, errExec := app.DB.SQL().Exec(`
+		INSERT INTO request_bodies (request_id, request_excerpt, response_excerpt, purge_after)
+		VALUES ('r1','câu hỏi của khách','câu trả lời của model',?)`,
+		store.Now()+dayMs); errExec != nil {
+		t.Fatalf("dựng bản chụp nội dung: %v", errExec)
+	}
+
+	status, body := call(t, app, "PUT", "/logs?request_id=r1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("PUT /logs trả %d: %s", status, body)
+	}
+	var out struct {
+		Cleared bool `json:"cleared"`
+	}
+	if errBody := json.Unmarshal(body, &out); errBody != nil {
+		t.Fatalf("đọc trả lời làm sạch: %v", errBody)
+	}
+	if !out.Cleared {
+		t.Error("báo không xoá gì, trong khi có bản chụp để xoá")
+	}
+
+	var request, response string
+	if errRow := app.DB.SQL().QueryRow(
+		`SELECT request_excerpt, response_excerpt FROM request_bodies WHERE request_id = 'r1'`).
+		Scan(&request, &response); errRow != nil {
+		t.Fatalf("đọc lại bản chụp: %v", errRow)
+	}
+	if request != "" || response != "" {
+		t.Errorf("nội dung còn lại: %q / %q", request, response)
+	}
+
+	// Dòng chốt và hàng request phải nguyên vẹn. Đọc qua request_view, đúng bề
+	// mặt mà mọi màn hình đọc.
+	var requests, cost, charged int64
+	if errRow := app.DB.SQL().QueryRow(`
+		SELECT COUNT(*), COALESCE(SUM(cost_micro),0), COALESCE(SUM(charged_micro),0)
+		  FROM request_view WHERE request_id = 'r1'`).
+		Scan(&requests, &cost, &charged); errRow != nil {
+		t.Fatalf("đọc lại request_view: %v", errRow)
+	}
+	if requests != 1 {
+		t.Errorf("còn %d hàng request, mong 1", requests)
+	}
+	if cost != 4200 || charged != 4000 {
+		t.Errorf("tiền sau khi làm sạch = %d/%d, mong 4200/4000", cost, charged)
+	}
+}
+
+// TestBackupIsReadable canh bản sao lưu: nó phải mở lại được bằng chính gói
+// store, tức mang đúng phiên bản lược đồ và còn nguyên số đã chốt.
+func TestBackupIsReadable(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+
+	status, body := call(t, app, "GET", "/backup", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /backup trả %d: %s", status, body)
+	}
+	copyPath := filepath.Join(t.TempDir(), "backup.db")
+	if errWrite := os.WriteFile(copyPath, body, 0o600); errWrite != nil {
+		t.Fatalf("ghi bản sao lưu: %v", errWrite)
+	}
+	restored, errOpen := store.Open(copyPath)
+	if errOpen != nil {
+		t.Fatalf("mở lại bản sao lưu: %v", errOpen)
+	}
+	defer func() { _ = restored.Close() }()
+
+	var cost int64
+	if errRow := restored.SQL().QueryRow(
+		`SELECT cost_micro FROM settlements WHERE request_id = 'r1' AND attempt_key = 'served'`).
+		Scan(&cost); errRow != nil {
+		t.Fatalf("đọc dòng chốt trong bản sao lưu: %v", errRow)
+	}
+	if cost != 4200 {
+		t.Errorf("tiền trong bản sao lưu = %d, mong 4200", cost)
+	}
+}
+
+// TestRestoreRejectsForeignSchema canh phép kiểm phiên bản: một tệp của bản cũ
+// phải bị từ chối TRƯỚC khi có tệp nào được đặt xuống.
+func TestRestoreRejectsForeignSchema(t *testing.T) {
+	app := newTestApp(t)
+	dbPath, errPath := dbFilePath(app)
+	if errPath != nil {
+		t.Fatalf("hỏi đường dẫn tệp dữ liệu: %v", errPath)
+	}
+
+	alien := filepath.Join(t.TempDir(), "alien.db")
+	handle, errOpen := sql.Open("sqlite", "file:"+alien)
+	if errOpen != nil {
+		t.Fatalf("dựng tệp lạ: %v", errOpen)
+	}
+	for _, statement := range []string{
+		`CREATE TABLE schema_meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)`,
+		`INSERT INTO schema_meta (id, version) VALUES (1, 37)`,
+	} {
+		if _, errExec := handle.Exec(statement); errExec != nil {
+			t.Fatalf("dựng tệp lạ: %v", errExec)
+		}
+	}
+	if errClose := handle.Close(); errClose != nil {
+		t.Fatalf("đóng tệp lạ: %v", errClose)
+	}
+
+	status, body := call(t, app, "POST", "/restore", restorePayload(t, alien))
+	if status != http.StatusBadRequest {
+		t.Fatalf("POST /restore trả %d, mong 400: %s", status, body)
+	}
+	// Không được để lại mảnh nào cạnh tệp đang dùng.
+	for _, pattern := range []string{dbPath + ".restore-*", dbPath + ".restored-*"} {
+		found, errGlob := filepath.Glob(pattern)
+		if errGlob != nil {
+			t.Fatalf("quét tệp còn lại: %v", errGlob)
+		}
+		if len(found) != 0 {
+			t.Errorf("tệp bị từ chối vẫn để lại %v", found)
+		}
+	}
+}
+
+// TestRestoreNeverOverwritesLiveFile canh điều kiện sống còn: bản khôi phục đi
+// vào một tệp MỚI cạnh tệp đang mở, và tệp đang mở vẫn đọc được sau đó.
+func TestRestoreNeverOverwritesLiveFile(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	dbPath, errPath := dbFilePath(app)
+	if errPath != nil {
+		t.Fatalf("hỏi đường dẫn tệp dữ liệu: %v", errPath)
+	}
+
+	_, backup := call(t, app, "GET", "/backup", nil)
+	source := filepath.Join(t.TempDir(), "source.db")
+	if errWrite := os.WriteFile(source, backup, 0o600); errWrite != nil {
+		t.Fatalf("ghi bản sao lưu: %v", errWrite)
+	}
+
+	status, body := call(t, app, "POST", "/restore", restorePayload(t, source))
+	if status != http.StatusOK {
+		t.Fatalf("POST /restore trả %d: %s", status, body)
+	}
+	var out struct {
+		Path          string `json:"path"`
+		SchemaVersion int    `json:"schema_version"`
+	}
+	if errBody := json.Unmarshal(body, &out); errBody != nil {
+		t.Fatalf("đọc trả lời khôi phục: %v", errBody)
+	}
+	if out.SchemaVersion != store.SchemaVersion {
+		t.Errorf("phiên bản báo về = %d, mong %d", out.SchemaVersion, store.SchemaVersion)
+	}
+	if out.Path == dbPath {
+		t.Fatal("bản khôi phục ghi đè chính tệp đang mở")
+	}
+	if _, errStat := os.Stat(out.Path); errStat != nil {
+		t.Fatalf("tệp khôi phục không có ở %s: %v", out.Path, errStat)
+	}
+	// Tệp đang mở vẫn phục vụ được: không có gì bị thay dưới chân tiến trình.
+	status, body = call(t, app, "GET", "/logs?request_id=r1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /logs sau khi khôi phục trả %d: %s", status, body)
+	}
+}
+
+// restorePayload đọc một tệp sqlite và bọc nó thành thân JSON của POST /restore.
+func restorePayload(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, errRead := os.ReadFile(path)
+	if errRead != nil {
+		t.Fatalf("đọc %s: %v", path, errRead)
+	}
+	body, errMarshal := json.Marshal(map[string]string{
+		"data": base64.StdEncoding.EncodeToString(raw),
+	})
+	if errMarshal != nil {
+		t.Fatalf("đóng gói thân yêu cầu: %v", errMarshal)
+	}
+	return body
+}
+
+// TestLogsConfigRoundTrip canh cấu hình ghi log: mức chung ghi vào ĐÚNG khoá mà
+// đường request đọc, và mức riêng của key đặt được rồi gỡ được.
+func TestLogsConfigRoundTrip(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+
+	status, body := call(t, app, "POST", "/logs/config",
+		[]byte(`{"global":"full","key_id":"k1","log_mode":"error_only"}`))
+	if status != http.StatusOK {
+		t.Fatalf("POST /logs/config trả %d: %s", status, body)
+	}
+	var stored string
+	if errRow := app.DB.SQL().QueryRow(
+		`SELECT value FROM settings WHERE key = ?`, settingLogModeGlobal).Scan(&stored); errRow != nil {
+		t.Fatalf("đọc khoá cài đặt %s: %v", settingLogModeGlobal, errRow)
+	}
+	if stored != logModeFull {
+		t.Errorf("mức chung lưu = %q, mong %q", stored, logModeFull)
+	}
+
+	status, body = call(t, app, "GET", "/logs/config", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /logs/config trả %d: %s", status, body)
+	}
+	var out struct {
+		Global string       `json:"global"`
+		Keys   []keyLogMode `json:"keys"`
+	}
+	if errBody := json.Unmarshal(body, &out); errBody != nil {
+		t.Fatalf("đọc cấu hình ghi log: %v", errBody)
+	}
+	if out.Global != logModeFull {
+		t.Errorf("mức chung đọc về = %q, mong %q", out.Global, logModeFull)
+	}
+	if len(out.Keys) != 1 || out.Keys[0].KeyID != "k1" || out.Keys[0].LogMode != logModeErrorOnly {
+		t.Fatalf("mức riêng của key sai: %+v", out.Keys)
+	}
+
+	// Chuỗi rỗng đưa key về theo mức chung. Thiếu đường này thì key mắc kẹt.
+	if status, body = call(t, app, "POST", "/logs/config",
+		[]byte(`{"key_id":"k1","log_mode":""}`)); status != http.StatusOK {
+		t.Fatalf("gỡ mức riêng trả %d: %s", status, body)
+	}
+	if errBody := json.Unmarshal(body, &out); errBody != nil {
+		t.Fatalf("đọc cấu hình ghi log: %v", errBody)
+	}
+	if len(out.Keys) != 0 {
+		t.Errorf("còn %d key đặt riêng, mong 0", len(out.Keys))
+	}
+
+	if status, _ = call(t, app, "POST", "/logs/config", []byte(`{"global":"verbose"}`)); status != http.StatusBadRequest {
+		t.Errorf("chế độ lạ trả %d, mong 400", status)
+	}
+}
+
+// TestReferralConfigUsesSharedKeys canh cấu hình giới thiệu đi vào ĐÚNG các khoá
+// mà đường nạp tiền đọc. Ghi sang khoá khác thì màn hình và đường tính hoa hồng
+// đọc hai cấu hình khác nhau, và không ai nhìn ra được điều đó.
+func TestReferralConfigUsesSharedKeys(t *testing.T) {
+	app := newTestApp(t)
+	status, body := call(t, app, "POST", "/referral/config",
+		[]byte(`{"referral_mode":"percent","referral_tiers":[10,5],
+			"referral_fixed_credit":0,"referral_qualify_recharge":1000000}`))
+	if status != http.StatusOK {
+		t.Fatalf("POST /referral/config trả %d: %s", status, body)
+	}
+	cfg, errCfg := referralConfig(app)
+	if errCfg != nil {
+		t.Fatalf("đọc lại cấu hình qua đường nạp tiền: %v", errCfg)
+	}
+	if cfg.Mode != "percent" || len(cfg.Tiers) != 2 || cfg.Tiers[0] != 10 || cfg.Tiers[1] != 5 {
+		t.Errorf("cấu hình đọc về = %+v", cfg)
+	}
+	if cfg.QualifyRecharge != 1000000 {
+		t.Errorf("ngưỡng mở thưởng = %d, mong 1000000", cfg.QualifyRecharge)
+	}
+	if status, _ = call(t, app, "POST", "/referral/config",
+		[]byte(`{"referral_mode":"percent","referral_tiers":[150]}`)); status != http.StatusBadRequest {
+		t.Errorf("phần trăm quá 100 trả %d, mong 400", status)
+	}
+}
+
+// TestKeysRenewMovesRealQuota canh đường gia hạn: nó phải dời hạn của key, dời
+// hạn chót của gói, và nạp vào ĐÚNG dòng hạn mức mà cổng chặn đọc — chứ không
+// phải vào một cột không ai đọc, như bản trước.
+func TestKeysRenewMovesRealQuota(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	now := store.Now()
+	if _, errExec := app.DB.SQL().Exec(
+		`UPDATE keys SET expires_at = ?, status = 'expired' WHERE id = 'k1'`,
+		now-dayMs); errExec != nil {
+		t.Fatalf("đặt key hết hạn: %v", errExec)
+	}
+	if _, errExec := app.DB.SQL().Exec(`
+		INSERT INTO key_packages (id, key_id, user_id, group_id, group_priority, quota_mode,
+			dimension, total_amount, used_amount, window_hours, valid_until, status,
+			created_at, updated_at)
+		VALUES ('kp1','k1','u1','grp1',100,'lifetime','credit',1000,1000,0,?,'exhausted',?,?)`,
+		now-dayMs, now, now); errExec != nil {
+		t.Fatalf("gắn gói cạn: %v", errExec)
+	}
+
+	status, body := call(t, app, "POST", "/keys/renew",
+		[]byte(`{"key_id":"k1","extend_days":30,"replenish":[{"id":"kp1","amount":500}]}`))
+	if status != http.StatusOK {
+		t.Fatalf("POST /keys/renew trả %d: %s", status, body)
+	}
+
+	var (
+		expires   int64
+		keyStatus string
+	)
+	if errRow := app.DB.SQL().QueryRow(
+		`SELECT expires_at, status FROM keys WHERE id = 'k1'`).Scan(&expires, &keyStatus); errRow != nil {
+		t.Fatalf("đọc lại key: %v", errRow)
+	}
+	if expires <= now {
+		t.Errorf("hạn key = %d, mong lớn hơn %d", expires, now)
+	}
+	if keyStatus != "active" {
+		t.Errorf("trạng thái key = %q, mong active", keyStatus)
+	}
+
+	var (
+		total, used, validUntil int64
+		lineStatus              string
+	)
+	if errRow := app.DB.SQL().QueryRow(`
+		SELECT total_amount, used_amount, valid_until, status FROM key_packages WHERE id = 'kp1'`).
+		Scan(&total, &used, &validUntil, &lineStatus); errRow != nil {
+		t.Fatalf("đọc lại dòng hạn mức: %v", errRow)
+	}
+	if total != 1500 || used != 1000 {
+		t.Errorf("hạn mức sau gia hạn = %d/%d, mong 1500/1000", used, total)
+	}
+	if validUntil != expires {
+		t.Errorf("hạn chót gói = %d, mong theo hạn key %d", validUntil, expires)
+	}
+	if lineStatus != "active" {
+		t.Errorf("trạng thái dòng = %q, mong active sau khi nạp thêm", lineStatus)
+	}
+
+	// Mọi lần dịch hạn mức phải để lại dấu ở sổ, nếu không thì câu hỏi "hạn mức
+	// này ở đâu ra" chỉ còn cách suy từ log.
+	var ledger int64
+	if errRow := app.DB.SQL().QueryRow(
+		`SELECT COUNT(*) FROM quota_ledger WHERE key_package_id = 'kp1'`).Scan(&ledger); errRow != nil {
+		t.Fatalf("đếm sổ hạn mức: %v", errRow)
+	}
+	if ledger < 2 {
+		t.Errorf("sổ hạn mức có %d dòng, mong ít nhất 2 (dời hạn chót và nạp thêm)", ledger)
+	}
+
+	// Dòng của key khác không được chạm tới qua một id gõ nhầm.
+	if status, _ = call(t, app, "POST", "/keys/renew",
+		[]byte(`{"key_id":"k1","replenish":[{"id":"kp-lạ","amount":10}]}`)); status != http.StatusBadRequest {
+		t.Errorf("id dòng lạ trả %d, mong 400", status)
+	}
+}

@@ -1,0 +1,123 @@
+// Lớp hàm dùng chung cho trang quản trị và trang người dùng.
+//
+// Nó được nhúng vào CẢ HAI trang lúc phục vụ, không sao chép. Bản trước có hai
+// bộ hàm định dạng và hai bảng dịch mã lỗi viết tay, và chúng lệch nhau: cùng
+// một request hiện hai con số tiền khác nhau ở hai màn hình, và ba mã lỗi chỉ
+// có ở một bảng nên trang kia in ra nguyên chuỗi tiếng Anh.
+(function (global) {
+  'use strict';
+
+  // Bảng dịch mã lỗi, thay vào lúc phục vụ từ outcome.LabelsJSON.
+  var CODES = /*__ERRCODES__*/ {};
+
+  // Một credit bằng một triệu micro. Mọi con số tiền trên đường truyền là
+  // micro, và phép chia chỉ xảy ra ở đúng đây, lúc hiển thị.
+  var MICRO = 1000000;
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // fmtMicro hiển thị tiền. Giữ sáu chữ số thập phân khi số nhỏ, vì một lượt
+  // gọi rẻ có thể chỉ vài trăm micro và làm tròn về 0 thì bảng toàn số không.
+  function fmtMicro(v) {
+    var n = Number(v || 0);
+    if (n === 0) return '0';
+    var credits = n / MICRO;
+    if (Math.abs(credits) >= 1) return credits.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+    return credits.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function fmtTokens(v) {
+    var n = Number(v || 0);
+    if (n === 0) return '0';
+    return n.toLocaleString('vi-VN');
+  }
+
+  function fmtVND(micro, rate) {
+    if (!rate) return '';
+    return Math.round((Number(micro || 0) / MICRO) * rate).toLocaleString('vi-VN') + ' đ';
+  }
+
+  function fmtWhen(ms) {
+    var n = Number(ms || 0);
+    if (!n) return '';
+    var d = new Date(n);
+    var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function fmtAgo(ms) {
+    var n = Number(ms || 0);
+    if (!n) return '';
+    var diff = Date.now() - n;
+    if (diff < 60000) return Math.max(1, Math.round(diff / 1000)) + ' giây trước';
+    if (diff < 3600000) return Math.round(diff / 60000) + ' phút trước';
+    if (diff < 86400000) return Math.round(diff / 3600000) + ' giờ trước';
+    return Math.round(diff / 86400000) + ' ngày trước';
+  }
+
+  function fmtMs(v) {
+    var n = Number(v || 0);
+    if (!n || n < 0) return '';
+    if (n < 1000) return n + ' ms';
+    return (n / 1000).toFixed(1) + ' s';
+  }
+
+  // codeLabel tra bảng dịch. Mã lạ vẫn hiện ra nguyên văn thay vì biến mất:
+  // một mã chưa dịch là việc phải sửa, và giấu nó đi thì không ai biết.
+  function codeLabel(code) {
+    if (!code) return null;
+    return CODES[code] || { short: code, long: code, why: '', tone: 'warn', billed: false };
+  }
+
+  // outcomeBadge dựng huy hiệu kết quả từ ĐÚNG HAI CỘT đã lưu.
+  //
+  // Nó không suy diễn gì thêm. Kết quả chỉ có ok hoặc failed; mã lỗi chỉ đi kèm
+  // khi failed. Bản trước để giao diện tự ghép nhãn từ bốn cột ở ba bảng, nên
+  // một hàng thành công vẫn hiện chữ "gọi lại xong" hoặc "lượt cuối bị bỏ".
+  function outcomeBadge(row) {
+    var outcome = row && row.outcome;
+    if (outcome === 'ok') {
+      return '<span class="badge ok">Thành công</span>';
+    }
+    if (outcome !== 'failed') {
+      return '<span class="badge muted">Đang chạy</span>';
+    }
+    var label = codeLabel(row.error_code);
+    if (!label) return '<span class="badge error">Thất bại</span>';
+    var cls = label.tone === 'error' ? 'error' : (label.tone === 'muted' ? 'muted' : 'warn');
+    var billed = label.billed ? ' <span class="dot" title="Lượt này có trừ tiền">●</span>' : '';
+    return '<span class="badge ' + cls + '" title="' + esc(label.long) +
+      (label.why ? ' — ' + esc(label.why) : '') + '">' + esc(label.short) + '</span>' + billed;
+  }
+
+  // tokenSourceLabel nói con số token đến từ đâu. Hiện ra chứ không giấu: một
+  // con số ước lượng và một con số nhà cung cấp khai là hai thứ khác nhau, và
+  // người vận hành có quyền biết mình đang nhìn cái nào.
+  function tokenSourceLabel(src) {
+    if (src === 'upstream') return '';
+    if (src === 'estimated') return '<span class="tag">ước lượng</span>';
+    if (src === 'none') return '<span class="tag">không có số</span>';
+    return '';
+  }
+
+  global.Shared = {
+    CODES: CODES,
+    MICRO: MICRO,
+    esc: esc,
+    fmtMicro: fmtMicro,
+    fmtTokens: fmtTokens,
+    fmtVND: fmtVND,
+    fmtWhen: fmtWhen,
+    fmtAgo: fmtAgo,
+    fmtMs: fmtMs,
+    codeLabel: codeLabel,
+    outcomeBadge: outcomeBadge,
+    tokenSourceLabel: tokenSourceLabel
+  };
+})(window);
