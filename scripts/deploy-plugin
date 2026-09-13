@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Deploy manager-key-pro.so AN TOÀN: dựng ra tệp tạm rồi ĐỔI TÊN, không ghi đè
+# tệp đang được tiến trình ánh xạ bộ nhớ.
+#
+# VÌ SAO CÓ FILE NÀY. Cách deploy trước đây là `cp` đè thẳng lên
+# plugins/linux/amd64/manager-key-pro.so trong khi CPA đang mmap chính tệp đó.
+# Ghi đè in-place làm hỏng các trang đã ánh xạ, và tiến trình chết ngay giữa
+# lúc đang phục vụ. Đo trên hệ thật ngày 2026-09-12: 5 lần SIGSEGV lúc 10:01,
+# 10:40, 11:12, 11:43 và 13:09, mỗi lần trùng đúng một lệnh cp. Báo cáo lúc đó
+# ghi là "khởi động sạch" vì systemd kéo dịch vụ lên lại trong một giây.
+#
+# `mv` trong cùng hệ tệp là thao tác nguyên tử và tạo inode MỚI: tiến trình cũ
+# giữ nguyên inode cũ tới lúc thoát, tệp mới nằm sẵn cho lần khởi động sau.
+#
+# Dùng:
+#   scripts/deploy-plugin                  # dựng từ cây làm việc hiện tại
+#   scripts/deploy-plugin --ref <commit>   # dựng từ một commit/tag cụ thể
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+GO=${GO:-/usr/local/go/bin/go}
+LIVE=${LIVE:-/root/cliproxyapi/plugins/linux/amd64/manager-key-pro.so}
+SERVICE=${SERVICE:-cliproxyapi.service}
+PORTAL_HEALTH=${PORTAL_HEALTH:-http://127.0.0.1:8788/health}
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-30}
+
+REF=""
+if [ "${1:-}" = "--ref" ]; then
+	REF=${2:?--ref cần một commit hoặc tag}
+fi
+
+say() { printf '\n== %s\n' "$1"; }
+
+BUILD_DIR="$ROOT"
+CLEANUP_WORKTREE=""
+if [ -n "$REF" ]; then
+	BUILD_DIR=$(mktemp -d /tmp/mkp-deploy-src.XXXXXX)
+	CLEANUP_WORKTREE="$BUILD_DIR"
+	say "lấy mã nguồn tại $REF"
+	git -C "$ROOT" worktree add --detach "$BUILD_DIR" "$REF" >/dev/null
+fi
+cleanup() {
+	if [ -n "$CLEANUP_WORKTREE" ]; then
+		git -C "$ROOT" worktree remove --force "$CLEANUP_WORKTREE" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT
+
+# Tệp tạm PHẢI nằm cùng thư mục với tệp sống, nếu không `mv` thành copy-rồi-xoá
+# qua ranh giới hệ tệp và mất tính nguyên tử.
+STAGE="$LIVE.staging.$$"
+say "dựng plugin"
+GO="$GO" "$BUILD_DIR/scripts/build-plugin" "$STAGE" | sed 's/^/   /'
+
+NEW_SHA=$(sha256sum "$STAGE" | cut -d' ' -f1)
+OLD_SHA=$(sha256sum "$LIVE" 2>/dev/null | cut -d' ' -f1 || echo "(chưa có)")
+# Mã băm chỉ so được giữa hai bản dựng từ CÙNG một thư mục nguồn: trình biên
+# dịch nhúng đường dẫn tệp nguồn vào phần gỡ lỗi, nên cùng một commit dựng ở
+# /root/dev/manager-key-pro và ở /root/dev/worktrees/... cho hai mã băm khác
+# nhau. Muốn biết "bản đang chạy sinh từ commit nào" thì đọc manifest, đừng so
+# mã băm với một bản dựng ở chỗ khác.
+say "mã băm"
+echo "   đang chạy : $OLD_SHA"
+echo "   sắp thay  : $NEW_SHA"
+if [ "$NEW_SHA" = "$OLD_SHA" ]; then
+	echo "   giống nhau — vẫn thay để kiểm quy trình, dịch vụ sẽ khởi động lại"
+fi
+
+# Bản lùi: giữ đúng MỘT bản trước đó, đặt cạnh tệp sống.
+if [ -f "$LIVE" ]; then
+	cp -a "$LIVE" "$LIVE.prev"
+	[ -f "$LIVE.manifest.json" ] && cp -a "$LIVE.manifest.json" "$LIVE.manifest.json.prev"
+fi
+
+say "đổi tên vào chỗ (nguyên tử, inode mới)"
+mv -f "$STAGE.manifest.json" "$LIVE.manifest.json"
+mv -f "$STAGE" "$LIVE"
+ls -la --time-style=+%F\ %T "$LIVE" | sed 's/^/   /'
+
+say "khởi động lại dịch vụ"
+systemctl --user restart "$SERVICE"
+
+say "chờ dịch vụ trả lời (tối đa ${HEALTH_TIMEOUT}s)"
+ok=0
+for i in $(seq 1 "$HEALTH_TIMEOUT"); do
+	sleep 1
+	state=$(systemctl --user show "$SERVICE" -p ActiveState --value)
+	if [ "$state" != "active" ]; then
+		continue
+	fi
+	code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$PORTAL_HEALTH" || echo 000)
+	if [ "$code" = "200" ]; then
+		echo "   khoẻ sau ${i}s (portal /health 200)"
+		ok=1
+		break
+	fi
+done
+
+PID=$(systemctl --user show "$SERVICE" -p MainPID --value)
+if [ "$ok" != "1" ]; then
+	echo "   KHÔNG khoẻ sau ${HEALTH_TIMEOUT}s — trạng thái: $(systemctl --user show "$SERVICE" -p ActiveState --value), pid: $PID" >&2
+	echo "   lùi lại bằng: scripts/rollback-plugin --prev" >&2
+	exit 1
+fi
+
+say "kiểm tiến trình không giữ thư viện đã bị xoá"
+# grep -c IN ra "0" rồi vẫn thoát với mã 1 khi không khớp dòng nào, nên phải
+# nuốt mã thoát chứ đừng thêm một "0" thứ hai bằng `|| echo 0` — biến sẽ mang
+# hai dòng và phép so sánh bên dưới luôn sai.
+deleted=$(grep -c '\.so.*(deleted)' "/proc/$PID/maps" 2>/dev/null || true)
+deleted=${deleted:-0}
+echo "   pid $PID, số ánh xạ .so (deleted): $deleted"
+if [ "$deleted" != "0" ]; then
+	grep '\.so.*(deleted)' "/proc/$PID/maps" | awk '{print "   " $6, $7}' | sort -u >&2
+	echo "   CẢNH BÁO: vẫn còn thư viện bị xoá đang được ánh xạ" >&2
+fi
+
+say "xác nhận bản đang chạy"
+grep -E '"commit_short"|"dirty_files"|"artifact_sha256"' "$LIVE.manifest.json" | sed 's/^/   /'
+journalctl --user -u "$SERVICE" --since "-1min" --no-pager 2>/dev/null \
+	| grep -iE 'mkp|panic|SEGV' | tail -5 | sed 's/^/   /' || true
+
+say "xong"
+echo "   sha đang chạy: $NEW_SHA"
+echo "   lùi một bước : scripts/rollback-plugin --prev"
