@@ -71,7 +71,9 @@ func TestRefreshSetsSourceBits(t *testing.T) {
 	// Định danh của credential api-key là băm, nên nó biết trước được. Máy chủ
 	// khai đúng credential OAuth của thư mục xác thực, nên hàng đó phải mang
 	// CẢ HAI bit.
-	configID := cpaAuthID("claude:apikey", "sk-vector-key-1", "https://kiro.pix4k.com")
+	// Năm phần, kể cả ba phần rỗng: máy chủ luôn băm đủ năm, và một phần rỗng
+	// vẫn góp một byte 0 vào phép băm.
+	configID := cpaAuthID("claude:apikey", "sk-vector-key-1", "https://kiro.pix4k.com", "", "", "")
 
 	report, errRefresh := Refresh(context.Background(), db, Config{
 		HostConfigPath: configPath,
