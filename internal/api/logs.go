@@ -98,6 +98,9 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
 	r.Stream = stream != 0
+	if r.AuthLabel == "" {
+		r.AuthLabel = credentialTail(r.AuthID)
+	}
 	return r, nil
 }
 
@@ -247,6 +250,9 @@ func queryAttempts(a *App, where string, args []any) ([]attemptRow, error) {
 			return nil, fmt.Errorf("đọc hàng lượt gọi: %w", errScan)
 		}
 		r.Failed = failed != 0
+		if r.AuthLabel == "" {
+			r.AuthLabel = credentialTail(r.AuthID)
+		}
 		out = append(out, r)
 	}
 	if errRows := rows.Err(); errRows != nil {

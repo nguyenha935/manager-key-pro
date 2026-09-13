@@ -19,40 +19,56 @@ func HostAuths() ([]catalog.HostAuth, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hỏi máy chủ danh sách credential: %w", err)
 	}
-	// Máy chủ trả về hoặc một mảng, hoặc một đối tượng bọc mảng. Nhận cả hai
-	// thay vì đoán: hình dạng này do máy chủ quyết, và nó đã đổi một lần rồi.
-	var direct []hostAuthRow
-	if err := json.Unmarshal(raw, &direct); err == nil && len(direct) > 0 {
-		return convert(direct), nil
-	}
+	// Máy chủ trả {"files": [HostAuthFileEntry...]} — đúng tên trường của gói
+	// pluginapi, đã đối chiếu với mã nguồn máy chủ. Bản trước đi tìm "auths" và
+	// "items", không thấy thì trả danh sách RỖNG mà không báo gì, nên nguồn máy
+	// chủ chưa bao giờ đóng góp một credential nào và mọi credential đang phục
+	// vụ đều bị danh mục đánh dấu là đã biến mất. Giờ không có khoá "files" là
+	// lỗi, không phải là "không có gì".
 	var wrapped struct {
-		Auths []hostAuthRow `json:"auths"`
-		Items []hostAuthRow `json:"items"`
+		Files *[]hostAuthRow `json:"files"`
 	}
-	if err := json.Unmarshal(raw, &wrapped); err != nil {
-		return nil, fmt.Errorf("đọc danh sách credential máy chủ trả về: %w", err)
+	if errDecode := json.Unmarshal(raw, &wrapped); errDecode != nil {
+		return nil, fmt.Errorf("đọc danh sách credential máy chủ trả về: %w", errDecode)
 	}
-	if len(wrapped.Auths) > 0 {
-		return convert(wrapped.Auths), nil
+	if wrapped.Files == nil {
+		return nil, fmt.Errorf("máy chủ trả lời không có khoá files: %.200s", string(raw))
 	}
-	return convert(wrapped.Items), nil
+	return convert(*wrapped.Files), nil
 }
 
+// hostAuthRow là pluginapi.HostAuthFileEntry, chép đúng tên trường. Plugin
+// không nhập gói SDK của máy chủ, nên hình dạng này phải giữ khớp bằng tay.
 type hostAuthRow struct {
-	ID       string `json:"ID"`
-	Provider string `json:"Provider"`
-	Type     string `json:"Type"`
-	Label    string `json:"Label"`
-	Status   string `json:"Status"`
-	Disabled bool   `json:"Disabled"`
+	ID          string `json:"id"`
+	AuthIndex   string `json:"auth_index"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Provider    string `json:"provider"`
+	Label       string `json:"label"`
+	Status      string `json:"status"`
+	Disabled    bool   `json:"disabled"`
+	Unavailable bool   `json:"unavailable"`
+	RuntimeOnly bool   `json:"runtime_only"`
 }
 
 func convert(rows []hostAuthRow) []catalog.HostAuth {
 	out := make([]catalog.HostAuth, 0, len(rows))
 	for _, r := range rows {
+		id := r.ID
+		if id == "" {
+			// Credential chỉ có trong bộ nhớ không mang id; tên tệp hay định danh
+			// lúc chạy là thứ duy nhất nhận ra nó, và cũng là thứ lượt chọn
+			// credential ghi lại.
+			id = r.Name
+		}
+		status := r.Status
+		if status == "" && r.Unavailable {
+			status = "unavailable"
+		}
 		out = append(out, catalog.HostAuth{
-			ID: r.ID, Provider: r.Provider, Kind: r.Type,
-			Label: r.Label, Status: r.Status, Disabled: r.Disabled,
+			ID: id, Provider: r.Provider, Kind: r.Type,
+			Label: r.Label, Status: status, Disabled: r.Disabled,
 		})
 	}
 	return out

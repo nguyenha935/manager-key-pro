@@ -29,6 +29,9 @@ type upstreamKeyRow struct {
 	LastSeen     int64 `json:"last_seen"`
 	HostSeenAt   int64 `json:"host_seen_at"`
 	ConfigSeenAt int64 `json:"config_seen_at"`
+	// Tail là bốn ký tự cuối của mã băm, để màn hình gọi credential bằng đuôi
+	// đó thay vì cả chuỗi băm.
+	Tail string `json:"tail"`
 }
 
 func upstreamKeys(a *App, c *Ctx) (any, error) {
@@ -59,6 +62,7 @@ func upstreamKeys(a *App, c *Ctx) (any, error) {
 			return nil, fmt.Errorf("đọc hàng credential: %w", errScan)
 		}
 		r.Disabled = disabled != 0
+		r.Tail = credentialTail(r.ID)
 		r.SourceNames = sourceNames(r.Sources)
 		r.ModelCount = counts[r.Provider]
 		out = append(out, r)
