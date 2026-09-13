@@ -44,12 +44,6 @@ const (
 	SourcePick    int64 = 8
 )
 
-// scanMask là ba nguồn QUÉT ĐƯỢC: chúng liệt kê đủ tập credential trong một
-// lần chạy, nên một lần quét trót lọt có quyền kết luận cái gì không còn. Bit
-// quan sát lúc chọn credential không nằm trong đây vì nó chỉ thấy cái đang có
-// lưu lượng.
-const scanMask = SourceHost | SourceConfig | SourceAuthDir
-
 // TTLMillis là hạn dùng lại kết quả làm tươi gần nhất. Quá hạn thì lần gọi kế
 // tiếp làm tươi ĐỒNG BỘ, để người gọi luôn cầm dữ liệu đã kiểm chứng thay vì
 // một bản chụp cũ không biết cũ bao lâu.
