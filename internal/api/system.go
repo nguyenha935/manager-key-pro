@@ -139,6 +139,7 @@ func stats(a *App, c *Ctx) (any, error) {
 	var (
 		requests, ok, failed             int64
 		tokens, cost, charged, uncovered int64
+		cacheRead, cacheWrite, lastAt    int64
 	)
 	// Một câu duy nhất, đọc từ request_view: mọi con số tiền của một request
 	// chỉ có một nguồn, và đây là chỗ cộng nó.
@@ -149,12 +150,32 @@ func stats(a *App, c *Ctx) (any, error) {
 			COALESCE(SUM(total_tokens), 0),
 			COALESCE(SUM(cost_micro), 0),
 			COALESCE(SUM(charged_micro), 0),
-			COALESCE(SUM(uncovered_micro), 0)
+			COALESCE(SUM(uncovered_micro), 0),
+			COALESCE(SUM(cache_read), 0),
+			COALESCE(SUM(cache_write), 0),
+			COALESCE(MAX(started_at), 0)
 		  FROM request_view
 		 WHERE started_at BETWEEN ? AND ?`, from, to).
-		Scan(&requests, &ok, &failed, &tokens, &cost, &charged, &uncovered)
+		Scan(&requests, &ok, &failed, &tokens, &cost, &charged, &uncovered,
+			&cacheRead, &cacheWrite, &lastAt)
 	if errRow != nil {
 		return nil, fmt.Errorf("đọc thống kê: %w", errRow)
+	}
+
+	// Tiền đã thu tách làm hai đường: trừ vào hạn mức của gói, và trừ vào ví.
+	// request_view cộng chúng lại thành một số vì màn hình log chỉ cần tổng, còn
+	// ở đây hai đường là hai câu chuyện khác nhau — gói hết chỗ thì tiền chảy
+	// sang ví, và người vận hành phải thấy được lúc nó bắt đầu chảy.
+	var chargedQuota, chargedWallet int64
+	errSplit := a.DB.SQL().QueryRow(`
+		SELECT COALESCE(SUM(s.charged_quota_micro_equiv), 0),
+			COALESCE(SUM(s.charged_wallet_micro), 0)
+		  FROM settlements s
+		  JOIN requests r ON r.request_id = s.request_id
+		 WHERE r.started_at BETWEEN ? AND ?`, from, to).
+		Scan(&chargedQuota, &chargedWallet)
+	if errSplit != nil {
+		return nil, fmt.Errorf("đọc thống kê theo đường thu: %w", errSplit)
 	}
 
 	rows, errQuery := a.DB.SQL().Query(`
@@ -186,16 +207,21 @@ func stats(a *App, c *Ctx) (any, error) {
 	}
 
 	return map[string]any{
-		"from":            from,
-		"to":              to,
-		"requests":        requests,
-		"ok":              ok,
-		"failed":          failed,
-		"total_tokens":    tokens,
-		"cost_micro":      cost,
-		"charged_micro":   charged,
-		"uncovered_micro": uncovered,
-		"errors":          errorCounts,
+		"from":                 from,
+		"to":                   to,
+		"requests":             requests,
+		"ok":                   ok,
+		"failed":               failed,
+		"total_tokens":         tokens,
+		"cost_micro":           cost,
+		"charged_micro":        charged,
+		"uncovered_micro":      uncovered,
+		"charged_quota_micro":  chargedQuota,
+		"charged_wallet_micro": chargedWallet,
+		"cache_read_tokens":    cacheRead,
+		"cache_write_tokens":   cacheWrite,
+		"last_request_at":      lastAt,
+		"errors":               errorCounts,
 	}, nil
 }
 

@@ -90,6 +90,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .masthead h1 { margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1; letter-spacing: -.04em; }
 .lede { max-width: 660px; margin: 12px 0 0; color: var(--muted); font-size: 15px; }
+.stamp {
+  min-height: 15px; margin: 10px 0 0; color: var(--muted); opacity: .8;
+  font: 600 11px/1.3 "Cascadia Code", "SFMono-Regular", ui-monospace, monospace;
+  letter-spacing: .04em;
+}
 
 .auth-dock {
   padding: 16px; background: var(--paper); border: 1px solid var(--line-strong);
@@ -209,6 +214,98 @@ label.field > input, label.field > select, label.field > textarea { color: var(-
 .bar { height: 6px; background: var(--surface-soft); border-radius: 999px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--blue); }
 
+/* ------------------------------------------------------------ tổng quan */
+/* Hero: một con số lớn nói ngay hệ đã phục vụ được bao nhiêu, và cạnh nó là
+   tiền. Hai thứ đó là câu hỏi đầu tiên của người mở trang này, nên chúng không
+   nằm lẫn trong lưới thẻ. */
+.hero {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .85fr);
+  gap: 16px; margin-bottom: 14px;
+}
+.hero-main, .hero-side {
+  padding: 22px 24px; background: var(--paper); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow-soft);
+}
+.hero-main {
+  background:
+    radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--teal) 9%, transparent), transparent 58%),
+    var(--paper);
+}
+.hero-number {
+  font-size: clamp(30px, 5vw, 52px); font-weight: 700; line-height: 1.02;
+  letter-spacing: -.045em; font-variant-numeric: tabular-nums;
+}
+.hero-unit { display: block; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--muted); margin-top: 6px; }
+.hero-sub { margin: 10px 0 0; font-size: 13px; color: var(--ink); }
+.hero-sub.muted { color: var(--muted); }
+.bad { color: var(--danger); }
+
+.hero-side .label {
+  display: flex; align-items: center; gap: 9px; color: var(--muted);
+  font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700;
+}
+.hero-side .live {
+  margin-left: auto; padding: 2px 9px; border-radius: 999px; letter-spacing: .04em;
+  background: var(--teal-soft); color: var(--teal); border: 1px solid color-mix(in srgb, var(--teal) 30%, transparent);
+}
+.hero-side .value { font-size: 30px; font-weight: 700; margin-top: 8px; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.hero-side .note { margin: 2px 0 14px; color: var(--muted); font-size: 12px; }
+.split { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-soft); }
+.split > i { display: block; height: 100%; }
+.split > i.quota { background: var(--teal); }
+.split > i.wallet { background: var(--blue); }
+.split > i.miss { background: var(--danger); }
+.legend { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 5px; font-size: 12px; }
+.legend li { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.legend b { width: 8px; height: 8px; border-radius: 2px; }
+.legend b.quota { background: var(--teal); }
+.legend b.wallet { background: var(--blue); }
+.legend b.miss { background: var(--danger); }
+.legend span { margin-left: auto; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Gạch màu trên đầu thẻ: nó phân loại thẻ theo việc phải làm khi con số xấu —
+   xanh là đang ổn, đỏ là hỏng, vàng là còn nợ. */
+.kpi { position: relative; overflow: hidden; }
+.kpi[class*="tone-"]::before {
+  content: ""; position: absolute; inset: 0 auto auto 16px; width: 26px; height: 3px; border-radius: 0 0 3px 3px;
+}
+.kpi[class*="tone-"] { padding-top: 20px; }
+.kpi.tone-teal::before { background: var(--teal); }
+.kpi.tone-blue::before { background: var(--blue); }
+.kpi.tone-amber::before { background: var(--amber); }
+.kpi.tone-danger::before { background: var(--danger); }
+
+.picker { display: grid; gap: 8px; margin-bottom: 14px; }
+a.chip { text-decoration: none; }
+a.chip:hover { text-decoration: none; border-color: var(--line-strong); }
+
+.figures { display: flex; flex-wrap: wrap; gap: 26px; margin-bottom: 14px; }
+.figures .label { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700; }
+.figures .value { font-size: 21px; font-weight: 700; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.figures .value.bad { color: var(--danger); }
+
+.chart { position: relative; margin-bottom: 16px; }
+.chart-peak {
+  position: absolute; top: 0; right: 0; color: var(--muted);
+  font: 600 11px/1 "Cascadia Code", "SFMono-Regular", ui-monospace, monospace;
+}
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 132px; }
+.bar-slot { flex: 1; min-width: 3px; height: 100%; display: flex; align-items: flex-end; }
+.bar-slot > i {
+  display: block; width: 100%; border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--blue) 55%, var(--surface-soft));
+}
+.bar-slot:hover > i { background: var(--blue); }
+.chart-axis {
+  display: flex; justify-content: space-between; margin-top: 7px; color: var(--muted);
+  font: 500 11px/1 "Cascadia Code", "SFMono-Regular", ui-monospace, monospace;
+}
+.rank .bar { display: inline-block; width: 90px; vertical-align: middle; margin-right: 7px; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 720px) {
   .shell { width: calc(100% - 20px); padding: 16px 0 48px; }
   .masthead.needs-auth { grid-template-columns: 1fr; }
@@ -222,6 +319,7 @@ label.field > input, label.field > select, label.field > textarea { color: var(-
       <p class="eyebrow">Manager Key Pro</p>
       <h1>Bảng quản trị</h1>
       <p class="lede">Key, ví, gói hạn mức và tiền theo token. Mọi con số trên trang này đọc từ một nguồn duy nhất.</p>
+      <p class="stamp" id="navFoot"></p>
     </div>
     <div class="auth-dock" id="authDock" hidden>
       <label for="mgmtKey">Khoá quản trị CPA</label>
@@ -251,6 +349,7 @@ label.field > input, label.field > select, label.field > textarea { color: var(-
 var S = window.Shared;
 var esc = S.esc, fmtMicro = S.fmtMicro, fmtTokens = S.fmtTokens, fmtWhen = S.fmtWhen;
 var fmtAgo = S.fmtAgo, fmtMs = S.fmtMs, outcomeBadge = S.outcomeBadge, codeLabel = S.codeLabel;
+var fmtClock = S.fmtClock;
 
 /* ------------------------------------------------- chủ đề của bảng điều khiển */
 // Trang chạy trong một khung nhúng bên trong bảng điều khiển của máy chủ. Thay
@@ -812,8 +911,7 @@ function wireLogRows(root) {
 // tiền hai lần, còn một lượt bị ngắt có tính tiền thì lẫn vào đám bằng chứng.
 function showRequest(requestID) {
   Api.get('/logs/attempts', { request_id: requestID }).then(function (data) {
-    var attempts = data.attempts || [];
-    var settlements = data.settlements || [];
+    var attempts = data.attempts, settlements = data.settlements;
 
     var settleHTML = table([
       { title: 'Lượt gọi', mono: true, cell: function (s) {
@@ -911,33 +1009,194 @@ function showRequest(requestID) {
 'use strict';
 
 /* =========================================================== Tổng quan */
-Router.on('/tong-quan', function (view) {
+
+// Bộ chọn của khối lượng dùng. Ba trục — khoảng thời gian, cách gộp, đại lượng
+// — và cả ba nằm trên thanh địa chỉ, nên một màn hình đang xem gửi được cho
+// người khác bằng đúng đường dẫn đó.
+var RANGES = [
+  { id: '1h', label: '1 giờ' }, { id: '5h', label: '5 giờ' }, { id: '10h', label: '10 giờ' },
+  { id: '24h', label: '1 ngày' }, { id: '7d', label: '7 ngày' }, { id: '30d', label: '30 ngày' },
+  { id: '60d', label: '60 ngày' }, { id: '90d', label: '90 ngày' }
+];
+// Mỗi cách gộp có tên cột riêng, vì ô của bảng xếp hạng chứa thứ khác nhau
+// tuỳ cách gộp: một tên model, một mã key, một nhà cung cấp. Đặt chung một chữ
+// "Tên" cho cả năm là vi phạm chính luật đặt tên của phép canh từ vựng — tiêu
+// đề phải gọi đúng thứ nằm trong ô.
+var GROUPS = [
+  { id: 'model', label: 'Theo model', title: 'Model' },
+  { id: 'key', label: 'Key của user', title: 'Key' },
+  { id: 'provider', label: 'Nhà cung cấp', title: 'Nhà cung cấp' },
+  { id: 'auth', label: 'Key nhà cung cấp', title: 'Credential' },
+  { id: 'user', label: 'User', title: 'Username' }
+];
+var METRICS = [
+  { id: 'tokens', label: 'Token' }, { id: 'requests', label: 'Request' }, { id: 'cost', label: 'Credit' }
+];
+
+// barChart vẽ một biểu đồ cột bằng SVG, không thư viện nào.
+//
+// Trang này được phục vụ từ chính tiến trình plugin, và máy chủ đó không ra
+// được internet trong nhiều lần cài; một thẻ trỏ ra CDN sẽ chỉ là một ô trống.
+// Cột cộng mọi nhóm lại: biểu đồ trả lời "lúc nào nhiều", còn "nhóm nào nhiều"
+// là việc của bảng xếp hạng ngay dưới nó.
+function barChart(buckets, bucketMs, series, fmt) {
+  if (!buckets.length) return '<div class="empty">Chưa có số liệu trong khoảng này.</div>';
+  var totals = buckets.map(function (_, i) {
+    return series.reduce(function (sum, s) { return sum + (s.values[i] || 0); }, 0);
+  });
+  var peak = Math.max.apply(null, totals);
+  var bars = totals.map(function (v, i) {
+    var height = peak > 0 ? Math.max(v > 0 ? 2 : 0, Math.round(v / peak * 100)) : 0;
+    return '<div class="bar-slot" title="' + esc(fmtWhen(buckets[i]) + ' · ' + fmt(v)) + '">' +
+      '<i style="height:' + height + '%"></i></div>';
+  }).join('');
+  return '<div class="chart">' +
+    '<div class="chart-peak">' + esc(fmt(peak)) + '</div>' +
+    '<div class="bars">' + bars + '</div>' +
+    '<div class="chart-axis"><span>' + esc(fmtClock(buckets[0], bucketMs)) + '</span>' +
+    '<span>' + esc(fmtClock(buckets[buckets.length - 1], bucketMs)) + '</span></div></div>';
+}
+
+// usageBlock dựng khối lượng dùng: biểu đồ, bốn con số của khoảng, và bảng xếp
+// hạng nhóm. Cả ba đọc từ MỘT lời gọi, nên chúng luôn nói về cùng một khoảng.
+function usageBlock(data, fmt, metric, group) {
+  var total = data.series.reduce(function (sum, s) { return sum + s.total; }, 0);
+  var rows = data.series.map(function (s, i) {
+    var share = total > 0 ? Math.round(s.total / total * 100) : 0;
+    return { rank: i + 1, key: s.key || '(không ghi)', total: s.total, share: share };
+  });
+  var sum = data.summary;
+  return '<div class="figures">' +
+      '<div><div class="label">Tổng token</div><div class="value">' + esc(fmtTokens(sum.tokens)) + '</div></div>' +
+      '<div><div class="label">Request</div><div class="value">' + sum.requests + '</div></div>' +
+      '<div><div class="label">Lỗi</div><div class="value' + (sum.failed ? ' bad' : '') + '">' +
+        (sum.failed || '—') + '</div></div>' +
+      '<div><div class="label">Credit đã trừ</div><div class="value">' + esc(fmtMicro(sum.cost_micro)) + '</div></div>' +
+    '</div>' +
+    barChart(data.buckets, data.bucket_ms, data.series, fmt) +
+    '<div class="rank">' +
+    table([
+      { title: 'Thứ tự', num: true, key: 'rank' },
+      { title: pick(GROUPS, group).title, mono: true, cell: function (r) { return esc(r.key); } },
+      { title: pick(METRICS, metric).label, num: true, cell: function (r) { return esc(fmt(r.total)); } },
+      { title: 'Tỷ trọng', cell: function (r) {
+          return '<div class="bar" style="min-width:70px"><i style="width:' + r.share + '%"></i></div>' +
+            '<span class="small muted">' + r.share + '%</span>';
+        } }
+    ], rows, { empty: 'Chưa có lượt nào đã chốt tiền trong khoảng này.' }) +
+    (data.group_count > data.series.length
+      ? '<p class="small muted">đang hiện ' + data.series.length + ' trên ' + data.group_count + ' nhóm</p>'
+      : '') +
+    '</div>';
+}
+
+Router.on('/tong-quan', function (view, q) {
+  var range = q.range || '1h', group = q.group || 'model', metric = q.metric || 'tokens';
   var now = Date.now();
   return Promise.all([
     Api.get('/stats', { from: now - 86400000, to: now }),
     Api.get('/logs', { limit: 20 }),
     Api.get('/logs/inflight'),
-    Api.get('/health')
+    Api.get('/health'),
+    Api.get('/cpa/auths'),
+    Api.get('/usage/analytics', { range: range, group: group, metric: metric })
   ]).then(function (r) {
-    var st = r[0], logs = r[1].logs || [], inflight = r[2].inflight || [], health = r[3];
-    document.getElementById('navFoot').textContent =
-      'lược đồ v' + health.schema_version + ' · chạy ' + fmtAgo(health.started_at).replace(' trước', '');
+    var st = r[0], logs = r[1].logs, inflight = r[2].logs, health = r[3];
+    var auths = r[4].auths, usage = r[5];
 
-    var errorRows = (st.errors || []).map(function (e) {
+    var stamp = document.getElementById('navFoot');
+    if (stamp) {
+      stamp.textContent = 'lược đồ v' + health.schema_version +
+        ' · chạy ' + fmtAgo(health.started_at).replace(' trước', '') +
+        ' · ' + health.in_flight + ' request trong bộ nhớ';
+    }
+
+    var ready = auths.filter(function (x) { return !x.disabled && x.status !== 'gone'; }).length;
+    var cacheTokens = st.cache_read_tokens + st.cache_write_tokens;
+    var fmt = metric === 'cost' ? function (v) { return fmtMicro(v) + ' cr'; }
+      : metric === 'requests' ? function (v) { return String(v); } : fmtTokens;
+
+    // Thanh phân bổ tiền: trừ hạn mức, trừ ví, và phần chưa thu được. Ba đoạn
+    // cộng lại đúng bằng chi phí, nên nhìn một cái là biết tiền chảy đường nào.
+    var spent = st.cost_micro || 1;
+    var pct = function (v) { return Math.max(0, Math.min(100, v / spent * 100)); };
+
+    var errorRows = st.errors.map(function (e) {
       var l = codeLabel(e.code);
       return '<tr><td>' + outcomeBadge({ outcome: 'failed', error_code: e.code }) +
         '</td><td class="small muted">' + esc(l ? l.long : e.code) +
         '</td><td class="num">' + e.hits + '</td></tr>';
     }).join('');
 
-    view.innerHTML = page('Tổng quan', 'hai mươi tư giờ gần nhất',
+    view.innerHTML =
+      '<section class="hero">' +
+        '<div class="hero-main">' +
+          '<div class="hero-number">' + esc(fmtTokens(st.total_tokens)) +
+            '<span class="hero-unit">token đã phục vụ</span></div>' +
+          '<p class="hero-sub">' + st.ok + ' request thành công · ' +
+            (st.failed ? '<b class="bad">' + st.failed + ' lỗi</b>' : '0 lỗi') +
+            ' · gọi cuối ' + esc(st.last_request_at ? fmtAgo(st.last_request_at) : 'chưa có') + '</p>' +
+          '<p class="hero-sub muted">lược đồ v' + health.schema_version + ' · ' +
+            auths.length + ' credential · ' + inflight.length + ' request đang chạy</p>' +
+          '<div class="row" style="margin-top:14px">' +
+            '<button class="primary" data-newkey>Tạo key mới</button>' +
+            '<a href="#/nhat-ky">xem nhật ký →</a></div>' +
+        '</div>' +
+        '<div class="hero-side">' +
+          '<div class="label">Credit đã dùng<span class="live">24 giờ</span></div>' +
+          '<div class="value">' + esc(fmtMicro(st.cost_micro)) + ' cr</div>' +
+          '<p class="note">theo bảng giá đang áp</p>' +
+          '<div class="split">' +
+            '<i class="quota" style="width:' + pct(st.charged_quota_micro) + '%"></i>' +
+            '<i class="wallet" style="width:' + pct(st.charged_wallet_micro) + '%"></i>' +
+            '<i class="miss" style="width:' + pct(st.uncovered_micro) + '%"></i>' +
+          '</div>' +
+          '<ul class="legend">' +
+            '<li><b class="quota"></b>Trừ hạn mức <span>' + esc(fmtMicro(st.charged_quota_micro)) + ' cr</span></li>' +
+            '<li><b class="wallet"></b>Trừ ví <span>' + esc(fmtMicro(st.charged_wallet_micro)) + ' cr</span></li>' +
+            '<li><b class="miss"></b>Chưa thu <span>' + esc(fmtMicro(st.uncovered_micro)) + ' cr</span></li>' +
+          '</ul>' +
+        '</div>' +
+      '</section>' +
+
       '<div class="kpis">' +
-        kpi('Request', st.requests, st.ok + ' thành công · ' + st.failed + ' thất bại') +
-        kpi('Đã thu', fmtMicro(st.charged_micro) + ' credit',
-            st.uncovered_micro ? 'chưa thu được ' + fmtMicro(st.uncovered_micro) : 'thu đủ') +
-        kpi('Token', fmtTokens(st.total_tokens), 'cộng từ dòng đã chốt') +
-        kpi('Đang chạy', inflight.length, inflight.length ? 'có request chưa kết thúc' : 'không còn request nào treo') +
+        '<div class="kpi tone-teal"><div class="label">Credential sẵn sàng</div>' +
+          '<div class="value">' + ready + ' / ' + auths.length + '</div>' +
+          '<div class="note">' + (auths.length - ready) + ' đã tắt hoặc không còn ở nguồn nào</div></div>' +
+        '<div class="kpi tone-blue"><div class="label">Token từ cache</div>' +
+          '<div class="value">' + esc(fmtTokens(cacheTokens)) + '</div>' +
+          '<div class="note">đọc ' + esc(fmtTokens(st.cache_read_tokens)) +
+            ' · ghi ' + esc(fmtTokens(st.cache_write_tokens)) + '</div></div>' +
+        '<div class="kpi tone-danger"><div class="label">Request lỗi</div>' +
+          '<div class="value">' + st.failed + '</div>' +
+          '<div class="note">' + (st.failed ? 'xem lý do ngay dưới' : 'không có lượt nào hỏng') + '</div></div>' +
+        '<div class="kpi tone-amber"><div class="label">Chưa thu</div>' +
+          '<div class="value">' + esc(fmtMicro(st.uncovered_micro)) + ' cr</div>' +
+          '<div class="note">' + (st.uncovered_micro
+            ? 'đã phục vụ nhưng gói không phủ và ví không nhận'
+            : 'thu đủ mọi lượt đã phục vụ') + '</div></div>' +
       '</div>' +
+
+      '<div class="card"><h3>Lượng dùng<span class="hint">chọn khoảng, cách gộp và đại lượng</span></h3>' +
+        '<p class="small muted">Mọi con số ở đây cộng từ bảng chốt tiền, nên biểu đồ, bốn con số ' +
+        'và bảng xếp hạng luôn nói về cùng một tập dòng.</p>' +
+        '<div class="picker">' +
+          '<div class="chips" data-axis="metric">' + METRICS.map(function (m) {
+            return '<a class="chip' + (m.id === metric ? ' on' : '') + '" href="' +
+              usageHref(range, group, m.id) + '">' + esc(m.label) + '</a>';
+          }).join('') + '</div>' +
+          '<div class="chips" data-axis="range">' + RANGES.map(function (x) {
+            return '<a class="chip' + (x.id === range ? ' on' : '') + '" href="' +
+              usageHref(x.id, group, metric) + '">' + esc(x.label) + '</a>';
+          }).join('') + '</div>' +
+          '<div class="chips" data-axis="group">' + GROUPS.map(function (g) {
+            return '<a class="chip' + (g.id === group ? ' on' : '') + '" href="' +
+              usageHref(range, g.id, metric) + '">' + esc(g.label) + '</a>';
+          }).join('') + '</div>' +
+        '</div>' +
+        usageBlock(usage, fmt, metric, group) +
+      '</div>' +
+
       (errorRows
         ? '<div class="card"><h3>Lý do thất bại<span class="hint">đếm theo mã, không suy diễn</span></h3>' +
           '<div class="scroll"><table><tbody>' + errorRows + '</tbody></table></div></div>'
@@ -945,18 +1204,28 @@ Router.on('/tong-quan', function (view) {
       (inflight.length
         ? '<div class="card"><h3>Đang chạy<span class="hint">' + inflight.length + ' request</span></h3>' +
           table([
-            { title: 'Thời điểm', cell: function (r) { return esc(fmtAgo(r.started_at)); } },
+            { title: 'Thời điểm', cell: function (x) { return esc(fmtAgo(x.started_at)); } },
             { title: 'Key', mono: true, key: 'key_id' },
             { title: 'Model', key: 'model_resolved' },
-            { title: 'Dạng phản hồi', cell: function (r) { return r.stream ? 'luồng' : 'một lần'; } }
+            { title: 'Dạng phản hồi', cell: function (x) { return x.stream ? 'luồng' : 'một lần'; } }
           ], inflight, { empty: '' }) + '</div>'
         : '') +
       '<div class="card"><h3>Hai mươi request gần nhất<span class="hint">bấm một dòng để xem chuỗi lượt gọi</span></h3>' +
-      '<div id="recent">' + logTable(logs) + '</div></div>');
+      '<div id="recent">' + logTable(logs) + '</div></div>';
+
+    view.querySelector('[data-newkey]').onclick = function () { newKeyDialog(''); };
     wireLogRows(view);
   });
 });
 
+function pick(list, id) {
+  for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; }
+  return list[0];
+}
+
+function usageHref(range, group, metric) {
+  return '#/tong-quan?range=' + range + '&group=' + group + '&metric=' + metric;
+}
 
 /* ============================================================= Nhật ký */
 Router.on('/nhat-ky', function (view, q) {
@@ -1177,7 +1446,7 @@ function wireQuotaBuilder(root, id) {
 }
 
 function newKeyDialog(presetUser) {
-  Promise.all([Api.get('/users', { limit: 500 }), Api.get('/keys/packages/options').catch(function () { return { packages: [] }; })])
+  Promise.all([Api.get('/users', { limit: 500 }), Api.get('/keys/packages/options')])
     .then(function (r) {
       var users = r[0].users || [];
       modal('Tạo key mới',
@@ -1262,7 +1531,7 @@ Router.on('/key/', function (view, q, path) {
   ]).then(function (r) {
     var key = (r[0].keys || [])[0];
     if (!key) throw new Error('không thấy key ' + keyID);
-    var plans = r[1], bindings = r[2].bindings || [], logs = r[3].logs || [];
+    var plans = r[1], bindings = r[2].bindings, logs = r[3].logs;
 
     view.innerHTML = page('Key ' + key.id, key.name || '',
       '<div class="kpis">' +
@@ -1395,8 +1664,8 @@ function planAdjustDialog(keyID, box, action) {
 }
 
 function attachPlanDialog(keyID) {
-  Api.get('/keys/packages/options').catch(function () { return { packages: [] }; }).then(function (data) {
-    var packages = data.packages || [];
+  Api.get('/keys/packages/options').then(function (data) {
+    var packages = data.options;
     modal('Gắn gói vào key',
       '<div class="grid2">' +
       field('Gói bán sẵn', 'package_id', { options: [{ value: '', label: 'gắn tay, không theo gói nào' }]
@@ -1470,7 +1739,7 @@ function bindingTable(bindings) {
 
 function bindingDialog(keyID, current) {
   Api.get('/cpa/auths').then(function (data) {
-    var auths = data.accounts || data.auths || [];
+    var auths = data.auths;
     var text = current.map(function (b) {
       return b.account_ref + ' ' + b.share_percent + ' ' + b.priority;
     }).join('\n');
@@ -1628,8 +1897,8 @@ Router.on('/nguoi-dung/', function (view, q, path) {
   ]).then(function (r) {
     var user = (r[0].users || [])[0];
     if (!user) throw new Error('không thấy tài khoản ' + userID);
-    var ledger = r[1].entries || [], keys = r[2].keys || [],
-        sessions = r[3].sessions || [], preflight = r[4].counts || r[4];
+    var ledger = r[1].entries, keys = r[2].keys;
+    var sessions = r[3].sessions, preflight = r[4].counts;
 
     view.innerHTML = page('Tài khoản ' + user.username, user.id,
       '<div class="kpis">' +
@@ -1798,9 +2067,9 @@ function deleteUserDialog(user, counts) {
 Router.on('/goi', function (view) {
   return Promise.all([
     Api.get('/packages'),
-    Api.get('/orders', { limit: 100 }).catch(function () { return { orders: [] }; })
+    Api.get('/orders', { limit: 100 })
   ]).then(function (r) {
-    var packages = r[0].packages || [], orders = r[1].orders || [];
+    var packages = r[0].packages, orders = r[1].orders;
     view.innerHTML = page('Gói và đơn', packages.length + ' gói bán',
       '<div class="card"><h3>Gói bán</h3><div id="pkgs">' +
       table([
@@ -1909,12 +2178,11 @@ Router.on('/bang-gia', function (view) {
     Api.get('/pricing/unpriced'),
     Api.get('/pricing/alias'),
     Api.get('/pricing/multipliers'),
-    Api.get('/cpa/auths').catch(function () { return { accounts: [] }; }),
-    Api.get('/fx').catch(function () { return { rate: 0 }; })
+    Api.get('/cpa/auths'),
+    Api.get('/fx')
   ]).then(function (r) {
-    var prices = r[0].prices || r[0].pricing || [], unpriced = r[1].models || r[1].unpriced || [];
-    var aliases = r[2].aliases || [], mults = r[3].multipliers || [];
-    var auths = r[4].accounts || r[4].auths || [], fx = r[5];
+    var prices = r[0].pricing, unpriced = r[1].unpriced, aliases = r[2].alias;
+    var mults = r[3].multipliers, auths = r[4].auths, fx = r[5];
 
     view.innerHTML = page('Bảng giá', prices.length + ' model có giá',
       (unpriced.length
@@ -2054,18 +2322,21 @@ Router.on('/bang-gia', function (view) {
       var model = document.getElementById('probe').value.trim();
       if (!model) return;
       Api.get('/pricing/effective', { model: model }).then(function (res) {
+        var r = res.resolved;
         document.getElementById('probeOut').innerHTML =
           '<table><tbody>' +
-          '<tr><td>khớp với</td><td class="mono">' + esc(res.matched || res.model) + '</td></tr>' +
-          '<tr><td>xuất xứ</td><td>' + esc(res.origin) + '</td></tr>' +
-          '<tr><td>vào</td><td class="num">' + fmtMicro(res.input_per_mtok) + '</td></tr>' +
-          '<tr><td>ra</td><td class="num">' + fmtMicro(res.output_per_mtok) + '</td></tr>' +
-          '<tr><td>đọc đệm</td><td class="num">' + fmtMicro(res.cache_read_per_mtok) + '</td></tr>' +
-          '<tr><td>ghi đệm</td><td class="num">' + fmtMicro(res.cache_write_per_mtok) + '</td></tr>' +
+          '<tr><td>khớp với</td><td class="mono">' + esc(r.matched || r.model) + '</td></tr>' +
+          '<tr><td>xuất xứ</td><td>' + esc(r.origin) + '</td></tr>' +
+          '<tr><td>vào</td><td class="num">' + fmtMicro(r.input_per_mtok) + '</td></tr>' +
+          '<tr><td>ra</td><td class="num">' + fmtMicro(r.output_per_mtok) + '</td></tr>' +
+          '<tr><td>đọc đệm</td><td class="num">' + fmtMicro(r.cache_read_per_mtok) + '</td></tr>' +
+          '<tr><td>ghi đệm</td><td class="num">' + fmtMicro(r.cache_write_per_mtok) + '</td></tr>' +
+          '<tr><td>đã tra những tên</td><td class="mono small">' +
+            esc((res.lookup_names || []).join(', ')) + '</td></tr>' +
           '</tbody></table>';
       }).catch(function (e) {
         document.getElementById('probeOut').innerHTML =
-          '<p style="color:var(--warn)">' + esc(e.message) + '</p>';
+          '<p style="color:var(--danger)">' + esc(e.message) + '</p>';
       });
     };
     view.querySelectorAll('[data-price]').forEach(function (b) {
@@ -2212,7 +2483,7 @@ var SETTINGS_FIELDS = [
 
 function tabSettings(box) {
   return Api.get('/settings').then(function (data) {
-    var s = data.settings || data;
+    var s = data.settings;
     box.innerHTML = '<div class="card"><h3>Cài đặt chung</h3><div id="sf">' +
       SETTINGS_FIELDS.map(function (f) {
         var v = s[f.key];
@@ -2245,10 +2516,10 @@ function tabSettings(box) {
 
 function tabReferral(box) {
   return Promise.all([
-    Api.get('/referral/config').catch(function () { return {}; }),
-    Api.get('/referral/report').catch(function () { return { rows: [] }; })
+    Api.get('/referral/config'),
+    Api.get('/referral/report')
   ]).then(function (r) {
-    var cfg = r[0], rows = r[1].rows || r[1].report || [];
+    var cfg = r[0].config, rows = r[1].report;
     box.innerHTML = '<div class="card"><h3>Cấu hình hoa hồng</h3>' +
       '<p class="small muted">Hoa hồng chỉ trả trên tiền nạp THẬT. Dòng hoa hồng được ghi trước rồi mới cộng ví, ' +
       'nên một lần nạp gửi lại hai lần cũng chỉ trả thưởng một lần.</p>' +
@@ -2297,10 +2568,11 @@ function tabAudit(box) {
 }
 
 function tabPortal(box) {
-  return Api.get('/portal/status').catch(function () { return {}; }).then(function (st) {
+  return Api.get('/portal/status').then(function (data) {
+    var st = data.portal;
     box.innerHTML = '<div class="card"><h3>Trang người dùng</h3>' +
       '<table><tbody>' +
-      '<tr><td>đang nghe</td><td class="mono">' + esc(st.listen || 'tắt') + '</td></tr>' +
+      '<tr><td>đang nghe</td><td class="mono">' + esc(st.running ? st.addr : 'tắt') + '</td></tr>' +
       '<tr><td>đường dẫn</td><td class="mono">' + esc(st.path || '') + '</td></tr>' +
       '<tr><td>địa chỉ công khai</td><td class="mono">' + esc(st.public_url || '') + '</td></tr>' +
       '<tr><td>đường hầm</td><td>' + esc(st.tunnel_mode || 'tắt') +
