@@ -80,15 +80,15 @@ const NoDeadline int64 = -1
 // trọn ở Window: một gói có thể vừa giới hạn token theo giờ vừa giới hạn lượt
 // gọi theo ngày, nên đó là quan hệ một-nhiều.
 type Package struct {
-	ID            string
-	Name          string
-	Description   string
-	PriceCredit   int64
-	DurationDays  int64
-	AllowedModels []string
-	RPM           int
-	Visible       bool
-	CreatedAt     int64
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description"`
+	PriceCredit   int64    `json:"price_credit"`
+	DurationDays  int64    `json:"duration_days"`
+	AllowedModels []string `json:"allowed_models"`
+	RPM           int      `json:"rpm"`
+	Visible       bool     `json:"visible"`
+	CreatedAt     int64    `json:"created_at"`
 }
 
 // Window là MỘT dòng hạn mức của một gói rao bán: bao nhiêu, đơn vị gì, trong
@@ -98,13 +98,13 @@ type Package struct {
 // chặn. WindowHours bằng 0 là dòng không có chu kỳ, tức hạn mức tính trọn đời
 // gói.
 type Window struct {
-	ID          string
-	PackageID   string
-	WindowHours int64
-	Dimension   string
-	TotalAmount *int64
-	Priority    int
-	CreatedAt   int64
+	ID          string `json:"id"`
+	PackageID   string `json:"package_id"`
+	WindowHours int64  `json:"window_hours"`
+	Dimension   string `json:"dimension"`
+	TotalAmount *int64 `json:"total_amount"`
+	Priority    int    `json:"priority"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 // ValidDimension canh đơn vị đo. Lược đồ cố ý không có CHECK cho cột này, vì
