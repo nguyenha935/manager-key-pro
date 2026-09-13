@@ -175,3 +175,29 @@ type usageAccumulator = tokens.Usage
 
 // priceSnapshot giữ đơn giá đã giải tại cửa vào.
 type priceSnapshot = pricing.Resolved
+
+// ExtractKey đọc chuỗi khách gửi từ các tiêu đề máy chủ chấp nhận.
+//
+// Bốn tên tiêu đề, vì bốn giao thức trình khách đặt khoá ở bốn chỗ khác nhau.
+func ExtractKey(headers map[string][]string) string {
+	if auth := headerValue(headers, "Authorization"); auth != "" {
+		if v := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); v != "" && v != auth {
+			return v
+		}
+	}
+	for _, name := range []string{"X-Goog-Api-Key", "X-Api-Key"} {
+		if v := headerValue(headers, name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func headerValue(m map[string][]string, name string) string {
+	for k, v := range m {
+		if strings.EqualFold(k, name) && len(v) > 0 {
+			return strings.TrimSpace(v[0])
+		}
+	}
+	return ""
+}
