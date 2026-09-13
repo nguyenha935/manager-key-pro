@@ -8,6 +8,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -32,6 +33,43 @@ func NewKeyID() string {
 type keyRow struct {
 	keys.Key
 	Masked string `json:"masked"`
+	// Phần hạn mức đi kèm NGAY trong danh sách, không bắt màn hình hỏi từng key:
+	// bảng key nói "gói nào đang phục vụ, còn bao nhiêu" trên từng hàng, và một
+	// trăm key là một trăm lời gọi nếu để màn hình tự hỏi. serving_plan là gói
+	// máy chủ ĐÃ CHỌN, không phải màn hình suy từ thứ tự: chuỗi dự phòng còn xét
+	// cửa sổ đã cạn và gói chờ gia hạn, chỉ máy chủ biết gói nào thật sự phục vụ.
+	Plans       []plans.PlanView `json:"plans"`
+	ServingPlan string           `json:"serving_plan,omitempty"`
+	State       string           `json:"state"`
+	StateTone   string           `json:"state_tone"`
+}
+
+// rowWithPlans gắn phần hạn mức vào một key.
+func rowWithPlans(a *App, key keys.Key, now int64) (keyRow, error) {
+	view, errView := plans.BuildView(a.DB, plans.KeyFacts{
+		ID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt,
+	}, now)
+	if errView != nil {
+		return keyRow{}, errView
+	}
+	return keyRow{
+		Key: key, Masked: key.Masked(),
+		Plans: view.Plans, ServingPlan: view.ServingPlan,
+		State: view.State, StateTone: view.StateTone,
+	}, nil
+}
+
+func rowsWithPlans(a *App, list []keys.Key) ([]keyRow, error) {
+	now := store.Now()
+	out := make([]keyRow, 0, len(list))
+	for _, k := range list {
+		r, err := rowWithPlans(a, k, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 func rowsOf(list []keys.Key) []keyRow {
@@ -48,14 +86,33 @@ func keysList(a *App, c *Ctx) (any, error) {
 		if errList != nil {
 			return nil, errList
 		}
-		return map[string]any{"keys": rowsOf(list)}, nil
+		rows, errRows := rowsWithPlans(a, list)
+		if errRows != nil {
+			return nil, errRows
+		}
+		return map[string]any{"keys": rows}, nil
+	}
+	if id := c.Str("id"); id != "" {
+		key, errRead := keys.ByID(a.DB, id)
+		if errRead != nil {
+			return nil, errRead
+		}
+		row, errRow := rowWithPlans(a, key, store.Now())
+		if errRow != nil {
+			return nil, errRow
+		}
+		return map[string]any{"keys": []keyRow{row}}, nil
 	}
 	limit, offset := c.limit(100, 500)
 	list, errList := keys.List(a.DB, int(limit), int(offset))
 	if errList != nil {
 		return nil, errList
 	}
-	return map[string]any{"keys": rowsOf(list)}, nil
+	rows, errRows := rowsWithPlans(a, list)
+	if errRows != nil {
+		return nil, errRows
+	}
+	return map[string]any{"keys": rows}, nil
 }
 
 // keyInput là thân của tạo và sửa key.

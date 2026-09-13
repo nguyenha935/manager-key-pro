@@ -431,18 +431,32 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		return nil, fmt.Errorf("duyệt ô nhịp: %w", errRows)
 	}
 
+	// Bảng "nhà cung cấp năm phút gần nhất" nhóm theo CREDENTIAL, không theo tên
+	// nhà cung cấp: một nhà có hàng trăm credential và "claude đang lỗi" không
+	// nói được credential nào hỏng. Mỗi hàng mang đủ để màn hình gọi credential
+	// bằng đúng cách trang gán key gọi — nhãn, đuôi mã, địa chỉ — chứ không phải
+	// một chuỗi băm. Tên nhà cung cấp lấy từ danh mục khi dòng chốt chưa ghi
+	// (request đang chạy hay hỏng trước khi có lượt gọi nào).
 	type providerLive struct {
+		AuthID   string `json:"auth_id"`
 		Provider string `json:"provider"`
+		Label    string `json:"auth_label"`
+		BaseURL  string `json:"auth_base_url"`
 		Requests int64  `json:"requests"`
 		Failed   int64  `json:"failed"`
 		LastUsed int64  `json:"last_used"`
 	}
 	provRows, errProv := a.DB.SQL().Query(`
-		SELECT COALESCE(NULLIF(provider, ''), '(không rõ)'), COUNT(1),
-			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-			MAX(started_at)
-		  FROM request_view WHERE started_at > ?
-		 GROUP BY 1 ORDER BY 2 DESC`, now-5*minuteMs)
+		SELECT COALESCE(v.selected_auth_id, ''),
+			COALESCE(NULLIF(v.provider, ''), NULLIF(u.provider, ''), '(không rõ)'),
+			COALESCE(u.label, ''), COALESCE(u.base_url, ''),
+			COUNT(1),
+			COALESCE(SUM(CASE WHEN v.outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			MAX(v.started_at)
+		  FROM request_view v
+		  LEFT JOIN upstream_accounts u ON u.id = v.selected_auth_id
+		 WHERE v.started_at > ?
+		 GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC`, now-5*minuteMs)
 	if errProv != nil {
 		return nil, fmt.Errorf("đọc nhà cung cấp gần nhất: %w", errProv)
 	}
@@ -452,7 +466,8 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 	for provRows.Next() {
 		var p providerLive
 		var last sql.NullInt64
-		if errScan := provRows.Scan(&p.Provider, &p.Requests, &p.Failed, &last); errScan != nil {
+		if errScan := provRows.Scan(&p.AuthID, &p.Provider, &p.Label, &p.BaseURL,
+			&p.Requests, &p.Failed, &last); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
 		}
 		p.LastUsed = last.Int64

@@ -143,10 +143,15 @@ func adminRow(db *store.DB, name string) (Rate, string, string, bool) {
 //
 // Hàng thiếu một trong hai chiều bị bỏ qua: nửa cái giá không phải là giá.
 func baseRow(db *store.DB, name string) (Rate, string, string, bool) {
+	// Nguồn đã đồng bộ niêm yết cùng một model dưới nhiều tên có tiền tố đường
+	// dẫn — "deepinfra/nvidia/nvidia-nemotron-3.5-lightning" — và không phải tên
+	// nào cũng có bản trần. Khớp cả phần sau gạch chéo cuối, để một model chỉ được
+	// niêm yết qua nhà bán lại vẫn tra ra. Luật nhà phát hành thắng nhà bán lại ở
+	// dưới vẫn chọn hàng tốt nhất trong số khớp.
 	rows, err := db.SQL().Query(`
 		SELECT source, input_per_mtok, output_per_mtok,
 		       cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at
-		  FROM pricing_base WHERE model = ?`, name)
+		  FROM pricing_base WHERE model = ? OR model LIKE ?`, name, "%/"+name)
 	if err != nil {
 		return Rate{}, "", "", false
 	}

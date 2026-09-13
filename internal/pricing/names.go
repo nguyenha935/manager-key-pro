@@ -1,6 +1,9 @@
 package pricing
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Canonical là dạng lưu và dạng tra duy nhất của một tên model.
 //
@@ -8,8 +11,23 @@ import "strings"
 // tầng phục vụ được GIỮ NGUYÊN ở đây: chúng là một phần của danh tính, và việc
 // cắt chúng là chuyện của Candidates, nơi thứ tự thử được kiểm soát.
 func Canonical(model string) string {
-	return strings.ToLower(strings.TrimSpace(model))
+	name := strings.ToLower(strings.TrimSpace(model))
+	// Vài nhà bán lại khai model bằng TÊN HIỂN THỊ chứ không bằng mã: "Nemotron
+	// 3.5 Lightning (Free)", "MiMo V2.5 (Free)". Nguồn giá thì niêm yết theo mã:
+	// nvidia-nemotron-3.5-lightning, mimo-v2.5. Chuẩn hoá về cùng một dạng — bỏ
+	// nhãn "(free)", khoảng trắng thành gạch — để tên hiển thị tra được. Đây là
+	// chuẩn hoá cách viết, không phải đoán họ model: một tên không có trong nguồn
+	// nào vẫn không có giá.
+	name = freeTag.ReplaceAllString(name, "")
+	name = strings.TrimSpace(name)
+	name = spaces.ReplaceAllString(name, "-")
+	return name
 }
+
+var (
+	freeTag = regexp.MustCompile(`\s*\((?:free|beta|preview)\)\s*$`)
+	spaces  = regexp.MustCompile(`\s+`)
+)
 
 // tierSuffixes là các hậu tố mà máy chủ gắn thêm nhưng bảng giá nhà cung cấp
 // không có.
