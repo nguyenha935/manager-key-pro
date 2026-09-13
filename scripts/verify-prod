@@ -77,7 +77,7 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	  WHERE kp.used_amount <> (
 	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
 	     WHERE ql.key_package_id = kp.id
-	       AND ql.action IN ('hold','settle','refund','release','interrupted','admin_reset'));"
+	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset'));"
 
 check "lượt đếm token tiêu tiền" \
 	"SELECT COUNT(*) FROM settlements s

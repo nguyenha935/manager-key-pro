@@ -1,0 +1,251 @@
+package api
+
+import (
+	"database/sql"
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// priceRow là một hàng bảng giá. PerCallCredit là con trỏ vì khác NULL nghĩa là
+// tính theo lượt gọi thay vì theo token, và 0 không nói được điều đó.
+type priceRow struct {
+	Model             string   `json:"model"`
+	InputPerMtok      float64  `json:"input_per_mtok"`
+	OutputPerMtok     float64  `json:"output_per_mtok"`
+	ReasoningPerMtok  float64  `json:"reasoning_per_mtok"`
+	CacheReadPerMtok  float64  `json:"cache_read_per_mtok"`
+	CacheWritePerMtok float64  `json:"cache_write_per_mtok"`
+	PerCallCredit     *float64 `json:"per_call_credit"`
+	HoldMultiplier    float64  `json:"hold_multiplier"`
+	Origin            string   `json:"origin"`
+	UpdatedAt         int64    `json:"updated_at"`
+}
+
+func pricingList(a *App, c *Ctx) (any, error) {
+	limit, offset := c.limit(500, 5000)
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			cache_read_per_mtok, cache_write_per_mtok, per_call_credit,
+			hold_multiplier, origin, updated_at
+		  FROM pricing
+		 ORDER BY model
+		 LIMIT ? OFFSET ?`, limit, offset)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc bảng giá: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]priceRow, 0, 64)
+	for rows.Next() {
+		var (
+			p       priceRow
+			perCall sql.NullFloat64
+		)
+		if errScan := rows.Scan(&p.Model, &p.InputPerMtok, &p.OutputPerMtok,
+			&p.ReasoningPerMtok, &p.CacheReadPerMtok, &p.CacheWritePerMtok,
+			&perCall, &p.HoldMultiplier, &p.Origin, &p.UpdatedAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng giá: %w", errScan)
+		}
+		if perCall.Valid {
+			value := perCall.Float64
+			p.PerCallCredit = &value
+		}
+		out = append(out, p)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt bảng giá: %w", errRows)
+	}
+	return map[string]any{"pricing": out}, nil
+}
+
+func pricingSet(a *App, c *Ctx) (any, error) {
+	var in priceRow
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	model := pricing.Canonical(in.Model)
+	if model == "" {
+		return nil, fmt.Errorf("%w: thiếu tên model", errBadRequest)
+	}
+	if in.HoldMultiplier <= 0 {
+		in.HoldMultiplier = 1.5
+	}
+	rate := pricing.Rate{
+		InputPerMtok: in.InputPerMtok, OutputPerMtok: in.OutputPerMtok,
+		ReasoningPerMtok: in.ReasoningPerMtok, CacheReadPerMtok: in.CacheReadPerMtok,
+		CacheWritePerMtok: in.CacheWritePerMtok, HoldMultiplier: in.HoldMultiplier,
+	}
+	if in.PerCallCredit != nil {
+		rate.PerCallCredit = *in.PerCallCredit
+	}
+	// Giá không dùng được thì chặn ngay ở cửa: một hàng giá âm hay toàn số 0 sẽ
+	// đi thẳng vào đường tính tiền và không ai thấy nó cho tới lúc đối soát.
+	if !pricing.Valid(rate) {
+		return nil, fmt.Errorf("%w: đơn giá không dùng được", errBadRequest)
+	}
+	var perCall any
+	if in.PerCallCredit != nil {
+		perCall = *in.PerCallCredit
+	}
+	// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
+	// không bao giờ được đè lên quyết định của người vận hành.
+	if _, errExec := a.DB.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
+			origin, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,'admin',?)
+		ON CONFLICT(model) DO UPDATE SET
+			input_per_mtok = excluded.input_per_mtok,
+			output_per_mtok = excluded.output_per_mtok,
+			reasoning_per_mtok = excluded.reasoning_per_mtok,
+			cache_read_per_mtok = excluded.cache_read_per_mtok,
+			cache_write_per_mtok = excluded.cache_write_per_mtok,
+			per_call_credit = excluded.per_call_credit,
+			hold_multiplier = excluded.hold_multiplier,
+			origin = 'admin',
+			updated_at = excluded.updated_at`,
+		model, rate.InputPerMtok, rate.OutputPerMtok, rate.ReasoningPerMtok,
+		rate.CacheReadPerMtok, rate.CacheWritePerMtok, perCall, rate.HoldMultiplier,
+		store.Now()); errExec != nil {
+		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)
+	}
+	resolved, errResolve := pricing.Resolve(a.DB, model)
+	if errResolve != nil {
+		return nil, errResolve
+	}
+	return map[string]any{"pricing": resolved}, nil
+}
+
+func pricingDelete(a *App, c *Ctx) (any, error) {
+	model, errModel := c.Require("model")
+	if errModel != nil {
+		return nil, errModel
+	}
+	canonical := pricing.Canonical(model)
+	result, errExec := a.DB.SQL().Exec(`DELETE FROM pricing WHERE model = ?`, canonical)
+	if errExec != nil {
+		return nil, fmt.Errorf("xoá giá %s: %w", canonical, errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return nil, fmt.Errorf("đếm hàng đã xoá: %w", errRows)
+	}
+	if affected == 0 {
+		return nil, store.ErrNotFound
+	}
+	return map[string]any{"deleted": canonical}, nil
+}
+
+func pricingUnpriced(a *App, c *Ctx) (any, error) {
+	rows, errUnpriced := pricing.Unpriced(a.DB)
+	if errUnpriced != nil {
+		return nil, errUnpriced
+	}
+	return map[string]any{"unpriced": rows}, nil
+}
+
+// aliasRow là một tên gọi khác trỏ về model đã có giá.
+type aliasRow struct {
+	Alias     string `json:"alias"`
+	Target    string `json:"target"`
+	Note      string `json:"note"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+func aliasList(a *App, c *Ctx) (any, error) {
+	rows, errQuery := a.DB.SQL().Query(
+		`SELECT alias, target, note, updated_at FROM pricing_alias ORDER BY alias`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc tên gọi khác: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]aliasRow, 0, 32)
+	for rows.Next() {
+		var r aliasRow
+		if errScan := rows.Scan(&r.Alias, &r.Target, &r.Note, &r.UpdatedAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng tên gọi khác: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt tên gọi khác: %w", errRows)
+	}
+	return map[string]any{"alias": out}, nil
+}
+
+func aliasSet(a *App, c *Ctx) (any, error) {
+	var in aliasRow
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if errSet := pricing.SetAlias(a.DB, in.Alias, in.Target, in.Note); errSet != nil {
+		return nil, errSet
+	}
+	return map[string]any{"alias": pricing.Canonical(in.Alias), "target": pricing.Canonical(in.Target)}, nil
+}
+
+func aliasDelete(a *App, c *Ctx) (any, error) {
+	alias, errAlias := c.Require("alias")
+	if errAlias != nil {
+		return nil, errAlias
+	}
+	canonical := pricing.Canonical(alias)
+	result, errExec := a.DB.SQL().Exec(`DELETE FROM pricing_alias WHERE alias = ?`, canonical)
+	if errExec != nil {
+		return nil, fmt.Errorf("xoá tên gọi khác %s: %w", canonical, errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return nil, fmt.Errorf("đếm hàng đã xoá: %w", errRows)
+	}
+	if affected == 0 {
+		return nil, store.ErrNotFound
+	}
+	return map[string]any{"deleted": canonical}, nil
+}
+
+// multiplierRow là một hệ số giá.
+type multiplierRow struct {
+	Scope      string  `json:"scope"`
+	ScopeID    string  `json:"scope_id"`
+	Multiplier float64 `json:"multiplier"`
+	Note       string  `json:"note"`
+	UpdatedAt  int64   `json:"updated_at"`
+}
+
+func multiplierList(a *App, c *Ctx) (any, error) {
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT scope, scope_id, multiplier, note, updated_at
+		  FROM price_multipliers ORDER BY scope, scope_id`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc hệ số giá: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]multiplierRow, 0, 16)
+	for rows.Next() {
+		var r multiplierRow
+		if errScan := rows.Scan(&r.Scope, &r.ScopeID, &r.Multiplier, &r.Note, &r.UpdatedAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng hệ số: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt hệ số giá: %w", errRows)
+	}
+	return map[string]any{"multipliers": out}, nil
+}
+
+func multiplierSet(a *App, c *Ctx) (any, error) {
+	var in multiplierRow
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if errSet := pricing.SetMultiplier(a.DB, in.Scope, in.ScopeID, in.Multiplier, in.Note); errSet != nil {
+		return nil, errSet
+	}
+	return map[string]any{"scope": in.Scope, "scope_id": in.ScopeID, "multiplier": in.Multiplier}, nil
+}

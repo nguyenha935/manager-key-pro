@@ -1,0 +1,336 @@
+package api
+
+import (
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// userRow là một tài khoản trên màn hình. Băm mật khẩu KHÔNG đi ra ngoài:
+// account.User mang nó vì tầng đăng nhập cần, còn màn hình thì không.
+type userRow struct {
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	Role         string `json:"role"`
+	Status       string `json:"status"`
+	Balance      int64  `json:"balance"`
+	WalletMode   string `json:"wallet_mode"`
+	CreditLimit  int64  `json:"credit_limit"`
+	ReferralCode string `json:"referral_code"`
+	ReferredBy   string `json:"referred_by,omitempty"`
+	TelegramID   *int64 `json:"telegram_id,omitempty"`
+	FailedLogins int    `json:"failed_logins"`
+	LockedUntil  int64  `json:"locked_until"`
+	CreatedAt    int64  `json:"created_at"`
+	LastLoginAt  int64  `json:"last_login_at"`
+}
+
+func rowOfUser(u account.User) userRow {
+	return userRow{
+		ID: u.ID, Username: u.Username, Role: u.Role, Status: u.Status,
+		Balance: u.Balance, WalletMode: u.WalletMode, CreditLimit: u.CreditLimit,
+		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, TelegramID: u.TelegramID,
+		FailedLogins: u.FailedLogins, LockedUntil: u.LockedUntil,
+		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+	}
+}
+
+// lookupUser đọc một tài khoản và trả lỗi không tìm thấy y nguyên, để cổng đổi
+// nó thành 404 chứ không thành 500.
+func lookupUser(a *App, id string) (account.User, error) {
+	return account.ByID(a.DB, id)
+}
+
+func usersList(a *App, c *Ctx) (any, error) {
+	limit, offset := c.limit(100, 500)
+	list, errList := account.List(a.DB, account.ListFilter{
+		Q:      c.Str("q"),
+		Status: c.Str("status"),
+		Role:   c.Str("role"),
+		Limit:  int(limit),
+		Offset: int(offset),
+	})
+	if errList != nil {
+		return nil, errList
+	}
+	rows := make([]userRow, 0, len(list))
+	for _, u := range list {
+		rows = append(rows, rowOfUser(u))
+	}
+	return map[string]any{"users": rows}, nil
+}
+
+func usersCreate(a *App, c *Ctx) (any, error) {
+	var in struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		Role        string `json:"role"`
+		Status      string `json:"status"`
+		WalletMode  string `json:"wallet_mode"`
+		CreditLimit int64  `json:"credit_limit"`
+		ReferredBy  string `json:"referred_by"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.Password == "" {
+		return nil, fmt.Errorf("%w: thiếu mật khẩu", errBadRequest)
+	}
+	hash, errHash := account.HashPassword(in.Password)
+	if errHash != nil {
+		return nil, errHash
+	}
+	user, errCreate := account.Create(a.DB, account.CreateUserInput{
+		Username:     in.Username,
+		PasswordHash: hash,
+		Role:         in.Role,
+		Status:       in.Status,
+		WalletMode:   in.WalletMode,
+		CreditLimit:  in.CreditLimit,
+		ReferredBy:   in.ReferredBy,
+	})
+	if errCreate != nil {
+		return nil, errCreate
+	}
+	return map[string]any{"user": rowOfUser(user)}, nil
+}
+
+func usersDelete(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	counts, errDelete := account.Delete(a.DB, id)
+	if errDelete != nil {
+		// Đếm lại đi kèm lỗi: người vận hành cần biết còn gì đang chặn, không
+		// chỉ biết là không xoá được.
+		return nil, fmt.Errorf("%w (còn: %v)", errDelete, counts.Blockers())
+	}
+	return map[string]any{"deleted": id}, nil
+}
+
+func usersUpdate(a *App, c *Ctx) (any, error) {
+	var in struct {
+		ID          string  `json:"id"`
+		Username    *string `json:"username"`
+		Role        *string `json:"role"`
+		WalletMode  *string `json:"wallet_mode"`
+		CreditLimit *int64  `json:"credit_limit"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.ID == "" {
+		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
+	}
+	// Chỉ những trường THẬT SỰ gửi lên mới đi vào câu cập nhật: gửi cả những
+	// trường không đổi sẽ ghi đè thay đổi của một đường khác vừa ghi xong.
+	fields := map[string]any{}
+	if in.Username != nil {
+		fields["username"] = *in.Username
+	}
+	if in.Role != nil {
+		fields["role"] = *in.Role
+	}
+	if in.WalletMode != nil {
+		fields["wallet_mode"] = *in.WalletMode
+	}
+	if in.CreditLimit != nil {
+		fields["credit_limit"] = *in.CreditLimit
+	}
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("%w: không có trường nào để sửa", errBadRequest)
+	}
+	if errUpdate := account.UpdateFields(a.DB, in.ID, fields); errUpdate != nil {
+		return nil, errUpdate
+	}
+	user, errRead := lookupUser(a, in.ID)
+	if errRead != nil {
+		return nil, errRead
+	}
+	return map[string]any{"user": rowOfUser(user)}, nil
+}
+
+func usersStatus(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	status, errStatus := c.Require("status")
+	if errStatus != nil {
+		return nil, errStatus
+	}
+	if errSet := account.SetStatus(a.DB, id, status); errSet != nil {
+		return nil, errSet
+	}
+	// Khoá tài khoản mà để cookie cũ sống tiếp thì việc khoá không có nghĩa gì.
+	if status != account.StatusActive {
+		if _, errSessions := account.DeleteUserSessions(a.DB, id); errSessions != nil {
+			return nil, errSessions
+		}
+	}
+	return map[string]any{"id": id, "status": status}, nil
+}
+
+func usersUnlock(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	if errClear := account.ClearLock(a.DB, id); errClear != nil {
+		return nil, errClear
+	}
+	return map[string]any{"id": id, "locked_until": 0}, nil
+}
+
+func usersResetPassword(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	password, errPassword := c.Require("password")
+	if errPassword != nil {
+		return nil, errPassword
+	}
+	hash, errHash := account.HashPassword(password)
+	if errHash != nil {
+		return nil, errHash
+	}
+	if errUpdate := account.UpdateFields(a.DB, id, map[string]any{"password_hash": hash}); errUpdate != nil {
+		return nil, errUpdate
+	}
+	// Đổi mật khẩu phải đá mọi phiên đang mở, nếu không thì cookie cũ vẫn vào
+	// được và việc đổi chỉ là hình thức.
+	dropped, errSessions := account.DeleteUserSessions(a.DB, id)
+	if errSessions != nil {
+		return nil, errSessions
+	}
+	return map[string]any{"id": id, "sessions_dropped": dropped}, nil
+}
+
+func usersRecharge(a *App, c *Ctx) (any, error) {
+	var in struct {
+		UserID  string `json:"user_id"`
+		Amount  int64  `json:"amount"`
+		Reason  string `json:"reason"`
+		RefID   string `json:"ref_id"`
+		Channel string `json:"channel"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.UserID == "" || in.Amount == 0 {
+		return nil, fmt.Errorf("%w: thiếu user_id hoặc amount", errBadRequest)
+	}
+	if in.Reason == "" {
+		in.Reason = account.ReasonRecharge
+	}
+	if in.Channel == "" {
+		in.Channel = "admin"
+	}
+	cfg, errCfg := referralConfig(a)
+	if errCfg != nil {
+		return nil, errCfg
+	}
+	balance, errRecharge := account.Recharge(a.DB, in.UserID, in.Amount,
+		in.Reason, in.RefID, in.Channel, cfg)
+	if errRecharge != nil {
+		return nil, errRecharge
+	}
+	return map[string]any{"user_id": in.UserID, "balance": balance}, nil
+}
+
+func usersLedger(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	limit, _ := c.limit(100, 1000)
+	entries, errLedger := account.Ledger(a.DB, id, int(limit))
+	if errLedger != nil {
+		return nil, errLedger
+	}
+	return map[string]any{"user_id": id, "entries": entries}, nil
+}
+
+func usersKeys(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	list, errList := keys.ByUser(a.DB, id)
+	if errList != nil {
+		return nil, errList
+	}
+	return map[string]any{"user_id": id, "keys": rowsOf(list)}, nil
+}
+
+func usersDeletePreflight(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	counts, errCount := account.DeletePreflight(a.DB, id)
+	if errCount != nil {
+		return nil, errCount
+	}
+	return map[string]any{
+		"user_id":  id,
+		"counts":   counts,
+		"clean":    counts.Clean(),
+		"blockers": counts.Blockers(),
+	}, nil
+}
+
+// sessionRow là một phiên đăng nhập trên màn hình. Băm cookie KHÔNG đi ra
+// ngoài: nó là thứ tra được phiên, và màn hình chỉ cần biết phiên tồn tại.
+type sessionRow struct {
+	UserID    string `json:"user_id"`
+	IP        string `json:"ip"`
+	UserAgent string `json:"user_agent"`
+	CreatedAt int64  `json:"created_at"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+func usersSessions(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT user_id, ip, user_agent, created_at, expires_at
+		  FROM sessions
+		 WHERE user_id = ? AND expires_at > ?
+		 ORDER BY created_at DESC`, id, store.Now())
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc phiên của %s: %w", id, errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]sessionRow, 0, 8)
+	for rows.Next() {
+		var s sessionRow
+		if errScan := rows.Scan(&s.UserID, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng phiên: %w", errScan)
+		}
+		out = append(out, s)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt phiên: %w", errRows)
+	}
+	return map[string]any{"user_id": id, "sessions": out}, nil
+}
+
+func usersSessionsDelete(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	dropped, errDelete := account.DeleteUserSessions(a.DB, id)
+	if errDelete != nil {
+		return nil, errDelete
+	}
+	return map[string]any{"user_id": id, "sessions_dropped": dropped}, nil
+}
