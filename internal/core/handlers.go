@@ -93,7 +93,13 @@ func (h *Handlers) Register(payload []byte) ([]byte, error) {
 // đã khai, và sau đó không hook nào được gọi nữa.
 func (h *Handlers) Reconfigure(payload []byte) ([]byte, error) {
 	if h.ready() {
-		go h.App.refreshCatalog(true)
+		// Dùng đường CÓ CHỜ, không gọi thẳng phép làm tươi.
+		//
+		// Máy chủ gọi cấu hình lại ngay sau lần đăng ký đầu, tức vẫn trước khi
+		// nó mở cổng nghe. Gọi thẳng ở đó thì lần làm tươi model chắc chắn bị
+		// từ chối kết nối, và nhật ký của hai lần triển khai đầu có đúng những
+		// dòng như vậy.
+		go h.App.firstRefresh()
 	}
 	return h.Register(payload)
 }
