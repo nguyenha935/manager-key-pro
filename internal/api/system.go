@@ -147,6 +147,7 @@ func stats(a *App, c *Ctx) (any, error) {
 		served, billed, failedRequests int64
 		totalTokens, cachedTokens      int64
 		totalCost, lastRequestAt       int64
+		cacheAsked                     int64
 	)
 	// "Đã phục vụ" là request CÓ token, không phải mọi request: một lượt bị chặn
 	// ngay ở cổng vào không phục vụ gì cả, và gộp nó vào đây sẽ thổi mẫu số của
@@ -159,9 +160,11 @@ func stats(a *App, c *Ctx) (any, error) {
 			COALESCE(SUM(total_tokens), 0),
 			COALESCE(SUM(cache_read + cache_write), 0),
 			COALESCE(SUM(cost_micro), 0),
-			COALESCE(MAX(started_at), 0)
+			COALESCE(MAX(started_at), 0),
+			COALESCE(SUM(CASE WHEN has_cache_control = 1 THEN 1 ELSE 0 END), 0)
 		  FROM request_view`).
-		Scan(&served, &billed, &failedRequests, &totalTokens, &cachedTokens, &totalCost, &lastRequestAt)
+		Scan(&served, &billed, &failedRequests, &totalTokens, &cachedTokens, &totalCost,
+			&lastRequestAt, &cacheAsked)
 	if errRow != nil {
 		return nil, fmt.Errorf("đọc thống kê: %w", errRow)
 	}
@@ -226,7 +229,13 @@ func stats(a *App, c *Ctx) (any, error) {
 		"cost_wallet_micro":   costWallet,
 		"cost_unbilled_micro": costUnbilled,
 		"cached_tokens":       cachedTokens,
-		"unbilled_reasons":    unbilled,
+		// Bao nhiêu request ĐÃ HỎI bộ nhớ đệm nhắc. Con số này đi cùng
+		// cached_tokens vì thiếu nó thì một số 0 không phân biệt được hai chuyện
+		// hoàn toàn khác nhau: không ai dùng đệm, và ai cũng dùng đệm mà nhà cung
+		// cấp không trả một lượt đọc lại nào. Chuyện thứ hai đắt tiền — phần lẽ
+		// ra tính giá đọc đệm đang bị tính giá token vào đầy đủ.
+		"cache_control_requests": cacheAsked,
+		"unbilled_reasons":       unbilled,
 
 		"upstream_ready": upstreamReady,
 		"upstream_total": upstreamTotal,
