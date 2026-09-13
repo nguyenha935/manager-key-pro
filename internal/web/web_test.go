@@ -8,56 +8,89 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 )
 
-// TestAdminHTMLEmbedsLabels canh điều đã sai ở bản trước: trang tự giữ một bảng
-// dịch thứ hai. Ở đây bảng dịch phải tới từ gói outcome, và chỗ dành sẵn không
-// được còn lại trên trang đã phục vụ.
-func TestAdminHTMLEmbedsLabels(t *testing.T) {
+// TestBangDichNhungVaoTrang canh việc trang KHÔNG mang bảng dịch viết tay.
+//
+// Bản trước có hai bảng dịch, một cho trang quản trị và một cho trang người
+// dùng, và chúng lệch nhau ba mã, nên trang thứ hai in ra nguyên chuỗi tiếng
+// Anh. Giờ chỉ có một bảng, sinh từ gói phân loại kết quả và thay vào lúc phục
+// vụ.
+func TestBangDichNhungVaoTrang(t *testing.T) {
 	page := string(AdminHTML())
 	if strings.Contains(page, errCodesPlaceholder) {
-		t.Fatal("chỗ dành sẵn cho bảng dịch vẫn còn trên trang đã phục vụ")
+		t.Fatal("chỗ dành cho bảng dịch chưa được thay")
 	}
-	labels := map[string]outcome.Label{}
-	if errLabels := json.Unmarshal(outcome.LabelsJSON(), &labels); errLabels != nil {
-		t.Fatalf("đọc bảng dịch: %v", errLabels)
+	if strings.Contains(page, sharedPlaceholder) {
+		t.Fatal("chỗ dành cho lớp hàm dùng chung chưa được thay")
 	}
-	if len(labels) == 0 {
-		t.Fatal("bảng dịch rỗng")
+	var labels map[string]outcome.Label
+	if err := json.Unmarshal(outcome.LabelsJSON(), &labels); err != nil {
+		t.Fatalf("đọc bảng dịch: %v", err)
 	}
 	for code, label := range labels {
-		if !strings.Contains(page, string(code)) {
-			t.Errorf("trang thiếu mã %s", code)
+		if !strings.Contains(page, `"`+code+`"`) {
+			t.Errorf("mã %q không có trong trang", code)
 		}
 		if !strings.Contains(page, label.Short) {
-			t.Errorf("trang thiếu nhãn %q của mã %s", label.Short, code)
+			t.Errorf("chữ hiển thị của %q không có trong trang", code)
 		}
 	}
 }
 
-// TestAdminHTMLHasLogTable canh các cột bắt buộc của bảng log.
-func TestAdminHTMLHasLogTable(t *testing.T) {
+// TestCotNhatKyDayDu canh danh sách cột của bảng nhật ký.
+//
+// Cột là hợp đồng với người vận hành: thiếu một cột thì một phần số liệu biến
+// mất khỏi màn hình mà không ai báo.
+func TestCotNhatKyDayDu(t *testing.T) {
 	page := string(AdminHTML())
-	for _, column := range []string{"Khi", "Key", "Model", "Nhà cung cấp", "Vào", "Ra",
-		"Tiền", "Kết quả", "Số lượt"} {
-		if !strings.Contains(page, ">"+column+"<") {
-			t.Errorf("bảng log thiếu cột %q", column)
-		}
-	}
-	// Trang gọi ba tuyến, và chỉ ba tuyến đó.
-	for _, path := range []string{"'health'", "'logs?'", "'logs/attempts?request_id='"} {
-		if !strings.Contains(page, path) {
-			t.Errorf("trang không gọi %s", path)
+	for _, col := range []string{"Khi", "Key", "Model", "Nhà cung cấp", "Vào", "Ra", "Tiền", "Kết quả", "Lượt"} {
+		if !strings.Contains(page, "title: '"+col+"'") {
+			t.Errorf("bảng nhật ký thiếu cột %q", col)
 		}
 	}
 }
 
-// TestAdminHTMLHasNoExternalAssets canh lời hứa "không thư viện ngoài": trang
-// chạy trong tiến trình plugin, nơi không có đường ra mạng, nên một thẻ trỏ ra
-// ngoài chỉ là một ô trống trên màn hình người vận hành.
-func TestAdminHTMLHasNoExternalAssets(t *testing.T) {
+// TestTrangCoDuManHinh canh rằng mọi màn hình đã kiểm kê đều có mặt.
+func TestTrangCoDuManHinh(t *testing.T) {
 	page := string(AdminHTML())
-	for _, mark := range []string{"http://", "https://", "//cdn"} {
-		if strings.Contains(page, mark) {
-			t.Errorf("trang tham chiếu tài nguyên ngoài: %q", mark)
+	for _, route := range []string{
+		"/tong-quan", "/key", "/key/", "/nguoi-dung", "/nguoi-dung/",
+		"/goi", "/bang-gia", "/nhat-ky", "/he-thong",
+	} {
+		if !strings.Contains(page, "Router.on('"+route+"'") {
+			t.Errorf("trang thiếu màn hình %q", route)
+		}
+	}
+}
+
+// TestTrangKhongTaiGiTuMang canh một ràng buộc của môi trường.
+//
+// Trang được phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được
+// internet trong nhiều lần cài. Một thẻ trỏ ra ngoài sẽ chỉ là một ô trống trên
+// màn hình của người vận hành.
+func TestTrangKhongTaiGiTuMang(t *testing.T) {
+	page := string(AdminHTML())
+	for _, pattern := range []string{`src="http`, `href="http`, `@import`, `//cdn.`} {
+		if strings.Contains(page, pattern) {
+			t.Errorf("trang tham chiếu tài nguyên ngoài: %q", pattern)
+		}
+	}
+}
+
+func TestTrangCoGoiApi(t *testing.T) {
+	paths := APIPaths()
+	if len(paths) < 20 {
+		t.Fatalf("chỉ tìm thấy %d đường dẫn API trong trang, quá ít: %v", len(paths), paths)
+	}
+	for _, must := range []string{"/health", "/logs", "/logs/attempts", "/keys", "/users", "/pricing", "/settings"} {
+		found := false
+		for _, p := range paths {
+			if p == must {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("trang không gọi %q", must)
 		}
 	}
 }

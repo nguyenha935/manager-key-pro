@@ -1,0 +1,585 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// dayMs là một ngày tính bằng mili giây. Mọi mốc thời gian của lược đồ là mili
+// giây, nên phép đổi ngày sang mốc chỉ viết ở một chỗ.
+const dayMs int64 = 24 * 60 * 60 * 1000
+
+// ------------------------------------------------------------- gia hạn key
+
+// renewLine là một dòng hạn mức được nạp thêm trong lần gia hạn.
+//
+// Số nạp thêm phải khai theo từng dòng chứ không suy ra được từ key: mỗi dòng
+// đo một đơn vị riêng (credit, token, lượt gọi), nên không có con số nào dùng
+// chung cho cả key.
+type renewLine struct {
+	ID     string `json:"id"`
+	Amount int64  `json:"amount"`
+}
+
+// keysRenew gia hạn một key: dời hạn của chính key, dời hạn chót của các gói
+// lifetime đang gắn theo hạn mới, và nạp thêm cho những dòng được chỉ đích danh.
+//
+// Vì sao hạn mức đi qua plans.Replenish chứ không qua một câu UPDATE ở đây: mọi
+// thay đổi của total_amount phải để lại một dòng quota_ledger, và plans.Replenish
+// là đường duy nhất làm được cả hai việc trong cùng một giao dịch. Bản trước ghi
+// thẳng vào một cột mà cổng chặn không đọc, nên bấm "gia hạn" là API trả 200 còn
+// hạn mức thật không đổi một đơn vị nào.
+func keysRenew(a *App, c *Ctx) (any, error) {
+	var in struct {
+		KeyID      string      `json:"key_id"`
+		ExtendDays int64       `json:"extend_days"`
+		ExpiresAt  *int64      `json:"expires_at"`
+		Replenish  []renewLine `json:"replenish"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.KeyID == "" {
+		return nil, fmt.Errorf("%w: thiếu key_id", errBadRequest)
+	}
+	if in.ExtendDays <= 0 && in.ExpiresAt == nil && len(in.Replenish) == 0 {
+		return nil, fmt.Errorf("%w: cần extend_days, expires_at hoặc replenish", errBadRequest)
+	}
+	key, errKey := keys.ByID(a.DB, in.KeyID)
+	if errKey != nil {
+		return nil, errKey
+	}
+	lines, errLines := plans.List(a.DB, key.ID)
+	if errLines != nil {
+		return nil, errLines
+	}
+	// Canh trọn danh sách nạp thêm TRƯỚC khi ghi dòng nào: một id gõ nhầm ở
+	// cuối danh sách không được để lại nửa lần gia hạn đã thực hiện.
+	owned := make(map[string]bool, len(lines))
+	for _, line := range lines {
+		owned[line.ID] = true
+	}
+	for _, top := range in.Replenish {
+		if top.Amount <= 0 {
+			return nil, fmt.Errorf("%w: số nạp thêm của dòng %s phải dương", errBadRequest, top.ID)
+		}
+		if !owned[top.ID] {
+			return nil, fmt.Errorf("%w: dòng hạn mức %q không thuộc key %s",
+				errBadRequest, top.ID, key.ID)
+		}
+	}
+
+	now := store.Now()
+	expires := key.ExpiresAt
+	switch {
+	case in.ExpiresAt != nil:
+		expires = *in.ExpiresAt
+	case in.ExtendDays > 0 && key.ExpiresAt != keys.NeverExpires:
+		// Cộng dồn trên phần hạn còn lại, nhưng key đã quá hạn thì tính từ bây
+		// giờ: cộng vào một mốc đã trôi qua là bán một khoảng thời gian đã mất.
+		base := key.ExpiresAt
+		if base < now {
+			base = now
+		}
+		expires = base + in.ExtendDays*dayMs
+	}
+
+	extended := 0
+	if expires != key.ExpiresAt {
+		// Chỉ gỡ dấu 'expired'. Key bị admin tắt hay cấm thì một lần gia hạn
+		// không được lặng lẽ bật nó lại.
+		if _, errExec := a.DB.SQL().Exec(`
+			UPDATE keys
+			   SET expires_at = ?,
+			       status = CASE WHEN status = ? AND (? < 0 OR ? > ?) THEN ? ELSE status END,
+			       updated_at = ?
+			 WHERE id = ?`,
+			expires, keys.StatusExpired, expires, expires, now, keys.StatusActive,
+			now, key.ID); errExec != nil {
+			return nil, fmt.Errorf("dời hạn key %s: %w", key.ID, errExec)
+		}
+		// Hạn chót của gói lifetime đi theo hạn của key: một gói sống lâu hơn
+		// chính key chỉ là hạn mức không ai dùng được.
+		for _, line := range lines {
+			if line.QuotaMode != plans.ModeLifetime || line.Status == plans.StatusRemoved {
+				continue
+			}
+			if errExtend := plans.ExtendDeadline(a.DB, line.ID, expires, "management"); errExtend != nil {
+				return nil, errExtend
+			}
+			extended++
+		}
+	}
+
+	replenished := make([]string, 0, len(in.Replenish))
+	for _, top := range in.Replenish {
+		if errTopUp := plans.Replenish(a.DB, top.ID, top.Amount, "management"); errTopUp != nil {
+			return nil, errTopUp
+		}
+		replenished = append(replenished, top.ID)
+	}
+	return map[string]any{
+		"key_id":            key.ID,
+		"expires_at":        expires,
+		"lines_extended":    extended,
+		"lines_replenished": replenished,
+	}, nil
+}
+
+// keyPackageOptions liệt kê các gói bán được, kèm sẵn dòng hạn mức của từng gói
+// để giao diện dựng bộ chọn mà không phải hỏi lại danh mục cho từng gói.
+//
+// Dùng chung hình dạng packageRow với màn hình danh mục: hai bề mặt mô tả cùng
+// một gói mà khác hình dạng là hai chỗ phải giữ đồng bộ với nhau.
+func keyPackageOptions(a *App, c *Ctx) (any, error) {
+	list, errList := plans.ListPackages(a.DB, true)
+	if errList != nil {
+		return nil, errList
+	}
+	rows := make([]packageRow, 0, len(list))
+	for _, p := range list {
+		windows, errWindows := plans.ListWindows(a.DB, p.ID)
+		if errWindows != nil {
+			return nil, errWindows
+		}
+		rows = append(rows, packageRow{Package: p, Windows: windows})
+	}
+	return map[string]any{"options": rows}, nil
+}
+
+// ----------------------------------------------------------------- đơn hàng
+
+// orderRow là một đơn hàng trên màn hình. Tên người mua và tên gói đi kèm để
+// màn hình không phải hỏi lại hai bảng khác cho từng dòng.
+type orderRow struct {
+	ID          string  `json:"id"`
+	UserID      string  `json:"user_id"`
+	Username    string  `json:"username"`
+	PackageID   string  `json:"package_id"`
+	PackageName string  `json:"package_name"`
+	KeyID       *string `json:"key_id"`
+	Kind        string  `json:"kind"`
+	PriceCredit int64   `json:"price_credit"`
+	Status      string  `json:"status"`
+	CreatedAt   int64   `json:"created_at"`
+}
+
+func ordersList(a *App, c *Ctx) (any, error) {
+	var (
+		clauses []string
+		args    []any
+	)
+	if userID := c.Str("user_id"); userID != "" {
+		clauses = append(clauses, "o.user_id = ?")
+		args = append(args, userID)
+	}
+	if status := c.Str("status"); status != "" {
+		clauses = append(clauses, "o.status = ?")
+		args = append(args, status)
+	}
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+	limit, offset := c.limit(100, 500)
+	args = append(args, limit, offset)
+
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT o.id, o.user_id, COALESCE(u.username, ''), o.package_id,
+			COALESCE(p.name, ''), o.key_id, o.kind, o.price_credit, o.status, o.created_at
+		  FROM orders o
+		  LEFT JOIN users u ON u.id = o.user_id
+		  LEFT JOIN packages p ON p.id = o.package_id`+where+`
+		 ORDER BY o.created_at DESC
+		 LIMIT ? OFFSET ?`, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc đơn hàng: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]orderRow, 0, 64)
+	for rows.Next() {
+		var r orderRow
+		if errScan := rows.Scan(&r.ID, &r.UserID, &r.Username, &r.PackageID,
+			&r.PackageName, &r.KeyID, &r.Kind, &r.PriceCredit, &r.Status,
+			&r.CreatedAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng đơn hàng: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt đơn hàng: %w", errRows)
+	}
+	return map[string]any{"orders": out}, nil
+}
+
+// ------------------------------------------------------------ kiểm toán
+
+// auditRow là một dòng nhật ký kiểm toán.
+type auditRow struct {
+	ID        int64  `json:"id"`
+	UserID    string `json:"user_id"`
+	KeyID     string `json:"key_id"`
+	Actor     string `json:"actor"`
+	Action    string `json:"action"`
+	Detail    string `json:"detail"`
+	IP        string `json:"ip"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func auditList(a *App, c *Ctx) (any, error) {
+	var (
+		clauses []string
+		args    []any
+	)
+	for _, f := range []struct {
+		param  string
+		column string
+	}{
+		{"user_id", "user_id"},
+		{"key_id", "key_id"},
+		{"action", "action"},
+	} {
+		if v := c.Str(f.param); v != "" {
+			clauses = append(clauses, f.column+" = ?")
+			args = append(args, v)
+		}
+	}
+	if from := c.Int("from", 0); from > 0 {
+		clauses = append(clauses, "created_at >= ?")
+		args = append(args, from)
+	}
+	if to := c.Int("to", 0); to > 0 {
+		clauses = append(clauses, "created_at <= ?")
+		args = append(args, to)
+	}
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+	limit, offset := c.limit(100, 1000)
+	args = append(args, limit, offset)
+
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT id, user_id, key_id, actor, action, detail, ip, created_at
+		  FROM audit_log`+where+`
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT ? OFFSET ?`, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc nhật ký kiểm toán: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]auditRow, 0, 64)
+	for rows.Next() {
+		var r auditRow
+		if errScan := rows.Scan(&r.ID, &r.UserID, &r.KeyID, &r.Actor, &r.Action,
+			&r.Detail, &r.IP, &r.CreatedAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng kiểm toán: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt nhật ký kiểm toán: %w", errRows)
+	}
+	return map[string]any{"audit": out}, nil
+}
+
+// --------------------------------------------------------- cấu hình ghi log
+
+// settingLogModeGlobal là khoá cài đặt của chế độ ghi log chung. Tên khoá trùng
+// đúng khoá gói core đọc (settingsAdapter.LogMode); đặt một tên khác ở đây là
+// để màn hình ghi vào một chỗ mà đường request không bao giờ đọc tới.
+const settingLogModeGlobal = "log_mode_global"
+
+// Ba chế độ ghi log. Lược đồ cố ý không có CHECK cho cột chữ, nên phép canh nằm
+// ở Go, ngay tại tuyến đặt giá trị.
+const (
+	logModeNormal    = "normal"
+	logModeFull      = "full"
+	logModeErrorOnly = "error_only"
+)
+
+func validLogMode(mode string) bool {
+	switch mode {
+	case logModeNormal, logModeFull, logModeErrorOnly:
+		return true
+	}
+	return false
+}
+
+// keyLogMode là một key có đặt riêng chế độ ghi log.
+type keyLogMode struct {
+	KeyID   string `json:"key_id"`
+	UserID  string `json:"user_id"`
+	Name    string `json:"name"`
+	LogMode string `json:"log_mode"`
+}
+
+// readLogConfig đọc trọn cấu hình ghi log: mức chung và các key đặt riêng.
+//
+// Chỉ trả về key CÓ đặt riêng: cột rỗng nghĩa là theo mức chung, và liệt kê mọi
+// key chỉ để in lại mức chung hàng nghìn lần là mời người đọc hiểu nhầm rằng
+// từng key đã được đặt.
+func readLogConfig(a *App) (any, error) {
+	values, errRead := readSettings(a)
+	if errRead != nil {
+		return nil, errRead
+	}
+	global := values[settingLogModeGlobal]
+	if global == "" {
+		global = logModeNormal
+	}
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT id, user_id, name, log_mode
+		  FROM keys
+		 WHERE log_mode <> ''
+		 ORDER BY id`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc chế độ ghi log của key: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]keyLogMode, 0, 16)
+	for rows.Next() {
+		var r keyLogMode
+		if errScan := rows.Scan(&r.KeyID, &r.UserID, &r.Name, &r.LogMode); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng chế độ ghi log: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt chế độ ghi log: %w", errRows)
+	}
+	return map[string]any{
+		"global": global,
+		"keys":   out,
+		"modes":  []string{logModeNormal, logModeFull, logModeErrorOnly},
+	}, nil
+}
+
+func logsConfigGet(a *App, c *Ctx) (any, error) {
+	return readLogConfig(a)
+}
+
+func logsConfigSet(a *App, c *Ctx) (any, error) {
+	var in struct {
+		Global  *string `json:"global"`
+		KeyID   string  `json:"key_id"`
+		LogMode *string `json:"log_mode"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.Global == nil && in.KeyID == "" {
+		return nil, fmt.Errorf("%w: cần global hoặc key_id", errBadRequest)
+	}
+	if in.Global != nil && !validLogMode(*in.Global) {
+		return nil, fmt.Errorf("%w: chế độ ghi log %q không có", errBadRequest, *in.Global)
+	}
+	if in.KeyID != "" {
+		if in.LogMode == nil {
+			return nil, fmt.Errorf("%w: thiếu log_mode cho key %s", errBadRequest, in.KeyID)
+		}
+		// Chuỗi rỗng là "theo mức chung", và nó phải đặt lại được: thiếu đường
+		// này thì một key đã đặt riêng sẽ mắc kẹt ở chế độ đó vĩnh viễn.
+		if *in.LogMode != "" && !validLogMode(*in.LogMode) {
+			return nil, fmt.Errorf("%w: chế độ ghi log %q không có", errBadRequest, *in.LogMode)
+		}
+	}
+
+	// Một giao dịch cho cả hai việc: đặt được mức chung rồi hỏng ở mức key sẽ
+	// để lại một cấu hình chưa ai đặt.
+	errTx := a.DB.Tx(func(tx *sql.Tx) error {
+		if in.Global != nil {
+			if _, errExec := tx.Exec(`
+				INSERT INTO settings (key, value) VALUES (?, ?)
+				ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+				settingLogModeGlobal, *in.Global); errExec != nil {
+				return fmt.Errorf("ghi chế độ ghi log chung: %w", errExec)
+			}
+		}
+		if in.KeyID != "" {
+			result, errExec := tx.Exec(
+				`UPDATE keys SET log_mode = ?, updated_at = ? WHERE id = ?`,
+				*in.LogMode, store.Now(), in.KeyID)
+			if errExec != nil {
+				return fmt.Errorf("ghi chế độ ghi log của key %s: %w", in.KeyID, errExec)
+			}
+			affected, errCount := result.RowsAffected()
+			if errCount != nil {
+				return fmt.Errorf("đếm hàng đã sửa: %w", errCount)
+			}
+			if affected == 0 {
+				return store.ErrNotFound
+			}
+		}
+		return nil
+	})
+	if errTx != nil {
+		return nil, errTx
+	}
+	return readLogConfig(a)
+}
+
+// logsScrub xoá nội dung đã lưu của MỘT request và không đụng vào gì khác.
+//
+// Hàng requests ở lại và dòng chốt tiền ở lại: xoá chúng là làm một request biến
+// mất khỏi mọi con số đã cộng, và số tiền đã thu thì không được mất đi vì một
+// thao tác dọn nội dung.
+func logsScrub(a *App, c *Ctx) (any, error) {
+	requestID, errID := c.Require("request_id")
+	if errID != nil {
+		return nil, errID
+	}
+	var exists int
+	errRow := a.DB.SQL().QueryRow(
+		`SELECT 1 FROM requests WHERE request_id = ?`, requestID).Scan(&exists)
+	if errors.Is(errRow, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if errRow != nil {
+		return nil, fmt.Errorf("tìm request %s: %w", requestID, errRow)
+	}
+	result, errExec := a.DB.SQL().Exec(`
+		UPDATE request_bodies
+		   SET request_excerpt = '', response_excerpt = ''
+		 WHERE request_id = ?`, requestID)
+	if errExec != nil {
+		return nil, fmt.Errorf("xoá nội dung đã lưu của %s: %w", requestID, errExec)
+	}
+	affected, errCount := result.RowsAffected()
+	if errCount != nil {
+		return nil, fmt.Errorf("đếm hàng đã xoá nội dung: %w", errCount)
+	}
+	// cleared = false nghĩa là request này vốn không lưu nội dung nào. Nói thật
+	// con số đó chứ không báo "đã xoá" cho một việc chưa hề xảy ra.
+	return map[string]any{"request_id": requestID, "cleared": affected > 0}, nil
+}
+
+// ------------------------------------------------------------- giới thiệu
+
+// referralConfigRow là cấu hình hoa hồng trên màn hình.
+//
+// Tên trường JSON theo giao diện, còn KHOÁ LƯU vẫn là các hằng settingReferral*
+// đã có: đường nạp tiền đọc cấu hình qua referralConfig(), nên ghi sang một khoá
+// khác ở đây là để màn hình và đường tính hoa hồng đọc hai cấu hình khác nhau.
+type referralConfigRow struct {
+	Mode            string `json:"referral_mode"`
+	Tiers           []int  `json:"referral_tiers"`
+	FixedCredit     int64  `json:"referral_fixed_credit"`
+	QualifyRecharge int64  `json:"referral_qualify_recharge"`
+}
+
+func rowOfReferral(cfg account.ReferralConfig) referralConfigRow {
+	tiers := cfg.Tiers
+	if tiers == nil {
+		tiers = []int{}
+	}
+	return referralConfigRow{
+		Mode: cfg.Mode, Tiers: tiers,
+		FixedCredit: cfg.FixedCredit, QualifyRecharge: cfg.QualifyRecharge,
+	}
+}
+
+func referralConfigGet(a *App, c *Ctx) (any, error) {
+	cfg, errCfg := referralConfig(a)
+	if errCfg != nil {
+		return nil, errCfg
+	}
+	return map[string]any{"config": rowOfReferral(cfg)}, nil
+}
+
+func referralConfigSet(a *App, c *Ctx) (any, error) {
+	var in referralConfigRow
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	// Chuỗi rỗng là TẮT hoa hồng, và đó là một lựa chọn hợp lệ; mọi giá trị
+	// khác hai chế độ đã khai thì bị chặn ngay, chứ không lặng lẽ thành "tắt"
+	// sau khi đã ghi xuống.
+	if in.Mode != "" && in.Mode != account.ReferralPercent && in.Mode != account.ReferralFixed {
+		return nil, fmt.Errorf("%w: chế độ giới thiệu %q không có", errBadRequest, in.Mode)
+	}
+	for tier, percent := range in.Tiers {
+		if percent < 0 || percent > 100 {
+			return nil, fmt.Errorf("%w: phần trăm tầng %d phải từ 0 tới 100, đang là %d",
+				errBadRequest, tier+1, percent)
+		}
+	}
+	if in.FixedCredit < 0 || in.QualifyRecharge < 0 {
+		return nil, fmt.Errorf("%w: số tiền cấu hình không được âm", errBadRequest)
+	}
+	// nil đóng gói thành "null", và một ô cấu hình mang chữ null thì lần đọc
+	// sau không ra danh sách nào. Ghi "[]" để mọi lần đọc đều ra một danh sách.
+	tiers := in.Tiers
+	if tiers == nil {
+		tiers = []int{}
+	}
+	rawTiers, errTiers := json.Marshal(tiers)
+	if errTiers != nil {
+		return nil, fmt.Errorf("đóng gói danh sách tầng: %w", errTiers)
+	}
+	values := map[string]string{
+		settingReferralMode:    in.Mode,
+		settingReferralTiers:   string(rawTiers),
+		settingReferralFixed:   strconv.FormatInt(in.FixedCredit, 10),
+		settingReferralQualify: strconv.FormatInt(in.QualifyRecharge, 10),
+	}
+	errTx := a.DB.Tx(func(tx *sql.Tx) error {
+		for key, value := range values {
+			if _, errExec := tx.Exec(`
+				INSERT INTO settings (key, value) VALUES (?, ?)
+				ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+				key, value); errExec != nil {
+				return fmt.Errorf("ghi cấu hình giới thiệu %q: %w", key, errExec)
+			}
+		}
+		return nil
+	})
+	if errTx != nil {
+		return nil, errTx
+	}
+	// Đọc lại qua chính đường mà đường nạp tiền đọc: màn hình phải thấy đúng
+	// cấu hình sẽ được dùng, không phải thấy lại cái mình vừa gửi lên.
+	cfg, errCfg := referralConfig(a)
+	if errCfg != nil {
+		return nil, errCfg
+	}
+	return map[string]any{"config": rowOfReferral(cfg)}, nil
+}
+
+// referralRow là một dòng tổng hợp hoa hồng. Gói account trả cấu trúc không có
+// thẻ JSON, nên tên trường đặt ở đây, cùng lối snake_case với mọi tuyến khác.
+type referralRow struct {
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	Invites     int64  `json:"invites"`
+	Payouts     int64  `json:"payouts"`
+	TotalReward int64  `json:"total_reward"`
+	LastAt      int64  `json:"last_at"`
+}
+
+func referralReport(a *App, c *Ctx) (any, error) {
+	list, errReport := account.Report(a.DB)
+	if errReport != nil {
+		return nil, errReport
+	}
+	out := make([]referralRow, 0, len(list))
+	for _, r := range list {
+		out = append(out, referralRow{
+			UserID: r.UserID, Username: r.Username, Invites: r.Invites,
+			Payouts: r.Payouts, TotalReward: r.TotalReward, LastAt: r.LastAt,
+		})
+	}
+	return map[string]any{"report": out}, nil
+}
