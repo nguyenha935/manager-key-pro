@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Trích mẫu khung phản hồi thật từ cơ sở dữ liệu cũ làm dữ liệu kiểm thử.
+
+VÌ SAO CÓ FILE NÀY. Bản viết lại chốt tiền ngay tại khung cuối của luồng, nên
+phép nhận diện khung cuối và phép đọc số token phải đúng trên hình dạng khung
+THẬT của từng định dạng, không phải trên khung tự bịa. Cơ sở dữ liệu cũ còn
+giữ thân phản hồi của hàng chạy ở chế độ log đầy đủ; đây là dịp cuối để lấy
+chúng, vì bước chuyển sang lược đồ mới sẽ đổi tên tệp đó.
+
+ẨN DANH. Thân phản hồi mang nội dung của người dùng. Script giữ nguyên cấu
+trúc khung, tên trường và mọi con số, nhưng thay từng chuỗi nội dung bằng ký
+tự 'x' cùng độ dài. Phép đếm ký tự nội dung vì thế vẫn kiểm được, còn nội
+dung thật thì không rời khỏi máy chủ.
+"""
+import json
+import pathlib
+import re
+import sqlite3
+import sys
+
+DB = sys.argv[1] if len(sys.argv) > 1 else "/root/cliproxyapi/mkp.db"
+OUT = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "internal/tokens/testdata/frames")
+PER_GROUP = 12
+
+# Trường mang nội dung người dùng. Mọi trường khác (kể cả tên tool, mã lỗi,
+# tên model) giữ nguyên vì chúng là hình dạng giao thức, không phải nội dung.
+CONTENT_KEYS = {"text", "thinking", "content", "reasoning_content", "partial_json",
+                "arguments", "input", "message", "signature", "data"}
+
+
+def scrub(node):
+    if isinstance(node, dict):
+        return {k: (mask(v) if k in CONTENT_KEYS else scrub(v)) for k, v in node.items()}
+    if isinstance(node, list):
+        return [scrub(v) for v in node]
+    return node
+
+
+def mask(v):
+    if isinstance(v, str):
+        return "x" * len(v)
+    return scrub(v)
+
+
+def frames(body: str):
+    """Tách thân đã lưu thành từng khung. Thân được nối từ nhiều khung SSE và
+    có thể đã bị cắt ở giữa, nên bỏ qua mảnh nào không phải JSON hợp lệ."""
+    for line in body.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("data:"):
+            line = line[5:].strip()
+        if line == "[DONE]":
+            yield "[DONE]"
+            continue
+        if not line.startswith("{"):
+            continue
+        try:
+            yield json.dumps(scrub(json.loads(line)), ensure_ascii=False, separators=(",", ":"))
+        except json.JSONDecodeError:
+            continue
+
+
+def main():
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    rows = con.execute("""
+        SELECT COALESCE(source_format,'unknown'), stream, COALESCE(provider,'unknown'),
+               response_body, COALESCE(model_served, model_requested, '')
+          FROM request_logs
+         WHERE COALESCE(response_body,'') <> ''
+           AND outcome = 'succeeded'
+         ORDER BY LENGTH(response_body) DESC
+    """)
+    seen, written = {}, 0
+    for fmt, stream, provider, body, model in rows:
+        key = (fmt, "stream" if stream else "once", provider)
+        if seen.get(key, 0) >= PER_GROUP:
+            continue
+        got = list(frames(body))
+        if not got:
+            continue
+        seen[key] = seen.get(key, 0) + 1
+        d = OUT / fmt / ("stream" if stream else "once")
+        d.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-z0-9.-]+", "-", provider.lower())
+        f = d / f"{safe}-{seen[key]:02d}.jsonl"
+        f.write_text("\n".join(got) + "\n", encoding="utf-8")
+        written += 1
+
+    con.close()
+    for key in sorted(seen):
+        print(f"  {key[0]:22s} {key[1]:6s} {key[2]:34s} {seen[key]:3d} mẫu")
+    print(f"\n{written} tệp mẫu trong {OUT}")
+
+
+if __name__ == "__main__":
+    main()
