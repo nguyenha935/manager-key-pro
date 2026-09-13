@@ -809,7 +809,7 @@ async function pickerOptions(endpoint){
       _catalogAccountsCache = r.accounts || [];
       return {opts: _catalogAccountsCache.map(a=>({
         v: a.id,
-        l: credOneLine(a.id, a.tail, a.base_url),
+        l: credOneLine(a.id, a.tail, a.auth_base_url),
         sub: (a.provider||'')+(a.source==='config'?' · config':a.source==='scheduler'?' · live':'')
            + (a.status && a.status!=='active'?' · '+a.status:''),
       }))};
@@ -1868,7 +1868,7 @@ async function renderKeyPage(){
     + '<div class="panel"><div class="panel-title">Lịch sử hạn mức</div><div class="tbl-wrap"><table><tbody>'
       + (histRows || '<tr><td class="tbl-empty">Chưa có thay đổi nào.</td></tr>')+'</tbody></table></div></div>'
     + '<div class="panel"><div class="panel-title">Audit</div><div class="tbl-wrap"><table><tbody>'
-      + ((k.audit||[]).map(a => '<tr><td class="mono muted" style="font-size:11px">'+fmtShortDate(a.created_at)+'</td>'
+      + ((k.audit||[]).map(a => '<tr><td class="mono muted" style="font-size:11px">'+fmtShortDate(a.requested_at)+'</td>'
         + '<td>'+esc(a.action||'—')+'</td><td class="mono muted" style="font-size:11px">'+esc(a.actor||'—')+'</td></tr>').join('')
         || '<tr><td class="tbl-empty">Chưa có thao tác nào được ghi.</td></tr>')+'</tbody></table></div></div>'
   + '</div>';
@@ -1946,9 +1946,9 @@ async function renderKeyPage(){
     creds.forEach(a => providerOpts.push({
       v: prov + ':' + a.id,
       // Nói rõ ĐANG NÓI VỀ KEY NÀO: nhãn admin đặt hoặc dạng sk******<đuôi>.
-      l: '　↳ ' + credOneLine(a.id, a.tail, a.base_url),
+      l: '　↳ ' + credOneLine(a.id, a.tail, a.auth_base_url),
       sub: (a.status === 'active' ? 'đang hoạt động' : a.status)
-         + (a.base_url ? ' · ' + shortURL(a.base_url) : ''),
+         + (a.auth_base_url ? ' · ' + shortURL(a.auth_base_url) : ''),
     }));
   });
   const modelPick = {opts: modelOpts}, providerPick = {opts: providerOpts};
@@ -2004,8 +2004,8 @@ async function renderKeyPage(){
     v: a.id,
     // Nhãn admin đặt hoặc dạng key thật sk******<đuôi> — không phải băm id, vì
     // băm không đối chiếu được với config.yaml của host.
-    l: credOneLine(a.id, a.tail, a.base_url),
-    sub: a.provider + (a.base_url ? ' · '+shortURL(a.base_url) : '') + (a.status!=='active' ? ' · '+a.status : ''),
+    l: credOneLine(a.id, a.tail, a.auth_base_url),
+    sub: a.provider + (a.auth_base_url ? ' · '+shortURL(a.auth_base_url) : '') + (a.status!=='active' ? ' · '+a.status : ''),
   }));
   const bindings = '<div class="section">'
     + '<div class="section-head"><span class="eyebrow">Định tuyến</span><h2 class="section-title">Gán credential CPA cho key này ('+fmtInt((k.bindings||[]).length)+')</h2>'
@@ -3172,14 +3172,14 @@ async function renderPricing(){
   const provOpts = providers.filter(p => p.provider).map(p =>
     '<option value="'+esc(p.provider)+'">'+esc(p.provider)+' — '+fmtInt(p.accounts)+' credential</option>').join('');
   const upOpts = auths.map(a =>
-    '<option value="'+esc(a.id)+'">'+esc(credOneLine(a.id, a.tail, a.base_url))+'</option>').join('');
+    '<option value="'+esc(a.id)+'">'+esc(credOneLine(a.id, a.tail, a.auth_base_url))+'</option>').join('');
   const multRows = multipliers.map(mm => {
     let scopeText = 'Nhà cung cấp';
     let label = mm.scope_id;
     if (mm.scope === 'upstream'){
       scopeText = 'Credential CPA';
       const a = auths.find(x => x.id === mm.scope_id);
-      label = a ? credOneLine(a.id, a.tail, a.base_url)
+      label = a ? credOneLine(a.id, a.tail, a.auth_base_url)
                 : credOneLine(mm.scope_id) + ' (không còn trên host)';
     } else if (mm.scope === 'key'){
       // Hệ số theo key của user KHÔNG đặt ở trang này (trang này nói về nguồn
@@ -3219,7 +3219,7 @@ async function renderPricing(){
   const credSubOf = a => {
     if ((a.account_type || '') === 'oauth') return a.provider || '';
     // Endpoint là nửa còn lại của nhận diện; thiếu nó thì nói tên nhà cung cấp.
-    if (a.base_url) return shortURL(a.base_url);
+    if (a.auth_base_url) return shortURL(a.auth_base_url);
     return a.provider || '';
   };
   const authRows = auths.map(a => {
@@ -3387,7 +3387,7 @@ async function saveMultiplier(){
     await apiPost('/pricing/multipliers', {scope, scope_id, multiplier: mult, note: ($('#pm-note').value||'').trim()});
     const a = _authsCacheForMult.find(x => x.id === scope_id);
     toast('Đã đặt hệ số ' + mult.toLocaleString('vi-VN') + '× cho '
-      + (a ? credOneLine(a.id, a.tail, a.base_url) : credOneLine(scope_id)));
+      + (a ? credOneLine(a.id, a.tail, a.auth_base_url) : credOneLine(scope_id)));
     navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
@@ -3568,7 +3568,7 @@ function logOutcomeBadge(l){
   l = l || {};
   const o = String(l.outcome || '');
   const code = String(l.error_code || '');
-  const title = errorCodeWhy(code, l.error_message) || '';
+  const title = errorCodeWhy(code, l.error_detail) || '';
   const attr = title ? ' title="' + esc(title) + '"' : '';
 
   // LƯỢT ĐẾM TOKEN — không phải thành công, không phải lỗi.
@@ -3625,12 +3625,12 @@ function logResultCell(l){
   const o = String(l.outcome || '');
   const code = String(l.error_code || '');
   const meta = errorCodeMeta(code);
-  const title = errorCodeWhy(code, l.error_message) || '';
+  const title = errorCodeWhy(code, l.error_detail) || '';
   // Câu lỗi tới đây đã bị host escape (xem unescapeFromHost) — gỡ trước rồi mới
   // esc() cho attribute, nếu không tooltip hiện provider&#39;s.
   const attr = title ? ' title="' + escFromHost(title) + '"' : '';
   // HTTP chỉ đáng in khi nó là mã LỖI. 200/201 thì badge đã nói xong.
-  const status = Number(l.upstream_status || 0);
+  const status = Number(l.http_status || 0);
   const http = status >= 400 ? '<span class="http-chip">' + fmtInt(status) + '</span>' : '';
 
   // LƯỢT ĐẾM TOKEN — không phải thành công, không phải lỗi.
@@ -3787,7 +3787,7 @@ function credKeyLine(id, tailOverride){
 }
 function credEndpoint(id, baseOverride){
   const meta = _credKeys[id] || {};
-  const base = baseOverride || meta.base_url || '';
+  const base = baseOverride || meta.auth_base_url || '';
   return base ? shortURL(base) : '';
 }
 /* credSubLine: dòng PHỤ — endpoint cho loại api-key; provider cho OAuth. */
@@ -3925,48 +3925,31 @@ function logDetailTokenNotes(log){
   }
   return html + '';
 }
+// totalInTokens là token VÀO của một dòng log.
+//
+// Lược đồ này chỉ có MỘT nguồn token cho một request, chốt một lần tại khung
+// cuối, nên cột đã cộng sẵn ba khoản vào không chồng lấn (chưa đệm, đọc đệm,
+// ghi đệm) ngay trong câu truy vấn. Không còn gì để hợp nhất ở đây.
+//
+// Bản trước phải cộng tay ba cột từ hai đường ghi khác nhau và đoán lại quy ước
+// cache của từng nhà cung cấp, vì một hàng có thể mang hai con số cho cùng một
+// lượng token: đo trên dữ liệu thật, một hàng cộng cả hai thì cột vào nói
+// 420.150 trong khi nhà cung cấp chỉ tính 251.921.
+// totalInTokens là token VÀO của một dòng log.
+//
+// Lược đồ này chỉ có MỘT nguồn token cho một request, chốt một lần tại khung
+// cuối, nên cột đã cộng sẵn ba khoản vào không chồng lấn (chưa đệm, đọc đệm,
+// ghi đệm) ngay trong câu truy vấn. Không còn gì để hợp nhất ở đây.
+//
+// Bản trước phải cộng tay ba cột từ hai đường ghi khác nhau và đoán lại quy ước
+// cache của từng nhà cung cấp, vì một hàng có thể mang hai con số cho cùng một
+// lượng token: đo trên dữ liệu thật, một hàng cộng cả hai thì cột vào nói
+// 420.150 trong khi nhà cung cấp chỉ tính 251.921.
 function totalInTokens(l){
-  // recovered_input_tokens: token vào plugin ĐỌC LẠI từ thân phản hồi khi đường
-  // usage của host không mang nó về (lỗi phía host, phụ thuộc nhà cung cấp —
-  // xem internal/logging/usage_recovery.go). Nó nằm ở CỘT RIÊNG trong DB để
-  // không bị AttachUsage cộng dồn hai lần, nên cột "In" phải tự cộng nó vào;
-  // không cộng thì hàng đã cứu được vẫn hiện "0" đúng như trước khi sửa.
-  //
-  // NHƯNG chỉ cộng khi host THẬT SỰ không khai gì. Usage của host có thể về SAU
-  // lúc plugin đã cứu (hai hook, hai hàng đợi), và khi đó hàng mang CẢ HAI con
-  // số cho CÙNG một lượng token — đo được trên DB thật: hàng 39158 có
-  // input_tokens=251921 và recovered=168229, cộng cả hai thì cột In nói 420.150
-  // trong khi upstream chỉ tính 251.921. Host đã khai thì số của host thắng:
-  // nó là nguồn tính tiền, phần cứu chỉ là bản đọc lại.
-  const input = Number(l.input_tokens||0);
-  const recovered = Number(l.recovered_input_tokens||0);
-  // HOST KHÔNG KHAI GÌ: phần cứu là con số duy nhất đúng, và nó ĐÃ GỘP cache theo
-  // cùng quy ước với input_tokens của host (xem store.SaveRecoveredInput).
-  //
-  // Vế này phải đứng TRƯỚC phép cache dưới đây. Chính vòng cứu điền cả
-  // cache_read/cache_creation từ thân phản hồi, nên hàng đã cứu có input=0 mà
-  // cache>0 — nhánh "cache tách rời" nổ và cột In trả về CACHE thay vì số cứu
-  // được. Đo trên bản sao DB thật 2026-08-31: 13 hàng, lệch 14.067 token.
-  if (input === 0 && recovered > 0) return recovered;
-  // Quy ước cache KHÔNG suy từ độ lớn con số. total_tokens là con số CPA tính từ
-  // THÂN GỐC, nơi duy nhất còn biết hình dạng usage (parseClaudeUsageNode cộng cả
-  // cache vào total — "cache fields are independent from input_tokens in the
-  // Messages API"; parseOpenAIStyleUsageNode lấy total thẳng từ node, cache là tập
-  // con). Nên phần VÀO = total − phần RA, và UI không được đoán lại quy ước.
-  //
-  // Bản trước so `input < cache` ở đây: 2.281/2.307 hàng claude:apikey có
-  // input > cache chỉ vì prompt lớn hơn phần cache nên phép so kết luận sai "đã
-  // gồm"; 14 hàng cùng nhà cung cấp lại kết luận ngược.
-  const out = Number(l.output_tokens||0);
-  const total = Number(l.total_tokens||0);
-  const cache = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
-  if (total > out) return total - out;
-  // Không có total (hàng cũ, hoặc chưa kịp về): cộng trơn là lựa chọn AN TOÀN hơn
-  // bỏ cache — bỏ là chắc chắn mất, cộng chỉ sai khi cache là tập con.
-  return input + cache;
+  return Number(l.input_tokens || 0);
 }
 function cacheShareOfInput(l){
-  const cached = Number(l.cache_creation_tokens||0) + Number(l.cache_read_tokens||0);
+  const cached = Number(l.cache_write||0) + Number(l.cache_read||0);
   return cached > 0 ? cached : 0;
 }
 
@@ -3984,8 +3967,8 @@ function cacheShareOfInput(l){
  * Chữ "trong đó" là có ý: con số này là TẬP CON của cột vào (total_tokens đã gồm
  * cache — xem totalInTokens), không phải phần cộng thêm. */
 function cacheShareNote(l){
-  const read = Number(l.cache_read_tokens||0);
-  const created = Number(l.cache_creation_tokens||0);
+  const read = Number(l.cache_read||0);
+  const created = Number(l.cache_write||0);
   if (!read && !created) return '';
   const parts = [];
   if (read) parts.push(fmtInt(read) + ' đọc lại');
@@ -4010,25 +3993,25 @@ function logRow(l, attempts, opts){
   opts = opts || {};
   const retried = attempts.length > 1;
   return '<tr>'
-    + '<td class="mono muted" style="font-size:11.5px">' + fmtShortDate(l.created_at) + '</td>'
+    + '<td class="mono muted" style="font-size:11.5px">' + fmtShortDate(l.started_at) + '</td>'
     + (opts.hideKey ? '' : '<td><div class="acct-cell">'
-      + '<span title="'+esc(l.key_masked || l.key_id || '')+'">' + esc(l.key_name || l.key_masked || l.key_id || '—') + '</span>'
-      + (l.key_name ? '<span class="acct-label">' + esc(l.key_masked || '') + '</span>' : '')
+      + '<span title="'+esc(l.key_last4 || l.key_id || '')+'">' + esc(l.key_name || l.key_last4 || l.key_id || '—') + '</span>'
+      + (l.key_name ? '<span class="acct-label">' + esc(l.key_last4 || '') + '</span>' : '')
     + '</div></td>')
     /* Model: server đã chọn theo bậc thang (đã phục vụ → alias → được yêu cầu),
      * và model_confirmed nói nó thuộc bậc nào. Bậc chưa xác nhận được ghi rõ chứ
      * không im lặng: 1215 hàng chỉ có model_requested, và trước đây cột này hiện
      * "—" trên tất cả chúng, đọc như mất dữ liệu. */
-    + '<td class="mono" style="font-size:11.5px">' + esc(l.model || '—')
-      + (l.model && l.model_confirmed === false
+    + '<td class="mono" style="font-size:11.5px">' + esc(l.model_resolved || l.model_requested || '—')
+      + (!l.model_resolved && l.model_requested
           ? '<div class="muted" style="font-size:10.5px" title="Model client yêu cầu. Lượt gọi chưa có usage record nào nên chưa biết model nào thật sự phục vụ.">được yêu cầu</div>'
           : '')
-      + (l.alias && l.alias !== l.model ? '<div class="muted" style="font-size:10.5px">alias: ' + esc(l.alias) + '</div>' : '') + '</td>'
+      + (l.model_resolved && l.model_requested && l.model_requested !== l.model_resolved ? '<div class="muted" style="font-size:10.5px">đã yêu cầu: ' + esc(l.model_requested) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(totalInTokens(l)) + ' / ' + fmtInt(l.output_tokens||0)
       + cacheShareNote(l)
     + '</td>'
-    + '<td class="num">' + fmtMicro(l.cost||0)
-      + (l.billed === false && (totalInTokens(l)||l.output_tokens)
+    + '<td class="num">' + fmtMicro(l.cost_micro||0)
+      + (!(l.charged_micro > 0) && (totalInTokens(l)||l.output_tokens)
           ? '<div class="muted" style="font-size:10px;white-space:nowrap">chưa thu được</div>' : '')
       + '</td>'
     + '<td>' + credCell(l) + '</td>'
@@ -4038,7 +4021,7 @@ function logRow(l, attempts, opts){
       + (retried ? '<button class="chain-toggle" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',0)">'
           + fmtInt(attempts.length) + ' lượt gọi</button>' : '')
     + '</div></td>'
-    + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\',' + (l.id||0) + ')">Chi tiết</button></td>'
+    + '<td class="col-act"><button class="btn btn-ghost btn-sm" onclick="logDetailFull(\'' + esc(l.request_id||'') + '\')">Chi tiết</button></td>'
   + '</tr>';
 }
 /* logTableHead sinh tiêu đề của bảng log — cùng nguồn với logRow, nên số cột
@@ -4064,7 +4047,7 @@ function logColCount(opts){
 function credCell(l){
   // Hàng log mang sẵn đuôi key + endpoint do server join; thiếu thì tra
   // _credKeys. Chỉ hai thứ đó — KHÔNG bí danh, KHÔNG băm id CPA.
-  return credCellHTML(l.upstream_account || '', l.credential_tail || '', l.base_url || '');
+  return credCellHTML(l.auth_id || '', l.auth_label || '', l.auth_base_url || '');
 }
 /* Trang Log — mục riêng trên header.
  *
@@ -4181,35 +4164,36 @@ async function renderSystem(){
     + body
   + '</div>';
 }
-async function logDetailFull(requestID, logID){
+async function logDetailFull(requestID){
   try {
     const d = await apiGet('/logs/attempts?request_id='+encodeURIComponent(requestID));
     const log = d.log || {};
     const attempts = d.attempts || [];
-    const logID = log.id;
-    const sibs = (d.trace_group||[]).filter(x => x.id !== logID);
-    // MỘT LỐI VIẾT: snake_case. Modal này từng mang helper `f(o,snake,Pascal)` gọi
-    // ở 30 chỗ, vì /logs trả snake_case (struct có tag) còn /logs/attempts và
-    // /keys/state trả PascalCase (struct không tag). Giờ store.LogView và
-    // store.RequestAttempt đều có tag, nên helper đó đã bỏ — và một field viết sai
-    // tên không còn im lặng biến thành ô trống.
-    // Mỗi lượt một hàng, mũi tên nối sang lượt kế: ↻ là CPA đang chuyển key,
-    // → là lượt nhận nhiệm vụ thành công (hàng được tô nổi), ✕ là hết lượt vẫn
-    // thất bại. Credential hiển thị dạng đã che, mã lỗi thuộc về đúng lượt đó.
-    // Request cha đã kết thúc chưa: quyết định cách gọi lượt treo in_flight.
-    const parentOutcome = String(log.outcome || '');
-    const parentFinished = parentOutcome !== '' && parentOutcome !== 'in_flight';
+    const settlements = d.settlements || [];
+    const bodies = d.bodies || {};
+    // Máy chủ đã loại chính request này khỏi nhóm truy vết, nên ở đây không còn
+    // phép lọc nào: một phép lọc thứ hai chỉ là một chỗ nữa để lệch.
+    const sibs = d.trace_group || [];
+    // Mỗi lượt một hàng, mũi tên nối sang lượt kế: ↻ là máy chủ đang chuyển
+    // credential, → là lượt đã phục vụ được (hàng được tô nổi), ✕ là hết lượt
+    // vẫn thất bại.
+    //
+    // Một lượt gọi ở lược đồ này chỉ có MỘT trục kết quả: hỏng hay không hỏng.
+    // Bản trước có bốn giá trị (succeeded, failed, abandoned, in_flight) và hai
+    // trong số đó là trạng thái của phép ghi sổ chứ không phải của lượt gọi —
+    // nên một lượt đã phục vụ xong vẫn có thể mang nhãn "đang chạy" mãi mãi.
     const arrowFor = i => {
-      const out = String((attempts[i]||{}).outcome || '');
+      const a = attempts[i] || {};
       const last = i === attempts.length - 1;
-      if (!last) return '<span class="chain-arrow" title="lượt này không thành — CPA thử credential khác">\u21bb</span>';
-      if (out === 'succeeded') return '<span class="chain-arrow chain-arrow-ok" title="thành công ở lượt này">\u2192</span>';
-      if (out === 'failed') return '<span class="chain-arrow chain-arrow-dead" title="hết lượt — vẫn thất bại">\u2715</span>';
-      if (out === 'abandoned' || out === 'in_flight') {
-        return '<span class="chain-arrow chain-arrow-dead" title="lượt cuối không có kết quả nào được ghi nhận">\u2296</span>';
-      }
-      return '';
+      if (!last) return '<span class="chain-arrow" title="lượt này không thành — máy chủ thử credential khác">\u21bb</span>';
+      if (!a.failed) return '<span class="chain-arrow chain-arrow-ok" title="phục vụ được ở lượt này">\u2192</span>';
+      return '<span class="chain-arrow chain-arrow-dead" title="hết lượt — vẫn thất bại">\u2715</span>';
     };
+    // Tiền của TỪNG lượt đọc từ bảng chốt tiền, tra theo khoá của chính lượt đó.
+    // Bảng lượt gọi không mang tiền và không được mang: nó là bằng chứng nhà
+    // cung cấp khai gì, còn tiền là kết luận của hệ này.
+    const costOf = {};
+    for (const st of settlements) costOf[st.attempt_key] = st;
     // ĐÂY là chỗ duy nhất có HAI CỘT riêng "Kết quả" và "Mã lỗi", nên ở đây hiện
     // đủ cả hai là ĐÚNG: logOutcomeBadge nói kết quả, errorCell nói mã. Mọi BẢNG
     // log chỉ có một cột nên chúng dùng logResultCell (một badge).
@@ -4226,28 +4210,27 @@ async function logDetailFull(requestID, logID){
      * (upstream_body_excerpt) nhưng chưa bao giờ được ghi lẫn được hiện. */
     const attemptCols = 9;
     const attRows = attempts.map((a,i)=>{
-      const isFinal = i === attempts.length-1 && String(a.outcome)==='succeeded' && attempts.length>1;
-      const summary = String(a.error_message||'');
-      const rawBody = String(a.upstream_body_excerpt||'');
+      const isFinal = i === attempts.length-1 && !a.failed && attempts.length>1;
+      const st = costOf[a.attempt_key];
+      const summary = String(a.failure_body||'');
+      const rawBody = String(a.failure_body||'');
       // Chỉ hiện thân gốc khi nó NÓI THÊM so với câu tóm tắt. Bằng nhau thì in
       // hai lần cùng một câu, và đó là cách làm một bảng trông đầy mà rỗng.
       const rawAdds = rawBody && rawBody.trim() !== summary.trim();
       const head = '<tr'+(isFinal ? ' class="chain-final"':'')+'>'
-        + '<td class="mono">#'+fmtInt(a.attempt_no)+'</td>'
+        + '<td class="mono">#'+fmtInt(i+1)+'</td>'
         + '<td style="width:26px;text-align:center">'+arrowFor(i)+'</td>'
-        + '<td style="font-size:11px">'+credCellHTML(a.upstream_account, a.credential_tail, a.base_url)+'</td>'
+        + '<td style="font-size:11px">'+credCellHTML(a.auth_id, a.auth_label, a.auth_base_url)+'</td>'
         + '<td class="mono" style="font-size:11.5px">'+esc(a.model||'')+'</td>'
-        + '<td class="mono">'+fmtInt(a.input_tokens)+' / '+fmtInt(a.output_tokens)+'</td>'
-        + '<td class="mono">'+fmtMicro(a.cost)+'</td>'
-        + '<td class="mono muted">'+(attemptDur(a.duration_ms)||'—')+'</td>'
-        + '<td>'+logOutcomeBadge({
-            outcome: a.outcome, error_type: a.error_type,
-            error_code: a.error_code, error_message: a.error_message,
-            upstream_status: a.http_status,
-            // Request cha đã kết thúc thì lượt treo in_flight KHÔNG còn chạy.
-            parent_finished: parentFinished,
-          })+'</td>'
-        + '<td>'+errorCell(a.error_code, a.error_message, a.http_status, a.outcome)+'</td>'
+        + '<td class="mono">'+fmtInt(a.input)+' / '+fmtInt(a.output)+'</td>'
+        + '<td class="mono">'+(st ? fmtMicro(st.cost_micro) : '<span class="muted">không thu</span>')+'</td>'
+        + '<td class="mono muted">'+(attemptDur(a.latency_ms)||'—')+'</td>'
+        + '<td>'+(a.failed
+            ? '<span class="badge badge-error">Hỏng</span>'
+            : '<span class="badge badge-success"><i class="badge-dot"></i>Phục vụ được</span>')+'</td>'
+        + '<td>'+(a.failure_status
+            ? '<span class="http-chip">'+fmtInt(a.failure_status)+'</span>'
+            : '<span class="muted">—</span>')+'</td>'
       + '</tr>';
       if (!summary && !rawAdds) return head;
       return head + '<tr class="chain-detail"><td></td><td colspan="'+(attemptCols-1)+'">'
@@ -4255,7 +4238,7 @@ async function logDetailFull(requestID, logID){
         + (rawAdds ? '<pre class="chain-raw">'+esc(prettyBody(rawBody))+'</pre>' : '')
       + '</td></tr>';
     }).join('');
-    showModal(modalHead('Chi tiết log #'+logID)
+    showModal(modalHead('Chi tiết request')
     + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
       + '<div class="form-row">'
         + '<div class="form-group"><label>Key</label><div class="mono" style="font-size:12px">'+esc(log.key_masked || log.key_id || '—')+'</div></div>'
@@ -4300,7 +4283,7 @@ async function logDetailFull(requestID, logID){
         + '<div class="form-group"><label>Đã tính vào hạn mức</label><div>'
           + (log.billed
               ? '<span class="badge badge-success"><i class="badge-dot"></i>đã thu'
-                + (Number(log.quota_charged||0) ? ' · '+fmtInt(log.quota_charged)+' đơn vị vượt hold' : '')
+                + (Number(log.charged_micro||0) ? ' · đã thu '+fmtMicro(log.charged_micro) : '')
                 + '</span>'
               : (totalInTokens(log) || Number(log.output_tokens||0)
                   ? '<span class="badge badge-warn" title="Lượt này đã sinh token nhưng không usage record nào của nó được đánh dấu đã thu — hạn mức/ví chưa bị trừ.">chưa thu được</span>'
@@ -4316,24 +4299,23 @@ async function logDetailFull(requestID, logID){
       + (sibs.length ? '<div class="panel" style="padding:12px"><div class="panel-title" style="font-size:13px">Cùng trace ('+fmtInt(sibs.length)+' execution khác)</div>'
         + '<div class="muted" style="font-size:12px">'+sibs.map(x=>'#'+x.id+' · '+esc(x.model||'')+' · '+fmtShortDate(x.created_at)).join('<br>')+'</div></div>' : '')
       + '<div class="form-row">'
-        + '<div class="form-group"><label>Nội dung request (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(log.request_context))+'</pre></div>'
+        + '<div class="form-group"><label>Nội dung request (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(bodies.request))+'</pre></div>'
       + '</div>'
-      + '<div class="form-group"><label>Nội dung trả về (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(log.response_body))+'</pre></div>'
+      + '<div class="form-group"><label>Nội dung trả về (chỉ ở chế độ log full)</label><pre class="reveal-box" style="max-height:180px;overflow:auto;white-space:pre-wrap">'+esc(prettyBody(bodies.response))+'</pre></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
-        + '<button class="btn btn-secondary" onclick="redactLog('+logID+')">Xoá nội dung nhạy cảm</button>'
-        + '<button class="btn btn-danger" onclick="deleteOneLog('+logID+')">Xoá dòng log</button>'
+        + '<button class="btn btn-secondary" onclick="redactLog(\''+esc(requestID)+'\')">Xoá nội dung nhạy cảm</button>'
       + '</div>'
     + '</div>', true);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
-async function redactLog(id){
-  if (!confirm('Xoá request context, response body, IP… của dòng này? Dòng log vẫn còn.')) return;
-  try { await api('PUT','/logs?id='+id); toast('Đã làm sạch nội dung'); closeModal(); navigate('logs'); }
-  catch(e){ toast('Lỗi: '+e.message, true); }
-}
-async function deleteOneLog(id){
-  if (!confirm('Xoá dòng log này?')) return;
-  try { await apiDelete('/logs?id='+id); toast('Đã xoá'); closeModal(); navigate('logs'); }
+// redactLog xoá nội dung câu hỏi và câu trả lời đã lưu của một request.
+//
+// KHÔNG có nút xoá cả dòng log: số liệu tiền và token của một request là bằng
+// chứng đã thu tiền, và một bề mặt xoá được chúng là một bề mặt làm sổ sách
+// không còn đối soát được. Nội dung thì xoá được, vì nó là dữ liệu của khách.
+async function redactLog(requestID){
+  if (!confirm('Xoá nội dung câu hỏi và câu trả lời đã lưu của request này? Số liệu tiền và token giữ nguyên.')) return;
+  try { await api('PUT','/logs', {request_id: requestID}); toast('Đã làm sạch nội dung'); closeModal(); navigate('logs'); }
   catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function saveLogConfig(){
@@ -4347,7 +4329,7 @@ async function saveKeyLogMode(){
 async function sysAudit(){
   const r = await apiGet('/audit');
   const rows = (r.audit||[]).map(a => '<tr>'
-    + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(a.created_at)+'</td>'
+    + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(a.requested_at)+'</td>'
     + '<td>'+esc(a.actor)+'</td>'
     + '<td><span class="badge">'+esc(a.action)+'</span></td>'
     + '<td class="mono" style="font-size:11px">'+esc(a.key_id||'')+' '+esc(a.user_id||'')+'</td>'

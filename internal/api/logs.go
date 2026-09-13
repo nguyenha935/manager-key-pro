@@ -2,8 +2,11 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // logRow là MỘT dòng log của người vận hành.
@@ -14,6 +17,7 @@ import (
 // hai con số.
 type logRow struct {
 	RequestID      string `json:"request_id"`
+	TraceID        string `json:"trace_id"`
 	StartedAt      int64  `json:"started_at"`
 	FinalizedAt    *int64 `json:"finalized_at"`
 	KeyID          string `json:"key_id"`
@@ -42,30 +46,54 @@ type logRow struct {
 	SettlementLines int64  `json:"settlement_lines"`
 	Outcome         string `json:"outcome"`
 	ErrorCode       string `json:"error_code"`
+	ErrorDetail     string `json:"error_detail"`
 	HTTPStatus      int    `json:"http_status"`
+
+	// Ba trường dưới đây nói bằng từ vựng của người vận hành thay vì bằng băm.
+	//
+	// Mã key và mã credential đều là băm, và không ai đọc được băm để biết đó là
+	// cái nào. Tên key do admin đặt, bốn số cuối của chuỗi key, nhãn và địa chỉ
+	// của credential — đó mới là thứ nhận ra được. Chúng nối ngay trong câu truy
+	// vấn chứ không tra thêm ở màn hình: bản trước để màn hình tự tra và nó phải
+	// tải một bảng danh mục ở MỖI lần đổi trang.
+	KeyName     string `json:"key_name"`
+	KeyLast4    string `json:"key_last4"`
+	AuthID      string `json:"auth_id"`
+	AuthLabel   string `json:"auth_label"`
+	AuthBaseURL string `json:"auth_base_url"`
 }
 
 // logColumns là danh sách cột đọc từ request_view. Nó nằm ở một chỗ để câu đếm
 // và câu liệt kê không thể đọc hai bề mặt khác nhau.
-const logColumns = `request_id, started_at, finalized_at, key_id, user_id, kind, stream,
-	model_requested, model_resolved, provider,
-	uncached_input + cache_read + cache_write AS input_tokens,
-	uncached_input, cache_read, cache_write, output_tokens, reasoning_tokens,
-	total_tokens, token_source, token_quality,
-	cost_micro, charged_micro, uncovered_micro, settlement_lines,
-	outcome, error_code, http_status`
+const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.finalized_at, v.key_id, v.user_id, v.kind, v.stream,
+	v.model_requested, v.model_resolved, v.provider,
+	v.uncached_input + v.cache_read + v.cache_write AS input_tokens,
+	v.uncached_input, v.cache_read, v.cache_write, v.output_tokens, v.reasoning_tokens,
+	v.total_tokens, v.token_source, v.token_quality,
+	v.cost_micro, v.charged_micro, v.uncovered_micro, v.settlement_lines,
+	v.outcome, v.error_code, v.error_detail, v.http_status,
+	COALESCE(k.name, ''), COALESCE(k.last4, ''),
+	v.selected_auth_id, COALESCE(a.label, ''), COALESCE(a.base_url, '')`
+
+// logFrom là mệnh đề FROM dùng chung. Hai phép nối đều là nối TRÁI: một key đã
+// xoá hay một credential đã biến mất khỏi mọi nguồn không được làm biến mất
+// luôn dòng log của nó — dòng đó vẫn là bằng chứng một request đã xảy ra.
+const logFrom = `FROM request_view v
+	LEFT JOIN keys k ON k.id = v.key_id
+	LEFT JOIN upstream_accounts a ON a.id = v.selected_auth_id `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
 		r      logRow
 		stream int
 	)
-	errScan := rows.Scan(&r.RequestID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
+	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.Provider,
 		&r.InputTokens, &r.UncachedInput, &r.CacheRead, &r.CacheWrite,
 		&r.OutputTokens, &r.ReasoningTokens, &r.TotalTokens, &r.TokenSource, &r.TokenQuality,
 		&r.CostMicro, &r.ChargedMicro, &r.UncoveredMicro, &r.SettlementLines,
-		&r.Outcome, &r.ErrorCode, &r.HTTPStatus)
+		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
+		&r.KeyName, &r.KeyLast4, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
@@ -75,7 +103,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 
 func queryLogRows(a *App, where string, args []any) ([]logRow, error) {
 	rows, errQuery := a.DB.SQL().Query(
-		`SELECT `+logColumns+` FROM request_view `+where, args...)
+		`SELECT `+logColumns+` `+logFrom+where, args...)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc log: %w", errQuery)
 	}
@@ -104,11 +132,11 @@ func logsList(a *App, c *Ctx) (any, error) {
 		param  string
 		column string
 	}{
-		{"key_id", "key_id"},
-		{"user_id", "user_id"},
-		{"outcome", "outcome"},
-		{"error_code", "error_code"},
-		{"model", "model_resolved"},
+		{"key_id", "v.key_id"},
+		{"user_id", "v.user_id"},
+		{"outcome", "v.outcome"},
+		{"error_code", "v.error_code"},
+		{"model", "v.model_resolved"},
 	} {
 		if v := c.Str(f.param); v != "" {
 			clauses = append(clauses, f.column+" = ?")
@@ -116,11 +144,11 @@ func logsList(a *App, c *Ctx) (any, error) {
 		}
 	}
 	if from := c.Int("from", 0); from > 0 {
-		clauses = append(clauses, "started_at >= ?")
+		clauses = append(clauses, "v.started_at >= ?")
 		args = append(args, from)
 	}
 	if to := c.Int("to", 0); to > 0 {
-		clauses = append(clauses, "started_at <= ?")
+		clauses = append(clauses, "v.started_at <= ?")
 		args = append(args, to)
 	}
 	where := ""
@@ -130,7 +158,7 @@ func logsList(a *App, c *Ctx) (any, error) {
 	limit, offset := c.limit(100, 1000)
 	args = append(args, limit, offset)
 
-	list, errList := queryLogRows(a, where+" ORDER BY started_at DESC LIMIT ? OFFSET ?", args)
+	list, errList := queryLogRows(a, where+" ORDER BY v.started_at DESC LIMIT ? OFFSET ?", args)
 	if errList != nil {
 		return nil, errList
 	}
@@ -142,7 +170,7 @@ func logsInflight(a *App, c *Ctx) (any, error) {
 	// finalized_at NULL là cách DUY NHẤT nói "đang chạy"; không cột nào khác
 	// mang nghĩa đó.
 	list, errList := queryLogRows(a,
-		" WHERE finalized_at IS NULL ORDER BY started_at ASC LIMIT ?", []any{limit})
+		" WHERE v.finalized_at IS NULL ORDER BY v.started_at ASC LIMIT ?", []any{limit})
 	if errList != nil {
 		return nil, errList
 	}
@@ -179,16 +207,26 @@ type attemptRow struct {
 	MatchMethod     string  `json:"match_method"`
 	DivergenceMicro *int64  `json:"divergence_micro"`
 	ReceivedAt      int64   `json:"received_at"`
+
+	// Nhãn và địa chỉ của credential, nối sẵn: mã credential là băm, và một
+	// chuỗi băm trên màn hình không giúp ai nhận ra credential nào đang hỏng.
+	AuthLabel   string `json:"auth_label"`
+	AuthBaseURL string `json:"auth_base_url"`
 }
 
-const attemptColumns = `id, request_id, attempt_key, key_id, auth_id, provider,
-	executor_type, model, alias, failed, failure_status, failure_body,
-	input, output, reasoning, cache_read, cache_creation, total,
-	requested_at, latency_ms, ttft_ms, match_method, divergence_micro, received_at`
+const attemptColumns = `t.id, t.request_id, t.attempt_key, t.key_id, t.auth_id, t.provider,
+	t.executor_type, t.model, t.alias, t.failed, t.failure_status, t.failure_body,
+	t.input, t.output, t.reasoning, t.cache_read, t.cache_creation, t.total,
+	t.requested_at, t.latency_ms, t.ttft_ms, t.match_method, t.divergence_micro, t.received_at,
+	COALESCE(a.label, ''), COALESCE(a.base_url, '')`
+
+// attemptFrom nối trái sang danh mục credential: một credential đã biến mất
+// khỏi mọi nguồn không được làm biến mất luôn lượt gọi đã đi qua nó.
+const attemptFrom = `FROM attempts t LEFT JOIN upstream_accounts a ON a.id = t.auth_id `
 
 func queryAttempts(a *App, where string, args []any) ([]attemptRow, error) {
 	rows, errQuery := a.DB.SQL().Query(
-		`SELECT `+attemptColumns+` FROM attempts `+where, args...)
+		`SELECT `+attemptColumns+` `+attemptFrom+where, args...)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc lượt gọi: %w", errQuery)
 	}
@@ -204,7 +242,8 @@ func queryAttempts(a *App, where string, args []any) ([]attemptRow, error) {
 			&r.Provider, &r.ExecutorType, &r.Model, &r.Alias, &failed, &r.FailureStatus,
 			&r.FailureBody, &r.Input, &r.Output, &r.Reasoning, &r.CacheRead,
 			&r.CacheCreation, &r.Total, &r.RequestedAt, &r.LatencyMs, &r.TTFTMs,
-			&r.MatchMethod, &r.DivergenceMicro, &r.ReceivedAt); errScan != nil {
+			&r.MatchMethod, &r.DivergenceMicro, &r.ReceivedAt,
+			&r.AuthLabel, &r.AuthBaseURL); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng lượt gọi: %w", errScan)
 		}
 		r.Failed = failed != 0
@@ -248,8 +287,26 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	if errID != nil {
 		return nil, errID
 	}
+	// Hàng log của chính request đi kèm chứ không bắt màn hình hỏi lần nữa: màn
+	// hình chi tiết mở ra từ nhiều chỗ, và mỗi chỗ giữ sẵn một hàng log của
+	// riêng nó là ba bản sao có thể lệch nhau.
+	logs, errLog := queryLogRows(a, " WHERE v.request_id = ?", []any{requestID})
+	if errLog != nil {
+		return nil, errLog
+	}
+	if len(logs) == 0 {
+		return nil, store.ErrNotFound
+	}
+	bodies, errBodies := requestBodies(a, requestID)
+	if errBodies != nil {
+		return nil, errBodies
+	}
+	siblings, errSiblings := traceGroup(a, requestID, logs[0].TraceID)
+	if errSiblings != nil {
+		return nil, errSiblings
+	}
 	attempts, errAttempts := queryAttempts(a,
-		" WHERE request_id = ? ORDER BY requested_at ASC, id ASC", []any{requestID})
+		" WHERE t.request_id = ? ORDER BY t.requested_at ASC, t.id ASC", []any{requestID})
 	if errAttempts != nil {
 		return nil, errAttempts
 	}
@@ -284,9 +341,48 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	}
 	return map[string]any{
 		"request_id":  requestID,
+		"log":         logs[0],
+		"bodies":      bodies,
+		"trace_group": siblings,
 		"attempts":    attempts,
 		"settlements": settlements,
 	}, nil
+}
+
+// requestBodies trả nội dung đã lưu của một request, hoặc rỗng khi chế độ ghi
+// log của key không lưu nội dung.
+//
+// Thiếu hàng KHÔNG phải lỗi: chỉ chế độ đầy đủ mới lưu, và đó là mặc định tắt.
+func requestBodies(a *App, requestID string) (map[string]string, error) {
+	var request, response string
+	err := a.DB.SQL().QueryRow(
+		`SELECT COALESCE(request_excerpt, ''), COALESCE(response_excerpt, '')
+		   FROM request_bodies WHERE request_id = ?`, requestID).Scan(&request, &response)
+	if errors.Is(err, sql.ErrNoRows) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("đọc nội dung request: %w", err)
+	}
+	return map[string]string{"request": request, "response": response}, nil
+}
+
+// traceGroup trả những request KHÁC cùng một chuỗi truy vết.
+//
+// Một lần gọi của người dùng có thể nở ra nhiều request khi công cụ phía họ tự
+// chia nhỏ, và chúng mang chung một mã truy vết. Thiếu danh sách này thì mỗi
+// request đứng một mình và không ai nối lại được câu chuyện.
+func traceGroup(a *App, requestID, traceID string) ([]logRow, error) {
+	if traceID == "" {
+		return []logRow{}, nil
+	}
+	rows, err := queryLogRows(a,
+		" WHERE v.trace_id = ? AND v.request_id <> ? ORDER BY v.started_at ASC",
+		[]any{traceID, requestID})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 func logsOrphans(a *App, c *Ctx) (any, error) {
@@ -295,7 +391,7 @@ func logsOrphans(a *App, c *Ctx) (any, error) {
 	// request nên phép ghép có thể trượt; những hàng này là phần trượt đó, và
 	// chúng phải nhìn thấy được chứ không nằm im.
 	list, errList := queryAttempts(a,
-		" WHERE request_id IS NULL ORDER BY received_at DESC LIMIT ? OFFSET ?",
+		" WHERE t.request_id IS NULL ORDER BY t.received_at DESC LIMIT ? OFFSET ?",
 		[]any{limit, offset})
 	if errList != nil {
 		return nil, errList
@@ -308,8 +404,8 @@ func logsDivergences(a *App, c *Ctx) (any, error) {
 	// Độ lệch giữa số nhà cung cấp khai và số đã chốt. Nó được GHI chứ không
 	// sửa tiền, nên màn hình này là chỗ duy nhất nó lộ ra.
 	list, errList := queryAttempts(a,
-		" WHERE divergence_micro IS NOT NULL AND divergence_micro <> 0"+
-			" ORDER BY ABS(divergence_micro) DESC LIMIT ? OFFSET ?",
+		" WHERE t.divergence_micro IS NOT NULL AND t.divergence_micro <> 0"+
+			" ORDER BY ABS(t.divergence_micro) DESC LIMIT ? OFFSET ?",
 		[]any{limit, offset})
 	if errList != nil {
 		return nil, errList
