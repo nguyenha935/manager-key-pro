@@ -1,0 +1,297 @@
+package pricing
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+func newDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở cơ sở dữ liệu: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("đóng cơ sở dữ liệu: %v", err)
+		}
+	})
+	return db
+}
+
+func putAdmin(t *testing.T, db *store.DB, model string, in, out float64) {
+	t.Helper()
+	if _, err := db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
+			origin, updated_at)
+		VALUES (?,?,?,?,0,0,NULL,1.5,'admin',?)`,
+		model, in, out, out, store.Now()); err != nil {
+		t.Fatalf("đặt giá %s: %v", model, err)
+	}
+}
+
+// TestTenChinhXacLuonThangTenDaCat canh điều quan trọng nhất của phép tra giá.
+//
+// Một tầng phục vụ có giá riêng phải lấy giá của chính nó. Để tên đã cắt hậu tố
+// thắng là thu thiếu đúng bằng bội số giữa hai tầng, và bản trước đã làm chính
+// việc đó với gpt-5.1-codex-high, tầng đắt gấp 6,4 lần bản gốc.
+func TestTenChinhXacLuonThangTenDaCat(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "gpt-5.1-codex", 1_250_000, 10_000_000)
+	putAdmin(t, db, "gpt-5.1-codex-high", 8_000_000, 32_000_000)
+
+	got, err := Resolve(db, "gpt-5.1-codex-high")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.InputPerMtok != 8_000_000 {
+		t.Fatalf("giá vào = %v, muốn 8000000 (giá của chính tầng đó)", got.InputPerMtok)
+	}
+}
+
+func TestCatHauToTangKhiKhongCoTenChinhXac(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "claude-opus-5", 5_000_000, 25_000_000)
+
+	got, err := Resolve(db, "claude-opus-5-thinking")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.Matched != "claude-opus-5" {
+		t.Fatalf("khớp với %q, muốn claude-opus-5", got.Matched)
+	}
+}
+
+func TestCatTienToNhaBanLai(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "gemini-3.5-flash", 300_000, 2_500_000)
+
+	got, err := Resolve(db, "deepinfra/google/gemini-3.5-flash")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.Matched != "gemini-3.5-flash" {
+		t.Fatalf("khớp với %q, muốn gemini-3.5-flash", got.Matched)
+	}
+}
+
+func TestDoiDauChamVaDauGachGiuaHaiChuSo(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "claude-opus-4-8", 5_000_000, 25_000_000)
+
+	if _, err := Resolve(db, "claude-opus-4.8"); err != nil {
+		t.Fatalf("tên viết bằng dấu chấm không tra được: %v", err)
+	}
+}
+
+// TestTenGoiKhacThangMoiPhepSuy canh điều người vận hành khai được.
+//
+// Đây là chỗ thay cho phép đoán theo họ model đã bỏ: thay vì để hệ tự suy một
+// model lạ thuộc họ nào, người vận hành nói thẳng nó là model nào.
+func TestTenGoiKhacThangMoiPhepSuy(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "claude-opus-5", 5_000_000, 25_000_000)
+	putAdmin(t, db, "noi-bo-model", 1, 2)
+	if err := SetAlias(db, "noi-bo-model", "claude-opus-5", "thử"); err != nil {
+		t.Fatalf("đặt tên gọi khác: %v", err)
+	}
+
+	got, err := Resolve(db, "noi-bo-model")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.InputPerMtok != 5_000_000 {
+		t.Fatalf("giá vào = %v, muốn 5000000 theo tên đích", got.InputPerMtok)
+	}
+	if got.Origin != "alias:claude-opus-5" {
+		t.Fatalf("xuất xứ = %q, muốn alias:claude-opus-5", got.Origin)
+	}
+}
+
+// TestKhongDoanTheoHoModel canh việc đã bỏ hẳn phép đoán theo họ.
+//
+// Một model chưa ai niêm yết giá phải bị TỪ CHỐI, kể cả khi có model cùng họ đã
+// có giá. Đoán ở đây là lặng lẽ tính một model mới theo giá của model cũ.
+func TestKhongDoanTheoHoModel(t *testing.T) {
+	db := newDB(t)
+	putAdmin(t, db, "claude-opus-5", 5_000_000, 25_000_000)
+
+	if _, err := Resolve(db, "claude-opus-9"); !errors.Is(err, ErrUnpriced) {
+		t.Fatalf("model cùng họ nhưng chưa có giá lại tra ra giá, lỗi = %v", err)
+	}
+}
+
+func TestNhaPhatHanhThangNhaBanLai(t *testing.T) {
+	db := newDB(t)
+	for _, row := range []struct {
+		source      string
+		in, out     float64
+		isPublisher int
+	}{
+		{"openrouter", 2.0, 10.0, 0},
+		{"models.dev", 5.0, 25.0, 1},
+	} {
+		if _, err := db.SQL().Exec(`
+			INSERT INTO pricing_base (source, model, input_per_mtok, output_per_mtok,
+				cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at)
+			VALUES (?,?,?,?,NULL,NULL,?,?)`,
+			row.source, "model-thu", row.in, row.out, row.isPublisher, store.Now()); err != nil {
+			t.Fatalf("nạp giá đã đồng bộ: %v", err)
+		}
+	}
+
+	got, err := Resolve(db, "model-thu")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.Origin != "base:models.dev" {
+		t.Fatalf("xuất xứ = %q, muốn base:models.dev", got.Origin)
+	}
+	if got.InputPerMtok != 5_000_000 {
+		t.Fatalf("giá vào = %v, muốn 5000000", got.InputPerMtok)
+	}
+	// Nguồn không nêu giá đệm thì tính như token vào thường: không giảm giá mà
+	// cũng không bịa ra tỷ lệ.
+	if got.CacheReadPerMtok != got.InputPerMtok {
+		t.Fatalf("giá đọc đệm = %v, muốn bằng giá vào %v", got.CacheReadPerMtok, got.InputPerMtok)
+	}
+}
+
+func TestNguoiVanHanhThangGiaDaDongBo(t *testing.T) {
+	db := newDB(t)
+	if _, err := db.SQL().Exec(`
+		INSERT INTO pricing_base (source, model, input_per_mtok, output_per_mtok,
+			cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at)
+		VALUES ('models.dev','model-thu',9.0,9.0,NULL,NULL,1,?)`, store.Now()); err != nil {
+		t.Fatalf("nạp giá đã đồng bộ: %v", err)
+	}
+	putAdmin(t, db, "model-thu", 1_000_000, 2_000_000)
+
+	got, err := Resolve(db, "model-thu")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.Origin != "admin" {
+		t.Fatalf("xuất xứ = %q, muốn admin", got.Origin)
+	}
+}
+
+// TestGiaMoiChiNapKhiBangConTrong canh việc giá mồi không bao giờ đè lên quyết
+// định của người vận hành.
+func TestGiaMoiChiNapKhiBangConTrong(t *testing.T) {
+	db := newDB(t)
+	n, err := Seed(db)
+	if err != nil {
+		t.Fatalf("nạp giá mồi: %v", err)
+	}
+	if n == 0 {
+		t.Fatal("bảng trống mà không nạp dòng nào")
+	}
+
+	again, err := Seed(db)
+	if err != nil {
+		t.Fatalf("nạp giá mồi lần hai: %v", err)
+	}
+	if again != 0 {
+		t.Fatalf("nạp thêm %d dòng khi bảng đã có dữ liệu", again)
+	}
+}
+
+// TestHeSoNhanChongChuKhongThayNhau canh luật cộng giá vốn rồi giảm cho khách.
+//
+// Chọn một hệ số thắng sẽ lặng lẽ vứt quyết định kia: khách được giảm giá đồng
+// thời thoát luôn phần cộng giá vốn, tức bán dưới giá vốn mà không ai biết.
+func TestHeSoNhanChongChuKhongThayNhau(t *testing.T) {
+	db := newDB(t)
+	if err := SetMultiplier(db, ScopeProvider, "claude", 1.5, ""); err != nil {
+		t.Fatalf("đặt hệ số nhà cung cấp: %v", err)
+	}
+	if err := SetMultiplier(db, ScopeKey, "k1", 0.5, ""); err != nil {
+		t.Fatalf("đặt hệ số key: %v", err)
+	}
+
+	if got := EffectiveMultiplier(db, "claude", "", "k1"); got != 0.75 {
+		t.Fatalf("hệ số = %v, muốn 0.75 (1,5 nhân 0,5)", got)
+	}
+	if got := EffectiveMultiplier(db, "", "", ""); got != 1 {
+		t.Fatalf("không có hệ số nào mà ra %v, muốn 1", got)
+	}
+}
+
+// TestModelBiChanDuocGhiNgayVaTuBienMatKhiCoGia canh màn hình chưa có giá.
+func TestModelBiChanDuocGhiNgayVaTuBienMatKhiCoGia(t *testing.T) {
+	db := newDB(t)
+	if err := NoteUnpriced(db, "model-la"); err != nil {
+		t.Fatalf("ghi model chưa có giá: %v", err)
+	}
+	rows, err := Unpriced(db)
+	if err != nil {
+		t.Fatalf("đọc bảng chưa có giá: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Model != "model-la" {
+		t.Fatalf("bảng chưa có giá = %+v, muốn đúng một hàng model-la", rows)
+	}
+
+	putAdmin(t, db, "model-la", 1_000_000, 2_000_000)
+	rows, err = Unpriced(db)
+	if err != nil {
+		t.Fatalf("đọc lại bảng chưa có giá: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("đặt giá xong mà hàng vẫn còn: %+v", rows)
+	}
+}
+
+// TestTienLaPhepNhanThang canh rằng tầng tính giá không còn nhánh rẽ nào về bộ
+// nhớ đệm: năm khoản đã tách sẵn, mỗi khoản nhân đơn giá của nó.
+func TestTienLaPhepNhanThang(t *testing.T) {
+	rate := Rate{
+		InputPerMtok: 1_000_000, OutputPerMtok: 10_000_000,
+		ReasoningPerMtok: 10_000_000, CacheReadPerMtok: 100_000,
+		CacheWritePerMtok: 1_250_000, HoldMultiplier: 1.5,
+	}
+	shape := tokens.Shape{
+		UncachedInput: 1000, CacheRead: 2000, CacheWrite: 500,
+		Output: 300, Reasoning: 100,
+		// Phần không phân loại được KHÔNG bao giờ tính tiền.
+		Unclassified: 99999,
+	}
+	// 1000×1 + 2000×0,1 + 500×1,25 + 300×10 + 100×10 = 1000+200+625+3000+1000 = 5825
+	if got := Cost(shape, rate, 1); got != 5825 {
+		t.Fatalf("tiền = %d micro, muốn 5825", got)
+	}
+	if got := Cost(shape, rate, 2); got != 11650 {
+		t.Fatalf("nhân hệ số 2 ra %d micro, muốn 11650", got)
+	}
+}
+
+// TestLuotDaPhucVuKhongBaoGioMienPhi canh phép làm tròn lên.
+//
+// Một lượt có tính tiền mà ra 0 micro là một lượt miễn phí, và hàng nghìn lượt
+// như vậy cộng lại vẫn là 0.
+func TestLuotDaPhucVuKhongBaoGioMienPhi(t *testing.T) {
+	rate := Rate{InputPerMtok: 1, OutputPerMtok: 1, HoldMultiplier: 1.5}
+	if got := Cost(tokens.Shape{UncachedInput: 1}, rate, 1); got < 1 {
+		t.Fatalf("một lượt đã phục vụ tính ra %d micro", got)
+	}
+}
+
+func TestAnhChupDonGiaDungLaiDuocPhepTinh(t *testing.T) {
+	resolved := Resolved{
+		Rate:  Rate{InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, HoldMultiplier: 1.5},
+		Model: "m", Matched: "m", Origin: "admin",
+	}
+	snapshot := Snapshot(resolved, 1.25)
+	back, ok := ParseSnapshot(snapshot)
+	if !ok {
+		t.Fatal("không đọc lại được ảnh chụp đơn giá")
+	}
+	if back.InputPerMtok != resolved.InputPerMtok || back.OutputPerMtok != resolved.OutputPerMtok {
+		t.Fatalf("ảnh chụp đọc lại = %+v, muốn %+v", back, resolved.Rate)
+	}
+}
