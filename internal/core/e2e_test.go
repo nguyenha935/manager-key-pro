@@ -375,3 +375,43 @@ func TestKhoiDongLaiThiDongRequestConTreo(t *testing.T) {
 		t.Fatalf("hạn mức chưa được hoàn: còn %d", got)
 	}
 }
+
+// TestNhomHaiDongPhaiTruDuCaHaiKhiLuotKhacBiNgat canh phép VÀ trên đường chốt
+// một lượt bị ngắt, tức đường không có phần giữ chỗ nào để dựa vào.
+//
+// Một bản trước của hàm đó dừng trừ ngay khi tiền đã đủ, nên trong một nhóm có
+// cả dòng đo bằng tiền lẫn dòng đo bằng token, dòng thứ hai không bao giờ bị
+// trừ. Nhóm khi đó canh key theo một hạn mức không bao giờ giảm.
+func TestNhomHaiDongPhaiTruDuCaHaiKhiLuotKhacBiNgat(t *testing.T) {
+	h := newHarness(t)
+	credit := int64(10_000_000)
+	token := int64(1_000_000)
+	h.attach(
+		plans.Line{Dimension: plans.DimensionCredit, TotalAmount: &credit},
+		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &token},
+	)
+
+	h.admit("r13", true, `{"messages":[]}`)
+	h.picked("r13", "claude:oauth:B")
+	h.chunk("r13", 0, frameStart(100, 0))
+	h.chunk("r13", 1, frameDelta(20))
+	h.chunk("r13", 2, frameStop)
+
+	usedAfterServed := h.usedAmountOf(plans.DimensionToken)
+
+	// Một lượt KHÁC, trên credential khác, đã trả chữ rồi hỏng: 500 vào, 60 ra.
+	h.usage("claude:oauth:A", true, 500, 60, "")
+
+	got := h.usedAmountOf(plans.DimensionToken) - usedAfterServed
+	if got != 560 {
+		t.Fatalf("dòng đo bằng token bị trừ thêm %d, muốn 560", got)
+	}
+	s, ok := h.settlement("r13", "claude:oauth:A@0")
+	if !ok {
+		// Khoá lượt mang mốc thời gian thật, nên tra bằng loại dòng thay vì khoá.
+		s = h.settlementByKind("r13", money.KindInterrupted)
+	}
+	if s.ChargedQuota == 0 {
+		t.Fatal("lượt bị ngắt không thu được đồng nào từ hạn mức")
+	}
+}

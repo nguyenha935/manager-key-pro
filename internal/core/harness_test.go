@@ -369,3 +369,31 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return raw
 }
+
+// usedAmountOf cộng hạn mức đã dùng của các dòng theo một đơn vị đo.
+func (h *harness) usedAmountOf(dimension string) int64 {
+	h.t.Helper()
+	var used int64
+	if err := h.db.SQL().QueryRow(`
+		SELECT COALESCE(SUM(used_amount),0) FROM key_packages
+		 WHERE key_id = ? AND dimension = ?`, h.keyID, dimension).Scan(&used); err != nil {
+		h.t.Fatalf("đọc hạn mức đã dùng theo %s: %v", dimension, err)
+	}
+	return used
+}
+
+// settlementByKind tra một dòng chốt theo loại, dùng khi khoá lượt mang mốc
+// thời gian thật nên không viết sẵn được.
+func (h *harness) settlementByKind(requestID, kind string) settlementRow {
+	h.t.Helper()
+	var s settlementRow
+	if err := h.db.SQL().QueryRow(`
+		SELECT kind, cost_micro, charged_wallet_micro, charged_quota_micro_equiv,
+		       uncovered_micro, settled_at, total_tokens, output
+		  FROM settlements WHERE request_id = ? AND kind = ?`, requestID, kind).
+		Scan(&s.Kind, &s.CostMicro, &s.ChargedWallet, &s.ChargedQuota,
+			&s.Uncovered, &s.SettledAt, &s.TotalTokens, &s.Output); err != nil {
+		h.t.Fatalf("đọc dòng chốt loại %s: %v", kind, err)
+	}
+	return s
+}

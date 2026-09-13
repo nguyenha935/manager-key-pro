@@ -278,57 +278,74 @@ func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Resu
 // chargeDirect trừ tiền khi không có phần giữ chỗ nào.
 //
 // Đây là đường của một lượt gọi KHÁC đã trả chữ rồi bị ngắt, chỉ lộ ra khi bản
-// ghi mức dùng của máy chủ về tới. Nó có thật, người dùng đã nhận chữ, nhà
-// cung cấp đã tính tiền, nên hệ này cũng phải tính.
+// ghi mức dùng của máy chủ về tới. Nó có thật: người dùng đã nhận chữ, nhà cung
+// cấp đã tính tiền, nên hệ này cũng phải tính.
+//
+// Phép chọn nhóm giống hệt lúc giữ chỗ, và giống vì cùng một lý do: các dòng
+// trong một nhóm hợp thành phép VÀ, nên trừ được nửa nhóm là tiêu hạn mức của
+// những dòng kia cho một lượt mà nhóm đó không gánh nổi. Nhóm nào trừ đủ mọi
+// dòng thì nhóm đó gánh; không nhóm nào đủ thì tính vào ví, hoặc nói rõ là
+// không thu được.
 func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) error {
-	remaining := out.CostMicro
-	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "interrupted", Actor: in.SettledBy}
-
 	groups, err := l.Quota.Groups(tx, in.KeyID, at)
 	if err != nil {
 		return fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
 	}
+	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID,
+		Action: "interrupted", Actor: in.SettledBy}
+
 	for _, group := range groups {
-		if remaining <= 0 {
-			break
+		covered, err := chargeGroup(tx, l, group, in, out.CostMicro, meta)
+		if err != nil {
+			return err
 		}
-		for _, line := range group.Lines {
-			want := UnitSpend(line.Dimension, in.Shape, remaining)
-			if want <= 0 {
-				continue
-			}
-			taken, errConsume := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
-			if errConsume != nil {
-				return fmt.Errorf("trừ gói %s: %w", line.KeyPackageID, errConsume)
-			}
-			if line.Dimension == DimensionCredit {
-				out.ChargedQuota += taken
-				remaining -= taken
-			} else if taken >= want {
-				// Dòng không đo bằng tiền đã nuốt trọn lượt này.
-				out.ChargedQuota += remaining
-				remaining = 0
-			}
-			if remaining <= 0 {
-				break
-			}
+		if covered {
+			out.ChargedQuota = out.CostMicro
+			return nil
 		}
 	}
 
-	if remaining > 0 {
-		if in.OverflowToWallet {
-			if _, err := l.Wallet.Adjust(tx, in.UserID, -remaining,
-				"usage", in.RequestID, "", in.KeyID); err == nil {
-				out.ChargedWallet = remaining
-				remaining = 0
-			}
+	if in.OverflowToWallet {
+		if _, err := l.Wallet.Adjust(tx, in.UserID, -out.CostMicro,
+			"usage", in.RequestID, "", in.KeyID); err == nil {
+			out.ChargedWallet = out.CostMicro
+			return nil
 		}
 	}
-	if remaining > 0 {
-		out.UncoveredMicro = remaining
-		out.UncoveredReason = "lượt bị ngắt sau khi đã trả chữ, nhưng không còn hạn mức lẫn số dư"
-	}
+	out.UncoveredMicro = out.CostMicro
+	out.UncoveredReason = "lượt bị ngắt sau khi đã trả chữ, nhưng không còn hạn mức lẫn số dư"
 	return nil
+}
+
+// chargeGroup thử trừ MỌI dòng của một nhóm. Thiếu một dòng thì trả lại tất cả
+// và báo nhóm này không gánh được.
+func chargeGroup(tx *sql.Tx, l Ledger, group Group, in SettleInput,
+	cost int64, meta MoveMeta) (bool, error) {
+	taken := make([]HeldLine, 0, len(group.Lines))
+	for _, line := range group.Lines {
+		want := UnitSpend(line.Dimension, in.Shape, cost)
+		if want <= 0 {
+			continue
+		}
+		got, err := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
+		if err != nil {
+			return false, fmt.Errorf("trừ gói %s: %w", line.KeyPackageID, err)
+		}
+		if got > 0 {
+			taken = append(taken, HeldLine{line.KeyPackageID, line.Dimension, got})
+		}
+		if got < want {
+			refundMeta := MoveMeta{KeyID: meta.KeyID, RequestID: meta.RequestID,
+				Action: "refund", Actor: meta.Actor}
+			for _, t := range taken {
+				if err := l.Quota.Refund(tx, t.KeyPackageID, t.Amount, refundMeta); err != nil {
+					return false, fmt.Errorf("trả lại chỗ gói %s: %w", t.KeyPackageID, err)
+				}
+			}
+			return false, nil
+		}
+	}
+	return len(taken) > 0, nil
 }
 
 // spill trừ phần vượt sang các nhóm KHÁC.
