@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -117,8 +120,49 @@ func (a *App) Boot(cfg config.Config) error {
 	AttachManagement(a)
 
 	a.booted = true
-	go a.refreshCatalog(true)
+	go a.firstRefresh()
 	return nil
+}
+
+// firstRefresh làm tươi danh mục lần đầu, SAU khi máy chủ đã mở cổng của nó.
+//
+// Plugin khởi động bên trong tiến trình máy chủ và chạy TRƯỚC khi máy chủ mở
+// cổng nghe. Danh sách model chỉ lấy được qua cổng loopback của chính máy chủ,
+// nên một lần gọi ngay lúc này luôn bị từ chối kết nối. Đo trên lần triển khai
+// đầu: ba lần thử đều hỏng với cùng lý do, và bảng model trống cho tới khi có
+// người bấm quét tay.
+//
+// Chờ bằng cách hỏi chính cổng đó chứ không ngủ một khoảng cố định: khoảng cố
+// định vừa chậm khi máy rảnh vừa thiếu khi máy bận.
+func (a *App) firstRefresh() {
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if a.hostPortOpen() {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	a.refreshCatalog(true)
+}
+
+// hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.
+//
+// Chỉ cần biết cổng đã nghe hay chưa, nên không gửi yêu cầu nào: một yêu cầu
+// thật cần khoá API và sẽ ghi một dòng từ chối vào nhật ký máy chủ mỗi hai
+// giây.
+func (a *App) hostPortOpen() bool {
+	addr := hostLoopbackAddr(a.Cfg.CPAConfigPath)
+	if addr == "" {
+		return true
+	}
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	if errClose := conn.Close(); errClose != nil {
+		log.Printf("[mkp] đóng kết nối thử cổng máy chủ: %v", errClose)
+	}
+	return true
 }
 
 // refreshCatalog làm tươi danh mục credential và danh sách model.
@@ -294,4 +338,30 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 		}(req.Provider, req.Candidates)
 	}
 	return scheduler.HandlePick(a.DB, req.PickRequest, crypto.HashKey(plaintext))
+}
+
+// portPattern đọc số cổng máy chủ nghe từ tệp cấu hình của nó.
+//
+// Đọc bằng biểu thức chính quy chứ không phân tích trọn YAML: gói này chỉ cần
+// một con số, và phân tích trọn tệp sẽ buộc nó biết hình dạng cấu hình của máy
+// chủ, thứ đổi theo từng phiên bản.
+var portPattern = regexp.MustCompile(`(?m)^\s*port:\s*"?(\d+)"?`)
+
+// hostLoopbackAddr trả địa chỉ loopback của máy chủ, rỗng khi không đọc được.
+//
+// Rỗng nghĩa là bỏ qua phép chờ: không biết cổng thì chờ cũng vô nghĩa, và làm
+// tươi danh mục ngay vẫn tốt hơn không làm gì.
+func hostLoopbackAddr(configPath string) string {
+	if configPath == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+	m := portPattern.FindSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	return "127.0.0.1:" + string(m[1])
 }

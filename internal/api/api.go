@@ -473,9 +473,15 @@ func (c *Ctx) Bind(v any) error {
 }
 
 // limit đọc cặp limit/offset của các màn hình danh sách.
+//
+// Số không đọc được hay số âm rơi về mặc định chứ KHÔNG rơi về trần: một ô lọc
+// gõ sai không được biến thành lệnh đọc cả bảng.
 func (c *Ctx) limit(def, max int64) (int64, int64) {
 	n := c.Int("limit", def)
-	if n <= 0 || n > max {
+	if n <= 0 {
+		n = def
+	}
+	if n > max {
 		n = max
 	}
 	offset := c.Int("offset", 0)

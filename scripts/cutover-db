@@ -40,7 +40,11 @@ fi
 say "tệp hiện tại mang lược đồ phiên bản ${VERSION:-không đọc được}"
 
 say "dừng $SERVICE"
-systemctl stop "$SERVICE"
+# Phạm vi NGƯỜI DÙNG, không phải phạm vi hệ. Máy chủ chạy dưới systemd của
+# người dùng root, và deploy-plugin cũng dùng đúng phạm vi đó. Gọi thiếu cờ
+# --user thì systemd báo không thấy unit, và kịch bản dừng lại trước khi kịp
+# dời tệp dữ liệu.
+systemctl --user stop "$SERVICE"
 
 say "dời tệp cũ sang $LEGACY"
 mv "$DB" "$LEGACY"
