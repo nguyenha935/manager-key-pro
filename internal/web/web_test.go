@@ -22,6 +22,16 @@ func TestBangDichNhungVaoTrang(t *testing.T) {
 	if strings.Contains(page, sharedPlaceholder) {
 		t.Fatal("chỗ dành cho lớp hàm dùng chung chưa được thay")
 	}
+	// Bản đã thay phải là JavaScript hợp lệ. Phép thay hụt một cặp ngoặc rỗng
+	// từng làm cả tệp hỏng cú pháp ngay dòng đầu, và mọi màn hình trắng trơn;
+	// lỗi đó chỉ lộ khi mở trang bằng trình duyệt thật.
+	if !strings.Contains(page, "var CODES = {") {
+		t.Fatal("bảng dịch không được gán vào biến CODES đúng cách")
+	}
+	if strings.Contains(page, "} {};") || strings.Contains(page, "}{};") {
+		t.Fatal("phép thay để lại một cặp ngoặc thừa, tệp hỏng cú pháp")
+	}
+
 	var labels map[string]outcome.Label
 	if err := json.Unmarshal(outcome.LabelsJSON(), &labels); err != nil {
 		t.Fatalf("đọc bảng dịch: %v", err)

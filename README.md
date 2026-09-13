@@ -1,50 +1,69 @@
 # Manager Key Pro
 
-SaaS-style downstream API key manager for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
+Plugin cho [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI): quản lý
+key của khách, ví, gói hạn mức, và tính tiền theo token.
 
-## Features
+Kiến trúc và lý do đằng sau từng quyết định nằm ở [ARCHITECTURE.md](ARCHITECTURE.md).
+Đọc tệp đó trước khi sửa bất cứ thứ gì trên đường tiền.
 
-- **User accounts**: username+password (argon2id) or Telegram Login
-- **Wallet per user**: prepaid/postpaid, recharge via dashboard or Telegram webhook
-- **Keys with quota**: credit/token/request × hour/day/week/month/lifetime
-- **Billing**: cache-aware token pricing, hold/settle/release, anti-duplicate rules
-- **Portal**: self-service register, buy packages, renew keys, check balance
-- **Admin API**: full CRUD for users, keys, packages, pricing, audit
-- **Affiliate**: multi-tier percent or fixed referral rewards
+## Làm được gì
 
-## Install
+- **Tài khoản và ví**: mật khẩu argon2id hoặc đăng nhập Telegram; ví trả trước
+  hoặc trả sau; nạp qua trang quản trị hoặc webhook.
+- **Key có hạn mức**: đo bằng tiền, token hoặc lượt gọi; theo chu kỳ giờ bất kỳ
+  hoặc trọn đời gói; nhiều dòng hợp thành phép VÀ, nhiều nhóm là chuỗi dự phòng.
+- **Tính tiền theo token**: bốn khoản có đơn giá riêng cộng phần suy luận; số nhà
+  cung cấp khai được kiểm chéo với số plugin tự đo.
+- **Trang quản trị và trang người dùng**: nhúng sẵn trong thư viện, không tải gì
+  từ mạng.
+- **Bảng giá**: đồng bộ từ ba nguồn công khai, tên gọi khác do người vận hành
+  khai, hệ số giá theo nhà cung cấp, credential và key.
 
-Add to your CPA `config.yaml`:
+## Chạy thử
 
-```yaml
-plugins:
-  store-sources:
-    - "https://raw.githubusercontent.com/nguyenha935/cliproxy-plugins/main/registry.json"
+```bash
+go test -buildvcs=false ./...
 ```
 
-Then install via Plugin Store UI, or download the release `.so` for your platform.
+Cờ `-buildvcs=false` là bắt buộc trong cây làm việc phụ của git; thiếu nó thì
+trình dựng hỏng vì một lý do không liên quan tới mã.
 
-## Config
+## Dựng và triển khai
 
-```yaml
-plugins:
-  configs:
-    manager-key-pro:
-      enabled: true
-      priority: 5
-      db_path: "manager-key-pro.db"
-      encryption_key: "env:MKP_ENCRYPTION_KEY"  # 64 hex chars
-      portal_listen: "127.0.0.1:8788"
-      portal_base_url: "https://key.example.com"
-      registration_open: true
+```bash
+scripts/deploy-plugin            # dựng từ cây hiện tại rồi đổi tên vào chỗ
+scripts/deploy-plugin --ref TAG  # dựng từ một mốc cụ thể
+scripts/rollback-plugin --prev   # lùi một bước
+scripts/verify-prod              # hỏi mười một bất biến trên tệp dữ liệu thật
 ```
 
-## Vận hành CPA
+Không bao giờ chép đè thư viện đang chạy. Đã đo năm lần máy chủ chết vì đúng
+việc đó.
 
-Quy trình cập nhật CPA có kiểm tra checksum, version, patch compatibility, MKP ABI,
-panel và rollback được ghi tại [CPA-UPDATE.md](CPA-UPDATE.md). Chỉ dùng updater
-`/usr/local/bin/update-cpa`; không dùng script update của 9router.
+## Chuyển đổi cơ sở dữ liệu
 
-## License
+Lược đồ mang phiên bản 1 và mã nguồn từ chối mở tệp mang phiên bản khác. Chuyển
+từ bản cũ sang chạy một lần:
 
-MIT
+```bash
+scripts/cutover-db
+```
+
+Nó dừng máy chủ, dời tệp cũ sang một bên, dựng tệp mới, chép dữ liệu chủ sang,
+kiểm chứng, rồi mới triển khai thư viện mới.
+
+## Công cụ dòng lệnh
+
+```bash
+bin/mkpctl init-admin    --db <tệp> --username <tên> --password <mật khẩu>
+bin/mkpctl create-user   --db <tệp> --username <tên> --password <mật khẩu>
+bin/mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã>
+bin/mkpctl import-legacy --db <tệp mới> --from <tệp cũ>
+```
+
+Khoá mã hoá chỉ nhận qua biến môi trường, không nhận trên dòng lệnh: dòng lệnh
+đi vào lịch sử shell.
+
+## Vận hành CLIProxyAPI
+
+Quy trình cập nhật chính máy chủ nằm ở [CPA-UPDATE.md](CPA-UPDATE.md).
