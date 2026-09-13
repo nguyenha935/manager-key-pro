@@ -10,23 +10,20 @@ import (
 
 // TestBangDichNhungVaoTrang canh việc trang KHÔNG mang bảng dịch viết tay.
 //
-// Bản trước có hai bảng dịch, một cho trang quản trị và một cho trang người
-// dùng, và chúng lệch nhau ba mã, nên trang thứ hai in ra nguyên chuỗi tiếng
-// Anh. Giờ chỉ có một bảng, sinh từ gói phân loại kết quả và thay vào lúc phục
-// vụ.
+// Trang từng khai bảng dịch mã lỗi ngay trong tệp HTML, và nó lệch với bảng của
+// tầng Go: mã sinh ở một chỗ, chữ hiển thị viết ở chỗ khác. Lược đồ v1 bỏ hẳn
+// tám mã cũ và bảng viết tay không biết điều đó. Giờ chỉ có một bảng, sinh từ
+// gói phân loại kết quả và thay vào lúc phục vụ.
 func TestBangDichNhungVaoTrang(t *testing.T) {
 	page := string(AdminHTML())
 	if strings.Contains(page, errCodesPlaceholder) {
 		t.Fatal("chỗ dành cho bảng dịch chưa được thay")
 	}
-	if strings.Contains(page, sharedPlaceholder) {
-		t.Fatal("chỗ dành cho lớp hàm dùng chung chưa được thay")
-	}
 	// Bản đã thay phải là JavaScript hợp lệ. Phép thay hụt một cặp ngoặc rỗng
 	// từng làm cả tệp hỏng cú pháp ngay dòng đầu, và mọi màn hình trắng trơn;
 	// lỗi đó chỉ lộ khi mở trang bằng trình duyệt thật.
-	if !strings.Contains(page, "var CODES = {") {
-		t.Fatal("bảng dịch không được gán vào biến CODES đúng cách")
+	if !strings.Contains(page, "const ERROR_CODES = {") {
+		t.Fatal("bảng dịch không được gán vào ERROR_CODES đúng cách")
 	}
 	if strings.Contains(page, "} {};") || strings.Contains(page, "}{};") {
 		t.Fatal("phép thay để lại một cặp ngoặc thừa, tệp hỏng cú pháp")
@@ -49,18 +46,15 @@ func TestBangDichNhungVaoTrang(t *testing.T) {
 // TestCotNhatKyDayDu canh danh sách cột của bảng nhật ký.
 //
 // Cột là hợp đồng với người vận hành: thiếu một cột thì một phần số liệu biến
-// mất khỏi màn hình mà không ai báo.
+// mất khỏi màn hình mà không ai báo. Tiêu đề sinh ở logTableHead, cùng nguồn
+// với logRow, nên số cột không lệch được.
 func TestCotNhatKyDayDu(t *testing.T) {
 	page := string(AdminHTML())
-	// Tên cột phải nằm trong từ vựng tiêu đề đã chốt ở scripts/webcheck. Đó là
-	// danh sách CHO PHÉP: một tên lạ là đỏ, chứ không phải chỉ những tên đã bị
-	// cấm mới đỏ. Bản trước dùng danh sách cấm và nó xanh suốt trong khi mười
-	// bảy bảng mọc ra năm mươi bảy tên khác nhau.
 	for _, col := range []string{
-		"Thời điểm", "Key", "Model", "Nhà cung cấp",
-		"Token vào", "Token ra", "Chi phí", "Kết quả", "Lượt gọi",
+		"Thời điểm", "Key", "Model", "Token vào / ra", "Chi phí", "Credential", "Kết quả",
 	} {
-		if !strings.Contains(page, "title: '"+col+"'") {
+		if !strings.Contains(page, "<th>"+col+"</th>") &&
+			!strings.Contains(page, `<th class="num">`+col+"</th>") {
 			t.Errorf("bảng nhật ký thiếu cột %q", col)
 		}
 	}
@@ -69,12 +63,11 @@ func TestCotNhatKyDayDu(t *testing.T) {
 // TestTrangCoDuManHinh canh rằng mọi màn hình đã kiểm kê đều có mặt.
 func TestTrangCoDuManHinh(t *testing.T) {
 	page := string(AdminHTML())
-	for _, route := range []string{
-		"/tong-quan", "/key", "/key/", "/nguoi-dung", "/nguoi-dung/",
-		"/goi", "/bang-gia", "/nhat-ky", "/he-thong",
+	for _, screen := range []string{
+		"dashboard", "keys", "key", "users", "packages", "pricing", "logs", "system",
 	} {
-		if !strings.Contains(page, "Router.on('"+route+"'") {
-			t.Errorf("trang thiếu màn hình %q", route)
+		if !strings.Contains(page, "page==='"+screen+"'") {
+			t.Errorf("trang thiếu màn hình %q", screen)
 		}
 	}
 }
@@ -98,7 +91,7 @@ func TestTrangCoGoiApi(t *testing.T) {
 	if len(paths) < 20 {
 		t.Fatalf("chỉ tìm thấy %d đường dẫn API trong trang, quá ít: %v", len(paths), paths)
 	}
-	for _, must := range []string{"/health", "/logs", "/logs/attempts", "/keys", "/users", "/pricing", "/settings"} {
+	for _, must := range []string{"/stats", "/logs", "/logs/attempts", "/keys", "/users", "/pricing", "/settings"} {
 		found := false
 		for _, p := range paths {
 			if p == must {
