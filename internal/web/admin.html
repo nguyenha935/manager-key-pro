@@ -188,7 +188,15 @@ var fmtAgo = S.fmtAgo, fmtMs = S.fmtMs, outcomeBadge = S.outcomeBadge, codeLabel
 // chung: câu của máy chủ nói được chuyện gì đã xảy ra, câu chung chung thì
 // không.
 var Api = (function () {
-  var base = location.pathname.replace(/\/(index\.html)?$/, '') || '';
+  // Đường TÀI NGUYÊN và đường QUẢN TRỊ khác nhau: máy chủ phục vụ trang này ở
+  // /v0/resource/plugins/<tên>, còn các tuyến của plugin nằm ở
+  // /v0/management/plugins/<tên>. Suy ra bằng cách đổi đúng một đoạn của chính
+  // đường đang mở, chứ không viết cứng cả chuỗi: viết cứng thì đổi tiền tố ở
+  // máy chủ là mọi lời gọi chết, và bản trước đã viết cứng.
+  var here = location.pathname.replace(/\/(index\.html)?$/, '') || '';
+  var base = here.indexOf('/resource/') >= 0
+    ? here.replace('/resource/', '/management/')
+    : here;
   function url(path, query) {
     var u = base + path;
     if (query) {
