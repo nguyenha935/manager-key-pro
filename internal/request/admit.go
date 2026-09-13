@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
@@ -42,20 +42,19 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return noChange, nil
 	}
-	keyID := metaString(in.Metadata, metaKeyID)
-	if in.RequestID == "" || keyID == "" {
-		// Không phải request của plugin này. Máy chủ tự lo.
+	if in.RequestID == "" {
 		return noChange, nil
 	}
 
-	key, err := keys.ByID(e.DB, keyID)
+	key, found, err := e.keyOf(in)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return noChange, nil
-		}
 		// Lỗi đọc tạm thời KHÔNG chặn: chặn ở đây biến một lần nghẽn cơ sở dữ
 		// liệu thành mất toàn bộ lưu lượng.
-		log.Printf("[mkp] không đọc được key %s: %v", keyID, err)
+		logf("không đọc được key ở cổng vào: %v", err)
+		return noChange, nil
+	}
+	if !found {
+		// Không phải request của plugin này. Máy chủ tự lo.
 		return noChange, nil
 	}
 
@@ -84,7 +83,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại.
 	if key.Expired(at) {
 		if err := keys.SetStatus(e.DB, key.ID, keys.StatusExpired); err != nil {
-			log.Printf("[mkp] đóng dấu key hết hạn %s: %v", key.ID, err)
+			logf("đóng dấu key hết hạn %s: %v", key.ID, err)
 		}
 		return e.refuse(f, in, Decision{Code: outcome.CodeKeyExpired,
 			Message: "Key đã hết hạn", HTTPStatus: 403})
@@ -113,7 +112,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	}
 
 	if err := e.open(f, in, clientIP(in.Headers), path); err != nil {
-		log.Printf("[mkp] mở request %s: %v", in.RequestID, err)
+		logf("mở request %s: %v", in.RequestID, err)
 		return noChange, nil
 	}
 
@@ -121,7 +120,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// chỗ và không có gì để tính tiền.
 	if kind == KindCount {
 		if err := e.closeCount(f, at); err != nil {
-			log.Printf("[mkp] đóng lượt đếm %s: %v", in.RequestID, err)
+			logf("đóng lượt đếm %s: %v", in.RequestID, err)
 		}
 		return noChange, nil
 	}
@@ -131,7 +130,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	resolved, errPrice := pricing.Resolve(e.DB, f.ModelResolved)
 	if errPrice != nil {
 		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
-			log.Printf("[mkp] ghi model chưa có giá: %v", err)
+			logf("ghi model chưa có giá: %v", err)
 		}
 		return e.refuseOpened(f, Decision{Code: outcome.CodeModelUnpriced,
 			Message:    fmt.Sprintf("Model %q chưa có giá nên không phục vụ được", f.ModelResolved),
@@ -161,14 +160,14 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	default:
 		// Không đọc được sổ hạn mức thì từ chối, chứ không phục vụ mà không
 		// tính tiền. Đây là chiều an toàn có chủ đích.
-		log.Printf("[mkp] giữ chỗ %s: %v", f.RequestID, holdErr)
+		logf("giữ chỗ %s: %v", f.RequestID, holdErr)
 		return e.refuseOpened(f, Decision{Code: outcome.CodeAccountingUnavailable,
 			Message: "Không kiểm được hạn mức, tạm thời không phục vụ", HTTPStatus: 503})
 	}
 
 	e.register(f)
 	if err := keys.TouchLastUsed(e.DB, key.ID, at); err != nil {
-		log.Printf("[mkp] ghi mốc dùng key: %v", err)
+		logf("ghi mốc dùng key: %v", err)
 	}
 	return noChange, nil
 }
@@ -219,7 +218,7 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 // một lần từ chối cũng là một sự kiện người vận hành cần nhìn thấy.
 func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) ([]byte, error) {
 	if err := e.open(f, in, clientIP(in.Headers), metaString(in.Metadata, metaRequestPath)); err != nil {
-		log.Printf("[mkp] mở request bị từ chối %s: %v", f.RequestID, err)
+		logf("mở request bị từ chối %s: %v", f.RequestID, err)
 	}
 	return e.refuseOpened(f, d)
 }
@@ -230,7 +229,7 @@ func (e *Engine) refuseOpened(f *flow, d Decision) ([]byte, error) {
 		Outcome: outcome.Failed, Code: d.Code, Detail: d.Message,
 		HTTPStatus: d.HTTPStatus, By: ByPolicy, At: store.Now(),
 	}); err != nil {
-		log.Printf("[mkp] đóng dấu request bị từ chối %s: %v", f.RequestID, err)
+		logf("đóng dấu request bị từ chối %s: %v", f.RequestID, err)
 	}
 	status := d.HTTPStatus
 	if status == 0 {
@@ -339,4 +338,43 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// keyOf tìm key của một request ở cổng vào.
+//
+// Phải BĂM LẠI chuỗi khách gửi trong tiêu đề, không đọc siêu dữ liệu. Máy chủ
+// KHÔNG chuyển siêu dữ liệu của bước xác thực sang hook này: nó chỉ giữ một
+// băm của định danh trong trường nội bộ của nó. Bản đầu của hàm nhận request
+// đọc siêu dữ liệu và vì thế không mở được hàng nào cho bất kỳ request nào;
+// lỗi lộ ra ngay ở request thật đầu tiên sau khi triển khai, vì bảng request
+// trống trong khi bảng lượt gọi đã có mười ba hàng.
+//
+// Vẫn ưu tiên siêu dữ liệu khi có, vì nó rẻ hơn một lần băm và một lần tra
+// bảng, và các phép kiểm thử dựng thẳng siêu dữ liệu.
+func (e *Engine) keyOf(in InterceptPayload) (keys.Key, bool, error) {
+	if id := metaString(in.Metadata, metaKeyID); id != "" {
+		key, err := keys.ByID(e.DB, id)
+		switch {
+		case err == nil:
+			return key, true, nil
+		case errors.Is(err, store.ErrNotFound):
+			return keys.Key{}, false, nil
+		default:
+			return keys.Key{}, false, err
+		}
+	}
+
+	plaintext := ExtractKey(in.Headers)
+	if plaintext == "" {
+		return keys.Key{}, false, nil
+	}
+	key, err := keys.ByHash(e.DB, crypto.HashKey(plaintext))
+	switch {
+	case err == nil:
+		return key, true, nil
+	case errors.Is(err, store.ErrNotFound):
+		return keys.Key{}, false, nil
+	default:
+		return keys.Key{}, false, err
+	}
 }

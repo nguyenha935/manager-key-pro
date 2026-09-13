@@ -415,3 +415,36 @@ func TestNhomHaiDongPhaiTruDuCaHaiKhiLuotKhacBiNgat(t *testing.T) {
 		t.Fatal("lượt bị ngắt không thu được đồng nào từ hạn mức")
 	}
 }
+
+// TestNhanRequestChiBangTieuDeKhongCanSieuDuLieu canh đúng lỗi đã lọt ra máy
+// thật ở lần triển khai đầu.
+//
+// Máy chủ KHÔNG chuyển siêu dữ liệu của bước xác thực sang hook nhận request;
+// nó chỉ giữ một băm của định danh trong trường nội bộ của nó. Bản đầu của hàm
+// nhận request đọc siêu dữ liệu, nên nó không mở được hàng nào cho BẤT KỲ
+// request nào. Lỗi lộ ra ở request thật đầu tiên: bảng request trống trong khi
+// bảng lượt gọi đã có mười ba hàng.
+//
+// Các phép kiểm khác đều dựng sẵn siêu dữ liệu, nên không phép nào bắt được.
+// Phép kiểm này cố ý KHÔNG gửi siêu dữ liệu nào.
+func TestNhanRequestChiBangTieuDeKhongCanSieuDuLieu(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admitByHeader("r14")
+	h.chunk("r14", 0, frameStart(1000, 0))
+	h.chunk("r14", 1, frameDelta(200))
+	h.chunk("r14", 2, frameStop)
+
+	row := h.requestRow("r14")
+	if !row.HasFinal {
+		t.Fatal("request nhận qua tiêu đề không được mở hàng nào")
+	}
+	if row.Outcome != "ok" {
+		t.Fatalf("kết quả = %q, muốn ok", row.Outcome)
+	}
+	s, ok := h.settlement("r14", money.AttemptKeyServed)
+	if !ok || s.CostMicro != 3000 {
+		t.Fatalf("dòng chốt = %+v, muốn 3000 micro", s)
+	}
+}

@@ -27,6 +27,8 @@ type harness struct {
 	db     *store.DB
 	userID string
 	keyID  string
+	// plaintext là chuỗi key nguyên văn, chỉ tồn tại trong phép kiểm thử.
+	plaintext string
 }
 
 const testModel = "claude-opus-5"
@@ -59,6 +61,24 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+// admitByHeader nhận một request mà KHÔNG kèm siêu dữ liệu, chỉ có tiêu đề
+// mang chuỗi key, đúng như máy chủ thật gửi.
+func (h *harness) admitByHeader(requestID string) []byte {
+	h.t.Helper()
+	payload := mustJSON(h.t, map[string]any{
+		"RequestID": requestID, "SourceFormat": "claude",
+		"Model": testModel, "RequestedModel": testModel, "Stream": true,
+		"Headers":  map[string][]string{"X-Api-Key": {h.plaintext}},
+		"Body":     []byte(`{"messages":[]}`),
+		"Metadata": map[string]any{"request_path": "/v1/messages"},
+	})
+	raw, err := h.engine.Admit(payload)
+	if err != nil {
+		h.t.Fatalf("cổng vào: %v", err)
+	}
+	return raw
+}
+
 type alwaysServed struct{}
 
 func (alwaysServed) Serves(string) (bool, bool) { return true, true }
@@ -87,13 +107,14 @@ func (h *harness) seedUserAndKey() {
 	}
 	h.userID = user.ID
 
-	key, _, err := keys.Create(h.db, h.app.Secret, keys.CreateInput{
+	key, plaintext, err := keys.Create(h.db, h.app.Secret, keys.CreateInput{
 		ID: "k_thu", UserID: user.ID, Name: "key thử", ExpiresAt: keys.NeverExpires,
 	})
 	if err != nil {
 		h.t.Fatalf("tạo key: %v", err)
 	}
 	h.keyID = key.ID
+	h.plaintext = plaintext
 }
 
 // attachCredit gắn một gói đo bằng tiền với hạn mức cho trước.
