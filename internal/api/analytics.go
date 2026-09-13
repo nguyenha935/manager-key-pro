@@ -184,7 +184,7 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 	// Hai mươi request gần nhất trên TOÀN bảng, cùng hình dạng hàng với màn hình
 	// Log. Dựng một hình dạng thứ hai ngay tại đây là cách bản trước làm, và nó
 	// đẻ ra một cờ "đã thu" thứ ba, sai với 1.908 trên 1.926 request.
-	recent, errRecent := queryLogRows(a, `ORDER BY started_at DESC LIMIT 20`, nil)
+	recent, errRecent := queryLogRows(a, `ORDER BY v.started_at DESC LIMIT 20`, nil)
 	if errRecent != nil {
 		return nil, errRecent
 	}
