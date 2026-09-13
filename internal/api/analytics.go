@@ -471,6 +471,9 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
 		}
 		p.LastUsed = last.Int64
+		if p.Label == "" {
+			p.Label = credentialTail(p.AuthID)
+		}
 		providers = append(providers, p)
 	}
 	if errRows := provRows.Err(); errRows != nil {

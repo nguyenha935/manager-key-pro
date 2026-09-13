@@ -88,6 +88,8 @@ type LineView struct {
 type PlanView struct {
 	GroupID   string `json:"group_id"`
 	PackageID string `json:"package_id,omitempty"`
+	// Label là tên gói người vận hành đọc được. Một mã nhóm không nói lên gì.
+	Label     string `json:"label"`
 	Mode      string `json:"mode"`
 	ModeLabel string `json:"mode_label"`
 	Priority  int    `json:"priority"`
@@ -363,6 +365,9 @@ func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
 	}
 
 	plans := PlansAt(groups, now)
+	if errLabel := labelPlans(db, plans); errLabel != nil {
+		return View{}, errLabel
+	}
 	view := View{
 		KeyID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt, Plans: plans,
 	}
@@ -375,4 +380,37 @@ func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
 	view.State = KeyState(key, plans, now)
 	view.StateTone = Tone(view.State)
 	return view, nil
+}
+
+// labelPlans gắn tên gói cho từng nhóm. Gói gắn tay (không từ danh mục) và gói
+// đã xoá khỏi danh mục vẫn phải có một cái tên: người vận hành nhìn vào bảng
+// key phải biết mình đang nhìn cái gì.
+func labelPlans(db *store.DB, plans []PlanView) error {
+	rows, errQuery := db.SQL().Query(`SELECT id, name FROM packages`)
+	if errQuery != nil {
+		return fmt.Errorf("đọc tên gói: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if errScan := rows.Scan(&id, &name); errScan != nil {
+			return fmt.Errorf("đọc hàng tên gói: %w", errScan)
+		}
+		names[id] = name
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return fmt.Errorf("duyệt tên gói: %w", errRows)
+	}
+	for i := range plans {
+		switch {
+		case plans[i].PackageID == "":
+			plans[i].Label = "Gói gắn tay"
+		case names[plans[i].PackageID] != "":
+			plans[i].Label = names[plans[i].PackageID]
+		default:
+			plans[i].Label = "Gói đã xoá khỏi danh mục"
+		}
+	}
+	return nil
 }
