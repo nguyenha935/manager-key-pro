@@ -113,6 +113,9 @@ func (a *App) Boot(cfg config.Config) error {
 		a.Portal = p
 	}
 
+	// Bảng tuyến quản trị gắn sau khi cơ sở dữ liệu đã mở, vì nó cần kết nối.
+	AttachManagement(a)
+
 	a.booted = true
 	go a.refreshCatalog(true)
 	return nil

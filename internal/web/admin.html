@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manager Key Pro</title>
+<style>
+:root { color-scheme: light dark; --line: #d8dbe0; --muted: #6b7280;
+  --warn: #b45309; --error: #b91c1c; --ok: #15803d; --bg-soft: rgba(127,127,127,.08); }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 18px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 20px 0 8px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.health { display: flex; flex-wrap: wrap; gap: 16px; }
+.health div { min-width: 110px; }
+.health span { display: block; color: var(--muted); font-size: 12px; }
+.health b { font-size: 16px; font-variant-numeric: tabular-nums; }
+button, input, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: transparent; color: inherit; }
+button { cursor: pointer; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; min-width: 720px; }
+th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line);
+  white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--bg-soft); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 12px;
+  border: 1px solid currentColor; }
+.tone-ok { color: var(--ok); }
+.tone-warn { color: var(--warn); }
+.tone-error { color: var(--error); }
+.tone-muted { color: var(--muted); }
+.muted { color: var(--muted); }
+.note { color: var(--error); margin: 8px 0; }
+dialog { border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+  max-width: 96vw; width: 900px; }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+.detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+@media (max-width: 640px) { body { padding: 10px; } th, td { padding: 5px 6px; } }
+</style>
+</head>
+<body>
+<h1>Manager Key Pro — trang quản trị</h1>
+
+<section class="card health" id="health">
+  <div class="muted">Đang đọc tình trạng…</div>
+</section>
+
+<h2>Nhật ký request</h2>
+<div class="bar">
+  <input id="filter-key" placeholder="Mã key" size="14">
+  <input id="filter-model" placeholder="Model" size="18">
+  <select id="filter-outcome">
+    <option value="">Mọi kết quả</option>
+    <option value="ok">Thành công</option>
+    <option value="failed">Thất bại</option>
+  </select>
+  <button id="reload">Đọc lại</button>
+  <span class="muted" id="count"></span>
+</div>
+<div id="error" class="note" hidden></div>
+<div class="scroll">
+  <table>
+    <thead><tr>
+      <th>Khi</th><th>Key</th><th>Model</th><th>Nhà cung cấp</th>
+      <th class="num">Vào</th><th class="num">Ra</th><th class="num">Tiền</th>
+      <th>Kết quả</th><th class="num">Số lượt</th>
+    </tr></thead>
+    <tbody id="rows"><tr><td colspan="9" class="muted">Đang đọc…</td></tr></tbody>
+  </table>
+</div>
+
+<dialog id="detail">
+  <div class="detail-head">
+    <h2 style="margin:0">Chuỗi lượt gọi</h2>
+    <button id="close">Đóng</button>
+  </div>
+  <div id="detail-body" class="muted">Đang đọc…</div>
+</dialog>
+
+<script>
+// Bảng dịch mã lỗi do máy chủ nhúng vào lúc phục vụ. Trang này KHÔNG giữ bảng
+// dịch thứ hai: một mã chỉ có một cách gọi tên, và nó nằm ở tầng Go.
+const ERRCODES = /*__ERRCODES__*/{};
+
+// Trang được phục vụ dưới cùng tiền tố với mọi tuyến của nó, nên đường gọi là
+// đường tương đối. Ghi cứng tiền tố ở đây sẽ hỏng ngay khi máy chủ đổi cách
+// chuẩn hoá đường dẫn.
+const BASE = location.pathname.replace(/\/[^/]*$/, '/');
+
+async function api(path) {
+  const res = await fetch(BASE + path, { headers: { 'Accept': 'application/json' } });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+const fmtTime = ms => !ms ? '—' : new Date(ms).toLocaleString('vi-VN', { hour12: false });
+const fmtInt = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString('vi-VN');
+// Tiền lưu bằng micro-credit, số nguyên. Chia ở đây là phép chia DUY NHẤT trên
+// đường hiển thị; không con số nào được cộng lại từ chỗ khác trước khi tới đây.
+const fmtMoney = micro => (Number(micro || 0) / 1e6).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+
+function outcomeCell(row) {
+  if (row.outcome === 'ok') return '<span class="tag tone-ok">Thành công</span>';
+  if (row.outcome !== 'failed') {
+    return row.finalized_at ? '<span class="tag tone-muted">—</span>'
+                            : '<span class="tag tone-muted">Đang chạy</span>';
+  }
+  const label = ERRCODES[row.error_code];
+  if (!label) return '<span class="tag tone-error">' + esc(row.error_code || 'Thất bại') + '</span>';
+  return '<span class="tag tone-' + esc(label.tone || 'error') + '" title="' +
+    esc(label.long + (label.why ? ' — ' + label.why : '')) + '">' + esc(label.short) + '</span>';
+}
+
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function showError(err) {
+  const box = document.getElementById('error');
+  box.textContent = 'Lỗi: ' + err.message;
+  box.hidden = false;
+}
+
+async function loadHealth() {
+  const box = document.getElementById('health');
+  try {
+    const h = await api('health');
+    box.innerHTML =
+      '<div><span>Phiên bản lược đồ</span><b>' + fmtInt(h.schema_version) + '</b></div>' +
+      '<div><span>Đang chạy</span><b>' + fmtInt(h.in_flight) + '</b></div>' +
+      '<div><span>Khởi động lúc</span><b>' + esc(fmtTime(h.started_at)) + '</b></div>';
+  } catch (err) {
+    box.innerHTML = '<div class="note">Không đọc được tình trạng: ' + esc(err.message) + '</div>';
+  }
+}
+
+async function loadLogs() {
+  const body = document.getElementById('rows');
+  document.getElementById('error').hidden = true;
+  const params = new URLSearchParams({ limit: '100' });
+  const keyID = document.getElementById('filter-key').value.trim();
+  const model = document.getElementById('filter-model').value.trim();
+  const outcome = document.getElementById('filter-outcome').value;
+  if (keyID) params.set('key_id', keyID);
+  if (model) params.set('model', model);
+  if (outcome) params.set('outcome', outcome);
+
+  body.innerHTML = '<tr><td colspan="9" class="muted">Đang đọc…</td></tr>';
+  try {
+    const data = await api('logs?' + params.toString());
+    const logs = (data && data.logs) || [];
+    document.getElementById('count').textContent = logs.length + ' dòng';
+    if (!logs.length) {
+      body.innerHTML = '<tr><td colspan="9" class="muted">Chưa có request nào.</td></tr>';
+      return;
+    }
+    body.innerHTML = logs.map(r =>
+      '<tr data-id="' + esc(r.request_id) + '">' +
+      '<td>' + esc(fmtTime(r.started_at)) + '</td>' +
+      '<td>' + esc(r.key_id) + '</td>' +
+      '<td>' + esc(r.model_resolved || r.model_requested) + '</td>' +
+      '<td>' + esc(r.provider || '—') + '</td>' +
+      '<td class="num">' + fmtInt(r.input_tokens) + '</td>' +
+      '<td class="num">' + fmtInt(r.output_tokens) + '</td>' +
+      '<td class="num">' + fmtMoney(r.cost_micro) + '</td>' +
+      '<td>' + outcomeCell(r) + '</td>' +
+      '<td class="num">' + fmtInt(r.settlement_lines) + '</td>' +
+      '</tr>').join('');
+    body.querySelectorAll('tr').forEach(tr =>
+      tr.addEventListener('click', () => openDetail(tr.dataset.id)));
+  } catch (err) {
+    body.innerHTML = '<tr><td colspan="9" class="muted">Không đọc được.</td></tr>';
+    showError(err);
+  }
+}
+
+async function openDetail(requestID) {
+  const dialog = document.getElementById('detail');
+  const box = document.getElementById('detail-body');
+  box.innerHTML = '<div class="muted">Đang đọc…</div>';
+  dialog.showModal();
+  try {
+    const data = await api('logs/attempts?request_id=' + encodeURIComponent(requestID));
+    const attempts = data.attempts || [];
+    const settlements = data.settlements || [];
+    box.innerHTML =
+      '<p class="muted">Request ' + esc(requestID) + '</p>' +
+      '<h2>Lượt gọi nhà cung cấp (' + attempts.length + ')</h2>' +
+      (attempts.length ? table(
+        ['Khi', 'Credential', 'Nhà cung cấp', 'Model', 'Hỏng', 'Vào', 'Ra', 'Ghép bằng', 'Lệch'],
+        attempts.map(t => [
+          fmtTime(t.requested_at), t.auth_id || '—', t.provider || '—', t.model || '—',
+          t.failed ? ('có (' + t.failure_status + ')') : 'không',
+          fmtInt(t.input), fmtInt(t.output), t.match_method || '—',
+          t.divergence_micro === null ? '—' : fmtMoney(t.divergence_micro),
+        ])) : '<p class="muted">Chưa có lượt gọi nào được ghi.</p>') +
+      '<h2>Dòng chốt tiền (' + settlements.length + ')</h2>' +
+      (settlements.length ? table(
+        ['Khoá lượt', 'Loại', 'Model', 'Vào', 'Đọc đệm', 'Ghi đệm', 'Ra', 'Suy luận', 'Tiền', 'Đã thu', 'Chưa thu'],
+        settlements.map(s => [
+          s.attempt_key, s.kind, s.model || '—',
+          fmtInt(s.uncached_input), fmtInt(s.cache_read), fmtInt(s.cache_write),
+          fmtInt(s.output), fmtInt(s.reasoning), fmtMoney(s.cost_micro),
+          fmtMoney(s.charged_wallet_micro + s.charged_quota_micro_equiv),
+          fmtMoney(s.uncovered_micro),
+        ])) : '<p class="muted">Request này chưa có dòng chốt nào.</p>');
+  } catch (err) {
+    box.innerHTML = '<div class="note">Không đọc được: ' + esc(err.message) + '</div>';
+  }
+}
+
+function table(headers, rows) {
+  return '<div class="scroll"><table><thead><tr>' +
+    headers.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(cells => '<tr>' + cells.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table></div>';
+}
+
+document.getElementById('reload').addEventListener('click', loadLogs);
+document.getElementById('close').addEventListener('click', () =>
+  document.getElementById('detail').close());
+document.getElementById('filter-outcome').addEventListener('change', loadLogs);
+
+loadHealth();
+loadLogs();
+</script>
+</body>
+</html>

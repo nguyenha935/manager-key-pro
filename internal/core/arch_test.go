@@ -1,0 +1,134 @@
+package core
+
+import (
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const modulePath = "github.com/nguyenha935/manager-key-pro/"
+
+// layers xếp các gói thành bậc. Một gói chỉ được nhập gói ở bậc THẤP HƠN hoặc
+// gói cùng bậc đã nêu tên ở đây.
+//
+// Vì sao cần canh bằng máy: bốn mươi bốn bậc nâng cấp lược đồ của bản trước
+// không sinh ra từ một quyết định nào cả. Chúng sinh ra vì một gói tính tiền
+// bắt đầu đọc bảng log, rồi một gói log bắt đầu tính tiền, và tới lúc ai đó
+// nhận ra thì không còn gỡ được nữa. Cạnh phụ thuộc đi ngược bậc là dấu hiệu
+// sớm nhất của việc đó, và nó chỉ nhìn thấy được khi có người đi đếm.
+var layers = map[string]int{
+	// Bậc 0: thuần, không nhập gói nào của dự án.
+	"internal/tokens":  0,
+	"internal/outcome": 0,
+	"internal/crypto":  0,
+	"internal/brand":   0,
+	// Bậc 1: kho dữ liệu.
+	"internal/store": 1,
+	// Bậc 2: nghiệp vụ trên kho dữ liệu.
+	"internal/keys":    2,
+	"internal/account": 2,
+	"internal/plans":   2,
+	"internal/pricing": 2,
+	"internal/policy":  2,
+	"internal/config":  2,
+	// Bậc 3: tiền, và những gói nói chuyện với máy chủ.
+	"internal/money":     3,
+	"internal/scheduler": 3,
+	"internal/catalog":   3,
+	"internal/portal":    3,
+	// Bậc 4: máy trạng thái request.
+	"internal/request": 4,
+	// Bậc 5: cổng ABI và tuyến quản trị.
+	"internal/plugin": 5,
+	"internal/api":    5,
+	"internal/web":    5,
+	// Bậc 6: nối dây.
+	"internal/core": 6,
+}
+
+// TestPhuThuocChiDiMotChieu đếm mọi cạnh nhập giữa các gói của dự án và báo
+// cạnh nào đi ngược bậc.
+func TestPhuThuocChiDiMotChieu(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("tìm gốc cây mã: %v", err)
+	}
+
+	for pkg, level := range layers {
+		dir := filepath.Join(root, pkg)
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			// Gói chưa viết tới. Không phải lỗi ở bậc này.
+			continue
+		}
+		for _, imported := range importsOf(t, dir) {
+			other, known := layers[imported]
+			if !known {
+				t.Errorf("%s nhập %s, mà gói đó chưa được xếp bậc trong phép kiểm này",
+					pkg, imported)
+				continue
+			}
+			if other > level {
+				t.Errorf("%s (bậc %d) nhập %s (bậc %d): phụ thuộc đi ngược",
+					pkg, level, imported, other)
+			}
+		}
+	}
+}
+
+// TestGoiThuanKhongNhapGiCuaDuAn canh hai gói mang toàn bộ phần khó nhất:
+// cách đọc số token và cách quy một lần hỏng về một mã lỗi.
+//
+// Chúng phải kiểm thử được mà không cần cơ sở dữ liệu, không cần máy chủ,
+// không cần gì cả. Đó là điều duy nhất cho phép chạy chúng trên 64 mẫu khung
+// thật lấy từ lưu lượng thật.
+func TestGoiThuanKhongNhapGiCuaDuAn(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("tìm gốc cây mã: %v", err)
+	}
+	for _, pkg := range []string{"internal/tokens", "internal/outcome"} {
+		if got := importsOf(t, filepath.Join(root, pkg)); len(got) > 0 {
+			sort.Strings(got)
+			t.Errorf("%s nhập %v; hai gói này phải thuần", pkg, got)
+		}
+	}
+}
+
+// importsOf trả các gói của dự án mà một thư mục nhập, bỏ qua tệp kiểm thử.
+func importsOf(t *testing.T, dir string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, dir, func(info os.FileInfo) bool {
+		return !strings.HasSuffix(info.Name(), "_test.go")
+	}, parser.ImportsOnly)
+	if err != nil {
+		t.Fatalf("đọc thư mục %s: %v", dir, err)
+	}
+
+	seen := map[string]bool{}
+	var out []string
+	for _, pkg := range pkgs {
+		for _, file := range pkg.Files {
+			for _, imp := range file.Imports {
+				path, errQuote := strconv.Unquote(imp.Path.Value)
+				if errQuote != nil {
+					t.Fatalf("đọc đường dẫn nhập %s: %v", imp.Path.Value, errQuote)
+				}
+				if !strings.HasPrefix(path, modulePath) {
+					continue
+				}
+				rel := strings.TrimPrefix(path, modulePath)
+				if !seen[rel] {
+					seen[rel] = true
+					out = append(out, rel)
+				}
+			}
+		}
+	}
+	return out
+}

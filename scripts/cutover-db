@@ -9,8 +9,10 @@ set -Eeuo pipefail
 # tồn tại vì lược đồ cũ bắt một bảng gánh ba vai, và mang chúng theo là mang
 # theo cả gốc rễ của vấn đề.
 #
-# Thứ tự: dừng máy chủ, dời tệp cũ, triển khai thư viện mới (nó tự tạo tệp mới
-# theo lược đồ v1 lúc khởi động), rồi chép dữ liệu chủ sang.
+# Thứ tự: dừng máy chủ, dời tệp cũ, DỰNG tệp mới và chép dữ liệu chủ sang, rồi
+# mới triển khai thư viện mới. Nhập trước khi khởi động lại là có chủ đích: nhập
+# sau nghĩa là hai tiến trình cùng ghi một tệp SQLite, và trong lúc đó máy chủ
+# đã bắt đầu phục vụ trên một cơ sở dữ liệu chưa có key nào.
 #
 # Dữ liệu KHÔNG chép: log, sổ cái cũ, bản ghi mức dùng. Chúng thuộc về lược đồ
 # cũ và không có chỗ tương đương trong lược đồ mới.
@@ -46,11 +48,17 @@ for suffix in -wal -shm; do
 	[ -f "$DB$suffix" ] && mv "$DB$suffix" "$LEGACY$suffix"
 done
 
+say "dựng tệp mới và chép dữ liệu chủ sang"
+if [ ! -x "$ROOT/bin/mkpctl" ]; then
+	(cd "$ROOT" && "${GO:-/usr/local/go/bin/go}" build -buildvcs=false -o bin/mkpctl ./cmd/mkpctl)
+fi
+"$ROOT/bin/mkpctl" import-legacy --db "$DB" --from "$LEGACY"
+
+say "kiểm tệp mới trước khi cho máy chủ chạm vào"
+"$ROOT/scripts/verify-prod"
+
 say "triển khai thư viện mới"
 "$ROOT/scripts/deploy-plugin"
-
-say "chép dữ liệu chủ từ tệp cũ"
-"$ROOT/bin/mkpctl" import-legacy --db "$DB" --from "$LEGACY"
 
 say "xong"
 echo "tệp cũ giữ tại: $LEGACY"
