@@ -3,6 +3,9 @@ package core
 import (
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
@@ -446,5 +449,45 @@ func TestNhanRequestChiBangTieuDeKhongCanSieuDuLieu(t *testing.T) {
 	s, ok := h.settlement("r14", money.AttemptKeyServed)
 	if !ok || s.CostMicro != 3000 {
 		t.Fatalf("dòng chốt = %+v, muốn 3000 micro", s)
+	}
+}
+
+// TestKhoaMaHoaPhaiDungDangSauKhiKhoiDong canh đúng lỗi đã lọt ra bản chạy
+// thật: khoá 64 ký tự hex bị ép kiểu thẳng thành 64 byte, và mọi phép mã hoá
+// key đều hỏng trong khi phần còn lại của hệ vẫn chạy bình thường.
+//
+// Phép kiểm đi qua ĐƯỜNG THẬT: giải khoá đúng như lúc khởi động, rồi sinh một
+// key và lộ lại nó.
+func TestKhoaMaHoaPhaiDungDangSauKhiKhoiDong(t *testing.T) {
+	hexKey := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	secret, err := crypto.ParseSecret(hexKey)
+	if err != nil {
+		t.Fatalf("giải khoá cấu hình: %v", err)
+	}
+	if len(secret) != crypto.SecretBytes {
+		t.Fatalf("khoá dài %d byte, muốn %d", len(secret), crypto.SecretBytes)
+	}
+
+	h := newHarness(t)
+	h.app.Secret = secret
+	key, plaintext, err := keys.Create(h.db, secret, keys.CreateInput{
+		ID: "k_khoa", UserID: h.userID, ExpiresAt: keys.NeverExpires,
+	})
+	if err != nil {
+		t.Fatalf("sinh key bằng khoá đã giải: %v", err)
+	}
+	back, err := keys.Reveal(h.db, secret, key.ID)
+	if err != nil {
+		t.Fatalf("lộ lại key: %v", err)
+	}
+	if back != plaintext {
+		t.Fatal("chuỗi lộ lại khác chuỗi lúc sinh")
+	}
+
+	// Ép kiểu thẳng như bản hỏng: phải trả lỗi chứ không lặng lẽ chạy.
+	if _, _, err := keys.Create(h.db, []byte(hexKey), keys.CreateInput{
+		ID: "k_hong", UserID: h.userID, ExpiresAt: keys.NeverExpires,
+	}); err == nil {
+		t.Fatal("khoá ép kiểu thẳng lại được nhận; phép canh độ dài đã mất")
 	}
 }
