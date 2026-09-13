@@ -1,255 +1,106 @@
-// Package store owns the SQLite database: schema, migrations and repositories.
+// Package store giữ cơ sở dữ liệu SQLite: lược đồ, kết nối, và các kho dữ
+// liệu mỏng bọc quanh từng bảng.
+//
+// Ở đây không có bậc nâng cấp lược đồ. Lược đồ nằm trọn trong schema.sql và
+// mang số phiên bản 1; mở một tệp dữ liệu mang phiên bản khác là lỗi, không
+// phải việc phải tự sửa. Bản trước cộng dồn 44 bậc nâng cấp, trong đó quá nửa
+// chỉ để dọn hậu quả của lỗi cũ, và một bậc trong số đó phải chạy lại ở MỌI
+// lần khởi động vì SQLite không sửa được ràng buộc CHECK.
 package store
 
 import (
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver, no CGO toolchain needed
+	_ "modernc.org/sqlite" // trình điều khiển thuần Go, không cần bộ công cụ C
 )
 
 //go:embed schema.sql
 var schemaSQL string
 
-// DB wraps the SQLite handle shared by every repository.
+// SchemaVersion là phiên bản lược đồ mà mã nguồn này biết đọc.
+const SchemaVersion = 1
+
+// ErrSchemaMismatch báo tệp dữ liệu thuộc về một phiên bản khác.
+var ErrSchemaMismatch = errors.New("phiên bản lược đồ không khớp")
+
+// ErrNotFound dùng chung cho mọi kho dữ liệu khi không có hàng nào khớp.
+var ErrNotFound = errors.New("không tìm thấy")
+
+// DB bọc kết nối SQLite dùng chung cho mọi kho dữ liệu.
 type DB struct {
 	sql *sql.DB
 }
 
-// Open prepares the database file and applies the schema. It is safe to call on
-// an existing database: every statement in schema.sql is IF NOT EXISTS.
+// Open mở tệp dữ liệu và áp lược đồ. Gọi lại trên tệp đã có là an toàn: mọi
+// câu lệnh trong schema.sql đều có IF NOT EXISTS.
 func Open(path string) (*DB, error) {
-	// _txlock=immediate makes write transactions take the lock upfront, which
-	// avoids "database is locked" surprises when two requests settle at once.
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate", path)
+	// _txlock=immediate cho giao dịch ghi giành khoá ngay từ đầu. Đây là điều
+	// kiện của phép chống ghi hai lần ở cửa chốt tiền: hai luồng cùng muốn
+	// chốt một request thì một luồng phải thấy xung đột NGAY, chứ không phải
+	// sau khi đã đọc xong và tưởng mình là người duy nhất.
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate",
+		path)
 	handle, errOpen := sql.Open("sqlite", dsn)
 	if errOpen != nil {
-		return nil, fmt.Errorf("open sqlite %q: %w", path, errOpen)
+		return nil, fmt.Errorf("mở sqlite %q: %w", path, errOpen)
 	}
-	// SQLite handles one writer at a time; keeping the pool small avoids lock churn.
+	// SQLite chỉ cho một người ghi tại một thời điểm. Giữ hồ kết nối nhỏ để
+	// không có nhiều kết nối cùng xếp hàng chờ khoá ghi.
 	handle.SetMaxOpenConns(4)
 	handle.SetMaxIdleConns(4)
 	handle.SetConnMaxLifetime(time.Hour)
 
 	db := &DB{sql: handle}
-	if errMigrate := db.migrate(); errMigrate != nil {
+	if errPrepare := db.prepare(); errPrepare != nil {
 		if errClose := handle.Close(); errClose != nil {
-			return nil, fmt.Errorf("migrate: %w (and close: %v)", errMigrate, errClose)
+			return nil, fmt.Errorf("%w (và đóng kết nối: %v)", errPrepare, errClose)
 		}
-		return nil, errMigrate
+		return nil, errPrepare
 	}
 	return db, nil
 }
 
-func (d *DB) migrate() error {
+// prepare áp lược đồ rồi kiểm phiên bản.
+//
+// Việc duy nhất chạy lúc mở là áp lược đồ. Không quét bảng, không sửa dữ liệu,
+// không điền cột. Bài học đã trả giá: một bậc nâng cấp của bản trước quét 9.700
+// hàng trên tệp dữ liệu 160MB, làm quá trình khởi động mất hơn bốn phút, và
+// trong suốt bốn phút đó máy chủ chưa mở cổng nào nên toàn hệ thống trả lỗi.
+func (d *DB) prepare() error {
 	if _, errExec := d.sql.Exec(schemaSQL); errExec != nil {
-		return fmt.Errorf("apply schema: %w", errExec)
+		return fmt.Errorf("áp lược đồ: %w", errExec)
 	}
-	version, errVersion := d.SchemaVersion()
-	if errVersion != nil {
-		return errVersion
-	}
-	if version < 2 {
-		if errV2 := d.migrateV2(); errV2 != nil {
-			return errV2
-		}
-	}
-	if version < 3 {
-		if errV3 := d.migrateV3(); errV3 != nil {
-			return errV3
-		}
-	}
-	if version < 4 {
-		if errV4 := d.migrateV4(); errV4 != nil {
-			return errV4
-		}
-	}
-	if version < 5 {
-		if errV5 := d.migrateV5(); errV5 != nil {
-			return errV5
-		}
-	}
-	if version < 6 {
-		if errV6 := d.migrateV6(); errV6 != nil {
-			return errV6
-		}
-	}
-	if version < 7 {
-		if errV7 := d.migrateV7(); errV7 != nil {
-			return errV7
-		}
-	}
-	if version < 8 {
-		if errV8 := d.migrateV8(); errV8 != nil {
-			return errV8
-		}
-	}
-	if version < 9 {
-		if errV9 := d.migrateV9(); errV9 != nil {
-			return errV9
-		}
-	}
-	if version < 10 {
-		if errV10 := d.migrateV10(); errV10 != nil {
-			return errV10
-		}
-	}
-	if version < 11 {
-		if errV11 := d.migrateV11(); errV11 != nil {
-			return errV11
-		}
-	}
-	if version < 12 {
-		if errV12 := d.migrateV12(); errV12 != nil {
-			return errV12
-		}
-	}
-	if version < 13 {
-		if errV13 := d.migrateV13(); errV13 != nil {
-			return errV13
-		}
-	}
-	if version < 14 {
-		if errV14 := d.migrateV14(); errV14 != nil {
-			return errV14
-		}
-	}
-	if version < 15 {
-		if errV15 := d.migrateV15(); errV15 != nil {
-			return errV15
-		}
-	}
-	if version < 16 {
-		if errV16 := d.migrateV16(); errV16 != nil {
-			return errV16
-		}
-	}
-	if version < 17 {
-		if errV17 := d.migrateV17(); errV17 != nil {
-			return errV17
-		}
-	}
-	if version < 18 {
-		if errV18 := d.migrateV18(); errV18 != nil {
-			return errV18
-		}
-	}
-	if version < 19 {
-		if errV19 := d.migrateV19(); errV19 != nil {
-			return errV19
-		}
-	}
-	if version < 20 {
-		if errV20 := d.migrateV20(); errV20 != nil {
-			return errV20
-		}
-	}
-	if version < 21 {
-		if errV21 := d.migrateV21(); errV21 != nil {
-			return errV21
-		}
-	}
-	if version < 22 {
-		if errV22 := d.migrateV22(); errV22 != nil {
-			return errV22
-		}
-	}
-	if version < 23 {
-		if errV23 := d.migrateV23(); errV23 != nil {
-			return errV23
-		}
-	}
-	if version < 24 {
-		if errV24 := d.migrateV24(); errV24 != nil {
-			return errV24
-		}
-	}
-	if version < 25 {
-		if errV25 := d.migrateV25(); errV25 != nil {
-			return errV25
-		}
-	}
-	if version < 26 {
-		if errV26 := d.migrateV26(); errV26 != nil {
-			return errV26
-		}
-	}
-	if version < 27 {
-		if errV27 := d.migrateV27(); errV27 != nil {
-			return errV27
-		}
-	}
-	if version < 28 {
-		if errV28 := d.migrateV28(); errV28 != nil {
-			return errV28
-		}
-	}
-	if version < 29 {
-		if errV29 := d.migrateV29(); errV29 != nil {
-			return errV29
-		}
-	}
-	if version < 30 {
-		if errV30 := d.migrateV30(); errV30 != nil {
-			return errV30
-		}
-	}
-	if version < 31 {
-		if errV31 := d.migrateV31(); errV31 != nil {
-			return errV31
-		}
-	}
-	if version < 32 {
-		if errV32 := d.migrateV32(); errV32 != nil {
-			return errV32
-		}
-	}
-	if version < 33 {
-		if errV33 := d.migrateV33(); errV33 != nil {
-			return errV33
-		}
-	}
-	if version < 34 {
-		if errV34 := d.migrateV34(); errV34 != nil {
-			return errV34
-		}
-	}
-	if version < 35 {
-		if errV35 := d.migrateV35(); errV35 != nil {
-			return errV35
-		}
-	}
-	if version < 36 {
-		if errV36 := d.migrateV36(); errV36 != nil {
-			return errV36
-		}
-	}
-	if version < 37 {
-		if errV37 := d.migrateV37(); errV37 != nil {
-			return errV37
-		}
-	}
-	// Runs on every boot: databases already at v3 but created before the
-	// widening still carry the old reason CHECK, and the fix is idempotent.
-	return d.rebuildLedgerCheck()
-}
 
-// SchemaVersion reports the applied schema version.
-func (d *DB) SchemaVersion() (int, error) {
 	var version int
-	errQuery := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
-	if errQuery != nil {
-		return 0, fmt.Errorf("read schema version: %w", errQuery)
+	errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
+	switch {
+	case errors.Is(errRow, sql.ErrNoRows):
+		// Tệp dữ liệu mới.
+		if _, errStamp := d.sql.Exec(
+			`INSERT INTO schema_meta (id, version) VALUES (1, ?)`, SchemaVersion); errStamp != nil {
+			return fmt.Errorf("đóng dấu phiên bản lược đồ: %w", errStamp)
+		}
+		return nil
+	case errRow != nil:
+		return fmt.Errorf("đọc phiên bản lược đồ: %w", errRow)
+	case version != SchemaVersion:
+		// Nói thẳng thay vì đoán. Tệp của bản cũ mang phiên bản 37; mở nó bằng
+		// mã này sẽ đọc sai mọi bảng, nên dừng ở đây là đúng.
+		return fmt.Errorf("%w: tệp dữ liệu phiên bản %d, mã nguồn đọc phiên bản %d",
+			ErrSchemaMismatch, version, SchemaVersion)
 	}
-	return version, nil
+	return nil
 }
 
-// SQL exposes the handle for repositories in this package.
+// SQL trả kết nối thô cho các kho dữ liệu.
 func (d *DB) SQL() *sql.DB { return d.sql }
 
-// Close releases the database handle.
+// Close đóng kết nối.
 func (d *DB) Close() error {
 	if d == nil || d.sql == nil {
 		return nil
@@ -257,34 +108,36 @@ func (d *DB) Close() error {
 	return d.sql.Close()
 }
 
-// Tx runs fn inside a transaction, rolling back on error or panic. Money moves
-// (wallet debit + ledger row + usage row) must always go through here so they
-// cannot land half-written.
+// Tx chạy fn trong một giao dịch, tự hoàn tác khi lỗi hoặc khi hoảng loạn.
+//
+// Mọi chuyển động tiền phải đi qua đây. Một lần chốt tiền đụng tới bốn bảng
+// (dòng chốt, phần giữ chỗ, sổ cái hạn mức, sổ cái ví) và hàng trạng thái
+// request; nửa vời là sai số vĩnh viễn.
 func (d *DB) Tx(fn func(tx *sql.Tx) error) (err error) {
 	tx, errBegin := d.sql.Begin()
 	if errBegin != nil {
-		return fmt.Errorf("begin tx: %w", errBegin)
+		return fmt.Errorf("mở giao dịch: %w", errBegin)
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if errRollback := tx.Rollback(); errRollback != nil {
-				err = fmt.Errorf("panic %v (rollback: %v)", recovered, errRollback)
+				err = fmt.Errorf("hoảng loạn %v (hoàn tác: %v)", recovered, errRollback)
 				return
 			}
-			err = fmt.Errorf("panic during tx: %v", recovered)
+			err = fmt.Errorf("hoảng loạn trong giao dịch: %v", recovered)
 		}
 	}()
 	if errFn := fn(tx); errFn != nil {
 		if errRollback := tx.Rollback(); errRollback != nil {
-			return fmt.Errorf("%w (rollback: %v)", errFn, errRollback)
+			return fmt.Errorf("%w (hoàn tác: %v)", errFn, errRollback)
 		}
 		return errFn
 	}
 	if errCommit := tx.Commit(); errCommit != nil {
-		return fmt.Errorf("commit tx: %w", errCommit)
+		return fmt.Errorf("kết giao dịch: %w", errCommit)
 	}
 	return nil
 }
 
-// Now returns the millisecond timestamp used across every table.
+// Now là mốc thời gian mili giây dùng cho mọi bảng.
 func Now() int64 { return time.Now().UnixMilli() }
