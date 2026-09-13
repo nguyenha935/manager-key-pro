@@ -63,6 +63,7 @@ func SharedJS() string {
 func AdminHTML() []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
+		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
 		adminPage = []byte(page)
 	})
 	return adminPage
@@ -74,15 +75,13 @@ func AdminHTML() []byte {
 // thật. Bản trước có bốn tuyến giao diện gọi mà máy chủ không đăng ký, nên bốn
 // thao tác trên màn hình lặng lẽ trả về không tìm thấy suốt nhiều tháng.
 func APIPaths() []string {
-	re := regexp.MustCompile(`Api\.(?:get|post|put|del|send)\(\s*(?:'([^']+)'|"([^"]+)")`)
+	re := regexp.MustCompile(`api(?:Get|Post|Delete|Put)?\(\s*(?:'(?:GET|POST|PUT|DELETE)',\s*)?['"` + "`" + `]([^'"` + "`" + `?]+)`)
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range re.FindAllStringSubmatch(adminTemplate, -1) {
 		path := m[1]
-		if path == "" {
-			path = m[2]
-		}
-		// Dạng Api.send nhận phương thức ở tham số đầu; bỏ qua những chuỗi đó.
+		// Vài lời gọi ghép đường dẫn từ biến; chúng không bắt đầu bằng gạch chéo
+		// và phép canh này không nói được gì về chúng.
 		if !strings.HasPrefix(path, "/") {
 			continue
 		}

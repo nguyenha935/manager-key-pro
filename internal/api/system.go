@@ -131,98 +131,194 @@ func referralConfig(a *App) (account.ReferralConfig, error) {
 
 // ---------------------------------------------------------------- thống kê
 
+// stats dựng số liệu của ô đầu trang Tổng quan.
+//
+// Đọc TOÀN BỘ lịch sử, không cắt theo khoảng: ô đầu trang trả lời "hệ này đã
+// làm được gì", còn "trong khoảng nào" là việc của khối Lượng dùng ngay dưới
+// nó, và khối đó có bộ chọn khoảng riêng. Hai chỗ cùng nhận một khoảng là hai
+// con số lệch nhau chờ sẵn.
+//
+// Mọi con số tiền và token đọc từ request_view — bề mặt đọc DUY NHẤT — nên
+// không cách nào cho ra hai kết quả cho cùng một câu hỏi.
 func stats(a *App, c *Ctx) (any, error) {
-	now := store.Now()
-	from := c.Int("from", now-24*60*60*1000)
-	to := c.Int("to", now)
-
 	var (
-		requests, ok, failed             int64
-		tokens, cost, charged, uncovered int64
-		cacheRead, cacheWrite, lastAt    int64
+		served, billed, failedRequests int64
+		totalTokens, cachedTokens      int64
+		totalCost, lastRequestAt       int64
 	)
-	// Một câu duy nhất, đọc từ request_view: mọi con số tiền của một request
-	// chỉ có một nguồn, và đây là chỗ cộng nó.
+	// "Đã phục vụ" là request CÓ token, không phải mọi request: một lượt bị chặn
+	// ngay ở cổng vào không phục vụ gì cả, và gộp nó vào đây sẽ thổi mẫu số của
+	// mọi tỷ lệ trên màn hình.
 	errRow := a.DB.SQL().QueryRow(`
-		SELECT COUNT(*),
-			COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
+		SELECT
+			COALESCE(SUM(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN charged_micro > 0 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(total_tokens), 0),
+			COALESCE(SUM(cache_read + cache_write), 0),
 			COALESCE(SUM(cost_micro), 0),
-			COALESCE(SUM(charged_micro), 0),
-			COALESCE(SUM(uncovered_micro), 0),
-			COALESCE(SUM(cache_read), 0),
-			COALESCE(SUM(cache_write), 0),
 			COALESCE(MAX(started_at), 0)
-		  FROM request_view
-		 WHERE started_at BETWEEN ? AND ?`, from, to).
-		Scan(&requests, &ok, &failed, &tokens, &cost, &charged, &uncovered,
-			&cacheRead, &cacheWrite, &lastAt)
+		  FROM request_view`).
+		Scan(&served, &billed, &failedRequests, &totalTokens, &cachedTokens, &totalCost, &lastRequestAt)
 	if errRow != nil {
 		return nil, fmt.Errorf("đọc thống kê: %w", errRow)
 	}
 
-	// Tiền đã thu tách làm hai đường: trừ vào hạn mức của gói, và trừ vào ví.
-	// request_view cộng chúng lại thành một số vì màn hình log chỉ cần tổng, còn
-	// ở đây hai đường là hai câu chuyện khác nhau — gói hết chỗ thì tiền chảy
-	// sang ví, và người vận hành phải thấy được lúc nó bắt đầu chảy.
-	var chargedQuota, chargedWallet int64
+	// Chi phí chia theo NƠI nó bị trừ. Ba con số cộng lại đúng bằng tổng, nên
+	// nhìn một cái là biết tiền chảy đường nào và bao nhiêu chưa thu được.
+	var costQuota, costWallet, costUnbilled int64
 	errSplit := a.DB.SQL().QueryRow(`
-		SELECT COALESCE(SUM(s.charged_quota_micro_equiv), 0),
-			COALESCE(SUM(s.charged_wallet_micro), 0)
-		  FROM settlements s
-		  JOIN requests r ON r.request_id = s.request_id
-		 WHERE r.started_at BETWEEN ? AND ?`, from, to).
-		Scan(&chargedQuota, &chargedWallet)
+		SELECT COALESCE(SUM(charged_quota_micro_equiv), 0),
+			COALESCE(SUM(charged_wallet_micro), 0),
+			COALESCE(SUM(uncovered_micro), 0)
+		  FROM settlements`).
+		Scan(&costQuota, &costWallet, &costUnbilled)
 	if errSplit != nil {
 		return nil, fmt.Errorf("đọc thống kê theo đường thu: %w", errSplit)
 	}
 
-	rows, errQuery := a.DB.SQL().Query(`
-		SELECT error_code, COUNT(*) AS hits
-		  FROM request_view
-		 WHERE started_at BETWEEN ? AND ? AND outcome = 'failed' AND error_code <> ''
-		 GROUP BY error_code
-		 ORDER BY hits DESC
-		 LIMIT 20`, from, to)
-	if errQuery != nil {
-		return nil, fmt.Errorf("đọc thống kê lỗi: %w", errQuery)
+	unbilled, errUnbilled := unbilledReasons(a)
+	if errUnbilled != nil {
+		return nil, errUnbilled
 	}
-	defer func() { _ = rows.Close() }()
+	upstreamReady, upstreamTotal, upstreamByStatus, errUp := upstreamHealth(a)
+	if errUp != nil {
+		return nil, errUp
+	}
 
-	type errorCount struct {
-		Code string `json:"code"`
-		Hits int64  `json:"hits"`
-	}
-	errorCounts := make([]errorCount, 0, 20)
-	for rows.Next() {
-		var e errorCount
-		if errScan := rows.Scan(&e.Code, &e.Hits); errScan != nil {
-			return nil, fmt.Errorf("đọc hàng thống kê lỗi: %w", errScan)
+	var activeKeys, totalKeys, totalUsers, pendingUsers, revenue, paidOrders int64
+	for _, q := range []struct {
+		sql  string
+		into *int64
+	}{
+		{`SELECT COUNT(1) FROM keys WHERE status = 'active'`, &activeKeys},
+		// Tổng key đếm ở ĐÂY chứ không lấy độ dài danh sách /keys: danh sách đó
+		// bị chặn số hàng, nên quá ngưỡng là mẫu số đứng yên trong khi tử số vẫn
+		// tăng, và dòng đó đọc thành "137 / 100".
+		{`SELECT COUNT(1) FROM keys`, &totalKeys},
+		{`SELECT COUNT(1) FROM users`, &totalUsers},
+		{`SELECT COUNT(1) FROM users WHERE status = 'pending'`, &pendingUsers},
+		{`SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE reason = 'recharge' AND delta > 0`, &revenue},
+		{`SELECT COUNT(1) FROM orders WHERE status = 'paid'`, &paidOrders},
+	} {
+		if err := a.DB.SQL().QueryRow(q.sql).Scan(q.into); err != nil {
+			return nil, fmt.Errorf("đọc thống kê: %w", err)
 		}
-		errorCounts = append(errorCounts, e)
-	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt thống kê lỗi: %w", errRows)
 	}
 
 	return map[string]any{
-		"from":                 from,
-		"to":                   to,
-		"requests":             requests,
-		"ok":                   ok,
-		"failed":               failed,
-		"total_tokens":         tokens,
-		"cost_micro":           cost,
-		"charged_micro":        charged,
-		"uncovered_micro":      uncovered,
-		"charged_quota_micro":  chargedQuota,
-		"charged_wallet_micro": chargedWallet,
-		"cache_read_tokens":    cacheRead,
-		"cache_write_tokens":   cacheWrite,
-		"last_request_at":      lastAt,
-		"errors":               errorCounts,
+		"total_cost_micro": totalCost,
+		"total_requests":   served,
+		"billed_requests":  billed,
+		"failed_requests":  failedRequests,
+		"last_request_at":  lastRequestAt,
+		"active_keys":      activeKeys,
+		"total_keys":       totalKeys,
+		"total_users":      totalUsers,
+		"pending_users":    pendingUsers,
+		"revenue_micro":    revenue,
+		"paid_orders":      paidOrders,
+		"total_tokens":     totalTokens,
+
+		"cost_quota_micro":    costQuota,
+		"cost_wallet_micro":   costWallet,
+		"cost_unbilled_micro": costUnbilled,
+		"cached_tokens":       cachedTokens,
+		"unbilled_reasons":    unbilled,
+
+		"upstream_ready": upstreamReady,
+		"upstream_total": upstreamTotal,
+		// Chỉ những trạng thái KHÔNG sẵn sàng; số sẵn sàng đã là upstream_ready.
+		"upstream_by_status": upstreamByStatus,
 	}, nil
+}
+
+// unbilledReason là một nhóm "đã phục vụ mà không thu được tiền".
+//
+// Kèm lần gần nhất, vì thiếu mốc thời gian thì người vận hành không phân biệt
+// được "đang tiếp diễn" với "dữ liệu cũ đã sửa xong nguyên nhân", và sẽ nhìn
+// mãi một con số mà tưởng chưa ai làm gì.
+type unbilledReason struct {
+	Count    int64 `json:"count"`
+	LatestAt int64 `json:"latest_at"`
+}
+
+// unbilledReasons gom những dòng chốt tiền còn phần chưa thu được, theo lý do.
+//
+// Lý do đọc thẳng cột settlements.uncovered_reason — chỗ DUY NHẤT ghi nó, ngay
+// lúc chốt. Bản trước suy lại lý do bằng cách nối ba bảng và ghép mã lỗi với
+// trạng thái giữ chỗ, nên cùng một dòng cho ra lý do khác nhau tuỳ bảng nào còn
+// hàng.
+func unbilledReasons(a *App) (map[string]*unbilledReason, error) {
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT COALESCE(NULLIF(uncovered_reason, ''), 'không ghi lý do'),
+			COUNT(1), COALESCE(MAX(settled_at), 0)
+		  FROM settlements
+		 WHERE uncovered_micro > 0
+		 GROUP BY 1`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc lý do chưa thu: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := map[string]*unbilledReason{}
+	for rows.Next() {
+		var reason string
+		var entry unbilledReason
+		if errScan := rows.Scan(&reason, &entry.Count, &entry.LatestAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng lý do chưa thu: %w", errScan)
+		}
+		out[reason] = &entry
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt lý do chưa thu: %w", errRows)
+	}
+	return out, nil
+}
+
+// upstreamHealth đếm credential sẵn sàng trên tổng, và phân tích phần còn lại
+// theo trạng thái.
+//
+// Phần phân tích là cần thiết chứ không thừa: ô này từng chỉ có hai con số và
+// một câu tự suy ra nguyên nhân, và câu đó sai với bảy hàng trên chín khi đo
+// trên dữ liệu thật. Trạng thái thật là thứ duy nhất trả lời được "số còn lại
+// sao rồi".
+func upstreamHealth(a *App) (int64, int64, map[string]int64, error) {
+	var ready, total int64
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts`).Scan(&total); err != nil {
+		return 0, 0, nil, fmt.Errorf("đếm credential: %w", err)
+	}
+	if err := a.DB.SQL().QueryRow(
+		`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'active' AND disabled = 0`).
+		Scan(&ready); err != nil {
+		return 0, 0, nil, fmt.Errorf("đếm credential sẵn sàng: %w", err)
+	}
+
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT CASE WHEN disabled = 1 THEN 'disabled'
+			ELSE COALESCE(NULLIF(status, ''), 'unknown') END,
+			COUNT(1)
+		  FROM upstream_accounts
+		 WHERE disabled = 1 OR status IS NULL OR status <> 'active'
+		 GROUP BY 1`)
+	if errQuery != nil {
+		return 0, 0, nil, fmt.Errorf("đọc trạng thái credential: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	byStatus := map[string]int64{}
+	for rows.Next() {
+		var status string
+		var count int64
+		if errScan := rows.Scan(&status, &count); errScan != nil {
+			return 0, 0, nil, fmt.Errorf("đọc hàng trạng thái credential: %w", errScan)
+		}
+		byStatus[status] = count
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return 0, 0, nil, fmt.Errorf("duyệt trạng thái credential: %w", errRows)
+	}
+	return ready, total, byStatus, nil
 }
 
 // ------------------------------------------------------------- danh mục CPA

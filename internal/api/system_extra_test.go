@@ -43,65 +43,77 @@ func seedAnalyticsNoise(t *testing.T, db *store.DB) {
 			999000,999000,1998000,?,?)`, now+1, now+1)
 }
 
-// analyticsTotal gọi tuyến thống kê và trả tổng của đường duy nhất trong kết quả.
+// analyticsTotal gọi tuyến thống kê và trả tổng của đại lượng đang hỏi, cùng
+// số nhóm tìm được.
 func analyticsTotal(t *testing.T, app *App, metric string) (int64, int) {
 	t.Helper()
-	status, body := call(t, app, "GET", "/usage/analytics?range=24h&group=model&metric="+metric, nil)
+	status, body := call(t, app, "GET", "/usage/analytics?range=1d&group=model&metric="+metric, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET /usage/analytics metric=%s trả %d: %s", metric, status, body)
 	}
 	var out struct {
 		BucketMs int64             `json:"bucket_ms"`
-		Buckets  []int64           `json:"buckets"`
-		Series   []analyticsSeries `json:"series"`
+		Buckets  []analyticsBucket `json:"buckets"`
+		Rows     []analyticsRow    `json:"rows"`
+		Totals   analyticsTotals   `json:"totals"`
 	}
 	if errBody := json.Unmarshal(body, &out); errBody != nil {
 		t.Fatalf("đọc trả lời thống kê: %v", errBody)
 	}
 	if len(out.Buckets) != 24 {
-		t.Fatalf("mong 24 mốc cho khoảng 24h, có %d", len(out.Buckets))
+		t.Fatalf("mong 24 mốc cho khoảng một ngày, có %d", len(out.Buckets))
 	}
-	if len(out.Series) != 1 {
-		t.Fatalf("mong đúng một đường (một model), có %d", len(out.Series))
-	}
-	series := out.Series[0]
-	if series.Key != "claude-opus-4" {
-		t.Errorf("tên đường = %q, mong claude-opus-4", series.Key)
-	}
-	if len(series.Values) != len(out.Buckets) {
-		t.Fatalf("số giá trị (%d) không khớp số mốc (%d)", len(series.Values), len(out.Buckets))
-	}
-	// Tổng của đường phải bằng tổng các mốc của chính nó: hai con số này ra từ
-	// cùng một câu lệnh, và lệch nhau nghĩa là phép dựng mốc đã đánh rơi hàng.
+
+	// Tổng của các mốc phải bằng tổng của bảng: hai con số ra từ hai câu lệnh
+	// trên cùng một bộ lọc, và lệch nhau nghĩa là một trong hai đã đánh rơi hàng.
 	var summed int64
-	for _, v := range series.Values {
-		summed += v
+	for _, b := range out.Buckets {
+		switch metric {
+		case "credit":
+			summed += b.Credit
+		case "request":
+			summed += b.Requests
+		default:
+			summed += b.Tokens
+		}
 	}
-	if summed != series.Total {
-		t.Errorf("tổng các mốc = %d, tổng đường = %d", summed, series.Total)
+	var total int64
+	switch metric {
+	case "credit":
+		total = out.Totals.Credit
+	case "request":
+		total = out.Totals.Requests
+	default:
+		total = out.Totals.Tokens
 	}
-	return series.Total, len(out.Series)
+	if summed != total {
+		t.Errorf("tổng các mốc = %d, tổng của bảng = %d", summed, total)
+	}
+	return total, out.Totals.Groups
 }
 
-// TestAnalyticsReadsOnlyFromSettlements canh luật số liệu: mọi con số của biểu
-// đồ đi ra từ bảng chốt tiền, không từ requests và không từ attempts.
-func TestAnalyticsReadsOnlyFromSettlements(t *testing.T) {
+// TestAnalyticsTienVaTokenChiTuBangChotTien canh luật số liệu: tiền và token
+// của biểu đồ đi ra từ bảng chốt tiền, không từ bảng lượt gọi.
+//
+// Số LƯỢT thì đếm trên bảng request, có chủ đích: một request bị chặn ngay ở
+// cổng vào là một lượt có thật và một lỗi có thật, nhưng nó không có dòng chốt
+// tiền nào. Đếm lượt trên bảng chốt tiền sẽ giấu mất đúng nhóm đáng nhìn nhất.
+func TestAnalyticsTienVaTokenChiTuBangChotTien(t *testing.T) {
 	app := newTestApp(t)
 	seedRequest(t, app.DB)
 	seedAnalyticsNoise(t, app.DB)
 
 	// 4200 của dòng đã phục vụ cộng 800 của lượt bị ngắt.
-	if total, _ := analyticsTotal(t, app, "cost"); total != 5000 {
+	if total, _ := analyticsTotal(t, app, "credit"); total != 5000 {
 		t.Errorf("tiền = %d, mong 5000 (4200 dòng served + 800 dòng interrupted)", total)
 	}
-	// 1900 cộng 100. Con số 1.998.000 của bảng attempts không được lọt vào.
-	if total, _ := analyticsTotal(t, app, "tokens"); total != 2000 {
-		t.Errorf("token = %d, mong 2000 (KHÔNG lấy từ attempts)", total)
+	// 1900 cộng 100. Con số 1.998.000 của bảng lượt gọi không được lọt vào.
+	if total, _ := analyticsTotal(t, app, "token"); total != 2000 {
+		t.Errorf("token = %d, mong 2000 (KHÔNG lấy từ bảng lượt gọi)", total)
 	}
-	// Hai dòng chốt của cùng một request là một lượt, và r2 không có dòng chốt
-	// nào nên nó không tồn tại với màn hình này.
-	if total, _ := analyticsTotal(t, app, "requests"); total != 1 {
-		t.Errorf("số lượt = %d, mong 1 (r2 không có dòng chốt)", total)
+	// Hai request: một có dòng chốt, một không. Cả hai đều là lượt đã xảy ra.
+	if total, _ := analyticsTotal(t, app, "request"); total != 2 {
+		t.Errorf("số lượt = %d, mong 2 (đếm cả request không có dòng chốt)", total)
 	}
 }
 

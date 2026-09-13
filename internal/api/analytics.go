@@ -1,230 +1,484 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// analyticsWindow là một khoảng xem được: tổng thời gian chia thành các mốc dài
-// bằng nhau. Số mốc CỐ ĐỊNH cho mỗi khoảng, nên trục thời gian của biểu đồ giữ
-// nguyên hình dù dữ liệu thưa hay dày.
-type analyticsWindow struct {
-	bucketMs int64
-	buckets  int
-}
-
-const (
-	minuteMs int64 = 60 * 1000
-	hourMs   int64 = 60 * minuteMs
-)
-
-// Khoảng xem chạy từ một giờ tới chín mươi ngày. Số mốc của mỗi khoảng chọn sao
-// cho một cột luôn là một đơn vị người vận hành nói được thành lời — năm phút,
-// nửa giờ, một giờ, một ngày — chứ không phải một phần lẻ của khoảng.
-var analyticsWindows = map[string]analyticsWindow{
-	"1h":  {5 * minuteMs, 12},
-	"5h":  {30 * minuteMs, 10},
-	"10h": {hourMs, 10},
-	"24h": {hourMs, 24},
-	"7d":  {dayMs, 7},
-	"30d": {dayMs, 30},
-	"60d": {dayMs, 60},
-	"90d": {dayMs, 90},
-}
-
-// analyticsRangeOrder là thứ tự hiện trên màn hình. Bản đồ ở trên không có thứ
-// tự, và một danh sách khoảng đảo chỗ ở mỗi lần tải là thứ không ai đọc được.
-var analyticsRangeOrder = []string{"1h", "5h", "10h", "24h", "7d", "30d", "60d", "90d"}
-
-// analyticsGroups ánh xạ tên nhóm sang CỘT của bảng chốt tiền. Bảng tra này
-// cũng chính là phép canh: chuỗi của người gọi không bao giờ đi thẳng vào câu
-// lệnh SQL.
-var analyticsGroups = map[string]string{
-	"key":      "s.key_id",
-	"user":     "s.user_id",
-	"model":    "s.model",
-	"provider": "s.provider",
-	// auth là credential của nhà cung cấp. Một nhà cung cấp có hàng trăm
-	// credential, và "nhà cung cấp nào tốn tiền" với "credential nào tốn tiền"
-	// là hai câu hỏi khác nhau khi đi tìm một credential hỏng.
-	"auth": "s.auth_id",
-}
-
-// analyticsMetrics ánh xạ tên chỉ số sang phép cộng.
+// Khối Lượng dùng của trang Tổng quan trả lời bốn câu hỏi bằng MỘT lời gọi:
+// lúc nào nhiều, nhóm nào tốn, hệ đang chạy nhịp nào, và hai mươi request vừa
+// rồi ra sao. Tách thành bốn tuyến là mở đường cho bốn khoảng thời gian lệch
+// nhau trên cùng một màn hình.
 //
-// Cả ba đều cộng trên settlements, kể cả số lượt: tiền và token của một request
-// chỉ có một nguồn, và đếm lượt trên chính bảng đó thì ba con số của cùng một
-// biểu đồ luôn nói về cùng một tập dòng. Đếm lượt trên bảng requests sẽ cho một
-// mẫu số khác với tử số ngay cạnh nó.
-var analyticsMetrics = map[string]string{
-	"cost":     "COALESCE(SUM(s.cost_micro), 0)",
-	"tokens":   "COALESCE(SUM(s.total_tokens), 0)",
-	"requests": "COUNT(DISTINCT s.request_id)",
+// Nguồn số là request_view — bề mặt đọc DUY NHẤT. Cộng từ bảng lượt gọi hay từ
+// bảng request thô sẽ cho một con số thứ hai cho cùng một câu hỏi, đúng thứ bản
+// viết lại này sinh ra để dẹp.
+
+const minuteMs int64 = 60 * 1000
+
+// analyticsRange là một khoảng xem được: tổng thời gian, và độ dài một cột.
+type analyticsRange struct {
+	Key     string
+	Label   string
+	Hours   int64
+	BucketM int64
 }
 
-// maxAnalyticsSeries chặn số đường trả về. Một biểu đồ hai trăm đường không đọc
-// được, và cả hai trăm đường đó vẫn phải đi qua dây.
-const maxAnalyticsSeries = 20
-
-// analyticsSeries là MỘT đường của biểu đồ: giá trị nhóm, giá trị theo từng
-// mốc, và tổng của chính nó.
-type analyticsSeries struct {
-	Key    string  `json:"key"`
-	Total  int64   `json:"total"`
-	Values []int64 `json:"values"`
+// analyticsRanges là tám mốc, theo đúng thứ tự hiện trên màn hình. Bản đồ không
+// có thứ tự, và một danh sách khoảng đảo chỗ ở mỗi lần tải là thứ không ai đọc
+// được.
+var analyticsRanges = []analyticsRange{
+	{"1h", "1 giờ", 1, 5},
+	{"5h", "5 giờ", 5, 15},
+	{"10h", "10 giờ", 10, 30},
+	{"1d", "1 ngày", 24, 60},
+	{"7d", "7 ngày", 24 * 7, 360},
+	{"30d", "30 ngày", 24 * 30, 1440},
+	{"60d", "60 ngày", 24 * 60, 1440},
+	{"90d", "90 ngày", 24 * 90, 1440},
 }
 
-// usageAnalytics dựng số liệu theo thời gian cho biểu đồ.
+// defaultRangeIndex trỏ vào mốc một ngày: mốc mặc định khi không tự chọn được.
+const defaultRangeIndex = 3
+
+func rangeByKey(key string) (analyticsRange, bool) {
+	for _, r := range analyticsRanges {
+		if r.Key == key {
+			return r, true
+		}
+	}
+	return analyticsRanges[defaultRangeIndex], false
+}
+
+// analyticsGroups ánh xạ tên nhóm sang BIỂU THỨC trên request_view, kèm nhãn
+// cột. Bảng tra này cũng chính là phép canh: chuỗi của người gọi không bao giờ
+// đi thẳng vào câu lệnh SQL.
+var analyticsGroups = map[string]struct {
+	Expr  string
+	Label string
+}{
+	"model":        {`COALESCE(NULLIF(model_resolved, ''), NULLIF(model_requested, ''), '(không rõ)')`, "Model"},
+	"provider":     {`COALESCE(NULLIF(provider, ''), '(không rõ)')`, "Nhà cung cấp"},
+	"provider_key": {`COALESCE(NULLIF(selected_auth_id, ''), '(không rõ)')`, "Key nhà cung cấp"},
+	"user_key":     {`key_id`, "Key của user"},
+	"user":         {`user_id`, "User"},
+}
+
+var analyticsGroupNames = []string{"model", "provider", "provider_key", "user_key", "user"}
+
+// analyticsBucket là một cột của biểu đồ, mang CẢ BA đại lượng cùng lúc.
 //
-// Nguồn số là settlements nối requests, và KHÔNG có nguồn nào khác. Bảng chốt
-// tiền mang sẵn key, người dùng, model và nhà cung cấp của từng lượt đã tính
-// tiền, còn requests chỉ góp mốc started_at để trục thời gian của biểu đồ trùng
-// với trục của màn hình log và ô thống kê. Cộng từ attempts hay từ requests sẽ
-// ra một con số thứ hai cho cùng một câu hỏi — đúng thứ bản viết lại này sinh ra
-// để dẹp.
+// Trả cả ba chứ không chỉ đại lượng đang chọn: người đọc đổi giữa Token,
+// Request và Credit liên tục, và hỏi lại máy chủ ở mỗi lần đổi vừa chậm vừa mở
+// đường cho hai lần hỏi rơi vào hai khoảng thời gian khác nhau.
+type analyticsBucket struct {
+	Start    int64 `json:"start"`
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	Credit   int64 `json:"credit"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Failed   int64 `json:"failed"`
+}
+
+// analyticsRow là một hàng của bảng xếp hạng nhóm.
+type analyticsRow struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Sub      string `json:"sub"`
+	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
+	InTok    int64  `json:"input_tokens"`
+	OutTok   int64  `json:"output_tokens"`
+	Credit   int64  `json:"credit"`
+	Failed   int64  `json:"failed"`
+	LastUsed int64  `json:"last_used"`
+}
+
+type analyticsTotals struct {
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Credit   int64 `json:"credit"`
+	Failed   int64 `json:"failed"`
+	Groups   int   `json:"groups"`
+}
+
+// maxAnalyticsRows chặn số hàng trả về. Một bảng hai trăm hàng không đọc được,
+// và cả hai trăm hàng đó vẫn phải đi qua dây.
+const maxAnalyticsRows = 200
+
 func usageAnalytics(a *App, c *Ctx) (any, error) {
-	rangeName := c.Str("range")
-	if rangeName == "" {
-		rangeName = "24h"
+	rng, known := rangeByKey(c.Str("range"))
+	rangeAuto := false
+	if strings.TrimSpace(c.Str("range")) == "" {
+		if picked, ok := autoRange(a); ok {
+			rng = picked
+			rangeAuto = picked.Key != analyticsRanges[defaultRangeIndex].Key
+		}
+	} else if !known {
+		return nil, fmt.Errorf("%w: khoảng %q không có", errBadRequest, c.Str("range"))
 	}
-	window, knownRange := analyticsWindows[rangeName]
-	if !knownRange {
-		return nil, fmt.Errorf("%w: khoảng %q không có (%s)",
-			errBadRequest, rangeName, strings.Join(analyticsRangeOrder, ", "))
-	}
+
 	groupName := c.Str("group")
 	if groupName == "" {
 		groupName = "model"
 	}
-	column, knownGroup := analyticsGroups[groupName]
-	if !knownGroup {
-		return nil, fmt.Errorf("%w: nhóm %q không có (key, user, model, provider, auth)",
-			errBadRequest, groupName)
-	}
-	metricName := c.Str("metric")
-	if metricName == "" {
-		metricName = "cost"
-	}
-	aggregate, knownMetric := analyticsMetrics[metricName]
-	if !knownMetric {
-		return nil, fmt.Errorf("%w: chỉ số %q không có (cost, tokens, requests)",
-			errBadRequest, metricName)
+	group, okGroup := analyticsGroups[groupName]
+	if !okGroup {
+		return nil, fmt.Errorf("%w: nhóm %q không có (%s)",
+			errBadRequest, groupName, strings.Join(analyticsGroupNames, " | "))
 	}
 
-	// Mốc cuối neo vào ranh giới của chính nó chứ không vào "bây giờ": hai lần
-	// tải cách nhau một phút phải ra cùng một trục, nếu không thì mọi cột của
-	// biểu đồ nhích chỗ ở mỗi lần làm mới.
-	to := (store.Now()/window.bucketMs)*window.bucketMs + window.bucketMs
-	from := to - window.bucketMs*int64(window.buckets)
-
-	rows, errQuery := a.DB.SQL().Query(`
-		SELECT `+column+`, (r.started_at - ?) / ?, `+aggregate+`
-		  FROM settlements s
-		  JOIN requests r ON r.request_id = s.request_id
-		 WHERE r.started_at >= ? AND r.started_at < ?
-		 GROUP BY 1, 2`, from, window.bucketMs, from, to)
-	if errQuery != nil {
-		return nil, fmt.Errorf("đọc thống kê theo thời gian: %w", errQuery)
+	metric := c.Str("metric")
+	switch metric {
+	case "", "token":
+		metric = "token"
+	case "request", "credit":
+	default:
+		return nil, fmt.Errorf("%w: đại lượng %q không có (token | request | credit)",
+			errBadRequest, metric)
 	}
-	defer func() { _ = rows.Close() }()
 
-	values := map[string][]int64{}
-	totals := map[string]int64{}
-	for rows.Next() {
-		var (
-			key    string
-			bucket int64
-			value  int64
-		)
-		if errScan := rows.Scan(&key, &bucket, &value); errScan != nil {
-			return nil, fmt.Errorf("đọc hàng thống kê: %w", errScan)
+	now := store.Now()
+	from := now - rng.Hours*3600_000
+	bucketMs := rng.BucketM * minuteMs
+
+	// Bộ lọc thêm dùng chung cho CẢ cột lẫn bảng: hai bên lọc khác nhau thì tổng
+	// của bảng không khớp tổng của biểu đồ ngay cạnh nó.
+	where := []string{"started_at >= ?", "started_at <= ?"}
+	args := []any{from, now}
+	for _, f := range []struct{ param, column string }{
+		{"key_id", "key_id"},
+		{"user_id", "user_id"},
+		{"provider", "provider"},
+		{"upstream_account", "selected_auth_id"},
+	} {
+		if v := c.Str(f.param); v != "" {
+			where = append(where, f.column+" = ?")
+			args = append(args, v)
 		}
-		// Câu lệnh đã chặn mốc ngoài khoảng, nhưng một hàng có started_at lạ sẽ
-		// làm tràn mảng; bỏ qua hàng đó chứ không để cả tiến trình dừng.
-		if bucket < 0 || bucket >= int64(window.buckets) {
-			continue
-		}
-		if _, seen := values[key]; !seen {
-			values[key] = make([]int64, window.buckets)
-		}
-		values[key][bucket] += value
-		totals[key] += value
 	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt thống kê: %w", errRows)
+	if v := c.Str("model"); v != "" {
+		where = append(where, "(model_resolved = ? OR model_requested = ?)")
+		args = append(args, v, v)
+	}
+	cond := strings.Join(where, " AND ")
+
+	buckets, errBuckets := analyticsBuckets(a, cond, args, from, bucketMs, rng)
+	if errBuckets != nil {
+		return nil, errBuckets
+	}
+	rows, totals, errRows := analyticsGroupRows(a, group.Expr, groupName, cond, args)
+	if errRows != nil {
+		return nil, errRows
+	}
+	live, errLive := analyticsLive(a, now)
+	if errLive != nil {
+		return nil, errLive
+	}
+	// Hai mươi request gần nhất trên TOÀN bảng, cùng hình dạng hàng với màn hình
+	// Log. Dựng một hình dạng thứ hai ngay tại đây là cách bản trước làm, và nó
+	// đẻ ra một cờ "đã thu" thứ ba, sai với 1.908 trên 1.926 request.
+	recent, errRecent := queryLogRows(a, `ORDER BY started_at DESC LIMIT 20`, nil)
+	if errRecent != nil {
+		return nil, errRecent
 	}
 
-	series := make([]analyticsSeries, 0, len(values))
-	for key, points := range values {
-		series = append(series, analyticsSeries{Key: key, Total: totals[key], Values: points})
-	}
-	// Nhiều tiền nhất trước, rồi tới tên: thứ tự phải ổn định giữa hai lần gọi,
-	// nếu không thì màu của từng đường đổi chỗ ở mỗi lần làm mới.
-	sort.Slice(series, func(i, j int) bool {
-		if series[i].Total != series[j].Total {
-			return series[i].Total > series[j].Total
-		}
-		return series[i].Key < series[j].Key
-	})
-	groupCount := len(series)
-	if len(series) > maxAnalyticsSeries {
-		series = series[:maxAnalyticsSeries]
+	var allTime, latestAt int64
+	if err := a.DB.SQL().QueryRow(
+		`SELECT COUNT(1), COALESCE(MAX(started_at), 0) FROM requests`).
+		Scan(&allTime, &latestAt); err != nil {
+		return nil, fmt.Errorf("đếm toàn bộ request: %w", err)
 	}
 
-	buckets := make([]int64, 0, window.buckets)
-	for i := 0; i < window.buckets; i++ {
-		buckets = append(buckets, from+int64(i)*window.bucketMs)
-	}
-
-	summary, errSummary := analyticsSummary(a, from, to)
-	if errSummary != nil {
-		return nil, errSummary
+	rangeOpts := make([]map[string]any, 0, len(analyticsRanges))
+	for _, r := range analyticsRanges {
+		rangeOpts = append(rangeOpts, map[string]any{"key": r.Key, "label": r.Label})
 	}
 
 	return map[string]any{
-		"range":     rangeName,
-		"group":     groupName,
-		"metric":    metricName,
-		"from":      from,
-		"to":        to,
-		"bucket_ms": window.bucketMs,
-		"buckets":   buckets,
-		"series":    series,
-		// Số nhóm TÌM ĐƯỢC, để màn hình nói được "đang hiện 20 trên 57" thay vì
-		// im lặng cắt bớt.
-		"group_count": groupCount,
-		// Bốn con số của chính khoảng đang xem. Chúng đi kèm biểu đồ chứ không
-		// phải một lời gọi thứ hai: biểu đồ chỉ vẽ được MỘT đại lượng, còn người
-		// đọc luôn muốn biết ba đại lượng kia trên cùng khoảng đó, và hỏi bằng
-		// một lời gọi khác là mở đường cho hai khoảng thời gian lệch nhau.
-		"summary": summary,
-		"ranges":  analyticsRangeOrder,
+		"range":       rng.Key,
+		"range_label": rng.Label,
+		"range_auto":  rangeAuto,
+		"ranges":      rangeOpts,
+		// all_time và latest_at để màn hình phân biệt được "chưa có request nào"
+		// với "có request nhưng nằm ngoài khoảng đang xem" — hai tình huống cần
+		// hai câu nói khác nhau.
+		"all_time":    allTime,
+		"latest_at":   latestAt,
+		"metric":      metric,
+		"group":       groupName,
+		"group_label": group.Label,
+		"from":        from,
+		"to":          now,
+		"bucket_ms":   bucketMs,
+		"buckets":     buckets,
+		"rows":        rows,
+		"totals":      totals,
+		"live":        live,
+		"recent":      recent,
 	}, nil
 }
 
-// analyticsSummary cộng bốn con số của khoảng đang xem.
+// autoRange chọn mốc hẹp nhất còn chứa dữ liệu, dùng khi chưa ai tự chọn mốc.
 //
-// Số lượt và số lỗi đếm trên requests, còn token và tiền cộng trên settlements:
-// một request bị chặn ngay ở cổng vào là một lượt có thật và một lỗi có thật,
-// nhưng nó không có dòng chốt tiền nào. Đếm cả bốn trên settlements sẽ giấu mất
-// đúng nhóm lỗi đáng nhìn nhất.
-func analyticsSummary(a *App, from, to int64) (map[string]int64, error) {
-	var requests, failed, tokens, cost int64
-	errRow := a.DB.SQL().QueryRow(`
-		SELECT COUNT(*),
-			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(cost_micro), 0)
-		  FROM request_view
-		 WHERE started_at >= ? AND started_at < ?`, from, to).
-		Scan(&requests, &failed, &tokens, &cost)
-	if errRow != nil {
-		return nil, fmt.Errorf("cộng số liệu khoảng xem: %w", errRow)
+// Mở đúng mốc có dữ liệu thay vì mốc mặc định: một hệ mới cài, hoặc một hệ vừa
+// đổi cơ sở dữ liệu, sẽ hiện biểu đồ trống trơn ở mốc một ngày và đọc như hỏng.
+func autoRange(a *App) (analyticsRange, bool) {
+	var latest int64
+	if err := a.DB.SQL().QueryRow(
+		`SELECT COALESCE(MAX(started_at), 0) FROM requests`).Scan(&latest); err != nil || latest <= 0 {
+		return analyticsRanges[defaultRangeIndex], false
 	}
-	return map[string]int64{
-		"requests": requests, "failed": failed, "tokens": tokens, "cost_micro": cost,
+	now := store.Now()
+	for _, r := range analyticsRanges {
+		if latest >= now-r.Hours*3600_000 {
+			return r, true
+		}
+	}
+	// Dữ liệu cũ hơn cả mốc rộng nhất: vẫn mở mốc rộng nhất để nhìn thấy được.
+	return analyticsRanges[len(analyticsRanges)-1], true
+}
+
+func analyticsBuckets(a *App, cond string, args []any, from, bucketMs int64,
+	rng analyticsRange) ([]analyticsBucket, error) {
+	count := int(rng.Hours * 60 / rng.BucketM)
+	if count <= 0 {
+		count = 1
+	}
+	out := make([]analyticsBucket, count)
+	for i := range out {
+		out[i].Start = from + int64(i)*bucketMs
+	}
+
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT (started_at - ?) / ? AS b,
+			COUNT(1),
+			COALESCE(SUM(settled_tokens), 0),
+			COALESCE(SUM(cost_micro), 0),
+			COALESCE(SUM(settled_input), 0),
+			COALESCE(SUM(settled_output), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0)
+		  FROM request_view WHERE `+cond+`
+		 GROUP BY b`, append([]any{from, bucketMs}, args...)...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc cột biểu đồ: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var b int64
+		var v analyticsBucket
+		if errScan := rows.Scan(&b, &v.Requests, &v.Tokens, &v.Credit,
+			&v.InTok, &v.OutTok, &v.Failed); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng cột biểu đồ: %w", errScan)
+		}
+		// Câu lệnh đã chặn mốc ngoài khoảng, nhưng một hàng có mốc lạ sẽ làm
+		// tràn mảng; bỏ qua hàng đó chứ không để cả tiến trình dừng.
+		if b < 0 || int(b) >= count {
+			continue
+		}
+		start := out[b].Start
+		v.Start = start
+		out[b] = v
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt cột biểu đồ: %w", errRows)
+	}
+	return out, nil
+}
+
+func analyticsGroupRows(a *App, expr, group, cond string, args []any) ([]analyticsRow, analyticsTotals, error) {
+	var totals analyticsTotals
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT `+expr+` AS g,
+			COUNT(1),
+			COALESCE(SUM(settled_tokens), 0),
+			COALESCE(SUM(settled_input), 0),
+			COALESCE(SUM(settled_output), 0),
+			COALESCE(SUM(cost_micro), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			MAX(started_at)
+		  FROM request_view WHERE `+cond+`
+		 GROUP BY g ORDER BY 2 DESC LIMIT `+fmt.Sprint(maxAnalyticsRows), args...)
+	if errQuery != nil {
+		return nil, totals, fmt.Errorf("đọc bảng xếp hạng: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]analyticsRow, 0, 32)
+	for rows.Next() {
+		var r analyticsRow
+		var last sql.NullInt64
+		if errScan := rows.Scan(&r.Key, &r.Requests, &r.Tokens, &r.InTok, &r.OutTok,
+			&r.Credit, &r.Failed, &last); errScan != nil {
+			return nil, totals, fmt.Errorf("đọc hàng xếp hạng: %w", errScan)
+		}
+		r.LastUsed = last.Int64
+		r.Label, r.Sub = analyticsLabel(a, group, r.Key)
+		out = append(out, r)
+		totals.Requests += r.Requests
+		totals.Tokens += r.Tokens
+		totals.InTok += r.InTok
+		totals.OutTok += r.OutTok
+		totals.Credit += r.Credit
+		totals.Failed += r.Failed
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, totals, fmt.Errorf("duyệt bảng xếp hạng: %w", errRows)
+	}
+	totals.Groups = len(out)
+	return out, totals, nil
+}
+
+// analyticsLabel biến một mã thô thành tên người đọc được.
+//
+// Mã của key và mã credential của máy chủ đều là băm; không ai nhận ra một băm.
+// Key hiện tên đã đặt kèm bốn số cuối (không bao giờ là chuỗi thật), user hiện
+// tên đăng nhập, credential hiện nhãn kèm địa chỉ để phân biệt hai credential
+// cùng một nhà cung cấp.
+func analyticsLabel(a *App, group, key string) (string, string) {
+	switch group {
+	case "user_key":
+		var last4, name, username string
+		if err := a.DB.SQL().QueryRow(`
+			SELECT COALESCE(k.last4, ''), COALESCE(k.name, ''), COALESCE(u.username, '')
+			  FROM keys k LEFT JOIN users u ON u.id = k.user_id
+			 WHERE k.id = ?`, key).Scan(&last4, &name, &username); err != nil {
+			return shortID(key), "key đã xoá"
+		}
+		label := name
+		if label == "" {
+			label = shortID(key)
+		}
+		sub := username
+		if last4 != "" {
+			sub = strings.TrimSpace(sub + " · sk…" + last4)
+		}
+		return label, sub
+	case "user":
+		var username string
+		if err := a.DB.SQL().QueryRow(
+			`SELECT username FROM users WHERE id = ?`, key).Scan(&username); err != nil {
+			return shortID(key), "tài khoản đã xoá"
+		}
+		return username, shortID(key)
+	case "provider_key":
+		var label, baseURL, provider string
+		if err := a.DB.SQL().QueryRow(`
+			SELECT COALESCE(label, ''), COALESCE(base_url, ''), COALESCE(provider, '')
+			  FROM upstream_accounts WHERE id = ?`, key).Scan(&label, &baseURL, &provider); err != nil {
+			return shortID(key), ""
+		}
+		if label == "" {
+			label = shortID(key)
+		}
+		sub := provider
+		if baseURL != "" {
+			sub = strings.TrimSpace(sub + " · " + baseURL)
+		}
+		return label, sub
+	}
+	return key, ""
+}
+
+// shortID cắt một mã dài thành phần đủ để nhận ra mà không tràn ô.
+func shortID(id string) string {
+	if len(id) <= 14 {
+		return id
+	}
+	return id[:6] + "…" + id[len(id)-4:]
+}
+
+// analyticsLive là nhịp hiện tại của hệ: hai mươi ô ba giây cho một phút vừa
+// qua, các nhà cung cấp của năm phút gần nhất, số request đang chạy, và mốc gọi
+// cuối cùng.
+//
+// "Đang chạy" ở lược đồ này là một câu đếm thẳng: request nào chưa có mốc chốt
+// thì đang chạy. Bản trước phải dọn bảng giữ chỗ trước khi đếm vì hold của một
+// request có thể bị request khác đóng hộ, và con số đếm được là hai bảy ba mươi
+// trong khi hệ chỉ chạy một hai lượt. Cột finalized_at bỏ hẳn chuyện đó.
+func analyticsLive(a *App, now int64) (map[string]any, error) {
+	const slotMs = 3000
+	slots := make([]int64, 20)
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT (? - started_at) / ? AS s, COUNT(1)
+		  FROM requests WHERE started_at > ? GROUP BY s`, now, slotMs, now-minuteMs)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc nhịp một phút: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var minuteTotal int64
+	for rows.Next() {
+		var slot, count int64
+		if errScan := rows.Scan(&slot, &count); errScan != nil {
+			return nil, fmt.Errorf("đọc ô nhịp: %w", errScan)
+		}
+		minuteTotal += count
+		if slot >= 0 && int(slot) < len(slots) {
+			// Ô 0 là mới nhất; đảo lại để mảng chạy từ cũ sang mới, cùng chiều
+			// với trục thời gian của biểu đồ ngay dưới nó.
+			slots[len(slots)-1-int(slot)] = count
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt ô nhịp: %w", errRows)
+	}
+
+	type providerLive struct {
+		Provider string `json:"provider"`
+		Requests int64  `json:"requests"`
+		Failed   int64  `json:"failed"`
+		LastUsed int64  `json:"last_used"`
+	}
+	provRows, errProv := a.DB.SQL().Query(`
+		SELECT COALESCE(NULLIF(provider, ''), '(không rõ)'), COUNT(1),
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			MAX(started_at)
+		  FROM request_view WHERE started_at > ?
+		 GROUP BY 1 ORDER BY 2 DESC`, now-5*minuteMs)
+	if errProv != nil {
+		return nil, fmt.Errorf("đọc nhà cung cấp gần nhất: %w", errProv)
+	}
+	defer func() { _ = provRows.Close() }()
+
+	providers := make([]providerLive, 0, 8)
+	for provRows.Next() {
+		var p providerLive
+		var last sql.NullInt64
+		if errScan := provRows.Scan(&p.Provider, &p.Requests, &p.Failed, &last); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
+		}
+		p.LastUsed = last.Int64
+		providers = append(providers, p)
+	}
+	if errRows := provRows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt nhà cung cấp: %w", errRows)
+	}
+
+	var inflight, lastRequest int64
+	if err := a.DB.SQL().QueryRow(
+		`SELECT COUNT(1) FROM requests WHERE finalized_at IS NULL`).Scan(&inflight); err != nil {
+		return nil, fmt.Errorf("đếm request đang chạy: %w", err)
+	}
+	if err := a.DB.SQL().QueryRow(
+		`SELECT COALESCE(MAX(started_at), 0) FROM requests`).Scan(&lastRequest); err != nil {
+		return nil, fmt.Errorf("đọc mốc gọi cuối: %w", err)
+	}
+
+	return map[string]any{
+		"now":          now,
+		"slots":        slots,
+		"slot_ms":      slotMs,
+		"minute_total": minuteTotal,
+		"providers":    providers,
+		"inflight":     inflight,
+		"last_request": lastRequest,
 	}, nil
 }

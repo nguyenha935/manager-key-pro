@@ -552,13 +552,26 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 -- Bản trước để bốn cột tiền ở bốn bảng khác nhau và mỗi màn hình đọc một cột,
 -- nên hai màn hình cạnh nhau nói hai con số. Ở đây tiền chỉ có một nguồn, và
 -- khung nhìn này là chỗ duy nhất cộng nó.
-CREATE VIEW IF NOT EXISTS request_view AS
+-- Khung nhìn là DẪN XUẤT, không phải dữ liệu: bỏ rồi dựng lại ở mỗi lần khởi
+-- động là thao tác O(1) và không chạm một hàng nào. Nhờ vậy đổi định nghĩa
+-- khung nhìn không cần bậc nâng cấp lược đồ, còn "IF NOT EXISTS" thì giữ mãi
+-- định nghĩa của lần cài đầu tiên và mọi cột thêm về sau lặng lẽ không tồn tại.
+DROP VIEW IF EXISTS request_view;
+CREATE VIEW request_view AS
 SELECT
     r.*,
     COALESCE(s.cost_micro, 0)      AS cost_micro,
     COALESCE(s.charged_micro, 0)   AS charged_micro,
     COALESCE(s.uncovered_micro, 0) AS uncovered_micro,
     COALESCE(s.lines, 0)           AS settlement_lines,
+    -- Token của MỌI dòng chốt, kể cả dòng của một lượt bị ngắt giữa chừng. Đây
+    -- là con số cho biểu đồ và cho mọi phép cộng: nó là lượng token đã tiêu
+    -- tiền. Cột total_tokens ngay dưới chỉ lấy dòng đã phục vụ, vì cột token
+    -- trên MỘT DÒNG LOG nói về cái người dùng nhận được — hai câu hỏi khác
+    -- nhau, hai cột khác nhau, không cột nào suy ra được cột kia.
+    COALESCE(s.settled_tokens, 0)  AS settled_tokens,
+    COALESCE(s.settled_input, 0)   AS settled_input,
+    COALESCE(s.settled_output, 0)  AS settled_output,
     COALESCE(v.uncached_input, 0)  AS uncached_input,
     COALESCE(v.cache_read, 0)      AS cache_read,
     COALESCE(v.cache_write, 0)     AS cache_write,
@@ -575,6 +588,9 @@ LEFT JOIN (
            SUM(cost_micro) AS cost_micro,
            SUM(charged_wallet_micro + charged_quota_micro_equiv) AS charged_micro,
            SUM(uncovered_micro) AS uncovered_micro,
+           SUM(total_tokens) AS settled_tokens,
+           SUM(uncached_input + cache_read + cache_write) AS settled_input,
+           SUM(output) AS settled_output,
            COUNT(*) AS lines
       FROM settlements
      GROUP BY request_id
