@@ -3740,7 +3740,7 @@ async function loadCredKeys(force){
   try {
     const r = await apiGet('/upstream/keys');
     const map = {};
-    (r.credentials || []).forEach(c => { map[c.id] = c; });
+    (r.keys || []).forEach(c => { map[c.id] = c; });
     _credKeys = map;
   } catch(e) { /* thiếu bảng tra thì hàng vẫn hiện dữ liệu join sẵn */ }
   return _credKeys;
@@ -3800,13 +3800,27 @@ function credSubLine(id, baseOverride){
   return endpoint || idIdentity(id).sub;
 }
 /* credCellHTML: ô credential dùng cho MỌI bảng — hai dòng, cả hai đều HIỆN. */
+// shortCredID cắt một mã credential dài xuống phần đủ để nhận ra mà không tràn ô.
+function shortCredID(id){
+  const v = String(id || '');
+  return v.length <= 26 ? v : v.slice(0, 18) + '…' + v.slice(-6);
+}
 function credCellHTML(id, tailOverride, baseOverride){
   if (!id) return '<span class="muted">\u2014</span>';
   const keyLine = credKeyLine(id, tailOverride);
   let sub = credSubLine(id, baseOverride);
   if (sub === keyLine) sub = '';
+  // Không tra được thì hiện chính mã credential, đã rút gọn.
+  //
+  // Bản trước nói "không còn trong config" ở đây, và đó là một KẾT LUẬN chứ
+  // không phải một quan sát: danh mục chưa quét tới một credential hoàn toàn
+  // khác với credential đã bị gỡ khỏi config. Câu sai đó đứng trên mọi dòng log
+  // ngay sau một lần đổi cấu hình, và nó bảo người vận hành đi tìm một sự cố
+  // không tồn tại.
   if (!keyLine && !sub) {
-    return '<span class="muted" style="font-size:11px">không còn trong config</span>';
+    return '<span class="mono muted" style="font-size:11px" title="'+esc(id)
+      + '\nDanh mục credential chưa có mã này. Bấm “Quét lại credential” ở trang Bảng giá.">'
+      + esc(shortCredID(id)) + '</span>';
   }
   return '<div class="acct-cell">'
     + (keyLine ? '<span style="font-weight:600">' + esc(keyLine) + '</span>' : '')
