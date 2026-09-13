@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
@@ -337,6 +339,25 @@ type authRow struct {
 	LastSeen     int64  `json:"last_seen"`
 	HostSeenAt   int64  `json:"host_seen_at"`
 	ConfigSeenAt int64  `json:"config_seen_at"`
+
+	// Tail là bốn ký tự cuối của chuỗi credential, cắt từ mã băm. Màn hình gọi
+	// credential bằng đuôi đó chứ bằng cả mã băm thì không ai đọc nổi.
+	Tail string `json:"tail"`
+	// Số lượt gọi upstream đếm từ chính bảng lượt gọi của plugin, không lấy số
+	// máy chủ tự đếm trong bộ nhớ: số đó về 0 ở mỗi lần máy chủ khởi động, nên
+	// nó không trả lời được "credential này hỏng bao nhiêu lần hôm nay".
+	LogSuccess int64 `json:"log_success"`
+	LogFailed  int64 `json:"log_failed"`
+}
+
+// providerRow tóm tắt một nhà cung cấp: bao nhiêu credential của nhà đó.
+//
+// Màn hình đặt hệ số giá cần danh sách này để dựng ô chọn. Thiếu nó, ô chọn
+// rỗng và không ai đặt được hệ số theo nhà cung cấp.
+type providerRow struct {
+	Provider string `json:"provider"`
+	Accounts int64  `json:"accounts"`
+	Ready    int64  `json:"ready"`
 }
 
 func cpaAuths(a *App, c *Ctx) (any, error) {
@@ -367,7 +388,89 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt danh mục credential: %w", errRows)
 	}
-	return map[string]any{"auths": out}, nil
+
+	counts, errCounts := attemptCountsByAuth(a)
+	if errCounts != nil {
+		return nil, errCounts
+	}
+	providers := map[string]*providerRow{}
+	for i := range out {
+		out[i].Tail = credentialTail(out[i].ID)
+		if c := counts[out[i].ID]; c != nil {
+			out[i].LogSuccess, out[i].LogFailed = c.ok, c.failed
+		}
+		pr := providers[out[i].Provider]
+		if pr == nil {
+			pr = &providerRow{Provider: out[i].Provider}
+			providers[out[i].Provider] = pr
+		}
+		pr.Accounts++
+		if out[i].Status == "active" && !out[i].Disabled {
+			pr.Ready++
+		}
+	}
+	providerList := make([]providerRow, 0, len(providers))
+	for _, pr := range providers {
+		providerList = append(providerList, *pr)
+	}
+	sort.Slice(providerList, func(i, j int) bool {
+		return providerList[i].Provider < providerList[j].Provider
+	})
+
+	return map[string]any{"auths": out, "providers": providerList}, nil
+}
+
+// credentialTail cắt phần đuôi nhận ra được của một mã credential.
+//
+// Mã có hai dạng: băm của một api-key ("claude:apikey:107543d3b157") và tên tệp
+// đăng nhập ("antigravity-ai@gmail.com.json"). Chỉ dạng băm mới cần cắt đuôi;
+// dạng tên tệp tự nó đã đọc được, và cắt nó đi là bỏ mất thứ duy nhất nhận ra.
+func credentialTail(id string) string {
+	if !strings.Contains(id, ":") {
+		return ""
+	}
+	if i := strings.LastIndex(id, ":"); i >= 0 && i+1 < len(id) {
+		hash := id[i+1:]
+		if len(hash) > 4 {
+			return hash[len(hash)-4:]
+		}
+		return hash
+	}
+	return ""
+}
+
+type authCount struct{ ok, failed int64 }
+
+// attemptCountsByAuth đếm lượt gọi upstream theo credential.
+//
+// Đếm theo LƯỢT chứ không theo request: một request được gọi lại và phục vụ
+// thành công vẫn phải ghi lần hỏng của credential đầu chuỗi, nếu không thì một
+// credential hỏng liên tục vẫn hiện sạch sẽ chừng nào còn credential khác đỡ
+// cho nó.
+func attemptCountsByAuth(a *App) (map[string]*authCount, error) {
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT auth_id,
+			COALESCE(SUM(CASE WHEN failed = 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN failed = 1 THEN 1 ELSE 0 END), 0)
+		  FROM attempts WHERE auth_id <> '' GROUP BY auth_id`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đếm lượt gọi theo credential: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := map[string]*authCount{}
+	for rows.Next() {
+		var id string
+		var c authCount
+		if errScan := rows.Scan(&id, &c.ok, &c.failed); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng đếm lượt gọi: %w", errScan)
+		}
+		out[id] = &c
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt đếm lượt gọi: %w", errRows)
+	}
+	return out, nil
 }
 
 func cpaModels(a *App, c *Ctx) (any, error) {
