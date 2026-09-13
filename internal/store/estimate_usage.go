@@ -162,8 +162,8 @@ func (r *RequestLogsRepo) SetSettledCost(requestID string, costMicro int64) erro
 	return nil
 }
 
-// PasteUsageSettlement dán số tiền ĐÃ CHỐT của cửa kết toán lên usage_records,
-// HỘI TỤ giữa hai goroutine không ràng buộc thứ tự.
+// PasteUsageSettlement dán số tiền ĐÃ CHỐT của cửa kết toán lên usage_records VÀ
+// request_attempts, HỘI TỤ giữa hai goroutine không ràng buộc thứ tự.
 //
 // VÌ SAO CẦN: sau khi usage.handle thôi quyết tiền, các hàng usage_records của một
 // request mang cost=0/source=NULL. Nhưng trang thống kê (analytics, portal) tính
@@ -218,6 +218,32 @@ func (r *RequestLogsRepo) PasteUsageSettlement(requestID string) (bool, error) {
 			 WHERE `+servedFilter+` AND attempt_no <> `+maxServed,
 			paymentSource, requestID, requestID); errZero != nil {
 			return fmt.Errorf("zero other usage cost: %w", errZero)
+		}
+		// request_attempts.cost ĐI CÙNG LUẬT, VÌ NÓ CŨNG LÀ CỘT HIỂN THỊ TIỀN.
+		//
+		// Cột này do Claim ghi (request_attempts_repo.go:281) bằng giá host ĐÁNG LẼ thu
+		// — con số tính từ số host khai, trước khi qua cửa kết toán. Sau khi host thôi
+		// quyết tiền, không vế nào chỉnh lại nó, nên portal "Chuỗi lượt gọi"
+		// (portal/key_logs.go:89,201 đọc thẳng a.Cost) hiển thị một con số KHÁC HẲN sổ
+		// cái. Đo trên hệ thật: req 46027617 sổ cái 4.125, attempt 705.885 — gấp 171 lần,
+		// đúng chỗ Cậu bắt "chuỗi lượt gọi hiển thị giá cao hơn mọi nơi khác".
+		//
+		// Cùng luật, cùng transaction: lượt PHỤC VỤ mới nhất nhận trọn tổng, các lượt
+		// phục vụ khác về 0, lượt lỗi/0-token giữ nguyên 0. Nên cộng cost của cả chuỗi
+		// luôn ra đúng cost_micro, bất kể chuỗi dài bao nhiêu.
+		const attemptServed = `request_id = ? AND input_tokens + output_tokens > 0`
+		const maxAttempt = `(SELECT MAX(attempt_no) FROM request_attempts WHERE ` + attemptServed + `)`
+		if _, errAttempt := tx.Exec(`
+			UPDATE request_attempts SET cost = ?
+			 WHERE `+attemptServed+` AND attempt_no = `+maxAttempt,
+			costMicro, requestID, requestID); errAttempt != nil {
+			return fmt.Errorf("paste canonical attempt cost: %w", errAttempt)
+		}
+		if _, errZeroAttempt := tx.Exec(`
+			UPDATE request_attempts SET cost = 0
+			 WHERE `+attemptServed+` AND attempt_no <> `+maxAttempt,
+			requestID, requestID); errZeroAttempt != nil {
+			return fmt.Errorf("zero other attempt cost: %w", errZeroAttempt)
 		}
 		return nil
 	})

@@ -257,10 +257,11 @@ func handleInterceptBefore(payload []byte) ([]byte, error) {
 		SourceFormat:   req.SourceFormat,
 		Stream:         req.Stream,
 		ClientIP:       clientIP(req.Headers),
-		RequestExcerpt: captured.Excerpt,
-		RequestBytes:   captured.Bytes,
-		RequestChars:   captured.Chars,
-		RequestPath:    requestPath,
+		RequestExcerpt:         captured.Excerpt,
+		RequestBytes:           captured.Bytes,
+		RequestChars:           captured.Chars,
+		RequestHadCacheControl: captured.HadCacheControl,
+		RequestPath:            requestPath,
 		RequestKind:    kind,
 		PurgeAfter:     captured.PurgeAfter,
 	}); errOpen != nil {
@@ -480,7 +481,8 @@ func observeStreamUsage(requestID, sourceFormat, frame string) {
 	if errRow != nil {
 		return
 	}
-	if !store.InputTokensPlausible(row.RequestBytes, total) {
+	// cache_control: request_bytes gồm cả phần đã cache nên thước vô nghĩa — tha.
+	if !row.RequestHadCacheControl && !store.InputTokensPlausible(row.RequestBytes, total) {
 		return
 	}
 	// CacheSeparate đọc từ TÊN TRƯỜNG của khung (usageNode.cacheSeparate), không từ
@@ -730,7 +732,6 @@ func handleUsage(payload []byte) ([]byte, error) {
 			UpstreamServed:  normalized.Served,
 			TokenSource:     normalized.TokenSource,
 			TokenQuality:    string(normalized.Quality),
-			BillingStatus:   normalized.BillingStatus,
 		}); errAttach != nil {
 			log.Printf("[mkp] attach usage to log: %v", errAttach)
 		}
@@ -776,8 +777,23 @@ func recomputeRequestState(requestID string) {
 	if errRow != nil {
 		return
 	}
+	// KHÔNG hỏi "đã thu chưa" ở đây, và đó là chủ đích.
+	//
+	// Câu đó do chính câu UPDATE của Finalize hỏi sổ cái, nguyên tử trong một câu
+	// SQL. Đọc ở đây rồi ghi vài dòng sau là mở lại đúng cửa sổ đua đã đo được:
+	// hàng 6b0d9ed5 (2026-09-12) có usage ...607 / Finalize ...680 / settle ...743,
+	// nên lần đọc thấy sổ cái trống và lần ghi đè mất nhãn 'charged'.
 	ev := logging.FinalEvidence{HostOutcome: row.Outcome, HostStatus: row.HTTPStatus,
 		HasLastAttempt: false, AnyOutputServed: false, TokenSource: row.UsageSource}
+	// CÂU LỖI GỐC CỦA HOST, đọc từ cột bất biến.
+	//
+	// handleComplete dựng bằng chứng với HostError = req.Error; ở đây không còn
+	// payload nào, nên không đọc lại thì bậc cuối của ClassifyFinal mất manh mối và
+	// trả mã chung 'upstream_failing' đè lên mã thật ('model_cooldown'…). Cột
+	// host_error_message (v23) giữ đúng câu đó và không vòng dọn nào ghi đè.
+	if hostError, errHostError := app.db.RequestLogs().HostErrorByRequest(requestID); errHostError == nil {
+		ev.HostError = hostError
+	}
 	if last, ok := app.db.RequestAttempts().LastAttempt(requestID); ok {
 		ev.HasLastAttempt, ev.LastOutcome, ev.LastStatus = true, last.Outcome, last.HTTPStatus
 		ev.LastCode, ev.LastMessage = last.ErrorCode, last.ErrorMessage
@@ -1002,9 +1018,14 @@ func handleComplete(payload []byte) ([]byte, error) {
 	if errMark := app.db.RequestAttempts().MarkFinal(req.RequestID, 0); errMark != nil {
 		log.Printf("[mkp] mark final attempt: %v", errMark)
 	}
-
-	// Cứu token VÀO nếu đường usage của host không mang nó về.
+	// ĐẶT LẠI NHÃN SAU KHI CHỐT TIỀN — vế này là điều kiện của mục tiêu "log hiện
+	// lên là mọi thứ đã xong".
 	//
+	// Finalize ở trên chạy TRƯỚC settleRecoveredRow, nên hàng vừa ghi mang nhãn của
+	// lúc sổ cái còn trống. Chạy lại đúng bộ giải đó sau khi cửa đã chốt: cùng hàm,
+	// cùng bằng chứng, chỉ khác là giờ sổ cái đã có số. Idempotent nên gọi hai lần
+	// không hại; câu UPDATE bên trong tự hỏi sổ cái nên không có cửa sổ đua.
+	recomputeRequestState(req.RequestID)
 
 	// Chỉ THẤT BẠI và BỊ TỪ CHỐI mới tự hoàn hold của mình.
 	//
@@ -1049,7 +1070,7 @@ func recoverInputTokens(requestID string) {
 	// tương xứng độ dài request. Nhóm khai giả đặt đúng khung usage của nó vào thân
 	// (đo 2026-09-02: 107 hàng hermesgate, "prompt_tokens":20 cho 500.312 byte), nên
 	// không kiểm ở đây thì hook ghi lại y nguyên con số giả rồi hàng rời tập ứng viên.
-	if !store.InputTokensPlausible(logRow.RequestBytes, found.Total()) {
+	if !logRow.RequestHadCacheControl && !store.InputTokensPlausible(logRow.RequestBytes, found.Total()) {
 		found.Found = false
 		found.InputTokens, found.CacheReadTokens, found.CacheCreationTokens = 0, 0, 0
 	}
@@ -1174,7 +1195,12 @@ func needsInputRecovery(l store.RequestLog) bool {
 	// nên hàng có output_tokens = 5 và vế token RA ở dưới sẽ trả false trước khi ai
 	// kịp xét chiều VÀO — 107 hàng đứng ở 20 token cho request 500.312 byte, và
 	// janitor 5 phút sau mới sửa. Anh Hà đã bắt đúng chuyện đợi 5 phút đó.
-	if !store.InputTokensPlausible(l.RequestBytes, l.TotalTokens-l.OutputTokens) {
+	// cache_control: request_bytes gồm cả phần đã cache nên tỉ lệ byte/token vô
+	// nghĩa — KHÔNG lấy nó làm cớ mở lại vòng cứu. Host khai đúng phần chưa cache
+	// (đo 795 token) và AttachUsage đã giữ; mở lại vòng cứu ở đây là ghi
+	// recovered_input_tokens chồng lên số host -> đếm hai lần.
+	if !l.RequestHadCacheControl &&
+		!store.InputTokensPlausible(l.RequestBytes, l.TotalTokens-l.OutputTokens) {
 		return true
 	}
 	// Chiều RA độc lập với recovery_state: cả 15 hàng mất token ra đều mang

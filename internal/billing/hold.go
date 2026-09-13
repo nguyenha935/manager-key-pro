@@ -521,6 +521,19 @@ func Release(db *store.DB, requestID string) {
 
 	// Claim the row first. Whoever flips it from open owns the refund, so a
 	// concurrent settle and release cannot both give the money back.
+	//
+	// KHÔNG thêm chốt "request đã có sổ cái thì đừng hoàn" ở đây, và đó là chủ đích.
+	//
+	// Chốt đó KHÔNG chữa được lỗi gói-không-bị-trừ: đo journal 2026-09-12, dòng
+	// "dong 1 hold cua request da ket thuc" luôn đứng TRƯỚC dòng "khong phu" của
+	// cùng request 20–150ms, tức release chạy khi hàng request_settlements CHƯA tồn
+	// tại và không chốt nào ở đây nhìn thấy được nó. Vế chữa nằm ở cửa kết toán
+	// (applySettlementMoney gọi rechargeAfterRelease khi hold đã bị hoàn).
+	//
+	// Và thêm nó là MỞ một lỗ mới: Settle ghi hàng settlement TRƯỚC khi dịch chuyển
+	// tiền, mà applySettlementMoney thoát sớm khi spend <= 0 (và không được gọi khi
+	// delta == 0), nên có hàng sổ cái mà hold vẫn 'open'. Chốt như vậy làm CẢ HAI
+	// vòng dọn bỏ qua nó mãi mãi — hạn mức giữ oan vĩnh viễn.
 	result, errExec := db.SQL().Exec(
 		`UPDATE reservations SET status = 'released' WHERE reservation_id = ? AND status = 'open'`,
 		requestID)
@@ -575,8 +588,13 @@ func Release(db *store.DB, requestID string) {
 //
 // Trừ theo ĐÚNG đơn vị của từng cửa sổ (unitSpendFor), không quy về micro-credit
 // — quy sai đơn vị là lỗi đã gây ra vòng sửa trước.
+//
+// Nhận SHAPE chứ không nhận UsageRecord: cửa kết toán (applySettlementMoney) dựng
+// UsageRecord với Detail RỖNG và chỉ mang hình dạng đã phân loại, nên rec.Shape()
+// ở đó ra 0 token. Shape là con số duy nhất mọi tầng sau cổng phân loại được đọc —
+// cùng lý do unitSpendFor đọc shape.Total thay vì Detail.TotalTokens.
 func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID string,
-	rec UsageRecord, costMicro int64, now int64) (SettleOutcome, error) {
+	shape Shape, costMicro int64, now int64) (SettleOutcome, error) {
 	out := SettleOutcome{}
 	rows, errRows := loadReservationPackages(db, requestID)
 	if errRows != nil {
@@ -604,9 +622,8 @@ func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID s
 		// hàng per-window (hold.go, nhánh SourceKeyQuota) để hoàn vào chính gói mà
 		// reservation ghi. Đường TRỪ LẠI phải soi đúng gương đó, nếu không hoàn và
 		// trừ nói hai chuyện khác nhau về cùng một hold.
-		return out, rechargeSinglePackage(db, held, keyID, rec, costMicro, now, &out)
+		return out, rechargeSinglePackage(db, held, keyID, shape, costMicro, now, &out)
 	}
-	shape := rec.Shape()
 	for _, row := range rows {
 		spend := unitSpendFor(row.dimension, shape, costMicro)
 		if spend <= 0 {
@@ -624,7 +641,7 @@ func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID s
 	}
 	if len(out.Charged) > 0 {
 		log.Printf("[mkp] request %s: hold da hoan nhung ton %d token — da tru lai han muc",
-			requestID, rec.Detail.TotalTokens)
+			requestID, shape.Total)
 		if errMark := db.KeyPackages().MarkStates(keyID, now); errMark != nil {
 			log.Printf("[mkp] mark states sau khi tru lai: %v", errMark)
 		}
@@ -639,7 +656,7 @@ func rechargeAfterRelease(db *store.DB, held heldReservation, requestID, keyID s
 // dùng — nên gói đo bằng request nhận 1, gói đo bằng token nhận số token, và
 // không chỗ nào quy về micro-credit sai thang.
 func rechargeSinglePackage(db *store.DB, held heldReservation, keyID string,
-	rec UsageRecord, costMicro int64, now int64, out *SettleOutcome) error {
+	shape Shape, costMicro int64, now int64, out *SettleOutcome) error {
 	if held.PackageID == "" {
 		return nil
 	}
@@ -647,7 +664,7 @@ func rechargeSinglePackage(db *store.DB, held heldReservation, keyID string,
 	if errPkg != nil {
 		return fmt.Errorf("load goi de tru lai sau khi hold bi hoan: %w", errPkg)
 	}
-	spend := unitSpendFor(pkg.Dimension, rec.Shape(), costMicro)
+	spend := unitSpendFor(pkg.Dimension, shape, costMicro)
 	if spend <= 0 {
 		return nil
 	}
@@ -837,6 +854,14 @@ func settleSinglePackage(db *store.DB, held heldReservation, requestID, keyID st
 //
 // Release() giữ nguyên tính idempotent nhờ chốt status = 'open', nên gọi nhiều
 // lần hay gọi song song với usage.handle đều an toàn.
+
+// HAI VÒNG DỌN DƯỚI ĐÂY KHÔNG HỎI SỔ CÁI, và đó là chủ đích — xem chú thích trong
+// Release: release chạy TRƯỚC khi hàng request_settlements tồn tại nên chốt đó
+// không thấy gì để chặn, mà thêm nó thì hold của request có sổ cái mà chưa settle
+// xong (spend <= 0, delta == 0) bị bỏ qua mãi mãi.
+//
+// Hold bị hoàn oan KHÔNG mất hạn mức: cửa kết toán tự trừ lại qua
+// rechargeAfterRelease khi settleHoldIn báo HoldWasReleased.
 func ReleaseFinished(db *store.DB) {
 	rows, errQuery := db.SQL().Query(`
 		SELECT reservation_id FROM reservations r

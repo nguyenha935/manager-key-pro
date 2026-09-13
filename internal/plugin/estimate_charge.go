@@ -206,12 +206,15 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 	// trà là thu nhầm khách. Thước là cửa: hàng hợp lý (ratio ≤ 40, gồm b89fcdf9 ở
 	// 3,29) giữ nguyên số đã khai.
 	//
-	// KHÔNG KIỂM CHÉO KHI CÓ CACHE. Cache là bằng chứng input không láo — upstream
-	// phải có input đủ lớn mới cache được. Nếu thay input bằng estimate mà cache >
-	// estimate thì vi phạm `cache ⊂ input` (ConventionSubset) → Classify hạ về
-	// unclassified → bỏ cache. Đo trên hệ thật: request 0dedea27 cache 136k > estimate
-	// 46k → settlement.cache=0 thiếu thu ~34k micro.
-	hasCache := row.CacheReadTokens > 0 || row.CacheCreationTokens > 0
+	// KHÔNG KIỂM CHÉO KHI CÓ CACHE. Thước đo độ dài THÂN REQUEST, mà thân đó chứa CẢ
+	// phần đã cache — nên số ước lượng từ byte là ước lượng của TOÀN prompt. Thay input
+	// bằng nó rồi cộng thêm giá cache lên trên là tính phần cache hai lần. Cache có
+	// mặt cũng chính là bằng chứng prompt đủ lớn, tức không có gì để nghi ngờ nữa.
+	// request_had_cache_control cùng hàng với hasCache: request có prompt caching
+	// thì thân gồm cả phần đã cache, thước request_bytes vô nghĩa. hasCache chỉ bắt
+	// được khi HOST khai cache > 0; nhóm 14 hàng đo 2026-09-12 có host khai cache=0
+	// (out=8, không cache) dù thân MANG cache_control, nên phải có cả cờ này.
+	hasCache := row.CacheReadTokens > 0 || row.CacheCreationTokens > 0 || row.RequestHadCacheControl
 	suspectInput := usingHostInput && !hasCache && !store.InputTokensPlausible(row.RequestBytes, in)
 	if suspectInput {
 		chars := row.RequestChars
@@ -270,8 +273,12 @@ func recoveredShape(row store.RequestLog) (billing.Shape, billing.SettleSource, 
 	// (kể cả claude thật — hàng 5b9a4ee9: cache 199.448 ≤ input 199.450). Nên áp một
 	// quy ước SUBSET cho cả hai nguồn là đúng; áp ConventionIndependent lên chúng là
 	// cộng cache MỘT LẦN NỮA vào con số đã gồm cache — đúng lỗi thu hai lần 147,7
-	// triệu micro. Classify tự hạ về input+output trần nếu một hàng lệch (cache >
-	// input), nên nhánh này không bao giờ thu vượt.
+	// triệu micro.
+	//
+	// SUBSET Ở ĐÂY LÀ GIẢ ĐỊNH MẶC ĐỊNH, KHÔNG PHẢI KHẲNG ĐỊNH. Nhóm hàng còn lại
+	// (cache > input) tự khai rằng cache nằm ngoài, và Classify đọc ra điều đó bằng
+	// chính bất đẳng thức rồi chuyển sang quy ước độc lập — xem chú thích trong
+	// usageshape.go. Nên nhánh này không bao giờ thu vượt mà cũng không bỏ rơi cache.
 	//
 	// Test TestRecoveredChargeCarriesCache bắt ca thân Anthropic: khai 4000+36000+800,
 	// recovered_input_tokens gộp thành 40800, cache tách ra để tính giá riêng.

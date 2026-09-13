@@ -50,6 +50,14 @@ type RequestLog struct {
 	// OutputTokens; đo được 367 hàng có usage về sau khi log sinh nên đường đua
 	// "cứu rồi host lại cộng" là thật, không phải lý thuyết.
 	RecoveredOutputTokens int64
+	// RecoveredCacheReadTokens / RecoveredCacheCreationTokens là MARKER cho phần
+	// CACHE plugin cứu được. SaveRecoveredInput ghi cache THẲNG vào hai cột chung
+	// CacheReadTokens/CacheCreationTokens (để hiển thị ngay khi host im lặng) VÀ
+	// ghi số đó vào hai marker này. AttachUsage cộng số host rồi trừ marker đúng
+	// một lần — cùng khuôn RecoveredOutputTokens. Không có marker thì host về muộn
+	// cộng dồn lên số cứu -> cache gấp đôi (đo 1.761 hàng trên hệ thật).
+	RecoveredCacheReadTokens     int64
+	RecoveredCacheCreationTokens int64
 	// UsageSource: '' | host | body | estimated — xem migrate_v24.go.
 	UsageSource   string
 	Cost          int64
@@ -72,6 +80,11 @@ type RequestLog struct {
 	// RequestChars là SỐ KÝ TỰ của thân request (v30) — nguồn của phép chia khi
 	// phải tự đếm. 0 với hàng cũ, và bậc đếm rơi về RequestBytes cho nhóm đó.
 	RequestChars int64
+	// RequestHadCacheControl: thân request có dùng prompt caching (cache_control)
+	// hay không, đọc ở intercept_before (v37). Khi true, request_bytes KHÔNG còn là
+	// thước hợp lệ cho phần input host khai — thân chứa cả phần đã cache mà host
+	// không tính vào input_tokens — nên mọi cửa gác plausibility phải tha hàng này.
+	RequestHadCacheControl bool
 	// ServedContentChars là số ký tự nội dung upstream ĐÃ TRẢ, cộng dồn theo từng
 	// khung SSE (v30). Đây là chiều RA của phép tự đếm, và nó KHÔNG phụ thuộc trần
 	// 64KB của cột response_body như phép đếm cũ.
@@ -139,6 +152,11 @@ type OpenLogInput struct {
 	// là nguồn của phép chia khi phải tự đếm; RequestBytes chỉ còn là thước kiểm
 	// chéo. Xem migrate_v30.go.
 	RequestChars int64
+	// RequestHadCacheControl: thân request có cache_control (prompt caching) hay
+	// không, đo ở intercept_before. Tắt mọi cửa gác plausibility cho hàng này vì
+	// request_bytes gồm cả phần đã cache mà host không tính vào input. Xem
+	// migrate_v37.go.
+	RequestHadCacheControl bool
 	// RequestPath là đường HTTP host đã nhận (CPA gửi trong Metadata:"request_path").
 	RequestPath string
 	// RequestKind là loại lượt gọi rút ra từ đường đó: "chat" hoặc "count_tokens".
@@ -164,9 +182,9 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 	_, errExec := r.db.sql.Exec(`
 		INSERT INTO request_logs (request_id, trace_id, key_id, user_id, mode,
 			model_requested, source_format, stream, client_ip, request_context,
-			request_bytes, request_chars, request_path, request_kind,
+			request_bytes, request_chars, request_had_cache_control, request_path, request_kind,
 			outcome, started_at, purge_after, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			-- Usage attaches facts only. Lifecycle fields are owned by Finalize
 			-- and requeststate.Resolve; never rewrite the request outcome here.
@@ -198,14 +216,19 @@ func (r *RequestLogsRepo) Open(in OpenLogInput) error {
 			                    COALESCE(excluded.request_bytes,0)),
 			request_chars = MAX(COALESCE(request_logs.request_chars,0),
 			                    COALESCE(excluded.request_chars,0)),
+			-- MAX như request_bytes: một khi đã phát hiện cache_control thì giữ, dù
+			-- lần mở lại sau (hook không đọc được thân) mang 0. cache_control là sự
+			-- thật của prompt, không đổi giữa các lần dispatch cùng request_id.
+			request_had_cache_control = MAX(COALESCE(request_logs.request_had_cache_control,0),
+			                                COALESCE(excluded.request_had_cache_control,0)),
 			request_path = COALESCE(excluded.request_path, request_logs.request_path),
 			request_kind = COALESCE(excluded.request_kind, request_logs.request_kind),
 			started_at = COALESCE(request_logs.started_at, excluded.started_at)`,
 		in.RequestID, nullIfEmpty(in.TraceID), nullIfEmpty(in.KeyID), nullIfEmpty(in.UserID),
 		in.Mode, nullIfEmpty(in.ModelRequested), nullIfEmpty(in.SourceFormat), boolToInt(in.Stream),
 		nullIfEmpty(in.ClientIP), nullIfEmpty(in.RequestExcerpt), in.RequestBytes,
-		in.RequestChars, nullIfEmpty(in.RequestPath), nullIfEmpty(in.RequestKind), now,
-		nullIfZero(in.PurgeAfter), now)
+		in.RequestChars, boolToInt(in.RequestHadCacheControl), nullIfEmpty(in.RequestPath),
+		nullIfEmpty(in.RequestKind), now, nullIfZero(in.PurgeAfter), now)
 	if errExec != nil {
 		return fmt.Errorf("open request log: %w", errExec)
 	}
@@ -256,7 +279,22 @@ type UsageUpdate struct {
 	UpstreamServed  bool
 	TokenSource     string
 	TokenQuality    string
-	BillingStatus   string
+	// KHÔNG có billing_status ở đây, và đó là chủ đích — cùng lý do như trường lỗi
+	// bên dưới.
+	//
+	// billing_status là KẾT LUẬN "đã thu chưa", và nguồn chuẩn của nó là
+	// request_settlements. AttachUsage là đường BẰNG CHỨNG: nó chỉ mang token của
+	// một lượt gọi về. Trước bản này nó vẫn ghi cột đó bằng nhãn của
+	// NormalizeAndValidateUsage — mà hàm ấy gọi requeststate.Resolve KHÔNG đặt
+	// UsageBilled, nên nhãn luôn là 'unverified'.
+	//
+	// Hai hook chạy trên hai hàng đợi không ràng buộc thứ tự, nên cái ghi sau
+	// thắng: đo trên hệ thật 2026-09-12 sau deploy, 3/4 hàng non-stream ra
+	// 'charged' còn 1 hàng (cd3e1de5, cost_micro=319.750, usage về ...713 /
+	// Finalize ...760 / settle ...813) ra 'unverified'. Cùng một đường, chỉ khác
+	// thứ tự đáp.
+	//
+	// Bỏ hẳn trường thay vì bỏ ghi: còn trường thì người sau lại điền.
 	// KHÔNG có trường lỗi ở đây, và đó là chủ đích.
 	//
 	// Lỗi của MỘT LƯỢT GỌI upstream thuộc request_attempts — bảng đó đã có
@@ -283,8 +321,8 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			key_package_id, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens, total_tokens, cost,
 			quota_charged, quota_refunded, ttft_ms, latency_ms, status, fallback_from,
-			upstream_account, upstream_served, token_source, token_quality, billing_status, created_at)
-		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			upstream_account, upstream_served, token_source, token_quality, created_at)
+		VALUES (?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(request_id) DO UPDATE SET
 			-- request.complete có thể về TRƯỚC usage record cuối (hai hook đi trên
 			-- hai hàng đợi). Lúc đó AnyTokensServed chưa thấy token nào nên nó đánh
@@ -364,8 +402,28 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			-- gây hiểu là output không bao giờ trừ.
 			reasoning_tokens = request_logs.reasoning_tokens + excluded.reasoning_tokens,
 			cached_tokens = request_logs.cached_tokens + `+hostInputSQL("cached_tokens")+`,
-			cache_read_tokens = request_logs.cache_read_tokens + `+hostInputSQL("cache_read_tokens")+`,
-			cache_creation_tokens = request_logs.cache_creation_tokens + `+hostInputSQL("cache_creation_tokens")+`,
+			-- CACHE ĐI ĐÚNG KHUÔN output_tokens Ở DƯỚI: cộng số host rồi TRỪ phần cứu
+			-- đúng một lần. SaveRecoveredInput ghi phần cứu THẲNG vào hai cột chung
+			-- cache_read_tokens/cache_creation_tokens (để hiển thị ngay khi host im
+			-- lặng) KÈM marker recovered_cache_*. Không trừ marker thì host về muộn
+			-- cộng dồn lên số cứu -> GẤP ĐÔI (đo 1.761 hàng: 9545ef45 cache_read
+			-- 19.958 = 2×9.979). Marker zero sau lần trừ đầu nên host publish nhiều
+			-- model (PublishAdditionalModel) vẫn cộng dồn hợp lệ, không mất vế nào.
+			--
+			-- Gác theo hostInputSQL > 0: host không khai cache (hoặc khai bị thước
+			-- request_bytes loại) thì GIỮ số cứu, không trừ — đúng chiều của output.
+			cache_read_tokens = request_logs.cache_read_tokens + `+hostInputSQL("cache_read_tokens")+`
+			                    - CASE WHEN `+hostInputSQL("cache_read_tokens")+` > 0
+			                           THEN COALESCE(request_logs.recovered_cache_read_tokens,0)
+			                           ELSE 0 END,
+			recovered_cache_read_tokens = CASE WHEN `+hostInputSQL("cache_read_tokens")+` > 0 THEN 0
+			                                   ELSE COALESCE(request_logs.recovered_cache_read_tokens,0) END,
+			cache_creation_tokens = request_logs.cache_creation_tokens + `+hostInputSQL("cache_creation_tokens")+`
+			                        - CASE WHEN `+hostInputSQL("cache_creation_tokens")+` > 0
+			                               THEN COALESCE(request_logs.recovered_cache_creation_tokens,0)
+			                               ELSE 0 END,
+			recovered_cache_creation_tokens = CASE WHEN `+hostInputSQL("cache_creation_tokens")+` > 0 THEN 0
+			                                       ELSE COALESCE(request_logs.recovered_cache_creation_tokens,0) END,
 			-- Usage của host về SAU lúc plugin đã cứu token vào: hai đường nói về
 			-- CÙNG một lượng token, nên giữ cả hai là đếm hai lần. Số của host
 			-- thắng — nó là nguồn tính tiền, phần cứu chỉ là bản đọc lại từ thân
@@ -434,8 +492,7 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 			fallback_from = COALESCE(excluded.fallback_from, request_logs.fallback_from),
 			upstream_served = request_logs.upstream_served,
 			token_source = CASE WHEN excluded.token_source = 'host' THEN 'host' ELSE COALESCE(request_logs.token_source, excluded.token_source) END,
-			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality),
-			billing_status = COALESCE(excluded.billing_status, request_logs.billing_status)`,
+			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality)`,
 		in.RequestID, nullIfEmpty(in.Provider), nullIfEmpty(in.ModelServed),
 		nullIfEmpty(in.Alias), nullIfEmpty(in.KeyPackageID),
 		in.InputTokens, in.OutputTokens, in.ReasoningTokens, in.CachedTokens,
@@ -443,7 +500,7 @@ func (r *RequestLogsRepo) AttachUsage(in UsageUpdate) error {
 		in.QuotaCharged, in.QuotaRefunded, nullIfZero(in.TTFTMs), nullIfZero(in.LatencyMs),
 		nullIfEmpty(in.Status), nullIfEmpty(in.FallbackFrom),
 		nullIfEmpty(in.UpstreamAccount), boolToInt(in.UpstreamServed), nullIfEmpty(in.TokenSource),
-		nullIfEmpty(in.TokenQuality), nullIfEmpty(in.BillingStatus), Now())
+		nullIfEmpty(in.TokenQuality), Now())
 	if errExec != nil {
 		return fmt.Errorf("attach usage to log: %w", errExec)
 	}
@@ -514,7 +571,24 @@ func (r *RequestLogsRepo) Finalize(in FinalizeInput) error {
 			upstream_served = MAX(request_logs.upstream_served, excluded.upstream_served),
 			token_source = COALESCE(excluded.token_source, request_logs.token_source),
 			token_quality = COALESCE(excluded.token_quality, request_logs.token_quality),
-			billing_status = COALESCE(excluded.billing_status, request_logs.billing_status),
+			-- NHÃN 'ĐÃ THU' HỎI SỔ CÁI TRONG CHÍNH CÂU GHI NÀY, không nhận từ bên gọi.
+			--
+			-- Người gọi phải ĐỌC sổ cái rồi mới GHI, và giữa hai bước đó goroutine kia
+			-- kịp chốt tiền: recomputeRequestState của usage.handle đọc lúc sổ cái còn
+			-- trống (ra 'unverified') rồi ghi đè lên nhãn 'charged' mà request.complete
+			-- vừa ghi xong. Đo trên hệ thật 2026-09-12 sau deploy 11:12: hàng 6b0d9ed5
+			-- usage ...607 / Finalize ...680 / settle ...743, cost_micro 269.245, nhãn
+			-- đọng 'unverified'. Không thứ tự nào của hai hook chữa được — cửa sổ nằm
+			-- GIỮA lần đọc và lần ghi của cùng một lời gọi.
+			--
+			-- SQLite chạy câu này nguyên tử, nên hỏi ngay tại đây thì không còn cửa sổ:
+			-- chốt rồi là 'charged', chưa chốt thì giữ nhãn của bậc thang lifecycle
+			-- (held/released/not_applicable/unverified) do bên gọi đưa xuống.
+			billing_status = CASE
+				WHEN EXISTS (SELECT 1 FROM request_settlements
+				              WHERE request_id = excluded.request_id AND cost_micro > 0)
+				THEN 'charged'
+				ELSE COALESCE(excluded.billing_status, request_logs.billing_status) END,
 			final_error_code = COALESCE(excluded.final_error_code, request_logs.final_error_code)`,
 		in.RequestID, nullIfEmpty(in.Outcome), in.HTTPStatus, nullIfEmpty(in.ErrorType),
 		nullIfEmpty(in.ErrorCode), nullIfEmpty(in.ErrorMessage),
@@ -819,6 +893,12 @@ func (r *RequestLogsRepo) SaveRecoveredInput(in RecoveredInput) (bool, error) {
 		                           THEN usage_source ELSE 'body' END,
 		       cache_read_tokens = ?,
 		       cache_creation_tokens = ?,
+		       -- MARKER: ghi ĐÚNG phần cache vừa cứu vào hai cột chung ở trên.
+		       -- AttachUsage cộng dồn số host rồi trừ marker đúng một lần (cùng
+		       -- khuôn recovered_output_tokens). Thiếu marker thì host về muộn
+		       -- cộng lên số cứu -> cache gấp đôi (1.761 hàng đo được).
+		       recovered_cache_read_tokens = ?,
+		       recovered_cache_creation_tokens = ?,
 		       total_tokens = COALESCE(total_tokens,0) + ?
 		                      - COALESCE(recovered_input_tokens,0)
 		 WHERE request_id = ?
@@ -827,6 +907,7 @@ func (r *RequestLogsRepo) SaveRecoveredInput(in RecoveredInput) (bool, error) {
 		   AND COALESCE(cache_creation_tokens,0) = 0
 `,
 		recovered, in.CacheReadTokens, in.CacheCreationTokens,
+		in.CacheReadTokens, in.CacheCreationTokens,
 		recovered, in.RequestID)
 	if errExec != nil {
 		return false, fmt.Errorf("save recovered input: %w", errExec)
@@ -955,6 +1036,35 @@ func (r *RequestLogsRepo) KindByRequest(requestID string) (string, error) {
 	return kind.String, nil
 }
 
+// HostErrorByRequest trả câu lỗi NGUYÊN VĂN host gửi kèm request.complete, rỗng
+// khi host không nói gì.
+//
+// Cột host_error_message (v23) là BẰNG CHỨNG bất biến: chỉ đường của host ghi,
+// và ghi đúng một lần. Nó sinh ra để mọi lần phân loại LẠI vẫn có manh mối gốc —
+// nhưng cho tới bản này chưa chỗ nào đọc, nên recomputeRequestState dựng bằng
+// chứng THIẾU HostError và ClassifyFinal rơi xuống bậc chung: hàng mang
+// 'model_cooldown' bị đổi thành 'upstream_failing' mỗi lần usage.handle về sau.
+//
+// Đọc MỘT cột, cùng khuôn KindByRequest: nó nằm trên đường phục vụ.
+func (r *RequestLogsRepo) HostErrorByRequest(requestID string) (string, error) {
+	if requestID == "" {
+		return "", nil
+	}
+	var hostError sql.NullString
+	if errRow := r.db.sql.QueryRow(
+		`SELECT host_error_message FROM request_logs WHERE request_id = ?`,
+		requestID).Scan(&hostError); errRow != nil {
+		if errRow == sql.ErrNoRows {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read host error message: %w", errRow)
+	}
+	if !hostError.Valid {
+		return "", nil
+	}
+	return hostError.String, nil
+}
+
 const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	COALESCE(key_id,''), COALESCE(user_id,''), mode,
 	COALESCE(model_requested, model, ''), COALESCE(model_served, model, ''),
@@ -970,8 +1080,10 @@ const requestLogColumns = `id, COALESCE(request_id,''), COALESCE(trace_id,''),
 	COALESCE(key_package_id,''), COALESCE(alias,''), COALESCE(fallback_from,''),
 	COALESCE(upstream_account,''),
 	COALESCE(recovered_output_tokens,0),
+	COALESCE(recovered_cache_read_tokens,0), COALESCE(recovered_cache_creation_tokens,0),
 	COALESCE(client_ip,''), COALESCE(request_context,''), COALESCE(response_body,''),
 	COALESCE(request_bytes,0), COALESCE(request_chars,0),
+	COALESCE(request_had_cache_control,0),
 	COALESCE(served_content_chars,0),
 	COALESCE(request_path,''), COALESCE(request_kind,''),
 	COALESCE(started_at,0), COALESCE(completed_at,0), COALESCE(purge_after,0), created_at,
@@ -990,8 +1102,9 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 		&l.QuotaReserved, &l.QuotaCharged, &l.QuotaRefunded, &l.KeyPackageID,
 		&l.Alias, &l.FallbackFrom, &l.UpstreamAccount,
 		&l.RecoveredOutputTokens,
+		&l.RecoveredCacheReadTokens, &l.RecoveredCacheCreationTokens,
 		&l.ClientIP, &l.RequestExcerpt, &l.ResponseExcerpt, &l.RequestBytes,
-		&l.RequestChars, &l.ServedContentChars, &l.RequestPath, &l.RequestKind,
+		&l.RequestChars, &l.RequestHadCacheControl, &l.ServedContentChars, &l.RequestPath, &l.RequestKind,
 		&l.StartedAt, &l.CompletedAt, &l.PurgeAfter, &l.CreatedAt,
 		&l.UpstreamAttempted, &l.UpstreamServed, &l.TokenSource, &l.TokenQuality,
 		&l.BillingStatus, &l.FinalErrorCode); errScan != nil {

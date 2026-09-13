@@ -89,9 +89,18 @@ func implausibleInputSQL() string {
 // giữa những con số ĐO ĐƯỢC; với một con số lệch thước 4.700 lần nó biến 125.000
 // token đếm được thành 20 — và vì hai hook đi trên hai hàng đợi, thứ tự tới không
 // bảo đảm nên không thể dựa vào "usage luôn về trước request.complete".
+//
+// NGOẠI LỆ CACHE_CONTROL: khi request_had_cache_control = 1, request_bytes KHÔNG
+// còn là thước hợp lệ cho phần input host khai và cửa gác bị TẮT cho hàng đó.
+// Đo trên hệ thật 2026-09-12: Claude Code gửi trọn ~140KB (CLAUDE.md + tool
+// schema) để CACHE, host chỉ khai phần CHƯA cache (795 token). request_bytes đo cả
+// phần đã cache nên 140.289/795 = 176 > 40 — cửa gác zero-hoá 795 token thật, làm
+// cột In hiện 0 VÀ thu thiếu input. cache_control nằm ở THÂN REQUEST của client,
+// nguồn upstream khai giả không chạm được, nên đây là tín hiệu an toàn để tha.
 func implausibleExcludedInputSQL() string {
-	return ratioSQL(`COALESCE(request_logs.request_bytes,0)`,
-		`COALESCE(excluded.total_tokens,0) - COALESCE(excluded.output_tokens,0)`)
+	return `(COALESCE(request_logs.request_had_cache_control,0) = 0 AND ` +
+		ratioSQL(`COALESCE(request_logs.request_bytes,0)`,
+			`COALESCE(excluded.total_tokens,0) - COALESCE(excluded.output_tokens,0)`) + `)`
 }
 
 // hostInputSQL trả PHẦN VÀO của usage record đang tới SAU kiểm chéo: chính nó khi
