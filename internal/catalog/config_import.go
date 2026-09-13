@@ -3,6 +3,7 @@ package catalog
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -27,9 +28,34 @@ type hostConfig struct {
 
 // hostKeyBlock là một mục *-api-key.
 type hostKeyBlock struct {
-	APIKey   string `yaml:"api-key"`
-	BaseURL  string `yaml:"base-url"`
-	ProxyURL string `yaml:"proxy-url"`
+	APIKey   string            `yaml:"api-key"`
+	BaseURL  string            `yaml:"base-url"`
+	ProxyURL string            `yaml:"proxy-url"`
+	Prefix   string            `yaml:"prefix"`
+	Headers  map[string]string `yaml:"headers"`
+}
+
+// sortedHeaders chép đúng config.FormatSortedHeaders của máy chủ: tên và giá
+// trị mỗi đầu mục, theo thứ tự tên, mỗi phần kết bằng một byte 0. Nó là một
+// PHẦN của phép băm định danh, nên một khoảng trắng khác đi là một định danh
+// khác đi.
+func sortedHeaders(headers map[string]string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(headers[k])
+		b.WriteByte(0)
+	}
+	return b.String()
 }
 
 // hostCompat là một khối nhà cung cấp tương thích OpenAI.
@@ -37,6 +63,8 @@ type hostCompat struct {
 	Name          string          `yaml:"name"`
 	Disabled      bool            `yaml:"disabled"`
 	BaseURL       string          `yaml:"base-url"`
+	APIKey        string          `yaml:"api-key"`
+	ProxyURL      string          `yaml:"proxy-url"`
 	APIKeyEntries []hostCompatKey `yaml:"api-key-entries"`
 }
 
@@ -109,7 +137,8 @@ func importFromHostConfig(path string) ([]account, map[string]string, error) {
 				// chạm chạy cùng nhịp với máy chủ.
 				continue
 			}
-			id := idGen.next(group.kind, key, block.BaseURL)
+			id := idGen.next(group.kind, key, block.BaseURL, block.ProxyURL, block.Prefix,
+				sortedHeaders(block.Headers))
 			add(id, group.provider, group.kind, block.BaseURL, "active", key)
 		}
 	}
@@ -143,6 +172,12 @@ func importFromHostConfig(path string) ([]account, map[string]string, error) {
 			}
 			continue
 		}
+		if strings.TrimSpace(compat.APIKey) != "" {
+			// Khoá khai ngay trên khối, không qua api-key-entries.
+			id := idGen.next(kind, compat.APIKey, compat.BaseURL, compat.ProxyURL)
+			add(id, provider, kind, compat.BaseURL, status, strings.TrimSpace(compat.APIKey))
+			continue
+		}
 		// Không khai khoá nào: máy chủ vẫn tổng hợp một credential, băm riêng
 		// địa chỉ gốc.
 		add(idGen.next(kind, compat.BaseURL), provider, kind, compat.BaseURL, status, "")
@@ -151,7 +186,8 @@ func importFromHostConfig(path string) ([]account, map[string]string, error) {
 	for _, block := range cfg.VertexKey {
 		// Vertex KHÔNG bỏ qua khoá rỗng — máy chủ tổng hợp credential trong cả
 		// hai trường hợp, nên khoá rỗng vẫn phải được băm.
-		id := idGen.next("vertex:apikey", block.APIKey, block.BaseURL, block.ProxyURL)
+		id := idGen.next("vertex:apikey", block.APIKey, block.BaseURL, block.ProxyURL,
+			block.Prefix, sortedHeaders(block.Headers))
 		add(id, "vertex", "vertex:apikey", block.BaseURL, "active", strings.TrimSpace(block.APIKey))
 	}
 
