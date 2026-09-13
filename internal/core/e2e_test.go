@@ -1,0 +1,377 @@
+package core
+
+import (
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
+)
+
+// Đơn giá thử: 1 token vào giá 1 micro, 1 token ra giá 10 micro, đọc đệm 0,1
+// micro. Mọi con số dưới đây tính được bằng tay từ ba số đó.
+
+func TestLuongChotNgayTaiKhungKetThuc(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r1", true, `{"messages":[{"role":"user","content":"xin chào"}]}`)
+	h.picked("r1", "claude:oauth:abc")
+	h.chunk("r1", 0, frameStart(1000, 0))
+	h.chunk("r1", 1, frameText("chào Cậu"))
+	h.chunk("r1", 2, frameDelta(200))
+	h.chunk("r1", 3, frameStop)
+
+	row := h.requestRow("r1")
+	if !row.HasFinal {
+		t.Fatal("khung kết thúc đã đi qua mà request vẫn chưa chốt")
+	}
+	if row.Outcome != "ok" {
+		t.Fatalf("kết quả = %q, muốn ok", row.Outcome)
+	}
+	if row.ErrorCode != "" {
+		t.Fatalf("request thành công vẫn mang mã lỗi %q", row.ErrorCode)
+	}
+	if row.FinalizedBy != request.ByFinalFrame {
+		t.Fatalf("chốt tại %q, muốn %q", row.FinalizedBy, request.ByFinalFrame)
+	}
+
+	s, ok := h.settlement("r1", money.AttemptKeyServed)
+	if !ok {
+		t.Fatal("không có dòng chốt cho lượt đã phục vụ")
+	}
+	if s.Kind != money.KindServed {
+		t.Fatalf("loại dòng chốt = %q, muốn %q", s.Kind, money.KindServed)
+	}
+	// 1.000 token vào × 1 + 200 token ra × 10 = 3.000 micro.
+	if s.CostMicro != 3000 {
+		t.Fatalf("tiền = %d micro, muốn 3000", s.CostMicro)
+	}
+	// Hai con số này lệch nhau là dấu hiệu tiền chốt sau khi log đã hiện.
+	if row.FinalizedAt != s.SettledAt {
+		t.Fatalf("mốc chốt log %d khác mốc chốt tiền %d", row.FinalizedAt, s.SettledAt)
+	}
+	if got := h.holdStatus("r1"); got != "settled" {
+		t.Fatalf("phần giữ chỗ ở trạng thái %q, muốn settled", got)
+	}
+	if got := h.viewCost("r1"); got != 3000 {
+		t.Fatalf("khung nhìn trả %d micro, muốn 3000", got)
+	}
+}
+
+func TestLuotKetThucVeSauKhongDoiDuocGiNua(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r2", true, `{"messages":[]}`)
+	h.chunk("r2", 0, frameStart(500, 0))
+	h.chunk("r2", 1, frameDelta(100))
+	h.chunk("r2", 2, frameStop)
+
+	before := h.requestRow("r2")
+	beforeSettle, _ := h.settlement("r2", money.AttemptKeyServed)
+	beforeUsed := h.usedAmount()
+
+	// Máy chủ báo thất bại SAU khi khung kết thúc đã chốt. Không được đổi gì.
+	h.complete("r2", "failed", 500, "nhà cung cấp lỗi")
+
+	after := h.requestRow("r2")
+	afterSettle, _ := h.settlement("r2", money.AttemptKeyServed)
+	if after != before {
+		t.Fatalf("hàng request đổi sau khi đã chốt: %+v rồi %+v", before, after)
+	}
+	if afterSettle != beforeSettle {
+		t.Fatalf("dòng chốt đổi sau khi đã chốt: %+v rồi %+v", beforeSettle, afterSettle)
+	}
+	if got := h.usedAmount(); got != beforeUsed {
+		t.Fatalf("hạn mức đã dùng đổi từ %d thành %d sau khi đã chốt", beforeUsed, got)
+	}
+	if n := h.countSettlements("r2"); n != 1 {
+		t.Fatalf("có %d dòng chốt, muốn đúng 1", n)
+	}
+}
+
+func TestDaTraChuRoiMoiDutThiVanTinhTien(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r3", true, `{"messages":[]}`)
+	h.chunk("r3", 0, frameStart(400, 0))
+	h.chunk("r3", 1, frameText("một phần câu trả lời"))
+	h.chunk("r3", 2, frameDelta(50))
+	// Không có khung kết thúc: người gọi đóng kết nối giữa chừng.
+	h.complete("r3", "canceled", 0, "client đóng kết nối")
+
+	row := h.requestRow("r3")
+	if row.Outcome != "failed" {
+		t.Fatalf("kết quả = %q, muốn failed", row.Outcome)
+	}
+	if row.ErrorCode != "interrupted_after_output" {
+		t.Fatalf("mã lỗi = %q, muốn interrupted_after_output", row.ErrorCode)
+	}
+	s, ok := h.settlement("r3", money.AttemptKeyServed)
+	if !ok {
+		t.Fatal("thiếu dòng chốt")
+	}
+	if s.Kind != money.KindInterrupted {
+		t.Fatalf("loại dòng chốt = %q, muốn %q", s.Kind, money.KindInterrupted)
+	}
+	// 400 × 1 + 50 × 10 = 900 micro. Đã phục vụ thì phải thu.
+	if s.CostMicro != 900 {
+		t.Fatalf("tiền = %d micro, muốn 900", s.CostMicro)
+	}
+	if s.ChargedQuota != 900 {
+		t.Fatalf("thu từ hạn mức = %d, muốn 900", s.ChargedQuota)
+	}
+}
+
+func TestChuaTraChuNaoThiHoanNguyen(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r4", true, `{"messages":[]}`)
+	usedAfterHold := h.usedAmount()
+	if usedAfterHold == 0 {
+		t.Fatal("nhận request mà không giữ chỗ nào")
+	}
+	h.complete("r4", "canceled", 0, "client đóng kết nối")
+
+	row := h.requestRow("r4")
+	if row.ErrorCode != "client_canceled" {
+		t.Fatalf("mã lỗi = %q, muốn client_canceled", row.ErrorCode)
+	}
+	s, ok := h.settlement("r4", money.AttemptKeyServed)
+	if !ok {
+		t.Fatal("thiếu dòng chốt")
+	}
+	if s.Kind != money.KindReleased || s.CostMicro != 0 {
+		t.Fatalf("dòng chốt = %q tiền %d, muốn released và 0", s.Kind, s.CostMicro)
+	}
+	if got := h.usedAmount(); got != 0 {
+		t.Fatalf("hạn mức đã dùng = %d sau khi hoàn nguyên, muốn 0", got)
+	}
+	if got := h.holdStatus("r4"); got != "released" {
+		t.Fatalf("phần giữ chỗ ở trạng thái %q, muốn released", got)
+	}
+}
+
+func TestDuongKhongPhaiLuongChotTaiThanDayDu(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r5", false, `{"messages":[]}`)
+	h.body("r5", 200, `{"usage":{"input_tokens":800,"output_tokens":300},"content":[{"type":"text","text":"xong"}]}`)
+
+	row := h.requestRow("r5")
+	if row.FinalizedBy != request.ByBody {
+		t.Fatalf("chốt tại %q, muốn %q", row.FinalizedBy, request.ByBody)
+	}
+	if row.Outcome != "ok" {
+		t.Fatalf("kết quả = %q, muốn ok", row.Outcome)
+	}
+	s, _ := h.settlement("r5", money.AttemptKeyServed)
+	// 800 × 1 + 300 × 10 = 3.800 micro.
+	if s.CostMicro != 3800 {
+		t.Fatalf("tiền = %d micro, muốn 3800", s.CostMicro)
+	}
+}
+
+func TestLuotDemTokenKhongGiuChoKhongTinhTien(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admitCount("r6")
+
+	row := h.requestRow("r6")
+	if row.Outcome != "ok" {
+		t.Fatalf("lượt đếm ra kết quả %q, muốn ok", row.Outcome)
+	}
+	if row.ErrorCode != "" {
+		t.Fatalf("lượt đếm mang mã lỗi %q", row.ErrorCode)
+	}
+	if n := h.countSettlements("r6"); n != 0 {
+		t.Fatalf("lượt đếm sinh %d dòng chốt, muốn 0", n)
+	}
+	if got := h.usedAmount(); got != 0 {
+		t.Fatalf("lượt đếm tiêu %d hạn mức, muốn 0", got)
+	}
+	if got := h.holdStatus("r6"); got != "" {
+		t.Fatalf("lượt đếm tạo phần giữ chỗ trạng thái %q", got)
+	}
+}
+
+func TestLuotKhacBiNgatDuocChotRieng(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r7", true, `{"messages":[]}`)
+	h.picked("r7", "claude:oauth:B")
+	h.chunk("r7", 0, frameStart(100, 0))
+	h.chunk("r7", 1, frameDelta(20))
+	h.chunk("r7", 2, frameStop)
+
+	costServed, _ := h.settlement("r7", money.AttemptKeyServed)
+
+	// Máy chủ báo về một lượt KHÁC, trên credential khác, đã trả chữ rồi hỏng.
+	h.usage("claude:oauth:A", true, 500, 60, "")
+
+	if n := h.countSettlements("r7"); n != 2 {
+		t.Fatalf("có %d dòng chốt, muốn 2 (một đã phục vụ, một bị ngắt)", n)
+	}
+	after, _ := h.settlement("r7", money.AttemptKeyServed)
+	if after != costServed {
+		t.Fatal("dòng chốt của lượt đã phục vụ bị sửa khi bản ghi mức dùng về")
+	}
+	// Khung nhìn phải cộng cả hai dòng: 100×1+20×10 = 300, cộng 500×1+60×10 = 1.100.
+	if got := h.viewCost("r7"); got != 300+1100 {
+		t.Fatalf("khung nhìn trả %d micro, muốn %d", got, 300+1100)
+	}
+}
+
+func TestCungCredentialThiChiDoiChieuChuKhongThuThem(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r8", true, `{"messages":[]}`)
+	h.picked("r8", "claude:oauth:A")
+	h.chunk("r8", 0, frameStart(100, 0))
+	h.chunk("r8", 1, frameDelta(20))
+	h.chunk("r8", 2, frameStop)
+
+	h.usage("claude:oauth:A", true, 100, 20, "")
+
+	if n := h.countSettlements("r8"); n != 1 {
+		t.Fatalf("có %d dòng chốt, muốn đúng 1", n)
+	}
+}
+
+func TestHetHanMucThiTuChoiNgayTaiCua(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(1) // gần như không có chỗ
+
+	raw := h.admit("r9", true, `{"messages":[]}`)
+	if len(raw) == 0 || string(raw) == "{}" {
+		t.Fatal("hết hạn mức mà request vẫn đi tiếp")
+	}
+	row := h.requestRow("r9")
+	if row.Outcome != "failed" || row.ErrorCode != "quota_exhausted" {
+		t.Fatalf("kết quả %q mã %q, muốn failed và quota_exhausted", row.Outcome, row.ErrorCode)
+	}
+	if n := h.countSettlements("r9"); n != 0 {
+		t.Fatalf("lần từ chối sinh %d dòng chốt, muốn 0", n)
+	}
+}
+
+func TestModelChuaCoGiaThiTuChoi(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	payload := mustJSON(t, map[string]any{
+		"RequestID": "r10", "SourceFormat": "claude",
+		"Model": "model-la-chua-ai-niem-yet", "RequestedModel": "model-la-chua-ai-niem-yet",
+		"Stream": true, "Body": []byte(`{}`),
+		"Metadata": map[string]any{
+			"mkp.key_id": h.keyID, "mkp.user_id": h.userID, "request_path": "/v1/messages",
+		},
+	})
+	if _, err := h.engine.Admit(payload); err != nil {
+		t.Fatalf("cổng vào: %v", err)
+	}
+	row := h.requestRow("r10")
+	if row.ErrorCode != "model_unpriced" {
+		t.Fatalf("mã lỗi = %q, muốn model_unpriced", row.ErrorCode)
+	}
+	var hits int64
+	if err := h.db.SQL().QueryRow(
+		`SELECT hits FROM unpriced_models WHERE model = ?`, "model-la-chua-ai-niem-yet").
+		Scan(&hits); err != nil {
+		t.Fatalf("model bị từ chối không được ghi vào bảng chưa có giá: %v", err)
+	}
+	if hits != 1 {
+		t.Fatalf("số lần bị chặn = %d, muốn 1", hits)
+	}
+}
+
+func TestGoiDoBangTokenTruDungDonViCuaNo(t *testing.T) {
+	h := newHarness(t)
+	total := int64(100_000)
+	h.attach(plans.Line{Dimension: plans.DimensionToken, TotalAmount: &total})
+
+	h.admit("r11", true, `{"messages":[]}`)
+	h.chunk("r11", 0, frameStart(1000, 0))
+	h.chunk("r11", 1, frameDelta(200))
+	h.chunk("r11", 2, frameStop)
+
+	// Gói đo bằng token phải bị trừ 1.200 token, KHÔNG phải 3.000 micro tiền.
+	if got := h.usedAmount(); got != 1200 {
+		t.Fatalf("hạn mức token đã dùng = %d, muốn 1200", got)
+	}
+	s, _ := h.settlement("r11", money.AttemptKeyServed)
+	if s.TotalTokens != 1200 {
+		t.Fatalf("tổng token đã chốt = %d, muốn 1200", s.TotalTokens)
+	}
+}
+
+func TestSoDuLuonBangTongSoCai(t *testing.T) {
+	h := newHarness(t)
+	// Không gắn gói nào: mọi thứ đi qua ví.
+	if _, err := h.db.SQL().Exec(
+		`UPDATE keys SET overflow_to_wallet = 1 WHERE id = ?`, h.keyID); err != nil {
+		t.Fatalf("bật tính tiếp vào ví: %v", err)
+	}
+	if _, err := h.db.SQL().Exec(
+		`UPDATE users SET balance = 5000000 WHERE id = ?`, h.userID); err != nil {
+		t.Fatalf("nạp ví: %v", err)
+	}
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO credit_ledger (user_id, key_id, delta, reason, balance_after, created_at)
+		VALUES (?,'',5000000,'recharge',5000000,0)`, h.userID); err != nil {
+		t.Fatalf("ghi sổ nạp ví: %v", err)
+	}
+
+	for _, id := range []string{"w1", "w2", "w3"} {
+		h.admit(id, true, `{"messages":[]}`)
+		h.chunk(id, 0, frameStart(1000, 0))
+		h.chunk(id, 1, frameDelta(100))
+		h.chunk(id, 2, frameStop)
+	}
+
+	if h.balance() != h.ledgerSum() {
+		t.Fatalf("số dư %d khác tổng sổ cái %d", h.balance(), h.ledgerSum())
+	}
+	// Mỗi lượt 1.000 × 1 + 100 × 10 = 2.000 micro, ba lượt là 6.000.
+	if got := 5_000_000 - h.balance(); got != 6000 {
+		t.Fatalf("đã thu %d micro, muốn 6000", got)
+	}
+}
+
+func TestKhoiDongLaiThiDongRequestConTreo(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+
+	h.admit("r12", true, `{"messages":[]}`)
+	h.chunk("r12", 0, frameStart(100, 0))
+	// Tiến trình chết ở đây: bộ gom số liệu trong bộ nhớ mất theo.
+	h.engine = &request.Engine{
+		DB:       h.db,
+		Ledger:   money.Ledger{Quota: quotaAdapter{}, Wallet: walletAdapter{}},
+		Gate:     gateAdapter{db: h.db, served: func(string) (bool, bool) { return true, true }},
+		Served:   alwaysServed{},
+		Settings: settingsAdapter{db: h.db},
+	}
+
+	n, err := h.engine.CloseOrphans()
+	if err != nil {
+		t.Fatalf("đóng request còn treo: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("đóng được %d request còn treo, muốn 1", n)
+	}
+	row := h.requestRow("r12")
+	if row.ErrorCode != "plugin_restarted" {
+		t.Fatalf("mã lỗi = %q, muốn plugin_restarted", row.ErrorCode)
+	}
+	if got := h.usedAmount(); got != 0 {
+		t.Fatalf("hạn mức chưa được hoàn: còn %d", got)
+	}
+}

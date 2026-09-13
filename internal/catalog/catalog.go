@@ -1,0 +1,541 @@
+// Package catalog giữ danh mục credential mà máy chủ đang có, và danh sách
+// model máy chủ đang phục vụ.
+//
+// BỐN NGUỒN, MỘT BẢNG. Không nguồn nào một mình nhìn thấy đủ:
+//
+//	1 máy chủ    danh sách credential máy chủ tự khai, qua một hàm gọi lại do
+//	             người gọi truyền vào. Đây là câu trả lời của CHÍNH máy chủ,
+//	             nhưng nó chỉ liệt kê credential có tệp.
+//	2 tệp cấu hình  credential dạng api-key khai trong config.yaml. Máy chủ tổng
+//	             hợp chúng lúc chạy nên chúng KHÔNG xuất hiện ở nguồn 1.
+//	4 thư mục xác thực  credential dạng OAuth, mỗi cái một tệp JSON.
+//	8 lúc chọn credential  quan sát thụ động trên đường request.
+//
+// Cột sources là cờ bit ghi lại nguồn nào đang thấy một credential, nên câu
+// hỏi "vì sao hàng này còn ở đây" luôn có câu trả lời. Hàng không nguồn nào
+// còn thấy được đặt status='gone' chứ KHÔNG xoá: ràng buộc của key và hàng
+// nhật ký cũ vẫn trỏ tới nó, và xoá là làm mù mọi thứ đã đi qua nó.
+//
+// KHÔNG NUỐT LỖI. Mọi lỗi của mọi nguồn vào Report.Errors và đi ra tới giao
+// diện. Bản trước nuốt lỗi ở nhiều nhánh — chỉ ghi một dòng nhật ký rồi đi
+// tiếp — nên một thư mục đọc không được trông y hệt một thư mục rỗng, và tệ
+// hơn: có nhánh xoá hàng cũ NGAY CẢ KHI lần ghi mới vừa thất bại. Ở đây phép
+// ghi nằm trong một giao dịch, và phép dọn chỉ chạy khi MỌI nguồn được cấu
+// hình đều đọc trót lọt.
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Cờ bit của cột upstream_accounts.sources.
+const (
+	SourceHost    int64 = 1
+	SourceConfig  int64 = 2
+	SourceAuthDir int64 = 4
+	SourcePick    int64 = 8
+)
+
+// scanMask là ba nguồn QUÉT ĐƯỢC: chúng liệt kê đủ tập credential trong một
+// lần chạy, nên một lần quét trót lọt có quyền kết luận cái gì không còn. Bit
+// quan sát lúc chọn credential không nằm trong đây vì nó chỉ thấy cái đang có
+// lưu lượng.
+const scanMask = SourceHost | SourceConfig | SourceAuthDir
+
+// TTLMillis là hạn dùng lại kết quả làm tươi gần nhất. Quá hạn thì lần gọi kế
+// tiếp làm tươi ĐỒNG BỘ, để người gọi luôn cầm dữ liệu đã kiểm chứng thay vì
+// một bản chụp cũ không biết cũ bao lâu.
+const TTLMillis int64 = 20_000
+
+// Config là mọi thứ Refresh cần biết để tìm credential.
+type Config struct {
+	// HostConfigPath là config.yaml của máy chủ. Rỗng thì bỏ qua nguồn 2, và
+	// cũng bỏ qua việc làm tươi model vì cổng loopback đọc từ chính tệp này.
+	HostConfigPath string
+	// AuthDirs là các thư mục xác thực ứng viên. Rỗng thì suy ra từ
+	// HostConfigPath bằng DefaultAuthDirs.
+	AuthDirs []string
+	// FetchHostAuths hỏi máy chủ danh sách credential của nó. Người gọi truyền
+	// vào vì chỉ lớp plugin mới nói chuyện được với máy chủ; gói này không biết
+	// giao thức đó và không cần biết.
+	FetchHostAuths func() ([]HostAuth, error)
+}
+
+// HostAuth là một credential máy chủ khai.
+type HostAuth struct {
+	ID       string
+	Provider string
+	Kind     string
+	Label    string
+	Status   string
+	Disabled bool
+}
+
+// Report là kết quả một lần làm tươi. Nó đi thẳng ra giao diện, nên mọi con số
+// ở đây phải là cái vừa đo được, không phải cái được cộng dồn ở đâu khác.
+type Report struct {
+	RefreshedAt int64
+	// FromCache: chưa quá hạn nên không quét lại, các con số là của lần trước.
+	FromCache    bool
+	HostCount    int
+	ConfigCount  int
+	AuthDirCount int
+	ModelCount   int
+	// GoneCount là số hàng vừa bị đặt status='gone' trong lần này.
+	GoneCount int
+	// Pruned: phép dọn có chạy hay không. false kèm một dòng trong Errors nghĩa
+	// là danh mục có thể đang giữ hàng đã chết, và đó là tin phải hiện ra.
+	Pruned bool
+	Errors []string
+}
+
+func (r *Report) fail(format string, args ...any) {
+	r.Errors = append(r.Errors, fmt.Sprintf(format, args...))
+}
+
+// account là một hàng upstream_accounts đang chờ ghi.
+type account struct {
+	ID       string
+	Provider string
+	Kind     string
+	Label    string
+	BaseURL  string
+	Status   string
+	Disabled bool
+	Source   int64
+}
+
+// Bộ nhớ đệm của TTL. Chỉ giữ báo cáo gần nhất; dữ liệu thật nằm trong bảng.
+var (
+	cacheMu    sync.Mutex
+	lastAt     int64
+	lastReport Report
+)
+
+// Refresh gộp bốn nguồn vào bảng upstream_accounts và làm tươi danh sách model.
+//
+// force bỏ qua TTL. Người vận hành bấm "quét lại" phải thấy kết quả của lần
+// quét vừa bấm, không phải bản chụp 19 giây trước.
+func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report, error) {
+	if db == nil {
+		return Report{}, fmt.Errorf("catalog: chưa có kết nối cơ sở dữ liệu")
+	}
+	now := store.Now()
+
+	cacheMu.Lock()
+	if !force && lastAt > 0 && now-lastAt < TTLMillis {
+		cached := lastReport
+		cacheMu.Unlock()
+		cached.FromCache = true
+		return cached, nil
+	}
+	cacheMu.Unlock()
+
+	report := Report{RefreshedAt: now}
+	// Mốc lấy TRƯỚC khi quét: quan sát lúc chọn credential chạy song song ở
+	// luồng khác, nên hàng nó vừa ghi phải mới hơn mốc này và không bị phép dọn
+	// coi là "không nguồn nào thấy".
+	scanStart := now
+
+	seen := map[string]int64{}
+	accounts := make([]account, 0, 32)
+	tails := map[string]string{}
+	complete := true
+
+	// ----- nguồn 1: máy chủ tự khai
+	if cfg.FetchHostAuths != nil {
+		hostAuths, errHost := cfg.FetchHostAuths()
+		if errHost != nil {
+			complete = false
+			report.fail("hỏi máy chủ danh sách credential: %v", errHost)
+		} else {
+			for _, entry := range hostAuths {
+				acc, ok := accountFromHost(entry)
+				if !ok {
+					continue
+				}
+				accounts = append(accounts, acc)
+				seen[acc.ID] |= SourceHost
+				report.HostCount++
+			}
+		}
+	}
+
+	// ----- nguồn 2: tệp cấu hình của máy chủ
+	if strings.TrimSpace(cfg.HostConfigPath) != "" {
+		configAccounts, configTails, errConfig := importFromHostConfig(cfg.HostConfigPath)
+		if errConfig != nil {
+			complete = false
+			report.fail("đọc tệp cấu hình máy chủ %s: %v", cfg.HostConfigPath, errConfig)
+		}
+		for _, acc := range configAccounts {
+			accounts = append(accounts, acc)
+			seen[acc.ID] |= SourceConfig
+			report.ConfigCount++
+		}
+		for id, tail := range configTails {
+			tails[id] = tail
+		}
+	}
+
+	// ----- nguồn 4: thư mục xác thực
+	dirs := cfg.AuthDirs
+	if len(dirs) == 0 && strings.TrimSpace(cfg.HostConfigPath) != "" {
+		dirs = DefaultAuthDirs(cfg.HostConfigPath)
+	}
+	for _, dir := range dirs {
+		dirAccounts, errDir := importFromAuthDir(dir)
+		if errDir != nil {
+			// Thư mục KHÔNG TỒN TẠI không phải lỗi (importFromAuthDir trả nil):
+			// bản cài chỉ dùng api-key không có thư mục xác thực nào. Tới đây là
+			// lỗi đọc thật — quyền, gắn kết, vào ra — và thư mục đó có thể đang
+			// giữ credential ta không thấy, nên cả lượt này mất quyền dọn.
+			complete = false
+			report.fail("quét thư mục xác thực %s: %v", dir, errDir)
+			continue
+		}
+		for _, acc := range dirAccounts {
+			accounts = append(accounts, acc)
+			seen[acc.ID] |= SourceAuthDir
+			report.AuthDirCount++
+		}
+	}
+
+	// ----- ghi: một giao dịch cho cả phép ghi lẫn phép dọn
+	//
+	// Cùng một giao dịch vì hai vế phải cùng đúng hoặc cùng không xảy ra. Bản
+	// trước ghi rồi mới dọn ở lệnh riêng, nên một lần ghi hỏng vẫn để phép dọn
+	// chạy trên tập "đã thấy" thiếu, và hàng cũ bị xoá oan.
+	prune := complete && len(seen) > 0
+	errWrite := db.Tx(func(tx *sql.Tx) error {
+		for _, acc := range accounts {
+			if errUpsert := upsertAccount(tx, acc, now); errUpsert != nil {
+				return errUpsert
+			}
+		}
+		for id, tail := range tails {
+			if errTail := saveTail(tx, id, tail); errTail != nil {
+				return errTail
+			}
+		}
+		if !prune {
+			return nil
+		}
+		gone, errPrune := markGone(tx, seen, scanStart)
+		if errPrune != nil {
+			return errPrune
+		}
+		report.GoneCount = gone
+		report.Pruned = true
+		return nil
+	})
+	if errWrite != nil {
+		report.GoneCount = 0
+		report.Pruned = false
+		report.fail("ghi danh mục: %v", errWrite)
+	}
+	if !prune && errWrite == nil {
+		switch {
+		case len(seen) == 0:
+			report.fail("không dọn danh mục: không nguồn nào thấy credential nào, nhiều khả năng đang quét sai chỗ")
+		default:
+			report.fail("không dọn danh mục: có nguồn đọc không được, hàng đã chết vẫn còn trong danh mục")
+		}
+	}
+
+	// ----- model: đường riêng, vì đường lấy từ máy chủ KHÔNG mang model
+	//
+	// host.auth.list trả credential nhưng không kèm model nào, và bản trước
+	// dừng ở đó: 147 trong 161 credential không có model nào, nên mọi bộ chọn
+	// model trên giao diện đều trống. Danh sách model phải hỏi riêng qua cổng
+	// loopback của chính máy chủ.
+	if strings.TrimSpace(cfg.HostConfigPath) != "" {
+		count, errModels := RefreshModels(ctx, db, cfg.HostConfigPath)
+		if errModels != nil {
+			report.fail("làm tươi danh sách model: %v", errModels)
+		}
+		report.ModelCount = count
+	}
+
+	cacheMu.Lock()
+	lastAt = now
+	lastReport = report
+	cacheMu.Unlock()
+	return report, nil
+}
+
+// accountFromHost đổi một credential máy chủ khai thành hàng danh mục.
+func accountFromHost(entry HostAuth) (account, bool) {
+	id := strings.TrimSpace(entry.ID)
+	provider := strings.TrimSpace(entry.Provider)
+	if id == "" || provider == "" {
+		return account{}, false
+	}
+	return account{
+		ID:       id,
+		Provider: provider,
+		Kind:     strings.TrimSpace(entry.Kind),
+		Label:    strings.TrimSpace(entry.Label),
+		Status:   statusOf(entry.Status, entry.Disabled),
+		Disabled: entry.Disabled,
+		Source:   SourceHost,
+	}, true
+}
+
+// statusOf gom cờ và câu trạng thái thành MỘT từ. Người vận hành chỉ cần biết
+// credential này có phục vụ được ngay bây giờ không, và vì sao không.
+//
+// Luôn trả một chuỗi KHÁC RỖNG. Trạng thái rỗng sẽ làm phép ghi không đè được
+// chữ 'gone' của lần dọn trước, nên một credential quay lại sẽ mãi mãi mang
+// nhãn đã chết.
+func statusOf(raw string, disabled bool) string {
+	if disabled {
+		return "disabled"
+	}
+	if s := strings.TrimSpace(raw); s != "" {
+		return s
+	}
+	return "active"
+}
+
+// upsertAccount ghi một hàng danh mục.
+//
+// sources được HỢP BIT chứ không gán đè: hai nguồn cùng thấy một credential
+// trong một lần quét thì cả hai bit phải còn. Việc bỏ bit của nguồn không còn
+// thấy là của markGone, nơi đã biết đủ tập "đã thấy".
+func upsertAccount(tx *sql.Tx, acc account, now int64) error {
+	hostSeen, configSeen := int64(0), int64(0)
+	switch acc.Source {
+	case SourceHost:
+		hostSeen = now
+	case SourceConfig, SourceAuthDir:
+		// Hai nguồn này đều là tệp trên đĩa, và lược đồ có đúng một cột cho
+		// chúng.
+		configSeen = now
+	}
+	disabled := 0
+	if acc.Disabled {
+		disabled = 1
+	}
+	_, errExec := tx.Exec(`
+		INSERT INTO upstream_accounts
+			(id, provider, kind, label, base_url, status, disabled, sources,
+			 first_seen, last_seen, host_seen_at, config_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			provider       = excluded.provider,
+			kind           = CASE WHEN excluded.kind    <> '' THEN excluded.kind    ELSE upstream_accounts.kind    END,
+			label          = CASE WHEN excluded.label   <> '' THEN excluded.label   ELSE upstream_accounts.label   END,
+			base_url       = CASE WHEN excluded.base_url<> '' THEN excluded.base_url ELSE upstream_accounts.base_url END,
+			status         = excluded.status,
+			disabled       = excluded.disabled,
+			sources        = upstream_accounts.sources | excluded.sources,
+			last_seen      = excluded.last_seen,
+			host_seen_at   = CASE WHEN excluded.host_seen_at   > 0 THEN excluded.host_seen_at   ELSE upstream_accounts.host_seen_at   END,
+			config_seen_at = CASE WHEN excluded.config_seen_at > 0 THEN excluded.config_seen_at ELSE upstream_accounts.config_seen_at END`,
+		acc.ID, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, disabled, acc.Source,
+		now, now, hostSeen, configSeen)
+	if errExec != nil {
+		return fmt.Errorf("ghi credential %s: %w", acc.ID, errExec)
+	}
+	return nil
+}
+
+// saveTail ghi 2 ký tự CUỐI của api-key vào settings, để nhật ký hiển thị dạng
+// "sk******14" mà người vận hành so khớp được credential nào đang phục vụ.
+// Giống cột last4 của key hệ thống: đủ để nhận ra, không đủ để dựng lại. Bản
+// thân api-key vẫn không bao giờ được lưu hay ghi nhật ký.
+func saveTail(tx *sql.Tx, id, tail string) error {
+	if tail == "" {
+		return nil
+	}
+	_, errExec := tx.Exec(`
+		INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		"upstream_tail."+id, tail)
+	if errExec != nil {
+		return fmt.Errorf("ghi đuôi key của %s: %w", id, errExec)
+	}
+	return nil
+}
+
+// markGone tính lại cột sources theo tập vừa quét được, và đặt status='gone'
+// cho hàng không còn nguồn nào thấy.
+//
+// Ba luật, và luật thứ ba là bài học đã trả giá:
+//
+//  1. hàng vừa thấy: giữ đúng các bit vừa thấy, cộng thêm bit quan sát lúc
+//     chọn credential nếu nó đã có — quan sát ấy là chuyện có thật, không phải
+//     thứ lần quét này bác bỏ được;
+//  2. hàng không thấy và last_seen cũ hơn mốc bắt đầu quét: xoá sạch bit, đặt
+//     'gone'. Một lần quét trót lọt của cả ba nguồn là đủ để kết luận;
+//  3. hàng không thấy nhưng last_seen mới hơn mốc bắt đầu quét: ĐỂ YÊN. Một
+//     quan sát lúc chọn credential vừa chạy song song và vừa ghi nó; coi nó là
+//     đã chết ở đây là xoá nhãn của một credential đang phục vụ.
+//
+// KHÔNG XOÁ HÀNG. Ràng buộc của key và nhật ký cũ vẫn trỏ tới các định danh
+// này; xoá là làm mù mọi lượt gọi đã đi qua chúng.
+func markGone(tx *sql.Tx, seen map[string]int64, scanStart int64) (int, error) {
+	rows, errQuery := tx.Query(`SELECT id, sources, last_seen, status FROM upstream_accounts`)
+	if errQuery != nil {
+		return 0, fmt.Errorf("đọc danh mục để dọn: %w", errQuery)
+	}
+	type row struct {
+		id       string
+		sources  int64
+		lastSeen int64
+		status   string
+	}
+	all := make([]row, 0, 64)
+	for rows.Next() {
+		var r row
+		if errScan := rows.Scan(&r.id, &r.sources, &r.lastSeen, &r.status); errScan != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("đọc hàng danh mục: %w", errScan)
+		}
+		all = append(all, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("duyệt danh mục: %w", errRows)
+	}
+	if errClose := rows.Close(); errClose != nil {
+		return 0, fmt.Errorf("đóng con trỏ danh mục: %w", errClose)
+	}
+
+	gone := 0
+	for _, r := range all {
+		bits, found := seen[r.id]
+		if !found && r.lastSeen >= scanStart {
+			continue // luật 3
+		}
+		next := bits
+		if found {
+			next |= r.sources & SourcePick // luật 1
+		}
+		status := r.status
+		if next == 0 {
+			status = "gone"
+		}
+		if next == r.sources && status == r.status {
+			continue
+		}
+		if status == "gone" && r.status != "gone" {
+			gone++
+		}
+		if _, errExec := tx.Exec(
+			`UPDATE upstream_accounts SET sources = ?, status = ? WHERE id = ?`,
+			next, status, r.id); errExec != nil {
+			return 0, fmt.Errorf("cập nhật nguồn của %s: %w", r.id, errExec)
+		}
+	}
+	return gone, nil
+}
+
+// ------------------------------------------- nguồn 8: quan sát lúc chọn
+
+// harvestIntervalMillis chặn bớt nguồn quan sát: hook chọn credential chạy mỗi
+// request, còn người đọc danh mục là bộ chọn trên giao diện và nhãn trong nhật
+// ký. Một lần ghi mỗi nhà cung cấp mỗi 30 giây là quá đủ, và nó giữ đường
+// request không phải chờ một lần ghi đĩa.
+const harvestIntervalMillis int64 = 30_000
+
+var (
+	harvestMu   sync.Mutex
+	harvestLast = map[string]int64{}
+)
+
+// Harvest ghi nhận các ứng viên của một lượt chọn credential.
+//
+// Trả về lỗi thay vì nuốt: người gọi chạy nó ngoài đường request và ghi nhật
+// ký khi hỏng. Một hàm thu thập âm thầm nuốt lỗi là cách chắc chắn nhất để
+// danh mục sai mà không ai biết.
+func Harvest(db *store.DB, provider string, candidates []scheduler.Candidate) error {
+	if db == nil || len(candidates) == 0 {
+		return nil
+	}
+	provider = strings.TrimSpace(provider)
+	if provider != "" {
+		now := store.Now()
+		harvestMu.Lock()
+		last, hadSeen := harvestLast[provider]
+		if hadSeen && now-last < harvestIntervalMillis {
+			harvestMu.Unlock()
+			return nil
+		}
+		harvestLast[provider] = now
+		harvestMu.Unlock()
+	}
+
+	now := store.Now()
+	return db.Tx(func(tx *sql.Tx) error {
+		for _, cand := range candidates {
+			id := strings.TrimSpace(cand.ID)
+			candProvider := strings.TrimSpace(cand.Provider)
+			if candProvider == "" {
+				candProvider = provider
+			}
+			if id == "" || candProvider == "" {
+				continue
+			}
+			if errUpsert := upsertAccount(tx, account{
+				ID:       id,
+				Provider: candProvider,
+				Status:   statusOf(cand.Status, false),
+				Source:   SourcePick,
+			}, now); errUpsert != nil {
+				return errUpsert
+			}
+		}
+		return nil
+	})
+}
+
+// ------------------------------------------------------------- tra cứu
+
+// RefKnown cho biết một account_ref có khớp hàng danh mục nào không. Dùng để
+// bắt lỗi gõ sai lúc gán credential, trước khi một key lặng lẽ không đi tới
+// đâu.
+//
+// Hai hình dạng đang cùng lưu thành thật và cả hai phải tra được: định danh
+// đầy đủ của máy chủ ("claude:apikey:fd74e9378020") và phần đuôi trần, là tên
+// tệp của credential dạng OAuth. Dạng đầy đủ được thử TRƯỚC; cắt về phần đuôi
+// vô điều kiện, việc bản trước làm, khiến mọi credential suy từ cấu hình trông
+// như không tồn tại.
+func RefKnown(db *store.DB, ref string) (bool, error) {
+	ref = strings.TrimSpace(ref)
+	if db == nil || ref == "" {
+		return false, nil
+	}
+	known, errFull := existsID(db, ref)
+	if errFull != nil {
+		return false, errFull
+	}
+	if known {
+		return true, nil
+	}
+	if parts := strings.Split(ref, ":"); len(parts) == 3 {
+		return existsID(db, parts[2])
+	}
+	return false, nil
+}
+
+func existsID(db *store.DB, id string) (bool, error) {
+	var one int
+	errRow := db.SQL().QueryRow(`SELECT 1 FROM upstream_accounts WHERE id = ?`, id).Scan(&one)
+	switch {
+	case errors.Is(errRow, sql.ErrNoRows):
+		return false, nil
+	case errRow != nil:
+		return false, fmt.Errorf("tra credential %s: %w", id, errRow)
+	}
+	return true, nil
+}

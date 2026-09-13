@@ -1,0 +1,342 @@
+package request
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// noChange là câu trả lời "không sửa gì" cho các hook chỉ đọc.
+var noChange = []byte(`{}`)
+
+// maxExcerpt là trần của bản chụp nội dung đem lưu.
+const maxExcerpt = 32 * 1024
+
+// Admit chạy ở hook request.intercept_before. Đây là cổng DUY NHẤT chặn được
+// một request, nên mọi phép canh nằm ở đây, theo đúng thứ tự này:
+//
+//	key tồn tại và còn hiệu lực
+//	chủ key còn hoạt động
+//	model nằm trong danh sách cho phép của key
+//	máy chủ có phục vụ model đó không
+//	địa chỉ gọi
+//	số lượt mỗi phút
+//	lượt đếm token thì dừng ở đây, không giữ chỗ
+//	giá của model
+//	giữ chỗ hạn mức hoặc ví
+//
+// Thứ tự không tuỳ tiện: phép canh rẻ và chắc chắn đứng trước phép canh đắt,
+// và phép giữ chỗ đứng cuối vì nó là phép duy nhất đụng vào tiền.
+func (e *Engine) Admit(payload []byte) ([]byte, error) {
+	var in InterceptPayload
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return noChange, nil
+	}
+	keyID := metaString(in.Metadata, metaKeyID)
+	if in.RequestID == "" || keyID == "" {
+		// Không phải request của plugin này. Máy chủ tự lo.
+		return noChange, nil
+	}
+
+	key, err := keys.ByID(e.DB, keyID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return noChange, nil
+		}
+		// Lỗi đọc tạm thời KHÔNG chặn: chặn ở đây biến một lần nghẽn cơ sở dữ
+		// liệu thành mất toàn bộ lưu lượng.
+		log.Printf("[mkp] không đọc được key %s: %v", keyID, err)
+		return noChange, nil
+	}
+
+	at := store.Now()
+	path := metaString(in.Metadata, metaRequestPath)
+	kind := KindFromPath(path)
+
+	f := &flow{
+		RequestID:        in.RequestID,
+		KeyID:            key.ID,
+		UserID:           key.UserID,
+		Kind:             kind,
+		SourceFormat:     in.SourceFormat,
+		Stream:           in.Stream,
+		Model:            firstNonEmpty(in.RequestedModel, in.Model),
+		ModelResolved:    firstNonEmpty(in.Model, in.RequestedModel),
+		LogMode:          e.logModeFor(key),
+		StartedAt:        at,
+		RequestBytes:     int64(len(in.Body)),
+		RequestChars:     int64(utf8.RuneCount(in.Body)),
+		HasCacheControl:  hasCacheControl(in.Body),
+		Multiplier:       1,
+		OverflowToWallet: key.OverflowToWallet,
+	}
+
+	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại.
+	if key.Expired(at) {
+		if err := keys.SetStatus(e.DB, key.ID, keys.StatusExpired); err != nil {
+			log.Printf("[mkp] đóng dấu key hết hạn %s: %v", key.ID, err)
+		}
+		return e.refuse(f, in, Decision{Code: outcome.CodeKeyExpired,
+			Message: "Key đã hết hạn", HTTPStatus: 403})
+	}
+	if !key.Active() {
+		return e.refuse(f, in, Decision{Code: outcome.CodeKeyDisabled,
+			Message: "Key đã bị tắt", HTTPStatus: 403})
+	}
+
+	decision := e.Gate.Check(GateInput{
+		Key: key, Model: f.Model, ResolvedModel: f.ModelResolved,
+		ClientIP: clientIP(in.Headers), IsCount: kind == KindCount,
+	})
+	if !decision.Allowed {
+		return e.refuse(f, in, decision)
+	}
+
+	// Máy chủ có phục vụ model này không. CHO QUA khi chưa biết: đổi chiều thì
+	// một lần đọc hỏng làm mất toàn bộ lưu lượng, còn máy chủ thì vẫn tự từ
+	// chối được model nó không có.
+	if e.Served != nil {
+		if serves, known := e.Served.Serves(f.ModelResolved); known && !serves {
+			return e.refuse(f, in, Decision{Code: outcome.CodeModelNotServed,
+				Message: "Máy chủ không phục vụ model này", HTTPStatus: 404})
+		}
+	}
+
+	if err := e.open(f, in, clientIP(in.Headers), path); err != nil {
+		log.Printf("[mkp] mở request %s: %v", in.RequestID, err)
+		return noChange, nil
+	}
+
+	// Lượt đếm token dừng ở đây: nó không gọi model, nên không có gì để giữ
+	// chỗ và không có gì để tính tiền.
+	if kind == KindCount {
+		if err := e.closeCount(f, at); err != nil {
+			log.Printf("[mkp] đóng lượt đếm %s: %v", in.RequestID, err)
+		}
+		return noChange, nil
+	}
+
+	// Giá phải biết TRƯỚC khi phục vụ. Không biết tính tiền thế nào thì từ
+	// chối, chứ không phục vụ rồi tính 0.
+	resolved, errPrice := pricing.Resolve(e.DB, f.ModelResolved)
+	if errPrice != nil {
+		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
+			log.Printf("[mkp] ghi model chưa có giá: %v", err)
+		}
+		return e.refuseOpened(f, Decision{Code: outcome.CodeModelUnpriced,
+			Message:    fmt.Sprintf("Model %q chưa có giá nên không phục vụ được", f.ModelResolved),
+			HTTPStatus: 503})
+	}
+	f.Price = resolved
+	f.Multiplier = pricing.EffectiveMultiplier(e.DB, "", "", key.ID)
+	f.RateSnapshot = pricing.Snapshot(resolved, f.Multiplier)
+
+	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
+		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
+			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
+			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
+			OverflowToWallet: f.OverflowToWallet,
+		})
+		return err
+	})
+	switch {
+	case holdErr == nil:
+		f.HoldPlaced = true
+	case errors.Is(holdErr, money.ErrQuotaExhausted):
+		return e.refuseOpened(f, Decision{Code: outcome.CodeQuotaExhausted,
+			Message: "Hạn mức của key đã dùng hết", HTTPStatus: 429})
+	case errors.Is(holdErr, money.ErrInsufficientBalance):
+		return e.refuseOpened(f, Decision{Code: outcome.CodeInsufficientBalance,
+			Message: "Số dư ví không đủ", HTTPStatus: 402})
+	default:
+		// Không đọc được sổ hạn mức thì từ chối, chứ không phục vụ mà không
+		// tính tiền. Đây là chiều an toàn có chủ đích.
+		log.Printf("[mkp] giữ chỗ %s: %v", f.RequestID, holdErr)
+		return e.refuseOpened(f, Decision{Code: outcome.CodeAccountingUnavailable,
+			Message: "Không kiểm được hạn mức, tạm thời không phục vụ", HTTPStatus: 503})
+	}
+
+	e.register(f)
+	if err := keys.TouchLastUsed(e.DB, key.ID, at); err != nil {
+		log.Printf("[mkp] ghi mốc dùng key: %v", err)
+	}
+	return noChange, nil
+}
+
+// open ghi hàng request. Ba con số đo được ở cửa vào luôn được ghi, kể cả khi
+// không bật log chi tiết: chúng là SỐ ĐO chứ không phải nội dung, và thiếu
+// chúng thì không còn gì để kiểm chéo lời khai của nhà cung cấp.
+func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
+	stream := 0
+	if f.Stream {
+		stream = 1
+	}
+	cacheCtl := 0
+	if f.HasCacheControl {
+		cacheCtl = 1
+	}
+	return e.DB.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO requests (request_id, trace_id, key_id, user_id, kind,
+				source_format, stream, model_requested, model_resolved, client_ip,
+				request_path, request_bytes, request_chars, has_cache_control,
+				log_mode, started_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			f.RequestID, in.TraceID, f.KeyID, f.UserID, f.Kind,
+			f.SourceFormat, stream, f.Model, f.ModelResolved, ip,
+			path, f.RequestBytes, f.RequestChars, cacheCtl,
+			f.LogMode, f.StartedAt); err != nil {
+			return fmt.Errorf("ghi hàng request: %w", err)
+		}
+		// Bản chụp nội dung có hạn xoá ở MỌI chế độ log. Bản trước chỉ đặt hạn
+		// cho chế độ đầy đủ, nên hàng của chế độ thường giữ nội dung khách hàng
+		// vĩnh viễn, đúng ngược điều chế độ đó hứa.
+		excerpt := ""
+		if f.LogMode == "full" {
+			excerpt = cap32(string(in.Body))
+		}
+		purge := f.StartedAt + int64(e.retentionHours())*3600_000
+		if _, err := tx.Exec(`
+			INSERT INTO request_bodies (request_id, request_excerpt, purge_after)
+			VALUES (?,?,?)`, f.RequestID, excerpt, purge); err != nil {
+			return fmt.Errorf("ghi bản chụp nội dung: %w", err)
+		}
+		return nil
+	})
+}
+
+// refuse từ chối một request CHƯA kịp mở hàng. Nó mở hàng rồi đóng luôn, vì
+// một lần từ chối cũng là một sự kiện người vận hành cần nhìn thấy.
+func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) ([]byte, error) {
+	if err := e.open(f, in, clientIP(in.Headers), metaString(in.Metadata, metaRequestPath)); err != nil {
+		log.Printf("[mkp] mở request bị từ chối %s: %v", f.RequestID, err)
+	}
+	return e.refuseOpened(f, d)
+}
+
+// refuseOpened đóng một hàng đã mở với mã từ chối rồi chặn request lại.
+func (e *Engine) refuseOpened(f *flow, d Decision) ([]byte, error) {
+	if err := e.stamp(f, stampInput{
+		Outcome: outcome.Failed, Code: d.Code, Detail: d.Message,
+		HTTPStatus: d.HTTPStatus, By: ByPolicy, At: store.Now(),
+	}); err != nil {
+		log.Printf("[mkp] đóng dấu request bị từ chối %s: %v", f.RequestID, err)
+	}
+	status := d.HTTPStatus
+	if status == 0 {
+		status = 403
+	}
+	return terminate(status, string(d.Code), d.Message, d.RetryAfter)
+}
+
+// closeCount đóng một lượt đếm token: thành công, không tiền, không lượt gọi.
+func (e *Engine) closeCount(f *flow, at int64) error {
+	return e.stamp(f, stampInput{Outcome: outcome.OK, By: ByPolicy, At: at})
+}
+
+// stampInput là những gì cần để đóng dấu kết thúc một hàng request.
+type stampInput struct {
+	Outcome    outcome.Outcome
+	Code       outcome.Code
+	Detail     string
+	HTTPStatus int
+	By         string
+	At         int64
+	AuthID     string
+	FirstChunk int64
+}
+
+// stamp ghi kết quả cuối cùng lên hàng request.
+//
+// Vế `finalized_at IS NULL` là phép canh: một hàng đã chốt thì không đường nào
+// được ghi đè lên nữa. Bản trước không có vế này, và đo được 1.004 request bị
+// ghi đè sau khi đã hiện trên màn hình.
+func (e *Engine) stamp(f *flow, in stampInput) error {
+	return e.DB.Tx(func(tx *sql.Tx) error {
+		return stampTx(tx, f.RequestID, in)
+	})
+}
+
+func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
+	_, err := tx.Exec(`
+		UPDATE requests
+		   SET finalized_at   = ?,
+		       finalized_by   = ?,
+		       outcome        = ?,
+		       error_code     = ?,
+		       error_detail   = ?,
+		       http_status    = ?,
+		       selected_auth_id = CASE WHEN ? <> '' THEN ? ELSE selected_auth_id END,
+		       first_chunk_at = CASE WHEN ? > 0 THEN ? ELSE first_chunk_at END
+		 WHERE request_id = ? AND finalized_at IS NULL`,
+		in.At, in.By, string(in.Outcome), string(in.Code), cap2k(in.Detail), in.HTTPStatus,
+		in.AuthID, in.AuthID, in.FirstChunk, in.FirstChunk, requestID)
+	if err != nil {
+		return fmt.Errorf("đóng dấu request %s: %w", requestID, err)
+	}
+	return nil
+}
+
+func (e *Engine) logModeFor(key keys.Key) string {
+	if key.LogMode != "" {
+		return key.LogMode
+	}
+	if e.Settings != nil {
+		return e.Settings.LogMode()
+	}
+	return "normal"
+}
+
+func (e *Engine) retentionHours() int {
+	if e.Settings == nil {
+		return 72
+	}
+	if h := e.Settings.FullLogRetentionHours(); h > 0 {
+		return h
+	}
+	return 72
+}
+
+// hasCacheControl nói thân request có dùng bộ nhớ đệm nhắc hay không.
+//
+// Quan trọng cho phép kiểm chéo: khi có, độ dài thân KHÔNG còn là thước hợp lệ
+// cho token vào, vì thân mang cả phần đã đệm mà nhà cung cấp không tính vào.
+// Chính chỗ này từng làm cột token vào hiện 0 cho hàng trăm request thật.
+func hasCacheControl(body []byte) bool {
+	return strings.Contains(string(body), `"cache_control"`) ||
+		strings.Contains(string(body), `"cachedContent"`)
+}
+
+func cap32(s string) string { return capAt(s, maxExcerpt) }
+func cap2k(s string) string { return capAt(s, 2048) }
+
+// capAt cắt chuỗi theo số byte, không cắt giữa một ký tự nhiều byte.
+func capAt(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}

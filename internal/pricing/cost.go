@@ -1,0 +1,100 @@
+package pricing
+
+import (
+	"encoding/json"
+	"math"
+
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// Cost tính tiền của một lượt, đơn vị micro-credit.
+//
+// Đây là phép nhân thẳng, không có nhánh rẽ nào. Sở dĩ được vậy là vì lớp token
+// đã chia số liệu thành năm khoản KHÔNG chồng lấn trước khi tới đây, nên mỗi
+// khoản chỉ việc nhân với đơn giá của nó. Bản trước để phép chia khoản nằm lẫn
+// trong phép nhân giá, và đó là chỗ sinh ra ba công thức khác nhau ở ba nơi.
+//
+// Phần không phân loại được KHÔNG tính tiền: nó nằm trong Shape để nhìn thấy
+// được, chứ không phải để thu.
+func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
+	if rate.PerCallCredit > 0 {
+		return roundMicro(rate.PerCallCredit * 1_000_000 * multiplier)
+	}
+	sum := perMtok(shape.UncachedInput, rate.InputPerMtok) +
+		perMtok(shape.CacheRead, rate.CacheReadPerMtok) +
+		perMtok(shape.CacheWrite, rate.CacheWritePerMtok) +
+		perMtok(shape.Output, rate.OutputPerMtok) +
+		perMtok(shape.Reasoning, rate.ReasoningPerMtok)
+	return roundMicro(sum * multiplier)
+}
+
+func perMtok(tokenCount int64, ratePerMtok float64) float64 {
+	if tokenCount <= 0 || ratePerMtok <= 0 {
+		return 0
+	}
+	return float64(tokenCount) * ratePerMtok / 1_000_000
+}
+
+// roundMicro làm tròn LÊN.
+//
+// Một lượt có tính tiền mà ra 0 micro là một lượt miễn phí, và hàng nghìn lượt
+// như vậy cộng lại vẫn là 0. Làm tròn lên giữ cho mọi lượt đã phục vụ đều để
+// lại ít nhất một micro.
+func roundMicro(v float64) int64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	n := int64(math.Ceil(v))
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+// HoldAmount là số tiền giữ chỗ lúc nhận request, khi giữ bằng ví.
+//
+// Chưa gọi nhà cung cấp thì chưa biết sẽ tốn bao nhiêu, nên con số này là một
+// phỏng đoán có chủ đích, và nó được hoàn lại đúng phần chênh ngay trong giao
+// dịch chốt tiền. Nó chỉ cần đủ lớn để chặn người dùng hết tiền gọi liên tục.
+func HoldAmount(rate Rate) int64 {
+	if rate.PerCallCredit > 0 {
+		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier)
+	}
+	// Nửa credit nhân hệ số giữ chỗ. Con số này không phụ thuộc model vì phần
+	// phụ thuộc model đã nằm trong chính hệ số.
+	return roundMicro(500_000 * rate.HoldMultiplier)
+}
+
+// Snapshot là ảnh chụp đơn giá đã dùng, cất vào hàng chốt tiền.
+//
+// Sửa bảng giá về sau không được làm đổi con số đã chốt, và phép tính đã chốt
+// phải dựng lại được từ chính hàng đó. Vì vậy đơn giá được cất cùng, chứ không
+// tra lại lúc đọc.
+func Snapshot(r Resolved, multiplier float64) string {
+	raw, err := json.Marshal(struct {
+		Rate
+		Model      string  `json:"model"`
+		Matched    string  `json:"matched"`
+		Origin     string  `json:"origin"`
+		Revision   string  `json:"revision,omitempty"`
+		Multiplier float64 `json:"multiplier"`
+	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// ParseSnapshot đọc lại ảnh chụp đơn giá của một hàng đã chốt.
+func ParseSnapshot(raw string) (Rate, bool) {
+	if raw == "" {
+		return Rate{}, false
+	}
+	var out struct {
+		Rate
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return Rate{}, false
+	}
+	return out.Rate, true
+}

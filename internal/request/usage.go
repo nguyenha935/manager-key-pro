@@ -1,0 +1,291 @@
+package request
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// matchWindow là biên độ thời gian cho phép khi ghép một bản ghi mức dùng về
+// đúng request. Hai giây: đủ rộng để chịu lệch đồng hồ giữa lúc máy chủ mở lượt
+// gọi và lúc plugin mở hàng request, đủ hẹp để không vơ nhầm request kế tiếp
+// của cùng một key.
+const matchWindow int64 = 2000
+
+// divergenceFloor là ngưỡng dưới của độ lệch đáng ghi, tính bằng micro. Dưới
+// ngưỡng này thì lệch chỉ là chuyện làm tròn.
+const divergenceFloor int64 = 1000
+
+// Usage chạy ở hook usage.handle. Máy chủ gửi MỘT bản ghi cho mỗi lượt nó gọi
+// nhà cung cấp, qua một hàng đợi riêng, và bản ghi đó KHÔNG mang mã request.
+//
+// Đây là đường BẰNG CHỨNG, không phải đường tiền. Nó làm ba việc:
+//
+//	ghi lại lượt gọi để người vận hành soi được chuỗi lượt
+//	đối chiếu với dòng đã chốt và ghi độ lệch, KHÔNG sửa tiền
+//	chốt riêng một lượt KHÁC đã trả chữ rồi bị ngắt
+//
+// Việc thứ ba là chỗ duy nhất nó đụng tới tiền, và nó chỉ đụng khi lượt đó là
+// một lượt khác hẳn lượt đã phục vụ: khác credential, có kết quả thật, và bị
+// đánh dấu hỏng.
+func (e *Engine) Usage(payload []byte) ([]byte, error) {
+	var in UsagePayload
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return noChange, nil
+	}
+	if in.APIKey == "" {
+		return noChange, nil
+	}
+
+	requestedAt := parseTime(in.RequestedAt)
+	requestID, method := e.match(in, requestedAt)
+	attemptKey := fmt.Sprintf("%s@%d", in.AuthID, requestedAt)
+
+	if err := e.writeAttempt(in, requestID, attemptKey, requestedAt, method); err != nil {
+		logf("ghi lượt gọi: %v", err)
+		return noChange, nil
+	}
+	if requestID == "" {
+		// Lượt mồ côi. Vẫn giữ lại làm bằng chứng, nhưng không có gì để đối
+		// chiếu và không có gì để tính.
+		return noChange, nil
+	}
+
+	if err := e.reconcileAttempt(in, requestID, attemptKey, requestedAt); err != nil {
+		logf("đối chiếu lượt gọi %s: %v", requestID, err)
+	}
+	return noChange, nil
+}
+
+// match ghép một bản ghi mức dùng về đúng request.
+//
+// Ba manh mối, theo thứ tự chắc chắn giảm dần: cùng key, mốc thời gian nằm
+// trong biên độ, và credential trùng với credential request đã chọn. Cột
+// match_method ghi lại đã ghép bằng cách nào, để chỗ nào ghép nhầm thì soi ra
+// được. Ghép nhầm chỉ ảnh hưởng phần bằng chứng, không ảnh hưởng tiền của lượt
+// đã phục vụ.
+func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
+	rows, err := e.DB.SQL().Query(`
+		SELECT request_id, selected_auth_id, model_resolved
+		  FROM requests
+		 WHERE key_id = ? AND kind = 'chat'
+		   AND started_at <= ?
+		   AND (finalized_at IS NULL OR finalized_at >= ?)
+		 ORDER BY ABS(started_at - ?) LIMIT 4`,
+		in.APIKey, requestedAt+matchWindow, requestedAt-matchWindow, requestedAt)
+	if err != nil {
+		logf("tìm request cho lượt gọi: %v", err)
+		return "", ""
+	}
+	defer rows.Close()
+
+	var fallback string
+	for rows.Next() {
+		var id, authID, model string
+		if err := rows.Scan(&id, &authID, &model); err != nil {
+			continue
+		}
+		if in.AuthID != "" && authID == in.AuthID {
+			return id, "auth_id"
+		}
+		if fallback == "" && (in.Model == "" || tokens.SameModel(model, in.Model)) {
+			fallback = id
+		}
+	}
+	if fallback != "" {
+		return fallback, "time_model"
+	}
+	return "", ""
+}
+
+func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
+	requestedAt int64, method string) error {
+	failed := 0
+	if in.Failed {
+		failed = 1
+	}
+	var reqID any
+	if requestID != "" {
+		reqID = requestID
+	}
+	_, err := e.DB.SQL().Exec(`
+		INSERT INTO attempts (request_id, attempt_key, key_id, auth_id, provider,
+			executor_type, model, alias, failed, failure_status, failure_body,
+			input, output, reasoning, cached, cache_read, cache_creation, total,
+			requested_at, latency_ms, ttft_ms, match_method, received_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (key_id, auth_id, requested_at) DO NOTHING`,
+		reqID, attemptKey, in.APIKey, in.AuthID, in.Provider,
+		in.ExecutorType, in.Model, in.Alias, failed, in.Failure.StatusCode,
+		cap2k(in.Failure.Body),
+		in.Detail.InputTokens, in.Detail.OutputTokens, in.Detail.ReasoningTokens,
+		in.Detail.CachedTokens, in.Detail.CacheReadTokens, in.Detail.CacheCreationTokens,
+		in.Detail.TotalTokens,
+		requestedAt, in.Latency/1_000_000, in.TTFT/1_000_000, method, store.Now())
+	if err != nil {
+		return fmt.Errorf("ghi hàng lượt gọi: %w", err)
+	}
+	return nil
+}
+
+// reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
+func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
+	shape := shapeOf(in)
+	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
+
+	if !in.Failed {
+		// Lượt thành công: chính là lượt đã phục vụ, hoặc rất gần nó. Chỉ đối
+		// chiếu và ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
+		return e.noteDivergence(in, requestID, shape)
+	}
+	if !realOutput {
+		// Hỏng và không trả được chữ nào: chỉ là bằng chứng.
+		return nil
+	}
+
+	// Hỏng NHƯNG đã trả chữ. Nếu đây là một lượt KHÁC lượt đã phục vụ thì
+	// người dùng đã nhận chữ từ nó và nhà cung cấp đã tính tiền, nên hệ này
+	// cũng phải tính. Cùng credential thì nó chính là lượt đã chốt rồi.
+	var selected string
+	if err := e.DB.SQL().QueryRow(
+		`SELECT selected_auth_id FROM requests WHERE request_id = ?`, requestID).
+		Scan(&selected); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("đọc credential đã chọn: %w", err)
+	}
+	if in.AuthID == "" || in.AuthID == selected {
+		return e.noteDivergence(in, requestID, shape)
+	}
+
+	key, user, overflow, err := e.ownerOf(requestID)
+	if err != nil {
+		return err
+	}
+	resolved, errPrice := pricing.Resolve(e.DB, in.Model)
+	if errPrice != nil {
+		// Không biết giá thì không thu, và nói rõ ra thay vì thu bừa.
+		return nil
+	}
+	multiplier := pricing.EffectiveMultiplier(e.DB, in.Provider, in.AuthID, key)
+
+	return e.DB.Tx(func(tx *sql.Tx) error {
+		_, err := money.Settle(tx, e.Ledger, money.SettleInput{
+			RequestID:  requestID,
+			AttemptKey: attemptKey,
+			Kind:       money.KindInterrupted,
+			KeyID:      key, UserID: user,
+			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
+			Shape: shape, TokenSource: string(tokens.SourceUpstream),
+			Price: resolved, Multiplier: multiplier,
+			OverflowToWallet: overflow,
+			SettledBy:        "usage",
+		})
+		return err
+	})
+}
+
+// noteDivergence ghi độ lệch giữa lời khai của máy chủ và con số đã chốt.
+//
+// Chỉ GHI, không sửa. Con số đã chốt là con số đã thu, và sửa nó sau khi người
+// vận hành đã nhìn thấy là đúng thứ bản này sinh ra để chấm dứt.
+func (e *Engine) noteDivergence(in UsagePayload, requestID string, shape tokens.Shape) error {
+	var rateJSON string
+	var multiplier float64
+	var cost int64
+	err := e.DB.SQL().QueryRow(`
+		SELECT rate_json, multiplier, cost_micro FROM settlements
+		 WHERE request_id = ? AND attempt_key = ?`, requestID, money.AttemptKeyServed).
+		Scan(&rateJSON, &multiplier, &cost)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("đọc dòng đã chốt: %w", err)
+	}
+	rate, ok := pricing.ParseSnapshot(rateJSON)
+	if !ok {
+		return nil
+	}
+
+	claimed := pricing.Cost(shape, rate, multiplier)
+	diff := claimed - cost
+	if diff < 0 {
+		diff = -diff
+	}
+	// Dưới ngưỡng thì im lặng: lệch nhỏ là chuyện làm tròn, và một cột đầy số
+	// vụn thì không ai đọc.
+	if diff < divergenceFloor && (cost == 0 || diff*100 < cost) {
+		return nil
+	}
+	if _, err := e.DB.SQL().Exec(`
+		UPDATE attempts SET divergence_micro = ?
+		 WHERE request_id = ? AND auth_id = ?`, diff, requestID, in.AuthID); err != nil {
+		return fmt.Errorf("ghi độ lệch: %w", err)
+	}
+	return nil
+}
+
+// ownerOf đọc key, chủ key, và cờ cho phép tính tiếp vào ví của một request.
+func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool, err error) {
+	if err = e.DB.SQL().QueryRow(
+		`SELECT key_id, user_id FROM requests WHERE request_id = ?`, requestID).
+		Scan(&keyID, &userID); err != nil {
+		return "", "", false, fmt.Errorf("đọc chủ request %s: %w", requestID, err)
+	}
+	key, errKey := keys.ByID(e.DB, keyID)
+	if errKey != nil {
+		return keyID, userID, false, nil
+	}
+	return keyID, userID, key.OverflowToWallet, nil
+}
+
+// shapeOf dựng hình dạng token từ lời khai của máy chủ.
+//
+// Đi qua đúng bộ phân loại mà đường sống dùng, không có công thức thứ hai. Ba
+// công thức nằm ở ba nơi chính là thứ làm cùng một request cho hai con số lệch
+// nhau tới mười tám triệu token trên toàn bộ lưu lượng đo được.
+func shapeOf(in UsagePayload) tokens.Shape {
+	raw := tokens.Raw{
+		Input:      in.Detail.InputTokens,
+		Output:     in.Detail.OutputTokens,
+		Reasoning:  in.Detail.ReasoningTokens,
+		CacheRead:  max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens),
+		CacheWrite: in.Detail.CacheCreationTokens,
+		Total:      in.Detail.TotalTokens,
+	}
+	usage := tokens.Usage{
+		Input: raw.Input, Output: raw.Output, Reasoning: raw.Reasoning,
+		CacheRead: raw.CacheRead, CacheWrite: raw.CacheWrite, Total: raw.Total,
+		HaveInput: raw.Input > 0, HaveOutput: raw.Output > 0,
+	}
+	return tokens.Classify(raw, tokens.ConventionOf(usage, ""))
+}
+
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// parseTime đọc mốc thời gian máy chủ gửi dưới dạng chuỗi RFC3339.
+func parseTime(raw string) int64 {
+	if raw == "" {
+		return store.Now()
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || t.IsZero() {
+		return store.Now()
+	}
+	return t.UnixMilli()
+}

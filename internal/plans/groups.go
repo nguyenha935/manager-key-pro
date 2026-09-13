@@ -1,0 +1,376 @@
+package plans
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Group là MỘT gói đang gắn vào key: mọi dòng hạn mức chung một group_id.
+//
+// Hai luật, và chúng là hai luật khác nhau:
+//
+//   - TRONG một nhóm là phép VÀ. Request chỉ đi qua khi MỌI dòng còn chỗ, và nó
+//     trừ mọi dòng theo đơn vị riêng của từng dòng. Dòng nào cạn trước thì dòng
+//     đó chặn request.
+//   - GIỮA các nhóm là dự phòng có thứ tự. Nhóm này cạn thì key rơi xuống nhóm
+//     kế theo group_priority. Key chỉ bị chặn khi MỌI nhóm đều cạn.
+type Group struct {
+	ID        string
+	KeyID     string
+	PackageID string
+	Priority  int
+	QuotaMode string
+	Members   []KeyPackage
+}
+
+// HasRoom báo mọi dòng trong nhóm còn chỗ. Đây là vế phép VÀ ở dạng thuần số;
+// hạn chót và chu kỳ do BlockingLine xét.
+func (g Group) HasRoom() bool {
+	for _, member := range g.Members {
+		if !member.HasRoom() {
+			return false
+		}
+	}
+	return len(g.Members) > 0
+}
+
+// AllUnlimited báo mọi dòng trong nhóm đều không có trần.
+func (g Group) AllUnlimited() bool {
+	for _, member := range g.Members {
+		if !member.IsUnlimited() {
+			return false
+		}
+	}
+	return len(g.Members) > 0
+}
+
+// BlockingLine trả dòng đang chặn nhóm này, nil khi nhóm còn phục vụ được.
+//
+// Phép xét ở đây phải khớp ĐÚNG phép xét của cổng chặn — trạng thái, chỗ còn
+// lại, và cửa sổ của chính dòng đó. Một màn hình nói "đang dùng" trong khi cổng
+// trả 402 còn tệ hơn không có nhãn nào.
+func (g Group) BlockingLine(now int64) *KeyPackage {
+	for i := range g.Members {
+		member := &g.Members[i]
+		if member.Status == StatusRemoved {
+			continue
+		}
+		if member.Status != StatusActive || !member.HasRoom() {
+			return member
+		}
+		if member.QuotaMode == ModeLifetime && member.ValidUntil > 0 && member.ValidUntil <= now {
+			return member
+		}
+		if member.QuotaMode == ModeRolling && member.CycleEnd > 0 && member.CycleEnd <= now {
+			return member
+		}
+	}
+	return nil
+}
+
+// CreatedAt là tuổi của nhóm, dùng làm khoá phụ khi hai nhóm cùng thứ tự.
+func (g Group) CreatedAt() int64 {
+	oldest := int64(0)
+	for _, member := range g.Members {
+		if oldest == 0 || member.CreatedAt < oldest {
+			oldest = member.CreatedAt
+		}
+	}
+	return oldest
+}
+
+// Chain trả các nhóm của một key theo đúng thứ tự dự phòng: group_priority tăng
+// dần, hoà thì nhóm già đứng trước.
+//
+// Dòng đã gỡ hoặc đã tắt bị loại, và nhóm rỗng rơi khỏi danh sách. Thứ tự áp ở
+// đây một cách tường minh chứ không thừa hưởng từ câu SQL của List: để thứ tự
+// của gói là hệ quả của thứ tự từng dòng thì người chủ không cách nào xếp lại
+// cả gói, đúng chỗ bản trước mắc.
+func Chain(db *store.DB, keyID string) ([]Group, error) {
+	return chainOn(db.SQL(), keyID)
+}
+
+// ChainTx là Chain đọc trên giao dịch của người gọi, nên nó thấy cả phần hạn
+// mức vừa trừ mà chưa kết. Xem queryer để biết vì sao cần bản này.
+func ChainTx(tx *sql.Tx, keyID string) ([]Group, error) {
+	return chainOn(tx, keyID)
+}
+
+func chainOn(q queryer, keyID string) ([]Group, error) {
+	rows, errList := listOn(q, keyID)
+	if errList != nil {
+		return nil, errList
+	}
+	return GroupsFrom(keyID, rows), nil
+}
+
+// GroupsFrom gom các hàng rời thành nhóm, cho người gọi đã cầm sẵn hàng và
+// không được truy vấn lại.
+//
+// Hàng không có group_id được cho một nhóm riêng chứ không gộp chung: hai dòng
+// không nhóm là hai gói độc lập, và gộp chúng lại sẽ canh theo phép VÀ hai dòng
+// chưa bao giờ định canh lẫn nhau.
+func GroupsFrom(keyID string, rows []KeyPackage) []Group {
+	groups := make([]Group, 0, len(rows))
+	index := make(map[string]int, len(rows))
+	for i, row := range rows {
+		if row.Status == StatusRemoved || row.Status == StatusDisabled {
+			continue
+		}
+		id := row.GroupID
+		if id == "" {
+			id = fmt.Sprintf("%s#%d", row.ID, i)
+		}
+		at, seen := index[id]
+		if !seen {
+			at = len(groups)
+			index[id] = at
+			groups = append(groups, Group{
+				ID: id, KeyID: keyID, PackageID: row.PackageID,
+				Priority: row.GroupPriority, QuotaMode: row.QuotaMode,
+			})
+		}
+		groups[at].Members = append(groups[at].Members, row)
+	}
+	for i := range groups {
+		if groups[i].Priority <= 0 {
+			groups[i].Priority = DefaultPriority
+		}
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Priority != groups[j].Priority {
+			return groups[i].Priority < groups[j].Priority
+		}
+		return groups[i].CreatedAt() < groups[j].CreatedAt()
+	})
+	return groups
+}
+
+// LoadGroup đọc một nhóm của một key.
+func LoadGroup(db *store.DB, keyID, groupID string) (Group, error) {
+	rows, errList := List(db, keyID)
+	if errList != nil {
+		return Group{}, errList
+	}
+	for _, group := range GroupsFrom(keyID, rows) {
+		if group.ID == groupID {
+			return group, nil
+		}
+	}
+	return Group{}, store.ErrNotFound
+}
+
+// EligibleChain lọc Chain xuống các nhóm còn phục vụ được ngay lúc now, giữ
+// nguyên thứ tự dự phòng. Nhóm đầu tiên trả về là nhóm mà một lần giữ chỗ phải
+// thử trước.
+//
+// Người gọi phải chạy RenewDue và MarkStates trước: hàm này chỉ đọc.
+func EligibleChain(db *store.DB, keyID string, now int64) ([]Group, error) {
+	return eligibleChainOn(db.SQL(), keyID, now)
+}
+
+// EligibleChainTx là EligibleChain đọc trên giao dịch của người gọi.
+//
+// Đây là bản mà đường tính tiền phải dùng. Nó vừa trừ hạn mức của một nhóm
+// trong giao dịch của nó rồi mới hỏi nhóm nào còn dùng được; hỏi qua *store.DB
+// sẽ lấy một kết nối khác, và dưới WAL kết nối đó vẫn thấy số TRƯỚC lần trừ,
+// nên phép tràn sang nhóm kế tính trên số cũ và tiêu quá tay.
+func EligibleChainTx(tx *sql.Tx, keyID string, now int64) ([]Group, error) {
+	return eligibleChainOn(tx, keyID, now)
+}
+
+func eligibleChainOn(q queryer, keyID string, now int64) ([]Group, error) {
+	all, errChain := chainOn(q, keyID)
+	if errChain != nil {
+		return nil, errChain
+	}
+	out := make([]Group, 0, len(all))
+	for _, group := range all {
+		if group.BlockingLine(now) == nil {
+			out = append(out, group)
+		}
+	}
+	return out, nil
+}
+
+// maxRenewCatchUp chặn số chu kỳ mà một lần RenewDue chịu đẩy. Ở chu kỳ 5 giờ,
+// con số này phủ một gói bị bỏ quên hai tháng; và nó là thứ giữ cho một gói bỏ
+// quên nhiều năm không quay vòng mãi ở đây.
+const maxRenewCatchUp = 300
+
+// RenewCAS đẩy một dòng rolling sang chu kỳ kế, nhưng chỉ khi người gọi vẫn còn
+// thấy đúng cycle_end mà nó đã đọc.
+//
+// Vế so-sánh-rồi-đổi là thứ làm cho nhiều luồng cùng làm mới vẫn an toàn: nhiều
+// luồng có thể thử, đúng một luồng thắng, các luồng còn lại đọc lại.
+//
+// Chu kỳ mới neo vào cycle_end CŨ chứ không neo vào lúc này, để dãy cửa sổ liền
+// mạch kể cả khi không ai đụng tới key một thời gian dài. Neo vào hiện tại sẽ
+// làm mỗi lần bỏ quên đẩy lệch toàn bộ dãy cửa sổ về sau.
+func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewed bool, err error) {
+	var mode string
+	var windowHours int64
+	if errRow := db.SQL().QueryRow(
+		`SELECT quota_mode, window_hours FROM key_packages WHERE id = ?`,
+		keyPackageID).Scan(&mode, &windowHours); errRow != nil {
+		if errors.Is(errRow, sql.ErrNoRows) {
+			return false, store.ErrNotFound
+		}
+		return false, fmt.Errorf("đọc dòng hạn mức để làm mới: %w", errRow)
+	}
+	if mode != ModeRolling || windowHours <= 0 {
+		// Gói lifetime không bao giờ tự làm mới, và một dòng rolling không có
+		// chu kỳ thì không có gì để đẩy tới.
+		return false, nil
+	}
+
+	span := windowHours * 3600 * 1000
+	newEnd := expectedCycleEnd + span
+	result, errExec := db.SQL().Exec(`
+		UPDATE key_packages
+		SET cycle_start = ?, cycle_end = ?, used_amount = 0,
+			status = CASE WHEN status IN ('exhausted','awaiting_renewal')
+					 THEN 'active' ELSE status END,
+			updated_at = ?
+		WHERE id = ? AND cycle_end = ? AND quota_mode = 'rolling'`,
+		expectedCycleEnd, newEnd, store.Now(), keyPackageID, expectedCycleEnd)
+	if errExec != nil {
+		return false, fmt.Errorf("làm mới chu kỳ: %w", errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return false, fmt.Errorf("làm mới chu kỳ: đếm hàng đã đổi: %w", errRows)
+	}
+	return affected == 1, nil
+}
+
+// RenewDue đẩy mọi dòng rolling của một key đã hết chu kỳ. Một chu kỳ lỡ nhiều
+// cửa sổ được đẩy liên tiếp cho tới khi phủ được lúc now, nên một key ngủ lâu
+// không quay lại với một cửa sổ cũ.
+//
+// Làm mới ĐƯA used_amount về 0 mà không đi qua MoveQuota, và đó là chủ ý: đây
+// không phải một lần dịch hạn mức mà là một chu kỳ khác bắt đầu. Sổ của chu kỳ
+// cũ vẫn đọc được nguyên vẹn, và cộng nó ra đúng phần đã dùng của chu kỳ đó.
+func RenewDue(db *store.DB, keyID string, now int64) error {
+	rows, errQuery := db.SQL().Query(`
+		SELECT id, cycle_end FROM key_packages
+		WHERE key_id = ? AND quota_mode = 'rolling'
+		  AND status IN ('active','exhausted','awaiting_renewal')
+		  AND cycle_end > 0 AND cycle_end <= ?`, keyID, now)
+	if errQuery != nil {
+		return fmt.Errorf("đọc dòng tới hạn làm mới: %w", errQuery)
+	}
+	type due struct {
+		id       string
+		cycleEnd int64
+	}
+	pending := make([]due, 0, 4)
+	for rows.Next() {
+		var d due
+		if errScan := rows.Scan(&d.id, &d.cycleEnd); errScan != nil {
+			_ = rows.Close()
+			return fmt.Errorf("đọc hàng tới hạn làm mới: %w", errScan)
+		}
+		pending = append(pending, d)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		_ = rows.Close()
+		return fmt.Errorf("duyệt hàng tới hạn làm mới: %w", errRows)
+	}
+	if errClose := rows.Close(); errClose != nil {
+		return fmt.Errorf("đóng con trỏ hàng tới hạn: %w", errClose)
+	}
+
+	for _, d := range pending {
+		cycleEnd := d.cycleEnd
+		for i := 0; i < maxRenewCatchUp && cycleEnd > 0 && cycleEnd <= now; i++ {
+			renewed, errRenew := RenewCAS(db, d.id, cycleEnd)
+			if errRenew != nil {
+				return errRenew
+			}
+			if !renewed {
+				// Thua cuộc so-sánh-rồi-đổi, hoặc dòng không còn là rolling.
+				// Ai thắng thì đã đẩy nó tới rồi.
+				break
+			}
+			row, errLoad := ByID(db, d.id)
+			if errLoad != nil {
+				return errLoad
+			}
+			cycleEnd = row.CycleEnd
+		}
+	}
+	return nil
+}
+
+// MarkStates tính lại trạng thái DẪN XUẤT của mọi dòng trên một key.
+//
+// Thứ tự bốn câu là một phần của luật, không phải tuỳ tiện:
+//
+//  1. Hồi sinh trước. Dòng đang 'exhausted' hoặc 'awaiting_renewal' mà đã có
+//     chỗ lại thì về 'active'. Chạy đầu tiên có chủ ý: ba câu sau xét lại NGAY
+//     hàng vừa hồi sinh trong cùng một lần chạy, nên một dòng đã quá hạn chót
+//     ra khỏi hàm này là 'expired' chứ không phải 'active'. Đây cũng là đường
+//     tự chữa cho những hàng đã mắc từ trước, khi phép hoàn của bản cũ không mở
+//     dấu: lần đầu mở trang key là chúng sống lại, không cần sửa tay dữ liệu.
+//  2. Lifetime quá hạn chót thì 'expired', bất kể còn bao nhiêu hạn mức.
+//  3. Lifetime hết hạn mức thì 'exhausted', nằm đó tới khi admin ra tay.
+//  4. Rolling hết hạn mức giữa chu kỳ thì 'awaiting_renewal'. Chu kỳ KHÔNG được
+//     mở sớm chỉ vì gói đã cạn — mở sớm là tặng thêm một cửa sổ hạn mức.
+//
+// Không bao giờ đụng tới 'disabled' và 'removed': đó là quyết định của admin.
+//
+// Bốn câu phải nằm trong một giao dịch, nếu không một người đọc chen vào giữa
+// sẽ thấy hàng vừa hồi sinh mà chưa kịp bị đóng dấu hết hạn.
+func MarkStates(db *store.DB, keyID string, now int64) error {
+	return db.Tx(func(tx *sql.Tx) error {
+		return MarkStatesTx(tx, keyID, now)
+	})
+}
+
+// MarkStatesTx là MarkStates chạy trong giao dịch của người gọi.
+//
+// Đây là bản mà đường tính tiền phải dùng. Bốn câu này GHI, và ghi từ một kết
+// nối khác trong lúc giao dịch của người gọi đang giữ khoá ghi thì chỉ có một
+// kết cục: chờ hết busy_timeout rồi hỏng SQLITE_BUSY.
+func MarkStatesTx(tx *sql.Tx, keyID string, now int64) error {
+	statements := []struct {
+		query string
+		args  []any
+	}{
+		{
+			`UPDATE key_packages SET status = 'active', updated_at = ?
+			 WHERE key_id = ? AND status IN ('exhausted','awaiting_renewal')
+			   AND total_amount IS NOT NULL AND used_amount < total_amount`,
+			[]any{now, keyID},
+		},
+		{
+			`UPDATE key_packages SET status = 'expired', updated_at = ?
+			 WHERE key_id = ? AND quota_mode = 'lifetime' AND status = 'active'
+			   AND valid_until > 0 AND valid_until <= ?`,
+			[]any{now, keyID, now},
+		},
+		{
+			`UPDATE key_packages SET status = 'exhausted', updated_at = ?
+			 WHERE key_id = ? AND quota_mode = 'lifetime' AND status = 'active'
+			   AND total_amount IS NOT NULL AND used_amount >= total_amount`,
+			[]any{now, keyID},
+		},
+		{
+			`UPDATE key_packages SET status = 'awaiting_renewal', updated_at = ?
+			 WHERE key_id = ? AND quota_mode = 'rolling' AND status = 'active'
+			   AND total_amount IS NOT NULL AND used_amount >= total_amount`,
+			[]any{now, keyID},
+		},
+	}
+	for _, statement := range statements {
+		if _, errExec := tx.Exec(statement.query, statement.args...); errExec != nil {
+			return fmt.Errorf("tính lại trạng thái dòng hạn mức: %w", errExec)
+		}
+	}
+	return nil
+}

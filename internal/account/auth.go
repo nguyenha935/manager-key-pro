@@ -1,0 +1,158 @@
+package account
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"fmt"
+	"strings"
+
+	"golang.org/x/crypto/argon2"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Tham số argon2id.
+//
+// Số này là đánh đổi giữa chi phí của kẻ dò mật khẩu và chi phí của chính máy
+// chủ: 64 MiB bộ nhớ cho mỗi lần băm nghĩa là một máy có card đồ hoạ không dò
+// song song được nhiều, còn máy chủ thì mỗi lần đăng nhập tốn chừng ấy bộ nhớ
+// trong khoảnh khắc. Với lượng đăng nhập của hệ này, chi phí đó không đáng kể.
+const (
+	argonTime    uint32 = 3
+	argonMemory  uint32 = 64 * 1024 // KiB
+	argonThreads uint8  = 4
+	argonKeyLen  uint32 = 32
+	argonSaltLen        = 16
+)
+
+// ErrPasswordHashFormat nghĩa là chuỗi băm lưu trong CSDL không đọc được.
+// Đây KHÁC với mật khẩu sai, và người gọi phải xử lý khác: mật khẩu sai là
+// việc thường ngày, còn chuỗi băm hỏng là dữ liệu hỏng.
+var ErrPasswordHashFormat = fmt.Errorf("%w: chuỗi băm mật khẩu không đúng định dạng", ErrInvalidValue)
+
+// HashPassword băm mật khẩu bằng argon2id với muối ngẫu nhiên 16 byte.
+//
+// Chuỗi trả về mang theo cả tham số lẫn muối, nên đổi tham số sau này không
+// làm hỏng mật khẩu cũ: chuỗi cũ vẫn tự nói nó được băm bằng tham số nào.
+func HashPassword(password string) (string, error) {
+	if password == "" {
+		return "", fmt.Errorf("%w: mật khẩu rỗng", ErrInvalidValue)
+	}
+	salt := make([]byte, argonSaltLen)
+	if _, errRand := rand.Read(salt); errRand != nil {
+		return "", fmt.Errorf("sinh muối cho mật khẩu: %w", errRand)
+	}
+	sum := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	encode := base64.RawStdEncoding.EncodeToString
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version, argonMemory, argonTime, argonThreads,
+		encode(salt), encode(sum)), nil
+}
+
+// VerifyPassword so mật khẩu người dùng gõ với chuỗi băm đã lưu.
+//
+// Trả về (false, nil) khi mật khẩu sai, và lỗi chỉ khi chuỗi băm không đọc
+// được. Phép so dùng subtle.ConstantTimeCompare: so bằng dấu bằng thường sẽ
+// dừng ở byte lệch đầu tiên, và thời gian dừng đó tự nó là một kênh rò rỉ.
+func VerifyPassword(encoded, password string) (bool, error) {
+	parts := strings.Split(encoded, "$")
+	// Chuỗi bắt đầu bằng dấu $ nên phần tử đầu luôn rỗng: "", thuật toán,
+	// phiên bản, tham số, muối, băm.
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
+		return false, ErrPasswordHashFormat
+	}
+	var version int
+	if _, errScan := fmt.Sscanf(parts[2], "v=%d", &version); errScan != nil || version != argon2.Version {
+		return false, ErrPasswordHashFormat
+	}
+	var (
+		memory   uint32
+		timeCost uint32
+		threads  uint8
+	)
+	if _, errScan := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &timeCost, &threads); errScan != nil {
+		return false, ErrPasswordHashFormat
+	}
+	// Chặn tham số phi lý trước khi cấp phát theo nó. Chuỗi băm vốn đến từ CSDL
+	// của chính mình, nhưng một dòng bị sửa bậy không được phép biến một lần
+	// đăng nhập thành lệnh xin cấp vài GiB bộ nhớ.
+	if timeCost == 0 || threads == 0 || memory < 8*uint32(threads) || memory > 1<<20 {
+		return false, ErrPasswordHashFormat
+	}
+	decode := base64.RawStdEncoding.DecodeString
+	salt, errSalt := decode(parts[4])
+	if errSalt != nil || len(salt) == 0 {
+		return false, ErrPasswordHashFormat
+	}
+	want, errHash := decode(parts[5])
+	if errHash != nil || len(want) == 0 {
+		return false, ErrPasswordHashFormat
+	}
+	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+// RecordLogin ghi nhận một lần đăng nhập thành công: xoá khoá, xoá bộ đếm sai,
+// và đóng dấu thời điểm.
+func RecordLogin(db *store.DB, userID string) error {
+	result, errExec := db.SQL().Exec(
+		`UPDATE users SET failed_logins = 0, locked_until = 0, last_login_at = ? WHERE id = ?`,
+		store.Now(), userID)
+	if errExec != nil {
+		return fmt.Errorf("ghi nhận đăng nhập: %w", errExec)
+	}
+	return requireOneRow(result)
+}
+
+// RecordFailedLogin đếm một lần sai mật khẩu, và khoá tài khoản khi đủ số lần.
+//
+// Khi khoá, bộ đếm được đưa về 0 chứ không giữ nguyên. Giữ nguyên thì sau khi
+// khoá hết hạn, lần sai kế tiếp lập tức chạm ngưỡng và khoá lại ngay: người
+// quên mật khẩu sẽ bị khoá vĩnh viễn bằng những khoảng mười lăm phút nối nhau.
+// Đưa về 0 là mở một cửa sổ đếm mới.
+//
+// Trả về mốc hết khoá, hoặc 0 khi lần này chưa khoá.
+func RecordFailedLogin(db *store.DB, userID string, lockAfter int, lockForMs int64) (int64, error) {
+	var lockedUntil int64
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		var failed int
+		errRow := tx.QueryRow(`SELECT failed_logins FROM users WHERE id = ?`, userID).Scan(&failed)
+		if isNoRows(errRow) {
+			return ErrNotFound
+		}
+		if errRow != nil {
+			return fmt.Errorf("đọc số lần đăng nhập sai: %w", errRow)
+		}
+		failed++
+		if lockAfter > 0 && failed >= lockAfter {
+			lockedUntil = store.Now() + lockForMs
+			failed = 0
+		}
+		if _, errExec := tx.Exec(
+			`UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?`,
+			failed, lockedUntil, userID); errExec != nil {
+			return fmt.Errorf("ghi số lần đăng nhập sai: %w", errExec)
+		}
+		return nil
+	})
+	if errTx != nil {
+		return 0, errTx
+	}
+	return lockedUntil, nil
+}
+
+// ClearLock mở khoá đăng nhập bằng tay.
+//
+// Trước khi có hàm này, locked_until chỉ được xoá bởi một lần đăng nhập THÀNH
+// CÔNG, thứ mà người đang bị khoá không làm được. Khoá tự hết sau mười lăm
+// phút, nhưng người vận hành không có cách nào rút ngắn cho một người đang cần.
+func ClearLock(db *store.DB, userID string) error {
+	result, errExec := db.SQL().Exec(
+		`UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?`, userID)
+	if errExec != nil {
+		return fmt.Errorf("mở khoá đăng nhập: %w", errExec)
+	}
+	return requireOneRow(result)
+}

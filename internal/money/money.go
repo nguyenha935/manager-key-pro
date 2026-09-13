@@ -1,0 +1,160 @@
+// Package money là chỗ DUY NHẤT tiền đổi chủ.
+//
+// Hai hàm công khai làm hết việc: PlaceHold giữ chỗ lúc nhận request, và Settle
+// chốt lại. Không có hàm hoàn tiền riêng, không có vòng quét dọn, không có
+// đường nào khác chạm vào bảng chốt tiền.
+//
+// Bản trước có ba đường cùng chốt được một request và hai vòng quét đi dọn
+// những phần giữ chỗ mà chúng tưởng là bỏ quên. Một trong hai vòng chạy trên
+// đường đọc màn hình tổng quan, ba giây một lần, nên nó thường xuyên hoàn tiền
+// ngay trước khi cửa chốt kịp trừ: đo được 766 trên 1.802 phần giữ chỗ bị hoàn
+// rồi phải trừ lại.
+//
+// Ở đây phần giữ chỗ được đóng trong CHÍNH giao dịch chốt tiền, nên không còn
+// gì để đi dọn.
+package money
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// Ba đơn vị đo hạn mức.
+const (
+	DimensionCredit  = "credit"
+	DimensionToken   = "token"
+	DimensionRequest = "request"
+)
+
+// Nguồn giữ chỗ.
+const (
+	SourceKeyQuota = "key_quota"
+	SourceWallet   = "wallet"
+)
+
+// Ba loại dòng chốt.
+const (
+	KindServed      = "served"
+	KindInterrupted = "interrupted"
+	KindReleased    = "released"
+)
+
+// AttemptKeyServed là khoá của dòng chốt cho lượt đã phục vụ người dùng. Mỗi
+// request có nhiều nhất một dòng như vậy, và chính khoá chính của bảng chốt
+// tiền canh điều đó.
+const AttemptKeyServed = "served"
+
+// Ước lượng giữ chỗ cho hai đơn vị không phải tiền. Chưa gọi nhà cung cấp thì
+// chưa biết sẽ tốn bao nhiêu; hai con số này chỉ cần đủ lớn để chặn một key đã
+// cạn gọi liên tục, và chúng được hoàn đúng phần chênh ngay lúc chốt.
+const (
+	holdTokens   int64 = 30_000
+	holdRequests int64 = 1
+)
+
+// ErrQuotaExhausted: mọi nhóm gói của key đều cạn và key không cho tính tiếp
+// vào ví.
+var ErrQuotaExhausted = errors.New("hạn mức của key đã cạn")
+
+// ErrInsufficientBalance: ví không đủ để giữ chỗ.
+var ErrInsufficientBalance = errors.New("số dư ví không đủ")
+
+// MoveMeta là những gì một lần đổi hạn mức cần ghi lại vào sổ.
+type MoveMeta struct {
+	KeyID     string
+	RequestID string
+	Action    string
+	Actor     string
+}
+
+// Line là một dòng hạn mức trong một nhóm.
+type Line struct {
+	KeyPackageID string
+	Dimension    string
+}
+
+// Group là một nhóm gói: request chỉ đi qua khi MỌI dòng trong nhóm còn chỗ.
+type Group struct {
+	ID    string
+	Lines []Line
+}
+
+// Quota là mặt tiếp xúc với gói hạn mức.
+//
+// Khai ở đây dưới dạng giao diện chứ không gọi thẳng gói plans, vì hai lý do:
+// nó giữ phép tính tiền kiểm thử được mà không cần dựng cả kho gói, và nó ghi
+// rõ ĐÚNG những gì đường tiền được phép làm với hạn mức. Bốn việc, không hơn.
+type Quota interface {
+	// Groups trả các nhóm còn dùng được của một key, theo thứ tự dự phòng.
+	Groups(tx *sql.Tx, keyID string, now int64) ([]Group, error)
+	// Consume trừ hạn mức, trả số thật sự trừ được (có thể ít hơn số xin).
+	Consume(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) (int64, error)
+	// Refund hoàn hạn mức, kèm hồi sinh trạng thái gói nếu gói còn chỗ trở lại.
+	Refund(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
+	// MarkStates tính lại trạng thái dẫn xuất của mọi gói trên key.
+	MarkStates(tx *sql.Tx, keyID string, now int64) error
+}
+
+// Wallet là mặt tiếp xúc với ví. Đúng một hàm, vì ví chỉ có đúng một đường đổi
+// số dư, và hàm đó ghi sổ cái trong cùng giao dịch.
+type Wallet interface {
+	Adjust(tx *sql.Tx, userID string, delta int64, reason, refID, channel, keyID string) (int64, error)
+}
+
+// Ledger gom hai mặt tiếp xúc lại, để nơi gọi chỉ phải truyền một thứ.
+type Ledger struct {
+	Quota  Quota
+	Wallet Wallet
+}
+
+// UnitSpend quy số liệu của một lượt về đơn vị đo của một dòng hạn mức.
+//
+// Mỗi dòng có đơn vị riêng, và dòng nào cũng chỉ nhận con số đo bằng chính đơn
+// vị của nó. Bản trước gán MỘT đơn vị cho cả nhóm rồi trừ mọi dòng bằng con số
+// đó, nên một dòng đo bằng token lãnh nguyên con số tiền và ngược lại.
+func UnitSpend(dimension string, shape tokens.Shape, costMicro int64) int64 {
+	switch dimension {
+	case DimensionToken:
+		// Đọc Total của hình dạng đã phân loại, không đọc lời khai thô: đường
+		// tự ước lượng không có lời khai nào, và đọc lời khai ở đó ra 0.
+		return shape.Total
+	case DimensionRequest:
+		// Một request là một đơn vị khi nó đã phục vụ. Chưa phục vụ gì thì 0,
+		// nên phép trừ chênh lúc chốt ra đúng 0 chứ không âm.
+		if shape.Billable() > 0 {
+			return 1
+		}
+		return 0
+	default:
+		return costMicro
+	}
+}
+
+// holdUnit là số giữ chỗ cho một dòng, theo đơn vị của dòng đó.
+func holdUnit(dimension string, rate pricing.Rate) int64 {
+	switch dimension {
+	case DimensionToken:
+		return holdTokens
+	case DimensionRequest:
+		return holdRequests
+	default:
+		return pricing.HoldAmount(rate)
+	}
+}
+
+// rowsAffected là phép kiểm duy nhất chống ghi hai lần.
+func rowsAffected(res sql.Result) (int64, error) {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("đếm hàng đã ghi: %w", err)
+	}
+	return n, nil
+}
+
+// now trả mốc thời gian, tách ra để phép kiểm thử đặt được mốc cố định.
+var now = store.Now

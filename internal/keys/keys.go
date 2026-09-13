@@ -1,0 +1,313 @@
+// Package keys giữ bảng key: sinh, tra, đổi trạng thái.
+//
+// Khoá thật không bao giờ được lưu nguyên văn. Bảng giữ băm để tra lúc request
+// tới, và bản mã để lộ lại cho chủ key khi họ hỏi. Rò rỉ bảng này không cho ai
+// gọi được gì nếu không có luôn khoá giải mã.
+package keys
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Ba trạng thái người vận hành đặt được, cộng một trạng thái do hệ đóng dấu.
+const (
+	StatusActive   = "active"
+	StatusDisabled = "disabled"
+	StatusBanned   = "banned"
+	StatusExpired  = "expired"
+)
+
+// NeverExpires là giá trị của expires_at cho key không hết hạn.
+const NeverExpires int64 = -1
+
+// Key là một hàng của bảng key.
+type Key struct {
+	ID               string   `json:"id"`
+	UserID           string   `json:"user_id"`
+	Prefix           string   `json:"prefix"`
+	Last4            string   `json:"last4"`
+	Name             string   `json:"name"`
+	Status           string   `json:"status"`
+	ExpiresAt        int64    `json:"expires_at"`
+	OverflowToWallet bool     `json:"overflow_to_wallet"`
+	AllowedModels    []string `json:"allowed_models"`
+	AllowedProviders []string `json:"allowed_providers"`
+	IPAllowlist      []string `json:"ip_allowlist"`
+	RPM              int      `json:"rpm"`
+	LogMode          string   `json:"log_mode"`
+	CreatedAt        int64    `json:"created_at"`
+	UpdatedAt        int64    `json:"updated_at"`
+	LastUsedAt       int64    `json:"last_used_at"`
+
+	cipher []byte
+	nonce  []byte
+}
+
+// Masked là dạng an toàn để hiện ra màn hình.
+func (k Key) Masked() string { return crypto.Mask(k.Prefix, k.Last4) }
+
+// Active nói key có đang ở trạng thái phục vụ được không. Hết hạn được xét
+// riêng vì nó phụ thuộc thời điểm hỏi.
+func (k Key) Active() bool { return k.Status == StatusActive }
+
+// Expired nói key đã quá hạn tại mốc now chưa.
+func (k Key) Expired(now int64) bool {
+	return k.ExpiresAt != NeverExpires && k.ExpiresAt > 0 && now > k.ExpiresAt
+}
+
+const selectColumns = `id, user_id, key_cipher, key_nonce, prefix, last4, name, status,
+	expires_at, overflow_to_wallet, allowed_models, allowed_providers, ip_allowlist,
+	rpm, log_mode, created_at, updated_at, last_used_at`
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanKey(row scanner) (Key, error) {
+	var (
+		k                      Key
+		overflow               int
+		models, providers, ips string
+	)
+	err := row.Scan(&k.ID, &k.UserID, &k.cipher, &k.nonce, &k.Prefix, &k.Last4, &k.Name,
+		&k.Status, &k.ExpiresAt, &overflow, &models, &providers, &ips,
+		&k.RPM, &k.LogMode, &k.CreatedAt, &k.UpdatedAt, &k.LastUsedAt)
+	if err != nil {
+		return k, err
+	}
+	k.OverflowToWallet = overflow != 0
+	k.AllowedModels = decodeList(models)
+	k.AllowedProviders = decodeList(providers)
+	k.IPAllowlist = decodeList(ips)
+	return k, nil
+}
+
+func decodeList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func encodeList(in []string) string {
+	if len(in) == 0 {
+		return "[]"
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+// ByHash tra key theo băm của chuỗi khách gửi. Đây là đường nóng: mỗi request
+// đi qua đúng một lần.
+func ByHash(db *store.DB, hash string) (Key, error) {
+	k, err := scanKey(db.SQL().QueryRow(
+		`SELECT `+selectColumns+` FROM keys WHERE key_hash = ?`, hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return k, store.ErrNotFound
+	}
+	if err != nil {
+		return k, fmt.Errorf("tra key theo băm: %w", err)
+	}
+	return k, nil
+}
+
+// ByID tra key theo mã.
+func ByID(db *store.DB, id string) (Key, error) {
+	k, err := scanKey(db.SQL().QueryRow(
+		`SELECT `+selectColumns+` FROM keys WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return k, store.ErrNotFound
+	}
+	if err != nil {
+		return k, fmt.Errorf("tra key %s: %w", id, err)
+	}
+	return k, nil
+}
+
+// ByUser liệt kê key của một người dùng.
+func ByUser(db *store.DB, userID string) ([]Key, error) {
+	return query(db, `SELECT `+selectColumns+` FROM keys WHERE user_id = ? ORDER BY created_at DESC`, userID)
+}
+
+// List liệt kê mọi key, mới nhất trước.
+func List(db *store.DB, limit, offset int) ([]Key, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	return query(db, `SELECT `+selectColumns+` FROM keys ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		limit, offset)
+}
+
+func query(db *store.DB, statement string, args ...any) ([]Key, error) {
+	rows, err := db.SQL().Query(statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("đọc danh sách key: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Key, 0, 16)
+	for rows.Next() {
+		k, errScan := scanKey(rows)
+		if errScan != nil {
+			return nil, fmt.Errorf("đọc hàng key: %w", errScan)
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("duyệt danh sách key: %w", err)
+	}
+	return out, nil
+}
+
+// CreateInput là những gì cần để sinh một key mới.
+type CreateInput struct {
+	ID               string
+	UserID           string
+	Name             string
+	ExpiresAt        int64
+	OverflowToWallet bool
+	AllowedModels    []string
+	AllowedProviders []string
+	IPAllowlist      []string
+	RPM              int
+	LogMode          string
+}
+
+// Create sinh key mới và trả về chuỗi nguyên văn ĐÚNG MỘT LẦN.
+//
+// Chuỗi này không đọc lại được từ bảng nếu không có khoá giải mã, nên nơi gọi
+// phải đưa nó cho người dùng ngay.
+func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
+	plaintext, err := crypto.GenerateKey()
+	if err != nil {
+		return Key{}, "", fmt.Errorf("sinh key: %w", err)
+	}
+	cipher, nonce, err := crypto.EncryptKey(plaintext, secret)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("mã hoá key: %w", err)
+	}
+	if in.ExpiresAt == 0 {
+		in.ExpiresAt = NeverExpires
+	}
+	now := store.Now()
+	k := Key{
+		ID: in.ID, UserID: in.UserID, Prefix: crypto.Prefix(plaintext),
+		Last4: crypto.Last4(plaintext), Name: in.Name, Status: StatusActive,
+		ExpiresAt: in.ExpiresAt, OverflowToWallet: in.OverflowToWallet,
+		AllowedModels: in.AllowedModels, AllowedProviders: in.AllowedProviders,
+		IPAllowlist: in.IPAllowlist, RPM: in.RPM, LogMode: in.LogMode,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	overflow := 0
+	if in.OverflowToWallet {
+		overflow = 1
+	}
+	_, err = db.SQL().Exec(`
+		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4,
+			name, status, expires_at, overflow_to_wallet, allowed_models,
+			allowed_providers, ip_allowlist, rpm, log_mode, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		k.ID, k.UserID, crypto.HashKey(plaintext), cipher, nonce, k.Prefix, k.Last4,
+		k.Name, k.Status, k.ExpiresAt, overflow, encodeList(k.AllowedModels),
+		encodeList(k.AllowedProviders), encodeList(k.IPAllowlist), k.RPM, k.LogMode,
+		now, now)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("ghi key %s: %w", k.ID, err)
+	}
+	return k, plaintext, nil
+}
+
+// Reveal giải mã lại chuỗi nguyên văn cho chủ key.
+func Reveal(db *store.DB, secret []byte, id string) (string, error) {
+	var cipher, nonce []byte
+	err := db.SQL().QueryRow(`SELECT key_cipher, key_nonce FROM keys WHERE id = ?`, id).
+		Scan(&cipher, &nonce)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", store.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("đọc bản mã key %s: %w", id, err)
+	}
+	plaintext, err := crypto.DecryptKey(cipher, nonce, secret)
+	if err != nil {
+		return "", fmt.Errorf("giải mã key %s: %w", id, err)
+	}
+	return plaintext, nil
+}
+
+// SetStatus đổi trạng thái key.
+//
+// Nhận cả 'expired' vì đó là trạng thái hệ tự đóng dấu khi một request tới sau
+// hạn, chứ không phải người vận hành đặt.
+func SetStatus(db *store.DB, id, status string) error {
+	switch status {
+	case StatusActive, StatusDisabled, StatusBanned, StatusExpired:
+	default:
+		return fmt.Errorf("trạng thái key không hợp lệ: %q", status)
+	}
+	_, err := db.SQL().Exec(`UPDATE keys SET status = ?, updated_at = ? WHERE id = ?`,
+		status, store.Now(), id)
+	if err != nil {
+		return fmt.Errorf("đổi trạng thái key %s: %w", id, err)
+	}
+	return nil
+}
+
+// TouchLastUsed ghi mốc dùng gần nhất.
+func TouchLastUsed(db *store.DB, id string, at int64) error {
+	_, err := db.SQL().Exec(`UPDATE keys SET last_used_at = ? WHERE id = ?`, at, id)
+	if err != nil {
+		return fmt.Errorf("ghi mốc dùng key %s: %w", id, err)
+	}
+	return nil
+}
+
+// Update sửa các trường người vận hành đổi được.
+func Update(db *store.DB, id string, in CreateInput) error {
+	overflow := 0
+	if in.OverflowToWallet {
+		overflow = 1
+	}
+	_, err := db.SQL().Exec(`
+		UPDATE keys SET name = ?, expires_at = ?, overflow_to_wallet = ?,
+			allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
+			rpm = ?, log_mode = ?, updated_at = ?
+		 WHERE id = ?`,
+		in.Name, in.ExpiresAt, overflow, encodeList(in.AllowedModels),
+		encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
+		in.RPM, in.LogMode, store.Now(), id)
+	if err != nil {
+		return fmt.Errorf("sửa key %s: %w", id, err)
+	}
+	return nil
+}
+
+// Delete xoá key. Gói hạn mức gắn vào nó bị xoá theo ràng buộc CASCADE của
+// lược đồ; sổ cái và log thì không, vì chúng phải sống tiếp.
+func Delete(db *store.DB, id string) error {
+	res, err := db.SQL().Exec(`DELETE FROM keys WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("xoá key %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("đếm hàng đã xoá: %w", err)
+	}
+	if n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
