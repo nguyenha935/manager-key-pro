@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Kiểm chứng bản đang chạy bằng chính dữ liệu nó vừa sinh ra.
+#
+# Mỗi câu hỏi dưới đây là một bất biến của kiến trúc, và câu trả lời ĐÚNG luôn
+# là 0. Khác 0 nghĩa là một luật đã bị phá, và dòng chữ kèm theo nói rõ luật
+# nào. Kịch bản chỉ ĐỌC, không sửa gì.
+
+DB=${DB:-/root/cliproxyapi/mkp.db}
+SINCE=${SINCE:-0}   # mili giây; 0 là xét toàn bộ
+
+q() { sqlite3 -readonly "file:$DB?mode=ro" "$1"; }
+
+fail=0
+check() {
+	local label=$1 sql=$2 want=${3:-0}
+	local got
+	got=$(q "$sql")
+	if [ "$got" = "$want" ]; then
+		printf '  ok    %-56s %s\n' "$label" "$got"
+	else
+		printf '  LỖI   %-56s %s (muốn %s)\n' "$label" "$got" "$want"
+		fail=1
+	fi
+}
+
+info() {
+	printf '  .     %-56s %s\n' "$1" "$(q "$2")"
+}
+
+echo "kiểm chứng $DB"
+echo
+echo "bất biến phải bằng 0:"
+
+check "request treo quá 15 phút" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE finalized_at IS NULL
+	    AND started_at < (CAST(strftime('%s','now') AS INTEGER) * 1000 - 900000);"
+
+check "request chat đã chốt mà thiếu dòng tiền" \
+	"SELECT COUNT(*) FROM requests r
+	  WHERE r.kind = 'chat' AND r.finalized_at IS NOT NULL AND r.started_at >= $SINCE
+	    AND NOT EXISTS (SELECT 1 FROM settlements s
+	                     WHERE s.request_id = r.request_id AND s.attempt_key = 'served');"
+
+check "mốc chốt log lệch mốc chốt tiền" \
+	"SELECT COUNT(*) FROM requests r
+	  JOIN settlements s ON s.request_id = r.request_id AND s.attempt_key = 'served'
+	  WHERE r.finalized_at <> s.settled_at AND r.started_at >= $SINCE;"
+
+check "hàng thành công vẫn mang mã lỗi" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE outcome = 'ok' AND error_code <> '' AND started_at >= $SINCE;"
+
+check "hàng thất bại mà không có mã lỗi" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE outcome = 'failed' AND error_code = '' AND started_at >= $SINCE;"
+
+check "request có nhiều hơn một dòng đã phục vụ" \
+	"SELECT COUNT(*) FROM (
+	   SELECT request_id FROM settlements WHERE attempt_key = 'served'
+	    GROUP BY request_id HAVING COUNT(*) > 1);"
+
+check "phần giữ chỗ còn mở của request đã chốt" \
+	"SELECT COUNT(*) FROM holds h
+	  JOIN requests r ON r.request_id = h.request_id
+	  WHERE h.status = 'open' AND r.finalized_at IS NOT NULL;"
+
+check "số dư ví lệch tổng sổ cái" \
+	"SELECT COUNT(*) FROM users u
+	  WHERE u.balance <> (SELECT COALESCE(SUM(delta),0) FROM credit_ledger l
+	                       WHERE l.user_id = u.id);"
+
+check "hạn mức đã dùng lệch tổng sổ hạn mức" \
+	"SELECT COUNT(*) FROM key_packages kp
+	  WHERE kp.used_amount <> (
+	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
+	     WHERE ql.key_package_id = kp.id
+	       AND ql.action IN ('hold','settle','refund','release','interrupted','admin_reset'));"
+
+check "lượt đếm token tiêu tiền" \
+	"SELECT COUNT(*) FROM settlements s
+	  JOIN requests r ON r.request_id = s.request_id
+	  WHERE r.kind = 'count';"
+
+echo
+echo "số đo để theo dõi, không phải bất biến:"
+
+info "tổng request" \
+	"SELECT COUNT(*) FROM requests WHERE started_at >= $SINCE;"
+info "tỷ lệ chốt tại khung cuối hoặc thân (phần trăm)" \
+	"SELECT CASE WHEN COUNT(*) = 0 THEN 0 ELSE
+	   ROUND(100.0 * SUM(CASE WHEN finalized_by IN ('final_frame','body') THEN 1 ELSE 0 END) / COUNT(*), 1)
+	 END FROM requests WHERE finalized_at IS NOT NULL AND kind = 'chat' AND started_at >= $SINCE;"
+info "chốt tại lượt kết thúc của máy chủ" \
+	"SELECT COUNT(*) FROM requests WHERE finalized_by = 'complete' AND started_at >= $SINCE;"
+info "định dạng chưa nhận ra khung cuối" \
+	"SELECT COALESCE(GROUP_CONCAT(DISTINCT source_format), 'không có') FROM requests
+	  WHERE finalized_by = 'complete' AND stream = 1 AND started_at >= $SINCE;"
+info "request đang chạy" \
+	"SELECT COUNT(*) FROM requests WHERE finalized_at IS NULL;"
+info "lượt gọi mồ côi" \
+	"SELECT COUNT(*) FROM attempts WHERE request_id IS NULL;"
+info "lượt gọi có độ lệch đáng kể" \
+	"SELECT COUNT(*) FROM attempts WHERE divergence_micro IS NOT NULL;"
+info "model bị chặn vì chưa có giá" \
+	"SELECT COUNT(*) FROM unpriced_models;"
+info "credential không nguồn nào còn thấy" \
+	"SELECT COUNT(*) FROM upstream_accounts WHERE sources = 0;"
+info "credential đã biết" \
+	"SELECT COUNT(*) FROM upstream_accounts;"
+info "model máy chủ đang phục vụ" \
+	"SELECT COUNT(*) FROM host_models;"
+info "tiền đã thu (micro)" \
+	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
+	   FROM settlements WHERE settled_at >= $SINCE;"
+info "tiền không thu được (micro)" \
+	"SELECT COALESCE(SUM(uncovered_micro), 0) FROM settlements WHERE settled_at >= $SINCE;"
+
+echo
+if [ "$fail" -ne 0 ]; then
+	echo "CÓ BẤT BIẾN BỊ PHÁ."
+	exit 1
+fi
+echo "mọi bất biến đều giữ."
