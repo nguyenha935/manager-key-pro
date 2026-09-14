@@ -98,7 +98,11 @@ func providerEndpoints(path string) ([]providerEndpoint, error) {
 		if _, seen := byHost[u.Host]; seen {
 			return
 		}
-		byHost[u.Host] = providerEndpoint{Host: u.Host, Base: strings.TrimRight(base, "/"), APIKey: key}
+		// Nhiều endpoint khai địa chỉ gốc đã có sẵn "/v1"; ghép thêm "/v1/models"
+		// vào đó ra "/v1/v1/models" và 404. Cắt đuôi ấy đi trước.
+		root := strings.TrimRight(base, "/")
+		root = strings.TrimSuffix(root, "/v1")
+		byHost[u.Host] = providerEndpoint{Host: u.Host, Base: root, APIKey: key}
 	}
 	for _, group := range [][]pricingKeyBlock{cfg.GeminiKey, cfg.ClaudeKey, cfg.CodexKey, cfg.XAIKey} {
 		for _, b := range group {

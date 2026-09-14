@@ -97,10 +97,24 @@ func usersCreate(a *App, c *Ctx) (any, error) {
 	return map[string]any{"user": rowOfUser(user)}, nil
 }
 
+// systemUsername là tài khoản giữ mọi key không chọn chủ. Xoá nó là làm mồ côi
+// cách tạo key nhanh, nên nó là ngoại lệ DUY NHẤT của luật "xoá theo ý người
+// vận hành".
+const systemUsername = "system"
+
+func isSystemUser(a *App, id string) bool {
+	var username string
+	_ = a.DB.SQL().QueryRow(`SELECT username FROM users WHERE id = ?`, id).Scan(&username)
+	return username == systemUsername
+}
+
 func usersDelete(a *App, c *Ctx) (any, error) {
 	id, errID := c.Require("id")
 	if errID != nil {
 		return nil, errID
+	}
+	if isSystemUser(a, id) {
+		return nil, fmt.Errorf("%w: tài khoản hệ thống giữ các key không chủ, không xoá được", errBadRequest)
 	}
 	counts, errDelete := account.Delete(a.DB, id)
 	if errDelete != nil {
@@ -276,12 +290,17 @@ func usersDeletePreflight(a *App, c *Ctx) (any, error) {
 	if errCount != nil {
 		return nil, errCount
 	}
-	return map[string]any{
+	out := map[string]any{
 		"user_id":  id,
 		"counts":   counts,
 		"clean":    counts.Clean(),
 		"blockers": counts.Blockers(),
-	}, nil
+	}
+	if isSystemUser(a, id) {
+		out["protected"] = true
+		out["reason"] = "Tài khoản hệ thống giữ các key không chọn chủ; không xoá được."
+	}
+	return out, nil
 }
 
 // sessionRow là một phiên đăng nhập trên màn hình. Băm cookie KHÔNG đi ra

@@ -187,7 +187,23 @@ func logsList(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
-	return map[string]any{"logs": list}, nil
+	// Tổng theo cùng bộ lọc, để phân trang nói "trang 3 trên 12" thay vì mò.
+	var total int64
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(*) `+logFrom+where, args[:len(args)-2]...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("đếm log: %w", err)
+	}
+	settings, errSettings := readSettings(a)
+	if errSettings != nil {
+		return nil, errSettings
+	}
+	global := settings[settingLogModeGlobal]
+	if global == "" {
+		global = logModeNormal
+	}
+	return map[string]any{
+		"logs": list, "total": total,
+		"global_mode": global, "full_retention_hours": settings["full_log_retention_hours"],
+	}, nil
 }
 
 func logsInflight(a *App, c *Ctx) (any, error) {
@@ -311,6 +327,25 @@ type settlementRow struct {
 }
 
 func logsAttempts(a *App, c *Ctx) (any, error) {
+	// Dạng lô: một bảng log hỏi chuỗi lượt gọi của cả trang bằng MỘT lời gọi,
+	// trả về theo từng request. Năm mươi lời gọi cho một bảng là năm mươi
+	// vòng đi về chỉ để vẽ một con số "n lượt".
+	if ids := c.Str("request_ids"); ids != "" {
+		chains := map[string][]attemptRow{}
+		for _, id := range strings.Split(ids, ",") {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			list, errList := queryAttempts(a,
+				" WHERE t.request_id = ? ORDER BY t.requested_at ASC, t.id ASC", []any{id})
+			if errList != nil {
+				return nil, errList
+			}
+			chains[id] = list
+		}
+		return map[string]any{"chains": chains}, nil
+	}
 	requestID, errID := c.Require("request_id")
 	if errID != nil {
 		return nil, errID

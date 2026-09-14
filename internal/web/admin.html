@@ -1821,7 +1821,7 @@ let _keyMultCache = [];
 async function renderKeyPage(){
   if (!currentKeyID) { navigate('keys'); return '<div class="page"></div>'; }
   const [k, multData] = await Promise.all([
-    apiGet('/keys/packages?key_id='+encodeURIComponent(currentKeyID)),
+    apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
     apiGet('/pricing/multipliers').catch(() => null),
   ]);
   // Chuỗi retry của 50 request gần nhất — cùng nguồn với trang Log, một truy
@@ -2277,8 +2277,8 @@ async function doCreateKey(){
     showModal(modalHead('Key đã tạo')
     + '<div class="modal-body">'
       + '<p class="note" style="color:var(--warning-color,var(--error-color));font-weight:600">Copy và cất ngay. Sau này vẫn có thể lấy lại: mở Keys → Chi tiết → \'Hiện &amp; copy lại key\' (mỗi lần đều ghi vào sổ thao tác).</p>'
-      + '<div class="reveal-box">'+esc(r.plain_key)+'</div>'
-      + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plain_key)+'\')">Copy key</button>'
+      + '<div class="reveal-box">'+esc(r.plaintext)+'</div>'
+      + '<button class="btn btn-primary btn-block" onclick="copyText(\''+esc(r.plaintext)+'\')">Copy key</button>'
     + '</div>');
     navigate('keys');
   } catch(e){ toast('Lỗi: '+e.message, true); }
@@ -2348,7 +2348,7 @@ function fallbackCopy(t){
 async function copyKeyNow(id){
   try {
     const r = await apiPost('/keys/reveal', {id: id});
-    copyText(r.key);
+    copyText(r.plaintext);
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 /* Modal Gia hạn: CHỌN GÓI, không gõ số quota tự do.
@@ -2719,7 +2719,7 @@ async function loadUserSessions(id){
 async function showUserKeys(id){
   const name = userNameOf(id);
   try {
-    const r = await apiGet('/users/keys?user_id='+encodeURIComponent(id));
+    const r = await apiGet('/users/keys?id='+encodeURIComponent(id));
     const keys = r.keys || [];
     const rows = keys.map(k => '<tr>'
       + '<td><span class="mono">'+esc(k.masked || k.prefix || '')+'</span>'
@@ -2862,13 +2862,13 @@ function rechargeUser(id, name){
 async function doRecharge(id){
   try {
     const r = await apiPost('/users/recharge', {user_id:id, amount: parseInt($('#rc-amount').value)||0});
-    closeModal(); toast('Nạp thành công — số dư mới: '+fmtMicro(r.balance_after)); navigate('users');
+    closeModal(); toast('Nạp thành công — số dư mới: '+fmtMicro(r.balance)); navigate('users');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function showLedger(id, name){
   try {
     const r = await apiGet('/users/ledger?id='+encodeURIComponent(id));
-    const rows = (r.ledger||[]).map(e => '<tr>'
+    const rows = (r.entries||[]).map(e => '<tr>'
       + '<td class="mono muted" style="font-size:11.5px">'+fmtShortDate(e.created_at)+'</td>'
       + '<td><span class="badge">'+esc(e.reason)+'</span></td>'
       + '<td class="mono" style="color:'+(e.delta>=0?'var(--viz-success)':'var(--viz-failure)')+'">'+(e.delta>=0?'+':'')+fmtMicro(e.delta)+'</td>'
@@ -3426,7 +3426,9 @@ async function renderPricing(){
 async function syncCPAAuths(){
   try {
     const r = await apiPost('/cpa/sync', {});
-    toast('Đã quét: '+fmtInt(r.synced)+' credential từ CPA');
+    const rep = r.report || {};
+    toast('Đã quét: '+fmtInt((rep.HostCount||0))+' từ máy chủ · '+fmtInt(rep.ConfigCount||0)+' từ cấu hình · '+fmtInt(rep.AuthDirCount||0)+' từ thư mục xác thực'
+      + ((rep.Errors||[]).length ? ' — '+rep.Errors.join('; ') : ''), (rep.Errors||[]).length > 0);
     navigate('pricing');
   } catch(e){ toast('Lỗi quét CPA: '+e.message, true); }
 }
@@ -3475,9 +3477,10 @@ async function deleteMultiplier(scope, scopeID){
 async function syncPricing(){
   try {
     const r = await apiPost('/pricing/sync');
-    const okCount = (r.sources||[]).filter(x=>x.ok).length;
-    const errs = (r.sources||[]).filter(x=>!x.ok).map(x=>x.source+': '+x.error);
-    toast('Đồng bộ xong: '+okCount+'/'+(r.sources||[]).length+' nguồn'+(errs.length?' — '+errs.join('; '):''), !okCount);
+    const sources = (r.report && r.report.sources) || [];
+    const okCount = sources.filter(x=>x.ok).length;
+    const errs = sources.filter(x=>!x.ok).map(x=>x.source+': '+x.error);
+    toast('Đồng bộ xong: '+okCount+'/'+sources.length+' nguồn'+(errs.length?' — '+errs.join('; '):''), !okCount);
     navigate('pricing');
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
