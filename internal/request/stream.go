@@ -43,9 +43,11 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	// đường yếu hơn. Đo trên máy thật: 147 trên 152 lượt gọi của một key không
 	// ghép được về request nào, nên màn hình chuỗi lượt gọi của những request đó
 	// trống trơn.
+	label, baseURL := e.authFacts(authID)
 	if _, err := e.DB.SQL().Exec(
-		`UPDATE requests SET selected_auth_id = ? WHERE request_id = ? AND selected_auth_id = ''`,
-		authID, in.RequestID); err != nil {
+		`UPDATE requests SET selected_auth_id = ?, auth_label = ?, auth_base_url = ?, auth_provider = ?
+		  WHERE request_id = ? AND selected_auth_id = ''`,
+		authID, label, baseURL, provider, in.RequestID); err != nil {
 		logf("ghi credential đã chọn cho %s: %v", in.RequestID, err)
 	}
 	return noChange, nil
@@ -62,6 +64,27 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 //
 // Không tra được thì mới cắt chuỗi, và cắt ở dấu hai chấm ĐẦU TIÊN vì phần mã ở
 // cuối tự nó có thể chứa thêm dấu hai chấm.
+// authFacts chụp nhãn và địa chỉ của credential để ghi vào hàng log.
+//
+// Không có nhãn thì dùng bốn ký tự cuối của mã băm: đó là cách mọi màn hình
+// gọi một credential api-key, và hàng log phải gọi được nó kể cả khi danh mục
+// đã quên credential ấy.
+func (e *Engine) authFacts(authID string) (label, baseURL string) {
+	_ = e.DB.SQL().QueryRow(
+		`SELECT COALESCE(label, ''), COALESCE(base_url, '') FROM upstream_accounts WHERE id = ?`,
+		authID).Scan(&label, &baseURL)
+	if label == "" {
+		if i := strings.LastIndexByte(authID, ':'); i >= 0 && strings.Contains(authID, ":") {
+			hash := authID[i+1:]
+			if len(hash) > 4 {
+				hash = hash[len(hash)-4:]
+			}
+			label = hash
+		}
+	}
+	return label, baseURL
+}
+
 func (e *Engine) providerOf(authID string) string {
 	var provider string
 	if err := e.DB.SQL().QueryRow(

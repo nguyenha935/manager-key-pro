@@ -19,6 +19,11 @@ import (
 // gọi và lúc plugin mở hàng request, đủ hẹp để không vơ nhầm request kế tiếp
 // của cùng một key.
 const matchWindow int64 = 2000
+// lateSlack là khoảng usage được phép tới SAU khi request đã chốt mà vẫn được
+// ghép. Nửa giây, không hơn: đo trên dữ liệu thật, một usage tới hai giây sau
+// mốc chốt thuộc về request KẾ TIẾP trên cùng credential, và cửa sổ hai giây
+// đã gán nó nhầm cho request vừa xong — 13 trên 133 lượt đối chiếu sai vì thế.
+const lateSlack = 500
 
 // divergenceFloor là ngưỡng dưới của độ lệch đáng ghi, tính bằng micro. Dưới
 // ngưỡng này thì lệch chỉ là chuyện làm tròn.
@@ -80,7 +85,7 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		   AND started_at <= ?
 		   AND (finalized_at IS NULL OR finalized_at >= ?)
 		 ORDER BY ABS(started_at - ?) LIMIT 4`,
-		in.APIKey, requestedAt+matchWindow, requestedAt-matchWindow, requestedAt)
+		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack, requestedAt)
 	if err != nil {
 		logf("tìm request cho lượt gọi: %v", err)
 		return "", ""

@@ -58,9 +58,25 @@ type logRow struct {
 	// tải một bảng danh mục ở MỖI lần đổi trang.
 	KeyName     string `json:"key_name"`
 	KeyLast4    string `json:"key_last4"`
+	UserName    string `json:"user_name"`
 	AuthID      string `json:"auth_id"`
 	AuthLabel   string `json:"auth_label"`
 	AuthBaseURL string `json:"auth_base_url"`
+
+	// Ba nguồn số cho cùng một lượt, để MỖI dòng log tự đối chiếu được:
+	//  - plugin tự đếm từ độ dài thật (~4 ký tự một token), không cần lưu thân;
+	//  - nhà cung cấp khai trong khung usage của chính phản hồi (cột token ở
+	//    trên, khi token_source = upstream) — đây là số được tính tiền;
+	//  - máy chủ gửi qua đường usage riêng, sau khi request đã xong.
+	// Hai số sau lệch nhau là dấu hiệu ghép sai hoặc nhà cung cấp khai hai
+	// kiểu; số thứ nhất là thước độc lập để biết bên nào đáng tin.
+	EstInput   int64 `json:"est_input"`
+	EstOutput  int64 `json:"est_output"`
+	HostInput  int64 `json:"host_input"`
+	HostOutput int64 `json:"host_output"`
+	HostTotal  int64 `json:"host_total"`
+	// HostMatched: đã có usage của máy chủ ghép vào request này hay chưa.
+	HostMatched bool `json:"host_matched"`
 }
 
 // logColumns là danh sách cột đọc từ request_view. Nó nằm ở một chỗ để câu đếm
@@ -72,20 +88,24 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.total_tokens, v.token_source, v.token_quality,
 	v.cost_micro, v.charged_micro, v.uncovered_micro, v.settlement_lines,
 	v.outcome, v.error_code, v.error_detail, v.http_status,
-	COALESCE(k.name, ''), COALESCE(k.last4, ''),
-	v.selected_auth_id, COALESCE(a.label, ''), COALESCE(a.base_url, '')`
+	v.key_name, v.key_last4, v.user_name,
+	v.selected_auth_id, v.auth_label, v.auth_base_url,
+	v.request_chars / 4, v.served_chars / 4,
+	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
+	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
+	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
+	EXISTS (SELECT 1 FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0)`
 
-// logFrom là mệnh đề FROM dùng chung. Hai phép nối đều là nối TRÁI: một key đã
-// xoá hay một credential đã biến mất khỏi mọi nguồn không được làm biến mất
-// luôn dòng log của nó — dòng đó vẫn là bằng chứng một request đã xảy ra.
-const logFrom = `FROM request_view v
-	LEFT JOIN keys k ON k.id = v.key_id
-	LEFT JOIN upstream_accounts a ON a.id = v.selected_auth_id `
+// logFrom: hàng log đọc từ khung nhìn và KHÔNG nối bảng sống nào. Tên key,
+// tên người dùng, nhãn credential đều là bản chụp nằm sẵn trong hàng, nên xoá
+// key, xoá người dùng hay xoá credential ở máy chủ không đổi một chữ trên log.
+const logFrom = `FROM request_view v `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
-		r      logRow
-		stream int
+		r           logRow
+		stream      int
+		hostMatched int
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.Provider,
@@ -93,11 +113,13 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.OutputTokens, &r.ReasoningTokens, &r.TotalTokens, &r.TokenSource, &r.TokenQuality,
 		&r.CostMicro, &r.ChargedMicro, &r.UncoveredMicro, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
-		&r.KeyName, &r.KeyLast4, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL)
+		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
+		&r.EstInput, &r.EstOutput, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
 	r.Stream = stream != 0
+	r.HostMatched = hostMatched != 0
 	if r.AuthLabel == "" {
 		r.AuthLabel = credentialTail(r.AuthID)
 	}

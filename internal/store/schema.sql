@@ -69,8 +69,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 -- đi qua đúng một hàm, và hàm đó ghi hai nơi trong cùng một giao dịch.
 CREATE TABLE IF NOT EXISTS credit_ledger (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    -- Không phải khoá ngoại: dòng sổ phải sống tiếp sau khi key bị xoá.
+    -- Sổ cái là bằng chứng: KHÔNG tham chiếu người dùng hay key bằng khoá
+    -- ngoại, để một dòng sổ sống tiếp sau khi chủ của nó bị xoá.
+    user_id       TEXT NOT NULL,
     key_id        TEXT NOT NULL DEFAULT '',
     delta         INTEGER NOT NULL,
     reason        TEXT NOT NULL,
@@ -139,7 +140,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
 
 CREATE TABLE IF NOT EXISTS keys (
     id                 TEXT PRIMARY KEY,
-    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- Xoá người dùng kéo theo key của họ. Log của key không đi theo, vì log
+    -- đã chụp sẵn mọi thứ nó cần và không tham chiếu bảng này.
+    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     -- Băm để tra khi request tới; bản mã để lộ lại cho chủ key khi cần.
     key_hash           TEXT NOT NULL UNIQUE,
     key_cipher         BLOB NOT NULL,
@@ -173,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_keys_user ON keys(user_id, status);
 CREATE TABLE IF NOT EXISTS key_packages (
     id             TEXT PRIMARY KEY,
     key_id         TEXT NOT NULL REFERENCES keys(id) ON DELETE CASCADE,
-    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     package_id     TEXT REFERENCES packages(id) ON DELETE SET NULL,
     group_id       TEXT NOT NULL,
     group_priority INTEGER NOT NULL DEFAULT 0,
@@ -218,10 +221,10 @@ CREATE INDEX IF NOT EXISTS idx_quotaledger_request ON quota_ledger(request_id);
 
 CREATE TABLE IF NOT EXISTS orders (
     id           TEXT PRIMARY KEY,
-    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    package_id   TEXT NOT NULL REFERENCES packages(id) ON DELETE RESTRICT,
-    -- Xoá key thì đơn hàng vẫn còn, chỉ mất liên kết. Bản trước khai ràng buộc
-    -- này ở mức chặn, nên key nào từng có đơn hàng là không xoá nổi.
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Xoá gói khỏi danh mục hay xoá key thì đơn hàng vẫn còn, chỉ mất liên
+    -- kết: đơn là bằng chứng đã thu tiền, không phải thứ chặn một thao tác.
+    package_id   TEXT REFERENCES packages(id) ON DELETE SET NULL,
     key_id       TEXT REFERENCES keys(id) ON DELETE SET NULL,
     kind         TEXT NOT NULL,
     price_credit INTEGER NOT NULL,
@@ -252,8 +255,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_binding_unique ON key_account_bindings(key
 CREATE TABLE IF NOT EXISTS requests (
     request_id       TEXT PRIMARY KEY,
     trace_id         TEXT NOT NULL DEFAULT '',
-    key_id           TEXT NOT NULL REFERENCES keys(id) ON DELETE RESTRICT,
-    user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- Một dòng log TỰ ĐỦ: không tham chiếu bảng sống nào bằng khoá ngoại, và
+    -- mang bản chụp tên key, đuôi key, tên người dùng, nhãn và địa chỉ của
+    -- credential, nhà cung cấp — ghi ngay lúc request được ghi. Xoá credential
+    -- ở máy chủ, xoá key, xoá người dùng: dòng log vẫn nói đúng những gì đã
+    -- xảy ra. Bản trước nối bảng sống lúc đọc, và mất credential là mất nhãn.
+    key_id           TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    key_name         TEXT NOT NULL DEFAULT '',
+    key_last4        TEXT NOT NULL DEFAULT '',
+    user_name        TEXT NOT NULL DEFAULT '',
     -- chat | count. Lượt đếm token không gọi model, không giữ hạn mức, không
     -- tính tiền, và không ghi lượt gọi nào.
     kind             TEXT NOT NULL DEFAULT 'chat',
@@ -272,6 +283,10 @@ CREATE TABLE IF NOT EXISTS requests (
     has_cache_control INTEGER NOT NULL DEFAULT 0,
     log_mode         TEXT NOT NULL DEFAULT '',
     selected_auth_id TEXT NOT NULL DEFAULT '',
+    -- Chụp lúc máy chủ chọn credential.
+    auth_label       TEXT NOT NULL DEFAULT '',
+    auth_base_url    TEXT NOT NULL DEFAULT '',
+    auth_provider    TEXT NOT NULL DEFAULT '',
     started_at       INTEGER NOT NULL,
     first_chunk_at   INTEGER NOT NULL DEFAULT 0,
     -- NULL nghĩa là đang chạy. Không có giá trị nào khác mang nghĩa đó.
@@ -427,7 +442,7 @@ CREATE INDEX IF NOT EXISTS idx_holds_open ON holds(created_at) WHERE status = 'o
 
 CREATE TABLE IF NOT EXISTS hold_lines (
     request_id     TEXT NOT NULL REFERENCES holds(request_id) ON DELETE CASCADE,
-    key_package_id TEXT NOT NULL REFERENCES key_packages(id) ON DELETE RESTRICT,
+    key_package_id TEXT NOT NULL REFERENCES key_packages(id) ON DELETE CASCADE,
     dimension      TEXT NOT NULL,
     amount         INTEGER NOT NULL,
     PRIMARY KEY (request_id, key_package_id)
@@ -581,7 +596,9 @@ SELECT
     COALESCE(v.total_tokens, 0)    AS total_tokens,
     COALESCE(v.token_source, '')   AS token_source,
     COALESCE(v.token_quality, '')  AS token_quality,
-    COALESCE(v.provider, '')       AS provider
+    COALESCE(v.served_chars, 0)    AS served_chars,
+    -- Nhà cung cấp: dòng chốt biết chắc; chưa chốt thì lấy bản chụp lúc chọn.
+    COALESCE(NULLIF(v.provider, ''), r.auth_provider) AS provider
 FROM requests r
 LEFT JOIN (
     SELECT request_id,
