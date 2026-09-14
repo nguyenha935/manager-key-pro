@@ -115,8 +115,12 @@ type flow struct {
 	Stream        bool
 	Model         string
 	ModelResolved string
-	LogMode       string
-	StartedAt     int64
+	// ModelCloaked giữ tên nguỵ trang client gửi, rỗng khi tên vào đã là
+	// tên thật. Nó chỉ để NHÌN, không bao giờ đem đi canh: mọi phép canh
+	// chạy trên tên đã giải.
+	ModelCloaked string
+	LogMode      string
+	StartedAt    int64
 
 	RequestBytes    int64
 	RequestChars    int64

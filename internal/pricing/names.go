@@ -57,6 +57,10 @@ var tierSuffixes = []string{
 //   - cắt hậu tố tầng phục vụ, lặp lại vì một tên có thể mang hai hậu tố.
 //   - đổi dấu chấm và dấu gạch NẰM GIỮA HAI CHỮ SỐ: nguồn ghi
 //     "claude-opus-4-8" còn máy chủ gọi "claude-opus-4.8".
+//   - cắt hậu tố dạng "tên(giá trị)": máy chủ gắn hậu tố mức suy luận vào
+//     tên model, còn nguồn giá thì không. Đã đếm: 0 trên 5.858 hàng giá
+//     chứa dấu ngoặc, nên phép nới này chỉ có thể biến một tên chưa có giá
+//     thành có giá, không thể đổi kết quả của một tên đang giải được.
 func Candidates(model string) []string {
 	name := Canonical(model)
 	if name == "" {
@@ -76,6 +80,9 @@ func Candidates(model string) []string {
 		if name[i] == '/' {
 			add(name[i+1:])
 		}
+	}
+	if base, _, ok := splitParenSuffix(name); ok {
+		add(base)
 	}
 
 	// Duyệt theo chiều rộng: mỗi tên đã có sinh ra biến thể chấm/gạch và các
@@ -122,3 +129,13 @@ func digitVariants(s string) []string {
 }
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
+
+// splitParenSuffix tách hậu tố dạng "tên(giá trị)", cắt ở dấu ngoặc mở CUỐI
+// cùng và đòi tên kết thúc bằng ngoặc đóng, đúng cách máy chủ tách.
+func splitParenSuffix(model string) (base, suffix string, ok bool) {
+	open := strings.LastIndex(model, "(")
+	if open == -1 || !strings.HasSuffix(model, ")") {
+		return model, "", false
+	}
+	return model[:open], model[open+1 : len(model)-1], true
+}
