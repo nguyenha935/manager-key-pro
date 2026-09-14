@@ -210,6 +210,11 @@ func baseRow(db *store.DB, name string) (Rate, string, string, bool) {
 }
 
 func better(pub bool, source string, bestPub bool, bestSource string) bool {
+	// Chính endpoint đang trả lời thắng mọi danh mục công khai: đó là giá thật
+	// sẽ bị thu, không phải giá niêm yết ở nơi khác.
+	if isProviderSource(source) != isProviderSource(bestSource) {
+		return isProviderSource(source)
+	}
 	if pub != bestPub {
 		return pub
 	}

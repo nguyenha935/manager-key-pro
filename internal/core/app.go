@@ -143,6 +143,7 @@ func (a *App) Boot(cfg config.Config) error {
 
 	// Vòng đồng bộ giá. Số giờ bằng 0 là tắt hẳn, và hàm dừng trả về nil khi
 	// đó, nên không có luồng nào được tạo ra một cách âm thầm.
+	pricing.SetHostConfigPath(a.Cfg.CPAConfigPath)
 	a.stopPriceSync = pricing.StartSyncTicker(db, pricing.SyncHours(db))
 
 	a.booted = true
