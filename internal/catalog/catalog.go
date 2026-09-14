@@ -329,29 +329,38 @@ func statusOf(raw string, disabled bool) string {
 // trong một lần quét thì cả hai bit phải còn. Việc bỏ bit của nguồn không còn
 // thấy là của markGone, nơi đã biết đủ tập "đã thấy".
 //
-// TRẠNG THÁI CHỈ NGHE MÁY CHỦ. Một credential OAuth vừa được máy chủ khai là
-// đang lỗi, vừa được thư mục xác thực liệt kê như một tệp bình thường. Bản
+// TRẠNG THÁI CHỈ NGHE NGUỒN SỐNG. Một credential OAuth vừa được máy chủ khai
+// là đang lỗi, vừa được thư mục xác thực liệt kê như một tệp bình thường. Bản
 // trước ghi hai nguồn nối tiếp nhau và nguồn sau đè nguồn trước, nên tệp trên
 // đĩa (không biết gì về trạng thái sống) biến "đang lỗi" thành "sẵn sàng". Đo
-// trên máy thật: hai credential máy chủ khai lỗi vẫn hiện sẵn sàng. Từ đây:
-// nguồn máy chủ luôn đè; nguồn trên đĩa chỉ đè khi máy chủ KHÔNG khai
-// credential ấy trong lần quét này; nguồn quan sát lúc chọn không đè bao giờ.
+// trên máy thật: hai credential máy chủ khai lỗi vẫn hiện sẵn sàng.
+//
+// Ba mức quyền ghi trạng thái, theo đúng thứ mỗi nguồn thật sự biết:
+//
+//	máy chủ tự khai   biết cả trạng thái lẫn vì sao và tới bao giờ, nên ghi
+//	                  trọn năm cột.
+//	lúc chọn credential  biết credential có đang phục vụ được không, nhưng
+//	                  không biết lý do. Nó luôn ghi status; ba cột chi tiết
+//	                  chỉ được XOÁ khi nó thấy credential đang dùng được, vì
+//	                  lúc ấy phần cooldown ghi trước đã cũ.
+//	tệp trên đĩa      không biết gì về trạng thái sống, nên chỉ được ghi khi
+//	                  không nguồn sống nào vừa nói về credential này.
 func upsertAccount(tx *sql.Tx, acc account, now int64) error {
-	hostSeen, configSeen := int64(0), int64(0)
-	liveWins := "0"
+	liveSeen, configSeen := int64(0), int64(0)
+	statusCond, detailCond := "1", "1"
 	switch acc.Source {
 	case SourceHost:
-		hostSeen = now
-		liveWins = "1"
+		liveSeen = now
+	case SourcePick:
+		liveSeen = now
+		detailCond = "excluded.status = 'active'"
 	case SourceConfig, SourceAuthDir:
-		// Hai nguồn này đều là tệp trên đĩa, và lược đồ có đúng một cột cho
-		// chúng. Máy chủ đã khai hàng này trong lần quét này thì host_seen_at
-		// bằng đúng mốc last_seen đang ghi, và trạng thái của nó được giữ.
 		configSeen = now
-		liveWins = "upstream_accounts.host_seen_at < excluded.last_seen"
+		statusCond = "upstream_accounts.host_seen_at < excluded.last_seen"
+		detailCond = statusCond
 	}
-	live := func(col string) string {
-		return col + " = CASE WHEN " + liveWins + " THEN excluded." + col + " ELSE upstream_accounts." + col + " END"
+	set := func(col, cond string) string {
+		return col + " = CASE WHEN " + cond + " THEN excluded." + col + " ELSE upstream_accounts." + col + " END"
 	}
 	_, errExec := tx.Exec(`
 		INSERT INTO upstream_accounts
@@ -364,18 +373,18 @@ func upsertAccount(tx *sql.Tx, acc account, now int64) error {
 			kind           = CASE WHEN excluded.kind    <> '' THEN excluded.kind    ELSE upstream_accounts.kind    END,
 			label          = CASE WHEN excluded.label   <> '' THEN excluded.label   ELSE upstream_accounts.label   END,
 			base_url       = CASE WHEN excluded.base_url<> '' THEN excluded.base_url ELSE upstream_accounts.base_url END,
-			`+live("status")+`,
-			`+live("disabled")+`,
-			`+live("status_message")+`,
-			`+live("unavailable")+`,
-			`+live("retry_after")+`,
+			`+set("status", statusCond)+`,
+			`+set("disabled", detailCond)+`,
+			`+set("status_message", detailCond)+`,
+			`+set("unavailable", detailCond)+`,
+			`+set("retry_after", detailCond)+`,
 			sources        = upstream_accounts.sources | excluded.sources,
 			last_seen      = excluded.last_seen,
 			host_seen_at   = CASE WHEN excluded.host_seen_at   > 0 THEN excluded.host_seen_at   ELSE upstream_accounts.host_seen_at   END,
 			config_seen_at = CASE WHEN excluded.config_seen_at > 0 THEN excluded.config_seen_at ELSE upstream_accounts.config_seen_at END`,
 		acc.ID, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, boolInt(acc.Disabled),
 		acc.StatusMessage, boolInt(acc.Unavailable), acc.RetryAfter, acc.Source,
-		now, now, hostSeen, configSeen)
+		now, now, liveSeen, configSeen)
 	if errExec != nil {
 		return fmt.Errorf("ghi credential %s: %w", acc.ID, errExec)
 	}

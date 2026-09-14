@@ -547,6 +547,10 @@ CREATE TABLE IF NOT EXISTS upstream_accounts (
     sources         INTEGER NOT NULL DEFAULT 0,
     first_seen      INTEGER NOT NULL,
     last_seen       INTEGER NOT NULL,
+    -- Mốc một nguồn SỐNG nói về credential này: máy chủ tự khai, hoặc quan
+    -- sát được lúc máy chủ chọn credential. Hai nguồn ấy biết credential đang
+    -- phục vụ được hay không; tệp trên đĩa thì không, nên mốc của chúng ghi
+    -- riêng và không được dùng để kết luận trạng thái.
     host_seen_at    INTEGER NOT NULL DEFAULT 0,
     config_seen_at  INTEGER NOT NULL DEFAULT 0
 );
