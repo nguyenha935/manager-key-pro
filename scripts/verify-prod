@@ -144,6 +144,24 @@ info "lượt gọi mồ côi" \
 	"SELECT COUNT(*) FROM attempts WHERE request_id IS NULL;"
 info "lượt gọi có độ lệch đáng kể" \
 	"SELECT COUNT(*) FROM attempts WHERE divergence_micro IS NOT NULL;"
+# Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó còn
+# dùng dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì
+# bị coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên ba key trước
+# khi cổng vào tự làm mới. Con số này phải đứng yên; nó nhích lên là lỗi đó
+# quay lại.
+# Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
+# dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
+# coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng
+# gói chu kỳ, trước khi cổng vào tự làm mới. Con số này phải đứng yên; nó nhích
+# lên là lỗi ấy quay lại.
+info "429 hết hạn mức trên gói chu kỳ còn dư" \
+	"SELECT COUNT(*) FROM requests r
+	  WHERE r.error_code = 'quota_exhausted' AND r.started_at >= $SINCE
+	    AND EXISTS (SELECT 1 FROM key_packages kp
+	                 WHERE kp.key_id = r.key_id AND kp.quota_mode = 'rolling'
+	                   AND (kp.total_amount IS NULL
+	                        OR kp.used_amount * 10 < kp.total_amount * 9));"
+
 info "model bị chặn vì chưa có giá" \
 	"SELECT COUNT(*) FROM unpriced_models;"
 info "credential không nguồn nào còn thấy" \
