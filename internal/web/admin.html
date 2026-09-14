@@ -1299,16 +1299,18 @@ async function renewKey(id){
     const lines = [];
     (k.plans||[]).forEach(p => (p.lines||[]).forEach(l => lines.push(Object.assign({plan: p.label}, l))));
     showDialog({ head:'Gia hạn / nạp thêm', sub: esc(k.name||'')+' · '+esc(k.masked||''), width: 640,
-      body: ctl('Dời hạn key thêm (ngày)', inp('rk-days', 0, '', 'number'))+'<span class="help">0 = giữ nguyên hạn. Gói trọn đời có hạn cũng được dời theo.</span>'
-        + (lines.length ? '<div class="tbl"><table><thead><tr><th>Gói</th><th>Đại lượng đo</th><th class="r">Đã dùng</th><th>Nạp thêm</th></tr></thead><tbody>'
-          + lines.map(l => '<tr><td>'+esc(l.plan||'')+'</td><td>'+esc(l.unit_label)+' · '+esc(l.period_label)+'</td><td class="r">'+fmtQuota(l.used_amount, l.unit)+(l.unlimited ? ' / ∞' : ' / '+fmtQuota(l.total_amount, l.unit))+'</td><td>'+(l.unlimited ? '<span class="muted">Không giới hạn</span>' : '<input type="number" step="any" data-line="'+esc(l.id)+'" data-unit="'+esc(l.unit)+'" placeholder="0">')+'</td></tr>').join('')
+      body: ctl('Dời hạn key thêm (ngày)', inp('rk-days', 0, '', 'number'))+'<span class="help">0 = giữ nguyên hạn, số âm = rút ngắn. Gói trọn đời có hạn cũng được dời theo.</span>'
+        + (lines.length ? '<div class="tbl"><table><thead><tr><th>Gói</th><th>Đại lượng đo</th><th class="r">Đã dùng</th><th>Nạp thêm<span class="sub" style="font-weight:400"> · số âm để trừ</span></th></tr></thead><tbody>'
+          + lines.map(l => '<tr><td>'+esc(l.plan||'')+'</td><td>'+esc(l.unit_label)+' · '+esc(l.period_label)+'</td><td class="r">'+fmtQuota(l.used_amount, l.unit)+(l.unlimited ? ' / ∞' : ' / '+fmtQuota(l.total_amount, l.unit))+'</td><td>'+(l.unlimited ? '<span class="muted">Không giới hạn</span>' : '<input type="number" step="any" data-line="'+esc(l.id)+'" data-unit="'+esc(l.unit)+'" placeholder="0" title="Số âm để trừ bớt trần">')+'</td></tr>').join('')
           + '</tbody></table></div>' : '<p class="note">Key chưa có dòng hạn mức nào để nạp thêm.</p>'),
       actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Áp dụng', 'primary', '', 'doRenew(\''+id+'\')') });
   } catch(e){ fail(e); }
 }
 async function doRenew(id){
   const replenish = [];
-  document.querySelectorAll('input[data-line]').forEach(i => { const v = i.value.trim(); if (v !== '' && parseFloat(v) > 0) replenish.push({id: i.dataset.line, amount: quotaFromInput(v, i.dataset.unit)}); });
+  // Số ÂM đi được tới máy chủ: nó trừ bớt trần, đúng như ô nạp ví vẫn làm. Chỉ
+  // ô trống và số 0 bị bỏ qua, vì chúng không nói người vận hành muốn gì.
+  document.querySelectorAll('input[data-line]').forEach(i => { const v = i.value.trim(); const n = parseFloat(v); if (v !== '' && isFinite(n) && n !== 0) replenish.push({id: i.dataset.line, amount: quotaFromInput(v, i.dataset.unit)}); });
   const days = parseInt(val('rk-days'))||0;
   if (!days && !replenish.length){ bad('Nhập số ngày hoặc số nạp thêm'); return; }
   try { await apiPost('/keys/renew', {key_id: id, extend_days: days, replenish}); closeDialog(); ok('Đã gia hạn'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
@@ -1335,7 +1337,7 @@ async function renderKeyPage(){
   const body = keyTab === 'hanmuc' ? keyPlansTab(k) : keyTab === 'log' ? keyLogTab(k) : keyTab === 'gioihan' ? keyLimitsTab(k) : keyTab === 'nguon' ? keyBindingTab(k) : keyTab === 'lichsu' ? keyHistoryTab(k) : keyOverviewTab(k);
   return '<div class="crumbs"><a onclick="navigate(\'keys\')">Key</a><span>›</span><b>'+esc(k.name || k.masked)+'</b></div>'
     + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name || 'Key không tên')+' '+keyStatePill(k), '',
-        btn('Sao chép key', '', 'copy', 'copyKeyNow(\''+k.id+'\')') + btn('Gia hạn / nạp thêm', 'primary', 'refresh', 'renewKey(\''+k.id+'\')') + '<span class="row-actions"><button class="btn icon" aria-label="more" onclick="keyMenu(this,_keyState)">'+ICON.more+'</button></span>')
+        btn('Sao chép key', '', 'copy', 'copyKeyNow(\''+k.id+'\')') + '<span class="row-actions"><button class="btn icon" aria-label="more" onclick="keyMenu(this,_keyState)">'+ICON.more+'</button></span>')
     + pageTabs(tabs, keyTab, id => 'keyTabPick(\''+id+'\')') + body;
 }
 function keyOverviewTab(k){
@@ -1968,6 +1970,9 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   ]));
   const freeRows = (unpriced||[]).map(u => tr([
     td('<span class="mono">'+esc(u.model)+'</span>'),
+    // Chưa ai gọi lần nào là trường hợp đáng chú ý nhất: danh mục có model,
+    // giá thì chưa, và chưa lời cảnh báo nào từng phát ra.
+    td(u.hits ? pill('đã bị gọi', 'warn') : u.served ? pill('chưa ai gọi', 'ink') : ''),
     td(fmtInt(u.free_requests), 'r'),
     td(fmtInt(u.free_tokens), 'r'),
     td(fmtShortDate(u.last_seen), 'r'),
@@ -1984,8 +1989,8 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
     + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
-    + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn', '', 'warn')
-    + table(['Model', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
+    + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn. Gồm cả model host đang phục vụ mà chưa ai gọi tới.', '', 'warn')
+    + table(['Model', 'Trạng thái', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
 }
 function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('pf-origin'), provider: val('pf-provider')}; navigate('pricing'); }
 async function editPrice(model){
@@ -2457,9 +2462,6 @@ function sysSettings(s){
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Bảng giá & log</h3></div></div><div class="card-pad field-grid">'
-    + '<div class="f4">'+ctl('Chế độ log toàn cục', sel('st-logmode', [['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], s.log_mode_global||'normal'))+'</div>'
-    + '<div class="f4">'+ctl('Giữ nội dung log full (giờ)', inp('st-retention', s.full_log_retention_hours||24, '', 'number'))+'</div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Hold</h3><p>Phần thu trước lúc nhận request, hoàn lại đúng phần chênh khi chốt.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Hệ số hold chung', inp('st-holdscale', s.hold_scale === undefined || s.hold_scale === '' ? 1 : s.hold_scale, '', 'number', 'step="0.1" min="0"'))+'</div>'
     + '<div class="f8"><span class="help">Nhân lên trên hệ số hold của từng model. Để <b>0</b> là không hold gì cả: không trừ trước hạn mức, không trừ trước ví. Phép canh gói đã cạn vẫn chạy như thường, chỉ phần thu trước là bỏ. Tắt hold thì người trả bằng ví có thể tiêu quá số dư, và phần chênh rơi vào khoản chưa thu được.</span></div></div></div>'
@@ -2482,7 +2484,7 @@ function holdScaleInput(){
 }
 async function saveSettings(){
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
-    log_mode_global: val('st-logmode'), full_log_retention_hours: String(parseInt(val('st-retention'))||24), hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
+    hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }

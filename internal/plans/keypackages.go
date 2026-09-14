@@ -406,14 +406,19 @@ func SetGroupPriority(db *store.DB, keyID, groupID string, priority int) error {
 	})
 }
 
-// Replenish nạp thêm hạn mức cho một dòng và mở lại nó nếu nó đang cạn. Đây là
-// đường cứu của gói lifetime, thứ không bao giờ tự hồi.
+// Replenish dịch trần của một dòng và mở lại nó nếu nó đang cạn. Đây là đường
+// cứu của gói lifetime, thứ không bao giờ tự hồi.
+//
+// extra mang dấu: dương là nạp thêm, ÂM là trừ bớt. Hệ không có chức năng trừ
+// nào khác, nên chặn số âm ở đây tức là một lần nạp nhầm không sửa lại được.
+// Phép canh thật, "không hạ trần xuống dưới phần đã dùng", nằm trong MoveQuota,
+// nơi nó chạy nguyên tử cùng phép ghi.
 //
 // Đi qua MoveQuota vì nó đổi total_amount, và mọi thay đổi hạn mức phải để lại
 // một dòng sổ.
 func Replenish(db *store.DB, keyPackageID string, extra int64, actor string) error {
-	if extra <= 0 {
-		return fmt.Errorf("số nạp thêm phải dương, đang là %d", extra)
+	if extra == 0 {
+		return fmt.Errorf("số dịch trần phải khác 0")
 	}
 	return db.Tx(func(tx *sql.Tx) error {
 		_, errMove := MoveQuota(tx, MoveInput{

@@ -381,6 +381,8 @@ func fail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, plans.ErrNoRoom):
 		writeErr(w, http.StatusConflict, "hạn mức không còn chỗ")
+	case errors.Is(err, plans.ErrTotalBelowUsed):
+		writeErr(w, http.StatusConflict, err.Error())
 	default:
 		log.Printf("[mkp] cổng người dùng: %v", err)
 		writeErr(w, http.StatusInternalServerError, "hệ thống đang trục trặc, thử lại sau")
