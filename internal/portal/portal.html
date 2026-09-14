@@ -271,9 +271,19 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 /* Bộ chọn nền: mỗi ô là một ô xem trước vẽ bằng chính CSS của bộ nền đó, nên
    thứ người vận hành thấy đúng là thứ sẽ hiện ra. */
 .bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-.bg-card{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
+/* align-items:stretch phải khai rõ: bảng mặc định của trình duyệt đặt
+   align-items:center cho thẻ button, nên ô xem trước co lại còn 8px và năm
+   bộ nền trông như nhau. */
+/* Tên lớp là bg-preview chứ không phải swatch: lớp .swatch đã có sẵn cho chấm
+   màu của chú giải và nó đặt width 8px. */
+.bg-card{display:flex;flex-direction:column;align-items:stretch;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
 .bg-card.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
-.bg-card .swatch{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line)}
+/* Ô xem trước ĐẬM hơn nền thật: ở 76px một hoa văn để chìm như nền thật thì
+   năm ô trông giống hệt nhau, và người vận hành không chọn được gì. Đây là
+   chỗ duy nhất được phép lệch với nền thật, và nó lệch có lý do. */
+.bg-card .bg-preview{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line);
+  --grid-line:color-mix(in srgb,var(--text-secondary) 22%,transparent);
+  --aurora-a:color-mix(in srgb,var(--info) 34%,transparent);--aurora-b:color-mix(in srgb,var(--ok) 30%,transparent)}
 .bg-card .meta{padding:8px 10px}
 .bg-card .meta b{display:block;font-size:12.5px}
 .bg-card .meta small{color:var(--text-secondary);font-size:11px}
