@@ -161,6 +161,12 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 	}
 	f.Price = resolved
+	// Hệ số ở đây CHỈ CÓ tầng key, và đó là tất cả những gì biết được lúc này:
+	// máy chủ chưa chọn credential nên chưa có nhà cung cấp nào để tra. Con số
+	// này chỉ đi vào ảnh chụp của phần giữ chỗ.
+	//
+	// Tiền thật dùng hệ số tính lại lúc chốt, khi đã biết đủ ba phạm vi. Xem
+	// finalize.
 	f.Multiplier = pricing.EffectiveMultiplier(e.DB, "", "", key.ID)
 	f.RateSnapshot = pricing.Snapshot(resolved, f.Multiplier)
 

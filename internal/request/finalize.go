@@ -6,6 +6,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
@@ -63,6 +64,25 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		}
 	}
 
+	// HỆ SỐ GIÁ TÍNH LẠI Ở ĐÂY, không dùng con số của cổng vào.
+	//
+	// Ba phạm vi hệ số nhân chồng lên nhau: nhà cung cấp và credential là giá
+	// vốn, key là hợp đồng với khách. Cổng vào chỉ biết được mã key, vì lúc ấy
+	// máy chủ chưa chọn credential nào. Dùng lại con số của cổng vào là lặng lẽ
+	// vứt hai tầng giá vốn đi.
+	//
+	// Đo trên production ngày 15/09: một hệ số nhà cung cấp đặt bằng 100 mà cả
+	// 1.571 dòng chốt vẫn ghi hệ số 1, kể cả hai lượt đi qua đúng nhà cung cấp
+	// đó sau khi hệ số đã đặt.
+	//
+	// Tính TRƯỚC khi mở giao dịch: hàm này đọc qua kết nối chung, và đọc bằng
+	// một kết nối khác trong lúc giao dịch ghi đang giữ khoá là đúng cách chuốc
+	// lấy SQLITE_BUSY.
+	multiplier := pricing.EffectiveMultiplier(e.DB, f.Provider, f.SelectedAuthID, f.KeyID)
+	// Ảnh chụp đơn giá phải mang chính hệ số vừa dùng để tính tiền, nếu không
+	// hàng chốt không dựng lại được phép tính của chính nó.
+	snapshot := pricing.Snapshot(f.Price, multiplier)
+
 	at := store.Now()
 	err := e.DB.Tx(func(tx *sql.Tx) error {
 		if _, errSettle := money.Settle(tx, e.Ledger, money.SettleInput{
@@ -78,8 +98,8 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 			TokenSource:      string(result.Source),
 			ServedChars:      f.ServedChars,
 			Price:            f.Price,
-			Multiplier:       f.Multiplier,
-			RateSnapshot:     f.RateSnapshot,
+			Multiplier:       multiplier,
+			RateSnapshot:     snapshot,
 			OverflowToWallet: f.OverflowToWallet,
 			SettledBy:        in.By,
 			At:               at,
