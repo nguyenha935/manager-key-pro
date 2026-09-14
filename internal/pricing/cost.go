@@ -17,6 +17,9 @@ import (
 // Phần không phân loại được KHÔNG tính tiền: nó nằm trong Shape để nhìn thấy
 // được, chứ không phải để thu.
 func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
+	if rate.Free {
+		return 0
+	}
 	if rate.PerCallCredit > 0 {
 		return roundMicro(rate.PerCallCredit * 1_000_000 * multiplier)
 	}
@@ -57,6 +60,12 @@ func roundMicro(v float64) int64 {
 // phỏng đoán có chủ đích, và nó được hoàn lại đúng phần chênh ngay trong giao
 // dịch chốt tiền. Nó chỉ cần đủ lớn để chặn người dùng hết tiền gọi liên tục.
 func HoldAmount(rate Rate) int64 {
+	// Miễn phí thì không giữ một đồng nào. Thiếu vế này, một model miễn phí vẫn
+	// giữ nửa credit của ví, và người số dư 0 — đúng nhóm hay chạm vào model
+	// miễn phí nhất — vẫn bị chặn ngay ở cửa.
+	if rate.Free {
+		return 0
+	}
 	if rate.PerCallCredit > 0 {
 		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier)
 	}

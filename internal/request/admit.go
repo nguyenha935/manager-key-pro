@@ -125,19 +125,26 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		return noChange, nil
 	}
 
-	// Giá phải biết TRƯỚC khi phục vụ. Không biết tính tiền thế nào thì từ
-	// chối, chứ không phục vụ rồi tính 0.
-	resolved, errPrice := pricing.Resolve(e.DB, f.ModelResolved)
+	// Giá phải biết TRƯỚC khi phục vụ. Không nguồn nào niêm yết thì lượt này
+	// đi tiếp MIỄN PHÍ, và cả ba dấu vết đều được để lại: hàng trong bảng chưa
+	// có giá, một lời xin đồng bộ, và xuất xứ 'unpriced-free' trên ảnh chụp đơn
+	// giá của dòng chốt tiền.
+	//
+	// Lỗi ở đây chỉ còn là lỗi đọc cơ sở dữ liệu. Không đọc nổi bảng giá thì từ
+	// chối, vì lúc đó ta không biết model này có giá hay không.
+	resolved, errPrice := pricing.ResolveForBilling(e.DB, f.ModelResolved)
 	if errPrice != nil {
+		logf("giải giá %s: %v", f.ModelResolved, errPrice)
+		return e.refuseOpened(f, Decision{Code: outcome.CodeAccountingUnavailable,
+			Message: "Không đọc được bảng giá, tạm thời không phục vụ", HTTPStatus: 503})
+	}
+	if resolved.Origin == pricing.OriginUnpricedFree {
 		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
 			logf("ghi model chưa có giá: %v", err)
 		}
 		// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có thể
 		// nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
 		pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
-		return e.refuseOpened(f, Decision{Code: outcome.CodeModelUnpriced,
-			Message:    fmt.Sprintf("Model %q chưa có giá nên không phục vụ được", f.ModelResolved),
-			HTTPStatus: 503})
 	}
 	f.Price = resolved
 	f.Multiplier = pricing.EffectiveMultiplier(e.DB, "", "", key.ID)

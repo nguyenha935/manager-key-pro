@@ -5,9 +5,14 @@
 // đôi, vẫn lặng lẽ được tính theo giá của model cũ cùng họ, và người vận hành
 // không bao giờ thấy nó xuất hiện ở màn hình "chưa có giá".
 //
-// Ở đây không có phép đoán theo họ. Một tên chưa ai niêm yết giá thì bị TỪ
-// CHỐI và ghi vào bảng chưa có giá, để người vận hành đặt giá hoặc khai một
-// tên gọi khác trỏ về model đã có giá.
+// Ở đây không có phép đoán theo họ trên đường tra giá. Một tên chưa ai niêm
+// yết giá thì được ghi vào bảng chưa có giá, để người vận hành đặt giá hoặc
+// khai một tên gọi khác trỏ về model đã có giá.
+//
+// Cửa tính tiền KHÔNG chặn một model như vậy nữa: nó phục vụ MIỄN PHÍ và nói
+// rõ ra (xem ResolveForBilling). Chặn một model chỉ vì bảng giá công khai chưa
+// kịp niêm yết là bắt người dùng chịu một thiếu sót của phía vận hành, còn
+// phục vụ rồi âm thầm tính 0 mà không nói gì mới là điều gói này cấm.
 package pricing
 
 import (
@@ -33,6 +38,13 @@ type Rate struct {
 	// Khác 0 nghĩa là tính theo lượt gọi thay vì theo token.
 	PerCallCredit  float64 `json:"per_call_credit"`
 	HoldMultiplier float64 `json:"hold_multiplier"`
+	// Free đánh dấu một đơn giá miễn phí CÓ CHỦ ĐÍCH.
+	//
+	// Nó tồn tại để phân biệt "không thu vì đã quyết định như vậy" với "ra 0
+	// đồng vì một cái giá bị thiếu". Valid vẫn từ chối một đơn giá toàn số 0 kể
+	// cả khi cờ này bật, nên một hàng LƯU TRONG BẢNG không cách nào trở thành
+	// miễn phí do tai nạn; chỉ đơn giá dựng trong mã mới đi qua được.
+	Free bool `json:"free,omitempty"`
 }
 
 // Resolved là đơn giá kèm xuất xứ, để màn hình bảng giá nói được vì sao một
@@ -44,9 +56,49 @@ type Resolved struct {
 	// Matched là tên thật sự khớp trong bảng. Khác Model khi phải nới tên hoặc
 	// đi qua một tên gọi khác.
 	Matched string `json:"matched"`
-	// Origin: admin | seed | alias:<đích> | base:<nguồn>
+	// Origin: admin | alias:<đích> | base:<nguồn> | free | unpriced-free
 	Origin   string `json:"origin"`
 	Revision string `json:"revision,omitempty"`
+}
+
+// Hai xuất xứ của một đơn giá bằng không. Chúng là HAI NGUYÊN NHÂN khác nhau
+// nên mang hai tên khác nhau: gộp lại thì màn hình không phân biệt được một
+// quyết định với một thiếu sót.
+const (
+	// OriginFree: người vận hành cố ý đặt giá 0 cho model này.
+	OriginFree = "free"
+	// OriginUnpricedFree: không nguồn nào nêu giá, vẫn phục vụ. Đây là trạng
+	// thái BÁO ĐỘNG, không phải trạng thái nghỉ.
+	OriginUnpricedFree = "unpriced-free"
+)
+
+// IsFree cho biết lượt này không thu tiền.
+func (r Resolved) IsFree() bool { return r.Rate.Free }
+
+// FreeRate dựng đơn giá miễn phí. Hệ số giữ chỗ là 1 cho trung tính; phần giữ
+// chỗ bằng tiền đã bị HoldAmount đưa về 0 nên hệ số không còn chỗ nào dùng tới,
+// nhưng để 0 thì nó rơi ra ngoài khoảng Valid đòi và làm mọi phép đọc lại ảnh
+// chụp trông như hỏng.
+func FreeRate() Rate { return Rate{HoldMultiplier: 1, Free: true} }
+
+// ResolveForBilling là cửa của ĐƯỜNG TÍNH TIỀN: không nguồn nào có giá thì trả
+// một đơn giá miễn phí thay vì lỗi.
+//
+// Tách khỏi Resolve chứ không sửa Resolve, và đây là điều bắt buộc: màn hình
+// "chưa có giá" lọc danh sách bằng chính Resolve rồi XOÁ hàng nào giải được
+// (xem Unpriced). Nếu Resolve thôi báo lỗi thì danh sách ấy tự dọn sạch và
+// người vận hành mất đúng cái danh sách việc phải làm.
+//
+// Lỗi trả về ở đây chỉ còn là lỗi đọc cơ sở dữ liệu, không phải "chưa có giá".
+func ResolveForBilling(db *store.DB, model string) (Resolved, error) {
+	resolved, err := Resolve(db, model)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, ErrUnpriced) {
+		return Resolved{}, err
+	}
+	return Resolved{Rate: FreeRate(), Model: model, Origin: OriginUnpricedFree}, nil
 }
 
 // Resolve tìm đơn giá hiệu lực của một model.

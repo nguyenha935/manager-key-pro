@@ -320,6 +320,19 @@ func (h *harness) usedAmount() int64 {
 	return used
 }
 
+// usedByDimension đọc phần đã dùng của riêng một đại lượng, vì một nhóm nhiều
+// dòng thì tổng gộp không nói được dòng nào đã tiêu.
+func (h *harness) usedByDimension(dimension string) int64 {
+	h.t.Helper()
+	var used int64
+	if err := h.db.SQL().QueryRow(`
+		SELECT COALESCE(SUM(used_amount),0) FROM key_packages
+		 WHERE key_id = ? AND dimension = ?`, h.keyID, dimension).Scan(&used); err != nil {
+		h.t.Fatalf("đọc hạn mức đã dùng của %s: %v", dimension, err)
+	}
+	return used
+}
+
 func (h *harness) balance() int64 {
 	h.t.Helper()
 	var b int64

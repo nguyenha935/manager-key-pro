@@ -274,3 +274,97 @@ func TestAnhChupDonGiaDungLaiDuocPhepTinh(t *testing.T) {
 		t.Fatalf("ảnh chụp đọc lại = %+v, muốn %+v", back, resolved.Rate)
 	}
 }
+
+// TestValidVanTuChoiDonGiaToanKhong ghim chốt chặn: một hàng LƯU TRONG BẢNG
+// không cách nào trở thành miễn phí, kể cả khi ai đó bật cờ Free trên nó.
+//
+// Cờ Free chỉ có nghĩa với đơn giá dựng trong mã, và Valid là thứ canh ranh
+// giới ấy. Nới Valid ra là mở đường cho một hàng giá hỏng đi thẳng vào cửa
+// tính tiền mà không ai biết.
+func TestValidVanTuChoiDonGiaToanKhong(t *testing.T) {
+	for _, tc := range []struct {
+		ten  string
+		rate Rate
+	}{
+		{"toàn không", Rate{HoldMultiplier: 1}},
+		{"toàn không nhưng bật cờ miễn phí", FreeRate()},
+	} {
+		if Valid(tc.rate) {
+			t.Errorf("%s: Valid trả true, muốn false", tc.ten)
+		}
+	}
+}
+
+// TestResolveForBillingTraMienPhiKhiChuaCoGia canh hai cửa vào phải nói hai
+// câu khác nhau về cùng một model.
+func TestResolveForBillingTraMienPhiKhiChuaCoGia(t *testing.T) {
+	db := newDB(t)
+	const model = "model-chua-ai-niem-yet"
+
+	if _, err := Resolve(db, model); !errors.Is(err, ErrUnpriced) {
+		t.Fatalf("Resolve trả %v, muốn ErrUnpriced", err)
+	}
+
+	got, err := ResolveForBilling(db, model)
+	if err != nil {
+		t.Fatalf("ResolveForBilling: %v", err)
+	}
+	if !got.IsFree() {
+		t.Fatal("đường tính tiền không nhận ra đây là lượt miễn phí")
+	}
+	if got.Origin != OriginUnpricedFree {
+		t.Fatalf("xuất xứ = %q, muốn %q", got.Origin, OriginUnpricedFree)
+	}
+	if got.HoldMultiplier != 1 {
+		t.Fatalf("hệ số giữ chỗ = %v, muốn 1", got.HoldMultiplier)
+	}
+	shape := tokens.Shape{UncachedInput: 1_000_000, Output: 1_000_000, Total: 2_000_000}
+	if cost := Cost(shape, got.Rate, 1); cost != 0 {
+		t.Fatalf("một triệu token vào và một triệu token ra tính %d micro, muốn 0", cost)
+	}
+
+	// Model đã có giá thì hai cửa phải trả cùng một con số.
+	putAdmin(t, db, "co-gia", 1_000_000, 2_000_000)
+	a, errA := Resolve(db, "co-gia")
+	b, errB := ResolveForBilling(db, "co-gia")
+	if errA != nil || errB != nil {
+		t.Fatalf("giải giá model đã có giá: %v / %v", errA, errB)
+	}
+	if a.Origin != b.Origin || a.OutputPerMtok != b.OutputPerMtok || b.IsFree() {
+		t.Fatalf("hai cửa lệch nhau: %+v so với %+v", a, b)
+	}
+}
+
+// TestHoldAmountBangKhongKhiMienPhi canh chỗ dễ quên nhất của đường miễn phí.
+//
+// Không có vế này thì một model miễn phí vẫn giữ nửa credit của ví, và người
+// số dư 0 — đúng nhóm hay chạm vào model miễn phí nhất — vẫn bị chặn ngay cửa.
+func TestHoldAmountBangKhongKhiMienPhi(t *testing.T) {
+	if got := HoldAmount(FreeRate()); got != 0 {
+		t.Fatalf("giữ chỗ cho lượt miễn phí = %d micro, muốn 0", got)
+	}
+	if got := HoldAmount(Rate{HoldMultiplier: 1.5}); got <= 0 {
+		t.Fatalf("giữ chỗ cho lượt thường = %d micro, phải lớn hơn 0", got)
+	}
+}
+
+// TestManHinhChuaCoGiaVanConSauKhiPhucVuMienPhi canh lý do hai cửa phải tách
+// nhau: danh sách việc phải làm của người vận hành không được tự dọn sạch chỉ
+// vì hệ đã chịu phục vụ model đó.
+func TestManHinhChuaCoGiaVanConSauKhiPhucVuMienPhi(t *testing.T) {
+	db := newDB(t)
+	const model = "model-chua-ai-niem-yet"
+	if err := NoteUnpriced(db, model); err != nil {
+		t.Fatalf("ghi model chưa có giá: %v", err)
+	}
+	if _, err := ResolveForBilling(db, model); err != nil {
+		t.Fatalf("ResolveForBilling: %v", err)
+	}
+	rows, err := Unpriced(db)
+	if err != nil {
+		t.Fatalf("đọc danh sách chưa có giá: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Model != model {
+		t.Fatalf("danh sách chưa có giá = %+v, muốn đúng một hàng %q", rows, model)
+	}
+}
