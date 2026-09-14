@@ -152,24 +152,21 @@ func TestProviderEntryPinsOneCredential(t *testing.T) {
 	}
 }
 
-// TestWeightedShareSplit canh phép chia lượt theo trọng số: 70/30 trên 100 lượt
-// phải ra ĐÚNG 70 và 30. Người vận hành đặt tỉ lệ để canh hạn mức của nhà cung
-// cấp, nên sai số ngẫu nhiên ở đây là sai số thật trên hoá đơn.
-func TestWeightedShareSplit(t *testing.T) {
-	db := openTestDB(t, "key-share", "hash-share", nil)
-	addBinding(t, db, "key-share", "cred-a", 70, 0, true)
-	addBinding(t, db, "key-share", "cred-b", 30, 1, true)
-
-	req := PickRequest{
-		Provider: "codex",
-		Candidates: []Candidate{
-			{ID: "cred-a", Provider: "codex"},
-			{ID: "cred-b", Provider: "codex"},
-		},
+// setBindingMode đặt chế độ và chiến lược gán của một key.
+func setBindingMode(t *testing.T, db *store.DB, keyID, mode, strategy string) {
+	t.Helper()
+	if _, errExec := db.SQL().Exec(
+		`UPDATE keys SET binding_mode = ?, binding_strategy = ? WHERE id = ?`,
+		mode, strategy, keyID); errExec != nil {
+		t.Fatalf("đặt chế độ gán: %v", errExec)
 	}
+}
+
+func pickCounts(t *testing.T, db *store.DB, keyHash string, req PickRequest) map[string]int {
+	t.Helper()
 	counts := map[string]int{}
 	for i := 0; i < 100; i++ {
-		resp, refusal, errPick := HandlePick(db, req, "hash-share")
+		resp, refusal, errPick := HandlePick(db, req, keyHash)
 		if errPick != nil || refusal != nil {
 			t.Fatalf("lượt %d: refusal=%v err=%v", i, refusal, errPick)
 		}
@@ -178,35 +175,52 @@ func TestWeightedShareSplit(t *testing.T) {
 		}
 		counts[resp.AuthID]++
 	}
-	if counts["cred-a"] != 70 || counts["cred-b"] != 30 {
-		t.Fatalf("chia lượt = %v, muốn cred-a 70 và cred-b 30", counts)
+	return counts
+}
+
+var twoCreds = PickRequest{
+	Provider: "codex",
+	Candidates: []Candidate{
+		{ID: "cred-a", Provider: "codex"},
+		{ID: "cred-b", Provider: "codex"},
+	},
+}
+
+// TestCPAModeKeepsHostOrder canh chế độ "Dùng mặc định của CPA": trong các
+// credential đã gán, lấy cái đứng đầu theo thứ tự máy chủ đưa sang, không chia.
+func TestCPAModeKeepsHostOrder(t *testing.T) {
+	db := openTestDB(t, "key-cpa", "hash-cpa", nil)
+	addBinding(t, db, "key-cpa", "cred-a", 100, 5, true)
+	addBinding(t, db, "key-cpa", "cred-b", 100, 0, true)
+	counts := pickCounts(t, db, "hash-cpa", twoCreds)
+	if counts["cred-a"] != 100 {
+		t.Fatalf("chia lượt = %v, muốn 100 lượt cho credential đứng đầu thứ tự máy chủ", counts)
 	}
 }
 
-// TestPrioritySortsOnlyDoesNotWeight canh vế "priority chỉ để sắp thứ tự đọc":
-// hai ràng buộc cùng tỉ lệ nhưng khác priority vẫn nhận số lượt bằng nhau.
-func TestPrioritySortsOnlyDoesNotWeight(t *testing.T) {
-	db := openTestDB(t, "key-prio", "hash-prio", nil)
-	addBinding(t, db, "key-prio", "cred-a", 50, 9, true)
-	addBinding(t, db, "key-prio", "cred-b", 50, 0, true)
-
-	req := PickRequest{
-		Provider: "codex",
-		Candidates: []Candidate{
-			{ID: "cred-a", Provider: "codex"},
-			{ID: "cred-b", Provider: "codex"},
-		},
-	}
-	counts := map[string]int{}
-	for i := 0; i < 100; i++ {
-		resp, _, errPick := HandlePick(db, req, "hash-prio")
-		if errPick != nil {
-			t.Fatalf("lượt %d: %v", i, errPick)
-		}
-		counts[resp.AuthID]++
-	}
+// TestPluginRoundRobinSplitsEqually canh chiến lược round-robin: các credential
+// đã gán nhận số lượt bằng nhau, bất kể priority.
+func TestPluginRoundRobinSplitsEqually(t *testing.T) {
+	db := openTestDB(t, "key-rr", "hash-rr", nil)
+	setBindingMode(t, db, "key-rr", "plugin", "round-robin")
+	addBinding(t, db, "key-rr", "cred-a", 100, 9, true)
+	addBinding(t, db, "key-rr", "cred-b", 100, 0, true)
+	counts := pickCounts(t, db, "hash-rr", twoCreds)
 	if counts["cred-a"] != 50 || counts["cred-b"] != 50 {
-		t.Fatalf("chia lượt = %v, muốn 50/50 vì priority không tham gia phép chia", counts)
+		t.Fatalf("chia lượt = %v, muốn 50/50", counts)
+	}
+}
+
+// TestPluginPriorityFillsLowestFirst canh chiến lược priority: mọi lượt đi vào
+// credential có ưu tiên nhỏ nhất chừng nào nó còn dùng được.
+func TestPluginPriorityFillsLowestFirst(t *testing.T) {
+	db := openTestDB(t, "key-prio", "hash-prio", nil)
+	setBindingMode(t, db, "key-prio", "plugin", "priority")
+	addBinding(t, db, "key-prio", "cred-a", 100, 9, true)
+	addBinding(t, db, "key-prio", "cred-b", 100, 0, true)
+	counts := pickCounts(t, db, "hash-prio", twoCreds)
+	if counts["cred-b"] != 100 {
+		t.Fatalf("chia lượt = %v, muốn 100 lượt cho credential ưu tiên 0", counts)
 	}
 }
 

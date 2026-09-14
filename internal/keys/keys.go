@@ -42,9 +42,13 @@ type Key struct {
 	IPAllowlist      []string `json:"ip_allowlist"`
 	RPM              int      `json:"rpm"`
 	LogMode          string   `json:"log_mode"`
-	CreatedAt        int64    `json:"created_at"`
-	UpdatedAt        int64    `json:"updated_at"`
-	LastUsedAt       int64    `json:"last_used_at"`
+	// BindingMode: cpa (chọn theo thứ tự máy chủ đưa) | plugin (tự chọn theo
+	// BindingStrategy: round-robin | priority). Chỉ có nghĩa khi key gán credential.
+	BindingMode     string `json:"binding_mode"`
+	BindingStrategy string `json:"binding_strategy"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
+	LastUsedAt      int64  `json:"last_used_at"`
 
 	cipher []byte
 	nonce  []byte
@@ -64,7 +68,7 @@ func (k Key) Expired(now int64) bool {
 
 const selectColumns = `id, user_id, key_cipher, key_nonce, prefix, last4, name, status,
 	expires_at, overflow_to_wallet, allowed_models, allowed_providers, ip_allowlist,
-	rpm, log_mode, created_at, updated_at, last_used_at`
+	rpm, log_mode, binding_mode, binding_strategy, created_at, updated_at, last_used_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -78,7 +82,7 @@ func scanKey(row scanner) (Key, error) {
 	)
 	err := row.Scan(&k.ID, &k.UserID, &k.cipher, &k.nonce, &k.Prefix, &k.Last4, &k.Name,
 		&k.Status, &k.ExpiresAt, &overflow, &models, &providers, &ips,
-		&k.RPM, &k.LogMode, &k.CreatedAt, &k.UpdatedAt, &k.LastUsedAt)
+		&k.RPM, &k.LogMode, &k.BindingMode, &k.BindingStrategy, &k.CreatedAt, &k.UpdatedAt, &k.LastUsedAt)
 	if err != nil {
 		return k, err
 	}
@@ -184,6 +188,37 @@ type CreateInput struct {
 	IPAllowlist      []string
 	RPM              int
 	LogMode          string
+	BindingMode      string
+	BindingStrategy  string
+}
+
+// BindingModeCPA và BindingModePlugin là hai cách chọn credential khi key gán
+// nhiều credential; hai chiến lược chỉ có nghĩa ở chế độ plugin.
+const (
+	BindingModeCPA    = "cpa"
+	BindingModePlugin = "plugin"
+
+	StrategyRoundRobin = "round-robin"
+	StrategyPriority   = "priority"
+)
+
+// normalizeBinding đưa hai trường về giá trị hợp lệ; rỗng là mặc định.
+func normalizeBinding(mode, strategy string) (string, string, error) {
+	switch mode {
+	case "":
+		mode = BindingModeCPA
+	case BindingModeCPA, BindingModePlugin:
+	default:
+		return "", "", fmt.Errorf("binding_mode không hợp lệ: %q", mode)
+	}
+	switch strategy {
+	case "":
+		strategy = StrategyPriority
+	case StrategyRoundRobin, StrategyPriority:
+	default:
+		return "", "", fmt.Errorf("binding_strategy không hợp lệ: %q", strategy)
+	}
+	return mode, strategy, nil
 }
 
 // Create sinh key mới và trả về chuỗi nguyên văn ĐÚNG MỘT LẦN.
@@ -202,6 +237,10 @@ func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
 	if in.ExpiresAt == 0 {
 		in.ExpiresAt = NeverExpires
 	}
+	mode, strategy, errBinding := normalizeBinding(in.BindingMode, in.BindingStrategy)
+	if errBinding != nil {
+		return Key{}, "", errBinding
+	}
 	now := store.Now()
 	k := Key{
 		ID: in.ID, UserID: in.UserID, Prefix: crypto.Prefix(plaintext),
@@ -209,6 +248,7 @@ func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
 		ExpiresAt: in.ExpiresAt, OverflowToWallet: in.OverflowToWallet,
 		AllowedModels: in.AllowedModels, AllowedProviders: in.AllowedProviders,
 		IPAllowlist: in.IPAllowlist, RPM: in.RPM, LogMode: in.LogMode,
+		BindingMode: mode, BindingStrategy: strategy,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	overflow := 0
@@ -218,12 +258,13 @@ func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
 	_, err = db.SQL().Exec(`
 		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4,
 			name, status, expires_at, overflow_to_wallet, allowed_models,
-			allowed_providers, ip_allowlist, rpm, log_mode, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			allowed_providers, ip_allowlist, rpm, log_mode, binding_mode, binding_strategy,
+			created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		k.ID, k.UserID, crypto.HashKey(plaintext), cipher, nonce, k.Prefix, k.Last4,
 		k.Name, k.Status, k.ExpiresAt, overflow, encodeList(k.AllowedModels),
 		encodeList(k.AllowedProviders), encodeList(k.IPAllowlist), k.RPM, k.LogMode,
-		now, now)
+		k.BindingMode, k.BindingStrategy, now, now)
 	if err != nil {
 		return Key{}, "", fmt.Errorf("ghi key %s: %w", k.ID, err)
 	}
@@ -281,14 +322,18 @@ func Update(db *store.DB, id string, in CreateInput) error {
 	if in.OverflowToWallet {
 		overflow = 1
 	}
+	mode, strategy, errBinding := normalizeBinding(in.BindingMode, in.BindingStrategy)
+	if errBinding != nil {
+		return errBinding
+	}
 	_, err := db.SQL().Exec(`
 		UPDATE keys SET name = ?, expires_at = ?, overflow_to_wallet = ?,
 			allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
-			rpm = ?, log_mode = ?, updated_at = ?
+			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?, updated_at = ?
 		 WHERE id = ?`,
 		in.Name, in.ExpiresAt, overflow, encodeList(in.AllowedModels),
 		encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
-		in.RPM, in.LogMode, store.Now(), id)
+		in.RPM, in.LogMode, mode, strategy, store.Now(), id)
 	if err != nil {
 		return fmt.Errorf("sửa key %s: %w", id, err)
 	}

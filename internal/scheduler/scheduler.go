@@ -78,17 +78,29 @@ func refuse(code outcome.Code, status int, message string) *Refusal {
 func notHandled() (PickResponse, *Refusal, error) { return PickResponse{}, nil, nil }
 
 // Binding là một hàng key_account_bindings.
+//
+// Trần (Cap*) là PHẦN của credential mà key này được dùng: none là không trần;
+// manual là một con số theo đại lượng trong cửa sổ giờ; quota_percent là % quota
+// của tài khoản OAuth, máy chủ chưa cấp số quota qua host API nên chưa thi hành
+// được và được coi như không trần.
 type Binding struct {
-	AccountRef   string
-	SharePercent int64
-	Priority     int64
-	Enabled      bool
+	ID             int64  `json:"id"`
+	AccountRef     string `json:"account_ref"`
+	SharePercent   int64  `json:"share_percent"`
+	Priority       int64  `json:"priority"`
+	Enabled        bool   `json:"enabled"`
+	CapKind        string `json:"cap_kind"`
+	CapDimension   string `json:"cap_dimension"`
+	CapAmount      int64  `json:"cap_amount"`
+	CapWindowHours int64  `json:"cap_window_hours"`
 }
 
 // keyRow là phần của hàng keys mà việc chọn credential cần.
 type keyRow struct {
 	ID               string
 	AllowedProviders []string
+	BindingMode      string
+	BindingStrategy  string
 }
 
 // HandlePick giải key từ băm, áp danh sách nhà cung cấp cho phép rồi tới ràng
@@ -140,6 +152,7 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 
 	eligible := matchBindings(candidates, bindings, req.Provider)
 	if hasEnabled(bindings) {
+		eligible = dropExhausted(db, key.ID, eligible)
 		if len(eligible) == 0 {
 			// Gán credential là một QUYẾT ĐỊNH, không phải gợi ý. Bản trước rơi
 			// về chia lượt trên toàn bộ credential của máy chủ, trong khi trang
@@ -149,7 +162,7 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 			return PickResponse{}, refuse(outcome.CodeBindingUnavailable, 503,
 				"không credential nào được gán cho key này đang dùng được"), nil
 		}
-		return pickAmong(key.ID, eligible), nil, nil
+		return pickBound(key, eligible), nil, nil
 	}
 	if narrowed {
 		// Không ràng buộc nào, nhưng danh sách nhà cung cấp đã cắt bớt: phải tự
@@ -211,8 +224,8 @@ func loadKey(db *store.DB, keyHash string) (keyRow, bool, error) {
 		rawList string
 	)
 	errRow := db.SQL().QueryRow(
-		`SELECT id, allowed_providers FROM keys WHERE key_hash = ?`, keyHash,
-	).Scan(&row.ID, &rawList)
+		`SELECT id, allowed_providers, binding_mode, binding_strategy FROM keys WHERE key_hash = ?`, keyHash,
+	).Scan(&row.ID, &rawList, &row.BindingMode, &row.BindingStrategy)
 	if errors.Is(errRow, sql.ErrNoRows) {
 		return keyRow{}, false, nil
 	}
@@ -237,7 +250,8 @@ func loadKey(db *store.DB, keyHash string) (keyRow, bool, error) {
 // vào một cột là cách chắc chắn để không ai giải thích nổi tỉ lệ thật.
 func ListBindings(db *store.DB, keyID string) ([]Binding, error) {
 	rows, errQuery := db.SQL().Query(`
-		SELECT account_ref, share_percent, priority, enabled
+		SELECT id, account_ref, share_percent, priority, enabled,
+		       cap_kind, cap_dimension, cap_amount, cap_window_hours
 		  FROM key_account_bindings
 		 WHERE key_id = ?
 		 ORDER BY enabled DESC, priority ASC, id ASC`, keyID)
@@ -252,7 +266,8 @@ func ListBindings(db *store.DB, keyID string) ([]Binding, error) {
 			b       Binding
 			enabled int
 		)
-		if errScan := rows.Scan(&b.AccountRef, &b.SharePercent, &b.Priority, &enabled); errScan != nil {
+		if errScan := rows.Scan(&b.ID, &b.AccountRef, &b.SharePercent, &b.Priority, &enabled,
+			&b.CapKind, &b.CapDimension, &b.CapAmount, &b.CapWindowHours); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng ràng buộc: %w", errScan)
 		}
 		b.Enabled = enabled != 0
@@ -266,10 +281,97 @@ func ListBindings(db *store.DB, keyID string) ([]Binding, error) {
 
 // ---------------------------------------------------------- chia lượt
 
-// weighted là một ứng viên kèm trọng số chia lượt.
+// weighted là một ứng viên kèm trọng số chia lượt và ràng buộc đã khớp nó.
 type weighted struct {
 	candidate Candidate
 	share     int64
+	binding   Binding
+}
+
+// pickBound chọn trong các credential đã gán theo chế độ của key.
+//
+//   - cpa      : lấy ứng viên đầu tiên theo ĐÚNG thứ tự máy chủ đưa ra, tức lựa
+//     chọn mặc định của CPA thu hẹp trong tập đã gán. Hook không có
+//     cách nào trả "tập đã cắt" cho máy chủ tự chọn, nên đây là cách
+//     duy nhất giữ được thứ tự của máy chủ.
+//   - plugin   : round-robin quay vòng đều giữa các ứng viên; priority lấy ứng
+//     viên có ràng buộc ưu tiên nhỏ nhất (thứ tự trong bảng), hết
+//     phần được cấp hay cooldown thì dropExhausted và máy chủ đã loại
+//     nó khỏi danh sách nên tự rơi sang dòng kế.
+func pickBound(key keyRow, eligible []weighted) PickResponse {
+	if len(eligible) == 0 {
+		return PickResponse{}
+	}
+	switch key.BindingMode {
+	case "plugin":
+		if key.BindingStrategy == "round-robin" {
+			return pickAmong(key.ID, equalShares(candidatesOf(eligible)))
+		}
+		best := eligible[0]
+		for _, e := range eligible[1:] {
+			if e.binding.Priority < best.binding.Priority ||
+				(e.binding.Priority == best.binding.Priority && e.binding.ID < best.binding.ID) {
+				best = e
+			}
+		}
+		return PickResponse{AuthID: best.candidate.ID, Handled: true}
+	default:
+		return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+	}
+}
+
+func candidatesOf(list []weighted) []Candidate {
+	out := make([]Candidate, 0, len(list))
+	for _, e := range list {
+		out = append(out, e.candidate)
+	}
+	return out
+}
+
+// dropExhausted bỏ những ứng viên mà ràng buộc đã hết phần được cấp.
+//
+// Phần đã dùng đọc từ settlements: dòng chốt của CHÍNH key này đi qua CHÍNH
+// credential này trong cửa sổ giờ. Đó là bảng tiền, không phải bảng đếm riêng,
+// nên không có cách nào hai con số lệch nhau. Lỗi đọc thì coi như còn chỗ: một
+// lỗi tạm thời không được biến thành từ chối cả key.
+func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
+	out := make([]weighted, 0, len(list))
+	for _, e := range list {
+		if e.binding.CapKind != "manual" || e.binding.CapAmount <= 0 {
+			out = append(out, e)
+			continue
+		}
+		used, errUsed := BindingUsage(db, keyID, e.binding)
+		if errUsed != nil || used < e.binding.CapAmount {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// BindingUsage đếm phần key đã dùng qua một credential trong cửa sổ của ràng
+// buộc, theo đại lượng của ràng buộc: token, request hay credit (micro).
+func BindingUsage(db *store.DB, keyID string, b Binding) (int64, error) {
+	column := "COALESCE(SUM(total_tokens), 0)"
+	switch b.CapDimension {
+	case "request":
+		column = "COUNT(*)"
+	case "credit":
+		column = "COALESCE(SUM(cost_micro), 0)"
+	}
+	since := int64(0)
+	if b.CapWindowHours > 0 {
+		since = store.Now() - b.CapWindowHours*3600*1000
+	}
+	var used int64
+	errRow := db.SQL().QueryRow(`SELECT `+column+` FROM settlements
+		 WHERE key_id = ? AND settled_at >= ? AND kind IN ('served', 'interrupted')
+		   AND (auth_id = ? OR auth_id LIKE ? OR ? LIKE '%:' || auth_id)`,
+		keyID, since, b.AccountRef, "%:"+b.AccountRef, b.AccountRef).Scan(&used)
+	if errRow != nil {
+		return 0, fmt.Errorf("đọc phần đã dùng của ràng buộc %s: %w", b.AccountRef, errRow)
+	}
+	return used, nil
 }
 
 // cursors giữ con trỏ quay theo TỪNG KEY, trong bộ nhớ tiến trình. Mất khi
@@ -318,7 +420,7 @@ func matchBindings(candidates []Candidate, bindings []Binding, provider string) 
 				// thích được trên giao diện.
 				share = 1
 			}
-			out = append(out, weighted{candidate: cand, share: share})
+			out = append(out, weighted{candidate: cand, share: share, binding: b})
 			break
 		}
 	}

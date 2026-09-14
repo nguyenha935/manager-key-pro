@@ -56,12 +56,19 @@ không phải dọn chữ.
 |---|---|---|
 | `NCC`, `Provider`, `provider` | nhà cung cấp | viết tắt không được dùng trong chữ hiển thị |
 | `Upstream`, `upstream` (khi chỉ chủ thể) | nhà cung cấp | xem ngoại lệ dưới |
-| `retry`, `Retry` | gọi lại | |
 | `attempt`, `Attempt` | lượt gọi | một `request` gồm nhiều `lượt gọi` |
-| `cooldown`, `nguội` | nghỉ | "đang nghỉ", "hết giờ nghỉ" |
+| `nguội`, `nghỉ` | cooldown | thuật ngữ kỹ thuật giữ tiếng Anh (2026-09-14) |
 | `audit` (danh từ) | sổ thao tác | động từ: "ghi vào sổ thao tác" |
 | `allowlist` | danh sách cho phép | |
 | `Nguồn` (chỉ nhà cung cấp) | nhà cung cấp | chỉ trong `label`/`short` — xem dưới |
+
+### Thuật ngữ giữ tiếng Anh
+
+Người vận hành chốt ngày 2026-09-14: `cooldown`, `rate limit`, `retry`,
+`usage`, `stream`, `endpoint`, `OAuth` giữ nguyên tiếng Anh trên mọi màn hình,
+vì bản dịch không có từ dùng thật và làm người đọc phải dịch ngược. Cổng không
+còn chặn `retry` và `cooldown`; nó chặn `nguội` và `nghỉ` để hai bản dịch cũ
+không quay lại.
 
 ### `thử lại` và `gọi lại` KHÔNG phải một
 

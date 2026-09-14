@@ -2,9 +2,11 @@ package portal
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -42,6 +44,9 @@ type logRow struct {
 	ChargedMicro    int64  `json:"charged_micro"`
 	UncoveredMicro  int64  `json:"uncovered_micro"`
 	SettlementLines int64  `json:"settlement_lines"`
+	LatencyMs       int64  `json:"latency_ms"`
+	TTFTMs          int64  `json:"ttft_ms"`
+	AttemptCount    int64  `json:"attempt_count"`
 	// Outcome chỉ có hai giá trị: ok hoặc failed. ErrorCode chỉ khác rỗng khi
 	// failed, và nhãn tiếng Việt của nó do outcome.LabelsJSON cấp cho trang.
 	Outcome    string `json:"outcome"`
@@ -59,6 +64,9 @@ const logColumns = `request_id, started_at, finalized_at, key_id, kind, stream,
 	uncached_input, cache_read, cache_write, output_tokens, reasoning_tokens,
 	total_tokens, token_source, token_quality,
 	cost_micro, charged_micro, uncovered_micro, settlement_lines,
+	CASE WHEN finalized_at IS NULL THEN 0 ELSE finalized_at - started_at END,
+	CASE WHEN first_chunk_at > 0 THEN first_chunk_at - started_at ELSE 0 END,
+	(SELECT COUNT(*) FROM attempts t WHERE t.request_id = request_view.request_id),
 	outcome, error_code, http_status`
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
@@ -71,7 +79,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&row.InputTokens, &row.UncachedInput, &row.CacheRead, &row.CacheWrite,
 		&row.OutputTokens, &row.ReasoningTokens, &row.TotalTokens, &row.TokenSource,
 		&row.TokenQuality, &row.CostMicro, &row.ChargedMicro, &row.UncoveredMicro,
-		&row.SettlementLines, &row.Outcome, &row.ErrorCode, &row.HTTPStatus); errScan != nil {
+		&row.SettlementLines, &row.LatencyMs, &row.TTFTMs, &row.AttemptCount,
+		&row.Outcome, &row.ErrorCode, &row.HTTPStatus); errScan != nil {
 		return row, fmt.Errorf("đọc hàng nhật ký: %w", errScan)
 	}
 	row.Stream = stream != 0
@@ -130,7 +139,95 @@ func (s *Server) meLogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, errList)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"logs": list})
+	columns := s.userLogColumns()
+	writeJSON(w, http.StatusOK, map[string]any{"logs": restrictLogs(list, columns), "columns": columns})
+}
+
+// settingUserLogColumns là danh sách cột log user được xem, do người vận hành
+// đặt ở trang quản trị. Cùng một bảng log với trang quản trị; người dùng chỉ
+// thấy phần được tick, và phần không tick không rời máy chủ.
+const settingUserLogColumns = "user_log_columns"
+
+// DefaultUserLogColumns là bộ cột mặc định khi người vận hành chưa đặt.
+var DefaultUserLogColumns = []string{"time", "key", "model", "provider", "result", "latency", "input", "output", "cost"}
+
+// logColumnFields nối tên cột trên màn hình với các trường JSON nó đọc.
+var logColumnFields = map[string][]string{
+	"time":        {"started_at", "finalized_at"},
+	"key":         {"key_id"},
+	"model":       {"model_requested", "model_resolved"},
+	"provider":    {"provider"},
+	"result":      {"outcome", "error_code", "http_status", "kind"},
+	"attempts":    {"attempt_count", "settlement_lines"},
+	"latency":     {"latency_ms"},
+	"ttft":        {"ttft_ms"},
+	"input":       {"input_tokens", "uncached_input"},
+	"output":      {"output_tokens"},
+	"reasoning":   {"reasoning_tokens"},
+	"cache_read":  {"cache_read"},
+	"cache_write": {"cache_write"},
+	"total":       {"total_tokens"},
+	"src":         {"token_source", "token_quality"},
+	"cost":        {"cost_micro"},
+	"charged":     {"charged_micro", "uncovered_micro"},
+	"stream":      {"stream"},
+	"rid":         {"request_id"},
+}
+
+// AllUserLogColumns liệt kê mọi cột người vận hành có thể mở cho trang người
+// dùng, theo thứ tự ổn định để trang cài đặt và kiểm thử cùng đọc một danh sách.
+func AllUserLogColumns() []string {
+	out := make([]string, 0, len(logColumnFields))
+	for c := range logColumnFields {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Server) userLogColumns() []string {
+	raw := strings.TrimSpace(s.setting(settingUserLogColumns, ""))
+	if raw == "" {
+		return append([]string(nil), DefaultUserLogColumns...)
+	}
+	out := make([]string, 0, 12)
+	for _, c := range strings.Split(raw, ",") {
+		c = strings.TrimSpace(c)
+		if _, known := logColumnFields[c]; known {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// restrictLogs giữ lại đúng các trường thuộc cột được phép. request_id luôn đi
+// kèm vì trang cần nó để hỏi chi tiết; nó không tiết lộ gì ngoài một mã ngẫu
+// nhiên.
+func restrictLogs(list []logRow, columns []string) []map[string]any {
+	allowed := map[string]bool{"request_id": true}
+	for _, c := range columns {
+		for _, f := range logColumnFields[c] {
+			allowed[f] = true
+		}
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, row := range list {
+		raw, errJSON := json.Marshal(row)
+		if errJSON != nil {
+			continue
+		}
+		var m map[string]any
+		if errJSON = json.Unmarshal(raw, &m); errJSON != nil {
+			continue
+		}
+		for k := range m {
+			if !allowed[k] {
+				delete(m, k)
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // settlementRow là một dòng chốt tiền của một request.
@@ -381,5 +478,6 @@ func (s *Server) keyLogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, errList)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"masked": key.Masked(), "logs": list})
+	columns := s.userLogColumns()
+	writeJSON(w, http.StatusOK, map[string]any{"masked": key.Masked(), "logs": restrictLogs(list, columns), "columns": columns})
 }

@@ -43,19 +43,27 @@ func TestBangDichNhungVaoTrang(t *testing.T) {
 	}
 }
 
-// TestCotNhatKyDayDu canh danh sách cột của bảng nhật ký.
+// TestCotNhatKyDayDu canh danh sách cột của bảng log dùng chung.
 //
-// Cột là hợp đồng với người vận hành: thiếu một cột thì một phần số liệu biến
-// mất khỏi màn hình mà không ai báo. Tiêu đề sinh ở logTableHead, cùng nguồn
-// với logRow, nên số cột không lệch được.
+// Bản v1 có MỘT bảng log 24 cột cho mọi màn hình, khai ở LOG_COLS; mỗi trang
+// chỉ khác bộ cột đang bật. Thiếu một cột thì một phần số liệu biến mất khỏi
+// mọi màn hình cùng lúc mà không ai báo.
 func TestCotNhatKyDayDu(t *testing.T) {
 	page := string(AdminHTML())
 	for _, col := range []string{
-		"Thời điểm", "Key", "Model", "Token vào / ra", "Chi phí", "Credential", "Kết quả",
+		"Thời điểm", "Key", "User", "Model", "Nhà cung cấp", "Credential", "Kết quả",
+		"Lượt gọi", "Độ trễ", "TTFT", "Token/s", "Vào", "Ra", "Suy luận", "Đọc cache",
+		"Ghi cache", "Tổng token", "Nguồn token", "Lệch host", "Chi phí", "Đã thu",
+		"Stream", "IP", "Request ID",
 	} {
-		if !strings.Contains(page, "<th>"+col+"</th>") &&
-			!strings.Contains(page, `<th class="num">`+col+"</th>") {
-			t.Errorf("bảng nhật ký thiếu cột %q", col)
+		if !strings.Contains(page, "title:'"+col+"'") {
+			t.Errorf("bảng log thiếu cột %q", col)
+		}
+	}
+	// Bộ cột mặc định của ba trang phải tồn tại và trỏ vào cột có thật.
+	for _, preset := range []string{"log:", "dashboard:", "keypage:"} {
+		if !strings.Contains(page, preset) {
+			t.Errorf("thiếu bộ cột mặc định %q", preset)
 		}
 	}
 }

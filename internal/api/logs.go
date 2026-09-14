@@ -41,7 +41,16 @@ type logRow struct {
 	TokenQuality    string `json:"token_quality"`
 	CostMicro       int64  `json:"cost_micro"`
 	ChargedMicro    int64  `json:"charged_micro"`
+	ChargedWallet   int64  `json:"charged_wallet_micro"`
+	ChargedQuota    int64  `json:"charged_quota_micro"`
 	UncoveredMicro  int64  `json:"uncovered_micro"`
+	// LatencyMs là từ lúc nhận tới lúc chốt; TTFTMs là tới khung đầu tiên. Cả
+	// hai bằng 0 khi request chưa xong hoặc không có khung nào.
+	LatencyMs int64  `json:"latency_ms"`
+	TTFTMs    int64  `json:"ttft_ms"`
+	ClientIP  string `json:"client_ip"`
+	// AttemptCount là số lượt gọi máy chủ đã báo cho request này.
+	AttemptCount int64 `json:"attempt_count"`
 	// SettlementLines là số dòng đã chốt của request, tức số lượt đã tính tiền.
 	SettlementLines int64  `json:"settlement_lines"`
 	Outcome         string `json:"outcome"`
@@ -86,7 +95,12 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.uncached_input + v.cache_read + v.cache_write AS input_tokens,
 	v.uncached_input, v.cache_read, v.cache_write, v.output_tokens, v.reasoning_tokens,
 	v.total_tokens, v.token_source, v.token_quality,
-	v.cost_micro, v.charged_micro, v.uncovered_micro, v.settlement_lines,
+	v.cost_micro, v.charged_micro, v.charged_wallet_micro, v.charged_quota_micro, v.uncovered_micro,
+	CASE WHEN v.finalized_at IS NULL THEN 0 ELSE v.finalized_at - v.started_at END,
+	CASE WHEN v.first_chunk_at > 0 THEN v.first_chunk_at - v.started_at ELSE 0 END,
+	v.client_ip,
+	(SELECT COUNT(*) FROM attempts t WHERE t.request_id = v.request_id),
+	v.settlement_lines,
 	v.outcome, v.error_code, v.error_detail, v.http_status,
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
@@ -111,7 +125,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.Provider,
 		&r.InputTokens, &r.UncachedInput, &r.CacheRead, &r.CacheWrite,
 		&r.OutputTokens, &r.ReasoningTokens, &r.TotalTokens, &r.TokenSource, &r.TokenQuality,
-		&r.CostMicro, &r.ChargedMicro, &r.UncoveredMicro, &r.SettlementLines,
+		&r.CostMicro, &r.ChargedMicro, &r.ChargedWallet, &r.ChargedQuota, &r.UncoveredMicro,
+		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
 		&r.EstInput, &r.EstOutput, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
@@ -162,11 +177,44 @@ func logsList(a *App, c *Ctx) (any, error) {
 		{"outcome", "v.outcome"},
 		{"error_code", "v.error_code"},
 		{"model", "v.model_resolved"},
+		{"provider", "v.provider"},
+		{"auth_id", "v.selected_auth_id"},
+		{"request_id", "v.request_id"},
+		{"kind", "v.kind"},
 	} {
 		if v := c.Str(f.param); v != "" {
 			clauses = append(clauses, f.column+" = ?")
 			args = append(args, v)
 		}
+	}
+	// Tìm theo chữ người vận hành gõ: tên key, bốn số cuối, tên người dùng.
+	if q := strings.TrimSpace(c.Str("q")); q != "" {
+		clauses = append(clauses, "(v.key_name LIKE ? OR v.key_last4 = ? OR v.user_name LIKE ? OR v.request_id = ?)")
+		args = append(args, "%"+q+"%", q, "%"+q+"%", q)
+	}
+	if v := c.Str("http_status"); v != "" {
+		clauses = append(clauses, "v.http_status = ?")
+		args = append(args, v)
+	}
+	// Bộ lọc tiền: đã thu ở đâu, hay chưa thu được.
+	switch c.Str("charged") {
+	case "quota":
+		clauses = append(clauses, "v.charged_quota_micro > 0")
+	case "wallet":
+		clauses = append(clauses, "v.charged_wallet_micro > 0")
+	case "unbilled":
+		clauses = append(clauses, "v.uncovered_micro > 0")
+	}
+	switch c.Str("token_source") {
+	case "upstream", "estimated":
+		clauses = append(clauses, "v.token_source = ?")
+		args = append(args, c.Str("token_source"))
+	}
+	if c.Str("cache") == "1" {
+		clauses = append(clauses, "v.cache_read > 0")
+	}
+	if c.Str("running") == "1" {
+		clauses = append(clauses, "v.finalized_at IS NULL")
 	}
 	if from := c.Int("from", 0); from > 0 {
 		clauses = append(clauses, "v.started_at >= ?")

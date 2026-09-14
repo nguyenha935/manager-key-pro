@@ -127,6 +127,8 @@ type keyInput struct {
 	IPAllowlist      []string `json:"ip_allowlist"`
 	RPM              int      `json:"rpm"`
 	LogMode          string   `json:"log_mode"`
+	BindingMode      string   `json:"binding_mode"`
+	BindingStrategy  string   `json:"binding_strategy"`
 }
 
 func (in keyInput) toCreate() keys.CreateInput {
@@ -135,6 +137,7 @@ func (in keyInput) toCreate() keys.CreateInput {
 		OverflowToWallet: in.OverflowToWallet, AllowedModels: in.AllowedModels,
 		AllowedProviders: in.AllowedProviders, IPAllowlist: in.IPAllowlist,
 		RPM: in.RPM, LogMode: in.LogMode,
+		BindingMode: in.BindingMode, BindingStrategy: in.BindingStrategy,
 	}
 }
 
@@ -226,15 +229,63 @@ func bindingsList(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
-	return map[string]any{"bindings": list}, nil
+	return map[string]any{"bindings": bindingViews(a, keyID, list)}, nil
 }
 
 // bindingInput là một dòng ràng buộc gửi lên.
 type bindingInput struct {
-	AccountRef   string `json:"account_ref"`
-	SharePercent int    `json:"share_percent"`
-	Priority     int    `json:"priority"`
-	Enabled      bool   `json:"enabled"`
+	AccountRef     string `json:"account_ref"`
+	SharePercent   int    `json:"share_percent"`
+	Priority       int    `json:"priority"`
+	Enabled        bool   `json:"enabled"`
+	CapKind        string `json:"cap_kind"`
+	CapDimension   string `json:"cap_dimension"`
+	CapAmount      int64  `json:"cap_amount"`
+	CapWindowHours int64  `json:"cap_window_hours"`
+}
+
+// normalizeCap kiểm ba trường trần; rỗng là không trần.
+func normalizeCap(b *bindingInput) error {
+	switch b.CapKind {
+	case "":
+		b.CapKind = "none"
+	case "none", "manual", "quota_percent":
+	default:
+		return fmt.Errorf("%w: cap_kind %q không hợp lệ", errBadRequest, b.CapKind)
+	}
+	switch b.CapDimension {
+	case "":
+		b.CapDimension = "token"
+	case "token", "request", "credit":
+	default:
+		return fmt.Errorf("%w: cap_dimension %q không hợp lệ", errBadRequest, b.CapDimension)
+	}
+	if b.CapAmount < 0 || b.CapWindowHours < 0 {
+		return fmt.Errorf("%w: trần và cửa sổ phải >= 0", errBadRequest)
+	}
+	if b.CapKind == "quota_percent" && b.CapAmount > 100 {
+		return fmt.Errorf("%w: phần trăm quota tối đa 100", errBadRequest)
+	}
+	if b.CapWindowHours == 0 && b.CapKind == "manual" {
+		b.CapWindowHours = 24
+	}
+	return nil
+}
+
+// bindingView là một ràng buộc kèm phần đã dùng trong cửa sổ của nó, để trang
+// key vẽ thanh tiến độ mà không phải hỏi thêm.
+type bindingView struct {
+	scheduler.Binding
+	Used int64 `json:"used"`
+}
+
+func bindingViews(a *App, keyID string, list []scheduler.Binding) []bindingView {
+	out := make([]bindingView, 0, len(list))
+	for _, b := range list {
+		used, _ := scheduler.BindingUsage(a.DB, keyID, b)
+		out = append(out, bindingView{Binding: b, Used: used})
+	}
+	return out
 }
 
 func bindingsSet(a *App, c *Ctx) (any, error) {
@@ -255,6 +306,11 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 	// Gõ sai một account_ref làm key lặng lẽ không đi tới đâu, nên chặn ở đây.
 	// force bỏ qua phép kiểm cho trường hợp credential vừa thêm mà danh mục
 	// chưa quét lại.
+	for i := range in.Bindings {
+		if errCap := normalizeCap(&in.Bindings[i]); errCap != nil {
+			return nil, errCap
+		}
+	}
 	if !in.Force {
 		for _, b := range in.Bindings {
 			known, errKnown := catalog.RefKnown(a.DB, b.AccountRef)
@@ -285,9 +341,11 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 			}
 			if _, errIns := tx.Exec(`
 				INSERT INTO key_account_bindings
-					(key_id, account_ref, share_percent, priority, enabled, created_at)
-				VALUES (?,?,?,?,?,?)`,
-				in.KeyID, b.AccountRef, share, b.Priority, enabled, now); errIns != nil {
+					(key_id, account_ref, share_percent, priority, enabled,
+					 cap_kind, cap_dimension, cap_amount, cap_window_hours, created_at)
+				VALUES (?,?,?,?,?,?,?,?,?,?)`,
+				in.KeyID, b.AccountRef, share, b.Priority, enabled,
+				b.CapKind, b.CapDimension, b.CapAmount, b.CapWindowHours, now); errIns != nil {
 				return fmt.Errorf("ghi ràng buộc %q: %w", b.AccountRef, errIns)
 			}
 		}
@@ -300,5 +358,5 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
-	return map[string]any{"bindings": list}, nil
+	return map[string]any{"bindings": bindingViews(a, in.KeyID, list)}, nil
 }

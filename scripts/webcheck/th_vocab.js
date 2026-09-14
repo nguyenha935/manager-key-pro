@@ -98,13 +98,45 @@ const VOCAB = [
   'Loại đơn', 'Lý do', 'Lượt gọi', 'Lượt gọi upstream (thành công / lỗi)', 'Lượt thứ',
   'Lần gọi cuối', 'Lỗi', 'Model', 'Mã lỗi', 'Nguồn giá', 'Ngày tạo',
   'Người mua', 'Người nhận', 'Người thực hiện', 'Nhà cung cấp', 'Phạm vi', 'Số dư sau',
-  'Số dư ví', 'Số lượt thưởng', 'Thời hạn', 'Thời điểm', 'Thứ tự', 'Token ra', 'Token vào',
+  'Số dư ví', 'Số lượt thưởng', 'Thời hạn', 'Thời điểm', 'Thứ tự',
   'Token vào / ra', 'Trạng thái', 'Tầng giới thiệu sâu nhất', 'Tổng thưởng', 'Tỷ lệ dùng',
   'Tỷ trọng', 'Thiết bị', 'Phiên', 'Username', 'Đại lượng đo', 'Đọc cache', 'Đối tượng',
   'Độ trễ', 'Ưu tiên',
   // Bảng ba nguồn số trong modal chi tiết: ô chứa TÊN NGUỒN của con số (nhà cung
   // cấp khai, plugin đếm, máy chủ gửi) — quy tắc 3.
   'Nguồn số',
+  // --- Bản v1: một bảng log 24 cột dùng chung cho mọi màn hình ---
+  //
+  // Tên cột ngắn vì bảng có tới 24 cột và mỗi trang bật một bộ riêng; tên dài
+  // làm bảng tràn ngang trước khi hết cột. Cùng một bộ tên này hiện ở Tổng quan,
+  // Log, trang key và trang người dùng, nên quy tắc 2 (một khái niệm một tên)
+  // được giữ bằng chính việc dùng chung một danh sách cột.
+  'User',                  // quy tắc 4: tên đăng nhập của chủ key, giữ như cột SQL user_name
+  'TTFT',                  // quy tắc 4: thời gian tới khung đầu, không có từ Việt dùng thật
+  'Token/s',               // quy tắc 4: tốc độ sinh chữ
+  'Vào',                   // quy tắc 3: token vào của request, cạnh 'Ra' và hai cột cache
+  'Ra',
+  'Suy luận',              // quy tắc 3: token suy luận, nhà cung cấp khai riêng
+  'Tổng token',            // quy tắc 3: tổng bốn khoản
+  'Nguồn token',           // quy tắc 3: con số token đến từ đâu (nhà cung cấp khai / ước tính)
+  'Lệch host',             // quy tắc 3: % lệch giữa số host báo và số nhà cung cấp khai
+  'Đã thu',                // quy tắc 3: thu từ hạn mức, ví, hay chưa thu; khác 'Chi phí'
+  'Stream',                // quy tắc 4
+  'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
+  'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
+  'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
+  'Phần key được dùng',    // quy tắc 3: trần key được dùng trên một credential đã gán
+  'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
+  'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
+  'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời
+  'Dòng hạn mức',          // quy tắc 3: các dòng của một gói
+  'Hiển thị',              // quy tắc 3: gói có hiện trên trang người dùng không
+  'Giữ chỗ',               // quy tắc 3: hệ số giữ chỗ của một model
+  'Endpoint',              // quy tắc 4: base url của credential
+  'Chế độ log',            // quy tắc 1: 'Chế độ' một mình mơ hồ
+  'Số người đã mời',       // quy tắc 1
+  'Lần thưởng cuối',       // quy tắc 2: cùng khuôn 'Lần gọi cuối'
+  'Kết luận',              // quy tắc 3: kết luận so chéo của một nguồn số
 ];
 
 // Bốn tên thêm cho bảng người dùng và bảng phiên đăng nhập, kèm căn cứ:
@@ -135,6 +167,10 @@ const SYNONYMS = [
   ['Gọi gần nhất', 'Lần gọi cuối'],
   ['% tổng', 'Tỷ trọng'], ['Request', 'Lượt gọi'], ['Đơn vị', 'Đại lượng đo'],
   ['Giá admin', 'Hành động'], ['Token vào/ra', 'Token vào / ra'],
+  // Bản v1 gọi bốn khoản token bằng tên ngắn trong cùng một bảng: 'Vào', 'Ra',
+  // 'Đọc cache', 'Ghi cache'. Hai tên dài chỉ còn là tên cũ.
+  ['Token vào', 'Vào'], ['Token ra', 'Ra'], ['Vào / ra', 'Token vào / ra'],
+  ['Chế độ', 'Chế độ log'], ['Bật', 'Đang bật'], ['Lần cuối', 'Lần thưởng cuối'], ['Đã mời', 'Số người đã mời'],
 ];
 
 const PAGES = [
@@ -163,7 +199,12 @@ for (const [label, path] of PAGES) {
     // nếu không thì phép kiểm xanh trên một trang mà nó chưa từng nhìn vào.
     .concat((html.match(/head\(\[[^\]]*\]\)/g) || [])
       .flatMap((m) => (m.match(/"[^"]*"/g) || []))
-      .map((q) => '<th>' + q.slice(1, -1) + '</th>'));
+      .map((q) => '<th>' + q.slice(1, -1) + '</th>'))
+    // Bản v1 dựng mọi bảng bằng table([...tiêu đề...], hàng): tiêu đề là chuỗi
+    // 'Tên' hoặc {c:'r', l:'Tên'}. Không đọc khuôn này thì cổng lại mù như trước.
+    .concat((html.match(/table\(\[[^\]]*\]/g) || [])
+      .flatMap((m) => (m.match(/(?:^|[\s,\[])'[^']*'(?=\s*[,\]])|l:\s*'[^']*'/g) || []))
+      .map((q) => '<th>' + q.replace(/^.*?'/, '').replace(/'$/, '') + '</th>'));
   const unknown = [];
   let checked = 0;
   for (const head of heads) {
