@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -403,4 +405,72 @@ func TestConfigImportKeepsDisabledProviders(t *testing.T) {
 	if tails[accounts[0].ID] != "34" {
 		t.Fatalf("đuôi khoá = %q, muốn %q", tails[accounts[0].ID], "34")
 	}
+}
+
+// TestTrangThaiChiNgheNguonSong canh luật ba mức quyền ghi trạng thái. Đây là
+// lỗi đã đo trên máy thật: máy chủ khai một credential đang lỗi, thư mục xác
+// thực liệt kê chính tệp đó, và hàng danh mục quay về "sẵn sàng".
+func TestTrangThaiChiNgheNguonSong(t *testing.T) {
+	db := openTestDB(t)
+	authDir := t.TempDir()
+	writeFile(t, authDir, "codex-a@example.com.json", `{"type":"codex","email":"a@example.com"}`)
+
+	if _, err := Refresh(context.Background(), db, Config{
+		AuthDirs: []string{authDir},
+		FetchHostAuths: func() ([]HostAuth, error) {
+			return []HostAuth{{ID: "codex-a@example.com.json", Provider: "codex", Status: "active",
+				Unavailable: true, StatusMessage: "hết quota", RetryAfter: 1789000000000}}, nil
+		},
+	}, true); err != nil {
+		t.Fatalf("làm tươi: %v", err)
+	}
+	row, found := readLive(t, db, "codex-a@example.com.json")
+	if !found || !row.unavailable || row.statusMessage != "hết quota" || row.retryAfter != 1789000000000 {
+		t.Fatalf("tệp trên đĩa đã xoá trạng thái máy chủ khai: %+v", row)
+	}
+	if Ready(row.status, row.disabled, row.unavailable) {
+		t.Fatal("credential đang nghỉ mà vẫn tính là sẵn sàng")
+	}
+
+	// Lượt chọn thấy credential đang dùng được: phần cooldown ghi trước đã cũ.
+	//
+	// Tên nhà cung cấp truyền cho Harvest là khoá của phép hạn chế tần suất,
+	// nên nó phải là một tên riêng của phép kiểm này; tên trên ứng viên mới là
+	// tên đi vào hàng danh mục.
+	if err := Harvest(db, "codex-phep-kiem-nguon-song", []scheduler.Candidate{{ID: "codex-a@example.com.json", Provider: "codex", Status: "active"}}); err != nil {
+		t.Fatalf("nuôi danh mục: %v", err)
+	}
+	row, _ = readLive(t, db, "codex-a@example.com.json")
+	if row.unavailable || row.statusMessage != "" || row.retryAfter != 0 {
+		t.Fatalf("lượt chọn thấy đang dùng được mà cooldown cũ vẫn còn: %+v", row)
+	}
+	if !Ready(row.status, row.disabled, row.unavailable) {
+		t.Fatalf("trạng thái sau lượt chọn = %+v, muốn sẵn sàng", row)
+	}
+}
+
+type liveRow struct {
+	status        string
+	statusMessage string
+	disabled      bool
+	unavailable   bool
+	retryAfter    int64
+}
+
+func readLive(t *testing.T, db *store.DB, id string) (liveRow, bool) {
+	t.Helper()
+	var r liveRow
+	var disabled, unavailable int
+	err := db.SQL().QueryRow(`
+		SELECT status, status_message, disabled, unavailable, retry_after
+		  FROM upstream_accounts WHERE id = ?`, id).
+		Scan(&r.status, &r.statusMessage, &disabled, &unavailable, &r.retryAfter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false
+	}
+	if err != nil {
+		t.Fatalf("đọc hàng danh mục: %v", err)
+	}
+	r.disabled, r.unavailable = disabled != 0, unavailable != 0
+	return r, true
 }
