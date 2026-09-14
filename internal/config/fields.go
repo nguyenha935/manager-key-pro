@@ -9,6 +9,12 @@ func RegistrationMetadata() map[string]any {
 		"Version":          "0.5.0",
 		"Author":           "nguyenha935",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
+		// Panel CPA đọc trường này để vẽ logo ở mọi nơi nó nhắc tới plugin.
+		// Thiếu nó thì panel vẽ một biểu tượng phích cắm chung cho mọi plugin,
+		// đúng chỗ Manager Key Pro đang thua Kiro Usage trên thanh bên.
+		// Đường dẫn trỏ vào tuyến /brand, vốn đã là tài nguyên công khai, và
+		// tệp nó trả về tự đổi mực theo bản sáng tối của người xem.
+		"Logo": "/plugins/manager-key-pro/brand",
 		"ConfigFields": []map[string]any{
 			{
 				"Name":        "enabled",

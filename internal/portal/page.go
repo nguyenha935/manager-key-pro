@@ -88,6 +88,9 @@ func (s *Server) brandAsset(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = r.URL.Query().Get("file")
 	}
+	if name == "" {
+		name = brand.AutoMark
+	}
 	data, contentType, ok := brand.Asset(name)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "không có tệp ảnh này")
