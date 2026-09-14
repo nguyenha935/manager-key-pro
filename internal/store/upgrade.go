@@ -258,3 +258,39 @@ func upgradeV2ToV3(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV3ToV4 mang hai thay đổi.
+//
+// Một: danh mục credential ghi thêm ba cột trạng thái sống mà máy chủ khai qua
+// host.auth.list: câu trạng thái, cờ tạm không dùng được (cooldown, hết quota)
+// và mốc thử lại. Bản trước chỉ giữ một chữ status nên một credential đang
+// cooldown vẫn hiện "sẵn sàng".
+//
+// Hai: bỏ giá mồi. Bảng pricing từ đây CHỈ giữ giá người vận hành đặt; giá
+// mồi nhúng sẵn từng che mất giá đồng bộ của 21 model (đo trên máy thật: 15
+// model đang phục vụ hiện "giá dựng sẵn" và không đồng bộ lại được). Cài đặt
+// chu kỳ đồng bộ theo giờ cũng bỏ: đồng bộ chạy theo sự kiện, không theo
+// đồng hồ.
+func upgradeV3ToV4(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v4: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range []string{
+		`ALTER TABLE upstream_accounts ADD COLUMN status_message TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE upstream_accounts ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE upstream_accounts ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0`,
+		`DELETE FROM pricing WHERE origin = 'seed'`,
+		`DELETE FROM settings WHERE key IN ('pricing_seeded', 'pricing_sync_hours')`,
+		`UPDATE schema_meta SET version = 4 WHERE id = 1`,
+	} {
+		if _, errExec := tx.ExecContext(ctx, step); errExec != nil {
+			return fmt.Errorf("nâng cấp v4: %w\n%s", errExec, step)
+		}
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("ghi nâng cấp v4: %w", errCommit)
+	}
+	return nil
+}

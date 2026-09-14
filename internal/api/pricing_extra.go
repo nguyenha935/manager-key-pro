@@ -41,7 +41,7 @@ type effectivePriceRow struct {
 	CacheRead       float64 `json:"cache_read_per_mtok"`
 	HoldMult        float64 `json:"hold_multiplier"`
 	PricingRevision string  `json:"pricing_revision,omitempty"`
-	// Origin: admin | seed | alias:<đích> | base:<nguồn> | unpriced.
+	// Origin: admin | alias:<đích> | base:<nguồn> | unpriced.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
 	AdminSet bool `json:"admin_set"`

@@ -19,6 +19,7 @@ import (
 // gọi và lúc plugin mở hàng request, đủ hẹp để không vơ nhầm request kế tiếp
 // của cùng một key.
 const matchWindow int64 = 2000
+
 // lateSlack là khoảng usage được phép tới SAU khi request đã chốt mà vẫn được
 // ghép. Nửa giây, không hơn: đo trên dữ liệu thật, một usage tới hai giây sau
 // mốc chốt thuộc về request KẾ TIẾP trên cùng credential, và cửa sổ hai giây

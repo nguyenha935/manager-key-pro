@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -433,30 +434,40 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 
 	// Bảng "nhà cung cấp năm phút gần nhất" nhóm theo CREDENTIAL, không theo tên
 	// nhà cung cấp: một nhà có hàng trăm credential và "claude đang lỗi" không
-	// nói được credential nào hỏng. Mỗi hàng mang đủ để màn hình gọi credential
-	// bằng đúng cách trang gán key gọi — nhãn, đuôi mã, địa chỉ — chứ không phải
-	// một chuỗi băm. Tên nhà cung cấp lấy từ danh mục khi dòng chốt chưa ghi
-	// (request đang chạy hay hỏng trước khi có lượt gọi nào).
+	// nói được credential nào hỏng.
+	//
+	// Tên, địa chỉ và nhà cung cấp đọc từ BẢN CHỤP TRÊN CHÍNH HÀNG LOG, ghi lúc
+	// chọn credential. Danh mục chỉ là đường lùi khi bản chụp trống, và chỉ góp
+	// thêm trạng thái hiện tại (đã tắt, đã gỡ, đang nghỉ) để màn hình nói được
+	// "credential này vừa phục vụ nhưng giờ không còn". Một credential bị tắt
+	// hay gỡ khỏi máy chủ vẫn phải thống kê được từ log đã ghi, không cần hỏi
+	// lại máy chủ hay bất kỳ tệp nào.
+	//
+	// Request chưa tới credential nào (bị chặn ở cửa hạn mức, giá, IP...) không
+	// vào bảng này: đó là lỗi của cửa plugin, không phải của nhà cung cấp nào.
 	type providerLive struct {
-		AuthID   string `json:"auth_id"`
-		Provider string `json:"provider"`
-		Label    string `json:"auth_label"`
-		BaseURL  string `json:"auth_base_url"`
-		Requests int64  `json:"requests"`
-		Failed   int64  `json:"failed"`
-		LastUsed int64  `json:"last_used"`
+		AuthID    string `json:"auth_id"`
+		Provider  string `json:"provider"`
+		Label     string `json:"auth_label"`
+		BaseURL   string `json:"auth_base_url"`
+		AuthState string `json:"auth_state"`
+		Requests  int64  `json:"requests"`
+		Failed    int64  `json:"failed"`
+		LastUsed  int64  `json:"last_used"`
 	}
 	provRows, errProv := a.DB.SQL().Query(`
-		SELECT COALESCE(v.selected_auth_id, ''),
+		SELECT v.selected_auth_id,
 			COALESCE(NULLIF(v.provider, ''), NULLIF(u.provider, ''), '(không rõ)'),
-			COALESCE(u.label, ''), COALESCE(u.base_url, ''),
+			COALESCE(NULLIF(v.auth_label, ''), u.label, ''),
+			COALESCE(NULLIF(v.auth_base_url, ''), u.base_url, ''),
+			COALESCE(u.status, ''), COALESCE(u.disabled, 0), COALESCE(u.unavailable, 0),
 			COUNT(1),
 			COALESCE(SUM(CASE WHEN v.outcome = 'failed' THEN 1 ELSE 0 END), 0),
 			MAX(v.started_at)
 		  FROM request_view v
 		  LEFT JOIN upstream_accounts u ON u.id = v.selected_auth_id
-		 WHERE v.started_at > ?
-		 GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC`, now-5*minuteMs)
+		 WHERE v.started_at > ? AND v.selected_auth_id <> ''
+		 GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 8 DESC`, now-5*minuteMs)
 	if errProv != nil {
 		return nil, fmt.Errorf("đọc nhà cung cấp gần nhất: %w", errProv)
 	}
@@ -466,11 +477,15 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 	for provRows.Next() {
 		var p providerLive
 		var last sql.NullInt64
+		var status string
+		var disabled, unavailable int
 		if errScan := provRows.Scan(&p.AuthID, &p.Provider, &p.Label, &p.BaseURL,
+			&status, &disabled, &unavailable,
 			&p.Requests, &p.Failed, &last); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
 		}
 		p.LastUsed = last.Int64
+		p.AuthState = authState(status, disabled != 0, unavailable != 0)
 		if p.Label == "" {
 			p.Label = credentialTail(p.AuthID)
 		}
@@ -499,4 +514,23 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		"inflight":     inflight,
 		"last_request": lastRequest,
 	}, nil
+}
+
+// authState gom trạng thái hiện tại của một credential thành một chữ cho màn
+// hình: rỗng khi danh mục không còn biết nó (chỉ log biết), còn lại là
+// gone | disabled | cooldown | ready | <trạng thái máy chủ khai>.
+func authState(status string, disabled, unavailable bool) string {
+	switch {
+	case status == "":
+		return ""
+	case status == "gone":
+		return "gone"
+	case disabled:
+		return "disabled"
+	case unavailable:
+		return "cooldown"
+	case catalog.Ready(status, disabled, unavailable):
+		return "ready"
+	}
+	return status
 }

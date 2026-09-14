@@ -132,6 +132,9 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
 			logf("ghi model chưa có giá: %v", err)
 		}
+		// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có thể
+		// nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
+		pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 		return e.refuseOpened(f, Decision{Code: outcome.CodeModelUnpriced,
 			Message:    fmt.Sprintf("Model %q chưa có giá nên không phục vụ được", f.ModelResolved),
 			HTTPStatus: 503})

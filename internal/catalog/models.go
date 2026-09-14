@@ -59,28 +59,32 @@ type hostModel struct {
 }
 
 // RefreshModels đọc /v1/models của chính máy chủ này và ghi lại bảng
-// host_models. Trả về số model đang phục vụ.
+// host_models. Trả về số model đang phục vụ và số model LẦN ĐẦU thấy.
 //
 // Chỉ ghi khi lần gọi TRÓT LỌT. Một lần gọi hỏng không được đụng tới bảng: nếu
 // nó xoá bảng thì cổng kiểm model sẽ mất bằng chứng và chuyển sang cho qua tất
 // cả, tức một lần máy chủ khởi động lại làm cổng ấy vô hiệu cho tới lần làm
 // tươi sau.
-func RefreshModels(ctx context.Context, db *store.DB, hostConfigPath string) (int, error) {
+func RefreshModels(ctx context.Context, db *store.DB, hostConfigPath string) (int, int, error) {
 	if db == nil {
-		return 0, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
+		return 0, 0, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
 	}
 	served, errFetch := fetchServedModels(ctx, hostConfigPath)
 	if errFetch != nil {
-		return 0, errFetch
+		return 0, 0, errFetch
 	}
 
 	hints, errHints := providerHints(db)
 	if errHints != nil {
-		return 0, errHints
+		return 0, 0, errHints
+	}
+	known, errKnown := knownModels(db)
+	if errKnown != nil {
+		return 0, 0, errKnown
 	}
 
 	now := store.Now()
-	count := 0
+	count, added := 0, 0
 	errWrite := db.Tx(func(tx *sql.Tx) error {
 		seen := make(map[string]bool, len(served))
 		for _, m := range served {
@@ -89,6 +93,9 @@ func RefreshModels(ctx context.Context, db *store.DB, hostConfigPath string) (in
 				continue
 			}
 			seen[id] = true
+			if !known[id] {
+				added++
+			}
 			if _, errExec := tx.Exec(`
 				INSERT INTO host_models (model, owned_by, provider_hint, seen_at)
 				VALUES (?, ?, ?, ?)
@@ -110,9 +117,31 @@ func RefreshModels(ctx context.Context, db *store.DB, hostConfigPath string) (in
 		return nil
 	})
 	if errWrite != nil {
-		return 0, errWrite
+		return 0, 0, errWrite
 	}
-	return count, nil
+	return count, added, nil
+}
+
+// knownModels đọc tập model đã có trong bảng, để lần ghi kế biết model nào là
+// mới. Lớp trên xin đồng bộ giá đúng lúc đó chứ không theo chu kỳ.
+func knownModels(db *store.DB) (map[string]bool, error) {
+	rows, errQuery := db.SQL().Query(`SELECT model FROM host_models`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc bảng model đang có: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var m string
+		if errScan := rows.Scan(&m); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng model: %w", errScan)
+		}
+		out[m] = true
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt bảng model: %w", errRows)
+	}
+	return out, nil
 }
 
 // fetchServedModels gọi /v1/models qua loopback.

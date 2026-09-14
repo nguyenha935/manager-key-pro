@@ -81,3 +81,57 @@ func TestNangCapTrenBanSaoProd(t *testing.T) {
 	_ = db.SQL().QueryRow(`SELECT COUNT(*), SUM(auth_label <> '' OR auth_base_url <> '') FROM requests WHERE selected_auth_id <> ''`).Scan(&withAuth, &labeled)
 	t.Logf("request có credential: %d, đã chụp nhãn/địa chỉ: %d", withAuth, labeled)
 }
+
+// TestNangCapV3LenV4 dựng một tệp v3 từ tệp v4 rồi mở lại: ba cột trạng thái
+// phải xuất hiện, giá mồi và hai cài đặt cũ phải biến mất, giá admin đặt phải
+// còn nguyên.
+func TestNangCapV3LenV4(t *testing.T) {
+	path := t.TempDir() + "/v3.db"
+	db, errOpen := Open(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	for _, step := range []string{
+		`ALTER TABLE upstream_accounts DROP COLUMN status_message`,
+		`ALTER TABLE upstream_accounts DROP COLUMN unavailable`,
+		`ALTER TABLE upstream_accounts DROP COLUMN retry_after`,
+		`INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok, cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, origin, updated_at) VALUES ('moi', 1, 2, 2, 1, 1, 1.5, 'seed', 1)`,
+		`INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok, cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, origin, updated_at) VALUES ('admin-dat', 1, 2, 2, 1, 1, 1.5, 'admin', 1)`,
+		`INSERT INTO settings (key, value) VALUES ('pricing_seeded', '1'), ('pricing_sync_hours', '24'), ('portal_path', '/user')`,
+		`UPDATE schema_meta SET version = 3 WHERE id = 1`,
+	} {
+		if _, err := db.SQL().Exec(step); err != nil {
+			t.Fatalf("dựng tệp v3: %v\n%s", err, step)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, errOpen = Open(path)
+	if errOpen != nil {
+		t.Fatalf("mở và nâng cấp v3→v4: %v", errOpen)
+	}
+	defer func() { _ = db.Close() }()
+	var version int
+	if err := db.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != 4 {
+		t.Fatalf("phiên bản = %d (%v), muốn 4", version, err)
+	}
+	if _, err := db.SQL().Exec(`INSERT INTO upstream_accounts (id, provider, status, unavailable, retry_after, status_message, first_seen, last_seen) VALUES ('x', 'claude', 'active', 1, 5, 'cooldown', 1, 1)`); err != nil {
+		t.Fatalf("ba cột mới phải ghi được: %v", err)
+	}
+	var origins string
+	if err := db.SQL().QueryRow(`SELECT COALESCE(GROUP_CONCAT(origin), '') FROM pricing`).Scan(&origins); err != nil {
+		t.Fatal(err)
+	}
+	if origins != "admin" {
+		t.Fatalf("bảng giá sau nâng cấp còn %q, muốn chỉ admin", origins)
+	}
+	var keys string
+	if err := db.SQL().QueryRow(`SELECT GROUP_CONCAT(key) FROM settings WHERE key IN ('pricing_seeded', 'pricing_sync_hours', 'portal_path')`).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	if keys != "portal_path" {
+		t.Fatalf("cài đặt còn lại %q, muốn chỉ portal_path", keys)
+	}
+}

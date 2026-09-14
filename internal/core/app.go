@@ -48,12 +48,6 @@ type App struct {
 	// Portal là cổng HTTP riêng cho người dùng cuối. Nil khi cấu hình tắt nó.
 	Portal *portal.Server
 
-	// stopPriceSync dừng vòng đồng bộ giá. Đây là LUỒNG NỀN DUY NHẤT của
-	// plugin, và nó chỉ tồn tại vì bảng giá phải theo kịp giá công khai. Bản
-	// trước có thêm hai vòng quét dọn chạy suốt, một trong hai nằm trên đường
-	// đọc màn hình tổng quan, và chúng tranh chấp với cửa chốt tiền.
-	stopPriceSync func()
-
 	booted bool
 }
 
@@ -110,12 +104,6 @@ func (a *App) Boot(cfg config.Config) error {
 		Settings: settingsAdapter{db: db},
 	}
 
-	if n, errSeed := pricing.Seed(db); errSeed != nil {
-		log.Printf("[mkp] nạp giá mồi: %v", errSeed)
-	} else if n > 0 {
-		log.Printf("[mkp] đã nạp %d dòng giá mồi", n)
-	}
-
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
 	} else if n > 0 {
@@ -141,10 +129,10 @@ func (a *App) Boot(cfg config.Config) error {
 	// Bảng tuyến quản trị gắn sau khi cơ sở dữ liệu đã mở, vì nó cần kết nối.
 	AttachManagement(a)
 
-	// Vòng đồng bộ giá. Số giờ bằng 0 là tắt hẳn, và hàm dừng trả về nil khi
-	// đó, nên không có luồng nào được tạo ra một cách âm thầm.
+	// Bảng giá đồng bộ theo SỰ KIỆN, không theo đồng hồ: lúc khởi động, khi
+	// máy chủ có model mới, khi một request gặp model chưa có giá, và khi
+	// người vận hành bấm nút. Không còn vòng định kỳ nào trong plugin.
 	pricing.SetHostConfigPath(a.Cfg.CPAConfigPath)
-	a.stopPriceSync = pricing.StartSyncTicker(db, pricing.SyncHours(db))
 
 	a.booted = true
 	go a.firstRefresh()
@@ -170,6 +158,7 @@ func (a *App) firstRefresh() {
 		time.Sleep(2 * time.Second)
 	}
 	a.refreshCatalog(true)
+	pricing.RequestSync(a.DB, "khởi động")
 }
 
 // hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.
@@ -213,16 +202,22 @@ func (a *App) refreshCatalog(force bool) {
 	for _, e := range report.Errors {
 		log.Printf("[mkp] danh mục: %s", e)
 	}
+	a.priceSyncIfNewModels(report)
+}
+
+// priceSyncIfNewModels xin đồng bộ giá khi máy chủ vừa phục vụ model chưa từng
+// thấy: đó là đúng lúc bảng giá có thể thiếu, và là lý do duy nhất để hỏi lại
+// nguồn giá ngoài giờ khởi động.
+func (a *App) priceSyncIfNewModels(report catalog.Report) {
+	if report.NewModels > 0 {
+		pricing.RequestSync(a.DB, fmt.Sprintf("máy chủ có %d model mới", report.NewModels))
+	}
 }
 
 // Close đóng cơ sở dữ liệu.
 func (a *App) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stopPriceSync != nil {
-		a.stopPriceSync()
-		a.stopPriceSync = nil
-	}
 	if a.Portal != nil {
 		if err := a.Portal.Close(); err != nil {
 			log.Printf("[mkp] đóng cổng người dùng: %v", err)

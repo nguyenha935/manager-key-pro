@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -217,61 +218,45 @@ func TestTrangThaiDongBoGhiVaoCaiDat(t *testing.T) {
 	}
 }
 
-// TestTickerTatKhiSoGioBangKhong canh luồng nền DUY NHẤT của plugin: số 0 phải
-// nghĩa là không có luồng nào được sinh ra.
-func TestTickerTatKhiSoGioBangKhong(t *testing.T) {
+// TestXinDongBoNenChayTheoSuKien canh cách đồng bộ mới: không có vòng định kỳ;
+// một lời xin thì chạy một lượt nền, lời xin ngay sau bị bỏ vì còn trong
+// khoảng nghỉ, và chưa gắn vào máy chủ thì không tự chạy.
+func TestXinDongBoNenChayTheoSuKien(t *testing.T) {
 	db := newDB(t)
-	if TickerRunning() {
-		t.Fatalf("chưa bật mà đã có luồng nền chạy")
-	}
+	stubFetch(t, allSourcesOK(t))
+	lastSyncAt.Store(0)
+	t.Cleanup(func() { SetHostConfigPath(""); lastSyncAt.Store(0) })
 
-	stop := StartSyncTicker(db, 0)
-	if TickerRunning() {
-		t.Fatalf("số giờ bằng 0 phải là tắt, không được sinh luồng nào")
+	if RequestSync(db, "chưa gắn máy chủ") {
+		t.Fatal("chưa có đường dẫn cấu hình máy chủ mà đã chạy đồng bộ nền")
 	}
-	stop()
-
-	stop = StartSyncTicker(db, 1)
-	if !TickerRunning() {
-		t.Fatalf("số giờ dương phải bật được luồng nền")
+	SetHostConfigPath(t.TempDir() + "/config.yaml")
+	if !RequestSync(db, "kiểm thử") {
+		t.Fatal("lời xin đầu tiên phải chạy")
 	}
-	// Lần bật thứ hai không được sinh luồng thứ hai.
-	stopAgain := StartSyncTicker(db, 1)
-	stopAgain()
-	if !TickerRunning() {
-		t.Fatalf("lần bật thừa không được làm dừng luồng đang chạy")
+	deadline := time.Now().Add(10 * time.Second)
+	for SyncPending() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
 	}
-	stop()
-	if TickerRunning() {
-		t.Fatalf("hàm dừng phải chờ luồng thoát hẳn")
+	if SyncPending() {
+		t.Fatal("lượt nền không kết thúc")
 	}
-}
-
-// TestSoGioDongBoDocTuCaiDat canh chiều đọc cấu hình: gõ sai về mặc định, số 0
-// mới là tắt.
-func TestSoGioDongBoDocTuCaiDat(t *testing.T) {
-	db := newDB(t)
-	if got := SyncHours(db); got != defaultSyncHours {
-		t.Errorf("chưa đặt = %d, muốn %d", got, defaultSyncHours)
+	if n := countRows(t, db, "models.dev"); n == 0 {
+		t.Fatal("lượt nền không ghi hàng giá nào")
 	}
-	for _, tc := range []struct {
-		value string
-		want  int
-	}{
-		{"0", 0},
-		{"6", 6},
-		{"không phải số", defaultSyncHours},
-		{"-3", 0},
-	} {
-		if _, err := db.SQL().Exec(`
-			INSERT INTO settings (key, value) VALUES (?, ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			SettingSyncHours, tc.value); err != nil {
-			t.Fatalf("ghi cài đặt: %v", err)
-		}
-		if got := SyncHours(db); got != tc.want {
-			t.Errorf("SyncHours(%q) = %d, muốn %d", tc.value, got, tc.want)
-		}
+	if RequestSync(db, "kiểm thử lần hai") {
+		t.Fatal("còn trong khoảng nghỉ mà vẫn chạy thêm một lượt")
+	}
+	var raw string
+	if err := db.SQL().QueryRow(`SELECT value FROM settings WHERE key = ?`, SettingSyncState).Scan(&raw); err != nil {
+		t.Fatalf("đọc trạng thái đồng bộ: %v", err)
+	}
+	var state SyncReport
+	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Reason != "kiểm thử" {
+		t.Fatalf("lý do ghi lại = %q, muốn kiểm thử", state.Reason)
 	}
 }
 

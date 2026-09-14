@@ -119,7 +119,7 @@ func adminRow(db *store.DB, name string) (Rate, string, string, bool) {
 		SELECT input_per_mtok, output_per_mtok, reasoning_per_mtok,
 		       cache_read_per_mtok, cache_write_per_mtok, per_call_credit,
 		       hold_multiplier, origin, updated_at
-		  FROM pricing WHERE model = ?`, name).
+		  FROM pricing WHERE model = ? AND origin = 'admin'`, name).
 		Scan(&r.InputPerMtok, &r.OutputPerMtok, &r.ReasoningPerMtok,
 			&r.CacheReadPerMtok, &r.CacheWritePerMtok, &perCall,
 			&r.HoldMultiplier, &origin, &updated)

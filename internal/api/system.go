@@ -294,23 +294,29 @@ func unbilledReasons(a *App) (map[string]*unbilledReason, error) {
 // một câu tự suy ra nguyên nhân, và câu đó sai với bảy hàng trên chín khi đo
 // trên dữ liệu thật. Trạng thái thật là thứ duy nhất trả lời được "số còn lại
 // sao rồi".
+// upstreamHealth đếm credential CÒN TRÊN MÁY CHỦ. Hàng đã gỡ (status gone)
+// chỉ giữ để nhật ký cũ còn gọi tên được, không phải một credential đang có,
+// nên không vào mẫu số. "Sẵn sàng" theo đúng catalog.Ready: đang hoạt động,
+// không tắt, không đang tạm nghỉ.
 func upstreamHealth(a *App) (int64, int64, map[string]int64, error) {
 	var ready, total int64
-	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts`).Scan(&total); err != nil {
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE status <> 'gone'`).Scan(&total); err != nil {
 		return 0, 0, nil, fmt.Errorf("đếm credential: %w", err)
 	}
 	if err := a.DB.SQL().QueryRow(
-		`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'active' AND disabled = 0`).
+		`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'active' AND disabled = 0 AND unavailable = 0`).
 		Scan(&ready); err != nil {
 		return 0, 0, nil, fmt.Errorf("đếm credential sẵn sàng: %w", err)
 	}
 
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT CASE WHEN disabled = 1 THEN 'disabled'
+			WHEN unavailable = 1 THEN 'cooldown'
 			ELSE COALESCE(NULLIF(status, ''), 'unknown') END,
 			COUNT(1)
 		  FROM upstream_accounts
-		 WHERE disabled = 1 OR status IS NULL OR status <> 'active'
+		 WHERE status <> 'gone'
+		   AND (disabled = 1 OR unavailable = 1 OR status IS NULL OR status <> 'active')
 		 GROUP BY 1`)
 	if errQuery != nil {
 		return 0, 0, nil, fmt.Errorf("đọc trạng thái credential: %w", errQuery)
@@ -336,18 +342,24 @@ func upstreamHealth(a *App) (int64, int64, map[string]int64, error) {
 
 // authRow là một credential trong danh mục.
 type authRow struct {
-	ID           string `json:"id"`
-	Provider     string `json:"provider"`
-	Kind         string `json:"kind"`
-	Label        string `json:"label"`
-	BaseURL      string `json:"base_url"`
-	Status       string `json:"status"`
-	Disabled     bool   `json:"disabled"`
-	Sources      int64  `json:"sources"`
-	FirstSeen    int64  `json:"first_seen"`
-	LastSeen     int64  `json:"last_seen"`
-	HostSeenAt   int64  `json:"host_seen_at"`
-	ConfigSeenAt int64  `json:"config_seen_at"`
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Kind     string `json:"kind"`
+	Label    string `json:"label"`
+	BaseURL  string `json:"base_url"`
+	Status   string `json:"status"`
+	Disabled bool   `json:"disabled"`
+	// Ba trường trạng thái sống máy chủ khai, và kết luận Ready tính từ đúng
+	// một hàm để màn hình không tự suy diễn.
+	StatusMessage string `json:"status_message"`
+	Unavailable   bool   `json:"unavailable"`
+	RetryAfter    int64  `json:"retry_after"`
+	Ready         bool   `json:"ready"`
+	Sources       int64  `json:"sources"`
+	FirstSeen     int64  `json:"first_seen"`
+	LastSeen      int64  `json:"last_seen"`
+	HostSeenAt    int64  `json:"host_seen_at"`
+	ConfigSeenAt  int64  `json:"config_seen_at"`
 
 	// Tail là bốn ký tự cuối của chuỗi credential, cắt từ mã băm. Màn hình gọi
 	// credential bằng đuôi đó chứ bằng cả mã băm thì không ai đọc nổi.
@@ -369,12 +381,21 @@ type providerRow struct {
 	Ready    int64  `json:"ready"`
 }
 
+// cpaAuths trả danh mục credential ĐANG CÓ trên máy chủ. Hàng đã gỡ chỉ trả
+// khi hỏi all=1: chúng còn trong bảng để nhật ký cũ gọi tên được, nhưng không
+// phải thứ người vận hành gán cho key hay đếm là "có".
 func cpaAuths(a *App, c *Ctx) (any, error) {
+	includeGone := 0
+	if c.Str("all") != "" {
+		includeGone = 1
+	}
 	rows, errQuery := a.DB.SQL().Query(`
-		SELECT id, provider, kind, label, base_url, status, disabled, sources,
+		SELECT id, provider, kind, label, base_url, status, disabled,
+			status_message, unavailable, retry_after, sources,
 			first_seen, last_seen, host_seen_at, config_seen_at
 		  FROM upstream_accounts
-		 ORDER BY provider, id`)
+		 WHERE ? = 1 OR status <> 'gone'
+		 ORDER BY provider, id`, includeGone)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc danh mục credential: %w", errQuery)
 	}
@@ -383,15 +404,18 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 	out := make([]authRow, 0, 32)
 	for rows.Next() {
 		var (
-			r        authRow
-			disabled int
+			r                     authRow
+			disabled, unavailable int
 		)
 		if errScan := rows.Scan(&r.ID, &r.Provider, &r.Kind, &r.Label, &r.BaseURL,
-			&r.Status, &disabled, &r.Sources, &r.FirstSeen, &r.LastSeen,
+			&r.Status, &disabled, &r.StatusMessage, &unavailable, &r.RetryAfter,
+			&r.Sources, &r.FirstSeen, &r.LastSeen,
 			&r.HostSeenAt, &r.ConfigSeenAt); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng credential: %w", errScan)
 		}
 		r.Disabled = disabled != 0
+		r.Unavailable = unavailable != 0
+		r.Ready = catalog.Ready(r.Status, r.Disabled, r.Unavailable)
 		out = append(out, r)
 	}
 	if errRows := rows.Err(); errRows != nil {
@@ -408,15 +432,22 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 		if c := counts[out[i].ID]; c != nil {
 			out[i].LogSuccess, out[i].LogFailed = c.ok, c.failed
 		}
+		if out[i].Status == "gone" {
+			continue
+		}
 		pr := providers[out[i].Provider]
 		if pr == nil {
 			pr = &providerRow{Provider: out[i].Provider}
 			providers[out[i].Provider] = pr
 		}
 		pr.Accounts++
-		if out[i].Status == "active" && !out[i].Disabled {
+		if out[i].Ready {
 			pr.Ready++
 		}
+	}
+	var gone int64
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'gone'`).Scan(&gone); err != nil {
+		return nil, fmt.Errorf("đếm credential đã gỡ: %w", err)
 	}
 	providerList := make([]providerRow, 0, len(providers))
 	for _, pr := range providers {
@@ -426,7 +457,7 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 		return providerList[i].Provider < providerList[j].Provider
 	})
 
-	return map[string]any{"auths": out, "providers": providerList}, nil
+	return map[string]any{"auths": out, "providers": providerList, "gone": gone}, nil
 }
 
 // credentialTail cắt phần đuôi nhận ra được của một mã credential.

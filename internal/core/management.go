@@ -71,10 +71,14 @@ func AttachManagement(a *App) {
 			return a.Engine.InFlight()
 		},
 		Sync: func(ctx context.Context, force bool) (catalog.Report, error) {
-			return catalog.Refresh(ctx, a.DB, catalog.Config{
+			report, err := catalog.Refresh(ctx, a.DB, catalog.Config{
 				HostConfigPath: a.Cfg.CPAConfigPath,
 				FetchHostAuths: a.HostAuths,
 			}, force)
+			if err == nil {
+				a.priceSyncIfNewModels(report)
+			}
+			return report, err
 		},
 	}}
 }
