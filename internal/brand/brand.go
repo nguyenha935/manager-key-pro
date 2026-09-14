@@ -28,6 +28,11 @@ var contentTypes = map[string]string{
 	".png": "image/png",
 }
 
+// AutoMark is the variant whose ink follows the viewer's colour scheme, chosen
+// inside the file itself. Surfaces that can only carry ONE logo - the CPA panel
+// is one - ask for this name.
+const AutoMark = "pearl-auto.svg"
+
 // Asset returns the artwork whose file name is the last segment of p, together
 // with the Content-Type to serve it under. ok is false for anything this package
 // does not carry.

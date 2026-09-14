@@ -95,7 +95,7 @@ const VOCAB = [
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
   'Hành động', 'Hạn mức', 'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
-  'Loại đơn', 'Lý do', 'Lượt gọi', 'Lượt gọi upstream (thành công / lỗi)', 'Lượt thứ',
+  'Loại đơn', 'Lý do', 'Lượt gọi', 'Lượt thứ',
   'Lần gọi cuối', 'Lỗi', 'Model', 'Mã lỗi', 'Nguồn giá', 'Ngày tạo',
   'Người mua', 'Người nhận', 'Người thực hiện', 'Nhà cung cấp', 'Phạm vi', 'Số dư sau',
   'Số dư ví', 'Số lượt thưởng', 'Thời hạn', 'Thời điểm', 'Thứ tự',

@@ -51,6 +51,12 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .brand{display:flex;align-items:center;gap:9px}
 .brand-mark{width:26px;height:26px;display:flex}
 .brand-mark img{width:26px;height:26px;display:block}
+/* Logo đổi theo bản sáng tối. Hai thẻ ảnh chứ không một thẻ đổi src: đổi src
+   làm ảnh chớp trắng mỗi lần đổi bản, còn hai thẻ thì trình duyệt đã tải sẵn
+   cả hai. */
+.brand-mark img.on-dark{display:none}
+[data-theme="dark"] .brand-mark img.on-light{display:none}
+[data-theme="dark"] .brand-mark img.on-dark{display:block}
 .brand b{font-size:13px;letter-spacing:-.01em;white-space:nowrap}
 .brand .ver{font:600 10px var(--font-mono);color:var(--text-tertiary);padding:1px 5px;border:1px solid var(--line);border-radius:4px}
 .nav-tabs{display:flex;gap:2px;justify-self:center}
@@ -140,6 +146,9 @@ input[type=file]{font-size:12px}
 .toggle input:checked+span{background:var(--ok)}
 .toggle input:checked+span::after{transform:translateX(16px)}
 .tbl{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+/* Bảng cuộn: cao đủ khoảng sáu dòng rồi cuộn trong khung. Đầu bảng đã
+   position:sticky nên nó tự dính theo khung này. */
+.tbl.scroll{max-height:248px}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{padding:9px 11px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left;vertical-align:middle}
 th{position:sticky;top:0;z-index:1;color:var(--text-secondary);font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--bg-primary)}
@@ -198,7 +207,10 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .tree-group:last-child{border-bottom:0}
 .tree-p{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:10px;align-items:center;padding:9px 12px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
 .tree-p b{font-size:13px}
-.tree-p .chev{color:var(--text-tertiary);font-size:11px;width:12px;cursor:pointer;user-select:none}
+.tree-p{cursor:pointer}
+.tree-p .chev{color:var(--text-tertiary);width:14px;height:14px;display:flex;transition:transform .15s ease}
+.tree-p .chev svg{width:14px;height:14px}
+.tree-p.open .chev{transform:rotate(90deg)}
 .tree-p input[type=checkbox],.tree-c input[type=checkbox]{margin:0}
 .tree-c{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:7px 12px 7px 40px;border-top:1px solid var(--line);font-size:12.5px}
 .tree-c.m3{grid-template-columns:auto 1fr auto}
@@ -240,6 +252,12 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .formula .t small{display:block;font:500 9.5px var(--font-body);color:var(--text-tertiary)}
 .pubbox{display:flex;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--paper);flex-wrap:wrap}
 .pubbox .url{flex:1;font:600 13px var(--font-mono);word-break:break-all;min-width:200px}
+/* Khối Cách công bố: ba lựa chọn cộng ô đường dẫn cộng nút Lưu nằm chung
+   một nền, nên nút Lưu nhìn ra được là lưu cho khối này. */
+.pubcard{display:flex;flex-direction:column;gap:10px;padding:14px 15px}
+.pubcard .opt{background:var(--bg-primary)}
+.pubcard-foot{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}
+@media (max-width:760px){.pubcard-foot{grid-template-columns:1fr}}
 .opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
 .opt.on{border-color:var(--ink)}
 .opt input[type=radio]{margin-top:3px}
@@ -278,6 +296,12 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .ua-totals div b{font:700 18px/1.2 var(--font-mono)}
 .ua-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:14px;align-items:start}
 .ua-grid.ua-charts{align-items:end}
+/* Hàng hai bảng kéo bằng chiều cao: hai khung cùng cỡ đọc dễ hơn hai khung
+   so le, và chiều cao đã bị .tbl.scroll chặn trần nên không bảng nào kéo dài
+   theo bảng kia. */
+.ua-grid.ua-tables{align-items:stretch}
+.ua-grid.ua-tables > div{display:flex;flex-direction:column}
+.ua-grid.ua-tables .tbl{flex:1}
 .pulse{display:flex;align-items:flex-end;gap:2px;height:56px}
 .pulse i{flex:1;border-radius:2px 2px 0 0;display:block;background:var(--ok)}
 .msg{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px;line-height:1.5}
@@ -471,34 +495,53 @@ function syncTheme(){
   mq.addEventListener('change', e => apply(e.matches ? 'dark' : 'light'));
 }
 
-/* ===== Biểu tượng ===== */
-const I = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+/* ===== Biểu tượng =====
+
+   Đường vẽ lấy từ Lucide (giấy phép ISC), bộ mở gần SF Symbols nhất về hình
+   học: cùng khung 24, cùng đầu nét bo tròn, cùng lối vẽ một nét. Nét đặt 1.75
+   thay vì 2 cho mảnh hơn, đúng cảm giác của bộ icon macOS.
+
+   Bảng này TRÍCH MỘT LẦN bằng scripts/lucide-extract.py rồi dán vào đây. Không
+   có bước dựng nào phụ thuộc vào gói lucide lúc chạy. */
+const I = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 const ICON = {
-  dashboard: I('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>'),
-  keys: I('<circle cx="8" cy="15" r="4"/><path d="M10.9 12.1 21 2m-3 3 3 3m-6 0 3 3"/>'),
-  users: I('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
-  packages: I('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>'),
-  pricing: I('<path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'),
-  logs: I('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>'),
-  system: I('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
-  copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
-  plus: I('<path d="M12 5v14M5 12h14"/>'),
-  more: I('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'),
-  edit: I('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
-  trash: I('<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/>'),
-  refresh: I('<path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/>'),
-  cols: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>'),
-  x: I('<path d="M18 6 6 18M6 6l12 12"/>'),
-  up: I('<path d="M12 19V5m-7 7 7-7 7 7"/>'),
-  down: I('<path d="M12 5v14m7-7-7 7-7-7"/>'),
-  check: I('<path d="m20 6-11 11-5-5"/>'),
-  alert: I('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
-  key: I('<circle cx="8" cy="15" r="4"/><path d="M10.9 12.1 21 2m-3 3 3 3m-6 0 3 3"/>'),
-  wallet: I('<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M16 12h5"/>'),
-  open: I('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14 21 3"/>'),
-  download: I('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'),
+  dashboard: I('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>'), // lucide layout-grid
+  keys: I('<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>'), // lucide key-round
+  users: I('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>'), // lucide users
+  packages: I('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/>'), // lucide package
+  pricing: I('<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'), // lucide dollar-sign
+  logs: I('<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>'), // lucide scroll-text
+  system: I('<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>'), // lucide settings
+  copy: I('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'), // lucide copy
+  plus: I('<path d="M5 12h14"/><path d="M12 5v14"/>'), // lucide plus
+  more: I('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'), // lucide ellipsis
+  edit: I('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'), // lucide pencil
+  trash: I('<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'), // lucide trash-2
+  refresh: I('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'), // lucide refresh-cw
+  cols: I('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>'), // lucide columns-3
+  x: I('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'), // lucide x
+  up: I('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>'), // lucide arrow-up
+  down: I('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>'), // lucide arrow-down
+  check: I('<path d="M20 6 9 17l-5-5"/>'), // lucide check
+  alert: I('<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'), // lucide circle-alert
+  key: I('<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>'), // lucide key-round
+  wallet: I('<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>'), // lucide wallet
+  open: I('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'), // lucide external-link
+  download: I('<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>'), // lucide download
+  chevron: I('<path d="m9 18 6-6-6-6"/>'), // lucide chevron-right
+  image: I('<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>'), // lucide image
+  palette: I('<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>'), // lucide palette
+  upload: I('<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'), // lucide upload
+  play: I('<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>'), // lucide play
+  pause: I('<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>'), // lucide pause
 };
-const BRAND_MARK = '<span class="brand-mark"><img class="on-light" src="brand?name=pearl-black.svg" alt=""></span>';
+/* Dấu thương hiệu mang CẢ HAI bản mực và để CSS chọn theo data-theme.
+   Bản trước gắn cứng bản mực đen cộng một lớp không có quy tắc CSS nào, nên
+   nền tối hiện một ô đen trên nền đen. */
+const BRAND_MARK = '<span class="brand-mark">'
+  + '<img class="on-light" src="brand?name=pearl-black.svg" alt="">'
+  + '<img class="on-dark" src="brand?name=pearl-white.svg" alt="">'
+  + '</span>';
 
 /* ===== Thành phần dựng sẵn ===== */
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
@@ -518,9 +561,9 @@ function sectionHead(title, count, status, tools, tone, tight){
   return '<div class="section-head'+(tight?' tight':'')+'"><div class="section-title"><h2'+(tight?' class="s"':'')+'>'+title+'</h2>'+(count?'<span class="count">'+count+'</span>':'')
     +(status?'<span class="count status-note '+(tone||'ok')+'">'+cap(status)+'</span>':'')+'</div>'+(tools?'<div class="tools">'+tools+'</div>':'')+'</div>';
 }
-function table(head, rows, emptyText){
+function table(head, rows, emptyText, cls){
   const cols = head.length;
-  return '<div class="tbl"><table><thead><tr>'
+  return '<div class="tbl'+(cls ? ' '+cls : '')+'"><table><thead><tr>'
     + head.map(h => typeof h === 'string' ? '<th>'+h+'</th>' : '<th class="'+(h.c||'')+'"'+(h.w?' style="width:'+h.w+'"':'')+'>'+h.l+'</th>').join('')
     + '</tr></thead><tbody>'+(rows.length ? rows.join('') : '<tr><td class="empty" colspan="'+cols+'">'+(emptyText||'Chưa có dữ liệu')+'</td></tr>')+'</tbody></table></div>';
 }
@@ -950,10 +993,10 @@ function uaRender(a){
       + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo '+esc((a.group_label||'').toLowerCase())+'</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+' · '+esc(a.range_label||'')+'</span></div>'
       + (rows.length ? donut(donutParts, donutColors, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()]) + legend(top.map((r, i) => [MODEL_COLORS[i], r.label + ' ' + Math.round(metricValue(r, a.metric)*100/total) + '%']).concat(rest > 0 ? [[MODEL_COLORS[5], 'Khác ' + Math.round(rest*100/total) + '%']] : [])) : '<div class="empty">Chưa có dữ liệu</div>')
       + '</div></div>'
-    + '<div class="ua-grid"><div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">'+esc(a.group_label||'')+' dùng nhiều nhất</b><span class="muted" style="font-size:11px">Màu trùng biểu đồ · Bấm dòng để mở log</span></div>'
-      + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này')+'</div>'
+    + '<div class="ua-grid ua-tables"><div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">'+esc(a.group_label||'')+' dùng nhiều nhất</b><span class="muted" style="font-size:11px">Màu trùng biểu đồ · Bấm dòng để mở log</span></div>'
+      + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này', 'scroll')+'</div>'
       + '<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">Nhà cung cấp - 5 phút gần nhất</b><span class="muted" style="font-size:11px">Theo credential đã phục vụ</span></div>'
-      + table(['Credential', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], provRows, 'Chưa có request nào trong 5 phút qua')+'</div></div>'
+      + table(['Credential', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], provRows, 'Chưa có request nào trong 5 phút qua', 'scroll')+'</div></div>'
   + '</div>';
 }
 const kpi = (accent, label, value, go) => '<button class="kpi" style="--tile-accent:'+accent+'" onclick="'+go+'"><span class="kpi-label">'+label+'</span><strong class="kpi-value">'+value+'</strong></button>';
@@ -1334,7 +1377,15 @@ function keyLogTab(k){
 }
 /* ===== Cây chọn: dùng chung cho model, nhà cung cấp và credential ===== */
 function treeFilter(input){ const q = input.value.toLowerCase(); input.closest('.tree').querySelectorAll('[data-text]').forEach(g => { g.style.display = !q || g.dataset.text.includes(q) ? '' : 'none'; }); }
-function treeToggle(chev){ const kids = chev.closest('.tree-group').querySelector('.tree-kids'); const open = kids.style.display === 'none'; kids.style.display = open ? '' : 'none'; chev.textContent = open ? '▾' : '▸'; }
+/* Bấm CẢ DÒNG để mở nhóm. Trước đây chỉ mũi tên rộng 12px nhận được cú bấm,
+ * tức một đích nhỏ hơn cả ngón tay, trong khi cả dòng không làm gì khác.
+ * Mũi tên nay là icon xoay bằng CSS chứ không phải hai ký tự thay nhau. */
+function treeToggle(row){
+  const kids = row.closest('.tree-group').querySelector('.tree-kids');
+  const open = kids.style.display === 'none';
+  kids.style.display = open ? '' : 'none';
+  row.classList.toggle('open', open);
+}
 const treeValues = id => Array.from(document.querySelectorAll('#'+id+' input:checked')).map(i => i.value);
 /* treeCount: tổng kết bên phải ô lọc, và câu tóm tắt trên từng nhà cung cấp. */
 function treeCount(id){
@@ -1379,7 +1430,7 @@ function providerTree(id, selected){
     const notReady = creds.filter(a => !credReady(a)).length;
     const open = whole || picked > 0;
     return '<div class="tree-group" data-text="'+esc((p+' '+creds.map(a => credName(a.id, a.label)+' '+a.id+' '+(a.base_url||'')).join(' ')).toLowerCase())+'">'
-      + '<div class="tree-p"><input type="checkbox" value="'+esc(p)+'"'+(whole ? ' checked' : '')+' onchange="treeCount(\''+id+'\')"><span class="chev" onclick="treeToggle(this)">'+(open ? '▾' : '▸')+'</span><b>'+esc(p)+' <span class="count">'+fmtInt(creds.length)+' credential</span></b><span class="muted" style="font-size:11px" data-role="sum"></span>'+pill(notReady ? fmtInt(notReady)+' không sẵn sàng' : 'Sẵn sàng', notReady ? 'warn' : 'ok')+'</div>'
+      + '<div class="tree-p'+(open ? ' open' : '')+'" onclick="treeToggle(this)"><input type="checkbox" value="'+esc(p)+'"'+(whole ? ' checked' : '')+' onclick="event.stopPropagation()" onchange="treeCount(\''+id+'\')"><span class="chev">'+ICON.chevron+'</span><b>'+esc(p)+' <span class="count">'+fmtInt(creds.length)+' credential</span></b><span class="muted" style="font-size:11px" data-role="sum"></span>'+pill(notReady ? fmtInt(notReady)+' không sẵn sàng' : 'Sẵn sàng', notReady ? 'warn' : 'ok')+'</div>'
       + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'+creds.map(a => { const v = p+':'+a.id; return '<div class="tree-c m5'+(sel.has(v) ? ' on' : '')+'"><input type="checkbox" value="'+esc(v)+'"'+(sel.has(v) ? ' checked' : '')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked);treeCount(\''+id+'\')"><div class="who"><span>'+esc(credName(a.id, a.label))+'</span><small>'+esc(credSub(a))+'</small></div>'+credStatusPill(a)+'<span class="mono muted" style="font-size:11px">'+fmtInt((a.log_success||0)+(a.log_failed||0))+' lượt</span>'+ibtn('open', 'openCredential(\''+esc(a.id)+'\')', 'sm', 'Mở trang credential')+'</div>'; }).join('')+'</div></div>';
   };
   return '<div class="tree" id="'+id+'"><div class="tree-head"><input type="search" placeholder="Lọc nhà cung cấp hoặc credential" oninput="treeFilter(this)">'+pill(fmtInt(_cpaAuths.length)+' credential · Đọc từ host.auth.list', 'ok', true)+btn('Chọn tất cả', 'sm ghost', '', 'treeSetAll(\''+id+'\',true)')+btn('Bỏ chọn', 'sm ghost', '', 'treeSetAll(\''+id+'\',false)')+'<span class="count" id="'+id+'-count"></span></div><div class="tree-body">'
@@ -1978,8 +2029,8 @@ function pricingCredTab(providers){
     + ctl('Trạng thái', sel('cf-status', [['','Đang có trên CPA'],['ready','Sẵn sàng'],['cooldown','Cooldown'],['disabled','Đã tắt'],['error','Lỗi'],['gone','Đã gỡ khỏi CPA']], credFilter.status, 'onchange="credApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'credApply()')+btn('Quét lại CPA', 'sm', 'refresh', 'syncCPA()')+'</div></div>'
     + sectionHead('Credential CPA', fmtInt(list.length)+' / '+fmtInt(_cpaAuths.length - _cpaGone), 'Đọc từ host.auth.list, config.yaml và thư mục đăng nhập'+(_cpaGone ? ' · '+fmtInt(_cpaGone)+' đã gỡ, chỉ còn trong log' : ''))
-    + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một.</p>'
-    + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi upstream (thành công / lỗi)'}, 'Nguồn phát hiện', {c:'r', l:'Hệ số'}, {c:'r', l:'', w:'130px'}], rows, 'Không đọc được credential nào từ CPA');
+    + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một. Cột Lượt gọi đếm lượt CPA gọi lên nhà cung cấp bằng credential này, dạng thành công / lỗi.</p>'
+    + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, 'Nguồn phát hiện', {c:'r', l:'Hệ số'}, {c:'r', l:'', w:'130px'}], rows, 'Không đọc được credential nào từ CPA');
 }
 function credApply(){ credFilter = {q: (val('cf-q')||'').trim(), provider: val('cf-provider'), status: val('cf-status')}; navigate('pricing'); }
 async function syncCPA(){
@@ -2210,10 +2261,12 @@ async function sysPortal(s){
     + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText(\''+esc(p.public_url||'')+'\')')+btn('Mở', 'sm', 'open', 'window.open(\''+esc(p.public_url||'')+'\',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
+    + '<div class="card pubcard">'
     + opt('named', 'Tên miền tuỳ chỉnh', 'Reverse proxy hoặc tunnel do Cậu tự vận hành trỏ về cổng plugin. Địa chỉ cố định.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
     + opt('quick', 'Cloudflare Quick Tunnel', 'Không cần cài đặt, chạy ngay. Địa chỉ trycloudflare.com đổi mỗi lần bật lại, chỉ dùng tạm.', mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
-    + '<div class="toolbar" style="grid-template-columns:180px 1fr auto">'+ctl('Đường dẫn', inp('pt-path', s.portal_path||'/user'))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
+    + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path||'/user'))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
+    + '</div>'
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
     + '<div class="card card-pad"><p class="sub" style="font-size:12.5px;margin-bottom:10px">Cùng bảng log với trang admin nhưng user chỉ thấy các cột được tick. Credential, IP và Lệch host không bao giờ rời máy chủ.</p>'
     + '<div class="colmenu-list" id="uc-list">'+LOG_COLS.filter(c => USER_COL_IDS.includes(c.id)).map(c => '<label class="'+(on.has(c.id)?'on':'')+'"><input type="checkbox" value="'+c.id+'"'+(on.has(c.id)?' checked':'')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked)">'+c.title+'</label>').join('')+'</div>'
