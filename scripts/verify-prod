@@ -83,15 +83,23 @@ check "số dư ví lệch tổng sổ cái" \
 # Sổ hạn mức được cộng TRONG CHU KỲ ĐANG CHẠY. Một gói hồi theo thời gian đưa
 # phần đã dùng về 0 mỗi khi cửa sổ mới mở, và sổ giữ nguyên lịch sử các chu kỳ
 # trước; cộng cả sổ là cộng nhiều chu kỳ vào một con số chỉ nói về một chu kỳ.
-# Ranh giới lấy từ cycle_start của chính hàng đó, và dấu mốc 'cycle' trong sổ
-# nói đúng chỗ ranh giới ấy nằm ở đâu.
+#
+# Ranh giới cắt là DẤU MỐC 'cycle' GẦN NHẤT THEO THỨ TỰ GHI, không phải mốc
+# thời gian. Dấu mốc ấy cố tình mang created_at bằng ranh giới chu kỳ cũ chứ
+# không mang lúc nó thật sự được ghi, nên cắt theo thời gian sẽ xếp nhầm phía
+# mọi dòng xảy ra giữa ranh giới và lượt làm mới thật.
+#
+# Đã đo ngày 15/09: một gói rolling có chín dòng hoàn tiền nằm trong khoảng ấy,
+# phép cắt theo thời gian báo lệch 6.307.083 trong khi sổ và used_amount khớp
+# nhau tuyệt đối khi cộng theo thứ tự ghi.
 check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	"SELECT COUNT(*) FROM key_packages kp
 	  WHERE kp.used_amount <> (
 	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
 	     WHERE ql.key_package_id = kp.id
 	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset')
-	       AND (kp.quota_mode <> 'rolling' OR kp.cycle_start = 0 OR ql.created_at >= kp.cycle_start));"
+	       AND ql.rowid > COALESCE((SELECT MAX(c.rowid) FROM quota_ledger c
+	                                 WHERE c.key_package_id = kp.id AND c.action = 'cycle'), 0));"
 
 check "lượt đếm token tiêu tiền" \
 	"SELECT COUNT(*) FROM settlements s
