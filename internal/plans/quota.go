@@ -30,6 +30,14 @@ const (
 	ActionAdminExtend = "admin_extend"
 	// ActionOrderTopup là một đơn hàng nạp thêm trần cho gói đang có.
 	ActionOrderTopup = "order_topup"
+	// ActionCycle đánh dấu một chu kỳ của gói hồi theo thời gian đã đóng và
+	// phần đã dùng bắt đầu lại từ 0.
+	//
+	// Đây là DẤU MỐC, không phải một lần dịch hạn mức: nó không đi qua
+	// MoveQuota và không nằm trong phép cộng ra used_amount của chu kỳ đang
+	// chạy. Nó có mặt để đọc riêng sổ là hiểu được vì sao con số tụt về 0,
+	// không phải đối chiếu sang bảng khác mới đoán ra.
+	ActionCycle = "cycle"
 )
 
 // ErrNoRoom báo phép trừ không thực hiện được vì dòng không còn chỗ, không còn

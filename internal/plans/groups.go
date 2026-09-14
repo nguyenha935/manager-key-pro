@@ -230,22 +230,57 @@ func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewe
 
 	span := windowHours * 3600 * 1000
 	newEnd := expectedCycleEnd + span
-	result, errExec := db.SQL().Exec(`
-		UPDATE key_packages
-		SET cycle_start = ?, cycle_end = ?, used_amount = 0,
-			status = CASE WHEN status IN ('exhausted','awaiting_renewal')
-					 THEN 'active' ELSE status END,
-			updated_at = ?
-		WHERE id = ? AND cycle_end = ? AND quota_mode = 'rolling'`,
-		expectedCycleEnd, newEnd, store.Now(), keyPackageID, expectedCycleEnd)
-	if errExec != nil {
-		return false, fmt.Errorf("làm mới chu kỳ: %w", errExec)
+	now := store.Now()
+	// Một giao dịch cho cả phép đẩy chu kỳ lẫn dấu mốc trong sổ: một chu kỳ mở
+	// ra mà sổ không nói con số vì sao tụt về 0 là một khoảng trống người đọc
+	// sổ không tự lấp được.
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		var usedBefore int64
+		if errRead := tx.QueryRow(
+			`SELECT used_amount FROM key_packages WHERE id = ?`, keyPackageID).
+			Scan(&usedBefore); errRead != nil {
+			return fmt.Errorf("đọc phần đã dùng của chu kỳ cũ: %w", errRead)
+		}
+		result, errExec := tx.Exec(`
+			UPDATE key_packages
+			SET cycle_start = ?, cycle_end = ?, used_amount = 0,
+				status = CASE WHEN status IN ('exhausted','awaiting_renewal')
+						 THEN 'active' ELSE status END,
+				updated_at = ?
+			WHERE id = ? AND cycle_end = ? AND quota_mode = 'rolling'`,
+			expectedCycleEnd, newEnd, now, keyPackageID, expectedCycleEnd)
+		if errExec != nil {
+			return fmt.Errorf("làm mới chu kỳ: %w", errExec)
+		}
+		affected, errRows := result.RowsAffected()
+		if errRows != nil {
+			return fmt.Errorf("làm mới chu kỳ: đếm hàng đã đổi: %w", errRows)
+		}
+		if affected != 1 {
+			return nil
+		}
+		renewed = true
+		var keyID string
+		if errKey := tx.QueryRow(`SELECT key_id FROM key_packages WHERE id = ?`, keyPackageID).
+			Scan(&keyID); errKey != nil {
+			return fmt.Errorf("đọc key của dòng hạn mức: %w", errKey)
+		}
+		// Mốc ghi là lúc chu kỳ cũ ĐÓNG, không phải lúc chạy tới đây: phép đẩy
+		// có thể chạy muộn hàng giờ, và dấu mốc phải nằm đúng ranh giới hai chu
+		// kỳ thì phép cộng "sổ của chu kỳ đang chạy" mới cắt đúng chỗ.
+		if _, errLedger := tx.Exec(`
+			INSERT INTO quota_ledger (key_package_id, key_id, request_id, action,
+				delta, used_after, actor, created_at)
+			VALUES (?, ?, '', ?, ?, 0, 'cycle', ?)`,
+			keyPackageID, keyID, ActionCycle, -usedBefore, expectedCycleEnd); errLedger != nil {
+			return fmt.Errorf("ghi dấu mốc chu kỳ: %w", errLedger)
+		}
+		return nil
+	})
+	if errTx != nil {
+		return false, errTx
 	}
-	affected, errRows := result.RowsAffected()
-	if errRows != nil {
-		return false, fmt.Errorf("làm mới chu kỳ: đếm hàng đã đổi: %w", errRows)
-	}
-	return affected == 1, nil
+	return renewed, nil
 }
 
 // RenewDue đẩy mọi dòng rolling của một key đã hết chu kỳ. Một chu kỳ lỡ nhiều
