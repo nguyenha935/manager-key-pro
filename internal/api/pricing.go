@@ -148,15 +148,22 @@ func pricingUnpriced(a *App, c *Ctx) (any, error) {
 
 // aliasRow là một tên gọi khác trỏ về model đã có giá.
 type aliasRow struct {
-	Alias     string `json:"alias"`
-	Target    string `json:"target"`
-	Note      string `json:"note"`
-	UpdatedAt int64  `json:"updated_at"`
+	Alias  string `json:"alias"`
+	Target string `json:"target"`
+	Note   string `json:"note"`
+	// Origin: admin | auto | blocked. Màn hình cần phân biệt một phép map hệ tự
+	// đoán với một quyết định của người vận hành, vì hai thứ đó đáng tin khác
+	// nhau và sửa được theo hai cách khác nhau.
+	Origin string `json:"origin"`
+	// AutoReason là lý do của một hàng tự map, dạng JSON.
+	AutoReason string `json:"auto_reason,omitempty"`
+	UpdatedAt  int64  `json:"updated_at"`
 }
 
 func aliasList(a *App, c *Ctx) (any, error) {
 	rows, errQuery := a.DB.SQL().Query(
-		`SELECT alias, target, note, updated_at FROM pricing_alias ORDER BY alias`)
+		`SELECT alias, target, note, origin, auto_reason, updated_at
+		   FROM pricing_alias ORDER BY alias`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc tên gọi khác: %w", errQuery)
 	}
@@ -165,7 +172,8 @@ func aliasList(a *App, c *Ctx) (any, error) {
 	out := make([]aliasRow, 0, 32)
 	for rows.Next() {
 		var r aliasRow
-		if errScan := rows.Scan(&r.Alias, &r.Target, &r.Note, &r.UpdatedAt); errScan != nil {
+		if errScan := rows.Scan(&r.Alias, &r.Target, &r.Note, &r.Origin,
+			&r.AutoReason, &r.UpdatedAt); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng tên gọi khác: %w", errScan)
 		}
 		out = append(out, r)
@@ -193,15 +201,13 @@ func aliasDelete(a *App, c *Ctx) (any, error) {
 		return nil, errAlias
 	}
 	canonical := pricing.Canonical(alias)
-	result, errExec := a.DB.SQL().Exec(`DELETE FROM pricing_alias WHERE alias = ?`, canonical)
-	if errExec != nil {
-		return nil, fmt.Errorf("xoá tên gọi khác %s: %w", canonical, errExec)
+	// Hàng tự map để lại bia mộ chứ không biến mất, nếu không thì lượt quét sau
+	// tính ra đúng phép map vừa bị bỏ và dựng lại nó.
+	removed, errBlock := pricing.BlockAlias(a.DB, canonical)
+	if errBlock != nil {
+		return nil, errBlock
 	}
-	affected, errRows := result.RowsAffected()
-	if errRows != nil {
-		return nil, fmt.Errorf("đếm hàng đã xoá: %w", errRows)
-	}
-	if affected == 0 {
+	if !removed {
 		return nil, store.ErrNotFound
 	}
 	return map[string]any{"deleted": canonical}, nil

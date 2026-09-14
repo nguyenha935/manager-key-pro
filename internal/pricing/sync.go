@@ -95,7 +95,13 @@ type SyncReport struct {
 	// có giá, hay người vận hành bấm nút.
 	Reason  string         `json:"reason,omitempty"`
 	Sources []SourceReport `json:"sources"`
-	Errors  []string       `json:"errors,omitempty"`
+	// AutoMapped và AutoCleared là số hàng tên gọi khác lượt quét vừa ghi và
+	// vừa bỏ. FreeModels là các model không tìm được ứng viên nào, tức các
+	// model đang được phục vụ không công.
+	AutoMapped  int      `json:"auto_mapped,omitempty"`
+	AutoCleared int      `json:"auto_cleared,omitempty"`
+	FreeModels  []string `json:"free_models,omitempty"`
+	Errors      []string `json:"errors,omitempty"`
 }
 
 var (
@@ -204,6 +210,20 @@ func syncAll(ctx context.Context, db *store.DB, reason string) (SyncReport, erro
 		report.Sources = append(report.Sources, result)
 	}
 	lastSyncAt.Store(report.At)
+	// Hồ ứng viên vừa đổi, nên đây là thời điểm duy nhất một phép tự map có thể
+	// trở nên khả thi hoặc trở nên sai. Lượt quét đi cùng lượt đồng bộ chứ
+	// không có nhịp riêng, và tuyệt đối không nằm trên đường request.
+	if sweep, errSweep := SweepAutoAlias(db); errSweep != nil {
+		report.Errors = append(report.Errors, "tự map giá: "+errSweep.Error())
+		log.Printf("[mkp] tự map giá: %v", errSweep)
+	} else {
+		report.AutoMapped = len(sweep.Added)
+		report.AutoCleared = len(sweep.Cleared)
+		report.FreeModels = sweep.Skipped
+		for _, m := range sweep.Added {
+			log.Printf("[mkp] tự map giá: %s dùng giá của %s (%s)", m.Model, m.Target, m.Reason())
+		}
+	}
 	if errState := saveSyncState(db, report); errState != nil {
 		report.Errors = append(report.Errors, errState.Error())
 		return report, errState
