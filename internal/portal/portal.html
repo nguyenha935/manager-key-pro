@@ -567,8 +567,40 @@ function nav(active){
     + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
     + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : btn('Đăng nhập', 'sm', '', 'go(\'auth\')'))+'</div></nav>';
 }
+/* ===== Bảng log tự nhảy =====
+ *
+ * Nhịp 10 giây, gấp đôi trang quản trị: một người dùng nhìn key của mình không
+ * cần biết trong năm giây vừa rồi có gì, còn máy chủ thì phục vụ nhiều phiên
+ * người dùng cùng lúc.
+ *
+ * Chỉ PHẦN BẢNG được vẽ lại. Vẽ lại cả trang theo nhịp sẽ cuốn đi ô lọc và
+ * menu chọn cột đang mở. Công tắc nhớ trong trình duyệt. */
+let _liveTimers = [];
+function stopLiveTimers(){ _liveTimers.forEach(clearInterval); _liveTimers = []; }
+const logLiveOn = () => { try { return localStorage.getItem('mkp.log.live') !== 'off'; } catch(e){ return true; } };
+const logLiveBtn = () => btn(logLiveOn() ? 'Đang nhảy' : 'Đã dừng',
+  'sm' + (logLiveOn() ? '' : ' ghost'), logLiveOn() ? 'pause' : 'play', 'toggleLogLive()');
+function toggleLogLive(){
+  try { localStorage.setItem('mkp.log.live', logLiveOn() ? 'off' : 'on'); } catch(e){}
+  route();
+}
+const liveHost = (id, html) => '<div id="' + id + '">' + html + '</div>';
+function liveRows(id, load){
+  if (!logLiveOn()) return;
+  _liveTimers.push(setInterval(async () => {
+    const host = document.getElementById(id);
+    if (!host) return;
+    try {
+      const html = await load();
+      // Trang có thể đã đổi trong lúc chờ mạng; chỉ ghi khi host vẫn là host cũ.
+      if (document.getElementById(id) === host) host.innerHTML = html;
+    } catch(e){}
+  }, 10000));
+}
+
 async function route(){
   closeMenus();
+  stopLiveTimers();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
   if (!me && !['check','auth'].includes(view)) return go('auth');
@@ -673,13 +705,14 @@ async function renderHome(){
   const pts = stats.points || [];
   const labels = pts.map(x => { const d = new Date(x.at); return stats.bucket_ms >= 86400000 ? pad2(d.getDate())+'/'+pad2(d.getMonth()+1) : pad2(d.getHours())+':'+pad2(d.getMinutes()); });
   const active = myKeys.filter(k => k.state === 'Đang dùng').length;
+  liveRows('home-rows', async () => logTable((await get('/me/logs?'+p.toString())).logs || [], _allowed, {empty:'Chưa có request nào'}));
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
     + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed))), pts.map(x => x.failed)], ['var(--ink)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'</section></div>'
     + sectionHead('Key của tôi', fmtInt(myKeys.length)+' key', '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
-    + sectionHead('Request gần nhất', fmtInt((logs.logs||[]).length)+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)'))
-    + logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'});
+    + sectionHead('Request gần nhất', fmtInt((logs.logs||[]).length)+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
+    + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}));
 }
 async function revealKey(id){ try { const r = await post('/me/keys/reveal', {id}); copyText(r.plaintext); } catch(e){ fail(e); } }
 
@@ -698,7 +731,11 @@ async function renderKey(id){
   const plans = v.plans || [];
   const tabs = [['hanmuc','Hạn mức',plans.length],['log','Log',(logs.logs||[]).length],['caidat','Cài đặt']];
   let body = '';
-  if (keyTab === 'log') body = sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', 'Chỉ các cột được phép', btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)'), 'ok', true) + logTable(logs.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'});
+  if (keyTab === 'log'){
+    liveRows('key-rows', async () => logTable((await get('/me/logs?limit=100&key_id='+encodeURIComponent(currentKey))).logs || [], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}));
+    body = sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', 'Chỉ các cột được phép', btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn(), 'ok', true)
+      + liveHost('key-rows', logTable(logs.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}));
+  }
   else if (keyTab === 'caidat') body = '<div class="card"><div class="card-head"><div><h3>Cài đặt key</h3><p>Lưu là áp dụng ngay.</p></div>'+btn('Lưu', 'primary', '', 'saveKey()')+'</div><div class="card-pad field-grid">'
       + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div><div class="f6">'+ctl('IP được phép (phẩy, trống = mọi IP)', inp('key-ips', ipText))+'</div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';

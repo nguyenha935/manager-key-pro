@@ -872,6 +872,36 @@ function logTable(rows, page, opts){
   return '<div class="tbl"><table><thead><tr>'+head+'</tr></thead><tbody>'
     + (body || '<tr><td class="empty" colspan="'+cols.length+'">'+(opts.empty||'Không có request nào khớp')+'</td></tr>')+'</tbody></table></div>';
 }
+/* ===== Bảng log tự nhảy =====
+ *
+ * Chỉ PHẦN BẢNG nằm trong một host riêng và chỉ host đó được vẽ lại. Vẽ lại cả
+ * trang theo nhịp sẽ cuốn đi ô lọc đang gõ dở, menu chọn cột đang mở và vị trí
+ * cuộn, tức biến một tiện ích thành một phiền toái.
+ *
+ * Công tắc nhớ trong trình duyệt: đọc kỹ một dòng thì tắt nhịp, và lựa chọn ấy
+ * theo người vận hành sang mọi màn hình có bảng log. */
+const logLiveOn = () => store.get('log.live', true) !== false;
+const logLiveBtn = () => btn(logLiveOn() ? 'Đang nhảy' : 'Đã dừng',
+  'sm' + (logLiveOn() ? '' : ' ghost'), logLiveOn() ? 'pause' : 'play', 'toggleLogLive()');
+function toggleLogLive(){ store.set('log.live', !logLiveOn()); navigate(currentPage, currentKeyID); }
+/* liveHost bọc phần bảng; liveRows gắn nhịp cho đúng host đó.
+ *
+ * load() tự gọi API và tự dựng HTML, nên mỗi màn hình quyết định lấy dữ liệu gì
+ * mà không phải chép lại phần khung nhịp. */
+const liveHost = (id, html) => '<div id="' + id + '">' + html + '</div>';
+function liveRows(id, ms, load){
+  if (!logLiveOn()) return;
+  onRendered(() => liveEvery(ms, async () => {
+    const host = document.getElementById(id);
+    if (!host) return;
+    try {
+      const html = await load();
+      // Trang có thể đã đổi trong lúc chờ mạng; chỉ ghi khi host vẫn là host cũ.
+      if (document.getElementById(id) === host) host.innerHTML = html;
+    } catch(e){}
+  }));
+}
+
 /* Nút Cột + menu chọn cột của trang, lưu riêng theo trang. */
 const colPickerBtn = page => btn('Cột', 'sm', 'cols', 'openColMenu(this,\''+page+'\')');
 function openColMenu(btnEl, page){
@@ -1284,6 +1314,7 @@ function keyOverviewTab(k){
   const serving = plans.find(p => p.group_id === k.serving_plan);
   ua.keyId = k.id;
   onRendered(() => { uaLoad(); liveEvery(30000, uaLoad); });
+  liveRows('key-rows', 5000, async () => logTable(((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || []).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
   return '<div class="kpi-row" style="margin-bottom:14px">'
     + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+esc(serving.mode_label) : fmtInt(plans.length)+' gói')+'</div></div>'
@@ -1292,8 +1323,8 @@ function keyOverviewTab(k){
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Chỉ key này', '', 'ok', true)
     + '<div id="ua-host"><div class="skel" style="height:300px"></div></div>'
-    + sectionHead('Request gần nhất', fmtInt((k.logs||[]).length)+' dòng', '', colPickerBtn('keypage') + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})'))
-    + logTable((k.logs||[]).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'});
+    + sectionHead('Request gần nhất', fmtInt((k.logs||[]).length)+' dòng', '', colPickerBtn('keypage') + logLiveBtn() + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})'))
+    + liveHost('key-rows', logTable((k.logs||[]).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
 }
 /* Tên và chủ key sửa trong một hộp riêng, mở từ menu ⋯ ở cả danh sách lẫn trang key. */
 async function editKeyInfo(id){
@@ -1372,8 +1403,9 @@ function extendLine(lineID){
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'closeDialog();planAction(\''+lineID+'\',{action:\'extend\',valid_until:val(\'el-date\')?dateInputToEndEpoch(val(\'el-date\')):0})') });
 }
 function keyLogTab(k){
-  return sectionHead('Log của key này', fmtInt((k.logs||[]).length)+' dòng gần nhất', '', colPickerBtn('keypage') + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})') + btn('Chỉ lượt chưa thu', 'sm ghost', '', 'openLogs({key_id:\''+k.id+'\',charged:\'unbilled\'})'), 'ok', true)
-    + logTable(k.logs || [], 'keypage', {hide:['key'], empty:'Key này chưa có request nào'});
+  liveRows('keytab-rows', 5000, async () => logTable((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || [], 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
+  return sectionHead('Log của key này', fmtInt((k.logs||[]).length)+' dòng gần nhất', '', colPickerBtn('keypage') + logLiveBtn() + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})') + btn('Chỉ lượt chưa thu', 'sm ghost', '', 'openLogs({key_id:\''+k.id+'\',charged:\'unbilled\'})'), 'ok', true)
+    + liveHost('keytab-rows', logTable(k.logs || [], 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
 }
 /* ===== Cây chọn: dùng chung cho model, nhà cung cấp và credential ===== */
 function treeFilter(input){ const q = input.value.toLowerCase(); input.closest('.tree').querySelectorAll('[data-text]').forEach(g => { g.style.display = !q || g.dataset.text.includes(q) ? '' : 'none'; }); }
@@ -2066,6 +2098,7 @@ function logPage(d){ logState.page = Math.max(1, logState.page + d); navigate('l
 const activeFilters = () => Object.keys(LOG_FILTER_EMPTY).filter(k => !['page','pageSize'].includes(k) && String(logState[k]||'') !== '').length;
 async function renderLogs(){
   const [r, cfg, cpa] = await Promise.all([apiGet('/logs?'+logQuery()), apiGet('/logs/config'), apiGet('/cpa/auths').catch(() => ({auths:[]}))]);
+  liveRows('log-rows', 5000, async () => logTable((await apiGet('/logs?'+logQuery())).logs || [], 'log'));
   _cpaAuths = cpa.auths || [];
   const logs = r.logs || [];
   const total = Number(r.total||0);
@@ -2097,8 +2130,8 @@ async function renderLogs(){
       + ctl('Có đọc cache', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-cache"'+(logState.cache ? ' checked' : '')+'> Chỉ request có đọc cache</label>')
       + ctl('Đang chạy', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-running"'+(logState.running ? ' checked' : '')+'> Chỉ request chưa chốt</label>')
       + '<div></div></div></div>'
-    + sectionHead('Request', fmtInt(total)+' dòng', 'Khớp bộ lọc', seg([['50','50'],['100','100'],['250','250']], String(logState.pageSize), 'logPageSize') + colPickerBtn('log'))
-    + logTable(logs, 'log')
+    + sectionHead('Request', fmtInt(total)+' dòng', 'Khớp bộ lọc', seg([['50','50'],['100','100'],['250','250']], String(logState.pageSize), 'logPageSize') + colPickerBtn('log') + logLiveBtn())
+    + liveHost('log-rows', logTable(logs, 'log'))
     + '<p class="sub" style="font-size:12px;margin-top:8px">Một dòng một request. Credential và token là của lượt gọi cuối; cột Lượt gọi chỉ là số đếm, chuỗi lượt gọi xem trong chi tiết. Bộ cột lưu riêng cho từng trang.</p>'
     + '<div class="pagination"><span>Trang '+fmtInt(logState.page)+' / '+fmtInt(pages)+' · '+fmtInt(logState.pageSize)+' dòng mỗi trang</span><div>'+btn('Trước', 'sm', '', 'logPage(-1)', logState.page <= 1 ? 'disabled' : '')+btn('Sau', 'sm', '', 'logPage(1)', logState.page >= pages ? 'disabled' : '')+'</div></div>';
 }
