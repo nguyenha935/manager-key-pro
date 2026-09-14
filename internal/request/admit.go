@@ -62,6 +62,19 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	path := metaString(in.Metadata, metaRequestPath)
 	kind := KindFromPath(path)
 
+	// Giải tên nguỵ trang TRƯỚC MỌI PHÉP CANH, và đây là vị trí bắt buộc chứ
+	// không phải vị trí tiện. Danh sách cho phép của key khớp wildcard hậu tố
+	// trên tên thô, nên một tên nguỵ trang lọt qua đây là một key khai
+	// ["claude-*"] gọi được mọi model.
+	requested, cloakedRequested := Uncloak(firstNonEmpty(in.RequestedModel, in.Model))
+	served, cloakedServed := Uncloak(firstNonEmpty(in.Model, in.RequestedModel))
+	cloaked := ""
+	if cloakedServed {
+		cloaked = firstNonEmpty(in.Model, in.RequestedModel)
+	} else if cloakedRequested {
+		cloaked = firstNonEmpty(in.RequestedModel, in.Model)
+	}
+
 	f := &flow{
 		RequestID:        in.RequestID,
 		KeyID:            key.ID,
@@ -69,8 +82,9 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		Kind:             kind,
 		SourceFormat:     in.SourceFormat,
 		Stream:           in.Stream,
-		Model:            firstNonEmpty(in.RequestedModel, in.Model),
-		ModelResolved:    firstNonEmpty(in.Model, in.RequestedModel),
+		Model:            requested,
+		ModelResolved:    served,
+		ModelCloaked:     cloaked,
 		LogMode:          e.logModeFor(key),
 		StartedAt:        at,
 		RequestBytes:     int64(len(in.Body)),
@@ -208,13 +222,14 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 		if _, err := tx.Exec(`
 			INSERT INTO requests (request_id, trace_id, key_id, user_id,
 				key_name, key_last4, user_name, kind,
-				source_format, stream, model_requested, model_resolved, client_ip,
+				source_format, stream, model_requested, model_resolved, model_cloaked,
+				client_ip,
 				request_path, request_bytes, request_chars, has_cache_control,
 				log_mode, started_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			f.RequestID, in.TraceID, f.KeyID, f.UserID,
 			keyName, keyLast4, userName, f.Kind,
-			f.SourceFormat, stream, f.Model, f.ModelResolved, ip,
+			f.SourceFormat, stream, f.Model, f.ModelResolved, f.ModelCloaked, ip,
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
 			f.LogMode, f.StartedAt); err != nil {
 			return fmt.Errorf("ghi hàng request: %w", err)

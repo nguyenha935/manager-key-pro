@@ -26,7 +26,10 @@ type logRow struct {
 	Stream         bool   `json:"stream"`
 	ModelRequested string `json:"model_requested"`
 	ModelResolved  string `json:"model_resolved"`
-	Provider       string `json:"provider"`
+	// ModelCloaked là tên nguỵ trang client gửi, rỗng khi client gọi bằng
+	// tên thật. Nó chỉ để nhìn: mọi phép canh đã chạy trên tên đã giải.
+	ModelCloaked string `json:"model_cloaked"`
+	Provider     string `json:"provider"`
 	// InputTokens gộp ba khoản đầu vào KHÔNG chồng lấn của dòng đã chốt, cộng
 	// ngay trong câu truy vấn trên request_view. Ba khoản đi kèm bên dưới để
 	// màn hình chi tiết không phải hỏi lại.
@@ -91,7 +94,7 @@ type logRow struct {
 // logColumns là danh sách cột đọc từ request_view. Nó nằm ở một chỗ để câu đếm
 // và câu liệt kê không thể đọc hai bề mặt khác nhau.
 const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.finalized_at, v.key_id, v.user_id, v.kind, v.stream,
-	v.model_requested, v.model_resolved, v.provider,
+	v.model_requested, v.model_resolved, COALESCE(v.model_cloaked, ''), v.provider,
 	v.uncached_input + v.cache_read + v.cache_write AS input_tokens,
 	v.uncached_input, v.cache_read, v.cache_write, v.output_tokens, v.reasoning_tokens,
 	v.total_tokens, v.token_source, v.token_quality,
@@ -122,7 +125,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		hostMatched int
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
-		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.Provider,
+		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.ModelCloaked, &r.Provider,
 		&r.InputTokens, &r.UncachedInput, &r.CacheRead, &r.CacheWrite,
 		&r.OutputTokens, &r.ReasoningTokens, &r.TotalTokens, &r.TokenSource, &r.TokenQuality,
 		&r.CostMicro, &r.ChargedMicro, &r.ChargedWallet, &r.ChargedQuota, &r.UncoveredMicro,
