@@ -181,27 +181,6 @@ func TestNguoiVanHanhThangGiaDaDongBo(t *testing.T) {
 	}
 }
 
-// TestGiaMoiChiNapKhiBangConTrong canh việc giá mồi không bao giờ đè lên quyết
-// định của người vận hành.
-func TestGiaMoiChiNapKhiBangConTrong(t *testing.T) {
-	db := newDB(t)
-	n, err := Seed(db)
-	if err != nil {
-		t.Fatalf("nạp giá mồi: %v", err)
-	}
-	if n == 0 {
-		t.Fatal("bảng trống mà không nạp dòng nào")
-	}
-
-	again, err := Seed(db)
-	if err != nil {
-		t.Fatalf("nạp giá mồi lần hai: %v", err)
-	}
-	if again != 0 {
-		t.Fatalf("nạp thêm %d dòng khi bảng đã có dữ liệu", again)
-	}
-}
-
 // TestHeSoNhanChongChuKhongThayNhau canh luật cộng giá vốn rồi giảm cho khách.
 //
 // Chọn một hệ số thắng sẽ lặng lẽ vứt quyết định kia: khách được giảm giá đồng

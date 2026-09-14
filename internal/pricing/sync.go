@@ -8,7 +8,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,17 +15,9 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Khoá cài đặt của bậc đồng bộ giá.
-const (
-	// SettingSyncState giữ báo cáo lần đồng bộ gần nhất, dạng JSON. Giao diện
-	// đọc nó để nói được "lần trước chạy lúc nào, nguồn nào hỏng vì sao".
-	SettingSyncState = "pricing_sync_state"
-	// SettingSyncHours là chu kỳ đồng bộ nền, tính bằng giờ. 0 là TẮT.
-	SettingSyncHours = "pricing_sync_hours"
-)
-
-// defaultSyncHours là chu kỳ khi chưa ai đặt.
-const defaultSyncHours = 24
+// SettingSyncState giữ báo cáo lần đồng bộ gần nhất, dạng JSON. Giao diện đọc
+// nó để nói được "lần trước chạy lúc nào, vì lý do gì, nguồn nào hỏng vì sao".
+const SettingSyncState = "pricing_sync_state"
 
 // maxModelsPerSource chặn một nguồn bị hỏng hoặc bị dựng chuyện làm phình
 // bảng giá.
@@ -36,9 +27,15 @@ const maxModelsPerSource = 20_000
 // ngưỡng này thì không có gì để so, nên phép canh danh mục hụt không chạy.
 const minHealthyRows = 100
 
-// syncTimeout là hạn của một lượt đồng bộ nền. Ba nguồn, mỗi nguồn một tệp
-// vài chục megabyte.
+// syncTimeout là hạn của một lượt đồng bộ. Ba nguồn công khai, mỗi nguồn một
+// tệp vài chục megabyte, cộng mỗi nhà cung cấp một lần hỏi /v1/models.
 const syncTimeout = 5 * time.Minute
+
+// syncCooldown là khoảng nghỉ giữa hai lượt đồng bộ NỀN. Các sự kiện xin đồng
+// bộ có thể dồn dập (một loạt request cùng gặp model chưa có giá), và một
+// lượt vừa chạy xong thì lượt kế không có gì mới để tải. Nút bấm của người
+// vận hành đi đường SyncAll, không qua khoảng nghỉ này.
+const syncCooldown = 10 * time.Minute
 
 // userAgent nhận diện lưu lượng đồng bộ với các danh mục công khai.
 const userAgent = "manager-key-pro/1.0 (price sync)"
@@ -76,9 +73,11 @@ var httpGet = func(ctx context.Context, url string) ([]byte, error) {
 type SourceReport struct {
 	Source string `json:"source"`
 	OK     bool   `json:"ok"`
-	// State: ok | error | degraded. Cột này để ĐO chứ không để quyết: tỷ lệ
-	// degraded cao lên nghĩa là nguồn đang trả trang thiếu chứ không phải
-	// danh mục của họ co lại thật.
+	// State: ok | error | degraded | empty. Cột này để ĐO chứ không để quyết:
+	// tỷ lệ degraded cao lên nghĩa là nguồn đang trả trang thiếu chứ không
+	// phải danh mục của họ co lại thật. empty là nguồn trả lời được nhưng
+	// không công bố giá nào (đa số endpoint nhà cung cấp là vậy), không phải
+	// một sự cố.
 	State    string `json:"state"`
 	Models   int    `json:"models"`
 	Rejected int    `json:"rejected,omitempty"`
@@ -91,21 +90,99 @@ type SourceReport struct {
 // Errors gom lỗi của MỌI nguồn. Một nguồn hỏng không được phép biến mất khỏi
 // câu trả lời: người vận hành phải thấy bảng giá đang thiếu nguồn nào.
 type SyncReport struct {
-	At      int64          `json:"at"`
+	At int64 `json:"at"`
+	// Reason ghi lượt này chạy vì sự kiện gì: khởi động, model mới, model chưa
+	// có giá, hay người vận hành bấm nút.
+	Reason  string         `json:"reason,omitempty"`
 	Sources []SourceReport `json:"sources"`
 	Errors  []string       `json:"errors,omitempty"`
 }
 
-// SyncAll chạy cả ba nguồn rồi ghi lại trạng thái lần chạy.
+var (
+	// syncMu: một lượt đồng bộ một lúc. Nút bấm và lượt nền không được ghi
+	// chồng lên nhau trong cùng bảng.
+	syncMu sync.Mutex
+	// syncPending đúng khi một lượt nền đang chờ hoặc đang chạy.
+	syncPending atomic.Bool
+	// lastSyncAt là mốc lượt gần nhất (ms), để khoảng nghỉ tính được. Bằng 0
+	// khi tiến trình vừa lên; lúc đó đọc lại từ báo cáo đã lưu.
+	lastSyncAt atomic.Int64
+)
+
+// SyncAll chạy mọi nguồn NGAY và trả báo cáo. Đây là đường của nút bấm.
+func SyncAll(ctx context.Context, db *store.DB) (SyncReport, error) {
+	return syncAll(ctx, db, "người vận hành bấm đồng bộ")
+}
+
+// RequestSync xin một lượt đồng bộ NỀN vì một sự kiện vừa xảy ra.
+//
+// Không có vòng định kỳ nào trong plugin: bảng giá chỉ được hỏi lại khi có lý
+// do, và lý do đi vào báo cáo. Trả về true khi một lượt thật sự được bắt đầu;
+// false khi còn trong khoảng nghỉ, khi đã có lượt nền đang chạy, hoặc khi
+// plugin chưa gắn vào máy chủ (chưa có đường dẫn cấu hình, tức là phép kiểm
+// hoặc công cụ dựng tạm, không phải bản đang phục vụ).
+func RequestSync(db *store.DB, reason string) bool {
+	if db == nil || configPath() == "" {
+		return false
+	}
+	now := store.Now()
+	if lastSyncAt.Load() == 0 {
+		lastSyncAt.CompareAndSwap(0, savedSyncAt(db))
+	}
+	if last := lastSyncAt.Load(); last > 0 && now-last < syncCooldown.Milliseconds() {
+		return false
+	}
+	if !syncPending.CompareAndSwap(false, true) {
+		return false
+	}
+	go func() {
+		defer syncPending.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
+		defer cancel()
+		report, errSync := syncAll(ctx, db, reason)
+		if errSync != nil {
+			log.Printf("[mkp] đồng bộ giá nền (%s): %v", reason, errSync)
+			return
+		}
+		for _, result := range report.Sources {
+			if result.OK {
+				log.Printf("[mkp] đồng bộ giá (%s) %s: %d model", reason, result.Source, result.Models)
+			}
+		}
+	}()
+	return true
+}
+
+// SyncPending cho biết có lượt đồng bộ nền đang chạy không.
+func SyncPending() bool { return syncPending.Load() }
+
+// savedSyncAt đọc mốc của lượt gần nhất từ báo cáo đã lưu, để một lần khởi
+// động lại không kéo theo một lượt tải ba danh mục nếu vừa mới tải xong.
+func savedSyncAt(db *store.DB) int64 {
+	var raw string
+	if err := db.SQL().QueryRow(`SELECT value FROM settings WHERE key = ?`, SettingSyncState).Scan(&raw); err != nil {
+		return 0
+	}
+	var report SyncReport
+	if err := json.Unmarshal([]byte(raw), &report); err != nil {
+		return 0
+	}
+	return report.At
+}
+
+// syncAll chạy cả các nguồn rồi ghi lại trạng thái lần chạy.
 //
 // CÁCH LY LỖI TỪNG NGUỒN: một nguồn chết không chặn nguồn khác, và cũng không
 // xoá các hàng cũ của chính nó. Bảng của một nguồn chỉ được thay khi lần tải
 // và lần đọc của nguồn ấy đều trót lọt, vì một câu trả lời rỗng là sự cố chứ
 // không phải một sự thật mới.
-func SyncAll(ctx context.Context, db *store.DB) (SyncReport, error) {
+func syncAll(ctx context.Context, db *store.DB, reason string) (SyncReport, error) {
 	if db == nil {
 		return SyncReport{}, fmt.Errorf("đồng bộ giá: chưa có kết nối cơ sở dữ liệu")
 	}
+	syncMu.Lock()
+	defer syncMu.Unlock()
+
 	all := append([]Source{}, sources...)
 	// Nguồn chính nhà cung cấp đọc từ config.yaml ở MỖI lần đồng bộ, không giữ
 	// lại: người vận hành thêm một endpoint là lần đồng bộ kế đã hỏi nó.
@@ -114,18 +191,19 @@ func SyncAll(ctx context.Context, db *store.DB) (SyncReport, error) {
 		log.Printf("[mkp] nguồn giá nhà cung cấp: %v", errProvider)
 	}
 	all = append(all, extra...)
-	report := SyncReport{At: store.Now(), Sources: make([]SourceReport, 0, len(all))}
+	report := SyncReport{At: store.Now(), Reason: reason, Sources: make([]SourceReport, 0, len(all))}
 	if errProvider != nil {
 		report.Errors = append(report.Errors, "nhà cung cấp: "+errProvider.Error())
 	}
 	for _, src := range all {
 		result := syncSource(ctx, db, src)
-		if result.Error != "" {
+		if result.Error != "" && result.State != "empty" {
 			report.Errors = append(report.Errors, src.ID+": "+result.Error)
 			log.Printf("[mkp] đồng bộ giá %s: %s", src.ID, result.Error)
 		}
 		report.Sources = append(report.Sources, result)
 	}
+	lastSyncAt.Store(report.At)
 	if errState := saveSyncState(db, report); errState != nil {
 		report.Errors = append(report.Errors, errState.Error())
 		return report, errState
@@ -157,6 +235,12 @@ func syncSource(ctx context.Context, db *store.DB, src Source) SourceReport {
 	}
 	rows, rejected := normalizeRows(parsed)
 	if len(rows) == 0 {
+		if rejected == 0 && isProviderSource(src.ID) {
+			// Endpoint trả lời được nhưng không kèm giá nào: đa số nhà cung cấp
+			// bên thứ ba là vậy. Đó là "không có bảng giá ở đây", không phải sự
+			// cố, và không được làm đỏ cả lượt đồng bộ.
+			return fail("empty", "endpoint không công bố giá")
+		}
 		return fail("error", "không có hàng giá dùng được (%d hàng bị loại), giữ nguyên bảng cũ", rejected)
 	}
 
@@ -272,98 +356,4 @@ func saveSyncState(db *store.DB, report SyncReport) error {
 		return fmt.Errorf("ghi trạng thái đồng bộ giá: %w", errExec)
 	}
 	return nil
-}
-
-// SyncHours đọc chu kỳ đồng bộ nền từ bảng cài đặt.
-//
-// Chưa đặt hoặc đặt sai thì về mặc định, KHÔNG về 0: một ô cấu hình gõ sai
-// không được lặng lẽ tắt cả bậc đồng bộ. Muốn tắt thì phải ghi đúng số 0.
-func SyncHours(db *store.DB) int {
-	if db == nil {
-		return 0
-	}
-	var raw string
-	if err := db.SQL().QueryRow(
-		`SELECT value FROM settings WHERE key = ?`, SettingSyncHours).Scan(&raw); err != nil {
-		return defaultSyncHours
-	}
-	hours, errParse := strconv.Atoi(raw)
-	if errParse != nil {
-		return defaultSyncHours
-	}
-	if hours < 0 {
-		return 0
-	}
-	return hours
-}
-
-// tickerRunning canh LUỒNG NỀN DUY NHẤT. Xem StartSyncTicker.
-var tickerRunning atomic.Bool
-
-// TickerRunning cho biết luồng nền đồng bộ giá có đang chạy không.
-func TickerRunning() bool { return tickerRunning.Load() }
-
-// StartSyncTicker bật luồng nền đồng bộ giá và trả về hàm dừng.
-//
-// ĐÂY LÀ LUỒNG NỀN DUY NHẤT ĐƯỢC PHÉP TỒN TẠI TRONG PLUGIN. Mọi việc định kỳ
-// khác đã được dời vào chính giao dịch sinh ra nó: phần giữ chỗ đóng lại ở cửa
-// chốt tiền, bản chụp nội dung hết hạn theo mốc của chính nó. Bản trước có
-// nhiều vòng quét nền, và một trong số đó chạy trên đường đọc màn hình tổng
-// quan ba giây một lần nên nó thường xuyên hoàn tiền ngay trước khi cửa chốt
-// kịp trừ. Thêm một vòng nền nữa là mở lại đúng loại lỗi đó.
-//
-// hours bằng 0 là TẮT: không luồng nào được sinh ra, và hàm dừng trả về là một
-// hàm rỗng gọi bao nhiêu lần cũng an toàn.
-func StartSyncTicker(db *store.DB, hours int) func() {
-	noop := func() {}
-	if db == nil || hours <= 0 {
-		return noop
-	}
-	if !tickerRunning.CompareAndSwap(false, true) {
-		log.Printf("[mkp] đồng bộ giá: đã có luồng nền chạy, bỏ qua lần bật thêm")
-		return noop
-	}
-
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer tickerRunning.Store(false)
-		ticker := time.NewTicker(time.Duration(hours) * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				runSync(db)
-			}
-		}
-	}()
-
-	// Hàm dừng CHỜ luồng thoát hẳn rồi mới trả về, để lần bật kế tiếp không
-	// vấp phải luồng cũ còn đang dọn dẹp.
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			close(stop)
-			<-done
-		})
-	}
-}
-
-// runSync chạy một lượt đồng bộ của luồng nền.
-func runSync(db *store.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
-	defer cancel()
-	report, errSync := SyncAll(ctx, db)
-	if errSync != nil {
-		log.Printf("[mkp] đồng bộ giá nền: %v", errSync)
-		return
-	}
-	for _, result := range report.Sources {
-		if result.OK {
-			log.Printf("[mkp] đồng bộ giá nền %s: %d model", result.Source, result.Models)
-		}
-	}
 }

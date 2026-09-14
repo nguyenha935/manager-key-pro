@@ -125,7 +125,8 @@ const VOCAB = [
   'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
-  'Phần key được dùng',    // quy tắc 3: trần key được dùng trên một credential đã gán
+  'Phần key này được dùng', // quy tắc 3: trần của chính key này trên một credential đã gán
+  'Quota nguồn (CPA đo)',   // quy tắc 3: quota của tài khoản nguồn, do CPA đo chứ không phải plugin
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời

@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/plugin"
@@ -40,16 +42,18 @@ func HostAuths() ([]catalog.HostAuth, error) {
 // hostAuthRow là pluginapi.HostAuthFileEntry, chép đúng tên trường. Plugin
 // không nhập gói SDK của máy chủ, nên hình dạng này phải giữ khớp bằng tay.
 type hostAuthRow struct {
-	ID          string `json:"id"`
-	AuthIndex   string `json:"auth_index"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Provider    string `json:"provider"`
-	Label       string `json:"label"`
-	Status      string `json:"status"`
-	Disabled    bool   `json:"disabled"`
-	Unavailable bool   `json:"unavailable"`
-	RuntimeOnly bool   `json:"runtime_only"`
+	ID             string `json:"id"`
+	AuthIndex      string `json:"auth_index"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	Provider       string `json:"provider"`
+	Label          string `json:"label"`
+	Status         string `json:"status"`
+	StatusMessage  string `json:"status_message"`
+	Disabled       bool   `json:"disabled"`
+	Unavailable    bool   `json:"unavailable"`
+	NextRetryAfter string `json:"next_retry_after"`
+	RuntimeOnly    bool   `json:"runtime_only"`
 }
 
 func convert(rows []hostAuthRow) []catalog.HostAuth {
@@ -62,14 +66,26 @@ func convert(rows []hostAuthRow) []catalog.HostAuth {
 			// credential ghi lại.
 			id = r.Name
 		}
-		status := r.Status
-		if status == "" && r.Unavailable {
-			status = "unavailable"
-		}
 		out = append(out, catalog.HostAuth{
 			ID: id, Provider: r.Provider, Kind: r.Type,
-			Label: r.Label, Status: status, Disabled: r.Disabled,
+			Label: r.Label, Status: r.Status, Disabled: r.Disabled,
+			Unavailable: r.Unavailable, StatusMessage: r.StatusMessage,
+			RetryAfter: retryAfterMillis(r.NextRetryAfter),
 		})
 	}
 	return out
+}
+
+// retryAfterMillis đọc mốc thử lại máy chủ ghi dạng RFC 3339. Mốc rỗng hay mốc
+// không của Go ("0001-01-01") đều là "không có mốc".
+func retryAfterMillis(raw string) int64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || at.IsZero() || at.Year() < 2000 {
+		return 0
+	}
+	return at.UnixMilli()
 }

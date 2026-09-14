@@ -475,7 +475,8 @@ CREATE TABLE IF NOT EXISTS pricing (
     -- Khác NULL nghĩa là tính theo lượt gọi thay vì theo token.
     per_call_credit      REAL,
     hold_multiplier      REAL NOT NULL DEFAULT 1.5,
-    -- admin | seed: người vận hành đặt, hay là giá mồi lúc khởi tạo.
+    -- Luôn là admin: bảng này chỉ giữ giá người vận hành đặt. Mọi giá khác
+    -- đến từ pricing_base, tức từ nguồn đã đồng bộ, không có giá nhúng sẵn.
     origin               TEXT NOT NULL DEFAULT 'admin',
     updated_at           INTEGER NOT NULL
 );
@@ -534,6 +535,12 @@ CREATE TABLE IF NOT EXISTS upstream_accounts (
     base_url        TEXT NOT NULL DEFAULT '',
     status          TEXT NOT NULL DEFAULT '',
     disabled        INTEGER NOT NULL DEFAULT 0,
+    -- Ba cột trạng thái sống do chính máy chủ khai: câu trạng thái, cờ tạm
+    -- không dùng được (cooldown, hết quota), mốc thử lại. Chỉ nguồn máy chủ
+    -- được đè ba cột này; tệp trên đĩa không biết credential đang sống thế nào.
+    status_message  TEXT NOT NULL DEFAULT '',
+    unavailable     INTEGER NOT NULL DEFAULT 0,
+    retry_after     INTEGER NOT NULL DEFAULT 0,
     -- Cờ bit ghi credential này thấy được từ đâu: 1 host, 2 tệp cấu hình,
     -- 4 thư mục xác thực, 8 quan sát lúc chọn credential. Bằng 0 nghĩa là
     -- không nguồn nào còn thấy nó.

@@ -71,6 +71,11 @@ type HostAuth struct {
 	Label    string
 	Status   string
 	Disabled bool
+	// Ba trường trạng thái sống: máy chủ nói credential này đang tạm không
+	// dùng được (cooldown, hết quota), vì sao, và tới bao giờ (ms epoch).
+	Unavailable   bool
+	StatusMessage string
+	RetryAfter    int64
 }
 
 // Report là kết quả một lần làm tươi. Nó đi thẳng ra giao diện, nên mọi con số
@@ -85,6 +90,10 @@ type Report struct {
 	ModelCount   int
 	// GoneCount là số hàng vừa bị đặt status='gone' trong lần này.
 	GoneCount int
+	// NewModels là số model máy chủ vừa phục vụ mà lần trước chưa có. Lớp
+	// trên dùng nó để xin đồng bộ giá: model mới xuất hiện là lúc bảng giá
+	// cần được hỏi lại, không phải một mốc giờ nào đó.
+	NewModels int
 	// Pruned: phép dọn có chạy hay không. false kèm một dòng trong Errors nghĩa
 	// là danh mục có thể đang giữ hàng đã chết, và đó là tin phải hiện ra.
 	Pruned bool
@@ -97,14 +106,17 @@ func (r *Report) fail(format string, args ...any) {
 
 // account là một hàng upstream_accounts đang chờ ghi.
 type account struct {
-	ID       string
-	Provider string
-	Kind     string
-	Label    string
-	BaseURL  string
-	Status   string
-	Disabled bool
-	Source   int64
+	ID            string
+	Provider      string
+	Kind          string
+	Label         string
+	BaseURL       string
+	Status        string
+	Disabled      bool
+	Unavailable   bool
+	StatusMessage string
+	RetryAfter    int64
+	Source        int64
 }
 
 // Bộ nhớ đệm của TTL. Chỉ giữ báo cáo gần nhất; dữ liệu thật nằm trong bảng.
@@ -252,11 +264,12 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 	// model trên giao diện đều trống. Danh sách model phải hỏi riêng qua cổng
 	// loopback của chính máy chủ.
 	if strings.TrimSpace(cfg.HostConfigPath) != "" {
-		count, errModels := RefreshModels(ctx, db, cfg.HostConfigPath)
+		count, added, errModels := RefreshModels(ctx, db, cfg.HostConfigPath)
 		if errModels != nil {
 			report.fail("làm tươi danh sách model: %v", errModels)
 		}
 		report.ModelCount = count
+		report.NewModels = added
 	}
 
 	cacheMu.Lock()
@@ -274,14 +287,24 @@ func accountFromHost(entry HostAuth) (account, bool) {
 		return account{}, false
 	}
 	return account{
-		ID:       id,
-		Provider: provider,
-		Kind:     strings.TrimSpace(entry.Kind),
-		Label:    strings.TrimSpace(entry.Label),
-		Status:   statusOf(entry.Status, entry.Disabled),
-		Disabled: entry.Disabled,
-		Source:   SourceHost,
+		ID:            id,
+		Provider:      provider,
+		Kind:          strings.TrimSpace(entry.Kind),
+		Label:         strings.TrimSpace(entry.Label),
+		Status:        statusOf(entry.Status, entry.Disabled),
+		Disabled:      entry.Disabled,
+		Unavailable:   entry.Unavailable,
+		StatusMessage: strings.TrimSpace(entry.StatusMessage),
+		RetryAfter:    entry.RetryAfter,
+		Source:        SourceHost,
 	}, true
+}
+
+// Ready cho biết một credential phục vụ được NGAY BÂY GIỜ không: máy chủ khai
+// nó đang hoạt động, không bị tắt, và không đang tạm nghỉ vì cooldown hay hết
+// quota. Mọi màn hình và mọi phép đếm "sẵn sàng" đi qua đúng một hàm này.
+func Ready(status string, disabled, unavailable bool) bool {
+	return status == "active" && !disabled && !unavailable
 }
 
 // statusOf gom cờ và câu trạng thái thành MỘT từ. Người vận hành chỉ cần biết
@@ -305,42 +328,65 @@ func statusOf(raw string, disabled bool) string {
 // sources được HỢP BIT chứ không gán đè: hai nguồn cùng thấy một credential
 // trong một lần quét thì cả hai bit phải còn. Việc bỏ bit của nguồn không còn
 // thấy là của markGone, nơi đã biết đủ tập "đã thấy".
+//
+// TRẠNG THÁI CHỈ NGHE MÁY CHỦ. Một credential OAuth vừa được máy chủ khai là
+// đang lỗi, vừa được thư mục xác thực liệt kê như một tệp bình thường. Bản
+// trước ghi hai nguồn nối tiếp nhau và nguồn sau đè nguồn trước, nên tệp trên
+// đĩa (không biết gì về trạng thái sống) biến "đang lỗi" thành "sẵn sàng". Đo
+// trên máy thật: hai credential máy chủ khai lỗi vẫn hiện sẵn sàng. Từ đây:
+// nguồn máy chủ luôn đè; nguồn trên đĩa chỉ đè khi máy chủ KHÔNG khai
+// credential ấy trong lần quét này; nguồn quan sát lúc chọn không đè bao giờ.
 func upsertAccount(tx *sql.Tx, acc account, now int64) error {
 	hostSeen, configSeen := int64(0), int64(0)
+	liveWins := "0"
 	switch acc.Source {
 	case SourceHost:
 		hostSeen = now
+		liveWins = "1"
 	case SourceConfig, SourceAuthDir:
 		// Hai nguồn này đều là tệp trên đĩa, và lược đồ có đúng một cột cho
-		// chúng.
+		// chúng. Máy chủ đã khai hàng này trong lần quét này thì host_seen_at
+		// bằng đúng mốc last_seen đang ghi, và trạng thái của nó được giữ.
 		configSeen = now
+		liveWins = "upstream_accounts.host_seen_at < excluded.last_seen"
 	}
-	disabled := 0
-	if acc.Disabled {
-		disabled = 1
+	live := func(col string) string {
+		return col + " = CASE WHEN " + liveWins + " THEN excluded." + col + " ELSE upstream_accounts." + col + " END"
 	}
 	_, errExec := tx.Exec(`
 		INSERT INTO upstream_accounts
-			(id, provider, kind, label, base_url, status, disabled, sources,
+			(id, provider, kind, label, base_url, status, disabled,
+			 status_message, unavailable, retry_after, sources,
 			 first_seen, last_seen, host_seen_at, config_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			provider       = excluded.provider,
 			kind           = CASE WHEN excluded.kind    <> '' THEN excluded.kind    ELSE upstream_accounts.kind    END,
 			label          = CASE WHEN excluded.label   <> '' THEN excluded.label   ELSE upstream_accounts.label   END,
 			base_url       = CASE WHEN excluded.base_url<> '' THEN excluded.base_url ELSE upstream_accounts.base_url END,
-			status         = excluded.status,
-			disabled       = excluded.disabled,
+			`+live("status")+`,
+			`+live("disabled")+`,
+			`+live("status_message")+`,
+			`+live("unavailable")+`,
+			`+live("retry_after")+`,
 			sources        = upstream_accounts.sources | excluded.sources,
 			last_seen      = excluded.last_seen,
 			host_seen_at   = CASE WHEN excluded.host_seen_at   > 0 THEN excluded.host_seen_at   ELSE upstream_accounts.host_seen_at   END,
 			config_seen_at = CASE WHEN excluded.config_seen_at > 0 THEN excluded.config_seen_at ELSE upstream_accounts.config_seen_at END`,
-		acc.ID, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, disabled, acc.Source,
+		acc.ID, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, boolInt(acc.Disabled),
+		acc.StatusMessage, boolInt(acc.Unavailable), acc.RetryAfter, acc.Source,
 		now, now, hostSeen, configSeen)
 	if errExec != nil {
 		return fmt.Errorf("ghi credential %s: %w", acc.ID, errExec)
 	}
 	return nil
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // saveTail ghi 2 ký tự CUỐI của api-key vào settings, để nhật ký hiển thị dạng
