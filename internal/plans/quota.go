@@ -125,8 +125,10 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 		nowMill = store.Now()
 	)
 	if errRow := tx.QueryRow(
-		`SELECT total_amount, used_amount, status, key_id FROM key_packages WHERE id = ?`,
-		in.KeyPackageID).Scan(&total, &used, &status, &rowKey); errRow != nil {
+		`SELECT total_amount, `+sqlUsedEffective+`, status, key_id
+		   FROM key_packages WHERE id = ?`,
+		append(usedEffectiveArgs(nowMill), in.KeyPackageID)...).
+		Scan(&total, &used, &status, &rowKey); errRow != nil {
 		if errors.Is(errRow, sql.ErrNoRows) {
 			return 0, store.ErrNotFound
 		}
@@ -167,8 +169,8 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 	// Đọc lại thay vì tự cộng trong Go: vế MAX(...) và vế canh trần nằm trong
 	// chính câu cập nhật, nên con số đúng chỉ có ở hàng vừa ghi.
 	if errRead := tx.QueryRow(
-		`SELECT used_amount FROM key_packages WHERE id = ?`,
-		in.KeyPackageID).Scan(&usedAfter); errRead != nil {
+		`SELECT `+sqlUsedEffective+` FROM key_packages WHERE id = ?`,
+		append(usedEffectiveArgs(nowMill), in.KeyPackageID)...).Scan(&usedAfter); errRead != nil {
 		return 0, fmt.Errorf("đọc lại phần đã dùng: %w", errRead)
 	}
 	if axis == axisUsed {
@@ -195,15 +197,24 @@ func applyUsed(tx *sql.Tx, keyPackageID string, delta, now int64) (int64, error)
 		return 0, nil
 	}
 	if delta > 0 {
-		// Vế `used_amount + ? <= total_amount` nằm trong chính câu cập nhật, nên
-		// hai request song song không cách nào cùng đẩy vượt trần: câu thứ hai
-		// đơn giản là không khớp WHERE. Vế status = 'active' ở cùng chỗ, vì một
-		// dòng đã tắt hay đã gỡ thì không được tiêu thêm.
+		// Vế `<phần đã dùng hiệu lực> + ? <= total_amount` nằm trong chính câu
+		// cập nhật, nên hai request song song không cách nào cùng đẩy vượt trần:
+		// câu thứ hai đơn giản là không khớp WHERE. Vế status = 'active' ở cùng
+		// chỗ, vì một dòng đã tắt hay đã gỡ thì không được tiêu thêm.
+		//
+		// Phần đã dùng đọc qua sqlUsedEffective, và nhãn chu kỳ được đặt lại
+		// TRONG CÙNG câu này. Nhờ vậy một dòng vừa bước sang cửa sổ mới tự về 0
+		// đúng lúc nó bị trừ, không cần ai chạy lượt làm mới trước, và không có
+		// khe nào giữa phép đọc và phép ghi để một request khác chen vào.
 		result, errExec := tx.Exec(`
-			UPDATE key_packages SET used_amount = used_amount + ?, updated_at = ?
+			UPDATE key_packages
+			SET used_amount = `+sqlUsedEffective+` + ?,
+				used_cycle  = `+sqlCycleStart+`,
+				updated_at  = ?
 			WHERE id = ? AND status = 'active'
-			  AND (total_amount IS NULL OR used_amount + ? <= total_amount)`,
-			delta, now, keyPackageID, delta)
+			  AND (total_amount IS NULL OR `+sqlUsedEffective+` + ? <= total_amount)`,
+			concat(usedEffectiveArgs(now), delta, cycleStartArgs(now), now,
+				keyPackageID, usedEffectiveArgs(now), delta)...)
 		if errExec != nil {
 			return 0, fmt.Errorf("trừ hạn mức: %w", errExec)
 		}
@@ -232,16 +243,24 @@ func applyUsed(tx *sql.Tx, keyPackageID string, delta, now int64) (int64, error)
 	//
 	// MAX(used_amount - ?, 0) giữ CHECK (used_amount >= 0) an toàn kể cả khi
 	// một lần hoàn về hai lần.
+	//
+	// Phần đã dùng ở đây cũng đọc qua cửa sổ đang chạy, nên một lượt hoàn cho
+	// phần giữ chỗ của cửa sổ TRƯỚC không kéo cửa sổ hiện tại xuống âm: nó trừ
+	// vào số 0 và bị MAX chặn lại. Đúng vậy, vì phần giữ chỗ ấy đã biến mất
+	// cùng cửa sổ của nó.
 	give := -delta
 	result, errExec := tx.Exec(`
 		UPDATE key_packages
-		SET used_amount = MAX(used_amount - ?, 0),
+		SET used_amount = MAX(`+sqlUsedEffective+` - ?, 0),
+			used_cycle  = `+sqlCycleStart+`,
 			status = CASE
 				WHEN status IN ('exhausted','awaiting_renewal')
-				 AND (total_amount IS NULL OR MAX(used_amount - ?, 0) < total_amount)
+				 AND (total_amount IS NULL OR MAX(`+sqlUsedEffective+` - ?, 0) < total_amount)
 				THEN 'active' ELSE status END,
 			updated_at = ?
-		WHERE id = ?`, give, give, now, keyPackageID)
+		WHERE id = ?`,
+		concat(usedEffectiveArgs(now), give, cycleStartArgs(now),
+			usedEffectiveArgs(now), give, now, keyPackageID)...)
 	if errExec != nil {
 		return 0, fmt.Errorf("hoàn hạn mức: %w", errExec)
 	}
@@ -258,11 +277,11 @@ func applyTotal(tx *sql.Tx, keyPackageID string, extra, now int64) error {
 		SET total_amount = total_amount + ?,
 			status = CASE
 				WHEN status IN ('exhausted','awaiting_renewal')
-				 AND used_amount < total_amount + ?
+				 AND `+sqlUsedEffective+` < total_amount + ?
 				THEN 'active' ELSE status END,
 			updated_at = ?
 		WHERE id = ? AND total_amount IS NOT NULL`,
-		extra, extra, now, keyPackageID)
+		concat(extra, usedEffectiveArgs(now), extra, now, keyPackageID)...)
 	if errExec != nil {
 		return fmt.Errorf("nạp thêm trần: %w", errExec)
 	}
@@ -302,8 +321,9 @@ func ConsumeTxAs(tx *sql.Tx, in MoveInput) (taken int64, err error) {
 	var used int64
 	var status string
 	if errRow := tx.QueryRow(
-		`SELECT total_amount, used_amount, status FROM key_packages WHERE id = ?`,
-		in.KeyPackageID).Scan(&total, &used, &status); errRow != nil {
+		`SELECT total_amount, `+sqlUsedEffective+`, status FROM key_packages WHERE id = ?`,
+		append(usedEffectiveArgs(store.Now()), in.KeyPackageID)...).
+		Scan(&total, &used, &status); errRow != nil {
 		if errors.Is(errRow, sql.ErrNoRows) {
 			return 0, store.ErrNotFound
 		}
