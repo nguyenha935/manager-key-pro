@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -31,6 +32,9 @@ type Source struct {
 	ID    string
 	URL   string
 	Parse func([]byte) ([]BaseRow, error)
+	// Fetch thay cho phép tải mặc định khi nguồn cần xác thực. Rỗng thì tải
+	// URL bằng đường thường.
+	Fetch func(context.Context) ([]byte, error)
 }
 
 // sources là sổ đăng ký nguồn. Phép kiểm trỏ các mục này vào máy chủ giả.

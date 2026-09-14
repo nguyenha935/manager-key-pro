@@ -106,8 +106,19 @@ func SyncAll(ctx context.Context, db *store.DB) (SyncReport, error) {
 	if db == nil {
 		return SyncReport{}, fmt.Errorf("đồng bộ giá: chưa có kết nối cơ sở dữ liệu")
 	}
-	report := SyncReport{At: store.Now(), Sources: make([]SourceReport, 0, len(sources))}
-	for _, src := range sources {
+	all := append([]Source{}, sources...)
+	// Nguồn chính nhà cung cấp đọc từ config.yaml ở MỖI lần đồng bộ, không giữ
+	// lại: người vận hành thêm một endpoint là lần đồng bộ kế đã hỏi nó.
+	extra, errProvider := providerSources(configPath())
+	if errProvider != nil {
+		log.Printf("[mkp] nguồn giá nhà cung cấp: %v", errProvider)
+	}
+	all = append(all, extra...)
+	report := SyncReport{At: store.Now(), Sources: make([]SourceReport, 0, len(all))}
+	if errProvider != nil {
+		report.Errors = append(report.Errors, "nhà cung cấp: "+errProvider.Error())
+	}
+	for _, src := range all {
 		result := syncSource(ctx, db, src)
 		if result.Error != "" {
 			report.Errors = append(report.Errors, src.ID+": "+result.Error)
@@ -132,7 +143,11 @@ func syncSource(ctx context.Context, db *store.DB, src Source) SourceReport {
 		}
 	}
 
-	raw, errFetch := httpGet(ctx, src.URL)
+	fetch := func() ([]byte, error) { return httpGet(ctx, src.URL) }
+	if src.Fetch != nil {
+		fetch = func() ([]byte, error) { return src.Fetch(ctx) }
+	}
+	raw, errFetch := fetch()
 	if errFetch != nil {
 		return fail("error", "%v", errFetch)
 	}
