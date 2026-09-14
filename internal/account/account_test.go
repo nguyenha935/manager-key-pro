@@ -438,42 +438,33 @@ func TestLoginLockResetsCounter(t *testing.T) {
 	}
 }
 
-func TestDeleteRefusesWhileHistoryExists(t *testing.T) {
+// TestDeleteKeepsLedger canh luật của lược đồ 2: xoá người dùng KHÔNG cần sổ
+// cái sạch — sổ cái là bằng chứng, nó ở lại với user_id đã chụp, còn người
+// dùng và mọi thứ thuộc về họ đi.
+func TestDeleteKeepsLedger(t *testing.T) {
 	db := openDB(t)
 	u := mustCreate(t, db, CreateUserInput{Username: "người sắp xoá"})
-
-	counts, errPre := DeletePreflight(db, u.ID)
-	if errPre != nil {
-		t.Fatalf("đếm trước khi xoá: %v", errPre)
-	}
-	if !counts.Clean() {
-		t.Fatalf("tài khoản mới đã có vật chặn: %v", counts.Blockers())
-	}
 
 	if _, errRecharge := Recharge(db, u.ID, 1_000, ReasonRecharge, "tx-1", "admin",
 		ReferralConfig{}); errRecharge != nil {
 		t.Fatalf("nạp tiền: %v", errRecharge)
 	}
-	blocked, errDelete := Delete(db, u.ID)
-	if !errors.Is(errDelete, ErrHasHistory) {
-		t.Fatalf("xoá khi còn sổ cái trả về %v, mong đợi ErrHasHistory", errDelete)
+	counts, errDelete := Delete(db, u.ID)
+	if errDelete != nil {
+		t.Fatalf("xoá người dùng còn sổ cái phải được: %v", errDelete)
 	}
-	if blocked.Ledger != 1 {
-		t.Fatalf("đếm được %d dòng sổ cái, mong đợi 1", blocked.Ledger)
-	}
-	if _, errStill := ByID(db, u.ID); errStill != nil {
-		t.Fatalf("tài khoản bị xoá dù có vật chặn: %v", errStill)
-	}
-
-	// Dọn sạch vật chặn rồi xoá được.
-	if _, errWipe := db.SQL().Exec(`DELETE FROM credit_ledger WHERE user_id = ?`, u.ID); errWipe != nil {
-		t.Fatalf("dọn sổ cái: %v", errWipe)
-	}
-	if _, errDelete := Delete(db, u.ID); errDelete != nil {
-		t.Fatalf("xoá tài khoản sạch: %v", errDelete)
+	if counts.Ledger != 1 {
+		t.Fatalf("bản đếm báo %d dòng sổ cái, mong 1", counts.Ledger)
 	}
 	if _, errGone := ByID(db, u.ID); !errors.Is(errGone, ErrNotFound) {
-		t.Fatalf("tài khoản vẫn còn sau khi xoá: %v", errGone)
+		t.Fatalf("người dùng vẫn còn sau khi xoá: %v", errGone)
+	}
+	var ledger int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM credit_ledger WHERE user_id = ?`, u.ID).Scan(&ledger); err != nil {
+		t.Fatal(err)
+	}
+	if ledger != 1 {
+		t.Fatalf("sổ cái đi theo người dùng: còn %d dòng, mong 1", ledger)
 	}
 }
 

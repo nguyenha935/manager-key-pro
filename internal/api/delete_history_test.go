@@ -24,17 +24,22 @@ func TestXoaNguoiDungCoLichSu(t *testing.T) {
 	_ = json.Unmarshal(raw, &created)
 	userID := created.User.ID
 
-	body, _ = json.Marshal(map[string]any{"user_id": userID, "name": "key-co-log"})
-	status, raw = call(t, app, "POST", "/keys", body)
-	if status != http.StatusOK {
-		t.Fatalf("tạo key: %d %s", status, raw)
+	// Chèn key thẳng vào bảng: phép kiểm này hỏi về xoá, không hỏi về mã hoá,
+	// và app thử không mang khoá mã hoá.
+	const keyID = "key-co-log-id"
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4, name,
+			created_at, updated_at)
+		VALUES (?, ?, 'hash-co-log', X'00', X'00', 'sk-', 'abcd', 'key-co-log', 1, 1)`,
+		keyID, userID); err != nil {
+		t.Fatal(err)
 	}
 	var key struct {
 		Key struct {
 			ID string `json:"id"`
 		} `json:"key"`
 	}
-	_ = json.Unmarshal(raw, &key)
+	key.Key.ID = keyID
 
 	// Một request đã ghi cho key này, chụp tên như cổng vào sẽ chụp.
 	if _, err := app.DB.SQL().Exec(`
