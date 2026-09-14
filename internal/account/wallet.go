@@ -35,15 +35,15 @@ func validReason(reason string) bool {
 
 // LedgerEntry là một dòng sổ cái ví.
 type LedgerEntry struct {
-	ID           int64
-	UserID       string
-	KeyID        string
-	Delta        int64
-	Reason       string
-	RefID        string
-	Channel      string
-	BalanceAfter int64
-	CreatedAt    int64
+	ID           int64  `json:"id"`
+	UserID       string `json:"user_id"`
+	KeyID        string `json:"key_id"`
+	Delta        int64  `json:"delta"`
+	Reason       string `json:"reason"`
+	RefID        string `json:"ref_id"`
+	Channel      string `json:"channel"`
+	BalanceAfter int64  `json:"balance_after"`
+	CreatedAt    int64  `json:"created_at"`
 }
 
 // AdjustBalance là HÀM DUY NHẤT được thay đổi cột users.balance.

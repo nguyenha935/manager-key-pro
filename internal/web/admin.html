@@ -2866,6 +2866,9 @@ async function doRecharge(id){
   } catch(e){ toast('Lỗi: '+e.message, true); }
 }
 async function showLedger(id, name){
+  // Mọi chỗ gọi chỉ đưa mã; tên tra từ danh sách đã tải, không để "undefined"
+  // đứng trên tiêu đề.
+  name = name || userNameOf(id);
   try {
     const r = await apiGet('/users/ledger?id='+encodeURIComponent(id));
     const rows = (r.entries||[]).map(e => '<tr>'
