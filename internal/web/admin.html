@@ -837,7 +837,7 @@ function resultCell(l){
   return '<span title="'+esc(tip)+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
-  if (l.kind === 'count' || (l.finalized_at === null || l.finalized_at === undefined)) return pill(l.kind === 'count' ? 'Không tính' : 'Giữ chỗ', '');
+  if (l.kind === 'count' || (l.finalized_at === null || l.finalized_at === undefined)) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');
   const q = Number(l.charged_quota_micro||0), w = Number(l.charged_wallet_micro||0), u = Number(l.uncovered_micro||0);
   const parts = [];
   if (q > 0) parts.push(pill('Hạn mức', 'ok'));
@@ -1816,7 +1816,7 @@ async function saveUserInfo(id){
     ok('Đã lưu'); closeAllDialogs(); navigate('users');
   } catch(e){ fail(e); }
 }
-const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Giữ chỗ', release:'Nhả giữ chỗ'};
+const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(e.key_id)+'\')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
   return '<div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
@@ -1980,7 +1980,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'priceApply()')+btn('Đặt giá model khác', 'sm', 'plus', 'editPrice(\'\')')+'</div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('nhà cung cấp', 'ok')+'›'+pill('công khai')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
     + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
-    + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Giữ chỗ'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
+    + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
     + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
@@ -1997,7 +1997,7 @@ async function editPrice(model){
       + '<div class="field-grid"><div class="f12">'+ctl('Model', inp('pr-model', model||'', 'ví dụ: claude-sonnet-5', 'text', model ? 'readonly' : ''))+'</div>'
       + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', g('input_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', g('output_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
       + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', g('cache_read_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', g('cache_write_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
-      + '<div class="f6">'+ctl('Hệ số giữ chỗ', inp('pr-hm', cur && cur.hold_multiplier ? cur.hold_multiplier : 1.5, '', 'number', 'step="0.1" min="1"'))+'<span class="help">Giữ tạm chi phí ước tính × hệ số này trước khi biết số thật.</span></div>'
+      + '<div class="f6">'+ctl('Hệ số hold của model', inp('pr-hm', cur && cur.hold_multiplier ? cur.hold_multiplier : 1.5, '', 'number', 'step="0.1" min="1"'))+'<span class="help">Hold tạm chi phí ước tính × hệ số này trước khi biết số thật. Hệ số hold chung của cả hệ đặt ở Hệ thống.</span></div>'
       + '<div class="f6">'+ctl('Giá cố định mỗi lượt ($, tuỳ chọn)', inp('pr-pc', cur && cur.per_call_credit ? cur.per_call_credit/1e6 : '', 'Trống = tính theo token', 'number', 'step="any"'))+'</div></div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu giá admin', 'primary', '', 'savePrice()') });
 }
@@ -2460,6 +2460,9 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Bảng giá & log</h3></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Chế độ log toàn cục', sel('st-logmode', [['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], s.log_mode_global||'normal'))+'</div>'
     + '<div class="f4">'+ctl('Giữ nội dung log full (giờ)', inp('st-retention', s.full_log_retention_hours||24, '', 'number'))+'</div></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>Hold</h3><p>Phần thu trước lúc nhận request, hoàn lại đúng phần chênh khi chốt.</p></div></div><div class="card-pad field-grid">'
+    + '<div class="f4">'+ctl('Hệ số hold chung', inp('st-holdscale', s.hold_scale === undefined || s.hold_scale === '' ? 1 : s.hold_scale, '', 'number', 'step="0.1" min="0"'))+'</div>'
+    + '<div class="f8"><span class="help">Nhân lên trên hệ số hold của từng model. Để <b>0</b> là không hold gì cả: không trừ trước hạn mức, không trừ trước ví. Phép canh gói đã cạn vẫn chạy như thường, chỉ phần thu trước là bỏ. Tắt hold thì người trả bằng ví có thể tiêu quá số dư, và phần chênh rơi vào khoản chưa thu được.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập bằng Telegram Login Widget và webhook nạp ví. Ô bí mật để trống là giữ nguyên.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))+'</div>'
     + '<div class="f4">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
@@ -2467,9 +2470,19 @@ function sysSettings(s){
     + '<div class="f12"><span class="help">Webhook nạp ví nhận POST tại đường dẫn trang người dùng + /webhook/recharge, kèm header bí mật.</span></div></div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
+/* Hệ số hold đọc riêng vì 0 là một GIÁ TRỊ THẬT, không phải ô trống.
+ * Dùng parseFloat(...)||1 sẽ biến số 0 người vận hành cố ý gõ thành 1, tức
+ * lặng lẽ bật lại phần thu trước mà họ vừa tắt. */
+function holdScaleInput(){
+  const raw = (val('st-holdscale') || '').trim();
+  if (raw === '') return '1';
+  const n = Number(raw);
+  if (!isFinite(n) || n < 0) return '1';
+  return String(n);
+}
 async function saveSettings(){
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
-    log_mode_global: val('st-logmode'), full_log_retention_hours: String(parseInt(val('st-retention'))||24), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
+    log_mode_global: val('st-logmode'), full_log_retention_hours: String(parseInt(val('st-retention'))||24), hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }

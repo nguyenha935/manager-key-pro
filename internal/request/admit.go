@@ -189,11 +189,17 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		logf("làm mới chu kỳ gói của key %s: %v", f.KeyID, err)
 	}
 
+	// Hệ số hold đọc MỘT LẦN ở đây rồi đi theo request.
+	//
+	// Người vận hành đổi hệ số giữa chừng không được làm đổi con số của một
+	// request đang chạy: phần hold và phần hoàn phải cùng một thước đo, nếu
+	// không thì mỗi lần đổi cài đặt lại để lại một khoản lệch trong ví.
+	holdScale := e.holdScale()
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
 		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
 			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
-			OverflowToWallet: f.OverflowToWallet,
+			HoldScale: holdScale, OverflowToWallet: f.OverflowToWallet,
 		})
 		return err
 	})
@@ -456,4 +462,20 @@ func (e *Engine) keyOf(in InterceptPayload) (keys.Key, bool, error) {
 	default:
 		return keys.Key{}, false, err
 	}
+}
+
+// holdScale đọc hệ số hold, và rơi về mặc định khi chưa ai đặt.
+//
+// Không có cổng cài đặt thì dùng mặc định chứ KHÔNG dùng 0: 0 là một quyết
+// định của người vận hành, còn thiếu cấu hình là một tai nạn, và hai chuyện ấy
+// không được ra cùng một hành vi.
+func (e *Engine) holdScale() float64 {
+	if e.Settings == nil {
+		return pricing.DefaultHoldScale
+	}
+	scale := e.Settings.HoldScale()
+	if scale < 0 {
+		return pricing.DefaultHoldScale
+	}
+	return scale
 }

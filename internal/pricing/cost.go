@@ -54,25 +54,35 @@ func roundMicro(v float64) int64 {
 	return n
 }
 
-// HoldAmount là số tiền giữ chỗ lúc nhận request, khi giữ bằng ví.
+// HoldAmount là số tiền hold lúc nhận request, khi hold bằng ví.
 //
 // Chưa gọi nhà cung cấp thì chưa biết sẽ tốn bao nhiêu, nên con số này là một
 // phỏng đoán có chủ đích, và nó được hoàn lại đúng phần chênh ngay trong giao
 // dịch chốt tiền. Nó chỉ cần đủ lớn để chặn người dùng hết tiền gọi liên tục.
-func HoldAmount(rate Rate) int64 {
+//
+// scale là hệ số hold của người vận hành, nhân lên trên cùng. BẰNG 0 NGHĨA LÀ
+// KHÔNG HOLD, và đó là một lựa chọn hợp lệ chứ không phải một giá trị hỏng:
+// người vận hành nào tin khách của mình thì thôi thu trước.
+func HoldAmount(rate Rate, scale float64) int64 {
 	// Miễn phí thì không giữ một đồng nào. Thiếu vế này, một model miễn phí vẫn
 	// giữ nửa credit của ví, và người số dư 0 — đúng nhóm hay chạm vào model
 	// miễn phí nhất — vẫn bị chặn ngay ở cửa.
-	if rate.Free {
+	if rate.Free || scale <= 0 {
 		return 0
 	}
 	if rate.PerCallCredit > 0 {
-		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier)
+		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier * scale)
 	}
-	// Nửa credit nhân hệ số giữ chỗ. Con số này không phụ thuộc model vì phần
-	// phụ thuộc model đã nằm trong chính hệ số.
-	return roundMicro(500_000 * rate.HoldMultiplier)
+	// Nửa credit nhân hệ số của model rồi nhân hệ số của người vận hành. Con số
+	// nền không phụ thuộc model vì phần phụ thuộc model đã nằm trong hệ số đầu.
+	return roundMicro(500_000 * rate.HoldMultiplier * scale)
 }
+
+// DefaultHoldScale là hệ số hold khi người vận hành chưa đặt gì.
+//
+// Bằng 1 để bản nâng cấp giữ đúng hành vi cũ: tính năng mới không được lặng lẽ
+// đổi số tiền thu trước của một hệ đang chạy.
+const DefaultHoldScale = 1.0
 
 // Snapshot là ảnh chụp đơn giá đã dùng, cất vào hàng chốt tiền.
 //
