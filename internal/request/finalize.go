@@ -92,7 +92,9 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		if errStamp := stampTx(tx, f.RequestID, stampInput{
 			Outcome: verdict.Outcome, Code: verdict.Code, Detail: verdict.Detail,
 			HTTPStatus: in.HTTPStatus, By: in.By, At: at,
-			AuthID: f.SelectedAuthID, FirstChunk: f.FirstChunkAt,
+			AuthID: f.SelectedAuthID, AuthLabel: f.AuthLabel,
+			AuthBaseURL: f.AuthBaseURL, AuthProvider: f.Provider,
+			FirstChunk: f.FirstChunkAt,
 		}); errStamp != nil {
 			return errStamp
 		}

@@ -288,8 +288,14 @@ type stampInput struct {
 	HTTPStatus int
 	By         string
 	At         int64
-	AuthID     string
-	FirstChunk int64
+	// Bốn trường credential đi CÙNG NHAU. Ghi lẻ một trường là cách hàng log
+	// sinh ra mâu thuẫn nội bộ: nhà cung cấp của credential này, nhãn của
+	// credential kia.
+	AuthID       string
+	AuthLabel    string
+	AuthBaseURL  string
+	AuthProvider string
+	FirstChunk   int64
 }
 
 // stamp ghi kết quả cuối cùng lên hàng request.
@@ -297,6 +303,10 @@ type stampInput struct {
 // Vế `finalized_at IS NULL` là phép canh: một hàng đã chốt thì không đường nào
 // được ghi đè lên nữa. Bản trước không có vế này, và đo được 1.004 request bị
 // ghi đè sau khi đã hiện trên màn hình.
+//
+// Hình dạng CASE WHEN ? <> ” của bốn cột credential cũng là một phép canh:
+// một lượt từ chối hay một lượt quét khởi động chốt hàng với mã rỗng, và nó
+// KHÔNG được xoá trắng bản chụp mà đường Picked đã ghi.
 func (e *Engine) stamp(f *flow, in stampInput) error {
 	return e.DB.Tx(func(tx *sql.Tx) error {
 		return stampTx(tx, f.RequestID, in)
@@ -313,10 +323,17 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		       error_detail   = ?,
 		       http_status    = ?,
 		       selected_auth_id = CASE WHEN ? <> '' THEN ? ELSE selected_auth_id END,
+		       auth_label       = CASE WHEN ? <> '' THEN ? ELSE auth_label END,
+		       auth_base_url    = CASE WHEN ? <> '' THEN ? ELSE auth_base_url END,
+		       auth_provider    = CASE WHEN ? <> '' THEN ? ELSE auth_provider END,
 		       first_chunk_at = CASE WHEN ? > 0 THEN ? ELSE first_chunk_at END
 		 WHERE request_id = ? AND finalized_at IS NULL`,
 		in.At, in.By, string(in.Outcome), string(in.Code), cap2k(in.Detail), in.HTTPStatus,
-		in.AuthID, in.AuthID, in.FirstChunk, in.FirstChunk, requestID)
+		in.AuthID, in.AuthID,
+		in.AuthLabel, in.AuthLabel,
+		in.AuthBaseURL, in.AuthBaseURL,
+		in.AuthProvider, in.AuthProvider,
+		in.FirstChunk, in.FirstChunk, requestID)
 	if err != nil {
 		return fmt.Errorf("đóng dấu request %s: %w", requestID, err)
 	}

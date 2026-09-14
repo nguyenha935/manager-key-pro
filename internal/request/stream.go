@@ -9,12 +9,18 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
-// Picked chạy ở hook request.intercept_after. Máy chủ bắn hook này ĐÚNG MỘT
-// LẦN cho mỗi request, sau khi đã chọn xong credential.
+// Picked chạy ở hook request.intercept_after. Máy chủ bắn hook này MỘT LẦN CHO
+// MỖI CREDENTIAL ĐƯỢC THỬ, không phải một lần cho mỗi request: một request đi
+// qua ba credential thì hook nổ ba lần.
 //
-// Nó không ghi cơ sở dữ liệu. Việc duy nhất của nó là nhớ credential đã chọn,
-// vì đó là thứ duy nhất nối một request với các bản ghi mức dùng về sau, và
-// những bản ghi đó KHÔNG mang mã request.
+// Bản trước chép sai điều đó và chỉ ghi ở lần nổ đầu, nên hàng log nêu tên
+// credential ĐẦU TIÊN trong khi request thật ra được credential cuối phục vụ.
+// Đo trên máy thật: 200 request dùng từ hai credential trở lên, và 9 hàng có
+// cột nhà cung cấp cãi lại chính credential hàng đó nêu tên.
+//
+// Vì vậy mỗi lần nổ đều ghi đè cả bốn cột: giá trị còn lại sau lần nổ cuối
+// chính là credential đã phục vụ. Vế finalized_at IS NULL chặn một lần nổ tới
+// muộn hạ cánh lên hàng đã chốt.
 func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	var in InterceptPayload
 	if err := json.Unmarshal(payload, &in); err != nil {
@@ -42,11 +48,16 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	// được điền lúc chốt thì lúc ghép nó còn rỗng và phép ghép phải rơi xuống
 	// đường yếu hơn. Đo trên máy thật: 147 trên 152 lượt gọi của một key không
 	// ghép được về request nào, nên màn hình chuỗi lượt gọi của những request đó
-	// trống trơn.
+	// trống trơn. Đó là lý do đường này tồn tại chứ không dồn hết vào lúc chốt.
 	label, baseURL := e.authFacts(authID)
+
+	f.mu.Lock()
+	f.AuthLabel, f.AuthBaseURL = label, baseURL
+	f.mu.Unlock()
+
 	if _, err := e.DB.SQL().Exec(
 		`UPDATE requests SET selected_auth_id = ?, auth_label = ?, auth_base_url = ?, auth_provider = ?
-		  WHERE request_id = ? AND selected_auth_id = ''`,
+		  WHERE request_id = ? AND finalized_at IS NULL`,
 		authID, label, baseURL, provider, in.RequestID); err != nil {
 		logf("ghi credential đã chọn cho %s: %v", in.RequestID, err)
 	}
