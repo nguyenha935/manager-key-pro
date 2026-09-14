@@ -2802,18 +2802,24 @@ async function confirmDeleteUser(id){
         + '<button class="btn btn-secondary btn-block" onclick="closeModal()">Đóng</button></div>');
       return;
     }
+    /* Xoá LUÔN được, theo ý người vận hành. Log tự đủ (đã chụp tên key, tên
+     * user, credential ngay lúc ghi) nên không có gì bị mồ côi: key, gói, đơn,
+     * phiên đi theo user; log và sổ cái ở lại nguyên vẹn. Hộp này chỉ nói rõ
+     * cái gì sẽ đi theo — bằng con số — chứ không còn từ chối. */
     const blockers = pre.blockers || [];
     if (blockers.length){
-      showModal(modalHead('Không xoá được: '+name)
+      showModal(modalHead('Xoá user: '+name)
       + '<div class="modal-body">'
-        + '<p class="muted">User này còn dữ liệu đang trỏ vào. Xoá cứng sẽ làm mất hoặc làm mồ côi số dữ liệu đó, nên host từ chối.</p>'
+        + '<p class="muted">Những thứ thuộc về user này sẽ bị xoá cùng. Log request và sổ cái <strong>giữ nguyên</strong>, vẫn đọc được với tên đã chụp.</p>'
         + '<div class="tbl-wrap"><table><tbody>'
-        + blockers.map(b => '<tr><td>'+esc(b.label)+'</td><td class="mono" style="text-align:right">'+fmtInt(b.count)+'</td></tr>').join('')
+        + blockers.map(b => '<tr><td>'+esc(b)+'</td></tr>').join('')
         + '</tbody></table></div>'
-        + '<div class="note" style="margin-top:12px">Đường dùng được: <strong>Lưu trữ</strong>. Nó chặn đăng nhập và chặn mọi key của user, giữ nguyên sổ cái và log.</div>'
-        + '<div style="display:flex;gap:8px;margin-top:12px">'
-          + '<button class="btn btn-primary" onclick="archiveUser(\''+id+'\')">Lưu trữ thay vì xoá</button>'
-          + '<button class="btn btn-secondary" onclick="closeModal()">Đóng</button>'
+        + '<div class="form-group" style="margin-top:12px"><label>Gõ đúng <strong>'+esc(name)+'</strong> để xác nhận</label>'
+          + '<input id="du-name" placeholder="'+esc(name)+'" autocomplete="off"></div>'
+        + '<div style="display:flex;gap:8px">'
+          + '<button class="btn btn-danger" onclick="doDeleteUser(\''+id+'\')">Xoá vĩnh viễn</button>'
+          + '<button class="btn btn-secondary" onclick="archiveUser(\''+id+'\')">Chỉ lưu trữ</button>'
+          + '<button class="btn btn-secondary" onclick="closeModal()">Huỷ</button>'
         + '</div>'
       + '</div>', true);
       return;
@@ -3910,20 +3916,25 @@ function attemptDur(ms){
  * (SaveRecoveredOutput ghi cả hai cột) nên không có dòng chú thích là admin
  * không còn cách nào phân biệt nguồn của con số. */
 function logDetailTokenNotes(log){
-  let html = '<div class="form-group"><label>Tokens</label><div class="mono">'
-    + fmtInt(log.input_tokens) + ' vào / ' + fmtInt(log.output_tokens) + ' ra'
-    + (Number(log.cache_read||0) || Number(log.cache_write||0)
-        ? ' · cache đọc ' + fmtInt(log.cache_read) + ' / ghi ' + fmtInt(log.cache_write) : '')
-    + '</div>';
-  // NGUỒN của con số quyết định câu chú thích. Số đo của nhà cung cấp và số
-  // plugin tự ước lượng là hai thứ khác nhau, và người vận hành phải phân biệt
-  // được số đo với số suy ra.
-  if (log.token_source === 'estimated'){
-    html += '<div class="muted" style="font-size:10.5px" title="Nhà cung cấp không khai, hoặc khai không khớp lượng chữ đã đi qua; plugin ước lượng từ độ dài thật (~4 ký tự một token). Là số suy ra, không phải số đo.">plugin ước lượng — nhà cung cấp không khai hoặc khai không khớp</div>';
-  } else if (log.token_source === 'none'){
-    html += '<div class="muted" style="font-size:10.5px">không có số liệu token nào để tính</div>';
-  }
-  return html + '</div>';
+  const src = log.token_source || '';
+  const srcText = src === 'upstream' ? 'nhà cung cấp khai trong khung usage — số được tính tiền'
+    : src === 'estimated' ? 'plugin ước lượng — nhà cung cấp không khai hoặc khai không khớp'
+    : 'không có số liệu token';
+  const mine = Number(log.total_tokens||0), host = Number(log.host_total||0);
+  const off = log.host_matched && mine && host && Math.abs(host - mine) > Math.max(50, mine * 0.05);
+  const row = (label, a, b, note) => '<tr><td>'+label+'</td><td class="mono" style="text-align:right">'+fmtInt(a)+'</td>'
+    + '<td class="mono" style="text-align:right">'+fmtInt(b)+'</td><td class="muted" style="font-size:11px">'+note+'</td></tr>';
+  return '<div class="form-group" style="grid-column:1/-1"><label>Tokens — ba nguồn số cho cùng một lượt</label>'
+    + '<div class="tbl-wrap"><table><thead><tr><th>Nguồn số</th><th style="text-align:right">Token vào</th><th style="text-align:right">Token ra</th><th>Ghi chú</th></tr></thead><tbody>'
+    + row('<strong>Nhà cung cấp khai</strong>', log.input_tokens, log.output_tokens, esc(srcText)
+        + (Number(log.cache_read||0)||Number(log.cache_write||0) ? ' · cache đọc '+fmtInt(log.cache_read)+' / ghi '+fmtInt(log.cache_write) : ''))
+    + row('Plugin tự đếm', log.est_input, log.est_output, 'từ độ dài thật, ~4 ký tự một token; không cần lưu nội dung')
+    + (log.host_matched
+        ? row('Máy chủ gửi', log.host_input, log.host_output, off
+            ? '<span class="badge badge-warn">lệch</span> khác quá 5% so với số khai — nghi ghép nhầm hoặc khai hai kiểu'
+            : 'khớp với số khai')
+        : row('Máy chủ gửi', 0, 0, 'chưa có usage nào của máy chủ ghép vào request này'))
+    + '</tbody></table></div></div>';
 }
 // totalInTokens là token VÀO của một dòng log.
 //
@@ -3966,6 +3977,26 @@ function cacheShareOfInput(l){
  *
  * Chữ "trong đó" là có ý: con số này là TẬP CON của cột vào (total_tokens đã gồm
  * cache — xem totalInTokens), không phải phần cộng thêm. */
+/* crossCheckNote: hai thước độc lập đặt cạnh con số được tính tiền.
+ *
+ * Con số chính của ô là số NHÀ CUNG CẤP KHAI trong khung usage của chính phản
+ * hồi (được tính tiền). Dưới nó: số plugin TỰ ĐẾM từ độ dài thật (~4 ký tự một
+ * token, không cần lưu thân), và số MÁY CHỦ GỬI qua đường usage riêng sau khi
+ * request xong. Ba số đứng cạnh nhau là cách duy nhất để một dòng log tự chứng
+ * minh; lệch giữa khai và máy chủ gửi là dấu hiệu ghép sai hoặc khai hai kiểu,
+ * và được dán nhãn ngay tại chỗ chứ không giấu trong một bảng riêng. */
+function crossCheckNote(l){
+  const parts = [];
+  if (Number(l.est_input||0) || Number(l.est_output||0)) parts.push('đếm ≈ ' + fmtK(l.est_input) + ' / ' + fmtK(l.est_output));
+  if (l.host_matched) parts.push('host ' + fmtK(l.host_input) + ' / ' + fmtK(l.host_output));
+  if (!parts.length) return '';
+  const mine = Number(l.total_tokens||0), host = Number(l.host_total||0);
+  const off = l.host_matched && mine && host && Math.abs(host - mine) > Math.max(50, mine * 0.05);
+  return '<div class="muted" style="font-size:10px;white-space:nowrap" title="Số chính: nhà cung cấp khai trong khung usage (tính tiền). đếm ≈: plugin tự đếm từ độ dài thật. host: máy chủ gửi qua đường usage riêng.">'
+    + esc(parts.join(' · '))
+    + (off ? ' <span class="badge badge-warn" style="font-size:9px;padding:0 5px" title="Số máy chủ gửi lệch quá 5% so với số nhà cung cấp khai — xem chi tiết.">lệch</span>' : '')
+    + '</div>';
+}
 function cacheShareNote(l){
   const read = Number(l.cache_read||0);
   const created = Number(l.cache_write||0);
@@ -4009,6 +4040,7 @@ function logRow(l, attempts, opts){
       + (l.model_resolved && l.model_requested && l.model_requested !== l.model_resolved ? '<div class="muted" style="font-size:10.5px">đã yêu cầu: ' + esc(l.model_requested) + '</div>' : '') + '</td>'
     + '<td class="mono">' + fmtInt(totalInTokens(l)) + ' / ' + fmtInt(l.output_tokens||0)
       + cacheShareNote(l)
+      + crossCheckNote(l)
     + '</td>'
     + '<td class="num">' + fmtMicro(l.cost_micro||0)
       + (!(l.charged_micro > 0) && (totalInTokens(l)||l.output_tokens)
