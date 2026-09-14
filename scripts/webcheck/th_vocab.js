@@ -91,6 +91,7 @@ const VOCAB = [
   'Ghi cache',             // quy tắc 2: cùng cặp với 'Đọc cache' đã có
   'Nguồn phát hiện',       // quy tắc 1: credential thấy được từ những nguồn nào
   'Người dùng',            // quy tắc 2: khác 'Username' vì đây là MÃ người dùng
+  'Hold',                  // quy tắc 3: thuật ngữ chuyên môn giữ nguyên tiếng Anh, như cooldown và stream
   'Xuất xứ',               // quy tắc 1: hàng tên gọi khác do ai sinh ra, người vận hành hay lượt tự map
   'Request miễn phí',      // quy tắc 1: số request đã phục vụ không công của một model chưa có giá
   'Token miễn phí',        // quy tắc 2: cùng cặp với hàng trên, đo bằng token
@@ -136,7 +137,7 @@ const VOCAB = [
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời
   'Dòng hạn mức',          // quy tắc 3: các dòng của một gói
   'Hiển thị',              // quy tắc 3: gói có hiện trên trang người dùng không
-  'Giữ chỗ',               // quy tắc 3: hệ số giữ chỗ của một model
+                // quy tắc 3: hệ số giữ chỗ của một model
   'Endpoint',              // quy tắc 4: base url của credential
   'Chế độ log',            // quy tắc 1: 'Chế độ' một mình mơ hồ
   'Số người đã mời',       // quy tắc 1

@@ -84,6 +84,8 @@ type Settings interface {
 	LogMode() string
 	// FullLogRetentionHours là số giờ giữ bản chụp nội dung.
 	FullLogRetentionHours() int
+	// HoldScale là hệ số hold do người vận hành đặt. 0 nghĩa là không hold.
+	HoldScale() float64
 }
 
 // Engine giữ mọi thứ cần để chạy một request.

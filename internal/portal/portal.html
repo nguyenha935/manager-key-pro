@@ -534,7 +534,7 @@ function resultCell(l){
   return '<span title="'+esc(meta ? meta.long : (l.error_code||''))+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
-  if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Giữ chỗ', '');
+  if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');
   const u = Number(l.uncovered_micro||0);
   if (Number(l.charged_micro||0) > 0) return pill('Đã thu '+money(l.charged_micro), 'ok') + (u > 0 ? ' '+pill('Chưa thu '+money(u), 'bad') : '');
   return pill(Number(l.cost_micro||0) > 0 ? 'Chưa thu' : 'Không tính', Number(l.cost_micro||0) > 0 ? 'bad' : '');
@@ -812,7 +812,7 @@ async function buyNew(pkgID){
 }
 
 /* ===== Ví ===== */
-const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Giữ chỗ', release:'Nhả giữ chỗ'};
+const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 async function renderWallet(){
   const w = await get('/me/wallet');
   const rows = (w.ledger||[]).map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(e.key_id ? '<a onclick="go(\'key\',\''+esc(e.key_id)+'\')">'+esc(keyNameOf(e.key_id))+'</a>' : '-')]));

@@ -142,16 +142,37 @@ func UnitSpend(dimension string, shape tokens.Shape, costMicro int64) int64 {
 	}
 }
 
-// holdUnit là số giữ chỗ cho một dòng, theo đơn vị của dòng đó.
-func holdUnit(dimension string, rate pricing.Rate) int64 {
+// holdUnit là số hold cho một dòng, theo đơn vị của dòng đó.
+//
+// Hệ số hold nhân vào CẢ BA đơn vị, không riêng tiền: người vận hành đặt 0 là
+// nói "đừng thu trước gì cả", và một dòng đo bằng token vẫn giữ 30.000 token
+// thì câu nói ấy chỉ đúng một phần.
+//
+// Bỏ hold KHÔNG bỏ phép canh hạn mức: nhóm đã được lọc qua EligibleChain trước
+// khi tới đây, nên một gói đã cạn vẫn bị chặn như thường. Thứ mất đi chỉ là
+// phần thu trước.
+func holdUnit(dimension string, rate pricing.Rate, scale float64) int64 {
+	if scale <= 0 {
+		return 0
+	}
 	switch dimension {
 	case DimensionToken:
-		return holdTokens
+		return scaleUnit(holdTokens, scale)
 	case DimensionRequest:
-		return holdRequests
+		return scaleUnit(holdRequests, scale)
 	default:
-		return pricing.HoldAmount(rate)
+		return pricing.HoldAmount(rate, scale)
 	}
+}
+
+// scaleUnit nhân một số nguyên với hệ số, và không bao giờ trả 0 khi hệ số còn
+// dương: hold nửa đơn vị vẫn là hold, còn 0 nghĩa là tắt.
+func scaleUnit(base int64, scale float64) int64 {
+	n := int64(float64(base)*scale + 0.5)
+	if n < 1 {
+		return 1
+	}
+	return n
 }
 
 // rowsAffected là phép kiểm duy nhất chống ghi hai lần.

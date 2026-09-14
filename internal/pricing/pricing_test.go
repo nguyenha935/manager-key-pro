@@ -340,11 +340,42 @@ func TestResolveForBillingTraMienPhiKhiChuaCoGia(t *testing.T) {
 // Không có vế này thì một model miễn phí vẫn giữ nửa credit của ví, và người
 // số dư 0 — đúng nhóm hay chạm vào model miễn phí nhất — vẫn bị chặn ngay cửa.
 func TestHoldAmountBangKhongKhiMienPhi(t *testing.T) {
-	if got := HoldAmount(FreeRate()); got != 0 {
-		t.Fatalf("giữ chỗ cho lượt miễn phí = %d micro, muốn 0", got)
+	if got := HoldAmount(FreeRate(), DefaultHoldScale); got != 0 {
+		t.Fatalf("hold cho lượt miễn phí = %d micro, muốn 0", got)
 	}
-	if got := HoldAmount(Rate{HoldMultiplier: 1.5}); got <= 0 {
-		t.Fatalf("giữ chỗ cho lượt thường = %d micro, phải lớn hơn 0", got)
+	if got := HoldAmount(Rate{HoldMultiplier: 1.5}, DefaultHoldScale); got <= 0 {
+		t.Fatalf("hold cho lượt thường = %d micro, phải lớn hơn 0", got)
+	}
+}
+
+// TestHeSoHoldCuaNguoiVanHanh canh cái núm mà người vận hành cầm.
+//
+// Ba điều: 0 là TẮT chứ không phải một giá trị hỏng, hệ số nhân đúng tỷ lệ, và
+// mặc định giữ nguyên hành vi cũ để một bản nâng cấp không lặng lẽ đổi số tiền
+// thu trước của một hệ đang chạy.
+func TestHeSoHoldCuaNguoiVanHanh(t *testing.T) {
+	rate := Rate{HoldMultiplier: 1.5}
+	nen := HoldAmount(rate, DefaultHoldScale)
+
+	if got := HoldAmount(rate, 0); got != 0 {
+		t.Fatalf("hệ số 0 mà vẫn hold %d micro", got)
+	}
+	if got := HoldAmount(rate, -1); got != 0 {
+		t.Fatalf("hệ số âm phải coi như tắt, đang hold %d micro", got)
+	}
+	if got := HoldAmount(rate, 2); got != nen*2 {
+		t.Fatalf("hệ số 2 hold %d micro, muốn %d", got, nen*2)
+	}
+	if got := HoldAmount(rate, 0.5); got != nen/2 {
+		t.Fatalf("hệ số 0,5 hold %d micro, muốn %d", got, nen/2)
+	}
+	// Lượt tính theo lần gọi cũng phải theo cùng cái núm ấy.
+	perCall := Rate{PerCallCredit: 2, HoldMultiplier: 1}
+	if got := HoldAmount(perCall, 0); got != 0 {
+		t.Fatalf("lượt tính theo lần gọi không nghe hệ số 0: %d micro", got)
+	}
+	if got := HoldAmount(perCall, 3); got != HoldAmount(perCall, 1)*3 {
+		t.Fatalf("lượt tính theo lần gọi không nhân đúng tỷ lệ: %d micro", got)
 	}
 }
 
