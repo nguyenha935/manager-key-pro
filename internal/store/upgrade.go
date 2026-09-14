@@ -294,3 +294,31 @@ func upgradeV3ToV4(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV4ToV5 mở đường cho phép tự map giá và cho phép giải mã tên model.
+//
+// Ba cột, đều có mặc định nên không hàng nào phải chép lại. Và KHÔNG cần dựng
+// lại khung nhìn: schema.sql tự xoá rồi dựng lại request_view ở mỗi lần khởi
+// động, nên cột mới trên bảng request tự chảy qua. Bậc v2 lên v3 phải tự xoá
+// khung nhìn vì nó đổi một bảng mà khung nhìn gọi tên cột.
+func upgradeV4ToV5(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v5: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range []string{
+		`ALTER TABLE pricing_alias ADD COLUMN origin      TEXT NOT NULL DEFAULT 'admin'`,
+		`ALTER TABLE pricing_alias ADD COLUMN auto_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE requests      ADD COLUMN model_cloaked TEXT NOT NULL DEFAULT ''`,
+		`UPDATE schema_meta SET version = 5 WHERE id = 1`,
+	} {
+		if _, errExec := tx.ExecContext(ctx, step); errExec != nil {
+			return fmt.Errorf("nâng cấp v5: %w\n%s", errExec, step)
+		}
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("ghi nâng cấp v5: %w", errCommit)
+	}
+	return nil
+}
