@@ -1496,7 +1496,7 @@ function modelRow(m, on){
   let sub, tag = '';
   if (m.includes('*')){ sub = 'Mẫu tên, khớp mọi model bắt đầu bằng '+m.replace(/\*+$/, ''); tag = pill('mẫu *', 'info'); }
   else if (!p){ sub = 'Host không còn phục vụ'; tag = pill('không phục vụ', 'warn'); }
-  else if (p.origin === 'unpriced'){ sub = who+(who ? ' · ' : '')+'chưa có giá - bị chặn'; tag = pill('chưa có giá', 'bad'); }
+  else if (p.origin === 'unpriced'){ sub = who+(who ? ' · ' : '')+'chưa có giá, phục vụ miễn phí'; tag = pill('miễn phí', 'warn'); }
   else sub = who+(who ? ' · ' : '')+fmtUsdShort(p.input_per_mtok)+' / '+fmtUsdShort(p.output_per_mtok);
   return '<label class="tree-c m3'+(on ? ' on' : '')+'" data-text="'+esc(m.toLowerCase())+'"><input type="checkbox" value="'+esc(m)+'"'+(on ? ' checked' : '')+' onchange="mpChanged(this)"><div class="who"><span class="mono">'+esc(m)+'</span><small>'+esc(sub)+'</small></div>'+tag+'</label>';
 }
@@ -1912,14 +1912,14 @@ const originKind = r => r.admin_set ? 'admin' : r.origin === 'unpriced' ? 'unpri
 function originPill(r){
   const k = originKind(r);
   if (k === 'admin') return pill('admin đặt', 'ink');
-  if (k === 'unpriced') return pill('chưa có giá', 'bad');
+  if (k === 'unpriced') return pill('miễn phí, chưa có giá', 'warn');
   if (k === 'base') return pill('nguồn · '+String(r.origin).slice(5), 'ok');
   if (k === 'alias') return pill('tên gọi khác → '+String(r.origin).slice(6), 'info');
   return pill(r.origin||'?');
 }
 const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximumFractionDigits: 4}) : '<span class="muted">-</span>';
 async function renderPricing(){
-  const [eff, mults, cpa, fx, alias] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias')]);
+  const [eff, mults, cpa, fx, alias, free] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]}))]);
   _mults = mults.multipliers || [];
   _cpaAuths = cpa.auths || [];
   _cpaGone = Number(cpa.gone||0);
@@ -1933,12 +1933,12 @@ async function renderPricing(){
   if (priceTab === 'heso') body = pricingMultTab(providers);
   else if (priceTab === 'cred') body = pricingCredTab(providers);
   else if (priceTab === 'tygia') body = pricingFxTab(fx);
-  else body = pricingEffTab(rows, eff, providers, alias.alias||[], sync);
+  else body = pricingEffTab(rows, eff, providers, alias.alias||[], sync, free.unpriced||[]);
   return head + pageTabs(tabs, priceTab, id => 'priceTabPick(\''+id+'\')') + body;
 }
 const SYNC_STATE = {ok: ['ok', 'ok'], empty: ['không công bố giá', ''], degraded: ['trả thiếu, giữ bảng cũ', 'warn'], error: ['lỗi', 'bad']};
 function syncSourceLine(s){ const m = SYNC_STATE[s.state] || [s.state||'?', '']; return '<span style="display:inline-flex;gap:5px;align-items:center" title="'+esc(s.error||'')+'">'+esc(String(s.source).replace(/^provider:/, ''))+' '+pill((s.ok ? fmtInt(s.models)+' model' : m[0]), m[1])+'</span>'; }
-function pricingEffTab(rows, eff, providers, aliases, sync){
+function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
   const priceRows = rows.map(r => tr([
     td(two('<span class="mono">'+esc(r.model)+'</span>', esc(r.provider||r.owned_by||'')+(r.served ? '' : ' · Host không phục vụ'))),
@@ -1946,18 +1946,36 @@ function pricingEffTab(rows, eff, providers, aliases, sync){
     td(originPill(r)),
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
-  const aliasRows = aliases.map(a => tr([td('<span class="mono">'+esc(a.alias)+'</span>'), td('<span class="mono">'+esc(a.target)+'</span>'), td(esc(a.note||''), 'muted'), td(ibtn('trash', 'delAlias(\''+esc(a.alias)+'\')', 'sm', 'Bỏ'), 'r')]));
+  /* Hàng tự map và hàng người vận hành tự khai nằm chung một bảng nhưng phải
+   * phân biệt được: bỏ một hàng tự map để lại bia mộ, còn bỏ một hàng tự khai
+   * là xoá hẳn. Hai việc khác nhau sau cùng một cú bấm. */
+  const aliasRows = aliases.map(a => tr([
+    td('<span class="mono">'+esc(a.alias)+'</span>'),
+    td('<span class="mono">'+esc(a.target)+'</span>'),
+    td(a.origin === 'auto' ? pill('tự map', 'info') : a.origin === 'blocked' ? pill('đã bỏ', '') : pill('người vận hành', 'ink')),
+    td(esc(a.note||''), 'muted'),
+    td(a.origin === 'blocked' ? '' : ibtn('trash', 'delAlias(\''+esc(a.alias)+'\')', 'sm', 'Bỏ'), 'r'),
+  ]));
+  const freeRows = (unpriced||[]).map(u => tr([
+    td('<span class="mono">'+esc(u.model)+'</span>'),
+    td(fmtInt(u.free_requests), 'r'),
+    td(fmtInt(u.free_tokens), 'r'),
+    td(fmtShortDate(u.last_seen), 'r'),
+    td(btn('Đặt giá', 'sm', '', 'editPrice(\''+esc(u.model)+'\')'), 'r'),
+  ]));
   return '<div class="toolbar" style="grid-template-columns:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
     + ctl('Tìm model', inp('pf-q', priceFilter.q, 'tên model', 'search', 'onkeydown="if(event.key===\'Enter\')priceApply()"'))
     + ctl('Nguồn giá', sel('pf-origin', [['','Tất cả'],['admin','Admin đặt'],['base','Nguồn đồng bộ'],['alias','Tên gọi khác'],['unpriced','Chưa có giá']], priceFilter.origin, 'onchange="priceApply()"'))
     + ctl('Nhà cung cấp', sel('pf-provider', [['','Tất cả']].concat(provOpts.map(p => [p, p])), priceFilter.provider, 'onchange="priceApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'priceApply()')+btn('Đặt giá model khác', 'sm', 'plus', 'editPrice(\'\')')+'</div></div>'
-    + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('nhà cung cấp', 'ok')+'›'+pill('công khai')+'›'+pill('chưa có giá → chặn', 'bad')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('nhà cung cấp', 'ok')+'›'+pill('công khai')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
     + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
     + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Giữ chỗ'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
-    + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
-    + table(['Tên gọi khác', 'Model đích', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào');
+    + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
+    + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
+    + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn', '', 'warn')
+    + table(['Model', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
 }
 function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('pf-origin'), provider: val('pf-provider')}; navigate('pricing'); }
 async function editPrice(model){
@@ -1965,7 +1983,7 @@ async function editPrice(model){
   if (model){ try { cur = (await apiGet('/pricing/effective?model='+encodeURIComponent(model))).resolved || null; } catch(e){} }
   const g = k => cur && cur[k] ? cur[k]/1e6 : '';
   showDialog({ head: model ? 'Giá admin cho '+esc(model) : 'Đặt giá cho một model', width: 620,
-    body: '<p class="note">'+(cur ? 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.' : (model ? 'Model này chưa có giá ở nguồn nào nên đang bị chặn.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
+    body: '<p class="note">'+(cur ? 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.' : (model ? 'Model này chưa có giá ở nguồn nào nên đang được phục vụ miễn phí.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
       + '<div class="field-grid"><div class="f12">'+ctl('Model', inp('pr-model', model||'', 'ví dụ: claude-sonnet-5', 'text', model ? 'readonly' : ''))+'</div>'
       + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', g('input_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', g('output_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
       + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', g('cache_read_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', g('cache_write_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'

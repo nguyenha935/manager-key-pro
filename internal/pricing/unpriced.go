@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -44,6 +45,14 @@ type UnpricedRow struct {
 	FirstSeen   int64  `json:"first_seen"`
 	LastSeen    int64  `json:"last_seen"`
 	Hits        int64  `json:"hits"`
+	// FreeRequests và FreeTokens là phần ĐÃ phục vụ không công, đọc từ ảnh chụp
+	// đơn giá của các dòng đã chốt.
+	//
+	// Hits chỉ đếm số lần cổng vào gặp cái tên này; hai con số dưới mới nói
+	// được cái giá của việc chưa đặt giá, và đó là con số làm người vận hành
+	// hành động.
+	FreeRequests int64 `json:"free_requests"`
+	FreeTokens   int64 `json:"free_tokens"`
 }
 
 // Unpriced đọc danh sách model chưa có giá, và lọc lại bằng phép giải hiện tại.
@@ -71,6 +80,7 @@ func Unpriced(db *store.DB) ([]UnpricedRow, error) {
 			resolved = append(resolved, r.Model)
 			continue
 		}
+		r.FreeRequests, r.FreeTokens = freeServed(db, r.Model)
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -111,4 +121,24 @@ func SetAlias(db *store.DB, alias, target, note string) error {
 		return fmt.Errorf("đặt tên gọi khác %q: %w", a, err)
 	}
 	return nil
+}
+
+// freeServed đếm phần đã phục vụ không công của một model.
+//
+// Nhận ra bằng XUẤT XỨ trong ảnh chụp đơn giá chứ không bằng cost_micro = 0:
+// một lượt gọi hỏng cũng chốt 0 đồng, và một model admin cố ý đặt giá 0 cũng
+// vậy. Chỉ xuất xứ nói được nguyên nhân.
+//
+// Lỗi đọc trả về hai số 0 chứ không nổi lên: đây là một con số phụ trên màn
+// hình, nó không đáng làm cả danh sách hỏng.
+func freeServed(db *store.DB, model string) (requests, tokens int64) {
+	var r, t sql.NullInt64
+	if err := db.SQL().QueryRow(`
+		SELECT count(*), COALESCE(sum(total_tokens), 0)
+		  FROM settlements
+		 WHERE model = ? AND rate_json LIKE ?`,
+		model, "%\"origin\":\""+OriginUnpricedFree+"\"%").Scan(&r, &t); err != nil {
+		return 0, 0
+	}
+	return r.Int64, t.Int64
 }

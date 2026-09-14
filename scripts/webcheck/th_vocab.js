@@ -91,6 +91,10 @@ const VOCAB = [
   'Ghi cache',             // quy tắc 2: cùng cặp với 'Đọc cache' đã có
   'Nguồn phát hiện',       // quy tắc 1: credential thấy được từ những nguồn nào
   'Người dùng',            // quy tắc 2: khác 'Username' vì đây là MÃ người dùng
+  'Xuất xứ',               // quy tắc 1: hàng tên gọi khác do ai sinh ra, người vận hành hay lượt tự map
+  'Request miễn phí',      // quy tắc 1: số request đã phục vụ không công của một model chưa có giá
+  'Token miễn phí',        // quy tắc 2: cùng cặp với hàng trên, đo bằng token
+  'Lần gặp cuối',          // quy tắc 2: khác 'Lần gọi cuối' vì đây là lần cổng vào GẶP tên model
 
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
