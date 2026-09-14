@@ -48,7 +48,7 @@ func newHarness(t *testing.T) *harness {
 	app := &App{DB: db, Secret: []byte("0123456789abcdef0123456789abcdef")}
 	app.Engine = &request.Engine{
 		DB:       db,
-		Ledger:   money.Ledger{Quota: quotaAdapter{}, Wallet: walletAdapter{}},
+		Ledger:   money.Ledger{Quota: quotaAdapter{db: db}, Wallet: walletAdapter{}},
 		Gate:     gateAdapter{db: db, served: func(string) (bool, bool) { return true, true }},
 		Served:   alwaysServed{},
 		Settings: settingsAdapter{db: db},

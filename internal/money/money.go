@@ -98,6 +98,13 @@ type Quota interface {
 	Refund(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// MarkStates tính lại trạng thái dẫn xuất của mọi gói trên key.
 	MarkStates(tx *sql.Tx, keyID string, now int64) error
+	// RenewDue đẩy mọi gói chu kỳ đã hết cửa sổ sang cửa sổ kế.
+	//
+	// KHÔNG nhận giao dịch, khác mọi hàm còn lại ở đây, và đó là chuyện bắt
+	// buộc chứ không phải cho tiện: phép làm mới dùng so-sánh-rồi-đổi trên
+	// từng dòng và mỗi lần đổi phải chốt riêng, nên nó không chạy được bên
+	// trong giao dịch giữ chỗ. Người gọi phải chạy nó TRƯỚC khi mở giao dịch.
+	RenewDue(keyID string, now int64) error
 }
 
 // Wallet là mặt tiếp xúc với ví. Đúng một hàm, vì ví chỉ có đúng một đường đổi

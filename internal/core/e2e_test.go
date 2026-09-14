@@ -414,7 +414,7 @@ func TestKhoiDongLaiThiDongRequestConTreo(t *testing.T) {
 	// Tiến trình chết ở đây: bộ gom số liệu trong bộ nhớ mất theo.
 	h.engine = &request.Engine{
 		DB:       h.db,
-		Ledger:   money.Ledger{Quota: quotaAdapter{}, Wallet: walletAdapter{}},
+		Ledger:   money.Ledger{Quota: quotaAdapter{db: h.db}, Wallet: walletAdapter{}},
 		Gate:     gateAdapter{db: h.db, served: func(string) (bool, bool) { return true, true }},
 		Served:   alwaysServed{},
 		Settings: settingsAdapter{db: h.db},

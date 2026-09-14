@@ -164,6 +164,25 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	f.Multiplier = pricing.EffectiveMultiplier(e.DB, "", "", key.ID)
 	f.RateSnapshot = pricing.Snapshot(resolved, f.Multiplier)
 
+	// Làm mới chu kỳ TRƯỚC khi hỏi gói nào còn dùng được.
+	//
+	// EligibleChain loại một dòng rolling ngay khi cycle_end <= now, và chú
+	// thích của chính nó dặn người gọi phải chạy RenewDue trước. Đường quản trị
+	// có làm, đường request thì không, nên một gói vừa đi qua ranh giới chu kỳ
+	// bị coi là hết sạch cho tới khi tình cờ có người mở trang quản trị.
+	//
+	// Đo trên production ngày 14 và 15 tháng 9: một key có gói một tỷ credit,
+	// dùng chưa tới sáu triệu, bị trả 429 hai mươi hai lần, và cả hai mươi hai
+	// lần đều nằm trong vài phút ngay sau một ranh giới chu kỳ, không lần nào
+	// giữa chu kỳ.
+	//
+	// Lỗi ở đây KHÔNG từ chối request. Nếu không làm mới được thì phép canh
+	// ngay dưới vẫn chạy đúng như trước, và một lỗi đọc thật sự sẽ rơi vào
+	// nhánh 503 của chính phép giữ chỗ.
+	if err := e.Ledger.Quota.RenewDue(f.KeyID, at); err != nil {
+		logf("làm mới chu kỳ gói của key %s: %v", f.KeyID, err)
+	}
+
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
 		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
