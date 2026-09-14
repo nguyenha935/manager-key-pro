@@ -140,6 +140,7 @@ func Routes(app *App) []Route {
 		{"POST", "/keys/status", bind(app, keysStatus), "key.status"},
 		{"POST", "/keys/reveal", bind(app, keysReveal), "key.reveal"},
 
+		{"GET", "/keys/state", bind(app, keysState), ""},
 		{"GET", "/keys/packages", bind(app, keyPlansList), ""},
 		{"POST", "/keys/packages", bind(app, keyPlansAttach), "key.package.attach"},
 		{"DELETE", "/keys/packages", bind(app, keyPlansRemove), "key.package.remove"},
