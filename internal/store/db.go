@@ -9,6 +9,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"errors"
@@ -22,7 +23,7 @@ import (
 var schemaSQL string
 
 // SchemaVersion là phiên bản lược đồ mà mã nguồn này biết đọc.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // ErrSchemaMismatch báo tệp dữ liệu thuộc về một phiên bản khác.
 var ErrSchemaMismatch = errors.New("phiên bản lược đồ không khớp")
@@ -72,12 +73,23 @@ func Open(path string) (*DB, error) {
 // hàng trên tệp dữ liệu 160MB, làm quá trình khởi động mất hơn bốn phút, và
 // trong suốt bốn phút đó máy chủ chưa mở cổng nào nên toàn hệ thống trả lỗi.
 func (d *DB) prepare() error {
+	// Đọc phiên bản TRƯỚC khi áp lược đồ: khung nhìn của lược đồ mới gọi tên
+	// cột chưa có trên bảng cũ, nên bậc nâng cấp phải chạy trước.
+	var version int
+	errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
+	if errRow == nil && version == 1 {
+		if errUp := upgradeV1ToV2(context.Background(), d.sql); errUp != nil {
+			return errUp
+		}
+		version = 2
+	}
 	if _, errExec := d.sql.Exec(schemaSQL); errExec != nil {
 		return fmt.Errorf("áp lược đồ: %w", errExec)
 	}
-
-	var version int
-	errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
+	if errRow == nil && version == SchemaVersion {
+		return nil
+	}
+	errRow = d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
 		// Tệp dữ liệu mới.

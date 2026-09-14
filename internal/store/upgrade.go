@@ -1,0 +1,229 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+// upgradeV1ToV2 dựng lại sáu bảng để hàng log TỰ ĐỦ và để key, người dùng xoá
+// được theo ý người vận hành.
+//
+// Hai thay đổi, và chúng là một cặp:
+//
+//  1. requests thôi tham chiếu keys và users bằng khoá ngoại, và mang thêm bản
+//     chụp tên key, đuôi key, tên người dùng, nhãn và địa chỉ credential, nhà
+//     cung cấp — ghi NGAY lúc request được ghi. Một dòng log đọc được mà không
+//     cần bảng sống nào còn hàng: xoá credential ở máy chủ, xoá key, xoá người
+//     dùng, dòng log vẫn nói đúng những gì đã xảy ra.
+//  2. Vì log đã tự đủ, mọi ràng buộc "chặn xoá vì còn lịch sử" mất lý do tồn
+//     tại: xoá người dùng kéo theo key, gói, đơn hàng, phiên của họ; xoá key kéo
+//     theo gói và ràng buộc credential. Sổ cái ví và sổ hạn mức là bằng chứng
+//     nên không tham chiếu ai cả — chúng ở lại.
+//
+// SQLite không sửa được khoá ngoại tại chỗ, nên mỗi bảng được tạo lại rồi đổ
+// dữ liệu sang. Toàn bộ chạy trong MỘT giao dịch trên MỘT kết nối với kiểm tra
+// khoá ngoại tạm tắt, và kết thúc bằng foreign_key_check: hỏng ở đâu là lùi cả.
+func upgradeV1ToV2(ctx context.Context, db *sql.DB) error {
+	conn, errConn := db.Conn(ctx)
+	if errConn != nil {
+		return fmt.Errorf("mở kết nối nâng cấp: %w", errConn)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// Tắt khoá ngoại phải nằm NGOÀI giao dịch: SQLite bỏ qua lệnh này khi một
+	// giao dịch đang mở.
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("tắt kiểm khoá ngoại: %w", err)
+	}
+	defer func() { _, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`) }()
+
+	tx, errBegin := conn.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	steps := []string{
+		`DROP VIEW IF EXISTS request_view`,
+
+		// requests: bỏ khoá ngoại, thêm sáu cột chụp.
+		`CREATE TABLE requests_v2 (
+		    request_id       TEXT PRIMARY KEY,
+		    trace_id         TEXT NOT NULL DEFAULT '',
+		    key_id           TEXT NOT NULL,
+		    user_id          TEXT NOT NULL,
+		    key_name         TEXT NOT NULL DEFAULT '',
+		    key_last4        TEXT NOT NULL DEFAULT '',
+		    user_name        TEXT NOT NULL DEFAULT '',
+		    kind             TEXT NOT NULL DEFAULT 'chat',
+		    source_format    TEXT NOT NULL DEFAULT '',
+		    stream           INTEGER NOT NULL DEFAULT 0,
+		    model_requested  TEXT NOT NULL DEFAULT '',
+		    model_resolved   TEXT NOT NULL DEFAULT '',
+		    client_ip        TEXT NOT NULL DEFAULT '',
+		    request_path     TEXT NOT NULL DEFAULT '',
+		    request_bytes    INTEGER NOT NULL DEFAULT 0,
+		    request_chars    INTEGER NOT NULL DEFAULT 0,
+		    has_cache_control INTEGER NOT NULL DEFAULT 0,
+		    log_mode         TEXT NOT NULL DEFAULT '',
+		    selected_auth_id TEXT NOT NULL DEFAULT '',
+		    auth_label       TEXT NOT NULL DEFAULT '',
+		    auth_base_url    TEXT NOT NULL DEFAULT '',
+		    auth_provider    TEXT NOT NULL DEFAULT '',
+		    started_at       INTEGER NOT NULL,
+		    first_chunk_at   INTEGER NOT NULL DEFAULT 0,
+		    finalized_at     INTEGER,
+		    finalized_by     TEXT NOT NULL DEFAULT '',
+		    outcome          TEXT NOT NULL DEFAULT '',
+		    error_code       TEXT NOT NULL DEFAULT '',
+		    error_detail     TEXT NOT NULL DEFAULT '',
+		    http_status      INTEGER NOT NULL DEFAULT 0
+		)`,
+		// Bản chụp cho hàng CŨ lấy từ bảng sống một lần duy nhất, ở đây: đây là
+		// lần cuối các bảng đó còn được hỏi thay cho log.
+		`INSERT INTO requests_v2 (request_id, trace_id, key_id, user_id,
+		    key_name, key_last4, user_name,
+		    kind, source_format, stream, model_requested, model_resolved, client_ip,
+		    request_path, request_bytes, request_chars, has_cache_control, log_mode,
+		    selected_auth_id, auth_label, auth_base_url, auth_provider,
+		    started_at, first_chunk_at, finalized_at, finalized_by,
+		    outcome, error_code, error_detail, http_status)
+		 SELECT r.request_id, r.trace_id, r.key_id, r.user_id,
+		    COALESCE(k.name, ''), COALESCE(k.last4, ''), COALESCE(u.username, ''),
+		    r.kind, r.source_format, r.stream, r.model_requested, r.model_resolved, r.client_ip,
+		    r.request_path, r.request_bytes, r.request_chars, r.has_cache_control, r.log_mode,
+		    r.selected_auth_id, COALESCE(a.label, ''), COALESCE(a.base_url, ''), COALESCE(a.provider, ''),
+		    r.started_at, r.first_chunk_at, r.finalized_at, r.finalized_by,
+		    r.outcome, r.error_code, r.error_detail, r.http_status
+		   FROM requests r
+		   LEFT JOIN keys k ON k.id = r.key_id
+		   LEFT JOIN users u ON u.id = r.user_id
+		   LEFT JOIN upstream_accounts a ON a.id = r.selected_auth_id`,
+		`DROP TABLE requests`,
+		`ALTER TABLE requests_v2 RENAME TO requests`,
+
+		// keys: xoá người dùng kéo theo key.
+		`CREATE TABLE keys_v2 (
+		    id                 TEXT PRIMARY KEY,
+		    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		    key_hash           TEXT NOT NULL UNIQUE,
+		    key_cipher         BLOB NOT NULL,
+		    key_nonce          BLOB NOT NULL,
+		    prefix             TEXT NOT NULL DEFAULT '',
+		    last4              TEXT NOT NULL DEFAULT '',
+		    name               TEXT NOT NULL DEFAULT '',
+		    status             TEXT NOT NULL DEFAULT 'active',
+		    expires_at         INTEGER NOT NULL DEFAULT -1,
+		    overflow_to_wallet INTEGER NOT NULL DEFAULT 0,
+		    allowed_models     TEXT NOT NULL DEFAULT '[]',
+		    allowed_providers  TEXT NOT NULL DEFAULT '[]',
+		    ip_allowlist       TEXT NOT NULL DEFAULT '[]',
+		    rpm                INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
+		    log_mode           TEXT NOT NULL DEFAULT '',
+		    created_at         INTEGER NOT NULL,
+		    updated_at         INTEGER NOT NULL,
+		    last_used_at       INTEGER NOT NULL DEFAULT 0
+		)`,
+		`INSERT INTO keys_v2 SELECT id, user_id, key_hash, key_cipher, key_nonce, prefix, last4, name,
+		    status, expires_at, overflow_to_wallet, allowed_models, allowed_providers, ip_allowlist,
+		    rpm, log_mode, created_at, updated_at, last_used_at FROM keys`,
+		`DROP TABLE keys`,
+		`ALTER TABLE keys_v2 RENAME TO keys`,
+
+		// key_packages: xoá người dùng kéo theo gói của họ.
+		`CREATE TABLE key_packages_v2 (
+		    id             TEXT PRIMARY KEY,
+		    key_id         TEXT NOT NULL REFERENCES keys(id) ON DELETE CASCADE,
+		    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		    package_id     TEXT REFERENCES packages(id) ON DELETE SET NULL,
+		    group_id       TEXT NOT NULL,
+		    group_priority INTEGER NOT NULL DEFAULT 0,
+		    quota_mode     TEXT NOT NULL DEFAULT 'lifetime',
+		    dimension      TEXT NOT NULL,
+		    total_amount   INTEGER,
+		    used_amount    INTEGER NOT NULL DEFAULT 0 CHECK (used_amount >= 0),
+		    window_hours   INTEGER NOT NULL DEFAULT 0 CHECK (window_hours >= 0),
+		    cycle_start    INTEGER NOT NULL DEFAULT 0,
+		    cycle_end      INTEGER NOT NULL DEFAULT 0,
+		    valid_until    INTEGER NOT NULL DEFAULT -1,
+		    status         TEXT NOT NULL DEFAULT 'active',
+		    created_at     INTEGER NOT NULL,
+		    updated_at     INTEGER NOT NULL,
+		    created_by     TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT INTO key_packages_v2 SELECT id, key_id, user_id, package_id, group_id, group_priority,
+		    quota_mode, dimension, total_amount, used_amount, window_hours, cycle_start, cycle_end,
+		    valid_until, status, created_at, updated_at, created_by FROM key_packages`,
+		`DROP TABLE key_packages`,
+		`ALTER TABLE key_packages_v2 RENAME TO key_packages`,
+
+		// orders: xoá người dùng kéo theo đơn; xoá gói trong danh mục thì đơn
+		// mất liên kết chứ không chặn.
+		`CREATE TABLE orders_v2 (
+		    id           TEXT PRIMARY KEY,
+		    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		    package_id   TEXT REFERENCES packages(id) ON DELETE SET NULL,
+		    key_id       TEXT REFERENCES keys(id) ON DELETE SET NULL,
+		    kind         TEXT NOT NULL,
+		    price_credit INTEGER NOT NULL,
+		    status       TEXT NOT NULL,
+		    created_at   INTEGER NOT NULL
+		)`,
+		`INSERT INTO orders_v2 SELECT id, user_id, package_id, key_id, kind, price_credit, status, created_at FROM orders`,
+		`DROP TABLE orders`,
+		`ALTER TABLE orders_v2 RENAME TO orders`,
+
+		// credit_ledger: sổ cái là bằng chứng, không tham chiếu ai.
+		`CREATE TABLE credit_ledger_v2 (
+		    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		    user_id       TEXT NOT NULL,
+		    key_id        TEXT NOT NULL DEFAULT '',
+		    delta         INTEGER NOT NULL,
+		    reason        TEXT NOT NULL,
+		    ref_id        TEXT NOT NULL DEFAULT '',
+		    channel       TEXT NOT NULL DEFAULT '',
+		    balance_after INTEGER NOT NULL,
+		    created_at    INTEGER NOT NULL
+		)`,
+		`INSERT INTO credit_ledger_v2 SELECT id, user_id, key_id, delta, reason, ref_id, channel,
+		    balance_after, created_at FROM credit_ledger`,
+		`DROP TABLE credit_ledger`,
+		`ALTER TABLE credit_ledger_v2 RENAME TO credit_ledger`,
+
+		// hold_lines: gói bị xoá kéo theo dòng giữ chỗ của nó.
+		`CREATE TABLE hold_lines_v2 (
+		    request_id     TEXT NOT NULL REFERENCES holds(request_id) ON DELETE CASCADE,
+		    key_package_id TEXT NOT NULL REFERENCES key_packages(id) ON DELETE CASCADE,
+		    dimension      TEXT NOT NULL,
+		    amount         INTEGER NOT NULL,
+		    PRIMARY KEY (request_id, key_package_id)
+		)`,
+		`INSERT INTO hold_lines_v2 SELECT request_id, key_package_id, dimension, amount FROM hold_lines`,
+		`DROP TABLE hold_lines`,
+		`ALTER TABLE hold_lines_v2 RENAME TO hold_lines`,
+
+		`UPDATE schema_meta SET version = 2 WHERE id = 1`,
+	}
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp lược đồ 1→2 (%.60s): %w", step, err)
+		}
+	}
+
+	// Kiểm khoá ngoại TRƯỚC khi cam kết: một hàng mồ côi lọt qua bước đổ dữ
+	// liệu là một hàng sẽ làm phép xoá theo tầng dừng giữa chừng về sau.
+	rows, errCheck := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if errCheck != nil {
+		return fmt.Errorf("kiểm khoá ngoại sau nâng cấp: %w", errCheck)
+	}
+	var violations int
+	for rows.Next() {
+		violations++
+	}
+	_ = rows.Close()
+	if violations > 0 {
+		return fmt.Errorf("nâng cấp lược đồ 1→2: %d hàng vi phạm khoá ngoại, lùi lại", violations)
+	}
+	return tx.Commit()
+}

@@ -185,13 +185,25 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 		cacheCtl = 1
 	}
 	return e.DB.Tx(func(tx *sql.Tx) error {
+		// Bản chụp tên key và tên người dùng ghi NGAY vào hàng log. Đây là lần
+		// duy nhất bảng sống được hỏi cho dòng log này; từ đây về sau dòng log
+		// không cần key hay người dùng còn tồn tại.
+		var keyName, keyLast4, userName string
+		if err := tx.QueryRow(`
+			SELECT k.name, k.last4, COALESCE(u.username, '')
+			  FROM keys k LEFT JOIN users u ON u.id = k.user_id
+			 WHERE k.id = ?`, f.KeyID).Scan(&keyName, &keyLast4, &userName); err != nil {
+			return fmt.Errorf("chụp tên key cho request: %w", err)
+		}
 		if _, err := tx.Exec(`
-			INSERT INTO requests (request_id, trace_id, key_id, user_id, kind,
+			INSERT INTO requests (request_id, trace_id, key_id, user_id,
+				key_name, key_last4, user_name, kind,
 				source_format, stream, model_requested, model_resolved, client_ip,
 				request_path, request_bytes, request_chars, has_cache_control,
 				log_mode, started_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			f.RequestID, in.TraceID, f.KeyID, f.UserID, f.Kind,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			f.RequestID, in.TraceID, f.KeyID, f.UserID,
+			keyName, keyLast4, userName, f.Kind,
 			f.SourceFormat, stream, f.Model, f.ModelResolved, ip,
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
 			f.LogMode, f.StartedAt); err != nil {

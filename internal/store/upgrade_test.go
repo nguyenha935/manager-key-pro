@@ -1,0 +1,83 @@
+package store
+
+import (
+	"database/sql"
+	"os"
+	"testing"
+)
+
+// TestNangCapTrenBanSaoProd chạy bậc nâng cấp 1→2 trên một BẢN SAO của tệp dữ
+// liệu thật, do biến môi trường MKP_UPGRADE_DB trỏ tới. Không có biến thì bỏ
+// qua: phép kiểm này là bước bắt buộc trước khi triển khai, không phải phép
+// kiểm chạy mọi lúc.
+//
+// Nó canh ba thứ: số hàng từng bảng không đổi, không hàng nào vi phạm khoá
+// ngoại, và bản chụp tên đã được điền cho mọi request có key còn tồn tại.
+func TestNangCapTrenBanSaoProd(t *testing.T) {
+	path := os.Getenv("MKP_UPGRADE_DB")
+	if path == "" {
+		t.Skip("đặt MKP_UPGRADE_DB=<bản sao mkp.db> để chạy")
+	}
+	raw, errOpen := sql.Open("sqlite", path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	count := func(table string) int {
+		var n int
+		if err := raw.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatalf("đếm %s: %v", table, err)
+		}
+		return n
+	}
+	tables := []string{"requests", "keys", "key_packages", "orders", "credit_ledger", "hold_lines", "settlements", "attempts", "holds"}
+	before := map[string]int{}
+	for _, tb := range tables {
+		before[tb] = count(tb)
+	}
+	_ = raw.Close()
+
+	db, errDB := Open(path)
+	if errDB != nil {
+		t.Fatalf("mở và nâng cấp: %v", errDB)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản sau nâng cấp = %d (%v), mong %d", version, err, SchemaVersion)
+	}
+	for _, tb := range tables {
+		var n int
+		if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM ` + tb).Scan(&n); err != nil {
+			t.Fatalf("đếm %s sau nâng cấp: %v", tb, err)
+		}
+		if n != before[tb] {
+			t.Errorf("%s: %d hàng trước, %d hàng sau", tb, before[tb], n)
+		}
+	}
+	rows, errFK := db.SQL().Query(`PRAGMA foreign_key_check`)
+	if errFK != nil {
+		t.Fatal(errFK)
+	}
+	bad := 0
+	for rows.Next() {
+		bad++
+	}
+	_ = rows.Close()
+	if bad != 0 {
+		t.Errorf("%d hàng vi phạm khoá ngoại sau nâng cấp", bad)
+	}
+	var missing int
+	if err := db.SQL().QueryRow(`
+		SELECT COUNT(*) FROM requests r
+		 WHERE r.key_name = '' AND r.key_last4 = ''
+		   AND EXISTS (SELECT 1 FROM keys k WHERE k.id = r.key_id)`).Scan(&missing); err != nil {
+		t.Fatal(err)
+	}
+	if missing != 0 {
+		t.Errorf("%d request có key còn tồn tại mà không được chụp tên", missing)
+	}
+	var withAuth, labeled int
+	_ = db.SQL().QueryRow(`SELECT COUNT(*), SUM(auth_label <> '' OR auth_base_url <> '') FROM requests WHERE selected_auth_id <> ''`).Scan(&withAuth, &labeled)
+	t.Logf("request có credential: %d, đã chụp nhãn/địa chỉ: %d", withAuth, labeled)
+}
