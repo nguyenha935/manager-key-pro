@@ -102,6 +102,9 @@ const VOCAB = [
   'Token vào / ra', 'Trạng thái', 'Tầng giới thiệu sâu nhất', 'Tổng thưởng', 'Tỷ lệ dùng',
   'Tỷ trọng', 'Thiết bị', 'Phiên', 'Username', 'Đại lượng đo', 'Đọc cache', 'Đối tượng',
   'Độ trễ', 'Ưu tiên',
+  // Bảng ba nguồn số trong modal chi tiết: ô chứa TÊN NGUỒN của con số (nhà cung
+  // cấp khai, plugin đếm, máy chủ gửi) — quy tắc 3.
+  'Nguồn số',
 ];
 
 // Bốn tên thêm cho bảng người dùng và bảng phiên đăng nhập, kèm căn cứ:

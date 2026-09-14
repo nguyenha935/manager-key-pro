@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -119,7 +118,8 @@ func DeletePreflight(db *store.DB, userID string) (Counts, error) {
 	return countAll(db.SQL(), userID)
 }
 
-// Delete xoá cứng một tài khoản, và CHỈ khi bản đếm sạch trơn.
+// Delete xoá cứng một tài khoản theo ý người vận hành, kéo theo mọi thứ thuộc
+// về họ; trả về bản đếm của những gì đã đi theo.
 //
 // Bản đếm chạy LẠI bên trong giao dịch chứ không tin vào lần gọi trước của
 // cổng: giữa lúc người vận hành bấm và lúc câu DELETE chạy, người dùng vẫn có
@@ -141,10 +141,11 @@ func Delete(db *store.DB, userID string) (Counts, error) {
 		if errCount != nil {
 			return errCount
 		}
+		// Bản đếm trả về để nói cho người vận hành biết cái gì vừa đi theo,
+		// KHÔNG để chặn. Log tự đủ (lược đồ 2) nên xoá người dùng kéo theo key,
+		// gói, đơn, phiên của họ là an toàn: dòng log và sổ cái không tham chiếu
+		// ai, chúng ở lại nguyên vẹn với tên đã chụp.
 		counts = inside
-		if blockers := inside.Blockers(); len(blockers) > 0 {
-			return fmt.Errorf("%w (%s)", ErrHasHistory, strings.Join(blockers, ", "))
-		}
 		result, errDelete := tx.Exec(`DELETE FROM users WHERE id = ?`, userID)
 		if errDelete != nil {
 			return fmt.Errorf("xoá người dùng: %w", errDelete)
