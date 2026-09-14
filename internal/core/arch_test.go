@@ -36,6 +36,8 @@ var layers = map[string]int{
 	"internal/pricing": 2,
 	"internal/policy":  2,
 	"internal/config":  2,
+	// Ảnh nền và bộ nền dựng sẵn: đọc ghi một bảng, không biết gì về tuyến.
+	"internal/ui": 2,
 	// Bậc 3: tiền, và những gói nói chuyện với máy chủ.
 	"internal/money":     3,
 	"internal/scheduler": 3,

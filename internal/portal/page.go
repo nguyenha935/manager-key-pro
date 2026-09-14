@@ -9,6 +9,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/ui"
 )
 
 //go:embed portal.html
@@ -25,6 +26,7 @@ var pageTemplate string
 // mở bằng trình duyệt được khi cần soi giao diện mà không chạy cả plugin.
 const (
 	errCodesPlaceholder = "/*__ERRCODES__*/"
+	bgPlaceholder       = "/*__BGSTYLE__*/"
 	basePlaceholder     = "__MKP_BASE__"
 	telegramPlaceholder = "__MKP_TELEGRAM_BOT__"
 )
@@ -66,9 +68,14 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "không có đường dẫn "+r.URL.Path)
 		return
 	}
+	base := MountPath(s.setting(settingPortalPath, DefaultPortalPath))
 	page := strings.NewReplacer(
-		basePlaceholder, MountPath(s.setting(settingPortalPath, DefaultPortalPath)),
+		basePlaceholder, base,
 		telegramPlaceholder, s.setting(settingTelegramBotUsername, ""),
+		// Ảnh nền là cài đặt đổi được lúc đang chạy, nên khối CSS của nó thay ở
+		// MỖI lần mở trang, giống hai giá trị trên.
+		bgPlaceholder, ui.StyleFor(s.setting(ui.SettingBackground, ui.DefaultBackground), base,
+			ui.BackgroundVersion(s.db)),
 	).Replace(pageWithLabels())
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -102,5 +109,28 @@ func (s *Server) brandAsset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	if _, err := w.Write(data); err != nil {
 		log.Printf("[mkp] ghi tệp ảnh thương hiệu: %v", err)
+	}
+}
+
+// uiBackground phục vụ ảnh nền người vận hành tải lên.
+//
+// Ảnh lấy từ gói ui chứ không chép sang đây: trang quản trị và trang người
+// dùng phải hiện CÙNG một cái nền, và hai bản chép là mời chúng lệch nhau.
+func (s *Server) uiBackground(w http.ResponseWriter, r *http.Request) {
+	asset, found, err := ui.LoadBackground(s.db)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "không đọc được ảnh nền")
+		return
+	}
+	if !found {
+		writeErr(w, http.StatusNotFound, "chưa có ảnh nền nào")
+		return
+	}
+	w.Header().Set("Content-Type", asset.ContentType)
+	// Đệm lâu là an toàn vì địa chỉ mang số hiệu bản: tải ảnh mới lên thì số
+	// hiệu đổi, tức địa chỉ đổi, tức trình duyệt hỏi lại.
+	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	if _, errWrite := w.Write(asset.Bytes); errWrite != nil {
+		log.Printf("[mkp] ghi ảnh nền: %v", errWrite)
 	}
 }

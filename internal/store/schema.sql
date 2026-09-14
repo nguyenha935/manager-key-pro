@@ -578,6 +578,20 @@ CREATE TABLE IF NOT EXISTS host_models (
 
 -- ---------------------------------------------------------------- chung
 
+-- Ảnh người vận hành tải lên cho phần trang trí. Mỗi lúc chỉ có một hàng, khoá
+-- là vai trò chứ không phải một mã sinh ra, nên bảng không phình và không có gì
+-- để liệt kê.
+--
+-- Ảnh KHÔNG nằm trong bảng settings: bảng ấy được đọc trọn mỗi lần mở một màn
+-- hình, nên vài trăm kilobyte ở đó là gánh nặng của mọi màn hình.
+CREATE TABLE IF NOT EXISTS ui_assets (
+    id           TEXT PRIMARY KEY,
+    content_type TEXT NOT NULL,
+    bytes        BLOB NOT NULL,
+    size         INTEGER NOT NULL,
+    uploaded_at  INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
