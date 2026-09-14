@@ -26,7 +26,10 @@ import (
 // phần hạn mức vừa trừ không hiện ra và phép tràn sang nhóm kế sẽ tính trên số
 // cũ; còn ghi qua kết nối khác thì đụng khoá ghi mà chính giao dịch này đang
 // giữ.
-type quotaAdapter struct{}
+//
+// Riêng RenewDue cầm kết nối chung chứ không cầm giao dịch, vì nó phải chốt
+// từng lần đẩy chu kỳ một.
+type quotaAdapter struct{ db *store.DB }
 
 func (quotaAdapter) Groups(tx *sql.Tx, keyID string, now int64) ([]money.Group, error) {
 	groups, err := plans.EligibleChainTx(tx, keyID, now)
@@ -56,6 +59,10 @@ func (quotaAdapter) Refund(tx *sql.Tx, keyPackageID string, amount int64,
 
 func (quotaAdapter) MarkStates(tx *sql.Tx, keyID string, now int64) error {
 	return plans.MarkStatesTx(tx, keyID, now)
+}
+
+func (q quotaAdapter) RenewDue(keyID string, now int64) error {
+	return plans.RenewDue(q.db, keyID, now)
 }
 
 func moveInput(keyPackageID string, amount int64, meta money.MoveMeta) plans.MoveInput {

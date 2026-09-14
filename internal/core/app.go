@@ -96,7 +96,7 @@ func (a *App) Boot(cfg config.Config) error {
 	a.Engine = &request.Engine{
 		DB: db,
 		Ledger: money.Ledger{
-			Quota:  quotaAdapter{},
+			Quota:  quotaAdapter{db: db},
 			Wallet: walletAdapter{},
 		},
 		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
