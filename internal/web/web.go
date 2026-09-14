@@ -35,6 +35,12 @@ const (
 	errCodesPlaceholder = "/*__ERRCODES__*/{}"
 	// sharedPlaceholder là chỗ lớp hàm dùng chung được thay vào.
 	sharedPlaceholder = "/*__SHARED__*/"
+	// bgPlaceholder là chỗ khối CSS của ảnh nền được thay vào.
+	//
+	// Nó nằm trong khối style chứ không do trang tự đặt sau khi hỏi máy chủ:
+	// một lượt hỏi thêm nghĩa là trang hiện nền cũ vài trăm mili giây rồi mới
+	// nhảy sang nền mới, và cú nhảy ấy nhìn như một lỗi.
+	bgPlaceholder = "/*__BGSTYLE__*/"
 )
 
 var (
@@ -56,10 +62,10 @@ func SharedJS() string {
 	return sharedJS
 }
 
-// AdminHTML trả trang quản trị đã nhúng đủ hai phần thay thế.
+// AdminHTML trả trang quản trị đã nhúng hai phần là hằng số của bản dựng.
 //
-// Phép thay chạy một lần: cả hai phần là hằng số của bản dựng, nên dựng lại
-// trang ở mỗi lần mở chỉ tốn việc mà không đổi kết quả.
+// Phép thay chạy một lần: cả hai phần không đổi lúc chạy, nên dựng lại trang ở
+// mỗi lần mở chỉ tốn việc mà không đổi kết quả.
 func AdminHTML() []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
@@ -67,6 +73,14 @@ func AdminHTML() []byte {
 		adminPage = []byte(page)
 	})
 	return adminPage
+}
+
+// AdminHTMLWithBackground là AdminHTML cộng khối CSS của ảnh nền.
+//
+// Phần này KHÔNG đệm được cùng phần trên: nó là cài đặt người vận hành đổi
+// được lúc đang chạy, và một bản đệm sẽ giữ cái nền cũ tới lần khởi động sau.
+func AdminHTMLWithBackground(style string) []byte {
+	return []byte(strings.Replace(string(AdminHTML()), bgPlaceholder, style, 1))
 }
 
 // APIPaths trả mọi đường dẫn API mà trang quản trị gọi tới.

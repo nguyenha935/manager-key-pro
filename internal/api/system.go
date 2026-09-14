@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/ui"
 	"github.com/nguyenha935/manager-key-pro/internal/web"
 )
 
@@ -537,10 +538,15 @@ func cpaSync(a *App, c *Ctx) (any, error) {
 // ------------------------------------------------------------- trang và ảnh
 
 func adminPage(a *App, c *Ctx) (any, error) {
+	values, errRead := readSettings(a)
+	if errRead != nil {
+		return nil, errRead
+	}
+	style := ui.StyleFor(values[ui.SettingBackground], routePrefix, ui.BackgroundVersion(a.DB))
 	return Response{
 		Status:      http.StatusOK,
 		ContentType: "text/html; charset=utf-8",
-		Body:        web.AdminHTML(),
+		Body:        web.AdminHTMLWithBackground(style),
 	}, nil
 }
 

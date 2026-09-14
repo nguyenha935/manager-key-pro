@@ -198,3 +198,48 @@ func TestNangCapV4LenV5(t *testing.T) {
 		t.Fatalf("khung nhìn không lộ cột mới: %v", err)
 	}
 }
+
+// TestNangCapV5LenV6 canh bậc thêm bảng ảnh giao diện.
+//
+// Bậc này chỉ gồm CREATE TABLE IF NOT EXISTS, nên phép kiểm hỏi đúng hai điều:
+// bảng có mặt sau khi nâng cấp, và không hàng dữ liệu nào bị đụng tới.
+func TestNangCapV5LenV6(t *testing.T) {
+	path := t.TempDir() + "/v5.db"
+	db, errOpen := Open(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	for _, step := range []string{
+		`INSERT INTO settings (key, value) VALUES ('ui_background', 'dots')`,
+		`DROP TABLE ui_assets`,
+		`UPDATE schema_meta SET version = 5 WHERE id = 1`,
+	} {
+		if _, err := db.SQL().Exec(step); err != nil {
+			t.Fatalf("dựng tệp v5: %v\n%s", err, step)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, errOpen = Open(path)
+	if errOpen != nil {
+		t.Fatalf("mở và nâng cấp v5 lên v6: %v", errOpen)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản = %d (%v), muốn %d", version, err, SchemaVersion)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO ui_assets (id, content_type, bytes, size, uploaded_at)
+		VALUES ('background', 'image/png', x'89504e47', 4, 1)`); err != nil {
+		t.Fatalf("bảng mới phải ghi được: %v", err)
+	}
+	var value string
+	if err := db.SQL().QueryRow(
+		`SELECT value FROM settings WHERE key = 'ui_background'`).Scan(&value); err != nil || value != "dots" {
+		t.Fatalf("cài đặt cũ = %q (%v), muốn dots", value, err)
+	}
+}

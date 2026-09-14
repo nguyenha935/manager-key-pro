@@ -194,6 +194,11 @@ func Routes(app *App) []Route {
 
 		{"GET", "/stats", bind(app, stats), ""},
 
+		{"GET", "/ui/background", bind(app, uiBackgroundGet), ""},
+		{"POST", "/ui/background", bind(app, uiBackgroundSet), "ui.background"},
+		{"DELETE", "/ui/background", bind(app, uiBackgroundDelete), "ui.background"},
+		{"GET", "/ui/background/file", bind(app, uiBackgroundFile), ""},
+
 		{"GET", "/brand", bind(app, brandAsset), ""},
 		{"GET", "/index.html", bind(app, adminPage), ""},
 		{"GET", "/", bind(app, adminPage), ""},
@@ -252,6 +257,7 @@ func Registration() ([]byte, error) {
 	reg.Resources = []regResource{
 		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: "Trang quản trị"},
 		{Path: routePrefix + "/brand"},
+		{Path: routePrefix + "/ui/background/file"},
 	}
 	raw, errMarshal := json.Marshal(reg)
 	if errMarshal != nil {

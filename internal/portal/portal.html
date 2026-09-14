@@ -16,6 +16,10 @@
   --info:#2d6cdf;--info-soft:color-mix(in srgb,var(--info) 9%,var(--paper));--info-border:color-mix(in srgb,var(--info) 40%,var(--line));
   --c-input:#2d6cdf;--c-output:#24836b;--c-cache:#a96708;--c-reason:#8657c8;--c-cost:#b83b43;
   --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
+  --aurora-a:color-mix(in srgb,var(--info) 13%,transparent);
+  --aurora-b:color-mix(in srgb,var(--ok) 11%,transparent);
+  --bg-pattern:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+  --bg-pattern-size:24px 24px;--bg-pattern-attach:scroll;
   --shadow:0 12px 34px rgba(45,42,38,.08);--shadow-sm:0 5px 18px rgba(45,42,38,.045);
   --font-body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
   --font-mono:ui-monospace,'SF Mono','Cascadia Code','JetBrains Mono',Menlo,Consolas,monospace;
@@ -28,13 +32,19 @@ html[data-theme="dark"]{
   --ok:#34c99a;--warn:#f0bd57;--bad:#e47c70;--info:#8eafff;
   --c-input:#8eafff;--c-output:#49d7aa;--c-cache:#f0bd57;--c-reason:#c4a2ff;--c-cost:#ff9b8f;
   --grid-line:color-mix(in srgb,var(--text-secondary) 7%,transparent);
+  --aurora-a:color-mix(in srgb,var(--info) 16%,transparent);
+  --aurora-b:color-mix(in srgb,var(--ok) 13%,transparent);
   --shadow:0 14px 34px rgba(0,0,0,.35);--shadow-sm:0 5px 18px rgba(0,0,0,.25);
   color-scheme:dark;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{min-height:100%}
+/* Nền đọc qua biến, không vẽ cứng: người vận hành đổi bộ nền hoặc tải ảnh
+   lên thì chỉ ba biến này đổi, còn quy tắc của body thì không. Khối thay vào
+   ngay dưới đặt lại đúng ba biến ấy. */
 body{color:var(--text-primary);font:13.5px/1.5 var(--font-body);-webkit-font-smoothing:antialiased;background-color:var(--bg-secondary);
-  background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);background-size:24px 24px}
+  background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-attachment:var(--bg-pattern-attach);background-position:center}
+/*__BGSTYLE__*/
 a{color:inherit;text-decoration:none;cursor:pointer}
 a:hover{color:var(--info)}
 .crumbs{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12.5px;color:var(--text-secondary)}
@@ -258,6 +268,15 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .pubcard .opt{background:var(--bg-primary)}
 .pubcard-foot{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}
 @media (max-width:760px){.pubcard-foot{grid-template-columns:1fr}}
+/* Bộ chọn nền: mỗi ô là một ô xem trước vẽ bằng chính CSS của bộ nền đó, nên
+   thứ người vận hành thấy đúng là thứ sẽ hiện ra. */
+.bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.bg-card{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
+.bg-card.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.bg-card .swatch{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line)}
+.bg-card .meta{padding:8px 10px}
+.bg-card .meta b{display:block;font-size:12.5px}
+.bg-card .meta small{color:var(--text-secondary);font-size:11px}
 .opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
 .opt.on{border-color:var(--ink)}
 .opt input[type=radio]{margin-top:3px}

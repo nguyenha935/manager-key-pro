@@ -322,3 +322,31 @@ func upgradeV4ToV5(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV5LenV6 thêm bảng ảnh giao diện.
+//
+// Một bậc chỉ gồm CREATE TABLE IF NOT EXISTS, nên nó chạy lại được và không
+// đụng tới một hàng dữ liệu nào đang có.
+func upgradeV5ToV6(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v5 lên v6: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`CREATE TABLE IF NOT EXISTS ui_assets (
+			id           TEXT PRIMARY KEY,
+			content_type TEXT NOT NULL,
+			bytes        BLOB NOT NULL,
+			size         INTEGER NOT NULL,
+			uploaded_at  INTEGER NOT NULL
+		)`,
+		`UPDATE schema_meta SET version = 6 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v5 lên v6 (%s): %w", step, err)
+		}
+	}
+	return tx.Commit()
+}

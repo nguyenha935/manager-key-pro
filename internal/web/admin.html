@@ -16,6 +16,10 @@
   --info:#2d6cdf;--info-soft:color-mix(in srgb,var(--info) 9%,var(--paper));--info-border:color-mix(in srgb,var(--info) 40%,var(--line));
   --c-input:#2d6cdf;--c-output:#24836b;--c-cache:#a96708;--c-reason:#8657c8;--c-cost:#b83b43;
   --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
+  --aurora-a:color-mix(in srgb,var(--info) 13%,transparent);
+  --aurora-b:color-mix(in srgb,var(--ok) 11%,transparent);
+  --bg-pattern:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+  --bg-pattern-size:24px 24px;--bg-pattern-attach:scroll;
   --shadow:0 12px 34px rgba(45,42,38,.08);--shadow-sm:0 5px 18px rgba(45,42,38,.045);
   --font-body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
   --font-mono:ui-monospace,'SF Mono','Cascadia Code','JetBrains Mono',Menlo,Consolas,monospace;
@@ -28,13 +32,19 @@ html[data-theme="dark"]{
   --ok:#34c99a;--warn:#f0bd57;--bad:#e47c70;--info:#8eafff;
   --c-input:#8eafff;--c-output:#49d7aa;--c-cache:#f0bd57;--c-reason:#c4a2ff;--c-cost:#ff9b8f;
   --grid-line:color-mix(in srgb,var(--text-secondary) 7%,transparent);
+  --aurora-a:color-mix(in srgb,var(--info) 16%,transparent);
+  --aurora-b:color-mix(in srgb,var(--ok) 13%,transparent);
   --shadow:0 14px 34px rgba(0,0,0,.35);--shadow-sm:0 5px 18px rgba(0,0,0,.25);
   color-scheme:dark;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{min-height:100%}
+/* Nền đọc qua biến, không vẽ cứng: người vận hành đổi bộ nền hoặc tải ảnh
+   lên thì chỉ ba biến này đổi, còn quy tắc của body thì không. Khối thay vào
+   ngay dưới đặt lại đúng ba biến ấy. */
 body{color:var(--text-primary);font:13.5px/1.5 var(--font-body);-webkit-font-smoothing:antialiased;background-color:var(--bg-secondary);
-  background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);background-size:24px 24px}
+  background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-attachment:var(--bg-pattern-attach);background-position:center}
+/*__BGSTYLE__*/
 a{color:inherit;text-decoration:none;cursor:pointer}
 a:hover{color:var(--info)}
 .crumbs{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12.5px;color:var(--text-secondary)}
@@ -258,6 +268,15 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .pubcard .opt{background:var(--bg-primary)}
 .pubcard-foot{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}
 @media (max-width:760px){.pubcard-foot{grid-template-columns:1fr}}
+/* Bộ chọn nền: mỗi ô là một ô xem trước vẽ bằng chính CSS của bộ nền đó, nên
+   thứ người vận hành thấy đúng là thứ sẽ hiện ra. */
+.bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.bg-card{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
+.bg-card.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.bg-card .swatch{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line)}
+.bg-card .meta{padding:8px 10px}
+.bg-card .meta b{display:block;font-size:12.5px}
+.bg-card .meta small{color:var(--text-secondary);font-size:11px}
 .opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
 .opt.on{border-color:var(--ink)}
 .opt input[type=radio]{margin-top:3px}
@@ -2268,8 +2287,9 @@ async function renderSystem(){
   else if (sysTab === 'referral') body = await sysReferral();
   else if (sysTab === 'backup') body = sysBackup();
   else if (sysTab === 'settings') body = sysSettings(s);
+  else if (sysTab === 'theme') body = await sysTheme();
   else body = await sysPortal(s);
-  const tabs = [['portal','Trang người dùng'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
+  const tabs = [['portal','Trang người dùng'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
   return masthead('Vận hành', 'Hệ thống', 'Địa chỉ trang người dùng, sổ thao tác của admin, thưởng giới thiệu, sao lưu và các cài đặt trước đây chỉ sửa được trong config.yaml.',
       dockStat(esc(s.portal_path||'/user'), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
     + pageTabs(tabs, sysTab, id => 'sysTabPick(\''+id+'\')') + body;
@@ -2425,6 +2445,65 @@ async function saveSettings(){
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }
+}
+
+/* ===== Tab Giao diện: ảnh nền của cả hai trang =====
+ *
+ * Đổi nền áp cho CẢ trang quản trị lẫn trang người dùng, và nó là một lựa chọn
+ * của hệ chứ không phải của từng trình duyệt: hai người vận hành mở cùng một
+ * hệ phải thấy cùng một thứ.
+ *
+ * Đổi xong thì tải lại trang, vì khối CSS của nền được thay vào lúc phục vụ
+ * chứ không do trang tự đặt. */
+let _bg = null;
+async function sysTheme(){
+  _bg = await apiGet('/ui/background');
+  const cur = _bg.current || 'grid';
+  const cards = (_bg.presets||[]).map(p =>
+    '<button class="bg-card'+(p.name === cur ? ' on' : '')+'" onclick="pickBackground(\''+esc(p.name)+'\')">'
+      + '<span class="swatch" style="'+esc(p.css)+'"></span>'
+      + '<span class="meta"><b>'+esc(p.label)+'</b><small>'+esc(p.note)+'</small></span></button>').join('');
+  const upload = '<button class="bg-card'+(cur === 'upload' ? ' on' : '')+'"'
+      + (_bg.has_upload ? ' onclick="pickBackground(\'upload\')"' : ' disabled')
+      + '><span class="swatch" style="'+(_bg.has_upload
+          ? 'background-image:url(ui/background/file?v='+fmtVer(_bg.version)+');background-size:cover'
+          : 'background-image:none')+'"></span>'
+      + '<span class="meta"><b>Ảnh tải lên</b><small>'+(_bg.has_upload ? 'Đang có một ảnh' : 'Chưa có ảnh nào')+'</small></span></button>';
+  return sectionHead('Ảnh nền', '', 'Áp cho cả trang quản trị và trang người dùng', '', 'ok', true)
+    + '<div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + '<div class="bg-grid">'+cards+upload+'</div>'
+    + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--line)">'
+    + '<input type="file" id="bg-file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadBackground()">'
+    + btn('Tải ảnh lên', 'primary', 'upload', 'document.getElementById(\'bg-file\').click()')
+    + (_bg.has_upload ? btn('Bỏ ảnh đã tải', 'danger', 'trash', 'deleteBackground()') : '')
+    + '<span class="muted" style="font-size:12px">png, jpeg hoặc webp, tối đa '+fmtInt(Math.round(_bg.max_bytes/1048576))+' MB</span></div></div>';
+}
+const fmtVer = v => String(Number(v)||0);
+async function pickBackground(name){
+  try { await apiPost('/ui/background', {preset: name}); ok('Đã đổi nền', 'Tải lại trang để thấy nền mới'); navigate('system'); }
+  catch(e){ fail(e); }
+}
+/* Ảnh đi lên dạng base64 trong JSON: tuyến của plugin nhận thân JSON, và một
+ * lượt tải ảnh mỗi vài tháng không đáng một đường multipart riêng. */
+async function uploadBackground(){
+  const input = document.getElementById('bg-file');
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  if (file.size > (_bg ? _bg.max_bytes : 2097152)){ bad('Ảnh quá lớn', 'Tối đa 2 MB'); input.value = ''; return; }
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+    await apiPost('/ui/background', {preset: 'upload', data: btoa(s)});
+    ok('Đã tải ảnh nền lên', 'Tải lại trang để thấy nền mới');
+    navigate('system');
+  } catch(e){ fail(e); }
+  input.value = '';
+}
+async function deleteBackground(){
+  confirmDialog('Bỏ ảnh nền', 'Nền quay về lưới ô vuông ở cả hai trang.', 'Bỏ ảnh', async () => {
+    try { await apiDelete('/ui/background'); ok('Đã bỏ ảnh nền'); navigate('system'); } catch(e){ fail(e); }
+  }, true);
 }
 /* ===== Khởi động ===== */
 syncTheme();

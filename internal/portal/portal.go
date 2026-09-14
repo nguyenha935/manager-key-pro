@@ -213,6 +213,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /webhook/recharge", s.webhookRecharge)
 
 	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /ui/background/file", s.uiBackground)
 	mux.HandleFunc("GET /brand", s.brandAsset)
 	mux.HandleFunc("GET /brand/{file}", s.brandAsset)
 	mux.HandleFunc("GET /", s.index)
