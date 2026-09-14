@@ -287,6 +287,9 @@ CREATE TABLE IF NOT EXISTS requests (
     stream           INTEGER NOT NULL DEFAULT 0,
     model_requested  TEXT NOT NULL DEFAULT '',
     model_resolved   TEXT NOT NULL DEFAULT '',
+    -- Tên máy chủ nguỵ trang, giữ lại để truy được khi cần. Khác rỗng nghĩa là
+    -- lượt này tới bằng một tên đã mã hoá và plugin đã giải nó ra.
+    model_cloaked    TEXT NOT NULL DEFAULT '',
     client_ip        TEXT NOT NULL DEFAULT '',
     request_path     TEXT NOT NULL DEFAULT '',
     -- Ba con số đo được ở cửa vào, ghi ở MỌI chế độ log vì chúng là số đo chứ
@@ -486,8 +489,18 @@ CREATE TABLE IF NOT EXISTS pricing (
 -- khiến một model mới đắt gấp đôi vẫn lặng lẽ được tính theo giá cũ.
 CREATE TABLE IF NOT EXISTS pricing_alias (
     alias      TEXT PRIMARY KEY,
+    -- Rỗng là BIA MỘ: người vận hành đã bỏ một hàng tự map, và lượt quét sau
+    -- không được dựng lại đúng hàng vừa bị bỏ. Phép tra giá đã bỏ qua đích
+    -- rỗng nên bia mộ không cần một nhánh nào riêng.
     target     TEXT NOT NULL,
     note       TEXT NOT NULL DEFAULT '',
+    -- admin | auto | blocked. Cờ này ở cột riêng chứ không nằm trong note, vì
+    -- note là chữ tự do người vận hành gõ: một cờ đặt ở đó có thể bị xoá hoặc
+    -- bị giả mà không ai biết, và một cờ không tin được còn tệ hơn không có.
+    origin     TEXT NOT NULL DEFAULT 'admin',
+    -- Lý do của một hàng tự map, dạng JSON, để màn hình giải thích được mà
+    -- không phải chạy lại thuật toán.
+    auto_reason TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
 );
 
