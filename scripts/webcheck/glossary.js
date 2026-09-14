@@ -3,7 +3,9 @@
 //
 // Hai thứ nó bắt:
 //   1. Một tên đã bỏ quay lại chữ hiển thị (NCC, provider, upstream-chỉ-chủ-thể,
-//      retry, attempt, cooldown, nguội, audit, allowlist).
+//      attempt, nguội/nghỉ, audit, allowlist). Thuật ngữ kỹ thuật giữ tiếng Anh
+//      theo ý người vận hành: cooldown, rate limit, retry, usage, stream,
+//      endpoint, OAuth.
 //   2. Một câu vượt trần độ dài của chỗ nó đứng.
 //
 // Vì sao là phép kiểm TĨNH trên văn bản, không render: cùng lý do như th_vocab.js —
@@ -28,10 +30,9 @@ const PAGES = [
 const RETIRED = [
   ['NCC',        'nhà cung cấp'],
   ['provider',   'nhà cung cấp'],
-  ['retry',      'gọi lại'],
   ['attempt',    'lượt gọi'],
-  ['cooldown',   'nghỉ'],
-  ['nguội',      'nghỉ'],
+  ['nguội',      'cooldown'],
+  ['nghỉ',       'cooldown'],
   ['allowlist',  'danh sách cho phép'],
   ['audit',      'sổ thao tác'],
 ];

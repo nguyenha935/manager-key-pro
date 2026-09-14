@@ -161,6 +161,12 @@ CREATE TABLE IF NOT EXISTS keys (
     rpm                INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
     -- Rỗng nghĩa là theo cài đặt chung.
     log_mode           TEXT NOT NULL DEFAULT '',
+    -- Cách chọn credential khi key gán nhiều credential:
+    --   cpa    : plugin chỉ giới hạn trong các credential đã gán, chọn theo thứ
+    --            tự máy chủ đưa ra (tức lựa chọn mặc định của CPA);
+    --   plugin : plugin tự chọn theo binding_strategy (round-robin | priority).
+    binding_mode       TEXT NOT NULL DEFAULT 'cpa',
+    binding_strategy   TEXT NOT NULL DEFAULT 'priority',
     created_at         INTEGER NOT NULL,
     updated_at         INTEGER NOT NULL,
     last_used_at       INTEGER NOT NULL DEFAULT 0
@@ -240,6 +246,15 @@ CREATE TABLE IF NOT EXISTS key_account_bindings (
     share_percent INTEGER NOT NULL DEFAULT 100 CHECK (share_percent BETWEEN 0 AND 100),
     priority      INTEGER NOT NULL DEFAULT 0,
     enabled       INTEGER NOT NULL DEFAULT 1,
+    -- Phần của credential mà key này được dùng:
+    --   none          : không trần;
+    --   manual        : trần tay cap_amount theo cap_dimension trong cap_window_hours;
+    --   quota_percent : cap_amount là % quota của tài khoản OAuth. Máy chủ chưa
+    --                   cấp số quota qua host API nên plugin chỉ lưu ý định này.
+    cap_kind         TEXT NOT NULL DEFAULT 'none',
+    cap_dimension    TEXT NOT NULL DEFAULT 'token',
+    cap_amount       INTEGER NOT NULL DEFAULT 0 CHECK (cap_amount >= 0),
+    cap_window_hours INTEGER NOT NULL DEFAULT 24 CHECK (cap_window_hours >= 0),
     created_at    INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_binding_unique ON key_account_bindings(key_id, account_ref);
@@ -577,6 +592,8 @@ SELECT
     r.*,
     COALESCE(s.cost_micro, 0)      AS cost_micro,
     COALESCE(s.charged_micro, 0)   AS charged_micro,
+    COALESCE(s.charged_wallet, 0)  AS charged_wallet_micro,
+    COALESCE(s.charged_quota, 0)   AS charged_quota_micro,
     COALESCE(s.uncovered_micro, 0) AS uncovered_micro,
     COALESCE(s.lines, 0)           AS settlement_lines,
     -- Token của MỌI dòng chốt, kể cả dòng của một lượt bị ngắt giữa chừng. Đây
@@ -604,6 +621,8 @@ LEFT JOIN (
     SELECT request_id,
            SUM(cost_micro) AS cost_micro,
            SUM(charged_wallet_micro + charged_quota_micro_equiv) AS charged_micro,
+           SUM(charged_wallet_micro) AS charged_wallet,
+           SUM(charged_quota_micro_equiv) AS charged_quota,
            SUM(uncovered_micro) AS uncovered_micro,
            SUM(total_tokens) AS settled_tokens,
            SUM(uncached_input + cache_read + cache_write) AS settled_input,

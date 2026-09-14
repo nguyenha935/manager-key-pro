@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/api"
@@ -88,6 +89,13 @@ func TestTrangNguoiDungVaTrangQuanTriNoiCungMotConSo(t *testing.T) {
 		requestI       = "req_doi_chieu"
 	)
 	seed(t, db, requestI, key.ID, userID, tokens, cost, wallet, quota, uncover)
+
+	// Mở mọi cột cho trang người dùng: phép đối chiếu chỉ có nghĩa khi hai bề
+	// mặt được xem cùng một bộ trường. Bộ cột mặc định cố ý hẹp hơn.
+	if _, errCols := db.SQL().Exec(`INSERT INTO settings (key, value) VALUES ('user_log_columns', ?)`,
+		strings.Join(portal.AllUserLogColumns(), ",")); errCols != nil {
+		t.Fatalf("mở cột: %v", errCols)
+	}
 
 	// Bề mặt người dùng.
 	portalBody := getJSON(t, client, base+"/me/logs")

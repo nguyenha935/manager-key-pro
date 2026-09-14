@@ -227,3 +227,34 @@ func upgradeV1ToV2(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV2ToV3 thêm cột cho cách chọn credential và trần theo credential.
+//
+// Chỉ thêm cột có giá trị mặc định: không chép bảng, không quét hàng, nên chạy
+// xong trong một nhịp trên tệp dữ liệu lớn. Khung nhìn bị bỏ để lược đồ v3 dựng
+// lại với hai cột tiền đã thu tách theo nơi thu.
+func upgradeV2ToV3(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v3: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range []string{
+		`DROP VIEW IF EXISTS request_view`,
+		`ALTER TABLE keys ADD COLUMN binding_mode TEXT NOT NULL DEFAULT 'cpa'`,
+		`ALTER TABLE keys ADD COLUMN binding_strategy TEXT NOT NULL DEFAULT 'priority'`,
+		`ALTER TABLE key_account_bindings ADD COLUMN cap_kind TEXT NOT NULL DEFAULT 'none'`,
+		`ALTER TABLE key_account_bindings ADD COLUMN cap_dimension TEXT NOT NULL DEFAULT 'token'`,
+		`ALTER TABLE key_account_bindings ADD COLUMN cap_amount INTEGER NOT NULL DEFAULT 0 CHECK (cap_amount >= 0)`,
+		`ALTER TABLE key_account_bindings ADD COLUMN cap_window_hours INTEGER NOT NULL DEFAULT 24 CHECK (cap_window_hours >= 0)`,
+		`UPDATE schema_meta SET version = 3 WHERE id = 1`,
+	} {
+		if _, errExec := tx.ExecContext(ctx, step); errExec != nil {
+			return fmt.Errorf("nâng cấp v3: %w\n%s", errExec, step)
+		}
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("ghi nâng cấp v3: %w", errCommit)
+	}
+	return nil
+}
