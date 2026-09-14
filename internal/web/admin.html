@@ -110,6 +110,7 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .status-note{padding-left:10px;border-left:1px solid var(--line-strong);font:650 12px var(--font-mono)}
 .status-note.ok{color:var(--ok)}.status-note.warn{color:var(--warn)}.status-note.bad{color:var(--bad)}
 .tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;justify-content:flex-end;position:relative}
+.tools select,.tools input{width:auto}
 .chart-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,.85fr);gap:12px;margin-top:12px}
 .chart-card{min-width:0;padding:15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
 .chart-card header{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
@@ -634,6 +635,7 @@ async function navigate(page, arg){
   if (page === 'key' && arg) currentKeyID = arg;
   $$('.nav-tab').forEach(el => el.classList.toggle('on', el.dataset.page === (page === 'key' ? 'keys' : page)));
   const content = $('#page-content');
+  if (!content) return;
   content.innerHTML = '<div class="skel" style="height:40px;width:300px"></div><div class="skel" style="height:140px"></div><div class="skel" style="height:320px"></div>';
   try {
     let html = '';
@@ -1194,10 +1196,10 @@ function keyOverviewTab(k){
   ua.keyId = k.id;
   onRendered(() => { uaLoad(); liveEvery(30000, uaLoad); });
   return '<div class="kpi-row" style="margin-bottom:14px">'
-    + '<div class="card card-pad"><span class="eyebrow">Chủ sở hữu</span><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
-    + '<div class="card card-pad"><span class="eyebrow">Gói đang dùng</span><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+esc(serving.mode_label) : fmtInt(plans.length)+' gói')+'</div></div>'
-    + '<div class="card card-pad"><span class="eyebrow">Thời hạn</span><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
-    + '<div class="card card-pad"><span class="eyebrow">Giới hạn</span><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+((k.bindings||[]).length ? fmtInt(k.bindings.length)+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' nhà cung cấp' : 'Mọi nhà cung cấp'))+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+esc(serving.mode_label) : fmtInt(plans.length)+' gói')+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Thời hạn</p><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Giới hạn</p><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+((k.bindings||[]).length ? fmtInt(k.bindings.length)+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' nhà cung cấp' : 'Mọi nhà cung cấp'))+'</div></div>'
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Chỉ key này', '', 'ok', true)
     + '<div id="ua-host"><div class="skel" style="height:300px"></div></div>'
@@ -1555,7 +1557,7 @@ async function saveUserInfo(id){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Giữ chỗ', release:'Nhả giữ chỗ'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(e.key_id)+'\')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
-  return '<div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px"><div class="card card-pad"><span class="eyebrow">Số dư ví</span><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><span class="eyebrow">Chế độ ví</span><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><span class="eyebrow">Hạn mức nợ</span><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
+  return '<div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
     + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
 }
 function umKeys(keys){
