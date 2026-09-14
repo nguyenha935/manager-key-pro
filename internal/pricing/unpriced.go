@@ -85,6 +85,10 @@ func Unpriced(db *store.DB) ([]UnpricedRow, error) {
 }
 
 // SetAlias khai một tên gọi khác trỏ về model đã có giá.
+//
+// Luôn ghi xuất xứ 'admin', kể cả khi đang đè lên một hàng tự map hay một bia
+// mộ. Người vận hành chạm vào một hàng là nâng nó thành quyết định của người,
+// và từ đó lượt quét không được đụng vào nữa.
 func SetAlias(db *store.DB, alias, target, note string) error {
 	a, t := Canonical(alias), Canonical(target)
 	if a == "" || t == "" {
@@ -94,10 +98,15 @@ func SetAlias(db *store.DB, alias, target, note string) error {
 		return fmt.Errorf("tên gọi khác không được trỏ về chính nó")
 	}
 	_, err := db.SQL().Exec(`
-		INSERT INTO pricing_alias (alias, target, note, updated_at) VALUES (?,?,?,?)
+		INSERT INTO pricing_alias (alias, target, note, origin, auto_reason, updated_at)
+		VALUES (?,?,?,?,'',?)
 		ON CONFLICT(alias) DO UPDATE
-		   SET target = excluded.target, note = excluded.note, updated_at = excluded.updated_at`,
-		a, t, note, store.Now())
+		   SET target      = excluded.target,
+		       note        = excluded.note,
+		       origin      = excluded.origin,
+		       auto_reason = '',
+		       updated_at  = excluded.updated_at`,
+		a, t, note, AliasAdmin, store.Now())
 	if err != nil {
 		return fmt.Errorf("đặt tên gọi khác %q: %w", a, err)
 	}

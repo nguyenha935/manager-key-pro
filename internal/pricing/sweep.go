@@ -1,0 +1,259 @@
+package pricing
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Xuất xứ của một hàng trong bảng tên gọi khác.
+const (
+	// AliasAdmin là hàng người vận hành tự khai. Nó luôn thắng hàng tự map.
+	AliasAdmin = "admin"
+	// AliasAuto là hàng lượt quét sinh ra.
+	AliasAuto = "auto"
+	// AliasBlocked là BIA MỘ: người vận hành đã bỏ một hàng tự map, và lượt
+	// quét sau không được dựng lại đúng hàng vừa bị bỏ.
+	//
+	// Bia mộ mang đích rỗng, và phép tra giá đã bỏ qua đích rỗng sẵn, nên nó
+	// không cần một nhánh nào riêng trong Resolve.
+	AliasBlocked = "blocked"
+)
+
+// SweepReport là kết quả một lượt quét.
+type SweepReport struct {
+	// Added là các phép map vừa ghi hoặc vừa cập nhật.
+	Added []AutoMatch `json:"added,omitempty"`
+	// Cleared là các hàng tự map vừa bị bỏ vì không còn đúng.
+	Cleared []string `json:"cleared,omitempty"`
+	// Skipped là các model không tìm được ứng viên nào; chúng đi đường miễn phí.
+	Skipped []string `json:"skipped,omitempty"`
+}
+
+// SweepAutoAlias soát lại mọi hàng tự map rồi bổ sung hàng mới.
+//
+// Chạy ở CUỐI một lượt đồng bộ giá, vì đó là thời điểm duy nhất hồ ứng viên
+// đổi, tức thời điểm duy nhất một phép map có thể trở nên khả thi hoặc trở nên
+// sai. Nó không nằm trên đường request.
+func SweepAutoAlias(db *store.DB) (SweepReport, error) {
+	var report SweepReport
+	if db == nil {
+		return report, fmt.Errorf("quét tên gọi khác: chưa có kết nối cơ sở dữ liệu")
+	}
+
+	existing, errList := autoAliases(db)
+	if errList != nil {
+		return report, errList
+	}
+	// Bước dọn chạy TRƯỚC bước thêm, và bước dọn đầu tiên là bước quan trọng
+	// nhất của cả hàm.
+	for _, row := range existing {
+		reason, drop := staleReason(db, row)
+		if !drop {
+			continue
+		}
+		if _, errDel := db.SQL().Exec(
+			`DELETE FROM pricing_alias WHERE alias = ? AND origin = ?`, row.alias, AliasAuto); errDel != nil {
+			return report, fmt.Errorf("bỏ tên gọi khác tự map %q: %w", row.alias, errDel)
+		}
+		report.Cleared = append(report.Cleared, row.alias+" ("+reason+")")
+	}
+
+	wanted, errWanted := unresolvedModels(db)
+	if errWanted != nil {
+		return report, errWanted
+	}
+	if len(wanted) == 0 {
+		return report, nil
+	}
+	pool, errPool := LoadPool(db)
+	if errPool != nil {
+		return report, errPool
+	}
+	for _, model := range wanted {
+		match, ok := AutoMatchIn(db, pool, model)
+		if !ok {
+			report.Skipped = append(report.Skipped, model)
+			continue
+		}
+		written, errWrite := writeAutoAlias(db, match)
+		if errWrite != nil {
+			return report, errWrite
+		}
+		if written {
+			report.Added = append(report.Added, match)
+		}
+	}
+	return report, nil
+}
+
+// aliasRow là một hàng tự map đang có.
+type autoAliasRow struct {
+	alias  string
+	target string
+}
+
+func autoAliases(db *store.DB) ([]autoAliasRow, error) {
+	rows, errQuery := db.SQL().Query(
+		`SELECT alias, target FROM pricing_alias WHERE origin = ? ORDER BY alias`, AliasAuto)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc tên gọi khác tự map: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]autoAliasRow, 0, 8)
+	for rows.Next() {
+		var r autoAliasRow
+		if errScan := rows.Scan(&r.alias, &r.target); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng tự map: %w", errScan)
+		}
+		out = append(out, r)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt tên gọi khác tự map: %w", errRows)
+	}
+	return out, nil
+}
+
+// staleReason cho biết một hàng tự map có còn đúng không.
+//
+// Hai lý do bỏ, và lý do thứ nhất là thứ giữ cho phép đoán không che mất sự
+// thật: nếu model đó nay tự giải được giá khi KHÔNG có hàng alias, thì hàng
+// alias đang đứng chắn trước một giá thật vừa được nguồn niêm yết. Bảng tên gọi
+// khác được hỏi trước mọi bảng giá, nên phép che ấy là vĩnh viễn nếu không dọn.
+func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
+	if _, err := Resolve(db, row.target); err != nil {
+		return "đích không còn giá", true
+	}
+	if resolvesWithoutAlias(db, row.alias) {
+		return "đã có giá thật", true
+	}
+	return "", false
+}
+
+// resolvesWithoutAlias giải giá một tên mà bỏ qua bảng tên gọi khác.
+func resolvesWithoutAlias(db *store.DB, model string) bool {
+	for _, name := range Candidates(Canonical(model)) {
+		if _, _, _, ok := adminRow(db, name); ok {
+			return true
+		}
+		if _, _, _, ok := baseRow(db, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// unresolvedModels liệt kê model cần map: máy chủ đang phục vụ, hoặc đã có
+// request hỏi tới, mà vẫn chưa giải được giá.
+func unresolvedModels(db *store.DB) ([]string, error) {
+	rows, errQuery := db.SQL().Query(`
+		SELECT model FROM host_models
+		 UNION
+		SELECT model FROM unpriced_models`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc model cần map: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	seen := map[string]bool{}
+	out := make([]string, 0, 16)
+	for rows.Next() {
+		var model string
+		if errScan := rows.Scan(&model); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng model cần map: %w", errScan)
+		}
+		name := Canonical(model)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if _, err := Resolve(db, name); err == nil {
+			continue
+		} else if !errors.Is(err, ErrUnpriced) {
+			return nil, fmt.Errorf("giải giá %q: %w", name, err)
+		}
+		out = append(out, name)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt model cần map: %w", errRows)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// writeAutoAlias ghi một hàng tự map, và KHÔNG bao giờ đè lên quyết định của
+// người vận hành.
+//
+// Mệnh đề WHERE trên nhánh xung đột là toàn bộ luật "admin thắng": một hàng
+// admin hay một bia mộ đều không khớp, nên câu ghi lặng lẽ không làm gì.
+//
+// Khoá là TÊN ĐẦY ĐỦ đã chuẩn hoá, không bao giờ là tên đã cắt hậu tố. Ghi dưới
+// tên đã cắt thì mọi biến thể cùng gốc đều bị hàng này hút vào và mất giá riêng
+// của chúng, vì phép tra giá hỏi tên gọi khác theo TỪNG tên đã nới.
+func writeAutoAlias(db *store.DB, match AutoMatch) (bool, error) {
+	reason, errJSON := json.Marshal(match)
+	if errJSON != nil {
+		return false, fmt.Errorf("đóng gói lý do tự map: %w", errJSON)
+	}
+	result, errExec := db.SQL().Exec(`
+		INSERT INTO pricing_alias (alias, target, note, origin, auto_reason, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(alias) DO UPDATE
+		   SET target      = excluded.target,
+		       note        = excluded.note,
+		       auto_reason = excluded.auto_reason,
+		       updated_at  = excluded.updated_at
+		 WHERE pricing_alias.origin = ?`,
+		match.Model, match.Target, match.Reason(), AliasAuto, string(reason), store.Now(), AliasAuto)
+	if errExec != nil {
+		return false, fmt.Errorf("ghi tên gọi khác tự map %q: %w", match.Model, errExec)
+	}
+	affected, errRows := result.RowsAffected()
+	if errRows != nil {
+		return false, fmt.Errorf("đếm hàng tự map đã ghi: %w", errRows)
+	}
+	return affected > 0, nil
+}
+
+// BlockAlias bỏ một hàng tên gọi khác.
+//
+// Hàng tự map để lại BIA MỘ thay vì biến mất: lượt quét sau chạy trên cùng dữ
+// liệu sẽ tính ra đúng phép map vừa bị bỏ, và dựng lại nó là làm quyết định của
+// người vận hành thành vô nghĩa. Hàng người vận hành tự khai thì xoá hẳn, vì
+// không có gì dựng lại nó.
+//
+// Trả về false khi không có hàng nào mang tên ấy.
+func BlockAlias(db *store.DB, alias string) (bool, error) {
+	canonical := Canonical(alias)
+	if canonical == "" {
+		return false, fmt.Errorf("bỏ tên gọi khác: tên rỗng")
+	}
+	var origin string
+	errRow := db.SQL().QueryRow(
+		`SELECT origin FROM pricing_alias WHERE alias = ?`, canonical).Scan(&origin)
+	if errors.Is(errRow, sql.ErrNoRows) {
+		return false, nil
+	}
+	if errRow != nil {
+		return false, fmt.Errorf("đọc tên gọi khác %q: %w", canonical, errRow)
+	}
+	if origin != AliasAuto {
+		if _, errDel := db.SQL().Exec(
+			`DELETE FROM pricing_alias WHERE alias = ?`, canonical); errDel != nil {
+			return false, fmt.Errorf("xoá tên gọi khác %q: %w", canonical, errDel)
+		}
+		return true, nil
+	}
+	if _, errExec := db.SQL().Exec(`
+		UPDATE pricing_alias
+		   SET target = '', origin = ?, auto_reason = '',
+		       note = 'người vận hành đã bỏ phép tự map', updated_at = ?
+		 WHERE alias = ?`, AliasBlocked, store.Now(), canonical); errExec != nil {
+		return false, fmt.Errorf("dựng bia mộ cho %q: %w", canonical, errExec)
+	}
+	return true, nil
+}
