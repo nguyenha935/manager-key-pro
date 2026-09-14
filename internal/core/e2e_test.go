@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 )
 
@@ -265,33 +267,88 @@ func TestHetHanMucThiTuChoiNgayTaiCua(t *testing.T) {
 	}
 }
 
-func TestModelChuaCoGiaThiTuChoi(t *testing.T) {
+// TestModelChuaCoGiaThiPhucVuMienPhi canh quyết định đã chốt: một model chưa
+// ai niêm yết giá thì ĐI TIẾP chứ không bị chặn, nhưng không lượt nào được đi
+// qua mà không để lại dấu.
+//
+// Ba dấu vết phải cùng có mặt: hàng trong bảng chưa có giá để người vận hành
+// còn việc mà làm, số tiền bằng không trên dòng chốt, và xuất xứ ghi thẳng
+// trong ảnh chụp đơn giá. Thiếu dấu thứ ba thì một dòng 0 đồng không phân biệt
+// được với một lỗi tính tiền.
+//
+// Và hạn mức đo bằng TOKEN vẫn phải bị trừ: miễn phí nghĩa là không thu tiền,
+// không phải không tính token. Model miễn phí vẫn đốt token thật ở nhà cung cấp.
+func TestModelChuaCoGiaThiPhucVuMienPhi(t *testing.T) {
 	h := newHarness(t)
-	h.attachCredit(10_000_000)
+	credit, tokenTotal := int64(10_000_000), int64(1_000_000)
+	h.attach(
+		plans.Line{Dimension: plans.DimensionCredit, TotalAmount: &credit},
+		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &tokenTotal},
+	)
 
+	const model = "model-la-chua-ai-niem-yet"
 	payload := mustJSON(t, map[string]any{
 		"RequestID": "r10", "SourceFormat": "claude",
-		"Model": "model-la-chua-ai-niem-yet", "RequestedModel": "model-la-chua-ai-niem-yet",
+		"Model": model, "RequestedModel": model,
 		"Stream": true, "Body": []byte(`{}`),
 		"Metadata": map[string]any{
 			"mkp.key_id": h.keyID, "mkp.user_id": h.userID, "request_path": "/v1/messages",
 		},
 	})
-	if _, err := h.engine.Admit(payload); err != nil {
+	raw, err := h.engine.Admit(payload)
+	if err != nil {
 		t.Fatalf("cổng vào: %v", err)
 	}
-	row := h.requestRow("r10")
-	if row.ErrorCode != "model_unpriced" {
-		t.Fatalf("mã lỗi = %q, muốn model_unpriced", row.ErrorCode)
+	if string(raw) != "{}" {
+		t.Fatalf("model chưa có giá vẫn bị chặn ở cửa: %s", raw)
 	}
+
+	h.picked("r10", "claude:oauth:abc")
+	h.chunk("r10", 0, frameStart(1000, 0))
+	h.chunk("r10", 1, frameText("chào Cậu"))
+	h.chunk("r10", 2, frameDelta(200))
+	h.chunk("r10", 3, frameStop)
+
+	row := h.requestRow("r10")
+	if row.Outcome != "ok" || row.ErrorCode != "" {
+		t.Fatalf("kết quả %q mã %q, muốn ok và không mã lỗi", row.Outcome, row.ErrorCode)
+	}
+
+	s, ok := h.settlement("r10", money.AttemptKeyServed)
+	if !ok {
+		t.Fatal("lượt miễn phí không có dòng chốt; nó vẫn phải để lại một dòng")
+	}
+	if s.CostMicro != 0 || s.ChargedWallet != 0 || s.ChargedQuota != 0 || s.Uncovered != 0 {
+		t.Fatalf("lượt miễn phí thu tiền: %+v", s)
+	}
+
+	var rateJSON string
+	if err := h.db.SQL().QueryRow(
+		`SELECT rate_json FROM settlements WHERE request_id = ? AND attempt_key = ?`,
+		"r10", money.AttemptKeyServed).Scan(&rateJSON); err != nil {
+		t.Fatalf("đọc ảnh chụp đơn giá: %v", err)
+	}
+	if !strings.Contains(rateJSON, pricing.OriginUnpricedFree) {
+		t.Fatalf("ảnh chụp đơn giá không nói vì sao bằng không: %s", rateJSON)
+	}
+
 	var hits int64
 	if err := h.db.SQL().QueryRow(
-		`SELECT hits FROM unpriced_models WHERE model = ?`, "model-la-chua-ai-niem-yet").
-		Scan(&hits); err != nil {
-		t.Fatalf("model bị từ chối không được ghi vào bảng chưa có giá: %v", err)
+		`SELECT hits FROM unpriced_models WHERE model = ?`, model).Scan(&hits); err != nil {
+		t.Fatalf("model miễn phí không được ghi vào bảng chưa có giá: %v", err)
 	}
 	if hits != 1 {
-		t.Fatalf("số lần bị chặn = %d, muốn 1", hits)
+		t.Fatalf("số lần gặp = %d, muốn 1", hits)
+	}
+
+	if got := h.usedByDimension(plans.DimensionCredit); got != 0 {
+		t.Fatalf("hạn mức tiền bị trừ %d, muốn 0", got)
+	}
+	if got := h.usedByDimension(plans.DimensionToken); got != 1200 {
+		t.Fatalf("hạn mức token trừ %d, muốn 1200", got)
+	}
+	if got := h.holdStatus("r10"); got != "settled" {
+		t.Fatalf("phần giữ chỗ ở trạng thái %q, muốn settled", got)
 	}
 }
 
