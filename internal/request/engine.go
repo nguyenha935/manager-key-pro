@@ -128,6 +128,10 @@ type flow struct {
 
 	SelectedAuthID string
 	Provider       string
+	// AuthLabel và AuthBaseURL là bản chụp của credential ĐANG được thử, cất
+	// lại để lúc chốt ghi được cả bốn cột từ một nguồn duy nhất.
+	AuthLabel   string
+	AuthBaseURL string
 
 	// Usage gom lời khai của nhà cung cấp theo từng trường, lấy giá trị lớn
 	// nhất. Lấy lớn nhất vì có nhà cung cấp khai cộng dồn và có nhà cung cấp
