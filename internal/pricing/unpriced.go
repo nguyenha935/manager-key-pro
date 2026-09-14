@@ -3,6 +3,7 @@ package pricing
 import (
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -45,6 +46,12 @@ type UnpricedRow struct {
 	FirstSeen   int64  `json:"first_seen"`
 	LastSeen    int64  `json:"last_seen"`
 	Hits        int64  `json:"hits"`
+	// Served nói model này có nằm trong danh mục máy chủ đang phục vụ không.
+	//
+	// Served kèm Hits = 0 là trường hợp đáng chú ý nhất: danh mục có nó, giá
+	// thì chưa, và chưa ai gọi nên không lời cảnh báo nào từng phát ra. Đó đúng
+	// là hàng người vận hành cần thấy TRƯỚC khi có người gọi.
+	Served bool `json:"served"`
 	// FreeRequests và FreeTokens là phần ĐÃ phục vụ không công, đọc từ ảnh chụp
 	// đơn giá của các dòng đã chốt.
 	//
@@ -55,43 +62,138 @@ type UnpricedRow struct {
 	FreeTokens   int64 `json:"free_tokens"`
 }
 
-// Unpriced đọc danh sách model chưa có giá, và lọc lại bằng phép giải hiện tại.
+// Unpriced liệt kê mọi model chưa có giá, không chỉ những model đã bị hỏi tới.
 //
-// Lọc lại lúc đọc là cần: người vận hành vừa đặt giá hoặc vừa khai một tên gọi
-// khác thì hàng đó phải biến khỏi màn hình ngay, không phải chờ ai đó đi dọn.
-// Hàng đã có giá cũng được xoá luôn tại đây, nên bảng tự co lại.
+// Bản trước đọc mỗi bảng unpriced_models, mà bảng đó chỉ có hàng khi cổng vào
+// gặp một cái tên. Hệ quả: một model máy chủ đang phục vụ nhưng chưa ai gọi thì
+// KHÔNG BAO GIỜ hiện, và người vận hành chỉ biết nó thiếu giá sau khi đã phục
+// vụ nó không công. Danh mục máy chủ được hợp vào đây để câu trả lời là "những
+// model nào đang thiếu giá", chứ không phải "những model nào đã kịp thiếu giá".
+//
+// Phép hợp dùng lại unresolvedModels: nó đã hợp hai nguồn, đã chuẩn hoá tên và
+// đã lọc bằng phép giải hiện tại. Hai nơi cùng trả lời một câu hỏi thì phải
+// dùng chung một hàm, nếu không màn hình và lượt tự map sẽ nói khác nhau.
+//
+// Hàng đã có giá được xoá luôn tại đây, nên bảng tự co lại: người vận hành vừa
+// đặt giá hoặc vừa khai một tên gọi khác thì hàng đó biến ngay.
 func Unpriced(db *store.DB) ([]UnpricedRow, error) {
-	rows, err := db.SQL().Query(`
-		SELECT model, lookup_names, first_seen, last_seen, hits
-		  FROM unpriced_models ORDER BY last_seen DESC`)
-	if err != nil {
-		return nil, fmt.Errorf("đọc model chưa có giá: %w", err)
+	noted, errNoted := notedUnpriced(db)
+	if errNoted != nil {
+		return nil, errNoted
 	}
-	defer rows.Close()
+	served, errServed := servedSeenAt(db)
+	if errServed != nil {
+		return nil, errServed
+	}
+	wanted, errWanted := unresolvedModels(db)
+	if errWanted != nil {
+		return nil, errWanted
+	}
 
-	out := make([]UnpricedRow, 0, 16)
-	resolved := make([]string, 0, 4)
-	for rows.Next() {
-		var r UnpricedRow
-		if err := rows.Scan(&r.Model, &r.LookupNames, &r.FirstSeen, &r.LastSeen, &r.Hits); err != nil {
-			return nil, fmt.Errorf("đọc hàng model chưa có giá: %w", err)
+	out := make([]UnpricedRow, 0, len(wanted))
+	for _, model := range wanted {
+		row, hit := noted[model]
+		if !hit {
+			// Chưa ai gọi, nên chưa có hàng nào ghi lại các tên đã tra. Dựng
+			// đúng danh sách mà phép giải sẽ thử, vì câu hỏi tiếp theo của
+			// người vận hành luôn là "nó đã tìm dưới những tên nào".
+			row = UnpricedRow{Model: model, LookupNames: strings.Join(Candidates(model), ",")}
 		}
-		if _, err := Resolve(db, r.Model); err == nil {
-			resolved = append(resolved, r.Model)
-			continue
+		if seenAt, inCatalog := served[model]; inCatalog {
+			row.Served = true
+			if row.FirstSeen == 0 {
+				row.FirstSeen = seenAt
+			}
+			if row.LastSeen == 0 {
+				row.LastSeen = seenAt
+			}
 		}
-		r.FreeRequests, r.FreeTokens = freeServed(db, r.Model)
-		out = append(out, r)
+		row.FreeRequests, row.FreeTokens = freeServed(db, model)
+		out = append(out, row)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("duyệt model chưa có giá: %w", err)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].LastSeen != out[j].LastSeen {
+			return out[i].LastSeen > out[j].LastSeen
+		}
+		return out[i].Model < out[j].Model
+	})
+
+	// Hàng nào còn trong bảng mà không còn trong danh sách chưa giải được thì
+	// nay đã có giá. Xoá theo thứ tự tên để hai lần chạy cùng một cơ sở dữ liệu
+	// báo cùng một lỗi nếu có lỗi.
+	stale := make([]string, 0, 4)
+	for model := range noted {
+		if !containsModel(wanted, model) {
+			stale = append(stale, model)
+		}
 	}
-	for _, m := range resolved {
-		if _, err := db.SQL().Exec(`DELETE FROM unpriced_models WHERE model = ?`, m); err != nil {
-			return out, fmt.Errorf("xoá model đã có giá %q: %w", m, err)
+	sort.Strings(stale)
+	for _, model := range stale {
+		if _, errDel := db.SQL().Exec(`DELETE FROM unpriced_models WHERE model = ?`, model); errDel != nil {
+			return out, fmt.Errorf("xoá model đã có giá %q: %w", model, errDel)
 		}
 	}
 	return out, nil
+}
+
+// notedUnpriced đọc các hàng đã ghi nhận, theo tên đã chuẩn hoá.
+func notedUnpriced(db *store.DB) (map[string]UnpricedRow, error) {
+	rows, errQuery := db.SQL().Query(`
+		SELECT model, lookup_names, first_seen, last_seen, hits
+		  FROM unpriced_models`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc model chưa có giá: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]UnpricedRow, 16)
+	for rows.Next() {
+		var r UnpricedRow
+		if errScan := rows.Scan(&r.Model, &r.LookupNames, &r.FirstSeen, &r.LastSeen, &r.Hits); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng model chưa có giá: %w", errScan)
+		}
+		if name := Canonical(r.Model); name != "" {
+			r.Model = name
+			out[name] = r
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt model chưa có giá: %w", errRows)
+	}
+	return out, nil
+}
+
+// servedSeenAt là danh mục máy chủ đang phục vụ, theo tên đã chuẩn hoá.
+func servedSeenAt(db *store.DB) (map[string]int64, error) {
+	rows, errQuery := db.SQL().Query(`SELECT model, seen_at FROM host_models`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc danh mục máy chủ: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]int64, 32)
+	for rows.Next() {
+		var (
+			model  string
+			seenAt int64
+		)
+		if errScan := rows.Scan(&model, &seenAt); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng danh mục máy chủ: %w", errScan)
+		}
+		if name := Canonical(model); name != "" {
+			out[name] = seenAt
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt danh mục máy chủ: %w", errRows)
+	}
+	return out, nil
+}
+
+// containsModel tra một tên trong danh sách đã sắp của unresolvedModels.
+func containsModel(sorted []string, model string) bool {
+	i := sort.SearchStrings(sorted, model)
+	return i < len(sorted) && sorted[i] == model
 }
 
 // SetAlias khai một tên gọi khác trỏ về model đã có giá.

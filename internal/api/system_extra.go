@@ -51,7 +51,7 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	if in.KeyID == "" {
 		return nil, fmt.Errorf("%w: thiếu key_id", errBadRequest)
 	}
-	if in.ExtendDays <= 0 && in.ExpiresAt == nil && len(in.Replenish) == 0 {
+	if in.ExtendDays == 0 && in.ExpiresAt == nil && len(in.Replenish) == 0 {
 		return nil, fmt.Errorf("%w: cần extend_days, expires_at hoặc replenish", errBadRequest)
 	}
 	key, errKey := keys.ByID(a.DB, in.KeyID)
@@ -69,8 +69,12 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 		owned[line.ID] = true
 	}
 	for _, top := range in.Replenish {
-		if top.Amount <= 0 {
-			return nil, fmt.Errorf("%w: số nạp thêm của dòng %s phải dương", errBadRequest, top.ID)
+		// Số ÂM là hợp lệ: nó trừ bớt trần, giống hệt ô nạp ví. Chỉ số 0 bị
+		// chặn, vì nó không nói người vận hành muốn gì. Phép canh "không hạ trần
+		// xuống dưới phần đã dùng" nằm trong plans.MoveQuota, nơi nó chạy nguyên
+		// tử cùng phép ghi.
+		if top.Amount == 0 {
+			return nil, fmt.Errorf("%w: số dịch của dòng %s phải khác 0", errBadRequest, top.ID)
 		}
 		if !owned[top.ID] {
 			return nil, fmt.Errorf("%w: dòng hạn mức %q không thuộc key %s",
@@ -83,11 +87,15 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	switch {
 	case in.ExpiresAt != nil:
 		expires = *in.ExpiresAt
-	case in.ExtendDays > 0 && key.ExpiresAt != keys.NeverExpires:
+	case in.ExtendDays != 0 && key.ExpiresAt != keys.NeverExpires:
 		// Cộng dồn trên phần hạn còn lại, nhưng key đã quá hạn thì tính từ bây
 		// giờ: cộng vào một mốc đã trôi qua là bán một khoảng thời gian đã mất.
+		//
+		// Nền "từ bây giờ" chỉ đúng khi ĐANG NỚI. Rút ngắn một key đã quá hạn mà
+		// tính từ bây giờ sẽ đẩy hạn của nó ra xa hơn, tức làm ngược hẳn điều
+		// người vận hành vừa gõ.
 		base := key.ExpiresAt
-		if base < now {
+		if in.ExtendDays > 0 && base < now {
 			base = now
 		}
 		expires = base + in.ExtendDays*dayMs
@@ -95,15 +103,24 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 
 	extended := 0
 	if expires != key.ExpiresAt {
-		// Chỉ gỡ dấu 'expired'. Key bị admin tắt hay cấm thì một lần gia hạn
-		// không được lặng lẽ bật nó lại.
+		// Cột trạng thái đi CẢ HAI CHIỀU theo hạn mới, nhưng chỉ giữa 'active'
+		// và 'expired'. Key bị admin tắt hay cấm thì một lần dời hạn không được
+		// lặng lẽ đụng vào quyết định đó.
+		//
+		// Cổng chặn đọc mốc thời gian chứ không đọc cột này, nên chiều rút ngắn
+		// không đổi hành vi; nó chỉ để màn hình thôi nói một đằng còn hạn một nẻo.
 		if _, errExec := a.DB.SQL().Exec(`
 			UPDATE keys
 			   SET expires_at = ?,
-			       status = CASE WHEN status = ? AND (? < 0 OR ? > ?) THEN ? ELSE status END,
+			       status = CASE
+			           WHEN status = ? AND (? < 0 OR ? > ?) THEN ?
+			           WHEN status = ? AND ? > 0 AND ? < ? THEN ?
+			           ELSE status END,
 			       updated_at = ?
 			 WHERE id = ?`,
-			expires, keys.StatusExpired, expires, expires, now, keys.StatusActive,
+			expires,
+			keys.StatusExpired, expires, expires, now, keys.StatusActive,
+			keys.StatusActive, expires, expires, now, keys.StatusExpired,
 			now, key.ID); errExec != nil {
 			return nil, fmt.Errorf("dời hạn key %s: %w", key.ID, errExec)
 		}

@@ -399,6 +399,8 @@ func statusOf(err error) (int, string) {
 		return http.StatusConflict, "has_history"
 	case errors.Is(err, plans.ErrNoRoom):
 		return http.StatusConflict, "no_room"
+	case errors.Is(err, plans.ErrTotalBelowUsed):
+		return http.StatusConflict, "below_used"
 	case errors.Is(err, account.ErrInvalidValue),
 		errors.Is(err, account.ErrInsufficientBalance),
 		errors.Is(err, plans.ErrUnlimitedTopup),

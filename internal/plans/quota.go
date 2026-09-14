@@ -48,6 +48,13 @@ var ErrNoRoom = errors.New("dòng hạn mức không còn chỗ")
 // ErrUnlimitedTopup báo không thể nạp thêm trần cho một dòng vốn không có trần.
 var ErrUnlimitedTopup = errors.New("dòng không giới hạn thì không có trần để nạp thêm")
 
+// ErrTotalBelowUsed báo phép trừ trần sẽ hạ trần xuống dưới phần đã dùng.
+//
+// Đây là điều kiện duy nhất chặn một số âm. Trừ bớt trần là thao tác hợp lệ, và
+// người vận hành cần nó khi nạp nhầm; nhưng hạ trần xuống dưới phần KHÁCH ĐÃ
+// TIÊU thì không còn là sửa một con số, nó là xoá một khoản đã phục vụ.
+var ErrTotalBelowUsed = errors.New("trần mới thấp hơn phần đã dùng")
+
 // MoveInput mô tả một lần dịch chuyển hạn mức.
 //
 // Delta mang dấu, và nó dịch chuyển trục nào là do Action quyết định (xem
@@ -152,11 +159,19 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 		}
 		delta = applied
 	case axisTotal:
-		if delta <= 0 {
-			return 0, fmt.Errorf("dịch hạn mức %q: số nạp thêm phải dương, đang là %d", in.Action, delta)
+		// Số ÂM là hợp lệ: nó trừ bớt trần. Chỉ số 0 bị chặn, vì một lần dịch
+		// không dịch gì chỉ để lại một dòng sổ rỗng.
+		if delta == 0 {
+			return 0, fmt.Errorf("dịch hạn mức %q: số phải khác 0", in.Action)
 		}
 		if !total.Valid {
 			return 0, ErrUnlimitedTopup
+		}
+		// Canh trước để câu báo lỗi nói đúng chuyện gì xảy ra. Câu UPDATE có vế
+		// canh y hệt và mới là chỗ bảo đảm thật, vì nó chạy nguyên tử cùng phép
+		// ghi; phép canh ở đây chỉ để người vận hành đọc được lý do.
+		if newTotal := total.Int64 + delta; newTotal < used {
+			return 0, fmt.Errorf("%w: trần mới %d, phần đã dùng %d", ErrTotalBelowUsed, newTotal, used)
 		}
 		if errApply := applyTotal(tx, in.KeyPackageID, delta, nowMill); errApply != nil {
 			return 0, errApply
@@ -271,6 +286,15 @@ func applyUsed(tx *sql.Tx, keyPackageID string, delta, now int64) (int64, error)
 }
 
 // applyTotal nâng trần và mở lại dòng khi trần mới đã vượt phần đã dùng.
+// applyTotal dịch trần lên hoặc xuống.
+//
+// Ba vế canh nằm TRONG câu lệnh chứ không đọc trước ghi sau, vì một phép đọc
+// rồi ghi ở hai thời điểm khác nhau là chỗ hai lần dịch song song chen được vào
+// nhau: trần không được âm, và trần mới không được thấp hơn phần đã dùng.
+//
+// Vế status đi CẢ HAI CHIỀU. Bản trước chỉ biết hồi sinh một dòng đã cạn khi
+// trần tăng, vì lúc đó số nạp luôn dương. Trần giảm tới mức đã dùng mà trạng
+// thái vẫn 'active' thì cổng vào sẽ nhận một dòng không còn chỗ.
 func applyTotal(tx *sql.Tx, keyPackageID string, extra, now int64) error {
 	result, errExec := tx.Exec(`
 		UPDATE key_packages
@@ -278,14 +302,21 @@ func applyTotal(tx *sql.Tx, keyPackageID string, extra, now int64) error {
 			status = CASE
 				WHEN status IN ('exhausted','awaiting_renewal')
 				 AND `+sqlUsedEffective+` < total_amount + ?
-				THEN 'active' ELSE status END,
+				THEN 'active'
+				WHEN status = 'active'
+				 AND `+sqlUsedEffective+` >= total_amount + ?
+				THEN 'exhausted'
+				ELSE status END,
 			updated_at = ?
-		WHERE id = ? AND total_amount IS NOT NULL`,
-		concat(extra, usedEffectiveArgs(now), extra, now, keyPackageID)...)
+		WHERE id = ? AND total_amount IS NOT NULL
+		  AND total_amount + ? >= 0
+		  AND total_amount + ? >= `+sqlUsedEffective+``,
+		concat(extra, usedEffectiveArgs(now), extra, usedEffectiveArgs(now), extra,
+			now, keyPackageID, extra, extra, usedEffectiveArgs(now))...)
 	if errExec != nil {
-		return fmt.Errorf("nạp thêm trần: %w", errExec)
+		return fmt.Errorf("dịch trần: %w", errExec)
 	}
-	return requireOneRow(result, "nạp thêm trần")
+	return requireOneRow(result, "dịch trần")
 }
 
 // ConsumeTx trừ amount vào một dòng hạn mức trong giao dịch của người gọi, và
