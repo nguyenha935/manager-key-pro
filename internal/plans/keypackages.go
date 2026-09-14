@@ -22,15 +22,24 @@ type KeyPackage struct {
 	QuotaMode     string
 	Dimension     string
 	TotalAmount   *int64
-	UsedAmount    int64
-	WindowHours   int64
-	CycleStart    int64
-	CycleEnd      int64
-	ValidUntil    int64 // -1 là không có hạn chót
-	Status        string
-	CreatedAt     int64
-	UpdatedAt     int64
-	CreatedBy     string
+	// UsedRaw là con số thô trong bảng. Nó CÓ THỂ thuộc về một cửa sổ đã đóng,
+	// nên đừng bao giờ đem nó đi canh: dùng EffectiveUsed(now).
+	//
+	// Tên xấu là có chủ ý. Đọc thẳng con số thô đúng là chỗ lỗi cũ nằm, nên nó
+	// phải gợn tay người viết.
+	UsedRaw int64
+	// UsedCycle là mốc mở cửa sổ mà UsedRaw thuộc về.
+	UsedCycle   int64
+	WindowHours int64
+	// CycleStart là MỐC NEO, không phải cửa sổ đang chạy. Cửa sổ đang chạy tính
+	// bằng CurrentCycleStart; xem cycle.go.
+	CycleStart int64
+	CycleEnd   int64
+	ValidUntil int64 // -1 là không có hạn chót
+	Status     string
+	CreatedAt  int64
+	UpdatedAt  int64
+	CreatedBy  string
 }
 
 // IsUnlimited báo dòng này không có trần.
@@ -39,26 +48,32 @@ func (p KeyPackage) IsUnlimited() bool { return p.TotalAmount == nil }
 // IsBlocked báo dòng này tồn tại chỉ để chặn: trần bằng 0.
 func (p KeyPackage) IsBlocked() bool { return p.TotalAmount != nil && *p.TotalAmount == 0 }
 
-// Remaining là phần còn lại trong chu kỳ hiện tại. Dòng không giới hạn trả -1
-// để người gọi phân biệt được "không trần" với "không còn gì".
-func (p KeyPackage) Remaining() int64 {
+// RemainingAt là phần còn lại trong cửa sổ đang chạy tại now. Dòng không giới
+// hạn trả -1 để người gọi phân biệt được "không trần" với "không còn gì".
+//
+// Nhận now chứ không tự lấy đồng hồ: một dòng hồi theo thời gian có phần còn
+// lại khác nhau ở hai thời điểm, và người gọi nào cũng đã cầm sẵn mốc của nó.
+func (p KeyPackage) RemainingAt(now int64) int64 {
 	if p.IsUnlimited() {
 		return -1
 	}
-	remaining := *p.TotalAmount - p.UsedAmount
+	remaining := *p.TotalAmount - p.EffectiveUsed(now)
 	if remaining < 0 {
 		return 0
 	}
 	return remaining
 }
 
-// HasRoom báo dòng còn chỗ. Nó cố ý KHÔNG xét hạn chót hay chu kỳ; việc đó
-// thuộc về Eligible và BlockingLine.
-func (p KeyPackage) HasRoom() bool {
+// HasRoomAt báo dòng còn chỗ tại now. Nó cố ý KHÔNG xét hạn chót; việc đó thuộc
+// về Eligible và BlockingLine.
+//
+// Phần đã dùng đọc qua EffectiveUsed, nên một dòng vừa bước sang cửa sổ mới
+// luôn còn chỗ dù con số thô trong bảng chưa ai dọn.
+func (p KeyPackage) HasRoomAt(now int64) bool {
 	if p.IsUnlimited() {
 		return true
 	}
-	return p.UsedAmount < *p.TotalAmount
+	return p.EffectiveUsed(now) < *p.TotalAmount
 }
 
 // ReopensAt là lúc dòng này dùng lại được: chu kỳ kế với gói rolling, hạn chót
@@ -103,14 +118,15 @@ type AttachInput struct {
 }
 
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
-	group_priority, quota_mode, dimension, total_amount, used_amount, window_hours,
-	cycle_start, cycle_end, valid_until, status, created_at, updated_at, created_by`
+	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
+	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
+	created_by`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
-		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedAmount,
+		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
 		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
 		return KeyPackage{}, errScan
@@ -281,14 +297,17 @@ func EligibleTx(tx *sql.Tx, keyID string, now int64) ([]KeyPackage, error) {
 }
 
 func eligibleOn(q queryer, keyID string, now int64) ([]KeyPackage, error) {
+	// Không còn vế loại dòng rolling theo cycle_end: cửa sổ đang chạy được tính
+	// nên nó không thể hết hạn, và phần đã dùng của cửa sổ cũ đã bị
+	// sqlUsedEffective đưa về 0 ngay ở vế trần.
 	rows, errQuery := queryKeyPackages(q, `
 		SELECT `+keyPackageColumns+` FROM key_packages
 		WHERE key_id = ? AND `+keyOwnedClause+`
 		  AND status = 'active'
-		  AND (total_amount IS NULL OR used_amount < total_amount)
+		  AND (total_amount IS NULL OR `+sqlUsedEffective+` < total_amount)
 		  AND (quota_mode <> 'lifetime' OR valid_until <= 0 OR valid_until > ?)
-		  AND (quota_mode <> 'rolling'  OR cycle_end <= 0 OR cycle_end > ?)
-		ORDER BY group_priority ASC, created_at ASC, dimension ASC`, keyID, now, now)
+		ORDER BY group_priority ASC, created_at ASC, dimension ASC`,
+		concat(keyID, usedEffectiveArgs(now), now)...)
 	if errQuery != nil {
 		return nil, errQuery
 	}

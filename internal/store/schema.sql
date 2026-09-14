@@ -192,6 +192,17 @@ CREATE TABLE IF NOT EXISTS key_packages (
     dimension      TEXT NOT NULL,
     total_amount   INTEGER,
     used_amount    INTEGER NOT NULL DEFAULT 0 CHECK (used_amount >= 0),
+    -- NHÃN CHU KỲ của used_amount: mốc mở cửa sổ mà con số trên thuộc về.
+    --
+    -- Cửa sổ đang chạy được TÍNH từ cycle_start, window_hours và bây giờ, nên
+    -- nó không bao giờ cũ. Con số đã dùng thì vẫn lưu cho rẻ, và nhãn này là
+    -- thứ cho biết nó còn nói về cửa sổ nào. Nhãn cũ hơn cửa sổ đang chạy thì
+    -- phần đã dùng hiệu lực là 0, bất kể con số lưu là bao nhiêu.
+    --
+    -- Nhờ vậy không còn trạng thái nào PHẢI được gia hạn mới đúng. Bản trước
+    -- phụ thuộc vào việc nhớ gọi một hàm làm mới trước khi đọc, và 57 lượt từ
+    -- chối oan đã đo được sinh ra từ đúng chỗ đó.
+    used_cycle     INTEGER NOT NULL DEFAULT 0,
     window_hours   INTEGER NOT NULL DEFAULT 0 CHECK (window_hours >= 0),
     cycle_start    INTEGER NOT NULL DEFAULT 0,
     cycle_end      INTEGER NOT NULL DEFAULT 0,

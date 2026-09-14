@@ -104,6 +104,7 @@ func TestNangCapV3LenV4(t *testing.T) {
 		`INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok, cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, origin, updated_at) VALUES ('moi', 1, 2, 2, 1, 1, 1.5, 'seed', 1)`,
 		`INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok, cache_read_per_mtok, cache_write_per_mtok, hold_multiplier, origin, updated_at) VALUES ('admin-dat', 1, 2, 2, 1, 1, 1.5, 'admin', 1)`,
 		`INSERT INTO settings (key, value) VALUES ('pricing_seeded', '1'), ('pricing_sync_hours', '24'), ('portal_path', '/user')`,
+		`ALTER TABLE key_packages DROP COLUMN used_cycle`,
 		`UPDATE schema_meta SET version = 3 WHERE id = 1`,
 	} {
 		if _, err := db.SQL().Exec(step); err != nil {
@@ -159,6 +160,7 @@ func TestNangCapV4LenV5(t *testing.T) {
 		`ALTER TABLE pricing_alias DROP COLUMN auto_reason`,
 		`DROP VIEW IF EXISTS request_view`,
 		`ALTER TABLE requests DROP COLUMN model_cloaked`,
+		`ALTER TABLE key_packages DROP COLUMN used_cycle`,
 		`UPDATE schema_meta SET version = 4 WHERE id = 1`,
 	} {
 		if _, err := db.SQL().Exec(step); err != nil {
@@ -212,6 +214,7 @@ func TestNangCapV5LenV6(t *testing.T) {
 	for _, step := range []string{
 		`INSERT INTO settings (key, value) VALUES ('ui_background', 'dots')`,
 		`DROP TABLE ui_assets`,
+		`ALTER TABLE key_packages DROP COLUMN used_cycle`,
 		`UPDATE schema_meta SET version = 5 WHERE id = 1`,
 	} {
 		if _, err := db.SQL().Exec(step); err != nil {

@@ -350,3 +350,26 @@ func upgradeV5ToV6(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV6LenV7 gắn NHÃN CHU KỲ cho phần đã dùng.
+//
+// Hàng đang có được gán nhãn bằng chính cycle_start của nó: con số đã dùng hôm
+// nay đúng là con số của cửa sổ đang lưu, nên nhãn ấy là nhãn thật.
+func upgradeV6ToV7(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v6 lên v7: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`ALTER TABLE key_packages ADD COLUMN used_cycle INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE key_packages SET used_cycle = cycle_start WHERE quota_mode = 'rolling'`,
+		`UPDATE schema_meta SET version = 7 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v6 lên v7 (%s): %w", step, err)
+		}
+	}
+	return tx.Commit()
+}

@@ -27,11 +27,11 @@ type Group struct {
 	Members   []KeyPackage
 }
 
-// HasRoom báo mọi dòng trong nhóm còn chỗ. Đây là vế phép VÀ ở dạng thuần số;
-// hạn chót và chu kỳ do BlockingLine xét.
-func (g Group) HasRoom() bool {
+// HasRoomAt báo mọi dòng trong nhóm còn chỗ tại now. Đây là vế phép VÀ ở dạng
+// thuần số; hạn chót do BlockingLine xét.
+func (g Group) HasRoomAt(now int64) bool {
 	for _, member := range g.Members {
-		if !member.HasRoom() {
+		if !member.HasRoomAt(now) {
 			return false
 		}
 	}
@@ -59,15 +59,18 @@ func (g Group) BlockingLine(now int64) *KeyPackage {
 		if member.Status == StatusRemoved {
 			continue
 		}
-		if member.Status != StatusActive || !member.HasRoom() {
+		if member.Status != StatusActive || !member.HasRoomAt(now) {
 			return member
 		}
 		if member.QuotaMode == ModeLifetime && member.ValidUntil > 0 && member.ValidUntil <= now {
 			return member
 		}
-		if member.QuotaMode == ModeRolling && member.CycleEnd > 0 && member.CycleEnd <= now {
-			return member
-		}
+		// KHÔNG còn vế chặn vì chu kỳ hết hạn.
+		//
+		// Vế cũ đọc cột cycle_end đã lưu, nên một dòng vừa bước qua ranh giới bị
+		// coi là chặn cho tới khi có ai đó chạy lượt làm mới. Cửa sổ đang chạy
+		// nay được TÍNH, nên nó không thể hết hạn: phần đã dùng của cửa sổ cũ đã
+		// bị EffectiveUsed đưa về 0 ngay trong HasRoomAt ở trên.
 	}
 	return nil
 }
@@ -237,18 +240,19 @@ func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewe
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		var usedBefore int64
 		if errRead := tx.QueryRow(
-			`SELECT used_amount FROM key_packages WHERE id = ?`, keyPackageID).
+			`SELECT `+sqlUsedEffective+` FROM key_packages WHERE id = ?`,
+			append(usedEffectiveArgs(now), keyPackageID)...).
 			Scan(&usedBefore); errRead != nil {
 			return fmt.Errorf("đọc phần đã dùng của chu kỳ cũ: %w", errRead)
 		}
 		result, errExec := tx.Exec(`
 			UPDATE key_packages
-			SET cycle_start = ?, cycle_end = ?, used_amount = 0,
+			SET cycle_start = ?, cycle_end = ?, used_amount = 0, used_cycle = ?,
 				status = CASE WHEN status IN ('exhausted','awaiting_renewal')
 						 THEN 'active' ELSE status END,
 				updated_at = ?
 			WHERE id = ? AND cycle_end = ? AND quota_mode = 'rolling'`,
-			expectedCycleEnd, newEnd, now, keyPackageID, expectedCycleEnd)
+			expectedCycleEnd, newEnd, expectedCycleEnd, now, keyPackageID, expectedCycleEnd)
 		if errExec != nil {
 			return fmt.Errorf("làm mới chu kỳ: %w", errExec)
 		}
@@ -380,8 +384,8 @@ func MarkStatesTx(tx *sql.Tx, keyID string, now int64) error {
 		{
 			`UPDATE key_packages SET status = 'active', updated_at = ?
 			 WHERE key_id = ? AND status IN ('exhausted','awaiting_renewal')
-			   AND total_amount IS NOT NULL AND used_amount < total_amount`,
-			[]any{now, keyID},
+			   AND total_amount IS NOT NULL AND ` + sqlUsedEffective + ` < total_amount`,
+			concat(now, keyID, usedEffectiveArgs(now)),
 		},
 		{
 			`UPDATE key_packages SET status = 'expired', updated_at = ?
@@ -398,8 +402,8 @@ func MarkStatesTx(tx *sql.Tx, keyID string, now int64) error {
 		{
 			`UPDATE key_packages SET status = 'awaiting_renewal', updated_at = ?
 			 WHERE key_id = ? AND quota_mode = 'rolling' AND status = 'active'
-			   AND total_amount IS NOT NULL AND used_amount >= total_amount`,
-			[]any{now, keyID},
+			   AND total_amount IS NOT NULL AND ` + sqlUsedEffective + ` >= total_amount`,
+			concat(now, keyID, usedEffectiveArgs(now)),
 		},
 	}
 	for _, statement := range statements {

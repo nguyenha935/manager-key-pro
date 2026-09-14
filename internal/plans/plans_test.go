@@ -126,7 +126,7 @@ func TestGroupIsAndGated(t *testing.T) {
 	// Dòng token còn nguyên, và đó chính là điểm của phép VÀ: nó không cứu nổi
 	// nhóm.
 	tokenLine := mustLoad(t, db, lineOf(t, group, DimensionToken).ID)
-	if !tokenLine.HasRoom() {
+	if !tokenLine.HasRoomAt(store.Now()) {
 		t.Fatal("dòng token đáng lẽ vẫn còn chỗ")
 	}
 	eligible, errEligible := EligibleChain(db, "key_and", now)
@@ -285,8 +285,8 @@ func TestRefundRevivesPackage(t *testing.T) {
 	if after.Status != StatusActive {
 		t.Fatalf("trạng thái sau khi hoàn là %q, mong %q", after.Status, StatusActive)
 	}
-	if after.UsedAmount != 820 || after.Remaining() != 2180 {
-		t.Fatalf("đã dùng %d còn lại %d, mong 820 và 2180", after.UsedAmount, after.Remaining())
+	if after.EffectiveUsed(store.Now()) != 820 || after.RemainingAt(store.Now()) != 2180 {
+		t.Fatalf("đã dùng %d còn lại %d, mong 820 và 2180", after.EffectiveUsed(store.Now()), after.RemainingAt(store.Now()))
 	}
 	eligible, errEligible := EligibleChain(db, "key_refund", store.Now())
 	if errEligible != nil {
@@ -323,8 +323,8 @@ func TestRenewAnchorsToOldCycleEnd(t *testing.T) {
 		t.Fatalf("chu kỳ mới là [%d, %d], mong [%d, %d]",
 			after.CycleStart, after.CycleEnd, firstEnd, firstEnd+span)
 	}
-	if after.UsedAmount != 0 || after.Status != StatusActive {
-		t.Fatalf("sau khi làm mới: đã dùng %d trạng thái %q", after.UsedAmount, after.Status)
+	if after.EffectiveUsed(store.Now()) != 0 || after.Status != StatusActive {
+		t.Fatalf("sau khi làm mới: đã dùng %d trạng thái %q", after.EffectiveUsed(store.Now()), after.Status)
 	}
 	// Lần thử thứ hai với cùng mốc cũ phải thua: đó là điều giữ cho nhiều luồng
 	// cùng làm mới không cộng dồn nhiều cửa sổ.
@@ -387,8 +387,8 @@ func TestConcurrentConsumeNeverExceedsTotal(t *testing.T) {
 			total, taken[0], taken[1])
 	}
 	after := mustLoad(t, db, line.ID)
-	if after.UsedAmount != 100 {
-		t.Fatalf("đã dùng %d, mong 100 — trần bị vượt", after.UsedAmount)
+	if after.EffectiveUsed(store.Now()) != 100 {
+		t.Fatalf("đã dùng %d, mong 100 — trần bị vượt", after.EffectiveUsed(store.Now()))
 	}
 }
 
@@ -508,12 +508,12 @@ func TestLedgerMatchesUsedAmount(t *testing.T) {
 			sumUsed += entry.Delta
 		}
 	}
-	if sumUsed != after.UsedAmount {
+	if sumUsed != after.EffectiveUsed(store.Now()) {
 		t.Fatalf("tổng delta trục đã dùng là %d, trong khi used_amount là %d",
-			sumUsed, after.UsedAmount)
+			sumUsed, after.EffectiveUsed(store.Now()))
 	}
-	if after.UsedAmount != 620 {
-		t.Fatalf("đã dùng %d, mong 620", after.UsedAmount)
+	if after.EffectiveUsed(store.Now()) != 620 {
+		t.Fatalf("đã dùng %d, mong 620", after.EffectiveUsed(store.Now()))
 	}
 	if after.TotalAmount == nil || *after.TotalAmount != 1500 {
 		t.Fatalf("trần sau khi nạp thêm: %v, mong 1500", after.TotalAmount)
@@ -538,8 +538,8 @@ func TestLedgerMatchesUsedAmount(t *testing.T) {
 		}
 	}
 	reset := mustLoad(t, db, line.ID)
-	if reset.UsedAmount != 0 || sumUsed != 0 {
-		t.Fatalf("sau khi đưa về 0: đã dùng %d, tổng delta %d", reset.UsedAmount, sumUsed)
+	if reset.EffectiveUsed(store.Now()) != 0 || sumUsed != 0 {
+		t.Fatalf("sau khi đưa về 0: đã dùng %d, tổng delta %d", reset.EffectiveUsed(store.Now()), sumUsed)
 	}
 }
 

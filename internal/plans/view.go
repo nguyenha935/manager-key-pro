@@ -199,12 +199,15 @@ func PeriodLabel(hours int64) string {
 // toLineView suy các trường hiển thị của một dòng. Phần trăm đã dùng tính ở
 // đây vì bốn chỗ khác nhau của bản trước cùng tính nó trong JavaScript, và cho
 // ba câu trả lời khác nhau ở dòng không giới hạn.
-func toLineView(line KeyPackage) LineView {
+func toLineView(line KeyPackage, now int64) LineView {
+	// Màn hình đọc CỬA SỔ ĐANG CHẠY, không đọc hai cột đã lưu: quên dọn thì hai
+	// cột ấy chỉ cũ đi một nhịp, còn con số người vận hành nhìn phải luôn nói về
+	// cửa sổ thật.
 	view := LineView{
 		ID: line.ID, Unit: line.Dimension, UnitLabel: UnitLabel(line.Dimension),
 		PeriodHours: line.WindowHours, PeriodLabel: PeriodLabel(line.WindowHours),
-		Total: line.TotalAmount, Used: line.UsedAmount, Unlimited: line.IsUnlimited(),
-		CycleStart: line.CycleStart, CycleEnd: line.CycleEnd,
+		Total: line.TotalAmount, Used: line.EffectiveUsed(now), Unlimited: line.IsUnlimited(),
+		CycleStart: line.CurrentCycleStart(now), CycleEnd: line.CurrentCycleEnd(now),
 		Status: line.Status, StatusLabel: LineStatusLabel(line),
 	}
 	if line.ValidUntil > 0 {
@@ -216,10 +219,10 @@ func toLineView(line KeyPackage) LineView {
 		// thứ giữ cho thanh tiến trình khỏi vẽ một thanh đầy.
 		return view
 	}
-	remaining := line.Remaining()
+	remaining := line.RemainingAt(now)
 	view.Remaining = &remaining
 	if total := *line.TotalAmount; total > 0 {
-		percent := int(line.UsedAmount * 100 / total)
+		percent := int(line.EffectiveUsed(now) * 100 / total)
 		if percent > 100 {
 			percent = 100
 		}
@@ -262,7 +265,7 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			if member.Status == StatusRemoved {
 				continue
 			}
-			plan.Lines = append(plan.Lines, toLineView(member))
+			plan.Lines = append(plan.Lines, toLineView(member, now))
 		}
 		if len(plan.Lines) == 0 {
 			continue
