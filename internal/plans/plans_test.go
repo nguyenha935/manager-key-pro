@@ -756,3 +756,84 @@ func TestOrphanRowsAreIgnored(t *testing.T) {
 		t.Fatalf("hàng mồ côi vẫn được coi là dùng được: %+v", eligible)
 	}
 }
+
+// TestLamMoiChuKyGhiDauMocVaoSo canh chỗ trống đã đo được trên máy thật: phần
+// đã dùng tụt về 0 khi cửa sổ mới mở, còn sổ thì không nói gì, nên cộng sổ ra
+// một con số khác hẳn con số trên hàng.
+func TestLamMoiChuKyGhiDauMocVaoSo(t *testing.T) {
+	db := newTestDB(t)
+	keyID := "key-chu-ky"
+	userID := seedKey(t, db, keyID)
+	group := attachGroup(t, db, keyID, userID, ModeRolling, 10,
+		Line{Dimension: DimensionRequest, TotalAmount: amount(100), WindowHours: 1})
+	line := lineOf(t, group, DimensionRequest)
+
+	if err := db.Tx(func(tx *sql.Tx) error {
+		_, errMove := MoveQuota(tx, MoveInput{KeyPackageID: line.ID, KeyID: keyID,
+			Action: ActionHold, Delta: 40, Actor: "request"})
+		return errMove
+	}); err != nil {
+		t.Fatalf("tiêu hạn mức: %v", err)
+	}
+	// Kéo cả chu kỳ lẫn dòng sổ về quá khứ, đúng như một key tiêu hết trong
+	// cửa sổ cũ rồi ngủ qua ranh giới: phần đã tiêu phải nằm TRƯỚC mốc đóng.
+	end := store.Now() - 1000
+	if _, err := db.SQL().Exec(
+		`UPDATE key_packages SET cycle_start = ?, cycle_end = ? WHERE id = ?`,
+		end-hourMillis, end, line.ID); err != nil {
+		t.Fatalf("kéo chu kỳ: %v", err)
+	}
+	if _, err := db.SQL().Exec(
+		`UPDATE quota_ledger SET created_at = ? WHERE key_package_id = ?`,
+		end-60_000, line.ID); err != nil {
+		t.Fatalf("kéo dòng sổ: %v", err)
+	}
+
+	renewed, errRenew := RenewCAS(db, line.ID, end)
+	if errRenew != nil || !renewed {
+		t.Fatalf("đẩy chu kỳ: renewed=%v err=%v", renewed, errRenew)
+	}
+
+	var used, cycleStart int64
+	if err := db.SQL().QueryRow(
+		`SELECT used_amount, cycle_start FROM key_packages WHERE id = ?`, line.ID).
+		Scan(&used, &cycleStart); err != nil {
+		t.Fatal(err)
+	}
+	if used != 0 {
+		t.Fatalf("phần đã dùng sau khi đẩy chu kỳ = %d, muốn 0", used)
+	}
+
+	var delta, usedAfter, at int64
+	var actor string
+	if err := db.SQL().QueryRow(`
+		SELECT delta, used_after, actor, created_at FROM quota_ledger
+		 WHERE key_package_id = ? AND action = ?`, line.ID, ActionCycle).
+		Scan(&delta, &usedAfter, &actor, &at); err != nil {
+		t.Fatalf("đọc dấu mốc chu kỳ: %v", err)
+	}
+	if delta != -40 || usedAfter != 0 || actor != "cycle" {
+		t.Fatalf("dấu mốc = delta %d, used_after %d, actor %q; muốn -40, 0, cycle", delta, usedAfter, actor)
+	}
+	if at != end {
+		t.Fatalf("mốc ghi = %d, muốn %d (lúc chu kỳ cũ đóng)", at, end)
+	}
+
+	// Hai phép cộng phải cùng ra con số trên hàng: cộng trọn sổ, và cộng sổ của
+	// riêng chu kỳ đang chạy.
+	var whole, current int64
+	if err := db.SQL().QueryRow(
+		`SELECT COALESCE(SUM(delta),0) FROM quota_ledger WHERE key_package_id = ?`, line.ID).
+		Scan(&whole); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SQL().QueryRow(`
+		SELECT COALESCE(SUM(delta),0) FROM quota_ledger
+		 WHERE key_package_id = ? AND action <> ? AND created_at >= ?`,
+		line.ID, ActionCycle, cycleStart).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if whole != used || current != used {
+		t.Fatalf("cộng trọn sổ = %d, cộng chu kỳ đang chạy = %d; cả hai phải bằng %d", whole, current, used)
+	}
+}

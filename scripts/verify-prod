@@ -80,12 +80,18 @@ check "số dư ví lệch tổng sổ cái" \
 	  WHERE u.balance <> (SELECT COALESCE(SUM(delta),0) FROM credit_ledger l
 	                       WHERE l.user_id = u.id);"
 
+# Sổ hạn mức được cộng TRONG CHU KỲ ĐANG CHẠY. Một gói hồi theo thời gian đưa
+# phần đã dùng về 0 mỗi khi cửa sổ mới mở, và sổ giữ nguyên lịch sử các chu kỳ
+# trước; cộng cả sổ là cộng nhiều chu kỳ vào một con số chỉ nói về một chu kỳ.
+# Ranh giới lấy từ cycle_start của chính hàng đó, và dấu mốc 'cycle' trong sổ
+# nói đúng chỗ ranh giới ấy nằm ở đâu.
 check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	"SELECT COUNT(*) FROM key_packages kp
 	  WHERE kp.used_amount <> (
 	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
 	     WHERE ql.key_package_id = kp.id
-	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset'));"
+	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset')
+	       AND (kp.quota_mode <> 'rolling' OR kp.cycle_start = 0 OR ql.created_at >= kp.cycle_start));"
 
 check "lượt đếm token tiêu tiền" \
 	"SELECT COUNT(*) FROM settlements s
