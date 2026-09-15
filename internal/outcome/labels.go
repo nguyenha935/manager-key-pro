@@ -38,9 +38,12 @@ var labels = map[Code]Label{
 	CodeQuotaExhausted: {"Hết hạn mức", "Đã dùng hết hạn mức của key",
 		"Mọi gói gắn vào key đều đã cạn, và key không cho tính tiếp vào ví.", "warn", false},
 	CodeInsufficientBalance: {"Ví không đủ", "Số dư ví không đủ để nhận yêu cầu", "", "warn", false},
-	CodeModelUnpriced: {"Chưa có giá", "Model chưa có giá nên bị chặn",
-		"Hệ này từ chối phục vụ khi chưa biết tính tiền thế nào. Thêm giá hoặc" +
-			" thêm một tên gọi khác trỏ về model đã có giá.", "warn", false},
+	// Mã này không còn được sinh ra: hệ đã chuyển sang PHỤC VỤ MIỄN PHÍ model
+	// chưa có giá thay vì chặn. Nhãn phải nói đúng chuyện đã xảy ra, vì 7 hàng
+	// cũ trên hệ thật vẫn mang mã này và người vận hành đọc log cũ sẽ hiểu sai.
+	CodeModelUnpriced: {"Chưa có giá", "Model chưa có giá, đã bị chặn (hành vi cũ)",
+		"Hệ từng từ chối khi chưa biết tính tiền thế nào. Nay nó phục vụ miễn phí" +
+			" và ghi vào màn hình bảng giá, nên mã này chỉ còn trong log cũ.", "warn", false},
 	CodeAccountingUnavailable: {"Lỗi hệ thống", "Không kiểm được hạn mức",
 		"Không đọc được sổ hạn mức nên từ chối, thay vì phục vụ mà không tính tiền.", "error", false},
 

@@ -1548,7 +1548,7 @@ function keyLimitsTab(k){
       + '<div class="f6">'+ctl('Hệ số giá riêng', inp('kl-mult', m ? m.multiplier : '', '1,00', 'number', 'step="0.05" min="0.05"'))+'<span class="help">Trống hoặc 1 = giá chuẩn. Nhân chồng với hệ số nhà cung cấp và credential.</span></div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Khi hết hạn mức gói, trừ tiếp vào ví của user</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request bị chặn 402 tới khi gói mở lại.</p></div>'+toggle('kl-overflow', !!k.overflow_to_wallet)+'</div>'
     + '</div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>IP được phép</h3><p>Mỗi dòng một IP; hậu tố * cho dải. Trống = mọi IP.</p></div></div><div class="card-pad"><textarea id="kl-ips" rows="3" style="font-family:var(--font-mono)" placeholder="203.0.113.7\n192.168.1.*">'+esc((k.ip_allowlist||[]).join('\n'))+'</textarea></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>IP được phép</h3><p>Mỗi dòng một mục: IP nguyên văn, hậu tố * cho dải, hoặc CIDR. Trống = mọi IP.</p></div></div><div class="card-pad"><textarea id="kl-ips" rows="3" style="font-family:var(--font-mono)" placeholder="203.0.113.7\n192.168.1.*\n10.0.0.0/8">'+esc((k.ip_allowlist||[]).join('\n'))+'</textarea></div></div>'
     + '<div style="display:flex;justify-content:flex-end;gap:8px">'+btn('Huỷ thay đổi', '', '', 'navigate(\'key\',\''+k.id+'\')')+btn('Lưu giới hạn', 'primary', '', 'saveKeyLimits(\''+k.id+'\')')+'</div>'
     + '</div></div>';
 }
@@ -2500,6 +2500,9 @@ function sysSettings(s){
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
+    + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
+    + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy của Cậu thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Hold</h3><p>Phần thu trước lúc nhận request, hoàn lại đúng phần chênh khi chốt.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Hệ số hold chung', inp('st-holdscale', s.hold_scale === undefined || s.hold_scale === '' ? 1 : s.hold_scale, '', 'number', 'step="0.1" min="0"'))+'</div>'
     + '<div class="f8"><span class="help">Nhân lên trên hệ số hold của từng model. Để <b>0</b> là không hold gì cả: không trừ trước hạn mức, không trừ trước ví. Phép canh gói đã cạn vẫn chạy như thường, chỉ phần thu trước là bỏ. Tắt hold thì người trả bằng ví có thể tiêu quá số dư, và phần chênh rơi vào khoản chưa thu được.</span></div></div></div>'
@@ -2522,7 +2525,7 @@ function holdScaleInput(){
 }
 async function saveSettings(){
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
-    hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
+    trusted_ip_header: val('st-ipheader').trim(), hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }

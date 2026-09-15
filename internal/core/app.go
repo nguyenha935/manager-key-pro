@@ -290,14 +290,22 @@ func (a *App) Authenticate(payload []byte) (authResponse, error) {
 		}
 		return authResponse{}, fmt.Errorf("tra key: %w", err)
 	}
-	if !key.Active() || key.Expired(store.Now()) {
+	// Dùng ĐÚNG hai phép canh của chuỗi cổng, không viết lại.
+	//
+	// Đây từng là bản cài thứ ba của cùng một luật, và là bản duy nhất không có
+	// mã lỗi lẫn dòng log: nó chỉ trả 401 trần. Bản trước còn dùng Active() và
+	// Expired() với phép so lệch một mili giây so với gói policy, nên cùng một
+	// key ở đúng mốc hết hạn có thể qua cửa này mà bị chặn ở cửa sau.
+	if !policy.CheckKeyStatus(policy.Key{
+		ID: key.ID, Status: key.Status, ExpiresAt: key.ExpiresAt,
+	}, store.Now()).Allowed {
 		return authResponse{}, nil
 	}
 	// Chủ key cũng là một cửa: chủ đang bị khoá thì key không phục vụ, dù hàng
 	// key vẫn đang bật. Chủ KHÔNG TỒN TẠI cũng chặn, vì phục vụ tiếp nghĩa là
 	// tiêu ví của một hàng không còn ở đó.
 	if user, errUser := account.ByID(a.DB, key.UserID); errUser == nil {
-		if ok, _, _, _ := policy.CheckUserStatus(user.Status); !ok {
+		if !policy.CheckUserStatus(user.Status).Allowed {
 			return authResponse{}, nil
 		}
 	} else if isNotFound(errUser) {
