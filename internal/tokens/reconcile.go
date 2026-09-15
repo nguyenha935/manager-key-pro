@@ -60,6 +60,11 @@ type Result struct {
 	RealOutput bool
 }
 
+// NoteCacheSilent là ghi chú cho trường hợp thân có cờ đệm mà nhà cung cấp
+// không khai token đệm nào. Nó là một hằng để cả phép đo của verify-prod lẫn
+// màn hình nhận ra đúng chuỗi ấy.
+const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào"
+
 // Reconcile hợp nhất lời khai của nhà cung cấp với số đo độc lập của chính
 // plugin, rồi trả hình dạng token cuối cùng.
 //
@@ -127,8 +132,32 @@ func Reconcile(in ReconcileInput) Result {
 	}
 
 	shape := Classify(raw, ConventionOf(in.Usage, in.SourceFormat, in.Provider))
+
+	// THÂN CÓ CỜ ĐỆM MÀ NHÀ CUNG CẤP IM LẶNG.
+	//
+	// Trình khách gửi cache_control, tức nó xin dùng bộ nhớ đệm, nhưng khung
+	// usage không khai một token đệm nào. Phần lớn nhà bán lại không chuyển
+	// tiếp thông tin ấy: đo được 821 trong 946 lượt của nhà cung cấp claude có
+	// cờ đệm mà chỉ 3 lượt có lời khai.
+	//
+	// Hệ tính toàn bộ token vào theo giá thường, tức THU GIÁ ĐẦY cho phần thật
+	// ra chỉ là đệm đọc, và đệm đọc chỉ khoảng một phần mười giá vào. Đó là
+	// chiều thu vượt, và nó được giữ có chủ đích: không có lời khai thì không
+	// có cách nào biết bao nhiêu token là đệm, và đoán ra một con số là tệ hơn.
+	//
+	// Nhưng nó phải NHÌN THẤY được, nếu không thì tiền thu vượt nằm im mãi.
+	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
+		if note != "" {
+			note += "; "
+		}
+		note += NoteCacheSilent
+	}
+
 	source := SourceUpstream
-	if note != "" {
+	// Chỉ lời khai bị THAY mới hạ nguồn xuống ước lượng. Ghi chú về đệm im lặng
+	// không thay một con số nào, nên nó không được biến một dòng có lời khai
+	// đầy đủ thành dòng ước lượng.
+	if note != "" && note != NoteCacheSilent {
 		source = SourceEstimated
 		// Hai cột PHẢI nói cùng một chuyện. Classify đặt Quality trước và độc
 		// lập với việc số liệu có bị thay hay không, nên trước đợt này cả 23

@@ -195,6 +195,19 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
+# Lượt mà thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào. Hệ thu
+# giá đầy cho phần thật ra chỉ là đệm đọc, tức THU VƯỢT, và đó là chiều an toàn
+# có chủ đích vì không có lời khai thì không cách nào biết bao nhiêu là đệm.
+# Con số này đo xem mỗi tháng bỏ qua bao nhiêu, chứ không phải một bất biến.
+info "lượt thân xin đệm mà nhà cung cấp im lặng" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind <> 'released' AND r.has_cache_control = 1
+	    AND s.cache_read = 0 AND s.cache_write = 0;"
+# Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
+# dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
+info "dòng chốt có chụp tỷ lệ token" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND rate_json LIKE '%token_ratio%';"
 # Dòng chốt mang quy ước KHÔNG khớp quy ước hiện hành của nhà cung cấp. Chúng là
 # di sản của bản trước bản sửa quy ước, và số token của chúng phình lên đúng
 # bằng phần đệm. Con số này chỉ được tăng khi có dòng mới ghi sai.
