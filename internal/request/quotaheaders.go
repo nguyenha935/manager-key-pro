@@ -1,11 +1,24 @@
 package request
 
 import (
+	"fmt"
 	"log"
+	"strings"
+	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/quota"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
+
+// lầnThuĐầu nói ra MỘT dòng ở lần thu hạn mức đầu tiên của tiến trình.
+//
+// Nguồn bị động không có cách nào khác để biết nó có chạy: nó không gọi ra
+// ngoài, không ghi nhật ký, và im lặng khi không tiêu đề nào khớp. Im lặng khi
+// đúng và im lặng khi dây bị đứt trông giống nhau hoàn toàn, và đó đúng là cái
+// bẫy đã làm một bản vá máy chủ chạy sạch mà không lọc gì cả.
+//
+// Một lần mỗi tiến trình, nên nó không thành tiếng ồn.
+var lầnThuĐầu sync.Once
 
 // noteQuotaHeaders ghi hạn mức đọc được từ tiêu đề phản hồi của nhà cung cấp.
 //
@@ -36,11 +49,21 @@ func (e *Engine) noteQuotaHeaders(requestID string, headers map[string][]string)
 	if authID == "" {
 		return
 	}
+	nguồn := make([]string, 0, len(obs))
 	for _, o := range obs {
 		o.AuthID = authID
 		if errSave := quota.Save(e.DB, o, now); errSave != nil {
 			log.Printf("[mkp] ghi hạn mức từ tiêu đề %s: %v", authID, errSave)
 			return
 		}
+		phần := o.Source + "/" + o.Scope
+		if pct, ok := o.PercentUsed(); ok {
+			phần += fmt.Sprintf(" %.0f%%", pct)
+		}
+		nguồn = append(nguồn, phần)
 	}
+	lầnThuĐầu.Do(func() {
+		log.Printf("[mkp] hạn mức đọc từ tiêu đề phản hồi đã chạy: %s",
+			strings.Join(nguồn, ", "))
+	})
 }

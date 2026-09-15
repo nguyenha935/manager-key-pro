@@ -125,7 +125,7 @@ type kiroUsageResponse struct {
 	} `json:"usageBreakdownList"`
 }
 
-func (kiroProbe) Probe(ctx context.Context, h Host, cred Credential) ([]Observation, error) {
+func (kiroProbe) Probe(ctx context.Context, h Host, cred Credential, now int64) ([]Observation, error) {
 	var kc kiroCred
 	if err := json.Unmarshal(cred.JSON, &kc); err != nil {
 		return nil, fmt.Errorf("đọc tệp xác thực kiro: %w", err)
