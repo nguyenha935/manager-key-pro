@@ -1954,7 +1954,10 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
   const priceRows = rows.map(r => tr([
     td(two('<span class="mono">'+esc(r.model)+'</span>', esc(r.provider||r.owned_by||'')+(r.served ? '' : ' · Host không phục vụ'))),
-    td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'), td(usd(r.cache_read_per_mtok), 'r'), td(r.hold_multiplier ? Number(r.hold_multiplier).toLocaleString('vi-VN')+'×' : '-', 'r'),
+    td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'),
+    td(cacheCell(r.cache_read_per_mtok, r.cache_read_from), 'r'),
+    td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
+    td(r.hold_multiplier ? Number(r.hold_multiplier).toLocaleString('vi-VN')+'×' : '-', 'r'),
     td(originPill(r)),
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
@@ -1985,33 +1988,64 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'priceApply()')+btn('Đặt giá model khác', 'sm', 'plus', 'editPrice(\'\')')+'</div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('nhà cung cấp', 'ok')+'›'+pill('công khai')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
     + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
-    + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
+    + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
+    + '<p class="note">Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được (đọc 0,125 lần, ghi 1,25 lần). Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
     + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
     + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn. Gồm cả model host đang phục vụ mà chưa ai gọi tới.', '', 'warn')
     + table(['Model', 'Trạng thái', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
 }
+/* Một ô giá cache, kèm lý do khi nó không đến từ nguồn thắng.
+ *
+ * Không có phần lý do này thì ba lỗi vừa sửa không nhìn thấy được bằng mắt, và
+ * chúng đã sống lặng lẽ đúng vì màn hình cũ còn không hiện nổi giá ghi cache. */
+function cacheCell(value, from){
+  /* Số 0 phải hiện là $0 chứ không phải gạch ngang: với ô cache, 0 nghĩa
+   * "miễn phí phần này" còn gạch ngang đọc ra là "không biết". Hai nghĩa đó
+   * chính là thứ cả đợt sửa này đi tách ra. */
+  const so = Number(value) === 0 ? '$0' : usd(value);
+  if (!from) return so;
+  return '<span title="'+esc(from)+'" style="font-style:italic;opacity:.75">'+so+'</span>';
+}
 function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('pf-origin'), provider: val('pf-provider')}; navigate('pricing'); }
 async function editPrice(model){
-  let cur = null;
-  if (model){ try { cur = (await apiGet('/pricing/effective?model='+encodeURIComponent(model))).resolved || null; } catch(e){} }
+  let cur = null, own = null;
+  if (model){
+    try { cur = (await apiGet('/pricing/effective?model='+encodeURIComponent(model))).resolved || null; } catch(e){}
+    /* Hai ô cache phải hiện GIÁ ADMIN ĐÃ LƯU, không phải giá đã giải: giá đã
+     * giải có thể là con số hệ tự suy ra, và đổ nó vào ô nhập rồi bấm Lưu sẽ
+     * đóng băng một phép đoán thành một quyết định. */
+    try { own = ((await apiGet('/pricing')).pricing || []).find(p => p.model === model) || null; } catch(e){}
+  }
   const g = k => cur && cur[k] ? cur[k]/1e6 : '';
+  const gOwn = k => own && own[k] !== null && own[k] !== undefined ? own[k]/1e6 : '';
   showDialog({ head: model ? 'Giá admin cho '+esc(model) : 'Đặt giá cho một model', width: 620,
     body: '<p class="note">'+(cur ? 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.' : (model ? 'Model này chưa có giá ở nguồn nào nên đang được phục vụ miễn phí.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
       + '<div class="field-grid"><div class="f12">'+ctl('Model', inp('pr-model', model||'', 'ví dụ: claude-sonnet-5', 'text', model ? 'readonly' : ''))+'</div>'
       + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', g('input_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', g('output_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
-      + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', g('cache_read_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', g('cache_write_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
+      + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', gOwn('cache_read_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', gOwn('cache_write_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div>'
+      + '<div class="f12"><span class="help">Hai ô cache để TRỐNG là chưa đặt: giá rơi xuống nguồn đồng bộ, rồi mới tới tỷ lệ suy ra. Gõ <b>0</b> mới là cố ý phục vụ phần cache miễn phí.'+(cur && (cur.cache_read_from || cur.cache_write_from) ? ' Hiện đang dùng: đọc '+usd(cur.cache_read_per_mtok)+(cur.cache_read_from ? ' ('+esc(cur.cache_read_from)+')' : '')+', ghi '+usd(cur.cache_write_per_mtok)+(cur.cache_write_from ? ' ('+esc(cur.cache_write_from)+')' : '')+'.' : '')+'</span></div>'
       + '<div class="f6">'+ctl('Hệ số hold của model', inp('pr-hm', cur && cur.hold_multiplier ? cur.hold_multiplier : 1.5, '', 'number', 'step="0.1" min="1"'))+'<span class="help">Hold tạm chi phí ước tính × hệ số này trước khi biết số thật. Hệ số hold chung của cả hệ đặt ở Hệ thống.</span></div>'
       + '<div class="f6">'+ctl('Giá cố định mỗi lượt ($, tuỳ chọn)', inp('pr-pc', cur && cur.per_call_credit ? cur.per_call_credit/1e6 : '', 'Trống = tính theo token', 'number', 'step="any"'))+'</div></div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu giá admin', 'primary', '', 'savePrice()') });
 }
 const usdToMicro = id => { const v = parseFloat(String(val(id)).replace(',', '.')); return v > 0 ? Math.round(v*1e6) : 0; };
+/* Ô cache đọc riêng vì TRỐNG và SỐ 0 là hai ý khác nhau: trống là "chưa đặt,
+ * cứ theo nguồn", 0 là "cố ý miễn phí". usdToMicro gộp cả hai thành 0, tức
+ * biến mọi ô bỏ trống thành một quyết định phục vụ không công. */
+const usdToMicroOrNull = id => {
+  const raw = String(val(id) || '').trim();
+  if (raw === '') return null;
+  const v = parseFloat(raw.replace(',', '.'));
+  if (!isFinite(v) || v < 0) return null;
+  return Math.round(v*1e6);
+};
 async function savePrice(){
   const model = val('pr-model').trim();
   if (!model){ bad('Nhập tên model'); return; }
   const out = usdToMicro('pr-out');
-  const body = { model, input_per_mtok: usdToMicro('pr-in'), output_per_mtok: out, reasoning_per_mtok: out, cache_read_per_mtok: usdToMicro('pr-cr'), cache_write_per_mtok: usdToMicro('pr-cw'), hold_multiplier: parseFloat(val('pr-hm'))||1.5 };
+  const body = { model, input_per_mtok: usdToMicro('pr-in'), output_per_mtok: out, reasoning_per_mtok: out, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: parseFloat(val('pr-hm'))||1.5 };
   const pc = usdToMicro('pr-pc');
   if (pc) body.per_call_credit = pc;
   try { await apiPost('/pricing', body); closeDialog(); ok('Đã đặt giá admin cho '+model); navigate('pricing'); } catch(e){ fail(e); }

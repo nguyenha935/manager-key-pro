@@ -155,10 +155,21 @@ func TestNhaPhatHanhThangNhaBanLai(t *testing.T) {
 	if got.InputPerMtok != 5_000_000 {
 		t.Fatalf("giá vào = %v, muốn 5000000", got.InputPerMtok)
 	}
-	// Nguồn không nêu giá đệm thì tính như token vào thường: không giảm giá mà
-	// cũng không bịa ra tỷ lệ.
-	if got.CacheReadPerMtok != got.InputPerMtok {
-		t.Fatalf("giá đọc đệm = %v, muốn bằng giá vào %v", got.CacheReadPerMtok, got.InputPerMtok)
+	// Không nguồn nào nêu giá cache, nên hai ô ấy được SUY theo tỷ lệ đo được,
+	// và tuyệt đối không lấy giá token vào.
+	//
+	// Bản trước lấy giá vào cho cả hai và gọi đó là "mức trung tính". Trên dữ
+	// liệu thật, giá đọc cache chỉ khoảng 0,125 lần giá vào, nên "trung tính"
+	// ấy là thu thừa khoảng tám lần.
+	if got.CacheReadPerMtok != 625_000 {
+		t.Fatalf("giá đọc cache = %v, muốn 625000 (0,125 lần giá vào)", got.CacheReadPerMtok)
+	}
+	if got.CacheWritePerMtok != 6_250_000 {
+		t.Fatalf("giá ghi cache = %v, muốn 6250000 (1,25 lần giá vào)", got.CacheWritePerMtok)
+	}
+	if got.CacheReadFrom != cacheFromRatio || got.CacheWriteFrom != cacheFromRatio {
+		t.Fatalf("xuất xứ hai ô cache = %q và %q, phải nói rõ là suy ra",
+			got.CacheReadFrom, got.CacheWriteFrom)
 	}
 }
 

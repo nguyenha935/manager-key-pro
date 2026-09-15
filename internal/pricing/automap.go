@@ -139,11 +139,11 @@ func trimReseller(model string) string {
 // một ứng viên mà giá của nó lại đến từ một phép map tự động khác sẽ dựng nên
 // chuỗi đoán nối đoán. Nó cũng loại hẳn khả năng hai hàng auto trỏ vòng nhau.
 func candidateRate(db *store.DB, name string) (Rate, bool) {
-	if r, _, _, ok := adminRow(db, name); ok {
-		return r, true
+	if p, ok := adminRow(db, name); ok {
+		return p.rate, true
 	}
-	if r, _, _, ok := baseRow(db, name); ok {
-		return r, true
+	if p, ok := baseRow(db, name); ok {
+		return p.rate, true
 	}
 	return Rate{}, false
 }

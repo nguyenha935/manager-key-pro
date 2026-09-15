@@ -137,10 +137,10 @@ func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
 // resolvesWithoutAlias giải giá một tên mà bỏ qua bảng tên gọi khác.
 func resolvesWithoutAlias(db *store.DB, model string) bool {
 	for _, name := range Candidates(Canonical(model)) {
-		if _, _, _, ok := adminRow(db, name); ok {
+		if _, ok := adminRow(db, name); ok {
 			return true
 		}
-		if _, _, _, ok := baseRow(db, name); ok {
+		if _, ok := baseRow(db, name); ok {
 			return true
 		}
 	}
