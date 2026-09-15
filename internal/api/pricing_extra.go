@@ -189,6 +189,11 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 		// Báo cáo lần đồng bộ gần nhất đi kèm ở đây thay vì ở một tuyến riêng:
 		// câu hỏi "vì sao model này chưa có giá" và câu trả lời "nguồn giá hỏng
 		// từ hôm kia" luôn đi cùng nhau.
+		// Hệ số hold CHUNG đi kèm bảng giá, vì cột hệ số hold của từng model
+		// chỉ là một nửa phép nhân. Thiếu nó, người vận hành đặt hệ số chung
+		// rồi nhìn bảng giá thấy con số không đổi và kết luận cài đặt không
+		// hoạt động.
+		"hold_scale": settings[pricing.SettingHoldScale],
 		"sync_state": settings[pricing.SettingSyncState],
 	}, nil
 }

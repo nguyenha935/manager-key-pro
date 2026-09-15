@@ -484,9 +484,13 @@ CREATE TABLE IF NOT EXISTS hold_lines (
 
 CREATE TABLE IF NOT EXISTS pricing (
     model                TEXT PRIMARY KEY,
-    input_per_mtok       REAL NOT NULL DEFAULT 0,
-    output_per_mtok      REAL NOT NULL DEFAULT 0,
-    reasoning_per_mtok   REAL NOT NULL DEFAULT 0,
+    -- Ba cột giá NULL-được, cùng lý do như hai cột cache ở lược đồ v8: NULL
+    -- nghĩa "chưa đặt", số 0 nghĩa "cố ý miễn phí". Nhờ vậy người vận hành đổi
+    -- được riêng hệ số hold của một model mà không phải điền lại cả đơn giá; để
+    -- trống trước đây thành 0, tức lặng lẽ biến model thành miễn phí.
+    input_per_mtok       REAL,
+    output_per_mtok      REAL,
+    reasoning_per_mtok   REAL,
     -- NULL nghĩa "chưa đặt", số 0 nghĩa "cố ý miễn phí". Hai nghĩa này PHẢI
     -- tách được: khai NOT NULL DEFAULT 0 như bản trước thì người vận hành quên
     -- điền là toàn bộ token cache được phục vụ không công, không một lời cảnh

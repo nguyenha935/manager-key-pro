@@ -578,6 +578,29 @@ const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'
 const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
 const code = t => '<span class="code">'+esc(t)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
+/* fmtHold viết một hệ số hold. Số 0 hiện thành chữ vì nó không phải một hệ số
+ * nhỏ, nó là quyết định TẮT hẳn phần thu trước. */
+const fmtHold = v => Number(v) === 0 ? 'tắt hold' : Number(v).toLocaleString('vi-VN') + '×';
+
+/* tokenBreakdown là hàng dưới của cột Tổng token: vào, ra, và phần đệm.
+ *
+ * VÌ SAO PHẢI TÁCH. Ba khoản trong một lượt có BA ĐƠN GIÁ khác nhau, và chênh
+ * nhau tới mười lần: đọc đệm khoảng 0,1 lần giá vào, ghi đệm 1,25 lần với
+ * Anthropic và 0 với phần lớn nhà cung cấp khác. Một con số tổng duy nhất
+ * không cho ai kiểm được tiền tính đúng hay sai.
+ *
+ * Đệm gộp đọc và ghi khi chỉ có đọc, và tách rõ khi có cả hai, vì đúng lúc có
+ * cả hai thì hai đơn giá mới cùng tham gia. */
+function tokenBreakdown(l){
+  const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
+  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
+  const suy = Number(l.reasoning_tokens||0);
+  const parts = ['v ' + fmtInt(vao), 'r ' + fmtInt(ra + suy)];
+  if (doc > 0 && ghi > 0) parts.push('đọc ' + fmtInt(doc), 'ghi ' + fmtInt(ghi));
+  else if (doc > 0) parts.push('đệm ' + fmtInt(doc));
+  else if (ghi > 0) parts.push('ghi ' + fmtInt(ghi));
+  return parts.join(' · ');
+}
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 function masthead(eyebrow, title, lede, dock){
   return '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
@@ -871,7 +894,8 @@ const LOG_COLS = [
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
   {id:'cache_write', title:'Ghi cache', r:true, render: l => fmtInt(l.cache_write)},
-  {id:'total', title:'Tổng token', r:true, render: l => fmtInt(l.total_tokens)},
+  {id:'total', title:'Tổng token', r:true,
+   render: l => two(fmtInt(l.total_tokens), tokenBreakdown(l))},
   {id:'src', title:'Nguồn token', render: l => { const [t, tone] = tokenSourceLabel(l.token_source); return pill(t, tone); }},
   {id:'diff', title:'Lệch host', r:true, render: l => { const d = hostDiff(l); return d === null ? n() : (Math.abs(d) <= 5 ? '<span class="muted">'+d+'%</span>' : '<span style="color:var(--warn);font-weight:700">'+(d>0?'+':'')+d+'%</span>'); }},
   {id:'cost', title:'Chi phí', r:true, render: l => Number(l.cost_micro||0) ? money(l.cost_micro) : '<span class="muted">$0</span>'},
@@ -1918,6 +1942,9 @@ function delPackage(id){
 let priceFilter = {q:'', origin:'', provider:''};
 let credFilter = {q:'', provider:'', status:''};
 let _mults = [];
+/* Hệ số hold CHUNG của cả hệ, đọc kèm bảng giá. Cột hệ số hold của từng
+ * model chỉ là một nửa phép nhân, nên bảng giá phải nhân cả hai mới nói thật. */
+let _holdScale = 1;
 let _cpaGone = 0;
 function priceTabPick(t){ priceTab = t; navigate('pricing'); }
 const originKind = r => r.admin_set ? 'admin' : r.origin === 'unpriced' ? 'unpriced' : String(r.origin||'').indexOf('base:') === 0 ? 'base' : String(r.origin||'').indexOf('alias:') === 0 ? 'alias' : 'other';
@@ -1933,6 +1960,7 @@ const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximu
 async function renderPricing(){
   const [eff, mults, cpa, fx, alias, free] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]}))]);
   _mults = mults.multipliers || [];
+  _holdScale = eff.hold_scale === undefined || eff.hold_scale === '' ? 1 : Number(eff.hold_scale);
   _cpaAuths = cpa.auths || [];
   _cpaGone = Number(cpa.gone||0);
   const providers = cpa.providers || [];
@@ -1957,7 +1985,11 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'),
     td(cacheCell(r.cache_read_per_mtok, r.cache_read_from), 'r'),
     td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
-    td(r.hold_multiplier ? Number(r.hold_multiplier).toLocaleString('vi-VN')+'×' : '-', 'r'),
+    td(r.hold_multiplier
+      ? two(fmtHold(Number(r.hold_multiplier) * _holdScale),
+            Number(r.hold_multiplier).toLocaleString('vi-VN') + '× của model · '
+              + fmtHold(_holdScale) + ' của hệ')
+      : '-', 'r'),
     td(originPill(r)),
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
@@ -2044,8 +2076,14 @@ const usdToMicroOrNull = id => {
 async function savePrice(){
   const model = val('pr-model').trim();
   if (!model){ bad('Nhập tên model'); return; }
-  const out = usdToMicro('pr-out');
-  const body = { model, input_per_mtok: usdToMicro('pr-in'), output_per_mtok: out, reasoning_per_mtok: out, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: parseFloat(val('pr-hm'))||1.5 };
+  const outOrNull = usdToMicroOrNull('pr-out');
+  /* Ô giá để trống KHÔNG còn nghĩa là 0.
+   *
+   * Trước đây mọi ô trống thành 0, nên muốn đổi riêng hệ số hold của một model
+   * thì buộc phải điền lại cả đơn giá; để trống là lặng lẽ biến model thành
+   * miễn phí. Nay ô trống tụt xuống bảng giá nền, đúng cách hai ô cache đã làm
+   * từ lược đồ v8. */
+  const body = { model, input_per_mtok: usdToMicroOrNull('pr-in'), output_per_mtok: outOrNull, reasoning_per_mtok: outOrNull, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: parseFloat(val('pr-hm'))||1.5 };
   const pc = usdToMicro('pr-pc');
   if (pc) body.per_call_credit = pc;
   try { await apiPost('/pricing', body); closeDialog(); ok('Đã đặt giá admin cho '+model); navigate('pricing'); } catch(e){ fail(e); }

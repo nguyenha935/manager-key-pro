@@ -444,6 +444,26 @@ const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' 
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
 const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
+
+/* tokenBreakdown là hàng dưới của cột Tổng token: vào, ra, và phần đệm.
+ *
+ * VÌ SAO PHẢI TÁCH. Ba khoản trong một lượt có BA ĐƠN GIÁ khác nhau, và chênh
+ * nhau tới mười lần: đọc đệm khoảng 0,1 lần giá vào, ghi đệm 1,25 lần với
+ * Anthropic và 0 với phần lớn nhà cung cấp khác. Một con số tổng duy nhất
+ * không cho ai kiểm được tiền tính đúng hay sai.
+ *
+ * Đệm gộp đọc và ghi khi chỉ có đọc, và tách rõ khi có cả hai, vì đúng lúc có
+ * cả hai thì hai đơn giá mới cùng tham gia. */
+function tokenBreakdown(l){
+  const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
+  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
+  const suy = Number(l.reasoning_tokens||0);
+  const parts = ['v ' + fmtInt(vao), 'r ' + fmtInt(ra + suy)];
+  if (doc > 0 && ghi > 0) parts.push('đọc ' + fmtInt(doc), 'ghi ' + fmtInt(ghi));
+  else if (doc > 0) parts.push('đệm ' + fmtInt(doc));
+  else if (ghi > 0) parts.push('ghi ' + fmtInt(ghi));
+  return parts.join(' · ');
+}
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 const masthead = (eyebrow, title, lede, dock) => '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
@@ -554,7 +574,8 @@ const LOG_COLS = [
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
   {id:'cache_write', title:'Ghi cache', r:true, render: l => fmtInt(l.cache_write)},
-  {id:'total', title:'Tổng token', r:true, render: l => fmtInt(l.total_tokens)},
+  {id:'total', title:'Tổng token', r:true,
+   render: l => two(fmtInt(l.total_tokens), tokenBreakdown(l))},
   {id:'src', title:'Nguồn token', render: l => tokenSrc(l.token_source)},
   {id:'cost', title:'Chi phí', r:true, render: l => Number(l.cost_micro||0) ? money(l.cost_micro) : '<span class="muted">$0</span>'},
   {id:'charged', title:'Đã thu', render: chargedCell},

@@ -95,6 +95,14 @@ type priceRow struct {
 	revision  string
 	readFrom  string
 	writeFrom string
+	// hasPrice nói hàng này có đơn giá hay chỉ có hệ số. Một hàng admin chỉ
+	// mang hệ số hold KHÔNG phải một bảng giá: nó là lời sửa một ô của bảng giá
+	// nền, nên phần giá vẫn phải lấy từ đó.
+	hasPrice bool
+	// hasCacheRead và hasCacheWrite nói hai ô cache do hàng này đặt, để phép
+	// gộp biết ô nào là lời người vận hành và ô nào để trống.
+	hasCacheRead  bool
+	hasCacheWrite bool
 }
 
 // Hai xuất xứ của một đơn giá bằng không. Chúng là HAI NGUYÊN NHÂN khác nhau
@@ -176,13 +184,40 @@ func resolve(db *store.DB, model string, depth int) (Resolved, error) {
 	}
 
 	for _, name := range names {
-		if p, ok := adminRow(db, name); ok {
-			return Resolved{Rate: p.rate, Model: model, Matched: name, Origin: p.origin,
-				Revision: p.revision, CacheReadFrom: p.readFrom, CacheWriteFrom: p.writeFrom}, nil
+		admin, hasAdmin := adminRow(db, name)
+		if hasAdmin && admin.hasPrice {
+			return Resolved{Rate: admin.rate, Model: model, Matched: name, Origin: admin.origin,
+				Revision:      admin.revision,
+				CacheReadFrom: admin.readFrom, CacheWriteFrom: admin.writeFrom}, nil
 		}
-		if p, ok := baseRow(db, name); ok {
-			return Resolved{Rate: p.rate, Model: model, Matched: name, Origin: "base:" + p.origin,
-				Revision: p.revision, CacheReadFrom: p.readFrom, CacheWriteFrom: p.writeFrom}, nil
+		base, hasBase := baseRow(db, name)
+		if hasAdmin && hasBase {
+			// Hàng admin CHỈ mang hệ số, hoặc chỉ mang một ô cache. Đó không
+			// phải một bảng giá, nó là lời sửa một ô của bảng giá nền, nên phần
+			// giá vẫn lấy từ nền và chỉ những ô người vận hành thật sự đặt mới
+			// ghi đè lên.
+			merged := base
+			merged.rate.HoldMultiplier = admin.rate.HoldMultiplier
+			if admin.rate.PerCallCredit > 0 {
+				merged.rate.PerCallCredit = admin.rate.PerCallCredit
+			}
+			if admin.hasCacheRead {
+				merged.rate.CacheReadPerMtok, merged.readFrom = admin.rate.CacheReadPerMtok, ""
+			}
+			if admin.hasCacheWrite {
+				merged.rate.CacheWritePerMtok, merged.writeFrom = admin.rate.CacheWritePerMtok, ""
+			}
+			if !Valid(merged.rate) {
+				return Resolved{Model: model, Origin: "unpriced"}, ErrUnpriced
+			}
+			return Resolved{Rate: merged.rate, Model: model, Matched: name,
+				Origin: admin.origin + "+base:" + base.origin, Revision: merged.revision,
+				CacheReadFrom: merged.readFrom, CacheWriteFrom: merged.writeFrom}, nil
+		}
+		if hasBase {
+			return Resolved{Rate: base.rate, Model: model, Matched: name, Origin: "base:" + base.origin,
+				Revision:      base.revision,
+				CacheReadFrom: base.readFrom, CacheWriteFrom: base.writeFrom}, nil
 		}
 	}
 	return Resolved{Model: model, Origin: "unpriced"}, ErrUnpriced
@@ -209,6 +244,7 @@ func aliasTarget(db *store.DB, name string) (string, error) {
 func adminRow(db *store.DB, name string) (priceRow, bool) {
 	var (
 		r                      Rate
+		in, out2, reason       sql.NullFloat64
 		perCall, cRead, cWrite sql.NullFloat64
 		origin                 string
 		updated                int64
@@ -218,8 +254,7 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		       cache_read_per_mtok, cache_write_per_mtok, per_call_credit,
 		       hold_multiplier, origin, updated_at
 		  FROM pricing WHERE model = ? AND origin = 'admin'`, name).
-		Scan(&r.InputPerMtok, &r.OutputPerMtok, &r.ReasoningPerMtok,
-			&cRead, &cWrite, &perCall,
+		Scan(&in, &out2, &reason, &cRead, &cWrite, &perCall,
 			&r.HoldMultiplier, &origin, &updated)
 	if err != nil {
 		return priceRow{}, false
@@ -227,8 +262,24 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 	if perCall.Valid {
 		r.PerCallCredit = perCall.Float64
 	}
+	if in.Valid {
+		r.InputPerMtok = in.Float64
+	}
+	if out2.Valid {
+		r.OutputPerMtok = out2.Float64
+	}
+	if reason.Valid {
+		r.ReasoningPerMtok = reason.Float64
+	}
 
-	out := priceRow{origin: origin, revision: fmt.Sprintf("%d", updated)}
+	out := priceRow{
+		origin: origin, revision: fmt.Sprintf("%d", updated),
+		// Đủ giá là có CẢ giá vào lẫn giá ra. Nửa cái giá không phải là giá,
+		// đúng luật mà bảng giá nền đã áp.
+		hasPrice:      in.Valid && out2.Valid,
+		hasCacheRead:  cRead.Valid,
+		hasCacheWrite: cWrite.Valid,
+	}
 	if cRead.Valid {
 		r.CacheReadPerMtok = cRead.Float64
 	}
@@ -251,7 +302,10 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		}
 	}
 
-	if !Valid(r) {
+	// Phép canh đơn giá CHỈ áp cho hàng có đơn giá. Một hàng chỉ mang hệ số
+	// hold không phải một bảng giá, nên đòi nó hợp lệ như một bảng giá sẽ loại
+	// nó đi và người vận hành mất đúng cái họ vừa đặt.
+	if out.hasPrice && !Valid(r) {
 		return priceRow{}, false
 	}
 	out.rate = r

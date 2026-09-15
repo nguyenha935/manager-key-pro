@@ -471,3 +471,44 @@ func upgradeV8ToV9(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV9ToV10 cho ba cột giá của bảng admin phép để trống.
+//
+// SQLite không sửa được tính NULL-được của một cột tại chỗ, nên bảng phải dựng
+// lại rồi đổ dữ liệu sang, đúng cách bậc v7 lên v8 đã làm với hai cột cache.
+//
+// Số 0 đang có KHÔNG bị đổi thành NULL. Khác với bậc v8: ở đó cột cache mới
+// thêm và mọi số 0 trong đó đều là giá trị mặc định của một ô chưa ai điền, còn
+// ở đây số 0 có thể là một model người vận hành cố ý đặt miễn phí. Đổi nó thành
+// NULL sẽ làm model ấy tụt xuống bảng giá nền và bắt đầu thu tiền.
+func upgradeV9ToV10(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v9 lên v10: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`CREATE TABLE pricing_v10 (
+		    model                TEXT PRIMARY KEY,
+		    input_per_mtok       REAL,
+		    output_per_mtok      REAL,
+		    reasoning_per_mtok   REAL,
+		    cache_read_per_mtok  REAL,
+		    cache_write_per_mtok REAL,
+		    per_call_credit      REAL,
+		    hold_multiplier      REAL NOT NULL DEFAULT 1.5,
+		    origin               TEXT NOT NULL DEFAULT 'admin',
+		    updated_at           INTEGER NOT NULL
+		)`,
+		`INSERT INTO pricing_v10 SELECT * FROM pricing`,
+		`DROP TABLE pricing`,
+		`ALTER TABLE pricing_v10 RENAME TO pricing`,
+		`UPDATE schema_meta SET version = 10 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v9 lên v10 (%s): %w", step, err)
+		}
+	}
+	return tx.Commit()
+}

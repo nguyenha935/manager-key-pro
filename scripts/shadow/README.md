@@ -69,3 +69,41 @@ Số đo ngày 2026-09-15, cùng plugin, cùng cấu hình, cùng lượt gọi:
 đang chạy, và tiến trình bóng cũ sống sót giữ cổng, làm tiến trình mới chết
 lặng lẽ. Khi ấy phép kiểm đang chạy trên **binary cũ** mà vẫn xanh. `up.sh`
 in ra dòng phiên bản của binary thật sự đang chạy, và phải đọc nó.
+
+## Cái bẫy thứ hai, và nó đã làm ngừng phục vụ
+
+Bản đầu của `down.sh` dùng `pkill -f "$ROOT/config.yaml"` trên máy đang phục vụ
+thật. Ngày 2026-09-15 lệnh ấy làm `cliproxyapi.service` **dừng hẳn**: ngừng
+phục vụ 9 phút 39 giây, có lượt 502 tới khách qua cloudflared. Dữ liệu nguyên
+vẹn và mọi bất biến giữ, nhưng đó là một lần mất dịch vụ thật.
+
+Nguyên nhân chính xác **chưa xác định được**. Đã loại hai giả thuyết: `Linger`
+bật nên không phải do phiên ssh cuối thoát, và unit có `Restart=always` mà
+không tự khởi động lại nên systemd dừng có chủ đích. Nhật ký chỉ ghi
+`Stopping cliproxyapi.service` đúng giây lệnh chạy.
+
+Cách sửa vì thế **không dựa vào việc hiểu nguyên nhân**:
+
+- `up.sh` ghi PID vào `$ROOT/shadow.pid`.
+- `down.sh` dừng bằng CHÍNH pid đó, và trước khi giết thì kiểm ba điều: tiến
+  trình còn sống, dòng lệnh của nó thật sự trỏ vào cấu hình bản bóng, và
+  **cgroup của nó không phải cgroup của `cliproxyapi.service`**. Không thoả một
+  điều nào thì dừng và báo, không giết.
+- Không bao giờ dùng `pkill` hay `kill` theo mẫu trên máy này nữa.
+
+Đã thử vế từ chối: đặt pid thành 1 thì `down.sh` trả mã 1 và in
+`pid 1 không chạy cấu hình bản bóng, KHÔNG giết`.
+
+## Luật thứ năm: chỉ nghe loopback
+
+`config.py` đặt `host: 127.0.0.1`, và `up.sh` kiểm lại bằng `ss` sau khi chạy
+chứ không tin vào cấu hình, vì tên khoá bind có thể đổi giữa các bản máy chủ.
+Nghe ngoài loopback thì `up.sh` tự gọi `down.sh` và thoát.
+
+Không có phép này, một bản bóng đã mở cổng `*:18319` ra mọi interface suốt sáu
+tiếng.
+
+## Hạn sống
+
+Bản bóng tự dừng sau 30 phút (`SHADOW_TTL` giây để đổi), để một bản bị bỏ quên
+không chạy suốt nhiều giờ nữa.

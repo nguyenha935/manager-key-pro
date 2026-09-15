@@ -78,6 +78,13 @@ func HoldAmount(rate Rate, scale float64) int64 {
 	return roundMicro(500_000 * rate.HoldMultiplier * scale)
 }
 
+// SettingHoldScale là khoá cài đặt giữ hệ số hold chung của cả hệ.
+//
+// Hằng này nằm ở gói giá chứ không ở gói lõi vì HAI gói cần nó: gói lõi để đọc
+// giá trị lúc nhận request, và gói cổng quản trị để trả nó kèm bảng giá. Gói
+// lõi nhập gói cổng, nên hằng không thể ở gói lõi mà không sinh vòng nhập.
+const SettingHoldScale = "hold_scale"
+
 // DefaultHoldScale là hệ số hold khi người vận hành chưa đặt gì.
 //
 // Bằng 1 để bản nâng cấp giữ đúng hành vi cũ: tính năng mới không được lặng lẽ
