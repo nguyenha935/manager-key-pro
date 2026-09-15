@@ -28,7 +28,7 @@ func TestTrungViKhongBiDuoiKeoLech(t *testing.T) {
 	}
 	list = append(list, ratioSample{ratio: 40.0, toks: 1000})
 
-	got, n, ok := medianOf(list, 30)
+	got, n, ok := medianOf(list, 30, true)
 	if !ok {
 		t.Fatal("bộ 40 mẫu bị từ chối")
 	}
@@ -53,7 +53,7 @@ func TestBoQuaTanThiKhongNhan(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		list = append(list, ratioSample{ratio: 130.0, toks: 1000})
 	}
-	if _, _, ok := medianOf(list, 30); ok {
+	if _, _, ok := medianOf(list, 30, true); ok {
 		t.Fatal("bộ tản 43 lần mà vẫn được nhận làm tỷ lệ")
 	}
 }
@@ -64,7 +64,7 @@ func TestKhongDuMauThiKhongNhan(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		list = append(list, ratioSample{ratio: 4.0, toks: 1000})
 	}
-	if _, _, ok := medianOf(list, 30); ok {
+	if _, _, ok := medianOf(list, 30, true); ok {
 		t.Fatal("bộ 10 mẫu mà vẫn được nhận")
 	}
 }

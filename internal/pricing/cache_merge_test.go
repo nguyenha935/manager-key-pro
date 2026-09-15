@@ -93,8 +93,53 @@ func TestKhongONaoLayGiaTokenVaoLamGiaCache(t *testing.T) {
 	if got.CacheReadPerMtok != 500_000 {
 		t.Fatalf("giá đọc cache = %v, muốn 500000", got.CacheReadPerMtok)
 	}
-	if got.CacheWritePerMtok != 5_000_000 {
-		t.Fatalf("giá ghi cache = %v, muốn 5000000", got.CacheWritePerMtok)
+	// Model không thuộc nhà cung cấp thu phí ghi đệm thì ô ấy bằng 0: không
+	// thu một khoản nhà cung cấp không thu. Xem chargesCacheWrite.
+	if got.CacheWritePerMtok != 0 {
+		t.Fatalf("giá ghi cache = %v, muốn 0", got.CacheWritePerMtok)
+	}
+	if got.CacheWriteFrom != cacheWriteFree {
+		t.Fatalf("xuất xứ ô ghi cache = %q, phải nói rõ nhà cung cấp không thu",
+			got.CacheWriteFrom)
+	}
+}
+
+// TestHoAnthropicVanSuyGiaGhiCache là vế ngược: Anthropic CÓ thu phí ghi đệm,
+// đúng 1,25 lần giá vào, nên mặc định không thu không được làm mất khoản đó.
+func TestHoAnthropicVanSuyGiaGhiCache(t *testing.T) {
+	db := newDB(t)
+	putBaseCache(t, db, "models.dev", "claude-opus-5", 5.0, 25.0, nil, nil, true)
+
+	got, err := Resolve(db, "claude-opus-5")
+	if err != nil {
+		t.Fatalf("giải giá: %v", err)
+	}
+	if got.CacheWritePerMtok != 6_250_000 {
+		t.Fatalf("giá ghi cache = %v, muốn 6250000 tức 1,25 lần giá vào",
+			got.CacheWritePerMtok)
+	}
+	if got.CacheWriteFrom != cacheFromRatio {
+		t.Fatalf("xuất xứ = %q, phải nói rõ là suy ra", got.CacheWriteFrom)
+	}
+}
+
+// TestNhanHoAnthropicKeCaKhiCoTienToNhaBanLai: nhà bán lại niêm yết model dưới
+// tên có tiền tố đường dẫn, và phép nhận họ không được vì thế mà trượt.
+func TestNhanHoAnthropicKeCaKhiCoTienToNhaBanLai(t *testing.T) {
+	for _, m := range []string{
+		"claude-opus-5", "claude-fable-5-1", "anthropic/claude-opus-5",
+		"us.anthropic.claude-opus-5", "aws-bedrock/claude-opus-5",
+	} {
+		if !chargesCacheWrite(m) {
+			t.Errorf("model %q không được nhận là họ Anthropic", m)
+		}
+	}
+	for _, m := range []string{
+		"deepseek-v4.1-flash", "gpt-5.6-terra", "gemini-3-pro", "qwen3.8-max",
+	} {
+		if chargesCacheWrite(m) {
+			t.Errorf("model %q bị nhận nhầm là họ Anthropic", m)
+		}
 	}
 }
 
