@@ -107,11 +107,19 @@ func Reconcile(in ReconcileInput) Result {
 	// vào và nhà cung cấp không chạm được. Nhóm khai gian đặt hẳn một khung số
 	// liệu giả vào thân, nên không kiểm ở đây thì con số giả đi thẳng vào sổ.
 	//
-	// Tha khi thân dùng bộ nhớ đệm nhắc: lúc đó thân chứa cả phần đã đệm mà nhà
-	// cung cấp không tính vào token vào, nên tỷ lệ byte trên token vô nghĩa.
-	// Chính chỗ này từng làm cột token vào hiện 0 cho hàng trăm request thật.
+	// KHÔNG tha request dùng bộ nhớ đệm nữa. Lý lẽ tha trước đây là "thân chứa
+	// cả phần đã đệm mà nhà cung cấp không tính vào token vào", và tiền đề ấy
+	// đã sai từ lúc quy ước được sửa: totalIn dưới đây là TỔNG token vào, gồm
+	// cả phần đệm, với cả hai quy ước. Thân tương ứng đúng con số đó.
+	//
+	// Cái giá của phép tha cũ: 2.018 trong 2.274 lượt, tức 89 phần trăm, không
+	// được kiểm chéo. Đó đúng là nhóm mà một nhà cung cấp khai láo thấp sẽ lọt
+	// qua, vì lượt có đệm là lượt có token vào lớn nhất.
+	//
+	// Bỏ phép tha KHÔNG làm dòng nào bị coi là khai láo oan: đo trên 2.019 lượt
+	// có cờ đệm, tỷ lệ byte trên token cao nhất là 16,2 so với ngưỡng 40.
 	totalIn := raw.Input + raw.CacheRead + raw.CacheWrite
-	if !in.HasCacheControl && !inputPlausible(in.RequestBytes, totalIn) {
+	if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
@@ -197,12 +205,18 @@ func estimateShape(in ReconcileInput) Shape {
 // Ưu tiên số ký tự hơn số byte: một chữ tiếng Việt là một ký tự nhưng ba byte,
 // nên đếm byte thổi phồng gần gấp ba.
 //
-// Trả 0 khi thân dùng bộ nhớ đệm nhắc: khi đó thân gồm cả phần đã đệm, ước
-// lượng từ nó sẽ tính cả phần mà nhà cung cấp không tính, tức thu vượt.
+// KHÔNG còn trả 0 khi thân dùng bộ nhớ đệm. Lý lẽ cũ là "thân gồm cả phần đã
+// đệm, ước lượng từ nó sẽ tính cả phần nhà cung cấp không tính", và nó sai từ
+// lúc quy ước được sửa: con số này là ước lượng TỔNG token vào, và tổng ấy là
+// thứ nhà cung cấp có tính.
+//
+// Trả 0 là thu thiếu toàn bộ token vào của một lượt. Chưa dòng nào trên bản
+// chạy thật bị vậy, nhưng nó là bẫy chờ đúng lúc một nhà cung cấp im lặng hoàn
+// toàn về số liệu, và lượt có đệm là lượt có token vào lớn nhất.
+//
+// Đặt cả ước lượng vào khoản chưa đệm là chiều an toàn có chủ đích: không có
+// lời khai thì không biết bao nhiêu là đệm, nên thu theo giá thường.
 func estimateInput(in ReconcileInput) int64 {
-	if in.HasCacheControl {
-		return 0
-	}
 	if in.RequestChars > 0 {
 		return estimateFromChars(in.RequestChars, in.Ratio.Input)
 	}

@@ -297,10 +297,14 @@ func TestKhaiTokenVàoQuáThấpSoVớiĐộDàiThìƯớcLượngLại(t *testi
 	}
 }
 
-// Thân dùng bộ nhớ đệm nhắc thì độ dài thân KHÔNG còn là thước hợp lệ: thân
-// mang cả phần đã đệm mà nhà cung cấp không tính vào token vào. Chính chỗ này
-// từng làm cột token vào hiện 0 cho hàng trăm request thật.
-func TestThânCóĐệmNhắcThìThaCửaKiểmĐộDài(t *testing.T) {
+// Lượt có đệm KHÔNG còn được tha phép kiểm chéo độ dài thân. Tiền đề tha cũ là
+// "thân mang cả phần đã đệm mà nhà cung cấp không tính vào token vào", và nó
+// sai: tổng token vào đem so ở đây đã gồm cả phần đệm, với cả hai quy ước.
+//
+// Đây đúng là chỗ nhà cung cấp khai láo thấp sẽ lọt qua nếu còn tha: 89 phần
+// trăm lượt thật có cờ đệm, và lượt có đệm là lượt có token vào lớn nhất.
+// 140.289 byte cho 795 token là 176 byte một token, gấp hơn bốn lần ngưỡng.
+func TestLượtCóĐệmVẫnBịKiểmĐộDàiThân(t *testing.T) {
 	var u Usage
 	u.Merge(`{"usage":{"input_tokens":795,"output_tokens":8}}`)
 	got := Reconcile(ReconcileInput{
@@ -310,13 +314,62 @@ func TestThânCóĐệmNhắcThìThaCửaKiểmĐộDài(t *testing.T) {
 		ServedChars:     30,
 		HasCacheControl: true,
 		SourceFormat:    "claude",
+		Ratio:           Ratios{Input: 3.3, Output: 1.4},
+	})
+	if got.Source != SourceEstimated {
+		t.Errorf("nguồn = %q, muốn estimated — lời khai 795 token cho 140KB thân"+
+			" là khai láo thấp, cờ đệm không được làm cớ tha", got.Source)
+	}
+	if got.Shape.UncachedInput <= 795 {
+		t.Errorf("token vào = %d, phải lớn hơn hẳn lời khai 795", got.Shape.UncachedInput)
+	}
+}
+
+// Nhưng lời khai hợp lệ của lượt có đệm thì giữ nguyên, không được bắt nhầm.
+// Số đo trên 2.019 lượt thật có cờ đệm: tỷ lệ byte một token cao nhất là 16,2
+// so với ngưỡng 40, tức bỏ phép tha không làm dòng nào bị coi là khai láo oan.
+func TestLượtCóĐệmKhaiHợpLệThìGiữNguyên(t *testing.T) {
+	var u Usage
+	u.Merge(`{"usage":{"input_tokens":8768,"cache_read_input_tokens":324736,` +
+		`"output_tokens":600}}`)
+	got := Reconcile(ReconcileInput{
+		Usage:           u,
+		RequestBytes:    140289,
+		RequestChars:    140289,
+		ServedChars:     2400,
+		HasCacheControl: true,
+		SourceFormat:    "claude",
+		Provider:        "claude",
+		Ratio:           Ratios{Input: 3.3, Output: 1.4},
 	})
 	if got.Source != SourceUpstream {
-		t.Errorf("nguồn = %q, muốn upstream — thân có đệm nhắc thì tỷ lệ byte trên"+
-			" token vô nghĩa, không được lấy nó làm cớ vứt lời khai", got.Source)
+		t.Errorf("nguồn = %q, muốn upstream", got.Source)
 	}
-	if got.Shape.UncachedInput != 795 {
-		t.Errorf("token vào = %d, muốn giữ nguyên 795", got.Shape.UncachedInput)
+	if got.Shape.UncachedInput != 8768 || got.Shape.CacheRead != 324736 {
+		t.Errorf("token vào = %d, đọc đệm = %d, muốn 8768 và 324736 y như lời khai",
+			got.Shape.UncachedInput, got.Shape.CacheRead)
+	}
+}
+
+// Nhà cung cấp im lặng hoàn toàn TRÊN lượt có đệm: trước đây ước lượng token
+// vào trả về 0, tức thu thiếu trọn chiều vào. Nay phải ra được con số.
+func TestNhàCungCấpImLặngTrênLượtCóĐệmVẫnRaSốVào(t *testing.T) {
+	ratio := Ratios{Input: 3.3, Output: 1.4}
+	const chars = int64(140289)
+	got := Reconcile(ReconcileInput{
+		RequestBytes:    chars,
+		RequestChars:    chars,
+		ServedChars:     2400,
+		HasCacheControl: true,
+		SourceFormat:    "claude",
+		Ratio:           ratio,
+	})
+	if got.Source != SourceEstimated {
+		t.Fatalf("nguồn = %q, muốn estimated", got.Source)
+	}
+	if want := int64(float64(chars) / ratio.Input); got.Shape.UncachedInput != want {
+		t.Errorf("token vào = %d, muốn %d — cờ đệm không được làm nó thành 0",
+			got.Shape.UncachedInput, want)
 	}
 }
 

@@ -70,19 +70,17 @@ Số đo ngày 2026-09-15, cùng plugin, cùng cấu hình, cùng lượt gọi:
 lặng lẽ. Khi ấy phép kiểm đang chạy trên **binary cũ** mà vẫn xanh. `up.sh`
 in ra dòng phiên bản của binary thật sự đang chạy, và phải đọc nó.
 
-## Cái bẫy thứ hai, và nó đã làm ngừng phục vụ
+## Cái bẫy thứ hai: `pkill` theo mẫu
 
 Bản đầu của `down.sh` dùng `pkill -f "$ROOT/config.yaml"` trên máy đang phục vụ
-thật. Ngày 2026-09-15 lệnh ấy làm `cliproxyapi.service` **dừng hẳn**: ngừng
-phục vụ 9 phút 39 giây, có lượt 502 tới khách qua cloudflared. Dữ liệu nguyên
-vẹn và mọi bất biến giữ, nhưng đó là một lần mất dịch vụ thật.
+thật. Một mẫu chuỗi không biết tiến trình nào là bản bóng và tiến trình nào là
+dịch vụ thật, nên nó là phép giết mù trên đúng cái máy không được phép giết mù.
 
-Nguyên nhân chính xác **chưa xác định được**. Đã loại hai giả thuyết: `Linger`
-bật nên không phải do phiên ssh cuối thoát, và unit có `Restart=always` mà
-không tự khởi động lại nên systemd dừng có chủ đích. Nhật ký chỉ ghi
-`Stopping cliproxyapi.service` đúng giây lệnh chạy.
+Đã có lúc bản ghi này quy cho lệnh ấy một lần `cliproxyapi.service` dừng 9 phút
+39 giây lúc 18:39 ngày 2026-09-15. **Kết luận đó sai**, xem mục dưới. Cái bẫy
+vẫn là bẫy thật và vẫn phải bỏ, nhưng nó chưa từng gây mất dịch vụ.
 
-Cách sửa vì thế **không dựa vào việc hiểu nguyên nhân**:
+Cách sửa:
 
 - `up.sh` ghi PID vào `$ROOT/shadow.pid`.
 - `down.sh` dừng bằng CHÍNH pid đó, và trước khi giết thì kiểm ba điều: tiến
@@ -103,32 +101,33 @@ Nghe ngoài loopback thì `up.sh` tự gọi `down.sh` và thoát.
 Không có phép này, một bản bóng đã mở cổng `*:18319` ra mọi interface suốt sáu
 tiếng.
 
-## Hạn sống
+## Lần dừng dịch vụ lúc 18:39 KHÔNG do bản bóng
 
-Bản bóng tự dừng sau 30 phút (`SHADOW_TTL` giây để đổi), để một bản bị bỏ quên
-không chạy suốt nhiều giờ nữa.
+Nguyên nhân là một phiên khác đang phát hành plugin kiro. Bằng chứng, đo lại
+ngày 2026-09-15:
 
-## Điều tra nguyên nhân: ba giả thuyết đã loại, vẫn chưa kết luận
+| Mốc | Dấu vết |
+|---|---|
+| 18:30:00 | `kiro-ha.so.bak-pre0.9.2b-20260915T183000`, phiên kia sao lưu bản cũ |
+| 18:37:57 | `kiro-ha.so`, `kiro-ha.h`, `kiro-ha.so.sha256` cùng được ghi mới |
+| 18:39:16 | `Stopping cliproxyapi.service`, bốn plugin được gỡ theo thứ tự thường |
+| 18:48:55 | `Started`, nạp `kiro-ha.so` và ghi `plugin_name=Kiro version=0.9.2` |
 
-Đo ngày 2026-09-15, cgroup của hai tiến trình:
+Tức dịch vụ dừng để nạp file `.so` vừa ghi hai phút trước đó, rồi lên lại cùng
+với nó. Lệnh `kill` của bản bóng chỉ **trùng thời điểm**. Hai cgroup cũng đã đo
+và khác nhau hoàn toàn, nên lệnh ấy không thể chạm tới unit thật:
 
 ```
 bản bóng: /user.slice/user-0.slice/session-c21634.scope
 bản thật: /user.slice/user-0.slice/user@0.service/app.slice/cliproxyapi.service
 ```
 
-Đã loại ba giả thuyết:
+Bài học không phải về `pkill`, mà về cách quy nguyên nhân: máy này có nhiều
+phiên cùng làm việc, nên một sự kiện trùng giây với lệnh của mình chưa phải là
+hậu quả của lệnh đó. Phải đọc dấu vết của lệnh mình chạy, không suy từ thứ tự
+thời gian.
 
-| Giả thuyết | Vì sao loại |
-|---|---|
-| Phiên ssh cuối thoát nên systemd dọn user manager | `loginctl show-user root -p Linger` trả `Linger=yes` |
-| Tiến trình chết và systemd không khởi động lại | Unit có `Restart=always`, mà nó không tự khởi động lại |
-| Bản bóng nằm trong cgroup của dịch vụ thật | Hai cgroup khác nhau hoàn toàn, đo ở trên |
+## Hạn sống
 
-Nhật ký chỉ ghi `Stopping cliproxyapi.service` đúng giây lệnh `kill` chạy, tức
-systemd dừng **có chủ đích**, không phải tiến trình chết. Chưa dựng lại được
-hiện tượng, nên nguyên nhân **vẫn chưa xác định**.
-
-Vì vậy cách phòng không dựa vào việc hiểu nguyên nhân: `down.sh` dừng bằng PID
-đã ghi và kiểm ba điều trước khi giết. Ai điều tra tiếp thì dựng một user unit
-THỬ, không thử trên `cliproxyapi`.
+Bản bóng tự dừng sau 30 phút (`SHADOW_TTL` giây để đổi), để một bản bị bỏ quên
+không chạy suốt nhiều giờ nữa.
