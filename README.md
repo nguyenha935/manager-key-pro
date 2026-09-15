@@ -23,10 +23,18 @@ Kiến trúc và lý do đằng sau từng quyết định nằm ở [ARCHITECTU
 
 ```bash
 go test -buildvcs=false ./...
+bash scripts/webcheck/run.sh     # cú pháp và từ vựng của hai trang nhúng sẵn
+scripts/uicheck                  # trình duyệt thật vẽ hai trang, trên bản sao
 ```
 
 Cờ `-buildvcs=false` là bắt buộc trong cây làm việc phụ của git; thiếu nó thì
 trình dựng hỏng vì một lý do không liên quan tới mã.
+
+`webcheck` và `uicheck` hỏi hai chuyện khác nhau và không thay được nhau.
+`webcheck` chỉ đọc mã kịch bản, không bao giờ vẽ trang ra, nên nó không thấy
+được bố cục. `uicheck` dựng `cmd/mkpdev` trên một bản sao dữ liệu, chỉ nghe
+loopback, rồi cho trình duyệt thật đi hết các trang ở cả màn rộng và màn 430px.
+Ba lỗi tràn ngang trên điện thoại đã lọt qua `webcheck` và chỉ bị `uicheck` bắt.
 
 ## Dựng và triển khai
 

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Soi giao diện bằng trình duyệt thật, trên BẢN SAO dữ liệu.
+#
+# VÌ SAO CẦN. scripts/webcheck chỉ hỏi về cú pháp và từ vựng: nó không bao giờ
+# vẽ trang ra. Ba lỗi bố cục thật chỉ lộ ra khi có trình duyệt thật vẽ ở màn
+# hẹp, và không một phép kiểm nào trong kho này bắt được chúng trước đó.
+#
+# Bốn luật an toàn:
+#   - Chạy trên BẢN SAO tạo bằng `.backup`, không bao giờ mở tệp dữ liệu thật.
+#   - cmd/mkpdev tự từ chối mọi đường dẫn dưới /root/cliproxyapi.
+#   - Chỉ nghe 127.0.0.1.
+#   - Dừng bằng unit riêng của systemd, không bao giờ giết theo mẫu dòng lệnh.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+DB_THAT="${MKP_DB:-/root/cliproxyapi/mkp.db}"
+ROOT="${MKPDEV_ROOT:-/tmp/mkpdev-data}"
+UNIT=mkpdev-ui
+PLAYWRIGHT_ROOT="${PLAYWRIGHT_ROOT:-/opt/sshdeck/source}"
+export PATH="/usr/local/go/bin:$PATH"
+
+if [ ! -d "$PLAYWRIGHT_ROOT/node_modules/playwright" ]; then
+    echo "không tìm thấy playwright ở $PLAYWRIGHT_ROOT, đặt PLAYWRIGHT_ROOT" >&2
+    exit 1
+fi
+
+don_dep() { systemctl --user stop "$UNIT" 2>/dev/null || true; }
+trap don_dep EXIT
+
+echo "== dựng bản sao dữ liệu"
+don_dep
+rm -rf "$ROOT" && mkdir -p "$ROOT"
+sqlite3 "$DB_THAT" ".backup $ROOT/mkp.db"
+echo "   $(du -h "$ROOT/mkp.db" | cut -f1) tại $ROOT/mkp.db"
+
+echo "== dựng và chạy mkpdev"
+go build -buildvcs=false -o "$ROOT/mkpdev" ./cmd/mkpdev
+systemd-run --user --unit="$UNIT" --collect "$ROOT/mkpdev" -db "$ROOT/mkp.db" >/dev/null
+
+for _ in $(seq 20); do
+    sleep 1
+    if curl -fsS -o /dev/null "http://127.0.0.1:18317/plugins/manager-key-pro/"; then break; fi
+done
+if ! curl -fsS -o /dev/null "http://127.0.0.1:18317/plugins/manager-key-pro/"; then
+    echo "mkpdev không trả lời, nhật ký:" >&2
+    journalctl --user-unit="$UNIT" --no-pager -n 20 >&2
+    exit 1
+fi
+
+# Nghe ngoài loopback là dừng ngay: trang này bỏ qua khoá quản trị.
+if ss -ltn 2>/dev/null | grep -E ':18317|:18788' | grep -qv '127\.0\.0\.1'; then
+    echo "mkpdev nghe ngoài loopback, dừng" >&2
+    exit 1
+fi
+echo "   quản trị 127.0.0.1:18317, cổng người dùng 127.0.0.1:18788"
+
+echo "== soi bằng trình duyệt"
+mkdir -p /tmp/mkpdev-shots
+cd "$PLAYWRIGHT_ROOT"
+node "$OLDPWD/scripts/webcheck/uicheck.mjs"
