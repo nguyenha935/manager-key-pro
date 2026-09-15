@@ -139,6 +139,11 @@ func (a *App) Boot(cfg config.Config) error {
 	// số đã đo chứ không phải mặc định.
 	request.LoadRatios(a.DB)
 
+	// Con số của bản trước nằm dưới một khoá mã này không đọc, và đợt viết lại
+	// v1 không có bước di trú. Lấp chỗ trống ngay lúc khởi động, không đè lên
+	// một tỷ giá đã có.
+	pricing.MigrateFXLegacy(a.DB)
+
 	a.booted = true
 	go a.firstRefresh()
 	return nil
@@ -167,6 +172,13 @@ func (a *App) firstRefresh() {
 	// Đo lại tỷ lệ quy đổi ký tự sang token từ dữ liệu của chính hệ. Đặt ở đây
 	// vì nó cùng loại việc với lượt đồng bộ giá: làm tươi những con số mà đường
 	// chốt tiền dựa vào, ngoài đường nóng, sau khi máy chủ đã sẵn sàng.
+	// Tỷ giá đi cùng lượt làm tươi này: nó cũng là một con số bên ngoài mà màn
+	// hình dựa vào, và nó cũng không được nằm trên đường nóng.
+	if fx := pricing.SyncFX(context.Background(), a.DB); fx.OK {
+		log.Printf("[mkp] tỷ giá: 1 đô = %.2f đồng, nguồn %s", fx.Rate, fx.Source)
+	} else if fx.Error != "" {
+		log.Printf("[mkp] tỷ giá: %s", fx.Error)
+	}
 	if state, err := request.MeasureRatios(a.DB); err != nil {
 		log.Printf("[mkp] đo tỷ lệ token: %v", err)
 	} else {
