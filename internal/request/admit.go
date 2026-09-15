@@ -389,9 +389,17 @@ func (e *Engine) retentionHours() int {
 
 // hasCacheControl nói thân request có dùng bộ nhớ đệm nhắc hay không.
 //
-// Quan trọng cho phép kiểm chéo: khi có, độ dài thân KHÔNG còn là thước hợp lệ
-// cho token vào, vì thân mang cả phần đã đệm mà nhà cung cấp không tính vào.
-// Chính chỗ này từng làm cột token vào hiện 0 cho hàng trăm request thật.
+// CỜ NÀY KHÔNG CÒN QUYẾT ĐỊNH MỘT ĐỒNG NÀO. Trước đây nó tha phép kiểm chéo độ
+// dài thân và làm ước lượng token vào trả 0, cả hai dựa trên tiền đề "thân mang
+// cả phần đã đệm mà nhà cung cấp không tính vào" — tiền đề sai từ lúc quy ước
+// được sửa. Hai nhánh ấy đã bỏ.
+//
+// Nay nó chỉ dùng để GHI CHÚ khi thân xin đệm mà nhà cung cấp không khai token
+// đệm nào, và cho một số đo của verify-prod. Vì thế phép nhận biết bằng phép
+// tìm chuỗi là đủ: một chuỗi "cache_control" nằm trong nội dung người dùng gửi
+// sẽ bật cờ oan, nhưng hậu quả chỉ là một dòng ghi chú sai, không phải một đồng
+// tiền sai. Phân tích trọn thân JSON cho mỗi request chỉ để sửa chuyện đó thì
+// đắt hơn giá trị nó mang lại: thân thật đã đo tới 800KB.
 func hasCacheControl(body []byte) bool {
 	return strings.Contains(string(body), `"cache_control"`) ||
 		strings.Contains(string(body), `"cachedContent"`)

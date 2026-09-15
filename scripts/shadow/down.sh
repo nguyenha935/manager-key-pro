@@ -2,10 +2,13 @@
 # Dừng và xoá bản bóng.
 #
 # DỪNG BẰNG PID, KHÔNG BẰNG MẪU DÒNG LỆNH. Bản trước dùng `pkill -f` trên máy
-# đang phục vụ thật, và ngày 2026-09-15 lệnh ấy làm cliproxyapi.service dừng
-# hẳn: ngừng phục vụ 9 phút 39 giây, có lượt 502 tới khách qua cloudflared.
-# Nguyên nhân chính xác chưa xác định được, nên cách sửa không dựa vào việc hiểu
-# nó: không bao giờ giết theo mẫu nữa, và trước khi giết thì kiểm ba điều.
+# đang phục vụ thật, tức giết mù bằng một chuỗi không biết tiến trình nào là bản
+# bóng và tiến trình nào là dịch vụ thật.
+#
+# Lần cliproxyapi.service dừng 9 phút 39 giây lúc 18:39 ngày 2026-09-15 KHÔNG do
+# lệnh này: một phiên khác đang phát hành kiro 0.9.2, đã sao lưu lúc 18:30 và
+# ghi .so mới lúc 18:37:57, rồi dịch vụ lên lại lúc 18:48:55 với đúng bản đó.
+# Bằng chứng trong README. Cái bẫy vẫn phải bỏ, nhưng nó chưa gây mất dịch vụ.
 set -uo pipefail
 ROOT="${SHADOW_ROOT:-/tmp/mkp-shadow}"
 PIDFILE="$ROOT/shadow.pid"
