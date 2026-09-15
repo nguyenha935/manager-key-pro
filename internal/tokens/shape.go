@@ -30,6 +30,10 @@ const (
 	// QualityInconsistent: biết quy ước nhưng tổng nhà cung cấp khai không
 	// khớp đẳng thức. Phần lệch đi vào khoản không phân loại, không tính tiền.
 	QualityInconsistent Quality = "inconsistent"
+	// QualityEstimated: con số này KHÔNG phải lời khai của nhà cung cấp, hoặc
+	// lời khai đã bị thay một phần. Đặt sau cùng bởi Reconcile, vì chỉ ở đó mới
+	// biết số liệu có bị thay hay không.
+	QualityEstimated Quality = "estimated"
 	// QualityUnclassified: không biết quy ước. Tính vào và ra trần.
 	QualityUnclassified Quality = "unclassified"
 )

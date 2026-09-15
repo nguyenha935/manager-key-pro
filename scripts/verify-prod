@@ -144,11 +144,6 @@ info "lượt gọi mồ côi" \
 	"SELECT COUNT(*) FROM attempts WHERE request_id IS NULL;"
 info "lượt gọi có độ lệch đáng kể" \
 	"SELECT COUNT(*) FROM attempts WHERE divergence_micro IS NOT NULL;"
-# Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó còn
-# dùng dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì
-# bị coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên ba key trước
-# khi cổng vào tự làm mới. Con số này phải đứng yên; nó nhích lên là lỗi đó
-# quay lại.
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
 # coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng
@@ -161,6 +156,30 @@ info "429 hết hạn mức trên gói chu kỳ còn dư" \
 	                 WHERE kp.key_id = r.key_id AND kp.quota_mode = 'rolling'
 	                   AND (kp.total_amount IS NULL
 	                        OR kp.used_amount * 10 < kp.total_amount * 9));"
+
+# Độ chính xác của phép ước lượng token, đo trên chính các dòng nhà cung cấp CÓ
+# khai số liệu: số ký tự là plugin tự đếm, số token là lời khai, hai phép đo độc
+# lập nhau. Đây là phép canh THẬT của tỷ lệ quy đổi, thay cho một phép kiểm đơn
+# vị trên kho khung mẫu — kho ấy chỉ có 62 mẫu và nghiêng hẳn về phản hồi nhiều
+# lời gọi công cụ, nên nó cho 1,29 ký tự một token trong khi dữ liệu thật cho
+# 2,80. Hai con số dưới nhích mạnh nghĩa là tỷ lệ đang dùng đã lỗi thời.
+info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
+	"SELECT CAST(ROUND(SUM(served_chars) * 100.0 / NULLIF(SUM(output), 0)) AS INTEGER)
+	   FROM settlements WHERE token_source = 'upstream' AND served_chars > 0 AND output > 0;"
+info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
+	"SELECT CAST(ROUND(SUM(r.request_chars) * 100.0 / NULLIF(SUM(s.uncached_input), 0)) AS INTEGER)
+	   FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.token_source = 'upstream' AND r.has_cache_control = 0
+	    AND r.request_chars > 0 AND s.uncached_input > 0;"
+# Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
+# một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn
+# token trên màn hình log không bao giờ tìm ra chúng.
+info "dòng chốt có nguồn token rỗng" \
+	"SELECT COUNT(*) FROM settlements WHERE token_source = '';"
+# Hai cột nói ngược nhau: nguồn bảo là ước lượng còn chất lượng bảo hoàn chỉnh.
+info "dòng ước lượng mà vẫn khai chất lượng hoàn chỉnh" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE token_source = 'estimated' AND token_quality = 'complete';"
 
 info "model bị chặn vì chưa có giá" \
 	"SELECT COUNT(*) FROM unpriced_models;"

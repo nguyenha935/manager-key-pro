@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // logRow là MỘT dòng log của người vận hành.
@@ -107,7 +108,7 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.outcome, v.error_code, v.error_detail, v.http_status,
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
-	v.request_chars / 4, v.served_chars / 4,
+	v.source_format, v.request_chars, v.served_chars,
 	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
@@ -120,9 +121,12 @@ const logFrom = `FROM request_view v `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
-		r           logRow
-		stream      int
-		hostMatched int
+		r            logRow
+		stream       int
+		hostMatched  int
+		sourceFormat string
+		requestChars int64
+		servedChars  int64
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.ModelCloaked, &r.Provider,
@@ -132,12 +136,18 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
-		&r.EstInput, &r.EstOutput, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
+		&sourceFormat, &requestChars, &servedChars, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
 	r.Stream = stream != 0
 	r.HostMatched = hostMatched != 0
+	// Hai cột ước lượng tính bằng CHÍNH hàm mà đường chốt tiền dùng, theo đúng
+	// tỷ lệ của định dạng trình khách này. Bản trước để câu SQL tự chia cho 4,
+	// nên sửa tỷ lệ ở gói tokens không làm màn hình đổi theo: đúng kiểu hai
+	// bảng đọc hai công thức mà gói ấy sinh ra để chấm dứt.
+	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, false)
+	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, true)
 	if r.AuthLabel == "" {
 		r.AuthLabel = credentialTail(r.AuthID)
 	}
@@ -353,20 +363,23 @@ func queryAttempts(a *App, where string, args []any) ([]attemptRow, error) {
 // settlementRow là một dòng chốt tiền. Đây là nguồn DUY NHẤT của con số tiền
 // trên màn hình chuỗi lượt gọi.
 type settlementRow struct {
-	AttemptKey             string  `json:"attempt_key"`
-	Kind                   string  `json:"kind"`
-	Model                  string  `json:"model"`
-	AuthID                 string  `json:"auth_id"`
-	Provider               string  `json:"provider"`
-	UncachedInput          int64   `json:"uncached_input"`
-	CacheRead              int64   `json:"cache_read"`
-	CacheWrite             int64   `json:"cache_write"`
-	Output                 int64   `json:"output"`
-	Reasoning              int64   `json:"reasoning"`
-	Unclassified           int64   `json:"unclassified"`
-	TotalTokens            int64   `json:"total_tokens"`
-	TokenSource            string  `json:"token_source"`
-	TokenQuality           string  `json:"token_quality"`
+	AttemptKey    string `json:"attempt_key"`
+	Kind          string `json:"kind"`
+	Model         string `json:"model"`
+	AuthID        string `json:"auth_id"`
+	Provider      string `json:"provider"`
+	UncachedInput int64  `json:"uncached_input"`
+	CacheRead     int64  `json:"cache_read"`
+	CacheWrite    int64  `json:"cache_write"`
+	Output        int64  `json:"output"`
+	Reasoning     int64  `json:"reasoning"`
+	Unclassified  int64  `json:"unclassified"`
+	TotalTokens   int64  `json:"total_tokens"`
+	TokenSource   string `json:"token_source"`
+	TokenQuality  string `json:"token_quality"`
+	// TokenNote là VÌ SAO con số token của dòng này ra như vậy. Rỗng nghĩa
+	// không có gì phải giải thích.
+	TokenNote              string  `json:"token_note,omitempty"`
 	Multiplier             float64 `json:"multiplier"`
 	CostMicro              int64   `json:"cost_micro"`
 	ChargedWalletMicro     int64   `json:"charged_wallet_micro"`
@@ -427,7 +440,7 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT attempt_key, kind, model, auth_id, provider,
 			uncached_input, cache_read, cache_write, output, reasoning, unclassified,
-			total_tokens, token_source, token_quality, multiplier, cost_micro,
+			total_tokens, token_source, token_quality, token_note, multiplier, cost_micro,
 			charged_wallet_micro, charged_quota_micro_equiv,
 			uncovered_micro, uncovered_reason, settled_at, settled_by
 		  FROM settlements
@@ -443,7 +456,7 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 		var s settlementRow
 		if errScan := rows.Scan(&s.AttemptKey, &s.Kind, &s.Model, &s.AuthID, &s.Provider,
 			&s.UncachedInput, &s.CacheRead, &s.CacheWrite, &s.Output, &s.Reasoning,
-			&s.Unclassified, &s.TotalTokens, &s.TokenSource, &s.TokenQuality,
+			&s.Unclassified, &s.TotalTokens, &s.TokenSource, &s.TokenQuality, &s.TokenNote,
 			&s.Multiplier, &s.CostMicro, &s.ChargedWalletMicro, &s.ChargedQuotaMicroEquiv,
 			&s.UncoveredMicro, &s.UncoveredReason, &s.SettledAt, &s.SettledBy); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng chốt: %w", errScan)

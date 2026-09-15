@@ -159,13 +159,13 @@ func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
 
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
 func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
-	shape := shapeOf(in)
+	shape := shapeOf(in, e.sourceFormatOf(requestID))
 	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
 
 	if !in.Failed {
 		// Lượt thành công: chính là lượt đã phục vụ, hoặc rất gần nó. Chỉ đối
 		// chiếu và ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
-		return e.noteDivergence(in, requestID, shape)
+		return e.noteDivergence(in, requestID, attemptKey, shape)
 	}
 	if !realOutput {
 		// Hỏng và không trả được chữ nào: chỉ là bằng chứng.
@@ -185,7 +185,7 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 		return fmt.Errorf("đọc credential đã chọn: %w", err)
 	}
 	if in.AuthID == "" || in.AuthID == selected {
-		return e.noteDivergence(in, requestID, shape)
+		return e.noteDivergence(in, requestID, attemptKey, shape)
 	}
 
 	key, user, overflow, err := e.ownerOf(requestID)
@@ -219,7 +219,7 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 //
 // Chỉ GHI, không sửa. Con số đã chốt là con số đã thu, và sửa nó sau khi người
 // vận hành đã nhìn thấy là đúng thứ bản này sinh ra để chấm dứt.
-func (e *Engine) noteDivergence(in UsagePayload, requestID string, shape tokens.Shape) error {
+func (e *Engine) noteDivergence(in UsagePayload, requestID, attemptKey string, shape tokens.Shape) error {
 	var rateJSON string
 	var multiplier float64
 	var cost int64
@@ -248,9 +248,13 @@ func (e *Engine) noteDivergence(in UsagePayload, requestID string, shape tokens.
 	if diff < divergenceFloor && (cost == 0 || diff*100 < cost) {
 		return nil
 	}
+	// Đóng dấu theo ĐÚNG LƯỢT, không theo credential. Thiếu attempt_key thì một
+	// request gọi cùng credential nhiều lần bị đóng CÙNG MỘT con số lệch lên mọi
+	// hàng: đo được 46 nhóm, 102 hàng, trong đó có cặp một hàng 38.001 token và
+	// hàng kia 99.916 token cùng mang một con số.
 	if _, err := e.DB.SQL().Exec(`
 		UPDATE attempts SET divergence_micro = ?
-		 WHERE request_id = ? AND auth_id = ?`, diff, requestID, in.AuthID); err != nil {
+		 WHERE request_id = ? AND attempt_key = ?`, diff, requestID, attemptKey); err != nil {
 		return fmt.Errorf("ghi độ lệch: %w", err)
 	}
 	return nil
@@ -270,12 +274,42 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 	return keyID, userID, key.OverflowToWallet, nil
 }
 
+// sourceFormatOf đọc định dạng trình khách của một request.
+//
+// Lỗi đọc và request không tìm thấy đều trả chuỗi rỗng: thiếu định dạng chỉ làm
+// quy ước lùi về mức không biết, đúng như trước, chứ không làm hỏng lượt ghi
+// bằng chứng.
+func (e *Engine) sourceFormatOf(requestID string) string {
+	if requestID == "" {
+		return ""
+	}
+	var format string
+	if err := e.DB.SQL().QueryRow(
+		`SELECT source_format FROM requests WHERE request_id = ?`, requestID).
+		Scan(&format); err != nil {
+		return ""
+	}
+	return format
+}
+
 // shapeOf dựng hình dạng token từ lời khai của máy chủ.
 //
 // Đi qua đúng bộ phân loại mà đường sống dùng, không có công thức thứ hai. Ba
 // công thức nằm ở ba nơi chính là thứ làm cùng một request cho hai con số lệch
 // nhau tới mười tám triệu token trên toàn bộ lưu lượng đo được.
-func shapeOf(in UsagePayload) tokens.Shape {
+//
+// PHẢI truyền quy ước vào. Bản trước dựng Usage mà không đặt hai cờ quy ước và
+// truyền định dạng rỗng, nên ConventionOf trả "không biết", Classify rơi vào
+// nhánh mặc định, và nhánh ấy BỎ SẠCH phần đệm cùng phần suy luận. Đo trên
+// 1.444 lượt ghép được: 58.619.146 trong 180.759.093 token bị bỏ, tức 32,43
+// phần trăm. Nó làm hỏng cột độ lệch, và nó nằm luôn trên đường tiền thật của
+// các lượt bị ngắt.
+//
+// Hai cờ suy từ TÊN TRƯỜNG máy chủ đã điền, không từ phép so số: máy chủ giữ
+// riêng ba cột cho ba tên trường của ba lối khai, nên một cột khác 0 là bằng
+// chứng nhà cung cấp dùng đúng lối ấy. Số 0 thì chưa nói được gì, và lúc đó
+// định dạng trình khách mới lên tiếng.
+func shapeOf(in UsagePayload, sourceFormat string) tokens.Shape {
 	raw := tokens.Raw{
 		Input:      in.Detail.InputTokens,
 		Output:     in.Detail.OutputTokens,
@@ -288,8 +322,10 @@ func shapeOf(in UsagePayload) tokens.Shape {
 		Input: raw.Input, Output: raw.Output, Reasoning: raw.Reasoning,
 		CacheRead: raw.CacheRead, CacheWrite: raw.CacheWrite, Total: raw.Total,
 		HaveInput: raw.Input > 0, HaveOutput: raw.Output > 0,
+		SawSeparate: in.Detail.CacheReadTokens > 0 || in.Detail.CacheCreationTokens > 0,
+		SawSubset:   in.Detail.CachedTokens > 0,
 	}
-	return tokens.Classify(raw, tokens.ConventionOf(usage, ""))
+	return tokens.Classify(raw, tokens.ConventionOf(usage, sourceFormat))
 }
 
 func max64(a, b int64) int64 {

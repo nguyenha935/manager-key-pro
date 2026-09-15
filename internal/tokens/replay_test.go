@@ -321,17 +321,28 @@ func TestThânCóĐệmNhắcThìThaCửaKiểmĐộDài(t *testing.T) {
 }
 
 // Nhà cung cấp im lặng hoàn toàn: vẫn phải ra được con số, từ lượng chữ đã đếm.
+//
+// Canh QUAN HỆ chứ không canh một con số đã chia sẵn. Bản trước khẳng định 4000
+// ký tự ra đúng 1000 token, tức kiểm hằng 4,0 đối chiếu với chính nó: đổi hằng
+// sang gần sự thật hơn là phép kiểm đỏ, dù con số đã đúng hơn. Độ chính xác
+// thật được canh ở ratio_test.go, trên khung mẫu thật.
 func TestNhàCungCấpImLặngThìƯớcLượngTừChữĐãPhụcVụ(t *testing.T) {
+	ratio := Ratios{Input: 5, Output: 2.5}
 	got := Reconcile(ReconcileInput{
 		ServedChars:  4000,
 		RequestChars: 8000,
 		SourceFormat: "openai",
+		Ratio:        ratio,
 	})
 	if got.Source != SourceEstimated {
 		t.Fatalf("nguồn = %q, muốn estimated", got.Source)
 	}
-	if got.Shape.Output != 1000 {
-		t.Errorf("token ra = %d, muốn 1000 (4000 ký tự chia 4)", got.Shape.Output)
+	if want := int64(4000 / ratio.Output); got.Shape.Output != want {
+		t.Errorf("token ra = %d, muốn %d theo đúng tỷ lệ đã truyền vào", got.Shape.Output, want)
+	}
+	if want := int64(8000 / ratio.Input); got.Shape.UncachedInput != want {
+		t.Errorf("token vào = %d, muốn %d — hai chiều phải dùng hai tỷ lệ KHÁC nhau",
+			got.Shape.UncachedInput, want)
 	}
 	if !got.RealOutput {
 		t.Errorf("đã phục vụ 4000 ký tự mà vẫn coi là chưa có kết quả")
