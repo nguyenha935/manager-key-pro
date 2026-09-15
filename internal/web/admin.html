@@ -138,7 +138,7 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;color:var(--text-secondary);font-size:11px}
 .legend span{display:inline-flex;gap:5px;align-items:center}
 .legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
-.toolbar{display:grid;gap:10px;align-items:end;padding:14px 15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
+.toolbar{display:grid;grid-template-columns:var(--tb-cols,minmax(0,1fr));gap:10px;align-items:end;padding:14px 15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
 .ctl{min-width:0}
 .ctl label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 input[type=text],input[type=number],input[type=password],input[type=date],input[type=search],input:not([type]),select,textarea{width:100%;padding:8px 10px;color:var(--ink);background:var(--input);border:1px solid var(--line-strong);border-radius:7px;font-size:13px}
@@ -354,7 +354,7 @@ pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-prim
 @keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
 .keyline{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-primary);font:600 13px var(--font-mono);word-break:break-all}
 .gate{max-width:420px;margin:80px auto;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
-@media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:start;overflow:auto}.nav-health{display:none}.hero{grid-template-columns:1fr}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:1fr}.masthead{grid-template-columns:1fr}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
 </style>
 </head>
 <body>
@@ -1181,7 +1181,7 @@ async function renderKeys(){
   ]));
   return masthead('Phát hành', 'Key', 'Một key mang nhiều gói hạn mức xếp theo thứ tự dự phòng. Key sao chép lại được bất cứ lúc nào, mỗi lần đều ghi vào sổ thao tác.',
       dockStat(fmtInt(_keysCache.length), 'key') + dockStat(fmtInt(active), 'đang dùng') + btn('Tạo key', 'primary', 'plus', 'showCreateKey()'))
-    + '<div class="toolbar" style="grid-template-columns:minmax(220px,1.4fr) minmax(160px,1fr) auto">'
+    + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) minmax(160px,1fr) auto">'
       + ctl('Tìm', inp('kf-q', keysFilter.q, 'tên key, 4 ký tự cuối, username', 'search', 'onkeydown="if(event.key===\'Enter\')keysApply()"'))
       + ctl('Trạng thái', sel('kf-state', [['','Tất cả']].concat(states.map(s => [s, s])), keysFilter.state, 'onchange="keysApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'keysApply()')+btn('Xoá lọc', 'sm ghost', '', 'keysFilter={q:\'\',state:\'\'};navigate(\'keys\')')+'</div></div><div style="height:12px"></div>'
@@ -1743,7 +1743,7 @@ async function renderUsers(){
   ]));
   return masthead('Khách hàng', 'Người dùng', 'Ví thuộc về user, không thuộc key. Nạp ví là doanh thu thật và là căn cứ trả thưởng giới thiệu.',
       dockStat(fmtInt(_usersCache.length), 'user') + dockStat(fmtInt(pending), 'chờ duyệt') + dockStat(money(balance), 'tổng số dư') + btn('Tạo user', 'primary', 'plus', 'showCreateUser()'))
-    + '<div class="toolbar" style="grid-template-columns:minmax(220px,1.4fr) repeat(2,minmax(140px,1fr)) auto">'
+    + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(140px,1fr)) auto">'
       + ctl('Tìm', inp('uf-q', usersFilter.q, 'username, telegram, id', 'search', 'onkeydown="if(event.key===\'Enter\')usersApply()"'))
       + ctl('Trạng thái', sel('uf-status', [['','Tất cả'],['active','Hoạt động'],['pending','Chờ duyệt'],['banned','Bị chặn'],['disabled','Đã lưu trữ']], usersFilter.status, 'onchange="usersApply()"'))
       + ctl('Vai trò', sel('uf-role', [['','Tất cả'],['user','user'],['admin','admin']], usersFilter.role, 'onchange="usersApply()"'))
@@ -2029,15 +2029,15 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td(fmtShortDate(u.last_seen), 'r'),
     td(btn('Đặt giá', 'sm', '', 'editPrice(\''+esc(u.model)+'\')'), 'r'),
   ]));
-  return '<div class="toolbar" style="grid-template-columns:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
+  return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
     + ctl('Tìm model', inp('pf-q', priceFilter.q, 'tên model', 'search', 'onkeydown="if(event.key===\'Enter\')priceApply()"'))
     + ctl('Nguồn giá', sel('pf-origin', [['','Tất cả'],['admin','Admin đặt'],['base','Nguồn đồng bộ'],['alias','Tên gọi khác'],['unpriced','Chưa có giá']], priceFilter.origin, 'onchange="priceApply()"'))
     + ctl('Nhà cung cấp', sel('pf-provider', [['','Tất cả']].concat(provOpts.map(p => [p, p])), priceFilter.provider, 'onchange="priceApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'priceApply()')+btn('Đặt giá model khác', 'sm', 'plus', 'editPrice(\'\')')+'</div></div>'
-    + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('nhà cung cấp', 'ok')+'›'+pill('công khai')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
-    + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('danh mục công khai', 'ok')+'›'+pill('nhà cung cấp bên thứ ba', 'warn')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
+    + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy mỗi 6 giờ, lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
     + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
-    + '<p class="note">Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được (đọc 0,125 lần, ghi 1,25 lần). Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
+    + '<p class="note">Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được: đọc 0,125 lần. Ghi đệm mặc định <b>0</b> vì phần lớn nhà cung cấp không thu khoản này, chỉ họ Anthropic mới suy 1,25 lần. Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
     + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
@@ -2134,7 +2134,7 @@ function pricingMultTab(providers){
   const scopePill = m => m.scope === 'upstream' ? pill('credential', 'ok') : m.scope === 'key' ? pill('key', 'ink') : pill('nhà cung cấp', 'info');
   const rows = _mults.map(m => tr([td(scopePill(m)), td(multTarget(m)), td(Number(m.multiplier).toLocaleString('vi-VN')+'×', 'r'), td(esc(m.note||''), 'muted'), td('<div class="row-actions">'+ibtn('edit', 'editMultiplier(\''+esc(m.scope)+'\',\''+esc(m.scope_id)+'\')', 'sm', 'Sửa')+ibtn('trash', 'delMultiplier(\''+esc(m.scope)+'\',\''+esc(m.scope_id)+'\')', 'sm', 'Bỏ')+'</div>', 'r')]));
   return '<div class="card card-pad" style="margin-bottom:14px">'+FORMULA+'</div>'
-    + '<div class="toolbar" style="grid-template-columns:200px minmax(260px,1fr) 120px minmax(160px,1fr) auto">'
+    + '<div class="toolbar" style="--tb-cols:200px minmax(260px,1fr) 120px minmax(160px,1fr) auto">'
       + ctl('Phạm vi', sel('pm-scope', [['provider','Nhà cung cấp'],['upstream','Credential'],['key','Key']], 'provider', 'onchange="pmScopeChanged()"'))
       + ctl('Đối tượng', '<div id="pm-target">'+pmTargetControl('provider', providers)+'</div>')
       + ctl('Hệ số', inp('pm-mult', '', '1.25', 'number', 'step="0.05" min="0.05"'))
@@ -2195,7 +2195,7 @@ function pricingCredTab(providers){
       td('<div class="row-actions">'+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
-  return '<div class="toolbar" style="grid-template-columns:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
+  return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
     + ctl('Tìm', inp('cf-q', credFilter.q, 'tên, 4 ký tự cuối, endpoint', 'search', 'onkeydown="if(event.key===\'Enter\')credApply()"'))
     + ctl('Nhà cung cấp', sel('cf-provider', [['','Tất cả']].concat((providers||[]).map(p => [p.provider, p.provider+' ('+fmtInt(p.ready)+' sẵn sàng / '+fmtInt(p.accounts)+')'])), credFilter.provider, 'onchange="credApply()"'))
     + ctl('Trạng thái', sel('cf-status', [['','Đang có trên CPA'],['ready','Sẵn sàng'],['cooldown','Cooldown'],['disabled','Đã tắt'],['error','Lỗi'],['gone','Đã gỡ khỏi CPA']], credFilter.status, 'onchange="credApply()"'))
@@ -2285,7 +2285,7 @@ async function renderLogs(){
       + '<div class="g"><span class="sub" style="font-size:12px">Giữ nội dung full</span><input type="number" id="lg-ttl" value="'+esc(r.full_retention_hours||24)+'" style="width:70px"><span class="sub" style="font-size:12px">giờ</span></div>'
       + '<div class="g"><span class="count">'+fmtInt(overrides.length)+' key đang ghi đè</span>'+btn('Sửa', 'sm ghost', '', 'showLogOverrides()')+'</div>'
       + '<span style="flex:1"></span>'+btn('Lưu', 'primary sm', '', 'saveLogConfig()')+'</div>'
-    + '<div class="toolbar" style="margin-top:10px;grid-template-columns:repeat(5,minmax(0,1fr)) auto">'
+    + '<div class="toolbar" style="margin-top:10px;--tb-cols:repeat(5,minmax(0,1fr)) auto">'
       + ctl('Từ ngày', inp('lf-from', logState.from, '', 'date')) + ctl('Đến ngày', inp('lf-to', logState.to, '', 'date'))
       + ctl('Key / user / request', inp('lf-q', logState.q, 'tên key, 4 ký tự cuối, username', 'search', 'onkeydown="if(event.key===\'Enter\')logApply()"'))
       + ctl('Model', inp('lf-model', logState.model, 'claude-…', 'text', 'onkeydown="if(event.key===\'Enter\')logApply()"'))
@@ -2526,7 +2526,7 @@ async function sysAudit(){
   const list = (r.audit||[]).filter(a => !q || (a.actor+' '+a.action+' '+a.detail+' '+a.key_id+' '+a.user_id+' '+a.ip).toLowerCase().includes(q));
   const actions = [...new Set((r.audit||[]).map(a => a.action))].sort();
   const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\',\''+esc(a.key_id)+'\')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>')]));
-  return '<div class="toolbar" style="grid-template-columns:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
+  return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
     + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống') + '<div class="pagination"><span>'+fmtInt(list.length)+' dòng · Giữ vĩnh viễn</span></div>';
 }
 function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')||'').trim()}; navigate('system'); }
