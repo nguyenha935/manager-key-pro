@@ -181,6 +181,6 @@ func visibleOutput(played replayResult) int64 {
 		CacheRead:  played.usage.CacheRead,
 		CacheWrite: played.usage.CacheWrite,
 		Total:      played.usage.Total,
-	}, ConventionOf(played.usage, ""))
+	}, ConventionOf(played.usage, "", ""))
 	return shape.Output
 }

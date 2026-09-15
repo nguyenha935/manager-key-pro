@@ -224,7 +224,7 @@ func TestQuyƯớcĐọcTừTênTrườngChứKhôngSoSố(t *testing.T) {
 	// Lối Anthropic: đệm nằm ngoài, và token vào lớn hơn đệm rất nhiều.
 	var sep Usage
 	sep.Merge(`{"usage":{"input_tokens":200000,"cache_read_input_tokens":1024}}`)
-	if got := ConventionOf(sep, "claude"); got != ConventionIndependent {
+	if got := ConventionOf(sep, "claude", ""); got != ConventionIndependent {
 		t.Errorf("quy ước = %q, muốn independent", got)
 	}
 
@@ -232,7 +232,7 @@ func TestQuyƯớcĐọcTừTênTrườngChứKhôngSoSố(t *testing.T) {
 	var sub Usage
 	sub.Merge(`{"usage":{"prompt_tokens":200000,"prompt_tokens_details":{"cached_tokens":1024},` +
 		`"completion_tokens":10}}`)
-	if got := ConventionOf(sub, "openai"); got != ConventionSubset {
+	if got := ConventionOf(sub, "openai", ""); got != ConventionSubset {
 		t.Errorf("quy ước = %q, muốn subset", got)
 	}
 

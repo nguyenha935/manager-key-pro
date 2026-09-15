@@ -159,7 +159,8 @@ func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
 
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
 func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
-	shape := shapeOf(in, e.sourceFormatOf(requestID))
+	format, provider := e.formatAndProviderOf(requestID)
+	shape := shapeOf(in, format, provider)
 	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
 
 	if !in.Failed {
@@ -274,22 +275,28 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 	return keyID, userID, key.OverflowToWallet, nil
 }
 
-// sourceFormatOf đọc định dạng trình khách của một request.
+// formatAndProviderOf đọc định dạng trình khách VÀ nhà cung cấp của một
+// request.
 //
-// Lỗi đọc và request không tìm thấy đều trả chuỗi rỗng: thiếu định dạng chỉ làm
+// Nhà cung cấp quan trọng hơn định dạng: nó quyết định quy ước phần đệm, xem
+// tokens.ConventionOf. Đọc cả hai trong một lượt hỏi vì đường này chạy cho mỗi
+// bản ghi mức dùng.
+//
+// Lỗi đọc và request không tìm thấy đều trả chuỗi rỗng: thiếu thông tin chỉ làm
 // quy ước lùi về mức không biết, đúng như trước, chứ không làm hỏng lượt ghi
 // bằng chứng.
-func (e *Engine) sourceFormatOf(requestID string) string {
+func (e *Engine) formatAndProviderOf(requestID string) (string, string) {
 	if requestID == "" {
-		return ""
+		return "", ""
 	}
-	var format string
+	var format, provider string
 	if err := e.DB.SQL().QueryRow(
-		`SELECT source_format FROM requests WHERE request_id = ?`, requestID).
-		Scan(&format); err != nil {
-		return ""
+		`SELECT source_format, COALESCE(auth_provider, '')
+		   FROM requests WHERE request_id = ?`, requestID).
+		Scan(&format, &provider); err != nil {
+		return "", ""
 	}
-	return format
+	return format, provider
 }
 
 // shapeOf dựng hình dạng token từ lời khai của máy chủ.
@@ -309,7 +316,7 @@ func (e *Engine) sourceFormatOf(requestID string) string {
 // riêng ba cột cho ba tên trường của ba lối khai, nên một cột khác 0 là bằng
 // chứng nhà cung cấp dùng đúng lối ấy. Số 0 thì chưa nói được gì, và lúc đó
 // định dạng trình khách mới lên tiếng.
-func shapeOf(in UsagePayload, sourceFormat string) tokens.Shape {
+func shapeOf(in UsagePayload, sourceFormat, provider string) tokens.Shape {
 	raw := tokens.Raw{
 		Input:      in.Detail.InputTokens,
 		Output:     in.Detail.OutputTokens,
@@ -325,7 +332,7 @@ func shapeOf(in UsagePayload, sourceFormat string) tokens.Shape {
 		SawSeparate: in.Detail.CacheReadTokens > 0 || in.Detail.CacheCreationTokens > 0,
 		SawSubset:   in.Detail.CachedTokens > 0,
 	}
-	return tokens.Classify(raw, tokens.ConventionOf(usage, sourceFormat))
+	return tokens.Classify(raw, tokens.ConventionOf(usage, sourceFormat, provider))
 }
 
 func max64(a, b int64) int64 {

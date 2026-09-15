@@ -1,0 +1,191 @@
+package request
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
+
+// Bộ kiểm này canh phép đo tỷ lệ ký tự trên token. Ba điều phải đúng, và cả ba
+// đều là lỗi đã đo được trên bản chạy thật:
+//
+// Trung vị chứ không tổng chia tổng, vì tiền thu theo từng lượt.
+// Chia theo model, vì tỷ lệ là tính chất của bộ tách từ của model.
+// Loại dòng chốt mang quy ước không còn hiệu lực, vì hình dạng của chúng đã sai.
+
+// TestTrungViKhongBiDuoiKeoLech là lý do đổi khỏi tổng chia tổng.
+//
+// Chín lượt quanh 4,0 và một lượt có đuôi 40,0: trung vị vẫn 4,0 còn tổng chia
+// tổng bị kéo lên. Đo trên hermesggate: tổng chia tổng cho 4,843 trong khi
+// trung vị là 4,159 và nửa số lượt nằm trong 4,074 tới 4,283.
+func TestTrungViKhongBiDuoiKeoLech(t *testing.T) {
+	list := make([]ratioSample, 0, 40)
+	for i := 0; i < 39; i++ {
+		list = append(list, ratioSample{ratio: 4.0, toks: 1000})
+	}
+	list = append(list, ratioSample{ratio: 40.0, toks: 1000})
+
+	got, n, ok := medianOf(list, 30)
+	if !ok {
+		t.Fatal("bộ 40 mẫu bị từ chối")
+	}
+	if n != 40 {
+		t.Fatalf("cỡ mẫu = %d, muốn 40", n)
+	}
+	if got != 4.0 {
+		t.Fatalf("trung vị = %v, muốn 4.0: một lượt đuôi dài không được kéo tỷ lệ", got)
+	}
+}
+
+// TestBoQuaTanThiKhongNhan canh vế chặn số bịa: một bộ tản quá trần không mô tả
+// tỷ lệ nào cả, và lấy trung vị của nó là dựng ra một con số trông như đã đo.
+//
+// Đo được trên bản chạy thật: qwen3.8-max qua đường openai có trung vị 33,3 và
+// phân vị 75 là 133,5, tức tản hơn 38 lần; các bộ lành tản 1,02 tới 1,25 lần.
+func TestBoQuaTanThiKhongNhan(t *testing.T) {
+	list := make([]ratioSample, 0, 40)
+	for i := 0; i < 20; i++ {
+		list = append(list, ratioSample{ratio: 3.0, toks: 1000})
+	}
+	for i := 0; i < 20; i++ {
+		list = append(list, ratioSample{ratio: 130.0, toks: 1000})
+	}
+	if _, _, ok := medianOf(list, 30); ok {
+		t.Fatal("bộ tản 43 lần mà vẫn được nhận làm tỷ lệ")
+	}
+}
+
+// TestKhongDuMauThiKhongNhan: một vài lượt bất thường không được quyết tỷ lệ.
+func TestKhongDuMauThiKhongNhan(t *testing.T) {
+	list := make([]ratioSample, 0, 10)
+	for i := 0; i < 10; i++ {
+		list = append(list, ratioSample{ratio: 4.0, toks: 1000})
+	}
+	if _, _, ok := medianOf(list, 30); ok {
+		t.Fatal("bộ 10 mẫu mà vẫn được nhận")
+	}
+}
+
+// TestDoTachTheoModel canh điều bản trước làm sai: một tỷ lệ chung cho mọi
+// model. Hai model cùng định dạng, tỷ lệ lệch nhau 47 phần trăm như đo được
+// giữa claude-fable-5-1 và gpt-5.6-terra.
+func TestDoTachTheoModel(t *testing.T) {
+	db := newRatioDB(t)
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 40, 3.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 40, 4.5)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	a, okA := state.ByModel["mo-hinh-a|claude"]
+	b, okB := state.ByModel["mo-hinh-b|claude"]
+	if !okA || !okB {
+		t.Fatalf("thiếu bản riêng: %+v", state.ByModel)
+	}
+	if !nearRatio(a.Input, 3.0) {
+		t.Fatalf("model a vào = %v, muốn khoảng 3.0", a.Input)
+	}
+	if !nearRatio(b.Input, 4.5) {
+		t.Fatalf("model b vào = %v, muốn khoảng 4.5", b.Input)
+	}
+}
+
+// TestLoaiDongChotQuyUocCu là phép canh đắt nhất của bộ này.
+//
+// Dòng chốt trước bản sửa quy ước mang hình dạng token sai, nên đo trên chúng
+// là học lại chính cái sai. Nhà cung cấp tương thích OpenAI nay là quy ước tập
+// con, nên mọi dòng ghi "independent" của nó phải bị bỏ.
+func TestLoaiDongChotQuyUocCu(t *testing.T) {
+	db := newRatioDB(t)
+	// 40 dòng mang quy ước CŨ, tỷ lệ 2,0 (hình dạng sai làm token vào phình).
+	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "independent", 40, 2.0)
+	// 40 dòng mang quy ước HIỆN HÀNH, tỷ lệ 4,0.
+	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "subset", 40, 4.0)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	r, ok := state.ByModel["mo-hinh-c|claude"]
+	if !ok {
+		t.Fatalf("thiếu bản riêng: %+v", state.ByModel)
+	}
+	if !nearRatio(r.Input, 4.0) {
+		t.Fatalf("vào = %v, muốn khoảng 4.0: dòng chốt quy ước cũ vẫn được tính", r.Input)
+	}
+	if state.Samples["mo-hinh-c|claude"] != 40 {
+		t.Fatalf("cỡ mẫu = %d, muốn 40: phép lọc quy ước không chạy",
+			state.Samples["mo-hinh-c|claude"])
+	}
+}
+
+// TestNhaCungCapChuaBietThiKhongLoc: phép lọc chỉ áp khi biết quy ước hiện hành
+// của nhà cung cấp. Không biết thì giữ mọi dòng, chứ không bỏ sạch.
+func TestNhaCungCapChuaBietThiKhongLoc(t *testing.T) {
+	db := newRatioDB(t)
+	seedRatioRows(t, db, "mo-hinh-d", "claude", "mot-nha-cung-cap-la", "independent", 40, 3.5)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	if _, ok := state.ByModel["mo-hinh-d|claude"]; !ok {
+		t.Fatalf("nhà cung cấp chưa biết mà dòng chốt bị bỏ sạch: %+v", state.ByModel)
+	}
+}
+
+func nearRatio(got, want float64) bool {
+	d := got - want
+	if d < 0 {
+		d = -d
+	}
+	return d/want < 0.05
+}
+
+var _ = tokens.ConventionSubset
+
+// newRatioDB dựng một cơ sở dữ liệu trống trên tệp tạm.
+func newRatioDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở cơ sở dữ liệu: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// seedRatioRows dựng n cặp hàng request và dòng chốt có tỷ lệ ký tự trên token
+// đúng bằng ratio, với một chút dao động để trung vị có nghĩa.
+func seedRatioRows(t *testing.T, db *store.DB, model, format, provider, convention string,
+	n int, ratio float64) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("%s-%s-%d", model, convention, i)
+		// Dao động nhỏ quanh tỷ lệ mục tiêu, dưới trần độ tản.
+		nhich := 1.0 + float64(i%5)*0.01
+		inTok := int64(1000 + i)
+		outTok := int64(200 + i)
+		reqChars := int64(float64(inTok) * ratio * nhich)
+		servedChars := int64(float64(outTok) * ratio * nhich)
+		if _, err := db.SQL().Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, started_at,
+				source_format, request_chars, auth_provider)
+			VALUES (?, 'k', 'u', ?, ?, ?, ?)`,
+			id, store.Now(), format, reqChars, provider); err != nil {
+			t.Fatalf("dựng hàng request: %v", err)
+		}
+		if _, err := db.SQL().Exec(`
+			INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id,
+				model, provider, uncached_input, cache_read, cache_write,
+				output, reasoning, token_source, convention, served_chars, settled_at)
+			VALUES (?, 'a', 'served', 'k', 'u', ?, ?, ?, 0, 0, ?, 0, 'upstream', ?, ?, ?)`,
+			id, model, provider, inTok, outTok, convention, servedChars, store.Now()); err != nil {
+			t.Fatalf("dựng dòng chốt: %v", err)
+		}
+	}
+}

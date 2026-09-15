@@ -146,8 +146,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	// tỷ lệ của định dạng trình khách này. Bản trước để câu SQL tự chia cho 4,
 	// nên sửa tỷ lệ ở gói tokens không làm màn hình đổi theo: đúng kiểu hai
 	// bảng đọc hai công thức mà gói ấy sinh ra để chấm dứt.
-	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, false)
-	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, true)
+	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
+	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
 	if r.AuthLabel == "" {
 		r.AuthLabel = credentialTail(r.AuthID)
 	}
