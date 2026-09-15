@@ -123,6 +123,11 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 		return noChange, nil
 	}
 	// ChunkIndex âm là lời gọi mở đầu: nó mang tiêu đề, không mang nội dung.
+	// Đọc hạn mức TRƯỚC cửa này, vì đây là khung DUY NHẤT của một luồng mang
+	// tiêu đề thô của nhà cung cấp.
+	if in.RequestID != "" && in.ChunkIndex < 0 {
+		e.noteQuotaHeaders(in.RequestID, in.ResponseHeaders)
+	}
 	if in.RequestID == "" || in.ChunkIndex < 0 || len(in.Body) == 0 {
 		return noChange, nil
 	}
@@ -175,6 +180,7 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return noChange, nil
 	}
+	e.noteQuotaHeaders(in.RequestID, in.ResponseHeaders)
 	f, ok := e.lookup(in.RequestID)
 	if !ok {
 		return noChange, nil

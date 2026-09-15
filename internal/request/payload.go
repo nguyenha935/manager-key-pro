@@ -21,9 +21,12 @@ type InterceptPayload struct {
 	RequestedModel string              `json:"RequestedModel"`
 	Stream         bool                `json:"Stream"`
 	Headers        map[string][]string `json:"Headers"`
-	Body           []byte              `json:"Body"`
-	Metadata       map[string]any      `json:"Metadata"`
-	StatusCode     int                 `json:"StatusCode"`
+	// ResponseHeaders là tiêu đề THÔ của nhà cung cấp, cùng nguồn mà bộ thu
+	// hạn mức của chính máy chủ dùng.
+	ResponseHeaders map[string][]string `json:"ResponseHeaders"`
+	Body            []byte              `json:"Body"`
+	Metadata        map[string]any      `json:"Metadata"`
+	StatusCode      int                 `json:"StatusCode"`
 }
 
 // ChunkPayload là thân của response.intercept_stream_chunk.
@@ -34,10 +37,15 @@ type InterceptPayload struct {
 // nhà cung cấp nữa. Bản trước bỏ trắng trường này rồi tra quy ước bộ nhớ đệm
 // theo tên nhà cung cấp, tức tra một bảng không còn đúng với thứ đang cầm.
 type ChunkPayload struct {
-	RequestID    string `json:"RequestID"`
-	ChunkIndex   int    `json:"ChunkIndex"`
-	Body         []byte `json:"Body"`
-	SourceFormat string `json:"SourceFormat"`
+	RequestID  string `json:"RequestID"`
+	ChunkIndex int    `json:"ChunkIndex"`
+	Body       []byte `json:"Body"`
+	// ResponseHeaders là tiêu đề THÔ của nhà cung cấp. Máy chủ chỉ rót nó ở
+	// khung mở đầu (ChunkIndex âm), và bản trước không khai trường này nên nó
+	// bị bỏ đi ở mọi lượt: một nguồn hạn mức không tốn gì cả nằm ngay trên dây
+	// mà không ai đọc.
+	ResponseHeaders map[string][]string `json:"ResponseHeaders"`
+	SourceFormat    string              `json:"SourceFormat"`
 }
 
 // CompletionPayload là thân của request.complete. Nó KHÔNG mang token.
