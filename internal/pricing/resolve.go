@@ -446,7 +446,12 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		r.CacheReadPerMtok, out.readFrom = math.Round(r.InputPerMtok*cacheReadRatio), cacheFromRatio
 	}
 	if !haveWrite {
-		r.CacheWritePerMtok, out.writeFrom = math.Round(r.InputPerMtok*cacheWriteRatio), cacheFromRatio
+		if chargesCacheWrite(name) {
+			r.CacheWritePerMtok, out.writeFrom =
+				math.Round(r.InputPerMtok*cacheWriteRatio), cacheFromRatio
+		} else {
+			r.CacheWritePerMtok, out.writeFrom = 0, cacheWriteFree
+		}
 	}
 
 	if !Valid(r) {
@@ -479,6 +484,34 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 // Cờ is_publisher KHÔNG còn tham gia xếp bậc. Nó từng được gán cứng bằng true
 // cho mọi hàng đọc từ endpoint, nên nó không phân biệt được nhà phát hành thật
 // với một router bất kỳ.
+// cacheWriteFree là lý do ghi vào Origin khi ô ghi cache để bằng 0 vì nhà cung
+// cấp không thu khoản đó.
+const cacheWriteFree = "nhà cung cấp không thu phí ghi đệm"
+
+// chargesCacheWrite cho biết một model có thuộc nhà cung cấp THU TIỀN ghi bộ
+// nhớ đệm hay không.
+//
+// VÌ SAO KHÔNG SUY CHO MỌI MODEL. Bản trước thiếu giá ghi đệm thì suy 1,25 lần
+// giá vào cho mọi model, với căn cứ là cách Anthropic công bố. Nhưng phần lớn
+// nhà cung cấp KHÔNG thu khoản này:
+//
+//   - Anthropic thu, và đúng 1,25 lần giá vào.
+//   - DeepSeek không thu. Trang giá của họ niêm yết đúng ba dòng: input cache
+//     hit, input cache miss, và output. Không có dòng nào cho việc ghi đệm.
+//   - OpenAI không thu: đệm được tạo tự động và không tính phí.
+//
+// Suy 1,25 lần cho một model DeepSeek là thu một khoản nhà cung cấp không thu.
+// Mặc định vì thế là KHÔNG THU, và chỉ họ nào biết chắc là có thu mới suy.
+//
+// Nhận họ bằng tên model đã giải nguỵ trang. Tên có thể mang tiền tố đường dẫn
+// của nhà bán lại, nên chỉ cần chứa là đủ: "anthropic/claude-opus-5" cũng như
+// "claude-opus-5". Model nào có giá ghi đệm thật ở một nguồn thì không đi qua
+// hàm này, nên nó chỉ quyết những model KHÔNG nguồn nào nêu.
+func chargesCacheWrite(model string) bool {
+	m := strings.ToLower(model)
+	return strings.Contains(m, "claude") || strings.Contains(m, "anthropic")
+}
+
 // outlierFactor là trần chênh lệch được coi là HỢP LỆ giữa hai nguồn cùng bậc.
 // Nguồn nào cao hơn giá thấp nhất quá bấy nhiêu lần thì bị loại khỏi phép chọn.
 //

@@ -164,11 +164,12 @@ func TestNhaPhatHanhThangNhaBanLai(t *testing.T) {
 	if got.CacheReadPerMtok != 625_000 {
 		t.Fatalf("giá đọc cache = %v, muốn 625000 (0,125 lần giá vào)", got.CacheReadPerMtok)
 	}
-	if got.CacheWritePerMtok != 6_250_000 {
-		t.Fatalf("giá ghi cache = %v, muốn 6250000 (1,25 lần giá vào)", got.CacheWritePerMtok)
+	// Model này không thuộc nhà cung cấp thu phí ghi đệm, nên ô ấy bằng 0.
+	if got.CacheWritePerMtok != 0 {
+		t.Fatalf("giá ghi cache = %v, muốn 0", got.CacheWritePerMtok)
 	}
-	if got.CacheReadFrom != cacheFromRatio || got.CacheWriteFrom != cacheFromRatio {
-		t.Fatalf("xuất xứ hai ô cache = %q và %q, phải nói rõ là suy ra",
+	if got.CacheReadFrom != cacheFromRatio || got.CacheWriteFrom != cacheWriteFree {
+		t.Fatalf("xuất xứ hai ô cache = %q và %q, phải nói rõ lý do",
 			got.CacheReadFrom, got.CacheWriteFrom)
 	}
 }

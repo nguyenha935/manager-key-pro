@@ -162,15 +162,46 @@ info "429 hết hạn mức trên gói chu kỳ còn dư" \
 # lập nhau. Đây là phép canh THẬT của tỷ lệ quy đổi, thay cho một phép kiểm đơn
 # vị trên kho khung mẫu — kho ấy chỉ có 62 mẫu và nghiêng hẳn về phản hồi nhiều
 # lời gọi công cụ, nên nó cho 1,29 ký tự một token trong khi dữ liệu thật cho
-# 2,80. Hai con số dưới nhích mạnh nghĩa là tỷ lệ đang dùng đã lỗi thời.
-info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
-	"SELECT CAST(ROUND(SUM(served_chars) * 100.0 / NULLIF(SUM(output), 0)) AS INTEGER)
-	   FROM settlements WHERE token_source = 'upstream' AND served_chars > 0 AND output > 0;"
+# Tỷ lệ ký tự trên token, đo bằng ĐÚNG công thức mà đường ước lượng dùng: số ký
+# tự của thân chia TỔNG token vào, và trung vị chứ không tổng chia tổng.
+#
+# Bản trước lọc has_cache_control = 0 rồi chia cho phần chưa đệm, và phép lọc ấy
+# để lại 214 dòng thiên lệch cho ra 5,154 trong khi toàn hệ là 3,005.
+#
+# Chỉ đếm những dòng mang quy ước còn hiệu lực: dòng chốt bằng quy ước cũ có
+# hình dạng token sai, nên chúng không nói được gì về tỷ lệ.
 info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
-	"SELECT CAST(ROUND(SUM(r.request_chars) * 100.0 / NULLIF(SUM(s.uncached_input), 0)) AS INTEGER)
-	   FROM settlements s JOIN requests r ON r.request_id = s.request_id
-	  WHERE s.token_source = 'upstream' AND r.has_cache_control = 0
-	    AND r.request_chars > 0 AND s.uncached_input > 0;"
+	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
+	   SELECT r.request_chars * 1.0 /
+	          (s.uncached_input + s.cache_read + s.cache_write) AS r,
+	          ROW_NUMBER() OVER (ORDER BY r.request_chars * 1.0 /
+	            (s.uncached_input + s.cache_read + s.cache_write)) AS rn,
+	          COUNT(*) OVER () AS n
+	     FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
+	      AND r.request_chars > 0
+	      AND (s.uncached_input + s.cache_read + s.cache_write) > 0
+	      AND NOT (s.convention = 'independent' AND
+	               (s.provider LIKE 'openai-compatib%'
+	                OR s.provider IN ('codex', 'openai')))
+	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
+info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
+	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
+	   SELECT s.served_chars * 1.0 / (s.output + s.reasoning) AS r,
+	          ROW_NUMBER() OVER (ORDER BY s.served_chars * 1.0 /
+	            (s.output + s.reasoning)) AS rn,
+	          COUNT(*) OVER () AS n
+	     FROM settlements s
+	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
+	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
+	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
+# Dòng chốt mang quy ước KHÔNG khớp quy ước hiện hành của nhà cung cấp. Chúng là
+# di sản của bản trước bản sửa quy ước, và số token của chúng phình lên đúng
+# bằng phần đệm. Con số này chỉ được tăng khi có dòng mới ghi sai.
+info "dòng chốt mang quy ước cũ của cổng tương thích OpenAI" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND convention = 'independent'
+	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'));"
 # Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
 # một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn
 # token trên màn hình log không bao giờ tìm ra chúng.

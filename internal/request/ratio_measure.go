@@ -136,11 +136,11 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	}
 
 	// Bản chung: mọi lượt gộp lại, làm lưới đỡ cho model chưa đủ mẫu.
-	if r, n, ok := medianOf(vao, ratioGlobalRows); ok {
+	if r, n, ok := medianOf(vao, ratioGlobalRows, false); ok {
 		state.Global.Input = r
 		state.Samples["vào"] = n
 	}
-	if r, n, ok := medianOf(ra, ratioGlobalRows); ok {
+	if r, n, ok := medianOf(ra, ratioGlobalRows, false); ok {
 		state.Global.Output = r
 		state.Samples["ra"] = n
 	}
@@ -153,10 +153,10 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	for key := range unionKeys(inByKey, outByKey) {
 		r := tokens.Ratios{Source: "trung vị của " + key}
 		var n int64
-		if v, cnt, ok := medianOf(inByKey[key], minRatioRows); ok {
+		if v, cnt, ok := medianOf(inByKey[key], minRatioRows, true); ok {
 			r.Input, n = v, cnt
 		}
-		if v, cnt, ok := medianOf(outByKey[key], minRatioRows); ok {
+		if v, cnt, ok := medianOf(outByKey[key], minRatioRows, true); ok {
 			r.Output = v
 			if cnt > n {
 				n = cnt
@@ -184,11 +184,16 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	return state, nil
 }
 
-// medianOf trả trung vị của một bộ mẫu, và chỉ nhận bộ đủ lớn lẫn đủ gọn.
+// medianOf trả trung vị của một bộ mẫu, và chỉ nhận bộ đủ lớn.
 //
-// Độ gọn đo bằng phân vị 75 chia phân vị 25. Bộ tản quá trần không mô tả một tỷ
-// lệ nào cả, và lấy trung vị của nó là bịa ra một con số trông như đã đo.
-func medianOf(list []ratioSample, minRows int) (float64, int64, bool) {
+// capSpread bật thì bộ còn phải đủ GỌN: phân vị 75 chia phân vị 25 không quá
+// trần. Bật nó cho bản theo model, nơi ta kỳ vọng một tỷ lệ duy nhất và một bộ
+// tản là dấu hiệu dữ liệu rác. TẮT nó cho bản chung, vì bản chung trộn nhiều
+// model có bộ tách từ khác nhau nên tất yếu tản: từ chối nó chỉ làm hệ rơi về
+// hằng số dựng trong mã, mà hằng số ấy còn xa sự thật hơn. Đo được: trung vị
+// chiều ra toàn hệ là 1,95 trong khi hằng số mặc định là 2,80, lệch 43 phần
+// trăm.
+func medianOf(list []ratioSample, minRows int, capSpread bool) (float64, int64, bool) {
 	if len(list) < minRows {
 		return 0, 0, false
 	}
@@ -198,9 +203,11 @@ func medianOf(list []ratioSample, minRows int) (float64, int64, bool) {
 	}
 	sort.Float64s(vals)
 	n := len(vals)
-	p25, p75 := vals[n/4], vals[(3*n)/4]
-	if p25 <= 0 || p75/p25 > ratioSpreadMax {
-		return 0, 0, false
+	if capSpread {
+		p25, p75 := vals[n/4], vals[(3*n)/4]
+		if p25 <= 0 || p75/p25 > ratioSpreadMax {
+			return 0, 0, false
+		}
 	}
 	median := vals[n/2]
 	if n%2 == 0 {

@@ -179,12 +179,51 @@ func (a *App) firstRefresh() {
 	} else if fx.Error != "" {
 		log.Printf("[mkp] tỷ giá: %s", fx.Error)
 	}
-	if state, err := request.MeasureRatios(a.DB); err != nil {
-		log.Printf("[mkp] đo tỷ lệ token: %v", err)
-	} else {
-		log.Printf("[mkp] tỷ lệ token: %.2f ký tự một token vào, %.2f ra, %d định dạng có bản riêng",
-			state.Global.Input, state.Global.Output, len(state.ByFormat))
+	a.measureRatios()
+	go a.refreshLoop()
+}
+
+// refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.
+//
+// VÌ SAO CẦN VÒNG NÀY. Trước đây plugin không có vòng định kỳ nào: giá, tỷ giá
+// và tỷ lệ token chỉ được làm tươi lúc khởi động, khi máy chủ có model mới, và
+// khi gặp model chưa có giá. Một máy chủ chạy nhiều ngày mà không có model mới
+// sẽ đứng cả ba con số, trong khi nhà cung cấp đổi giá bất cứ lúc nào.
+//
+// Sáu giờ, vì ba con số này đều đổi theo ngày chứ không theo phút, và mỗi lượt
+// làm tươi gọi ra ngoài mạng ba lần. Khoảng nghỉ riêng của từng đường vẫn giữ,
+// nên vòng này không thể ép chúng chạy dày hơn mức chúng tự cho phép.
+const refreshInterval = 6 * time.Hour
+
+// refreshLoop làm tươi định kỳ những con số bên ngoài mà đường chốt tiền và màn
+// hình dựa vào. Nó chạy ngoài đường nóng và không bao giờ giữ một request nào.
+func (a *App) refreshLoop() {
+	ticker := time.NewTicker(refreshInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if a.DB == nil {
+			return
+		}
+		pricing.RequestSync(a.DB, "định kỳ")
+		if fx := pricing.SyncFX(context.Background(), a.DB); fx.OK {
+			log.Printf("[mkp] tỷ giá định kỳ: 1 đô = %.2f đồng, nguồn %s", fx.Rate, fx.Source)
+		} else if fx.Error != "" {
+			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
+		}
+		a.measureRatios()
 	}
+}
+
+// measureRatios đo lại tỷ lệ quy đổi ký tự sang token và nói ra kết quả.
+func (a *App) measureRatios() {
+	state, err := request.MeasureRatios(a.DB)
+	if err != nil {
+		log.Printf("[mkp] đo tỷ lệ token: %v", err)
+		return
+	}
+	log.Printf("[mkp] tỷ lệ token: %.2f ký tự một token vào, %.2f ra, "+
+		"%d model có bản riêng, %d định dạng có bản riêng",
+		state.Global.Input, state.Global.Output, len(state.ByModel), len(state.ByFormat))
 }
 
 // hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.
