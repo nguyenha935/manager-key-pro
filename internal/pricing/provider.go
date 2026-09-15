@@ -230,8 +230,11 @@ func providerPricingRow(id string, raw json.RawMessage) (BaseRow, bool) {
 			x := *v * scale
 			return &x
 		}
+		// IsPublisher false: đọc được giá từ một endpoint chỉ nói đó là giá
+		// ENDPOINT ẤY TÍNH, không nói đó là giá nhà phát hành công bố. Gán true
+		// ở đây từng làm mọi router bán lại mang mức tin cậy cao nhất.
 		return BaseRow{
-			Model: id, IsPublisher: true,
+			Model: id, IsPublisher: false,
 			InputPerMtok: mul(perMillion.Input), OutputPerMtok: mul(perMillion.Output),
 			CachedPerMtok: mul(perMillion.CacheRead), CacheCreationPerMtok: mul(perMillion.CacheWrite),
 		}, true
@@ -259,7 +262,7 @@ func providerPricingRow(id string, raw json.RawMessage) (BaseRow, bool) {
 		return BaseRow{}, false
 	}
 	return BaseRow{
-		Model: id, IsPublisher: true,
+		Model: id, IsPublisher: false,
 		InputPerMtok: in, OutputPerMtok: out,
 		CachedPerMtok: toMillion(perToken.CacheRead), CacheCreationPerMtok: toMillion(perToken.CacheWrite),
 	}, true

@@ -284,10 +284,11 @@ func borrowCache(hasBase bool, baseValue float64, baseSource, baseFrom string,
 // tỷ lệ ghi cache thật là 1,25 lần. Hàng thắng thiếu một ô thì giá thật của ô
 // đó bị vứt.
 //
-// Thứ tự xếp hạng giữ NGUYÊN của better(): endpoint thật thắng mọi danh mục
-// công khai, nhà phát hành thắng nhà bán lại, rồi tới thứ tự tin cậy. Cái đổi
-// là cách áp dụng: mỗi ô lấy giá của hàng ĐẦU TIÊN trong thứ tự ấy có số cho ô
-// đó.
+// Hai luật xếp giá, theo đúng thứ tự:
+//
+//  1. CHỈ bậc tin cậy cao nhất có mặt được góp giá. Xem sourceTier để biết vì
+//     sao danh mục công khai thắng endpoint của router bán lại.
+//  2. Trong cùng bậc, mỗi ô lấy MỨC CAO NHẤT trong các nguồn có số cho ô đó.
 //
 // Hàng thiếu một trong hai chiều vào ra vẫn bị bỏ qua: nửa cái giá không phải
 // là giá.
@@ -333,45 +334,112 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		return priceRow{}, false
 	}
 
-	// Chốt thứ tự bằng tên nguồn khi mọi vế trước đều hoà: hai nguồn provider
-	// khác nhau cùng hạng, và không có vế này thì thứ tự cơ sở dữ liệu trả về
-	// quyết định giá — tức hai lần chạy có thể ra hai đáp án.
-	sort.SliceStable(list, func(i, j int) bool {
-		a, b := list[i], list[j]
-		if better(a.pub, a.source, b.pub, b.source) {
-			return true
+	// CHỈ dùng bậc cao nhất có mặt. Một model có giá ở danh mục công khai thì
+	// giá của router bán lại không được góp một ô nào, kể cả ô mà danh mục công
+	// khai để trống: trộn hai bậc trong một hàng giá cho ra một bộ số không
+	// nhà cung cấp nào từng công bố.
+	tier := sourceTier(list[0].source)
+	for _, c := range list[1:] {
+		if t := sourceTier(c.source); t < tier {
+			tier = t
 		}
-		if better(b.pub, b.source, a.pub, a.source) {
-			return false
+	}
+	same := make([]candidate, 0, len(list))
+	for _, c := range list {
+		if sourceTier(c.source) == tier {
+			same = append(same, c)
+		}
+	}
+	// Thứ tự ổn định để tên ghi vào Origin không đổi giữa hai lần chạy.
+	sort.SliceStable(same, func(i, j int) bool {
+		a, b := same[i], same[j]
+		if ra, rb := sourceRank(a.source), sourceRank(b.source); ra != rb {
+			return ra < rb
 		}
 		return a.source < b.source
 	})
 
-	best := list[0]
+	// TRONG CÙNG BẬC, LẤY MỨC CAO NHẤT CHO TỪNG Ô.
+	//
+	// Ba danh mục công khai không hề sai nhau: chúng là các mức giá khác nhau
+	// của cùng một nhà cung cấp. Đo trên deepseek-v4.1-flash, đối chiếu trang
+	// giá DeepSeek công bố: litellm và openrouter khai 0,15 vào và 0,6 ra, tức
+	// mức off-peak; models.dev khai 0,3 và 1,2, tức mức peak. Cả ba đều đúng.
+	//
+	// Lấy mức cao là chiều an toàn về doanh thu và không cần hệ phải biết khung
+	// giờ của từng nhà cung cấp. Cái giá của lựa chọn này: lượt chạy giờ thấp
+	// điểm bị thu theo giá giờ cao điểm.
+	// NGOẠI LAI LOẠI THEO HÀNG, KHÔNG THEO Ô.
+	//
+	// Loại theo ô cho ra một bộ giá trộn nhiều nguồn: một nguồn khai gấp mười
+	// lần bị loại ở ô giá vào nhưng vẫn thắng ở ô giá ra, nên hàng giá cuối
+	// cùng là thứ không nhà cung cấp nào từng công bố. Giá vào là ô mọi nguồn
+	// đều phải có, nên nó là thước để nhận cả hàng.
+	floorIn := same[0].in
+	for _, c := range same[1:] {
+		if c.in > 0 && (floorIn <= 0 || c.in < floorIn) {
+			floorIn = c.in
+		}
+	}
+	keep := make([]candidate, 0, len(same))
+	for _, c := range same {
+		if floorIn > 0 && c.in > floorIn*outlierFactor {
+			continue
+		}
+		keep = append(keep, c)
+	}
+	if len(keep) == 0 {
+		keep = same
+	}
+
+	// Mỗi ô lấy mức CAO NHẤT trong các hàng còn lại. Số 0 do nguồn nêu rõ là
+	// một giá trị thật, nghĩa là nhà cung cấp không thu khoản đó, nên nó tham
+	// gia phép chọn chứ không bị coi là ô trống.
+	pick := func(get func(candidate) (float64, bool)) (float64, string, bool) {
+		var (
+			bestVal float64
+			bestSrc string
+			found   bool
+		)
+		for _, c := range keep {
+			v, ok := get(c)
+			if !ok {
+				continue
+			}
+			if !found || v > bestVal {
+				bestVal, bestSrc, found = v, c.source, true
+			}
+		}
+		return bestVal, bestSrc, found
+	}
+
+	inVal, inSrc, _ := pick(func(c candidate) (float64, bool) { return c.in, true })
+	outVal, _, _ := pick(func(c candidate) (float64, bool) { return c.out, true })
+
 	r := Rate{
-		InputPerMtok:     usdToMicro(best.in),
-		OutputPerMtok:    usdToMicro(best.out),
-		ReasoningPerMtok: usdToMicro(best.out),
+		InputPerMtok:     usdToMicro(inVal),
+		OutputPerMtok:    usdToMicro(outVal),
+		ReasoningPerMtok: usdToMicro(outVal),
 		HoldMultiplier:   1.5,
 	}
-	out := priceRow{origin: best.source, revision: fmt.Sprintf("%d", best.synced)}
+	out := priceRow{origin: inSrc, revision: fmt.Sprintf("%d", keep[0].synced)}
 
-	var haveRead, haveWrite bool
-	for _, c := range list {
-		if !haveRead && c.cRead.Valid {
-			r.CacheReadPerMtok, haveRead = usdToMicro(c.cRead.Float64), true
-			if c.source != best.source {
-				out.readFrom = c.source
-			}
+	readVal, readSrc, haveRead := pick(func(c candidate) (float64, bool) {
+		return c.cRead.Float64, c.cRead.Valid
+	})
+	if haveRead {
+		r.CacheReadPerMtok = usdToMicro(readVal)
+		if readSrc != inSrc {
+			out.readFrom = readSrc
 		}
-		if !haveWrite && c.cWrite.Valid {
-			r.CacheWritePerMtok, haveWrite = usdToMicro(c.cWrite.Float64), true
-			if c.source != best.source {
-				out.writeFrom = c.source
-			}
-		}
-		if haveRead && haveWrite {
-			break
+	}
+	writeVal, writeSrc, haveWrite := pick(func(c candidate) (float64, bool) {
+		return c.cWrite.Float64, c.cWrite.Valid
+	})
+	if haveWrite {
+		r.CacheWritePerMtok = usdToMicro(writeVal)
+		if writeSrc != inSrc {
+			out.writeFrom = writeSrc
 		}
 	}
 	if !haveRead {
@@ -388,19 +456,62 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	return out, true
 }
 
-func better(pub bool, source string, bestPub bool, bestSource string) bool {
-	// Chính endpoint đang trả lời thắng mọi danh mục công khai: đó là giá thật
-	// sẽ bị thu, không phải giá niêm yết ở nơi khác.
-	if isProviderSource(source) != isProviderSource(bestSource) {
-		return isProviderSource(source)
+// sourceTier là BẬC tin cậy của một nguồn giá. Bậc nhỏ thắng, và bậc dưới chỉ
+// được dùng khi không nguồn nào ở bậc trên có giá cho model đó.
+//
+// VÌ SAO ĐẢO NGƯỢC SO VỚI BẢN TRƯỚC. Bản trước cho nguồn provider:* thắng mọi
+// danh mục công khai, với lý lẽ "đó là giá thật sẽ bị thu". Lý lẽ ấy đúng khi
+// endpoint là CHÍNH HÃNG, và sai hoàn toàn khi nó là một router bán lại:
+//
+//   - Họ khai giá của CHÍNH HỌ, không phải giá nhà phát hành công bố. Đo được
+//     trên hệ đang chạy: api.xkiro.com khai claude-opus-5 là 4,5 đô vào trong
+//     khi Anthropic công bố 5,0, và khai ghi cache 9,0 trong khi Anthropic
+//     công bố 6,25. Với claude-fable-5-1 thì ghi cache 20,0 so với 12,5.
+//   - Họ khai bằng ĐƠN VỊ CỦA HỌ. api.mintrouter.ai lệch đúng 7,16 lần trên
+//     mọi model, tức đó là credit nội bộ chứ không phải đô.
+//   - Danh mục /v1/models của họ không hoàn thiện, nên cùng một model có khi
+//     có giá có khi không, và giá đổi theo chương trình khuyến mại của họ.
+//
+// Và phép đảo này không làm mất giá của model nào: đo trên 36 model máy chủ
+// đang phục vụ, 25 model có giá trong danh mục công khai, 0 model chỉ có giá ở
+// provider:*. Nguồn ấy hiện chỉ GHI ĐÈ giá chính hãng chứ không bổ sung gì.
+//
+// Cờ is_publisher KHÔNG còn tham gia xếp bậc. Nó từng được gán cứng bằng true
+// cho mọi hàng đọc từ endpoint, nên nó không phân biệt được nhà phát hành thật
+// với một router bất kỳ.
+// outlierFactor là trần chênh lệch được coi là HỢP LỆ giữa hai nguồn cùng bậc.
+// Nguồn nào cao hơn giá thấp nhất quá bấy nhiêu lần thì bị loại khỏi phép chọn.
+//
+// VÌ SAO CẦN. Luật "lấy mức cao nhất" là chiều an toàn về doanh thu, nhưng nó
+// giao toàn bộ quyền định giá cho nguồn nào khai cao nhất, kể cả khi nguồn ấy
+// khai sai đơn vị. Đã gặp thật: api.mintrouter.ai khai bằng credit nội bộ, lệch
+// đúng 7,16 lần trên mọi model.
+//
+// VÌ SAO LÀ GIÁ THẤP NHẤT, KHÔNG PHẢI TRUNG VỊ. Với đúng hai nguồn thì trung vị
+// là trung bình của chúng, nên một nguồn khai gấp mười lần chỉ lệch 1,8 lần so
+// với trung vị và lọt qua mọi ngưỡng hợp lý. Giá thấp nhất thì bắt được.
+//
+// VÌ SAO LÀ 4. Chênh lệch hợp lệ lớn nhất đo được giữa các danh mục công khai là
+// 2 lần, tức hai mức giá theo giờ của cùng một nhà cung cấp (DeepSeek khai
+// off-peak 0,15 và peak 0,3). Các khác biệt hợp lệ còn lại nhỏ hơn nhiều: bản
+// us-gov của Anthropic đắt hơn bản thường 1,2 lần. Bốn lần để chừa chỗ cho một
+// mức giá theo giờ chưa gặp, mà vẫn bắt được một nguồn sai đơn vị.
+//
+// Loại bỏ ở đây luôn nghiêng về thu ÍT hơn, nên nó không thể sinh ra thu vượt.
+const outlierFactor = 4.0
+
+func sourceTier(source string) int {
+	if isProviderSource(source) {
+		// Endpoint của một nhà cung cấp, và trên hệ này tất cả đều là router
+		// bán lại. Chỉ dùng khi không có gì khác.
+		return 1
 	}
-	if pub != bestPub {
-		return pub
-	}
-	return sourceRank(source) < sourceRank(bestSource)
+	return 0
 }
 
-// sourceRank là thứ tự tin cậy của các nguồn đồng bộ. Số nhỏ thắng.
+// sourceRank là thứ tự tin cậy TRONG CÙNG một bậc. Nó KHÔNG quyết định giá nữa
+// (giá lấy theo mức cao nhất), nó chỉ chọn tên nguồn nào được ghi vào Origin
+// khi nhiều nguồn cùng cho một con số, để hai lần chạy ghi cùng một tên.
 func sourceRank(source string) int {
 	switch strings.ToLower(source) {
 	case "models.dev":
