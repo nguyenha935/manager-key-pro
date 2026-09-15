@@ -62,8 +62,12 @@ func (k Key) Masked() string { return crypto.Mask(k.Prefix, k.Last4) }
 func (k Key) Active() bool { return k.Status == StatusActive }
 
 // Expired nói key đã quá hạn tại mốc now chưa.
+//
+// Dùng >= chứ không > : một key khai "hết hạn lúc T" thì tại đúng T nó đã hết,
+// không phải còn thêm một mili giây. Bản trước dùng > ở đây và >= trong gói
+// policy, nên hai cổng cho hai câu trả lời khác nhau ở đúng mốc T.
 func (k Key) Expired(now int64) bool {
-	return k.ExpiresAt != NeverExpires && k.ExpiresAt > 0 && now > k.ExpiresAt
+	return k.ExpiresAt != NeverExpires && k.ExpiresAt > 0 && now >= k.ExpiresAt
 }
 
 const selectColumns = `id, user_id, key_cipher, key_nonce, prefix, last4, name, status,

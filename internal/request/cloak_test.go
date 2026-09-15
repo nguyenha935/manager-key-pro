@@ -119,7 +119,7 @@ func TestDanhSachChoPhepKhongBiLachQuaTenNguyTrang(t *testing.T) {
 	hidden := cloak("gpt-5.5")
 
 	// Trước khi giải: tên nguỵ trang lọt qua, đúng như lỗ lách.
-	if ok, _, _, _ := policy.CheckModel(key, hidden, hidden); !ok {
+	if !policy.CheckModel(key, hidden, hidden).Allowed {
 		t.Fatal("tiền đề sai: tên nguỵ trang lẽ ra phải khớp claude-* trên tên thô")
 	}
 
@@ -128,12 +128,12 @@ func TestDanhSachChoPhepKhongBiLachQuaTenNguyTrang(t *testing.T) {
 	if !wasCloaked {
 		t.Fatal("không nhận ra tên nguỵ trang")
 	}
-	if ok, _, _, _ := policy.CheckModel(key, real, real); ok {
+	if policy.CheckModel(key, real, real).Allowed {
 		t.Fatalf("key khai claude-* vẫn gọi được %q qua tên nguỵ trang", real)
 	}
 
 	// Và model claude thật vẫn gọi được, tức phép giải không chặn oan.
-	if ok, _, _, _ := policy.CheckModel(key, "claude-fable-5", "claude-fable-5"); !ok {
+	if !policy.CheckModel(key, "claude-fable-5", "claude-fable-5").Allowed {
 		t.Fatal("phép giải chặn oan một model claude thật")
 	}
 }

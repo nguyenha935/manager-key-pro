@@ -30,7 +30,9 @@ func TestCheckModelWildcard(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			allowed, code, _, _ := CheckModel(Key{AllowedModels: tc.allowed}, tc.requested, tc.resolved)
+			v1 := CheckModel(Key{AllowedModels: tc.allowed}, tc.requested, tc.resolved)
+
+			allowed, code := v1.Allowed, v1.Code
 			if allowed != tc.want {
 				t.Fatalf("allowed = %v, muốn %v", allowed, tc.want)
 			}
@@ -46,21 +48,23 @@ func TestCheckModelWildcard(t *testing.T) {
 // lần đọc lỗi thành mất toàn bộ lưu lượng.
 func TestCheckModelServedFailOpen(t *testing.T) {
 	noEvidence := func(string) (bool, bool) { return false, false }
-	if allowed, _, _, _ := CheckModelServed("opus", "claude-opus-4-1", noEvidence); !allowed {
+	if !CheckModelServed("opus", "claude-opus-4-1", noEvidence).Allowed {
 		t.Fatal("không có bằng chứng thì phải cho qua")
 	}
-	if allowed, _, _, _ := CheckModelServed("opus", "", nil); !allowed {
+	if !CheckModelServed("opus", "", nil).Allowed {
 		t.Fatal("không có hàm tra cứu thì phải cho qua")
 	}
 
 	// Có bằng chứng, và chỉ tên đã giải nằm trong danh sách: vẫn cho qua.
 	served := func(name string) (bool, bool) { return name == "claude-opus-4-1", true }
-	if allowed, _, _, _ := CheckModelServed("opus", "claude-opus-4-1", served); !allowed {
+	if !CheckModelServed("opus", "claude-opus-4-1", served).Allowed {
 		t.Fatal("một trong hai tên được phục vụ là đủ để cho qua")
 	}
 
 	// Có bằng chứng và không tên nào được phục vụ: chặn, đúng mã.
-	allowed, code, _, _ := CheckModelServed("gpt-5", "gpt-5", served)
+	v2 := CheckModelServed("gpt-5", "gpt-5", served)
+
+	allowed, code := v2.Allowed, v2.Code
 	if allowed {
 		t.Fatal("model không được phục vụ phải bị chặn")
 	}
@@ -69,9 +73,11 @@ func TestCheckModelServedFailOpen(t *testing.T) {
 	}
 }
 
-// TestCheckIPSuffixStar canh khớp IP theo hậu tố sao, và canh cả GIỚI HẠN đã
-// biết: dải CIDR không được hỗ trợ, nên một mục viết theo CIDR chặn sạch chứ
-// không mở rộng.
+// TestCheckIPSuffixStar canh cả ba dạng mục được chấp nhận.
+//
+// Dải CIDR trước đây KHÔNG khớp IP nào, tức một người vận hành viết đúng cú
+// pháp chuẩn của ngành lại bị chặn sạch. Phép kiểm cũ canh chính giới hạn ấy;
+// nay nó canh hành vi đúng.
 func TestCheckIPSuffixStar(t *testing.T) {
 	cases := []struct {
 		name string
@@ -85,11 +91,19 @@ func TestCheckIPSuffixStar(t *testing.T) {
 		{"hậu tố sao không khớp mạng khác", []string{"192.168.*"}, "10.0.0.1", false},
 		{"sao một mình cho tất cả", []string{"*"}, "203.0.113.9", true},
 		{"IP rỗng bị chặn khi có danh sách", []string{"192.168.*"}, "", false},
-		{"CIDR KHÔNG được hỗ trợ, nên không khớp", []string{"10.0.0.0/8"}, "10.0.0.1", false},
+		{"CIDR khớp IP trong dải", []string{"10.0.0.0/8"}, "10.0.0.1", true},
+		{"CIDR không khớp IP ngoài dải", []string{"10.0.0.0/8"}, "192.168.1.1", false},
+		{"CIDR hẹp khớp đúng phần của nó", []string{"192.168.1.0/24"}, "192.168.1.25", true},
+		{"CIDR hẹp không khớp mạng cạnh", []string{"192.168.1.0/24"}, "192.168.2.25", false},
+		{"CIDR viết sai không mở toang", []string{"10.0.0.0/99"}, "10.0.0.1", false},
+		{"CIDR đứng cạnh mục khác vẫn khớp", []string{"203.0.113.9", "10.0.0.0/8"}, "10.1.2.3", true},
+		{"CIDR IPv6", []string{"2001:db8::/32"}, "2001:db8::1", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			allowed, code, _, _ := CheckIP(Key{IPAllowlist: tc.list}, tc.ip)
+			v3 := CheckIP(Key{IPAllowlist: tc.list}, tc.ip)
+
+			allowed, code := v3.Allowed, v3.Code
 			if allowed != tc.want {
 				t.Fatalf("allowed = %v, muốn %v", allowed, tc.want)
 			}
@@ -110,14 +124,16 @@ func TestRPMSlidingWindow(t *testing.T) {
 
 	// Ba lượt đầu, cách nhau một giây: cho qua.
 	for i := 0; i < 3; i++ {
-		if allowed, _, _, _ := limiter.Check(key, start+int64(i)*1_000); !allowed {
+		if !limiter.Check(key, start+int64(i)*1_000).Allowed {
 			t.Fatalf("lượt %d phải được cho qua", i+1)
 		}
 	}
 
 	// Lượt thứ tư: chặn, đúng mã, và Retry-After đúng bằng phần còn lại của
 	// cửa sổ tính từ lượt CŨ NHẤT.
-	allowed, code, _, retry := limiter.Check(key, start+10_000)
+	v4 := limiter.Check(key, start+10_000)
+
+	allowed, code, retry := v4.Allowed, v4.Code, v4.RetryAfter
 	if allowed {
 		t.Fatal("lượt thứ tư trong cùng cửa sổ phải bị chặn")
 	}
@@ -131,22 +147,22 @@ func TestRPMSlidingWindow(t *testing.T) {
 	// Lượt bị chặn KHÔNG được ghi nhận: nếu nó bị đếm thì cửa sổ trôi theo
 	// chính các lần thử lại và client tự khoá mình mãi mãi. Sau khi lượt đầu
 	// rời cửa sổ, đúng MỘT chỗ trống ra.
-	if allowed, _, _, _ := limiter.Check(key, start+60_001); !allowed {
+	if !limiter.Check(key, start+60_001).Allowed {
 		t.Fatal("lượt đầu đã rời cửa sổ, phải có chỗ trống")
 	}
-	if allowed, _, _, _ := limiter.Check(key, start+60_002); allowed {
+	if limiter.Check(key, start+60_002).Allowed {
 		t.Fatal("chỉ một lượt rời cửa sổ, lượt kế phải bị chặn")
 	}
 
 	// Qua hẳn một cửa sổ: sạch.
 	for i := 0; i < 3; i++ {
-		if allowed, _, _, _ := limiter.Check(key, start+200_000); !allowed {
+		if !limiter.Check(key, start+200_000).Allowed {
 			t.Fatalf("qua hẳn cửa sổ, lượt %d phải được cho qua", i+1)
 		}
 	}
 
 	// Retry-After không bao giờ vượt bề rộng cửa sổ.
-	_, _, _, retry = limiter.Check(key, start+200_000)
+	retry = limiter.Check(key, start+200_000).RetryAfter
 	if retry < 1 || retry > 60 {
 		t.Fatalf("retryAfterSec = %d, phải nằm trong 1..60", retry)
 	}
@@ -157,7 +173,7 @@ func TestRPMUnlimited(t *testing.T) {
 	limiter := NewRateLimiter()
 	key := Key{ID: "key-khong-gioi-han", RPM: 0}
 	for i := 0; i < 1000; i++ {
-		if allowed, _, _, _ := limiter.Check(key, 1_700_000_000_000); !allowed {
+		if !limiter.Check(key, 1_700_000_000_000).Allowed {
 			t.Fatalf("rpm = 0 là không giới hạn, lượt %d bị chặn", i+1)
 		}
 	}
@@ -171,19 +187,19 @@ func TestRPMPerKey(t *testing.T) {
 	first := Key{ID: "key-a", RPM: 1}
 	second := Key{ID: "key-b", RPM: 1}
 
-	if allowed, _, _, _ := limiter.Check(first, now); !allowed {
+	if !limiter.Check(first, now).Allowed {
 		t.Fatal("lượt đầu của key-a phải qua")
 	}
-	if allowed, _, _, _ := limiter.Check(first, now); allowed {
+	if limiter.Check(first, now).Allowed {
 		t.Fatal("lượt thứ hai của key-a phải bị chặn")
 	}
-	if allowed, _, _, _ := limiter.Check(second, now); !allowed {
+	if !limiter.Check(second, now).Allowed {
 		t.Fatal("key-b có hạn mức riêng, lượt đầu phải qua")
 	}
 
 	// Forget trả key về trạng thái chưa có lượt nào.
 	limiter.Forget("key-a")
-	if allowed, _, _, _ := limiter.Check(first, now); !allowed {
+	if !limiter.Check(first, now).Allowed {
 		t.Fatal("sau Forget, key-a phải được tính lại từ đầu")
 	}
 }
@@ -192,22 +208,22 @@ func TestRPMPerKey(t *testing.T) {
 func TestCheckKeyAndUserStatus(t *testing.T) {
 	const now int64 = 1_700_000_000_000
 
-	if allowed, _, _, _ := CheckKeyStatus(Key{Status: "active", ExpiresAt: KeyNeverExpires}, now); !allowed {
+	if !CheckKeyStatus(Key{Status: "active", ExpiresAt: KeyNeverExpires}, now).Allowed {
 		t.Fatal("key đang hoạt động và không hết hạn phải qua")
 	}
-	if _, code, _, _ := CheckKeyStatus(Key{Status: "disabled", ExpiresAt: KeyNeverExpires}, now); code != outcome.CodeKeyDisabled {
+	if code := CheckKeyStatus(Key{Status: "disabled", ExpiresAt: KeyNeverExpires}, now).Code; code != outcome.CodeKeyDisabled {
 		t.Fatalf("mã = %q, muốn %q", code, outcome.CodeKeyDisabled)
 	}
-	if _, code, _, _ := CheckKeyStatus(Key{Status: "active", ExpiresAt: now - 1}, now); code != outcome.CodeKeyExpired {
+	if code := CheckKeyStatus(Key{Status: "active", ExpiresAt: now - 1}, now).Code; code != outcome.CodeKeyExpired {
 		t.Fatalf("mã = %q, muốn %q", code, outcome.CodeKeyExpired)
 	}
-	if allowed, _, _, _ := CheckKeyStatus(Key{Status: "active", ExpiresAt: now + 1}, now); !allowed {
+	if !CheckKeyStatus(Key{Status: "active", ExpiresAt: now + 1}, now).Allowed {
 		t.Fatal("key còn hạn phải qua")
 	}
-	if allowed, _, _, _ := CheckUserStatus("active"); !allowed {
+	if !CheckUserStatus("active").Allowed {
 		t.Fatal("tài khoản đang hoạt động phải qua")
 	}
-	if _, code, _, _ := CheckUserStatus("banned"); code != outcome.CodeUserBlocked {
+	if code := CheckUserStatus("banned").Code; code != outcome.CodeUserBlocked {
 		t.Fatalf("mã = %q, muốn %q", code, outcome.CodeUserBlocked)
 	}
 }

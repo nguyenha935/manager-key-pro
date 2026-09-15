@@ -13,6 +13,7 @@
 package policy
 
 import (
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -29,35 +30,40 @@ type Key struct {
 	// không thể xảy ra.
 	Status string
 	// ExpiresAt là mili giây Unix. -1 nghĩa là không hết hạn.
-	ExpiresAt        int64
-	AllowedModels    []string
-	AllowedProviders []string
-	IPAllowlist      []string
-	RPM              int
+	ExpiresAt     int64
+	AllowedModels []string
+	IPAllowlist   []string
+	RPM           int
 }
 
 // KeyNeverExpires là giá trị quy ước của cột keys.expires_at cho key vĩnh viễn.
 const KeyNeverExpires = -1
 
-func allow() (bool, outcome.Code, string, int) { return true, "", "", 0 }
-
-func deny(code outcome.Code, message string) (bool, outcome.Code, string, int) {
-	return false, code, message, 0
-}
+// nowMillis tách ra để phép kiểm đóng băng được thời gian.
+var nowMillis = func() int64 { return time.Now().UnixMilli() }
 
 // CheckKeyStatus chặn key không còn ở trạng thái phục vụ được.
 //
 // Hai lý do tách thành hai mã: key bị khoá là quyết định của người vận hành,
 // key hết hạn là thời gian trôi qua. Chủ key đọc mã là biết phải xin mở lại
 // hay phải gia hạn, không phải đoán.
-func CheckKeyStatus(key Key, nowMillis int64) (bool, outcome.Code, string, int) {
-	if strings.TrimSpace(key.Status) != "active" {
-		return deny(outcome.CodeKeyDisabled, "key này đang bị khoá")
+func CheckKeyStatus(key Key, now int64) Verdict {
+	// HẾT HẠN XÉT TRƯỚC BỊ TẮT, và thứ tự này là một quyết định.
+	//
+	// Cổng vào đóng dấu status = 'expired' ngay khi thấy key quá hạn. Xét trạng
+	// thái trước thì chính cái dấu ấy biến câu trả lời từ "hết hạn" thành "bị
+	// khoá", tức chủ key đọc mã xong đi xin mở lại trong khi thứ họ cần là gia
+	// hạn. Bản trước có hai đoạn canh ở hai nơi với hai thứ tự ngược nhau, nên
+	// mã báo phụ thuộc đường nào chạy trước.
+	status := strings.TrimSpace(key.Status)
+	if status == "expired" ||
+		(key.ExpiresAt != KeyNeverExpires && key.ExpiresAt > 0 && now >= key.ExpiresAt) {
+		return Block(outcome.CodeKeyExpired, "key này đã hết hạn", 403)
 	}
-	if key.ExpiresAt != KeyNeverExpires && key.ExpiresAt > 0 && nowMillis >= key.ExpiresAt {
-		return deny(outcome.CodeKeyExpired, "key này đã hết hạn")
+	if status != "active" {
+		return Block(outcome.CodeKeyDisabled, "key này đang bị khoá", 403)
 	}
-	return allow()
+	return Pass()
 }
 
 // CheckUserStatus chặn request của tài khoản không còn ở trạng thái tốt.
@@ -65,11 +71,11 @@ func CheckKeyStatus(key Key, nowMillis int64) (bool, outcome.Code, string, int) 
 // Mọi trạng thái khác "active" đều dùng chung một mã: người gọi là chủ key,
 // không phải người vận hành, và phân biệt "chờ duyệt" với "bị cấm" trong câu
 // trả lời API là nói ra chuyện của tài khoản cho bất kỳ ai cầm key.
-func CheckUserStatus(status string) (bool, outcome.Code, string, int) {
+func CheckUserStatus(status string) Verdict {
 	if strings.TrimSpace(status) == "active" {
-		return allow()
+		return Pass()
 	}
-	return deny(outcome.CodeUserBlocked, "tài khoản chủ key đang không dùng được")
+	return Block(outcome.CodeUserBlocked, "tài khoản chủ key đang không dùng được", 403)
 }
 
 // CheckModel đối chiếu model được yêu cầu với danh sách của key.
@@ -80,15 +86,38 @@ func CheckUserStatus(status string) (bool, outcome.Code, string, int) {
 // KIỂM CẢ HAI TÊN. Client gửi một tên (có thể là bí danh), máy chủ phục vụ tên
 // đã giải. Chỉ kiểm tên client gửi thì một bí danh lách được model bị cấm; chỉ
 // kiểm tên đã giải thì mọi danh sách viết theo bí danh đều chặn oan.
-func CheckModel(key Key, requestedModel, resolvedModel string) (bool, outcome.Code, string, int) {
+func CheckModel(key Key, requestedModel, resolvedModel string) Verdict {
 	if len(key.AllowedModels) == 0 {
-		return allow()
+		return Pass()
 	}
 	if matchList(key.AllowedModels, requestedModel) || matchList(key.AllowedModels, resolvedModel) {
-		return allow()
+		return Pass()
 	}
-	return deny(outcome.CodeModelNotAllowed,
-		"model "+firstNonEmpty(requestedModel, resolvedModel)+" không nằm trong danh sách của key")
+	return Block(outcome.CodeModelNotAllowed,
+		"model "+firstNonEmpty(requestedModel, resolvedModel)+" không nằm trong danh sách của key", 403)
+}
+
+// AllowedModels lọc một DANH SÁCH model theo danh sách của key.
+//
+// Tách khỏi CheckModel vì hai câu hỏi khác nhau: hàm kia trả lời "model này có
+// được phép không" cho một request đang tới, hàm này trả lời "key này được thấy
+// những model nào" cho cổng liệt kê. Dùng chung matchList nên hai câu trả lời
+// không bao giờ lệch nhau.
+//
+// Danh sách rỗng cho TẤT CẢ, đúng như CheckModel: đó là mặc định của một key
+// vừa tạo, và đổi nó thành "không thấy gì" sẽ làm mọi key đang chạy mất sạch
+// danh mục ngay lần nâng cấp.
+func AllowedModels(key Key, models []string) []string {
+	if len(key.AllowedModels) == 0 {
+		return models
+	}
+	out := make([]string, 0, len(models))
+	for _, model := range models {
+		if matchList(key.AllowedModels, model) {
+			out = append(out, model)
+		}
+	}
+	return out
 }
 
 // CheckModelServed chặn model mà máy chủ KHÔNG phục vụ.
@@ -107,36 +136,65 @@ func CheckModel(key Key, requestedModel, resolvedModel string) (bool, outcome.Co
 //
 // Kiểm cả hai tên vì cùng lý do như CheckModel: chỉ cần MỘT trong hai nằm
 // trong danh sách phục vụ là cho qua.
-func CheckModelServed(requestedModel, resolvedModel string, served func(string) (bool, bool)) (bool, outcome.Code, string, int) {
+func CheckModelServed(requestedModel, resolvedModel string, served func(string) (bool, bool)) Verdict {
 	if served == nil {
-		return allow()
+		return Pass()
 	}
 	okRequested, haveRequested := served(requestedModel)
 	okResolved, haveResolved := served(resolvedModel)
 	if !haveRequested && !haveResolved {
-		return allow() // chưa có bằng chứng: không kết luận
+		return Pass() // chưa có bằng chứng: không kết luận
 	}
 	if okRequested || okResolved {
-		return allow()
+		return Pass()
 	}
-	return deny(outcome.CodeModelNotServed,
-		"máy chủ không phục vụ model "+firstNonEmpty(requestedModel, resolvedModel))
+	return Block(outcome.CodeModelNotServed,
+		"máy chủ không phục vụ model "+firstNonEmpty(requestedModel, resolvedModel), 404)
 }
 
 // CheckIP đối chiếu IP của client với danh sách của key.
 //
-// GIỚI HẠN ĐÃ BIẾT: KHÔNG hỗ trợ dải CIDR. Chỉ có khớp đúng nguyên văn hoặc
-// hậu tố sao ("192.168.*"). Một mục viết "10.0.0.0/8" sẽ không khớp với bất cứ
-// IP nào, tức là chặn sạch chứ không mở rộng — sai theo hướng an toàn, nhưng
-// vẫn là sai, nên giao diện nhập danh sách phải nói rõ dạng được chấp nhận.
-func CheckIP(key Key, ip string) (bool, outcome.Code, string, int) {
+// Ba dạng mục được chấp nhận: nguyên văn ("203.0.113.7"), hậu tố sao
+// ("192.168.*"), và dải CIDR ("10.0.0.0/8"). Dạng CIDR trước đây KHÔNG khớp IP
+// nào, tức một người vận hành viết đúng cú pháp chuẩn của ngành lại bị chặn
+// sạch.
+//
+// IP RỖNG THÌ CHẶN, và đó là chiều an toàn có chủ đích: plugin không nhìn thấy
+// địa chỉ kết nối trực tiếp (máy chủ không gửi xuống), nên nó chỉ biết những gì
+// tiêu đề nói. Không tin được tiêu đề thì không có bằng chứng, và không có bằng
+// chứng thì một danh sách cho phép phải chặn chứ không được mở.
+func CheckIP(key Key, ip string) Verdict {
 	if len(key.IPAllowlist) == 0 {
-		return allow()
+		return Pass()
 	}
-	if ip != "" && matchList(key.IPAllowlist, ip) {
-		return allow()
+	if ip != "" && ipListed(key.IPAllowlist, ip) {
+		return Pass()
 	}
-	return deny(outcome.CodeIPNotAllowed, "địa chỉ IP này không được phép dùng key")
+	return Block(outcome.CodeIPNotAllowed, "địa chỉ IP này không được phép dùng key", 403)
+}
+
+// ipListed khớp một IP với danh sách, hiểu cả ba dạng mục.
+func ipListed(list []string, ip string) bool {
+	addr := net.ParseIP(strings.TrimSpace(ip))
+	for _, raw := range list {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			if addr == nil {
+				continue
+			}
+			if _, network, err := net.ParseCIDR(item); err == nil && network.Contains(addr) {
+				return true
+			}
+			continue
+		}
+		if matchList([]string{item}, ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // matchList cho biết value khớp mục nào trong list. Mục kết thúc bằng "*" khớp
@@ -209,8 +267,8 @@ func NewRateLimiter() *RateLimiter {
 var defaultLimiter = NewRateLimiter()
 
 // CheckRPM chạy trên bộ đếm dùng chung của tiến trình.
-func CheckRPM(key Key) (bool, outcome.Code, string, int) {
-	return defaultLimiter.Check(key, time.Now().UnixMilli())
+func CheckRPM(key Key) Verdict {
+	return defaultLimiter.Check(key, nowMillis())
 }
 
 // Check cho qua tối đa key.RPM lượt trong 60 giây trượt. rpm <= 0 là KHÔNG
@@ -219,9 +277,9 @@ func CheckRPM(key Key) (bool, outcome.Code, string, int) {
 // Lượt được ghi nhận chỉ khi cho qua. Đếm cả lượt bị chặn sẽ đẩy cửa sổ trôi
 // theo chính các lần thử lại, nên một client thử lại liên tục sẽ tự khoá mình
 // mãi mãi dù đã ngừng gửi request thật.
-func (l *RateLimiter) Check(key Key, nowMillis int64) (bool, outcome.Code, string, int) {
+func (l *RateLimiter) Check(key Key, nowMillis int64) Verdict {
 	if key.RPM <= 0 {
-		return allow()
+		return Pass()
 	}
 	windowStart := nowMillis - windowMillis
 
@@ -255,12 +313,14 @@ func (l *RateLimiter) Check(key Key, nowMillis int64) (bool, outcome.Code, strin
 				retry = int(windowMillis / 1000)
 			}
 		}
-		return false, outcome.CodeRateLimited, "key này đã vượt số lượt mỗi phút", retry
+		v := Block(outcome.CodeRateLimited, "key này đã vượt số lượt mỗi phút", 429)
+		v.RetryAfter = retry
+		return v
 	}
 
 	kept = append(kept, nowMillis)
 	l.hits[key.ID] = kept
-	return allow()
+	return Pass()
 }
 
 // sweepLocked bỏ các key không còn lượt nào trong cửa sổ, tối đa một lần mỗi

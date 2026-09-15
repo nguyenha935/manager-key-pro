@@ -86,6 +86,9 @@ type Settings interface {
 	FullLogRetentionHours() int
 	// HoldScale là hệ số hold do người vận hành đặt. 0 nghĩa là không hold.
 	HoldScale() float64
+	// TrustedIPHeader là tên tiêu đề mang địa chỉ người gọi thật. Rỗng nghĩa
+	// KHÔNG tin tiêu đề nào, và đó là mặc định.
+	TrustedIPHeader() string
 }
 
 // Engine giữ mọi thứ cần để chạy một request.

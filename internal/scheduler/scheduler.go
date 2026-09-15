@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -342,7 +343,19 @@ func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 			continue
 		}
 		used, errUsed := BindingUsage(db, keyID, e.binding)
-		if errUsed != nil || used < e.binding.CapAmount {
+		if errUsed != nil {
+			// LỖI ĐỌC KHÔNG ĐƯỢC NUỐT MẤT MỘT CÁI TRẦN.
+			//
+			// Bản trước gộp lỗi đọc vào cùng nhánh với "chưa cạn", không một
+			// dòng chú thích, nên một lần hỏng khi đọc bảng chốt tiền làm MỌI
+			// trần theo credential biến mất lặng lẽ. Vẫn cho ứng viên đi tiếp
+			// vì chặn hết là mất toàn bộ lưu lượng, nhưng nay nó để lại dấu.
+			log.Printf("[mkp] không đọc được mức dùng của ràng buộc %s/%s, bỏ qua trần: %v",
+				keyID, e.binding.AccountRef, errUsed)
+			out = append(out, e)
+			continue
+		}
+		if used < e.binding.CapAmount {
 			out = append(out, e)
 		}
 	}

@@ -112,13 +112,31 @@ func KindFromPath(path string) string {
 	return KindChat
 }
 
-// clientIP đọc địa chỉ người gọi từ các tiêu đề proxy thường gặp.
-func clientIP(headers map[string][]string) string {
-	for _, name := range []string{"X-Forwarded-For", "X-Real-Ip", "Cf-Connecting-Ip"} {
-		for k, v := range headers {
-			if strings.EqualFold(k, name) && len(v) > 0 {
-				return strings.TrimSpace(strings.Split(v[0], ",")[0])
-			}
+// clientIP đọc địa chỉ người gọi từ MỘT tiêu đề người vận hành đã khai là đáng
+// tin.
+//
+// VÌ SAO PHẢI KHAI. Bản trước đọc lần lượt X-Forwarded-For, X-Real-Ip và
+// Cf-Connecting-Ip rồi lấy giá trị đầu tiên client gửi. Bất kỳ ai cũng đặt được
+// một trong ba tiêu đề đó thành một địa chỉ nằm trong danh sách cho phép, nên
+// danh sách IP vừa dễ lách vừa dễ chặn oan.
+//
+// Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp: máy chủ tính nó nhưng chỉ
+// đưa vào nhật ký của chính máy chủ, không gửi xuống hook nào. Nên phép kiểm
+// "tiêu đề này có do proxy tin cậy đặt không" không thực hiện được ở đây, và
+// điều duy nhất trung thực là bắt người vận hành tự khai: họ biết hệ của họ
+// đứng sau cái gì.
+//
+// Tên tiêu đề rỗng nghĩa KHÔNG TIN GÌ CẢ, và đó là mặc định. Khi ấy một key có
+// danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép
+// phải chặn chứ không được mở.
+func clientIP(headers map[string][]string, trustedHeader string) string {
+	name := strings.TrimSpace(trustedHeader)
+	if name == "" {
+		return ""
+	}
+	for k, v := range headers {
+		if strings.EqualFold(k, name) && len(v) > 0 {
+			return strings.TrimSpace(strings.Split(v[0], ",")[0])
 		}
 	}
 	return ""

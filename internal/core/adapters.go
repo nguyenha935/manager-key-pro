@@ -100,58 +100,39 @@ type gateAdapter struct {
 }
 
 func (g gateAdapter) Check(in request.GateInput) request.Decision {
-	key := policy.Key{
-		ID:               in.Key.ID,
-		Status:           in.Key.Status,
-		ExpiresAt:        in.Key.ExpiresAt,
-		AllowedModels:    in.Key.AllowedModels,
-		AllowedProviders: in.Key.AllowedProviders,
-		IPAllowlist:      in.Key.IPAllowlist,
-		RPM:              in.Key.RPM,
+	gateIn := policy.GateInput{
+		Key: policy.Key{
+			ID:            in.Key.ID,
+			Status:        in.Key.Status,
+			ExpiresAt:     in.Key.ExpiresAt,
+			AllowedModels: in.Key.AllowedModels,
+			IPAllowlist:   in.Key.IPAllowlist,
+			RPM:           in.Key.RPM,
+		},
+		Model:         in.Model,
+		ResolvedModel: in.ResolvedModel,
+		ClientIP:      in.ClientIP,
+		IsCount:       in.IsCount,
+		Served:        g.served,
 	}
-
-	if ok, code, msg, retry := policy.CheckKeyStatus(key, store.Now()); !ok {
-		return deny(code, msg, retry, 403)
-	}
-	// Chủ key không đọc được vì lỗi tạm thời thì CHO QUA: chặn ở đây biến một
-	// lần nghẽn cơ sở dữ liệu thành mất toàn bộ lưu lượng, mà trạng thái key
-	// thì vừa kiểm ở trên rồi. Chủ key KHÔNG TỒN TẠI thì chặn, vì đó không
-	// phải lỗi tạm thời.
 	if user, err := account.ByID(g.db, in.Key.UserID); err == nil {
-		if ok, code, msg, retry := policy.CheckUserStatus(user.Status); !ok {
-			return deny(code, msg, retry, 403)
-		}
+		gateIn.UserStatus = user.Status
 	} else if isNotFound(err) {
-		return deny("user_blocked", "chủ key không còn tồn tại", 0, 403)
+		gateIn.UserMissing = true
+	} else {
+		gateIn.UserReadError = true
 	}
 
-	if ok, code, msg, retry := policy.CheckModel(key, in.Model, in.ResolvedModel); !ok {
-		return deny(code, msg, retry, 403)
+	verdict := policy.Decide(gateIn)
+	if verdict.Allowed {
+		return request.Decision{Allowed: true}
 	}
-	if ok, code, msg, retry := policy.CheckModelServed(in.Model, in.ResolvedModel, g.served); !ok {
-		return deny(code, msg, retry, 404)
-	}
-	if ok, code, msg, retry := policy.CheckIP(key, in.ClientIP); !ok {
-		return deny(code, msg, retry, 403)
-	}
-	// Lượt đếm token KHÔNG tính vào số lượt mỗi phút. Chúng đi rất dày trước
-	// mỗi lượt chat thật, nên tính chúng vào là để một key bình thường tự khoá
-	// mình bằng chính các lượt đếm của nó.
-	if !in.IsCount {
-		if ok, code, msg, retry := policy.CheckRPM(key); !ok {
-			return deny(code, msg, retry, 429)
-		}
-	}
-	return request.Decision{Allowed: true}
-}
-
-func deny(code any, message string, retryAfter, status int) request.Decision {
 	return request.Decision{
 		Allowed:    false,
-		Code:       toCode(code),
-		Message:    message,
-		HTTPStatus: status,
-		RetryAfter: retryAfter,
+		Code:       verdict.Code,
+		Message:    verdict.Message,
+		HTTPStatus: verdict.HTTPStatus,
+		RetryAfter: verdict.RetryAfter,
 	}
 }
 
@@ -164,6 +145,13 @@ type servedAdapter struct{ db *store.DB }
 func (s servedAdapter) Serves(model string) (bool, bool) {
 	return catalog.ServedLookup(s.db)(model)
 }
+
+// SettingTrustedIPHeader là tên tiêu đề mang địa chỉ người gọi thật.
+//
+// Rỗng là mặc định và nghĩa là KHÔNG tin tiêu đề nào. Người vận hành đứng sau
+// Cloudflare khai "Cf-Connecting-Ip", đứng sau nginx khai "X-Real-Ip". Plugin
+// không tự đoán được vì nó không nhìn thấy địa chỉ kết nối trực tiếp.
+const SettingTrustedIPHeader = "trusted_ip_header"
 
 // settingsAdapter đọc bảng cài đặt.
 type settingsAdapter struct{ db *store.DB }
@@ -187,6 +175,10 @@ const SettingHoldScale = "hold_scale"
 
 // HoldScale đọc hệ số hold. Chuỗi rỗng là chưa ai đặt, trả mặc định; một số 0
 // ghi rõ ràng là người vận hành tắt hold.
+func (s settingsAdapter) TrustedIPHeader() string {
+	return strings.TrimSpace(settingString(s.db, SettingTrustedIPHeader))
+}
+
 func (s settingsAdapter) HoldScale() float64 {
 	raw := strings.TrimSpace(settingString(s.db, SettingHoldScale))
 	if raw == "" {

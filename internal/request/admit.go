@@ -94,40 +94,36 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		OverflowToWallet: key.OverflowToWallet,
 	}
 
-	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại.
+	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại. Chỉ ĐÓNG
+	// DẤU thôi: quyết định chặn thuộc về chuỗi cổng ngay dưới, nơi thứ tự giữa
+	// "hết hạn" và "bị tắt" được khai đúng một lần.
 	if key.Expired(at) {
 		if err := keys.SetStatus(e.DB, key.ID, keys.StatusExpired); err != nil {
 			logf("đóng dấu key hết hạn %s: %v", key.ID, err)
 		}
-		return e.refuse(f, in, Decision{Code: outcome.CodeKeyExpired,
-			Message: "Key đã hết hạn", HTTPStatus: 403})
-	}
-	if !key.Active() {
-		return e.refuse(f, in, Decision{Code: outcome.CodeKeyDisabled,
-			Message: "Key đã bị tắt", HTTPStatus: 403})
+		key.Status = keys.StatusExpired
 	}
 
 	decision := e.Gate.Check(GateInput{
 		Key: key, Model: f.Model, ResolvedModel: f.ModelResolved,
-		ClientIP: clientIP(in.Headers), IsCount: kind == KindCount,
+		ClientIP: e.trustedClientIP(in.Headers), IsCount: kind == KindCount,
 	})
 	if !decision.Allowed {
 		return e.refuse(f, in, decision)
 	}
 
-	// Máy chủ có phục vụ model này không. CHO QUA khi chưa biết: đổi chiều thì
-	// một lần đọc hỏng làm mất toàn bộ lưu lượng, còn máy chủ thì vẫn tự từ
-	// chối được model nó không có.
-	if e.Served != nil {
-		if serves, known := e.Served.Serves(f.ModelResolved); known && !serves {
-			return e.refuse(f, in, Decision{Code: outcome.CodeModelNotServed,
-				Message: "Máy chủ không phục vụ model này", HTTPStatus: 404})
-		}
-	}
-
-	if err := e.open(f, in, clientIP(in.Headers), path); err != nil {
+	// MỞ HÀNG LOG HỎNG THÌ CHẶN, không phục vụ chùa.
+	//
+	// Bản trước ghi nhật ký rồi cho qua. Hệ quả: request được phục vụ, không
+	// giữ chỗ, không hàng trong requests, không chốt tiền — tức một lượt gọi
+	// thật đi ra nhà cung cấp mà hệ này không biết gì cả. Nhánh ngay dưới đây
+	// (không đọc được sổ hạn mức) chặn với 503 và có chú thích ghi rõ đó là
+	// chiều an toàn có chủ đích; nhánh này thì không có chú thích nào, nên nó
+	// là một chỗ sót chứ không phải một quyết định.
+	if err := e.open(f, in, e.trustedClientIP(in.Headers), path); err != nil {
 		logf("mở request %s: %v", in.RequestID, err)
-		return noChange, nil
+		return e.refuse(f, in, Decision{Code: outcome.CodeAccountingUnavailable,
+			Message: "Không mở được sổ cho request này", HTTPStatus: 503})
 	}
 
 	// Lượt đếm token dừng ở đây: nó không gọi model, nên không có gì để giữ
@@ -285,7 +281,7 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 // refuse từ chối một request CHƯA kịp mở hàng. Nó mở hàng rồi đóng luôn, vì
 // một lần từ chối cũng là một sự kiện người vận hành cần nhìn thấy.
 func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) ([]byte, error) {
-	if err := e.open(f, in, clientIP(in.Headers), metaString(in.Metadata, metaRequestPath)); err != nil {
+	if err := e.open(f, in, e.trustedClientIP(in.Headers), metaString(in.Metadata, metaRequestPath)); err != nil {
 		logf("mở request bị từ chối %s: %v", f.RequestID, err)
 	}
 	return e.refuseOpened(f, d)
@@ -469,6 +465,19 @@ func (e *Engine) keyOf(in InterceptPayload) (keys.Key, bool, error) {
 // Không có cổng cài đặt thì dùng mặc định chứ KHÔNG dùng 0: 0 là một quyết
 // định của người vận hành, còn thiếu cấu hình là một tai nạn, và hai chuyện ấy
 // không được ra cùng một hành vi.
+// trustedClientIP đọc địa chỉ người gọi theo đúng tiêu đề người vận hành khai.
+//
+// Chưa khai thì trả rỗng, tức không có bằng chứng, tức một key có danh sách IP
+// sẽ chặn sạch. Đó là chiều an toàn: bản trước tin ba tiêu đề bất kỳ client nào
+// cũng đặt được, nên danh sách IP trông như một cổng chặn mà thật ra không chặn
+// được ai cố tình.
+func (e *Engine) trustedClientIP(headers map[string][]string) string {
+	if e.Settings == nil {
+		return ""
+	}
+	return clientIP(headers, e.Settings.TrustedIPHeader())
+}
+
 func (e *Engine) holdScale() float64 {
 	if e.Settings == nil {
 		return pricing.DefaultHoldScale
