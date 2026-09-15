@@ -20,8 +20,13 @@ type Prober interface {
 	Kind() string
 	// Cadence nói bể này đổi nhanh hay chậm, để chọn nhịp dò lại.
 	Cadence() Cadence
-	// Probe gọi API hạn mức. cred là JSON tệp xác thực máy chủ trả về.
-	Probe(ctx context.Context, h Host, cred Credential) ([]Observation, error)
+	// Probe gọi API hạn mức. cred là JSON tệp xác thực máy chủ trả về, now là
+	// mốc hiện tại theo milli giây.
+	//
+	// Mốc đi VÀO chứ không lấy từ time.Now() bên trong: nhiều nhà cung cấp chỉ
+	// khai "còn bao nhiêu giây nữa thì làm mới", nên mốc tuyệt đối phải tính
+	// ra, và một phép kiểm canh mốc ấy chỉ viết được khi mốc là tham số.
+	Probe(ctx context.Context, h Host, cred Credential, now int64) ([]Observation, error)
 }
 
 // Cadence là loại chu kỳ của một bể hạn mức. Cậu chốt nguyên tắc: nhanh cho
@@ -94,6 +99,39 @@ type HTTPResponse struct {
 // credential mang tên đó. Đó là cách để bản sau của máy chủ chỉ cần thêm một
 // dòng, không phải sửa gói này.
 var registered = map[string]Prober{}
+
+// VÌ SAO KHÔNG CÓ PROBE NÀO CHO HỌ openai-compatibility.
+//
+// Hai lý do, và lý do thứ hai là lý do quyết định.
+//
+// Một, số đo ngày 2026-09-15 trên sáu reseller của máy này, thử bốn quy ước API
+// số dư (dashboard/billing/subscription, api/user/self, v1/credits,
+// v1/user/balance):
+//
+//	api.ai-box.vn            subscription 200, usage 200, total_usage 70,82
+//	gorouter.app             403 tất cả
+//	api.nexusmmo.store       404 tất cả
+//	zendigikey.shop          404 tất cả
+//	router.nguyenthanhha.com 404 tất cả
+//	api.hermesgate.app       404 tất cả
+//
+// Năm trong sáu nơi không có API nào. Nơi duy nhất trả lời thì khai
+// hard_limit_usd bằng 100.000.000, tức cách bảng điều khiển New-API viết "không
+// giới hạn", nên có mức tiêu mà không có trần để chia: không ra phần trăm nào.
+//
+// Hai, và đây mới là lý do quyết định: khoá api của những credential ấy nằm
+// trong config.yaml, không nằm trong tệp xác thực nào. `host.auth.list` KHÔNG
+// liệt kê chúng (đo được: mọi hàng mang bit nguồn 2, tức chỉ từ config, đều
+// không có auth_index), nên `host.auth.get` không có gì để trả. Đường duy nhất
+// tới khoá ấy là đọc lại config.yaml, và internal/catalog/config_import.go đã
+// chốt một tính chất có chủ ý: khoá api chỉ sống trong biến cục bộ của lần gọi,
+// đi vào một phép băm, và KHÔNG BAO GIỜ được gán vào trường nào sống lâu hơn
+// lần gọi. Mang khoá sang gói này là phá đúng tính chất ấy, để lấy một con số
+// mà năm trong sáu nơi không có và nơi thứ sáu không quy ra được phần trăm.
+//
+// Nên hai mươi lăm credential khai trong config dùng NGUỒN BỊ ĐỘNG từ tiêu đề
+// phản hồi, thứ không cần khoá nào cả, cộng với trần thủ công. Đó cũng là nơi
+// 5.684 tiêu đề Anthropic-Ratelimit-Requests-* đang về.
 
 // Register khai một probe. Provider so không phân biệt chữ hoa thường;
 // baseHost rỗng là "mọi base URL của nhà cung cấp này".

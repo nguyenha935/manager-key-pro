@@ -91,7 +91,7 @@ func probeOne(ctx context.Context, db *store.DB, h Host, p Prober,
 	obs, errProbe := p.Probe(ctx, h, Credential{
 		AuthID: t.AuthID, AuthIndex: t.AuthIndex,
 		Provider: t.Provider, BaseURL: t.BaseURL, JSON: cred,
-	})
+	}, now)
 	if errProbe != nil {
 		return errProbe
 	}

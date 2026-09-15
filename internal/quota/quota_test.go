@@ -233,7 +233,7 @@ func TestKiroKhôngKhaiBểNàoThìLàKhôngCóSố(t *testing.T) {
 func TestKiroMãLỗiThìLàLỗiChứKhôngPhảiĐãCạn(t *testing.T) {
 	h := &fakeHost{status: 403, body: `{"message":"forbidden"}`}
 	_, err := kiroProbe{}.Probe(context.Background(), h,
-		Credential{AuthID: "a1", JSON: credJSON(t, kiroCred{Region: "us-east-1", AccessTokenCamel: "tok"})})
+		Credential{AuthID: "a1", JSON: credJSON(t, kiroCred{Region: "us-east-1", AccessTokenCamel: "tok"})}, 1000)
 	if err == nil {
 		t.Fatal("403 mà probe báo thành công")
 	}
@@ -245,7 +245,7 @@ type fakeProbe struct{ kind string }
 
 func (f fakeProbe) Kind() string   { return f.kind }
 func (fakeProbe) Cadence() Cadence { return CadenceLong }
-func (fakeProbe) Probe(context.Context, Host, Credential) ([]Observation, error) {
+func (fakeProbe) Probe(context.Context, Host, Credential, int64) ([]Observation, error) {
 	return nil, nil
 }
 
@@ -265,7 +265,7 @@ func chayKiro(t *testing.T, kc kiroCred, status int, body string) []Observation 
 	t.Helper()
 	h := &fakeHost{status: status, body: body}
 	obs, err := kiroProbe{}.Probe(context.Background(), h,
-		Credential{AuthID: "a1", JSON: credJSON(t, kc)})
+		Credential{AuthID: "a1", JSON: credJSON(t, kc)}, 1000)
 	if err != nil {
 		t.Fatalf("probe kiro lỗi: %v", err)
 	}
