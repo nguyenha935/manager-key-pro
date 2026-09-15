@@ -50,10 +50,11 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		Ratio: tokens.RatioFor(f.SourceFormat),
 	})
 	verdict := outcome.Decide(outcome.Input{
-		Host:       in.Host,
-		HTTPStatus: in.HTTPStatus,
-		HostError:  in.HostError,
-		RealOutput: result.RealOutput,
+		Host:          in.Host,
+		HTTPStatus:    in.HTTPStatus,
+		HostError:     in.HostError,
+		PluginRefusal: f.SchedulerRefusal,
+		RealOutput:    result.RealOutput,
 	})
 
 	// Ba loại dòng chốt, và chúng nói đúng ba chuyện khác nhau:

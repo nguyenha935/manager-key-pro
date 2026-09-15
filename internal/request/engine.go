@@ -131,6 +131,11 @@ type flow struct {
 	RequestChars    int64
 	HasCacheControl bool
 
+	// SchedulerRefusal giữ mã plugin đã từ chối bằng ở cổng chọn credential.
+	// Cổng đó chạy SAU khi hàng request đã mở, và lượt kết thúc của máy chủ
+	// tới sau nữa, nên đây là chỗ duy nhất nối được hai đầu ấy.
+	SchedulerRefusal outcome.Code
+
 	SelectedAuthID string
 	Provider       string
 	// AuthLabel và AuthBaseURL là bản chụp của credential ĐANG được thử, cất
@@ -176,6 +181,28 @@ func (e *Engine) lookup(requestID string) (*flow, bool) {
 }
 
 func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
+
+// NoteSchedulerRefusal ghi lại rằng chính plugin này đã từ chối request ở cổng
+// chọn credential.
+//
+// Không tìm thấy hàng thì im lặng bỏ qua: đó là request không phải của plugin,
+// hoặc máy chủ chưa cấp mã request cho hook chọn credential. Cả hai đều không
+// phải lỗi, và cả hai đều chỉ mất một nhãn chứ không mất tiền.
+func (e *Engine) NoteSchedulerRefusal(requestID string, code outcome.Code) {
+	if requestID == "" || code == "" {
+		return
+	}
+	f, ok := e.lookup(requestID)
+	if !ok {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Finalized {
+		return
+	}
+	f.SchedulerRefusal = code
+}
 
 // InFlight đếm số request đang chạy trong bộ nhớ, cho màn hình tổng quan.
 func (e *Engine) InFlight() int {

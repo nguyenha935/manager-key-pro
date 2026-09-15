@@ -95,6 +95,9 @@ type Input struct {
 	// RealOutput: đã thật sự trả chữ cho người dùng hay chưa. Đây là số đo, do
 	// lớp đọc token trả về, không phải suy đoán.
 	RealOutput bool
+	// PluginRefusal là mã CHÍNH PLUGIN NÀY đã từ chối bằng, ở cổng chọn
+	// credential. Rỗng nghĩa là plugin không từ chối.
+	PluginRefusal Code
 }
 
 // Decide là HÀM DUY NHẤT quyết định kết quả của một request.
@@ -112,6 +115,14 @@ func Decide(in Input) Verdict {
 		}
 		// Đã trả chữ rồi mới đứt. Thất bại, nhưng có trừ tiền phần đã trả.
 		return Verdict{Outcome: Failed, Code: CodeInterruptedAfterOutput, Detail: detail}
+	}
+
+	// Chính plugin này đã từ chối thì không có gì để suy đoán: mã đã biết
+	// chính xác, và request chưa từng ra tới nhà cung cấp. Suy từ mã trạng
+	// thái máy chủ trả về chỉ cho ra upstream_rejected, tức đổ lỗi cho nhà
+	// cung cấp về một lần chặn của chính hệ này.
+	if in.PluginRefusal != "" {
+		return Verdict{Outcome: Failed, Code: in.PluginRefusal, Detail: detail}
 	}
 
 	// Chưa trả được chữ nào.

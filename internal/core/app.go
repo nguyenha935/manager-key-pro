@@ -370,9 +370,21 @@ func headerValue(m map[string][]string, name string) string {
 type pickPayload struct {
 	scheduler.PickRequest
 	Options struct {
-		Headers map[string][]string `json:"Headers"`
+		Headers  map[string][]string `json:"Headers"`
+		Metadata map[string]any      `json:"Metadata"`
 	} `json:"Options"`
 }
+
+// metaPluginRequestID là khoá máy chủ ĐÃ VÁ đặt mã request vào.
+//
+// Hook chọn credential vốn không mang mã request nào, nên một lần từ chối ở đó
+// không nối được về hàng request mà chính plugin vừa mở ở cổng vào: hàng ấy
+// chốt bằng mã suy từ lượt kết thúc của máy chủ, tức upstream_rejected, tức đổ
+// lỗi cho nhà cung cấp về một lần chặn của chính hệ này.
+//
+// Máy chủ chưa vá không đặt khoá này. Khi đó mọi thứ vẫn chạy, chỉ là nhãn lùi
+// về như cũ.
+const metaPluginRequestID = "plugin_request_id"
 
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
@@ -397,7 +409,13 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 			}
 		}(req.Provider, req.Candidates)
 	}
-	return scheduler.HandlePick(a.DB, req.PickRequest, crypto.HashKey(plaintext))
+	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, crypto.HashKey(plaintext))
+	if refusal != nil {
+		if id, _ := req.Options.Metadata[metaPluginRequestID].(string); id != "" {
+			a.Engine.NoteSchedulerRefusal(id, refusal.Code)
+		}
+	}
+	return resp, refusal, err
 }
 
 // portPattern đọc số cổng máy chủ nghe từ tệp cấu hình của nó.
