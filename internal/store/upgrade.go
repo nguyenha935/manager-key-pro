@@ -512,3 +512,63 @@ func upgradeV9ToV10(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV10ToV11 thêm cột auth_index cho bảng danh mục credential.
+//
+// Bảng credential_quota là bảng MỚI nên không cần bậc nào: schema.sql dựng nó
+// bằng CREATE TABLE IF NOT EXISTS ngay sau mọi bậc nâng cấp. Cột auth_index thì
+// cần, vì ALTER TABLE không nằm trong schema.sql.
+//
+// Cột này để lấy được tệp xác thực từ máy chủ. Máy chủ khớp CHỈ theo auth.Index
+// nên hỏi bằng id trả về "auth not found for auth_index"; trường ấy đã có sẵn
+// trong câu trả lời host.auth.list từ đầu, bản trước đọc được rồi bỏ đi.
+//
+// Cột để rỗng sau khi nâng cấp, và lần làm tươi danh mục kế tiếp rót vào. Để
+// rỗng KHÔNG gây hại: lời gọi lấy tệp xác thực bị bỏ qua cho tới khi có giá
+// trị, còn mọi đường khác không đọc cột này.
+func upgradeV10ToV11(ctx context.Context, db *sql.DB) error {
+	// Thêm cột chỉ khi nó chưa có.
+	//
+	// SQLite không có ADD COLUMN IF NOT EXISTS, và một bậc nâng cấp đòi cột
+	// phải vắng mặt là một bậc chỉ chạy được đúng một lần trên đúng một hình
+	// dạng tệp. Nó đã đỏ ngay: phép kiểm nâng cấp dựng tệp cũ bằng cách mở một
+	// tệp MỚI rồi xoá bớt cột, nên tệp ấy có sẵn mọi cột mới thêm sau này.
+	có, errCheck := columnExists(ctx, db, "upstream_accounts", "auth_index")
+	if errCheck != nil {
+		return fmt.Errorf("nâng cấp v10 lên v11: %w", errCheck)
+	}
+	steps := make([]string, 0, 2)
+	if !có {
+		steps = append(steps,
+			`ALTER TABLE upstream_accounts ADD COLUMN auth_index TEXT NOT NULL DEFAULT ''`)
+	}
+	steps = append(steps, `UPDATE schema_meta SET version = 11 WHERE id = 1`)
+	for _, step := range steps {
+		if _, err := db.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v10 lên v11 (%s): %w", step, err)
+		}
+	}
+	return nil
+}
+
+// columnExists hỏi SQLite một bảng đã có cột nào chưa.
+func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+	rows, errQuery := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	if errQuery != nil {
+		return false, fmt.Errorf("đọc cột của bảng %s: %w", table, errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, fmt.Errorf("đọc tên cột bảng %s: %w", table, err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("duyệt cột bảng %s: %w", table, err)
+	}
+	return false, nil
+}

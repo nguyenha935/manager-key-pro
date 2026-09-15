@@ -34,8 +34,11 @@ var layers = map[string]int{
 	"internal/account": 2,
 	"internal/plans":   2,
 	"internal/pricing": 2,
-	"internal/policy":  2,
-	"internal/config":  2,
+	// Hạn mức nhà cung cấp công bố: đọc ghi một bảng, gọi máy chủ qua một
+	// giao diện hẹp mà phần nối dây cài, nên nó KHÔNG nhập internal/plugin.
+	"internal/quota":  2,
+	"internal/policy": 2,
+	"internal/config": 2,
 	// Ảnh nền và bộ nền dựng sẵn: đọc ghi một bảng, không biết gì về tuyến.
 	"internal/ui": 2,
 	// Bậc 3: tiền, và những gói nói chuyện với máy chủ.

@@ -1,0 +1,147 @@
+package quota
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Target là một credential cần dò, cùng đủ thông tin để chọn probe.
+type Target struct {
+	AuthID    string
+	AuthIndex string
+	Provider  string
+	BaseURL   string
+}
+
+// Report là kết quả một vòng làm mới, để phần nối dây nói ra một dòng duy nhất.
+type Report struct {
+	Xét      int
+	ĐãDò     int
+	CóSố     int
+	KhôngSố  int
+	Lỗi      int
+	ChưaĐếnH int
+	KhôngCó  int
+}
+
+func (r Report) String() string {
+	return fmt.Sprintf("xét %d credential, dò %d, có số %d, nhà cung cấp im lặng %d, "+
+		"lỗi %d, chưa tới hạn %d, chưa có probe %d",
+		r.Xét, r.ĐãDò, r.CóSố, r.KhôngSố, r.Lỗi, r.ChưaĐếnH, r.KhôngCó)
+}
+
+// Refresh dò lại hạn mức cho những credential tới hạn.
+//
+// KHÔNG dò mọi credential mỗi vòng. Ba mươi chín credential kiro nhân một lời
+// gọi mỗi vòng là ba mươi chín lời gọi mà không ai đang cần, nên cửa lọc nằm ở
+// phần nối dây: nó chỉ đưa vào đây những credential mà người vận hành THẬT SỰ
+// đã đặt trần theo phần trăm hạn mức.
+//
+// Một credential lỗi không được làm hỏng cả vòng: mỗi lỗi ghi một lần thử và
+// đi tiếp. Lần thử ấy vào bảng, nên sàn ba mươi giây vẫn giữ qua khởi động lại.
+func Refresh(ctx context.Context, db *store.DB, h Host, targets []Target, now int64) Report {
+	var rep Report
+	if db == nil || h == nil {
+		return rep
+	}
+	for _, t := range targets {
+		if strings.TrimSpace(t.AuthID) == "" {
+			continue
+		}
+		rep.Xét++
+		prober, ok := ProberFor(t.Provider, t.BaseURL)
+		if !ok {
+			rep.KhôngCó++
+			continue
+		}
+		rows, errLoad := Load(db, t.AuthID)
+		if errLoad != nil {
+			log.Printf("[mkp] đọc hạn mức %s: %v", t.AuthID, errLoad)
+			rep.Lỗi++
+			continue
+		}
+		if !anyDue(rows, now) {
+			rep.ChưaĐếnH++
+			continue
+		}
+		rep.ĐãDò++
+		if errOne := probeOne(ctx, db, h, prober, t, now, &rep); errOne != nil {
+			// Ghi lần thử THẤT BẠI: mốc tiến lên, con số cũ giữ nguyên. Đó là
+			// cách một lần dò lỗi không khuếch đại thành một loạt lời gọi vào
+			// nhà cung cấp đang trả 429.
+			if errMark := MarkAttempt(db, t.AuthID, "", now, errOne.Error()); errMark != nil {
+				log.Printf("[mkp] ghi lần dò hạn mức thất bại %s: %v", t.AuthID, errMark)
+			}
+			rep.Lỗi++
+		}
+	}
+	return rep
+}
+
+func probeOne(ctx context.Context, db *store.DB, h Host, p Prober,
+	t Target, now int64, rep *Report) error {
+	cred, errCred := h.AuthJSON(ctx, credIndex(t))
+	if errCred != nil {
+		return errCred
+	}
+	obs, errProbe := p.Probe(ctx, h, Credential{
+		AuthID: t.AuthID, AuthIndex: t.AuthIndex,
+		Provider: t.Provider, BaseURL: t.BaseURL, JSON: cred,
+	})
+	if errProbe != nil {
+		return errProbe
+	}
+	for _, o := range obs {
+		o.AuthID = t.AuthID
+		o.ObservedAt = now
+		if o.Source == "" {
+			o.Source = p.Kind()
+		}
+		// Nhà cung cấp không khai mức đã dùng thì phép đếm tại chỗ vào thay.
+		// Nó neo vào ObservedAt của chính bản chụp, nên nó chỉ tính phần tiêu
+		// SAU lần đọc thật: thu thiếu chứ không thu vượt.
+		merged, errLocal := ApplyLocal(db, o, now)
+		if errLocal != nil {
+			log.Printf("[mkp] đếm mức dùng tại chỗ %s: %v", t.AuthID, errLocal)
+		} else {
+			o = merged
+		}
+		if _, ok := o.PercentUsed(); ok {
+			rep.CóSố++
+		} else {
+			rep.KhôngSố++
+		}
+		if errSave := Save(db, o, now); errSave != nil {
+			return errSave
+		}
+	}
+	return nil
+}
+
+// credIndex chọn định danh để hỏi máy chủ tệp xác thực.
+//
+// Máy chủ nhận auth_index; credential chỉ có trong bộ nhớ không mang chỉ số
+// nào, và khi đó định danh MKP ghi lại chính là thứ duy nhất nhận ra nó.
+func credIndex(t Target) string {
+	if s := strings.TrimSpace(t.AuthIndex); s != "" {
+		return s
+	}
+	return strings.TrimSpace(t.AuthID)
+}
+
+func anyDue(rows []Row, now int64) bool {
+	if len(rows) == 0 {
+		// Chưa dò lần nào.
+		return true
+	}
+	for _, r := range rows {
+		if DueForProbe(r, now) {
+			return true
+		}
+	}
+	return false
+}
