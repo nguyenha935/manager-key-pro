@@ -1,0 +1,492 @@
+diff --git a/internal/pluginhost/adapters_modelvisibility.go b/internal/pluginhost/adapters_modelvisibility.go
+new file mode 100644
+index 00000000..501ef39d
+--- /dev/null
++++ b/internal/pluginhost/adapters_modelvisibility.go
+@@ -0,0 +1,74 @@
++package pluginhost
++
++import (
++	"context"
++
++	log "github.com/sirupsen/logrus"
++
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/modelvisibility"
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
++)
++
++// RegisterModelVisibility installs the model-list filter of the highest
++// priority plugin that declares one.
++//
++// Only one filter can be active: two plugins narrowing the same list would have
++// to agree on an order, and the result would depend on load order rather than
++// on anything an operator configured. Highest priority wins, ties broken by
++// plugin id so the choice is stable across restarts.
++func (h *Host) RegisterModelVisibility() {
++	if h == nil {
++		return
++	}
++
++	var (
++		chosen   pluginapi.ModelVisibility
++		chosenID string
++		priority int
++		found    bool
++	)
++	for _, record := range h.activeRecords() {
++		provider := record.plugin.Capabilities.ModelVisibility
++		if provider == nil || h.isPluginFused(record.id) {
++			continue
++		}
++		if !found || record.priority > priority ||
++			(record.priority == priority && record.id < chosenID) {
++			chosen, chosenID, priority, found = provider, record.id, record.priority, true
++		}
++	}
++	if !found {
++		modelvisibility.Set(nil)
++		return
++	}
++
++	pluginID := chosenID
++	// Nói ra khi bộ lọc được cài. Bản vá đầu tiên gắn lời gọi này vào nhầm
++	// hai đường GỠ plugin chứ không phải đường NẠP, và vì không có dòng nào
++	// được in ra nên nó trông y hệt một bộ lọc đang chạy mà không lọc gì.
++	log.Infof("pluginhost: model visibility filter installed by plugin %s", pluginID)
++	modelvisibility.Set(func(ctx context.Context, req modelvisibility.Request) []string {
++		resp, err := chosen.VisibleModels(ctx, pluginapi.ModelVisibilityRequest{
++			Principal: req.Principal,
++			Provider:  req.Provider,
++			Metadata:  req.Metadata,
++			Handler:   req.Handler,
++			Models:    req.Models,
++		})
++		if err != nil {
++			// A failing filter must not empty the catalogue: returning nil keeps
++			// the full list, which is the same behaviour as having no plugin.
++			log.Warnf("pluginhost: plugin %s model visibility failed: %v", pluginID, err)
++			return nil
++		}
++		if !resp.Handled {
++			return nil
++		}
++		if resp.Models == nil {
++			// Handled with a nil list means "hide everything". Return an empty
++			// non-nil slice so Apply does not read it as "no opinion".
++			return []string{}
++		}
++		return resp.Models
++	})
++}
+diff --git a/internal/pluginhost/host.go b/internal/pluginhost/host.go
+index 52e56cfd..6a3bca34 100644
+--- a/internal/pluginhost/host.go
++++ b/internal/pluginhost/host.go
+@@ -632,6 +632,7 @@ func (h *Host) UnloadPluginContext(ctx context.Context, id string) bool {
+ 
+ 	h.refreshThinkingProviders(records)
+ 	h.RegisterFrontendAuthProviders()
++	h.RegisterModelVisibility()
+ 	for _, target := range targets {
+ 		if target.client != nil {
+ 			shutdownPluginClient(ctx, target.client)
+@@ -707,6 +708,7 @@ func (h *Host) ShutdownAllContext(ctx context.Context) {
+ 
+ 	h.refreshThinkingProviders(nil)
+ 	h.RegisterFrontendAuthProviders()
++	h.RegisterModelVisibility()
+ 	for id, request := range loading {
+ 		h.cleanupCanceledPluginLoad(id, request)
+ 	}
+diff --git a/internal/pluginhost/rpc_client.go b/internal/pluginhost/rpc_client.go
+index 0806701c..ecfd2973 100644
+--- a/internal/pluginhost/rpc_client.go
++++ b/internal/pluginhost/rpc_client.go
+@@ -91,6 +91,9 @@ func registerRPCPlugin(ctx context.Context, host *Host, id string, client plugin
+ 	if resp.Capabilities.ModelProvider {
+ 		plugin.Capabilities.ModelProvider = adapter
+ 	}
++	if resp.Capabilities.ModelVisibility {
++		plugin.Capabilities.ModelVisibility = adapter
++	}
+ 	if resp.Capabilities.AuthProvider {
+ 		plugin.Capabilities.AuthProvider = rpcAuthProvider{rpcPluginAdapter: adapter}
+ 	}
+@@ -446,6 +449,10 @@ func (a *rpcPluginAdapter) RefreshAuth(ctx context.Context, req pluginapi.AuthRe
+ 	})
+ }
+ 
++func (a *rpcPluginAdapter) VisibleModels(ctx context.Context, req pluginapi.ModelVisibilityRequest) (pluginapi.ModelVisibilityResponse, error) {
++	return callPlugin[pluginapi.ModelVisibilityResponse](ctx, a.client, pluginabi.MethodModelVisible, req)
++}
++
+ func (a *rpcPluginAdapter) Authenticate(ctx context.Context, req pluginapi.FrontendAuthRequest) (pluginapi.FrontendAuthResponse, error) {
+ 	return callPlugin[pluginapi.FrontendAuthResponse](ctx, a.client, pluginabi.MethodFrontendAuthAuthenticate, req)
+ }
+diff --git a/internal/pluginhost/rpc_schema.go b/internal/pluginhost/rpc_schema.go
+index 2a3ca3fd..4f112b89 100644
+--- a/internal/pluginhost/rpc_schema.go
++++ b/internal/pluginhost/rpc_schema.go
+@@ -21,6 +21,7 @@ type rpcRegistration struct {
+ type rpcCapabilities struct {
+ 	ModelRegistrar                bool                         `json:"model_registrar"`
+ 	ModelProvider                 bool                         `json:"model_provider"`
++	ModelVisibility               bool                         `json:"model_visibility"`
+ 	AuthProvider                  bool                         `json:"auth_provider"`
+ 	FrontendAuthProvider          bool                         `json:"frontend_auth_provider"`
+ 	FrontendAuthProviderExclusive bool                         `json:"frontend_auth_provider_exclusive"`
+diff --git a/sdk/api/handlers/claude/code_handlers.go b/sdk/api/handlers/claude/code_handlers.go
+index ecdb4d63..6d56f7df 100644
+--- a/sdk/api/handlers/claude/code_handlers.go
++++ b/sdk/api/handlers/claude/code_handlers.go
+@@ -18,11 +18,13 @@ import (
+ 	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++
+ 	claudemodels "github.com/router-for-me/CLIProxyAPI/v7/internal/client/claude/models"
+ 	. "github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/interfaces"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/modelvisibility"
+ 	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+ 	log "github.com/sirupsen/logrus"
+ 	"github.com/tidwall/gjson"
+@@ -156,7 +158,11 @@ func rewriteClaudeDDModelInBody(rawJSON []byte) []byte {
+ //   - c: The Gin context for the request.
+ func (h *ClaudeCodeAPIHandler) ClaudeModels(c *gin.Context) {
+ 	disableCloaking := h.Cfg != nil && h.Cfg.ClaudeCode.DisableCloakingModelList
+-	c.JSON(http.StatusOK, claudemodels.BuildResponse(h.Models(), disableCloaking))
++	// Narrow the list to what this caller may see. Without a plugin filter
++	// installed this is the identity function.
++	models := modelvisibility.FilterMaps(c.Request.Context(),
++		modelvisibility.FromGin(c, "claude"), h.Models())
++	c.JSON(http.StatusOK, claudemodels.BuildResponse(models, disableCloaking))
+ }
+ 
+ // handleNonStreamingResponse handles non-streaming content generation requests for Claude models.
+diff --git a/sdk/api/handlers/gemini/gemini_handlers.go b/sdk/api/handlers/gemini/gemini_handlers.go
+index f01dd9b0..c494a154 100644
+--- a/sdk/api/handlers/gemini/gemini_handlers.go
++++ b/sdk/api/handlers/gemini/gemini_handlers.go
+@@ -13,10 +13,12 @@ import (
+ 	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++
+ 	. "github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/interfaces"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/modelvisibility"
+ )
+ 
+ // GeminiAPIHandler contains the handlers for Gemini API endpoints.
+@@ -48,7 +50,10 @@ func (h *GeminiAPIHandler) Models() []map[string]any {
+ // GeminiModels handles the Gemini models listing endpoint.
+ // It returns a JSON response containing available Gemini models and their specifications.
+ func (h *GeminiAPIHandler) GeminiModels(c *gin.Context) {
+-	rawModels := h.Models()
++	// Narrow the list to what this caller may see. Without a plugin filter
++	// installed this is the identity function.
++	rawModels := modelvisibility.FilterMaps(c.Request.Context(),
++		modelvisibility.FromGin(c, "gemini"), h.Models())
+ 	normalizedModels := make([]map[string]any, 0, len(rawModels))
+ 	defaultMethods := []string{"generateContent"}
+ 	for _, model := range rawModels {
+diff --git a/sdk/api/handlers/openai/openai_handlers.go b/sdk/api/handlers/openai/openai_handlers.go
+index a5d1fa20..f98ae0e2 100644
+--- a/sdk/api/handlers/openai/openai_handlers.go
++++ b/sdk/api/handlers/openai/openai_handlers.go
+@@ -14,11 +14,13 @@ import (
+ 	"sync"
+ 
+ 	"github.com/gin-gonic/gin"
++
+ 	. "github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/interfaces"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+ 	responsesconverter "github.com/router-for-me/CLIProxyAPI/v7/internal/translator/openai/openai/responses"
+ 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/modelvisibility"
+ 	"github.com/tidwall/gjson"
+ 	"github.com/tidwall/sjson"
+ )
+@@ -65,8 +67,10 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
+ 		return
+ 	}
+ 
+-	// Get all available models
+-	allModels := h.Models()
++	// Narrow the list to what this caller may see. Without a plugin filter
++	// installed this is the identity function.
++	allModels := modelvisibility.FilterMaps(c.Request.Context(),
++		modelvisibility.FromGin(c, "openai"), h.Models())
+ 
+ 	// Filter to only include the 4 required fields: id, object, created, owned_by
+ 	filteredModels := make([]map[string]any, len(allModels))
+diff --git a/sdk/api/modelvisibility/visibility.go b/sdk/api/modelvisibility/visibility.go
+new file mode 100644
+index 00000000..458d5f84
+--- /dev/null
++++ b/sdk/api/modelvisibility/visibility.go
+@@ -0,0 +1,150 @@
++// Package modelvisibility lets a plugin narrow the model list a caller sees.
++//
++// WHY THIS EXISTS. The host serves /v1/models and /v1beta/models from a global
++// registry keyed only by handler type. The lookup takes no principal, no
++// request context, and its result is cached per handler type, so every caller
++// receives the same catalogue no matter which API key they present.
++//
++// A gateway plugin that restricts which models a key may CALL therefore cannot
++// restrict which models that key can SEE: clients that pick a model from the
++// listing (Cline, Roo, Cherry Studio and friends) show the user every model and
++// then fail on most of them. It is also an information leak: a restricted key
++// still enumerates the whole catalogue.
++//
++// None of the existing model hooks can express this. model.register,
++// model.static and model.for_auth only ADD models at auth-registration time and
++// receive no caller identity; the response interceptors run only on the
++// execution path. This package adds the one missing direction: a filter applied
++// to the assembled list, per request, with the caller's identity in hand.
++//
++// The filter is optional. With no plugin installed the host behaves exactly as
++// before: Apply returns its input untouched.
++package modelvisibility
++
++import (
++	"context"
++	"strings"
++	"sync/atomic"
++
++	"github.com/gin-gonic/gin"
++)
++
++// Request carries everything a filter is allowed to see.
++type Request struct {
++	// Principal identifies the caller, as resolved by the access layer. Empty
++	// when the deployment does not authenticate callers.
++	Principal string
++	// Provider names the access provider that authenticated the caller.
++	Provider string
++	// Metadata is provider-supplied caller metadata.
++	Metadata map[string]string
++	// Handler is the API surface being served: openai, claude or gemini.
++	Handler string
++	// Models is the model id list the host is about to return, in order.
++	Models []string
++}
++
++// Filter returns the subset of req.Models the caller may see. Returning nil
++// means "no opinion", and the host keeps the full list.
++type Filter func(ctx context.Context, req Request) []string
++
++var current atomic.Pointer[Filter]
++
++// Set installs the filter. Passing nil removes it.
++func Set(filter Filter) {
++	if filter == nil {
++		current.Store(nil)
++		return
++	}
++	current.Store(&filter)
++}
++
++// Apply narrows models through the installed filter.
++//
++// Every failure mode keeps the full list: no filter installed, a filter that
++// returns nil, or a filter that panics. A listing endpoint must not break
++// because a plugin misbehaves, and a plugin that wants to hide models can
++// always do so by returning an explicit, possibly empty, slice.
++func Apply(ctx context.Context, req Request) (out []string) {
++	stored := current.Load()
++	if stored == nil || len(req.Models) == 0 {
++		return req.Models
++	}
++	out = req.Models
++	defer func() {
++		if recover() != nil {
++			out = req.Models
++		}
++	}()
++	if narrowed := (*stored)(ctx, req); narrowed != nil {
++		return narrowed
++	}
++	return req.Models
++}
++
++// Allowed reports whether one model id survives the filter. It exists for
++// handlers that serve a single model rather than a list.
++func Allowed(ctx context.Context, req Request, model string) bool {
++	req.Models = []string{model}
++	return len(Apply(ctx, req)) == 1
++}
++
++// FromGin builds a Request from the values the access middleware stored.
++func FromGin(c *gin.Context, handler string) Request {
++	req := Request{Handler: handler}
++	if c == nil {
++		return req
++	}
++	if v, ok := c.Get("userApiKey"); ok {
++		req.Principal, _ = v.(string)
++	}
++	if v, ok := c.Get("accessProvider"); ok {
++		req.Provider, _ = v.(string)
++	}
++	if v, ok := c.Get("accessMetadata"); ok {
++		req.Metadata, _ = v.(map[string]string)
++	}
++	return req
++}
++
++// FilterMaps narrows a registry model list, reading each id from "id" then
++// "name". Entries without a readable id are always kept: a filter must not drop
++// a model just because the host shaped it differently.
++func FilterMaps(ctx context.Context, req Request, models []map[string]any) []map[string]any {
++	if len(models) == 0 || current.Load() == nil {
++		return models
++	}
++	ids := make([]string, 0, len(models))
++	for _, model := range models {
++		if id := modelID(model); id != "" {
++			ids = append(ids, id)
++		}
++	}
++	req.Models = ids
++	allowed := make(map[string]struct{}, len(ids))
++	for _, id := range Apply(ctx, req) {
++		allowed[strings.TrimPrefix(id, "models/")] = struct{}{}
++	}
++
++	out := make([]map[string]any, 0, len(models))
++	for _, model := range models {
++		id := modelID(model)
++		if id == "" {
++			out = append(out, model)
++			continue
++		}
++		if _, ok := allowed[strings.TrimPrefix(id, "models/")]; ok {
++			out = append(out, model)
++		}
++	}
++	return out
++}
++
++func modelID(model map[string]any) string {
++	for _, key := range []string{"id", "name"} {
++		if v, ok := model[key].(string); ok && strings.TrimSpace(v) != "" {
++			return strings.TrimSpace(v)
++		}
++	}
++	return ""
++}
+diff --git a/sdk/cliproxy/builder.go b/sdk/cliproxy/builder.go
+index bc1a6853..bbda1de1 100644
+--- a/sdk/cliproxy/builder.go
++++ b/sdk/cliproxy/builder.go
+@@ -235,6 +235,7 @@ func (b *Builder) Build() (*Service, error) {
+ 	if b.cfg != nil {
+ 		pluginHost.ApplyConfig(context.Background(), b.cfg)
+ 		pluginHost.RegisterFrontendAuthProviders()
++		pluginHost.RegisterModelVisibility()
+ 	}
+ 	accessManager.SetProviders(sdkaccess.RegisteredProviders())
+ 
+diff --git a/sdk/cliproxy/service_lifecycle.go b/sdk/cliproxy/service_lifecycle.go
+index e16b1433..85071137 100644
+--- a/sdk/cliproxy/service_lifecycle.go
++++ b/sdk/cliproxy/service_lifecycle.go
+@@ -339,6 +339,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
+ 				includePlugins: true,
+ 			})
+ 			s.pluginHost.RegisterFrontendAuthProviders()
++			s.pluginHost.RegisterModelVisibility()
+ 			s.pluginHost.ShutdownAllContext(ctx)
+ 			if s.accessManager != nil {
+ 				s.accessManager.SetProviders(sdkaccess.RegisteredProviders())
+diff --git a/sdk/cliproxy/service_plugins.go b/sdk/cliproxy/service_plugins.go
+index d1e5490a..6cf64836 100644
+--- a/sdk/cliproxy/service_plugins.go
++++ b/sdk/cliproxy/service_plugins.go
+@@ -112,6 +112,7 @@ func (s *Service) syncPluginRuntimeConfigForConfig(ctx context.Context, cfg *con
+ 		return false
+ 	}
+ 	s.pluginHost.RegisterFrontendAuthProviders()
++	s.pluginHost.RegisterModelVisibility()
+ 	if errContext := ctx.Err(); errContext != nil {
+ 		return false
+ 	}
+diff --git a/sdk/pluginabi/types.go b/sdk/pluginabi/types.go
+index 17790432..5745dfa1 100644
+--- a/sdk/pluginabi/types.go
++++ b/sdk/pluginabi/types.go
+@@ -33,8 +33,10 @@ const (
+ 	MethodPluginShutdown    = "plugin.shutdown"
+ 
+ 	MethodModelRegister = "model.register"
+-	MethodModelStatic   = "model.static"
+-	MethodModelForAuth  = "model.for_auth"
++	// MethodModelVisible narrows the model list a caller may see.
++	MethodModelVisible = "model.visible"
++	MethodModelStatic  = "model.static"
++	MethodModelForAuth = "model.for_auth"
+ 
+ 	MethodAuthIdentifier = "auth.identifier"
+ 	MethodAuthParse      = "auth.parse"
+diff --git a/sdk/pluginapi/types.go b/sdk/pluginapi/types.go
+index 161ca440..8a889200 100644
+--- a/sdk/pluginapi/types.go
++++ b/sdk/pluginapi/types.go
+@@ -74,6 +74,8 @@ type Capabilities struct {
+ 	ModelRegistrar ModelRegistrar
+ 	// ModelProvider contributes provider-native static and per-auth model metadata.
+ 	ModelProvider ModelProvider
++	// ModelVisibility narrows the model list a caller may see on the listing endpoints.
++	ModelVisibility ModelVisibility
+ 	// AuthProvider lets the host parse, login, poll, and refresh plugin provider auths.
+ 	AuthProvider AuthProvider
+ 	// FrontendAuthProvider authenticates frontend requests before proxy handling.
+@@ -384,6 +386,41 @@ type ModelRegistrationResponse struct {
+ 	Models []ModelInfo
+ }
+ 
++// ModelVisibilityRequest asks a plugin which models one caller may see.
++type ModelVisibilityRequest struct {
++	// Plugin is the metadata of the plugin being executed.
++	Plugin Metadata
++	// Principal identifies the caller, as resolved by the access layer.
++	Principal string
++	// Provider names the access provider that authenticated the caller.
++	Provider string
++	// Metadata is provider-supplied caller metadata.
++	Metadata map[string]string
++	// Handler is the API surface being served: openai, claude or gemini.
++	Handler string
++	// Models is the model id list the host is about to return, in order.
++	Models []string
++}
++
++// ModelVisibilityResponse carries the narrowed list.
++type ModelVisibilityResponse struct {
++	// Handled reports whether the plugin has an opinion. False keeps the full list.
++	Handled bool
++	// Models is the subset the caller may see. Empty with Handled true hides everything.
++	Models []string
++}
++
++// ModelVisibility narrows the model list a caller may see.
++//
++// It is the only hook that runs on the LISTING endpoints. model.register,
++// model.static and model.for_auth add models at auth-registration time and never
++// see a caller; the response interceptors run only on the execution path. A
++// gateway plugin that restricts which models a key may call needs this to keep
++// the listing and the execution gate telling the same story.
++type ModelVisibility interface {
++	VisibleModels(context.Context, ModelVisibilityRequest) (ModelVisibilityResponse, error)
++}
++
+ // ModelProvider contributes provider-native static and per-auth model metadata.
+ type ModelProvider interface {
+ 	StaticModels(context.Context, StaticModelRequest) (ModelResponse, error)
