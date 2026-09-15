@@ -816,7 +816,10 @@ const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gó
 async function renderWallet(){
   const w = await get('/me/wallet');
   const rows = (w.ledger||[]).map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(e.key_id ? '<a onclick="go(\'key\',\''+esc(e.key_id)+'\')">'+esc(keyNameOf(e.key_id))+'</a>' : '-')]));
-  return masthead('Tài chính', 'Ví', 'Ví thuộc về tài khoản. Mua gói trừ ví; hết gói mà key cho phép thì request trừ tiếp vào ví.', dockStat(money(w.balance), 'số dư ví') + dockStat(w.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước', 'chế độ ví') + dockStat(money(w.credit_limit), 'hạn mức nợ'))
+  /* Số tiền Việt đi kèm số dư, và CHỈ khi hệ có tỷ giá. Không có thì không vẽ
+   * dòng nào: một con số quy đổi theo tỷ giá bịa còn tệ hơn không có. */
+  const vnd = Shared.fmtVND(w.balance, w.fx_rate);
+  return masthead('Tài chính', 'Ví', 'Ví thuộc về tài khoản. Mua gói trừ ví; hết gói mà key cho phép thì request trừ tiếp vào ví.', dockStat(money(w.balance)+(vnd ? ' <span class="sub" style="font-size:12px">· '+vnd+'</span>' : ''), 'số dư ví') + dockStat(w.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước', 'chế độ ví') + dockStat(money(w.credit_limit), 'hạn mức nợ'))
     + '<p class="note">Nạp tiền: liên hệ người vận hành hoặc dùng kênh nạp đã được cấu hình. Khoản nạp hiện trong sổ cái ngay khi được ghi nhận.</p>'
     + sectionHead('Sổ cái', fmtInt(rows.length)+' dòng', '') + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Key'], rows, 'Ví chưa có chuyển động nào');
 }

@@ -318,18 +318,63 @@ func multiplierDelete(a *App, c *Ctx) (any, error) {
 // fxGet đọc tỷ giá. rate = 0 nghĩa là CHƯA ĐẶT, và màn hình phải nói đúng như
 // vậy thay vì quy đổi theo một con số bịa.
 func fxGet(a *App, c *Ctx) (any, error) {
-	return map[string]any{"rate": pricing.FXRate(a.DB)}, nil
+	state := pricing.LoadFXState(a.DB)
+	return map[string]any{
+		"rate": pricing.FXRate(a.DB),
+		"mode": pricing.FXMode(a.DB),
+		// Mốc của chính dữ liệu, nguồn, và lỗi lần cuối. Không có ba thứ này
+		// thì không cách nào biết tỷ giá đang hiện già bao nhiêu.
+		"source":     state.Source,
+		"as_of":      state.AsOf,
+		"fetched_at": state.FetchedAt,
+		"next_at":    state.NextAt,
+		"last_error": state.Error,
+	}, nil
 }
 
+// fxSet đặt chế độ và, ở chế độ thủ công, đặt luôn con số.
+//
+// Chế độ auto KHÔNG đòi một con số: người vận hành chọn tự động là giao việc
+// cho lượt đồng bộ, và bắt họ gõ một tỷ giá rồi ghi đè ngay sau đó là vô nghĩa.
 func fxSet(a *App, c *Ctx) (any, error) {
 	var in struct {
 		Rate float64 `json:"rate"`
+		Mode string  `json:"mode"`
+		// SyncNow bấm lấy ngay, không chờ lần khởi động sau.
+		SyncNow bool `json:"sync_now"`
 	}
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
-	if errSet := pricing.SetFXRate(a.DB, in.Rate); errSet != nil {
-		return nil, fmt.Errorf("%w: %v", errBadRequest, errSet)
+
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode != "manual" && mode != "auto" && mode != "" {
+		return nil, fmt.Errorf("%w: chế độ tỷ giá phải là manual hoặc auto", errBadRequest)
 	}
-	return map[string]any{"rate": in.Rate}, nil
+	if mode != "" {
+		if _, errExec := a.DB.SQL().Exec(`
+			INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			pricing.SettingFXMode, mode); errExec != nil {
+			return nil, fmt.Errorf("ghi chế độ tỷ giá: %w", errExec)
+		}
+	}
+
+	if mode != "auto" && in.Rate != 0 {
+		if errSet := pricing.SetFXRate(a.DB, in.Rate); errSet != nil {
+			return nil, fmt.Errorf("%w: %v", errBadRequest, errSet)
+		}
+	}
+
+	state := pricing.LoadFXState(a.DB)
+	if in.SyncNow || mode == "auto" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		state = pricing.SyncFX(ctx, a.DB)
+	}
+	return map[string]any{
+		"rate": pricing.FXRate(a.DB), "mode": pricing.FXMode(a.DB),
+		"source": state.Source, "as_of": state.AsOf,
+		"fetched_at": state.FetchedAt, "last_error": state.Error,
+	}, nil
 }

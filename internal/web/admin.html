@@ -2155,14 +2155,48 @@ async function syncCPA(){
   try { const r = await apiPost('/cpa/sync', {}); const rep = r.report || {}; toast('Đã quét CPA', Object.entries(rep).filter(([k, v]) => typeof v === 'number').map(([k, v]) => k+' '+fmtInt(v)).join(' · '), (rep.Errors||rep.errors||[]).length ? 'bad' : 'ok'); navigate('pricing'); } catch(e){ fail(e); }
 }
 function pricingFxTab(fx){
+  const auto = (fx.mode || 'auto') !== 'manual';
+  /* Mốc của CHÍNH DỮ LIỆU, không phải mốc ta vừa hỏi: một lượt gọi vừa xong
+   * vẫn có thể mang tỷ giá của hôm qua, và người vận hành cần biết con số già
+   * bao nhiêu. Quá hai ngày thì nói thẳng là cũ. */
+  const asOf = Number(fx.as_of || 0);
+  const cu = asOf > 0 && (Date.now() - asOf) > 2*24*3600*1000;
   return '<div class="card card-pad" style="max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:12px"><div><h3 style="font-size:15px">Tỷ giá VNĐ / USD</h3><p class="sub" style="font-size:12.5px">Chỉ dùng khi hiện tiền bằng VNĐ cho user. Không ảnh hưởng cách tính credit.</p></div>'
-    + ctl('1 USD = VNĐ', inp('fx-rate', fx.rate || '', '25400', 'number', 'step="any"'))
-    + '<div>'+btn('Lưu tỷ giá', 'primary', '', 'saveFx()')+'</div></div>';
+    + '<div class="strip"><div class="g"><span class="sub" style="font-size:12px">Nguồn tỷ giá</span>'
+    + sel('fx-mode', [['auto','Tự động lấy từ mạng'],['manual','Tự đặt tay']], auto ? 'auto' : 'manual', 'onchange="fxModePick()"')+'</div>'
+    + '<div class="g" id="fx-manual"'+(auto ? ' style="display:none"' : '')+'><span class="sub" style="font-size:12px">1 USD =</span>'
+    + '<input type="number" step="any" id="fx-rate" value="'+esc(fx.rate || '')+'" placeholder="25400" style="width:120px"><span class="sub" style="font-size:12px">VNĐ</span></div>'
+    + '<span style="flex:1"></span>'+btn('Lấy ngay', 'sm ghost', 'refresh', 'fxSyncNow()')+btn('Lưu', 'primary sm', '', 'saveFx()')+'</div>'
+    + '<div class="kv"><div><label>Đang dùng</label><span>'+(fx.rate ? '<b>'+Number(fx.rate).toLocaleString('vi-VN')+'</b> đ' : '<span class="muted">chưa có tỷ giá nào</span>')+'</span></div>'
+    + '<div><label>Nguồn</label><span>'+(fx.source ? esc(fx.source) : '<span class="muted">-</span>')+'</span></div>'
+    + '<div><label>Số liệu tính tới</label><span>'+(asOf ? fmtFull(asOf)+(cu ? ' '+pill('đã cũ', 'warn') : '') : '<span class="muted">nguồn không nói</span>')+'</span></div>'
+    + '<div><label>Lấy lần cuối</label><span>'+(fx.fetched_at ? fmtFull(fx.fetched_at) : '<span class="muted">chưa lần nào</span>')+'</span></div></div>'
+    + (fx.last_error ? '<div class="note warn">Lần lấy gần nhất hỏng: '+esc(fx.last_error)+'. Tỷ giá đang hiện là con số cũ.</div>' : '')
+    + '<p class="note">Tự động: thử open.er-api.com trước, hỏng thì lùi sang bộ tỷ giá mở qua jsDelivr. Hỏng cả hai thì giữ nguyên con số cũ và báo ở đây. Lấy lại mỗi lần khởi động.</p></div>';
+}
+function fxModePick(){
+  const box = document.getElementById('fx-manual');
+  if (box) box.style.display = val('fx-mode') === 'manual' ? '' : 'none';
 }
 async function saveFx(){
-  const rate = parseFloat(String(val('fx-rate')).replace(',', '.'));
-  if (!(rate > 0)){ bad('Tỷ giá phải lớn hơn 0'); return; }
-  try { await apiPost('/fx', {rate}); ok('Đã lưu tỷ giá'); } catch(e){ fail(e); }
+  const mode = val('fx-mode');
+  const body = {mode};
+  if (mode === 'manual'){
+    const rate = parseFloat(String(val('fx-rate')).replace(',', '.'));
+    /* Canh ĐÚNG khoảng máy chủ canh. Bản trước chỉ đòi lớn hơn 0 nên một số
+     * gõ nhầm đơn vị lọt tới máy chủ rồi mới bị từ chối. */
+    if (!(rate >= 1000 && rate <= 100000)){ bad('Tỷ giá phải nằm trong khoảng 1.000 tới 100.000'); return; }
+    body.rate = rate;
+  }
+  try { const r = await apiPost('/fx', body); fxDone(r); } catch(e){ fail(e); }
+}
+async function fxSyncNow(){
+  try { const r = await apiPost('/fx', {mode: val('fx-mode'), sync_now: true}); fxDone(r); } catch(e){ fail(e); }
+}
+function fxDone(r){
+  if (r && r.last_error) bad('Không lấy được tỷ giá', r.last_error);
+  else ok('Đã lưu tỷ giá', r && r.rate ? '1 USD = '+Number(r.rate).toLocaleString('vi-VN')+' đ' : '');
+  navigate('pricing');
 }
 /* ===== Log ===== */
 function logQuery(){

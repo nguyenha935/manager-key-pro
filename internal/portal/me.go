@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -94,6 +95,10 @@ func (s *Server) meWallet(w http.ResponseWriter, r *http.Request) {
 		"wallet_mode":  who.User.WalletMode,
 		"credit_limit": who.User.CreditLimit,
 		"ledger":       out,
+		// Tỷ giá đi kèm để trang người dùng hiện thêm số tiền Việt. 0 nghĩa
+		// chưa có tỷ giá, và khi đó trang KHÔNG vẽ dòng VNĐ nào thay vì quy đổi
+		// theo một con số bịa.
+		"fx_rate": pricing.FXRate(s.db),
 	})
 }
 
