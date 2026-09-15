@@ -1,4 +1,16 @@
-# Bản vá CLIProxyAPI: hook lọc danh sách model theo người gọi
+# Bản vá CLIProxyAPI cho Manager Key Pro
+
+Hai bản vá độc lập, không đụng chung tệp nào, áp được riêng lẻ. Plugin cần cả
+hai.
+
+| Bản vá | Cho việc gì |
+|---|---|
+| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi |
+| `0002-plugin-request-id-to-scheduler.patch` | Đưa mã request tới hook chọn credential |
+
+---
+
+## 0001: hook lọc danh sách model theo người gọi
 
 ## Vấn đề bản vá này giải
 
@@ -26,11 +38,35 @@ Mọi đường hỏng đều giữ nguyên danh sách đầy đủ: không có 
 nil, bộ lọc panic, plugin trả lỗi. Một cổng liệt kê model không được rỗng đi
 vì plugin trục trặc.
 
+---
+
+## 0002: đưa mã request tới hook chọn credential
+
+Hook `scheduler.pick` không mang mã request nào, nên một lần từ chối của plugin
+ở đó không nối được về hàng request mà chính plugin vừa mở ở
+`request.intercept_before`. Hàng ấy chốt bằng mã suy từ lượt kết thúc của máy
+chủ, tức `upstream_rejected`, tức đổ lỗi cho nhà cung cấp về một lần chặn của
+chính plugin.
+
+Số đo trên bản chạy thật trước bản vá: 0 hàng mang `provider_not_allowed` hay
+`binding_unavailable` trong toàn bộ lịch sử, trong khi có 111 hàng
+`upstream_rejected` không phân biệt được cái nào thật ra là plugin chặn.
+
+Bản vá không thêm đường truyền nào. Map metadata giao cho bộ theo dõi vòng đời
+CHÍNH LÀ map trở thành `Options.Metadata` của lượt thực thi, và
+`Options.Metadata` được sao sang `SchedulerOptions.Metadata`. Ghi một khoá vào
+map đó là đủ: hai tệp, một hằng số và một khối bốn dòng.
+
+Máy chủ chưa vá không đặt khoá này, và plugin lùi về nhãn cũ chứ không hỏng.
+
+---
+
 ## Tệp
 
 | Tệp | Vai trò |
 |---|---|
-| `0001-model-visibility-hook.patch` | Toàn bộ thay đổi so với tag gốc |
+| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi |
+| `0002-plugin-request-id-to-scheduler.patch` | Mã request tới hook chọn credential |
 | `apply.sh` | Đưa cây nguồn về tag rồi áp bản vá |
 | `build.sh` | Build binary đã vá vào `dist/` |
 | `deploy.sh` | Sao lưu binary đang chạy, thay nguyên tử, khởi động lại, kiểm tra sống |
@@ -63,9 +99,10 @@ git reset
 
 ## Gửi ngược lên upstream
 
-Bản vá cố ý viết theo lối của upstream: gói mới nằm dưới `sdk/api/`, hook
-khai cùng chỗ với các hook khác, cờ năng lực cùng khuôn, và không đổi hành vi
-khi không plugin nào dùng. Nó đứng riêng được thành một pull request.
+Cả hai bản vá cố ý viết theo lối của upstream: gói mới nằm dưới `sdk/api/`,
+hook khai cùng chỗ với các hook khác, cờ năng lực cùng khuôn, hằng số metadata
+cùng tệp với các hằng sẵn có, và không đổi hành vi khi không plugin nào dùng.
+Mỗi bản đứng riêng được thành một pull request.
 
 ## Cái bẫy đã sập một lần: gắn nhầm chỗ đăng ký
 

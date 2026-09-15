@@ -7,7 +7,7 @@ set -euo pipefail
 
 SRC="${CPA_SRC:-/root/dev/cliproxyapi-src}"
 TAG="${1:-v7.2.151}"
-PATCH="$(cd "$(dirname "$0")" && pwd)/0001-model-visibility-hook.patch"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cd "$SRC"
 
@@ -20,8 +20,13 @@ fi
 echo "== đưa về $TAG"
 git checkout -q "$TAG"
 
-echo "== áp bản vá"
-git apply --3way "$PATCH"
+# Áp theo thứ tự số. Hai bản vá không đụng chung tệp nào, nên dùng riêng lẻ
+# được, nhưng plugin cần cả hai: bản 0001 cho danh sách model, bản 0002 cho mã
+# request tới cổng chọn credential.
+for patch in "$HERE"/0*.patch; do
+    echo "== áp $(basename "$patch")"
+    git apply --3way "$patch"
+done
 
 echo "== đã áp, thay đổi hiện có:"
 git status --short
