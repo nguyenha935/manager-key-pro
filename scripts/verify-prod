@@ -174,8 +174,12 @@ info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 # Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
 # một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn
 # token trên màn hình log không bao giờ tìm ra chúng.
+#
+# Hàng nhả giữ chỗ KHÔNG tính: nó trả lại phần đã giữ chứ không chốt token nào,
+# nên nó không có nguồn token, và điều đó đúng. Gộp chúng vào làm con số chỉ
+# tăng theo lưu lượng và không còn chỉ ra lỗi nào.
 info "dòng chốt có nguồn token rỗng" \
-	"SELECT COUNT(*) FROM settlements WHERE token_source = '';"
+	"SELECT COUNT(*) FROM settlements WHERE token_source = '' AND kind <> 'released';"
 # Hai cột nói ngược nhau: nguồn bảo là ước lượng còn chất lượng bảo hoàn chỉnh.
 info "dòng ước lượng mà vẫn khai chất lượng hoàn chỉnh" \
 	"SELECT COUNT(*) FROM settlements
