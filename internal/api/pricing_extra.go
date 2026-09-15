@@ -36,9 +36,15 @@ type effectivePriceRow struct {
 	Provider string `json:"provider"`
 	OwnedBy  string `json:"owned_by"`
 	// Đơn giá tính bằng micro-credit cho một triệu token.
-	InputPerMtok    float64 `json:"input_per_mtok"`
-	OutputPerMtok   float64 `json:"output_per_mtok"`
-	CacheRead       float64 `json:"cache_read_per_mtok"`
+	InputPerMtok  float64 `json:"input_per_mtok"`
+	OutputPerMtok float64 `json:"output_per_mtok"`
+	CacheRead     float64 `json:"cache_read_per_mtok"`
+	// CacheWrite từng KHÔNG BAO GIỜ được gán, nên màn hình không có cách nào
+	// thấy giá ghi cache. Ba lỗi của bản trước sống lặng lẽ đúng vì vậy.
+	CacheWrite float64 `json:"cache_write_per_mtok"`
+	// Xuất xứ của từng ô cache khi nó không đến từ nguồn thắng.
+	CacheReadFrom   string  `json:"cache_read_from,omitempty"`
+	CacheWriteFrom  string  `json:"cache_write_from,omitempty"`
 	HoldMult        float64 `json:"hold_multiplier"`
 	PricingRevision string  `json:"pricing_revision,omitempty"`
 	// Origin: admin | alias:<đích> | base:<nguồn> | unpriced.
@@ -141,6 +147,9 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			row.InputPerMtok = resolved.InputPerMtok
 			row.OutputPerMtok = resolved.OutputPerMtok
 			row.CacheRead = resolved.CacheReadPerMtok
+			row.CacheWrite = resolved.CacheWritePerMtok
+			row.CacheReadFrom = resolved.CacheReadFrom
+			row.CacheWriteFrom = resolved.CacheWriteFrom
 			row.HoldMult = resolved.HoldMultiplier
 			row.PricingRevision = resolved.Revision
 		}

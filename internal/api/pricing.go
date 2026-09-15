@@ -11,12 +11,15 @@ import (
 // priceRow là một hàng bảng giá. PerCallCredit là con trỏ vì khác NULL nghĩa là
 // tính theo lượt gọi thay vì theo token, và 0 không nói được điều đó.
 type priceRow struct {
-	Model             string   `json:"model"`
-	InputPerMtok      float64  `json:"input_per_mtok"`
-	OutputPerMtok     float64  `json:"output_per_mtok"`
-	ReasoningPerMtok  float64  `json:"reasoning_per_mtok"`
-	CacheReadPerMtok  float64  `json:"cache_read_per_mtok"`
-	CacheWritePerMtok float64  `json:"cache_write_per_mtok"`
+	Model            string  `json:"model"`
+	InputPerMtok     float64 `json:"input_per_mtok"`
+	OutputPerMtok    float64 `json:"output_per_mtok"`
+	ReasoningPerMtok float64 `json:"reasoning_per_mtok"`
+	// Con trỏ để phân biệt "chưa đặt" (không gửi, hoặc null) với "cố ý miễn
+	// phí" (gửi số 0). Hai nghĩa này quyết định hai hành vi khác hẳn nhau ở
+	// đường tra giá, nên chúng không được gộp làm một.
+	CacheReadPerMtok  *float64 `json:"cache_read_per_mtok"`
+	CacheWritePerMtok *float64 `json:"cache_write_per_mtok"`
 	PerCallCredit     *float64 `json:"per_call_credit"`
 	HoldMultiplier    float64  `json:"hold_multiplier"`
 	Origin            string   `json:"origin"`
@@ -40,17 +43,25 @@ func pricingList(a *App, c *Ctx) (any, error) {
 	out := make([]priceRow, 0, 64)
 	for rows.Next() {
 		var (
-			p       priceRow
-			perCall sql.NullFloat64
+			p                      priceRow
+			perCall, cRead, cWrite sql.NullFloat64
 		)
 		if errScan := rows.Scan(&p.Model, &p.InputPerMtok, &p.OutputPerMtok,
-			&p.ReasoningPerMtok, &p.CacheReadPerMtok, &p.CacheWritePerMtok,
+			&p.ReasoningPerMtok, &cRead, &cWrite,
 			&perCall, &p.HoldMultiplier, &p.Origin, &p.UpdatedAt); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng giá: %w", errScan)
 		}
 		if perCall.Valid {
 			value := perCall.Float64
 			p.PerCallCredit = &value
+		}
+		if cRead.Valid {
+			value := cRead.Float64
+			p.CacheReadPerMtok = &value
+		}
+		if cWrite.Valid {
+			value := cWrite.Float64
+			p.CacheWritePerMtok = &value
 		}
 		out = append(out, p)
 	}
@@ -74,20 +85,37 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	}
 	rate := pricing.Rate{
 		InputPerMtok: in.InputPerMtok, OutputPerMtok: in.OutputPerMtok,
-		ReasoningPerMtok: in.ReasoningPerMtok, CacheReadPerMtok: in.CacheReadPerMtok,
-		CacheWritePerMtok: in.CacheWritePerMtok, HoldMultiplier: in.HoldMultiplier,
+		ReasoningPerMtok: in.ReasoningPerMtok, HoldMultiplier: in.HoldMultiplier,
 	}
 	if in.PerCallCredit != nil {
 		rate.PerCallCredit = *in.PerCallCredit
+	}
+	// Ô cache bỏ trống được lấp bằng giá sẽ THẬT SỰ áp, chỉ để phép canh dưới
+	// nhìn đúng thứ nó phải canh. Con số lưu xuống vẫn là NULL.
+	if in.CacheReadPerMtok != nil {
+		rate.CacheReadPerMtok = *in.CacheReadPerMtok
+	} else {
+		rate.CacheReadPerMtok = in.InputPerMtok
+	}
+	if in.CacheWritePerMtok != nil {
+		rate.CacheWritePerMtok = *in.CacheWritePerMtok
+	} else {
+		rate.CacheWritePerMtok = in.InputPerMtok
 	}
 	// Giá không dùng được thì chặn ngay ở cửa: một hàng giá âm hay toàn số 0 sẽ
 	// đi thẳng vào đường tính tiền và không ai thấy nó cho tới lúc đối soát.
 	if !pricing.Valid(rate) {
 		return nil, fmt.Errorf("%w: đơn giá không dùng được", errBadRequest)
 	}
-	var perCall any
+	var perCall, cacheRead, cacheWrite any
 	if in.PerCallCredit != nil {
 		perCall = *in.PerCallCredit
+	}
+	if in.CacheReadPerMtok != nil {
+		cacheRead = *in.CacheReadPerMtok
+	}
+	if in.CacheWritePerMtok != nil {
+		cacheWrite = *in.CacheWritePerMtok
 	}
 	// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
 	// không bao giờ được đè lên quyết định của người vận hành.
@@ -107,7 +135,7 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 			origin = 'admin',
 			updated_at = excluded.updated_at`,
 		model, rate.InputPerMtok, rate.OutputPerMtok, rate.ReasoningPerMtok,
-		rate.CacheReadPerMtok, rate.CacheWritePerMtok, perCall, rate.HoldMultiplier,
+		cacheRead, cacheWrite, perCall, rate.HoldMultiplier,
 		store.Now()); errExec != nil {
 		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)
 	}

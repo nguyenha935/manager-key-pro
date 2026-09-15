@@ -373,3 +373,50 @@ func upgradeV6ToV7(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV7LenV8 tách "chưa đặt" khỏi "cố ý miễn phí" ở hai ô giá cache, và mở
+// chỗ ghi lý do ước lượng token.
+//
+// SQLite không sửa được tính NULL-được của một cột tại chỗ, nên bảng giá admin
+// phải dựng lại rồi đổ dữ liệu sang.
+//
+// Số 0 đang có được chuyển thành NULL. Dưới lược đồ cũ KHÔNG CÓ cách nào khai
+// "chưa đặt", nên mọi số 0 trong đó đều là giá trị mặc định của một ô người vận
+// hành chưa từng điền chứ không phải một quyết định. Bảng này rỗng trên hệ đang
+// chạy, nên phép đổi không đụng hàng nào; nó chỉ quan trọng với các bản sao.
+func upgradeV7ToV8(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v7 lên v8: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`CREATE TABLE pricing_v8 (
+		    model                TEXT PRIMARY KEY,
+		    input_per_mtok       REAL NOT NULL DEFAULT 0,
+		    output_per_mtok      REAL NOT NULL DEFAULT 0,
+		    reasoning_per_mtok   REAL NOT NULL DEFAULT 0,
+		    cache_read_per_mtok  REAL,
+		    cache_write_per_mtok REAL,
+		    per_call_credit      REAL,
+		    hold_multiplier      REAL NOT NULL DEFAULT 1.5,
+		    origin               TEXT NOT NULL DEFAULT 'admin',
+		    updated_at           INTEGER NOT NULL
+		)`,
+		`INSERT INTO pricing_v8
+		 SELECT model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+		        NULLIF(cache_read_per_mtok, 0), NULLIF(cache_write_per_mtok, 0),
+		        per_call_credit, hold_multiplier, origin, updated_at
+		   FROM pricing`,
+		`DROP TABLE pricing`,
+		`ALTER TABLE pricing_v8 RENAME TO pricing`,
+		`ALTER TABLE settlements ADD COLUMN token_note TEXT NOT NULL DEFAULT ''`,
+		`UPDATE schema_meta SET version = 8 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v7 lên v8 (%s): %w", step, err)
+		}
+	}
+	return tx.Commit()
+}

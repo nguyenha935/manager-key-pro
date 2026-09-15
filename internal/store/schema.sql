@@ -383,6 +383,9 @@ CREATE TABLE IF NOT EXISTS settlements (
     -- ước lượng từ số ký tự đã phục vụ.
     token_source   TEXT NOT NULL DEFAULT '',
     token_quality  TEXT NOT NULL DEFAULT '',
+    -- Vì sao số token của dòng này là số ước lượng, hoặc vì sao lời khai của
+    -- nhà cung cấp bị thay. Chuỗi rỗng nghĩa không có gì phải giải thích.
+    token_note     TEXT NOT NULL DEFAULT '',
     convention     TEXT NOT NULL DEFAULT '',
     served_chars   INTEGER NOT NULL DEFAULT 0,
     -- Ảnh chụp đơn giá và hệ số đã dùng. Sửa bảng giá sau này không làm đổi
@@ -484,8 +487,12 @@ CREATE TABLE IF NOT EXISTS pricing (
     input_per_mtok       REAL NOT NULL DEFAULT 0,
     output_per_mtok      REAL NOT NULL DEFAULT 0,
     reasoning_per_mtok   REAL NOT NULL DEFAULT 0,
-    cache_read_per_mtok  REAL NOT NULL DEFAULT 0,
-    cache_write_per_mtok REAL NOT NULL DEFAULT 0,
+    -- NULL nghĩa "chưa đặt", số 0 nghĩa "cố ý miễn phí". Hai nghĩa này PHẢI
+    -- tách được: khai NOT NULL DEFAULT 0 như bản trước thì người vận hành quên
+    -- điền là toàn bộ token cache được phục vụ không công, không một lời cảnh
+    -- báo, vì phép nhân bỏ qua mọi đơn giá bằng 0.
+    cache_read_per_mtok  REAL,
+    cache_write_per_mtok REAL,
     -- Khác NULL nghĩa là tính theo lượt gọi thay vì theo token.
     per_call_credit      REAL,
     hold_multiplier      REAL NOT NULL DEFAULT 1.5,
