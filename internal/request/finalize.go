@@ -44,10 +44,11 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		RequestBytes:    f.RequestBytes,
 		HasCacheControl: f.HasCacheControl,
 		SourceFormat:    f.SourceFormat,
+		Provider:        f.Provider,
 		// Tỷ lệ quy đổi ĐO ĐƯỢC từ dữ liệu của chính hệ, không còn là một hằng
 		// 4,0 chung cho mọi model và mọi ngôn ngữ. Đọc từ bộ nhớ chứ không hỏi
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
-		Ratio: tokens.RatioFor(f.SourceFormat),
+		Ratio: tokens.RatioFor(f.SourceFormat, f.ModelResolved),
 	})
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,

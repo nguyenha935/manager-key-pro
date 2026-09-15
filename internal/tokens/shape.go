@@ -76,16 +76,35 @@ type Raw struct {
 
 // ConventionOf chọn quy ước cho một bộ số đã gom.
 //
-// Ưu tiên BẰNG CHỨNG trong chính khung. Tên trường mà nhà cung cấp dùng nói
-// thẳng phần đệm nằm trong hay ngoài, nên khi khung có khai đệm thì không cần
-// đoán gì. Bản trước tra một bảng theo tên nhà cung cấp, mà bảng đó lại sai với
-// khung đã dịch: máy chủ dịch khung sang định dạng trình khách trước khi đưa
-// cho plugin, và phép dịch ĐỔI quy ước.
+// NHÀ CUNG CẤP QUYẾT ĐỊNH, KHÔNG PHẢI TÊN TRƯỜNG. Đây là bài học đã trả giá
+// bằng tiền thật.
 //
-// Chỉ khi khung không khai đệm nào mới tra theo định dạng trình khách. Lúc đó
-// quy ước không ảnh hưởng tiền của phần đệm (vì không có), chỉ ảnh hưởng đẳng
-// thức kiểm tổng.
-func ConventionOf(u Usage, sourceFormat string) Convention {
+// Bản trước tin vào tên trường trong khung, với lý lẽ "tên trường nói thẳng
+// phần đệm nằm trong hay ngoài". Chính bình luận của nó cũng ghi rằng máy chủ
+// dịch khung sang định dạng trình khách trước khi đưa cho plugin và phép dịch
+// ĐỔI quy ước — rồi vẫn tin tên trường. Hậu quả đo được trên bản chạy thật:
+// máy chủ dịch khung OpenAI sang tên trường Anthropic cho trình khách claude,
+// nên cờ SawSeparate bật sai và phần đệm bị cộng THÊM vào token vào thay vì
+// nằm trong đó.
+//
+// Số đo, so tổng plugin chốt với tổng máy chủ khai, trên 1.952 dòng chốt:
+//
+//	openai-compatible-hermesggate   756 lượt   lệch 2,167 lần
+//	codex                            71 lượt   lệch 1,885 lần
+//	openai-compatible-nguyễn thanh hà 111 lượt  lệch 1,863 lần
+//	claude                          955 lượt   lệch 1,005 lần
+//	ai box, nexusmmo, kiro          101 lượt   lệch 1,000 lần
+//
+// Lệch xảy ra ĐÚNG ở các nhà cung cấp có phần đệm, và đúng bằng tỷ lệ phần
+// đệm. Ba nhà cung cấp không có đệm thì khớp tuyệt đối. Đó là chữ ký của việc
+// cộng phần đệm hai lần.
+//
+// Thứ tự mới: nhà cung cấp trước, rồi mới tới tên trường và định dạng trình
+// khách làm dự phòng cho nhà cung cấp chưa biết.
+func ConventionOf(u Usage, sourceFormat, provider string) Convention {
+	if c := conventionByProvider(provider); c != ConventionUnknown {
+		return c
+	}
 	if u.SawSeparate {
 		return ConventionIndependent
 	}
@@ -99,6 +118,45 @@ func ConventionOf(u Usage, sourceFormat string) Convention {
 		return ConventionSubset
 	case "gemini", "gemini-cli", "antigravity":
 		return ConventionSeparateReasoning
+	}
+	return ConventionUnknown
+}
+
+// conventionByProvider tra quy ước theo nhà cung cấp đã thật sự phục vụ.
+//
+// Ba nhóm, và mỗi nhóm có bằng chứng riêng:
+//
+// Anthropic khai input_tokens là phần TƯƠI, phần đệm nằm ngoài. Trọng tài trên
+// dữ liệu thật: 4 trên 4 lượt của nhà cung cấp claude có lời khai của máy chủ
+// khớp đúng hình dạng tách rời.
+//
+// OpenAI và mọi cổng tương thích OpenAI khai phần đệm NẰM TRONG prompt_tokens.
+// Bằng chứng mạnh nhất là tài liệu của chính nhà cung cấp: trang giá DeepSeek
+// niêm yết "1M input tokens (cache hit)" và "1M input tokens (cache miss)" như
+// hai LOẠI của cùng một khoản input. Trọng tài trên dữ liệu thật: 36 trên 36
+// lượt của ai box và 30 trên 33 lượt của nexusmmo khớp đúng hình dạng tập con.
+//
+// Gemini khai phần suy luận nằm ngoài token ra.
+//
+// Nhà cung cấp không nằm trong ba nhóm trả ConventionUnknown, và khi đó phép
+// tra lùi về tên trường rồi định dạng trình khách như trước.
+func conventionByProvider(provider string) Convention {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		return ConventionUnknown
+	}
+	switch p {
+	case "claude", "anthropic", "kiro":
+		return ConventionIndependent
+	case "codex", "openai", "openai-response":
+		return ConventionSubset
+	case "gemini", "gemini-cli", "antigravity", "vertex":
+		return ConventionSeparateReasoning
+	}
+	// Mọi cổng tương thích OpenAI. Máy chủ đặt tên chúng là
+	// "openai-compatible-<tên>" hoặc "openai-compatibility:<tên>".
+	if strings.HasPrefix(p, "openai-compatib") {
+		return ConventionSubset
 	}
 	return ConventionUnknown
 }
@@ -248,4 +306,16 @@ func trimModel(m string) string {
 		m = strings.TrimSuffix(m, suffix)
 	}
 	return m
+}
+
+// ConventionForProvider là conventionByProvider mở ra cho gói khác dùng.
+//
+// Phép đo tỷ lệ cần nó để loại những dòng chốt mang quy ước không còn hiệu lực:
+// hình dạng token của chúng đã sai từ lúc ghi, nên đo trên chúng là học lại
+// chính cái sai. Trả chuỗi rỗng khi nhà cung cấp chưa biết.
+func ConventionForProvider(provider string) Convention {
+	if c := conventionByProvider(provider); c != ConventionUnknown {
+		return c
+	}
+	return ""
 }

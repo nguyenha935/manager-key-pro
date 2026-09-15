@@ -1,27 +1,34 @@
 package request
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
-// SettingTokenRatio là nơi cất cặp tỷ lệ đã đo, kèm cỡ mẫu và mốc đo.
+// SettingTokenRatio là nơi cất các cặp tỷ lệ đã đo, kèm cỡ mẫu và mốc đo.
 const SettingTokenRatio = "token_ratio_state"
 
-// Cỡ mẫu tối thiểu để một tỷ lệ đo được thắng mặc định.
+// Ngưỡng nhận một bộ tỷ lệ đo được.
 //
-// Hai ngưỡng chứ không một: số dòng chặn trường hợp vài request bất thường quyết
-// định tỷ lệ, còn số token chặn trường hợp hàng nghìn request tí hon cộng lại
-// vẫn không nói được gì. Cả hai chọn theo dữ liệu đang có: chiều ra hiện có
-// 1.739 dòng và 1,8 triệu token, chiều vào 201 dòng.
+// minRatioRows là cỡ mẫu tối thiểu. Nó thấp hơn bản trước vì bản đo giờ chia
+// theo từng model: một model đông khách có vài trăm lượt, model thưa thì vài
+// chục, và một bộ 30 lượt đo bằng trung vị đáng tin hơn một bộ 2.000 lượt trộn
+// mọi model đo bằng tổng chia tổng.
+//
+// ratioSpreadMax là trần độ tản của một bộ, tính bằng phân vị 75 chia phân vị
+// 25. Bộ nào tản hơn thế thì số liệu của nó không mô tả một tỷ lệ nào cả và bị
+// bỏ. Đo được trên bản chạy thật: qwen3.8-max qua đường openai có trung vị
+// 33,3 và phân vị 75 là 133,5, tức tản hơn 38 lần; các bộ lành thì tản 1,02
+// tới 1,25 lần.
 const (
-	minRatioRows   = 150
-	minRatioTokens = 50_000
+	minRatioRows    = 30
+	ratioSpreadMax  = 1.6
+	ratioGlobalRows = 150
 )
 
 // LoadRatios nạp bản đo đã lưu vào bộ nhớ.
@@ -42,6 +49,13 @@ func LoadRatios(db *store.DB) {
 	tokens.SetState(state)
 }
 
+// mẫu một lượt: tỷ lệ ký tự trên token của chính lượt đó.
+type ratioSample struct {
+	key   string
+	ratio float64
+	toks  int64
+}
+
 // MeasureRatios đo lại tỷ lệ ký tự trên token từ chính dữ liệu của hệ, rồi lưu.
 //
 // VÌ SAO ĐO ĐƯỢC MÀ KHÔNG VÒNG TRÒN: chỉ lấy các dòng nhà cung cấp CÓ khai số
@@ -49,146 +63,184 @@ func LoadRatios(db *store.DB) {
 // khai của nhà cung cấp; hai phép đo độc lập nhau, nên tỷ lệ giữa chúng là một
 // số đo thật chứ không phải hệ tự soi gương.
 //
-// VÌ SAO CHIỀU VÀO BỎ MỌI REQUEST CÓ ĐỆM: thân của một request có đệm mang cả
-// phần đã đệm, mà phần ấy không nằm trong token vào chưa đệm. Trộn chúng vào là
-// đo một tỷ lệ không tồn tại. Đây cũng đúng là điều kiện mà đường ước lượng
-// chiều vào tự áp cho mình.
+// BA ĐIỀU BẢN TRƯỚC LÀM SAI, và mỗi điều đều đo được:
 //
-// Dùng tổng chia tổng chứ không lấy trung vị: mục tiêu là TỔNG token ước lượng
-// khớp tổng token thật, và tổng chia tổng là phép duy nhất bảo đảm điều đó.
-// Trung vị hợp khi muốn sai số từng dòng nhỏ nhất, không hợp khi đang cộng tiền.
+// Một, nó lọc `has_cache_control = 0` cho chiều vào với lý lẽ "thân của request
+// có đệm mang cả phần đã đệm, mà phần ấy không nằm trong token vào chưa đệm".
+// Lý lẽ sai ở tiền đề: số ký tự của thân tương ứng TỔNG token vào, tức cả phần
+// đệm, nên phải chia cho tổng ấy chứ không phải cho phần chưa đệm. Chính phép
+// lọc mới là thứ tạo mẫu thiên lệch: nó để lại 214 lượt cho ra 5,154 ký tự một
+// token, trong khi 1.961 lượt chia đúng cho ra 3,005.
+//
+// Hai, nó dùng tổng chia tổng với lý lẽ "mục tiêu là tổng token ước lượng khớp
+// tổng token thật". Nhưng tiền được thu theo TỪNG LƯỢT, nên sai số của từng
+// lượt mới là thứ người dùng trả. Tổng chia tổng để một vài lượt có đuôi dài
+// kéo cả tỷ lệ: đo trên hermesggate cho 4,843 trong khi trung vị là 4,159 và
+// nửa số lượt nằm trong khoảng 4,074 tới 4,283.
+//
+// Ba, nó chỉ chia theo định dạng trình khách. Tỷ lệ phụ thuộc bộ tách từ của
+// MODEL: đo được 3,161 cho claude-fable-5-1 và 4,632 cho gpt-5.6-terra, lệch
+// nhau 47 phần trăm. Một tỷ lệ chung không phục vụ được cả hai.
+//
+// VÌ SAO LOẠI DÒNG CHỐT BẰNG QUY ƯỚC CŨ: tổng token vào của một dòng chốt phụ
+// thuộc quy ước đã dùng lúc chốt nó. Dòng chốt trước bản sửa quy ước mang hình
+// dạng sai, nên đo trên chúng là học lại chính cái sai. Loại bằng cách so
+// convention đã ghi với quy ước hiện hành của nhà cung cấp đó.
 func MeasureRatios(db *store.DB) (tokens.State, error) {
+	rows, err := db.SQL().Query(`
+		SELECT COALESCE(s.model, ''), COALESCE(r.source_format, ''),
+		       COALESCE(s.provider, ''), COALESCE(s.convention, ''),
+		       r.request_chars, s.uncached_input + s.cache_read + s.cache_write,
+		       s.served_chars, s.output + s.reasoning
+		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
+		 WHERE s.token_source = 'upstream' AND s.kind <> 'released'`)
+	if err != nil {
+		return tokens.State{}, fmt.Errorf("đọc dữ liệu đo tỷ lệ: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var vao, ra []ratioSample
+	for rows.Next() {
+		var (
+			model, format, provider, convention  string
+			reqChars, inTok, servedChars, outTok int64
+		)
+		if errScan := rows.Scan(&model, &format, &provider, &convention,
+			&reqChars, &inTok, &servedChars, &outTok); errScan != nil {
+			continue
+		}
+		// Dòng chốt bằng quy ước không còn hiệu lực thì không nói được gì về
+		// tỷ lệ: hình dạng token của nó đã sai từ lúc ghi.
+		if want := tokens.ConventionForProvider(provider); want != "" &&
+			convention != "" && convention != string(want) {
+			continue
+		}
+		key := model + "|" + format
+		if reqChars > 0 && inTok > 0 {
+			vao = append(vao, ratioSample{key: key, ratio: float64(reqChars) / float64(inTok), toks: inTok})
+		}
+		if servedChars > 0 && outTok > 0 {
+			ra = append(ra, ratioSample{key: key, ratio: float64(servedChars) / float64(outTok), toks: outTok})
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return tokens.State{}, fmt.Errorf("duyệt dữ liệu đo tỷ lệ: %w", errRows)
+	}
+
 	state := tokens.State{
+		Global:   tokens.DefaultRatios(),
 		ByFormat: map[string]tokens.Ratios{},
+		ByModel:  map[string]tokens.Ratios{},
 		Samples:  map[string]int64{},
 		At:       store.Now(),
 	}
 
-	global, errGlobal := measureOne(db, "")
-	if errGlobal != nil {
-		return state, errGlobal
+	// Bản chung: mọi lượt gộp lại, làm lưới đỡ cho model chưa đủ mẫu.
+	if r, n, ok := medianOf(vao, ratioGlobalRows); ok {
+		state.Global.Input = r
+		state.Samples["vào"] = n
 	}
-	state.Global = global.ratios
-	state.Samples["toàn hệ vào"] = global.inRows
-	state.Samples["toàn hệ ra"] = global.outRows
-
-	formats, errFormats := knownFormats(db)
-	if errFormats != nil {
-		return state, errFormats
+	if r, n, ok := medianOf(ra, ratioGlobalRows); ok {
+		state.Global.Output = r
+		state.Samples["ra"] = n
 	}
-	for _, format := range formats {
-		one, errOne := measureOne(db, format)
-		if errOne != nil {
-			return state, errOne
-		}
-		// Chỉ ghi đè khi CẢ HAI chiều đủ mẫu. Một định dạng đủ mẫu chiều ra mà
-		// thiếu chiều vào thì lấy chiều vào của toàn hệ, chứ không lấy một con
-		// số dựng trên mười dòng.
-		merged := one.ratios
-		if !one.enoughIn {
-			merged.Input = state.Global.Input
-		}
-		if !one.enoughOut {
-			merged.Output = state.Global.Output
-		}
-		if one.enoughIn || one.enoughOut {
-			merged.Source = "đo trên " + format
-			state.ByFormat[format] = merged
-			state.Samples[format+" vào"] = one.inRows
-			state.Samples[format+" ra"] = one.outRows
-		}
+	if state.Samples["vào"] > 0 || state.Samples["ra"] > 0 {
+		state.Global.Source = "trung vị toàn hệ"
 	}
 
-	raw, errJSON := json.Marshal(state)
-	if errJSON != nil {
-		return state, fmt.Errorf("đóng gói bản đo tỷ lệ: %w", errJSON)
+	// Bản theo từng cặp model và định dạng.
+	inByKey, outByKey := groupBy(vao), groupBy(ra)
+	for key := range unionKeys(inByKey, outByKey) {
+		r := tokens.Ratios{Source: "trung vị của " + key}
+		var n int64
+		if v, cnt, ok := medianOf(inByKey[key], minRatioRows); ok {
+			r.Input, n = v, cnt
+		}
+		if v, cnt, ok := medianOf(outByKey[key], minRatioRows); ok {
+			r.Output = v
+			if cnt > n {
+				n = cnt
+			}
+		}
+		if r.Input == 0 && r.Output == 0 {
+			continue
+		}
+		// Ô còn trống mượn bản chung, để một cặp chỉ đủ mẫu một chiều vẫn dùng
+		// được chiều ấy.
+		if r.Input == 0 {
+			r.Input = state.Global.Input
+		}
+		if r.Output == 0 {
+			r.Output = state.Global.Output
+		}
+		state.ByModel[key] = r
+		state.Samples[key] = n
 	}
-	if _, errExec := db.SQL().Exec(`
-		INSERT INTO settings (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		SettingTokenRatio, string(raw)); errExec != nil {
-		return state, fmt.Errorf("lưu bản đo tỷ lệ: %w", errExec)
+
+	if errSave := saveRatioState(db, state); errSave != nil {
+		return state, errSave
 	}
 	tokens.SetState(state)
 	return state, nil
 }
 
-type measured struct {
-	ratios              tokens.Ratios
-	inRows, outRows     int64
-	enoughIn, enoughOut bool
+// medianOf trả trung vị của một bộ mẫu, và chỉ nhận bộ đủ lớn lẫn đủ gọn.
+//
+// Độ gọn đo bằng phân vị 75 chia phân vị 25. Bộ tản quá trần không mô tả một tỷ
+// lệ nào cả, và lấy trung vị của nó là bịa ra một con số trông như đã đo.
+func medianOf(list []ratioSample, minRows int) (float64, int64, bool) {
+	if len(list) < minRows {
+		return 0, 0, false
+	}
+	vals := make([]float64, 0, len(list))
+	for _, s := range list {
+		vals = append(vals, s.ratio)
+	}
+	sort.Float64s(vals)
+	n := len(vals)
+	p25, p75 := vals[n/4], vals[(3*n)/4]
+	if p25 <= 0 || p75/p25 > ratioSpreadMax {
+		return 0, 0, false
+	}
+	median := vals[n/2]
+	if n%2 == 0 {
+		median = (vals[n/2-1] + vals[n/2]) / 2
+	}
+	if median <= 0 {
+		return 0, 0, false
+	}
+	return median, int64(n), true
 }
 
-// measureOne đo một định dạng. Chuỗi rỗng nghĩa là đo toàn hệ.
-func measureOne(db *store.DB, format string) (measured, error) {
-	out := measured{ratios: tokens.DefaultRatios()}
-	out.ratios.Source = "đo toàn hệ"
-	if format != "" {
-		out.ratios.Source = "đo trên " + format
+func groupBy(list []ratioSample) map[string][]ratioSample {
+	out := map[string][]ratioSample{}
+	for _, s := range list {
+		out[s.key] = append(out[s.key], s)
 	}
-
-	filter, args := "", []any{}
-	if format != "" {
-		filter = " AND r.source_format = ?"
-		args = append(args, format)
-	}
-
-	var (
-		inChars, inTokens   sql.NullInt64
-		outChars, outTokens sql.NullInt64
-	)
-	if err := db.SQL().QueryRow(`
-		SELECT COALESCE(sum(r.request_chars), 0), COALESCE(sum(s.uncached_input), 0), count(*)
-		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
-		 WHERE s.token_source = 'upstream' AND r.has_cache_control = 0
-		   AND r.request_chars > 0 AND s.uncached_input > 0`+filter,
-		args...).Scan(&inChars, &inTokens, &out.inRows); err != nil {
-		return out, fmt.Errorf("đo tỷ lệ chiều vào: %w", err)
-	}
-	if err := db.SQL().QueryRow(`
-		SELECT COALESCE(sum(s.served_chars), 0), COALESCE(sum(s.output), 0), count(*)
-		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
-		 WHERE s.token_source = 'upstream'
-		   AND s.served_chars > 0 AND s.output > 0`+filter,
-		args...).Scan(&outChars, &outTokens, &out.outRows); err != nil {
-		return out, fmt.Errorf("đo tỷ lệ chiều ra: %w", err)
-	}
-
-	if out.inRows >= minRatioRows && inTokens.Int64 >= minRatioTokens && inTokens.Int64 > 0 {
-		out.ratios.Input = float64(inChars.Int64) / float64(inTokens.Int64)
-		out.enoughIn = true
-	}
-	if out.outRows >= minRatioRows && outTokens.Int64 >= minRatioTokens && outTokens.Int64 > 0 {
-		out.ratios.Output = float64(outChars.Int64) / float64(outTokens.Int64)
-		out.enoughOut = true
-	}
-	out.ratios = out.ratios.Normalized()
-	if !out.enoughIn && !out.enoughOut {
-		out.ratios.Source = ""
-	}
-	return out, nil
+	return out
 }
 
-// knownFormats liệt kê các định dạng trình khách đã thấy.
-func knownFormats(db *store.DB) ([]string, error) {
-	rows, err := db.SQL().Query(`
-		SELECT source_format FROM requests
-		 WHERE source_format <> '' GROUP BY source_format`)
+func unionKeys(a, b map[string][]ratioSample) map[string]struct{} {
+	out := make(map[string]struct{}, len(a)+len(b))
+	for k := range a {
+		out[k] = struct{}{}
+	}
+	for k := range b {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
+func saveRatioState(db *store.DB, state tokens.State) error {
+	raw, err := json.Marshal(state)
 	if err != nil {
-		return nil, fmt.Errorf("đọc danh sách định dạng: %w", err)
+		return fmt.Errorf("mã hoá bản đo tỷ lệ: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	out := make([]string, 0, 4)
-	for rows.Next() {
-		var format string
-		if errScan := rows.Scan(&format); errScan != nil {
-			return nil, fmt.Errorf("đọc hàng định dạng: %w", errScan)
-		}
-		out = append(out, format)
+	if _, errExec := db.SQL().Exec(`
+		INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		SettingTokenRatio, string(raw)); errExec != nil {
+		return fmt.Errorf("lưu bản đo tỷ lệ: %w", errExec)
 	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt định dạng: %w", errRows)
-	}
-	return out, nil
+	return nil
 }

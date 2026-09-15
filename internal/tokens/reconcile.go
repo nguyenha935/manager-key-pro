@@ -39,6 +39,9 @@ type ReconcileInput struct {
 	// cấp không tính vào token vào.
 	HasCacheControl bool
 	SourceFormat    string
+	// Provider là nhà cung cấp đã thật sự phục vụ. Nó quyết định quy ước phần
+	// đệm, nên nó quan trọng hơn SourceFormat. Xem conventionByProvider.
+	Provider string
 	// Ratio là cặp tỷ lệ quy đổi ký tự sang token. Để trống thì dùng mặc định.
 	//
 	// Truyền VÀO chứ không tự tra: gói này là hàm thuần, và giữ nó thuần là lý
@@ -123,7 +126,7 @@ func Reconcile(in ReconcileInput) Result {
 		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " + in.Ratio.Note()
 	}
 
-	shape := Classify(raw, ConventionOf(in.Usage, in.SourceFormat))
+	shape := Classify(raw, ConventionOf(in.Usage, in.SourceFormat, in.Provider))
 	source := SourceUpstream
 	if note != "" {
 		source = SourceEstimated
@@ -156,7 +159,7 @@ func estimateShape(in ReconcileInput) Shape {
 		Output:        output,
 		Total:         input + output,
 		Quality:       QualityUnclassified,
-		Convention:    ConventionOf(in.Usage, in.SourceFormat),
+		Convention:    ConventionOf(in.Usage, in.SourceFormat, in.Provider),
 	}
 }
 

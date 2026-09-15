@@ -93,6 +93,15 @@ type State struct {
 	// ByFormat là cặp riêng của từng định dạng. Chiều ra của claude và openai
 	// lệch nhau khoảng 23 phần trăm nên tách ra là đáng.
 	ByFormat map[string]Ratios `json:"by_format,omitempty"`
+	// ByModel là cặp riêng của từng cặp model và định dạng, khoá "model|định
+	// dạng". Đây là bản CHÍNH XÁC NHẤT và được tra trước hai bản kia.
+	//
+	// Tỷ lệ ký tự trên token là tính chất của bộ tách từ của MODEL, nên nó đổi
+	// theo model chứ không theo định dạng trình khách: đo được 3,161 cho
+	// claude-fable-5-1 và 4,632 cho gpt-5.6-terra, lệch nhau 47 phần trăm. Và
+	// cùng một model qua hai định dạng cũng lệch: claude-opus-5 cho 3,325 qua
+	// đường claude và 3,453 qua đường openai.
+	ByModel map[string]Ratios `json:"by_model,omitempty"`
 	// Samples ghi cỡ mẫu để người đọc biết con số đáng tin tới đâu.
 	Samples map[string]int64 `json:"samples,omitempty"`
 	At      int64            `json:"at"`
@@ -111,6 +120,9 @@ func SetState(s State) {
 	for k, v := range s.ByFormat {
 		s.ByFormat[k] = v.Normalized()
 	}
+	for k, v := range s.ByModel {
+		s.ByModel[k] = v.Normalized()
+	}
 	stateMu.Lock()
 	measured = s
 	stateMu.Unlock()
@@ -127,9 +139,15 @@ func CurrentState() State {
 //
 // Chưa đo được gì thì trả mặc định, và mặc định cũng là số đo thật chứ không
 // phải số tròn cho đẹp.
-func RatioFor(sourceFormat string) Ratios {
+func RatioFor(sourceFormat, model string) Ratios {
 	stateMu.RLock()
 	defer stateMu.RUnlock()
+	// Bản riêng của cặp model và định dạng là bản sát nhất, nên nó đi trước.
+	if model != "" {
+		if r, ok := measured.ByModel[model+"|"+sourceFormat]; ok {
+			return r
+		}
+	}
 	if r, ok := measured.ByFormat[sourceFormat]; ok {
 		return r
 	}
@@ -145,8 +163,8 @@ func RatioFor(sourceFormat string) Ratios {
 // của màn hình log tự chia cho 4, nên sửa hằng số ở gói này không làm màn hình
 // đổi theo, đúng kiểu "hai bảng đọc hai công thức" mà gói này sinh ra để chấm
 // dứt.
-func EstimateFrom(chars int64, sourceFormat string, output bool) int64 {
-	r := RatioFor(sourceFormat)
+func EstimateFrom(chars int64, sourceFormat, model string, output bool) int64 {
+	r := RatioFor(sourceFormat, model)
 	if output {
 		return estimateFromChars(chars, r.Output)
 	}
