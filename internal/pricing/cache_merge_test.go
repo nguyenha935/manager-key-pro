@@ -40,11 +40,12 @@ func putBaseCache(t *testing.T, db *store.DB, source, model string, in, out floa
 
 func usdPtr(v float64) *float64 { return &v }
 
-// TestONaoThieuThiMuonONayCuaNguonKhac là phép kiểm chính của đợt này.
+// TestRouterBanLaiKhongGhiDeGiaChinhHang dựng đúng hình dạng đã đo trên bản
+// chạy thật, và khẳng định luật ĐÃ ĐẢO của đợt này.
 //
-// Dựng đúng hình dạng đã đo trên production: nguồn endpoint thắng mọi danh mục
-// công khai nhưng KHÔNG nêu giá ghi cache, còn models.dev thì có.
-func TestONaoThieuThiMuonONayCuaNguonKhac(t *testing.T) {
+// Trước đợt này nguồn endpoint thắng mọi danh mục công khai, nên hệ thu 1,0 đô
+// vào theo api.xkiro.com trong khi models.dev và litellm đều khai 2,0.
+func TestRouterBanLaiKhongGhiDeGiaChinhHang(t *testing.T) {
 	db := newDB(t)
 	putBaseCache(t, db, "provider:api.xkiro.com", "gpt-thu", 1.0, 4.0, usdPtr(0.125), nil, false)
 	putBaseCache(t, db, "models.dev", "gpt-thu", 2.0, 8.0, usdPtr(0.2), usdPtr(2.5), true)
@@ -53,21 +54,20 @@ func TestONaoThieuThiMuonONayCuaNguonKhac(t *testing.T) {
 	if err != nil {
 		t.Fatalf("giải giá: %v", err)
 	}
-	// Nguồn endpoint vẫn thắng ở ba ô nó có số.
-	if got.Origin != "base:provider:api.xkiro.com" {
-		t.Fatalf("xuất xứ = %q, nguồn endpoint phải thắng", got.Origin)
+	if got.Origin != "base:models.dev" {
+		t.Fatalf("xuất xứ = %q, danh mục công khai phải thắng router bán lại", got.Origin)
 	}
-	if got.InputPerMtok != 1_000_000 {
-		t.Fatalf("giá vào = %v, muốn 1000000 của nguồn thắng", got.InputPerMtok)
+	if got.InputPerMtok != 2_000_000 {
+		t.Fatalf("giá vào = %v, muốn 2000000 của models.dev", got.InputPerMtok)
 	}
-	if got.CacheReadPerMtok != 125_000 {
-		t.Fatalf("giá đọc cache = %v, muốn 125000 của nguồn thắng", got.CacheReadPerMtok)
+	if got.CacheReadPerMtok != 200_000 {
+		t.Fatalf("giá đọc cache = %v, muốn 200000 của models.dev", got.CacheReadPerMtok)
 	}
-	// Ô nguồn thắng bỏ trống được mượn của models.dev, KHÔNG rơi về giá vào.
 	if got.CacheWritePerMtok != 2_500_000 {
-		t.Fatalf("giá ghi cache = %v, muốn 2500000 mượn của models.dev", got.CacheWritePerMtok)
+		t.Fatalf("giá ghi cache = %v, muốn 2500000 của models.dev", got.CacheWritePerMtok)
 	}
-	if got.CacheWriteFrom != "models.dev" {
+	// Không còn mượn ô của nguồn khác: cả bốn ô đến từ cùng một bậc.
+	if got.CacheWriteFrom != "" {
 		t.Fatalf("xuất xứ ô ghi cache = %q, phải nói rõ là mượn của models.dev", got.CacheWriteFrom)
 	}
 	if got.CacheReadFrom != "" {
