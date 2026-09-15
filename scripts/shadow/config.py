@@ -32,6 +32,10 @@ cfg["openai-compatibility"] = [{
 }]
 
 cfg["port"] = int(os.environ["PORT"])
+# CHỈ nghe loopback. Không có khoá này, máy chủ bind mọi interface và một bản
+# bóng đã mở cổng ra mạng nội bộ suốt sáu tiếng ngày 2026-09-15. up.sh kiểm lại
+# bằng ss sau khi chạy, vì tên khoá có thể đổi giữa các bản máy chủ.
+cfg["host"] = "127.0.0.1"
 cfg["auth-dir"] = root + "/auth"
 cfg["debug"] = False
 cfg["plugins"]["dir"] = root + "/plugins"

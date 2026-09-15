@@ -11,10 +11,14 @@ import (
 // priceRow là một hàng bảng giá. PerCallCredit là con trỏ vì khác NULL nghĩa là
 // tính theo lượt gọi thay vì theo token, và 0 không nói được điều đó.
 type priceRow struct {
-	Model            string  `json:"model"`
-	InputPerMtok     float64 `json:"input_per_mtok"`
-	OutputPerMtok    float64 `json:"output_per_mtok"`
-	ReasoningPerMtok float64 `json:"reasoning_per_mtok"`
+	Model string `json:"model"`
+	// Ba ô giá cũng là con trỏ, cùng lý do như hai ô cache: để trống nghĩa là
+	// "chưa đặt", và khi đó hàng này CHỈ mang hệ số, phần giá vẫn lấy từ bảng
+	// giá nền. Trước đây để trống thành 0, nên muốn đổi riêng hệ số hold thì
+	// buộc phải điền lại cả đơn giá, và quên điền là biến model thành miễn phí.
+	InputPerMtok     *float64 `json:"input_per_mtok"`
+	OutputPerMtok    *float64 `json:"output_per_mtok"`
+	ReasoningPerMtok *float64 `json:"reasoning_per_mtok"`
 	// Con trỏ để phân biệt "chưa đặt" (không gửi, hoặc null) với "cố ý miễn
 	// phí" (gửi số 0). Hai nghĩa này quyết định hai hành vi khác hẳn nhau ở
 	// đường tra giá, nên chúng không được gộp làm một.
@@ -83,9 +87,20 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if in.HoldMultiplier <= 0 {
 		in.HoldMultiplier = 1.5
 	}
-	rate := pricing.Rate{
-		InputPerMtok: in.InputPerMtok, OutputPerMtok: in.OutputPerMtok,
-		ReasoningPerMtok: in.ReasoningPerMtok, HoldMultiplier: in.HoldMultiplier,
+	// Hàng chỉ mang hệ số: không có giá vào lẫn giá ra. Nó hợp lệ, và phép canh
+	// đơn giá bên dưới không áp cho nó vì không có đơn giá nào để canh.
+	chiHeSo := in.InputPerMtok == nil && in.OutputPerMtok == nil
+	rate := pricing.Rate{HoldMultiplier: in.HoldMultiplier}
+	if in.InputPerMtok != nil {
+		rate.InputPerMtok = *in.InputPerMtok
+	}
+	if in.OutputPerMtok != nil {
+		rate.OutputPerMtok = *in.OutputPerMtok
+	}
+	if in.ReasoningPerMtok != nil {
+		rate.ReasoningPerMtok = *in.ReasoningPerMtok
+	} else if in.OutputPerMtok != nil {
+		rate.ReasoningPerMtok = *in.OutputPerMtok
 	}
 	if in.PerCallCredit != nil {
 		rate.PerCallCredit = *in.PerCallCredit
@@ -95,19 +110,28 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if in.CacheReadPerMtok != nil {
 		rate.CacheReadPerMtok = *in.CacheReadPerMtok
 	} else {
-		rate.CacheReadPerMtok = in.InputPerMtok
+		rate.CacheReadPerMtok = rate.InputPerMtok
 	}
 	if in.CacheWritePerMtok != nil {
 		rate.CacheWritePerMtok = *in.CacheWritePerMtok
 	} else {
-		rate.CacheWritePerMtok = in.InputPerMtok
+		rate.CacheWritePerMtok = rate.InputPerMtok
 	}
 	// Giá không dùng được thì chặn ngay ở cửa: một hàng giá âm hay toàn số 0 sẽ
 	// đi thẳng vào đường tính tiền và không ai thấy nó cho tới lúc đối soát.
-	if !pricing.Valid(rate) {
+	if !chiHeSo && !pricing.Valid(rate) {
 		return nil, fmt.Errorf("%w: đơn giá không dùng được", errBadRequest)
 	}
-	var perCall, cacheRead, cacheWrite any
+	if chiHeSo {
+		// Hàng chỉ mang hệ số phải có chỗ để sửa: không có giá nền thì nó không
+		// thành giá, và model sẽ rơi xuống chưa có giá mà người vận hành không
+		// hiểu vì sao.
+		if _, errBase := pricing.Resolve(a.DB, model); errBase != nil {
+			return nil, fmt.Errorf(
+				"%w: model này chưa có giá nền nào, phải đặt cả đơn giá", errBadRequest)
+		}
+	}
+	var perCall, cacheRead, cacheWrite, inVal, outVal, reasonVal any
 	if in.PerCallCredit != nil {
 		perCall = *in.PerCallCredit
 	}
@@ -116,6 +140,16 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	}
 	if in.CacheWritePerMtok != nil {
 		cacheWrite = *in.CacheWritePerMtok
+	}
+	if in.InputPerMtok != nil {
+		inVal = *in.InputPerMtok
+	}
+	if in.OutputPerMtok != nil {
+		outVal = *in.OutputPerMtok
+		reasonVal = *in.OutputPerMtok
+	}
+	if in.ReasoningPerMtok != nil {
+		reasonVal = *in.ReasoningPerMtok
 	}
 	// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
 	// không bao giờ được đè lên quyết định của người vận hành.
@@ -134,7 +168,7 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 			hold_multiplier = excluded.hold_multiplier,
 			origin = 'admin',
 			updated_at = excluded.updated_at`,
-		model, rate.InputPerMtok, rate.OutputPerMtok, rate.ReasoningPerMtok,
+		model, inVal, outVal, reasonVal,
 		cacheRead, cacheWrite, perCall, rate.HoldMultiplier,
 		store.Now()); errExec != nil {
 		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)

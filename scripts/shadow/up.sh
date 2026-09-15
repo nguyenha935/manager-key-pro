@@ -45,7 +45,11 @@ fi
 
 cd "$ROOT"
 setsid nohup "$BIN" -config "$ROOT/config.yaml" > "$ROOT/out.log" 2>&1 < /dev/null &
+SHADOW_PID=$!
 disown
+# Ghi PID ra tệp. down.sh dừng bằng CHÍNH pid này, không bằng mẫu dòng lệnh:
+# xem đầu down.sh để biết vì sao.
+echo "$SHADOW_PID" > "$ROOT/shadow.pid"
 
 for i in $(seq 1 40); do
     sleep 1
@@ -64,5 +68,21 @@ done
 REFRESH="$(grep -ci 'credential refresh' "$ROOT/out.log" || true)"
 echo "số lần làm mới credential: $REFRESH (phải là 0)"
 [ "$REFRESH" -eq 0 ] || { echo "PHÁ LUẬT AN TOÀN, dừng bản bóng" >&2; "$(dirname "$0")/down.sh"; exit 1; }
+
+# Cổng phải CHỈ nghe trên loopback. Kiểm bằng ss chứ không tin vào cấu hình:
+# tên khoá bind có thể đổi giữa các bản máy chủ, và một bản bóng mở ra mạng thì
+# nguy hiểm hơn là không có bản bóng.
+if ss -lptn 2>/dev/null | grep -qE "[^0-9.]0\.0\.0\.0:$PORT|[^0-9.]\*:$PORT"; then
+    echo "bản bóng đang nghe NGOÀI loopback ở cổng $PORT, dừng lại" >&2
+    "$(dirname "$0")/down.sh"
+    exit 1
+fi
+
+# Hạn sống, để một bản bị bỏ quên không chạy suốt nhiều giờ. Tiến trình canh
+# giờ chết theo bản bóng vì nó chỉ ngủ rồi gọi down.sh.
+TTL="${SHADOW_TTL:-1800}"
+( sleep "$TTL"; [ -f "$ROOT/shadow.pid" ] && "$(dirname "$0")/down.sh" >/dev/null 2>&1 ) &
+disown
+echo "hạn sống: ${TTL}s"
 
 echo "binary: $(head -1 "$ROOT/out.log")"

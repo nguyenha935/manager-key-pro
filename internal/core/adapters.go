@@ -170,15 +170,16 @@ func (s settingsAdapter) FullLogRetentionHours() int {
 	return 72
 }
 
-// SettingHoldScale là khoá cài đặt giữ hệ số hold.
-const SettingHoldScale = "hold_scale"
+// SettingHoldScale là khoá cài đặt giữ hệ số hold. Tên thật ở gói giá, giữ ở
+// đây để những nơi đã gọi tên này không phải đổi.
+const SettingHoldScale = pricing.SettingHoldScale
 
-// HoldScale đọc hệ số hold. Chuỗi rỗng là chưa ai đặt, trả mặc định; một số 0
-// ghi rõ ràng là người vận hành tắt hold.
 func (s settingsAdapter) TrustedIPHeader() string {
 	return strings.TrimSpace(settingString(s.db, SettingTrustedIPHeader))
 }
 
+// HoldScale đọc hệ số hold. Chuỗi rỗng là chưa ai đặt, trả mặc định; một số 0
+// ghi rõ ràng là người vận hành tắt hold, và đó là một giá trị hợp lệ.
 func (s settingsAdapter) HoldScale() float64 {
 	raw := strings.TrimSpace(settingString(s.db, SettingHoldScale))
 	if raw == "" {
