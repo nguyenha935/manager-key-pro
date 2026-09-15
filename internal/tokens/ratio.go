@@ -1,0 +1,154 @@
+package tokens
+
+import (
+	"fmt"
+	"sync"
+)
+
+// Tỷ lệ quy đổi ký tự sang token, dùng khi PHẢI tự ước lượng.
+//
+// VÌ SAO TÁCH HAI CHIỀU. Bản trước dùng đúng một hằng 4,0 cho cả chiều vào lẫn
+// chiều ra, cho mọi model và mọi ngôn ngữ. Đo trên dữ liệu thật của chính hệ
+// này, chỉ lấy các dòng nhà cung cấp CÓ khai số liệu:
+//
+//	chiều ra  : 2,799 ký tự một token (1.739 dòng) — claude 2,788, openai 3,444
+//	chiều vào : 4,952 ký tự một token (201 dòng, chỉ các request không đệm)
+//
+// Hai chiều lệch nhau gần gấp đôi, nên một hằng chung sai ít nhất một chiều.
+// Chiều ra chủ yếu là mã nguồn, JSON tham số công cụ và tiếng Việt, đều ngắn
+// hơn văn xuôi tiếng Anh nhiều.
+//
+// VÌ SAO VẪN DỰNG LẠI ĐƯỢC PHÉP TÍNH. Bình luận của bản trước từ chối học tỷ lệ
+// vì "một tỷ lệ học được sẽ trôi theo dữ liệu và làm hai lần chạy cùng một bộ
+// số cho hai kết quả". Lo ngại đó đúng và được giữ nguyên bằng cách khác: mỗi
+// dòng chốt có ước lượng đều GHI LẠI tỷ lệ đã dùng vào cột token_note, nên phép
+// tính của một dòng dựng lại được bất kỳ lúc nào, mà tỷ lệ vẫn bám dữ liệu thật.
+const (
+	// DefaultInputCharsPerToken và DefaultOutputCharsPerToken là số đo ngày
+	// 2026-09-15 trên 201 và 1.739 dòng. Chúng chỉ là điểm xuất phát: hệ tự đo
+	// lại từ dữ liệu của chính nó và ghi đè khi mẫu đủ lớn.
+	DefaultInputCharsPerToken  = 4.95
+	DefaultOutputCharsPerToken = 2.80
+
+	// Khoảng tin được của một tỷ lệ. Ngoài khoảng này là dữ liệu hỏng chứ không
+	// phải một ngôn ngữ lạ: một token không thể ngắn hơn một ký tự theo bất kỳ
+	// bộ mã hoá nào đang dùng, và 40 là chính ngưỡng nghi ngờ MaxBytesPerToken.
+	minCharsPerToken = 1.0
+	maxCharsPerToken = 40.0
+)
+
+// Ratios là cặp tỷ lệ dùng cho một lượt.
+type Ratios struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+	// Source nói cặp số này đo từ đâu, để ghi vào token_note. Rỗng nghĩa là
+	// mặc định dựng trong mã.
+	Source string `json:"source,omitempty"`
+}
+
+// DefaultRatios là cặp dùng khi chưa đo được gì.
+func DefaultRatios() Ratios {
+	return Ratios{Input: DefaultInputCharsPerToken, Output: DefaultOutputCharsPerToken}
+}
+
+// Normalized trả về một cặp chắc chắn dùng được: ô nào ngoài khoảng tin được
+// thì rơi về mặc định.
+//
+// Không báo lỗi ở đây là có chủ đích. Đây là đường chốt tiền của một request
+// thật; một con số cấu hình hỏng không được làm hỏng lượt gọi, nó chỉ được mất
+// quyền ảnh hưởng.
+func (r Ratios) Normalized() Ratios {
+	out := r
+	if !usableRatio(out.Input) {
+		out.Input = DefaultInputCharsPerToken
+	}
+	if !usableRatio(out.Output) {
+		out.Output = DefaultOutputCharsPerToken
+	}
+	if out.Input != r.Input || out.Output != r.Output {
+		out.Source = ""
+	}
+	return out
+}
+
+func usableRatio(v float64) bool {
+	return v >= minCharsPerToken && v <= maxCharsPerToken
+}
+
+// Note mô tả cặp tỷ lệ bằng chữ, để dán vào lý do của một dòng đã ước lượng.
+func (r Ratios) Note() string {
+	where := r.Source
+	if where == "" {
+		where = "mặc định"
+	}
+	return fmt.Sprintf("tỷ lệ %.2f ký tự một token vào và %.2f ra (%s)", r.Input, r.Output, where)
+}
+
+// ---------------------------------------------------------- bản đo đang dùng
+
+// State là bản đo đã lưu, cộng cả cặp riêng của từng định dạng trình khách.
+type State struct {
+	// Global là cặp dùng khi định dạng của lượt gọi chưa đủ mẫu riêng.
+	Global Ratios `json:"global"`
+	// ByFormat là cặp riêng của từng định dạng. Chiều ra của claude và openai
+	// lệch nhau khoảng 23 phần trăm nên tách ra là đáng.
+	ByFormat map[string]Ratios `json:"by_format,omitempty"`
+	// Samples ghi cỡ mẫu để người đọc biết con số đáng tin tới đâu.
+	Samples map[string]int64 `json:"samples,omitempty"`
+	At      int64            `json:"at"`
+}
+
+// Bản đo giữ trong bộ nhớ, để đường chốt tiền không phải đọc cơ sở dữ liệu mỗi
+// lượt. Gói này vẫn không biết gì về cơ sở dữ liệu: ai đo được thì gọi SetState.
+var (
+	stateMu  sync.RWMutex
+	measured State
+)
+
+// SetState nạp bản đo. Ô nào ngoài khoảng tin được sẽ tự rơi về mặc định.
+func SetState(s State) {
+	s.Global = s.Global.Normalized()
+	for k, v := range s.ByFormat {
+		s.ByFormat[k] = v.Normalized()
+	}
+	stateMu.Lock()
+	measured = s
+	stateMu.Unlock()
+}
+
+// CurrentState trả bản đo đang dùng, để màn hình nói được con số đến từ đâu.
+func CurrentState() State {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return measured
+}
+
+// RatioFor trả cặp tỷ lệ dùng cho một định dạng trình khách.
+//
+// Chưa đo được gì thì trả mặc định, và mặc định cũng là số đo thật chứ không
+// phải số tròn cho đẹp.
+func RatioFor(sourceFormat string) Ratios {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	if r, ok := measured.ByFormat[sourceFormat]; ok {
+		return r
+	}
+	if usableRatio(measured.Global.Input) || usableRatio(measured.Global.Output) {
+		return measured.Global.Normalized()
+	}
+	return DefaultRatios()
+}
+
+// EstimateFrom quy đổi một số ký tự sang token theo tỷ lệ của một định dạng.
+//
+// Có mặt ở đây để KHÔNG tầng nào tự viết lại phép chia. Bản trước để câu SQL
+// của màn hình log tự chia cho 4, nên sửa hằng số ở gói này không làm màn hình
+// đổi theo, đúng kiểu "hai bảng đọc hai công thức" mà gói này sinh ra để chấm
+// dứt.
+func EstimateFrom(chars int64, sourceFormat string, output bool) int64 {
+	r := RatioFor(sourceFormat)
+	if output {
+		return estimateFromChars(chars, r.Output)
+	}
+	return estimateFromChars(chars, r.Input)
+}

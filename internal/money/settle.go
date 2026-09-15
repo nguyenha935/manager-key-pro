@@ -21,8 +21,14 @@ type SettleInput struct {
 	AuthID     string
 	Provider   string
 
-	Shape        tokens.Shape
-	TokenSource  string
+	Shape       tokens.Shape
+	TokenSource string
+	// TokenNote là VÌ SAO con số token của dòng này ra như vậy.
+	//
+	// Reconcile đã tính sẵn chuỗi này từ lâu rồi bị vứt ngay trong cùng một
+	// hàm: không trường nào nhận, không cột nào lưu. Đúng chỗ câu hỏi "vì sao
+	// dòng này là ước lượng" phải trả lời được thì không còn gì để trả lời.
+	TokenNote    string
 	ServedChars  int64
 	Price        pricing.Resolved
 	Multiplier   float64
@@ -115,14 +121,14 @@ func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
 		INSERT INTO settlements (
 			request_id, attempt_key, kind, key_id, user_id, model, auth_id, provider,
 			uncached_input, cache_read, cache_write, output, reasoning, unclassified,
-			total_tokens, token_source, token_quality, convention, served_chars,
+			total_tokens, token_source, token_quality, token_note, convention, served_chars,
 			rate_json, multiplier, cost_micro, settled_at, settled_by)
-		VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?)
 		ON CONFLICT (request_id, attempt_key) DO NOTHING`,
 		in.RequestID, in.AttemptKey, in.Kind, in.KeyID, in.UserID, in.Model, in.AuthID, in.Provider,
 		in.Shape.UncachedInput, in.Shape.CacheRead, in.Shape.CacheWrite,
 		in.Shape.Output, in.Shape.Reasoning, in.Shape.Unclassified,
-		in.Shape.Total, in.TokenSource, string(in.Shape.Quality), string(in.Shape.Convention),
+		in.Shape.Total, in.TokenSource, string(in.Shape.Quality), in.TokenNote, string(in.Shape.Convention),
 		in.ServedChars, snapshot, in.Multiplier, cost, at, in.SettledBy)
 	if err != nil {
 		return false, fmt.Errorf("ghi dòng chốt %s/%s: %w", in.RequestID, in.AttemptKey, err)

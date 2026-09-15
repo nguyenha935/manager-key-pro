@@ -134,6 +134,11 @@ func (a *App) Boot(cfg config.Config) error {
 	// người vận hành bấm nút. Không còn vòng định kỳ nào trong plugin.
 	pricing.SetHostConfigPath(a.Cfg.CPAConfigPath)
 
+	// Nạp bản đo tỷ lệ token của lần chạy trước NGAY tại đây, đồng bộ: request
+	// đầu tiên có thể tới trước khi lượt đo lại kịp chạy, và nó phải dùng con
+	// số đã đo chứ không phải mặc định.
+	request.LoadRatios(a.DB)
+
 	a.booted = true
 	go a.firstRefresh()
 	return nil
@@ -159,6 +164,15 @@ func (a *App) firstRefresh() {
 	}
 	a.refreshCatalog(true)
 	pricing.RequestSync(a.DB, "khởi động")
+	// Đo lại tỷ lệ quy đổi ký tự sang token từ dữ liệu của chính hệ. Đặt ở đây
+	// vì nó cùng loại việc với lượt đồng bộ giá: làm tươi những con số mà đường
+	// chốt tiền dựa vào, ngoài đường nóng, sau khi máy chủ đã sẵn sàng.
+	if state, err := request.MeasureRatios(a.DB); err != nil {
+		log.Printf("[mkp] đo tỷ lệ token: %v", err)
+	} else {
+		log.Printf("[mkp] tỷ lệ token: %.2f ký tự một token vào, %.2f ra, %d định dạng có bản riêng",
+			state.Global.Input, state.Global.Output, len(state.ByFormat))
+	}
 }
 
 // hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.

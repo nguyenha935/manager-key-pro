@@ -9,6 +9,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // CloseOrphans đóng những request còn treo từ lần chạy trước.
@@ -58,6 +59,14 @@ func (e *Engine) CloseOrphans() (int, error) {
 				RequestID: o.id, AttemptKey: money.AttemptKeyServed,
 				Kind: money.KindReleased, KeyID: o.keyID, UserID: o.userID,
 				Model: o.model, Price: pricing.Resolved{}, Multiplier: 1,
+				// Nói rõ là KHÔNG CÓ số liệu, thay vì để cột trống.
+				//
+				// Cột khai NOT NULL DEFAULT '' nên chuỗi rỗng lọt qua lặng lẽ:
+				// đo được 49 dòng mang nguồn token rỗng, ngoài cả ba giá trị đã
+				// khai, và bộ lọc theo nguồn token trên màn hình log không bao
+				// giờ tìm ra chúng.
+				TokenSource:      string(tokens.SourceNone),
+				TokenNote:        "tiến trình dừng khi request đang chạy, không có số liệu nào để chốt",
 				OverflowToWallet: overflow, SettledBy: ByBoot, At: at,
 			}); errSettle != nil {
 				return errSettle
