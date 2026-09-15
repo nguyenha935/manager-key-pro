@@ -13,6 +13,7 @@ type Handlers interface {
 	Complete(payload []byte) ([]byte, error)
 	Usage(payload []byte) ([]byte, error)
 	SchedulerPick(payload []byte) ([]byte, error)
+	VisibleModels(payload []byte) ([]byte, error)
 	ManagementRegister() ([]byte, error)
 	ManagementHandle(payload []byte) ([]byte, error)
 	Close() error
