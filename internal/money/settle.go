@@ -33,6 +33,9 @@ type SettleInput struct {
 	Price        pricing.Resolved
 	Multiplier   float64
 	RateSnapshot string
+	// TokenRatio là tỷ lệ quy đổi ký tự sang token đã dùng cho dòng này, để
+	// ảnh chụp dựng lại được cả phép đếm token chứ chỉ riêng đơn giá.
+	TokenRatio pricing.TokenRatio
 
 	OverflowToWallet bool
 	SettledBy        string
@@ -115,7 +118,7 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
 	snapshot := in.RateSnapshot
 	if snapshot == "" {
-		snapshot = pricing.Snapshot(in.Price, in.Multiplier)
+		snapshot = pricing.Snapshot(in.Price, in.Multiplier, in.TokenRatio)
 	}
 	res, err := tx.Exec(`
 		INSERT INTO settlements (

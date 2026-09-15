@@ -569,7 +569,12 @@ const LOG_COLS = [
   {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : '-'); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(fmtMs(l.ttft_ms))},
-  {id:'input', title:'Vào', r:true, render: l => fmtInt(l.input_tokens)},
+  /* Cột này là TỔNG token vào của nhà cung cấp, tức đã gồm cả phần đệm. Ba
+   * khoản trong đó có ba đơn giá khác nhau, nên hàng dưới nói rõ phần nào là
+   * đệm; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache. */
+  {id:'input', title:'Vào', r:true,
+   render: l => { const d = Number(l.cache_read||0) + Number(l.cache_write||0);
+     return d > 0 ? two(fmtInt(l.input_tokens), 'gồm ' + fmtInt(d) + ' đệm') : fmtInt(l.input_tokens); }},
   {id:'output', title:'Ra', r:true, render: l => fmtInt(l.output_tokens)},
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},

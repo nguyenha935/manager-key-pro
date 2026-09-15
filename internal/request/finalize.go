@@ -37,6 +37,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		return
 	}
 
+	ratio := tokens.RatioFor(f.SourceFormat, f.ModelResolved)
 	result := tokens.Reconcile(tokens.ReconcileInput{
 		Usage:           f.Usage,
 		ServedChars:     f.ServedChars,
@@ -48,7 +49,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		// Tỷ lệ quy đổi ĐO ĐƯỢC từ dữ liệu của chính hệ, không còn là một hằng
 		// 4,0 chung cho mọi model và mọi ngôn ngữ. Đọc từ bộ nhớ chứ không hỏi
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
-		Ratio: tokens.RatioFor(f.SourceFormat, f.ModelResolved),
+		Ratio: ratio,
 	})
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,
@@ -87,7 +88,9 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	multiplier := pricing.EffectiveMultiplier(e.DB, f.Provider, f.SelectedAuthID, f.KeyID)
 	// Ảnh chụp đơn giá phải mang chính hệ số vừa dùng để tính tiền, nếu không
 	// hàng chốt không dựng lại được phép tính của chính nó.
-	snapshot := pricing.Snapshot(f.Price, multiplier)
+	snapshot := pricing.Snapshot(f.Price, multiplier, pricing.TokenRatio{
+		Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
+	})
 
 	at := store.Now()
 	err := e.DB.Tx(func(tx *sql.Tx) error {

@@ -91,12 +91,22 @@ const SettingHoldScale = "hold_scale"
 // đổi số tiền thu trước của một hệ đang chạy.
 const DefaultHoldScale = 1.0
 
+// TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt.
+//
+// Gói giá khai lại kiểu này thay vì nhập gói token, vì gói token nhập gói giá ở
+// đường ngược lại. Chỉ hai con số, nên chép rẻ hơn là vòng nhập.
+type TokenRatio struct {
+	Input  float64 `json:"input,omitempty"`
+	Output float64 `json:"output,omitempty"`
+	Source string  `json:"source,omitempty"`
+}
+
 // Snapshot là ảnh chụp đơn giá đã dùng, cất vào hàng chốt tiền.
 //
 // Sửa bảng giá về sau không được làm đổi con số đã chốt, và phép tính đã chốt
 // phải dựng lại được từ chính hàng đó. Vì vậy đơn giá được cất cùng, chứ không
 // tra lại lúc đọc.
-func Snapshot(r Resolved, multiplier float64) string {
+func Snapshot(r Resolved, multiplier float64, ratio TokenRatio) string {
 	raw, err := json.Marshal(struct {
 		Rate
 		Model      string  `json:"model"`
@@ -104,7 +114,11 @@ func Snapshot(r Resolved, multiplier float64) string {
 		Origin     string  `json:"origin"`
 		Revision   string  `json:"revision,omitempty"`
 		Multiplier float64 `json:"multiplier"`
-	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier})
+		// Tỷ lệ quy đổi ký tự sang token ĐÃ DÙNG cho dòng này. Nó đổi theo dữ
+		// liệu của hệ, nên thiếu nó thì một dòng chốt cũ không dựng lại được
+		// phép tính: đơn giá thì có ảnh chụp, còn số token thì không.
+		TokenRatio TokenRatio `json:"token_ratio,omitempty"`
+	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier, ratio})
 	if err != nil {
 		return ""
 	}

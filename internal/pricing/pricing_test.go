@@ -277,7 +277,7 @@ func TestAnhChupDonGiaDungLaiDuocPhepTinh(t *testing.T) {
 		Rate:  Rate{InputPerMtok: 3_000_000, OutputPerMtok: 15_000_000, HoldMultiplier: 1.5},
 		Model: "m", Matched: "m", Origin: "admin",
 	}
-	snapshot := Snapshot(resolved, 1.25)
+	snapshot := Snapshot(resolved, 1.25, TokenRatio{Input: 3.2, Output: 1.4, Source: "kiểm thử"})
 	back, ok := ParseSnapshot(snapshot)
 	if !ok {
 		t.Fatal("không đọc lại được ảnh chụp đơn giá")

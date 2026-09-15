@@ -164,7 +164,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// Tiền thật dùng hệ số tính lại lúc chốt, khi đã biết đủ ba phạm vi. Xem
 	// finalize.
 	f.Multiplier = pricing.EffectiveMultiplier(e.DB, "", "", key.ID)
-	f.RateSnapshot = pricing.Snapshot(resolved, f.Multiplier)
+	f.RateSnapshot = pricing.Snapshot(resolved, f.Multiplier, pricing.TokenRatio{})
 
 	// Làm mới chu kỳ TRƯỚC khi hỏi gói nào còn dùng được.
 	//

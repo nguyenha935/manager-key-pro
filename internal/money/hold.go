@@ -145,7 +145,9 @@ func writeHold(tx *sql.Tx, in HoldInput, h Hold, at int64) error {
 			group_id, wallet_micro, rate_json, key_multiplier, created_at)
 		VALUES (?,?,?,?,?,'open',?,?,?,?,?)`,
 		in.RequestID, in.KeyID, in.UserID, in.Model, h.Source,
-		h.GroupID, h.WalletMicro, pricing.Snapshot(in.Price, in.Multiplier),
+		h.GroupID, h.WalletMicro, // Lúc giữ chỗ chưa có lượt nào chạy, nên chưa có tỷ lệ token nào
+		// đã dùng. Ảnh chụp ở đây chỉ cần đơn giá.
+		pricing.Snapshot(in.Price, in.Multiplier, pricing.TokenRatio{}),
 		in.Multiplier, at)
 	if err != nil {
 		return fmt.Errorf("ghi phần giữ chỗ %s: %w", in.RequestID, err)
