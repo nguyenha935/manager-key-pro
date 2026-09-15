@@ -107,3 +107,28 @@ tiếng.
 
 Bản bóng tự dừng sau 30 phút (`SHADOW_TTL` giây để đổi), để một bản bị bỏ quên
 không chạy suốt nhiều giờ nữa.
+
+## Điều tra nguyên nhân: ba giả thuyết đã loại, vẫn chưa kết luận
+
+Đo ngày 2026-09-15, cgroup của hai tiến trình:
+
+```
+bản bóng: /user.slice/user-0.slice/session-c21634.scope
+bản thật: /user.slice/user-0.slice/user@0.service/app.slice/cliproxyapi.service
+```
+
+Đã loại ba giả thuyết:
+
+| Giả thuyết | Vì sao loại |
+|---|---|
+| Phiên ssh cuối thoát nên systemd dọn user manager | `loginctl show-user root -p Linger` trả `Linger=yes` |
+| Tiến trình chết và systemd không khởi động lại | Unit có `Restart=always`, mà nó không tự khởi động lại |
+| Bản bóng nằm trong cgroup của dịch vụ thật | Hai cgroup khác nhau hoàn toàn, đo ở trên |
+
+Nhật ký chỉ ghi `Stopping cliproxyapi.service` đúng giây lệnh `kill` chạy, tức
+systemd dừng **có chủ đích**, không phải tiến trình chết. Chưa dựng lại được
+hiện tượng, nên nguyên nhân **vẫn chưa xác định**.
+
+Vì vậy cách phòng không dựa vào việc hiểu nguyên nhân: `down.sh` dừng bằng PID
+đã ghi và kiểm ba điều trước khi giết. Ai điều tra tiếp thì dựng một user unit
+THỬ, không thử trên `cliproxyapi`.
