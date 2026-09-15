@@ -153,7 +153,6 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 
 	seen := map[string]int64{}
 	accounts := make([]account, 0, 32)
-	tails := map[string]string{}
 	complete := true
 
 	// ----- nguồn 1: máy chủ tự khai
@@ -177,7 +176,7 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 
 	// ----- nguồn 2: tệp cấu hình của máy chủ
 	if strings.TrimSpace(cfg.HostConfigPath) != "" {
-		configAccounts, configTails, errConfig := importFromHostConfig(cfg.HostConfigPath)
+		configAccounts, errConfig := importFromHostConfig(cfg.HostConfigPath)
 		if errConfig != nil {
 			complete = false
 			report.fail("đọc tệp cấu hình máy chủ %s: %v", cfg.HostConfigPath, errConfig)
@@ -186,9 +185,6 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 			accounts = append(accounts, acc)
 			seen[acc.ID] |= SourceConfig
 			report.ConfigCount++
-		}
-		for id, tail := range configTails {
-			tails[id] = tail
 		}
 	}
 
@@ -225,11 +221,6 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 		for _, acc := range accounts {
 			if errUpsert := upsertAccount(tx, acc, now); errUpsert != nil {
 				return errUpsert
-			}
-		}
-		for id, tail := range tails {
-			if errTail := saveTail(tx, id, tail); errTail != nil {
-				return errTail
 			}
 		}
 		if !prune {
@@ -396,24 +387,6 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
-}
-
-// saveTail ghi 2 ký tự CUỐI của api-key vào settings, để nhật ký hiển thị dạng
-// "sk******14" mà người vận hành so khớp được credential nào đang phục vụ.
-// Giống cột last4 của key hệ thống: đủ để nhận ra, không đủ để dựng lại. Bản
-// thân api-key vẫn không bao giờ được lưu hay ghi nhật ký.
-func saveTail(tx *sql.Tx, id, tail string) error {
-	if tail == "" {
-		return nil
-	}
-	_, errExec := tx.Exec(`
-		INSERT INTO settings (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		"upstream_tail."+id, tail)
-	if errExec != nil {
-		return fmt.Errorf("ghi đuôi key của %s: %w", id, errExec)
-	}
-	return nil
 }
 
 // markGone tính lại cột sources theo tập vừa quét được, và đặt status='gone'

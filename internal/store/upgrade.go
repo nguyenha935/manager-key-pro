@@ -420,3 +420,54 @@ func upgradeV7ToV8(ctx context.Context, db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// upgradeV8ToV9 dọn các khoá settings không còn dòng mã nào đọc.
+//
+// Bảng settings không có bậc dọn nào, nên nó tích lại rác của mọi bản trước:
+// con trỏ di trú đã chạy xong, khoá đã đổi tên mà không xoá bản cũ, và một
+// bộ số đo chưa bao giờ được đọc. Chúng không làm sai cái gì, nhưng cổng cài
+// đặt trả NGUYÊN bảng ra màn hình quản trị, nên mỗi khoá rác là một dòng rác
+// đi ra dây.
+//
+// Bốn nhóm, và mỗi nhóm đã được đối chiếu với toàn cây mã nguồn:
+//
+//   - q61_bytes_per_token:* và q64_bytes_per_token_model:* là tỷ lệ ký tự trên
+//     token đo từ bản cũ. Không dòng mã nào đọc chúng, kể cả trước đợt tỷ lệ
+//     token: bản mới đo lại và lưu ở token_ratio_state.
+//   - q49_*, q51_*, q59_* là con trỏ của ba lần di trú đã chạy xong.
+//   - pricing_last_sync là khoá cũ đã được thay bằng pricing_sync_state.
+//   - upstream_tail.* là đuôi api-key của nhà cung cấp, ghi bởi một hàm không
+//     nơi nào đọc. Hàm ấy đã bị xoá cùng đợt này.
+//
+// Hai khoá KHÔNG bị dọn ở đây, và mỗi cái một lý do khác nhau:
+//
+// vnd_per_usd là tỷ giá của bản trước, và pricing.MigrateFXLegacy còn đọc nó.
+// Bậc nâng chạy TRƯỚC phép di trú ấy, nên xoá ở đây sẽ làm một bản sao chưa di
+// trú mất luôn tỷ giá cũ. Phép di trú tự xoá nó sau khi đã chuyển giá trị sang.
+//
+// backup_dir và backup_warn_days cũng không nơi nào đọc, nhưng chúng là cài
+// đặt do NGƯỜI VẬN HÀNH đặt chứ không phải số máy sinh ra, nên chúng ở lại:
+// xoá một lựa chọn của người dùng vì mã chưa dùng tới là chuyện khác hẳn.
+func upgradeV8ToV9(ctx context.Context, db *sql.DB) error {
+	tx, errBegin := db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v8 lên v9: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`DELETE FROM settings WHERE key LIKE 'q61_bytes_per_token:%'`,
+		`DELETE FROM settings WHERE key LIKE 'q64_bytes_per_token_model:%'`,
+		`DELETE FROM settings WHERE key LIKE 'upstream_tail.%'`,
+		`DELETE FROM settings WHERE key IN (
+		    'q49_backfill_cursor', 'q49_backfill_final_done',
+		    'q51_relabel_cursor', 'q51_relabel_standard',
+		    'q59_host_error_cursor', 'pricing_last_sync')`,
+		`UPDATE schema_meta SET version = 9 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v8 lên v9 (%s): %w", step, err)
+		}
+	}
+	return tx.Commit()
+}

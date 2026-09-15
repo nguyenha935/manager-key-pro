@@ -388,7 +388,7 @@ func TestConfigImportKeepsDisabledProviders(t *testing.T) {
 		"      - api-key: sk-ttm-1234",
 	}, "\n"))
 
-	accounts, tails, errImport := importFromHostConfig(configPath)
+	accounts, errImport := importFromHostConfig(configPath)
 	if errImport != nil {
 		t.Fatalf("nhập tệp cấu hình: %v", errImport)
 	}
@@ -400,10 +400,6 @@ func TestConfigImportKeepsDisabledProviders(t *testing.T) {
 	}
 	if accounts[0].Provider != "openai-compatible-ttmapi" {
 		t.Fatalf("provider = %q, muốn openai-compatible-ttmapi", accounts[0].Provider)
-	}
-	// Đuôi khoá là 2 ký tự cuối: đủ để nhận ra, không đủ để dựng lại.
-	if tails[accounts[0].ID] != "34" {
-		t.Fatalf("đuôi khoá = %q, muốn %q", tails[accounts[0].ID], "34")
 	}
 }
 

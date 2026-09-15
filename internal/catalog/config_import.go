@@ -88,19 +88,18 @@ type hostCompatKey struct {
 // -2 cho các credential băm ra giống nhau, và nó duyệt các khối theo đúng thứ
 // tự dưới đây. Duyệt khác đi sẽ sinh ra cùng tập định danh nhưng sai trình tự,
 // nên hậu tố rơi vào nhầm hàng.
-func importFromHostConfig(path string) ([]account, map[string]string, error) {
+func importFromHostConfig(path string) ([]account, error) {
 	raw, errRead := os.ReadFile(path)
 	if errRead != nil {
-		return nil, nil, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
+		return nil, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
 	}
 	var cfg hostConfig
 	if errParse := yaml.Unmarshal(raw, &cfg); errParse != nil {
-		return nil, nil, fmt.Errorf("phân tích tệp cấu hình: %w", errParse)
+		return nil, fmt.Errorf("phân tích tệp cấu hình: %w", errParse)
 	}
 
 	idGen := newAuthIDGenerator()
 	accounts := make([]account, 0, 16)
-	tails := make(map[string]string, 16)
 
 	add := func(id, provider, kind, baseURL, status, apiKey string) {
 		accounts = append(accounts, account{
@@ -112,9 +111,6 @@ func importFromHostConfig(path string) ([]account, map[string]string, error) {
 			Disabled: status == "disabled",
 			Source:   SourceConfig,
 		})
-		if len(apiKey) >= 2 {
-			tails[id] = apiKey[len(apiKey)-2:]
-		}
 	}
 
 	// Thứ tự dưới đây LÀ thứ tự tổng hợp của máy chủ. Không đổi.
@@ -191,7 +187,7 @@ func importFromHostConfig(path string) ([]account, map[string]string, error) {
 		add(id, "vertex", "vertex:apikey", block.BaseURL, "active", strings.TrimSpace(block.APIKey))
 	}
 
-	return accounts, tails, nil
+	return accounts, nil
 }
 
 // compatProviderKey chép cách máy chủ đặt tên nhà cung cấp tương thích OpenAI:

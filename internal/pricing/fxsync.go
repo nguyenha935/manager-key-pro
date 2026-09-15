@@ -223,7 +223,14 @@ func saveFXState(db *store.DB, state FXState) {
 // Chạy mỗi lần khởi động và tự im khi không có gì để làm. Nó không đè lên một
 // tỷ giá đã có: chỉ lấp chỗ trống.
 func MigrateFXLegacy(db *store.DB) {
-	if db == nil || FXRate(db) > 0 {
+	if db == nil {
+		return
+	}
+	if FXRate(db) > 0 {
+		// Khoá mới đã có giá trị, nên khoá cũ chắc chắn hết việc. Phải dọn ở
+		// ĐÂY nữa: một hệ đã di trú từ lâu không bao giờ đi qua nhánh dưới, nên
+		// nếu chỉ dọn ở đó thì khoá cũ nằm lại vĩnh viễn.
+		donKhoaCu(db)
 		return
 	}
 	var raw string
@@ -239,5 +246,18 @@ func MigrateFXLegacy(db *store.DB) {
 		log.Printf("[mkp] di trú tỷ giá cũ: %v", errSet)
 		return
 	}
+	donKhoaCu(db)
 	log.Printf("[mkp] di trú tỷ giá của bản trước: %v", value)
+}
+
+// donKhoaCu xoá khoá tỷ giá của bản trước.
+//
+// Nó nằm ở đây chứ không ở bậc nâng lược đồ vì thứ tự: bậc nâng chạy TRƯỚC
+// phép di trú, nên xoá ở đó sẽ làm một bản sao chưa di trú mất luôn tỷ giá cũ.
+// Chỉ gọi hàm này khi giá trị đã chắc chắn nằm ở khoá mới.
+func donKhoaCu(db *store.DB) {
+	if _, err := db.SQL().Exec(
+		`DELETE FROM settings WHERE key = ?`, settingFXLegacyRate); err != nil {
+		log.Printf("[mkp] dọn khoá tỷ giá cũ: %v", err)
+	}
 }

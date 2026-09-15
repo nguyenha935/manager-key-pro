@@ -208,3 +208,72 @@ func TestMocDuLieuKhacMocGoi(t *testing.T) {
 		t.Fatalf("mốc cập nhật kế %d không sau mốc dữ liệu %d", state.NextAt, state.AsOf)
 	}
 }
+
+// TestDiTruXongThiDonKhoaCu: khoá cũ hết việc thì phải biến mất, nếu không nó
+// nằm lại mãi và đi ra cổng cài đặt mỗi lần màn hình quản trị hỏi.
+func TestDiTruXongThiDonKhoaCu(t *testing.T) {
+	db := newDB(t)
+	if _, err := db.SQL().Exec(
+		`INSERT INTO settings (key, value) VALUES (?, '25876.38')`, settingFXLegacyRate); err != nil {
+		t.Fatalf("dựng khoá cũ: %v", err)
+	}
+
+	MigrateFXLegacy(db)
+	if got := FXRate(db); got != 25876.38 {
+		t.Fatalf("tỷ giá = %v, muốn 25876.38", got)
+	}
+	var con int
+	if err := db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM settings WHERE key = ?`, settingFXLegacyRate).Scan(&con); err != nil {
+		t.Fatal(err)
+	}
+	if con != 0 {
+		t.Fatal("di trú xong mà khoá cũ còn lại")
+	}
+}
+
+// TestKhongDiTruThiKhongDonKhoaCu là vế an toàn: phép dọn chỉ được chạy khi giá
+// trị đã thật sự chuyển sang khoá mới. Xoá nhầm ở đây là mất tỷ giá.
+func TestKhongDiTruThiKhongDonKhoaCu(t *testing.T) {
+	db := newDB(t)
+	if _, err := db.SQL().Exec(
+		`INSERT INTO settings (key, value) VALUES (?, 'khong-phai-so')`, settingFXLegacyRate); err != nil {
+		t.Fatalf("dựng khoá cũ hỏng: %v", err)
+	}
+
+	MigrateFXLegacy(db)
+	var con int
+	if err := db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM settings WHERE key = ?`, settingFXLegacyRate).Scan(&con); err != nil {
+		t.Fatal(err)
+	}
+	if con != 1 {
+		t.Fatal("không di trú được mà vẫn xoá khoá cũ, tức mất luôn thứ để soi khi cần")
+	}
+}
+
+// TestDaDiTruTuLauVanDonKhoaCu canh nhánh dễ quên nhất, và là nhánh của chính
+// bản đang chạy: tỷ giá mới đã có nên hàm thoát sớm, mà khoá cũ vẫn phải đi.
+func TestDaDiTruTuLauVanDonKhoaCu(t *testing.T) {
+	db := newDB(t)
+	if err := SetFXRate(db, 26000); err != nil {
+		t.Fatalf("đặt tỷ giá hiện tại: %v", err)
+	}
+	if _, err := db.SQL().Exec(
+		`INSERT INTO settings (key, value) VALUES (?, '25876.38')`, settingFXLegacyRate); err != nil {
+		t.Fatalf("dựng khoá cũ: %v", err)
+	}
+
+	MigrateFXLegacy(db)
+	if got := FXRate(db); got != 26000 {
+		t.Fatalf("tỷ giá đang dùng bị đổi thành %v", got)
+	}
+	var con int
+	if err := db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM settings WHERE key = ?`, settingFXLegacyRate).Scan(&con); err != nil {
+		t.Fatal(err)
+	}
+	if con != 0 {
+		t.Fatal("hệ đã di trú từ lâu mà khoá cũ vẫn nằm lại")
+	}
+}
