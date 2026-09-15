@@ -564,6 +564,11 @@ CREATE TABLE IF NOT EXISTS unpriced_models (
 
 CREATE TABLE IF NOT EXISTS upstream_accounts (
     id              TEXT PRIMARY KEY,
+        -- auth_index là định danh máy chủ dùng cho host.auth.get, và nó KHÁC id.
+    -- Máy chủ khớp CHỈ theo auth.Index, nên hỏi bằng id trả về "auth not found".
+    -- Máy chủ đã gửi trường này trong host.auth.list từ đầu; bản trước đọc được
+    -- rồi bỏ đi, nên không lời gọi ngược nào lấy được tệp xác thực.
+    auth_index      TEXT NOT NULL DEFAULT '',
     provider        TEXT NOT NULL,
     kind            TEXT NOT NULL DEFAULT '',
     label           TEXT NOT NULL DEFAULT '',
@@ -647,6 +652,48 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 -- khung nhìn không cần bậc nâng cấp lược đồ, còn "IF NOT EXISTS" thì giữ mãi
 -- định nghĩa của lần cài đầu tiên và mọi cột thêm về sau lặng lẽ không tồn tại.
 DROP VIEW IF EXISTS request_view;
+
+-- credential_quota: hạn mức mà NHÀ CUNG CẤP công bố cho từng credential.
+--
+-- Khác hẳn key_account_bindings.cap_amount, là trần người vận hành tự đặt và
+-- MKP tự đếm. Ở đây con số là của nhà cung cấp, nên nó biết cả phần đã tiêu
+-- qua đường khác: một credential dùng chung với máy khác, hay một lượt gọi tay,
+-- đều nằm trong con số ấy.
+--
+-- remaining_percent CHO PHÉP NULL, và đó là cột quan trọng nhất của bảng này.
+-- NULL nghĩa là nhà cung cấp KHÔNG khai trường đó; số 0 nghĩa là họ khai đã
+-- cạn. Lẫn hai thứ là chặn sạch mọi credential mà API im lặng. OmniRoute đã trả
+-- giá cho bài học này và đặt hẳn một cờ fractionReported với bình luận "0 value
+-- here is a sentinel, NOT a confirmed-exhausted state".
+--
+-- attempted_at ghi MỌI lần thử, kể cả lần thất bại. Đó là cách 9router chặn một
+-- lần dò lỗi khuếch đại thành một loạt lời gọi vào nhà cung cấp đang trả 429.
+-- Nó nằm trong bảng chứ không trong bộ nhớ vì nó phải sống qua khởi động lại.
+CREATE TABLE IF NOT EXISTS credential_quota (
+    auth_id           TEXT NOT NULL,
+    -- Scope rỗng là bể của cả credential; khác rỗng là tên tài nguyên hoặc tên
+    -- model, cho nhà cung cấp chia hạn mức theo từng thứ như antigravity.
+    scope             TEXT NOT NULL DEFAULT '',
+    used              REAL NOT NULL DEFAULT 0,
+    total             REAL NOT NULL DEFAULT 0,
+    remaining_percent REAL,
+    unlimited         INTEGER NOT NULL DEFAULT 0,
+    -- request, token, percent, currency. PHẢI đi kèm con số: codex cho phần
+    -- trăm của gói, tiêu đề Anthropic cho phần trăm số LƯỢT GỌI trong cửa sổ.
+    dimension         TEXT NOT NULL DEFAULT '',
+    -- probe:kiro, header:codex, probe:kiro+local. Giao diện phải hiện nó, để
+    -- người vận hành phân biệt lời khai của nhà cung cấp với số MKP tự suy.
+    source            TEXT NOT NULL DEFAULT '',
+    -- Mốc hạn mức về đầy, milli giây. Nó là HẠN DÙNG của bản chụp, không phải
+    -- một TTL tự đặt: nhà cung cấp biết chu kỳ của họ, ta không.
+    reset_at          INTEGER NOT NULL DEFAULT 0,
+    observed_at       INTEGER NOT NULL DEFAULT 0,
+    attempted_at      INTEGER NOT NULL DEFAULT 0,
+    fail_count        INTEGER NOT NULL DEFAULT 0,
+    fail_note         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (auth_id, scope)
+);
+
 CREATE VIEW request_view AS
 SELECT
     r.*,

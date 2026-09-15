@@ -67,7 +67,7 @@ func convert(rows []hostAuthRow) []catalog.HostAuth {
 			id = r.Name
 		}
 		out = append(out, catalog.HostAuth{
-			ID: id, Provider: r.Provider, Kind: r.Type,
+			ID: id, AuthIndex: r.AuthIndex, Provider: r.Provider, Kind: r.Type,
 			Label: r.Label, Status: r.Status, Disabled: r.Disabled,
 			Unavailable: r.Unavailable, StatusMessage: r.StatusMessage,
 			RetryAfter: retryAfterMillis(r.NextRetryAfter),

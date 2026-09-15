@@ -21,6 +21,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/quota"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -211,7 +212,48 @@ func (a *App) refreshLoop() {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
 		}
 		a.measureRatios()
+		a.refreshQuota()
 	}
+}
+
+// ProbeQuotaNow dò hạn mức của MỘT credential ngay lập tức.
+//
+// Sàn ba mươi giây vẫn áp: nó nằm trong DueForProbe chứ không nằm ở người gọi,
+// nên một người bấm làm mới liên tục cũng không biến thành một loạt lời gọi vào
+// nhà cung cấp.
+func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
+	target, errTarget := quota.TargetFor(a.DB, authID)
+	if errTarget != nil {
+		return errTarget
+	}
+	rep := quota.Refresh(ctx, a.DB, quotaHost{}, []quota.Target{target}, store.Now())
+	if rep.Lỗi > 0 {
+		return fmt.Errorf("dò hạn mức %s không thành công, xem ghi chú trong bảng", authID)
+	}
+	if rep.KhôngCó > 0 {
+		return fmt.Errorf("chưa có cách dò hạn mức cho nhà cung cấp %q, hãy đặt trần tay",
+			target.Provider)
+	}
+	return nil
+}
+
+// refreshQuota làm tươi hạn mức nhà cung cấp công bố cho từng credential.
+//
+// Nó KHÔNG dò mọi credential. Cửa lọc là bảng ràng buộc: chỉ credential mà
+// người vận hành thật sự đã đặt trần theo phần trăm hạn mức mới được dò. Không
+// ai đặt trần thì vòng này không gọi ra ngoài một lần nào, và nó im lặng thay
+// vì ghi một dòng nói rằng không có gì để làm.
+func (a *App) refreshQuota() {
+	targets, errTargets := quota.TargetsForCaps(a.DB)
+	if errTargets != nil {
+		log.Printf("[mkp] liệt kê credential có trần hạn mức: %v", errTargets)
+		return
+	}
+	if len(targets) == 0 {
+		return
+	}
+	rep := quota.Refresh(context.Background(), a.DB, quotaHost{}, targets, store.Now())
+	log.Printf("[mkp] hạn mức nhà cung cấp: %s", rep)
 }
 
 // measureRatios đo lại tỷ lệ quy đổi ký tự sang token và nói ra kết quả.

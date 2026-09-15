@@ -56,6 +56,10 @@ type App struct {
 	// Sync quét lại danh mục credential. Chỉ lớp plugin nói chuyện được với máy
 	// chủ, nên phép quét cũng đi vào từ ngoài.
 	Sync func(ctx context.Context, force bool) (catalog.Report, error)
+	// ProbeQuota dò hạn mức nhà cung cấp cho MỘT credential. Cùng lý do với
+	// Sync: lời gọi ra ngoài phải đi qua máy chủ, và chỉ lớp plugin nói chuyện
+	// được với máy chủ. Rỗng nghĩa là bản đang chạy không dò được.
+	ProbeQuota func(ctx context.Context, authID string) error
 
 	once  sync.Once
 	table map[string]Route
@@ -203,6 +207,7 @@ func Routes(app *App) []Route {
 		{"GET", "/index.html", bind(app, adminPage), ""},
 		{"GET", "/", bind(app, adminPage), ""},
 	}
+	out = append(out, quotaRoutes(app)...)
 	out = append(out, pricingExtraRoutes(app)...)
 	out = append(out, systemExtraRoutes(app)...)
 	out = append(out, portalAdminRoutes(app)...)

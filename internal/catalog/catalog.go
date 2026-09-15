@@ -65,12 +65,15 @@ type Config struct {
 
 // HostAuth là một credential máy chủ khai.
 type HostAuth struct {
-	ID       string
-	Provider string
-	Kind     string
-	Label    string
-	Status   string
-	Disabled bool
+	ID string
+	// AuthIndex là định danh máy chủ dùng cho host.auth.get. Nó KHÁC ID, và
+	// máy chủ khớp CHỈ theo nó, nên thiếu nó là không lấy được tệp xác thực.
+	AuthIndex string
+	Provider  string
+	Kind      string
+	Label     string
+	Status    string
+	Disabled  bool
 	// Ba trường trạng thái sống: máy chủ nói credential này đang tạm không
 	// dùng được (cooldown, hết quota), vì sao, và tới bao giờ (ms epoch).
 	Unavailable   bool
@@ -106,7 +109,11 @@ func (r *Report) fail(format string, args ...any) {
 
 // account là một hàng upstream_accounts đang chờ ghi.
 type account struct {
-	ID            string
+	ID string
+	// AuthIndex chỉ nguồn máy chủ mới có. Hai nguồn kia (thư mục xác thực và
+	// cấu hình) không biết nó, và câu ghi giữ giá trị cũ khi gặp rỗng, nên một
+	// lần làm tươi từ nguồn khác không xoá mất nó.
+	AuthIndex     string
 	Provider      string
 	Kind          string
 	Label         string
@@ -279,6 +286,7 @@ func accountFromHost(entry HostAuth) (account, bool) {
 	}
 	return account{
 		ID:            id,
+		AuthIndex:     strings.TrimSpace(entry.AuthIndex),
 		Provider:      provider,
 		Kind:          strings.TrimSpace(entry.Kind),
 		Label:         strings.TrimSpace(entry.Label),
@@ -355,12 +363,13 @@ func upsertAccount(tx *sql.Tx, acc account, now int64) error {
 	}
 	_, errExec := tx.Exec(`
 		INSERT INTO upstream_accounts
-			(id, provider, kind, label, base_url, status, disabled,
+			(id, auth_index, provider, kind, label, base_url, status, disabled,
 			 status_message, unavailable, retry_after, sources,
 			 first_seen, last_seen, host_seen_at, config_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			provider       = excluded.provider,
+			auth_index     = CASE WHEN excluded.auth_index <> '' THEN excluded.auth_index ELSE upstream_accounts.auth_index END,
 			kind           = CASE WHEN excluded.kind    <> '' THEN excluded.kind    ELSE upstream_accounts.kind    END,
 			label          = CASE WHEN excluded.label   <> '' THEN excluded.label   ELSE upstream_accounts.label   END,
 			base_url       = CASE WHEN excluded.base_url<> '' THEN excluded.base_url ELSE upstream_accounts.base_url END,
@@ -373,7 +382,7 @@ func upsertAccount(tx *sql.Tx, acc account, now int64) error {
 			last_seen      = excluded.last_seen,
 			host_seen_at   = CASE WHEN excluded.host_seen_at   > 0 THEN excluded.host_seen_at   ELSE upstream_accounts.host_seen_at   END,
 			config_seen_at = CASE WHEN excluded.config_seen_at > 0 THEN excluded.config_seen_at ELSE upstream_accounts.config_seen_at END`,
-		acc.ID, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, boolInt(acc.Disabled),
+		acc.ID, acc.AuthIndex, acc.Provider, acc.Kind, acc.Label, acc.BaseURL, acc.Status, boolInt(acc.Disabled),
 		acc.StatusMessage, boolInt(acc.Unavailable), acc.RetryAfter, acc.Source,
 		now, now, liveSeen, configSeen)
 	if errExec != nil {

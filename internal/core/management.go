@@ -80,5 +80,6 @@ func AttachManagement(a *App) {
 			}
 			return report, err
 		},
+		ProbeQuota: a.ProbeQuotaNow,
 	}}
 }
