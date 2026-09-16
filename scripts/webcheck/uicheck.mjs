@@ -95,6 +95,37 @@ const badge = await page.evaluate(() => {
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);
 
+// ---------------------------------------------- tab Credential, cột hạn mức
+await page.evaluate(() => { priceTab = 'cred'; return navigate('pricing'); });
+await page.waitForTimeout(3000);
+await page.screenshot({ path: `${OUT}/08-credential-han-muc.png` });
+
+const cred = await page.evaluate(() => {
+  const ths = [...document.querySelectorAll('table th')].map(t => t.innerText.trim());
+  const i = ths.findIndex(t => /hạn mức nhà cung cấp/i.test(t));
+  if (i < 0) return { cot: null, ths };
+  const rows = [...document.querySelectorAll('table tbody tr')].slice(0, 30);
+  return {
+    cot: ths[i],
+    o: rows.map(r => (r.children[i] ? r.children[i].innerText.trim() : '')).filter(Boolean),
+    coNutDo: /Dò hạn mức/i.test(document.body.innerText),
+  };
+});
+ok('tab Credential có cột hạn mức nhà cung cấp', cred.cot !== null,
+   cred.cot === null ? JSON.stringify(cred.ths) : '');
+
+if (cred.cot !== null) {
+  // BA TRẠNG THÁI PHẢI PHÂN BIỆT ĐƯỢC. Gộp chúng thành một dấu gạch ngang là
+  // làm người vận hành đặt một cái trần không bao giờ chặn mà không biết.
+  const mau = cred.o.join(' | ');
+  console.log('    mẫu ô:', JSON.stringify(cred.o.slice(0, 3)));
+  ok('ô hạn mức không bao giờ chỉ là dấu gạch ngang',
+     !cred.o.some(v => v === '-' || v === ''), JSON.stringify(cred.o.filter(v => v === '-')));
+  ok('phân biệt được "chưa dò" với "không có đường dò"',
+     /Chưa dò lần nào/.test(mau) || /không có đường dò/.test(mau));
+  ok('có nút Dò hạn mức cho credential dò được', cred.coNutDo);
+}
+
 // ---------------------------------------------- trang hệ thống
 await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);
