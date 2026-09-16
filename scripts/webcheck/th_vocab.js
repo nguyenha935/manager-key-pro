@@ -99,7 +99,14 @@ const VOCAB = [
 
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
-  'Hành động', 'Hạn mức', 'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
+  'Hành động', 'Hạn mức',
+  // 'Hạn mức nhà cung cấp' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU
+  // HỎI khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho
+  // một key và MKP tự đếm. 'Hạn mức nhà cung cấp' là phần nhà cung cấp công bố
+  // cho một credential, và nó gồm cả phần tiêu qua đường khác mà MKP không
+  // thấy. Gộp hai tên là nói rằng hai con số ấy so được với nhau, mà chúng
+  // không: một cái đếm lượt của một key, cái kia đếm cả tài khoản.
+  'Hạn mức nhà cung cấp', 'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
   'Loại đơn', 'Lý do', 'Lượt gọi', 'Lượt thứ',
   'Lần gọi cuối', 'Lỗi', 'Model', 'Mã lỗi', 'Nguồn giá', 'Ngày tạo',
   'Người mua', 'Người nhận', 'Người thực hiện', 'Nhà cung cấp', 'Phạm vi', 'Số dư sau',
