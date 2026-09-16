@@ -92,14 +92,44 @@ check "số dư ví lệch tổng sổ cái" \
 # Đã đo ngày 15/09: một gói rolling có chín dòng hoàn tiền nằm trong khoảng ấy,
 # phép cắt theo thời gian báo lệch 6.307.083 trong khi sổ và used_amount khớp
 # nhau tuyệt đối khi cộng theo thứ tự ghi.
+# Mức đã dùng phải khớp sổ, và HAI KIỂU GÓI LẤY MỐC KHÁC NHAU.
+#
+# Bản trước chỉ biết một mốc: dòng 'cycle' cuối. Đúng với gói chu kỳ, SAI với
+# gói rolling, và nó đã báo đỏ oan một lần vào 2026-09-16. Dòng bị tố:
+# kpkg_ba3c1443b1654dde4b6c, quota_mode rolling, cửa sổ 1 giờ, used_amount 0
+# trong khi sổ tính từ dòng cycle cuối là 11.695.487.
+#
+# Dữ liệu ấy ĐÚNG. internal/plans/cycle.go:64 nói rõ: với gói rolling,
+# used_amount chỉ có nghĩa cùng với used_cycle, và khi used_cycle cũ hơn mốc mở
+# cửa sổ đang chạy thì mức đã dùng hiệu lực là 0 bất kể cột thô mang số gì. Đo
+# lại trên đúng mốc ấy: mức dùng hiệu lực 0, sổ trong cửa sổ đang chạy 0, khớp.
+#
+# Đây là lần thứ BA phép kiểm này sai hơn dữ liệu. Luật rút ra: một bất biến
+# phải lấy CÙNG MỘT MỐC mà mã sản phẩm lấy, không được tự chọn một mốc gần
+# đúng. Mốc của gói rolling là mốc mở cửa sổ đang chạy, viết đúng như
+# sqlCycleStart trong cycle.go.
 check "hạn mức đã dùng lệch tổng sổ hạn mức" \
-	"SELECT COUNT(*) FROM key_packages kp
-	  WHERE kp.used_amount <> (
+	"WITH moc AS (
+	   SELECT kp.id,
+	          CASE WHEN kp.quota_mode <> 'rolling' OR kp.window_hours <= 0 OR kp.cycle_start <= 0
+	                 OR CAST(strftime('%s','now') AS INTEGER)*1000 <= kp.cycle_start
+	               THEN NULL
+	               ELSE kp.cycle_start
+	                    + ((CAST(strftime('%s','now') AS INTEGER)*1000 - kp.cycle_start)
+	                       / (kp.window_hours*3600000)) * (kp.window_hours*3600000)
+	          END AS cua_so,
+	          kp.used_cycle, kp.used_amount
+	     FROM key_packages kp)
+	 SELECT COUNT(*) FROM moc
+	  WHERE CASE WHEN moc.cua_so IS NOT NULL AND moc.used_cycle < moc.cua_so
+	             THEN 0 ELSE moc.used_amount END
+	        <> (
 	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
-	     WHERE ql.key_package_id = kp.id
+	     WHERE ql.key_package_id = moc.id
 	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset')
+	       AND (moc.cua_so IS NULL OR ql.created_at >= moc.cua_so)
 	       AND ql.rowid > COALESCE((SELECT MAX(c.rowid) FROM quota_ledger c
-	                                 WHERE c.key_package_id = kp.id AND c.action = 'cycle'), 0));"
+	                                 WHERE c.key_package_id = moc.id AND c.action = 'cycle'), 0));"
 
 check "lượt đếm token tiêu tiền" \
 	"SELECT COUNT(*) FROM settlements s
@@ -228,6 +258,31 @@ info "dòng chốt có nguồn token rỗng" \
 info "dòng ước lượng mà vẫn khai chất lượng hoàn chỉnh" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE token_source = 'estimated' AND token_quality = 'complete';"
+
+# ------------------------------------------------ hạn mức nhà cung cấp công bố
+#
+# Bốn số đo, và mỗi số trả lời một câu hỏi khác nhau khi trần phần trăm hạn mức
+# không chặn đúng.
+info "credential có bản chụp hạn mức" \
+	"SELECT COUNT(DISTINCT auth_id) FROM credential_quota;"
+# Nhà cung cấp đã trả lời nhưng không khai con số. Con số này lớn nghĩa là trần
+# phần trăm gần như không chặn được gì, và đó là hành vi ĐÚNG chứ không phải lỗi.
+info "bể hạn mức mà nhà cung cấp không khai số" \
+	"SELECT COUNT(*) FROM credential_quota WHERE remaining_percent IS NULL;"
+# Dò thất bại liên tiếp. Endpoint hạn mức là API nội bộ của nhà cung cấp, không
+# phải API công bố, nên nó đổi là probe câm và chỉ số này nói ra.
+info "credential dò hạn mức thất bại từ ba lần" \
+	"SELECT COUNT(*) FROM credential_quota WHERE fail_count >= 3;"
+# Bản chụp đã qua mốc làm mới của nhà cung cấp: nó KHÔNG được dùng để chặn nữa.
+info "bể hạn mức đã quá mốc làm mới" \
+	"SELECT COUNT(*) FROM credential_quota
+	  WHERE reset_at > 0 AND reset_at <= CAST(strftime('%s','now') AS INTEGER) * 1000;"
+# Trần đặt trên credential mà KHÔNG có đường dò nào và không có tiêu đề nào:
+# trần ấy sẽ không bao giờ chặn, và người vận hành phải biết.
+info "ràng buộc đặt trần phần trăm mà credential chưa có bản chụp" \
+	"SELECT COUNT(*) FROM key_account_bindings b
+	  WHERE b.cap_kind = 'quota_percent' AND b.enabled = 1
+	    AND NOT EXISTS (SELECT 1 FROM credential_quota q WHERE q.auth_id = b.account_ref);"
 
 info "model bị chặn vì chưa có giá" \
 	"SELECT COUNT(*) FROM unpriced_models;"
