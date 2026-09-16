@@ -29,6 +29,7 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/quota"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -80,10 +81,14 @@ func notHandled() (PickResponse, *Refusal, error) { return PickResponse{}, nil, 
 
 // Binding là một hàng key_account_bindings.
 //
-// Trần (Cap*) là PHẦN của credential mà key này được dùng: none là không trần;
-// manual là một con số theo đại lượng trong cửa sổ giờ; quota_percent là % quota
-// của tài khoản OAuth, máy chủ chưa cấp số quota qua host API nên chưa thi hành
-// được và được coi như không trần.
+// Trần (Cap*) là PHẦN của credential mà key này được dùng. Ba kiểu:
+//
+//   - none: không trần.
+//   - manual: một con số theo đại lượng trong cửa sổ giờ, MKP tự đếm phần key
+//     này đã tiêu qua credential này.
+//   - quota_percent: phần trăm hạn mức mà NHÀ CUNG CẤP công bố, đọc từ bảng
+//     credential_quota. Nó gồm cả phần tiêu qua đường khác, và nó chỉ có với
+//     nhà cung cấp có đường dò hoặc có tiêu đề hạn mức. Xem quotaPercentCònChỗ.
 type Binding struct {
 	ID             int64  `json:"id"`
 	AccountRef     string `json:"account_ref"`
@@ -338,6 +343,12 @@ func candidatesOf(list []weighted) []Candidate {
 func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 	out := make([]weighted, 0, len(list))
 	for _, e := range list {
+		if e.binding.CapKind == "quota_percent" {
+			if quotaPercentCònChỗ(db, e.binding) {
+				out = append(out, e)
+			}
+			continue
+		}
 		if e.binding.CapKind != "manual" || e.binding.CapAmount <= 0 {
 			out = append(out, e)
 			continue
@@ -360,6 +371,64 @@ func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 		}
 	}
 	return out
+}
+
+// quotaPercentCònChỗ nói ứng viên còn được dùng theo trần phần trăm hạn mức mà
+// NHÀ CUNG CẤP công bố.
+//
+// Khác hẳn trần thủ công ở trên. Trần thủ công đếm phần CHÍNH key này đã tiêu
+// qua CHÍNH credential này; ở đây con số là của nhà cung cấp, nên nó gồm cả
+// phần tiêu qua đường khác: credential dùng chung với máy khác, hay một lượt
+// gọi tay, đều nằm trong đó.
+//
+// BỐN CỬA CHO QUA, và cả bốn đều nghiêng về phía cho qua. Lý do: chặn oan làm
+// mất lưu lượng ngay và không ai thấy vì sao, còn cho qua oan chỉ tiêu thêm
+// một phần của hạn mức mà nhà cung cấp tự chặn ở đầu kia.
+//
+//  1. Lỗi đọc thì cho qua và để lại dấu, y như nhánh thủ công đã học.
+//  2. Chưa có bể nào thì cho qua. Bản chụp chỉ có sau lần dò đầu, và vòng làm
+//     mới chạy sau khi ràng buộc được đặt, nên phút đầu tiên luôn trống.
+//  3. Bể mà nhà cung cấp KHÔNG khai con số thì bỏ qua bể đó. Đây là cửa quan
+//     trọng nhất: một API im lặng mà bị đọc thành 0 phần trăm còn lại sẽ chặn
+//     sạch mọi credential của nhà cung cấp ấy.
+//  4. Bể đã qua mốc làm mới thì bỏ qua. Hạn mức đã về đầy, nên một con số 100
+//     phần trăm của kỳ trước mà vẫn chặn là chặn oan trọn một kỳ mới.
+//
+// CHẶN khi BẤT KỲ bể còn hạn nào đã tới trần. Một credential có cửa sổ 5 giờ
+// cạn thì không phục vụ được ngay bây giờ, dù cửa sổ tuần còn dư, và ngược lại
+// cũng vậy.
+//
+// KHÔNG có cầu dao đếm 429 ở đây, khác 9router. Họ cần nó vì API hạn mức của
+// Google báo còn quota trong khi endpoint sinh nội dung vẫn trả 429, và họ
+// không có ai khác lo việc ấy. Ở đây máy chủ đã hạ cooldown cho credential trả
+// 429 và gửi trạng thái ấy sang qua unavailable cùng retry_after, và catalog.
+// Ready đã tôn trọng nó. Thêm một cầu dao thứ hai là để hai cơ chế cùng chặn
+// một thứ, và khi chúng lệch nhau thì không ai gỡ được.
+func quotaPercentCònChỗ(db *store.DB, b Binding) bool {
+	if b.CapAmount <= 0 {
+		// Trần không có con số là trần chưa đặt xong.
+		return true
+	}
+	rows, errLoad := quota.Load(db, b.AccountRef)
+	if errLoad != nil {
+		log.Printf("[mkp] không đọc được hạn mức của %s, bỏ qua trần: %v",
+			b.AccountRef, errLoad)
+		return true
+	}
+	now := store.Now()
+	for _, r := range rows {
+		pct, có := r.PercentUsed()
+		if !có {
+			continue
+		}
+		if r.Observation.Stale(now) {
+			continue
+		}
+		if pct >= float64(b.CapAmount) {
+			return false
+		}
+	}
+	return true
 }
 
 // BindingUsage đếm phần key đã dùng qua một credential trong cửa sổ của ràng
