@@ -21,6 +21,9 @@ type codexProbe struct{}
 
 func init() { Register("codex", "", codexProbe{}) }
 
+// NeedsOAuth: Đường dò của codex nằm sau access token OAuth của ChatGPT.
+func (codexProbe) NeedsOAuth() bool { return true }
+
 func (codexProbe) Kind() string { return "probe:codex" }
 
 // Cadence ngắn vì cửa sổ ngắn nhất của codex là 5 giờ (limit_window_seconds

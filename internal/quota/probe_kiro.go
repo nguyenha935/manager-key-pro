@@ -23,6 +23,10 @@ type kiroProbe struct{}
 
 func init() { Register("kiro", "", kiroProbe{}) }
 
+// NeedsOAuth: Đường dò của kiro là API nội bộ của CodeWhisperer, chỉ nhận access
+// token OAuth.
+func (kiroProbe) NeedsOAuth() bool { return true }
+
 func (kiroProbe) Kind() string     { return "probe:kiro" }
 func (kiroProbe) Cadence() Cadence { return CadenceLong }
 

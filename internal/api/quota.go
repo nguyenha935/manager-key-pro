@@ -63,7 +63,16 @@ func quotaList(a *App, c *Ctx) (any, error) {
 	}
 	// Liệt kê luôn những nhà cung cấp đã khai probe, để màn hình nói được
 	// "credential này dò được" hay "credential này chỉ đặt trần tay".
-	return map[string]any{"rows": out, "probers": quota.Registered()}, nil
+	//
+	// probers_oauth là nửa còn lại của câu trả lời: những đường dò đòi access
+	// token OAuth. Thiếu nó thì màn hình chỉ biết tên nhà cung cấp, và 17
+	// credential claude:apikey của máy này đều hiện nút dò cho một đường không
+	// bao giờ ra số.
+	return map[string]any{
+		"rows":          out,
+		"probers":       quota.Registered(),
+		"probers_oauth": quota.OAuthOnly(),
+	}, nil
 }
 
 // quotaProbe dò ngay một credential.

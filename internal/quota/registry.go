@@ -27,6 +27,15 @@ type Prober interface {
 	// khai "còn bao nhiêu giây nữa thì làm mới", nên mốc tuyệt đối phải tính
 	// ra, và một phép kiểm canh mốc ấy chỉ viết được khi mốc là tham số.
 	Probe(ctx context.Context, h Host, cred Credential, now int64) ([]Observation, error)
+	// NeedsOAuth nói đường dò này có đòi access token OAuth hay không.
+	//
+	// Nó có mặt trong giao diện, không phải một giao diện phụ tuỳ chọn, để mỗi
+	// probe mới BUỘC phải quyết định. Số đo buộc phải có nó: cả 17 credential
+	// mang tên nhà cung cấp claude trên máy này đều là claude:apikey trỏ vào
+	// reseller, không một cái nào là Claude OAuth, nên một màn hình hỏi "nhà
+	// cung cấp này dò được không" sẽ mời người vận hành bấm một đường không
+	// bao giờ ra số. Câu hỏi đúng là "CREDENTIAL này dò được không".
+	NeedsOAuth() bool
 }
 
 // Cadence là loại chu kỳ của một bể hạn mức. Cậu chốt nguyên tắc: nhanh cho
@@ -155,6 +164,21 @@ func Registered() []string {
 	out := make([]string, 0, len(registered))
 	for k := range registered {
 		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OAuthOnly liệt kê những khoá đã khai mà đường dò đòi access token OAuth.
+// Giao diện giao nó với loại của credential: khoá nằm trong danh sách này mà
+// credential không phải dạng oauth thì không có đường dò nào, và màn hình phải
+// nói thế chứ không được mời bấm.
+func OAuthOnly() []string {
+	out := make([]string, 0, len(registered))
+	for k, p := range registered {
+		if p.NeedsOAuth() {
+			out = append(out, k)
+		}
 	}
 	sort.Strings(out)
 	return out

@@ -24,6 +24,10 @@ type kimiProbe struct{}
 
 func init() { Register("kimi", "", kimiProbe{}) }
 
+// NeedsOAuth: KHÔNG. Khác bốn probe kia, đường dò của kimi nhận cả khoá api
+// lẫn access token, nên một credential api-key vẫn dò được.
+func (kimiProbe) NeedsOAuth() bool { return false }
+
 func (kimiProbe) Kind() string { return "probe:kimi" }
 
 // Cadence ngắn: các bể của Kimi là cửa sổ trượt tính bằng giờ, kèm một bể bảy

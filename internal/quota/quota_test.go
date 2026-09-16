@@ -243,6 +243,8 @@ func TestKiroMãLỗiThìLàLỗiChứKhôngPhảiĐãCạn(t *testing.T) {
 
 type fakeProbe struct{ kind string }
 
+func (fakeProbe) NeedsOAuth() bool { return false }
+
 func (f fakeProbe) Kind() string   { return f.kind }
 func (fakeProbe) Cadence() Cadence { return CadenceLong }
 func (fakeProbe) Probe(context.Context, Host, Credential, int64) ([]Observation, error) {
