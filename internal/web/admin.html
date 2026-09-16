@@ -1618,7 +1618,7 @@ function bindRow(b, i, n){
    * nên cái bẫy cũ đổi hình chứ chưa mất: đặt trần phần trăm trên một
    * credential không dò được vẫn là một cái trần vô hiệu, và ô này phải nói ra. */
   const beHanMuc = a ? quotaOf(a.id) : [];
-  const doDuoc = !!a && quotaProbeable(a.provider, a.base_url);
+  const doDuoc = !!a && quotaProbeable(a);
   const theoPhanTram = b.cap_kind === 'quota_percent';
   const quota = beHanMuc.length
     ? beHanMuc.map(quotaCell).join('<div style="height:6px"></div>')
@@ -1695,7 +1695,7 @@ function renderBindTable(){
   put('bd-picker-host', bindPicker(d));
   put('bd-pill', d.bound ? pill('Đang gán '+fmtInt(d.list.length)+' credential', 'ink') : pill('Dùng danh sách cho phép', ''));
   put('bd-count', fmtInt(d.list.length));
-  put('bd-allow-head', sectionHead('Danh sách cho phép', '', d.bound ? 'Bị bỏ qua vì đang gán credential cố định' : 'Áp dụng khi không gán cố định', d.bound ? '' : btn('Lưu', 'primary sm', '', 'saveBindings(\''+_keyState.id+'\')'), d.bound ? 'warn' : 'ok'));
+  put('bd-allow-head', sectionHead('Danh sách cho phép', '', d.bound ? 'Bị bỏ qua vì đang gán credential cố định' : 'Áp dụng khi không gán cố định', btn('Lưu', 'primary sm', '', 'saveAllowedProviders(\''+_keyState.id+'\')'), d.bound ? 'warn' : 'ok'));
   const tg = document.getElementById('bd-bound'); if (tg) tg.checked = d.bound;
   const bw = document.getElementById('bd-bound-wrap'); if (bw) bw.style.display = d.bound ? '' : 'none';
   const aw = document.getElementById('bd-allow-wrap'); if (aw) aw.classList.toggle('off-block', d.bound);
@@ -1705,25 +1705,64 @@ function keyBindingTab(k){
   onRendered(() => { renderBindTable(); treeCount('kb-tree'); });
   return '<div class="strip bind" style="margin-bottom:14px"><label class="t">'+toggle('bd-bound', d.bound, '_bindDraft.bound=this.checked;renderBindTable()')+'Gán credential cố định cho key này</label><span class="sub" style="font-size:12.5px">Bật: key chỉ đi qua đúng các credential được gán bên dưới, toàn bộ danh sách cho phép bị bỏ qua. Tắt: key dùng danh sách cho phép.</span><span id="bd-pill"></span></div>'
     + '<div id="bd-bound-wrap">'
-    + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBindings(\''+k.id+'\')'))
+    + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+k.id+'\')'))
     + '<div id="bd-modes" style="margin-bottom:12px"></div>'
     + '<div id="bd-table"></div>'
-    + '<div class="note" style="margin-top:10px">OAuth: CPA đo được quota của tài khoản, nên đặt <b>% quota</b> cho key này là đủ; host API hiện chưa cấp số quota còn lại cho plugin nên trần % được lưu nhưng chưa chặn được. Api-key bên thứ ba: CPA không đo được, đặt trần tay (token / request / credit trong cửa sổ giờ) hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
+    + '<div class="note" style="margin-top:10px">Trần <b>% hạn mức nhà cung cấp</b> chặn được với credential có bản chụp hạn mức, xem cột <b>Hạn mức nhà cung cấp</b> ở tab Credential của Bảng giá. Credential không dò được thì đặt trần tay (token / request / credit trong cửa sổ giờ) hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
     + sectionHead('Thêm credential', '', 'Chọn từ danh sách CPA đang có', btn('Gán các credential đã chọn', 'sm', 'plus', 'bindAddSelected()'))
     + '<div id="bd-picker-host"></div>'
     + '</div>'
     + '<div id="bd-allow-wrap" style="margin-top:28px"><div id="bd-allow-head"></div>'+providerTree('kb-tree', k.allowed_providers||[])+'</div>';
 }
-async function saveBindings(id){
+/* HAI NÚT LƯU, HAI HÀM RIÊNG. Bản trước dùng MỘT hàm cho cả hai, và
+ * hậu quả đo được trên bản sao dữ liệu thật:
+ *
+ *   - Bấm Lưu ở khối Danh sách cho phép gửi {"bindings":[]}, tức XOÁ SẠCH mọi
+ *     ràng buộc credential của key. Đó đúng là lý do ba lần lưu liên tiếp ra
+ *     bảng key_account_bindings rỗng.
+ *   - Bấm Lưu ở khối Credential được gán gửi allowed_providers đọc từ cây,
+ *     và cây chỉ vẽ được nhà cung cấp còn tồn tại trên CPA, nên mỗi lần lưu
+ *     là một lần âm thầm xoá những nhà cung cấp đã khai mà credential không
+ *     còn. Đo được: _keyState có 7, cây vẽ 6, lệnh gửi 6.
+ *
+ * Nay mỗi nút chỉ sửa đúng phần của nó. */
+
+/* saveBoundCredentials lưu danh sách credential được gán. Nó KHÔNG đụng tới
+ * danh sách cho phép: keyInputFrom lấy allowed_* từ _keyState, không từ cây. */
+async function saveBoundCredentials(id){
   const d = _bindDraft;
   const bindings = d.bound ? d.list.map((b, i) => ({account_ref: b.account_ref, share_percent: 100, priority: i, enabled: b.enabled !== false, cap_kind: b.cap_kind||'none', cap_dimension: b.cap_dimension||'token', cap_amount: Number(b.cap_amount)||0, cap_window_hours: Number(b.cap_window_hours)||24})) : [];
   if (d.bound && !bindings.length){ bad('Chưa gán credential nào', 'Tắt gán cố định hoặc gán ít nhất một credential'); return; }
   try {
     await apiPost('/keys/bindings', {key_id: id, bindings});
-    await apiPost('/keys/update', keyInputFrom(_keyState, {binding_mode: d.mode, binding_strategy: d.strategy, allowed_providers: treeValues('kb-tree')}));
-    ok('Đã lưu cách chọn credential');
+    await apiPost('/keys/update', keyInputFrom(_keyState, {binding_mode: d.mode, binding_strategy: d.strategy}));
+    ok(d.bound ? 'Đã lưu ' + fmtInt(bindings.length) + ' credential được gán' : 'Đã tắt gán cố định');
     navigate('key', id);
   } catch(e){ fail(e); }
+}
+
+/* saveAllowedProviders lưu danh sách cho phép. Nó KHÔNG đụng tới ràng buộc
+ * credential, và nó GIỮ LẠI những nhà cung cấp đã khai mà cây không vẽ được. */
+async function saveAllowedProviders(id){
+  const d = _bindDraft;
+  try {
+    await apiPost('/keys/update', keyInputFrom(_keyState, {binding_mode: d.mode, binding_strategy: d.strategy,
+      allowed_providers: treeValuesKeepUnseen('kb-tree', _keyState.allowed_providers||[])}));
+    ok('Đã lưu danh sách cho phép');
+    navigate('key', id);
+  } catch(e){ fail(e); }
+}
+
+/* treeValuesKeepUnseen trả các ô đã tick, CỘNG những giá trị đã khai mà cây
+ * không có ô nào cho chúng.
+ *
+ * Cây chỉ vẽ nhà cung cấp còn tồn tại trên CPA. Một nhà cung cấp đã khai mà
+ * credential của nó đã bị gỡ thì không có ô, nên đọc thuần các ô đã tick sẽ âm
+ * thầm xoá nó. Người vận hành không bấm gì vào nó, nên không được coi là họ
+ * đã bỏ nó: bỏ một thứ phải là một hành động, không phải một hệ quả. */
+function treeValuesKeepUnseen(id, daKhai){
+  const coONay = new Set(Array.from(document.querySelectorAll('#'+id+' input')).map(i => i.value));
+  return treeValues(id).concat((daKhai||[]).filter(v => !coONay.has(v)));
 }
 function keyHistoryTab(k){
   const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(String(q.request_id).slice(0,8))+'…</a>' : '-')]));
@@ -2004,6 +2043,7 @@ async function renderPricing(){
   const [eff, mults, cpa, fx, alias, free, quota] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]})), apiGet('/quota').catch(() => ({rows:[], probers:[]}))]);
   _quotaRows = quota.rows || [];
   _quotaProbers = quota.probers || [];
+  _quotaProbersOAuth = quota.probers_oauth || [];
   _mults = mults.multipliers || [];
   _holdScale = eff.hold_scale === undefined || eff.hold_scale === '' ? 1 : Number(eff.hold_scale);
   _cpaAuths = cpa.auths || [];
@@ -2211,16 +2251,43 @@ function delMultiplier(scope, scopeID){
  * được" hay "credential này chỉ đặt trần tay được". */
 let _quotaRows = [];
 let _quotaProbers = [];
+let _quotaProbersOAuth = [];
 
 /* quotaOf trả các bể của một credential. */
 const quotaOf = id => _quotaRows.filter(r => r.auth_id === id);
 
-/* quotaProbeable nói nhà cung cấp này có đường dò không. Khoá đăng ký là cặp
- * nhà cung cấp và host của base URL, nên phải thử cả hai cách khớp. */
-function quotaProbeable(provider, baseURL){
+/* quotaKhoaDo tìm khoá đăng ký khớp một credential, hoặc rỗng nếu không có.
+ * Khoá là cặp nhà cung cấp và host của base URL, nên thử cặp trước rồi mới thử
+ * riêng tên nhà cung cấp, đúng thứ tự ProberFor bên Go làm. */
+function quotaKhoaDo(provider, baseURL){
   const host = String(baseURL||'').replace(/^https?:\/\//, '').split(/[\/?#]/)[0].toLowerCase();
   const p = String(provider||'').toLowerCase();
-  return _quotaProbers.includes(p) || (host && _quotaProbers.includes(p+'|'+host));
+  if (host && _quotaProbers.includes(p+'|'+host)) return p+'|'+host;
+  return _quotaProbers.includes(p) ? p : '';
+}
+
+/* quotaProbeable nói CREDENTIAL NÀY có đường dò không, và nó nhận cả credential
+ * chứ không chỉ tên nhà cung cấp.
+ *
+ * VÌ SAO PHẢI LÀ TỪNG CREDENTIAL. Đo trên máy thật: cả 17 credential mang tên
+ * nhà cung cấp "claude" đều là claude:apikey trỏ vào reseller, không một cái
+ * nào là Claude OAuth. Bản trước hỏi theo tên nhà cung cấp nên hiện nút Dò hạn
+ * mức cho cả 17 hàng, mời người vận hành bấm một đường /api/oauth/usage không
+ * bao giờ ra số. Nay khoá nào đòi OAuth thì credential phải thật là dạng oauth
+ * mới coi là dò được. */
+function quotaProbeable(a){
+  const khoa = quotaKhoaDo(a && a.provider, a && a.base_url);
+  if (!khoa) return false;
+  if (!_quotaProbersOAuth.includes(khoa)) return true;
+  return String((a && a.kind) || '').toLowerCase() === 'oauth';
+}
+
+/* quotaVuongOAuth nói: nhà cung cấp CÓ đường dò, nhưng đường ấy đòi OAuth mà
+ * credential này là api-key. Đây là câu trả lời phải hiện ra chữ, vì nó khác
+ * hẳn "nhà cung cấp không có đường dò nào". */
+function quotaVuongOAuth(a){
+  const khoa = quotaKhoaDo(a && a.provider, a && a.base_url);
+  return !!khoa && _quotaProbersOAuth.includes(khoa) && !quotaProbeable(a);
 }
 
 /* quotaCell vẽ một bể.
@@ -2309,16 +2376,18 @@ function quotaHistogram(){
 const sourceNames = bits => [[1,'host'],[2,'config'],[4,'authdir'],[8,'pick']].filter(([b]) => (Number(bits)||0) & b).map(([, n]) => n);
 /* credQuotaCell gộp mọi bể của một credential thành một ô.
  *
- * Ba trạng thái phải phân biệt được, và chúng KHÁC nhau:
+ * Bốn trạng thái phải phân biệt được, và chúng KHÁC nhau:
  *   - chưa dò lần nào,
  *   - đã dò nhưng nhà cung cấp không khai,
+ *   - nhà cung cấp có đường dò nhưng đường ấy đòi OAuth mà đây là api-key,
  *   - nhà cung cấp không có đường dò nào cả.
- * Gộp ba thứ ấy thành một dấu gạch ngang là làm người vận hành đặt một cái trần
- * không bao giờ chặn mà không biết. */
+ * Gộp mấy thứ ấy thành một dấu gạch ngang là làm người vận hành đặt một cái
+ * trần không bao giờ chặn mà không biết. */
 function credQuotaCell(a){
   const rows = quotaOf(a.id);
   if (rows.length) return rows.map(quotaCell).join('<div style="height:6px"></div>');
-  if (quotaProbeable(a.provider, a.base_url)) return '<span class="muted" style="font-size:11.5px">Chưa dò lần nào</span>';
+  if (quotaProbeable(a)) return '<span class="muted" style="font-size:11.5px">Chưa dò lần nào</span>';
+  if (quotaVuongOAuth(a)) return '<span class="muted" style="font-size:11.5px">Đường dò đòi OAuth, đây là api-key</span>';
   return '<span class="muted" style="font-size:11.5px">Nhà cung cấp không có đường dò</span>';
 }
 
@@ -2339,7 +2408,7 @@ function pricingCredTab(providers){
       td(sourceNames(a.sources).map(s => code(s)).join(' ') || '-'),
       td((m ? Number(m.multiplier).toLocaleString('vi-VN')+'×' : '<span class="muted">1,00×</span>')+(pm ? '<div class="muted" style="font-size:10.5px">Nhà cung cấp '+Number(pm.multiplier).toLocaleString('vi-VN')+'×</div>' : ''), 'r'),
       td(credQuotaCell(a)),
-      td('<div class="row-actions">'+(quotaProbeable(a.provider, a.base_url) ? btn('Dò hạn mức', 'sm', 'refresh', 'quotaProbeNow(\''+esc(a.id)+'\')') : '')+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
+      td('<div class="row-actions">'+(quotaProbeable(a) ? btn('Dò hạn mức', 'sm', 'refresh', 'quotaProbeNow(\''+esc(a.id)+'\')') : '')+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'

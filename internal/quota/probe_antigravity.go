@@ -28,6 +28,10 @@ type antigravityProbe struct{}
 
 func init() { Register("antigravity", "", antigravityProbe{}) }
 
+// NeedsOAuth: Đường dò của antigravity đòi access token OAuth và project id, cả hai
+// chỉ có trong tệp xác thực OAuth.
+func (antigravityProbe) NeedsOAuth() bool { return true }
+
 func (antigravityProbe) Kind() string { return "probe:antigravity" }
 
 // Cadence ngắn vì hai trong bốn bể là cửa sổ 5 giờ.

@@ -124,6 +124,100 @@ if (cred.cot !== null) {
   ok('phân biệt được "chưa dò" với "không có đường dò"',
      /Chưa dò lần nào/.test(mau) || /không có đường dò/.test(mau));
   ok('có nút Dò hạn mức cho credential dò được', cred.coNutDo);
+
+  /* API-KEY KHÔNG ĐƯỢC MỜI BẤM MỘT ĐƯỜNG ĐÒI OAUTH.
+   *
+   * Cả 17 credential mang tên nhà cung cấp "claude" trên máy này đều là
+   * claude:apikey trỏ vào reseller. Bản trước hỏi khả năng dò theo TÊN NHÀ
+   * CUNG CẤP nên hiện nút cho cả 17 hàng, mời bấm một đường
+   * /api/oauth/usage không bao giờ ra số. Chốt này hỏi theo từng credential. */
+  const oauth = await page.evaluate(() => {
+    const dsKhoaOAuth = typeof _quotaProbersOAuth === 'undefined' ? null : _quotaProbersOAuth;
+    if (!dsKhoaOAuth || !dsKhoaOAuth.length) return { boQua: 'không có đường dò nào đòi OAuth' };
+    const apikeyVuong = (_cpaAuths || []).filter(a =>
+      String(a.kind || '').toLowerCase() !== 'oauth' && quotaVuongOAuth(a));
+    const oauthThat = (_cpaAuths || []).filter(a => String(a.kind || '').toLowerCase() === 'oauth');
+    return {
+      dsKhoaOAuth,
+      soApikeyVuong: apikeyVuong.length,
+      apikeyNaoDoDuoc: apikeyVuong.filter(a => quotaProbeable(a)).length,
+      oauthMatDuongDo: oauthThat.filter(a =>
+        dsKhoaOAuth.includes(String(a.provider || '').toLowerCase()) && !quotaProbeable(a)).length,
+      chuTrenO: apikeyVuong.length ? credQuotaCell(apikeyVuong[0]).replace(/<[^>]+>/g, '') : '',
+    };
+  });
+  if (oauth.boQua) {
+    console.log('    bỏ qua chốt OAuth:', oauth.boQua);
+  } else {
+    console.log('    đường dò đòi OAuth:', JSON.stringify(oauth.dsKhoaOAuth),
+                '· api-key vướng:', oauth.soApikeyVuong, '· ô ghi:', JSON.stringify(oauth.chuTrenO));
+    ok('credential api-key không được coi là dò được bằng đường OAuth',
+       oauth.apikeyNaoDoDuoc === 0, 'còn ' + oauth.apikeyNaoDoDuoc + ' hàng');
+    ok('credential OAuth thật vẫn dò được',
+       oauth.oauthMatDuongDo === 0, 'mất đường dò ở ' + oauth.oauthMatDuongDo + ' hàng');
+    if (oauth.soApikeyVuong) {
+      ok('ô hạn mức nói rõ vì sao api-key không dò được',
+         /OAuth/i.test(oauth.chuTrenO), JSON.stringify(oauth.chuTrenO));
+    }
+  }
+}
+
+/* ---------------------------------------------- hai nút Lưu, hai phạm vi
+ *
+ * Đây là chốt cho lỗi nặng nhất của đợt này: hai nút Lưu trong tab Nhà cung
+ * cấp của một key cùng gọi một hàm, nên bấm Lưu ở khối Danh sách cho phép gửi
+ * {"bindings":[]} và XOÁ SẠCH ràng buộc credential của key. Đo được trên bản
+ * sao dữ liệu thật: Cậu lưu ba lần, sổ thao tác ghi cả ba lần, bảng ràng buộc
+ * vẫn rỗng.
+ *
+ * Chốt này không hỏi "có nút không" mà hỏi "bấm vào thì gửi gì lên", vì chính
+ * câu hỏi trước mới là câu hai phép kiểm cũ đã hỏi và đã bỏ lọt. */
+const keyDeThu = await page.evaluate(async () => {
+  const r = await apiGet('/keys');
+  const ds = (r.rows || r.keys || r || []).filter(k => k && k.id);
+  const coChoPhep = ds.find(k => (k.allowed_providers || []).length > 0);
+  return (coChoPhep || ds[0] || {}).id || '';
+});
+if (!keyDeThu) {
+  console.log('    bỏ qua chốt hai nút Lưu: không đọc được key nào');
+} else {
+  const guiLen = [];
+  const bat = r => { if (r.method() === 'POST' && /keys\/(bindings|update)/.test(r.url()))
+    guiLen.push({ u: r.url().split('manager-key-pro')[1], b: r.postData() }); };
+  page.on('request', bat);
+  await page.evaluate(id => navigate('key', id), keyDeThu);
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => { const t = [...document.querySelectorAll('button')]
+    .find(e => /Nhà cung cấp/i.test(e.innerText)); if (t) t.click(); });
+  await page.waitForTimeout(2200);
+  const truoc = await page.evaluate(() => ({
+    bound: _bindDraft ? _bindDraft.bound : null,
+    trongState: (_keyState.allowed_providers || []).length,
+    tickTrongCay: document.querySelectorAll('#kb-tree input:checked').length,
+  }));
+  console.log('    key thử:', keyDeThu, '· nhà cung cấp trong state:', truoc.trongState,
+              '· ô tick trong cây:', truoc.tickTrongCay);
+  guiLen.length = 0;
+  await page.evaluate(() => { const h = document.getElementById('bd-allow-head');
+    const l = h ? [...h.querySelectorAll('button')].find(e => e.innerText.trim() === 'Lưu') : null;
+    if (l) l.click(); });
+  await page.waitForTimeout(3000);
+  page.off('request', bat);
+  const dungRangBuoc = guiLen.filter(x => /keys\/bindings/.test(x.u));
+  ok('Lưu ở khối Danh sách cho phép KHÔNG gọi tuyến ràng buộc',
+     dungRangBuoc.length === 0, JSON.stringify(dungRangBuoc));
+  /* VÀ NÓ KHÔNG ĐƯỢC ĐÁNH RƠI nhà cung cấp mà cây không vẽ được ô cho.
+   * Cây chỉ vẽ nhà cung cấp còn tồn tại trên CPA, nên đọc thuần các ô đã tick
+   * là âm thầm xoá những nhà cung cấp đã khai mà credential đã bị gỡ. */
+  const capNhat = guiLen.filter(x => /keys\/update/.test(x.u));
+  if (capNhat.length) {
+    let guiBaoNhieu = -1;
+    try { guiBaoNhieu = (JSON.parse(capNhat[capNhat.length - 1].b).allowed_providers || []).length; } catch (e) {}
+    console.log('    nhà cung cấp trong lệnh gửi:', guiBaoNhieu);
+    ok('Lưu danh sách cho phép không đánh rơi nhà cung cấp cây không vẽ được',
+       guiBaoNhieu >= truoc.trongState,
+       'state ' + truoc.trongState + ', gửi ' + guiBaoNhieu);
+  }
 }
 
 // ---------------------------------------------- trang hệ thống

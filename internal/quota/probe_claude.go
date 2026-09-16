@@ -27,6 +27,11 @@ type claudeProbe struct{}
 
 func init() { Register("claude", "", claudeProbe{}) }
 
+// NeedsOAuth: Đường /api/oauth/usage đòi access token OAuth. Đây là probe mà số đo
+// buộc phải khai điều này: cả 17 hàng claude trên máy này là api-key, nên
+// không hàng nào dò được, và màn hình phải nói thế.
+func (claudeProbe) NeedsOAuth() bool { return true }
+
 func (claudeProbe) Kind() string { return "probe:claude" }
 
 // Cadence ngắn vì bể ngắn nhất là cửa sổ 5 giờ.
