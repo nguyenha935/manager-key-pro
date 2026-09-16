@@ -125,13 +125,63 @@ func LoadAll(db *store.DB) ([]Row, error) {
 //  3. Có con số rồi thì chỉ dò lại khi bản chụp đã hết hạn, tức đã qua mốc
 //     làm mới của nhà cung cấp. Giữa kỳ thì phép đếm tại chỗ lo.
 func DueForProbe(r Row, now int64) bool {
-	if r.AttemptedAt > 0 && now-r.AttemptedAt < minRetryMillis {
+	return dueForProbe(r, now, false)
+}
+
+// DueForProbeNow là cửa của người vận hành bấm nút dò.
+//
+// Nó bỏ qua phần giãn theo số lần thất bại và bỏ qua phép hỏi "bản chụp còn
+// tươi không": người bấm nút đang muốn một con số MỚI, thường là vừa sau khi
+// họ sửa xong credential. Chỉ sàn ba mươi giây còn áp, để một người bấm liên
+// tục không biến thành một loạt lời gọi vào nhà cung cấp.
+func DueForProbeNow(r Row, now int64) bool {
+	return dueForProbe(r, now, true)
+}
+
+func dueForProbe(r Row, now int64, tay bool) bool {
+	sàn := sànThửLại(r.FailCount)
+	if tay {
+		sàn = minRetryMillis
+	}
+	if r.AttemptedAt > 0 && now-r.AttemptedAt < sàn {
 		return false
 	}
-	if r.ObservedAt <= 0 {
+	if tay || r.ObservedAt <= 0 {
 		return true
 	}
 	return r.Observation.Stale(now)
+}
+
+// sànThửLại giãn khoảng nghỉ theo số lần thất bại liên tiếp.
+//
+// VÌ SAO CẦN. Sàn ba mươi giây một mình đủ để chặn một người bấm làm mới liên
+// tục, nhưng KHÔNG đủ cho một credential thất bại mãi: vòng dò định kỳ năm
+// phút một lượt sẽ gọi lại nó mọi lượt, tức mười hai lần một giờ, cho một
+// đường chắc chắn không trả về gì. Đo trên máy thật: sáu credential codex đang
+// mang trạng thái error nằm đúng trong hình ấy.
+//
+// Đây cũng là chính cái luật em đã ghi vào gói này khi chép cách làm của
+// 9router: một lần dò lỗi không được khuếch đại thành một loạt lời gọi vào nhà
+// cung cấp đang trả 429. Ghi mọi lần thử vào BẢNG là nửa đầu của luật ấy;
+// giãn khoảng nghỉ theo số lần thất bại là nửa còn lại.
+//
+// Gấp đôi mỗi lần, số mũ chặn ở tám: ba lần lỗi là bốn phút, năm lần là mười
+// sáu phút, tám lần trở lên là hai giờ mười phút và không dài hơn nữa. Chính
+// cái chặn ấy là cái trần: một credential hỏng hẳn vẫn được thử khoảng mười một
+// lần mỗi ngày, đủ để một credential vừa được sửa tự sống lại mà không cần ai
+// bấm gì.
+//
+// Một lần THÀNH CÔNG đặt fail_count về 0, nên một credential vừa qua cơn hỏng
+// tạm thời trở lại nhịp bình thường ngay, và nút dò tay không bao giờ bị cái
+// sàn này khoá.
+func sànThửLại(failCount int64) int64 {
+	if failCount <= 0 {
+		return minRetryMillis
+	}
+	if failCount > 8 {
+		failCount = 8
+	}
+	return int64(minRetryMillis) << uint(failCount)
 }
 
 func scanRows(rows *sql.Rows, fixedAuthID string) ([]Row, error) {

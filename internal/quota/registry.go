@@ -169,6 +169,27 @@ func Registered() []string {
 	return out
 }
 
+// Probeable nói MỘT credential có dò được hay không, và nó hỏi cả loại của
+// credential chứ không chỉ tên nhà cung cấp.
+//
+// Số đo buộc phải có hàm này: cả 17 credential mang tên nhà cung cấp "claude"
+// trên máy này đều là claude:apikey trỏ vào reseller, không một cái nào là
+// Claude OAuth, nên hỏi theo tên nhà cung cấp là đưa 17 credential vào một
+// vòng dò mà lần nào cũng trả về "không đọc được token".
+//
+// kind là chuỗi máy chủ đặt: "oauth" cho credential đăng nhập, và những dạng
+// khác như "claude:apikey" hay "openai-compatibility:<tên>" cho khoá api.
+func Probeable(provider, baseURL, kind string) bool {
+	p, ok := ProberFor(provider, baseURL)
+	if !ok {
+		return false
+	}
+	if !p.NeedsOAuth() {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(kind), "oauth")
+}
+
 // OAuthOnly liệt kê những khoá đã khai mà đường dò đòi access token OAuth.
 // Giao diện giao nó với loại của credential: khoá nằm trong danh sách này mà
 // credential không phải dạng oauth thì không có đường dò nào, và màn hình phải
