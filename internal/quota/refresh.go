@@ -44,6 +44,17 @@ func (r Report) String() string {
 // Một credential lỗi không được làm hỏng cả vòng: mỗi lỗi ghi một lần thử và
 // đi tiếp. Lần thử ấy vào bảng, nên sàn ba mươi giây vẫn giữ qua khởi động lại.
 func Refresh(ctx context.Context, db *store.DB, h Host, targets []Target, now int64) Report {
+	return refresh(ctx, db, h, targets, now, false)
+}
+
+// RefreshNow là đường của người vận hành bấm nút dò: bỏ qua phép hỏi "còn tươi
+// không" và bỏ qua phần giãn theo số lần thất bại, chỉ giữ sàn ba mươi giây.
+func RefreshNow(ctx context.Context, db *store.DB, h Host, targets []Target, now int64) Report {
+	return refresh(ctx, db, h, targets, now, true)
+}
+
+func refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
+	now int64, tay bool) Report {
 	var rep Report
 	if db == nil || h == nil {
 		return rep
@@ -64,7 +75,7 @@ func Refresh(ctx context.Context, db *store.DB, h Host, targets []Target, now in
 			rep.Lỗi++
 			continue
 		}
-		if !anyDue(rows, now) {
+		if !anyDue(rows, now, tay) {
 			rep.ChưaĐếnH++
 			continue
 		}
@@ -133,12 +144,18 @@ func credIndex(t Target) string {
 	return strings.TrimSpace(t.AuthID)
 }
 
-func anyDue(rows []Row, now int64) bool {
+func anyDue(rows []Row, now int64, tay bool) bool {
 	if len(rows) == 0 {
 		// Chưa dò lần nào.
 		return true
 	}
 	for _, r := range rows {
+		if tay {
+			if DueForProbeNow(r, now) {
+				return true
+			}
+			continue
+		}
 		if DueForProbe(r, now) {
 			return true
 		}

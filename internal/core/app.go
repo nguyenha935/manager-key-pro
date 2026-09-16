@@ -182,6 +182,7 @@ func (a *App) firstRefresh() {
 	}
 	a.measureRatios()
 	go a.refreshLoop()
+	go a.quotaLoop()
 }
 
 // refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.
@@ -212,6 +213,35 @@ func (a *App) refreshLoop() {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
 		}
 		a.measureRatios()
+	}
+}
+
+// quotaInterval và quotaPerTick là nhịp của vòng dò hạn mức.
+//
+// VÌ SAO KHÔNG DÙNG CHUNG VÒNG SÁU GIỜ. Cửa sổ hạn mức ngắn nhất đã gặp thật
+// là năm giờ (codex primary_window), nên một vòng sáu giờ đọc lại sau khi cửa
+// sổ đã sang lượt khác: con số trên màn hình luôn già hơn thực tế, và một trần
+// phần trăm dựa vào nó sẽ chặn sai chiều.
+//
+// Năm phút một lượt, mỗi lượt nhiều nhất tám credential. Máy này có 151
+// credential OAuth, nên một lượt quét nguội hết cả đàn mất khoảng mười chín
+// lượt, tức gần chín mươi lăm phút, với nhịp trung bình chưa tới hai lời gọi
+// một phút. Ở trạng thái ổn định phần lớn lượt không gọi gì cả, vì DueForProbe
+// chỉ cho đi khi bản chụp đã quá mốc làm mới của chính nhà cung cấp.
+const (
+	quotaInterval = 5 * time.Minute
+	quotaPerTick  = 8
+)
+
+// quotaLoop dò hạn mức nhà cung cấp công bố, theo nhịp riêng của nó.
+func (a *App) quotaLoop() {
+	a.refreshQuota()
+	ticker := time.NewTicker(quotaInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if a.DB == nil {
+			return
+		}
 		a.refreshQuota()
 	}
 }
@@ -226,7 +256,7 @@ func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
 	if errTarget != nil {
 		return errTarget
 	}
-	rep := quota.Refresh(ctx, a.DB, quotaHost{}, []quota.Target{target}, store.Now())
+	rep := quota.RefreshNow(ctx, a.DB, quotaHost{}, []quota.Target{target}, store.Now())
 	if rep.Lỗi > 0 {
 		return fmt.Errorf("dò hạn mức %s không thành công, xem ghi chú trong bảng", authID)
 	}
@@ -234,26 +264,45 @@ func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
 		return fmt.Errorf("chưa có cách dò hạn mức cho nhà cung cấp %q, hãy đặt trần tay",
 			target.Provider)
 	}
+	// NÓI THẬT KHI KHÔNG DÒ. Bản trước bỏ qua nhánh này và trả về nil, nên màn
+	// hình báo đã dò xong trong khi không một lời gọi nào đi ra. Chỉ còn một lý
+	// do duy nhất tới được đây: sàn ba mươi giây.
+	if rep.ChưaĐếnH > 0 {
+		return fmt.Errorf("vừa dò cách đây chưa tới ba mươi giây, hãy chờ một chút")
+	}
 	return nil
 }
 
 // refreshQuota làm tươi hạn mức nhà cung cấp công bố cho từng credential.
 //
-// Nó KHÔNG dò mọi credential. Cửa lọc là bảng ràng buộc: chỉ credential mà
-// người vận hành thật sự đã đặt trần theo phần trăm hạn mức mới được dò. Không
-// ai đặt trần thì vòng này không gọi ra ngoài một lần nào, và nó im lặng thay
-// vì ghi một dòng nói rằng không có gì để làm.
+// Nó dò MỌI credential dò được, không chỉ credential đã đặt trần. Bản trước lọc
+// theo bảng ràng buộc, và cửa ấy đóng kín: bảng rỗng nên vòng này xét 0
+// credential và đường dò chủ động chưa từng chạy một lần nào. Lý lẽ đầy đủ ở
+// quota.TargetsProbeable.
+//
+// Trần mỗi lượt là thứ giữ cho nó không tốn: quotaPerTick credential một lượt,
+// credential đang bị trần phần trăm chặn xếp trước, rồi tới credential chưa dò
+// lần nào. DueForProbe vẫn là cửa cuối, nên ở trạng thái ổn định phần lớn lượt
+// không gọi ra ngoài lần nào.
 func (a *App) refreshQuota() {
-	targets, errTargets := quota.TargetsForCaps(a.DB)
+	targets, errTargets := quota.TargetsProbeable(a.DB)
 	if errTargets != nil {
-		log.Printf("[mkp] liệt kê credential có trần hạn mức: %v", errTargets)
+		log.Printf("[mkp] liệt kê credential dò được hạn mức: %v", errTargets)
 		return
 	}
 	if len(targets) == 0 {
 		return
 	}
+	if len(targets) > quotaPerTick {
+		targets = targets[:quotaPerTick]
+	}
 	rep := quota.Refresh(context.Background(), a.DB, quotaHost{}, targets, store.Now())
-	log.Printf("[mkp] hạn mức nhà cung cấp: %s", rep)
+	// Im lặng khi cả lượt không có gì tới hạn: ở trạng thái ổn định đó là phần
+	// lớn các lượt, và một dòng nhật ký mỗi năm phút nói "không làm gì" chỉ làm
+	// loãng những dòng đáng đọc.
+	if rep.ĐãDò > 0 || rep.Lỗi > 0 {
+		log.Printf("[mkp] hạn mức nhà cung cấp: %s", rep)
+	}
 }
 
 // measureRatios đo lại tỷ lệ quy đổi ký tự sang token và nói ra kết quả.

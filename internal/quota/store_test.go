@@ -206,20 +206,148 @@ func TestKhôngCóMẫuSốThìPhépĐếmTạiChỗKhôngLàmGì(t *testing.T) 
 	}
 }
 
-// Cửa lọc quan trọng nhất của vòng làm mới: không ai đặt trần thì không dò.
-func TestKhôngAiĐặtTrầnThìKhôngDòMộtLượtNào(t *testing.T) {
+// KHÔNG AI ĐẶT TRẦN THÌ VẪN PHẢI DÒ.
+//
+// Đây là phép kiểm thay cho một phép kiểm cũ canh đúng điều ngược lại. Phép
+// kiểm cũ tên là "không ai đặt trần thì không dò một lượt nào", và nó xanh
+// suốt, trong khi hậu quả trên máy thật là: bảng ràng buộc rỗng hoàn toàn, nên
+// vòng dò xét 0 credential và đường dò chủ động chưa từng chạy một lần nào.
+// Sáu bể duy nhất có trong bảng đều đến từ nguồn bị động đọc tiêu đề phản hồi.
+//
+// Một phép kiểm canh đúng cái tiền đề sai thì nó bảo vệ lỗi chứ không bắt lỗi.
+func TestChưaĐặtTrầnVẫnDòĐượcCredentialOAuth(t *testing.T) {
 	db := mởDB(t)
-	targets, err := TargetsForCaps(db)
+	thêmCredential(t, db, "cre-oauth", "codex", "oauth", "")
+	targets, err := TargetsProbeable(db)
+	if err != nil {
+		t.Fatalf("liệt kê mục tiêu: %v", err)
+	}
+	if len(targets) != 1 || targets[0].AuthID != "cre-oauth" {
+		t.Fatalf("mong đúng cre-oauth, ra %+v", targets)
+	}
+}
+
+// Credential api-key KHÔNG được đưa vào vòng dò của một đường đòi OAuth.
+//
+// Cả 17 credential mang tên nhà cung cấp claude trên máy thật đều là
+// claude:apikey trỏ vào reseller. Đưa chúng vào vòng là mỗi lượt thêm 17 lần
+// thử chắc chắn thất bại, và bảng hạn mức đầy ghi chú lỗi cho một điều không
+// phải lỗi.
+func TestApikeyKhôngVàoVòngDòCủaĐườngĐòiOAuth(t *testing.T) {
+	db := mởDB(t)
+	thêmCredential(t, db, "cre-apikey", "claude", "claude:apikey", "")
+	targets, err := TargetsProbeable(db)
 	if err != nil {
 		t.Fatalf("liệt kê mục tiêu: %v", err)
 	}
 	if len(targets) != 0 {
-		t.Fatalf("bảng ràng buộc rỗng mà ra %d mục tiêu", len(targets))
+		t.Fatalf("api-key vào được vòng dò đòi OAuth: %+v", targets)
 	}
+	if Probeable("claude", "", "claude:apikey") {
+		t.Error("Probeable nói api-key claude dò được")
+	}
+	if !Probeable("claude", "", "oauth") {
+		t.Error("Probeable nói OAuth claude không dò được")
+	}
+}
+
+// Credential đang bị trần phần trăm CHẶN xếp trước, vì con số của nó đang được
+// dùng để từ chối request, nên nó già đi là chặn sai chiều.
+func TestCredentialCóTrầnPhầnTrămXếpTrước(t *testing.T) {
+	db := mởDB(t)
+	thêmCredential(t, db, "aaa-khong-tran", "codex", "oauth", "")
+	thêmCredential(t, db, "zzz-co-tran", "codex", "oauth", "")
+	thêmRàngBuộcTrầnPhầnTrăm(t, db, "zzz-co-tran")
+	targets, err := TargetsProbeable(db)
+	if err != nil {
+		t.Fatalf("liệt kê mục tiêu: %v", err)
+	}
+	if len(targets) != 2 {
+		t.Fatalf("mong 2 mục tiêu, ra %d", len(targets))
+	}
+	if targets[0].AuthID != "zzz-co-tran" {
+		t.Errorf("mục tiêu đầu là %q, muốn credential đang bị trần chặn", targets[0].AuthID)
+	}
+}
+
+// Credential máy chủ không còn thấy, hoặc người vận hành đã tắt, thì không dò:
+// 110 hàng trên máy thật không nguồn nào còn thấy, và dò chúng là gọi ra ngoài
+// cho những credential đã không còn phục vụ lượt nào.
+func TestCredentialĐãGỡHoặcĐãTắtThìKhôngDò(t *testing.T) {
+	db := mởDB(t)
+	thêmCredential(t, db, "cre-gone", "codex", "oauth", "gone")
+	thêmCredential(t, db, "cre-tat", "codex", "oauth", "")
+	nếuLỗi(t, db, `UPDATE upstream_accounts SET disabled = 1 WHERE id = 'cre-tat'`)
+	targets, err := TargetsProbeable(db)
+	if err != nil {
+		t.Fatalf("liệt kê mục tiêu: %v", err)
+	}
+	if len(targets) != 0 {
+		t.Fatalf("dò cả credential đã gỡ hoặc đã tắt: %+v", targets)
+	}
+}
+
+// Không có mục tiêu thì không một lời gọi nào ra ngoài. Phần này của phép kiểm
+// cũ vẫn đúng và vẫn cần: nó canh chính vòng lặp, không canh cửa lọc.
+func TestKhôngCóMụcTiêuThìKhôngGọiRaNgoài(t *testing.T) {
+	db := mởDB(t)
 	h := &fakeHost{status: 200, body: `{}`}
-	rep := Refresh(context.Background(), db, h, targets, 1000)
+	rep := Refresh(context.Background(), db, h, nil, 1000)
 	if rep.ĐãDò != 0 || h.lastURL != "" {
 		t.Errorf("không có mục tiêu mà vẫn gọi ra ngoài: %s", rep)
+	}
+}
+
+// Thất bại liên tiếp thì VÒNG ĐỊNH KỲ giãn khoảng nghỉ.
+//
+// Sàn ba mươi giây một mình không đủ: vòng dò năm phút một lượt sẽ gọi lại
+// mọi lượt, tức mười hai lần một giờ, cho một đường chắc chắn không trả về gì.
+// Sáu credential codex trên máy thật đang mang trạng thái error nằm đúng trong
+// hình ấy.
+func TestThấtBạiNhiềuLầnThìGiãnKhoảngNghỉ(t *testing.T) {
+	// Ba lần lỗi: sàn là 30 giây nhân 2^3, tức bốn phút.
+	r := Row{FailCount: 3, AttemptedAt: 1_000_000}
+	if DueForProbe(r, 1_000_000+2*60_000) {
+		t.Error("hai phút sau ba lần lỗi đã cho dò lại")
+	}
+	if !DueForProbe(r, 1_000_000+5*60_000) {
+		t.Error("năm phút sau ba lần lỗi vẫn chưa cho dò lại")
+	}
+	// Số mũ chặn ở tám, nên khoảng nghỉ không bao giờ dài hơn hai giờ mười
+	// phút: một credential hỏng hẳn vẫn tự sống lại được trong ngày mà không
+	// cần ai bấm gì. Đây là phép kiểm canh chính cái chặn ấy.
+	lâu := Row{FailCount: 50, AttemptedAt: 1_000_000}
+	if DueForProbe(lâu, 1_000_000+60*60*1000) {
+		t.Error("một giờ sau năm mươi lần lỗi đã cho dò lại")
+	}
+	if !DueForProbe(lâu, 1_000_000+3*60*60*1000) {
+		t.Error("ba giờ sau vẫn chưa cho dò lại, cái chặn ở tám không ăn")
+	}
+}
+
+// NÚT DÒ TAY KHÔNG BỊ BACKOFF KHOÁ.
+//
+// Người vận hành bấm nút thường là vừa sửa xong credential và đang muốn biết
+// kết quả. Một cái sàn sáu giờ ở đây biến nút thành vô dụng đúng lúc nó cần
+// nhất. Chỉ sàn ba mươi giây áp lên họ.
+func TestNútDòTayChỉChịuSànBaMươiGiây(t *testing.T) {
+	r := Row{FailCount: 8, AttemptedAt: 1_000_000}
+	if DueForProbeNow(r, 1_000_000+10_000) {
+		t.Error("mười giây sau đã cho bấm dò lại")
+	}
+	if !DueForProbeNow(r, 1_000_000+31_000) {
+		t.Error("ba mươi một giây sau vẫn khóa nút dò tay")
+	}
+	// Và nó cũng bỏ qua phép hỏi "bản chụp còn tươi không": người bấm nút
+	// đang muốn một con số MỚI, không phải con số cũ còn trong hạn.
+	tươi := Row{AttemptedAt: 1_000_000, Observation: Observation{
+		ObservedAt: 1_000_000, ResetAt: 9_000_000_000_000}}
+	tươi.ObservedAt = 1_000_000
+	if DueForProbe(tươi, 1_000_000+60_000) {
+		t.Error("vòng định kỳ dò lại một bản chụp còn tươi")
+	}
+	if !DueForProbeNow(tươi, 1_000_000+60_000) {
+		t.Error("nút dò tay không dò lại được bản chụp còn tươi")
 	}
 }
 
@@ -236,6 +364,45 @@ func mởDB(t *testing.T) *store.DB {
 }
 
 // thêmDòngChốt ghi một dòng chốt tiền đã phục vụ cho một credential.
+// thêmCredential dựng một hàng upstream_accounts tối thiểu để thử cửa lọc.
+func thêmCredential(t *testing.T, db *store.DB, id, provider, kind, status string) {
+	t.Helper()
+	_, err := db.SQL().Exec(`
+		INSERT INTO upstream_accounts
+			(id, auth_index, provider, kind, status, first_seen, last_seen)
+		VALUES (?, ?, ?, ?, ?, 1, 1)`, id, id, provider, kind, status)
+	if err != nil {
+		t.Fatalf("thêm credential %s: %v", id, err)
+	}
+}
+
+// thêmRàngBuộcTrầnPhầnTrăm gán một trần phần trăm cho một credential.
+//
+// Nó dựng cả người dùng và key, vì khoá ngoài đang bật: một ràng buộc không
+// treo lơ lủng được, và phép kiểm phải dựng đúng hình dạng dữ liệu thật.
+func thêmRàngBuộcTrầnPhầnTrăm(t *testing.T, db *store.DB, accountRef string) {
+	t.Helper()
+	nếuLỗi(t, db, `INSERT OR IGNORE INTO users (id, username, referral_code, created_at)
+		VALUES ('nd-thu', 'nguoi-thu', 'ma-thu', 1)`)
+	nếuLỗi(t, db, `INSERT OR IGNORE INTO keys
+			(id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
+		VALUES ('key-thu', 'nd-thu', 'bam-thu', x'00', x'00', 1, 1)`)
+	_, err := db.SQL().Exec(`
+		INSERT INTO key_account_bindings
+			(key_id, account_ref, share_percent, priority, enabled, cap_kind, created_at)
+		VALUES ('key-thu', ?, 100, 0, 1, 'quota_percent', 1)`, accountRef)
+	if err != nil {
+		t.Fatalf("thêm ràng buộc cho %s: %v", accountRef, err)
+	}
+}
+
+func nếuLỗi(t *testing.T, db *store.DB, câu string) {
+	t.Helper()
+	if _, err := db.SQL().Exec(câu); err != nil {
+		t.Fatalf("chạy %q: %v", câu, err)
+	}
+}
+
 func thêmDòngChốt(t *testing.T, db *store.DB, authID string, at, tokens int64) {
 	t.Helper()
 	id := fmt.Sprintf("req-%s-%d", authID, at)
