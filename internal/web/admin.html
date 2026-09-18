@@ -2871,7 +2871,15 @@ function sysSettings(s){
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập bằng Telegram Login Widget và webhook nạp ví. Ô bí mật để trống là giữ nguyên.</p></div></div><div class="card-pad field-grid">'
-    + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))+'</div>'
+    /* CÂU NÀY LÀ BƯỚC THỨ BA, VÀ NÓ NẰM NGOÀI MÀN HÌNH NÀY.
+     *
+     * Điền tên bot và token là đủ để máy chủ nói "Telegram dùng được", nhưng
+     * Telegram chỉ vẽ nút khi tên miền đã đăng ký ở BotFather. Đo trên bản thật
+     * 2026-09-19: token hợp lệ, tên bot khớp, mà nút vẫn là một hộp trắng chữ
+     * "Bot domain invalid". Không một chữ nào trên màn hình này nói ra bước
+     * còn thiếu, nên nay nó nói, kèm đúng tên miền đang mở trang. */
+    + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))
+    + '<span class="help">Điền xong còn một bước ở Telegram: mở BotFather, gõ <code>/setdomain</code>, chọn bot rồi gửi <code>'+esc(location.hostname)+'</code>. Thiếu bước này thì nút Telegram chỉ hiện <b>Bot domain invalid</b>.</span></div>'
     + '<div class="f4">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
     + '<div class="f4">'+ctl('Secret webhook nạp ví', inp('st-tgsecret', '', s.telegram_webhook_secret ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
     + '<div class="f12"><span class="help">Webhook nạp ví nhận POST tại đường dẫn trang người dùng + /webhook/recharge, kèm header bí mật.</span></div></div></div>'

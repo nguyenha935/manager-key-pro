@@ -690,6 +690,10 @@ async function route(){
       : view === 'register' ? renderRegister() : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
     $('#page').innerHTML = html;
     if (view === 'auth') mountTelegram('tg-login', 'onTelegramAuth');
+    /* Trang đăng ký cũng gắn nút Telegram: authTelegram TẠO tài khoản khi mã
+     * Telegram chưa gắn với ai, nên nút ấy chính là đường đăng ký. Bản trước chỉ
+     * gắn ở trang đăng nhập, nên người bấm tab Tạo tài khoản không thấy nó. */
+    if (view === 'register') mountTelegram('tg-register', 'onTelegramAuth');
     if (view === 'account' && me && !me.telegram_id) mountTelegram('tg-link', 'onTelegramLink');
     window.scrollTo({top:0});
   } catch(e){
@@ -845,6 +849,7 @@ function renderRegister(){
   try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
   return masthead('Manager Key Pro', 'Tạo tài khoản', 'Tài khoản để quản lý mọi key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
     + '<div style="max-width:440px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + ((CFG.telegram_enabled && TG_BOT) ? '<div class="tg-slot" id="tg-register"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc username và mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
     + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
     + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
