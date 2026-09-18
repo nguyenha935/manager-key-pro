@@ -260,10 +260,44 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if user.Status != account.StatusActive {
-		writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá hoặc chờ duyệt")
+		// TÁCH HAI TRẠNG THÁI. "khoá hoặc chờ duyệt" gộp hai chuyện khác hẳn
+		// nhau: một người vừa đăng ký cần biết mình đang chờ người vận hành, còn
+		// một người bị chặn cần biết là bị chặn. Trên máy thật require_approval
+		// đang bật, nên chờ duyệt là đường đi của MỌI người mới.
+		if user.Status == account.StatusPending {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":  "tài khoản đang chờ người vận hành duyệt",
+				"status": string(account.StatusPending),
+			})
+			return
+		}
+		writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá")
 		return
 	}
 	s.issueSession(w, r, user)
+}
+
+// publicConfig nói cho trang biết cửa nào đang mở. KHÔNG cần đăng nhập.
+//
+// Bản trước không có tuyến này, nên trang không bao giờ biết registration_open
+// đang bật hay tắt: đo trên trang đang phục vụ thật, chuỗi ấy xuất hiện 0 lần.
+// Hệ quả là lối vào đăng ký hiện hay ẩn không theo cấu hình gì cả, và người
+// bấm vào lúc cửa đóng nhận một câu lỗi thay vì thấy trước là không mở.
+//
+// CHỈ TRẢ ĐÚNG NHỮNG GÌ TRANG CẦN ĐỂ QUYẾT ĐỊNH VẼ GÌ, và trả dạng bool. Tuyệt
+// đối không trả tên bot lẫn token: tên bot đã đi theo trang qua chỗ trống của
+// nó, còn token là bí mật.
+func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
+	// Telegram chỉ dùng được khi có CẢ tên bot lẫn token: tên để vẽ nút, token
+	// để kiểm chữ ký. Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập
+	// được, và một cái nút chết tệ hơn không có cái nút nào.
+	telegram := strings.TrimSpace(s.setting(settingTelegramBotUsername, "")) != "" &&
+		strings.TrimSpace(s.setting(settingTelegramBotToken, "")) != ""
+	writeJSON(w, http.StatusOK, map[string]any{
+		"registration_open": s.settingBool(settingRegistrationOpen),
+		"require_approval":  s.settingBool(settingRequireApproval),
+		"telegram_enabled":  telegram,
+	})
 }
 
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
@@ -351,12 +385,23 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 	if s.settingBool(settingRequireApproval) {
 		status = account.StatusPending
 	}
-	created, errCreate := account.Create(s.db, account.CreateUserInput{
-		Username:   telegramUsername(fields, telegramID),
-		TelegramID: &telegramID,
-		Status:     status,
-		ReferredBy: s.referrerID(referralFromRequest(r)),
-	})
+	// Thử tên Telegram trước, rồi LÙI về tên chắc chắn riêng khi tên ấy đã có
+	// người dùng. Bản trước chỉ lùi khi tên rỗng, nên một người có tên Telegram
+	// trùng tên một tài khoản sẵn có thì đăng nhập hỏng hẳn — đúng trường hợp
+	// mà chú thích của hàm chọn tên tuyên bố đã lo.
+	tên, dựPhòng := telegramUsername(fields, telegramID)
+	dựng := func(u string) (account.User, error) {
+		return account.Create(s.db, account.CreateUserInput{
+			Username:   u,
+			TelegramID: &telegramID,
+			Status:     status,
+			ReferredBy: s.referrerID(referralFromRequest(r)),
+		})
+	}
+	created, errCreate := dựng(tên)
+	if errCreate != nil && tên != dựPhòng && errors.Is(errCreate, account.ErrDuplicate) {
+		created, errCreate = dựng(dựPhòng)
+	}
 	if errCreate != nil {
 		fail(w, errCreate)
 		return
@@ -375,12 +420,19 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 //
 // Tên Telegram có thể trùng với một tài khoản đã có hoặc không hợp lệ, nên mã
 // Telegram là đường lùi: nó là số duy nhất và luôn dùng được.
-func telegramUsername(fields map[string]string, telegramID int64) string {
+// telegramUsername chọn tên đăng nhập cho một tài khoản mở bằng Telegram, và
+// tên dự phòng LUÔN dùng được.
+//
+// Bản trước chỉ lùi về "tg<id>" khi tên Telegram RỖNG, không lùi khi tên ấy đã
+// có người dùng — đúng trường hợp mà chú thích của nó tuyên bố đã lo. Nay trả
+// cả hai để người gọi thử tên thật trước rồi lùi về tên chắc chắn riêng.
+func telegramUsername(fields map[string]string, telegramID int64) (string, string) {
+	duPhong := "tg" + strconv.FormatInt(telegramID, 10)
 	name := strings.TrimSpace(fields["username"])
 	if name == "" {
-		return "tg" + strconv.FormatInt(telegramID, 10)
+		return duPhong, duPhong
 	}
-	return name
+	return name, duPhong
 }
 
 func referralFromRequest(r *http.Request) string {

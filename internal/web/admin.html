@@ -987,6 +987,10 @@ function openLogs(filter){
 }
 let usersFilter = {q:'', status:'', role:''};
 function openUsers(q){ usersFilter = {q: q||'', status:'', role:''}; closeAllDialogs(); navigate('users'); }
+/* Mở thẳng hàng đợi duyệt. Con số chờ duyệt ở trang Tổng quan phải BẤM ĐƯỢC:
+ * một con số nói có việc phải làm mà không đưa tới chỗ làm việc ấy thì người
+ * vận hành vẫn phải tự đi tìm. */
+function openChoDuyet(){ usersFilter = {q:'', status:'pending', role:''}; closeAllDialogs(); navigate('users'); }
 let priceTab = 'gia';
 let credFocus = '';
 function openCredential(id){ priceTab = 'cred'; credFocus = id || ''; closeAllDialogs(); navigate('pricing'); }
@@ -1107,6 +1111,10 @@ async function renderDashboard(){
       + kpi(Number(s.cached_tokens) ? 'var(--ok)' : 'var(--line-strong)', 'Token từ cache', fmtInt(s.cached_tokens), "openLogs({cache:'1'})")
       + kpi(failed ? 'var(--bad)' : 'var(--line-strong)', 'Request lỗi', fmtInt(failed), "openLogs({outcome:'failed'})")
       + kpi(costUnbilled ? 'var(--bad)' : 'var(--line-strong)', 'Chưa thu', money(costUnbilled), "openLogs({charged:'unbilled'})")
+      /* Chờ duyệt: máy chủ đã tính sẵn con số này ở /stats và bản trước KHÔNG
+       * chỗ nào dùng nó. Người vận hành không mở tab User thì không biết đang
+       * có ai chờ, mà duyệt tay đang bật nên mọi người mới đều nằm ở đó. */
+      + kpi(Number(s.pending_users) ? 'var(--warn)' : 'var(--line-strong)', 'Chờ duyệt', fmtInt(s.pending_users), 'openChoDuyet()')
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Live · Cập nhật mỗi 3 s')
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Chọn khoảng thời gian và đại lượng (token / request / credit), xem theo model, key của user, nhà cung cấp hoặc từng credential.</p>'
