@@ -64,7 +64,7 @@ type antigravityQuotaSummary struct {
 			// khai". OmniRoute đặt hẳn một cờ fractionReported cho đúng chỗ
 			// này, với bình luận rằng số 0 khi thiếu trường là giá trị mặc
 			// định chứ KHÔNG phải xác nhận đã cạn.
-			RemainingFraction *float64 `json:"remainingFraction"`
+			RemainingFraction SốKhai `json:"remainingFraction"`
 		} `json:"buckets"`
 	} `json:"groups"`
 }
@@ -110,7 +110,7 @@ func (antigravityProbe) Probe(ctx context.Context, h Host, cred Credential, now 
 				continue
 			}
 			// Thiếu remainingFraction là KHÔNG KHAI, không phải đã cạn.
-			if b.RemainingFraction == nil {
+			if !b.RemainingFraction.Có {
 				o := NoReading(DimPercent)
 				o.AuthID = cred.AuthID
 				o.Scope = scope
@@ -119,7 +119,7 @@ func (antigravityProbe) Probe(ctx context.Context, h Host, cred Credential, now 
 				out = append(out, o)
 				continue
 			}
-			o := FromRemainingPercent(*b.RemainingFraction*100, DimPercent)
+			o := FromRemainingPercent(b.RemainingFraction.Giá*100, DimPercent)
 			o.AuthID = cred.AuthID
 			o.Scope = scope
 			o.Source = antigravityProbe{}.Kind()

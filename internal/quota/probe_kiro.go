@@ -116,16 +116,15 @@ func (c kiroCred) usageURL() (string, error) {
 // kiroUsageResponse là phần phản hồi probe này đọc. Tên trường chép từ
 // kiro-plugin, nơi chúng đã đo trên credential thật.
 type kiroUsageResponse struct {
-	DaysUntilReset     *float64 `json:"daysUntilReset"`
-	NextDateReset      any      `json:"nextDateReset"`
+	NextDateReset      any `json:"nextDateReset"`
 	UsageBreakdownList []struct {
-		CurrentUsage              *float64 `json:"currentUsage"`
-		CurrentUsageWithPrecision *float64 `json:"currentUsageWithPrecision"`
-		UsageLimit                *float64 `json:"usageLimit"`
-		UsageLimitWithPrecision   *float64 `json:"usageLimitWithPrecision"`
-		ResourceType              string   `json:"resourceType"`
-		Unit                      string   `json:"unit"`
-		NextDateReset             any      `json:"nextDateReset"`
+		CurrentUsage              SốKhai `json:"currentUsage"`
+		CurrentUsageWithPrecision SốKhai `json:"currentUsageWithPrecision"`
+		UsageLimit                SốKhai `json:"usageLimit"`
+		UsageLimitWithPrecision   SốKhai `json:"usageLimitWithPrecision"`
+		ResourceType              string `json:"resourceType"`
+		Unit                      string `json:"unit"`
+		NextDateReset             any    `json:"nextDateReset"`
 	} `json:"usageBreakdownList"`
 }
 
@@ -171,8 +170,8 @@ func (kiroProbe) Probe(ctx context.Context, h Host, cred Credential, now int64) 
 	reset := kiroResetMillis(payload.NextDateReset)
 	out := make([]Observation, 0, len(payload.UsageBreakdownList))
 	for _, item := range payload.UsageBreakdownList {
-		used := preferFloat(item.CurrentUsageWithPrecision, item.CurrentUsage)
-		limit := preferFloat(item.UsageLimitWithPrecision, item.UsageLimit)
+		used := preferFloat(item.CurrentUsageWithPrecision.ConTrỏ(), item.CurrentUsage.ConTrỏ())
+		limit := preferFloat(item.UsageLimitWithPrecision.ConTrỏ(), item.UsageLimit.ConTrỏ())
 		// Bể không có lời khai nào thì bỏ qua, KHÔNG ghi thành 0 phần trăm.
 		if limit == nil && used == nil {
 			continue

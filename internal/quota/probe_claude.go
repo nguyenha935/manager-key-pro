@@ -59,8 +59,8 @@ type claudeCred struct {
 // claudeWindow là một bể. Utilization là con trỏ để phân biệt "khai 0" với
 // "không khai", đúng luật của cả gói này.
 type claudeWindow struct {
-	Utilization *float64 `json:"utilization"`
-	ResetsAt    any      `json:"resets_at"`
+	Utilization SốKhai `json:"utilization"`
+	ResetsAt    any    `json:"resets_at"`
 }
 
 func (claudeProbe) Probe(ctx context.Context, h Host, cred Credential, now int64) ([]Observation, error) {
@@ -111,12 +111,12 @@ func (claudeProbe) Probe(ctx context.Context, h Host, cred Credential, now int64
 		if err := json.Unmarshal(raw, &w); err != nil {
 			return
 		}
-		if w.Utilization == nil {
+		if !w.Utilization.Có {
 			// Không khai thì KHÔNG ghi thành 0 phần trăm.
 			return
 		}
 		// Utilization là phần trăm ĐÃ DÙNG, nên phần còn lại là 100 trừ đi.
-		o := FromRemainingPercent(100-*w.Utilization, DimPercent)
+		o := FromRemainingPercent(100-w.Utilization.Giá, DimPercent)
 		o.AuthID = cred.AuthID
 		o.Scope = scope
 		o.Source = claudeProbe{}.Kind()

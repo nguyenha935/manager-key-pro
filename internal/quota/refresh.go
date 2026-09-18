@@ -80,7 +80,17 @@ func refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
 			continue
 		}
 		rep.ĐãDò++
-		if errOne := probeOne(ctx, db, h, prober, t, now, &rep); errOne != nil {
+		if errOne := probeOne(ctx, db, h, prober, t, now, &rep); errOne == nil {
+			// MỘT LẦN THÀNH CÔNG XOÁ DẤU THẤT BẠI.
+			//
+			// Dấu ấy là hàng phạm vi rỗng, và nó không phải một bể: nó chỉ ghi
+			// rằng lần dò trước hỏng. Giữ nó lại sau khi đã dò được là để số
+			// lần lỗi cũ tiếp tục giãn khoảng nghỉ của một credential đang
+			// chạy tốt, và để màn hình vẽ một bể không có số nào.
+			if errXoá := ClearFailureMark(db, t.AuthID); errXoá != nil {
+				log.Printf("[mkp] xoá dấu dò hạn mức thất bại %s: %v", t.AuthID, errXoá)
+			}
+		} else {
 			// Ghi lần thử THẤT BẠI: mốc tiến lên, con số cũ giữ nguyên. Đó là
 			// cách một lần dò lỗi không khuếch đại thành một loạt lời gọi vào
 			// nhà cung cấp đang trả 429.
@@ -144,19 +154,43 @@ func credIndex(t Target) string {
 	return strings.TrimSpace(t.AuthID)
 }
 
+// anyDue nói credential này có tới hạn dò lại hay không.
+//
+// SÀN TÍNH TRÊN CẢ CREDENTIAL, KHÔNG TRÊN TỪNG HÀNG. Bản trước là một phép
+// HOẶC trên từng hàng, và hậu quả đo được trên máy thật: một credential có hàng
+// từ nguồn bị động đã quá mốc làm mới và chỉ tươi lại khi có request đi qua, nên
+// hàng ấy luôn "tới hạn", nên credential luôn tới hạn, nên khoảng nghỉ của
+// những lần thất bại không bao giờ áp được. Dò lỗi rồi lại dò lỗi, không nghỉ.
+//
+// Mốc thử lấy cái MUỘN NHẤT và số lần lỗi lấy cái NHIỀU NHẤT trong các hàng:
+// một lần thử là một lần thử cho cả credential, vì cả credential chỉ có một
+// lời gọi ra ngoài.
 func anyDue(rows []Row, now int64, tay bool) bool {
 	if len(rows) == 0 {
 		// Chưa dò lần nào.
 		return true
 	}
+	var thửMuộnNhất, lỗiNhiềuNhất int64
 	for _, r := range rows {
-		if tay {
-			if DueForProbeNow(r, now) {
-				return true
-			}
-			continue
+		if r.AttemptedAt > thửMuộnNhất {
+			thửMuộnNhất = r.AttemptedAt
 		}
-		if DueForProbe(r, now) {
+		if r.FailCount > lỗiNhiềuNhất {
+			lỗiNhiềuNhất = r.FailCount
+		}
+	}
+	sàn := SànThửLại(lỗiNhiềuNhất)
+	if tay {
+		sàn = MinRetryMillis
+	}
+	if thửMuộnNhất > 0 && now-thửMuộnNhất < sàn {
+		return false
+	}
+	if tay {
+		return true
+	}
+	for _, r := range rows {
+		if r.ObservedAt <= 0 || r.Observation.Stale(now) {
 			return true
 		}
 	}
