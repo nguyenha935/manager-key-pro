@@ -241,7 +241,8 @@ func (a *App) refreshLoop() {
 	}
 }
 
-// quotaInterval và quotaPerTick là nhịp của vòng dò hạn mức.
+// quotaInterval và quotaPerTick là nhịp của vòng dò hạn mức. quotaPerTick là
+// trần số lần DÒ THẬT trong một lượt, không phải trần số credential được xét.
 //
 // VÌ SAO KHÔNG DÙNG CHUNG VÒNG SÁU GIỜ. Cửa sổ hạn mức ngắn nhất đã gặp thật
 // là năm giờ (codex primary_window), nên một vòng sáu giờ đọc lại sau khi cửa
@@ -318,10 +319,10 @@ func (a *App) refreshQuota() {
 	if len(targets) == 0 {
 		return
 	}
-	if len(targets) > quotaPerTick {
-		targets = targets[:quotaPerTick]
-	}
-	rep := quota.Refresh(context.Background(), a.DB, quotaHost{}, targets, store.Now())
+	// Trần đi VÀO Refresh chứ không cắt danh sách ở đây: nó phải đếm số lần dò
+	// thật, không đếm số credential được xét. Lý lẽ đầy đủ ở quota.Refresh.
+	rep := quota.Refresh(context.Background(), a.DB, quotaHost{}, targets,
+		store.Now(), quotaPerTick)
 	// Im lặng khi cả lượt không có gì tới hạn: ở trạng thái ổn định đó là phần
 	// lớn các lượt, và một dòng nhật ký mỗi năm phút nói "không làm gì" chỉ làm
 	// loãng những dòng đáng đọc.

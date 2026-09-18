@@ -89,7 +89,7 @@ func TestRefreshXoáDấuSauKhiDòĐược(t *testing.T) {
 	Register("quota-thu-xoa-dau", "", probeCóBể{})
 	h := &fakeHost{status: 200, body: `{}`}
 	rep := Refresh(context.Background(), db, h,
-		[]Target{{AuthID: "cre-1", Provider: "quota-thu-xoa-dau"}}, 1_000_000)
+		[]Target{{AuthID: "cre-1", Provider: "quota-thu-xoa-dau"}}, 1_000_000, 0)
 	if rep.ĐãDò != 1 || rep.CóSố != 1 {
 		t.Fatalf("không dò được: %s", rep)
 	}
@@ -114,6 +114,71 @@ func (probeCóBể) Probe(_ context.Context, _ Host, cred Credential, _ int64) (
 	o.AuthID = cred.AuthID
 	o.Scope = "chính"
 	return []Observation{o}, nil
+}
+
+// TRẦN MỖI LƯỢT ĐẾM SỐ LẦN DÒ THẬT, KHÔNG ĐẾM SỐ CREDENTIAL ĐƯỢC XÉT.
+//
+// Đo trên máy thật lúc 10:23: hai credential mang dấu thất bại xếp thứ 53 và 54
+// trên 54, còn ba credential đứng ĐẦU hàng giữ mốc thử của gần hai ngày trước.
+// Nguyên nhân: phần nối dây cắt targets[:8] trước khi Refresh hỏi anyDue, và
+// credential chưa tới hạn bị bỏ qua mà không dịch mốc thử, nên lượt sau nó vẫn
+// đứng đầu và vẫn chiếm một suất. Tám suất bị những credential không có việc gì
+// làm chiếm hết.
+func TestTrầnĐếmSốLầnDòChứKhôngĐếmSốCredentialXét(t *testing.T) {
+	db := mởDB(t)
+	Register("quota-thu-tran", "", probeCóBể{})
+
+	// Ba credential CHƯA tới hạn: bản chụp còn tươi, mốc làm mới còn xa.
+	// Chúng đứng đầu hàng và bản trước để chúng chiếm hết suất.
+	for _, id := range []string{"a-tuoi-1", "a-tuoi-2", "a-tuoi-3"} {
+		o := FromUsedTotal(1, 100, DimRequest)
+		o.AuthID, o.Scope, o.Source = id, "chính", "probe:có-bể"
+		o.ResetAt = 9_000_000_000_000
+		if err := Save(db, o, 1_000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Và hai credential THẬT SỰ tới hạn: chưa dò lần nào.
+	mụcTiêu := []Target{
+		{AuthID: "a-tuoi-1", Provider: "quota-thu-tran"},
+		{AuthID: "a-tuoi-2", Provider: "quota-thu-tran"},
+		{AuthID: "a-tuoi-3", Provider: "quota-thu-tran"},
+		{AuthID: "z-toi-han-1", Provider: "quota-thu-tran"},
+		{AuthID: "z-toi-han-2", Provider: "quota-thu-tran"},
+	}
+
+	h := &fakeHost{status: 200, body: `{}`}
+	// Trần 2: phải dò ĐÚNG hai cái tới hạn, không phải đứng lại ở ba cái tươi.
+	rep := Refresh(context.Background(), db, h, mụcTiêu, 2_000, 2)
+	if rep.ĐãDò != 2 {
+		t.Fatalf("dò %d lần, muốn đúng 2 theo trần: %s", rep.ĐãDò, rep)
+	}
+	if rep.ChưaĐếnH != 3 {
+		t.Errorf("bỏ qua %d credential chưa tới hạn, muốn 3: trần không được"+
+			" dừng lại ở chúng", rep.ChưaĐếnH)
+	}
+	for _, id := range []string{"z-toi-han-1", "z-toi-han-2"} {
+		hàng, _ := Load(db, id)
+		if len(hàng) == 0 {
+			t.Errorf("%s tới hạn mà không được dò: trần vẫn đang đếm sai vế", id)
+		}
+	}
+}
+
+// Trần bằng 0 là không giới hạn, đường của người bấm nút dùng nó.
+func TestTrầnBằngKhôngLàKhôngGiớiHạn(t *testing.T) {
+	db := mởDB(t)
+	Register("quota-thu-tran-0", "", probeCóBể{})
+	mụcTiêu := make([]Target, 0, 5)
+	for i := 0; i < 5; i++ {
+		mụcTiêu = append(mụcTiêu, Target{
+			AuthID: "cre-" + string(rune('a'+i)), Provider: "quota-thu-tran-0"})
+	}
+	h := &fakeHost{status: 200, body: `{}`}
+	rep := Refresh(context.Background(), db, h, mụcTiêu, 1_000, 0)
+	if rep.ĐãDò != 5 {
+		t.Errorf("dò %d lần, muốn cả 5 vì trần bằng 0: %s", rep.ĐãDò, rep)
+	}
 }
 
 // NGUỒN BỊ ĐỘNG KHÔNG ĐƯỢC DỊCH MỐC THỬ.
