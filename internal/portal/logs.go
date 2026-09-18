@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -492,6 +493,11 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, errView)
 		return
 	}
+	stats, errStats := s.keyStats(key.ID)
+	if errStats != nil {
+		fail(w, errStats)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"masked":     key.Masked(),
 		"name":       key.Name,
@@ -499,7 +505,86 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		"expires_at": key.ExpiresAt,
 		"expired":    key.Expired(now),
 		"view":       view,
+		"stats":      stats,
 	})
+}
+
+// keyStats là dải ô thống kê trọn đời của một key, gắn vào câu trả lời của
+// /v1/key/check.
+//
+// ĐỌC THẲNG HAI BẢNG, không qua request_view. Đo bằng EXPLAIN QUERY PLAN: khung
+// nhìn ấy MATERIALIZE một câu GROUP BY request_id trên toàn bộ bảng settlements
+// bất kể lọc theo key nào, và đo thời gian thật ra 73 ms so với 11-22 ms khi
+// đọc thẳng. Hai đường cho cùng con số, nên ở đây lệch khỏi khung nhìn chỉ được
+// về tốc độ, không mất gì về đúng-sai — và tốc độ trên một tuyến công khai là
+// chuyện an toàn, không phải chuyện tiện.
+//
+// KHÔNG có số dư ví ở đây, và không có charged_wallet_micro: con số thứ hai lộ
+// chuyện ví đã bị trừ, tức bước đầu để đoán ra số dư của chủ key.
+func (s *Server) keyStats(keyID string) (map[string]any, error) {
+	var (
+		dòngChốt, chưaĐo             int64
+		tổngToken, vào, ra, đọc, ghi int64
+		suyLuận, khôngPhânLoại       int64
+		giá, chưaThu                 int64
+	)
+	// Một câu cho bảng chốt tiền: nó ăn idx_settle_key.
+	if err := s.db.SQL().QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN total_tokens = 0 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(total_tokens), 0), COALESCE(SUM(uncached_input), 0),
+		       COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
+		       COALESCE(SUM(cache_write), 0), COALESCE(SUM(reasoning), 0),
+		       COALESCE(SUM(unclassified), 0),
+		       COALESCE(SUM(cost_micro), 0), COALESCE(SUM(uncovered_micro), 0)
+		  FROM settlements WHERE key_id = ?`, keyID).
+		Scan(&dòngChốt, &chưaĐo, &tổngToken, &vào, &ra, &đọc, &ghi,
+			&suyLuận, &khôngPhânLoại, &giá, &chưaThu); err != nil {
+		return nil, fmt.Errorf("đọc thống kê chốt tiền của key %s: %w", keyID, err)
+	}
+
+	var (
+		sốRequest, xong, hỏng, đangChạy int64
+		mốcĐầu, mốcCuối                 int64
+	)
+	// Một câu cho bảng request: nó ăn idx_requests_key_time.
+	if err := s.db.SQL().QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN finalized_at IS NULL THEN 1 ELSE 0 END), 0),
+		       COALESCE(MIN(started_at), 0), COALESCE(MAX(started_at), 0)
+		  FROM requests WHERE key_id = ?`, keyID).
+		Scan(&sốRequest, &xong, &hỏng, &đangChạy, &mốcĐầu, &mốcCuối); err != nil {
+		return nil, fmt.Errorf("đọc thống kê request của key %s: %w", keyID, err)
+	}
+
+	// MẪU SỐ LÀ ok+failed. Xem chú thích trên đầu hàm.
+	var tỷLệ float64
+	if đãChốt := xong + hỏng; đãChốt > 0 {
+		tỷLệ = math.Round(float64(xong)*1000/float64(đãChốt)) / 10
+	}
+
+	return map[string]any{
+		"settled_lines":    dòngChốt,
+		"unmeasured_lines": chưaĐo,
+		"total_tokens":     tổngToken,
+		"uncached_input":   vào,
+		"output":           ra,
+		"cache_read":       đọc,
+		"cache_write":      ghi,
+		"reasoning":        suyLuận,
+		"unclassified":     khôngPhânLoại,
+		"cost_micro":       giá,
+		"uncovered_micro":  chưaThu,
+		"requests":         sốRequest,
+		"ok":               xong,
+		"failed":           hỏng,
+		"inflight":         đangChạy,
+		"ok_percent":       tỷLệ,
+		"first_at":         mốcĐầu,
+		"last_at":          mốcCuối,
+	}, nil
 }
 
 func (s *Server) keyLogs(w http.ResponseWriter, r *http.Request) {

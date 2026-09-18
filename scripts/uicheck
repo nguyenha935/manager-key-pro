@@ -35,6 +35,24 @@ echo "   $(du -h "$ROOT/mkp.db" | cut -f1) tại $ROOT/mkp.db"
 
 echo "== dựng và chạy mkpdev"
 go build -buildvcs=false -o "$ROOT/mkpdev" ./cmd/mkpdev
+
+# KEY THỬ cho phép soi trang kiểm tra key.
+#
+# Trạng thái đã có dữ liệu của trang ấy chỉ mở ra khi dán một chuỗi key vào, mà
+# chuỗi key thật thì không đọc lại được nếu không có khoá của bản thật, và cũng
+# không được phép đọc. Nên ĐẶT LẠI chuỗi cho key nhiều dòng chốt nhất NGAY TRONG
+# bản sao rồi truyền chuỗi mới qua biến môi trường: lịch sử vốn đã gắn vào key
+# ấy nên không một hàng chốt nào bị đụng tới. Chuỗi sống đúng một lần chạy và
+# chết cùng bản sao.
+CHU_KEY=$(sqlite3 "$ROOT/mkp.db" \
+    "SELECT user_id FROM settlements GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1")
+if [ -n "$CHU_KEY" ]; then
+    MKP_UI_KEY=$("$ROOT/mkpdev" -db "$ROOT/mkp.db" -test-key "$CHU_KEY" | tail -1)
+    export MKP_UI_KEY
+    echo "   đã đặt lại chuỗi key thử trong bản sao cho $CHU_KEY"
+else
+    echo "   bản sao không có dòng chốt nào, bỏ phần soi trang kiểm tra key" >&2
+fi
 systemd-run --user --unit="$UNIT" --collect "$ROOT/mkpdev" -db "$ROOT/mkp.db" >/dev/null
 
 for _ in $(seq 20); do

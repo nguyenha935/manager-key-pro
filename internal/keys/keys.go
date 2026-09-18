@@ -230,6 +230,13 @@ func normalizeBinding(mode, strategy string) (string, string, error) {
 // Chuỗi này không đọc lại được từ bảng nếu không có khoá giải mã, nên nơi gọi
 // phải đưa nó cho người dùng ngay.
 func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
+	// MÃ RỖNG LÀ MỘT KEY KHÔNG AI TRỎ TỚI ĐƯỢC. Trang chi tiết, khối gán
+	// credential, hệ số riêng, mọi đường đều tra theo mã, nên một hàng mã rỗng
+	// chỉ ngồi đó làm vỡ danh sách. Đã xảy ra thật: mkpdev gọi hàm này mà quên
+	// truyền mã, và hàng ấy làm trang chi tiết key không dựng được.
+	if strings.TrimSpace(in.ID) == "" {
+		return Key{}, "", fmt.Errorf("thiếu mã key")
+	}
 	plaintext, err := crypto.GenerateKey()
 	if err != nil {
 		return Key{}, "", fmt.Errorf("sinh key: %w", err)
