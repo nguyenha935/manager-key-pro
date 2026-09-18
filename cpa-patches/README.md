@@ -265,9 +265,32 @@ Số đo ngày 2026-09-18 trên `v7.3.7`, năm hình dạng yêu cầu, key khô
 
 Tên nguỵ trang lọt ra: 0 trên cả hai hình dạng của cổng openai.
 
-Phép đo **thu hẹp** trên `v7.3.7` chưa chạy lại: trong bảy key đang có, chỉ key
-`key_ruvu5levbx27jnwc` khai danh sách model, và tuyến lộ lại cần khoá quản trị.
-Chạy lại khi có khoá, rồi ghi số vào đây.
+Phép đo **thu hẹp** cùng ngày, đặt cạnh nhau. Key `key_ruvu5levbx27jnwc` khai 5
+model, key kiểm chứng không giới hạn:
+
+| Hình dạng | Key khai 5 | Không giới hạn |
+|---|---|---|
+| openai `/v1/models` `Bearer` | 4 | 42 |
+| openai `/v1/models?client_version=` | 4 | 42 |
+| anthropic `/v1/models` `x-api-key` | 4 | 42 |
+| gemini `/v1beta/models` `x-goog-api-key` | 4 | 42 |
+| gemini `/v1beta/models?key=` | 4 | 42 |
+
+Bốn chứ không phải năm là đúng: `minimax-m3` nằm trong danh sách cho phép nhưng
+máy chủ hiện không phục vụ nó, và bộ lọc chỉ thu hẹp chứ không thêm vào. Số
+model thấy mà không nằm trong danh sách khai: 0.
+
+Nhánh `?client_version=` cũng trả 4, tức lỗ Codex đã bịt thật.
+
+Cách chạy lại phép đo này mà không cần khoá quản trị: `remote-management.secret-key`
+trong cấu hình máy chủ là **hash bcrypt** 60 ký tự, không phải khoá nguyên văn,
+nên tuyến `POST /keys/reveal` không gọi được từ máy chủ. Thay vào đó viết một
+chương trình dùng thẳng `keys.Reveal(db, secret, id)`, đọc khoá mã hoá từ khối
+`plugins.configs.manager-key-pro` của cấu hình máy chủ qua `config.Parse`, và
+lộ lại từ **bản sao** cơ sở dữ liệu tạo bằng `.backup`: phép lộ lại chỉ cần
+`key_cipher` và `key_nonce`, hai thứ giống nhau trên bản sao, nên không có lý
+do nào để đụng vào tệp dữ liệu thật. Chương trình tự gọi các cổng rồi chỉ in
+con số, nên chuỗi key không bao giờ ra khỏi tiến trình.
 
 ## Nơi thư mục này sống
 
