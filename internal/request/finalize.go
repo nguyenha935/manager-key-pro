@@ -161,6 +161,13 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		return
 	}
 
+	// REQUEST VỪA CHỐT ĐI NHẬN LƯỢT GỌI CỦA CHÍNH NÓ.
+	//
+	// Chạy SAU giao dịch chứ không trong nó: phép đối chiếu đọc dòng đã chốt,
+	// và đọc bằng một kết nối khác trong lúc giao dịch ghi còn giữ khoá là đúng
+	// cách chuốc lấy SQLITE_BUSY.
+	e.claimOrphanAttempt(f.RequestID, f.KeyID, f.SelectedAuthID, at)
+
 	f.Finalized = true
 	e.forget(f.RequestID)
 }

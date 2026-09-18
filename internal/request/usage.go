@@ -78,18 +78,21 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 // match_method ghi lại đã ghép bằng cách nào, để chỗ nào ghép nhầm thì soi ra
 // được.
 //
-// XẾP THEO THỨ TỰ TỚI, KHÔNG THEO LÚC MỞ GẦN NHẤT. Bản trước xếp candidate
-// theo ABS(started_at - requested_at), tức lấy request có lúc mở gần nhất với
-// lúc máy chủ gọi lên nhà cung cấp. Giữa hai mốc ấy có một độ trễ, và độ trễ
-// ấy KHÔNG nhỏ: đo trên 10.689 cặp, trung bình 3.458 mili giây, lớn nhất
-// 59.783. Với độ trễ ấy, "gần nhất" gần như luôn trỏ sang request mở SAU.
+// MỐC MỞ KHÔNG NÓI ĐƯỢC GÌ, nên ở đây không đoán bằng nó nữa.
 //
-// Đo trên hai request thật, cùng key, cùng credential, mở cách nhau 374 mili
-// giây: lượt gọi của request mở TRƯỚC bị gán cho request mở SAU, và ngược lại.
-// Nhìn trên màn hình thì request đã xong báo không lượt nào, còn request đang
-// chạy lại báo một lượt thành công. Hậu quả trên toàn hệ: 191 request thành
-// công không có lượt gọi nào, và 265 trên 6.425 lượt có received_at lệch quá
-// hai giây so với lúc request của nó chốt.
+// Giữa lúc request mở và lúc máy chủ gọi lên nhà cung cấp có một độ trễ, và độ
+// trễ ấy không nhỏ: đo trên 10.689 cặp, trung bình 3.458 mili giây, lớn nhất
+// 59.783. Đã thử hai cách xếp candidate theo mốc mở và CẢ HAI ĐỀU SAI: "lúc mở
+// gần nhất" trỏ sang request mở sau, còn "thứ tự tới" trỏ sang request mở sớm
+// nhất còn đang chạy, trong khi các luồng dài kết thúc không theo thứ tự mở.
+//
+// Tín hiệu đúng nằm trong chính báo cáo — requested_at cộng latency_ms là lúc
+// lượt gọi kết thúc, lệch trung bình 85 mili giây so với lúc request chốt —
+// nhưng nó chỉ dùng được LÚC CHỐT. Xem claimOrphanAttempt.
+//
+// Ở đây vì thế chỉ nhận khi CHẮC CHẮN: đúng một candidate cùng credential chưa
+// được phục vụ. Từ hai trở lên thì để lượt ấy mồ côi, và lúc request chốt nó
+// tự nhận lượt của mình.
 //
 // MỘT REQUEST CHỈ ĐƯỢC PHỤC VỤ MỘT LẦN, và luật ấy là manh mối thứ tư. Nó
 // cũng chính là thứ đẩy hàng đợi đi khi xếp theo thứ tự tới: một request treo
@@ -116,8 +119,8 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		 WHERE key_id = ? AND kind = 'chat'
 		   AND started_at <= ?
 		   AND (finalized_at IS NULL OR finalized_at >= ?)
-		 ORDER BY started_at LIMIT 8`,
-		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack)
+		 ORDER BY ABS(started_at - ?) LIMIT 8`,
+		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack, requestedAt)
 	if err != nil {
 		logf("tìm request cho lượt gọi: %v", err)
 		return "", ""
@@ -127,6 +130,9 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	var (
 		byModel    string
 		candidates []string
+		// hợpLệ là mọi candidate cùng credential CHƯA được phục vụ. Nhiều hơn
+		// một là mơ hồ, và ở đây không có cách nào phân biệt chúng.
+		hợpLệ []string
 		// đãPhụcVụ là candidate trùng credential nhưng ĐÃ có lượt thành công
 		// trên credential ấy. Giữ lại để nếu mọi candidate đều như vậy thì vẫn
 		// ghép được, nhưng ghi bằng một tên khác để đếm ra được.
@@ -138,8 +144,14 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 			continue
 		}
 		if in.AuthID != "" && authID == in.AuthID {
-			if in.Failed || !e.đãCóLượtThànhCông(id, in.AuthID) {
+			if in.Failed {
+				// Lượt HỎNG không kết thúc cùng lúc request chốt, nên đường
+				// nhận-lúc-chốt không áp được. Giữ đúng cách cũ.
 				return id, "auth_id"
+			}
+			if !e.đãCóLượtThànhCông(id, in.AuthID) {
+				hợpLệ = append(hợpLệ, id)
+				continue
 			}
 			if đãPhụcVụ == "" {
 				đãPhụcVụ = id
@@ -150,6 +162,14 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		if byModel == "" && (in.Model == "" || tokens.SameModel(model, in.Model)) {
 			byModel = id
 		}
+	}
+	if len(hợpLệ) == 1 {
+		return hợpLệ[0], "auth_id"
+	}
+	if len(hợpLệ) > 1 {
+		// MƠ HỒ: để mồ côi. Lúc request chốt nó tự nhận lượt của mình bằng mốc
+		// kết thúc, chính xác hơn mọi phỏng đoán ở đây tới hai bậc.
+		return "", ""
 	}
 	if byModel != "" {
 		return byModel, "time_model"
@@ -223,6 +243,79 @@ func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
 		return fmt.Errorf("ghi hàng lượt gọi: %w", err)
 	}
 	return nil
+}
+
+// claimWindow là biên độ cho phép khi một request vừa chốt đi nhận lượt gọi mồ
+// côi của chính nó.
+//
+// Đo trên 123 cặp đã ghép đúng: |requested_at + latency_ms - finalized_at| lệch
+// trung bình 85 mili giây, lớn nhất 235. Trần hai giây rộng gấp tám lần con số
+// lớn nhất ấy, đủ chỗ cho một lần chốt chậm mà vẫn không với sang lượt của
+// request khác.
+const claimWindow int64 = 2000
+
+// claimOrphanAttempt cho một request vừa chốt đi nhận lượt gọi của chính nó.
+//
+// ĐÂY LÀ ĐƯỜNG GHÉP CHÍNH XÁC, và nó chỉ chạy được ở đây. Lúc báo cáo mức dùng
+// tới, request còn đang chạy nên không có gì để đối chiếu: first_chunk_at chưa
+// được ghi, finalized_at chưa có, và mốc mở thì không nói được gì vì độ trễ tới
+// lúc gọi lên nhà cung cấp trung bình 3.458 mili giây. Nhưng ngay lúc chốt thì
+// có: lượt gọi tự khai nó bắt đầu lúc nào và chạy bao lâu, nên cộng lại ra đúng
+// lúc nó kết thúc, và lúc ấy lệch trung bình 85 mili giây so với lúc request
+// chốt.
+//
+// Chỉ nhận lượt MỒ CÔI. Một lượt đã ghép cho request khác không bị giật lại:
+// nếu phép ghép kia sai thì nó sai từ đường khác, và giật qua giật lại giữa hai
+// request là cách chắc chắn nhất để không ai tin được con số nào.
+func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
+	if e.DB == nil || keyID == "" || authID == "" || at <= 0 {
+		return
+	}
+	// Dựng lại bản ghi ngay trong lúc quét: Detail là struct ẩn danh của
+	// UsagePayload nên không khai riêng được một biến cùng kiểu.
+	var (
+		id         int64
+		attemptKey string
+		failed     int
+		in         UsagePayload
+	)
+	err := e.DB.SQL().QueryRow(`
+		SELECT id, attempt_key, failed, COALESCE(model, ''), COALESCE(provider, ''),
+		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
+		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
+		       COALESCE(total, 0)
+		  FROM attempts
+		 WHERE request_id IS NULL AND key_id = ? AND auth_id = ?
+		   AND latency_ms > 0
+		   AND ABS(requested_at + latency_ms - ?) <= ?
+		 ORDER BY ABS(requested_at + latency_ms - ?) LIMIT 1`,
+		keyID, authID, at, claimWindow, at).
+		Scan(&id, &attemptKey, &failed, &in.Model, &in.Provider,
+			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
+			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
+			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		logf("tìm lượt gọi mồ côi của %s: %v", requestID, err)
+		return
+	}
+
+	if _, errUp := e.DB.SQL().Exec(`
+		UPDATE attempts SET request_id = ?, match_method = 'finalize_latency'
+		 WHERE id = ? AND request_id IS NULL`, requestID, id); errUp != nil {
+		logf("nhận lượt gọi %d về %s: %v", id, requestID, errUp)
+		return
+	}
+
+	// Đối chiếu như đường thường. Bản ghi dựng lại từ chính hàng vừa nhận, vì
+	// bản gốc đã đi qua từ lúc báo cáo tới; reconcileAttempt tự dựng hình dạng
+	// token từ nó.
+	in.APIKey, in.AuthID, in.Failed = keyID, authID, failed != 0
+	if errRec := e.reconcileAttempt(in, requestID, attemptKey, 0); errRec != nil {
+		logf("đối chiếu lượt gọi vừa nhận %s: %v", requestID, errRec)
+	}
 }
 
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
