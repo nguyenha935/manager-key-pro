@@ -260,6 +260,50 @@ const badge = await page.evaluate(() => {
   const t = document.body.innerText;
   return { benThuBa: /bên thứ ba/i.test(t), nguon: (t.match(/models\.dev|litellm|openrouter/g) || []).slice(0, 3) };
 });
+/* BẢNG CREDENTIAL: TIÊU ĐỀ PHẢI KHỚP Ô.
+ *
+ * Bảng này dựng hàng tiêu đề ở một chỗ và các ô td ở chỗ khác, nên đổi thứ tự
+ * một bên mà quên bên kia là cột nào cũng sai nội dung mà không gì báo. Đã xảy
+ * ra đúng như vậy: "Nguồn phát hiện" đứng trên ô hệ số và ngược lại. */
+await page.evaluate(() => priceTabPick('cred'));
+await page.waitForTimeout(2500);
+const bangCre = await page.evaluate(() => {
+  const bang = [...document.querySelectorAll('table')]
+    .find(t => [...t.querySelectorAll('th')].some(h => /nguồn phát hiện/i.test(h.innerText)));
+  if (!bang) return { khong: 'không thấy bảng Credential' };
+  const th = [...bang.querySelectorAll('th')].map(h => h.innerText.trim());
+  const hang = [...bang.querySelectorAll('tbody tr')].slice(0, 6);
+  const cot = i => hang.map(r => (r.children[i] || {}).innerText || '').join(' | ');
+  const iHeSo = th.findIndex(t => /^hệ số$/i.test(t));
+  const iNguon = th.findIndex(t => /nguồn phát hiện/i.test(t));
+  return { th, iHeSo, iNguon, soCot: th.length,
+           oHeSo: iHeSo < 0 ? '' : cot(iHeSo),
+           oNguon: iNguon < 0 ? '' : cot(iNguon) };
+});
+if (bangCre.khong) {
+  ok('bảng Credential vẽ được', false, bangCre.khong);
+} else {
+  console.log('    tiêu đề:', JSON.stringify(bangCre.th));
+  console.log('    ô Hệ số:', JSON.stringify(bangCre.oHeSo.slice(0, 90)));
+  console.log('    ô Nguồn:', JSON.stringify(bangCre.oNguon.slice(0, 90)));
+  /* Hệ số luôn có dấu nhân, kể cả khi chưa ai đặt: ô rỗng vẽ "1,00×". Nguồn
+   * phát hiện thì không bao giờ có dấu ấy. Đó là cách phân biệt chắc chắn hai
+   * cột này mà không phụ thuộc dữ liệu cụ thể. */
+  ok('cột dưới tiêu đề Hệ số thật sự chứa hệ số',
+     bangCre.iHeSo >= 0 && bangCre.oHeSo.includes('×'),
+     JSON.stringify(bangCre.oHeSo.slice(0, 60)));
+  ok('cột dưới tiêu đề Nguồn phát hiện KHÔNG chứa hệ số',
+     bangCre.iNguon >= 0 && !bangCre.oNguon.includes('×'),
+     JSON.stringify(bangCre.oNguon.slice(0, 60)));
+  /* Cột nút đứng cuối, nên Nguồn phát hiện là cột áp chót: bảng rộng hơn khung
+   * nên phần bị cắt phải rơi vào cột ít dùng nhất, không rơi vào hệ số và nút. */
+  ok('Nguồn phát hiện là cột áp chót, ngay trước cột nút',
+     bangCre.iNguon === bangCre.soCot - 2,
+     'vị trí ' + bangCre.iNguon + ' trên ' + bangCre.soCot + ' cột');
+}
+await page.evaluate(() => priceTabPick('gia'));
+await page.waitForTimeout(2000);
+
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);
 

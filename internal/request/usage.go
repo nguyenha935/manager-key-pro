@@ -78,7 +78,22 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 // match_method ghi lại đã ghép bằng cách nào, để chỗ nào ghép nhầm thì soi ra
 // được.
 //
-// MỘT REQUEST CHỈ ĐƯỢC PHỤC VỤ MỘT LẦN, và luật ấy là manh mối thứ tư.
+// XẾP THEO THỨ TỰ TỚI, KHÔNG THEO LÚC MỞ GẦN NHẤT. Bản trước xếp candidate
+// theo ABS(started_at - requested_at), tức lấy request có lúc mở gần nhất với
+// lúc máy chủ gọi lên nhà cung cấp. Giữa hai mốc ấy có một độ trễ, và độ trễ
+// ấy KHÔNG nhỏ: đo trên 10.689 cặp, trung bình 3.458 mili giây, lớn nhất
+// 59.783. Với độ trễ ấy, "gần nhất" gần như luôn trỏ sang request mở SAU.
+//
+// Đo trên hai request thật, cùng key, cùng credential, mở cách nhau 374 mili
+// giây: lượt gọi của request mở TRƯỚC bị gán cho request mở SAU, và ngược lại.
+// Nhìn trên màn hình thì request đã xong báo không lượt nào, còn request đang
+// chạy lại báo một lượt thành công. Hậu quả trên toàn hệ: 191 request thành
+// công không có lượt gọi nào, và 265 trên 6.425 lượt có received_at lệch quá
+// hai giây so với lúc request của nó chốt.
+//
+// MỘT REQUEST CHỈ ĐƯỢC PHỤC VỤ MỘT LẦN, và luật ấy là manh mối thứ tư. Nó
+// cũng chính là thứ đẩy hàng đợi đi khi xếp theo thứ tự tới: một request treo
+// nuốt nhiều nhất MỘT lượt rồi bị loại, chứ không nuốt hết.
 //
 // Bản trước xếp candidate theo khoảng cách thời gian rồi trả về candidate ĐẦU
 // TIÊN có credential trùng. Nhiều request của cùng một key chạy song song mà
@@ -101,8 +116,8 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		 WHERE key_id = ? AND kind = 'chat'
 		   AND started_at <= ?
 		   AND (finalized_at IS NULL OR finalized_at >= ?)
-		 ORDER BY ABS(started_at - ?) LIMIT 4`,
-		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack, requestedAt)
+		 ORDER BY started_at LIMIT 8`,
+		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack)
 	if err != nil {
 		logf("tìm request cho lượt gọi: %v", err)
 		return "", ""

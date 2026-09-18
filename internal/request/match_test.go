@@ -96,6 +96,104 @@ func TestHếtCandidateThìGhiTênCáchGhépKhác(t *testing.T) {
 	}
 }
 
+// TestĐộTrễGọiLênKhôngLàmGhépNgượcHaiRequest dựng lại ĐÚNG hình dạng đã đo
+// được trên máy thật, và nó là phép kiểm quyết định của luật xếp theo thứ tự.
+//
+// Hai request cùng key, cùng credential, mở cách nhau 374 mili giây, và giữa
+// lúc mở với lúc máy chủ gọi lên nhà cung cấp có độ trễ 379 mili giây:
+//
+//	db88aad7  mở ...712626, gọi lên ...713005, chốt ...743185521
+//	a75b6988  mở ...713000, gọi lên ...713384, chốt ...743565912
+//
+//	lượt 11318 nhận về ...743185438 → trước lúc db88aad7 chốt 83 ms
+//	lượt 11319 nhận về ...743565809 → trước lúc a75b6988 chốt 103 ms
+//
+// Xếp theo lúc mở GẦN NHẤT thì lượt đầu rơi vào request mở SAU, vì 713005 cách
+// 713000 đúng 5 mili giây còn cách 712626 tới 379. Trên màn hình thành: request
+// đã xong báo không lượt nào, request đang chạy báo một lượt thành công, và
+// mãi tới khi request kia xong thì lượt mới về đúng chỗ.
+//
+// Độ trễ ấy không phải ngoại lệ: đo trên 10.689 cặp, trung bình 3.458 mili
+// giây, lớn nhất 59.783.
+func TestĐộTrễGọiLênKhôngLàmGhépNgượcHaiRequest(t *testing.T) {
+	db := newRatioDB(t)
+	e := &Engine{DB: db}
+
+	const mởTrước, mởSau = int64(1_000_000), int64(1_000_374)
+	const trễ = int64(379)
+	dựngRequest(t, db, "req-truoc", "khoa-1", "cre-1", mởTrước)
+	dựngRequest(t, db, "req-sau", "khoa-1", "cre-1", mởSau)
+
+	bản := func(at int64) UsagePayload {
+		var in UsagePayload
+		in.APIKey, in.AuthID, in.Provider = "khoa-1", "cre-1", "claude"
+		in.Model = "deepseek-v4.1-flash"
+		in.RequestedAt = fmt.Sprintf("%d", at)
+		return in
+	}
+
+	// Lượt gọi của request mở TRƯỚC: nó tới sau lúc request mở SAU đã mở, nên
+	// phép "gần nhất" trỏ nhầm đúng ở đây.
+	at := mởTrước + trễ
+	id, cách := e.match(bản(at), at)
+	if id != "req-truoc" {
+		t.Fatalf("lượt đầu ghép vào %q bằng %q, muốn req-truoc: độ trễ %d ms"+
+			" đẩy mốc gọi lên qua sau lúc request kia mở", id, cách, trễ)
+	}
+	dựngLượt(t, db, id, "cre-1", false, at)
+
+	// Lượt của request mở SAU.
+	at = mởSau + trễ
+	id, cách = e.match(bản(at), at)
+	if id != "req-sau" {
+		t.Errorf("lượt hai ghép vào %q bằng %q, muốn req-sau", id, cách)
+	}
+}
+
+// TestRequestTreoNuotNhieuNhatMotLuot là vế an toàn của luật xếp theo thứ tự.
+//
+// Xếp theo thứ tự tới nghĩa là request cũ nhất được hỏi trước, nên một request
+// treo chưa chốt đứng chắn đầu hàng. Luật "một request chỉ được phục vụ một
+// lần" phải chặn nó lại sau đúng MỘT lượt, nếu không nó nuốt sạch.
+func TestRequestTreoNuotNhieuNhatMotLuot(t *testing.T) {
+	db := newRatioDB(t)
+	e := &Engine{DB: db}
+
+	dựngRequest(t, db, "req-treo", "khoa-1", "cre-1", 1_000_000)
+	dựngRequest(t, db, "req-that-1", "khoa-1", "cre-1", 1_001_000)
+	dựngRequest(t, db, "req-that-2", "khoa-1", "cre-1", 1_001_100)
+
+	bản := func(at int64) UsagePayload {
+		var in UsagePayload
+		in.APIKey, in.AuthID, in.Provider = "khoa-1", "cre-1", "claude"
+		in.Model = "claude-opus-5"
+		in.RequestedAt = fmt.Sprintf("%d", at)
+		return in
+	}
+
+	thấy := make([]string, 0, 3)
+	for _, at := range []int64{1_001_200, 1_001_300, 1_001_400} {
+		id, _ := e.match(bản(at), at)
+		thấy = append(thấy, id)
+		if id != "" {
+			dựngLượt(t, db, id, "cre-1", false, at)
+		}
+	}
+
+	đếm := map[string]int{}
+	for _, id := range thấy {
+		đếm[id]++
+	}
+	if đếm["req-treo"] > 1 {
+		t.Fatalf("request treo nuốt %d lượt, chỉ được nuốt một: %v", đếm["req-treo"], thấy)
+	}
+	for _, id := range []string{"req-that-1", "req-that-2"} {
+		if đếm[id] == 0 {
+			t.Errorf("%s không nhận được lượt nào: %v", id, thấy)
+		}
+	}
+}
+
 func dựngRequest(t *testing.T, db *store.DB, id, keyID, authID string, startedAt int64) {
 	t.Helper()
 	if _, err := db.SQL().Exec(`

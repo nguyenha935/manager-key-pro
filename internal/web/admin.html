@@ -2528,7 +2528,11 @@ function pricingCredTab(providers){
      * key, nơi con số ấy được dùng để đặt trần; bảng này là danh mục credential
      * của máy chủ. Em từng thêm một cột hạn mức vào đây mà không ai yêu cầu, và
      * chính nó gây lỗi giao diện. */
-    + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, 'Nguồn phát hiện', {c:'r', l:'Hệ số'}, {c:'r', l:'', w:'150px'}], rows, 'Không đọc được credential nào từ CPA');
+    /* THỨ TỰ Ở ĐÂY PHẢI KHỚP THỨ TỰ CÁC Ô td Ở TRÊN. Đợt trước đổi chỗ hai ô
+     * mà để nguyên hàng này, nên "Nguồn phát hiện" đứng trên ô hệ số và ngược
+     * lại: cột nào cũng sai nội dung, và tiêu đề căn phải nằm trên nội dung
+     * căn trái. */
+    + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Hệ số'}, 'Nguồn phát hiện', {c:'r', l:'', w:'150px'}], rows, 'Không đọc được credential nào từ CPA');
 }
 function credApply(){ credFilter = {q: (val('cf-q')||'').trim(), provider: val('cf-provider'), status: val('cf-status')}; navigate('pricing'); }
 async function syncCPA(){
