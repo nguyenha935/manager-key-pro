@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -148,6 +149,53 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		state.Global.Source = "trung vị toàn hệ"
 	}
 
+	// Bản theo ĐỊNH DẠNG, tức bậc giữa của thang lùi.
+	//
+	// BẬC NÀY CHƯA TỪNG ĐƯỢC ĐIỀN. tokens.RatioFor lùi theo ba bậc từ ngày nó
+	// được viết: cặp model và định dạng, rồi định dạng, rồi bản chung. Nhưng
+	// không dòng nào ở đây ghi vào state.ByFormat, nên bậc giữa là mã chết, và
+	// một model chưa đủ ba mươi mẫu rơi thẳng xuống bản chung trộn mọi bộ tách
+	// từ. Đo trên dữ liệu thật: một cặp phải dùng bản chung thì lệch từ -17%
+	// tới +76%, còn bậc theo định dạng lệch tuyệt đối trung vị 8,9% so với
+	// 10,1% của bản chung.
+	//
+	// TẮT trần độ tản, cùng lý do bản chung tắt nó: một định dạng trộn nhiều
+	// model có bộ tách từ khác nhau nên tất yếu tản, và từ chối nó chỉ làm hệ
+	// rơi xuống một bậc còn xa hơn.
+	//
+	// KHÔNG làm bậc theo HỌ MODEL, dù nghe hợp lý hơn. Số đo bác nó: cùng họ
+	// gpt cùng định dạng claude mà gpt-5.6-sol có tỷ lệ 1,889 còn gpt-5.6-terra
+	// có 2,819, lệch một phẩy năm lần, nên một bậc theo họ sẽ nói sai 69% cho
+	// model thứ nhất. Tên họ nói về bảng giá, không nói về bộ tách từ.
+	inByFormat, outByFormat := groupByFormat(vao), groupByFormat(ra)
+	for format := range unionKeys(inByFormat, outByFormat) {
+		if format == "" {
+			continue
+		}
+		r := tokens.Ratios{Source: "trung vị của định dạng " + format}
+		var n int64
+		if v, cnt, ok := medianOf(inByFormat[format], minRatioRows, false); ok {
+			r.Input, n = v, cnt
+		}
+		if v, cnt, ok := medianOf(outByFormat[format], minRatioRows, false); ok {
+			r.Output = v
+			if cnt > n {
+				n = cnt
+			}
+		}
+		if r.Input == 0 && r.Output == 0 {
+			continue
+		}
+		if r.Input == 0 {
+			r.Input = state.Global.Input
+		}
+		if r.Output == 0 {
+			r.Output = state.Global.Output
+		}
+		state.ByFormat[format] = r
+		state.Samples["định dạng "+format] = n
+	}
+
 	// Bản theo từng cặp model và định dạng.
 	inByKey, outByKey := groupBy(vao), groupBy(ra)
 	for key := range unionKeys(inByKey, outByKey) {
@@ -182,6 +230,22 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	}
 	tokens.SetState(state)
 	return state, nil
+}
+
+// groupByFormat gom mẫu theo ĐỊNH DẠNG, cắt lấy nửa sau của khoá "model|định
+// dạng". Khoá của bậc giữa là định dạng một mình, nên phép gom phải khác phép
+// gom của bậc một.
+func groupByFormat(list []ratioSample) map[string][]ratioSample {
+	out := map[string][]ratioSample{}
+	for _, s := range list {
+		i := strings.LastIndex(s.key, "|")
+		if i < 0 {
+			continue
+		}
+		format := s.key[i+1:]
+		out[format] = append(out[format], s)
+	}
+	return out
 }
 
 // medianOf trả trung vị của một bộ mẫu, và chỉ nhận bộ đủ lớn.

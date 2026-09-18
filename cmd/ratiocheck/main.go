@@ -34,6 +34,23 @@ func main() {
 	fmt.Printf("bản chung: vào %.3f, ra %.3f, nguồn %q\n",
 		state.Global.Input, state.Global.Output, state.Global.Source)
 	fmt.Printf("mẫu chung: vào %d, ra %d\n", state.Samples["vào"], state.Samples["ra"])
+	// Bậc giữa: bản theo định dạng. In nó ra vì nó đã từng là mã chết suốt
+	// nhiều đợt mà không ai thấy, chính vì không phép đo nào nói ra nó rỗng.
+	fmt.Printf("\n%-34s %8s %8s %7s\n", "định dạng", "vào", "ra", "mẫu")
+	dinhDang := make([]string, 0, len(state.ByFormat))
+	for k := range state.ByFormat {
+		dinhDang = append(dinhDang, k)
+	}
+	sort.Strings(dinhDang)
+	for _, k := range dinhDang {
+		r := state.ByFormat[k]
+		fmt.Printf("%-34s %8.3f %8.3f %7d\n", k, r.Input, r.Output,
+			state.Samples["định dạng "+k])
+	}
+	if len(dinhDang) == 0 {
+		fmt.Println("(không định dạng nào đủ mẫu)")
+	}
+
 	fmt.Printf("\n%-34s %8s %8s %7s\n", "model | định dạng", "vào", "ra", "mẫu")
 	keys := make([]string, 0, len(state.ByModel))
 	for k := range state.ByModel {
