@@ -170,81 +170,11 @@ const badge = await page.evaluate(() => {
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);
 
-// ---------------------------------------------- tab Credential, cột hạn mức
-await page.evaluate(() => { priceTab = 'cred'; return navigate('pricing'); });
-await page.waitForTimeout(3000);
-await page.screenshot({ path: `${OUT}/08-credential-han-muc.png` });
-
-const cred = await page.evaluate(() => {
-  const ths = [...document.querySelectorAll('table th')].map(t => t.innerText.trim());
-  const i = ths.findIndex(t => /hạn mức nhà cung cấp/i.test(t));
-  if (i < 0) return { cot: null, ths };
-  const rows = [...document.querySelectorAll('table tbody tr')].slice(0, 30);
-  return {
-    cot: ths[i],
-    o: rows.map(r => (r.children[i] ? r.children[i].innerText.trim() : '')).filter(Boolean),
-    coNutDo: /Dò hạn mức/i.test(document.body.innerText),
-  };
-});
-ok('tab Credential có cột hạn mức nhà cung cấp', cred.cot !== null,
-   cred.cot === null ? JSON.stringify(cred.ths) : '');
-
-if (cred.cot !== null) {
-  // BA TRẠNG THÁI PHẢI PHÂN BIỆT ĐƯỢC. Gộp chúng thành một dấu gạch ngang là
-  // làm người vận hành đặt một cái trần không bao giờ chặn mà không biết.
-  const mau = cred.o.join(' | ');
-  console.log('    mẫu ô:', JSON.stringify(cred.o.slice(0, 3)));
-  ok('ô hạn mức không bao giờ chỉ là dấu gạch ngang',
-     !cred.o.some(v => v === '-' || v === ''), JSON.stringify(cred.o.filter(v => v === '-')));
-  /* BỐN TRẠNG THÁI, và phép kiểm phải nhận cả bốn.
-   *
-   * Bản trước đòi phải thấy chữ "Chưa dò lần nào", nên nó đỏ ngay khi đường dò
-   * bắt đầu chạy được và mọi credential đều đã có bản chụp. Một phép kiểm đỏ vì
-   * hệ đã chạy đúng thì nó canh sai thứ. Câu hỏi đúng là: mọi ô có nói được nó
-   * đang ở trạng thái nào hay không. */
-  const biếtNói = v => /%/.test(v) || /Chưa dò lần nào/.test(v)
-    || /không có đường dò/.test(v) || /đòi OAuth/.test(v) || /không khai/.test(v);
-  const ôMùMờ = cred.o.filter(v => !biếtNói(v));
-  ok('mọi ô hạn mức nói được nó đang ở trạng thái nào',
-     ôMùMờ.length === 0, JSON.stringify(ôMùMờ.slice(0, 3)));
-  ok('có nút Dò hạn mức cho credential dò được', cred.coNutDo);
-
-  /* API-KEY KHÔNG ĐƯỢC MỜI BẤM MỘT ĐƯỜNG ĐÒI OAUTH.
-   *
-   * Cả 17 credential mang tên nhà cung cấp "claude" trên máy này đều là
-   * claude:apikey trỏ vào reseller. Bản trước hỏi khả năng dò theo TÊN NHÀ
-   * CUNG CẤP nên hiện nút cho cả 17 hàng, mời bấm một đường
-   * /api/oauth/usage không bao giờ ra số. Chốt này hỏi theo từng credential. */
-  const oauth = await page.evaluate(() => {
-    const dsKhoaOAuth = typeof _quotaProbersOAuth === 'undefined' ? null : _quotaProbersOAuth;
-    if (!dsKhoaOAuth || !dsKhoaOAuth.length) return { boQua: 'không có đường dò nào đòi OAuth' };
-    const apikeyVuong = (_cpaAuths || []).filter(a =>
-      String(a.kind || '').toLowerCase() !== 'oauth' && quotaVuongOAuth(a));
-    const oauthThat = (_cpaAuths || []).filter(a => String(a.kind || '').toLowerCase() === 'oauth');
-    return {
-      dsKhoaOAuth,
-      soApikeyVuong: apikeyVuong.length,
-      apikeyNaoDoDuoc: apikeyVuong.filter(a => quotaProbeable(a)).length,
-      oauthMatDuongDo: oauthThat.filter(a =>
-        dsKhoaOAuth.includes(String(a.provider || '').toLowerCase()) && !quotaProbeable(a)).length,
-      chuTrenO: apikeyVuong.length ? credQuotaCell(apikeyVuong[0]).replace(/<[^>]+>/g, '') : '',
-    };
-  });
-  if (oauth.boQua) {
-    console.log('    bỏ qua chốt OAuth:', oauth.boQua);
-  } else {
-    console.log('    đường dò đòi OAuth:', JSON.stringify(oauth.dsKhoaOAuth),
-                '· api-key vướng:', oauth.soApikeyVuong, '· ô ghi:', JSON.stringify(oauth.chuTrenO));
-    ok('credential api-key không được coi là dò được bằng đường OAuth',
-       oauth.apikeyNaoDoDuoc === 0, 'còn ' + oauth.apikeyNaoDoDuoc + ' hàng');
-    ok('credential OAuth thật vẫn dò được',
-       oauth.oauthMatDuongDo === 0, 'mất đường dò ở ' + oauth.oauthMatDuongDo + ' hàng');
-    if (oauth.soApikeyVuong) {
-      ok('ô hạn mức nói rõ vì sao api-key không dò được',
-         /OAuth/i.test(oauth.chuTrenO), JSON.stringify(oauth.chuTrenO));
-    }
-  }
-}
+/* KHÔNG canh cột hạn mức ở trang Bảng giá nữa, vì cột ấy đã bỏ.
+ *
+ * Nó chưa bao giờ được yêu cầu: hạn mức thuộc phần chọn credential của từng
+ * key. Phần canh khả năng dò theo TỪNG credential không mất, nó chuyển xuống
+ * khối gán credential bên dưới, nơi con số ấy thật sự được dùng để đặt trần. */
 
 /* ---------------------------------------------- hai nút Lưu, hai phạm vi
  *
