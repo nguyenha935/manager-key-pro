@@ -137,7 +137,11 @@ func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
 // resolvesWithoutAlias giải giá một tên mà bỏ qua bảng tên gọi khác.
 func resolvesWithoutAlias(db *store.DB, model string) bool {
 	for _, name := range Candidates(Canonical(model)) {
-		if _, ok := adminRow(db, name); ok {
+		// Phải hỏi hàng admin ấy CÓ GIÁ không. Một hàng admin chỉ mang hệ số
+		// hold không phải một bảng giá, nên coi nó là "đã có giá thật" sẽ làm
+		// lượt quét bỏ tên gọi khác của một model không có giá nào, và model ấy
+		// rơi thẳng xuống phục vụ miễn phí.
+		if r, ok := adminRow(db, name); ok && r.hasPrice {
 			return true
 		}
 		if _, ok := baseRow(db, name); ok {

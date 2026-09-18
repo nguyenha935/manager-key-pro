@@ -2291,7 +2291,11 @@ async function savePrice(){
   const body = { model, input_per_mtok: usdToMicroOrNull('pr-in'), output_per_mtok: outOrNull, reasoning_per_mtok: outOrNull, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: holdOwnInput() };
   const pc = usdToMicro('pr-pc');
   if (pc) body.per_call_credit = pc;
-  try { await apiPost('/pricing', body); closeDialog(); ok('Đã đặt giá admin cho '+model); navigate('pricing'); } catch(e){ fail(e); }
+  /* Hệ vừa bỏ một phép tự map thay mình thì phải NÓI RA. Bảng tên gọi khác
+   * được hỏi trước bảng giá admin, nên hàng alias còn sót lại sẽ che đúng giá
+   * vừa lưu; dọn nó là đúng, nhưng dọn lặng lẽ thì người vận hành mở lại bảng
+   * thấy một hàng biến mất mà không hiểu vì sao. */
+  try { const r = await apiPost('/pricing', body); closeDialog(); ok('Đã đặt giá admin cho '+model, r && r.alias_removed ? 'Đã bỏ tên gọi khác '+model+' → '+r.alias_removed+', vì nó che giá vừa đặt' : ''); navigate('pricing'); } catch(e){ fail(e); }
 }
 function delPrice(model){
   confirmDialog('Bỏ giá admin', 'Model '+esc(model)+' quay về giá nguồn đồng bộ hoặc bị chặn nếu không nguồn nào có.', 'Bỏ giá', async () => { try { await apiDelete('/pricing?model='+encodeURIComponent(model)); ok('Đã bỏ giá admin'); navigate('pricing'); } catch(e){ fail(e); } }, true);

@@ -16,7 +16,13 @@ type HoldInput struct {
 	// Price là đơn giá đã giải tại cửa vào. Nó được chụp lại vào hàng giữ chỗ
 	// và không bao giờ tra lại: sửa bảng giá giữa chừng không được làm đổi con
 	// số của một request đang chạy.
-	Price      pricing.Resolved
+	Price pricing.Resolved
+	// Multiplier là hệ số giá của key. Nó nhân vào phần hold đo bằng TIỀN, và
+	// đi vào ảnh chụp cùng cột key_multiplier của hàng giữ chỗ.
+	//
+	// Chỉ có tầng key ở đây, và đó là tất cả những gì biết được lúc nhận
+	// request: máy chủ chưa chọn credential nên chưa có nhà cung cấp nào để
+	// tra. Tiền thật tính lại lúc chốt, khi đã biết đủ ba phạm vi.
 	Multiplier float64
 	// OverflowToWallet: khi mọi nhóm gói đều cạn, tính tiếp vào ví hay dừng.
 	OverflowToWallet bool
@@ -73,7 +79,7 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	if !in.OverflowToWallet {
 		return out, ErrQuotaExhausted
 	}
-	amount := pricing.HoldAmount(in.Price.Rate)
+	amount := nhanHeSo(pricing.HoldAmount(in.Price.Rate), in.Multiplier)
 	// Hold bằng 0 thì KHÔNG chạm vào ví.
 	//
 	// Gọi Adjust với 0 vẫn ghi một dòng sổ ví nói về một khoản không có, và sổ
@@ -95,7 +101,7 @@ func holdGroup(tx *sql.Tx, l Ledger, group Group, in HoldInput, at int64) ([]Hel
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "hold", Actor: "request"}
 
 	for _, line := range group.Lines {
-		want := holdUnit(line.Dimension, in.Price.Rate)
+		want := holdUnit(line.Dimension, in.Price.Rate, in.Multiplier)
 		taken, err := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
 		if err != nil {
 			return nil, false, fmt.Errorf("giữ chỗ gói %s: %w", line.KeyPackageID, err)
