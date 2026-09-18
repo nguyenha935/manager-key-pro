@@ -10,11 +10,21 @@ func RegistrationMetadata() map[string]any {
 		"Author":           "nguyenha935",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
 		// Panel CPA đọc trường này để vẽ logo ở mọi nơi nó nhắc tới plugin.
-		// Thiếu nó thì panel vẽ một biểu tượng phích cắm chung cho mọi plugin,
-		// đúng chỗ Manager Key Pro đang thua Kiro Usage trên thanh bên.
-		// Đường dẫn trỏ vào tuyến /brand, vốn đã là tài nguyên công khai, và
-		// tệp nó trả về tự đổi mực theo bản sáng tối của người xem.
-		"Logo": "/plugins/manager-key-pro/brand",
+		// Thiếu nó thì panel vẽ một biểu tượng phích cắm chung cho mọi plugin.
+		//
+		// TIỀN TỐ /v0/resource, KHÔNG PHẢI ĐƯỜNG DẪN TRẦN. Đo trên bản đang
+		// chạy, cùng một tệp logo dưới ba đường dẫn:
+		//
+		//	/plugins/manager-key-pro/brand                404
+		//	/v0/management/plugins/manager-key-pro/brand  401, đòi khoá quản trị
+		//	/v0/resource/plugins/manager-key-pro/brand    200 image/svg+xml
+		//
+		// Bản trước khai đường đầu nên panel tải ảnh hỏng và rơi về biểu tượng
+		// chung. Đường /v0/management cũng không dùng được: panel vẽ logo bằng
+		// một thẻ ảnh, mà thẻ ảnh không gửi được khoá quản trị. Chỉ
+		// /v0/resource/plugins/<id>/ là đường máy chủ mở cho trình duyệt xem
+		// thẳng, và đó cũng là đường Kiro dùng.
+		"Logo": "/v0/resource/plugins/manager-key-pro/brand",
 		"ConfigFields": []map[string]any{
 			{
 				"Name":        "enabled",

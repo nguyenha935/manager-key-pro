@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -155,7 +156,12 @@ func UnitSpend(dimension string, shape tokens.Shape, costMicro int64) int64 {
 // hệ số hiệu lực và mặc định, không nhân thẳng hệ số. Nhân thẳng thì hôm nay
 // hold token nhảy từ 30.000 lên 45.000 chỉ vì hai hệ số cũ gộp làm một, tức một
 // bản nâng cấp lặng lẽ đổi số thu trước của 8 dòng hạn mức đang chạy.
-func holdUnit(dimension string, rate pricing.Rate) int64 {
+// HỆ SỐ GIÁ NHÂN VÀO PHẦN HOLD ĐO BẰNG TIỀN, không vào hai đại lượng còn lại:
+// nó là hệ số GIÁ, nó không làm một lượt tốn thêm token hay thêm request nào.
+// Thiếu vế này thì một key đặt hệ số 10 giữ trước đúng bằng key hệ số 1, tức
+// thu trước hụt 10 lần cho đúng nhóm đắt nhất — mà hold tồn tại chính để chặn
+// người hết tiền gọi liên tục.
+func holdUnit(dimension string, rate pricing.Rate, multiplier float64) int64 {
 	if rate.HoldMultiplier <= 0 {
 		return 0
 	}
@@ -166,8 +172,19 @@ func holdUnit(dimension string, rate pricing.Rate) int64 {
 	case DimensionRequest:
 		return scaleUnit(holdRequests, scale)
 	default:
-		return pricing.HoldAmount(rate)
+		return nhanHeSo(pricing.HoldAmount(rate), multiplier)
 	}
+}
+
+// nhanHeSo nhân một khoản tiền với hệ số giá.
+//
+// Hệ số không hợp lệ lùi về 1 chứ không về 0: 1 là phần tử trung hoà, nó giữ
+// đúng số tiền của khi tính năng này chưa tồn tại, còn 0 là lặng lẽ tắt hold.
+func nhanHeSo(micro int64, multiplier float64) int64 {
+	if multiplier <= 0 || math.IsNaN(multiplier) || math.IsInf(multiplier, 0) {
+		return micro
+	}
+	return int64(float64(micro)*multiplier + 0.5)
 }
 
 // scaleUnit nhân một số nguyên với hệ số, và không bao giờ trả 0 khi hệ số còn

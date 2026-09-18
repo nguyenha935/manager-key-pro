@@ -194,11 +194,39 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 		store.Now()); errExec != nil {
 		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)
 	}
+	// ĐẶT GIÁ CHO MỘT MODEL THÌ DỌN TÊN GỌI KHÁC CỦA CHÍNH NÓ.
+	//
+	// Bảng tên gọi khác được hỏi TRƯỚC bảng giá admin, nên một hàng alias còn
+	// sót lại sẽ che đúng cái giá vừa lưu: phép tra đi tiếp sang model đích và
+	// trả giá của model kia. Một model hai loại giá, và cái thắng là cái admin
+	// không chọn.
+	//
+	// Lượt quét đã có bước dọn cho chuyện này, nhưng nó chỉ chạy lúc đồng bộ
+	// giá, tức mỗi 6 giờ. Giữa hai lượt, giá vừa đặt không có hiệu lực mà màn
+	// hình vẫn báo đã lưu.
+	//
+	// Xoá thẳng chứ không để bia mộ: bia mộ để chặn lượt quét dựng lại hàng vừa
+	// bỏ, mà model đã có giá riêng thì nó không còn nằm trong danh sách model
+	// cần map nữa. Để bia mộ sẽ chặn luôn phép tự map về sau nếu admin bỏ giá.
+	var boAlias string
+	if err := a.DB.SQL().QueryRow(
+		`SELECT target FROM pricing_alias WHERE alias = ?`, model).Scan(&boAlias); err == nil {
+		if _, errDel := a.DB.SQL().Exec(
+			`DELETE FROM pricing_alias WHERE alias = ?`, model); errDel != nil {
+			return nil, fmt.Errorf("bỏ tên gọi khác của %s: %w", model, errDel)
+		}
+	}
 	resolved, errResolve := pricing.Resolve(a.DB, model)
 	if errResolve != nil {
 		return nil, errResolve
 	}
-	return map[string]any{"pricing": resolved}, nil
+	// Báo ra chứ không dọn lặng lẽ: người vận hành phải thấy hệ vừa bỏ một
+	// phép map thay mình.
+	out := map[string]any{"pricing": resolved}
+	if boAlias != "" {
+		out["alias_removed"] = boAlias
+	}
+	return out, nil
 }
 
 func pricingDelete(a *App, c *Ctx) (any, error) {
