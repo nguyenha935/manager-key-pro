@@ -138,7 +138,12 @@ const VOCAB = [
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
   'Phần key này được dùng', // quy tắc 3: trần của chính key này trên một credential đã gán
-  'Quota nguồn (CPA đo)',   // quy tắc 3: quota của tài khoản nguồn, do CPA đo chứ không phải plugin
+  // 'Hạn mức còn lại' thay cho 'Quota nguồn (CPA đo)', và tên cũ nói SAI hai
+  // điều: CPA không đo hạn mức ấy, chính plugin này dò và lưu nó; và cột hiện
+  // phần CÒN LẠI chứ không hiện một con số nguồn. Nó đứng cạnh 'Hạn mức nhà
+  // cung cấp' của tab Credential theo quy tắc 2: hai câu hỏi khác nhau, ở đó
+  // là từng bể một, ở đây là một thanh cho cả credential.
+  'Hạn mức còn lại',
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời

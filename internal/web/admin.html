@@ -1370,12 +1370,23 @@ let _bindDraft = null;
 function keyTabPick(id){ keyTab = id; navigate('key', currentKeyID); }
 async function renderKeyPage(){
   if (!currentKeyID) return renderKeys();
-  const [k, users, auths, models, prices, mults] = await Promise.all([
+  /* /quota NẰM TRONG DANH SÁCH NÀY, và trước bản này thì không.
+   *
+   * Chỉ renderPricing nạp nó, nên ở trang chi tiết key _quotaRows luôn rỗng,
+   * quotaOf() luôn trả rỗng, và ô hạn mức trong khối gán credential chưa bao
+   * giờ vẽ được một thanh nào: nó luôn rơi xuống nhánh chữ dự phòng. Đống chữ
+   * ấy chính là thứ Cậu thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
+   * một ô sai. */
+  const [k, users, auths, models, prices, mults, quota] = await Promise.all([
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
     apiGet('/users?limit=500'), apiGet('/cpa/auths').catch(() => ({auths:[]})), apiGet('/cpa/models').catch(() => ({models:[]})),
     apiGet('/pricing/effective').catch(() => ({rows:[]})), apiGet('/pricing/multipliers').catch(() => ({multipliers:[]})),
+    apiGet('/quota').catch(() => ({rows:[], probers:[], probers_oauth:[]})),
   ]);
   _keyState = k; _usersCache = users.users || []; _cpaAuths = auths.auths || []; _cpaModels = models.models || []; _priceRows = prices.rows || []; _keyMults = mults.multipliers || [];
+  _quotaRows = quota.rows || [];
+  _quotaProbers = quota.probers || [];
+  _quotaProbersOAuth = quota.probers_oauth || [];
   _bindDraft = null;
   const tabs = [['tongquan','Tổng quan'],['hanmuc','Hạn mức',(k.plans||[]).length],['log','Log',(k.logs||[]).length],['gioihan','Giới hạn'],['nguon','Nhà cung cấp & credential',(k.bindings||[]).length],['lichsu','Lịch sử']];
   const body = keyTab === 'hanmuc' ? keyPlansTab(k) : keyTab === 'log' ? keyLogTab(k) : keyTab === 'gioihan' ? keyLimitsTab(k) : keyTab === 'nguon' ? keyBindingTab(k) : keyTab === 'lichsu' ? keyHistoryTab(k) : keyOverviewTab(k);
@@ -1635,11 +1646,7 @@ function bindRow(b, i, n){
   const beHanMuc = a ? quotaOf(a.id) : [];
   const doDuoc = !!a && quotaProbeable(a);
   const theoPhanTram = b.cap_kind === 'quota_percent';
-  const quota = beHanMuc.length
-    ? beHanMuc.map(quotaCell).join('<div style="height:6px"></div>')
-    : '<span class="muted" style="font-size:12px">'+(doDuoc
-        ? 'Chưa dò lần nào. Bấm Dò hạn mức ở tab Credential để thấy con số.'
-        : 'Nhà cung cấp này không có đường dò và phản hồi không mang tiêu đề hạn mức. Chỉ đặt được trần tay.')+'</span>';
+  const quota = quotaThanhDuyNhat(beHanMuc, doDuoc);
   let share;
   if (theoPhanTram) share = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
       + toggle('bd-cap-'+i, true, 'bindSet('+i+',\'cap_kind\',this.checked?\'quota_percent\':\'none\')')
@@ -1705,7 +1712,7 @@ function renderBindTable(){
   const d = _bindDraft;
   if (!d) return;
   const put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
-  put('bd-table', table(['Thứ tự', 'Credential', 'Trạng thái', 'Quota nguồn (CPA đo)', 'Phần key này được dùng', 'Đã dùng', {c:'r', l:'', w:'96px'}], d.list.map((b, i) => bindRow(b, i, d.list.length)), 'Chưa gán credential nào. Tick trong danh sách bên dưới rồi bấm Gán.'));
+  put('bd-table', table(['Thứ tự', 'Credential', 'Trạng thái', 'Hạn mức còn lại', 'Phần key này được dùng', 'Đã dùng', {c:'r', l:'', w:'96px'}], d.list.map((b, i) => bindRow(b, i, d.list.length)), 'Chưa gán credential nào. Tick trong danh sách bên dưới rồi bấm Gán.'));
   put('bd-modes', bindModeCard(d));
   put('bd-picker-host', bindPicker(d));
   put('bd-pill', d.bound ? pill('Đang gán '+fmtInt(d.list.length)+' credential', 'ink') : pill('Dùng danh sách cho phép', ''));
@@ -2311,6 +2318,46 @@ function quotaVuongOAuth(a){
  * nên null đi nguyên vẹn từ cột SQL lên tới đây; vẽ thanh cạn cho null là làm
  * cả chuỗi giữ null ấy thành vô nghĩa, và nó nói sai một credential còn nguyên
  * hạn mức thành một credential đã cạn. */
+/* quotaThanhDuyNhat vẽ ĐÚNG MỘT thanh hạn mức còn lại cho một credential.
+ *
+ * Đây là ô trong khối "Gán credential cố định cho key này", và nó KHÁC ô ở tab
+ * Credential của Bảng giá: ở đó người vận hành đang soi từng bể nên cần thấy
+ * hết, còn ở đây họ đang chọn credential nên chỉ cần biết còn bao nhiêu.
+ *
+ * Bản trước vẽ mọi bể bằng quotaCell, mỗi bể ba dòng kèm tên nguồn và mốc đọc.
+ * Một credential antigravity có bốn bể, nên một hàng bảng thành mười hai dòng
+ * chữ. Cậu chốt: một thanh duy nhất, không bày chữ.
+ *
+ * BỂ NÀO ĐƯỢC CHỌN: bể đã dùng NHIỀU NHẤT, vì đó là bể chặn trước. Chọn bể
+ * rộng nhất hay chọn bể đầu danh sách đều nói một credential sắp cạn là còn
+ * nhiều chỗ.
+ *
+ * Bể quá mốc làm mới bị bỏ, đúng luật quotaPercentCònChỗ bên Go dùng để chặn:
+ * một con số đã hết hạn không chặn, nên nó cũng không được vẽ như đang chặn.
+ *
+ * Chi tiết mọi bể vào title, nên không mất gì mà cũng không hiện gì. */
+function quotaThanhDuyNhat(rows, doDuoc){
+  const song = (rows||[]).filter(r => !r.stale && r.used_percent !== null && r.used_percent !== undefined);
+  if (!song.length){
+    // Không có con số nào đang sống. Ba lý do khác nhau, một câu ngắn cho mỗi lý do.
+    const coBeNhungChet = (rows||[]).length > 0;
+    const chu = coBeNhungChet ? 'Hạn mức đã quá mốc làm mới'
+      : doDuoc ? 'Chưa dò lần nào' : 'Không dò được';
+    return '<span class="muted" style="font-size:12px">'+chu+'</span>';
+  }
+  if (song.every(r => r.unlimited)) return pill('Không giới hạn', 'ok');
+  const chat = song.reduce((a, r) => r.used_percent > a.used_percent ? r : a, song[0]);
+  const conLai = Math.max(0, 100 - Math.round(chat.used_percent));
+  const chiTiet = song.map(r => (r.scope || 'chung') + ' còn ' + Math.max(0, 100 - Math.round(r.used_percent)) + '%'
+    + (quotaDaiLuong(r) ? ' (' + quotaDaiLuong(r) + ')' : '')).join(' · ');
+  return '<div style="min-width:132px" title="'+esc(chiTiet)+'">'
+    + '<b class="mono" style="font-size:12px">'+conLai+'%</b>'
+    + '<span class="muted" style="font-size:11px"> còn lại</span>'
+    + (song.length > 1 ? '<span class="muted" style="font-size:11px"> · '+song.length+' bể</span>' : '')
+    + '<div class="meter" style="margin-top:3px"><i class="'+meterClass(Math.round(chat.used_percent))
+    + '" style="width:'+Math.min(Math.round(chat.used_percent), 100)+'%"></i></div></div>';
+}
+
 function quotaCell(r){
   const ten = r.scope ? '<span class="muted" style="font-size:11px">'+esc(r.scope)+'</span> ' : '';
   if (r.used_percent === null || r.used_percent === undefined){
