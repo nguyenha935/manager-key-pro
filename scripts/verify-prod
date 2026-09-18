@@ -183,6 +183,11 @@ info "request thành công mà không có lượt gọi nào" \
 	"SELECT COUNT(*) FROM requests r WHERE r.kind = 'chat' AND r.outcome = 'ok'
 	   AND r.finalized_at IS NOT NULL
 	   AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.request_id = r.request_id);"
+# Lượt gọi nhận về lúc request CHỐT là đường ghép chính xác: nó dùng mốc kết
+# thúc của chính lượt gọi, lệch trung bình 85 mili giây. Số này phải TĂNG theo
+# lưu lượng; đứng yên nghĩa là đường ấy không chạy.
+info "lượt gọi nhận đúng lúc request chốt" \
+	"SELECT COUNT(*) FROM attempts WHERE match_method = 'finalize_latency';"
 # Lượt gọi ghép đúng thì báo cáo mức dùng tới ngay trước lúc request chốt. Lệch
 # xa là dấu vết ghép nhầm: đo được 265 trên 6.425 lượt trước bản sửa.
 info "lượt gọi nhận về lệch quá hai giây so với lúc request chốt" \
