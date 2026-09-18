@@ -1,12 +1,54 @@
 # Bản vá CLIProxyAPI cho Manager Key Pro
 
-Hai bản vá độc lập, không đụng chung tệp nào, áp được riêng lẻ. Plugin cần cả
-hai.
+## Trạng thái gửi ngược lên upstream, cập nhật 2026-09-18
+
+| Bản vá | Trạng thái |
+|---|---|
+| `0001-model-visibility-hook.patch` | **KHÔNG gửi. Upstream đã tự giải xong.** |
+| `0002-plugin-request-id-to-scheduler.patch` | Đã gửi: [PR #5926](https://github.com/router-for-me/CLIProxyAPI/pull/5926) |
+| Mã request trên bản ghi mức dùng (bản vá mới, chưa có tệp trong thư mục này) | Đã gửi: [PR #5927](https://github.com/router-for-me/CLIProxyAPI/pull/5927), xếp trên #5926 |
+
+### Vì sao 0001 không gửi nữa
+
+Upstream thêm commit `5b278561` "feat(plugins): expose model list responses to
+plugin interceptors", landed SAU `v7.2.151` tức sau khi bản vá này được viết.
+`BaseAPIHandler.WriteModelListResponse` nay chạy hook chặn response trên chính
+thân danh sách model, và nó truyền `RequestHeaders` đầy đủ nên plugin nhận ra
+được người gọi. Đó đúng là việc `model.visible` sinh ra để làm.
+
+Gửi một hook cạnh tranh với thứ upstream vừa làm thì bị từ chối là đúng.
+
+**Việc còn phải làm cho MKP:** chuyển phần lọc danh sách model từ hook
+`model.visible` sang hook chặn response sẵn có của upstream, rồi bỏ hẳn bản vá
+này. Bỏ được một bản vá là bỏ được một thứ phải rebase sau mỗi lần upstream lên
+bản mới. Hai điều phải kiểm khi chuyển:
+
+- `WriteModelListResponse` gọi cả `lifecycle.complete(...)`, nên mỗi lần liệt
+  kê model sinh một lượt hoàn tất gửi tới plugin. MKP phải không ghi chúng
+  thành hàng request, nếu không mỗi lần mở trình khách là thêm một đống hàng
+  rỗng trong sổ.
+- Nó đặt `Model: ""` và `Metadata: nil`, nên phép nhận ra "đây là lời gọi liệt
+  kê model" phải dựa vào đường dẫn hoặc hình dạng thân, không dựa vào hai
+  trường ấy.
+
+Bản vá `0001` giữ lại trong thư mục này vì binary đang chạy trên máy chủ vẫn
+được build từ nó. Đừng xoá trước khi phần chuyển nói trên xong và đã deploy.
+
+---
+
+## Bản vá còn dùng
 
 | Bản vá | Cho việc gì |
 |---|---|
-| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi |
+| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi. Xem mục trên: sắp bỏ |
 | `0002-plugin-request-id-to-scheduler.patch` | Đưa mã request tới hook chọn credential |
+
+Bản vá thứ ba gửi ở PR #5927 chưa được sinh thành tệp trong thư mục này, vì
+nó chỉ có nghĩa khi #5926 đã vào. Sinh lại từ nhánh khi cần:
+
+```bash
+git -C /root/dev/cliproxyapi-src diff feat/plugin-request-id-metadata..feat/usage-plugin-request-id
+```
 
 ---
 
