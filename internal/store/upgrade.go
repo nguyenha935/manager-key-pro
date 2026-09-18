@@ -551,6 +551,55 @@ func upgradeV10ToV11(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// upgradeV11ToV12 cho cột hold_multiplier của bảng giá nhận NULL.
+//
+// NULL nghĩa "theo hệ số hold mặc định của cả hệ". Bản trước khai cột là
+// NOT NULL DEFAULT 1.5, nên "chưa đặt" và "đặt đúng 1,5" là CÙNG một giá trị:
+// mọi model từng lưu giá qua form đều mang 1.5 mà không ai gõ con số ấy, và
+// đổi hệ số mặc định không chạm được tới chúng.
+//
+// DỮ LIỆU GIỮ NGUYÊN, không viết lại hàng nào. Đo trên bản chạy thật lúc nâng
+// cấp: bảng có đúng một hàng, codex-auto-review, hold 1.5 — bằng đúng mặc định
+// mới, nên không một con số hold nào đổi. Đổi 1.5 thành NULL thì gọn hơn nhưng
+// là tự quyết thay người vận hành; họ bỏ được trong một cú bấm trên màn hình.
+//
+// SQLite không nới được ràng buộc NOT NULL bằng ALTER, nên phải dựng bảng mới
+// rồi chép sang, đúng khuôn mà bậc v9 lên v10 đã dùng cho chính bảng này.
+func upgradeV11ToV12(ctx context.Context, db *sql.DB) error {
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v11 lên v12: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range []string{
+		`CREATE TABLE pricing_v12 (
+		    model                TEXT PRIMARY KEY,
+		    input_per_mtok       REAL,
+		    output_per_mtok      REAL,
+		    reasoning_per_mtok   REAL,
+		    cache_read_per_mtok  REAL,
+		    cache_write_per_mtok REAL,
+		    per_call_credit      REAL,
+		    hold_multiplier      REAL,
+		    origin               TEXT NOT NULL DEFAULT 'admin',
+		    updated_at           INTEGER NOT NULL
+		)`,
+		`INSERT INTO pricing_v12 SELECT * FROM pricing`,
+		`DROP TABLE pricing`,
+		`ALTER TABLE pricing_v12 RENAME TO pricing`,
+		`UPDATE schema_meta SET version = 12 WHERE id = 1`,
+	} {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v11 lên v12 (%s): %w", step, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v11 lên v12: %w", err)
+	}
+	return nil
+}
+
 // columnExists hỏi SQLite một bảng đã có cột nào chưa.
 func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
 	rows, errQuery := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -103,6 +104,12 @@ type priceRow struct {
 	// gộp biết ô nào là lời người vận hành và ô nào để trống.
 	hasCacheRead  bool
 	hasCacheWrite bool
+	// hasHold nói model này có hệ số hold RIÊNG hay đi theo mặc định. Cột trong
+	// cơ sở dữ liệu cho phép NULL đúng để phân biệt được hai điều ấy: trước
+	// đây cột NOT NULL DEFAULT 1.5 nên "chưa đặt" và "đặt đúng 1,5" là một, và
+	// một model từng lưu giá qua form là bị ghim vào con số form mang theo,
+	// không bao giờ đi theo mặc định nữa.
+	hasHold bool
 }
 
 // Hai xuất xứ của một đơn giá bằng không. Chúng là HAI NGUYÊN NHÂN khác nhau
@@ -197,7 +204,12 @@ func resolve(db *store.DB, model string, depth int) (Resolved, error) {
 			// giá vẫn lấy từ nền và chỉ những ô người vận hành thật sự đặt mới
 			// ghi đè lên.
 			merged := base
-			merged.rate.HoldMultiplier = admin.rate.HoldMultiplier
+			// Hệ số hold chỉ đè khi model ĐẶT RIÊNG. Đè vô điều kiện như bản
+			// trước nghĩa là một model để trống ô hệ số vẫn ghim con số cũ, và
+			// đổi mặc định của cả hệ không chạm được tới nó.
+			if admin.hasHold {
+				merged.rate.HoldMultiplier = admin.rate.HoldMultiplier
+			}
 			if admin.rate.PerCallCredit > 0 {
 				merged.rate.PerCallCredit = admin.rate.PerCallCredit
 			}
@@ -246,6 +258,7 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		r                      Rate
 		in, out2, reason       sql.NullFloat64
 		perCall, cRead, cWrite sql.NullFloat64
+		hold                   sql.NullFloat64
 		origin                 string
 		updated                int64
 	)
@@ -255,9 +268,16 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		       hold_multiplier, origin, updated_at
 		  FROM pricing WHERE model = ? AND origin = 'admin'`, name).
 		Scan(&in, &out2, &reason, &cRead, &cWrite, &perCall,
-			&r.HoldMultiplier, &origin, &updated)
+			&hold, &origin, &updated)
 	if err != nil {
 		return priceRow{}, false
+	}
+	// NULL là "theo mặc định". Điền hệ số mặc định vào ngay đây, để mọi đường
+	// đi sau chỉ còn đọc MỘT con số đã là hệ số hiệu lực.
+	if hold.Valid {
+		r.HoldMultiplier = hold.Float64
+	} else {
+		r.HoldMultiplier = HoldDefault(db)
 	}
 	if perCall.Valid {
 		r.PerCallCredit = perCall.Float64
@@ -279,6 +299,7 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		hasPrice:      in.Valid && out2.Valid,
 		hasCacheRead:  cRead.Valid,
 		hasCacheWrite: cWrite.Valid,
+		hasHold:       hold.Valid,
 	}
 	if cRead.Valid {
 		r.CacheReadPerMtok = cRead.Float64
@@ -474,7 +495,7 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		InputPerMtok:     usdToMicro(inVal),
 		OutputPerMtok:    usdToMicro(outVal),
 		ReasoningPerMtok: usdToMicro(outVal),
-		HoldMultiplier:   1.5,
+		HoldMultiplier:   HoldDefault(db),
 	}
 	out := priceRow{origin: inSrc, revision: fmt.Sprintf("%d", keep[0].synced)}
 
@@ -625,7 +646,37 @@ func Valid(r Rate) bool {
 	if r.InputPerMtok == 0 && r.OutputPerMtok == 0 && r.PerCallCredit == 0 {
 		return false
 	}
-	return r.HoldMultiplier >= 1 && r.HoldMultiplier <= 1000
+	// Chặn dưới là 0, không phải 1: hệ số 0 nghĩa là KHÔNG HOLD, và từ khi hệ
+	// số mặc định của cả hệ rót vào mọi hàng giá nền thì một mặc định bằng 0 sẽ
+	// loại sạch mọi bảng giá nếu vế này còn đòi ≥ 1. Bản trước tắt hold bằng
+	// một khoá cài đặt riêng nên chưa gặp.
+	return r.HoldMultiplier >= 0 && r.HoldMultiplier <= 1000
+}
+
+// HoldDefault đọc hệ số hold mặc định của cả hệ.
+//
+// Chuỗi rỗng là chưa ai đặt, trả mặc định gán cứng; một số 0 ghi rõ ràng là
+// người vận hành tắt hold, và đó là một giá trị hợp lệ chứ không phải ô trống.
+// Số vô nghĩa cũng lùi về mặc định: một ô cấu hình gõ sai không được làm hỏng
+// đường tính tiền.
+func HoldDefault(db *store.DB) float64 {
+	if db == nil {
+		return DefaultHoldMultiplier
+	}
+	var raw string
+	if err := db.SQL().QueryRow(
+		`SELECT value FROM settings WHERE key = ?`, SettingHoldDefault).Scan(&raw); err != nil {
+		return DefaultHoldMultiplier
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return DefaultHoldMultiplier
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 || v > 1000 || math.IsNaN(v) {
+		return DefaultHoldMultiplier
+	}
+	return v
 }
 
 // usdToMicro đổi đơn giá đô cho mỗi triệu token sang micro-credit cho mỗi

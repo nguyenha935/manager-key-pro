@@ -12,8 +12,19 @@ import (
 // quotaRoutes là hai tuyến hạn mức nhà cung cấp.
 func quotaRoutes(app *App) []Route {
 	return []Route{
-		{"GET", "/quota", bind(app, quotaList), ""},
-		{"POST", "/quota/probe", bind(app, quotaProbe), "quota.probe"},
+		// ĐƯỜNG DẪN KHÔNG ĐƯỢC BẮT ĐẦU BẰNG /quota.
+		//
+		// Máy chủ khai tuyến TĨNH của chính nó ở /plugins/:id/quota và
+		// /plugins/:id/quota/reset. Tuyến tĩnh của máy chủ thắng tuyến plugin
+		// khai, nên một tuyến /quota của plugin không bao giờ được gọi tới:
+		// đo trên bản chạy thật, GET .../manager-key-pro/quota trả 400 kèm
+		// "auth_index is required", tức câu trả lời của hàm CỦA MÁY CHỦ.
+		//
+		// Danh sách máy chủ giữ riêng dưới /plugins/:id/ ở mốc v7.3.7: rỗng,
+		// /config, /enabled, /quota, /quota/reset. Phép canh nằm ở
+		// TestKhongTuyenNaoDungVaoDuongMayChuGiuRieng.
+		{"GET", "/credential-quota", bind(app, quotaList), ""},
+		{"POST", "/credential-quota/probe", bind(app, quotaProbe), "quota.probe"},
 	}
 }
 

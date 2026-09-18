@@ -43,10 +43,15 @@ type effectivePriceRow struct {
 	// thấy giá ghi cache. Ba lỗi của bản trước sống lặng lẽ đúng vì vậy.
 	CacheWrite float64 `json:"cache_write_per_mtok"`
 	// Xuất xứ của từng ô cache khi nó không đến từ nguồn thắng.
-	CacheReadFrom   string  `json:"cache_read_from,omitempty"`
-	CacheWriteFrom  string  `json:"cache_write_from,omitempty"`
-	HoldMult        float64 `json:"hold_multiplier"`
-	PricingRevision string  `json:"pricing_revision,omitempty"`
+	CacheReadFrom  string `json:"cache_read_from,omitempty"`
+	CacheWriteFrom string `json:"cache_write_from,omitempty"`
+	// HoldMult là hệ số hold HIỆU LỰC, tức con số thật sự nhân vào phần thu
+	// trước. HoldOwn khác nil khi model đặt riêng; nil là đi theo mặc định của
+	// cả hệ. Thiếu vế thứ hai thì màn hình không nói được con số ấy từ đâu ra,
+	// và đó chính là chỗ bản trước phải đẻ thêm một hệ số ở trang khác.
+	HoldMult        float64  `json:"hold_multiplier"`
+	HoldOwn         *float64 `json:"hold_own,omitempty"`
+	PricingRevision string   `json:"pricing_revision,omitempty"`
 	// Origin: admin | alias:<đích> | base:<nguồn> | unpriced.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
@@ -84,17 +89,25 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 	// đường tính tiền dùng, nếu không thì một model viết hoa khác đi sẽ hiện là
 	// "chưa ai đặt giá" trong khi giá vẫn đang áp.
 	adminModels := map[string]bool{}
-	adminRows, errAdmin := a.DB.SQL().Query(`SELECT model FROM pricing WHERE origin = 'admin'`)
+	adminHold := map[string]float64{}
+	adminRows, errAdmin := a.DB.SQL().Query(
+		`SELECT model, hold_multiplier FROM pricing WHERE origin = 'admin'`)
 	if errAdmin != nil {
 		return nil, fmt.Errorf("đọc giá admin: %w", errAdmin)
 	}
 	for adminRows.Next() {
-		var m string
-		if errScan := adminRows.Scan(&m); errScan != nil {
+		var (
+			m    string
+			hold sql.NullFloat64
+		)
+		if errScan := adminRows.Scan(&m, &hold); errScan != nil {
 			_ = adminRows.Close()
 			return nil, fmt.Errorf("đọc hàng giá admin: %w", errScan)
 		}
 		adminModels[pricing.Canonical(m)] = true
+		if hold.Valid {
+			adminHold[pricing.Canonical(m)] = hold.Float64
+		}
 	}
 	if errRows := adminRows.Err(); errRows != nil {
 		_ = adminRows.Close()
@@ -151,6 +164,10 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			row.CacheReadFrom = resolved.CacheReadFrom
 			row.CacheWriteFrom = resolved.CacheWriteFrom
 			row.HoldMult = resolved.HoldMultiplier
+			if own, có := adminHold[pricing.Canonical(model)]; có {
+				value := own
+				row.HoldOwn = &value
+			}
 			row.PricingRevision = resolved.Revision
 		}
 		out = append(out, row)
@@ -189,12 +206,11 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 		// Báo cáo lần đồng bộ gần nhất đi kèm ở đây thay vì ở một tuyến riêng:
 		// câu hỏi "vì sao model này chưa có giá" và câu trả lời "nguồn giá hỏng
 		// từ hôm kia" luôn đi cùng nhau.
-		// Hệ số hold CHUNG đi kèm bảng giá, vì cột hệ số hold của từng model
-		// chỉ là một nửa phép nhân. Thiếu nó, người vận hành đặt hệ số chung
-		// rồi nhìn bảng giá thấy con số không đổi và kết luận cài đặt không
-		// hoạt động.
-		"hold_scale": settings[pricing.SettingHoldScale],
-		"sync_state": settings[pricing.SettingSyncState],
+		// Hệ số hold MẶC ĐỊNH đi kèm bảng giá vì nó được đặt ngay tại đó: đây
+		// là con số áp cho mọi model không đặt riêng, chứ không phải một hệ số
+		// thứ hai nhân chồng lên như bản trước.
+		"hold_default": pricing.HoldDefault(a.DB),
+		"sync_state":   settings[pricing.SettingSyncState],
 	}, nil
 }
 

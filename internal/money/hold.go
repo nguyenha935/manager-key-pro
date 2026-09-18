@@ -18,11 +18,6 @@ type HoldInput struct {
 	// số của một request đang chạy.
 	Price      pricing.Resolved
 	Multiplier float64
-	// HoldScale là hệ số hold của người vận hành. 0 nghĩa là không hold.
-	//
-	// Đi theo request chứ không tra trong này: gói money không đọc bảng cài
-	// đặt, và một request đang chạy phải giữ nguyên con số của lúc nó vào.
-	HoldScale float64
 	// OverflowToWallet: khi mọi nhóm gói đều cạn, tính tiếp vào ví hay dừng.
 	OverflowToWallet bool
 }
@@ -78,7 +73,7 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	if !in.OverflowToWallet {
 		return out, ErrQuotaExhausted
 	}
-	amount := pricing.HoldAmount(in.Price.Rate, in.HoldScale)
+	amount := pricing.HoldAmount(in.Price.Rate)
 	// Hold bằng 0 thì KHÔNG chạm vào ví.
 	//
 	// Gọi Adjust với 0 vẫn ghi một dòng sổ ví nói về một khoản không có, và sổ
@@ -100,7 +95,7 @@ func holdGroup(tx *sql.Tx, l Ledger, group Group, in HoldInput, at int64) ([]Hel
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "hold", Actor: "request"}
 
 	for _, line := range group.Lines {
-		want := holdUnit(line.Dimension, in.Price.Rate, in.HoldScale)
+		want := holdUnit(line.Dimension, in.Price.Rate)
 		taken, err := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
 		if err != nil {
 			return nil, false, fmt.Errorf("giữ chỗ gói %s: %w", line.KeyPackageID, err)

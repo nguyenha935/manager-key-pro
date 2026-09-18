@@ -249,3 +249,82 @@ func TestNangCapV5LenV6(t *testing.T) {
 		t.Fatalf("cài đặt cũ = %q (%v), muốn dots", value, err)
 	}
 }
+
+// TestNangCapV11LenV12 canh bậc nới cột hệ số hold của bảng giá.
+//
+// Hai điều, và điều thứ hai mới là điều dễ làm hỏng nhất: cột phải NHẬN được
+// NULL sau khi nâng cấp, và hàng đã có phải còn NGUYÊN con số cũ. Bậc này viết
+// lại cả bảng nên một chữ sai ở câu chép là mất sạch bảng giá của người vận
+// hành, mà mất im lặng chứ không báo gì.
+func TestNangCapV11LenV12(t *testing.T) {
+	path := t.TempDir() + "/v11.db"
+	db, errOpen := Open(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	// Dựng lại đúng hình dạng cột cũ: NOT NULL DEFAULT 1.5, tức "chưa đặt" và
+	// "đặt đúng 1,5" là cùng một giá trị.
+	for _, step := range []string{
+		`DROP TABLE pricing`,
+		`CREATE TABLE pricing (
+		    model                TEXT PRIMARY KEY,
+		    input_per_mtok       REAL,
+		    output_per_mtok      REAL,
+		    reasoning_per_mtok   REAL,
+		    cache_read_per_mtok  REAL,
+		    cache_write_per_mtok REAL,
+		    per_call_credit      REAL,
+		    hold_multiplier      REAL NOT NULL DEFAULT 1.5,
+		    origin               TEXT NOT NULL DEFAULT 'admin',
+		    updated_at           INTEGER NOT NULL
+		)`,
+		`INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
+			origin, updated_at)
+		 VALUES ('cu', 2000000, 13000000, 13000000, 4000000, 2000000, NULL, 2.5, 'admin', 7)`,
+		`UPDATE schema_meta SET version = 11 WHERE id = 1`,
+	} {
+		if _, err := db.SQL().Exec(step); err != nil {
+			t.Fatalf("dựng tệp v11: %v\n%s", err, step)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, errOpen = Open(path)
+	if errOpen != nil {
+		t.Fatalf("mở và nâng cấp v11→v12: %v", errOpen)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.SQL().QueryRow(
+		`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản = %d (%v), muốn %d", version, err, SchemaVersion)
+	}
+
+	// Cột nhận được NULL: đó là cả lý do của bậc này.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+			hold_multiplier, origin, updated_at)
+		 VALUES ('moi', 1, 2, 2, NULL, 'admin', 8)`); err != nil {
+		t.Fatalf("cột hệ số hold vẫn không nhận NULL: %v", err)
+	}
+
+	// Hàng cũ còn nguyên. Bậc này KHÔNG viết lại dữ liệu: đổi 1,5 thành NULL
+	// gọn hơn nhưng là tự quyết thay người vận hành.
+	var hold sql.NullFloat64
+	var input float64
+	if err := db.SQL().QueryRow(
+		`SELECT hold_multiplier, input_per_mtok FROM pricing WHERE model = 'cu'`).
+		Scan(&hold, &input); err != nil {
+		t.Fatalf("hàng giá cũ biến mất sau khi nâng cấp: %v", err)
+	}
+	if !hold.Valid || hold.Float64 != 2.5 {
+		t.Fatalf("hệ số hold của hàng cũ = %v (có: %v), muốn 2,5", hold.Float64, hold.Valid)
+	}
+	if input != 2000000 {
+		t.Fatalf("giá token vào của hàng cũ = %v, muốn 2000000", input)
+	}
+}

@@ -60,6 +60,13 @@ if (oTong) {
      JSON.stringify(duoi));
   ok('hàng dưới ngắn, không bị đẩy dài ra', duoi.length <= 34,
      JSON.stringify(duoi) + ' dài ' + duoi.length);
+  /* PHẦN ĐỆM KHÔNG CÒN Ở HÀNG DƯỚI. Cậu chốt đưa nó lên dòng trên, ngay sau
+   * số Tổng token, vì nó là thứ đẩy hàng dưới dài ra: đo được 29 ký tự trong
+   * một ô rộng 214px. */
+  ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
+     JSON.stringify(duoi));
+  const tren = oTong.text.split('\n')[0] || '';
+  console.log('    dòng trên:', JSON.stringify(tren));
 }
 
 /* Phần đệm: tìm ĐÚNG một lượt có đệm rồi mới hỏi, và nói rõ khi không có lượt
@@ -71,7 +78,22 @@ const oDem = await page.evaluate(() => {
   for (const tr of document.querySelectorAll('table tbody tr')){
     const o = tr.children[i];
     if (o && o.innerText.includes('↻')) {
-      return { co: o.innerText.split('\n')[1] || o.innerText, title: (o.querySelector('.tok-br')||{}).title || '' };
+      const dem = o.querySelector('.tok-head .tok-br');
+      const tong = o.querySelector('.tok-head b');
+      const duoi = o.querySelector('.two > small');
+      const cs = dem ? getComputedStyle(dem) : null;
+      /* Đo vị trí vẽ THẬT. innerText tách mỗi flex item thành một dòng dù
+       * chúng vẽ chung một dòng, nên nó không trả lời được câu hỏi ở đây. */
+      const rd = dem ? dem.getBoundingClientRect() : null;
+      const rt = tong ? tong.getBoundingClientRect() : null;
+      return { co: (tong ? tong.innerText : '') + ' ' + (dem ? dem.innerText : ''),
+               duoi: duoi ? duoi.innerText : '',
+               title: (dem || {}).title || '',
+               demTrongDongTren: !!dem,
+               cungMotDong: !!(rd && rt) && rd.top < rt.bottom && rt.top < rd.bottom,
+               demBenPhai: !!(rd && rt) && rd.left >= rt.right - 1,
+               demLaSmall: dem ? dem.tagName === 'SMALL' : false,
+               mau: cs ? cs.color : '', dam: cs ? cs.fontWeight : '' };
     }
   }
   return { khong: 'không lượt nào trong trang này có đệm đọc lại' };
@@ -79,9 +101,22 @@ const oDem = await page.evaluate(() => {
 if (oDem.khong) {
   console.log('    trong trang này không có lượt nào có đệm:', oDem.khong);
 } else {
-  console.log('    lượt có đệm:', JSON.stringify(oDem.co), '· title:', JSON.stringify(oDem.title));
-  ok('phần đệm của một lượt thật nằm trong ngoặc với mũi tên vòng',
-     /\(.*↻.*\)/.test(oDem.co), JSON.stringify(oDem.co));
+  console.log('    lượt có đệm, dòng trên:', JSON.stringify(oDem.co),
+              '· dòng dưới:', JSON.stringify(oDem.duoi), '· title:', JSON.stringify(oDem.title));
+  ok('phần đệm của một lượt thật nằm ở DÒNG TRÊN, trong ngoặc với mũi tên vòng',
+     oDem.demTrongDongTren && /\(.*↻.*\)/.test(oDem.co), JSON.stringify(oDem.co));
+  ok('số tổng và phần đệm VẼ CHUNG một dòng',
+     oDem.cungMotDong, 'chồng dọc: ' + oDem.cungMotDong);
+  ok('phần đệm vẽ BÊN PHẢI số tổng',
+     oDem.demBenPhai, 'bên phải: ' + oDem.demBenPhai);
+  /* Cậu chốt: giữ nguyên màu và độ dày chữ. Thứ quyết định hai điều ấy là lớp
+   * `.two small`, nên phần đệm phải còn là một <small> nằm trong .two, không
+   * được nhập vào <b> của số tổng. */
+  ok('phần đệm giữ nguyên màu và độ dày, tức vẫn là <small> của .two',
+     oDem.demLaSmall && Number(oDem.dam) <= 500,
+     'thẻ ' + (oDem.demLaSmall ? 'SMALL' : 'khác') + ', màu ' + oDem.mau + ', độ dày ' + oDem.dam);
+  ok('dòng dưới của lượt có đệm chỉ còn vào và ra',
+     !oDem.duoi.includes('↻') && !oDem.duoi.includes('('), JSON.stringify(oDem.duoi));
 }
 
 /* VÀ CANH THẲNG HÀM VẼ, KHÔNG PHỤ THUỘC DỮ LIỆU.
@@ -93,33 +128,53 @@ if (oDem.khong) {
  * chính trình duyệt ấy. */
 const veThu = await page.evaluate(() => {
   const g = (o) => tokenBreakdown(o);
+  const d = (o) => tokenDem(o);
   return {
     khongDem:  g({uncached_input: 45262, output_tokens: 44}),
     coDocLai:  g({uncached_input: 45262, output_tokens: 44, cache_read: 65536}),
     coCaHai:   g({uncached_input: 45262, output_tokens: 44, cache_read: 12000, cache_write: 65536}),
     coSuyLuan: g({uncached_input: 100, output_tokens: 40, reasoning_tokens: 2}),
+    demKhong:  d({uncached_input: 45262, output_tokens: 44}),
+    demDocLai: d({uncached_input: 45262, output_tokens: 44, cache_read: 65536}),
+    demCaHai:  d({uncached_input: 45262, output_tokens: 44, cache_read: 12000, cache_write: 65536}),
   };
 });
 const chuTran = html => html.replace(/<[^>]+>/g, '');
 console.log('    vẽ thử:', JSON.stringify(Object.fromEntries(
   Object.entries(veThu).map(([k, v]) => [k, chuTran(v)]))));
 
-ok('không có đệm thì không có ngoặc nào',
-   !/[()]/.test(chuTran(veThu.khongDem)), chuTran(veThu.khongDem));
+ok('hàng dưới không bao giờ có ngoặc, dù lượt ấy có đệm',
+   [veThu.khongDem, veThu.coDocLai, veThu.coCaHai, veThu.coSuyLuan]
+     .every(v => !/[()↻]/.test(chuTran(v))),
+   JSON.stringify([veThu.coDocLai, veThu.coCaHai].map(chuTran)));
+ok('không có đệm thì phần đệm là chuỗi RỖNG, không phải ngoặc rỗng',
+   veThu.demKhong === '', JSON.stringify(veThu.demKhong));
 ok('có đệm đọc lại thì hiện mũi tên vòng trong ngoặc',
-   /\(↻65\.536\)/.test(chuTran(veThu.coDocLai)), chuTran(veThu.coDocLai));
+   /^\(↻65\.536\)$/.test(chuTran(veThu.demDocLai)), chuTran(veThu.demDocLai));
 ok('có cả đệm ghi thì tách riêng bằng dấu cộng',
-   /\(↻12\.000 \+65\.536\)/.test(chuTran(veThu.coCaHai)), chuTran(veThu.coCaHai));
+   /^\(↻12\.000 \+65\.536\)$/.test(chuTran(veThu.demCaHai)), chuTran(veThu.demCaHai));
+ok('phần đệm vẽ bằng thẻ small để giữ màu và độ dày của .two small',
+   /^<small /.test(veThu.demCaHai), veThu.demCaHai.slice(0, 40));
 ok('token suy luận cộng vào chiều ra',
    /↑42\b/.test(chuTran(veThu.coSuyLuan)), chuTran(veThu.coSuyLuan));
-ok('mọi hình dạng đều có chữ giải thích trong title',
-   Object.values(veThu).every(v => /title="Vào [^"]*Ra /.test(v)),
+ok('mọi hàng dưới đều có chữ giải thích trong title',
+   [veThu.khongDem, veThu.coDocLai, veThu.coCaHai, veThu.coSuyLuan]
+     .every(v => /title="Vào [^"]*Ra /.test(v)),
    JSON.stringify(veThu.coCaHai));
+ok('phần đệm cũng có chữ giải thích trong title',
+   /title="Đệm dùng lại [^"]*Đệm ghi mới /.test(veThu.demCaHai),
+   JSON.stringify(veThu.demCaHai));
 /* Và không hình dạng nào được dài tới mức bị .two small cắt mất chữ: lớp ấy có
  * max-width 200px với text-overflow ellipsis, tức đúng cái Cậu đã thấy bị cắt. */
 ok('không hình dạng nào dài quá trần bị cắt',
    Object.values(veThu).every(v => chuTran(v).length <= 34),
    JSON.stringify(Object.values(veThu).map(v => chuTran(v).length)));
+/* Và hàng dưới nay phải NGẮN HƠN HẲN, vì phần đệm đã rời khỏi nó. Trần 20 ký
+ * tự: "↓45.262 / ↑44" là 13, còn bản cũ có đệm là 29. */
+ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
+   [veThu.khongDem, veThu.coDocLai, veThu.coCaHai, veThu.coSuyLuan]
+     .every(v => chuTran(v).length <= 20),
+   JSON.stringify([veThu.coDocLai, veThu.coCaHai].map(v => chuTran(v).length)));
 
 // Cột Vào gộp cả phần đệm nên nó phải nói ra điều đó, và lại phải tìm đúng
 // một lượt có đệm mới hỏi được.
@@ -162,7 +217,20 @@ ok('bảng giá có cột hệ số hold', gia !== null);
 if (gia) {
   console.log('    tiêu đề:', JSON.stringify(gia.tieuDe), 'ô:', JSON.stringify(gia.o));
   ok('cột hold hiện hệ số hiệu lực hai phần', gia.o.some(v => v.split('\n').filter(Boolean).length >= 2));
+  /* Dòng dưới phải nói con số ấy TỪ ĐÂU RA. Thiếu nó, người vận hành đổi hệ số
+   * mặc định rồi nhìn một model đặt riêng thấy con số đứng yên và kết luận cài
+   * đặt hỏng — đúng chỗ bản trước đã đẻ ra một hệ số thứ hai để chữa. */
+  ok('cột hold nói hệ số đến từ mặc định hay model đặt riêng',
+     gia.o.some(v => /theo mặc định của hệ|model đặt riêng/.test(v)),
+     JSON.stringify(gia.o.slice(0, 2)));
 }
+
+/* Ô ĐẶT HỆ SỐ HOLD CHUNG PHẢI Ở ĐÂY, trang Bảng giá, cạnh đúng cột nó chi
+ * phối — không phải ở trang Hệ thống như bản trước. Và trang Hệ thống KHÔNG
+ * được còn ô cũ: còn cả hai là lại có hai hệ số, đúng thứ vừa bỏ đi. */
+const holdMac = await page.$('#pr-holddefault');
+ok('trang Bảng giá có ô hệ số hold mặc định', holdMac !== null,
+   holdMac ? 'giá trị ' + JSON.stringify(await holdMac.inputValue()) : '');
 const badge = await page.evaluate(() => {
   const t = document.body.innerText;
   return { benThuBa: /bên thứ ba/i.test(t), nguon: (t.match(/models\.dev|litellm|openrouter/g) || []).slice(0, 3) };
@@ -309,9 +377,8 @@ await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);
 await page.evaluate(() => sysTabPick('settings'));
 await page.waitForTimeout(2500);
-const heSo = await page.$('#st-holdscale');
-ok('trang Hệ thống có ô hệ số hold chung', heSo !== null,
-   heSo ? 'giá trị ' + JSON.stringify(await heSo.inputValue()) : '');
+ok('trang Hệ thống KHÔNG còn ô hệ số hold cũ',
+   (await page.$('#st-holdscale')) === null);
 
 /* NÚT BỎ QUA CREDENTIAL ĐÃ CẠN: ba điều, và điều thứ ba dễ hỏng nhất.
  *

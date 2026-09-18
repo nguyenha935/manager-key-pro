@@ -175,6 +175,11 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .two{display:flex;flex-direction:column;gap:1px;line-height:1.25}
 .two b{font-weight:650;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .two small{color:var(--text-tertiary);font:11px var(--font-mono);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* .tok-head là dòng TRÊN của cột Tổng token: số tổng và phần đệm cùng một
+ * dòng. .two là flex dọc nên hai thứ chỉ cùng dòng khi có hộp ngang riêng này.
+ * justify-content vì cột căn phải, và một hộp flex không nghe text-align.
+ * baseline để số tổng cỡ lớn và phần đệm cỡ nhỏ đứng trên cùng một đường chữ. */
+.tok-head{display:flex;align-items:baseline;gap:5px;justify-content:flex-end}
 .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:middle}
 .row-actions{display:inline-flex;gap:4px;justify-content:flex-end;position:relative}
 .menu{position:fixed;z-index:25;min-width:190px;padding:5px;background:var(--paper);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);display:flex;flex-direction:column}
@@ -601,20 +606,39 @@ const fmtHold = v => Number(v) === 0 ? 'tắt hold' : Number(v).toLocaleString('
  * Đệm ghi là một khoản KHÁC đệm đọc và một đơn giá khác, nên nó có dấu riêng:
  * dấu cộng, tức phần vừa được ghi thêm vào bộ nhớ đệm. Nó chỉ hiện khi có, và
  * trên toàn hệ chỉ ba lượt từng có, nên độ dài thêm ấy gần như không bao giờ
- * xuất hiện. */
+ * xuất hiện.
+ *
+ * PHẦN ĐỆM ĐÃ RỜI KHỎI HÀNG DƯỚI. Đo được hàng dưới dài 29 ký tự khi có đệm,
+ * trong một ô rộng 214px, và phần đệm là thứ đẩy nó dài ra. Nay nó nằm ở dòng
+ * trên ngay sau số tổng, do tokenDem vẽ. Hàng dưới vì thế chỉ còn vào và ra. */
 function tokenBreakdown(l){
   const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
-  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
   const suy = Number(l.reasoning_tokens||0);
-  let than = '↓' + fmtInt(vao) + ' / ↑' + fmtInt(ra + suy);
-  const chu = ['Vào ' + fmtInt(vao), 'Ra ' + fmtInt(ra + suy)];
-  if (doc > 0 || ghi > 0){
-    const trongNgoac = [];
-    if (doc > 0){ trongNgoac.push('↻' + fmtInt(doc)); chu.push('Đệm dùng lại ' + fmtInt(doc)); }
-    if (ghi > 0){ trongNgoac.push('+' + fmtInt(ghi)); chu.push('Đệm ghi mới ' + fmtInt(ghi)); }
-    than += ' (' + trongNgoac.join(' ') + ')';
-  }
-  return '<span class="tok-br" title="' + esc(chu.join(' · ')) + '">' + than + '</span>';
+  const than = '↓' + fmtInt(vao) + ' / ↑' + fmtInt(ra + suy);
+  const chu = 'Vào ' + fmtInt(vao) + ' · Ra ' + fmtInt(ra + suy);
+  return '<span class="tok-br" title="' + esc(chu) + '">' + than + '</span>';
+}
+/* tokenDem là phần đệm, vẽ ở DÒNG TRÊN ngay sau số Tổng token.
+ *
+ * Trả về chuỗi rỗng khi lượt ấy không có đệm, nên dòng trên không mọc thêm dấu
+ * ngoặc rỗng. Thẻ là <small> chứ không phải <span>: màu và độ dày phải giữ
+ * nguyên như khi nó còn ở hàng dưới, và thứ quyết định màu ấy là lớp
+ * `.two small`, không phải `.tok-br`. */
+function tokenDem(l){
+  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
+  if (doc <= 0 && ghi <= 0) return '';
+  const trongNgoac = [], chu = [];
+  if (doc > 0){ trongNgoac.push('↻' + fmtInt(doc)); chu.push('Đệm dùng lại ' + fmtInt(doc)); }
+  if (ghi > 0){ trongNgoac.push('+' + fmtInt(ghi)); chu.push('Đệm ghi mới ' + fmtInt(ghi)); }
+  return '<small class="tok-br" title="' + esc(chu.join(' · ')) + '">('
+    + trongNgoac.join(' ') + ')</small>';
+}
+/* oTongToken dựng cả ô: dòng trên là số tổng cộng phần đệm, dòng dưới là vào
+ * và ra. Không dùng two() được vì two() bọc cả dòng trên vào một <b>, và phần
+ * đệm nằm trong <b> thì nó đậm lên, tức đổi đúng cái Cậu bảo giữ nguyên. */
+function oTongToken(l){
+  return '<div class="two"><div class="tok-head"><b>' + fmtInt(l.total_tokens) + '</b>'
+    + tokenDem(l) + '</div><small>' + tokenBreakdown(l) + '</small></div>';
 }
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 function masthead(eyebrow, title, lede, dock){
@@ -914,8 +938,7 @@ const LOG_COLS = [
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
   {id:'cache_write', title:'Ghi cache', r:true, render: l => fmtInt(l.cache_write)},
-  {id:'total', title:'Tổng token', r:true,
-   render: l => two(fmtInt(l.total_tokens), tokenBreakdown(l))},
+  {id:'total', title:'Tổng token', r:true, render: oTongToken},
   {id:'src', title:'Nguồn token', render: l => { const [t, tone] = tokenSourceLabel(l.token_source); return pill(t, tone); }},
   {id:'diff', title:'Lệch host', r:true, render: l => { const d = hostDiff(l); return d === null ? n() : (Math.abs(d) <= 5 ? '<span class="muted">'+d+'%</span>' : '<span style="color:var(--warn);font-weight:700">'+(d>0?'+':'')+d+'%</span>'); }},
   {id:'cost', title:'Chi phí', r:true, render: l => Number(l.cost_micro||0) ? money(l.cost_micro) : '<span class="muted">$0</span>'},
@@ -1381,7 +1404,7 @@ async function renderKeyPage(){
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
     apiGet('/users?limit=500'), apiGet('/cpa/auths').catch(() => ({auths:[]})), apiGet('/cpa/models').catch(() => ({models:[]})),
     apiGet('/pricing/effective').catch(() => ({rows:[]})), apiGet('/pricing/multipliers').catch(() => ({multipliers:[]})),
-    apiGet('/quota').catch(() => ({rows:[], probers:[], probers_oauth:[]})),
+    apiGet('/credential-quota').catch(() => ({rows:[], probers:[], probers_oauth:[]})),
   ]);
   _keyState = k; _usersCache = users.users || []; _cpaAuths = auths.auths || []; _cpaModels = models.models || []; _priceRows = prices.rows || []; _keyMults = mults.multipliers || [];
   _quotaRows = quota.rows || [];
@@ -1648,25 +1671,26 @@ function bindRow(b, i, n){
   const theoPhanTram = b.cap_kind === 'quota_percent';
   const quota = quotaThanhDuyNhat(beHanMuc, doDuoc, a);
   let share;
-  if (theoPhanTram) share = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+  if (theoPhanTram) share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'
+      + '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap">'
       + toggle('bd-cap-'+i, true, 'bindSet('+i+',\'cap_kind\',this.checked?\'quota_percent\':\'none\')')
-      + '<input type="number" min="1" max="100" style="width:64px;text-align:right" placeholder="100" value="'+(b.cap_amount||100)+'" onchange="bindShare('+i+',this.value)"><span class="muted" style="font-size:12px">% hạn mức nhà cung cấp</span>'
+      + '<input type="number" min="1" max="100" style="width:58px;text-align:right" placeholder="100" value="'+(b.cap_amount||100)+'" onchange="bindShare('+i+',this.value)"><span class="muted" style="font-size:12px">% hạn mức</span></div>'
       + (beHanMuc.length ? '' : '<span class="pill warn" style="font-size:11px">Chưa có bản chụp nên trần này chưa chặn được gì</span>')
       + '</div>';
   else if (doDuoc || beHanMuc.length) {
     const manual = b.cap_kind === 'manual';
-    share = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+    share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'
       + '<select style="width:auto" onchange="bindSet('+i+',\'cap_kind\',this.value)">'
       + [['none','Không giới hạn'],['manual','Trần tay'],['quota_percent','% hạn mức nhà cung cấp']]
           .map(([v,l]) => '<option value="'+v+'"'+((b.cap_kind||'none')===v?' selected':'')+'>'+l+'</option>').join('')
       + '</select>'
-      + (manual ? '<input type="number" step="any" style="width:100px;text-align:right" value="'+(b.cap_amount ? quotaToInput(b.cap_amount, dim) : '')+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))"><select style="width:auto" onchange="bindSet('+i+',\'cap_dimension\',this.value)">'+[['token','token'],['request','request'],['credit','credit ($)']].map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('')+'</select><span class="muted" style="font-size:12px">/</span><input type="number" min="1" style="width:60px" value="'+(b.cap_window_hours||24)+'" onchange="bindSet('+i+',\'cap_window_hours\',parseInt(this.value)||24)"><span class="muted" style="font-size:12px">giờ</span>' : '')
+      + (manual ? dongTranTay(b, i, dim) : '')
       + '</div>';
   }
   else {
     const manual = b.cap_kind === 'manual';
-    share = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+toggle('bd-cap-'+i, manual, 'bindSet('+i+',\'cap_kind\',this.checked?\'manual\':\'none\')')
-      + (manual ? '<input type="number" step="any" style="width:100px;text-align:right" value="'+(b.cap_amount ? quotaToInput(b.cap_amount, dim) : '')+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))"><select style="width:auto" onchange="bindSet('+i+',\'cap_dimension\',this.value)">'+[['token','token'],['request','request'],['credit','credit ($)']].map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('')+'</select><span class="muted" style="font-size:12px">/</span><input type="number" min="1" style="width:60px" value="'+(b.cap_window_hours||24)+'" onchange="bindSet('+i+',\'cap_window_hours\',parseInt(this.value)||24)"><span class="muted" style="font-size:12px">giờ</span>' : '<span class="muted" style="font-size:12px">Không giới hạn</span>')+'</div>';
+    share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'+toggle('bd-cap-'+i, manual, 'bindSet('+i+',\'cap_kind\',this.checked?\'manual\':\'none\')')
+      + (manual ? dongTranTay(b, i, dim) : '<span class="muted" style="font-size:12px">Không giới hạn</span>')+'</div>';
   }
   const used = Number(b.used||0);
   let usedCell;
@@ -1681,6 +1705,27 @@ function bindRow(b, i, n){
     td(usedCell),
     td('<div class="row-actions">'+(doDuoc ? ibtn('refresh', 'quotaProbeNow(\''+esc(a.id)+'\')', 'sm', 'Dò hạn mức ngay') : '')+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
   ]);
+}
+/* dongTranTay dựng dòng "bao nhiêu / đơn vị / trong mấy giờ" của trần tay.
+ *
+ * MỘT DÒNG KHÔNG NGẮT, và đó là lý do hàm này tồn tại. Bản trước để cả năm
+ * điều khiển trong một div flex-wrap rộng 253px, trong khi bề rộng tự nhiên
+ * của chúng là khoảng 298px, nên trình duyệt ngắt dòng ở bất cứ đâu nó muốn:
+ * đo được năm điều khiển nằm ở SÁU mức dọc khác nhau và ô cao 141px.
+ *
+ * Ba thứ này là một câu, đọc rời ra thì mất nghĩa, nên chúng đi cùng nhau và
+ * các ô thu lại cho vừa. Việc xuống dòng giữa kiểu trần và dòng này là chủ ý,
+ * do div ngoài xếp dọc. */
+function dongTranTay(b, i, dim){
+  const so = b.cap_amount ? quotaToInput(b.cap_amount, dim) : '';
+  const donVi = [['token','token'],['request','request'],['credit','credit ($)']]
+    .map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('');
+  return '<div style="display:flex;align-items:center;gap:5px;white-space:nowrap">'
+    + '<input type="number" step="any" style="width:84px;text-align:right" value="'+so+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))">'
+    + '<select style="width:auto" onchange="bindSet('+i+',\'cap_dimension\',this.value)">'+donVi+'</select>'
+    + '<span class="muted" style="font-size:12px">/</span>'
+    + '<input type="number" min="1" style="width:52px" value="'+(b.cap_window_hours||24)+'" onchange="bindSet('+i+',\'cap_window_hours\',parseInt(this.value)||24)">'
+    + '<span class="muted" style="font-size:12px">giờ</span></div>';
 }
 function bindSet(i, k, v){ const d = _bindDraft; if (!d || !d.list[i]) return; d.list[i][k] = v; if (k === 'cap_kind' || k === 'cap_dimension') renderBindTable(); }
 function bindShare(i, raw){ const d = _bindDraft; if (!d || !d.list[i]) return; const v = parseInt(raw); if (v > 0){ d.list[i].cap_kind = 'quota_percent'; d.list[i].cap_amount = Math.min(v, 100); } else d.list[i].cap_kind = 'none'; }
@@ -2035,9 +2080,12 @@ function delPackage(id){
 let priceFilter = {q:'', origin:'', provider:''};
 let credFilter = {q:'', provider:'', status:''};
 let _mults = [];
-/* Hệ số hold CHUNG của cả hệ, đọc kèm bảng giá. Cột hệ số hold của từng
- * model chỉ là một nửa phép nhân, nên bảng giá phải nhân cả hai mới nói thật. */
-let _holdScale = 1;
+/* Hệ số hold MẶC ĐỊNH của cả hệ, đọc kèm bảng giá và đặt ngay tại đó.
+ *
+ * Mặc định, không phải một hệ số thứ hai: model nào đặt riêng thì con số riêng
+ * ấy THAY nó. Bản trước để nó ở trang Hệ thống và nhân chồng lên hệ số của
+ * model, nên con số hold cuối cùng không đọc được từ một chỗ nào cả. */
+let _holdDefault = 1.5;
 let _cpaGone = 0;
 function priceTabPick(t){ priceTab = t; navigate('pricing'); }
 const originKind = r => r.admin_set ? 'admin' : r.origin === 'unpriced' ? 'unpriced' : String(r.origin||'').indexOf('admin+base:') === 0 ? 'admin' : String(r.origin||'').indexOf('base:') === 0 ? 'base' : String(r.origin||'').indexOf('alias:') === 0 ? 'alias' : 'other';
@@ -2064,7 +2112,8 @@ const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximu
 async function renderPricing(){
   const [eff, mults, cpa, fx, alias, free] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]}))]);
   _mults = mults.multipliers || [];
-  _holdScale = eff.hold_scale === undefined || eff.hold_scale === '' ? 1 : Number(eff.hold_scale);
+  _holdDefault = Number(eff.hold_default);
+  if (!isFinite(_holdDefault) || _holdDefault < 0) _holdDefault = 1.5;
   _cpaAuths = cpa.auths || [];
   _cpaGone = Number(cpa.gone||0);
   const providers = cpa.providers || [];
@@ -2089,11 +2138,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'),
     td(cacheCell(r.cache_read_per_mtok, r.cache_read_from), 'r'),
     td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
-    td(r.hold_multiplier
-      ? two(fmtHold(Number(r.hold_multiplier) * _holdScale),
-            Number(r.hold_multiplier).toLocaleString('vi-VN') + '× của model · '
-              + fmtHold(_holdScale) + ' của hệ')
-      : '-', 'r'),
+    td(holdCell(r), 'r'),
     td(originPill(r)),
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
@@ -2124,6 +2169,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'priceApply()')+btn('Đặt giá model khác', 'sm', 'plus', 'editPrice(\'\')')+'</div></div>'
     + '<div style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap">Thứ tự nguồn: '+pill('admin đặt', 'ink')+'›'+pill('danh mục công khai', 'ok')+'›'+pill('nhà cung cấp bên thứ ba', 'warn')+'›'+pill('chưa có giá → miễn phí', 'warn')+'<span class="muted">· '+(eff.host_reachable ? fmtInt(eff.served_count)+' model đọc từ /v1/models của host' : 'Chưa đọc được /v1/models của host')+'</span></div>'
     + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy mỗi 6 giờ, lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
+    + dongHoldMacDinh()
     + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
     + '<p class="note">Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được: đọc 0,125 lần. Ghi đệm mặc định <b>0</b> vì phần lớn nhà cung cấp không thu khoản này, chỉ họ Anthropic mới suy 1,25 lần. Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
@@ -2131,6 +2177,21 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
     + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn. Gồm cả model host đang phục vụ mà chưa ai gọi tới.', '', 'warn')
     + table(['Model', 'Trạng thái', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
+}
+/* Ô hệ số hold: con số hiệu lực ở trên, xuất xứ của nó ở dưới.
+ *
+ * Phải kiểm null tường minh chứ không dùng phép thử đúng-sai: hệ số 0 là một
+ * giá trị THẬT, nghĩa là tắt hold cho model ấy, và phép thử đúng-sai biến nó
+ * thành gạch ngang, tức thành "không biết".
+ *
+ * Dòng dưới là thứ bản trước thiếu. Không có nó, người vận hành đổi hệ số mặc
+ * định rồi nhìn một model đặt riêng thấy con số không nhúc nhích và kết luận
+ * cài đặt hỏng — đúng chỗ bản trước đã đẻ ra một hệ số thứ hai để chữa. */
+function holdCell(r){
+  const v = r.hold_multiplier;
+  if (v === undefined || v === null) return '-';
+  const rieng = r.hold_own !== undefined && r.hold_own !== null;
+  return two(fmtHold(Number(v)), rieng ? 'model đặt riêng' : 'theo mặc định của hệ');
 }
 /* Một ô giá cache, kèm lý do khi nó không đến từ nguồn thắng.
  *
@@ -2144,7 +2205,40 @@ function cacheCell(value, from){
   if (!from) return so;
   return '<span title="'+esc(from)+'" style="font-style:italic;opacity:.75">'+so+'</span>';
 }
+/* Hệ số hold mặc định đặt NGAY TẠI BẢNG GIÁ, cạnh đúng cột nó chi phối.
+ *
+ * Đây là chỗ Cậu chỉ ra: hệ số hold của từng model đều đặt được ở trang này,
+ * mà chỗ đặt cho TẤT CẢ thì không có, nên bản trước đẻ ra một hệ số khác ở
+ * trang Hệ thống rồi nhân chồng lên. Nay chỉ còn một con số, và nó là mặc định
+ * cho mọi model không đặt riêng. */
+function dongHoldMacDinh(){
+  return '<div style="display:flex;gap:8px;align-items:center;margin:0 0 10px;flex-wrap:wrap">'
+    + '<span style="font-size:12px;color:var(--text-secondary)">Hệ số hold mặc định</span>'
+    + '<input id="pr-holddefault" type="number" step="0.1" min="0" style="width:84px;text-align:right" value="'+esc(_holdDefault)+'">'
+    + btn('Lưu', 'sm', '', 'saveHoldDefault()')
+    + '<span class="muted" style="font-size:12px">Áp cho mọi model không đặt riêng. Model đặt riêng thì con số ấy THAY nó, không nhân chồng. Gõ <b>0</b> là không thu trước gì cả.</span></div>';
+}
+/* Đọc riêng vì 0 là một GIÁ TRỊ THẬT, không phải ô trống: parseFloat(...)||1.5
+ * sẽ biến số 0 người vận hành cố ý gõ thành 1,5, tức lặng lẽ bật lại phần thu
+ * trước mà họ vừa tắt. */
+async function saveHoldDefault(){
+  const raw = (val('pr-holddefault') || '').trim();
+  const n = Number(raw);
+  if (raw === '' || !isFinite(n) || n < 0 || n > 1000)
+    return fail(new Error('Hệ số hold mặc định phải là một số từ 0 tới 1000'));
+  try { await apiPost('/settings', {hold_multiplier_default: String(n)}); ok('Đã lưu hệ số hold mặc định', 'Áp dụng ngay'); navigate('pricing'); } catch(e){ fail(e); }
+}
 function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('pf-origin'), provider: val('pf-provider')}; navigate('pricing'); }
+/* Ô trống là null, tức "theo mặc định". Không được lùi về 1,5: lùi như vậy là
+ * ghim model vào một con số không ai gõ, đúng cái bẫy của cột NOT NULL cũ. Số 0
+ * là giá trị thật, nghĩa là tắt hold cho riêng model này. */
+function holdOwnInput(){
+  const raw = (val('pr-hm') || '').trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || n < 0 || n > 1000) return null;
+  return n;
+}
 async function editPrice(model){
   let cur = null, own = null;
   if (model){
@@ -2154,15 +2248,22 @@ async function editPrice(model){
      * đóng băng một phép đoán thành một quyết định. */
     try { own = ((await apiGet('/pricing')).pricing || []).find(p => p.model === model) || null; } catch(e){}
   }
-  const g = k => cur && cur[k] ? cur[k]/1e6 : '';
+  /* CẢ BỐN Ô GIÁ ĐỌC GIÁ ADMIN ĐÃ LƯU, không đọc giá đã giải.
+   *
+   * Cái bẫy đã ghi ngay trên đầu hàm này cho hai ô cache, mà hai ô vào và ra
+   * lại mắc đúng nó: giá đã giải có thể là con số hệ tự suy ra hoặc lấy từ
+   * nguồn đồng bộ, và đổ nó vào ô nhập rồi bấm Lưu là đóng băng một phép đoán
+   * thành một quyết định. Từ lúc ấy model không còn theo nguồn nữa, dù giá
+   * nguồn đổi. Giá đang tính vẫn hiện, nhưng hiện thành CHỮ ở câu đầu hộp và ở
+   * chú thích, chỗ không ai lưu nhầm được. */
   const gOwn = k => own && own[k] !== null && own[k] !== undefined ? own[k]/1e6 : '';
   showDialog({ head: model ? 'Giá admin cho '+esc(model) : 'Đặt giá cho một model', width: 620,
     body: '<p class="note">'+(cur ? 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.' : (model ? 'Model này chưa có giá ở nguồn nào nên đang được phục vụ miễn phí.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
       + '<div class="field-grid"><div class="f12">'+ctl('Model', inp('pr-model', model||'', 'ví dụ: claude-sonnet-5', 'text', model ? 'readonly' : ''))+'</div>'
-      + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', g('input_per_mtok'), '0.00', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', g('output_per_mtok'), '0.00', 'number', 'step="any"'))+'</div>'
+      + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', gOwn('input_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', gOwn('output_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div>'
       + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', gOwn('cache_read_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', gOwn('cache_write_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div>'
-      + '<div class="f12"><span class="help">Hai ô cache để TRỐNG là chưa đặt: giá rơi xuống nguồn đồng bộ, rồi mới tới tỷ lệ suy ra. Gõ <b>0</b> mới là cố ý phục vụ phần cache miễn phí.'+(cur && (cur.cache_read_from || cur.cache_write_from) ? ' Hiện đang dùng: đọc '+usd(cur.cache_read_per_mtok)+(cur.cache_read_from ? ' ('+esc(cur.cache_read_from)+')' : '')+', ghi '+usd(cur.cache_write_per_mtok)+(cur.cache_write_from ? ' ('+esc(cur.cache_write_from)+')' : '')+'.' : '')+'</span></div>'
-      + '<div class="f6">'+ctl('Hệ số hold của model', inp('pr-hm', cur && cur.hold_multiplier ? cur.hold_multiplier : 1.5, '', 'number', 'step="0.1" min="1"'))+'<span class="help">Hold tạm chi phí ước tính × hệ số này trước khi biết số thật. Hệ số hold chung của cả hệ đặt ở Hệ thống.</span></div>'
+      + '<div class="f12"><span class="help">MỌI ô giá để TRỐNG là chưa đặt: giá rơi xuống nguồn đồng bộ, rồi mới tới tỷ lệ suy ra. Gõ <b>0</b> mới là cố ý phục vụ miễn phí. Bốn ô trên hiện giá ADMIN đã lưu, không hiện giá đang tính: đổ giá đang tính vào ô nhập rồi bấm Lưu là đóng băng một con số của nguồn thành quyết định của mình.'+(cur && (cur.cache_read_from || cur.cache_write_from) ? ' Hiện đang dùng: đọc '+usd(cur.cache_read_per_mtok)+(cur.cache_read_from ? ' ('+esc(cur.cache_read_from)+')' : '')+', ghi '+usd(cur.cache_write_per_mtok)+(cur.cache_write_from ? ' ('+esc(cur.cache_write_from)+')' : '')+'.' : '')+'</span></div>'
+      + '<div class="f6">'+ctl('Hệ số hold của model', inp('pr-hm', own && own.hold_multiplier !== null && own.hold_multiplier !== undefined ? own.hold_multiplier : '', 'Trống = theo mặc định', 'number', 'step="0.1" min="0"'))+'<span class="help">Hold tạm chi phí ước tính × hệ số này trước khi biết số thật. Để TRỐNG là đi theo hệ số mặc định của cả hệ, hiện '+fmtHold(_holdDefault)+', đặt ngay trên bảng giá. Gõ một con số là THAY mặc định cho riêng model này, không nhân chồng.</span></div>'
       + '<div class="f6">'+ctl('Giá cố định mỗi lượt ($, tuỳ chọn)', inp('pr-pc', cur && cur.per_call_credit ? cur.per_call_credit/1e6 : '', 'Trống = tính theo token', 'number', 'step="any"'))+'</div></div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu giá admin', 'primary', '', 'savePrice()') });
 }
@@ -2187,7 +2288,7 @@ async function savePrice(){
    * thì buộc phải điền lại cả đơn giá; để trống là lặng lẽ biến model thành
    * miễn phí. Nay ô trống tụt xuống bảng giá nền, đúng cách hai ô cache đã làm
    * từ lược đồ v8. */
-  const body = { model, input_per_mtok: usdToMicroOrNull('pr-in'), output_per_mtok: outOrNull, reasoning_per_mtok: outOrNull, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: parseFloat(val('pr-hm'))||1.5 };
+  const body = { model, input_per_mtok: usdToMicroOrNull('pr-in'), output_per_mtok: outOrNull, reasoning_per_mtok: outOrNull, cache_read_per_mtok: usdToMicroOrNull('pr-cr'), cache_write_per_mtok: usdToMicroOrNull('pr-cw'), hold_multiplier: holdOwnInput() };
   const pc = usdToMicro('pr-pc');
   if (pc) body.per_call_credit = pc;
   try { await apiPost('/pricing', body); closeDialog(); ok('Đã đặt giá admin cho '+model); navigate('pricing'); } catch(e){ fail(e); }
@@ -2366,7 +2467,7 @@ function quotaDaiLuong(r){
  * gán credential của key: đó là nơi con số hạn mức được dùng để đặt trần. */
 async function quotaProbeNow(id){
   try {
-    const r = await apiPost('/quota/probe', {auth_id: id});
+    const r = await apiPost('/credential-quota/probe', {auth_id: id});
     ok('Đã dò xong '+fmtInt(r.buckets)+' bể');
     navigate('key', currentKeyID);
   } catch(e){ fail(e); }
@@ -2387,8 +2488,12 @@ function pricingCredTab(providers){
       td('<span class="mono muted" style="font-size:11.5px">'+esc(shortURL(a.base_url)||'-')+'</span>'),
       td(credStatusPill(a)),
       td(fmtInt(a.log_success||0)+' / <span style="color:'+(a.log_failed ? 'var(--bad)' : 'inherit')+'">'+fmtInt(a.log_failed||0)+'</span>', 'r'),
-      td(sourceNames(a.sources).map(s => code(s)).join(' ') || '-'),
       td((m ? Number(m.multiplier).toLocaleString('vi-VN')+'×' : '<span class="muted">1,00×</span>')+(pm ? '<div class="muted" style="font-size:10.5px">Nhà cung cấp '+Number(pm.multiplier).toLocaleString('vi-VN')+'×</div>' : ''), 'r'),
+      /* Nguồn phát hiện đứng CUỐI, ngay trước cột nút. Bảng này rộng 1285px
+       * trong khung 1130px nên nó luôn bị cắt 155px, và cột bị cắt phải là cột
+       * ít dùng nhất. Bản trước để nó thứ 6 trên 8, nên phần bị cắt là hệ số
+       * giá và nút bấm. */
+      td(sourceNames(a.sources).map(s => code(s)).join(' ') || '-'),
       td('<div class="row-actions">'+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
@@ -2792,9 +2897,6 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
     + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy của Cậu thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Hold</h3><p>Phần thu trước lúc nhận request, hoàn lại đúng phần chênh khi chốt.</p></div></div><div class="card-pad field-grid">'
-    + '<div class="f4">'+ctl('Hệ số hold chung', inp('st-holdscale', s.hold_scale === undefined || s.hold_scale === '' ? 1 : s.hold_scale, '', 'number', 'step="0.1" min="0"'))+'</div>'
-    + '<div class="f8"><span class="help">Nhân lên trên hệ số hold của từng model. Để <b>0</b> là không hold gì cả: không trừ trước hạn mức, không trừ trước ví. Phép canh gói đã cạn vẫn chạy như thường, chỉ phần thu trước là bỏ. Tắt hold thì người trả bằng ví có thể tiêu quá số dư, và phần chênh rơi vào khoản chưa thu được.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
@@ -2805,19 +2907,9 @@ function sysSettings(s){
     + '<div class="f12"><span class="help">Webhook nạp ví nhận POST tại đường dẫn trang người dùng + /webhook/recharge, kèm header bí mật.</span></div></div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
-/* Hệ số hold đọc riêng vì 0 là một GIÁ TRỊ THẬT, không phải ô trống.
- * Dùng parseFloat(...)||1 sẽ biến số 0 người vận hành cố ý gõ thành 1, tức
- * lặng lẽ bật lại phần thu trước mà họ vừa tắt. */
-function holdScaleInput(){
-  const raw = (val('st-holdscale') || '').trim();
-  if (raw === '') return '1';
-  const n = Number(raw);
-  if (!isFinite(n) || n < 0) return '1';
-  return String(n);
-}
 async function saveSettings(){
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
-    trusted_ip_header: val('st-ipheader').trim(), hold_scale: holdScaleInput(),
+    trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();

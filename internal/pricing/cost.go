@@ -60,36 +60,45 @@ func roundMicro(v float64) int64 {
 // phỏng đoán có chủ đích, và nó được hoàn lại đúng phần chênh ngay trong giao
 // dịch chốt tiền. Nó chỉ cần đủ lớn để chặn người dùng hết tiền gọi liên tục.
 //
-// scale là hệ số hold của người vận hành, nhân lên trên cùng. BẰNG 0 NGHĨA LÀ
-// KHÔNG HOLD, và đó là một lựa chọn hợp lệ chứ không phải một giá trị hỏng:
-// người vận hành nào tin khách của mình thì thôi thu trước.
-func HoldAmount(rate Rate, scale float64) int64 {
+// ĐÚNG MỘT HỆ SỐ, không hai. rate.HoldMultiplier đã là hệ số hiệu lực: hoặc
+// con số model ấy đặt riêng, hoặc hệ số mặc định của cả hệ khi model không đặt.
+// Bản trước có thêm một hệ số thứ hai ở trang khác nhân chồng lên, nên không ai
+// đọc được con số cuối cùng từ một chỗ nào cả.
+//
+// BẰNG 0 NGHĨA LÀ KHÔNG HOLD, và đó là một lựa chọn hợp lệ chứ không phải một
+// giá trị hỏng: người vận hành nào tin khách của mình thì thôi thu trước.
+func HoldAmount(rate Rate) int64 {
 	// Miễn phí thì không giữ một đồng nào. Thiếu vế này, một model miễn phí vẫn
 	// giữ nửa credit của ví, và người số dư 0 — đúng nhóm hay chạm vào model
 	// miễn phí nhất — vẫn bị chặn ngay ở cửa.
-	if rate.Free || scale <= 0 {
+	if rate.Free || rate.HoldMultiplier <= 0 {
 		return 0
 	}
 	if rate.PerCallCredit > 0 {
-		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier * scale)
+		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier)
 	}
-	// Nửa credit nhân hệ số của model rồi nhân hệ số của người vận hành. Con số
-	// nền không phụ thuộc model vì phần phụ thuộc model đã nằm trong hệ số đầu.
-	return roundMicro(500_000 * rate.HoldMultiplier * scale)
+	// Nửa credit nhân hệ số hiệu lực. Con số nền không phụ thuộc model vì phần
+	// phụ thuộc model đã nằm trong hệ số.
+	return roundMicro(500_000 * rate.HoldMultiplier)
 }
 
-// SettingHoldScale là khoá cài đặt giữ hệ số hold chung của cả hệ.
+// SettingHoldDefault là khoá cài đặt giữ hệ số hold MẶC ĐỊNH của cả hệ.
+//
+// Mặc định, không phải một hệ số thứ hai: model nào đặt riêng thì con số riêng
+// ấy THAY nó, chứ không nhân chồng lên. Bản trước nhân chồng, nên một model đặt
+// 2 trong khi hệ đặt 3 thật ra hold gấp 6, và không màn hình nào nói ra.
 //
 // Hằng này nằm ở gói giá chứ không ở gói lõi vì HAI gói cần nó: gói lõi để đọc
 // giá trị lúc nhận request, và gói cổng quản trị để trả nó kèm bảng giá. Gói
 // lõi nhập gói cổng, nên hằng không thể ở gói lõi mà không sinh vòng nhập.
-const SettingHoldScale = "hold_scale"
+const SettingHoldDefault = "hold_multiplier_default"
 
-// DefaultHoldScale là hệ số hold khi người vận hành chưa đặt gì.
+// DefaultHoldMultiplier là hệ số hold khi người vận hành chưa đặt gì.
 //
-// Bằng 1 để bản nâng cấp giữ đúng hành vi cũ: tính năng mới không được lặng lẽ
-// đổi số tiền thu trước của một hệ đang chạy.
-const DefaultHoldScale = 1.0
+// Bằng 1,5 vì đó là con số bản trước gán cứng cho mọi model ở đường tra giá
+// nền. Giữ nguyên để bản nâng cấp không đổi một đồng hold nào: đo được bảng
+// pricing chỉ có một hàng và hàng ấy cũng mang đúng 1,5.
+const DefaultHoldMultiplier = 1.5
 
 // TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt.
 //
