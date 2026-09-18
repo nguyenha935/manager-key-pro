@@ -27,6 +27,9 @@ var layers = map[string]int{
 	"internal/outcome": 0,
 	"internal/crypto":  0,
 	"internal/brand":   0,
+	// Lớp hàm JavaScript dùng chung của hai trang: tài sản tĩnh, chỉ cần bảng
+	// dịch mã lỗi ở cùng bậc.
+	"internal/webshared": 0,
 	// Bậc 1: kho dữ liệu.
 	"internal/store": 1,
 	// Bậc 2: nghiệp vụ trên kho dữ liệu.

@@ -130,6 +130,43 @@ func TestTrangNguoiDungVaTrangQuanTriNoiCungMotConSo(t *testing.T) {
 		t.Fatalf("đã thu %v, muốn %v", got, want)
 	}
 
+	// VÀ Ở ĐÚNG BỘ CỘT ĐANG DÙNG THẬT.
+	//
+	// Phần trên mở hết cột, đúng cho việc đối chiếu con số, nhưng nó không nói
+	// được gì về bộ cột người vận hành thật sự đặt — và chính ở bộ ấy bảng thật
+	// đã hỏng: với time,key,model,result,latency,total,cost thì ô Tổng token mất
+	// năm trường và in ra "↓0 / ↑0" dưới một con số tổng đúng.
+	for _, bộ := range []struct {
+		tên string
+		cột []string
+	}{
+		{"bộ mặc định", portal.DefaultUserLogColumns},
+		{"bộ đang dùng trên máy thật", []string{"time", "key", "model", "result", "latency", "total", "cost"}},
+	} {
+		if _, err := db.SQL().Exec(
+			`INSERT INTO settings (key, value) VALUES ('user_log_columns', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			strings.Join(bộ.cột, ",")); err != nil {
+			t.Fatalf("%s: đặt cột: %v", bộ.tên, err)
+		}
+		thân := getJSON(t, client, base+"/me/logs")
+		hàng, _ := thân["logs"].([]any)
+		if len(hàng) != 1 {
+			t.Fatalf("%s: thấy %d dòng, muốn 1", bộ.tên, len(hàng))
+		}
+		có, _ := hàng[0].(map[string]any)
+
+		for _, cột := range bộ.cột {
+			for _, f := range portal.FieldsOfColumn(cột) {
+				if _, ok := có[f]; !ok {
+					t.Errorf("%s: cột %q được tick mà JSON thiếu trường %q;"+
+						" ô ấy sẽ in ra số 0 chứ không phải dấu gạch",
+						bộ.tên, cột, f)
+				}
+			}
+		}
+	}
+
 	// Màn hình chi tiết đọc thẳng dòng chốt, và nó cũng phải nói con số đó.
 	detail := getJSON(t, client, base+"/me/logs/detail?request_id="+requestI)
 	settlements, _ := detail["settlements"].([]any)

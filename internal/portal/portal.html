@@ -382,6 +382,9 @@ const TG_BOT = "__MKP_TELEGRAM_BOT__";
  * gán trọn vẹn, nên tệp gốc vẫn mở thẳng bằng trình duyệt được. */
 let ERR_LABELS = {};
 /*__ERRCODES__*/
+/* Lớp hàm dùng chung với trang quản trị, thay vào lúc phục vụ. Nó phải đứng
+ * TRƯỚC mọi thứ dùng Shared, và trang này dùng Shared ngay ở màn hình Ví. */
+/*__SHARED__*/
 /* ===== Helper ===== */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -393,7 +396,10 @@ const money = n => { const c = Number(n||0)/1e6; return '$' + (c === 0 ? '0' : c
  *
  * Dưới 10.000 trả về số thật, không rút gọn: ở khoảng ấy phép rút gọn không làm
  * nhãn ngắn thêm bao nhiêu mà sai số thì lớn. */
-function fmtK(n, soLe){ n = Number(n||0); const le = mac => soLe === undefined ? mac : soLe; if (Math.abs(n) >= 1e6) return (n/1e6).toLocaleString('vi-VN',{maximumFractionDigits:le(2)})+'M'; if (Math.abs(n) >= 1e4) return (n/1e3).toLocaleString('vi-VN',{maximumFractionDigits:le(1)})+'k'; return fmtInt(n); }
+/* fmtK và bộ ba vẽ ô Tổng token dùng chung với trang quản trị, ở shared.js.
+ * Bản riêng trước đây của trang này đi sau một nhịp: nó chưa tách phần đệm ra
+ * khỏi hàng dưới, nên cùng một lượt gọi hiện hai kiểu ở hai màn hình. */
+const fmtK = Shared.fmtK;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
 const pad2 = x => x < 10 ? '0'+x : ''+x;
 function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
@@ -451,42 +457,8 @@ const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'
 const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 
-/* tokenBreakdown là hàng dưới của cột Tổng token: vào, ra, và phần đệm.
- *
- * VÌ SAO PHẢI TÁCH. Ba khoản trong một lượt có BA ĐƠN GIÁ khác nhau, và chênh
- * nhau tới mười lần: đọc đệm khoảng 0,1 lần giá vào, ghi đệm 1,25 lần với
- * Anthropic và 0 với phần lớn nhà cung cấp khác. Một con số tổng duy nhất
- * không cho ai kiểm được tiền tính đúng hay sai.
- *
- * HÌNH THỨC, Cậu chốt: mũi tên thay cho chữ viết tắt. Xuống là token vào, lên
- * là token ra, dấu gạch chéo ngăn hai chỉ số ấy, và phần đệm nằm trong ngoặc
- * với mũi tên vòng nói rằng những token này được dùng lại từ bộ nhớ đệm của
- * nhà cung cấp. Bản trước viết "v 45.262 · r 44 · đệm 65.536": dài, bị cắt khi
- * số lớn, và đẩy cả cột rộng hẳn ra.
- *
- * Mỗi hàng mang title đầy đủ bằng chữ, vì một icon không tự giải thích được nó
- * là gì, và đó đúng là điều Cậu đã chỉ ra.
- *
- * Đệm ghi là một khoản KHÁC đệm đọc và một đơn giá khác, nên nó có dấu riêng:
- * dấu cộng, tức phần vừa được ghi thêm vào bộ nhớ đệm. Nó chỉ hiện khi có, và
- * trên toàn hệ chỉ ba lượt từng có, nên độ dài thêm ấy gần như không bao giờ
- * xuất hiện. */
-function tokenBreakdown(l){
-  const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
-  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
-  const suy = Number(l.reasoning_tokens||0);
-  let than = '↓' + fmtInt(vao) + ' / ↑' + fmtInt(ra + suy);
-  const chu = ['Vào ' + fmtInt(vao), 'Ra ' + fmtInt(ra + suy)];
-  if (doc > 0 || ghi > 0){
-    const trongNgoac = [];
-    /* Nhãn rút gọn không lấy số lẻ, title giữ số đầy đủ. Ở trang này phần đệm
-     * còn nằm CHUNG một dòng với vào và ra, nên nó là thứ đẩy dòng dài nhất. */
-    if (doc > 0){ trongNgoac.push('↻' + fmtK(doc, 0)); chu.push('Đệm dùng lại ' + fmtInt(doc)); }
-    if (ghi > 0){ trongNgoac.push('+' + fmtK(ghi, 0)); chu.push('Đệm ghi mới ' + fmtInt(ghi)); }
-    than += ' (' + trongNgoac.join(' ') + ')';
-  }
-  return '<span class="tok-br" title="' + esc(chu.join(' · ')) + '">' + than + '</span>';
-}
+const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
+      oTongToken = Shared.oTongToken;
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 const masthead = (eyebrow, title, lede, dock) => '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
@@ -579,7 +551,14 @@ function resultCell(l){
 function chargedCell(l){
   if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');
   const u = Number(l.uncovered_micro||0);
-  if (Number(l.charged_micro||0) > 0) return pill('Đã thu '+money(l.charged_micro), 'ok') + (u > 0 ? ' '+pill('Chưa thu '+money(u), 'bad') : '');
+  if (Number(l.charged_micro||0) > 0){
+    /* Nói RÕ tiền đi ra từ đâu. Hạn mức gói và ví là hai túi khác nhau, và một
+     * con số gộp không trả lời được câu hỏi đầu tiên của chủ key: gói của tôi
+     * còn không. Trang quản trị có hai cột này từ đầu. */
+    const tuVi = Number(l.charged_wallet_micro||0), tuGoi = Number(l.charged_quota_micro||0);
+    const tu = tuGoi > 0 && tuVi > 0 ? ' từ gói và ví' : tuGoi > 0 ? ' từ gói' : tuVi > 0 ? ' từ ví' : '';
+    return pill('Đã thu '+money(l.charged_micro)+tu, 'ok') + (u > 0 ? ' '+pill('Chưa thu '+money(u), 'bad') : '');
+  }
   return pill(Number(l.cost_micro||0) > 0 ? 'Chưa thu' : 'Không tính', Number(l.cost_micro||0) > 0 ? 'bad' : '');
 }
 const tokenSrc = s => s === 'upstream' ? pill('Nhà cung cấp khai', 'ok') : s === 'estimated' ? pill('Ước tính', 'warn') : pill('Không có', '');
@@ -602,8 +581,10 @@ const LOG_COLS = [
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
   {id:'cache_write', title:'Ghi cache', r:true, render: l => fmtInt(l.cache_write)},
-  {id:'total', title:'Tổng token', r:true,
-   render: l => two(fmtInt(l.total_tokens), tokenBreakdown(l))},
+  /* Dùng ĐÚNG ô của trang quản trị: dòng trên là tổng cộng phần đệm, dòng dưới
+   * là vào và ra. Bản trước tự dựng ô bằng two(), nên phần đệm nằm lẫn ở hàng
+   * dưới — kiểu cũ đã bỏ ở trang kia. */
+  {id:'total', title:'Tổng token', r:true, render: oTongToken},
   {id:'src', title:'Nguồn token', render: l => tokenSrc(l.token_source)},
   {id:'cost', title:'Chi phí', r:true, render: l => Number(l.cost_micro||0) ? money(l.cost_micro) : '<span class="muted">$0</span>'},
   {id:'charged', title:'Đã thu', render: chargedCell},

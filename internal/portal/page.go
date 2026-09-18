@@ -10,6 +10,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/ui"
+	"github.com/nguyenha935/manager-key-pro/internal/webshared"
 )
 
 //go:embed portal.html
@@ -26,6 +27,12 @@ var pageTemplate string
 // mở bằng trình duyệt được khi cần soi giao diện mà không chạy cả plugin.
 const (
 	errCodesPlaceholder = "/*__ERRCODES__*/"
+	// sharedPlaceholder là chỗ lớp hàm dùng chung được thay vào.
+	//
+	// Bản trước KHÔNG có nó, nên trang gọi Shared.fmtVND ở màn hình Ví mà Shared
+	// chưa bao giờ tồn tại. Đo trên trang đang phục vụ thật: "fmtVND" xuất hiện
+	// đúng một lần — chính chỗ gọi — còn "Shared =" thì không lần nào.
+	sharedPlaceholder   = "/*__SHARED__*/"
 	bgPlaceholder       = "/*__BGSTYLE__*/"
 	basePlaceholder     = "__MKP_BASE__"
 	telegramPlaceholder = "__MKP_TELEGRAM_BOT__"
@@ -51,6 +58,10 @@ func pageWithLabels() string {
 		// trang trắng chứ không chỉ hỏng mấy cái nhãn.
 		pageBase = strings.Replace(pageTemplate, errCodesPlaceholder,
 			"ERR_LABELS = "+string(outcome.LabelsJSON())+";", 1)
+		// Lớp hàm dùng chung thay SAU, vì chính nó cũng mang một chỗ dành cho
+		// bảng dịch và webshared.JS đã thay chỗ ấy rồi. Thay trước thì phép thay
+		// ở trên sẽ với vào bên trong nó.
+		pageBase = strings.Replace(pageBase, sharedPlaceholder, webshared.JS(), 1)
 	})
 	return pageBase
 }

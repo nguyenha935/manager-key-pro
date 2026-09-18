@@ -405,20 +405,10 @@ function prettyBody(raw){
 }
 const fmtInt = n => Number(n||0).toLocaleString('vi-VN');
 const money = n => '$' + Shared.fmtMicro(n);
-/* Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ đúng hành vi cũ, vì đó
- * là thứ nhãn trục biểu đồ và ô tóm tắt token đang dùng. Truyền 0 cho những chỗ
- * chật hơn nữa: nhãn đệm cạnh số tổng token, nơi "243,3k" vẫn dài hơn cần.
- *
- * Dưới 10.000 trả về số thật, không rút gọn: ở khoảng ấy phép rút gọn không làm
- * nhãn ngắn thêm bao nhiêu mà sai số thì lớn. */
-function fmtK(n, soLe){
-  n = Number(n||0);
-  const le = mac => soLe === undefined ? mac : soLe;
-  if (Math.abs(n) >= 1e9) return (n/1e9).toLocaleString('vi-VN',{maximumFractionDigits:le(2)})+'B';
-  if (Math.abs(n) >= 1e6) return (n/1e6).toLocaleString('vi-VN',{maximumFractionDigits:le(2)})+'M';
-  if (Math.abs(n) >= 1e4) return (n/1e3).toLocaleString('vi-VN',{maximumFractionDigits:le(1)})+'k';
-  return fmtInt(n);
-}
+/* fmtK và bộ ba vẽ ô Tổng token đã chuyển vào internal/web/shared.js, để cổng
+ * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
+ * chỗ gọi nào phải đổi. */
+const fmtK = Shared.fmtK;
 const pad2 = x => x < 10 ? '0'+x : ''+x;
 function fmtFull(ts){
   if (!ts) return '';
@@ -594,61 +584,9 @@ const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>
  * nhỏ, nó là quyết định TẮT hẳn phần thu trước. */
 const fmtHold = v => Number(v) === 0 ? 'tắt hold' : Number(v).toLocaleString('vi-VN') + '×';
 
-/* tokenBreakdown là hàng dưới của cột Tổng token: vào, ra, và phần đệm.
- *
- * VÌ SAO PHẢI TÁCH. Ba khoản trong một lượt có BA ĐƠN GIÁ khác nhau, và chênh
- * nhau tới mười lần: đọc đệm khoảng 0,1 lần giá vào, ghi đệm 1,25 lần với
- * Anthropic và 0 với phần lớn nhà cung cấp khác. Một con số tổng duy nhất
- * không cho ai kiểm được tiền tính đúng hay sai.
- *
- * HÌNH THỨC, Cậu chốt: mũi tên thay cho chữ viết tắt. Xuống là token vào, lên
- * là token ra, dấu gạch chéo ngăn hai chỉ số ấy, và phần đệm nằm trong ngoặc
- * với mũi tên vòng nói rằng những token này được dùng lại từ bộ nhớ đệm của
- * nhà cung cấp. Bản trước viết "v 45.262 · r 44 · đệm 65.536": dài, bị cắt khi
- * số lớn, và đẩy cả cột rộng hẳn ra.
- *
- * Mỗi hàng mang title đầy đủ bằng chữ, vì một icon không tự giải thích được nó
- * là gì, và đó đúng là điều Cậu đã chỉ ra.
- *
- * Đệm ghi là một khoản KHÁC đệm đọc và một đơn giá khác, nên nó có dấu riêng:
- * dấu cộng, tức phần vừa được ghi thêm vào bộ nhớ đệm. Nó chỉ hiện khi có, và
- * trên toàn hệ chỉ ba lượt từng có, nên độ dài thêm ấy gần như không bao giờ
- * xuất hiện.
- *
- * PHẦN ĐỆM ĐÃ RỜI KHỎI HÀNG DƯỚI. Đo được hàng dưới dài 29 ký tự khi có đệm,
- * trong một ô rộng 214px, và phần đệm là thứ đẩy nó dài ra. Nay nó nằm ở dòng
- * trên ngay sau số tổng, do tokenDem vẽ. Hàng dưới vì thế chỉ còn vào và ra. */
-function tokenBreakdown(l){
-  const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
-  const suy = Number(l.reasoning_tokens||0);
-  const than = '↓' + fmtInt(vao) + ' / ↑' + fmtInt(ra + suy);
-  const chu = 'Vào ' + fmtInt(vao) + ' · Ra ' + fmtInt(ra + suy);
-  return '<span class="tok-br" title="' + esc(chu) + '">' + than + '</span>';
-}
-/* tokenDem là phần đệm, vẽ ở DÒNG TRÊN ngay sau số Tổng token.
- *
- * Trả về chuỗi rỗng khi lượt ấy không có đệm, nên dòng trên không mọc thêm dấu
- * ngoặc rỗng. Thẻ là <small> chứ không phải <span>: màu và độ dày phải giữ
- * nguyên như khi nó còn ở hàng dưới, và thứ quyết định màu ấy là lớp
- * `.two small`, không phải `.tok-br`. */
-function tokenDem(l){
-  const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
-  if (doc <= 0 && ghi <= 0) return '';
-  /* Nhãn rút gọn không lấy số lẻ, title giữ số đầy đủ. Đo trên dữ liệu thật:
-   * "(↻226.816)" dài 11 ký tự ngay cạnh số tổng, "(↻227k)" dài 7. */
-  const trongNgoac = [], chu = [];
-  if (doc > 0){ trongNgoac.push('↻' + fmtK(doc, 0)); chu.push('Đệm dùng lại ' + fmtInt(doc)); }
-  if (ghi > 0){ trongNgoac.push('+' + fmtK(ghi, 0)); chu.push('Đệm ghi mới ' + fmtInt(ghi)); }
-  return '<small class="tok-br" title="' + esc(chu.join(' · ')) + '">('
-    + trongNgoac.join(' ') + ')</small>';
-}
-/* oTongToken dựng cả ô: dòng trên là số tổng cộng phần đệm, dòng dưới là vào
- * và ra. Không dùng two() được vì two() bọc cả dòng trên vào một <b>, và phần
- * đệm nằm trong <b> thì nó đậm lên, tức đổi đúng cái Cậu bảo giữ nguyên. */
-function oTongToken(l){
-  return '<div class="two"><div class="tok-head"><b>' + fmtInt(l.total_tokens) + '</b>'
-    + tokenDem(l) + '</div><small>' + tokenBreakdown(l) + '</small></div>';
-}
+/* Bộ ba vẽ ô Tổng token nằm ở internal/web/shared.js. */
+const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
+      oTongToken = Shared.oTongToken;
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 function masthead(eyebrow, title, lede, dock){
   return '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
