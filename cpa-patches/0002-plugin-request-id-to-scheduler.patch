@@ -1,8 +1,8 @@
 diff --git a/sdk/api/handlers/handlers_interceptors.go b/sdk/api/handlers/handlers_interceptors.go
-index 1f1cc6ad..71ff06b2 100644
+index 95f3c1dc..4252bf5b 100644
 --- a/sdk/api/handlers/handlers_interceptors.go
 +++ b/sdk/api/handlers/handlers_interceptors.go
-@@ -115,6 +115,13 @@ type requestLifecycleTracker struct {
+@@ -117,6 +117,13 @@ type requestLifecycleTracker struct {
  func (h *BaseAPIHandler) newRequestLifecycleTracker(ctx context.Context, sourceFormat, model, requestedModel string, stream bool, metadata map[string]any, skipPluginID string) *requestLifecycleTracker {
  	requestID := uuid.NewString()
  	traceID := logging.GetRequestID(ctx)
@@ -17,23 +17,23 @@ index 1f1cc6ad..71ff06b2 100644
  		ctx:          ctx,
  		host:         h.interceptorHost(),
 diff --git a/sdk/cliproxy/executor/types.go b/sdk/cliproxy/executor/types.go
-index a1a648f0..255b87b1 100644
+index a1a648f0..3a3fdce8 100644
 --- a/sdk/cliproxy/executor/types.go
 +++ b/sdk/cliproxy/executor/types.go
-@@ -9,6 +9,16 @@ import (
- )
- 
+@@ -11,6 +11,16 @@ import (
  // RequestedModelMetadataKey stores the client-requested model name in Options.Metadata.
+ const RequestedModelMetadataKey = "requested_model"
+ 
 +// PluginRequestIDMetadataKey carries the plugin-facing request id, the same
 +// value plugins receive on request.intercept_before and request.complete.
 +//
 +// It lets a scheduler plugin tie its own decision back to the request it
 +// belongs to. Without it a plugin that refuses a candidate in scheduler.pick
-+// cannot record WHY against that request: the refusal reaches the client, but
++// cannot record why against that request: the refusal reaches the client, but
 +// the completion hook only reports the host outcome, so every plugin refusal
 +// is indistinguishable from an upstream rejection.
 +const PluginRequestIDMetadataKey = "plugin_request_id"
 +
- const RequestedModelMetadataKey = "requested_model"
- 
  // RequestPathMetadataKey stores the inbound HTTP request path (e.g. "/v1/images/generations") in Options.Metadata.
+ // It is optional and may be absent for non-HTTP executions.
+ const RequestPathMetadataKey = "request_path"

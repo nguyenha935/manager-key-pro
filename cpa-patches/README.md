@@ -1,50 +1,78 @@
 # Bản vá CLIProxyAPI cho Manager Key Pro
 
+Cây nguồn hiện đứng trên `v7.3.7`. Binary đang chạy: `7.3.7`, dấu
+`b773607e+modelvisibility`.
+
 ## Trạng thái gửi ngược lên upstream, cập nhật 2026-09-18
 
 | Bản vá | Trạng thái |
 |---|---|
-| `0001-model-visibility-hook.patch` | **KHÔNG gửi. Upstream đã tự giải xong.** |
+| `0001-model-visibility-hook.patch` | Đã gửi: [PR #5929](https://github.com/router-for-me/CLIProxyAPI/pull/5929) |
 | `0002-plugin-request-id-to-scheduler.patch` | Đã gửi: [PR #5926](https://github.com/router-for-me/CLIProxyAPI/pull/5926) |
-| Mã request trên bản ghi mức dùng (bản vá mới, chưa có tệp trong thư mục này) | Đã gửi: [PR #5927](https://github.com/router-for-me/CLIProxyAPI/pull/5927), xếp trên #5926 |
+| Mã request trên bản ghi mức dùng (chưa có tệp trong thư mục này) | Đã gửi: [PR #5927](https://github.com/router-for-me/CLIProxyAPI/pull/5927), xếp trên #5926 |
 
-### Vì sao 0001 không gửi nữa
+### Vì sao vẫn giữ 0001 chứ không chuyển sang hook chặn response
 
-Upstream thêm commit `5b278561` "feat(plugins): expose model list responses to
-plugin interceptors", landed SAU `v7.2.151` tức sau khi bản vá này được viết.
-`BaseAPIHandler.WriteModelListResponse` nay chạy hook chặn response trên chính
-thân danh sách model, và nó truyền `RequestHeaders` đầy đủ nên plugin nhận ra
-được người gọi. Đó đúng là việc `model.visible` sinh ra để làm.
+Upstream có commit `5b278561` "feat(plugins): expose model list responses to
+plugin interceptors", landed sau `v7.2.151`. `WriteModelListResponse` nay chạy
+hook chặn response trên chính thân danh sách model, và nó truyền
+`RequestHeaders`, nên với cổng openai và cổng anthropic thì hook ấy nhận ra
+được người gọi.
 
-Gửi một hook cạnh tranh với thứ upstream vừa làm thì bị từ chối là đúng.
+**Cổng gemini thì không.** Nó nhận khoá ở ba dạng: `?key=` trong chuỗi truy
+vấn, `x-goog-api-key`, và `Bearer`. Dạng `?key=` không nằm trong header nào,
+nên một bộ lọc dựa trên `RequestHeaders` không nhận ra người gọi, tức không lọc
+được gì. Số đo ngày 2026-09-18: `/v1beta/models?key=<khoá>` trả về đủ 42 model.
 
-**Việc còn phải làm cho MKP:** chuyển phần lọc danh sách model từ hook
-`model.visible` sang hook chặn response sẵn có của upstream, rồi bỏ hẳn bản vá
-này. Bỏ được một bản vá là bỏ được một thứ phải rebase sau mỗi lần upstream lên
-bản mới. Hai điều phải kiểm khi chuyển:
+Vì vậy hook chặn response **không** phủ kín được việc này, và `0001` giữ lại,
+gửi xin merge để bịt kín thay vì bỏ đi. Lý lẽ ấy là phần đầu của PR #5929.
 
-- `WriteModelListResponse` gọi cả `lifecycle.complete(...)`, nên mỗi lần liệt
-  kê model sinh một lượt hoàn tất gửi tới plugin. MKP phải không ghi chúng
-  thành hàng request, nếu không mỗi lần mở trình khách là thêm một đống hàng
-  rỗng trong sổ.
-- Nó đặt `Model: ""` và `Metadata: nil`, nên phép nhận ra "đây là lời gọi liệt
-  kê model" phải dựa vào đường dẫn hoặc hình dạng thân, không dựa vào hai
-  trường ấy.
+### Hai lỗ của chính 0001 đã bịt ngày 2026-09-18
 
-Bản vá `0001` giữ lại trong thư mục này vì binary đang chạy trên máy chủ vẫn
-được build từ nó. Đừng xoá trước khi phần chuyển nói trên xong và đã deploy.
+**Nhánh `?client_version=` không qua bộ lọc.** `OpenAIAPIHandler.OpenAIModels`
+có hai nhánh trả lời. Nhánh trình khách Codex gửi `?client_version=` trả về
+**trước** phần lọc, nên riêng trình khách ấy khai đủ mọi model bất kể key được
+phép thấy gì. Lỗ này có từ `v7.2.151`, tức bản vá bỏ sót nó từ đầu, không phải
+trôi ra khi rebase.
+
+Sửa: lọc **một lần** ở đầu hàm, cả hai nhánh cùng dùng danh sách đã lọc. Giữ
+nguyên chữ ký `codexClientModelsResponse` để test của upstream vẫn biên dịch,
+thêm `codexClientModelsResponseFrom` nhận danh sách tường minh.
+
+**`c.Request` có thể nil.** Ba chỗ gọi tự tay `c.Request.Context()`.
+`TestGeminiModelsResponseUsesConfiguredDisplayName` của chính upstream dựng
+`gin.Context` bằng tay, không gắn `Request`, nên bản vá làm nó panic SIGSEGV.
+Trong sản xuất gin luôn gắn `Request` nên không phải lỗi đang chạy, nhưng một
+bản vá làm đỏ test của upstream thì không gửi được.
+
+Sửa: thêm `modelvisibility.GinContext(c)` trong chính gói ấy, lùi về
+`context.Background()` khi không có request. Ba chỗ gọi dùng nó, diff mỗi
+handler cũng gọn hơn.
+
+### Điều README này từng nói sai
+
+Bản trước ghi rằng chuyển sang hook chặn response sẽ sinh ra một đống hàng
+request rỗng, vì `WriteModelListResponse` gọi cả `lifecycle.complete(...)`.
+**Không phải.** `Engine.Complete` và `Engine.Body` đều tra mã request trong bộ
+nhớ và trả `noChange` khi không có, còn `WriteModelListResponse` không bao giờ
+gọi `request.intercept_before`, nên những lượt hoàn tất ấy không có hàng nào để
+gắn vào và bị bỏ qua. Cái bẫy đó không thật.
+
+Điều còn đúng: `WriteModelListResponse` đặt `Model: ""` và `Metadata: nil`, nên
+phép nhận ra "đây là lời gọi liệt kê model" phải dựa vào đường dẫn hoặc hình
+dạng thân, không dựa vào hai trường ấy.
 
 ---
 
-## Bản vá còn dùng
+## Hai bản vá
 
 | Bản vá | Cho việc gì |
 |---|---|
-| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi. Xem mục trên: sắp bỏ |
+| `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi |
 | `0002-plugin-request-id-to-scheduler.patch` | Đưa mã request tới hook chọn credential |
 
-Bản vá thứ ba gửi ở PR #5927 chưa được sinh thành tệp trong thư mục này, vì
-nó chỉ có nghĩa khi #5926 đã vào. Sinh lại từ nhánh khi cần:
+Bản vá thứ ba gửi ở PR #5927 chưa được sinh thành tệp trong thư mục này, vì nó
+chỉ có nghĩa khi #5926 đã vào. Sinh lại từ nhánh khi cần:
 
 ```bash
 git -C /root/dev/cliproxyapi-src diff feat/plugin-request-id-metadata..feat/usage-plugin-request-id
@@ -54,31 +82,32 @@ git -C /root/dev/cliproxyapi-src diff feat/plugin-request-id-metadata..feat/usag
 
 ## 0001: hook lọc danh sách model theo người gọi
 
-## Vấn đề bản vá này giải
+### Vấn đề bản vá này giải
 
-Máy chủ phục vụ `/v1/models` và `/v1beta/models` từ một danh mục toàn cục
-khoá theo kiểu handler. Phép tra không nhận người gọi, không nhận ngữ cảnh
-request, và kết quả được đệm theo kiểu handler, nên mọi người gọi nhận cùng
-một danh mục bất kể họ trình key nào.
+Máy chủ phục vụ `/v1/models` và `/v1beta/models` từ một danh mục toàn cục khoá
+theo kiểu handler. Phép tra không nhận người gọi, không nhận ngữ cảnh request,
+và kết quả được đệm theo kiểu handler, nên mọi người gọi nhận cùng một danh mục
+bất kể họ trình key nào.
 
-Một plugin cổng hạn chế key được GỌI model nào vì thế không hạn chế được key
-đó NHÌN THẤY model nào. Trình khách chọn model từ danh sách liệt kê (Cline,
-Roo, Cherry Studio) bày ra mọi model rồi hỏng ở phần lớn lựa chọn. Bản thân
-danh sách cũng là một lần rò rỉ.
+Một plugin cổng hạn chế key được GỌI model nào vì thế không hạn chế được key đó
+NHÌN THẤY model nào. Trình khách chọn model từ danh sách liệt kê (Cline, Roo,
+Cherry Studio) bày ra mọi model rồi hỏng ở phần lớn lựa chọn. Bản thân danh
+sách cũng là một lần rò rỉ.
 
-Không hook nào sẵn có nói được chuyện này: `model.register`, `model.static`
-và `model.for_auth` chỉ THÊM model lúc đăng ký xác thực và không thấy người
-gọi; hai hook chặn response chỉ chạy trên đường thực thi.
+Không hook nào sẵn có nói được chuyện này: `model.register`, `model.static` và
+`model.for_auth` chỉ THÊM model lúc đăng ký xác thực và không thấy người gọi;
+hai hook chặn response chỉ chạy trên đường thực thi, và với dạng `?key=` của
+cổng gemini thì cũng không nhận ra người gọi.
 
-## Bản vá làm gì
+### Bản vá làm gì
 
-Thêm gói `sdk/api/modelvisibility` và hook ABI `model.visible`. Ba handler
-liệt kê model lọc danh sách qua bộ lọc đã cài trước khi trả về. Không plugin
-nào khai năng lực thì bộ lọc là hàm đồng nhất, tức máy chủ hành xử y như cũ.
+Thêm gói `sdk/api/modelvisibility` và hook ABI `model.visible`. Ba handler liệt
+kê model lọc danh sách qua bộ lọc đã cài trước khi trả về. Không plugin nào khai
+năng lực thì bộ lọc là hàm đồng nhất, tức máy chủ hành xử y như cũ.
 
 Mọi đường hỏng đều giữ nguyên danh sách đầy đủ: không có bộ lọc, bộ lọc trả
-nil, bộ lọc panic, plugin trả lỗi. Một cổng liệt kê model không được rỗng đi
-vì plugin trục trặc.
+nil, bộ lọc panic, plugin trả lỗi. Một cổng liệt kê model không được rỗng đi vì
+plugin trục trặc.
 
 ---
 
@@ -99,6 +128,9 @@ CHÍNH LÀ map trở thành `Options.Metadata` của lượt thực thi, và
 `Options.Metadata` được sao sang `SchedulerOptions.Metadata`. Ghi một khoá vào
 map đó là đủ: hai tệp, một hằng số và một khối bốn dòng.
 
+Hằng số mới đặt **sau** `RequestedModelMetadataKey`, không chen giữa dòng chú
+thích của hằng ấy và chính nó. Bản đầu chen vào giữa, làm chú thích cũ mồ côi.
+
 Máy chủ chưa vá không đặt khoá này, và plugin lùi về nhãn cũ chứ không hỏng.
 
 ---
@@ -118,7 +150,7 @@ Máy chủ chưa vá không đặt khoá này, và plugin lùi về nhãn cũ ch
 
 ```bash
 cd /root/dev/cpa-patches
-./apply.sh          # áp lên /root/dev/cliproxyapi-src, mặc định tag v7.2.151
+./apply.sh          # áp lên /root/dev/cliproxyapi-src, mặc định tag v7.3.7
 ./build.sh
 ./deploy.sh
 ```
@@ -126,18 +158,48 @@ cd /root/dev/cpa-patches
 ## Lên bản mới của upstream
 
 ```bash
-./apply.sh v7.2.160     # git checkout tag mới rồi áp bản vá
+./apply.sh v7.4.0     # git checkout tag mới rồi áp bản vá
 ```
 
-Bản vá xung đột thì `apply.sh` dừng và để lại `.rej`. Sửa tay, rồi sinh lại
-bản vá:
+`apply.sh` dùng `set -e` và `git apply --3way`, nên một bản vá xung đột làm nó
+dừng **trước khi** áp bản còn lại. Nhớ áp nốt bản sau bằng tay. `--3way` cũng
+là phép nguyên tử: nó báo từng tệp áp được rồi hoàn lại tất cả nếu có tệp không
+gộp được, nên muốn xem `.rej` thì chạy riêng với `--reject`.
+
+Sửa tay xong thì sinh lại hai bản vá, tách theo đúng danh sách tệp của từng
+bản:
 
 ```bash
 cd /root/dev/cliproxyapi-src
 git add -N sdk/api/modelvisibility internal/pluginhost/adapters_modelvisibility.go
-git diff > /root/dev/cpa-patches/0001-model-visibility-hook.patch
+TEP0002="sdk/api/handlers/handlers_interceptors.go sdk/cliproxy/executor/types.go"
+git diff HEAD -- $TEP0002 > /root/dev/cpa-patches/0002-plugin-request-id-to-scheduler.patch
+git diff HEAD -- $(git diff HEAD --name-only | grep -vF -f <(printf "%s\n" $TEP0002)) \
+    > /root/dev/cpa-patches/0001-model-visibility-hook.patch
 git reset
 ```
+
+Rồi đối chiếu: tổng số dòng của hai tệp phải bằng số dòng của `git diff HEAD`.
+Lệch là có tệp rơi ra ngoài cả hai bản vá.
+
+Kiểm bản vá tái tạo đúng cây, không đụng cây đang chạy:
+
+```bash
+cd /root/dev/cliproxyapi-src
+git worktree add --detach /tmp/cpa-thu v7.3.7
+cd /tmp/cpa-thu && for p in /root/dev/cpa-patches/000*.patch; do git apply --3way "$p"; done
+diff <(git -C /tmp/cpa-thu diff HEAD) <(git -C /root/dev/cliproxyapi-src diff HEAD)
+cd /root/dev/cliproxyapi-src && git worktree remove --force /tmp/cpa-thu
+```
+
+## Khuôn mã: đừng chạy gofmt trên cả tệp
+
+`internal/pluginhost/host.go` của chính upstream **không** qua `gofmt` của
+go1.26.6: nó lệch thụt lề ở một khối `return` nhiều giá trị quanh dòng 930, chỗ
+bản vá không đụng tới. Chạy `gofmt -w` lên cả tệp là phình diff của bản vá bằng
+một đống thay đổi không phải của mình. Chỉ kiểm khuôn của những tệp bản vá tạo
+mới, và với tệp có sẵn thì kiểm bằng `gofmt -d` rồi đọc xem phần lệch có nằm
+trong vùng mình sửa không.
 
 ## Gửi ngược lên upstream
 
@@ -175,18 +237,37 @@ grep -rn 'RegisterFrontendAuthProviders()' --include='*.go' . | grep -v _test.go
 ```
 
 Mỗi chỗ trong danh sách đó phải có đúng một lời gọi `RegisterModelVisibility()`
-ngay dưới.
+ngay dưới. Số đo ngày 2026-09-18 trên `v7.3.7`: 5 chỗ, đều có cặp. Hai chỗ
+trong `host.go` là đường gỡ, và ở đó gọi lại là ĐÚNG: chúng dựng lại bộ lọc từ
+những plugin còn lại.
 
 ## Kiểm chứng trên dữ liệu thật
 
-Cách đo đã dùng: lộ lại một key có danh sách cho phép, gọi `/v1/models` và
-`/v1beta/models` bằng chính chuỗi key đó, đếm số model trả về, rồi so với một
-key không giới hạn. Chuỗi key không bao giờ được in ra.
+Cách đo: lộ lại một key có danh sách cho phép qua tuyến quản trị
+`POST /keys/reveal`, gọi các cổng liệt kê model bằng chính chuỗi key đó, đếm số
+model trả về, rồi so với một key không giới hạn. Chuỗi key không bao giờ được
+in ra.
 
-Số đo ngày 2026-09-15: key không giới hạn thấy 36 model ở cả hai cổng; key khai
-5 model thấy 4 ở cả hai cổng. Bốn chứ không phải năm là đúng: `minimax-m3` nằm
-trong danh sách cho phép nhưng máy chủ hiện không phục vụ nó, và bộ lọc chỉ thu
-hẹp chứ không thêm vào.
+Số đo ngày 2026-09-15 trên `v7.2.151`: key không giới hạn thấy 36 model ở cả
+hai cổng; key khai 5 model thấy 4 ở cả hai cổng. Bốn chứ không phải năm là
+đúng: `minimax-m3` nằm trong danh sách cho phép nhưng máy chủ hiện không phục
+vụ nó, và bộ lọc chỉ thu hẹp chứ không thêm vào.
+
+Số đo ngày 2026-09-18 trên `v7.3.7`, năm hình dạng yêu cầu, key không giới hạn:
+
+| Hình dạng | Số model |
+|---|---|
+| openai `/v1/models` `Authorization: Bearer` | 42 |
+| openai `/v1/models?client_version=` (thân Codex) | 42 |
+| anthropic `/v1/models` `x-api-key` | 42 |
+| gemini `/v1beta/models` `x-goog-api-key` | 42 |
+| gemini `/v1beta/models?key=` | 42 |
+
+Tên nguỵ trang lọt ra: 0 trên cả hai hình dạng của cổng openai.
+
+Phép đo **thu hẹp** trên `v7.3.7` chưa chạy lại: trong bảy key đang có, chỉ key
+`key_ruvu5levbx27jnwc` khai danh sách model, và tuyến lộ lại cần khoá quản trị.
+Chạy lại khi có khoá, rồi ghi số vào đây.
 
 ## Nơi thư mục này sống
 
