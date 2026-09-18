@@ -54,14 +54,24 @@ fi
 say "không trang nào được tải tài nguyên từ mạng"
 # Trang phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được internet
 # trong nhiều lần cài. Một thẻ trỏ ra ngoài sẽ chỉ là một ô trống.
+#
+# BẮT CẢ DẠNG GÁN BẰNG JS. Bản trước chỉ tìm src=" và href=" viết trong thẻ, nên
+# nó báo "sạch" trong khi trang người dùng nạp Telegram Login Widget bằng
+# `s.src = 'https://telegram.org/...'`. Đó là lời gọi ra ngoài duy nhất có thật
+# trong cả hai trang, và nó là thứ phép kiểm bỏ sót.
+#
+# NGOẠI LỆ DUY NHẤT, khai tên: thẻ script của Telegram. Không tự phục vụ được vì
+# chữ ký đăng nhập do phía Telegram cấp, nên nó phải tới từ telegram.org.
+NGOAI_LE='https://telegram\.org/js/telegram-widget\.js'
 for page in internal/web/admin.html internal/portal/portal.html; do
 	[ -f "$page" ] || continue
-	if grep -nE 'src="http|href="http|@import|//cdn\.' "$page"; then
+	if grep -nE 'src="http|href="http|@import|//cdn\.|\.src *= *.https?:|\.src *= *..//' "$page" \
+		| grep -vE "$NGOAI_LE"; then
 		echo "   $page tham chiếu tài nguyên ngoài" >&2
 		exit 1
 	fi
 done
-echo "   sạch"
+echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widget)"
 
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
