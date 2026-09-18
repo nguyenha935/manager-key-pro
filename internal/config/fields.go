@@ -5,8 +5,12 @@ package config
 // mỗi Name ở đây phải trùng đúng khoá YAML trong Config.
 func RegistrationMetadata() map[string]any {
 	return map[string]any{
-		"Name":             "Manager Key Pro",
-		"Version":          "0.5.0",
+		"Name": "Manager Key Pro",
+		// Con số này là thứ panel CPA vẽ cạnh tên plugin, và nó là NƠI DUY NHẤT
+		// khai phiên bản trong cả kho. Đổi ở đây thì phải đổi kèm hai chỗ ngoài
+		// kho: tag của kho, và trường "version" của mục manager-key-pro trong
+		// registry.json ở kho nguyenha935/cliproxy-plugins.
+		"Version":          "1.0.0",
 		"Author":           "nguyenha935",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
 		// Panel CPA đọc trường này để vẽ logo ở mọi nơi nó nhắc tới plugin.
