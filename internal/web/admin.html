@@ -354,7 +354,7 @@ pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-prim
 @keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
 .keyline{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-primary);font:600 13px var(--font-mono);word-break:break-all}
 .gate{max-width:420px;margin:80px auto;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
-@media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
+@media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.page-tabs{justify-content:flex-start;overflow-x:auto;min-width:0;scrollbar-width:none}.page-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
 </style>
 </head>
 <body>
@@ -2795,6 +2795,9 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Hold</h3><p>Phần thu trước lúc nhận request, hoàn lại đúng phần chênh khi chốt.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Hệ số hold chung', inp('st-holdscale', s.hold_scale === undefined || s.hold_scale === '' ? 1 : s.hold_scale, '', 'number', 'step="0.1" min="0"'))+'</div>'
     + '<div class="f8"><span class="help">Nhân lên trên hệ số hold của từng model. Để <b>0</b> là không hold gì cả: không trừ trước hạn mức, không trừ trước ví. Phép canh gói đã cạn vẫn chạy như thường, chỉ phần thu trước là bỏ. Tắt hold thì người trả bằng ví có thể tiêu quá số dư, và phần chênh rơi vào khoản chưa thu được.</span></div></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
+    + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
+    + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập bằng Telegram Login Widget và webhook nạp ví. Ô bí mật để trống là giữ nguyên.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))+'</div>'
     + '<div class="f4">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
@@ -2814,7 +2817,9 @@ function holdScaleInput(){
 }
 async function saveSettings(){
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
-    trusted_ip_header: val('st-ipheader').trim(), hold_scale: holdScaleInput(), telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
+    trusted_ip_header: val('st-ipheader').trim(), hold_scale: holdScaleInput(),
+    skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
+    telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }
