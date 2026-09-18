@@ -149,12 +149,37 @@ ok('hàng dưới không bao giờ có ngoặc, dù lượt ấy có đệm',
    JSON.stringify([veThu.coDocLai, veThu.coCaHai].map(chuTran)));
 ok('không có đệm thì phần đệm là chuỗi RỖNG, không phải ngoặc rỗng',
    veThu.demKhong === '', JSON.stringify(veThu.demKhong));
-ok('có đệm đọc lại thì hiện mũi tên vòng trong ngoặc',
-   /^\(↻65\.536\)$/.test(chuTran(veThu.demDocLai)), chuTran(veThu.demDocLai));
+ok('có đệm đọc lại thì hiện mũi tên vòng trong ngoặc, số ĐÃ RÚT GỌN',
+   /^\(↻66k\)$/.test(chuTran(veThu.demDocLai)), chuTran(veThu.demDocLai));
 ok('có cả đệm ghi thì tách riêng bằng dấu cộng',
-   /^\(↻12\.000 \+65\.536\)$/.test(chuTran(veThu.demCaHai)), chuTran(veThu.demCaHai));
+   /^\(↻12k \+66k\)$/.test(chuTran(veThu.demCaHai)), chuTran(veThu.demCaHai));
 ok('phần đệm vẽ bằng thẻ small để giữ màu và độ dày của .two small',
    /^<small /.test(veThu.demCaHai), veThu.demCaHai.slice(0, 40));
+
+/* PHÉP RÚT GỌN, hỏi thẳng hàm, CẢ HAI đường.
+ *
+ * Đường dễ hỏng nhất là đường CŨ: fmtK đang phục vụ nhãn trục biểu đồ và ô tóm
+ * tắt token, nên thêm một tham số vào nó rất dễ đổi luôn những chỗ ấy. Vì vậy
+ * chốt đầu tiên hỏi rằng bỏ trống tham số vẫn ra đúng con số cũ. */
+const rutGon = await page.evaluate(() => {
+  const mau = [999, 1500, 9999, 12000, 65536, 226816, 243328, 1234567];
+  return { cu: mau.map(n => [n, fmtK(n)]), nhan: mau.map(n => [n, fmtK(n, 0)]) };
+});
+console.log('    fmtK cũ  :', JSON.stringify(rutGon.cu));
+console.log('    fmtK nhãn:', JSON.stringify(rutGon.nhan));
+const muonCu = {999: '999', 1500: '1.500', 9999: '9.999', 12000: '12k',
+  65536: '65,5k', 226816: '226,8k', 243328: '243,3k', 1234567: '1,23M'};
+const muonNhan = {999: '999', 1500: '1.500', 9999: '9.999', 12000: '12k',
+  65536: '66k', 226816: '227k', 243328: '243k', 1234567: '1M'};
+ok('bỏ trống tham số thì fmtK giữ NGUYÊN hành vi cũ',
+   rutGon.cu.every(([n, v]) => v === muonCu[n]),
+   JSON.stringify(rutGon.cu.filter(([n, v]) => v !== muonCu[n])));
+ok('truyền 0 thì fmtK bỏ số lẻ, 243.328 thành 243k',
+   rutGon.nhan.every(([n, v]) => v === muonNhan[n]),
+   JSON.stringify(rutGon.nhan.filter(([n, v]) => v !== muonNhan[n])));
+ok('nhãn đệm rút gọn không dài quá 6 ký tự',
+   rutGon.nhan.every(([n, v]) => n < 1e4 || v.length <= 6),
+   JSON.stringify(rutGon.nhan.filter(([n, v]) => n >= 1e4 && v.length > 6)));
 ok('token suy luận cộng vào chiều ra',
    /↑42\b/.test(chuTran(veThu.coSuyLuan)), chuTran(veThu.coSuyLuan));
 ok('mọi hàng dưới đều có chữ giải thích trong title',
