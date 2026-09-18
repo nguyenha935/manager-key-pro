@@ -1,16 +1,23 @@
 package config
 
+// Version là phiên bản của plugin, và là NƠI DUY NHẤT khai con số ấy.
+//
+// Panel CPA đọc nó qua metadata đăng ký, còn trang quản trị nhận nó qua phép
+// thay chỗ trống lúc phục vụ. Bản trước để trang tự gõ cứng "v1", nên mã nguồn
+// khai 0.5.0 mà trang vẽ v1 và không phép kiểm nào thấy.
+//
+// Đổi ở đây thì phải đổi kèm hai chỗ NGOÀI kho: tag của kho, và trường
+// "version" của mục manager-key-pro trong registry.json ở kho
+// nguyenha935/cliproxy-plugins.
+const Version = "1.0.0"
+
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên
 // mỗi Name ở đây phải trùng đúng khoá YAML trong Config.
 func RegistrationMetadata() map[string]any {
 	return map[string]any{
-		"Name": "Manager Key Pro",
-		// Con số này là thứ panel CPA vẽ cạnh tên plugin, và nó là NƠI DUY NHẤT
-		// khai phiên bản trong cả kho. Đổi ở đây thì phải đổi kèm hai chỗ ngoài
-		// kho: tag của kho, và trường "version" của mục manager-key-pro trong
-		// registry.json ở kho nguyenha935/cliproxy-plugins.
-		"Version":          "1.0.0",
+		"Name":             "Manager Key Pro",
+		"Version":          Version,
 		"Author":           "nguyenha935",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
 		// Panel CPA đọc trường này để vẽ logo ở mọi nơi nó nhắc tới plugin.

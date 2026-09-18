@@ -829,8 +829,15 @@ async function renderHealth(){
     el.innerHTML = '<i></i>CPA · schema v'+esc(h.schema_version)+' · '+fmtInt(h.in_flight)+' đang chạy';
   } catch(e){ el.innerHTML = '<i class="bad"></i>Không nối được plugin'; }
 }
+/* VERSION đến từ internal/config, thay vào lúc phục vụ. Chuỗi ở đây chỉ là bản
+ * dự phòng để mở thẳng tệp vẫn chạy. Bản trước gõ cứng "v1" ngay trong thẻ, nên
+ * mã nguồn khai 0.5.0 mà trang vẽ v1 và không phép kiểm nào thấy được. */
+const VERSION = /*__VERSION__*/'0.0.0-dev';
+/* Nhãn cạnh logo lấy PHẦN CHÍNH của phiên bản: nó là dấu hiệu dòng sản phẩm,
+ * không phải số bản dựng. Số đầy đủ hiện ở dòng tóm tắt trang chủ. */
+const VERSION_MAJOR = String(VERSION).split('.')[0];
 function renderApp(){
-  $('#root').innerHTML = '<nav class="nav"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b><span class="ver">v1</span></div>'
+  $('#root').innerHTML = '<nav class="nav"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b><span class="ver">v'+esc(VERSION_MAJOR)+'</span></div>'
     + '<div class="nav-tabs">'+PAGES.map(([id,l]) => '<button class="nav-tab'+(id===currentPage?' on':'')+'" data-page="'+id+'" onclick="navigate(\''+id+'\')">'+ICON[id]+l+'</button>').join('')+'</div>'
     + '<div class="nav-health" id="nav-health"><i></i>…</div></nav>'
     + '<main class="shell" id="page-content"></main>';
@@ -1140,7 +1147,7 @@ async function renderDashboard(){
     + '<p class="hero-meta"><a onclick="openLogs({outcome:\'ok\'})">'+fmtInt(served)+' req thành công</a>'
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
-    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v1 · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng · '+credReady+' credential sẵn sàng</p>'
+    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng · '+credReady+' credential sẵn sàng</p>'
     + '<div class="hero-actions">'+btn('Tạo key', 'primary', 'plus', 'showCreateKey()')+btn('Mở log', 'ghost', '', 'openLogs({})')+'</div></div>'
     + '<div class="hero-panel"><div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'+(live ? '<span class="live"><i></i>live</span>' : '<span class="live idle"><i></i>Chờ dữ liệu</span>')+'</div>'
     + '<strong class="hero-figure">'+money(costTotal)+'</strong><span class="hero-panel-meta">Theo bảng giá đang áp · Đã đối chiếu usage của host</span>'
