@@ -1,19 +1,22 @@
 package core
 
 import (
+	"fmt"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// setHoldScale đặt hệ số hold như người vận hành đặt trên màn hình.
-func (h *harness) setHoldScale(raw string) {
+// setHoldDefault đặt hệ số hold mặc định như người vận hành đặt trên trang
+// Bảng giá. Model nào không đặt riêng thì đi theo con số này.
+func (h *harness) setHoldDefault(raw string) {
 	h.t.Helper()
 	if _, err := h.db.SQL().Exec(`
 		INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		SettingHoldScale, raw); err != nil {
-		h.t.Fatalf("đặt hệ số hold: %v", err)
+		pricing.SettingHoldDefault, raw); err != nil {
+		h.t.Fatalf("đặt hệ số hold mặc định: %v", err)
 	}
 }
 
@@ -50,7 +53,7 @@ func (h *harness) heldWallet(requestID string) int64 {
 // đặt hệ số hold về 0: không thu trước một đồng nào.
 func TestHoldBangKhongThiKhongChamVaoVi(t *testing.T) {
 	h := newHarness(t)
-	h.setHoldScale("0")
+	h.setHoldDefault("0")
 	h.topUp(10_000_000)
 	truoc := h.balance()
 
@@ -91,14 +94,16 @@ func TestHoldTheoHeSoNguoiVanHanhDat(t *testing.T) {
 		t.Fatalf("mốc nền hold = %d, phép kiểm cần một con số dương", mocNen)
 	}
 
+	// Gấp đôi MẶC ĐỊNH, chứ không phải một con số nhân chồng lên mặc định: mốc
+	// nền đã mang chính hệ số mặc định trong nó.
 	gap := newHarness(t)
-	gap.setHoldScale("4")
+	gap.setHoldDefault(fmt.Sprintf("%g", 2*pricing.DefaultHoldMultiplier))
 	gap.topUp(1_000_000_000)
 	gap.allowOverflow()
 	gap.admit("r72", true, `{}`)
 
-	if got := gap.heldWallet("r72"); got != mocNen*4 {
-		t.Fatalf("hệ số 4 hold %d micro, muốn %d", got, mocNen*4)
+	if got := gap.heldWallet("r72"); got != mocNen*2 {
+		t.Fatalf("hệ số gấp đôi mặc định hold %d micro, muốn %d", got, mocNen*2)
 	}
 }
 
@@ -122,7 +127,7 @@ func TestChuaDatHeSoThiGiuNguyenHanhViCu(t *testing.T) {
 // vì phép lọc nhóm chạy trước bước hold chứ không nằm trong nó.
 func TestTatHoldKhongLamMatPhepCanhHanMuc(t *testing.T) {
 	h := newHarness(t)
-	h.setHoldScale("0")
+	h.setHoldDefault("0")
 	id := h.attachRolling(1_000, 1)
 	if _, err := h.db.SQL().Exec(`
 		UPDATE key_packages SET used_amount = total_amount, used_cycle = ? WHERE id = ?`,

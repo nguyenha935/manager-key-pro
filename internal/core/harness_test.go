@@ -91,7 +91,10 @@ func (h *harness) seedPricing() {
 		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
 			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
 			origin, updated_at)
-		VALUES (?, 1000000, 10000000, 10000000, 100000, 1250000, NULL, 1.5, 'admin', ?)`,
+		-- Hệ số hold để NULL, tức model này ĐI THEO hệ số mặc định của cả hệ.
+		-- Ghi 1.5 vào đây là ghim model lại, và phép kiểm nào xoay hệ số mặc
+		-- định sẽ thấy con số hold không nhúc nhích mà tưởng cài đặt hỏng.
+		VALUES (?, 1000000, 10000000, 10000000, 100000, 1250000, NULL, NULL, 'admin', ?)`,
 		testModel, store.Now()); err != nil {
 		h.t.Fatalf("đặt giá thử: %v", err)
 	}

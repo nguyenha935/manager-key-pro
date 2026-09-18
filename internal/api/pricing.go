@@ -25,9 +25,11 @@ type priceRow struct {
 	CacheReadPerMtok  *float64 `json:"cache_read_per_mtok"`
 	CacheWritePerMtok *float64 `json:"cache_write_per_mtok"`
 	PerCallCredit     *float64 `json:"per_call_credit"`
-	HoldMultiplier    float64  `json:"hold_multiplier"`
-	Origin            string   `json:"origin"`
-	UpdatedAt         int64    `json:"updated_at"`
+	// Con trỏ vì cùng lý do: nil là "theo hệ số hold mặc định của cả hệ", một
+	// con số là "model này đặt riêng, thay hẳn mặc định".
+	HoldMultiplier *float64 `json:"hold_multiplier"`
+	Origin         string   `json:"origin"`
+	UpdatedAt      int64    `json:"updated_at"`
 }
 
 func pricingList(a *App, c *Ctx) (any, error) {
@@ -49,11 +51,16 @@ func pricingList(a *App, c *Ctx) (any, error) {
 		var (
 			p                      priceRow
 			perCall, cRead, cWrite sql.NullFloat64
+			hold                   sql.NullFloat64
 		)
 		if errScan := rows.Scan(&p.Model, &p.InputPerMtok, &p.OutputPerMtok,
 			&p.ReasoningPerMtok, &cRead, &cWrite,
-			&perCall, &p.HoldMultiplier, &p.Origin, &p.UpdatedAt); errScan != nil {
+			&perCall, &hold, &p.Origin, &p.UpdatedAt); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng giá: %w", errScan)
+		}
+		if hold.Valid {
+			value := hold.Float64
+			p.HoldMultiplier = &value
 		}
 		if perCall.Valid {
 			value := perCall.Float64
@@ -84,13 +91,20 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if model == "" {
 		return nil, fmt.Errorf("%w: thiếu tên model", errBadRequest)
 	}
-	if in.HoldMultiplier <= 0 {
-		in.HoldMultiplier = 1.5
+	// Hệ số hold âm là vô nghĩa, coi như chưa đặt. Số 0 thì KHÔNG: nó nghĩa là
+	// tắt hold cho riêng model này, một quyết định hợp lệ.
+	if in.HoldMultiplier != nil && *in.HoldMultiplier < 0 {
+		in.HoldMultiplier = nil
 	}
 	// Hàng chỉ mang hệ số: không có giá vào lẫn giá ra. Nó hợp lệ, và phép canh
 	// đơn giá bên dưới không áp cho nó vì không có đơn giá nào để canh.
 	chiHeSo := in.InputPerMtok == nil && in.OutputPerMtok == nil
-	rate := pricing.Rate{HoldMultiplier: in.HoldMultiplier}
+	// Phép canh phải nhìn hệ số SẼ THẬT SỰ ÁP, nên ô trống lấp bằng mặc định
+	// của cả hệ. Con số lưu xuống vẫn là NULL.
+	rate := pricing.Rate{HoldMultiplier: pricing.HoldDefault(a.DB)}
+	if in.HoldMultiplier != nil {
+		rate.HoldMultiplier = *in.HoldMultiplier
+	}
 	if in.InputPerMtok != nil {
 		rate.InputPerMtok = *in.InputPerMtok
 	}
@@ -151,6 +165,13 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if in.ReasoningPerMtok != nil {
 		reasonVal = *in.ReasoningPerMtok
 	}
+	// Hệ số hold: ô trống ghi NULL, tức "theo mặc định". Ghi một con số vào đó
+	// là ghim model lại, và ghim bằng giá trị form mang theo chính là lỗi bản
+	// trước: model nào lưu giá một lần là không đi theo mặc định nữa.
+	var hold any
+	if in.HoldMultiplier != nil {
+		hold = *in.HoldMultiplier
+	}
 	// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
 	// không bao giờ được đè lên quyết định của người vận hành.
 	if _, errExec := a.DB.SQL().Exec(`
@@ -169,7 +190,7 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 			origin = 'admin',
 			updated_at = excluded.updated_at`,
 		model, inVal, outVal, reasonVal,
-		cacheRead, cacheWrite, perCall, rate.HoldMultiplier,
+		cacheRead, cacheWrite, perCall, hold,
 		store.Now()); errExec != nil {
 		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)
 	}

@@ -185,17 +185,15 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		logf("làm mới chu kỳ gói của key %s: %v", f.KeyID, err)
 	}
 
-	// Hệ số hold đọc MỘT LẦN ở đây rồi đi theo request.
-	//
-	// Người vận hành đổi hệ số giữa chừng không được làm đổi con số của một
-	// request đang chạy: phần hold và phần hoàn phải cùng một thước đo, nếu
-	// không thì mỗi lần đổi cài đặt lại để lại một khoản lệch trong ví.
-	holdScale := e.holdScale()
+	// Hệ số hold đã nằm trong đơn giá đã giải, chụp một lần ở cửa vào cùng
+	// mọi đơn giá khác. Người vận hành đổi hệ số giữa chừng vì thế không làm
+	// đổi con số của một request đang chạy: phần hold và phần hoàn dùng chung
+	// một ảnh chụp, nếu không thì mỗi lần đổi cài đặt lại để lại một khoản lệch.
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
 		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
 			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
-			HoldScale: holdScale, OverflowToWallet: f.OverflowToWallet,
+			OverflowToWallet: f.OverflowToWallet,
 		})
 		return err
 	})
@@ -484,15 +482,4 @@ func (e *Engine) trustedClientIP(headers map[string][]string) string {
 		return ""
 	}
 	return clientIP(headers, e.Settings.TrustedIPHeader())
-}
-
-func (e *Engine) holdScale() float64 {
-	if e.Settings == nil {
-		return pricing.DefaultHoldScale
-	}
-	scale := e.Settings.HoldScale()
-	if scale < 0 {
-		return pricing.DefaultHoldScale
-	}
-	return scale
 }

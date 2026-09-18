@@ -151,17 +151,22 @@ func UnitSpend(dimension string, shape tokens.Shape, costMicro int64) int64 {
 // Bỏ hold KHÔNG bỏ phép canh hạn mức: nhóm đã được lọc qua EligibleChain trước
 // khi tới đây, nên một gói đã cạn vẫn bị chặn như thường. Thứ mất đi chỉ là
 // phần thu trước.
-func holdUnit(dimension string, rate pricing.Rate, scale float64) int64 {
-	if scale <= 0 {
+// HAI CON SỐ NỀN LÀ CON SỐ Ở HỆ SỐ MẶC ĐỊNH, nên chúng co giãn theo tỷ lệ giữa
+// hệ số hiệu lực và mặc định, không nhân thẳng hệ số. Nhân thẳng thì hôm nay
+// hold token nhảy từ 30.000 lên 45.000 chỉ vì hai hệ số cũ gộp làm một, tức một
+// bản nâng cấp lặng lẽ đổi số thu trước của 8 dòng hạn mức đang chạy.
+func holdUnit(dimension string, rate pricing.Rate) int64 {
+	if rate.HoldMultiplier <= 0 {
 		return 0
 	}
+	scale := rate.HoldMultiplier / pricing.DefaultHoldMultiplier
 	switch dimension {
 	case DimensionToken:
 		return scaleUnit(holdTokens, scale)
 	case DimensionRequest:
 		return scaleUnit(holdRequests, scale)
 	default:
-		return pricing.HoldAmount(rate, scale)
+		return pricing.HoldAmount(rate)
 	}
 }
 

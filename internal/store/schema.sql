@@ -499,7 +499,11 @@ CREATE TABLE IF NOT EXISTS pricing (
     cache_write_per_mtok REAL,
     -- Khác NULL nghĩa là tính theo lượt gọi thay vì theo token.
     per_call_credit      REAL,
-    hold_multiplier      REAL NOT NULL DEFAULT 1.5,
+    -- NULL nghĩa "theo hệ số mặc định của cả hệ", một con số là "model này đặt
+    -- riêng, thay hẳn mặc định". Khai NOT NULL DEFAULT 1.5 như bản trước thì hai
+    -- nghĩa ấy là một: mọi model từng lưu giá qua form đều mang 1.5 mà không ai
+    -- gõ, nên đổi mặc định của cả hệ không chạm được tới chúng.
+    hold_multiplier      REAL,
     -- Luôn là admin: bảng này chỉ giữ giá người vận hành đặt. Mọi giá khác
     -- đến từ pricing_base, tức từ nguồn đã đồng bộ, không có giá nhúng sẵn.
     origin               TEXT NOT NULL DEFAULT 'admin',
