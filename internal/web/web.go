@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 )
 
@@ -35,6 +36,15 @@ const (
 	errCodesPlaceholder = "/*__ERRCODES__*/{}"
 	// sharedPlaceholder là chỗ lớp hàm dùng chung được thay vào.
 	sharedPlaceholder = "/*__SHARED__*/"
+	// verPlaceholder là chỗ phiên bản plugin được thay vào.
+	//
+	// Nó gồm CẢ chuỗi dự phòng ngay sau khối chú thích, cùng lý do như bảng mã
+	// lỗi: tệp gốc mở thẳng bằng trình duyệt vẫn là JavaScript hợp lệ, và bản
+	// đã thay cũng vậy.
+	//
+	// Thay lúc phục vụ chứ không để trang hỏi máy chủ: một lượt hỏi thêm nghĩa
+	// là nhãn hiện sai vài trăm mili giây rồi mới nhảy sang số đúng.
+	verPlaceholder = "/*__VERSION__*/'0.0.0-dev'"
 	// bgPlaceholder là chỗ khối CSS của ảnh nền được thay vào.
 	//
 	// Nó nằm trong khối style chứ không do trang tự đặt sau khi hỏi máy chủ:
@@ -70,6 +80,7 @@ func AdminHTML() []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
 		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
+		page = strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
 		adminPage = []byte(page)
 	})
 	return adminPage
