@@ -99,7 +99,6 @@ type UsagePayload struct {
 // credential đã chọn.
 const (
 	metaKeyID          = "mkp.key_id"
-	metaUserID         = "mkp.user_id"
 	metaRequestPath    = "request_path"
 	metaSelectedAuthID = "selected_auth_id"
 )
