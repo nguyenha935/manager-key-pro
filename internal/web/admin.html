@@ -1646,7 +1646,7 @@ function bindRow(b, i, n){
   const beHanMuc = a ? quotaOf(a.id) : [];
   const doDuoc = !!a && quotaProbeable(a);
   const theoPhanTram = b.cap_kind === 'quota_percent';
-  const quota = quotaThanhDuyNhat(beHanMuc, doDuoc);
+  const quota = quotaThanhDuyNhat(beHanMuc, doDuoc, a);
   let share;
   if (theoPhanTram) share = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
       + toggle('bd-cap-'+i, true, 'bindSet('+i+',\'cap_kind\',this.checked?\'quota_percent\':\'none\')')
@@ -1679,7 +1679,7 @@ function bindRow(b, i, n){
     td(quota, 'wrap'),
     td(share, 'wrap'),
     td(usedCell),
-    td('<div class="row-actions">'+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
+    td('<div class="row-actions">'+(doDuoc ? ibtn('refresh', 'quotaProbeNow(\''+esc(a.id)+'\')', 'sm', 'Dò hạn mức ngay') : '')+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
   ]);
 }
 function bindSet(i, k, v){ const d = _bindDraft; if (!d || !d.list[i]) return; d.list[i][k] = v; if (k === 'cap_kind' || k === 'cap_dimension') renderBindTable(); }
@@ -1730,7 +1730,7 @@ function keyBindingTab(k){
     + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+k.id+'\')'))
     + '<div id="bd-modes" style="margin-bottom:12px"></div>'
     + '<div id="bd-table"></div>'
-    + '<div class="note" style="margin-top:10px">Trần <b>% hạn mức nhà cung cấp</b> chặn được với credential có bản chụp hạn mức, xem cột <b>Hạn mức nhà cung cấp</b> ở tab Credential của Bảng giá. Credential không dò được thì đặt trần tay (token / request / credit trong cửa sổ giờ) hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
+    + '<div class="note" style="margin-top:10px">Trần <b>% hạn mức nhà cung cấp</b> chặn được với credential có bản chụp hạn mức, tức hàng nào có thanh ở cột <b>Hạn mức còn lại</b> ngay trên. Credential không dò được thì đặt trần tay (token / request / credit trong cửa sổ giờ) hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
     + sectionHead('Thêm credential', '', 'Chọn từ danh sách CPA đang có', btn('Gán các credential đã chọn', 'sm', 'plus', 'bindAddSelected()'))
     + '<div id="bd-picker-host"></div>'
     + '</div>'
@@ -2062,10 +2062,7 @@ function originPill(r){
 }
 const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximumFractionDigits: 4}) : '<span class="muted">-</span>';
 async function renderPricing(){
-  const [eff, mults, cpa, fx, alias, free, quota] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]})), apiGet('/quota').catch(() => ({rows:[], probers:[]}))]);
-  _quotaRows = quota.rows || [];
-  _quotaProbers = quota.probers || [];
-  _quotaProbersOAuth = quota.probers_oauth || [];
+  const [eff, mults, cpa, fx, alias, free] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths?all=1').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]}))]);
   _mults = mults.multipliers || [];
   _holdScale = eff.hold_scale === undefined || eff.hold_scale === '' ? 1 : Number(eff.hold_scale);
   _cpaAuths = cpa.auths || [];
@@ -2312,12 +2309,6 @@ function quotaVuongOAuth(a){
   return !!khoa && _quotaProbersOAuth.includes(khoa) && !quotaProbeable(a);
 }
 
-/* quotaCell vẽ một bể.
- *
- * ĐÂY LÀ CHỖ NULL PHẢI HIỆN KHÁC 0. Tuyến /quota trả used_percent dạng con trỏ
- * nên null đi nguyên vẹn từ cột SQL lên tới đây; vẽ thanh cạn cho null là làm
- * cả chuỗi giữ null ấy thành vô nghĩa, và nó nói sai một credential còn nguyên
- * hạn mức thành một credential đã cạn. */
 /* quotaThanhDuyNhat vẽ ĐÚNG MỘT thanh hạn mức còn lại cho một credential.
  *
  * Đây là ô trong khối "Gán credential cố định cho key này", và nó KHÁC ô ở tab
@@ -2336,13 +2327,15 @@ function quotaVuongOAuth(a){
  * một con số đã hết hạn không chặn, nên nó cũng không được vẽ như đang chặn.
  *
  * Chi tiết mọi bể vào title, nên không mất gì mà cũng không hiện gì. */
-function quotaThanhDuyNhat(rows, doDuoc){
+function quotaThanhDuyNhat(rows, doDuoc, cred){
   const song = (rows||[]).filter(r => !r.stale && r.used_percent !== null && r.used_percent !== undefined);
   if (!song.length){
     // Không có con số nào đang sống. Ba lý do khác nhau, một câu ngắn cho mỗi lý do.
     const coBeNhungChet = (rows||[]).length > 0;
     const chu = coBeNhungChet ? 'Hạn mức đã quá mốc làm mới'
-      : doDuoc ? 'Chưa dò lần nào' : 'Không dò được';
+      : doDuoc ? 'Chưa dò lần nào'
+      : quotaVuongOAuth(cred) ? 'Đường dò đòi OAuth, đây là api-key'
+      : 'Không dò được';
     return '<span class="muted" style="font-size:12px">'+chu+'</span>';
   }
   if (song.every(r => r.unlimited)) return pill('Không giới hạn', 'ok');
@@ -2358,23 +2351,6 @@ function quotaThanhDuyNhat(rows, doDuoc){
     + '" style="width:'+Math.min(Math.round(chat.used_percent), 100)+'%"></i></div></div>';
 }
 
-function quotaCell(r){
-  const ten = r.scope ? '<span class="muted" style="font-size:11px">'+esc(r.scope)+'</span> ' : '';
-  if (r.used_percent === null || r.used_percent === undefined){
-    return '<div>'+ten+pill('Không khai', '')+'<p class="sub" style="font-size:11px;margin:2px 0 0">'+quotaNguon(r)+'</p></div>';
-  }
-  if (r.unlimited) return '<div>'+ten+pill('Không giới hạn', 'ok')+'</div>';
-  const pct = Math.round(r.used_percent);
-  const so = quotaDaiLuong(r);
-  return '<div>'+ten+'<b class="mono">'+pct+'%</b>'+(so ? ' <span class="muted" style="font-size:11px">'+so+'</span>' : '')
-    + '<div class="meter" style="margin-top:3px"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct, 100)+'%"></i></div>'
-    + '<p class="sub" style="font-size:11px;margin:2px 0 0">'+quotaNguon(r)+'</p></div>';
-}
-
-/* Đại lượng PHẢI hiện. Ba nhà cung cấp cho ba thứ khác nhau dưới cùng chữ
- * "phần trăm": codex cho phần trăm của gói, tiêu đề Anthropic cho phần trăm số
- * LƯỢT GỌI trong cửa sổ, kimi và kiro cho số lượt tuyệt đối. Một con số trần
- * trụi không nói được ba thứ ấy khác nhau. */
 function quotaDaiLuong(r){
   if (r.dimension === 'currency') return r.used ? '$'+Number(r.used).toLocaleString('vi-VN') : '';
   if (!r.total) return '';
@@ -2384,75 +2360,19 @@ function quotaDaiLuong(r){
 
 /* Nguồn và tuổi. Hậu tố +local nghĩa là MKP tự đếm phần sau lần đọc thật, nên
  * nó phải hiện KHÁC lời khai của nhà cung cấp. */
-function quotaNguon(r){
-  const tuSuy = String(r.source||'').endsWith('+local');
-  const ten = tuSuy ? String(r.source).replace('+local','')+' + tự đếm' : (r.source||'-');
-  return esc(ten)
-    + (r.observed_at ? ' · '+fmtShortDate(r.observed_at) : '')
-    + (r.stale ? ' · '+pill('Quá mốc làm mới', 'warn', true) : '')
-    + (r.fail_count ? ' · '+pill('Dò lỗi '+fmtInt(r.fail_count)+' lần', 'bad', true) : '');
-}
-
-/* Dò ngay: phần "cài đặt xong thì hiện quota một lần". */
+/* quotaProbeNow dò ngay hạn mức của một credential.
+ *
+ * Nó về lại TRANG KEY, không về trang Bảng giá, vì nút này nay nằm trong khối
+ * gán credential của key: đó là nơi con số hạn mức được dùng để đặt trần. */
 async function quotaProbeNow(id){
   try {
     const r = await apiPost('/quota/probe', {auth_id: id});
     ok('Đã dò xong '+fmtInt(r.buckets)+' bể');
-    credFocus = id; navigate('pricing');
+    navigate('key', currentKeyID);
   } catch(e){ fail(e); }
 }
 
-/* Phổ phần trăm của cả đàn, hiện TRƯỚC khi người vận hành chọn con số trần.
- *
- * Lý do bằng số: 462 trong khoảng 480 lần đọc tiêu đề codex là 100 phần trăm.
- * Một cái trần 90 đặt hú hoạ sẽ loại gần hết 109 credential codex ngay lập
- * tức, và lượt gọi rơi vào đường từ chối 503. Không hiện phổ thì người đặt
- * trần không có cách nào biết điều đó trước khi nó xảy ra. */
-function quotaHistogram(){
-  if (!_quotaRows.length) return '';
-  const bins = [0,0,0,0,0,0];
-  let khongKhai = 0;
-  _quotaRows.forEach(r => {
-    if (r.used_percent === null || r.used_percent === undefined){ khongKhai++; return; }
-    const v = Number(r.used_percent);
-    bins[v >= 100 ? 5 : Math.min(4, Math.floor(v/20))]++;
-  });
-  const dinh = Math.max.apply(null, bins) || 1;
-  const nhan = ['0-19%','20-39%','40-59%','60-79%','80-99%','100%'];
-  const mau = i => i === 5 ? 'var(--bad)' : i === 4 ? 'var(--warn)' : 'var(--ok)';
-  const cot = bins.map((n, i) => '<div style="display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0">'
-      + '<div style="height:52px;display:flex;align-items:flex-end">'
-      + '<i style="display:block;width:20px;border-radius:3px;background:'+(n ? mau(i) : 'var(--bg-tertiary)')+';height:'
-      + Math.max(Math.round(n*100/dinh), n ? 6 : 4)+'%"></i></div>'
-      + '<span class="mono" style="font-size:11px">'+fmtInt(n)+'</span>'
-      + '<span class="muted" style="font-size:10.5px">'+nhan[i]+'</span></div>').join('');
-  return '<div class="card" style="margin-bottom:12px"><div class="card-head"><div><h3>Phổ hạn mức đã dùng</h3>'
-    + '<p>Đặt trần dưới mức nào là loại bấy nhiêu bể ngay lập tức.</p></div></div>'
-    + '<div class="card-pad"><div style="display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">'+cot+'</div>'
-    + (khongKhai ? '<p class="note">'+fmtInt(khongKhai)+' bể nhà cung cấp KHÔNG khai con số. '
-        + 'Trần phần trăm không chặn trên chúng, và đó là hành vi đúng: một API im lặng '
-        + 'không phải một hạn mức đã cạn.</p>' : '')
-    + '</div></div>';
-}
-
 const sourceNames = bits => [[1,'host'],[2,'config'],[4,'authdir'],[8,'pick']].filter(([b]) => (Number(bits)||0) & b).map(([, n]) => n);
-/* credQuotaCell gộp mọi bể của một credential thành một ô.
- *
- * Bốn trạng thái phải phân biệt được, và chúng KHÁC nhau:
- *   - chưa dò lần nào,
- *   - đã dò nhưng nhà cung cấp không khai,
- *   - nhà cung cấp có đường dò nhưng đường ấy đòi OAuth mà đây là api-key,
- *   - nhà cung cấp không có đường dò nào cả.
- * Gộp mấy thứ ấy thành một dấu gạch ngang là làm người vận hành đặt một cái
- * trần không bao giờ chặn mà không biết. */
-function credQuotaCell(a){
-  const rows = quotaOf(a.id);
-  if (rows.length) return rows.map(quotaCell).join('<div style="height:6px"></div>');
-  if (quotaProbeable(a)) return '<span class="muted" style="font-size:11.5px">Chưa dò lần nào</span>';
-  if (quotaVuongOAuth(a)) return '<span class="muted" style="font-size:11.5px">Đường dò đòi OAuth, đây là api-key</span>';
-  return '<span class="muted" style="font-size:11.5px">Nhà cung cấp không có đường dò</span>';
-}
-
 function pricingCredTab(providers){
   const q = credFilter.q.toLowerCase();
   const matchStatus = a => { const s = credFilter.status; if (!s) return a.status !== 'gone'; if (s === 'gone') return a.status === 'gone'; if (a.status === 'gone') return false; if (s === 'ready') return a.ready; if (s === 'disabled') return a.disabled; if (s === 'cooldown') return a.unavailable && !a.disabled; return !a.ready && !a.disabled && !a.unavailable; };
@@ -2469,8 +2389,7 @@ function pricingCredTab(providers){
       td(fmtInt(a.log_success||0)+' / <span style="color:'+(a.log_failed ? 'var(--bad)' : 'inherit')+'">'+fmtInt(a.log_failed||0)+'</span>', 'r'),
       td(sourceNames(a.sources).map(s => code(s)).join(' ') || '-'),
       td((m ? Number(m.multiplier).toLocaleString('vi-VN')+'×' : '<span class="muted">1,00×</span>')+(pm ? '<div class="muted" style="font-size:10.5px">Nhà cung cấp '+Number(pm.multiplier).toLocaleString('vi-VN')+'×</div>' : ''), 'r'),
-      td(credQuotaCell(a)),
-      td('<div class="row-actions">'+(quotaProbeable(a) ? btn('Dò hạn mức', 'sm', 'refresh', 'quotaProbeNow(\''+esc(a.id)+'\')') : '')+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
+      td('<div class="row-actions">'+btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')')+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
@@ -2480,7 +2399,11 @@ function pricingCredTab(providers){
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'credApply()')+btn('Quét lại CPA', 'sm', 'refresh', 'syncCPA()')+'</div></div>'
     + sectionHead('Credential CPA', fmtInt(list.length)+' / '+fmtInt(_cpaAuths.length - _cpaGone), 'Đọc từ host.auth.list, config.yaml và thư mục đăng nhập'+(_cpaGone ? ' · '+fmtInt(_cpaGone)+' đã gỡ, chỉ còn trong log' : ''))
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một. Cột Lượt gọi đếm lượt CPA gọi lên nhà cung cấp bằng credential này, dạng thành công / lỗi.</p>'
-    + quotaHistogram() + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, 'Nguồn phát hiện', {c:'r', l:'Hệ số'}, 'Hạn mức nhà cung cấp', {c:'r', l:'', w:'190px'}], rows, 'Không đọc được credential nào từ CPA');
+    /* KHÔNG có cột hạn mức ở đây. Hạn mức thuộc phần chọn credential của từng
+     * key, nơi con số ấy được dùng để đặt trần; bảng này là danh mục credential
+     * của máy chủ. Em từng thêm một cột hạn mức vào đây mà không ai yêu cầu, và
+     * chính nó gây lỗi giao diện. */
+    + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, 'Nguồn phát hiện', {c:'r', l:'Hệ số'}, {c:'r', l:'', w:'150px'}], rows, 'Không đọc được credential nào từ CPA');
 }
 function credApply(){ credFilter = {q: (val('cf-q')||'').trim(), provider: val('cf-provider'), status: val('cf-status')}; navigate('pricing'); }
 async function syncCPA(){

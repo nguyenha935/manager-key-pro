@@ -100,13 +100,7 @@ const VOCAB = [
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
   'Hành động', 'Hạn mức',
-  // 'Hạn mức nhà cung cấp' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU
-  // HỎI khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho
-  // một key và MKP tự đếm. 'Hạn mức nhà cung cấp' là phần nhà cung cấp công bố
-  // cho một credential, và nó gồm cả phần tiêu qua đường khác mà MKP không
-  // thấy. Gộp hai tên là nói rằng hai con số ấy so được với nhau, mà chúng
-  // không: một cái đếm lượt của một key, cái kia đếm cả tài khoản.
-  'Hạn mức nhà cung cấp', 'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
+  'Hệ số', 'IP', 'Key', 'Kênh', 'Kênh · Vai trò', 'Kết quả',
   'Loại đơn', 'Lý do', 'Lượt gọi', 'Lượt thứ',
   'Lần gọi cuối', 'Lỗi', 'Model', 'Mã lỗi', 'Nguồn giá', 'Ngày tạo',
   'Người mua', 'Người nhận', 'Người thực hiện', 'Nhà cung cấp', 'Phạm vi', 'Số dư sau',
@@ -138,11 +132,16 @@ const VOCAB = [
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
   'Phần key này được dùng', // quy tắc 3: trần của chính key này trên một credential đã gán
-  // 'Hạn mức còn lại' thay cho 'Quota nguồn (CPA đo)', và tên cũ nói SAI hai
-  // điều: CPA không đo hạn mức ấy, chính plugin này dò và lưu nó; và cột hiện
-  // phần CÒN LẠI chứ không hiện một con số nguồn. Nó đứng cạnh 'Hạn mức nhà
-  // cung cấp' của tab Credential theo quy tắc 2: hai câu hỏi khác nhau, ở đó
-  // là từng bể một, ở đây là một thanh cho cả credential.
+  // 'Hạn mức còn lại' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU HỎI
+  // khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho một
+  // key và MKP tự đếm. 'Hạn mức còn lại' là phần NHÀ CUNG CẤP còn cho một
+  // credential, và nó gồm cả phần tiêu qua đường khác mà MKP không thấy. Gộp
+  // hai tên là nói rằng hai con số ấy so được với nhau, mà chúng không: một
+  // cái đếm lượt của một key, cái kia đếm cả tài khoản.
+  //
+  // Tên cũ 'Quota nguồn (CPA đo)' nói sai hai điều: CPA không đo hạn mức ấy,
+  // chính plugin này dò và lưu nó; và cột hiện phần CÒN LẠI chứ không hiện một
+  // con số nguồn.
   'Hạn mức còn lại',
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
