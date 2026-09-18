@@ -57,8 +57,17 @@ const (
 // muộn cũng lệch với con số.
 type Observation struct {
 	AuthID string
-	// Scope rỗng là hạn mức của cả credential; khác rỗng là tên model, cho
-	// nhà cung cấp chia hạn mức theo từng model như antigravity.
+	// Scope là TÊN BỂ, không phải tên model. Rỗng là hạn mức của cả
+	// credential; khác rỗng là tên bể mà nhà cung cấp tự đặt.
+	//
+	// Số đo trên dữ liệu thật ngày 2026-09-18, mọi giá trị đang có: rỗng,
+	// "requests" (tiêu đề Anthropic), "primary" và "secondary" và "credits"
+	// (codex), "CREDIT" (kiro), "3p-5h" và "3p-weekly" và "gemini-5h" và
+	// "gemini-weekly" (antigravity). Đó là tên CỬA SỔ hoặc tên HỌ model, nên
+	// KHÔNG có phép ghép nào từ scope sang model của một request mà không phải
+	// đoán. Bản trước chú thích rằng khác rỗng là tên model; điều đó sai, và
+	// một phép canh tin theo nó sẽ chặn oan hoặc cho qua oan mà không ai truy
+	// được vì sao.
 	Scope string
 
 	// Used và Total chỉ có nghĩa khi Dimension là request hoặc token. Total

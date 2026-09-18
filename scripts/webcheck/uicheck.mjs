@@ -312,6 +312,39 @@ await page.waitForTimeout(2500);
 const heSo = await page.$('#st-holdscale');
 ok('trang Hệ thống có ô hệ số hold chung', heSo !== null,
    heSo ? 'giá trị ' + JSON.stringify(await heSo.inputValue()) : '');
+
+/* NÚT BỎ QUA CREDENTIAL ĐÃ CẠN: ba điều, và điều thứ ba dễ hỏng nhất.
+ *
+ * Một nút vẽ ra được mà saveSettings không gửi khoá của nó thì bật xong tải
+ * lại trang là mất, và không phép kiểm cú pháp nào thấy được chuyện ấy. Vì
+ * vậy phép kiểm cuối đọc chính thân yêu cầu mà trang gửi đi. */
+const nutCan = await page.$('#st-skipcan');
+ok('trang Hệ thống có nút bỏ qua credential đã cạn', nutCan !== null);
+if (nutCan) {
+  ok('nút bỏ qua credential đã cạn MẶC ĐỊNH TẮT',
+     (await nutCan.isChecked()) === false);
+
+  const thanGui = await page.evaluate(async () => {
+    const that = window.fetch;
+    let than = null;
+    window.fetch = (url, opt) => {
+      if (String(url).endsWith('/settings') && opt && opt.method === 'POST') than = opt.body;
+      return Promise.reject(new Error('phep kiem chan lai, khong ghi that'));
+    };
+    document.getElementById('st-skipcan').checked = true;
+    try { await saveSettings(); } catch (e) { /* chặn lại là có ý */ }
+    window.fetch = that;
+    return than;
+  });
+  let khoaGui = null;
+  try { khoaGui = JSON.parse(thanGui || '{}').skip_exhausted_credentials; } catch (e) { /* để null */ }
+  ok('bật nút rồi lưu thì trang GỬI khoá skip_exhausted_credentials',
+     khoaGui === 'true', JSON.stringify(khoaGui));
+}
+await page.evaluate(() => navigate('system'));
+await page.waitForTimeout(1500);
+await page.evaluate(() => sysTabPick('settings'));
+await page.waitForTimeout(2000);
 await page.screenshot({ path: `${OUT}/04-he-thong.png` });
 
 // ---------------------------------------------- cổng người dùng
@@ -333,6 +366,17 @@ for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
   ok(`màn hẹp 430px: trang ${trang} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
 }
 await page.screenshot({ path: `${OUT}/06-hep-quan-tri.png` });
+
+/* Trang Hệ thống ở màn hẹp cần đường riêng: nó không vẽ xong bằng navigate,
+ * phải chọn tab Cài đặt nữa. Vòng trên bỏ qua nó, nên khối chữ dài nào thêm
+ * vào đây trước giờ không có ai canh. */
+await page.evaluate(() => navigate('system'));
+await page.waitForTimeout(1500);
+await page.evaluate(() => sysTabPick('settings'));
+await page.waitForTimeout(2000);
+const tranSys = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+ok('màn hẹp 430px: trang Hệ thống không tràn ngang', tranSys <= 2, `(tràn ${tranSys}px)`);
+await page.screenshot({ path: `${OUT}/07-hep-he-thong.png`, fullPage: true });
 await p2.setViewportSize({ width: 430, height: 900 });
 await p2.reload({ waitUntil: 'networkidle' });
 await p2.waitForTimeout(2000);

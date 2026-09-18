@@ -29,7 +29,6 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
-	"github.com/nguyenha935/manager-key-pro/internal/quota"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -144,6 +143,8 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		}
 	}
 
+	bỏCạn := bỏQuaĐãCạnBật(db)
+
 	bindings, errList := ListBindings(db, key.ID)
 	if errList != nil {
 		// Đọc ràng buộc lỗi mà danh sách nhà cung cấp ĐÃ cắt bớt ứng viên thì
@@ -151,7 +152,7 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		// chọn lại trong cả tập gốc, tức đi qua đúng thứ vừa bị cấm. Chọn trong
 		// phần đã lọc là lối an toàn duy nhất còn lại.
 		if narrowed {
-			return pickAmong(key.ID, equalShares(candidates)), nil, nil
+			return giữThứTựMáyChủ(candidates), nil, nil
 		}
 		return PickResponse{}, nil, errList
 	}
@@ -168,16 +169,48 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 			return PickResponse{}, refuse(outcome.CodeBindingUnavailable, 503,
 				"không credential nào được gán cho key này đang dùng được"), nil
 		}
+		// Nút bỏ qua credential đã cạn áp SAU phép từ chối ở trên, không phải
+		// trước: nó không bao giờ được là nguyên nhân của một lần 503. Cạn cả
+		// thì bỏRàngBuộcĐãCạn giữ nguyên danh sách.
+		if bỏCạn {
+			eligible = bỏRàngBuộcĐãCạn(db, eligible)
+		}
 		return pickBound(key, eligible), nil, nil
 	}
+
+	// KHÔNG lọc credential đã cạn TRƯỚC matchBindings, dù đọc thì gọn hơn. Ví
+	// dụ đủ để thấy vì sao: ba ứng viên A B C với A đã cạn, key gán ĐÚNG A. Cắt
+	// A ở tầng ứng viên thì matchBindings không còn ai khớp, và một nút bật lên
+	// để tiết kiệm lượt gọi biến thành một lần 503 cho cả key.
+	if bỏCạn {
+		if còn, đãBỏ := bỏỨngViênĐãCạn(db, candidates); đãBỏ {
+			candidates, narrowed = còn, true
+		}
+	}
 	if narrowed {
-		// Không ràng buộc nào, nhưng danh sách nhà cung cấp đã cắt bớt: phải tự
-		// chọn, vì trả lại cho máy chủ là trả lại cả tập gốc.
-		return pickAmong(key.ID, equalShares(candidates)), nil, nil
+		// Không ràng buộc nào, nhưng tập ứng viên đã bị cắt bớt: phải tự chọn,
+		// vì trả lại cho máy chủ là trả lại cả tập gốc.
+		return giữThứTựMáyChủ(candidates), nil, nil
 	}
 	// Key không khai gì để phải chen vào.
 	return notHandled()
 }
+
+// giữThứTựMáyChủ chọn ứng viên ĐẦU TIÊN theo đúng thứ tự máy chủ đưa sang.
+//
+// Dùng cho key KHÔNG gán credential, tức key chỉ có danh sách cho phép hoặc
+// chỉ bị cắt bởi nút bỏ qua credential đã cạn. XOAY TÀI KHOẢN LÀ VIỆC CỦA MÁY
+// CHỦ: nó mới biết ưu tiên trong cấu hình, trọng số, phiên dính theo người
+// gọi, và trạng thái sống của từng credential. Bản trước chia lượt đều ở đây,
+// tức lặng lẽ thay bộ xoay của máy chủ bằng một bộ xoay khác cho mọi key có
+// danh sách, trong khi phần tự xoay chỉ được đặt ra cho chức năng gán
+// credential riêng cho từng key.
+//
+// Không trả notHandled được: hook không có cách nào trả "tập đã cắt" cho máy
+// chủ tự chọn, nên trả lại là trả lại cả tập gốc, tức đi qua đúng thứ vừa bị
+// cắt. Lấy phần tử đầu là cách duy nhất còn lại để giữ được lựa chọn của máy
+// chủ, và nó đúng bằng việc chế độ "dùng mặc định của CPA" đang làm trong
+// pickBound.
 
 // narrowByProviders cắt danh sách ứng viên xuống phần key được phép.
 //
@@ -294,6 +327,13 @@ type weighted struct {
 	binding   Binding
 }
 
+func giữThứTựMáyChủ(candidates []Candidate) PickResponse {
+	if len(candidates) == 0 {
+		return PickResponse{}
+	}
+	return PickResponse{AuthID: candidates[0].ID, Handled: true}
+}
+
 // pickBound chọn trong các credential đã gán theo chế độ của key.
 //
 //   - cpa      : lấy ứng viên đầu tiên theo ĐÚNG thứ tự máy chủ đưa ra, tức lựa
@@ -371,64 +411,6 @@ func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 		}
 	}
 	return out
-}
-
-// quotaPercentCònChỗ nói ứng viên còn được dùng theo trần phần trăm hạn mức mà
-// NHÀ CUNG CẤP công bố.
-//
-// Khác hẳn trần thủ công ở trên. Trần thủ công đếm phần CHÍNH key này đã tiêu
-// qua CHÍNH credential này; ở đây con số là của nhà cung cấp, nên nó gồm cả
-// phần tiêu qua đường khác: credential dùng chung với máy khác, hay một lượt
-// gọi tay, đều nằm trong đó.
-//
-// BỐN CỬA CHO QUA, và cả bốn đều nghiêng về phía cho qua. Lý do: chặn oan làm
-// mất lưu lượng ngay và không ai thấy vì sao, còn cho qua oan chỉ tiêu thêm
-// một phần của hạn mức mà nhà cung cấp tự chặn ở đầu kia.
-//
-//  1. Lỗi đọc thì cho qua và để lại dấu, y như nhánh thủ công đã học.
-//  2. Chưa có bể nào thì cho qua. Bản chụp chỉ có sau lần dò đầu, và vòng làm
-//     mới chạy sau khi ràng buộc được đặt, nên phút đầu tiên luôn trống.
-//  3. Bể mà nhà cung cấp KHÔNG khai con số thì bỏ qua bể đó. Đây là cửa quan
-//     trọng nhất: một API im lặng mà bị đọc thành 0 phần trăm còn lại sẽ chặn
-//     sạch mọi credential của nhà cung cấp ấy.
-//  4. Bể đã qua mốc làm mới thì bỏ qua. Hạn mức đã về đầy, nên một con số 100
-//     phần trăm của kỳ trước mà vẫn chặn là chặn oan trọn một kỳ mới.
-//
-// CHẶN khi BẤT KỲ bể còn hạn nào đã tới trần. Một credential có cửa sổ 5 giờ
-// cạn thì không phục vụ được ngay bây giờ, dù cửa sổ tuần còn dư, và ngược lại
-// cũng vậy.
-//
-// KHÔNG có cầu dao đếm 429 ở đây, khác 9router. Họ cần nó vì API hạn mức của
-// Google báo còn quota trong khi endpoint sinh nội dung vẫn trả 429, và họ
-// không có ai khác lo việc ấy. Ở đây máy chủ đã hạ cooldown cho credential trả
-// 429 và gửi trạng thái ấy sang qua unavailable cùng retry_after, và catalog.
-// Ready đã tôn trọng nó. Thêm một cầu dao thứ hai là để hai cơ chế cùng chặn
-// một thứ, và khi chúng lệch nhau thì không ai gỡ được.
-func quotaPercentCònChỗ(db *store.DB, b Binding) bool {
-	if b.CapAmount <= 0 {
-		// Trần không có con số là trần chưa đặt xong.
-		return true
-	}
-	rows, errLoad := quota.Load(db, b.AccountRef)
-	if errLoad != nil {
-		log.Printf("[mkp] không đọc được hạn mức của %s, bỏ qua trần: %v",
-			b.AccountRef, errLoad)
-		return true
-	}
-	now := store.Now()
-	for _, r := range rows {
-		pct, có := r.PercentUsed()
-		if !có {
-			continue
-		}
-		if r.Observation.Stale(now) {
-			continue
-		}
-		if pct >= float64(b.CapAmount) {
-			return false
-		}
-	}
-	return true
 }
 
 // BindingUsage đếm phần key đã dùng qua một credential trong cửa sổ của ràng
@@ -520,6 +502,10 @@ func providerOf(cand Candidate, fallback string) string {
 }
 
 // pickAmong chia lượt theo trọng số bằng một con trỏ quay theo key.
+//
+// CHỈ dùng cho chiến lược round-robin của chức năng gán credential riêng cho
+// từng key. Key không gán credential đi qua giữThứTựMáyChủ, vì xoay tài khoản
+// là việc của máy chủ.
 //
 // Phép chia là vòng tròn có trọng số, không phải bốc ngẫu nhiên: với 100 lượt
 // và tỉ lệ 70/30 thì kết quả đúng 70 và 30, không phải "khoảng chừng". Người
