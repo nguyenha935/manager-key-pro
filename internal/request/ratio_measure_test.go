@@ -159,6 +159,70 @@ func newRatioDB(t *testing.T) *store.DB {
 	return db
 }
 
+// BẬC GIỮA CỦA THANG LÙI PHẢI ĐƯỢC ĐIỀN.
+//
+// tokens.RatioFor lùi ba bậc: cặp model và định dạng, rồi định dạng, rồi bản
+// chung. Bậc giữa là mã chết từ ngày nó được viết, vì không dòng nào trong
+// MeasureRatios ghi vào state.ByFormat, và không phép kiểm nào hỏi. Hậu quả
+// trên dữ liệu thật: một model chưa đủ ba mươi mẫu rơi thẳng xuống bản chung
+// trộn mọi bộ tách từ, và lệch từ -17% tới +76%.
+func TestDoTachTheoDinhDang(t *testing.T) {
+	db := newRatioDB(t)
+	// Hai model khác nhau trên CÙNG một định dạng, và một model trên định dạng
+	// khác. Không model nào đủ ba mươi mẫu một mình, nên bậc một để trống và
+	// bậc giữa phải đỡ.
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 16, 3.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 16, 3.2)
+	seedRatioRows(t, db, "mo-hinh-c", "openai", "openai-compatible-x", "subset", 32, 4.6)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	if len(state.ByModel) != 1 {
+		t.Fatalf("mong đúng một cặp đủ mẫu riêng, ra %d: %+v",
+			len(state.ByModel), state.ByModel)
+	}
+	cl, okCl := state.ByFormat["claude"]
+	op, okOp := state.ByFormat["openai"]
+	if !okCl || !okOp {
+		t.Fatalf("bậc giữa không được điền: %+v", state.ByFormat)
+	}
+	// Định dạng claude trộn 3,0 và 3,2 nên trung vị nằm giữa hai số ấy.
+	if cl.Input < 2.9 || cl.Input > 3.3 {
+		t.Errorf("định dạng claude vào = %v, muốn trong khoảng 2,9 tới 3,3", cl.Input)
+	}
+	if !nearRatio(op.Input, 4.6) {
+		t.Errorf("định dạng openai vào = %v, muốn khoảng 4,6", op.Input)
+	}
+	// Và hai định dạng phải KHÁC nhau, vì đó là cả lý do bậc này tồn tại: nếu
+	// nó trả về cùng một số cho mọi định dạng thì nó chỉ là bản chung viết lại.
+	if nearRatio(cl.Input, op.Input) {
+		t.Errorf("hai định dạng ra cùng một tỷ lệ %v và %v", cl.Input, op.Input)
+	}
+}
+
+// Bậc giữa KHÔNG được chặn theo độ tản, khác bậc một.
+//
+// Một định dạng trộn nhiều model có bộ tách từ khác nhau nên nó tất yếu tản.
+// Bật trần độ tản ở đây là loại bỏ đúng bậc mình vừa dựng, và hệ lại rơi xuống
+// bản chung, tức bậc còn xa hơn.
+func TestBacGiuaKhongBiTranDoTanLoai(t *testing.T) {
+	db := newRatioDB(t)
+	// Hai model lệch nhau hơn trần độ tản 1,6 lần: 2,0 và 4,8.
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 16, 2.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 16, 4.8)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	if _, ok := state.ByFormat["claude"]; !ok {
+		t.Fatalf("bậc giữa bị trần độ tản loại, nên hệ rơi xuống bản chung: %+v",
+			state.ByFormat)
+	}
+}
+
 // seedRatioRows dựng n cặp hàng request và dòng chốt có tỷ lệ ký tự trên token
 // đúng bằng ratio, với một chút dao động để trung vị có nghĩa.
 func seedRatioRows(t *testing.T, db *store.DB, model, format, provider, convention string,
