@@ -50,6 +50,8 @@ type App struct {
 	Portal *portal.Server
 
 	booted bool
+	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
+	mộtLầnVòng sync.Once
 }
 
 // Management là mặt tiếp xúc mà tầng tuyến quản trị cung cấp.
@@ -181,8 +183,31 @@ func (a *App) firstRefresh() {
 		log.Printf("[mkp] tỷ giá: %s", fx.Error)
 	}
 	a.measureRatios()
-	go a.refreshLoop()
-	go a.quotaLoop()
+	a.mởVòngĐịnhKỳ()
+}
+
+// mởVòngĐịnhKỳ bật hai vòng định kỳ, và bật ĐÚNG MỘT LẦN cho cả đời tiến trình.
+//
+// VÌ SAO PHẢI CÓ sync.Once. Handlers.Reconfigure gọi `go h.App.firstRefresh()`
+// mỗi lần máy chủ nạp lại cấu hình, nên nếu hai lời gọi `go ...Loop()` nằm
+// trần trong firstRefresh thì mỗi lần nạp lại là rò thêm một cặp vòng, và
+// không vòng nào dừng cho tới khi tiến trình chết.
+//
+// Đo được trên máy thật: 194 lần dò hạn mức thất bại trong 180 giây trên đúng
+// hai credential, tức 3.880 một giờ, trong khi một vòng năm phút chỉ cho 12 một
+// giờ. Khoảng 160 vòng đang cùng chạy. Máy chủ theo dõi cả thư mục xác thực, mà
+// 109 credential codex làm mới token liên tục, nên số lần nạp lại rất lớn.
+//
+// Vòng sáu giờ đã rò y như vậy từ trước bản này và không ai thấy, vì mọi việc
+// nó làm đều có khoảng nghỉ riêng: nhiều vòng cùng gọi thì các lời gọi thừa bị
+// khoảng nghỉ ấy chặn. Vòng hạn mức ghi một hàng mỗi lượt nên nó làm cái rò cũ
+// lộ ra. Đây là lý do một vòng định kỳ phải có chủ sở hữu rõ ràng, chứ không
+// được bật kèm trong một hàm có thể bị gọi lại.
+func (a *App) mởVòngĐịnhKỳ() {
+	a.mộtLầnVòng.Do(func() {
+		go a.refreshLoop()
+		go a.quotaLoop()
+	})
 }
 
 // refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.

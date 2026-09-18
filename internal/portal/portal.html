@@ -452,17 +452,32 @@ const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>
  * Anthropic và 0 với phần lớn nhà cung cấp khác. Một con số tổng duy nhất
  * không cho ai kiểm được tiền tính đúng hay sai.
  *
- * Đệm gộp đọc và ghi khi chỉ có đọc, và tách rõ khi có cả hai, vì đúng lúc có
- * cả hai thì hai đơn giá mới cùng tham gia. */
+ * HÌNH THỨC, Cậu chốt: mũi tên thay cho chữ viết tắt. Xuống là token vào, lên
+ * là token ra, dấu gạch chéo ngăn hai chỉ số ấy, và phần đệm nằm trong ngoặc
+ * với mũi tên vòng nói rằng những token này được dùng lại từ bộ nhớ đệm của
+ * nhà cung cấp. Bản trước viết "v 45.262 · r 44 · đệm 65.536": dài, bị cắt khi
+ * số lớn, và đẩy cả cột rộng hẳn ra.
+ *
+ * Mỗi hàng mang title đầy đủ bằng chữ, vì một icon không tự giải thích được nó
+ * là gì, và đó đúng là điều Cậu đã chỉ ra.
+ *
+ * Đệm ghi là một khoản KHÁC đệm đọc và một đơn giá khác, nên nó có dấu riêng:
+ * dấu cộng, tức phần vừa được ghi thêm vào bộ nhớ đệm. Nó chỉ hiện khi có, và
+ * trên toàn hệ chỉ ba lượt từng có, nên độ dài thêm ấy gần như không bao giờ
+ * xuất hiện. */
 function tokenBreakdown(l){
   const vao = Number(l.uncached_input||0), ra = Number(l.output_tokens||0);
   const doc = Number(l.cache_read||0), ghi = Number(l.cache_write||0);
   const suy = Number(l.reasoning_tokens||0);
-  const parts = ['v ' + fmtInt(vao), 'r ' + fmtInt(ra + suy)];
-  if (doc > 0 && ghi > 0) parts.push('đọc ' + fmtInt(doc), 'ghi ' + fmtInt(ghi));
-  else if (doc > 0) parts.push('đệm ' + fmtInt(doc));
-  else if (ghi > 0) parts.push('ghi ' + fmtInt(ghi));
-  return parts.join(' · ');
+  let than = '↓' + fmtInt(vao) + ' / ↑' + fmtInt(ra + suy);
+  const chu = ['Vào ' + fmtInt(vao), 'Ra ' + fmtInt(ra + suy)];
+  if (doc > 0 || ghi > 0){
+    const trongNgoac = [];
+    if (doc > 0){ trongNgoac.push('↻' + fmtInt(doc)); chu.push('Đệm dùng lại ' + fmtInt(doc)); }
+    if (ghi > 0){ trongNgoac.push('+' + fmtInt(ghi)); chu.push('Đệm ghi mới ' + fmtInt(ghi)); }
+    than += ' (' + trongNgoac.join(' ') + ')';
+  }
+  return '<span class="tok-br" title="' + esc(chu.join(' · ')) + '">' + than + '</span>';
 }
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 const masthead = (eyebrow, title, lede, dock) => '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';

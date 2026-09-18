@@ -8,12 +8,14 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// minRetryMillis là sàn giữa hai lần dò MỘT credential.
+// MinRetryMillis là sàn giữa hai lần dò MỘT credential.
 //
 // Ba mươi giây, đúng con số 9router dùng, và vì cùng một lý do họ ghi rõ: một
 // loạt 429 đồng thời không được biến thành một loạt lời gọi API hạn mức. Nhà
 // cung cấp đang chặn ta thì việc cuối cùng nên làm là gọi họ dày hơn.
-const minRetryMillis = 30_000
+// MinRetryMillis mở ra ngoài gói vì phép quyết định tới hạn nằm ở refresh.go:
+// một lần thử là một lần thử cho CẢ credential, nên phép ấy phải đọc được sàn.
+const MinRetryMillis = 30_000
 
 // Save ghi một quan sát. Nó ghi cả mốc THỬ, nên một lần dò trót lọt cũng khoá
 // cửa ba mươi giây y như một lần dò lỗi.
@@ -128,6 +130,39 @@ func DueForProbe(r Row, now int64) bool {
 	return dueForProbe(r, now, false)
 }
 
+// ClearFailureMark xoá dấu ghi rằng những lần dò trước đã hỏng.
+//
+// Chỉ gọi sau một lần dò THÀNH CÔNG. Dấu ấy không phải một bể hạn mức: nó
+// không mang con số nào, nó chỉ mang mốc thử và số lần lỗi. Để nó lại sau khi
+// credential đã chạy tốt thì số lần lỗi cũ tiếp tục giãn khoảng nghỉ, và màn
+// hình vẽ một bể rỗng cạnh những bể thật.
+//
+// ĐIỀU KIỆN observed_at = 0 LÀ PHẦN QUAN TRỌNG NHẤT CỦA CÂU NÀY.
+//
+// MarkAttempt ghi dấu ở phạm vi RỖNG, và NoReading cũng dùng phạm vi rỗng cho
+// bể của cả credential, tức "nhà cung cấp trả lời nhưng không khai con số
+// nào". Hai thứ ấy trùng khoá. Xoá theo phạm vi rỗng một mình là xoá luôn một
+// bể thật, và bể ấy chính là bể mà cả gói này tồn tại để phân biệt với số
+// không. Một phép kiểm đã bắt đúng lỗi ấy trước khi nó ra máy thật.
+//
+// Phân biệt bằng observed_at: một lần ĐỌC ĐƯỢC luôn đặt mốc quan sát, kể cả khi
+// nội dung đọc được là "không khai"; một lần thử THẤT BẠI không bao giờ đặt nó.
+// Nên observed_at = 0 là "chưa từng đọc được lần nào", đúng và chỉ đúng cái dấu
+// cần xoá. Và Save đã tự đặt fail_count về 0 cho phạm vi của nó, nên một bể
+// thật không cần câu này dọn hộ.
+func ClearFailureMark(db *store.DB, authID string) error {
+	if db == nil || strings.TrimSpace(authID) == "" {
+		return nil
+	}
+	_, err := db.SQL().Exec(`
+		DELETE FROM credential_quota
+		 WHERE auth_id = ? AND scope = '' AND observed_at = 0`, authID)
+	if err != nil {
+		return fmt.Errorf("xoá dấu dò thất bại: %w", err)
+	}
+	return nil
+}
+
 // DueForProbeNow là cửa của người vận hành bấm nút dò.
 //
 // Nó bỏ qua phần giãn theo số lần thất bại và bỏ qua phép hỏi "bản chụp còn
@@ -139,9 +174,9 @@ func DueForProbeNow(r Row, now int64) bool {
 }
 
 func dueForProbe(r Row, now int64, tay bool) bool {
-	sàn := sànThửLại(r.FailCount)
+	sàn := SànThửLại(r.FailCount)
 	if tay {
-		sàn = minRetryMillis
+		sàn = MinRetryMillis
 	}
 	if r.AttemptedAt > 0 && now-r.AttemptedAt < sàn {
 		return false
@@ -152,7 +187,7 @@ func dueForProbe(r Row, now int64, tay bool) bool {
 	return r.Observation.Stale(now)
 }
 
-// sànThửLại giãn khoảng nghỉ theo số lần thất bại liên tiếp.
+// SànThửLại giãn khoảng nghỉ theo số lần thất bại liên tiếp.
 //
 // VÌ SAO CẦN. Sàn ba mươi giây một mình đủ để chặn một người bấm làm mới liên
 // tục, nhưng KHÔNG đủ cho một credential thất bại mãi: vòng dò định kỳ năm
@@ -174,14 +209,14 @@ func dueForProbe(r Row, now int64, tay bool) bool {
 // Một lần THÀNH CÔNG đặt fail_count về 0, nên một credential vừa qua cơn hỏng
 // tạm thời trở lại nhịp bình thường ngay, và nút dò tay không bao giờ bị cái
 // sàn này khoá.
-func sànThửLại(failCount int64) int64 {
+func SànThửLại(failCount int64) int64 {
 	if failCount <= 0 {
-		return minRetryMillis
+		return MinRetryMillis
 	}
 	if failCount > 8 {
 		failCount = 8
 	}
-	return int64(minRetryMillis) << uint(failCount)
+	return int64(MinRetryMillis) << uint(failCount)
 }
 
 func scanRows(rows *sql.Rows, fixedAuthID string) ([]Row, error) {

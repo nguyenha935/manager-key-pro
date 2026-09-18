@@ -40,27 +40,38 @@ type codexCred struct {
 
 // codexUsageResponse là phần phản hồi probe này đọc, chép từ phản hồi THẬT đo
 // ngày 2026-09-15. Khối rate_limit là khối duy nhất mang hạn mức theo cửa sổ.
+//
+// MỖI KHỐI GIẢI MÃ RIÊNG, và đó là bài học phải trả giá bằng 34.780 lần dò
+// thất bại. Bản trước gộp cả phản hồi vào một struct, nên credits.balance trả
+// về chuỗi "0" thay vì số là vỡ cả lần giải mã và mất luôn rate_limit vốn đọc
+// được hoàn hảo. Nay hai khối là json.RawMessage, giải mã riêng, và một nhà
+// cung cấp đổi hình dạng một khối thì chỉ khối ấy mất.
 type codexUsageResponse struct {
-	PlanType  string `json:"plan_type"`
-	RateLimit *struct {
-		Allowed         bool         `json:"allowed"`
-		LimitReached    bool         `json:"limit_reached"`
-		PrimaryWindow   *codexWindow `json:"primary_window"`
-		SecondaryWindow *codexWindow `json:"secondary_window"`
-	} `json:"rate_limit"`
-	Credits *struct {
-		HasCredits bool     `json:"has_credits"`
-		Unlimited  bool     `json:"unlimited"`
-		Balance    *float64 `json:"balance"`
-	} `json:"credits"`
+	PlanType  string          `json:"plan_type"`
+	RateLimit json.RawMessage `json:"rate_limit"`
+	Credits   json.RawMessage `json:"credits"`
 }
 
+type codexRateLimit struct {
+	Allowed         bool         `json:"allowed"`
+	LimitReached    bool         `json:"limit_reached"`
+	PrimaryWindow   *codexWindow `json:"primary_window"`
+	SecondaryWindow *codexWindow `json:"secondary_window"`
+}
+
+type codexCredits struct {
+	HasCredits bool   `json:"has_credits"`
+	Unlimited  bool   `json:"unlimited"`
+	Balance    SốKhai `json:"balance"`
+}
+
+// codexWindow: mọi con số là SốKhai, nên "không khai" khác "khai 0" và không
+// một kiểu lạ nào làm vỡ cả bản đọc.
 type codexWindow struct {
-	// UsedPercent là con trỏ để phân biệt "khai 0" với "không khai".
-	UsedPercent        *float64 `json:"used_percent"`
-	LimitWindowSeconds *float64 `json:"limit_window_seconds"`
-	ResetAfterSeconds  *float64 `json:"reset_after_seconds"`
-	ResetAt            *float64 `json:"reset_at"`
+	UsedPercent        SốKhai `json:"used_percent"`
+	LimitWindowSeconds SốKhai `json:"limit_window_seconds"`
+	ResetAfterSeconds  SốKhai `json:"reset_after_seconds"`
+	ResetAt            SốKhai `json:"reset_at"`
 }
 
 func (codexProbe) Probe(ctx context.Context, h Host, cred Credential, now int64) ([]Observation, error) {
@@ -91,21 +102,22 @@ func (codexProbe) Probe(ctx context.Context, h Host, cred Credential, now int64)
 	}
 
 	out := make([]Observation, 0, 3)
-	if payload.RateLimit != nil {
+	var rl codexRateLimit
+	if len(payload.RateLimit) > 0 && json.Unmarshal(payload.RateLimit, &rl) == nil {
 		for _, w := range []struct {
 			scope string
 			win   *codexWindow
 		}{
-			{"primary", payload.RateLimit.PrimaryWindow},
-			{"secondary", payload.RateLimit.SecondaryWindow},
+			{"primary", rl.PrimaryWindow},
+			{"secondary", rl.SecondaryWindow},
 		} {
 			// Cửa sổ null là cửa sổ KHÔNG TỒN TẠI, không phải cửa sổ rỗng. Đo
 			// được trên gói miễn phí: secondary_window là null, y như tiêu đề
 			// Secondary-Window-Minutes bằng 0.
-			if w.win == nil || w.win.UsedPercent == nil {
+			if w.win == nil || !w.win.UsedPercent.Có {
 				continue
 			}
-			o := FromRemainingPercent(100-*w.win.UsedPercent, DimPercent)
+			o := FromRemainingPercent(100-w.win.UsedPercent.Giá, DimPercent)
 			o.AuthID = cred.AuthID
 			o.Scope = w.scope
 			o.Source = codexProbe{}.Kind()
@@ -116,16 +128,15 @@ func (codexProbe) Probe(ctx context.Context, h Host, cred Credential, now int64)
 	// Số dư tiền là một bể riêng và một ĐẠI LƯỢNG riêng. Chỉ ghi khi nhà cung
 	// cấp thật sự khai một con số: đo được balance là null trên gói miễn phí,
 	// và ghi null thành 0 là khai một credential hết tiền.
-	if c := payload.Credits; c != nil && c.Balance != nil {
+	var c codexCredits
+	if len(payload.Credits) > 0 && json.Unmarshal(payload.Credits, &c) == nil && c.Balance.Có {
 		o := Observation{
 			AuthID: cred.AuthID, Scope: "credits",
-			Used: 0, Dimension: DimCurrency, Unlimited: c.Unlimited,
+			Used: c.Balance.Giá, Dimension: DimCurrency, Unlimited: c.Unlimited,
 			Source: codexProbe{}.Kind(),
 		}
 		// Số dư không có trần, nên nó không quy ra phần trăm được. Giữ con số
-		// thô trong Total để màn hình hiện được, và KHÔNG sinh phần trăm.
-		o.Total = 0
-		o.Used = *c.Balance
+		// thô trong Used để màn hình hiện được, và KHÔNG sinh phần trăm.
 		out = append(out, o)
 	}
 	if len(out) == 0 {
@@ -145,15 +156,15 @@ func (codexProbe) Probe(ctx context.Context, h Host, cred Credential, now int64)
 //
 // reset_at đo được là số giây từ 1970 (1791476668), không phải milli giây.
 func codexReset(w *codexWindow, now int64) int64 {
-	if w.ResetAt != nil && *w.ResetAt > 0 {
-		v := *w.ResetAt
+	if w.ResetAt.Có && w.ResetAt.Giá > 0 {
+		v := w.ResetAt.Giá
 		if v < 1e12 {
 			return int64(v * 1000)
 		}
 		return int64(v)
 	}
-	if w.ResetAfterSeconds != nil {
-		return ResetAfterSeconds(*w.ResetAfterSeconds, now)
+	if w.ResetAfterSeconds.Có {
+		return ResetAfterSeconds(w.ResetAfterSeconds.Giá, now)
 	}
 	return 0
 }

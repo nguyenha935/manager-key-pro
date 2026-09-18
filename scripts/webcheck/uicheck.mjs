@@ -32,6 +32,12 @@ await page.screenshot({ path: `${OUT}/01-log-quan-tri.png`, fullPage: false });
 const cotLog = await page.$$eval('table th', ths => ths.map(t => t.innerText.trim()));
 console.log('cột bảng log:', JSON.stringify(cotLog));
 
+/* HAI PHÉP KIỂM VỀ ĐỆM PHẢI TÌM ĐÚNG MỘT LƯỢT CÓ ĐỆM.
+ *
+ * Bản trước lấy dòng log ĐẦU TIÊN rồi đòi dòng ấy phải có đệm, nên chúng xanh
+ * hay đỏ tuỳ dòng đầu của lần chạy đó, không tuỳ mã. Chúng đã đỏ đúng như vậy
+ * ngay lần chạy sau khi có dữ liệu mới, trong khi màn hình không đổi gì. Một
+ * phép kiểm nói dối theo cả hai chiều thì nó không canh được gì. */
 const oTong = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('table th')];
   const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
@@ -48,19 +54,88 @@ if (oTong) {
   console.log('    nội dung:', JSON.stringify(oTong.text));
   ok('cột Tổng Token bố cục hai hàng', oTong.soDong >= 2, `(${oTong.soDong} hàng)`);
   const duoi = oTong.text.split('\n')[1] || '';
-  ok('hàng dưới có vào và ra', /\bv\b/.test(duoi) && /\br\b/.test(duoi), JSON.stringify(duoi));
-  ok('hàng dưới có phần đệm khi lượt có đệm', /đệm|đọc|ghi/.test(duoi));
+  // Mũi tên xuống là token vào, mũi tên lên là token ra, dấu gạch chéo ở giữa.
+  ok('hàng dưới có mũi tên vào ra và dấu gạch chéo',
+     duoi.includes('↓') && duoi.includes('↑') && duoi.includes('/'),
+     JSON.stringify(duoi));
+  ok('hàng dưới ngắn, không bị đẩy dài ra', duoi.length <= 34,
+     JSON.stringify(duoi) + ' dài ' + duoi.length);
 }
 
+/* Phần đệm: tìm ĐÚNG một lượt có đệm rồi mới hỏi, và nói rõ khi không có lượt
+ * nào để hỏi, thay vì đỏ oan hoặc xanh oan. */
+const oDem = await page.evaluate(() => {
+  const ths = [...document.querySelectorAll('table th')];
+  const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
+  if (i < 0) return { khong: 'không thấy cột Tổng token' };
+  for (const tr of document.querySelectorAll('table tbody tr')){
+    const o = tr.children[i];
+    if (o && o.innerText.includes('↻')) {
+      return { co: o.innerText.split('\n')[1] || o.innerText, title: (o.querySelector('.tok-br')||{}).title || '' };
+    }
+  }
+  return { khong: 'không lượt nào trong trang này có đệm đọc lại' };
+});
+if (oDem.khong) {
+  console.log('    trong trang này không có lượt nào có đệm:', oDem.khong);
+} else {
+  console.log('    lượt có đệm:', JSON.stringify(oDem.co), '· title:', JSON.stringify(oDem.title));
+  ok('phần đệm của một lượt thật nằm trong ngoặc với mũi tên vòng',
+     /\(.*↻.*\)/.test(oDem.co), JSON.stringify(oDem.co));
+}
+
+/* VÀ CANH THẲNG HÀM VẼ, KHÔNG PHỤ THUỘC DỮ LIỆU.
+ *
+ * Phần đệm là phần thưa nhất trong sổ: trên toàn hệ chỉ ba lượt từng bắt được
+ * đệm ghi. Một chốt chỉ hỏi được khi trang đầu tình cờ có đệm là một chốt gần
+ * như luôn bỏ qua, và bốn đợt trước nó đã vừa bỏ qua vừa đỏ oan. Nên hỏi thẳng
+ * hàm vẽ với những lượt dựng sẵn: nó vẫn là mã thật của trang, chạy trong
+ * chính trình duyệt ấy. */
+const veThu = await page.evaluate(() => {
+  const g = (o) => tokenBreakdown(o);
+  return {
+    khongDem:  g({uncached_input: 45262, output_tokens: 44}),
+    coDocLai:  g({uncached_input: 45262, output_tokens: 44, cache_read: 65536}),
+    coCaHai:   g({uncached_input: 45262, output_tokens: 44, cache_read: 12000, cache_write: 65536}),
+    coSuyLuan: g({uncached_input: 100, output_tokens: 40, reasoning_tokens: 2}),
+  };
+});
+const chuTran = html => html.replace(/<[^>]+>/g, '');
+console.log('    vẽ thử:', JSON.stringify(Object.fromEntries(
+  Object.entries(veThu).map(([k, v]) => [k, chuTran(v)]))));
+
+ok('không có đệm thì không có ngoặc nào',
+   !/[()]/.test(chuTran(veThu.khongDem)), chuTran(veThu.khongDem));
+ok('có đệm đọc lại thì hiện mũi tên vòng trong ngoặc',
+   /\(↻65\.536\)/.test(chuTran(veThu.coDocLai)), chuTran(veThu.coDocLai));
+ok('có cả đệm ghi thì tách riêng bằng dấu cộng',
+   /\(↻12\.000 \+65\.536\)/.test(chuTran(veThu.coCaHai)), chuTran(veThu.coCaHai));
+ok('token suy luận cộng vào chiều ra',
+   /↑42\b/.test(chuTran(veThu.coSuyLuan)), chuTran(veThu.coSuyLuan));
+ok('mọi hình dạng đều có chữ giải thích trong title',
+   Object.values(veThu).every(v => /title="Vào [^"]*Ra /.test(v)),
+   JSON.stringify(veThu.coCaHai));
+/* Và không hình dạng nào được dài tới mức bị .two small cắt mất chữ: lớp ấy có
+ * max-width 200px với text-overflow ellipsis, tức đúng cái Cậu đã thấy bị cắt. */
+ok('không hình dạng nào dài quá trần bị cắt',
+   Object.values(veThu).every(v => chuTran(v).length <= 34),
+   JSON.stringify(Object.values(veThu).map(v => chuTran(v).length)));
+
+// Cột Vào gộp cả phần đệm nên nó phải nói ra điều đó, và lại phải tìm đúng
+// một lượt có đệm mới hỏi được.
 const oVao = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('table th')];
   const i = ths.findIndex(t => /^vào$/i.test(t.innerText.trim()));
   if (i < 0) return null;
   const tr = [...document.querySelectorAll('table tbody tr')].find(r => /đệm/.test(r.children[i]?.innerText || ''));
-  return tr ? tr.children[i].innerText : (document.querySelector('table tbody tr')?.children[i]?.innerText ?? null);
+  return tr ? { co: tr.children[i].innerText } : { khong: 'không lượt nào trong trang này gộp đệm vào cột Vào' };
 });
-console.log('    cột Vào:', JSON.stringify(oVao));
-ok('cột Vào nói rõ phần đệm', oVao !== null && /đệm/.test(oVao));
+if (oVao.khong) {
+  console.log('    bỏ qua chốt cột Vào:', oVao.khong);
+} else {
+  console.log('    cột Vào:', JSON.stringify(oVao.co));
+  ok('cột Vào nói rõ phần đệm', /đệm/.test(oVao.co));
+}
 
 // ---------------------------------------------- modal chi tiết log
 await page.evaluate(() => document.querySelector('table tbody tr')?.click());
@@ -121,8 +196,17 @@ if (cred.cot !== null) {
   console.log('    mẫu ô:', JSON.stringify(cred.o.slice(0, 3)));
   ok('ô hạn mức không bao giờ chỉ là dấu gạch ngang',
      !cred.o.some(v => v === '-' || v === ''), JSON.stringify(cred.o.filter(v => v === '-')));
-  ok('phân biệt được "chưa dò" với "không có đường dò"',
-     /Chưa dò lần nào/.test(mau) || /không có đường dò/.test(mau));
+  /* BỐN TRẠNG THÁI, và phép kiểm phải nhận cả bốn.
+   *
+   * Bản trước đòi phải thấy chữ "Chưa dò lần nào", nên nó đỏ ngay khi đường dò
+   * bắt đầu chạy được và mọi credential đều đã có bản chụp. Một phép kiểm đỏ vì
+   * hệ đã chạy đúng thì nó canh sai thứ. Câu hỏi đúng là: mọi ô có nói được nó
+   * đang ở trạng thái nào hay không. */
+  const biếtNói = v => /%/.test(v) || /Chưa dò lần nào/.test(v)
+    || /không có đường dò/.test(v) || /đòi OAuth/.test(v) || /không khai/.test(v);
+  const ôMùMờ = cred.o.filter(v => !biếtNói(v));
+  ok('mọi ô hạn mức nói được nó đang ở trạng thái nào',
+     ôMùMờ.length === 0, JSON.stringify(ôMùMờ.slice(0, 3)));
   ok('có nút Dò hạn mức cho credential dò được', cred.coNutDo);
 
   /* API-KEY KHÔNG ĐƯỢC MỜI BẤM MỘT ĐƯỜNG ĐÒI OAUTH.

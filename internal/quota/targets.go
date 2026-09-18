@@ -27,7 +27,15 @@ import (
 //     credential OAuth của máy này không biến thành 151 lời gọi cùng lúc.
 //
 // Thứ tự: credential có trần phần trăm trước, vì con số của chúng đang được
-// dùng để CHẶN, rồi tới những credential chưa dò lần nào, rồi phần còn lại.
+// dùng để CHẶN, rồi tới credential LÂU CHƯA THỬ NHẤT.
+//
+// Mốc thử lần cuối là thứ làm cửa sổ quay vòng. Bản trước xếp theo "chưa dò lần
+// nào trước", và nó chỉ đúng ở lượt quét nguội đầu tiên: khi mọi credential đã
+// có hàng thì khoá xếp ấy bằng nhau hết, thứ tự rơi về id, và cửa sổ tám
+// credential ghim cứng vào đúng tám id đầu mãi mãi. Xếp theo mốc thử thì một
+// credential vừa được thử tự rơi xuống cuối, và credential chưa dò lần nào vẫn
+// đứng đầu vì mốc của nó là không.
+//
 // Lọc theo probe nằm ở đây chứ không ở SQL, vì bảng đăng ký sống trong mã Go.
 func TargetsProbeable(db *store.DB) ([]Target, error) {
 	if db == nil {
@@ -39,10 +47,11 @@ func TargetsProbeable(db *store.DB) ([]Target, error) {
 		       EXISTS(SELECT 1 FROM key_account_bindings b
 		               WHERE b.account_ref = a.id AND b.cap_kind = 'quota_percent'
 		                 AND b.enabled = 1) AS coTran,
-		       EXISTS(SELECT 1 FROM credential_quota q WHERE q.auth_id = a.id) AS daDo
+		       COALESCE((SELECT MAX(q.attempted_at) FROM credential_quota q
+		                  WHERE q.auth_id = a.id), 0) AS thuLanCuoi
 		  FROM upstream_accounts a
 		 WHERE COALESCE(a.status, '') <> 'gone' AND COALESCE(a.disabled, 0) = 0
-		 ORDER BY coTran DESC, daDo ASC, a.id`)
+		 ORDER BY coTran DESC, thuLanCuoi ASC, a.id`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("liệt kê credential dò được: %w", errQuery)
 	}
@@ -50,12 +59,13 @@ func TargetsProbeable(db *store.DB) ([]Target, error) {
 	out := make([]Target, 0, 32)
 	for rows.Next() {
 		var (
-			t            Target
-			kind         string
-			coTran, daDo int
+			t          Target
+			kind       string
+			coTran     int
+			thuLanCuối int64
 		)
 		if err := rows.Scan(&t.AuthID, &t.AuthIndex, &t.Provider, &t.BaseURL,
-			&kind, &coTran, &daDo); err != nil {
+			&kind, &coTran, &thuLanCuối); err != nil {
 			return nil, fmt.Errorf("đọc hàng credential: %w", err)
 		}
 		if strings.TrimSpace(t.AuthID) == "" {

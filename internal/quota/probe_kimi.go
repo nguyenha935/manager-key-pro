@@ -50,15 +50,15 @@ type kimiCred struct {
 // cách OmniRoute làm, và cùng bài học mà tệp xác thực kiro đã dạy: một tệp thật
 // mang đồng thời accessToken và access_token.
 type kimiDetail struct {
-	Limit      *float64 `json:"limit"`
-	LimitUpper *float64 `json:"Limit"`
-	Used       *float64 `json:"used"`
-	UsedUpper  *float64 `json:"Used"`
-	Remaining  *float64 `json:"remaining"`
-	RemUpper   *float64 `json:"Remaining"`
-	ResetTime  any      `json:"resetTime"`
-	ResetAt    any      `json:"reset_at"`
-	ResetAt2   any      `json:"resetAt"`
+	Limit      SốKhai `json:"limit"`
+	LimitUpper SốKhai `json:"Limit"`
+	Used       SốKhai `json:"used"`
+	UsedUpper  SốKhai `json:"Used"`
+	Remaining  SốKhai `json:"remaining"`
+	RemUpper   SốKhai `json:"Remaining"`
+	ResetTime  any    `json:"resetTime"`
+	ResetAt    any    `json:"reset_at"`
+	ResetAt2   any    `json:"resetAt"`
 }
 
 type kimiUsageResponse struct {
@@ -69,8 +69,8 @@ type kimiUsageResponse struct {
 	// "cửa sổ ngắn cạn mà cửa sổ dài còn dư".
 	Limits []struct {
 		Window struct {
-			Duration *float64 `json:"duration"`
-			TimeUnit string   `json:"timeUnit"`
+			Duration SốKhai `json:"duration"`
+			TimeUnit string `json:"timeUnit"`
 		} `json:"window"`
 		Detail *kimiDetail `json:"detail"`
 	} `json:"limits"`
@@ -109,7 +109,7 @@ func (kimiProbe) Probe(ctx context.Context, h Host, cred Credential, now int64) 
 		out = append(out, o)
 	}
 	for i, l := range payload.Limits {
-		scope := kimiWindowName(l.Window.Duration, l.Window.TimeUnit, i+1)
+		scope := kimiWindowName(l.Window.Duration.ConTrỏ(), l.Window.TimeUnit, i+1)
 		if o, ok := kimiObservation(l.Detail, scope, cred.AuthID); ok {
 			out = append(out, o)
 		}
@@ -133,13 +133,13 @@ func kimiObservation(d *kimiDetail, scope, authID string) (Observation, bool) {
 	if d == nil {
 		return Observation{}, false
 	}
-	limit := preferFloat(d.Limit, d.LimitUpper)
+	limit := preferFloat(d.Limit.ConTrỏ(), d.LimitUpper.ConTrỏ())
 	if limit == nil || *limit <= 0 {
 		return Observation{}, false
 	}
-	used := preferFloat(d.Used, d.UsedUpper)
+	used := preferFloat(d.Used.ConTrỏ(), d.UsedUpper.ConTrỏ())
 	if used == nil {
-		if rem := preferFloat(d.Remaining, d.RemUpper); rem != nil {
+		if rem := preferFloat(d.Remaining.ConTrỏ(), d.RemUpper.ConTrỏ()); rem != nil {
 			v := *limit - *rem
 			used = &v
 		}
