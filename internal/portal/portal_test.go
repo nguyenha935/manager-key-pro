@@ -424,7 +424,8 @@ func TestTrangNhungBangDichChuKhongVietLaiBangThuHai(t *testing.T) {
 	}
 	page := string(raw)
 
-	for _, placeholder := range []string{errCodesPlaceholder, basePlaceholder, telegramPlaceholder} {
+	for _, placeholder := range []string{errCodesPlaceholder, basePlaceholder,
+		telegramPlaceholder, sharedPlaceholder, sharedCSSPlaceholder} {
 		if strings.Contains(page, placeholder) {
 			t.Errorf("trang còn nguyên chỗ dành sẵn %s", placeholder)
 		}
@@ -433,6 +434,17 @@ func TestTrangNhungBangDichChuKhongVietLaiBangThuHai(t *testing.T) {
 	// bảng đó phải nằm ở vế phải một phép gán chứ không dính vào biểu thức
 	// bên cạnh: một lần thay thế đặt sai chỗ cho ra JavaScript không chạy nổi,
 	// và khi đó cả trang trắng chứ không chỉ hỏng mấy cái nhãn.
+	// KHỐI CSS DÙNG CHUNG phải nằm trong trang. Một phép thay hụt không làm
+	// trang lỗi cú pháp và không làm trang trắng - nó chỉ lấy đi toàn bộ giao
+	// diện, nên không phép kiểm nào khác thấy được.
+	if !strings.Contains(page, ".masthead h1{") || !strings.Contains(page, "--bg-primary:") {
+		t.Error("khối CSS dùng chung không được nhúng vào trang")
+	}
+	// Và luật riêng của trang phải đứng SAU khối chung, nếu không nó không đè
+	// được luật cùng bậc: .shell của trang này hẹp hơn bản chung.
+	if chung, rieng := strings.Index(page, ".masthead h1{"), strings.LastIndex(page, ".shell{max-width:1040px}"); rieng < chung {
+		t.Errorf("luật riêng của trang đứng TRƯỚC khối chung (%d < %d)", rieng, chung)
+	}
 	if !strings.Contains(page, `ERR_LABELS = {"`) {
 		t.Error("bảng dịch không được gán thành một đối tượng hợp lệ")
 	}

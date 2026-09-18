@@ -63,6 +63,9 @@ var (
 // luật bậc phụ thuộc: cổng người dùng ở bậc 3 không nhập được gói này ở bậc 5.
 func SharedJS() string { return webshared.JS() }
 
+// sharedCSSPlaceholder là chỗ khối CSS dùng chung được thay vào.
+const sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
+
 // AdminHTML trả trang quản trị đã nhúng hai phần là hằng số của bản dựng.
 //
 // Phép thay chạy một lần: cả hai phần không đổi lúc chạy, nên dựng lại trang ở
@@ -70,6 +73,7 @@ func SharedJS() string { return webshared.JS() }
 func AdminHTML() []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
+		page = strings.Replace(page, sharedCSSPlaceholder, webshared.CSS(), 1)
 		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
 		page = strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
 		adminPage = []byte(page)
