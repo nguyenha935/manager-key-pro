@@ -618,10 +618,21 @@ try { _hidden = JSON.parse(localStorage.getItem('mkp.portal.hidden') || '[]'); }
 let me = null;
 let myKeys = [];
 const keyNameOf = id => { const k = myKeys.find(x => x.id === id); return k ? (k.name || k.masked) : id; };
-const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
+const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo tài khoản', pending:'Chờ duyệt', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
+/* Cấu hình đọc từ máy chủ lúc mở trang. Bản trước trang KHÔNG BAO GIỜ biết cửa
+ * đăng ký đang mở hay đóng — đo được chuỗi registration_open xuất hiện 0 lần
+ * trong trang đã phục vụ — nên lối vào đăng ký hiện hay ẩn không theo cấu hình
+ * gì cả, và bấm vào lúc cửa đóng thì nhận một câu lỗi thay vì thấy trước.
+ *
+ * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
+ * có thể không mở. */
+let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
-  const tabs = me ? [['home','Bảng điều khiển'],['shop','Mua gói'],['wallet','Ví'],['ref','Giới thiệu'],['account','Tài khoản']] : [['check','Kiểm tra key'],['auth','Đăng nhập']];
+  /* Chưa đăng nhập thì Tạo tài khoản là một tab NGANG HÀNG, và chỉ hiện khi
+   * máy chủ nói cửa đang mở. Bản trước nó là một liên kết lẫn trong câu văn. */
+  const tabs = me ? [['home','Bảng điều khiển'],['shop','Mua gói'],['wallet','Ví'],['ref','Giới thiệu'],['account','Tài khoản']]
+    : [['check','Kiểm tra key'],['auth','Đăng nhập']].concat(CFG.registration_open ? [['register','Tạo tài khoản']] : []);
   return '<nav class="nav"><div class="brand"><span class="brand-mark"><img class="on-light" src="'+BASE+'/brand/pearl-black.svg" alt=""><img class="on-dark" src="'+BASE+'/brand/pearl-white.svg" alt=""></span><b>Manager Key Pro</b><span class="ver">trang người dùng</span></div>'
     + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
     + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : btn('Đăng nhập', 'sm', '', 'go(\'auth\')'))+'</div></nav>';
@@ -662,13 +673,15 @@ async function route(){
   stopLiveTimers();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
-  if (!me && !['check','auth'].includes(view)) return go('auth');
+  if (!me && !['check','auth','register','pending'].includes(view)) return go('auth');
+  if (!me && view === 'register' && !CFG.registration_open) return go('auth');
   if (me && view === 'auth') return go('home');
   $('#root').innerHTML = nav(view) + '<main class="shell" id="page"><div class="skel" style="height:40px;width:300px"></div><div class="skel" style="height:220px"></div></main>';
   try {
-    const html = view === 'check' ? renderCheck() : view === 'auth' ? renderAuth() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
+    const html = view === 'check' ? renderCheck() : view === 'auth' ? renderAuth()
+      : view === 'register' ? renderRegister() : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
     $('#page').innerHTML = html;
-    if (view === 'auth' || view === 'check') mountTelegram('tg-login', 'onTelegramAuth');
+    if (view === 'auth') mountTelegram('tg-login', 'onTelegramAuth');
     if (view === 'account' && me && !me.telegram_id) mountTelegram('tg-link', 'onTelegramLink');
     window.scrollTo({top:0});
   } catch(e){
@@ -690,21 +703,33 @@ function mountTelegram(slotID, handler){
   s.setAttribute('data-request-access', 'write');
   slot.appendChild(s);
 }
-window.onTelegramAuth = async user => { try { const r = await post('/auth/telegram', user); if (r.status === 'pending'){ ok('Đã tạo tài khoản', r.message); return; } me = (await get('/me')).user; go('home'); } catch(e){ fail(e); } };
+window.onTelegramAuth = async user => { try { const r = await post('/auth/telegram', user); if (r.status === 'pending'){ _pendingUser = String(user && user.username || ''); return go('pending'); } me = (await get('/me')).user; go('home'); } catch(e){ fail(e); } };
 window.onTelegramLink = async user => { try { await post('/me/link-telegram', user); ok('Đã liên kết Telegram'); me = (await get('/me')).user; route(); } catch(e){ fail(e); } };
 
 /* ===== Kiểm tra key (không cần tài khoản) + đăng nhập ===== */
 function authCard(){
-  return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Hoặc <a onclick="showRegister()">tạo tài khoản mới</a>. Tài khoản mới có thể phải chờ người vận hành duyệt.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (TG_BOT ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+  /* Telegram chỉ vẽ khi máy chủ nói nó DÙNG ĐƯỢC, tức có cả tên bot lẫn token.
+   * Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút
+   * chết tệ hơn không có cái nút nào. */
+  const tg = CFG.telegram_enabled && TG_BOT;
+  return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Dán key để xem một key thì không cần tài khoản.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
-    + btn('Đăng nhập', 'primary', '', 'doLogin()') + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
+    + btn('Đăng nhập', 'primary', '', 'doLogin()')
+    + (CFG.registration_open ? '<div style="display:flex;align-items:center;gap:8px;padding-top:2px"><span class="help" style="flex:1">Chưa có tài khoản?</span>'+btn('Tạo tài khoản', 'sm', 'plus', 'go(\'register\')')+'</div>' : '')
+    + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
 }
+/* TRANG NÀY LÀM ĐÚNG MỘT VIỆC: dán key, đọc kết quả.
+ *
+ * Bản trước vẽ cả một thẻ Đăng nhập đầy đủ ngay cạnh ô dán key, trong khi thanh
+ * điều hướng đã có tab Đăng nhập riêng và góc phải còn một nút Đăng nhập nữa —
+ * cùng một lối vào hiện BA lần trên một màn hình. Người tới đây là người có một
+ * chuỗi key trong tay và không có tài khoản; mời họ đăng nhập ba lần không giúp
+ * họ đọc được cái key ấy. */
 function renderCheck(){
-  return masthead('Manager Key Pro', 'Kiểm tra key hoặc đăng nhập', 'Dán key để xem hạn mức, gói và log của key đó mà không cần tài khoản. Đăng nhập để quản lý mọi key, ví và mua gói.')
-    + '<div class="split" style="align-items:start"><div class="card"><div class="card-head"><div><h3>Kiểm tra key</h3><p>Không cần đăng nhập. Chỉ đọc, không lộ key.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div><div id="check-out"></div></div></div>'
-    + (me ? '<div class="card card-pad"><p class="sub">Đang đăng nhập với <b>'+esc(me.username)+'</b>.</p><div style="margin-top:10px">'+btn('Mở bảng điều khiển', 'primary', '', 'go(\'home\')')+'</div></div>' : authCard()) + '</div>';
+  return masthead('Manager Key Pro', 'Kiểm tra key', 'Dán key để xem hạn mức, gói và log của chính key đó. Không cần tài khoản, chỉ đọc, và key không rời khỏi ô nhập.')
+    + '<div style="max-width:880px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div><div id="check-out"></div></div></div></div>';
 }
 function renderAuth(){ return masthead('Manager Key Pro', 'Đăng nhập', 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.') + '<div style="max-width:440px;margin:0 auto">'+authCard()+'</div>'; }
 function planLines(plan, compact){
@@ -729,17 +754,41 @@ async function doLogin(){
   try { const r = await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); me = r.user; go('home'); }
   catch(e){ if (e.body && e.body.locked_until) bad('Tài khoản đang khoá', 'Thử lại sau '+fmtShortDate(e.body.locked_until)); else fail(e); }
 }
-function showRegister(){
+/* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
+ * tả. Cửa đóng thì trang này không tới được: thanh điều hướng giấu tab, và định
+ * tuyến đẩy về trang Đăng nhập. */
+function renderRegister(){
   let ref = '';
   try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
-  showDialog({ head:'Tạo tài khoản', width: 460, body: ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password"')) + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), '')),
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo tài khoản', 'primary', '', 'doRegister()') });
+  return masthead('Manager Key Pro', 'Tạo tài khoản', 'Tài khoản để quản lý mọi key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
+    + '<div style="max-width:440px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
+    + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
+    + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
+    + btn('Tạo tài khoản', 'primary', '', 'doRegister()')
+    + (CFG.require_approval ? '<span class="help">Người vận hành duyệt xong thì tài khoản mới đăng nhập được.</span>' : '')
+    + '<div style="display:flex;align-items:center;gap:8px"><span class="help" style="flex:1">Đã có tài khoản?</span>'+btn('Đăng nhập', 'sm', '', 'go(\'auth\')')+'</div>'
+    + '</div></div></div>';
+}
+/* Đăng ký xong mà phải chờ duyệt là một TRẠNG THÁI, nên nó có một trang.
+ *
+ * Bản trước chỉ nổi một thông báo rồi tắt, và lần đăng nhập sau nhận đúng câu
+ * "tài khoản đang bị khoá hoặc chờ duyệt" — gộp hai chuyện khác hẳn nhau. */
+let _pendingUser = '';
+function renderPending(){
+  return masthead('Manager Key Pro', 'Chờ duyệt', 'Tài khoản đã tạo xong và đang chờ người vận hành duyệt.')
+    + '<div style="max-width:520px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (_pendingUser ? '<p class="sub">Tên đăng nhập: <b class="mono">'+esc(_pendingUser)+'</b></p>' : '')
+    + '<p class="sub">Gửi tên này cho người vận hành để họ duyệt. Duyệt xong thì đăng nhập như thường, không phải tạo lại.</p>'
+    + '<div style="display:flex;gap:8px">'+btn('Thử đăng nhập', 'primary', '', 'go(\'auth\')')+btn('Kiểm tra key', '', '', 'go(\'check\')')+'</div>'
+    + '</div></div></div>';
 }
 async function doRegister(){
+  const u = val('reg-user').trim();
   try {
-    const r = await post('/auth/register', {username: val('reg-user').trim(), password: val('reg-pass'), ref: val('reg-ref').trim()});
+    const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref: val('reg-ref').trim()});
     closeDialog();
-    if (r.status === 'pending'){ ok('Đã tạo tài khoản', r.message); return; }
+    if (r.status === 'pending'){ _pendingUser = u; return go('pending'); }
     me = r.user; go('home');
   } catch(e){ fail(e); }
 }
@@ -887,7 +936,14 @@ async function boot(){
   syncTheme();
   const ref = new URLSearchParams(location.search).get('ref');
   if (ref) document.cookie = 'mkp_ref='+encodeURIComponent(ref)+';path=/;max-age=2592000;samesite=lax';
-  try { me = (await get('/me')).user; } catch(e){ me = null; }
+  /* Hỏi cấu hình TRƯỚC khi vẽ: thanh điều hướng quyết định có tab Tạo tài khoản
+   * hay không dựa vào đó. Hỏi sau thì tab nhấp nháy hiện ra sau một nhịp. */
+  const [cfg, ai] = await Promise.all([
+    get('/config').catch(() => null),
+    get('/me').then(r => r.user).catch(() => null),
+  ]);
+  if (cfg) CFG = cfg;
+  me = ai;
   route();
 }
 boot();
