@@ -631,6 +631,108 @@ if (!KEY_THU) {
   await p2.setViewportSize({ width: 1280, height: 900 });
 }
 
+// ---------------------------------------------- phần đã đăng nhập
+const USER_THU = process.env.MKP_UI_USER || '';
+const PASS_THU = process.env.MKP_UI_PASS || '';
+if (!USER_THU || !PASS_THU) {
+  console.log('\n== phần đã đăng nhập: bỏ qua, không có MKP_UI_USER/MKP_UI_PASS');
+} else {
+  console.log('\n== phần đã đăng nhập');
+  const p3 = await b.newPage({ viewport: { width: 1400, height: 1000 } });
+  p3.on('console', m => { if (m.type() === 'error') conLoi2.push('[đăng nhập] ' + m.text()); });
+  p3.on('pageerror', e => conLoi2.push('[đăng nhập] pageerror: ' + e.message));
+  await p3.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
+  await p3.waitForTimeout(1200);
+  await p3.fill('#login-user', USER_THU);
+  await p3.fill('#login-pass', PASS_THU);
+  await p3.evaluate(() => doLogin());
+  await p3.waitForTimeout(2600);
+  const vao = await p3.evaluate(() => ({
+    hash: location.hash,
+    ten: (document.querySelector('.nav-user, .nav-me') || {}).innerText || '',
+    coBieuDo: !!document.querySelector('.chart-card'),
+  }));
+  console.log('    sau đăng nhập:', JSON.stringify(vao.hash), '· biểu đồ:', vao.coBieuDo);
+  ok('đăng nhập bằng mật khẩu vào được Bảng điều khiển', vao.hash === '#home', JSON.stringify(vao.hash));
+
+  if (vao.hash === '#home') {
+    /* CHIP TRONG TIÊU ĐỀ KHÔNG ĐƯỢC THỪA HƯỞNG CHỮ THƯA CỦA h1.
+     * .masthead h1 đặt letter-spacing:-.04em, và ở cỡ chữ 40px đó là -1.6px.
+     * Chip nằm trong h1 nên nó nhận nguyên con số tuyệt đối ấy trong khi chữ
+     * của nó chỉ 11px: đo được dấu cách biến mất, "Đang dùng" thành "Đangdùng",
+     * và chip hẹp đi 14px. */
+    const kid = await p3.evaluate(async () => (((await get('/me/keys')).keys || [])[0] || {}).id || '');
+    if (kid) {
+      await p3.evaluate(id => go('key', id), kid);
+      await p3.waitForTimeout(2200);
+      const chip = await p3.evaluate(() => {
+        const e = document.querySelector('.masthead h1 .pill');
+        if (!e) return null;
+        return { chu: e.innerText, ls: getComputedStyle(e).letterSpacing };
+      });
+      console.log('    chip trạng thái:', JSON.stringify(chip));
+      ok('chip trạng thái trong tiêu đề không bị bóp chữ',
+         !!chip && chip.ls === 'normal', chip ? chip.ls : 'không thấy chip');
+      ok('chip trạng thái vẫn còn dấu cách trong chữ',
+         !!chip && /\s/.test(chip.chu.trim()), chip ? JSON.stringify(chip.chu) : '');
+
+      // Tab Log của key: phân trang phải thật.
+      await p3.evaluate(() => keyTabPick('log'));
+      await p3.waitForTimeout(2000);
+      const kp = await p3.evaluate(() => ({
+        chu: (document.getElementById('key-pager') || {}).innerText || '',
+        soDong: document.querySelectorAll('#key-rows tbody tr').length,
+      }));
+      console.log('    phân trang tab Log:', JSON.stringify(kp.chu.replace(/\n/g, ' ')), '·', kp.soDong, 'dòng');
+      ok('tab Log của key có khối phân trang', /trang 1 \//.test(kp.chu.replace(/\n/g, ' ')),
+         JSON.stringify(kp.chu.replace(/\n/g, ' ')));
+    }
+
+    await p3.evaluate(() => go('home'));
+    await p3.waitForTimeout(2200);
+    const doTrang = async () => p3.evaluate(() => {
+      const kh = document.getElementById('home-pager');
+      const rows = [...document.querySelectorAll('#home-rows tbody tr')];
+      return {
+        chu: kh ? kh.innerText.replace(/\n/g, ' ') : '',
+        soDong: rows.length,
+        dongDau: rows.length ? rows[0].innerText.slice(0, 40) : '',
+        truocTat: !!(kh && kh.querySelector('button[disabled]')),
+      };
+    });
+    const t1 = await doTrang();
+    await p3.evaluate(() => homeLogPage(1));
+    await p3.waitForTimeout(1800);
+    const t2 = await doTrang();
+    console.log('    trang 1:', JSON.stringify(t1.chu), '·', t1.soDong, 'dòng');
+    console.log('    trang 2:', JSON.stringify(t2.chu), '·', t2.soDong, 'dòng');
+    ok('bảng log Bảng điều khiển có khối phân trang', /trang 1 \//.test(t1.chu), JSON.stringify(t1.chu));
+    ok('trang 1 tắt nút Trước', t1.truocTat);
+    /* Đây mới là phép kiểm thật: sang trang 2 phải ra DÒNG KHÁC. Một khối
+     * phân trang vẽ đẹp mà bấm không đổi dữ liệu thì tệ hơn không có. */
+    ok('sang trang 2 thì bảng đổi dòng',
+       t2.soDong > 0 && t2.dongDau !== t1.dongDau,
+       JSON.stringify([t1.dongDau, t2.dongDau]));
+    ok('trang 2 bật lại nút Trước', !t2.truocTat);
+    await p3.evaluate(() => homeLogPage(-1));
+    await p3.waitForTimeout(1500);
+  }
+
+  // Sáu view ở màn hẹp.
+  await p3.setViewportSize({ width: 430, height: 900 });
+  for (const v of ['home', 'shop', 'wallet', 'ref', 'account']) {
+    await p3.evaluate(x => go(x), v);
+    await p3.waitForTimeout(1500);
+    const tran = await p3.evaluate(() =>
+      Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    ok('430px: view ' + v + ' không tràn ngang', tran <= 2, '(tràn ' + tran + 'px)');
+  }
+  await p3.setViewportSize({ width: 1400, height: 1000 });
+  await p3.evaluate(() => go('home'));
+  await p3.waitForTimeout(1800);
+  await p3.screenshot({ path: `${OUT}/09-nguoi-dung-home.png`, fullPage: true });
+}
+
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi
 // ĐÚNG, không phải lỗi, nên bỏ nó ra khỏi phép đếm.
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));

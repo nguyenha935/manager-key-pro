@@ -116,6 +116,12 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 		t.Fatalf("thống kê của A đếm %v lượt gọi của người khác", requests)
 	}
 
+	// Tổng của A cũng phải là 0: một con số tổng đếm cả request của người khác
+	// còn tệ hơn một danh sách rò, vì nó không lộ ra ở đâu cả.
+	if tổng, _ := logs["total"].(float64); tổng != 0 {
+		t.Fatalf("A thấy tổng %v dòng nhật ký, phải là 0", tổng)
+	}
+
 	// Và B vẫn đọc được đúng dữ liệu của chính mình: một phép cách ly chặn cả
 	// chủ sở hữu thì không phải là cách ly, mà là hỏng.
 	status, mine := h.call(clientB, "GET", "/me/logs", nil, nil)
@@ -124,6 +130,23 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 	}
 	if items, _ := mine["logs"].([]any); len(items) != 1 {
 		t.Fatalf("B thấy %d dòng nhật ký của mình, muốn 1", len(items))
+	}
+	if tổng, _ := mine["total"].(float64); tổng != 1 {
+		t.Fatalf("tổng của B là %v, muốn 1", tổng)
+	}
+	// Tổng phải ĐỘC LẬP với cỡ trang: đó là cả lý do nó tồn tại. Lấy một trang
+	// rỗng (offset vượt quá số dòng) mà tổng vẫn phải nói đúng một dòng.
+	_, quaTrang := h.call(clientB, "GET", "/me/logs?limit=1&offset=5", nil, nil)
+	if items, _ := quaTrang["logs"].([]any); len(items) != 0 {
+		t.Fatalf("trang vượt quá cuối trả %d dòng, muốn 0", len(items))
+	}
+	if tổng, _ := quaTrang["total"].(float64); tổng != 1 {
+		t.Fatalf("tổng ở trang vượt quá cuối là %v, muốn 1", tổng)
+	}
+	// Và tổng chịu đúng bộ lọc mà danh sách chịu.
+	_, locSai := h.call(clientB, "GET", "/me/logs?outcome=khong-co-ket-qua-nay", nil, nil)
+	if tổng, _ := locSai["total"].(float64); tổng != 0 {
+		t.Fatalf("tổng khi lọc theo một kết quả không tồn tại là %v, muốn 0", tổng)
 	}
 	if userA == userB {
 		t.Fatal("hai tài khoản thử lại có cùng một mã")

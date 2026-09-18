@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -49,8 +50,8 @@ const (
 	portalAddr = "127.0.0.1:18788"
 )
 
-// datLaiChuoiKey đặt một chuỗi key MỚI cho key nhiều dòng chốt nhất của một
-// user, trong BẢN SAO, rồi in chuỗi ấy ra đúng một dòng.
+// chuanBiUserThu mở bản sao cho phép soi: một chuỗi key mới và một mật khẩu
+// mới cho cùng một user, in ra hai dòng có nhãn.
 //
 // Chọn key theo số dòng chốt vì phép soi cần một trang có số thật: thẻ key, dải
 // tách token và bảng log đều rỗng trên một key chưa dùng bao giờ.
@@ -58,7 +59,7 @@ const (
 // Ba cột chuỗi phải đi cùng nhau: băm để tra lúc request tới, bản mã cộng nonce
 // để lộ lại cho chủ key. Viết thiếu một cột là một key tra được mà không lộ lại
 // được, hoặc ngược lại.
-func datLaiChuoiKey(db *store.DB, userID string) error {
+func chuanBiUserThu(db *store.DB, userID string) error {
 	var keyID string
 	err := db.SQL().QueryRow(`
 		SELECT k.id FROM keys k
@@ -96,7 +97,29 @@ func datLaiChuoiKey(db *store.DB, userID string) error {
 	}); err != nil {
 		return fmt.Errorf("gắn gói cho key thử: %w", err)
 	}
-	fmt.Println(plaintext)
+	// MẬT KHẨU MỚI mở sáu view chỉ hiện sau khi đăng nhập. Không có nó thì phép
+	// soi chỉ chạm được 2 trong 8 view của cổng người dùng.
+	matKhau, err := crypto.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("sinh mật khẩu: %w", err)
+	}
+	băm, err := account.HashPassword(matKhau)
+	if err != nil {
+		return fmt.Errorf("băm mật khẩu: %w", err)
+	}
+	if err = account.UpdateFields(db, userID, map[string]any{
+		"password_hash": băm, "status": account.StatusActive,
+		"failed_logins": 0, "locked_until": 0,
+	}); err != nil {
+		return fmt.Errorf("đặt mật khẩu: %w", err)
+	}
+	người, err := account.ByID(db, userID)
+	if err != nil {
+		return fmt.Errorf("đọc user %s: %w", userID, err)
+	}
+	fmt.Println("key=" + plaintext)
+	fmt.Println("user=" + người.Username)
+	fmt.Println("pass=" + matKhau)
 	return nil
 }
 
@@ -113,8 +136,8 @@ func main() {
 	// đụng vào bảng ấy, đúng thứ TestChiMotChoDuocGhiBangChotTien cấm. Đặt lại
 	// chuỗi cho key sẵn có thì lịch sử vốn đã gắn vào key ấy, không một hàng
 	// chốt nào bị đụng tới.
-	testKeyFor := flag.String("test-key", "", "đặt lại chuỗi cho key nhiều dòng chốt"+
-		" nhất của user này trong bản sao rồi in chuỗi")
+	testUser := flag.String("test-user", "", "trong bản sao: đặt lại chuỗi key và"+
+		" mật khẩu cho user này rồi in cả hai")
 	flag.Parse()
 	if *dbPath == "" || strings.HasPrefix(*dbPath, "/root/cliproxyapi") {
 		fmt.Fprintln(os.Stderr, "từ chối chạy: -db phải là một BẢN SAO, không phải"+
@@ -128,8 +151,8 @@ func main() {
 	// ĐẶT LẠI CHUỖI KEY RỒI THOÁT. Đứng sau phép chặn đường dẫn ở trên, nên cờ
 	// này không bao giờ chạm được vào bản thật. In ra đúng một dòng là chuỗi
 	// key, để người gọi hứng vào biến mà không phải lọc.
-	if *testKeyFor != "" {
-		if err := datLaiChuoiKey(db, *testKeyFor); err != nil {
+	if *testUser != "" {
+		if err := chuanBiUserThu(db, *testUser); err != nil {
 			log.Fatal(err)
 		}
 		if errClose := db.Close(); errClose != nil {
