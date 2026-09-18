@@ -182,28 +182,6 @@ func (e *Engine) lookup(requestID string) (*flow, bool) {
 
 func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 
-// NoteSchedulerRefusal ghi lại rằng chính plugin này đã từ chối request ở cổng
-// chọn credential.
-//
-// Không tìm thấy hàng thì im lặng bỏ qua: đó là request không phải của plugin,
-// hoặc máy chủ chưa cấp mã request cho hook chọn credential. Cả hai đều không
-// phải lỗi, và cả hai đều chỉ mất một nhãn chứ không mất tiền.
-func (e *Engine) NoteSchedulerRefusal(requestID string, code outcome.Code) {
-	if requestID == "" || code == "" {
-		return
-	}
-	f, ok := e.lookup(requestID)
-	if !ok {
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.Finalized {
-		return
-	}
-	f.SchedulerRefusal = code
-}
-
 // NoteSchedulerRefusalByKey gắn mã từ chối khi KHÔNG có mã request.
 //
 // Hook chọn credential của máy chủ không mang mã request. Bản trước giải bằng

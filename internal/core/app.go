@@ -532,14 +532,6 @@ type pickPayload struct {
 	} `json:"Options"`
 }
 
-// metaPluginRequestID là khoá mã request, NẾU máy chủ có đặt.
-//
-// Máy chủ bản nguyên gốc KHÔNG đặt khoá này: hook chọn credential của nó không
-// mang mã request nào. Đường không có mã request là đường CHÍNH, và
-// Engine.NoteSchedulerRefusalByKey lo nó. Khoá này chỉ là đường nhanh cho một
-// máy chủ có đặt, và giữ lại vì đọc một khoá không tốn gì.
-const metaPluginRequestID = "plugin_request_id"
-
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
 	if a.DB == nil {
@@ -566,27 +558,23 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	băm := crypto.HashKey(plaintext)
 	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
 	if refusal != nil {
-		a.ghiMãTừChối(băm, req.PickRequest.Model, refusal.Code, req.Options.Metadata)
+		a.ghiMãTừChối(băm, req.PickRequest.Model, refusal.Code)
 	}
 	return resp, refusal, err
 }
 
 // ghiMãTừChối nối một lần từ chối của cổng chọn credential về hàng request.
 //
-// Hai đường, và đường thứ hai là đường chính: máy chủ bản nguyên gốc không đưa
-// mã request tới hook này, nên phép ghép theo key và model trong
-// Engine.NoteSchedulerRefusalByKey mới là thứ chạy thật. Đọc khoá metadata
-// trước vì nếu có thì nó chính xác hơn, và đọc một khoá không tốn gì.
+// Hook chọn credential của máy chủ KHÔNG mang mã request, nên phép ghép chạy
+// theo key và model trong bộ nhớ của chính plugin. Bản trước còn một nhánh đọc
+// mã request từ metadata, nhưng khoá ấy do một bản vá đặt và bản vá đã bỏ, nên
+// nhánh đó không còn tới được.
 //
 // Không nối được thì IM LẶNG lùi về nhãn cũ. Một lần từ chối đã tới client
 // rồi; chuyện còn lại chỉ là hàng trong sổ mang mã nào, và làm hỏng đường trả
 // lời vì một cái nhãn là đổi sai chiều.
-func (a *App) ghiMãTừChối(keyHash, model string, code outcome.Code, meta map[string]any) {
+func (a *App) ghiMãTừChối(keyHash, model string, code outcome.Code) {
 	if a.Engine == nil {
-		return
-	}
-	if id, _ := meta[metaPluginRequestID].(string); id != "" {
-		a.Engine.NoteSchedulerRefusal(id, code)
 		return
 	}
 	key, errKey := keys.ByHash(a.DB, keyHash)
