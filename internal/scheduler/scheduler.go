@@ -284,9 +284,13 @@ func loadKey(db *store.DB, keyHash string) (keyRow, bool, error) {
 
 // ListBindings đọc mọi ràng buộc của một key.
 //
-// priority CHỈ để sắp thứ tự đọc, không tham gia phép chia lượt: hai ràng buộc
-// cùng share_percent thì nhận số lượt bằng nhau bất kể priority. Trộn hai vai
-// vào một cột là cách chắc chắn để không ai giải thích nổi tỉ lệ thật.
+// priority CHỈ để sắp thứ tự đọc và để chiến lược priority chọn, nó không
+// tham gia phép chia lượt của round-robin: round-robin chia đều bất kể
+// priority. Trộn hai vai vào một cột là cách chắc chắn để không ai giải thích
+// nổi tỉ lệ thật.
+//
+// share_percent đọc lên để trả ra API và giữ nguyên dữ liệu, nhưng BỘ CHỌN
+// KHÔNG ĐỌC NÓ: giao diện không có ô nhập tỉ lệ và luôn gửi 100.
 func ListBindings(db *store.DB, keyID string) ([]Binding, error) {
 	rows, errQuery := db.SQL().Query(`
 		SELECT id, account_ref, share_percent, priority, enabled,
@@ -320,10 +324,9 @@ func ListBindings(db *store.DB, keyID string) ([]Binding, error) {
 
 // ---------------------------------------------------------- chia lượt
 
-// weighted là một ứng viên kèm trọng số chia lượt và ràng buộc đã khớp nó.
+// weighted là một ứng viên kèm ràng buộc đã khớp nó.
 type weighted struct {
 	candidate Candidate
-	share     int64
 	binding   Binding
 }
 
@@ -351,7 +354,7 @@ func pickBound(key keyRow, eligible []weighted) PickResponse {
 	switch key.BindingMode {
 	case "plugin":
 		if key.BindingStrategy == "round-robin" {
-			return pickAmong(key.ID, equalShares(candidatesOf(eligible)))
+			return pickAmong(key.ID, candidatesOf(eligible))
 		}
 		best := eligible[0]
 		for _, e := range eligible[1:] {
@@ -446,14 +449,6 @@ var (
 	cursors  = map[string]int64{}
 )
 
-func equalShares(candidates []Candidate) []weighted {
-	out := make([]weighted, 0, len(candidates))
-	for _, cand := range candidates {
-		out = append(out, weighted{candidate: cand, share: 1})
-	}
-	return out
-}
-
 func hasEnabled(bindings []Binding) bool {
 	for _, b := range bindings {
 		if b.Enabled {
@@ -475,16 +470,7 @@ func matchBindings(candidates []Candidate, bindings []Binding, provider string) 
 			if !candidateMatches(cand.ID, b.AccountRef, providerOf(cand, provider)) {
 				continue
 			}
-			share := b.SharePercent
-			if share <= 0 {
-				// share_percent = 0 vẫn là một ràng buộc đang bật. Cho trọng số
-				// 1 thay vì 0 để nó không biến mất khỏi phép chia: người vận
-				// hành bật một ràng buộc rồi quên đặt tỉ lệ là chuyện thường, và
-				// một ràng buộc bật mà không bao giờ được chọn là thứ không giải
-				// thích được trên giao diện.
-				share = 1
-			}
-			out = append(out, weighted{candidate: cand, share: share, binding: b})
+			out = append(out, weighted{candidate: cand, binding: b})
 			break
 		}
 	}
@@ -501,54 +487,33 @@ func providerOf(cand Candidate, fallback string) string {
 	return fallback
 }
 
-// pickAmong chia lượt theo trọng số bằng một con trỏ quay theo key.
+// pickAmong quay vòng ĐỀU giữa các ứng viên bằng một con trỏ theo key.
 //
 // CHỈ dùng cho chiến lược round-robin của chức năng gán credential riêng cho
 // từng key. Key không gán credential đi qua giữThứTựMáyChủ, vì xoay tài khoản
 // là việc của máy chủ.
 //
-// Phép chia là vòng tròn có trọng số, không phải bốc ngẫu nhiên: với 100 lượt
-// và tỉ lệ 70/30 thì kết quả đúng 70 và 30, không phải "khoảng chừng". Người
-// vận hành đặt tỉ lệ để canh hạn mức của nhà cung cấp, nên sai số ngẫu nhiên ở
-// đây là sai số thật trên hoá đơn.
+// KHÔNG CÓ TRỌNG SỐ, và đó là bỏ dead code chứ không phải bỏ tính năng. Bản
+// trước nhận []weighted rồi chia theo trường share, kèm một đoạn chú thích dài
+// về tỉ lệ 70/30. Phép chia ấy chưa từng chạy: chỗ gọi duy nhất dựng lại toàn
+// bộ danh sách với share = 1, và giao diện luôn gửi share_percent = 100 vì nó
+// không có ô nhập tỉ lệ. Cột share_percent vẫn được ghi, đọc và trả ra API,
+// nhưng BỘ CHỌN KHÔNG ĐỌC NÓ.
 //
-// TÍNH CHẤT PHẢI BIẾT: phép chia này chia THÀNH KHỐI, không đan xen. Tỉ lệ
-// 70/30 cho 70 lượt liên tiếp vào credential đầu rồi 30 lượt vào credential
-// sau, chứ không rải đều. Tổng đúng, nhưng tải tức thời dồn vào một credential
-// trong suốt một khối. Với lưu lượng đủ lớn thì các khối trộn nhau và chuyện
-// này vô hại; nếu một ngày nào đó tải dồn khối trở thành vấn đề thì chỗ phải
-// sửa là đúng hàm này, và cách sửa là chuyển sang vòng tròn có trọng số kiểu
-// đan xen chứ không phải bốc ngẫu nhiên.
-func pickAmong(keyID string, eligible []weighted) PickResponse {
-	if len(eligible) == 0 {
+// Chia đều là chia luân phiên từng lượt, không chia thành khối: hai credential
+// thì lượt chẵn vào cái đầu, lượt lẻ vào cái sau.
+func pickAmong(keyID string, candidates []Candidate) PickResponse {
+	if len(candidates) == 0 {
 		return PickResponse{}
 	}
-	if len(eligible) == 1 {
-		return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+	if len(candidates) == 1 {
+		return PickResponse{AuthID: candidates[0].ID, Handled: true}
 	}
-
-	var total int64
-	for _, e := range eligible {
-		total += e.share
-	}
-	if total <= 0 {
-		return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
-	}
-
 	cursorMu.Lock()
 	cursor := cursors[keyID]
 	cursors[keyID] = cursor + 1
 	cursorMu.Unlock()
-
-	slot := cursor % total
-	var acc int64
-	for _, e := range eligible {
-		acc += e.share
-		if slot < acc {
-			return PickResponse{AuthID: e.candidate.ID, Handled: true}
-		}
-	}
-	return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+	return PickResponse{AuthID: candidates[cursor%int64(len(candidates))].ID, Handled: true}
 }
 
 // ForgetCursor xoá con trỏ quay của một key. Gọi khi xoá key, để bản đồ không

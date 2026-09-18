@@ -15,22 +15,17 @@ import (
 // trong toàn bộ lịch sử, trong khi có 111 hàng upstream_rejected không phân
 // biệt được cái nào thật ra là plugin chặn.
 
-// pickWithMeta gọi hook chọn credential kèm khối metadata máy chủ đã vá gửi.
-func (h *harness) pickWithMeta(requestID string, providers []string) {
+// pick gọi hook chọn credential đúng như máy chủ bản nguyên gốc gọi: KHÔNG có
+// mã request trong metadata, vì hook ấy không mang mã request nào.
+func (h *harness) pick() {
 	h.t.Helper()
-	meta := map[string]any{}
-	if requestID != "" {
-		meta[metaPluginRequestID] = requestID
-	}
 	payload := mustJSON(h.t, map[string]any{
 		"Provider": "codex", "Model": testModel,
 		"Candidates": []map[string]any{{"ID": "cred-mot", "Provider": "codex"}},
 		"Options": map[string]any{
-			"Headers":  map[string][]string{"X-Api-Key": {h.plaintext}},
-			"Metadata": meta,
+			"Headers": map[string][]string{"X-Api-Key": {h.plaintext}},
 		},
 	})
-	_ = providers
 	if _, _, err := h.app.Pick(payload); err != nil {
 		h.t.Fatalf("chọn credential: %v", err)
 	}
@@ -55,7 +50,7 @@ func TestMaTuChoiCuaSchedulerSongToiLucChot(t *testing.T) {
 
 	const reqID = "req-tu-choi"
 	h.admitByHeader(reqID)
-	h.pickWithMeta(reqID, nil)
+	h.pick()
 
 	// Máy chủ huỷ request rồi báo hỏng, y như nó vẫn làm sau một refusal.
 	if _, err := h.engine.Complete(mustJSON(t, map[string]any{
@@ -91,7 +86,7 @@ func TestKhongCoMaRequestNhanVanSong(t *testing.T) {
 
 	const reqID = "req-khong-ma"
 	h.admitByHeader(reqID)
-	h.pickWithMeta("", nil)
+	h.pick()
 
 	if _, err := h.engine.Complete(mustJSON(t, map[string]any{
 		"RequestID": reqID, "Outcome": "failed", "StatusCode": 403,
@@ -117,7 +112,7 @@ func TestKhongCoRequestDangChayThiKhongGanBua(t *testing.T) {
 	h.chanNhaCungCap()
 
 	// Chọn credential mà KHÔNG mở hàng request nào trước đó.
-	h.pickWithMeta("", nil)
+	h.pick()
 
 	const reqID = "req-mo-sau"
 	h.admitByHeader(reqID)
@@ -137,9 +132,15 @@ func TestKhongCoRequestDangChayThiKhongGanBua(t *testing.T) {
 	}
 }
 
-// TestMaLaCuaDungRequest canh chỗ dễ sai nhất: mã request sai thì KHÔNG được
-// dán nhãn nhầm sang request khác.
-func TestMaLaCuaDungRequest(t *testing.T) {
+// MỘT LẦN TỪ CHỐI DÁN NHÃN ĐÚNG MỘT HÀNG, không dán cả hai.
+//
+// Phép kiểm này trước đây canh chuyện khác: mã request sai thì không được dán
+// nhầm. Đường theo mã request đã bỏ cùng bản vá, nên điều còn phải canh là
+// tính chất của phép ghép theo key: mỗi request có lượt chọn credential riêng,
+// nên MỘT lời gọi chỉ được dán MỘT hàng. Hàng nào trong hai hàng giống hệt
+// nhau thì không xác định, và đó là điều đã ghi rõ ở
+// Engine.NoteSchedulerRefusalByKey.
+func TestMotLanTuChoiDanDungMotHang(t *testing.T) {
 	h := newHarness(t)
 	h.attachCredit(1_000_000)
 	h.chanNhaCungCap()
@@ -147,8 +148,7 @@ func TestMaLaCuaDungRequest(t *testing.T) {
 	const reqA, reqB = "req-a", "req-b"
 	h.admitByHeader(reqA)
 	h.admitByHeader(reqB)
-	// Từ chối được ghi cho A.
-	h.pickWithMeta(reqA, nil)
+	h.pick()
 
 	for _, id := range []string{reqA, reqB} {
 		if _, err := h.engine.Complete(mustJSON(t, map[string]any{
@@ -159,11 +159,15 @@ func TestMaLaCuaDungRequest(t *testing.T) {
 		}
 	}
 
-	if ma := h.requestRow(reqA).ErrorCode; ma != string(outcome.CodeProviderNotAllowed) {
-		t.Fatalf("A mang mã %q", ma)
+	đếm := 0
+	for _, id := range []string{reqA, reqB} {
+		if h.requestRow(id).ErrorCode == string(outcome.CodeProviderNotAllowed) {
+			đếm++
+		}
 	}
-	if ma := h.requestRow(reqB).ErrorCode; ma == string(outcome.CodeProviderNotAllowed) {
-		t.Fatal("B bị dán nhãn từ chối của A")
+	if đếm != 1 {
+		t.Fatalf("%d trên hai hàng mang nhãn từ chối, muốn đúng 1: một lời gọi"+
+			" chỉ được dán một hàng", đếm)
 	}
 }
 
