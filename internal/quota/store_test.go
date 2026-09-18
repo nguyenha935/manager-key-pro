@@ -292,7 +292,7 @@ func TestCredentialĐãGỡHoặcĐãTắtThìKhôngDò(t *testing.T) {
 func TestKhôngCóMụcTiêuThìKhôngGọiRaNgoài(t *testing.T) {
 	db := mởDB(t)
 	h := &fakeHost{status: 200, body: `{}`}
-	rep := Refresh(context.Background(), db, h, nil, 1000)
+	rep := Refresh(context.Background(), db, h, nil, 1000, 0)
 	if rep.ĐãDò != 0 || h.lastURL != "" {
 		t.Errorf("không có mục tiêu mà vẫn gọi ra ngoài: %s", rep)
 	}

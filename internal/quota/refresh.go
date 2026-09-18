@@ -43,23 +43,42 @@ func (r Report) String() string {
 //
 // Một credential lỗi không được làm hỏng cả vòng: mỗi lỗi ghi một lần thử và
 // đi tiếp. Lần thử ấy vào bảng, nên sàn ba mươi giây vẫn giữ qua khởi động lại.
-func Refresh(ctx context.Context, db *store.DB, h Host, targets []Target, now int64) Report {
-	return refresh(ctx, db, h, targets, now, false)
+// Refresh dò lại những credential tới hạn, nhiều nhất trần lần dò trong một
+// lượt. trần bằng 0 là không giới hạn.
+//
+// TRẦN ĐẾM SỐ LẦN DÒ THẬT, KHÔNG ĐẾM SỐ CREDENTIAL ĐƯỢC XÉT. Bản trước để phần
+// nối dây cắt danh sách trước khi gọi vào đây, và hậu quả đo được trên máy
+// thật: credential chưa tới hạn bị bỏ qua mà không dịch mốc thử, nên lượt sau
+// nó vẫn đứng đầu hàng và vẫn chiếm một suất. Tám suất mỗi lượt bị những
+// credential không có việc gì làm chiếm hết, còn hai credential thật sự tới hạn
+// thì xếp thứ 53 và 54 trên 54 và không bao giờ được với tới; ba credential
+// đứng đầu hàng thì giữ mốc thử của gần hai ngày trước.
+//
+// Xét một credential là một lần đọc bảng, rẻ. Dò nó là một lời gọi ra ngoài,
+// đắt. Cắt ở cái rẻ để bảo vệ cái đắt là cắt sai vế.
+func Refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
+	now int64, trần int) Report {
+	return refresh(ctx, db, h, targets, now, false, trần)
 }
 
 // RefreshNow là đường của người vận hành bấm nút dò: bỏ qua phép hỏi "còn tươi
 // không" và bỏ qua phần giãn theo số lần thất bại, chỉ giữ sàn ba mươi giây.
 func RefreshNow(ctx context.Context, db *store.DB, h Host, targets []Target, now int64) Report {
-	return refresh(ctx, db, h, targets, now, true)
+	return refresh(ctx, db, h, targets, now, true, 0)
 }
 
 func refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
-	now int64, tay bool) Report {
+	now int64, tay bool, trần int) Report {
 	var rep Report
 	if db == nil || h == nil {
 		return rep
 	}
 	for _, t := range targets {
+		if trần > 0 && rep.ĐãDò >= trần {
+			// Hết trần của lượt này. Những credential còn lại giữ nguyên mốc
+			// thử nên lượt sau chúng vẫn đứng trước, đúng ý của phép xếp.
+			break
+		}
 		if strings.TrimSpace(t.AuthID) == "" {
 			continue
 		}
