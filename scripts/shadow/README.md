@@ -63,6 +63,11 @@ Số đo ngày 2026-09-15, cùng plugin, cùng cấu hình, cùng lượt gọi:
 | Chưa vá (`5208aec7`) | `upstream_auth`, tức đổ lỗi cho nhà cung cấp |
 | Đã vá (`5208aec7+modelvisibility`) | `provider_not_allowed`, đúng lý do thật |
 
+**Bảng trên là lịch sử, không phải hiện trạng.** Cả hai bản vá đã bỏ ngày
+2026-09-18: máy chủ chạy bản NGUYÊN GỐC, và plugin tự ghép mã từ chối theo key
+và model trong bộ nhớ của nó. Đo lại cùng ngày trên máy chủ không vá:
+`provider_not_allowed`, đúng như cột dưới. Lý do bỏ ghi ở `cpa/ban-va-da-bo/`.
+
 ## Cái bẫy đã sập
 
 `pkill -f` với mẫu khớp cả dòng lệnh `ssh` của chính mình sẽ giết luôn phiên
