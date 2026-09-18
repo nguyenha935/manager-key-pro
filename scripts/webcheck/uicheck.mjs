@@ -520,6 +520,117 @@ const tranP = await p2.evaluate(() => document.documentElement.scrollWidth - doc
 ok('màn hẹp 430px: cổng người dùng không tràn ngang', tranP <= 2, `(tràn ${tranP}px)`);
 await p2.screenshot({ path: `${OUT}/07-hep-cong-nguoi-dung.png` });
 
+/* ================= TRANG KIỂM TRA KEY =================
+ *
+ * Audit đo được: uicheck chỉ dành 2 trên 52 phép kiểm cho cổng người dùng và
+ * chạm được 1 trong 8 view, nên toàn bộ trang này không có ai gác.
+ *
+ * Key dùng ở đây là key THỬ tạo trong bản sao, không phải key thật. */
+const KEY_THU = process.env.MKP_UI_KEY || '';
+if (!KEY_THU) {
+  console.log('\n== trang kiểm tra key: bỏ qua, không có MKP_UI_KEY');
+} else {
+  console.log('\n== trang kiểm tra key');
+  await p2.setViewportSize({ width: 1280, height: 900 });
+  await p2.goto(PORTAL + '#check', { waitUntil: 'networkidle' });
+  await p2.waitForTimeout(1200);
+
+  /* TRANG NÀY KHÔNG ĐƯỢC VẼ Ô ĐĂNG NHẬP. Bản trước vẽ cả một thẻ đăng nhập đầy
+   * đủ cạnh ô dán key, trong khi thanh điều hướng đã có tab Đăng nhập riêng và
+   * góc phải còn một nút nữa — cùng một lối vào hiện BA lần. */
+  const truoc = await p2.evaluate(() => ({
+    coONhapMatKhau: !!document.querySelector('#login-user, #login-pass'),
+    coONhapKey: !!document.querySelector('#check-key'),
+    soTab: [...document.querySelectorAll('.nav-tab')].map(e => e.innerText.trim()),
+    ketQuaRong: (document.querySelector('#check-out') || {}).innerHTML === '',
+  }));
+  console.log('    tab:', JSON.stringify(truoc.soTab));
+  ok('trang kiểm tra key KHÔNG vẽ ô đăng nhập', !truoc.coONhapMatKhau);
+  ok('trang kiểm tra key có ô dán key', truoc.coONhapKey);
+  ok('chưa dán key thì vùng kết quả RỖNG, không vẽ ô thống kê giả', truoc.ketQuaRong);
+
+  await p2.fill('#check-key', KEY_THU);
+  await p2.evaluate(() => doCheck());
+  await p2.waitForTimeout(2500);
+
+  const sau = await p2.evaluate(() => {
+    const o = document.querySelector('#check-out');
+    const oThongKe = [...o.querySelectorAll('.kpi-row > .card')];
+    const tong = oThongKe.find(e => /tổng token/i.test(e.innerText));
+    /* PHẢI LẤY DÒNG ĐÃ CHỐT, VÀ CHỌN NÓ BẰNG DẤU HIỆU KHÁC.
+     *
+     * Một request đang chạy thì mọi khoản token bằng 0 là đúng, nên lấy dòng
+     * đầu bảng rồi đòi nó khác 0 là phép kiểm nói dối tuỳ dòng đầu của lần
+     * chạy. Nhưng lọc dòng theo chính "tách khoản khác 0" thì lại luôn xanh.
+     *
+     * Lỗi Cậu chỉ ra có hình dạng riêng: TỔNG ĐÚNG mà TÁCH KHOẢN BẰNG 0. Nên
+     * dòng được chọn theo con số TỔNG ở dòng trên, rồi mới hỏi dòng dưới. */
+    const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
+    const ths = [...document.querySelectorAll('#check-out table th')];
+    const iTong = ths.findIndex(t => /tổng token/i.test(t.innerText));
+    const oToken = iTong < 0 ? [] : [...document.querySelectorAll('#check-out table tbody tr')]
+      .map(r => r.children[iTong]).filter(Boolean)
+      .map(td => td.innerText.split('\n').filter(Boolean))
+      .filter(dong => soCua(dong[0]) > 0);
+    const tokenCell = oToken.length ? oToken[0].join(' · ') : '';
+    return {
+      coTheKey: !!o.querySelector('.keycard'),
+      soOThongKe: oThongKe.length,
+      nhanO: oThongKe.map(e => (e.querySelector('.eyebrow') || {}).innerText || ''),
+      coDaiToken: !!o.querySelector('.strip'),
+      chuDaiToken: (o.querySelector('.strip') || {}).innerText || '',
+      dungLopKpiChet: !!o.querySelector('.kpi'),
+      coBangLog: !!o.querySelector('table'),
+      dongToken: tokenCell,
+      coThanhDo: !!o.querySelector('.meter'),
+      tongCo: tong ? tong.innerText : '',
+    };
+  });
+  console.log('    nhãn ô:', JSON.stringify(sau.nhanO));
+  console.log('    dải token:', JSON.stringify(sau.chuDaiToken.replace(/\n/g, ' ')));
+  console.log('    một dòng log:', JSON.stringify(sau.dongToken.replace(/\n/g, ' ').slice(0, 90)));
+  ok('dán key xong thì có thẻ key', sau.coTheKey);
+  ok('có ĐÚNG bốn ô thống kê', sau.soOThongKe === 4, 'thấy ' + sau.soOThongKe);
+  ok('có dải tách token', sau.coDaiToken, sau.chuDaiToken.slice(0, 60));
+  /* .kpi mang cursor:pointer trên một khối không bấm được, và .kpi-value 26px
+   * tràn track ở 430px. Bản thiết kế cố ý KHÔNG dùng nó. */
+  ok('KHÔNG hồi sinh lớp .kpi', !sau.dungLopKpiChet);
+  ok('có bảng log của key', sau.coBangLog);
+  /* Chốt này canh đúng lỗi Cậu chỉ ra: bảng log phải đọc được vào và ra, không
+   * phải in ra ↓0 / ↑0 dưới một con số tổng đúng. */
+  if (sau.dongToken === '') {
+    console.log('    bỏ qua chốt tách khoản: bản sao không có dòng log nào đã chốt');
+  } else {
+    ok('bảng log đọc được vào và ra, không phải ↓0 / ↑0',
+       !/↓0 · |↓0 \/ ↑0/.test(sau.dongToken) && /↓[\d.]*[1-9]|↑[\d.]*[1-9]/.test(sau.dongToken),
+       JSON.stringify(sau.dongToken.slice(0, 70)));
+  }
+  ok('ô Tổng token tự khai phần chưa đo được hoặc số dòng chốt',
+     /dòng chốt/i.test(sau.tongCo), JSON.stringify(sau.tongCo.replace(/\n/g, ' ')));
+
+  /* Thanh đo hạn mức phải RỘNG THẬT ở màn hẹp. Ba giám khảo độc lập cùng tìm ra
+   * lỗi cũ: planLines phát grid-template-columns nội tuyến nên luật @media
+   * 760px chưa bao giờ chạy, và thanh đo teo còn 36px ở 430px. */
+  await p2.setViewportSize({ width: 430, height: 900 });
+  await p2.waitForTimeout(800);
+  const hep = await p2.evaluate(() => {
+    const m = document.querySelector('#check-out .meter');
+    return {
+      rongThanhDo: m ? Math.round(m.getBoundingClientRect().width) : -1,
+      tran: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    };
+  });
+  console.log('    430px: thanh đo', hep.rongThanhDo + 'px, tràn', hep.tran + 'px');
+  ok('430px: trang kiểm tra key không tràn ngang', hep.tran <= 2, '(tràn ' + hep.tran + 'px)');
+  /* -1 là "không thấy thanh đo nào". Bản trước cho nó qua, nên phép kiểm
+   * xanh mà không đo gì: key thử chưa có gói thì thẻ Hạn mức không được vẽ.
+   * Nay mkpdev gắn gói cho key thử, nên thiếu thanh đo là một lỗi thật. */
+  ok('430px: thanh đo hạn mức rộng hơn 150px',
+     hep.rongThanhDo > 150, hep.rongThanhDo + 'px');
+  await p2.screenshot({ path: `${OUT}/08-kiem-tra-key.png`, fullPage: true });
+  await p2.setViewportSize({ width: 1280, height: 900 });
+}
+
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi
 // ĐÚNG, không phải lỗi, nên bỏ nó ra khỏi phép đếm.
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));

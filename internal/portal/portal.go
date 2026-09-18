@@ -97,6 +97,11 @@ type Server struct {
 	startedAt int64
 	mux       *http.ServeMux
 
+	// chặn đếm lượt gọi trên hai tuyến công khai, theo địa chỉ. Xem
+	// chantansuat.go: chúng là mặt công khai duy nhất của hệ và một trong hai
+	// còn mở giao dịch ghi.
+	chặn bộĐếmChặn
+
 	// mu canh con trỏ đường hầm: tuyến quản trị bật tắt nó trong khi đường đọc
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
 	mu     sync.RWMutex
@@ -207,8 +212,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /me/link-telegram", s.meLinkTelegram)
 	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
 
-	mux.HandleFunc("GET /v1/key/check", s.keyCheck)
-	mux.HandleFunc("GET /v1/key/logs", s.keyLogs)
+	// HAI TUYẾN NÀY BỊ CHẶN TẦN SUẤT. Chúng là mặt công khai duy nhất của hệ,
+	// và keyCheck còn mở giao dịch GHI qua plans.BuildView.
+	mux.HandleFunc("GET /v1/key/check", s.chặnCôngKhai(s.keyCheck))
+	mux.HandleFunc("GET /v1/key/logs", s.chặnCôngKhai(s.keyLogs))
 
 	mux.HandleFunc("POST /webhook/recharge", s.webhookRecharge)
 

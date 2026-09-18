@@ -200,6 +200,14 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .rail-top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
 .rail-top h4{font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .qline{display:grid;grid-template-columns:160px 1fr 200px auto;gap:14px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+/* Hai bộ track của dòng hạn mức, KHAI Ở ĐÂY chứ không phát nội tuyến.
+ *
+ * Nội tuyến thắng mọi luật @media vì luật ấy chỉ là selector lớp, nên bản trước
+ * dòng "@media (max-width:760px){.qline{grid-template-columns:1fr}}" chưa bao
+ * giờ chạy. Đo ở 430px: lòng thẻ 344px, bộ gọn chiếm 308px nên thanh đo còn
+ * 36px; bộ rộng chiếm 368px, tức tràn 24px. */
+.qline.wide{grid-template-columns:150px 1fr 190px}
+.qline.compact{grid-template-columns:130px 1fr 150px}
 .qline .nm{display:flex;flex-direction:column;gap:2px}
 .qline .nm b{font-size:12.5px}
 .qline .nm small{color:var(--text-tertiary);font-size:11px}
@@ -368,7 +376,7 @@ pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-prim
 .shopcard{display:flex;flex-direction:column;gap:8px;padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
 .shopcard h3{font-size:16px}
 .shopcard .price{font:700 22px var(--font-mono)}
-@media (max-width:760px){.keycard{grid-template-columns:1fr}.qline{grid-template-columns:1fr}.qline .val{text-align:left}}
+@media (max-width:760px){.keycard{grid-template-columns:1fr}.qline,.qline.wide,.qline.compact{grid-template-columns:1fr}.qline .val{text-align:left}}
 </style>
 </head>
 <body>
@@ -727,14 +735,74 @@ function authCard(){
  * chuỗi key trong tay và không có tài khoản; mời họ đăng nhập ba lần không giúp
  * họ đọc được cái key ấy. */
 function renderCheck(){
-  return masthead('Manager Key Pro', 'Kiểm tra key', 'Dán key để xem hạn mức, gói và log của chính key đó. Không cần tài khoản, chỉ đọc, và key không rời khỏi ô nhập.')
-    + '<div style="max-width:880px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div><div id="check-out"></div></div></div></div>';
+  /* Thẻ nhập căn TRÁI và rộng tối đa 560px, không căn giữa: lúc có kết quả nó
+   * vẫn đứng nguyên chỗ cũ, không nhảy, không đổi bề rộng. Người dán key thứ
+   * hai vào tìm lại ô nhập đúng chỗ họ vừa rời.
+   *
+   * #check-out RỖNG HOÀN TOÀN lúc đầu: không ô thống kê giả, không bảng rỗng.
+   * Một dải bốn ô "—" trông y hệt một dải bốn ô đang hỏng, mà người đến đây vốn
+   * đã nghi ngờ sẵn. */
+  return masthead('Manager Key Pro', 'Kiểm tra key', 'Dán key để xem hạn mức, gói và log của chính key đó.')
+    + '<div class="card card-pad" style="max-width:560px;display:flex;flex-direction:column;gap:10px">'
+    + ctl('Chuỗi key', '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div>')
+    + '<span class="help">Không cần tài khoản. Trang chỉ đọc: nó cho xem hạn mức, gói và log của chính key này, và không cho xem số dư ví hay key nào khác.</span>'
+    + '</div><div id="check-out" style="margin-top:16px"></div>';
+}
+/* ==== Dải ô thống kê trọn đời của một key ====
+ *
+ * Khuôn ô là .card + .card-pad + .eyebrow + .mono, KHÔNG phải .kpi. Lý do đo
+ * được, không phải gu: .kpi mang cursor:pointer trên một khối không bấm được,
+ * và .kpi-value là 26px trong khi ở 430px mỗi ô chỉ còn 146px cho chữ — con số
+ * dài nhất ở 26px mono cần khoảng 172px, tức tràn track và kéo cả trang cuộn
+ * ngang. Ở 20px nó chiếm 132/146px, vừa. */
+function oThongKe(nhan, so, phu, tone){
+  return '<div class="card card-pad"><p class="eyebrow">'+esc(nhan)+'</p>'
+    + '<b class="mono" style="display:block;font-size:20px;margin:2px 0 3px">'+so+'</b>'
+    + '<small class="muted"'+(tone ? ' style="color:var(--'+tone+')"' : '')+'>'+phu+'</small></div>';
+}
+/* Dải tách token đứng NGAY DƯỚI ô Tổng token vì nó là phép tách của chính ô ấy.
+ * Ba khoản đang bằng 0 trên dữ liệu thật (ghi cache, suy luận, không phân loại)
+ * nên không có mặt; ngày chúng khác 0 chúng tự chen vào, không phải sửa mã. */
+function daiTachToken(st){
+  const muc = [['Vào', st.uncached_input], ['Ra', st.output], ['Đọc cache', st.cache_read],
+               ['Ghi cache', st.cache_write], ['Suy luận', st.reasoning], ['Chưa tách khoản', st.unclassified]]
+    .filter(([, v]) => Number(v||0) > 0)
+    .map(([k, v]) => '<span class="g">'+k+' <b>'+fmtK(v)+'</b></span>').join('');
+  return muc ? '<div class="strip" style="margin-top:10px"><span class="g"><b>Token</b></span>'+muc+'</div>' : '';
+}
+function daiThongKe(st){
+  if (!st || Number(st.requests||0) === 0)
+    return '<div class="note">Key này chưa có request nào, nên chưa có gì để thống kê.</div>';
+  const chuaDo = Number(st.unmeasured_lines||0), dong = Number(st.settled_lines||0);
+  const chuaThu = Number(st.uncovered_micro||0);
+  return sectionHead('Thống kê trọn đời', fmtInt(dong)+' dòng chốt', '')
+    + '<div class="kpi-row">'
+    + oThongKe('Request', fmtInt(st.requests),
+        fmtInt(st.ok)+' thành công · '+fmtInt(st.failed)+' thất bại'
+        + (Number(st.inflight||0) ? ' · '+fmtInt(st.inflight)+' đang chạy' : ''))
+    + oThongKe('Tỷ lệ thành công', Number(st.ok_percent||0).toLocaleString('vi-VN')+'%',
+        'trên '+fmtInt(Number(st.ok||0)+Number(st.failed||0))+' request đã chốt')
+    + oThongKe('Tổng token', fmtK(st.total_tokens),
+        chuaDo ? fmtInt(chuaDo)+' / '+fmtInt(dong)+' dòng chốt chưa có số token' : fmtInt(dong)+' dòng chốt',
+        chuaDo ? 'warn' : '')
+    + oThongKe('Chi phí', money(st.cost_micro),
+        chuaThu ? 'Chưa thu '+money(chuaThu) : fmtInt(dong)+' dòng chốt',
+        chuaThu ? 'bad' : '')
+    + '</div>' + daiTachToken(st);
 }
 function renderAuth(){ return masthead('Manager Key Pro', 'Đăng nhập', 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.') + '<div style="max-width:440px;margin:0 auto">'+authCard()+'</div>'; }
 function planLines(plan, compact){
   return (plan.lines||[]).map(l => { const pct = l.unlimited ? 0 : Number(l.used_percent||0); const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
-    return '<div class="qline" style="grid-template-columns:'+(compact ? '130px 1fr 150px' : '150px 1fr 190px')+'"><div class="nm"><b>'+esc(l.unit_label)+(l.blocking ? ' '+pill('đang chặn', 'bad') : '')+'</b><small>'+esc(plan.label||'')+' · '+esc(l.period_label)+'</small></div><div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct,100)+'%"></i></div><div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+'<small>'+when+'</small></div></div>'; }).join('');
+    return '<div class="qline '+(compact ? 'compact' : 'wide')+'"><div class="nm"><b>'+esc(l.unit_label)+(l.blocking ? ' '+pill('đang chặn', 'bad') : '')+'</b><small>'+esc(plan.label||'')+' · '+esc(l.period_label)+'</small></div><div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct,100)+'%"></i></div><div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+'<small>'+when+'</small></div></div>'; }).join('');
+}
+/* fmtKhoang viết khoảng thời gian giữa hai mốc, dùng cho dòng "Lịch sử 4,1
+ * ngày" trên thẻ key. Dưới một ngày thì đếm bằng giờ: "0,0 ngày" không nói gì. */
+function fmtKhoang(tu, den){
+  const ms = Math.max(0, Number(den||0) - Number(tu||0));
+  const gio = ms / 3600000;
+  if (gio < 1) return Math.max(1, Math.round(ms/60000)) + ' phút';
+  if (gio < 24) return gio.toLocaleString('vi-VN', {maximumFractionDigits:1}) + ' giờ';
+  return (gio/24).toLocaleString('vi-VN', {maximumFractionDigits:1}) + ' ngày';
 }
 async function doCheck(){
   const key = val('check-key').trim();
@@ -744,10 +812,25 @@ async function doCheck(){
   try {
     const q = '?key='+encodeURIComponent(key);
     const [info, logs] = await Promise.all([get('/v1/key/check'+q), get('/v1/key/logs'+q+'&limit=50')]);
-    const v = info.view || {};
-    out.innerHTML = '<div class="card" style="box-shadow:none"><div class="card-head" style="padding:10px 14px"><div><h3 style="font-size:13.5px">'+esc(info.name||'Key không tên')+'</h3><p>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(info.expires_at))+'</p></div>'+pill(v.state||info.status, toneClass(v.state_tone), true)+'</div>'
-      + '<div class="card-pad" style="padding:10px 14px">'+((v.plans||[]).map(p => planLines(p, true)).join('') || '<p class="sub">Key chưa có gói nào.</p>')+'</div></div>'
-      + '<div style="margin-top:10px">'+logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})+'</div><p class="help">50 request gần nhất · Cột do người vận hành cho phép</p>';
+    const v = info.view || {}, st = info.stats || {};
+    /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
+     * chuyện thì không có dải nào, và khoảng trắng đó chính là câu trả lời. */
+    const bien = info.expired ? '<div class="note bad">Key đã hết hạn, nên request mới sẽ bị chặn.</div>'
+      : !(v.plans||[]).length ? '<div class="note warn">Key chưa gắn gói nào.</div>'
+      : !v.serving_plan ? '<div class="note bad">Không gói nào còn chỗ cho request kế tiếp.</div>' : '';
+    const lichSu = Number(st.first_at||0) > 0
+      ? two('Lịch sử '+fmtKhoang(st.first_at, st.last_at), 'Gọi cuối '+timeAgoText(st.last_at))
+      : '<span class="muted">Chưa có request nào</span>';
+    out.innerHTML = '<div class="keycard"><div class="nm"><b>'+esc(info.name||'Key không tên')+' '+pill(v.state||info.status, toneClass(v.state_tone), true)+'</b><small>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(info.expires_at))+'</small></div>'
+      + '<div>'+lichSu+'</div>'
+      + '<div class="row-actions">'+btn('Kiểm tra lại', 'sm', 'refresh', 'doCheck()')+'</div></div>'
+      + bien
+      + sectionHead('Hạn mức', '', '')
+      + '<div class="card"><div class="card-pad">'+((v.plans||[]).map(p => planLines(p, true)).join('') || '<p class="sub">Key chưa có gói nào.</p>')+'</div></div>'
+      + daiThongKe(st)
+      + sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', '')
+      + logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})
+      + '<p class="help">50 request gần nhất · Cột do người vận hành cho phép</p>';
   } catch(e){ out.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }
 async function doLogin(){

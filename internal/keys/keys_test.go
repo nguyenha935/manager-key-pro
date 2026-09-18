@@ -192,3 +192,25 @@ func TestMaskKhongLoPhanGiua(t *testing.T) {
 		t.Fatalf("dạng che %q không kết thúc bằng bốn ký tự cuối %q", masked, key.Last4)
 	}
 }
+
+// TestTuChoiKeyKhongCoMa canh phép chốt mã rỗng.
+//
+// Một key không có mã thì không đường nào trỏ tới nó: trang chi tiết, khối gán
+// credential, hệ số riêng đều tra theo mã, và hàng ấy còn đứng đầu danh sách vì
+// nó mới nhất, nên nó làm vỡ luôn trang của key khác. Đã xảy ra thật: mkpdev
+// gọi Create mà quên truyền mã, và trang chi tiết key không dựng được.
+func TestTuChoiKeyKhongCoMa(t *testing.T) {
+	db, userID := newDB(t)
+	for _, ma := range []string{"", "   "} {
+		if _, _, err := Create(db, secret, CreateInput{ID: ma, UserID: userID}); err == nil {
+			t.Fatalf("mã %q phải bị từ chối", ma)
+		}
+	}
+	var dem int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM keys`).Scan(&dem); err != nil {
+		t.Fatal(err)
+	}
+	if dem != 0 {
+		t.Fatalf("bảng keys phải rỗng, có %d hàng", dem)
+	}
+}
