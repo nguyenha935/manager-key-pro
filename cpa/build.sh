@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build binary CLIProxyAPI đã vá.
+# Build binary CLIProxyAPI, bản NGUYÊN GỐC của upstream.
 #
 # Cờ build soi gương đúng .github/workflows/release.yaml của upstream. Hai
 # điều bắt buộc giữ:
@@ -19,23 +19,27 @@ export PATH=/usr/local/go/bin:$PATH
 
 cd "$SRC"
 
-# Bản vá phải thật sự có mặt. Build một cây chưa vá rồi deploy nó là cách
-# lặng lẽ nhất để mất hook mà không ai biết.
-if ! [ -d sdk/api/modelvisibility ]; then
-    echo "Cây nguồn chưa áp bản vá: thiếu sdk/api/modelvisibility. Chạy ./apply.sh trước." >&2
+# CÂY NGUỒN PHẢI SẠCH, và phép canh này đảo chiều so với bản trước.
+#
+# Bản trước đòi bản vá phải có mặt. Không còn bản vá nào, nên điều phải canh
+# giờ là điều ngược lại: không một thay đổi nào trong cây. Cây bẩn nghĩa là có
+# ai đang sửa dở, và build nó rồi deploy là đưa lên máy chủ một thứ không ai
+# đọc. Muốn build một cây có thay đổi thì nói rõ bằng CPA_CHO_CAY_BAN=1.
+if [ -n "$(git status --porcelain)" ] && [ "${CPA_CHO_CAY_BAN:-}" != "1" ]; then
+    echo "Cây nguồn đang có thay đổi chưa cất. Máy chủ phải chạy bản nguyên gốc:" >&2
+    git status --short >&2
+    echo "Cố ý build cây này thì đặt CPA_CHO_CAY_BAN=1." >&2
     exit 1
 fi
 
 TAG="$(git describe --tags --abbrev=0)"
 VERSION="${TAG#v}"
-COMMIT="$(git rev-parse --short HEAD)+modelvisibility"
+COMMIT="$(git rev-parse --short HEAD)"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 mkdir -p "$OUT"
 BIN="$OUT/cli-proxy-api"
 
-echo "== vet"
-go vet ./sdk/api/modelvisibility/ ./internal/pluginhost/
 
 echo "== build $VERSION ($COMMIT)"
 go build -trimpath \

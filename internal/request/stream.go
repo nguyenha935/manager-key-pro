@@ -183,6 +183,10 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 	e.noteQuotaHeaders(in.RequestID, in.ResponseHeaders)
 	f, ok := e.lookup(in.RequestID)
 	if !ok {
+		// Mã request không có trong bộ nhớ. Một lượt liệt kê model đi qua đúng
+		// đường này: máy chủ gọi hook response nhưng không hề gọi
+		// request.intercept_before cho nó, nên không có hàng nào để gắn vào.
+		// Việc lọc danh sách model xử lý TRƯỚC khi vào đây, ở ResponseAfter.
 		return noChange, nil
 	}
 	// Lượt đếm token đã đóng từ cửa vào và không đi qua đây. Bản trước không

@@ -212,7 +212,6 @@ var dispatch = map[string]func(Handlers, []byte) ([]byte, error){
 	"request.complete":                func(h Handlers, payload []byte) ([]byte, error) { return h.Complete(payload) },
 	"usage.handle":                    func(h Handlers, payload []byte) ([]byte, error) { return h.Usage(payload) },
 	"scheduler.pick":                  func(h Handlers, payload []byte) ([]byte, error) { return h.SchedulerPick(payload) },
-	"model.visible":                   func(h Handlers, payload []byte) ([]byte, error) { return h.VisibleModels(payload) },
 	"management.register":             func(h Handlers, _ []byte) ([]byte, error) { return h.ManagementRegister() },
 	"management.handle":               func(h Handlers, payload []byte) ([]byte, error) { return h.ManagementHandle(payload) },
 }
@@ -257,11 +256,8 @@ func RegistrationEnvelope(metadata any) ([]byte, error) {
 			"response_interceptor":        true,
 			"response_stream_interceptor": true,
 			"usage_plugin":                true,
-			// model_visibility là hook do BẢN VÁ của máy chủ thêm vào. Máy chủ
-			// chưa vá bỏ qua cờ này, nên khai nó không làm hỏng bản chưa vá.
-			"model_visibility":         true,
-			"request_lifecycle_plugin": true,
-			"management_api":           true,
+			"request_lifecycle_plugin":    true,
+			"management_api":              true,
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)

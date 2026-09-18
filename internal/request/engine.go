@@ -204,6 +204,63 @@ func (e *Engine) NoteSchedulerRefusal(requestID string, code outcome.Code) {
 	f.SchedulerRefusal = code
 }
 
+// NoteSchedulerRefusalByKey gắn mã từ chối khi KHÔNG có mã request.
+//
+// Hook chọn credential của máy chủ không mang mã request. Bản trước giải bằng
+// một bản vá vào mã nguồn máy chủ; bản này giải bên trong plugin, vì yêu cầu
+// là hạn chế tối đa động chạm vào máy chủ.
+//
+// Phép ghép: trong số request ĐANG chạy của chính key ấy, lấy cái khớp model,
+// chưa chốt, và chưa mang mã từ chối nào. Nhiều cái cùng khớp thì lấy cái MỚI
+// NHẤT, vì hook chọn credential nổ ngay sau khi hàng request vừa mở.
+//
+// VÌ SAO PHÉP GHÉP NÀY ĐÚNG DÙ CÓ VẺ MƠ HỒ. Mỗi request có lượt chọn
+// credential RIÊNG của nó, nên N request bị từ chối thì có N lời gọi tới đây,
+// và mỗi lời gọi gắn mã cho đúng một hàng. Hai request cùng key cùng model thì
+// mã có thể hoán chỗ giữa chúng, nhưng cả hai đều bị từ chối vì cùng một lý do
+// nên hai hàng vẫn mang đúng mã. Số hàng mang mã và mã trên từng hàng đều
+// đúng; chỉ thứ tự ghép giữa hai hàng giống nhau là không xác định.
+//
+// Trả về true khi gắn được, để nơi gọi biết mà không phải đoán.
+func (e *Engine) NoteSchedulerRefusalByKey(keyID, model string, code outcome.Code) bool {
+	if keyID == "" || code == "" {
+		return false
+	}
+	var chọn *flow
+	e.flows.Range(func(_, v any) bool {
+		f, ok := v.(*flow)
+		if !ok || f.KeyID != keyID {
+			return true
+		}
+		// Tên model so trên tên ĐÃ GIẢI nguỵ trang, cùng quy ước với mọi phép
+		// canh khác. Model rỗng ở một trong hai phía thì bỏ vế này: thà ghép
+		// theo key còn hơn không ghép được gì.
+		if model != "" && f.Model != "" && f.Model != model && f.ModelResolved != model {
+			return true
+		}
+		f.mu.Lock()
+		dùngĐược := !f.Finalized && f.SchedulerRefusal == ""
+		f.mu.Unlock()
+		if !dùngĐược {
+			return true
+		}
+		if chọn == nil || f.StartedAt >= chọn.StartedAt {
+			chọn = f
+		}
+		return true
+	})
+	if chọn == nil {
+		return false
+	}
+	chọn.mu.Lock()
+	defer chọn.mu.Unlock()
+	if chọn.Finalized || chọn.SchedulerRefusal != "" {
+		return false
+	}
+	chọn.SchedulerRefusal = code
+	return true
+}
+
 // InFlight đếm số request đang chạy trong bộ nhớ, cho màn hình tổng quan.
 func (e *Engine) InFlight() int {
 	n := 0

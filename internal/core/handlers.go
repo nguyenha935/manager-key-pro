@@ -154,9 +154,16 @@ func (h *Handlers) StreamChunk(payload []byte) ([]byte, error) {
 }
 
 // ResponseAfter nhận thân phản hồi đầy đủ của đường không phải luồng.
+//
+// Hook này mang HAI việc khác nhau, và phần lọc danh sách model đứng trước vì
+// nó nhận ra việc của mình bằng một cửa hẹp: một lượt thực thi thật luôn có
+// model, còn lượt liệt kê model thì không. Nhường thì đi tiếp đường cũ.
 func (h *Handlers) ResponseAfter(payload []byte) ([]byte, error) {
 	if !h.ready() {
 		return okRaw(`{}`)
+	}
+	if thân, đãXử := h.App.lọcDanhSáchModel(payload); đãXử {
+		return okRaw(string(thân))
 	}
 	raw, err := h.App.Engine.Body(payload)
 	if err != nil {
@@ -206,22 +213,6 @@ func (h *Handlers) SchedulerPick(payload []byte) ([]byte, error) {
 	if refusal != nil {
 		log.Printf("[mkp] từ chối chọn credential: %s", refusal.Code)
 		return fail(string(refusal.Code), refusal.Message, refusal.HTTPStatus), nil
-	}
-	return ok(resp)
-}
-
-// VisibleModels lọc danh sách model máy chủ sắp trả về theo key đang gọi.
-//
-// Mọi đường lỗi trả Handled false, tức máy chủ giữ nguyên danh sách. Một
-// cổng liệt kê model không được rỗng đi vì plugin trục trặc.
-func (h *Handlers) VisibleModels(payload []byte) ([]byte, error) {
-	if !h.ready() {
-		return okRaw(`{"Handled":false}`)
-	}
-	resp, err := h.App.VisibleModels(payload)
-	if err != nil {
-		log.Printf("[mkp] lọc danh sách model: %v", err)
-		return okRaw(`{"Handled":false}`)
 	}
 	return ok(resp)
 }

@@ -63,7 +63,13 @@ func main() {
 	fmt.Println("mọi phép kiểm xanh")
 }
 
-// kiemLocModel canh hook model.visible.
+// kiemLocModel canh phép lọc danh sách model, ĐẦU CUỐI.
+//
+// Nó không biết và không cần biết phép lọc chạy bằng cơ chế nào: nó gọi cổng
+// liệt kê model thật rồi đếm. Vì vậy nó sống qua đúng lần đổi cơ chế vừa rồi,
+// từ hook model.visible do bản vá thêm vào sang hook response.intercept_after
+// mà máy chủ đã có. Đó là kiểu phép kiểm đáng viết: canh hành vi, không canh
+// đường thực hiện.
 func kiemLocModel(db *store.DB, base, keyID, plaintext string) int {
 	fmt.Println("\n== lọc danh sách model theo key")
 	datAllowed(db, keyID, "allowed_models", "[]")
