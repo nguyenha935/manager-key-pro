@@ -18,13 +18,11 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/webshared"
 )
 
 //go:embed admin.html
 var adminTemplate string
-
-//go:embed shared.js
-var sharedTemplate string
 
 const (
 	// errCodesPlaceholder là chỗ bảng dịch được thay vào.
@@ -61,16 +59,9 @@ var (
 	adminPage []byte
 )
 
-// SharedJS trả lớp hàm dùng chung đã nhúng bảng dịch mã lỗi.
-//
-// Trang người dùng nhúng đúng chuỗi này, nên hai trang không bao giờ lệch nhau
-// về cách định dạng tiền hay về chữ hiển thị của một mã lỗi.
-func SharedJS() string {
-	sharedOnce.Do(func() {
-		sharedJS = strings.Replace(sharedTemplate, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
-	})
-	return sharedJS
-}
+// SharedJS trả lớp hàm dùng chung. Thân nó đã chuyển sang gói webshared vì
+// luật bậc phụ thuộc: cổng người dùng ở bậc 3 không nhập được gói này ở bậc 5.
+func SharedJS() string { return webshared.JS() }
 
 // AdminHTML trả trang quản trị đã nhúng hai phần là hằng số của bản dựng.
 //

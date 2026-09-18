@@ -128,6 +128,76 @@
     return '';
   }
 
+  // fmtK rút gọn một con số lớn cho chỗ chật.
+  //
+  // Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ hành vi mặc định —
+  // một chữ số cho nghìn, hai cho triệu — vì đó là thứ nhãn trục biểu đồ và ô
+  // tóm tắt token đang dùng. Truyền 0 cho những chỗ chật hơn nữa: nhãn đệm
+  // cạnh số tổng token, nơi "243,3k" vẫn dài hơn cần.
+  //
+  // Dưới 10.000 trả về số thật, không rút gọn: ở khoảng ấy phép rút gọn không
+  // làm nhãn ngắn thêm bao nhiêu mà sai số thì lớn.
+  function fmtK(n, soLe) {
+    n = Number(n || 0);
+    var le = function (mac) { return soLe === undefined ? mac : soLe; };
+    if (Math.abs(n) >= 1e9) return (n / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: le(2) }) + 'B';
+    if (Math.abs(n) >= 1e6) return (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: le(2) }) + 'M';
+    if (Math.abs(n) >= 1e4) return (n / 1e3).toLocaleString('vi-VN', { maximumFractionDigits: le(1) }) + 'k';
+    return fmtTokens(n);
+  }
+
+  // BỘ BA VẼ Ô TỔNG TOKEN. Cả hai trang gọi chung đúng bộ này.
+  //
+  // Bản trước mỗi trang giữ một bản riêng, và bản của cổng người dùng đi sau:
+  // nó chưa tách phần đệm ra khỏi hàng dưới, nên cùng một lượt gọi hiện hai
+  // kiểu ở hai màn hình.
+
+  // tokenBreakdown là HÀNG DƯỚI: chỉ vào và ra. Phần đệm đã rời khỏi đây vì đo
+  // được hàng dưới dài 29 ký tự khi có đệm, trong một ô rộng 214px.
+  function tokenBreakdown(l) {
+    var vao = Number(l.uncached_input || 0), ra = Number(l.output_tokens || 0);
+    var suy = Number(l.reasoning_tokens || 0);
+    // NHÀ CUNG CẤP KHAI TỔNG MÀ KHÔNG TÁCH KHOẢN: mọi khoản bằng 0 trong khi
+    // tổng thì không. Vẽ "↓0 / ↑0" ở đây là nói dối — nó đọc ra "không vào
+    // không ra", còn sự thật là "không biết tách". Suy ra từ chính các khoản
+    // chứ không đọc một cột riêng, để cả hai trang đều đúng.
+    var doc = Number(l.cache_read || 0), ghi = Number(l.cache_write || 0);
+    if (vao + ra + suy + doc + ghi === 0 && Number(l.total_tokens || 0) > 0) {
+      return '<span class="tok-br" title="Nhà cung cấp khai tổng mà không tách khoản">'
+        + 'chưa tách khoản</span>';
+    }
+    var than = '↓' + fmtTokens(vao) + ' / ↑' + fmtTokens(ra + suy);
+    var chu = 'Vào ' + fmtTokens(vao) + ' · Ra ' + fmtTokens(ra + suy);
+    return '<span class="tok-br" title="' + esc(chu) + '">' + than + '</span>';
+  }
+
+  // tokenDem là phần đệm, vẽ ở DÒNG TRÊN ngay sau số Tổng token.
+  //
+  // Trả về chuỗi rỗng khi lượt ấy không có đệm, nên dòng trên không mọc thêm
+  // dấu ngoặc rỗng. Thẻ là <small> chứ không phải <span>: màu và độ dày phải
+  // giữ nguyên như khi nó còn ở hàng dưới, và thứ quyết định màu ấy là lớp
+  // `.two small`, không phải `.tok-br`.
+  //
+  // Nhãn rút gọn không lấy số lẻ, title giữ số đầy đủ: "(↻226.816)" dài 11 ký
+  // tự ngay cạnh số tổng, "(↻227k)" dài 7.
+  function tokenDem(l) {
+    var doc = Number(l.cache_read || 0), ghi = Number(l.cache_write || 0);
+    if (doc <= 0 && ghi <= 0) return '';
+    var trongNgoac = [], chu = [];
+    if (doc > 0) { trongNgoac.push('↻' + fmtK(doc, 0)); chu.push('Đệm dùng lại ' + fmtTokens(doc)); }
+    if (ghi > 0) { trongNgoac.push('+' + fmtK(ghi, 0)); chu.push('Đệm ghi mới ' + fmtTokens(ghi)); }
+    return '<small class="tok-br" title="' + esc(chu.join(' · ')) + '">('
+      + trongNgoac.join(' ') + ')</small>';
+  }
+
+  // oTongToken dựng cả ô: dòng trên là số tổng cộng phần đệm, dòng dưới là vào
+  // và ra. Không bọc dòng trên vào một <b> duy nhất được, vì phần đệm nằm
+  // trong <b> thì nó đậm lên.
+  function oTongToken(l) {
+    return '<div class="two"><div class="tok-head"><b>' + fmtTokens(l.total_tokens) + '</b>'
+      + tokenDem(l) + '</div><small>' + tokenBreakdown(l) + '</small></div>';
+  }
+
   global.Shared = {
     CODES: CODES,
     MICRO: MICRO,
@@ -141,6 +211,10 @@
     fmtMs: fmtMs,
     codeLabel: codeLabel,
     outcomeBadge: outcomeBadge,
-    tokenSourceLabel: tokenSourceLabel
+    tokenSourceLabel: tokenSourceLabel,
+    fmtK: fmtK,
+    tokenBreakdown: tokenBreakdown,
+    tokenDem: tokenDem,
+    oTongToken: oTongToken
   };
 })(window);

@@ -26,7 +26,7 @@ html = io.open(page, encoding='utf-8').read()
 
 # Bảng dịch thật nằm ở tầng Go. Ở đây chỉ cần một đối tượng rỗng: phép kiểm này
 # hỏi về CÚ PHÁP, còn nội dung bảng dịch do phép kiểm Go canh.
-shared = io.open('internal/web/shared.js', encoding='utf-8').read()
+shared = io.open('internal/webshared/shared.js', encoding='utf-8').read()
 shared = shared.replace('/*__ERRCODES__*/{}', '{}')
 html = html.replace('/*__SHARED__*/', shared)
 html = html.replace('/*__ERRCODES__*/{}', '{}')

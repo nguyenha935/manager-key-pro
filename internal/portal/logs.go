@@ -42,11 +42,19 @@ type logRow struct {
 	TokenQuality    string `json:"token_quality"`
 	CostMicro       int64  `json:"cost_micro"`
 	ChargedMicro    int64  `json:"charged_micro"`
-	UncoveredMicro  int64  `json:"uncovered_micro"`
-	SettlementLines int64  `json:"settlement_lines"`
-	LatencyMs       int64  `json:"latency_ms"`
-	TTFTMs          int64  `json:"ttft_ms"`
-	AttemptCount    int64  `json:"attempt_count"`
+	// Hai cột tách khoản đã thu: từ hạn mức gói, hay từ ví. Trang quản trị có
+	// cả hai từ đầu; thiếu chúng thì ô "Đã thu" chỉ nói được một con số gộp.
+	ChargedWalletMicro int64 `json:"charged_wallet_micro"`
+	ChargedQuotaMicro  int64 `json:"charged_quota_micro"`
+	UncoveredMicro     int64 `json:"uncovered_micro"`
+	SettlementLines    int64 `json:"settlement_lines"`
+	// UnclassifiedTokens là phần tổng KHÔNG quy được về khoản nào. Nhà cung cấp
+	// khai một con số tổng mà không tách, nên mọi khoản bằng 0 trong khi tổng
+	// thì không. Không có trường này thì ô Tổng token vẽ "↓0 / ↑0" và nói dối.
+	UnclassifiedTokens int64 `json:"unclassified_tokens"`
+	LatencyMs          int64 `json:"latency_ms"`
+	TTFTMs             int64 `json:"ttft_ms"`
+	AttemptCount       int64 `json:"attempt_count"`
 	// Outcome chỉ có hai giá trị: ok hoặc failed. ErrorCode chỉ khác rỗng khi
 	// failed, và nhãn tiếng Việt của nó do outcome.LabelsJSON cấp cho trang.
 	Outcome    string `json:"outcome"`
@@ -63,7 +71,8 @@ const logColumns = `request_id, started_at, finalized_at, key_id, kind, stream,
 	uncached_input + cache_read + cache_write AS input_tokens,
 	uncached_input, cache_read, cache_write, output_tokens, reasoning_tokens,
 	total_tokens, token_source, token_quality,
-	cost_micro, charged_micro, uncovered_micro, settlement_lines,
+	cost_micro, charged_micro, charged_wallet_micro, charged_quota_micro,
+	uncovered_micro, settlement_lines, unclassified_tokens,
 	CASE WHEN finalized_at IS NULL THEN 0 ELSE finalized_at - started_at END,
 	CASE WHEN first_chunk_at > 0 THEN first_chunk_at - started_at ELSE 0 END,
 	(SELECT COUNT(*) FROM attempts t WHERE t.request_id = request_view.request_id),
@@ -78,8 +87,10 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&row.Kind, &stream, &row.ModelRequested, &row.ModelResolved, &row.Provider,
 		&row.InputTokens, &row.UncachedInput, &row.CacheRead, &row.CacheWrite,
 		&row.OutputTokens, &row.ReasoningTokens, &row.TotalTokens, &row.TokenSource,
-		&row.TokenQuality, &row.CostMicro, &row.ChargedMicro, &row.UncoveredMicro,
-		&row.SettlementLines, &row.LatencyMs, &row.TTFTMs, &row.AttemptCount,
+		&row.TokenQuality, &row.CostMicro, &row.ChargedMicro,
+		&row.ChargedWalletMicro, &row.ChargedQuotaMicro, &row.UncoveredMicro,
+		&row.SettlementLines, &row.UnclassifiedTokens,
+		&row.LatencyMs, &row.TTFTMs, &row.AttemptCount,
 		&row.Outcome, &row.ErrorCode, &row.HTTPStatus); errScan != nil {
 		return row, fmt.Errorf("đọc hàng nhật ký: %w", errScan)
 	}
@@ -151,27 +162,54 @@ const settingUserLogColumns = "user_log_columns"
 // DefaultUserLogColumns là bộ cột mặc định khi người vận hành chưa đặt.
 var DefaultUserLogColumns = []string{"time", "key", "model", "provider", "result", "latency", "input", "output", "cost"}
 
+// logFrameFields là bộ trường LUÔN gửi, bất kể người vận hành tick cột nào.
+//
+// Chúng quyết định TRẠNG THÁI của một dòng chứ không phải một con số: thiếu
+// finalized_at thì mọi dòng hiện "Đang chạy", thiếu kind thì một lượt đếm token
+// hiện như một lượt gọi thật. Bản trước để finalized_at nằm trong cột "time",
+// nên hai ô khác chạy đúng chỉ vì cột ấy tình cờ đang được tick.
+//
+// request_id luôn đi kèm vì trang cần nó để hỏi chi tiết; nó không tiết lộ gì
+// ngoài một mã ngẫu nhiên.
+var logFrameFields = []string{"request_id", "finalized_at", "kind"}
+
 // logColumnFields nối tên cột trên màn hình với các trường JSON nó đọc.
+//
+// PHẢI KHAI ĐÚNG THỨ HÀM VẼ ĐỌC, không phải thứ tên cột gợi ra. restrictLogs
+// xoá mọi trường không khai, và JS viết Number(l.x||0) nên một trường bị xoá in
+// ra số 0 chứ không phải dấu gạch — tức một lời nói dối im lặng. Đo được 6.587
+// dòng đang in "↓0 / ↑0" vì cột "total" chỉ khai total_tokens trong khi ô ấy
+// đọc thêm năm trường nữa.
 var logColumnFields = map[string][]string{
-	"time":        {"started_at", "finalized_at"},
+	"time":        {"started_at"},
 	"key":         {"key_id"},
 	"model":       {"model_requested", "model_resolved"},
 	"provider":    {"provider"},
-	"result":      {"outcome", "error_code", "http_status", "kind"},
+	"result":      {"outcome", "error_code", "http_status"},
 	"attempts":    {"attempt_count", "settlement_lines"},
 	"latency":     {"latency_ms"},
 	"ttft":        {"ttft_ms"},
-	"input":       {"input_tokens", "uncached_input"},
+	"input":       {"input_tokens", "cache_read", "cache_write"},
 	"output":      {"output_tokens"},
 	"reasoning":   {"reasoning_tokens"},
 	"cache_read":  {"cache_read"},
 	"cache_write": {"cache_write"},
-	"total":       {"total_tokens"},
-	"src":         {"token_source", "token_quality"},
-	"cost":        {"cost_micro"},
-	"charged":     {"charged_micro", "uncovered_micro"},
-	"stream":      {"stream"},
-	"rid":         {"request_id"},
+	// Ô Tổng token gọi cả bộ ba vẽ ở shared.js, nên nó đọc SÁU trường chứ không
+	// một. Đây chính là hàng đã hỏng trên bản chạy thật.
+	"total":   {"total_tokens", "uncached_input", "output_tokens", "reasoning_tokens", "cache_read", "cache_write", "unclassified_tokens"},
+	"src":     {"token_source", "token_quality"},
+	"cost":    {"cost_micro"},
+	"charged": {"charged_micro", "uncovered_micro", "cost_micro", "charged_wallet_micro", "charged_quota_micro"},
+	"stream":  {"stream"},
+	"rid":     {"request_id"},
+}
+
+// FieldsOfColumn trả về những trường JSON một cột trên màn hình cần đọc, gồm
+// cả bộ trường khung. Mở ra ngoài gói để phép kiểm đối chiếu hai bề mặt hỏi
+// được: với bộ cột đang dùng thật, JSON có đủ trường cho từng ô hay không.
+func FieldsOfColumn(column string) []string {
+	out := append([]string(nil), logFrameFields...)
+	return append(out, logColumnFields[column]...)
 }
 
 // AllUserLogColumns liệt kê mọi cột người vận hành có thể mở cho trang người
@@ -200,11 +238,13 @@ func (s *Server) userLogColumns() []string {
 	return out
 }
 
-// restrictLogs giữ lại đúng các trường thuộc cột được phép. request_id luôn đi
-// kèm vì trang cần nó để hỏi chi tiết; nó không tiết lộ gì ngoài một mã ngẫu
-// nhiên.
+// restrictLogs giữ lại đúng các trường thuộc cột được phép, cộng bộ trường
+// khung ở logFrameFields.
 func restrictLogs(list []logRow, columns []string) []map[string]any {
-	allowed := map[string]bool{"request_id": true}
+	allowed := map[string]bool{}
+	for _, f := range logFrameFields {
+		allowed[f] = true
+	}
 	for _, c := range columns {
 		for _, f := range logColumnFields[c] {
 			allowed[f] = true
