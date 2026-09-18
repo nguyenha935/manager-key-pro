@@ -76,8 +76,24 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 // Ba manh mối, theo thứ tự chắc chắn giảm dần: cùng key, mốc thời gian nằm
 // trong biên độ, và credential trùng với credential request đã chọn. Cột
 // match_method ghi lại đã ghép bằng cách nào, để chỗ nào ghép nhầm thì soi ra
-// được. Ghép nhầm chỉ ảnh hưởng phần bằng chứng, không ảnh hưởng tiền của lượt
-// đã phục vụ.
+// được.
+//
+// MỘT REQUEST CHỈ ĐƯỢC PHỤC VỤ MỘT LẦN, và luật ấy là manh mối thứ tư.
+//
+// Bản trước xếp candidate theo khoảng cách thời gian rồi trả về candidate ĐẦU
+// TIÊN có credential trùng. Nhiều request của cùng một key chạy song song mà
+// cùng chọn một credential thì MỌI báo cáo đều ghép vào dòng gần nhất. Đo trên
+// dữ liệu thật: 225 request có từ hai lượt THÀNH CÔNG trở lên, cả 225 đều trên
+// cùng một credential, và chúng là lời gọi thật chứ không phải báo cáo trùng vì
+// mỗi lượt có latency riêng, ví dụ 56.012 với 5.951 và 26.443 mili giây trên
+// cùng một dòng. Hệ quả đối xứng: dòng nhận thêm báo hai ba lượt, dòng bị lấy
+// báo không lượt nào. Máy chủ không gửi định danh request trong bản ghi mức
+// dùng nên không ghép chính xác được, nhưng luật trên loại thẳng được candidate
+// đã có lượt thành công trên chính credential ấy.
+//
+// Luật chỉ áp cho báo cáo THÀNH CÔNG. Một request hỏng nhiều credential rồi mới
+// được phục vụ là chuyện thường, nên nhiều báo cáo hỏng trên một request là
+// đúng, không phải dấu hiệu ghép sai.
 func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, selected_auth_id, model_resolved
@@ -96,6 +112,10 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	var (
 		byModel    string
 		candidates []string
+		// đãPhụcVụ là candidate trùng credential nhưng ĐÃ có lượt thành công
+		// trên credential ấy. Giữ lại để nếu mọi candidate đều như vậy thì vẫn
+		// ghép được, nhưng ghi bằng một tên khác để đếm ra được.
+		đãPhụcVụ string
 	)
 	for rows.Next() {
 		var id, authID, model string
@@ -103,7 +123,13 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 			continue
 		}
 		if in.AuthID != "" && authID == in.AuthID {
-			return id, "auth_id"
+			if in.Failed || !e.đãCóLượtThànhCông(id, in.AuthID) {
+				return id, "auth_id"
+			}
+			if đãPhụcVụ == "" {
+				đãPhụcVụ = id
+			}
+			continue
 		}
 		candidates = append(candidates, id)
 		if byModel == "" && (in.Model == "" || tokens.SameModel(model, in.Model)) {
@@ -124,7 +150,34 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	if len(candidates) == 1 {
 		return candidates[0], "time_only"
 	}
+	// Mọi candidate trùng credential đều đã được phục vụ. Còn hai khả năng, và
+	// ta không phân biệt được chúng từ payload: máy chủ báo lại một lượt cũ,
+	// hoặc request thật của báo cáo này chưa kịp mở hàng. Ghép vào candidate
+	// gần nhất như bản trước, nhưng ghi tên khác để đếm được bao nhiêu lượt còn
+	// phải đoán, và để một bản sau có định danh request thật thì con số ấy phải
+	// về không.
+	if đãPhụcVụ != "" {
+		return đãPhụcVụ, "auth_id_guessed"
+	}
 	return "", ""
+}
+
+// đãCóLượtThànhCông nói request này đã có lượt gọi thành công nào trên credential
+// ấy chưa. Một request chỉ được phục vụ một lần, nên có rồi là báo cáo mới KHÔNG
+// thuộc về nó.
+func (e *Engine) đãCóLượtThànhCông(requestID, authID string) bool {
+	var có int
+	err := e.DB.SQL().QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM attempts
+		               WHERE request_id = ? AND auth_id = ? AND failed = 0)`,
+		requestID, authID).Scan(&có)
+	if err != nil {
+		// Lỗi đọc thì cứ ghép như bản trước: mất một manh mối còn hơn mất cả
+		// bằng chứng.
+		logf("hỏi lượt thành công của %s: %v", requestID, err)
+		return false
+	}
+	return có != 0
 }
 
 func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
