@@ -5,11 +5,34 @@ Cây nguồn hiện đứng trên `v7.3.7`. Binary đang chạy: `7.3.7`, dấu
 
 ## Trạng thái gửi ngược lên upstream, cập nhật 2026-09-18
 
-| Bản vá | Trạng thái |
+Hai bản vá, hai PR. Không hơn.
+
+| Bản vá | PR | Base | Dòng xoá |
+|---|---|---|---|
+| `0001-model-visibility-hook.patch` | [#5929](https://github.com/router-for-me/CLIProxyAPI/pull/5929) | `dev` | 6, đều là dòng thật sự được nối lại qua bộ lọc |
+| `0002-plugin-request-id-to-scheduler.patch` | [#5926](https://github.com/router-for-me/CLIProxyAPI/pull/5926) | `dev` | 0 |
+
+### PR thứ ba đã đóng, và vì sao nó không nên có
+
+[PR #5927](https://github.com/router-for-me/CLIProxyAPI/pull/5927) mang mã
+request lên bản ghi mức dùng. Nó **không** là một trong hai bản vá: không có
+tệp nào trong thư mục này, không có trong binary đang chạy, và nó được mở mà
+không ai yêu cầu.
+
+Số đo khiến nó bị đóng ngày 2026-09-18:
+
+| Phép đo | Số |
 |---|---|
-| `0001-model-visibility-hook.patch` | Đã gửi: [PR #5929](https://github.com/router-for-me/CLIProxyAPI/pull/5929) |
-| `0002-plugin-request-id-to-scheduler.patch` | Đã gửi: [PR #5926](https://github.com/router-for-me/CLIProxyAPI/pull/5926) |
-| Mã request trên bản ghi mức dùng (chưa có tệp trong thư mục này) | Đã gửi: [PR #5927](https://github.com/router-for-me/CLIProxyAPI/pull/5927), xếp trên #5926 |
+| Chỗ MKP đọc `PluginRequestID` trên bản ghi mức dùng | 0 |
+| `attempts` phải ghép bằng đường đoán (`auth_id_guessed`) | 0 trên 10.797 |
+| Số tệp nó đụng, so với 2 tệp của #5926 | 7 |
+
+Nó giải một vấn đề chưa từng xảy ra lần nào. Chỗ MKP thật sự dùng mã request
+là `internal/core/app.go`, đọc từ metadata của `scheduler.pick`, tức bản vá
+`0002` ở #5926.
+
+Nhánh còn trên fork (`feat/usage-plugin-request-id`) nên mở lại được, nhưng
+chỉ khi có số đo đòi nó.
 
 ### Vì sao vẫn giữ 0001 chứ không chuyển sang hook chặn response
 
@@ -64,19 +87,58 @@ dạng thân, không dựa vào hai trường ấy.
 
 ---
 
+## LUẬT ĐÓNG GÓP CỦA UPSTREAM, ĐỌC TRƯỚC KHI MỞ PR
+
+Đọc `AGENTS.md` ở gốc kho upstream và `.github/workflows/` trước khi gửi bất
+kỳ PR nào. Hai PR đầu của thư mục này mở khi CHƯA đọc, và nhắm sai base ngay
+từ đầu; máy tự sửa hộ và để lại một dòng bình luận của bot trên mỗi PR.
+
+| Luật | Ai thi hành | Hậu quả khi sai |
+|---|---|---|
+| PR phải nhắm nhánh `dev`, KHÔNG phải `main` | `auto-retarget-main-pr-to-dev.yml` | Bot tự đổi base và bình luận, PR trông như của người không đọc luật |
+| Không đụng `internal/translator/**` | `pr-path-guard.yml` | CI đỏ. Cần đổi thì mở issue, không mở PR |
+| Không sửa `AGENTS.md` | `agents-md-guard.yml` | **PR bị tự ĐÓNG** |
+| Giữ thay đổi nhỏ và đơn giản (KISS) | người bảo trì | PR to không ai xem. `0001` là 14 tệp, nên thân PR phải giải trình TỪNG tệp |
+| Chú thích chỉ tiếng Anh; gặp chú thích không phải tiếng Anh thì dịch | người bảo trì | |
+| `internal/runtime/executor/` chỉ chứa executor và unit test của nó; helper để dưới `helps/` | người bảo trì | |
+| Không `log.Fatal`; dùng logrus; không để lộ bí mật trong log | người bảo trì | |
+| Biến bị che thì thêm hậu tố theo hàm (`errStart := ...`) | người bảo trì | |
+| Không đặt timeout sau khi đã nối được upstream | người bảo trì | |
+| Không `time.Sleep` theo giờ thật trong test TTL hay thứ tự | người bảo trì | |
+
+### CI CỦA HỌ CHỈ BUILD, KHÔNG CHẠY TEST
+
+`pr-test-build.yml` chạy đúng `go build -o test-output ./cmd/server`. Không có
+`go test` ở đâu cả, dù `AGENTS.md` đòi `go test ./...`. Nghĩa là **dấu xanh
+trên PR không nói gì về test**, và phải tự chạy rồi ghi kết quả vào thân PR.
+
+Số đo ngày 2026-09-18: gói `internal/runtime/executor` **flaky trên chính
+`dev` nguyên bản**, không cần bản vá nào: chạy 3 lần thì 1 lần đỏ, và mỗi lần
+đỏ một test khác, đều là test websocket theo thời gian. Thấy nó đỏ thì đừng
+vội nhận là lỗi của mình: chạy lại trên `dev` trắng trước đã.
+
+### Cái bẫy gofmt: chú thích chèn giữa nhóm hằng số
+
+`gofmt` căn lề dấu `=` theo TỪNG khối liền nhau, và một dòng chú thích CẮT
+khối ấy làm hai. Chèn chú thích vào giữa nhóm là làm cả nhóm bị căn lại, nên
+những hằng số không liên quan hiện ra trong diff thành xoá rồi thêm.
+
+Đã xảy ra thật ở #5929: `MethodModelStatic` và `MethodModelForAuth` hiện thành
+hai dòng đỏ chỉ vì lệch một dấu cách, khiến người xem phải dừng lại kiểm có
+mất hằng số nào không. Sửa bằng cách đặt hằng số mới kèm chú thích xuống CUỐI
+nhóm.
+
+Đo cho chắc rằng đổi chỗ như vậy không đổi bản đang chạy: build hai bản với
+cùng `BuildDate` và thêm `-buildid=`, rồi so sha256. Ngày 2026-09-18 hai bản
+cho ra **cùng một sha256**, nên không phải deploy lại. Thiếu `-buildid=` thì
+sha luôn khác, vì Go suy build id từ chính byte của mã nguồn.
+
 ## Hai bản vá
 
 | Bản vá | Cho việc gì |
 |---|---|
 | `0001-model-visibility-hook.patch` | Lọc danh sách model theo người gọi |
 | `0002-plugin-request-id-to-scheduler.patch` | Đưa mã request tới hook chọn credential |
-
-Bản vá thứ ba gửi ở PR #5927 chưa được sinh thành tệp trong thư mục này, vì nó
-chỉ có nghĩa khi #5926 đã vào. Sinh lại từ nhánh khi cần:
-
-```bash
-git -C /root/dev/cliproxyapi-src diff feat/plugin-request-id-metadata..feat/usage-plugin-request-id
-```
 
 ---
 

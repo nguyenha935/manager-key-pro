@@ -470,19 +470,15 @@ index 80884fe3..42b19d94 100644
  		return false
  	}
 diff --git a/sdk/pluginabi/types.go b/sdk/pluginabi/types.go
-index 11f28fc9..12967e67 100644
+index 11f28fc9..0e44cf0b 100644
 --- a/sdk/pluginabi/types.go
 +++ b/sdk/pluginabi/types.go
-@@ -39,8 +39,10 @@ const (
- 	MethodPluginShutdown    = "plugin.shutdown"
- 
+@@ -41,6 +41,8 @@ const (
  	MethodModelRegister = "model.register"
--	MethodModelStatic   = "model.static"
--	MethodModelForAuth  = "model.for_auth"
+ 	MethodModelStatic   = "model.static"
+ 	MethodModelForAuth  = "model.for_auth"
 +	// MethodModelVisible narrows the model list a caller may see.
 +	MethodModelVisible = "model.visible"
-+	MethodModelStatic  = "model.static"
-+	MethodModelForAuth = "model.for_auth"
  
  	MethodAuthIdentifier = "auth.identifier"
  	MethodAuthParse      = "auth.parse"
