@@ -32,10 +32,13 @@ const (
 	// Bản trước KHÔNG có nó, nên trang gọi Shared.fmtVND ở màn hình Ví mà Shared
 	// chưa bao giờ tồn tại. Đo trên trang đang phục vụ thật: "fmtVND" xuất hiện
 	// đúng một lần — chính chỗ gọi — còn "Shared =" thì không lần nào.
-	sharedPlaceholder   = "/*__SHARED__*/"
-	bgPlaceholder       = "/*__BGSTYLE__*/"
-	basePlaceholder     = "__MKP_BASE__"
-	telegramPlaceholder = "__MKP_TELEGRAM_BOT__"
+	sharedPlaceholder = "/*__SHARED__*/"
+	// sharedCSSPlaceholder là chỗ khối CSS dùng chung được thay vào. Cùng một
+	// khối với trang quản trị, nên hai trang không lệch nhau về giao diện.
+	sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
+	bgPlaceholder        = "/*__BGSTYLE__*/"
+	basePlaceholder      = "__MKP_BASE__"
+	telegramPlaceholder  = "__MKP_TELEGRAM_BOT__"
 )
 
 // settingTelegramBotUsername là TÊN con bot, khác với token của nó. Login
@@ -62,6 +65,7 @@ func pageWithLabels() string {
 		// bảng dịch và webshared.JS đã thay chỗ ấy rồi. Thay trước thì phép thay
 		// ở trên sẽ với vào bên trong nó.
 		pageBase = strings.Replace(pageBase, sharedPlaceholder, webshared.JS(), 1)
+		pageBase = strings.Replace(pageBase, sharedCSSPlaceholder, webshared.CSS(), 1)
 	})
 	return pageBase
 }

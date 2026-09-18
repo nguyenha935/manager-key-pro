@@ -63,7 +63,9 @@ say "không trang nào được tải tài nguyên từ mạng"
 # NGOẠI LỆ DUY NHẤT, khai tên: thẻ script của Telegram. Không tự phục vụ được vì
 # chữ ký đăng nhập do phía Telegram cấp, nên nó phải tới từ telegram.org.
 NGOAI_LE='https://telegram\.org/js/telegram-widget\.js'
-for page in internal/web/admin.html internal/portal/portal.html; do
+# shared.css NẰM TRONG DANH SÁCH: khối CSS dùng chung đã rời khỏi hai tệp trang,
+# nên quét mỗi hai tệp ấy là bỏ sót đúng chỗ một @import hay url(http...) sẽ nằm.
+for page in internal/web/admin.html internal/portal/portal.html internal/webshared/shared.css; do
 	[ -f "$page" ] || continue
 	if grep -nE 'src="http|href="http|@import|//cdn\.|\.src *= *.https?:|\.src *= *..//' "$page" \
 		| grep -vE "$NGOAI_LE"; then
