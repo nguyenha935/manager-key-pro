@@ -116,6 +116,90 @@ func (probeCóBể) Probe(_ context.Context, _ Host, cred Credential, _ int64) (
 	return []Observation{o}, nil
 }
 
+// NGUỒN BỊ ĐỘNG KHÔNG ĐƯỢC DỊCH MỐC THỬ.
+//
+// attempted_at nghĩa là "ta đã GỌI API hạn mức của nhà cung cấp", và nó là cơ
+// sở của sàn ba mươi giây cùng khoảng nghỉ sau thất bại. Một con số đọc từ tiêu
+// đề của một phản hồi thường không gọi ai cả.
+//
+// Đo trên máy thật: hai credential codex mang dấu thất bại hơn hai vạn lần có
+// attempted_at MỚI NHẤT trong cả đàn, chỉ vì một request thật vừa đi qua chúng,
+// nên thứ tự "lâu chưa thử nhất trước" đẩy chúng xuống cuối và vòng dò không
+// bao giờ tới. Bảy credential có nguồn bị động đều nằm trong hình ấy; kiro và
+// antigravity thì không, vì chúng không có nguồn bị động. Vòng vẫn quay, nhưng
+// quay thiếu đúng nhóm cần nhất.
+func TestNguồnBịĐộngKhôngDịchMốcThử(t *testing.T) {
+	db := mởDB(t)
+	thêmCredential(t, db, "cre-1", "codex", "oauth", "")
+
+	// Một lần dò CHỦ ĐỘNG lúc 1.000: mốc thử phải là 1.000.
+	chủ := FromRemainingPercent(50, DimPercent)
+	chủ.AuthID, chủ.Scope, chủ.Source = "cre-1", "primary", "probe:codex"
+	if err := Save(db, chủ, 1_000); err != nil {
+		t.Fatalf("ghi bản chụp chủ động: %v", err)
+	}
+	hàng, _ := Load(db, "cre-1")
+	if len(hàng) != 1 || hàng[0].AttemptedAt != 1_000 {
+		t.Fatalf("sau lần dò chủ động, mốc thử = %+v, muốn 1000", hàng)
+	}
+
+	// Rồi một con số BỊ ĐỘNG tới lúc 9.000.000: observed_at phải tiến, mốc thử
+	// phải ĐỨNG YÊN.
+	bị := FromRemainingPercent(40, DimPercent)
+	bị.AuthID, bị.Scope, bị.Source = "cre-1", "primary", "header:codex"
+	if err := SaveObserved(db, bị, 9_000_000); err != nil {
+		t.Fatalf("ghi bản chụp bị động: %v", err)
+	}
+	hàng, _ = Load(db, "cre-1")
+	if len(hàng) != 1 {
+		t.Fatalf("mong một bể, ra %d", len(hàng))
+	}
+	if hàng[0].ObservedAt != 9_000_000 {
+		t.Errorf("observed_at = %d, muốn 9.000.000: con số bị động vẫn là một lần ĐỌC ĐƯỢC",
+			hàng[0].ObservedAt)
+	}
+	if hàng[0].AttemptedAt != 1_000 {
+		t.Errorf("attempted_at = %d, muốn giữ 1.000: nguồn bị động không gọi ai"+
+			" nên không được dịch mốc thử", hàng[0].AttemptedAt)
+	}
+	if pct, _ := hàng[0].PercentUsed(); pct != 60 {
+		t.Errorf("mức đã dùng = %v, muốn 60 của con số bị động mới", pct)
+	}
+}
+
+// Và một credential CHỈ có nguồn bị động vẫn phải vào được vòng dò, chứ không
+// bị mốc thử bằng không loại ra.
+func TestChỉCóNguồnBịĐộngVẫnVàoVòngDò(t *testing.T) {
+	db := mởDB(t)
+	thêmCredential(t, db, "aaa-co-bi-dong", "codex", "oauth", "")
+	thêmCredential(t, db, "zzz-vua-do-chu-dong", "codex", "oauth", "")
+
+	bị := FromRemainingPercent(40, DimPercent)
+	bị.AuthID, bị.Scope, bị.Source = "aaa-co-bi-dong", "primary", "header:codex"
+	if err := SaveObserved(db, bị, 9_000_000); err != nil {
+		t.Fatal(err)
+	}
+	chủ := FromRemainingPercent(40, DimPercent)
+	chủ.AuthID, chủ.Scope, chủ.Source = "zzz-vua-do-chu-dong", "primary", "probe:codex"
+	if err := Save(db, chủ, 8_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	targets, err := TargetsProbeable(db)
+	if err != nil {
+		t.Fatalf("liệt kê mục tiêu: %v", err)
+	}
+	if len(targets) != 2 {
+		t.Fatalf("mong 2 mục tiêu, ra %d", len(targets))
+	}
+	// Credential chỉ có nguồn bị động có mốc thử 0, tức LÂU NHẤT, nên nó đứng
+	// đầu: nó là cái chưa từng được dò thật.
+	if targets[0].AuthID != "aaa-co-bi-dong" {
+		t.Errorf("mục tiêu đầu là %q, muốn credential chưa từng được dò chủ động",
+			targets[0].AuthID)
+	}
+}
+
 // CỬA SỔ MỖI LƯỢT PHẢI QUAY VÒNG.
 //
 // Bản trước xếp "chưa dò lần nào trước", và nó chỉ đúng ở lượt quét nguội đầu:
