@@ -105,7 +105,7 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .seg{display:inline-flex;padding:2px;gap:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg-primary);flex-wrap:wrap}
 .seg button{border:0;background:transparent;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-secondary);white-space:nowrap}
 .seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;font:600 11px/1.6 var(--font-body);background:var(--bg-tertiary);color:var(--text-secondary);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;font:600 11px/1.6 var(--font-body);letter-spacing:normal;background:var(--bg-tertiary);color:var(--text-secondary);white-space:nowrap}
 .pill.ok{color:var(--ok);background:var(--ok-soft)}
 .pill.warn{color:var(--warn);background:var(--warn-soft)}
 .pill.bad{color:var(--bad);background:var(--bad-soft)}
@@ -593,7 +593,7 @@ function masthead(eyebrow, title, lede, dock){
 }
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
 function pageTabs(tabs, on, onPick){
-  return '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+n+'</span>':'')+'</button>').join('')+'</div>';
+  return '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+fmtInt(n)+'</span>':'')+'</button>').join('')+'</div>';
 }
 function sectionHead(title, count, status, tools, tone, tight){
   return '<div class="section-head'+(tight?' tight':'')+'"><div class="section-title"><h2'+(tight?' class="s"':'')+'>'+title+'</h2>'+(count?'<span class="count">'+count+'</span>':'')

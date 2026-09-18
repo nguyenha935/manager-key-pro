@@ -47,9 +47,12 @@ go build -buildvcs=false -o "$ROOT/mkpdev" ./cmd/mkpdev
 CHU_KEY=$(sqlite3 "$ROOT/mkp.db" \
     "SELECT user_id FROM settlements GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1")
 if [ -n "$CHU_KEY" ]; then
-    MKP_UI_KEY=$("$ROOT/mkpdev" -db "$ROOT/mkp.db" -test-key "$CHU_KEY" | tail -1)
-    export MKP_UI_KEY
-    echo "   đã đặt lại chuỗi key thử trong bản sao cho $CHU_KEY"
+    THU=$("$ROOT/mkpdev" -db "$ROOT/mkp.db" -test-user "$CHU_KEY")
+    MKP_UI_KEY=$(printf '%s\n' "$THU" | sed -n 's/^key=//p')
+    MKP_UI_USER=$(printf '%s\n' "$THU" | sed -n 's/^user=//p')
+    MKP_UI_PASS=$(printf '%s\n' "$THU" | sed -n 's/^pass=//p')
+    export MKP_UI_KEY MKP_UI_USER MKP_UI_PASS
+    echo "   đã đặt lại chuỗi key và mật khẩu thử trong bản sao cho $CHU_KEY"
 else
     echo "   bản sao không có dòng chốt nào, bỏ phần soi trang kiểm tra key" >&2
 fi
