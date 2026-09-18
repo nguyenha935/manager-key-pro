@@ -52,7 +52,9 @@ func (e *Engine) noteQuotaHeaders(requestID string, headers map[string][]string)
 	nguồn := make([]string, 0, len(obs))
 	for _, o := range obs {
 		o.AuthID = authID
-		if errSave := quota.Save(e.DB, o, now); errSave != nil {
+		// SaveObserved, KHÔNG Save: đường này đọc tiêu đề của một phản hồi
+		// thường, nó không gọi API hạn mức nào nên nó không được dịch mốc thử.
+		if errSave := quota.SaveObserved(e.DB, o, now); errSave != nil {
 			log.Printf("[mkp] ghi hạn mức từ tiêu đề %s: %v", authID, errSave)
 			return
 		}

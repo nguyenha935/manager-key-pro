@@ -20,12 +20,42 @@ const MinRetryMillis = 30_000
 // Save ghi một quan sát. Nó ghi cả mốc THỬ, nên một lần dò trót lọt cũng khoá
 // cửa ba mươi giây y như một lần dò lỗi.
 func Save(db *store.DB, o Observation, now int64) error {
+	return save(db, o, now, true)
+}
+
+// SaveObserved ghi một quan sát đọc được mà KHÔNG gọi ai, tức nguồn bị động đọc
+// hạn mức từ tiêu đề của một phản hồi thường.
+//
+// VÌ SAO PHẢI TÁCH KHỎI Save. attempted_at nghĩa là "ta đã GỌI API hạn mức của
+// nhà cung cấp", và nó là cơ sở của sàn ba mươi giây cùng khoảng nghỉ sau thất
+// bại, tức của việc không gọi nhà cung cấp quá dày. Một con số đọc từ tiêu đề
+// phản hồi không gọi ai cả.
+//
+// Đo được hậu quả của việc trộn hai thứ ấy: hai credential codex mang dấu thất
+// bại có attempted_at mới nhất trong cả đàn, chỉ vì một request thật vừa đi qua
+// chúng, nên thứ tự "lâu chưa thử nhất trước" đẩy chúng xuống cuối và vòng dò
+// không bao giờ tới. Bảy credential codex có nguồn bị động đều nằm trong hình
+// ấy, còn kiro và antigravity thì không, vì chúng không có nguồn bị động. Cái
+// vòng quay vẫn quay, nhưng quay thiếu đúng nhóm cần nhất.
+func SaveObserved(db *store.DB, o Observation, now int64) error {
+	return save(db, o, now, false)
+}
+
+func save(db *store.DB, o Observation, now int64, chủĐộng bool) error {
 	if db == nil || strings.TrimSpace(o.AuthID) == "" {
 		return fmt.Errorf("thiếu cơ sở dữ liệu hoặc định danh credential")
 	}
 	var pct any
 	if o.RemainingPercent != nil {
 		pct = *o.RemainingPercent
+	}
+	// Nguồn bị động giữ nguyên attempted_at đang có: nó không gọi ai nên nó
+	// không có quyền dịch cái mốc ấy, kể cả lên hay xuống.
+	đặtMốcThử := "attempted_at = excluded.attempted_at"
+	mốcThử := now
+	if !chủĐộng {
+		đặtMốcThử = "attempted_at = credential_quota.attempted_at"
+		mốcThử = 0
 	}
 	_, err := db.SQL().Exec(`
 		INSERT INTO credential_quota (
@@ -42,11 +72,11 @@ func Save(db *store.DB, o Observation, now int64) error {
 		    source = excluded.source,
 		    reset_at = excluded.reset_at,
 		    observed_at = excluded.observed_at,
-		    attempted_at = excluded.attempted_at,
+		    `+đặtMốcThử+`,
 		    fail_count = 0,
 		    fail_note = ''`,
 		o.AuthID, o.Scope, o.Used, o.Total, pct, boolInt(o.Unlimited),
-		string(o.Dimension), o.Source, o.ResetAt, now, now)
+		string(o.Dimension), o.Source, o.ResetAt, now, mốcThử)
 	if err != nil {
 		return fmt.Errorf("ghi hạn mức credential: %w", err)
 	}
