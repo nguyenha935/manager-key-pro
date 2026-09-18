@@ -76,9 +76,15 @@ func TestMaTuChoiCuaSchedulerSongToiLucChot(t *testing.T) {
 	}
 }
 
-// TestThieuMaRequestThiLuiVeNhuCu canh máy chủ CHƯA vá: thiếu khoá thì mọi thứ
-// vẫn chạy, chỉ là nhãn lùi về mã suy từ máy chủ.
-func TestThieuMaRequestThiLuiVeNhuCu(t *testing.T) {
+// TestKhongCoMaRequestNhanVanSong là ĐƯỜNG CHÍNH, không phải đường lùi.
+//
+// Máy chủ bản nguyên gốc không đưa mã request tới hook chọn credential. Bản
+// trước giải bằng một bản vá vào mã nguồn máy chủ; bản này ghép theo key và
+// model trong bộ nhớ của chính plugin, nên nhãn sống mà không cần vá gì.
+//
+// Phép kiểm này trước đây canh điều NGƯỢC LẠI: thiếu mã request thì nhãn mất.
+// Đó là hành vi cũ, và nó đúng vào lúc ấy. Nay nó là điều phải KHÔNG xảy ra.
+func TestKhongCoMaRequestNhanVanSong(t *testing.T) {
 	h := newHarness(t)
 	h.attachCredit(1_000_000)
 	h.chanNhaCungCap()
@@ -95,11 +101,39 @@ func TestThieuMaRequestThiLuiVeNhuCu(t *testing.T) {
 	}
 
 	ma := h.requestRow(reqID).ErrorCode
+	if ma != string(outcome.CodeProviderNotAllowed) {
+		t.Fatalf("mã = %q, muốn %q: không có mã request thì phép ghép theo"+
+			" key và model phải đỡ, nếu không thì hàng này đổ lỗi cho nhà"+
+			" cung cấp về một lần chặn của chính plugin",
+			ma, outcome.CodeProviderNotAllowed)
+	}
+}
+
+// Không có request nào đang chạy của key ấy thì KHÔNG gắn bừa, và đường chốt
+// vẫn phải ra một mã chứ không được rỗng.
+func TestKhongCoRequestDangChayThiKhongGanBua(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(1_000_000)
+	h.chanNhaCungCap()
+
+	// Chọn credential mà KHÔNG mở hàng request nào trước đó.
+	h.pickWithMeta("", nil)
+
+	const reqID = "req-mo-sau"
+	h.admitByHeader(reqID)
+	if _, err := h.engine.Complete(mustJSON(t, map[string]any{
+		"RequestID": reqID, "Outcome": "failed", "StatusCode": 403,
+		"Error": "upstream hong",
+	})); err != nil {
+		t.Fatalf("lượt kết thúc: %v", err)
+	}
+
+	ma := h.requestRow(reqID).ErrorCode
 	if ma == string(outcome.CodeProviderNotAllowed) {
-		t.Fatal("không có mã request mà vẫn gắn được nhãn của plugin")
+		t.Fatal("dán nhãn từ chối lên một request mở SAU lần từ chối")
 	}
 	if ma == "" {
-		t.Fatal("mất luôn cả mã cũ, tức phép lùi làm hỏng đường chốt")
+		t.Fatal("mất luôn cả mã cũ, tức phép ghép làm hỏng đường chốt")
 	}
 }
 

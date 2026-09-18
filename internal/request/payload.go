@@ -21,6 +21,12 @@ type InterceptPayload struct {
 	RequestedModel string              `json:"RequestedModel"`
 	Stream         bool                `json:"Stream"`
 	Headers        map[string][]string `json:"Headers"`
+	// RequestHeaders là header GỐC của client, và nó CHỈ có ở hook
+	// response.intercept_after: máy chủ đặt hai tên khác nhau cho hai hook.
+	// Khác biệt không chỉ là tên. Headers là header đã viết lại để gửi lên
+	// nhà cung cấp, còn RequestHeaders là thứ client thật sự gửi tới, tức chỗ
+	// duy nhất còn chuỗi key của người gọi.
+	RequestHeaders map[string][]string `json:"RequestHeaders"`
 	// ResponseHeaders là tiêu đề THÔ của nhà cung cấp, cùng nguồn mà bộ thu
 	// hạn mức của chính máy chủ dùng.
 	ResponseHeaders map[string][]string `json:"ResponseHeaders"`

@@ -18,6 +18,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -531,15 +532,12 @@ type pickPayload struct {
 	} `json:"Options"`
 }
 
-// metaPluginRequestID là khoá máy chủ ĐÃ VÁ đặt mã request vào.
+// metaPluginRequestID là khoá mã request, NẾU máy chủ có đặt.
 //
-// Hook chọn credential vốn không mang mã request nào, nên một lần từ chối ở đó
-// không nối được về hàng request mà chính plugin vừa mở ở cổng vào: hàng ấy
-// chốt bằng mã suy từ lượt kết thúc của máy chủ, tức upstream_rejected, tức đổ
-// lỗi cho nhà cung cấp về một lần chặn của chính hệ này.
-//
-// Máy chủ chưa vá không đặt khoá này. Khi đó mọi thứ vẫn chạy, chỉ là nhãn lùi
-// về như cũ.
+// Máy chủ bản nguyên gốc KHÔNG đặt khoá này: hook chọn credential của nó không
+// mang mã request nào. Đường không có mã request là đường CHÍNH, và
+// Engine.NoteSchedulerRefusalByKey lo nó. Khoá này chỉ là đường nhanh cho một
+// máy chủ có đặt, và giữ lại vì đọc một khoá không tốn gì.
 const metaPluginRequestID = "plugin_request_id"
 
 // Pick chọn credential cho một request.
@@ -565,13 +563,37 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 			}
 		}(req.Provider, req.Candidates)
 	}
-	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, crypto.HashKey(plaintext))
+	băm := crypto.HashKey(plaintext)
+	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
 	if refusal != nil {
-		if id, _ := req.Options.Metadata[metaPluginRequestID].(string); id != "" {
-			a.Engine.NoteSchedulerRefusal(id, refusal.Code)
-		}
+		a.ghiMãTừChối(băm, req.PickRequest.Model, refusal.Code, req.Options.Metadata)
 	}
 	return resp, refusal, err
+}
+
+// ghiMãTừChối nối một lần từ chối của cổng chọn credential về hàng request.
+//
+// Hai đường, và đường thứ hai là đường chính: máy chủ bản nguyên gốc không đưa
+// mã request tới hook này, nên phép ghép theo key và model trong
+// Engine.NoteSchedulerRefusalByKey mới là thứ chạy thật. Đọc khoá metadata
+// trước vì nếu có thì nó chính xác hơn, và đọc một khoá không tốn gì.
+//
+// Không nối được thì IM LẶNG lùi về nhãn cũ. Một lần từ chối đã tới client
+// rồi; chuyện còn lại chỉ là hàng trong sổ mang mã nào, và làm hỏng đường trả
+// lời vì một cái nhãn là đổi sai chiều.
+func (a *App) ghiMãTừChối(keyHash, model string, code outcome.Code, meta map[string]any) {
+	if a.Engine == nil {
+		return
+	}
+	if id, _ := meta[metaPluginRequestID].(string); id != "" {
+		a.Engine.NoteSchedulerRefusal(id, code)
+		return
+	}
+	key, errKey := keys.ByHash(a.DB, keyHash)
+	if errKey != nil {
+		return
+	}
+	a.Engine.NoteSchedulerRefusalByKey(key.ID, model, code)
 }
 
 // portPattern đọc số cổng máy chủ nghe từ tệp cấu hình của nó.
