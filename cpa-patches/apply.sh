@@ -6,7 +6,7 @@
 set -euo pipefail
 
 SRC="${CPA_SRC:-/root/dev/cliproxyapi-src}"
-TAG="${1:-v7.2.151}"
+TAG="${1:-v7.3.7}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cd "$SRC"
