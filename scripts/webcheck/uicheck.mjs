@@ -304,6 +304,76 @@ if (!keyDeThu) {
   }
 }
 
+/* ---------------------------------------------- một thanh, không bày chữ
+ *
+ * Ô hạn mức trong khối "Gán credential cố định cho key này" phải là ĐÚNG MỘT
+ * thanh. Bản trước vẽ mọi bể bằng quotaCell, mỗi bể ba dòng kèm tên nguồn và
+ * mốc đọc, nên một credential antigravity bốn bể thành mười hai dòng chữ trong
+ * một hàng bảng.
+ *
+ * Và trước đó nó còn không vẽ nổi một thanh nào: renderKeyPage không nạp
+ * /quota, nên _quotaRows rỗng và ô luôn rơi xuống nhánh chữ dự phòng. Chốt này
+ * canh cả hai điều, vì một hàm vẽ đúng mà dữ liệu không tới thì vẫn là ô sai. */
+const thanhHanMuc = await page.evaluate(async () => {
+  const r = await apiGet('/keys');
+  const id = ((r.keys || [])[0] || {}).id;
+  if (!id) return { boQua: 'không đọc được key nào' };
+  await navigate('key', id);
+  await new Promise(r => setTimeout(r, 2600));
+  const t = [...document.querySelectorAll('button')].find(e => /Nhà cung cấp/i.test(e.innerText));
+  if (t) t.click();
+  await new Promise(r => setTimeout(r, 2000));
+  // Dữ liệu hạn mức PHẢI tới được trang này.
+  const soBanChup = (typeof _quotaRows === 'undefined' ? [] : _quotaRows).length;
+  const s = document.querySelector('label.t .toggle span');
+  if (s) s.click();
+  await new Promise(r => setTimeout(r, 1600));
+  // Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
+  const cre = (_cpaAuths || []).map(a => [a, quotaOf(a.id).length])
+    .sort((x, y) => y[1] - x[1])[0];
+  if (!cre || !cre[1]) return { boQua: 'không credential nào có bản chụp hạn mức', soBanChup };
+  const o = [...document.querySelectorAll('#bd-picker input[type=checkbox]')]
+    .find(i => i.value === cre[0].id || String(i.value).endsWith(cre[0].id));
+  if (!o) return { boQua: 'không thấy ô tick cho ' + cre[0].id, soBanChup };
+  o.click();
+  const g = [...document.querySelectorAll('button')].find(e => /Gán các credential/i.test(e.innerText));
+  if (g) g.click();
+  await new Promise(r => setTimeout(r, 1800));
+  const ths = [...document.querySelectorAll('#bd-table th')].map(x => x.innerText.trim());
+  const i = ths.findIndex(x => /hạn mức còn lại/i.test(x));
+  const tr = document.querySelector('#bd-table tbody tr');
+  if (!tr || i < 0) return { boQua: 'không dựng được hàng gán', ths, soBanChup };
+  const td = tr.children[i];
+  return {
+    soBanChup, soBe: cre[1],
+    chu: td.innerText.trim(),
+    soDong: td.innerText.split('\n').filter(Boolean).length,
+    soThanh: td.querySelectorAll('.meter').length,
+    title: (td.querySelector('[title]') || {}).title || '',
+  };
+});
+if (thanhHanMuc.boQua) {
+  console.log('    bỏ qua chốt thanh hạn mức:', thanhHanMuc.boQua,
+              '· bản chụp tới trang key:', thanhHanMuc.soBanChup);
+  ok('dữ liệu hạn mức tới được trang chi tiết key', (thanhHanMuc.soBanChup || 0) > 0,
+     'renderKeyPage không nạp /quota nên ô luôn rơi xuống chữ dự phòng');
+} else {
+  console.log('    ô hạn mức:', JSON.stringify(thanhHanMuc.chu),
+              '· bể:', thanhHanMuc.soBe, '· title:', JSON.stringify(thanhHanMuc.title));
+  ok('dữ liệu hạn mức tới được trang chi tiết key', thanhHanMuc.soBanChup > 0);
+  ok('ô hạn mức có ĐÚNG một thanh', thanhHanMuc.soThanh === 1,
+     'có ' + thanhHanMuc.soThanh + ' thanh');
+  ok('ô hạn mức chỉ một dòng chữ, không bày ra nhiều dòng', thanhHanMuc.soDong === 1,
+     JSON.stringify(thanhHanMuc.chu));
+  ok('ô hạn mức nói phần CÒN LẠI', /còn lại/.test(thanhHanMuc.chu),
+     JSON.stringify(thanhHanMuc.chu));
+  if (thanhHanMuc.soBe > 1) {
+    ok('chi tiết nhiều bể nằm trong title chứ không hiện ra',
+       thanhHanMuc.title.split('·').length >= thanhHanMuc.soBe,
+       JSON.stringify(thanhHanMuc.title));
+  }
+}
+
 // ---------------------------------------------- trang hệ thống
 await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);
