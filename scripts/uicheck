@@ -30,7 +30,7 @@ trap don_dep EXIT
 echo "== dựng bản sao dữ liệu"
 don_dep
 rm -rf "$ROOT" && mkdir -p "$ROOT"
-sqlite3 "$DB_THAT" ".backup $ROOT/mkp.db"
+scripts/sqlq --backup "$DB_THAT" "$ROOT/mkp.db"
 echo "   $(du -h "$ROOT/mkp.db" | cut -f1) tại $ROOT/mkp.db"
 
 echo "== dựng và chạy mkpdev"
@@ -44,7 +44,7 @@ go build -buildvcs=false -o "$ROOT/mkpdev" ./cmd/mkpdev
 # bản sao rồi truyền chuỗi mới qua biến môi trường: lịch sử vốn đã gắn vào key
 # ấy nên không một hàng chốt nào bị đụng tới. Chuỗi sống đúng một lần chạy và
 # chết cùng bản sao.
-CHU_KEY=$(sqlite3 "$ROOT/mkp.db" \
+CHU_KEY=$(scripts/sqlq "$ROOT/mkp.db" \
     "SELECT user_id FROM settlements GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1")
 if [ -n "$CHU_KEY" ]; then
     THU=$("$ROOT/mkpdev" -db "$ROOT/mkp.db" -test-user "$CHU_KEY")
