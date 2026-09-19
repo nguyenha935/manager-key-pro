@@ -181,6 +181,13 @@ func keysUpdate(a *App, c *Ctx) (any, error) {
 	if in.ID == "" {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
+	// Chủ mới phải tồn tại. Cùng phép canh mà đường tạo key đã làm: thiếu nó
+	// thì một user_id gõ sai biến key thành key không có chủ đọc được.
+	if in.UserID != "" {
+		if _, errUser := lookupUser(a, in.UserID); errUser != nil {
+			return nil, errUser
+		}
+	}
 	if errUpdate := keys.Update(a.DB, in.ID, in.toCreate()); errUpdate != nil {
 		return nil, errUpdate
 	}
