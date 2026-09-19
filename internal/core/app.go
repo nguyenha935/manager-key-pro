@@ -239,6 +239,17 @@ func (a *App) refreshLoop() {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
 		}
 		a.measureRatios()
+		// DỌN PHIÊN HẾT HẠN. account.DeleteExpiredSessions từng KHÔNG có người
+		// gọi nào, trong khi comment của gói sessions nói "vòng dọn chạy theo
+		// giờ" - vòng ấy không tồn tại, nên bảng sessions phình vô hạn: một
+		// hàng mỗi lần đăng nhập, không bao giờ bị xoá kể cả sau expires_at.
+		// Không có hệ quả xác thực vì SessionByToken vẫn lọc expires_at > now;
+		// đây là dọn rác, và vòng sáu giờ này đúng là chỗ của nó.
+		if n, err := account.DeleteExpiredSessions(a.DB); err != nil {
+			log.Printf("[mkp] dọn phiên hết hạn: %v", err)
+		} else if n > 0 {
+			log.Printf("[mkp] đã dọn %d phiên hết hạn", n)
+		}
 	}
 }
 

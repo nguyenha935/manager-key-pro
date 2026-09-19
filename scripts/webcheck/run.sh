@@ -103,6 +103,17 @@ if grep -rnE '(^|[;&|({]|\$\()[[:space:]]*sqlite3[[:space:]]' scripts/ --exclude
 fi
 echo "   sạch (mọi câu hỏi dữ liệu đi qua scripts/sqlq)"
 
+say "không trang nào đặt chuỗi key vào URL"
+# Chuỗi key khách là bí mật: mỗi lần hiện nó ra, keys_me.go còn ghi một dòng
+# audit_log. Đặt nó vào phần truy vấn là ghi nó vào access log của reverse
+# proxy, và cổng này LUÔN đứng sau proxy. Ba tuyến /v1/key/* dùng chung
+# keyFromRequest, và hàm ấy đọc được Authorization: Bearer, nên trang không có
+# lý do nào dùng URL.
+#
+# KHÔNG nêu thanh địa chỉ, history hay Referer: trang gọi bằng fetch() nên các
+# kênh đó không có thật.
+node scripts/webcheck/key_in_url.js
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

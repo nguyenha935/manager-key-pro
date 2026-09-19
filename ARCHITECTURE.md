@@ -132,18 +132,27 @@ Ba phạm vi hệ số giá NHÂN CHỒNG chứ không cái nào thay cái nào.
 cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một cái thắng sẽ để khách
 được giảm giá đồng thời thoát luôn phần cộng giá vốn.
 
-## Vòng nền: đúng hai, và cả hai đều hẹp
+## Việc một lần lúc khởi động
 
-1. **Đóng request còn treo lúc khởi động** — chạy ĐÚNG MỘT LẦN, chỉ đụng những
-   hàng mà tiến trình cũ chết giữa chừng để lại.
-2. **Đồng bộ giá theo chu kỳ** — số giờ bằng 0 là tắt hẳn, và khi đó không luồng
-   nào được tạo ra.
+**Đóng request còn treo** — chạy ĐÚNG MỘT LẦN, chỉ đụng những hàng mà tiến
+trình cũ chết giữa chừng để lại. Đây là một việc, không phải một vòng.
 
-Không có gì khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một
-trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một lần.
+## Vòng nền: đúng hai ticker định kỳ
 
-Dọn bản chụp nội dung quá hạn được rải đều theo lưu lượng, tối đa 50 hàng mỗi
-lần chốt, thay vì một vòng quét riêng.
+1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
+   Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, và
+   dọn phiên đã hết hạn.
+2. **`quotaLoop`** — `internal/core/app.go`, nhịp `quotaInterval` = 5 phút, có
+   trần `quotaPerTick` lần dò thật mỗi lượt. Vòng riêng vì cửa sổ hạn mức ngắn
+   nhất đã gặp thật ngắn hơn hẳn sáu giờ.
+
+Không có vòng nào khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến
+trình, một trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một
+lần.
+
+Dọn bản chụp nội dung quá hạn KHÔNG có vòng riêng: nó được rải đều theo lưu
+lượng, tối đa 50 hàng mỗi lần chốt.
+
 
 ## Hợp đồng với máy chủ
 
@@ -173,10 +182,37 @@ chiếu. Bản trước có ba danh sách viết tay và chúng lệch nhau.
 
 ## Triển khai
 
+### Cấu hình: hai khoá phải biết
+
+`db_path` mặc định là `/root/cliproxyapi/mkp.db`, tức **một đường dẫn của bản
+chạy thật**. Mặc định ấy là có chủ đích: bản cài mới chưa có config vẫn khởi
+động được. Hệ quả là mọi môi trường KHÁC phải đặt `db_path` tường minh, nếu
+không nó mở đúng tệp dữ liệu của bản thật. `config.yaml` đang chạy có đặt khoá
+này.
+
+`encryption_key` **không có giá trị dự phòng**: thiếu nó thì `config.Parse` trả
+lỗi và plugin không khởi động. Bản trước rơi về một khoá 64 hex ghi cứng ngay
+trong `internal/config/config.go`, tức một khoá nằm trong kho mã, và bản chạy
+thật dùng đúng giá trị ấy - ai có kho mã cộng một bản sao `mkp.db` là giải được
+toàn bộ key khách đã lưu. Xoay khoá thì dùng `mkpctl rotate-secret`, nó giải
+bằng khoá cũ rồi mã lại bằng khoá mới trong một giao dịch và kiểm lại từng hàng
+trước khi commit.
+
 Dựng ra tệp tạm cùng thư mục rồi ĐỔI TÊN. Không bao giờ ghi đè tệp đang được
 tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì đúng việc đó, mỗi lần
 trùng một lệnh chép đè.
 
-Lược đồ mang phiên bản 1 và mã nguồn TỪ CHỐI mở tệp mang phiên bản khác. Không
-có bậc nâng cấp nào; bản trước cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả của
-lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động.
+Lược đồ đang ở **phiên bản 12** (`internal/store/db.go`, `SchemaVersion`), và
+mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc: khác phiên bản thì
+`ErrSchemaMismatch`, không có phép đoán nào.
+
+Có **11 bậc nâng cấp**, `upgradeV1ToV2` tới `upgradeV11ToV12`
+(`internal/store/upgrade.go`), và chúng chạy một chiều, đúng một lần cho mỗi
+bậc. Còn cần cả 11: một tệp dữ liệu dựng từ bản đầu phải đi hết đường ấy mới
+đọc được. Bản trước bản viết lại cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả
+của lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động - đó là con số cũ, và
+nó không còn đúng với cây mã này.
+
+**Lùi bản có bậc lược đồ không lùi được bằng một mình `rollback-plugin --prev`**:
+bậc nâng cấp chạy ngay lúc plugin mới mở tệp và nó là một chiều, nên phải phục
+hồi tệp dữ liệu đã sao lưu trước khi lùi bản `.so`.

@@ -9,6 +9,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -167,6 +168,11 @@ func keysDelete(a *App, c *Ctx) (any, error) {
 	if errID != nil {
 		return nil, errID
 	}
+	// Bộ đếm rate limit trong bộ nhớ giữ dấu vết theo mã key. Xoá key mà
+	// không quên dấu vết là để lại một hàng sống mãi trong bộ nhớ, và nếu một
+	// key mới trùng mã thì nó thừa hưởng số lần gọi của key đã xoá. Comment
+	// của policy.Forget dặn đúng điều này, và trước bản này không ai gọi nó.
+	defer policy.Forget(id)
 	if errDelete := keys.Delete(a.DB, id); errDelete != nil {
 		return nil, errDelete
 	}
@@ -206,6 +212,10 @@ func keysStatus(a *App, c *Ctx) (any, error) {
 	status, errStatus := c.Require("status")
 	if errStatus != nil {
 		return nil, errStatus
+	}
+	if status != keys.StatusActive {
+		// Key bị tắt hoặc bị khoá thì bộ đếm của nó không còn nghĩa gì.
+		defer policy.Forget(id)
 	}
 	if errSet := keys.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet

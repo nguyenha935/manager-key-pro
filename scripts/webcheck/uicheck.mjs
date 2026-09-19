@@ -816,7 +816,22 @@ if (!USER_THU || !PASS_THU) {
      * Chip nằm trong h1 nên nó nhận nguyên con số tuyệt đối ấy trong khi chữ
      * của nó chỉ 11px: đo được dấu cách biến mất, "Đang dùng" thành "Đangdùng",
      * và chip hẹp đi 14px. */
-    const kid = await p3.evaluate(async () => (((await get('/me/keys')).keys || [])[0] || {}).id || '');
+    /* CHỌN KEY CÓ ĐỦ DÒNG LOG, không bốc keys[0].
+     *
+     * Khối phân trang chỉ hiện khi tổng số dòng vượt một trang, nên bốc key
+     * đầu tiên là để gate xanh hay đỏ tuỳ key nào tình cờ đứng đầu. Đo được
+     * ngày 2026-09-19: user thử đổi theo lưu lượng (harness lấy user có nhiều
+     * dòng chốt nhất), key đầu của user mới chỉ có 15 dòng, và gate đỏ trong
+     * khi mã không đổi gì. */
+    const chọn = await p3.evaluate(async () => {
+      const ks = (await get('/me/keys')).keys || [];
+      for (const k of ks) {
+        const r = await get('/me/logs?key_id=' + encodeURIComponent(k.id) + '&limit=1');
+        if (Number(r.total || 0) > 50) return {id: k.id, tổng: Number(r.total)};
+      }
+      return {id: (ks[0] || {}).id || '', tổng: 0};
+    });
+    const kid = chọn.id;
     if (kid) {
       await p3.evaluate(id => go('key', id), kid);
       await p3.waitForTimeout(2200);
@@ -838,9 +853,14 @@ if (!USER_THU || !PASS_THU) {
         chu: (document.getElementById('key-pager') || {}).innerText || '',
         soDong: document.querySelectorAll('#key-rows tbody tr').length,
       }));
-      console.log('    phân trang tab Log:', JSON.stringify(kp.chu.replace(/\n/g, ' ')), '·', kp.soDong, 'dòng');
-      ok('tab Log của key có khối phân trang', /trang 1 \//.test(kp.chu.replace(/\n/g, ' ')),
-         JSON.stringify(kp.chu.replace(/\n/g, ' ')));
+      console.log('    phân trang tab Log:', JSON.stringify(kp.chu.replace(/\n/g, ' ')),
+                  '·', kp.soDong, 'dòng · key có', chọn.tổng, 'dòng');
+      if (chọn.tổng > 50) {
+        ok('tab Log của key có khối phân trang', /trang 1 \//.test(kp.chu.replace(/\n/g, ' ')),
+           JSON.stringify(kp.chu.replace(/\n/g, ' ')));
+      } else {
+        console.log('BỎ QUA  phân trang tab Log: không key nào của user thử có hơn 50 dòng');
+      }
     }
 
     await p3.evaluate(() => go('home'));

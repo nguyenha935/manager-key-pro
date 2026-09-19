@@ -3,6 +3,7 @@ package portal
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -203,6 +204,14 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user accou
 	writeJSON(w, http.StatusOK, map[string]any{"user": profileOf(user)})
 }
 
+// xácThựcMậtKhẩu là cửa DUY NHẤT của đường đăng nhập tới argon2id.
+//
+// Nó là biến ở phạm vi gói để phép kiểm đếm được số lần gọi: bất biến của
+// đường đăng nhập là mọi đường thất bại chạy ĐÚNG MỘT phép xác thực - không
+// nhánh nào chạy 0 phép (lộ bằng thời gian) và không nhánh nào chạy 2.
+// Không đo đồng hồ trong CI: phép đo ấy bất ổn định.
+var xácThựcMậtKhẩu = account.VerifyPassword
+
 // --------------------------------------------------------------- đăng nhập
 
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -215,48 +224,72 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, errUser := account.ByUsername(s.db, strings.TrimSpace(in.Username))
-	if errUser != nil {
-		if errors.Is(errUser, store.ErrNotFound) {
-			// Cùng một câu cho tên không có và mật khẩu sai: phân biệt hai
-			// trường hợp là cho người dò biết tên nào có thật.
-			writeErr(w, http.StatusUnauthorized, "tên đăng nhập hoặc mật khẩu không đúng")
-			return
-		}
+	if errUser != nil && !errors.Is(errUser, store.ErrNotFound) {
 		fail(w, errUser)
 		return
 	}
+	cóUser := errUser == nil
+
+	// TRA MẬT KHẨU TRƯỚC, KIỂM KHOÁ SAU.
+	//
+	// Bất biến của đường này: MỌI đường thất bại chạy ĐÚNG MỘT phép xác thực
+	// argon2id, và trả về CÙNG một status với CÙNG một thân. Bản trước có bốn
+	// chỗ phân biệt được tên tài khoản có thật hay không:
+	//
+	//	tên không có   -> 401, KHÔNG băm gì     (oracle thời gian: m=64MiB, t=3)
+	//	đang bị khoá   -> 429 kèm locked_until  (oracle status, cũng không băm)
+	//	chỉ có Telegram-> 401 câu chữ KHÁC      (oracle câu chữ, cũng không băm)
+	//	sai mật khẩu   -> 401, CÓ băm
+	//	sai và vừa khoá-> 401 kèm locked_until  (oracle: tên không có thì không
+	//	                                         bao giờ có trường ấy)
+	//
+	// Thiếu chuỗi băm - tên không tồn tại, hoặc tài khoản chỉ đăng nhập bằng
+	// Telegram - thì xác thực trên BĂM MỒI của gói account: cùng tham số nên
+	// cùng chi phí, và nó không bao giờ khớp.
+	hash := account.HashMoi()
+	if cóUser && user.PasswordHash != "" {
+		hash = user.PasswordHash
+	}
 	now := store.Now()
+	ok, errVerify := xácThựcMậtKhẩu(hash, in.Password)
+	if errVerify != nil {
+		// Chuỗi băm hỏng là DỮ LIỆU HỎNG, không phải việc thường ngày - nhưng
+		// nó cũng không được làm oracle. Ghi log thật to rồi trả cùng một câu
+		// trả lời thất bại như mọi đường khác.
+		log.Printf("[mkp] CHUỖI BĂM MẬT KHẨU HỎNG, user %q: %v", strings.TrimSpace(in.Username), errVerify)
+		ok = false
+	}
+	// Băm mồi không bao giờ khớp, nhưng đừng để một lỗi sau này biến nó thành
+	// đường vào: không có user thì không có đăng nhập nào thành công.
+	if !cóUser {
+		ok = false
+	}
+	if !ok {
+		// Đếm lần sai CHỈ cho tài khoản thật, có mật khẩu, và chưa bị khoá.
+		// Đếm cho tên không tồn tại là tạo state mới và mở đường DoS; đếm cho
+		// tài khoản chỉ-Telegram là khoá một đường đăng nhập họ không dùng.
+		if cóUser && user.PasswordHash != "" && !user.IsLocked(now) {
+			if _, errFailed := account.RecordFailedLogin(s.db, user.ID,
+				s.settingInt(settingLoginLockAfter, defaultLoginLockAfter),
+				loginLockMs); errFailed != nil {
+				fail(w, errFailed)
+				return
+			}
+		}
+		// MỘT câu duy nhất, và KHÔNG có locked_until: sự có mặt của trường ấy
+		// tự nó nói tên này có thật.
+		writeErr(w, http.StatusUnauthorized, "tên đăng nhập hoặc mật khẩu không đúng")
+		return
+	}
+
+	// Tới đây người gửi đã tự chứng minh danh tính, nên nói về trạng thái khoá
+	// không còn là oracle nữa. Giao diện đọc locked_until ở mọi status, nên
+	// nhánh này giữ đúng 429 kèm trường ấy.
 	if user.IsLocked(now) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":        "tài khoản đang bị khoá vì đăng nhập sai nhiều lần",
 			"locked_until": user.LockedUntil,
 		})
-		return
-	}
-	if user.PasswordHash == "" {
-		writeErr(w, http.StatusUnauthorized,
-			"tài khoản này chỉ đăng nhập bằng Telegram")
-		return
-	}
-	ok, errVerify := account.VerifyPassword(user.PasswordHash, in.Password)
-	if errVerify != nil {
-		// Chuỗi băm hỏng KHÁC mật khẩu sai, và nó là dữ liệu hỏng chứ không
-		// phải việc thường ngày, nên nó không được đếm vào bộ đếm sai.
-		fail(w, errVerify)
-		return
-	}
-	if !ok {
-		lockedUntil, errFailed := account.RecordFailedLogin(s.db, user.ID,
-			s.settingInt(settingLoginLockAfter, defaultLoginLockAfter), loginLockMs)
-		if errFailed != nil {
-			fail(w, errFailed)
-			return
-		}
-		body := map[string]any{"error": "tên đăng nhập hoặc mật khẩu không đúng"}
-		if lockedUntil > 0 {
-			body["locked_until"] = lockedUntil
-		}
-		writeJSON(w, http.StatusUnauthorized, body)
 		return
 	}
 	if user.Status != account.StatusActive {
