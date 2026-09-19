@@ -253,3 +253,125 @@ func seedRatioRows(t *testing.T, db *store.DB, model, format, provider, conventi
 		}
 	}
 }
+
+// CHIỀU RA KHÔNG BỊ TRẦN ĐỘ TẢN LOẠI, và mỗi chiều lùi riêng.
+//
+// Đo trên dữ liệu thật: độ tản (phân vị 75 chia phân vị 25) của chiều vào là
+// 1,04 tới 1,63, còn chiều ra là 1,00 tới 10,02 - một câu trả lời có thể là mã
+// nguồn, JSON hay văn xuôi. Áp trần 1,6 cho chiều ra làm SÁU trên mười cặp mất
+// số đo của chính mình và phải dùng 1,857 của bản chung, sai tới 53%.
+func TestChieuRaKhongBiTranDoTanLoai(t *testing.T) {
+	db := newRatioDB(t)
+	// Một cặp đủ mẫu, chiều vào chặt và chiều ra TẢN RỘNG quanh trung vị 2,0.
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+		40, 3.0, 2.0, 3.0)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	r, ok := state.ByModel["mo-hinh-a|claude"]
+	if !ok {
+		t.Fatalf("cặp không được nhận: %+v", state.ByModel)
+	}
+	if !nearRatio(r.Input, 3.0) {
+		t.Errorf("chiều vào = %v, muốn khoảng 3,0", r.Input)
+	}
+	// Điều đang canh: chiều ra là số đo CỦA CẶP ẤY, không phải số của bản chung.
+	if r.Output < 1.7 || r.Output > 2.4 {
+		t.Errorf("chiều ra = %v, muốn khoảng 2,0 (số đo của chính cặp)", r.Output)
+	}
+	if r.OutputSource != "trung vị của mo-hinh-a|claude" {
+		t.Errorf("nguồn chiều ra = %q, muốn nói rõ là trung vị của cặp", r.OutputSource)
+	}
+	if r.InputSource != "trung vị của mo-hinh-a|claude" {
+		t.Errorf("nguồn chiều vào = %q", r.InputSource)
+	}
+}
+
+// CHIỀU VÀO TẢN QUÁ thì lùi xuống bậc ĐỊNH DẠNG, không nhảy thẳng xuống bản chung.
+//
+// Bình luận của MeasureRatios tuyên bố thang lùi ba bậc, nhưng bản trước lấy
+// state.Global cho ô trống, bỏ qua bậc giữa. Khi đó có bản riêng của cặp lại
+// TỆ HƠN không có: không có thì RatioFor tự lùi xuống định dạng.
+func TestChieuVaoTanQuaThiLuiXuongBacDinhDang(t *testing.T) {
+	db := newRatioDB(t)
+	// Cặp A: chiều vào tản hơn trần 1,6 lần nên bị loại; chiều ra lành.
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+		40, 3.0, 2.0, 1.0)
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+		40, 9.0, 2.0, 1.0)
+	// Một model khác trên cùng định dạng, để bậc giữa có số riêng KHÁC bản chung.
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset",
+		40, 6.0, 2.0, 1.0)
+	// Và một định dạng khác, đông mẫu, để bản chung bị kéo về phía nó.
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-c", "openai", "openai-compatible-x", "subset",
+		200, 12.0, 2.0, 1.0)
+
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	r, ok := state.ByModel["mo-hinh-a|claude"]
+	if !ok {
+		t.Fatalf("cặp không được nhận: %+v", state.ByModel)
+	}
+	dinhDang, okFormat := state.ByFormat["claude"]
+	if !okFormat {
+		t.Fatalf("bậc giữa trống, không kiểm được phép lùi: %+v", state.ByFormat)
+	}
+	if !nearRatio(r.Input, dinhDang.Input) {
+		t.Errorf("chiều vào lùi về %v, mà bậc định dạng là %v và bản chung là %v",
+			r.Input, dinhDang.Input, state.Global.Input)
+	}
+	if r.InputSource != dinhDang.InputSource {
+		t.Errorf("nguồn chiều vào = %q, muốn nguồn của bậc định dạng %q",
+			r.InputSource, dinhDang.InputSource)
+	}
+}
+
+// seedRatioRowsHaiChieu dựng n cặp hàng với tỷ lệ RIÊNG cho từng chiều, và một
+// hệ số tản riêng cho chiều ra.
+//
+// Có mặt cạnh seedRatioRows vì hai phép kiểm mới cần đặt hai chiều lệch nhau và
+// cần làm chiều ra tản rộng - thứ seedRatioRows cố ý không làm.
+func seedRatioRowsHaiChieu(t *testing.T, db *store.DB, model, format, provider,
+	convention string, n int, tyLeVao, tyLeRa, tanRa float64) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("%s-%s-%v-%d", model, convention, tyLeVao, i)
+		nhich := 1.0 + float64(i%5)*0.01
+		// Chiều ra nhân thêm hệ số tản: MỘT NỬA mẫu nằm đúng tỷ lệ mục tiêu,
+		// một phần tư xuống thấp và một phần tư lên cao. Trung vị vì thế đúng
+		// bằng tyLeRa, còn phân vị 75 chia 25 thì rộng - đúng hình dạng của
+		// chiều ra trên dữ liệu thật.
+		heSoRa := 1.0
+		if tanRa > 1.0 {
+			switch i % 4 {
+			case 0:
+				heSoRa = 1.0 / tanRa
+			case 3:
+				heSoRa = tanRa
+			}
+		}
+		inTok := int64(1000 + i)
+		outTok := int64(200 + i)
+		reqChars := int64(float64(inTok) * tyLeVao * nhich)
+		servedChars := int64(float64(outTok) * tyLeRa * nhich * heSoRa)
+		if _, err := db.SQL().Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, started_at,
+				source_format, request_chars, auth_provider)
+			VALUES (?, 'k', 'u', ?, ?, ?, ?)`,
+			id, store.Now(), format, reqChars, provider); err != nil {
+			t.Fatalf("dựng hàng request: %v", err)
+		}
+		if _, err := db.SQL().Exec(`
+			INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id,
+				model, provider, uncached_input, cache_read, cache_write,
+				output, reasoning, token_source, convention, served_chars, settled_at)
+			VALUES (?, 'a', 'served', 'k', 'u', ?, ?, ?, 0, 0, ?, 0, 'upstream', ?, ?, ?)`,
+			id, model, provider, inTok, outTok, convention, servedChars, store.Now()); err != nil {
+			t.Fatalf("dựng dòng chốt: %v", err)
+		}
+	}
+}

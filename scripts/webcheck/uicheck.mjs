@@ -228,12 +228,29 @@ else {
 }
 
 // ---------------------------------------------- modal chi tiết log
-await page.evaluate(() => document.querySelector('table tbody tr')?.click());
+/* Mở chi tiết của một lượt ĐÃ CHỐT: lượt đang chạy chưa có số nào để đối chiếu,
+ * nên bảng ba nguồn của nó không nói được gì và hai câu mới không có căn cứ. */
+const ridChiTiet = await page.evaluate(async () => {
+  const r = await apiGet('/logs?limit=200');
+  const l = (r.logs || []).find(x => Number(x.total_tokens || 0) > 0);
+  return l ? l.request_id : '';
+});
+if (ridChiTiet) await page.evaluate(id => logDetail(id), ridChiTiet);
+else await page.evaluate(() => document.querySelector('table tbody tr')?.click());
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
 ok('modal nói rõ không chia được ra đệm', /KHÔNG chia được ra đệm/i.test(modal));
+/* CÂU NÓI RÕ TỶ LỆ. Không có nó thì "Lệch 40%" là một lời phán không căn cứ:
+ * người đọc không biết con số ước lượng chia cho bao nhiêu, hay tỷ lệ ấy là số
+ * đo của chính model này hay của bản chung. */
+ok('modal nói rõ tỷ lệ ký tự trên token đã dùng',
+   /chia theo tỷ lệ/i.test(modal) && /ký tự một token vào/i.test(modal),
+   (modal.match(/Plugin đếm chia theo tỷ lệ[^.]{0,120}/) || ['(không thấy)'])[0]);
+/* Và nó phải nói NGUỒN của tỷ lệ, tức bậc nào trong thang lùi. */
+ok('câu tỷ lệ nói rõ nguồn của nó',
+   /trung vị của|mặc định dựng trong mã/i.test(modal));
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 

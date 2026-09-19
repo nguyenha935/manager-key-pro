@@ -17,16 +17,24 @@ import (
 // tiền ở bốn bảng và mỗi màn hình đọc một cột, nên hai màn hình cạnh nhau nói
 // hai con số.
 type logRow struct {
-	RequestID      string `json:"request_id"`
-	TraceID        string `json:"trace_id"`
-	StartedAt      int64  `json:"started_at"`
-	FinalizedAt    *int64 `json:"finalized_at"`
-	KeyID          string `json:"key_id"`
-	UserID         string `json:"user_id"`
-	Kind           string `json:"kind"`
-	Stream         bool   `json:"stream"`
-	ModelRequested string `json:"model_requested"`
-	ModelResolved  string `json:"model_resolved"`
+	RequestID   string `json:"request_id"`
+	TraceID     string `json:"trace_id"`
+	StartedAt   int64  `json:"started_at"`
+	FinalizedAt *int64 `json:"finalized_at"`
+	KeyID       string `json:"key_id"`
+	UserID      string `json:"user_id"`
+	Kind        string `json:"kind"`
+	Stream      bool   `json:"stream"`
+	// SourceFormat là định dạng trình khách đã gọi. Có mặt ở đây vì nó là một
+	// nửa khoá tra tỷ lệ ký tự trên token, và màn hình phải nói được tỷ lệ nào
+	// đã dùng cho chính lượt này.
+	SourceFormat string `json:"source_format"`
+	// HasCacheControl: thân request CÓ xin đệm hay không. Màn hình cần nó để
+	// nói được ca "xin đệm mà nhà cung cấp không khai đệm", tức ca bị thu giá
+	// token vào đầy cho phần rất có thể đã được đệm.
+	HasCacheControl bool   `json:"has_cache_control"`
+	ModelRequested  string `json:"model_requested"`
+	ModelResolved   string `json:"model_resolved"`
 	// ModelCloaked là tên nguỵ trang client gửi, rỗng khi client gọi bằng
 	// tên thật. Nó chỉ để nhìn: mọi phép canh đã chạy trên tên đã giải.
 	ModelCloaked string `json:"model_cloaked"`
@@ -108,7 +116,7 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.outcome, v.error_code, v.error_detail, v.http_status,
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
-	v.source_format, v.request_chars, v.served_chars,
+	v.source_format, v.request_chars, v.served_chars, v.has_cache_control,
 	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
@@ -121,12 +129,13 @@ const logFrom = `FROM request_view v `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
-		r            logRow
-		stream       int
-		hostMatched  int
-		sourceFormat string
-		requestChars int64
-		servedChars  int64
+		r               logRow
+		stream          int
+		hostMatched     int
+		sourceFormat    string
+		hasCacheControl int64
+		requestChars    int64
+		servedChars     int64
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.ModelCloaked, &r.Provider,
@@ -136,7 +145,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
-		&sourceFormat, &requestChars, &servedChars, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
+		&sourceFormat, &requestChars, &servedChars, &hasCacheControl,
+		&r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
@@ -146,6 +156,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	// tỷ lệ của định dạng trình khách này. Bản trước để câu SQL tự chia cho 4,
 	// nên sửa tỷ lệ ở gói tokens không làm màn hình đổi theo: đúng kiểu hai
 	// bảng đọc hai công thức mà gói ấy sinh ra để chấm dứt.
+	r.SourceFormat = sourceFormat
+	r.HasCacheControl = hasCacheControl != 0
 	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
 	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
 	if r.AuthLabel == "" {
@@ -466,6 +478,17 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt dòng chốt: %w", errRows)
 	}
+	// TỶ LỆ CỦA CHÍNH LƯỢT NÀY đi kèm câu trả lời.
+	//
+	// Hàng "Plugin đếm" là ký tự chia cho một tỷ lệ, và trước bản này màn hình
+	// không nói tỷ lệ ấy là bao nhiêu hay đến từ đâu - người đọc thấy hai con
+	// số lệch nhau mà không có đường nào biết vì sao. Đọc bằng ĐÚNG hàm mà
+	// đường chốt tiền đọc, nên con số trên màn hình là con số đã dùng thật.
+	// ĐÚNG khoá mà hai cột est_* đã dùng: ModelResolved, không lùi về
+	// ModelRequested. Lùi khác đi là hiện một tỷ lệ khác tỷ lệ đã tính.
+	model := logs[0].ModelResolved
+	tyLe := tokens.RatioFor(logs[0].SourceFormat, model)
+	banDo := tokens.CurrentState()
 	return map[string]any{
 		"request_id":  requestID,
 		"log":         logs[0],
@@ -473,7 +496,30 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 		"trace_group": siblings,
 		"attempts":    attempts,
 		"settlements": settlements,
+		"ratio": map[string]any{
+			"input":         tyLe.Input,
+			"output":        tyLe.Output,
+			"input_source":  nguonTyLe(tyLe.InputSource, tyLe.Source),
+			"output_source": nguonTyLe(tyLe.OutputSource, tyLe.Source),
+			"samples":       banDo.Samples[model+"|"+logs[0].SourceFormat],
+			"key":           model + "|" + logs[0].SourceFormat,
+		},
 	}, nil
+}
+
+// nguonTyLe chọn chữ nói nguồn của MOT chieu, lùi về nguồn chung của cặp rồi
+// tới chữ mặc định.
+//
+// Rỗng ở đây không phải thiếu dữ liệu mà là một câu trả lời: con số ấy là hằng
+// số trong mã, chưa từng được đo. Nói ra mặt còn hơn để một ô trống.
+func nguonTyLe(chieu, cap string) string {
+	if chieu != "" {
+		return chieu
+	}
+	if cap != "" {
+		return cap
+	}
+	return "mặc định dựng trong mã, chưa đo lại được"
 }
 
 // requestBodies trả nội dung đã lưu của một request, hoặc rỗng khi chế độ ghi

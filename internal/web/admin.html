@@ -2320,6 +2320,27 @@ async function logDetail(requestID){
     /* Lý do đi ngay dưới bảng ba nguồn, vì đó đúng là chỗ người vận hành hỏi
      * "vì sao con số này lại thế". Trước đợt này chuỗi ấy được tính rồi vứt. */
     const tokNote = (settlements.map(x => x.token_note).filter(Boolean)[0] || '');
+    /* CÂU NÓI RÕ TỶ LỆ. Hàng "Plugin đếm" là ký tự chia cho một tỷ lệ; không
+     * nói tỷ lệ ấy thì "Lệch 40%" chỉ là một lời phán không có căn cứ nhìn
+     * thấy được. Hai chiều khai riêng vì chúng lùi riêng nhau qua ba bậc. */
+    const tl = d.ratio || {};
+    const cauTyLe = tl.input ? 'Plugin đếm chia theo tỷ lệ <b>'
+        + Number(tl.input).toLocaleString('vi-VN', {maximumFractionDigits:2}) + '</b> ký tự một token vào ('
+        + esc(tl.input_source||'') + ') và <b>'
+        + Number(tl.output).toLocaleString('vi-VN', {maximumFractionDigits:2}) + '</b> ra ('
+        + esc(tl.output_source||'') + ')'
+        + (Number(tl.samples) ? ' · cỡ mẫu ' + fmtInt(tl.samples) + ' lượt cho cặp ' + esc(tl.key||'') : '')
+        + '.' : '';
+    /* CÂU NÓI KHI NHÀ CUNG CẤP IM LẶNG VỀ ĐỆM. Thân có xin đệm mà lời khai gần
+     * như không có đệm nghĩa là lượt này bị thu giá vào đầy cho phần rất có thể
+     * là cache - và đó là chiều thu VƯỢT, nên nó phải hiện ra. */
+    const vaoTong = Number(log.uncached_input||0) + Number(log.cache_read||0) + Number(log.cache_write||0);
+    const tyDem = vaoTong > 0 ? Number(log.cache_read||0) * 100 / vaoTong : 0;
+    const cauDem = (log.has_cache_control && vaoTong > 0 && tyDem < 20)
+      ? 'Thân request CÓ xin đệm, mà nhà cung cấp chỉ khai '
+        + tyDem.toLocaleString('vi-VN', {maximumFractionDigits:1})
+        + '% là đệm. Lượt này bị thu giá token vào đầy cho phần rất có thể đã được đệm; hệ tính theo đúng lời khai, không đoán thêm.'
+      : '';
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
       tr([td(two('Plugin đếm', 'Ký tự đã đếm chia tỷ lệ đo được của model này. KHÔNG chia được ra đệm, nên nó chỉ đối chiếu với TỔNG')), td(fmtInt(log.est_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
@@ -2345,6 +2366,8 @@ async function logDetail(requestID){
         + '</div>'
         + sectionHead('Token - Ba nguồn so chéo', '', '', '', 'ok', true) + table(['Nguồn số', {c:'r', l:'Vào'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Ra'}, 'Kết luận'], tokRows)
         + (tokNote ? '<p class="note">'+esc(tokNote)+'</p>' : '')
+        + (cauTyLe ? '<p class="note">'+cauTyLe+'</p>' : '')
+        + (cauDem ? '<p class="note warn">'+cauDem+'</p>' : '')
         + sectionHead('Lượt gọi', fmtInt(attempts.length)+' lượt'+(attempts.length > 1 ? ' · Retry '+fmtInt(attempts.length-1)+' lần' : ''), '', '', 'ok', true) + table([{c:'r', l:'Thứ tự'}, 'Credential', 'Model', {c:'r', l:'Token vào / ra'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Độ trễ'}, 'Kết quả'], attRows, 'Không ghi nhận lượt gọi nào')
         + (sibs.length ? '<p class="sub" style="font-size:12px">Cùng trace: '+sibs.map(s => '<a onclick="logDetail(\''+esc(s.request_id)+'\')" class="mono">'+esc(String(s.request_id).slice(0,8))+'…</a>').join(' · ')+'</p>' : '')
         + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText(unescapeFromHost(_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+unescapeFromHost(_detail.bodies.response||\'\'))')+'</div></div>'
