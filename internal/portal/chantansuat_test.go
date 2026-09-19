@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+// TUYẾN NẠP VÍ CŨNG PHẢI BỊ ĐẾM LƯỢT.
+//
+// Nó là tuyến công khai duy nhất CỘNG TIỀN. Bí mật của nó so bằng hmac.Equal
+// nên không rò theo thời gian, nhưng số lần thử thì trước bản này không có
+// trần nào: một vòng dò được thử bao nhiêu lần cũng được, ở tốc độ mạng.
+func TestTuyenNapViBiDemLuot(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingPublicRPM, "2")
+	h.set(settingTelegramWebhookSecret, "bi-mat-thu")
+
+	đếm := map[int]int{}
+	for i := 0; i < 5; i++ {
+		status, _ := h.call(h.client(), "POST", "/webhook/recharge",
+			map[string]any{"tx_id": "tx1", "amount": 1}, nil)
+		đếm[status]++
+	}
+	// Bí mật sai nên hai lượt đầu là 401, ba lượt sau bị chặn trước khi tới đó.
+	if đếm[429] != 3 {
+		t.Fatalf("bị chặn %d lượt, muốn 3: %v", đếm[429], đếm)
+	}
+	if đếm[401] != 2 {
+		t.Errorf("có %d lượt tới được phép so bí mật, muốn 2: %v", đếm[401], đếm)
+	}
+}
+
 // HAI TUYẾN CÔNG KHAI PHẢI BỊ ĐẾM LƯỢT.
 //
 // Vì sao phép kiểm này quan trọng hơn vẻ ngoài của nó: /v1/key/check và

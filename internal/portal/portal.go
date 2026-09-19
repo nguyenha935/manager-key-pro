@@ -217,7 +217,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/key/check", s.chặnCôngKhai(s.keyCheck))
 	mux.HandleFunc("GET /v1/key/logs", s.chặnCôngKhai(s.keyLogs))
 
-	mux.HandleFunc("POST /webhook/recharge", s.webhookRecharge)
+	// CHẶN TẦN SUẤT CẢ TUYẾN NÀY. Nó là tuyến công khai duy nhất CỘNG TIỀN, và
+	// bí mật của nó tuy so bằng hmac.Equal (không rò theo thời gian) nhưng số
+	// lần thử thì trước bản này không có trần nào.
+	mux.HandleFunc("POST /webhook/recharge", s.chặnCôngKhai(s.webhookRecharge))
 
 	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)
