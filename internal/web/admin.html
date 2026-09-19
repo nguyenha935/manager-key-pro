@@ -737,14 +737,18 @@ async function renderDashboard(){
   const costTotal = costQuota + costWallet + costUnbilled;
   const served = Number(s.total_requests||0), failed = Number(s.failed_requests||0);
   const live = served > 0;
-  const credReady = fmtInt(s.upstream_ready)+' / '+fmtInt(s.upstream_total);
   onRendered(() => { uaLoad(); liveEvery(3000, uaTickLive); liveEvery(30000, uaLoad); });
   return '<div class="hero"><div>'
     + '<h1 class="hero-title">'+fmtInt(s.total_tokens)+' token thành công<span style="color:'+(live?'var(--ok)':'var(--text-quaternary)')+'">.</span></h1>'
     + '<p class="hero-meta"><a onclick="openLogs({outcome:\'ok\'})">'+fmtInt(served)+' req thành công</a>'
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
-    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng · '+credReady+' credential sẵn sàng</p>'
+    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
+      /* Chờ duyệt đi cùng phép đếm người dùng, KHÔNG thành ô thứ năm: hàng ô
+       * là bốn ô đều nhau, ô thứ năm rơi xuống dòng riêng. Chỉ hiện khi khác
+       * 0 nên lúc không có ai chờ thì dòng này không dài thêm chữ nào. */
+      + (Number(s.pending_users) ? ' · <a style="color:var(--warn)" onclick="openChoDuyet()">'+fmtInt(s.pending_users)+' chờ duyệt</a>' : '')
+      + '</p>'
     + '<div class="hero-actions">'+btn('Tạo key', 'primary', 'plus', 'showCreateKey()')+btn('Mở log', 'ghost', '', 'openLogs({})')+'</div></div>'
     + '<div class="hero-panel"><div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'+(live ? '<span class="live"><i></i>live</span>' : '<span class="live idle"><i></i>Chờ dữ liệu</span>')+'</div>'
     + '<strong class="hero-figure">'+money(costTotal)+'</strong><span class="hero-panel-meta">Theo bảng giá đang áp · Đã đối chiếu usage của host</span>'
@@ -757,10 +761,6 @@ async function renderDashboard(){
       + kpi(Number(s.cached_tokens) ? 'var(--ok)' : 'var(--line-strong)', 'Token từ cache', fmtInt(s.cached_tokens), "openLogs({cache:'1'})")
       + kpi(failed ? 'var(--bad)' : 'var(--line-strong)', 'Request lỗi', fmtInt(failed), "openLogs({outcome:'failed'})")
       + kpi(costUnbilled ? 'var(--bad)' : 'var(--line-strong)', 'Chưa thu', money(costUnbilled), "openLogs({charged:'unbilled'})")
-      /* Chờ duyệt: máy chủ đã tính sẵn con số này ở /stats và bản trước KHÔNG
-       * chỗ nào dùng nó. Người vận hành không mở tab User thì không biết đang
-       * có ai chờ, mà duyệt tay đang bật nên mọi người mới đều nằm ở đó. */
-      + kpi(Number(s.pending_users) ? 'var(--warn)' : 'var(--line-strong)', 'Chờ duyệt', fmtInt(s.pending_users), 'openChoDuyet()')
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Live · Cập nhật mỗi 3 s')
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Chọn khoảng thời gian và đại lượng (token / request / credit), xem theo model, key của user, nhà cung cấp hoặc từng credential.</p>'
@@ -1591,7 +1591,7 @@ async function saveUserInfo(id){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(e.key_id)+'\')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
-  return '<div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
+  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
     + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
 }
 function umKeys(keys){
@@ -2213,7 +2213,7 @@ async function renderLogs(){
       + ctl('Model', inp('lf-model', logState.model, 'claude-…', 'text', 'onkeydown="if(event.key===\'Enter\')logApply()"'))
       + ctl('Credential', sel('lf-cred', [['','Tất cả']].concat(_cpaAuths.map(a => [a.id, a.provider+' · '+credName(a.id, a.label)])), logState.auth_id))
       + '<div class="tools" style="align-self:end">'+btn('Áp dụng', 'primary', '', 'logApply()')+btn('Xoá lọc', 'ghost', '', 'openLogs({})')+'</div>'
-      + '<div class="f12" style="grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:10px;padding-top:10px;border-top:1px dashed var(--line)">'
+      + '<div class="f12 tb-row">'
       + ctl('Kết quả', sel('lf-outcome', [['','Tất cả'],['ok','Thành công'],['failed','Thất bại'],['running','Đang chạy']], logState.running ? 'running' : logState.outcome))
       + ctl('Mã lỗi', sel('lf-code', [['','Tất cả']].concat(Object.keys(ERROR_CODES).sort().map(c => [c, c+' · '+ERROR_CODES[c].short])), logState.error_code))
       + ctl('Đã thu', sel('lf-charged', [['','Tất cả'],['quota','Trừ hạn mức'],['wallet','Trừ ví'],['unbilled','Chưa thu được']], logState.charged))

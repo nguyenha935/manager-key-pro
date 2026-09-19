@@ -11,6 +11,37 @@ const ok = (dieu, that, ghi = '') => {
   if (!that) loi.push(dieu);
 };
 
+/* hàngÔ đọc mọi hàng ô thống kê đang hiện và trả số ô, số cột, số dòng thật.
+ * Số cột đọc từ getComputedStyle nên nó là số cột SAU khi mọi luật CSS đã
+ * chồng nhau, kể cả luật màn hẹp - đúng thứ cần hỏi. */
+const hàngÔ = async (pg) => pg.evaluate(() =>
+  [...document.querySelectorAll('.kpi-row')].filter(r => r.offsetParent).map(r => ({
+    ô: r.children.length,
+    cột: getComputedStyle(r).gridTemplateColumns.split(' ').filter(Boolean).length,
+    dòng: new Set([...r.children].map(c => c.offsetTop)).size,
+  })));
+
+/* soCot dựng một thẻ mang lớp rồi đọc số cột SAU khi mọi luật CSS đã chồng
+ * nhau. Đây là cách duy nhất hỏi được luật của một hàng đang nằm trong modal,
+ * và là cách bắt được inline style đè luật màn hẹp - media query không cộng
+ * độ ưu tiên, nên .kpi-row.three ngoài media thắng .kpi-row trong media. */
+const soCot = (pg, lop) => pg.evaluate(l => {
+  const d = document.createElement('div');
+  d.className = l;
+  document.body.appendChild(d);
+  const n = getComputedStyle(d).gridTemplateColumns.split(' ').filter(Boolean).length;
+  d.remove();
+  return n;
+}, lop);
+
+const đoCột = async (pg, rộng, muốn) => {
+  for (const lop of Object.keys(muốn)) {
+    const n = await soCot(pg, lop);
+    ok(`${rộng}px: .${lop.split(' ').join('.')} có ${muốn[lop]} cột`,
+       n === muốn[lop], `(đo ${n})`);
+  }
+};
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -546,6 +577,17 @@ await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));
 
+// ---------------------------------------------- hàng ô thống kê
+/* Ô THỨ NĂM TRONG LƯỚI BỐN CỘT. Thiết kế là bốn ô đều nhau; thêm ô thứ năm là
+ * nó rơi xuống dòng riêng, đứng một mình ở một phần tư chiều ngang. Không phép
+ * kiểm nào bắt được vì nó không tràn ngang, chỉ xấu. */
+await page.evaluate(() => navigate('dashboard'));
+await page.waitForTimeout(3000);
+const ôRộng = await hàngÔ(page);
+ok('màn rộng: hàng ô thống kê không có dòng lẻ',
+   ôRộng.length > 0 && ôRộng.every(x => x.ô % x.cột === 0), JSON.stringify(ôRộng));
+await đoCột(page, 1600, {'kpi-row': 4, 'kpi-row three': 3, 'tb-row': 6});
+
 // ---------------------------------------------- hẹp màn hình
 await page.setViewportSize({ width: 430, height: 900 });
 for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
@@ -553,6 +595,13 @@ for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
   await page.waitForTimeout(2500);
   const tran = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(`màn hẹp 430px: trang ${trang} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
+  if (trang === 'dashboard') {
+    const ôHẹp = await hàngÔ(page);
+    ok('màn hẹp 430px: hàng ô thống kê không có dòng lẻ',
+       ôHẹp.length > 0 && ôHẹp.every(x => x.ô % x.cột === 0), JSON.stringify(ôHẹp));
+    /* Ba ô về MỘT cột, không phải hai: hai cột để lại một ô lẻ ở dòng dưới. */
+    await đoCột(page, 430, {'kpi-row': 2, 'kpi-row three': 1, 'tb-row': 2});
+  }
 }
 await page.screenshot({ path: `${OUT}/06-hep-quan-tri.png` });
 
