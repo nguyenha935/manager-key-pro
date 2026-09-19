@@ -8,11 +8,6 @@
 /*__SHAREDCSS__*/
 /* Luật riêng của trang quản trị, đặt SAU khối chung để đè được nó. */
 .toolbar{display:grid;grid-template-columns:var(--tb-cols,minmax(0,1fr));gap:10px;align-items:end;padding:14px 15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-/* .tok-head là dòng TRÊN của cột Tổng token: số tổng và phần đệm cùng một
- * dòng. .two là flex dọc nên hai thứ chỉ cùng dòng khi có hộp ngang riêng này.
- * justify-content vì cột căn phải, và một hộp flex không nghe text-align.
- * baseline để số tổng cỡ lớn và phần đệm cỡ nhỏ đứng trên cùng một đường chữ. */
-.tok-head{display:flex;align-items:baseline;gap:5px;justify-content:flex-end}
 @media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.page-tabs{justify-content:flex-start;overflow-x:auto;min-width:0;scrollbar-width:none}.page-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
 </style>
 </head>
@@ -63,6 +58,7 @@ const money = n => '$' + Shared.fmtMicro(n);
  * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
  * chỗ gọi nào phải đổi. */
 const fmtK = Shared.fmtK;
+const oVaoToken = Shared.oVaoToken;
 const pad2 = x => x < 10 ? '0'+x : ''+x;
 function fmtFull(ts){
   if (!ts) return '';
@@ -537,11 +533,11 @@ const LOG_COLS = [
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
   /* Cột này là TỔNG token vào của nhà cung cấp, tức đã gồm cả phần đệm. Ba
-   * khoản trong đó có ba đơn giá khác nhau, nên hàng dưới nói rõ phần nào là
-   * đệm; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache. */
-  {id:'input', title:'Vào', r:true,
-   render: l => { const d = Number(l.cache_read||0) + Number(l.cache_write||0);
-     return d > 0 ? two(fmtInt(l.input_tokens), 'gồm ' + fmtInt(d) + ' đệm') : fmtInt(l.input_tokens); }},
+   * khoản trong đó có ba đơn giá khác nhau, nên phần đệm hiện ngay cạnh con
+   * số; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache.
+   *
+   * Vẽ bằng ĐÚNG hàm của cột Tổng token, ở shared.js. */
+  {id:'input', title:'Vào', r:true, render: oVaoToken},
   {id:'output', title:'Ra', r:true, render: l => fmtInt(l.output_tokens)},
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},

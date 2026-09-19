@@ -53,7 +53,11 @@ ok('cột Tổng Token có mặt', oTong !== null);
 if (oTong) {
   console.log('    nội dung:', JSON.stringify(oTong.text));
   ok('cột Tổng Token bố cục hai hàng', oTong.soDong >= 2, `(${oTong.soDong} hàng)`);
-  const duoi = oTong.text.split('\n')[1] || '';
+  /* Dòng tách khoản tìm theo NỘI DUNG, không theo chỉ số: ô này là flex nên
+   * innerText tách mỗi item thành một dòng, và số dòng đổi theo lượt ấy có đệm
+   * hay không. Lấy split[1] là để gate đổi nghĩa theo dữ liệu. */
+  const cacDong = oTong.text.split('\n').filter(Boolean);
+  const duoi = cacDong.find(d => d.includes('↓')) || cacDong[cacDong.length - 1] || '';
   // Mũi tên xuống là token vào, mũi tên lên là token ra, dấu gạch chéo ở giữa.
   ok('hàng dưới có mũi tên vào ra và dấu gạch chéo',
      duoi.includes('↓') && duoi.includes('↑') && duoi.includes('/'),
@@ -65,7 +69,7 @@ if (oTong) {
    * một ô rộng 214px. */
   ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
      JSON.stringify(duoi));
-  const tren = oTong.text.split('\n')[0] || '';
+  const tren = cacDong[0] || '';
   console.log('    dòng trên:', JSON.stringify(tren));
 }
 
@@ -201,20 +205,26 @@ ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
      .every(v => chuTran(v).length <= 20),
    JSON.stringify([veThu.coDocLai, veThu.coCaHai].map(v => chuTran(v).length)));
 
-// Cột Vào gộp cả phần đệm nên nó phải nói ra điều đó, và lại phải tìm đúng
-// một lượt có đệm mới hỏi được.
+/* CỘT VÀO phải viết phần đệm CÙNG MỘT KIỂU với cột Tổng token.
+ *
+ * Cậu chỉ ra: cột này vẫn dịch thành "gồm 6.528 đệm" trong khi cột bên cạnh đã
+ * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và khi sửa cột kia em
+ * không đi tìm chỗ nào khác cũng vẽ phần đệm. */
 const oVao = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('table th')];
-  const i = ths.findIndex(t => /^vào$/i.test(t.innerText.trim()));
+  const i = ths.findIndex(t => t.innerText.trim().toLowerCase() === 'vào');
   if (i < 0) return null;
-  const tr = [...document.querySelectorAll('table tbody tr')].find(r => /đệm/.test(r.children[i]?.innerText || ''));
-  return tr ? { co: tr.children[i].innerText } : { khong: 'không lượt nào trong trang này gộp đệm vào cột Vào' };
+  const tr = [...document.querySelectorAll('table tbody tr')]
+    .find(r => (r.children[i] || {}).innerText && /↻|đệm/.test(r.children[i].innerText));
+  if (!tr) return { boQua: 'không hàng nào trong trang có đệm' };
+  return { chu: tr.children[i].innerText.replace(/\n/g, ' ') };
 });
-if (oVao.khong) {
-  console.log('    bỏ qua chốt cột Vào:', oVao.khong);
-} else {
-  console.log('    cột Vào:', JSON.stringify(oVao.co));
-  ok('cột Vào nói rõ phần đệm', /đệm/.test(oVao.co));
+if (!oVao) ok('cột Vào có mặt', false);
+else if (oVao.boQua) console.log('    bỏ qua chốt cột Vào:', oVao.boQua);
+else {
+  console.log('    ô cột Vào:', JSON.stringify(oVao.chu));
+  ok('cột Vào viết phần đệm bằng dấu ↻', oVao.chu.includes('↻'), JSON.stringify(oVao.chu));
+  ok('cột Vào KHÔNG còn dịch phần đệm ra chữ', !/đệm/.test(oVao.chu), JSON.stringify(oVao.chu));
 }
 
 // ---------------------------------------------- modal chi tiết log

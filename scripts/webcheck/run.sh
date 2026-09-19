@@ -75,6 +75,18 @@ for page in internal/web/admin.html internal/portal/portal.html internal/webshar
 done
 echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widget)"
 
+say "không trang nào tự cộng hai khoản đệm"
+# Phép cộng cache_read + cache_write là việc của tokenDem trong shared.js. Một
+# trang tự cộng lại tức là nó tự vẽ phần đệm theo kiểu riêng, và đó chính là
+# cách cột Vào đi sau cột Tổng token một nhịp: một bên "(↻74k)", một bên
+# "gồm 73.984 đệm", trên cùng một hàng.
+if grep -n "cache_read||0) + Number(l.cache_write" \
+	internal/web/admin.html internal/portal/portal.html; then
+	echo "   trang trên tự cộng hai khoản đệm, hãy gọi Shared.oVaoToken" >&2
+	exit 1
+fi
+echo "   sạch (phần đệm chỉ vẽ ở shared.js)"
+
 say "không kịch bản nào gọi CLI sqlite3"
 # CLI sqlite3 KHÔNG còn trên máy phục vụ: apt-get autoremove --purge dọn nó
 # theo cùng đợt xoá CloudPanel ngày 2026-09-19. Luật là hạn chế thêm thành phần,
