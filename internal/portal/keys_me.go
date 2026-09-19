@@ -122,6 +122,13 @@ func (s *Server) meKeyUpdate(w http.ResponseWriter, r *http.Request) {
 		IPAllowlist:      in.IPAllowlist,
 		RPM:              key.RPM,
 		LogMode:          key.LogMode,
+		// HAI TRƯỜNG NÀY TỪNG BỊ BỎ TRỐNG, và normalizeBinding biến chuỗi rỗng
+		// thành cpa/priority - nên người dùng đổi tên key là cách chọn
+		// credential của key ấy đổi theo, luồng đổ vào credential đầu danh sách
+		// thay vì xoay vòng. Comment ở đầu khối nói "chép NGUYÊN" nên lỗi vô
+		// hình với người đọc mã.
+		BindingMode:     key.BindingMode,
+		BindingStrategy: key.BindingStrategy,
 	}); errUpdate != nil {
 		fail(w, errUpdate)
 		return

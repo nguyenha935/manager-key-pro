@@ -116,13 +116,18 @@ func Parse(raw string) (Config, error) {
 			return cfg, fmt.Errorf("tunnel_mode %q requires portal_public_url to be set", TunnelNamed)
 		}
 	}
-	if cfg.EncryptionKey == "" {
-		// Dự phòng tạm để plugin còn khởi động được khi admin chưa đặt
-		// encryption_key. Bản chạy thật BẮT BUỘC phải đặt encryption_key (64 ký tự
-		// hex hoặc env:TÊN). Không có khoá ổn định thì Reveal sẽ hỏng sau khi khởi
-		// động lại nếu giá trị dự phòng này đổi.
-		cfg.EncryptionKey = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-		// Không làm hỏng boot; chỉ dùng giá trị dự phòng.
+	if strings.TrimSpace(cfg.EncryptionKey) == "" {
+		// TỪ CHỐI KHỞI ĐỘNG. Bản trước rơi về một khoá 64 hex ghi cứng ngay
+		// trong tệp này, tức một khoá NẰM TRONG KHO MÃ. Khoá ấy bọc bản rõ của
+		// mọi key khách bằng AES-256-GCM, nên ai có kho mã cộng một bản sao
+		// mkp.db là giải được toàn bộ key đã lưu - không cần chạm bí mật nào của
+		// người vận hành. Và bản chạy thật đã dùng đúng giá trị ấy.
+		//
+		// Một plugin quản lý key không được khởi động bằng một khoá công khai.
+		// Comment cũ tự nói "bản chạy thật BẮT BUỘC phải đặt encryption_key";
+		// nay mã thực thi đúng câu đó.
+		return cfg, fmt.Errorf("thiếu encryption_key: đặt 64 ký tự hex sinh bằng" +
+			" nguồn ngẫu nhiên thật, hoặc env:TÊN_BIẾN")
 	}
 	return cfg, nil
 }

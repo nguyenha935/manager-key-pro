@@ -520,16 +520,27 @@ async function doCheck(){
   const out = $('#check-out');
   out.innerHTML = '<div class="skel" style="height:120px"></div>';
   try {
-    const q = '?key='+encodeURIComponent(key);
+    /* CHUỖI KEY ĐI TRONG HEADER, KHÔNG TRONG URL.
+     *
+     * Trang này gọi bằng fetch() nên URL không vào thanh địa chỉ, không vào
+     * history, và không thành Referer - đừng nêu mấy kênh đó. Kênh lộ THẬT:
+     * request đi qua reverse proxy, và access log của proxy ghi đủ phần truy
+     * vấn, nên key nằm trong log. Thêm nữa là tab Network của devtools.
+     *
+     * Ba tuyến /v1/key/* dùng chung keyFromRequest, và hàm ấy đã đọc
+     * Authorization: Bearer từ trước, nên đây chỉ là đổi phía trang. */
+    const kèmKey = {headers: {'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + key}};
     /* Đổi mốc hay đổi đại lượng thì nạp lại ĐÚNG khối ấy, không dựng lại cả
      * trang: chuỗi key nằm trong ô nhập và không phải đọc lại từ đâu khác. */
     dungNguon = async () => {
       const host = document.getElementById('ck-usage');
       if (!host) return;
-      const a = await get('/v1/key/usage'+q+'&range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong));
+      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong), kèmKey);
       host.innerHTML = khoiLuongDung(a);
     };
-    const [info, logs] = await Promise.all([get('/v1/key/check'+q), get('/v1/key/logs'+q+'&limit=50')]);
+    const [info, logs] = await Promise.all([
+      api('/v1/key/check', kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
     const v = info.view || {}, st = info.stats || {};
     /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
      * chuyện thì không có dải nào, và khoảng trắng đó chính là câu trả lời. */
