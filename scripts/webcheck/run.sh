@@ -77,9 +77,14 @@ echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widge
 
 say "không kịch bản nào gọi CLI sqlite3"
 # CLI sqlite3 KHÔNG còn trên máy phục vụ: apt-get autoremove --purge dọn nó
-# theo cùng đợt xoá CloudPanel ngày 2026-09-19, và luật là không cài thêm gói.
-# Mọi câu hỏi dữ liệu đi qua scripts/sqlq (module sqlite3 của python3, có sẵn).
-# scripts/sqlq là chỗ duy nhất được nhắc cái tên ấy.
+# theo cùng đợt xoá CloudPanel ngày 2026-09-19. Luật là hạn chế thêm thành phần,
+# chỉ cài khi bất khả kháng, và ở đây không bất khả kháng: module sqlite3 của
+# python3 đã nằm trong bản python của hệ, nên mọi câu hỏi dữ liệu đi qua
+# scripts/sqlq. Đó cũng là chỗ DUY NHẤT được nhắc cái tên ấy.
+#
+# Gate này canh một điều thực tế, không phải một chính sách: hai kịch bản gate
+# phải chạy được trên máy đang phục vụ. Nếu sau này CLI ấy được cài lại có chủ
+# ý thì bỏ gate này đi, đừng lách nó.
 if grep -rnE '(^|[;&|({]|\$\()[[:space:]]*sqlite3[[:space:]]' scripts/ --exclude=sqlq; then
 	echo "   kịch bản trên còn gọi CLI sqlite3, hãy dùng scripts/sqlq" >&2
 	exit 1
