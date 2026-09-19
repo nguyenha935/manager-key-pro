@@ -52,25 +52,20 @@ function prettyBody(raw){
   });
   return touched ? out.filter(l => l !== '').join('\n') : text;
 }
-const fmtInt = n => Number(n||0).toLocaleString('vi-VN');
+const fmtInt = Shared.fmtInt;
 const money = n => '$' + Shared.fmtMicro(n);
 /* fmtK và bộ ba vẽ ô Tổng token đã chuyển vào internal/web/shared.js, để cổng
  * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
  * chỗ gọi nào phải đổi. */
 const fmtK = Shared.fmtK;
 const oVaoToken = Shared.oVaoToken;
-const pad2 = x => x < 10 ? '0'+x : ''+x;
+const pad2 = Shared.pad2;
 function fmtFull(ts){
   if (!ts) return '';
   const d = new Date(Number(ts));
   return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
 }
-function fmtShortDate(ts){
-  if (!ts) return '-';
-  const d = new Date(Number(ts));
-  return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes());
-}
-const fmtDay = ts => ts > 0 ? new Date(Number(ts)).toLocaleDateString('vi-VN') : (ts === -1 ? 'Không hết hạn' : '-');
+const fmtShortDate = Shared.fmtShortDate, fmtDay = Shared.fmtDay;
 function timeAgoText(ts){
   if (!ts) return '-';
   const d = Math.max(0, Math.floor((Date.now() - Number(ts))/1000));
@@ -90,12 +85,12 @@ function tickTimeAgo(){
 }
 setInterval(tickTimeAgo, 1000);
 /* cap: viết hoa chữ đầu của một cụm hiển thị. */
-const cap = t => String(t||'').replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, (m, p, c) => p + c.toUpperCase());
+const cap = Shared.cap;
 const dateInputToStartEpoch = v => v ? new Date(v + 'T00:00:00').getTime() : 0;
 const dateInputToEndEpoch = v => v ? new Date(v + 'T23:59:59').getTime() : 0;
 const epochToDateInput = ts => ts > 0 ? new Date(ts - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10) : '';
 /* Hạn mức: chiều credit lưu micro-credit, hai chiều còn lại là số đếm. */
-const fmtQuota = (n, unit) => unit === 'credit' ? money(n) : fmtInt(n);
+const fmtQuota = Shared.fmtQuota;
 const quotaToInput = (n, unit) => (n === null || n === undefined) ? '' : (unit === 'credit' ? n/1e6 : n);
 const quotaFromInput = (raw, unit) => unit === 'credit'
   ? Math.round(parseFloat(String(raw).replace(',', '.')) * 1e6) : parseInt(raw, 10);
@@ -227,7 +222,7 @@ const BRAND_MARK = '<span class="brand-mark">'
 /* ===== Thành phần dựng sẵn ===== */
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
-const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
+const pill = Shared.pill;
 const code = t => '<span class="code">'+esc(t)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 /* fmtHold viết một hệ số hold. Số 0 hiện thành chữ vì nó không phải một hệ số
@@ -263,8 +258,8 @@ const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+
 const toggle = (id, on, onchange) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(onchange?' onchange="'+onchange+'"':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
-const meterClass = pct => pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-const toneClass = tone => tone === 'success' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'danger' ? 'bad' : '';
+const meterClass = Shared.meterClass;
+const toneClass = Shared.toneClass;
 
 /* rowGo: bấm dòng thì mở, nhưng bấm link hoặc nút trong dòng thì không. */
 function rowGo(e, fn){ if (e.target.closest('a,button,input,select,label')) return; fn(); }
@@ -372,6 +367,14 @@ const legend = items => '<div class="legend">'+items.map(([c, l]) => '<span><i s
 /* Năm thứ dưới đây dùng chung với cổng người dùng, ở shared.js. Giữ tên cũ
  * bằng một dòng gán, nên không chỗ gọi nào phải đổi. */
 const MODEL_COLORS = Shared.MODEL_COLORS;
+/* Bảng nhãn của các khoá máy nằm ở shared.js: cổng người dùng cũng hiện
+ * chúng, và bản trước để mỗi trang tự viết nên khoá máy in thẳng ra màn
+ * hình. Vai trò và chế độ log chỉ có ở trang này, nhưng vẫn đặt chung một
+ * chỗ để không sinh bản chép thứ hai. */
+const nhanDonVi = Shared.nhanDonVi, nhanVaiTro = Shared.nhanVaiTro;
+const CHE_DO_LOG = Shared.NHAN_CHE_DO_LOG;
+const VAI_TRO = [['user', 'Người dùng'], ['admin', 'Quản trị']];
+const DAI_LUONG = [['token', 'Token'], ['request', 'Request'], ['credit', 'Credit ($)']];
 const donut = Shared.donut;
 
 /* ===== Bộ hẹn giờ của các khối live: navigate() dọn sạch trước khi vẽ trang mới ===== */
@@ -1054,13 +1057,11 @@ async function editKeyInfo(id){
 async function saveKeyInfo(id){
   try { await apiPost('/keys/update', keyInputFrom(_keyState, {name: val('ki-name').trim(), user_id: val('ki-user')})); closeDialog(); ok('Đã lưu tên và chủ key'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
 }
+/* Phần vẽ nằm ở Shared.dongHanMuc, dùng chung với cổng người dùng và trang
+ * kiểm tra key. Ở đây chỉ còn cụm nút của riêng trang quản trị. */
 function lineRow(l){
-  const pct = l.unlimited ? 0 : Number(l.used_percent||0);
-  const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
-  return '<div class="qline"><div class="nm"><b>'+esc(l.unit_label)+' '+pill(l.status_label, toneClass(l.status_tone))+'</b><small>'+esc(l.period_label)+(l.blocking ? ' · Đang chặn' : '')+'</small></div>'
-    + '<div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct, 100)+'%"></i></div>'
-    + '<div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+(l.unlimited ? '' : ' ('+pct+'%)')+'<small>'+when+'</small></div>'
-    + '<div class="row-actions">'+btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')+'<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button></div></div>';
+  return Shared.dongHanMuc(l, btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
+    + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>');
 }
 function lineMenu(btnEl, id, status){
   openMenu(btnEl, [
@@ -1071,11 +1072,15 @@ function lineMenu(btnEl, id, status){
 }
 function keyPlansTab(k){
   const plans = k.plans || [];
-  const cards = plans.map((p, i) => '<article class="rail-card"><aside class="rail'+(p.group_id === k.serving_plan ? ' active' : '')+'"><span class="ord">'+p.position+'</span><span class="lbl">gói</span></aside><div class="rail-body">'
-    + '<div class="rail-top"><h4>'+esc(p.label || 'Gói không tên')+'<span class="count">'+esc(p.mode_label||'')+(p.created_at ? ' · Gắn '+fmtDay(p.created_at) : '')+'</span></h4>'
-    + '<div class="tools">'+pill(p.state, toneClass(p.tone), true)+ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')')+'</div></div>'
-    + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '+esc(p.blocked_by)+(p.reopens_at ? ' · Mở lại '+fmtShortDate(p.reopens_at) : '')+'</p>' : '')
-    + (p.lines||[]).map(lineRow).join('')+'</div></article>').join('');
+  const cards = plans.map((p, i) => Shared.theGoi(p, {
+    dangPhucVu: p.group_id === k.serving_plan,
+    nutGoi: pill(p.state, toneClass(p.tone), true)
+      + ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
+      + ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+      + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')'),
+    dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
+      + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>',
+  })).join('');
   return '<div style="display:grid;gap:12px">'+(cards || '<div class="empty">Key chưa có gói nào. Gắn gói bên dưới để key phục vụ được.</div>')+'</div>'
     + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới. Trong một gói, mọi dòng đều phải còn chỗ.</p>'
     + sectionHead('Gắn thêm gói', '', '')
@@ -1229,7 +1234,7 @@ function keyLimitsTab(k){
     + '<div class="card"><div class="card-head"><div><h3>Tốc độ & thời hạn</h3></div></div><div class="card-pad field-grid">'
       + '<div class="f6">'+ctl('RPM (cửa sổ 60 giây)', inp('kl-rpm', k.rpm||0, '', 'number'))+'<span class="help">0 = không giới hạn. Đếm trong bộ nhớ CPA, cửa sổ trượt.</span></div>'
       + '<div class="f6">'+ctl('Hết hạn', inp('kl-expires', epochToDateInput(k.expires_at), '', 'date'))+'<span class="help">Trống = không hết hạn. Đây là hạn của key, khác hạn của từng gói.</span></div>'
-      + '<div class="f6">'+ctl('Chế độ log', sel('kl-log', [['','Theo toàn cục'],['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], k.log_mode||''))+'</div>'
+      + '<div class="f6">'+ctl('Chế độ log', sel('kl-log', [['', 'Theo toàn cục']].concat(CHE_DO_LOG), k.log_mode||''))+'</div>'
       + '<div class="f6">'+ctl('Hệ số giá riêng', inp('kl-mult', m ? m.multiplier : '', '1,00', 'number', 'step="0.05" min="0.05"'))+'<span class="help">Trống hoặc 1 = giá chuẩn. Nhân chồng với hệ số nhà cung cấp và credential.</span></div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Khi hết hạn mức gói, trừ tiếp vào ví của user</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request bị chặn 402 tới khi gói mở lại.</p></div>'+toggle('kl-overflow', !!k.overflow_to_wallet)+'</div>'
     + '</div></div>'
@@ -1325,7 +1330,7 @@ function bindRow(b, i, n){
  * do div ngoài xếp dọc. */
 function dongTranTay(b, i, dim){
   const so = b.cap_amount ? quotaToInput(b.cap_amount, dim) : '';
-  const donVi = [['token','token'],['request','request'],['credit','credit ($)']]
+  const donVi = DAI_LUONG
     .map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('');
   return '<div style="display:flex;align-items:center;gap:5px;white-space:nowrap">'
     + '<input type="number" step="any" style="width:84px;text-align:right" value="'+so+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))">'
@@ -1350,7 +1355,7 @@ function bindModeCard(d){
   const opt = (v, title, desc, extra) => '<div class="opt'+(d.mode === v ? ' on' : '')+'" onclick="bindMode(\''+v+'\')"><input type="radio" name="bd-mode"'+(d.mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra||'')+'</div>'+(d.mode === v ? pill('đang dùng', 'ok', true) : '<span></span>')+'</div>';
   return '<div class="card"><div class="card-head"><div><h3>Cách chọn credential khi gán nhiều</h3></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:8px;padding-top:12px;padding-bottom:12px">'
     + opt('cpa', 'Dùng mặc định của CPA', 'Plugin chỉ giới hạn trong các credential đã gán; CPA tự chọn credential theo cơ chế sẵn có của nó.')
-    + opt('plugin', 'Plugin tự chọn', 'Plugin chỉ định credential cho từng lượt gọi qua hook <span class="mono">scheduler.pick</span>.', '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" onclick="event.stopPropagation()">'+seg([['round-robin','round-robin'],['priority','priority']], d.strategy, 'bindStrategy')+'<span class="sub" style="font-size:12px">round-robin: xoay vòng theo lượt · priority: theo thứ tự trong bảng, hết phần quota, cooldown hoặc mất trên host thì tới dòng kế</span></div>')
+    + opt('plugin', 'Plugin tự chọn', 'Plugin chỉ định credential cho từng lượt gọi qua hook <span class="mono">scheduler.pick</span>.', '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" onclick="event.stopPropagation()">'+seg([['round-robin', 'Round-robin'], ['priority', 'Priority']], d.strategy, 'bindStrategy')+'<span class="sub" style="font-size:12px">round-robin: xoay vòng theo lượt · priority: theo thứ tự trong bảng, hết phần quota, cooldown hoặc mất trên host thì tới dòng kế</span></div>')
     + '</div></div>';
 }
 function bindPicker(d){
@@ -1474,7 +1479,7 @@ async function renderUsers(){
   const rows = _usersCache.map(u => tr([
     td('<a onclick="openUserManage(\''+u.id+'\')">'+two(esc(u.username), esc(u.id))+'</a>'),
     td((u.telegram_id ? pill('Telegram', 'info')+' ' : '') + (u.telegram_id ? '' : pill('mật khẩu'))),
-    td(esc(u.role||'user')),
+    td(esc(nhanVaiTro(u.role || 'user'))),
     td(userStatusPill(u)),
     td((Number(u.balance) < 0 ? '<span style="color:var(--bad)">' : '')+money(u.balance)+(Number(u.balance) < 0 ? '</span>' : ''), 'r'),
     td(two('<span class="mono">'+esc(u.referral_code||'')+'</span>', u.referred_by ? 'Do '+esc(nameOf(u.referred_by) || u.referred_by)+' giới thiệu' : '')),
@@ -1486,7 +1491,7 @@ async function renderUsers(){
     + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(140px,1fr)) auto">'
       + ctl('Tìm', inp('uf-q', usersFilter.q, 'username, telegram, id', 'search', 'onkeydown="if(event.key===\'Enter\')usersApply()"'))
       + ctl('Trạng thái', sel('uf-status', [['','Tất cả'],['active','Hoạt động'],['pending','Chờ duyệt'],['banned','Bị chặn'],['disabled','Đã lưu trữ']], usersFilter.status, 'onchange="usersApply()"'))
-      + ctl('Vai trò', sel('uf-role', [['','Tất cả'],['user','user'],['admin','admin']], usersFilter.role, 'onchange="usersApply()"'))
+      + ctl('Vai trò', sel('uf-role', [['', 'Tất cả']].concat(VAI_TRO), usersFilter.role, 'onchange="usersApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'usersApply()')+btn('Xoá lọc', 'sm ghost', '', 'openUsers(\'\')')+'</div></div><div style="height:12px"></div>'
     + table(['Người dùng', 'Đăng nhập', 'Vai trò', 'Trạng thái', {c:'r', l:'Số dư ví'}, 'Giới thiệu', {c:'r', l:'Ngày tạo'}, {c:'r', l:'Hành động', w:'230px'}], rows, 'Không có user khớp bộ lọc')
     + '<div class="pagination"><span>'+fmtInt(_usersCache.length)+' user</span></div>';
@@ -1495,7 +1500,7 @@ function usersApply(){ usersFilter = {q: (val('uf-q')||'').trim(), status: val('
 function showCreateUser(){
   showDialog({ head:'Tạo user', width: 560,
     body: '<div class="field-grid"><div class="f6">'+ctl('Username', inp('cu-user', '', 'username'))+'</div><div class="f6">'+ctl('Mật khẩu', inp('cu-pass', '', '', 'password'))+'</div>'
-      + '<div class="f4">'+ctl('Vai trò', sel('cu-role', [['user','user'],['admin','admin']], 'user'))+'</div>'
+      + '<div class="f4">'+ctl('Vai trò', sel('cu-role', VAI_TRO, 'user'))+'</div>'
       + '<div class="f4">'+ctl('Trạng thái', sel('cu-status', [['active','Hoạt động'],['pending','Chờ duyệt']], 'active'))+'</div>'
       + '<div class="f4">'+ctl('Chế độ ví', sel('cu-wallet', [['prepaid','Trả trước'],['postpaid','Trả sau']], 'prepaid'))+'</div>'
       + '<div class="f6">'+ctl('Hạn mức nợ ($, trả sau)', inp('cu-limit', 0, '', 'number', 'step="any"'))+'</div>'
@@ -1559,7 +1564,7 @@ function umInfo(u){
   const sys = u.username === 'system';
   return '<div class="field-grid">'
     + '<div class="f4">'+ctl('Username', inp('us-user', u.username, '', 'text', sys ? 'disabled' : ''))+'</div>'
-    + '<div class="f4">'+ctl('Vai trò', sel('us-role', [['user','user'],['admin','admin']], u.role||'user'))+'</div>'
+    + '<div class="f4">'+ctl('Vai trò', sel('us-role', VAI_TRO, u.role||'user'))+'</div>'
     + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? pill('Đã liên kết', 'info')+esc(u.telegram_id) : 'Chưa liên kết')+'</div>')+'</div>'
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
@@ -1627,7 +1632,9 @@ async function doDeleteUser(id){
 /* ===== Gói & Đơn hàng ===== */
 let pkgTab = 'goi';
 function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
-const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.dimension)+(Number(w.window_hours||0) > 0 ? ' / '+fmtInt(w.window_hours)+' giờ' : '');
+/* Nhãn đơn vị đọc qua bảng dùng chung, không in raw dimension: bản trước ra
+ * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
+const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '');
 async function renderPackages(){
   const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
   _pkgCache = pk.packages || [];
@@ -1736,7 +1743,7 @@ async function renderPricing(){
   else body = pricingEffTab(rows, eff, providers, alias.alias||[], sync, free.unpriced||[]);
   return head + pageTabs(tabs, priceTab, id => 'priceTabPick(\''+id+'\')') + body;
 }
-const SYNC_STATE = {ok: ['ok', 'ok'], empty: ['không công bố giá', ''], degraded: ['trả thiếu, giữ bảng cũ', 'warn'], error: ['lỗi', 'bad']};
+const SYNC_STATE = {ok: ['Đã đồng bộ', 'ok'], empty: ['Không công bố giá', ''], degraded: ['Trả thiếu, giữ bảng cũ', 'warn'], error: ['Lỗi', 'bad']};
 function syncSourceLine(s){ const m = SYNC_STATE[s.state] || [s.state||'?', '']; return '<span style="display:inline-flex;gap:5px;align-items:center" title="'+esc(s.error||'')+'">'+esc(String(s.source).replace(/^provider:/, ''))+' '+pill((s.ok ? fmtInt(s.models)+' model' : m[0]), m[1])+'</span>'; }
 function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
@@ -2244,7 +2251,7 @@ async function showLogOverrides(){
     const rows = (cfg.keys||[]).map(k => tr([td(two(esc(k.name||k.key_id), esc(k.key_id))), td(code(k.log_mode)), td(btn('Bỏ ghi đè', 'sm ghost', '', 'setKeyLogMode(\''+esc(k.key_id)+'\',\'\')'), 'r')]));
     showDialog({ head:'Key ghi đè chế độ log', width: 620,
       body: table(['Key', 'Chế độ log', {c:'r', l:''}], rows, 'Chưa key nào ghi đè, tất cả theo toàn cục')
-        + '<div style="display:flex;gap:8px;align-items:end"><div style="flex:1">'+ctl('Key', sel('lo-key', keys.map(k => [k.id, (k.name||'Key không tên')+' · '+k.masked]), ''))+'</div><div style="width:200px">'+ctl('Chế độ', sel('lo-mode', [['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], 'full'))+'</div>'+btn('Đặt', 'primary', '', 'setKeyLogMode(val(\'lo-key\'),val(\'lo-mode\'))')+'</div>',
+        + '<div style="display:flex;gap:8px;align-items:end"><div style="flex:1">'+ctl('Key', sel('lo-key', keys.map(k => [k.id, (k.name||'Key không tên')+' · '+k.masked]), ''))+'</div><div style="width:200px">'+ctl('Chế độ', sel('lo-mode', CHE_DO_LOG, 'full'))+'</div>'+btn('Đặt', 'primary', '', 'setKeyLogMode(val(\'lo-key\'),val(\'lo-mode\'))')+'</div>',
       actions: btn('Đóng', '', '', 'closeDialog()') });
   } catch(e){ fail(e); }
 }

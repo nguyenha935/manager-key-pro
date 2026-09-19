@@ -50,7 +50,7 @@ let ERR_LABELS = {};
 /* ===== Helper ===== */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-const fmtInt = n => Number(n||0).toLocaleString('vi-VN');
+const fmtInt = Shared.fmtInt;
 const money = n => '$' + Shared.fmtMicro(n);
 /* Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ đúng hành vi cũ, vì đó
  * là thứ nhãn trục biểu đồ và ô tóm tắt token đang dùng. Truyền 0 cho những chỗ
@@ -70,17 +70,17 @@ const metricText = Shared.metricText;
 const metricLabel = Shared.metricLabel;
 const fmtClock = Shared.fmtClock;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
-const pad2 = x => x < 10 ? '0'+x : ''+x;
+const pad2 = Shared.pad2;
 function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
-function fmtShortDate(ts){ if (!ts) return '-'; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes()); }
-const fmtDay = ts => ts > 0 ? new Date(Number(ts)).toLocaleDateString('vi-VN') : (ts === -1 ? 'Không hết hạn' : '-');
+const fmtShortDate = Shared.fmtShortDate;
+const fmtDay = Shared.fmtDay;
 function timeAgoText(ts){ if (!ts) return '-'; const d = Math.max(0, Math.floor((Date.now()-Number(ts))/1000)); if (d < 5) return 'Vừa xong'; if (d < 60) return d+' giây trước'; if (d < 3600) return Math.floor(d/60)+' phút trước'; if (d < 86400) return Math.floor(d/3600)+' giờ trước'; return Math.floor(d/86400)+' ngày trước'; }
 const agoCell = ts => ts ? '<span class="tipwrap"><span class="ta-ago mono muted" data-ts="'+Number(ts)+'">'+timeAgoText(ts)+'</span><span class="tip">'+fmtFull(ts)+'</span></span>' : '<span class="muted">-</span>';
 setInterval(() => document.querySelectorAll('.ta-ago[data-ts]').forEach(el => { el.textContent = timeAgoText(Number(el.dataset.ts)); }), 1000);
-const cap = t => String(t||'').replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, (m, p, c) => p + c.toUpperCase());
-const fmtQuota = (n, unit) => unit === 'credit' ? money(n) : fmtInt(n);
-const meterClass = pct => pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-const toneClass = tone => tone === 'success' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'danger' ? 'bad' : '';
+const cap = Shared.cap;
+const fmtQuota = Shared.fmtQuota;
+const meterClass = Shared.meterClass;
+const toneClass = Shared.toneClass;
 /* ===== Biểu tượng =====
 
    Đường vẽ lấy từ Lucide (giấy phép ISC), bộ mở gần SF Symbols nhất về hình
@@ -123,7 +123,7 @@ const ICON = {
 };
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
-const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
+const pill = Shared.pill;
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
@@ -505,10 +505,6 @@ function renderAuth(){
              : 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
     + doi + '<div style="max-width:440px;margin:0 auto">'+(dangKy ? theDangKy() : authCard())+'</div>';
 }
-function planLines(plan, compact){
-  return (plan.lines||[]).map(l => { const pct = l.unlimited ? 0 : Number(l.used_percent||0); const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
-    return '<div class="qline '+(compact ? 'compact' : 'wide')+'"><div class="nm"><b>'+esc(l.unit_label)+(l.blocking ? ' '+pill('đang chặn', 'bad') : '')+'</b><small>'+esc(plan.label||'')+' · '+esc(l.period_label)+'</small></div><div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct,100)+'%"></i></div><div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+'<small>'+when+'</small></div></div>'; }).join('');
-}
 /* fmtKhoang viết khoảng thời gian giữa hai mốc, dùng cho dòng "Lịch sử 4,1
  * ngày" trên thẻ key. Dưới một ngày thì đếm bằng giờ: "0,0 ngày" không nói gì. */
 function fmtKhoang(tu, den){
@@ -548,7 +544,9 @@ async function doCheck(){
       + '<div class="row-actions">'+btn('Kiểm tra lại', 'sm', 'refresh', 'doCheck()')+'</div></div>'
       + bien
       + sectionHead('Hạn mức', '', '')
-      + '<div class="card"><div class="card-pad">'+((v.plans||[]).map(p => planLines(p, true)).join('') || '<p class="sub">Key chưa có gói nào.</p>')+'</div></div>'
+      + /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
+       * bằng chuỗi key không được đổi gì, nhưng phải thấy cùng một bố cục. */
+      + '<div style="display:grid;gap:12px">'+((v.plans||[]).map(p => Shared.theGoi(p, {dangPhucVu: p.group_id === v.serving_plan})).join('') || '<div class="empty">Key chưa có gói nào.</div>')+'</div>'
       + '<div id="ck-usage">'+khoiLuongDung(info.usage||{})+'</div>'
       + sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', '')
       + '<div id="ck-logs">'+logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})+'</div>'
@@ -702,7 +700,13 @@ async function renderKey(id){
   else if (keyTab === 'caidat') body = '<div class="card"><div class="card-head"><div><h3>Cài đặt key</h3><p>Lưu là áp dụng ngay.</p></div>'+btn('Lưu', 'primary', '', 'saveKey()')+'</div><div class="card-pad field-grid">'
       + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div><div class="f6">'+ctl('IP được phép (phẩy, trống = mọi IP)', inp('key-ips', ipText))+'</div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';
-  else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => '<article class="rail-card"><aside class="rail'+(p.group_id === v.serving_plan ? ' active' : '')+'"><span class="ord">'+p.position+'</span><span class="lbl">gói</span></aside><div class="rail-body"><div class="rail-top"><h4>'+esc(p.label||'Gói')+'<span class="count">'+esc(p.mode_label||'')+'</span></h4><div class="tools">'+pill(p.state, toneClass(p.tone), true)+ibtn('up', i > 0 ? 'movePlan('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < plans.length-1 ? 'movePlan('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+esc(p.group_id)+'\')')+'</div></div>'+(p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '+esc(p.blocked_by)+'</p>' : '')+planLines(p)+'</div></article>').join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
+  else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => Shared.theGoi(p, {
+      dangPhucVu: p.group_id === v.serving_plan,
+      nutGoi: pill(p.state, toneClass(p.tone), true)
+        + ibtn('up', i > 0 ? 'movePlan('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
+        + ibtn('down', i < plans.length-1 ? 'movePlan('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+        + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+esc(p.group_id)+'\')'),
+    })).join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
       + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới.</p>'
       + sectionHead('Thêm gói vào key này', '', '') + '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>';
   window._plans = plans;

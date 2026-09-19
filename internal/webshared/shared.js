@@ -15,6 +15,117 @@
   // đã lọt tới lúc mở trang trên trình duyệt mới lộ.
   var CODES = /*__ERRCODES__*/{};
 
+  // ----- Hàm nền dùng chung -------------------------------------------------
+  //
+  // Chín hàm này từng là bản chép NGUYÊN VĂN ở cả hai trang. Chúng ở đây vì
+  // khối gói hạn mức bên dưới cần chúng, và vì hai bản chép của cùng một phép
+  // định dạng là đường ngắn nhất tới hai màn hình nói hai con số.
+  function pad2(x) { return x < 10 ? '0' + x : '' + x; }
+  function fmtInt(n) { return Number(n || 0).toLocaleString('vi-VN'); }
+
+  // cap viết hoa chữ cái đầu, bỏ qua thẻ và dấu đứng trước. Luật của dự án:
+  // mọi câu hiển thị viết hoa chữ đầu.
+  function cap(t) {
+    return String(t == null ? '' : t)
+      .replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, function (m, p, c) { return p + c.toUpperCase(); });
+  }
+
+  function fmtShortDate(ts) {
+    if (!ts) return '-';
+    var d = new Date(Number(ts));
+    return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + ' '
+      + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function fmtDay(ts) {
+    if (Number(ts) > 0) return new Date(Number(ts)).toLocaleDateString('vi-VN');
+    return Number(ts) === -1 ? 'Không hết hạn' : '-';
+  }
+
+  // fmtQuota: dòng đo bằng credit là TIỀN, dòng khác là số đếm.
+  function fmtQuota(n, unit) { return unit === 'credit' ? '$' + fmtMicro(n) : fmtInt(n); }
+
+  function meterClass(pct) { return pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : ''; }
+
+  function toneClass(tone) {
+    return tone === 'success' ? 'ok' : tone === 'warn' ? 'warn'
+      : tone === 'danger' ? 'bad' : '';
+  }
+
+  function pill(label, tone, dot) {
+    return '<span class="pill' + (tone ? ' ' + tone : '') + '">'
+      + (dot ? '<i></i>' : '') + cap(label) + '</span>';
+  }
+
+  // ----- Khối gói hạn mức ---------------------------------------------------
+  //
+  // MỘT khuôn cho cả ba chỗ: chi tiết key của quản trị, trang key của người
+  // dùng, và trang kiểm tra key. Nút thao tác truyền vào từ ngoài, nên trang
+  // kiểm tra key gọi đúng khuôn này với chuỗi rỗng: giao diện y hệt, chỉ
+  // không có nút. Bản trước để trang kiểm tra key dùng một khuôn riêng, nên
+  // nó là màn hình duy nhất trông khác hai màn hình kia.
+
+  // dongHanMuc vẽ MỘT dòng hạn mức: tên đơn vị, chu kỳ, thanh đo, số đã dùng.
+  function dongHanMuc(l, thaoTac) {
+    var pct = l.unlimited ? 0 : Number(l.used_percent || 0);
+    var khi = l.period_hours > 0
+      ? (l.reopens_at ? 'Đặt lại ' + fmtShortDate(l.reopens_at)
+        : (l.cycle_end ? 'Hết chu kỳ ' + fmtShortDate(l.cycle_end) : ''))
+      : (l.valid_until > 0 ? 'Hết hạn ' + fmtDay(l.valid_until) : 'Không thời hạn');
+    return '<div class="qline"><div class="nm"><b>' + esc(l.unit_label)
+      + (l.status_label ? ' ' + pill(l.status_label, toneClass(l.status_tone)) : '')
+      + '</b><small>' + esc(l.period_label) + (l.blocking ? ' · Đang chặn' : '') + '</small></div>'
+      + '<div class="meter"><i class="' + meterClass(pct) + '" style="width:'
+      + Math.min(pct, 100) + '%"></i></div>'
+      + '<div class="val">' + fmtQuota(l.used_amount, l.unit) + ' / '
+      + (l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))
+      + (l.unlimited ? '' : ' (' + pct + '%)')
+      + '<small>' + khi + '</small></div>'
+      + (thaoTac ? '<div class="row-actions">' + thaoTac + '</div>' : '')
+      + '</div>';
+  }
+
+  // theGoi vẽ MỘT thẻ gói: cột số thứ tự, tên gói, nút của trang, và các dòng.
+  //
+  // o.dangPhucVu: gói đang phục vụ, tô cột bên trái.
+  // o.nutGoi    : chuỗi nút của trang, đặt ở góc phải đầu thẻ.
+  // o.dongThaoTac: hàm nhận một dòng, trả chuỗi nút của dòng ấy.
+  function theGoi(p, o) {
+    o = o || {};
+    var dong = (p.lines || []).map(function (l) {
+      return dongHanMuc(l, o.dongThaoTac ? o.dongThaoTac(l) : '');
+    }).join('');
+    return '<article class="rail-card"><aside class="rail' + (o.dangPhucVu ? ' active' : '')
+      + '"><span class="ord">' + esc(p.position) + '</span><span class="lbl">gói</span></aside>'
+      + '<div class="rail-body"><div class="rail-top"><h4>' + esc(p.label || 'Gói không tên')
+      + '<span class="count">' + esc(p.mode_label || '')
+      + (p.created_at ? ' · Gắn ' + fmtDay(p.created_at) : '') + '</span></h4>'
+      + (o.nutGoi ? '<div class="tools">' + o.nutGoi + '</div>' : '') + '</div>'
+      + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '
+        + esc(p.blocked_by) + (p.reopens_at ? ' · Đặt lại ' + fmtShortDate(p.reopens_at) : '')
+        + '</p>' : '')
+      + dong + '</div></article>';
+  }
+
+  // BẢNG NHÃN CỦA CÁC KHOÁ MÁY.
+  //
+  // Ba bảng này ở đây chứ không ở từng trang vì cả hai trang đều hiện chúng,
+  // và bản trước để mỗi trang tự viết: trang quản trị in thẳng khoá máy
+  // ("normal", "error_only", "user", "credit") ra màn hình, ba danh sách vai
+  // trò bị chép ba bản và hai danh sách chế độ log bị chép hai bản, nên sửa
+  // một chỗ là hai chỗ kia vẫn sai. Nhãn đơn vị PHẢI khớp plans.UnitLabel
+  // bên Go, vì cùng một dòng hạn mức được hai đường vẽ ra.
+  var NHAN_DON_VI = { token: 'Token', request: 'Request', credit: 'Credit' };
+  var NHAN_VAI_TRO = { user: 'Người dùng', admin: 'Quản trị' };
+  var NHAN_CHE_DO_LOG = [
+    ['normal', 'Bình thường'],
+    ['full', 'Đầy đủ (ghi nội dung)'],
+    ['error_only', 'Chỉ khi lỗi'],
+  ];
+
+  function nhanDonVi(d) { return NHAN_DON_VI[d] || d || ''; }
+  function nhanVaiTro(r) { return NHAN_VAI_TRO[r] || r || ''; }
+
   // Một credit bằng một triệu micro. Mọi con số tiền trên đường truyền là
   // micro, và phép chia chỉ xảy ra ở đúng đây, lúc hiển thị.
   var MICRO = 1000000;
@@ -276,6 +387,22 @@
     fmtK: fmtK,
     tokenBreakdown: tokenBreakdown,
     tokenDem: tokenDem,
+    pad2: pad2,
+    fmtInt: fmtInt,
+    cap: cap,
+    fmtShortDate: fmtShortDate,
+    fmtDay: fmtDay,
+    fmtQuota: fmtQuota,
+    meterClass: meterClass,
+    toneClass: toneClass,
+    pill: pill,
+    dongHanMuc: dongHanMuc,
+    theGoi: theGoi,
+    NHAN_DON_VI: NHAN_DON_VI,
+    nhanDonVi: nhanDonVi,
+    NHAN_VAI_TRO: NHAN_VAI_TRO,
+    nhanVaiTro: nhanVaiTro,
+    NHAN_CHE_DO_LOG: NHAN_CHE_DO_LOG,
     MODEL_COLORS: MODEL_COLORS,
     metricValue: metricValue,
     metricText: metricText,

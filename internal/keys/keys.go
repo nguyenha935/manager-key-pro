@@ -327,7 +327,20 @@ func TouchLastUsed(db *store.DB, id string, at int64) error {
 	return nil
 }
 
-// Update sửa các trường người vận hành đổi được.
+// Update sửa các trường người vận hành đổi được, KỂ CẢ chủ key.
+//
+// CHỦ KEY ĐỔI ĐƯỢC, và bản trước thì không. Hộp sửa key có ô chọn chủ sở hữu,
+// gửi user_id lên, và báo "Đã lưu tên và chủ key" - nhưng câu UPDATE này không
+// có cột user_id, nên người vận hành bấm lưu, thấy báo thành công, và chủ key
+// vẫn nguyên. Giao diện nói dối là lỗi nặng hơn thiếu tính năng.
+//
+// Chuỗi rỗng nghĩa là GIỮ chủ hiện tại, không phải xoá chủ: có đường gọi chỉ
+// sửa vài trường, và một cột NOT NULL bị ghi rỗng thì key mất chủ.
+//
+// LỊCH SỬ KHÔNG ĐI THEO. Dòng chốt tiền và hàng log mang bản chụp user_id của
+// lúc gọi; tiền đã thu của ai thì vẫn là của người ấy, và viết lại chúng là
+// đúng điều TestChiMotChoDuocGhiBangChotTien cấm. Gói hạn mức thì đi theo key,
+// vì chúng gắn vào key chứ không gắn vào người.
 func Update(db *store.DB, id string, in CreateInput) error {
 	overflow := 0
 	if in.OverflowToWallet {
@@ -340,11 +353,13 @@ func Update(db *store.DB, id string, in CreateInput) error {
 	_, err := db.SQL().Exec(`
 		UPDATE keys SET name = ?, expires_at = ?, overflow_to_wallet = ?,
 			allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
-			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?, updated_at = ?
+			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?,
+			user_id = CASE WHEN ? = '' THEN user_id ELSE ? END, updated_at = ?
 		 WHERE id = ?`,
 		in.Name, in.ExpiresAt, overflow, encodeList(in.AllowedModels),
 		encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
-		in.RPM, in.LogMode, mode, strategy, store.Now(), id)
+		in.RPM, in.LogMode, mode, strategy,
+		strings.TrimSpace(in.UserID), strings.TrimSpace(in.UserID), store.Now(), id)
 	if err != nil {
 		return fmt.Errorf("sửa key %s: %w", id, err)
 	}
