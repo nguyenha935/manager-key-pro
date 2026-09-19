@@ -7,6 +7,10 @@ import (
 	"testing"
 )
 
+// khóaThử là một khoá hex hợp lệ để các phép kiểm KHÔNG nói về khoá vẫn qua
+// được phép canh "thiếu encryption_key thì từ chối khởi động".
+const khóaThử = "encryption_key: \"abababababababababababababababababababababababababababababababab\"\n"
+
 // fullYAML liệt kê ĐỦ mọi khoá mà plugin đọc. Nó đứng đây làm bản hợp đồng với
 // config.yaml đang chạy trên máy thật: đổi tên một khoá là test này đỏ.
 const fullYAML = `
@@ -70,9 +74,9 @@ func TestParseReadsEveryKey(t *testing.T) {
 }
 
 func TestParseDefaultsWhenKeysMissing(t *testing.T) {
-	cfg, err := Parse("")
+	cfg, err := Parse(khóaThử)
 	if err != nil {
-		t.Fatalf("Parse(empty): %v", err)
+		t.Fatalf("Parse(chỉ có khoá): %v", err)
 	}
 	checks := []struct {
 		name string
@@ -92,9 +96,40 @@ func TestParseDefaultsWhenKeysMissing(t *testing.T) {
 			t.Errorf("mặc định %s = %q, want %q", c.name, c.got, c.want)
 		}
 	}
-	// Khoá dự phòng để plugin còn boot được, nhưng phải là hex 64 ký tự thật.
+}
+
+// TestThieuKhoaMaHoaKhongHoiSinhKhoaDuPhong canh ĐÚNG bất biến bảo mật.
+//
+// Bản trước rơi về một khoá 64 hex ghi cứng trong internal/config/config.go, và
+// bản chạy thật dùng đúng giá trị ấy - tức khoá bọc mọi key khách nằm trong kho
+// mã. Test cũ còn GHIM sự tồn tại của khoá đó thành hợp đồng.
+//
+// Điều phải canh là "thiếu khoá thì khoá RỖNG", không phải "thiếu khoá thì từ
+// chối khởi động". Phép từ chối ấy đã bỏ: Parse trả lỗi làm Register thất bại
+// và mọi lượt gọi của khách nhận 503, trong khi một khoá SAI chỉ làm hỏng hai
+// tuyến - hậu quả lớn hơn giáng lên cái sai dễ mắc hơn. Khoá không dùng được
+// nay đi ra /health thành secret_fault.
+func TestThieuKhoaMaHoaKhongHoiSinhKhoaDuPhong(t *testing.T) {
+	for tên, raw := range map[string]string{
+		"cấu hình rỗng":          "",
+		"khoá toàn khoảng trắng": "encryption_key: \"   \"\n",
+	} {
+		cfg, err := Parse(raw)
+		if err != nil {
+			t.Fatalf("%s: Parse trả lỗi, nay phải chịu đựng: %v", tên, err)
+		}
+		if strings.TrimSpace(cfg.EncryptionKey) != "" {
+			t.Errorf("%s: khoá đọc ra dài %d ký tự, phải RỖNG -"+
+				" một giá trị dự phòng đã sống lại", tên, len(cfg.EncryptionKey))
+		}
+	}
+	hợpLệ := "encryption_key: \"" + strings.Repeat("ab", 32) + "\"\n"
+	cfg, err := Parse(hợpLệ)
+	if err != nil {
+		t.Fatalf("cấu hình có khoá hợp lệ vẫn lỗi: %v", err)
+	}
 	if len(cfg.EncryptionKey) != 64 {
-		t.Errorf("encryption_key dự phòng dài %d, want 64", len(cfg.EncryptionKey))
+		t.Errorf("khoá đọc vào dài %d, want 64", len(cfg.EncryptionKey))
 	}
 }
 
@@ -109,12 +144,18 @@ func TestParseEncryptionKeyFromEnv(t *testing.T) {
 	}
 }
 
-func TestParseEncryptionKeyEnvEmptyRejected(t *testing.T) {
-	// Biến rỗng mà im lặng rơi về khoá dự phòng thì mọi key trong DB giải mã sai
-	// sau lần khởi động lại đầu tiên, nên nó phải là lỗi.
+func TestParseEncryptionKeyEnvEmptyDeLaiKhoaRong(t *testing.T) {
+	// Biến rỗng đi cùng đường với khoá thiếu: khoá RỖNG, không lỗi, và tuyệt
+	// đối không rơi về một giá trị nào. Chuỗi "env:TÊN" cũng không được giữ lại
+	// làm khoá - nó sẽ bị đọc như một khoá thô và cho ra một thông điệp lỗi nói
+	// sai chỗ.
 	t.Setenv("MKP_TEST_KEY_EMPTY", "")
-	if _, err := Parse("encryption_key: env:MKP_TEST_KEY_EMPTY\n"); err == nil {
-		t.Fatal("encryption_key trỏ tới biến môi trường rỗng lại được chấp nhận")
+	cfg, err := Parse("encryption_key: env:MKP_TEST_KEY_EMPTY\n")
+	if err != nil {
+		t.Fatalf("Parse trả lỗi, nay phải chịu đựng: %v", err)
+	}
+	if cfg.EncryptionKey != "" {
+		t.Errorf("khoá đọc ra %d ký tự, phải RỖNG", len(cfg.EncryptionKey))
 	}
 }
 
@@ -126,7 +167,8 @@ func TestParseBrokenYAMLFails(t *testing.T) {
 
 func TestParseAcceptsBase64(t *testing.T) {
 	// CPA gửi YAML đã mã hoá base64; đó là đường duy nhất bản chạy thật đi qua.
-	raw := base64.StdEncoding.EncodeToString([]byte("db_path: /tmp/x.db\nlog_mode: error_only\n"))
+	raw := base64.StdEncoding.EncodeToString([]byte(
+		khóaThử + "db_path: /tmp/x.db\nlog_mode: error_only\n"))
 	cfg, err := Parse(raw)
 	if err != nil {
 		t.Fatalf("Parse(base64): %v", err)
@@ -154,7 +196,7 @@ func TestParseTunnelModeNamedRequiresPublicURL(t *testing.T) {
 	// Trước khi có kiểm tra này, named mà không có URL rơi về địa chỉ listener,
 	// tức http://localhost:8788/user — một link trông như đã cấu hình, nằm trong
 	// mọi link giới thiệu plugin gửi đi, và không ai vào được.
-	_, err := Parse("tunnel_mode: named\n")
+	_, err := Parse(khóaThử + "tunnel_mode: named\n")
 	if err == nil {
 		t.Fatal("tunnel_mode: named không có portal_public_url lại được chấp nhận")
 	}
@@ -164,12 +206,12 @@ func TestParseTunnelModeNamedRequiresPublicURL(t *testing.T) {
 		}
 	}
 	// Khoảng trắng không phải cấu hình.
-	if _, errBlank := Parse("tunnel_mode: named\nportal_public_url: \"   \"\n"); errBlank == nil {
+	if _, errBlank := Parse(khóaThử + "tunnel_mode: named\nportal_public_url: \"   \"\n"); errBlank == nil {
 		t.Error("portal_public_url toàn khoảng trắng lại được chấp nhận cho tunnel_mode: named")
 	}
 	// portal_base_url là tên cũ của cùng trường, cấu hình cũ vẫn mang nó nên nó
 	// cũng thoả yêu cầu.
-	if _, errLegacy := Parse("tunnel_mode: named\nportal_base_url: https://legacy.example.com\n"); errLegacy != nil {
+	if _, errLegacy := Parse(khóaThử + "tunnel_mode: named\nportal_base_url: https://legacy.example.com\n"); errLegacy != nil {
 		t.Errorf("named chỉ có portal_base_url lại bị từ chối: %v", errLegacy)
 	}
 }
@@ -178,7 +220,7 @@ func TestParseTunnelModeOffAndQuickNeedNoURL(t *testing.T) {
 	// Hai mode này phải dùng được khi chưa có URL nào: đó chính là điểm để một
 	// bản cài mới chạy được trước khi ai đó có tên miền.
 	for _, mode := range []string{TunnelOff, TunnelQuick, ""} {
-		cfg, err := Parse("tunnel_mode: " + mode + "\n")
+		cfg, err := Parse(khóaThử + "tunnel_mode: " + mode + "\n")
 		if err != nil {
 			t.Fatalf("tunnel_mode %q bị từ chối: %v", mode, err)
 		}
@@ -193,7 +235,7 @@ func TestParseTunnelModeOffAndQuickNeedNoURL(t *testing.T) {
 }
 
 func TestParseTunnelModeUnknownRejected(t *testing.T) {
-	if _, err := Parse("tunnel_mode: cloudflare\n"); err == nil {
+	if _, err := Parse(khóaThử + "tunnel_mode: cloudflare\n"); err == nil {
 		t.Fatal("tunnel_mode lạ lại được chấp nhận")
 	}
 }

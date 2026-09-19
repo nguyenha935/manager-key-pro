@@ -45,6 +45,9 @@ var layers = map[string]int{
 	// Ảnh nền và bộ nền dựng sẵn: đọc ghi một bảng, không biết gì về tuyến.
 	"internal/ui": 2,
 	// Bậc 3: tiền, và những gói nói chuyện với máy chủ.
+	// internal/usage dựng khối Hạn mức đã dùng cho CẢ trang quản trị và cổng
+	// người dùng. Bậc 3 vì cổng người dùng ở bậc 3 và phải nhập được nó.
+	"internal/usage":     3,
 	"internal/money":     3,
 	"internal/scheduler": 3,
 	"internal/catalog":   3,

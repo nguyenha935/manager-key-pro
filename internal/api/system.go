@@ -38,6 +38,7 @@ func health(a *App, c *Ctx) (any, error) {
 		"in_flight":      inflight,
 		"started_at":     a.StartedAt,
 		"now":            store.Now(),
+		"secret_fault":   a.SecretFault,
 	}, nil
 }
 

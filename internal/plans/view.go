@@ -168,14 +168,18 @@ func ModeLabel(mode string) string {
 }
 
 // UnitLabel gọi tên đơn vị đo của một dòng.
+//
+// VIẾT HOA CHỮ ĐẦU, vì đây là chữ đứng một mình trên màn hình - tên của dòng
+// hạn mức. Bản trước trả "credit" viết thường và nó hiện đúng như vậy trên cả
+// hai trang; luật của dự án là mọi câu hiển thị viết hoa chữ đầu.
 func UnitLabel(dimension string) string {
 	switch dimension {
 	case DimensionToken:
-		return "token"
+		return "Token"
 	case DimensionRequest:
-		return "request"
+		return "Request"
 	case DimensionCredit:
-		return "credit"
+		return "Credit"
 	default:
 		return dimension
 	}
@@ -183,16 +187,21 @@ func UnitLabel(dimension string) string {
 
 // PeriodLabel gọi tên chu kỳ của một dòng. Chu kỳ rỗng không phải một giá trị
 // còn thiếu: đó là dòng không có chu kỳ, hình dạng của một gói trọn đời.
+//
+// NÓI RÕ ĐÓ LÀ HẠN MỨC. Bản trước trả đúng "1 giờ", và trên màn hình nó đứng
+// một mình dưới tên dòng nên không ai đọc ra nghĩa: một giờ cái gì. Cách nói
+// của các nhà cung cấp là "5-hour limit" và "Weekly limit", tức con số luôn đi
+// kèm chữ chỉ nó là một hạn mức.
 func PeriodLabel(hours int64) string {
 	switch {
 	case hours <= 0:
-		return "trọn đời"
+		return "Hạn mức trọn đời"
 	case hours%(24*30) == 0:
-		return fmt.Sprintf("%d tháng", hours/(24*30))
+		return fmt.Sprintf("Hạn mức %d tháng", hours/(24*30))
 	case hours%24 == 0:
-		return fmt.Sprintf("%d ngày", hours/24)
+		return fmt.Sprintf("Hạn mức %d ngày", hours/24)
 	default:
-		return fmt.Sprintf("%d giờ", hours)
+		return fmt.Sprintf("Hạn mức %d giờ", hours)
 	}
 }
 
@@ -283,7 +292,10 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			for at := range plan.Lines {
 				if plan.Lines[at].ID == blocked.ID {
 					plan.Lines[at].Blocking = true
-					plan.BlockedBy = fmt.Sprintf("%s / %s",
+					// Dấu giữa là dấu chấm giữa, không phải gạch chéo:
+					// hai nhãn giờ là hai câu ("Credit", "Hạn mức 1 giờ") nên
+					// gạch chéo đọc ra như một phép chia.
+					plan.BlockedBy = fmt.Sprintf("%s · %s",
 						plan.Lines[at].UnitLabel, plan.Lines[at].PeriodLabel)
 				}
 			}
@@ -408,7 +420,10 @@ func labelPlans(db *store.DB, plans []PlanView) error {
 	for i := range plans {
 		switch {
 		case plans[i].PackageID == "":
-			plans[i].Label = "Gói gắn tay"
+			// "Gói Custom", không phải "Gói gắn tay": tên này hiện ở MỌI màn
+			// hình, kể cả trang người dùng và trang kiểm tra key, nên nó là
+			// tên sản phẩm chứ không phải ghi chú nội bộ.
+			plans[i].Label = "Gói Custom"
 		case names[plans[i].PackageID] != "":
 			plans[i].Label = names[plans[i].PackageID]
 		default:

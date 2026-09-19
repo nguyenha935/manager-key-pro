@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // noChange là câu trả lời "không sửa gì" cho các hook chỉ đọc.
@@ -75,20 +76,24 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		cloaked = firstNonEmpty(in.RequestedModel, in.Model)
 	}
 
+	kichCo := tokens.MeasureBody(in.Body)
 	f := &flow{
-		RequestID:        in.RequestID,
-		KeyID:            key.ID,
-		UserID:           key.UserID,
-		Kind:             kind,
-		SourceFormat:     in.SourceFormat,
-		Stream:           in.Stream,
-		Model:            requested,
-		ModelResolved:    served,
-		ModelCloaked:     cloaked,
-		LogMode:          e.logModeFor(key),
-		StartedAt:        at,
-		RequestBytes:     int64(len(in.Body)),
-		RequestChars:     int64(utf8.RuneCount(in.Body)),
+		RequestID:     in.RequestID,
+		KeyID:         key.ID,
+		UserID:        key.UserID,
+		Kind:          kind,
+		SourceFormat:  in.SourceFormat,
+		Stream:        in.Stream,
+		Model:         requested,
+		ModelResolved: served,
+		ModelCloaked:  cloaked,
+		LogMode:       e.logModeFor(key),
+		StartedAt:     at,
+		// Số ký tự của phần CHỮ, đã trừ tệp đính kèm dán base64. Xem
+		// tokens.BodySize: đếm cả ảnh thì một cuộc trò chuyện có ảnh 436.372
+		// ký tự bị ước lượng lệch +256%.
+		RequestBytes:     kichCo.Bytes,
+		RequestChars:     kichCo.Chars,
 		HasCacheControl:  hasCacheControl(in.Body),
 		Multiplier:       1,
 		OverflowToWallet: key.OverflowToWallet,

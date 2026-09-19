@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Chạy một câu SQL ĐỌC trên tệp dữ liệu, in ra y như CLI sqlite3 chế độ list.
+
+VÌ SAO TỆP NÀY TỒN TẠI. CLI `sqlite3` không còn trên máy này: lệnh
+`apt-get autoremove -y --purge` lúc 11:08:44 ngày 2026-09-19 dọn nó theo cùng
+đợt xoá CloudPanel (nhật ký apt ghi rõ `sqlite3:amd64 (3.45.1-1ubuntu2.7)`),
+trong khi `libsqlite3-0` vẫn còn. Luật của Cậu là hệ thống gọn nhẹ sạch, không
+cài thêm gói, nên ba kịch bản gate chuyển sang module `sqlite3` của python3 -
+nó nằm trong chính bản python của hệ, không phải một gói mới.
+
+CÙNG CÁCH IN VỚI CLI, để hai kịch bản kia không phải đổi cách đọc kết quả:
+các cột trong một hàng nối bằng dấu `|`, các hàng cách nhau bằng dòng mới, NULL
+in ra chuỗi rỗng, không hàng nào thì không in gì.
+
+Mở CHỈ ĐỌC bằng URI `mode=ro`: cả ba chỗ dùng đều chỉ hỏi, và tệp dữ liệu thật
+đang được tiến trình khác phục vụ.
+
+Dùng:
+  scripts/sqlq <tệp.db> '<câu SQL>'
+  scripts/sqlq --backup <nguồn.db> <đích.db>
+"""
+import sqlite3
+import sys
+
+
+def moChiDoc(duongDan):
+    return sqlite3.connect("file:%s?mode=ro" % duongDan, uri=True)
+
+
+def hoi(duongDan, cau):
+    db = moChiDoc(duongDan)
+    try:
+        hang = db.execute(cau).fetchall()
+    finally:
+        db.close()
+    for h in hang:
+        print("|".join("" if o is None else str(o) for o in h))
+
+
+def sao(nguon, dich):
+    """Bản sao NGUYÊN VẸN, thay cho lệnh `.backup` của CLI.
+
+    Connection.backup của python dùng đúng API sao lưu trực tuyến của SQLite,
+    nên nó an toàn khi tệp nguồn đang được ghi - khác hẳn `cp`.
+    """
+    src = moChiDoc(nguon)
+    try:
+        dst = sqlite3.connect(dich)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def main(argv):
+    if len(argv) == 4 and argv[1] == "--backup":
+        sao(argv[2], argv[3])
+        return 0
+    if len(argv) == 3:
+        hoi(argv[1], argv[2])
+        return 0
+    print(__doc__.strip().splitlines()[-3], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except sqlite3.Error as loi:
+        # Báo gọn rồi thoát khác 0. cutover-db dựa vào đúng điều này để lùi về
+        # nhánh "chưa có bảng schema_meta".
+        print("sqlq: %s" % loi, file=sys.stderr)
+        sys.exit(1)

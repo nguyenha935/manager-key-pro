@@ -3,16 +3,37 @@ package tokens
 // Usage là số liệu gom được từ một luồng, cộng dồn theo từng khung khi khung
 // đi qua.
 //
-// VÌ SAO GỘP THEO TỪNG TRƯỜNG, LẤY GIÁ TRỊ LỚN NHẤT. Anthropic chia số liệu
-// làm hai khung: khung mở đầu mang token vào và phần bộ nhớ đệm thật, với token
-// ra là số giả 1; khung gần cuối mang token ra thật nhưng không nhắc lại token
-// vào. Lấy một khung là mất nửa số liệu, bất kể lấy khung nào. Gộp lớn nhất
-// theo từng trường giữ được cả hai, và số giả 1 tự thua số thật.
+// CHIỀU VÀO GOM THEO ẢNH CHỤP, KHÔNG THEO TỪNG TRƯỜNG. Chiều ra vẫn lấy lớn
+// nhất, vì các khung delta lớn dần.
 //
-// Phép gộp này an toàn ở đây theo cách nó không an toàn ở bản trước: bản trước
-// đọc lại cả thân đã lưu, nên một thân trộn hai lượt gọi sẽ cho giá trị lớn
-// nhất của lượt lớn hơn. Ở đây mỗi luồng thuộc đúng một lượt, gom ngay khi
-// khung đi qua.
+// Bản trước lấy lớn nhất cho CẢ ba trường của chiều vào, và nó ghép con số của
+// hai khung khác nhau. Đo trên log gốc của máy chủ ngày 2026-09-19, một luồng
+// gpt-5.6-terra qua codex:
+//
+//	khung mở đầu : {"input_tokens": 169666, "output_tokens": 0}
+//	khung cuối   : {"input_tokens": 8688, "cache_read_input_tokens": 170496, ...}
+//
+// Khung mở đầu là con số máy chủ TỰ ĐOÁN lúc mở luồng, không cùng ảnh với khung
+// cuối. Lấy lớn nhất theo từng trường cho 169.666 vào cộng 170.496 đệm, tức
+// 340.162 token cho một lượt mà lời khai thật là 179.184 - phình 1,90 lần. Một
+// luồng deepseek cùng ngày: khung mở đầu khai 182.402, khung cuối khai
+// 3.073 + 132.096 = 135.169, và 135.169 khớp ĐÚNG prompt_tokens mà upstream
+// khai ở đoạn API RESPONSE. Khung cuối là ảnh thật.
+//
+// Đo trên 400 lượt gần nhất: 80 lượt lệch quá 5%, tổng chiều vào phình 1,24
+// lần, tức 1.984.014 token không tồn tại.
+//
+// Luật mới, phân biệt bằng việc khung có TỰ KHAI token vào hay không:
+//
+//	khung tự khai input_tokens (hoặc prompt_tokens) -> cả ba con số thuộc cùng
+//	  một ảnh chụp, nên nó THAY ảnh đang giữ;
+//	khung không tự khai -> nó chỉ bổ sung phần đệm, nên nó GỘP vào ảnh đang có.
+//
+// Luật này đúng với cả ba hình dạng thật trong kho mẫu và trên log máy chủ.
+// Lối Anthropic thật là hai khung BỔ SUNG nhau, và đó là lý do phép gộp cũ tồn
+// tại: khung mở đầu khai {input_tokens: 56217, cache_read: 0}, khung sau khai
+// {cache_read: 47104} mà KHÔNG nhắc input_tokens. Còn khung cuối của luồng đã
+// dịch thì tự khai input_tokens kèm phần đệm, tức nó nói trọn câu.
 type Usage struct {
 	Input      int64
 	CacheRead  int64
@@ -63,9 +84,19 @@ func (u *Usage) mergeNode(n node) {
 	in, cacheRead, cacheWrite, haveIn := n.inputOf()
 	if haveIn {
 		u.HaveInput = true
-		u.Input = max64(u.Input, in)
-		u.CacheRead = max64(u.CacheRead, cacheRead)
-		u.CacheWrite = max64(u.CacheWrite, cacheWrite)
+		// KHUNG TỰ KHAI TOKEN VÀO thì cả ba con số của nó thuộc CÙNG một ảnh
+		// chụp, nên nó THAY ảnh đang giữ. Khung không tự khai token vào chỉ bổ
+		// sung phần đệm cho ảnh đang có, nên nó GỘP.
+		//
+		// Ảnh toàn số 0 không được ghi đè: một khung giữ chỗ không xoá số thật.
+		if n.InputTokens != nil || n.PromptTokens != nil {
+			if in+cacheRead+cacheWrite > 0 {
+				u.Input, u.CacheRead, u.CacheWrite = in, cacheRead, cacheWrite
+			}
+		} else {
+			u.CacheRead = max64(u.CacheRead, cacheRead)
+			u.CacheWrite = max64(u.CacheWrite, cacheWrite)
+		}
 	}
 	if out, haveOut := n.outputOf(); haveOut {
 		u.HaveOutput = true

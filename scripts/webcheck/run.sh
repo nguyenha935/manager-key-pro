@@ -54,14 +54,68 @@ fi
 say "không trang nào được tải tài nguyên từ mạng"
 # Trang phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được internet
 # trong nhiều lần cài. Một thẻ trỏ ra ngoài sẽ chỉ là một ô trống.
-for page in internal/web/admin.html internal/portal/portal.html; do
+#
+# BẮT CẢ DẠNG GÁN BẰNG JS. Bản trước chỉ tìm src=" và href=" viết trong thẻ, nên
+# nó báo "sạch" trong khi trang người dùng nạp Telegram Login Widget bằng
+# `s.src = 'https://telegram.org/...'`. Đó là lời gọi ra ngoài duy nhất có thật
+# trong cả hai trang, và nó là thứ phép kiểm bỏ sót.
+#
+# NGOẠI LỆ DUY NHẤT, khai tên: thẻ script của Telegram. Không tự phục vụ được vì
+# chữ ký đăng nhập do phía Telegram cấp, nên nó phải tới từ telegram.org.
+NGOAI_LE='https://telegram\.org/js/telegram-widget\.js'
+# shared.css NẰM TRONG DANH SÁCH: khối CSS dùng chung đã rời khỏi hai tệp trang,
+# nên quét mỗi hai tệp ấy là bỏ sót đúng chỗ một @import hay url(http...) sẽ nằm.
+for page in internal/web/admin.html internal/portal/portal.html internal/webshared/shared.css; do
 	[ -f "$page" ] || continue
-	if grep -nE 'src="http|href="http|@import|//cdn\.' "$page"; then
+	if grep -nE 'src="http|href="http|@import|//cdn\.|\.src *= *.https?:|\.src *= *..//' "$page" \
+		| grep -vE "$NGOAI_LE"; then
 		echo "   $page tham chiếu tài nguyên ngoài" >&2
 		exit 1
 	fi
 done
-echo "   sạch"
+echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widget)"
+
+say "không trang nào tự cộng hai khoản đệm"
+# Phép cộng cache_read + cache_write là việc của tokenDem trong shared.js. Một
+# trang tự cộng lại tức là nó tự vẽ phần đệm theo kiểu riêng, và đó chính là
+# cách cột Vào đi sau cột Tổng token một nhịp: một bên "(↻74k)", một bên
+# "gồm 73.984 đệm", trên cùng một hàng.
+if grep -n "cache_read||0) + Number(l.cache_write" \
+	internal/web/admin.html internal/portal/portal.html; then
+	echo "   trang trên tự cộng hai khoản đệm, hãy gọi Shared.oVaoToken" >&2
+	exit 1
+fi
+echo "   sạch (phần đệm chỉ vẽ ở shared.js)"
+
+say "không kịch bản nào gọi CLI sqlite3"
+# CLI sqlite3 KHÔNG còn trên máy phục vụ: apt-get autoremove --purge dọn nó
+# theo cùng đợt xoá CloudPanel ngày 2026-09-19. Luật là hạn chế thêm thành phần,
+# chỉ cài khi bất khả kháng, và ở đây không bất khả kháng: module sqlite3 của
+# python3 đã nằm trong bản python của hệ, nên mọi câu hỏi dữ liệu đi qua
+# scripts/sqlq. Đó cũng là chỗ DUY NHẤT được nhắc cái tên ấy.
+#
+# Gate này canh một điều thực tế, không phải một chính sách: hai kịch bản gate
+# phải chạy được trên máy đang phục vụ. Nếu sau này CLI ấy được cài lại có chủ
+# ý thì bỏ gate này đi, đừng lách nó.
+if grep -rnE '(^|[;&|({]|\$\()[[:space:]]*sqlite3[[:space:]]' scripts/ --exclude=sqlq; then
+	echo "   kịch bản trên còn gọi CLI sqlite3, hãy dùng scripts/sqlq" >&2
+	exit 1
+fi
+echo "   sạch (mọi câu hỏi dữ liệu đi qua scripts/sqlq)"
+
+say "không trang nào đặt chuỗi key vào URL"
+# Chuỗi key khách là bí mật: mỗi lần hiện nó ra, keys_me.go còn ghi một dòng
+# audit_log. Đặt nó vào phần truy vấn là ghi nó vào access log của reverse
+# proxy, và cổng này LUÔN đứng sau proxy. Ba tuyến /v1/key/* dùng chung
+# keyFromRequest, và hàm ấy đọc được Authorization: Bearer, nên trang không có
+# lý do nào dùng URL.
+#
+# KHÔNG nêu thanh địa chỉ, history hay Referer: trang gọi bằng fetch() nên các
+# kênh đó không có thật.
+node scripts/webcheck/key_in_url.js
+
+say "ô tình trạng phơi trạng thái khoá mã hoá"
+node scripts/webcheck/secret_fault.js
 
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js

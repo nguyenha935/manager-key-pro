@@ -94,6 +94,36 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
+// hashMồi là một chuỗi băm argon2id THẬT, dựng một lần lúc nạp gói từ một mật
+// khẩu ngẫu nhiên 32 byte mà không ai biết.
+//
+// VÌ SAO CẦN. Đường đăng nhập phải chạy ĐÚNG MỘT phép xác thực trên MỌI đường
+// thất bại. Tên không tồn tại, hoặc tài khoản chỉ đăng nhập bằng Telegram, thì
+// không có chuỗi băm nào để xác thực - và trả về sớm là một oracle THỜI GIAN:
+// argon2id ở đây là m=64MiB, t=3, p=4, tức hàng chục mili giây, còn nhánh trả
+// sớm gần như tức thì. Chênh lệch đó đo được qua mạng.
+//
+// Băm mồi dựng bằng CHÍNH HashPassword nên tham số luôn khớp: đổi argonMemory
+// mà quên chỗ này là không thể xảy ra.
+var hashMồi = func() string {
+	thô := make([]byte, 32)
+	if _, err := rand.Read(thô); err != nil {
+		// Không có ngẫu nhiên thì không có gì an toàn để làm tiếp.
+		panic("account: không sinh được mật khẩu mồi: " + err.Error())
+	}
+	h, err := HashPassword(base64.RawStdEncoding.EncodeToString(thô))
+	if err != nil {
+		panic("account: không dựng được băm mồi: " + err.Error())
+	}
+	return h
+}()
+
+// HashMoi trả chuỗi băm mồi. Đường đăng nhập dùng nó khi không có chuỗi băm
+// thật, để phép xác thực vẫn chạy đúng một lần với đúng chi phí.
+//
+// Nó KHÔNG BAO GIỜ khớp: mật khẩu sinh nó là 32 byte ngẫu nhiên không lưu lại.
+func HashMoi() string { return hashMồi }
+
 // RecordLogin ghi nhận một lần đăng nhập thành công: xoá khoá, xoá bộ đếm sai,
 // và đóng dấu thời điểm.
 func RecordLogin(db *store.DB, userID string) error {

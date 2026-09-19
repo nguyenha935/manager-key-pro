@@ -83,12 +83,14 @@ func Parse(raw string) (Config, error) {
 	}
 	// Giải dạng env: cho khoá mã hoá.
 	if strings.HasPrefix(cfg.EncryptionKey, "env:") {
-		name := strings.TrimPrefix(cfg.EncryptionKey, "env:")
-		val := os.Getenv(name)
-		if val == "" {
-			return cfg, fmt.Errorf("encryption_key env %q is empty", name)
-		}
-		cfg.EncryptionKey = val
+		// Biến rỗng để lại KHOÁ RỖNG, không trả lỗi. Điều phải chặn ở đây là
+		// hồi sinh một khoá dự phòng, và khoá ấy đã bị xoá khỏi tệp này. Trả
+		// lỗi thì Register thất bại, plugin không bao giờ sẵn sàng, và mọi lượt
+		// gọi của khách nhận not_ready 503 - xem core/handlers.go. Đổi một chỗ
+		// gõ sai trong cấu hình thành một lần ngừng phục vụ toàn phần là cái
+		// giá không tương xứng. Khoá không dùng được đi ra /health thành
+		// secret_fault và ô tình trạng chuyển đỏ.
+		cfg.EncryptionKey = os.Getenv(strings.TrimPrefix(cfg.EncryptionKey, "env:"))
 	}
 	cfg.PortalPath = normalizePortalPath(cfg.PortalPath)
 	switch cfg.TunnelMode {
@@ -116,14 +118,19 @@ func Parse(raw string) (Config, error) {
 			return cfg, fmt.Errorf("tunnel_mode %q requires portal_public_url to be set", TunnelNamed)
 		}
 	}
-	if cfg.EncryptionKey == "" {
-		// Dự phòng tạm để plugin còn khởi động được khi admin chưa đặt
-		// encryption_key. Bản chạy thật BẮT BUỘC phải đặt encryption_key (64 ký tự
-		// hex hoặc env:TÊN). Không có khoá ổn định thì Reveal sẽ hỏng sau khi khởi
-		// động lại nếu giá trị dự phòng này đổi.
-		cfg.EncryptionKey = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-		// Không làm hỏng boot; chỉ dùng giá trị dự phòng.
-	}
+	// KHÔNG có khoá dự phòng, và KHÔNG từ chối khởi động vì thiếu khoá.
+	//
+	// Bản trước rơi về một khoá 64 hex ghi cứng ngay trong tệp này, tức một
+	// khoá NẰM TRONG KHO MÃ: ai có kho mã cộng một bản sao mkp.db là giải được
+	// toàn bộ key đã lưu. Hằng số ấy đã bị xoá, và ĐÓ là bản vá bảo mật.
+	//
+	// Phép từ chối khởi động thì đã bỏ, vì đo được nó giáng hậu quả lớn hơn lên
+	// cái sai dễ mắc hơn: Parse trả lỗi -> Register thất bại -> plugin không
+	// bao giờ sẵn sàng -> MỌI lượt gọi của khách nhận not_ready 503, trong khi
+	// một khoá SAI chỉ làm hỏng hai tuyến. Cả ba ca (rỗng, rác, lệch) nay đi
+	// cùng một đường: crypto.ParseSecret và keys.KiemKhoa ở core/app.go báo ra
+	// /health thành secret_fault, ô tình trạng trên mọi trang chuyển đỏ, còn
+	// hai tuyến cần khoá thì tự nói lý do.
 	return cfg, nil
 }
 

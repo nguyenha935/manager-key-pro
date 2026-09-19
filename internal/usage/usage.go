@@ -1,0 +1,461 @@
+// Package usage dựng khối "Hạn mức đã dùng": cột biểu đồ, bảng xếp hạng nhóm,
+// và tổng, đọc từ request_view.
+//
+// VÌ SAO NÓ Ở ĐÂY. Khối này vốn nằm trong internal/api (bậc 5), nên cổng người
+// dùng (bậc 3) không nhập được: luật bậc phụ thuộc cấm bậc 3 nhập bậc 5. Đó là
+// lý do trang người dùng từng có một dải bốn ô "Thống kê trọn đời" tự viết
+// riêng, trong khi trang quản trị đã có khối này tử tế hơn.
+//
+// Hai màn hình phải cho CÙNG một con số cho cùng một câu hỏi, nên phần dựng số
+// chỉ có MỘT bản, ở đây. Phần riêng của trang quản trị - nhịp live và hai mươi
+// request gần nhất - ở lại internal/api, vì nó cần trạng thái credential mà
+// người dùng không được xem.
+package usage
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// MinuteMs là một phút tính bằng mili giây.
+const MinuteMs int64 = 60 * 1000
+
+// ErrBadInput là câu hỏi sai, không phải hệ hỏng: mốc không có, nhóm không mở,
+// đại lượng không có. Hai người gọi dịch nó thành 400 theo cách của mình.
+var ErrBadInput = errors.New("tham số không hợp lệ")
+
+// Range là một khoảng xem được: tổng thời gian, và độ dài một cột.
+type Range struct {
+	Key     string
+	Label   string
+	Hours   int64
+	BucketM int64
+}
+
+// ranges là tám mốc, theo đúng thứ tự hiện trên màn hình. Bản đồ không có thứ
+// tự, và một danh sách khoảng đảo chỗ ở mỗi lần tải là thứ không ai đọc được.
+var ranges = []Range{
+	{"1h", "1 giờ", 1, 5},
+	{"5h", "5 giờ", 5, 15},
+	{"10h", "10 giờ", 10, 30},
+	{"1d", "1 ngày", 24, 60},
+	{"7d", "7 ngày", 24 * 7, 360},
+	{"30d", "30 ngày", 24 * 30, 1440},
+	{"60d", "60 ngày", 24 * 60, 1440},
+	{"90d", "90 ngày", 24 * 90, 1440},
+}
+
+// defaultRangeIndex trỏ vào mốc một ngày: mốc mặc định khi không tự chọn được.
+const defaultRangeIndex = 3
+
+// Ranges trả danh sách mốc, đúng thứ tự hiện trên màn hình.
+func Ranges() []Range { return ranges }
+
+// RangeByKey tra một mốc theo mã. Không có thì trả mốc mặc định và false.
+func RangeByKey(key string) (Range, bool) {
+	for _, r := range ranges {
+		if r.Key == key {
+			return r, true
+		}
+	}
+	return ranges[defaultRangeIndex], false
+}
+
+// AutoRange chọn mốc hẹp nhất còn chứa dữ liệu, dùng khi chưa ai tự chọn mốc.
+//
+// Mở đúng mốc có dữ liệu thay vì mốc mặc định: một hệ mới cài, hoặc một hệ vừa
+// đổi cơ sở dữ liệu, sẽ hiện biểu đồ trống trơn ở mốc một ngày và đọc như hỏng.
+//
+// THEO ĐÚNG PHẠM VI của người hỏi. Bản trước nhìn MAX(started_at) của cả bảng,
+// nên một key lâu không dùng vẫn mở ở mốc một giờ chỉ vì NGƯỜI KHÁC vừa gọi:
+// đo được một key có 3.583 request toàn thời gian mà biểu đồ trống trơn, đứng
+// ngay cạnh con số 3.583.
+func AutoRange(db *store.DB, userID, keyID string) (Range, bool) {
+	câu := `SELECT COALESCE(MAX(started_at), 0) FROM requests`
+	var args []any
+	if userID != "" {
+		câu += ` WHERE user_id = ?`
+		args = append(args, userID)
+	} else if keyID != "" {
+		câu += ` WHERE key_id = ?`
+		args = append(args, keyID)
+	}
+	var latest int64
+	if err := db.SQL().QueryRow(câu, args...).Scan(&latest); err != nil || latest <= 0 {
+		return ranges[defaultRangeIndex], false
+	}
+	now := store.Now()
+	for _, r := range ranges {
+		if latest >= now-r.Hours*3600_000 {
+			return r, true
+		}
+	}
+	// Dữ liệu cũ hơn cả mốc rộng nhất: vẫn mở mốc rộng nhất để nhìn thấy được.
+	return ranges[len(ranges)-1], true
+}
+
+// groups ánh xạ tên nhóm sang BIỂU THỨC trên request_view, kèm nhãn cột. Bảng
+// tra này cũng chính là phép canh: chuỗi của người gọi không bao giờ đi thẳng
+// vào câu lệnh SQL.
+var groups = map[string]struct {
+	Expr  string
+	Label string
+}{
+	"model":        {`COALESCE(NULLIF(model_resolved, ''), NULLIF(model_requested, ''), '(không rõ)')`, "Model"},
+	"provider":     {`COALESCE(NULLIF(provider, ''), '(không rõ)')`, "Nhà cung cấp"},
+	"provider_key": {`COALESCE(NULLIF(selected_auth_id, ''), '(không rõ)')`, "Key nhà cung cấp"},
+	"user_key":     {`key_id`, "Key của user"},
+	"user":         {`user_id`, "User"},
+}
+
+// GroupNames là mọi tên nhóm, đúng thứ tự hiện trên màn hình.
+var GroupNames = []string{"model", "provider", "provider_key", "user_key", "user"}
+
+// Bucket là một cột của biểu đồ, mang CẢ BA đại lượng cùng lúc.
+//
+// Trả cả ba chứ không chỉ đại lượng đang chọn: người đọc đổi giữa Token,
+// Request và Credit liên tục, và hỏi lại máy chủ ở mỗi lần đổi vừa chậm vừa mở
+// đường cho hai lần hỏi rơi vào hai khoảng thời gian khác nhau.
+type Bucket struct {
+	Start    int64 `json:"start"`
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	Credit   int64 `json:"credit"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Failed   int64 `json:"failed"`
+}
+
+// Row là một hàng của bảng xếp hạng nhóm.
+type Row struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Sub      string `json:"sub"`
+	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
+	InTok    int64  `json:"input_tokens"`
+	OutTok   int64  `json:"output_tokens"`
+	Credit   int64  `json:"credit"`
+	Failed   int64  `json:"failed"`
+	LastUsed int64  `json:"last_used"`
+}
+
+// Totals là tổng của mọi hàng trong khoảng.
+type Totals struct {
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+	InTok    int64 `json:"input_tokens"`
+	OutTok   int64 `json:"output_tokens"`
+	Credit   int64 `json:"credit"`
+	Failed   int64 `json:"failed"`
+	Groups   int   `json:"groups"`
+}
+
+// maxRows chặn số hàng trả về. Một bảng hai trăm hàng không đọc được, và cả hai
+// trăm hàng đó vẫn phải đi qua dây.
+const maxRows = 200
+
+// Input là câu hỏi: xem khoảng nào, nhóm theo gì, đo bằng gì, và lọc những gì.
+//
+// Bốn bộ lọc đi vào câu lệnh bằng tham số, không bằng nối chuỗi. Cổng người
+// dùng ĐẶT CỨNG UserID hoặc KeyID, nên một người không bao giờ đọc được số của
+// người khác dù có gửi tham số gì.
+type Input struct {
+	Range  string
+	Group  string
+	Metric string
+
+	KeyID    string
+	UserID   string
+	Provider string
+	AuthID   string
+	Model    string
+
+	// AllowGroups thu hẹp danh sách nhóm được phép. Rỗng là cho phép mọi nhóm.
+	// Cổng người dùng chỉ mở nhóm theo model: nhóm theo credential hay theo
+	// user là số của hệ, không phải số của một người.
+	AllowGroups []string
+}
+
+// Report dựng khối dữ liệu, KHÔNG gồm phần live và phần request gần nhất.
+//
+// Trả map chứ không trả struct vì hai người gọi thêm hai phần khác nhau vào
+// cùng câu trả lời, và map là chỗ duy nhất cả hai nối vào mà không phải khai
+// hai kiểu gần giống nhau.
+func Report(db *store.DB, in Input) (map[string]any, error) {
+	rng, known := RangeByKey(in.Range)
+	rangeAuto := false
+	if strings.TrimSpace(in.Range) == "" {
+		if picked, ok := AutoRange(db, in.UserID, in.KeyID); ok {
+			rng = picked
+			rangeAuto = picked.Key != ranges[defaultRangeIndex].Key
+		}
+	} else if !known {
+		return nil, fmt.Errorf("%w: khoảng %q không có", ErrBadInput, in.Range)
+	}
+
+	groupName := in.Group
+	if groupName == "" {
+		groupName = "model"
+	}
+	if len(in.AllowGroups) > 0 {
+		cho := false
+		for _, g := range in.AllowGroups {
+			if g == groupName {
+				cho = true
+				break
+			}
+		}
+		if !cho {
+			return nil, fmt.Errorf("%w: nhóm %q không mở ở đây (%s)",
+				ErrBadInput, groupName, strings.Join(in.AllowGroups, " | "))
+		}
+	}
+	group, okGroup := groups[groupName]
+	if !okGroup {
+		return nil, fmt.Errorf("%w: nhóm %q không có (%s)",
+			ErrBadInput, groupName, strings.Join(GroupNames, " | "))
+	}
+
+	metric := in.Metric
+	switch metric {
+	case "", "token":
+		metric = "token"
+	case "request", "credit":
+	default:
+		return nil, fmt.Errorf("%w: đại lượng %q không có (token | request | credit)",
+			ErrBadInput, metric)
+	}
+
+	now := store.Now()
+	from := now - rng.Hours*3600_000
+	bucketMs := rng.BucketM * MinuteMs
+
+	// Bộ lọc thêm dùng chung cho CẢ cột lẫn bảng: hai bên lọc khác nhau thì tổng
+	// của bảng không khớp tổng của biểu đồ ngay cạnh nó.
+	where := []string{"started_at >= ?", "started_at <= ?"}
+	args := []any{from, now}
+	for _, f := range []struct{ value, column string }{
+		{in.KeyID, "key_id"},
+		{in.UserID, "user_id"},
+		{in.Provider, "provider"},
+		{in.AuthID, "selected_auth_id"},
+	} {
+		if f.value != "" {
+			where = append(where, f.column+" = ?")
+			args = append(args, f.value)
+		}
+	}
+	if in.Model != "" {
+		where = append(where, "(model_resolved = ? OR model_requested = ?)")
+		args = append(args, in.Model, in.Model)
+	}
+	cond := strings.Join(where, " AND ")
+
+	buckets, errBuckets := Buckets(db, cond, args, from, bucketMs, rng)
+	if errBuckets != nil {
+		return nil, errBuckets
+	}
+	rows, totals, errRows := GroupRows(db, group.Expr, groupName, cond, args)
+	if errRows != nil {
+		return nil, errRows
+	}
+
+	var allTime, latestAt int64
+	đếm := `SELECT COUNT(1), COALESCE(MAX(started_at), 0) FROM requests`
+	đếmArgs := []any{}
+	// Con số "toàn thời gian" phải chịu ĐÚNG phạm vi của người hỏi: nói với một
+	// người dùng rằng hệ có 7.500 request là trả lời câu hỏi của người khác.
+	if in.UserID != "" {
+		đếm += ` WHERE user_id = ?`
+		đếmArgs = append(đếmArgs, in.UserID)
+	} else if in.KeyID != "" {
+		đếm += ` WHERE key_id = ?`
+		đếmArgs = append(đếmArgs, in.KeyID)
+	}
+	if err := db.SQL().QueryRow(đếm, đếmArgs...).Scan(&allTime, &latestAt); err != nil {
+		return nil, fmt.Errorf("đếm toàn bộ request: %w", err)
+	}
+
+	rangeOpts := make([]map[string]any, 0, len(ranges))
+	for _, r := range ranges {
+		rangeOpts = append(rangeOpts, map[string]any{"key": r.Key, "label": r.Label})
+	}
+
+	return map[string]any{
+		"range":       rng.Key,
+		"range_label": rng.Label,
+		"range_auto":  rangeAuto,
+		"ranges":      rangeOpts,
+		// all_time và latest_at để màn hình phân biệt được "chưa có request nào"
+		// với "có request nhưng nằm ngoài khoảng đang xem" — hai tình huống cần
+		// hai câu nói khác nhau.
+		"all_time":    allTime,
+		"latest_at":   latestAt,
+		"metric":      metric,
+		"group":       groupName,
+		"group_label": group.Label,
+		"from":        from,
+		"to":          now,
+		"bucket_ms":   bucketMs,
+		"buckets":     buckets,
+		"rows":        rows,
+		"totals":      totals,
+	}, nil
+}
+
+// Buckets dựng các cột của biểu đồ.
+func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
+	rng Range) ([]Bucket, error) {
+	count := int(rng.Hours * 60 / rng.BucketM)
+	if count <= 0 {
+		count = 1
+	}
+	out := make([]Bucket, count)
+	for i := range out {
+		out[i].Start = from + int64(i)*bucketMs
+	}
+
+	rows, errQuery := db.SQL().Query(`
+		SELECT (started_at - ?) / ? AS b,
+			COUNT(1),
+			COALESCE(SUM(settled_tokens), 0),
+			COALESCE(SUM(cost_micro), 0),
+			COALESCE(SUM(settled_input), 0),
+			COALESCE(SUM(settled_output), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0)
+		  FROM request_view WHERE `+cond+`
+		 GROUP BY b`, append([]any{from, bucketMs}, args...)...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc cột biểu đồ: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var b int64
+		var v Bucket
+		if errScan := rows.Scan(&b, &v.Requests, &v.Tokens, &v.Credit,
+			&v.InTok, &v.OutTok, &v.Failed); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng cột biểu đồ: %w", errScan)
+		}
+		// Câu lệnh đã chặn mốc ngoài khoảng, nhưng một hàng có mốc lạ sẽ làm
+		// tràn mảng; bỏ qua hàng đó chứ không để cả tiến trình dừng.
+		if b < 0 || int(b) >= count {
+			continue
+		}
+		start := out[b].Start
+		v.Start = start
+		out[b] = v
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt cột biểu đồ: %w", errRows)
+	}
+	return out, nil
+}
+
+// GroupRows dựng bảng xếp hạng nhóm và tổng của nó.
+func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Totals, error) {
+	var totals Totals
+	rows, errQuery := db.SQL().Query(`
+		SELECT `+expr+` AS g,
+			COUNT(1),
+			COALESCE(SUM(settled_tokens), 0),
+			COALESCE(SUM(settled_input), 0),
+			COALESCE(SUM(settled_output), 0),
+			COALESCE(SUM(cost_micro), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			MAX(started_at)
+		  FROM request_view WHERE `+cond+`
+		 GROUP BY g ORDER BY 2 DESC LIMIT `+fmt.Sprint(maxRows), args...)
+	if errQuery != nil {
+		return nil, totals, fmt.Errorf("đọc bảng xếp hạng: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]Row, 0, 32)
+	for rows.Next() {
+		var r Row
+		var last sql.NullInt64
+		if errScan := rows.Scan(&r.Key, &r.Requests, &r.Tokens, &r.InTok, &r.OutTok,
+			&r.Credit, &r.Failed, &last); errScan != nil {
+			return nil, totals, fmt.Errorf("đọc hàng xếp hạng: %w", errScan)
+		}
+		r.LastUsed = last.Int64
+		r.Label, r.Sub = Label(db, group, r.Key)
+		out = append(out, r)
+		totals.Requests += r.Requests
+		totals.Tokens += r.Tokens
+		totals.InTok += r.InTok
+		totals.OutTok += r.OutTok
+		totals.Credit += r.Credit
+		totals.Failed += r.Failed
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, totals, fmt.Errorf("duyệt bảng xếp hạng: %w", errRows)
+	}
+	totals.Groups = len(out)
+	return out, totals, nil
+}
+
+// Label biến một mã thô thành tên người đọc được.
+//
+// Mã của key và mã credential của máy chủ đều là băm; không ai nhận ra một băm.
+// Key hiện tên đã đặt kèm bốn số cuối (không bao giờ là chuỗi thật), user hiện
+// tên đăng nhập, credential hiện nhãn kèm địa chỉ để phân biệt hai credential
+// cùng một nhà cung cấp.
+func Label(db *store.DB, group, key string) (string, string) {
+	switch group {
+	case "user_key":
+		var last4, name, username string
+		if err := db.SQL().QueryRow(`
+			SELECT COALESCE(k.last4, ''), COALESCE(k.name, ''), COALESCE(u.username, '')
+			  FROM keys k LEFT JOIN users u ON u.id = k.user_id
+			 WHERE k.id = ?`, key).Scan(&last4, &name, &username); err != nil {
+			return ShortID(key), "key đã xoá"
+		}
+		label := name
+		if label == "" {
+			label = ShortID(key)
+		}
+		sub := username
+		if last4 != "" {
+			sub = strings.TrimSpace(sub + " · sk…" + last4)
+		}
+		return label, sub
+	case "user":
+		var username string
+		if err := db.SQL().QueryRow(
+			`SELECT username FROM users WHERE id = ?`, key).Scan(&username); err != nil {
+			return ShortID(key), "tài khoản đã xoá"
+		}
+		return username, ShortID(key)
+	case "provider_key":
+		var label, baseURL, provider string
+		if err := db.SQL().QueryRow(`
+			SELECT COALESCE(label, ''), COALESCE(base_url, ''), COALESCE(provider, '')
+			  FROM upstream_accounts WHERE id = ?`, key).Scan(&label, &baseURL, &provider); err != nil {
+			return ShortID(key), ""
+		}
+		if label == "" {
+			label = ShortID(key)
+		}
+		sub := provider
+		if baseURL != "" {
+			sub = strings.TrimSpace(sub + " · " + baseURL)
+		}
+		return label, sub
+	}
+	return key, ""
+}
+
+// ShortID cắt một mã dài thành phần đủ để nhận ra mà không tràn ô.
+func ShortID(id string) string {
+	if len(id) <= 14 {
+		return id
+	}
+	return id[:6] + "…" + id[len(id)-4:]
+}

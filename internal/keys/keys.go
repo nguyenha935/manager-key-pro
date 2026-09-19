@@ -230,6 +230,13 @@ func normalizeBinding(mode, strategy string) (string, string, error) {
 // Chuỗi này không đọc lại được từ bảng nếu không có khoá giải mã, nên nơi gọi
 // phải đưa nó cho người dùng ngay.
 func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
+	// MÃ RỖNG LÀ MỘT KEY KHÔNG AI TRỎ TỚI ĐƯỢC. Trang chi tiết, khối gán
+	// credential, hệ số riêng, mọi đường đều tra theo mã, nên một hàng mã rỗng
+	// chỉ ngồi đó làm vỡ danh sách. Đã xảy ra thật: mkpdev gọi hàm này mà quên
+	// truyền mã, và hàng ấy làm trang chi tiết key không dựng được.
+	if strings.TrimSpace(in.ID) == "" {
+		return Key{}, "", fmt.Errorf("thiếu mã key")
+	}
 	plaintext, err := crypto.GenerateKey()
 	if err != nil {
 		return Key{}, "", fmt.Errorf("sinh key: %w", err)
@@ -293,6 +300,59 @@ func Reveal(db *store.DB, secret []byte, id string) (string, error) {
 	return plaintext, nil
 }
 
+// Regenerate đổi CHUỖI của một key mà giữ nguyên chính key đó.
+//
+// Dùng khi chuỗi bị lộ. Chuỗi cũ mất hiệu lực NGAY: mọi đường xác thực tra key
+// theo băm ở từng request (ByHash), và máy chủ KHÔNG đệm kết quả xác thực - đã
+// đọc sdk/access/manager.go và internal/pluginhost/adapters_auth.go của bản CPA
+// đang chạy để chắc điều đó, chứ không suy ra.
+//
+// XOÁ RỒI TẠO MỚI KHÔNG PHẢI CÙNG MỘT VIỆC, và đó là lý do hàm này tồn tại.
+// Dòng chốt tiền, hàng log, gói hạn mức, ràng buộc credential đều trỏ về
+// key_id: tạo key mới là bỏ toàn bộ lịch sử, còn đường "tạo mới rồi kéo dữ
+// liệu sang" thì buộc phải viết lại cột key_id của bảng chốt tiền - đúng điều
+// TestChiMotChoDuocGhiBangChotTien cấm thẳng.
+//
+// Đổi: key_hash, key_cipher, key_nonce, prefix, last4, updated_at.
+// Giữ: id, user_id, name, trạng thái, mọi hạn mức, mọi ràng buộc, mọi lịch sử.
+//
+// KHÔNG tự đổi trạng thái. Một key đang tắt mà lộ chuỗi thì vẫn cần chuỗi mới,
+// và bật nó lên là quyết định của người vận hành chứ không phải của hàm này.
+func Regenerate(db *store.DB, secret []byte, id string) (Key, string, error) {
+	if strings.TrimSpace(id) == "" {
+		return Key{}, "", fmt.Errorf("thiếu mã key")
+	}
+	plaintext, err := crypto.GenerateKey()
+	if err != nil {
+		return Key{}, "", fmt.Errorf("sinh key: %w", err)
+	}
+	cipher, nonce, err := crypto.EncryptKey(plaintext, secret)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("mã hoá key: %w", err)
+	}
+	res, err := db.SQL().Exec(`
+		UPDATE keys SET key_hash = ?, key_cipher = ?, key_nonce = ?,
+			prefix = ?, last4 = ?, updated_at = ?
+		 WHERE id = ?`,
+		crypto.HashKey(plaintext), cipher, nonce,
+		crypto.Prefix(plaintext), crypto.Last4(plaintext), store.Now(), id)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("đổi chuỗi key %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Key{}, "", fmt.Errorf("đếm hàng đã sửa: %w", err)
+	}
+	if n == 0 {
+		return Key{}, "", store.ErrNotFound
+	}
+	k, err := ByID(db, id)
+	if err != nil {
+		return Key{}, "", err
+	}
+	return k, plaintext, nil
+}
+
 // SetStatus đổi trạng thái key.
 //
 // Nhận cả 'expired' vì đó là trạng thái hệ tự đóng dấu khi một request tới sau
@@ -320,7 +380,20 @@ func TouchLastUsed(db *store.DB, id string, at int64) error {
 	return nil
 }
 
-// Update sửa các trường người vận hành đổi được.
+// Update sửa các trường người vận hành đổi được, KỂ CẢ chủ key.
+//
+// CHỦ KEY ĐỔI ĐƯỢC, và bản trước thì không. Hộp sửa key có ô chọn chủ sở hữu,
+// gửi user_id lên, và báo "Đã lưu tên và chủ key" - nhưng câu UPDATE này không
+// có cột user_id, nên người vận hành bấm lưu, thấy báo thành công, và chủ key
+// vẫn nguyên. Giao diện nói dối là lỗi nặng hơn thiếu tính năng.
+//
+// Chuỗi rỗng nghĩa là GIỮ chủ hiện tại, không phải xoá chủ: có đường gọi chỉ
+// sửa vài trường, và một cột NOT NULL bị ghi rỗng thì key mất chủ.
+//
+// LỊCH SỬ KHÔNG ĐI THEO. Dòng chốt tiền và hàng log mang bản chụp user_id của
+// lúc gọi; tiền đã thu của ai thì vẫn là của người ấy, và viết lại chúng là
+// đúng điều TestChiMotChoDuocGhiBangChotTien cấm. Gói hạn mức thì đi theo key,
+// vì chúng gắn vào key chứ không gắn vào người.
 func Update(db *store.DB, id string, in CreateInput) error {
 	overflow := 0
 	if in.OverflowToWallet {
@@ -333,11 +406,13 @@ func Update(db *store.DB, id string, in CreateInput) error {
 	_, err := db.SQL().Exec(`
 		UPDATE keys SET name = ?, expires_at = ?, overflow_to_wallet = ?,
 			allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
-			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?, updated_at = ?
+			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?,
+			user_id = CASE WHEN ? = '' THEN user_id ELSE ? END, updated_at = ?
 		 WHERE id = ?`,
 		in.Name, in.ExpiresAt, overflow, encodeList(in.AllowedModels),
 		encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
-		in.RPM, in.LogMode, mode, strategy, store.Now(), id)
+		in.RPM, in.LogMode, mode, strategy,
+		strings.TrimSpace(in.UserID), strings.TrimSpace(in.UserID), store.Now(), id)
 	if err != nil {
 		return fmt.Errorf("sửa key %s: %w", id, err)
 	}

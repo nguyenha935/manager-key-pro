@@ -154,12 +154,16 @@ func ResolveForBilling(db *store.DB, model string) (Resolved, error) {
 
 // Resolve tìm đơn giá hiệu lực của một model.
 //
-// Thứ tự, và mỗi bậc đều thử tên chính xác trước rồi mới tới các tên đã nới:
+// Vòng đi theo TÊN, từ tên chính xác tới các tên đã nới, và với mỗi tên thử
+// đủ ba bậc trước khi sang tên kế:
 //
 //  1. pricing_alias  đổi tên rồi giải tiếp theo tên đích
 //  2. pricing        bảng người vận hành đặt, kể cả hàng giá mồi
 //  3. pricing_base   giá đã đồng bộ, nhà phát hành thắng nhà bán lại
-//  4. ErrUnpriced
+//
+// Hết danh sách tên mà không bậc nào giải được thì ErrUnpriced. Thứ tự này là
+// cách giữ đúng luật "tên chính xác luôn thắng tên đã cắt hậu tố": gom alias
+// thành một vòng riêng chạy trước sẽ phá luật ấy.
 func Resolve(db *store.DB, model string) (Resolved, error) {
 	return resolve(db, model, 0)
 }
@@ -172,25 +176,32 @@ func resolve(db *store.DB, model string, depth int) (Resolved, error) {
 	}
 	names := Candidates(canonical)
 
-	// Tên gọi khác được hỏi trước mọi bảng giá: nó là lời người vận hành nói
-	// thẳng rằng tên này chính là model kia, và lời đó thắng mọi phép suy.
-	if depth < 4 {
-		for _, name := range names {
-			target, err := aliasTarget(db, name)
-			if err != nil || target == "" {
-				continue
-			}
-			out, err := resolve(db, target, depth+1)
-			if err != nil {
-				return out, err
-			}
-			out.Model = model
-			out.Origin = "alias:" + target
-			return out, nil
-		}
-	}
-
+	// MỘT VÒNG CHO CẢ BA BẬC, và vòng đi theo TÊN.
+	//
+	// Bản trước có một vòng alias riêng chạy hết danh sách tên TRƯỚC khi bảng
+	// giá được hỏi lần nào, nên một alias đặt ở tên ĐÃ CẮT HẬU TỐ thắng giá
+	// admin của tên ĐẦY ĐỦ: tra "model-x-high" sinh danh sách
+	// ["model-x-high", "model-x", ...], vòng alias khớp "model-x" và đi sang
+	// model khác, còn giá admin của "model-x-high" không bao giờ được đọc tới.
+	// Nó biến "lời người vận hành nói thẳng về model A" thành "lời nói thẳng về
+	// model B mà họ không hề nhắc", và nó trái đúng câu ARCHITECTURE.md tuyên
+	// bố: tên chính xác luôn thắng tên đã cắt hậu tố.
+	//
+	// Thứ tự mới: với TỪNG tên, thử alias rồi admin rồi base, xong mới sang tên
+	// kế. Alias đặt ở chính tên chính xác vẫn thắng - đó là ý định thật.
 	for _, name := range names {
+		if depth < 4 {
+			target, errAlias := aliasTarget(db, name)
+			if errAlias == nil && target != "" {
+				out, errTiep := resolve(db, target, depth+1)
+				if errTiep != nil {
+					return out, errTiep
+				}
+				out.Model = model
+				out.Origin = "alias:" + target
+				return out, nil
+			}
+		}
 		admin, hasAdmin := adminRow(db, name)
 		if hasAdmin && admin.hasPrice {
 			return Resolved{Rate: admin.rate, Model: model, Matched: name, Origin: admin.origin,

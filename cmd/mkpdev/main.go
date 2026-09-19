@@ -22,11 +22,19 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/api"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
+
+// mkpdevSecret chỉ ký phiên của chính mkpdev trên loopback: nó KHÔNG phải khoá
+// của bản thật, nên không giải mã được chuỗi key nào trong bản sao. Đó cũng là
+// lý do phép soi phải đặt lại chuỗi thay vì đọc chuỗi cũ ra.
+var mkpdevSecret = []byte("mkpdev-secret-0123456789abcdef01")
 
 // hostResponse là khuôn máy chủ CPA trả về cho lời gọi HTTP của plugin. Ở đây
 // mkpdev đóng vai máy chủ, nên nó tự mở gói ấy ra rồi viết lại thành phản hồi
@@ -42,8 +50,94 @@ const (
 	portalAddr = "127.0.0.1:18788"
 )
 
+// chuanBiUserThu mở bản sao cho phép soi: một chuỗi key mới và một mật khẩu
+// mới cho cùng một user, in ra hai dòng có nhãn.
+//
+// Chọn key theo số dòng chốt vì phép soi cần một trang có số thật: thẻ key, dải
+// tách token và bảng log đều rỗng trên một key chưa dùng bao giờ.
+//
+// Ba cột chuỗi phải đi cùng nhau: băm để tra lúc request tới, bản mã cộng nonce
+// để lộ lại cho chủ key. Viết thiếu một cột là một key tra được mà không lộ lại
+// được, hoặc ngược lại.
+func chuanBiUserThu(db *store.DB, userID string) error {
+	var keyID string
+	err := db.SQL().QueryRow(`
+		SELECT k.id FROM keys k
+		LEFT JOIN settlements s ON s.key_id = k.id
+		WHERE k.user_id = ?
+		GROUP BY k.id ORDER BY COUNT(s.rowid) DESC LIMIT 1`, userID).Scan(&keyID)
+	if err != nil {
+		return fmt.Errorf("tìm key của %s: %w", userID, err)
+	}
+	plaintext, err := crypto.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("sinh chuỗi: %w", err)
+	}
+	cipher, nonce, err := crypto.EncryptKey(plaintext, mkpdevSecret)
+	if err != nil {
+		return fmt.Errorf("mã hoá chuỗi: %w", err)
+	}
+	if _, err = db.SQL().Exec(`
+		UPDATE keys SET key_hash = ?, key_cipher = ?, key_nonce = ?, prefix = ?,
+			last4 = ?, updated_at = ? WHERE id = ?`,
+		crypto.HashKey(plaintext), cipher, nonce, crypto.Prefix(plaintext),
+		crypto.Last4(plaintext), store.Now(), keyID); err != nil {
+		return fmt.Errorf("đặt lại chuỗi cho %s: %w", keyID, err)
+	}
+	// GẮN MỘT GÓI CÓ TRẦN. Thiếu nó thì thẻ Hạn mức không được vẽ, và phép kiểm
+	// thanh đo ở màn hẹp đo một thứ không tồn tại rồi vẫn báo xanh.
+	tran := func(v int64) *int64 { return &v }
+	if _, err = plans.Attach(db, plans.AttachInput{
+		KeyID: keyID, UserID: userID, QuotaMode: plans.ModeLifetime,
+		Lines: []plans.Line{
+			{Dimension: "token", TotalAmount: tran(2_000_000)},
+			{Dimension: "credit", TotalAmount: tran(20_000_000)},
+		},
+		CreatedBy: "mkpdev",
+	}); err != nil {
+		return fmt.Errorf("gắn gói cho key thử: %w", err)
+	}
+	// MẬT KHẨU MỚI mở sáu view chỉ hiện sau khi đăng nhập. Không có nó thì phép
+	// soi chỉ chạm được 2 trong 8 view của cổng người dùng.
+	matKhau, err := crypto.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("sinh mật khẩu: %w", err)
+	}
+	băm, err := account.HashPassword(matKhau)
+	if err != nil {
+		return fmt.Errorf("băm mật khẩu: %w", err)
+	}
+	if err = account.UpdateFields(db, userID, map[string]any{
+		"password_hash": băm, "status": account.StatusActive,
+		"failed_logins": 0, "locked_until": 0,
+	}); err != nil {
+		return fmt.Errorf("đặt mật khẩu: %w", err)
+	}
+	người, err := account.ByID(db, userID)
+	if err != nil {
+		return fmt.Errorf("đọc user %s: %w", userID, err)
+	}
+	fmt.Println("key=" + plaintext)
+	fmt.Println("user=" + người.Username)
+	fmt.Println("pass=" + matKhau)
+	return nil
+}
+
 func main() {
 	dbPath := flag.String("db", "", "bản sao cơ sở dữ liệu, KHÔNG phải bản thật")
+	// -test-key ĐẶT LẠI CHUỖI cho một key đã có trong BẢN SAO rồi in chuỗi ấy.
+	//
+	// Phép soi giao diện cần nó: trạng thái đã có dữ liệu của trang kiểm tra key
+	// chỉ mở ra khi dán một chuỗi key vào, mà chuỗi key thật thì không đọc lại
+	// được nếu không có khoá giải mã của bản thật, và cũng không được phép đọc.
+	//
+	// KHÔNG tạo key mới rồi kéo dữ liệu sang. Bản trước làm thế, và nó phải viết
+	// lại cột key_id của bảng chốt tiền, tức một chỗ thứ hai ngoài internal/money
+	// đụng vào bảng ấy, đúng thứ TestChiMotChoDuocGhiBangChotTien cấm. Đặt lại
+	// chuỗi cho key sẵn có thì lịch sử vốn đã gắn vào key ấy, không một hàng
+	// chốt nào bị đụng tới.
+	testUser := flag.String("test-user", "", "trong bản sao: đặt lại chuỗi key và"+
+		" mật khẩu cho user này rồi in cả hai")
 	flag.Parse()
 	if *dbPath == "" || strings.HasPrefix(*dbPath, "/root/cliproxyapi") {
 		fmt.Fprintln(os.Stderr, "từ chối chạy: -db phải là một BẢN SAO, không phải"+
@@ -54,16 +148,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// ĐẶT LẠI CHUỖI KEY RỒI THOÁT. Đứng sau phép chặn đường dẫn ở trên, nên cờ
+	// này không bao giờ chạm được vào bản thật. In ra đúng một dòng là chuỗi
+	// key, để người gọi hứng vào biến mà không phải lọc.
+	if *testUser != "" {
+		if err := chuanBiUserThu(db, *testUser); err != nil {
+			log.Fatal(err)
+		}
+		if errClose := db.Close(); errClose != nil {
+			log.Fatal(errClose)
+		}
+		return
+	}
 	if st, errRatio := request.MeasureRatios(db); errRatio != nil {
 		log.Printf("đo tỷ lệ: %v", errRatio)
 	} else {
 		fmt.Printf("tỷ lệ: vào %.3f, ra %.3f, %d model riêng, %d định dạng riêng\n",
 			st.Global.Input, st.Global.Output, len(st.ByModel), len(st.ByFormat))
 	}
-	// Bí mật cố định: chỉ dùng để ký phiên của chính mkpdev trên loopback.
-	secret := []byte("mkpdev-secret-0123456789abcdef01")
-	app := &api.App{DB: db, Secret: secret, StartedAt: store.Now()}
-	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: secret}); err != nil {
+	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now()}
+	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: mkpdevSecret}); err != nil {
 		log.Fatal(err)
 	}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

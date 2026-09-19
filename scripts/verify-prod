@@ -10,7 +10,11 @@ set -Eeuo pipefail
 DB=${DB:-/root/cliproxyapi/mkp.db}
 SINCE=${SINCE:-0}   # mili giây; 0 là xét toàn bộ
 
-q() { sqlite3 -readonly "file:$DB?mode=ro" "$1"; }
+# Hỏi qua scripts/sqlq, không qua CLI sqlite3: CLI ấy không còn trên máy và
+# luật là không cài thêm gói. sqlq in ra đúng khuôn của CLI ở chế độ list, nên
+# mọi phép so bên dưới không phải đổi gì.
+SQLQ="$(cd "$(dirname "$0")" && pwd)/sqlq"
+q() { "$SQLQ" "$DB" "$1"; }
 
 fail=0
 check() {
@@ -257,6 +261,24 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
+# LƯỢT CÓ KÝ TỰ TRÊN TOKEN NGOÀI DẢI CỦA CHỮ, trong 24 giờ gần nhất.
+#
+# Đo trên log gốc của máy chủ ngày 2026-09-19: thân chỉ có chữ cho 2,59 tới
+# 6,68 ký tự một token vào, còn thân mang ảnh PNG dán base64 cho 11,5 tới 14,7
+# - và chính khoảng đó là dấu của việc đếm cả ảnh như đếm chữ. Từ bản này
+# tokens.MeasureBody trừ phần đính kèm ra, nên con số dưới đây phải tụt về 0
+# cho các lượt mới. Nó là SỐ ĐO chứ chưa phải bất biến: cửa sổ 24 giờ còn chứa
+# các lượt chốt bằng bản cũ, và chỉ sau khi cửa sổ ấy trôi hết thì mới khoá
+# cứng được.
+info "lượt ký tự trên token vượt 9,0 (dấu của đếm cả tệp đính kèm)" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind <> 'released' AND s.token_source = 'upstream'
+	    AND r.request_chars > 5000
+	    AND (s.uncached_input + s.cache_read + s.cache_write) > 0
+	    AND r.request_chars * 1.0
+	        / (s.uncached_input + s.cache_read + s.cache_write) > 9.0
+	    AND s.settled_at > (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000;"
+
 # Lượt mà thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào. Hệ thu
 # giá đầy cho phần thật ra chỉ là đệm đọc, tức THU VƯỢT, và đó là chiều an toàn
 # có chủ đích vì không có lời khai thì không cách nào biết bao nhiêu là đệm.
@@ -277,6 +299,24 @@ info "dòng chốt mang quy ước cũ của cổng tương thích OpenAI" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE kind <> 'released' AND convention = 'independent'
 	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'));"
+# VÀ KHÔNG ĐƯỢC SINH THÊM DÒNG NHƯ VẬY.
+#
+# Dòng info ngay trên chỉ nói tổng di sản, nên một dòng mới ghi sai chìm trong
+# đó mà không ai thấy. Bất biến này hỏi 24 giờ gần nhất, và trừ đúng một nhánh
+# đã khai trong tokens.Classify: khi phần đệm LỚN HƠN token vào thì bộ số tự
+# khai rằng đệm nằm ngoài, và Classify lật quy ước sang độc lập một cách có chủ
+# đích. Mọi dòng độc lập KHÁC trên cổng tương thích OpenAI là lỗi.
+#
+# Số đo lúc thêm: 1.076 dòng di sản (tới 09-18 16:xx, mốc đưa nhà cung cấp lên
+# trước tên trường), và 1 dòng sau mốc ấy - đúng nhánh lật, đệm 40.192 lớn hơn
+# token vào 39.018.
+check "dòng chốt mới ghi sai quy ước cổng tương thích OpenAI" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND convention = 'independent'
+	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'))
+	    AND cache_read + cache_write <= uncached_input
+	    AND settled_at > (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000;"
+
 # Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
 # một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn
 # token trên màn hình log không bao giờ tìm ra chúng.

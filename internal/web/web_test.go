@@ -80,6 +80,27 @@ func TestTrangCoDuManHinh(t *testing.T) {
 	}
 }
 
+// TestTrangCoKhoiCSSDungChung canh phép thay khối CSS.
+//
+// Thay hụt KHÔNG làm trang lỗi cú pháp và không làm trang trắng: bản đã thay
+// vẫn là HTML hợp lệ, chỉ mất sạch giao diện. Không phép kiểm nào khác thấy
+// được điều đó, nên nó cần phép kiểm riêng.
+func TestTrangCoKhoiCSSDungChung(t *testing.T) {
+	page := string(AdminHTML())
+	if strings.Contains(page, sharedCSSPlaceholder) {
+		t.Error("trang còn nguyên chỗ dành sẵn cho khối CSS")
+	}
+	for _, luat := range []string{"--bg-primary:", ".masthead h1{", ".pill{"} {
+		if !strings.Contains(page, luat) {
+			t.Errorf("trang thiếu luật CSS dùng chung %q", luat)
+		}
+	}
+	// Luật riêng của trang phải đứng SAU khối chung để đè được luật cùng bậc.
+	if chung, rieng := strings.Index(page, ".masthead h1{"), strings.LastIndex(page, ".tok-head{"); rieng < chung {
+		t.Errorf("luật riêng của trang đứng TRƯỚC khối chung (%d < %d)", rieng, chung)
+	}
+}
+
 // TestTrangKhongTaiGiTuMang canh một ràng buộc của môi trường.
 //
 // Trang được phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được

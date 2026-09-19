@@ -132,18 +132,35 @@ Ba phạm vi hệ số giá NHÂN CHỒNG chứ không cái nào thay cái nào.
 cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một cái thắng sẽ để khách
 được giảm giá đồng thời thoát luôn phần cộng giá vốn.
 
-## Vòng nền: đúng hai, và cả hai đều hẹp
+## Việc một lần lúc khởi động
 
-1. **Đóng request còn treo lúc khởi động** — chạy ĐÚNG MỘT LẦN, chỉ đụng những
-   hàng mà tiến trình cũ chết giữa chừng để lại.
-2. **Đồng bộ giá theo chu kỳ** — số giờ bằng 0 là tắt hẳn, và khi đó không luồng
-   nào được tạo ra.
+**Đóng request còn treo** — chạy ĐÚNG MỘT LẦN, chỉ đụng những hàng mà tiến
+trình cũ chết giữa chừng để lại. Đây là một việc, không phải một vòng.
 
-Không có gì khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một
-trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một lần.
+**Kiểm khoá mã hoá bằng chính dữ liệu** — `keys.KiemKhoa` giải một hàng key rồi
+băm lại bản rõ và so với `key_hash`. Đây là phép duy nhất bắt được cả ba ca
+khoá không dùng được: rỗng, rác, và ĐÚNG 32 byte mà sai giá trị. `ParseSecret`
+chỉ kiểm độ dài nên không thấy ca thứ ba, và ca thứ ba đã xảy ra thật ngày
+2026-09-19. Khoá hỏng KHÔNG chặn khởi động (xem ghi chú trong `core/app.go`);
+trạng thái đi ra `/health` thành `secret_fault`, và ô tình trạng của trang quản
+trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 
-Dọn bản chụp nội dung quá hạn được rải đều theo lưu lượng, tối đa 50 hàng mỗi
-lần chốt, thay vì một vòng quét riêng.
+## Vòng nền: đúng hai ticker định kỳ
+
+1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
+   Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, và
+   dọn phiên đã hết hạn.
+2. **`quotaLoop`** — `internal/core/app.go`, nhịp `quotaInterval` = 5 phút, có
+   trần `quotaPerTick` lần dò thật mỗi lượt. Vòng riêng vì cửa sổ hạn mức ngắn
+   nhất đã gặp thật ngắn hơn hẳn sáu giờ.
+
+Không có vòng nào khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến
+trình, một trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một
+lần.
+
+Dọn bản chụp nội dung quá hạn KHÔNG có vòng riêng: nó được rải đều theo lưu
+lượng, tối đa 50 hàng mỗi lần chốt.
+
 
 ## Hợp đồng với máy chủ
 
@@ -171,12 +188,121 @@ lần chốt, thay vì một vòng quét riêng.
 chiều, và một phép kiểm khác đọc mọi đường dẫn THẲNG TỪ tệp giao diện rồi đối
 chiếu. Bản trước có ba danh sách viết tay và chúng lệch nhau.
 
+## Chuỗi key đổi được mà key thì không
+
+`keys.Regenerate` đổi chuỗi của một key và giữ nguyên chính key đó: `key_hash`,
+`key_cipher`, `key_nonce`, `prefix`, `last4` mới; `id`, `user_id`, tên, trạng
+thái, mọi hạn mức, mọi ràng buộc và mọi lịch sử giữ nguyên.
+
+Vì sao không phải là "xoá rồi tạo mới": dòng chốt tiền, hàng log, gói hạn mức
+và ràng buộc credential đều trỏ về `key_id`. Tạo key mới là bỏ toàn bộ lịch sử,
+còn đường "tạo mới rồi kéo dữ liệu sang" buộc phải viết lại cột `key_id` của
+bảng chốt tiền - đúng điều `TestChiMotChoDuocGhiBangChotTien` cấm.
+
+Chuỗi cũ mất hiệu lực NGAY. Mọi đường xác thực tra key theo băm ở từng request
+(`keys.ByHash`), và máy chủ không đệm kết quả xác thực - đã đọc
+`sdk/access/manager.go` và `internal/pluginhost/adapters_auth.go` của bản CPA
+đang chạy chứ không suy ra. Hai cửa: `POST /keys/regenerate` cho người vận hành
+và `POST /me/keys/regenerate` cho chính chủ key, cả hai đều ghi sổ thao tác.
+
+## Mặt công khai: đếm lượt và ghi sổ
+
+Bốn tuyến không đòi đăng nhập, chia **hai nhóm đếm riêng**, mỗi nhóm một cửa sổ
+một phút theo địa chỉ người gọi:
+
+| Nhóm | Tuyến | Trần mặc định | Khoá cài đặt |
+|---|---|---|---|
+| `check` | `/v1/key/check`, `/v1/key/logs`, `/v1/key/usage`, `/webhook/recharge` | 30 | `public_check_rpm` |
+| `auth` | `/auth/login`, `/auth/register`, `/auth/telegram` | 10 | `public_auth_rpm` |
+
+Hai nhóm KHÔNG dùng chung xô đếm: dùng chung thì một người dán key kiểm tra vài
+chục lượt sẽ tự khoá luôn đường đăng nhập của chính mình. Trần của nhóm `auth`
+thấp hơn vì mỗi lượt ở đó chạy Argon2id **m=64MiB** - không có trần thì đó là
+một đường làm cạn bộ nhớ, không chỉ một đường dò mật khẩu. Đặt 0 là bỏ chặn.
+
+`internal/portal/auth.go` ghi sổ thao tác: `portal.register`,
+`portal.register.rejected`, `portal.login`, `portal.login.failed`,
+`portal.login.telegram`, `portal.logout`. Trước đó cả tệp không ghi một dòng
+nào, nên một vòng lặp dò tên qua cửa đăng ký chạy xong mà không để lại dấu vết.
+Hai dòng thất bại luôn ghi `user_id` **rỗng**: ghi mã người dùng chỉ ở nhánh tên
+có thật thì chính bảng sổ thành oracle liệt kê tên.
+
+Câu "đã tồn tại" của đường đăng ký KHÔNG che được: hệ này không có email hay
+kênh nào khác để nói riêng với người đăng ký. Nút thu hẹp duy nhất là cài đặt
+`registration_require_invite` (mặc định TẮT) - bật thì chỉ người mang một mã
+giới thiệu hợp lệ mới tới được chỗ đó.
+
+### Địa chỉ người gọi: chỉ tin tiêu đề đã khai
+
+Cả hai đường - `internal/request` và `internal/portal` - đọc địa chỉ qua đúng
+một cài đặt `trusted_ip_header`. Rỗng nghĩa KHÔNG tin tiêu đề nào.
+
+Bản trước, cổng người dùng đọc `X-Forwarded-For` vô điều kiện và lấy giá trị
+**ĐẦU**. Cloudflared NỐI THÊM địa chỉ thật vào SAU những gì client gửi, nên giá
+trị đầu là giá trị người gọi tự đặt: trần tần suất khoá theo một chuỗi kẻ dò tự
+chọn, và IP trong sổ thao tác là IP họ muốn ta ghi. Nay cả hai đường lấy giá trị
+**CUỐI** trong chuỗi, tức giá trị do hop tin cậy gần nhất nối vào; tiêu đề một
+giá trị như `Cf-Connecting-Ip` thì đầu và cuối là một.
+
+Khoá cài đặt ấy khai ở HAI gói (`core.SettingTrustedIPHeader` và
+`portal.SettingTrustedIPHeader`) vì `portal` nằm dưới `core` nên không import
+được; `TestTenTieuDeTinCayKhaiGiongNhau` ghim hai chuỗi bằng nhau.
+
 ## Triển khai
+
+### Cấu hình: hai khoá phải biết
+
+`db_path` mặc định là `/root/cliproxyapi/mkp.db`, tức **một đường dẫn của bản
+chạy thật**. Mặc định ấy là có chủ đích: bản cài mới chưa có config vẫn khởi
+động được. Hệ quả là mọi môi trường KHÁC phải đặt `db_path` tường minh, nếu
+không nó mở đúng tệp dữ liệu của bản thật. `config.yaml` đang chạy có đặt khoá
+này.
+
+`encryption_key` **không có giá trị dự phòng**. Bản trước rơi về một khoá 64
+hex ghi cứng ngay trong `internal/config/config.go`, tức một khoá nằm trong kho
+mã, và bản chạy thật dùng đúng giá trị ấy - ai có kho mã cộng một bản sao
+`mkp.db` là giải được toàn bộ key khách đã lưu. Hằng số ấy đã bị xoá. Xoay khoá thì dùng `mkpctl rotate-secret`, nó giải
+bằng khoá cũ rồi mã lại bằng khoá mới trong một giao dịch và kiểm lại từng hàng
+trước khi commit.
+
+**Không ca nào của khoá mã hoá làm plugin từ chối khởi động.** Ba ca - thiếu,
+rác, và đúng 32 byte mà lệch với dữ liệu - đi cùng một đường: `đọcKhoáMãHoá`
+trong `core/app.go` trả về câu nói lý do, nó thành `App.SecretFault`, đi ra
+`/health` là `secret_fault`, và ô tình trạng trên mọi trang quản trị chuyển đỏ.
+Hai tuyến cần khoá (tạo key, lộ lại key) tự báo lý do; không tuyến nào khác cần
+nó.
+
+Bản trước có một phép gác lệch: khoá **thiếu** thì `config.Parse` trả lỗi, và đo
+được hậu quả của điều đó là `Register` thất bại -> plugin không bao giờ sẵn sàng
+-> `Authenticate` trả `Authenticated:false` và mọi hook trả `not_ready` 503 (xem
+`core/handlers.go`). Tức cái sai DỄ MẮC NHẤT - quên đặt khoá lúc cài mới - lại
+lĩnh hậu quả LỚN NHẤT: ngừng phục vụ toàn phần, trong khi một khoá sai chỉ làm
+hỏng hai tuyến. Nó đóng an toàn (không phục vụ miễn phí) nhưng vẫn không tương
+xứng, nên đã bỏ. `encryption_key: env:TÊN` trỏ vào biến rỗng cũng từng trả lỗi ở
+`Parse`, nay để lại khoá rỗng và đi cùng đường ấy.
+
+Thứ tự xoay khoá trên bản chạy thật: sao lưu `mkp.db` và `config.yaml`, dừng
+dịch vụ, `rotate-secret`, ghi khoá mới vào `config.yaml`, **đọc lại và so băm
+giá trị vừa ghi**, rồi chạy lại. Bước so băm không phải thủ tục: ngày
+2026-09-19 kịch bản vá ghi ra chữ rác mà vẫn báo thành công, vì nó chỉ khẳng
+định thay đúng một dòng chứ không khẳng định thay bằng gì. Đường lùi là phục
+hồi CẢ hai bản sao, vì bản mã trong dữ liệu đã đổi.
 
 Dựng ra tệp tạm cùng thư mục rồi ĐỔI TÊN. Không bao giờ ghi đè tệp đang được
 tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì đúng việc đó, mỗi lần
 trùng một lệnh chép đè.
 
-Lược đồ mang phiên bản 1 và mã nguồn TỪ CHỐI mở tệp mang phiên bản khác. Không
-có bậc nâng cấp nào; bản trước cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả của
-lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động.
+Lược đồ đang ở **phiên bản 12** (`internal/store/db.go`, `SchemaVersion`), và
+mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc: khác phiên bản thì
+`ErrSchemaMismatch`, không có phép đoán nào.
+
+Có **11 bậc nâng cấp**, `upgradeV1ToV2` tới `upgradeV11ToV12`
+(`internal/store/upgrade.go`), và chúng chạy một chiều, đúng một lần cho mỗi
+bậc. Còn cần cả 11: một tệp dữ liệu dựng từ bản đầu phải đi hết đường ấy mới
+đọc được. Bản trước bản viết lại cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả
+của lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động - đó là con số cũ, và
+nó không còn đúng với cây mã này.
+
+**Lùi bản có bậc lược đồ không lùi được bằng một mình `rollback-plugin --prev`**:
+bậc nâng cấp chạy ngay lúc plugin mới mở tệp và nó là một chiều, nên phải phục
+hồi tệp dữ liệu đã sao lưu trước khi lùi bản `.so`.

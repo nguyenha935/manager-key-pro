@@ -11,6 +11,60 @@ const ok = (dieu, that, ghi = '') => {
   if (!that) loi.push(dieu);
 };
 
+/* hàngÔ đọc mọi hàng ô thống kê đang hiện và trả số ô, số cột, số dòng thật.
+ * Số cột đọc từ getComputedStyle nên nó là số cột SAU khi mọi luật CSS đã
+ * chồng nhau, kể cả luật màn hẹp - đúng thứ cần hỏi. */
+const hàngÔ = async (pg) => pg.evaluate(() =>
+  [...document.querySelectorAll('.kpi-row')].filter(r => r.offsetParent).map(r => ({
+    ô: r.children.length,
+    cột: getComputedStyle(r).gridTemplateColumns.split(' ').filter(Boolean).length,
+    dòng: new Set([...r.children].map(c => c.offsetTop)).size,
+  })));
+
+/* soCot dựng một thẻ mang lớp rồi đọc số cột SAU khi mọi luật CSS đã chồng
+ * nhau. Đây là cách duy nhất hỏi được luật của một hàng đang nằm trong modal,
+ * và là cách bắt được inline style đè luật màn hẹp - media query không cộng
+ * độ ưu tiên, nên .kpi-row.three ngoài media thắng .kpi-row trong media. */
+const soCot = (pg, lop) => pg.evaluate(l => {
+  const d = document.createElement('div');
+  d.className = l;
+  document.body.appendChild(d);
+  const n = getComputedStyle(d).gridTemplateColumns.split(' ').filter(Boolean).length;
+  d.remove();
+  return n;
+}, lop);
+
+const đoCột = async (pg, rộng, muốn) => {
+  for (const lop of Object.keys(muốn)) {
+    const n = await soCot(pg, lop);
+    ok(`${rộng}px: .${lop.split(' ').join('.')} có ${muốn[lop]} cột`,
+       n === muốn[lop], `(đo ${n})`);
+  }
+};
+
+/* chuRac tìm chữ rác của JavaScript trên chữ ĐÃ VẼ: NaN, undefined,
+ * [object Object], Infinity. Mỗi cái là dấu của một phép tính hỏng lặng lẽ:
+ * cú pháp vẫn hợp lệ, gate tĩnh vẫn xanh, chỉ người đọc thấy. */
+const chuRac = async (pg) => pg.evaluate(() => {
+  const rac = ['NaN', 'undefined', '[object Object]', 'Infinity'];
+  const thay = [];
+  const duyet = (el) => {
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) {
+        const t = n.textContent.trim();
+        for (const r of rac) {
+          if (t === r || t.startsWith(r + ' ') || t.endsWith(' ' + r) || t.includes(' ' + r + ' ')) {
+            thay.push({rac: r, o: (n.parentElement && n.parentElement.className) || '?', chu: t.slice(0, 60)});
+            break;
+          }
+        }
+      } else if (n.nodeType === 1 && n.offsetParent !== null) duyet(n);
+    }
+  };
+  duyet(document.body);
+  return thay;
+});
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -53,7 +107,11 @@ ok('cột Tổng Token có mặt', oTong !== null);
 if (oTong) {
   console.log('    nội dung:', JSON.stringify(oTong.text));
   ok('cột Tổng Token bố cục hai hàng', oTong.soDong >= 2, `(${oTong.soDong} hàng)`);
-  const duoi = oTong.text.split('\n')[1] || '';
+  /* Dòng tách khoản tìm theo NỘI DUNG, không theo chỉ số: ô này là flex nên
+   * innerText tách mỗi item thành một dòng, và số dòng đổi theo lượt ấy có đệm
+   * hay không. Lấy split[1] là để gate đổi nghĩa theo dữ liệu. */
+  const cacDong = oTong.text.split('\n').filter(Boolean);
+  const duoi = cacDong.find(d => d.includes('↓')) || cacDong[cacDong.length - 1] || '';
   // Mũi tên xuống là token vào, mũi tên lên là token ra, dấu gạch chéo ở giữa.
   ok('hàng dưới có mũi tên vào ra và dấu gạch chéo',
      duoi.includes('↓') && duoi.includes('↑') && duoi.includes('/'),
@@ -65,7 +123,7 @@ if (oTong) {
    * một ô rộng 214px. */
   ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
      JSON.stringify(duoi));
-  const tren = oTong.text.split('\n')[0] || '';
+  const tren = cacDong[0] || '';
   console.log('    dòng trên:', JSON.stringify(tren));
 }
 
@@ -201,29 +259,78 @@ ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
      .every(v => chuTran(v).length <= 20),
    JSON.stringify([veThu.coDocLai, veThu.coCaHai].map(v => chuTran(v).length)));
 
-// Cột Vào gộp cả phần đệm nên nó phải nói ra điều đó, và lại phải tìm đúng
-// một lượt có đệm mới hỏi được.
+/* CỘT VÀO phải viết phần đệm CÙNG MỘT KIỂU với cột Tổng token.
+ *
+ * Cậu chỉ ra: cột này vẫn dịch thành "gồm 6.528 đệm" trong khi cột bên cạnh đã
+ * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và khi sửa cột kia em
+ * không đi tìm chỗ nào khác cũng vẽ phần đệm. */
 const oVao = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('table th')];
-  const i = ths.findIndex(t => /^vào$/i.test(t.innerText.trim()));
+  const i = ths.findIndex(t => t.innerText.trim().toLowerCase() === 'vào');
   if (i < 0) return null;
-  const tr = [...document.querySelectorAll('table tbody tr')].find(r => /đệm/.test(r.children[i]?.innerText || ''));
-  return tr ? { co: tr.children[i].innerText } : { khong: 'không lượt nào trong trang này gộp đệm vào cột Vào' };
+  const tr = [...document.querySelectorAll('table tbody tr')]
+    .find(r => (r.children[i] || {}).innerText && /↻|đệm/.test(r.children[i].innerText));
+  if (!tr) return { boQua: 'không hàng nào trong trang có đệm' };
+  return { chu: tr.children[i].innerText.replace(/\n/g, ' ') };
 });
-if (oVao.khong) {
-  console.log('    bỏ qua chốt cột Vào:', oVao.khong);
-} else {
-  console.log('    cột Vào:', JSON.stringify(oVao.co));
-  ok('cột Vào nói rõ phần đệm', /đệm/.test(oVao.co));
+if (!oVao) ok('cột Vào có mặt', false);
+else if (oVao.boQua) console.log('    bỏ qua chốt cột Vào:', oVao.boQua);
+else {
+  console.log('    ô cột Vào:', JSON.stringify(oVao.chu));
+  ok('cột Vào viết phần đệm bằng dấu ↻', oVao.chu.includes('↻'), JSON.stringify(oVao.chu));
+  ok('cột Vào KHÔNG còn dịch phần đệm ra chữ', !/đệm/.test(oVao.chu), JSON.stringify(oVao.chu));
 }
 
 // ---------------------------------------------- modal chi tiết log
-await page.evaluate(() => document.querySelector('table tbody tr')?.click());
+/* Mở chi tiết của một lượt ĐÃ CHỐT: lượt đang chạy chưa có số nào để đối chiếu,
+ * nên bảng ba nguồn của nó không nói được gì và hai câu mới không có căn cứ. */
+const chonChiTiet = await page.evaluate(async () => {
+  const r = await apiGet('/logs?limit=200');
+  const cand = (r.logs || []).filter(x => Number(x.total_tokens || 0) > 0);
+  /* ƯU TIÊN dòng CÓ ghi chú trong sổ: hàng canh luật viết hoa đọc đúng những
+   * đoạn ấy, và trên một dòng không ghi chú nó sẽ xanh mà không đo gì. */
+  for (const l of cand.slice(0, 15)) {
+    const d = await apiGet('/logs/attempts?request_id=' + encodeURIComponent(l.request_id));
+    if ((d.settlements || []).some(x => x.token_note)) return {rid: l.request_id, note: true};
+  }
+  return {rid: cand.length ? cand[0].request_id : '', note: false};
+});
+const ridChiTiet = chonChiTiet.rid;
+if (!chonChiTiet.note) console.log('BỎ QUA  luật viết hoa ghi chú: 15 dòng đầu không dòng nào có ghi chú trong sổ');
+if (ridChiTiet) await page.evaluate(id => logDetail(id), ridChiTiet);
+else await page.evaluate(() => document.querySelector('table tbody tr')?.click());
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
 ok('modal nói rõ không chia được ra đệm', /KHÔNG chia được ra đệm/i.test(modal));
+/* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
+ * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
+ * biết con số ước lượng chia cho bao nhiêu. */
+const nhanDem = await page.evaluate(() => {
+  const h = [...document.querySelectorAll('.dialog-body tr')]
+    .find(r => /Plugin đếm/.test(r.innerText));
+  return h ? h.innerText.replace(/\s+/g, ' ') : '';
+});
+ok('nhãn hàng Plugin đếm nói rõ tỷ lệ đã chia',
+   /Ký tự chia/.test(nhanDem) && /[\d,]+ vào/.test(nhanDem) && /[\d,]+ ra/.test(nhanDem),
+   nhanDem.slice(0, 160) || '(không thấy hàng)');
+/* Và nó phải nói NGUỒN của tỷ lệ, tức bậc nào trong thang lùi. */
+ok('nhãn tỷ lệ nói rõ nguồn của nó',
+   /trung vị của|trung vị toàn hệ|mặc định dựng trong mã/i.test(nhanDem));
+/* Và KHÔNG được quay lại dạng đoạn văn: modal này đã dài, hai đoạn ấy nói
+ * đúng những điều nhãn hàng và ghi chú trong sổ đã nói. */
+ok('modal không còn đoạn văn tỷ lệ và đoạn văn đệm',
+   !/Plugin đếm chia theo tỷ lệ/.test(modal) && !/Thân request CÓ xin đệm/.test(modal));
+/* LUẬT VIẾT HOA ĐẦU DÒNG. Chuỗi trong sổ là các mệnh đề viết thường ghép bằng
+ * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. */
+const ghiChu = await page.evaluate(() =>
+  [...document.querySelectorAll('.dialog-body p.note')].map(x => x.innerText.trim()));
+if (chonChiTiet.note) {
+  ok('ghi chú trong modal viết hoa đầu dòng',
+     ghiChu.length > 0 && ghiChu.every(t => !t || t[0] === t[0].toLocaleUpperCase('vi')),
+     ghiChu.map(t => t.slice(0, 60)).join(' | ') || '(dòng có ghi chú mà modal không hiện)');
+}
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 
@@ -338,6 +445,23 @@ if (!keyDeThu) {
   page.on('request', bat);
   await page.evaluate(id => navigate('key', id), keyDeThu);
   await page.waitForTimeout(2600);
+
+  /* NÚT TẠO CHUỖI MỚI phải có trong menu của key.
+   *
+   * Menu dựng lúc bấm nên phải bấm thật; đọc mã nguồn trang không chứng minh
+   * được nó tới được tay người dùng. */
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('button[aria-label="more"]')].pop();
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const mucMenu = await page.evaluate(() => [...document.querySelectorAll('.menu button, .menu a')]
+    .map(e => e.innerText.trim()).filter(Boolean));
+  console.log('    menu của key:', JSON.stringify(mucMenu));
+  ok('menu của key có mục Tạo chuỗi mới',
+    mucMenu.some(t => /Tạo chuỗi mới/i.test(t)), JSON.stringify(mucMenu.length));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
   await page.evaluate(() => { const t = [...document.querySelectorAll('button')]
     .find(e => /Nhà cung cấp/i.test(e.innerText)); if (t) t.click(); });
   await page.waitForTimeout(2200);
@@ -483,6 +607,87 @@ await page.evaluate(() => sysTabPick('settings'));
 await page.waitForTimeout(2000);
 await page.screenshot({ path: `${OUT}/04-he-thong.png` });
 
+/* HAI CÀI ĐẶT MỚI PHẢI CÓ MẶT VÀ ĐI ĐƯỢC LÊN MÁY CHỦ.
+ *
+ * Có mặt trên màn hình là một nửa; nửa còn lại là nút Lưu có gửi chúng đi
+ * không. Một ô hiện ra mà saveSettings quên đưa vào thân yêu cầu thì người vận
+ * hành bấm Lưu, thấy báo thành công, và cài đặt không hề đổi - đúng loại lỗi
+ * "giao diện nói dối" mà kho này đã gặp ở cột chủ key. */
+const oCaiDatMoi = await page.evaluate(() => ({
+  moi: !!document.querySelector('#st-invite'),
+  tran: (document.querySelector('#st-authrpm') || {}).value,
+}));
+ok('tab Cài đặt có công tắc chỉ nhận người được mời', oCaiDatMoi.moi);
+ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== undefined,
+  JSON.stringify(oCaiDatMoi.tran));
+
+/* BẮT Ở TẦNG MẠNG, không thay hàm trong trang.
+ *
+ * Bản đầu của phép kiểm này ghi đè window.apiPost và nó ĐỎ oan: apiPost khai
+ * bằng const nên nó nằm trong phạm vi tệp chứ không phải thuộc tính của window,
+ * và phép ghi đè tạo ra một thuộc tính khác chẳng ai gọi. Thân yêu cầu thật là
+ * thứ duy nhất trả lời được câu "nút Lưu có gửi nó đi không". */
+let thanLuu = null;
+const batLuu = r => { if (r.method() === 'POST' && /\/settings$/.test(r.url())) {
+  try { thanLuu = JSON.parse(r.postData() || '{}'); } catch (e) { thanLuu = {}; } } };
+page.on('request', batLuu);
+await page.evaluate(() => saveSettings());
+await page.waitForTimeout(1800);
+page.off('request', batLuu);
+ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
+  !!thanLuu && thanLuu.registration_require_invite !== undefined
+    && thanLuu.public_auth_rpm !== undefined,
+  JSON.stringify(thanLuu
+    ? { moi: thanLuu.registration_require_invite, tran: thanLuu.public_auth_rpm }
+    : null));
+
+/* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
+ *
+ * mkpdev dựng api.App trực tiếp và không đi qua core.Boot, nên SecretFault của
+ * nó luôn rỗng: không có cách nào dựng trạng thái này từ phía máy chủ mà không
+ * thêm một cờ chỉ để test. Thay vào đó chặn chính lời gọi /health trong trình
+ * duyệt - đúng thứ hàm renderHealth đọc.
+ *
+ * Chạy trên MỘT TRANG RIÊNG rồi đóng, để phép chặn không đi theo các phép kiểm
+ * sau. Có cả phép đối chứng khoá lành: thiếu nó thì một ô LÚC NÀO CŨNG đỏ vẫn
+ * làm phép kiểm này xanh. */
+for (const [tên, lỗi, muốnĐỏ] of [
+  ['khoá hỏng', 'khoá mã hoá không giải được key đã lưu', true],
+  ['khoá lành', '', false],
+]) {
+  const pk = await b.newPage({ viewport: { width: 1600, height: 900 } });
+  await pk.route('**/health', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ schema_version: 12, in_flight: 0, started_at: 1,
+        now: 2, secret_fault: lỗi }),
+    });
+  });
+  await pk.goto(ADMIN);
+  await pk.evaluate(() => sessionStorage.setItem('mkp_key', 'mkpdev'));
+  await pk.goto(ADMIN, { waitUntil: 'networkidle' });
+  await pk.waitForTimeout(2000);
+  const oTT = await pk.evaluate(() => {
+    const el = document.querySelector('#nav-health');
+    if (!el) return null;
+    return { chu: el.innerText.trim(), do: !!el.querySelector('i.bad'),
+      goiY: el.title || '' };
+  });
+  console.log(`    ô tình trạng (${tên}):`, JSON.stringify(oTT));
+  if (muốnĐỏ) {
+    ok('ô tình trạng đỏ khi khoá mã hoá không dùng được',
+      !!oTT && oTT.do && /[Kk]hoá mã hoá/.test(oTT.chu), JSON.stringify(oTT && oTT.chu));
+    ok('ô tình trạng nói lý do cụ thể trong tooltip',
+      !!oTT && oTT.goiY === lỗi, JSON.stringify(oTT && oTT.goiY));
+    await pk.screenshot({ path: `${OUT}/05-khoa-ma-hoa-hong.png` });
+  } else {
+    ok('khoá lành thì ô tình trạng vẫn là dòng bình thường',
+      !!oTT && !oTT.do && /schema v/.test(oTT.chu), JSON.stringify(oTT && oTT.chu));
+  }
+  await pk.close();
+}
+
 // ---------------------------------------------- cổng người dùng
 const p2 = await b.newPage({ viewport: { width: 1400, height: 1000 } });
 const conLoi2 = [];
@@ -493,6 +698,17 @@ await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));
 
+// ---------------------------------------------- hàng ô thống kê
+/* Ô THỨ NĂM TRONG LƯỚI BỐN CỘT. Thiết kế là bốn ô đều nhau; thêm ô thứ năm là
+ * nó rơi xuống dòng riêng, đứng một mình ở một phần tư chiều ngang. Không phép
+ * kiểm nào bắt được vì nó không tràn ngang, chỉ xấu. */
+await page.evaluate(() => navigate('dashboard'));
+await page.waitForTimeout(3000);
+const ôRộng = await hàngÔ(page);
+ok('màn rộng: hàng ô thống kê không có dòng lẻ',
+   ôRộng.length > 0 && ôRộng.every(x => x.ô % x.cột === 0), JSON.stringify(ôRộng));
+await đoCột(page, 1600, {'kpi-row': 4, 'kpi-row three': 3, 'tb-row': 6});
+
 // ---------------------------------------------- hẹp màn hình
 await page.setViewportSize({ width: 430, height: 900 });
 for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
@@ -500,6 +716,13 @@ for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
   await page.waitForTimeout(2500);
   const tran = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(`màn hẹp 430px: trang ${trang} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
+  if (trang === 'dashboard') {
+    const ôHẹp = await hàngÔ(page);
+    ok('màn hẹp 430px: hàng ô thống kê không có dòng lẻ',
+       ôHẹp.length > 0 && ôHẹp.every(x => x.ô % x.cột === 0), JSON.stringify(ôHẹp));
+    /* Ba ô về MỘT cột, không phải hai: hai cột để lại một ô lẻ ở dòng dưới. */
+    await đoCột(page, 430, {'kpi-row': 2, 'kpi-row three': 1, 'tb-row': 2});
+  }
 }
 await page.screenshot({ path: `${OUT}/06-hep-quan-tri.png` });
 
@@ -520,11 +743,292 @@ const tranP = await p2.evaluate(() => document.documentElement.scrollWidth - doc
 ok('màn hẹp 430px: cổng người dùng không tràn ngang', tranP <= 2, `(tràn ${tranP}px)`);
 await p2.screenshot({ path: `${OUT}/07-hep-cong-nguoi-dung.png` });
 
+/* ================= TRANG KIỂM TRA KEY =================
+ *
+ * Audit đo được: uicheck chỉ dành 2 trên 52 phép kiểm cho cổng người dùng và
+ * chạm được 1 trong 8 view, nên toàn bộ trang này không có ai gác.
+ *
+ * Key dùng ở đây là key THỬ tạo trong bản sao, không phải key thật. */
+const KEY_THU = process.env.MKP_UI_KEY || '';
+if (!KEY_THU) {
+  console.log('\n== trang kiểm tra key: bỏ qua, không có MKP_UI_KEY');
+} else {
+  console.log('\n== trang kiểm tra key');
+  await p2.setViewportSize({ width: 1280, height: 900 });
+  await p2.goto(PORTAL + '#check', { waitUntil: 'networkidle' });
+  await p2.waitForTimeout(1200);
+
+  /* TRANG NÀY KHÔNG ĐƯỢC VẼ Ô ĐĂNG NHẬP. Bản trước vẽ cả một thẻ đăng nhập đầy
+   * đủ cạnh ô dán key, trong khi thanh điều hướng đã có tab Đăng nhập riêng và
+   * góc phải còn một nút nữa — cùng một lối vào hiện BA lần. */
+  const truoc = await p2.evaluate(() => ({
+    coONhapMatKhau: !!document.querySelector('#login-user, #login-pass'),
+    coONhapKey: !!document.querySelector('#check-key'),
+    soTab: [...document.querySelectorAll('.nav-tab')].map(e => e.innerText.trim()),
+    ketQuaRong: (document.querySelector('#check-out') || {}).innerHTML === '',
+  }));
+  console.log('    tab:', JSON.stringify(truoc.soTab));
+  ok('trang kiểm tra key KHÔNG vẽ ô đăng nhập', !truoc.coONhapMatKhau);
+  ok('trang kiểm tra key có ô dán key', truoc.coONhapKey);
+  ok('chưa dán key thì vùng kết quả RỖNG, không vẽ ô thống kê giả', truoc.ketQuaRong);
+
+  await p2.fill('#check-key', KEY_THU);
+  await p2.evaluate(() => doCheck());
+  await p2.waitForTimeout(2500);
+  /* CHÍNH TRANG NÀY in ra "NaN" hôm 2026-09-19, ngay dưới tiêu đề Hạn mức, vì
+   * một chú thích nằm giữa hai dấu + biến dấu sau thành unary plus. */
+  const racKT = await chuRac(p2);
+  ok('trang kiểm tra key không in chữ rác của JavaScript',
+     racKT.length === 0, JSON.stringify(racKT.slice(0, 4)));
+  await p2.waitForTimeout(2500);
+
+  const sau = await p2.evaluate(() => {
+    const o = document.querySelector('#check-out');
+    const oTong = [...o.querySelectorAll('.ua .ua-totals > div')];
+    /* PHẢI LẤY DÒNG ĐÃ CHỐT, VÀ CHỌN NÓ BẰNG DẤU HIỆU KHÁC.
+     *
+     * Một request đang chạy thì mọi khoản token bằng 0 là đúng, nên lấy dòng
+     * đầu bảng rồi đòi nó khác 0 là phép kiểm nói dối tuỳ dòng đầu của lần
+     * chạy. Nhưng lọc dòng theo chính "tách khoản khác 0" thì lại luôn xanh.
+     *
+     * Lỗi Cậu chỉ ra có hình dạng riêng: TỔNG ĐÚNG mà TÁCH KHOẢN BẰNG 0. Nên
+     * dòng được chọn theo con số TỔNG ở dòng trên, rồi mới hỏi dòng dưới. */
+    const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
+    /* KHOANH VÙNG BẢNG LOG. Trang nay có hai bảng, và bảng theo model của khối
+     * Hạn mức đã dùng CŨNG có cột "Tổng token": tìm theo tiêu đề trong cả
+     * #check-out là hỏi sai bảng. */
+    const ths = [...document.querySelectorAll('#ck-logs table th')];
+    const iTong = ths.findIndex(t => /tổng token/i.test(t.innerText));
+    const oToken = iTong < 0 ? [] : [...document.querySelectorAll('#ck-logs table tbody tr')]
+      .map(r => r.children[iTong]).filter(Boolean)
+      .map(td => td.innerText.split('\n').filter(Boolean))
+      .filter(dong => soCua(dong[0]) > 0);
+    const tokenCell = oToken.length ? oToken[0].join(' · ') : '';
+    return {
+      coTheKey: !!o.querySelector('.keycard'),
+      soOThongKe: oTong.length,
+      nhanO: oTong.map(e => (e.querySelector('small') || {}).innerText || ''),
+      coKhoiDung: !!o.querySelector('.ua'),
+      coBangModel: !!o.querySelector('.ua table'),
+      tieuDeBang: [...o.querySelectorAll('.ua table th')].map(x => x.innerText.trim()),
+      coBangNhaCungCap: /5 phút gần nhất/.test(o.innerText),
+      soDaiChon: o.querySelectorAll('.ua .seg').length,
+      dungLopKpiChet: !!o.querySelector('.kpi'),
+      coBangLog: !!o.querySelector('table'),
+      dongToken: tokenCell,
+      coThanhDo: !!o.querySelector('.meter'),
+      chuKhoiDung: (o.querySelector('.ua') || {}).innerText || '',
+    };
+  });
+  console.log('    nhãn ô:', JSON.stringify(sau.nhanO));
+  console.log('    khối Hạn mức đã dùng:', JSON.stringify(sau.chuKhoiDung.replace(/\n/g, ' ').slice(0, 120)));
+  console.log('    một dòng log:', JSON.stringify(sau.dongToken.replace(/\n/g, ' ').slice(0, 90)));
+  ok('dán key xong thì có thẻ key', sau.coTheKey);
+  /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
+   * chốt bỏ: bảng nhà cung cấp 5 phút gần nhất, và dải chọn nhóm. */
+  ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
+  ok('có ĐÚNG năm ô tổng', sau.soOThongKe === 5, 'thấy ' + sau.soOThongKe);
+  ok('có bảng theo model', sau.coBangModel);
+  ok('bảng theo model có cột lượt gọi, token và chi phí',
+     /* So không phân biệt hoa thường: CSS viết hoa tiêu đề bảng, nên
+      * innerText trả "LƯỢT GỌI" chứ không phải chữ trong mã nguồn. */
+     ['lượt gọi', 'tổng token', 'chi phí']
+       .every(x => sau.tieuDeBang.some(t => t.toLowerCase() === x)),
+     JSON.stringify(sau.tieuDeBang));
+  ok('KHÔNG có bảng nhà cung cấp 5 phút gần nhất', !sau.coBangNhaCungCap);
+  /* Đúng HAI dải chọn: mốc thời gian và đại lượng. Dải thứ ba là dải chọn nhóm,
+   * và nó mở ra số của người khác. */
+  ok('có đúng hai dải chọn, không có dải chọn nhóm', sau.soDaiChon === 2,
+     'thấy ' + sau.soDaiChon);
+  /* .kpi mang cursor:pointer trên một khối không bấm được, và .kpi-value 26px
+   * tràn track ở 430px. Bản thiết kế cố ý KHÔNG dùng nó. */
+  ok('KHÔNG hồi sinh lớp .kpi', !sau.dungLopKpiChet);
+  ok('có bảng log của key', sau.coBangLog);
+  /* Chốt này canh đúng lỗi Cậu chỉ ra: bảng log phải đọc được vào và ra, không
+   * phải in ra ↓0 / ↑0 dưới một con số tổng đúng. */
+  if (sau.dongToken === '') {
+    console.log('    bỏ qua chốt tách khoản: bản sao không có dòng log nào đã chốt');
+  } else {
+    ok('bảng log đọc được vào và ra, không phải ↓0 / ↑0',
+       !/↓0 · |↓0 \/ ↑0/.test(sau.dongToken) && /↓[\d.]*[1-9]|↑[\d.]*[1-9]/.test(sau.dongToken),
+       JSON.stringify(sau.dongToken.slice(0, 70)));
+  }
+  /* Khối Hạn mức đã dùng phải TỰ NÓI trạng thái của nó: có hàng thì có bảng
+   * model, không hàng nào thì nói rõ là ngoài khoảng hay chưa có request nào
+   * bao giờ. Một bảng trống không lời đọc ra là hỏng. */
+  ok('khối Hạn mức đã dùng tự nói trạng thái của nó',
+     sau.tieuDeBang.length > 0
+       || /Không có request nào trong|Chưa có request nào/.test(sau.chuKhoiDung),
+     JSON.stringify(sau.chuKhoiDung.replace(/\n/g, ' ').slice(0, 110)));
+
+  /* Thanh đo hạn mức phải RỘNG THẬT ở màn hẹp. Ba giám khảo độc lập cùng tìm ra
+   * lỗi cũ: planLines phát grid-template-columns nội tuyến nên luật @media
+   * 760px chưa bao giờ chạy, và thanh đo teo còn 36px ở 430px. */
+  await p2.setViewportSize({ width: 430, height: 900 });
+  await p2.waitForTimeout(800);
+  const hep = await p2.evaluate(() => {
+    const m = document.querySelector('#check-out .meter');
+    return {
+      rongThanhDo: m ? Math.round(m.getBoundingClientRect().width) : -1,
+      tran: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    };
+  });
+  console.log('    430px: thanh đo', hep.rongThanhDo + 'px, tràn', hep.tran + 'px');
+  ok('430px: trang kiểm tra key không tràn ngang', hep.tran <= 2, '(tràn ' + hep.tran + 'px)');
+  /* -1 là "không thấy thanh đo nào". Bản trước cho nó qua, nên phép kiểm
+   * xanh mà không đo gì: key thử chưa có gói thì thẻ Hạn mức không được vẽ.
+   * Nay mkpdev gắn gói cho key thử, nên thiếu thanh đo là một lỗi thật. */
+  ok('430px: thanh đo hạn mức rộng hơn 150px',
+     hep.rongThanhDo > 150, hep.rongThanhDo + 'px');
+  await p2.screenshot({ path: `${OUT}/08-kiem-tra-key.png`, fullPage: true });
+  await p2.setViewportSize({ width: 1280, height: 900 });
+}
+
+// ---------------------------------------------- phần đã đăng nhập
+const USER_THU = process.env.MKP_UI_USER || '';
+const PASS_THU = process.env.MKP_UI_PASS || '';
+if (!USER_THU || !PASS_THU) {
+  console.log('\n== phần đã đăng nhập: bỏ qua, không có MKP_UI_USER/MKP_UI_PASS');
+} else {
+  console.log('\n== phần đã đăng nhập');
+  const p3 = await b.newPage({ viewport: { width: 1400, height: 1000 } });
+  p3.on('console', m => { if (m.type() === 'error') conLoi2.push('[đăng nhập] ' + m.text()); });
+  p3.on('pageerror', e => conLoi2.push('[đăng nhập] pageerror: ' + e.message));
+  await p3.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
+  await p3.waitForTimeout(1200);
+  await p3.fill('#login-user', USER_THU);
+  await p3.fill('#login-pass', PASS_THU);
+  await p3.evaluate(() => doLogin());
+  await p3.waitForTimeout(2600);
+  const vao = await p3.evaluate(() => ({
+    hash: location.hash,
+    ten: (document.querySelector('.nav-user, .nav-me') || {}).innerText || '',
+    coBieuDo: !!document.querySelector('.chart-card'),
+  }));
+  console.log('    sau đăng nhập:', JSON.stringify(vao.hash), '· biểu đồ:', vao.coBieuDo);
+  ok('đăng nhập bằng mật khẩu vào được Bảng điều khiển', vao.hash === '#home', JSON.stringify(vao.hash));
+
+  if (vao.hash === '#home') {
+    /* CHIP TRONG TIÊU ĐỀ KHÔNG ĐƯỢC THỪA HƯỞNG CHỮ THƯA CỦA h1.
+     * .masthead h1 đặt letter-spacing:-.04em, và ở cỡ chữ 40px đó là -1.6px.
+     * Chip nằm trong h1 nên nó nhận nguyên con số tuyệt đối ấy trong khi chữ
+     * của nó chỉ 11px: đo được dấu cách biến mất, "Đang dùng" thành "Đangdùng",
+     * và chip hẹp đi 14px. */
+    /* CHỌN KEY CÓ ĐỦ DÒNG LOG, không bốc keys[0].
+     *
+     * Khối phân trang chỉ hiện khi tổng số dòng vượt một trang, nên bốc key
+     * đầu tiên là để gate xanh hay đỏ tuỳ key nào tình cờ đứng đầu. Đo được
+     * ngày 2026-09-19: user thử đổi theo lưu lượng (harness lấy user có nhiều
+     * dòng chốt nhất), key đầu của user mới chỉ có 15 dòng, và gate đỏ trong
+     * khi mã không đổi gì. */
+    const chọn = await p3.evaluate(async () => {
+      const ks = (await get('/me/keys')).keys || [];
+      for (const k of ks) {
+        const r = await get('/me/logs?key_id=' + encodeURIComponent(k.id) + '&limit=1');
+        if (Number(r.total || 0) > 50) return {id: k.id, tổng: Number(r.total)};
+      }
+      return {id: (ks[0] || {}).id || '', tổng: 0};
+    });
+    const kid = chọn.id;
+    if (kid) {
+      await p3.evaluate(id => go('key', id), kid);
+      await p3.waitForTimeout(1800);
+      /* CHỦ KEY PHẢI TỰ TẠO LẠI CHUỖI ĐƯỢC.
+       *
+       * Chuỗi lộ thì mỗi phút chờ người vận hành là một phút người khác gọi
+       * được bằng key của họ. Kiểm cả nhãn và lời gọi gắn vào nút: một nút
+       * đúng chữ mà không gọi gì là một nút chết. */
+      const nútChuỗi = await p3.evaluate(() => {
+        const b = [...document.querySelectorAll('button')]
+          .find(e => /Tạo chuỗi mới/i.test(e.innerText));
+        return b ? { chữ: b.innerText.trim(), gọi: b.getAttribute('onclick') || '' } : null;
+      });
+      console.log('    nút tạo chuỗi mới:', JSON.stringify(nútChuỗi));
+      ok('trang key của người dùng có nút Tạo chuỗi mới', !!nútChuỗi);
+      ok('nút Tạo chuỗi mới gọi đúng hàm',
+        !!nútChuỗi && /regenerateOwnKey/.test(nútChuỗi.gọi),
+        JSON.stringify(nútChuỗi && nútChuỗi.gọi));
+      await p3.waitForTimeout(2200);
+      const chip = await p3.evaluate(() => {
+        const e = document.querySelector('.masthead h1 .pill');
+        if (!e) return null;
+        return { chu: e.innerText, ls: getComputedStyle(e).letterSpacing };
+      });
+      console.log('    chip trạng thái:', JSON.stringify(chip));
+      ok('chip trạng thái trong tiêu đề không bị bóp chữ',
+         !!chip && chip.ls === 'normal', chip ? chip.ls : 'không thấy chip');
+      ok('chip trạng thái vẫn còn dấu cách trong chữ',
+         !!chip && /\s/.test(chip.chu.trim()), chip ? JSON.stringify(chip.chu) : '');
+
+      // Tab Log của key: phân trang phải thật.
+      await p3.evaluate(() => keyTabPick('log'));
+      await p3.waitForTimeout(2000);
+      const kp = await p3.evaluate(() => ({
+        chu: (document.getElementById('key-pager') || {}).innerText || '',
+        soDong: document.querySelectorAll('#key-rows tbody tr').length,
+      }));
+      console.log('    phân trang tab Log:', JSON.stringify(kp.chu.replace(/\n/g, ' ')),
+                  '·', kp.soDong, 'dòng · key có', chọn.tổng, 'dòng');
+      if (chọn.tổng > 50) {
+        ok('tab Log của key có khối phân trang', /trang 1 \//.test(kp.chu.replace(/\n/g, ' ')),
+           JSON.stringify(kp.chu.replace(/\n/g, ' ')));
+      } else {
+        console.log('BỎ QUA  phân trang tab Log: không key nào của user thử có hơn 50 dòng');
+      }
+    }
+
+    await p3.evaluate(() => go('home'));
+    await p3.waitForTimeout(2200);
+    const doTrang = async () => p3.evaluate(() => {
+      const kh = document.getElementById('home-pager');
+      const rows = [...document.querySelectorAll('#home-rows tbody tr')];
+      return {
+        chu: kh ? kh.innerText.replace(/\n/g, ' ') : '',
+        soDong: rows.length,
+        dongDau: rows.length ? rows[0].innerText.slice(0, 40) : '',
+        truocTat: !!(kh && kh.querySelector('button[disabled]')),
+      };
+    });
+    const t1 = await doTrang();
+    await p3.evaluate(() => homeLogPage(1));
+    await p3.waitForTimeout(1800);
+    const t2 = await doTrang();
+    console.log('    trang 1:', JSON.stringify(t1.chu), '·', t1.soDong, 'dòng');
+    console.log('    trang 2:', JSON.stringify(t2.chu), '·', t2.soDong, 'dòng');
+    ok('bảng log Bảng điều khiển có khối phân trang', /trang 1 \//.test(t1.chu), JSON.stringify(t1.chu));
+    ok('trang 1 tắt nút Trước', t1.truocTat);
+    /* Đây mới là phép kiểm thật: sang trang 2 phải ra DÒNG KHÁC. Một khối
+     * phân trang vẽ đẹp mà bấm không đổi dữ liệu thì tệ hơn không có. */
+    ok('sang trang 2 thì bảng đổi dòng',
+       t2.soDong > 0 && t2.dongDau !== t1.dongDau,
+       JSON.stringify([t1.dongDau, t2.dongDau]));
+    ok('trang 2 bật lại nút Trước', !t2.truocTat);
+    await p3.evaluate(() => homeLogPage(-1));
+    await p3.waitForTimeout(1500);
+  }
+
+  // Sáu view ở màn hẹp.
+  await p3.setViewportSize({ width: 430, height: 900 });
+  for (const v of ['home', 'shop', 'wallet', 'ref', 'account']) {
+    await p3.evaluate(x => go(x), v);
+    await p3.waitForTimeout(1500);
+    const tran = await p3.evaluate(() =>
+      Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    ok('430px: view ' + v + ' không tràn ngang', tran <= 2, '(tràn ' + tran + 'px)');
+  }
+  await p3.setViewportSize({ width: 1400, height: 1000 });
+  await p3.evaluate(() => go('home'));
+  await p3.waitForTimeout(1800);
+  await p3.screenshot({ path: `${OUT}/09-nguoi-dung-home.png`, fullPage: true });
+}
+
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi
 // ĐÚNG, không phải lỗi, nên bỏ nó ra khỏi phép đếm.
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));
 console.log('\nlỗi console quản trị:', conLoi.length, conLoi.slice(0, 5));
 console.log('lỗi console cổng người dùng (bỏ 401 chưa đăng nhập):', con2Thuc.length, con2Thuc.slice(0, 5));
+const racQT = await chuRac(page);
+ok('trang quản trị không in chữ rác của JavaScript', racQT.length === 0, JSON.stringify(racQT.slice(0, 4)));
 ok('không có lỗi console', conLoi.length === 0 && con2Thuc.length === 0);
 
 await b.close();

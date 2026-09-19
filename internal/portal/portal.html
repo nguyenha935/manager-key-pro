@@ -5,355 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manager Key Pro</title>
 <style>
-:root{
-  --bg-secondary:#faf9f5;--bg-primary:#f0eee8;--bg-tertiary:#e9e6df;--paper:#fffdf9;--input:#ffffff;
-  --text-primary:#2d2a26;--text-secondary:#6d6760;--text-tertiary:#a29c95;--text-quaternary:#c0bab3;
-  --line:#e3e1db;--line-strong:#cfcac2;
-  --ink:#2d2a26;--ink-soft:color-mix(in srgb,var(--ink) 7%,transparent);--on-ink:#ffffff;
-  --ok:#1f8f6a;--ok-soft:color-mix(in srgb,var(--ok) 11%,var(--paper));--ok-border:color-mix(in srgb,var(--ok) 40%,var(--line));
-  --warn:#a96708;--warn-soft:color-mix(in srgb,var(--warn) 11%,var(--paper));--warn-border:color-mix(in srgb,var(--warn) 42%,var(--line));
-  --bad:#b83b43;--bad-soft:color-mix(in srgb,var(--bad) 9%,var(--paper));--bad-border:color-mix(in srgb,var(--bad) 42%,var(--line));
-  --info:#2d6cdf;--info-soft:color-mix(in srgb,var(--info) 9%,var(--paper));--info-border:color-mix(in srgb,var(--info) 40%,var(--line));
-  --c-input:#2d6cdf;--c-output:#24836b;--c-cache:#a96708;--c-reason:#8657c8;--c-cost:#b83b43;
-  --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 13%,transparent);
-  --aurora-b:color-mix(in srgb,var(--ok) 11%,transparent);
-  --bg-pattern:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
-  --bg-pattern-size:24px 24px;--bg-pattern-attach:scroll;
-  --shadow:0 12px 34px rgba(45,42,38,.08);--shadow-sm:0 5px 18px rgba(45,42,38,.045);
-  --font-body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
-  --font-mono:ui-monospace,'SF Mono','Cascadia Code','JetBrains Mono',Menlo,Consolas,monospace;
-  color-scheme:light;
-}
-html[data-theme="dark"]{
-  --bg-secondary:#151412;--bg-primary:#1d1b18;--bg-tertiary:#262320;--paper:#22201c;--input:#1a1816;
-  --text-primary:#f6f4f1;--text-secondary:#c9c3bb;--text-tertiary:#9c958d;--text-quaternary:#6f6962;
-  --line:#3a3530;--line-strong:#4a453f;--ink:#f6f4f1;--ink-soft:color-mix(in srgb,var(--ink) 10%,transparent);--on-ink:#1d1b18;
-  --ok:#34c99a;--warn:#f0bd57;--bad:#e47c70;--info:#8eafff;
-  --c-input:#8eafff;--c-output:#49d7aa;--c-cache:#f0bd57;--c-reason:#c4a2ff;--c-cost:#ff9b8f;
-  --grid-line:color-mix(in srgb,var(--text-secondary) 7%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 16%,transparent);
-  --aurora-b:color-mix(in srgb,var(--ok) 13%,transparent);
-  --shadow:0 14px 34px rgba(0,0,0,.35);--shadow-sm:0 5px 18px rgba(0,0,0,.25);
-  color-scheme:dark;
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{min-height:100%}
-/* Nền đọc qua biến, không vẽ cứng: người vận hành đổi bộ nền hoặc tải ảnh
-   lên thì chỉ ba biến này đổi, còn quy tắc của body thì không. Khối thay vào
-   ngay dưới đặt lại đúng ba biến ấy. */
-body{color:var(--text-primary);font:13.5px/1.5 var(--font-body);-webkit-font-smoothing:antialiased;background-color:var(--bg-secondary);
-  background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-attachment:var(--bg-pattern-attach);background-position:center}
-/*__BGSTYLE__*/
-a{color:inherit;text-decoration:none;cursor:pointer}
-a:hover{color:var(--info)}
-.crumbs{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12.5px;color:var(--text-secondary)}
-.crumbs b{color:var(--ink)}
-button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer}
-button:disabled{cursor:not-allowed;opacity:.45}
-.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.muted{color:var(--text-tertiary)}
-.sub{color:var(--text-secondary)}
-.ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hide{display:none!important}
-.nav{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:52px;padding:0 180px 0 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg-secondary) 84%,transparent);backdrop-filter:blur(14px)}
-.brand{display:flex;align-items:center;gap:9px}
-.brand-mark{width:26px;height:26px;display:flex}
-.brand-mark img{width:26px;height:26px;display:block}
-/* Logo đổi theo bản sáng tối. Hai thẻ ảnh chứ không một thẻ đổi src: đổi src
-   làm ảnh chớp trắng mỗi lần đổi bản, còn hai thẻ thì trình duyệt đã tải sẵn
-   cả hai. */
-.brand-mark img.on-dark{display:none}
-[data-theme="dark"] .brand-mark img.on-light{display:none}
-[data-theme="dark"] .brand-mark img.on-dark{display:block}
-.brand b{font-size:13px;letter-spacing:-.01em;white-space:nowrap}
-.brand .ver{font:600 10px var(--font-mono);color:var(--text-tertiary);padding:1px 5px;border:1px solid var(--line);border-radius:4px}
-.nav-tabs{display:flex;gap:2px;justify-self:center}
-.nav-tab{display:inline-flex;align-items:center;gap:7px;height:52px;padding:0 13px;border:0;background:transparent;color:var(--text-secondary);font-size:13px;font-weight:600;position:relative;white-space:nowrap}
-.nav-tab svg{width:15px;height:15px}
-.nav-tab.on{color:var(--ink)}
-.nav-tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--ink);border-radius:99px}
-.nav-health{justify-self:end;display:inline-flex;align-items:center;gap:8px;font:600 11px var(--font-mono);color:var(--text-secondary);white-space:nowrap}
-.nav-health i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
-.nav-health i.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
-.shell{max-width:1180px;margin:0 auto;padding:26px 24px 64px}
-.masthead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end;margin-bottom:20px}
-.eyebrow{margin:0 0 6px;color:var(--text-tertiary);font:700 11px/1.2 var(--font-mono);letter-spacing:.13em;text-transform:uppercase}
-.masthead h1{font-size:40px;line-height:1;letter-spacing:-.04em;font-weight:750;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.lede{max-width:640px;margin:10px 0 0;color:var(--text-secondary);font-size:14px;line-height:1.5}
-.dock{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.dock-stat{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);min-width:120px}
-.dock-stat b{font:700 16px/1.1 var(--font-mono);letter-spacing:-.02em}
-.dock-stat span{color:var(--text-tertiary);font-size:11px}
-.page-tabs{display:flex;justify-content:center;gap:2px;margin:0 auto 18px;padding:3px;width:max-content;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
-.page-tab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px;border:0;border-radius:7px;background:transparent;color:var(--text-secondary);font-size:12.5px;font-weight:600;white-space:nowrap}
-.page-tab .n{font:700 10.5px var(--font-mono);color:var(--text-tertiary);padding:1px 6px;border-radius:99px;background:var(--bg-primary)}
-.page-tab.on{background:var(--ink);color:var(--on-ink)}
-.page-tab.on .n{background:color-mix(in srgb,var(--on-ink) 18%,transparent);color:var(--on-ink)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 13px;border:1px solid var(--line-strong);border-radius:8px;background:var(--paper);color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;line-height:1;box-shadow:0 1px 1px rgba(45,42,38,.05);transition:background .12s,border-color .12s}
-.btn:hover{background:var(--bg-primary);border-color:var(--text-quaternary)}
-.btn svg{width:14px;height:14px;flex:none}
-.btn.primary{background:var(--ink);border-color:var(--ink);color:var(--on-ink);box-shadow:0 1px 2px rgba(45,42,38,.25)}
-.btn.primary:hover{background:color-mix(in srgb,var(--ink) 88%,var(--paper));border-color:transparent}
-.btn.ghost{border-color:transparent;background:transparent;color:var(--text-secondary);box-shadow:none}
-.btn.danger{color:var(--bad);border-color:var(--bad-border);background:var(--bad-soft)}
-.btn.sm{height:27px;padding:0 10px;font-size:12px;border-radius:7px}
-.btn.icon{padding:0;width:32px}
-.btn.icon.sm{width:27px}
-.btn.block{width:100%}
-.seg{display:inline-flex;padding:2px;gap:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg-primary);flex-wrap:wrap}
-.seg button{border:0;background:transparent;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-secondary);white-space:nowrap}
-.seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;font:600 11px/1.6 var(--font-body);background:var(--bg-tertiary);color:var(--text-secondary);white-space:nowrap}
-.pill.ok{color:var(--ok);background:var(--ok-soft)}
-.pill.warn{color:var(--warn);background:var(--warn-soft)}
-.pill.bad{color:var(--bad);background:var(--bad-soft)}
-.pill.info{color:var(--info);background:var(--info-soft)}
-.pill.ink{color:var(--on-ink);background:var(--ink)}
-.pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
-.code{font:600 11px var(--font-mono);color:var(--text-secondary);padding:1px 6px;border-radius:5px;background:var(--bg-tertiary);white-space:nowrap}
-.errno{font:700 11px var(--font-mono);color:var(--bad);letter-spacing:.02em;margin-left:5px}
-.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.card-pad{padding:16px 18px}
-.card-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
-.card-head h3{font-size:15px;letter-spacing:-.01em}
-.card-head p{margin:3px 0 0;color:var(--text-secondary);font-size:11.5px}
-.section-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin:28px 0 12px}
-.section-head.tight{margin:6px 0 10px}
-.section-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}
-.section-title h2{font-size:19px;letter-spacing:-.02em}
-.section-title h2.s{font-size:15px}
-.count{color:var(--text-tertiary);font:700 12px/1 var(--font-mono)}
-.status-note{padding-left:10px;border-left:1px solid var(--line-strong);font:650 12px var(--font-mono)}
-.status-note.ok{color:var(--ok)}.status-note.warn{color:var(--warn)}.status-note.bad{color:var(--bad)}
-.tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;justify-content:flex-end;position:relative}
-.tools select,.tools input{width:auto}
-.chart-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,.85fr);gap:12px;margin-top:12px}
-.chart-card{min-width:0;padding:15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.chart-card header{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
-.chart-card h3{font-size:14.5px}
-.chart-card header p{margin:3px 0 0;color:var(--text-secondary);font-size:11px}
-.chart-canvas{display:block;width:100%}
-.legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;color:var(--text-secondary);font-size:11px}
-.legend span{display:inline-flex;gap:5px;align-items:center}
-.legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+/*__SHAREDCSS__*/
+/* Luật riêng của trang người dùng, đặt SAU khối chung để đè được nó. */
 .toolbar{display:grid;gap:10px;align-items:end;padding:14px 15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.ctl{min-width:0}
-.ctl label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-input[type=text],input[type=number],input[type=password],input[type=date],input[type=search],input:not([type]),select,textarea{width:100%;padding:8px 10px;color:var(--ink);background:var(--input);border:1px solid var(--line-strong);border-radius:7px;font-size:13px}
-input::placeholder{color:var(--text-quaternary)}
-input[type=checkbox],input[type=radio]{accent-color:var(--ink);width:14px;height:14px}
-input[type=file]{font-size:12px}
-.help{display:block;margin-top:4px;color:var(--text-tertiary);font-size:11px;line-height:1.35}
-.field-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
-.f2{grid-column:span 2;min-width:0}.f3{grid-column:span 3;min-width:0}.f4{grid-column:span 4;min-width:0}.f6{grid-column:span 6;min-width:0}.f8{grid-column:span 8;min-width:0}.f12{grid-column:1/-1;min-width:0}
-.check{display:flex;gap:8px;align-items:center;font-weight:500}
-.toggle{position:relative;width:36px;height:20px;flex:none;display:inline-block}
-.toggle input{position:absolute;opacity:0}
-.toggle span{position:absolute;inset:0;border-radius:99px;background:var(--line-strong);cursor:pointer}
-.toggle span::after{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .12s}
-.toggle input:checked+span{background:var(--ok)}
-.toggle input:checked+span::after{transform:translateX(16px)}
-.tbl{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
-/* Bảng cuộn: cao đủ khoảng sáu dòng rồi cuộn trong khung. Đầu bảng đã
-   position:sticky nên nó tự dính theo khung này. */
-.tbl.scroll{max-height:248px}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th,td{padding:9px 11px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left;vertical-align:middle}
-th{position:sticky;top:0;z-index:1;color:var(--text-secondary);font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--bg-primary)}
-th.r,td.r{text-align:right}
-td.r{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-td.wrap{white-space:normal}
-tbody tr:last-child td{border-bottom:0}
-tbody tr:hover td{background:color-mix(in srgb,var(--bg-primary) 55%,transparent)}
-tr.expanded td{background:var(--ok-soft)}
-tr.sub td{white-space:normal;background:color-mix(in srgb,var(--bg-primary) 40%,transparent);padding-top:5px;padding-bottom:5px;font-size:11.5px;color:var(--text-secondary)}
-tr.click{cursor:pointer}
-tr.click:hover td{background:var(--ok-soft)}
-td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-space:normal}
-.two{display:flex;flex-direction:column;gap:1px;line-height:1.25}
-.two b{font-weight:650;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.two small{color:var(--text-tertiary);font:11px var(--font-mono);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:middle}
-.row-actions{display:inline-flex;gap:4px;justify-content:flex-end;position:relative}
-.menu{position:fixed;z-index:25;min-width:190px;padding:5px;background:var(--paper);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);display:flex;flex-direction:column}
-.menu button{display:flex;align-items:center;gap:8px;padding:7px 10px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px;color:var(--ink);white-space:nowrap}
-.menu button svg{width:14px;height:14px;flex:none;color:var(--text-tertiary)}
-.menu button.danger svg{color:var(--bad)}
-.menu button:hover{background:var(--bg-primary)}
-.menu button.danger{color:var(--bad)}
-.pagination{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:10px;color:var(--text-secondary);font-size:11.5px}
-.pagination div{display:flex;gap:6px}
-.strip{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:12px 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
-.strip .g{display:flex;gap:8px;align-items:center}
-.strip .g select,.strip .g input{width:auto}
-.strip.bind{display:grid;grid-template-columns:auto 1fr auto}
-.strip label.t{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
-.rail-card{display:grid;grid-template-columns:72px minmax(0,1fr);overflow:hidden;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.rail{padding:16px 10px;text-align:center;background:var(--bg-primary);border-right:1px solid var(--line)}
-.rail.active{background:var(--ok-soft)}
-.rail .ord{display:block;color:var(--text-secondary);font:800 22px/1 var(--font-mono)}
-.rail.active .ord{color:var(--ok)}
-.rail .lbl{display:block;margin-top:6px;color:var(--text-secondary);font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase}
-.rail-body{min-width:0;padding:14px 16px}
-.rail-top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
-.rail-top h4{font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.qline{display:grid;grid-template-columns:160px 1fr 200px auto;gap:14px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.qline .nm{display:flex;flex-direction:column;gap:2px}
-.qline .nm b{font-size:12.5px}
-.qline .nm small{color:var(--text-tertiary);font-size:11px}
-.meter{height:6px;border-radius:99px;background:var(--bg-tertiary);overflow:hidden}
-.meter i{display:block;height:100%;border-radius:99px;background:var(--ok)}
-.meter i.warn{background:var(--warn)}.meter i.bad{background:var(--bad)}
-.qline .val{font:600 12px var(--font-mono);text-align:right}
-.qline .val small{display:block;color:var(--text-tertiary);font-weight:500;font-size:10.5px}
-.tree{border:1px solid var(--line-strong);border-radius:10px;background:var(--input);overflow:hidden}
-.tree.off{opacity:.45;pointer-events:none}
-.tree-head{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg-primary)}
-.tree-head input{flex:1}
-.tree-body{max-height:340px;overflow:auto}
-.tree-group{border-bottom:1px solid var(--line)}
-.tree-group:last-child{border-bottom:0}
-.tree-p{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:10px;align-items:center;padding:9px 12px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
-.tree-p b{font-size:13px}
-.tree-p{cursor:pointer}
-.tree-p .chev{color:var(--text-tertiary);width:14px;height:14px;display:flex;transition:transform .15s ease}
-.tree-p .chev svg{width:14px;height:14px}
-.tree-p.open .chev{transform:rotate(90deg)}
-.tree-p input[type=checkbox],.tree-c input[type=checkbox]{margin:0}
-.tree-c{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:7px 12px 7px 40px;border-top:1px solid var(--line);font-size:12.5px}
-.tree-c.m3{grid-template-columns:auto 1fr auto}
-.tree-c.m5{grid-template-columns:auto 1fr auto auto auto}
-.tree-c.on{background:var(--ok-soft)}
-.tree-c .who span{font-size:12.5px}
-.off-block{opacity:.55;pointer-events:none}
-.tree-c .who{display:flex;flex-direction:column;line-height:1.25}
-.tree-c .who small{color:var(--text-tertiary);font:11px var(--font-mono)}
-.overlay{position:fixed;inset:0;z-index:20;background:rgba(20,18,15,.42);backdrop-filter:blur(2px);display:flex;justify-content:center;align-items:flex-start;padding:48px 24px;overflow:auto}
-.dialog{width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 22px 70px rgba(0,0,0,.3)}
-.dialog-shell{padding:18px}
-.dialog-head{display:flex;justify-content:space-between;gap:12px;align-items:start;padding-bottom:13px;border-bottom:1px solid var(--line)}
-.dialog-head h2{font-size:20px;letter-spacing:-.02em;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dialog-head p{margin:4px 0 0;color:var(--text-secondary);font-size:12px}
-.dialog-body{padding:15px 1px;display:flex;flex-direction:column;gap:14px}
-.dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid var(--line);flex-wrap:wrap}
-.toasts{position:fixed;right:20px;bottom:20px;z-index:30;display:flex;flex-direction:column;gap:8px;width:380px;max-width:calc(100vw - 40px)}
-.toast{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 12px 12px 14px;background:var(--paper);border:1px solid var(--line);border-left:4px solid var(--ink);border-radius:12px;box-shadow:var(--shadow);font-size:12.5px;color:var(--text-secondary);overflow:hidden}
-.toast b{display:block;color:var(--ink);font-size:13px;margin-bottom:2px}
-.toast .ic{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--ink-soft);color:var(--ink)}
-.toast .ic svg{width:15px;height:15px}
-.toast.ok{border-left-color:var(--ok)}.toast.ok .ic{background:var(--ok-soft);color:var(--ok)}
-.toast.bad{border-left-color:var(--bad)}.toast.bad .ic{background:var(--bad-soft);color:var(--bad)}
-.toast .bar{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--line)}.toast .bar i{display:block;height:100%;width:100%;background:var(--text-quaternary);animation:toastbar linear forwards}
-@keyframes toastbar{from{width:100%}to{width:0}}
-.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 18px}
-.kv div{display:flex;flex-direction:column;gap:3px;min-width:0}
-.kv label{color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-.kv span{font-size:12.5px;overflow-wrap:anywhere}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.note{padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.5;color:var(--text-secondary);background:var(--bg-primary);border:1px solid var(--line)}
-.note.warn{background:var(--warn-soft);border-color:var(--warn-border);color:var(--warn)}
-.note.bad{background:var(--bad-soft);border-color:var(--bad-border);color:var(--bad)}
-.note.ok{background:var(--ok-soft);border-color:var(--ok-border);color:var(--ok)}
-.formula{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:600 12px var(--font-mono)}
-.formula .op{color:var(--text-tertiary)}
-.formula .t{padding:3px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--paper)}
-.formula .t small{display:block;font:500 9.5px var(--font-body);color:var(--text-tertiary)}
-.pubbox{display:flex;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--paper);flex-wrap:wrap}
-.pubbox .url{flex:1;font:600 13px var(--font-mono);word-break:break-all;min-width:200px}
-/* Khối Cách công bố: ba lựa chọn cộng ô đường dẫn cộng nút Lưu nằm chung
-   một nền, nên nút Lưu nhìn ra được là lưu cho khối này. */
-.pubcard{display:flex;flex-direction:column;gap:10px;padding:14px 15px}
-.pubcard .opt{background:var(--bg-primary)}
-.pubcard-foot{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}
-@media (max-width:760px){.pubcard-foot{grid-template-columns:1fr}}
-/* Bộ chọn nền: mỗi ô là một ô xem trước vẽ bằng chính CSS của bộ nền đó, nên
-   thứ người vận hành thấy đúng là thứ sẽ hiện ra. */
-.bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-/* align-items:stretch phải khai rõ: bảng mặc định của trình duyệt đặt
-   align-items:center cho thẻ button, nên ô xem trước co lại còn 8px và năm
-   bộ nền trông như nhau. */
-/* Tên lớp là bg-preview chứ không phải swatch: lớp .swatch đã có sẵn cho chấm
-   màu của chú giải và nó đặt width 8px. */
-.bg-card{display:flex;flex-direction:column;align-items:stretch;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
-.bg-card.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
-/* Ô xem trước ĐẬM hơn nền thật: ở 76px một hoa văn để chìm như nền thật thì
-   năm ô trông giống hệt nhau, và người vận hành không chọn được gì. Đây là
-   chỗ duy nhất được phép lệch với nền thật, và nó lệch có lý do. */
-.bg-card .bg-preview{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line);
-  --grid-line:color-mix(in srgb,var(--text-secondary) 22%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 34%,transparent);--aurora-b:color-mix(in srgb,var(--ok) 30%,transparent)}
-.bg-card .meta{padding:8px 10px}
-.bg-card .meta b{display:block;font-size:12.5px}
-.bg-card .meta small{color:var(--text-secondary);font-size:11px}
-.opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
-.opt.on{border-color:var(--ink)}
-.opt input[type=radio]{margin-top:3px}
-.ro{display:flex;align-items:center;gap:6px;min-height:36px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:7px;font-size:12.5px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
-.opt b{font-size:13px}
-.opt p{margin:2px 0 0;color:var(--text-secondary);font-size:12px}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.hero{position:relative;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr);gap:48px;align-items:center;padding:6px 0 22px}
-.hero-title{font-size:54px;line-height:1.06;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
-.hero-meta{font:500 13px var(--font-mono);letter-spacing:.02em;color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-top:12px}
-.hero-meta a,.hero-split a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-.hero-actions{display:flex;gap:10px;align-items:center;margin-top:16px}
-.hero-panel{display:flex;flex-direction:column;gap:8px;padding:26px;border-radius:18px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow)}
-.hero-panel-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.panel-label{font:700 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-tertiary)}
-.live{display:inline-flex;align-items:center;gap:6px;font:700 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ok)}
-.live i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
-.live.idle{color:var(--text-tertiary)}.live.idle i{background:var(--text-quaternary);box-shadow:none}
-.hero-figure{font:600 52px/1.05 var(--font-mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.hero-panel-meta{font:500 12px var(--font-mono);color:var(--text-secondary)}
-.ratio-bar{display:flex;gap:2px;height:6px;margin-top:8px;border-radius:3px;overflow:hidden}
-.ratio-bar i{min-width:4px;display:block}
-.hero-split{display:flex;flex-wrap:wrap;gap:14px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--text-secondary)}
-.hero-split b{font:600 12px var(--font-mono);color:var(--ink)}
-.swatch{width:8px;height:8px;border-radius:2px;display:inline-block;margin-right:5px}
-.kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-.kpi{display:flex;flex-direction:column;gap:6px;padding:18px 20px;border-radius:12px;border:1px solid var(--line);background:var(--paper);text-align:left;cursor:pointer}
-.kpi::before{content:'';width:28px;height:3px;margin-bottom:2px;border-radius:99px;background:var(--tile-accent,var(--line-strong))}
-.kpi:hover{border-color:var(--info-border)}
-.kpi-label{font-size:12px;font-weight:600;color:var(--text-secondary)}
-.kpi-value{font:600 26px/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.ua{padding:16px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
-.ua-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.ua-totals{display:flex;gap:22px;flex-wrap:wrap}
-.ua-totals div small{display:block;color:var(--text-tertiary);font-size:11px}
-.ua-totals div b{font:700 18px/1.2 var(--font-mono)}
-.ua-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:14px;align-items:start}
-.ua-grid.ua-charts{align-items:end}
-/* Hàng hai bảng kéo bằng chiều cao: hai khung cùng cỡ đọc dễ hơn hai khung
-   so le, và chiều cao đã bị .tbl.scroll chặn trần nên không bảng nào kéo dài
-   theo bảng kia. */
-.ua-grid.ua-tables{align-items:stretch}
-.ua-grid.ua-tables > div{display:flex;flex-direction:column}
-.ua-grid.ua-tables .tbl{flex:1}
-.pulse{display:flex;align-items:flex-end;gap:2px;height:56px}
-.pulse i{flex:1;border-radius:2px 2px 0 0;display:block;background:var(--ok)}
-.msg{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px;line-height:1.5}
-.msg:first-child{border-top:0}
-.msg .role{font:700 10px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-tertiary);padding-top:3px}
-.msg .role.a{color:var(--ok)}
-.msg .body{white-space:pre-wrap;color:var(--ink);overflow-wrap:anywhere}
-.convo{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:4px 12px;max-height:260px;overflow:auto}
-pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-primary);padding:10px 12px;max-height:260px;overflow:auto;white-space:pre-wrap;font:11.5px/1.45 var(--font-mono);overflow-wrap:anywhere}
-.colmenu{position:absolute;right:0;top:34px;z-index:12;width:min(520px,calc(100vw - 48px));background:var(--paper);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;gap:10px;text-align:left}
-.colmenu-head{display:flex;justify-content:space-between;align-items:center;font-size:13px}
-.colmenu-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 10px}
-.colmenu-list label{display:flex;gap:7px;align-items:center;padding:4px 6px;border-radius:6px;font-size:12px;color:var(--text-secondary);white-space:nowrap;cursor:pointer}
-.colmenu-list label.on{color:var(--ink);background:var(--bg-primary)}
-.colmenu-foot{display:flex;gap:8px;align-items:center;font-size:12px;padding-top:8px;border-top:1px solid var(--line)}
-.tipwrap{position:relative;display:inline-block}
-.tipwrap .tip{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:8;padding:6px 9px;border-radius:7px;background:var(--ink);color:var(--paper);font:600 11px var(--font-mono);white-space:nowrap;box-shadow:var(--shadow)}
-.tipwrap .tip::before{content:"";position:absolute;left:12px;top:-4px;width:8px;height:8px;background:var(--ink);transform:rotate(45deg)}
-.tipwrap:hover .tip{display:block}
-.skel{background:linear-gradient(90deg,var(--bg-primary),var(--bg-tertiary),var(--bg-primary));background-size:200% 100%;animation:sk 1.2s infinite;border-radius:10px;margin-bottom:12px}
-@keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
-.keyline{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-primary);font:600 13px var(--font-mono);word-break:break-all}
-.gate{max-width:420px;margin:80px auto;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+/* Hai bộ track của dòng hạn mức, KHAI Ở ĐÂY chứ không phát nội tuyến.
+ *
+ * Nội tuyến thắng mọi luật @media vì luật ấy chỉ là selector lớp, nên bản trước
+ * dòng "@media (max-width:760px){.qline{grid-template-columns:1fr}}" chưa bao
+ * giờ chạy. Đo ở 430px: lòng thẻ 344px, bộ gọn chiếm 308px nên thanh đo còn
+ * 36px; bộ rộng chiếm 368px, tức tràn 24px. */
+.qline.wide{grid-template-columns:150px 1fr 190px}
+.qline.compact{grid-template-columns:130px 1fr 150px}
 @media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.page-tabs{justify-content:flex-start;overflow-x:auto;min-width:0;scrollbar-width:none}.page-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .shell{max-width:1040px}
 .nav{padding-right:24px}
@@ -368,7 +30,7 @@ pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-prim
 .shopcard{display:flex;flex-direction:column;gap:8px;padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
 .shopcard h3{font-size:16px}
 .shopcard .price{font:700 22px var(--font-mono)}
-@media (max-width:760px){.keycard{grid-template-columns:1fr}.qline{grid-template-columns:1fr}.qline .val{text-align:left}}
+@media (max-width:760px){.keycard{grid-template-columns:1fr}.qline,.qline.wide,.qline.compact{grid-template-columns:1fr}.qline .val{text-align:left}}
 </style>
 </head>
 <body>
@@ -388,8 +50,8 @@ let ERR_LABELS = {};
 /* ===== Helper ===== */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-const fmtInt = n => Number(n||0).toLocaleString('vi-VN');
-const money = n => { const c = Number(n||0)/1e6; return '$' + (c === 0 ? '0' : c.toLocaleString('vi-VN', {maximumFractionDigits: Math.abs(c) >= 1 ? 4 : 6})); };
+const fmtInt = Shared.fmtInt;
+const money = n => '$' + Shared.fmtMicro(n);
 /* Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ đúng hành vi cũ, vì đó
  * là thứ nhãn trục biểu đồ và ô tóm tắt token đang dùng. Truyền 0 cho những chỗ
  * chật hơn nữa: nhãn đệm cạnh số tổng token, nơi "243,3k" vẫn dài hơn cần.
@@ -400,18 +62,25 @@ const money = n => { const c = Number(n||0)/1e6; return '$' + (c === 0 ? '0' : c
  * Bản riêng trước đây của trang này đi sau một nhịp: nó chưa tách phần đệm ra
  * khỏi hàng dưới, nên cùng một lượt gọi hiện hai kiểu ở hai màn hình. */
 const fmtK = Shared.fmtK;
+const oVaoToken = Shared.oVaoToken;
+const MODEL_COLORS = Shared.MODEL_COLORS;
+const donut = Shared.donut;
+const metricValue = Shared.metricValue;
+const metricText = Shared.metricText;
+const metricLabel = Shared.metricLabel;
+const fmtClock = Shared.fmtClock;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
-const pad2 = x => x < 10 ? '0'+x : ''+x;
+const pad2 = Shared.pad2;
 function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
-function fmtShortDate(ts){ if (!ts) return '-'; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes()); }
-const fmtDay = ts => ts > 0 ? new Date(Number(ts)).toLocaleDateString('vi-VN') : (ts === -1 ? 'Không hết hạn' : '-');
+const fmtShortDate = Shared.fmtShortDate;
+const fmtDay = Shared.fmtDay;
 function timeAgoText(ts){ if (!ts) return '-'; const d = Math.max(0, Math.floor((Date.now()-Number(ts))/1000)); if (d < 5) return 'Vừa xong'; if (d < 60) return d+' giây trước'; if (d < 3600) return Math.floor(d/60)+' phút trước'; if (d < 86400) return Math.floor(d/3600)+' giờ trước'; return Math.floor(d/86400)+' ngày trước'; }
 const agoCell = ts => ts ? '<span class="tipwrap"><span class="ta-ago mono muted" data-ts="'+Number(ts)+'">'+timeAgoText(ts)+'</span><span class="tip">'+fmtFull(ts)+'</span></span>' : '<span class="muted">-</span>';
 setInterval(() => document.querySelectorAll('.ta-ago[data-ts]').forEach(el => { el.textContent = timeAgoText(Number(el.dataset.ts)); }), 1000);
-const cap = t => String(t||'').replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, (m, p, c) => p + c.toUpperCase());
-const fmtQuota = (n, unit) => unit === 'credit' ? money(n) : fmtInt(n);
-const meterClass = pct => pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-const toneClass = tone => tone === 'success' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'danger' ? 'bad' : '';
+const cap = Shared.cap;
+const fmtQuota = Shared.fmtQuota;
+const meterClass = Shared.meterClass;
+const toneClass = Shared.toneClass;
 /* ===== Biểu tượng =====
 
    Đường vẽ lấy từ Lucide (giấy phép ISC), bộ mở gần SF Symbols nhất về hình
@@ -454,7 +123,7 @@ const ICON = {
 };
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
-const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
+const pill = Shared.pill;
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
@@ -462,7 +131,7 @@ const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
 const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
 const masthead = (eyebrow, title, lede, dock) => '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
-const pageTabs = (tabs, on, onPick) => '<div class="page-tabs">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+n+'</span>':'')+'</button>').join('')+'</div>';
+const pageTabs = (tabs, on, onPick) => '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+fmtInt(n)+'</span>':'')+'</button>').join('')+'</div>';
 const sectionHead = (title, count, status, tools, tone, tight) => '<div class="section-head'+(tight?' tight':'')+'"><div class="section-title"><h2'+(tight?' class="s"':'')+'>'+title+'</h2>'+(count?'<span class="count">'+count+'</span>':'')+(status?'<span class="count status-note '+(tone||'ok')+'">'+cap(status)+'</span>':'')+'</div>'+(tools?'<div class="tools">'+tools+'</div>':'')+'</div>';
 function table(head, rows, emptyText){
   return '<div class="tbl"><table><thead><tr>'+head.map(h => typeof h === 'string' ? '<th>'+h+'</th>' : '<th class="'+(h.c||'')+'"'+(h.w?' style="width:'+h.w+'"':'')+'>'+h.l+'</th>').join('')+'</tr></thead><tbody>'+(rows.length ? rows.join('') : '<tr><td class="empty" colspan="'+head.length+'">'+(emptyText||'Chưa có dữ liệu')+'</td></tr>')+'</tbody></table></div>';
@@ -572,11 +241,11 @@ const LOG_COLS = [
   {id:'latency', title:'Độ trễ', r:true, render: l => n(fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(fmtMs(l.ttft_ms))},
   /* Cột này là TỔNG token vào của nhà cung cấp, tức đã gồm cả phần đệm. Ba
-   * khoản trong đó có ba đơn giá khác nhau, nên hàng dưới nói rõ phần nào là
-   * đệm; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache. */
-  {id:'input', title:'Vào', r:true,
-   render: l => { const d = Number(l.cache_read||0) + Number(l.cache_write||0);
-     return d > 0 ? two(fmtInt(l.input_tokens), 'gồm ' + fmtInt(d) + ' đệm') : fmtInt(l.input_tokens); }},
+   * khoản trong đó có ba đơn giá khác nhau, nên phần đệm hiện ngay cạnh con
+   * số; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache.
+   *
+   * Vẽ bằng ĐÚNG hàm của cột Tổng token, ở shared.js. */
+  {id:'input', title:'Vào', r:true, render: oVaoToken},
   {id:'output', title:'Ra', r:true, render: l => fmtInt(l.output_tokens)},
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
@@ -618,13 +287,28 @@ try { _hidden = JSON.parse(localStorage.getItem('mkp.portal.hidden') || '[]'); }
 let me = null;
 let myKeys = [];
 const keyNameOf = id => { const k = myKeys.find(x => x.id === id); return k ? (k.name || k.masked) : id; };
-const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
+const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo tài khoản', pending:'Chờ duyệt', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
+/* Cấu hình đọc từ máy chủ lúc mở trang. Bản trước trang KHÔNG BAO GIỜ biết cửa
+ * đăng ký đang mở hay đóng — đo được chuỗi registration_open xuất hiện 0 lần
+ * trong trang đã phục vụ — nên lối vào đăng ký hiện hay ẩn không theo cấu hình
+ * gì cả, và bấm vào lúc cửa đóng thì nhận một câu lỗi thay vì thấy trước.
+ *
+ * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
+ * có thể không mở. */
+let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
-  const tabs = me ? [['home','Bảng điều khiển'],['shop','Mua gói'],['wallet','Ví'],['ref','Giới thiệu'],['account','Tài khoản']] : [['check','Kiểm tra key'],['auth','Đăng nhập']];
+  /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
+   *
+   * Bản trước một màn hình có ba lối vào cho hai việc: tab Đăng nhập, tab Tạo
+   * tài khoản, và một nút Đăng nhập nữa ở góc phải. Đăng nhập và đăng ký là
+   * hai chế độ của CÙNG một việc nên chúng đổi qua lại ngay trong trang, bằng
+   * dải bật tắt, chứ không chiếm hai chỗ trên thanh điều hướng. */
+  const tabs = me ? [['home','Bảng điều khiển'],['shop','Mua gói'],['wallet','Ví'],['ref','Giới thiệu'],['account','Tài khoản']]
+    : [['check','Kiểm tra key'],['auth','Đăng nhập']];
   return '<nav class="nav"><div class="brand"><span class="brand-mark"><img class="on-light" src="'+BASE+'/brand/pearl-black.svg" alt=""><img class="on-dark" src="'+BASE+'/brand/pearl-white.svg" alt=""></span><b>Manager Key Pro</b><span class="ver">trang người dùng</span></div>'
-    + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
-    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : btn('Đăng nhập', 'sm', '', 'go(\'auth\')'))+'</div></nav>';
+    + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home') || (active==='register' && id==='auth'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
+    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : '')+'</div></nav>';
 }
 /* ===== Bảng log tự nhảy =====
  *
@@ -662,13 +346,21 @@ async function route(){
   stopLiveTimers();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
-  if (!me && !['check','auth'].includes(view)) return go('auth');
+  /* Chế độ của trang đăng nhập đi theo hash, không đi theo một biến rời: mở
+   * thẳng #register từ link mời phải ra đúng ô đăng ký. */
+  if (view === 'register' || view === 'auth') authMode = view === 'register' ? 'register' : 'login';
+  if (!me && !['check','auth','register','pending'].includes(view)) return go('auth');
+  if (!me && view === 'register' && !CFG.registration_open) return go('auth');
   if (me && view === 'auth') return go('home');
   $('#root').innerHTML = nav(view) + '<main class="shell" id="page"><div class="skel" style="height:40px;width:300px"></div><div class="skel" style="height:220px"></div></main>';
   try {
-    const html = view === 'check' ? renderCheck() : view === 'auth' ? renderAuth() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
+    const html = view === 'check' ? renderCheck() : (view === 'auth' || view === 'register') ? renderAuth()
+      : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
     $('#page').innerHTML = html;
-    if (view === 'auth' || view === 'check') mountTelegram('tg-login', 'onTelegramAuth');
+    /* MỘT ô Telegram cho cả hai chế độ: authTelegram tự tạo tài khoản khi mã
+     * Telegram chưa gắn với ai, nên cùng một nút phục vụ cả đăng nhập lẫn
+     * đăng ký. */
+    if (view === 'auth' || view === 'register') mountTelegram('tg-login', 'onTelegramAuth');
     if (view === 'account' && me && !me.telegram_id) mountTelegram('tg-link', 'onTelegramLink');
     window.scrollTo({top:0});
   } catch(e){
@@ -690,26 +382,137 @@ function mountTelegram(slotID, handler){
   s.setAttribute('data-request-access', 'write');
   slot.appendChild(s);
 }
-window.onTelegramAuth = async user => { try { const r = await post('/auth/telegram', user); if (r.status === 'pending'){ ok('Đã tạo tài khoản', r.message); return; } me = (await get('/me')).user; go('home'); } catch(e){ fail(e); } };
+window.onTelegramAuth = async user => { try { const r = await post('/auth/telegram', user); if (r.status === 'pending'){ _pendingUser = String(user && user.username || ''); return go('pending'); } me = (await get('/me')).user; go('home'); } catch(e){ fail(e); } };
 window.onTelegramLink = async user => { try { await post('/me/link-telegram', user); ok('Đã liên kết Telegram'); me = (await get('/me')).user; route(); } catch(e){ fail(e); } };
 
 /* ===== Kiểm tra key (không cần tài khoản) + đăng nhập ===== */
 function authCard(){
-  return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Hoặc <a onclick="showRegister()">tạo tài khoản mới</a>. Tài khoản mới có thể phải chờ người vận hành duyệt.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (TG_BOT ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+  /* Telegram chỉ vẽ khi máy chủ nói nó DÙNG ĐƯỢC, tức có cả tên bot lẫn token.
+   * Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút
+   * chết tệ hơn không có cái nút nào. */
+  const tg = CFG.telegram_enabled && TG_BOT;
+  return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Dán key để xem một key thì không cần tài khoản.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
-    + btn('Đăng nhập', 'primary', '', 'doLogin()') + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
+    + btn('Đăng nhập', 'primary', '', 'doLogin()')
+    + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
 }
+/* TRANG NÀY LÀM ĐÚNG MỘT VIỆC: dán key, đọc kết quả.
+ *
+ * Bản trước vẽ cả một thẻ Đăng nhập đầy đủ ngay cạnh ô dán key, trong khi thanh
+ * điều hướng đã có tab Đăng nhập riêng và góc phải còn một nút Đăng nhập nữa —
+ * cùng một lối vào hiện BA lần trên một màn hình. Người tới đây là người có một
+ * chuỗi key trong tay và không có tài khoản; mời họ đăng nhập ba lần không giúp
+ * họ đọc được cái key ấy. */
 function renderCheck(){
-  return masthead('Manager Key Pro', 'Kiểm tra key hoặc đăng nhập', 'Dán key để xem hạn mức, gói và log của key đó mà không cần tài khoản. Đăng nhập để quản lý mọi key, ví và mua gói.')
-    + '<div class="split" style="align-items:start"><div class="card"><div class="card-head"><div><h3>Kiểm tra key</h3><p>Không cần đăng nhập. Chỉ đọc, không lộ key.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div><div id="check-out"></div></div></div>'
-    + (me ? '<div class="card card-pad"><p class="sub">Đang đăng nhập với <b>'+esc(me.username)+'</b>.</p><div style="margin-top:10px">'+btn('Mở bảng điều khiển', 'primary', '', 'go(\'home\')')+'</div></div>' : authCard()) + '</div>';
+  /* Thẻ nhập rộng tối đa 560px và CĂN GIỮA.
+   *
+   * Bản trước căn trái, với lý "để thẻ không nhảy khi có kết quả". Lý ấy sai:
+   * thẻ giữ nguyên bề rộng nên căn giữa cũng không nhảy, mà căn trái thì nửa
+   * bên phải màn hình trống hẳn - trang chỉ có đúng một việc mà trông như một
+   * bố cục bị hỏng.
+   *
+   * #check-out RỖNG HOÀN TOÀN lúc đầu: không ô thống kê giả, không bảng rỗng.
+   * Một dải bốn ô "—" trông y hệt một dải bốn ô đang hỏng, mà người đến đây vốn
+   * đã nghi ngờ sẵn. */
+  return masthead('Manager Key Pro', 'Kiểm tra key', 'Dán key để xem hạn mức, gói và log của chính key đó.')
+    + '<div class="card card-pad" style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:10px">'
+    + ctl('Chuỗi key', '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div>')
+    + '<span class="help">Không cần tài khoản. Trang chỉ đọc: nó cho xem hạn mức, gói và log của chính key này, và không cho xem số dư ví hay key nào khác.</span>'
+    + '</div><div id="check-out" style="margin-top:16px"></div>';
 }
-function renderAuth(){ return masthead('Manager Key Pro', 'Đăng nhập', 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.') + '<div style="max-width:440px;margin:0 auto">'+authCard()+'</div>'; }
-function planLines(plan, compact){
-  return (plan.lines||[]).map(l => { const pct = l.unlimited ? 0 : Number(l.used_percent||0); const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
-    return '<div class="qline" style="grid-template-columns:'+(compact ? '130px 1fr 150px' : '150px 1fr 190px')+'"><div class="nm"><b>'+esc(l.unit_label)+(l.blocking ? ' '+pill('đang chặn', 'bad') : '')+'</b><small>'+esc(plan.label||'')+' · '+esc(l.period_label)+'</small></div><div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct,100)+'%"></i></div><div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+'<small>'+when+'</small></div></div>'; }).join('');
+/* ==== Khối Hạn mức đã dùng ====
+ *
+ * CÙNG dữ liệu, CÙNG hàm Go với trang quản trị (internal/usage). Khác đúng hai
+ * chỗ, theo đúng điều Cậu chốt: không có bảng "Nhà cung cấp - 5 phút gần nhất"
+ * (số của hạ tầng), và không có dải chọn nhóm (chỉ model).
+ *
+ * dung.range và dung.metric là trạng thái ĐANG XEM, đọc từ chính câu trả lời
+ * chứ không giữ một biến song song: máy chủ có quyền đổi mốc (tự chọn mốc hẹp
+ * nhất còn dữ liệu), và một biến riêng ở đây sẽ nói khác màn hình. */
+let dungKhoang = '';
+let dungDaiLuong = 'token';
+let dungNguon = null;   // hàm nạp lại, tuỳ trang đang mở
+function dungDat(ten, v){
+  if (ten === 'range') dungKhoang = v; else dungDaiLuong = v;
+  if (dungNguon) dungNguon();
+}
+function khoiLuongDung(a, tieuDe){
+  const cot = a.buckets || [];
+  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0)));
+  const loi = cot.map(b => Number(b.failed||0));
+  const nhan = cot.map(b => fmtClock(b.start, a.bucket_ms));
+  const hang = a.rows || [];
+  const t = a.totals || {};
+  const tong = metricValue(t, a.metric) || 1;
+  const dau = hang.slice(0, 5);
+  const conLai = hang.slice(5).reduce((x, r) => x + metricValue(r, a.metric), 0);
+  const phanDonut = dau.map(r => metricValue(r, a.metric)).concat(conLai > 0 ? [conLai] : []);
+  const mauDonut = MODEL_COLORS.slice(0, dau.length).concat(conLai > 0 ? [MODEL_COLORS[5]] : []);
+  const hangBang = hang.map((r, i) => {
+    const pct = Math.round(metricValue(r, a.metric)*100/tong);
+    return tr([
+      td((i < 5 ? '<span class="sw" style="background:'+MODEL_COLORS[i]+'"></span>' : '')+(i+1), 'muted'),
+      td('<span class="mono">'+esc(r.label)+'</span>'),
+      td(fmtInt(r.requests), 'r'),
+      td(fmtK(r.tokens), 'r'),
+      td(money(r.credit), 'r'),
+      td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div> '+pct+'%', 'r'),
+      td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r'),
+      td(agoCell(r.last_used), 'r'),
+    ]);
+  });
+  /* Không có hàng nào thì phải nói RÕ vì sao: ngoài khoảng đang xem, hay chưa
+   * có request nào bao giờ. Hai chuyện khác nhau, hai câu khác nhau. */
+  const trongRong = Number(a.all_time||0) > 0
+    ? 'Không có request nào trong '+esc(a.range_label||'')+'. Toàn thời gian có '+fmtInt(a.all_time)+' request.'
+    : 'Chưa có request nào.';
+  return sectionHead(tieuDe || 'Hạn mức đã dùng', esc(a.range_label||''),
+      a.range_auto ? 'Mốc tự chọn theo dữ liệu' : '', '', 'ok', true)
+    + '<div class="ua">'
+    + '<div class="ua-top"><div class="ua-totals">'
+      + '<div><small>Tổng '+metricLabel(a.metric).toLowerCase()+'</small><b>'+metricText(t, a.metric)+'</b></div>'
+      + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div>'
+      + '<div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
+      + '<div><small>Credit đã trừ</small><b>'+money(t.credit)+'</b></div>'
+      + '<div><small>Token vào / ra</small><b>'+fmtK(t.input_tokens)+' / '+fmtK(t.output_tokens)+'</b></div>'
+      + '</div>'
+      + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'dungDat.bind(null,\'metric\')')
+    + '</div>'
+    + '<div>'+seg((a.ranges||[]).map(r => [r.key, r.label]), a.range, 'dungDat.bind(null,\'range\')')+'</div>'
+    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, loi], ['var(--ink)','var(--bad)'], 170, 760, nhan)
+        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
+        + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
+        + donut(phanDonut, mauDonut, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()])
+        + legend(dau.map((r, i) => [MODEL_COLORS[i], r.label+' '+Math.round(metricValue(r, a.metric)*100/tong)+'%']).concat(conLai > 0 ? [[MODEL_COLORS[5], 'Khác '+Math.round(conLai*100/tong)+'%']] : []))
+        + '</div></div>' : '')
+    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
+    + '</div>';
+}
+
+/* MỘT TRANG, HAI CHẾ ĐỘ. Đăng nhập và tạo tài khoản dùng chung một khung, đổi
+ * bằng dải bật tắt ngay trên thẻ. Dải chỉ có nhánh thứ hai khi máy chủ nói cửa
+ * đăng ký đang mở. */
+let authMode = 'login';
+function authTab(m){ authMode = m; go(m === 'register' ? 'register' : 'auth'); route(); }
+function renderAuth(){
+  const dangKy = authMode === 'register' && CFG.registration_open;
+  const doi = CFG.registration_open
+    ? '<div style="max-width:440px;margin:0 auto 12px">'+seg([['login','Đăng nhập'],['register','Tạo tài khoản']], dangKy ? 'register' : 'login', 'authTab')+'</div>'
+    : '';
+  return masthead('Manager Key Pro', dangKy ? 'Tạo tài khoản' : 'Đăng nhập',
+      dangKy ? 'Tài khoản để quản lý mọi key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.'
+             : 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
+    + doi + '<div style="max-width:440px;margin:0 auto">'+(dangKy ? theDangKy() : authCard())+'</div>';
+}
+/* fmtKhoang viết khoảng thời gian giữa hai mốc, dùng cho dòng "Lịch sử 4,1
+ * ngày" trên thẻ key. Dưới một ngày thì đếm bằng giờ: "0,0 ngày" không nói gì. */
+function fmtKhoang(tu, den){
+  const ms = Math.max(0, Number(den||0) - Number(tu||0));
+  const gio = ms / 3600000;
+  if (gio < 1) return Math.max(1, Math.round(ms/60000)) + ' phút';
+  if (gio < 24) return gio.toLocaleString('vi-VN', {maximumFractionDigits:1}) + ' giờ';
+  return (gio/24).toLocaleString('vi-VN', {maximumFractionDigits:1}) + ' ngày';
 }
 async function doCheck(){
   const key = val('check-key').trim();
@@ -717,29 +520,93 @@ async function doCheck(){
   const out = $('#check-out');
   out.innerHTML = '<div class="skel" style="height:120px"></div>';
   try {
-    const q = '?key='+encodeURIComponent(key);
-    const [info, logs] = await Promise.all([get('/v1/key/check'+q), get('/v1/key/logs'+q+'&limit=50')]);
-    const v = info.view || {};
-    out.innerHTML = '<div class="card" style="box-shadow:none"><div class="card-head" style="padding:10px 14px"><div><h3 style="font-size:13.5px">'+esc(info.name||'Key không tên')+'</h3><p>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(info.expires_at))+'</p></div>'+pill(v.state||info.status, toneClass(v.state_tone), true)+'</div>'
-      + '<div class="card-pad" style="padding:10px 14px">'+((v.plans||[]).map(p => planLines(p, true)).join('') || '<p class="sub">Key chưa có gói nào.</p>')+'</div></div>'
-      + '<div style="margin-top:10px">'+logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})+'</div><p class="help">50 request gần nhất · Cột do người vận hành cho phép</p>';
+    /* CHUỖI KEY ĐI TRONG HEADER, KHÔNG TRONG URL.
+     *
+     * Trang này gọi bằng fetch() nên URL không vào thanh địa chỉ, không vào
+     * history, và không thành Referer - đừng nêu mấy kênh đó. Kênh lộ THẬT:
+     * request đi qua reverse proxy, và access log của proxy ghi đủ phần truy
+     * vấn, nên key nằm trong log. Thêm nữa là tab Network của devtools.
+     *
+     * Ba tuyến /v1/key/* dùng chung keyFromRequest, và hàm ấy đã đọc
+     * Authorization: Bearer từ trước, nên đây chỉ là đổi phía trang. */
+    const kèmKey = {headers: {'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + key}};
+    /* Đổi mốc hay đổi đại lượng thì nạp lại ĐÚNG khối ấy, không dựng lại cả
+     * trang: chuỗi key nằm trong ô nhập và không phải đọc lại từ đâu khác. */
+    dungNguon = async () => {
+      const host = document.getElementById('ck-usage');
+      if (!host) return;
+      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong), kèmKey);
+      host.innerHTML = khoiLuongDung(a);
+    };
+    const [info, logs] = await Promise.all([
+      api('/v1/key/check', kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
+    const v = info.view || {}, st = info.stats || {};
+    /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
+     * chuyện thì không có dải nào, và khoảng trắng đó chính là câu trả lời. */
+    const bien = info.expired ? '<div class="note bad">Key đã hết hạn, nên request mới sẽ bị chặn.</div>'
+      : !(v.plans||[]).length ? '<div class="note warn">Key chưa gắn gói nào.</div>'
+      : !v.serving_plan ? '<div class="note bad">Không gói nào còn chỗ cho request kế tiếp.</div>' : '';
+    const lichSu = Number(st.first_at||0) > 0
+      ? two('Lịch sử '+fmtKhoang(st.first_at, st.last_at), 'Gọi cuối '+timeAgoText(st.last_at))
+      : '<span class="muted">Chưa có request nào</span>';
+    out.innerHTML = '<div class="keycard"><div class="nm"><b>'+esc(info.name||'Key không tên')+' '+pill(v.state||info.status, toneClass(v.state_tone), true)+'</b><small>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(info.expires_at))+'</small></div>'
+      + '<div>'+lichSu+'</div>'
+      + '<div class="row-actions">'+btn('Kiểm tra lại', 'sm', 'refresh', 'doCheck()')+'</div></div>'
+      + bien
+      + sectionHead('Hạn mức', '', '')
+      /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
+       * bằng chuỗi key không được đổi gì, nhưng phải thấy cùng một bố cục. */
+      + '<div style="display:grid;gap:12px">'+((v.plans||[]).map(p => Shared.theGoi(p, {dangPhucVu: p.group_id === v.serving_plan})).join('') || '<div class="empty">Key chưa có gói nào.</div>')+'</div>'
+      + '<div id="ck-usage">'+khoiLuongDung(info.usage||{})+'</div>'
+      + sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', '')
+      + '<div id="ck-logs">'+logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})+'</div>'
+      + '<p class="help">50 request gần nhất · Cột do người vận hành cho phép</p>';
   } catch(e){ out.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }
 async function doLogin(){
   try { const r = await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); me = r.user; go('home'); }
   catch(e){ if (e.body && e.body.locked_until) bad('Tài khoản đang khoá', 'Thử lại sau '+fmtShortDate(e.body.locked_until)); else fail(e); }
 }
-function showRegister(){
+/* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
+ * tả. Cửa đóng thì trang này không tới được: thanh điều hướng giấu tab, và định
+ * tuyến đẩy về trang Đăng nhập. */
+/* theDangKy chỉ dựng THẺ, tiêu đề do renderAuth lo - đúng như authCard. Hai
+ * chế độ dùng chung một khung nên chúng không thể lệch nhau về bề rộng hay
+ * khoảng cách. Nút Telegram dùng chung một ô: cùng một lời gọi authTelegram,
+ * và mã Telegram chưa gắn với ai thì chính nó là đường đăng ký. */
+function theDangKy(){
   let ref = '';
   try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
-  showDialog({ head:'Tạo tài khoản', width: 460, body: ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password"')) + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), '')),
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo tài khoản', 'primary', '', 'doRegister()') });
+  const tg = CFG.telegram_enabled && TG_BOT;
+  return '<div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc username và mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+    + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
+    + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
+    + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
+    + btn('Tạo tài khoản', 'primary', '', 'doRegister()')
+    + (CFG.require_approval ? '<span class="help">Người vận hành duyệt xong thì tài khoản mới đăng nhập được.</span>' : '')
+    + '</div></div>';
+}
+/* Đăng ký xong mà phải chờ duyệt là một TRẠNG THÁI, nên nó có một trang.
+ *
+ * Bản trước chỉ nổi một thông báo rồi tắt, và lần đăng nhập sau nhận đúng câu
+ * "tài khoản đang bị khoá hoặc chờ duyệt" — gộp hai chuyện khác hẳn nhau. */
+let _pendingUser = '';
+function renderPending(){
+  return masthead('Manager Key Pro', 'Chờ duyệt', 'Tài khoản đã tạo xong và đang chờ người vận hành duyệt.')
+    + '<div style="max-width:520px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (_pendingUser ? '<p class="sub">Tên đăng nhập: <b class="mono">'+esc(_pendingUser)+'</b></p>' : '')
+    + '<p class="sub">Gửi tên này cho người vận hành để họ duyệt. Duyệt xong thì đăng nhập như thường, không phải tạo lại.</p>'
+    + '<div style="display:flex;gap:8px">'+btn('Thử đăng nhập', 'primary', '', 'go(\'auth\')')+btn('Kiểm tra key', '', '', 'go(\'check\')')+'</div>'
+    + '</div></div></div>';
 }
 async function doRegister(){
+  const u = val('reg-user').trim();
   try {
-    const r = await post('/auth/register', {username: val('reg-user').trim(), password: val('reg-pass'), ref: val('reg-ref').trim()});
+    const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref: val('reg-ref').trim()});
     closeDialog();
-    if (r.status === 'pending'){ ok('Đã tạo tài khoản', r.message); return; }
+    if (r.status === 'pending'){ _pendingUser = u; return go('pending'); }
     me = r.user; go('home');
   } catch(e){ fail(e); }
 }
@@ -748,62 +615,131 @@ async function doRegister(){
 let statRange = '24h';
 let homeKey = '';
 let homeOutcome = '';
+/* MỖI BẢNG LOG MỘT SỐ TRANG RIÊNG: bảng ở Bảng điều khiển và bảng ở tab Log của
+ * key là hai bảng khác nhau với hai bộ lọc khác nhau, nên một số trang dùng
+ * chung sẽ nhảy sang trang 4 của bảng kia khi người dùng đổi màn hình. */
+const CO_TRANG = 50;
+let homePage = 1;
+let keyLogPage = 1;
+/* pager vẽ khối phân trang, và tự biến mất khi chỉ có một trang: một khối nói
+ * "Trang 1 / 1" với hai nút chết không giúp ai. */
+function pager(trang, tong, coTrang, goiDoi){
+  const soTrang = Math.max(1, Math.ceil(tong / coTrang));
+  if (soTrang <= 1) return '';
+  const dau = (trang - 1) * coTrang + 1;
+  const cuoi = Math.min(tong, trang * coTrang);
+  return '<div class="pagination"><span>Dòng '+fmtInt(dau)+'-'+fmtInt(cuoi)+' trên '+fmtInt(tong)+' · trang '+fmtInt(trang)+' / '+fmtInt(soTrang)+'</span><div>'
+    + btn('Trước', 'sm', '', goiDoi+'(-1)', trang <= 1 ? 'disabled' : '')
+    + btn('Sau', 'sm', '', goiDoi+'(1)', trang >= soTrang ? 'disabled' : '')+'</div></div>';
+}
+function homeLogPage(d){ homePage = Math.max(1, homePage + d); veLaiHomeLog(); }
+function keyLogPageGo(d){ keyLogPage = Math.max(1, keyLogPage + d); veLaiKeyLog(); }
 function homeRange(r){ statRange = r; route(); }
 function keyCard(k){
   return '<div class="keycard"><div class="nm"><b>'+esc(k.name||'Key không tên')+' '+pill(k.state||k.status, toneClass(k.state_tone), true)+(k.plan_count > 1 ? pill(k.plan_count+' gói') : '')+'</b><small>'+esc(k.masked)+' · '+(k.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(k.expires_at))+'</small></div>'
     + '<div class="muted" style="font-size:12px">Dùng cuối '+timeAgoText(k.last_used_at)+'</div><div class="row-actions">'+btn('Chi tiết', 'sm', '', 'go(\'key\',\''+k.id+'\')')+ibtn('copy', 'revealKey(\''+k.id+'\')', 'sm', 'Sao chép key')+'</div></div>';
 }
-async function renderHome(){
-  const p = new URLSearchParams({limit:'50'});
+/* homeLogQuery và keyLogQuery là MỘT chỗ dựng câu hỏi cho mỗi bảng. Bản trước
+ * dựng lại cùng một URLSearchParams ở ba nơi cho mỗi bảng (lần vẽ đầu, vòng
+ * nháy trực tiếp, và nay là đổi trang), nên thêm một tham số là ba chỗ phải
+ * nhớ sửa. */
+function homeLogQuery(){
+  const p = new URLSearchParams({limit: String(CO_TRANG), offset: String((homePage-1)*CO_TRANG)});
   if (homeKey) p.set('key_id', homeKey);
   if (homeOutcome) p.set('outcome', homeOutcome);
-  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+p.toString())]);
+  return p.toString();
+}
+async function veLaiHomeLog(){
+  const r = await get('/me/logs?'+homeLogQuery());
+  const host = document.getElementById('home-rows');
+  if (host) host.innerHTML = logTable(r.logs||[], _allowed, {empty:'Chưa có request nào'});
+  const khoi = document.getElementById('home-pager');
+  if (khoi) khoi.innerHTML = pager(homePage, Number(r.total||0), CO_TRANG, 'homeLogPage');
+}
+async function renderHome(){
+  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
   myKeys = keys.keys || [];
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];
   const labels = pts.map(x => { const d = new Date(x.at); return stats.bucket_ms >= 86400000 ? pad2(d.getDate())+'/'+pad2(d.getMonth()+1) : pad2(d.getHours())+':'+pad2(d.getMinutes()); });
   const active = myKeys.filter(k => k.state === 'Đang dùng').length;
-  liveRows('home-rows', async () => logTable((await get('/me/logs?'+p.toString())).logs || [], _allowed, {empty:'Chưa có request nào'}));
+  liveRows('home-rows', async () => logTable((await get('/me/logs?'+homeLogQuery())).logs || [], _allowed, {empty:'Chưa có request nào'}));
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
     + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed))), pts.map(x => x.failed)], ['var(--ink)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'</section></div>'
     + sectionHead('Key của tôi', fmtInt(myKeys.length)+' key', '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
-    + sectionHead('Request gần nhất', fmtInt((logs.logs||[]).length)+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
-    + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}));
+    + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
+    + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}))
+    + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
 }
 async function revealKey(id){ try { const r = await post('/me/keys/reveal', {id}); copyText(r.plaintext); } catch(e){ fail(e); } }
+/* TẠO CHUỖI MỚI khi chuỗi bị lộ. Chủ key tự làm được, không chờ người vận
+ * hành: chuỗi cũ ngừng hoạt động ngay khi câu lệnh chạy xong, còn key thì giữ
+ * nguyên tên, gói hạn mức và toàn bộ log. Câu chữ trùng với trang quản trị. */
+function regenerateOwnKey(id){
+  confirmDialog('Tạo chuỗi mới',
+    'Chuỗi key hiện tại ngừng hoạt động ngay. Key vẫn giữ nguyên tên, gói hạn mức và toàn bộ log; mọi nơi đang dùng chuỗi cũ phải thay bằng chuỗi mới.',
+    'Tạo chuỗi mới', async () => {
+      try {
+        const r = await post('/me/keys/regenerate', {id});
+        closeAllDialogs();
+        showDialog({ head:'Chuỗi key mới', width: 520,
+          body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(r.plaintext)+'</div>',
+          actions: btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(r.plaintext)+'\')') });
+        go('key', id);
+      } catch(e){ fail(e); }
+    }, true);
+}
 
 /* ===== Chi tiết key ===== */
 let keyTab = 'hanmuc';
 let currentKey = '';
 function keyTabPick(t){ keyTab = t; route(); }
+function keyLogQuery(){
+  return 'limit='+CO_TRANG+'&offset='+((keyLogPage-1)*CO_TRANG)+'&key_id='+encodeURIComponent(currentKey);
+}
+async function veLaiKeyLog(){
+  const r = await get('/me/logs?'+keyLogQuery());
+  const host = document.getElementById('key-rows');
+  if (host) host.innerHTML = logTable(r.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'});
+  const khoi = document.getElementById('key-pager');
+  if (khoi) khoi.innerHTML = pager(keyLogPage, Number(r.total||0), CO_TRANG, 'keyLogPageGo');
+}
 async function renderKey(id){
+  if (id && id !== currentKey) keyLogPage = 1;
   currentKey = id || currentKey;
   if (!currentKey) return renderHome();
   if (!myKeys.length){ try { myKeys = (await get('/me/keys')).keys || []; } catch(e){} }
-  const [d, logs, shop] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?limit=100&key_id='+encodeURIComponent(currentKey)), get('/me/packages')]);
+  const [d, logs, shop] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?'+keyLogQuery()), get('/me/packages')]);
   const k = d.key || {}, v = d.view || {};
   const ipText = (k.ip_allowlist||[]).join(', ');
   _allowed = logs.columns || [];
   const plans = v.plans || [];
-  const tabs = [['hanmuc','Hạn mức',plans.length],['log','Log',(logs.logs||[]).length],['caidat','Cài đặt']];
+  const tabs = [['hanmuc','Hạn mức',plans.length],['log','Log',Number(logs.total||0)],['caidat','Cài đặt']];
   let body = '';
   if (keyTab === 'log'){
-    liveRows('key-rows', async () => logTable((await get('/me/logs?limit=100&key_id='+encodeURIComponent(currentKey))).logs || [], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}));
-    body = sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', 'Chỉ các cột được phép', btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn(), 'ok', true)
-      + liveHost('key-rows', logTable(logs.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}));
+    liveRows('key-rows', async () => logTable((await get('/me/logs?'+keyLogQuery())).logs || [], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}));
+    body = sectionHead('Log của key này', fmtInt(Number(logs.total||0))+' dòng', 'Chỉ các cột được phép', btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn(), 'ok', true)
+      + liveHost('key-rows', logTable(logs.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'}))
+      + '<div id="key-pager">'+pager(keyLogPage, Number(logs.total||0), CO_TRANG, 'keyLogPageGo')+'</div>';
   }
   else if (keyTab === 'caidat') body = '<div class="card"><div class="card-head"><div><h3>Cài đặt key</h3><p>Lưu là áp dụng ngay.</p></div>'+btn('Lưu', 'primary', '', 'saveKey()')+'</div><div class="card-pad field-grid">'
       + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div><div class="f6">'+ctl('IP được phép (phẩy, trống = mọi IP)', inp('key-ips', ipText))+'</div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';
-  else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => '<article class="rail-card"><aside class="rail'+(p.group_id === v.serving_plan ? ' active' : '')+'"><span class="ord">'+p.position+'</span><span class="lbl">gói</span></aside><div class="rail-body"><div class="rail-top"><h4>'+esc(p.label||'Gói')+'<span class="count">'+esc(p.mode_label||'')+'</span></h4><div class="tools">'+pill(p.state, toneClass(p.tone), true)+ibtn('up', i > 0 ? 'movePlan('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < plans.length-1 ? 'movePlan('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+esc(p.group_id)+'\')')+'</div></div>'+(p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '+esc(p.blocked_by)+'</p>' : '')+planLines(p)+'</div></article>').join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
+  else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => Shared.theGoi(p, {
+      dangPhucVu: p.group_id === v.serving_plan,
+      nutGoi: pill(p.state, toneClass(p.tone), true)
+        + ibtn('up', i > 0 ? 'movePlan('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
+        + ibtn('down', i < plans.length-1 ? 'movePlan('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+        + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+esc(p.group_id)+'\')'),
+    })).join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
       + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới.</p>'
       + sectionHead('Thêm gói vào key này', '', '') + '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>';
   window._plans = plans;
   return '<div class="crumbs"><a onclick="go(\'home\')">Bảng điều khiển</a><span>›</span><b>'+esc(k.name||k.masked)+'</b></div>'
-    + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name||'Key không tên')+' '+pill(v.state||k.status, toneClass(v.state_tone), true), '', btn('Sao chép key', '', 'copy', 'revealKey(\''+k.id+'\')') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
+    + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name||'Key không tên')+' '+pill(v.state||k.status, toneClass(v.state_tone), true), '', btn('Sao chép key', '', 'copy', 'revealKey(\''+k.id+'\')') + btn('Tạo chuỗi mới', '', 'refresh', 'regenerateOwnKey(\''+k.id+'\')') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + pageTabs(tabs, keyTab, id => 'keyTabPick(\''+id+'\')') + body;
 }
 async function movePlan(index, delta){
@@ -887,7 +823,14 @@ async function boot(){
   syncTheme();
   const ref = new URLSearchParams(location.search).get('ref');
   if (ref) document.cookie = 'mkp_ref='+encodeURIComponent(ref)+';path=/;max-age=2592000;samesite=lax';
-  try { me = (await get('/me')).user; } catch(e){ me = null; }
+  /* Hỏi cấu hình TRƯỚC khi vẽ: thanh điều hướng quyết định có tab Tạo tài khoản
+   * hay không dựa vào đó. Hỏi sau thì tab nhấp nháy hiện ra sau một nhịp. */
+  const [cfg, ai] = await Promise.all([
+    get('/config').catch(() => null),
+    get('/me').then(r => r.user).catch(() => null),
+  ]);
+  if (cfg) CFG = cfg;
+  me = ai;
   route();
 }
 boot();

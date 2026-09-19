@@ -32,7 +32,7 @@ fi
 
 # Kiểm tệp cũ đúng là tệp cũ. Chạy lại kịch bản này trên tệp đã chuyển đổi sẽ
 # dời mất dữ liệu thật, nên phải chặn ngay đây.
-VERSION=$(sqlite3 -readonly "$DB" "SELECT version FROM schema_meta WHERE id = 1;" 2>/dev/null || echo "")
+VERSION=$("$(cd "$(dirname "$0")" && pwd)/sqlq" "$DB" "SELECT version FROM schema_meta WHERE id = 1;" 2>/dev/null || echo "")
 if [ "$VERSION" = "1" ]; then
 	echo "tệp $DB đã mang lược đồ phiên bản 1; không cần chuyển đổi nữa" >&2
 	exit 1

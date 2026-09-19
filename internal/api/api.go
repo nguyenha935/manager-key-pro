@@ -48,6 +48,9 @@ type App struct {
 	// Secret là khoá mã hoá chuỗi key. Chỉ hai tuyến dùng tới: tạo key và lộ
 	// lại key.
 	Secret []byte
+	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Chỉ để hiện ra ô
+	// tình trạng; gói này không tự đo được, giá trị đi vào từ ngoài.
+	SecretFault string
 	// StartedAt là mốc khởi động, cho ô tình trạng.
 	StartedAt int64
 	// InFlight đếm request đang chạy. Máy trạng thái nằm ở lớp plugin nên con
@@ -143,6 +146,7 @@ func Routes(app *App) []Route {
 		{"POST", "/keys/update", bind(app, keysUpdate), "key.update"},
 		{"POST", "/keys/status", bind(app, keysStatus), "key.status"},
 		{"POST", "/keys/reveal", bind(app, keysReveal), "key.reveal"},
+		{"POST", "/keys/regenerate", bind(app, keysRegenerate), "key.regenerate"},
 
 		{"GET", "/keys/state", bind(app, keysState), ""},
 		{"GET", "/keys/packages", bind(app, keyPlansList), ""},

@@ -147,6 +147,12 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	}
 	if state.Samples["vào"] > 0 || state.Samples["ra"] > 0 {
 		state.Global.Source = "trung vị toàn hệ"
+		if state.Samples["vào"] > 0 {
+			state.Global.InputSource = state.Global.Source
+		}
+		if state.Samples["ra"] > 0 {
+			state.Global.OutputSource = state.Global.Source
+		}
 	}
 
 	// Bản theo ĐỊNH DẠNG, tức bậc giữa của thang lùi.
@@ -172,13 +178,16 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		if format == "" {
 			continue
 		}
-		r := tokens.Ratios{Source: "trung vị của định dạng " + format}
+		nguon := "trung vị của định dạng " + format
+		r := tokens.Ratios{Source: nguon}
 		var n int64
 		if v, cnt, ok := medianOf(inByFormat[format], minRatioRows, false); ok {
 			r.Input, n = v, cnt
+			r.InputSource = nguon
 		}
 		if v, cnt, ok := medianOf(outByFormat[format], minRatioRows, false); ok {
 			r.Output = v
+			r.OutputSource = nguon
 			if cnt > n {
 				n = cnt
 			}
@@ -187,10 +196,10 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 			continue
 		}
 		if r.Input == 0 {
-			r.Input = state.Global.Input
+			r.Input, r.InputSource = state.Global.Input, state.Global.Source
 		}
 		if r.Output == 0 {
-			r.Output = state.Global.Output
+			r.Output, r.OutputSource = state.Global.Output, state.Global.Source
 		}
 		state.ByFormat[format] = r
 		state.Samples["định dạng "+format] = n
@@ -199,13 +208,29 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	// Bản theo từng cặp model và định dạng.
 	inByKey, outByKey := groupBy(vao), groupBy(ra)
 	for key := range unionKeys(inByKey, outByKey) {
-		r := tokens.Ratios{Source: "trung vị của " + key}
+		nguon := "trung vị của " + key
+		r := tokens.Ratios{Source: nguon}
 		var n int64
 		if v, cnt, ok := medianOf(inByKey[key], minRatioRows, true); ok {
 			r.Input, n = v, cnt
+			r.InputSource = nguon
 		}
-		if v, cnt, ok := medianOf(outByKey[key], minRatioRows, true); ok {
+		// TRẦN ĐỘ TẢN CHỈ ÁP CHO CHIỀU VÀO.
+		//
+		// Đo độ tản thật (phân vị 75 chia phân vị 25) trên dữ liệu của hệ:
+		// chiều vào 1,04 tới 1,63, chiều ra 1,00 tới 10,02. Chiều ra tản là
+		// tất yếu - một câu trả lời có thể là mã nguồn, JSON hay văn xuôi - và
+		// một TRUNG VỊ trên từ ba mươi mẫu đã bền với chuyện đó. Áp trần 1,6
+		// cho chiều ra chỉ làm SÁU cặp mất số đo của chính mình và phải dùng
+		// 1,857 của bản chung, sai tới 53% (cặp gemini|openai: 1,857 so với
+		// trung vị thật 1,211 trên 300 mẫu).
+		//
+		// Trần vẫn cần cho chiều vào: nó sinh ra cho một ca chiều vào thật
+		// (qwen trung vị 33,3, phân vị 75 là 133,5), và khoảng tin được [1; 40]
+		// của Normalized không bắt được ca ấy.
+		if v, cnt, ok := medianOf(outByKey[key], minRatioRows, false); ok {
 			r.Output = v
+			r.OutputSource = nguon
 			if cnt > n {
 				n = cnt
 			}
@@ -213,13 +238,29 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		if r.Input == 0 && r.Output == 0 {
 			continue
 		}
-		// Ô còn trống mượn bản chung, để một cặp chỉ đủ mẫu một chiều vẫn dùng
-		// được chiều ấy.
+		// Ô còn trống LÙI ĐỦ BA BẬC: cặp, rồi định dạng, rồi bản chung.
+		//
+		// Bản trước nhảy thẳng từ bậc một xuống bản chung, bỏ qua bậc giữa mà
+		// chính bình luận của hàm này tuyên bố có. Khi đó có bản riêng của cặp
+		// lại TỆ HƠN không có: không có thì RatioFor tự lùi xuống định dạng.
+		dinhDang := key
+		if i := strings.LastIndex(key, "|"); i >= 0 {
+			dinhDang = key[i+1:]
+		}
+		nen := state.ByFormat[dinhDang]
 		if r.Input == 0 {
-			r.Input = state.Global.Input
+			if nen.Input > 0 {
+				r.Input, r.InputSource = nen.Input, nen.InputSource
+			} else {
+				r.Input, r.InputSource = state.Global.Input, state.Global.Source
+			}
 		}
 		if r.Output == 0 {
-			r.Output = state.Global.Output
+			if nen.Output > 0 {
+				r.Output, r.OutputSource = nen.Output, nen.OutputSource
+			} else {
+				r.Output, r.OutputSource = state.Global.Output, state.Global.Source
+			}
 		}
 		state.ByModel[key] = r
 		state.Samples[key] = n

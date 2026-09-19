@@ -17,14 +17,18 @@ import (
 // tiền ở bốn bảng và mỗi màn hình đọc một cột, nên hai màn hình cạnh nhau nói
 // hai con số.
 type logRow struct {
-	RequestID      string `json:"request_id"`
-	TraceID        string `json:"trace_id"`
-	StartedAt      int64  `json:"started_at"`
-	FinalizedAt    *int64 `json:"finalized_at"`
-	KeyID          string `json:"key_id"`
-	UserID         string `json:"user_id"`
-	Kind           string `json:"kind"`
-	Stream         bool   `json:"stream"`
+	RequestID   string `json:"request_id"`
+	TraceID     string `json:"trace_id"`
+	StartedAt   int64  `json:"started_at"`
+	FinalizedAt *int64 `json:"finalized_at"`
+	KeyID       string `json:"key_id"`
+	UserID      string `json:"user_id"`
+	Kind        string `json:"kind"`
+	Stream      bool   `json:"stream"`
+	// SourceFormat là định dạng trình khách đã gọi. Có mặt ở đây vì nó là một
+	// nửa khoá tra tỷ lệ ký tự trên token, và màn hình phải nói được tỷ lệ nào
+	// đã dùng cho chính lượt này.
+	SourceFormat   string `json:"source_format"`
 	ModelRequested string `json:"model_requested"`
 	ModelResolved  string `json:"model_resolved"`
 	// ModelCloaked là tên nguỵ trang client gửi, rỗng khi client gọi bằng
@@ -136,7 +140,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
-		&sourceFormat, &requestChars, &servedChars, &r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
+		&sourceFormat, &requestChars, &servedChars,
+		&r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
@@ -146,6 +151,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	// tỷ lệ của định dạng trình khách này. Bản trước để câu SQL tự chia cho 4,
 	// nên sửa tỷ lệ ở gói tokens không làm màn hình đổi theo: đúng kiểu hai
 	// bảng đọc hai công thức mà gói ấy sinh ra để chấm dứt.
+	r.SourceFormat = sourceFormat
 	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
 	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
 	if r.AuthLabel == "" {
@@ -466,6 +472,17 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt dòng chốt: %w", errRows)
 	}
+	// TỶ LỆ CỦA CHÍNH LƯỢT NÀY đi kèm câu trả lời.
+	//
+	// Hàng "Plugin đếm" là ký tự chia cho một tỷ lệ, và trước bản này màn hình
+	// không nói tỷ lệ ấy là bao nhiêu hay đến từ đâu - người đọc thấy hai con
+	// số lệch nhau mà không có đường nào biết vì sao. Đọc bằng ĐÚNG hàm mà
+	// đường chốt tiền đọc, nên con số trên màn hình là con số đã dùng thật.
+	// ĐÚNG khoá mà hai cột est_* đã dùng: ModelResolved, không lùi về
+	// ModelRequested. Lùi khác đi là hiện một tỷ lệ khác tỷ lệ đã tính.
+	model := logs[0].ModelResolved
+	tyLe := tokens.RatioFor(logs[0].SourceFormat, model)
+	banDo := tokens.CurrentState()
 	return map[string]any{
 		"request_id":  requestID,
 		"log":         logs[0],
@@ -473,7 +490,30 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 		"trace_group": siblings,
 		"attempts":    attempts,
 		"settlements": settlements,
+		"ratio": map[string]any{
+			"input":         tyLe.Input,
+			"output":        tyLe.Output,
+			"input_source":  nguonTyLe(tyLe.InputSource, tyLe.Source),
+			"output_source": nguonTyLe(tyLe.OutputSource, tyLe.Source),
+			"samples":       banDo.Samples[model+"|"+logs[0].SourceFormat],
+			"key":           model + "|" + logs[0].SourceFormat,
+		},
 	}, nil
+}
+
+// nguonTyLe chọn chữ nói nguồn của MOT chieu, lùi về nguồn chung của cặp rồi
+// tới chữ mặc định.
+//
+// Rỗng ở đây không phải thiếu dữ liệu mà là một câu trả lời: con số ấy là hằng
+// số trong mã, chưa từng được đo. Nói ra mặt còn hơn để một ô trống.
+func nguonTyLe(chieu, cap string) string {
+	if chieu != "" {
+		return chieu
+	}
+	if cap != "" {
+		return cap
+	}
+	return "mặc định dựng trong mã, chưa đo lại được"
 }
 
 // requestBodies trả nội dung đã lưu của một request, hoặc rỗng khi chế độ ghi

@@ -5,360 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manager Key Pro</title>
 <style>
-:root{
-  --bg-secondary:#faf9f5;--bg-primary:#f0eee8;--bg-tertiary:#e9e6df;--paper:#fffdf9;--input:#ffffff;
-  --text-primary:#2d2a26;--text-secondary:#6d6760;--text-tertiary:#a29c95;--text-quaternary:#c0bab3;
-  --line:#e3e1db;--line-strong:#cfcac2;
-  --ink:#2d2a26;--ink-soft:color-mix(in srgb,var(--ink) 7%,transparent);--on-ink:#ffffff;
-  --ok:#1f8f6a;--ok-soft:color-mix(in srgb,var(--ok) 11%,var(--paper));--ok-border:color-mix(in srgb,var(--ok) 40%,var(--line));
-  --warn:#a96708;--warn-soft:color-mix(in srgb,var(--warn) 11%,var(--paper));--warn-border:color-mix(in srgb,var(--warn) 42%,var(--line));
-  --bad:#b83b43;--bad-soft:color-mix(in srgb,var(--bad) 9%,var(--paper));--bad-border:color-mix(in srgb,var(--bad) 42%,var(--line));
-  --info:#2d6cdf;--info-soft:color-mix(in srgb,var(--info) 9%,var(--paper));--info-border:color-mix(in srgb,var(--info) 40%,var(--line));
-  --c-input:#2d6cdf;--c-output:#24836b;--c-cache:#a96708;--c-reason:#8657c8;--c-cost:#b83b43;
-  --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 13%,transparent);
-  --aurora-b:color-mix(in srgb,var(--ok) 11%,transparent);
-  --bg-pattern:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
-  --bg-pattern-size:24px 24px;--bg-pattern-attach:scroll;
-  --shadow:0 12px 34px rgba(45,42,38,.08);--shadow-sm:0 5px 18px rgba(45,42,38,.045);
-  --font-body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
-  --font-mono:ui-monospace,'SF Mono','Cascadia Code','JetBrains Mono',Menlo,Consolas,monospace;
-  color-scheme:light;
-}
-html[data-theme="dark"]{
-  --bg-secondary:#151412;--bg-primary:#1d1b18;--bg-tertiary:#262320;--paper:#22201c;--input:#1a1816;
-  --text-primary:#f6f4f1;--text-secondary:#c9c3bb;--text-tertiary:#9c958d;--text-quaternary:#6f6962;
-  --line:#3a3530;--line-strong:#4a453f;--ink:#f6f4f1;--ink-soft:color-mix(in srgb,var(--ink) 10%,transparent);--on-ink:#1d1b18;
-  --ok:#34c99a;--warn:#f0bd57;--bad:#e47c70;--info:#8eafff;
-  --c-input:#8eafff;--c-output:#49d7aa;--c-cache:#f0bd57;--c-reason:#c4a2ff;--c-cost:#ff9b8f;
-  --grid-line:color-mix(in srgb,var(--text-secondary) 7%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 16%,transparent);
-  --aurora-b:color-mix(in srgb,var(--ok) 13%,transparent);
-  --shadow:0 14px 34px rgba(0,0,0,.35);--shadow-sm:0 5px 18px rgba(0,0,0,.25);
-  color-scheme:dark;
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{min-height:100%}
-/* Nền đọc qua biến, không vẽ cứng: người vận hành đổi bộ nền hoặc tải ảnh
-   lên thì chỉ ba biến này đổi, còn quy tắc của body thì không. Khối thay vào
-   ngay dưới đặt lại đúng ba biến ấy. */
-body{color:var(--text-primary);font:13.5px/1.5 var(--font-body);-webkit-font-smoothing:antialiased;background-color:var(--bg-secondary);
-  background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-attachment:var(--bg-pattern-attach);background-position:center}
-/*__BGSTYLE__*/
-a{color:inherit;text-decoration:none;cursor:pointer}
-a:hover{color:var(--info)}
-.crumbs{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12.5px;color:var(--text-secondary)}
-.crumbs b{color:var(--ink)}
-button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer}
-button:disabled{cursor:not-allowed;opacity:.45}
-.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.muted{color:var(--text-tertiary)}
-.sub{color:var(--text-secondary)}
-.ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hide{display:none!important}
-.nav{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:52px;padding:0 180px 0 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg-secondary) 84%,transparent);backdrop-filter:blur(14px)}
-.brand{display:flex;align-items:center;gap:9px}
-.brand-mark{width:26px;height:26px;display:flex}
-.brand-mark img{width:26px;height:26px;display:block}
-/* Logo đổi theo bản sáng tối. Hai thẻ ảnh chứ không một thẻ đổi src: đổi src
-   làm ảnh chớp trắng mỗi lần đổi bản, còn hai thẻ thì trình duyệt đã tải sẵn
-   cả hai. */
-.brand-mark img.on-dark{display:none}
-[data-theme="dark"] .brand-mark img.on-light{display:none}
-[data-theme="dark"] .brand-mark img.on-dark{display:block}
-.brand b{font-size:13px;letter-spacing:-.01em;white-space:nowrap}
-.brand .ver{font:600 10px var(--font-mono);color:var(--text-tertiary);padding:1px 5px;border:1px solid var(--line);border-radius:4px}
-.nav-tabs{display:flex;gap:2px;justify-self:center}
-.nav-tab{display:inline-flex;align-items:center;gap:7px;height:52px;padding:0 13px;border:0;background:transparent;color:var(--text-secondary);font-size:13px;font-weight:600;position:relative;white-space:nowrap}
-.nav-tab svg{width:15px;height:15px}
-.nav-tab.on{color:var(--ink)}
-.nav-tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--ink);border-radius:99px}
-.nav-health{justify-self:end;display:inline-flex;align-items:center;gap:8px;font:600 11px var(--font-mono);color:var(--text-secondary);white-space:nowrap}
-.nav-health i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
-.nav-health i.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
-.shell{max-width:1180px;margin:0 auto;padding:26px 24px 64px}
-.masthead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end;margin-bottom:20px}
-.eyebrow{margin:0 0 6px;color:var(--text-tertiary);font:700 11px/1.2 var(--font-mono);letter-spacing:.13em;text-transform:uppercase}
-.masthead h1{font-size:40px;line-height:1;letter-spacing:-.04em;font-weight:750;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.lede{max-width:640px;margin:10px 0 0;color:var(--text-secondary);font-size:14px;line-height:1.5}
-.dock{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.dock-stat{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);min-width:120px}
-.dock-stat b{font:700 16px/1.1 var(--font-mono);letter-spacing:-.02em}
-.dock-stat span{color:var(--text-tertiary);font-size:11px}
-.page-tabs{display:flex;justify-content:center;gap:2px;margin:0 auto 18px;padding:3px;width:max-content;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
-.page-tab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px;border:0;border-radius:7px;background:transparent;color:var(--text-secondary);font-size:12.5px;font-weight:600;white-space:nowrap}
-.page-tab .n{font:700 10.5px var(--font-mono);color:var(--text-tertiary);padding:1px 6px;border-radius:99px;background:var(--bg-primary)}
-.page-tab.on{background:var(--ink);color:var(--on-ink)}
-.page-tab.on .n{background:color-mix(in srgb,var(--on-ink) 18%,transparent);color:var(--on-ink)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 13px;border:1px solid var(--line-strong);border-radius:8px;background:var(--paper);color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;line-height:1;box-shadow:0 1px 1px rgba(45,42,38,.05);transition:background .12s,border-color .12s}
-.btn:hover{background:var(--bg-primary);border-color:var(--text-quaternary)}
-.btn svg{width:14px;height:14px;flex:none}
-.btn.primary{background:var(--ink);border-color:var(--ink);color:var(--on-ink);box-shadow:0 1px 2px rgba(45,42,38,.25)}
-.btn.primary:hover{background:color-mix(in srgb,var(--ink) 88%,var(--paper));border-color:transparent}
-.btn.ghost{border-color:transparent;background:transparent;color:var(--text-secondary);box-shadow:none}
-.btn.danger{color:var(--bad);border-color:var(--bad-border);background:var(--bad-soft)}
-.btn.sm{height:27px;padding:0 10px;font-size:12px;border-radius:7px}
-.btn.icon{padding:0;width:32px}
-.btn.icon.sm{width:27px}
-.btn.block{width:100%}
-.seg{display:inline-flex;padding:2px;gap:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg-primary);flex-wrap:wrap}
-.seg button{border:0;background:transparent;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-secondary);white-space:nowrap}
-.seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;font:600 11px/1.6 var(--font-body);background:var(--bg-tertiary);color:var(--text-secondary);white-space:nowrap}
-.pill.ok{color:var(--ok);background:var(--ok-soft)}
-.pill.warn{color:var(--warn);background:var(--warn-soft)}
-.pill.bad{color:var(--bad);background:var(--bad-soft)}
-.pill.info{color:var(--info);background:var(--info-soft)}
-.pill.ink{color:var(--on-ink);background:var(--ink)}
-.pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
-.code{font:600 11px var(--font-mono);color:var(--text-secondary);padding:1px 6px;border-radius:5px;background:var(--bg-tertiary);white-space:nowrap}
-.errno{font:700 11px var(--font-mono);color:var(--bad);letter-spacing:.02em;margin-left:5px}
-.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.card-pad{padding:16px 18px}
-.card-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
-.card-head h3{font-size:15px;letter-spacing:-.01em}
-.card-head p{margin:3px 0 0;color:var(--text-secondary);font-size:11.5px}
-.section-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin:28px 0 12px}
-.section-head.tight{margin:6px 0 10px}
-.section-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}
-.section-title h2{font-size:19px;letter-spacing:-.02em}
-.section-title h2.s{font-size:15px}
-.count{color:var(--text-tertiary);font:700 12px/1 var(--font-mono)}
-.status-note{padding-left:10px;border-left:1px solid var(--line-strong);font:650 12px var(--font-mono)}
-.status-note.ok{color:var(--ok)}.status-note.warn{color:var(--warn)}.status-note.bad{color:var(--bad)}
-.tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;justify-content:flex-end;position:relative}
-.tools select,.tools input{width:auto}
-.chart-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,.85fr);gap:12px;margin-top:12px}
-.chart-card{min-width:0;padding:15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.chart-card header{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
-.chart-card h3{font-size:14.5px}
-.chart-card header p{margin:3px 0 0;color:var(--text-secondary);font-size:11px}
-.chart-canvas{display:block;width:100%}
-.legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;color:var(--text-secondary);font-size:11px}
-.legend span{display:inline-flex;gap:5px;align-items:center}
-.legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+/*__SHAREDCSS__*/
+/* Luật riêng của trang quản trị, đặt SAU khối chung để đè được nó. */
 .toolbar{display:grid;grid-template-columns:var(--tb-cols,minmax(0,1fr));gap:10px;align-items:end;padding:14px 15px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.ctl{min-width:0}
-.ctl label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-input[type=text],input[type=number],input[type=password],input[type=date],input[type=search],input:not([type]),select,textarea{width:100%;padding:8px 10px;color:var(--ink);background:var(--input);border:1px solid var(--line-strong);border-radius:7px;font-size:13px}
-input::placeholder{color:var(--text-quaternary)}
-input[type=checkbox],input[type=radio]{accent-color:var(--ink);width:14px;height:14px}
-input[type=file]{font-size:12px}
-.help{display:block;margin-top:4px;color:var(--text-tertiary);font-size:11px;line-height:1.35}
-.field-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
-.f2{grid-column:span 2;min-width:0}.f3{grid-column:span 3;min-width:0}.f4{grid-column:span 4;min-width:0}.f6{grid-column:span 6;min-width:0}.f8{grid-column:span 8;min-width:0}.f12{grid-column:1/-1;min-width:0}
-.check{display:flex;gap:8px;align-items:center;font-weight:500}
-.toggle{position:relative;width:36px;height:20px;flex:none;display:inline-block}
-.toggle input{position:absolute;opacity:0}
-.toggle span{position:absolute;inset:0;border-radius:99px;background:var(--line-strong);cursor:pointer}
-.toggle span::after{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .12s}
-.toggle input:checked+span{background:var(--ok)}
-.toggle input:checked+span::after{transform:translateX(16px)}
-.tbl{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
-/* Bảng cuộn: cao đủ khoảng sáu dòng rồi cuộn trong khung. Đầu bảng đã
-   position:sticky nên nó tự dính theo khung này. */
-.tbl.scroll{max-height:248px}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th,td{padding:9px 11px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left;vertical-align:middle}
-th{position:sticky;top:0;z-index:1;color:var(--text-secondary);font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--bg-primary)}
-th.r,td.r{text-align:right}
-td.r{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-td.wrap{white-space:normal}
-tbody tr:last-child td{border-bottom:0}
-tbody tr:hover td{background:color-mix(in srgb,var(--bg-primary) 55%,transparent)}
-tr.expanded td{background:var(--ok-soft)}
-tr.sub td{white-space:normal;background:color-mix(in srgb,var(--bg-primary) 40%,transparent);padding-top:5px;padding-bottom:5px;font-size:11.5px;color:var(--text-secondary)}
-tr.click{cursor:pointer}
-tr.click:hover td{background:var(--ok-soft)}
-td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-space:normal}
-.two{display:flex;flex-direction:column;gap:1px;line-height:1.25}
-.two b{font-weight:650;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.two small{color:var(--text-tertiary);font:11px var(--font-mono);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* .tok-head là dòng TRÊN của cột Tổng token: số tổng và phần đệm cùng một
- * dòng. .two là flex dọc nên hai thứ chỉ cùng dòng khi có hộp ngang riêng này.
- * justify-content vì cột căn phải, và một hộp flex không nghe text-align.
- * baseline để số tổng cỡ lớn và phần đệm cỡ nhỏ đứng trên cùng một đường chữ. */
-.tok-head{display:flex;align-items:baseline;gap:5px;justify-content:flex-end}
-.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:middle}
-.row-actions{display:inline-flex;gap:4px;justify-content:flex-end;position:relative}
-.menu{position:fixed;z-index:25;min-width:190px;padding:5px;background:var(--paper);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);display:flex;flex-direction:column}
-.menu button{display:flex;align-items:center;gap:8px;padding:7px 10px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px;color:var(--ink);white-space:nowrap}
-.menu button svg{width:14px;height:14px;flex:none;color:var(--text-tertiary)}
-.menu button.danger svg{color:var(--bad)}
-.menu button:hover{background:var(--bg-primary)}
-.menu button.danger{color:var(--bad)}
-.pagination{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:10px;color:var(--text-secondary);font-size:11.5px}
-.pagination div{display:flex;gap:6px}
-.strip{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:12px 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
-.strip .g{display:flex;gap:8px;align-items:center}
-.strip .g select,.strip .g input{width:auto}
-.strip.bind{display:grid;grid-template-columns:auto 1fr auto}
-.strip label.t{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
-.rail-card{display:grid;grid-template-columns:72px minmax(0,1fr);overflow:hidden;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
-.rail{padding:16px 10px;text-align:center;background:var(--bg-primary);border-right:1px solid var(--line)}
-.rail.active{background:var(--ok-soft)}
-.rail .ord{display:block;color:var(--text-secondary);font:800 22px/1 var(--font-mono)}
-.rail.active .ord{color:var(--ok)}
-.rail .lbl{display:block;margin-top:6px;color:var(--text-secondary);font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase}
-.rail-body{min-width:0;padding:14px 16px}
-.rail-top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
-.rail-top h4{font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.qline{display:grid;grid-template-columns:160px 1fr 200px auto;gap:14px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.qline .nm{display:flex;flex-direction:column;gap:2px}
-.qline .nm b{font-size:12.5px}
-.qline .nm small{color:var(--text-tertiary);font-size:11px}
-.meter{height:6px;border-radius:99px;background:var(--bg-tertiary);overflow:hidden}
-.meter i{display:block;height:100%;border-radius:99px;background:var(--ok)}
-.meter i.warn{background:var(--warn)}.meter i.bad{background:var(--bad)}
-.qline .val{font:600 12px var(--font-mono);text-align:right}
-.qline .val small{display:block;color:var(--text-tertiary);font-weight:500;font-size:10.5px}
-.tree{border:1px solid var(--line-strong);border-radius:10px;background:var(--input);overflow:hidden}
-.tree.off{opacity:.45;pointer-events:none}
-.tree-head{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg-primary)}
-.tree-head input{flex:1}
-.tree-body{max-height:340px;overflow:auto}
-.tree-group{border-bottom:1px solid var(--line)}
-.tree-group:last-child{border-bottom:0}
-.tree-p{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:10px;align-items:center;padding:9px 12px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
-.tree-p b{font-size:13px}
-.tree-p{cursor:pointer}
-.tree-p .chev{color:var(--text-tertiary);width:14px;height:14px;display:flex;transition:transform .15s ease}
-.tree-p .chev svg{width:14px;height:14px}
-.tree-p.open .chev{transform:rotate(90deg)}
-.tree-p input[type=checkbox],.tree-c input[type=checkbox]{margin:0}
-.tree-c{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:7px 12px 7px 40px;border-top:1px solid var(--line);font-size:12.5px}
-.tree-c.m3{grid-template-columns:auto 1fr auto}
-.tree-c.m5{grid-template-columns:auto 1fr auto auto auto}
-.tree-c.on{background:var(--ok-soft)}
-.tree-c .who span{font-size:12.5px}
-.off-block{opacity:.55;pointer-events:none}
-.tree-c .who{display:flex;flex-direction:column;line-height:1.25}
-.tree-c .who small{color:var(--text-tertiary);font:11px var(--font-mono)}
-.overlay{position:fixed;inset:0;z-index:20;background:rgba(20,18,15,.42);backdrop-filter:blur(2px);display:flex;justify-content:center;align-items:flex-start;padding:48px 24px;overflow:auto}
-.dialog{width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 22px 70px rgba(0,0,0,.3)}
-.dialog-shell{padding:18px}
-.dialog-head{display:flex;justify-content:space-between;gap:12px;align-items:start;padding-bottom:13px;border-bottom:1px solid var(--line)}
-.dialog-head h2{font-size:20px;letter-spacing:-.02em;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dialog-head p{margin:4px 0 0;color:var(--text-secondary);font-size:12px}
-.dialog-body{padding:15px 1px;display:flex;flex-direction:column;gap:14px}
-.dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid var(--line);flex-wrap:wrap}
-.toasts{position:fixed;right:20px;bottom:20px;z-index:30;display:flex;flex-direction:column;gap:8px;width:380px;max-width:calc(100vw - 40px)}
-.toast{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 12px 12px 14px;background:var(--paper);border:1px solid var(--line);border-left:4px solid var(--ink);border-radius:12px;box-shadow:var(--shadow);font-size:12.5px;color:var(--text-secondary);overflow:hidden}
-.toast b{display:block;color:var(--ink);font-size:13px;margin-bottom:2px}
-.toast .ic{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--ink-soft);color:var(--ink)}
-.toast .ic svg{width:15px;height:15px}
-.toast.ok{border-left-color:var(--ok)}.toast.ok .ic{background:var(--ok-soft);color:var(--ok)}
-.toast.bad{border-left-color:var(--bad)}.toast.bad .ic{background:var(--bad-soft);color:var(--bad)}
-.toast .bar{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--line)}.toast .bar i{display:block;height:100%;width:100%;background:var(--text-quaternary);animation:toastbar linear forwards}
-@keyframes toastbar{from{width:100%}to{width:0}}
-.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 18px}
-.kv div{display:flex;flex-direction:column;gap:3px;min-width:0}
-.kv label{color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-.kv span{font-size:12.5px;overflow-wrap:anywhere}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.note{padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.5;color:var(--text-secondary);background:var(--bg-primary);border:1px solid var(--line)}
-.note.warn{background:var(--warn-soft);border-color:var(--warn-border);color:var(--warn)}
-.note.bad{background:var(--bad-soft);border-color:var(--bad-border);color:var(--bad)}
-.note.ok{background:var(--ok-soft);border-color:var(--ok-border);color:var(--ok)}
-.formula{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:600 12px var(--font-mono)}
-.formula .op{color:var(--text-tertiary)}
-.formula .t{padding:3px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--paper)}
-.formula .t small{display:block;font:500 9.5px var(--font-body);color:var(--text-tertiary)}
-.pubbox{display:flex;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--paper);flex-wrap:wrap}
-.pubbox .url{flex:1;font:600 13px var(--font-mono);word-break:break-all;min-width:200px}
-/* Khối Cách công bố: ba lựa chọn cộng ô đường dẫn cộng nút Lưu nằm chung
-   một nền, nên nút Lưu nhìn ra được là lưu cho khối này. */
-.pubcard{display:flex;flex-direction:column;gap:10px;padding:14px 15px}
-.pubcard .opt{background:var(--bg-primary)}
-.pubcard-foot{display:grid;grid-template-columns:180px 1fr auto;gap:10px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}
-@media (max-width:760px){.pubcard-foot{grid-template-columns:1fr}}
-/* Bộ chọn nền: mỗi ô là một ô xem trước vẽ bằng chính CSS của bộ nền đó, nên
-   thứ người vận hành thấy đúng là thứ sẽ hiện ra. */
-.bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-/* align-items:stretch phải khai rõ: bảng mặc định của trình duyệt đặt
-   align-items:center cho thẻ button, nên ô xem trước co lại còn 8px và năm
-   bộ nền trông như nhau. */
-/* Tên lớp là bg-preview chứ không phải swatch: lớp .swatch đã có sẵn cho chấm
-   màu của chú giải và nó đặt width 8px. */
-.bg-card{display:flex;flex-direction:column;align-items:stretch;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);cursor:pointer;text-align:left;padding:0}
-.bg-card.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
-/* Ô xem trước ĐẬM hơn nền thật: ở 76px một hoa văn để chìm như nền thật thì
-   năm ô trông giống hệt nhau, và người vận hành không chọn được gì. Đây là
-   chỗ duy nhất được phép lệch với nền thật, và nó lệch có lý do. */
-.bg-card .bg-preview{height:76px;background-color:var(--bg-secondary);background-image:var(--bg-pattern);background-size:var(--bg-pattern-size);background-position:center;border-bottom:1px solid var(--line);
-  --grid-line:color-mix(in srgb,var(--text-secondary) 22%,transparent);
-  --aurora-a:color-mix(in srgb,var(--info) 34%,transparent);--aurora-b:color-mix(in srgb,var(--ok) 30%,transparent)}
-.bg-card .meta{padding:8px 10px}
-.bg-card .meta b{display:block;font-size:12.5px}
-.bg-card .meta small{color:var(--text-secondary);font-size:11px}
-.opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
-.opt.on{border-color:var(--ink)}
-.opt input[type=radio]{margin-top:3px}
-.ro{display:flex;align-items:center;gap:6px;min-height:36px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:7px;font-size:12.5px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
-.opt b{font-size:13px}
-.opt p{margin:2px 0 0;color:var(--text-secondary);font-size:12px}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.hero{position:relative;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr);gap:48px;align-items:center;padding:6px 0 22px}
-.hero-title{font-size:54px;line-height:1.06;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
-.hero-meta{font:500 13px var(--font-mono);letter-spacing:.02em;color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-top:12px}
-.hero-meta a,.hero-split a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-.hero-actions{display:flex;gap:10px;align-items:center;margin-top:16px}
-.hero-panel{display:flex;flex-direction:column;gap:8px;padding:26px;border-radius:18px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow)}
-.hero-panel-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.panel-label{font:700 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-tertiary)}
-.live{display:inline-flex;align-items:center;gap:6px;font:700 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ok)}
-.live i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
-.live.idle{color:var(--text-tertiary)}.live.idle i{background:var(--text-quaternary);box-shadow:none}
-.hero-figure{font:600 52px/1.05 var(--font-mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.hero-panel-meta{font:500 12px var(--font-mono);color:var(--text-secondary)}
-.ratio-bar{display:flex;gap:2px;height:6px;margin-top:8px;border-radius:3px;overflow:hidden}
-.ratio-bar i{min-width:4px;display:block}
-.hero-split{display:flex;flex-wrap:wrap;gap:14px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--text-secondary)}
-.hero-split b{font:600 12px var(--font-mono);color:var(--ink)}
-.swatch{width:8px;height:8px;border-radius:2px;display:inline-block;margin-right:5px}
-.kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-.kpi{display:flex;flex-direction:column;gap:6px;padding:18px 20px;border-radius:12px;border:1px solid var(--line);background:var(--paper);text-align:left;cursor:pointer}
-.kpi::before{content:'';width:28px;height:3px;margin-bottom:2px;border-radius:99px;background:var(--tile-accent,var(--line-strong))}
-.kpi:hover{border-color:var(--info-border)}
-.kpi-label{font-size:12px;font-weight:600;color:var(--text-secondary)}
-.kpi-value{font:600 26px/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.ua{padding:16px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
-.ua-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.ua-totals{display:flex;gap:22px;flex-wrap:wrap}
-.ua-totals div small{display:block;color:var(--text-tertiary);font-size:11px}
-.ua-totals div b{font:700 18px/1.2 var(--font-mono)}
-.ua-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:14px;align-items:start}
-.ua-grid.ua-charts{align-items:end}
-/* Hàng hai bảng kéo bằng chiều cao: hai khung cùng cỡ đọc dễ hơn hai khung
-   so le, và chiều cao đã bị .tbl.scroll chặn trần nên không bảng nào kéo dài
-   theo bảng kia. */
-.ua-grid.ua-tables{align-items:stretch}
-.ua-grid.ua-tables > div{display:flex;flex-direction:column}
-.ua-grid.ua-tables .tbl{flex:1}
-.pulse{display:flex;align-items:flex-end;gap:2px;height:56px}
-.pulse i{flex:1;border-radius:2px 2px 0 0;display:block;background:var(--ok)}
-.msg{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px;line-height:1.5}
-.msg:first-child{border-top:0}
-.msg .role{font:700 10px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-tertiary);padding-top:3px}
-.msg .role.a{color:var(--ok)}
-.msg .body{white-space:pre-wrap;color:var(--ink);overflow-wrap:anywhere}
-.convo{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:4px 12px;max-height:260px;overflow:auto}
-pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-primary);padding:10px 12px;max-height:260px;overflow:auto;white-space:pre-wrap;font:11.5px/1.45 var(--font-mono);overflow-wrap:anywhere}
-.colmenu{position:absolute;right:0;top:34px;z-index:12;width:min(520px,calc(100vw - 48px));background:var(--paper);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;gap:10px;text-align:left}
-.colmenu-head{display:flex;justify-content:space-between;align-items:center;font-size:13px}
-.colmenu-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 10px}
-.colmenu-list label{display:flex;gap:7px;align-items:center;padding:4px 6px;border-radius:6px;font-size:12px;color:var(--text-secondary);white-space:nowrap;cursor:pointer}
-.colmenu-list label.on{color:var(--ink);background:var(--bg-primary)}
-.colmenu-foot{display:flex;gap:8px;align-items:center;font-size:12px;padding-top:8px;border-top:1px solid var(--line)}
-.tipwrap{position:relative;display:inline-block}
-.tipwrap .tip{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:8;padding:6px 9px;border-radius:7px;background:var(--ink);color:var(--paper);font:600 11px var(--font-mono);white-space:nowrap;box-shadow:var(--shadow)}
-.tipwrap .tip::before{content:"";position:absolute;left:12px;top:-4px;width:8px;height:8px;background:var(--ink);transform:rotate(45deg)}
-.tipwrap:hover .tip{display:block}
-.skel{background:linear-gradient(90deg,var(--bg-primary),var(--bg-tertiary),var(--bg-primary));background-size:200% 100%;animation:sk 1.2s infinite;border-radius:10px;margin-bottom:12px}
-@keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
-.keyline{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-primary);font:600 13px var(--font-mono);word-break:break-all}
-.gate{max-width:420px;margin:80px auto;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
 @media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.page-tabs{justify-content:flex-start;overflow-x:auto;min-width:0;scrollbar-width:none}.page-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
 </style>
 </head>
@@ -403,24 +52,20 @@ function prettyBody(raw){
   });
   return touched ? out.filter(l => l !== '').join('\n') : text;
 }
-const fmtInt = n => Number(n||0).toLocaleString('vi-VN');
+const fmtInt = Shared.fmtInt;
 const money = n => '$' + Shared.fmtMicro(n);
 /* fmtK và bộ ba vẽ ô Tổng token đã chuyển vào internal/web/shared.js, để cổng
  * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
  * chỗ gọi nào phải đổi. */
 const fmtK = Shared.fmtK;
-const pad2 = x => x < 10 ? '0'+x : ''+x;
+const oVaoToken = Shared.oVaoToken;
+const pad2 = Shared.pad2;
 function fmtFull(ts){
   if (!ts) return '';
   const d = new Date(Number(ts));
   return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
 }
-function fmtShortDate(ts){
-  if (!ts) return '-';
-  const d = new Date(Number(ts));
-  return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes());
-}
-const fmtDay = ts => ts > 0 ? new Date(Number(ts)).toLocaleDateString('vi-VN') : (ts === -1 ? 'Không hết hạn' : '-');
+const fmtShortDate = Shared.fmtShortDate, fmtDay = Shared.fmtDay;
 function timeAgoText(ts){
   if (!ts) return '-';
   const d = Math.max(0, Math.floor((Date.now() - Number(ts))/1000));
@@ -440,12 +85,12 @@ function tickTimeAgo(){
 }
 setInterval(tickTimeAgo, 1000);
 /* cap: viết hoa chữ đầu của một cụm hiển thị. */
-const cap = t => String(t||'').replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, (m, p, c) => p + c.toUpperCase());
+const cap = Shared.cap;
 const dateInputToStartEpoch = v => v ? new Date(v + 'T00:00:00').getTime() : 0;
 const dateInputToEndEpoch = v => v ? new Date(v + 'T23:59:59').getTime() : 0;
 const epochToDateInput = ts => ts > 0 ? new Date(ts - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10) : '';
 /* Hạn mức: chiều credit lưu micro-credit, hai chiều còn lại là số đếm. */
-const fmtQuota = (n, unit) => unit === 'credit' ? money(n) : fmtInt(n);
+const fmtQuota = Shared.fmtQuota;
 const quotaToInput = (n, unit) => (n === null || n === undefined) ? '' : (unit === 'credit' ? n/1e6 : n);
 const quotaFromInput = (raw, unit) => unit === 'credit'
   ? Math.round(parseFloat(String(raw).replace(',', '.')) * 1e6) : parseInt(raw, 10);
@@ -577,7 +222,7 @@ const BRAND_MARK = '<span class="brand-mark">'
 /* ===== Thành phần dựng sẵn ===== */
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
-const pill = (label, tone, dot) => '<span class="pill'+(tone?' '+tone:'')+'">'+(dot?'<i></i>':'')+cap(label)+'</span>';
+const pill = Shared.pill;
 const code = t => '<span class="code">'+esc(t)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 /* fmtHold viết một hệ số hold. Số 0 hiện thành chữ vì nó không phải một hệ số
@@ -593,7 +238,7 @@ function masthead(eyebrow, title, lede, dock){
 }
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
 function pageTabs(tabs, on, onPick){
-  return '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+n+'</span>':'')+'</button>').join('')+'</div>';
+  return '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+fmtInt(n)+'</span>':'')+'</button>').join('')+'</div>';
 }
 function sectionHead(title, count, status, tools, tone, tight){
   return '<div class="section-head'+(tight?' tight':'')+'"><div class="section-title"><h2'+(tight?' class="s"':'')+'>'+title+'</h2>'+(count?'<span class="count">'+count+'</span>':'')
@@ -613,8 +258,8 @@ const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+
 const toggle = (id, on, onchange) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(onchange?' onchange="'+onchange+'"':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
-const meterClass = pct => pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-const toneClass = tone => tone === 'success' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'danger' ? 'bad' : '';
+const meterClass = Shared.meterClass;
+const toneClass = Shared.toneClass;
 
 /* rowGo: bấm dòng thì mở, nhưng bấm link hoặc nút trong dòng thì không. */
 function rowGo(e, fn){ if (e.target.closest('a,button,input,select,label')) return; fn(); }
@@ -714,19 +359,23 @@ function stackedBars(series, colors, h, w, labels){
   }
   return out + '</svg>';
 }
-function donut(parts, colors, h, center){
-  const r = 78, cx = 150, cy = h/2, C = 2*Math.PI*r, total = parts.reduce((a, b) => a + b, 0) || 1;
-  let acc = 0, out = '<svg class="chart-canvas" viewBox="0 0 300 '+h+'" style="height:'+h+'px">';
-  parts.forEach((p, i) => { const len = C*p/total; out += '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="none" stroke="'+colors[i]+'" stroke-width="26" stroke-dasharray="'+Math.max(len-2,0)+' '+(C-len+2)+'" stroke-dashoffset="'+(-acc)+'" transform="rotate(-90 '+cx+' '+cy+')"/>'; acc += len; });
-  if (center) out += '<text x="'+cx+'" y="'+(cy-4)+'" text-anchor="middle" font-size="22" font-weight="750" font-family="var(--font-mono)" fill="var(--ink)">'+esc(center[0])+'</text><text x="'+cx+'" y="'+(cy+14)+'" text-anchor="middle" font-size="10" fill="var(--text-tertiary)">'+esc(center[1])+'</text>';
-  return out + '</svg>';
-}
 function pulseBars(vals){
   const m = Math.max(...vals, 1);
   return vals.map(v => '<i style="height:'+Math.max(Math.round(v*100/m), 3)+'%'+(v?'':';background:var(--bg-tertiary)')+'" title="'+fmtInt(v)+' lượt gọi"></i>').join('');
 }
 const legend = items => '<div class="legend">'+items.map(([c, l]) => '<span><i style="background:'+c+'"></i>'+cap(l)+'</span>').join('')+'</div>';
-const MODEL_COLORS = ['#2d6cdf', '#24836b', '#a96708', '#8657c8', '#b83b43', '#6d6760'];
+/* Năm thứ dưới đây dùng chung với cổng người dùng, ở shared.js. Giữ tên cũ
+ * bằng một dòng gán, nên không chỗ gọi nào phải đổi. */
+const MODEL_COLORS = Shared.MODEL_COLORS;
+/* Bảng nhãn của các khoá máy nằm ở shared.js: cổng người dùng cũng hiện
+ * chúng, và bản trước để mỗi trang tự viết nên khoá máy in thẳng ra màn
+ * hình. Vai trò và chế độ log chỉ có ở trang này, nhưng vẫn đặt chung một
+ * chỗ để không sinh bản chép thứ hai. */
+const nhanDonVi = Shared.nhanDonVi, nhanVaiTro = Shared.nhanVaiTro;
+const CHE_DO_LOG = Shared.NHAN_CHE_DO_LOG;
+const VAI_TRO = [['user', 'Người dùng'], ['admin', 'Quản trị']];
+const DAI_LUONG = [['token', 'Token'], ['request', 'Request'], ['credit', 'Credit ($)']];
+const donut = Shared.donut;
 
 /* ===== Bộ hẹn giờ của các khối live: navigate() dọn sạch trước khi vẽ trang mới ===== */
 let _liveTimers = [];
@@ -773,6 +422,14 @@ async function renderHealth(){
   if (!el) return;
   try {
     const h = await apiGet('/health');
+    if (h.secret_fault) {
+      /* Khoá mã hoá không dùng được: tạo key và lộ lại key hỏng, phần còn lại
+       * vẫn chạy. Nói ngay ở ô tình trạng vì nó có mặt trên mọi trang. */
+      el.innerHTML = '<i class="bad"></i>Khoá mã hoá không dùng được';
+      el.title = h.secret_fault;
+      return;
+    }
+    el.title = '';
     el.innerHTML = '<i></i>CPA · schema v'+esc(h.schema_version)+' · '+fmtInt(h.in_flight)+' đang chạy';
   } catch(e){ el.innerHTML = '<i class="bad"></i>Không nối được plugin'; }
 }
@@ -883,11 +540,11 @@ const LOG_COLS = [
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
   /* Cột này là TỔNG token vào của nhà cung cấp, tức đã gồm cả phần đệm. Ba
-   * khoản trong đó có ba đơn giá khác nhau, nên hàng dưới nói rõ phần nào là
-   * đệm; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache. */
-  {id:'input', title:'Vào', r:true,
-   render: l => { const d = Number(l.cache_read||0) + Number(l.cache_write||0);
-     return d > 0 ? two(fmtInt(l.input_tokens), 'gồm ' + fmtInt(d) + ' đệm') : fmtInt(l.input_tokens); }},
+   * khoản trong đó có ba đơn giá khác nhau, nên phần đệm hiện ngay cạnh con
+   * số; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache.
+   *
+   * Vẽ bằng ĐÚNG hàm của cột Tổng token, ở shared.js. */
+  {id:'input', title:'Vào', r:true, render: oVaoToken},
   {id:'output', title:'Ra', r:true, render: l => fmtInt(l.output_tokens)},
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
@@ -987,15 +644,19 @@ function openLogs(filter){
 }
 let usersFilter = {q:'', status:'', role:''};
 function openUsers(q){ usersFilter = {q: q||'', status:'', role:''}; closeAllDialogs(); navigate('users'); }
+/* Mở thẳng hàng đợi duyệt. Con số chờ duyệt ở trang Tổng quan phải BẤM ĐƯỢC:
+ * một con số nói có việc phải làm mà không đưa tới chỗ làm việc ấy thì người
+ * vận hành vẫn phải tự đi tìm. */
+function openChoDuyet(){ usersFilter = {q:'', status:'pending', role:''}; closeAllDialogs(); navigate('users'); }
 let priceTab = 'gia';
 let credFocus = '';
 function openCredential(id){ priceTab = 'cred'; credFocus = id || ''; closeAllDialogs(); navigate('pricing'); }
 /* ===== Tổng quan ===== */
 const ua = { range:'', group:'model', metric:'token', keyId:'' };
 function uaSet(k, v){ ua[k] = v; uaLoad(); }
-const metricValue = (r, m) => Number(m === 'request' ? r.requests : m === 'credit' ? r.credit : r.tokens) || 0;
-const metricText = (r, m) => m === 'request' ? fmtInt(r.requests) : m === 'credit' ? money(r.credit) : fmtK(r.tokens);
-const metricLabel = m => m === 'request' ? 'Lượt gọi' : m === 'credit' ? 'Credit' : 'Token';
+const metricValue = Shared.metricValue;
+const metricText = Shared.metricText;
+const metricLabel = Shared.metricLabel;
 function uaQuery(){
   const p = new URLSearchParams({range: ua.range, group: ua.group, metric: ua.metric});
   if (ua.keyId) p.set('key_id', ua.keyId);
@@ -1087,14 +748,14 @@ async function renderDashboard(){
   const costTotal = costQuota + costWallet + costUnbilled;
   const served = Number(s.total_requests||0), failed = Number(s.failed_requests||0);
   const live = served > 0;
-  const credReady = fmtInt(s.upstream_ready)+' / '+fmtInt(s.upstream_total);
   onRendered(() => { uaLoad(); liveEvery(3000, uaTickLive); liveEvery(30000, uaLoad); });
   return '<div class="hero"><div>'
     + '<h1 class="hero-title">'+fmtInt(s.total_tokens)+' token thành công<span style="color:'+(live?'var(--ok)':'var(--text-quaternary)')+'">.</span></h1>'
     + '<p class="hero-meta"><a onclick="openLogs({outcome:\'ok\'})">'+fmtInt(served)+' req thành công</a>'
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
-    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng · '+credReady+' credential sẵn sàng</p>'
+    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
+      + '</p>'
     + '<div class="hero-actions">'+btn('Tạo key', 'primary', 'plus', 'showCreateKey()')+btn('Mở log', 'ghost', '', 'openLogs({})')+'</div></div>'
     + '<div class="hero-panel"><div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'+(live ? '<span class="live"><i></i>live</span>' : '<span class="live idle"><i></i>Chờ dữ liệu</span>')+'</div>'
     + '<strong class="hero-figure">'+money(costTotal)+'</strong><span class="hero-panel-meta">Theo bảng giá đang áp · Đã đối chiếu usage của host</span>'
@@ -1106,7 +767,10 @@ async function renderDashboard(){
       + kpi(Number(s.upstream_total) === 0 ? 'var(--bad)' : (Number(s.upstream_ready) < Number(s.upstream_total) ? 'var(--warn)' : 'var(--ok)'), 'Credential sẵn sàng', fmtInt(s.upstream_ready)+' / '+fmtInt(s.upstream_total), "openCredential('')")
       + kpi(Number(s.cached_tokens) ? 'var(--ok)' : 'var(--line-strong)', 'Token từ cache', fmtInt(s.cached_tokens), "openLogs({cache:'1'})")
       + kpi(failed ? 'var(--bad)' : 'var(--line-strong)', 'Request lỗi', fmtInt(failed), "openLogs({outcome:'failed'})")
-      + kpi(costUnbilled ? 'var(--bad)' : 'var(--line-strong)', 'Chưa thu', money(costUnbilled), "openLogs({charged:'unbilled'})")
+      /* Chờ duyệt THAY ô "Chưa thu": hàng vẫn bốn ô đều nhau. Chưa thu đã có
+       * ở thẻ credit bên phải, chỗ nói được cả trạng thái "đã thu đủ"; còn
+       * chờ duyệt là việc phải làm và không có chỗ nào khác nói. */
+      + kpi(Number(s.pending_users) ? 'var(--warn)' : 'var(--line-strong)', 'Chờ duyệt', fmtInt(s.pending_users), 'openChoDuyet()')
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Live · Cập nhật mỗi 3 s')
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Chọn khoảng thời gian và đại lượng (token / request / credit), xem theo model, key của user, nhà cung cấp hoặc từng credential.</p>'
@@ -1145,6 +809,7 @@ function keyMenu(btnEl, k){
     {label:'Đổi tên / chủ key', fn:'()=>editKeyInfo(\''+k.id+'\')', icon:'edit'},
     {label:'Gia hạn / nạp thêm', fn:'()=>renewKey(\''+k.id+'\')', icon:'refresh'},
     {label:'Sao chép key', fn:'()=>copyKeyNow(\''+k.id+'\')', icon:'copy'},
+    {label:'Tạo chuỗi mới', fn:'()=>regenerateKey(\''+k.id+'\')', icon:'refresh'},
   ];
   if (k.status === 'active') items.push({label:'Tạm tắt', fn:'()=>setKeyStatus(\''+k.id+'\',\'disabled\')'});
   if (k.status === 'disabled') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
@@ -1295,14 +960,29 @@ async function doCreateKey(){
     showPlaintext(r.plaintext, key.id);
   } catch(e){ fail(e); }
 }
-function showPlaintext(plaintext, keyID){
-  showDialog({ head:'Key đã tạo', width: 560,
+function showPlaintext(plaintext, keyID, head){
+  showDialog({ head: head || 'Key đã tạo', width: 560,
     body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(plaintext)+'</div>',
     actions: btn('Mở trang key', '', 'open', 'closeAllDialogs();navigate(\'key\',\''+keyID+'\')') + btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(plaintext)+'\')') });
   navigate(currentPage === 'key' ? 'key' : 'keys', currentKeyID);
 }
 async function copyKeyNow(id){
   try { const r = await apiPost('/keys/reveal', {id}); copyText(r.plaintext); } catch(e){ fail(e); }
+}
+/* TẠO CHUỖI MỚI cho key đã lộ. Khác Xoá key ở đúng chỗ quan trọng: key giữ
+ * nguyên tên, chủ, mọi gói hạn mức và toàn bộ log, chỉ chuỗi là mới. Chuỗi cũ
+ * ngừng hoạt động ngay, vì đường xác thực tra key theo băm ở từng request. */
+function regenerateKey(id){
+  confirmDialog('Tạo chuỗi mới',
+    'Chuỗi key hiện tại ngừng hoạt động ngay. Key vẫn giữ nguyên tên, chủ, gói hạn mức và toàn bộ log; mọi nơi đang dùng chuỗi cũ phải thay bằng chuỗi mới.',
+    'Tạo chuỗi mới', async () => {
+      try {
+        const r = await apiPost('/keys/regenerate', {id});
+        closeAllDialogs();
+        showPlaintext(r.plaintext, id, 'Chuỗi key mới');
+        ok('Đã tạo chuỗi mới');
+      } catch(e){ fail(e); }
+    }, true);
 }
 async function setKeyStatus(id, status){
   const run = async () => { try { await apiPost('/keys/status', {id, status}); ok('Đã cập nhật trạng thái key'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); } };
@@ -1401,13 +1081,11 @@ async function editKeyInfo(id){
 async function saveKeyInfo(id){
   try { await apiPost('/keys/update', keyInputFrom(_keyState, {name: val('ki-name').trim(), user_id: val('ki-user')})); closeDialog(); ok('Đã lưu tên và chủ key'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
 }
+/* Phần vẽ nằm ở Shared.dongHanMuc, dùng chung với cổng người dùng và trang
+ * kiểm tra key. Ở đây chỉ còn cụm nút của riêng trang quản trị. */
 function lineRow(l){
-  const pct = l.unlimited ? 0 : Number(l.used_percent||0);
-  const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
-  return '<div class="qline"><div class="nm"><b>'+esc(l.unit_label)+' '+pill(l.status_label, toneClass(l.status_tone))+'</b><small>'+esc(l.period_label)+(l.blocking ? ' · Đang chặn' : '')+'</small></div>'
-    + '<div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct, 100)+'%"></i></div>'
-    + '<div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+(l.unlimited ? '' : ' ('+pct+'%)')+'<small>'+when+'</small></div>'
-    + '<div class="row-actions">'+btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')+'<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button></div></div>';
+  return Shared.dongHanMuc(l, btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
+    + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>');
 }
 function lineMenu(btnEl, id, status){
   openMenu(btnEl, [
@@ -1418,11 +1096,15 @@ function lineMenu(btnEl, id, status){
 }
 function keyPlansTab(k){
   const plans = k.plans || [];
-  const cards = plans.map((p, i) => '<article class="rail-card"><aside class="rail'+(p.group_id === k.serving_plan ? ' active' : '')+'"><span class="ord">'+p.position+'</span><span class="lbl">gói</span></aside><div class="rail-body">'
-    + '<div class="rail-top"><h4>'+esc(p.label || 'Gói không tên')+'<span class="count">'+esc(p.mode_label||'')+(p.created_at ? ' · Gắn '+fmtDay(p.created_at) : '')+'</span></h4>'
-    + '<div class="tools">'+pill(p.state, toneClass(p.tone), true)+ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')')+'</div></div>'
-    + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '+esc(p.blocked_by)+(p.reopens_at ? ' · Mở lại '+fmtShortDate(p.reopens_at) : '')+'</p>' : '')
-    + (p.lines||[]).map(lineRow).join('')+'</div></article>').join('');
+  const cards = plans.map((p, i) => Shared.theGoi(p, {
+    dangPhucVu: p.group_id === k.serving_plan,
+    nutGoi: pill(p.state, toneClass(p.tone), true)
+      + ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
+      + ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+      + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')'),
+    dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
+      + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>',
+  })).join('');
   return '<div style="display:grid;gap:12px">'+(cards || '<div class="empty">Key chưa có gói nào. Gắn gói bên dưới để key phục vụ được.</div>')+'</div>'
     + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới. Trong một gói, mọi dòng đều phải còn chỗ.</p>'
     + sectionHead('Gắn thêm gói', '', '')
@@ -1576,7 +1258,7 @@ function keyLimitsTab(k){
     + '<div class="card"><div class="card-head"><div><h3>Tốc độ & thời hạn</h3></div></div><div class="card-pad field-grid">'
       + '<div class="f6">'+ctl('RPM (cửa sổ 60 giây)', inp('kl-rpm', k.rpm||0, '', 'number'))+'<span class="help">0 = không giới hạn. Đếm trong bộ nhớ CPA, cửa sổ trượt.</span></div>'
       + '<div class="f6">'+ctl('Hết hạn', inp('kl-expires', epochToDateInput(k.expires_at), '', 'date'))+'<span class="help">Trống = không hết hạn. Đây là hạn của key, khác hạn của từng gói.</span></div>'
-      + '<div class="f6">'+ctl('Chế độ log', sel('kl-log', [['','Theo toàn cục'],['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], k.log_mode||''))+'</div>'
+      + '<div class="f6">'+ctl('Chế độ log', sel('kl-log', [['', 'Theo toàn cục']].concat(CHE_DO_LOG), k.log_mode||''))+'</div>'
       + '<div class="f6">'+ctl('Hệ số giá riêng', inp('kl-mult', m ? m.multiplier : '', '1,00', 'number', 'step="0.05" min="0.05"'))+'<span class="help">Trống hoặc 1 = giá chuẩn. Nhân chồng với hệ số nhà cung cấp và credential.</span></div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Khi hết hạn mức gói, trừ tiếp vào ví của user</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request bị chặn 402 tới khi gói mở lại.</p></div>'+toggle('kl-overflow', !!k.overflow_to_wallet)+'</div>'
     + '</div></div>'
@@ -1672,7 +1354,7 @@ function bindRow(b, i, n){
  * do div ngoài xếp dọc. */
 function dongTranTay(b, i, dim){
   const so = b.cap_amount ? quotaToInput(b.cap_amount, dim) : '';
-  const donVi = [['token','token'],['request','request'],['credit','credit ($)']]
+  const donVi = DAI_LUONG
     .map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('');
   return '<div style="display:flex;align-items:center;gap:5px;white-space:nowrap">'
     + '<input type="number" step="any" style="width:84px;text-align:right" value="'+so+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))">'
@@ -1697,7 +1379,7 @@ function bindModeCard(d){
   const opt = (v, title, desc, extra) => '<div class="opt'+(d.mode === v ? ' on' : '')+'" onclick="bindMode(\''+v+'\')"><input type="radio" name="bd-mode"'+(d.mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra||'')+'</div>'+(d.mode === v ? pill('đang dùng', 'ok', true) : '<span></span>')+'</div>';
   return '<div class="card"><div class="card-head"><div><h3>Cách chọn credential khi gán nhiều</h3></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:8px;padding-top:12px;padding-bottom:12px">'
     + opt('cpa', 'Dùng mặc định của CPA', 'Plugin chỉ giới hạn trong các credential đã gán; CPA tự chọn credential theo cơ chế sẵn có của nó.')
-    + opt('plugin', 'Plugin tự chọn', 'Plugin chỉ định credential cho từng lượt gọi qua hook <span class="mono">scheduler.pick</span>.', '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" onclick="event.stopPropagation()">'+seg([['round-robin','round-robin'],['priority','priority']], d.strategy, 'bindStrategy')+'<span class="sub" style="font-size:12px">round-robin: xoay vòng theo lượt · priority: theo thứ tự trong bảng, hết phần quota, cooldown hoặc mất trên host thì tới dòng kế</span></div>')
+    + opt('plugin', 'Plugin tự chọn', 'Plugin chỉ định credential cho từng lượt gọi qua hook <span class="mono">scheduler.pick</span>.', '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" onclick="event.stopPropagation()">'+seg([['round-robin', 'Round-robin'], ['priority', 'Priority']], d.strategy, 'bindStrategy')+'<span class="sub" style="font-size:12px">round-robin: xoay vòng theo lượt · priority: theo thứ tự trong bảng, hết phần quota, cooldown hoặc mất trên host thì tới dòng kế</span></div>')
     + '</div></div>';
 }
 function bindPicker(d){
@@ -1821,7 +1503,7 @@ async function renderUsers(){
   const rows = _usersCache.map(u => tr([
     td('<a onclick="openUserManage(\''+u.id+'\')">'+two(esc(u.username), esc(u.id))+'</a>'),
     td((u.telegram_id ? pill('Telegram', 'info')+' ' : '') + (u.telegram_id ? '' : pill('mật khẩu'))),
-    td(esc(u.role||'user')),
+    td(esc(nhanVaiTro(u.role || 'user'))),
     td(userStatusPill(u)),
     td((Number(u.balance) < 0 ? '<span style="color:var(--bad)">' : '')+money(u.balance)+(Number(u.balance) < 0 ? '</span>' : ''), 'r'),
     td(two('<span class="mono">'+esc(u.referral_code||'')+'</span>', u.referred_by ? 'Do '+esc(nameOf(u.referred_by) || u.referred_by)+' giới thiệu' : '')),
@@ -1833,7 +1515,7 @@ async function renderUsers(){
     + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(140px,1fr)) auto">'
       + ctl('Tìm', inp('uf-q', usersFilter.q, 'username, telegram, id', 'search', 'onkeydown="if(event.key===\'Enter\')usersApply()"'))
       + ctl('Trạng thái', sel('uf-status', [['','Tất cả'],['active','Hoạt động'],['pending','Chờ duyệt'],['banned','Bị chặn'],['disabled','Đã lưu trữ']], usersFilter.status, 'onchange="usersApply()"'))
-      + ctl('Vai trò', sel('uf-role', [['','Tất cả'],['user','user'],['admin','admin']], usersFilter.role, 'onchange="usersApply()"'))
+      + ctl('Vai trò', sel('uf-role', [['', 'Tất cả']].concat(VAI_TRO), usersFilter.role, 'onchange="usersApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'usersApply()')+btn('Xoá lọc', 'sm ghost', '', 'openUsers(\'\')')+'</div></div><div style="height:12px"></div>'
     + table(['Người dùng', 'Đăng nhập', 'Vai trò', 'Trạng thái', {c:'r', l:'Số dư ví'}, 'Giới thiệu', {c:'r', l:'Ngày tạo'}, {c:'r', l:'Hành động', w:'230px'}], rows, 'Không có user khớp bộ lọc')
     + '<div class="pagination"><span>'+fmtInt(_usersCache.length)+' user</span></div>';
@@ -1842,7 +1524,7 @@ function usersApply(){ usersFilter = {q: (val('uf-q')||'').trim(), status: val('
 function showCreateUser(){
   showDialog({ head:'Tạo user', width: 560,
     body: '<div class="field-grid"><div class="f6">'+ctl('Username', inp('cu-user', '', 'username'))+'</div><div class="f6">'+ctl('Mật khẩu', inp('cu-pass', '', '', 'password'))+'</div>'
-      + '<div class="f4">'+ctl('Vai trò', sel('cu-role', [['user','user'],['admin','admin']], 'user'))+'</div>'
+      + '<div class="f4">'+ctl('Vai trò', sel('cu-role', VAI_TRO, 'user'))+'</div>'
       + '<div class="f4">'+ctl('Trạng thái', sel('cu-status', [['active','Hoạt động'],['pending','Chờ duyệt']], 'active'))+'</div>'
       + '<div class="f4">'+ctl('Chế độ ví', sel('cu-wallet', [['prepaid','Trả trước'],['postpaid','Trả sau']], 'prepaid'))+'</div>'
       + '<div class="f6">'+ctl('Hạn mức nợ ($, trả sau)', inp('cu-limit', 0, '', 'number', 'step="any"'))+'</div>'
@@ -1906,7 +1588,7 @@ function umInfo(u){
   const sys = u.username === 'system';
   return '<div class="field-grid">'
     + '<div class="f4">'+ctl('Username', inp('us-user', u.username, '', 'text', sys ? 'disabled' : ''))+'</div>'
-    + '<div class="f4">'+ctl('Vai trò', sel('us-role', [['user','user'],['admin','admin']], u.role||'user'))+'</div>'
+    + '<div class="f4">'+ctl('Vai trò', sel('us-role', VAI_TRO, u.role||'user'))+'</div>'
     + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? pill('Đã liên kết', 'info')+esc(u.telegram_id) : 'Chưa liên kết')+'</div>')+'</div>'
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
@@ -1937,7 +1619,7 @@ async function saveUserInfo(id){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(e.key_id)+'\')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
-  return '<div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
+  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
     + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
 }
 function umKeys(keys){
@@ -1974,7 +1656,9 @@ async function doDeleteUser(id){
 /* ===== Gói & Đơn hàng ===== */
 let pkgTab = 'goi';
 function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
-const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.dimension)+(Number(w.window_hours||0) > 0 ? ' / '+fmtInt(w.window_hours)+' giờ' : '');
+/* Nhãn đơn vị đọc qua bảng dùng chung, không in raw dimension: bản trước ra
+ * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
+const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '');
 async function renderPackages(){
   const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
   _pkgCache = pk.packages || [];
@@ -2083,7 +1767,7 @@ async function renderPricing(){
   else body = pricingEffTab(rows, eff, providers, alias.alias||[], sync, free.unpriced||[]);
   return head + pageTabs(tabs, priceTab, id => 'priceTabPick(\''+id+'\')') + body;
 }
-const SYNC_STATE = {ok: ['ok', 'ok'], empty: ['không công bố giá', ''], degraded: ['trả thiếu, giữ bảng cũ', 'warn'], error: ['lỗi', 'bad']};
+const SYNC_STATE = {ok: ['Đã đồng bộ', 'ok'], empty: ['Không công bố giá', ''], degraded: ['Trả thiếu, giữ bảng cũ', 'warn'], error: ['Lỗi', 'bad']};
 function syncSourceLine(s){ const m = SYNC_STATE[s.state] || [s.state||'?', '']; return '<span style="display:inline-flex;gap:5px;align-items:center" title="'+esc(s.error||'')+'">'+esc(String(s.source).replace(/^provider:/, ''))+' '+pill((s.ok ? fmtInt(s.models)+' model' : m[0]), m[1])+'</span>'; }
 function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
@@ -2559,7 +2243,7 @@ async function renderLogs(){
       + ctl('Model', inp('lf-model', logState.model, 'claude-…', 'text', 'onkeydown="if(event.key===\'Enter\')logApply()"'))
       + ctl('Credential', sel('lf-cred', [['','Tất cả']].concat(_cpaAuths.map(a => [a.id, a.provider+' · '+credName(a.id, a.label)])), logState.auth_id))
       + '<div class="tools" style="align-self:end">'+btn('Áp dụng', 'primary', '', 'logApply()')+btn('Xoá lọc', 'ghost', '', 'openLogs({})')+'</div>'
-      + '<div class="f12" style="grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:10px;padding-top:10px;border-top:1px dashed var(--line)">'
+      + '<div class="f12 tb-row">'
       + ctl('Kết quả', sel('lf-outcome', [['','Tất cả'],['ok','Thành công'],['failed','Thất bại'],['running','Đang chạy']], logState.running ? 'running' : logState.outcome))
       + ctl('Mã lỗi', sel('lf-code', [['','Tất cả']].concat(Object.keys(ERROR_CODES).sort().map(c => [c, c+' · '+ERROR_CODES[c].short])), logState.error_code))
       + ctl('Đã thu', sel('lf-charged', [['','Tất cả'],['quota','Trừ hạn mức'],['wallet','Trừ ví'],['unbilled','Chưa thu được']], logState.charged))
@@ -2591,7 +2275,7 @@ async function showLogOverrides(){
     const rows = (cfg.keys||[]).map(k => tr([td(two(esc(k.name||k.key_id), esc(k.key_id))), td(code(k.log_mode)), td(btn('Bỏ ghi đè', 'sm ghost', '', 'setKeyLogMode(\''+esc(k.key_id)+'\',\'\')'), 'r')]));
     showDialog({ head:'Key ghi đè chế độ log', width: 620,
       body: table(['Key', 'Chế độ log', {c:'r', l:''}], rows, 'Chưa key nào ghi đè, tất cả theo toàn cục')
-        + '<div style="display:flex;gap:8px;align-items:end"><div style="flex:1">'+ctl('Key', sel('lo-key', keys.map(k => [k.id, (k.name||'Key không tên')+' · '+k.masked]), ''))+'</div><div style="width:200px">'+ctl('Chế độ', sel('lo-mode', [['normal','normal'],['full','full (ghi nội dung)'],['error_only','error_only']], 'full'))+'</div>'+btn('Đặt', 'primary', '', 'setKeyLogMode(val(\'lo-key\'),val(\'lo-mode\'))')+'</div>',
+        + '<div style="display:flex;gap:8px;align-items:end"><div style="flex:1">'+ctl('Key', sel('lo-key', keys.map(k => [k.id, (k.name||'Key không tên')+' · '+k.masked]), ''))+'</div><div style="width:200px">'+ctl('Chế độ', sel('lo-mode', CHE_DO_LOG, 'full'))+'</div>'+btn('Đặt', 'primary', '', 'setKeyLogMode(val(\'lo-key\'),val(\'lo-mode\'))')+'</div>',
       actions: btn('Đóng', '', '', 'closeDialog()') });
   } catch(e){ fail(e); }
 }
@@ -2665,10 +2349,28 @@ async function logDetail(requestID){
     const estD = Number(log.total_tokens) && Number(log.est_input) ? Math.round(((Number(log.est_input)+Number(log.est_output)) - Number(log.total_tokens))*100/Number(log.total_tokens)) : null;
     /* Lý do đi ngay dưới bảng ba nguồn, vì đó đúng là chỗ người vận hành hỏi
      * "vì sao con số này lại thế". Trước đợt này chuỗi ấy được tính rồi vứt. */
-    const tokNote = (settlements.map(x => x.token_note).filter(Boolean)[0] || '');
+    /* cap() vì chuỗi trong sổ là các mệnh đề ghép bằng "; ", viết thường; và
+     * nó đã nói ca "xin đệm mà nhà cung cấp im lặng" nên màn hình KHÔNG tự
+     * tính lại câu ấy một lần nữa. */
+    const tokNote = cap(settlements.map(x => x.token_note).filter(Boolean)[0] || '');
+    /* TỶ LỆ ĐI NGAY TRÊN CON SỐ NÓ CHIA. Hàng "Plugin đếm" LÀ ký tự chia cho
+     * tỷ lệ này, nên nhãn của chính hàng ấy là chỗ đọc được nó; một đoạn văn
+     * dưới bảng chỉ làm modal dài ra. Hai chiều khai nguồn riêng vì chúng lùi
+     * riêng nhau qua ba bậc, và gộp lại khi cùng một nguồn. */
+    const tl = d.ratio || {};
+    const soTL = v => Number(v).toLocaleString('vi-VN', {maximumFractionDigits: 2});
+    const motNguon = tl.input_source && tl.input_source === tl.output_source;
+    const phuTL = tl.input
+      ? 'Ký tự chia <b>' + soTL(tl.input) + '</b> vào'
+        + (motNguon ? '' : ' (' + esc(tl.input_source || '') + ')')
+        + ', <b>' + soTL(tl.output) + '</b> ra ('
+        + esc((motNguon ? tl.input_source : tl.output_source) || '') + ')'
+        + (Number(tl.samples) ? ' · Mẫu ' + fmtInt(tl.samples) + ' lượt' : '')
+        + ' · Chỉ so với TỔNG, KHÔNG chia được ra đệm'
+      : 'Ký tự đã đếm chia tỷ lệ đo được của model này · Chỉ so với TỔNG, KHÔNG chia được ra đệm';
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
-      tr([td(two('Plugin đếm', 'Ký tự đã đếm chia tỷ lệ đo được của model này. KHÔNG chia được ra đệm, nên nó chỉ đối chiếu với TỔNG')), td(fmtInt(log.est_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
+      tr([td(two('Plugin đếm', phuTL)), td(fmtInt(log.est_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
       tr([td(two('Host CPA báo', 'usage.handle · Ghép theo key + credential + thời điểm')), td(fmtInt(log.host_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
     ];
     const attRows = [];
@@ -2855,22 +2557,48 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
-    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div></div></div>'
+    + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
+    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm||10, '', 'number'))+'</div>'
+    + '<div class="f8"><span class="help">Đếm theo địa chỉ người gọi, cho cả ba tuyến đăng nhập, đăng ký và Telegram cộng lại. Mỗi lượt đăng nhập chạy một phép băm Argon2id <b>64 MiB</b>, nên không có trần thì ai cũng bắt được máy chủ cấp bấy nhiêu bộ nhớ cho mỗi lượt thử. Trần này có xô đếm RIÊNG, không dùng chung với trần của tuyến kiểm key. <b>Đặt 0 là bỏ chặn.</b> Địa chỉ lấy theo tiêu đề khai bên dưới; chưa khai thì mọi người sau proxy chung một xô.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
     + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy của Cậu thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập bằng Telegram Login Widget và webhook nạp ví. Ô bí mật để trống là giữ nguyên.</p></div></div><div class="card-pad field-grid">'
-    + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))+'</div>'
+    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Hai việc rời nhau: đăng nhập bằng Telegram, và một tuyến cho bot của mình tự nạp ví. Ô bí mật để trống là giữ nguyên cái đang có.</p></div></div><div class="card-pad field-grid">'
+    /* CÂU NÀY LÀ BƯỚC THỨ BA, VÀ NÓ NẰM NGOÀI MÀN HÌNH NÀY.
+     *
+     * Điền tên bot và token là đủ để máy chủ nói "Telegram dùng được", nhưng
+     * Telegram chỉ vẽ nút khi tên miền đã đăng ký ở BotFather. Đo trên bản thật
+     * 2026-09-19: token hợp lệ, tên bot khớp, mà nút vẫn là một hộp trắng chữ
+     * "Bot domain invalid". Không một chữ nào trên màn hình này nói ra bước
+     * còn thiếu, nên nay nó nói, kèm đúng tên miền đang mở trang. */
+    + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))
+    + '<span class="help">Điền xong còn một bước ở Telegram: mở BotFather, gõ <code>/setdomain</code>, chọn bot rồi gửi <code>'+esc(location.hostname)+'</code>. Thiếu bước này thì nút Telegram chỉ hiện <b>Bot domain invalid</b>.</span></div>'
     + '<div class="f4">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
-    + '<div class="f4">'+ctl('Secret webhook nạp ví', inp('st-tgsecret', '', s.telegram_webhook_secret ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
+    /* KHỐI CHỈ DẪN NÀY TRẢ LỜI MỘT CÂU HỎI THẬT.
+     *
+     * Cậu đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
+     * làm sao". Cái tên nói đúng kỹ thuật mà không nói việc, và trang không hề
+     * cho biết địa chỉ phải gọi, đơn vị số tiền, hay để trống thì sao.
+     *
+     * Địa chỉ dựng từ portal_public_url và portal_path, tức từ cài đặt thật,
+     * không phải từ một phỏng đoán về tên miền. */
+    + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', inp('st-tgsecret', '', s.telegram_webhook_secret ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))
+    + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Để trống là tắt tuyến, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng.</span></div>'
+    + '<div class="f12"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '<div class="f12"><span class="help">Webhook nạp ví nhận POST tại đường dẫn trang người dùng + /webhook/recharge, kèm header bí mật.</span></div></div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
 async function saveSettings(){
+  /* Ô trần để TRỐNG thì lùi về mặc định, không lùi về 0: 0 nghĩa là bỏ chặn,
+   * và xoá một ô số không được âm thầm tắt một phép gác. */
+  const authRPM = val('st-authrpm').trim();
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
+    registration_require_invite: checked('st-invite') ? 'true' : 'false',
+    public_auth_rpm: authRPM === '' ? '10' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };

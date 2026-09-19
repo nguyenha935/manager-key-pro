@@ -149,7 +149,13 @@ func clientIP(headers map[string][]string, trustedHeader string) string {
 	}
 	for k, v := range headers {
 		if strings.EqualFold(k, name) && len(v) > 0 {
-			return strings.TrimSpace(strings.Split(v[0], ",")[0])
+			// Giá trị CUỐI, không phải giá trị đầu: proxy tin cậy NỐI THÊM địa
+			// chỉ thật vào sau những gì client gửi, nên giá trị đầu là giá trị
+			// client tự đặt. Tiêu đề một giá trị như Cf-Connecting-Ip thì đầu
+			// và cuối là một, nên chỗ này chỉ đổi khi người vận hành khai một
+			// tiêu đề dạng chuỗi như X-Forwarded-For.
+			phần := strings.Split(v[0], ",")
+			return strings.TrimSpace(phần[len(phần)-1])
 		}
 	}
 	return ""

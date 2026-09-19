@@ -36,17 +36,20 @@ import (
 // phải bật tắt được ngay từ trang quản trị: một lần khởi động lại plugin là
 // một lần ngắt phục vụ mọi khách đang gọi.
 const (
-	settingPortalPath            = "portal_path"
-	settingPortalPublicURL       = "portal_public_url"
-	settingRegistrationOpen      = "registration_open"
-	settingRequireApproval       = "require_approval"
-	settingMinPasswordLen        = "min_password_len"
-	settingLoginLockAfter        = "login_lock_after"
-	settingSessionTTLDays        = "session_ttl_days"
-	settingTelegramBotToken      = "telegram_bot_token"
-	settingTelegramWebhookSecret = "telegram_webhook_secret"
-	settingTunnelMode            = "tunnel_mode"
-	settingTunnelBinary          = "tunnel_binary"
+	settingPortalPath       = "portal_path"
+	settingPortalPublicURL  = "portal_public_url"
+	settingRegistrationOpen = "registration_open"
+	settingRequireApproval  = "require_approval"
+	// settingRegistrationRequireInvite bật chế độ chỉ nhận người có mã giới
+	// thiệu hợp lệ. Mặc định TẮT, nên bản đang chạy không đổi hành vi.
+	settingRegistrationRequireInvite = "registration_require_invite"
+	settingMinPasswordLen            = "min_password_len"
+	settingLoginLockAfter            = "login_lock_after"
+	settingSessionTTLDays            = "session_ttl_days"
+	settingTelegramBotToken          = "telegram_bot_token"
+	settingTelegramWebhookSecret     = "telegram_webhook_secret"
+	settingTunnelMode                = "tunnel_mode"
+	settingTunnelBinary              = "tunnel_binary"
 )
 
 // Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường
@@ -96,6 +99,11 @@ type Server struct {
 	secret    []byte
 	startedAt int64
 	mux       *http.ServeMux
+
+	// chặn đếm lượt gọi trên hai tuyến công khai, theo địa chỉ. Xem
+	// chantansuat.go: chúng là mặt công khai duy nhất của hệ và một trong hai
+	// còn mở giao dịch ghi.
+	chặn bộĐếmChặn
 
 	// mu canh con trỏ đường hầm: tuyến quản trị bật tắt nó trong khi đường đọc
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
@@ -181,18 +189,25 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /auth/register", s.authRegister)
-	mux.HandleFunc("POST /auth/login", s.authLogin)
+	// Ba tuyến ĐI VÀO bị đếm lượt; đăng xuất thì không, nó không tốn gì và
+	// chặn nó chỉ làm người đang đăng nhập không ra được.
+	mux.HandleFunc("POST /auth/register", s.chặnXácThực(s.authRegister))
+	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
 	mux.HandleFunc("POST /auth/logout", s.authLogout)
-	mux.HandleFunc("POST /auth/telegram", s.authTelegram)
+	mux.HandleFunc("POST /auth/telegram", s.chặnXácThực(s.authTelegram))
 
 	mux.HandleFunc("GET /me", s.meProfile)
 	mux.HandleFunc("GET /me/wallet", s.meWallet)
 	mux.HandleFunc("GET /me/keys", s.meKeys)
 	mux.HandleFunc("GET /me/keys/detail", s.meKeyDetail)
 	mux.HandleFunc("GET /me/logs", s.meLogs)
-	mux.HandleFunc("GET /me/logs/detail", s.meLogDetail)
+	// KHÔNG có tuyến chi tiết log cho người dùng. Chi tiết là của admin;
+	// trang người dùng dùng CHUNG một hệ log, chỉ ẩn cột theo cài đặt của
+	// người vận hành. Tuyến cũ trả logRow THÔ (không qua restrictLogs) cùng
+	// các dòng chốt có cả provider và hệ số giá, và giao diện chưa từng gọi
+	// nó - một cửa mở mà không ai dùng.
 	mux.HandleFunc("GET /me/stats", s.meStats)
+	mux.HandleFunc("GET /me/usage", s.meUsage)
 	mux.HandleFunc("GET /me/packages", s.mePackages)
 	mux.HandleFunc("GET /me/orders", s.meOrders)
 	mux.HandleFunc("GET /me/referrals", s.meReferrals)
@@ -200,6 +215,7 @@ func (s *Server) routes() *http.ServeMux {
 
 	mux.HandleFunc("POST /me/keys/update", s.meKeyUpdate)
 	mux.HandleFunc("POST /me/keys/reveal", s.meKeyReveal)
+	mux.HandleFunc("POST /me/keys/regenerate", s.meKeyRegenerate)
 	mux.HandleFunc("POST /me/keys/packages/priority", s.mePackagePriority)
 	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
 	mux.HandleFunc("POST /me/orders", s.meBuy)
@@ -207,11 +223,18 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /me/link-telegram", s.meLinkTelegram)
 	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
 
-	mux.HandleFunc("GET /v1/key/check", s.keyCheck)
-	mux.HandleFunc("GET /v1/key/logs", s.keyLogs)
+	// HAI TUYẾN NÀY BỊ CHẶN TẦN SUẤT. Chúng là mặt công khai duy nhất của hệ,
+	// và keyCheck còn mở giao dịch GHI qua plans.BuildView.
+	mux.HandleFunc("GET /v1/key/check", s.chặnCôngKhai(s.keyCheck))
+	mux.HandleFunc("GET /v1/key/logs", s.chặnCôngKhai(s.keyLogs))
+	mux.HandleFunc("GET /v1/key/usage", s.chặnCôngKhai(s.keyUsage))
 
-	mux.HandleFunc("POST /webhook/recharge", s.webhookRecharge)
+	// CHẶN TẦN SUẤT CẢ TUYẾN NÀY. Nó là tuyến công khai duy nhất CỘNG TIỀN, và
+	// bí mật của nó tuy so bằng hmac.Equal (không rò theo thời gian) nhưng số
+	// lần thử thì trước bản này không có trần nào.
+	mux.HandleFunc("POST /webhook/recharge", s.chặnCôngKhai(s.webhookRecharge))
 
+	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /ui/background/file", s.uiBackground)
 	mux.HandleFunc("GET /brand", s.brandAsset)

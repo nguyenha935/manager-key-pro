@@ -129,7 +129,18 @@ func Reconcile(in ReconcileInput) Result {
 
 	// Kiểm chéo chiều RA. Số ký tự đã phục vụ là số đo độc lập, đếm ngay khi
 	// khung đi qua, nên nó bắt được lời khai hụt.
-	if in.ServedChars > 0 && raw.Output > 0 &&
+	// KHÔNG đòi raw.Output > 0 nữa. "Khai 0" là khai hụt TỆ NHẤT, không phải
+	// ngoại lệ: vế gác cũ cho một nhà cung cấp khai output_tokens: 0 sau khi đã
+	// gửi hàng nghìn ký tự đi qua toàn bộ phép kiểm chéo, và chiều ra của lượt
+	// ấy miễn phí. Đo trên dữ liệu thật: 20 dòng chốt khai ra 0 trong khi đã
+	// phục vụ hơn 500 ký tự, tổng 250.719 ký tự.
+	//
+	// SÀN là chính MinCharsPerOutputToken. Dưới ngần ấy ký tự thì
+	// ServedChars/MinCharsPerOutputToken bằng 0 và không có gì chứng minh được
+	// một token nào - đó là hình dạng của luồng đứt ngay sau khung mở đầu, đo
+	// được 948 dòng có 1 tới 11 ký tự. Viết sàn ra mặt chứ không dựa vào phép
+	// chia nguyên tự cho 0, để người đọc sau thấy ngưỡng là một lựa chọn.
+	if in.ServedChars >= MinCharsPerOutputToken &&
 		raw.Output < in.ServedChars/MinCharsPerOutputToken {
 		raw.Output = estimateFromChars(in.ServedChars, in.Ratio.Output)
 		raw.Total = 0

@@ -38,6 +38,11 @@ type App struct {
 	Secret  []byte
 	Started int64
 
+	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Nó đi ra /health
+	// để người vận hành thấy ở MỌI trang, chứ không chỉ một dòng log lúc khởi
+	// động - một dòng log là cách lỗi này sống được nhiều ngày mà không ai hay.
+	SecretFault string
+
 	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Đây là
 	// callback DUY NHẤT máy chủ cho phép, và nó KHÔNG mang danh sách model, nên
 	// model phải lấy riêng qua cổng loopback.
@@ -61,6 +66,31 @@ type Management interface {
 	Handle(payload []byte) ([]byte, error)
 }
 
+// đọcKhoáMãHoá giải khoá mã hoá rồi hỏi thẳng dữ liệu xem nó có khớp, và trả
+// về câu nói lý do khi không dùng được.
+//
+// Khoá mã hoá PHẢI đi qua phép giải, không ép kiểu thẳng. Cấu hình ghi 64 ký tự
+// hex, và ép kiểu thẳng cho ra 64 byte trong khi phép mã hoá chỉ nhận 32: trên
+// bản chạy thật, tạo key và lộ lại key đều hỏng, còn công cụ dòng lệnh thì chạy
+// được vì nó tự giải đúng. Hai phép giải khác nhau ở hai nơi chính là cách lỗi
+// đó sống sót.
+//
+// Và khoá ĐỌC ĐƯỢC vẫn có thể là khoá sai: đúng 32 byte mà không phải khoá đã
+// bọc dữ liệu. Phép gác theo độ dài không bắt được ca ấy, nên hỏi dữ liệu.
+//
+// Tách khỏi Boot để phép kiểm gọi tới được: Boot mở cổng người dùng, gắn tuyến
+// quản trị, và kết thúc bằng một lượt làm tươi có gọi mạng.
+func đọcKhoáMãHoá(db *store.DB, raw string) ([]byte, string) {
+	secret, errSecret := crypto.ParseSecret(raw)
+	if errSecret != nil {
+		return nil, errSecret.Error()
+	}
+	if errKhoá := keys.KiemKhoa(db, secret); errKhoá != nil {
+		return secret, errKhoá.Error()
+	}
+	return secret, ""
+}
+
 // Boot mở cơ sở dữ liệu và dựng mọi thứ. Gọi lại là không làm gì.
 //
 // Việc duy nhất chạy lúc khởi động là những việc có chi phí cố định: mở tệp,
@@ -81,20 +111,15 @@ func (a *App) Boot(cfg config.Config) error {
 	}
 	a.DB = db
 	a.Cfg = cfg
-	// Khoá mã hoá PHẢI đi qua phép giải, không ép kiểu thẳng. Cấu hình ghi 64 ký
-	// tự hex, và ép kiểu thẳng cho ra 64 byte trong khi phép mã hoá chỉ nhận 32:
-	// trên bản chạy thật, tạo key và lộ lại key đều hỏng, còn công cụ dòng lệnh
-	// thì chạy được vì nó tự giải đúng. Hai phép giải khác nhau ở hai nơi chính
-	// là cách lỗi đó sống sót.
-	//
 	// Khoá hỏng KHÔNG chặn khởi động: phần lớn hệ thống vẫn chạy được mà không
 	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
 	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
-	secret, errSecret := crypto.ParseSecret(cfg.EncryptionKey)
-	if errSecret != nil {
-		log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errSecret)
-	}
+	secret, fault := đọcKhoáMãHoá(db, cfg.EncryptionKey)
 	a.Secret = secret
+	a.SecretFault = fault
+	if fault != "" {
+		log.Printf("[mkp] %s; tạo key và lộ lại key sẽ không dùng được", fault)
+	}
 	a.Started = store.Now()
 
 	a.Engine = &request.Engine{
@@ -239,6 +264,17 @@ func (a *App) refreshLoop() {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
 		}
 		a.measureRatios()
+		// DỌN PHIÊN HẾT HẠN. account.DeleteExpiredSessions từng KHÔNG có người
+		// gọi nào, trong khi comment của gói sessions nói "vòng dọn chạy theo
+		// giờ" - vòng ấy không tồn tại, nên bảng sessions phình vô hạn: một
+		// hàng mỗi lần đăng nhập, không bao giờ bị xoá kể cả sau expires_at.
+		// Không có hệ quả xác thực vì SessionByToken vẫn lọc expires_at > now;
+		// đây là dọn rác, và vòng sáu giờ này đúng là chỗ của nó.
+		if n, err := account.DeleteExpiredSessions(a.DB); err != nil {
+			log.Printf("[mkp] dọn phiên hết hạn: %v", err)
+		} else if n > 0 {
+			log.Printf("[mkp] đã dọn %d phiên hết hạn", n)
+		}
 	}
 }
 

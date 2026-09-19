@@ -9,6 +9,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -167,6 +168,11 @@ func keysDelete(a *App, c *Ctx) (any, error) {
 	if errID != nil {
 		return nil, errID
 	}
+	// Bộ đếm rate limit trong bộ nhớ giữ dấu vết theo mã key. Xoá key mà
+	// không quên dấu vết là để lại một hàng sống mãi trong bộ nhớ, và nếu một
+	// key mới trùng mã thì nó thừa hưởng số lần gọi của key đã xoá. Comment
+	// của policy.Forget dặn đúng điều này, và trước bản này không ai gọi nó.
+	defer policy.Forget(id)
 	if errDelete := keys.Delete(a.DB, id); errDelete != nil {
 		return nil, errDelete
 	}
@@ -180,6 +186,13 @@ func keysUpdate(a *App, c *Ctx) (any, error) {
 	}
 	if in.ID == "" {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
+	}
+	// Chủ mới phải tồn tại. Cùng phép canh mà đường tạo key đã làm: thiếu nó
+	// thì một user_id gõ sai biến key thành key không có chủ đọc được.
+	if in.UserID != "" {
+		if _, errUser := lookupUser(a, in.UserID); errUser != nil {
+			return nil, errUser
+		}
 	}
 	if errUpdate := keys.Update(a.DB, in.ID, in.toCreate()); errUpdate != nil {
 		return nil, errUpdate
@@ -200,6 +213,10 @@ func keysStatus(a *App, c *Ctx) (any, error) {
 	if errStatus != nil {
 		return nil, errStatus
 	}
+	if status != keys.StatusActive {
+		// Key bị tắt hoặc bị khoá thì bộ đếm của nó không còn nghĩa gì.
+		defer policy.Forget(id)
+	}
 	if errSet := keys.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
@@ -216,6 +233,24 @@ func keysReveal(a *App, c *Ctx) (any, error) {
 		return nil, errReveal
 	}
 	return map[string]any{"id": id, "plaintext": plaintext}, nil
+}
+
+// keysRegenerate đổi CHUỖI của key mà giữ nguyên key.
+//
+// Đây là việc cần khi chuỗi bị lộ, và nó KHÁC xoá key rồi tạo key mới: xem
+// comment của keys.Regenerate về chỗ lịch sử trỏ tới. Chuỗi nguyên văn trả về
+// đúng một lần ở đây; sau đó chỉ còn đường lộ lại key.
+func keysRegenerate(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	key, plaintext, errRegen := keys.Regenerate(a.DB, a.Secret, id)
+	if errRegen != nil {
+		return nil, errRegen
+	}
+	return map[string]any{"id": key.ID, "plaintext": plaintext,
+		"masked": key.Masked()}, nil
 }
 
 // ---------------------------------------------------- ràng buộc credential

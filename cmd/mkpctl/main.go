@@ -36,6 +36,8 @@ func main() {
 		err = createUser(os.Args[2:])
 	case "create-key":
 		err = createKey(os.Args[2:])
+	case "rotate-secret":
+		err = rotateSecret(os.Args[2:])
 	case "import-legacy":
 		err = importLegacy(os.Args[2:])
 	default:
@@ -55,6 +57,7 @@ func usage() {
   mkpctl create-user   --db <tệp> --username <tên> --password <mật khẩu> [--balance <micro-credit>]
   mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã> [--name <tên>]
   mkpctl import-legacy --db <tệp mới> --from <tệp cũ>
+  mkpctl rotate-secret --db <tệp> --old-secret-env <TÊN> --new-secret-env <TÊN> [--dry-run]
 
 Khoá mã hoá chỉ nhận qua biến môi trường: --secret-env nhận TÊN biến, không
 nhận giá trị.

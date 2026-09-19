@@ -276,7 +276,7 @@ func (s *Server) meSetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ttl := s.settingInt(settingSessionTTLDays, defaultSessionTTLDays)
-	token, errSession := account.CreateSession(s.db, who.User.ID, clientIP(r), r.UserAgent(), ttl)
+	token, errSession := account.CreateSession(s.db, who.User.ID, s.clientIP(r), r.UserAgent(), ttl)
 	if errSession != nil {
 		fail(w, errSession)
 		return
