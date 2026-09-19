@@ -36,17 +36,20 @@ import (
 // phải bật tắt được ngay từ trang quản trị: một lần khởi động lại plugin là
 // một lần ngắt phục vụ mọi khách đang gọi.
 const (
-	settingPortalPath            = "portal_path"
-	settingPortalPublicURL       = "portal_public_url"
-	settingRegistrationOpen      = "registration_open"
-	settingRequireApproval       = "require_approval"
-	settingMinPasswordLen        = "min_password_len"
-	settingLoginLockAfter        = "login_lock_after"
-	settingSessionTTLDays        = "session_ttl_days"
-	settingTelegramBotToken      = "telegram_bot_token"
-	settingTelegramWebhookSecret = "telegram_webhook_secret"
-	settingTunnelMode            = "tunnel_mode"
-	settingTunnelBinary          = "tunnel_binary"
+	settingPortalPath       = "portal_path"
+	settingPortalPublicURL  = "portal_public_url"
+	settingRegistrationOpen = "registration_open"
+	settingRequireApproval  = "require_approval"
+	// settingRegistrationRequireInvite bật chế độ chỉ nhận người có mã giới
+	// thiệu hợp lệ. Mặc định TẮT, nên bản đang chạy không đổi hành vi.
+	settingRegistrationRequireInvite = "registration_require_invite"
+	settingMinPasswordLen            = "min_password_len"
+	settingLoginLockAfter            = "login_lock_after"
+	settingSessionTTLDays            = "session_ttl_days"
+	settingTelegramBotToken          = "telegram_bot_token"
+	settingTelegramWebhookSecret     = "telegram_webhook_secret"
+	settingTunnelMode                = "tunnel_mode"
+	settingTunnelBinary              = "tunnel_binary"
 )
 
 // Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường
@@ -186,10 +189,12 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /auth/register", s.authRegister)
-	mux.HandleFunc("POST /auth/login", s.authLogin)
+	// Ba tuyến ĐI VÀO bị đếm lượt; đăng xuất thì không, nó không tốn gì và
+	// chặn nó chỉ làm người đang đăng nhập không ra được.
+	mux.HandleFunc("POST /auth/register", s.chặnXácThực(s.authRegister))
+	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
 	mux.HandleFunc("POST /auth/logout", s.authLogout)
-	mux.HandleFunc("POST /auth/telegram", s.authTelegram)
+	mux.HandleFunc("POST /auth/telegram", s.chặnXácThực(s.authTelegram))
 
 	mux.HandleFunc("GET /me", s.meProfile)
 	mux.HandleFunc("GET /me/wallet", s.meWallet)
@@ -210,6 +215,7 @@ func (s *Server) routes() *http.ServeMux {
 
 	mux.HandleFunc("POST /me/keys/update", s.meKeyUpdate)
 	mux.HandleFunc("POST /me/keys/reveal", s.meKeyReveal)
+	mux.HandleFunc("POST /me/keys/regenerate", s.meKeyRegenerate)
 	mux.HandleFunc("POST /me/keys/packages/priority", s.mePackagePriority)
 	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
 	mux.HandleFunc("POST /me/orders", s.meBuy)

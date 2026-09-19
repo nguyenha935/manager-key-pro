@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -53,6 +55,10 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 	userA, userB := h.userID(clientA), h.userID(clientB)
 
 	keyB := h.makeKey(userB, "key cua B")
+	chuỗiB, errChuỗi := keys.Reveal(h.db, testSecret, keyB.ID)
+	if errChuỗi != nil {
+		t.Fatalf("đọc chuỗi key của B: %v", errChuỗi)
+	}
 	// Gói có thật, để cửa mua hàng trượt vì QUYỀN SỞ HỮU chứ không vì một mã
 	// gói không tồn tại: một phép kiểm trượt vì lý do khác thì nó không canh gì.
 	pkg := h.makePackage("goi thu", 1_000_000)
@@ -72,8 +78,13 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 	}{
 		{"chi tiết key của B", "GET", "/me/keys/detail?id=" + keyB.ID, nil},
 		{"nhật ký lọc theo key của B", "GET", "/me/logs?key_id=" + keyB.ID, nil},
-		{"chi tiết request của B", "GET", "/me/logs/detail?request_id=req_cua_b", nil},
+		// KHÔNG liệt kê /me/logs/detail: tuyến ấy đã bị xoá, nên ServeMux trả 404
+		// vì không có tuyến chứ không vì kiểm quyền - một hàng xanh vì lý do
+		// khác là một hàng không canh gì. Việc tuyến đó còn bị xoá do phép kiểm
+		// riêng canh.
 		{"lộ lại key của B", "POST", "/me/keys/reveal", map[string]string{"id": keyB.ID}},
+		{"đổi chuỗi key của B", "POST", "/me/keys/regenerate",
+			map[string]string{"id": keyB.ID}},
 		{"gỡ gói trên key của B", "POST", "/me/keys/packages/remove",
 			map[string]string{"key_id": keyB.ID, "group_id": "grp_bat_ky"}},
 		{"đổi thứ tự gói trên key của B", "POST", "/me/keys/packages/priority",
@@ -88,6 +99,13 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 		if status != http.StatusNotFound {
 			t.Errorf("%s: A nhận %d %v, phải là 404", c.name, status, body)
 		}
+	}
+
+	// Chuỗi key của B phải còn hiệu lực. Một lời gọi đổi chuỗi bị từ chối mà
+	// vẫn kịp ghi thì key của B chết hẳn: không ai gọi được nữa, và chủ nó
+	// không hề biết vì sao.
+	if _, errBăm := keys.ByHash(h.db, crypto.HashKey(chuỗiB)); errBăm != nil {
+		t.Fatalf("chuỗi key của B mất hiệu lực sau khi A thử đổi: %v", errBăm)
 	}
 
 	// Tên key của B phải còn nguyên: một lời gọi bị từ chối mà vẫn kịp ghi là

@@ -19,6 +19,20 @@ const settingPublicRPM = "public_check_rpm"
 // bao giờ tới gần con số ấy, còn một vòng lặp dò key thì chạm ngay.
 const DefaultPublicRPM = 30
 
+// settingPublicAuthRPM là trần cho ba tuyến xác thực công khai. 0 là bỏ chặn.
+const settingPublicAuthRPM = "public_auth_rpm"
+
+// DefaultPublicAuthRPM là trần mặc định cho nhóm xác thực.
+//
+// Thấp hơn nhóm kiểm key vì mỗi lượt ở đây đắt hơn NHIỀU: xác thực mật khẩu
+// chạy Argon2id với m=64MiB. Không có trần thì bất kỳ ai cũng bắt được máy chủ
+// cấp 64 MiB cho mỗi lượt thử, và đó là một đường làm cạn bộ nhớ chứ không chỉ
+// là một đường dò mật khẩu.
+//
+// 10 lượt một phút: một người gõ sai mật khẩu vài lần không tới gần con số ấy,
+// còn một vòng lặp dò tên hay dò mật khẩu thì chạm ngay.
+const DefaultPublicAuthRPM = 10
+
 // cửaSổChặn là bề rộng cửa sổ đếm, một phút.
 const cửaSổChặn int64 = 60_000
 
@@ -84,22 +98,43 @@ func (b *bộĐếmChặn) nhận(khoá string, trần int, bâyGiờ int64) boo
 	return true
 }
 
-// chặnCôngKhai bọc một tuyến công khai bằng bộ đếm theo địa chỉ.
+// chặnCôngKhai bọc một tuyến kiểm key công khai bằng bộ đếm theo địa chỉ.
 //
 // Đếm theo ĐỊA CHỈ chứ không theo chuỗi key: một vòng lặp dò key đổi chuỗi key
 // ở mỗi lượt, nên đếm theo key thì nó không bao giờ chạm trần.
 func (s *Server) chặnCôngKhai(next http.HandlerFunc) http.HandlerFunc {
+	return s.chặnNhóm("check", settingPublicRPM, DefaultPublicRPM,
+		"quá nhiều lượt kiểm tra từ địa chỉ này, thử lại sau một phút", next)
+}
+
+// chặnXácThực bọc ba tuyến đăng nhập và đăng ký.
+//
+// XÔ ĐẾM RIÊNG, không dùng chung với nhóm kiểm key. Phép kiểm của nhóm kiểm key
+// nói đúng rằng hai tuyến CÙNG LOẠI phải chung một cửa sổ, vì tách ra là cho
+// phép gấp đôi. Nhưng đây là loại khác: dùng chung thì một người dán key kiểm
+// tra vài chục lượt sẽ tự khoá luôn đường đăng nhập của chính mình, và trần
+// của hai nhóm cũng khác nhau vì chi phí mỗi lượt khác nhau.
+func (s *Server) chặnXácThực(next http.HandlerFunc) http.HandlerFunc {
+	return s.chặnNhóm("auth", settingPublicAuthRPM, DefaultPublicAuthRPM,
+		"quá nhiều lượt từ địa chỉ này, thử lại sau một phút", next)
+}
+
+// chặnNhóm đếm lượt theo cặp (nhóm, địa chỉ).
+//
+// Câu trả lời KHÔNG nói gì về tài khoản: nó đếm theo địa chỉ, nên nó giống hệt
+// nhau dù tên có tồn tại hay không.
+func (s *Server) chặnNhóm(nhóm, khoáCàiĐặt string, mặcĐịnh int,
+	câu string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		trần := DefaultPublicRPM
-		if raw := strings.TrimSpace(s.setting(settingPublicRPM, "")); raw != "" {
+		trần := mặcĐịnh
+		if raw := strings.TrimSpace(s.setting(khoáCàiĐặt, "")); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
 				trần = n
 			}
 		}
-		if !s.chặn.nhận(clientIP(r), trần, store.Now()) {
+		if !s.chặn.nhận(nhóm+":"+s.clientIP(r), trần, store.Now()) {
 			w.Header().Set("Retry-After", "60")
-			writeErr(w, http.StatusTooManyRequests,
-				"quá nhiều lượt kiểm tra từ địa chỉ này, thử lại sau một phút")
+			writeErr(w, http.StatusTooManyRequests, câu)
 			return
 		}
 		next(w, r)

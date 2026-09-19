@@ -66,6 +66,31 @@ type Management interface {
 	Handle(payload []byte) ([]byte, error)
 }
 
+// đọcKhoáMãHoá giải khoá mã hoá rồi hỏi thẳng dữ liệu xem nó có khớp, và trả
+// về câu nói lý do khi không dùng được.
+//
+// Khoá mã hoá PHẢI đi qua phép giải, không ép kiểu thẳng. Cấu hình ghi 64 ký tự
+// hex, và ép kiểu thẳng cho ra 64 byte trong khi phép mã hoá chỉ nhận 32: trên
+// bản chạy thật, tạo key và lộ lại key đều hỏng, còn công cụ dòng lệnh thì chạy
+// được vì nó tự giải đúng. Hai phép giải khác nhau ở hai nơi chính là cách lỗi
+// đó sống sót.
+//
+// Và khoá ĐỌC ĐƯỢC vẫn có thể là khoá sai: đúng 32 byte mà không phải khoá đã
+// bọc dữ liệu. Phép gác theo độ dài không bắt được ca ấy, nên hỏi dữ liệu.
+//
+// Tách khỏi Boot để phép kiểm gọi tới được: Boot mở cổng người dùng, gắn tuyến
+// quản trị, và kết thúc bằng một lượt làm tươi có gọi mạng.
+func đọcKhoáMãHoá(db *store.DB, raw string) ([]byte, string) {
+	secret, errSecret := crypto.ParseSecret(raw)
+	if errSecret != nil {
+		return nil, errSecret.Error()
+	}
+	if errKhoá := keys.KiemKhoa(db, secret); errKhoá != nil {
+		return secret, errKhoá.Error()
+	}
+	return secret, ""
+}
+
 // Boot mở cơ sở dữ liệu và dựng mọi thứ. Gọi lại là không làm gì.
 //
 // Việc duy nhất chạy lúc khởi động là những việc có chi phí cố định: mở tệp,
@@ -86,29 +111,14 @@ func (a *App) Boot(cfg config.Config) error {
 	}
 	a.DB = db
 	a.Cfg = cfg
-	// Khoá mã hoá PHẢI đi qua phép giải, không ép kiểu thẳng. Cấu hình ghi 64 ký
-	// tự hex, và ép kiểu thẳng cho ra 64 byte trong khi phép mã hoá chỉ nhận 32:
-	// trên bản chạy thật, tạo key và lộ lại key đều hỏng, còn công cụ dòng lệnh
-	// thì chạy được vì nó tự giải đúng. Hai phép giải khác nhau ở hai nơi chính
-	// là cách lỗi đó sống sót.
-	//
 	// Khoá hỏng KHÔNG chặn khởi động: phần lớn hệ thống vẫn chạy được mà không
 	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
 	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
-	secret, errSecret := crypto.ParseSecret(cfg.EncryptionKey)
-	if errSecret != nil {
-		log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errSecret)
-		a.SecretFault = "khoá mã hoá không đọc được"
-	}
+	secret, fault := đọcKhoáMãHoá(db, cfg.EncryptionKey)
 	a.Secret = secret
-	// Khoá ĐỌC ĐƯỢC vẫn có thể là khoá sai: đúng 32 byte mà không phải khoá đã
-	// bọc dữ liệu. Phép gác theo độ dài không bắt được ca ấy, nên hỏi thẳng dữ
-	// liệu một câu.
-	if errSecret == nil {
-		if errKhoa := keys.KiemKhoa(db, secret); errKhoa != nil {
-			log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errKhoa)
-			a.SecretFault = errKhoa.Error()
-		}
+	a.SecretFault = fault
+	if fault != "" {
+		log.Printf("[mkp] %s; tạo key và lộ lại key sẽ không dùng được", fault)
 	}
 	a.Started = store.Now()
 

@@ -84,7 +84,7 @@ func (s *Server) webhookRecharge(w http.ResponseWriter, r *http.Request) {
 		fail(w, errRecharge)
 		return
 	}
-	s.audit(userID, "", "portal.wallet.recharge", clientIP(r))
+	s.audit(userID, "", "portal.wallet.recharge", s.clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok", "user_id": userID, "balance": balance, "tx_id": in.TxID,
 	})

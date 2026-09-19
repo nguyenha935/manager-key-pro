@@ -300,6 +300,59 @@ func Reveal(db *store.DB, secret []byte, id string) (string, error) {
 	return plaintext, nil
 }
 
+// Regenerate đổi CHUỖI của một key mà giữ nguyên chính key đó.
+//
+// Dùng khi chuỗi bị lộ. Chuỗi cũ mất hiệu lực NGAY: mọi đường xác thực tra key
+// theo băm ở từng request (ByHash), và máy chủ KHÔNG đệm kết quả xác thực - đã
+// đọc sdk/access/manager.go và internal/pluginhost/adapters_auth.go của bản CPA
+// đang chạy để chắc điều đó, chứ không suy ra.
+//
+// XOÁ RỒI TẠO MỚI KHÔNG PHẢI CÙNG MỘT VIỆC, và đó là lý do hàm này tồn tại.
+// Dòng chốt tiền, hàng log, gói hạn mức, ràng buộc credential đều trỏ về
+// key_id: tạo key mới là bỏ toàn bộ lịch sử, còn đường "tạo mới rồi kéo dữ
+// liệu sang" thì buộc phải viết lại cột key_id của bảng chốt tiền - đúng điều
+// TestChiMotChoDuocGhiBangChotTien cấm thẳng.
+//
+// Đổi: key_hash, key_cipher, key_nonce, prefix, last4, updated_at.
+// Giữ: id, user_id, name, trạng thái, mọi hạn mức, mọi ràng buộc, mọi lịch sử.
+//
+// KHÔNG tự đổi trạng thái. Một key đang tắt mà lộ chuỗi thì vẫn cần chuỗi mới,
+// và bật nó lên là quyết định của người vận hành chứ không phải của hàm này.
+func Regenerate(db *store.DB, secret []byte, id string) (Key, string, error) {
+	if strings.TrimSpace(id) == "" {
+		return Key{}, "", fmt.Errorf("thiếu mã key")
+	}
+	plaintext, err := crypto.GenerateKey()
+	if err != nil {
+		return Key{}, "", fmt.Errorf("sinh key: %w", err)
+	}
+	cipher, nonce, err := crypto.EncryptKey(plaintext, secret)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("mã hoá key: %w", err)
+	}
+	res, err := db.SQL().Exec(`
+		UPDATE keys SET key_hash = ?, key_cipher = ?, key_nonce = ?,
+			prefix = ?, last4 = ?, updated_at = ?
+		 WHERE id = ?`,
+		crypto.HashKey(plaintext), cipher, nonce,
+		crypto.Prefix(plaintext), crypto.Last4(plaintext), store.Now(), id)
+	if err != nil {
+		return Key{}, "", fmt.Errorf("đổi chuỗi key %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Key{}, "", fmt.Errorf("đếm hàng đã sửa: %w", err)
+	}
+	if n == 0 {
+		return Key{}, "", store.ErrNotFound
+	}
+	k, err := ByID(db, id)
+	if err != nil {
+		return Key{}, "", err
+	}
+	return k, plaintext, nil
+}
+
 // SetStatus đổi trạng thái key.
 //
 // Nhận cả 'expired' vì đó là trạng thái hệ tự đóng dấu khi một request tới sau

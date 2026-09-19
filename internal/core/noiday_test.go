@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
 )
 
 // TestHaiHamCoNguoiGoi canh đúng lớp lỗi "tài liệu nói một đằng, mã làm một
@@ -38,5 +40,19 @@ func TestHaiHamCoNguoiGoi(t *testing.T) {
 	if n := strings.Count(string(raw), "policy.Forget("); n < 2 {
 		t.Errorf("api/keys.go gọi policy.Forget %d lần, muốn ít nhất 2"+
 			" (xoá key và đổi trạng thái sang không hoạt động)", n)
+	}
+}
+
+// TestTenTieuDeTinCayKhaiGiongNhau ghim hai hằng số cùng nội dung ở hai gói.
+//
+// Gói portal nằm DƯỚI gói core trong thứ tự phụ thuộc nên nó không import được
+// core, và khoá cài đặt trusted_ip_header phải khai lại ở đó. Hai chuỗi lệch
+// nhau thì cổng người dùng đọc một khoá không ai ghi: nó lặng lẽ không tin tiêu
+// đề nào, mọi người chung một xô đếm tần suất, và IP trong sổ thao tác thành
+// địa chỉ của cloudflared.
+func TestTenTieuDeTinCayKhaiGiongNhau(t *testing.T) {
+	if portal.SettingTrustedIPHeader != SettingTrustedIPHeader {
+		t.Fatalf("portal khai %q, core khai %q",
+			portal.SettingTrustedIPHeader, SettingTrustedIPHeader)
 	}
 }
