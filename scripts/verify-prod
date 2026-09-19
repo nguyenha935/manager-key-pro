@@ -261,6 +261,24 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
+# LƯỢT CÓ KÝ TỰ TRÊN TOKEN NGOÀI DẢI CỦA CHỮ, trong 24 giờ gần nhất.
+#
+# Đo trên log gốc của máy chủ ngày 2026-09-19: thân chỉ có chữ cho 2,59 tới
+# 6,68 ký tự một token vào, còn thân mang ảnh PNG dán base64 cho 11,5 tới 14,7
+# - và chính khoảng đó là dấu của việc đếm cả ảnh như đếm chữ. Từ bản này
+# tokens.MeasureBody trừ phần đính kèm ra, nên con số dưới đây phải tụt về 0
+# cho các lượt mới. Nó là SỐ ĐO chứ chưa phải bất biến: cửa sổ 24 giờ còn chứa
+# các lượt chốt bằng bản cũ, và chỉ sau khi cửa sổ ấy trôi hết thì mới khoá
+# cứng được.
+info "lượt ký tự trên token vượt 9,0 (dấu của đếm cả tệp đính kèm)" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind <> 'released' AND s.token_source = 'upstream'
+	    AND r.request_chars > 5000
+	    AND (s.uncached_input + s.cache_read + s.cache_write) > 0
+	    AND r.request_chars * 1.0
+	        / (s.uncached_input + s.cache_read + s.cache_write) > 9.0
+	    AND s.settled_at > (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000;"
+
 # Lượt mà thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào. Hệ thu
 # giá đầy cho phần thật ra chỉ là đệm đọc, tức THU VƯỢT, và đó là chiều an toàn
 # có chủ đích vì không có lời khai thì không cách nào biết bao nhiêu là đệm.
