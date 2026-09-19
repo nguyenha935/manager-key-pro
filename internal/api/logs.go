@@ -28,13 +28,9 @@ type logRow struct {
 	// SourceFormat là định dạng trình khách đã gọi. Có mặt ở đây vì nó là một
 	// nửa khoá tra tỷ lệ ký tự trên token, và màn hình phải nói được tỷ lệ nào
 	// đã dùng cho chính lượt này.
-	SourceFormat string `json:"source_format"`
-	// HasCacheControl: thân request CÓ xin đệm hay không. Màn hình cần nó để
-	// nói được ca "xin đệm mà nhà cung cấp không khai đệm", tức ca bị thu giá
-	// token vào đầy cho phần rất có thể đã được đệm.
-	HasCacheControl bool   `json:"has_cache_control"`
-	ModelRequested  string `json:"model_requested"`
-	ModelResolved   string `json:"model_resolved"`
+	SourceFormat   string `json:"source_format"`
+	ModelRequested string `json:"model_requested"`
+	ModelResolved  string `json:"model_resolved"`
 	// ModelCloaked là tên nguỵ trang client gửi, rỗng khi client gọi bằng
 	// tên thật. Nó chỉ để nhìn: mọi phép canh đã chạy trên tên đã giải.
 	ModelCloaked string `json:"model_cloaked"`
@@ -116,7 +112,7 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.outcome, v.error_code, v.error_detail, v.http_status,
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
-	v.source_format, v.request_chars, v.served_chars, v.has_cache_control,
+	v.source_format, v.request_chars, v.served_chars,
 	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
@@ -129,13 +125,12 @@ const logFrom = `FROM request_view v `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
-		r               logRow
-		stream          int
-		hostMatched     int
-		sourceFormat    string
-		hasCacheControl int64
-		requestChars    int64
-		servedChars     int64
+		r            logRow
+		stream       int
+		hostMatched  int
+		sourceFormat string
+		requestChars int64
+		servedChars  int64
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.ModelCloaked, &r.Provider,
@@ -145,7 +140,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
-		&sourceFormat, &requestChars, &servedChars, &hasCacheControl,
+		&sourceFormat, &requestChars, &servedChars,
 		&r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
@@ -157,7 +152,6 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	// nên sửa tỷ lệ ở gói tokens không làm màn hình đổi theo: đúng kiểu hai
 	// bảng đọc hai công thức mà gói ấy sinh ra để chấm dứt.
 	r.SourceFormat = sourceFormat
-	r.HasCacheControl = hasCacheControl != 0
 	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
 	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
 	if r.AuthLabel == "" {

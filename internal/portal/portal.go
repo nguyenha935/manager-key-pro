@@ -196,7 +196,11 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /me/keys", s.meKeys)
 	mux.HandleFunc("GET /me/keys/detail", s.meKeyDetail)
 	mux.HandleFunc("GET /me/logs", s.meLogs)
-	mux.HandleFunc("GET /me/logs/detail", s.meLogDetail)
+	// KHÔNG có tuyến chi tiết log cho người dùng. Chi tiết là của admin;
+	// trang người dùng dùng CHUNG một hệ log, chỉ ẩn cột theo cài đặt của
+	// người vận hành. Tuyến cũ trả logRow THÔ (không qua restrictLogs) cùng
+	// các dòng chốt có cả provider và hệ số giá, và giao diện chưa từng gọi
+	// nó - một cửa mở mà không ai dùng.
 	mux.HandleFunc("GET /me/stats", s.meStats)
 	mux.HandleFunc("GET /me/usage", s.meUsage)
 	mux.HandleFunc("GET /me/packages", s.mePackages)
