@@ -125,7 +125,7 @@ func TestKhongLamMoiVanPhucVuDung(t *testing.T) {
 	}
 }
 
-// TestHaiRequestSongSongKhongCungResetHaiLan canh tính nguyên tử.
+// TestHaiLuotTruQuaRanhGioiCongDonVoiNhau canh tính nguyên tử.
 //
 // Hai lượt trừ liên tiếp qua cùng một ranh giới phải cộng dồn với nhau, chứ
 // không được lượt nào cũng tự coi mình là lượt đầu của cửa sổ mới.
@@ -150,7 +150,7 @@ func TestHaiLuotTruQuaRanhGioiCongDonVoiNhau(t *testing.T) {
 	}
 }
 
-// TestSoConDocLaiDungBangTongSoSauKhiVuotRanhGioi canh sổ và con số lưu không
+// TestSoSoVaConSoLuuKhopSauKhiVuotRanhGioi canh sổ và con số lưu không
 // rời nhau, vì đó là bất biến verify-prod canh trên máy thật.
 func TestSoSoVaConSoLuuKhopSauKhiVuotRanhGioi(t *testing.T) {
 	db := newTestDB(t)

@@ -69,7 +69,7 @@ func TestDungDanKhongPhuThuocVaoLuotLamMoi(t *testing.T) {
 	}
 }
 
-// TestCuaSoDongLaiThiVanChan canh chiều ngược, để phép sửa không thành lỗ hổng:
+// TestCanHanMucTrongCuaSoDangChayThiVanChan canh chiều ngược, để phép sửa không thành lỗ hổng:
 // tiêu hết trong CHÍNH cửa sổ đang chạy thì vẫn phải bị chặn.
 func TestCanHanMucTrongCuaSoDangChayThiVanChan(t *testing.T) {
 	h := newHarness(t)

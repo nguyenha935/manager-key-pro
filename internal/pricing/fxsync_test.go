@@ -70,7 +70,7 @@ func TestLayDuocTyGiaTuNguonChinh(t *testing.T) {
 	}
 }
 
-// TestTrangLoiTraHai Tram Khong Lot: nguồn chính trả 200 kèm thân lỗi.
+// TestTrangLoiTraHaiTramKhongLot: nguồn chính trả 200 kèm thân lỗi.
 func TestTrangLoiTraHaiTramKhongLot(t *testing.T) {
 	db := newDB(t)
 	calls := fakeFX(t, map[string]string{

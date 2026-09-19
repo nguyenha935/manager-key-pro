@@ -91,7 +91,7 @@ func TestGoiChuKyHetHanTuLamMoiNgayTaiCongVao(t *testing.T) {
 	}
 }
 
-// TestGoiChuKyHetHanThatSuThiVanChan canh chiều ngược lại, để phép sửa không
+// TestGoiChuKyConHanMaCanHanMucThiVanChan canh chiều ngược lại, để phép sửa không
 // biến thành một lỗ hổng.
 //
 // Làm mới chu kỳ KHÔNG được biến một gói đã dùng hết thành gói còn chỗ trong
@@ -116,7 +116,7 @@ func TestGoiChuKyConHanMaCanHanMucThiVanChan(t *testing.T) {
 	}
 }
 
-// TestLamMoiChuKyKhongXoaSoCuaChuKyTruoc canh rằng phép làm mới ở cổng vào ghi
+// TestLamMoiChuKyChiGhiMotDauMocDuNhieuRequest canh rằng phép làm mới ở cổng vào ghi
 // đúng một dòng mốc vào sổ, không nhiều hơn.
 //
 // Bốn request cùng lúc đi qua một ranh giới chu kỳ thì chỉ MỘT lượt làm mới

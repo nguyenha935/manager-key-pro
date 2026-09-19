@@ -62,6 +62,21 @@ def frames(body: str):
             continue
 
 
+# KỊCH BẢN NÀY VIẾT CHO LƯỢC ĐỒ TRƯỚC ĐỢT VIẾT LẠI, và chưa chuyển sang lược đồ
+# hiện tại. Câu truy vấn dưới đọc bảng `request_logs` với cột `response_body` và
+# `outcome = 'succeeded'`; trên lược đồ v12 không có bảng nào tên như vậy, không
+# cột nào tên `response_body`, và outcome nhận giá trị `ok` hoặc `failed`. Chạy
+# nguyên bản này là lỗi ngay câu đầu.
+#
+# GIỮ LẠI vì đầu ra của nó đang sống: `internal/tokens/testdata/frames` là
+# nguyên liệu của replay_test.go và ratio_test.go, và một bộ fixture không có
+# kịch bản sinh thì không ai biết nó từ đâu ra. Cần sinh lại thì viết lại câu
+# truy vấn theo `requests` cộng `request_bodies` trước đã.
+#
+# Một sửa đổi treo trong cây làm việc ngày 2026-09-20 đặt ngưỡng cắt 65000 để
+# đánh dấu mẫu bị cắt. Đã bỏ, vì đo được trần cắt thật là maxExcerpt = 32*1024
+# = 32768: thân dài nhất trong dữ liệu đúng 32768, có 32 hàng chạm trần, và 0
+# hàng nào tới 65000. Ngưỡng ấy không bao giờ chạm được.
 def main():
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     rows = con.execute("""
