@@ -75,6 +75,17 @@ for page in internal/web/admin.html internal/portal/portal.html internal/webshar
 done
 echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widget)"
 
+say "không kịch bản nào gọi CLI sqlite3"
+# CLI sqlite3 KHÔNG còn trên máy phục vụ: apt-get autoremove --purge dọn nó
+# theo cùng đợt xoá CloudPanel ngày 2026-09-19, và luật là không cài thêm gói.
+# Mọi câu hỏi dữ liệu đi qua scripts/sqlq (module sqlite3 của python3, có sẵn).
+# scripts/sqlq là chỗ duy nhất được nhắc cái tên ấy.
+if grep -rnE '(^|[;&|({]|\$\()[[:space:]]*sqlite3[[:space:]]' scripts/ --exclude=sqlq; then
+	echo "   kịch bản trên còn gọi CLI sqlite3, hãy dùng scripts/sqlq" >&2
+	exit 1
+fi
+echo "   sạch (mọi câu hỏi dữ liệu đi qua scripts/sqlq)"
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

@@ -10,7 +10,11 @@ set -Eeuo pipefail
 DB=${DB:-/root/cliproxyapi/mkp.db}
 SINCE=${SINCE:-0}   # mili giây; 0 là xét toàn bộ
 
-q() { sqlite3 -readonly "file:$DB?mode=ro" "$1"; }
+# Hỏi qua scripts/sqlq, không qua CLI sqlite3: CLI ấy không còn trên máy và
+# luật là không cài thêm gói. sqlq in ra đúng khuôn của CLI ở chế độ list, nên
+# mọi phép so bên dưới không phải đổi gì.
+SQLQ="$(cd "$(dirname "$0")" && pwd)/sqlq"
+q() { "$SQLQ" "$DB" "$1"; }
 
 fail=0
 check() {
