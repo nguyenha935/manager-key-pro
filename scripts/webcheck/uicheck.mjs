@@ -230,11 +230,19 @@ else {
 // ---------------------------------------------- modal chi tiết log
 /* Mở chi tiết của một lượt ĐÃ CHỐT: lượt đang chạy chưa có số nào để đối chiếu,
  * nên bảng ba nguồn của nó không nói được gì và hai câu mới không có căn cứ. */
-const ridChiTiet = await page.evaluate(async () => {
+const chonChiTiet = await page.evaluate(async () => {
   const r = await apiGet('/logs?limit=200');
-  const l = (r.logs || []).find(x => Number(x.total_tokens || 0) > 0);
-  return l ? l.request_id : '';
+  const cand = (r.logs || []).filter(x => Number(x.total_tokens || 0) > 0);
+  /* ƯU TIÊN dòng CÓ ghi chú trong sổ: hàng canh luật viết hoa đọc đúng những
+   * đoạn ấy, và trên một dòng không ghi chú nó sẽ xanh mà không đo gì. */
+  for (const l of cand.slice(0, 15)) {
+    const d = await apiGet('/logs/attempts?request_id=' + encodeURIComponent(l.request_id));
+    if ((d.settlements || []).some(x => x.token_note)) return {rid: l.request_id, note: true};
+  }
+  return {rid: cand.length ? cand[0].request_id : '', note: false};
 });
+const ridChiTiet = chonChiTiet.rid;
+if (!chonChiTiet.note) console.log('BỎ QUA  luật viết hoa ghi chú: 15 dòng đầu không dòng nào có ghi chú trong sổ');
 if (ridChiTiet) await page.evaluate(id => logDetail(id), ridChiTiet);
 else await page.evaluate(() => document.querySelector('table tbody tr')?.click());
 await page.waitForTimeout(2500);
@@ -242,15 +250,33 @@ await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
 ok('modal nói rõ không chia được ra đệm', /KHÔNG chia được ra đệm/i.test(modal));
-/* CÂU NÓI RÕ TỶ LỆ. Không có nó thì "Lệch 40%" là một lời phán không căn cứ:
- * người đọc không biết con số ước lượng chia cho bao nhiêu, hay tỷ lệ ấy là số
- * đo của chính model này hay của bản chung. */
-ok('modal nói rõ tỷ lệ ký tự trên token đã dùng',
-   /chia theo tỷ lệ/i.test(modal) && /ký tự một token vào/i.test(modal),
-   (modal.match(/Plugin đếm chia theo tỷ lệ[^.]{0,120}/) || ['(không thấy)'])[0]);
+/* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
+ * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
+ * biết con số ước lượng chia cho bao nhiêu. */
+const nhanDem = await page.evaluate(() => {
+  const h = [...document.querySelectorAll('.dialog-body tr')]
+    .find(r => /Plugin đếm/.test(r.innerText));
+  return h ? h.innerText.replace(/\s+/g, ' ') : '';
+});
+ok('nhãn hàng Plugin đếm nói rõ tỷ lệ đã chia',
+   /Ký tự chia/.test(nhanDem) && /[\d,]+ vào/.test(nhanDem) && /[\d,]+ ra/.test(nhanDem),
+   nhanDem.slice(0, 160) || '(không thấy hàng)');
 /* Và nó phải nói NGUỒN của tỷ lệ, tức bậc nào trong thang lùi. */
-ok('câu tỷ lệ nói rõ nguồn của nó',
-   /trung vị của|mặc định dựng trong mã/i.test(modal));
+ok('nhãn tỷ lệ nói rõ nguồn của nó',
+   /trung vị của|trung vị toàn hệ|mặc định dựng trong mã/i.test(nhanDem));
+/* Và KHÔNG được quay lại dạng đoạn văn: modal này đã dài, hai đoạn ấy nói
+ * đúng những điều nhãn hàng và ghi chú trong sổ đã nói. */
+ok('modal không còn đoạn văn tỷ lệ và đoạn văn đệm',
+   !/Plugin đếm chia theo tỷ lệ/.test(modal) && !/Thân request CÓ xin đệm/.test(modal));
+/* LUẬT VIẾT HOA ĐẦU DÒNG. Chuỗi trong sổ là các mệnh đề viết thường ghép bằng
+ * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. */
+const ghiChu = await page.evaluate(() =>
+  [...document.querySelectorAll('.dialog-body p.note')].map(x => x.innerText.trim()));
+if (chonChiTiet.note) {
+  ok('ghi chú trong modal viết hoa đầu dòng',
+     ghiChu.length > 0 && ghiChu.every(t => !t || t[0] === t[0].toLocaleUpperCase('vi')),
+     ghiChu.map(t => t.slice(0, 60)).join(' | ') || '(dòng có ghi chú mà modal không hiện)');
+}
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 

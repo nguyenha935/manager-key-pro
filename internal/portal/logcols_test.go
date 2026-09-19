@@ -200,3 +200,21 @@ func TestMoiCotKhaiDuTruongHamVeDoc(t *testing.T) {
 		}
 	}
 }
+
+// TestBoMacDinhKhongLoNhaCungCap canh bộ cột MẶC ĐỊNH.
+//
+// Người vận hành trên máy thật đã bỏ cột nhà cung cấp, nhưng một bản cài mới
+// chạy bằng bộ mặc định, và bộ ấy từng bật provider - tức lộ tên nhà bán lại
+// ngay từ lượt đăng nhập đầu tiên. Cột vẫn còn trong danh sách để người vận
+// hành tự bật; nó chỉ không được BẬT SẴN.
+func TestBoMacDinhKhongLoNhaCungCap(t *testing.T) {
+	for _, cột := range DefaultUserLogColumns {
+		if cột == "provider" {
+			t.Errorf("bộ cột mặc định có %q: trang người dùng lộ nhà cung cấp"+
+				" khi người vận hành chưa đặt gì", cột)
+		}
+	}
+	if _, có := logColumnFields["provider"]; !có {
+		t.Error("cột provider mất khỏi danh sách: người vận hành không bật lại được")
+	}
+}

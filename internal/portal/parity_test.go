@@ -167,18 +167,26 @@ func TestTrangNguoiDungVaTrangQuanTriNoiCungMotConSo(t *testing.T) {
 		}
 	}
 
-	// Màn hình chi tiết đọc thẳng dòng chốt, và nó cũng phải nói con số đó.
-	detail := getJSON(t, client, base+"/me/logs/detail?request_id="+requestI)
-	settlements, _ := detail["settlements"].([]any)
-	if len(settlements) != 1 {
-		t.Fatalf("chi tiết thấy %d dòng chốt, muốn 1", len(settlements))
+	// VÀ KHÔNG CÓ TUYẾN CHI TIẾT CHO NGƯỜI DÙNG.
+	//
+	// Con số tiền của người dùng đọc ở CỘT của bảng log - phần trên vừa so
+	// từng con số một - chứ không ở một màn hình chi tiết: chi tiết là của
+	// admin.
+	//
+	// Nó từng trả logRow THÔ - không qua restrictLogs - cùng các dòng chốt có
+	// cả provider và hệ số giá, tức người dùng đọc được nhà cung cấp bất kể
+	// người vận hành cho phép cột nào. Một lệnh cấm không có phép kiểm thì bản
+	// sau ai thêm lại là không ai biết.
+	resp, errDetail := client.Get(base + "/me/logs/detail?request_id=" + requestI)
+	if errDetail != nil {
+		t.Fatalf("gọi tuyến chi tiết: %v", errDetail)
 	}
-	line, _ := settlements[0].(map[string]any)
-	if line["charged_micro"] != float64(wallet+quota) {
-		t.Fatalf("dòng chốt nói đã thu %v, muốn %v", line["charged_micro"], wallet+quota)
+	if errClose := resp.Body.Close(); errClose != nil {
+		t.Errorf("đóng thân trả lời: %v", errClose)
 	}
-	if line["cost_micro"] != float64(cost) {
-		t.Fatalf("dòng chốt nói giá %v, muốn %v", line["cost_micro"], cost)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("/me/logs/detail trả %d, muốn 404: chi tiết log là của admin",
+			resp.StatusCode)
 	}
 }
 

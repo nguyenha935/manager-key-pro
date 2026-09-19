@@ -188,7 +188,12 @@ func (s *Server) đếmRequest(where string, args []any) (int64, error) {
 const settingUserLogColumns = "user_log_columns"
 
 // DefaultUserLogColumns là bộ cột mặc định khi người vận hành chưa đặt.
-var DefaultUserLogColumns = []string{"time", "key", "model", "provider", "result", "latency", "input", "output", "cost"}
+//
+// KHÔNG có "provider". Tên nhà cung cấp là chuyện của người vận hành: nó nói
+// lượt gọi đi qua nhà bán lại nào, tức lộ đường dây đi mua. Bản trước bật nó
+// trong bộ mặc định, nên một bản cài mới lộ ngay từ lượt đăng nhập đầu tiên.
+// Cột vẫn còn trong danh sách để người vận hành tự bật nếu họ muốn.
+var DefaultUserLogColumns = []string{"time", "key", "model", "result", "latency", "input", "output", "cost"}
 
 // logFrameFields là bộ trường LUÔN gửi, bất kể người vận hành tick cột nào.
 //
@@ -296,92 +301,6 @@ func restrictLogs(list []logRow, columns []string) []map[string]any {
 		out = append(out, m)
 	}
 	return out
-}
-
-// settlementRow là một dòng chốt tiền của một request.
-//
-// Đây là chỗ con số tiền SINH RA, nên màn hình chi tiết đọc thẳng nó thay vì
-// cộng lại từ token và bảng giá hiện hành: bảng giá đổi sau đó thì phép cộng
-// lại sẽ ra một con số chưa ai từng bị thu.
-type settlementRow struct {
-	AttemptKey     string  `json:"attempt_key"`
-	Kind           string  `json:"kind"`
-	Model          string  `json:"model"`
-	Provider       string  `json:"provider"`
-	UncachedInput  int64   `json:"uncached_input"`
-	CacheRead      int64   `json:"cache_read"`
-	CacheWrite     int64   `json:"cache_write"`
-	Output         int64   `json:"output"`
-	Reasoning      int64   `json:"reasoning"`
-	TotalTokens    int64   `json:"total_tokens"`
-	Multiplier     float64 `json:"multiplier"`
-	CostMicro      int64   `json:"cost_micro"`
-	ChargedMicro   int64   `json:"charged_micro"`
-	UncoveredMicro int64   `json:"uncovered_micro"`
-	SettledAt      int64   `json:"settled_at"`
-}
-
-func (s *Server) meLogDetail(w http.ResponseWriter, r *http.Request) {
-	who, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	requestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
-	if requestID == "" {
-		writeErr(w, http.StatusBadRequest, "thiếu request_id")
-		return
-	}
-	list, errList := s.queryLogs(" WHERE request_id = ? AND user_id = ?",
-		[]any{requestID, who.User.ID})
-	if errList != nil {
-		fail(w, errList)
-		return
-	}
-	if len(list) == 0 {
-		writeErr(w, http.StatusNotFound, "không tìm thấy")
-		return
-	}
-	settlements, errSettle := s.settlementsOf(requestID)
-	if errSettle != nil {
-		fail(w, errSettle)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"log":         list[0],
-		"settlements": settlements,
-	})
-}
-
-func (s *Server) settlementsOf(requestID string) ([]settlementRow, error) {
-	rows, errQuery := s.db.SQL().Query(`
-		SELECT attempt_key, kind, model, provider,
-		       uncached_input, cache_read, cache_write, output, reasoning, total_tokens,
-		       multiplier, cost_micro,
-		       charged_wallet_micro + charged_quota_micro_equiv AS charged_micro,
-		       uncovered_micro, settled_at
-		  FROM settlements
-		 WHERE request_id = ?
-		 ORDER BY settled_at ASC`, requestID)
-	if errQuery != nil {
-		return nil, fmt.Errorf("đọc dòng chốt: %w", errQuery)
-	}
-	defer func() { _ = rows.Close() }()
-
-	out := make([]settlementRow, 0, 4)
-	for rows.Next() {
-		var row settlementRow
-		if errScan := rows.Scan(&row.AttemptKey, &row.Kind, &row.Model, &row.Provider,
-			&row.UncachedInput, &row.CacheRead, &row.CacheWrite, &row.Output,
-			&row.Reasoning, &row.TotalTokens, &row.Multiplier, &row.CostMicro,
-			&row.ChargedMicro, &row.UncoveredMicro, &row.SettledAt); errScan != nil {
-			return nil, fmt.Errorf("đọc hàng chốt: %w", errScan)
-		}
-		out = append(out, row)
-	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt dòng chốt: %w", errRows)
-	}
-	return out, nil
 }
 
 // ---------------------------------------------------------------- thống kê
