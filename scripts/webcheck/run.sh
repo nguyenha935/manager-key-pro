@@ -114,6 +114,9 @@ say "không trang nào đặt chuỗi key vào URL"
 # kênh đó không có thật.
 node scripts/webcheck/key_in_url.js
 
+say "ô tình trạng phơi trạng thái khoá mã hoá"
+node scripts/webcheck/secret_fault.js
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

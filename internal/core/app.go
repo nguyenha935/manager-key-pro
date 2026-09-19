@@ -38,6 +38,11 @@ type App struct {
 	Secret  []byte
 	Started int64
 
+	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Nó đi ra /health
+	// để người vận hành thấy ở MỌI trang, chứ không chỉ một dòng log lúc khởi
+	// động - một dòng log là cách lỗi này sống được nhiều ngày mà không ai hay.
+	SecretFault string
+
 	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Đây là
 	// callback DUY NHẤT máy chủ cho phép, và nó KHÔNG mang danh sách model, nên
 	// model phải lấy riêng qua cổng loopback.
@@ -93,8 +98,18 @@ func (a *App) Boot(cfg config.Config) error {
 	secret, errSecret := crypto.ParseSecret(cfg.EncryptionKey)
 	if errSecret != nil {
 		log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errSecret)
+		a.SecretFault = "khoá mã hoá không đọc được"
 	}
 	a.Secret = secret
+	// Khoá ĐỌC ĐƯỢC vẫn có thể là khoá sai: đúng 32 byte mà không phải khoá đã
+	// bọc dữ liệu. Phép gác theo độ dài không bắt được ca ấy, nên hỏi thẳng dữ
+	// liệu một câu.
+	if errSecret == nil {
+		if errKhoa := keys.KiemKhoa(db, secret); errKhoa != nil {
+			log.Printf("[mkp] %v; tạo key và lộ lại key sẽ không dùng được", errKhoa)
+			a.SecretFault = errKhoa.Error()
+		}
+	}
 	a.Started = store.Now()
 
 	a.Engine = &request.Engine{

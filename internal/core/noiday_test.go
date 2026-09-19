@@ -18,6 +18,10 @@ func TestHaiHamCoNguoiGoi(t *testing.T) {
 		vìSao string
 	}{
 		{"app.go", "account.DeleteExpiredSessions(", "vòng sáu giờ phải dọn phiên hết hạn"},
+		{"app.go", "keys.KiemKhoa(", "khởi động phải hỏi dữ liệu xem khoá mã hoá có khớp"},
+		{"app.go", "a.SecretFault =", "trạng thái khoá phải ghi lại để phơi ra /health"},
+		{"management.go", "SecretFault: a.SecretFault", "trạng thái khoá phải đi sang tuyến quản trị"},
+		{"../api/system.go", "\"secret_fault\"", "/health phải trả trạng thái khoá"},
 	} {
 		raw, err := os.ReadFile(ca.tệp)
 		if err != nil {

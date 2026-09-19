@@ -61,9 +61,10 @@ func AttachManagement(a *App) {
 		return
 	}
 	a.Mgmt = management{app: &api.App{
-		DB:        a.DB,
-		Secret:    a.Secret,
-		StartedAt: a.Started,
+		DB:          a.DB,
+		Secret:      a.Secret,
+		SecretFault: a.SecretFault,
+		StartedAt:   a.Started,
 		InFlight: func() int {
 			if a.Engine == nil {
 				return 0

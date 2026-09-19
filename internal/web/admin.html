@@ -422,6 +422,14 @@ async function renderHealth(){
   if (!el) return;
   try {
     const h = await apiGet('/health');
+    if (h.secret_fault) {
+      /* Khoá mã hoá không dùng được: tạo key và lộ lại key hỏng, phần còn lại
+       * vẫn chạy. Nói ngay ở ô tình trạng vì nó có mặt trên mọi trang. */
+      el.innerHTML = '<i class="bad"></i>Khoá mã hoá không dùng được';
+      el.title = h.secret_fault;
+      return;
+    }
+    el.title = '';
     el.innerHTML = '<i></i>CPA · schema v'+esc(h.schema_version)+' · '+fmtInt(h.in_flight)+' đang chạy';
   } catch(e){ el.innerHTML = '<i class="bad"></i>Không nối được plugin'; }
 }

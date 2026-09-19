@@ -137,6 +137,14 @@ cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một
 **Đóng request còn treo** — chạy ĐÚNG MỘT LẦN, chỉ đụng những hàng mà tiến
 trình cũ chết giữa chừng để lại. Đây là một việc, không phải một vòng.
 
+**Kiểm khoá mã hoá bằng chính dữ liệu** — `keys.KiemKhoa` giải một hàng key rồi
+băm lại bản rõ và so với `key_hash`. Đây là phép duy nhất bắt được cả ba ca
+khoá không dùng được: rỗng, rác, và ĐÚNG 32 byte mà sai giá trị. `ParseSecret`
+chỉ kiểm độ dài nên không thấy ca thứ ba, và ca thứ ba đã xảy ra thật ngày
+2026-09-19. Khoá hỏng KHÔNG chặn khởi động (xem ghi chú trong `core/app.go`);
+trạng thái đi ra `/health` thành `secret_fault`, và ô tình trạng của trang quản
+trị - có mặt ở mọi trang - chuyển đỏ theo nó.
+
 ## Vòng nền: đúng hai ticker định kỳ
 
 1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
@@ -197,6 +205,19 @@ thật dùng đúng giá trị ấy - ai có kho mã cộng một bản sao `mkp
 toàn bộ key khách đã lưu. Xoay khoá thì dùng `mkpctl rotate-secret`, nó giải
 bằng khoá cũ rồi mã lại bằng khoá mới trong một giao dịch và kiểm lại từng hàng
 trước khi commit.
+
+Chú ý phép gác KHÔNG đối xứng, và đó là có chủ đích: khoá **thiếu** thì từ chối
+khởi động, còn khoá **có mặt mà không dùng được** thì vẫn khởi động và chỉ báo
+ra `/health` (xem `keys.KiemKhoa` ở mục việc lúc khởi động). Lý do ở
+`core/app.go`: chỉ hai tuyến cần khoá, và dừng cả plugin vì hai tuyến là đổi
+một phiền toái lấy một lần ngừng phục vụ.
+
+Thứ tự xoay khoá trên bản chạy thật: sao lưu `mkp.db` và `config.yaml`, dừng
+dịch vụ, `rotate-secret`, ghi khoá mới vào `config.yaml`, **đọc lại và so băm
+giá trị vừa ghi**, rồi chạy lại. Bước so băm không phải thủ tục: ngày
+2026-09-19 kịch bản vá ghi ra chữ rác mà vẫn báo thành công, vì nó chỉ khẳng
+định thay đúng một dòng chứ không khẳng định thay bằng gì. Đường lùi là phục
+hồi CẢ hai bản sao, vì bản mã trong dữ liệu đã đổi.
 
 Dựng ra tệp tạm cùng thư mục rồi ĐỔI TÊN. Không bao giờ ghi đè tệp đang được
 tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì đúng việc đó, mỗi lần

@@ -48,6 +48,9 @@ type App struct {
 	// Secret là khoá mã hoá chuỗi key. Chỉ hai tuyến dùng tới: tạo key và lộ
 	// lại key.
 	Secret []byte
+	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Chỉ để hiện ra ô
+	// tình trạng; gói này không tự đo được, giá trị đi vào từ ngoài.
+	SecretFault string
 	// StartedAt là mốc khởi động, cho ô tình trạng.
 	StartedAt int64
 	// InFlight đếm request đang chạy. Máy trạng thái nằm ở lớp plugin nên con
