@@ -1,0 +1,79 @@
+name: check
+
+# CHẠY TRÊN PR VÀ TRÊN MỌI PUSH NHÁNH, khác build-release chỉ chạy khi đẩy tag.
+#
+# VÌ SAO TỆP NÀY TỒN TẠI. Trước nó, kho không có MỘT phép kiểm nào trong CI:
+# workflow duy nhất chỉ dựng .so rồi tạo release. Hệ quả đo được ngày
+# 2026-09-20: PR gộp 22 commit mà không có check nào để đọc, và một commit làm
+# đỏ `go test` vẫn vào nhánh chính như thường.
+#
+# workflow_call để build-release gọi lại được: một bản phát hành không được ra
+# đời từ một cây mã chưa qua kiểm.
+#
+# CHỈ `push`, KHÔNG thêm `pull_request`. Kho này riêng tư nên phút Actions bị
+# tính, và đặt cả hai thì mỗi lần đẩy lên một nhánh đang có PR chạy HAI lượt cho
+# cùng một cây mã. Check run gắn theo MÃ COMMIT, nên lượt chạy từ push vẫn hiện
+# lên PR như một check của đúng commit ấy.
+#
+# Cái mất: `pull_request` chạy trên kết quả đã gộp (base + head), còn `push`
+# chạy trên chính head. Với kho một người và nhánh gộp được bằng fast-forward
+# thì hai thứ đó là một; khi nào nhánh chính chạy trước mặt PR thì phải gộp lại
+# rồi đẩy để có lượt kiểm mới.
+on:
+  push:
+    branches: ["**"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  kiem:
+    runs-on: ubuntu-latest
+    # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
+    # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
+    # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này đo được khoảng
+    # 4 phút trên máy phục vụ.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+
+      # QUÉT CẢ CÂY, không quét theo chỉ mục git.
+      #
+      # Ngày 2026-09-19 em chạy `gofmt -l $(git ls-files "*.go")` và một tệp mới
+      # lọt qua, vì lúc kiểm nó chưa được git theo dõi nên không có trong danh
+      # sách. Nó vào kho ở trạng thái chưa định dạng.
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "Những tệp sau chưa qua gofmt:"
+            echo "$out"
+            exit 1
+          fi
+          echo "sạch"
+
+      - name: go vet
+        run: go vet ./...
+
+      # KHÔNG cần CGO: trình điều khiển SQLite là modernc.org/sqlite, bản Go
+      # thuần. Chỉ bản .so c-shared của build-release mới cần CGO_ENABLED=1.
+      #
+      # Không test nào gọi mạng ngoài (đã kiểm: chỉ httptest nội bộ), nên lượt
+      # chạy này tất định.
+      - name: go test
+        run: go test ./... -count=1
+
+      # webcheck chỉ cần bash, python3 và node, không mở cơ sở dữ liệu và không
+      # cần máy chủ nào đang chạy.
+      #
+      # scripts/uicheck KHÔNG đưa vào đây được: nó cần playwright và một BẢN SAO
+      # dữ liệu thật, hai thứ chỉ có trên máy phục vụ. Nên CI này canh cú pháp,
+      # từ vựng và hành vi tầng Go; bố cục thật vẫn phải chạy bằng tay.
+      - name: webcheck
+        run: bash scripts/webcheck/run.sh
