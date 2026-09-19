@@ -744,10 +744,6 @@ async function renderDashboard(){
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
     + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
-      /* Chờ duyệt đi cùng phép đếm người dùng, KHÔNG thành ô thứ năm: hàng ô
-       * là bốn ô đều nhau, ô thứ năm rơi xuống dòng riêng. Chỉ hiện khi khác
-       * 0 nên lúc không có ai chờ thì dòng này không dài thêm chữ nào. */
-      + (Number(s.pending_users) ? ' · <a style="color:var(--warn)" onclick="openChoDuyet()">'+fmtInt(s.pending_users)+' chờ duyệt</a>' : '')
       + '</p>'
     + '<div class="hero-actions">'+btn('Tạo key', 'primary', 'plus', 'showCreateKey()')+btn('Mở log', 'ghost', '', 'openLogs({})')+'</div></div>'
     + '<div class="hero-panel"><div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'+(live ? '<span class="live"><i></i>live</span>' : '<span class="live idle"><i></i>Chờ dữ liệu</span>')+'</div>'
@@ -760,7 +756,10 @@ async function renderDashboard(){
       + kpi(Number(s.upstream_total) === 0 ? 'var(--bad)' : (Number(s.upstream_ready) < Number(s.upstream_total) ? 'var(--warn)' : 'var(--ok)'), 'Credential sẵn sàng', fmtInt(s.upstream_ready)+' / '+fmtInt(s.upstream_total), "openCredential('')")
       + kpi(Number(s.cached_tokens) ? 'var(--ok)' : 'var(--line-strong)', 'Token từ cache', fmtInt(s.cached_tokens), "openLogs({cache:'1'})")
       + kpi(failed ? 'var(--bad)' : 'var(--line-strong)', 'Request lỗi', fmtInt(failed), "openLogs({outcome:'failed'})")
-      + kpi(costUnbilled ? 'var(--bad)' : 'var(--line-strong)', 'Chưa thu', money(costUnbilled), "openLogs({charged:'unbilled'})")
+      /* Chờ duyệt THAY ô "Chưa thu": hàng vẫn bốn ô đều nhau. Chưa thu đã có
+       * ở thẻ credit bên phải, chỗ nói được cả trạng thái "đã thu đủ"; còn
+       * chờ duyệt là việc phải làm và không có chỗ nào khác nói. */
+      + kpi(Number(s.pending_users) ? 'var(--warn)' : 'var(--line-strong)', 'Chờ duyệt', fmtInt(s.pending_users), 'openChoDuyet()')
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Live · Cập nhật mỗi 3 s')
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Chọn khoảng thời gian và đại lượng (token / request / credit), xem theo model, key của user, nhà cung cấp hoặc từng credential.</p>'
