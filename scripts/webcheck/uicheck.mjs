@@ -42,6 +42,29 @@ const đoCột = async (pg, rộng, muốn) => {
   }
 };
 
+/* chuRac tìm chữ rác của JavaScript trên chữ ĐÃ VẼ: NaN, undefined,
+ * [object Object], Infinity. Mỗi cái là dấu của một phép tính hỏng lặng lẽ:
+ * cú pháp vẫn hợp lệ, gate tĩnh vẫn xanh, chỉ người đọc thấy. */
+const chuRac = async (pg) => pg.evaluate(() => {
+  const rac = ['NaN', 'undefined', '[object Object]', 'Infinity'];
+  const thay = [];
+  const duyet = (el) => {
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) {
+        const t = n.textContent.trim();
+        for (const r of rac) {
+          if (t === r || t.startsWith(r + ' ') || t.endsWith(' ' + r) || t.includes(' ' + r + ' ')) {
+            thay.push({rac: r, o: (n.parentElement && n.parentElement.className) || '?', chu: t.slice(0, 60)});
+            break;
+          }
+        }
+      } else if (n.nodeType === 1 && n.offsetParent !== null) duyet(n);
+    }
+  };
+  duyet(document.body);
+  return thay;
+});
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -654,6 +677,12 @@ if (!KEY_THU) {
   await p2.fill('#check-key', KEY_THU);
   await p2.evaluate(() => doCheck());
   await p2.waitForTimeout(2500);
+  /* CHÍNH TRANG NÀY in ra "NaN" hôm 2026-09-19, ngay dưới tiêu đề Hạn mức, vì
+   * một chú thích nằm giữa hai dấu + biến dấu sau thành unary plus. */
+  const racKT = await chuRac(p2);
+  ok('trang kiểm tra key không in chữ rác của JavaScript',
+     racKT.length === 0, JSON.stringify(racKT.slice(0, 4)));
+  await p2.waitForTimeout(2500);
 
   const sau = await p2.evaluate(() => {
     const o = document.querySelector('#check-out');
@@ -864,6 +893,8 @@ if (!USER_THU || !PASS_THU) {
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));
 console.log('\nlỗi console quản trị:', conLoi.length, conLoi.slice(0, 5));
 console.log('lỗi console cổng người dùng (bỏ 401 chưa đăng nhập):', con2Thuc.length, con2Thuc.slice(0, 5));
+const racQT = await chuRac(page);
+ok('trang quản trị không in chữ rác của JavaScript', racQT.length === 0, JSON.stringify(racQT.slice(0, 4)));
 ok('không có lỗi console', conLoi.length === 0 && con2Thuc.length === 0);
 
 await b.close();
