@@ -364,19 +364,15 @@ function stackedBars(series, colors, h, w, labels){
   }
   return out + '</svg>';
 }
-function donut(parts, colors, h, center){
-  const r = 78, cx = 150, cy = h/2, C = 2*Math.PI*r, total = parts.reduce((a, b) => a + b, 0) || 1;
-  let acc = 0, out = '<svg class="chart-canvas" viewBox="0 0 300 '+h+'" style="height:'+h+'px">';
-  parts.forEach((p, i) => { const len = C*p/total; out += '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="none" stroke="'+colors[i]+'" stroke-width="26" stroke-dasharray="'+Math.max(len-2,0)+' '+(C-len+2)+'" stroke-dashoffset="'+(-acc)+'" transform="rotate(-90 '+cx+' '+cy+')"/>'; acc += len; });
-  if (center) out += '<text x="'+cx+'" y="'+(cy-4)+'" text-anchor="middle" font-size="22" font-weight="750" font-family="var(--font-mono)" fill="var(--ink)">'+esc(center[0])+'</text><text x="'+cx+'" y="'+(cy+14)+'" text-anchor="middle" font-size="10" fill="var(--text-tertiary)">'+esc(center[1])+'</text>';
-  return out + '</svg>';
-}
 function pulseBars(vals){
   const m = Math.max(...vals, 1);
   return vals.map(v => '<i style="height:'+Math.max(Math.round(v*100/m), 3)+'%'+(v?'':';background:var(--bg-tertiary)')+'" title="'+fmtInt(v)+' lượt gọi"></i>').join('');
 }
 const legend = items => '<div class="legend">'+items.map(([c, l]) => '<span><i style="background:'+c+'"></i>'+cap(l)+'</span>').join('')+'</div>';
-const MODEL_COLORS = ['#2d6cdf', '#24836b', '#a96708', '#8657c8', '#b83b43', '#6d6760'];
+/* Năm thứ dưới đây dùng chung với cổng người dùng, ở shared.js. Giữ tên cũ
+ * bằng một dòng gán, nên không chỗ gọi nào phải đổi. */
+const MODEL_COLORS = Shared.MODEL_COLORS;
+const donut = Shared.donut;
 
 /* ===== Bộ hẹn giờ của các khối live: navigate() dọn sạch trước khi vẽ trang mới ===== */
 let _liveTimers = [];
@@ -647,9 +643,9 @@ function openCredential(id){ priceTab = 'cred'; credFocus = id || ''; closeAllDi
 /* ===== Tổng quan ===== */
 const ua = { range:'', group:'model', metric:'token', keyId:'' };
 function uaSet(k, v){ ua[k] = v; uaLoad(); }
-const metricValue = (r, m) => Number(m === 'request' ? r.requests : m === 'credit' ? r.credit : r.tokens) || 0;
-const metricText = (r, m) => m === 'request' ? fmtInt(r.requests) : m === 'credit' ? money(r.credit) : fmtK(r.tokens);
-const metricLabel = m => m === 'request' ? 'Lượt gọi' : m === 'credit' ? 'Credit' : 'Token';
+const metricValue = Shared.metricValue;
+const metricText = Shared.metricText;
+const metricLabel = Shared.metricLabel;
 function uaQuery(){
   const p = new URLSearchParams({range: ua.range, group: ua.group, metric: ua.metric});
   if (ua.keyId) p.set('key_id', ua.keyId);

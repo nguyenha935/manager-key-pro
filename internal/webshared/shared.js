@@ -190,6 +190,50 @@
       + trongNgoac.join(' ') + ')</small>';
   }
 
+  // MODEL_COLORS là bảng màu của khối Hạn mức đã dùng: donut, chú giải và
+  // thanh tỷ trọng phải cùng một màu cho cùng một hàng, ở CẢ HAI trang.
+  var MODEL_COLORS = ['#2d6cdf', '#24836b', '#a96708', '#8657c8', '#b83b43', '#6d6760'];
+
+  // Ba hàm đại lượng: lấy số, viết số, và gọi tên. Chúng quyết định NHÃN trên
+  // màn hình nên chúng ở đây, không ở từng trang - để mỗi trang một bản là mở
+  // đường cho "Credit" bên này thành "Tiền" bên kia.
+  function metricValue(r, m) {
+    return Number(m === 'request' ? r.requests : m === 'credit' ? r.credit : r.tokens) || 0;
+  }
+  function metricText(r, m) {
+    if (m === 'request') return fmtTokens(r.requests);
+    if (m === 'credit') return '$' + fmtMicro(r.credit);
+    return fmtK(r.tokens);
+  }
+  function metricLabel(m) {
+    return m === 'request' ? 'Lượt gọi' : m === 'credit' ? 'Credit' : 'Token';
+  }
+
+  // donut vẽ vòng tỷ trọng. Nhận màu từ nơi gọi để chú giải bên cạnh dùng đúng
+  // bảng màu ấy.
+  function donut(parts, colors, h, center) {
+    var r = 78, cx = 150, cy = h / 2, C = 2 * Math.PI * r;
+    var total = parts.reduce(function (a, b) { return a + b; }, 0) || 1;
+    var acc = 0;
+    var out = '<svg class="chart-canvas" viewBox="0 0 300 ' + h + '" style="height:' + h + 'px">';
+    parts.forEach(function (p, i) {
+      var len = C * p / total;
+      out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="'
+        + colors[i] + '" stroke-width="26" stroke-dasharray="' + Math.max(len - 2, 0) + ' '
+        + (C - len + 2) + '" stroke-dashoffset="' + (-acc) + '" transform="rotate(-90 '
+        + cx + ' ' + cy + ')"/>';
+      acc += len;
+    });
+    if (center) {
+      out += '<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-size="22"'
+        + ' font-weight="750" font-family="var(--font-mono)" fill="var(--ink)">'
+        + esc(center[0]) + '</text><text x="' + cx + '" y="' + (cy + 14) + '"'
+        + ' text-anchor="middle" font-size="10" fill="var(--text-tertiary)">'
+        + esc(center[1]) + '</text>';
+    }
+    return out + '</svg>';
+  }
+
   // oVaoToken dựng ô cột Vào: tổng token vào của nhà cung cấp, và phần đệm
   // nằm trong đó viết CÙNG một kiểu với cột Tổng token.
   //
@@ -232,6 +276,11 @@
     fmtK: fmtK,
     tokenBreakdown: tokenBreakdown,
     tokenDem: tokenDem,
+    MODEL_COLORS: MODEL_COLORS,
+    metricValue: metricValue,
+    metricText: metricText,
+    metricLabel: metricLabel,
+    donut: donut,
     oVaoToken: oVaoToken,
     oTongToken: oTongToken
   };

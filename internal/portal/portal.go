@@ -198,6 +198,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /me/logs", s.meLogs)
 	mux.HandleFunc("GET /me/logs/detail", s.meLogDetail)
 	mux.HandleFunc("GET /me/stats", s.meStats)
+	mux.HandleFunc("GET /me/usage", s.meUsage)
 	mux.HandleFunc("GET /me/packages", s.mePackages)
 	mux.HandleFunc("GET /me/orders", s.meOrders)
 	mux.HandleFunc("GET /me/referrals", s.meReferrals)
@@ -216,6 +217,7 @@ func (s *Server) routes() *http.ServeMux {
 	// và keyCheck còn mở giao dịch GHI qua plans.BuildView.
 	mux.HandleFunc("GET /v1/key/check", s.chặnCôngKhai(s.keyCheck))
 	mux.HandleFunc("GET /v1/key/logs", s.chặnCôngKhai(s.keyLogs))
+	mux.HandleFunc("GET /v1/key/usage", s.chặnCôngKhai(s.keyUsage))
 
 	// CHẶN TẦN SUẤT CẢ TUYẾN NÀY. Nó là tuyến công khai duy nhất CỘNG TIỀN, và
 	// bí mật của nó tuy so bằng hmac.Equal (không rò theo thời gian) nhưng số
