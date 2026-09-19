@@ -29,6 +29,16 @@ permissions:
 
 jobs:
   kiem:
+    # GIỮ `ubuntu-latest`, KHÔNG ghim `ubuntu-24.04`.
+    #
+    # Actions có cảnh báo rằng nhãn này chuyển sang Ubuntu 26 từ 2026-10-19, và
+    # ghim một phiên bản cụ thể trông như cách "sửa cảnh báo". Nhưng đo được
+    # ngay trong kho này: image ĐÃ GHIM `macos-13` bị gỡ và job của nó nằm chờ
+    # đúng 24 giờ rồi bị giết, bốn lần liền từ 2026-08-17 tới 2026-09-18. Ghim
+    # là đổi một dòng thông báo vô hại lấy đúng cái hố ấy, chỉ là muộn hơn.
+    #
+    # Rủi ro của việc không ghim đã được `timeout-minutes` chặn: một lượt
+    # chuyển image mà làm hỏng gì thì báo sau 20 phút, không phải sau 24 giờ.
     runs-on: ubuntu-latest
     # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
     # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
@@ -36,9 +46,14 @@ jobs:
     # 4 phút trên máy phục vụ.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: cả năm action
+      # trong hai tệp này đều chạy `using: node24` ở bản đang ghim, và đọc
+      # action.yml của từng bản thì không thiếu một đầu vào nào đang truyền.
+      # Bản cũ (checkout@v4, setup-go@v5) target Node 20 và đang bị runner ép
+      # chạy trên Node 24 kèm cảnh báo deprecated.
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
           cache: true
