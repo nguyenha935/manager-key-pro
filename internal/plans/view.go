@@ -408,7 +408,10 @@ func labelPlans(db *store.DB, plans []PlanView) error {
 	for i := range plans {
 		switch {
 		case plans[i].PackageID == "":
-			plans[i].Label = "Gói gắn tay"
+			// "Gói Custom", không phải "Gói gắn tay": tên này hiện ở MỌI màn
+			// hình, kể cả trang người dùng và trang kiểm tra key, nên nó là
+			// tên sản phẩm chứ không phải ghi chú nội bộ.
+			plans[i].Label = "Gói Custom"
 		case names[plans[i].PackageID] != "":
 			plans[i].Label = names[plans[i].PackageID]
 		default:

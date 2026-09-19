@@ -190,6 +190,23 @@
       + trongNgoac.join(' ') + ')</small>';
   }
 
+  // oVaoToken dựng ô cột Vào: tổng token vào của nhà cung cấp, và phần đệm
+  // nằm trong đó viết CÙNG một kiểu với cột Tổng token.
+  //
+  // Bản trước hai trang tự vẽ ô này bằng chữ ("gồm 6.528 đệm") trong khi cột
+  // Tổng token đã chuyển sang "(↻6,5k)", nên cùng một khoản đọc ra hai kiểu
+  // trên cùng một hàng. Hai tệp giữ hai bản chép giống hệt nhau, nên sửa một
+  // bên là để bên kia lệch lại - đó là lý do hàm này nằm ở đây chứ không nằm
+  // trong trang.
+  //
+  // Không in đậm: cột này đứng cạnh Ra và Suy luận, và ba cột ấy cùng một
+  // hạng. Chỉ cột Tổng token mới đậm.
+  function oVaoToken(l) {
+    var dem = tokenDem(l);
+    if (!dem) return fmtTokens(l.input_tokens);
+    return '<div class="tok-head">' + fmtTokens(l.input_tokens) + dem + '</div>';
+  }
+
   // oTongToken dựng cả ô: dòng trên là số tổng cộng phần đệm, dòng dưới là vào
   // và ra. Không bọc dòng trên vào một <b> duy nhất được, vì phần đệm nằm
   // trong <b> thì nó đậm lên.
@@ -215,6 +232,7 @@
     fmtK: fmtK,
     tokenBreakdown: tokenBreakdown,
     tokenDem: tokenDem,
+    oVaoToken: oVaoToken,
     oTongToken: oTongToken
   };
 })(window);

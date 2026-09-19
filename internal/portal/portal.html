@@ -62,6 +62,7 @@ const money = n => '$' + Shared.fmtMicro(n);
  * Bản riêng trước đây của trang này đi sau một nhịp: nó chưa tách phần đệm ra
  * khỏi hàng dưới, nên cùng một lượt gọi hiện hai kiểu ở hai màn hình. */
 const fmtK = Shared.fmtK;
+const oVaoToken = Shared.oVaoToken;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
 const pad2 = x => x < 10 ? '0'+x : ''+x;
 function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
@@ -234,11 +235,11 @@ const LOG_COLS = [
   {id:'latency', title:'Độ trễ', r:true, render: l => n(fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(fmtMs(l.ttft_ms))},
   /* Cột này là TỔNG token vào của nhà cung cấp, tức đã gồm cả phần đệm. Ba
-   * khoản trong đó có ba đơn giá khác nhau, nên hàng dưới nói rõ phần nào là
-   * đệm; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache. */
-  {id:'input', title:'Vào', r:true,
-   render: l => { const d = Number(l.cache_read||0) + Number(l.cache_write||0);
-     return d > 0 ? two(fmtInt(l.input_tokens), 'gồm ' + fmtInt(d) + ' đệm') : fmtInt(l.input_tokens); }},
+   * khoản trong đó có ba đơn giá khác nhau, nên phần đệm hiện ngay cạnh con
+   * số; muốn thấy từng khoản riêng thì bật các cột Đọc cache và Ghi cache.
+   *
+   * Vẽ bằng ĐÚNG hàm của cột Tổng token, ở shared.js. */
+  {id:'input', title:'Vào', r:true, render: oVaoToken},
   {id:'output', title:'Ra', r:true, render: l => fmtInt(l.output_tokens)},
   {id:'reasoning', title:'Suy luận', r:true, render: l => fmtInt(l.reasoning_tokens)},
   {id:'cache_read', title:'Đọc cache', r:true, render: l => fmtInt(l.cache_read)},
@@ -291,13 +292,17 @@ const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo t�
 let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
-  /* Chưa đăng nhập thì Tạo tài khoản là một tab NGANG HÀNG, và chỉ hiện khi
-   * máy chủ nói cửa đang mở. Bản trước nó là một liên kết lẫn trong câu văn. */
+  /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
+   *
+   * Bản trước một màn hình có ba lối vào cho hai việc: tab Đăng nhập, tab Tạo
+   * tài khoản, và một nút Đăng nhập nữa ở góc phải. Đăng nhập và đăng ký là
+   * hai chế độ của CÙNG một việc nên chúng đổi qua lại ngay trong trang, bằng
+   * dải bật tắt, chứ không chiếm hai chỗ trên thanh điều hướng. */
   const tabs = me ? [['home','Bảng điều khiển'],['shop','Mua gói'],['wallet','Ví'],['ref','Giới thiệu'],['account','Tài khoản']]
-    : [['check','Kiểm tra key'],['auth','Đăng nhập']].concat(CFG.registration_open ? [['register','Tạo tài khoản']] : []);
+    : [['check','Kiểm tra key'],['auth','Đăng nhập']];
   return '<nav class="nav"><div class="brand"><span class="brand-mark"><img class="on-light" src="'+BASE+'/brand/pearl-black.svg" alt=""><img class="on-dark" src="'+BASE+'/brand/pearl-white.svg" alt=""></span><b>Manager Key Pro</b><span class="ver">trang người dùng</span></div>'
-    + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
-    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : btn('Đăng nhập', 'sm', '', 'go(\'auth\')'))+'</div></nav>';
+    + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home') || (active==='register' && id==='auth'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
+    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span>'+esc(me.username)+btn('Thoát', 'sm ghost', '', 'logout()') : '')+'</div></nav>';
 }
 /* ===== Bảng log tự nhảy =====
  *
@@ -335,19 +340,21 @@ async function route(){
   stopLiveTimers();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
+  /* Chế độ của trang đăng nhập đi theo hash, không đi theo một biến rời: mở
+   * thẳng #register từ link mời phải ra đúng ô đăng ký. */
+  if (view === 'register' || view === 'auth') authMode = view === 'register' ? 'register' : 'login';
   if (!me && !['check','auth','register','pending'].includes(view)) return go('auth');
   if (!me && view === 'register' && !CFG.registration_open) return go('auth');
   if (me && view === 'auth') return go('home');
   $('#root').innerHTML = nav(view) + '<main class="shell" id="page"><div class="skel" style="height:40px;width:300px"></div><div class="skel" style="height:220px"></div></main>';
   try {
-    const html = view === 'check' ? renderCheck() : view === 'auth' ? renderAuth()
-      : view === 'register' ? renderRegister() : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
+    const html = view === 'check' ? renderCheck() : (view === 'auth' || view === 'register') ? renderAuth()
+      : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
     $('#page').innerHTML = html;
-    if (view === 'auth') mountTelegram('tg-login', 'onTelegramAuth');
-    /* Trang đăng ký cũng gắn nút Telegram: authTelegram TẠO tài khoản khi mã
-     * Telegram chưa gắn với ai, nên nút ấy chính là đường đăng ký. Bản trước chỉ
-     * gắn ở trang đăng nhập, nên người bấm tab Tạo tài khoản không thấy nó. */
-    if (view === 'register') mountTelegram('tg-register', 'onTelegramAuth');
+    /* MỘT ô Telegram cho cả hai chế độ: authTelegram tự tạo tài khoản khi mã
+     * Telegram chưa gắn với ai, nên cùng một nút phục vụ cả đăng nhập lẫn
+     * đăng ký. */
+    if (view === 'auth' || view === 'register') mountTelegram('tg-login', 'onTelegramAuth');
     if (view === 'account' && me && !me.telegram_id) mountTelegram('tg-link', 'onTelegramLink');
     window.scrollTo({top:0});
   } catch(e){
@@ -382,7 +389,6 @@ function authCard(){
     + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
     + btn('Đăng nhập', 'primary', '', 'doLogin()')
-    + (CFG.registration_open ? '<div style="display:flex;align-items:center;gap:8px;padding-top:2px"><span class="help" style="flex:1">Chưa có tài khoản?</span>'+btn('Tạo tài khoản', 'sm', 'plus', 'go(\'register\')')+'</div>' : '')
     + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
 }
 /* TRANG NÀY LÀM ĐÚNG MỘT VIỆC: dán key, đọc kết quả.
@@ -393,15 +399,18 @@ function authCard(){
  * chuỗi key trong tay và không có tài khoản; mời họ đăng nhập ba lần không giúp
  * họ đọc được cái key ấy. */
 function renderCheck(){
-  /* Thẻ nhập căn TRÁI và rộng tối đa 560px, không căn giữa: lúc có kết quả nó
-   * vẫn đứng nguyên chỗ cũ, không nhảy, không đổi bề rộng. Người dán key thứ
-   * hai vào tìm lại ô nhập đúng chỗ họ vừa rời.
+  /* Thẻ nhập rộng tối đa 560px và CĂN GIỮA.
+   *
+   * Bản trước căn trái, với lý "để thẻ không nhảy khi có kết quả". Lý ấy sai:
+   * thẻ giữ nguyên bề rộng nên căn giữa cũng không nhảy, mà căn trái thì nửa
+   * bên phải màn hình trống hẳn - trang chỉ có đúng một việc mà trông như một
+   * bố cục bị hỏng.
    *
    * #check-out RỖNG HOÀN TOÀN lúc đầu: không ô thống kê giả, không bảng rỗng.
    * Một dải bốn ô "—" trông y hệt một dải bốn ô đang hỏng, mà người đến đây vốn
    * đã nghi ngờ sẵn. */
   return masthead('Manager Key Pro', 'Kiểm tra key', 'Dán key để xem hạn mức, gói và log của chính key đó.')
-    + '<div class="card card-pad" style="max-width:560px;display:flex;flex-direction:column;gap:10px">'
+    + '<div class="card card-pad" style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:10px">'
     + ctl('Chuỗi key', '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">'+inp('check-key', '', 'sk-…', 'password', 'onkeydown="if(event.key===\'Enter\')doCheck()"')+btn('Kiểm tra', 'primary', '', 'doCheck()')+'</div>')
     + '<span class="help">Không cần tài khoản. Trang chỉ đọc: nó cho xem hạn mức, gói và log của chính key này, và không cho xem số dư ví hay key nào khác.</span>'
     + '</div><div id="check-out" style="margin-top:16px"></div>';
@@ -448,7 +457,21 @@ function daiThongKe(st){
         chuaThu ? 'bad' : '')
     + '</div>' + daiTachToken(st);
 }
-function renderAuth(){ return masthead('Manager Key Pro', 'Đăng nhập', 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.') + '<div style="max-width:440px;margin:0 auto">'+authCard()+'</div>'; }
+/* MỘT TRANG, HAI CHẾ ĐỘ. Đăng nhập và tạo tài khoản dùng chung một khung, đổi
+ * bằng dải bật tắt ngay trên thẻ. Dải chỉ có nhánh thứ hai khi máy chủ nói cửa
+ * đăng ký đang mở. */
+let authMode = 'login';
+function authTab(m){ authMode = m; go(m === 'register' ? 'register' : 'auth'); route(); }
+function renderAuth(){
+  const dangKy = authMode === 'register' && CFG.registration_open;
+  const doi = CFG.registration_open
+    ? '<div style="max-width:440px;margin:0 auto 12px">'+seg([['login','Đăng nhập'],['register','Tạo tài khoản']], dangKy ? 'register' : 'login', 'authTab')+'</div>'
+    : '';
+  return masthead('Manager Key Pro', dangKy ? 'Tạo tài khoản' : 'Đăng nhập',
+      dangKy ? 'Tài khoản để quản lý mọi key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.'
+             : 'Đăng nhập để quản lý key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
+    + doi + '<div style="max-width:440px;margin:0 auto">'+(dangKy ? theDangKy() : authCard())+'</div>';
+}
 function planLines(plan, compact){
   return (plan.lines||[]).map(l => { const pct = l.unlimited ? 0 : Number(l.used_percent||0); const when = l.period_hours > 0 ? (l.reopens_at ? 'Mở lại '+fmtShortDate(l.reopens_at) : (l.cycle_end ? 'Hết chu kỳ '+fmtShortDate(l.cycle_end) : '')) : (l.valid_until > 0 ? 'Hết hạn '+fmtDay(l.valid_until) : 'Không thời hạn');
     return '<div class="qline '+(compact ? 'compact' : 'wide')+'"><div class="nm"><b>'+esc(l.unit_label)+(l.blocking ? ' '+pill('đang chặn', 'bad') : '')+'</b><small>'+esc(plan.label||'')+' · '+esc(l.period_label)+'</small></div><div class="meter"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct,100)+'%"></i></div><div class="val">'+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))+'<small>'+when+'</small></div></div>'; }).join('');
@@ -498,19 +521,22 @@ async function doLogin(){
 /* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
  * tả. Cửa đóng thì trang này không tới được: thanh điều hướng giấu tab, và định
  * tuyến đẩy về trang Đăng nhập. */
-function renderRegister(){
+/* theDangKy chỉ dựng THẺ, tiêu đề do renderAuth lo - đúng như authCard. Hai
+ * chế độ dùng chung một khung nên chúng không thể lệch nhau về bề rộng hay
+ * khoảng cách. Nút Telegram dùng chung một ô: cùng một lời gọi authTelegram,
+ * và mã Telegram chưa gắn với ai thì chính nó là đường đăng ký. */
+function theDangKy(){
   let ref = '';
   try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
-  return masthead('Manager Key Pro', 'Tạo tài khoản', 'Tài khoản để quản lý mọi key, ví và mua gói. Chỉ muốn xem một key thì dùng Kiểm tra key, không cần tài khoản.')
-    + '<div style="max-width:440px;margin:0 auto"><div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + ((CFG.telegram_enabled && TG_BOT) ? '<div class="tg-slot" id="tg-register"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc username và mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+  const tg = CFG.telegram_enabled && TG_BOT;
+  return '<div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc username và mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
     + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
     + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
     + btn('Tạo tài khoản', 'primary', '', 'doRegister()')
     + (CFG.require_approval ? '<span class="help">Người vận hành duyệt xong thì tài khoản mới đăng nhập được.</span>' : '')
-    + '<div style="display:flex;align-items:center;gap:8px"><span class="help" style="flex:1">Đã có tài khoản?</span>'+btn('Đăng nhập', 'sm', '', 'go(\'auth\')')+'</div>'
-    + '</div></div></div>';
+    + '</div></div>';
 }
 /* Đăng ký xong mà phải chờ duyệt là một TRẠNG THÁI, nên nó có một trang.
  *
