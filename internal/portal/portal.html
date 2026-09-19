@@ -544,7 +544,7 @@ async function doCheck(){
       + '<div class="row-actions">'+btn('Kiểm tra lại', 'sm', 'refresh', 'doCheck()')+'</div></div>'
       + bien
       + sectionHead('Hạn mức', '', '')
-      + /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
+      /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
        * bằng chuỗi key không được đổi gì, nhưng phải thấy cùng một bố cục. */
       + '<div style="display:grid;gap:12px">'+((v.plans||[]).map(p => Shared.theGoi(p, {dangPhucVu: p.group_id === v.serving_plan})).join('') || '<div class="empty">Key chưa có gói nào.</div>')+'</div>'
       + '<div id="ck-usage">'+khoiLuongDung(info.usage||{})+'</div>'
