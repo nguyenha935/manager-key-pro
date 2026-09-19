@@ -14,7 +14,15 @@ permissions:
   contents: write
 
 jobs:
+  # KHÔNG PHÁT HÀNH TỪ MỘT CÂY MÃ CHƯA QUA KIỂM.
+  #
+  # Gọi lại check.yml thay vì chép các bước sang đây: hai bản chép sẽ lệch nhau,
+  # và kho này đã gặp đúng lớp lỗi ấy ở hai trang web dùng chung một hàm.
+  kiem:
+    uses: ./.github/workflows/check.yml
+
   build:
+    needs: kiem
     strategy:
       fail-fast: false
       matrix:
@@ -26,12 +34,19 @@ jobs:
             goarch: arm64
             runner: ubuntu-24.04-arm
           - goos: darwin
-            goarch: amd64
-            runner: macos-13
-          - goos: darwin
             goarch: arm64
             runner: macos-14
+          # BỎ darwin/amd64. Runner macos-13 là image Intel cuối cùng và nó
+          # KHÔNG còn được cấp: cả bốn lần chạy của workflow này, từ
+          # 2026-08-17 tới 2026-09-18, job ấy nằm chờ đúng 24 giờ rồi bị giết -
+          # đó là nguồn của con số 24h0m2s ở mọi lần chạy. Và không ai dùng bản
+          # Intel: máy của người vận hành là mac-mini-m4, tức arm64.
+          #
+          # Cần lại bản Intel thì phải cross-compile từ runner arm64, không
+          # phải đổi tên image.
     runs-on: ${{ matrix.runner }}
+    # Trần BẮT BUỘC: thiếu nó, một runner không tồn tại tốn 24 giờ mới báo.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -60,6 +75,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: so-${{ matrix.goos }}-${{ matrix.goarch }}
+          # GIỮ 7 NGÀY thay vì 90 ngày mặc định. Lần chạy 2026-09-18 hỏng ở đúng
+          # bước này với "Artifact storage quota has been hit": phép dựng .so
+          # thành công cả ba nền tảng, chỉ có chỗ chứa là hết. Artifact ở đây chỉ
+          # là hàng trung chuyển sang job release, còn bản phát hành thật nằm ở
+          # Releases và không tính vào hạn mức này.
+          retention-days: 7
           path: |
             manager-key-pro_*.zip
             manager-key-pro_*.sha256
@@ -68,6 +89,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
         with:
