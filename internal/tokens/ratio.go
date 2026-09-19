@@ -44,6 +44,14 @@ type Ratios struct {
 	// Source nói cặp số này đo từ đâu, để ghi vào token_note. Rỗng nghĩa là
 	// mặc định dựng trong mã.
 	Source string `json:"source,omitempty"`
+	// InputSource và OutputSource nói TỪNG CHIỀU đo từ đâu.
+	//
+	// Hai chiều không nhất thiết cùng một bậc: một cặp model và định dạng có
+	// thể đủ mẫu chiều vào mà chiều ra phải lùi xuống bậc định dạng. Bản trước
+	// chỉ có một Source cho cả cặp, nên màn hình nói "trung vị của
+	// claude-opus-5|claude" cho một con số thật ra là của bản chung.
+	InputSource  string `json:"input_source,omitempty"`
+	OutputSource string `json:"output_source,omitempty"`
 }
 
 // DefaultRatios là cặp dùng khi chưa đo được gì.
@@ -65,6 +73,14 @@ func (r Ratios) Normalized() Ratios {
 	if !usableRatio(out.Output) {
 		out.Output = DefaultOutputCharsPerToken
 	}
+	// Ô nào bị thay thì mất quyền khai nguồn của ô ấy: con số không còn là số
+	// đo nữa. Hai chiều mất quyền riêng nhau, vì chúng lùi riêng nhau.
+	if out.Input != r.Input {
+		out.InputSource = ""
+	}
+	if out.Output != r.Output {
+		out.OutputSource = ""
+	}
 	if out.Input != r.Input || out.Output != r.Output {
 		out.Source = ""
 	}
@@ -77,11 +93,28 @@ func usableRatio(v float64) bool {
 
 // Note mô tả cặp tỷ lệ bằng chữ, để dán vào lý do của một dòng đã ước lượng.
 func (r Ratios) Note() string {
-	where := r.Source
-	if where == "" {
-		where = "mặc định"
+	vao, ra := r.InputSource, r.OutputSource
+	if vao == "" {
+		vao = r.Source
 	}
-	return fmt.Sprintf("tỷ lệ %.2f ký tự một token vào và %.2f ra (%s)", r.Input, r.Output, where)
+	if ra == "" {
+		ra = r.Source
+	}
+	if vao == "" {
+		vao = "mặc định"
+	}
+	if ra == "" {
+		ra = "mặc định"
+	}
+	// Hai chiều KHAI RIÊNG khi chúng đến từ hai bậc khác nhau. Gộp vào một
+	// ngoặc là cách bản trước làm, và khi đó một con số của bản chung mang tên
+	// của cặp model.
+	if vao == ra {
+		return fmt.Sprintf("tỷ lệ %.2f ký tự một token vào và %.2f ra (%s)",
+			r.Input, r.Output, vao)
+	}
+	return fmt.Sprintf("tỷ lệ %.2f ký tự một token vào (%s) và %.2f ra (%s)",
+		r.Input, vao, r.Output, ra)
 }
 
 // ---------------------------------------------------------- bản đo đang dùng
