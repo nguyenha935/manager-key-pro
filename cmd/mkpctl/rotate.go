@@ -19,12 +19,12 @@ import (
 //
 // BA PHÉP CANH, và lệnh dừng ngay khi một phép nào không đạt:
 //
-//	1. Khoá cũ giải được TẤT CẢ các hàng. Một hàng không giải được nghĩa là
-//	   khoá cũ sai, và lúc đó mã lại là phá dữ liệu.
-//	2. Bản mã mới giải lại được và cho ĐÚNG bản rõ cũ, kiểm ngay trong cùng
-//	   giao dịch trước khi commit.
-//	3. Khoá mới khác khoá cũ. Chạy lại với cùng một khoá là một lần ghi vô ích
-//	   trên dữ liệu bí mật.
+//  1. Khoá cũ giải được TẤT CẢ các hàng. Một hàng không giải được nghĩa là
+//     khoá cũ sai, và lúc đó mã lại là phá dữ liệu.
+//  2. Bản mã mới giải lại được và cho ĐÚNG bản rõ cũ, kiểm ngay trong cùng
+//     giao dịch trước khi commit.
+//  3. Khoá mới khác khoá cũ. Chạy lại với cùng một khoá là một lần ghi vô ích
+//     trên dữ liệu bí mật.
 //
 // Cả hai khoá nhận qua TÊN biến môi trường, theo đúng luật của công cụ này:
 // tham số dòng lệnh nằm lại trong lịch sử vỏ lệnh và trong bảng tiến trình.

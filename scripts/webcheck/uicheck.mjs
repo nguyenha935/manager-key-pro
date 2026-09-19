@@ -590,6 +590,53 @@ await page.evaluate(() => sysTabPick('settings'));
 await page.waitForTimeout(2000);
 await page.screenshot({ path: `${OUT}/04-he-thong.png` });
 
+/* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
+ *
+ * mkpdev dựng api.App trực tiếp và không đi qua core.Boot, nên SecretFault của
+ * nó luôn rỗng: không có cách nào dựng trạng thái này từ phía máy chủ mà không
+ * thêm một cờ chỉ để test. Thay vào đó chặn chính lời gọi /health trong trình
+ * duyệt - đúng thứ hàm renderHealth đọc.
+ *
+ * Chạy trên MỘT TRANG RIÊNG rồi đóng, để phép chặn không đi theo các phép kiểm
+ * sau. Có cả phép đối chứng khoá lành: thiếu nó thì một ô LÚC NÀO CŨNG đỏ vẫn
+ * làm phép kiểm này xanh. */
+for (const [tên, lỗi, muốnĐỏ] of [
+  ['khoá hỏng', 'khoá mã hoá không giải được key đã lưu', true],
+  ['khoá lành', '', false],
+]) {
+  const pk = await b.newPage({ viewport: { width: 1600, height: 900 } });
+  await pk.route('**/health', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ schema_version: 12, in_flight: 0, started_at: 1,
+        now: 2, secret_fault: lỗi }),
+    });
+  });
+  await pk.goto(ADMIN);
+  await pk.evaluate(() => sessionStorage.setItem('mkp_key', 'mkpdev'));
+  await pk.goto(ADMIN, { waitUntil: 'networkidle' });
+  await pk.waitForTimeout(2000);
+  const oTT = await pk.evaluate(() => {
+    const el = document.querySelector('#nav-health');
+    if (!el) return null;
+    return { chu: el.innerText.trim(), do: !!el.querySelector('i.bad'),
+      goiY: el.title || '' };
+  });
+  console.log(`    ô tình trạng (${tên}):`, JSON.stringify(oTT));
+  if (muốnĐỏ) {
+    ok('ô tình trạng đỏ khi khoá mã hoá không dùng được',
+      !!oTT && oTT.do && /[Kk]hoá mã hoá/.test(oTT.chu), JSON.stringify(oTT && oTT.chu));
+    ok('ô tình trạng nói lý do cụ thể trong tooltip',
+      !!oTT && oTT.goiY === lỗi, JSON.stringify(oTT && oTT.goiY));
+    await pk.screenshot({ path: `${OUT}/05-khoa-ma-hoa-hong.png` });
+  } else {
+    ok('khoá lành thì ô tình trạng vẫn là dòng bình thường',
+      !!oTT && !oTT.do && /schema v/.test(oTT.chu), JSON.stringify(oTT && oTT.chu));
+  }
+  await pk.close();
+}
+
 // ---------------------------------------------- cổng người dùng
 const p2 = await b.newPage({ viewport: { width: 1400, height: 1000 } });
 const conLoi2 = [];
