@@ -565,8 +565,7 @@ if (!KEY_THU) {
 
   const sau = await p2.evaluate(() => {
     const o = document.querySelector('#check-out');
-    const oThongKe = [...o.querySelectorAll('.kpi-row > .card')];
-    const tong = oThongKe.find(e => /tổng token/i.test(e.innerText));
+    const oTong = [...o.querySelectorAll('.ua .ua-totals > div')];
     /* PHẢI LẤY DÒNG ĐÃ CHỐT, VÀ CHỌN NÓ BẰNG DẤU HIỆU KHÁC.
      *
      * Một request đang chạy thì mọi khoản token bằng 0 là đúng, nên lấy dòng
@@ -576,32 +575,52 @@ if (!KEY_THU) {
      * Lỗi Cậu chỉ ra có hình dạng riêng: TỔNG ĐÚNG mà TÁCH KHOẢN BẰNG 0. Nên
      * dòng được chọn theo con số TỔNG ở dòng trên, rồi mới hỏi dòng dưới. */
     const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
-    const ths = [...document.querySelectorAll('#check-out table th')];
+    /* KHOANH VÙNG BẢNG LOG. Trang nay có hai bảng, và bảng theo model của khối
+     * Hạn mức đã dùng CŨNG có cột "Tổng token": tìm theo tiêu đề trong cả
+     * #check-out là hỏi sai bảng. */
+    const ths = [...document.querySelectorAll('#ck-logs table th')];
     const iTong = ths.findIndex(t => /tổng token/i.test(t.innerText));
-    const oToken = iTong < 0 ? [] : [...document.querySelectorAll('#check-out table tbody tr')]
+    const oToken = iTong < 0 ? [] : [...document.querySelectorAll('#ck-logs table tbody tr')]
       .map(r => r.children[iTong]).filter(Boolean)
       .map(td => td.innerText.split('\n').filter(Boolean))
       .filter(dong => soCua(dong[0]) > 0);
     const tokenCell = oToken.length ? oToken[0].join(' · ') : '';
     return {
       coTheKey: !!o.querySelector('.keycard'),
-      soOThongKe: oThongKe.length,
-      nhanO: oThongKe.map(e => (e.querySelector('.eyebrow') || {}).innerText || ''),
-      coDaiToken: !!o.querySelector('.strip'),
-      chuDaiToken: (o.querySelector('.strip') || {}).innerText || '',
+      soOThongKe: oTong.length,
+      nhanO: oTong.map(e => (e.querySelector('small') || {}).innerText || ''),
+      coKhoiDung: !!o.querySelector('.ua'),
+      coBangModel: !!o.querySelector('.ua table'),
+      tieuDeBang: [...o.querySelectorAll('.ua table th')].map(x => x.innerText.trim()),
+      coBangNhaCungCap: /5 phút gần nhất/.test(o.innerText),
+      soDaiChon: o.querySelectorAll('.ua .seg').length,
       dungLopKpiChet: !!o.querySelector('.kpi'),
       coBangLog: !!o.querySelector('table'),
       dongToken: tokenCell,
       coThanhDo: !!o.querySelector('.meter'),
-      tongCo: tong ? tong.innerText : '',
+      chuKhoiDung: (o.querySelector('.ua') || {}).innerText || '',
     };
   });
   console.log('    nhãn ô:', JSON.stringify(sau.nhanO));
-  console.log('    dải token:', JSON.stringify(sau.chuDaiToken.replace(/\n/g, ' ')));
+  console.log('    khối Hạn mức đã dùng:', JSON.stringify(sau.chuKhoiDung.replace(/\n/g, ' ').slice(0, 120)));
   console.log('    một dòng log:', JSON.stringify(sau.dongToken.replace(/\n/g, ' ').slice(0, 90)));
   ok('dán key xong thì có thẻ key', sau.coTheKey);
-  ok('có ĐÚNG bốn ô thống kê', sau.soOThongKe === 4, 'thấy ' + sau.soOThongKe);
-  ok('có dải tách token', sau.coDaiToken, sau.chuDaiToken.slice(0, 60));
+  /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
+   * chốt bỏ: bảng nhà cung cấp 5 phút gần nhất, và dải chọn nhóm. */
+  ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
+  ok('có ĐÚNG năm ô tổng', sau.soOThongKe === 5, 'thấy ' + sau.soOThongKe);
+  ok('có bảng theo model', sau.coBangModel);
+  ok('bảng theo model có cột lượt gọi, token và chi phí',
+     /* So không phân biệt hoa thường: CSS viết hoa tiêu đề bảng, nên
+      * innerText trả "LƯỢT GỌI" chứ không phải chữ trong mã nguồn. */
+     ['lượt gọi', 'tổng token', 'chi phí']
+       .every(x => sau.tieuDeBang.some(t => t.toLowerCase() === x)),
+     JSON.stringify(sau.tieuDeBang));
+  ok('KHÔNG có bảng nhà cung cấp 5 phút gần nhất', !sau.coBangNhaCungCap);
+  /* Đúng HAI dải chọn: mốc thời gian và đại lượng. Dải thứ ba là dải chọn nhóm,
+   * và nó mở ra số của người khác. */
+  ok('có đúng hai dải chọn, không có dải chọn nhóm', sau.soDaiChon === 2,
+     'thấy ' + sau.soDaiChon);
   /* .kpi mang cursor:pointer trên một khối không bấm được, và .kpi-value 26px
    * tràn track ở 430px. Bản thiết kế cố ý KHÔNG dùng nó. */
   ok('KHÔNG hồi sinh lớp .kpi', !sau.dungLopKpiChet);
@@ -615,8 +634,13 @@ if (!KEY_THU) {
        !/↓0 · |↓0 \/ ↑0/.test(sau.dongToken) && /↓[\d.]*[1-9]|↑[\d.]*[1-9]/.test(sau.dongToken),
        JSON.stringify(sau.dongToken.slice(0, 70)));
   }
-  ok('ô Tổng token tự khai phần chưa đo được hoặc số dòng chốt',
-     /dòng chốt/i.test(sau.tongCo), JSON.stringify(sau.tongCo.replace(/\n/g, ' ')));
+  /* Khối Hạn mức đã dùng phải TỰ NÓI trạng thái của nó: có hàng thì có bảng
+   * model, không hàng nào thì nói rõ là ngoài khoảng hay chưa có request nào
+   * bao giờ. Một bảng trống không lời đọc ra là hỏng. */
+  ok('khối Hạn mức đã dùng tự nói trạng thái của nó',
+     sau.tieuDeBang.length > 0
+       || /Không có request nào trong|Chưa có request nào/.test(sau.chuKhoiDung),
+     JSON.stringify(sau.chuKhoiDung.replace(/\n/g, ' ').slice(0, 110)));
 
   /* Thanh đo hạn mức phải RỘNG THẬT ở màn hẹp. Ba giám khảo độc lập cùng tìm ra
    * lỗi cũ: planLines phát grid-template-columns nội tuyến nên luật @media

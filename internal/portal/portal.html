@@ -63,6 +63,12 @@ const money = n => '$' + Shared.fmtMicro(n);
  * khỏi hàng dưới, nên cùng một lượt gọi hiện hai kiểu ở hai màn hình. */
 const fmtK = Shared.fmtK;
 const oVaoToken = Shared.oVaoToken;
+const MODEL_COLORS = Shared.MODEL_COLORS;
+const donut = Shared.donut;
+const metricValue = Shared.metricValue;
+const metricText = Shared.metricText;
+const metricLabel = Shared.metricLabel;
+const fmtClock = Shared.fmtClock;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
 const pad2 = x => x < 10 ? '0'+x : ''+x;
 function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
@@ -415,48 +421,75 @@ function renderCheck(){
     + '<span class="help">Không cần tài khoản. Trang chỉ đọc: nó cho xem hạn mức, gói và log của chính key này, và không cho xem số dư ví hay key nào khác.</span>'
     + '</div><div id="check-out" style="margin-top:16px"></div>';
 }
-/* ==== Dải ô thống kê trọn đời của một key ====
+/* ==== Khối Hạn mức đã dùng ====
  *
- * Khuôn ô là .card + .card-pad + .eyebrow + .mono, KHÔNG phải .kpi. Lý do đo
- * được, không phải gu: .kpi mang cursor:pointer trên một khối không bấm được,
- * và .kpi-value là 26px trong khi ở 430px mỗi ô chỉ còn 146px cho chữ — con số
- * dài nhất ở 26px mono cần khoảng 172px, tức tràn track và kéo cả trang cuộn
- * ngang. Ở 20px nó chiếm 132/146px, vừa. */
-function oThongKe(nhan, so, phu, tone){
-  return '<div class="card card-pad"><p class="eyebrow">'+esc(nhan)+'</p>'
-    + '<b class="mono" style="display:block;font-size:20px;margin:2px 0 3px">'+so+'</b>'
-    + '<small class="muted"'+(tone ? ' style="color:var(--'+tone+')"' : '')+'>'+phu+'</small></div>';
+ * CÙNG dữ liệu, CÙNG hàm Go với trang quản trị (internal/usage). Khác đúng hai
+ * chỗ, theo đúng điều Cậu chốt: không có bảng "Nhà cung cấp - 5 phút gần nhất"
+ * (số của hạ tầng), và không có dải chọn nhóm (chỉ model).
+ *
+ * dung.range và dung.metric là trạng thái ĐANG XEM, đọc từ chính câu trả lời
+ * chứ không giữ một biến song song: máy chủ có quyền đổi mốc (tự chọn mốc hẹp
+ * nhất còn dữ liệu), và một biến riêng ở đây sẽ nói khác màn hình. */
+let dungKhoang = '';
+let dungDaiLuong = 'token';
+let dungNguon = null;   // hàm nạp lại, tuỳ trang đang mở
+function dungDat(ten, v){
+  if (ten === 'range') dungKhoang = v; else dungDaiLuong = v;
+  if (dungNguon) dungNguon();
 }
-/* Dải tách token đứng NGAY DƯỚI ô Tổng token vì nó là phép tách của chính ô ấy.
- * Ba khoản đang bằng 0 trên dữ liệu thật (ghi cache, suy luận, không phân loại)
- * nên không có mặt; ngày chúng khác 0 chúng tự chen vào, không phải sửa mã. */
-function daiTachToken(st){
-  const muc = [['Vào', st.uncached_input], ['Ra', st.output], ['Đọc cache', st.cache_read],
-               ['Ghi cache', st.cache_write], ['Suy luận', st.reasoning], ['Chưa tách khoản', st.unclassified]]
-    .filter(([, v]) => Number(v||0) > 0)
-    .map(([k, v]) => '<span class="g">'+k+' <b>'+fmtK(v)+'</b></span>').join('');
-  return muc ? '<div class="strip" style="margin-top:10px"><span class="g"><b>Token</b></span>'+muc+'</div>' : '';
+function khoiLuongDung(a, tieuDe){
+  const cot = a.buckets || [];
+  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0)));
+  const loi = cot.map(b => Number(b.failed||0));
+  const nhan = cot.map(b => fmtClock(b.start, a.bucket_ms));
+  const hang = a.rows || [];
+  const t = a.totals || {};
+  const tong = metricValue(t, a.metric) || 1;
+  const dau = hang.slice(0, 5);
+  const conLai = hang.slice(5).reduce((x, r) => x + metricValue(r, a.metric), 0);
+  const phanDonut = dau.map(r => metricValue(r, a.metric)).concat(conLai > 0 ? [conLai] : []);
+  const mauDonut = MODEL_COLORS.slice(0, dau.length).concat(conLai > 0 ? [MODEL_COLORS[5]] : []);
+  const hangBang = hang.map((r, i) => {
+    const pct = Math.round(metricValue(r, a.metric)*100/tong);
+    return tr([
+      td((i < 5 ? '<span class="sw" style="background:'+MODEL_COLORS[i]+'"></span>' : '')+(i+1), 'muted'),
+      td('<span class="mono">'+esc(r.label)+'</span>'),
+      td(fmtInt(r.requests), 'r'),
+      td(fmtK(r.tokens), 'r'),
+      td(money(r.credit), 'r'),
+      td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div> '+pct+'%', 'r'),
+      td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r'),
+      td(agoCell(r.last_used), 'r'),
+    ]);
+  });
+  /* Không có hàng nào thì phải nói RÕ vì sao: ngoài khoảng đang xem, hay chưa
+   * có request nào bao giờ. Hai chuyện khác nhau, hai câu khác nhau. */
+  const trongRong = Number(a.all_time||0) > 0
+    ? 'Không có request nào trong '+esc(a.range_label||'')+'. Toàn thời gian có '+fmtInt(a.all_time)+' request.'
+    : 'Chưa có request nào.';
+  return sectionHead(tieuDe || 'Hạn mức đã dùng', esc(a.range_label||''),
+      a.range_auto ? 'Mốc tự chọn theo dữ liệu' : '', '', 'ok', true)
+    + '<div class="ua">'
+    + '<div class="ua-top"><div class="ua-totals">'
+      + '<div><small>Tổng '+metricLabel(a.metric).toLowerCase()+'</small><b>'+metricText(t, a.metric)+'</b></div>'
+      + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div>'
+      + '<div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
+      + '<div><small>Credit đã trừ</small><b>'+money(t.credit)+'</b></div>'
+      + '<div><small>Token vào / ra</small><b>'+fmtK(t.input_tokens)+' / '+fmtK(t.output_tokens)+'</b></div>'
+      + '</div>'
+      + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'dungDat.bind(null,\'metric\')')
+    + '</div>'
+    + '<div>'+seg((a.ranges||[]).map(r => [r.key, r.label]), a.range, 'dungDat.bind(null,\'range\')')+'</div>'
+    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, loi], ['var(--ink)','var(--bad)'], 170, 760, nhan)
+        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
+        + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
+        + donut(phanDonut, mauDonut, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()])
+        + legend(dau.map((r, i) => [MODEL_COLORS[i], r.label+' '+Math.round(metricValue(r, a.metric)*100/tong)+'%']).concat(conLai > 0 ? [[MODEL_COLORS[5], 'Khác '+Math.round(conLai*100/tong)+'%']] : []))
+        + '</div></div>' : '')
+    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
+    + '</div>';
 }
-function daiThongKe(st){
-  if (!st || Number(st.requests||0) === 0)
-    return '<div class="note">Key này chưa có request nào, nên chưa có gì để thống kê.</div>';
-  const chuaDo = Number(st.unmeasured_lines||0), dong = Number(st.settled_lines||0);
-  const chuaThu = Number(st.uncovered_micro||0);
-  return sectionHead('Thống kê trọn đời', fmtInt(dong)+' dòng chốt', '')
-    + '<div class="kpi-row">'
-    + oThongKe('Request', fmtInt(st.requests),
-        fmtInt(st.ok)+' thành công · '+fmtInt(st.failed)+' thất bại'
-        + (Number(st.inflight||0) ? ' · '+fmtInt(st.inflight)+' đang chạy' : ''))
-    + oThongKe('Tỷ lệ thành công', Number(st.ok_percent||0).toLocaleString('vi-VN')+'%',
-        'trên '+fmtInt(Number(st.ok||0)+Number(st.failed||0))+' request đã chốt')
-    + oThongKe('Tổng token', fmtK(st.total_tokens),
-        chuaDo ? fmtInt(chuaDo)+' / '+fmtInt(dong)+' dòng chốt chưa có số token' : fmtInt(dong)+' dòng chốt',
-        chuaDo ? 'warn' : '')
-    + oThongKe('Chi phí', money(st.cost_micro),
-        chuaThu ? 'Chưa thu '+money(chuaThu) : fmtInt(dong)+' dòng chốt',
-        chuaThu ? 'bad' : '')
-    + '</div>' + daiTachToken(st);
-}
+
 /* MỘT TRANG, HAI CHẾ ĐỘ. Đăng nhập và tạo tài khoản dùng chung một khung, đổi
  * bằng dải bật tắt ngay trên thẻ. Dải chỉ có nhánh thứ hai khi máy chủ nói cửa
  * đăng ký đang mở. */
@@ -492,6 +525,14 @@ async function doCheck(){
   out.innerHTML = '<div class="skel" style="height:120px"></div>';
   try {
     const q = '?key='+encodeURIComponent(key);
+    /* Đổi mốc hay đổi đại lượng thì nạp lại ĐÚNG khối ấy, không dựng lại cả
+     * trang: chuỗi key nằm trong ô nhập và không phải đọc lại từ đâu khác. */
+    dungNguon = async () => {
+      const host = document.getElementById('ck-usage');
+      if (!host) return;
+      const a = await get('/v1/key/usage'+q+'&range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong));
+      host.innerHTML = khoiLuongDung(a);
+    };
     const [info, logs] = await Promise.all([get('/v1/key/check'+q), get('/v1/key/logs'+q+'&limit=50')]);
     const v = info.view || {}, st = info.stats || {};
     /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
@@ -508,9 +549,9 @@ async function doCheck(){
       + bien
       + sectionHead('Hạn mức', '', '')
       + '<div class="card"><div class="card-pad">'+((v.plans||[]).map(p => planLines(p, true)).join('') || '<p class="sub">Key chưa có gói nào.</p>')+'</div></div>'
-      + daiThongKe(st)
+      + '<div id="ck-usage">'+khoiLuongDung(info.usage||{})+'</div>'
       + sectionHead('Log của key này', fmtInt((logs.logs||[]).length)+' dòng', '')
-      + logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})
+      + '<div id="ck-logs">'+logTable(logs.logs||[], logs.columns||[], {hide:['key'], empty:'Key này chưa có request nào'})+'</div>'
       + '<p class="help">50 request gần nhất · Cột do người vận hành cho phép</p>';
   } catch(e){ out.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }

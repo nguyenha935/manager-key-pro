@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/usage"
 )
 
 // logRow là MỘT dòng nhật ký trên trang người dùng.
@@ -524,6 +525,16 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, errStats)
 		return
 	}
+	// Khối Hạn mức đã dùng đi kèm NGAY trong câu trả lời đầu tiên, ở mốc tự
+	// chọn: trang dán key vào là thấy luôn, không phải chờ một lượt hỏi thứ
+	// hai. Đổi mốc hay đổi đại lượng thì mới gọi /v1/key/usage.
+	dung, errDung := usage.Report(s.db, usage.Input{
+		KeyID: key.ID, AllowGroups: nhómChoPhép,
+	})
+	if errDung != nil {
+		fail(w, errDung)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"masked":     key.Masked(),
 		"name":       key.Name,
@@ -532,7 +543,79 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		"expired":    key.Expired(now),
 		"view":       view,
 		"stats":      stats,
+		"usage":      dung,
 	})
+}
+
+// nhómChoPhép là danh sách nhóm mở cho người dùng: CHỈ theo model.
+//
+// Nhóm theo credential, theo nhà cung cấp hay theo user là số của cả hệ. Một
+// người dùng thấy được chúng là thấy được hạ tầng và thấy được người khác.
+var nhómChoPhép = []string{"model"}
+
+// meUsage là khối Hạn mức đã dùng của chính người đang đăng nhập.
+//
+// UserID ĐẶT CỨNG từ phiên, không lấy từ tham số: một mã người dùng nhận từ
+// trình duyệt là một cánh cửa mở. key_id là tuỳ chọn và phải thuộc về chính
+// người ấy, kiểm bằng ownedKey như mọi tuyến khác.
+func (s *Server) meUsage(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	in := usage.Input{
+		Range:       r.URL.Query().Get("range"),
+		Group:       r.URL.Query().Get("group"),
+		Metric:      r.URL.Query().Get("metric"),
+		UserID:      who.User.ID,
+		AllowGroups: nhómChoPhép,
+	}
+	if keyID := strings.TrimSpace(r.URL.Query().Get("key_id")); keyID != "" {
+		if _, errKey := s.ownedKey(who.User.ID, keyID); errKey != nil {
+			fail(w, errKey)
+			return
+		}
+		in.KeyID = keyID
+	}
+	s.trảUsage(w, in)
+}
+
+// keyUsage là khối Hạn mức đã dùng của MỘT key, cho người dán chuỗi key.
+//
+// Không đòi tài khoản, đúng như /v1/key/check: người giữ chuỗi key được xem số
+// của chính key ấy. KeyID đặt cứng theo key vừa tra, nên không tham số nào mở
+// ra được key khác.
+func (s *Server) keyUsage(w http.ResponseWriter, r *http.Request) {
+	key, errKey := s.keyFromRequest(r)
+	if errKey != nil {
+		if errors.Is(errKey, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "không có key nào khớp chuỗi này")
+			return
+		}
+		fail(w, errKey)
+		return
+	}
+	s.trảUsage(w, usage.Input{
+		Range:       r.URL.Query().Get("range"),
+		Group:       r.URL.Query().Get("group"),
+		Metric:      r.URL.Query().Get("metric"),
+		KeyID:       key.ID,
+		AllowGroups: nhómChoPhép,
+	})
+}
+
+// trảUsage là một chỗ duy nhất dịch lỗi của gói usage thành mã HTTP.
+func (s *Server) trảUsage(w http.ResponseWriter, in usage.Input) {
+	out, errReport := usage.Report(s.db, in)
+	if errReport != nil {
+		if errors.Is(errReport, usage.ErrBadInput) {
+			writeErr(w, http.StatusBadRequest, errReport.Error())
+			return
+		}
+		fail(w, errReport)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // keyStats là dải ô thống kê trọn đời của một key, gắn vào câu trả lời của

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/usage"
 )
 
 // seedAnalyticsNoise thêm đúng những thứ một màn hình thống kê KHÔNG được cộng:
@@ -52,10 +53,10 @@ func analyticsTotal(t *testing.T, app *App, metric string) (int64, int) {
 		t.Fatalf("GET /usage/analytics metric=%s trả %d: %s", metric, status, body)
 	}
 	var out struct {
-		BucketMs int64             `json:"bucket_ms"`
-		Buckets  []analyticsBucket `json:"buckets"`
-		Rows     []analyticsRow    `json:"rows"`
-		Totals   analyticsTotals   `json:"totals"`
+		BucketMs int64          `json:"bucket_ms"`
+		Buckets  []usage.Bucket `json:"buckets"`
+		Rows     []usage.Row    `json:"rows"`
+		Totals   usage.Totals   `json:"totals"`
 	}
 	if errBody := json.Unmarshal(body, &out); errBody != nil {
 		t.Fatalf("đọc trả lời thống kê: %v", errBody)
