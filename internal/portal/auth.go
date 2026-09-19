@@ -88,12 +88,35 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 // khi đó luôn là chính proxy và không nói được gì. Giá trị này chỉ để người
 // dùng nhận ra thiết bị của mình trong danh sách phiên, KHÔNG dùng để quyết
 // định quyền, nên việc nó giả được không mở ra cửa nào.
-func clientIP(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		if first, _, found := strings.Cut(forwarded, ","); found {
-			return strings.TrimSpace(first)
+// SettingTrustedIPHeader là tên tiêu đề mang địa chỉ người gọi thật.
+//
+// Cùng một khoá với core.SettingTrustedIPHeader, khai lại ở đây vì gói portal
+// nằm dưới gói core trong thứ tự phụ thuộc nên không import được. Hai hằng số
+// bị ghim bằng nhau bởi TestTenTieuDeTinCayKhaiGiongNhau ở gói core.
+const SettingTrustedIPHeader = "trusted_ip_header"
+
+// clientIP trả địa chỉ người gọi, và CHỈ tin tiêu đề người vận hành đã khai.
+//
+// Bản trước đọc X-Forwarded-For vô điều kiện và lấy giá trị ĐẦU. Cổng này đứng
+// sau cloudflared, và cloudflared NỐI THÊM địa chỉ thật vào SAU giá trị client
+// gửi, nên giá trị đầu là giá trị do chính người gọi tự đặt. Hai hệ quả đo
+// được: trần tần suất khoá theo một chuỗi kẻ dò tự chọn (đổi mỗi lượt thì
+// không bao giờ chạm trần), và IP trong sổ thao tác là IP họ muốn ta ghi.
+//
+// Nay dùng đúng cài đặt trusted_ip_header mà đường request đã dùng từ trước.
+// Rỗng nghĩa KHÔNG tin tiêu đề nào, và khi ấy địa chỉ là địa chỉ kết nối thật.
+// Đứng sau Cloudflare thì khai "Cf-Connecting-Ip" - Cloudflare GHI ĐÈ tiêu đề
+// ấy ở biên nên client không đặt được.
+//
+// Lấy giá trị CUỐI trong chuỗi ngăn bởi dấu phẩy: đó là giá trị do hop tin cậy
+// gần nhất nối vào. Tiêu đề một giá trị như Cf-Connecting-Ip thì đầu và cuối
+// là một.
+func (s *Server) clientIP(r *http.Request) string {
+	if name := strings.TrimSpace(s.setting(SettingTrustedIPHeader, "")); name != "" {
+		if raw := strings.TrimSpace(r.Header.Get(name)); raw != "" {
+			phần := strings.Split(raw, ",")
+			return strings.TrimSpace(phần[len(phần)-1])
 		}
-		return strings.TrimSpace(forwarded)
 	}
 	host, _, errSplit := net.SplitHostPort(r.RemoteAddr)
 	if errSplit != nil {
@@ -129,14 +152,12 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("mật khẩu phải dài ít nhất %d ký tự", minLen))
 		return
 	}
-	hash, errHash := account.HashPassword(in.Password)
-	if errHash != nil {
-		fail(w, errHash)
-		return
-	}
-
-	// Mã giới thiệu nhận từ thân yêu cầu, và khi thiếu thì lấy từ cookie mà
-	// trang đã cất lúc người dùng bấm vào liên kết giới thiệu.
+	// MÃ GIỚI THIỆU GIẢI TRƯỚC KHI BĂM, và đó không phải chuyện thứ tự cho
+	// đẹp: băm mật khẩu chạy Argon2id m=64MiB, nên mọi phép gác từ chối được
+	// đều phải đứng TRƯỚC nó.
+	//
+	// Mã nhận từ thân yêu cầu, và khi thiếu thì lấy từ cookie mà trang đã cất
+	// lúc người dùng bấm vào liên kết giới thiệu.
 	code := strings.TrimSpace(in.ReferralCode)
 	if code == "" {
 		if cookie, errCookie := r.Cookie(referralCookie); errCookie == nil {
@@ -144,6 +165,24 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	referredBy := s.referrerID(code)
+
+	// CHỈ NHẬN NGƯỜI ĐƯỢC MỜI, khi người vận hành bật cài đặt ấy. Mặc định TẮT.
+	//
+	// Đây là nút duy nhất thu hẹp được mặt liệt kê tên của đường đăng ký: câu
+	// "đã tồn tại" là thứ người đăng ký BẮT BUỘC phải biết, và hệ này không có
+	// email hay kênh nào khác để nói riêng với họ, nên không che được. Bật nút
+	// này thì chỉ người giữ một mã giới thiệu hợp lệ mới tới được chỗ đó.
+	if s.settingBool(settingRegistrationRequireInvite) && referredBy == "" {
+		writeErr(w, http.StatusForbidden,
+			"trang chỉ nhận đăng ký qua liên kết giới thiệu")
+		return
+	}
+
+	hash, errHash := account.HashPassword(in.Password)
+	if errHash != nil {
+		fail(w, errHash)
+		return
+	}
 
 	status := account.StatusActive
 	if s.settingBool(settingRequireApproval) {
@@ -156,9 +195,20 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 		ReferredBy:   referredBy,
 	})
 	if errCreate != nil {
+		// Tên đã có là lối liệt kê tên DUY NHẤT còn lại, và nó không che được
+		// (xem cài đặt chỉ nhận người được mời ở trên). Ghi lại để một vòng lặp
+		// dò tên nhìn thấy được: trước bản này cả gói auth.go không ghi một dòng
+		// sổ nào, nên một lượt dò hàng nghìn tên không để lại dấu vết nào cả.
+		//
+		// KHÔNG ghi tên đã thử: đếm theo địa chỉ là đủ để thấy một vòng lặp,
+		// còn lưu tên là lưu chữ do người ngoài gửi, và lưu cả tên người khác.
+		if errors.Is(errCreate, account.ErrDuplicate) {
+			s.audit("", "", "portal.register.rejected", s.clientIP(r))
+		}
 		fail(w, errCreate)
 		return
 	}
+	s.audit(user.ID, "", "portal.register", s.clientIP(r))
 
 	if status != account.StatusActive {
 		// Không phát phiên cho tài khoản chờ duyệt: phát rồi chặn ở mọi tuyến
@@ -191,7 +241,7 @@ func (s *Server) referrerID(code string) string {
 // issueSession tạo phiên và trả hồ sơ cho trang.
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user account.User) {
 	ttl := s.settingInt(settingSessionTTLDays, defaultSessionTTLDays)
-	token, errSession := account.CreateSession(s.db, user.ID, clientIP(r), r.UserAgent(), ttl)
+	token, errSession := account.CreateSession(s.db, user.ID, s.clientIP(r), r.UserAgent(), ttl)
 	if errSession != nil {
 		fail(w, errSession)
 		return
@@ -276,6 +326,11 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// Ghi sổ MỌI đường thất bại, kể cả tên không tồn tại, và luôn với
+		// user_id RỖNG. Ghi mã người dùng chỉ khi tên có thật thì chính bảng sổ
+		// thành oracle, và thêm một câu ghi chỉ ở một nhánh thì thành oracle
+		// thời gian - đúng cái bất biến của hàm này.
+		s.audit("", "", "portal.login.failed", s.clientIP(r))
 		// MỘT câu duy nhất, và KHÔNG có locked_until: sự có mặt của trường ấy
 		// tự nó nói tên này có thật.
 		writeErr(w, http.StatusUnauthorized, "tên đăng nhập hoặc mật khẩu không đúng")
@@ -307,6 +362,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá")
 		return
 	}
+	s.audit(user.ID, "", "portal.login", s.clientIP(r))
 	s.issueSession(w, r, user)
 }
 
@@ -336,10 +392,20 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 	cookie, errCookie := r.Cookie(sessionCookie)
 	if errCookie == nil && cookie.Value != "" {
+		// Tra phiên TRƯỚC khi xoá, chỉ để biết dòng sổ này của ai. Tra không ra
+		// thì vẫn xoá và vẫn trả lời thành công: một người bấm đăng xuất phải
+		// đăng xuất được, kể cả khi phiên đã hết hạn từ trước.
+		chủPhiên := ""
+		if phiên, errPhiên := account.SessionByToken(s.db, cookie.Value); errPhiên == nil {
+			chủPhiên = phiên.UserID
+		}
 		if errDelete := account.DeleteSession(s.db, account.HashToken(cookie.Value)); errDelete != nil &&
 			!errors.Is(errDelete, store.ErrNotFound) {
 			fail(w, errDelete)
 			return
+		}
+		if chủPhiên != "" {
+			s.audit(chủPhiên, "", "portal.logout", s.clientIP(r))
 		}
 	}
 	s.clearSessionCookie(w)
@@ -401,6 +467,7 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá hoặc chờ duyệt")
 			return
 		}
+		s.audit(user.ID, "", "portal.login.telegram", s.clientIP(r))
 		s.issueSession(w, r, user)
 		return
 	}

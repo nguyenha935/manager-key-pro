@@ -445,6 +445,23 @@ if (!keyDeThu) {
   page.on('request', bat);
   await page.evaluate(id => navigate('key', id), keyDeThu);
   await page.waitForTimeout(2600);
+
+  /* NÚT TẠO CHUỖI MỚI phải có trong menu của key.
+   *
+   * Menu dựng lúc bấm nên phải bấm thật; đọc mã nguồn trang không chứng minh
+   * được nó tới được tay người dùng. */
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('button[aria-label="more"]')].pop();
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const mucMenu = await page.evaluate(() => [...document.querySelectorAll('.menu button, .menu a')]
+    .map(e => e.innerText.trim()).filter(Boolean));
+  console.log('    menu của key:', JSON.stringify(mucMenu));
+  ok('menu của key có mục Tạo chuỗi mới',
+    mucMenu.some(t => /Tạo chuỗi mới/i.test(t)), JSON.stringify(mucMenu.length));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
   await page.evaluate(() => { const t = [...document.querySelectorAll('button')]
     .find(e => /Nhà cung cấp/i.test(e.innerText)); if (t) t.click(); });
   await page.waitForTimeout(2200);
@@ -589,6 +606,40 @@ await page.waitForTimeout(1500);
 await page.evaluate(() => sysTabPick('settings'));
 await page.waitForTimeout(2000);
 await page.screenshot({ path: `${OUT}/04-he-thong.png` });
+
+/* HAI CÀI ĐẶT MỚI PHẢI CÓ MẶT VÀ ĐI ĐƯỢC LÊN MÁY CHỦ.
+ *
+ * Có mặt trên màn hình là một nửa; nửa còn lại là nút Lưu có gửi chúng đi
+ * không. Một ô hiện ra mà saveSettings quên đưa vào thân yêu cầu thì người vận
+ * hành bấm Lưu, thấy báo thành công, và cài đặt không hề đổi - đúng loại lỗi
+ * "giao diện nói dối" mà kho này đã gặp ở cột chủ key. */
+const oCaiDatMoi = await page.evaluate(() => ({
+  moi: !!document.querySelector('#st-invite'),
+  tran: (document.querySelector('#st-authrpm') || {}).value,
+}));
+ok('tab Cài đặt có công tắc chỉ nhận người được mời', oCaiDatMoi.moi);
+ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== undefined,
+  JSON.stringify(oCaiDatMoi.tran));
+
+/* BẮT Ở TẦNG MẠNG, không thay hàm trong trang.
+ *
+ * Bản đầu của phép kiểm này ghi đè window.apiPost và nó ĐỎ oan: apiPost khai
+ * bằng const nên nó nằm trong phạm vi tệp chứ không phải thuộc tính của window,
+ * và phép ghi đè tạo ra một thuộc tính khác chẳng ai gọi. Thân yêu cầu thật là
+ * thứ duy nhất trả lời được câu "nút Lưu có gửi nó đi không". */
+let thanLuu = null;
+const batLuu = r => { if (r.method() === 'POST' && /\/settings$/.test(r.url())) {
+  try { thanLuu = JSON.parse(r.postData() || '{}'); } catch (e) { thanLuu = {}; } } };
+page.on('request', batLuu);
+await page.evaluate(() => saveSettings());
+await page.waitForTimeout(1800);
+page.off('request', batLuu);
+ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
+  !!thanLuu && thanLuu.registration_require_invite !== undefined
+    && thanLuu.public_auth_rpm !== undefined,
+  JSON.stringify(thanLuu
+    ? { moi: thanLuu.registration_require_invite, tran: thanLuu.public_auth_rpm }
+    : null));
 
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
  *
@@ -881,6 +932,22 @@ if (!USER_THU || !PASS_THU) {
     const kid = chọn.id;
     if (kid) {
       await p3.evaluate(id => go('key', id), kid);
+      await p3.waitForTimeout(1800);
+      /* CHỦ KEY PHẢI TỰ TẠO LẠI CHUỖI ĐƯỢC.
+       *
+       * Chuỗi lộ thì mỗi phút chờ người vận hành là một phút người khác gọi
+       * được bằng key của họ. Kiểm cả nhãn và lời gọi gắn vào nút: một nút
+       * đúng chữ mà không gọi gì là một nút chết. */
+      const nútChuỗi = await p3.evaluate(() => {
+        const b = [...document.querySelectorAll('button')]
+          .find(e => /Tạo chuỗi mới/i.test(e.innerText));
+        return b ? { chữ: b.innerText.trim(), gọi: b.getAttribute('onclick') || '' } : null;
+      });
+      console.log('    nút tạo chuỗi mới:', JSON.stringify(nútChuỗi));
+      ok('trang key của người dùng có nút Tạo chuỗi mới', !!nútChuỗi);
+      ok('nút Tạo chuỗi mới gọi đúng hàm',
+        !!nútChuỗi && /regenerateOwnKey/.test(nútChuỗi.gọi),
+        JSON.stringify(nútChuỗi && nútChuỗi.gọi));
       await p3.waitForTimeout(2200);
       const chip = await p3.evaluate(() => {
         const e = document.querySelector('.masthead h1 .pill');

@@ -98,14 +98,30 @@ func TestParseDefaultsWhenKeysMissing(t *testing.T) {
 	}
 }
 
-// TestThieuKhoaMaHoaThiTuChoiKhoiDong: KHÔNG có khoá dự phòng.
+// TestThieuKhoaMaHoaKhongHoiSinhKhoaDuPhong canh ĐÚNG bất biến bảo mật.
 //
 // Bản trước rơi về một khoá 64 hex ghi cứng trong internal/config/config.go, và
 // bản chạy thật dùng đúng giá trị ấy - tức khoá bọc mọi key khách nằm trong kho
 // mã. Test cũ còn GHIM sự tồn tại của khoá đó thành hợp đồng.
-func TestThieuKhoaMaHoaThiTuChoiKhoiDong(t *testing.T) {
-	if _, err := Parse(""); err == nil {
-		t.Error("cấu hình rỗng vẫn khởi động được: khoá dự phòng chưa bị bỏ")
+//
+// Điều phải canh là "thiếu khoá thì khoá RỖNG", không phải "thiếu khoá thì từ
+// chối khởi động". Phép từ chối ấy đã bỏ: Parse trả lỗi làm Register thất bại
+// và mọi lượt gọi của khách nhận 503, trong khi một khoá SAI chỉ làm hỏng hai
+// tuyến - hậu quả lớn hơn giáng lên cái sai dễ mắc hơn. Khoá không dùng được
+// nay đi ra /health thành secret_fault.
+func TestThieuKhoaMaHoaKhongHoiSinhKhoaDuPhong(t *testing.T) {
+	for tên, raw := range map[string]string{
+		"cấu hình rỗng":          "",
+		"khoá toàn khoảng trắng": "encryption_key: \"   \"\n",
+	} {
+		cfg, err := Parse(raw)
+		if err != nil {
+			t.Fatalf("%s: Parse trả lỗi, nay phải chịu đựng: %v", tên, err)
+		}
+		if strings.TrimSpace(cfg.EncryptionKey) != "" {
+			t.Errorf("%s: khoá đọc ra dài %d ký tự, phải RỖNG -"+
+				" một giá trị dự phòng đã sống lại", tên, len(cfg.EncryptionKey))
+		}
 	}
 	hợpLệ := "encryption_key: \"" + strings.Repeat("ab", 32) + "\"\n"
 	cfg, err := Parse(hợpLệ)
@@ -114,10 +130,6 @@ func TestThieuKhoaMaHoaThiTuChoiKhoiDong(t *testing.T) {
 	}
 	if len(cfg.EncryptionKey) != 64 {
 		t.Errorf("khoá đọc vào dài %d, want 64", len(cfg.EncryptionKey))
-	}
-	// Khoảng trắng không phải một khoá.
-	if _, err = Parse("encryption_key: \"   \"\n"); err == nil {
-		t.Error("khoá toàn khoảng trắng vẫn được nhận")
 	}
 }
 
@@ -132,12 +144,18 @@ func TestParseEncryptionKeyFromEnv(t *testing.T) {
 	}
 }
 
-func TestParseEncryptionKeyEnvEmptyRejected(t *testing.T) {
-	// Biến rỗng mà im lặng rơi về khoá dự phòng thì mọi key trong DB giải mã sai
-	// sau lần khởi động lại đầu tiên, nên nó phải là lỗi.
+func TestParseEncryptionKeyEnvEmptyDeLaiKhoaRong(t *testing.T) {
+	// Biến rỗng đi cùng đường với khoá thiếu: khoá RỖNG, không lỗi, và tuyệt
+	// đối không rơi về một giá trị nào. Chuỗi "env:TÊN" cũng không được giữ lại
+	// làm khoá - nó sẽ bị đọc như một khoá thô và cho ra một thông điệp lỗi nói
+	// sai chỗ.
 	t.Setenv("MKP_TEST_KEY_EMPTY", "")
-	if _, err := Parse("encryption_key: env:MKP_TEST_KEY_EMPTY\n"); err == nil {
-		t.Fatal("encryption_key trỏ tới biến môi trường rỗng lại được chấp nhận")
+	cfg, err := Parse("encryption_key: env:MKP_TEST_KEY_EMPTY\n")
+	if err != nil {
+		t.Fatalf("Parse trả lỗi, nay phải chịu đựng: %v", err)
+	}
+	if cfg.EncryptionKey != "" {
+		t.Errorf("khoá đọc ra %d ký tự, phải RỖNG", len(cfg.EncryptionKey))
 	}
 }
 

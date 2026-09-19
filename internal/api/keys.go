@@ -235,6 +235,24 @@ func keysReveal(a *App, c *Ctx) (any, error) {
 	return map[string]any{"id": id, "plaintext": plaintext}, nil
 }
 
+// keysRegenerate đổi CHUỖI của key mà giữ nguyên key.
+//
+// Đây là việc cần khi chuỗi bị lộ, và nó KHÁC xoá key rồi tạo key mới: xem
+// comment của keys.Regenerate về chỗ lịch sử trỏ tới. Chuỗi nguyên văn trả về
+// đúng một lần ở đây; sau đó chỉ còn đường lộ lại key.
+func keysRegenerate(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	key, plaintext, errRegen := keys.Regenerate(a.DB, a.Secret, id)
+	if errRegen != nil {
+		return nil, errRegen
+	}
+	return map[string]any{"id": key.ID, "plaintext": plaintext,
+		"masked": key.Masked()}, nil
+}
+
 // ---------------------------------------------------- ràng buộc credential
 
 func bindingsList(a *App, c *Ctx) (any, error) {

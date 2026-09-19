@@ -175,8 +175,48 @@ func (s *Server) meKeyReveal(w http.ResponseWriter, r *http.Request) {
 		fail(w, errReveal)
 		return
 	}
-	s.audit(who.User.ID, key.ID, "portal.key.reveal", clientIP(r))
+	s.audit(who.User.ID, key.ID, "portal.key.reveal", s.clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"id": key.ID, "plaintext": plaintext})
+}
+
+// meKeyRegenerate đổi chuỗi key của CHÍNH chủ nó.
+//
+// Chủ key phải làm được việc này mà không chờ người vận hành: chuỗi lộ thì mỗi
+// phút chờ là một phút người khác gọi được bằng key của họ. Chuỗi cũ mất hiệu
+// lực ngay khi câu UPDATE xong.
+//
+// Không đổi trạng thái key, không đụng gói hạn mức, không đụng lịch sử - chỉ
+// đổi chuỗi. Ghi sổ thao tác kèm địa chỉ, cùng lý do như đường lộ lại key.
+func (s *Server) meKeyRegenerate(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if len(s.secret) == 0 {
+		writeErr(w, http.StatusServiceUnavailable,
+			"cổng người dùng chưa có khoá mã hoá nên không tạo chuỗi mới được")
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	key, errKey := s.ownedKey(who.User.ID, in.ID)
+	if errKey != nil {
+		fail(w, errKey)
+		return
+	}
+	sau, plaintext, errRegen := keys.Regenerate(s.db, s.secret, key.ID)
+	if errRegen != nil {
+		fail(w, errRegen)
+		return
+	}
+	s.audit(who.User.ID, key.ID, "portal.key.regenerate", s.clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": sau.ID, "plaintext": plaintext, "masked": sau.Masked()})
 }
 
 // ------------------------------------------------------------ gói của key
@@ -227,7 +267,7 @@ func (s *Server) mePackageRemove(w http.ResponseWriter, r *http.Request) {
 		fail(w, errRemove)
 		return
 	}
-	s.audit(who.User.ID, in.KeyID, "portal.key.package.remove", clientIP(r))
+	s.audit(who.User.ID, in.KeyID, "portal.key.package.remove", s.clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"removed": true})
 }
 
@@ -459,7 +499,7 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		fail(w, fmt.Errorf("gắn gói vào key: %w", errAttach))
 		return
 	}
-	s.audit(who.User.ID, target.ID, "portal.order.paid", clientIP(r))
+	s.audit(who.User.ID, target.ID, "portal.order.paid", s.clientIP(r))
 
 	body := map[string]any{
 		"order_id": orderID,

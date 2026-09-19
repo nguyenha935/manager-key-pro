@@ -675,6 +675,23 @@ async function renderHome(){
     + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
 }
 async function revealKey(id){ try { const r = await post('/me/keys/reveal', {id}); copyText(r.plaintext); } catch(e){ fail(e); } }
+/* TẠO CHUỖI MỚI khi chuỗi bị lộ. Chủ key tự làm được, không chờ người vận
+ * hành: chuỗi cũ ngừng hoạt động ngay khi câu lệnh chạy xong, còn key thì giữ
+ * nguyên tên, gói hạn mức và toàn bộ log. Câu chữ trùng với trang quản trị. */
+function regenerateOwnKey(id){
+  confirmDialog('Tạo chuỗi mới',
+    'Chuỗi key hiện tại ngừng hoạt động ngay. Key vẫn giữ nguyên tên, gói hạn mức và toàn bộ log; mọi nơi đang dùng chuỗi cũ phải thay bằng chuỗi mới.',
+    'Tạo chuỗi mới', async () => {
+      try {
+        const r = await post('/me/keys/regenerate', {id});
+        closeAllDialogs();
+        showDialog({ head:'Chuỗi key mới', width: 520,
+          body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(r.plaintext)+'</div>',
+          actions: btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(r.plaintext)+'\')') });
+        go('key', id);
+      } catch(e){ fail(e); }
+    }, true);
+}
 
 /* ===== Chi tiết key ===== */
 let keyTab = 'hanmuc';
@@ -722,7 +739,7 @@ async function renderKey(id){
       + sectionHead('Thêm gói vào key này', '', '') + '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>';
   window._plans = plans;
   return '<div class="crumbs"><a onclick="go(\'home\')">Bảng điều khiển</a><span>›</span><b>'+esc(k.name||k.masked)+'</b></div>'
-    + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name||'Key không tên')+' '+pill(v.state||k.status, toneClass(v.state_tone), true), '', btn('Sao chép key', '', 'copy', 'revealKey(\''+k.id+'\')') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
+    + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name||'Key không tên')+' '+pill(v.state||k.status, toneClass(v.state_tone), true), '', btn('Sao chép key', '', 'copy', 'revealKey(\''+k.id+'\')') + btn('Tạo chuỗi mới', '', 'refresh', 'regenerateOwnKey(\''+k.id+'\')') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + pageTabs(tabs, keyTab, id => 'keyTabPick(\''+id+'\')') + body;
 }
 async function movePlan(index, delta){

@@ -809,6 +809,7 @@ function keyMenu(btnEl, k){
     {label:'Đổi tên / chủ key', fn:'()=>editKeyInfo(\''+k.id+'\')', icon:'edit'},
     {label:'Gia hạn / nạp thêm', fn:'()=>renewKey(\''+k.id+'\')', icon:'refresh'},
     {label:'Sao chép key', fn:'()=>copyKeyNow(\''+k.id+'\')', icon:'copy'},
+    {label:'Tạo chuỗi mới', fn:'()=>regenerateKey(\''+k.id+'\')', icon:'refresh'},
   ];
   if (k.status === 'active') items.push({label:'Tạm tắt', fn:'()=>setKeyStatus(\''+k.id+'\',\'disabled\')'});
   if (k.status === 'disabled') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
@@ -959,14 +960,29 @@ async function doCreateKey(){
     showPlaintext(r.plaintext, key.id);
   } catch(e){ fail(e); }
 }
-function showPlaintext(plaintext, keyID){
-  showDialog({ head:'Key đã tạo', width: 560,
+function showPlaintext(plaintext, keyID, head){
+  showDialog({ head: head || 'Key đã tạo', width: 560,
     body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(plaintext)+'</div>',
     actions: btn('Mở trang key', '', 'open', 'closeAllDialogs();navigate(\'key\',\''+keyID+'\')') + btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(plaintext)+'\')') });
   navigate(currentPage === 'key' ? 'key' : 'keys', currentKeyID);
 }
 async function copyKeyNow(id){
   try { const r = await apiPost('/keys/reveal', {id}); copyText(r.plaintext); } catch(e){ fail(e); }
+}
+/* TẠO CHUỖI MỚI cho key đã lộ. Khác Xoá key ở đúng chỗ quan trọng: key giữ
+ * nguyên tên, chủ, mọi gói hạn mức và toàn bộ log, chỉ chuỗi là mới. Chuỗi cũ
+ * ngừng hoạt động ngay, vì đường xác thực tra key theo băm ở từng request. */
+function regenerateKey(id){
+  confirmDialog('Tạo chuỗi mới',
+    'Chuỗi key hiện tại ngừng hoạt động ngay. Key vẫn giữ nguyên tên, chủ, gói hạn mức và toàn bộ log; mọi nơi đang dùng chuỗi cũ phải thay bằng chuỗi mới.',
+    'Tạo chuỗi mới', async () => {
+      try {
+        const r = await apiPost('/keys/regenerate', {id});
+        closeAllDialogs();
+        showPlaintext(r.plaintext, id, 'Chuỗi key mới');
+        ok('Đã tạo chuỗi mới');
+      } catch(e){ fail(e); }
+    }, true);
 }
 async function setKeyStatus(id, status){
   const run = async () => { try { await apiPost('/keys/status', {id, status}); ok('Đã cập nhật trạng thái key'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); } };
@@ -2541,7 +2557,10 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
-    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div></div></div>'
+    + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
+    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm||10, '', 'number'))+'</div>'
+    + '<div class="f8"><span class="help">Đếm theo địa chỉ người gọi, cho cả ba tuyến đăng nhập, đăng ký và Telegram cộng lại. Mỗi lượt đăng nhập chạy một phép băm Argon2id <b>64 MiB</b>, nên không có trần thì ai cũng bắt được máy chủ cấp bấy nhiêu bộ nhớ cho mỗi lượt thử. Trần này có xô đếm RIÊNG, không dùng chung với trần của tuyến kiểm key. <b>Đặt 0 là bỏ chặn.</b> Địa chỉ lấy theo tiêu đề khai bên dưới; chưa khai thì mọi người sau proxy chung một xô.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
     + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy của Cậu thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
@@ -2574,7 +2593,12 @@ function sysSettings(s){
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
 async function saveSettings(){
+  /* Ô trần để TRỐNG thì lùi về mặc định, không lùi về 0: 0 nghĩa là bỏ chặn,
+   * và xoá một ô số không được âm thầm tắt một phép gác. */
+  const authRPM = val('st-authrpm').trim();
   const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
+    registration_require_invite: checked('st-invite') ? 'true' : 'false',
+    public_auth_rpm: authRPM === '' ? '10' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
