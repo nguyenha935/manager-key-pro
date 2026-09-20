@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0). Leave empty for dry-run build only."
+        description: "Tag đã có để phát hành, ví dụ v1.1.0. Để trống là chỉ dựng thử."
         required: false
         default: ""
 
@@ -21,8 +21,62 @@ jobs:
   kiem:
     uses: ./.github/workflows/check.yml
 
-  build:
+  # TÀI SẢN ĐI THẲNG VÀO MỘT RELEASE NHÁP, KHÔNG QUA actions/upload-artifact.
+  #
+  # Bản trước dùng artifact làm hàng trung chuyển giữa các job build và job
+  # release, và nó CHƯA BAO GIỜ phát hành được: sáu lượt chạy từ 2026-08-17 tới
+  # 2026-09-20 đều dựng .so thành công rồi hỏng ở đúng bước tải artifact với
+  # "Artifact storage quota has been hit". Xoá 3727 MB artifact của tài khoản
+  # rồi chạy lại sau 9 giờ 17 phút vẫn hỏng y như vậy.
+  #
+  # Tài sản của release KHÔNG nằm trong hạn mức ấy, và đây là số đo chứng minh
+  # chứ không phải suy luận: kho anh em nguyenha935/kiro-cpa-plugin phát hành
+  # v0.9.3 lúc 2026-09-19 13:42 với 13 tài sản nặng 103 MB - tức SAU khi hạn
+  # mức artifact đã đầy và đang làm hỏng kho này. Workflow của nó đi đúng đường
+  # dưới đây, và khuôn này bắt chước nó.
+  #
+  # Nháp trước, chốt sau: mỗi job build tự tải phần của nó lên, và bản phát
+  # hành chỉ thôi nháp khi mọi nền tảng đã lên xong. Một lượt chạy đứt giữa
+  # đường để lại một bản nháp chứ không để lại một bản phát hành thiếu tệp.
+  chuan-bi:
     needs: kiem
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.doc.outputs.tag }}
+    steps:
+      - id: doc
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=""
+          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"; fi
+          case "$GITHUB_REF" in refs/tags/v*) tag="$GITHUB_REF_NAME" ;; esac
+          if [ -n "$tag" ] && [ "${tag#v}" = "$tag" ]; then
+            echo "tag phải bắt đầu bằng v: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag phát hành: ${tag:-(không, chỉ dựng thử)}"
+
+      - name: Tạo bản nháp
+        if: steps.doc.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.doc.outputs.tag }}
+        run: |
+          # --verify-tag: tag phải có thật trên kho. Một bản phát hành trỏ vào
+          # một tag không tồn tại là một đường tải về hỏng.
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag \
+              --title "Manager Key Pro $TAG" \
+              --generate-notes
+          fi
+
+  build:
+    needs: chuan-bi
     strategy:
       fail-fast: false
       matrix:
@@ -37,24 +91,30 @@ jobs:
             goarch: arm64
             runner: macos-14
           # BỎ darwin/amd64. Runner macos-13 là image Intel cuối cùng và nó
-          # KHÔNG còn được cấp: cả bốn lần chạy của workflow này, từ
-          # 2026-08-17 tới 2026-09-18, job ấy nằm chờ đúng 24 giờ rồi bị giết -
-          # đó là nguồn của con số 24h0m2s ở mọi lần chạy. Và không ai dùng bản
-          # Intel: máy của người vận hành là mac-mini-m4, tức arm64.
+          # KHÔNG còn được cấp: cả bốn lần chạy trước, từ 2026-08-17 tới
+          # 2026-09-18, job ấy nằm chờ đúng 24 giờ rồi bị giết - đó là nguồn
+          # của con số 24h0m2s ở mọi lượt. Và không ai dùng bản Intel: máy của
+          # người vận hành là mac-mini-m4, tức arm64.
           #
           # Cần lại bản Intel thì phải cross-compile từ runner arm64, không
           # phải đổi tên image.
     runs-on: ${{ matrix.runner }}
     # Trần BẮT BUỘC: thiếu nó, một runner không tồn tại tốn 24 giờ mới báo.
     timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ needs.chuan-bi.outputs.tag }}
     steps:
+      # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: bản đang ghim
+      # chạy `using: node24`, và đọc action.yml của nó thì không thiếu đầu vào
+      # nào đang truyền.
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
+          cache: true
 
-      - name: Build c-shared .so
+      - name: Dựng .so c-shared
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -65,50 +125,57 @@ jobs:
           go build -buildvcs=false -buildmode=c-shared -o "${OUT}.so" ./cmd/manager-key-pro
           ls -la "${OUT}".*
           zip -j "${OUT}.zip" "${OUT}.so"
-          # sha256sum does not exist on macOS; use shasum there.
+          # sha256sum không có trên macOS; ở đó dùng shasum.
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "${OUT}.zip" > "${OUT}.sha256"
+            sha256sum "${OUT}.zip" > "${OUT}.zip.sha256"
           else
-            shasum -a 256 "${OUT}.zip" > "${OUT}.sha256"
+            shasum -a 256 "${OUT}.zip" > "${OUT}.zip.sha256"
           fi
+          cat "${OUT}.zip.sha256"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: so-${{ matrix.goos }}-${{ matrix.goarch }}
-          # GIỮ 7 NGÀY thay vì 90 ngày mặc định. Lần chạy 2026-09-18 hỏng ở đúng
-          # bước này với "Artifact storage quota has been hit": phép dựng .so
-          # thành công cả ba nền tảng, chỉ có chỗ chứa là hết. Artifact ở đây chỉ
-          # là hàng trung chuyển sang job release, còn bản phát hành thật nằm ở
-          # Releases và không tính vào hạn mức này.
-          retention-days: 7
-          path: |
-            manager-key-pro_*.zip
-            manager-key-pro_*.sha256
+      - name: Tải tài sản lên bản nháp
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          OUT="manager-key-pro_${GOOS}_${GOARCH}"
+          # --clobber: một lượt chạy lại phải ghi đè được phần của chính nó,
+          # nếu không lần thử thứ hai luôn hỏng vì tệp đã tồn tại.
+          gh release upload "$RELEASE_TAG" \
+            "${OUT}.zip" "${OUT}.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    if: needs.chuan-bi.outputs.tag != ''
+    needs: [chuan-bi, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Assemble checksums
+      # checksums.txt phủ MỌI nền tảng nên chỉ viết được sau khi tất cả đã lên.
+      - name: Gộp checksums.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.chuan-bi.outputs.tag }}
         run: |
           set -e
-          cd artifacts
-          ls -la
-          cat *.sha256 > checksums.txt
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --dir sums --pattern 'manager-key-pro_*.zip.sha256'
+          # awk kết thúc mọi dòng nó in, nên một tệp thiếu dấu xuống dòng cuối
+          # không thể dán hai mục thành một dòng không đọc được, và một tệp
+          # CRLF không thể để lại dấu về sót trong tên tệp.
+          awk '{ sub(/\r$/, ""); if (NF) print }' sums/*.sha256 > checksums.txt
           cat checksums.txt
+          for t in linux_amd64 linux_arm64 darwin_arm64; do
+            grep -q " manager-key-pro_${t}.zip\$" checksums.txt || {
+              echo "checksums.txt thiếu manager-key-pro_${t}.zip" >&2; exit 1; }
+          done
+          gh release upload "$TAG" checksums.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          files: |
-            artifacts/*.zip
-            artifacts/checksums.txt
-          generate_release_notes: true
+      - name: Chốt bản phát hành
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.chuan-bi.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
