@@ -230,6 +230,23 @@ func normalizeBinding(mode, strategy string) (string, string, error) {
 // Chuỗi này không đọc lại được từ bảng nếu không có khoá giải mã, nên nơi gọi
 // phải đưa nó cho người dùng ngay.
 func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
+	return createOn(db.SQL(), secret, in)
+}
+
+// CreateTx là Create chạy trong giao dịch của người gọi.
+//
+// Cần thiết vì một key KHÔNG CÓ GÓI là một key không gọi được gì: hai việc
+// sinh key và gắn gói phải cùng thành hoặc cùng không, chứ không để lại một
+// hàng trắng khi việc thứ hai hỏng.
+func CreateTx(tx *sql.Tx, secret []byte, in CreateInput) (Key, string, error) {
+	return createOn(tx, secret, in)
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func createOn(q execer, secret []byte, in CreateInput) (Key, string, error) {
 	// MÃ RỖNG LÀ MỘT KEY KHÔNG AI TRỎ TỚI ĐƯỢC. Trang chi tiết, khối gán
 	// credential, hệ số riêng, mọi đường đều tra theo mã, nên một hàng mã rỗng
 	// chỉ ngồi đó làm vỡ danh sách. Đã xảy ra thật: mkpdev gọi hàm này mà quên
@@ -266,7 +283,7 @@ func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
 	if in.OverflowToWallet {
 		overflow = 1
 	}
-	_, err = db.SQL().Exec(`
+	_, err = q.Exec(`
 		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4,
 			name, status, expires_at, overflow_to_wallet, allowed_models,
 			allowed_providers, ip_allowlist, rpm, log_mode, binding_mode, binding_strategy,

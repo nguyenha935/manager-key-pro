@@ -1046,7 +1046,7 @@ function showCreateKey(){
       + '<div class="f4">'+ctl('Hết hạn', inp('ck-expires', '', '', 'date'))+'<span class="help">Trống = không hết hạn.</span></div>'
       + '<div class="f4">'+ctl('Rate limit (request / phút)', inp('ck-rpm', 0, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
       + '<div class="f4">'+ctl('Hết gói thì trừ ví', '<div style="padding:6px 0">'+toggle('ck-overflow', false)+'</div>')+'</div>'
-      + '<div class="f12">'+ctl('Gói có sẵn', sel('ck-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ck-custom\').style.display=this.value?\'none\':\'\'"'))+'</div>'
+      + '<div class="f12">'+ctl('Gói có sẵn', sel('ck-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ck-custom\').style.display=this.value?\'none\':\'\'"'))+'<span class="help">Key phải có gói. Không chọn gói thì khai hạn mức bên dưới, và máy chủ tạo key cùng gói trong một lần.</span></div>'
       + '</div><div id="ck-custom">'+quotaBuilder('ck', 'rolling', null)+'</div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo key', 'primary', 'plus', 'doCreateKey()') });
   qbInit('ck', null);
@@ -1096,10 +1096,34 @@ async function setKeyStatus(id, status){
   const run = async () => { try { await apiPost('/keys/status', {id, status}); ok('Đã cập nhật trạng thái key'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); } };
   if (status === 'banned') confirmDialog('Thu hồi key', 'Key ngừng hoạt động ngay. Muốn dùng lại phải bật lại bằng tay.', 'Thu hồi', run, true); else run();
 }
-function deleteKey(id){
-  confirmDialog('Xoá key', 'Key và mọi gói gắn vào nó bị xoá. Log của key giữ nguyên với tên đã ghi. Không hoàn tác được.', 'Xoá vĩnh viễn', async () => {
-    try { await apiDelete('/keys?id='+encodeURIComponent(id)); ok('Đã xoá key'); closeAllDialogs(); navigate('keys'); } catch(e){ fail(e); }
-  }, true);
+/* Hộp xác nhận LIỆT KÊ ĐÚNG những gì sẽ mất, không nói một câu chung chung.
+ *
+ * Vì sao cần: user KHÔNG tạo lại key được mà không mua lại, nên xoá một key là
+ * bỏ đi những gói đã trả tiền. Người bấm phải đọc được tên từng gói và phần
+ * hạn mức còn lại của nó, chứ không phải nhớ. Đọc lại từ máy chủ ngay lúc mở
+ * hộp, vì danh sách gói có thể đã đổi từ lần vẽ trang. */
+async function deleteKey(id){
+  let mất = '';
+  try {
+    const st = await apiGet('/keys/state?id='+encodeURIComponent(id));
+    const gói = st.plans || [];
+    mất = gói.length
+      ? '<div class="tbl" style="margin-top:10px"><table><thead><tr><th>Gói</th><th>Hạn mức</th></tr></thead><tbody>'
+        + gói.map(p => '<tr><td>'+esc(p.label||'')+'</td><td>'
+            + ((p.lines||[]).map(l => '<div class="mono" style="font-size:12px">'
+                + (l.unlimited ? 'Không giới hạn' : fmtQuota(Math.max(0, Number(l.total_amount||0) - Number(l.used_effective||0)), l.dimension)+' '+esc(nhanDonVi(l.dimension))+' còn lại')
+                + '</div>').join('') || '<span class="muted">-</span>')
+            + '</td></tr>').join('')
+        + '</tbody></table></div>'
+      : '<p class="note" style="margin-top:10px">Key này không có gói nào.</p>';
+  } catch(e){
+    mất = '<p class="note bad" style="margin-top:10px">Không đọc được danh sách gói của key: '+esc(e.message)+'</p>';
+  }
+  confirmDialog('Xoá key',
+    'Key và mọi gói gắn vào nó bị xoá. Log của key giữ nguyên với tên đã ghi. Không hoàn tác được.'+mất,
+    'Xoá vĩnh viễn', async () => {
+      try { await apiDelete('/keys?id='+encodeURIComponent(id)); ok('Đã xoá key'); closeAllDialogs(); navigate('keys'); } catch(e){ fail(e); }
+    }, true);
 }
 /* Gia hạn: dời hạn key và nạp thêm vào từng dòng hạn mức. */
 async function renewKey(id){
@@ -1217,7 +1241,7 @@ function keyPlansTab(k){
     + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới. Trong một gói, mọi dòng đều phải còn chỗ.</p>'
     + sectionHead('Gắn thêm gói', '', '')
     + '<div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + ctl('Gói có sẵn', sel('ap-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ap-custom\').style.display=this.value?\'none\':\'\'"'))
+    + ctl('Gói có sẵn', sel('ap-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ap-custom\').style.display=this.value?\'none\':\'\'"'))
     + '<div id="ap-custom">'+quotaBuilder('ap', 'rolling', null)+'</div>'
     + '<div>'+btn('Gắn gói vào key', 'primary', 'plus', 'attachPlan(\''+k.id+'\')')+'</div></div>';
 }

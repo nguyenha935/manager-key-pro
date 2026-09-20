@@ -272,3 +272,84 @@ func TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi(t *testing.T) {
 		t.Fatalf("gói chờ xoá có %d dòng, muốn đúng 1 dòng đã gắn trước đó", đếm)
 	}
 }
+
+// TestTaoKeyPhaiKemGoi canh luật Cậu chốt: user không tạo được key, nên gói là
+// điều kiện tiên quyết để có key. Đường quản trị cũng phải theo, nếu không nó
+// là cái cửa hậu DUY NHẤT sinh ra key trắng.
+//
+// Trạng thái ấy đã xảy ra đủ nhiều để có tên sẵn trong mã: StateNoPackage.
+func TestTaoKeyPhaiKemGoi(t *testing.T) {
+	app := newTestApp(t)
+	now := store.Now()
+	if _, err := app.DB.SQL().Exec(
+		`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u7','chu','REF7',?)`,
+		now); err != nil {
+		t.Fatalf("gieo người dùng: %v", err)
+	}
+
+	status, body := call(t, app, "POST", "/keys", []byte(`{"user_id":"u7","name":"key trắng"}`))
+	if status == 200 {
+		t.Fatalf("tạo được key không kèm gói: %s", body)
+	}
+	var đếm int
+	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM keys`).Scan(&đếm); err != nil {
+		t.Fatalf("đếm key: %v", err)
+	}
+	if đếm != 0 {
+		t.Fatalf("còn %d key sau khi từ chối", đếm)
+	}
+}
+
+// TestTaoKeyKemGoiLamCaHaiViecMotLan canh chiều dương, và canh cả BẤT BIẾN mới:
+// một key vừa tạo phải có ít nhất một dòng hạn mức.
+func TestTaoKeyKemGoiLamCaHaiViecMotLan(t *testing.T) {
+	app := newTestApp(t)
+	now := store.Now()
+	if _, err := app.DB.SQL().Exec(
+		`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u8','chu','REF8',?)`,
+		now); err != nil {
+		t.Fatalf("gieo người dùng: %v", err)
+	}
+
+	// Sinh key cần khoá mã hoá 32 byte; newTestApp không đặt nó vì phần lớn
+	// tuyến không cần.
+	app.Secret = make([]byte, 32)
+
+	status, body := call(t, app, "POST", "/keys", []byte(`{
+		"user_id": "u8", "name": "key có gói",
+		"attach": {"quota_mode": "lifetime",
+		           "lines": [{"dimension": "token", "total_amount": 5000}]}}`))
+	if status != 200 {
+		t.Fatalf("tạo key kèm gói bị từ chối: %d %s", status, body)
+	}
+	var out struct {
+		Key struct {
+			ID string `json:"id"`
+		} `json:"key"`
+		Plaintext string `json:"plaintext"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("đọc câu trả lời: %v (%s)", err, body)
+	}
+	if out.Key.ID == "" || out.Plaintext == "" {
+		t.Fatalf("câu trả lời thiếu key hoặc chuỗi nguyên văn: %s", body)
+	}
+	var dòng int
+	if err := app.DB.SQL().QueryRow(
+		`SELECT COUNT(*) FROM key_packages WHERE key_id = ?`, out.Key.ID).Scan(&dòng); err != nil {
+		t.Fatalf("đếm dòng hạn mức: %v", err)
+	}
+	if dòng != 1 {
+		t.Fatalf("key mới có %d dòng hạn mức, muốn 1", dòng)
+	}
+	// BẤT BIẾN: không key nào không có dòng hạn mức.
+	var mồCôi int
+	if err := app.DB.SQL().QueryRow(`
+		SELECT COUNT(*) FROM keys k
+		 WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id)`).Scan(&mồCôi); err != nil {
+		t.Fatalf("đếm key mồ côi: %v", err)
+	}
+	if mồCôi != 0 {
+		t.Fatalf("còn %d key không có dòng hạn mức nào", mồCôi)
+	}
+}

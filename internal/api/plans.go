@@ -38,12 +38,8 @@ func keyPlansList(a *App, c *Ctx) (any, error) {
 
 func keyPlansAttach(a *App, c *Ctx) (any, error) {
 	var in struct {
-		KeyID         string      `json:"key_id"`
-		PackageID     string      `json:"package_id"`
-		QuotaMode     string      `json:"quota_mode"`
-		GroupPriority int         `json:"group_priority"`
-		ValidUntil    int64       `json:"valid_until"`
-		Lines         []lineInput `json:"lines"`
+		KeyID string `json:"key_id"`
+		attachInput
 	}
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
@@ -55,51 +51,65 @@ func keyPlansAttach(a *App, c *Ctx) (any, error) {
 	if errKey != nil {
 		return nil, errKey
 	}
+	if errPkg := a.canhGóiGắnĐược(in.PackageID); errPkg != nil {
+		return nil, errPkg
+	}
+	// Chủ gói lấy từ CHÍNH key chứ không nhận từ thân yêu cầu: gắn hạn mức của
+	// người này lên key của người kia là một lỗi không ai đọc ra được về sau.
+	group, errAttach := plans.Attach(a.DB, in.toAttach(key.ID, key.UserID, "management"))
+	if errAttach != nil {
+		return nil, errAttach
+	}
+	return map[string]any{"group": group}, nil
+}
+
+// canhGóiGắnĐược tra mã gói trước khi ghi một dòng hạn mức trỏ vào nó.
+//
+// Hai người gọi: gắn thêm vào key có sẵn, và gắn ngay lúc tạo key. Một hàm
+// chứ không hai bản chép, vì đây là cùng một câu hỏi.
+//
+// PHẠM VI, nói rõ vì đã đo: mã BỊA bị khoá ngoại của key_packages chặn sẵn từ
+// trước, nên phép này là ổ khoá THỨ HAI cho ca ấy và giá trị của nó là một câu
+// 400 đọc được thay vì một lỗi khoá ngoại 500. Thứ chỉ nó làm được là ca gói
+// CÓ THẬT đang chờ xoá — gắn thêm vào đó là dựng lại đúng thứ vừa được lệnh
+// dọn đi, và không khoá ngoại nào biết điều đó.
+func (a *App) canhGóiGắnĐược(packageID string) error {
+	if packageID == "" {
+		return nil
+	}
+	pkg, errPkg := plans.GetPackage(a.DB, packageID)
+	if errPkg != nil {
+		return fmt.Errorf("%w: không tra được gói %q", errBadRequest, packageID)
+	}
+	if pkg.PurgeAt > 0 {
+		return fmt.Errorf("%w: gói %q đang chờ xoá nên không gắn thêm được",
+			errBadRequest, packageID)
+	}
+	return nil
+}
+
+// toAttach đổi thân yêu cầu thành đầu vào của plans.Attach, và điền mặc định
+// ở MỘT chỗ để hai đường gọi không lệch nhau.
+func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 	lines := make([]plans.Line, 0, len(in.Lines))
 	for _, l := range in.Lines {
 		lines = append(lines, plans.Line{
 			Dimension: l.Dimension, TotalAmount: l.TotalAmount, WindowHours: l.WindowHours,
 		})
 	}
-	if in.QuotaMode == "" {
-		in.QuotaMode = plans.ModeLifetime
+	mode := in.QuotaMode
+	if mode == "" {
+		mode = plans.ModeLifetime
 	}
-	if in.GroupPriority == 0 {
-		in.GroupPriority = plans.DefaultPriority
+	priority := in.GroupPriority
+	if priority == 0 {
+		priority = plans.DefaultPriority
 	}
-	// MÃ GÓI PHẢI TRA ĐƯỢC. Bản trước nhận thẳng từ thân yêu cầu, nên một mã
-	// gõ sai tạo ra một grant trỏ vào hư không: nó vẫn cấp hạn mức, nhưng tầng
-	// gói không đọc được nội dung nào của nó và màn hình hiện "Gói đã xoá khỏi
-	// danh mục" cho một gói chưa từng tồn tại.
-	//
-	// Gói đang chờ xoá cũng bị từ chối: gắn thêm grant vào nó là dựng lại đúng
-	// thứ vừa được lệnh dọn đi.
-	if in.PackageID != "" {
-		pkg, errPkg := plans.GetPackage(a.DB, in.PackageID)
-		if errPkg != nil {
-			return nil, fmt.Errorf("%w: không tra được gói %q", errBadRequest, in.PackageID)
-		}
-		if pkg.PurgeAt > 0 {
-			return nil, fmt.Errorf("%w: gói %q đang chờ xoá nên không gắn thêm được",
-				errBadRequest, in.PackageID)
-		}
+	return plans.AttachInput{
+		KeyID: keyID, UserID: userID, PackageID: in.PackageID,
+		QuotaMode: mode, GroupPriority: priority, ValidUntil: in.ValidUntil,
+		Lines: lines, CreatedBy: by,
 	}
-	// Chủ gói lấy từ CHÍNH key chứ không nhận từ thân yêu cầu: gắn hạn mức của
-	// người này lên key của người kia là một lỗi không ai đọc ra được về sau.
-	group, errAttach := plans.Attach(a.DB, plans.AttachInput{
-		KeyID:         key.ID,
-		UserID:        key.UserID,
-		PackageID:     in.PackageID,
-		QuotaMode:     in.QuotaMode,
-		GroupPriority: in.GroupPriority,
-		ValidUntil:    in.ValidUntil,
-		Lines:         lines,
-		CreatedBy:     "management",
-	})
-	if errAttach != nil {
-		return nil, errAttach
-	}
-	return map[string]any{"group": group}, nil
 }
 
 func keyPlansRemove(a *App, c *Ctx) (any, error) {

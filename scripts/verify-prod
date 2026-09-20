@@ -389,6 +389,16 @@ info "gói đang bán ghim credential không còn trong danh mục" \
 	              AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
 	              AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1)));"
 
+# SỐ ĐO, không phải bất biến, và lý do phải nói rõ: gói là điều kiện tiên
+# quyết để có key, nên hai đường sinh key của sản phẩm (mua ở cổng người dùng,
+# tạo ở trang quản trị) đều gắn gói trong CÙNG một giao dịch. Nhưng
+# `mkpctl create-key` là ĐƯỜNG THOÁT CÓ KHAI BÁO cho việc vận hành, và nó tạo
+# key trắng. Một con số khác 0 ở đây nghĩa là có key tạo bằng tay chưa gắn gói
+# — không sai, chỉ là chưa xong.
+info "key chưa có dòng hạn mức nào" \
+	"SELECT COUNT(*) FROM keys k
+	  WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id);"
+
 # ---------------------------------------------- điều kiện bán
 # Bán quá số suất đã khai. Phép đếm-rồi-so ở CanSell canh trước mỗi lượt mua,
 # nhưng nó đếm ngoài giao dịch trừ tiền, nên hai lượt mua đồng thời cùng thấy

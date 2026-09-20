@@ -130,6 +130,25 @@ type keyInput struct {
 	LogMode          string   `json:"log_mode"`
 	BindingMode      string   `json:"binding_mode"`
 	BindingStrategy  string   `json:"binding_strategy"`
+
+	// Attach là phần gắn gói, đi CÙNG lời gọi tạo key.
+	//
+	// Bắt buộc ở đường tạo key, và đó là luật Cậu chốt: user không tạo được
+	// key, nên gói là điều kiện tiên quyết để có key. Bản trước trang quản trị
+	// gọi hai tuyến rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng,
+	// nên một key trắng nằm lại trong danh sách — và trạng thái ấy còn được
+	// đặt tên sẵn là StateNoPackage, tức nó đã xảy ra đủ nhiều để có tên.
+	Attach *attachInput `json:"attach"`
+}
+
+// attachInput là thân gắn gói dùng chung cho hai đường: gắn thêm vào key có
+// sẵn, và gắn ngay lúc tạo key.
+type attachInput struct {
+	PackageID     string      `json:"package_id"`
+	QuotaMode     string      `json:"quota_mode"`
+	GroupPriority int         `json:"group_priority"`
+	ValidUntil    int64       `json:"valid_until"`
+	Lines         []lineInput `json:"lines"`
 }
 
 func (in keyInput) toCreate() keys.CreateInput {
@@ -153,14 +172,47 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 	if _, errUser := lookupUser(a, in.UserID); errUser != nil {
 		return nil, errUser
 	}
+	// GÓI LÀ ĐIỀU KIỆN TIÊN QUYẾT ĐỂ CÓ KEY.
+	//
+	// Luật Cậu chốt: user không tạo được key, nên mọi key đều ra đời cùng một
+	// gói. Đường quản trị cũng phải theo, nếu không nó là cái cửa hậu duy nhất
+	// sinh ra key trắng — và trạng thái ấy đã xảy ra đủ nhiều để có tên sẵn
+	// trong mã (StateNoPackage).
+	if in.Attach == nil || len(in.Attach.Lines) == 0 {
+		return nil, fmt.Errorf("%w: tạo key phải kèm gói hoặc dòng hạn mức", errBadRequest)
+	}
+	if errPkg := a.canhGóiGắnĐược(in.Attach.PackageID); errPkg != nil {
+		return nil, errPkg
+	}
 	in.ID = NewKeyID()
-	key, plaintext, errCreate := keys.Create(a.DB, a.Secret, in.toCreate())
-	if errCreate != nil {
-		return nil, errCreate
+
+	// MỘT GIAO DỊCH cho cả hai việc. Bản trước trang quản trị gọi hai tuyến
+	// rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng, nên key trắng
+	// nằm lại trong danh sách.
+	var key keys.Key
+	var plaintext string
+	var group plans.Group
+	if errTx := a.DB.Tx(func(tx *sql.Tx) error {
+		k, pt, errCreate := keys.CreateTx(tx, a.Secret, in.toCreate())
+		if errCreate != nil {
+			return errCreate
+		}
+		key, plaintext = k, pt
+		g, errAttach := plans.AttachTx(tx, in.Attach.toAttach(k.ID, k.UserID, "management"))
+		if errAttach != nil {
+			return errAttach
+		}
+		group = g
+		return nil
+	}); errTx != nil {
+		return nil, errTx
 	}
 	// Chuỗi nguyên văn đi ra ĐÚNG MỘT LẦN, ngay tại đây. Không đường nào đọc
 	// lại được nó nếu không có khoá giải mã.
-	return map[string]any{"key": keyRow{Key: key, Masked: key.Masked()}, "plaintext": plaintext}, nil
+	return map[string]any{
+		"key": keyRow{Key: key, Masked: key.Masked()}, "plaintext": plaintext,
+		"group": group,
+	}, nil
 }
 
 func keysDelete(a *App, c *Ctx) (any, error) {
