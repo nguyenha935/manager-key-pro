@@ -88,7 +88,33 @@ type Package struct {
 	AllowedModels []string `json:"allowed_models"`
 	RPM           int      `json:"rpm"`
 	Visible       bool     `json:"visible"`
-	CreatedAt     int64    `json:"created_at"`
+
+	// PRESET của key. Gieo vào hàng keys lúc bán key MỚI; lượt mua thêm không
+	// đụng hàng keys, vì gói thứ hai gieo tiếp là ghi đè gói thứ nhất.
+	LogMode         string `json:"log_mode"`
+	BindingMode     string `json:"binding_mode"`
+	BindingStrategy string `json:"binding_strategy"`
+	// Hai trường này là giá trị KHỞI TẠO, không phải luật: người dùng tự sửa
+	// được cả hai trên key của họ.
+	OverflowToWallet bool     `json:"overflow_to_wallet"`
+	IPAllowlist      []string `json:"ip_allowlist"`
+
+	// ĐIỀU KIỆN BÁN. nil là vô hạn, 0 là ngừng bán. Hai chuyện khác nhau, nên
+	// không dùng một con số nào làm dấu hiệu thay.
+	MaxPerUser *int64 `json:"max_per_user"`
+	StockTotal *int64 `json:"stock_total"`
+	// Mốc hết hạn bán, 0 là không hạn.
+	SellUntil int64 `json:"sell_until"`
+
+	// VÒNG ĐỜI. Hai cột duy nhất của gói được đổi sau khi tạo, vì mọi cột nội
+	// dung là bất biến: sửa gói tính là tạo gói mới.
+	RetiredAt int64 `json:"retired_at"`
+	PurgeAt   int64 `json:"purge_at"`
+	// Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng sản
+	// phẩm mà không phải đoán theo tên.
+	ReplacesID string `json:"replaces_id"`
+
+	CreatedAt int64 `json:"created_at"`
 }
 
 // Window là MỘT dòng hạn mức của một gói rao bán: bao nhiêu, đơn vị gì, trong
@@ -189,23 +215,85 @@ func validatePackage(p Package) error {
 	if p.RPM < 0 {
 		return fmt.Errorf("rpm không được âm, đang là %d", p.RPM)
 	}
+	// nil là vô hạn nên không canh; 0 là ngừng bán nên hợp lệ. Chỉ số âm là vô
+	// nghĩa, và nó lọt vào được vì trang gửi số trần.
+	if p.MaxPerUser != nil && *p.MaxPerUser < 0 {
+		return fmt.Errorf("số lượt mua mỗi người không được âm, đang là %d", *p.MaxPerUser)
+	}
+	if p.StockTotal != nil && *p.StockTotal < 0 {
+		return fmt.Errorf("số suất bán không được âm, đang là %d", *p.StockTotal)
+	}
+	if p.SellUntil < 0 {
+		return fmt.Errorf("mốc hết hạn bán không được âm, đang là %d", p.SellUntil)
+	}
 	return nil
 }
 
 const packageColumns = `id, name, description, price_credit, duration_days,
-	allowed_models, rpm, visible, created_at`
+	allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
+	overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
+	retired_at, purge_at, COALESCE(replaces_id, ''), created_at`
 
 func scanPackage(row interface{ Scan(...any) error }) (Package, error) {
 	var p Package
-	var models string
-	var visible int
+	var models, ips string
+	var visible, overflow int
+	var maxPerUser, stockTotal sql.NullInt64
 	if errScan := row.Scan(&p.ID, &p.Name, &p.Description, &p.PriceCredit,
-		&p.DurationDays, &models, &p.RPM, &visible, &p.CreatedAt); errScan != nil {
+		&p.DurationDays, &models, &p.RPM, &visible,
+		&p.LogMode, &p.BindingMode, &p.BindingStrategy, &overflow, &ips,
+		&maxPerUser, &stockTotal, &p.SellUntil,
+		&p.RetiredAt, &p.PurgeAt, &p.ReplacesID, &p.CreatedAt); errScan != nil {
 		return Package{}, errScan
 	}
 	p.AllowedModels = decodeModels(models)
+	p.IPAllowlist = decodeModels(ips)
 	p.Visible = visible != 0
+	p.OverflowToWallet = overflow != 0
+	// NULL giữ nguyên là nil: nil là vô hạn, 0 là ngừng bán, và đổi NULL thành
+	// 0 ở đây sẽ biến một gói bán mãi thành một gói ngừng bán.
+	if maxPerUser.Valid {
+		v := maxPerUser.Int64
+		p.MaxPerUser = &v
+	}
+	if stockTotal.Valid {
+		v := stockTotal.Int64
+		p.StockTotal = &v
+	}
 	return p, nil
+}
+
+// cộtGóiGhiĐược trả về phần giá trị dùng chung cho câu thêm và câu sửa.
+//
+// Một hàm cho cả hai đường: hai bản mã hoá riêng đã từng để lại một đường ghi
+// đúng và một đường ghi thiếu, và lỗi ấy chỉ hiện ra khi ai đó sửa gói.
+func cộtGóiGhiĐược(p Package) ([]any, error) {
+	models, errModels := encodeModels(p.AllowedModels)
+	if errModels != nil {
+		return nil, errModels
+	}
+	ips, errIPs := encodeModels(p.IPAllowlist)
+	if errIPs != nil {
+		return nil, errIPs
+	}
+	visible := 0
+	if p.Visible {
+		visible = 1
+	}
+	overflow := 0
+	if p.OverflowToWallet {
+		overflow = 1
+	}
+	var maxPerUser, stockTotal any
+	if p.MaxPerUser != nil {
+		maxPerUser = *p.MaxPerUser
+	}
+	if p.StockTotal != nil {
+		stockTotal = *p.StockTotal
+	}
+	return []any{p.Name, p.Description, p.PriceCredit, p.DurationDays, models,
+		p.RPM, visible, p.LogMode, p.BindingMode, p.BindingStrategy, overflow,
+		ips, maxPerUser, stockTotal, p.SellUntil}, nil
 }
 
 // CreatePackage thêm một gói vào danh mục. Gói mới chưa có dòng hạn mức nào;
@@ -214,9 +302,9 @@ func CreatePackage(db *store.DB, p Package) (Package, error) {
 	if errValid := validatePackage(p); errValid != nil {
 		return Package{}, errValid
 	}
-	models, errModels := encodeModels(p.AllowedModels)
-	if errModels != nil {
-		return Package{}, errModels
+	giáTrị, errCột := cộtGóiGhiĐược(p)
+	if errCột != nil {
+		return Package{}, errCột
 	}
 	if p.ID == "" {
 		p.ID = newID("pkg")
@@ -224,16 +312,19 @@ func CreatePackage(db *store.DB, p Package) (Package, error) {
 	if p.CreatedAt == 0 {
 		p.CreatedAt = store.Now()
 	}
-	visible := 0
-	if p.Visible {
-		visible = 1
+	var replaces any
+	if p.ReplacesID != "" {
+		replaces = p.ReplacesID
 	}
+	args := append([]any{p.ID}, giáTrị...)
+	args = append(args, p.RetiredAt, p.PurgeAt, replaces, p.CreatedAt)
 	if _, errExec := db.SQL().Exec(`
 		INSERT INTO packages (id, name, description, price_credit, duration_days,
-			allowed_models, rpm, visible, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Description, p.PriceCredit, p.DurationDays,
-		models, p.RPM, visible, p.CreatedAt); errExec != nil {
+			allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
+			overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
+			retired_at, purge_at, replaces_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		args...); errExec != nil {
 		return Package{}, fmt.Errorf("thêm gói: %w", errExec)
 	}
 	return GetPackage(db, p.ID)
@@ -249,20 +340,21 @@ func UpdatePackage(db *store.DB, p Package) error {
 	if errValid := validatePackage(p); errValid != nil {
 		return errValid
 	}
-	models, errModels := encodeModels(p.AllowedModels)
-	if errModels != nil {
-		return errModels
+	giáTrị, errCột := cộtGóiGhiĐược(p)
+	if errCột != nil {
+		return errCột
 	}
-	visible := 0
-	if p.Visible {
-		visible = 1
-	}
+	// KHÔNG ghi retired_at, purge_at hay replaces_id ở đây: đó là vòng đời, do
+	// đường riêng của nó đặt. Một lần sửa thân gói không được làm sống lại một
+	// gói đã nghỉ bán.
 	result, errExec := db.SQL().Exec(`
 		UPDATE packages SET name = ?, description = ?, price_credit = ?,
-			duration_days = ?, allowed_models = ?, rpm = ?, visible = ?
+			duration_days = ?, allowed_models = ?, rpm = ?, visible = ?,
+			log_mode = ?, binding_mode = ?, binding_strategy = ?,
+			overflow_to_wallet = ?, ip_allowlist = ?, max_per_user = ?,
+			stock_total = ?, sell_until = ?
 		WHERE id = ?`,
-		p.Name, p.Description, p.PriceCredit, p.DurationDays,
-		models, p.RPM, visible, p.ID)
+		append(giáTrị, p.ID)...)
 	if errExec != nil {
 		return fmt.Errorf("cập nhật gói: %w", errExec)
 	}

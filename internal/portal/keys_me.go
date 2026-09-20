@@ -537,10 +537,16 @@ func attachFor(pkg plans.Package, windows []plans.Window, key keys.Key, userID s
 		validUntil = store.Now() + pkg.DurationDays*24*60*60*1000
 	}
 	return plans.AttachInput{
-		KeyID:         key.ID,
-		UserID:        userID,
-		PackageID:     pkg.ID,
-		QuotaMode:     mode,
+		KeyID:     key.ID,
+		UserID:    userID,
+		PackageID: pkg.ID,
+		QuotaMode: mode,
+		// Gate của gói đi vào GRANT, không vào hàng keys. Một key mang nhiều
+		// gói, nên gieo vào keys là gói sau ghi đè gói trước — và hôm nay đường
+		// mua thêm không áp gì cả, tức gói mua thêm không mang theo quyền model
+		// của chính nó.
+		PkgModels:     pkg.AllowedModels,
+		PkgRPM:        pkg.RPM,
 		GroupPriority: plans.DefaultPriority,
 		ValidUntil:    validUntil,
 		Lines:         lines,

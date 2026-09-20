@@ -115,6 +115,15 @@ type AttachInput struct {
 	ValidUntil    int64 // chỉ có nghĩa với lifetime; <= 0 là không hạn chót
 	Lines         []Line
 	CreatedBy     string
+
+	// GATE CỦA GÓI, chép vào grant lúc gắn. Rỗng hoặc 0 nghĩa gói không có ý
+	// kiến, và lớp key xử một mình.
+	//
+	// Nằm trên grant chứ không trên hàng keys vì một key mang nhiều gói: đặt
+	// trên keys là gói sau ghi đè gói trước, và cả ý mỗi gói một phạm vi riêng
+	// sụp theo.
+	PkgModels []string
+	PkgRPM    int
 }
 
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
@@ -208,6 +217,12 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 
 	groupID := newID("grp")
 	now := store.Now()
+	// Mã hoá MỘT LẦN ngoài vòng lặp: mọi dòng của một grant mang cùng một gate,
+	// và mã hoá lại trong vòng lặp là một chỗ để hai dòng lệch nhau.
+	gateModels, errGate := encodeModels(in.PkgModels)
+	if errGate != nil {
+		return Group{}, fmt.Errorf("mã hoá danh sách model của gói: %w", errGate)
+	}
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		for _, line := range in.Lines {
 			var cycleStart, cycleEnd int64
@@ -229,11 +244,12 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 				INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
 					group_priority, quota_mode, dimension, total_amount, used_amount,
 					window_hours, cycle_start, cycle_end, valid_until, status,
-					created_at, updated_at, created_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+					created_at, updated_at, created_by, pkg_models, pkg_rpm)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
 				newID("kpkg"), in.KeyID, in.UserID, packageID, groupID, priority,
 				in.QuotaMode, line.Dimension, total, line.WindowHours,
-				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy); errExec != nil {
+				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy,
+				gateModels, in.PkgRPM); errExec != nil {
 				return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
 			}
 		}

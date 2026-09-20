@@ -568,6 +568,18 @@ type pickPayload struct {
 	} `json:"Options"`
 }
 
+// lầnĐọcVéĐầu ghi MỘT dòng cho lần đầu đọc được vé phạm vi trong một tiến
+// trình.
+//
+// VÌ SAO CẦN MỘT DÒNG LOG CHO VIỆC NÀY. Phép kiểm chứng minh phía plugin, và
+// mã máy chủ đọc được là nó chuyển tiêu đề của cổng nhận sang hook chọn
+// credential. Nhưng trên bản chạy thật thì phép đo duy nhất có được là PHỦ
+// ĐỊNH: tiêu đề không xuất hiện trong log request gửi lên nhà cung cấp. Số 0
+// ấy nhất quán với CẢ HAI khả năng — "có tiêu đề nhưng không chuyển tiếp" và
+// "chưa bao giờ đặt tiêu đề". Dòng này là quan sát dương tính, và một lần mỗi
+// tiến trình là đủ: nó trả lời một câu hỏi có hoặc không, không phải một số đo.
+var lầnĐọcVéĐầu sync.Once
+
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
 	if a.DB == nil {
@@ -596,6 +608,12 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	// vé thì lượt này không đi qua cổng nhận của plugin, và phép ghép cũ theo
 	// key và model là thứ duy nhất còn lại.
 	phạmVi, cóPhạmVi := request.ParseScope(req.Options.Headers)
+	if cóPhạmVi {
+		lầnĐọcVéĐầu.Do(func() {
+			log.Printf("[mkp] đọc được vé phạm vi ở cổng chọn credential, nhóm %q",
+				phạmVi.GroupID)
+		})
+	}
 	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
 	if refusal != nil {
 		mãRequest := ""

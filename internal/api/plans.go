@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -163,7 +164,23 @@ func keyPlansPriority(a *App, c *Ctx) (any, error) {
 // hiện cùng nhau, và tách chúng thành hai lời gọi là mời chúng lệch nhau.
 type packageRow struct {
 	plans.Package
-	Windows []plans.Window `json:"windows"`
+	Windows     []plans.Window     `json:"windows"`
+	Credentials []plans.Credential `json:"credentials"`
+}
+
+// đọcGóiKèmDòng gom ba thứ luôn hiện cùng nhau: thân gói, dòng hạn mức, và tập
+// credential. Một hàm cho mọi đường đọc, để danh sách và chi tiết không trả hai
+// hình dạng khác nhau.
+func đọcGóiKèmDòng(a *App, p plans.Package) (packageRow, error) {
+	windows, errWindows := plans.ListWindows(a.DB, p.ID)
+	if errWindows != nil {
+		return packageRow{}, errWindows
+	}
+	creds, errCreds := plans.ListCredentials(a.DB, p.ID)
+	if errCreds != nil {
+		return packageRow{}, errCreds
+	}
+	return packageRow{Package: p, Windows: windows, Credentials: creds}, nil
 }
 
 func packagesList(a *App, c *Ctx) (any, error) {
@@ -173,11 +190,11 @@ func packagesList(a *App, c *Ctx) (any, error) {
 	}
 	rows := make([]packageRow, 0, len(list))
 	for _, p := range list {
-		windows, errWindows := plans.ListWindows(a.DB, p.ID)
-		if errWindows != nil {
-			return nil, errWindows
+		row, errRow := đọcGóiKèmDòng(a, p)
+		if errRow != nil {
+			return nil, errRow
 		}
-		rows = append(rows, packageRow{Package: p, Windows: windows})
+		rows = append(rows, row)
 	}
 	return map[string]any{"packages": rows}, nil
 }
@@ -193,6 +210,62 @@ type packageInput struct {
 	RPM           int         `json:"rpm"`
 	Visible       bool        `json:"visible"`
 	Windows       []lineInput `json:"windows"`
+
+	// Preset của key mà gói mang sẵn.
+	LogMode          string   `json:"log_mode"`
+	BindingMode      string   `json:"binding_mode"`
+	BindingStrategy  string   `json:"binding_strategy"`
+	OverflowToWallet bool     `json:"overflow_to_wallet"`
+	IPAllowlist      []string `json:"ip_allowlist"`
+
+	// Điều kiện bán. Con trỏ vì null là vô hạn còn 0 là ngừng bán.
+	MaxPerUser *int64 `json:"max_per_user"`
+	StockTotal *int64 `json:"stock_total"`
+	SellUntil  int64  `json:"sell_until"`
+
+	// Tập credential gói cho phép. nil là KHÔNG khai, khác hẳn mảng rỗng là
+	// khai không có credential nào — cùng quy ước với Windows ở trên.
+	Credentials []credInput `json:"credentials"`
+}
+
+// credInput là một credential gói cho phép, kèm trần tay của gói trên nó.
+type credInput struct {
+	AccountRef     string `json:"account_ref"`
+	CapDimension   string `json:"cap_dimension"`
+	CapAmount      int64  `json:"cap_amount"`
+	CapWindowHours int64  `json:"cap_window_hours"`
+}
+
+func (in packageInput) toCredentials(packageID string) []plans.Credential {
+	out := make([]plans.Credential, 0, len(in.Credentials))
+	for _, c := range in.Credentials {
+		out = append(out, plans.Credential{
+			PackageID: packageID, AccountRef: c.AccountRef,
+			CapDimension: c.CapDimension, CapAmount: c.CapAmount,
+			CapWindowHours: c.CapWindowHours,
+		})
+	}
+	return out
+}
+
+// canhCredentialCònSống hỏi danh mục credential xem mã gói khai có thật không.
+//
+// Phép hỏi này nằm ở đây chứ không ở gói plans, vì danh mục credential ở bậc
+// cao hơn gói ấy. Và nó phải chạy TRƯỚC khi ghi: một gói ghim credential không
+// tồn tại sẽ trả 403 cho mọi lượt gọi của mọi key đã mua, mà không có lỗi nào
+// để đọc ở chỗ bán.
+func (a *App) canhCredentialCònSống(creds []plans.Credential) error {
+	for _, c := range creds {
+		có, errKnown := catalog.RefKnown(a.DB, c.AccountRef)
+		if errKnown != nil {
+			return fmt.Errorf("tra credential %q trong danh mục: %w", c.AccountRef, errKnown)
+		}
+		if !có {
+			return fmt.Errorf("%w: credential %q không có trong danh mục của máy chủ",
+				errBadRequest, c.AccountRef)
+		}
+	}
+	return nil
 }
 
 func (in packageInput) toPackage() plans.Package {
@@ -200,6 +273,10 @@ func (in packageInput) toPackage() plans.Package {
 		ID: in.ID, Name: in.Name, Description: in.Description,
 		PriceCredit: in.PriceCredit, DurationDays: in.DurationDays,
 		AllowedModels: in.AllowedModels, RPM: in.RPM, Visible: in.Visible,
+		LogMode: in.LogMode, BindingMode: in.BindingMode,
+		BindingStrategy: in.BindingStrategy, OverflowToWallet: in.OverflowToWallet,
+		IPAllowlist: in.IPAllowlist, MaxPerUser: in.MaxPerUser,
+		StockTotal: in.StockTotal, SellUntil: in.SellUntil,
 	}
 }
 
@@ -219,6 +296,15 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
+	// Canh trọn thân yêu cầu TRƯỚC khi ghi hàng nào: một gói đã tạo mà tập
+	// credential bị từ chối sẽ nằm lại trong danh mục ở trạng thái nửa vời.
+	creds := in.toCredentials("")
+	if errShape := plans.ValidateCredentials(creds); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
+	}
+	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
+		return nil, errLive
+	}
 	created, errCreate := plans.CreatePackage(a.DB, in.toPackage())
 	if errCreate != nil {
 		return nil, errCreate
@@ -226,6 +312,11 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	if len(in.Windows) > 0 {
 		if errWindows := plans.ReplaceWindows(a.DB, created.ID, in.toWindows(created.ID)); errWindows != nil {
 			return nil, errWindows
+		}
+	}
+	if len(in.Credentials) > 0 {
+		if errCreds := plans.ReplaceCredentials(a.DB, created.ID, in.toCredentials(created.ID)); errCreds != nil {
+			return nil, errCreds
 		}
 	}
 	return readPackage(a, created.ID)
@@ -239,6 +330,13 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if in.ID == "" {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
+	creds := in.toCredentials(in.ID)
+	if errShape := plans.ValidateCredentials(creds); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
+	}
+	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
+		return nil, errLive
+	}
 	if errUpdate := plans.UpdatePackage(a.DB, in.toPackage()); errUpdate != nil {
 		return nil, errUpdate
 	}
@@ -247,6 +345,13 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if in.Windows != nil {
 		if errWindows := plans.ReplaceWindows(a.DB, in.ID, in.toWindows(in.ID)); errWindows != nil {
 			return nil, errWindows
+		}
+	}
+	// Cùng quy ước với dòng hạn mức: chỉ thay khi thân yêu cầu CÓ khai, để một
+	// lần sửa mỗi cái tên không gỡ sạch tập credential của gói.
+	if in.Credentials != nil {
+		if errCreds := plans.ReplaceCredentials(a.DB, in.ID, creds); errCreds != nil {
+			return nil, errCreds
 		}
 	}
 	return readPackage(a, in.ID)
@@ -268,9 +373,9 @@ func readPackage(a *App, id string) (any, error) {
 	if errGet != nil {
 		return nil, errGet
 	}
-	windows, errWindows := plans.ListWindows(a.DB, id)
-	if errWindows != nil {
-		return nil, errWindows
+	row, errRow := đọcGóiKèmDòng(a, p)
+	if errRow != nil {
+		return nil, errRow
 	}
-	return map[string]any{"package": packageRow{Package: p, Windows: windows}}, nil
+	return map[string]any{"package": row}, nil
 }
