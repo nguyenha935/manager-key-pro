@@ -175,6 +175,7 @@ func Routes(app *App) []Route {
 		{"GET", "/packages", bind(app, packagesList), ""},
 		{"POST", "/packages", bind(app, packagesCreate), "package.create"},
 		{"POST", "/packages/update", bind(app, packagesUpdate), "package.update"},
+		{"POST", "/packages/retire", bind(app, packagesRetire), "package.retire"},
 		{"POST", "/packages/delete", bind(app, packagesDelete), "package.delete"},
 
 		{"GET", "/pricing", bind(app, pricingList), ""},

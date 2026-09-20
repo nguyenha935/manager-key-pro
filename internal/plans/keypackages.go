@@ -47,9 +47,15 @@ type KeyPackage struct {
 	// như trước.
 	PkgModels []string
 	PkgRPM    int
-	CreatedAt int64
-	UpdatedAt int64
-	CreatedBy string
+
+	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
+	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
+	// thể có dòng KHÔNG mang cờ này: dòng đã xám lúc admin bấm xoá thì mất
+	// ngay, không cần chờ cạn.
+	PurgeOnExhaust bool
+	CreatedAt      int64
+	UpdatedAt      int64
+	CreatedBy      string
 }
 
 // IsUnlimited báo dòng này không có trần.
@@ -139,7 +145,7 @@ type AttachInput struct {
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
 	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
 	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
-	created_by, pkg_models, pkg_rpm`
+	created_by, pkg_models, pkg_rpm, purge_on_exhaust`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
@@ -148,7 +154,8 @@ func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
 		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
-		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM); errScan != nil {
+		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM,
+		&p.PurgeOnExhaust); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
@@ -214,6 +221,24 @@ func validateAttach(in AttachInput) error {
 // theo phép VÀ, nên một nhóm thiếu dòng sẽ canh key theo một dòng không ai
 // khai, còn một nhóm thừa dòng sẽ chặn key vì một hạn mức chưa hề được bán.
 func Attach(db *store.DB, in AttachInput) (Group, error) {
+	var group Group
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		out, err := AttachTx(tx, in)
+		group = out
+		return err
+	})
+	if errTx != nil {
+		return Group{}, errTx
+	}
+	return group, nil
+}
+
+// AttachTx là Attach chạy trong giao dịch của người gọi.
+//
+// Cần thiết vì đường MUA phải gộp ba việc vào MỘT giao dịch: trừ ví, nối đơn
+// hàng với key, và gắn gói. Bản trước để chúng ở ba giao dịch rời rồi đền bù
+// bằng một lần hoàn tiền, và một nhánh lỗi ở giữa đã bỏ quên phần hoàn ấy.
+func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if errValid := validateAttach(in); errValid != nil {
 		return Group{}, errValid
 	}
@@ -235,7 +260,7 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 	if errGate != nil {
 		return Group{}, fmt.Errorf("mã hoá danh sách model của gói: %w", errGate)
 	}
-	errTx := db.Tx(func(tx *sql.Tx) error {
+	err := func() error {
 		for _, line := range in.Lines {
 			var cycleStart, cycleEnd int64
 			if in.QuotaMode == ModeRolling {
@@ -266,11 +291,11 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 			}
 		}
 		return nil
-	})
-	if errTx != nil {
-		return Group{}, errTx
+	}()
+	if err != nil {
+		return Group{}, err
 	}
-	return LoadGroup(db, in.KeyID, groupID)
+	return loadGroupOn(tx, in.KeyID, groupID)
 }
 
 // ByID đọc một dòng hạn mức.

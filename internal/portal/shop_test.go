@@ -150,9 +150,10 @@ func TestGoiDaAnThiKhongMuaDuoc(t *testing.T) {
 	h.set(settingRegistrationOpen, "1")
 	c := h.register("nguoimua", "matkhaurat-dai")
 	pkg := h.makePackage("goi da go khoi quay", 0)
-	pkg.Visible = false
-	if err := plans.UpdatePackage(h.db, pkg); err != nil {
-		t.Fatalf("ẩn gói: %v", err)
+	// Đi qua ĐÚNG đường mà trang quản trị đi: cho gói nghỉ bán. Ghi thẳng cột
+	// visible là kiểm một trạng thái mà không phép nào trong bản chạy tạo ra.
+	if err := plans.RetirePackage(h.db, pkg.ID, 0); err != nil {
+		t.Fatalf("cho gói nghỉ bán: %v", err)
 	}
 	status, _ := h.call(c, "POST", "/me/orders",
 		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
@@ -252,5 +253,134 @@ func TestQuayBanKhongRoMaCredential(t *testing.T) {
 		if !strings.Contains(thô, cần) {
 			t.Errorf("quầy bán thiếu %q: %s", cần, thô)
 		}
+	}
+}
+
+// TestMuaGoiHongOBuocGanThiHoanTienVaKhongDeKeyMoCoi canh ĐÚNG lỗi đã có trong
+// bản trước: nhánh nối đơn hàng với key `return` thẳng mà không hoàn tiền, nên
+// ví bị trừ, key đã sinh, không gói nào gắn, và không dòng nào đọc được để
+// biết chuyện đó đã xảy ra.
+//
+// Cách làm cho bước gắn hỏng mà không cần một cái móc giả: gieo một dòng hạn
+// mức có đại lượng lạ thẳng vào gói. Đường tạo gói chặn nó, nhưng dữ liệu cũ
+// hoặc một lần sửa tay thì không, và AttachTx đọc đúng dòng ấy rồi từ chối.
+func TestMuaGoiHongOBuocGanThiHoanTienVaKhongDeKeyMoCoi(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	pkg := h.makePackage("goi hong o buoc gan", 0)
+	if _, err := h.db.SQL().Exec(
+		`UPDATE package_windows SET dimension = 'dai-luong-la' WHERE package_id = ?`,
+		pkg.ID); err != nil {
+		t.Fatalf("gieo dòng hạn mức lạ: %v", err)
+	}
+
+	_, trướcKhiMua := h.call(c, "GET", "/me", nil, nil)
+	dư := func(body map[string]any) float64 {
+		u, _ := body["user"].(map[string]any)
+		v, _ := u["balance"].(float64)
+		return v
+	}
+	dưTrước := dư(trướcKhiMua)
+
+	status, _ := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status == http.StatusOK {
+		t.Fatal("gói có dòng hạn mức lạ mà vẫn mua được")
+	}
+
+	_, sauKhiMua := h.call(c, "GET", "/me", nil, nil)
+	if dư(sauKhiMua) != dưTrước {
+		t.Fatalf("ví còn %v, trước khi mua là %v: đơn hỏng mà không hoàn tiền",
+			dư(sauKhiMua), dưTrước)
+	}
+
+	// Đơn phải mang dấu đã hoàn, để một người đọc sổ biết chuyện gì đã xảy ra.
+	var đãHoàn int
+	if err := h.db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM orders WHERE status = 'refunded'`).Scan(&đãHoàn); err != nil {
+		t.Fatalf("đếm đơn đã hoàn: %v", err)
+	}
+	if đãHoàn != 1 {
+		t.Fatalf("có %d đơn mang dấu đã hoàn, muốn 1", đãHoàn)
+	}
+
+	// Và KHÔNG được để lại key mồ côi: một key không có dòng hạn mức nào là
+	// một key không gọi được gì.
+	var mồCôi int
+	if err := h.db.SQL().QueryRow(`
+		SELECT COUNT(*) FROM keys k
+		 WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id)`).Scan(&mồCôi); err != nil {
+		t.Fatalf("đếm key mồ côi: %v", err)
+	}
+	if mồCôi != 0 {
+		t.Fatalf("còn %d key không có dòng hạn mức nào sau khi đơn hỏng", mồCôi)
+	}
+}
+
+// TestGoiGieoTronBoPresetVaoKeyMoi canh mục tiêu Cậu chốt: user không tạo được
+// key, nên GÓI là nơi đặt sẵn mọi quyền hạn mà admin vốn cài tay cho từng key.
+//
+// Bản trước chỉ chép model và rpm, nên một gói khai chế độ log hay cách gán
+// credential thì key sinh ra vẫn mang mặc định của hệ.
+func TestGoiGieoTronBoPresetVaoKeyMoi(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+
+	pkg, errPkg := plans.CreatePackage(h.db, plans.Package{
+		ID: "pkg_preset", Name: "goi mang preset", Visible: true,
+		RPM: 77, AllowedModels: []string{"claude-*"},
+		LogMode: "full", BindingMode: "plugin", BindingStrategy: "round-robin",
+		OverflowToWallet: true, IPAllowlist: []string{"10.0.0.1"},
+	})
+	if errPkg != nil {
+		t.Fatalf("tạo gói: %v", errPkg)
+	}
+	tổng := int64(100000)
+	if err := plans.ReplaceWindows(h.db, pkg.ID, []plans.Window{{
+		PackageID: pkg.ID, Dimension: plans.DimensionToken, TotalAmount: &tổng}}); err != nil {
+		t.Fatalf("dòng hạn mức: %v", err)
+	}
+
+	status, body := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("mua gói trả %d: %v", status, body)
+	}
+	keyRow, _ := body["key"].(map[string]any)
+	keyID, _ := keyRow["id"].(string)
+	if keyID == "" {
+		t.Fatalf("câu trả lời không mang key: %v", body)
+	}
+
+	var logMode, bindingMode, bindingStrategy, ipList string
+	var rpm int
+	var overflow int
+	if err := h.db.SQL().QueryRow(`
+		SELECT log_mode, binding_mode, binding_strategy, ip_allowlist, rpm, overflow_to_wallet
+		  FROM keys WHERE id = ?`, keyID).Scan(
+		&logMode, &bindingMode, &bindingStrategy, &ipList, &rpm, &overflow); err != nil {
+		t.Fatalf("đọc key mới: %v", err)
+	}
+	for _, c := range []struct {
+		tên, được, muốn string
+	}{
+		{"log_mode", logMode, "full"},
+		{"binding_mode", bindingMode, "plugin"},
+		{"binding_strategy", bindingStrategy, "round-robin"},
+	} {
+		if c.được != c.muốn {
+			t.Errorf("key mới có %s = %q, muốn %q", c.tên, c.được, c.muốn)
+		}
+	}
+	if rpm != 77 {
+		t.Errorf("key mới có rpm = %d, muốn 77", rpm)
+	}
+	if overflow != 1 {
+		t.Error("key mới không thừa hưởng overflow_to_wallet của gói")
+	}
+	if !strings.Contains(ipList, "10.0.0.1") {
+		t.Errorf("key mới có danh sách IP %q, muốn chứa 10.0.0.1", ipList)
 	}
 }

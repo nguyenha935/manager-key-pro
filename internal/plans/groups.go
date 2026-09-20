@@ -155,7 +155,11 @@ func GroupsFrom(keyID string, rows []KeyPackage) []Group {
 
 // LoadGroup đọc một nhóm của một key.
 func LoadGroup(db *store.DB, keyID, groupID string) (Group, error) {
-	rows, errList := List(db, keyID)
+	return loadGroupOn(db.SQL(), keyID, groupID)
+}
+
+func loadGroupOn(q queryer, keyID, groupID string) (Group, error) {
+	rows, errList := listOn(q, keyID)
 	if errList != nil {
 		return Group{}, errList
 	}
@@ -409,6 +413,55 @@ func MarkStatesTx(tx *sql.Tx, keyID string, now int64) error {
 	for _, statement := range statements {
 		if _, errExec := tx.Exec(statement.query, statement.args...); errExec != nil {
 			return fmt.Errorf("tính lại trạng thái dòng hạn mức: %w", errExec)
+		}
+	}
+	return nil
+}
+
+// SweepPurgedForKey dọn những gói đang chờ xoá mà một key đang giữ dòng.
+//
+// TÁCH KHỎI MarkStates, và đó là một bài học chứ không phải một lựa chọn trình
+// bày. Bản đầu gọi nó NGAY TRONG MarkStatesTx, tức trong giao dịch của
+// money.Settle. Đường usage nuốt lỗi chốt vào log (usage.go: "đối chiếu lượt
+// gọi"), nên một lỗi của lượt quét — việc DỌN NHÀ — sẽ lặng lẽ làm MẤT một
+// dòng tiền. Đo được: `go test ./...` đỏ ở TestLuotKhacBiNgatDuocChotRieng với
+// "có 1 dòng chốt, muốn 2", và chỉ đỏ khi cả bộ chạy song song.
+//
+// Nay nó chạy SAU giao dịch chốt, trong giao dịch riêng, và lỗi của nó chỉ vào
+// log. Hẹp theo key chứ không quét cả bảng vì nó nằm trên đường của MỘT
+// request.
+func SweepPurgedForKey(db *store.DB, keyID string) error {
+	return db.Tx(func(tx *sql.Tx) error {
+		return quétGóiChờXoáCủaKey(tx, keyID)
+	})
+}
+
+func quétGóiChờXoáCủaKey(tx *sql.Tx, keyID string) error {
+	rows, errRows := tx.Query(`
+		SELECT DISTINCT p.id FROM packages p
+		  JOIN key_packages kp ON kp.package_id = p.id
+		 WHERE p.purge_at > 0 AND kp.key_id = ?`, keyID)
+	if errRows != nil {
+		return fmt.Errorf("đọc gói chờ xoá của key %s: %w", keyID, errRows)
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan != nil {
+			_ = rows.Close()
+			return fmt.Errorf("đọc mã gói chờ xoá: %w", errScan)
+		}
+		ids = append(ids, id)
+	}
+	if errClose := rows.Close(); errClose != nil {
+		return fmt.Errorf("đóng con trỏ gói chờ xoá: %w", errClose)
+	}
+	if errRowsErr := rows.Err(); errRowsErr != nil {
+		return fmt.Errorf("duyệt gói chờ xoá: %w", errRowsErr)
+	}
+	for _, id := range ids {
+		if err := quétMộtGói(tx, id); err != nil {
+			return err
 		}
 	}
 	return nil

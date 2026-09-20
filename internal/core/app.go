@@ -20,6 +20,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -275,6 +276,15 @@ func (a *App) refreshLoop() {
 			log.Printf("[mkp] dọn phiên hết hạn: %v", err)
 		} else if n > 0 {
 			log.Printf("[mkp] đã dọn %d phiên hết hạn", n)
+		}
+		// LƯỚI ĐỠ cho lượt quét gói chờ xoá. Đường chính là MarkStates, chạy
+		// ngay khi một grant vừa xám; vòng này bắt hai ca đường chính không
+		// thấy: gói chờ xoá mà KHÔNG còn grant nào (nên không key nào kích
+		// MarkStates), và grant xám trên một key đã im lặng từ lâu.
+		if n, err := plans.SweepPurged(a.DB, store.Now()); err != nil {
+			log.Printf("[mkp] quét gói chờ xoá: %v", err)
+		} else if n > 0 {
+			log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)
 		}
 	}
 }

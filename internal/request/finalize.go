@@ -6,6 +6,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -167,6 +168,17 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	// và đọc bằng một kết nối khác trong lúc giao dịch ghi còn giữ khoá là đúng
 	// cách chuốc lấy SQLITE_BUSY.
 	e.claimOrphanAttempt(f.RequestID, f.KeyID, f.SelectedAuthID, at)
+
+	// DỌN GÓI ĐANG CHỜ XOÁ, cũng sau giao dịch và cùng một lý do.
+	//
+	// Lượt chốt vừa rồi có thể đã làm cạn dòng cuối của một gói admin đã xoá,
+	// và đây là chỗ biết điều đó vừa xảy ra. Lỗi CHỈ vào log: đây là việc dọn
+	// nhà, không được phép làm hỏng một lượt đã chốt xong. Vòng định kỳ trong
+	// core là lưới đỡ, và nó cũng là thứ bắt ca dòng cạn trên đường usage —
+	// đường ấy không đi qua đây.
+	if err := plans.SweepPurgedForKey(e.DB, f.KeyID); err != nil {
+		logf("quét gói chờ xoá của key %s: %v", f.KeyID, err)
+	}
 
 	f.Finalized = true
 	e.forget(f.RequestID)

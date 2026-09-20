@@ -290,3 +290,58 @@ func TestVeCoPhamViMaMayChuKhongDuaRaUngVienNaoThuocGoi(t *testing.T) {
 		t.Fatalf("hàng request mang mã %q, muốn %q", hàng.ErrorCode, outcome.CodePackageScopeEmpty)
 	}
 }
+
+// TestGrantCanTrenDuongThatThiGoiChoXoaMatHan đi trọn đường của bản chạy: một
+// request thật làm cạn dòng cuối của một gói admin đã xoá, và sau khi chốt thì
+// cả dòng lẫn hàng gói mất.
+//
+// Phép kiểm này ở gói core chứ không ở plans, vì nó canh ĐIỂM NỐI: lượt quét
+// chạy sau giao dịch chốt, trong giao dịch riêng. Bản đầu gọi nó trong giao
+// dịch tiền và đo được hậu quả: đường usage nuốt lỗi chốt vào log, nên một lỗi
+// của việc dọn nhà làm MẤT một dòng tiền.
+func TestGrantCanTrenDuongThatThiGoiChoXoaMatHan(t *testing.T) {
+	h := newHarness(t)
+	h.gieoCredential(credA, "codex")
+	// Hạn mức đo bằng REQUEST và đúng bằng một lượt, để lượt này làm cạn nó
+	// thật. Đo bằng token thì không cạn được bằng một request nhỏ: phép giữ
+	// chỗ đặt 30.000 token rồi hoàn lại phần chênh lúc chốt, nên một lượt 150
+	// token để lại used = 150 và MarkStates lật dòng về active.
+	tổng := int64(1)
+	gói := h.gắnGóiGhim("a", 10, nil,
+		[]plans.Credential{trầnToken("a", credA, 1_000_000)},
+		plans.Line{Dimension: plans.DimensionRequest, TotalAmount: &tổng})
+
+	// Admin xoá gói khi dòng còn dùng được: hàng gói phải sống qua bước này.
+	if err := plans.MarkPurge(h.db, gói.PackageID, 0); err != nil {
+		t.Fatalf("đánh dấu xoá gói: %v", err)
+	}
+	if _, errGet := plans.GetPackage(h.db, gói.PackageID); errGet != nil {
+		t.Fatalf("hàng gói phải sống khi dòng còn dùng được: %v", errGet)
+	}
+
+	// Một lượt thật, chốt tại thân.
+	raw := h.admit("req-can", false, `{"messages":[]}`)
+	if đãChặn(raw) {
+		t.Fatalf("bị chặn ở cổng nhận: %s", raw)
+	}
+	h.picked("req-can", credA)
+	h.body("req-can", 200, `{"usage":{"input_tokens":100,"output_tokens":50},"content":[{"type":"text","text":"xong"}]}`)
+
+	// Dòng tiền PHẢI có. Đây là vế quan trọng nhất: lượt quét là việc dọn nhà,
+	// không được phép làm mất một dòng tiền.
+	if _, có := h.settlement("req-can", money.AttemptKeyServed); !có {
+		t.Fatal("mất dòng chốt: lượt quét đã làm hỏng phép chốt tiền")
+	}
+
+	var còn int
+	if err := h.db.SQL().QueryRow(
+		`SELECT COUNT(*) FROM key_packages WHERE group_id = ?`, gói.GroupID).Scan(&còn); err != nil {
+		t.Fatalf("đếm dòng: %v", err)
+	}
+	if còn != 0 {
+		t.Fatal("dòng đã cạn của gói đang chờ xoá phải tự mất sau khi chốt")
+	}
+	if _, errGet := plans.GetPackage(h.db, gói.PackageID); errGet == nil {
+		t.Fatal("hàng gói phải mất theo, vì nó là thứ mất cuối cùng")
+	}
+}

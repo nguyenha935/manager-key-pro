@@ -103,6 +103,14 @@ type PlanView struct {
 	ReopensAt int64      `json:"reopens_at,omitempty"`
 	Lines     []LineView `json:"lines"`
 	CreatedAt int64      `json:"created_at,omitempty"`
+
+	// Retired: gói của dòng này đã NGỪNG BÁN. Nó KHÔNG có nghĩa dòng hết dùng
+	// được — đó là điểm dễ hiểu sai nhất của cả vòng đời: ngừng bán là ngừng
+	// bán, còn hạn mức thì vẫn phục vụ tới khi cạn. Màn hình làm xám để người
+	// giữ key biết gói này không mua thêm được nữa.
+	Retired bool `json:"retired"`
+	// PurgeOnExhaust: admin đã xoá gói, và dòng này tự mất khi cạn.
+	PurgeOnExhaust bool `json:"purge_on_exhaust"`
 }
 
 // View là toàn bộ phần hạn mức mà một màn hình hiện về một key.
@@ -269,6 +277,14 @@ func PlansAt(groups []Group, now int64) []PlanView {
 				plan.Mode = group.Members[0].QuotaMode
 				plan.ModeLabel = ModeLabel(plan.Mode)
 			}
+			// MỘT thành viên mang cờ là đủ: nhóm là một phép VÀ, cạn một dòng
+			// là cả nhóm không phục vụ được, nên cả nhóm sẽ mất theo.
+			for _, m := range group.Members {
+				if m.PurgeOnExhaust {
+					plan.PurgeOnExhaust = true
+					break
+				}
+			}
 		}
 		for _, member := range group.Members {
 			if member.Status == StatusRemoved {
@@ -401,18 +417,21 @@ func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
 // đã xoá khỏi danh mục vẫn phải có một cái tên: người vận hành nhìn vào bảng
 // key phải biết mình đang nhìn cái gì.
 func labelPlans(db *store.DB, plans []PlanView) error {
-	rows, errQuery := db.SQL().Query(`SELECT id, name FROM packages`)
+	rows, errQuery := db.SQL().Query(`SELECT id, name, retired_at FROM packages`)
 	if errQuery != nil {
 		return fmt.Errorf("đọc tên gói: %w", errQuery)
 	}
 	defer func() { _ = rows.Close() }()
 	names := map[string]string{}
+	ngừngBán := map[string]bool{}
 	for rows.Next() {
 		var id, name string
-		if errScan := rows.Scan(&id, &name); errScan != nil {
+		var retiredAt int64
+		if errScan := rows.Scan(&id, &name, &retiredAt); errScan != nil {
 			return fmt.Errorf("đọc hàng tên gói: %w", errScan)
 		}
 		names[id] = name
+		ngừngBán[id] = retiredAt > 0
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return fmt.Errorf("duyệt tên gói: %w", errRows)
@@ -426,8 +445,11 @@ func labelPlans(db *store.DB, plans []PlanView) error {
 			plans[i].Label = "Gói Custom"
 		case names[plans[i].PackageID] != "":
 			plans[i].Label = names[plans[i].PackageID]
+			plans[i].Retired = ngừngBán[plans[i].PackageID]
 		default:
 			plans[i].Label = "Gói đã xoá khỏi danh mục"
+			// Hàng gói đã mất hẳn: dòng này chắc chắn không mua thêm được.
+			plans[i].Retired = true
 		}
 	}
 	return nil

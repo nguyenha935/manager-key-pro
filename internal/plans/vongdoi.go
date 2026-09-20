@@ -1,0 +1,238 @@
+package plans
+
+import (
+	"database/sql"
+	"fmt"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// Vòng đời gói: MỘT cơ chế chung cho mọi gói.
+//
+// Luật Cậu chốt, và cả ba nhánh dùng chung đúng một đường đi để không sinh
+// bug ngầm:
+//
+//	ẩn gói   → ngừng bán, và xám trên key ĐANG GIỮ nó, nhưng grant còn dùng
+//	           được VẪN CHẠY tới khi cạn. Ẩn là ngừng bán, không phải cắt
+//	           ngay thứ khách đã trả tiền.
+//	sửa gói  → tính là GÓI MỚI: gói cũ nghỉ bán, gói mới ra đời trỏ về nó.
+//	           Đây chỉ là đường tắt của "xoá gói cũ, tạo gói mới", nên cùng
+//	           một cơ chế.
+//	admin xoá → grant ĐÃ XÁM xoá ngay; grant còn dùng được thì dùng hết mới
+//	           tự xoá; hàng packages mất CUỐI CÙNG.
+//
+// Hệ quả lớn nhất của "sửa là tạo mới": NỘI DUNG GÓI BẤT BIẾN. Nhờ đó grant
+// chỉ cần trỏ package_id và đọc thẳng package_credentials, không cần bảng ảnh
+// chụp, và bài toán "khách mới nhận hạn mức khác quầy đang rao" không tồn tại.
+
+// sqlXám là vế lọc những trạng thái grant KHÔNG dùng được nữa.
+//
+// awaiting_renewal KHÔNG nằm trong đây, và đó là điểm dễ sai nhất: dòng rolling
+// chờ gia hạn sẽ sống lại ở chu kỳ sau, nên xoá nó là xoá một thứ còn hạn.
+const sqlXám = `status IN ('expired', 'exhausted', 'removed', 'disabled')`
+
+// RetirePackage cho một gói NGHỈ BÁN.
+//
+// Đặt cả retired_at và visible = 0: retired_at là mốc để đọc lịch sử và để
+// trang quản trị biết vì sao gói rời quầy, còn visible = 0 là thứ đường bán
+// đang đọc. Giữ cả hai để không phải sửa mọi câu truy vấn đang có.
+//
+// Không làm gì nếu gói đã nghỉ bán: gọi lại lần nữa không được đổi mốc, vì mốc
+// đầu tiên mới là lúc nó thật sự rời quầy.
+func RetirePackage(db *store.DB, id string, at int64) error {
+	if id == "" {
+		return fmt.Errorf("cho gói nghỉ bán: thiếu mã gói")
+	}
+	if at == 0 {
+		at = store.Now()
+	}
+	if _, err := db.SQL().Exec(
+		`UPDATE packages SET retired_at = ?, visible = 0 WHERE id = ? AND retired_at = 0`,
+		at, id); err != nil {
+		return fmt.Errorf("cho gói %s nghỉ bán: %w", id, err)
+	}
+	return nil
+}
+
+// ReplacePackage là phép SỬA GÓI: gói cũ nghỉ bán, gói mới ra đời trỏ về nó.
+//
+// Cả bốn việc nằm trong MỘT giao dịch, vì mỗi thứ tự đứt đoạn đều để lại một
+// trạng thái sai đọc được từ ngoài: gói cũ nghỉ bán mà không có gói thay, hoặc
+// gói mới lên quầy mà không có dòng hạn mức, hoặc hai gói cùng bán một thứ.
+func ReplacePackage(db *store.DB, oldID string, p Package,
+	windows []Window, creds []Credential) (Package, error) {
+	if oldID == "" {
+		return Package{}, fmt.Errorf("sửa gói: thiếu mã gói cũ")
+	}
+	at := store.Now()
+	var mới Package
+	err := db.Tx(func(tx *sql.Tx) error {
+		cũ, errGet := GetPackageTx(tx, oldID)
+		if errGet != nil {
+			return errGet
+		}
+		if _, errRetire := tx.Exec(
+			`UPDATE packages SET retired_at = ?, visible = 0 WHERE id = ? AND retired_at = 0`,
+			at, oldID); errRetire != nil {
+			return fmt.Errorf("cho gói cũ nghỉ bán: %w", errRetire)
+		}
+		// Gói mới KHÔNG mang mã của gói cũ, và KHÔNG thừa hưởng vòng đời của
+		// nó: nó là một gói mới, chỉ trỏ về gói cũ để đọc được lịch sử một dòng
+		// sản phẩm.
+		p.ID = ""
+		p.ReplacesID = oldID
+		p.RetiredAt = 0
+		p.PurgeAt = 0
+		p.CreatedAt = at
+		if p.Name == "" {
+			p.Name = cũ.Name
+		}
+		tạo, errCreate := CreatePackageTx(tx, p)
+		if errCreate != nil {
+			return errCreate
+		}
+		if errWindows := ReplaceWindowsTx(tx, tạo.ID, windows); errWindows != nil {
+			return errWindows
+		}
+		if errCreds := ReplaceCredentialsTx(tx, tạo.ID, creds); errCreds != nil {
+			return errCreds
+		}
+		mới = tạo
+		return nil
+	})
+	if err != nil {
+		return Package{}, err
+	}
+	return mới, nil
+}
+
+// MarkPurge là lúc admin bấm XOÁ.
+//
+// Nó KHÔNG xoá hàng packages ngay, và đó là toàn bộ điểm của xoá hai pha: một
+// grant còn hạn mức vẫn phải đọc được nội dung gói của nó tới khi cạn. Hàng
+// packages là thứ mất CUỐI CÙNG.
+func MarkPurge(db *store.DB, id string, at int64) error {
+	if id == "" {
+		return fmt.Errorf("xoá gói: thiếu mã gói")
+	}
+	if at == 0 {
+		at = store.Now()
+	}
+	return db.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`UPDATE packages SET retired_at = CASE WHEN retired_at = 0 THEN ? ELSE retired_at END,
+			        purge_at = ?, visible = 0 WHERE id = ?`,
+			at, at, id); err != nil {
+			return fmt.Errorf("đánh dấu xoá gói %s: %w", id, err)
+		}
+		// Grant còn dùng được: đánh dấu tự xoá khi cạn. Không đụng tới hạn mức
+		// của nó, vì khách đã trả tiền cho phần ấy.
+		if _, err := tx.Exec(
+			`UPDATE key_packages SET purge_on_exhaust = 1, updated_at = ?
+			 WHERE package_id = ? AND NOT (`+sqlXám+`)`, at, id); err != nil {
+			return fmt.Errorf("đánh dấu grant tự xoá: %w", err)
+		}
+		return quétMộtGói(tx, id)
+	})
+}
+
+// SweepPurged đi hết những gói đang chờ xoá và dọn phần đã đủ điều kiện.
+//
+// Trả về số HÀNG PACKAGES đã mất, để người gọi ghi log được một con số thay vì
+// một câu chung chung.
+func SweepPurged(db *store.DB, at int64) (int, error) {
+	if at == 0 {
+		at = store.Now()
+	}
+	var đãXoá int
+	err := db.Tx(func(tx *sql.Tx) error {
+		rows, errRows := tx.Query(`SELECT id FROM packages WHERE purge_at > 0`)
+		if errRows != nil {
+			return fmt.Errorf("đọc gói đang chờ xoá: %w", errRows)
+		}
+		ids := []string{}
+		for rows.Next() {
+			var id string
+			if errScan := rows.Scan(&id); errScan != nil {
+				_ = rows.Close()
+				return fmt.Errorf("đọc mã gói chờ xoá: %w", errScan)
+			}
+			ids = append(ids, id)
+		}
+		if errClose := rows.Close(); errClose != nil {
+			return fmt.Errorf("đóng con trỏ gói chờ xoá: %w", errClose)
+		}
+		if errRowsErr := rows.Err(); errRowsErr != nil {
+			return fmt.Errorf("duyệt gói chờ xoá: %w", errRowsErr)
+		}
+		for _, id := range ids {
+			mất, errSweep := quétMộtGóiĐếm(tx, id)
+			if errSweep != nil {
+				return errSweep
+			}
+			đãXoá += mất
+		}
+		return nil
+	})
+	return đãXoá, err
+}
+
+func quétMộtGói(tx *sql.Tx, id string) error {
+	_, err := quétMộtGóiĐếm(tx, id)
+	return err
+}
+
+// quétMộtGóiĐếm dọn một gói đang chờ xoá. Trả 1 nếu hàng packages đã mất.
+//
+// BỎ QUA grant còn hold đang mở, và đó không phải sự thận trọng suông:
+// hold_lines có khoá ngoại ON DELETE CASCADE tới key_packages, nên xoá một
+// grant đang giữ chỗ sẽ cuốn theo dòng giữ chỗ và phép hoàn hạn mức của lượt
+// đang bay mất đích để hoàn về.
+func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
+	if _, err := tx.Exec(`
+		DELETE FROM key_packages
+		 WHERE package_id = ? AND purge_on_exhaust = 1 AND `+sqlXám+`
+		   AND NOT EXISTS (
+		     SELECT 1 FROM hold_lines hl JOIN holds h ON h.request_id = hl.request_id
+		      WHERE hl.key_package_id = key_packages.id AND h.status = 'open')`,
+		id); err != nil {
+		return 0, fmt.Errorf("xoá grant đã xám của gói %s: %w", id, err)
+	}
+	var còn int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM key_packages WHERE package_id = ?`, id).Scan(&còn); err != nil {
+		return 0, fmt.Errorf("đếm grant còn lại của gói %s: %w", id, err)
+	}
+	if còn > 0 {
+		return 0, nil
+	}
+	res, errDel := tx.Exec(`DELETE FROM packages WHERE id = ? AND purge_at > 0`, id)
+	if errDel != nil {
+		return 0, fmt.Errorf("xoá hàng gói %s: %w", id, errDel)
+	}
+	n, errRows := res.RowsAffected()
+	if errRows != nil {
+		return 0, fmt.Errorf("đếm hàng gói đã xoá: %w", errRows)
+	}
+	return int(n), nil
+}
+
+// GrantCounts đếm grant của một gói, chia làm còn dùng được và đã xám.
+//
+// Hai con số này là thứ màn hình cần để nói ĐÚNG hậu quả của nút xoá: bao
+// nhiêu grant mất ngay, bao nhiêu grant còn chạy tới khi cạn. Một câu chung
+// chung ở chỗ đó là một câu người vận hành không kiểm được.
+func GrantCounts(db *store.DB, packageID string) (sống int, xám int, err error) {
+	if packageID == "" {
+		return 0, 0, nil
+	}
+	row := db.SQL().QueryRow(`
+		SELECT SUM(CASE WHEN `+sqlXám+` THEN 0 ELSE 1 END),
+		       SUM(CASE WHEN `+sqlXám+` THEN 1 ELSE 0 END)
+		  FROM key_packages WHERE package_id = ?`, packageID)
+	var s, x sql.NullInt64
+	if errScan := row.Scan(&s, &x); errScan != nil {
+		return 0, 0, fmt.Errorf("đếm grant của gói %s: %w", packageID, errScan)
+	}
+	return int(s.Int64), int(x.Int64), nil
+}

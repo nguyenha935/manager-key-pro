@@ -677,6 +677,96 @@ ok('hộp thoại gói không in chữ rác của JavaScript', racGói.length ==
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 
+// ---------------------------------------------- vòng đời gói
+//
+// Soi thứ webcheck không thấy: gói đã ngừng bán có rời bảng danh mục và hiện
+// ra ở bảng riêng của nó không, và hộp thoại sửa có NÓI RÕ hậu quả không.
+//
+// Cho một gói ngừng bán qua ĐÚNG tuyến thật (/packages/retire) chứ không ghi
+// thẳng cột: kiểm một trạng thái mà không phép nào trong bản chạy tạo ra là
+// kiểm một thứ không tồn tại. Bản sao dữ liệu sẽ mang thay đổi này, và nó chết
+// cùng bản sao.
+await page.evaluate(() => navigate('packages'));
+await page.waitForTimeout(2500);
+const góiNgừng = await page.evaluate(async () => {
+  const r = await apiGet('/packages');
+  const p = (r.packages || []).find(x => !Number(x.retired_at || 0));
+  if (!p) return null;
+  await apiPost('/packages/retire', {id: p.id});
+  return {id: p.id, name: p.name};
+});
+if (!góiNgừng) {
+  console.log('BỎ QUA  vòng đời gói: bản sao không có gói nào đang bán');
+} else {
+  await page.evaluate(() => navigate('packages'));
+  await page.waitForTimeout(2500);
+
+  const khối = await page.evaluate(() => {
+    // sectionHead vẽ tiêu đề bằng h2 trong .section-title, KHÔNG phải h3.
+    // Đọc sai thẻ là một phép kiểm luôn đỏ bất kể mã đúng hay sai.
+    const heads = [...document.querySelectorAll('.section-title h2')].map(h => h.textContent.trim());
+    const tables = [...document.querySelectorAll('table')].map(t => ({
+      cột: [...t.querySelectorAll('th')].map(x => x.textContent.trim()),
+      dòng: [...t.querySelectorAll('tbody tr')].map(r => r.innerText.replace(/\s+/g, ' ')),
+    }));
+    return {heads, tables};
+  });
+  ok('trang Gói có khối gói đã ngừng bán',
+     khối.heads.some(h => /ngừng bán/i.test(h)), JSON.stringify(khối.heads));
+
+  const bảngNgừng = khối.tables.find(t => t.cột.includes('Dòng còn phục vụ'));
+  ok('bảng gói đã ngừng bán đúng tên cột đã chốt',
+     !!bảngNgừng && JSON.stringify(bảngNgừng.cột) === JSON.stringify(
+       ['Gói', 'Dòng còn phục vụ', 'Dòng đã xám', 'Trạng thái xoá', 'Giá', '']),
+     JSON.stringify(bảngNgừng && bảngNgừng.cột));
+  ok('gói vừa ngừng bán nằm trong bảng đó',
+     !!bảngNgừng && bảngNgừng.dòng.some(d => d.includes(góiNgừng.name)),
+     JSON.stringify(bảngNgừng && bảngNgừng.dòng.slice(0, 2)));
+
+  const bảngBán = khối.tables.find(t => t.cột.includes('Kiểu hạn mức'));
+  ok('gói đã ngừng bán KHÔNG còn trong bảng danh mục',
+     !!bảngBán && !bảngBán.dòng.some(d => d.includes(góiNgừng.name)),
+     JSON.stringify(bảngBán && bảngBán.cột));
+
+  // Hộp thoại sửa phải nói hậu quả, và nhãn nút phải nói nó lần nữa: đây là
+  // chỗ người vận hành bấm, nên cảnh báo đứng ngay trên nút.
+  const cònBán = await page.evaluate(async () => {
+    const r = await apiGet('/packages');
+    const p = (r.packages || []).find(x => !Number(x.retired_at || 0));
+    return p ? p.id : '';
+  });
+  if (!cònBán) {
+    console.log('BỎ QUA  cảnh báo sửa gói: bản sao không còn gói nào đang bán');
+  } else {
+    await page.evaluate(id => showPackageForm(id), cònBán);
+    await page.waitForTimeout(2500);
+    const hộp = await page.evaluate(() => {
+      const d = document.querySelector('.dialog-body');
+      const nút = [...document.querySelectorAll('.dialog-foot .btn, .dialog-actions .btn, .btn.primary')]
+        .map(b => b.textContent.trim());
+      return {
+        chữ: d ? d.innerText.replace(/\s+/g, ' ') : '',
+        nút,
+        tràn: d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1,
+      };
+    });
+    ok('hộp thoại sửa gói cảnh báo nó tạo gói mới',
+       /tạo một gói mới/i.test(hộp.chữ), hộp.chữ.slice(0, 120));
+    ok('hộp thoại sửa gói nói gói cũ sẽ ngừng bán',
+       /ngừng bán/i.test(hộp.chữ));
+    ok('nhãn nút lưu nói đúng hậu quả',
+       hộp.nút.some(n => /tạo gói mới/i.test(n)), JSON.stringify(hộp.nút));
+    ok('hộp thoại sửa gói không tràn ngang', hộp.tràn >= 0 && hộp.tràn <= 2,
+       '(tràn ' + hộp.tràn + 'px)');
+    await page.screenshot({ path: `${OUT}/11-goi-vong-doi.png`, fullPage: true });
+    const racVòngĐời = await chuRac(page);
+    ok('hộp thoại sửa gói không in chữ rác của JavaScript', racVòngĐời.length === 0,
+       JSON.stringify(racVòngĐời.slice(0, 4)));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(800);
+  }
+}
+
 // ---------------------------------------------- trang hệ thống
 await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);

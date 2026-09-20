@@ -1766,22 +1766,45 @@ async function renderPackages(){
   const orders = od.orders || [];
   const paid = orders.filter(o => o.status === 'paid');
   const revenue = paid.reduce((s, o) => s + Number(o.price_credit||0), 0);
-  const pkgRows = _pkgCache.map(p => {
+  /* HAI BẢNG, không một bảng có cột trạng thái. Gói đã ngừng bán không còn là
+   * một dòng trong danh mục bán: nó là một việc đang chờ người vận hành xử,
+   * và nó cần những cột khác hẳn (còn bao nhiêu grant sống, bao nhiêu đã xám)
+   * mà gói đang bán không có nghĩa gì. */
+  const đangBán = _pkgCache.filter(p => !Number(p.retired_at||0));
+  const nghỉBán = _pkgCache.filter(p => Number(p.retired_at||0) > 0);
+  const dòngGói = p => {
     const rolling = (p.windows||[]).length && p.windows.every(w => Number(w.window_hours||0) > 0);
     return tr([
       td(two(esc(p.name), esc(p.description||''))),
       td((p.windows||[]).length ? pill(rolling ? 'Hồi theo chu kỳ' : 'Trọn đời', rolling ? 'info' : '') : pill('chưa có dòng', 'warn')),
       td((p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+windowLine(w)+'</div>').join('') || '<span class="muted">-</span>'),
+      td((p.credentials||[]).length ? fmtInt(p.credentials.length)+' credential' : '<span class="muted">mọi credential của key</span>'),
       td(Number(p.duration_days) > 0 ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn'),
       td(money(p.price_credit), 'r'),
-      td(p.visible ? pill('đang bán', 'ok', true) : pill('ẩn', 'warn')),
-      td('<div class="row-actions">'+ibtn('edit', 'showPackageForm(\''+p.id+'\')', 'sm', 'Sửa')+ibtn('trash', 'delPackage(\''+p.id+'\')', 'sm', 'Xoá')+'</div>', 'r'),
+      td(p.visible ? pill('đang bán', 'ok', true) : pill('chưa bày', 'warn')),
+      td('<div class="row-actions">'+ibtn('edit', 'showPackageForm(\''+p.id+'\')', 'sm', 'Sửa, sinh gói mới')
+        +ibtn('x', 'retirePackage(\''+p.id+'\')', 'sm', 'Cho ngừng bán')+'</div>', 'r'),
     ]);
-  });
+  };
+  const dòngNghỉ = p => tr([
+    td(two(esc(p.name), 'Ngừng bán '+fmtDay(p.retired_at))),
+    td(Number(p.grants_live||0) ? pill(fmtInt(p.grants_live)+' còn phục vụ', 'ok', true) : pill('không còn ai dùng', '')),
+    td(Number(p.grants_grey||0) ? pill(fmtInt(p.grants_grey)+' đã xám', 'warn') : '<span class="muted">-</span>'),
+    td(Number(p.purge_at||0) > 0 ? pill('đang chờ xoá', 'warn', true) : '<span class="muted">chưa xoá</span>'),
+    td(money(p.price_credit), 'r'),
+    td('<div class="row-actions">'+ibtn('trash', 'delPackage(\''+p.id+'\')', 'sm', 'Xoá')+'</div>', 'r'),
+  ]);
+  const pkgRows = đangBán.map(dòngGói);
+  const nghỉRows = nghỉBán.map(dòngNghỉ);
   const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers(\''+esc(o.username||'')+'\')">'+esc(o.username||o.user_id||'')+'</a>'), td(esc(o.package_name||o.package_id||'')), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   const body = pkgTab === 'don'
     ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào')
-    : sectionHead('Gói trong catalog', fmtInt(_pkgCache.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true) + table(['Gói', 'Kiểu hạn mức', 'Dòng hạn mức', 'Thời hạn', {c:'r', l:'Giá'}, 'Hiển thị', {c:'r', l:'', w:'80px'}], pkgRows, 'Chưa có gói nào. Tạo gói đầu tiên để mở bán.');
+    : sectionHead('Gói trong catalog', fmtInt(đangBán.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true)
+      + table(['Gói', 'Kiểu hạn mức', 'Dòng hạn mức', 'Credential', 'Thời hạn', {c:'r', l:'Giá'}, 'Hiển thị', {c:'r', l:'', w:'80px'}], pkgRows, 'Chưa có gói nào. Tạo gói đầu tiên để mở bán.')
+      + (nghỉBán.length
+        ? sectionHead('Gói đã ngừng bán', fmtInt(nghỉBán.length)+' gói', 'Gói rời quầy nhưng grant còn dùng được vẫn phục vụ tới khi cạn. Xoá thì grant đã xám mất ngay, grant còn hạn dùng hết mới tự mất, và hàng gói mất cuối cùng.')
+          + table(['Gói', 'Dòng còn phục vụ', 'Dòng đã xám', 'Trạng thái xoá', {c:'r', l:'Giá'}, {c:'r', l:'', w:'56px'}], nghỉRows, '')
+        : '');
   return masthead('Sản phẩm', 'Gói & Đơn hàng', 'User mua gói thì hệ thống sinh key và gắn gói, chung một đường phát hành với admin tạo tay.',
       dockStat(fmtInt(_pkgCache.length), 'gói') + dockStat(fmtInt(paid.length), 'đơn đã trả') + dockStat(money(revenue), 'doanh thu đơn') + btn('Tạo gói', 'primary', 'plus', 'showPackageForm(\'\')'))
     + pageTabs([['goi','Gói',_pkgCache.length],['don','Đơn hàng',orders.length]], pkgTab, id => 'pkgTabPick(\''+id+'\')') + body;
@@ -1800,8 +1823,13 @@ async function showPackageForm(id){
   if (dm) _cpaAuths = dm.auths || [];
   if (hm){ _quotaRows = hm.rows || []; _quotaProbers = hm.probers || []; _quotaProbersOAuth = hm.probers_oauth || []; }
   const rolling = !(p.windows||[]).length || p.windows.some(w => Number(w.window_hours||0) > 0);
-  showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
-    body: '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
+  showDialog({ head: p.id ? 'Sửa gói, sinh gói mới' : 'Tạo gói', width: 760,
+    /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Sửa gói là
+     * TẠO GÓI MỚI rồi cho gói này ngừng bán - cùng một cơ chế với xoá gói cũ
+     * tạo gói mới, chỉ ngắn hơn. Người bấm phải biết điều đó trước khi bấm,
+     * nên nó đứng ngay trên nút chứ không nằm trong một hộp xác nhận thứ hai. */
+    body: (p.id ? '<p class="note warn" style="margin-bottom:14px">Lưu là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>' : '')
+      + '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
       + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'</div>'
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
       + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
@@ -1809,7 +1837,7 @@ async function showPackageForm(id){
       + '<div class="f12">'+ctl('Model cho phép (tuỳ chọn, cách nhau bằng phẩy)', inp('pk-models', (p.allowed_models||[]).join(', ')))+'</div></div>'
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Lưu thay đổi' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Tạo gói mới, cho gói này ngừng bán' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
   qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
   pcInit('pc', p.credentials);
 }
@@ -1824,11 +1852,30 @@ async function savePackage(id){
   if (!body.name){ bad('Nhập tên gói'); return; }
   try {
     if (id){ body.id = id; await apiPost('/packages/update', body); } else await apiPost('/packages', body);
-    closeDialog(); ok('Đã lưu gói'); navigate('packages');
+    closeDialog(); ok(id ? 'Đã tạo gói mới, gói cũ ngừng bán' : 'Đã tạo gói'); navigate('packages');
   } catch(e){ fail(e); }
 }
+/* Hộp xác nhận nói ĐÚNG CON SỐ sẽ mất ngay và số sẽ mất sau, không nói một
+ * câu chung chung. Người vận hành không kiểm lại được một câu chung chung. */
 function delPackage(id){
-  confirmDialog('Xoá gói', 'Gói rời khỏi catalog. Key đã mua gói này giữ nguyên hạn mức.', 'Xoá', async () => { try { await apiPost('/packages/delete', {id}); ok('Đã xoá gói'); navigate('packages'); } catch(e){ fail(e); } }, true);
+  const p = _pkgCache.find(x => x.id === id) || {};
+  const xám = Number(p.grants_grey||0), sống = Number(p.grants_live||0);
+  const câu = [];
+  câu.push(xám ? '<b>'+fmtInt(xám)+' grant đã xám</b> mất ngay.' : 'Không có grant nào đã xám, nên không grant nào mất ngay.');
+  câu.push(sống ? '<b>'+fmtInt(sống)+' grant còn phục vụ</b> giữ nguyên và dùng hết mới tự mất.' : 'Không còn grant nào phục vụ, nên hàng gói mất luôn.');
+  confirmDialog('Xoá gói '+(p.name||''), câu.join(' ')+' Hàng gói là thứ mất cuối cùng.', 'Xoá',
+    async () => { try { await apiPost('/packages/delete', {id}); ok('Đã xoá gói'); navigate('packages'); } catch(e){ fail(e); } }, true);
+}
+
+function retirePackage(id){
+  const p = _pkgCache.find(x => x.id === id) || {};
+  const sống = Number(p.grants_live||0);
+  confirmDialog('Cho gói ngừng bán',
+    'Gói <b>'+esc(p.name||'')+'</b> rời quầy và không bán thêm được.'
+      + (sống ? ' <b>'+fmtInt(sống)+' grant</b> đang phục vụ vẫn chạy tới khi cạn: ngừng bán không cắt thứ khách đã trả tiền.' : '')
+      + ' Xoá hẳn là một bước riêng, làm sau ở bảng gói đã ngừng bán.',
+    'Cho ngừng bán',
+    async () => { try { await apiPost('/packages/retire', {id}); ok('Gói đã ngừng bán'); navigate('packages'); } catch(e){ fail(e); } });
 }
 
 /* ===== Bảng giá ===== */

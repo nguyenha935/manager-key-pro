@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -194,5 +195,80 @@ func TestGhimCaNhaCungCapKhongCoCredentialNaoBiTuChoi(t *testing.T) {
 		thânGói(`[{"account_ref":"gemini","cap_dimension":"token","cap_amount":100,"cap_window_hours":0}]`))
 	if status == 200 {
 		t.Fatalf("ghim nhà cung cấp không có credential nào mà vẫn tạo được gói: %s", body)
+	}
+}
+
+// TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi canh đường gắn gói của quản trị,
+// nơi PackageID trước đây đi thẳng từ thân yêu cầu vào dữ liệu.
+//
+// PHẠM VI, nói rõ vì em đã đo: mã BỊA bị khoá ngoại của key_packages chặn sẵn
+// từ trước, nên đột biến bỏ phép tra vẫn xanh trên ca ấy — phép tra là ổ khoá
+// THỨ HAI cho nó, và giá trị của nó là một câu 400 đọc được thay vì một lỗi
+// khoá ngoại 500. Thứ chỉ phép tra làm được là ca dưới: gói CÓ THẬT nhưng đang
+// chờ xoá. Gắn thêm dòng vào nó là dựng lại đúng thứ vừa được lệnh dọn đi, và
+// không khoá ngoại nào biết điều đó.
+func TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi(t *testing.T) {
+	app := newTestApp(t)
+	now := store.Now()
+	if _, err := app.DB.SQL().Exec(
+		`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u9','nguoi','REF9',?)`,
+		now); err != nil {
+		t.Fatalf("gieo người dùng: %v", err)
+	}
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
+		VALUES ('k9','u9','hash9',X'00',X'00',?,?)`, now, now); err != nil {
+		t.Fatalf("gieo key: %v", err)
+	}
+
+	status, body := call(t, app, "POST", "/keys/packages", []byte(`{
+		"key_id": "k9", "package_id": "pkg-khong-co-that",
+		"quota_mode": "lifetime",
+		"lines": [{"dimension": "token", "total_amount": 1000}]}`))
+	if status == 200 {
+		t.Fatalf("gắn gói với mã không tra được mà vẫn qua: %s", body)
+	}
+	var đếm int
+	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM key_packages`).Scan(&đếm); err != nil {
+		t.Fatalf("đếm dòng hạn mức: %v", err)
+	}
+	if đếm != 0 {
+		t.Fatalf("còn %d dòng hạn mức sau khi từ chối", đếm)
+	}
+
+	// CA CHỈ PHÉP TRA BẮT ĐƯỢC: gói CÓ THẬT và ĐANG CHỜ XOÁ.
+	//
+	// Gói phải còn một dòng còn dùng được, nếu không MarkPurge xoá luôn hàng
+	// gói và ca này lại rơi về khoá ngoại — đúng cái bẫy làm đột biến đầu của
+	// em xanh oan.
+	pkg, errPkg := plans.CreatePackage(app.DB, plans.Package{Name: "gói chờ xoá"})
+	if errPkg != nil {
+		t.Fatalf("tạo gói: %v", errPkg)
+	}
+	thânGắn := func(id string) []byte {
+		return []byte(`{"key_id": "k9", "package_id": "` + id + `",
+			"quota_mode": "lifetime",
+			"lines": [{"dimension": "token", "total_amount": 1000}]}`)
+	}
+	if st, bd := call(t, app, "POST", "/keys/packages", thânGắn(pkg.ID)); st != 200 {
+		t.Fatalf("gắn dòng đầu vào gói còn bán: %d %s", st, bd)
+	}
+	if err := plans.MarkPurge(app.DB, pkg.ID, 0); err != nil {
+		t.Fatalf("đánh dấu xoá gói: %v", err)
+	}
+	if _, errGet := plans.GetPackage(app.DB, pkg.ID); errGet != nil {
+		t.Fatalf("gói phải còn tồn tại vì dòng của nó còn dùng được: %v", errGet)
+	}
+
+	statusPurge, bodyPurge := call(t, app, "POST", "/keys/packages", thânGắn(pkg.ID))
+	if statusPurge == 200 {
+		t.Fatalf("gắn thêm dòng vào gói đang chờ xoá mà vẫn qua: %s", bodyPurge)
+	}
+	if err := app.DB.SQL().QueryRow(
+		`SELECT COUNT(*) FROM key_packages WHERE package_id = ?`, pkg.ID).Scan(&đếm); err != nil {
+		t.Fatalf("đếm dòng hạn mức: %v", err)
+	}
+	if đếm != 1 {
+		t.Fatalf("gói chờ xoá có %d dòng, muốn đúng 1 dòng đã gắn trước đó", đếm)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -203,6 +204,12 @@ func decodeModels(raw string) []string {
 
 // validatePackage canh phần thân của một gói rao bán.
 func validatePackage(p Package) error {
+	// Preset của gói phải là giá trị KEY nhận được. Không canh ở đây thì lỗi
+	// nổ ở bước sinh key, tức sau khi đã trừ tiền, và người mua chỉ thấy một
+	// câu "hệ thống đang trục trặc".
+	if errPreset := keys.ValidatePresets(p.LogMode, p.BindingMode, p.BindingStrategy); errPreset != nil {
+		return fmt.Errorf("gói: %w", errPreset)
+	}
 	if p.Name == "" {
 		return fmt.Errorf("gói phải có tên")
 	}
@@ -341,49 +348,6 @@ func createPackageOn(q queryer, p Package) (Package, error) {
 		return Package{}, fmt.Errorf("thêm gói: %w", errExec)
 	}
 	return getPackageOn(q, p.ID)
-}
-
-// UpdatePackage ghi lại phần thân của một gói. Dòng hạn mức không đụng tới ở
-// đây: đổi cách bán và đổi hạn mức là hai việc, và gộp chúng sẽ khiến một lần
-// sửa tên gói lặng lẽ xoá mất các dòng hạn mức chưa kịp nạp lên màn hình.
-func UpdatePackage(db *store.DB, p Package) error {
-	if p.ID == "" {
-		return fmt.Errorf("cập nhật gói: thiếu mã gói")
-	}
-	if errValid := validatePackage(p); errValid != nil {
-		return errValid
-	}
-	giáTrị, errCột := cộtGóiGhiĐược(p)
-	if errCột != nil {
-		return errCột
-	}
-	// KHÔNG ghi retired_at, purge_at hay replaces_id ở đây: đó là vòng đời, do
-	// đường riêng của nó đặt. Một lần sửa thân gói không được làm sống lại một
-	// gói đã nghỉ bán.
-	result, errExec := db.SQL().Exec(`
-		UPDATE packages SET name = ?, description = ?, price_credit = ?,
-			duration_days = ?, allowed_models = ?, rpm = ?, visible = ?,
-			log_mode = ?, binding_mode = ?, binding_strategy = ?,
-			overflow_to_wallet = ?, ip_allowlist = ?, max_per_user = ?,
-			stock_total = ?, sell_until = ?
-		WHERE id = ?`,
-		append(giáTrị, p.ID)...)
-	if errExec != nil {
-		return fmt.Errorf("cập nhật gói: %w", errExec)
-	}
-	return requireOneRow(result, "cập nhật gói")
-}
-
-// DeletePackage xoá một gói khỏi danh mục. Các dòng package_windows đi theo nhờ
-// ON DELETE CASCADE; các key_packages đã bán ra thì KHÔNG, chúng chỉ mất liên
-// kết (ON DELETE SET NULL) và tiếp tục phục vụ. Đó là chủ ý: gỡ một gói khỏi
-// quầy không phải là cắt hạn mức của người đã mua.
-func DeletePackage(db *store.DB, id string) error {
-	result, errExec := db.SQL().Exec(`DELETE FROM packages WHERE id = ?`, id)
-	if errExec != nil {
-		return fmt.Errorf("xoá gói: %w", errExec)
-	}
-	return requireOneRow(result, "xoá gói")
 }
 
 // GetPackage đọc một gói.

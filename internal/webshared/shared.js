@@ -95,12 +95,19 @@
     var dong = (p.lines || []).map(function (l) {
       return dongHanMuc(l, o.dongThaoTac ? o.dongThaoTac(l) : '');
     }).join('');
-    return '<article class="rail-card"><aside class="rail' + (o.dangPhucVu ? ' active' : '')
+    // Nhãn vòng đời dựng Ở ĐÂY, không ở từng trang: cả trang quản trị và cổng
+    // người dùng vẽ thẻ gói bằng chính hàm này, và bản trước mỗi chỗ tự viết
+    // là cách hai trang nói hai điều khác nhau về cùng một gói.
+    var nhanVongDoi = '';
+    if (p.purge_on_exhaust) nhanVongDoi = pill('Dùng hết là mất', 'warn');
+    else if (p.retired) nhanVongDoi = pill('Đã ngừng bán', '');
+    return '<article class="rail-card' + (p.retired || p.purge_on_exhaust ? ' dungban' : '')
+      + '"><aside class="rail' + (o.dangPhucVu ? ' active' : '')
       + '"><span class="ord">' + esc(p.position) + '</span><span class="lbl">gói</span></aside>'
       + '<div class="rail-body"><div class="rail-top"><h4>' + esc(p.label || 'Gói không tên')
       + '<span class="count">' + esc(p.mode_label || '')
       + (p.created_at ? ' · Gắn ' + fmtDay(p.created_at) : '') + '</span></h4>'
-      + (o.nutGoi ? '<div class="tools">' + o.nutGoi + '</div>' : '') + '</div>'
+      + (nhanVongDoi || o.nutGoi ? '<div class="tools">' + nhanVongDoi + (o.nutGoi || '') + '</div>' : '') + '</div>'
       + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '
         + esc(p.blocked_by) + (p.reopens_at ? ' · Đặt lại ' + fmtShortDate(p.reopens_at) : '')
         + '</p>' : '')

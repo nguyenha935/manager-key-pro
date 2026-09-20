@@ -146,7 +146,18 @@ const VOCAB = [
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời
-  'Dòng hạn mức',          // quy tắc 3: các dòng của một gói
+  'Dòng hạn mức',
+  // Ba tên của bảng gói đã ngừng bán. 'Dòng' ở đây là dòng hạn mức của một key,
+  // đúng tên mà trang Key đang dùng cho cùng thứ đó — quy tắc 2, một khái niệm
+  // một tên; KHÔNG đặt thêm chữ 'Grant' dù mã nguồn gọi thế.
+  //
+  // Hai cột tách riêng theo quy tắc 2 vì chúng trả lời hai câu hỏi khác nhau,
+  // và đó chính là hai con số quyết định hậu quả của nút xoá: dòng còn phục vụ
+  // thì dùng hết mới tự mất, dòng đã xám thì mất ngay.
+  'Dòng còn phục vụ',
+  'Dòng đã xám',
+  // quy tắc 3: ô chứa trạng thái của việc XOÁ, không phải trạng thái của gói
+  'Trạng thái xoá',          // quy tắc 3: các dòng của một gói
   'Hiển thị',              // quy tắc 3: gói có hiện trên trang người dùng không
                 // quy tắc 3: hệ số giữ chỗ của một model
   'Endpoint',              // quy tắc 4: base url của credential

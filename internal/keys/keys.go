@@ -435,3 +435,35 @@ func Delete(db *store.DB, id string) error {
 	}
 	return nil
 }
+
+// LogModeNormal và hai anh em là ba chế độ log hợp lệ; rỗng là mặc định.
+const (
+	LogModeNormal    = "normal"
+	LogModeFull      = "full"
+	LogModeErrorOnly = "error_only"
+)
+
+// ValidatePresets canh ba trường mà GÓI đặt sẵn cho key nó sinh ra.
+//
+// Xuất từ gói này chứ không chép danh sách sang tầng gói: giá trị hợp lệ là
+// của key, và hai bản danh sách là hai chỗ để chúng lệch nhau. Đã đo hậu quả
+// của việc không canh: một gói khai binding_mode "mixed" thì MỌI lượt mua nó
+// trả 500 ở bước sinh key, và người mua chỉ thấy "hệ thống đang trục trặc".
+//
+// Chỉ CANH, không chuẩn hoá: người gọi ở tầng gói lưu đúng thứ admin khai, và
+// rỗng nghĩa "gói không có ý kiến" chứ không phải một giá trị mặc định.
+//
+// Lưu ý phạm vi: đường ghi của chính gói này canh binding bằng
+// normalizeBinding từ trước, còn log_mode thì CHƯA BAO GIỜ được canh ở đó, và
+// hàm này không đổi điều đó.
+func ValidatePresets(logMode, bindingMode, bindingStrategy string) error {
+	switch logMode {
+	case "", LogModeNormal, LogModeFull, LogModeErrorOnly:
+	default:
+		return fmt.Errorf("chế độ log không hợp lệ: %q", logMode)
+	}
+	if _, _, err := normalizeBinding(bindingMode, bindingStrategy); err != nil {
+		return err
+	}
+	return nil
+}

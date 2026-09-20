@@ -143,8 +143,13 @@ func TestXoaGoiXoaTheoTapCredential(t *testing.T) {
 	if err := ReplaceCredentials(db, pkg.ID, []Credential{credThử("codex", 10)}); err != nil {
 		t.Fatalf("ghi tập credential: %v", err)
 	}
-	if err := DeletePackage(db, pkg.ID); err != nil {
+	// Đi qua đường xoá hai pha. Gói này chưa ai mua nên không có grant nào,
+	// và lượt quét ngay trong MarkPurge xoá hàng gói luôn.
+	if err := MarkPurge(db, pkg.ID, 0); err != nil {
 		t.Fatalf("xoá gói: %v", err)
+	}
+	if _, errGet := GetPackage(db, pkg.ID); errGet == nil {
+		t.Fatal("hàng gói phải mất ngay khi không có grant nào giữ nó")
 	}
 	còn, errList := ListCredentials(db, pkg.ID)
 	if errList != nil {

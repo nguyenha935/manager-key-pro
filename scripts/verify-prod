@@ -389,6 +389,34 @@ info "gói đang bán ghim credential không còn trong danh mục" \
 	              AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
 	              AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1)));"
 
+# ---------------------------------------------- vòng đời gói
+# Gói đã ngừng bán thì KHÔNG được còn trên quầy. Hai cột phải nói cùng một
+# điều, và RetirePackage đặt cả hai cùng lúc; lệch nhau nghĩa là có đường nào
+# khác ghi visible mà không đi qua đường vòng đời.
+check "gói đã ngừng bán mà còn trên quầy" \
+	"SELECT COUNT(*) FROM packages WHERE retired_at > 0 AND visible = 1;"
+
+# Gói đang chờ xoá thì dòng ĐÃ XÁM của nó phải mất rồi. Trừ đúng một ca có chủ
+# ý: dòng còn giữ chỗ cho một lượt đang bay được giữ lại, vì hold_lines có khoá
+# ngoại CASCADE tới key_packages nên xoá nó sẽ cuốn theo phép hoàn hạn mức.
+check "gói chờ xoá còn dòng đã xám không vướng giữ chỗ" \
+	"SELECT COUNT(*) FROM key_packages kp JOIN packages p ON p.id = kp.package_id
+	  WHERE p.purge_at > 0 AND kp.purge_on_exhaust = 1
+	    AND kp.status IN ('expired', 'exhausted', 'removed', 'disabled')
+	    AND NOT EXISTS (
+	      SELECT 1 FROM hold_lines hl JOIN holds h ON h.request_id = hl.request_id
+	       WHERE hl.key_package_id = kp.id AND h.status = 'open');"
+
+# SỐ ĐO, không phải bất biến: gói chờ xoá đã hết grant nhưng hàng gói còn đó.
+# Đường chính (MarkStates) quét ngay khi một dòng vừa xám, nhưng dòng bị gỡ
+# bằng tay qua đường quản trị thì không kích nó, và lúc ấy hàng gói nằm lại tới
+# lượt quét định kỳ. Một con số khác 0 ở đây là BÌNH THƯỜNG trong cửa sổ ấy;
+# nó chỉ đáng nhìn khi đứng mãi không về 0.
+info "gói chờ xoá đã hết dòng mà hàng gói còn" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.purge_at > 0
+	    AND NOT EXISTS (SELECT 1 FROM key_packages WHERE package_id = p.id);"
+
 # SỐ ĐO cho chỗ hở đã biết của lớp gói, không phải bất biến. Sổ credential của
 # plugin có thể lạc hậu so với danh sách ứng viên thật, nên có ca cổng nhận
 # chọn gói rồi cổng chọn credential không thấy ứng viên nào của gói ấy. Bản này

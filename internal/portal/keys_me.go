@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -549,32 +550,68 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plaintext := ""
+	keyMớiSinh := ""
 	if in.Kind == orderNewKey {
+		// GÓI GIEO TRỌN BỘ PRESET VÀO KEY MỚI, không chỉ model và rpm.
+		//
+		// Mục tiêu Cậu chốt: user không tạo được key, nên gói là nơi đặt sẵn
+		// mọi quyền hạn mà admin vốn cài tay cho từng key. Bản trước chỉ chép
+		// hai trường, nên một gói khai chế độ log hay cách gán credential thì
+		// key sinh ra vẫn mang mặc định của hệ.
 		created, secret, errCreate := keys.Create(s.db, s.secret, keys.CreateInput{
-			ID:            newKeyID(),
-			UserID:        who.User.ID,
-			Name:          keyNameOf(in.Name, pkg.Name),
-			ExpiresAt:     keys.NeverExpires,
-			AllowedModels: pkg.AllowedModels,
-			RPM:           pkg.RPM,
+			ID:               newKeyID(),
+			UserID:           who.User.ID,
+			Name:             keyNameOf(in.Name, pkg.Name),
+			ExpiresAt:        keys.NeverExpires,
+			AllowedModels:    pkg.AllowedModels,
+			RPM:              pkg.RPM,
+			LogMode:          pkg.LogMode,
+			BindingMode:      pkg.BindingMode,
+			BindingStrategy:  pkg.BindingStrategy,
+			OverflowToWallet: pkg.OverflowToWallet,
+			IPAllowlist:      pkg.IPAllowlist,
 		})
 		if errCreate != nil {
 			s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
 			fail(w, fmt.Errorf("sinh key cho đơn hàng: %w", errCreate))
 			return
 		}
-		target, plaintext = created, secret
-		if _, errLink := s.db.SQL().Exec(
-			`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
-			fail(w, fmt.Errorf("nối đơn hàng với key: %w", errLink))
-			return
-		}
+		target, plaintext, keyMớiSinh = created, secret, created.ID
 	}
 
-	group, errAttach := plans.Attach(s.db, attachFor(pkg, windows, target, who.User.ID))
-	if errAttach != nil {
+	// NỐI ĐƠN VÀ GẮN GÓI TRONG MỘT GIAO DỊCH.
+	//
+	// Bản trước để hai việc ở hai giao dịch rời, và nhánh lỗi của phép nối đơn
+	// `return` thẳng mà KHÔNG hoàn tiền: ví đã bị trừ, key đã sinh, không gói
+	// nào gắn, và không dòng nào đọc được để biết chuyện đó đã xảy ra. Gộp lại
+	// thì hoặc cả hai xong, hoặc không việc nào xong.
+	var group plans.Group
+	errGắn := s.db.Tx(func(tx *sql.Tx) error {
+		if keyMớiSinh != "" {
+			if _, errLink := tx.Exec(
+				`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
+				return fmt.Errorf("nối đơn hàng với key: %w", errLink)
+			}
+		}
+		out, errAttach := plans.AttachTx(tx, attachFor(pkg, windows, target, who.User.ID))
+		if errAttach != nil {
+			return fmt.Errorf("gắn gói vào key: %w", errAttach)
+		}
+		group = out
+		return nil
+	})
+	if errGắn != nil {
 		s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
-		fail(w, fmt.Errorf("gắn gói vào key: %w", errAttach))
+		// Và DỌN KEY MỒ CÔI. Một key không có gói nào là một key không gọi
+		// được gì, và nó là thứ bất biến "số key không có dòng hạn mức = 0"
+		// của đợt sau sẽ đếm.
+		if keyMớiSinh != "" {
+			if errDel := keys.Delete(s.db, keyMớiSinh); errDel != nil {
+				log.Printf("[mkp] KHÔNG dọn được key mồ côi %s sau khi đơn %s hỏng: %v",
+					keyMớiSinh, orderID, errDel)
+			}
+		}
+		fail(w, errGắn)
 		return
 	}
 	s.audit(who.User.ID, target.ID, "portal.order.paid", s.clientIP(r))

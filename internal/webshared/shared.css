@@ -204,6 +204,12 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .strip.bind{display:grid;grid-template-columns:auto 1fr auto}
 .strip label.t{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
 .rail-card{display:grid;grid-template-columns:72px minmax(0,1fr);overflow:hidden;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
+/* Gói đã ngừng bán: viền gạch và chữ nhạt. KHÔNG ẩn, KHÔNG tắt: dòng này vẫn
+   đang phục vụ, xám chỉ nói "không mua thêm được nữa". Hai nhãn tình trạng giữ
+   nguyên độ rõ vì chúng là thứ phải đọc được nhất trên thẻ. */
+.rail-card.dungban{border-style:dashed;box-shadow:none}
+.rail-card.dungban .rail-top h4,.rail-card.dungban .qline{opacity:.68}
+.rail-card.dungban .pill{opacity:1}
 .rail{padding:16px 10px;text-align:center;background:var(--bg-primary);border-right:1px solid var(--line)}
 .rail.active{background:var(--ok-soft)}
 .rail .ord{display:block;color:var(--text-secondary);font:800 22px/1 var(--font-mono)}
