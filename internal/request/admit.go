@@ -194,12 +194,14 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// mọi đơn giá khác. Người vận hành đổi hệ số giữa chừng vì thế không làm
 	// đổi con số của một request đang chạy: phần hold và phần hoàn dùng chung
 	// một ảnh chụp, nếu không thì mỗi lần đổi cài đặt lại để lại một khoản lệch.
+	var giữChỗ money.Hold
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
-		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
+		out, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
 			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
 			OverflowToWallet: f.OverflowToWallet,
 		})
+		giữChỗ = out
 		return err
 	})
 	switch {
@@ -223,7 +225,13 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	if err := keys.TouchLastUsed(e.DB, key.ID, at); err != nil {
 		logf("ghi mốc dùng key: %v", err)
 	}
-	return noChange, nil
+	// Vé phạm vi đi kèm câu trả lời của cổng nhận, và đó là đường DUY NHẤT để
+	// cổng chọn credential biết gói nào đang trả tiền cho lượt này.
+	//
+	// Nguồn ví thì GroupID rỗng, và vé vẫn được gửi: "cổng nhận đã quyết, và
+	// không có gói nào" khác hẳn "không có vé", vì cái sau còn nghĩa là cổng
+	// nhận chưa từng chạy cho request này.
+	return scopeResponse(Scope{RequestID: f.RequestID, GroupID: giữChỗ.GroupID})
 }
 
 // open ghi hàng request. Ba con số đo được ở cửa vào luôn được ghi, kể cả khi

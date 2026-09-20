@@ -592,25 +592,39 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 		}(req.Provider, req.Candidates)
 	}
 	băm := crypto.HashKey(plaintext)
+	// Vé phạm vi do cổng nhận ký. Có vé thì mã request là chắc chắn; không có
+	// vé thì lượt này không đi qua cổng nhận của plugin, và phép ghép cũ theo
+	// key và model là thứ duy nhất còn lại.
+	phạmVi, cóPhạmVi := request.ParseScope(req.Options.Headers)
 	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
 	if refusal != nil {
-		a.ghiMãTừChối(băm, req.PickRequest.Model, refusal.Code)
+		mãRequest := ""
+		if cóPhạmVi {
+			mãRequest = phạmVi.RequestID
+		}
+		a.ghiMãTừChối(mãRequest, băm, req.PickRequest.Model, refusal.Code)
 	}
 	return resp, refusal, err
 }
 
 // ghiMãTừChối nối một lần từ chối của cổng chọn credential về hàng request.
 //
-// Hook chọn credential của máy chủ KHÔNG mang mã request, nên phép ghép chạy
-// theo key và model trong bộ nhớ của chính plugin. Bản trước còn một nhánh đọc
-// mã request từ metadata, nhưng khoá ấy do một bản vá đặt và bản vá đã bỏ, nên
-// nhánh đó không còn tới được.
+// HAI ĐƯỜNG, ưu tiên đường chắc chắn. Có vé phạm vi thì mã request là chính
+// xác và gắn được đúng một hàng. Không có vé thì lùi về phép ghép theo key và
+// model trong bộ nhớ của chính plugin, thứ không xác định thứ tự khi hai
+// request cùng key cùng model đang chạy.
+//
+// Hook chọn credential của máy chủ không mang mã request; vé phạm vi là đường
+// plugin tự dựng để bù, và nó không đòi sửa gì ở máy chủ.
 //
 // Không nối được thì IM LẶNG lùi về nhãn cũ. Một lần từ chối đã tới client
 // rồi; chuyện còn lại chỉ là hàng trong sổ mang mã nào, và làm hỏng đường trả
 // lời vì một cái nhãn là đổi sai chiều.
-func (a *App) ghiMãTừChối(keyHash, model string, code outcome.Code) {
+func (a *App) ghiMãTừChối(requestID, keyHash, model string, code outcome.Code) {
 	if a.Engine == nil {
+		return
+	}
+	if a.Engine.NoteSchedulerRefusal(requestID, code) {
 		return
 	}
 	key, errKey := keys.ByHash(a.DB, keyHash)

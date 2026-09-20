@@ -14,6 +14,29 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
+// đãChặn nói câu trả lời của cổng nhận có CHẶN request hay không.
+//
+// Phép so cũ là so thân trả về với "{}", và nó chỉ đúng khi cổng nhận không
+// bao giờ trả thêm gì lúc cho qua. Từ khi nó gửi vé phạm vi thì "{}" không còn
+// là dấu hiệu của điều gì: cho qua cũng khác "{}". Phép so cũ vì thế vừa báo
+// oan ở chiều "phải cho qua", vừa ĐÚNG RỖNG ở chiều "phải chặn" — một phép
+// kiểm luôn xanh bất kể mã đúng hay sai.
+//
+// Dấu hiệu thật là cờ Terminate: đó là thứ duy nhất máy chủ đọc để dừng một
+// request.
+func đãChặn(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var out struct {
+		Terminate bool `json:"Terminate"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return false
+	}
+	return out.Terminate
+}
+
 // harness dựng một plugin đầy đủ trên tệp dữ liệu tạm, rồi cho gọi thẳng các
 // hook như máy chủ vẫn gọi.
 //

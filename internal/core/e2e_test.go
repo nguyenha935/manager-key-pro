@@ -255,7 +255,7 @@ func TestHetHanMucThiTuChoiNgayTaiCua(t *testing.T) {
 	h.attachCredit(1) // gần như không có chỗ
 
 	raw := h.admit("r9", true, `{"messages":[]}`)
-	if len(raw) == 0 || string(raw) == "{}" {
+	if !đãChặn(raw) {
 		t.Fatal("hết hạn mức mà request vẫn đi tiếp")
 	}
 	row := h.requestRow("r9")
@@ -299,7 +299,7 @@ func TestModelChuaCoGiaThiPhucVuMienPhi(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cổng vào: %v", err)
 	}
-	if string(raw) != "{}" {
+	if đãChặn(raw) {
 		t.Fatalf("model chưa có giá vẫn bị chặn ở cửa: %s", raw)
 	}
 

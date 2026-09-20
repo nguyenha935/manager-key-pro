@@ -59,7 +59,7 @@ func TestHoldBangKhongThiKhongChamVaoVi(t *testing.T) {
 
 	// Không gắn gói nào, và key cho phép tràn sang ví, nên đường hold đi qua ví.
 	h.allowOverflow()
-	if raw := h.admit("r70", true, `{}`); string(raw) != "{}" {
+	if raw := h.admit("r70", true, `{}`); đãChặn(raw) {
 		t.Fatalf("tắt hold mà request bị chặn: %s", raw)
 	}
 
@@ -135,7 +135,7 @@ func TestTatHoldKhongLamMatPhepCanhHanMuc(t *testing.T) {
 		t.Fatalf("đẩy gói về trạng thái cạn: %v", err)
 	}
 
-	if raw := h.admit("r74", true, `{}`); string(raw) == "{}" {
+	if raw := h.admit("r74", true, `{}`); !đãChặn(raw) {
 		t.Fatal("tắt hold làm mất luôn phép canh gói đã cạn")
 	}
 }

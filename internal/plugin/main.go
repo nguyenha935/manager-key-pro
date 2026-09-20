@@ -250,8 +250,13 @@ func RegistrationEnvelope(metadata any) ([]byte, error) {
 		"schema_version": 5,
 		"metadata":       metadata,
 		"capabilities": map[string]any{
-			"frontend_auth_provider":      true,
-			"scheduler":                   true,
+			"frontend_auth_provider": true,
+			"scheduler":              true,
+			// Không khai cờ này thì máy chủ CHỈ đưa bậc ưu tiên cao nhất vào
+			// danh sách ứng viên. Gói ghim một credential ở bậc thấp hơn sẽ
+			// không bao giờ được nhìn thấy, và cổng chặn trả 403 mà không có
+			// lỗi nào để đọc.
+			"scheduler_across_priorities": true,
 			"request_interceptor":         true,
 			"response_interceptor":        true,
 			"response_stream_interceptor": true,

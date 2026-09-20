@@ -180,11 +180,34 @@ func (e *Engine) lookup(requestID string) (*flow, bool) {
 
 func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 
+// NoteSchedulerRefusal gắn mã từ chối vào ĐÚNG request, theo mã request.
+//
+// Dùng được từ khi cổng nhận gửi vé phạm vi sang cổng chọn credential: vé mang
+// mã request, nên không còn phải ghép theo key và model. Trả về true khi gắn
+// được, để nơi gọi biết mà lùi về phép ghép cũ chứ không phải đoán.
+func (e *Engine) NoteSchedulerRefusal(requestID string, code outcome.Code) bool {
+	if requestID == "" || code == "" {
+		return false
+	}
+	f, ok := e.lookup(requestID)
+	if !ok {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Finalized || f.SchedulerRefusal != "" {
+		return false
+	}
+	f.SchedulerRefusal = code
+	return true
+}
+
 // NoteSchedulerRefusalByKey gắn mã từ chối khi KHÔNG có mã request.
 //
-// Hook chọn credential của máy chủ không mang mã request. Bản trước giải bằng
-// một bản vá vào mã nguồn máy chủ; bản này giải bên trong plugin, vì yêu cầu
-// là hạn chế tối đa động chạm vào máy chủ.
+// ĐÂY LÀ ĐƯỜNG LÙI, không còn là đường chính. Đường chính là
+// NoteSchedulerRefusal, dùng mã request lấy từ vé phạm vi mà cổng nhận ký.
+// Đường này còn lại cho những lượt chọn credential không mang vé: request
+// không đi qua cổng nhận của plugin, hoặc không ký được vé.
 //
 // Phép ghép: trong số request ĐANG chạy của chính key ấy, lấy cái khớp model,
 // chưa chốt, và chưa mang mã từ chối nào. Nhiều cái cùng khớp thì lấy cái MỚI
