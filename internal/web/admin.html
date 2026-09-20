@@ -94,6 +94,13 @@ const fmtQuota = Shared.fmtQuota;
 const quotaToInput = (n, unit) => (n === null || n === undefined) ? '' : (unit === 'credit' ? n/1e6 : n);
 const quotaFromInput = (raw, unit) => unit === 'credit'
   ? Math.round(parseFloat(String(raw).replace(',', '.')) * 1e6) : parseInt(raw, 10);
+/* soHoacNull: trống là null (vô hạn), '0' là số 0 (ngừng bán). Hai thứ khác
+ * nhau, nên KHÔNG dùng `parseInt(x)||null` — nó gộp chúng lại. */
+const soHoacNull = raw => { const t = String(raw).trim(); if (t === '') return null; const n = parseInt(t, 10); return isFinite(n) ? n : null; };
+/* mocThoiGian đổi ô datetime-local thành mili giây; trống là 0 (không hạn). */
+const mocThoiGian = raw => { const t = String(raw).trim(); if (!t) return 0; const ms = Date.parse(t); return isFinite(ms) ? ms : 0; };
+/* isoLocal là chiều ngược, để ô datetime-local hiện lại đúng mốc đã lưu. */
+const isoLocal = ms => { const d = new Date(Number(ms)); const p = n => String(n).padStart(2, '0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes()); };
 
 /* ===== Lưu trữ cục bộ (bộ cột từng trang) ===== */
 const store = {
@@ -1823,6 +1830,11 @@ async function showPackageForm(id){
   if (dm) _cpaAuths = dm.auths || [];
   if (hm){ _quotaRows = hm.rows || []; _quotaProbers = hm.probers || []; _quotaProbersOAuth = hm.probers_oauth || []; }
   const rolling = !(p.windows||[]).length || p.windows.some(w => Number(w.window_hours||0) > 0);
+  /* Giá trị tính TRƯỚC, không nhúng biểu thức vào cùng lời gọi ctl(): bộ trích
+   * của gate từ vựng quét trọn đoạn đối số, nên một tên trường như
+   * ip_allowlist nằm trong đó sẽ bị soi như chữ hiển thị. Gate không sai —
+   * đoạn ấy đáng lẽ chỉ chứa chữ người đọc thấy. */
+  const ipsGói = (p.ip_allowlist||[]).join(', ');
   showDialog({ head: p.id ? 'Sửa gói, sinh gói mới' : 'Tạo gói', width: 760,
     /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Sửa gói là
      * TẠO GÓI MỚI rồi cho gói này ngừng bán - cùng một cơ chế với xoá gói cũ
@@ -1834,7 +1846,20 @@ async function showPackageForm(id){
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
       + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
       + '<div class="f3">'+ctl('Hiện trên trang user', '<div style="padding:6px 0">'+toggle('pk-visible', p.visible !== false)+'</div>')+'</div>'
-      + '<div class="f12">'+ctl('Model cho phép (tuỳ chọn, cách nhau bằng phẩy)', inp('pk-models', (p.allowed_models||[]).join(', ')))+'</div></div>'
+      + '<div class="f12">'+ctl('Model cho phép (tuỳ chọn, cách nhau bằng phẩy)', inp('pk-models', (p.allowed_models||[]).join(', ')))+'</div>'
+      /* ĐIỀU KIỆN BÁN. Ba ô này để TRỐNG nghĩa là vô hạn, và 0 nghĩa là ngừng
+       * bán — hai điều khác nhau, nên ô không có giá trị mặc định. */
+      + '<div class="f4">'+ctl('Số lượt mua mỗi user', inp('pk-maxuser', p.max_per_user == null ? '' : p.max_per_user, 'Trống = không giới hạn', 'number', 'min="0"'))+'</div>'
+      + '<div class="f4">'+ctl('Số suất bán', inp('pk-stock', p.stock_total == null ? '' : p.stock_total, 'Trống = không giới hạn', 'number', 'min="0"'))+'</div>'
+      + '<div class="f4">'+ctl('Bán tới', inp('pk-selluntil', p.sell_until ? isoLocal(p.sell_until) : '', '', 'datetime-local'))+'<span class="help">Trống = không hạn. Hết hạn thì gói tự rời quầy.</span></div>'
+      /* PRESET GÓI GIEO VÀO KEY MỚI. Đây là chỗ "gói là nơi đặt sẵn mọi quyền
+       * hạn như admin cài cho từng key": user không tạo được key, nên những gì
+       * admin vốn cài tay cho một key thì gói phải khai được. */
+      + '<div class="f4">'+ctl('Chế độ log của key', sel('pk-logmode', [['','Mặc định của hệ'],['normal','Bình thường'],['full','Đầy đủ (ghi nội dung)'],['error_only','Chỉ khi lỗi']], p.log_mode||''))+'</div>'
+      + '<div class="f4">'+ctl('Cách gán credential', sel('pk-bindmode', [['','Mặc định của hệ'],['cpa','Để CPA chọn'],['plugin','Plugin chọn']], p.binding_mode||''))+'</div>'
+      + '<div class="f4">'+ctl('Chiến lược chọn', sel('pk-bindstrat', [['','Mặc định của hệ'],['priority','Theo ưu tiên'],['round-robin','Chia lượt']], p.binding_strategy||''))+'</div>'
+      + '<div class="f6">'+ctl('Cho tính tiếp vào ví khi gói cạn', '<div style="padding:6px 0">'+toggle('pk-overflow', !!p.overflow_to_wallet)+'</div>')+'</div>'
+      + '<div class="f6">'+ctl('IP được phép (cách nhau bằng phẩy)', inp('pk-ips', ipsGói, 'Trống = mọi IP'))+'</div></div>'
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Tạo gói mới, cho gói này ngừng bán' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
@@ -1848,7 +1873,16 @@ async function savePackage(id){
   if (creds === null) return;
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
     allowed_models: val('pk-models').split(',').map(s => s.trim()).filter(Boolean), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})),
-    credentials: creds };
+    credentials: creds,
+    /* Trống -> null (vô hạn), KHÔNG phải 0 (ngừng bán). parseInt('') là NaN
+     * nên phải tự xét chuỗi rỗng trước, chứ `parseInt(x)||null` biến số 0
+     * thành null và làm mất đúng nghĩa "ngừng bán". */
+    max_per_user: soHoacNull(val('pk-maxuser')),
+    stock_total: soHoacNull(val('pk-stock')),
+    sell_until: mocThoiGian(val('pk-selluntil')),
+    log_mode: val('pk-logmode'), binding_mode: val('pk-bindmode'),
+    binding_strategy: val('pk-bindstrat'), overflow_to_wallet: checked('pk-overflow'),
+    ip_allowlist: val('pk-ips').split(',').map(s => s.trim()).filter(Boolean) };
   if (!body.name){ bad('Nhập tên gói'); return; }
   try {
     if (id){ body.id = id; await apiPost('/packages/update', body); } else await apiPost('/packages', body);

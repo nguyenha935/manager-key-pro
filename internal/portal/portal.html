@@ -779,7 +779,12 @@ async function renderShop(){
     + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+'</div>').join('')+'</div>'
     + credBlock(p)
     + '<div class="muted" style="font-size:12px">'+(p.duration_days ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn')+(p.rpm ? ' · '+fmtInt(p.rpm)+' request / phút' : '')+'</div>'
-    + '<div>'+btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')')+'</div></div>').join('');
+    /* Không mời bấm một nút chắc chắn bị từ chối. Lý do hiện ra nguyên văn từ
+     * máy chủ, vì bốn ca chặn khác nhau (rời quầy, hết giờ, hết suất, hết lượt
+     * của chính người này) và gộp thành một câu là buộc người mua đi hỏi. */
+    + '<div>'+(p.can_buy === false
+        ? '<button class="btn" disabled>'+esc(p.block_reason || 'Không mua được')+'</button>'
+        : btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')'))+'</div></div>').join('');
   const rows = (orders.orders||[]).map(o => tr([td(agoCell(o.created_at)), td(esc(o.package_name||o.package_id)), td(o.kind === 'topup' ? pill('thêm gói', 'info') : pill('key mới')), td(o.key_id ? '<a onclick="go(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(keyNameOf(o.key_id))+'</a>' : '-'), td(money(o.price_credit), 'r'), td(o.status === 'paid' ? pill('đã thanh toán', 'ok', true) : pill('đã hoàn tiền', 'warn', true))]));
   return masthead('Cửa hàng', 'Mua gói', 'Mua gói là sinh một key mới kèm hạn mức của gói. Muốn thêm gói vào key đang có thì mở key đó.', dockStat(money(me.balance), 'số dư ví') + btn('Nạp ví', '', '', 'go(\'wallet\')'))
     + '<div class="kpi-row" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">'+(cards || '<div class="empty">Chưa có gói nào được bày bán.</div>')+'</div>'

@@ -519,8 +519,16 @@ const thanhHanMuc = await page.evaluate(async () => {
   const s = document.querySelector('label.t .toggle span');
   if (s) s.click();
   await new Promise(r => setTimeout(r, 1600));
-  // Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
-  const cre = (_cpaAuths || []).map(a => [a, quotaOf(a.id).length])
+  /* Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
+   *
+   * ĐẾM BỂ SỐNG, không đếm mọi bản chụp. quotaThanhDuyNhat chỉ liệt kê bể
+   * chưa quá mốc làm mới, nên đếm cả bể đã quá mốc là so một con số KHÔNG LỌC
+   * với một danh sách ĐÃ LỌC: phép kiểm xanh cho tới khi có bể nào quá mốc,
+   * rồi đỏ mà không có gì hỏng. Đã xảy ra thật ngày 2026-09-20: hai bể 5 giờ
+   * quá mốc giữa hai lượt chạy, title còn 2 mục trong khi số bể vẫn là 4. */
+  const bểSống = rows => rows.filter(
+    r => !r.stale && r.used_percent !== null && r.used_percent !== undefined).length;
+  const cre = (_cpaAuths || []).map(a => [a, bểSống(quotaOf(a.id))])
     .sort((x, y) => y[1] - x[1])[0];
   if (!cre || !cre[1]) return { boQua: 'không credential nào có bản chụp hạn mức', soBanChup };
   const o = [...document.querySelectorAll('#bd-picker input[type=checkbox]')]

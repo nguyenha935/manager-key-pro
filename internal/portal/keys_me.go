@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -276,7 +277,8 @@ func (s *Server) mePackageRemove(w http.ResponseWriter, r *http.Request) {
 // --------------------------------------------------------------- quầy bán
 
 func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireUser(w, r); !ok {
+	who, ok := s.requireUser(w, r)
+	if !ok {
 		return
 	}
 	// Chỉ gói đang bày: gói đã ẩn là gói người vận hành gỡ khỏi quầy, và người
@@ -298,7 +300,16 @@ func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
 			fail(w, errCreds)
 			return
 		}
-		out = append(out, packageViewOf(p, windows, creds))
+		view := packageViewOf(p, windows, creds)
+		if errSell := plans.CanSell(s.db, p, who.User.ID, store.Now()); errSell == nil {
+			view.CanBuy = true
+		} else if errors.Is(errSell, plans.ErrNotForSale) {
+			view.BlockReason = errSell.Error()
+		} else {
+			fail(w, errSell)
+			return
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
 }
@@ -317,6 +328,11 @@ type packageView struct {
 	RPM          int          `json:"rpm"`
 	Windows      []windowView `json:"windows"`
 	Credentials  []credView   `json:"credentials"`
+	// CanBuy và BlockReason để quầy không mời bấm một nút chắc chắn bị từ
+	// chối. Tính cho ĐÚNG người đang xem, vì "hết lượt" là chuyện của từng
+	// người chứ không của gói.
+	CanBuy      bool   `json:"can_buy"`
+	BlockReason string `json:"block_reason,omitempty"`
 }
 
 // credView là lời khai cho NGƯỜI MUA về phần credential của một gói, gom theo
@@ -509,8 +525,15 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		fail(w, errPkg)
 		return
 	}
-	if !pkg.Visible {
-		writeErr(w, http.StatusNotFound, "gói không còn bán")
+	// ĐIỀU KIỆN BÁN, hỏi cho ĐÚNG người này: rời quầy, hết giờ bán, hết suất,
+	// hết lượt của chính họ. Một câu từ chối nói rõ lý do, vì "gói không còn
+	// bán" cho cả bốn ca là buộc người mua đi hỏi người vận hành.
+	if errSell := plans.CanSell(s.db, pkg, who.User.ID, store.Now()); errSell != nil {
+		if errors.Is(errSell, plans.ErrNotForSale) {
+			writeErr(w, http.StatusNotFound, errSell.Error())
+			return
+		}
+		fail(w, errSell)
 		return
 	}
 	windows, errWindows := plans.ListWindows(s.db, pkg.ID)
@@ -613,6 +636,14 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(w, errGắn)
 		return
+	}
+	// HẾT ĐIỀU KIỆN BÁN THÌ GÓI TỰ RỜI QUẦY. Lỗi ở đây không được làm hỏng
+	// lượt mua đã xong: người mua đã trả tiền và đã có gói.
+	if nghỉ, errRetire := plans.RetireIfSoldOut(s.db, pkg.ID, store.Now()); errRetire != nil {
+		log.Printf("[mkp] không kiểm được điều kiện bán của gói %s sau lượt mua: %v",
+			pkg.ID, errRetire)
+	} else if nghỉ {
+		log.Printf("[mkp] gói %s đã hết điều kiện bán, tự rời quầy", pkg.ID)
 	}
 	s.audit(who.User.ID, target.ID, "portal.order.paid", s.clientIP(r))
 

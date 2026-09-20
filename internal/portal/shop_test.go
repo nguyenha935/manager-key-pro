@@ -384,3 +384,61 @@ func TestGoiGieoTronBoPresetVaoKeyMoi(t *testing.T) {
 		t.Errorf("key mới có danh sách IP %q, muốn chứa 10.0.0.1", ipList)
 	}
 }
+
+// TestHetLuotMuaThiTuyenThatTuChoiVaQuayNoiRoLyDo đi qua ĐÚNG tuyến mà người
+// mua đi, vì phép kiểm đơn vị của CanSell không nói được hai điều: tuyến có
+// gọi nó không, và quầy có nói ra lý do không.
+func TestHetLuotMuaThiTuyenThatTuChoiVaQuayNoiRoLyDo(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+
+	một := int64(1)
+	pkg, errPkg := plans.CreatePackage(h.db, plans.Package{
+		ID: "pkg_motluot", Name: "goi mot luot moi nguoi", Visible: true, MaxPerUser: &một,
+	})
+	if errPkg != nil {
+		t.Fatalf("tạo gói: %v", errPkg)
+	}
+	tổng := int64(100000)
+	if err := plans.ReplaceWindows(h.db, pkg.ID, []plans.Window{{
+		PackageID: pkg.ID, Dimension: plans.DimensionToken, TotalAmount: &tổng}}); err != nil {
+		t.Fatalf("dòng hạn mức: %v", err)
+	}
+
+	// Lượt một qua được.
+	if st, bd := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil); st != http.StatusOK {
+		t.Fatalf("lượt mua đầu trả %d: %v", st, bd)
+	}
+	// Lượt hai phải bị từ chối, và bằng 404 chứ không phải 500.
+	st2, bd2 := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+	if st2 != http.StatusNotFound {
+		t.Fatalf("lượt mua thứ hai trả %d, muốn 404: %v", st2, bd2)
+	}
+	if lý, _ := bd2["error"].(string); !strings.Contains(lý, "lượt") {
+		t.Fatalf("câu từ chối %q không nói lý do là hết lượt", lý)
+	}
+
+	// Và QUẦY phải nói trước, để không mời bấm một nút chắc chắn bị từ chối.
+	_, shop := h.call(c, "GET", "/me/packages", nil, nil)
+	items, _ := shop["packages"].([]any)
+	var thấy bool
+	for _, it := range items {
+		p, _ := it.(map[string]any)
+		if p["id"] != pkg.ID {
+			continue
+		}
+		thấy = true
+		if muaĐược, _ := p["can_buy"].(bool); muaĐược {
+			t.Error("quầy vẫn nói mua được gói người này đã hết lượt")
+		}
+		if lý, _ := p["block_reason"].(string); lý == "" {
+			t.Error("quầy chặn mà không nói lý do")
+		}
+	}
+	if !thấy {
+		t.Fatalf("quầy không bày gói nào có mã %s: %v", pkg.ID, items)
+	}
+}

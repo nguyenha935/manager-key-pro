@@ -389,6 +389,27 @@ info "gói đang bán ghim credential không còn trong danh mục" \
 	              AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
 	              AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1)));"
 
+# ---------------------------------------------- điều kiện bán
+# Bán quá số suất đã khai. Phép đếm-rồi-so ở CanSell canh trước mỗi lượt mua,
+# nhưng nó đếm ngoài giao dịch trừ tiền, nên hai lượt mua đồng thời cùng thấy
+# còn suất. `_txlock=immediate` tuần tự hoá người ghi nên cửa sổ ấy rất hẹp;
+# con số này là thứ nói ra nếu nó không hẹp như tưởng.
+check "gói bán quá số suất đã khai" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.stock_total IS NOT NULL
+	    AND (SELECT COUNT(*) FROM orders WHERE package_id = p.id AND status = 'paid')
+	        > p.stock_total;"
+
+# Bán quá số lượt cho phép của MỘT người. Cùng lý do như trên, đo theo từng cặp
+# (người, gói).
+check "người mua quá số lượt cho phép của gói" \
+	"SELECT COUNT(*) FROM (
+	    SELECT o.user_id, o.package_id FROM orders o
+	      JOIN packages p ON p.id = o.package_id
+	     WHERE o.status = 'paid' AND p.max_per_user IS NOT NULL
+	     GROUP BY o.user_id, o.package_id
+	    HAVING COUNT(*) > MAX(p.max_per_user));"
+
 # ---------------------------------------------- vòng đời gói
 # Gói đã ngừng bán thì KHÔNG được còn trên quầy. Hai cột phải nói cùng một
 # điều, và RetirePackage đặt cả hai cùng lúc; lệch nhau nghĩa là có đường nào
