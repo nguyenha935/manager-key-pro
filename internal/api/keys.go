@@ -60,15 +60,33 @@ func rowWithPlans(a *App, key keys.Key, now int64) (keyRow, error) {
 	}, nil
 }
 
+// rowsWithPlans gắn phần hạn mức vào CẢ danh sách bằng đường chỉ đọc.
+//
+// KHÔNG gọi rowWithPlans trong vòng lặp, và đó là điểm chính: hàm ấy đi qua
+// plans.BuildView, mà BuildView mở hai giao dịch GHI cộng một lần quét trọn
+// bảng gói cho mỗi key. Một trang chỉ để xem không được ghi, và lượt dọn vẫn
+// chạy ở trang chi tiết key, trong refreshLoop, và trong giao dịch của đường
+// tính tiền.
 func rowsWithPlans(a *App, list []keys.Key) ([]keyRow, error) {
 	now := store.Now()
+	facts := make([]plans.KeyFacts, 0, len(list))
+	for _, k := range list {
+		facts = append(facts, plans.KeyFacts{
+			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
+		})
+	}
+	views, errViews := plans.ReadViews(a.DB, facts, now)
+	if errViews != nil {
+		return nil, errViews
+	}
 	out := make([]keyRow, 0, len(list))
 	for _, k := range list {
-		r, err := rowWithPlans(a, k, now)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+		view := views[k.ID]
+		out = append(out, keyRow{
+			Key: k, Masked: k.Masked(),
+			Plans: view.Plans, ServingPlan: view.ServingPlan,
+			State: view.State, StateTone: view.StateTone,
+		})
 	}
 	return out, nil
 }
@@ -104,8 +122,18 @@ func keysList(a *App, c *Ctx) (any, error) {
 		}
 		return map[string]any{"keys": []keyRow{row}}, nil
 	}
-	limit, offset := c.limit(100, 500)
-	list, errList := keys.List(a.DB, int(limit), int(offset))
+	// CON TRỎ THEO GIÁ TRỊ, KHÔNG PHẢI OFFSET. Một key mới sinh ra giữa hai lần
+	// bấm sẽ đẩy cả danh sách xuống một hàng, và OFFSET đọc lại đúng hàng đã
+	// xem trong khi bỏ mất hàng kế. Con trỏ mang mốc tạo và mã của hàng cuối
+	// nên nó không bị dịch.
+	limit, _ := c.limit(100, 500)
+	list, tiếp, errList := keys.Page(a.DB, keys.PageOpt{
+		Limit: int(limit),
+		Cursor: keys.Cursor{
+			CreatedAt: c.Int("cursor_at", 0),
+			ID:        c.Str("cursor_id"),
+		},
+	})
 	if errList != nil {
 		return nil, errList
 	}
@@ -113,7 +141,11 @@ func keysList(a *App, c *Ctx) (any, error) {
 	if errRows != nil {
 		return nil, errRows
 	}
-	return map[string]any{"keys": rows}, nil
+	out := map[string]any{"keys": rows}
+	if !tiếp.Empty() {
+		out["next_cursor"] = tiếp
+	}
+	return out, nil
 }
 
 // keyInput là thân của tạo và sửa key.

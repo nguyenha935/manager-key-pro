@@ -353,3 +353,56 @@ func TestTaoKeyKemGoiLamCaHaiViecMotLan(t *testing.T) {
 		t.Fatalf("còn %d key không có dòng hạn mức nào", mồCôi)
 	}
 }
+
+// TestCredentialBienMatSauKhiBanThiHienCanhBao là quyết định "không tự hoàn
+// tiền" biến thành một phép kiểm.
+//
+// Phép canh lúc ghi chỉ chặn gói MỚI. Một credential bị gỡ khỏi máy chủ SAU khi
+// gói đã bán thì không đường nào nói ra: mọi lượt gọi của key đã mua sẽ bị lớp
+// gói từ chối, mà chỗ bán vẫn mời mua. Nên hàng gói phải mang con số ấy ra màn
+// hình cho người vận hành tự quyết hoàn tiền.
+func TestCredentialBienMatSauKhiBanThiHienCanhBao(t *testing.T) {
+	app := newTestApp(t)
+	gieoCredential(t, app, mãAPIKey, "claude")
+	status, body := call(t, app, "POST", "/packages",
+		thânGói(`[{"account_ref":"`+mụcAPIKey+`","cap_dimension":"token","cap_amount":5000,"cap_window_hours":24}]`))
+	if status != 200 {
+		t.Fatalf("gói hợp lệ mà bị từ chối: %d %s", status, body)
+	}
+
+	// Trước khi credential mất: không cảnh báo nào.
+	if dead := đọcCredDead(t, app); len(dead) != 0 {
+		t.Fatalf("credential còn sống mà đã báo mất: %v", dead)
+	}
+
+	// Credential bị gỡ khỏi máy chủ. Gói KHÔNG đổi một chữ.
+	if _, err := app.DB.SQL().Exec(
+		`DELETE FROM upstream_accounts WHERE id = ?`, mãAPIKey); err != nil {
+		t.Fatalf("gỡ credential khỏi danh mục: %v", err)
+	}
+
+	dead := đọcCredDead(t, app)
+	if len(dead) != 1 || dead[0] != mụcAPIKey {
+		t.Fatalf("gói ghim một credential đã mất mà đường đọc khai %v", dead)
+	}
+}
+
+func đọcCredDead(t *testing.T, app *App) []string {
+	t.Helper()
+	status, body := call(t, app, "GET", "/packages", nil)
+	if status != 200 {
+		t.Fatalf("đọc danh mục gói: %d %s", status, body)
+	}
+	var out struct {
+		Packages []struct {
+			CredDead []string `json:"cred_dead"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("đọc câu trả lời: %v (%s)", err, body)
+	}
+	if len(out.Packages) != 1 {
+		t.Fatalf("đọc được %d gói, muốn 1: %s", len(out.Packages), body)
+	}
+	return out.Packages[0].CredDead
+}

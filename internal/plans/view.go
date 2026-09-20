@@ -296,7 +296,10 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			continue
 		}
 
-		blocked := group.BlockingLine(now)
+		// BẢN SUY, không phải bản của đường tính tiền: nhãn phải đúng kể cả
+		// khi chưa ai chạy lượt dọn cột trạng thái. Lý do đầy đủ ở
+		// Group.BlockingLineDerived.
+		blocked := group.BlockingLineDerived(now)
 		switch {
 		case blocked == nil && !servingFound:
 			plan.State = PlanServing
@@ -315,7 +318,15 @@ func PlansAt(groups []Group, now int64) []PlanView {
 						plan.Lines[at].UnitLabel, plan.Lines[at].PeriodLabel)
 				}
 			}
-			if blocked.Status == StatusAwaitingRenewal {
+			// "Chờ gia hạn" SUY RA, không đọc cột.
+			//
+			// Cột awaiting_renewal là dấu của một cửa sổ đã đóng, và nó nằm lại
+			// tới khi có ai chạy lượt dọn; đọc nó là nói "chờ gia hạn" về một
+			// dòng mà cổng vào cho qua ngay request đầu. Điều kiện thật là: dòng
+			// hồi theo chu kỳ, có chu kỳ, và đã cạn trong cửa sổ ĐANG CHẠY — khi
+			// đó nó thật sự đang chờ cửa sổ kế mở.
+			if blocked.QuotaMode == ModeRolling && blocked.WindowHours > 0 &&
+				!blocked.HasRoomAt(now) {
 				plan.State = PlanWaiting
 			}
 			// Một dòng rolling không có chu kỳ thì không bao giờ làm mới được,
@@ -416,26 +427,49 @@ func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
 // labelPlans gắn tên gói cho từng nhóm. Gói gắn tay (không từ danh mục) và gói
 // đã xoá khỏi danh mục vẫn phải có một cái tên: người vận hành nhìn vào bảng
 // key phải biết mình đang nhìn cái gì.
-func labelPlans(db *store.DB, plans []PlanView) error {
+// nhãnGói là bảng tên gói, đọc MỘT lần.
+//
+// Tách ra khỏi labelPlans vì đường danh sách dựng view cho nhiều key: gọi
+// labelPlans cho từng key là quét trọn bảng packages đúng bấy nhiêu lần, cho
+// một bảng không đổi giữa các lần quét.
+type nhãnGói struct {
+	tên      map[string]string
+	ngừngBán map[string]bool
+}
+
+func đọcNhãnGói(db *store.DB) (nhãnGói, error) {
+	out := nhãnGói{tên: map[string]string{}, ngừngBán: map[string]bool{}}
 	rows, errQuery := db.SQL().Query(`SELECT id, name, retired_at FROM packages`)
 	if errQuery != nil {
-		return fmt.Errorf("đọc tên gói: %w", errQuery)
+		return nhãnGói{}, fmt.Errorf("đọc tên gói: %w", errQuery)
 	}
 	defer func() { _ = rows.Close() }()
-	names := map[string]string{}
-	ngừngBán := map[string]bool{}
 	for rows.Next() {
 		var id, name string
 		var retiredAt int64
 		if errScan := rows.Scan(&id, &name, &retiredAt); errScan != nil {
-			return fmt.Errorf("đọc hàng tên gói: %w", errScan)
+			return nhãnGói{}, fmt.Errorf("đọc hàng tên gói: %w", errScan)
 		}
-		names[id] = name
-		ngừngBán[id] = retiredAt > 0
+		out.tên[id] = name
+		out.ngừngBán[id] = retiredAt > 0
 	}
 	if errRows := rows.Err(); errRows != nil {
-		return fmt.Errorf("duyệt tên gói: %w", errRows)
+		return nhãnGói{}, fmt.Errorf("duyệt tên gói: %w", errRows)
 	}
+	return out, nil
+}
+
+func labelPlans(db *store.DB, plans []PlanView) error {
+	bảng, errLabels := đọcNhãnGói(db)
+	if errLabels != nil {
+		return errLabels
+	}
+	gánNhãn(plans, bảng)
+	return nil
+}
+
+func gánNhãn(plans []PlanView, bảng nhãnGói) {
+	names, ngừngBán := bảng.tên, bảng.ngừngBán
 	for i := range plans {
 		switch {
 		case plans[i].PackageID == "":
@@ -452,5 +486,4 @@ func labelPlans(db *store.DB, plans []PlanView) error {
 			plans[i].Retired = true
 		}
 	}
-	return nil
 }

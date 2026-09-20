@@ -937,6 +937,54 @@ await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));
 
+// ---------------------------------------------- trang danh sách key: tab
+/* TAB LỌC TRÊN NHỮNG GÌ ĐÃ TẢI, và con số trên tab phải nói đúng phạm vi ấy.
+ *
+ * Trạng thái là nhãn DẪN XUẤT do máy chủ tính, không phải một cột, nên nó không
+ * lọc được bằng SQL. Tab vì thế lọc ở trình duyệt; mời người vận hành đọc con
+ * số của trang đầu như con số của cả hệ là một lời nói dối, nên khi còn trang
+ * thì phải có một câu nói rõ. */
+await page.evaluate(() => navigate('keys'));
+await page.waitForTimeout(3000);
+
+const tabKey = await page.evaluate(() =>
+  [...document.querySelectorAll('.page-tabs .page-tab')].map(b => b.textContent.trim()));
+ok('trang danh sách key có tab trạng thái', tabKey.length >= 2, JSON.stringify(tabKey));
+ok('tab đầu là Tất cả', tabKey.length > 0 && tabKey[0].startsWith('Tất cả'),
+   JSON.stringify(tabKey[0] || ''));
+
+/* Ô chọn trạng thái CŨ phải biến mất: để cả hai lại là hai đường làm cùng một
+ * việc, và chúng sẽ lệch nhau ngay lần một trong hai được sửa. */
+const ôCũ = await page.evaluate(() => !!document.getElementById('kf-state'));
+ok('ô chọn trạng thái cũ đã bỏ, không còn hai đường lọc', ôCũ === false);
+
+/* Bấm một tab phải lọc THẬT, không chỉ đổi màu nút. */
+const lọc = await page.evaluate(() => {
+  const đếmHàng = () => document.querySelectorAll('.tbl tbody tr').length;
+  const trước = đếmHàng();
+  const nút = [...document.querySelectorAll('.page-tabs .page-tab')]
+    .find(b => !b.textContent.trim().startsWith('Tất cả'));
+  if (!nút) return null;
+  const nhãn = nút.textContent.trim();
+  nút.click();
+  return {trước, sau: đếmHàng(), nhãn};
+});
+ok('bấm tab lọc thật bảng, không chỉ đổi màu nút',
+   lọc !== null && lọc.sau > 0 && lọc.sau <= lọc.trước,
+   lọc ? `${lọc.nhãn}: ${lọc.trước} hàng → ${lọc.sau}` : '(chỉ có một trạng thái)');
+
+/* Nút tải thêm chỉ được hiện khi máy chủ CÒN trang. Hiện nó khi đã hết là mời
+ * bấm một lượt đọc trả về rỗng. */
+const tảiThêm = await page.evaluate(() => ({
+  còn: !!(typeof _keysNext !== 'undefined' && _keysNext),
+  nút: [...document.querySelectorAll('.pagination button')].some(b => /Tải thêm/.test(b.textContent)),
+}));
+ok('nút tải thêm khớp với việc máy chủ còn trang hay không',
+   tảiThêm.còn === tảiThêm.nút, JSON.stringify(tảiThêm));
+
+await page.evaluate(() => keysTabPick(''));
+await page.waitForTimeout(800);
+
 // ---------------------------------------------- hàng ô thống kê
 /* Ô THỨ NĂM TRONG LƯỚI BỐN CỘT. Thiết kế là bốn ô đều nhau; thêm ô thứ năm là
  * nó rơi xuống dòng riêng, đứng một mình ở một phần tư chiều ngang. Không phép

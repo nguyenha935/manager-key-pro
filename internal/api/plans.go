@@ -202,6 +202,16 @@ type packageRow struct {
 	// không có một con số chung nào để bày, và bày tổng của mọi người mua cạnh
 	// một trần riêng là mời đọc sai.
 	CredUsed map[string]int64 `json:"cred_used,omitempty"`
+	// CredDead là những mã credential gói còn ghim mà danh mục máy chủ không
+	// còn thấy.
+	//
+	// KHÔNG tự hoàn tiền theo con số này, và đó là một quyết định có lý do:
+	// "credential biến mất" là một phép đo của MỘT thời điểm, mà danh mục có
+	// thể trống tạm khi máy chủ nạp lại cấu hình. Hoàn tiền dựa trên một phép
+	// đo có thể sai là mất tiền theo cả hai chiều. Con số này để người vận hành
+	// THẤY và tự quyết, và trường hợp xấu nhất vẫn là một dòng hoàn tiền đọc
+	// được, do người bấm.
+	CredDead []string `json:"cred_dead,omitempty"`
 }
 
 // đọcGóiKèmDòng gom ba thứ luôn hiện cùng nhau: thân gói, dòng hạn mức, và tập
@@ -236,8 +246,23 @@ func đọcGóiKèmDòng(a *App, p plans.Package) (packageRow, error) {
 		}
 		đãDùng[c.AccountRef] = dùng
 	}
+	// Credential gói ghim mà danh mục không còn thấy. Phép canh lúc ghi chỉ
+	// chặn gói MỚI; một credential bị gỡ khỏi máy chủ sau khi gói đã bán thì
+	// không đường nào nói ra, và mọi lượt gọi của key đã mua sẽ bị lớp gói từ
+	// chối mà chỗ bán vẫn mời mua.
+	var chết []string
+	for _, c := range creds {
+		còn, errLive := catalog.ProviderRefLive(a.DB, c.AccountRef)
+		if errLive != nil {
+			return packageRow{}, fmt.Errorf("tra credential %q trong danh mục: %w",
+				c.AccountRef, errLive)
+		}
+		if !còn {
+			chết = append(chết, c.AccountRef)
+		}
+	}
 	return packageRow{Package: p, Windows: windows, Credentials: creds,
-		GrantsLive: sống, GrantsGrey: xám, CredUsed: đãDùng}, nil
+		GrantsLive: sống, GrantsGrey: xám, CredUsed: đãDùng, CredDead: chết}, nil
 }
 
 func packagesList(a *App, c *Ctx) (any, error) {

@@ -53,24 +53,70 @@ func (g Group) AllUnlimited() bool {
 // Phép xét ở đây phải khớp ĐÚNG phép xét của cổng chặn — trạng thái, chỗ còn
 // lại, và cửa sổ của chính dòng đó. Một màn hình nói "đang dùng" trong khi cổng
 // trả 402 còn tệ hơn không có nhãn nào.
+// chặnDẫnXuất là phép suy THUẦN: dòng này có chặn nhóm hay không, tính từ số
+// liệu chứ không từ cột trạng thái dẫn xuất.
+//
+// ĐÂY LÀ NGUỒN SỰ THẬT DUY NHẤT của câu hỏi ấy, và hai đường gọi nó khác nhau
+// đúng MỘT vế, khai ngay dưới đây.
+//
+// Cột status KHÔNG được dùng cho 'exhausted' và 'awaiting_renewal': chúng là
+// dẫn xuất từ used >= total, mà HasRoomAt đã tính điều đó trên cửa sổ ĐANG
+// CHẠY. Một dòng rolling vừa bước sang cửa sổ mới còn mang dấu cũ trong bảng
+// cho tới khi ai đó chạy lượt dọn, và tin dấu ấy là từ chối oan — đã đo 57 lần
+// trong một ngày trước khi cửa sổ được chuyển sang tính thay vì nhớ.
+//
+// Ba trạng thái CÒN LẠI thì tin: 'disabled' và 'removed' là quyết định của
+// người, 'expired' là hạn chót đã qua. Không phép tính nào suy ra được chúng.
+func chặnDẫnXuất(member *KeyPackage, now int64) bool {
+	switch member.Status {
+	case StatusDisabled, StatusExpired:
+		return true
+	}
+	if !member.HasRoomAt(now) {
+		return true
+	}
+	return member.QuotaMode == ModeLifetime && member.ValidUntil > 0 && member.ValidUntil <= now
+}
+
+// BlockingLine là bản cho ĐƯỜNG TÍNH TIỀN.
+//
+// Nó thêm vế `status == active` vào phép suy, và vế ấy là BẮT BUỘC ở đây chứ
+// không phải thừa: câu trừ hạn mức trong applyUsed lọc `status = 'active'` ngay
+// trong chính câu cập nhật. Nếu phép chọn nhóm rộng hơn câu ghi, nó sẽ chọn một
+// nhóm mà câu ghi từ chối, phép trừ trả ErrNoRoom, và hạn mức rơi sang nhóm KẾ
+// trong khi nhóm trước còn chỗ — tức thứ tự dự phòng bị lệch mà không ai thấy.
+// Hai phép phải nói cùng một câu, nên bản này đi theo câu ghi.
+//
+// KHÔNG có vế chặn vì chu kỳ hết hạn. Vế cũ đọc cột cycle_end đã lưu, nên một
+// dòng vừa qua ranh giới bị coi là chặn tới khi có ai chạy lượt làm mới.
 func (g Group) BlockingLine(now int64) *KeyPackage {
 	for i := range g.Members {
 		member := &g.Members[i]
 		if member.Status == StatusRemoved {
 			continue
 		}
-		if member.Status != StatusActive || !member.HasRoomAt(now) {
+		if member.Status != StatusActive || chặnDẫnXuất(member, now) {
 			return member
 		}
-		if member.QuotaMode == ModeLifetime && member.ValidUntil > 0 && member.ValidUntil <= now {
+	}
+	return nil
+}
+
+// BlockingLineDerived là bản cho ĐƯỜNG ĐỌC: nhãn trên màn hình.
+//
+// Nó bỏ vế `status == active`, nên nhãn nói đúng cả khi chưa ai chạy lượt dọn.
+// Trước bản này đường đọc nói đúng chỉ vì BuildView chạy MarkStates — một lượt
+// GHI — ngay trước khi đọc; tức một trang chỉ để xem phải mở hai giao dịch ghi
+// cho mỗi key chỉ để nhãn của nó không sai.
+func (g Group) BlockingLineDerived(now int64) *KeyPackage {
+	for i := range g.Members {
+		member := &g.Members[i]
+		if member.Status == StatusRemoved {
+			continue
+		}
+		if chặnDẫnXuất(member, now) {
 			return member
 		}
-		// KHÔNG còn vế chặn vì chu kỳ hết hạn.
-		//
-		// Vế cũ đọc cột cycle_end đã lưu, nên một dòng vừa bước qua ranh giới bị
-		// coi là chặn cho tới khi có ai đó chạy lượt làm mới. Cửa sổ đang chạy
-		// nay được TÍNH, nên nó không thể hết hạn: phần đã dùng của cửa sổ cũ đã
-		// bị EffectiveUsed đưa về 0 ngay trong HasRoomAt ở trên.
 	}
 	return nil
 }

@@ -824,15 +824,31 @@ function keyMenu(btnEl, k){
   items.push({label:'Xoá key', fn:'()=>deleteKey(\''+k.id+'\')', icon:'trash', danger:true});
   openMenu(btnEl, items);
 }
+/* TRANG DANH SÁCH KEY: TAB THEO TRẠNG THÁI, VÀ TẢI THÊM THEO CON TRỎ.
+ *
+ * Trạng thái là nhãn DẪN XUẤT do máy chủ tính, không phải một cột, nên nó không
+ * lọc được bằng SQL và tab lọc trên những gì ĐÃ TẢI. Vì thế con số trên tab đi
+ * kèm một câu nói rõ phạm vi: mời người vận hành đọc "3 hết hạn mức" như con số
+ * của cả hệ trong khi nó là con số của trang đầu là một lời nói dối.
+ *
+ * Nút tải thêm đi theo next_cursor của máy chủ, không theo số thứ tự: một key
+ * mới sinh ra giữa hai lần bấm sẽ đẩy cả danh sách xuống một hàng, và số thứ tự
+ * đọc lại hàng đã xem trong khi bỏ mất hàng kế. */
+let _keysNext = null;
 async function renderKeys(){
-  const [data, users, pkgs] = await Promise.all([apiGet('/keys?limit=500'), apiGet('/users?limit=500'), apiGet('/packages')]);
+  const [data, users, pkgs] = await Promise.all([apiGet('/keys?limit=100'), apiGet('/users?limit=500'), apiGet('/packages')]);
   _usersCache = users.users || [];
   _keysCache = data.keys || [];
+  _keysNext = data.next_cursor || null;
   _pkgCache = pkgs.packages || [];
+  return keysBody();
+}
+function keysBody(){
   const q = keysFilter.q.toLowerCase();
   const list = _keysCache.filter(k => (!q || (k.name||'').toLowerCase().includes(q) || (k.last4||'').includes(q) || userNameOf(k.user_id).toLowerCase().includes(q)) && (!keysFilter.state || k.state === keysFilter.state));
   const states = [...new Set(_keysCache.map(k => k.state).filter(Boolean))];
   const active = _keysCache.filter(k => k.state === 'Đang dùng').length;
+  const tabs = [['', 'Tất cả', _keysCache.length]].concat(states.map(st => [st, st, _keysCache.filter(k => k.state === st).length]));
   const rows = list.map(k => tr([
     td('<a onclick="navigate(\'key\',\''+k.id+'\')">'+two(esc(k.name || 'Key không tên'), esc(k.masked||''))+'</a>'),
     td('<a onclick="openUsers(\''+esc(userNameOf(k.user_id))+'\')">'+esc(userNameOf(k.user_id))+'</a>'),
@@ -845,14 +861,28 @@ async function renderKeys(){
   ]));
   return masthead('Phát hành', 'Key', 'Một key mang nhiều gói hạn mức xếp theo thứ tự dự phòng. Key sao chép lại được bất cứ lúc nào, mỗi lần đều ghi vào sổ thao tác.',
       dockStat(fmtInt(_keysCache.length), 'key') + dockStat(fmtInt(active), 'đang dùng') + btn('Tạo key', 'primary', 'plus', 'showCreateKey()'))
-    + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) minmax(160px,1fr) auto">'
+    + pageTabs(tabs, keysFilter.state, id => 'keysTabPick(\''+id.replace(/'/g, "\\'")+'\')')
+    + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) auto">'
       + ctl('Tìm', inp('kf-q', keysFilter.q, 'tên key, 4 ký tự cuối, username', 'search', 'onkeydown="if(event.key===\'Enter\')keysApply()"'))
-      + ctl('Trạng thái', sel('kf-state', [['','Tất cả']].concat(states.map(s => [s, s])), keysFilter.state, 'onchange="keysApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'keysApply()')+btn('Xoá lọc', 'sm ghost', '', 'keysFilter={q:\'\',state:\'\'};navigate(\'keys\')')+'</div></div><div style="height:12px"></div>'
     + table(['Key', 'Chủ sở hữu', 'Trạng thái', 'Gói đang dùng', 'Hạn mức', 'Thời hạn', {c:'r', l:'Lần gọi cuối'}, {c:'r', l:'Hành động', w:'150px'}], rows, _keysCache.length ? 'Không có key nào khớp bộ lọc' : 'Chưa có key nào. Bấm Tạo key để bắt đầu.')
-    + '<div class="pagination"><span>'+fmtInt(list.length)+' / '+fmtInt(_keysCache.length)+' key</span></div>';
+    + '<div class="pagination"><span>'+fmtInt(list.length)+' / '+fmtInt(_keysCache.length)+' key đã tải</span>'
+      + (_keysNext ? btn('Tải thêm', 'sm', '', 'keysLoadMore()') : '')+'</div>'
+    + (_keysNext ? '<div class="help">Số trên tab đếm trong '+fmtInt(_keysCache.length)+' key đã tải, chưa phải toàn bộ.</div>' : '');
 }
-function keysApply(){ keysFilter = {q: (val('kf-q')||'').trim(), state: val('kf-state')}; navigate('keys'); }
+function keysApply(){ keysFilter = {q: (val('kf-q')||'').trim(), state: keysFilter.state}; rerenderKeys(); }
+function keysTabPick(state){ keysFilter = {q: keysFilter.q, state: state}; rerenderKeys(); }
+function rerenderKeys(){ const host = $('#page-content'); if (host) host.innerHTML = keysBody(); }
+/* Tải thêm GẮN VÀO danh sách đã có, không tải lại từ đầu: tải lại từ đầu sẽ
+ * đọc lại mọi trang đã xem, và trên một bảng đang đổi thì hai lần đọc cùng một
+ * trang không hứa cùng một kết quả. */
+async function keysLoadMore(){
+  if (!_keysNext) return;
+  const data = await apiGet('/keys?limit=100&cursor_at='+encodeURIComponent(_keysNext.created_at)+'&cursor_id='+encodeURIComponent(_keysNext.id));
+  _keysCache = _keysCache.concat(data.keys || []);
+  _keysNext = data.next_cursor || null;
+  rerenderKeys();
+}
 
 /* ===== Bộ dựng hạn mức: một gói, nhiều dòng, một kiểu tổng ===== */
 const QB_PRESETS = [[1,'1 giờ'],[5,'5 giờ'],[24,'1 ngày'],[168,'7 ngày'],[720,'30 ngày']];
@@ -1559,7 +1589,7 @@ function renderBindTable(){
 function keyBindingTab(k){
   const d = bindingDraft(k);
   onRendered(() => { renderBindTable(); treeCount('kb-tree'); });
-  return '<div class="strip bind" style="margin-bottom:14px"><label class="t">'+toggle('bd-bound', d.bound, '_bindDraft.bound=this.checked;renderBindTable()')+'Gán credential cố định cho key này</label><span class="sub" style="font-size:12.5px">Bật: key chỉ đi qua đúng các credential được gán bên dưới, toàn bộ danh sách cho phép bị bỏ qua. Tắt: key dùng danh sách cho phép.</span><span id="bd-pill"></span></div>'
+  return '<div class="strip bind" style="margin-bottom:14px"><label class="t">'+toggle('bd-bound', d.bound, '_bindDraft.bound=this.checked;renderBindTable()')+'Gán credential cố định cho key này</label><span class="sub" style="font-size:12.5px">Ba lớp áp lần lượt, mỗi lớp chỉ hẹp thêm: gói của key, rồi danh sách cho phép, rồi credential gán ở đây. Bật: key đi qua phần còn lại sau cả ba. Tắt: dừng ở hai lớp đầu.</span><span id="bd-pill"></span></div>'
     + '<div id="bd-bound-wrap">'
     + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+k.id+'\')'))
     + '<div id="bd-modes" style="margin-bottom:12px"></div>'
@@ -1830,7 +1860,10 @@ async function renderPackages(){
       td(two(esc(p.name), esc(p.description||''))),
       td((p.windows||[]).length ? pill(rolling ? 'Hồi theo chu kỳ' : 'Trọn đời', rolling ? 'info' : '') : pill('chưa có dòng', 'warn')),
       td((p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+windowLine(w)+'</div>').join('') || '<span class="muted">-</span>'),
-      td((p.credentials||[]).length ? fmtInt(p.credentials.length)+' credential' : '<span class="muted">mọi credential của key</span>'),
+      td((p.credentials||[]).length
+        ? fmtInt(p.credentials.length)+' credential'
+          + ((p.cred_dead||[]).length ? '<div><span class="pill bad" style="font-size:11px" title="'+esc((p.cred_dead||[]).join(', '))+'">'+fmtInt(p.cred_dead.length)+' đã mất khỏi máy chủ</span></div>' : '')
+        : '<span class="muted">mọi credential của key</span>'),
       td(Number(p.duration_days) > 0 ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn'),
       td(money(p.price_credit), 'r'),
       td(p.visible ? pill('đang bán', 'ok', true) : pill('chưa bày', 'warn')),

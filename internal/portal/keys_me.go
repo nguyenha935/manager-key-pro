@@ -31,7 +31,19 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, errList := keys.ByUser(s.db, who.User.ID)
+	// PHÂN TRANG THEO CON TRỎ, kể cả ở nhánh của một người.
+	//
+	// Trước bản này tuyến này đọc MỌI key của người dùng trong một câu, không
+	// trần: một người giữ nhiều key thì trang chủ tải hết rồi dựng hết. Con trỏ
+	// đi theo giá trị nên một key mới sinh ra giữa hai lần bấm không làm bỏ hàng.
+	list, tiếp, errList := keys.Page(s.db, keys.PageOpt{
+		UserID: who.User.ID,
+		Limit:  limitOf(r, 50, 200),
+		Cursor: keys.Cursor{
+			CreatedAt: mốcOf(r, "cursor_at"),
+			ID:        strings.TrimSpace(r.URL.Query().Get("cursor_id")),
+		},
+	})
 	if errList != nil {
 		fail(w, errList)
 		return
@@ -43,15 +55,23 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 		StateTone string `json:"state_tone"`
 		PlanCount int    `json:"plan_count"`
 	}
+	// Đường CHỈ ĐỌC cho cả danh sách. Vòng BuildView cũ mở hai giao dịch ghi
+	// mỗi key, trên một trang mà người dùng chỉ xem; lý do đầy đủ ở
+	// plans.ReadViews.
+	facts := make([]plans.KeyFacts, 0, len(list))
+	for _, k := range list {
+		facts = append(facts, plans.KeyFacts{
+			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
+		})
+	}
+	views, errViews := plans.ReadViews(s.db, facts, now)
+	if errViews != nil {
+		fail(w, errViews)
+		return
+	}
 	out := make([]item, 0, len(list))
 	for _, k := range list {
-		view, errView := plans.BuildView(s.db, plans.KeyFacts{
-			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
-		}, now)
-		if errView != nil {
-			fail(w, errView)
-			return
-		}
+		view := views[k.ID]
 		out = append(out, item{
 			keyRow:    keyRow{Key: k, Masked: k.Masked()},
 			State:     view.State,
@@ -59,7 +79,11 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 			PlanCount: len(view.Plans),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
+	kq := map[string]any{"keys": out}
+	if !tiếp.Empty() {
+		kq["next_cursor"] = tiếp
+	}
+	writeJSON(w, http.StatusOK, kq)
 }
 
 func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {

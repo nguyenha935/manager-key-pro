@@ -148,16 +148,79 @@ func ByID(db *store.DB, id string) (Key, error) {
 
 // ByUser liệt kê key của một người dùng.
 func ByUser(db *store.DB, userID string) ([]Key, error) {
-	return query(db, `SELECT `+selectColumns+` FROM keys WHERE user_id = ? ORDER BY created_at DESC`, userID)
+	return query(db, `SELECT `+selectColumns+` FROM keys WHERE user_id = ?
+		ORDER BY created_at DESC, id DESC`, userID)
 }
 
-// List liệt kê mọi key, mới nhất trước.
-func List(db *store.DB, limit, offset int) ([]Key, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+// KHOÁ PHỤ `id DESC` KHÔNG PHẢI ĐỂ NHANH HƠN, NÓ LÀ MỘT PHÉP SỬA ĐÚNG.
+//
+// `ORDER BY created_at DESC` một mình không định nghĩa một thứ tự: hai key cùng
+// mốc tạo xếp theo thứ tự SQLite thấy tiện, và thứ tự ấy đổi giữa hai câu. Với
+// LIMIT/OFFSET thì hệ quả là một hàng bị bỏ qua hoặc hiện hai lần ở ranh giới
+// trang, không một lời báo nào. Mốc tạo tính bằng mili giây nên trùng là chuyện
+// có thể: cùng một giao dịch mua có thể sinh hai key trong một mili giây, và
+// trên dữ liệu đang chạy hôm nay chưa trùng lần nào (8 key, 0 cặp trùng).
+
+// Cursor là mốc của trang trước, theo đúng thứ tự đã khai.
+//
+// Rỗng nghĩa trang đầu. Nó KHÔNG phải số thứ tự: một con trỏ theo giá trị không
+// bị lệch khi có key mới chen vào đầu danh sách giữa hai lần bấm, còn OFFSET thì
+// bị — trang hai sẽ bỏ qua đúng bấy nhiêu hàng đã dịch xuống.
+type Cursor struct {
+	CreatedAt int64  `json:"created_at"`
+	ID        string `json:"id"`
+}
+
+// Empty nói con trỏ này là trang đầu.
+func (c Cursor) Empty() bool { return c.ID == "" }
+
+// PageOpt mô tả một trang cần đọc.
+type PageOpt struct {
+	UserID string // rỗng là mọi người dùng
+	Limit  int
+	Cursor Cursor
+}
+
+// Page đọc một trang theo con trỏ keyset, và trả con trỏ của trang kế.
+//
+// Con trỏ trả về rỗng nghĩa là hết. Cách biết: đọc Limit+1 hàng rồi cắt — một
+// phép đếm riêng để hỏi "còn nữa không" là một câu thứ hai trên một bảng có thể
+// đã đổi giữa hai câu.
+func Page(db *store.DB, opt PageOpt) ([]Key, Cursor, error) {
+	if opt.Limit <= 0 || opt.Limit > 500 {
+		opt.Limit = 100
 	}
-	return query(db, `SELECT `+selectColumns+` FROM keys ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-		limit, offset)
+	điềuKiện := make([]string, 0, 2)
+	tham := make([]any, 0, 4)
+	if opt.UserID != "" {
+		điềuKiện = append(điềuKiện, `user_id = ?`)
+		tham = append(tham, opt.UserID)
+	}
+	if !opt.Cursor.Empty() {
+		// Viết tường minh chứ không dùng so sánh bộ giá trị `(a,b) < (c,d)`:
+		// dạng ấy chỉ có từ SQLite 3.15 và câu này phải chạy trên mọi bản mà
+		// tệp dữ liệu có thể được mở bằng.
+		điềuKiện = append(điềuKiện,
+			`(created_at < ? OR (created_at = ? AND id < ?))`)
+		tham = append(tham, opt.Cursor.CreatedAt, opt.Cursor.CreatedAt, opt.Cursor.ID)
+	}
+	câu := `SELECT ` + selectColumns + ` FROM keys`
+	if len(điềuKiện) > 0 {
+		câu += ` WHERE ` + strings.Join(điềuKiện, ` AND `)
+	}
+	câu += ` ORDER BY created_at DESC, id DESC LIMIT ?`
+	tham = append(tham, opt.Limit+1)
+
+	list, errList := query(db, câu, tham...)
+	if errList != nil {
+		return nil, Cursor{}, errList
+	}
+	if len(list) <= opt.Limit {
+		return list, Cursor{}, nil
+	}
+	list = list[:opt.Limit]
+	cuối := list[len(list)-1]
+	return list, Cursor{CreatedAt: cuối.CreatedAt, ID: cuối.ID}, nil
 }
 
 func query(db *store.DB, statement string, args ...any) ([]Key, error) {

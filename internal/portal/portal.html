@@ -285,7 +285,7 @@ try { _hidden = JSON.parse(localStorage.getItem('mkp.portal.hidden') || '[]'); }
 
 /* ===== Trạng thái & router ===== */
 let me = null;
-let myKeys = [];
+let myKeys = [], myKeysNext = null;
 const keyNameOf = id => { const k = myKeys.find(x => x.id === id); return k ? (k.name || k.masked) : id; };
 const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo tài khoản', pending:'Chờ duyệt', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
 /* Cấu hình đọc từ máy chủ lúc mở trang. Bản trước trang KHÔNG BAO GIỜ biết cửa
@@ -656,9 +656,20 @@ async function veLaiHomeLog(){
   const khoi = document.getElementById('home-pager');
   if (khoi) khoi.innerHTML = pager(homePage, Number(r.total||0), CO_TRANG, 'homeLogPage');
 }
+/* Tải thêm GẮN VÀO danh sách đã có. Tải lại từ đầu sẽ đọc lại mọi trang đã
+ * xem, và trên một bảng đang đổi thì hai lần đọc cùng một trang không hứa cùng
+ * một kết quả. */
+async function loadMoreKeys(){
+  if (!myKeysNext) return;
+  const r = await get('/me/keys?cursor_at='+encodeURIComponent(myKeysNext.created_at)+'&cursor_id='+encodeURIComponent(myKeysNext.id));
+  myKeys = myKeys.concat(r.keys || []);
+  myKeysNext = r.next_cursor || null;
+  route();
+}
 async function renderHome(){
   const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
   myKeys = keys.keys || [];
+  myKeysNext = keys.next_cursor || null;
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];
@@ -668,8 +679,12 @@ async function renderHome(){
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
     + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed))), pts.map(x => x.failed)], ['var(--ink)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'</section></div>'
-    + sectionHead('Key của tôi', fmtInt(myKeys.length)+' key', '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
+    + sectionHead('Key của tôi', fmtInt(myKeys.length)+(myKeysNext ? ' key đã tải' : ' key'), '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
+    /* Nút này chỉ hiện khi máy chủ còn trang. Ô chọn key ở khối log dưới đây
+     * dựng từ chính danh sách đã tải, nên câu nhắc nói rõ điều đó thay vì để
+     * người dùng tưởng một key của mình đã biến mất. */
+    + (myKeysNext ? '<div style="margin-top:10px">'+btn('Tải thêm key', 'sm', '', 'loadMoreKeys()')+'<span class="muted" style="font-size:12px;margin-left:8px">Ô chọn key bên dưới chỉ có '+fmtInt(myKeys.length)+' key đã tải.</span></div>' : '')
     + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
     + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}))
     + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
