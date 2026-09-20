@@ -914,12 +914,16 @@ function qbModeChanged(prefix){
    bộ gộp bể mà tầng key đang dùng (quotaThanhDuyNhat) chứ không phải một phép
    thứ hai: hai phép gộp cho cùng một con số là hai nguồn sự thật. */
 let _pcSeq = 0;
+/* Phần đã rút của trần chung, theo mã credential. Máy chủ gửi kèm gói; đặt ở
+ * đây thay vì truyền qua bốn tầng gọi vì pcAddRow còn được gọi từ nút thêm
+ * dòng, nơi không có gói nào trong tay. */
+let _pcUsed = {};
 function credBuilder(prefix){
   return '<div class="card card-pad" id="'+prefix+'-box" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">'
     + '<div class="card-head"><div><h3>Credential gói cho phép</h3><p>Key mua gói này chỉ gọi được qua đúng những credential dưới đây. Bảng trống = gói không ghim credential nào.</p></div></div>'
-    + '<div class="tbl"><table><thead><tr><th>Credential</th><th style="width:116px">Đại lượng đo</th><th style="width:104px">Hạn mức</th><th style="width:126px">Chu kỳ</th><th style="width:152px">Hạn mức còn lại</th><th style="width:56px"></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div class="tbl"><table><thead><tr><th>Credential</th><th style="width:116px">Đại lượng đo</th><th style="width:168px">Hạn mức · Phạm vi trần</th><th style="width:126px">Chu kỳ</th><th style="width:152px">Hạn mức còn lại</th><th style="width:56px"></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm credential', 'sm', 'plus', 'pcAddRow(\''+prefix+'\')')
-    + '<span class="help" style="margin:0">Mỗi dòng phải có trần lớn hơn 0. Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Dòng credit nhập bằng $.</span></div></div>';
+    + '<span class="help" style="margin:0">Mỗi dòng phải có trần lớn hơn 0. Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Dòng credit nhập bằng $. Phạm vi chung cả đợt bán cộng phần đã rút của MỌI người mua gói này vào một con số, nên đó là cách bán một tài khoản dùng không hết cho nhiều người.</span></div></div>';
 }
 /* Hai hình dạng ref, ĐÚNG khuôn danh sách cho phép của key đang dùng: tên nhà
  * cung cấp trần là cả nhà cung cấp, "<nhà cung cấp>:<mã>" là đúng một
@@ -956,16 +960,31 @@ function pcAddRow(prefix, cred){
   const dim = cred.cap_dimension || 'token';
   const chuKy = Number(cred.cap_window_hours || 0);
   const coSan = QB_PRESETS.some(p => p[0] === chuKy);
+  const phamVi = cred.cap_scope || 'per_buyer';
   const tr = document.createElement('tr');
   tr.id = id;
   tr.innerHTML = '<td><select class="'+prefix+'-ref" style="width:100%" title="'+esc(ref)+'" onchange="pcRefChanged(this,\''+prefix+'\')">'+pcRefOptions(ref)+'</select></td>'
     + '<td>'+sel('', [['token','Token'],['request','Request'],['credit','Credit ($)']], dim).replace('id=""', 'class="'+prefix+'-dim"')+'</td>'
-    + '<td><input type="number" step="any" min="0" class="'+prefix+'-amt" placeholder="Bắt buộc" value="'+(cred.cap_amount == null ? '' : quotaToInput(cred.cap_amount, dim))+'"></td>'
-    + '<td><select class="'+prefix+'-period" onchange="pcPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKy===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="0"'+(chuKy===0?' selected':'')+'>Trọn đời gói</option><option value="custom"'+(chuKy > 0 && !coSan ? ' selected' : '')+'>Tự nhập…</option></select>'
+    + '<td><input type="number" step="any" min="0" class="'+prefix+'-amt" placeholder="Bắt buộc" value="'+(cred.cap_amount == null ? '' : quotaToInput(cred.cap_amount, dim))+'">'
+      + sel('', [['per_buyer','Riêng người mua'],['shared','Chung cả đợt']], phamVi).replace('id=""', 'class="'+prefix+'-scope" style="margin-top:6px;width:100%"')
+      + pcSharedUsed(ref, phamVi, dim)+'</td>'
+    + '<td><select class="'+prefix+'-period" style="min-width:104px" onchange="pcPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKy===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="0"'+(chuKy===0?' selected':'')+'>Trọn đời gói</option><option value="custom"'+(chuKy > 0 && !coSan ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" min="1" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(chuKy > 0 && !coSan ? '' : ';display:none')+'" value="'+(chuKy > 0 && !coSan ? chuKy : '')+'"></td>'
     + '<td class="'+prefix+'-remain">'+pcRemainCell(ref)+'</td>'
     + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'pcRemoveRow(\''+id+'\')')+'</td>';
   body.appendChild(tr);
+}
+/* Phần CẢ ĐỢT BÁN đã rút, chỉ hiện cho dòng phạm vi chung.
+ *
+ * Con số này do máy chủ đo (cred_used), không tính lại ở đây: nó cộng sổ chốt
+ * của mọi nhóm gói thuộc gói này, và một phép cộng thứ hai ở trình duyệt là
+ * nguồn sự thật thứ hai cho cùng một con số. Dòng phạm vi riêng KHÔNG hiện gì,
+ * vì tổng của mọi người mua đứng cạnh một trần riêng là mời đọc sai. */
+function pcSharedUsed(ref, phamVi, dim){
+  if (phamVi !== 'shared') return '';
+  const dung = (_pcUsed || {})[ref];
+  if (dung == null) return '<div class="muted" style="font-size:11px;margin-top:6px">Cả đợt chưa rút gì</div>';
+  return '<div class="muted" style="font-size:11px;margin-top:6px">Cả đợt đã rút '+esc(quotaToInput(dung, dim))+'</div>';
 }
 function pcRefChanged(s, prefix){
   // Ô chọn hẹp hơn tên tệp đăng nhập nên chữ bị cắt; mã đầy đủ đi vào title để
@@ -976,9 +995,10 @@ function pcRefChanged(s, prefix){
 }
 function pcPeriodChanged(s, prefix){ const c = s.parentElement.querySelector('.'+prefix+'-period-custom'); if (c) c.style.display = s.value === 'custom' ? '' : 'none'; }
 function pcRemoveRow(rowID){ const row = document.getElementById(rowID); if (row) row.remove(); }
-function pcInit(prefix, creds){
+function pcInit(prefix, creds, used){
   const body = document.getElementById(prefix+'-rows');
   if (!body) return;
+  _pcUsed = used || {};
   body.innerHTML = '';
   (creds||[]).forEach(c => pcAddRow(prefix, c));
 }
@@ -1000,7 +1020,8 @@ function pcRead(prefix){
     const oChuKy = row.querySelector('.'+prefix+'-period');
     let gio = oChuKy.value === 'custom' ? parseInt(row.querySelector('.'+prefix+'-period-custom').value || '', 10) : parseInt(oChuKy.value, 10);
     if (!(gio >= 0)){ bad('Chu kỳ của trần phải là số giờ không âm', ref); return null; }
-    out.push({account_ref: ref, cap_dimension: dim, cap_amount: amount, cap_window_hours: gio});
+    const phamVi = row.querySelector('.'+prefix+'-scope').value;
+    out.push({account_ref: ref, cap_dimension: dim, cap_amount: amount, cap_window_hours: gio, cap_scope: phamVi});
   }
   return out;
 }
@@ -1888,7 +1909,7 @@ async function showPackageForm(id){
       + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Tạo gói mới, cho gói này ngừng bán' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
   qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
-  pcInit('pc', p.credentials);
+  pcInit('pc', p.credentials, p.cred_used);
 }
 async function savePackage(id){
   const q = qbRead('pk');

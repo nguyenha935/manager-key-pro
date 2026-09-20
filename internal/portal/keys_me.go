@@ -360,6 +360,12 @@ type credCapView struct {
 	CapAmount   int64  `json:"cap_amount"`
 	WindowHours int64  `json:"window_hours"`
 	PeriodLabel string `json:"period_label"`
+	// Shared nói trần này đếm CHUNG với mọi người mua khác của cùng gói.
+	//
+	// Phải nói ra: một trần 100 triệu token của riêng mình và một trần 100
+	// triệu chia với người khác là hai món hàng khác nhau, và con số trên màn
+	// hình giống nhau tới từng chữ số.
+	Shared bool `json:"shared"`
 }
 
 // windowView là một dòng hạn mức của gói đang bày bán.
@@ -393,7 +399,11 @@ func credViewsOf(creds []plans.Credential) []credView {
 		} else {
 			v.Count++
 		}
-		khoá := fmt.Sprintf("%s|%s|%d|%d", nhàCC, c.CapDimension, c.CapAmount, c.CapWindowHours)
+		// PHẠM VI NẰM TRONG KHOÁ GỘP. Thiếu nó thì một dòng trần riêng và một
+		// dòng trần chung có cùng đại lượng, cùng con số, cùng cửa sổ sẽ gộp
+		// thành MỘT dòng, và người mua đọc lời hứa của dòng bị bỏ.
+		khoá := fmt.Sprintf("%s|%s|%d|%d|%s", nhàCC, c.CapDimension, c.CapAmount,
+			c.CapWindowHours, plans.NormalizeScope(c.CapScope))
 		if đãCó[khoá] {
 			continue
 		}
@@ -404,6 +414,7 @@ func credViewsOf(creds []plans.Credential) []credView {
 			CapAmount:   c.CapAmount,
 			WindowHours: c.CapWindowHours,
 			PeriodLabel: plans.PeriodLabel(c.CapWindowHours),
+			Shared:      plans.NormalizeScope(c.CapScope) == plans.ScopeShared,
 		})
 	}
 	sort.Strings(thứTự)

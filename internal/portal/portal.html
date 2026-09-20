@@ -768,8 +768,12 @@ function credBlock(p){
   return '<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">'
     + list.map(c => '<div style="font-size:12px"><b>'+esc(c.provider)+'</b> <span class="muted">'
         + (c.whole_provider ? 'cả nhà cung cấp' : fmtInt(c.count)+' credential')+'</span>'
+        /* Phạm vi phải nói ra, không để người mua tự suy: một trần của riêng
+         * mình và một trần chia với mọi người mua khác hiện lên giống nhau tới
+         * từng chữ số, mà đó là hai món hàng khác nhau. */
         + (c.caps||[]).map(k => '<div class="muted" style="font-size:11.5px">Gói dùng tối đa '
-            + fmtQuota(k.cap_amount, k.dimension)+' '+esc(k.unit_label)+' · '+esc(k.period_label)+'</div>').join('')
+            + fmtQuota(k.cap_amount, k.dimension)+' '+esc(k.unit_label)+' · '+esc(k.period_label)
+            + (k.shared ? ' · dùng chung với người mua khác' : '')+'</div>').join('')
         + '</div>').join('')
     + '</div>';
 }

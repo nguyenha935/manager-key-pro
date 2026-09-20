@@ -46,6 +46,16 @@ BUILD_ID=$(file "$OUT" | grep -oE 'BuildID\[sha1\]=[0-9a-f]+' | cut -d= -f2 || e
 GO_VERSION=$("$GO" version | awk '{print $3}')
 SCHEMA_VERSION=$(grep -oP '"schema_version": \K\d+' internal/plugin/main.go | head -1)
 ABI_VERSION=$(grep -oP 'const abiVersion uint32 = \K\d+' internal/plugin/main.go | head -1)
+# Bậc TỆP DỮ LIỆU mà bản dựng này đọc được. Khác hẳn plugin_schema_version ở
+# trên: cái kia là phiên bản giao diện với máy chủ, cái này là phiên bản lược đồ
+# SQLite.
+#
+# Có mặt vì bậc lược đồ là MỘT CHIỀU: một .so chỉ biết bậc N mở tệp bậc N+1 sẽ
+# từ chối khởi động (ErrSchemaMismatch trong internal/store/db.go). Không ghi
+# con số này thì scripts/rollback-plugin không có cách nào biết bản nó sắp đặt
+# lại có đọc nổi tệp đang có hay không, và một lần lùi bình thường trở thành một
+# lần dừng dịch vụ.
+DB_SCHEMA_VERSION=$(grep -oP 'const SchemaVersion = \K\d+' internal/store/db.go | head -1)
 
 MANIFEST="$OUT.manifest.json"
 cat > "$MANIFEST" <<JSON
@@ -61,7 +71,8 @@ cat > "$MANIFEST" <<JSON
   "artifact_sha256": "$ARTIFACT_SHA",
   "build_id_sha1": "$BUILD_ID",
   "plugin_abi_version": ${ABI_VERSION:-0},
-  "plugin_schema_version": ${SCHEMA_VERSION:-0}
+  "plugin_schema_version": ${SCHEMA_VERSION:-0},
+  "db_schema_version": ${DB_SCHEMA_VERSION:-0}
 }
 JSON
 

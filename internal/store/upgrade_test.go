@@ -461,3 +461,92 @@ func TestNangCapV12LenV13(t *testing.T) {
 		t.Fatalf("tên gói cũ = %q (%v), muốn gói cũ", tên, err)
 	}
 }
+
+// TestNangCapV13LenV14 canh bậc mở trần CHUNG CHO CẢ ĐỢT BÁN.
+//
+// Phép kiểm quan trọng nhất ở đây KHÔNG phải "cột có mặt": nó là "dòng đã khai
+// trước bậc này vẫn đếm riêng từng người mua". Một bậc lược đồ được thêm nghĩa,
+// nhưng không được đổi nghĩa của dữ liệu đã có, và ở đây đổi nghĩa là biến mọi
+// trần riêng của mọi gói đang bán thành trần chung, tức bán ít hơn đã hứa.
+func TestNangCapV13LenV14(t *testing.T) {
+	path := t.TempDir() + "/v13.db"
+	db, errOpen := Open(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO packages (id, name, description, price_credit, duration_days,
+			allowed_models, rpm, visible, created_at)
+		VALUES ('pkg1', 'gói bậc 13', '', 1000, 30, '[]', 60, 1, 1)`); err != nil {
+		t.Fatalf("gieo gói: %v", err)
+	}
+	// Dòng credential gieo TRƯỚC khi hạ bậc, để nó là một hàng thật của bậc 13.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO package_credentials (package_id, account_ref, cap_dimension,
+			cap_amount, cap_window_hours, created_at)
+		VALUES ('pkg1', 'claude:claude:apikey:abc123', 'token', 1000000, 0, 1)`); err != nil {
+		t.Fatalf("gieo dòng credential: %v", err)
+	}
+	for _, step := range []string{
+		// Chỉ mục rời trước cột, đúng thứ tự mà SQLite đòi.
+		`DROP INDEX IF EXISTS idx_kp_package`,
+		`ALTER TABLE package_credentials DROP COLUMN cap_scope`,
+		`UPDATE schema_meta SET version = 13 WHERE id = 1`,
+	} {
+		if _, err := db.SQL().Exec(step); err != nil {
+			t.Fatalf("dựng tệp v13: %v\n%s", err, step)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, errOpen = Open(path)
+	if errOpen != nil {
+		t.Fatalf("mở và nâng cấp v13 lên v14: %v", errOpen)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.SQL().QueryRow(
+		`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản = %d (%v), muốn %d", version, err, SchemaVersion)
+	}
+
+	// NGHĨA CŨ GIỮ NGUYÊN: hàng của bậc 13 phải đếm riêng từng người mua.
+	var phạmVi string
+	if err := db.SQL().QueryRow(
+		`SELECT cap_scope FROM package_credentials WHERE package_id = 'pkg1'`).Scan(&phạmVi); err != nil {
+		t.Fatalf("đọc phạm vi trần: %v", err)
+	}
+	if phạmVi != "per_buyer" {
+		t.Fatalf("phạm vi của hàng bậc 13 = %q, muốn per_buyer", phạmVi)
+	}
+
+	// Phạm vi chung ghi được.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO package_credentials (package_id, account_ref, cap_dimension,
+			cap_amount, cap_window_hours, cap_scope, created_at)
+		VALUES ('pkg1', 'codex', 'request', 500, 24, 'shared', 1)`); err != nil {
+		t.Fatalf("ghi dòng phạm vi chung: %v", err)
+	}
+
+	// Chỉ mục của đường đọc chung phải có mặt: thiếu nó thì mỗi lượt qua cổng
+	// gói là một lần quét trọn bảng grant, và đó là một lỗi chỉ đo được bằng
+	// thời gian chứ không bằng một câu trả lời sai.
+	//
+	// PHÉP NÀY CANH SỰ CÓ MẶT, KHÔNG CANH AI TẠO RA NÓ — nói rõ để không ai đọc
+	// quá. Chỉ mục do tệp lược đồ dựng, và tệp lược đồ chạy sau chuỗi nâng cấp,
+	// nên một câu tạo chỉ mục đặt trong hàm nâng cấp KHÔNG làm phép này đỏ khi
+	// bị gỡ (đã thử: xanh) — vì thế câu ấy đã được bỏ khỏi bậc 14. Phép này đỏ
+	// khi chỉ mục vắng khỏi TỆP LƯỢC ĐỒ (đã thử: đỏ), tức khi một bản dọn dẹp
+	// về sau gỡ nó mà không ai nhận ra cổng gói đang đọc qua đó.
+	var sốChỉMục int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'idx_kp_package'`).Scan(&sốChỉMục); err != nil {
+		t.Fatalf("đếm chỉ mục: %v", err)
+	}
+	if sốChỉMục != 1 {
+		t.Fatalf("chỉ mục idx_kp_package đếm được %d, muốn 1", sốChỉMục)
+	}
+}

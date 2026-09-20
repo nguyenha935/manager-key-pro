@@ -610,7 +610,8 @@ const cotCred = await page.evaluate(() =>
 ok('bảng credential của gói có đủ 6 cột', cotCred.length === 6, JSON.stringify(cotCred));
 ok('cột credential của gói đúng tên đã chốt',
    JSON.stringify(cotCred) === JSON.stringify(
-     ['Credential', 'Đại lượng đo', 'Hạn mức', 'Chu kỳ', 'Hạn mức còn lại', '']),
+     ['Credential', 'Đại lượng đo', 'Hạn mức · Phạm vi trần', 'Chu kỳ',
+      'Hạn mức còn lại', '']),
    JSON.stringify(cotCred));
 ok('bảng credential mở ra RỖNG với gói mới',
    (await page.$$('#pc-rows tr')).length === 0);
@@ -661,6 +662,34 @@ ok('có trần rồi thì bảng trả đúng một dòng đủ trường',
    Array.isArray(đọcRa) && đọcRa.length === 1 && đọcRa[0].cap_amount === 5000
    && đọcRa[0].cap_window_hours === 24 && đọcRa[0].account_ref === đãChọn,
    JSON.stringify(đọcRa));
+
+/* PHẠM VI TRẦN trên trang đã vẽ.
+ *
+ * Mặc định phải là "riêng từng người mua": một dòng vừa thêm mà mặc định là
+ * dùng chung thì người vận hành bán một tài khoản chia cho nhiều người mà
+ * không hề chọn điều đó. */
+const ôPhạmVi = await page.evaluate(() => {
+  const s = document.querySelector('.pc-scope');
+  return s ? {giáTrị: s.value, mục: [...s.options].map(o => o.value),
+              rộng: Math.round(s.getBoundingClientRect().width)} : null;
+});
+ok('ô Phạm vi trần có đúng hai lựa chọn đã chốt',
+   !!ôPhạmVi && JSON.stringify(ôPhạmVi.mục) === JSON.stringify(['per_buyer', 'shared']),
+   JSON.stringify(ôPhạmVi && ôPhạmVi.mục));
+ok('dòng mới mặc định đếm riêng từng người mua',
+   !!ôPhạmVi && ôPhạmVi.giáTrị === 'per_buyer', ôPhạmVi && ôPhạmVi.giáTrị);
+ok('ô Phạm vi trần đủ rộng để đọc', !!ôPhạmVi && ôPhạmVi.rộng >= 90,
+   (ôPhạmVi ? ôPhạmVi.rộng : -1) + 'px');
+
+/* Và phạm vi phải ĐI VÀO thân yêu cầu. Ô chọn vẽ đúng mà pcRead bỏ nó thì máy
+ * chủ nhận rỗng, tức mọi lựa chọn dùng chung lặng lẽ thành đếm riêng. */
+const đọcPhạmVi = await page.evaluate(() => {
+  document.querySelector('.pc-scope').value = 'shared';
+  return pcRead('pc');
+});
+ok('phạm vi đã chọn đi vào thân yêu cầu',
+   Array.isArray(đọcPhạmVi) && đọcPhạmVi.length === 1 && đọcPhạmVi[0].cap_scope === 'shared',
+   JSON.stringify(đọcPhạmVi && đọcPhạmVi[0] && đọcPhạmVi[0].cap_scope));
 
 /* Ô Chu kỳ từng bị bóp đến mức chữ chồng lên mũi tra: cột Credential mang tên
  * tệp đăng nhập nên nội dung nội tại của nó dài gấp nhiều lần, và thuật toán

@@ -701,6 +701,101 @@ func upgradeV12ToV13(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// upgradeV13ToV14 mở trần CHUNG CHO CẢ ĐỢT BÁN trên một credential.
+//
+// Vì sao bậc này nhẹ, trong khi bản thiết kế trước đòi tách bộ đếm khỏi
+// key_packages: mục đích của tính năng là một tài khoản bên thứ ba mua dùng
+// không hết đem bán cho nhiều người, nên thứ phải dùng chung là QUOTA CỦA CÁI
+// TÀI KHOẢN ẤY, không phải hạn mức bán của gói. Trần trên credential đã có từ
+// bậc 13 và đã đo theo sổ chốt, nên "chung cho cả đợt bán" chỉ là ĐỔI TRỤC ĐO
+// từ một nhóm gói sang mọi nhóm gói của cùng một gói. Không bảng nào phải tách,
+// không khoá ngoại nào đổi đích, và hold_lines không bị chạm tới.
+//
+// MỘT GIAO DỊCH, và cột hỏi trước, đúng lý do đã ghi ở upgradeV12ToV13.
+//
+// Mặc định là 'per_buyer' vì đó là hành vi của bậc 13: mọi trần đã khai đều
+// đang đếm riêng từng người mua, và một bậc lược đồ không được đổi nghĩa của
+// dữ liệu đã có.
+func upgradeV13ToV14(ctx context.Context, db *sql.DB) error {
+	// MỘT bước, không hai. Chỉ mục idx_kp_package — đường đọc của phép đo chung
+	// — KHÔNG đứng ở đây: nó nằm trong tệp lược đồ, và tệp lược đồ chạy sau
+	// trọn chuỗi nâng cấp ở MỌI lần mở tệp dữ liệu. Đo được: bỏ câu tạo chỉ mục
+	// khỏi bậc này thì phép kiểm nâng cấp vẫn XANH, còn bỏ nó khỏi tệp lược đồ
+	// thì ĐỎ. Một câu lệnh không lần nào là câu duy nhất tạo ra kết quả là một
+	// câu dư.
+	steps := make([]string, 0, 1)
+
+	// HỎI BẢNG TRƯỚC, KHÔNG CHỈ HỎI CỘT. package_credentials do tệp lược đồ
+	// dựng, và tệp lược đồ chạy SAU trọn chuỗi nâng cấp; nên một tệp còn ở bậc
+	// 12 đi lên hôm nay sẽ qua đây khi bảng ấy chưa tồn tại. Đo được: phép kiểm
+	// nâng cấp v12 lên v13 chết ngay ở câu thêm cột.
+	//
+	// Bảng chưa có thì KHÔNG cần làm gì: tệp lược đồ chạy ngay sau sẽ dựng nó
+	// kèm sẵn cột phạm vi, với đúng mặc định ấy.
+	cóBảng, errTable := tableExists(ctx, db, "package_credentials")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v13 lên v14: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "package_credentials", "cap_scope")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps,
+				`ALTER TABLE package_credentials ADD COLUMN cap_scope TEXT NOT NULL DEFAULT 'per_buyer'`)
+		}
+	}
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v13 lên v14: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14 (%s): %w", step, err)
+		}
+	}
+
+	// Phạm vi lạ PHẢI rỗng trước khi bậc này chốt. Cột vừa thêm mang mặc định
+	// nên nó không thể lạ; phép kiểm có mặt vì bậc chạy lại được trên tệp đã
+	// có cột, và lúc đó giá trị là thứ người khác đã ghi.
+	if cóBảng {
+		var lạ int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM package_credentials WHERE cap_scope NOT IN ('per_buyer', 'shared')`,
+		).Scan(&lạ); err != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14 (kiểm phạm vi trần): %w", err)
+		}
+		if lạ != 0 {
+			return fmt.Errorf("nâng cấp v13 lên v14: %d dòng credential có phạm vi trần lạ", lạ)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 14 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v13 lên v14 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v13 lên v14: %w", err)
+	}
+	return nil
+}
+
+// tableExists hỏi SQLite một bảng đã tồn tại chưa.
+//
+// Cần thiết vì tệp lược đồ chạy SAU chuỗi nâng cấp: một bậc chạm tới bảng do
+// tệp lược đồ dựng phải chịu được ca bảng ấy chưa có mặt.
+func tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	var đếm int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		table).Scan(&đếm); err != nil {
+		return false, fmt.Errorf("hỏi bảng %s có tồn tại: %w", table, err)
+	}
+	return đếm > 0, nil
+}
+
 // columnExists hỏi SQLite một bảng đã có cột nào chưa.
 func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
 	rows, errQuery := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)

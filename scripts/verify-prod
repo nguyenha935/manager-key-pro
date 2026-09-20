@@ -33,6 +33,17 @@ info() {
 	printf '  .     %-56s %s\n' "$1" "$(q "$2")"
 }
 
+# cot_co hỏi tệp dữ liệu đã có một cột chưa.
+#
+# Cần vì kịch bản này chạy được trên CẢ tệp đang sống lẫn một bản chụp cũ, và
+# một phép kiểm nhắc tên cột chưa tồn tại làm SQLite hỏng ngay lúc phân tích
+# câu — hỏng TRỌN kịch bản, không phải một dòng đỏ. Tự hiệu chuẩn theo dữ liệu
+# như phép kiểm group_id không dùng được ở đây: ở đó cột đã có mặt, chỉ giá trị
+# là trống.
+cot_co() {
+	[ "$(q "SELECT COUNT(*) FROM pragma_table_info('$1') WHERE name = '$2';")" = "1" ]
+}
+
 echo "kiểm chứng $DB"
 echo
 echo "bất biến phải bằng 0:"
@@ -443,6 +454,35 @@ check "gói chờ xoá còn dòng đã xám không vướng giữ chỗ" \
 # bằng tay qua đường quản trị thì không kích nó, và lúc ấy hàng gói nằm lại tới
 # lượt quét định kỳ. Một con số khác 0 ở đây là BÌNH THƯỜNG trong cửa sổ ấy;
 # nó chỉ đáng nhìn khi đứng mãi không về 0.
+# Ba phép dưới đây đọc cap_scope, cột sinh ra ở bậc lược đồ 14. Bọc lại để
+# kịch bản còn chạy được trên một bản chụp bậc 13.
+if cot_co package_credentials cap_scope; then
+# Phạm vi trần là DANH SÁCH ĐÓNG hai giá trị. Một chuỗi lạ không làm câu SQL
+# nào hỏng: NormalizeScope chỉ đổi rỗng thành per_buyer, nên mọi giá trị lạ
+# khác rơi vào nhánh mặc định và ĐẾM RIÊNG. Tức một dòng lẽ ra dùng chung sẽ
+# lặng lẽ cho mỗi người mua cả trần của đợt bán.
+check "credential của gói có phạm vi trần lạ" \
+	"SELECT COUNT(*) FROM package_credentials
+	  WHERE cap_scope NOT IN ('per_buyer', 'shared');"
+
+# SỐ ĐO, không phải bất biến: bể chung cạn là chuyện bình thường của một gói
+# bán hết hạn mức tài khoản. Nó đáng nhìn vì lúc ấy gói vẫn nằm trên quầy với
+# nút mua bị chặn, và người vận hành nên cho nó ngừng bán hẳn.
+#
+# Chỉ đếm gói mà MỌI dòng credential đều là phạm vi chung: còn một dòng riêng
+# thì người mua mới bắt đầu từ 0 trên dòng ấy, nên gói chưa cạn. Đây là đúng
+# phép mà CredentialPoolDry và cổng gói đang dùng.
+info "gói đang bày mà mọi trần đều là chung" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.visible = 1 AND p.retired_at = 0 AND p.purge_at = 0
+	    AND EXISTS (SELECT 1 FROM package_credentials WHERE package_id = p.id)
+	    AND NOT EXISTS (SELECT 1 FROM package_credentials
+	                     WHERE package_id = p.id AND cap_scope <> 'shared');"
+
+info "dòng credential đếm chung cho cả đợt bán" \
+	"SELECT COUNT(*) FROM package_credentials WHERE cap_scope = 'shared';"
+fi
+
 info "gói chờ xoá đã hết dòng mà hàng gói còn" \
 	"SELECT COUNT(*) FROM packages p
 	  WHERE p.purge_at > 0

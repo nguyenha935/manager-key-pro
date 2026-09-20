@@ -33,15 +33,42 @@ type Credential struct {
 	CapDimension   string `json:"cap_dimension"`
 	CapAmount      int64  `json:"cap_amount"`
 	CapWindowHours int64  `json:"cap_window_hours"`
+	CapScope       string `json:"cap_scope"`
 	CreatedAt      int64  `json:"created_at"`
 }
 
-// ValidateCredentials canh HÌNH DẠNG của tập credential một gói khai.
+// Phạm vi đếm của một trần.
 //
-// Nó KHÔNG hỏi credential có thật trên máy chủ hay không. Phép hỏi ấy cần danh
-// mục credential, mà danh mục nằm ở bậc cao hơn gói này, nên nó thuộc về tuyến
-// quản trị — nơi nhập được cả hai. Chia như vậy để phép canh hình dạng chạy
-// được ở mọi chỗ, kể cả trong một giao dịch không có mạng.
+// ĐÂY LÀ CHỖ DIỄN ĐẠT MỤC ĐÍCH GỐC của tính năng: một tài khoản bên thứ ba mua
+// dùng không hết, đem bán cho nhiều người. Thứ phải dùng chung là quota của
+// CÁI TÀI KHOẢN ấy, nên trần chung gom phần đã rút của mọi người mua gói này
+// lại rồi so với một con số.
+const (
+	// ScopePerBuyer đếm riêng từng người mua. Đây là mặc định, và là nghĩa của
+	// một trần không khai gì.
+	ScopePerBuyer = "per_buyer"
+	// ScopeShared đếm chung cho cả đợt bán: mọi nhóm gói của cùng một gói cộng
+	// vào một con số.
+	ScopeShared = "shared"
+)
+
+// ValidScope nói một phạm vi đếm có nằm trong danh sách đóng không.
+func ValidScope(scope string) bool {
+	return scope == ScopePerBuyer || scope == ScopeShared
+}
+
+// NormalizeScope đưa một phạm vi rỗng về mặc định.
+//
+// Rỗng là thứ mọi hàng của bậc 13 mang, và mọi thân yêu cầu cũ không khai. Nó
+// phải có nghĩa là per_buyer ở ĐÚNG MỘT chỗ, nếu không mỗi đường gọi sẽ tự
+// đoán một kiểu.
+func NormalizeScope(scope string) string {
+	if strings.TrimSpace(scope) == "" {
+		return ScopePerBuyer
+	}
+	return strings.TrimSpace(scope)
+}
+
 // SplitRef tách một mục danh sách cho phép thành nhà cung cấp và mã
 // credential. Mã rỗng nghĩa là CẢ nhà cung cấp.
 //
@@ -63,6 +90,12 @@ func SplitRef(ref string) (string, string) {
 	return ref, ""
 }
 
+// ValidateCredentials canh HÌNH DẠNG của tập credential một gói khai.
+//
+// Nó KHÔNG hỏi credential có thật trên máy chủ hay không. Phép hỏi ấy cần danh
+// mục credential, mà danh mục nằm ở bậc cao hơn gói này, nên nó thuộc về tuyến
+// quản trị — nơi nhập được cả hai. Chia như vậy để phép canh hình dạng chạy
+// được ở mọi chỗ, kể cả trong một giao dịch không có mạng.
 func ValidateCredentials(creds []Credential) error {
 	if len(creds) > MaxCredentials {
 		return fmt.Errorf("một gói khai tối đa %d credential, đang có %d",
@@ -104,17 +137,20 @@ func ValidateCredentials(creds []Credential) error {
 			return fmt.Errorf("credential %q có cửa sổ trần %d giờ nằm ngoài khoảng cho phép (0 là trọn đời gói, tối đa %d giờ)",
 				ref, c.CapWindowHours, MaxWindowHours)
 		}
+		if !ValidScope(NormalizeScope(c.CapScope)) {
+			return fmt.Errorf("credential %q có phạm vi trần lạ %q", ref, c.CapScope)
+		}
 	}
 	return nil
 }
 
 const credentialColumns = `package_id, account_ref, cap_dimension, cap_amount,
-	cap_window_hours, created_at`
+	cap_window_hours, cap_scope, created_at`
 
 func scanCredential(row interface{ Scan(...any) error }) (Credential, error) {
 	var c Credential
 	if errScan := row.Scan(&c.PackageID, &c.AccountRef, &c.CapDimension,
-		&c.CapAmount, &c.CapWindowHours, &c.CreatedAt); errScan != nil {
+		&c.CapAmount, &c.CapWindowHours, &c.CapScope, &c.CreatedAt); errScan != nil {
 		return Credential{}, errScan
 	}
 	return c, nil
@@ -182,23 +218,30 @@ func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) erro
 	}
 	for _, c := range creds {
 		if _, errExec := tx.Exec(`INSERT INTO package_credentials
-			(package_id, account_ref, cap_dimension, cap_amount, cap_window_hours, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)`,
+			(package_id, account_ref, cap_dimension, cap_amount, cap_window_hours,
+			 cap_scope, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			packageID, strings.TrimSpace(c.AccountRef), c.CapDimension,
-			c.CapAmount, c.CapWindowHours, now); errExec != nil {
+			c.CapAmount, c.CapWindowHours, NormalizeScope(c.CapScope), now); errExec != nil {
 			return fmt.Errorf("thêm credential vào gói: %w", errExec)
 		}
 	}
 	return nil
 }
 
-// CredentialUsage đo phần MỘT NHÓM GÓI đã rút từ một credential, theo đúng
-// đại lượng và cửa sổ của trần mà gói đặt trên credential đó.
+// CredentialUsage đo phần đã rút từ một credential, theo đúng đại lượng, cửa
+// sổ và PHẠM VI của trần mà gói đặt trên credential đó.
 //
-// TRỤC LÀ group_id, KHÔNG PHẢI key_id, và đó là toàn bộ điểm của hàm này. Một
-// key giữ nhiều gói; nếu đo theo key thì hai gói ghim chung một credential sẽ
-// cộng phần của nhau, và gói nào bị tính trước sẽ chạm trần vì lượt gọi của
-// gói kia. Trần của gói là lời hứa của RIÊNG gói ấy.
+// HAI TRỤC, do cap_scope chọn, và đó là toàn bộ điểm của hàm này:
+//
+//   - per_buyer đo theo group_id. Một key giữ nhiều gói; nếu đo theo key thì
+//     hai gói ghim chung một credential sẽ cộng phần của nhau, và gói nào bị
+//     tính trước sẽ chạm trần vì lượt gọi của gói kia. Trần của gói là lời hứa
+//     của RIÊNG gói ấy với RIÊNG người mua ấy.
+//
+//   - shared đo theo package_id, gom MỌI nhóm gói của cùng một gói. Đây là
+//     lời hứa của gói với chính cái tài khoản bên thứ ba: tổng mức dùng của
+//     mọi người mua không vượt quota thật của tài khoản đó.
 //
 // Hình dạng khớp đo được trên dữ liệu đang chạy: settlements.provider giữ TÊN
 // nhà cung cấp ("claude", "antigravity"), còn settlements.auth_id giữ MÃ ĐẦY
@@ -210,9 +253,33 @@ func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) erro
 // Chỉ đếm lượt ĐÃ PHỤC VỤ và lượt BỊ NGẮT. Lượt đã hoàn (released) không rút
 // gì của gói, nên đếm nó là tính tiền một thứ không xảy ra.
 func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) {
-	if db == nil || strings.TrimSpace(groupID) == "" {
+	if db == nil {
 		return 0, nil
 	}
+	phạmVi := NormalizeScope(c.CapScope)
+
+	// Trục đo và tham số của nó. Trần chung THIẾU mã gói là lỗi, không phải
+	// một ca rơi về đếm riêng: rơi về đếm riêng khiến mỗi người mua được cả
+	// trần của đợt bán, tức bán quá đúng bằng số người mua, và không một dòng
+	// log nào nói ra. Thà từ chối lượt gọi.
+	var trục string
+	var tham []any
+	switch phạmVi {
+	case ScopeShared:
+		if strings.TrimSpace(c.PackageID) == "" {
+			return 0, fmt.Errorf("trần chung cho cả đợt bán của credential %s thiếu mã gói",
+				c.AccountRef)
+		}
+		trục = `group_id IN (SELECT group_id FROM key_packages WHERE package_id = ?)`
+		tham = []any{c.PackageID}
+	default:
+		if strings.TrimSpace(groupID) == "" {
+			return 0, nil
+		}
+		trục = `group_id = ?`
+		tham = []any{groupID}
+	}
+
 	cột := "COALESCE(SUM(total_tokens), 0)"
 	switch c.CapDimension {
 	case DimensionRequest:
@@ -226,17 +293,17 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 	}
 	nhàCC, mã := SplitRef(c.AccountRef)
 	câu := `SELECT ` + cột + ` FROM settlements
-		 WHERE group_id = ? AND settled_at >= ? AND kind IN ('served', 'interrupted')
+		 WHERE ` + trục + ` AND settled_at >= ? AND kind IN ('served', 'interrupted')
 		   AND provider = ?`
-	tham := []any{groupID, từ, nhàCC}
+	tham = append(tham, từ, nhàCC)
 	if mã != "" {
 		câu += ` AND auth_id = ?`
 		tham = append(tham, mã)
 	}
 	var dùng int64
 	if err := db.SQL().QueryRow(câu, tham...).Scan(&dùng); err != nil {
-		return 0, fmt.Errorf("đọc phần nhóm %s đã rút từ credential %s: %w",
-			groupID, c.AccountRef, err)
+		return 0, fmt.Errorf("đọc phần đã rút từ credential %s (phạm vi %s): %w",
+			c.AccountRef, phạmVi, err)
 	}
 	return dùng, nil
 }
@@ -251,6 +318,11 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 // Đây KHÔNG phải một chỗ hở mới: trần ở tầng key (BindingUsage) đo theo đúng
 // cách ấy và đã chạy như thế từ đầu. Muốn chặt hơn thì phải đếm ở phần giữ
 // chỗ, tức đổi trục của bảng holds, và việc đó chưa có số đo nào đòi.
+//
+// Với trần CHUNG cho cả đợt bán, độ xấp xỉ ấy lớn hơn đúng bằng số người mua
+// đang gọi cùng lúc, vì mỗi người là một lượt đang bay. Nói ra để người vận
+// hành đặt trần chung thấp hơn quota thật của tài khoản một quãng, thay vì đặt
+// sát rồi tưởng hệ sẽ chặn đúng ở con số ấy.
 func CredentialHasRoom(db *store.DB, groupID string, c Credential) (bool, error) {
 	dùng, err := CredentialUsage(db, groupID, c)
 	if err != nil {

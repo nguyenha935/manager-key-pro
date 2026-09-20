@@ -197,6 +197,11 @@ type packageRow struct {
 	// xoá: bao nhiêu grant mất ngay, bao nhiêu còn chạy tới khi cạn.
 	GrantsLive int `json:"grants_live"`
 	GrantsGrey int `json:"grants_grey"`
+	// CredUsed là phần đã rút của trần CHUNG cho cả đợt bán, theo từng mã
+	// credential. Chỉ có mặt cho dòng phạm vi chung: trần riêng từng người mua
+	// không có một con số chung nào để bày, và bày tổng của mọi người mua cạnh
+	// một trần riêng là mời đọc sai.
+	CredUsed map[string]int64 `json:"cred_used,omitempty"`
 }
 
 // đọcGóiKèmDòng gom ba thứ luôn hiện cùng nhau: thân gói, dòng hạn mức, và tập
@@ -215,8 +220,24 @@ func đọcGóiKèmDòng(a *App, p plans.Package) (packageRow, error) {
 	if errCounts != nil {
 		return packageRow{}, errCounts
 	}
+	// Phần đã rút của trần chung. Đo từng dòng vì mỗi dòng có đại lượng và cửa
+	// sổ riêng, nên không có một câu gộp nào trả đúng cả bộ.
+	var đãDùng map[string]int64
+	for _, c := range creds {
+		if plans.NormalizeScope(c.CapScope) != plans.ScopeShared {
+			continue
+		}
+		dùng, errUsage := plans.CredentialUsage(a.DB, "", c)
+		if errUsage != nil {
+			return packageRow{}, errUsage
+		}
+		if đãDùng == nil {
+			đãDùng = make(map[string]int64, len(creds))
+		}
+		đãDùng[c.AccountRef] = dùng
+	}
 	return packageRow{Package: p, Windows: windows, Credentials: creds,
-		GrantsLive: sống, GrantsGrey: xám}, nil
+		GrantsLive: sống, GrantsGrey: xám, CredUsed: đãDùng}, nil
 }
 
 func packagesList(a *App, c *Ctx) (any, error) {
@@ -270,6 +291,7 @@ type credInput struct {
 	CapDimension   string `json:"cap_dimension"`
 	CapAmount      int64  `json:"cap_amount"`
 	CapWindowHours int64  `json:"cap_window_hours"`
+	CapScope       string `json:"cap_scope"`
 }
 
 func (in packageInput) toCredentials(packageID string) []plans.Credential {
@@ -278,7 +300,7 @@ func (in packageInput) toCredentials(packageID string) []plans.Credential {
 		out = append(out, plans.Credential{
 			PackageID: packageID, AccountRef: c.AccountRef,
 			CapDimension: c.CapDimension, CapAmount: c.CapAmount,
-			CapWindowHours: c.CapWindowHours,
+			CapWindowHours: c.CapWindowHours, CapScope: c.CapScope,
 		})
 	}
 	return out

@@ -143,6 +143,14 @@ const VOCAB = [
   // chính plugin này dò và lưu nó; và cột hiện phần CÒN LẠI chứ không hiện một
   // con số nguồn.
   'Hạn mức còn lại',
+  // Ô HAI DỮ KIỆN, đặt tên bằng dấu '·' cho CẢ HAI theo đúng quy ước ở đầu tệp.
+  // Ô chứa con số của trần VÀ lựa chọn trần ấy đếm riêng từng người mua hay
+  // đếm chung cho cả đợt bán; lấy một nửa làm tên là bỏ nửa kia.
+  //
+  // Hai dữ kiện đứng chung một ô vì phạm vi là thuộc tính CỦA trần, và vì đo
+  // được: tách thành cột thứ bảy làm ô Chu kỳ bên cạnh co còn 56px, dưới sàn
+  // đọc được mà gate giao diện đặt ở 90px.
+  'Hạn mức · Phạm vi trần',
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời

@@ -185,6 +185,15 @@ CREATE TABLE IF NOT EXISTS package_credentials (
     cap_amount       INTEGER NOT NULL CHECK (cap_amount > 0),
     -- 0 là trọn đời gói, khác 0 là số giờ của cửa sổ đo.
     cap_window_hours INTEGER NOT NULL DEFAULT 0 CHECK (cap_window_hours >= 0),
+    -- per_buyer | shared: trần này đếm riêng từng người mua, hay đếm chung cho
+    -- cả đợt bán.
+    --
+    -- Đây là chỗ diễn đạt "một tài khoản bên thứ ba mua dùng không hết, bán cho
+    -- nhiều người": shared cộng phần đã rút của MỌI người mua gói này lại rồi
+    -- so với một trần, nên tổng mức dùng không vượt quota thật của tài khoản.
+    -- per_buyer là hành vi của bậc 13 và là mặc định, vì nó là điều một trần
+    -- không khai gì có nghĩa.
+    cap_scope        TEXT NOT NULL DEFAULT 'per_buyer',
     created_at       INTEGER NOT NULL,
     PRIMARY KEY (package_id, account_ref)
 );
@@ -272,6 +281,15 @@ CREATE TABLE IF NOT EXISTS key_packages (
     -- Đặt khi admin xoá gói mà grant còn dùng được: cạn thì tự xoá.
     purge_on_exhaust INTEGER NOT NULL DEFAULT 0
 );
+-- Trần chung cho cả đợt bán đo bằng cách gom mọi nhóm gói của MỘT gói, nên
+-- đường đọc là key_packages theo package_id. Không có chỉ mục này thì mỗi lượt
+-- qua cổng gói là một lần quét trọn bảng grant.
+--
+-- Đứng ở ĐÂY, cạnh các chỉ mục khác của chính bảng này, chứ không cạnh bảng
+-- package_credentials nơi cột phạm vi được khai: tệp lược đồ chạy tuần tự, và
+-- một chỉ mục đặt trước bảng nó trỏ tới làm mọi lần mở tệp dữ liệu MỚI chết
+-- ngay ở bước áp lược đồ.
+CREATE INDEX IF NOT EXISTS idx_kp_package ON key_packages(package_id);
 CREATE INDEX IF NOT EXISTS idx_keypkg_key ON key_packages(key_id, group_priority, group_id);
 CREATE INDEX IF NOT EXISTS idx_keypkg_user ON key_packages(user_id);
 

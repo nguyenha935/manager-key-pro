@@ -21,8 +21,47 @@ PORTAL_HEALTH=${PORTAL_HEALTH:-http://127.0.0.1:8788/health}
 
 TARGET=${1:?dùng: rollback-plugin --prev | rollback-plugin <commit|tag>}
 
+DB=${DB:-/root/cliproxyapi/mkp.db}
+SQLQ="$ROOT/scripts/sqlq"
+
+# canh_bac_luoc_do từ chối một lần lùi mà bản đích KHÔNG đọc nổi tệp dữ liệu.
+#
+# VÌ SAO PHẢI CHẶN Ở ĐÂY: bậc lược đồ là một chiều. Kịch bản này chỉ phục hồi
+# tệp .so; nó không phục hồi tệp dữ liệu, và không có cách nào hạ bậc. Một .so
+# biết bậc 13 mở tệp bậc 14 sẽ trả ErrSchemaMismatch rồi dừng, nên lệnh lùi -
+# thứ người ta gõ khi đang có sự cố - sẽ biến một sự cố thành một lần dừng hẳn
+# dịch vụ. Thà đỏ ngay và nói ra đường đi đúng.
+#
+# $1 = bậc bản đích đọc được, rỗng nghĩa là bản dựng cũ hơn trường này.
+canh_bac_luoc_do() {
+	local bac_dich=$1 bac_tep
+	bac_tep=$("$SQLQ" "$DB" "SELECT version FROM schema_meta WHERE id = 1;" 2>/dev/null || echo "")
+	[ -n "$bac_tep" ] || { echo "== không đọc được bậc lược đồ của $DB, dừng" >&2; exit 1; }
+
+	if [ -z "$bac_dich" ] || [ "$bac_dich" = "0" ]; then
+		echo "== bản đích dựng trước khi manifest ghi bậc lược đồ, không tự kiểm được."
+		echo "   Tệp dữ liệu đang ở bậc $bac_tep. Nếu bản đích chỉ đọc bậc thấp hơn,"
+		echo "   nó sẽ KHÔNG khởi động được, và phải phục hồi tệp dữ liệu từ bản chụp."
+		printf '   Vẫn lùi? [y/N] '
+		read -r answer
+		[ "$answer" = "y" ] || { echo "dừng."; exit 1; }
+		return 0
+	fi
+
+	if [ "$bac_tep" -gt "$bac_dich" ]; then
+		echo "== TỪ CHỐI LÙI: tệp dữ liệu ở bậc $bac_tep, bản đích chỉ đọc bậc $bac_dich." >&2
+		echo "   Bản đích sẽ dừng ngay lúc khởi động (ErrSchemaMismatch)." >&2
+		echo "   Đường đi đúng: phục hồi tệp dữ liệu từ bản chụp chụp TRƯỚC bậc $bac_tep," >&2
+		echo "   rồi mới lùi .so. Bản chụp nằm cạnh tệp dữ liệu, ví dụ:" >&2
+		ls -1t /root/mkp-truoc-bac*.db 2>/dev/null | head -3 | sed 's/^/     /' >&2
+		exit 1
+	fi
+	echo "== bậc lược đồ đạt: tệp $bac_tep, bản đích đọc được $bac_dich"
+}
+
 if [ "$TARGET" = "--prev" ]; then
 	[ -f "$LIVE.prev" ] || { echo "không có $LIVE.prev để lùi về" >&2; exit 1; }
+	canh_bac_luoc_do "$(grep -oP '"db_schema_version": \K\d+' "$LIVE.manifest.json.prev" 2>/dev/null | head -1)"
 	echo "== lùi về bản trước: $(sha256sum "$LIVE.prev" | cut -c1-16)"
 	cp -a "$LIVE.prev" "$LIVE.staging.$$"
 	[ -f "$LIVE.manifest.json.prev" ] && cp -a "$LIVE.manifest.json.prev" "$LIVE.manifest.json"
@@ -48,5 +87,10 @@ legacy-snapshot-*)
 	[ "$answer" = "y" ] || { echo "dừng."; exit 1; }
 	;;
 esac
+
+# Đường lùi về một mốc bất kỳ dựng lại từ mã nguồn, nên bậc đọc được lấy từ
+# chính mã nguồn tại mốc đó, không từ manifest nào.
+canh_bac_luoc_do "$(git -C "$ROOT" show "$TARGET:internal/store/db.go" 2>/dev/null \
+	| grep -oP 'const SchemaVersion = \K\d+' | head -1)"
 
 exec "$ROOT/scripts/deploy-plugin" --ref "$TARGET"

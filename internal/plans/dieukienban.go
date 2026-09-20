@@ -73,7 +73,54 @@ func CanSell(db *store.DB, pkg Package, userID string, now int64) error {
 			return SellBlock{Reason: "bạn đã mua hết số lượt cho phép của gói này"}
 		}
 	}
+	// Bể chung của cả đợt bán đã cạn thì gói không còn gì để bán: mọi lượt gọi
+	// của một key mua mới sẽ bị cổng gói từ chối ngay. Đặt CUỐI vì đây là phép
+	// duy nhất phải đọc sổ chốt.
+	cạn, errDry := CredentialPoolDry(db, pkg.ID)
+	if errDry != nil {
+		return errDry
+	}
+	if cạn {
+		return SellBlock{Reason: "gói đã dùng hết hạn mức chung của cả đợt bán"}
+	}
 	return nil
+}
+
+// CredentialPoolDry nói tập credential của một gói đã hết chỗ CHƯA, xét theo
+// đúng phạm vi của từng trần.
+//
+// Trả false cho gói không ghim credential nào: gói ấy không hứa credential nào,
+// nên không có bể nào để cạn.
+//
+// Vì sao "không dòng nào còn chỗ" chứ không phải "có một dòng cạn": gói hứa cho
+// dùng cả tập, và cổng gói rơi sang credential khác của chính gói khi một
+// credential chạm trần. Chặn bán vì một dòng cạn là chặn một gói vẫn phục vụ
+// được. Đây là đúng phép mà xétMộtNhóm ở cổng gói đang dùng, và hai chỗ phải
+// nói cùng một câu, nếu không quầy sẽ mời mua một gói mà cổng sẽ từ chối.
+//
+// Một dòng trần RIÊNG từng người mua là đủ để gói còn bán được: người mua mới
+// bắt đầu từ 0 trên dòng ấy, nên nó không bao giờ cạn theo đợt bán.
+func CredentialPoolDry(db *store.DB, packageID string) (bool, error) {
+	creds, errList := ListCredentials(db, packageID)
+	if errList != nil {
+		return false, errList
+	}
+	if len(creds) == 0 {
+		return false, nil
+	}
+	for _, c := range creds {
+		if NormalizeScope(c.CapScope) != ScopeShared {
+			return false, nil
+		}
+		cònChỗ, errRoom := CredentialHasRoom(db, "", c)
+		if errRoom != nil {
+			return false, errRoom
+		}
+		if cònChỗ {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func đếmĐơnĐãTrả(db *store.DB, packageID, userID string) (int64, error) {
