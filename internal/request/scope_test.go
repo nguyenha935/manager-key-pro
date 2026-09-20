@@ -2,6 +2,7 @@ package request
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -44,29 +45,95 @@ func TestTenTieuDeDocDuocBatKeChuHoaChuThuong(t *testing.T) {
 	}
 }
 
-func TestVePhamViBiSuaThiKhongDuocTin(t *testing.T) {
-	vé := BuildScope(Scope{RequestID: "req-2", GroupID: "grp-2"})
+// TestVePhamViBiSuaThiKhongDuocTin phá vé ở CẢ HAI phần và ở BA vị trí.
+//
+// Bản trước chỉ đổi ký tự CUỐI, và nó đỏ ngẫu nhiên khoảng một phần mười sáu
+// lượt chạy. Lý do đo được: chữ ký 32 byte mã hoá thành 43 ký tự base64 không
+// đệm là 258 bit, nên ký tự cuối mang hai BIT DƯ mà bộ giải mã mặc định bỏ
+// qua; ký tự cuối tình cờ là 'A' thì đổi sang 'B' giải mã ra đúng 32 byte cũ
+// và vé sửa rồi vẫn hợp lệ. Khoá sinh mới mỗi lần chạy nên ký tự cuối đổi theo.
+//
+// Nay có hai lớp giữ: ParseScope giải mã bằng Strict() nên bit dư khác 0 bị từ
+// chối ngay, và phép kiểm này đổi cả ký tự ĐẦU — nơi mọi bit đều có nghĩa —
+// trên NHIỀU vé, nên nó không còn phụ thuộc hình dạng của một chữ ký duy nhất.
+// TestVeMangBitDuKhacKhongBiTuChoi là phép kiểm TẤT ĐỊNH của Strict().
+//
+// Phép kiểm phá vé ở trên đổi ký tự cuối trên 32 vé, nên nó bắt được lớp lỗi
+// này theo XÁC SUẤT (khoảng 87% lượt chạy). Phép này bắt nó mọi lượt: nó dựng
+// thẳng ca cần chặn thay vì chờ gặp.
+//
+// Bảng base64url xếp theo chỉ số 0..63, và ký tự CUỐI của một chuỗi 43 ký tự
+// chỉ mang 4 bit có nghĩa, nên mọi ký tự cuối do BuildScope sinh đều có chỉ số
+// chia hết cho 4. Cộng 1 vào chỉ số ấy đặt một bit DƯ lên 1: chuỗi khác đi một
+// ký tự, mà bộ giải mã mặc định vẫn trả về ĐÚNG 32 byte cũ — tức vé sửa rồi
+// qua được hmac.Equal. Strict() từ chối ngay ở bước giải mã.
+func TestVeMangBitDuKhacKhongBiTuChoi(t *testing.T) {
+	const bảng = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+	vé := BuildScope(Scope{RequestID: "req-bit-dư", GroupID: "grp-bit-dư"})
 	dấu := strings.IndexByte(vé, '.')
 	if dấu <= 0 {
 		t.Fatalf("vé không đúng hình dạng: %q", vé)
 	}
+	ký := vé[dấu+1:]
+	chỉSố := strings.IndexByte(bảng, ký[len(ký)-1])
+	if chỉSố < 0 {
+		t.Fatalf("ký tự cuối %q không nằm trong bảng base64url", ký[len(ký)-1])
+	}
+	if chỉSố%4 != 0 {
+		t.Fatalf("ký tự cuối có chỉ số %d không chia hết cho 4: giả định về bit dư sai", chỉSố)
+	}
 
-	đổiKýTựCuối := func(s string) string {
+	hỏng := vé[:dấu+1] + ký[:len(ký)-1] + string(bảng[chỉSố+1])
+	if hỏng == vé {
+		t.Fatalf("vé phá xong vẫn y nguyên, phép kiểm không phá được gì")
+	}
+	if _, ok := ParseScope(map[string][]string{ScopeHeader: {hỏng}}); ok {
+		t.Fatalf("vé mang bit dư khác 0 mà vẫn được tin: bộ giải mã đang bỏ qua bit dư")
+	}
+}
+
+func TestVePhamViBiSuaThiKhongDuocTin(t *testing.T) {
+	đổi := func(s string, i int) string {
 		b := []byte(s)
-		if b[len(b)-1] == 'A' {
-			b[len(b)-1] = 'B'
+		if b[i] == 'A' {
+			b[i] = 'B'
 		} else {
-			b[len(b)-1] = 'A'
+			b[i] = 'A'
 		}
 		return string(b)
 	}
 
-	for tên, hỏng := range map[string]string{
-		"sửa chữ ký": vé[:dấu+1] + đổiKýTựCuối(vé[dấu+1:]),
-		"sửa thân":   đổiKýTựCuối(vé[:dấu]) + vé[dấu:],
-	} {
-		if _, ok := ParseScope(map[string][]string{ScopeHeader: {hỏng}}); ok {
-			t.Fatalf("%s mà vẫn được tin", tên)
+	// Nhiều vé trong MỘT lần chạy: mỗi mã request cho một chữ ký khác, nên bộ
+	// kiểm phủ nhiều ký tự cuối thay vì trông vào một cái.
+	for lần := 0; lần < 32; lần++ {
+		vé := BuildScope(Scope{
+			RequestID: fmt.Sprintf("req-%d", lần),
+			GroupID:   fmt.Sprintf("grp-%d", lần),
+		})
+		dấu := strings.IndexByte(vé, '.')
+		if dấu <= 0 {
+			t.Fatalf("vé không đúng hình dạng: %q", vé)
+		}
+		thân, ký := vé[:dấu], vé[dấu+1:]
+
+		hỏng := map[string]string{
+			"sửa ký tự đầu của chữ ký":  thân + "." + đổi(ký, 0),
+			"sửa ký tự đầu của thân":    đổi(thân, 0) + "." + ký,
+			"sửa ký tự giữa của chữ ký": thân + "." + đổi(ký, len(ký)/2),
+			"sửa ký tự cuối của chữ ký": thân + "." + đổi(ký, len(ký)-1),
+		}
+		for tên, v := range hỏng {
+			if _, ok := ParseScope(map[string][]string{ScopeHeader: {v}}); ok {
+				t.Fatalf("vé %d: %s mà vẫn được tin", lần, tên)
+			}
+		}
+
+		// Và vé NGUYÊN VẸN phải vẫn được tin: một phép chặn nghiêm hơn mà
+		// chặn luôn vé thật thì nó tắt cả tính năng.
+		got, ok := ParseScope(map[string][]string{ScopeHeader: {vé}})
+		if !ok || got.RequestID != fmt.Sprintf("req-%d", lần) {
+			t.Fatalf("vé %d nguyên vẹn mà không được tin (ok=%v, %+v)", lần, ok, got)
 		}
 	}
 }

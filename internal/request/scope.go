@@ -110,7 +110,16 @@ func ParseScope(headers map[string][]string) (Scope, bool) {
 	if dấu <= 0 || dấu == len(raw)-1 {
 		return Scope{}, false
 	}
-	enc := base64.RawURLEncoding
+	// Strict() CHỨ KHÔNG phải bộ giải mã mặc định, và đây là một phép chặn.
+	//
+	// Chữ ký HMAC-SHA256 dài 32 byte, tức 256 bit, mã hoá thành 43 ký tự
+	// base64 không đệm là 258 bit. Hai bit cuối là BIT DƯ, và bộ giải mã mặc
+	// định của Go lặng lẽ bỏ chúng. Đo được: một chữ ký có ký tự cuối 'A' đổi
+	// thành 'B' giải mã ra ĐÚNG 32 byte cũ, nên vé sửa rồi vẫn qua hmac.Equal.
+	//
+	// Một vé có bit dư khác 0 không bao giờ do BuildScope sinh ra, nên nó là
+	// một vé đã bị ai đó chạm vào. Strict() từ chối nó ngay ở bước giải mã.
+	enc := base64.RawURLEncoding.Strict()
 	thân, errThân := enc.DecodeString(raw[:dấu])
 	if errThân != nil {
 		return Scope{}, false
