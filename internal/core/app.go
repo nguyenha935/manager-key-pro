@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -568,17 +569,44 @@ type pickPayload struct {
 	} `json:"Options"`
 }
 
-// lầnĐọcVéĐầu ghi MỘT dòng cho lần đầu đọc được vé phạm vi trong một tiến
-// trình.
+// lầnĐọcVéĐầu ghi MỘT dòng cho lần chọn credential ĐẦU TIÊN của một tiến
+// trình, và ghi dù có vé hay không.
 //
 // VÌ SAO CẦN MỘT DÒNG LOG CHO VIỆC NÀY. Phép kiểm chứng minh phía plugin, và
 // mã máy chủ đọc được là nó chuyển tiêu đề của cổng nhận sang hook chọn
 // credential. Nhưng trên bản chạy thật thì phép đo duy nhất có được là PHỦ
 // ĐỊNH: tiêu đề không xuất hiện trong log request gửi lên nhà cung cấp. Số 0
 // ấy nhất quán với CẢ HAI khả năng — "có tiêu đề nhưng không chuyển tiếp" và
-// "chưa bao giờ đặt tiêu đề". Dòng này là quan sát dương tính, và một lần mỗi
-// tiến trình là đủ: nó trả lời một câu hỏi có hoặc không, không phải một số đo.
-var lầnĐọcVéĐầu sync.Once
+// "chưa bao giờ đặt tiêu đề".
+//
+// VÀ BẢN ĐẦU CỦA DÒNG NÀY CŨNG KHÔNG PHÂN BIỆT ĐƯỢC HAI CHUYỆN. Nó chỉ ghi khi
+// ĐỌC ĐƯỢC vé, nên không có dòng nào lại nhất quán với cả "chưa lượt nào đi
+// qua cổng chọn" và "có đi qua mà vé không tới". Đúng ca ấy đã xảy ra: sau
+// bản 0a5a91e, 63 hàng danh mục được nuôi sau khi khởi động lại — tức cổng
+// chọn CÓ chạy và CÓ rút được chuỗi key từ tiêu đề — mà không một dòng vé nào.
+// Nên dòng này nay nổ cả hai chiều, và chiều âm kể luôn TÊN các tiêu đề nhận
+// được: đó là thứ trả lời ngay "vé có nằm trong bộ tiêu đề không".
+//
+// HAI CỜ RIÊNG, không một cờ dùng chung. Máy chủ này còn phục vụ cả key của
+// chính nó, và những lượt ấy không đi qua cổng nhận của plugin nên không bao
+// giờ có vé. Một cờ dùng chung thì lượt đầu tiên thuộc loại đó sẽ ghi dòng âm
+// rồi che chiều dương vĩnh viễn trong cả tiến trình — đúng cái bẫy mà dòng
+// này được thêm vào để phá.
+var (
+	lầnĐọcVéĐầu   sync.Once
+	lầnThiếuVéĐầu sync.Once
+)
+
+// tênTiêuĐề trả TÊN các tiêu đề, đã sắp, và KHÔNG BAO GIỜ trả giá trị: một
+// trong những giá trị ấy là chuỗi key của người dùng.
+func tênTiêuĐề(headers map[string][]string) []string {
+	out := make([]string, 0, len(headers))
+	for tên := range headers {
+		out = append(out, tên)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
@@ -612,6 +640,11 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 		lầnĐọcVéĐầu.Do(func() {
 			log.Printf("[mkp] đọc được vé phạm vi ở cổng chọn credential, nhóm %q",
 				phạmVi.GroupID)
+		})
+	} else {
+		lầnThiếuVéĐầu.Do(func() {
+			log.Printf("[mkp] cổng chọn credential KHÔNG thấy vé phạm vi; tên tiêu đề nhận được: %s",
+				strings.Join(tênTiêuĐề(req.Options.Headers), ", "))
 		})
 	}
 	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)

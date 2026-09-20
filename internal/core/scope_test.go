@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
@@ -123,5 +124,32 @@ func TestMaTuChoiGanDungRequestNhoVePhamVi(t *testing.T) {
 	}
 	if got := h.requestRow(nhầm).ErrorCode; got == string(outcome.CodeProviderNotAllowed) {
 		t.Fatalf("mã từ chối đậu sai sang request %q", nhầm)
+	}
+}
+
+// TestTenTieuDeKhongBaoGioTraGiaTri canh một đường rò: dòng chẩn đoán ở cổng
+// chọn credential in tên tiêu đề, và một trong những GIÁ TRỊ nó có thể chạm
+// tới là chuỗi key của người dùng. Tên thì in được, giá trị thì không bao giờ.
+func TestTenTieuDeKhongBaoGioTraGiaTri(t *testing.T) {
+	tên := tênTiêuĐề(map[string][]string{
+		"X-Goog-Api-Key": {"bi-mat-2"},
+		"Authorization":  {"Bearer mkp_bi-mat-1"},
+		"X-Mkp-Scope":    {"than.chuky"},
+	})
+	muốn := []string{"Authorization", "X-Goog-Api-Key", "X-Mkp-Scope"}
+	if len(tên) != len(muốn) {
+		t.Fatalf("trả %d tên, muốn %d: %v", len(tên), len(muốn), tên)
+	}
+	for i, m := range muốn {
+		if tên[i] != m {
+			t.Errorf("tên[%d] = %q, muốn %q (phải sắp theo thứ tự)", i, tên[i], m)
+		}
+	}
+	for _, một := range tên {
+		for _, bíMật := range []string{"bi-mat-1", "bi-mat-2", "than.chuky"} {
+			if strings.Contains(một, bíMật) {
+				t.Errorf("tên %q mang giá trị tiêu đề", một)
+			}
+		}
 	}
 }
