@@ -897,6 +897,107 @@ function qbModeChanged(prefix){
   const hint = document.getElementById(prefix+'-mode-hint');
   if (hint) hint.textContent = rolling ? 'Mỗi dòng tự hồi lại khi hết chu kỳ của nó, độc lập với các dòng khác.' : 'Hạn mức dùng một lần cho cả đời gói. Hết là hết, chỉ admin nạp thêm được.';
 }
+/* ===== Tập credential của gói =====
+   Gói là lớp TRÊN của key, nên nó ghim được credential y như tầng key. Khác
+   một điều, và đó là điểm chính: TRẦN LÀ BẮT BUỘC, không có mặc định "không
+   giới hạn" như dòng hạn mức của gói. Hạn mức thật còn lại của một credential
+   là số DÒ ĐƯỢC: có thể không có, và "không có" khác "bằng 0". Bán quyền dùng
+   một credential mà không có trần của chính mình là bán thứ không đếm được.
+   Số dò được chỉ hiện ra cho biết, ở cột Hạn mức còn lại, và nó đi qua đúng
+   bộ gộp bể mà tầng key đang dùng (quotaThanhDuyNhat) chứ không phải một phép
+   thứ hai: hai phép gộp cho cùng một con số là hai nguồn sự thật. */
+let _pcSeq = 0;
+function credBuilder(prefix){
+  return '<div class="card card-pad" id="'+prefix+'-box" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">'
+    + '<div class="card-head"><div><h3>Credential gói cho phép</h3><p>Key mua gói này chỉ gọi được qua đúng những credential dưới đây. Bảng trống = gói không ghim credential nào.</p></div></div>'
+    + '<div class="tbl"><table><thead><tr><th>Credential</th><th style="width:116px">Đại lượng đo</th><th style="width:104px">Hạn mức</th><th style="width:126px">Chu kỳ</th><th style="width:152px">Hạn mức còn lại</th><th style="width:56px"></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm credential', 'sm', 'plus', 'pcAddRow(\''+prefix+'\')')
+    + '<span class="help" style="margin:0">Mỗi dòng phải có trần lớn hơn 0. Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Dòng credit nhập bằng $.</span></div></div>';
+}
+/* Hai hình dạng ref, ĐÚNG khuôn danh sách cho phép của key đang dùng: tên nhà
+ * cung cấp trần là cả nhà cung cấp, "<nhà cung cấp>:<mã>" là đúng một
+ * credential. Giữ cùng hình dạng để hai lớp không phải dịch qua lại. */
+function pcRefOptions(selected){
+  const theoNCC = {};
+  (_cpaAuths||[]).forEach(a => { if (!a.provider) return; (theoNCC[a.provider] = theoNCC[a.provider] || []).push(a); });
+  let html = '<option value="">— chọn —</option>';
+  Object.keys(theoNCC).sort().forEach(p => {
+    html += '<optgroup label="'+esc(p)+'">';
+    html += '<option value="'+esc(p)+'"'+(selected === p ? ' selected' : '')+'>Cả nhà cung cấp '+esc(p)+'</option>';
+    theoNCC[p].forEach(a => {
+      const v = p+':'+a.id;
+      html += '<option value="'+esc(v)+'"'+(selected === v ? ' selected' : '')+'>'+esc(credName(a.id, a.label))+'</option>';
+    });
+    html += '</optgroup>';
+  });
+  return html;
+}
+function pcRemainCell(ref){
+  const cham = c => '<span class="muted" style="font-size:12px">'+c+'</span>';
+  if (!ref) return cham('Chưa chọn');
+  if (String(ref).indexOf(':') < 0) return cham('Cả nhà cung cấp');
+  const a = authOf(ref);
+  if (!a) return '<span class="pill warn" style="font-size:11px">Không còn trên host</span>';
+  return quotaThanhDuyNhat(quotaOf(a.id), quotaProbeable(a), a);
+}
+function pcAddRow(prefix, cred){
+  cred = cred || {};
+  const body = document.getElementById(prefix+'-rows');
+  if (!body) return;
+  const id = prefix+'-r'+(++_pcSeq);
+  const ref = cred.account_ref || '';
+  const dim = cred.cap_dimension || 'token';
+  const chuKy = Number(cred.cap_window_hours || 0);
+  const coSan = QB_PRESETS.some(p => p[0] === chuKy);
+  const tr = document.createElement('tr');
+  tr.id = id;
+  tr.innerHTML = '<td><select class="'+prefix+'-ref" style="width:100%" title="'+esc(ref)+'" onchange="pcRefChanged(this,\''+prefix+'\')">'+pcRefOptions(ref)+'</select></td>'
+    + '<td>'+sel('', [['token','Token'],['request','Request'],['credit','Credit ($)']], dim).replace('id=""', 'class="'+prefix+'-dim"')+'</td>'
+    + '<td><input type="number" step="any" min="0" class="'+prefix+'-amt" placeholder="Bắt buộc" value="'+(cred.cap_amount == null ? '' : quotaToInput(cred.cap_amount, dim))+'"></td>'
+    + '<td><select class="'+prefix+'-period" onchange="pcPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKy===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="0"'+(chuKy===0?' selected':'')+'>Trọn đời gói</option><option value="custom"'+(chuKy > 0 && !coSan ? ' selected' : '')+'>Tự nhập…</option></select>'
+    + '<input type="number" min="1" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(chuKy > 0 && !coSan ? '' : ';display:none')+'" value="'+(chuKy > 0 && !coSan ? chuKy : '')+'"></td>'
+    + '<td class="'+prefix+'-remain">'+pcRemainCell(ref)+'</td>'
+    + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'pcRemoveRow(\''+id+'\')')+'</td>';
+  body.appendChild(tr);
+}
+function pcRefChanged(s, prefix){
+  // Ô chọn hẹp hơn tên tệp đăng nhập nên chữ bị cắt; mã đầy đủ đi vào title để
+  // còn đọc lại được.
+  s.title = s.value;
+  const o = s.closest('tr').querySelector('.'+prefix+'-remain');
+  if (o) o.innerHTML = pcRemainCell(s.value);
+}
+function pcPeriodChanged(s, prefix){ const c = s.parentElement.querySelector('.'+prefix+'-period-custom'); if (c) c.style.display = s.value === 'custom' ? '' : 'none'; }
+function pcRemoveRow(rowID){ const row = document.getElementById(rowID); if (row) row.remove(); }
+function pcInit(prefix, creds){
+  const body = document.getElementById(prefix+'-rows');
+  if (!body) return;
+  body.innerHTML = '';
+  (creds||[]).forEach(c => pcAddRow(prefix, c));
+}
+/* pcRead trả về MẢNG, kể cả mảng rỗng: rỗng nghĩa "gói không ghim credential
+ * nào", và đó là một lời khai chứ không phải một chỗ bỏ trống. Trả null nghĩa
+ * thân yêu cầu có lỗi và KHÔNG được gửi đi. */
+function pcRead(prefix){
+  const body = document.getElementById(prefix+'-rows');
+  const out = [], seen = {};
+  if (!body) return out;
+  for (const row of body.children){
+    const ref = row.querySelector('.'+prefix+'-ref').value;
+    if (!ref){ bad('Có dòng credential chưa chọn', 'Chọn credential hoặc bỏ dòng đó đi'); return null; }
+    if (seen[ref]){ bad('Trùng credential', ref+' khai hai lần'); return null; }
+    seen[ref] = true;
+    const dim = row.querySelector('.'+prefix+'-dim').value;
+    const amount = quotaFromInput(row.querySelector('.'+prefix+'-amt').value.trim(), dim);
+    if (!(amount > 0)){ bad('Credential phải có trần', ref+': trần là bắt buộc và phải lớn hơn 0'); return null; }
+    const oChuKy = row.querySelector('.'+prefix+'-period');
+    let gio = oChuKy.value === 'custom' ? parseInt(row.querySelector('.'+prefix+'-period-custom').value || '', 10) : parseInt(oChuKy.value, 10);
+    if (!(gio >= 0)){ bad('Chu kỳ của trần phải là số giờ không âm', ref); return null; }
+    out.push({account_ref: ref, cap_dimension: dim, cap_amount: amount, cap_window_hours: gio});
+  }
+  return out;
+}
+
 function qbRead(prefix){
   const mode = val(prefix+'-mode') || 'rolling';
   const body = document.getElementById(prefix+'-rows');
@@ -1685,8 +1786,19 @@ async function renderPackages(){
       dockStat(fmtInt(_pkgCache.length), 'gói') + dockStat(fmtInt(paid.length), 'đơn đã trả') + dockStat(money(revenue), 'doanh thu đơn') + btn('Tạo gói', 'primary', 'plus', 'showPackageForm(\'\')'))
     + pageTabs([['goi','Gói',_pkgCache.length],['don','Đơn hàng',orders.length]], pkgTab, id => 'pkgTabPick(\''+id+'\')') + body;
 }
-function showPackageForm(id){
+async function showPackageForm(id){
   const p = _pkgCache.find(x => x.id === id) || {};
+  /* Danh mục credential và bản chụp hạn mức nạp TRƯỚC khi vẽ, vì bảng
+   * credential của gói cần cả hai và trang Gói KHÔNG đi qua đường nạp của
+   * trang Key. Ghi vào đúng ba biến mà tầng key đang dùng: dựng biến thứ hai
+   * là dựng nguồn sự thật thứ hai cho cùng một bản chụp. Nạp hỏng thì bảng
+   * vẫn vẽ, chỉ mất cột gợi ý. */
+  const [dm, hm] = await Promise.all([
+    apiGet('/cpa/auths').catch(() => null),
+    apiGet('/credential-quota').catch(() => null),
+  ]);
+  if (dm) _cpaAuths = dm.auths || [];
+  if (hm){ _quotaRows = hm.rows || []; _quotaProbers = hm.probers || []; _quotaProbersOAuth = hm.probers_oauth || []; }
   const rolling = !(p.windows||[]).length || p.windows.some(w => Number(w.window_hours||0) > 0);
   showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
     body: '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
@@ -1695,15 +1807,20 @@ function showPackageForm(id){
       + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
       + '<div class="f3">'+ctl('Hiện trên trang user', '<div style="padding:6px 0">'+toggle('pk-visible', p.visible !== false)+'</div>')+'</div>'
       + '<div class="f12">'+ctl('Model cho phép (tuỳ chọn, cách nhau bằng phẩy)', inp('pk-models', (p.allowed_models||[]).join(', ')))+'</div></div>'
-      + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows),
+      + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
+      + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Lưu thay đổi' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
   qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
+  pcInit('pc', p.credentials);
 }
 async function savePackage(id){
   const q = qbRead('pk');
   if (!q) return;
+  const creds = pcRead('pc');
+  if (creds === null) return;
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
-    allowed_models: val('pk-models').split(',').map(s => s.trim()).filter(Boolean), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})) };
+    allowed_models: val('pk-models').split(',').map(s => s.trim()).filter(Boolean), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})),
+    credentials: creds };
   if (!body.name){ bad('Nhập tên gói'); return; }
   try {
     if (id){ body.id = id; await apiPost('/packages/update', body); } else await apiPost('/packages', body);

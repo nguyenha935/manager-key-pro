@@ -565,6 +565,118 @@ if (thanhHanMuc.boQua) {
   }
 }
 
+// ---------------------------------------------- hộp thoại gói: bảng credential
+//
+// Khối này soi thứ webcheck không bao giờ thấy: hộp thoại gói có vẽ được bảng
+// credential ra không, và DỮ LIỆU CÓ TỚI không.
+//
+// Phép kiểm quan trọng nhất ở đây là "danh sách chọn có credential thật".
+// Trang Gói không đi qua đường nạp của trang Key, nên nếu showPackageForm
+// không tự nạp danh mục thì ô chọn sẽ rỗng và bảng vẫn trông bình thường: một
+// hàm vẽ đúng mà dữ liệu không tới thì vẫn là một ô sai. Đúng lớp lỗi ấy đã
+// xảy ra một lần ở khối gán credential của trang Key.
+await page.evaluate(() => navigate('packages'));
+await page.waitForTimeout(2500);
+/* DỌN SẠCH BIẾN TOÀN CỤC TRƯỚC KHI MỞ HỘP THOẠI, nếu không phép kiểm dưới đây
+ * mù.
+ *
+ * Đo được: bỏ hẳn đoạn nạp trong showPackageForm mà ô chọn vẫn có 78 mục, vì
+ * khối soi trang Key chạy TRƯỚC và renderKeyPage ghi vào đúng những biến này.
+ * Phép kiểm khi ấy canh "đã có trang nào nạp chưa", không canh "hộp thoại gói
+ * có tự nạp không" - mà cái sau mới là thứ hỏng được. */
+await page.evaluate(() => {
+  _cpaAuths = [];
+  _quotaRows = [];
+  _quotaProbers = [];
+  _quotaProbersOAuth = [];
+});
+await page.evaluate(() => showPackageForm(''));
+await page.waitForTimeout(3000);
+
+/* textContent chứ KHÔNG phải innerText: innerText áp cả text-transform của
+ * CSS, nên tiêu đề bảng trả về chữ hoa và phép so tên đã chốt luôn sai. Tên
+ * cần ghim là tên ĐÃ VIẾT, vì đó là tên mà scripts/webcheck soi trong từ vựng
+ * đóng. */
+const cotCred = await page.evaluate(() =>
+  [...document.querySelectorAll('#pc-box table th')].map(t => t.textContent.trim()));
+ok('bảng credential của gói có đủ 6 cột', cotCred.length === 6, JSON.stringify(cotCred));
+ok('cột credential của gói đúng tên đã chốt',
+   JSON.stringify(cotCred) === JSON.stringify(
+     ['Credential', 'Đại lượng đo', 'Hạn mức', 'Chu kỳ', 'Hạn mức còn lại', '']),
+   JSON.stringify(cotCred));
+ok('bảng credential mở ra RỖNG với gói mới',
+   (await page.$$('#pc-rows tr')).length === 0);
+
+await page.evaluate(() => pcAddRow('pc'));
+await page.waitForTimeout(500);
+const mụcCred = await page.evaluate(() => {
+  const s = document.querySelector('.pc-ref');
+  return s ? [...s.options].map(o => o.value).filter(Boolean) : [];
+});
+ok('ô chọn credential có mục thật, tức danh mục đã tới trang Gói',
+   mụcCred.length > 0, mụcCred.length + ' mục');
+ok('ô chọn có cả mục cả nhà cung cấp và mục một credential',
+   mụcCred.some(v => !v.includes(':')) && mụcCred.some(v => v.includes(':')),
+   JSON.stringify(mụcCred.slice(0, 3)));
+
+const đãChọn = await page.evaluate(() => {
+  const s = document.querySelector('.pc-ref');
+  const v = [...s.options].map(o => o.value).find(x => x.includes(':'));
+  if (!v) return '';
+  s.value = v;
+  s.dispatchEvent(new Event('change'));
+  return v;
+});
+ok('chọn được một credential cụ thể', !!đãChọn, đãChọn.slice(0, 40));
+await page.waitForTimeout(400);
+
+const ôCònLại = await page.evaluate(() => {
+  const o = document.querySelector('.pc-remain');
+  return o ? o.innerText.trim() : '(không có ô)';
+});
+ok('ô Hạn mức còn lại nói được một điều gì đó',
+   ôCònLại !== '' && ôCònLại !== '(không có ô)' && !/Không còn trên host/.test(ôCònLại),
+   JSON.stringify(ôCònLại));
+
+/* TRẦN LÀ BẮT BUỘC, và đây là chỗ đo nó trên trang đã vẽ: bỏ trống ô hạn mức
+ * thì pcRead phải trả null, tức thân yêu cầu không được gửi đi. */
+ok('bỏ trống trần thì bảng từ chối trả dữ liệu',
+   (await page.evaluate(() => pcRead('pc'))) === null);
+
+const đọcRa = await page.evaluate(() => {
+  document.querySelector('.pc-amt').value = '5000';
+  const p = document.querySelector('.pc-period');
+  p.value = '24';
+  return pcRead('pc');
+});
+ok('có trần rồi thì bảng trả đúng một dòng đủ trường',
+   Array.isArray(đọcRa) && đọcRa.length === 1 && đọcRa[0].cap_amount === 5000
+   && đọcRa[0].cap_window_hours === 24 && đọcRa[0].account_ref === đãChọn,
+   JSON.stringify(đọcRa));
+
+/* Ô Chu kỳ từng bị bóp đến mức chữ chồng lên mũi tra: cột Credential mang tên
+ * tệp đăng nhập nên nội dung nội tại của nó dài gấp nhiều lần, và thuật toán
+ * chia bề ngang của bảng kéo hết chỗ về cột ấy. Bề rộng cột nay đặt tường
+ * minh, và đây là số đo giữ nó. */
+const rộngChuKỳ = await page.evaluate(() => {
+  const s = document.querySelector('.pc-period');
+  return s ? Math.round(s.getBoundingClientRect().width) : -1;
+});
+ok('ô Chu kỳ của credential đủ rộng để đọc', rộngChuKỳ >= 90, rộngChuKỳ + 'px');
+
+const trànGói = await page.evaluate(() => {
+  const d = document.querySelector('.dialog-body');
+  return d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1;
+});
+ok('hộp thoại gói không tràn ngang', trànGói >= 0 && trànGói <= 2, '(tràn ' + trànGói + 'px)');
+
+await page.screenshot({ path: `${OUT}/10-goi-credential.png`, fullPage: true });
+const racGói = await chuRac(page);
+ok('hộp thoại gói không in chữ rác của JavaScript', racGói.length === 0,
+   JSON.stringify(racGói.slice(0, 4)));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(800);
+
 // ---------------------------------------------- trang hệ thống
 await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);

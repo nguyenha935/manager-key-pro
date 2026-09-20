@@ -14,6 +14,22 @@ import (
 // danh mục credential ở bậc cao hơn gói ấy. Nó phải chạy TRƯỚC khi ghi: một gói
 // ghim credential không tồn tại sẽ trả 403 cho mọi lượt gọi của mọi key đã mua,
 // mà không có lỗi nào để đọc ở chỗ bán.
+//
+// MỌI MÃ Ở ĐÂY LÀ HÌNH DẠNG ĐO ĐƯỢC TRÊN MÁY ĐANG CHẠY, không phải chuỗi tự
+// đặt cho dễ. Bản đầu của bộ kiểm này dùng "codex:apikey:abc" và nó xanh, vì
+// chuỗi đó trùng nguyên một mã hàng danh mục nên phép tra cũ nhận ra ở nhánh
+// mã trần. Màn hình không bao giờ sinh ra chuỗi ấy: nó ghép tên nhà cung cấp
+// với MÃ ĐẦY ĐỦ, và mã đầy đủ của credential api-key tự chứa hai dấu hai
+// chấm. Một phép kiểm xanh trên hình dạng không ai sinh ra là một phép kiểm
+// không canh gì.
+const (
+	// api-key: mã tự chứa dấu hai chấm, nên mục có BỐN đoạn.
+	mãAPIKey  = "claude:apikey:fd74e9378020"
+	mụcAPIKey = "claude:" + mãAPIKey
+	// OAuth: mã là tên tệp đăng nhập, nên mục có HAI đoạn.
+	mãOAuth  = "codex-1566d7b8-a@gmail.com-free.json"
+	mụcOAuth = "codex:" + mãOAuth
+)
 
 func gieoCredential(t *testing.T, app *App, id, provider string) {
 	t.Helper()
@@ -55,9 +71,9 @@ func TestTaoGoiGhimCredentialKhongTonTaiBiTuChoi(t *testing.T) {
 
 func TestTaoGoiGhimCredentialThieuTranBiTuChoi(t *testing.T) {
 	app := newTestApp(t)
-	gieoCredential(t, app, "codex:apikey:abc", "codex")
+	gieoCredential(t, app, mãAPIKey, "claude")
 	status, body := call(t, app, "POST", "/packages",
-		thânGói(`[{"account_ref":"codex:apikey:abc","cap_dimension":"token","cap_amount":0,"cap_window_hours":24}]`))
+		thânGói(`[{"account_ref":"`+mụcAPIKey+`","cap_dimension":"token","cap_amount":0,"cap_window_hours":24}]`))
 	if status == 200 {
 		t.Fatalf("gói gán credential mà thiếu trần vẫn tạo được: %s", body)
 	}
@@ -76,9 +92,12 @@ func TestTaoGoiGhimCredentialThieuTranBiTuChoi(t *testing.T) {
 
 func TestTaoGoiGhimCredentialHopLeThiDocLaiDuoc(t *testing.T) {
 	app := newTestApp(t)
-	gieoCredential(t, app, "codex:apikey:abc", "codex")
+	gieoCredential(t, app, mãAPIKey, "claude")
+	gieoCredential(t, app, mãOAuth, "codex")
 	status, body := call(t, app, "POST", "/packages",
-		thânGói(`[{"account_ref":"codex:apikey:abc","cap_dimension":"token","cap_amount":5000,"cap_window_hours":24}]`))
+		thânGói(`[{"account_ref":"`+mụcAPIKey+`","cap_dimension":"token","cap_amount":5000,"cap_window_hours":24},`+
+			`{"account_ref":"`+mụcOAuth+`","cap_dimension":"request","cap_amount":700,"cap_window_hours":5},`+
+			`{"account_ref":"codex","cap_dimension":"token","cap_amount":9000,"cap_window_hours":0}]`))
 	if status != 200 {
 		t.Fatalf("gói hợp lệ mà bị từ chối: %d %s", status, body)
 	}
@@ -94,12 +113,17 @@ func TestTaoGoiGhimCredentialHopLeThiDocLaiDuoc(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("đọc câu trả lời: %v (%s)", err, body)
 	}
-	if len(out.Package.Credentials) != 1 {
-		t.Fatalf("đường đọc gói không trả tập credential: %s", body)
+	if len(out.Package.Credentials) != 3 {
+		t.Fatalf("đường đọc gói không trả đủ tập credential: %s", body)
 	}
-	if out.Package.Credentials[0].AccountRef != "codex:apikey:abc" ||
-		out.Package.Credentials[0].CapAmount != 5000 {
-		t.Fatalf("tập credential đọc ra sai: %s", body)
+	trần := map[string]int64{}
+	for _, c := range out.Package.Credentials {
+		trần[c.AccountRef] = c.CapAmount
+	}
+	for mục, muốn := range map[string]int64{mụcAPIKey: 5000, mụcOAuth: 700, "codex": 9000} {
+		if trần[mục] != muốn {
+			t.Fatalf("mục %q có trần %d, muốn %d: %s", mục, trần[mục], muốn, body)
+		}
 	}
 
 	// Đường LIỆT KÊ phải trả cùng hình dạng với đường chi tiết, nếu không hai
@@ -108,7 +132,67 @@ func TestTaoGoiGhimCredentialHopLeThiDocLaiDuoc(t *testing.T) {
 	if statusList != 200 {
 		t.Fatalf("liệt kê gói: %d %s", statusList, bodyList)
 	}
-	if !strings.Contains(string(bodyList), "codex:apikey:abc") {
-		t.Fatalf("đường liệt kê không trả tập credential: %s", bodyList)
+	var list struct {
+		Packages []struct {
+			Credentials []struct {
+				AccountRef string `json:"account_ref"`
+				CapAmount  int64  `json:"cap_amount"`
+			} `json:"credentials"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(bodyList, &list); err != nil {
+		t.Fatalf("đọc danh sách: %v (%s)", err, bodyList)
+	}
+	if len(list.Packages) != 1 {
+		t.Fatalf("danh sách trả %d gói, muốn 1: %s", len(list.Packages), bodyList)
+	}
+	trầnList := map[string]int64{}
+	for _, c := range list.Packages[0].Credentials {
+		trầnList[c.AccountRef] = c.CapAmount
+	}
+	if len(trầnList) != len(trần) {
+		t.Fatalf("danh sách trả %d mục, chi tiết trả %d: %s", len(trầnList), len(trần), bodyList)
+	}
+	for mục, muốn := range trần {
+		if trầnList[mục] != muốn {
+			t.Fatalf("mục %q: danh sách nói trần %d, chi tiết nói %d", mục, trầnList[mục], muốn)
+		}
+	}
+}
+
+// TestGhimCredentialSaiNhaCungCapBiTuChoi canh một mục CHẾT mà phép tra cũ
+// không thấy: mã có thật, nhưng ghép với tên nhà cung cấp khác.
+//
+// Vì sao nó chết, đọc từ cổng cưỡng chế: candidateListed đòi KHỚP CẢ HAI, tên
+// nhà cung cấp của ứng viên và mã của nó. Ứng viên mang mã
+// "claude:apikey:…" luôn khai nhà cung cấp "claude", nên mục
+// "codex:claude:apikey:…" không bao giờ khớp ứng viên nào. Gói đó hứa quyền
+// dùng một thứ không tồn tại, và người mua chỉ biết khi mọi lượt gọi trả 403.
+func TestGhimCredentialSaiNhaCungCapBiTuChoi(t *testing.T) {
+	app := newTestApp(t)
+	gieoCredential(t, app, mãAPIKey, "claude")
+	status, body := call(t, app, "POST", "/packages",
+		thânGói(`[{"account_ref":"codex:`+mãAPIKey+`","cap_dimension":"token","cap_amount":100,"cap_window_hours":0}]`))
+	if status == 200 {
+		t.Fatalf("mục ghép sai nhà cung cấp mà vẫn tạo được gói: %s", body)
+	}
+	var đếm int
+	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM packages`).Scan(&đếm); err != nil {
+		t.Fatalf("đếm gói: %v", err)
+	}
+	if đếm != 0 {
+		t.Fatalf("còn %d gói trong danh mục sau khi từ chối", đếm)
+	}
+}
+
+// TestGhimCaNhaCungCapKhongCoCredentialNaoBiTuChoi: ghim cả một nhà cung cấp
+// mà danh mục không có hàng nào của nhà cung cấp ấy cũng là mục chết.
+func TestGhimCaNhaCungCapKhongCoCredentialNaoBiTuChoi(t *testing.T) {
+	app := newTestApp(t)
+	gieoCredential(t, app, mãAPIKey, "claude")
+	status, body := call(t, app, "POST", "/packages",
+		thânGói(`[{"account_ref":"gemini","cap_dimension":"token","cap_amount":100,"cap_window_hours":0}]`))
+	if status == 200 {
+		t.Fatalf("ghim nhà cung cấp không có credential nào mà vẫn tạo được gói: %s", body)
 	}
 }

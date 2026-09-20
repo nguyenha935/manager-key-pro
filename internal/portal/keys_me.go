@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -291,7 +292,12 @@ func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
 			fail(w, errWindows)
 			return
 		}
-		out = append(out, packageViewOf(p, windows))
+		creds, errCreds := plans.ListCredentials(s.db, p.ID)
+		if errCreds != nil {
+			fail(w, errCreds)
+			return
+		}
+		out = append(out, packageViewOf(p, windows, creds))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
 }
@@ -309,6 +315,34 @@ type packageView struct {
 	DurationDays int64        `json:"duration_days"`
 	RPM          int          `json:"rpm"`
 	Windows      []windowView `json:"windows"`
+	Credentials  []credView   `json:"credentials"`
+}
+
+// credView là lời khai cho NGƯỜI MUA về phần credential của một gói, gom theo
+// nhà cung cấp, và nó cố ý KHÔNG mang mã credential.
+//
+// Vì sao phải cắt, chứ không chỉ là gọn hơn: mã của credential dạng OAuth là
+// tên tệp đăng nhập, và tên tệp đó chứa địa chỉ email của tài khoản
+// ("codex-…-a@gmail.com-free.json"). Quầy bán là trang của người mua, nên trả
+// mã sang là trả email của tài khoản bên thứ ba cho người ngoài. Người mua cần
+// biết gói mở tới nhà cung cấp nào và trần bao nhiêu; họ không cần biết là tài
+// khoản nào, và không được biết.
+type credView struct {
+	Provider string        `json:"provider"`
+	Whole    bool          `json:"whole_provider"`
+	Count    int           `json:"count"`
+	Caps     []credCapView `json:"caps"`
+}
+
+// credCapView là một trần của gói trên credential, dưới tên trường mà trang
+// đọc. Gửi số thô kèm nhãn, đúng khuôn windowView, để trang định dạng bằng
+// cùng bộ hàm chứ không có phép định dạng thứ hai.
+type credCapView struct {
+	Dimension   string `json:"dimension"`
+	UnitLabel   string `json:"unit_label"`
+	CapAmount   int64  `json:"cap_amount"`
+	WindowHours int64  `json:"window_hours"`
+	PeriodLabel string `json:"period_label"`
 }
 
 // windowView là một dòng hạn mức của gói đang bày bán.
@@ -320,7 +354,50 @@ type windowView struct {
 	PeriodLabel string `json:"period_label"`
 }
 
-func packageViewOf(p plans.Package, windows []plans.Window) packageView {
+// credViewsOf gom tập credential của gói theo nhà cung cấp.
+//
+// Trần trùng nhau bị gộp: một gói ghim năm credential cùng một trần thì người
+// mua đọc "5 credential" và MỘT dòng trần, chứ không phải năm dòng giống nhau.
+// Trần khác nhau thì hiện đủ, vì lúc đó chúng là những lời hứa khác nhau.
+func credViewsOf(creds []plans.Credential) []credView {
+	theo := map[string]*credView{}
+	đãCó := map[string]bool{}
+	thứTự := make([]string, 0, len(creds))
+	for _, c := range creds {
+		nhàCC, mã := plans.SplitRef(c.AccountRef)
+		v, có := theo[nhàCC]
+		if !có {
+			v = &credView{Provider: nhàCC}
+			theo[nhàCC] = v
+			thứTự = append(thứTự, nhàCC)
+		}
+		if mã == "" {
+			v.Whole = true
+		} else {
+			v.Count++
+		}
+		khoá := fmt.Sprintf("%s|%s|%d|%d", nhàCC, c.CapDimension, c.CapAmount, c.CapWindowHours)
+		if đãCó[khoá] {
+			continue
+		}
+		đãCó[khoá] = true
+		v.Caps = append(v.Caps, credCapView{
+			Dimension:   c.CapDimension,
+			UnitLabel:   plans.UnitLabel(c.CapDimension),
+			CapAmount:   c.CapAmount,
+			WindowHours: c.CapWindowHours,
+			PeriodLabel: plans.PeriodLabel(c.CapWindowHours),
+		})
+	}
+	sort.Strings(thứTự)
+	out := make([]credView, 0, len(thứTự))
+	for _, nhàCC := range thứTự {
+		out = append(out, *theo[nhàCC])
+	}
+	return out
+}
+
+func packageViewOf(p plans.Package, windows []plans.Window, creds []plans.Credential) packageView {
 	lines := make([]windowView, 0, len(windows))
 	for _, window := range windows {
 		lines = append(lines, windowView{
@@ -334,7 +411,8 @@ func packageViewOf(p plans.Package, windows []plans.Window) packageView {
 	return packageView{
 		ID: p.ID, Name: p.Name, Description: p.Description,
 		PriceCredit: p.PriceCredit, DurationDays: p.DurationDays, RPM: p.RPM,
-		Windows: lines,
+		Credentials: credViewsOf(creds),
+		Windows:     lines,
 	}
 }
 

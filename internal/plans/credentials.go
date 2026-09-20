@@ -42,6 +42,27 @@ type Credential struct {
 // mục credential, mà danh mục nằm ở bậc cao hơn gói này, nên nó thuộc về tuyến
 // quản trị — nơi nhập được cả hai. Chia như vậy để phép canh hình dạng chạy
 // được ở mọi chỗ, kể cả trong một giao dịch không có mạng.
+// SplitRef tách một mục danh sách cho phép thành nhà cung cấp và mã
+// credential. Mã rỗng nghĩa là CẢ nhà cung cấp.
+//
+// ĐÂY LÀ ĐỊNH NGHĨA DUY NHẤT của hình dạng ấy. Trước bản này nó nằm trong
+// scheduler dưới tên splitProviderEntry và không ai ngoài scheduler đọc được,
+// nên tầng gói đã dùng một phép tra KHÁC (catalog.RefKnown) và phép tra đó trả
+// "không tồn tại" cho đúng những mã mà màn hình sinh ra. Hai phép hiểu một
+// chuỗi là hai nguồn sự thật, và cái sai là cái không ai gọi trên đường thật.
+//
+// Tách ở dấu hai chấm ĐẦU TIÊN, và đó là điều bắt buộc, không phải lựa chọn:
+// mã credential của máy này CÓ chứa dấu hai chấm ("claude:apikey:fd74e9378020"
+// là MỘT mã), nên mục đầy đủ là "claude:claude:apikey:fd74e9378020" với bốn
+// đoạn. Tách ở dấu cuối, hay tách rồi đếm số đoạn, đều cho ra mã sai.
+func SplitRef(ref string) (string, string) {
+	ref = strings.TrimSpace(ref)
+	if i := strings.Index(ref, ":"); i > 0 {
+		return strings.TrimSpace(ref[:i]), strings.TrimSpace(ref[i+1:])
+	}
+	return ref, ""
+}
+
 func ValidateCredentials(creds []Credential) error {
 	if len(creds) > MaxCredentials {
 		return fmt.Errorf("một gói khai tối đa %d credential, đang có %d",
@@ -64,6 +85,14 @@ func ValidateCredentials(creds []Credential) error {
 			return fmt.Errorf("trùng credential: %q khai hai lần", ref)
 		}
 		thấy[ref] = true
+
+		// Hình dạng phải khớp phép tách của cổng cưỡng chế. Mục bắt đầu bằng
+		// dấu hai chấm là ca duy nhất trượt qua: SplitRef đòi dấu ở vị trí lớn
+		// hơn 0, nên ":abc" trở thành một nhà cung cấp tên ":abc" và ghim vào
+		// hư không mà không một lời báo nào.
+		if nhàCC, _ := SplitRef(ref); nhàCC == "" || strings.HasPrefix(ref, ":") {
+			return fmt.Errorf("mã credential %q thiếu tên nhà cung cấp", ref)
+		}
 
 		if !ValidDimension(c.CapDimension) {
 			return fmt.Errorf("credential %q có đơn vị trần lạ %q", ref, c.CapDimension)

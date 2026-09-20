@@ -2,6 +2,7 @@ package portal
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -213,5 +214,43 @@ func TestKiemKeyCongKhaiKhongCanDangNhap(t *testing.T) {
 	}
 	if userID == "" {
 		t.Fatal("không đọc được mã người dùng")
+	}
+}
+
+// TestQuayBanKhongRoMaCredential canh một đường rò dữ liệu, không phải một lỗi
+// hiển thị.
+//
+// Mã của credential dạng OAuth là TÊN TỆP ĐĂNG NHẬP, và tên tệp đó chứa địa
+// chỉ email của tài khoản bên thứ ba: "codex-1566d7b8-a@gmail.com-free.json".
+// Quầy bán là trang của người mua, nên trả nguyên mã sang là đưa email của
+// những tài khoản người vận hành đã mua cho người ngoài đọc. Người mua cần
+// biết gói mở tới nhà cung cấp nào và trần bao nhiêu; đó là tất cả.
+func TestQuayBanKhongRoMaCredential(t *testing.T) {
+	const mãOAuth = "codex-1566d7b8-a@gmail.com-free.json"
+
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	pkg := h.makePackage("goi ghim", 0)
+	if err := plans.ReplaceCredentials(h.db, pkg.ID, []plans.Credential{
+		{PackageID: pkg.ID, AccountRef: "codex:" + mãOAuth,
+			CapDimension: plans.DimensionToken, CapAmount: 5000, CapWindowHours: 24},
+		{PackageID: pkg.ID, AccountRef: "claude:claude:apikey:fd74e9378020",
+			CapDimension: plans.DimensionToken, CapAmount: 5000, CapWindowHours: 24},
+	}); err != nil {
+		t.Fatalf("ghim credential: %v", err)
+	}
+
+	_, thô := h.callRaw(c, "GET", "/me/packages", nil, nil)
+	for _, rò := range []string{mãOAuth, "a@gmail.com", "fd74e9378020", "apikey"} {
+		if strings.Contains(thô, rò) {
+			t.Errorf("quầy bán trả chuỗi %q, tức rò mã credential: %s", rò, thô)
+		}
+	}
+	// Và vẫn phải nói đủ thứ người mua cần.
+	for _, cần := range []string{`"provider":"codex"`, `"provider":"claude"`, `"cap_amount":5000`} {
+		if !strings.Contains(thô, cần) {
+			t.Errorf("quầy bán thiếu %q: %s", cần, thô)
+		}
 	}
 }

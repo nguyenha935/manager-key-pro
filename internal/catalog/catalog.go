@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -557,6 +558,53 @@ func RefKnown(db *store.DB, ref string) (bool, error) {
 		return existsID(db, parts[2])
 	}
 	return false, nil
+}
+
+// ProviderRefLive cho biết một mục DANH SÁCH CHO PHÉP còn trỏ tới thứ gì sống
+// trong danh mục không. Nó khác RefKnown ở chỗ RefKnown tra một mã credential
+// trần, còn mục danh sách cho phép mang thêm tên nhà cung cấp ở đầu.
+//
+// Vì sao phải có hàm riêng, đo được: mã credential của máy này tự chứa dấu hai
+// chấm, nên mục đầy đủ là "claude:claude:apikey:fd74e9378020". RefKnown thử
+// nguyên chuỗi rồi chỉ cắt khi đếm được ĐÚNG ba đoạn, nên với bốn đoạn nó trả
+// "không tồn tại"; với mục hai đoạn của credential OAuth
+// ("codex:codex-….json") nó cũng trả "không tồn tại". Tức dùng RefKnown ở tầng
+// gói là chặn sạch đúng những mã mà màn hình sinh ra.
+//
+// Phép tách lấy từ plans.SplitRef, cùng một hàm mà cổng chọn credential dùng,
+// nên không có đường nào cho hai tầng hiểu một chuỗi theo hai kiểu.
+func ProviderRefLive(db *store.DB, ref string) (bool, error) {
+	nhàCC, mã := plans.SplitRef(ref)
+	if db == nil || nhàCC == "" {
+		return false, nil
+	}
+	if mã == "" {
+		return existsProvider(db, nhàCC)
+	}
+	var one int
+	errRow := db.SQL().QueryRow(
+		`SELECT 1 FROM upstream_accounts WHERE id = ? AND provider = ? LIMIT 1`,
+		mã, nhàCC).Scan(&one)
+	switch {
+	case errors.Is(errRow, sql.ErrNoRows):
+		return false, nil
+	case errRow != nil:
+		return false, fmt.Errorf("tra credential %s của %s: %w", mã, nhàCC, errRow)
+	}
+	return true, nil
+}
+
+func existsProvider(db *store.DB, provider string) (bool, error) {
+	var one int
+	errRow := db.SQL().QueryRow(
+		`SELECT 1 FROM upstream_accounts WHERE provider = ? LIMIT 1`, provider).Scan(&one)
+	switch {
+	case errors.Is(errRow, sql.ErrNoRows):
+		return false, nil
+	case errRow != nil:
+		return false, fmt.Errorf("tra nhà cung cấp %s: %w", provider, errRow)
+	}
+	return true, nil
 }
 
 func existsID(db *store.DB, id string) (bool, error) {

@@ -256,7 +256,7 @@ func (in packageInput) toCredentials(packageID string) []plans.Credential {
 // để đọc ở chỗ bán.
 func (a *App) canhCredentialCònSống(creds []plans.Credential) error {
 	for _, c := range creds {
-		có, errKnown := catalog.RefKnown(a.DB, c.AccountRef)
+		có, errKnown := catalog.ProviderRefLive(a.DB, c.AccountRef)
 		if errKnown != nil {
 			return fmt.Errorf("tra credential %q trong danh mục: %w", c.AccountRef, errKnown)
 		}

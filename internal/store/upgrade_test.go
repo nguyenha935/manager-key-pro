@@ -328,3 +328,136 @@ func TestNangCapV11LenV12(t *testing.T) {
 		t.Fatalf("giá token vào của hàng cũ = %v, muốn 2000000", input)
 	}
 }
+
+// TestNangCapV12LenV13 canh bậc của tập credential gói.
+//
+// Bậc này làm ba việc khác nhau và mỗi việc có một cách sai riêng: thêm cột
+// vào bốn bảng, thêm một bảng mới, và ĐIỀN mã đơn cho đơn cũ. Phép kiểm dựng
+// lại một tệp v12 có dữ liệu thật rồi hỏi cả ba.
+//
+// Tệp "v12" dựng bằng cách mở tệp MỚI rồi gỡ đúng những thứ bậc 13 thêm vào,
+// đúng khuôn các phép kiểm nâng bậc khác. Vì thế mọi ALTER trong bậc này phải
+// đi qua columnExists: chạy thẳng sẽ gặp cột đã có và báo trùng tên.
+func TestNangCapV12LenV13(t *testing.T) {
+	path := t.TempDir() + "/v12.db"
+	db, errOpen := Open(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO packages (id, name, description, price_credit, duration_days,
+			allowed_models, rpm, visible, created_at)
+		VALUES ('pkg1', 'gói cũ', '', 1000, 30, '[]', 60, 1, 1)`); err != nil {
+		t.Fatalf("gieo gói: %v", err)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO users (id, username, referral_code, created_at)
+		VALUES ('u1', 'nguoimua', 'ref-u1', 1)`); err != nil {
+		t.Fatalf("gieo người dùng: %v", err)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO orders (id, user_id, package_id, kind, price_credit, status, created_at)
+		VALUES ('ord1', 'u1', 'pkg1', 'new_key', 1000, 'paid', 1),
+		       ('ord2', 'u1', 'pkg1', 'topup', 1000, 'paid', 2)`); err != nil {
+		t.Fatalf("gieo đơn: %v", err)
+	}
+	for _, step := range []string{
+		`DROP TABLE package_credentials`,
+		`ALTER TABLE packages DROP COLUMN log_mode`,
+		`ALTER TABLE packages DROP COLUMN binding_mode`,
+		`ALTER TABLE packages DROP COLUMN binding_strategy`,
+		`ALTER TABLE packages DROP COLUMN overflow_to_wallet`,
+		`ALTER TABLE packages DROP COLUMN ip_allowlist`,
+		`ALTER TABLE packages DROP COLUMN max_per_user`,
+		`ALTER TABLE packages DROP COLUMN stock_total`,
+		`ALTER TABLE packages DROP COLUMN sell_until`,
+		`ALTER TABLE packages DROP COLUMN retired_at`,
+		`ALTER TABLE packages DROP COLUMN purge_at`,
+		`ALTER TABLE packages DROP COLUMN replaces_id`,
+		`ALTER TABLE key_packages DROP COLUMN pkg_models`,
+		`ALTER TABLE key_packages DROP COLUMN pkg_rpm`,
+		`ALTER TABLE key_packages DROP COLUMN purge_on_exhaust`,
+		// Chỉ mục phải rời trước cột nó đọc: SQLite từ chối gỡ một cột còn
+		// chỉ mục trỏ vào.
+		`DROP INDEX IF EXISTS idx_settle_group`,
+		`ALTER TABLE settlements DROP COLUMN group_id`,
+		`ALTER TABLE orders DROP COLUMN ref_id`,
+		`UPDATE schema_meta SET version = 12 WHERE id = 1`,
+	} {
+		if _, err := db.SQL().Exec(step); err != nil {
+			t.Fatalf("dựng tệp v12: %v\n%s", err, step)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, errOpen = Open(path)
+	if errOpen != nil {
+		t.Fatalf("mở và nâng cấp v12 lên v13: %v", errOpen)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.SQL().QueryRow(
+		`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản = %d (%v), muốn %d", version, err, SchemaVersion)
+	}
+
+	// Bảng mới phải ghi được, kèm cả ràng buộc trần lớn hơn 0.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO package_credentials (package_id, account_ref, cap_dimension,
+			cap_amount, cap_window_hours, created_at)
+		VALUES ('pkg1', 'claude:claude:apikey:fd74e9378020', 'token', 5000, 24, 1)`); err != nil {
+		t.Fatalf("bảng mới phải ghi được: %v", err)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO package_credentials (package_id, account_ref, cap_dimension,
+			cap_amount, cap_window_hours, created_at)
+		VALUES ('pkg1', 'codex', 'token', 0, 0, 1)`); err == nil {
+		t.Error("trần bằng 0 phải bị ràng buộc của bảng chặn")
+	}
+
+	// Cột NULL được phải NULL, không phải 0: NULL là vô hạn, 0 là ngừng bán, và
+	// một cột NOT NULL DEFAULT 0 sẽ biến mọi gói cũ thành gói ngừng bán.
+	var maxPerUser, stockTotal *int64
+	if err := db.SQL().QueryRow(
+		`SELECT max_per_user, stock_total FROM packages WHERE id = 'pkg1'`).Scan(
+		&maxPerUser, &stockTotal); err != nil {
+		t.Fatalf("đọc điều kiện bán: %v", err)
+	}
+	if maxPerUser != nil || stockTotal != nil {
+		t.Errorf("gói cũ có max_per_user=%v stock_total=%v, muốn cả hai NULL",
+			maxPerUser, stockTotal)
+	}
+
+	// Mã đơn phải được ĐIỀN, và điền thành giá trị KHÁC NHAU cho từng đơn của
+	// cùng một người: đó là điều kiện để chỉ mục duy nhất (user_id, ref_id) của
+	// đợt sau dựng được.
+	mã := map[string]string{}
+	rows, errRows := db.SQL().Query(`SELECT id, ref_id FROM orders ORDER BY id`)
+	if errRows != nil {
+		t.Fatalf("đọc đơn: %v", errRows)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, ref string
+		if err := rows.Scan(&id, &ref); err != nil {
+			t.Fatalf("đọc hàng đơn: %v", err)
+		}
+		mã[id] = ref
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("duyệt đơn: %v", err)
+	}
+	if mã["ord1"] != "legacy:ord1" || mã["ord2"] != "legacy:ord2" {
+		t.Errorf("mã đơn sau nâng cấp = %v, muốn legacy:<id> cho từng đơn", mã)
+	}
+
+	// Và dữ liệu cũ không bị đụng tới.
+	var tên string
+	if err := db.SQL().QueryRow(
+		`SELECT name FROM packages WHERE id = 'pkg1'`).Scan(&tên); err != nil || tên != "gói cũ" {
+		t.Fatalf("tên gói cũ = %q (%v), muốn gói cũ", tên, err)
+	}
+}

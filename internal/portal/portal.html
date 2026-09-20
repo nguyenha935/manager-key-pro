@@ -758,10 +758,26 @@ async function buyTopup(){
 }
 
 /* ===== Mua gói ===== */
+/* Phần credential của gói trên quầy: nói gói mở tới nhà cung cấp nào và trần
+ * bao nhiêu. KHÔNG có mã credential ở đây, và đường API cũng không gửi: mã của
+ * credential dạng OAuth là tên tệp đăng nhập, chứa email của tài khoản bên thứ
+ * ba. Quầy là trang của người mua. */
+function credBlock(p){
+  const list = p.credentials || [];
+  if (!list.length) return '';
+  return '<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">'
+    + list.map(c => '<div style="font-size:12px"><b>'+esc(c.provider)+'</b> <span class="muted">'
+        + (c.whole_provider ? 'cả nhà cung cấp' : fmtInt(c.count)+' credential')+'</span>'
+        + (c.caps||[]).map(k => '<div class="muted" style="font-size:11.5px">Gói dùng tối đa '
+            + fmtQuota(k.cap_amount, k.dimension)+' '+esc(k.unit_label)+' · '+esc(k.period_label)+'</div>').join('')
+        + '</div>').join('')
+    + '</div>';
+}
 async function renderShop(){
   const [shop, orders] = await Promise.all([get('/me/packages'), get('/me/orders')]);
   const cards = (shop.packages||[]).map(p => '<div class="shopcard"><h3>'+esc(p.name)+'</h3><p class="sub" style="font-size:12.5px">'+esc(p.description||'')+'</p><div class="price">'+money(p.price_credit)+'</div>'
     + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+'</div>').join('')+'</div>'
+    + credBlock(p)
     + '<div class="muted" style="font-size:12px">'+(p.duration_days ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn')+(p.rpm ? ' · '+fmtInt(p.rpm)+' request / phút' : '')+'</div>'
     + '<div>'+btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')')+'</div></div>').join('');
   const rows = (orders.orders||[]).map(o => tr([td(agoCell(o.created_at)), td(esc(o.package_name||o.package_id)), td(o.kind === 'topup' ? pill('thêm gói', 'info') : pill('key mới')), td(o.key_id ? '<a onclick="go(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(keyNameOf(o.key_id))+'</a>' : '-'), td(money(o.price_credit), 'r'), td(o.status === 'paid' ? pill('đã thanh toán', 'ok', true) : pill('đã hoàn tiền', 'warn', true))]));

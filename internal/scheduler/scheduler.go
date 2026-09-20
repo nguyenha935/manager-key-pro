@@ -29,6 +29,7 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -568,7 +569,6 @@ func candidateMatches(candidateID, accountRef, provider string) bool {
 //
 // Tên nhà cung cấp thuần phải tiếp tục hoạt động: mọi key đang chạy đều khai
 // theo dạng đó, và đổi ý nghĩa của dữ liệu cũ là chặn oan lưu lượng thật.
-const providerCredSep = ":"
 
 // splitProviderEntry tách một mục thành (nhà cung cấp, credential-id).
 // credential-id rỗng nghĩa là mục đó nói về CẢ nhà cung cấp.
@@ -576,12 +576,11 @@ const providerCredSep = ":"
 // Tách bằng dấu hai chấm ĐẦU TIÊN: id credential của máy chủ có dạng
 // "claude:apikey:8da3a8c3" — chính nó chứa nhiều dấu hai chấm, nên tách từ
 // phải sang là cắt sai.
+// splitProviderEntry uỷ quyền cho plans.SplitRef, nơi giữ định nghĩa duy nhất
+// của hình dạng mục danh sách cho phép. Giữ lại cái tên cũ ở đây vì nó là từ
+// vựng của gói này và bốn chỗ trong tệp đang gọi nó.
 func splitProviderEntry(entry string) (string, string) {
-	entry = strings.TrimSpace(entry)
-	if idx := strings.Index(entry, providerCredSep); idx > 0 {
-		return strings.TrimSpace(entry[:idx]), strings.TrimSpace(entry[idx+1:])
-	}
-	return entry, ""
+	return plans.SplitRef(entry)
 }
 
 // providerListed cho biết nhà cung cấp có được nêu trong danh sách của key hay
