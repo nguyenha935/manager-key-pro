@@ -116,6 +116,33 @@ CREATE TABLE IF NOT EXISTS packages (
     allowed_models TEXT NOT NULL DEFAULT '[]',
     rpm            INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
     visible        INTEGER NOT NULL DEFAULT 1,
+    -- PRESET: những gì admin vốn cài tay cho từng key, nay gói mang sẵn.
+    -- Gieo vào hàng keys lúc bán key mới; lượt mua thêm KHÔNG đụng hàng keys,
+    -- vì gói thứ hai gieo tiếp là ghi đè gói thứ nhất.
+    log_mode           TEXT    NOT NULL DEFAULT '',
+    binding_mode       TEXT    NOT NULL DEFAULT '',
+    binding_strategy   TEXT    NOT NULL DEFAULT '',
+    overflow_to_wallet INTEGER NOT NULL DEFAULT 0,
+    -- Giá trị KHỞI TẠO, không phải luật: hai trường overflow và ip_allowlist
+    -- người dùng tự sửa được trên key của họ, nên gói chỉ đặt điểm bắt đầu.
+    ip_allowlist       TEXT    NOT NULL DEFAULT '[]',
+    -- ĐIỀU KIỆN BÁN. NULL là vô hạn, 0 là ngừng bán. Hai chuyện khác nhau, nên
+    -- không dùng một con số nào làm dấu hiệu thay.
+    max_per_user INTEGER,
+    stock_total  INTEGER,
+    -- Mốc hết hạn bán, 0 là không hạn.
+    sell_until   INTEGER NOT NULL DEFAULT 0,
+    -- VÒNG ĐỜI. Đây là HAI cột duy nhất của bảng này được đổi sau khi tạo: mọi
+    -- cột nội dung là bất biến, vì sửa gói tính là tạo gói mới. Nhờ vậy hàng đã
+    -- bán không bao giờ đổi nghĩa, và không cần bảng ảnh chụp nào.
+    --   retired_at khác 0: nghỉ bán. Grant còn dùng được vẫn chạy tới khi cạn.
+    --   purge_at   khác 0: admin đã xoá. Grant đã xám xoá ngay, grant còn dùng
+    --                      được thì cạn mới tự xoá, và hàng này mất sau cùng.
+    retired_at INTEGER NOT NULL DEFAULT 0,
+    purge_at   INTEGER NOT NULL DEFAULT 0,
+    -- Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng
+    -- sản phẩm mà không phải đoán theo tên.
+    replaces_id TEXT REFERENCES packages(id) ON DELETE SET NULL,
     created_at     INTEGER NOT NULL
 );
 
@@ -135,6 +162,32 @@ CREATE TABLE IF NOT EXISTS package_windows (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
     ON package_windows(package_id, window_hours, dimension);
+
+-- TẬP CREDENTIAL CỦA MỘT GÓI, kèm trần tay BẮT BUỘC.
+--
+-- Bảng con chứ không phải một cột JSON: phải join được để xác thực với
+-- upstream_accounts, phải đếm được cho màn hình, và phải mang trần riêng cho
+-- từng credential.
+--
+-- VÌ SAO TRẦN LÀ BẮT BUỘC, không có mặc định "không giới hạn": hạn mức thật
+-- còn lại của một credential là số DÒ ĐƯỢC, có thể NULL, và NULL khác 0 (xem
+-- credential_quota bên dưới). Bán quyền dùng một credential mà không có trần
+-- của chính mình là bán thứ không đếm được. Credential dò được quota thì vẫn
+-- đặt tay, và số dò được chỉ hiện ra cho biết.
+CREATE TABLE IF NOT EXISTS package_credentials (
+    package_id       TEXT NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+    -- Hai hình dạng, ĐÚNG khuôn keys.allowed_providers đang dùng:
+    --   "codex"            cả một nhà cung cấp
+    --   "codex:<auth_id>"  đúng một credential
+    account_ref      TEXT NOT NULL,
+    -- credit | token | request: đơn vị của trần này.
+    cap_dimension    TEXT NOT NULL,
+    cap_amount       INTEGER NOT NULL CHECK (cap_amount > 0),
+    -- 0 là trọn đời gói, khác 0 là số giờ của cửa sổ đo.
+    cap_window_hours INTEGER NOT NULL DEFAULT 0 CHECK (cap_window_hours >= 0),
+    created_at       INTEGER NOT NULL,
+    PRIMARY KEY (package_id, account_ref)
+);
 
 -- ------------------------------------------------------------------- key
 
@@ -210,7 +263,14 @@ CREATE TABLE IF NOT EXISTS key_packages (
     status         TEXT NOT NULL DEFAULT 'active',
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
-    created_by     TEXT NOT NULL DEFAULT ''
+    created_by     TEXT NOT NULL DEFAULT '',
+    -- GATE CỦA GÓI, sống trong grant chứ không trên hàng keys: một key mang
+    -- nhiều gói, nên đặt trên keys là gói sau ghi đè gói trước. Rỗng hoặc 0
+    -- nghĩa gói không có ý kiến, và lớp key xử một mình.
+    pkg_models TEXT    NOT NULL DEFAULT '',
+    pkg_rpm    INTEGER NOT NULL DEFAULT 0,
+    -- Đặt khi admin xoá gói mà grant còn dùng được: cạn thì tự xoá.
+    purge_on_exhaust INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_keypkg_key ON key_packages(key_id, group_priority, group_id);
 CREATE INDEX IF NOT EXISTS idx_keypkg_user ON key_packages(user_id);
@@ -246,9 +306,18 @@ CREATE TABLE IF NOT EXISTS orders (
     kind         TEXT NOT NULL,
     price_credit INTEGER NOT NULL,
     status       TEXT NOT NULL,
+    -- Mã chống gửi lại của MỘT lần bấm Mua, do trang sinh.
+    --
+    -- CHƯA có chỉ mục duy nhất trên (user_id, ref_id) ở bậc này: cột mặc định
+    -- rỗng và đường mua còn chưa điền nó, nên một chỉ mục duy nhất bây giờ sẽ
+    -- làm đơn thứ hai của cùng một người vỡ ngay ở tầng dữ liệu. Chỉ mục đi
+    -- cùng đợt điền nó, và chỉ mục không cần bậc lược đồ mới.
+    ref_id       TEXT NOT NULL DEFAULT '',
     created_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_pkg ON orders(package_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_user_pkg ON orders(user_id, package_id, status);
 
 CREATE TABLE IF NOT EXISTS key_account_bindings (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -402,8 +471,15 @@ CREATE TABLE IF NOT EXISTS settlements (
     uncovered_reason TEXT NOT NULL DEFAULT '',
     settled_at   INTEGER NOT NULL,
     settled_by   TEXT NOT NULL DEFAULT '',
+    -- Nhóm gói đã trả tiền cho lượt này, chép từ hàng giữ chỗ lúc chốt.
+    --
+    -- Không có cột này thì câu "gói P đã rút bao nhiêu từ credential X" phải
+    -- join qua holds theo mã request, và đó là câu phải hỏi ở MỖI lượt chọn
+    -- credential để canh trần của gói. Rỗng nghĩa nguồn không phải hạn mức gói.
+    group_id     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (request_id, attempt_key)
 );
+CREATE INDEX IF NOT EXISTS idx_settle_group ON settlements(group_id, auth_id, settled_at);
 CREATE INDEX IF NOT EXISTS idx_settle_time ON settlements(settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_key ON settlements(key_id, settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_user ON settlements(user_id, settled_at DESC);

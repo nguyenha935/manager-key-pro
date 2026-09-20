@@ -600,6 +600,107 @@ func upgradeV11ToV12(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// upgradeV12ToV13 mở tầng gói: gói mang tập credential và preset của key, và
+// mỗi grant mang gate của chính nó.
+//
+// MỘT GIAO DỊCH cho tất cả. Hỏng ở bất cứ bước nào thì tệp dữ liệu về đúng bậc
+// 12, và điều đó quan trọng hơn bình thường ở đây: bậc lược đồ là một chiều, và
+// scripts/rollback-plugin chỉ phục hồi tệp .so chứ không phục hồi tệp dữ liệu.
+//
+// MỖI CỘT ĐỀU HỎI TRƯỚC, cùng lý do đã ghi ở upgradeV10ToV11: SQLite không có
+// ADD COLUMN IF NOT EXISTS, và phép kiểm nâng cấp dựng tệp cũ bằng cách mở một
+// tệp MỚI rồi hạ số phiên bản, nên tệp ấy đã có sẵn mọi cột thêm về sau. Một
+// bậc đòi cột phải vắng mặt là một bậc chỉ chạy được trên đúng một hình dạng
+// tệp.
+//
+// KHÔNG điền settlements.group_id cho dòng chốt cũ, dù cột mới thêm. Phép điền
+// ấy vô dụng: nội dung gói là bất biến nên mọi gói có tập credential đều là gói
+// sinh ra SAU bậc này, và trần của gói trên một credential vì thế không có lịch
+// sử nào để đọc. Nó cũng sẽ là câu UPDATE thứ hai vào bảng chốt tiền từ ngoài
+// gói money, thứ mà phép canh kiến trúc của gói ấy cấm đúng chỗ.
+func upgradeV12ToV13(ctx context.Context, db *sql.DB) error {
+	// Bảng, cột, và câu lệnh thêm cột. Thứ tự giữ nguyên cho dễ đọc; phép hỏi
+	// cột làm từng cái một nên thứ tự không mang nghĩa nào khác.
+	cột := []struct {
+		bảng, cột, câu string
+	}{
+		// Preset của gói: những gì admin vốn cài tay cho từng key.
+		{"packages", "log_mode", `ALTER TABLE packages ADD COLUMN log_mode TEXT NOT NULL DEFAULT ''`},
+		{"packages", "binding_mode", `ALTER TABLE packages ADD COLUMN binding_mode TEXT NOT NULL DEFAULT ''`},
+		{"packages", "binding_strategy", `ALTER TABLE packages ADD COLUMN binding_strategy TEXT NOT NULL DEFAULT ''`},
+		{"packages", "overflow_to_wallet", `ALTER TABLE packages ADD COLUMN overflow_to_wallet INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "ip_allowlist", `ALTER TABLE packages ADD COLUMN ip_allowlist TEXT NOT NULL DEFAULT '[]'`},
+		// Điều kiện bán. Hai cột đầu KHÔNG có NOT NULL: NULL là vô hạn, 0 là
+		// ngừng bán, và một con số không diễn đạt được cả hai.
+		{"packages", "max_per_user", `ALTER TABLE packages ADD COLUMN max_per_user INTEGER`},
+		{"packages", "stock_total", `ALTER TABLE packages ADD COLUMN stock_total INTEGER`},
+		{"packages", "sell_until", `ALTER TABLE packages ADD COLUMN sell_until INTEGER NOT NULL DEFAULT 0`},
+		// Vòng đời gói.
+		{"packages", "retired_at", `ALTER TABLE packages ADD COLUMN retired_at INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "purge_at", `ALTER TABLE packages ADD COLUMN purge_at INTEGER NOT NULL DEFAULT 0`},
+		// Cột có REFERENCES thêm được vì mặc định là NULL; SQLite chỉ từ chối
+		// khi cột mới có khoá ngoại VÀ một giá trị mặc định khác NULL.
+		{"packages", "replaces_id", `ALTER TABLE packages ADD COLUMN replaces_id TEXT REFERENCES packages(id) ON DELETE SET NULL`},
+		// Gate của gói, trên grant.
+		{"key_packages", "pkg_models", `ALTER TABLE key_packages ADD COLUMN pkg_models TEXT NOT NULL DEFAULT ''`},
+		{"key_packages", "pkg_rpm", `ALTER TABLE key_packages ADD COLUMN pkg_rpm INTEGER NOT NULL DEFAULT 0`},
+		{"key_packages", "purge_on_exhaust", `ALTER TABLE key_packages ADD COLUMN purge_on_exhaust INTEGER NOT NULL DEFAULT 0`},
+		// Nhóm gói trên dòng chốt, để canh trần của gói trên từng credential.
+		{"settlements", "group_id", `ALTER TABLE settlements ADD COLUMN group_id TEXT NOT NULL DEFAULT ''`},
+		// Mã chống gửi lại của đơn hàng.
+		{"orders", "ref_id", `ALTER TABLE orders ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''`},
+	}
+
+	steps := make([]string, 0, len(cột)+2)
+	for _, c := range cột {
+		có, errCheck := columnExists(ctx, db, c.bảng, c.cột)
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v12 lên v13: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, c.câu)
+		}
+	}
+	// Mỗi đơn CŨ nhận một mã riêng lấy từ chính khoá chính của nó. Đơn cũ không
+	// có khái niệm "lần gửi lại", nên một giá trị duy nhất là đúng nghĩa: nó
+	// không bao giờ khớp một lần gửi mới nào.
+	steps = append(steps, `UPDATE orders SET ref_id = 'legacy:' || id WHERE ref_id = ''`)
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v12 lên v13: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v12 lên v13 (%s): %w", step, err)
+		}
+	}
+
+	// Kiểm trùng NGAY SAU khi điền, chứ không để tới lúc ai đó tạo chỉ mục duy
+	// nhất trên (user_id, ref_id). Backfill theo khoá chính thì không thể trùng,
+	// nhưng phép kiểm này là thứ biến điều đó từ một lập luận thành một số đo,
+	// và nó rẻ.
+	var trùng int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
+	    SELECT user_id, ref_id FROM orders GROUP BY user_id, ref_id HAVING COUNT(*) > 1)`,
+	).Scan(&trùng); err != nil {
+		return fmt.Errorf("nâng cấp v12 lên v13 (kiểm trùng mã đơn): %w", err)
+	}
+	if trùng != 0 {
+		return fmt.Errorf("nâng cấp v12 lên v13: %d cặp (người dùng, mã đơn) trùng nhau", trùng)
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 13 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v12 lên v13 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v12 lên v13: %w", err)
+	}
+	return nil
+}
+
 // columnExists hỏi SQLite một bảng đã có cột nào chưa.
 func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
 	rows, errQuery := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
