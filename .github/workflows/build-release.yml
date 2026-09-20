@@ -107,7 +107,15 @@ jobs:
       # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: bản đang ghim
       # chạy `using: node24`, và đọc action.yml của nó thì không thiếu đầu vào
       # nào đang truyền.
+      #
+      # DỰNG TỪ CHÍNH TAG ĐANG PHÁT HÀNH. workflow_dispatch chạy trên một
+      # NHÁNH, nên không ghim ref thì một bản phát hành v1.1.0 có thể mang tệp
+      # dựng từ mã của nhánh - khác mã đã tag. Lần này hai bên chỉ lệch đúng
+      # tệp workflow, nhưng một đường phát hành đúng thì không được phụ thuộc
+      # vào chuyện đó.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.chuan-bi.outputs.tag || github.ref }}
 
       - uses: actions/setup-go@v7
         with:
