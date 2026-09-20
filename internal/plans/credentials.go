@@ -162,6 +162,13 @@ func listCredentialsOn(q queryer, packageID string) ([]Credential, error) {
 // một lời chào hàng duy nhất, và một lần sửa nửa vời sẽ để lại một gói đang
 // hứa một credential mà không ai khai trần cho nó.
 func ReplaceCredentials(db *store.DB, packageID string, creds []Credential) error {
+	return db.Tx(func(tx *sql.Tx) error {
+		return ReplaceCredentialsTx(tx, packageID, creds)
+	})
+}
+
+// ReplaceCredentialsTx là ReplaceCredentials chạy trong giao dịch của người gọi.
+func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) error {
 	if packageID == "" {
 		return fmt.Errorf("thay tập credential: thiếu mã gói")
 	}
@@ -169,20 +176,85 @@ func ReplaceCredentials(db *store.DB, packageID string, creds []Credential) erro
 		return errValid
 	}
 	now := store.Now()
-	return db.Tx(func(tx *sql.Tx) error {
-		if _, errExec := tx.Exec(
-			`DELETE FROM package_credentials WHERE package_id = ?`, packageID); errExec != nil {
-			return fmt.Errorf("dọn tập credential cũ: %w", errExec)
+	if _, errExec := tx.Exec(
+		`DELETE FROM package_credentials WHERE package_id = ?`, packageID); errExec != nil {
+		return fmt.Errorf("dọn tập credential cũ: %w", errExec)
+	}
+	for _, c := range creds {
+		if _, errExec := tx.Exec(`INSERT INTO package_credentials
+			(package_id, account_ref, cap_dimension, cap_amount, cap_window_hours, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			packageID, strings.TrimSpace(c.AccountRef), c.CapDimension,
+			c.CapAmount, c.CapWindowHours, now); errExec != nil {
+			return fmt.Errorf("thêm credential vào gói: %w", errExec)
 		}
-		for _, c := range creds {
-			if _, errExec := tx.Exec(`INSERT INTO package_credentials
-				(package_id, account_ref, cap_dimension, cap_amount, cap_window_hours, created_at)
-				VALUES (?, ?, ?, ?, ?, ?)`,
-				packageID, strings.TrimSpace(c.AccountRef), c.CapDimension,
-				c.CapAmount, c.CapWindowHours, now); errExec != nil {
-				return fmt.Errorf("thêm credential vào gói: %w", errExec)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
+}
+
+// CredentialUsage đo phần MỘT NHÓM GÓI đã rút từ một credential, theo đúng
+// đại lượng và cửa sổ của trần mà gói đặt trên credential đó.
+//
+// TRỤC LÀ group_id, KHÔNG PHẢI key_id, và đó là toàn bộ điểm của hàm này. Một
+// key giữ nhiều gói; nếu đo theo key thì hai gói ghim chung một credential sẽ
+// cộng phần của nhau, và gói nào bị tính trước sẽ chạm trần vì lượt gọi của
+// gói kia. Trần của gói là lời hứa của RIÊNG gói ấy.
+//
+// Hình dạng khớp đo được trên dữ liệu đang chạy: settlements.provider giữ TÊN
+// nhà cung cấp ("claude", "antigravity"), còn settlements.auth_id giữ MÃ ĐẦY
+// ĐỦ ("claude:apikey:fd74e9378020", "antigravity-….json"). Nên mục ghim cả
+// nhà cung cấp so bằng provider, còn mục ghim một credential so bằng CẢ HAI:
+// một mã không bao giờ thuộc hai nhà cung cấp, nhưng đòi cả hai thì phép đo
+// không phụ thuộc vào điều đó.
+//
+// Chỉ đếm lượt ĐÃ PHỤC VỤ và lượt BỊ NGẮT. Lượt đã hoàn (released) không rút
+// gì của gói, nên đếm nó là tính tiền một thứ không xảy ra.
+func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) {
+	if db == nil || strings.TrimSpace(groupID) == "" {
+		return 0, nil
+	}
+	cột := "COALESCE(SUM(total_tokens), 0)"
+	switch c.CapDimension {
+	case DimensionRequest:
+		cột = "COUNT(*)"
+	case DimensionCredit:
+		cột = "COALESCE(SUM(cost_micro), 0)"
+	}
+	từ := int64(0)
+	if c.CapWindowHours > 0 {
+		từ = store.Now() - c.CapWindowHours*3600*1000
+	}
+	nhàCC, mã := SplitRef(c.AccountRef)
+	câu := `SELECT ` + cột + ` FROM settlements
+		 WHERE group_id = ? AND settled_at >= ? AND kind IN ('served', 'interrupted')
+		   AND provider = ?`
+	tham := []any{groupID, từ, nhàCC}
+	if mã != "" {
+		câu += ` AND auth_id = ?`
+		tham = append(tham, mã)
+	}
+	var dùng int64
+	if err := db.SQL().QueryRow(câu, tham...).Scan(&dùng); err != nil {
+		return 0, fmt.Errorf("đọc phần nhóm %s đã rút từ credential %s: %w",
+			groupID, c.AccountRef, err)
+	}
+	return dùng, nil
+}
+
+// CredentialHasRoom nói credential còn chỗ dưới trần của gói không.
+//
+// TRẦN NÀY XẤP XỈ, và nói ra ở đây chứ không để người đọc tự phát hiện: phần
+// đã dùng đo từ sổ chốt, mà sổ chốt chỉ ghi SAU khi đã phục vụ. Một loạt
+// request đồng thời đều đi qua cổng trước khi lượt đầu tiên chốt, nên gói có
+// thể vượt trần của chính nó đúng bằng số lượt đang bay.
+//
+// Đây KHÔNG phải một chỗ hở mới: trần ở tầng key (BindingUsage) đo theo đúng
+// cách ấy và đã chạy như thế từ đầu. Muốn chặt hơn thì phải đếm ở phần giữ
+// chỗ, tức đổi trục của bảng holds, và việc đó chưa có số đo nào đòi.
+func CredentialHasRoom(db *store.DB, groupID string, c Credential) (bool, error) {
+	dùng, err := CredentialUsage(db, groupID, c)
+	if err != nil {
+		return false, err
+	}
+	return dùng < c.CapAmount, nil
 }

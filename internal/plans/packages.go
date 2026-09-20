@@ -299,6 +299,19 @@ func cộtGóiGhiĐược(p Package) ([]any, error) {
 // CreatePackage thêm một gói vào danh mục. Gói mới chưa có dòng hạn mức nào;
 // ReplaceWindows là chỗ khai chúng.
 func CreatePackage(db *store.DB, p Package) (Package, error) {
+	return createPackageOn(db.SQL(), p)
+}
+
+// CreatePackageTx là CreatePackage chạy trong giao dịch của người gọi.
+//
+// Hai vỏ mỏng trên một thân, đúng quy ước của gói này: một lời gọi qua
+// *store.DB bên trong giao dịch của người khác sẽ lấy một kết nối khác trong
+// hồ, và dưới WAL nó thấy ảnh chụp TRƯỚC giao dịch ấy.
+func CreatePackageTx(tx *sql.Tx, p Package) (Package, error) {
+	return createPackageOn(tx, p)
+}
+
+func createPackageOn(q queryer, p Package) (Package, error) {
 	if errValid := validatePackage(p); errValid != nil {
 		return Package{}, errValid
 	}
@@ -318,7 +331,7 @@ func CreatePackage(db *store.DB, p Package) (Package, error) {
 	}
 	args := append([]any{p.ID}, giáTrị...)
 	args = append(args, p.RetiredAt, p.PurgeAt, replaces, p.CreatedAt)
-	if _, errExec := db.SQL().Exec(`
+	if _, errExec := q.Exec(`
 		INSERT INTO packages (id, name, description, price_credit, duration_days,
 			allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
 			overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
@@ -327,7 +340,7 @@ func CreatePackage(db *store.DB, p Package) (Package, error) {
 		args...); errExec != nil {
 		return Package{}, fmt.Errorf("thêm gói: %w", errExec)
 	}
-	return GetPackage(db, p.ID)
+	return getPackageOn(q, p.ID)
 }
 
 // UpdatePackage ghi lại phần thân của một gói. Dòng hạn mức không đụng tới ở
@@ -375,7 +388,16 @@ func DeletePackage(db *store.DB, id string) error {
 
 // GetPackage đọc một gói.
 func GetPackage(db *store.DB, id string) (Package, error) {
-	p, errScan := scanPackage(db.SQL().QueryRow(
+	return getPackageOn(db.SQL(), id)
+}
+
+// GetPackageTx là GetPackage chạy trong giao dịch của người gọi.
+func GetPackageTx(tx *sql.Tx, id string) (Package, error) {
+	return getPackageOn(tx, id)
+}
+
+func getPackageOn(q queryer, id string) (Package, error) {
+	p, errScan := scanPackage(q.QueryRow(
 		`SELECT `+packageColumns+` FROM packages WHERE id = ?`, id))
 	if errScan != nil {
 		if errScan == sql.ErrNoRows {
@@ -501,6 +523,13 @@ func ValidateWindows(windows []Window) error {
 // Thay cả bộ chứ không sửa từng dòng: bộ dòng là một lời chào hàng duy nhất, và
 // một lần sửa nửa vời sẽ để lại một gói đang canh theo một dòng không ai khai.
 func ReplaceWindows(db *store.DB, packageID string, windows []Window) error {
+	return db.Tx(func(tx *sql.Tx) error {
+		return ReplaceWindowsTx(tx, packageID, windows)
+	})
+}
+
+// ReplaceWindowsTx là ReplaceWindows chạy trong giao dịch của người gọi.
+func ReplaceWindowsTx(tx *sql.Tx, packageID string, windows []Window) error {
 	if packageID == "" {
 		return fmt.Errorf("thay dòng hạn mức: thiếu mã gói")
 	}
@@ -508,29 +537,27 @@ func ReplaceWindows(db *store.DB, packageID string, windows []Window) error {
 		return errValid
 	}
 	now := store.Now()
-	return db.Tx(func(tx *sql.Tx) error {
-		if _, errExec := tx.Exec(
-			`DELETE FROM package_windows WHERE package_id = ?`, packageID); errExec != nil {
-			return fmt.Errorf("dọn dòng hạn mức cũ: %w", errExec)
+	if _, errExec := tx.Exec(
+		`DELETE FROM package_windows WHERE package_id = ?`, packageID); errExec != nil {
+		return fmt.Errorf("dọn dòng hạn mức cũ: %w", errExec)
+	}
+	for i, w := range windows {
+		priority := w.Priority
+		if priority <= 0 {
+			priority = DefaultPriority + i
 		}
-		for i, w := range windows {
-			priority := w.Priority
-			if priority <= 0 {
-				priority = DefaultPriority + i
-			}
-			var total any
-			if w.TotalAmount != nil {
-				total = *w.TotalAmount
-			}
-			if _, errExec := tx.Exec(`INSERT INTO package_windows
-				(id, package_id, window_hours, dimension, total_amount, priority, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now); errExec != nil {
-				return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
-			}
+		var total any
+		if w.TotalAmount != nil {
+			total = *w.TotalAmount
 		}
-		return nil
-	})
+		if _, errExec := tx.Exec(`INSERT INTO package_windows
+			(id, package_id, window_hours, dimension, total_amount, priority, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now); errExec != nil {
+			return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
+		}
+	}
+	return nil
 }
 
 // queryer là phần chung của *sql.DB và *sql.Tx.

@@ -37,9 +37,19 @@ type KeyPackage struct {
 	CycleEnd   int64
 	ValidUntil int64 // -1 là không có hạn chót
 	Status     string
-	CreatedAt  int64
-	UpdatedAt  int64
-	CreatedBy  string
+
+	// PkgModels và PkgRPM là GATE CỦA GÓI, sống trên grant chứ không trên hàng
+	// keys.
+	//
+	// Vì sao phải ở đây: một key giữ nhiều gói. Ghi gate vào hàng keys thì gói
+	// thứ hai gắn vào cùng key sẽ đè gói thứ nhất, và cả ý "mỗi gói một phạm
+	// vi riêng" sụp. Rỗng và 0 nghĩa là gói KHÔNG có ý kiến, và lớp key xử
+	// như trước.
+	PkgModels []string
+	PkgRPM    int
+	CreatedAt int64
+	UpdatedAt int64
+	CreatedBy string
 }
 
 // IsUnlimited báo dòng này không có trần.
@@ -129,21 +139,23 @@ type AttachInput struct {
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
 	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
 	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
-	created_by`
+	created_by, pkg_models, pkg_rpm`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
+	var models string
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
 		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
-		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
+		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
 		amount := total.Int64
 		p.TotalAmount = &amount
 	}
+	p.PkgModels = decodeModels(models)
 	return p, nil
 }
 

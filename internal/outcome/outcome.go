@@ -47,6 +47,27 @@ const (
 	CodeBindingUnavailable Code = "binding_unavailable"
 )
 
+// Nhóm mã của LỚP GÓI, tách khỏi hai mã trên và tách khỏi CodeQuotaExhausted.
+//
+// Vì sao phải là mã riêng: gói còn nguyên hạn mức mà không credential nào của
+// nó dùng được là chuyện KHÁC HẲN hết hạn mức, và khác hẳn nhà cung cấp bị
+// chặn ở tầng key. Trả chung một mã là buộc người vận hành đọc log rồi đoán,
+// và đoán sai thì đi nạp thêm hạn mức cho một gói không thiếu hạn mức.
+const (
+	// CodePackageNoCredential: mọi credential gói ghim đều đã mất khỏi danh
+	// mục hoặc đã chạm trần của chính gói.
+	CodePackageNoCredential Code = "package_no_credential"
+	// CodePackageModelNotAllowed: model không nằm trong gate của gói. Khác
+	// CodeModelNotAllowed, đó là gate của key.
+	CodePackageModelNotAllowed Code = "package_model_not_allowed"
+	// CodePackageScopeEmpty: cổng nhận đã chọn gói, nhưng tới cổng chọn
+	// credential thì không ứng viên nào của máy chủ thuộc phạm vi gói ấy. Đây
+	// là chỗ hở đã biết: sổ credential của plugin có thể lạc hậu so với danh
+	// sách ứng viên thật, vì máy chủ đã lọc theo cooldown và theo model trước
+	// khi gửi sang.
+	CodePackageScopeEmpty Code = "package_scope_empty"
+)
+
 // Nhóm mã do Decide sinh ra khi chốt một request.
 const (
 	// CodeInterruptedAfterOutput: đã trả chữ cho người dùng rồi mới đứt. CÓ trừ

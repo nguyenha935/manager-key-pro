@@ -50,6 +50,16 @@ var labels = map[Code]Label{
 	CodeProviderNotAllowed: {"NCC bị chặn", "Nhà cung cấp không nằm trong danh sách cho phép", "", "warn", false},
 	CodeBindingUnavailable: {"Hết credential", "Không credential nào được gán còn dùng được", "", "error", false},
 
+	CodePackageNoCredential: {"Gói hết nguồn", "Gói không còn credential nào dùng được",
+		"Gói vẫn còn hạn mức, nhưng mọi credential nó cho phép đều đã mất khỏi" +
+			" danh mục hoặc đã chạm trần của chính gói.", "error", false},
+	CodePackageModelNotAllowed: {"Gói chặn model", "Model không nằm trong danh sách của gói",
+		"Đây là gate của gói, không phải của key: key có thể cho phép model này" +
+			" mà gói đang trả tiền thì không.", "warn", false},
+	CodePackageScopeEmpty: {"Gói hết nguồn", "Không ứng viên nào thuộc phạm vi của gói",
+		"Cổng nhận đã chọn gói, nhưng tới lúc chọn credential thì máy chủ không" +
+			" đưa ra ứng viên nào của gói ấy. Hạn mức đã giữ được hoàn lại.", "error", false},
+
 	CodeInterruptedAfterOutput: {"Đứt giữa chừng", "Đã trả chữ rồi mới đứt",
 		"Người dùng đã nhận được một phần trả lời trước khi kết nối đứt, nên" +
 			" phần đã trả vẫn được tính tiền.", "warn", true},

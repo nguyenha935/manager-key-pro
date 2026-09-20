@@ -60,6 +60,16 @@ type Result struct {
 	ChargedQuota    int64
 	UncoveredMicro  int64
 	UncoveredReason string
+
+	// GroupID là nhóm gói đã trả tiền cho lượt này, rỗng khi ví trả hoặc khi
+	// không ai trả được.
+	//
+	// Nó đi vào cột group_id của dòng chốt, và đó là thứ biến "gói P đã rút
+	// bao nhiêu từ credential X" thành MỘT câu truy vấn. Không có cột ấy thì
+	// phép đo trần của gói trên từng credential phải join qua holds theo
+	// request_id, mà hàng holds bị đóng và có thể bị dọn, nên phép đo sẽ trả
+	// số nhỏ dần theo thời gian mà không ai thấy.
+	GroupID string
 }
 
 // Settle chốt một lượt: ghi dòng chốt tiền, trừ hạn mức và ví, đóng phần giữ
@@ -96,15 +106,19 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 		return out, err
 	}
 
+	// group_id điền Ở ĐÂY, cùng câu đã có, chứ không ở lúc chèn dòng chốt:
+	// nhóm nào trả tiền chỉ biết được SAU khi applyCharges đọc phần giữ chỗ
+	// hoặc đi hết chuỗi nhóm. Chèn trước rồi điền sau là đúng thứ tự sự thật.
 	if _, err := tx.Exec(`
 		UPDATE settlements
 		   SET charged_wallet_micro      = ?,
 		       charged_quota_micro_equiv = ?,
 		       uncovered_micro           = ?,
-		       uncovered_reason          = ?
+		       uncovered_reason          = ?,
+		       group_id                  = ?
 		 WHERE request_id = ? AND attempt_key = ?`,
 		out.ChargedWallet, out.ChargedQuota, out.UncoveredMicro, out.UncoveredReason,
-		in.RequestID, in.AttemptKey); err != nil {
+		out.GroupID, in.RequestID, in.AttemptKey); err != nil {
 		return out, fmt.Errorf("điền số đã thu cho %s/%s: %w", in.RequestID, in.AttemptKey, err)
 	}
 
@@ -149,6 +163,7 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 	if err != nil {
 		return err
 	}
+	out.GroupID = held.GroupID
 
 	if !hasHold {
 		// Không có phần giữ chỗ: đây là một lượt khác bị ngắt, phát hiện qua
@@ -303,6 +318,11 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID,
 		Action: "interrupted", Actor: in.SettledBy}
 
+	// Đường này KHÔNG áp cổng của lớp gói, và đó là chủ ý. Nó chỉ chạy khi một
+	// lượt ĐÃ phục vụ mà phần giữ chỗ không còn: chữ đã trả cho khách rồi, nên
+	// tiền phải đáp xuống đâu đó. Áp cổng ở đây là biến một lượt đã phục vụ
+	// thành một khoản không thu được, tức đổi sai chiều: doctrine của dự án nói
+	// trường hợp xấu nhất phải là một dòng đọc được, không phải một khoản mất.
 	for _, group := range groups {
 		covered, err := chargeGroup(tx, l, group, in, out.CostMicro, meta)
 		if err != nil {
@@ -310,6 +330,7 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 		}
 		if covered {
 			out.ChargedQuota = out.CostMicro
+			out.GroupID = group.ID
 			return nil
 		}
 	}

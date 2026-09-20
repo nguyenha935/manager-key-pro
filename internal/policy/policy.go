@@ -97,6 +97,25 @@ func CheckModel(key Key, requestedModel, resolvedModel string) Verdict {
 		"model "+firstNonEmpty(requestedModel, resolvedModel)+" không nằm trong danh sách của key", 403)
 }
 
+// CheckPackageModel là gate model của LỚP GÓI.
+//
+// Tách khỏi CheckModel vì hai danh sách khác nhau và hai mã khác nhau: cái kia
+// là của key, cái này là của gói đang trả tiền cho lượt gọi. Dùng chung
+// matchList nên hai gate không bao giờ hiểu một mẫu tên theo hai kiểu.
+//
+// Danh sách rỗng cho TẤT CẢ, đúng như gate của key: rỗng nghĩa gói không có ý
+// kiến về model, và lớp key xử tiếp.
+func CheckPackageModel(allowed []string, requestedModel, resolvedModel string) Verdict {
+	if len(allowed) == 0 {
+		return Pass()
+	}
+	if matchList(allowed, requestedModel) || matchList(allowed, resolvedModel) {
+		return Pass()
+	}
+	return Block(outcome.CodePackageModelNotAllowed,
+		"model "+firstNonEmpty(requestedModel, resolvedModel)+" không nằm trong danh sách của gói", 403)
+}
+
 // AllowedModels lọc một DANH SÁCH model theo danh sách của key.
 //
 // Tách khỏi CheckModel vì hai câu hỏi khác nhau: hàm kia trả lời "model này có

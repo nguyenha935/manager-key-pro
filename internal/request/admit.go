@@ -194,12 +194,23 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// mọi đơn giá khác. Người vận hành đổi hệ số giữa chừng vì thế không làm
 	// đổi con số của một request đang chạy: phần hold và phần hoàn dùng chung
 	// một ảnh chụp, nếu không thì mỗi lần đổi cài đặt lại để lại một khoản lệch.
+	// CỔNG CỦA LỚP GÓI, chạy TRƯỚC phép giữ chỗ.
+	//
+	// Nó dựng ngoài giao dịch giữ chỗ vì nó chỉ ĐỌC, và vì nó hỏi cả danh mục
+	// credential lẫn sổ chốt — hai thứ không thuộc giao dịch tiền. Kết quả đi
+	// vào phép giữ chỗ dưới dạng một cổng: money vẫn là nơi duy nhất ghi sổ,
+	// còn luật của lớp gói do tầng này trả lời.
+	cổng := dựngCổngGói(e.DB, f.KeyID, f.Model, f.ModelResolved, at)
+
 	var giữChỗ money.Hold
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
 		out, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
 			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
 			OverflowToWallet: f.OverflowToWallet,
+			GroupAllowed: func(groupID string) bool {
+				return !cổng.chặn(groupID)
+			},
 		})
 		giữChỗ = out
 		return err
@@ -208,6 +219,14 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	case holdErr == nil:
 		f.HoldPlaced = true
 	case errors.Is(holdErr, money.ErrQuotaExhausted):
+		// Mã của lớp GÓI thắng mã hạn mức, và chỉ khi mọi nhóm đều bị lớp gói
+		// chặn. Gói còn nguyên hạn mức mà không credential nào dùng được thì
+		// trả "hết hạn mức" là chỉ sai chỗ: người vận hành sẽ đi nạp thêm hạn
+		// mức cho một gói không thiếu hạn mức.
+		if cổng.mã != "" {
+			return e.refuseOpened(f, Decision{Code: cổng.mã,
+				Message: "Gói của key không còn nguồn để phục vụ lượt này", HTTPStatus: 503})
+		}
 		return e.refuseOpened(f, Decision{Code: outcome.CodeQuotaExhausted,
 			Message: "Hạn mức của key đã dùng hết", HTTPStatus: 429})
 	case errors.Is(holdErr, money.ErrInsufficientBalance):
@@ -231,7 +250,15 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// Nguồn ví thì GroupID rỗng, và vé vẫn được gửi: "cổng nhận đã quyết, và
 	// không có gói nào" khác hẳn "không có vé", vì cái sau còn nghĩa là cổng
 	// nhận chưa từng chạy cho request này.
-	return scopeResponse(Scope{RequestID: f.RequestID, GroupID: giữChỗ.GroupID})
+	return scopeResponse(Scope{
+		RequestID: f.RequestID,
+		GroupID:   giữChỗ.GroupID,
+		// Phạm vi credential của ĐÚNG nhóm đã trả tiền. Nguồn ví thì GroupID
+		// rỗng và map không có khoá ấy, nên Refs rỗng và cổng chọn credential
+		// không cắt gì — đúng nghĩa: ví không phải một gói, nó không ghim
+		// credential nào.
+		Refs: cổng.refs[giữChỗ.GroupID],
+	})
 }
 
 // open ghi hàng request. Ba con số đo được ở cửa vào luôn được ghi, kể cả khi

@@ -647,7 +647,13 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 				strings.Join(tênTiêuĐề(req.Options.Headers), ", "))
 		})
 	}
-	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
+	// Phạm vi gói đi vào thân hook bằng một trường KHÔNG giải mã được từ JSON,
+	// nên đường duy nhất vào được nó là qua chữ ký của vé, đã xác minh ở trên.
+	pick := req.PickRequest
+	if cóPhạmVi {
+		pick.PackageScope = phạmVi.Refs
+	}
+	resp, refusal, err := scheduler.HandlePick(a.DB, pick, băm)
 	if refusal != nil {
 		mãRequest := ""
 		if cóPhạmVi {

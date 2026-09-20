@@ -52,6 +52,16 @@ type PickRequest struct {
 	Model      string      `json:"Model"`
 	Stream     bool        `json:"Stream"`
 	Candidates []Candidate `json:"Candidates"`
+
+	// PackageScope là phạm vi credential của gói đang trả tiền cho lượt này,
+	// lấy từ vé phạm vi ĐÃ XÁC MINH mà cổng nhận ký. Rỗng nghĩa không cắt gì.
+	//
+	// THẺ `json:"-"` LÀ MỘT PHÉP CHẶN, KHÔNG PHẢI MỘT LỰA CHỌN TRÌNH BÀY. Thân
+	// hook này do máy chủ dựng từ dữ liệu có thể chứa thứ client gửi lên; một
+	// trường giải mã được từ JSON là một trường client ghi được. Đóng cửa ở
+	// đây thì đường DUY NHẤT vào được phạm vi gói là qua chữ ký HMAC của vé,
+	// và điều đó đúng theo cấu trúc chứ không nhờ một phép kiểm.
+	PackageScope []string `json:"-"`
 }
 
 // PickResponse là câu trả lời gửi lại máy chủ.
@@ -136,12 +146,34 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 	// biết.
 	candidates := req.Candidates
 	narrowed := false
+
+	// LỚP GÓI, CẮT TRƯỚC LỚP KEY. Thứ tự này là toàn bộ nghĩa của "gói là lớp
+	// trên của key": tập ứng viên bị thu về phạm vi gói, rồi nguyên bộ máy của
+	// tầng key chạy TRONG phần còn lại. Đảo lại thì gói nới được quyền mà key
+	// đã chặn, và đó là điều không bao giờ được xảy ra.
+	if len(req.PackageScope) > 0 {
+		trongPhạmVi := cắtTheoPhạmVi(candidates, req.PackageScope)
+		if len(trongPhạmVi) == 0 {
+			// Cổng nhận đã chọn gói và đã giữ hạn mức, nhưng máy chủ không đưa
+			// ra ứng viên nào của gói ấy. Hạn mức được hoàn qua đường
+			// KindReleased đã có; mã riêng để chỗ hở này đếm được.
+			return PickResponse{}, refuse(outcome.CodePackageScopeEmpty, 503,
+				"gói đang trả tiền cho lượt này không còn credential nào máy chủ đưa ra"), nil
+		}
+		if len(trongPhạmVi) != len(candidates) {
+			narrowed = true
+		}
+		candidates = trongPhạmVi
+	}
+
 	if len(key.AllowedProviders) > 0 {
 		var errNarrow *Refusal
-		candidates, narrowed, errNarrow = narrowByProviders(key, req)
+		var cắtThêm bool
+		candidates, cắtThêm, errNarrow = narrowByProviders(key, req.Provider, candidates)
 		if errNarrow != nil {
 			return PickResponse{}, errNarrow, nil
 		}
+		narrowed = narrowed || cắtThêm
 	}
 
 	bỏCạn := bỏQuaĐãCạnBật(db)
@@ -216,9 +248,10 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 // narrowByProviders cắt danh sách ứng viên xuống phần key được phép.
 //
 // Trả về (ứng viên còn lại, đã cắt bớt hay chưa, từ chối nếu không còn gì).
-func narrowByProviders(key keyRow, req PickRequest) ([]Candidate, bool, *Refusal) {
-	candidates := req.Candidates
-	provider := strings.TrimSpace(req.Provider)
+// candidates truyền vào chứ KHÔNG đọc req.Candidates: lớp gói đã cắt trước, và
+// đọc lại tập gốc ở đây là lặng lẽ mở lại đúng những ứng viên vừa bị gói loại.
+func narrowByProviders(key keyRow, reqProvider string, candidates []Candidate) ([]Candidate, bool, *Refusal) {
+	provider := strings.TrimSpace(reqProvider)
 
 	if provider != "" {
 		if !providerListed(key, provider) {
@@ -644,13 +677,23 @@ func keyPinsCredential(key keyRow, provider string) bool {
 //
 // Ứng viên không khai nhà cung cấp bị cắt, cùng lý do như providerListed.
 func candidateListed(key keyRow, cand Candidate) bool {
+	return refListed(key.AllowedProviders, cand)
+}
+
+// refListed là phép khớp MỘT ứng viên với MỘT danh sách mục.
+//
+// Một định nghĩa, hai người gọi: danh sách cho phép của key, và phạm vi
+// credential của gói. Hai tầng phải hiểu một mục theo đúng một kiểu, nếu không
+// gói sẽ cho qua thứ key chặn hoặc ngược lại, và cái sai là cái không ai chạy
+// trên đường thật.
+func refListed(refs []string, cand Candidate) bool {
 	provider := strings.TrimSpace(cand.Provider)
 	if provider == "" {
 		return false
 	}
 	id := strings.TrimSpace(cand.ID)
-	for _, allowed := range key.AllowedProviders {
-		prov, credID := splitProviderEntry(allowed)
+	for _, ref := range refs {
+		prov, credID := splitProviderEntry(ref)
 		if !strings.EqualFold(prov, provider) {
 			continue
 		}
@@ -662,4 +705,16 @@ func candidateListed(key keyRow, cand Candidate) bool {
 		}
 	}
 	return false
+}
+
+// cắtTheoPhạmVi giữ đúng những ứng viên thuộc phạm vi credential của gói, theo
+// thứ tự máy chủ đã đưa.
+func cắtTheoPhạmVi(candidates []Candidate, refs []string) []Candidate {
+	out := make([]Candidate, 0, len(candidates))
+	for _, cand := range candidates {
+		if refListed(refs, cand) {
+			out = append(out, cand)
+		}
+	}
+	return out
 }
