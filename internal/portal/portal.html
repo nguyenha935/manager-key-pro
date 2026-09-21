@@ -729,7 +729,13 @@ async function renderKey(id){
   if (!myKeys.length){ try { myKeys = (await get('/me/keys')).keys || []; } catch(e){} }
   const [d, logs, shop] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?'+keyLogQuery()), get('/me/packages')]);
   const k = d.key || {}, v = d.view || {};
-  const ipText = (k.ip_allowlist||[]).join(', ');
+  _ipDraft = (k.ip_allowlist || []).slice();
+  /* Nhãn tính TRƯỚC, không nhúng vào cùng lời gọi ctl(): bộ trích của gate từ
+   * vựng quét trọn đoạn đối số, nên một tên trường nằm trong đó bị soi như chữ
+   * hiển thị. Trang quản trị đã ghi đúng bài học này một lần. */
+  const ôIP = '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px">'
+    + '<div id="key-ips-nhan" style="min-width:0">' + nhãnDanhSách(_ipDraft, 'Mọi IP') + '</div>'
+    + btn('Sửa', 'sm', '', 'suaIP()') + '</div>';
   _allowed = logs.columns || [];
   const plans = v.plans || [];
   const tabs = [['hanmuc','Hạn mức',plans.length],['log','Log',Number(logs.total||0)],['caidat','Cài đặt']];
@@ -741,7 +747,8 @@ async function renderKey(id){
       + '<div id="key-pager">'+pager(keyLogPage, Number(logs.total||0), CO_TRANG, 'keyLogPageGo')+'</div>';
   }
   else if (keyTab === 'caidat') body = '<div class="card"><div class="card-head"><div><h3>Cài đặt key</h3><p>Lưu là áp dụng ngay.</p></div>'+btn('Lưu', 'primary', '', 'saveKey()')+'</div><div class="card-pad field-grid">'
-      + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div><div class="f6">'+ctl('IP được phép (phẩy, trống = mọi IP)', inp('key-ips', ipText))+'</div>'
+      + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div>'
+      + '<div class="f6">'+ctl('IP được phép', ôIP)+'</div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';
   else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => Shared.theGoi(p, {
       dangPhucVu: p.group_id === v.serving_plan,
@@ -764,7 +771,7 @@ async function movePlan(index, delta){
 }
 function removePlan(groupID){ confirmDialog('Bỏ gói', 'Hạn mức còn lại của gói này mất. Không hoàn tác được.', 'Bỏ gói', async () => { try { await post('/me/keys/packages/remove', {key_id: currentKey, group_id: groupID}); ok('Đã bỏ gói'); route(); } catch(e){ fail(e); } }, true); }
 async function saveKey(){
-  try { await post('/me/keys/update', {id: currentKey, name: val('key-name').trim(), ip_allowlist: val('key-ips').split(/[\s,]+/).map(s => s.trim()).filter(Boolean), overflow_to_wallet: checked('key-overflow')}); ok('Đã lưu'); route(); } catch(e){ fail(e); }
+  try { await luuKey(_ipDraft); ok('Đã lưu'); route(); } catch(e){ fail(e); }
 }
 async function buyTopup(){
   const id = val('key-buy-pkg');
@@ -792,6 +799,61 @@ function credBlock(p){
         + '</div>').join('')
     + '</div>';
 }
+/* ===== CHỌN TRONG MODAL, KHÔNG GÕ CHUỖI PHÂN CÁCH BẰNG PHẨY =====
+   Ô cũ đòi người dùng tự gõ "203.0.113.7, 192.168.1.*" vào một dòng. Một dấu
+   phẩy gõ thiếu biến hai mục thành một mục không tồn tại, và không ai báo. Nay
+   mỗi dòng một mục, trong một modal, và bảng ngoài chỉ hiển thị.
+
+   Trang quản trị dùng đúng khuôn này cho cùng một trường. */
+let _ipDraft = [];
+
+function nhãnDanhSách(mảng, rỗngLà){
+  const l = (mảng || []).filter(Boolean);
+  if (!l.length) return '<span class="muted">'+rỗngLà+'</span>';
+  return '<b title="'+esc(l.join('\n'))+'">'+fmtInt(l.length)+' mục</b>'
+    + '<div class="muted mono" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+    + esc(l.slice(0, 3).join(', ')) + (l.length > 3 ? ' …' : '') + '</div>';
+}
+
+/* luuKey gửi ĐỦ BA TRƯỜNG, luôn luôn.
+ *
+ * Tuyến /me/keys/update ghi đè cả hàng key: nó lấy Name từ thân yêu cầu, nên
+ * gửi thiếu name là XOÁ TÊN key. Comment ngay tại tuyến ấy đã ghi một lần cùng
+ * lớp lỗi với hai trường binding. Nên mọi đường lưu đi qua đúng hàm này. */
+async function luuKey(ips){
+  await post('/me/keys/update', {
+    id: currentKey,
+    name: (val('key-name') || '').trim(),
+    ip_allowlist: ips,
+    overflow_to_wallet: checked('key-overflow'),
+  });
+}
+
+/* Modal IP: chọn xong LƯU NGAY. Làm được ở đây vì key đã tồn tại và đã có mã;
+ * bên trang quản trị, hộp thoại gói không tự lưu được vì nó cũng dùng để TẠO
+ * gói và vì sửa gói tính là tạo gói mới. */
+function suaIP(){
+  showDialog({
+    head: 'IP được phép',
+    sub: 'Mỗi dòng một mục: IP nguyên văn, hậu tố * cho dải, hoặc CIDR. Trống = mọi IP.',
+    width: 520,
+    body: '<textarea id="ip-box" rows="6" style="font-family:var(--font-mono)" placeholder="203.0.113.7&#10;192.168.1.*&#10;10.0.0.0/8">'
+      + esc(_ipDraft.join('\n')) + '</textarea>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'luuIP()'),
+  });
+}
+async function luuIP(){
+  const ra = (val('ip-box') || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+  try {
+    await luuKey(ra);
+    _ipDraft = ra;
+    closeDialog();
+    const o = document.getElementById('key-ips-nhan');
+    if (o) o.innerHTML = nhãnDanhSách(ra, 'Mọi IP');
+    ok('Đã lưu danh sách IP');
+  } catch(e){ fail(e); }
+}
+
 async function renderShop(){
   const [shop, orders] = await Promise.all([get('/me/packages'), get('/me/orders')]);
   const cards = (shop.packages||[]).map(p => '<div class="shopcard"><h3>'+esc(p.name)+'</h3><p class="sub" style="font-size:12.5px">'+esc(p.description||'')+'</p><div class="price">'+money(p.price_credit)+'</div>'

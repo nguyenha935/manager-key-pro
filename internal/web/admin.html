@@ -934,6 +934,122 @@ function qbModeChanged(prefix){
   const hint = document.getElementById(prefix+'-mode-hint');
   if (hint) hint.textContent = rolling ? 'Mỗi dòng tự hồi lại khi hết chu kỳ của nó, độc lập với các dòng khác.' : 'Hạn mức dùng một lần cho cả đời gói. Hết là hết, chỉ admin nạp thêm được.';
 }
+/* ===== CHỌN TRONG MODAL, KHÔNG GÕ CHUỖI PHÂN CÁCH BẰNG PHẨY =====
+   Một ô text đòi người vận hành tự gõ "claude-sonnet-4, claude-opus-4" là lối
+   cũ và sai theo ba cách đo được: nó không biết host đang phục vụ model nào,
+   nó không nói được model nào đã hết giá, và một dấu phẩy gõ thiếu biến hai
+   mục thành một mục không tồn tại mà không ai báo.
+
+   Tầng key ĐÃ làm đúng từ trước: modelPicker cho model, textarea mỗi dòng một
+   mục cho IP, providerTree cho nhà cung cấp. Tầng gói thì không, nên hai tầng
+   nói hai kiểu về cùng một thứ. Khối này đưa tầng gói về CHUẨN CHUNG, và dùng
+   lại đúng modelPicker của tầng key chứ không dựng bộ chọn thứ hai. */
+
+/* nhãnDanhSách là chữ thay cho ô nhập: nó nói đã chọn bao nhiêu, và mang danh
+ * sách đầy đủ trong title để đọc lại được mà không phải mở modal. */
+function nhãnDanhSách(mảng, rỗngLà){
+  const l = (mảng || []).filter(Boolean);
+  if (!l.length) return '<span class="muted">'+rỗngLà+'</span>';
+  return '<b title="'+esc(l.join('\n'))+'">'+fmtInt(l.length)+' mục</b>'
+    + '<div class="muted mono" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+    + esc(l.slice(0, 3).join(', ')) + (l.length > 3 ? ' …' : '') + '</div>';
+}
+
+/* moChonModelModal mở bộ chọn model của tầng key trong một modal.
+ *
+ * Mẫu tên có dấu * vẫn thêm được ngay trong ô lọc, y như ở trang key: gói có
+ * thể muốn "claude-*" mà không phải liệt kê từng model. */
+function moChonModelModal(giáTrị, onLưu){
+  _dsCtx = {onLưu: onLưu};
+  showDialog({
+    head: 'Chọn model cho phép',
+    sub: 'Trống = mọi model host đang phục vụ. Gõ mẫu như claude-* rồi Enter để thêm.',
+    width: 640,
+    body: '<div class="card-head" style="padding:0 0 8px"><div></div><span class="pill ink" id="ds-models-count"></span></div>'
+      + modelPicker('ds-models', giáTrị || []),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Xong', 'primary', '', 'dsLuuModel()'),
+  });
+  mpCount('ds-models');
+}
+function dsLuuModel(){
+  const ra = treeValues('ds-models');
+  const fn = _dsCtx && _dsCtx.onLưu;
+  _dsCtx = null;
+  closeDialog();
+  if (fn) fn(ra);
+}
+
+/* moNhapIPModal: MỖI DÒNG MỘT MỤC, đúng khuôn tầng key đang dùng.
+ *
+ * IP không có danh sách nguồn để tick, nên đây không phải bộ chọn — nhưng một
+ * mục trên một dòng vẫn hơn một chuỗi phẩy: nó không bao giờ dính hai mục lại
+ * vì thiếu dấu, và nó đọc lại được. */
+function moNhapIPModal(giáTrị, onLưu){
+  _dsCtx = {onLưu: onLưu};
+  showDialog({
+    head: 'IP được phép',
+    sub: 'Mỗi dòng một mục: IP nguyên văn, hậu tố * cho dải, hoặc CIDR. Trống = mọi IP.',
+    width: 520,
+    body: '<textarea id="ds-ips" rows="6" style="font-family:var(--font-mono)" placeholder="203.0.113.7&#10;192.168.1.*&#10;10.0.0.0/8">'
+      + esc((giáTrị || []).join('\n')) + '</textarea>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Xong', 'primary', '', 'dsLuuIP()'),
+  });
+}
+function dsLuuIP(){
+  const ra = (val('ds-ips') || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+  const fn = _dsCtx && _dsCtx.onLưu;
+  _dsCtx = null;
+  closeDialog();
+  if (fn) fn(ra);
+}
+let _dsCtx = null;
+let _rfDraft = [];
+
+/* nhãnTầng đọc ra thứ tự, vì thứ tự là toàn bộ nghĩa của dãy này. */
+function nhãnTầng(mảng){
+  const l = (mảng || []).filter(n => Number.isFinite(Number(n)));
+  if (!l.length) return '<span class="muted">Chưa đặt tầng nào</span>';
+  return '<b>' + l.map((n, i) => 'Bậc ' + (i + 1) + ': ' + n + '%').join(' · ') + '</b>';
+}
+
+function rfSuaTang(){
+  showDialog({
+    head: 'Tầng phần trăm giới thiệu',
+    sub: 'Bậc 1 là người giới thiệu trực tiếp, bậc 2 là người giới thiệu của người đó, và tiếp như vậy.',
+    width: 480,
+    body: '<div id="rf-rows" style="display:flex;flex-direction:column;gap:8px"></div>'
+      + '<div style="margin-top:10px">' + btn('Thêm bậc', 'sm', 'plus', 'rfThemBac()') + '</div>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Xong', 'primary', '', 'rfLuuTang()'),
+  });
+  _rfTam = _rfDraft.slice();
+  rfVeBac();
+}
+let _rfTam = [];
+function rfVeBac(){
+  const host = document.getElementById('rf-rows');
+  if (!host) return;
+  host.innerHTML = _rfTam.map((n, i) =>
+    '<div style="display:flex;gap:8px;align-items:center">'
+    + '<span class="muted" style="width:56px;font-size:12px">Bậc ' + (i + 1) + '</span>'
+    + '<input type="number" min="0" max="100" style="width:96px;text-align:right" value="' + n + '" onchange="rfDatBac(' + i + ',this.value)">'
+    + '<span class="muted" style="font-size:12px">%</span>'
+    + btn('Bỏ', 'sm ghost', '', 'rfBoBac(' + i + ')') + '</div>').join('')
+    || '<div class="empty">Chưa có bậc nào. Bấm Thêm bậc.</div>';
+}
+function rfThemBac(){ _rfTam.push(0); rfVeBac(); }
+function rfBoBac(i){ _rfTam.splice(i, 1); rfVeBac(); }
+function rfDatBac(i, raw){
+  const n = parseInt(raw, 10);
+  _rfTam[i] = Number.isFinite(n) && n >= 0 ? Math.min(n, 100) : 0;
+}
+function rfLuuTang(){
+  _rfDraft = _rfTam.filter(n => Number.isFinite(Number(n)) && n >= 0);
+  closeDialog();
+  const o = document.getElementById('rf-tiers-nhan');
+  if (o) o.innerHTML = nhãnTầng(_rfDraft);
+}
+
+
 /* ===== TRẦN CREDENTIAL: BẢNG CHỈ HIỂN THỊ, CÀI TRONG MODAL =====
    Đây là bộ dựng dùng CHUNG cho hai tầng: trần của GÓI trên một credential, và
    trần của KEY trên một credential đã gán. Một bộ, vì chúng là cùng một câu hỏi
@@ -2012,18 +2128,31 @@ async function showPackageForm(id){
    * trang Key. Ghi vào đúng ba biến mà tầng key đang dùng: dựng biến thứ hai
    * là dựng nguồn sự thật thứ hai cho cùng một bản chụp. Nạp hỏng thì bảng
    * vẫn vẽ, chỉ mất cột gợi ý. */
-  const [dm, hm] = await Promise.all([
+  const [dm, hm, md, gi] = await Promise.all([
     apiGet('/cpa/auths').catch(() => null),
     apiGet('/credential-quota').catch(() => null),
+    apiGet('/cpa/models').catch(() => null),
+    apiGet('/pricing/effective').catch(() => null),
   ]);
   if (dm) _cpaAuths = dm.auths || [];
   if (hm){ _quotaRows = hm.rows || []; _quotaProbers = hm.probers || []; _quotaProbersOAuth = hm.probers_oauth || []; }
+  if (md) _cpaModels = md.models || [];
+  if (gi) _priceRows = gi.rows || [];
   const rolling = !(p.windows||[]).length || p.windows.some(w => Number(w.window_hours||0) > 0);
   /* Giá trị tính TRƯỚC, không nhúng biểu thức vào cùng lời gọi ctl(): bộ trích
    * của gate từ vựng quét trọn đoạn đối số, nên một tên trường như
    * ip_allowlist nằm trong đó sẽ bị soi như chữ hiển thị. Gate không sai —
    * đoạn ấy đáng lẽ chỉ chứa chữ người đọc thấy. */
-  const ipsGói = (p.ip_allowlist||[]).join(', ');
+  /* NHÁP CHO HAI DANH SÁCH. Trước đây chúng sống trong hai ô text và được đọc
+   * lại bằng split(','); nay chúng là chữ, nên giá trị phải có chỗ ở.
+   *
+   * KHÔNG tự lưu ở đây, và đó là chủ ý: hộp thoại này vừa dùng để TẠO gói (chưa
+   * có mã để lưu vào) vừa để sửa, mà sửa gói tính là tạo gói mới. Tự lưu một
+   * nửa nội dung sẽ sinh ra một gói mới mỗi lần bấm Xong. */
+  _pkDraft = {
+    allowed_models: (p.allowed_models || []).slice(),
+    ip_allowlist: (p.ip_allowlist || []).slice(),
+  };
   showDialog({ head: p.id ? 'Sửa gói, sinh gói mới' : 'Tạo gói', width: 760,
     /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Sửa gói là
      * TẠO GÓI MỚI rồi cho gói này ngừng bán - cùng một cơ chế với xoá gói cũ
@@ -2035,7 +2164,7 @@ async function showPackageForm(id){
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
       + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
       + '<div class="f3">'+ctl('Hiện trên trang user', '<div style="padding:6px 0">'+toggle('pk-visible', p.visible !== false)+'</div>')+'</div>'
-      + '<div class="f12">'+ctl('Model cho phép (tuỳ chọn, cách nhau bằng phẩy)', inp('pk-models', (p.allowed_models||[]).join(', ')))+'</div>'
+      + '<div class="f12">'+ctl('Model cho phép', '<div id="pk-models-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-models-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonModel()')+'</div>')+'</div>'
       /* ĐIỀU KIỆN BÁN. Ba ô này để TRỐNG nghĩa là vô hạn, và 0 nghĩa là ngừng
        * bán — hai điều khác nhau, nên ô không có giá trị mặc định. */
       + '<div class="f4">'+ctl('Số lượt mua mỗi user', inp('pk-maxuser', p.max_per_user == null ? '' : p.max_per_user, 'Trống = không giới hạn', 'number', 'min="0"'))+'</div>'
@@ -2048,12 +2177,26 @@ async function showPackageForm(id){
       + '<div class="f4">'+ctl('Cách gán credential', sel('pk-bindmode', [['','Mặc định của hệ'],['cpa','Để CPA chọn'],['plugin','Plugin chọn']], p.binding_mode||''))+'</div>'
       + '<div class="f4">'+ctl('Chiến lược chọn', sel('pk-bindstrat', [['','Mặc định của hệ'],['priority','Theo ưu tiên'],['round-robin','Chia lượt']], p.binding_strategy||''))+'</div>'
       + '<div class="f6">'+ctl('Cho tính tiếp vào ví khi gói cạn', '<div style="padding:6px 0">'+toggle('pk-overflow', !!p.overflow_to_wallet)+'</div>')+'</div>'
-      + '<div class="f6">'+ctl('IP được phép (cách nhau bằng phẩy)', inp('pk-ips', ipsGói, 'Trống = mọi IP'))+'</div></div>'
+      + '<div class="f6">'+ctl('IP được phép', '<div id="pk-ips-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-ips-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonIP()')+'</div>')+'</div></div>'
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Tạo gói mới, cho gói này ngừng bán' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
   qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
   pcInit('pc', p.credentials, p.cred_used);
+  pkVeNhan();
+}
+let _pkDraft = {allowed_models: [], ip_allowlist: []};
+function pkVeNhan(){
+  const m = document.getElementById('pk-models-nhan');
+  if (m) m.innerHTML = nhãnDanhSách(_pkDraft.allowed_models, 'Mọi model host đang phục vụ');
+  const i = document.getElementById('pk-ips-nhan');
+  if (i) i.innerHTML = nhãnDanhSách(_pkDraft.ip_allowlist, 'Mọi IP');
+}
+function pkChonModel(){
+  moChonModelModal(_pkDraft.allowed_models, ra => { _pkDraft.allowed_models = ra; pkVeNhan(); });
+}
+function pkChonIP(){
+  moNhapIPModal(_pkDraft.ip_allowlist, ra => { _pkDraft.ip_allowlist = ra; pkVeNhan(); });
 }
 async function savePackage(id){
   const q = qbRead('pk');
@@ -2061,7 +2204,7 @@ async function savePackage(id){
   const creds = pcRead('pc');
   if (creds === null) return;
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
-    allowed_models: val('pk-models').split(',').map(s => s.trim()).filter(Boolean), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})),
+    allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})),
     credentials: creds,
     /* Trống -> null (vô hạn), KHÔNG phải 0 (ngừng bán). parseInt('') là NaN
      * nên phải tự xét chuỗi rỗng trước, chứ `parseInt(x)||null` biến số 0
@@ -2071,7 +2214,7 @@ async function savePackage(id){
     sell_until: mocThoiGian(val('pk-selluntil')),
     log_mode: val('pk-logmode'), binding_mode: val('pk-bindmode'),
     binding_strategy: val('pk-bindstrat'), overflow_to_wallet: checked('pk-overflow'),
-    ip_allowlist: val('pk-ips').split(',').map(s => s.trim()).filter(Boolean) };
+    ip_allowlist: _pkDraft.ip_allowlist.slice() };
   if (!body.name){ bad('Nhập tên gói'); return; }
   try {
     if (id){ body.id = id; await apiPost('/packages/update', body); } else await apiPost('/packages', body);
@@ -2891,9 +3034,23 @@ async function sysReferral(){
   const [c, rep] = await Promise.all([apiGet('/referral/config'), apiGet('/referral/report')]);
   const cfg = c.config || {};
   const rows = (rep.report||[]).map(x => tr([td('<a onclick="openUsers(\''+esc(x.username||'')+'\')">'+esc(x.username||x.user_id)+'</a>'), td(fmtInt(x.invites), 'r'), td(fmtInt(x.payouts), 'r'), td(money(x.total_reward), 'r'), td(agoCell(x.last_at), 'r')]));
+  /* TẦNG % LÀ MỘT DÃY CÓ THỨ TỰ, không phải một danh sách chọn: không có nguồn
+   * nào để tick, và bậc 1 khác bậc 2. Nên đây không phải bộ chọn mà là một bảng
+   * nhập từng bậc, mỗi bậc một dòng, có nút thêm và bỏ.
+   *
+   * Ô cũ là một chuỗi "10,3,1" trong một ô text: nó không nói bậc nào là bậc
+   * nào, và một dấu phẩy gõ thiếu biến hai bậc thành một số vô nghĩa.
+   *
+   * Tính TRƯỚC, không nhúng vào cùng lời gọi ctl(): bộ trích của gate từ vựng
+   * quét trọn đoạn đối số. */
+  _rfDraft = (cfg.referral_tiers || []).slice();
+  const ôTầng = '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px">'
+    + '<div id="rf-tiers-nhan" style="min-width:0">' + nhãnTầng(_rfDraft) + '</div>'
+    + btn('Sửa', 'sm', '', 'rfSuaTang()') + '</div>';
+
   return '<div class="card" style="margin-bottom:14px"><div class="card-head"><div><h3>Chế độ thưởng</h3><p>Chỉ trả trên tiền nạp thật. Đường nạp nào cũng gọi cùng một phép tính.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f3">'+ctl('Chế độ', sel('rf-mode', [['','Tắt'],['percent','% theo tầng'],['fixed','Cố định mỗi lượt mời']], cfg.referral_mode||''))+'</div>'
-    + '<div class="f3">'+ctl('Tầng % (phẩy)', inp('rf-tiers', (cfg.referral_tiers||[]).join(','), '10,3,1'))+'</div>'
+    + '<div class="f3">'+ctl('Tầng %', ôTầng)+'</div>'
     + '<div class="f3">'+ctl('Thưởng cố định ($)', inp('rf-fixed', Number(cfg.referral_fixed_credit||0)/1e6, '', 'number', 'step="any"'))+'</div>'
     + '<div class="f3">'+ctl('Ngưỡng nạp để tính ($)', inp('rf-qualify', Number(cfg.referral_qualify_recharge||0)/1e6, '', 'number', 'step="any"'))+'</div>'
     + '<div class="f12" style="display:flex;justify-content:flex-end">'+btn('Lưu', 'primary', '', 'saveReferral()')+'</div></div></div>'
@@ -2902,7 +3059,7 @@ async function sysReferral(){
 }
 async function saveReferral(){
   try {
-    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: val('rf-tiers').split(',').map(s => parseInt(s.trim())).filter(n => n >= 0 && !isNaN(n)), referral_fixed_credit: Math.round((parseFloat(val('rf-fixed'))||0)*1e6), referral_qualify_recharge: Math.round((parseFloat(val('rf-qualify'))||0)*1e6)});
+    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: _rfDraft.slice(), referral_fixed_credit: Math.round((parseFloat(val('rf-fixed'))||0)*1e6), referral_qualify_recharge: Math.round((parseFloat(val('rf-qualify'))||0)*1e6)});
     ok('Đã lưu cấu hình thưởng'); navigate('system');
   } catch(e){ fail(e); }
 }

@@ -772,6 +772,52 @@ ok('hàng credential của gói không có ô nào đè nhau hay lòi khỏi ô'
    chồngGói.lỗi.length === 0,
    chồngGói.sốÔ + ' ô' + (chồngGói.lỗi.length ? ' · ' + chồngGói.lỗi.join(' · ') : ''));
 
+/* KHÔNG CÒN Ô TEXT PHÂN CÁCH BẰNG PHẨY.
+ *
+ * Model cho phép và IP được phép từng là hai ô text đòi người vận hành tự gõ
+ * "claude-sonnet-4, claude-opus-4". Ô ấy không biết host đang phục vụ model
+ * nào, không nói được model nào đã hết giá, và một dấu phẩy gõ thiếu biến hai
+ * mục thành một mục không tồn tại mà không ai báo. Tầng key đã dùng bộ chọn
+ * thật từ trước; hai gate dưới đây giữ cho tầng gói không tụt lại. */
+const ôPhẩy = await page.evaluate(() => ({
+  models: !!document.getElementById('pk-models'),
+  ips: !!document.getElementById('pk-ips'),
+  nhãnModels: (document.getElementById('pk-models-nhan') || {}).textContent || '',
+  nhãnIPs: (document.getElementById('pk-ips-nhan') || {}).textContent || '',
+}));
+ok('hộp thoại gói không còn ô text cho model và IP',
+   ôPhẩy.models === false && ôPhẩy.ips === false, JSON.stringify(ôPhẩy));
+ok('hai trường ấy hiện bằng CHỮ, có nhãn đọc được',
+   ôPhẩy.nhãnModels.length > 0 && ôPhẩy.nhãnIPs.length > 0,
+   JSON.stringify([ôPhẩy.nhãnModels, ôPhẩy.nhãnIPs]));
+
+/* Bấm Chọn mở đúng bộ chọn model của tầng key, và nó phải có MỤC THẬT: một bộ
+ * chọn rỗng là một ô text khó dùng hơn. */
+await page.evaluate(() => pkChonModel());
+await page.waitForTimeout(800);
+const bộChọn = await page.evaluate(() => {
+  const t = document.getElementById('ds-models');
+  return {có: !!t, mục: t ? t.querySelectorAll('input[type=checkbox]').length : 0};
+});
+ok('nút Chọn mở bộ chọn model có mục thật',
+   bộChọn.có && bộChọn.mục > 0, JSON.stringify(bộChọn));
+
+/* Chọn hai model rồi Xong: nhãn phải đổi, và thân yêu cầu phải mang MẢNG. */
+const sauChọn = await page.evaluate(() => {
+  const ô = [...document.querySelectorAll('#ds-models input[type=checkbox]')].slice(0, 2);
+  ô.forEach(x => { x.checked = true; mpChanged(x); });
+  const đãTick = ô.map(x => x.value);
+  dsLuuModel();
+  return {đãTick, nhãn: (document.getElementById('pk-models-nhan') || {}).textContent || '',
+          nháp: _pkDraft.allowed_models};
+});
+ok('chọn model xong thì nhãn và nháp đều đổi',
+   sauChọn.nháp.length === 2 && /2 mục/.test(sauChọn.nhãn),
+   JSON.stringify(sauChọn));
+ok('nháp giữ MẢNG tên model, không phải một chuỗi',
+   Array.isArray(sauChọn.nháp) && sauChọn.nháp.every(x => typeof x === 'string' && !x.includes(',')),
+   JSON.stringify(sauChọn.nháp));
+
 const trànGói = await page.evaluate(() => {
   const d = document.querySelector('.dialog-body');
   return d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1;
@@ -1134,6 +1180,7 @@ await page.waitForTimeout(2000);
 const tranSys = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 ok('màn hẹp 430px: trang Hệ thống không tràn ngang', tranSys <= 2, `(tràn ${tranSys}px)`);
 await page.screenshot({ path: `${OUT}/07-hep-he-thong.png`, fullPage: true });
+
 await p2.setViewportSize({ width: 430, height: 900 });
 await p2.reload({ waitUntil: 'networkidle' });
 await p2.waitForTimeout(2000);
@@ -1305,6 +1352,55 @@ if (!USER_THU || !PASS_THU) {
   }));
   console.log('    sau đăng nhập:', JSON.stringify(vao.hash), '· biểu đồ:', vao.coBieuDo);
   ok('đăng nhập bằng mật khẩu vào được Bảng điều khiển', vao.hash === '#home', JSON.stringify(vao.hash));
+
+  /* IP CHỌN TRONG MODAL, VÀ TÊN KEY KHÔNG ĐƯỢC MẤT.
+   *
+   * Khối này PHẢI nằm trong phần đã đăng nhập. Bản đầu đặt nó ở p2 — trang đó
+   * chưa có phiên nào — nên lời gọi /me/keys trả "chưa đăng nhập" và cả lượt
+   * chạy dừng bằng một exception, không phải một dòng đỏ.
+   *
+   * Tuyến /me/keys/update ghi đè cả hàng key và lấy Name từ thân yêu cầu, nên
+   * một đường lưu gửi thiếu name là XOÁ TÊN key; comment tại tuyến ấy đã ghi
+   * một lần cùng lớp lỗi với hai trường binding. Modal IP lưu ngay nên nó đi
+   * qua đúng con đường đó. */
+  const kEm = await p3.evaluate(async () => {
+    const r = await get('/me/keys');
+    return (r.keys || [])[0] || null;
+  });
+  if (!kEm) {
+    console.log('    bỏ qua phép kiểm IP: người dùng thử không có key nào');
+  } else {
+    await p3.evaluate(id => { currentKey = id; keyTab = 'caidat'; route(); }, kEm.id);
+    await p3.waitForFunction(() => !!document.getElementById('key-ips-nhan'),
+      null, {timeout: 15000});
+
+    const ôCũ = await p3.evaluate(() => ({
+      ôText: !!document.getElementById('key-ips'),
+      nhãn: (document.getElementById('key-ips-nhan') || {}).textContent || '',
+      tên: (document.getElementById('key-name') || {}).value,
+    }));
+    ok('trang key của user không còn ô text IP phân cách bằng phẩy',
+       ôCũ.ôText === false, JSON.stringify(ôCũ));
+    ok('IP hiện bằng chữ, có nhãn đọc được', ôCũ.nhãn.length > 0, JSON.stringify(ôCũ.nhãn));
+
+    /* Lưu rồi ĐỌC LẠI TỪ MÁY CHỦ: một lời báo "Đã lưu" trên màn hình không
+     * chứng minh hàng trong bảng còn nguyên tên. */
+    const tênTrước = ôCũ.tên;
+    const kq = await p3.evaluate(async () => {
+      suaIP();
+      await new Promise(r => setTimeout(r, 400));
+      document.getElementById('ip-box').value = '203.0.113.7\n192.168.1.*';
+      await luuIP();
+      await new Promise(r => setTimeout(r, 700));
+      const r = await get('/me/keys/detail?id=' + encodeURIComponent(currentKey));
+      return {tên: (r.key || {}).name, ips: (r.key || {}).ip_allowlist || []};
+    });
+    ok('lưu IP qua modal thì máy chủ nhận đúng hai mục',
+       kq.ips.length === 2 && kq.ips.includes('203.0.113.7'), JSON.stringify(kq.ips));
+    ok('lưu IP KHÔNG làm mất tên key',
+       (kq.tên || '') === (tênTrước || ''),
+       JSON.stringify({trước: tênTrước, sau: kq.tên}));
+  }
 
   if (vao.hash === '#home') {
     /* CHIP TRONG TIÊU ĐỀ KHÔNG ĐƯỢC THỪA HƯỞNG CHỮ THƯA CỦA h1.
