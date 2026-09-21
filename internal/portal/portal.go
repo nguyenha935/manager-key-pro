@@ -48,8 +48,18 @@ const (
 	settingSessionTTLDays            = "session_ttl_days"
 	settingTelegramBotToken          = "telegram_bot_token"
 	settingTelegramWebhookSecret     = "telegram_webhook_secret"
-	settingTunnelMode                = "tunnel_mode"
-	settingTunnelBinary              = "tunnel_binary"
+	// settingTelegramLoginSecret là bí mật RIÊNG của tuyến đăng nhập, và nó
+	// KHÔNG lùi về bí mật nạp ví khi trống.
+	//
+	// Hai tuyến cấp hai thứ quyền khác hẳn nhau: nạp ví cộng tiền, đăng nhập
+	// cấp PHIÊN. Ai giữ bí mật đăng nhập thì tự xin một vé bằng trình duyệt
+	// của mình rồi khai telegram_id của người khác, nên MỘT bí mật dùng cho cả
+	// hai biến quyền cộng tiền thành quyền vào bất kỳ tài khoản nào, kể cả tài
+	// khoản quản trị. Đường lùi im lặng chính là làm đúng điều đó mà không ai
+	// thấy, nên khoá này trống thì tuyến đăng nhập tắt hẳn.
+	settingTelegramLoginSecret = "telegram_login_secret"
+	settingTunnelMode          = "tunnel_mode"
+	settingTunnelBinary        = "tunnel_binary"
 )
 
 // Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường

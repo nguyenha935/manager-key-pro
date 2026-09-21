@@ -97,11 +97,28 @@ const oTong = await page.evaluate(() => {
   const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
   if (i < 0) return null;
   const rows = [...document.querySelectorAll('table tbody tr')];
-  // Lấy hàng CÓ đệm: chỉ hàng ấy mới bày ra được cả ba khoản.
-  const tr = rows.find(r => /đệm|đọc|ghi/.test(r.children[i]?.innerText || '')) || rows[0];
+  /* HÀNG PHẢI CÓ TÁCH KHOẢN, rồi mới xét tới có đệm hay không.
+   *
+   * Bản trước lùi về rows[0] khi không thấy hàng có đệm, và hàng mới nhất trên
+   * máy thật có thể là một lượt mà nhà cung cấp khai tổng mà không tách khoản.
+   * Đo 2026-09-21: hai lần chạy liền nhau đều đỏ vì hàng đầu là 195.601 kèm
+   * chữ "chưa tách khoản" — giao diện vẽ đúng, phép kiểm giòn theo dữ liệu, và
+   * một lần đỏ oan làm người đọc bỏ qua lần đỏ thật. */
+  /* "Có tách khoản" phải là CÓ SỐ KHÁC 0, không phải chỉ có ký tự mũi tên.
+   *
+   * Bản vá đầu của chốt này hỏi `includes('↓')` và nó chọn ngay một lượt tổng 0
+   * token: hàng ấy vẽ "↓0 / ↑0" nên vẫn đủ mũi tên và dấu gạch chéo, chốt xanh
+   * trên một hàng không nói gì. Cùng lớp lỗi giòn, chỉ đổi hình dạng. Khuôn
+   * đúng lấy từ chốt bảng log của trang key, nơi nó được viết đúng từ đầu. */
+  const coTach = r => /↓[\d.]*[1-9]|↑[\d.]*[1-9]/.test(r.children[i]?.innerText || '');
+  const coDem = r => /đệm|đọc|ghi/.test(r.children[i]?.innerText || '');
+  const tr = rows.filter(coTach).find(coDem) || rows.find(coTach) || rows[0];
   if (!tr) return null;
   const td = tr.children[i];
-  return td ? { text: td.innerText, soDong: td.innerText.split('\n').filter(Boolean).length } : null;
+  return td ? { text: td.innerText, soDong: td.innerText.split('\n').filter(Boolean).length,
+                coTach: coTach(tr),
+                soHangTach: rows.filter(coTach).length,
+                soHang: rows.length } : null;
 });
 ok('cột Tổng Token có mặt', oTong !== null);
 if (oTong) {
@@ -112,6 +129,10 @@ if (oTong) {
    * hay không. Lấy split[1] là để gate đổi nghĩa theo dữ liệu. */
   const cacDong = oTong.text.split('\n').filter(Boolean);
   const duoi = cacDong.find(d => d.includes('↓')) || cacDong[cacDong.length - 1] || '';
+  if (!oTong.coTach) {
+    console.log('    bỏ qua ba chốt hàng dưới: trong ' + oTong.soHang
+      + ' hàng log của bản sao không hàng nào có tách khoản');
+  } else {
   // Mũi tên xuống là token vào, mũi tên lên là token ra, dấu gạch chéo ở giữa.
   ok('hàng dưới có mũi tên vào ra và dấu gạch chéo',
      duoi.includes('↓') && duoi.includes('↑') && duoi.includes('/'),
@@ -123,8 +144,108 @@ if (oTong) {
    * một ô rộng 214px. */
   ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
      JSON.stringify(duoi));
+  }
   const tren = cacDong[0] || '';
   console.log('    dòng trên:', JSON.stringify(tren));
+}
+
+/* LƯỢT KHÔNG TÁCH KHOẢN PHẢI NÓI LÀ KHÔNG TÁCH, KHÔNG PHẢI ↓0 / ↑0.
+ *
+ * Đây là ca đã có trên máy thật và chưa ai canh: nhà cung cấp khai tổng mà mọi
+ * khoản bằng 0. "↓0 / ↑0" đọc ra là "không vào không ra", còn sự thật là
+ * "không biết tách" — hai câu khác nhau về một lượt đã thu tiền. */
+/* HỎI NGƯỢC LẠI, vì hỏi thuận thì chốt tự bỏ qua đúng lúc cần nó nhất.
+ *
+ * Bản đầu đi tìm một hàng "tổng > 0 mà KHÔNG có ↓". Đột biến bắt mã vẽ ↓0 / ↑0
+ * cho mọi lượt, nên không hàng nào còn khớp, và chốt in một dòng bỏ qua rồi
+ * ngồi im - MÙ với đúng cái nó phải bắt. Nay nó đếm VI PHẠM: lượt có tổng
+ * token mà hàng dưới đọc ra ↓0 / ↑0. Không có hàng nào để đếm cũng là xanh
+ * đúng nghĩa, vì câu hỏi là "không lượt nào được vẽ sai".
+ *
+ * TRỪ ca hợp lệ: lượt mà mọi token là đệm đọc lại thì vào 0 ra 0 là SỰ THẬT,
+ * và dòng trên của nó có phần đệm. Thiếu vế này là đỏ oan cho một lượt đúng. */
+const oKhongTach = await page.evaluate(() => {
+  const ths = [...document.querySelectorAll('table th')];
+  const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
+  if (i < 0) return { khong: 'không thấy cột Tổng token' };
+  const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
+  const viPham = [];
+  const dungCach = [];
+  for (const tr of document.querySelectorAll('table tbody tr')) {
+    const o = tr.children[i];
+    if (!o) continue;
+    const dong = o.innerText.split('\n').filter(Boolean);
+    const tong = soCua(dong[0]);
+    if (tong <= 0) continue;
+    const tren = dong[0] || '';
+    const duoi = dong.slice(1).join(' ');
+    const coDem = /↻|đệm|đọc lại|ghi/.test(tren);
+    if (/↓0(\D|$)/.test(duoi) && /↑0(\D|$)/.test(duoi) && !coDem) {
+      viPham.push(o.innerText.replace(/\n/g, ' '));
+    }
+    if (duoi.includes('chưa tách khoản')) {
+      dungCach.push({ text: o.innerText.replace(/\n/g, ' '),
+                      title: (o.querySelector('.tok-br') || {}).title || '' });
+    }
+  }
+  return { viPham, dungCach, soHang: document.querySelectorAll('table tbody tr').length };
+});
+if (oKhongTach.khong) {
+  console.log('    bỏ qua chốt không tách khoản:', oKhongTach.khong);
+} else {
+  ok('không lượt nào có tổng token mà vẽ ↓0 / ↑0',
+     oKhongTach.viPham.length === 0,
+     oKhongTach.viPham.length
+       ? oKhongTach.viPham.length + ' lượt: ' + JSON.stringify(oKhongTach.viPham.slice(0, 2))
+       : 'soi ' + oKhongTach.soHang + ' hàng');
+  if (!oKhongTach.dungCach.length) {
+    console.log('    bỏ qua chốt chữ giải thích: bản sao không có lượt nào khai tổng mà thiếu khoản');
+  } else {
+    ok('lượt thiếu khoản có chữ giải thích khi trỏ vào',
+       /không tách khoản/.test(oKhongTach.dungCach[0].title),
+       JSON.stringify(oKhongTach.dungCach[0].title));
+  }
+}
+
+/* HỎI TRỰC TIẾP HÀM VẼ, với lượt dựng sẵn.
+ *
+ * Hai chốt trên đi qua dữ liệu thật, và đo được rằng chúng KHÔNG chứng minh
+ * được gì: bản sao có hàng "khai tổng mà thiếu khoản" hay không là tuỳ lượt
+ * gần nhất trên máy đang phục vụ, nên một lần chạy đột biến rơi vào hôm không
+ * có hàng nào là xanh oan. Shared.tokenBreakdown lộ ra sẵn, nên hỏi thẳng nó
+ * ba lượt phủ đúng ba ranh giới. Chốt này không đổi nghĩa theo dữ liệu.
+ *
+ * Ranh giới giữa hai ca đầu là chỗ dễ sai nhất: cả hai đều có vào 0 và ra 0,
+ * nhưng một cái là "không biết tách" còn một cái là "biết, và đúng là 0". */
+const caVeToken = await page.evaluate(() => {
+  if (!window.Shared || !window.Shared.tokenBreakdown) return { khong: 'không thấy Shared.tokenBreakdown' };
+  const ve = l => {
+    const d = document.createElement('div');
+    d.innerHTML = window.Shared.tokenBreakdown(l);
+    return { chu: d.textContent, title: (d.querySelector('[title]') || {}).title || '' };
+  };
+  return {
+    thieuKhoan: ve({ total_tokens: 195601 }),
+    toanDem: ve({ total_tokens: 100, cache_read: 100 }),
+    binhThuong: ve({ uncached_input: 1917, output_tokens: 510, total_tokens: 2427 }),
+  };
+});
+if (caVeToken.khong) {
+  ok('hàm vẽ hàng dưới gọi được để soi từng ca', false, caVeToken.khong);
+} else {
+  ok('lượt khai tổng mà thiếu khoản thì NÓI là chưa tách, không vẽ số 0',
+     caVeToken.thieuKhoan.chu.includes('chưa tách khoản') && !/↓|↑/.test(caVeToken.thieuKhoan.chu),
+     JSON.stringify(caVeToken.thieuKhoan.chu));
+  ok('lượt thiếu khoản có chữ giải thích khi trỏ vào',
+     /không tách khoản/.test(caVeToken.thieuKhoan.title), JSON.stringify(caVeToken.thieuKhoan.title));
+  /* Lượt mà mọi token là đệm đọc lại thì vào 0 ra 0 là SỰ THẬT, và nó phải
+   * được vẽ ra số, không được mượn câu "chưa tách khoản". */
+  ok('lượt toàn đệm đọc lại thì vẽ số 0 thật, không mượn câu chưa tách',
+     /↓0/.test(caVeToken.toanDem.chu) && !caVeToken.toanDem.chu.includes('chưa tách khoản'),
+     JSON.stringify(caVeToken.toanDem.chu));
+  ok('lượt có tách khoản thì đọc ra đúng hai con số',
+     caVeToken.binhThuong.chu.includes('1.917') && caVeToken.binhThuong.chu.includes('510'),
+     JSON.stringify(caVeToken.binhThuong.chu));
 }
 
 /* Phần đệm: tìm ĐÚNG một lượt có đệm rồi mới hỏi, và nói rõ khi không có lượt
@@ -997,6 +1118,58 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
     ? { moi: thanLuu.registration_require_invite, tran: thanLuu.public_auth_rpm }
     : null));
 
+/* Ô BÍ MẬT PHẢI TỰ SINH ĐƯỢC, ĐỌC ĐƯỢC, VÀ ĐI LÊN MÁY CHỦ.
+ *
+ * Người vận hành không nên phải tự nghĩ ra một chuỗi bí mật. Ba điều dễ hỏng
+ * mà không phép kiểm cú pháp nào thấy: một hàm sinh trả chuỗi CỐ ĐỊNH, một ô
+ * để nguyên kiểu password nên chuỗi vừa sinh không đọc được để dán sang bot,
+ * và một chuỗi sinh xong mà nút Lưu không gửi đi.
+ *
+ * KHÔNG in chuỗi ra log, chỉ in độ dài: đây là bản sao nhưng thói quen in bí
+ * mật ra log là thói quen sẽ theo sang bản thật. */
+const oBiMatDo = await page.evaluate(() => {
+  const el = document.getElementById('st-tglogin');
+  if (!el) return { khong: 'không thấy ô bí mật đăng nhập' };
+  const hop = el.closest('.ctl') || el.parentElement;
+  const nut = [...hop.querySelectorAll('button')];
+  const ten = nut.map(b => b.innerText.trim());
+  const nutSinh = nut.find(b => /tự sinh/i.test(b.innerText));
+  if (!nutSinh) return { khong: 'không thấy nút tự sinh', ten };
+  nutSinh.click();
+  const lan1 = el.value, kieu1 = el.type;
+  nutSinh.click();
+  const lan2 = el.value;
+  return { ten, kieu1, dai1: lan1.length, dai2: lan2.length,
+           khac: lan1 !== lan2, cuoi: lan2 };
+});
+if (oBiMatDo.khong) {
+  ok('ô bí mật đăng nhập có nút tự sinh', false,
+     oBiMatDo.khong + ' ' + JSON.stringify(oBiMatDo.ten || []));
+} else {
+  ok('ô bí mật đăng nhập có cả nút tự sinh và nút sao chép',
+     oBiMatDo.ten.some(x => /tự sinh/i.test(x)) && oBiMatDo.ten.some(x => /sao chép/i.test(x)),
+     JSON.stringify(oBiMatDo.ten));
+  ok('bấm Tự sinh thì ô có chuỗi đủ dài', oBiMatDo.dai1 >= 20, 'dài ' + oBiMatDo.dai1);
+  /* Chuỗi vừa sinh phải ĐỌC ĐƯỢC: nó còn phải dán sang bot. Để nguyên kiểu
+   * password thì người vận hành chỉ thấy một hàng dấu chấm. */
+  ok('chuỗi vừa sinh hiện ra để đọc được', oBiMatDo.kieu1 === 'text', oBiMatDo.kieu1);
+  /* CHỐT ĐẮT NHẤT CỦA KHỐI: một hàm trả chuỗi cố định vẫn làm mọi chốt trên
+   * xanh, nên phải sinh hai lần rồi so. */
+  ok('hai lần sinh ra hai chuỗi khác nhau', oBiMatDo.khac,
+     'hai chuỗi dài ' + oBiMatDo.dai1 + ' và ' + oBiMatDo.dai2);
+
+  let thanBiMat = null;
+  const batBiMat = r => { if (r.method() === 'POST' && /\/settings$/.test(r.url())) {
+    try { thanBiMat = JSON.parse(r.postData() || '{}'); } catch (e) { thanBiMat = {}; } } };
+  page.on('request', batBiMat);
+  await page.evaluate(() => saveSettings());
+  await page.waitForTimeout(1800);
+  page.off('request', batBiMat);
+  ok('lưu xong thì trang GỬI ĐÚNG chuỗi vừa sinh lên máy chủ',
+     !!thanBiMat && thanBiMat.telegram_login_secret === oBiMatDo.cuoi,
+     'gửi ' + String((thanBiMat || {}).telegram_login_secret || '').length + ' ký tự');
+}
+
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
  *
  * mkpdev dựng api.App trực tiếp và không đi qua core.Boot, nên SecretFault của
@@ -1248,7 +1421,9 @@ if (!KEY_THU) {
       .map(r => r.children[iTong]).filter(Boolean)
       .map(td => td.innerText.split('\n').filter(Boolean))
       .filter(dong => soCua(dong[0]) > 0);
-    const tokenCell = oToken.length ? oToken[0].join(' · ') : '';
+    /* Cùng lý do như chốt ở trang Log: hàng đầu có thể là lượt khai tổng mà
+     * không tách khoản, và chốt dưới hỏi về ↓ / ↑. */
+    const tokenCell = (oToken.find(d => d.join(' ').includes('↓')) || oToken[0] || []).join(' · ');
     return {
       coTheKey: !!o.querySelector('.keycard'),
       soOThongKe: oTong.length,

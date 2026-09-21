@@ -16,7 +16,7 @@ import (
 func bậtTelegram(h *harness) {
 	h.set(settingTelegramBotUsername, "bot_thu")
 	h.set(settingTelegramBotToken, "123456:token-thu")
-	h.set(settingTelegramWebhookSecret, "bi-mat-cua-bot")
+	h.set(settingTelegramLoginSecret, "bi-mat-cua-bot")
 	h.set(settingRegistrationOpen, "true")
 }
 
@@ -228,5 +228,49 @@ func TestDeepLinkDungCungLuongVoiWidget(t *testing.T) {
 	}
 	if đếm != 1 {
 		t.Fatalf("có %d tài khoản gắn cùng mã Telegram, muốn 1", đếm)
+	}
+}
+
+// TestDeepLinkBiMatNapViKhongBatDuocTuyenDangNhap: bí mật nạp ví KHÔNG bật được
+// tuyến đăng nhập.
+//
+// Hai tuyến cấp hai thứ quyền khác hẳn nhau. Nếu tuyến này lùi về khoá nạp ví
+// khi khoá riêng còn trống thì người vận hành đặt một chuỗi cho việc cộng tiền
+// và vô tình mở luôn đường cấp phiên, mà không một dòng nào trên màn hình nói
+// ra điều đó.
+func TestDeepLinkBiMatNapViKhongBatDuocTuyenDangNhap(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingTelegramBotUsername, "bot_thu")
+	h.set(settingTelegramBotToken, "123456:token-thu")
+	h.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
+
+	status, body := h.call(h.client(), "POST", "/auth/telegram/start", map[string]any{}, nil)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("chỉ có bí mật nạp ví mà tuyến đăng nhập đã mở: %d %v", status, body)
+	}
+}
+
+// TestDeepLinkBiMatNapViKhongClaimDuoc: cầm bí mật nạp ví thì không đổi được vé.
+//
+// Đây là hình dạng thật của việc leo thang: bí mật nạp ví nằm trong con bot, và
+// ai đọc được nó thì tự xin một vé bằng trình duyệt của mình rồi khai id
+// Telegram của người khác. Chặn ở đây thì quyền cộng tiền dừng ở cộng tiền.
+func TestDeepLinkBiMatNapViKhongClaimDuoc(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(h)
+	h.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
+
+	c := h.client()
+	nonce, _ := xinVé(t, h, c)
+	code, body := h.call(h.client(), "POST", "/webhook/telegram-login",
+		map[string]any{"nonce": nonce, "telegram_id": 555009},
+		map[string]string{"X-Webhook-Secret": "bi-mat-nap-vi"})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("bí mật nạp ví đổi được vé đăng nhập: %d %v", code, body)
+	}
+
+	code, body = h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	if body["status"] != "waiting" {
+		t.Fatalf("vé bị đánh dấu bởi bí mật nạp ví: %d %v", code, body)
 	}
 }

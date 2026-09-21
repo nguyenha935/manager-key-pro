@@ -382,10 +382,16 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 	// được, và một cái nút chết tệ hơn không có cái nút nào.
 	telegram := strings.TrimSpace(s.setting(settingTelegramBotUsername, "")) != "" &&
 		strings.TrimSpace(s.setting(settingTelegramBotToken, "")) != ""
+	// Nút mở app là một cờ RIÊNG, vì nó cần thêm một thứ nữa: bí mật để bot
+	// báo vé về. Bot có mà bí mật chưa đặt thì cái nút ấy mở được app rồi
+	// đứng đó chờ tới hết hạn, đúng loại nút chết mà câu trên vừa tránh.
+	deepLink := telegram &&
+		strings.TrimSpace(s.setting(settingTelegramLoginSecret, "")) != ""
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open": s.settingBool(settingRegistrationOpen),
 		"require_approval":  s.settingBool(settingRequireApproval),
 		"telegram_enabled":  telegram,
+		"telegram_deeplink": deepLink,
 	})
 }
 

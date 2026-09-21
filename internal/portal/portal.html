@@ -295,7 +295,7 @@ const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo t�
  *
  * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
  * có thể không mở. */
-let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
+let CFG = { registration_open: false, require_approval: false, telegram_enabled: false, telegram_deeplink: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
   /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
@@ -460,12 +460,18 @@ function authCard(){
    * Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút
    * chết tệ hơn không có cái nút nào. */
   const tg = CFG.telegram_enabled && TG_BOT;
+  /* Widget thu vào mục gấp CHỈ KHI có nút mở app đứng trên nó. Thiếu bí mật
+   * đăng nhập thì widget là đường duy nhất, và gấp đường duy nhất lại sau một
+   * dòng chữ nhỏ là bắt người dùng đi tìm cách đăng nhập. */
+  const deep = tg && CFG.telegram_deeplink;
   return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Dán key để xem một key thì không cần tài khoản.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
     + (tg ? '<div style="display:flex;flex-direction:column;gap:8px">'
-        + btn('Mở Telegram để đăng nhập', 'primary', '', 'tgMoApp()')
-        + '<div id="tg-deep-state"></div>'
-        + '<details style="font-size:12px"><summary class="muted" style="cursor:pointer">Máy này chưa cài Telegram?</summary>'
-        + '<div class="tg-slot" id="tg-login" style="margin-top:8px"></div></details></div>'
+        + (deep ? btn('Mở Telegram để đăng nhập', 'primary', '', 'tgMoApp()')
+            + '<div id="tg-deep-state"></div>'
+            + '<details style="font-size:12px"><summary class="muted" style="cursor:pointer">Máy này chưa cài Telegram?</summary>'
+            + '<div class="tg-slot" id="tg-login" style="margin-top:8px"></div></details>'
+          : '<div class="tg-slot" id="tg-login"></div>')
+        + '</div>'
         + '<div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
     + btn('Đăng nhập', 'primary', '', 'doLogin()')

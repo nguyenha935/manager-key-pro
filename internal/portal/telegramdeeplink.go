@@ -89,11 +89,11 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "chưa cấu hình Telegram")
 		return
 	}
-	if strings.TrimSpace(s.setting(settingTelegramWebhookSecret, "")) == "" {
+	if strings.TrimSpace(s.setting(settingTelegramLoginSecret, "")) == "" {
 		// Thiếu bí mật thì bot không có cách nào báo về, nên vé sinh ra sẽ chờ
 		// tới hết hạn. Nói ngay còn hơn để người dùng đứng nhìn một ô xoay.
 		writeErr(w, http.StatusServiceUnavailable,
-			"chưa đặt bí mật webhook đăng nhập Telegram (telegram_webhook_secret)")
+			"chưa đặt bí mật đăng nhập Telegram (telegram_login_secret)")
 		return
 	}
 	nonce, errNonce := mãNgẫuNhiên(16)
@@ -133,10 +133,10 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 // hmac.Equal, không bằng phép so chuỗi: so chuỗi dừng ở byte lệch đầu tiên và
 // thời gian dừng nói cho kẻ dò biết nó đã đoán đúng bao nhiêu byte.
 func (s *Server) telegramClaim(w http.ResponseWriter, r *http.Request) {
-	secret := strings.TrimSpace(s.setting(settingTelegramWebhookSecret, ""))
+	secret := strings.TrimSpace(s.setting(settingTelegramLoginSecret, ""))
 	if secret == "" {
 		writeErr(w, http.StatusServiceUnavailable,
-			"chưa đặt bí mật webhook đăng nhập Telegram (telegram_webhook_secret)")
+			"chưa đặt bí mật đăng nhập Telegram (telegram_login_secret)")
 		return
 	}
 	if !hmac.Equal([]byte(r.Header.Get("X-Webhook-Secret")), []byte(secret)) {
