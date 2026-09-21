@@ -573,6 +573,67 @@ if (thanhHanMuc.boQua) {
   }
 }
 
+// ------------------------------------- tầng key: trần cũng cài trong modal
+//
+// CHUẨN CHUNG cho hai tầng, và đây là phép kiểm giữ nó. Bản trước nhồi tới năm
+// điều khiển vào ô trần của bảng này; comment của chính nó ghi hậu quả đo được:
+// năm điều khiển nằm ở sáu mức dọc, ô cao 141 px. Tầng gói đi lại đúng vết ấy.
+// Nay cả hai dùng một modal, nên hai bảng chỉ mang chữ.
+if (!thanhHanMuc.boQua) {
+  const thsKey = await page.evaluate(() =>
+    [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim()));
+  ok('bảng gán credential của key có cột Trần, cùng tên với bảng gói',
+     thsKey.includes('Trần'), JSON.stringify(thsKey));
+  ok('cột cũ "Phần key này được dùng" đã bỏ, hai tầng không còn hai tên',
+     !thsKey.some(x => /Phần key này/.test(x)), JSON.stringify(thsKey));
+
+  const ôNhậpKey = await page.evaluate(() =>
+    document.querySelectorAll('#bd-table tbody input, #bd-table tbody select').length);
+  ok('bảng gán credential của key không còn ô nhập nào', ôNhậpKey === 0, ôNhậpKey + ' ô nhập');
+
+  const chồngKey = await soChongLan(page, '#bd-table');
+  ok('hàng gán credential của key không có ô nào đè nhau hay lòi khỏi ô',
+     chồngKey.lỗi.length === 0,
+     chồngKey.sốÔ + ' ô' + (chồngKey.lỗi.length ? ' · ' + chồngKey.lỗi.join(' · ') : ''));
+
+  /* Nút Sửa trần phải mở ĐÚNG modal dùng chung, ở chế độ key: có Kiểu trần, và
+   * KHÔNG có phạm vi — phạm vi là khái niệm của gói, không của key. */
+  await page.evaluate(() => bindEditCap(0));
+  await page.waitForTimeout(700);
+  const môKey = await page.evaluate(() => ({
+    tầng: document.querySelectorAll('.overlay').length,
+    cóKiểu: !!document.getElementById('tm-kind'),
+    cóPhạmVi: !!document.getElementById('tm-scope'),
+    mụcKiểu: document.getElementById('tm-kind')
+      ? [...document.getElementById('tm-kind').options].map(o => o.value) : [],
+  }));
+  ok('nút Sửa trần của key mở modal dùng chung', môKey.tầng >= 1 && môKey.cóKiểu,
+     JSON.stringify(môKey));
+  ok('modal chế độ key có đủ ba kiểu trần',
+     JSON.stringify(môKey.mụcKiểu) === JSON.stringify(['none', 'manual', 'quota_percent']),
+     JSON.stringify(môKey.mụcKiểu));
+  ok('modal chế độ key KHÔNG có phạm vi trần, vì phạm vi là của gói',
+     môKey.cóPhạmVi === false);
+
+  /* Lưu một trần tay rồi đọc lại nhãn trên hàng: bảng phải nói đúng thứ vừa
+   * cài, nếu không người vận hành không có cách nào biết mình đã cài gì. */
+  const nhãnKey = await page.evaluate(() => {
+    document.getElementById('tm-kind').value = 'manual';
+    tmKindChanged();
+    document.getElementById('tm-amt').value = '7000';
+    document.getElementById('tm-period').value = '24';
+    tmSave();
+    const ths = [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim());
+    const i = ths.indexOf('Trần');
+    const tr = document.querySelector('#bd-table tbody tr');
+    return tr && i >= 0 ? tr.children[i].textContent.trim() : '(không đọc được)';
+  });
+  await page.waitForTimeout(500);
+  ok('bảng key hiện đúng trần vừa cài trong modal',
+     /7/.test(nhãnKey) && /token/i.test(nhãnKey), JSON.stringify(nhãnKey));
+  await page.screenshot({ path: `${OUT}/09b-key-tran-modal.png` });
+}
+
 // ---------------------------------------------- hộp thoại gói: bảng credential
 //
 // Khối này soi thứ webcheck không bao giờ thấy: hộp thoại gói có vẽ được bảng
@@ -607,99 +668,101 @@ await page.waitForTimeout(3000);
  * đóng. */
 const cotCred = await page.evaluate(() =>
   [...document.querySelectorAll('#pc-box table th')].map(t => t.textContent.trim()));
-ok('bảng credential của gói có đủ 6 cột', cotCred.length === 6, JSON.stringify(cotCred));
+ok('bảng credential của gói có đủ 4 cột', cotCred.length === 4, JSON.stringify(cotCred));
 ok('cột credential của gói đúng tên đã chốt',
-   JSON.stringify(cotCred) === JSON.stringify(
-     ['Credential', 'Đại lượng đo', 'Hạn mức · Phạm vi trần', 'Chu kỳ',
-      'Hạn mức còn lại', '']),
+   JSON.stringify(cotCred) === JSON.stringify(['Credential', 'Trần', 'Hạn mức còn lại', '']),
    JSON.stringify(cotCred));
 ok('bảng credential mở ra RỖNG với gói mới',
    (await page.$$('#pc-rows tr')).length === 0);
 
+/* BẢNG CHỈ MANG CHỮ. Đây là phép kiểm giữ cho lối nhồi điều khiển vào ô bảng
+ * không quay lại: đo được nó làm hai <select> đè nhau 104x33 px và một cái lòi
+ * khỏi ô 129 px, trong khi mọi phép đo bề rộng vẫn đạt. */
+const ôTrongBảng = await page.evaluate(() =>
+  document.querySelectorAll('#pc-box tbody input, #pc-box tbody select').length);
+ok('bảng credential không còn ô nhập nào, mọi thứ cài trong modal', ôTrongBảng === 0,
+   ôTrongBảng + ' ô nhập');
+
+/* Thêm credential MỞ MODAL ngay, không để lại một hàng trống: trần là bắt buộc,
+ * nên một hàng chưa cài gì là một hàng không gửi đi được. */
 await page.evaluate(() => pcAddRow('pc'));
-await page.waitForTimeout(500);
+await page.waitForTimeout(700);
+const môĐã = await page.evaluate(() => document.querySelectorAll('.overlay').length);
+ok('bấm Thêm credential mở modal cài trần', môĐã >= 2, môĐã + ' tầng hộp thoại');
+
 const mụcCred = await page.evaluate(() => {
-  const s = document.querySelector('.pc-ref');
+  const s = document.getElementById('tm-ref');
   return s ? [...s.options].map(o => o.value).filter(Boolean) : [];
 });
-ok('ô chọn credential có mục thật, tức danh mục đã tới trang Gói',
+ok('modal có mục credential thật, tức danh mục đã tới trang Gói',
    mụcCred.length > 0, mụcCred.length + ' mục');
-ok('ô chọn có cả mục cả nhà cung cấp và mục một credential',
+ok('modal có cả mục cả nhà cung cấp và mục một credential',
    mụcCred.some(v => !v.includes(':')) && mụcCred.some(v => v.includes(':')),
-   JSON.stringify(mụcCred.slice(0, 3)));
+   JSON.stringify(mụcCred.slice(0, 2)));
 
-const đãChọn = await page.evaluate(() => {
-  const s = document.querySelector('.pc-ref');
-  const v = [...s.options].map(o => o.value).find(x => x.includes(':'));
-  if (!v) return '';
-  s.value = v;
-  s.dispatchEvent(new Event('change'));
-  return v;
-});
-ok('chọn được một credential cụ thể', !!đãChọn, đãChọn.slice(0, 40));
-await page.waitForTimeout(400);
-
-const ôCònLại = await page.evaluate(() => {
-  const o = document.querySelector('.pc-remain');
-  return o ? o.innerText.trim() : '(không có ô)';
-});
-ok('ô Hạn mức còn lại nói được một điều gì đó',
-   ôCònLại !== '' && ôCònLại !== '(không có ô)' && !/Không còn trên host/.test(ôCònLại),
-   JSON.stringify(ôCònLại));
-
-/* TRẦN LÀ BẮT BUỘC, và đây là chỗ đo nó trên trang đã vẽ: bỏ trống ô hạn mức
- * thì pcRead phải trả null, tức thân yêu cầu không được gửi đi. */
-ok('bỏ trống trần thì bảng từ chối trả dữ liệu',
-   (await page.evaluate(() => pcRead('pc'))) === null);
-
-const đọcRa = await page.evaluate(() => {
-  document.querySelector('.pc-amt').value = '5000';
-  const p = document.querySelector('.pc-period');
-  p.value = '24';
-  return pcRead('pc');
-});
-ok('có trần rồi thì bảng trả đúng một dòng đủ trường',
-   Array.isArray(đọcRa) && đọcRa.length === 1 && đọcRa[0].cap_amount === 5000
-   && đọcRa[0].cap_window_hours === 24 && đọcRa[0].account_ref === đãChọn,
-   JSON.stringify(đọcRa));
-
-/* PHẠM VI TRẦN trên trang đã vẽ.
- *
- * Mặc định phải là "riêng từng người mua": một dòng vừa thêm mà mặc định là
- * dùng chung thì người vận hành bán một tài khoản chia cho nhiều người mà
- * không hề chọn điều đó. */
 const ôPhạmVi = await page.evaluate(() => {
-  const s = document.querySelector('.pc-scope');
-  return s ? {giáTrị: s.value, mục: [...s.options].map(o => o.value),
-              rộng: Math.round(s.getBoundingClientRect().width)} : null;
+  const s = document.getElementById('tm-scope');
+  return s ? {giáTrị: s.value, mục: [...s.options].map(o => o.value)} : null;
 });
-ok('ô Phạm vi trần có đúng hai lựa chọn đã chốt',
+ok('modal của gói có đúng hai phạm vi đã chốt',
    !!ôPhạmVi && JSON.stringify(ôPhạmVi.mục) === JSON.stringify(['per_buyer', 'shared']),
    JSON.stringify(ôPhạmVi && ôPhạmVi.mục));
 ok('dòng mới mặc định đếm riêng từng người mua',
    !!ôPhạmVi && ôPhạmVi.giáTrị === 'per_buyer', ôPhạmVi && ôPhạmVi.giáTrị);
-ok('ô Phạm vi trần đủ rộng để đọc', !!ôPhạmVi && ôPhạmVi.rộng >= 90,
-   (ôPhạmVi ? ôPhạmVi.rộng : -1) + 'px');
 
-/* Và phạm vi phải ĐI VÀO thân yêu cầu. Ô chọn vẽ đúng mà pcRead bỏ nó thì máy
- * chủ nhận rỗng, tức mọi lựa chọn dùng chung lặng lẽ thành đếm riêng. */
-const đọcPhạmVi = await page.evaluate(() => {
-  document.querySelector('.pc-scope').value = 'shared';
-  return pcRead('pc');
+/* Modal cũng phải không chồng lấn: nó là chỗ mọi ô nhập dồn về. */
+const chồngModal = await page.evaluate(() => {
+  const giao = (a, b) => {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 1 && h > 1 ? Math.round(w) + 'x' + Math.round(h) : null;
+  };
+  const hộp = [...document.querySelectorAll('.overlay')].pop();
+  const ô = [...hộp.querySelectorAll('.dialog-body input, .dialog-body select')]
+    .filter(e => e.offsetParent !== null);
+  const lỗi = [];
+  for (let i = 0; i < ô.length; i++)
+    for (let j = i + 1; j < ô.length; j++) {
+      const g = giao(ô[i].getBoundingClientRect(), ô[j].getBoundingClientRect());
+      if (g) lỗi.push('đè nhau ' + g);
+    }
+  return {sốÔ: ô.length, lỗi};
 });
-ok('phạm vi đã chọn đi vào thân yêu cầu',
-   Array.isArray(đọcPhạmVi) && đọcPhạmVi.length === 1 && đọcPhạmVi[0].cap_scope === 'shared',
-   JSON.stringify(đọcPhạmVi && đọcPhạmVi[0] && đọcPhạmVi[0].cap_scope));
+ok('modal cài trần không có ô nào đè nhau',
+   chồngModal.sốÔ > 0 && chồngModal.lỗi.length === 0,
+   chồngModal.sốÔ + ' ô' + (chồngModal.lỗi.length ? ' · ' + chồngModal.lỗi.join(' · ') : ''));
 
-/* Ô Chu kỳ từng bị bóp đến mức chữ chồng lên mũi tra: cột Credential mang tên
- * tệp đăng nhập nên nội dung nội tại của nó dài gấp nhiều lần, và thuật toán
- * chia bề ngang của bảng kéo hết chỗ về cột ấy. Bề rộng cột nay đặt tường
- * minh, và đây là số đo giữ nó. */
-const rộngChuKỳ = await page.evaluate(() => {
-  const s = document.querySelector('.pc-period');
-  return s ? Math.round(s.getBoundingClientRect().width) : -1;
+/* TRẦN LÀ BẮT BUỘC: lưu mà bỏ trống thì modal không được đóng. */
+const cònMở = await page.evaluate(() => {
+  document.getElementById('tm-ref').value =
+    [...document.getElementById('tm-ref').options].map(o => o.value).find(v => v.includes(':'));
+  tmSave();
+  return document.querySelectorAll('.overlay').length;
 });
-ok('ô Chu kỳ của credential đủ rộng để đọc', rộngChuKỳ >= 90, rộngChuKỳ + 'px');
+ok('bỏ trống trần thì modal không đóng', cònMở >= 2, cònMở + ' tầng hộp thoại');
+
+const đọcRa = await page.evaluate(() => {
+  document.getElementById('tm-amt').value = '5000';
+  document.getElementById('tm-period').value = '24';
+  document.getElementById('tm-scope').value = 'shared';
+  tmSave();
+  return pcRead();
+});
+ok('lưu modal thì bảng nhận đúng một dòng đủ trường',
+   Array.isArray(đọcRa) && đọcRa.length === 1 && đọcRa[0].cap_amount === 5000
+   && đọcRa[0].cap_window_hours === 24 && đọcRa[0].cap_scope === 'shared',
+   JSON.stringify(đọcRa));
+
+const nhãnHàng = await page.evaluate(() =>
+  [...document.querySelectorAll('#pc-rows tr td')].map(t => t.textContent.trim()));
+ok('hàng hiện nhãn trần đã cài, không hiện ô nhập',
+   nhãnHàng.length === 4 && /5/.test(nhãnHàng[1]) && /Chung cả đợt/.test(nhãnHàng[1]),
+   JSON.stringify(nhãnHàng[1] || ''));
+
+const chồngGói = await soChongLan(page, '#pc-box');
+ok('hàng credential của gói không có ô nào đè nhau hay lòi khỏi ô',
+   chồngGói.lỗi.length === 0,
+   chồngGói.sốÔ + ' ô' + (chồngGói.lỗi.length ? ' · ' + chồngGói.lỗi.join(' · ') : ''));
 
 const trànGói = await page.evaluate(() => {
   const d = document.querySelector('.dialog-body');
@@ -936,6 +999,46 @@ await p2.goto(PORTAL, { waitUntil: 'networkidle' });
 await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));
+
+/* ĐO CHỒNG LẤN, không đo bề rộng.
+ *
+ * Bài học phải viết ra: bộ kiểm trước đo bề rộng TỪNG ô (phạm vi 140px, chu kỳ
+ * 104px) và độ tràn ngang của hộp thoại (0px) — cả ba đều đạt trong khi hai ô
+ * đang VẼ ĐÈ LÊN NHAU trên màn hình. Bề rộng đủ không nói gì về vị trí, và
+ * `.tbl` có overflow-x riêng nên một ô lòi sang cột bên không làm trang tràn.
+ *
+ * Hai phép đo ở đây là hai cách một hàng bảng vỡ:
+ *   1. hai điều khiển trong CÙNG một hàng giao nhau;
+ *   2. một điều khiển vượt ra ngoài ô chứa nó, tức nó đang nằm trên cột bên.
+ */
+async function soChongLan(page, chọn){
+  return await page.evaluate(sel => {
+    const giao = (a, b) => {
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return w > 1 && h > 1 ? Math.round(w) + 'x' + Math.round(h) : null;
+    };
+    const lỗi = [];
+    let sốÔ = 0;
+    for (const hàng of document.querySelectorAll(sel + ' tbody tr')) {
+      const ô = [...hàng.querySelectorAll('input, select, button')]
+        .filter(e => e.offsetParent !== null);
+      sốÔ += ô.length;
+      for (let i = 0; i < ô.length; i++) {
+        for (let j = i + 1; j < ô.length; j++) {
+          const g = giao(ô[i].getBoundingClientRect(), ô[j].getBoundingClientRect());
+          if (g) lỗi.push('đè nhau ' + g + ': ' + ô[i].tagName + '/' + ô[j].tagName);
+        }
+        const td = ô[i].closest('td');
+        if (!td) continue;
+        const r = ô[i].getBoundingClientRect(), o = td.getBoundingClientRect();
+        const lòi = Math.round(Math.max(0, r.right - o.right) + Math.max(0, o.left - r.left));
+        if (lòi > 2) lỗi.push('lòi khỏi ô ' + lòi + 'px: ' + ô[i].tagName);
+      }
+    }
+    return {sốÔ, lỗi};
+  }, chọn);
+}
 
 // ---------------------------------------------- trang danh sách key: tab
 /* TAB LỌC TRÊN NHỮNG GÌ ĐÃ TẢI, và con số trên tab phải nói đúng phạm vi ấy.

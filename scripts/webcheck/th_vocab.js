@@ -131,7 +131,6 @@ const VOCAB = [
   'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
-  'Phần key này được dùng', // quy tắc 3: trần của chính key này trên một credential đã gán
   // 'Hạn mức còn lại' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU HỎI
   // khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho một
   // key và MKP tự đếm. 'Hạn mức còn lại' là phần NHÀ CUNG CẤP còn cho một
@@ -143,14 +142,18 @@ const VOCAB = [
   // chính plugin này dò và lưu nó; và cột hiện phần CÒN LẠI chứ không hiện một
   // con số nguồn.
   'Hạn mức còn lại',
-  // Ô HAI DỮ KIỆN, đặt tên bằng dấu '·' cho CẢ HAI theo đúng quy ước ở đầu tệp.
-  // Ô chứa con số của trần VÀ lựa chọn trần ấy đếm riêng từng người mua hay
-  // đếm chung cho cả đợt bán; lấy một nửa làm tên là bỏ nửa kia.
+  // 'Trần' dùng CHUNG cho hai bảng: trần của gói trên một credential, và trần
+  // của key trên một credential đã gán. Một khái niệm một tên, đúng quy tắc 2.
   //
-  // Hai dữ kiện đứng chung một ô vì phạm vi là thuộc tính CỦA trần, và vì đo
-  // được: tách thành cột thứ bảy làm ô Chu kỳ bên cạnh co còn 56px, dưới sàn
-  // đọc được mà gate giao diện đặt ở 90px.
-  'Hạn mức · Phạm vi trần',
+  // Nó thay 'Phần key này được dùng' (câu cắt cụt, vi phạm quy tắc 1) và
+  // 'Hạn mức · Phạm vi trần' (ô hai dữ kiện của bản nhồi điều khiển vào bảng).
+  // Ô giờ chỉ chứa CHỮ mô tả trần đã cài cộng một nút Sửa, nên tên đơn là
+  // đúng thứ trong ô theo quy tắc 3.
+  //
+  // Vì sao bỏ hẳn lối nhồi điều khiển: đo được hai <select> vẽ đè nhau
+  // 104x33 px và một cái lòi khỏi ô chứa nó 129 px, trong khi mọi phép đo bề
+  // rộng vẫn đạt. Bề rộng đủ không nói gì về vị trí.
+  'Trần',
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời

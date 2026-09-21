@@ -934,26 +934,175 @@ function qbModeChanged(prefix){
   const hint = document.getElementById(prefix+'-mode-hint');
   if (hint) hint.textContent = rolling ? 'Mỗi dòng tự hồi lại khi hết chu kỳ của nó, độc lập với các dòng khác.' : 'Hạn mức dùng một lần cho cả đời gói. Hết là hết, chỉ admin nạp thêm được.';
 }
-/* ===== Tập credential của gói =====
-   Gói là lớp TRÊN của key, nên nó ghim được credential y như tầng key. Khác
-   một điều, và đó là điểm chính: TRẦN LÀ BẮT BUỘC, không có mặc định "không
-   giới hạn" như dòng hạn mức của gói. Hạn mức thật còn lại của một credential
-   là số DÒ ĐƯỢC: có thể không có, và "không có" khác "bằng 0". Bán quyền dùng
-   một credential mà không có trần của chính mình là bán thứ không đếm được.
-   Số dò được chỉ hiện ra cho biết, ở cột Hạn mức còn lại, và nó đi qua đúng
-   bộ gộp bể mà tầng key đang dùng (quotaThanhDuyNhat) chứ không phải một phép
-   thứ hai: hai phép gộp cho cùng một con số là hai nguồn sự thật. */
-let _pcSeq = 0;
-/* Phần đã rút của trần chung, theo mã credential. Máy chủ gửi kèm gói; đặt ở
- * đây thay vì truyền qua bốn tầng gọi vì pcAddRow còn được gọi từ nút thêm
- * dòng, nơi không có gói nào trong tay. */
+/* ===== TRẦN CREDENTIAL: BẢNG CHỈ HIỂN THỊ, CÀI TRONG MODAL =====
+   Đây là bộ dựng dùng CHUNG cho hai tầng: trần của GÓI trên một credential, và
+   trần của KEY trên một credential đã gán. Một bộ, vì chúng là cùng một câu hỏi
+   ở hai lớp, và hai bản chép sẽ lệch nhau ngay lần đầu một trong hai được sửa.
+
+   VÌ SAO MODAL, CHỨ KHÔNG PHẢI Ô NHẬP TRONG BẢNG. Đo được trên bản trước: sáu
+   điều khiển trong một hàng làm hai <select> vẽ đè nhau một vùng 104x33 px và
+   một cái lòi khỏi ô chứa nó 129 px. Không phép kiểm bề rộng nào bắt được, vì
+   bề rộng từng ô vẫn đủ (140 px và 104 px) và `.tbl` có overflow riêng nên
+   trang không tràn. Tầng key đã đi trước một vòng cùng lớp lỗi ấy: comment cũ
+   của dòng trần tay ghi năm điều khiển nằm ở sáu mức dọc, ô cao 141 px.
+
+   Nhồi điều khiển vào ô bảng là cuộc chiến không thắng được: bề rộng ô do nội
+   dung của MỌI hàng quyết định, nên mỗi lần thêm một lựa chọn là một lần bố cục
+   đổi ở chỗ khác. Bảng giờ chỉ mang CHỮ, và mọi ô nhập nằm trong modal. */
+
+/* nhãnTrần là câu mô tả một trần đã cài. MỘT nguồn sự thật cho cả hai bảng. */
+function nhãnTrần(c, chếĐộ){
+  const kiểu = chếĐộ === 'goi' ? 'manual' : (c.cap_kind || 'none');
+  if (kiểu === 'none') return '<span class="muted">Không giới hạn</span>';
+  if (kiểu === 'quota_percent')
+    return '<b>'+fmtInt(c.cap_amount || 100)+'%</b> <span class="muted">hạn mức nhà cung cấp</span>';
+  if (!(c.cap_amount > 0)) return '<span class="pill bad" style="font-size:11px">Chưa đặt trần</span>';
+  const dim = c.cap_dimension || 'token';
+  const chuKỳ = Number(c.cap_window_hours || 0);
+  let câu = '<b>'+esc(quotaToInput(c.cap_amount, dim))+'</b> '+esc(dim)
+    + ' <span class="muted">/ '+(chuKỳ > 0 ? esc(nhãnGiờ(chuKỳ)) : 'trọn đời')+'</span>';
+  if (chếĐộ === 'goi')
+    câu += '<div class="muted" style="font-size:11.5px">'
+      + (c.cap_scope === 'shared' ? 'Chung cả đợt bán' : 'Riêng từng người mua')+'</div>';
+  return câu;
+}
+
+/* nhãnGiờ đổi số giờ thành chữ, dùng lại đúng các mốc của bộ dựng hạn mức. */
+function nhãnGiờ(giờ){
+  const có = QB_PRESETS.find(p => p[0] === Number(giờ));
+  return có ? có[1] : fmtInt(giờ)+' giờ';
+}
+
+/* moTranModal là hộp cài trần. chếĐộ 'goi' hoặc 'key'.
+ *
+ * Khác biệt giữa hai tầng nằm ở ĐÂY, không rải ra hai bảng:
+ *   - goi: trần BẮT BUỘC, và có phạm vi đếm (riêng người mua / chung cả đợt).
+ *   - key: trần tuỳ chọn, thêm lựa chọn % hạn mức nhà cung cấp, không có phạm vi. */
+function moTranModal(o){
+  const c = Object.assign({}, o.giáTrị || {});
+  const chếĐộ = o.chếĐộ;
+  const dim = c.cap_dimension || 'token';
+  const kiểu = chếĐộ === 'goi' ? 'manual' : (c.cap_kind || 'none');
+  const chuKỳ = Number(c.cap_window_hours || 0);
+  const cóSẵn = QB_PRESETS.some(p => p[0] === chuKỳ);
+  const a = c.account_ref ? authOf(c.account_ref) : null;
+
+  const ôChuKỳ = '<select id="tm-period" onchange="tmPeriodChanged()">'
+    + QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKỳ===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')
+    + '<option value="0"'+(chuKỳ===0?' selected':'')+'>Trọn đời gói</option>'
+    + '<option value="custom"'+(chuKỳ > 0 && !cóSẵn ? ' selected' : '')+'>Tự nhập…</option></select>'
+    + '<input type="number" min="1" id="tm-period-custom" placeholder="Số giờ" style="margin-top:6px'
+    + (chuKỳ > 0 && !cóSẵn ? '' : ';display:none')+'" value="'+(chuKỳ > 0 && !cóSẵn ? chuKỳ : '')+'">';
+
+  let body = '';
+  if (chếĐộ === 'goi')
+    body += ctl('Credential', '<select id="tm-ref" style="width:100%" onchange="tmRefChanged()">'+pcRefOptions(c.account_ref||'')+'</select>');
+  else
+    body += ctl('Credential', '<div class="mono">'+esc(a ? credName(a.id, a.label) : (c.account_ref||''))+'</div>');
+
+  if (chếĐộ === 'key')
+    body += ctl('Kiểu trần', sel('tm-kind', [['none','Không giới hạn'],['manual','Trần tay'],['quota_percent','% hạn mức nhà cung cấp']], kiểu, 'onchange="tmKindChanged()"'));
+
+  body += '<div id="tm-percent" style="display:'+(kiểu==='quota_percent'?'':'none')+'">'
+    + ctl('Phần trăm hạn mức', '<input type="number" min="1" max="100" id="tm-pct" value="'+(c.cap_amount||100)+'">')
+    + '</div>'
+    + '<div id="tm-manual" style="display:'+(kiểu==='manual'?'':'none')+'">'
+    + ctl('Đại lượng đo', sel('tm-dim', DAI_LUONG, dim))
+    + ctl('Hạn mức', '<input type="number" step="any" min="0" id="tm-amt" placeholder="Bắt buộc" value="'+(c.cap_amount != null && kiểu === 'manual' ? quotaToInput(c.cap_amount, dim) : '')+'">')
+    + ctl('Chu kỳ', ôChuKỳ)
+    + (chếĐộ === 'goi' ? ctl('Phạm vi trần', sel('tm-scope', [['per_buyer','Riêng từng người mua'],['shared','Chung cả đợt bán']], c.cap_scope || 'per_buyer')) : '')
+    + '</div>'
+    + '<div id="tm-remain" class="note" style="margin-top:12px">'+tmRemainNote(c.account_ref||'')+'</div>';
+
+  _tmCtx = {chếĐộ: chếĐộ, onLưu: o.onLưu, gốc: c};
+  showDialog({
+    head: o.head || 'Cài trần trên credential',
+    sub: chếĐộ === 'goi'
+      ? 'Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Trần là bắt buộc.'
+      : 'Trần là của riêng key này trên credential đã gán.',
+    width: 560,
+    body: body,
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu trần', 'primary', '', 'tmSave()'),
+  });
+}
+let _tmCtx = null;
+
+/* Hạn mức DÒ ĐƯỢC chỉ để tham khảo, và ô này nói rõ điều đó: nó không phải
+ * trần, và một credential không dò được vẫn phải đặt trần tay. */
+function tmRemainNote(ref){
+  if (!ref) return 'Chọn credential để xem hạn mức nhà cung cấp còn lại.';
+  if (String(ref).indexOf(':') < 0) return 'Mục này ghim CẢ nhà cung cấp, nên không có một hạn mức nào để dò.';
+  const a = authOf(ref);
+  if (!a) return 'Credential này không còn trên máy chủ.';
+  return 'Nhà cung cấp còn lại: '+quotaThanhDuyNhat(quotaOf(a.id), quotaProbeable(a), a)
+    + '<div class="muted" style="font-size:12px;margin-top:4px">Số này chỉ để biết. Trần bên trên là của riêng lớp này.</div>';
+}
+function tmRefChanged(){
+  const r = val('tm-ref') || '';
+  const o = document.getElementById('tm-remain');
+  if (o) o.innerHTML = tmRemainNote(r);
+}
+function tmKindChanged(){
+  const k = val('tm-kind');
+  const m = document.getElementById('tm-manual'), p = document.getElementById('tm-percent');
+  if (m) m.style.display = k === 'manual' ? '' : 'none';
+  if (p) p.style.display = k === 'quota_percent' ? '' : 'none';
+}
+function tmPeriodChanged(){
+  const c = document.getElementById('tm-period-custom');
+  if (c) c.style.display = val('tm-period') === 'custom' ? '' : 'none';
+}
+
+/* tmSave canh rồi trả giá trị về cho người gọi. Nó KHÔNG tự ghi vào đâu: hai
+ * tầng giữ dữ liệu ở hai chỗ khác nhau, và modal không cần biết chỗ nào. */
+function tmSave(){
+  if (!_tmCtx) return;
+  const chếĐộ = _tmCtx.chếĐộ;
+  const out = Object.assign({}, _tmCtx.gốc);
+  if (chếĐộ === 'goi'){
+    const ref = val('tm-ref') || '';
+    if (!ref){ bad('Chưa chọn credential', 'Chọn một credential rồi lưu'); return; }
+    out.account_ref = ref;
+    out.cap_kind = 'manual';
+  } else {
+    out.cap_kind = val('tm-kind') || 'none';
+  }
+  if (out.cap_kind === 'none'){ out.cap_amount = 0; _tmDone(out); return; }
+  if (out.cap_kind === 'quota_percent'){
+    const pct = parseInt(val('tm-pct') || '', 10);
+    if (!(pct > 0 && pct <= 100)){ bad('Phần trăm phải từ 1 đến 100', ''); return; }
+    out.cap_amount = pct;
+    _tmDone(out);
+    return;
+  }
+  const dim = val('tm-dim') || 'token';
+  const amount = quotaFromInput((val('tm-amt') || '').trim(), dim);
+  if (!(amount > 0)){ bad('Trần là bắt buộc', 'Nhập một con số lớn hơn 0'); return; }
+  const oChuKỳ = val('tm-period');
+  const giờ = oChuKỳ === 'custom' ? parseInt(val('tm-period-custom') || '', 10) : parseInt(oChuKỳ, 10);
+  if (!(giờ >= 0)){ bad('Chu kỳ của trần phải là số giờ không âm', ''); return; }
+  out.cap_dimension = dim;
+  out.cap_amount = amount;
+  out.cap_window_hours = giờ;
+  if (chếĐộ === 'goi') out.cap_scope = val('tm-scope') || 'per_buyer';
+  _tmDone(out);
+}
+function _tmDone(out){
+  const fn = _tmCtx.onLưu;
+  _tmCtx = null;
+  closeDialog();
+  if (fn) fn(out);
+}
+
+/* ===== Tập credential của gói: state ở JS, bảng chỉ vẽ ===== */
+let _pcRows = [];
 let _pcUsed = {};
 function credBuilder(prefix){
   return '<div class="card card-pad" id="'+prefix+'-box" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">'
     + '<div class="card-head"><div><h3>Credential gói cho phép</h3><p>Key mua gói này chỉ gọi được qua đúng những credential dưới đây. Bảng trống = gói không ghim credential nào.</p></div></div>'
-    + '<div class="tbl"><table><thead><tr><th>Credential</th><th style="width:116px">Đại lượng đo</th><th style="width:168px">Hạn mức · Phạm vi trần</th><th style="width:126px">Chu kỳ</th><th style="width:152px">Hạn mức còn lại</th><th style="width:56px"></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div class="tbl"><table><thead><tr><th>Credential</th><th style="width:210px">Trần</th><th style="width:170px">Hạn mức còn lại</th><th style="width:108px"></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm credential', 'sm', 'plus', 'pcAddRow(\''+prefix+'\')')
-    + '<span class="help" style="margin:0">Mỗi dòng phải có trần lớn hơn 0. Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Dòng credit nhập bằng $. Phạm vi chung cả đợt bán cộng phần đã rút của MỌI người mua gói này vào một con số, nên đó là cách bán một tài khoản dùng không hết cho nhiều người.</span></div></div>';
+    + '<span class="help" style="margin:0">Mỗi dòng phải có trần lớn hơn 0. Trần là của riêng gói này trên credential đó, không phải hạn mức nhà cung cấp công bố. Phạm vi chung cả đợt bán cộng phần đã rút của MỌI người mua gói này vào một con số, nên đó là cách bán một tài khoản dùng không hết cho nhiều người.</span></div></div>';
 }
 /* Hai hình dạng ref, ĐÚNG khuôn danh sách cho phép của key đang dùng: tên nhà
  * cung cấp trần là cả nhà cung cấp, "<nhà cung cấp>:<mã>" là đúng một
@@ -981,79 +1130,70 @@ function pcRemainCell(ref){
   if (!a) return '<span class="pill warn" style="font-size:11px">Không còn trên host</span>';
   return quotaThanhDuyNhat(quotaOf(a.id), quotaProbeable(a), a);
 }
-function pcAddRow(prefix, cred){
-  cred = cred || {};
+/* Phần CẢ ĐỢT BÁN đã rút, chỉ cho dòng phạm vi chung. Con số do máy chủ đo
+ * (cred_used); một phép cộng thứ hai ở trình duyệt là nguồn sự thật thứ hai cho
+ * cùng một con số. */
+function pcSharedUsed(c){
+  if (c.cap_scope !== 'shared') return '';
+  const dung = (_pcUsed || {})[c.account_ref];
+  const dim = c.cap_dimension || 'token';
+  return '<div class="muted" style="font-size:11px;margin-top:4px">'
+    + (dung == null ? 'Cả đợt chưa rút gì' : 'Cả đợt đã rút '+esc(quotaToInput(dung, dim)))+'</div>';
+}
+function pcRender(prefix){
   const body = document.getElementById(prefix+'-rows');
   if (!body) return;
-  const id = prefix+'-r'+(++_pcSeq);
-  const ref = cred.account_ref || '';
-  const dim = cred.cap_dimension || 'token';
-  const chuKy = Number(cred.cap_window_hours || 0);
-  const coSan = QB_PRESETS.some(p => p[0] === chuKy);
-  const phamVi = cred.cap_scope || 'per_buyer';
-  const tr = document.createElement('tr');
-  tr.id = id;
-  tr.innerHTML = '<td><select class="'+prefix+'-ref" style="width:100%" title="'+esc(ref)+'" onchange="pcRefChanged(this,\''+prefix+'\')">'+pcRefOptions(ref)+'</select></td>'
-    + '<td>'+sel('', [['token','Token'],['request','Request'],['credit','Credit ($)']], dim).replace('id=""', 'class="'+prefix+'-dim"')+'</td>'
-    + '<td><input type="number" step="any" min="0" class="'+prefix+'-amt" placeholder="Bắt buộc" value="'+(cred.cap_amount == null ? '' : quotaToInput(cred.cap_amount, dim))+'">'
-      + sel('', [['per_buyer','Riêng người mua'],['shared','Chung cả đợt']], phamVi).replace('id=""', 'class="'+prefix+'-scope" style="margin-top:6px;width:100%"')
-      + pcSharedUsed(ref, phamVi, dim)+'</td>'
-    + '<td><select class="'+prefix+'-period" style="min-width:104px" onchange="pcPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKy===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="0"'+(chuKy===0?' selected':'')+'>Trọn đời gói</option><option value="custom"'+(chuKy > 0 && !coSan ? ' selected' : '')+'>Tự nhập…</option></select>'
-    + '<input type="number" min="1" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(chuKy > 0 && !coSan ? '' : ';display:none')+'" value="'+(chuKy > 0 && !coSan ? chuKy : '')+'"></td>'
-    + '<td class="'+prefix+'-remain">'+pcRemainCell(ref)+'</td>'
-    + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'pcRemoveRow(\''+id+'\')')+'</td>';
-  body.appendChild(tr);
+  body.innerHTML = _pcRows.map((c, i) => {
+    const a = c.account_ref ? authOf(c.account_ref) : null;
+    return tr([
+      td(c.account_ref
+          ? '<div class="mono">'+esc(a ? credName(a.id, a.label) : c.account_ref)+'</div>'
+          : '<span class="pill bad" style="font-size:11px">Chưa chọn credential</span>'),
+      td(nhãnTrần(c, 'goi') + pcSharedUsed(c), 'wrap'),
+      td(pcRemainCell(c.account_ref || ''), 'wrap'),
+      td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'pcEdit(\''+prefix+'\','+i+')')
+         + btn('Bỏ', 'sm ghost', '', 'pcRemoveRow(\''+prefix+'\','+i+')')+'</div>', 'r'),
+    ]);
+  }).join('');
 }
-/* Phần CẢ ĐỢT BÁN đã rút, chỉ hiện cho dòng phạm vi chung.
- *
- * Con số này do máy chủ đo (cred_used), không tính lại ở đây: nó cộng sổ chốt
- * của mọi nhóm gói thuộc gói này, và một phép cộng thứ hai ở trình duyệt là
- * nguồn sự thật thứ hai cho cùng một con số. Dòng phạm vi riêng KHÔNG hiện gì,
- * vì tổng của mọi người mua đứng cạnh một trần riêng là mời đọc sai. */
-function pcSharedUsed(ref, phamVi, dim){
-  if (phamVi !== 'shared') return '';
-  const dung = (_pcUsed || {})[ref];
-  if (dung == null) return '<div class="muted" style="font-size:11px;margin-top:6px">Cả đợt chưa rút gì</div>';
-  return '<div class="muted" style="font-size:11px;margin-top:6px">Cả đợt đã rút '+esc(quotaToInput(dung, dim))+'</div>';
+/* Thêm một dòng là MỞ MODAL ngay, không để lại một hàng trống: trần là bắt
+ * buộc, nên một hàng chưa cài gì là một hàng không gửi đi được. */
+function pcAddRow(prefix){
+  moTranModal({chếĐộ: 'goi', giáTrị: {}, head: 'Thêm credential cho gói', onLưu: c => {
+    _pcRows.push(c);
+    pcRender(prefix);
+  }});
 }
-function pcRefChanged(s, prefix){
-  // Ô chọn hẹp hơn tên tệp đăng nhập nên chữ bị cắt; mã đầy đủ đi vào title để
-  // còn đọc lại được.
-  s.title = s.value;
-  const o = s.closest('tr').querySelector('.'+prefix+'-remain');
-  if (o) o.innerHTML = pcRemainCell(s.value);
+function pcEdit(prefix, i){
+  const c = _pcRows[i];
+  if (!c) return;
+  moTranModal({chếĐộ: 'goi', giáTrị: c, head: 'Sửa trần trên credential', onLưu: mới => {
+    _pcRows[i] = mới;
+    pcRender(prefix);
+  }});
 }
-function pcPeriodChanged(s, prefix){ const c = s.parentElement.querySelector('.'+prefix+'-period-custom'); if (c) c.style.display = s.value === 'custom' ? '' : 'none'; }
-function pcRemoveRow(rowID){ const row = document.getElementById(rowID); if (row) row.remove(); }
+function pcRemoveRow(prefix, i){ _pcRows.splice(i, 1); pcRender(prefix); }
 function pcInit(prefix, creds, used){
-  const body = document.getElementById(prefix+'-rows');
-  if (!body) return;
+  _pcRows = (creds || []).map(c => Object.assign({}, c));
   _pcUsed = used || {};
-  body.innerHTML = '';
-  (creds||[]).forEach(c => pcAddRow(prefix, c));
+  pcRender(prefix);
 }
 /* pcRead trả về MẢNG, kể cả mảng rỗng: rỗng nghĩa "gói không ghim credential
  * nào", và đó là một lời khai chứ không phải một chỗ bỏ trống. Trả null nghĩa
  * thân yêu cầu có lỗi và KHÔNG được gửi đi. */
 function pcRead(prefix){
-  const body = document.getElementById(prefix+'-rows');
-  const out = [], seen = {};
-  if (!body) return out;
-  for (const row of body.children){
-    const ref = row.querySelector('.'+prefix+'-ref').value;
-    if (!ref){ bad('Có dòng credential chưa chọn', 'Chọn credential hoặc bỏ dòng đó đi'); return null; }
-    if (seen[ref]){ bad('Trùng credential', ref+' khai hai lần'); return null; }
-    seen[ref] = true;
-    const dim = row.querySelector('.'+prefix+'-dim').value;
-    const amount = quotaFromInput(row.querySelector('.'+prefix+'-amt').value.trim(), dim);
-    if (!(amount > 0)){ bad('Credential phải có trần', ref+': trần là bắt buộc và phải lớn hơn 0'); return null; }
-    const oChuKy = row.querySelector('.'+prefix+'-period');
-    let gio = oChuKy.value === 'custom' ? parseInt(row.querySelector('.'+prefix+'-period-custom').value || '', 10) : parseInt(oChuKy.value, 10);
-    if (!(gio >= 0)){ bad('Chu kỳ của trần phải là số giờ không âm', ref); return null; }
-    const phamVi = row.querySelector('.'+prefix+'-scope').value;
-    out.push({account_ref: ref, cap_dimension: dim, cap_amount: amount, cap_window_hours: gio, cap_scope: phamVi});
+  const seen = {};
+  for (const c of _pcRows){
+    if (!c.account_ref){ bad('Có dòng credential chưa chọn', 'Sửa dòng đó hoặc bỏ nó đi'); return null; }
+    if (seen[c.account_ref]){ bad('Trùng credential', c.account_ref+' khai hai lần'); return null; }
+    seen[c.account_ref] = true;
+    if (!(c.cap_amount > 0)){ bad('Credential phải có trần', c.account_ref+': trần là bắt buộc và phải lớn hơn 0'); return null; }
   }
-  return out;
+  return _pcRows.map(c => ({
+    account_ref: c.account_ref, cap_dimension: c.cap_dimension || 'token',
+    cap_amount: c.cap_amount, cap_window_hours: Number(c.cap_window_hours || 0),
+    cap_scope: c.cap_scope || 'per_buyer',
+  }));
 }
 
 function qbRead(prefix){
@@ -1478,39 +1618,23 @@ const authOf = ref => _cpaAuths.find(a => a.id === ref || (String(ref).indexOf('
 function bindRow(b, i, n){
   const a = authOf(b.account_ref);
   const dim = b.cap_dimension || 'token';
-  /* Kiểu trần chọn theo việc CÓ DỮ LIỆU HẠN MỨC hay không, KHÔNG theo loại
-   * credential. Bản trước chọn theo kind === 'oauth', và hậu quả là hai lỗi
-   * cùng lúc: credential OAuth chỉ đặt được trần phần trăm và mất hẳn lựa chọn
-   * trần tay, còn cái trần phần trăm ấy thì không bao giờ chặn vì cổng chọn
-   * credential chưa thi hành nó. Nay nó chặn thật, nhưng chỉ khi có bản chụp,
-   * nên cái bẫy cũ đổi hình chứ chưa mất: đặt trần phần trăm trên một
-   * credential không dò được vẫn là một cái trần vô hiệu, và ô này phải nói ra. */
+  /* Ô trần CHỈ HIỂN THỊ, cài trong modal — cùng bộ dựng với tầng gói.
+   *
+   * Bản trước nhồi tới năm điều khiển vào ô này, và comment của chính nó ghi
+   * hậu quả đo được: năm điều khiển nằm ở sáu mức dọc, ô cao 141 px. Tầng gói
+   * đi lại đúng vết ấy và đo được hai <select> đè nhau 104x33 px. Bề rộng ô do
+   * nội dung của MỌI hàng quyết định, nên nhồi điều khiển vào bảng là cuộc
+   * chiến không thắng được. */
   const beHanMuc = a ? quotaOf(a.id) : [];
   const doDuoc = !!a && quotaProbeable(a);
-  const theoPhanTram = b.cap_kind === 'quota_percent';
   const quota = quotaThanhDuyNhat(beHanMuc, doDuoc, a);
-  let share;
-  if (theoPhanTram) share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'
-      + '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap">'
-      + toggle('bd-cap-'+i, true, 'bindSet('+i+',\'cap_kind\',this.checked?\'quota_percent\':\'none\')')
-      + '<input type="number" min="1" max="100" style="width:58px;text-align:right" placeholder="100" value="'+(b.cap_amount||100)+'" onchange="bindShare('+i+',this.value)"><span class="muted" style="font-size:12px">% hạn mức</span></div>'
-      + (beHanMuc.length ? '' : '<span class="pill warn" style="font-size:11px">Chưa có bản chụp nên trần này chưa chặn được gì</span>')
-      + '</div>';
-  else if (doDuoc || beHanMuc.length) {
-    const manual = b.cap_kind === 'manual';
-    share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'
-      + '<select style="width:auto" onchange="bindSet('+i+',\'cap_kind\',this.value)">'
-      + [['none','Không giới hạn'],['manual','Trần tay'],['quota_percent','% hạn mức nhà cung cấp']]
-          .map(([v,l]) => '<option value="'+v+'"'+((b.cap_kind||'none')===v?' selected':'')+'>'+l+'</option>').join('')
-      + '</select>'
-      + (manual ? dongTranTay(b, i, dim) : '')
-      + '</div>';
-  }
-  else {
-    const manual = b.cap_kind === 'manual';
-    share = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px">'+toggle('bd-cap-'+i, manual, 'bindSet('+i+',\'cap_kind\',this.checked?\'manual\':\'none\')')
-      + (manual ? dongTranTay(b, i, dim) : '<span class="muted" style="font-size:12px">Không giới hạn</span>')+'</div>';
-  }
+  /* Trần phần trăm trên một credential KHÔNG dò được là một cái trần vô hiệu,
+   * và ô này phải nói ra. Bẫy ấy có từ bản trước; nó đổi hình chứ chưa mất. */
+  const cảnh = b.cap_kind === 'quota_percent' && !beHanMuc.length
+    ? '<div><span class="pill warn" style="font-size:11px">Chưa có bản chụp nên trần này chưa chặn được gì</span></div>' : '';
+  const share = '<div>'+nhãnTrần(b, 'key')+cảnh
+    + '<div style="margin-top:6px">'+btn('Sửa trần', 'sm', '', 'bindEditCap('+i+')')+'</div></div>';
+
   const used = Number(b.used||0);
   let usedCell;
   if (b.cap_kind === 'manual' && b.cap_amount){ const pct = Math.round(used*100/b.cap_amount); usedCell = '<div style="min-width:150px"><span class="mono" style="font-size:12px">'+fmtQuota(used, dim)+' / '+fmtQuota(b.cap_amount, dim)+' '+esc(dim)+'</span><div class="meter" style="margin-top:4px"><i class="'+meterClass(pct)+'" style="width:'+Math.min(pct, 100)+'%"></i></div></div>'; }
@@ -1525,29 +1649,16 @@ function bindRow(b, i, n){
     td('<div class="row-actions">'+(doDuoc ? ibtn('refresh', 'quotaProbeNow(\''+esc(a.id)+'\')', 'sm', 'Dò hạn mức ngay') : '')+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
   ]);
 }
-/* dongTranTay dựng dòng "bao nhiêu / đơn vị / trong mấy giờ" của trần tay.
- *
- * MỘT DÒNG KHÔNG NGẮT, và đó là lý do hàm này tồn tại. Bản trước để cả năm
- * điều khiển trong một div flex-wrap rộng 253px, trong khi bề rộng tự nhiên
- * của chúng là khoảng 298px, nên trình duyệt ngắt dòng ở bất cứ đâu nó muốn:
- * đo được năm điều khiển nằm ở SÁU mức dọc khác nhau và ô cao 141px.
- *
- * Ba thứ này là một câu, đọc rời ra thì mất nghĩa, nên chúng đi cùng nhau và
- * các ô thu lại cho vừa. Việc xuống dòng giữa kiểu trần và dòng này là chủ ý,
- * do div ngoài xếp dọc. */
-function dongTranTay(b, i, dim){
-  const so = b.cap_amount ? quotaToInput(b.cap_amount, dim) : '';
-  const donVi = DAI_LUONG
-    .map(([v,l]) => '<option value="'+v+'"'+(dim===v?' selected':'')+'>'+l+'</option>').join('');
-  return '<div style="display:flex;align-items:center;gap:5px;white-space:nowrap">'
-    + '<input type="number" step="any" style="width:84px;text-align:right" value="'+so+'" onchange="bindSet('+i+',\'cap_amount\',quotaFromInput(this.value,\''+esc(dim)+'\'))">'
-    + '<select style="width:auto" onchange="bindSet('+i+',\'cap_dimension\',this.value)">'+donVi+'</select>'
-    + '<span class="muted" style="font-size:12px">/</span>'
-    + '<input type="number" min="1" style="width:52px" value="'+(b.cap_window_hours||24)+'" onchange="bindSet('+i+',\'cap_window_hours\',parseInt(this.value)||24)">'
-    + '<span class="muted" style="font-size:12px">giờ</span></div>';
+/* bindEditCap mở đúng modal mà tầng gói dùng, chế độ 'key'. */
+function bindEditCap(i){
+  const d = _bindDraft;
+  if (!d || !d.list[i]) return;
+  moTranModal({chếĐộ: 'key', giáTrị: d.list[i], head: 'Cài trần của key trên credential', onLưu: mới => {
+    Object.assign(d.list[i], mới);
+    renderBindTable();
+  }});
 }
 function bindSet(i, k, v){ const d = _bindDraft; if (!d || !d.list[i]) return; d.list[i][k] = v; if (k === 'cap_kind' || k === 'cap_dimension') renderBindTable(); }
-function bindShare(i, raw){ const d = _bindDraft; if (!d || !d.list[i]) return; const v = parseInt(raw); if (v > 0){ d.list[i].cap_kind = 'quota_percent'; d.list[i].cap_amount = Math.min(v, 100); } else d.list[i].cap_kind = 'none'; }
 function bindRemove(i){ _bindDraft.list.splice(i, 1); renderBindTable(); }
 function bindMove(i, delta){ const l = _bindDraft.list, j = i+delta; if (!l[i] || !l[j]) return; [l[i], l[j]] = [l[j], l[i]]; renderBindTable(); }
 function bindMode(v){ _bindDraft.mode = v; renderBindTable(); }
@@ -1576,12 +1687,12 @@ function renderBindTable(){
   const d = _bindDraft;
   if (!d) return;
   const put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
-  put('bd-table', table(['Thứ tự', 'Credential', 'Trạng thái', 'Hạn mức còn lại', 'Phần key này được dùng', 'Đã dùng', {c:'r', l:'', w:'96px'}], d.list.map((b, i) => bindRow(b, i, d.list.length)), 'Chưa gán credential nào. Tick trong danh sách bên dưới rồi bấm Gán.'));
+  put('bd-table', table(['Thứ tự', 'Credential', 'Trạng thái', 'Hạn mức còn lại', 'Trần', 'Đã dùng', {c:'r', l:'', w:'96px'}], d.list.map((b, i) => bindRow(b, i, d.list.length)), 'Chưa gán credential nào. Tick trong danh sách bên dưới rồi bấm Gán.'));
   put('bd-modes', bindModeCard(d));
   put('bd-picker-host', bindPicker(d));
   put('bd-pill', d.bound ? pill('Đang gán '+fmtInt(d.list.length)+' credential', 'ink') : pill('Dùng danh sách cho phép', ''));
   put('bd-count', fmtInt(d.list.length));
-  put('bd-allow-head', sectionHead('Danh sách cho phép', '', d.bound ? 'Bị bỏ qua vì đang gán credential cố định' : 'Áp dụng khi không gán cố định', btn('Lưu', 'primary sm', '', 'saveAllowedProviders(\''+_keyState.id+'\')'), d.bound ? 'warn' : 'ok'));
+  put('bd-allow-head', sectionHead('Danh sách cho phép', '', d.bound ? 'Áp trước, rồi mới tới credential gán cố định' : 'Áp dụng khi không gán cố định', btn('Lưu', 'primary sm', '', 'saveAllowedProviders(\''+_keyState.id+'\')'), d.bound ? 'warn' : 'ok'));
   const tg = document.getElementById('bd-bound'); if (tg) tg.checked = d.bound;
   const bw = document.getElementById('bd-bound-wrap'); if (bw) bw.style.display = d.bound ? '' : 'none';
   const aw = document.getElementById('bd-allow-wrap'); if (aw) aw.classList.toggle('off-block', d.bound);
@@ -1594,7 +1705,7 @@ function keyBindingTab(k){
     + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+k.id+'\')'))
     + '<div id="bd-modes" style="margin-bottom:12px"></div>'
     + '<div id="bd-table"></div>'
-    + '<div class="note" style="margin-top:10px">Trần <b>% hạn mức nhà cung cấp</b> chặn được với credential có bản chụp hạn mức, tức hàng nào có thanh ở cột <b>Hạn mức còn lại</b> ngay trên. Credential không dò được thì đặt trần tay (token / request / credit trong cửa sổ giờ) hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
+    + '<div class="note" style="margin-top:10px">Bấm <b>Sửa trần</b> trên một hàng để cài. Trần <b>% hạn mức nhà cung cấp</b> chỉ chặn được với credential có bản chụp, tức hàng nào có thanh ở cột <b>Hạn mức còn lại</b>. Credential không dò được thì đặt trần tay hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
     + sectionHead('Thêm credential', '', 'Chọn từ danh sách CPA đang có', btn('Gán các credential đã chọn', 'sm', 'plus', 'bindAddSelected()'))
     + '<div id="bd-picker-host"></div>'
     + '</div>'
