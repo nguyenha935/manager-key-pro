@@ -83,17 +83,21 @@ const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không kh
 // lên bản chạy. Bản đầu lấy sàn là "một token không ngắn hơn một ký tự" rồi so
 // shape.Output với ServedChars. Nhưng bộ đếm đếm RUNE, còn một rune nhiều byte
 // tốn nhiều token, nên tỷ lệ ký tự trên token TỤT XUỐNG DƯỚI 1 một cách hoàn
-// toàn hợp lệ với chữ nhiều byte. Hàng bị báo oan: 116 ký tự cho 121 token ra,
-// tỷ lệ 0,96, lượt claude-opus-5 thật, đã thu 133.880 micro. Sàn vật lý thật
-// nằm ở BYTE trên token, không phải ký tự trên token, mà số byte đã phục vụ
-// thì hệ này không lưu.
+// toàn hợp lệ với chữ nhiều byte. Sàn vật lý thật nằm ở BYTE trên token, không
+// phải ký tự trên token, mà số byte đã phục vụ thì hệ này không lưu.
+//
+// ĐÃ ĐO TRỌN VẸN mức sai của sàn cũ, sau khi nó chạy 42 phút trên bản chạy: nó
+// gán nhãn 8 lượt, và soi lại từng lượt thì 8 TRÊN 8 đều hợp lệ, không lượt nào
+// vượt thật. Tỷ lệ của chúng nằm trong 0,641 tới 0,962, tổng tiền trên nhóm ấy
+// 3.556.300 micro. Tám nhãn đó đã bị cắt khỏi sổ vì chúng làm phép đo của
+// verify-prod nói sai; tệp dữ liệu được chụp trước khi cắt.
 //
 // NGƯỠNG LẤY TỪ KHOẢNG TRỐNG ĐO ĐƯỢC, cùng cách MaxBytesPerToken được chọn.
 // Trên 1.680 phản hồi đo bằng chính bộ đếm này, mười bốn giá trị thấp nhất là
 // 0,001 0,007 rồi một chùm 0,043 tới 0,049, sau đó nhảy lên 0,102. Ngưỡng 0,05
 // nằm đúng trong khoảng trống ấy, bắn 14 trên 1.680 lượt, và cả mười bốn đều
-// nằm trong dải vượt 20 tới 8.661 lần. Tỷ lệ hợp lệ thấp nhất đo được là 0,96,
-// tức cách ngưỡng mười chín lần.
+// nằm trong dải vượt 20 tới 8.661 lần. Tỷ lệ hợp lệ thấp nhất đo được là 0,641,
+// tức cách ngưỡng 12,8 lần.
 //
 // ĐÂY LÀ CHIỀU DUY NHẤT KHÔNG CÓ LỚP NÀO GÁC, và nó là chiều đắt nhất. Audit
 // ngày 2026-09-21 đếm số lần bắn của từng lớp trên 8.809 dòng chốt: kiểm chéo
