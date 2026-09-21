@@ -76,9 +76,24 @@ type Result struct {
 // màn hình nhận ra đúng chuỗi ấy.
 const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào"
 
-// NoteOutputVuotSan là ghi chú cho lời khai token ra VƯỢT sàn vật lý: nhiều
-// token hiện hơn số ký tự đã thật sự đi qua. Một token không thể ngắn hơn một
-// ký tự, nên lời khai ấy là bất khả thi.
+// NoteOutputVuotSan là ghi chú cho lời khai token ra vượt XA lượng chữ đã thật
+// sự đi qua.
+//
+// TIỀN ĐỀ ĐẦU CỦA CHÍNH GHI CHÚ NÀY SAI, và nó báo oan ngay 100 giây sau khi
+// lên bản chạy. Bản đầu lấy sàn là "một token không ngắn hơn một ký tự" rồi so
+// shape.Output với ServedChars. Nhưng bộ đếm đếm RUNE, còn một rune nhiều byte
+// tốn nhiều token, nên tỷ lệ ký tự trên token TỤT XUỐNG DƯỚI 1 một cách hoàn
+// toàn hợp lệ với chữ nhiều byte. Hàng bị báo oan: 116 ký tự cho 121 token ra,
+// tỷ lệ 0,96, lượt claude-opus-5 thật, đã thu 133.880 micro. Sàn vật lý thật
+// nằm ở BYTE trên token, không phải ký tự trên token, mà số byte đã phục vụ
+// thì hệ này không lưu.
+//
+// NGƯỠNG LẤY TỪ KHOẢNG TRỐNG ĐO ĐƯỢC, cùng cách MaxBytesPerToken được chọn.
+// Trên 1.680 phản hồi đo bằng chính bộ đếm này, mười bốn giá trị thấp nhất là
+// 0,001 0,007 rồi một chùm 0,043 tới 0,049, sau đó nhảy lên 0,102. Ngưỡng 0,05
+// nằm đúng trong khoảng trống ấy, bắn 14 trên 1.680 lượt, và cả mười bốn đều
+// nằm trong dải vượt 20 tới 8.661 lần. Tỷ lệ hợp lệ thấp nhất đo được là 0,96,
+// tức cách ngưỡng mười chín lần.
 //
 // ĐÂY LÀ CHIỀU DUY NHẤT KHÔNG CÓ LỚP NÀO GÁC, và nó là chiều đắt nhất. Audit
 // ngày 2026-09-21 đếm số lần bắn của từng lớp trên 8.809 dòng chốt: kiểm chéo
@@ -100,7 +115,12 @@ const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không kh
 // luận của Anthropic có gửi chữ nên nó nằm trong số ký tự, còn suy luận của
 // Responses API bị ẩn nên không có chữ nào. So với phần hiện là chiều an toàn
 // cho cả hai: mẫu số nhỏ hơn thì ngưỡng khó bắn hơn.
-const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt sàn vật lý một ký tự một token"
+const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt xa lượng chữ đã gửi"
+
+// minCharsPerOutputTokenSan là sàn của NoteOutputVuotSan, nghịch đảo viết ra
+// mặt để phép so là phép nhân số nguyên chứ không phải phép chia dấu phẩy động.
+// 0,05 ký tự một token, tức khai vượt hai mươi lần.
+const sanVuotBoi = 20
 
 // Reconcile hợp nhất lời khai của nhà cung cấp với số đo độc lập của chính
 // plugin, rồi trả hình dạng token cuối cùng.
@@ -247,7 +267,7 @@ func Reconcile(in ReconcileInput) Result {
 
 	// Số ký tự bằng 0 KHÔNG phải bằng chứng: nó có thể là bộ đếm chưa đọc được
 	// định dạng ấy. Chỉ khi đã đếm được chữ thì phép so mới nói được điều gì.
-	if in.ServedChars > 0 && shape.Output > in.ServedChars {
+	if in.ServedChars > 0 && shape.Output > in.ServedChars*sanVuotBoi {
 		if ghiChu != "" {
 			ghiChu += "; "
 		}

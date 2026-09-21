@@ -50,3 +50,18 @@ func TestLoiKhaiBinhThuongKhongBiGanNhan(t *testing.T) {
 		t.Fatalf("lời khai hợp lý bị gán nhãn vượt sàn: Note = %q", ra.Note)
 	}
 }
+
+// HÀNG THẬT ĐÃ BỊ BÁO OAN, giữ lại làm phép kiểm hồi quy.
+//
+// Bản đầu của ghi chú này lấy sàn là một ký tự một token, và 100 giây sau khi
+// lên bản chạy nó gán nhãn cho lượt 0318a916: claude-opus-5, 116 ký tự cho 121
+// token ra, đã thu 133.880 micro. Tỷ lệ 0,96 là hoàn toàn hợp lệ vì bộ đếm đếm
+// rune, còn một rune nhiều byte tốn nhiều token.
+func TestKhongBaoOanChoTyLeGanMot(t *testing.T) {
+	in := nenVuotSan()
+	in.ServedChars = 116
+	in.Usage.Output = 121
+	if ra := Reconcile(in); strings.Contains(ra.Note, NoteOutputVuotSan) {
+		t.Fatalf("116 ký tự cho 121 token ra là hợp lệ mà bị gán nhãn: Note = %q", ra.Note)
+	}
+}

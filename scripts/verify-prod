@@ -307,11 +307,11 @@ info "lượt thân xin đệm mà nhà cung cấp im lặng" \
 # và chỉ ghi chú, nên con số này là thứ nói khi nào đủ bằng chứng để ghi lại.
 info "lượt nhà cung cấp khai token ra vượt sàn vật lý" \
 	"SELECT COUNT(*) FROM settlements
-	  WHERE kind <> 'released' AND token_note LIKE '%vượt sàn vật lý%';"
+	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
 info "tiền đã thu trên nhóm khai vượt sàn, micro" \
 	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
 	   FROM settlements
-	  WHERE kind <> 'released' AND token_note LIKE '%vượt sàn vật lý%';"
+	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \
