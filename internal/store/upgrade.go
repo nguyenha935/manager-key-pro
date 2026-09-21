@@ -817,3 +817,67 @@ func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, 
 	}
 	return false, nil
 }
+
+// upgradeV14ToV15 cho đường TỰ ĐẾM nói được phần đệm bằng bao nhiêu.
+//
+// VÌ SAO CẦN MỘT CỘT. Trước bậc này, phép đếm thân chỉ trả một cục tổng ký tự,
+// nên đường tự đếm không có khoản đệm nào và chỉ so được với lời khai theo
+// TỔNG. Một lời khai cộng phần đệm hai lần lệch đúng bằng phần đệm ấy, nên phép
+// so theo tổng không bao giờ chỉ ra được nó: đo trên bản đang phục vụ, 5 lượt
+// khai tổng 100.256 mà bị chốt thành 195.601, và cả 5 lượt ấy tính ra không
+// đồng nào.
+//
+// Con số này đo được ở CỬA VÀO và chỉ ở đó: cache_control là một điểm cắt trong
+// thân, và thân không được giữ lại sau khi lượt xong. Nên nó phải có chỗ trong
+// hàng request, không tính lại được về sau.
+//
+// HỎI BẢNG TRƯỚC, KHÔNG CHỈ HỎI CỘT, đúng lý do đã ghi ở upgradeV13ToV14: bảng
+// requests do tệp lược đồ dựng, và tệp lược đồ chạy SAU trọn chuỗi nâng cấp.
+// Bảng chưa có thì không cần làm gì, vì tệp lược đồ dựng nó kèm sẵn cột.
+//
+// Mặc định 0 và KHÔNG backfill: con số này chỉ đo được lúc thân đi qua, nên mọi
+// hàng cũ để 0 là nói thật "không đo". Điền một con số suy ra cho hàng cũ là
+// bịa ra một phép đo chưa từng xảy ra.
+//
+// KHÔNG return sớm khi không có gì phải làm, và đó là chỗ bản đầu của bậc này
+// sai: nó thoát ngay khi cột đã có, nên KHÔNG đóng dấu phiên bản, và một tệp
+// đã có cột sẽ mắc ở bậc 14 mãi. Phép kiểm nâng cấp bắt đúng điều đó, với
+// "phiên bản = 14, muốn 15".
+func upgradeV14ToV15(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 1)
+
+	cóBảng, errTable := tableExists(ctx, db, "requests")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v14 lên v15: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "requests", "request_cached_chars")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v14 lên v15: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps,
+				`ALTER TABLE requests ADD COLUMN request_cached_chars INTEGER NOT NULL DEFAULT 0`)
+		}
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v14 lên v15: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v14 lên v15 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 15 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v14 lên v15 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v14 lên v15: %w", err)
+	}
+	return nil
+}

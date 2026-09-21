@@ -16,6 +16,36 @@ import (
 //
 // Phần không phân loại được KHÔNG tính tiền: nó nằm trong Shape để nhìn thấy
 // được, chứ không phải để thu.
+// UnclassifiedCost trả GIÁ của phần token không quy được về khoản nào, tính
+// theo giá token vào chưa đệm.
+//
+// VÌ SAO CẦN MỘT CON SỐ CHO PHẦN KHÔNG TÍNH TIỀN. Cost cố ý bỏ qua khoản ấy, và
+// điều đó đúng: thu tiền một khoản chưa biết là thu bừa. Nhưng bỏ qua rồi im
+// lặng thì tiền biến mất không dấu vết. Đo trên bản đang phục vụ: 5 lượt,
+// 574.882 token, giá 0, mà uncovered_micro cũng 0, nên sổ trả lời "tiền không
+// thu được: 0" trong khi tiền thật đã mất.
+//
+// Con số này KHÔNG bị trừ của ai. Nó là "lẽ ra phải thu chừng này", để sổ nói
+// thật và để phép kiểm bất biến nhìn thấy.
+//
+// Lấy giá token vào chưa đệm làm thước, và con số ấy NÓI QUÁ có chủ đích.
+//
+// Phần dư này là token nhà cung cấp khai mà không nói thuộc khoản nào. Nếu thật
+// ra nó là đệm đọc thì giá thật rẻ hơn tới năm mươi lần: đo trên một lượt thật,
+// 195.601 token dư tính theo giá vào ra 19.561 micro, còn tính theo khoản thật
+// (3.206 tươi, 95.345 đệm, 1.705 ra) chỉ 853 micro, tức lệch hai mươi ba lần.
+//
+// Vẫn chọn chiều nói quá, vì con số này KHÔNG bị trừ của ai: nó là một tiếng
+// gọi người vận hành tới xem. Một cảnh báo nói quá thì bị đi xem rồi bỏ qua,
+// còn một cảnh báo nói thiếu thì không ai tới. Khi khoản thật biết được thì
+// tính theo khoản, như đã làm cho năm dòng cũ ngày 2026-09-21.
+func UnclassifiedCost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
+	if rate.Free || rate.PerCallCredit > 0 || shape.Unclassified <= 0 {
+		return 0
+	}
+	return roundMicro(perMtok(shape.Unclassified, rate.InputPerMtok) * multiplier)
+}
+
 func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
 	if rate.Free {
 		return 0

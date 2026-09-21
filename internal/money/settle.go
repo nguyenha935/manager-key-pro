@@ -83,6 +83,32 @@ type Result struct {
 // trước là để giành quyền; điền sau là vì con số thu được chỉ biết sau khi trừ.
 // Cả hai nằm trong một giao dịch nên bên ngoài chỉ nhìn thấy một hàng hoàn
 // chỉnh, đúng một lần.
+// ReasonUnclassified là lý do ghi nợ cho phần token không quy được về khoản
+// nào. Là một hằng để phép kiểm bất biến của verify-prod và màn hình nhận ra
+// đúng chuỗi ấy, thay vì mỗi nơi tự viết một câu.
+const ReasonUnclassified = "phần token không quy được về khoản nào nên chưa tính được giá"
+
+// gopNo cộng phần chưa tính được giá vào số nợ đã có.
+//
+// Tách thành hàm thuần để canh được bằng phép kiểm: cả cây không có phép kiểm
+// nào gọi Settle, nên nếu phép cộng này nằm trong thân Settle thì nó không có
+// gì canh.
+//
+// CỘNG chứ không ghi đè, và đó là chỗ dễ sai nhất: hai nghĩa khác nhau cùng vào
+// một cột. Phần "tính được giá mà hạn mức hay ví không đủ" do applyCharges đặt
+// trước, còn phần này là "không quy được về khoản nào nên chưa tính được giá".
+// Ghi đè một trong hai là làm mất nửa số nợ, và số nợ là thứ duy nhất cho thấy
+// tiền đã đi đâu.
+func gopNo(daNo int64, lyDo string, chuaTinh int64) (int64, string) {
+	if chuaTinh <= 0 {
+		return daNo, lyDo
+	}
+	if lyDo == "" {
+		return daNo + chuaTinh, ReasonUnclassified
+	}
+	return daNo + chuaTinh, lyDo + "; " + ReasonUnclassified
+}
+
 func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 	at := in.At
 	if at == 0 {
@@ -104,6 +130,17 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 
 	if err := applyCharges(tx, l, in, &out, at); err != nil {
 		return out, err
+	}
+
+	// PHẦN KHÔNG TÍNH ĐƯỢC GIÁ CŨNG LÀ TIỀN CHƯA THU, và nó phải vào sổ.
+	//
+	// Hai nghĩa khác nhau cùng vào một cột, nên chúng CỘNG chứ không ghi đè, và
+	// lý do nói ra cái nào: applyCharges đặt phần "tính được giá mà hạn mức hay
+	// ví không đủ", còn đây là phần "không quy được về khoản nào nên chưa tính
+	// được giá". Ghi đè một trong hai là làm mất nửa số nợ.
+	if in.Kind != KindReleased {
+		chua := pricing.UnclassifiedCost(in.Shape, in.Price.Rate, in.Multiplier)
+		out.UncoveredMicro, out.UncoveredReason = gopNo(out.UncoveredMicro, out.UncoveredReason, chua)
 	}
 
 	// group_id điền Ở ĐÂY, cùng câu đã có, chứ không ở lúc chèn dòng chốt:

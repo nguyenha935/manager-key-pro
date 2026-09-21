@@ -38,7 +38,10 @@ type ReconcileInput struct {
 	// còn là thước hợp lệ cho token vào: thân mang cả phần đã đệm mà nhà cung
 	// cấp không tính vào token vào.
 	HasCacheControl bool
-	SourceFormat    string
+	// RequestCachedChars là số ký tự chữ mà thân xin được đệm, đo ở cửa vào.
+	// Xem BodySize.CachedChars.
+	RequestCachedChars int64
+	SourceFormat       string
 	// Provider là nhà cung cấp đã thật sự phục vụ. Nó quyết định quy ước phần
 	// đệm, nên nó quan trọng hơn SourceFormat. Xem conventionByProvider.
 	Provider string
@@ -58,6 +61,17 @@ type Result struct {
 	Note string
 	// RealOutput: lượt này đã thật sự trả chữ cho người dùng hay chưa.
 	RealOutput bool
+	// CachedByBody là phần đệm mà ĐƯỜNG TỰ ĐẾM đo được từ thân, quy ra token.
+	//
+	// Nó KHÔNG nằm trong Shape, và đó là có chủ ý: năm khoản của Shape cộng lại
+	// đúng bằng Total, nên thêm một khoản thứ sáu vào đó là phá chính bất biến
+	// làm tầng tính giá chỉ còn một phép nhân.
+	//
+	// Con số này để ĐỐI CHIẾU: có nó thì đường tự đếm nói được "thân xin đệm
+	// chừng này token" và so với lời khai theo từng khoản, thay vì chỉ so tổng.
+	// Một lời khai cộng đệm hai lần lệch đúng bằng phần đệm, nên chỉ phép so
+	// theo khoản mới chỉ ra được nó.
+	CachedByBody int64
 }
 
 // NoteCacheSilent là ghi chú cho trường hợp thân có cờ đệm mà nhà cung cấp
@@ -83,13 +97,18 @@ func Reconcile(in ReconcileInput) Result {
 		// Nhà cung cấp im lặng hoàn toàn. Một số cổng trung gian không bao giờ
 		// khai số liệu, và với chúng đây là đường duy nhất.
 		if in.ServedChars <= 0 {
-			return Result{Source: SourceNone, RealOutput: realOutput}
+			return Result{
+				Source:       SourceNone,
+				RealOutput:   realOutput,
+				CachedByBody: estimateCached(in),
+			}
 		}
 		return Result{
-			Shape:      estimateShape(in),
-			Source:     SourceEstimated,
-			Note:       "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
-			RealOutput: realOutput,
+			Shape:        estimateShape(in),
+			Source:       SourceEstimated,
+			Note:         "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
+			RealOutput:   realOutput,
+			CachedByBody: estimateCached(in),
 		}
 	}
 
@@ -150,7 +169,21 @@ func Reconcile(in ReconcileInput) Result {
 		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " + in.Ratio.Note()
 	}
 
-	shape := Classify(raw, ConventionOf(in.Usage, in.SourceFormat, in.Provider))
+	conv := ConventionOf(in.Usage, in.SourceFormat, in.Provider)
+	// Tổng nhà cung cấp khai phân xử khi quy ước theo tên nói sai. Xem
+	// ArbitrateByTotal: không sửa vế này thì một credential mang nhãn claude
+	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
+	ghiChu := ""
+	if moi, doi := ArbitrateByTotal(raw, conv); doi {
+		conv = moi
+		// GHI VÀO ghiChu, KHÔNG vào note, và đó là cả điểm của biến thứ hai:
+		// note là dấu hiệu "một con số đã bị THAY", và nó hạ dòng ấy xuống
+		// nguồn ước lượng. Trọng tài không thay con số nào, nó chỉ đọc lời khai
+		// theo đúng quy ước, nên một dòng có lời khai đầy đủ không được mang
+		// nhãn "tôi bịa ra con số này".
+		ghiChu = "quy ước theo nhà cung cấp không khớp tổng đã khai, tổng phân xử là " + string(moi)
+	}
+	shape := Classify(raw, conv)
 
 	// THÂN CÓ CỜ ĐỆM MÀ NHÀ CUNG CẤP IM LẶNG.
 	//
@@ -165,18 +198,42 @@ func Reconcile(in ReconcileInput) Result {
 	// có cách nào biết bao nhiêu token là đệm, và đoán ra một con số là tệ hơn.
 	//
 	// Nhưng nó phải NHÌN THẤY được, nếu không thì tiền thu vượt nằm im mãi.
-	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
-		if note != "" {
-			note += "; "
+	// LỜI KHAI KHÔNG PHÂN LOẠI ĐƯỢC KHOẢN NÀO THÌ SANG ĐƯỜNG TỰ ĐẾM.
+	//
+	// Đây là chỗ tiền biến mất mà không để lại dấu. Khi bộ số tự mâu thuẫn,
+	// Classify dồn cả tổng vào khoản không phân loại, và khoản ấy KHÔNG tính
+	// tiền. Ba đường đếm cùng tồn tại mà lượt ấy vẫn ra không đồng nào, vì hai
+	// đường còn lại chỉ được dùng để so sánh. Đo trên bản đang phục vụ: 5 lượt,
+	// 574.882 token, thu 0, và ghi nợ cũng 0 nên sổ báo "không thu được: 0".
+	//
+	// Chỉ nhận đường tự đếm khi lời khai không phân loại được KHOẢN NÀO. Ca
+	// tổng khai LỚN HƠN phần phân loại được thì các khoản vẫn có số thật, và
+	// vứt chúng đi để lấy một con số ước lượng là đổi số đúng thành số đoán.
+	if shape.Quality == QualityInconsistent && shape.Unclassified > 0 &&
+		shape.UncachedInput+shape.CacheRead+shape.CacheWrite+shape.Output+shape.Reasoning == 0 {
+		if est := estimateShape(in); est.Total > 0 {
+			shape = est
+			if note != "" {
+				note += "; "
+			}
+			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " + in.Ratio.Note()
 		}
-		note += NoteCacheSilent
+	}
+
+	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
+		if ghiChu != "" {
+			ghiChu += "; "
+		}
+		ghiChu += NoteCacheSilent
 	}
 
 	source := SourceUpstream
 	// Chỉ lời khai bị THAY mới hạ nguồn xuống ước lượng. Ghi chú về đệm im lặng
-	// không thay một con số nào, nên nó không được biến một dòng có lời khai
-	// đầy đủ thành dòng ước lượng.
-	if note != "" && note != NoteCacheSilent {
+	// và phán quyết của trọng tài không thay một con số nào, nên chúng không
+	// được biến một dòng có lời khai đầy đủ thành dòng ước lượng. Hai loại ghi
+	// chú vì thế nằm ở HAI biến, thay vì phân biệt bằng phép so chuỗi: phép so
+	// cũ đúng với một ghi chú và sai ngay khi có ghi chú thứ hai.
+	if note != "" {
 		source = SourceEstimated
 		// Hai cột PHẢI nói cùng một chuyện. Classify đặt Quality trước và độc
 		// lập với việc số liệu có bị thay hay không, nên trước đợt này cả 23
@@ -185,7 +242,19 @@ func Reconcile(in ReconcileInput) Result {
 		// đẳng thức khớp". Người vận hành đọc cột chất lượng sẽ tin nhầm.
 		shape.Quality = QualityEstimated
 	}
-	return Result{Shape: shape, Source: source, Note: note, RealOutput: realOutput}
+	if ghiChu != "" {
+		if note != "" {
+			note += "; "
+		}
+		note += ghiChu
+	}
+	return Result{
+		Shape:        shape,
+		Source:       source,
+		Note:         note,
+		RealOutput:   realOutput,
+		CachedByBody: estimateCached(in),
+	}
 }
 
 // inputPlausible kiểm tỷ lệ độ dài thân trên số token vào.
@@ -209,6 +278,26 @@ func estimateShape(in ReconcileInput) Shape {
 		Quality:       QualityUnclassified,
 		Convention:    ConventionOf(in.Usage, in.SourceFormat, in.Provider),
 	}
+}
+
+// estimateCached quy phần thân xin đệm ra token.
+//
+// VÌ SAO CON SỐ NÀY KHÔNG ĐI VÀO KHOẢN ĐỆM CỦA SHAPE, dù đo được.
+//
+// Thân nói ĐƯỢC BAO NHIÊU ký tự xin đệm, nhưng không nói phần ấy là đệm ĐỌC
+// hay đệm GHI. Hai thứ đó lệch nhau chừng mười lần theo chiều ngược nhau: đệm
+// đọc rẻ hơn giá thường nhiều, còn đệm ghi thì ĐẮT HƠN giá thường. Đặt vào đệm
+// đọc khi thật ra là đệm ghi là thất thu, và ngược lại là thu vượt.
+//
+// Giá thường nằm giữa hai giá ấy, nên giữ ở khoản chưa đệm là chỗ sai ít nhất
+// khi chưa biết — và đó là một lựa chọn có căn cứ, không phải một phép đoán.
+// Khi nhà cung cấp có khai đệm thì chính lời khai nói tỷ lệ đọc và ghi, nên ca
+// này chỉ áp cho lượt không có lời khai dùng được.
+func estimateCached(in ReconcileInput) int64 {
+	if in.RequestCachedChars <= 0 {
+		return 0
+	}
+	return estimateFromChars(in.RequestCachedChars, in.Ratio.Input)
 }
 
 // estimateInput ước lượng token vào từ độ dài thân request.

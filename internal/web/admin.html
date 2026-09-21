@@ -2930,6 +2930,20 @@ async function logDetail(requestID){
     const costOf = {}; settlements.forEach(s => { costOf[s.attempt_key] = s; });
     const hostD = hostDiff(log);
     const estD = Number(log.total_tokens) && Number(log.est_input) ? Math.round(((Number(log.est_input)+Number(log.est_output)) - Number(log.total_tokens))*100/Number(log.total_tokens)) : null;
+    /* SO CHÉO THEO TỪNG KHOẢN, không chỉ theo tổng.
+     *
+     * Một lời khai cộng phần đệm hai lần lệch đúng bằng phần đệm ấy, và phép so
+     * theo tổng gọi nó là "lệch 50%" mà không nói được lệch ở đâu. Đo trên bản
+     * đang phục vụ: 5 lượt khai tổng 100.256 bị chốt thành 195.601, tức đúng
+     * tổng cộng thêm phần đệm 95.345. Chỉ phép so theo khoản chỉ ra được nó.
+     *
+     * Đường tự đếm chia thân làm phần xin đệm và phần còn lại, nên nó có khoản
+     * đệm để đem so. Trước đó nó không có, và đó là lý do cột này từng là gạch. */
+    const estTuoi = Math.max(0, Number(log.est_input||0) - Number(log.est_cache_read||0));
+    const demKhai = Number(log.cache_read||0) + Number(log.cache_write||0);
+    const demDem = Number(log.est_cache_read||0);
+    const lechDem = demDem > 0 && demKhai > 0
+      ? Math.round((demKhai - demDem)*100/demDem) : null;
     /* Lý do đi ngay dưới bảng ba nguồn, vì đó đúng là chỗ người vận hành hỏi
      * "vì sao con số này lại thế". Trước đợt này chuỗi ấy được tính rồi vứt. */
     /* cap() vì chuỗi trong sổ là các mệnh đề ghép bằng "; ", viết thường; và
@@ -2949,12 +2963,12 @@ async function logDetail(requestID){
         + ', <b>' + soTL(tl.output) + '</b> ra ('
         + esc((motNguon ? tl.input_source : tl.output_source) || '') + ')'
         + (Number(tl.samples) ? ' · Mẫu ' + fmtInt(tl.samples) + ' lượt' : '')
-        + ' · Chỉ so với TỔNG, KHÔNG chia được ra đệm'
-      : 'Ký tự đã đếm chia tỷ lệ đo được của model này · Chỉ so với TỔNG, KHÔNG chia được ra đệm';
+        + ' · Phần đệm đo từ điểm cắt trong thân'
+      : 'Ký tự đã đếm chia tỷ lệ đo được của model này · Phần đệm đo từ điểm cắt trong thân';
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
-      tr([td(two('Plugin đếm', phuTL)), td(fmtInt(log.est_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
-      tr([td(two('Host CPA báo', 'usage.handle · Ghép theo key + credential + thời điểm')), td(fmtInt(log.host_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
+      tr([td(two('Plugin đếm', phuTL)), td(fmtInt(estTuoi), 'r'), td(demDem ? fmtInt(demDem) : '-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td((estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn')) + (lechDem === null ? '' : ' '+pill('Đệm lệch '+(lechDem>0?'+':'')+lechDem+'%', Math.abs(lechDem) <= 40 ? 'ok' : 'warn')))]),
+      tr([td(two('Host CPA báo', 'usage.handle · Ghép theo key + credential + thời điểm')), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
     ];
     const attRows = [];
     attempts.forEach((a, i) => {

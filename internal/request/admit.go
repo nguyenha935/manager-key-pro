@@ -92,11 +92,15 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		// Số ký tự của phần CHỮ, đã trừ tệp đính kèm dán base64. Xem
 		// tokens.BodySize: đếm cả ảnh thì một cuộc trò chuyện có ảnh 436.372
 		// ký tự bị ước lượng lệch +256%.
-		RequestBytes:     kichCo.Bytes,
-		RequestChars:     kichCo.Chars,
-		HasCacheControl:  hasCacheControl(in.Body),
-		Multiplier:       1,
-		OverflowToWallet: key.OverflowToWallet,
+		RequestBytes: kichCo.Bytes,
+		RequestChars: kichCo.Chars,
+		// Ba số cùng MỘT lượt quét. Phép hỏi cũ dựng hai bản chép của toàn bộ
+		// thân bằng string(body) để tìm chuỗi, trên thân thật gần 1 MB, ở
+		// đường nóng của mỗi request.
+		HasCacheControl:    kichCo.HasCacheControl,
+		RequestCachedChars: kichCo.CachedChars,
+		Multiplier:         1,
+		OverflowToWallet:   key.OverflowToWallet,
 	}
 
 	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại. Chỉ ĐÓNG
@@ -290,12 +294,14 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 				source_format, stream, model_requested, model_resolved, model_cloaked,
 				client_ip,
 				request_path, request_bytes, request_chars, has_cache_control,
+				request_cached_chars,
 				log_mode, started_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			f.RequestID, in.TraceID, f.KeyID, f.UserID,
 			keyName, keyLast4, userName, f.Kind,
 			f.SourceFormat, stream, f.Model, f.ModelResolved, f.ModelCloaked, ip,
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
+			f.RequestCachedChars,
 			f.LogMode, f.StartedAt); err != nil {
 			return fmt.Errorf("ghi hàng request: %w", err)
 		}
@@ -438,11 +444,6 @@ func (e *Engine) retentionHours() int {
 // sẽ bật cờ oan, nhưng hậu quả chỉ là một dòng ghi chú sai, không phải một đồng
 // tiền sai. Phân tích trọn thân JSON cho mỗi request chỉ để sửa chuyện đó thì
 // đắt hơn giá trị nó mang lại: thân thật đã đo tới 800KB.
-func hasCacheControl(body []byte) bool {
-	return strings.Contains(string(body), `"cache_control"`) ||
-		strings.Contains(string(body), `"cachedContent"`)
-}
-
 func cap32(s string) string { return capAt(s, maxExcerpt) }
 func cap2k(s string) string { return capAt(s, 2048) }
 

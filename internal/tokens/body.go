@@ -1,6 +1,9 @@
 package tokens
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"unicode/utf8"
+)
 
 // minBase64Run là độ dài tối thiểu của một chuỗi liền kiểu base64 để coi nó là
 // TỆP ĐÍNH KÈM chứ không phải chữ.
@@ -33,6 +36,26 @@ type BodySize struct {
 	Bytes int64
 	// AttachmentChars là số ký tự đã trừ ra, để người vận hành thấy được.
 	AttachmentChars int64
+	// CachedChars là số ký tự CHỮ nằm trước điểm cắt đệm cuối cùng, tức phần
+	// thân mà trình khách xin được đệm.
+	//
+	// VÌ SAO ĐO ĐƯỢC. cache_control không mô tả riêng khối nó nằm trong: nó là
+	// một ĐIỂM CẮT, và phần được đệm là toàn bộ tiền tố tới điểm ấy. Nên vị trí
+	// của điểm cắt cuối cùng chia thân làm hai phần đo được. Đo trên log gốc
+	// 2026-09-21: 60 trong 60 thân gần nhất có cache_control, mỗi thân có 4
+	// điểm cắt, điểm đầu ở 38 tới 49 phần trăm tệp.
+	//
+	// Bằng con số này, đường tự đếm nói được phần đệm là bao nhiêu thay vì chỉ
+	// nói một cục tổng. Trước đó nó không có khoản đệm nào, nên nó không đối
+	// chiếu được với lời khai theo từng khoản, và đó là lý do một lời khai cộng
+	// đệm hai lần đi thẳng vào sổ mà không ai chặn.
+	CachedChars int64
+	// HasCacheControl báo thân có xin dùng đệm hay không.
+	//
+	// Trả ở đây chứ không hỏi riêng: phép hỏi cũ dựng hai bản chép của TOÀN BỘ
+	// thân bằng string(body) rồi tìm chuỗi trong đó, trên thân thật gần 1 MB,
+	// ở đường nóng của mỗi request. Phép quét này vốn đã đi qua từng byte.
+	HasCacheControl bool
 }
 
 // MeasureBody đo một thân request trong MỘT lượt quét, không cấp phát.
@@ -45,19 +68,30 @@ type BodySize struct {
 // đọc ra 0 chuỗi base64 nào, nên đó là lỗi của phép quét chứ không phải dữ
 // liệu lạ.
 func MeasureBody(body []byte) BodySize {
+	moc := diemCatDem(body)
 	var runes, dinhKem, chay int64
+	var runesTruoc, dinhKemTruoc int64
 	for i, b := range body {
 		if isBase64Byte(b) {
 			chay++
 		} else {
 			if chay >= minBase64Run && trongNgoacKep(body, int64(i)-chay, int64(i)) {
 				dinhKem += chay
+				// Phần đính kèm nằm trong tiền tố cũng phải trừ khỏi tiền tố,
+				// nếu không thì một ảnh dán trước điểm cắt biến thành hàng vạn
+				// token đệm không tồn tại.
+				if moc >= 0 && int64(i) <= moc {
+					dinhKemTruoc += chay
+				}
 			}
 			chay = 0
 		}
 		// Byte tiếp nối của UTF-8 không mở đầu một ký tự nào.
 		if b&0xC0 != 0x80 {
 			runes++
+			if moc >= 0 && int64(i) <= moc {
+				runesTruoc++
+			}
 		}
 	}
 	if chay >= minBase64Run &&
@@ -65,11 +99,33 @@ func MeasureBody(body []byte) BodySize {
 		dinhKem += chay
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
-	return BodySize{
+	out := BodySize{
 		Chars:           runes - dinhKem,
 		Bytes:           int64(len(body)) - dinhKem,
 		AttachmentChars: dinhKem,
+		HasCacheControl: moc >= 0,
 	}
+	if moc >= 0 {
+		out.CachedChars = runesTruoc - dinhKemTruoc
+	}
+	return out
+}
+
+// diemCatDem trả vị trí byte của điểm cắt đệm CUỐI CÙNG, hoặc -1 khi thân
+// không xin đệm.
+//
+// Lấy điểm cuối chứ không phải điểm đầu: mỗi điểm cắt mở rộng phần được đệm,
+// nên tiền tố dài nhất là phần thật sự được đệm. Đo được 4 điểm cắt trên mỗi
+// thân thật.
+//
+// Hai tên cho cùng một việc: cache_control là lối Anthropic và mọi cổng dịch
+// theo nó, cachedContent là lối Gemini.
+func diemCatDem(body []byte) int64 {
+	i := bytes.LastIndex(body, []byte(`"cache_control"`))
+	if j := bytes.LastIndex(body, []byte(`"cachedContent"`)); j > i {
+		i = j
+	}
+	return int64(i)
 }
 
 func isBase64Byte(b byte) bool {

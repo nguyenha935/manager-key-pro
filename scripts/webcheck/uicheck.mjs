@@ -424,7 +424,16 @@ await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
-ok('modal nói rõ không chia được ra đệm', /KHÔNG chia được ra đệm/i.test(modal));
+/* CHỐT NÀY ĐÃ ĐỔI NGHĨA, và nó là ví dụ một phép kiểm khoá đúng cái sai.
+ *
+ * Bản trước đòi modal nói "KHÔNG chia được ra đệm", vì lúc ấy đường tự đếm thật
+ * sự chỉ có một cục tổng. Nhưng chính điều đó là lỗ: một lời khai cộng phần đệm
+ * hai lần lệch đúng bằng phần đệm ấy, nên phép so theo tổng gọi nó là "lệch
+ * 50%" mà không nói được lệch ở đâu, và 5 lượt trên bản đang phục vụ tính ra
+ * không đồng nào. Nay phép đếm thân chia được phần xin đệm, nên câu ấy thành
+ * câu SAI và chốt phải đòi điều ngược lại. */
+ok('modal KHÔNG còn nói là không chia được ra đệm', !/KHÔNG chia được ra đệm/i.test(modal));
+ok('modal nói phần đệm đo từ điểm cắt trong thân', /đệm đo từ điểm cắt trong thân/i.test(modal));
 /* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
  * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
  * biết con số ước lượng chia cho bao nhiêu. */

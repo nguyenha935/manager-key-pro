@@ -493,6 +493,27 @@ info "gói chờ xoá đã hết dòng mà hàng gói còn" \
 # chọn gói rồi cổng chọn credential không thấy ứng viên nào của gói ấy. Bản này
 # chấp nhận ca đó (hạn mức được hoàn), và con số này là thứ nói khi nào nó
 # thôi là chuyện lẻ và thành chuyện phải làm bản chặt hơn.
+# TIỀN KHÔNG TÍNH ĐƯỢC CŨNG PHẢI VÀO SỔ NỢ.
+#
+# Đây là bất biến mà nếu có từ trước sẽ bắt được đúng chỗ tiền biến mất: đo ngày
+# 2026-09-21, 5 lượt của một model có 574.882 token dồn vào khoản không phân
+# loại, giá 0, và uncovered_micro cũng 0 nên chính lệnh này trả lời "tiền không
+# thu được: 0" trong khi tiền thật đã mất.
+#
+# LỌC BẰNG GIÁ, KHÔNG BẰNG cost_micro, và đó là chỗ bản đầu của phép kiểm này
+# tự làm mình mù: đúng những lượt cần bắt đều có cost_micro bằng 0, nên vế
+# "cost_micro > 0" loại sạch chúng và phép kiểm xanh trên chính lỗi nó sinh ra
+# để bắt. Đo lại: 5 lượt ấy khai input_per_mtok 100.000, tức có giá thật.
+#
+# Model khai miễn phí và model tính theo lượt gọi thì token không được định giá,
+# nên ở đó không có gì để ghi nợ và chúng bị loại bằng chính bản chụp giá.
+check "lượt có token không phân loại mà không ghi nợ" \
+	"SELECT COUNT(*) FROM settlements s
+	  WHERE s.unclassified > 0 AND s.uncovered_micro = 0
+	    AND COALESCE(json_extract(s.rate_json, '$.input_per_mtok'), 0) > 0
+	    AND COALESCE(json_extract(s.rate_json, '$.per_call_credit'), 0) = 0
+	    AND s.settled_at >= $SINCE;"
+
 info "lượt bị lớp gói từ chối" \
 	"SELECT COUNT(*) FROM requests
 	  WHERE error_code IN ('package_scope_empty', 'package_no_credential',

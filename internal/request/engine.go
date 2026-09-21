@@ -128,6 +128,10 @@ type flow struct {
 	RequestBytes    int64
 	RequestChars    int64
 	HasCacheControl bool
+	// RequestCachedChars là số ký tự chữ nằm trước điểm cắt đệm cuối cùng.
+	// Xem tokens.BodySize: nó là thứ cho đường tự đếm nói được phần đệm bằng
+	// bao nhiêu, thay vì chỉ nói một cục tổng.
+	RequestCachedChars int64
 
 	// SchedulerRefusal giữ mã plugin đã từ chối bằng ở cổng chọn credential.
 	// Cổng đó chạy SAU khi hàng request đã mở, và lượt kết thúc của máy chủ

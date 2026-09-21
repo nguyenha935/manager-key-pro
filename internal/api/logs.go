@@ -87,11 +87,21 @@ type logRow struct {
 	//  - máy chủ gửi qua đường usage riêng, sau khi request đã xong.
 	// Hai số sau lệch nhau là dấu hiệu ghép sai hoặc nhà cung cấp khai hai
 	// kiểu; số thứ nhất là thước độc lập để biết bên nào đáng tin.
-	EstInput   int64 `json:"est_input"`
-	EstOutput  int64 `json:"est_output"`
-	HostInput  int64 `json:"host_input"`
-	HostOutput int64 `json:"host_output"`
-	HostTotal  int64 `json:"host_total"`
+	EstInput  int64 `json:"est_input"`
+	EstOutput int64 `json:"est_output"`
+	// EstCacheRead là phần đệm mà ĐƯỜNG TỰ ĐẾM đo được từ thân, quy ra token.
+	//
+	// Thiếu nó thì đường tự đếm chỉ so được với lời khai theo TỔNG, và một lời
+	// khai cộng phần đệm hai lần lệch đúng bằng phần đệm ấy, nên phép so theo
+	// tổng không bao giờ chỉ ra được nó. Đo trên bản đang phục vụ: 5 lượt khai
+	// tổng 100.256 bị chốt thành 195.601, và cả 5 lượt tính ra không đồng nào.
+	EstCacheRead int64 `json:"est_cache_read"`
+	HostInput    int64 `json:"host_input"`
+	HostOutput   int64 `json:"host_output"`
+	HostTotal    int64 `json:"host_total"`
+	// HostCached là phần đệm máy chủ khai, để so chéo được theo TỪNG KHOẢN chứ
+	// không chỉ theo tổng.
+	HostCached int64 `json:"host_cached"`
 	// HostMatched: đã có usage của máy chủ ghép vào request này hay chưa.
 	HostMatched bool `json:"host_matched"`
 }
@@ -112,10 +122,11 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.outcome, v.error_code, v.error_detail, v.http_status,
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
-	v.source_format, v.request_chars, v.served_chars,
+	v.source_format, v.request_chars, v.served_chars, v.request_cached_chars,
 	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
+	COALESCE((SELECT t.cached FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	EXISTS (SELECT 1 FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0)`
 
 // logFrom: hàng log đọc từ khung nhìn và KHÔNG nối bảng sống nào. Tên key,
@@ -131,6 +142,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		sourceFormat string
 		requestChars int64
 		servedChars  int64
+		cachedChars  int64
 	)
 	errScan := rows.Scan(&r.RequestID, &r.TraceID, &r.StartedAt, &r.FinalizedAt, &r.KeyID, &r.UserID,
 		&r.Kind, &stream, &r.ModelRequested, &r.ModelResolved, &r.ModelCloaked, &r.Provider,
@@ -140,8 +152,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.LatencyMs, &r.TTFTMs, &r.ClientIP, &r.AttemptCount, &r.SettlementLines,
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
-		&sourceFormat, &requestChars, &servedChars,
-		&r.HostInput, &r.HostOutput, &r.HostTotal, &hostMatched)
+		&sourceFormat, &requestChars, &servedChars, &cachedChars,
+		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
@@ -154,6 +166,10 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	r.SourceFormat = sourceFormat
 	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
 	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
+	// Cùng một hàm và cùng tỷ lệ với hai cột trên: phần đệm là một khúc của
+	// chính thân ấy, nên tính nó bằng công thức khác là mời một con số thứ tư
+	// vào bảng so chéo.
+	r.EstCacheRead = tokens.EstimateFrom(cachedChars, sourceFormat, r.ModelResolved, false)
 	if r.AuthLabel == "" {
 		r.AuthLabel = credentialTail(r.AuthID)
 	}

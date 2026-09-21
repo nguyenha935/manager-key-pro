@@ -161,6 +161,108 @@ func conventionByProvider(provider string) Convention {
 	return ConventionUnknown
 }
 
+// expectedTotal trả tổng mà một quy ước ĐÒI, cho đúng bộ số thô ấy.
+//
+// Tách ra khỏi Classify để trọng tài dưới đây hỏi được từng quy ước mà không
+// phải dựng cả hình dạng, và để hai chỗ không bao giờ lệch công thức.
+func expectedTotal(raw Raw, convention Convention) (int64, bool) {
+	cache := raw.CacheRead + raw.CacheWrite
+	switch convention {
+	case ConventionSubset:
+		if raw.Reasoning > raw.Output || cache > raw.Input {
+			return 0, false
+		}
+		return raw.Input + raw.Output, true
+	case ConventionIndependent:
+		if raw.Reasoning > raw.Output {
+			return 0, false
+		}
+		return raw.Input + cache + raw.Output, true
+	case ConventionSeparateReasoning:
+		if cache > raw.Input {
+			return 0, false
+		}
+		return raw.Input + raw.Output + raw.Reasoning, true
+	}
+	return 0, false
+}
+
+// ArbitrateByTotal để CHÍNH TỔNG NHÀ CUNG CẤP KHAI phân xử quy ước.
+//
+// VÌ SAO CẦN, và vì sao trọng tài là con số chứ không phải tên trường.
+//
+// Quy ước hiện được suy từ TÊN nhà cung cấp. Tên ấy là nhãn của credential,
+// không phải lời khai về hình dạng số liệu, nên nó nói sai khi một credential
+// mang nhãn claude lại trỏ vào một cổng trả khuôn OpenAI. Đo trên bản chạy
+// thật: năm lượt của "Muse Spark 1.3 Contributor" qua credential claude:apikey
+// có prompt_tokens 98.551 ĐÃ GỒM cached 95.345, mà quy ước độc lập lại cộng
+// phần đệm thêm một lần nữa, ra 195.601 trong khi nhà cung cấp khai 100.256.
+// Tổng lệch nên bộ số bị coi là tự mâu thuẫn, mọi khoản về 0, và lượt ấy MIỄN
+// PHÍ. Cả năm lượt lệch đúng bằng phần đệm.
+//
+// KHÔNG quay lại tin tên trường: shape.go đã ghi số đo của lần ấy, rằng máy chủ
+// dịch khung OpenAI sang tên trường Anthropic trước khi đưa cho plugin, nên cờ
+// đọc từ tên trường bật sai và phần đệm bị cộng hai lần trên 756 lượt. Tên
+// trường đi qua một phép dịch; con số thì không.
+//
+// Trọng tài chỉ lên tiếng khi CÓ tổng khai và khi đúng MỘT quy ước khác khớp
+// tổng ấy. Hai quy ước cùng khớp nghĩa là bộ số không phân biệt được chúng, và
+// khi ấy giữ nguyên quy ước theo nhà cung cấp là chỗ an toàn.
+func ArbitrateByTotal(raw Raw, convention Convention) (Convention, bool) {
+	if raw.Total <= 0 {
+		return convention, false
+	}
+	if got, ok := expectedTotal(raw, convention); ok && got == raw.Total {
+		return convention, false
+	}
+	// SO HÌNH DẠNG, KHÔNG SO TÊN QUY ƯỚC, và phép kiểm đã bắt đúng chỗ này.
+	//
+	// Bản đầu đòi duy nhất MỘT quy ước khác khớp tổng, rồi im khi có hai. Trên
+	// bộ số thật nó im ngay: không có token suy luận thì tập con và suy luận
+	// tách rời đòi CÙNG một tổng, vì cả hai đều là vào cộng ra. Hai cái tên,
+	// nhưng chúng cho ra hình dạng GIỐNG NHAU TỪNG KHOẢN, nên chọn cái nào
+	// cũng ra cùng số tiền.
+	//
+	// Điều đáng hỏi không phải "có mấy cái tên khớp" mà "chúng có cho cùng một
+	// hình dạng hay không". Khác hình dạng nghĩa là bộ số thật sự không phân
+	// biệt được, và khi ấy giữ quy ước theo nhà cung cấp mới là chỗ an toàn.
+	var chon Convention
+	var mau Shape
+	for _, c := range []Convention{ConventionSubset, ConventionIndependent, ConventionSeparateReasoning} {
+		if c == convention {
+			continue
+		}
+		got, ok := expectedTotal(raw, c)
+		if !ok || got != raw.Total {
+			continue
+		}
+		hinh := Classify(raw, c)
+		if chon == "" {
+			chon, mau = c, hinh
+			continue
+		}
+		if !cungKhoan(mau, hinh) {
+			return convention, false
+		}
+	}
+	if chon == "" {
+		return convention, false
+	}
+	return chon, true
+}
+
+// cungKhoan so hai hình dạng theo NĂM KHOẢN tính tiền, bỏ qua nhãn quy ước và
+// nhãn chất lượng: hai hình dạng cùng khoản thì cùng số tiền, và tiền là thứ
+// phép phân xử đang bảo vệ.
+func cungKhoan(a, b Shape) bool {
+	return a.UncachedInput == b.UncachedInput &&
+		a.CacheRead == b.CacheRead &&
+		a.CacheWrite == b.CacheWrite &&
+		a.Output == b.Output &&
+		a.Reasoning == b.Reasoning &&
+		a.Unclassified == b.Unclassified
+}
+
 // Classify chia bộ số thô thành năm khoản không chồng nhau.
 func Classify(raw Raw, convention Convention) Shape {
 	shape := Shape{Convention: convention}

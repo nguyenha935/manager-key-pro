@@ -397,6 +397,12 @@ CREATE TABLE IF NOT EXISTS requests (
     request_bytes    INTEGER NOT NULL DEFAULT 0,
     request_chars    INTEGER NOT NULL DEFAULT 0,
     has_cache_control INTEGER NOT NULL DEFAULT 0,
+    -- Số ký tự chữ nằm trước điểm cắt đệm cuối cùng của thân. Xem
+    -- tokens.BodySize: nó là thứ cho đường tự đếm nói được phần đệm bằng bao
+    -- nhiêu, thay vì chỉ nói một cục tổng, nên bảng ba nguồn so chéo được theo
+    -- TỪNG KHOẢN. Một lời khai cộng đệm hai lần lệch đúng bằng phần đệm, nên
+    -- phép so chỉ dựa trên tổng không bao giờ chỉ ra được nó.
+    request_cached_chars INTEGER NOT NULL DEFAULT 0,
     log_mode         TEXT NOT NULL DEFAULT '',
     selected_auth_id TEXT NOT NULL DEFAULT '',
     -- Chụp lúc máy chủ chọn credential.
