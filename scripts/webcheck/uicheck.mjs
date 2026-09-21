@@ -433,7 +433,13 @@ ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
  * không đồng nào. Nay phép đếm thân chia được phần xin đệm, nên câu ấy thành
  * câu SAI và chốt phải đòi điều ngược lại. */
 ok('modal KHÔNG còn nói là không chia được ra đệm', !/KHÔNG chia được ra đệm/i.test(modal));
-ok('modal nói phần đệm đo từ điểm cắt trong thân', /đệm đo từ điểm cắt trong thân/i.test(modal));
+/* Hàng tự đếm phải tự khai cột vào của nó là TỔNG token vào.
+ *
+ * Bản trước của đợt này trừ một phần đệm đoán theo vị trí điểm cắt ra khỏi cột
+ * ấy, và trên thân thật điểm cắt nằm ở 84 tới 87 phần trăm nên một lượt 1,88
+ * triệu ký tự hiện ra "vào 86 token". Con số đoán đó đã bị bỏ hẳn. */
+ok('modal nói cột vào là TỔNG token vào',
+   /Cột vào là TỔNG token vào, chưa chia ra đệm/i.test(modal));
 /* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
  * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
  * biết con số ước lượng chia cho bao nhiêu. */

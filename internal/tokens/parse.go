@@ -42,14 +42,50 @@ type node struct {
 	// ở input_tokens_details, và ở đó nó ĐÃ nằm trong input_tokens.
 	InputTokensDetails *struct {
 		CachedTokens *int64 `json:"cached_tokens"`
+		// Đọc TRỰC TIẾP trên log gốc của endpoint v1-responses ngày
+		// 2026-09-21: usage.input_tokens_details mang cả cache_write_tokens
+		// bên cạnh cached_tokens. Thiếu trường này là bỏ mất phần đệm GHI, mà
+		// đệm ghi đắt hơn giá vào thường.
+		CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	// DeepSeek: phần đệm mang tên riêng, đã nằm trong prompt_tokens.
 	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
+	// SÁU TÊN DƯỚI ĐÂY NẰM NGAY Ở CẤP usage, không trong một khối details nào,
+	// và bộ đọc trước không chạm tới một cái nào.
+	//
+	// Quét TOÀN BỘ 3.045 tệp log của ba endpoint thật ngày 2026-09-21, gom theo
+	// ĐƯỜNG DẪN JSON đầy đủ chứ không theo tên lá — đó là phép đo lẽ ra phải
+	// làm từ đầu, vì tìm theo tên lá không bao giờ cho biết trường nằm ở tầng
+	// nào. Số lần xuất hiện ở cấp usage, và số lần mang giá trị khác 0:
+	//
+	//	cached_tokens               2.418 lần, lớn nhất 705.024
+	//	input_uncached_tokens       1.215 lần,  91 lần khác 0, lớn nhất 172.824
+	//	prompt_cache_miss_tokens    1.212 lần, 1.213 lần khác 0, lớn nhất 626.555
+	//	completion_thinking_tokens  1.212 lần, 1.087 lần khác 0, lớn nhất 32.886
+	//	cache_write_tokens          1.212 lần, 1.213 lần khác 0, lớn nhất 626.555
+	//	reasoning_tokens            1.087 lần, 3.441 lần khác 0, lớn nhất 32.886
+	//
+	// KHÔNG khai prompt_cache_write_tokens dù nó xuất hiện 1.213 lần: mọi lần
+	// đều bằng 0, nên một bản vá cho nó là bản vá không số đo nào đòi.
+	CachedTokensTop       *int64 `json:"cached_tokens"`
+	CacheWriteTokensTop   *int64 `json:"cache_write_tokens"`
+	InputUncachedTokens   *int64 `json:"input_uncached_tokens"`
+	PromptCacheMissTokens *int64 `json:"prompt_cache_miss_tokens"`
+	ReasoningTokensTop    *int64 `json:"reasoning_tokens"`
+	ThinkingTokensTop     *int64 `json:"completion_thinking_tokens"`
 	// Token ra. Hai họ dùng hai tên cho cùng một thứ.
 	OutputTokens        *int64 `json:"output_tokens"`
 	CompletionTokens    *int64 `json:"completion_tokens"`
 	OutputTokensDetails *struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`
+		// THINKING_TOKENS, và nó gần như có ở MỌI lượt.
+		//
+		// Đọc trực tiếp trên log gốc: 59 trong 60 tệp gần nhất của endpoint
+		// v1-messages có thinking_tokens, trong khung message_delta cùng chỗ
+		// với input_tokens và cache_read_input_tokens. Hai họ đặt hai tên cho
+		// cùng một thứ, và khai một tên nghĩa là bỏ mất phần suy luận của cả
+		// một họ nhà cung cấp.
+		ThinkingTokens *int64 `json:"thinking_tokens"`
 	} `json:"output_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`

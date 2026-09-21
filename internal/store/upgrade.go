@@ -881,3 +881,55 @@ func upgradeV14ToV15(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV15ToV16 BỎ cột request_cached_chars mà bậc 15 vừa thêm.
+//
+// VÌ SAO THÊM RỒI BỎ. Bậc 15 thêm cột ấy để lưu số ký tự nằm trước điểm cắt
+// đệm trong thân, rồi suy ra phần đệm từ VỊ TRÍ điểm cắt. Phép suy đó sai: đo
+// trên thân thật, điểm cắt cuối nằm ở 84 tới 87 phần trăm, nên nó đọc ra "gần
+// hết thân là đệm" và một lượt 1,88 triệu ký tự hiện ra token vào tươi bằng 86.
+// Phần đệm thật nằm ở khung usage, và bộ đọc usage nay nhận đủ mọi tên đã quét
+// thấy trên toàn bộ log.
+//
+// Bậc 15 vẫn ở lại trong chuỗi: tệp dữ liệu đang phục vụ đã đi qua nó, nên bỏ
+// nó khỏi mã sẽ làm một tệp bậc 14 không lên được. Hai bậc nối nhau thành thêm
+// rồi bỏ, và đó là cái giá đọc được của một bản vá sai hướng.
+//
+// DROP COLUMN cần SQLite 3.35 trở lên; máy này chạy 3.45.
+func upgradeV15ToV16(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 1)
+
+	cóBảng, errTable := tableExists(ctx, db, "requests")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v15 lên v16: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "requests", "request_cached_chars")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v15 lên v16: %w", errCheck)
+		}
+		if có {
+			steps = append(steps, `ALTER TABLE requests DROP COLUMN request_cached_chars`)
+		}
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v15 lên v16: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v15 lên v16 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 16 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v15 lên v16 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v15 lên v16: %w", err)
+	}
+	return nil
+}

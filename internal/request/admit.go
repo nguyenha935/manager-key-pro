@@ -94,13 +94,12 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		// ký tự bị ước lượng lệch +256%.
 		RequestBytes: kichCo.Bytes,
 		RequestChars: kichCo.Chars,
-		// Ba số cùng MỘT lượt quét. Phép hỏi cũ dựng hai bản chép của toàn bộ
-		// thân bằng string(body) để tìm chuỗi, trên thân thật gần 1 MB, ở
-		// đường nóng của mỗi request.
-		HasCacheControl:    kichCo.HasCacheControl,
-		RequestCachedChars: kichCo.CachedChars,
-		Multiplier:         1,
-		OverflowToWallet:   key.OverflowToWallet,
+		// Cùng MỘT lượt quét cho cả ba số. Phép hỏi cũ dựng hai bản chép của
+		// toàn bộ thân bằng string(body) để tìm chuỗi, trên thân thật gần 1 MB,
+		// ở đường nóng của mỗi request.
+		HasCacheControl:  kichCo.HasCacheControl,
+		Multiplier:       1,
+		OverflowToWallet: key.OverflowToWallet,
 	}
 
 	// Key hết hạn được đóng dấu ngay, để lần sau không phải tính lại. Chỉ ĐÓNG
@@ -294,14 +293,12 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 				source_format, stream, model_requested, model_resolved, model_cloaked,
 				client_ip,
 				request_path, request_bytes, request_chars, has_cache_control,
-				request_cached_chars,
 				log_mode, started_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			f.RequestID, in.TraceID, f.KeyID, f.UserID,
 			keyName, keyLast4, userName, f.Kind,
 			f.SourceFormat, stream, f.Model, f.ModelResolved, f.ModelCloaked, ip,
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
-			f.RequestCachedChars,
 			f.LogMode, f.StartedAt); err != nil {
 			return fmt.Errorf("ghi hàng request: %w", err)
 		}

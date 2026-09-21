@@ -149,12 +149,33 @@ func (n node) outputOf() (int64, bool) {
 	return 0, false
 }
 
+// reasoningOf đọc phần suy luận, và nó phải nhận CẢ HAI tên.
+//
+// Đọc trực tiếp trên log gốc: khung message_delta của endpoint v1-messages khai
+// output_tokens_details.thinking_tokens, còn khung của v1-responses khai
+// output_tokens_details.reasoning_tokens. Cùng một tầng, hai tên. Nhận một tên
+// là bỏ mất phần suy luận của cả một họ — đo được 59 trong 60 tệp log gần nhất
+// mang thinking_tokens.
 func (n node) reasoningOf() int64 {
-	if d := n.OutputTokensDetails; d != nil && d.ReasoningTokens != nil {
-		return *d.ReasoningTokens
+	if d := n.OutputTokensDetails; d != nil {
+		if d.ReasoningTokens != nil {
+			return *d.ReasoningTokens
+		}
+		if d.ThinkingTokens != nil {
+			return *d.ThinkingTokens
+		}
 	}
 	if d := n.CompletionTokensDetails; d != nil && d.ReasoningTokens != nil {
 		return *d.ReasoningTokens
+	}
+	// Hai tên khai NGAY Ở CẤP usage: 1.087 khung mang reasoning_tokens và
+	// 1.212 khung mang completion_thinking_tokens, lớn nhất 32.886 token. Bỏ
+	// chúng là đọc cả phần suy luận của một họ nhà cung cấp thành không.
+	if n.ReasoningTokensTop != nil {
+		return *n.ReasoningTokensTop
+	}
+	if n.ThinkingTokensTop != nil {
+		return *n.ThinkingTokensTop
 	}
 	return 0
 }
@@ -176,11 +197,38 @@ func (n node) inputOf() (in, cacheRead, cacheWrite int64, any bool) {
 	// Responses API và DeepSeek: phần đệm đã nằm trong token vào, giống
 	// prompt_tokens_details của Chat API. Đọc chúng ở cùng chỗ để một hình dạng
 	// mới không sinh thêm một nhánh quy ước mới.
-	if d := n.InputTokensDetails; d != nil && cacheRead == 0 && d.CachedTokens != nil {
-		cacheRead, any = *d.CachedTokens, true
+	if d := n.InputTokensDetails; d != nil {
+		if cacheRead == 0 && d.CachedTokens != nil {
+			cacheRead, any = *d.CachedTokens, true
+		}
+		if cacheWrite == 0 && d.CacheWriteTokens != nil {
+			cacheWrite, any = *d.CacheWriteTokens, true
+		}
 	}
 	if cacheRead == 0 && n.PromptCacheHitTokens != nil {
 		cacheRead, any = *n.PromptCacheHitTokens, true
+	}
+	// Đệm đọc và đệm ghi khai NGAY Ở CẤP usage. Đo trên toàn bộ log: 2.418
+	// khung mang cached_tokens ở cấp ấy và 1.212 khung mang cache_write_tokens,
+	// không khung nào trong số đó đi qua một khối details.
+	if cacheRead == 0 && n.CachedTokensTop != nil {
+		cacheRead, any = *n.CachedTokensTop, true
+	}
+	if cacheWrite == 0 && n.CacheWriteTokensTop != nil {
+		cacheWrite, any = *n.CacheWriteTokensTop, true
+	}
+	// Token vào khai bằng hai nửa: phần chưa đệm và phần đệm. Lấy khi chưa có
+	// con số vào nào, và cộng lại thành TỔNG token vào cho đúng nghĩa của
+	// trường in ở đây.
+	if in == 0 {
+		if n.InputUncachedTokens != nil {
+			in, any = *n.InputUncachedTokens, true
+		} else if n.PromptCacheMissTokens != nil {
+			in, any = *n.PromptCacheMissTokens, true
+		}
+		if in > 0 {
+			in += cacheRead + cacheWrite
+		}
 	}
 	if d := n.PromptTokensDetails; d != nil {
 		if cacheRead == 0 && d.CachedTokens != nil {

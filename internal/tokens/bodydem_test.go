@@ -5,83 +5,42 @@ import (
 	"testing"
 )
 
-// PHÉP ĐẾM THÂN PHẢI TÁCH ĐƯỢC PHẦN XIN ĐỆM.
+// PHÉP ĐẾM THÂN CHỈ TRẢ LỜI "THÂN CÓ XIN ĐỆM HAY KHÔNG", không trả lời "phần
+// đệm bằng bao nhiêu".
 //
-// Không có con số này thì đường tự đếm chỉ nói được một cục tổng, nên nó không
-// đối chiếu được với lời khai theo TỪNG KHOẢN. Một lời khai cộng đệm hai lần
-// lệch đúng bằng phần đệm, nên phép so chỉ dựa trên tổng không chỉ ra được nó.
+// Bản trước của đợt này còn cắt thân theo VỊ TRÍ điểm cắt đệm để đoán ra phần
+// đệm. Con số ấy đã bị bỏ: điểm cắt cuối nằm ở 84 tới 87 phần trăm thân, nên nó
+// đọc ra "gần hết thân là đệm" trong khi lời khai của nhà cung cấp nói khác
+// hẳn, và nó không phải một phép đo mà là một phép đoán theo vị trí.
 //
-// Bộ kiểm này gọi MeasureBody thật. Bộ kiểm ở duongduphong_test.go truyền thẳng
-// số ký tự đệm vào ReconcileInput, nên nó KHÔNG canh phép đếm này: đo bằng đột
-// biến, bỏ hẳn phép tách trong MeasureBody mà bộ kiểm kia vẫn xanh.
-
-func TestDemThanTachDuocPhanXinDem(t *testing.T) {
-	// Điểm cắt nằm sau khối đầu, nên khối đầu là phần được đệm.
-	//
-	// Chữ phải có DẤU CÁCH: một chuỗi 300 ký tự a b c liền nhau là 300 ký tự
-	// base64 hợp lệ, nên chính phép trừ đính kèm ăn mất nó và bộ kiểm đo ra 23
-	// ký tự đệm. Bản đầu của bộ kiểm này dính đúng bẫy ấy.
-	truoc := strings.Repeat("xin chao ", 40)
-	sau := strings.Repeat("tam biet ", 12)
-	body := []byte(`{"system":[{"text":"` + truoc + `","cache_control":{"type":"ephemeral"}}],` +
-		`"messages":[{"text":"` + sau + `"}]}`)
-
-	got := MeasureBody(body)
-	if !got.HasCacheControl {
-		t.Fatal("thân có cache_control mà phép đếm nói không")
+// Thứ đo được thật nằm ở khung usage, và bộ đọc usage giờ nhận đủ mọi tên đã
+// quét thấy trên toàn bộ log.
+func TestDemThanBaoDungCoXinDemHayKhong(t *testing.T) {
+	co := []byte(`{"system":[{"text":"xin chao","cache_control":{"type":"ephemeral"}}]}`)
+	if got := MeasureBody(co); !got.HasCacheControl {
+		t.Error("thân có cache_control mà phép đếm nói không")
 	}
-	if got.CachedChars < 300 {
-		t.Errorf("phần xin đệm %d ký tự, phải từ 300 trở lên", got.CachedChars)
+	gemini := []byte(`{"cachedContent":"abc"}`)
+	if got := MeasureBody(gemini); !got.HasCacheControl {
+		t.Error("thân Gemini có cachedContent mà phép đếm nói không")
 	}
-	if got.CachedChars >= got.Chars {
-		t.Errorf("phần xin đệm %d không được bằng hoặc hơn cả thân %d",
-			got.CachedChars, got.Chars)
-	}
-}
-
-// TestDemThanKhongXinDemThiKhongBiaRa là vế đối chứng.
-func TestDemThanKhongXinDemThiKhongBiaRa(t *testing.T) {
-	body := []byte(`{"messages":[{"text":"` + strings.Repeat("a", 400) + `"}]}`)
-
-	got := MeasureBody(body)
-	if got.HasCacheControl {
+	khong := []byte(`{"messages":[{"text":"` + strings.Repeat("a b ", 50) + `"}]}`)
+	if got := MeasureBody(khong); got.HasCacheControl {
 		t.Error("thân không xin đệm mà phép đếm nói có")
 	}
-	if got.CachedChars != 0 {
-		t.Errorf("phần xin đệm %d, muốn 0", got.CachedChars)
-	}
 }
 
-// TestDemThanLayDiemCatCuoi: nhiều điểm cắt thì phần được đệm là tiền tố DÀI
-// NHẤT, vì mỗi điểm cắt mở rộng phần được đệm. Đo được 4 điểm cắt trên mỗi thân
-// thật, nên lấy điểm đầu là bỏ mất gần hết phần đệm.
-func TestDemThanLayDiemCatCuoi(t *testing.T) {
-	khoi := func(n int) string {
-		return `{"text":"` + strings.Repeat("a", n) + `","cache_control":{"type":"ephemeral"}}`
-	}
-	body := []byte(`{"system":[` + khoi(200) + `,` + khoi(200) + `],` +
-		`"messages":[{"text":"` + strings.Repeat("b", 50) + `"}]}`)
-
-	got := MeasureBody(body)
-	if got.CachedChars < 400 {
-		t.Errorf("phần xin đệm %d, phải từ 400 trở lên vì điểm cắt cuối nằm sau cả hai khối",
-			got.CachedChars)
-	}
-}
-
-// TestDemThanTruDinhKemTrongPhanDem: một ảnh dán trước điểm cắt không được biến
-// thành hàng vạn token đệm không tồn tại. Cùng lý lẽ đã có cho phần Chars.
-func TestDemThanTruDinhKemTrongPhanDem(t *testing.T) {
-	anh := strings.Repeat("QUJD", 200) // 800 ký tự base64 liền, dài hơn ngưỡng 256
-	body := []byte(`{"system":[{"data":"` + anh + `","cache_control":{"type":"ephemeral"}}],` +
-		`"messages":[{"text":"` + strings.Repeat("b", 50) + `"}]}`)
+// TestDemThanVanTruDinhKem: phần đính kèm dán base64 vẫn phải bị trừ khỏi số ký
+// tự chữ. Đây là hành vi có từ trước và không được mất theo lần dọn này.
+func TestDemThanVanTruDinhKem(t *testing.T) {
+	anh := strings.Repeat("QUJD", 200)
+	body := []byte(`{"data":"` + anh + `","text":"xin chao"}`)
 
 	got := MeasureBody(body)
 	if got.AttachmentChars < 800 {
-		t.Fatalf("bộ kiểm dựng sai: phép quét chỉ trừ %d ký tự đính kèm", got.AttachmentChars)
+		t.Errorf("chỉ trừ %d ký tự đính kèm, muốn từ 800", got.AttachmentChars)
 	}
-	if got.CachedChars > 200 {
-		t.Errorf("phần xin đệm %d ký tự, tức phép đếm vẫn tính cả ảnh dán vào phần đệm",
-			got.CachedChars)
+	if got.Chars > 60 {
+		t.Errorf("còn %d ký tự chữ, tức ảnh dán vẫn bị tính là chữ", got.Chars)
 	}
 }

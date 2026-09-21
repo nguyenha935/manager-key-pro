@@ -38,10 +38,7 @@ type ReconcileInput struct {
 	// còn là thước hợp lệ cho token vào: thân mang cả phần đã đệm mà nhà cung
 	// cấp không tính vào token vào.
 	HasCacheControl bool
-	// RequestCachedChars là số ký tự chữ mà thân xin được đệm, đo ở cửa vào.
-	// Xem BodySize.CachedChars.
-	RequestCachedChars int64
-	SourceFormat       string
+	SourceFormat    string
 	// Provider là nhà cung cấp đã thật sự phục vụ. Nó quyết định quy ước phần
 	// đệm, nên nó quan trọng hơn SourceFormat. Xem conventionByProvider.
 	Provider string
@@ -61,17 +58,6 @@ type Result struct {
 	Note string
 	// RealOutput: lượt này đã thật sự trả chữ cho người dùng hay chưa.
 	RealOutput bool
-	// CachedByBody là phần đệm mà ĐƯỜNG TỰ ĐẾM đo được từ thân, quy ra token.
-	//
-	// Nó KHÔNG nằm trong Shape, và đó là có chủ ý: năm khoản của Shape cộng lại
-	// đúng bằng Total, nên thêm một khoản thứ sáu vào đó là phá chính bất biến
-	// làm tầng tính giá chỉ còn một phép nhân.
-	//
-	// Con số này để ĐỐI CHIẾU: có nó thì đường tự đếm nói được "thân xin đệm
-	// chừng này token" và so với lời khai theo từng khoản, thay vì chỉ so tổng.
-	// Một lời khai cộng đệm hai lần lệch đúng bằng phần đệm, nên chỉ phép so
-	// theo khoản mới chỉ ra được nó.
-	CachedByBody int64
 }
 
 // NoteCacheSilent là ghi chú cho trường hợp thân có cờ đệm mà nhà cung cấp
@@ -97,18 +83,13 @@ func Reconcile(in ReconcileInput) Result {
 		// Nhà cung cấp im lặng hoàn toàn. Một số cổng trung gian không bao giờ
 		// khai số liệu, và với chúng đây là đường duy nhất.
 		if in.ServedChars <= 0 {
-			return Result{
-				Source:       SourceNone,
-				RealOutput:   realOutput,
-				CachedByBody: estimateCached(in),
-			}
+			return Result{Source: SourceNone, RealOutput: realOutput}
 		}
 		return Result{
-			Shape:        estimateShape(in),
-			Source:       SourceEstimated,
-			Note:         "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
-			RealOutput:   realOutput,
-			CachedByBody: estimateCached(in),
+			Shape:      estimateShape(in),
+			Source:     SourceEstimated,
+			Note:       "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
+			RealOutput: realOutput,
 		}
 	}
 
@@ -248,13 +229,7 @@ func Reconcile(in ReconcileInput) Result {
 		}
 		note += ghiChu
 	}
-	return Result{
-		Shape:        shape,
-		Source:       source,
-		Note:         note,
-		RealOutput:   realOutput,
-		CachedByBody: estimateCached(in),
-	}
+	return Result{Shape: shape, Source: source, Note: note, RealOutput: realOutput}
 }
 
 // inputPlausible kiểm tỷ lệ độ dài thân trên số token vào.
@@ -278,26 +253,6 @@ func estimateShape(in ReconcileInput) Shape {
 		Quality:       QualityUnclassified,
 		Convention:    ConventionOf(in.Usage, in.SourceFormat, in.Provider),
 	}
-}
-
-// estimateCached quy phần thân xin đệm ra token.
-//
-// VÌ SAO CON SỐ NÀY KHÔNG ĐI VÀO KHOẢN ĐỆM CỦA SHAPE, dù đo được.
-//
-// Thân nói ĐƯỢC BAO NHIÊU ký tự xin đệm, nhưng không nói phần ấy là đệm ĐỌC
-// hay đệm GHI. Hai thứ đó lệch nhau chừng mười lần theo chiều ngược nhau: đệm
-// đọc rẻ hơn giá thường nhiều, còn đệm ghi thì ĐẮT HƠN giá thường. Đặt vào đệm
-// đọc khi thật ra là đệm ghi là thất thu, và ngược lại là thu vượt.
-//
-// Giá thường nằm giữa hai giá ấy, nên giữ ở khoản chưa đệm là chỗ sai ít nhất
-// khi chưa biết — và đó là một lựa chọn có căn cứ, không phải một phép đoán.
-// Khi nhà cung cấp có khai đệm thì chính lời khai nói tỷ lệ đọc và ghi, nên ca
-// này chỉ áp cho lượt không có lời khai dùng được.
-func estimateCached(in ReconcileInput) int64 {
-	if in.RequestCachedChars <= 0 {
-		return 0
-	}
-	return estimateFromChars(in.RequestCachedChars, in.Ratio.Input)
 }
 
 // estimateInput ước lượng token vào từ độ dài thân request.

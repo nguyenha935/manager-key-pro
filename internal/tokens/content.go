@@ -63,14 +63,42 @@ func contentCharsOf(payload string) int64 {
 			Delta   *openAIContent `json:"delta"`
 			Message *openAIContent `json:"message"`
 		} `json:"choices"`
-		// OpenAI Responses: phần chữ đi theo từng sự kiện delta.
-		OutputText string `json:"output_text"`
-		Part       *struct {
+		// OpenAI Responses, KHÔNG luồng: chữ nằm trong mảng output, mỗi phần
+		// tử mang content cho câu trả lời và summary cho phần suy luận.
+		//
+		// Bản trước khai một trường "output_text" ở cấp cao nhất và nó KHÔNG
+		// BAO GIỜ khớp: đo trên log gốc của chính endpoint ấy, output_text là
+		// GIÁ TRỊ của trường type, còn chữ nằm ở text. Cùng chỗ ấy có 42 tới 49
+		// khung summary_text mà không nhánh nào đọc.
+		Output []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			Summary []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"output"`
+		Part *struct {
 			Text string `json:"text"`
 		} `json:"part"`
+		// Text đứng một mình: khung {"type":"output_text","text":"..."} và
+		// {"type":"summary_text","text":"..."} của Responses API dạng luồng.
+		Text string `json:"text"`
 	}
 	if json.Unmarshal([]byte(payload), &f) != nil {
-		return 0
+		// MỘT TRƯỜNG SAI KIỂU KHÔNG ĐƯỢC LÀM MẤT CẢ KHUNG.
+		//
+		// Đây là lỗi đắt nhất của bộ đếm này. Responses API dạng luồng gửi
+		// "delta" là một CHUỖI, còn Anthropic gửi "delta" là một OBJECT. Khai
+		// một kiểu rồi trả 0 khi unmarshal lỗi nghĩa là mất TOÀN BỘ chữ của
+		// khung ấy. Đo trên bản đang phục vụ: 104 trong 402 lượt của định dạng
+		// openai-response có số ký tự bằng 0 trong khi nhà cung cấp khai 15.183
+		// token ra, và tỷ lệ ký tự trên token ra học được thành 0,29 — dưới sàn
+		// vật lý, vì một token không thể ngắn hơn một ký tự.
+		//
+		// Nên khi khuôn chặt không đọc được, đọc lại bằng khuôn LỎNG chỉ gồm
+		// các trường chữ dạng chuỗi.
+		return charsLoose(payload)
 	}
 
 	var total int64
@@ -95,9 +123,51 @@ func contentCharsOf(payload string) int64 {
 		total += f.Choices[i].Delta.chars()
 		total += f.Choices[i].Message.chars()
 	}
-	total += runes(f.OutputText)
+	for i := range f.Output {
+		for j := range f.Output[i].Content {
+			total += runes(f.Output[i].Content[j].Text)
+		}
+		for j := range f.Output[i].Summary {
+			total += runes(f.Output[i].Summary[j].Text)
+		}
+	}
 	if f.Part != nil {
 		total += runes(f.Part.Text)
+	}
+	// Chỉ lấy text cấp cao nhất khi KHÔNG chỗ nào khác có chữ: khung Anthropic
+	// mang cả content và text ở hai tầng, nên cộng cả hai là đếm hai lần.
+	if total == 0 {
+		total += runes(f.Text)
+	}
+	return total
+}
+
+// charsLoose đọc chữ bằng khuôn LỎNG, cho khung mà khuôn chặt không nhận.
+//
+// Chỉ nhận các trường chữ dạng CHUỖI, và chỉ khi giá trị là chuỗi thật: mục
+// đích là cứu chữ của một khung lạ, không phải đoán ra chữ từ một khung không
+// có chữ. Khung nào khuôn chặt đọc được thì không bao giờ đi qua đây.
+func charsLoose(payload string) int64 {
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(payload), &m) != nil {
+		return 0
+	}
+	var total int64
+	// HAI LỚP GÁC DƯ THỪA CHO NHAU, và nói ra vì nó đổi cách đọc phép kiểm.
+	//
+	// Phép kiểm ký tự mở đầu chặn mọi giá trị không phải chuỗi, và json.Unmarshal
+	// vào một chuỗi cũng chặn đúng nhóm ấy. Đo bằng đột biến: bỏ RIÊNG một lớp
+	// thì bộ kiểm vẫn xanh, vì lớp còn lại gánh; chỉ khi bỏ CẢ HAI nó mới đỏ.
+	// Nên đừng đọc một lần đột biến xanh ở đây thành "phép kiểm mù".
+	for _, khoa := range []string{"delta", "text", "output_text", "summary_text", "partial_json", "arguments"} {
+		raw, có := m[khoa]
+		if !có || len(raw) == 0 || raw[0] != '"' {
+			continue
+		}
+		var v string
+		if json.Unmarshal(raw, &v) == nil {
+			total += runes(v)
+		}
 	}
 	return total
 }

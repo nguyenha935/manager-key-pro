@@ -40,14 +40,13 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 
 	ratio := tokens.RatioFor(f.SourceFormat, f.ModelResolved)
 	result := tokens.Reconcile(tokens.ReconcileInput{
-		Usage:              f.Usage,
-		ServedChars:        f.ServedChars,
-		RequestChars:       f.RequestChars,
-		RequestBytes:       f.RequestBytes,
-		HasCacheControl:    f.HasCacheControl,
-		RequestCachedChars: f.RequestCachedChars,
-		SourceFormat:       f.SourceFormat,
-		Provider:           f.Provider,
+		Usage:           f.Usage,
+		ServedChars:     f.ServedChars,
+		RequestChars:    f.RequestChars,
+		RequestBytes:    f.RequestBytes,
+		HasCacheControl: f.HasCacheControl,
+		SourceFormat:    f.SourceFormat,
+		Provider:        f.Provider,
 		// Tỷ lệ quy đổi ĐO ĐƯỢC từ dữ liệu của chính hệ, không còn là một hằng
 		// 4,0 chung cho mọi model và mọi ngôn ngữ. Đọc từ bộ nhớ chứ không hỏi
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
