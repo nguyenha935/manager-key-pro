@@ -675,14 +675,6 @@ ok('cột credential của gói đúng tên đã chốt',
 ok('bảng credential mở ra RỖNG với gói mới',
    (await page.$$('#pc-rows tr')).length === 0);
 
-/* BẢNG CHỈ MANG CHỮ. Đây là phép kiểm giữ cho lối nhồi điều khiển vào ô bảng
- * không quay lại: đo được nó làm hai <select> đè nhau 104x33 px và một cái lòi
- * khỏi ô 129 px, trong khi mọi phép đo bề rộng vẫn đạt. */
-const ôTrongBảng = await page.evaluate(() =>
-  document.querySelectorAll('#pc-box tbody input, #pc-box tbody select').length);
-ok('bảng credential không còn ô nhập nào, mọi thứ cài trong modal', ôTrongBảng === 0,
-   ôTrongBảng + ' ô nhập');
-
 /* Thêm credential MỞ MODAL ngay, không để lại một hàng trống: trần là bắt buộc,
  * nên một hàng chưa cài gì là một hàng không gửi đi được. */
 await page.evaluate(() => pcAddRow('pc'));
@@ -758,6 +750,22 @@ const nhãnHàng = await page.evaluate(() =>
 ok('hàng hiện nhãn trần đã cài, không hiện ô nhập',
    nhãnHàng.length === 4 && /5/.test(nhãnHàng[1]) && /Chung cả đợt/.test(nhãnHàng[1]),
    JSON.stringify(nhãnHàng[1] || ''));
+
+/* BẢNG CHỈ MANG CHỮ, và phép đếm này phải đứng SAU khi bảng đã có hàng.
+ *
+ * BÀI HỌC ĐO ĐƯỢC: bản đầu đặt nó ngay sau khi mở hộp thoại, lúc bảng còn
+ * rỗng, nên nó đếm 0 và luôn xanh. Đột biến nhồi lại một <select> vào ô Trần đã
+ * đi qua nó không một tiếng nào — cùng lúc phép đo chồng lấn bên dưới đếm 3 ô
+ * thay vì 2, tức cái <select> ấy CÓ mặt thật. Một phép kiểm đặt trước lúc có dữ
+ * liệu để đo là một phép kiểm không đo gì.
+ *
+ * Nó giữ cho lối nhồi điều khiển vào ô bảng không quay lại: đo được lối ấy làm
+ * hai <select> đè nhau 104x33 px và một cái lòi khỏi ô 129 px, trong khi mọi
+ * phép đo bề rộng vẫn đạt. */
+const ôTrongBảng = await page.evaluate(() =>
+  document.querySelectorAll('#pc-box tbody input, #pc-box tbody select').length);
+ok('bảng credential không còn ô nhập nào, mọi thứ cài trong modal', ôTrongBảng === 0,
+   ôTrongBảng + ' ô nhập');
 
 const chồngGói = await soChongLan(page, '#pc-box');
 ok('hàng credential của gói không có ô nào đè nhau hay lòi khỏi ô',
