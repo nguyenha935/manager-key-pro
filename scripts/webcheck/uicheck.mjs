@@ -1370,7 +1370,10 @@ if (!USER_THU || !PASS_THU) {
   if (!kEm) {
     console.log('    bỏ qua phép kiểm IP: người dùng thử không có key nào');
   } else {
-    await p3.evaluate(id => { currentKey = id; keyTab = 'caidat'; route(); }, kEm.id);
+    await p3.evaluate(id => go('key', id), kEm.id);
+    await p3.waitForFunction(() => /key/.test(location.hash), null, {timeout: 10000});
+    await p3.waitForTimeout(1200);
+    await p3.evaluate(() => keyTabPick('caidat'));
     await p3.waitForFunction(() => !!document.getElementById('key-ips-nhan'),
       null, {timeout: 15000});
 
