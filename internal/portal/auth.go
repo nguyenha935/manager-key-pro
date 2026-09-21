@@ -461,6 +461,19 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.vàoBằngTelegram(w, r, telegramID, fields)
+}
+
+// vàoBằngTelegram đổi một mã Telegram ĐÃ XÁC THỰC thành phiên, và tạo tài khoản
+// khi mã ấy chưa gắn với ai.
+//
+// Tách ra vì có HAI đường tới đây: Login Widget (chữ ký của Telegram) và deep
+// link vào app (bot của người vận hành báo về qua webhook). Hai bản chép của
+// luồng tìm-hoặc-tạo-tài-khoản là hai chỗ để cờ đăng ký và cờ chờ duyệt trôi
+// khỏi nhau.
+//
+// Người gọi PHẢI xác thực trước. Hàm này tin telegramID.
+func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, telegramID int64, fields map[string]string) {
 	user, errUser := account.ByTelegramID(s.db, telegramID)
 	if errUser == nil {
 		if user.Status != account.StatusActive {
