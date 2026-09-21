@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -45,10 +46,22 @@ func contentCharsOf(payload string) int64 {
 		// Anthropic KHÔNG luồng: mảng nội dung nằm ở cấp cao nhất. Thiếu nhánh
 		// này là đếm 0 ký tự cho mọi lượt không luồng, và hàng nào nhà cung cấp
 		// im lặng thì phần trả lời của nó thành miễn phí.
+		//
+		// THINKING NẰM Ở TRƯỜNG RIÊNG, không nằm ở text. Một khối suy luận
+		// không luồng có hình dạng {"type":"thinking","thinking":"…",
+		// "signature":"…"}, nên khuôn chỉ khai text đọc ra 0 ký tự cho trọn
+		// khối. Đo trên log gốc: 379 phản hồi không luồng, 55 khối thinking,
+		// 33.745 ký tự suy luận không ai đếm; một lượt claude-opus-5 khai 573
+		// token ra mà bộ đếm chỉ thấy 18 ký tự.
+		//
+		// SIGNATURE KHÔNG ĐẾM, và đó là một lựa chọn có số đo: nó là chữ ký
+		// nhị phân dán base64, dài 83.104 ký tự trên chính 55 khối ấy, tức gấp
+		// 2,5 lần phần chữ thật. Đếm nó là thổi phồng ngay chỗ vừa vá.
 		Content []struct {
-			Text  string          `json:"text"`
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
+			Text     string          `json:"text"`
+			Thinking string          `json:"thinking"`
+			Name     string          `json:"name"`
+			Input    json.RawMessage `json:"input"`
 		} `json:"content"`
 		// Gemini.
 		Candidates []struct {
@@ -84,6 +97,8 @@ func contentCharsOf(payload string) int64 {
 		// Text đứng một mình: khung {"type":"output_text","text":"..."} và
 		// {"type":"summary_text","text":"..."} của Responses API dạng luồng.
 		Text string `json:"text"`
+		// Type để nhận ra khung TỔNG HỢP. Xem khungTongHop.
+		Type string `json:"type"`
 	}
 	if json.Unmarshal([]byte(payload), &f) != nil {
 		// MỘT TRƯỜNG SAI KIỂU KHÔNG ĐƯỢC LÀM MẤT CẢ KHUNG.
@@ -101,6 +116,10 @@ func contentCharsOf(payload string) int64 {
 		return charsLoose(payload)
 	}
 
+	if khungTongHop(f.Type) {
+		return 0
+	}
+
 	var total int64
 	if d := f.Delta; d != nil {
 		total += runes(d.Text) + runes(d.Thinking) + runes(d.PartialJSON)
@@ -109,8 +128,8 @@ func contentCharsOf(payload string) int64 {
 		total += runes(b.Name) + runes(b.Text)
 	}
 	for i := range f.Content {
-		total += runes(f.Content[i].Text) + runes(f.Content[i].Name) +
-			runes(string(f.Content[i].Input))
+		total += runes(f.Content[i].Text) + runes(f.Content[i].Thinking) +
+			runes(f.Content[i].Name) + runes(string(f.Content[i].Input))
 	}
 	for i := range f.Candidates {
 		if c := f.Candidates[i].Content; c != nil {
@@ -152,6 +171,13 @@ func charsLoose(payload string) int64 {
 	if json.Unmarshal([]byte(payload), &m) != nil {
 		return 0
 	}
+	var kieu string
+	if raw, có := m["type"]; có {
+		_ = json.Unmarshal(raw, &kieu)
+	}
+	if khungTongHop(kieu) {
+		return 0
+	}
 	var total int64
 	// HAI LỚP GÁC DƯ THỪA CHO NHAU, và nói ra vì nó đổi cách đọc phép kiểm.
 	//
@@ -170,6 +196,38 @@ func charsLoose(payload string) int64 {
 		}
 	}
 	return total
+}
+
+// khungTongHop báo một khung của Responses API là bản TỔNG HỢP, tức nó nhắc
+// lại đoạn chữ mà các khung .delta đã mang, nên đếm nó là đếm lần thứ hai.
+//
+// ĐO TRÊN TOÀN BỘ LOG GỐC, chia theo từng loại khung, so số bộ đếm đọc ra với
+// số ký tự thật có trong khung. Một đoạn chữ của Responses API đi qua ĐÚNG BA
+// khung, và bản trước đếm cả ba:
+//
+//	chữ ra : output_text.delta 98.107 + output_text.done 98.045
+//	         + content_part.done 98.045 = 294.197 cho 98.107 ký tự thật
+//	tóm lược suy luận : reasoning_summary_text.delta 17.690
+//	         + reasoning_summary_text.done 17.690
+//	         + reasoning_summary_part.done 17.690 = 53.070 cho 17.690
+//
+// Trong khi input của custom_tool_call chỉ đếm MỘT lần (231.421 ký tự, vì khung
+// .done mang chữ ở trường input mà khuôn không khai). Nên định dạng ấy trộn hệ
+// số 1 với hệ số 3, và đó là lý do bộ tỷ lệ của nó tản 5,96 lần rồi bị trần độ
+// tản từ chối, rơi xuống bậc định dạng.
+//
+// LUẬT LẤY TỪ CHÍNH GIAO THỨC, không phải danh sách chặn theo tên: .delta là
+// kênh tăng dần, mọi khung response.* khác là bản tổng hợp. Phản hồi KHÔNG
+// luồng không mang trường type dạng response.*, nên nó không rơi vào đây - đo
+// được 416 khung không có type đọc ra 13.981 trên 14.010 ký tự thật.
+//
+// CÁI GIÁ ĐÃ BIẾT: nhà cung cấp nào chỉ gửi khung tổng hợp mà không gửi .delta
+// thì mất trắng chiều ra. Không có nhà cung cấp nào như vậy trong log: mọi loại
+// nội dung đo được đều có .delta với TỔNG BẰNG ĐÚNG khung tổng hợp của nó. Nếu
+// xuất hiện thì kiểm chéo chiều ra bắt được, vì lượt ấy sẽ có 0 ký tự trong khi
+// khai token ra.
+func khungTongHop(kieu string) bool {
+	return strings.HasPrefix(kieu, "response.") && !strings.HasSuffix(kieu, ".delta")
 }
 
 type openAIContent struct {

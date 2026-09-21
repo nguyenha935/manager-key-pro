@@ -64,9 +64,9 @@ func (u Usage) Any() bool { return u.HaveInput || u.HaveOutput }
 // RealOutput báo luồng này đã thật sự trả chữ cho người dùng hay chưa, xét
 // theo số liệu nhà cung cấp khai.
 //
-// So với PlaceholderOutput chứ không phải với 0: khung mở đầu của Anthropic
-// khai token ra bằng 1 trước khi model sinh chữ nào, nên hỏi "lớn hơn 0" sẽ
-// coi một luồng đứt ngay từ đầu là đã phục vụ, rồi trừ tiền của người dùng.
+// So với PlaceholderOutput chứ không phải với 0. Xem chính hằng ấy: tiền đề
+// "Anthropic khai 1 ở khung mở đầu" đã bị số đo bác, nhưng ngưỡng vẫn giữ vì
+// chiều sai của nó là hoàn tiền, không phải thu tiền.
 func (u Usage) RealOutput() bool { return u.Output > PlaceholderOutput }
 
 // Merge gom số liệu của một khung vào bộ đếm.

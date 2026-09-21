@@ -7,12 +7,23 @@ const (
 	// dài thân request. Chọn từ số đo chứ không từ cảm tính: nhóm khai thật nằm
 	// trong khoảng 0,33 tới 5,31 byte một token; nhóm khai gian nằm từ 87 tới
 	// 25.315. Khoảng trống giữa hai nhóm rất rộng, và 40 nằm giữa.
+	//
+	// AUDIT 2026-09-21: lớp này CHƯA TỪNG BẮN. Trên 8.809 dòng chốt, 0 dòng
+	// mang ghi chú của nó, và tỷ lệ byte trên token cao nhất đo được là 21,4 so
+	// với ngưỡng 40. Nhóm khai gian 87 tới 25.315 không còn trong lưu lượng
+	// hiện tại. Giữ vì nó gần như không tốn gì và gác một lớp lỗi thật, nhưng
+	// đừng đọc sự tồn tại của nó thành "chiều vào đã được canh": nó chưa có
+	// dịp chứng minh điều đó trên dữ liệu này.
 	MaxBytesPerToken = 40.0
 
 	// MinCharsPerOutputToken: khai ra ít hơn số ký tự chia cho ngần này thì coi
 	// là khai thiếu. Ba là sàn vật lý cho một token tiếng Việt, nên mười hai là
 	// khoảng bốn lần sàn — đủ rộng để không bắt nhầm, đủ chặt để bắt được lời
 	// khai chỉ bằng một phần trăm thực tế.
+	//
+	// AUDIT 2026-09-21: lớp này đã bắn 6 lần trên 8.809 dòng chốt. Nó chỉ gác
+	// chiều khai THIẾU; chiều khai VƯỢT không có lớp nào và mới chỉ được ghi
+	// chú, xem NoteOutputVuotSan.
 	MinCharsPerOutputToken = 12
 )
 
@@ -64,6 +75,32 @@ type Result struct {
 // không khai token đệm nào. Nó là một hằng để cả phép đo của verify-prod lẫn
 // màn hình nhận ra đúng chuỗi ấy.
 const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào"
+
+// NoteOutputVuotSan là ghi chú cho lời khai token ra VƯỢT sàn vật lý: nhiều
+// token hiện hơn số ký tự đã thật sự đi qua. Một token không thể ngắn hơn một
+// ký tự, nên lời khai ấy là bất khả thi.
+//
+// ĐÂY LÀ CHIỀU DUY NHẤT KHÔNG CÓ LỚP NÀO GÁC, và nó là chiều đắt nhất. Audit
+// ngày 2026-09-21 đếm số lần bắn của từng lớp trên 8.809 dòng chốt: kiểm chéo
+// chiều vào 0 lần, kiểm chéo chiều ra (khai THẤP) 6 lần, nhà cung cấp im lặng
+// hoàn toàn 0 lần. Trong khi đo trên toàn bộ log gốc bằng chính bộ đếm này:
+// 1.686 phản hồi khai từ 200 token ra trở lên, 38 lượt khai vượt sàn với bội
+// số trung vị 21 lần và cao nhất 963 lần — một lượt claude-opus-5 khai 99.164
+// token ra cho 103 ký tự chữ thật, thu 2.569.168 micro.
+//
+// VÌ SAO CHỈ GHI CHÚ, KHÔNG GHI LẠI CON SỐ. Ghi lại sẽ bắn trên 2,5% lưu lượng,
+// tức nhiều hơn lớp chiều thấp 37 lần, và mỗi lần cắt tiền đi trung vị 21 lần
+// dựa vào bộ đếm ký tự. Chính hôm nay bộ đếm ấy lộ ra hai chỗ hở (trường
+// thinking của khối không luồng, và ba lần đếm một đoạn chữ trên Responses
+// API), nên nó chưa đủ tin cậy để làm người quyết tiền ở chiều này. Ghi chú
+// làm con số NHÌN THẤY được và verify-prod đếm được; khi phép đo đủ dày thì
+// mới bàn tới việc ghi lại.
+//
+// KHÔNG SO VỚI shape.Output + shape.Reasoning, chỉ so với shape.Output. Suy
+// luận của Anthropic có gửi chữ nên nó nằm trong số ký tự, còn suy luận của
+// Responses API bị ẩn nên không có chữ nào. So với phần hiện là chiều an toàn
+// cho cả hai: mẫu số nhỏ hơn thì ngưỡng khó bắn hơn.
+const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt sàn vật lý một ký tự một token"
 
 // Reconcile hợp nhất lời khai của nhà cung cấp với số đo độc lập của chính
 // plugin, rồi trả hình dạng token cuối cùng.
@@ -206,6 +243,15 @@ func Reconcile(in ReconcileInput) Result {
 			ghiChu += "; "
 		}
 		ghiChu += NoteCacheSilent
+	}
+
+	// Số ký tự bằng 0 KHÔNG phải bằng chứng: nó có thể là bộ đếm chưa đọc được
+	// định dạng ấy. Chỉ khi đã đếm được chữ thì phép so mới nói được điều gì.
+	if in.ServedChars > 0 && shape.Output > in.ServedChars {
+		if ghiChu != "" {
+			ghiChu += "; "
+		}
+		ghiChu += NoteOutputVuotSan
 	}
 
 	source := SourceUpstream

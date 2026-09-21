@@ -14,6 +14,23 @@ import (
 // thật mang ảnh PNG, phép quét trả về ĐÚNG 436.372 ký tự ở cả bốn ngưỡng 200,
 // 500, 1.000 và 2.000, khớp từng ký tự với tổng độ dài các trường "data" mà
 // phép phân tích JSON đọc ra; trên các thân không ảnh nó trả về 0 ở mọi ngưỡng.
+//
+// ĐO LẠI 2026-09-21 trên 1.201 tệp log, và tiền đề trên đứng vững: 58 thân có
+// trường "data", tổng 25.309.576 ký tự, và phép quét trả về ĐÚNG con số ấy ở
+// cả bảy ngưỡng 128, 200, 256, 500, 512, 1.000 và 2.000, khớp trong 8 ký tự ở
+// 58 trên 58 thân.
+//
+// ĐỪNG MỞ BỘ CHỮ SANG BASE64URL. Nghe thì hợp lý vì có khối dùng - và _, nhưng
+// đo được: thêm hai ký tự ấy trừ thêm 35,3 triệu ký tự nữa (4,09% thân thay vì
+// 1,72%), và chúng KHÔNG phải ảnh mà là chữ ký của khối suy luận gửi lại. Nhà
+// cung cấp CÓ tính chúng vào token vào: chia thân thành nhóm ít khối và nhóm
+// nhiều khối, không trừ gì thì hai nhóm lệch +9,5%, trừ theo bộ chữ hiện tại
+// lệch -22,5%, trừ theo base64url lệch -26,2%. Mở bộ chữ là làm hỏng thêm.
+//
+// CÁI GIÁ CÒN LẠI, đo được và chưa sửa: thân có ảnh đọc ra 2,028 ký tự một
+// token sau khi trừ, so với 2,660 của thân không ảnh, tức thấp 24%. Lý do là
+// ảnh vẫn tốn token của chính nó mà phép trừ không cộng lại. Không trừ gì thì
+// lệch +61%, nên trừ vẫn là bên đúng hơn.
 const minBase64Run = 256
 
 // BodySize là số đo của một thân request, ĐÃ TRỪ phần đính kèm.

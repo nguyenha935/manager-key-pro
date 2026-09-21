@@ -88,6 +88,12 @@ func TestDemChuKhungLaKhongBiaRaChu(t *testing.T) {
 }
 
 // TestDemChuMotLuotResponsesDayDu đo trên một chuỗi khung như luồng thật gửi.
+//
+// BẢN ĐẦU CỦA PHÉP KIỂM NÀY KHOÁ ĐÚNG CÁI SAI: nó viết "mười khung delta cộng
+// khung done" và đòi 110, tức đóng đinh phép đếm hai lần thành kỳ vọng. Khung
+// .done KHÔNG mang chữ mới, nó nhắc lại đoạn mà .delta đã gửi, nên con số đúng
+// là 100. Xem khungTongHop trong content.go để biết số đo của cả ba tầng nhắc
+// lại.
 func TestDemChuMotLuotResponsesDayDu(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("event: response.created@")
@@ -96,9 +102,10 @@ func TestDemChuMotLuotResponsesDayDu(t *testing.T) {
 		b.WriteString(`data: {"type":"response.output_text.delta","delta":"0123456789"}` + "@")
 	}
 	b.WriteString(`data: {"type":"response.output_text.done","text":"0123456789"}` + "@")
+	b.WriteString(`data: {"type":"response.content_part.done","part":{"text":"0123456789"}}` + "@")
 
-	// Mười khung delta mười ký tự, cộng khung done mười ký tự.
-	if got := ContentChars(strings.ReplaceAll(b.String(), "@", "\n")); got != 110 {
-		t.Errorf("đếm %d ký tự, muốn 110", got)
+	// Mười khung delta mười ký tự. Hai khung tổng hợp phía sau không cộng gì.
+	if got := ContentChars(strings.ReplaceAll(b.String(), "@", "\n")); got != 100 {
+		t.Errorf("đếm %d ký tự, muốn 100", got)
 	}
 }

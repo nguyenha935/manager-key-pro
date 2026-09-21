@@ -2930,6 +2930,24 @@ async function logDetail(requestID){
     const costOf = {}; settlements.forEach(s => { costOf[s.attempt_key] = s; });
     const hostD = hostDiff(log);
     const estD = Number(log.total_tokens) && Number(log.est_input) ? Math.round(((Number(log.est_input)+Number(log.est_output)) - Number(log.total_tokens))*100/Number(log.total_tokens)) : null;
+    /* ĐƯỜNG TỰ ĐẾM: TỔNG do nó đếm, PHẦN ĐỆM thì NHẬN từ lời khai.
+     *
+     * Phần đệm không đếm được bằng ký tự: nó là token mà nhà cung cấp đã giữ
+     * sẵn từ lượt trước, và thân request không mang con số ấy — đo trên toàn bộ
+     * log, mọi cặp khoá và số có chữ token trong phần request chỉ là max_tokens
+     * và budget_tokens, còn cache_control chỉ mang type và ttl.
+     *
+     * Nhưng phản hồi thì CÓ, và phần lớn nhà cung cấp chính hãng đều khai: đo
+     * được 118 trong 118 cặp lấy từ phản hồi đều có mặt trong sổ. Nên đường tự
+     * đếm lấy con số ấy làm khoản đệm của nó và TRỪ khỏi phần tươi, để tổng vẫn
+     * đúng bằng tổng nó tự đếm mà ba khoản không chồng lên nhau.
+     *
+     * Bản trước để cột này là một dấu gạch, tức đọc ra "không có đệm" trong khi
+     * phản hồi khai rõ có. Và bản trước nữa thì đoán phần đệm theo VỊ TRÍ điểm
+     * cắt trong thân, ra gần hết thân là đệm. Cả hai đều sai theo hai chiều
+     * ngược nhau. */
+    const demKhai = Number(log.cache_read || 0) + Number(log.cache_write || 0);
+    const estTuoi = Math.max(0, Number(log.est_input || 0) - demKhai);
     /* SO CHÉO THEO TỪNG KHOẢN, không chỉ theo tổng.
      *
      * Một lời khai cộng phần đệm hai lần lệch đúng bằng phần đệm ấy, và phép so
@@ -2958,11 +2976,11 @@ async function logDetail(requestID){
         + ', <b>' + soTL(tl.output) + '</b> ra ('
         + esc((motNguon ? tl.input_source : tl.output_source) || '') + ')'
         + (Number(tl.samples) ? ' · Mẫu ' + fmtInt(tl.samples) + ' lượt' : '')
-        + ' · Cột vào là TỔNG token vào, chưa chia ra đệm'
-      : 'Ký tự đã đếm chia tỷ lệ đo được của model này · Cột vào là TỔNG token vào, chưa chia ra đệm';
+        + ' · Phần đệm nhận từ lời khai, vì đệm không đếm được bằng ký tự'
+      : 'Ký tự đã đếm chia tỷ lệ đo được của model này · Phần đệm nhận từ lời khai, vì đệm không đếm được bằng ký tự';
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
-      tr([td(two('Plugin đếm', phuTL)), td(fmtInt(log.est_input), 'r'), td('-', 'r'), td('-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
+      tr([td(two('Plugin đếm', phuTL)), td(fmtInt(estTuoi), 'r'), td(demKhai ? fmtInt(log.cache_read) : '-', 'r'), td(Number(log.cache_write) ? fmtInt(log.cache_write) : '-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
       tr([td(two('Host CPA báo', 'usage.handle · Ghép theo key + credential + thời điểm')), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
     ];
     const attRows = [];

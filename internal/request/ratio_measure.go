@@ -116,12 +116,40 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 			convention != "" && convention != string(want) {
 			continue
 		}
+		// MẪU BẤT KHẢ THI KHÔNG ĐƯỢC VÀO BẢN ĐO.
+		//
+		// Một token không thể ngắn hơn một ký tự theo bất kỳ bộ mã hoá nào đang
+		// dùng, nên tỷ lệ dưới sàn là mẫu KHÔNG ĐO ĐƯỢC chứ không phải một
+		// ngôn ngữ lạ. Khoảng tin được trước đây chỉ áp lúc đọc, trong
+		// Ratios.Normalized, nên mẫu ấy vẫn đi vào bản đo và chỉ bị thay ở đầu
+		// ra: phép tính không sai, nhưng bản đo mang số rác và màn hình hiện nó.
+		//
+		// BA NGUỒN SINH RA MẪU DƯỚI SÀN, đo trên toàn bộ log gốc: trong 1.679
+		// phản hồi khai từ 200 token ra trở lên, 183 mẫu nằm dưới sàn, và
+		//
+		//	104 là SUY LUẬN ẨN: nhà cung cấp tính tiền token suy luận nhưng
+		//	    không gửi chữ của nó. Đây là nguyên nhân VĨNH VIỄN, không sửa
+		//	    được ở đâu cả, vì chữ ấy không tồn tại để mà đếm;
+		//	 64 là khung đơn, gồm khối thinking không luồng mà bộ đếm từng bỏ
+		//	    (đã sửa ở content.go) và lời khai vượt của cổng trung gian;
+		//	 15 là nhà cung cấp khai VƯỢT hẳn: một lượt khai 99.164 token ra
+		//	    cho 103 ký tự chữ thật, tức vượt 963 lần.
+		//
+		// Không nguồn nào trong ba nguồn ấy nói được gì về tỷ lệ ký tự trên
+		// token, nên phép đo phải bỏ chúng. Cụ thể trước đợt này: cặp
+		// gpt-6-astra và openai-response học ra 0,29 ký tự một token chiều ra;
+		// lọc xong trung vị của chính bộ ấy là 2,39, và trung vị toàn hệ chiều
+		// ra đi từ 2,042 lên 2,429 sau khi bỏ 1.378 mẫu không đo được.
 		key := model + "|" + format
 		if reqChars > 0 && inTok > 0 {
-			vao = append(vao, ratioSample{key: key, ratio: float64(reqChars) / float64(inTok), toks: inTok})
+			if r := float64(reqChars) / float64(inTok); tokens.RatioUsable(r) {
+				vao = append(vao, ratioSample{key: key, ratio: r, toks: inTok})
+			}
 		}
 		if servedChars > 0 && outTok > 0 {
-			ra = append(ra, ratioSample{key: key, ratio: float64(servedChars) / float64(outTok), toks: outTok})
+			if r := float64(servedChars) / float64(outTok); tokens.RatioUsable(r) {
+				ra = append(ra, ratioSample{key: key, ratio: r, toks: outTok})
+			}
 		}
 	}
 	if errRows := rows.Err(); errRows != nil {

@@ -298,6 +298,20 @@ info "lượt thân xin đệm mà nhà cung cấp im lặng" \
 	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
 	  WHERE s.kind <> 'released' AND r.has_cache_control = 1
 	    AND s.cache_read = 0 AND s.cache_write = 0;"
+# CHIỀU RA KHAI VƯỢT SÀN VẬT LÝ: nhiều token hiện hơn số ký tự đã đi qua.
+#
+# Đây là SỐ ĐO, không phải bất biến, và nó tồn tại vì audit 2026-09-21 cho thấy
+# chiều này là chiều duy nhất không có lớp nào gác trong khi nó đắt nhất: kiểm
+# chéo chiều vào chưa từng bắn lần nào trên 8.809 dòng, còn đo trên log gốc có
+# 38 phản hồi khai vượt với bội số trung vị 21 lần. Hệ hiện GIỮ NGUYÊN lời khai
+# và chỉ ghi chú, nên con số này là thứ nói khi nào đủ bằng chứng để ghi lại.
+info "lượt nhà cung cấp khai token ra vượt sàn vật lý" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%vượt sàn vật lý%';"
+info "tiền đã thu trên nhóm khai vượt sàn, micro" \
+	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
+	   FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%vượt sàn vật lý%';"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \

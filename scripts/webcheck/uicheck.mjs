@@ -433,13 +433,66 @@ ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
  * không đồng nào. Nay phép đếm thân chia được phần xin đệm, nên câu ấy thành
  * câu SAI và chốt phải đòi điều ngược lại. */
 ok('modal KHÔNG còn nói là không chia được ra đệm', !/KHÔNG chia được ra đệm/i.test(modal));
-/* Hàng tự đếm phải tự khai cột vào của nó là TỔNG token vào.
+/* ĐƯỜNG TỰ ĐẾM PHẢI HIỆN PHẦN ĐỆM, LẤY TỪ LỜI KHAI.
  *
- * Bản trước của đợt này trừ một phần đệm đoán theo vị trí điểm cắt ra khỏi cột
- * ấy, và trên thân thật điểm cắt nằm ở 84 tới 87 phần trăm nên một lượt 1,88
- * triệu ký tự hiện ra "vào 86 token". Con số đoán đó đã bị bỏ hẳn. */
-ok('modal nói cột vào là TỔNG token vào',
-   /Cột vào là TỔNG token vào, chưa chia ra đệm/i.test(modal));
+ * Chốt này đã đổi nghĩa HAI LẦN, và cả hai lần đều vì một con số sai bị đóng
+ * đinh thành kỳ vọng. Bản đầu trừ một phần đệm ĐOÁN theo vị trí điểm cắt, và
+ * trên thân thật điểm cắt nằm ở 84 tới 87 phần trăm nên một lượt 1,88 triệu ký
+ * tự hiện ra "vào 86 token". Bản sau bỏ hẳn phép đoán ấy và để cột đệm là một
+ * dấu gạch, tức đọc ra "không có đệm" trong khi phản hồi khai rõ có.
+ *
+ * Bản này đúng: phần đệm không đếm được bằng ký tự nên NHẬN từ lời khai, rồi
+ * TRỪ khỏi phần tươi để tổng vẫn đúng bằng tổng tự đếm mà ba khoản không chồng
+ * nhau. Đo được 118 trên 118 cặp lấy từ phản hồi đều có mặt trong sổ.
+ *
+ * ĐO BẰNG Ô SỐ, KHÔNG BẰNG CÂU CHỮ: chốt cũ chỉ soi một câu trong phụ đề, nên
+ * nó xanh dù các ô hiện số gì. */
+const oDemTuDem = await page.evaluate(async () => {
+  closeAllDialogs();
+  const r = await apiGet('/logs?limit=200');
+  const l = (r.logs || []).find(x => Number(x.cache_read || 0) > 0
+    && Number(x.est_input || 0) > Number(x.cache_read || 0));
+  if (!l) return {boQua: 'không dòng nào trong 200 dòng đầu có đệm đọc'};
+  await logDetail(l.request_id);
+  await new Promise(f => setTimeout(f, 1200));
+  /* TÌM BẢNG THEO HÀNG CỦA NÓ, không theo tiêu đề cột. Bản đầu bắt bảng đầu
+   * tiên có cột "Đọc cache", và đó là một bảng khác, nên nó báo không thấy
+   * hàng nào trong khi bảng cần tìm vẫn ở đó. */
+  const hangCua = t => [...t.querySelectorAll('tbody tr')]
+    .find(tr => tr.cells[0] && tr.cells[0].innerText.includes('Plugin đếm'));
+  const bang = [...document.querySelectorAll('.dialog-body table')].find(hangCua);
+  if (!bang) return {boQua: 'không thấy bảng có hàng Plugin đếm'};
+  const so = t => Number(String(t || '').replace(/[^0-9]/g, '') || -1);
+  const tuDem = hangCua(bang);
+  const khai = [...bang.querySelectorAll('tbody tr')]
+    .find(tr => tr.cells[0] && tr.cells[0].innerText.includes('Nhà cung cấp khai'));
+  if (!khai) return {boQua: 'không thấy hàng lời khai'};
+  return {
+    demKhai: so(khai.cells[2].innerText),
+    demTuDem: so(tuDem.cells[2].innerText),
+    vaoTuDem: so(tuDem.cells[1].innerText),
+    estInput: Number(l.est_input), cacheRead: Number(l.cache_read),
+    cacheWrite: Number(l.cache_write || 0),
+  };
+});
+if (oDemTuDem.boQua) {
+  console.log('BỎ QUA  ô đệm của đường tự đếm: ' + oDemTuDem.boQua);
+} else {
+  ok('hàng tự đếm hiện phần đệm bằng đúng con số lời khai',
+     oDemTuDem.demTuDem === oDemTuDem.demKhai && oDemTuDem.demTuDem > 0,
+     JSON.stringify(oDemTuDem));
+  ok('cột vào của hàng tự đếm đã trừ phần đệm',
+     oDemTuDem.vaoTuDem === Math.max(0,
+       oDemTuDem.estInput - oDemTuDem.cacheRead - oDemTuDem.cacheWrite),
+     JSON.stringify(oDemTuDem));
+}
+/* TRẢ MODAL VỀ ĐÚNG TRẠNG THÁI BAN ĐẦU: đúng MỘT lớp phủ, của chính lượt mà
+ * các phép kiểm dưới đây đang nói tới. Bản đầu xếp thêm lớp phủ mà chỉ có một
+ * lần Escape ở cuối, nên hộp thoại gói sau đó không bấm được và hai phép kiểm
+ * của nó đỏ oan; bản sau đóng sạch, và các phép kiểm nhãn hàng ngay dưới mất
+ * chỗ để đọc. */
+await page.evaluate(id => { closeAllDialogs(); if (id) logDetail(id); }, ridChiTiet);
+await page.waitForTimeout(1500);
 /* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
  * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
  * biết con số ước lượng chia cho bao nhiêu. */

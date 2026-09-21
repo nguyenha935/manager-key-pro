@@ -91,6 +91,20 @@ func usableRatio(v float64) bool {
 	return v >= minCharsPerToken && v <= maxCharsPerToken
 }
 
+// RatioUsable nói một tỷ lệ ký tự trên token có nằm trong khoảng tin được hay
+// không, để PHÉP ĐO cũng hỏi được câu mà phép đọc vẫn hỏi.
+//
+// VÌ SAO PHẢI MỞ RA. Khoảng này trước đây chỉ được áp lúc ĐỌC, trong
+// Normalized, nên một mẫu bất khả thi vẫn đi thẳng vào bản đo và chỉ bị thay ở
+// đầu ra. Hai lớp mà lớp sau cứu lớp trước: phép tính không sai, nhưng bản đo
+// mang số rác và màn hình hiện số rác ấy.
+//
+// Đo trên bản đang phục vụ: cặp gpt-6-astra và openai-response học ra 0,29 ký
+// tự một token chiều ra, tức 3,4 token cho mỗi ký tự. Con số ấy bất khả thi
+// theo mọi bộ mã hoá, và nó là hệ quả của phép đếm chữ không đọc được khung
+// Responses API chứ không phải một ngôn ngữ lạ.
+func RatioUsable(v float64) bool { return usableRatio(v) }
+
 // Note mô tả cặp tỷ lệ bằng chữ, để dán vào lý do của một dòng đã ước lượng.
 func (r Ratios) Note() string {
 	vao, ra := r.InputSource, r.OutputSource

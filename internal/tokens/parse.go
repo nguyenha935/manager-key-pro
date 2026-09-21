@@ -16,10 +16,19 @@ import (
 	"strings"
 )
 
-// PlaceholderOutput là giá trị token ra mà Anthropic đặt ở khung mở đầu, trước
-// khi model sinh chữ nào. Nó là hằng của giao thức, không phải ngưỡng tự chọn,
-// và là lý do "có kết quả thật hay không" phải hỏi output > 1 chứ không phải
-// output > 0.
+// PlaceholderOutput là ngưỡng dưới của "đã trả chữ thật".
+//
+// TIỀN ĐỀ CŨ SAI, và audit 2026-09-21 bác nó bằng số: khung message_start trên
+// log gốc khai output_tokens bằng 0, cả ở bản upstream thô (33 trên 33 lần) lẫn
+// bản đã dịch (809 trên 809 lần), KHÔNG lần nào bằng 1. Nên đây không phải hằng
+// của giao thức như ghi chú cũ nói.
+//
+// VẪN GIỮ BẰNG 1, có lý do: nó chỉ đổi kết quả cho lượt khai đúng 1 token ra mà
+// KHÔNG gửi ký tự nào, vì Reconcile lấy ServedChars > 0 làm vế trước. Một token
+// không có chữ thì hạ xuống 0 chỉ được thêm một dòng tính tiền gần bằng không,
+// còn nếu có nhà cung cấp nào thật sự đặt 1 làm chỗ trống thì hạ xuống 0 sẽ
+// TRỪ TIỀN một luồng đứt ngay đầu. Đổi một hằng để gọn mắt mà mở đường thu sai
+// là đánh đổi tồi.
 const PlaceholderOutput = 1
 
 // node là hình dạng chung mà mọi cách khai đều được dịch về.
