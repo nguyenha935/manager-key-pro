@@ -1762,6 +1762,57 @@ if (!USER_THU || !PASS_THU) {
   await p3.screenshot({ path: `${OUT}/09-nguoi-dung-home.png`, fullPage: true });
 }
 
+// ===== CỔNG KHOÁ TỰ TÌM =====
+//
+// Bốn hàng này đóng đinh đúng bốn lời hứa: không bắt dán, bảng chạy thật, khoá
+// sai thì nói rõ và tự tìm lại, và tìm được thì NHỚ. Chạy trên một trang riêng
+// vì nó xoá sạch kho lưu trữ, và trang quản trị chính vẫn đang dùng kho ấy.
+//
+// KHÔNG DÙNG networkidle Ở ĐÂY. Khi chưa có khoá, trang gọi /health theo nhịp
+// thử lại, nên mạng không bao giờ rỗi và page.goto hết giờ sau 30 giây. Đo
+// được ngay lần chạy đầu của bốn hàng này.
+{
+  const pg = await b.newPage();
+  await pg.goto(ADMIN);
+  await pg.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(1200);
+  ok('không có khoá thì trang tự tìm, không bắt dán',
+     await pg.evaluate(() => !!document.querySelector('#gate-tim')
+       && !document.querySelector('#gate-key')));
+  const lau1 = await pg.evaluate(() => (document.querySelector('#gate-lau') || {}).textContent || '');
+  await pg.waitForTimeout(1700);
+  const lau2 = await pg.evaluate(() => (document.querySelector('#gate-lau') || {}).textContent || '');
+  ok('bảng tìm khoá chạy thật, số giây tăng', lau1 !== lau2, JSON.stringify([lau1, lau2]));
+
+  // MÁY CHỦ DEV KHÔNG TỪ CHỐI KHOÁ NÀO: đo được maKhoaSai 200 cho một khoá bịa,
+  // nên không thể chờ nó trả 403. Chặn đúng tuyến API và trả 403 để đo hành vi
+  // của trang, là thứ phép kiểm này nói về. Chỉ chặn tuyến API, không chặn
+  // đường tải trang.
+  await pg.route('**/v0/management/plugins/manager-key-pro/**', r =>
+    r.fulfill({status: 403, contentType: 'application/json', body: '{"error":"tu choi"}'}));
+  await pg.evaluate(() => localStorage.setItem('mkp.key', JSON.stringify('khong-phai-khoa-that')));
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(3000);
+  const canhKhoaSai = await pg.evaluate(() => ({
+    loi: (document.querySelector('#gate-loi') || {}).textContent || '',
+    coBang: !!document.querySelector('#gate-tim'),
+    conNhoKhoaHong: localStorage.getItem('mkp.key'),
+  }));
+  ok('khoá sai thì nói rõ máy chủ từ chối và tìm tiếp',
+     canhKhoaSai.coBang && /từ chối/.test(canhKhoaSai.loi) && !canhKhoaSai.conNhoKhoaHong,
+     JSON.stringify(canhKhoaSai));
+  await pg.unroute('**/v0/management/plugins/manager-key-pro/**');
+
+  await pg.evaluate(() => { localStorage.clear(); sessionStorage.setItem('mkp_key', 'mkpdev'); });
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(3000);
+  const daNho = await pg.evaluate(() => localStorage.getItem('mkp.key'));
+  ok('tìm được khoá thì nhớ lại để lần sau vào thẳng',
+     !!daNho && daNho.indexOf('mkpdev') >= 0, String(daNho));
+  await pg.close();
+}
+
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi
 // ĐÚNG, không phải lỗi, nên bỏ nó ra khỏi phép đếm.
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));

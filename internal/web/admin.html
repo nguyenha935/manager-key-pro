@@ -135,7 +135,9 @@ function _plainKey(kind){
   return _deobf(raw).trim() || raw;
 }
 function readPanelMgmtKey(){
-  for (const v of [_plainKey('session'), _plainKey('local'), _keyFromAuthStore('session'), _keyFromAuthStore('local'), _readStore('session', 'mkp_key')]) {
+  /* Chỗ nhớ của chính trang này đứng đầu: nó là khoá đã từng gọi được máy chủ,
+   * còn các kho của panel chỉ có khoá khi người dùng bật nhớ mật khẩu. */
+  for (const v of [String(store.get('key', '') || ''), _plainKey('session'), _plainKey('local'), _keyFromAuthStore('session'), _keyFromAuthStore('local'), _readStore('session', 'mkp_key')]) {
     if (v) return v;
   }
   return '';
@@ -149,7 +151,7 @@ async function api(method, path, body){
   const r = await fetch(MGMT_BASE + path, opts);
   let data = null;
   try { data = await r.json(); } catch(e){}
-  if (r.status === 401 || r.status === 403){ showGate(); throw new Error('Khoá quản trị bị từ chối'); }
+  if (r.status === 401 || r.status === 403){ khoaBiTuChoi(r.status); throw new Error('Khoá quản trị bị từ chối'); }
   if (!r.ok) throw new Error(unescapeFromHost((data && data.error) || (method+' '+path+': '+r.status)));
   return data;
 }
@@ -509,21 +511,139 @@ function renderApp(){
   liveEvery(30000, renderHealth);
   navigate(currentPage);
 }
-/* Cổng khoá: chỉ gặp khi mở trang ngoài panel CPA, hoặc khi panel chưa đăng nhập. */
+/* ===== CỔNG KHOÁ: TỰ TÌM, TỰ NHỚ, TỰ THỬ LẠI =====
+ *
+ * Người dùng không phải dán khoá. Trang tự quét mọi chỗ khoá có thể nằm, thử
+ * từng cái với máy chủ, và khi thấy cái đúng thì NHỚ LẠI để lần sau vào thẳng.
+ *
+ * VÌ SAO PHẢI NHỚ. Panel chỉ ghi khoá vào kho của nó khi người dùng bật nhớ
+ * mật khẩu; không bật thì khoá chỉ nằm trong bộ nhớ của tab panel và trang này
+ * không thấy gì. Bản trước dừng ở đó và hiện một ô bắt dán tay, nên mỗi lần
+ * mở lại là dán lại: chỗ lưu cũ là sessionStorage, chết theo tab.
+ *
+ * VÌ SAO PHẢI THỬ LẠI CHỨ KHÔNG BỎ CUỘC. Trang plugin có thể mở trước khi
+ * panel đăng nhập xong, và khoá cũng có thể bị đổi giữa chừng. Cả hai ca đều
+ * tự lành nếu quét lại, nên vòng thử không có điểm dừng, chỉ giãn dần tới 15
+ * giây một nhịp.
+ *
+ * VÌ SAO HIỆN BẢNG CHẠY THẬT. Một trang đứng im không nói được nó đang chờ hay
+ * đã chết. Bảng hiện đang thử nguồn nào, lần thứ mấy, còn bao lâu tới nhịp
+ * sau, và lời từ chối cuối cùng của máy chủ. */
+const NGUON_KHOA = [
+  ['Khoá trang này đã nhớ', () => String(store.get('key', '') || '')],
+  ['Kho của panel, phiên này', () => _plainKey('session')],
+  ['Kho của panel', () => _plainKey('local')],
+  ['Đăng nhập panel, phiên này', () => _keyFromAuthStore('session')],
+  ['Đăng nhập panel đã nhớ', () => _keyFromAuthStore('local')],
+  ['Khoá đã dán trước đó', () => _readStore('session', 'mkp_key')],
+];
+let _timDangChay = false, _timLan = 0, _timBac = 0, _timTuLuc = 0;
+/* Hai mẩu chữ, không phải một. _timGoc là lý do vòng tìm khởi động và nó KHÔNG
+ * đổi; _timLoi là trạng thái của lượt quét đang chạy. Bản đầu gộp làm một, nên
+ * lượt quét thứ hai đè mất câu "khoá cũ bị từ chối" bằng câu "chưa thấy khoá
+ * nào" - đúng sự thật nhưng bỏ đi đúng thứ người đọc cần biết. */
+let _timNguon = '', _timThuLaiLuc = 0, _timGoc = '', _timLoi = '', _timNhip = null;
+
+function luuKhoa(k){
+  mgmtKey = k;
+  store.set('key', k);
+}
+function quenKhoa(){
+  mgmtKey = '';
+  store.del('key');
+  try { sessionStorage.removeItem('mkp_key'); } catch(e){}
+}
+async function thuMotKhoa(k){
+  try {
+    const r = await fetch(MGMT_BASE + '/health', {headers:{'Authorization':'Bearer '+k}});
+    if (r.ok) return {dat: true};
+    return {dat: false, ma: r.status};
+  } catch(e){
+    return {dat: false, loi: String((e && e.message) || e)};
+  }
+}
+/* Khoá đang dùng bị máy chủ từ chối: quên nó đi rồi tìm lại từ đầu. Không hiện
+ * ô dán tay, vì khoá mới thường đã nằm sẵn trong kho của panel. */
+function khoaBiTuChoi(ma){
+  quenKhoa();
+  timKhoa('Khoá đang dùng bị máy chủ từ chối' + (ma ? ', mã ' + ma : '') + ', đang tìm khoá khác');
+}
+/* lyDo là lời giải thích cho lượt quét ĐẦU TIÊN, và nó phải sống qua được lượt
+ * ấy: khi khoá cũ vừa bị từ chối thì kho của panel thường rỗng, nên câu "chưa
+ * thấy khoá nào" sẽ đè mất đúng thông tin người đọc cần. */
+async function timKhoa(lyDo){
+  if (_timDangChay) return;
+  _timDangChay = true;
+  _timLan = 0; _timBac = 0; _timTuLuc = Date.now(); _timGoc = lyDo || ''; _timLoi = '';
+  veBangTim();
+  for (;;){
+    _timLan++;
+    const daThu = new Set();
+    for (const [ten, doc] of NGUON_KHOA){
+      let k = '';
+      try { k = String(doc() || '').trim(); } catch(e){ k = ''; }
+      if (!k || daThu.has(k)) continue;
+      daThu.add(k);
+      _timNguon = ten; _timThuLaiLuc = 0; capNhatBangTim();
+      const r = await thuMotKhoa(k);
+      if (r.dat){
+        luuKhoa(k);
+        _timDangChay = false;
+        if (_timNhip){ clearInterval(_timNhip); _timNhip = null; }
+        renderApp();
+        return;
+      }
+      _timLoi = r.ma
+        ? ('Máy chủ từ chối khoá lấy từ ' + ten.toLowerCase() + ', mã ' + r.ma)
+        : ('Không gọi được máy chủ: ' + r.loi);
+    }
+    if (!daThu.size) _timLoi = 'Chưa thấy khoá nào khác trong kho của panel';
+    const cho = Math.min(15000, 1000 * Math.pow(2, Math.min(_timBac++, 4)));
+    _timNguon = ''; _timThuLaiLuc = Date.now() + cho;
+    capNhatBangTim();
+    await new Promise(xong => setTimeout(xong, cho));
+  }
+}
+function veBangTim(){
+  if ($('#gate-tim')) { capNhatBangTim(); return; }
+  $('#root').innerHTML = '<div class="gate" id="gate-tim">'
+    + '<div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b></div>'
+    + '<p class="sub">Đang tự tìm khoá quản trị từ panel CPA. Không cần nhập gì.</p>'
+    + '<p class="note"><b id="gate-buoc">Đang quét</b><br>Đã tìm <b id="gate-lau">0 giây</b>, lượt quét <b id="gate-lan">1</b></p>'
+    + '<p class="note" id="gate-loi"></p>'
+    + btn('Dán khoá thủ công', '', '', 'showGate()') + '</div>';
+  if (_timNhip) clearInterval(_timNhip);
+  _timNhip = setInterval(capNhatBangTim, 250);
+  capNhatBangTim();
+}
+function capNhatBangTim(){
+  const buoc = $('#gate-buoc'); if (!buoc) return;
+  if (_timNguon) buoc.textContent = 'Đang thử: ' + _timNguon;
+  else if (_timThuLaiLuc) {
+    const con = Math.max(0, Math.ceil((_timThuLaiLuc - Date.now()) / 1000));
+    buoc.textContent = 'Quét lại sau ' + con + ' giây';
+  } else buoc.textContent = 'Đang quét';
+  $('#gate-lau').textContent = Math.floor((Date.now() - _timTuLuc) / 1000) + ' giây';
+  $('#gate-lan').textContent = String(_timLan);
+  $('#gate-loi').textContent = [_timGoc, _timLoi].filter(Boolean).join('. ');
+}
+/* Lối thoát cuối, chỉ mở khi người dùng tự bấm: trang mở ngoài panel thì không
+ * có kho nào để quét. Khoá dán ở đây cũng được nhớ như khoá tự tìm được. */
 function showGate(){
-  if ($('#gate-key')) return;
+  if (_timNhip){ clearInterval(_timNhip); _timNhip = null; }
+  _timDangChay = false;
   $('#root').innerHTML = '<div class="gate"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b></div>'
-    + '<p class="sub">Trang này đọc khoá quản trị từ panel CPA đã đăng nhập. Mở trang từ menu plugin của panel, hoặc dán khoá quản trị vào đây.</p>'
+    + '<p class="sub">Dán khoá quản trị của CPA vào đây. Trang sẽ nhớ để lần sau vào thẳng.</p>'
     + ctl('Khoá quản trị', inp('gate-key', '', '', 'password', 'onkeydown="if(event.key===\'Enter\')useGateKey()"'))
-    + btn('Vào trang', 'primary', '', 'useGateKey()') + '</div>';
+    + btn('Vào trang', 'primary', '', 'useGateKey()')
+    + btn('Tự tìm lại', '', '', 'timKhoa()') + '</div>';
 }
 async function useGateKey(){
   const k = (val('gate-key')||'').trim();
   if (!k) return;
-  const r = await fetch(MGMT_BASE + '/health', {headers:{'Authorization':'Bearer '+k}});
-  if (r.status === 401 || r.status === 403){ bad('Khoá quản trị không đúng'); return; }
-  mgmtKey = k;
-  try { sessionStorage.setItem('mkp_key', k); } catch(e){}
+  const r = await thuMotKhoa(k);
+  if (!r.dat){ bad('Khoá quản trị không đúng'); return; }
+  luuKhoa(k);
   renderApp();
 }
 /* ===== Một bảng log dùng chung cho mọi màn hình =====
@@ -3300,7 +3420,11 @@ async function deleteBackground(){
 }
 /* ===== Khởi động ===== */
 syncTheme();
-if (mgmtKey) renderApp(); else showGate();
+/* Có khoá sẵn thì vào thẳng, nhưng NHỚ LẠI ngay: bản đầu bỏ qua bước này, nên
+ * khoá lấy từ kho của panel không bao giờ được chép sang chỗ nhớ của trang, và
+ * lần mở sau panel không lưu nữa là lại trắng tay. Khoá sai thì api() gọi
+ * khoaBiTuChoi() và chỗ nhớ bị xoá ngay sau đó. */
+if (mgmtKey){ luuKhoa(mgmtKey); renderApp(); } else timKhoa();
 </script>
 </body>
 </html>
