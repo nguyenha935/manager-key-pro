@@ -102,7 +102,7 @@ func TestTrongTaiIMKhiKHONGKhaiTong(t *testing.T) {
 }
 
 // TestTrongTaiIMKhiHaiUngVienKHACHinhDang: hai quy ước cùng khớp tổng mà cho
-// HAI hình dạng khác nhau thì giữ nguyên quy ước theo nhà cung cấp.
+// HAI hình dạng khác nhau thì giữ nguyên quy ước đã chọn.
 //
 // Bộ số dựng đúng vào ranh giới: phần đệm bằng phần suy luận, nên quy ước độc
 // lập và quy ước suy luận tách rời đòi cùng một tổng 1.150, trong khi quy ước

@@ -278,23 +278,26 @@ func expectedTotal(raw Raw, convention Convention) (int64, bool) {
 //
 // VÌ SAO CẦN, và vì sao trọng tài là con số chứ không phải tên trường.
 //
-// Quy ước hiện được suy từ TÊN nhà cung cấp. Tên ấy là nhãn của credential,
-// không phải lời khai về hình dạng số liệu, nên nó nói sai khi một credential
-// mang nhãn claude lại trỏ vào một cổng trả khuôn OpenAI. Đo trên bản chạy
-// thật: năm lượt của "Muse Spark 1.3 Contributor" qua credential claude:apikey
-// có prompt_tokens 98.551 ĐÃ GỒM cached 95.345, mà quy ước độc lập lại cộng
-// phần đệm thêm một lần nữa, ra 195.601 trong khi nhà cung cấp khai 100.256.
-// Tổng lệch nên bộ số bị coi là tự mâu thuẫn, mọi khoản về 0, và lượt ấy MIỄN
-// PHÍ. Cả năm lượt lệch đúng bằng phần đệm.
+// Quy ước được chọn theo biểu diễn: định dạng trình khách cho khung đã dịch,
+// nhà cung cấp cho số thô. Nhãn nhà cung cấp là nhãn của credential, không
+// phải lời khai về hình dạng số liệu, nên nó nói sai khi một credential mang
+// nhãn claude lại trỏ vào một cổng trả khuôn OpenAI. Đo trên bản chạy thật:
+// năm lượt của "Muse Spark 1.3 Contributor" qua credential claude:apikey có
+// prompt_tokens 98.551 ĐÃ GỒM cached 95.345, mà quy ước độc lập lại cộng phần
+// đệm thêm một lần nữa, ra 195.601 trong khi nhà cung cấp khai 100.256. Tổng
+// lệch nên bộ số bị coi là tự mâu thuẫn, mọi khoản về 0, và lượt ấy MIỄN PHÍ.
+// Luật theo định dạng đọc đúng năm lượt ấy ngay từ đầu (khung OpenAI là tập
+// con), nhưng số thô và định dạng lạ vẫn đi theo nhãn nhà cung cấp, nên trọng
+// tài vẫn cần.
 //
-// KHÔNG quay lại tin tên trường: shape.go đã ghi số đo của lần ấy, rằng máy chủ
-// dịch khung OpenAI sang tên trường Anthropic trước khi đưa cho plugin, nên cờ
-// đọc từ tên trường bật sai và phần đệm bị cộng hai lần trên 756 lượt. Tên
-// trường đi qua một phép dịch; con số thì không.
+// Tên trường không làm trọng tài được: nó cho biết lối viết, không cho biết
+// con số đã gồm hay tách phần đệm. Translator vào Claude trừ đệm rồi viết tên
+// Anthropic, còn một cổng tương thích OpenAI có thể giữ tên OpenAI mà khai
+// theo lối khác. Tổng là lời khai về chính các con số.
 //
 // Trọng tài chỉ lên tiếng khi CÓ tổng khai và khi đúng MỘT quy ước khác khớp
 // tổng ấy. Hai quy ước cùng khớp nghĩa là bộ số không phân biệt được chúng, và
-// khi ấy giữ nguyên quy ước theo nhà cung cấp là chỗ an toàn.
+// khi ấy giữ nguyên quy ước đã chọn là chỗ an toàn.
 func ArbitrateByTotal(raw Raw, convention Convention) (Convention, bool) {
 	if raw.Total <= 0 {
 		return convention, false
@@ -312,7 +315,7 @@ func ArbitrateByTotal(raw Raw, convention Convention) (Convention, bool) {
 	//
 	// Điều đáng hỏi không phải "có mấy cái tên khớp" mà "chúng có cho cùng một
 	// hình dạng hay không". Khác hình dạng nghĩa là bộ số thật sự không phân
-	// biệt được, và khi ấy giữ quy ước theo nhà cung cấp mới là chỗ an toàn.
+	// biệt được, và khi ấy giữ quy ước đã chọn mới là chỗ an toàn.
 	var chon Convention
 	var mau Shape
 	for _, c := range []Convention{ConventionSubset, ConventionIndependent, ConventionSeparateReasoning} {

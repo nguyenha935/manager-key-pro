@@ -56,6 +56,11 @@ type ReconcileInput struct {
 	// sang định dạng trình khách, nên SourceFormat mới quyết định. Xem
 	// ConventionOf.
 	Provider string
+	// Upstream báo Usage là SỐ THÔ của upstream, tức bản ghi máy chủ gửi qua
+	// usage.handle, chưa qua translator nào. Quy ước khi ấy đi theo nhà cung
+	// cấp (ConventionOfUpstream), không theo định dạng trình khách. Mọi bước
+	// còn lại giống hệt đường phản hồi: một pipeline cho cả hai biểu diễn.
+	Upstream bool
 	// Ratio là cặp tỷ lệ quy đổi ký tự sang token. Để trống thì dùng mặc định.
 	//
 	// Truyền VÀO chứ không tự tra: gói này là hàm thuần, và giữ nó thuần là lý
@@ -124,6 +129,11 @@ const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không kh
 // cho cả hai: mẫu số nhỏ hơn thì ngưỡng khó bắn hơn.
 const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt xa lượng chữ đã gửi"
 
+// NoteInputVang là ghi chú của dòng chốt có lời khai mà TỔNG token vào bằng 0
+// trong khi thân request có chữ. Hằng để đếm được số lần nó bắn, xem vế dùng nó
+// trong Reconcile.
+const NoteInputVang = "nhà cung cấp không khai token vào, đã ước lượng từ độ dài yêu cầu"
+
 // minCharsPerOutputTokenSan là sàn của NoteOutputVuotSan, nghịch đảo viết ra
 // mặt để phép so là phép nhân số nguyên chứ không phải phép chia dấu phẩy động.
 // 0,05 ký tự một token, tức khai vượt hai mươi lần.
@@ -183,7 +193,18 @@ func Reconcile(in ReconcileInput) Result {
 	// Bỏ phép tha KHÔNG làm dòng nào bị coi là khai láo oan: đo trên 2.019 lượt
 	// có cờ đệm, tỷ lệ byte trên token cao nhất là 16,2 so với ngưỡng 40.
 	totalIn := raw.Input + raw.CacheRead + raw.CacheWrite
-	if !inputPlausible(in.RequestBytes, totalIn) {
+	// TỔNG CHIỀU VÀO BẰNG 0 LÀ THIẾU LỜI KHAI, không phải một lời khai. Thân
+	// request có chữ thì không thể tiêu 0 token vào, kể cả khi mọi token đều
+	// đọc từ đệm: phần đệm cũng nằm trong tổng này. Đó là giới hạn vật lý, không
+	// phải một ngưỡng chọn. inputPlausible tin mọi lời khai bằng 0, nên thiếu
+	// vế này thì nhà cung cấp chỉ khai token ra làm chiều vào của lượt ấy miễn
+	// phí. Đo ngày 2026-09-25: 0 trên 21.250 dòng chốt có tổng vào bằng 0 mà
+	// token ra khác 0.
+	if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
+		raw.Input = estimateInput(in)
+		raw.Total = 0
+		note = NoteInputVang + "; " + in.Ratio.Note()
+	} else if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
@@ -214,9 +235,9 @@ func Reconcile(in ReconcileInput) Result {
 		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " + in.Ratio.Note()
 	}
 
-	conv := ConventionOf(in.Usage, in.SourceFormat, in.Provider)
-	// Tổng nhà cung cấp khai phân xử khi quy ước theo tên nói sai. Xem
-	// ArbitrateByTotal: không sửa vế này thì một credential mang nhãn claude
+	conv := in.convention()
+	// Tổng nhà cung cấp khai phân xử khi quy ước đã chọn nói sai. Xem
+	// ArbitrateByTotal: không có vế này thì một credential mang nhãn claude
 	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
 	ghiChu := ""
 	if moi, doi := ArbitrateByTotal(raw, conv); doi {
@@ -226,7 +247,7 @@ func Reconcile(in ReconcileInput) Result {
 		// nguồn ước lượng. Trọng tài không thay con số nào, nó chỉ đọc lời khai
 		// theo đúng quy ước, nên một dòng có lời khai đầy đủ không được mang
 		// nhãn "tôi bịa ra con số này".
-		ghiChu = "quy ước theo nhà cung cấp không khớp tổng đã khai, tổng phân xử là " + string(moi)
+		ghiChu = "quy ước đã chọn không khớp tổng đã khai, tổng phân xử là " + string(moi)
 	}
 	shape := Classify(raw, conv)
 
@@ -307,8 +328,9 @@ func Reconcile(in ReconcileInput) Result {
 
 // inputPlausible kiểm tỷ lệ độ dài thân trên số token vào.
 //
-// Không có thước thì tin: thân rỗng hoặc lời khai bằng 0 đều không phải bằng
-// chứng của gian dối.
+// Không có thước thì tin: thân rỗng không phải bằng chứng của gian dối. Lời
+// khai bằng 0 cũng trả true ở đây, nhưng Reconcile đã tách nó ra trước khi hỏi
+// hàm này, xem NoteInputVang.
 func inputPlausible(requestBytes, inputTokens int64) bool {
 	if requestBytes <= 0 || inputTokens <= 0 {
 		return true
@@ -324,8 +346,16 @@ func estimateShape(in ReconcileInput) Shape {
 		Output:        output,
 		Total:         input + output,
 		Quality:       QualityUnclassified,
-		Convention:    ConventionOf(in.Usage, in.SourceFormat, in.Provider),
+		Convention:    in.convention(),
 	}
+}
+
+// convention chọn quy ước theo biểu diễn của Usage: khung đã dịch hay số thô.
+func (in ReconcileInput) convention() Convention {
+	if in.Upstream {
+		return ConventionOfUpstream(in.Usage, in.Provider)
+	}
+	return ConventionOf(in.Usage, in.SourceFormat, in.Provider)
 }
 
 // estimateInput ước lượng token vào từ độ dài thân request.

@@ -320,8 +320,8 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
 func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
-	shape := shapeOf(in)
-	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
+	result, ratio := e.reconcileUpstream(in, requestID)
+	shape, realOutput := result.Shape, result.RealOutput
 
 	if !in.Failed {
 		// Lượt thành công: chính là lượt đã phục vụ, hoặc rất gần nó. Chỉ đối
@@ -367,8 +367,11 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 			Kind:       money.KindInterrupted,
 			KeyID:      key, UserID: user,
 			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
-			Shape: shape, TokenSource: string(tokens.SourceUpstream),
+			Shape: shape, TokenSource: string(result.Source), TokenNote: result.Note,
 			Price: resolved, Multiplier: multiplier,
+			TokenRatio: pricing.TokenRatio{
+				Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
+			},
 			OverflowToWallet: overflow,
 			SettledBy:        "usage",
 		})
@@ -435,18 +438,17 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 	return keyID, userID, key.OverflowToWallet, nil
 }
 
-// shapeOf dựng hình dạng token từ lời khai của máy chủ.
+// reconcileUpstream dựng hình dạng token từ lời khai của máy chủ, qua ĐÚNG
+// tokens.Reconcile mà đường phản hồi dùng: cùng phép chọn quy ước, cùng trọng
+// tài theo tổng, cùng phép kiểm chéo và cùng đường bù khi thiếu lời khai.
 //
-// Đi qua đúng bộ phân loại mà đường sống dùng, không có công thức thứ hai. Ba
-// công thức nằm ở ba nơi chính là thứ làm cùng một request cho hai con số lệch
-// nhau tới mười tám triệu token trên toàn bộ lưu lượng đo được.
-//
-// PHẢI truyền quy ước vào. Bản trước dựng Usage mà không đặt hai cờ quy ước và
-// truyền định dạng rỗng, nên ConventionOf trả "không biết", Classify rơi vào
-// nhánh mặc định, và nhánh ấy BỎ SẠCH phần đệm cùng phần suy luận. Đo trên
-// 1.444 lượt ghép được: 58.619.146 trong 180.759.093 token bị bỏ, tức 32,43
-// phần trăm. Nó làm hỏng cột độ lệch, và nó nằm luôn trên đường tiền thật của
-// các lượt bị ngắt.
+// Bản trước gọi thẳng Classify, tức một pipeline thứ hai không có trọng tài và
+// không có phép bù nào, trên chính đường chốt tiền của lượt hỏng mà đã trả
+// chữ. Ba công thức nằm ở ba nơi là thứ từng làm cùng một request cho hai con
+// số lệch nhau tới mười tám triệu token. Và trước nữa, một bản dựng Usage mà
+// không đặt hai cờ quy ước đã bỏ sạch phần đệm cùng phần suy luận: đo trên
+// 1.444 lượt ghép được, 58.619.146 trong 180.759.093 token, tức 32,43 phần
+// trăm.
 //
 // Bản ghi này là SỐ THÔ của upstream, chưa qua translator, nên quy ước đi theo
 // nhà cung cấp chứ không theo định dạng trình khách: xem
@@ -458,26 +460,52 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 // box), tức đọc theo request là cộng phần đệm hai lần. Cột provider có mặt ở
 // 28.479 trên 28.479 lượt gọi.
 //
+// Thước về thân request đọc từ dòng request. Số ký tự đã phục vụ thì KHÔNG
+// truyền: nó thuộc luồng đã chốt, không thuộc riêng lượt gọi này, nên phép
+// kiểm chéo chiều ra không có thước ở đây. Không đọc được dòng request thì các
+// thước bằng 0 và Reconcile chỉ còn phân loại lời khai, đúng như trước.
+func (e *Engine) reconcileUpstream(in UsagePayload, requestID string) (tokens.Result, tokens.Ratios) {
+	var (
+		format, model      string
+		reqChars, reqBytes int64
+		hasCacheControl    bool
+	)
+	if requestID != "" {
+		_ = e.DB.SQL().QueryRow(`
+			SELECT source_format, model_resolved, request_chars, request_bytes,
+			       has_cache_control
+			  FROM requests WHERE request_id = ?`, requestID).
+			Scan(&format, &model, &reqChars, &reqBytes, &hasCacheControl)
+	}
+	ratio := tokens.RatioFor(format, model)
+	return tokens.Reconcile(tokens.ReconcileInput{
+		Usage:           usageOf(in),
+		RequestChars:    reqChars,
+		RequestBytes:    reqBytes,
+		HasCacheControl: hasCacheControl,
+		SourceFormat:    format,
+		Provider:        in.Provider,
+		Upstream:        true,
+		Ratio:           ratio,
+	}), ratio
+}
+
+// usageOf chép bản ghi của máy chủ sang bộ số gom được.
+//
 // Hai cờ suy từ TÊN TRƯỜNG máy chủ đã điền, không từ phép so số: máy chủ giữ
 // riêng ba cột cho ba tên trường của ba lối khai, nên một cột khác 0 là bằng
 // chứng nhà cung cấp dùng đúng lối ấy. Chúng chỉ lên tiếng khi nhà cung cấp lạ.
-func shapeOf(in UsagePayload) tokens.Shape {
-	raw := tokens.Raw{
-		Input:      in.Detail.InputTokens,
-		Output:     in.Detail.OutputTokens,
-		Reasoning:  in.Detail.ReasoningTokens,
-		CacheRead:  max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens),
-		CacheWrite: in.Detail.CacheCreationTokens,
-		Total:      in.Detail.TotalTokens,
+func usageOf(in UsagePayload) tokens.Usage {
+	d := in.Detail
+	cacheRead := max64(d.CacheReadTokens, d.CachedTokens)
+	return tokens.Usage{
+		Input: d.InputTokens, Output: d.OutputTokens, Reasoning: d.ReasoningTokens,
+		CacheRead: cacheRead, CacheWrite: d.CacheCreationTokens, Total: d.TotalTokens,
+		HaveInput:   d.InputTokens > 0 || cacheRead > 0 || d.CacheCreationTokens > 0,
+		HaveOutput:  d.OutputTokens > 0,
+		SawSeparate: d.CacheReadTokens > 0 || d.CacheCreationTokens > 0,
+		SawSubset:   d.CachedTokens > 0,
 	}
-	usage := tokens.Usage{
-		Input: raw.Input, Output: raw.Output, Reasoning: raw.Reasoning,
-		CacheRead: raw.CacheRead, CacheWrite: raw.CacheWrite, Total: raw.Total,
-		HaveInput: raw.Input > 0, HaveOutput: raw.Output > 0,
-		SawSeparate: in.Detail.CacheReadTokens > 0 || in.Detail.CacheCreationTokens > 0,
-		SawSubset:   in.Detail.CachedTokens > 0,
-	}
-	return tokens.Classify(raw, tokens.ConventionOfUpstream(usage, in.Provider))
 }
 
 func max64(a, b int64) int64 {

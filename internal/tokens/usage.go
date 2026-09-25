@@ -102,6 +102,11 @@ func (u *Usage) mergeNode(n node) {
 		u.HaveOutput = true
 		u.Output = max64(u.Output, out)
 	}
+	// Suy luận và tổng vẫn lấy lớn nhất, chưa theo ảnh chụp như chiều vào. Đo
+	// ngày 2026-09-25 trên 3.770 phản hồi đã dịch: 104 phản hồi mang
+	// total_tokens, và không phản hồi nào có hai giá trị tổng, hay hai giá trị
+	// suy luận, khác nhau. Chưa có số đo nào đòi đổi; khi có, hai trường này
+	// phải đi theo ảnh chụp như chiều vào.
 	u.Reasoning = max64(u.Reasoning, n.reasoningOf())
 	u.Total = max64(u.Total, deref(n.TotalTokens))
 

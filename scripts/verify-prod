@@ -317,6 +317,12 @@ info "tiền đã thu trên nhóm khai vượt sàn, micro" \
 	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
 	   FROM settlements
 	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
+# LỜI KHAI CÓ MÀ TỔNG TOKEN VÀO BẰNG 0 trong khi thân request có chữ. Reconcile
+# ước lượng chiều vào từ thân và ghi tokens.NoteInputVang; con số này đếm số
+# lần lớp ấy bắn. Lúc thêm (2026-09-25): 0 trên 21.250 dòng chốt.
+info "lượt nhà cung cấp không khai token vào, đã ước lượng" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%không khai token vào%';"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \
