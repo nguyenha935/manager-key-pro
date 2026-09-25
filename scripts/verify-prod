@@ -246,7 +246,9 @@ info "429 hết hạn mức trên gói chu kỳ còn dư" \
 # để lại 214 dòng thiên lệch cho ra 5,154 trong khi toàn hệ là 3,005.
 #
 # Chỉ đếm những dòng mang quy ước còn hiệu lực: dòng chốt bằng quy ước cũ có
-# hình dạng token sai, nên chúng không nói được gì về tỷ lệ.
+# hình dạng token sai, nên chúng không nói được gì về tỷ lệ. Bảng CASE là bảng
+# của tokens.ExpectedConvention cho ba định dạng có trên sổ; định dạng khác giữ
+# nguyên.
 info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
 	   SELECT r.request_chars * 1.0 /
@@ -258,9 +260,12 @@ info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND r.request_chars > 0
 	      AND (s.uncached_input + s.cache_read + s.cache_write) > 0
-	      AND NOT (s.convention = 'independent' AND
-	               (s.provider LIKE 'openai-compatib%'
-	                OR s.provider IN ('codex', 'openai')))
+	      AND s.convention = CASE
+	            WHEN r.source_format = 'claude' THEN 'independent'
+	            WHEN r.source_format = 'openai' AND s.provider = 'antigravity'
+	              THEN 'separate_reasoning'
+	            WHEN r.source_format IN ('openai', 'openai-response') THEN 'subset'
+	            ELSE s.convention END
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
 info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
@@ -317,30 +322,35 @@ info "tiền đã thu trên nhóm khai vượt sàn, micro" \
 info "dòng chốt có chụp tỷ lệ token" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE kind <> 'released' AND rate_json LIKE '%token_ratio%';"
-# Dòng chốt mang quy ước KHÔNG khớp quy ước hiện hành của nhà cung cấp. Chúng là
-# di sản của bản trước bản sửa quy ước, và số token của chúng phình lên đúng
-# bằng phần đệm. Con số này chỉ được tăng khi có dòng mới ghi sai.
-info "dòng chốt mang quy ước cũ của cổng tương thích OpenAI" \
-	"SELECT COUNT(*) FROM settlements
-	  WHERE kind <> 'released' AND convention = 'independent'
-	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'));"
+# KHUNG CLAUDE ĐÃ DỊCH ĐỌC SAI QUY ƯỚC. CPA dịch mọi upstream sang Claude theo
+# lối Anthropic: token vào là phần tươi, phần đệm nằm ngoài. Dòng chốt served
+# của trình khách claude mà mang quy ước khác là dòng đã trừ phần đệm thêm một
+# lần (tokens.ConventionOf). Đây là di sản của bản đặt nhà cung cấp lên trước
+# định dạng (2026-09-18 tới lúc sửa); chỉ dòng có đệm mới lệch tiền.
+#
+# Số đo lúc sửa (2026-09-25): 3.529 dòng subset và 47 dòng separate_reasoning,
+# trong đó 2.787 và 9 dòng có đệm.
+info "dòng chốt khung Claude đọc sai quy ước, có đệm (di sản)" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind = 'served' AND s.token_source = 'upstream'
+	    AND r.source_format = 'claude' AND s.convention <> 'independent'
+	    AND s.cache_read + s.cache_write > 0;"
 # VÀ KHÔNG ĐƯỢC SINH THÊM DÒNG NHƯ VẬY.
 #
 # Dòng info ngay trên chỉ nói tổng di sản, nên một dòng mới ghi sai chìm trong
-# đó mà không ai thấy. Bất biến này hỏi 24 giờ gần nhất, và trừ đúng một nhánh
-# đã khai trong tokens.Classify: khi phần đệm LỚN HƠN token vào thì bộ số tự
-# khai rằng đệm nằm ngoài, và Classify lật quy ước sang độc lập một cách có chủ
-# đích. Mọi dòng độc lập KHÁC trên cổng tương thích OpenAI là lỗi.
+# đó mà không ai thấy. Bất biến này không có nhánh miễn nào: khung Claude đã
+# dịch không mang total nên ArbitrateByTotal không đổi quy ước của nó, và
+# Classify chỉ lật tập con SANG độc lập. Chỉ xét served, vì dòng interrupted
+# chốt từ số thô của upstream nên mang quy ước của nhà cung cấp là đúng.
 #
-# Số đo lúc thêm: 1.076 dòng di sản (tới 09-18 16:xx, mốc đưa nhà cung cấp lên
-# trước tên trường), và 1 dòng sau mốc ấy - đúng nhánh lật, đệm 40.192 lớn hơn
-# token vào 39.018.
-check "dòng chốt mới ghi sai quy ước cổng tương thích OpenAI" \
-	"SELECT COUNT(*) FROM settlements
-	  WHERE kind <> 'released' AND convention = 'independent'
-	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'))
-	    AND cache_read + cache_write <= uncached_input
-	    AND settled_at > (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000;"
+# Xét 24 giờ gần nhất VÀ từ SINCE: ngay sau khi deploy, chạy với SINCE bằng mốc
+# deploy để dòng do bản cũ ghi trong 24 giờ trước đó không làm nó đỏ oan.
+check "dòng chốt mới đọc khung Claude sai quy ước" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind = 'served' AND s.token_source = 'upstream'
+	    AND r.source_format = 'claude' AND s.convention <> 'independent'
+	    AND s.settled_at > MAX($SINCE,
+	          (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000);"
 
 # Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
 # một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn

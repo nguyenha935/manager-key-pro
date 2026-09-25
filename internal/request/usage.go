@@ -320,8 +320,7 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
 func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
-	format, provider := e.formatAndProviderOf(requestID)
-	shape := shapeOf(in, format, provider)
+	shape := shapeOf(in)
 	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
 
 	if !in.Failed {
@@ -436,30 +435,6 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 	return keyID, userID, key.OverflowToWallet, nil
 }
 
-// formatAndProviderOf đọc định dạng trình khách VÀ nhà cung cấp của một
-// request.
-//
-// Nhà cung cấp quan trọng hơn định dạng: nó quyết định quy ước phần đệm, xem
-// tokens.ConventionOf. Đọc cả hai trong một lượt hỏi vì đường này chạy cho mỗi
-// bản ghi mức dùng.
-//
-// Lỗi đọc và request không tìm thấy đều trả chuỗi rỗng: thiếu thông tin chỉ làm
-// quy ước lùi về mức không biết, đúng như trước, chứ không làm hỏng lượt ghi
-// bằng chứng.
-func (e *Engine) formatAndProviderOf(requestID string) (string, string) {
-	if requestID == "" {
-		return "", ""
-	}
-	var format, provider string
-	if err := e.DB.SQL().QueryRow(
-		`SELECT source_format, COALESCE(auth_provider, '')
-		   FROM requests WHERE request_id = ?`, requestID).
-		Scan(&format, &provider); err != nil {
-		return "", ""
-	}
-	return format, provider
-}
-
 // shapeOf dựng hình dạng token từ lời khai của máy chủ.
 //
 // Đi qua đúng bộ phân loại mà đường sống dùng, không có công thức thứ hai. Ba
@@ -473,11 +448,20 @@ func (e *Engine) formatAndProviderOf(requestID string) (string, string) {
 // phần trăm. Nó làm hỏng cột độ lệch, và nó nằm luôn trên đường tiền thật của
 // các lượt bị ngắt.
 //
+// Bản ghi này là SỐ THÔ của upstream, chưa qua translator, nên quy ước đi theo
+// nhà cung cấp chứ không theo định dạng trình khách: xem
+// tokens.ConventionOfUpstream. Và là nhà cung cấp GHI TRONG CHÍNH BẢN GHI, không
+// phải cột auth_provider của request: cột ấy là credential được chọn đầu tiên,
+// còn khi lượt đầu hỏng thì bản ghi thành công đến từ credential khác. Đo ngày
+// 2026-09-25: 34 trên 20.303 lượt gọi có số liệu mang nhà cung cấp khác dòng
+// request, và cả 34 khác NHÓM quy ước (request ghi claude, lượt phục vụ là ai
+// box), tức đọc theo request là cộng phần đệm hai lần. Cột provider có mặt ở
+// 28.479 trên 28.479 lượt gọi.
+//
 // Hai cờ suy từ TÊN TRƯỜNG máy chủ đã điền, không từ phép so số: máy chủ giữ
 // riêng ba cột cho ba tên trường của ba lối khai, nên một cột khác 0 là bằng
-// chứng nhà cung cấp dùng đúng lối ấy. Số 0 thì chưa nói được gì, và lúc đó
-// định dạng trình khách mới lên tiếng.
-func shapeOf(in UsagePayload, sourceFormat, provider string) tokens.Shape {
+// chứng nhà cung cấp dùng đúng lối ấy. Chúng chỉ lên tiếng khi nhà cung cấp lạ.
+func shapeOf(in UsagePayload) tokens.Shape {
 	raw := tokens.Raw{
 		Input:      in.Detail.InputTokens,
 		Output:     in.Detail.OutputTokens,
@@ -493,7 +477,7 @@ func shapeOf(in UsagePayload, sourceFormat, provider string) tokens.Shape {
 		SawSeparate: in.Detail.CacheReadTokens > 0 || in.Detail.CacheCreationTokens > 0,
 		SawSubset:   in.Detail.CachedTokens > 0,
 	}
-	return tokens.Classify(raw, tokens.ConventionOf(usage, sourceFormat, provider))
+	return tokens.Classify(raw, tokens.ConventionOfUpstream(usage, in.Provider))
 }
 
 func max64(a, b int64) int64 {

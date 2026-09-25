@@ -50,8 +50,11 @@ type ReconcileInput struct {
 	// cấp không tính vào token vào.
 	HasCacheControl bool
 	SourceFormat    string
-	// Provider là nhà cung cấp đã thật sự phục vụ. Nó quyết định quy ước phần
-	// đệm, nên nó quan trọng hơn SourceFormat. Xem conventionByProvider.
+	// Provider là nhà cung cấp của credential được chọn cho request. Với quy
+	// ước nó chỉ lên tiếng ở hai chỗ: định dạng trình khách lạ, và một ngoại lệ
+	// translator (antigravity vào OpenAI Chat). Khung plugin nhận đã được dịch
+	// sang định dạng trình khách, nên SourceFormat mới quyết định. Xem
+	// ConventionOf.
 	Provider string
 	// Ratio là cặp tỷ lệ quy đổi ký tự sang token. Để trống thì dùng mặc định.
 	//

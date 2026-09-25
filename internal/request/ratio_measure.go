@@ -86,7 +86,8 @@ type ratioSample struct {
 // VÌ SAO LOẠI DÒNG CHỐT BẰNG QUY ƯỚC CŨ: tổng token vào của một dòng chốt phụ
 // thuộc quy ước đã dùng lúc chốt nó. Dòng chốt trước bản sửa quy ước mang hình
 // dạng sai, nên đo trên chúng là học lại chính cái sai. Loại bằng cách so
-// convention đã ghi với quy ước hiện hành của nhà cung cấp đó.
+// convention đã ghi với quy ước mà khung đã dịch PHẢI mang
+// (tokens.ExpectedConvention: định dạng trình khách trước, nhà cung cấp sau).
 func MeasureRatios(db *store.DB) (tokens.State, error) {
 	rows, err := db.SQL().Query(`
 		SELECT COALESCE(s.model, ''), COALESCE(r.source_format, ''),
@@ -112,7 +113,7 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		}
 		// Dòng chốt bằng quy ước không còn hiệu lực thì không nói được gì về
 		// tỷ lệ: hình dạng token của nó đã sai từ lúc ghi.
-		if want := tokens.ConventionForProvider(provider); want != "" &&
+		if want := tokens.ExpectedConvention(format, provider); want != tokens.ConventionUnknown &&
 			convention != "" && convention != string(want) {
 			continue
 		}
