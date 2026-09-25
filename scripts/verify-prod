@@ -44,6 +44,11 @@ cot_co() {
 	[ "$(q "SELECT COUNT(*) FROM pragma_table_info('$1') WHERE name = '$2';")" = "1" ]
 }
 
+# bang_co hỏi tệp dữ liệu đã có một bảng chưa, cùng lý do với cot_co.
+bang_co() {
+	[ "$(q "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '$1';")" = "1" ]
+}
+
 echo "kiểm chứng $DB"
 echo
 echo "bất biến phải bằng 0:"
@@ -221,6 +226,35 @@ info "request có nhiều lượt thành công" \
 # không khi có một bản vá máy chủ gửi nó.
 info "lượt gọi ghép bằng đường phải đoán" \
 	"SELECT COUNT(*) FROM attempts WHERE match_method = 'auth_id_guessed';"
+# Chiều NGƯỢC của phép nhận lúc chốt: bản ghi tới SAU khi request của nó đã
+# chốt. Đo lúc thêm (2026-09-25): 592 trên 796 lượt thành công mồ côi thuộc lớp
+# này. Số này phải TĂNG theo lưu lượng, còn số lượt mồ côi mới phải giảm.
+info "lượt gọi nhận ngược sau lúc request chốt" \
+	"SELECT COUNT(*) FROM attempts WHERE match_method = 'late_latency';"
+info "request thành công mà không có lượt gọi nào, từ SINCE" \
+	"SELECT COUNT(*) FROM requests r WHERE r.kind = 'chat' AND r.outcome = 'ok'
+	   AND r.finalized_at IS NOT NULL AND r.started_at >= $SINCE
+	   AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.request_id = r.request_id);"
+# BẰNG CHỨNG GHÉP của từng lượt, ghi từ bản có bảng attempt_links. Mồ côi
+# phải nói vì sao, ghép giữa nhiều ứng viên là ghép phải đoán, và định danh
+# phiên máy chủ gửi kèm cho biết correlation ấy có tới plugin hay không.
+if bang_co attempt_links; then
+	info "lượt gọi mồ côi theo lý do" \
+		"SELECT COALESCE(GROUP_CONCAT(ly_do || ' ' || n, ', '), '0') FROM (
+		   SELECT CASE l.orphan_reason WHEN '' THEN 'chưa ghi' ELSE l.orphan_reason END AS ly_do,
+		          COUNT(*) AS n
+		     FROM attempts a JOIN attempt_links l ON l.attempt_id = a.id
+		    WHERE a.request_id IS NULL AND a.received_at >= $SINCE GROUP BY 1);"
+	info "lượt gọi tới lúc request đã chốt" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.late = 1 AND a.received_at >= $SINCE;"
+	info "lượt gọi ghép giữa nhiều ứng viên" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE a.request_id IS NOT NULL AND l.candidates > 1 AND a.received_at >= $SINCE;"
+	info "lượt gọi mang định danh phiên" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.session_id <> '' AND a.received_at >= $SINCE;"
+fi
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
 # coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng

@@ -79,6 +79,13 @@ type UsagePayload struct {
 	Latency      int64  `json:"Latency"`
 	TTFT         int64  `json:"TTFT"`
 
+	// SessionID và ParentSessionID là định danh PHIÊN của trình khách mà máy
+	// chủ gửi kèm bản ghi. Là của phiên, không phải của request: mọi request
+	// trong một phiên dùng chung, và hook nhận request không mang chúng, nên
+	// chúng không tự ghép được. Chỉ lưu làm bằng chứng, xem attempt_links.
+	SessionID       string `json:"SessionID"`
+	ParentSessionID string `json:"ParentSessionID"`
+
 	Failure struct {
 		StatusCode int    `json:"StatusCode"`
 		Body       string `json:"Body"`

@@ -544,6 +544,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_attempt_unique ON attempts(key_id, auth_id
 CREATE INDEX IF NOT EXISTS idx_attempt_request ON attempts(request_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_time ON attempts(received_at DESC);
 
+-- Bằng chứng ghép của từng lượt gọi. Bảng RIÊNG chứ không phải cột mới của
+-- attempts: thêm bảng không cần nâng bậc lược đồ, nên bản đang chạy vẫn lùi về
+-- bản trước được mà không phải phục hồi tệp dữ liệu.
+--   session_id, parent_session_id: định danh PHIÊN máy chủ gửi kèm bản ghi. Là
+--     của phiên chứ không của request, nên chỉ để làm bằng chứng.
+--   candidates: số ứng viên phép ghép đã thấy khi quyết định trạng thái hiện tại.
+--   orphan_reason: rỗng khi đã ghép; no_candidate hoặc ambiguous khi mồ côi.
+--   late: 1 khi bản ghi tới lúc request của nó ĐÃ chốt.
+CREATE TABLE IF NOT EXISTS attempt_links (
+    attempt_id        INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+    session_id        TEXT NOT NULL DEFAULT '',
+    parent_session_id TEXT NOT NULL DEFAULT '',
+    candidates        INTEGER NOT NULL DEFAULT 0,
+    orphan_reason     TEXT NOT NULL DEFAULT '',
+    late              INTEGER NOT NULL DEFAULT 0,
+    updated_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attempt_links_reason ON attempt_links(orphan_reason);
+
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
 -- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó
