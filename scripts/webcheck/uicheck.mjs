@@ -1110,6 +1110,63 @@ if (!góiNgừng) {
   }
 }
 
+// ---------------------------------------------- tạo key từ hộp thoại
+/* TẠO KEY PHẢI ĐI HẾT ĐƯỜNG CỦA NGƯỜI BẤM: mở hộp thoại, điền, bấm nút.
+ *
+ * Ngày 2026-09-25 tạo key hỏng ở mọi cách chọn gói: máy chủ đòi gói đi cùng
+ * POST /keys (commit 38a65ac, 2026-09-20) mà hộp thoại vẫn gửi gói ở lời gọi
+ * thứ hai, nên lời gọi đầu luôn bị từ chối. Phép kiểm phía API xanh suốt năm
+ * ngày vì không phép kiểm nào bấm hộp thoại. Chạy trên bản sao dữ liệu nên key
+ * sinh ra ở đây không chạm tệp thật. */
+const taoKeyTuHop = async (cách) => {
+  await page.evaluate(() => navigate('keys'));
+  await page.waitForTimeout(2000);
+  let thân = null;
+  const nghe = req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/keys')) thân = req.postDataJSON();
+  };
+  page.on('request', nghe);
+  const chọn = await page.evaluate((cách) => {
+    document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+    showCreateKey();
+    if (cách === 'gói') {
+      const gói = (_pkgCache || []).find(p => !Number(p.retired_at || 0) && (p.windows || []).length);
+      if (!gói) return {bỏ: 'bản sao dữ liệu không có gói nào đang bán'};
+      const s = document.getElementById('ck-pkg');
+      s.value = gói.id;
+      s.dispatchEvent(new Event('change'));
+      return {gói: gói.id};
+    }
+    document.querySelector('.ck-amt').value = '1000000';
+    return {};
+  }, cách);
+  if (chọn.bỏ) {
+    page.off('request', nghe);
+    console.log(`BỎ QUA tạo key bằng ${cách}: ${chọn.bỏ}`);
+    return null;
+  }
+  await page.locator('.overlay .dialog-actions .btn.primary', { hasText: 'Tạo key' }).last().click();
+  await page.waitForTimeout(2500);
+  page.off('request', nghe);
+  const kq = await page.evaluate(() => ({
+    đầu: [...document.querySelectorAll('.overlay .dialog-head h2')].map(h => h.innerText.trim()),
+    lỗi: [...document.querySelectorAll('#toasts .toast.bad')].map(t => t.innerText.trim().slice(0, 140)),
+  }));
+  await page.evaluate(() => closeAllDialogs());
+  return { ...kq, thân, gói: chọn.gói };
+};
+for (const cách of ['dòng hạn mức tự khai', 'gói']) {
+  const kq = await taoKeyTuHop(cách);
+  if (!kq) continue;
+  ok(`tạo key bằng ${cách}: gói đi cùng lời gọi tạo key`,
+     !!(kq.thân && kq.thân.attach && (kq.thân.attach.lines || []).length &&
+        (cách !== 'gói' || kq.thân.attach.package_id === kq.gói)),
+     JSON.stringify(kq.thân && kq.thân.attach));
+  ok(`tạo key bằng ${cách}: tạo xong và hiện chuỗi key`,
+     kq.đầu.includes('Key đã tạo') && kq.lỗi.length === 0,
+     JSON.stringify({đầu: kq.đầu, lỗi: kq.lỗi}));
+}
+
 // ---------------------------------------------- trang hệ thống
 await page.evaluate(() => navigate('system'));
 await page.waitForTimeout(2000);

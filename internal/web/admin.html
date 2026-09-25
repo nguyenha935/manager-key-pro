@@ -1531,21 +1531,27 @@ function showCreateKey(){
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo key', 'primary', 'plus', 'doCreateKey()') });
   qbInit('ck', null);
 }
+/* Gói đi CÙNG lời gọi tạo key: máy chủ tạo key và gắn gói trong một giao dịch,
+ * và từ chối POST /keys không kèm gói. Bản trước gửi gói ở lời gọi thứ hai nên
+ * lời gọi đầu luôn bị từ chối, dù đã chọn gói hay đã khai dòng hạn mức. */
 async function doCreateKey(){
   const userID = val('ck-user');
   if (!userID){ bad('Chọn chủ sở hữu'); return; }
   const pkgID = val('ck-pkg');
   let attach = null;
-  if (pkgID){ const p = _pkgCache.find(x => x.id === pkgID); if (p) attach = attachFromPackage(p); }
-  else { const q = qbRead('ck'); if (!q) return; attach = {quota_mode: q.mode, lines: q.lines}; }
+  if (pkgID){
+    const p = _pkgCache.find(x => x.id === pkgID);
+    if (!p){ bad('Không tìm thấy gói', 'Tải lại trang rồi chọn lại gói'); return; }
+    attach = attachFromPackage(p);
+  } else {
+    const q = qbRead('ck'); if (!q) return;
+    attach = {quota_mode: q.mode, lines: q.lines};
+  }
   const exp = val('ck-expires');
   try {
-    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('ck-rpm'))||0, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority' });
-    const key = r.key || {};
-    try { await apiPost('/keys/packages', Object.assign({key_id: key.id}, attach)); }
-    catch(e){ bad('Key đã tạo nhưng chưa gắn được gói', e.message); }
+    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('ck-rpm'))||0, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority', attach });
     closeAllDialogs();
-    showPlaintext(r.plaintext, key.id);
+    showPlaintext(r.plaintext, (r.key || {}).id);
   } catch(e){ fail(e); }
 }
 function showPlaintext(plaintext, keyID, head){
