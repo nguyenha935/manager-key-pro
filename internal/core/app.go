@@ -141,6 +141,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Settings: settingsAdapter{db: db},
 		Combos:   catalog.NewComboSource(cfg.CPAConfigPath),
 		HostWait: hostRecordWait,
+		Epoch:    a.Started,
 	}
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {

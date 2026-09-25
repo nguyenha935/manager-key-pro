@@ -277,13 +277,21 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
 // gọi hy4 của request bên cạnh. Mọi lượt gọi của một request, kể cả khi combo
 // hay máy chủ đổi credential, mang cùng một mã, nên chúng về cùng một hàng.
 //
+// MÃ CHỈ DUY NHẤT TRONG MỘT ĐỜI TIẾN TRÌNH. Ở máy chủ v7.3.7 mã là tám ký tự
+// hex ngẫu nhiên (7 ngày, 16.845 hàng, không trùng), nhưng v7.3.17 dùng bộ
+// đếm bắt đầu lại từ 00000001 mỗi lần khởi động: đo ngày 2026-09-25, từ lúc
+// nâng lên tới 18:22 đã có 132 mã trùng trên 375 hàng qua năm lần khởi động.
+// Plugin khởi động cùng tiến trình máy chủ, nên hàng mở từ lúc ấy (Epoch) là
+// hàng của đúng bộ đếm đang chạy. Không có vế này thì mọi mã thấp đều gặp
+// hàng cũ cùng key và thành mơ hồ.
+//
 // Trả ok=false CHỈ khi đọc lỗi, để match lùi về đường cũ thay vì bỏ bằng
 // chứng. Không hàng nào có mã thì là mồ côi có lý do, không lùi.
 func (e *Engine) matchTrace(in UsagePayload) (matchResult, bool) {
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id FROM requests
-		 WHERE trace_id = ? AND key_id = ? AND kind = 'chat' LIMIT 2`,
-		in.TraceID, in.APIKey)
+		 WHERE trace_id = ? AND key_id = ? AND kind = 'chat' AND started_at >= ? LIMIT 2`,
+		in.TraceID, in.APIKey, e.Epoch)
 	if err != nil {
 		logf("tìm request theo mã gốc %s: %v", in.TraceID, err)
 		return matchResult{}, false

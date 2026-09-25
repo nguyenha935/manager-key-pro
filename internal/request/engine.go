@@ -111,6 +111,11 @@ type Engine struct {
 	// Combos có thể nil; khi ấy combo được đối xử như mọi tên chưa có giá.
 	Combos Combos
 
+	// Epoch là mốc plugin khởi động, tức mốc tiến trình máy chủ bắt đầu bộ đếm
+	// mã request gốc. Phép ghép theo mã chỉ xét hàng mở từ mốc này; bằng 0 là
+	// xét mọi hàng. Xem matchTrace.
+	Epoch int64
+
 	// HostWait là thời gian tối đa một lượt ĐÃ TRẢ CHỮ chờ bản ghi của máy chủ
 	// trước khi chốt. Bằng 0 là chốt ngay tại nhịp khung cuối, như mọi phép
 	// kiểm dựng Engine trực tiếp giả định. Xem finalize.

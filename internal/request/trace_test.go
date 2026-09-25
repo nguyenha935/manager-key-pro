@@ -84,3 +84,22 @@ func TestMaGocLaThiMoCoiKhongDoan(t *testing.T) {
 		t.Fatalf("lượt mang mã gốc lạ bị nhận về %q bằng mốc kết thúc", chủ)
 	}
 }
+
+// TestMaGocTrungGiuaHaiDoiTienTrinh: máy chủ v7.3.17 đếm mã lại từ đầu mỗi lần
+// khởi động, nên một hàng của đời trước mang đúng mã và đúng key của request
+// đang chạy. Chỉ hàng của đời hiện tại được nhận.
+func TestMaGocTrungGiuaHaiDoiTienTrinh(t *testing.T) {
+	db := newRatioDB(t)
+	e := &Engine{DB: db, Epoch: 1_000_000}
+	dựngRequest(t, db, "req-doi-truoc", "khoa-1", "cre-1", 900_000)
+	dựngRequest(t, db, "req-doi-nay", "khoa-1", "cre-1", 1_000_300)
+	đặtMãGốc(t, db, "req-doi-truoc", "0000005f")
+	đặtMãGốc(t, db, "req-doi-nay", "0000005f")
+
+	gửiBảnGhiMãGốc(t, e, "0000005f", 1_000_700)
+
+	b := bằngChứngCủaLượt(t, db, lượtGầnNhất(t, db))
+	if b.request != "req-doi-nay" || b.cách != matchTraceID {
+		t.Fatalf("bằng chứng %+v: muốn req-doi-nay bằng %s", b, matchTraceID)
+	}
+}

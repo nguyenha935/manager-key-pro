@@ -82,10 +82,10 @@ type UsagePayload struct {
 	TTFT         int64  `json:"TTFT"`
 
 	// TraceID lấy từ CÙNG nguồn với InterceptPayload.TraceID (mã request của
-	// lớp nhật ký máy chủ), nên nó trỏ đúng một hàng request. Đo 7 ngày trước
-	// khi dùng: 16.845 hàng request, không hàng nào rỗng trace_id, không hai
-	// hàng nào trùng. RequestID của bản ghi thì KHÔNG dùng được: máy chủ sinh
-	// một UUID mới cho mỗi bản ghi.
+	// lớp nhật ký máy chủ). Ở v7.3.17 nó là bộ đếm đếm lại mỗi lần máy chủ khởi
+	// động, nên chỉ trỏ đúng một hàng request trong một đời tiến trình; xem
+	// matchTrace. RequestID của bản ghi thì KHÔNG dùng được: máy chủ sinh một
+	// UUID mới cho mỗi bản ghi.
 	TraceID string `json:"TraceID"`
 	// ResponseModel là tên model chính nhà cung cấp khai trong phản hồi, rỗng
 	// khi không khai. Chỉ lưu làm bằng chứng, không đem tra giá: tên nhà cung
