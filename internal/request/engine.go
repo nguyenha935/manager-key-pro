@@ -128,6 +128,10 @@ type flow struct {
 	RequestBytes    int64
 	RequestChars    int64
 	HasCacheControl bool
+	// Phần đính kèm đã trừ khỏi hai số trên, và token ảnh ước lượng của nó.
+	AttachmentChars int64
+	Images          int64
+	ImageTokens     int64
 
 	// SchedulerRefusal giữ mã plugin đã từ chối bằng ở cổng chọn credential.
 	// Cổng đó chạy SAU khi hàng request đã mở, và lượt kết thúc của máy chủ

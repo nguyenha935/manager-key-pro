@@ -93,8 +93,10 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		SELECT COALESCE(s.model, ''), COALESCE(r.source_format, ''),
 		       COALESCE(s.provider, ''), COALESCE(s.convention, ''),
 		       r.request_chars, s.uncached_input + s.cache_read + s.cache_write,
-		       s.served_chars, s.output + s.reasoning
+		       s.served_chars, s.output, s.reasoning,
+		       COALESCE(a.attachment_chars, 0)
 		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
+		  LEFT JOIN request_attachments a ON a.request_id = r.request_id
 		 WHERE s.token_source = 'upstream' AND s.kind <> 'released'`)
 	if err != nil {
 		return tokens.State{}, fmt.Errorf("đọc dữ liệu đo tỷ lệ: %w", err)
@@ -104,13 +106,16 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	var vao, ra []ratioSample
 	for rows.Next() {
 		var (
-			model, format, provider, convention  string
-			reqChars, inTok, servedChars, outTok int64
+			model, format, provider, convention             string
+			reqChars, inTok, servedChars, output, reasoning int64
+			attachment                                      int64
 		)
 		if errScan := rows.Scan(&model, &format, &provider, &convention,
-			&reqChars, &inTok, &servedChars, &outTok); errScan != nil {
+			&reqChars, &inTok, &servedChars, &output, &reasoning,
+			&attachment); errScan != nil {
 			continue
 		}
+		outTok := output + reasoning
 		// Dòng chốt bằng quy ước không còn hiệu lực thì không nói được gì về
 		// tỷ lệ: hình dạng token của nó đã sai từ lúc ghi.
 		if want := tokens.ExpectedConvention(format, provider); want != tokens.ConventionUnknown &&
@@ -142,12 +147,24 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		// lọc xong trung vị của chính bộ ấy là 2,39, và trung vị toàn hệ chiều
 		// ra đi từ 2,042 lên 2,429 sau khi bỏ 1.378 mẫu không đo được.
 		key := model + "|" + format
-		if reqChars > 0 && inTok > 0 {
+		// THÂN CÓ ĐÍNH KÈM không vào mẫu chiều vào: số ký tự đã trừ phần ảnh,
+		// còn token nhà cung cấp khai thì gồm cả token ảnh, nên tỷ lệ của nó là
+		// tỷ lệ của chữ trộn với công thức ảnh. Đo trên log gốc trước bản trừ
+		// đính kèm: thân có ảnh đọc ra 2,028 ký tự một token, thân không ảnh
+		// 2,660.
+		if reqChars > 0 && inTok > 0 && attachment == 0 {
 			if r := float64(reqChars) / float64(inTok); tokens.RatioUsable(r) {
 				vao = append(vao, ratioSample{key: key, ratio: r, toks: inTok})
 			}
 		}
-		if servedChars > 0 && outTok > 0 {
+		// LƯỢT CÓ SUY LUẬN không vào mẫu chiều ra: suy luận ẩn được tính tiền
+		// mà không có chữ, nên tỷ lệ của nó đo lượng suy luận của model chứ
+		// không đo bộ tách từ. Đo ngày 2026-09-25, trung vị gộp so với trung vị
+		// chỉ lượt không suy luận: openai-response 1,599 so với 2,87 (759 trên
+		// 843 lượt có suy luận), openai 2,333 so với 2,622, claude 2,574 so với
+		// 2,636. Phần suy luận ẩn không ước lượng được từ chữ theo bất kỳ tỷ lệ
+		// nào, và đường ước lượng nói rõ nó chỉ đếm chữ đã thấy.
+		if servedChars > 0 && outTok > 0 && reasoning == 0 {
 			if r := float64(servedChars) / float64(outTok); tokens.RatioUsable(r) {
 				ra = append(ra, ratioSample{key: key, ratio: r, toks: outTok})
 			}

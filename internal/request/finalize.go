@@ -45,6 +45,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		RequestChars:    f.RequestChars,
 		RequestBytes:    f.RequestBytes,
 		HasCacheControl: f.HasCacheControl,
+		ImageTokens:     f.ImageTokens,
 		SourceFormat:    f.SourceFormat,
 		Provider:        f.Provider,
 		// Tỷ lệ quy đổi ĐO ĐƯỢC từ dữ liệu của chính hệ, không còn là một hằng

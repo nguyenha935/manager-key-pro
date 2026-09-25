@@ -679,16 +679,17 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 // thước bằng 0 và Reconcile chỉ còn phân loại lời khai, đúng như trước.
 func (e *Engine) reconcileUpstream(in UsagePayload, requestID string) (tokens.Result, tokens.Ratios) {
 	var (
-		format, model      string
-		reqChars, reqBytes int64
-		hasCacheControl    bool
+		format, model                   string
+		reqChars, reqBytes, imageTokens int64
+		hasCacheControl                 bool
 	)
 	if requestID != "" {
 		_ = e.DB.SQL().QueryRow(`
-			SELECT source_format, model_resolved, request_chars, request_bytes,
-			       has_cache_control
-			  FROM requests WHERE request_id = ?`, requestID).
-			Scan(&format, &model, &reqChars, &reqBytes, &hasCacheControl)
+			SELECT r.source_format, r.model_resolved, r.request_chars, r.request_bytes,
+			       r.has_cache_control, COALESCE(a.image_tokens, 0)
+			  FROM requests r LEFT JOIN request_attachments a ON a.request_id = r.request_id
+			 WHERE r.request_id = ?`, requestID).
+			Scan(&format, &model, &reqChars, &reqBytes, &hasCacheControl, &imageTokens)
 	}
 	ratio := tokens.RatioFor(format, model)
 	return tokens.Reconcile(tokens.ReconcileInput{
@@ -696,6 +697,7 @@ func (e *Engine) reconcileUpstream(in UsagePayload, requestID string) (tokens.Re
 		RequestChars:    reqChars,
 		RequestBytes:    reqBytes,
 		HasCacheControl: hasCacheControl,
+		ImageTokens:     imageTokens,
 		SourceFormat:    format,
 		Provider:        in.Provider,
 		Upstream:        true,

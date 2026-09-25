@@ -563,6 +563,19 @@ CREATE TABLE IF NOT EXISTS attempt_links (
 );
 CREATE INDEX IF NOT EXISTS idx_attempt_links_reason ON attempt_links(orphan_reason);
 
+-- Số đo phần ĐÍNH KÈM của thân request (khối base64 đã trừ khỏi số ký tự), chỉ
+-- ghi khi thân có đính kèm. Bảng riêng cùng lý do với attempt_links.
+--   images, image_tokens: số ảnh đọc được kích thước và token ước lượng của
+--     chúng. Chỉ dùng cho phép ƯỚC LƯỢNG chiều vào.
+--   Phép đo tỷ lệ chiều vào bỏ mọi thân có hàng ở đây: token ảnh không nói gì
+--   về tỷ lệ ký tự trên token của chữ.
+CREATE TABLE IF NOT EXISTS request_attachments (
+    request_id       TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    attachment_chars INTEGER NOT NULL DEFAULT 0,
+    images           INTEGER NOT NULL DEFAULT 0,
+    image_tokens     INTEGER NOT NULL DEFAULT 0
+);
+
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
 -- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó

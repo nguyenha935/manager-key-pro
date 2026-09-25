@@ -1,5 +1,7 @@
 package tokens
 
+import "strconv"
+
 // Hai hằng số dưới đây là toàn bộ phần "đoán" còn lại của hệ thống. Tỷ lệ quy
 // đổi ký tự sang token đã chuyển sang ratio.go, nơi nó được ĐO chứ không đoán.
 const (
@@ -56,6 +58,10 @@ type ReconcileInput struct {
 	// sang định dạng trình khách, nên SourceFormat mới quyết định. Xem
 	// ConventionOf.
 	Provider string
+	// ImageTokens là token ảnh ước lượng từ kích thước ảnh trong thân, xem
+	// BodySize.ImageTokens. Chỉ cộng vào phép ƯỚC LƯỢNG chiều vào: số ký tự của
+	// thân đã trừ phần ảnh, nên thiếu khoản này là ước lượng hụt đúng bằng nó.
+	ImageTokens int64
 	// Upstream báo Usage là SỐ THÔ của upstream, tức bản ghi máy chủ gửi qua
 	// usage.handle, chưa qua translator nào. Quy ước khi ấy đi theo nhà cung
 	// cấp (ConventionOfUpstream), không theo định dạng trình khách. Mọi bước
@@ -162,7 +168,7 @@ func Reconcile(in ReconcileInput) Result {
 		return Result{
 			Shape:      estimateShape(in),
 			Source:     SourceEstimated,
-			Note:       "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
+			Note:       "nhà cung cấp không khai số liệu; " + in.noteVao(),
 			RealOutput: realOutput,
 		}
 	}
@@ -203,12 +209,12 @@ func Reconcile(in ReconcileInput) Result {
 	if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
 		raw.Input = estimateInput(in)
 		raw.Total = 0
-		note = NoteInputVang + "; " + in.Ratio.Note()
+		note = NoteInputVang + "; " + in.noteVao()
 	} else if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
-			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " + in.Ratio.Note()
+			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " + in.noteVao()
 		}
 	}
 
@@ -282,7 +288,7 @@ func Reconcile(in ReconcileInput) Result {
 			if note != "" {
 				note += "; "
 			}
-			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " + in.Ratio.Note()
+			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " + in.noteVao()
 		}
 	}
 
@@ -376,9 +382,19 @@ func (in ReconcileInput) convention() Convention {
 // lời khai thì không biết bao nhiêu là đệm, nên thu theo giá thường.
 func estimateInput(in ReconcileInput) int64 {
 	if in.RequestChars > 0 {
-		return estimateFromChars(in.RequestChars, in.Ratio.Input)
+		return estimateFromChars(in.RequestChars, in.Ratio.Input) + in.ImageTokens
 	}
-	return estimateFromChars(in.RequestBytes, in.Ratio.Input)
+	return estimateFromChars(in.RequestBytes, in.Ratio.Input) + in.ImageTokens
+}
+
+// noteVao là ghi chú của một phép ước lượng có chiều vào: tỷ lệ đã dùng, và
+// phần token ảnh nếu có, để dòng chốt tự nói con số của nó gồm những gì.
+func (in ReconcileInput) noteVao() string {
+	n := in.Ratio.Note()
+	if in.ImageTokens > 0 {
+		n += "; gồm " + strconv.FormatInt(in.ImageTokens, 10) + " token ảnh ước lượng"
+	}
+	return n
 }
 
 func estimateFromChars(chars int64, charsPerToken float64) int64 {

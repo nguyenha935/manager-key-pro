@@ -130,14 +130,15 @@ const SettingHoldDefault = "hold_multiplier_default"
 // pricing chỉ có một hàng và hàng ấy cũng mang đúng 1,5.
 const DefaultHoldMultiplier = 1.5
 
-// TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt.
-//
-// Gói giá khai lại kiểu này thay vì nhập gói token, vì gói token nhập gói giá ở
-// đường ngược lại. Chỉ hai con số, nên chép rẻ hơn là vòng nhập.
+// TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt, kèm
+// phiên bản cách đếm đã sinh ra nó.
 type TokenRatio struct {
 	Input  float64 `json:"input,omitempty"`
 	Output float64 `json:"output,omitempty"`
 	Source string  `json:"source,omitempty"`
+	// Version do Snapshot đóng dấu bằng tokens.CountingVersion, bên gọi không
+	// phải điền.
+	Version int `json:"version,omitempty"`
 }
 
 // Snapshot là ảnh chụp đơn giá đã dùng, cất vào hàng chốt tiền.
@@ -157,11 +158,17 @@ func Snapshot(r Resolved, multiplier float64, ratio TokenRatio) string {
 		// liệu của hệ, nên thiếu nó thì một dòng chốt cũ không dựng lại được
 		// phép tính: đơn giá thì có ảnh chụp, còn số token thì không.
 		TokenRatio TokenRatio `json:"token_ratio,omitempty"`
-	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier, ratio})
+	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier, stampVersion(ratio)})
 	if err != nil {
 		return ""
 	}
 	return string(raw)
+}
+
+// stampVersion đóng dấu phiên bản cách đếm lên tỷ lệ của một dòng sắp chốt.
+func stampVersion(r TokenRatio) TokenRatio {
+	r.Version = tokens.CountingVersion
+	return r
 }
 
 // ParseSnapshot đọc lại ảnh chụp đơn giá của một hàng đã chốt.

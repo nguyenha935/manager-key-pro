@@ -98,6 +98,9 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		// toàn bộ thân bằng string(body) để tìm chuỗi, trên thân thật gần 1 MB,
 		// ở đường nóng của mỗi request.
 		HasCacheControl:  kichCo.HasCacheControl,
+		AttachmentChars:  kichCo.AttachmentChars,
+		Images:           kichCo.Images,
+		ImageTokens:      kichCo.ImageTokens,
 		Multiplier:       1,
 		OverflowToWallet: key.OverflowToWallet,
 	}
@@ -301,6 +304,14 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
 			f.LogMode, f.StartedAt); err != nil {
 			return fmt.Errorf("ghi hàng request: %w", err)
+		}
+		if f.AttachmentChars > 0 {
+			if _, err := tx.Exec(`
+				INSERT INTO request_attachments (request_id, attachment_chars, images, image_tokens)
+				VALUES (?,?,?,?)`,
+				f.RequestID, f.AttachmentChars, f.Images, f.ImageTokens); err != nil {
+				return fmt.Errorf("ghi số đo đính kèm: %w", err)
+			}
 		}
 		// Bản chụp nội dung có hạn xoá ở MỌI chế độ log. Bản trước chỉ đặt hạn
 		// cho chế độ đầy đủ, nên hàng của chế độ thường giữ nội dung khách hàng

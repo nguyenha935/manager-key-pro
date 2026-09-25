@@ -27,10 +27,10 @@ import (
 // nhiều khối, không trừ gì thì hai nhóm lệch +9,5%, trừ theo bộ chữ hiện tại
 // lệch -22,5%, trừ theo base64url lệch -26,2%. Mở bộ chữ là làm hỏng thêm.
 //
-// CÁI GIÁ CÒN LẠI, đo được và chưa sửa: thân có ảnh đọc ra 2,028 ký tự một
-// token sau khi trừ, so với 2,660 của thân không ảnh, tức thấp 24%. Lý do là
-// ảnh vẫn tốn token của chính nó mà phép trừ không cộng lại. Không trừ gì thì
-// lệch +61%, nên trừ vẫn là bên đúng hơn.
+// CÁI GIÁ CÒN LẠI: thân có ảnh đọc ra 2,028 ký tự một token sau khi trừ, so với
+// 2,660 của thân không ảnh, tức thấp 24%. Lý do là ảnh vẫn tốn token của chính
+// nó. Không trừ gì thì lệch +61%, nên trừ vẫn là bên đúng hơn; phần token của
+// ảnh được cộng lại riêng, xem ImageTokens.
 const minBase64Run = 256
 
 // BodySize là số đo của một thân request, ĐÃ TRỪ phần đính kèm.
@@ -53,6 +53,11 @@ type BodySize struct {
 	Bytes int64
 	// AttachmentChars là số ký tự đã trừ ra, để người vận hành thấy được.
 	AttachmentChars int64
+	// Images là số khối đính kèm đọc được kích thước ảnh, và ImageTokens là
+	// token ước lượng của chúng theo imageTokens. Khối đính kèm không phải ảnh
+	// (PDF chẳng hạn) không có công thức nào, nên không được cộng.
+	Images      int64
+	ImageTokens int64
 	// HasCacheControl báo thân có xin dùng đệm hay không.
 	//
 	// Trả ở đây chứ không hỏi riêng: phép hỏi cũ dựng hai bản chép của TOÀN BỘ
@@ -73,13 +78,20 @@ type BodySize struct {
 func MeasureBody(body []byte) BodySize {
 	xinDem := bytes.Contains(body, []byte(`"cache_control"`)) ||
 		bytes.Contains(body, []byte(`"cachedContent"`))
-	var runes, dinhKem, chay int64
+	var runes, dinhKem, chay, anh, tokenAnh int64
+	nhan := func(dau, cuoi int64) {
+		dinhKem += cuoi - dau
+		if w, h, ok := imageSize(body[dau:cuoi]); ok {
+			anh++
+			tokenAnh += imageTokens(w, h)
+		}
+	}
 	for i, b := range body {
 		if isBase64Byte(b) {
 			chay++
 		} else {
 			if chay >= minBase64Run && trongNgoacKep(body, int64(i)-chay, int64(i)) {
-				dinhKem += chay
+				nhan(int64(i)-chay, int64(i))
 			}
 			chay = 0
 		}
@@ -90,13 +102,15 @@ func MeasureBody(body []byte) BodySize {
 	}
 	if chay >= minBase64Run &&
 		trongNgoacKep(body, int64(len(body))-chay, int64(len(body))) {
-		dinhKem += chay
+		nhan(int64(len(body))-chay, int64(len(body)))
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
 	return BodySize{
 		Chars:           runes - dinhKem,
 		Bytes:           int64(len(body)) - dinhKem,
 		AttachmentChars: dinhKem,
+		Images:          anh,
+		ImageTokens:     tokenAnh,
 		HasCacheControl: xinDem,
 	}
 }

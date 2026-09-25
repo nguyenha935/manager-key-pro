@@ -282,7 +282,12 @@ info "429 hết hạn mức trên gói chu kỳ còn dư" \
 # Chỉ đếm những dòng mang quy ước còn hiệu lực: dòng chốt bằng quy ước cũ có
 # hình dạng token sai, nên chúng không nói được gì về tỷ lệ. Bảng CASE là bảng
 # của tokens.ExpectedConvention cho ba định dạng có trên sổ; định dạng khác giữ
-# nguyên.
+# nguyên. Hai phép loại còn lại giống MeasureRatios: chiều vào bỏ thân có đính
+# kèm, chiều ra bỏ lượt có suy luận.
+DINH_KEM=""
+if bang_co request_attachments; then
+	DINH_KEM="AND NOT EXISTS (SELECT 1 FROM request_attachments a WHERE a.request_id = r.request_id)"
+fi
 info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
 	   SELECT r.request_chars * 1.0 /
@@ -300,6 +305,7 @@ info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	              THEN 'separate_reasoning'
 	            WHEN r.source_format IN ('openai', 'openai-response') THEN 'subset'
 	            ELSE s.convention END
+	      $DINH_KEM
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
 info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
@@ -310,6 +316,7 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	     FROM settlements s
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
+	      AND s.reasoning = 0
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
 # LƯỢT CÓ KÝ TỰ TRÊN TOKEN NGOÀI DẢI CỦA CHỮ, trong 24 giờ gần nhất.
 #

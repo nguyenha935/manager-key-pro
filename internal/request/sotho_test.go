@@ -119,3 +119,27 @@ func TestSoThoThieuTokenVaoThiUocLuong(t *testing.T) {
 		t.Fatalf("nguồn %q, ghi chú %q: phải là ước lượng và ghi rõ vì sao", r.Source, r.Note)
 	}
 }
+
+// TestSoThoCongTokenAnhKhiUocLuong: đường số thô đọc token ảnh từ số đo đính
+// kèm của request, như đường phản hồi đọc từ cổng vào. Hai request cùng số ký
+// tự, một có ảnh 640 token: phần ước lượng chiều vào phải lệch đúng 640.
+func TestSoThoCongTokenAnhKhiUocLuong(t *testing.T) {
+	db := newRatioDB(t)
+	e := &Engine{DB: db}
+	dựngRequestCóThân(t, db, "req-co-anh", 40000)
+	dựngRequestCóThân(t, db, "req-khong-anh", 40000)
+	if _, err := db.SQL().Exec(`
+		INSERT INTO request_attachments (request_id, attachment_chars, images, image_tokens)
+		VALUES ('req-co-anh', 436372, 1, 640)`); err != nil {
+		t.Fatal(err)
+	}
+
+	var in UsagePayload
+	in.Provider = "claude"
+	in.Detail.OutputTokens = 800
+	coAnh, _ := e.reconcileUpstream(in, "req-co-anh")
+	khongAnh, _ := e.reconcileUpstream(in, "req-khong-anh")
+	if d := coAnh.Shape.UncachedInput - khongAnh.Shape.UncachedInput; d != 640 {
+		t.Fatalf("chiều vào lệch %d, muốn 640 token ảnh", d)
+	}
+}

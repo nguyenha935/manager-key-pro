@@ -23,6 +23,16 @@ import (
 // số cho hai kết quả". Lo ngại đó đúng và được giữ nguyên bằng cách khác: mỗi
 // dòng chốt có ước lượng đều GHI LẠI tỷ lệ đã dùng vào cột token_note, nên phép
 // tính của một dòng dựng lại được bất kỳ lúc nào, mà tỷ lệ vẫn bám dữ liệu thật.
+// CountingVersion là phiên bản CÁCH ĐẾM token của plugin, ghi vào ảnh chụp đơn
+// giá của mỗi dòng chốt. Tăng nó mỗi khi quy tắc chọn quy ước, phép tự đếm hay
+// phép đo tỷ lệ đổi, để một dòng cũ luôn nói được nó được đếm theo luật nào và
+// phép đo sau này tách được hai lớp. Dòng chốt trước bản này không mang số nào.
+//
+//	1  quy ước theo biểu diễn đang đọc; tổng vào bằng 0 được ước lượng; token
+//	   ảnh cộng vào phép ước lượng; tỷ lệ chiều vào bỏ thân có đính kèm, chiều
+//	   ra bỏ lượt có suy luận (2026-09-25).
+const CountingVersion = 1
+
 const (
 	// DefaultInputCharsPerToken và DefaultOutputCharsPerToken là số đo ngày
 	// 2026-09-15 trên 201 và 1.739 dòng. Chúng chỉ là điểm xuất phát: hệ tự đo
