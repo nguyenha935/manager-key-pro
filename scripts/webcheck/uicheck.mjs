@@ -512,9 +512,14 @@ ok('nhãn tỷ lệ nói rõ nguồn của nó',
 ok('modal không còn đoạn văn tỷ lệ và đoạn văn đệm',
    !/Plugin đếm chia theo tỷ lệ/.test(modal) && !/Thân request CÓ xin đệm/.test(modal));
 /* LUẬT VIẾT HOA ĐẦU DÒNG. Chuỗi trong sổ là các mệnh đề viết thường ghép bằng
- * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. */
-const ghiChu = await page.evaluate(() =>
-  [...document.querySelectorAll('.dialog-body p.note')].map(x => x.innerText.trim()));
+ * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. Ghi chú nằm ở cột cuối của
+ * bảng dòng chốt tiền: bản trước chỉ in ghi chú của dòng đầu thành một đoạn. */
+const ghiChu = await page.evaluate(() => {
+  const bang = [...document.querySelectorAll('.dialog-body table')]
+    .find(t => [...t.querySelectorAll('th')].some(h => h.innerText.trim().toLowerCase() === 'ghi chú'));
+  return bang ? [...bang.querySelectorAll('tbody tr')].map(r => r.cells[r.cells.length - 1].innerText.trim())
+    .filter(t => t && t !== '-') : [];
+});
 if (chonChiTiet.note) {
   ok('ghi chú trong modal viết hoa đầu dòng',
      ghiChu.length > 0 && ghiChu.every(t => !t || t[0] === t[0].toLocaleUpperCase('vi')),
@@ -522,6 +527,77 @@ if (chonChiTiet.note) {
 }
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
+
+// ---------------------------------------------- modal: một nguồn cho tiền và kết quả
+/* Cậu chỉ ra modal của request 9e385392: request "Thất bại", lượt gọi duy nhất
+ * "Thành công", chi phí $0,043836 mà cột Chi phí của lượt gọi toàn $0, lý do
+ * thu nằm ở dòng chốt thứ hai mà modal không hiện, và chữ "Gửi nhà cung cấp"
+ * đứng trước tên model thật. Mọi phép kiểm dưới đây đọc CHỮ ĐÃ VẼ: lỗi cũ nằm
+ * ở chỗ trang tự suy từ JSON, nên soi JSON không bắt được nó. */
+const motNguon = await page.evaluate(async () => {
+  const tim = async (q, dk) => ((await apiGet('/logs?limit=500' + q)).logs || []).find(dk);
+  const ca = {
+    thatBaiCoThu: await tim('&outcome=failed', l => Number(l.cost_micro) > 0),
+    chuoi: await tim('', l => l.model_requested && l.model_resolved && l.model_requested !== l.model_resolved),
+    tenGuiDi: await tim('', l => l.sent_model && l.sent_model !== l.model_resolved),
+    thanhCong: await tim('&outcome=ok', l => Number(l.cost_micro) > 0 && l.host_match === 'trace_id'),
+  };
+  const micro = t => { const m = String(t).match(/\$([\d.,]+)/); return m ? Math.round(Number(m[1].replace(/\./g, '').replace(',', '.')) * 1e6) : 0; };
+  const doc = async l => {
+    closeAllDialogs();
+    await logDetail(l.request_id);
+    await new Promise(f => setTimeout(f, 900));
+    const body = document.querySelector('.dialog-body');
+    if (!body) return {loi: 'không mở được modal'};
+    const kv = ten => { const d = [...body.querySelectorAll('.kv > div')].find(x => (x.querySelector('label') || {}).textContent === ten); return d || null; };
+    const bangLuot = [...body.querySelectorAll('table')].find(t => [...t.querySelectorAll('th')].some(h => /thứ tự/i.test(h.innerText)));
+    const tieuDe = bangLuot ? [...bangLuot.querySelectorAll('th')].map(h => h.innerText.trim().toLowerCase()) : [];
+    const iTien = tieuDe.indexOf('chi phí'), iKq = tieuDe.indexOf('kết quả');
+    const hang = bangLuot ? [...bangLuot.querySelectorAll('tbody tr')].filter(r => !r.classList.contains('sub') && r.cells.length === tieuDe.length) : [];
+    const host = [...body.querySelectorAll('tr')].find(r => /Host CPA báo/.test(r.innerText));
+    const kqRequest = kv('Kết quả');
+    return {
+      rid: l.request_id.slice(0, 8), outcome: l.outcome, hostMatch: l.host_match,
+      chiPhi: micro((kv('Chi phí') || {}).innerText || ''),
+      tongLuot: hang.reduce((s, r) => s + micro(r.cells[iTien].innerText), 0), soHang: hang.length,
+      kqLuot: hang.map(r => r.cells[iKq].innerText.trim()),
+      coVanThu: !!kqRequest && /Vẫn thu/.test(kqRequest.innerText),
+      modelChuoi: !!(kv('Model') && kv('Model').querySelector('.mchain .mc-sub svg')),
+      nhanHost: host ? host.cells[0].innerText.replace(/\s+/g, ' ') : '',
+      chuCu: /Gửi nhà cung cấp|Đã yêu cầu|Cùng trace/.test(body.innerText),
+    };
+  };
+  const out = {};
+  for (const [k, l] of Object.entries(ca)) out[k] = l ? await doc(l) : null;
+  closeAllDialogs();
+  return out;
+});
+for (const [k, v] of Object.entries(motNguon)) {
+  if (!v) { console.log(`BỎ QUA  modal ca ${k}: bản sao không có request nào như vậy`); continue; }
+  console.log(`    modal ca ${k}:`, JSON.stringify(v));
+  /* Số từ 1 credit trở lên hiện bốn chữ số lẻ, tức mỗi ô lệch tối đa 50 micro
+   * vì làm tròn; phép so cho đúng chừng ấy chứ không hơn. */
+  ok(`modal ${k}: tiền các lượt gọi cộng lại bằng chi phí request`,
+     (v.soHang > 0 || v.chiPhi === 0) && Math.abs(v.chiPhi - v.tongLuot) <= 50 * (v.soHang + 1), `${v.tongLuot} so với ${v.chiPhi}`);
+  ok(`modal ${k}: không còn chữ ghép thay icon và không còn Cùng trace`, !v.chuCu);
+  ok(`modal ${k}: nhãn hàng Host CPA báo không còn viết cứng`,
+     v.hostMatch === 'auth_id' || !/Ghép theo key \+ credential \+ thời điểm/.test(v.nhanHost), v.nhanHost);
+  if (v.outcome === 'failed') ok(`modal ${k}: request thất bại thì không lượt nào hiện Thành công`,
+     !v.kqLuot.includes('Thành công'), JSON.stringify(v.kqLuot));
+}
+if (motNguon.thatBaiCoThu) ok('modal request thất bại mà vẫn thu nói lý do thu ngay ô Kết quả', motNguon.thatBaiCoThu.coVanThu);
+if (motNguon.thanhCong) ok('modal request ghép theo mã gốc: nhãn host nói đúng cách ghép',
+   /mã request gốc/.test(motNguon.thanhCong.nhanHost), motNguon.thanhCong.nhanHost);
+for (const k of ['chuoi', 'tenGuiDi']) if (motNguon[k]) ok(`modal ca ${k}: ô Model vẽ chuỗi có icon chuyển tiếp`, motNguon[k].modelChuoi);
+/* Cột Model của bảng log: cùng hàm vẽ chuỗi, không còn chữ ghép. */
+const cotModelLog = await page.evaluate(async () => {
+  navigate('logs');
+  await new Promise(f => setTimeout(f, 2500));
+  const o = [...document.querySelectorAll('table .mchain')];
+  return {so: o.length, chuCu: [...document.querySelectorAll('table td')].some(td => /Gửi nhà cung cấp|^Yêu cầu /m.test(td.innerText))};
+});
+ok('bảng log vẽ cột Model bằng chuỗi model', cotModelLog.so > 0, JSON.stringify(cotModelLog));
+ok('bảng log không còn chữ Yêu cầu và Gửi nhà cung cấp', !cotModelLog.chuCu, JSON.stringify(cotModelLog));
 
 // ---------------------------------------------- bảng giá
 await page.evaluate(() => navigate('pricing'));
@@ -1772,6 +1848,17 @@ if (!USER_THU || !PASS_THU) {
       } else {
         console.log('BỎ QUA  phân trang tab Log: không key nào của user thử có hơn 50 dòng');
       }
+      /* CỘT MODEL CỦA CỔNG NGƯỜI DÙNG: cùng hàm vẽ chuỗi với trang quản trị,
+       * nhiều nhất hai tên, không còn chữ "Yêu cầu", và tên gửi lên nhà cung
+       * cấp không bao giờ tới trang này. */
+      const cotModel = await p3.evaluate(() => {
+        const o = [...document.querySelectorAll('#key-rows .mchain')];
+        return {so: o.length, nhieuNhat: Math.max(0, ...o.map(c => c.querySelectorAll('.mc-top, .mc-sub').length)),
+          chuCu: [...document.querySelectorAll('#key-rows td')].some(td => /^Yêu cầu /m.test(td.innerText))};
+      });
+      ok('cổng người dùng vẽ cột Model bằng chuỗi model dùng chung', cotModel.so > 0, JSON.stringify(cotModel));
+      ok('chuỗi model của cổng người dùng không quá hai tên', cotModel.nhieuNhat <= 2, JSON.stringify(cotModel));
+      ok('cột Model của cổng người dùng không còn chữ Yêu cầu', !cotModel.chuCu, JSON.stringify(cotModel));
     }
 
     await p3.evaluate(() => go('home'));

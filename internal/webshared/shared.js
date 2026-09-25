@@ -57,6 +57,37 @@
       + (dot ? '<i></i>' : '') + cap(label) + '</span>';
   }
 
+  // ----- Chuỗi model --------------------------------------------------------
+  //
+  // Một request đi qua tối đa ba tên: tên khách gọi, tên hệ này tính giá (đích
+  // thật của combo, hoặc tên gọi khác), và tên gửi lên nhà cung cấp. Tên đầu ở
+  // dòng trên, mỗi tên sau một dòng dưới với dấu chuyển tiếp. Tên trùng liền
+  // kề gộp làm một, nên request gọi đúng tên thật chỉ còn một dòng.
+  //
+  // Bản trước ghép chữ "Yêu cầu", "Gửi nhà cung cấp" trước từng tên, và mỗi
+  // trang tự viết một bản.
+  var ICON_CHUYEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"'
+    + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>'; // lucide corner-down-right
+
+  // o.link(tên) trả HTML của một tên, mặc định là tên đã thoát. o.title là chữ
+  // hiện khi rê chuột, chưa thoát.
+  function modelChain(names, o) {
+    o = o || {};
+    var buoc = [];
+    (names || []).forEach(function (n) {
+      n = String(n == null ? '' : n).trim();
+      if (n && n !== buoc[buoc.length - 1]) buoc.push(n);
+    });
+    if (!buoc.length) return '';
+    var ten = function (n) { return o.link ? o.link(n) : esc(n); };
+    return '<div class="mchain"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>'
+      + '<span class="mc-top mono">' + ten(buoc[0]) + '</span>'
+      + buoc.slice(1).map(function (n) {
+        return '<span class="mc-sub mono">' + ICON_CHUYEN + ten(n) + '</span>';
+      }).join('') + '</div>';
+  }
+
   // ----- Khối gói hạn mức ---------------------------------------------------
   //
   // MỘT khuôn cho cả ba chỗ: chi tiết key của quản trị, trang key của người
@@ -403,6 +434,7 @@
     meterClass: meterClass,
     toneClass: toneClass,
     pill: pill,
+    modelChain: modelChain,
     dongHanMuc: dongHanMuc,
     theGoi: theGoi,
     NHAN_DON_VI: NHAN_DON_VI,

@@ -87,8 +87,8 @@ const toneClass = Shared.toneClass;
    học: cùng khung 24, cùng đầu nét bo tròn, cùng lối vẽ một nét. Nét đặt 1.75
    thay vì 2 cho mảnh hơn, đúng cảm giác của bộ icon macOS.
 
-   Bảng này TRÍCH MỘT LẦN bằng scripts/lucide-extract.py rồi dán vào đây. Không
-   có bước dựng nào phụ thuộc vào gói lucide lúc chạy. */
+   Bảng này chép MỘT LẦN từ gói lucide rồi dán vào đây. Không có bước dựng
+   nào phụ thuộc vào gói lucide lúc chạy. */
 const I = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 const ICON = {
   dashboard: I('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>'), // lucide layout-grid
@@ -124,6 +124,7 @@ const ICON = {
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
 const pill = Shared.pill;
+const modelChain = Shared.modelChain;
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
@@ -234,7 +235,10 @@ const tokenSrc = s => s === 'upstream' ? pill('Nhà cung cấp khai', 'ok') : s 
 const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => l.key_id ? '<a onclick="go(\'key\',\''+esc(l.key_id)+'\')">'+esc(keyNameOf(l.key_id))+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? '<span class="mono">'+esc(m)+'</span>'+(l.model_requested && l.model_requested !== m ? '<div class="muted" style="font-size:10.5px">Yêu cầu '+esc(l.model_requested)+'</div>' : '') : n(); }},
+  /* CÙNG hàm vẽ chuỗi của trang quản trị, nhưng chỉ hai tên: tên người dùng gọi
+   * và tên đã tính giá. Tên gửi lên nhà cung cấp không rời máy chủ; cột Nhà cung
+   * cấp đã nói lượt ấy đi đâu. */
+  {id:'model', title:'Model', render: l => modelChain([l.model_requested, l.model_resolved]) || n()},
   {id:'provider', title:'Nhà cung cấp', render: l => n(esc(l.provider||''))},
   {id:'result', title:'Kết quả', render: resultCell},
   {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : '-'); }},

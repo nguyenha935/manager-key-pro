@@ -762,8 +762,7 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 func (e *Engine) consumeLinked(requestID, by string) {
 	ids, err := e.attemptIDs(`
 		SELECT id FROM attempts
-		 WHERE request_id = ? AND failed = 0
-		   AND input + MAX(cached, cache_read) + cache_creation > 0
+		 WHERE request_id = ? AND failed = 0 AND `+attemptHasInput+`
 		 ORDER BY id LIMIT 1`, requestID)
 	if err != nil || len(ids) == 0 {
 		if err != nil {

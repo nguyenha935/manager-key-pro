@@ -186,8 +186,8 @@ function syncTheme(){
    học: cùng khung 24, cùng đầu nét bo tròn, cùng lối vẽ một nét. Nét đặt 1.75
    thay vì 2 cho mảnh hơn, đúng cảm giác của bộ icon macOS.
 
-   Bảng này TRÍCH MỘT LẦN bằng scripts/lucide-extract.py rồi dán vào đây. Không
-   có bước dựng nào phụ thuộc vào gói lucide lúc chạy. */
+   Bảng này chép MỘT LẦN từ gói lucide rồi dán vào đây. Không có bước dựng
+   nào phụ thuộc vào gói lucide lúc chạy. */
 const I = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 const ICON = {
   dashboard: I('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>'), // lucide layout-grid
@@ -232,6 +232,11 @@ const BRAND_MARK = '<span class="brand-mark">'
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
 const pill = Shared.pill;
+const modelChain = Shared.modelChain;
+/* Tên model nhà cung cấp tự khai trong phản hồi chỉ nằm ở chữ rê chuột của
+ * chuỗi model: nó là bằng chứng, không phải một bước của chuỗi. */
+const tenTuKhai = l => l.response_model && l.response_model !== l.sent_model
+  ? 'Nhà cung cấp tự khai: ' + unescapeFromHost(l.response_model) : '';
 const code = t => '<span class="code">'+esc(t)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 /* fmtHold viết một hệ số hold. Số 0 hiện thành chữ vì nó không phải một hệ số
@@ -711,7 +716,7 @@ const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
   {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? '<span class="mono"><a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a></span>'+(l.model_requested && l.model_requested !== m ? '<div class="muted" style="font-size:10.5px">Yêu cầu '+esc(l.model_requested)+'</div>' : '')+(l.sent_model && l.sent_model !== m ? '<div class="muted" style="font-size:10.5px">Gửi nhà cung cấp '+esc(l.sent_model)+'</div>' : '') : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
@@ -3044,16 +3049,52 @@ function detailView(mode){
   const rs = readableResponse(d.bodies.response);
   res.innerHTML = rs ? '<div class="convo">'+msgBlock('assistant', rs, 'a')+'</div>' : (d.bodies.response ? '<pre class="raw">'+esc(prettyBody(d.bodies.response))+'</pre>' : '<div class="empty">Không lưu nội dung phản hồi.</div>');
 }
+/* Bốn loại dòng chốt. why là lý do một request thất bại vẫn thu tiền, hiện ngay
+ * dưới ô Kết quả: bản trước để modal nói "Thất bại" cạnh "Đã thu" mà lý do
+ * nằm ở ghi chú của dòng chốt thứ hai, thứ modal không bao giờ hiện. */
+const KIND_CHOT = {
+  served: {l: 'Đã phục vụ', tone: 'ok'},
+  interrupted: {l: 'Đứt sau khi có chữ', tone: 'warn', why: 'Người dùng đã nhận một phần chữ trước khi đứt, phần đã trả vẫn tính'},
+  released: {l: 'Hoàn nguyên', tone: ''},
+  consumed_no_output: {l: 'Thu chiều vào', tone: 'warn', why: 'Nhà cung cấp đã xử lý lượt gọi nhưng không chữ nào tới người dùng, chỉ thu chiều vào theo lời khai'},
+};
+/* Cách một bản ghi của máy chủ được ghép về request (attempts.match_method). */
+const MATCH_LABEL = {
+  trace_id: 'Ghép theo mã request gốc',
+  auth_id: 'Ghép theo key + credential + thời điểm',
+  auth_id_guessed: 'Đoán theo credential, request đã có lượt khác',
+  time_model: 'Đoán theo thời điểm và model',
+  time_only: 'Đoán theo thời điểm',
+  finalize_latency: 'Ghép lúc chốt theo độ trễ',
+  late_latency: 'Ghép sau khi chốt theo độ trễ',
+};
+/* codePill vẽ một mã lỗi bằng đúng bảng dịch của ô Kết quả. */
+function codePill(c){
+  const meta = ERROR_CODES[c];
+  if (!meta) return pill('Thất bại', 'bad', true);
+  return '<span title="'+esc(meta.long + (meta.why ? ' · ' + meta.why : ''))+'">'+pill(meta.short, meta.tone === 'error' ? 'bad' : meta.tone === 'muted' ? '' : 'warn', true)+'</span>';
+}
+/* attemptResult vẽ kết quả một lượt gọi từ verdict máy chủ tính. Lượt mang kết
+ * quả của request vẽ bằng CHÍNH kết quả của request, nên hai chỗ không thể nói
+ * hai điều như bản trước: request "Thất bại" mà lượt duy nhất "Thành công". */
+function attemptResult(a, log){
+  if (a.verdict === 'request'){
+    if (log.finalized_at === null || log.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
+    return log.outcome === 'ok' ? pill('Thành công', 'ok', true) : codePill(log.error_code);
+  }
+  if (a.verdict === 'interrupted') return codePill('interrupted_after_output');
+  if (a.verdict === 'unused') return '<span title="Lời gọi thành công nhưng lượt khác mới là lượt phục vụ request">'+pill('Không dùng', '')+'</span>';
+  if (a.verdict === 'unlinked') return '<span title="Request chưa có lượt nào ghép theo mã request gốc, nên không nói được lượt này có phải lượt đã phục vụ. Tiền chốt ở mức request.">'+pill('Chưa ghép chắc chắn', 'warn')+'</span>';
+  return pill('Thất bại', 'bad', true)+(a.failure_status ? '<span class="errno">'+fmtInt(a.failure_status)+'</span>' : '');
+}
 async function logDetail(requestID){
   try {
     const d = await apiGet('/logs/attempts?request_id='+encodeURIComponent(requestID));
     _detail = d;
     const log = d.log || {}, attempts = d.attempts || [], settlements = d.settlements || [], bodies = d.bodies || {};
     const meta = ERROR_CODES[log.error_code];
-    const model = log.model_resolved || log.model_requested || '';
     const served = settlements.find(s => s.attempt_key === 'served') || settlements[0] || {};
     const uncoveredWhy = (settlements.find(s => s.uncovered_reason) || {}).uncovered_reason || '';
-    const costOf = {}; settlements.forEach(s => { costOf[s.attempt_key] = s; });
     const hostD = hostDiff(log);
     const estD = Number(log.total_tokens) && Number(log.est_input) ? Math.round(((Number(log.est_input)+Number(log.est_output)) - Number(log.total_tokens))*100/Number(log.total_tokens)) : null;
     /* ĐƯỜNG TỰ ĐẾM: TỔNG do nó đếm, PHẦN ĐỆM thì NHẬN từ lời khai.
@@ -3083,12 +3124,23 @@ async function logDetail(requestID){
      *
      * Đường tự đếm chia thân làm phần xin đệm và phần còn lại, nên nó có khoản
      * đệm để đem so. Trước đó nó không có, và đó là lý do cột này từng là gạch. */
-    /* Lý do đi ngay dưới bảng ba nguồn, vì đó đúng là chỗ người vận hành hỏi
-     * "vì sao con số này lại thế". Trước đợt này chuỗi ấy được tính rồi vứt. */
-    /* cap() vì chuỗi trong sổ là các mệnh đề ghép bằng "; ", viết thường; và
-     * nó đã nói ca "xin đệm mà nhà cung cấp im lặng" nên màn hình KHÔNG tự
-     * tính lại câu ấy một lần nữa. */
-    const tokNote = cap(settlements.map(x => x.token_note).filter(Boolean)[0] || '');
+    /* MỌI DÒNG CHỐT, dòng có thu tiền đứng đầu, đi ngay dưới bảng ba nguồn: đó
+     * đúng là chỗ người vận hành hỏi "vì sao con số này lại thế". Bản trước chỉ
+     * hiện ghi chú của dòng đầu, nên request vừa hoàn nguyên vừa thu chiều vào
+     * giấu mất đúng dòng đã thu.
+     *
+     * cap() vì chuỗi trong sổ là các mệnh đề ghép bằng "; ", viết thường; và nó
+     * đã nói ca "xin đệm mà nhà cung cấp im lặng" nên màn hình KHÔNG tự tính lại
+     * câu ấy một lần nữa. */
+    const thuTu = id => attempts.findIndex(a => a.id === id);
+    const chotRows = settlements.slice().sort((x, y) => Number(y.cost_micro||0) - Number(x.cost_micro||0)).map(s => {
+      const k = KIND_CHOT[s.kind] || {l: s.kind, tone: ''};
+      const i = thuTu(s.attempt_id);
+      return tr([td(pill(k.l, k.tone)), td(i >= 0 ? '#'+(i+1) : '<span class="muted">Mức request</span>'), td(money(s.cost_micro), 'r'), td(esc(cap(s.token_note || '')) || '<span class="muted">-</span>', 'wrap')]);
+    });
+    /* Request thất bại mà vẫn thu: lý do nằm ngay ô Kết quả. */
+    const lyDoThu = log.outcome === 'failed' ? settlements.filter(s => Number(s.cost_micro) > 0 && KIND_CHOT[s.kind] && KIND_CHOT[s.kind].why)
+      .map(s => '<div class="muted" style="font-size:11.5px;margin-top:3px">Vẫn thu '+money(s.cost_micro)+': '+esc(KIND_CHOT[s.kind].why)+'</div>').join('') : '';
     /* TỶ LỆ ĐI NGAY TRÊN CON SỐ NÓ CHIA. Hàng "Plugin đếm" LÀ ký tự chia cho
      * tỷ lệ này, nên nhãn của chính hàng ấy là chỗ đọc được nó; một đoạn văn
      * dưới bảng chỉ làm modal dài ra. Hai chiều khai nguồn riêng vì chúng lùi
@@ -3107,30 +3159,31 @@ async function logDetail(requestID){
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
       tr([td(two('Plugin đếm', phuTL)), td(fmtInt(estTuoi), 'r'), td(demKhai ? fmtInt(log.cache_read) : '-', 'r'), td(Number(log.cache_write) ? fmtInt(log.cache_write) : '-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
-      tr([td(two('Host CPA báo', 'usage.handle · Ghép theo key + credential + thời điểm')), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
+      tr([td(two('Host CPA báo', 'usage.handle · '+esc(MATCH_LABEL[log.host_match] || log.host_match || 'Chưa có bản ghi'))), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
     ];
     const attRows = [];
     attempts.forEach((a, i) => {
-      const st = costOf[a.attempt_key];
       const last = i === attempts.length-1;
-      attRows.push(tr([td('#'+(i+1), 'r muted'), td(credCell(a.auth_id, a.auth_label, a.auth_base_url, a.provider)), td('<span class="mono">'+esc(a.model||'')+'</span>'), td(fmtInt(a.input)+' / '+fmtInt(a.output), 'r'), td(st ? money(st.cost_micro) : '<span class="muted">$0</span>', 'r'), td(Shared.fmtMs(a.latency_ms)||'-', 'r muted'), td(a.failed ? pill('Thất bại', 'bad', true)+(a.failure_status ? '<span class="errno">'+fmtInt(a.failure_status)+'</span>' : '') : pill('Thành công', 'ok', true))], !a.failed && last && attempts.length > 1 ? 'expanded' : ''));
+      attRows.push(tr([td('#'+(i+1), 'r muted'), td(credCell(a.auth_id, a.auth_label, a.auth_base_url, a.provider)), td(modelChain([a.alias, a.model]) || '-'), td(fmtInt(a.input)+' / '+fmtInt(a.output), 'r'), td(Number(a.cost_micro) ? money(a.cost_micro) : '<span class="muted">$0</span>', 'r'), td(Shared.fmtMs(a.latency_ms)||'-', 'r muted'), td(attemptResult(a, log))], a.verdict === 'request' && attempts.length > 1 ? 'expanded' : ''));
       const why = a.failed ? (last ? 'Lượt cuối, request thất bại.' : 'Lượt này hỏng, CPA retry bằng credential khác.') : '';
-      if (a.failed && (why || a.failure_body)) attRows.push('<tr class="sub"><td></td><td colspan="6">'+(a.failure_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(a.failure_status)+'</span>' : '')+esc(why)+(a.failure_body ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(a.failure_body).slice(0, 400))+'</span>' : '')+'</td></tr>');
+      if (a.verdict === 'failed' && (why || a.failure_body)) attRows.push('<tr class="sub"><td></td><td colspan="6">'+(a.failure_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(a.failure_status)+'</span>' : '')+esc(why)+(a.failure_body ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(a.failure_body).slice(0, 400))+'</span>' : '')+'</td></tr>');
     });
-    const sibs = d.trace_group || [];
+    /* Tiền của dòng chốt không gắn được về lượt nào: request không có lượt ghép
+     * chắc chắn, hoặc máy chủ chưa gửi bản ghi lượt gọi nào. Có hàng này thì
+     * cột Chi phí cộng lại luôn bằng chi phí của request. */
+    if (Number(d.unattached_micro || 0)) attRows.push(tr([td('', 'r muted'), td('<span class="muted">Chốt ở mức request</span>'), td(''), td('', 'r'), td(money(d.unattached_micro), 'r'), td('', 'r muted'), td('<span class="muted">'+(attempts.length ? 'Không lượt nào ghép theo mã request gốc' : 'Máy chủ chưa gửi bản ghi lượt gọi nào')+'</span>')]));
     showDialog({ head: 'Request '+esc(String(log.request_id||'').slice(0, 8))+'…', sub: fmtFull(log.started_at)+' · '+(log.stream ? 'Stream' : 'Non-stream')+' · '+esc(log.provider||'-')+' · Độ trễ '+(Shared.fmtMs(log.latency_ms)||'-')+' · TTFT '+(Shared.fmtMs(log.ttft_ms)||'-')+' · IP '+esc(log.client_ip||'-'), width: 960,
       body: '<div class="kv">'
         + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\',\''+esc(log.key_id)+'\')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers(\''+esc(log.user_name)+'\')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
-        + '<div><label>Model</label><span><span class="mono">'+esc(model||'-')+'</span>'+(log.model_requested && log.model_requested !== model ? ' · Đã yêu cầu '+esc(log.model_requested) : '')+(log.sent_model && log.sent_model !== model ? ' · Gửi nhà cung cấp <span class="mono">'+esc(log.sent_model)+'</span>' : '')+(log.response_model && log.response_model !== log.sent_model && log.response_model !== model ? ' · Nhà cung cấp báo <span class="mono">'+escFromHost(log.response_model)+'</span>' : '')+'</span></div>'
+        + '<div><label>Model</label>'+(modelChain([log.model_requested, log.model_resolved, log.sent_model], {title: tenTuKhai(log)}) || '<span>-</span>')+'</div>'
         + '<div><label>Credential đã phục vụ</label><span>'+(log.auth_id ? credCell(log.auth_id, log.auth_label, log.auth_base_url, log.provider) : '-')+'</span></div>'
-        + '<div><label>Kết quả</label><span>'+resultCell(log)+(log.error_code ? ' <span class="code">'+esc(log.error_code)+'</span>' : '')+(meta ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(meta.long)+(meta.why ? ' · '+esc(meta.why) : '')+'</div>' : '')+(log.error_detail ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Nhà cung cấp báo: '+escFromHost(String(log.error_detail).slice(0, 300))+'</div>' : '')+'</span></div>'
+        + '<div><label>Kết quả</label><span>'+resultCell(log)+(log.error_code ? ' <span class="code">'+esc(log.error_code)+'</span>' : '')+(meta ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(meta.long)+(meta.why ? ' · '+esc(meta.why) : '')+'</div>' : '')+(log.error_detail ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Nhà cung cấp báo: '+escFromHost(String(log.error_detail).slice(0, 300))+'</div>' : '')+lyDoThu+'</span></div>'
         + '<div><label>Chi phí</label><span><b class="mono">'+money(log.cost_micro)+'</b>'+(served.multiplier && Number(served.multiplier) !== 1 ? ' · Hệ số '+Number(served.multiplier).toLocaleString('vi-VN')+'×' : '')+(settlements.length > 1 ? ' · '+fmtInt(settlements.length)+' dòng chốt' : '')+'</span></div>'
         + '<div><label>Đã thu</label><span>'+chargedCell(log)+(uncoveredWhy ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(uncoveredWhy)+'</div>' : '')+'</span></div>'
         + '</div>'
         + sectionHead('Token - Ba nguồn so chéo', '', '', '', 'ok', true) + table(['Nguồn số', {c:'r', l:'Vào'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Ra'}, 'Kết luận'], tokRows)
-        + (tokNote ? '<p class="note">'+esc(tokNote)+'</p>' : '')
         + sectionHead('Lượt gọi', fmtInt(attempts.length)+' lượt'+(attempts.length > 1 ? ' · Retry '+fmtInt(attempts.length-1)+' lần' : ''), '', '', 'ok', true) + table([{c:'r', l:'Thứ tự'}, 'Credential', 'Model', {c:'r', l:'Token vào / ra'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Độ trễ'}, 'Kết quả'], attRows, 'Không ghi nhận lượt gọi nào')
-        + (sibs.length ? '<p class="sub" style="font-size:12px">Cùng trace: '+sibs.map(s => '<a onclick="logDetail(\''+esc(s.request_id)+'\')" class="mono">'+esc(String(s.request_id).slice(0,8))+'…</a>').join(' · ')+'</p>' : '')
+        + (chotRows.length ? sectionHead('Dòng chốt tiền', fmtInt(chotRows.length)+' dòng', '', '', 'ok', true) + table(['Loại dòng chốt', 'Lượt gọi', {c:'r', l:'Chi phí'}, 'Ghi chú'], chotRows) : '')
         + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText(unescapeFromHost(_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+unescapeFromHost(_detail.bodies.response||\'\'))')+'</div></div>'
         + '<div class="split"><div><p class="eyebrow" style="margin-bottom:6px">Yêu cầu · '+fmtInt(log.input_tokens)+' token</p><div id="dt-req"></div></div><div><p class="eyebrow" style="margin-bottom:6px">Phản hồi · '+fmtInt(log.output_tokens)+' token'+(log.stream ? ' · stream' : '')+'</p><div id="dt-res"></div></div></div>',
       actions: btn('Làm sạch nội dung', '', 'trash', 'scrubLog(\''+esc(requestID)+'\')') + btn('Mở log của key này', '', 'logs', 'openLogs({key_id:\''+esc(log.key_id)+'\'})') + btn('Đóng', 'primary', '', 'closeDialog()') });

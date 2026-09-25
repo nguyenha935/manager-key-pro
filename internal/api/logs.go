@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
@@ -97,9 +99,12 @@ type logRow struct {
 	HostCached int64 `json:"host_cached"`
 	// HostMatched: đã có usage của máy chủ ghép vào request này hay chưa.
 	HostMatched bool `json:"host_matched"`
-	// SentModel là tên gửi nhà cung cấp ở lượt gọi thành công mới nhất.
-	// Nó khác model_resolved khi người vận hành khai một tên gọi khác cho
-	// model ấy trong cấu hình máy chủ; tiền vẫn tính theo model_resolved.
+	// HostMatch là cách lượt gọi ấy đã được ghép (attempts.match_method), để
+	// màn hình nói đúng bằng chứng thay vì một nhãn viết sẵn.
+	HostMatch string `json:"host_match"`
+	// SentModel là tên gửi nhà cung cấp ở lượt gọi ấy. Nó khác model_resolved
+	// khi người vận hành khai một tên gọi khác cho model ấy trong cấu hình máy
+	// chủ; tiền vẫn tính theo model_resolved.
 	SentModel string `json:"sent_model"`
 	// ResponseModel là tên model nhà cung cấp tự khai trong phản hồi của lượt
 	// ấy, rỗng khi không khai hoặc máy chủ cũ hơn v7.3.17.
@@ -123,19 +128,25 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.key_name, v.key_last4, v.user_name,
 	v.selected_auth_id, v.auth_label, v.auth_base_url,
 	v.source_format, v.request_chars, v.served_chars,
-	COALESCE((SELECT t.input FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
-	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
-	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
-	COALESCE((SELECT t.cached FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
-	EXISTS (SELECT 1 FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0),
-	COALESCE((SELECT t.model FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), ''),
-	COALESCE((SELECT x.response_model FROM attempts t JOIN attempt_traces x ON x.attempt_id = t.id
-	           WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), '')`
+	COALESCE(h.input, 0), COALESCE(h.output, 0), COALESCE(h.total, 0), COALESCE(h.cached, 0),
+	h.id IS NOT NULL, COALESCE(h.match_method, ''),
+	COALESCE(h.model, ''), COALESCE(x.response_model, '')`
 
 // logFrom: hàng log đọc từ khung nhìn và KHÔNG nối bảng sống nào. Tên key,
 // tên người dùng, nhãn credential đều là bản chụp nằm sẵn trong hàng, nên xoá
 // key, xoá người dùng hay xoá credential ở máy chủ không đổi một chữ trên log.
 const logFrom = `FROM request_view v `
+
+// logServed nối lượt gọi mà các cột host_* và tên gửi nhà cung cấp đọc từ.
+//
+// Chọn theo request.ServedOrder, tức đúng lượt đường chốt tiền coi là đã phục
+// vụ. Request chưa có lượt ghép theo mã request gốc thì là lượt thành công mở
+// sau cùng, và host_match nói rõ nó được ghép bằng cách nào. Bản trước mỗi cột
+// tự chọn "lượt thành công tới sau cùng", nên hàng log và modal có thể đọc từ
+// một lượt khác lượt đã tính tiền.
+const logServed = `LEFT JOIN attempts h ON h.id = (SELECT id FROM attempts
+		WHERE request_id = v.request_id AND failed = 0 ` + request.ServedOrder + ` LIMIT 1)
+	LEFT JOIN attempt_traces x ON x.attempt_id = h.id `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
@@ -155,7 +166,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
 		&sourceFormat, &requestChars, &servedChars,
-		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched,
+		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched, &r.HostMatch,
 		&r.SentModel, &r.ResponseModel)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
@@ -177,7 +188,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 
 func queryLogRows(a *App, where string, args []any) ([]logRow, error) {
 	rows, errQuery := a.DB.SQL().Query(
-		`SELECT `+logColumns+` `+logFrom+where, args...)
+		`SELECT `+logColumns+` `+logFrom+logServed+where, args...)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc log: %w", errQuery)
 	}
@@ -335,7 +346,33 @@ type attemptRow struct {
 	// chuỗi băm trên màn hình không giúp ai nhận ra credential nào đang hỏng.
 	AuthLabel   string `json:"auth_label"`
 	AuthBaseURL string `json:"auth_base_url"`
+
+	// Verdict và CostMicro chỉ có ở màn hình chi tiết một request, xem
+	// attributeAttempts. Hai danh sách lượt mồ côi và lượt lệch để trống.
+	Verdict   string `json:"verdict,omitempty"`
+	CostMicro int64  `json:"cost_micro"`
 }
+
+// Kết quả của một lượt gọi trong chuỗi của một request.
+const (
+	// verdictRequest: lượt mang kết quả của chính request, tức lượt đã phục
+	// vụ hoặc lượt mà dòng thu chiều vào tính từ. Màn hình vẽ nó bằng đúng kết
+	// quả của request, nên hai chỗ không thể nói hai điều.
+	verdictRequest = "request"
+	// verdictInterrupted: lượt hỏng trên credential khác nhưng đã trả chữ, có
+	// dòng chốt riêng.
+	verdictInterrupted = "interrupted"
+	// verdictFailed: lời gọi lên nhà cung cấp hỏng, không trả chữ nào.
+	verdictFailed = "failed"
+	// verdictUnused: lời gọi thành công nhưng một lượt khác mới là lượt mang
+	// kết quả của request.
+	verdictUnused = "unused"
+	// verdictUnlinked: lời gọi thành công, nhưng request không có lượt nào
+	// ghép chắc chắn nên không nói được lượt này có phải lượt đã phục vụ không.
+	// Đo ngày 2026-09-25: từ 18:00 không request nào rơi vào ca này; nó là log
+	// cũ hơn, hoặc một bản ghi của máy chủ không mang mã request gốc.
+	verdictUnlinked = "unlinked"
+)
 
 const attemptColumns = `t.id, t.request_id, t.attempt_key, t.key_id, t.auth_id, t.provider,
 	t.executor_type, t.model, t.alias, t.failed, t.failure_status, t.failure_body,
@@ -409,6 +446,8 @@ type settlementRow struct {
 	UncoveredReason        string  `json:"uncovered_reason"`
 	SettledAt              int64   `json:"settled_at"`
 	SettledBy              string  `json:"settled_by"`
+	// AttemptID là lượt gọi dòng này tính từ, 0 khi dòng chốt ở mức request.
+	AttemptID int64 `json:"attempt_id"`
 }
 
 func logsAttempts(a *App, c *Ctx) (any, error) {
@@ -449,10 +488,6 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	if errBodies != nil {
 		return nil, errBodies
 	}
-	siblings, errSiblings := traceGroup(a, requestID, logs[0].TraceID)
-	if errSiblings != nil {
-		return nil, errSiblings
-	}
 	attempts, errAttempts := queryAttempts(a,
 		" WHERE t.request_id = ? ORDER BY t.requested_at ASC, t.id ASC", []any{requestID})
 	if errAttempts != nil {
@@ -487,6 +522,11 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt dòng chốt: %w", errRows)
 	}
+	at, errAt := request.Attribute(a.DB, requestID)
+	if errAt != nil {
+		return nil, errAt
+	}
+	unattached := attributeAttempts(attempts, settlements, at)
 	// TỶ LỆ CỦA CHÍNH LƯỢT NÀY đi kèm câu trả lời.
 	//
 	// Hàng "Plugin đếm" là ký tự chia cho một tỷ lệ, và trước bản này màn hình
@@ -499,12 +539,13 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 	tyLe := tokens.RatioFor(logs[0].SourceFormat, model)
 	banDo := tokens.CurrentState()
 	return map[string]any{
-		"request_id":  requestID,
-		"log":         logs[0],
-		"bodies":      bodies,
-		"trace_group": siblings,
-		"attempts":    attempts,
-		"settlements": settlements,
+		"request_id":        requestID,
+		"log":               logs[0],
+		"bodies":            bodies,
+		"attempts":          attempts,
+		"settlements":       settlements,
+		"served_attempt_id": at.Served,
+		"unattached_micro":  unattached,
 		"ratio": map[string]any{
 			"input":         tyLe.Input,
 			"output":        tyLe.Output,
@@ -536,35 +577,67 @@ func nguonTyLe(chieu, cap string) string {
 //
 // Thiếu hàng KHÔNG phải lỗi: chỉ chế độ đầy đủ mới lưu, và đó là mặc định tắt.
 func requestBodies(a *App, requestID string) (map[string]string, error) {
-	var request, response string
+	var req, res string
 	err := a.DB.SQL().QueryRow(
 		`SELECT COALESCE(request_excerpt, ''), COALESCE(response_excerpt, '')
-		   FROM request_bodies WHERE request_id = ?`, requestID).Scan(&request, &response)
+		   FROM request_bodies WHERE request_id = ?`, requestID).Scan(&req, &res)
 	if errors.Is(err, sql.ErrNoRows) {
 		return map[string]string{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("đọc nội dung request: %w", err)
 	}
-	return map[string]string{"request": request, "response": response}, nil
+	return map[string]string{"request": req, "response": res}, nil
 }
 
-// traceGroup trả những request KHÁC cùng một chuỗi truy vết.
+// attributeAttempts đặt tiền và kết quả lên từng lượt gọi theo Attribution, và
+// trả phần tiền của những dòng chốt không gắn được về lượt nào.
 //
-// Một lần gọi của người dùng có thể nở ra nhiều request khi công cụ phía họ tự
-// chia nhỏ, và chúng mang chung một mã truy vết. Thiếu danh sách này thì mỗi
-// request đứng một mình và không ai nối lại được câu chuyện.
-func traceGroup(a *App, requestID, traceID string) ([]logRow, error) {
-	if traceID == "" {
-		return []logRow{}, nil
+// Bất biến: tổng cost_micro của các lượt cộng phần trả về bằng cost_micro của
+// request, vì cả hai đều là tổng các dòng chốt.
+func attributeAttempts(attempts []attemptRow, settlements []settlementRow, at request.Attribution) int64 {
+	index := make(map[int64]int, len(attempts))
+	for i := range attempts {
+		index[attempts[i].ID] = i
 	}
-	rows, err := queryLogRows(a,
-		" WHERE v.trace_id = ? AND v.request_id <> ? ORDER BY v.started_at ASC",
-		[]any{traceID, requestID})
-	if err != nil {
-		return nil, err
+	carrier := map[int64]bool{}
+	own := map[int64]bool{}
+	if _, ok := index[at.Served]; ok {
+		carrier[at.Served] = true
 	}
-	return rows, nil
+	var unattached int64
+	for i := range settlements {
+		s := &settlements[i]
+		id, linked := at.Lines[s.AttemptKey]
+		idx, shown := index[id]
+		if !linked || !shown {
+			unattached += s.CostMicro
+			continue
+		}
+		s.AttemptID = id
+		attempts[idx].CostMicro += s.CostMicro
+		if s.AttemptKey == money.AttemptKeyServed || s.AttemptKey == money.AttemptKeyConsumed {
+			carrier[id] = true
+		} else {
+			own[id] = true
+		}
+	}
+	for i := range attempts {
+		a := &attempts[i]
+		switch {
+		case own[a.ID]:
+			a.Verdict = verdictInterrupted
+		case carrier[a.ID]:
+			a.Verdict = verdictRequest
+		case a.Failed:
+			a.Verdict = verdictFailed
+		case len(carrier) > 0:
+			a.Verdict = verdictUnused
+		default:
+			a.Verdict = verdictUnlinked
+		}
+	}
+	return unattached
 }
 
 func logsOrphans(a *App, c *Ctx) (any, error) {

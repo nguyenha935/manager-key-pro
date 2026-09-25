@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
@@ -52,28 +53,69 @@ type servedLink struct {
 	Unique bool
 }
 
-// servedAttempt đọc lượt gọi thành công mới nhất ghép về request theo mã
-// request gốc. Lượt ghép bằng các đường đoán KHÔNG được dùng: đo ngày
-// 2026-09-25, chúng đã ghép chéo giữa request song song, và tên model hay tổng
-// token của request bên cạnh không được phép đi vào dòng chốt của request này.
+// ServedOrder xếp các lượt gọi THÀNH CÔNG của một request để lượt đứng đầu là
+// lượt đã phục vụ: lượt ghép theo mã request gốc trước, trong đó lượt mở sau
+// cùng trước.
+//
+// Đây là quy tắc DUY NHẤT. Đường chốt tiền (ServedAttemptID) và màn hình log
+// cùng đọc nó, nên hai bên không thể chỉ vào hai lượt gọi khác nhau của cùng
+// một request.
+const ServedOrder = `ORDER BY (match_method = '` + matchTraceID + `') DESC, requested_at DESC, id DESC`
+
+// ServedAttemptID trả lượt gọi thành công mới nhất ghép về request theo mã
+// request gốc, và unique nói request có đúng một lượt như vậy.
+//
+// Lượt ghép bằng các đường đoán KHÔNG được dùng: đo ngày 2026-09-25, chúng đã
+// ghép chéo giữa request song song, và tên model hay tổng token của request bên
+// cạnh không được phép đi vào dòng chốt của request này.
+func ServedAttemptID(db *store.DB, requestID string) (id int64, unique, ok bool, err error) {
+	rows, err := db.SQL().Query(`
+		SELECT id, match_method FROM attempts
+		 WHERE request_id = ? AND failed = 0 `+ServedOrder+` LIMIT 2`, requestID)
+	if err != nil {
+		return 0, false, false, err
+	}
+	defer rows.Close()
+	var (
+		ids     []int64
+		methods []string
+	)
+	for rows.Next() {
+		var (
+			x      int64
+			method string
+		)
+		if errScan := rows.Scan(&x, &method); errScan != nil {
+			return 0, false, false, errScan
+		}
+		ids = append(ids, x)
+		methods = append(methods, method)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return 0, false, false, errRows
+	}
+	if len(ids) == 0 || methods[0] != matchTraceID {
+		return 0, false, false, nil
+	}
+	return ids[0], len(ids) == 1 || methods[1] != matchTraceID, true, nil
+}
+
+// servedAttempt đọc lượt gọi đã phục vụ, xem ServedAttemptID.
 func (e *Engine) servedAttempt(requestID string) (servedLink, bool) {
-	ids, err := e.attemptIDs(`
-		SELECT id FROM attempts
-		 WHERE request_id = ? AND failed = 0 AND match_method = ?
-		 ORDER BY requested_at DESC, id DESC LIMIT 2`, requestID, matchTraceID)
+	id, unique, ok, err := ServedAttemptID(e.DB, requestID)
 	if err != nil {
 		logf("tìm lượt gọi đã phục vụ %s: %v", requestID, err)
 		return servedLink{}, false
 	}
-	if len(ids) == 0 {
+	if !ok {
 		return servedLink{}, false
 	}
-	in, key, errLoad := e.loadAttempt(ids[0])
+	in, key, errLoad := e.loadAttempt(id)
 	if errLoad != nil {
-		logf("đọc lượt gọi đã phục vụ %d của %s: %v", ids[0], requestID, errLoad)
+		logf("đọc lượt gọi đã phục vụ %d của %s: %v", id, requestID, errLoad)
 		return servedLink{}, false
 	}
-	return servedLink{In: in, Key: key, Unique: len(ids) == 1}, true
+	return servedLink{In: in, Key: key, Unique: unique}, true
 }
 
 // realModel chọn tên model của dòng chốt và đơn giá đi cùng nó, kèm một ghi
