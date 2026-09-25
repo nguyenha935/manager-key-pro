@@ -170,6 +170,12 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	// cách chuốc lấy SQLITE_BUSY.
 	e.claimOrphanAttempt(f.RequestID, f.KeyID, f.SelectedAuthID, at)
 
+	// Request vừa hoàn nguyên mà đã có lượt gọi nhà cung cấp xử lý: chốt chiều
+	// vào của lượt ấy. Xem settleConsumed.
+	if kind == money.KindReleased {
+		e.consumeLinked(f.RequestID, in.By)
+	}
+
 	// DỌN GÓI ĐANG CHỜ XOÁ, cũng sau giao dịch và cùng một lý do.
 	//
 	// Lượt chốt vừa rồi có thể đã làm cạn dòng cuối của một gói admin đã xoá,

@@ -401,24 +401,8 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 		return
 	}
 	id := ids[0]
-
-	// Dựng lại bản ghi từ chính hàng sắp nhận: Detail là struct ẩn danh của
-	// UsagePayload nên không khai riêng được một biến cùng kiểu.
-	var (
-		attemptKey string
-		failed     int
-		in         UsagePayload
-	)
-	if err := e.DB.SQL().QueryRow(`
-		SELECT attempt_key, failed, COALESCE(model, ''), COALESCE(provider, ''),
-		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
-		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
-		       COALESCE(total, 0)
-		  FROM attempts WHERE id = ?`, id).
-		Scan(&attemptKey, &failed, &in.Model, &in.Provider,
-			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
-			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
-			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens); err != nil {
+	in, attemptKey, err := e.loadAttempt(id)
+	if err != nil {
 		logf("đọc lượt gọi mồ côi %d của %s: %v", id, requestID, err)
 		return
 	}
@@ -439,10 +423,32 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 	// Đối chiếu như đường thường. Bản ghi dựng lại từ chính hàng vừa nhận, vì
 	// bản gốc đã đi qua từ lúc báo cáo tới; reconcileAttempt tự dựng hình dạng
 	// token từ nó.
-	in.APIKey, in.AuthID, in.Failed = keyID, authID, failed != 0
 	if errRec := e.reconcileAttempt(in, requestID, attemptKey, 0); errRec != nil {
 		logf("đối chiếu lượt gọi vừa nhận %s: %v", requestID, errRec)
 	}
+}
+
+// loadAttempt dựng lại bản ghi mức dùng từ một hàng lượt gọi đã lưu, cho các
+// đường đối chiếu chạy SAU lúc bản ghi gốc đã đi qua. Detail là struct ẩn danh
+// của UsagePayload nên không khai riêng được một biến cùng kiểu.
+func (e *Engine) loadAttempt(id int64) (UsagePayload, string, error) {
+	var (
+		in         UsagePayload
+		attemptKey string
+		failed     int
+	)
+	err := e.DB.SQL().QueryRow(`
+		SELECT attempt_key, failed, key_id, auth_id, COALESCE(model, ''), COALESCE(provider, ''),
+		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
+		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
+		       COALESCE(total, 0)
+		  FROM attempts WHERE id = ?`, id).
+		Scan(&attemptKey, &failed, &in.APIKey, &in.AuthID, &in.Model, &in.Provider,
+			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
+			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
+			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens)
+	in.Failed = failed != 0
+	return in, attemptKey, err
 }
 
 // claimLate là chiều NGƯỢC của claimOrphanAttempt: request đã chốt TRƯỚC khi
@@ -537,8 +543,13 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 	shape, realOutput := result.Shape, result.RealOutput
 
 	if !in.Failed {
-		// Lượt thành công: chính là lượt đã phục vụ, hoặc rất gần nó. Chỉ đối
-		// chiếu và ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
+		// Lượt thành công mà request đã HOÀN NGUYÊN: nhà cung cấp đã xử lý nó
+		// nhưng không chữ nào tới người dùng. Xem settleConsumed.
+		if e.servedKind(requestID) == money.KindReleased && declaredInput(in) > 0 {
+			return e.settleConsumed(in, requestID, result, ratio, "usage")
+		}
+		// Còn lại là chính lượt đã phục vụ, hoặc rất gần nó. Chỉ đối chiếu và
+		// ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
 		return e.noteDivergence(in, requestID, attemptKey, shape)
 	}
 	if !realOutput {
@@ -590,6 +601,104 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 		})
 		return err
 	})
+}
+
+// noteConsumed là ghi chú hằng của dòng consumed_no_output, để đếm được.
+const noteConsumed = "nhà cung cấp đã xử lý lượt gọi nhưng không chữ nào tới người dùng; chỉ thu chiều vào theo lời khai"
+
+// settleConsumed chốt CHIỀU VÀO của một lượt gọi mà nhà cung cấp đã xử lý
+// nhưng không chữ nào tới người dùng.
+//
+// Chính sách đã chốt ngày 2026-09-25: có lượt gọi THÀNH CÔNG và host khai token
+// vào thì thu chiều vào, kể cả phần đệm, theo đúng lời khai; phần ra không thu.
+// Upstream từ chối (lượt gọi hỏng, host khai 0 token) vẫn hoàn nguyên như cũ,
+// vì nhà cung cấp không xử lý gì và người dùng không nhận gì. Đo lúc thêm: trên
+// 1.328 dòng hoàn nguyên, 1.089 dòng chỉ có lượt gọi hỏng với 0 token, 244 dòng
+// không có lượt gọi nào, và 20 dòng có lượt gọi thành công, 19 trong đó host
+// khai token (ví dụ 122.464 token vào cho request 3f4496b5).
+//
+// Dòng hoàn nguyên giữ nguyên: nó đã trả phần giữ chỗ. Dòng này là dòng thứ
+// hai, khoá AttemptKeyConsumed, và trừ thẳng như dòng của lượt bị ngắt.
+func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens.Result,
+	ratio tokens.Ratios, by string) error {
+	shape := result.Shape
+	shape.Output, shape.Reasoning, shape.Unclassified = 0, 0, 0
+	shape.Total = shape.UncachedInput + shape.CacheRead + shape.CacheWrite
+	if shape.Total <= 0 {
+		return nil
+	}
+	key, user, overflow, err := e.ownerOf(requestID)
+	if err != nil {
+		return err
+	}
+	resolved, errPrice := pricing.Resolve(e.DB, in.Model)
+	if errPrice != nil {
+		// Không biết giá thì không thu, như lượt bị ngắt.
+		return nil
+	}
+	multiplier := pricing.EffectiveMultiplier(e.DB, in.Provider, in.AuthID, key)
+	note := noteConsumed
+	if result.Note != "" {
+		note += "; " + result.Note
+	}
+	return e.DB.Tx(func(tx *sql.Tx) error {
+		_, err := money.Settle(tx, e.Ledger, money.SettleInput{
+			RequestID:  requestID,
+			AttemptKey: money.AttemptKeyConsumed,
+			Kind:       money.KindConsumedNoOutput,
+			KeyID:      key, UserID: user,
+			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
+			Shape: shape, TokenSource: string(result.Source), TokenNote: note,
+			Price: resolved, Multiplier: multiplier,
+			TokenRatio: pricing.TokenRatio{
+				Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
+			},
+			OverflowToWallet: overflow,
+			SettledBy:        by,
+		})
+		return err
+	})
+}
+
+// consumeLinked chạy khi một request vừa HOÀN NGUYÊN, lúc chốt hoặc lúc khởi
+// động: nếu nó đã có lượt gọi thành công mà host khai token vào thì chốt chiều
+// vào của lượt ấy. Lượt tới sau lúc này thì reconcileAttempt tự lo.
+func (e *Engine) consumeLinked(requestID, by string) {
+	ids, err := e.attemptIDs(`
+		SELECT id FROM attempts
+		 WHERE request_id = ? AND failed = 0
+		   AND input + MAX(cached, cache_read) + cache_creation > 0
+		 ORDER BY id LIMIT 1`, requestID)
+	if err != nil || len(ids) == 0 {
+		if err != nil {
+			logf("tìm lượt gọi đã xử lý của %s: %v", requestID, err)
+		}
+		return
+	}
+	in, _, err := e.loadAttempt(ids[0])
+	if err != nil {
+		logf("đọc lượt gọi %d của %s: %v", ids[0], requestID, err)
+		return
+	}
+	result, ratio := e.reconcileUpstream(in, requestID)
+	if err := e.settleConsumed(in, requestID, result, ratio, by); err != nil {
+		logf("chốt chiều vào đã xử lý của %s: %v", requestID, err)
+	}
+}
+
+// servedKind đọc loại của dòng chốt chính của request, rỗng khi chưa chốt.
+func (e *Engine) servedKind(requestID string) string {
+	var kind string
+	_ = e.DB.SQL().QueryRow(`
+		SELECT kind FROM settlements WHERE request_id = ? AND attempt_key = ?`,
+		requestID, money.AttemptKeyServed).Scan(&kind)
+	return kind
+}
+
+// declaredInput là tổng token vào host khai trong bản ghi, kể cả phần đệm.
+func declaredInput(in UsagePayload) int64 {
+	return in.Detail.InputTokens + max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens) +
+		in.Detail.CacheCreationTokens
 }
 
 // noteDivergence ghi độ lệch giữa lời khai của máy chủ và con số đã chốt.

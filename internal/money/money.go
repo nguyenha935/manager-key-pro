@@ -38,17 +38,26 @@ const (
 	SourceWallet   = "wallet"
 )
 
-// Ba loại dòng chốt.
+// Bốn loại dòng chốt.
 const (
 	KindServed      = "served"
 	KindInterrupted = "interrupted"
 	KindReleased    = "released"
+	// KindConsumedNoOutput: nhà cung cấp đã nhận và xử lý lượt gọi (host khai
+	// token vào) nhưng không chữ nào tới người dùng. Chỉ chiều vào được thu,
+	// theo đúng lời khai; phần ra không thu vì người dùng không nhận được nó.
+	KindConsumedNoOutput = "consumed_no_output"
 )
 
 // AttemptKeyServed là khoá của dòng chốt cho lượt đã phục vụ người dùng. Mỗi
 // request có nhiều nhất một dòng như vậy, và chính khoá chính của bảng chốt
 // tiền canh điều đó.
 const AttemptKeyServed = "served"
+
+// AttemptKeyConsumed là khoá của dòng consumed_no_output. Cũng nhiều nhất một
+// dòng mỗi request, và khoá chính canh điều đó: request có hai lượt gọi thành
+// công thì lượt tới sau thấy dòng đã có và lui.
+const AttemptKeyConsumed = "consumed"
 
 // Ước lượng giữ chỗ cho hai đơn vị không phải tiền. Chưa gọi nhà cung cấp thì
 // chưa biết sẽ tốn bao nhiêu; hai con số này chỉ cần đủ lớn để chặn một key đã

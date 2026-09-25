@@ -364,6 +364,15 @@ info "tiền đã thu trên nhóm khai vượt sàn, micro" \
 info "lượt nhà cung cấp không khai token vào, đã ước lượng" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE kind <> 'released' AND token_note LIKE '%không khai token vào%';"
+# LƯỢT NHÀ CUNG CẤP ĐÃ XỬ LÝ MÀ KHÔNG CHỮ NÀO TỚI NGƯỜI DÙNG: chỉ chiều vào
+# được thu, theo lời khai của host. Lúc thêm (2026-09-25): 20 trên 1.328 dòng
+# hoàn nguyên có lượt gọi thành công, 19 trong đó host khai token.
+info "dòng chốt thu chiều vào đã xử lý (consumed_no_output)" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind = 'consumed_no_output' AND settled_at >= $SINCE;"
+info "tiền đã thu trên nhóm consumed_no_output, micro" \
+	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
+	   FROM settlements WHERE kind = 'consumed_no_output' AND settled_at >= $SINCE;"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \
