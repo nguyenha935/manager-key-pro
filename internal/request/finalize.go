@@ -63,8 +63,8 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		f.mu.Unlock()
 		return
 	}
-	// Đúng điều kiện Reconcile dùng để nói lượt này đã trả chữ.
-	if f.ServedChars <= 0 && !f.Usage.RealOutput() {
+	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ.
+	if clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput()) {
 		f.mu.Unlock()
 		e.settle(f, in)
 		return
@@ -95,6 +95,17 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		e.settle(f, in)
 	}()
 }
+
+// clientGotError nói trình khách nhận MÃ LỖI, tức không nhận được chữ nào.
+//
+// Dòng trạng thái HTTP đi trước thân: một luồng đã gửi 200 thì không đổi được
+// sang mã khác, nên máy chủ báo mã từ 400 trở lên là máy chủ chưa ghi chữ nào
+// cho khách. Hook khung vẫn thấy chữ vì nó chạy trên khung đã dịch TRƯỚC khi
+// máy chủ quyết định ghi. Đo ngày 2026-09-25: 54 lượt chốt "đứt sau khi đã có
+// chữ" mang mã 400, 408, 500 hoặc 502, đã thu 11.186.440 micro; 26 lượt còn
+// log gốc đều cho thấy khách nhận 502 và 0 ký tự, trong khi phía nhà cung cấp
+// đã gửi 482 tới 2.801 ký tự rồi đứt ở một khung hỏng.
+func clientGotError(in finalInput) bool { return in.HTTPStatus >= 400 }
 
 // hostArrived đánh thức request đang chờ bản ghi thành công của nó.
 func (e *Engine) hostArrived(requestID string) {
@@ -183,6 +194,9 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	}
 	if modelNote != "" {
 		result.Note = joinNote(result.Note, modelNote)
+	}
+	if clientGotError(in) {
+		result.RealOutput = false
 	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,
