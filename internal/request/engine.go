@@ -18,6 +18,7 @@ package request
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -129,6 +130,9 @@ type Engine struct {
 	waiters sync.Map
 	// pending đếm các lượt chốt đang chờ, để lúc tắt plugin chốt nốt chúng.
 	pending sync.WaitGroup
+	// closing bật khi plugin bắt đầu tắt, xem Flush. Từ lúc ấy máy chủ đang
+	// dừng và huỷ mọi request còn chạy, nên một lượt "huỷ" là do chính hệ này.
+	closing atomic.Bool
 }
 
 // flow là bộ gom số liệu trong bộ nhớ của một request đang chạy.
@@ -139,7 +143,9 @@ type Engine struct {
 type flow struct {
 	mu sync.Mutex
 
-	RequestID     string
+	RequestID string
+	// TraceID là mã request HTTP gốc máy chủ gán, xem lookupByTrace.
+	TraceID       string
 	KeyID         string
 	UserID        string
 	Kind          string
@@ -219,6 +225,33 @@ func (e *Engine) lookup(requestID string) (*flow, bool) {
 }
 
 func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
+
+// lookupByTrace tìm request đang chạy theo mã request HTTP gốc.
+//
+// Combo của model-router là model do một plugin phục vụ: máy chủ gọi hook
+// "đã chọn credential" của request gốc TRƯỚC khi có credential nào, rồi plugin
+// ấy chạy lại request cho model đích dưới một mã request MỚI. Credential thật vì
+// thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: 6 trên 6
+// request combo không có credential, và cả 3 dòng chốt combo tính hệ số 1 thay
+// vì 7,5 của hermesgate. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
+// ghi mức dùng của nó mang.
+//
+// Mã gốc là bộ đếm đếm lại mỗi lần máy chủ khởi động, và bộ nhớ này cũng chết
+// theo mỗi lần ấy, nên trong bộ nhớ không có hai request cùng mã.
+func (e *Engine) lookupByTrace(traceID string) (*flow, bool) {
+	if traceID == "" {
+		return nil, false
+	}
+	var found *flow
+	e.flows.Range(func(_, v any) bool {
+		if f, ok := v.(*flow); ok && f.TraceID == traceID {
+			found = f
+			return false
+		}
+		return true
+	})
+	return found, found != nil
+}
 
 // NoteSchedulerRefusal gắn mã từ chối vào ĐÚNG request, theo mã request.
 //

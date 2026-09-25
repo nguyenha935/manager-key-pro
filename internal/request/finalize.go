@@ -22,6 +22,9 @@ type finalInput struct {
 	Body       string
 }
 
+// noteRestartCut là ghi chú của dòng chốt bị cắt vì tiến trình tắt giữa chừng.
+const noteRestartCut = "tiến trình tắt khi request đang chạy; lỗi hệ thống nên không thu"
+
 // flushLimit là thời gian tối đa lúc tắt plugin chờ các lượt chốt đang dở.
 // Gấp đôi busy_timeout của kết nối: một lượt chốt kẹt khoá lâu hơn thế là đã
 // hỏng, và giữ tiến trình máy chủ lại chờ nó không cứu được gì.
@@ -63,8 +66,9 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		f.mu.Unlock()
 		return
 	}
-	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ.
-	if clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput()) {
+	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ. Đang tắt thì cũng
+	// chốt ngay: tiến trình sắp dừng, không còn ai chờ được bản ghi.
+	if e.closing.Load() || clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput()) {
 		f.mu.Unlock()
 		e.settle(f, in)
 		return
@@ -131,7 +135,11 @@ func (e *Engine) servedAttemptLinked(requestID string) bool {
 // Flush chốt ngay mọi request đang chờ bản ghi rồi đợi chúng chốt xong, tối đa
 // flushLimit. Gọi lúc tắt plugin: request đang chờ mà tiến trình dừng thì bộ
 // gom số liệu chết theo, và lần khởi động sau chỉ hoàn nguyên được nó.
+//
+// Bật cờ closing TRƯỚC khi đánh thức, để lượt chốt nào chạy từ đây biết máy
+// chủ đang tắt; xem restartCut trong settle.
 func (e *Engine) Flush() {
+	e.closing.Store(true)
 	e.waiters.Range(func(k, _ any) bool {
 		if id, ok := k.(string); ok {
 			e.hostArrived(id)
@@ -166,8 +174,25 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// trước khi mở giao dịch, cùng lý do với hệ số giá bên dưới.
 	att, hasAtt := e.servedAttempt(f.RequestID)
 	model, price, modelNote := e.realModel(f, att, hasAtt)
+	// Chưa biết credential mà lượt đã phục vụ thì biết: lấy của nó, TRƯỚC mọi
+	// thứ đọc nhà cung cấp bên dưới (quy ước token, hệ số giá, dòng chốt). Đây
+	// là lưới đỡ cho combo khi hook chọn credential không về tới request gốc,
+	// xem lookupByTrace; thiếu nó thì hệ số của nhà cung cấp và credential bị
+	// bỏ qua, và dòng chốt không nói được lượt ấy đi qua đâu.
+	if f.SelectedAuthID == "" && hasAtt && att.In.AuthID != "" {
+		f.SelectedAuthID = att.In.AuthID
+		f.Provider = e.providerOf(att.In.AuthID)
+		f.AuthLabel, f.AuthBaseURL = e.authFacts(att.In.AuthID)
+	}
 
 	ratio := tokens.RatioFor(f.SourceFormat, model)
+	// Số máy chủ tự đếm ở khung mở đầu: chỉ có nghĩa với luồng đã dịch sang
+	// định dạng Claude. Ghi lại để học hệ số, và tra hệ số đã học cho model.
+	serverCount := int64(0)
+	if tokens.OpeningIsServerCount(f.SourceFormat, f.Provider) {
+		serverCount = f.Usage.OpeningInput
+	}
+	openingFactor, _ := tokens.OpeningFactorFor(model)
 	result := tokens.Reconcile(tokens.ReconcileInput{
 		Usage:           f.Usage,
 		ServedChars:     f.ServedChars,
@@ -180,7 +205,8 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		// Tỷ lệ quy đổi ĐO ĐƯỢC từ dữ liệu của chính hệ, không còn là một hằng
 		// 4,0 chung cho mọi model và mọi ngôn ngữ. Đọc từ bộ nhớ chứ không hỏi
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
-		Ratio: ratio,
+		Ratio:         ratio,
+		OpeningFactor: openingFactor,
 	})
 	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
 	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là
@@ -198,6 +224,17 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if clientGotError(in) {
 		result.RealOutput = false
 	}
+	// BỊ CẮT VÌ CHÍNH TIẾN TRÌNH ĐANG TẮT: lỗi hệ thống, không thu gì, kể cả
+	// chiều vào. Máy chủ gửi cùng một nhãn "canceled" cho khách tự ngắt và cho
+	// lúc chính nó dừng, nên chỉ cờ closing phân biệt được hai ca. Đo ngày
+	// 2026-09-25 trên 95 lần máy chủ dừng: 122 request đang chạy được đóng lúc
+	// khởi động lại với 0 đồng, còn 4 request bị thu 6.776.208 micro chỉ vì báo
+	// kết thúc của chúng tới kịp trước khi plugin tắt.
+	restartCut := e.closing.Load() && in.Host == outcome.HostCanceled
+	if restartCut {
+		result.RealOutput = false
+		result.Note = joinNote(result.Note, noteRestartCut)
+	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,
 		HTTPStatus:    in.HTTPStatus,
@@ -205,6 +242,10 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		PluginRefusal: f.SchedulerRefusal,
 		RealOutput:    result.RealOutput,
 	})
+	if restartCut {
+		verdict = outcome.Verdict{Outcome: outcome.Failed, Code: outcome.CodePluginRestarted,
+			Detail: verdict.Detail}
+	}
 
 	// Ba loại dòng chốt, và chúng nói đúng ba chuyện khác nhau:
 	//   served      đã phục vụ và thành công
@@ -282,6 +323,15 @@ func (e *Engine) settle(f *flow, in finalInput) {
 			return errStamp
 		}
 
+		if serverCount > 0 {
+			if _, errCount := tx.Exec(`
+				INSERT INTO request_opening_counts (request_id, opening_input) VALUES (?, ?)
+				ON CONFLICT(request_id) DO UPDATE SET opening_input = excluded.opening_input`,
+				f.RequestID, serverCount); errCount != nil {
+				return fmt.Errorf("ghi số máy chủ tự đếm: %w", errCount)
+			}
+		}
+
 		if f.LogMode == "full" {
 			body := in.Body
 			if body == "" {
@@ -332,8 +382,8 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	e.claimOrphanAttempt(f.RequestID, f.KeyID, f.SelectedAuthID, at)
 
 	// Request vừa hoàn nguyên mà đã có lượt gọi nhà cung cấp xử lý: chốt chiều
-	// vào của lượt ấy. Xem settleConsumed.
-	if kind == money.KindReleased {
+	// vào của lượt ấy. Xem settleConsumed. Bị cắt vì tiến trình tắt thì không.
+	if kind == money.KindReleased && !restartCut {
 		e.consumeLinked(f.RequestID, in.By)
 	}
 

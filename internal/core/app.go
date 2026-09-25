@@ -396,8 +396,9 @@ func (a *App) measureRatios() {
 		return
 	}
 	log.Printf("[mkp] tỷ lệ token: %.2f ký tự một token vào, %.2f ra, "+
-		"%d model có bản riêng, %d định dạng có bản riêng",
-		state.Global.Input, state.Global.Output, len(state.ByModel), len(state.ByFormat))
+		"%d model có bản riêng, %d định dạng có bản riêng, %d model có hệ số khung mở đầu",
+		state.Global.Input, state.Global.Output, len(state.ByModel), len(state.ByFormat),
+		len(state.OpeningFactors))
 }
 
 // hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.

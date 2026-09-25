@@ -79,6 +79,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	kichCo := tokens.MeasureBody(in.Body)
 	f := &flow{
 		RequestID:     in.RequestID,
+		TraceID:       in.TraceID,
 		KeyID:         key.ID,
 		UserID:        key.UserID,
 		Kind:          kind,

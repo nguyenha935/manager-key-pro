@@ -84,8 +84,8 @@ const (
 	CodeUpstreamRejected    Code = "upstream_rejected"
 	// CodeNoOutput: máy chủ báo xong nhưng không khung nào mang chữ.
 	CodeNoOutput Code = "no_output"
-	// CodePluginRestarted: tiến trình chết giữa chừng, request được đóng lại ở
-	// lần khởi động sau.
+	// CodePluginRestarted: tiến trình dừng giữa chừng. Request được đóng lúc
+	// tắt, hoặc ở lần khởi động sau nếu không kịp; cả hai đều không thu.
 	CodePluginRestarted Code = "plugin_restarted"
 )
 

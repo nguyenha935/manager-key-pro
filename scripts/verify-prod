@@ -289,6 +289,46 @@ info "dòng combo chốt khi chưa có bản ghi" \
 info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có giá" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE token_note LIKE '%model đã phục vụ chưa có giá%' AND settled_at >= $SINCE;"
+# CREDENTIAL CỦA DÒNG CÓ TIỀN. Hệ số giá của nhà cung cấp và credential đọc
+# theo credential đã phục vụ, nên dòng thu tiền mà không biết credential là dòng
+# đã bỏ hai tầng giá vốn. Đo ngày 2026-09-25 trước bản sửa: 6 trên 6 request
+# combo thiếu credential, dòng chốt hệ số 1 thay vì 7,5. Khác 0 sau bản sửa
+# nghĩa là hook chọn credential của lượt chạy lại không về tới request gốc VÀ
+# lượt ấy không có bản ghi nào để lấy credential.
+check "dòng có tiền mà thiếu credential" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind IN ('served', 'interrupted', 'consumed_no_output') AND cost_micro > 0
+	    AND auth_id = '' AND settled_at >= $SINCE;"
+# Luồng dừng trước khung usage cuối: số token vào ở khung mở đầu là số máy chủ
+# tự đếm, không phải lời khai. Chiều vào lấy số ấy nhân hệ số hiệu chỉnh của
+# model khi đã học được, không thì số tự đếm của plugin. Đo lúc thêm: 14 luồng
+# trong log gốc, 0 luồng có lời khai chiều vào từ nhà cung cấp.
+info "luồng dừng trước khung usage cuối: nhân hệ số / số tự đếm" \
+	"SELECT (SELECT COUNT(*) FROM settlements
+	           WHERE token_note LIKE '%khung mở đầu là số máy chủ tự đếm; đã nhân hệ số%'
+	             AND settled_at >= $SINCE)
+	        || ' / ' || (SELECT COUNT(*) FROM settlements
+	           WHERE token_note LIKE '%khung mở đầu là số máy chủ tự đếm; đã dùng số tự đếm%'
+	             AND settled_at >= $SINCE);"
+# Mẫu học hệ số: luồng đã dịch có số máy chủ đếm. Hệ số chỉ có từ 30 mẫu một
+# model, và chỉ được đo lại lúc khởi động.
+if bang_co request_opening_counts; then
+	info "luồng đã dịch có số máy chủ đếm, theo model" \
+		"SELECT group_concat(m || ' ' || n, ', ') FROM (
+		   SELECT s.model AS m, COUNT(*) AS n FROM request_opening_counts o
+		     JOIN settlements s ON s.request_id = o.request_id AND s.attempt_key = 'served'
+		    WHERE s.settled_at >= $SINCE GROUP BY 1 ORDER BY 2 DESC LIMIT 8);"
+fi
+# Request bị cắt vì tiến trình tắt: đóng ngay lúc tắt, hoặc ở lần khởi động
+# sau nếu không kịp. Cả hai đều không thu.
+info "request cắt vì tiến trình tắt: lúc tắt / lúc khởi động" \
+	"SELECT (SELECT COUNT(*) FROM requests WHERE error_code = 'plugin_restarted'
+	           AND finalized_by <> 'boot' AND finalized_at >= $SINCE)
+	        || ' / ' || (SELECT COUNT(*) FROM requests WHERE error_code = 'plugin_restarted'
+	           AND finalized_by = 'boot' AND finalized_at >= $SINCE);"
+check "request cắt vì tiến trình tắt mà vẫn thu" \
+	"SELECT COUNT(*) FROM request_view WHERE error_code = 'plugin_restarted'
+	    AND cost_micro <> 0 AND finalized_at >= $SINCE;"
 # Tổng chiều vào lấy theo bản ghi khi khung phản hồi khai thiếu. Đo lúc thêm:
 # 6 trên 437 dòng, cả 6 của một nhà cung cấp gửi hai khung usage.
 info "dòng lấy tổng vào theo bản ghi, theo nhà cung cấp" \

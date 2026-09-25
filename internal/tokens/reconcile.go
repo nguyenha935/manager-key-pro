@@ -1,6 +1,11 @@
 package tokens
 
-import "strconv"
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
 
 // Hai hằng số dưới đây là toàn bộ phần "đoán" còn lại của hệ thống. Tỷ lệ quy
 // đổi ký tự sang token đã chuyển sang ratio.go, nơi nó được ĐO chứ không đoán.
@@ -72,6 +77,10 @@ type ReconcileInput struct {
 	// Truyền VÀO chứ không tự tra: gói này là hàm thuần, và giữ nó thuần là lý
 	// do nó kiểm được bằng khung mẫu thật. Người gọi biết tra tỷ lệ ở đâu.
 	Ratio Ratios
+	// OpeningFactor là hệ số hiệu chỉnh số máy chủ tự đếm ở khung mở đầu cho
+	// model đã phục vụ, xem OpeningFactorFor. Để trống thì luồng bị cắt trước
+	// khung usage cuối dùng số tự đếm của plugin.
+	OpeningFactor OpeningFactor
 }
 
 // Result là kết quả hợp nhất.
@@ -140,6 +149,12 @@ const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt xa lượng ch�
 // trong Reconcile.
 const NoteInputVang = "nhà cung cấp không khai token vào, đã ước lượng từ độ dài yêu cầu"
 
+// NoteInputMoDau là ghi chú của luồng đã dịch sang định dạng Claude mà dừng
+// trước khung usage cuối: số token vào duy nhất có là số máy chủ tự đếm ở khung
+// mở đầu, không phải lời khai. Phần sau của ghi chú nói con số đã dùng: số ấy
+// nhân hệ số hiệu chỉnh của model, hoặc số tự đếm của plugin.
+const NoteInputMoDau = "luồng dừng trước khung usage cuối; token vào ở khung mở đầu là số máy chủ tự đếm"
+
 // minCharsPerOutputTokenSan là sàn của NoteOutputVuotSan, nghịch đảo viết ra
 // mặt để phép so là phép nhân số nguyên chứ không phải phép chia dấu phẩy động.
 // 0,05 ký tự một token, tức khai vượt hai mươi lần.
@@ -206,7 +221,33 @@ func Reconcile(in ReconcileInput) Result {
 	// vế này thì nhà cung cấp chỉ khai token ra làm chiều vào của lượt ấy miễn
 	// phí. Đo ngày 2026-09-25: 0 trên 21.250 dòng chốt có tổng vào bằng 0 mà
 	// token ra khác 0.
-	if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
+	// SỐ Ở KHUNG MỞ ĐẦU CỦA LUỒNG ĐÃ DỊCH KHÔNG PHẢI LỜI KHAI. Máy chủ đếm thân
+	// request bằng tiktoken o200k rồi ghi vào message_start cho mọi luồng trình
+	// khách Claude đi qua nhà cung cấp không phải Claude
+	// (helps/claude_input_tokens.go). Luồng chạy trọn thì khung cuối khai lại và
+	// thay nó; quét toàn bộ log gốc ngày 2026-09-25: 4.263 trên 4.263 luồng như
+	// vậy có khung sau khai lại. Chỉ luồng bị cắt trước khung cuối (12 luồng) còn
+	// giữ nó, và bản trước chốt nó như lời khai: request 7485eb4c thu 711.505
+	// token vào cho 67 ký tự đã gửi. Thứ tự đúng là lời khai trước, không có lời
+	// khai thì số tự đếm của plugin.
+	//
+	// Có hệ số hiệu chỉnh của model thì dùng số máy chủ đếm nhân hệ số, cộng
+	// token ảnh vì máy chủ bỏ qua khối ảnh khi đếm. Xem OpeningFactor.
+	if in.Usage.InputFromOpening && OpeningIsServerCount(in.SourceFormat, in.Provider) &&
+		(in.RequestChars > 0 || in.RequestBytes > 0) {
+		raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0
+		if f := in.OpeningFactor; f.Usable() && in.Usage.OpeningInput > 0 {
+			raw.Input = int64(math.Round(float64(in.Usage.OpeningInput)*f.Value)) + in.ImageTokens
+			note = fmt.Sprintf("%s; đã nhân hệ số hiệu chỉnh %.3f của model (%d mẫu)",
+				NoteInputMoDau, f.Value, f.Samples)
+			if in.ImageTokens > 0 {
+				note += "; gồm " + strconv.FormatInt(in.ImageTokens, 10) + " token ảnh ước lượng"
+			}
+		} else {
+			raw.Input = estimateInput(in)
+			note = NoteInputMoDau + "; đã dùng số tự đếm; " + in.noteVao()
+		}
+	} else if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
 		raw.Input = estimateInput(in)
 		raw.Total = 0
 		note = NoteInputVang + "; " + in.noteVao()
@@ -330,6 +371,27 @@ func Reconcile(in ReconcileInput) Result {
 		note += ghiChu
 	}
 	return Result{Shape: shape, Source: source, Note: note, RealOutput: realOutput}
+}
+
+// OpeningIsServerCount nói số token vào ở khung message_start là số máy chủ tự
+// đếm: trình khách nói định dạng Claude mà nhà cung cấp đã phục vụ không phải
+// Claude. Nhà cung cấp Claude tự gửi khung ấy, và con số ấy là lời khai thật.
+//
+// Không biết nhà cung cấp thì KHÔNG kết luận gì: không có bằng chứng con số ấy
+// là của máy chủ. Trên bản chạy thật, request có khung mà không có nhà cung cấp
+// chỉ là combo chưa về được credential, và settle điền credential từ lượt gọi
+// đã phục vụ trước khi hỏi hàm này.
+func OpeningIsServerCount(sourceFormat, provider string) bool {
+	switch normalizeFormat(sourceFormat) {
+	case "claude", "anthropic":
+	default:
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "", "claude", "anthropic", "kiro":
+		return false
+	}
+	return true
 }
 
 // inputPlausible kiểm tỷ lệ độ dài thân trên số token vào.

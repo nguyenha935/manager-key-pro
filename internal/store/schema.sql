@@ -589,6 +589,17 @@ CREATE TABLE IF NOT EXISTS request_attachments (
     image_tokens     INTEGER NOT NULL DEFAULT 0
 );
 
+-- Số token vào máy chủ TỰ ĐẾM ở khung message_start (tiktoken o200k, bỏ qua
+-- ảnh), chỉ ghi cho luồng máy chủ dịch sang định dạng Claude từ nhà cung cấp
+-- không phải Claude. Bảng riêng cùng lý do với attempt_links.
+--   Luồng chạy trọn cho cặp số máy chủ đếm và lời khai cuối; phép đo lấy trung
+--   vị của lời khai chia số đếm theo từng model làm hệ số hiệu chỉnh cho luồng
+--   bị cắt trước khung usage cuối. Xem tokens.OpeningFactor.
+CREATE TABLE IF NOT EXISTS request_opening_counts (
+    request_id    TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    opening_input INTEGER NOT NULL
+);
+
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
 -- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó

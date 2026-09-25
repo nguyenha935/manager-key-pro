@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
@@ -37,17 +38,24 @@ const (
 // Lỗi đọc không nổi lên: thiếu bản đo chỉ có nghĩa là dùng mặc định, không có
 // nghĩa là hệ hỏng.
 func LoadRatios(db *store.DB) {
+	if state, ok := readRatioState(db); ok {
+		tokens.SetState(state)
+	}
+}
+
+// readRatioState đọc bản đo đã lưu. Không có hoặc hỏng thì trả false.
+func readRatioState(db *store.DB) (tokens.State, bool) {
 	var raw string
 	if err := db.SQL().QueryRow(
 		`SELECT value FROM settings WHERE key = ?`, SettingTokenRatio).Scan(&raw); err != nil {
-		return
+		return tokens.State{}, false
 	}
 	var state tokens.State
 	if err := json.Unmarshal([]byte(raw), &state); err != nil {
 		log.Printf("[mkp] bản đo tỷ lệ token hỏng, dùng mặc định: %v", err)
-		return
+		return tokens.State{}, false
 	}
-	tokens.SetState(state)
+	return state, true
 }
 
 // mẫu một lượt: tỷ lệ ký tự trên token của chính lượt đó.
@@ -88,7 +96,31 @@ type ratioSample struct {
 // dạng sai, nên đo trên chúng là học lại chính cái sai. Loại bằng cách so
 // convention đã ghi với quy ước mà khung đã dịch PHẢI mang
 // (tokens.ExpectedConvention: định dạng trình khách trước, nhà cung cấp sau).
+//
+// KHOÁ KHÔNG ĐỦ MẪU GIỮ SỐ ĐO CỦA LẦN TRƯỚC. Bản đo dựng lại từ đầu mỗi lần
+// khởi động, trên chính các dòng chốt đang có, nên xoá lịch sử (Cậu chốt xoá
+// log cũ ngày 2026-09-26) làm lần đo sau chỉ còn vài dòng, và bản trước sẽ ghi
+// đè bộ tỷ lệ đo trên hơn hai vạn dòng bằng hằng số mặc định. Không đủ mẫu là
+// không có thông tin mới, không phải thông tin rằng số cũ sai. Khoá nào lần này
+// đủ mẫu thì số mới thay số cũ như trước; khoá đủ mẫu mà bị loại vì tản thì
+// cũng không giữ số cũ.
 func MeasureRatios(db *store.DB) (tokens.State, error) {
+	prev, ok := readRatioState(db)
+	if !ok {
+		return measureRatios(db, 0, nil)
+	}
+	return measureRatios(db, 0, &prev)
+}
+
+// MeasureRatiosBefore là MeasureRatios chỉ trên dòng chốt TRƯỚC mốc before
+// (mili giây); 0 là mọi dòng. Dùng để đo độ chuẩn của số tự đếm trên dữ liệu nó
+// chưa học, xem cmd/estcheck. Không giữ số đo của lần trước: bản đã lưu học cả
+// trên dữ liệu sau mốc, và giữ nó là cho phép đo chấm điểm chính nó.
+func MeasureRatiosBefore(db *store.DB, before int64) (tokens.State, error) {
+	return measureRatios(db, before, nil)
+}
+
+func measureRatios(db *store.DB, before int64, prev *tokens.State) (tokens.State, error) {
 	rows, err := db.SQL().Query(`
 		SELECT COALESCE(s.model, ''), COALESCE(r.source_format, ''),
 		       COALESCE(s.provider, ''), COALESCE(s.convention, ''),
@@ -97,7 +129,8 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		       COALESCE(a.attachment_chars, 0)
 		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
 		  LEFT JOIN request_attachments a ON a.request_id = r.request_id
-		 WHERE s.token_source = 'upstream' AND s.kind <> 'released'`)
+		 WHERE s.token_source = 'upstream' AND s.kind <> 'released'
+		   AND (? = 0 OR s.settled_at < ?)`, before, before)
 	if err != nil {
 		return tokens.State{}, fmt.Errorf("đọc dữ liệu đo tỷ lệ: %w", err)
 	}
@@ -175,21 +208,29 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 	}
 
 	state := tokens.State{
-		Global:   tokens.DefaultRatios(),
-		ByFormat: map[string]tokens.Ratios{},
-		ByModel:  map[string]tokens.Ratios{},
-		Samples:  map[string]int64{},
-		At:       store.Now(),
+		Global:         tokens.DefaultRatios(),
+		ByFormat:       map[string]tokens.Ratios{},
+		ByModel:        map[string]tokens.Ratios{},
+		Samples:        map[string]int64{},
+		OpeningFactors: map[string]tokens.OpeningFactor{},
+		At:             store.Now(),
 	}
+	kept := 0
 
 	// Bản chung: mọi lượt gộp lại, làm lưới đỡ cho model chưa đủ mẫu.
 	if r, n, ok := medianOf(vao, ratioGlobalRows, false); ok {
 		state.Global.Input = r
 		state.Samples["vào"] = n
+	} else if prev != nil && prev.Samples["vào"] > 0 {
+		state.Global.Input, state.Samples["vào"] = prev.Global.Input, prev.Samples["vào"]
+		kept++
 	}
 	if r, n, ok := medianOf(ra, ratioGlobalRows, false); ok {
 		state.Global.Output = r
 		state.Samples["ra"] = n
+	} else if prev != nil && prev.Samples["ra"] > 0 {
+		state.Global.Output, state.Samples["ra"] = prev.Global.Output, prev.Samples["ra"]
+		kept++
 	}
 	if state.Samples["vào"] > 0 || state.Samples["ra"] > 0 {
 		state.Global.Source = "trung vị toàn hệ"
@@ -249,6 +290,13 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		}
 		state.ByFormat[format] = r
 		state.Samples["định dạng "+format] = n
+	}
+	if prev != nil {
+		kept += keepEarlier(state.ByFormat, prev.ByFormat, func(format string) bool {
+			return len(inByFormat[format]) >= minRatioRows || len(outByFormat[format]) >= minRatioRows
+		}, func(format string) {
+			state.Samples["định dạng "+format] = prev.Samples["định dạng "+format]
+		})
 	}
 
 	// Bản theo từng cặp model và định dạng.
@@ -311,12 +359,88 @@ func MeasureRatios(db *store.DB) (tokens.State, error) {
 		state.ByModel[key] = r
 		state.Samples[key] = n
 	}
+	if prev != nil {
+		kept += keepEarlier(state.ByModel, prev.ByModel, func(key string) bool {
+			return len(inByKey[key]) >= minRatioRows || len(outByKey[key]) >= minRatioRows
+		}, func(key string) { state.Samples[key] = prev.Samples[key] })
+	}
+
+	// Hệ số hiệu chỉnh số máy chủ tự đếm ở khung mở đầu, theo từng model.
+	heSo, errFactor := measureOpeningFactors(db, before)
+	if errFactor != nil {
+		return tokens.State{}, errFactor
+	}
+	byModel := groupBy(heSo)
+	for model, list := range byModel {
+		if v, n, ok := medianOf(list, minRatioRows, true); ok {
+			state.OpeningFactors[model] = tokens.OpeningFactor{Value: v, Samples: n}
+		}
+	}
+	if prev != nil {
+		kept += keepEarlier(state.OpeningFactors, prev.OpeningFactors, func(model string) bool {
+			return len(byModel[model]) >= minRatioRows
+		}, func(string) {})
+	}
+	if kept > 0 {
+		log.Printf("[mkp] bản đo tỷ lệ: giữ %d khoá của lần đo trước vì lần này không đủ mẫu", kept)
+	}
 
 	if errSave := saveRatioState(db, state); errSave != nil {
 		return state, errSave
 	}
 	tokens.SetState(state)
 	return state, nil
+}
+
+// measureOpeningFactors đọc mẫu của hệ số hiệu chỉnh: lời khai chiều vào cuối
+// chia số máy chủ tự đếm ở khung mở đầu, trên luồng đã dịch chạy trọn.
+//
+// Bỏ thân có đính kèm: máy chủ bỏ qua khối ảnh khi đếm còn lời khai gồm cả
+// token ảnh, nên tỷ số của chúng là tỷ số của chữ trộn với công thức ảnh. Chỉ
+// lấy dòng chốt của chính luồng (attempt_key served) có lời khai; luồng bị cắt
+// mang nguồn ước lượng nên tự rơi ra.
+func measureOpeningFactors(db *store.DB, before int64) ([]ratioSample, error) {
+	rows, err := db.SQL().Query(`
+		SELECT COALESCE(s.model, ''), o.opening_input,
+		       s.uncached_input + s.cache_read + s.cache_write
+		  FROM settlements s JOIN request_opening_counts o ON o.request_id = s.request_id
+		 WHERE s.token_source = 'upstream' AND s.kind <> 'released' AND s.attempt_key = ?
+		   AND NOT EXISTS (SELECT 1 FROM request_attachments a WHERE a.request_id = s.request_id)
+		   AND (? = 0 OR s.settled_at < ?)`, money.AttemptKeyServed, before, before)
+	if err != nil {
+		return nil, fmt.Errorf("đọc dữ liệu đo hệ số khung mở đầu: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ratioSample
+	for rows.Next() {
+		var model string
+		var opening, declared int64
+		if rows.Scan(&model, &opening, &declared) != nil || model == "" || opening <= 0 || declared <= 0 {
+			continue
+		}
+		if r := float64(declared) / float64(opening); tokens.FactorPlausible(r) {
+			out = append(out, ratioSample{key: model, ratio: r, toks: declared})
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt dữ liệu đo hệ số khung mở đầu: %w", errRows)
+	}
+	return out, nil
+}
+
+// keepEarlier chép sang bản đo mới các khoá của bản trước mà lần đo này không
+// có và không đủ mẫu để nói lại, rồi trả số khoá đã chép. Xem MeasureRatios.
+func keepEarlier[V any](dst, prev map[string]V, enough func(key string) bool, onKeep func(key string)) int {
+	n := 0
+	for k, v := range prev {
+		if _, ok := dst[k]; ok || enough(k) {
+			continue
+		}
+		dst[k] = v
+		onKeep(k)
+		n++
+	}
+	return n
 }
 
 // groupByFormat gom mẫu theo ĐỊNH DẠNG, cắt lấy nửa sau của khoá "model|định

@@ -31,7 +31,10 @@ import (
 //	1  quy ước theo biểu diễn đang đọc; tổng vào bằng 0 được ước lượng; token
 //	   ảnh cộng vào phép ước lượng; tỷ lệ chiều vào bỏ thân có đính kèm, chiều
 //	   ra bỏ lượt có suy luận (2026-09-25).
-const CountingVersion = 1
+//	2  luồng đã dịch dừng trước khung usage cuối không lấy số máy chủ tự đếm ở
+//	   khung mở đầu làm lời khai: nhân hệ số hiệu chỉnh của model khi đã học
+//	   được, không thì dùng số tự đếm (2026-09-26).
+const CountingVersion = 2
 
 const (
 	// DefaultInputCharsPerToken và DefaultOutputCharsPerToken là số đo ngày
@@ -161,7 +164,49 @@ type State struct {
 	ByModel map[string]Ratios `json:"by_model,omitempty"`
 	// Samples ghi cỡ mẫu để người đọc biết con số đáng tin tới đâu.
 	Samples map[string]int64 `json:"samples,omitempty"`
-	At      int64            `json:"at"`
+	// OpeningFactors là hệ số hiệu chỉnh số máy chủ tự đếm ở khung mở đầu, khoá
+	// theo model đã phục vụ; xem OpeningFactor.
+	OpeningFactors map[string]OpeningFactor `json:"opening_factors,omitempty"`
+	At             int64                    `json:"at"`
+}
+
+// OpeningFactor là trung vị của lời khai chiều vào cuối chia số máy chủ tự đếm
+// ở khung mở đầu, học trên luồng đã dịch chạy trọn của một model.
+//
+// VÌ SAO NHÂN MÀ KHÔNG DÙNG THẲNG SỐ MÁY CHỦ ĐẾM. Máy chủ đếm bằng tiktoken
+// o200k, không phải bộ tách từ của model đã phục vụ, và bỏ qua khối ảnh. Đo
+// trên log gốc ngày 2026-09-26: 3.196 luồng đã dịch, bỏ 387 luồng có đính kèm,
+// học trên nửa đầu và thử trên 1.398 luồng nửa sau. Số thô nằm trong khoảng
+// 10% của lời khai ở 52,9% luồng và tổng lệch +19,9%; nhân hệ số của model thì
+// 81,4% và tổng lệch -7,1%. Hệ số lệch hẳn nhau giữa các model, từ 0,725 tới
+// 1,013, nên một hệ số chung không dùng được.
+type OpeningFactor struct {
+	Value   float64 `json:"value"`
+	Samples int64   `json:"samples"`
+}
+
+// Khoảng tin được của một hệ số hiệu chỉnh. Hệ số đo được nằm trong 0,725 tới
+// 1,013; ngoài khoảng dưới đây là hai bộ tách từ không cùng một ngôn ngữ, hoặc
+// dữ liệu hỏng.
+const (
+	minOpeningFactor = 0.25
+	maxOpeningFactor = 4.0
+)
+
+// Usable nói hệ số có dùng được không.
+func (f OpeningFactor) Usable() bool { return f.Samples > 0 && FactorPlausible(f.Value) }
+
+// FactorPlausible nói một tỷ số lời khai trên số máy chủ đếm có nằm trong khoảng
+// tin được không, để phép đo hỏi được câu mà phép đọc hỏi; cùng lý do với
+// RatioUsable.
+func FactorPlausible(v float64) bool { return v >= minOpeningFactor && v <= maxOpeningFactor }
+
+// OpeningFactorFor trả hệ số hiệu chỉnh của một model, nếu đã học được.
+func OpeningFactorFor(model string) (OpeningFactor, bool) {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	f, ok := measured.OpeningFactors[model]
+	return f, ok && f.Usable()
 }
 
 // Bản đo giữ trong bộ nhớ, để đường chốt tiền không phải đọc cơ sở dữ liệu mỗi
@@ -179,6 +224,11 @@ func SetState(s State) {
 	}
 	for k, v := range s.ByModel {
 		s.ByModel[k] = v.Normalized()
+	}
+	for k, v := range s.OpeningFactors {
+		if !v.Usable() {
+			delete(s.OpeningFactors, k)
+		}
 	}
 	stateMu.Lock()
 	measured = s

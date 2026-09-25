@@ -18,8 +18,11 @@ import (
 // chạy đúng một lần lúc khởi động, chỉ đụng những hàng mà tiến trình cũ chết
 // giữa chừng để lại, và không bao giờ chạy lại. Bộ gom số liệu của chúng nằm
 // trong bộ nhớ của tiến trình đã chết, nên phần đã phục vụ không dựng lại
-// được: chúng được hoàn nguyên phần giữ chỗ và nói rõ lý do, rồi chiều vào của
-// lượt gọi đã xử lý (nếu có) được chốt riêng, xem consumeLinked.
+// được: chúng được hoàn nguyên phần giữ chỗ và nói rõ lý do.
+//
+// KHÔNG thu chiều vào của lượt gọi đã xử lý như request hoàn nguyên thường:
+// request bị cắt vì tiến trình dừng là lỗi của hệ thống (Cậu chốt ngày
+// 2026-09-25). Cùng luật với lượt chốt trong lúc tắt, xem restartCut.
 //
 // Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một trong hai nằm
 // trên đường đọc màn hình tổng quan và chạy ba giây một lần. Chúng tranh chấp
@@ -83,11 +86,6 @@ func (e *Engine) CloseOrphans() (int, error) {
 			continue
 		}
 		closed++
-		// Bộ gom số liệu đã chết cùng tiến trình cũ, nhưng lượt gọi mà máy chủ
-		// đã báo thì nằm trong cơ sở dữ liệu: nếu nhà cung cấp đã xử lý nó thì
-		// chiều vào vẫn được chốt. Đo lúc thêm: 6 trên 214 request đóng lúc
-		// khởi động có lượt gọi thành công mà host khai token.
-		e.consumeLinked(o.id, ByBoot)
 	}
 	return closed, nil
 }

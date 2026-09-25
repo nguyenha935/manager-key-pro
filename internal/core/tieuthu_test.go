@@ -95,9 +95,11 @@ func TestUpstreamTuChoiVanHoanNguyen(t *testing.T) {
 	}
 }
 
-// TestKhoiDongLaiVanThuChieuVaoDaXuLy: tiến trình chết khi request đang chạy,
-// nhưng lượt gọi máy chủ đã báo nằm trong cơ sở dữ liệu.
-func TestKhoiDongLaiVanThuChieuVaoDaXuLy(t *testing.T) {
+// TestKhoiDongLaiKhongThuChieuVao: tiến trình chết khi request đang chạy, dù
+// lượt gọi máy chủ đã báo nằm trong cơ sở dữ liệu. Request bị cắt vì tiến trình
+// dừng là lỗi hệ thống nên không thu gì (Cậu chốt ngày 2026-09-25). Phép kiểm
+// này trước đây đòi điều ngược lại: thu 3.000 token vào của lượt ấy.
+func TestKhoiDongLaiKhongThuChieuVao(t *testing.T) {
 	h := newHarness(t)
 	h.attachCredit(10_000_000)
 
@@ -115,12 +117,14 @@ func TestKhoiDongLaiVanThuChieuVaoDaXuLy(t *testing.T) {
 		t.Fatalf("đóng request còn treo: %v", err)
 	}
 
-	d, ok := h.dòngTiêuThụ("r43")
-	if !ok || d.uncached != 3000 || d.output != 0 {
-		t.Fatalf("dòng thu %+v (%v), muốn 3000 token vào và 0 ra", d, ok)
+	if d, ok := h.dòngTiêuThụ("r43"); ok {
+		t.Fatalf("còn dòng thu chiều vào %+v cho request bị cắt vì tiến trình dừng", d)
 	}
-	if d.by != request.ByBoot {
-		t.Fatalf("chốt bởi %q, muốn %q", d.by, request.ByBoot)
+	if r := h.requestRow("r43"); r.ErrorCode != "plugin_restarted" || r.FinalizedBy != request.ByBoot {
+		t.Fatalf("hàng request %+v, muốn plugin_restarted chốt bởi %s", r, request.ByBoot)
+	}
+	if n := h.viewCost("r43"); n != 0 {
+		t.Fatalf("chi phí %d micro, muốn 0", n)
 	}
 }
 

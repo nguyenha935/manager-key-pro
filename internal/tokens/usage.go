@@ -56,6 +56,16 @@ type Usage struct {
 
 	HaveInput  bool
 	HaveOutput bool
+
+	// InputFromOpening nói ảnh chụp chiều vào đang giữ lấy từ khung message_start
+	// và chưa khung nào sau đó khai lại. Với luồng máy chủ dịch sang định dạng
+	// Claude từ nhà cung cấp không phải Claude, con số ở khung ấy là số máy chủ
+	// TỰ ĐẾM, không phải lời khai; xem Reconcile.
+	InputFromOpening bool
+	// OpeningInput là token vào của khung message_start, giữ lại kể cả khi khung
+	// sau khai lại. Luồng đã dịch chạy trọn cho cặp số máy chủ đếm và lời khai
+	// cuối, từ đó học hệ số hiệu chỉnh cho luồng bị cắt; xem OpeningFactor.
+	OpeningInput int64
 }
 
 // Any báo đã gom được gì chưa.
@@ -75,12 +85,13 @@ func (u *Usage) Merge(payload string) {
 	if !ok {
 		return
 	}
+	opening := f.Type == "message_start"
 	for _, n := range f.nodesOf() {
-		u.mergeNode(n)
+		u.mergeNode(n, opening)
 	}
 }
 
-func (u *Usage) mergeNode(n node) {
+func (u *Usage) mergeNode(n node, opening bool) {
 	in, cacheRead, cacheWrite, haveIn := n.inputOf()
 	if haveIn {
 		u.HaveInput = true
@@ -92,6 +103,10 @@ func (u *Usage) mergeNode(n node) {
 		if n.InputTokens != nil || n.PromptTokens != nil {
 			if in+cacheRead+cacheWrite > 0 {
 				u.Input, u.CacheRead, u.CacheWrite = in, cacheRead, cacheWrite
+				u.InputFromOpening = opening
+				if opening {
+					u.OpeningInput = in
+				}
 			}
 		} else {
 			u.CacheRead = max64(u.CacheRead, cacheRead)

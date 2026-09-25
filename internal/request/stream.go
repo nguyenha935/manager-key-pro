@@ -28,12 +28,22 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	}
 	f, ok := e.lookup(in.RequestID)
 	if !ok {
-		return noChange, nil
+		// Lượt model-router chạy lại cho model đích của một combo: mã request
+		// lạ, mã request gốc là của request đang chạy. Xem lookupByTrace.
+		if f, ok = e.lookupByTrace(in.TraceID); !ok {
+			return noChange, nil
+		}
 	}
 	authID := metaString(in.Metadata, metaSelectedAuthID)
 	if authID == "" {
 		return noChange, nil
 	}
+	e.noteCredential(f, authID)
+	return noChange, nil
+}
+
+// noteCredential ghi credential đang được thử vào bộ gom và vào hàng request.
+func (e *Engine) noteCredential(f *flow, authID string) {
 	provider := e.providerOf(authID)
 
 	f.mu.Lock()
@@ -58,10 +68,9 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 	if _, err := e.DB.SQL().Exec(
 		`UPDATE requests SET selected_auth_id = ?, auth_label = ?, auth_base_url = ?, auth_provider = ?
 		  WHERE request_id = ? AND finalized_at IS NULL`,
-		authID, label, baseURL, provider, in.RequestID); err != nil {
-		logf("ghi credential đã chọn cho %s: %v", in.RequestID, err)
+		authID, label, baseURL, provider, f.RequestID); err != nil {
+		logf("ghi credential đã chọn cho %s: %v", f.RequestID, err)
 	}
-	return noChange, nil
 }
 
 // providerOf tìm tên nhà cung cấp của một credential.
