@@ -143,7 +143,9 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 	}
 
 	f.mu.Lock()
-	if f.Finalized {
+	// Đã chốt, hoặc đã hẹn chốt và đang chờ bản ghi của máy chủ: số liệu đã
+	// chốt theo khung cuối, khung tới sau không được đổi nó.
+	if f.Finalized || f.Closing {
 		f.mu.Unlock()
 		return noChange, nil
 	}
@@ -199,7 +201,9 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 
 	body := string(in.Body)
 	f.mu.Lock()
-	if f.Finalized {
+	// Đã chốt, hoặc đã hẹn chốt và đang chờ bản ghi của máy chủ: số liệu đã
+	// chốt theo khung cuối, khung tới sau không được đổi nó.
+	if f.Finalized || f.Closing {
 		f.mu.Unlock()
 		return noChange, nil
 	}

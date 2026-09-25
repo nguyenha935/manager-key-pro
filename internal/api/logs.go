@@ -97,6 +97,13 @@ type logRow struct {
 	HostCached int64 `json:"host_cached"`
 	// HostMatched: đã có usage của máy chủ ghép vào request này hay chưa.
 	HostMatched bool `json:"host_matched"`
+	// SentModel là tên gửi nhà cung cấp ở lượt gọi thành công mới nhất.
+	// Nó khác model_resolved khi người vận hành khai một tên gọi khác cho
+	// model ấy trong cấu hình máy chủ; tiền vẫn tính theo model_resolved.
+	SentModel string `json:"sent_model"`
+	// ResponseModel là tên model nhà cung cấp tự khai trong phản hồi của lượt
+	// ấy, rỗng khi không khai hoặc máy chủ cũ hơn v7.3.17.
+	ResponseModel string `json:"response_model"`
 }
 
 // logColumns là danh sách cột đọc từ request_view. Nó nằm ở một chỗ để câu đếm
@@ -120,7 +127,10 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	COALESCE((SELECT t.output FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.total FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
 	COALESCE((SELECT t.cached FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), 0),
-	EXISTS (SELECT 1 FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0)`
+	EXISTS (SELECT 1 FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0),
+	COALESCE((SELECT t.model FROM attempts t WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), ''),
+	COALESCE((SELECT x.response_model FROM attempts t JOIN attempt_traces x ON x.attempt_id = t.id
+	           WHERE t.request_id = v.request_id AND t.failed = 0 ORDER BY t.received_at DESC LIMIT 1), '')`
 
 // logFrom: hàng log đọc từ khung nhìn và KHÔNG nối bảng sống nào. Tên key,
 // tên người dùng, nhãn credential đều là bản chụp nằm sẵn trong hàng, nên xoá
@@ -145,7 +155,8 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.Outcome, &r.ErrorCode, &r.ErrorDetail, &r.HTTPStatus,
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
 		&sourceFormat, &requestChars, &servedChars,
-		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched)
+		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched,
+		&r.SentModel, &r.ResponseModel)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}

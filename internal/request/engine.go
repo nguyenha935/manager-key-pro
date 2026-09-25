@@ -9,13 +9,16 @@
 // hiện trên log, chậm nhất là năm phút, và 1.004 request bị ghi đè số liệu sau
 // khi người vận hành đã nhìn thấy chúng.
 //
-// Chốt tiền xảy ra ở đúng MỘT hàm, Finalize, và ba đường đều có quyền gọi nó:
-// khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết thúc máy chủ báo.
-// Đường nào tới trước thì chốt, hai đường sau thấy đã chốt rồi và lui.
+// Chốt tiền xảy ra ở đúng MỘT hàm, settle, và ba đường đều có quyền gọi nó qua
+// finalize: khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết thúc
+// máy chủ báo. Đường nào tới trước thì chốt, hai đường sau thấy đã chốt rồi và
+// lui. Lượt đã trả chữ thì chờ bản ghi của máy chủ tối đa HostWait trước khi
+// chốt, vì chỉ bản ghi ấy biết model nào đã thật sự phục vụ; xem finalize.
 package request
 
 import (
 	"sync"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
@@ -89,6 +92,15 @@ type Settings interface {
 	TrustedIPHeader() string
 }
 
+// Combos trả lời một tên model có phải combo của plugin model-router trên máy
+// chủ không, và trỏ tới những model nào.
+type Combos interface {
+	// Targets trả các model đích theo thứ tự khai, rỗng khi tên không phải
+	// combo. Không đọc được cấu hình cũng trả rỗng: cổng nhận vẫn chạy như
+	// với một model chưa có giá.
+	Targets(model string) []string
+}
+
 // Engine giữ mọi thứ cần để chạy một request.
 type Engine struct {
 	DB       *store.DB
@@ -96,10 +108,22 @@ type Engine struct {
 	Gate     Gate
 	Served   ServedModels
 	Settings Settings
+	// Combos có thể nil; khi ấy combo được đối xử như mọi tên chưa có giá.
+	Combos Combos
+
+	// HostWait là thời gian tối đa một lượt ĐÃ TRẢ CHỮ chờ bản ghi của máy chủ
+	// trước khi chốt. Bằng 0 là chốt ngay tại nhịp khung cuối, như mọi phép
+	// kiểm dựng Engine trực tiếp giả định. Xem finalize.
+	HostWait time.Duration
 
 	// flows giữ bộ gom số liệu của các request ĐANG chạy, theo mã request.
 	// Hàng bị xoá ngay sau khi giao dịch chốt kết thúc.
 	flows sync.Map
+	// waiters giữ kênh báo "bản ghi thành công đã về" của request đang chờ
+	// chốt, theo mã request.
+	waiters sync.Map
+	// pending đếm các lượt chốt đang chờ, để lúc tắt plugin chốt nốt chúng.
+	pending sync.WaitGroup
 }
 
 // flow là bộ gom số liệu trong bộ nhớ của một request đang chạy.
@@ -160,10 +184,17 @@ type flow struct {
 	// Finalized chặn hai đường cùng chốt. Khoá chính của bảng chốt tiền mới là
 	// phép canh thật; cờ này chỉ để khỏi mở giao dịch một cách vô ích.
 	Finalized bool
+	// Closing nói một đường đã hẹn chốt và đang chờ bản ghi của máy chủ. Khung
+	// và đường chốt tới sau đó bị bỏ như khi đã chốt: số liệu dùng để chốt là
+	// số liệu lúc hẹn, đúng như khi chốt ngay.
+	Closing bool
 
 	RateSnapshot string
 	Multiplier   float64
 	Price        priceSnapshot
+	// ComboTarget là đích combo đã dùng để giữ chỗ, rỗng khi tên gọi không
+	// phải combo. Xem comboPrice.
+	ComboTarget string
 
 	OverflowToWallet bool
 }

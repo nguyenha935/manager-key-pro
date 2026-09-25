@@ -62,6 +62,12 @@ type App struct {
 	mộtLầnVòng sync.Once
 }
 
+// hostRecordWait là thời gian tối đa một lượt đã trả chữ chờ bản ghi của máy
+// chủ trước khi chốt. Đo ngày 2026-09-25 trên 8.456 lượt gọi thành công đã
+// ghép: bản ghi tới sau lúc chốt lâu nhất 430 mili giây, p99,9 là 67. Xem
+// request.Engine.finalize.
+const hostRecordWait = time.Second
+
 // Management là mặt tiếp xúc mà tầng tuyến quản trị cung cấp.
 type Management interface {
 	Registration() ([]byte, error)
@@ -133,6 +139,8 @@ func (a *App) Boot(cfg config.Config) error {
 		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
 		Served:   servedAdapter{db: db},
 		Settings: settingsAdapter{db: db},
+		Combos:   catalog.NewComboSource(cfg.CPAConfigPath),
+		HostWait: hostRecordWait,
 	}
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
@@ -444,10 +452,13 @@ func (a *App) priceSyncIfNewModels(report catalog.Report) {
 	}
 }
 
-// Close đóng cơ sở dữ liệu.
+// Close chốt nốt các request đang chờ bản ghi, rồi đóng cơ sở dữ liệu.
 func (a *App) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.Engine != nil {
+		a.Engine.Flush()
+	}
 	if a.Portal != nil {
 		if err := a.Portal.Close(); err != nil {
 			log.Printf("[mkp] đóng cổng người dùng: %v", err)

@@ -3,6 +3,7 @@ package request
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
@@ -21,24 +22,141 @@ type finalInput struct {
 	Body       string
 }
 
-// finalize là hàm DUY NHẤT chốt một request, và là hàm duy nhất được phép gọi
-// tới cửa tính tiền.
+// flushLimit là thời gian tối đa lúc tắt plugin chờ các lượt chốt đang dở.
+// Gấp đôi busy_timeout của kết nối: một lượt chốt kẹt khoá lâu hơn thế là đã
+// hỏng, và giữ tiến trình máy chủ lại chờ nó không cứu được gì.
+const flushLimit = 10 * time.Second
+
+// finalize là cửa DUY NHẤT dẫn tới settle, hàm chốt một request.
 //
 // Ba đường tới đây: khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết
-// thúc máy chủ báo. Đường nào tới trước thì chốt. Hai đường sau thấy cờ đã chốt
-// và lui ngay; nếu vì tranh chấp mà cả hai cùng vào tới cửa tính tiền thì khoá
-// chính của bảng chốt tiền chặn đường thứ hai lại.
+// thúc máy chủ báo. Đường nào tới trước thì chốt hoặc hẹn chốt. Hai đường sau
+// thấy cờ và lui ngay; nếu vì tranh chấp mà cả hai cùng vào tới cửa tính tiền
+// thì khoá chính của bảng chốt tiền chặn đường thứ hai lại.
+//
+// LƯỢT ĐÃ TRẢ CHỮ CHỜ BẢN GHI CỦA MÁY CHỦ, tối đa HostWait.
+//
+// Khung phản hồi chỉ mang tên người gọi đã gửi, và với combo thì máy chủ còn
+// viết lại tên trong khung thành tên combo. Chỉ bản ghi của máy chủ nói model
+// nào đã thật sự phục vụ. Chốt trước khi bản ghi ấy tới là chốt theo tên đã
+// gọi, và combo không có giá nên lượt ấy miễn phí: đo ngày 2026-09-25 có 119
+// dòng chốt combo 0 đồng.
+//
+// Đo trên 8.456 lượt gọi thành công đã ghép trong 2 ngày: 6.497 bản ghi (77%)
+// tới TRƯỚC lúc chốt, nên lượt ấy vẫn chốt ngay tại nhịp khung cuối. Phần tới
+// sau có p99 là 38 mili giây, p99,9 là 67, lâu nhất 430. Một giây rộng hơn hai
+// lần con số lâu nhất.
+//
+// Chờ trên một luồng riêng chứ không giữ hook lại: máy chủ đợi hook khung cuối
+// xong mới ghi khung ấy cho trình khách, nên giữ hook là cộng thẳng thời gian
+// chờ vào phản hồi.
+//
+// Lượt chưa trả chữ không chờ: nó hoàn nguyên, không thu gì, nên tên model
+// không đổi được đồng nào.
+func (e *Engine) finalize(f *flow, in finalInput) {
+	if e.HostWait <= 0 {
+		e.settle(f, in)
+		return
+	}
+	f.mu.Lock()
+	if f.Finalized || f.Closing {
+		f.mu.Unlock()
+		return
+	}
+	// Đúng điều kiện Reconcile dùng để nói lượt này đã trả chữ.
+	if f.ServedChars <= 0 && !f.Usage.RealOutput() {
+		f.mu.Unlock()
+		e.settle(f, in)
+		return
+	}
+	f.Closing = true
+	f.mu.Unlock()
+
+	// Đăng ký TRƯỚC khi hỏi bản ghi đã tới chưa. Bản ghi tới đúng giữa hai bước
+	// thì hoặc phép hỏi thấy nó, hoặc kênh đã được đóng cho luồng chờ; không có
+	// khe nào để lọt.
+	ch := make(chan struct{})
+	e.waiters.Store(f.RequestID, ch)
+	if e.servedAttemptLinked(f.RequestID) {
+		e.waiters.Delete(f.RequestID)
+		e.settle(f, in)
+		return
+	}
+	e.pending.Add(1)
+	go func() {
+		defer e.pending.Done()
+		timer := time.NewTimer(e.HostWait)
+		defer timer.Stop()
+		select {
+		case <-ch:
+		case <-timer.C:
+		}
+		e.waiters.Delete(f.RequestID)
+		e.settle(f, in)
+	}()
+}
+
+// hostArrived đánh thức request đang chờ bản ghi thành công của nó.
+func (e *Engine) hostArrived(requestID string) {
+	if v, ok := e.waiters.LoadAndDelete(requestID); ok {
+		if ch, isChan := v.(chan struct{}); isChan {
+			close(ch)
+		}
+	}
+}
+
+// servedAttemptLinked nói request đã có lượt gọi thành công nào ghép về chưa.
+// Lỗi đọc coi như chưa: cái giá là chờ thêm, không phải chốt sai.
+func (e *Engine) servedAttemptLinked(requestID string) bool {
+	var có int
+	if err := e.DB.SQL().QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM attempts WHERE request_id = ? AND failed = 0)`,
+		requestID).Scan(&có); err != nil {
+		return false
+	}
+	return có != 0
+}
+
+// Flush chốt ngay mọi request đang chờ bản ghi rồi đợi chúng chốt xong, tối đa
+// flushLimit. Gọi lúc tắt plugin: request đang chờ mà tiến trình dừng thì bộ
+// gom số liệu chết theo, và lần khởi động sau chỉ hoàn nguyên được nó.
+func (e *Engine) Flush() {
+	e.waiters.Range(func(k, _ any) bool {
+		if id, ok := k.(string); ok {
+			e.hostArrived(id)
+		}
+		return true
+	})
+	done := make(chan struct{})
+	go func() {
+		e.pending.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(flushLimit):
+		logf("tắt plugin khi còn lượt chốt chưa xong sau %s", flushLimit)
+	}
+}
+
+// settle là hàm DUY NHẤT chốt một request, và là hàm duy nhất được phép gọi
+// tới cửa tính tiền.
 //
 // Mọi thứ nằm trong MỘT giao dịch: dòng chốt tiền, phần giữ chỗ, sổ hạn mức, sổ
 // ví, và hàng trạng thái request. Nửa vời ở đây là sai số vĩnh viễn.
-func (e *Engine) finalize(f *flow, in finalInput) {
+func (e *Engine) settle(f *flow, in finalInput) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Finalized {
 		return
 	}
 
-	ratio := tokens.RatioFor(f.SourceFormat, f.ModelResolved)
+	// Lượt gọi đã phục vụ, nếu nó ghép về CHẮC CHẮN, và model của nó. Đọc
+	// trước khi mở giao dịch, cùng lý do với hệ số giá bên dưới.
+	att, hasAtt := e.servedAttempt(f.RequestID)
+	model, price, modelNote := e.realModel(f, att, hasAtt)
+
+	ratio := tokens.RatioFor(f.SourceFormat, model)
 	result := tokens.Reconcile(tokens.ReconcileInput{
 		Usage:           f.Usage,
 		ServedChars:     f.ServedChars,
@@ -53,6 +171,19 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
 		Ratio: ratio,
 	})
+	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
+	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là
+	// thứ để ghi độ lệch sau khi chốt.
+	var host tokens.Result
+	if hasAtt {
+		host, _ = e.reconcileUpstream(att.In, f.RequestID)
+		if att.Unique {
+			result = adoptHostInput(result, host)
+		}
+	}
+	if modelNote != "" {
+		result.Note = joinNote(result.Note, modelNote)
+	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,
 		HTTPStatus:    in.HTTPStatus,
@@ -90,9 +221,15 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	multiplier := pricing.EffectiveMultiplier(e.DB, f.Provider, f.SelectedAuthID, f.KeyID)
 	// Ảnh chụp đơn giá phải mang chính hệ số vừa dùng để tính tiền, nếu không
 	// hàng chốt không dựng lại được phép tính của chính nó.
-	snapshot := pricing.Snapshot(f.Price, multiplier, pricing.TokenRatio{
+	snapshot := pricing.Snapshot(price, multiplier, pricing.TokenRatio{
 		Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
 	})
+	// Tên thật đi vào hàng request thay cho tên đã giải lúc nhận; tên người gọi
+	// gửi vẫn nằm nguyên ở model_requested. Tên không đổi thì không ghi gì.
+	realName := ""
+	if model != f.ModelResolved {
+		realName = model
+	}
 
 	at := store.Now()
 	err := e.DB.Tx(func(tx *sql.Tx) error {
@@ -102,14 +239,14 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 			Kind:             kind,
 			KeyID:            f.KeyID,
 			UserID:           f.UserID,
-			Model:            f.ModelResolved,
+			Model:            model,
 			AuthID:           f.SelectedAuthID,
 			Provider:         f.Provider,
 			Shape:            result.Shape,
 			TokenSource:      string(result.Source),
 			TokenNote:        result.Note,
 			ServedChars:      f.ServedChars,
-			Price:            f.Price,
+			Price:            price,
 			Multiplier:       multiplier,
 			RateSnapshot:     snapshot,
 			OverflowToWallet: f.OverflowToWallet,
@@ -126,7 +263,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 			HTTPStatus: in.HTTPStatus, By: in.By, At: at,
 			AuthID: f.SelectedAuthID, AuthLabel: f.AuthLabel,
 			AuthBaseURL: f.AuthBaseURL, AuthProvider: f.Provider,
-			FirstChunk: f.FirstChunkAt,
+			FirstChunk: f.FirstChunkAt, ModelResolved: realName,
 		}); errStamp != nil {
 			return errStamp
 		}
@@ -157,10 +294,20 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		return nil
 	})
 	if err != nil {
-		// Không đánh dấu đã chốt: để đường sau còn thử lại. Hàng còn treo sẽ
-		// được đóng lúc khởi động lần sau nếu không đường nào thành công.
+		// Không đánh dấu đã chốt, và gỡ cả cờ hẹn chốt: để đường sau còn thử
+		// lại. Hàng còn treo sẽ được đóng lúc khởi động lần sau nếu không đường
+		// nào thành công.
+		f.Closing = false
 		logf("chốt request %s: %v", f.RequestID, err)
 		return
+	}
+
+	// Lượt gọi đã phục vụ tới TRƯỚC lúc chốt thì phép đối chiếu lúc nó tới
+	// chưa có dòng chốt nào để so. Ghi độ lệch ở đây.
+	if hasAtt {
+		if errDiv := e.noteDivergence(att.In, f.RequestID, att.Key, host.Shape); errDiv != nil {
+			logf("ghi độ lệch của %s: %v", f.RequestID, errDiv)
+		}
 	}
 
 	// REQUEST VỪA CHỐT ĐI NHẬN LƯỢT GỌI CỦA CHÍNH NÓ.

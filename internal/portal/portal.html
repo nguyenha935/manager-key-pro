@@ -234,7 +234,7 @@ const tokenSrc = s => s === 'upstream' ? pill('Nhà cung cấp khai', 'ok') : s 
 const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => l.key_id ? '<a onclick="go(\'key\',\''+esc(l.key_id)+'\')">'+esc(keyNameOf(l.key_id))+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? '<span class="mono">'+esc(m)+'</span>' : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? '<span class="mono">'+esc(m)+'</span>'+(l.model_requested && l.model_requested !== m ? '<div class="muted" style="font-size:10.5px">Yêu cầu '+esc(l.model_requested)+'</div>' : '') : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => n(esc(l.provider||''))},
   {id:'result', title:'Kết quả', render: resultCell},
   {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : '-'); }},

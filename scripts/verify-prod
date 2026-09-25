@@ -255,6 +255,46 @@ if bang_co attempt_links; then
 		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
 		  WHERE l.session_id <> '' AND a.received_at >= $SINCE;"
 fi
+# MÃ REQUEST GỐC máy chủ v7.3.17 gửi kèm bản ghi. Có mã thì phép ghép là chắc
+# chắn, và chỉ lượt ghép như vậy mới được đem tên model và tổng chiều vào vào
+# dòng chốt. Tỷ lệ dưới phải tiến về trọn vẹn trên máy chủ từ v7.3.17.
+if bang_co attempt_traces; then
+	info "lượt gọi ghép theo mã gốc / tổng lượt gọi" \
+		"SELECT (SELECT COUNT(*) FROM attempts WHERE match_method = 'trace_id' AND received_at >= $SINCE)
+		        || ' / ' || (SELECT COUNT(*) FROM attempts WHERE received_at >= $SINCE);"
+	info "lượt gọi mang mã gốc mà không request nào có" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.orphan_reason = 'trace_unknown' AND a.received_at >= $SINCE;"
+	# Bản ghi tới SAU lúc chốt dù request đã chờ, nên lượt ấy chốt theo tên đã
+	# gọi. Đo lúc thêm: lâu nhất 430 mili giây trên 8.456 lượt, và chờ một
+	# giây. Số này khác 0 là thời gian chờ không còn đủ.
+	info "lượt đã trả chữ mà bản ghi tới sau lúc chốt" \
+		"SELECT COUNT(*) FROM attempts a JOIN settlements s
+		    ON s.request_id = a.request_id AND s.attempt_key = 'served'
+		  WHERE a.match_method = 'trace_id' AND a.failed = 0
+		    AND s.kind IN ('served', 'interrupted') AND a.received_at > s.settled_at
+		    AND s.settled_at >= $SINCE;"
+fi
+# MODEL THẬT của dòng chốt: tên phía máy chủ của lượt gọi đã phục vụ. Combo
+# phục vụ bằng đích nào thì dòng chốt mang tên đích ấy.
+info "dòng chốt theo model khác tên đã gọi" \
+	"SELECT COALESCE(GROUP_CONCAT(cap || ' ' || n, ', '), '0') FROM (
+	   SELECT r.model_requested || '→' || s.model AS cap, COUNT(*) AS n
+	     FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	    WHERE s.attempt_key = 'served' AND s.model <> r.model_requested
+	      AND s.settled_at >= $SINCE GROUP BY 1 ORDER BY 2 DESC LIMIT 8);"
+info "dòng combo chốt khi chưa có bản ghi" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE token_note LIKE '%chưa biết đích nào đã phục vụ combo%' AND settled_at >= $SINCE;"
+info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có giá" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE token_note LIKE '%model đã phục vụ chưa có giá%' AND settled_at >= $SINCE;"
+# Tổng chiều vào lấy theo bản ghi khi khung phản hồi khai thiếu. Đo lúc thêm:
+# 6 trên 437 dòng, cả 6 của một nhà cung cấp gửi hai khung usage.
+info "dòng lấy tổng vào theo bản ghi, theo nhà cung cấp" \
+	"SELECT COALESCE(GROUP_CONCAT(provider || ' ' || n, ', '), '0') FROM (
+	   SELECT provider, COUNT(*) AS n FROM settlements
+	    WHERE token_note LIKE '%đã lấy tổng của bản ghi%' AND settled_at >= $SINCE GROUP BY 1);"
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
 # coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng

@@ -33,7 +33,16 @@ const (
 	// orphanAmbiguous: từ hai ứng viên trở lên, và không manh mối nào tách
 	// được chúng. Không đoán.
 	orphanAmbiguous = "ambiguous"
+	// orphanUnknownTrace: bản ghi mang mã request gốc mà không hàng request nào
+	// của key ấy có mã đó, tức lượt gọi không đi qua cổng nhận của plugin.
+	// Không lùi về phép đoán: đoán ở đây chỉ có thể gán nhầm.
+	orphanUnknownTrace = "trace_unknown"
 )
+
+// matchTraceID là match_method của lượt ghép theo mã request gốc: phép ghép
+// DUY NHẤT được coi là chắc chắn, nên nó là điều kiện để lấy tên model và tổng
+// token của lượt gọi ấy vào dòng chốt. Xem settle.
+const matchTraceID = "trace_id"
 
 // matchResult là kết quả một phép ghép, kèm bằng chứng để đếm lại được.
 type matchResult struct {
@@ -56,7 +65,8 @@ const lateLookback int64 = 10 * 60 * 1000
 const divergenceFloor int64 = 1000
 
 // Usage chạy ở hook usage.handle. Máy chủ gửi MỘT bản ghi cho mỗi lượt nó gọi
-// nhà cung cấp, qua một hàng đợi riêng, và bản ghi đó KHÔNG mang mã request.
+// nhà cung cấp, qua một hàng đợi riêng. Bản ghi không mang mã request của
+// plugin; từ v7.3.17 nó mang mã request HTTP gốc, xem matchTrace.
 //
 // Đây là đường BẰNG CHỨNG, không phải đường tiền. Nó làm ba việc:
 //
@@ -87,12 +97,20 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	}
 	// Máy chủ phát lại một bản ghi đã có thì bằng chứng cũ giữ nguyên.
 	if mới {
-		if kq.RequestID == "" && !in.Failed {
+		// Bản ghi có mã request gốc mà không ghép được thì không đi nhận ngược
+		// bằng mốc thời gian: mã ấy đã nói lượt này không thuộc request nào.
+		if kq.RequestID == "" && !in.Failed && in.TraceID == "" {
 			if muộn, ok := e.claimLate(attemptID, in, requestedAt); ok {
 				kq = muộn
 			}
 		}
 		e.writeLink(attemptID, in, kq, kq.RequestID != "" && e.đãChốt(kq.RequestID))
+		e.writeTrace(attemptID, in)
+	}
+	if kq.RequestID != "" && !in.Failed {
+		// Request có thể đang chờ chính bản ghi này để chốt. Báo SAU khi hàng
+		// lượt gọi đã ghi, để phép chốt đọc lại là thấy.
+		e.hostArrived(kq.RequestID)
 	}
 	if kq.RequestID == "" {
 		// Lượt mồ côi. Vẫn giữ lại làm bằng chứng, nhưng không có gì để đối
@@ -147,7 +165,15 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 // Luật chỉ áp cho báo cáo THÀNH CÔNG. Một request hỏng nhiều credential rồi mới
 // được phục vụ là chuyện thường, nên nhiều báo cáo hỏng trên một request là
 // đúng, không phải dấu hiệu ghép sai.
+//
+// Mọi manh mối trên chỉ là đường lùi cho bản ghi KHÔNG mang mã request gốc.
+// Có mã thì matchTrace quyết định, xem đó.
 func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
+	if in.TraceID != "" {
+		if kq, ok := e.matchTrace(in); ok {
+			return kq
+		}
+	}
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, selected_auth_id, model_resolved
 		  FROM requests
@@ -241,6 +267,61 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
 		return matchResult{Reason: orphanNoCandidate}
 	}
 	return matchResult{Candidates: len(candidates), Reason: orphanAmbiguous}
+}
+
+// matchTrace ghép bản ghi về hàng request có CÙNG mã request gốc.
+//
+// Đây là phép ghép chính xác mà mọi manh mối của match chỉ xấp xỉ: đo ngày
+// 2026-09-25 trên 3 ngày lượt gọi, các đường đoán đã ghép chéo giữa request
+// song song cùng key và credential, ví dụ request gọi glm-5.3-flash nhận lượt
+// gọi hy4 của request bên cạnh. Mọi lượt gọi của một request, kể cả khi combo
+// hay máy chủ đổi credential, mang cùng một mã, nên chúng về cùng một hàng.
+//
+// Trả ok=false CHỈ khi đọc lỗi, để match lùi về đường cũ thay vì bỏ bằng
+// chứng. Không hàng nào có mã thì là mồ côi có lý do, không lùi.
+func (e *Engine) matchTrace(in UsagePayload) (matchResult, bool) {
+	rows, err := e.DB.SQL().Query(`
+		SELECT request_id FROM requests
+		 WHERE trace_id = ? AND key_id = ? AND kind = 'chat' LIMIT 2`,
+		in.TraceID, in.APIKey)
+	if err != nil {
+		logf("tìm request theo mã gốc %s: %v", in.TraceID, err)
+		return matchResult{}, false
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan == nil {
+			ids = append(ids, id)
+		}
+	}
+	errRows := rows.Err()
+	rows.Close()
+	if errRows != nil {
+		logf("duyệt request theo mã gốc %s: %v", in.TraceID, errRows)
+		return matchResult{}, false
+	}
+	switch len(ids) {
+	case 0:
+		return matchResult{Reason: orphanUnknownTrace}, true
+	case 1:
+		return matchResult{RequestID: ids[0], Method: matchTraceID, Candidates: 1}, true
+	}
+	return matchResult{Candidates: len(ids), Reason: orphanAmbiguous}, true
+}
+
+// writeTrace ghi hai trường máy chủ v7.3.17 gửi kèm bản ghi. Bản ghi của máy
+// chủ cũ không có gì để ghi. Lỗi chỉ vào log: đây là bằng chứng.
+func (e *Engine) writeTrace(attemptID int64, in UsagePayload) {
+	if in.TraceID == "" && in.ResponseModel == "" {
+		return
+	}
+	if _, err := e.DB.SQL().Exec(`
+		INSERT INTO attempt_traces (attempt_id, trace_id, response_model)
+		VALUES (?,?,?) ON CONFLICT (attempt_id) DO NOTHING`,
+		attemptID, in.TraceID, in.ResponseModel); err != nil {
+		logf("ghi mã gốc của lượt %d: %v", attemptID, err)
+	}
 }
 
 // đãChốt nói request đã chốt chưa. Lỗi đọc coi như chưa: cờ này chỉ là bằng
@@ -381,11 +462,15 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 	if e.DB == nil || keyID == "" || authID == "" || at <= 0 {
 		return
 	}
+	// Lượt mồ côi MANG mã gốc thì đã được mã ấy nói là không thuộc request nào
+	// của plugin, nên không nhận nó bằng mốc thời gian.
 	ids, err := e.attemptIDs(`
 		SELECT id FROM attempts
 		 WHERE request_id IS NULL AND key_id = ? AND auth_id = ?
 		   AND failed = 0 AND latency_ms > 0
-		   AND ABS(requested_at + latency_ms - ?) <= ?`,
+		   AND ABS(requested_at + latency_ms - ?) <= ?
+		   AND NOT EXISTS (SELECT 1 FROM attempt_traces t
+		                    WHERE t.attempt_id = attempts.id AND t.trace_id <> '')`,
 		keyID, authID, at, claimWindow)
 	if err != nil {
 		logf("tìm lượt gọi mồ côi của %s: %v", requestID, err)
@@ -438,12 +523,13 @@ func (e *Engine) loadAttempt(id int64) (UsagePayload, string, error) {
 		failed     int
 	)
 	err := e.DB.SQL().QueryRow(`
-		SELECT attempt_key, failed, key_id, auth_id, COALESCE(model, ''), COALESCE(provider, ''),
+		SELECT attempt_key, failed, key_id, auth_id, COALESCE(model, ''), COALESCE(alias, ''),
+		       COALESCE(provider, ''),
 		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
 		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
 		       COALESCE(total, 0)
 		  FROM attempts WHERE id = ?`, id).
-		Scan(&attemptKey, &failed, &in.APIKey, &in.AuthID, &in.Model, &in.Provider,
+		Scan(&attemptKey, &failed, &in.APIKey, &in.AuthID, &in.Model, &in.Alias, &in.Provider,
 			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
 			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
 			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens)
@@ -577,7 +663,8 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 	if err != nil {
 		return err
 	}
-	resolved, errPrice := pricing.Resolve(e.DB, in.Model)
+	model := attemptModel(in)
+	resolved, errPrice := pricing.Resolve(e.DB, model)
 	if errPrice != nil {
 		// Không biết giá thì không thu, và nói rõ ra thay vì thu bừa.
 		return nil
@@ -590,7 +677,7 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 			AttemptKey: attemptKey,
 			Kind:       money.KindInterrupted,
 			KeyID:      key, UserID: user,
-			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
+			Model: model, AuthID: in.AuthID, Provider: in.Provider,
 			Shape: shape, TokenSource: string(result.Source), TokenNote: result.Note,
 			Price: resolved, Multiplier: multiplier,
 			TokenRatio: pricing.TokenRatio{
@@ -631,7 +718,8 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 	if err != nil {
 		return err
 	}
-	resolved, errPrice := pricing.Resolve(e.DB, in.Model)
+	model := attemptModel(in)
+	resolved, errPrice := pricing.Resolve(e.DB, model)
 	if errPrice != nil {
 		// Không biết giá thì không thu, như lượt bị ngắt.
 		return nil
@@ -647,7 +735,7 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 			AttemptKey: money.AttemptKeyConsumed,
 			Kind:       money.KindConsumedNoOutput,
 			KeyID:      key, UserID: user,
-			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
+			Model: model, AuthID: in.AuthID, Provider: in.Provider,
 			Shape: shape, TokenSource: string(result.Source), TokenNote: note,
 			Price: resolved, Multiplier: multiplier,
 			TokenRatio: pricing.TokenRatio{

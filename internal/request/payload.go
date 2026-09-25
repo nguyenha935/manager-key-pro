@@ -64,9 +64,11 @@ type CompletionPayload struct {
 
 // UsagePayload là một bản ghi mức dùng: một lượt gọi nhà cung cấp.
 //
-// Nó KHÔNG mang mã request, nên phải ghép lại bằng key, credential và mốc thời
-// gian. RequestedAt là lúc máy chủ MỞ lượt gọi đó, nên nó riêng cho từng lượt,
-// khác với cặp key và credential vốn dùng chung giữa nhiều request song song.
+// Từ máy chủ v7.3.17 nó mang TraceID, tức mã của request HTTP gốc, và đó là
+// phép ghép chính xác. Bản ghi không có TraceID thì vẫn phải ghép bằng key,
+// credential và mốc thời gian. RequestedAt là lúc máy chủ MỞ lượt gọi đó, nên
+// nó riêng cho từng lượt, khác với cặp key và credential vốn dùng chung giữa
+// nhiều request song song.
 type UsagePayload struct {
 	Provider     string `json:"Provider"`
 	Model        string `json:"Model"`
@@ -78,6 +80,17 @@ type UsagePayload struct {
 	RequestedAt  string `json:"RequestedAt"`
 	Latency      int64  `json:"Latency"`
 	TTFT         int64  `json:"TTFT"`
+
+	// TraceID lấy từ CÙNG nguồn với InterceptPayload.TraceID (mã request của
+	// lớp nhật ký máy chủ), nên nó trỏ đúng một hàng request. Đo 7 ngày trước
+	// khi dùng: 16.845 hàng request, không hàng nào rỗng trace_id, không hai
+	// hàng nào trùng. RequestID của bản ghi thì KHÔNG dùng được: máy chủ sinh
+	// một UUID mới cho mỗi bản ghi.
+	TraceID string `json:"TraceID"`
+	// ResponseModel là tên model chính nhà cung cấp khai trong phản hồi, rỗng
+	// khi không khai. Chỉ lưu làm bằng chứng, không đem tra giá: tên nhà cung
+	// cấp đặt không theo bảng giá của hệ này.
+	ResponseModel string `json:"ResponseModel"`
 
 	// SessionID và ParentSessionID là định danh PHIÊN của trình khách mà máy
 	// chủ gửi kèm bản ghi. Là của phiên, không phải của request: mọi request

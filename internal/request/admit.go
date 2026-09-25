@@ -160,12 +160,19 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 			Message: "Không đọc được bảng giá, tạm thời không phục vụ", HTTPStatus: 503})
 	}
 	if resolved.Origin == pricing.OriginUnpricedFree {
-		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
-			logf("ghi model chưa có giá: %v", err)
+		if combo, target, ok := e.comboPrice(f.ModelResolved); ok {
+			// Combo không có giá của riêng nó, và đó không phải một thiếu sót
+			// để báo: giá của nó là giá đích đã phục vụ, biết lúc chốt.
+			resolved = combo
+			f.ComboTarget = target
+		} else {
+			if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
+				logf("ghi model chưa có giá: %v", err)
+			}
+			// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có
+			// thể nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
+			pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 		}
-		// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có thể
-		// nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
-		pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 	}
 	f.Price = resolved
 	// Hệ số ở đây CHỈ CÓ tầng key, và đó là tất cả những gì biết được lúc này:
@@ -375,6 +382,9 @@ type stampInput struct {
 	AuthBaseURL  string
 	AuthProvider string
 	FirstChunk   int64
+	// ModelResolved là tên model đã thật sự phục vụ, rỗng khi nó trùng tên đã
+	// giải lúc nhận. Cùng hình dạng CASE WHEN như bốn cột credential.
+	ModelResolved string
 }
 
 // stamp ghi kết quả cuối cùng lên hàng request.
@@ -405,6 +415,7 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		       auth_label       = CASE WHEN ? <> '' THEN ? ELSE auth_label END,
 		       auth_base_url    = CASE WHEN ? <> '' THEN ? ELSE auth_base_url END,
 		       auth_provider    = CASE WHEN ? <> '' THEN ? ELSE auth_provider END,
+		       model_resolved   = CASE WHEN ? <> '' THEN ? ELSE model_resolved END,
 		       first_chunk_at = CASE WHEN ? > 0 THEN ? ELSE first_chunk_at END
 		 WHERE request_id = ? AND finalized_at IS NULL`,
 		in.At, in.By, string(in.Outcome), string(in.Code), cap2k(in.Detail), in.HTTPStatus,
@@ -412,6 +423,7 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		in.AuthLabel, in.AuthLabel,
 		in.AuthBaseURL, in.AuthBaseURL,
 		in.AuthProvider, in.AuthProvider,
+		in.ModelResolved, in.ModelResolved,
 		in.FirstChunk, in.FirstChunk, requestID)
 	if err != nil {
 		return fmt.Errorf("đóng dấu request %s: %w", requestID, err)

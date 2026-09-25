@@ -550,7 +550,8 @@ CREATE INDEX IF NOT EXISTS idx_attempt_time ON attempts(received_at DESC);
 --   session_id, parent_session_id: định danh PHIÊN máy chủ gửi kèm bản ghi. Là
 --     của phiên chứ không của request, nên chỉ để làm bằng chứng.
 --   candidates: số ứng viên phép ghép đã thấy khi quyết định trạng thái hiện tại.
---   orphan_reason: rỗng khi đã ghép; no_candidate hoặc ambiguous khi mồ côi.
+--   orphan_reason: rỗng khi đã ghép; no_candidate, ambiguous, hoặc
+--     trace_unknown (bản ghi mang mã request gốc mà không hàng request nào có).
 --   late: 1 khi bản ghi tới lúc request của nó ĐÃ chốt.
 CREATE TABLE IF NOT EXISTS attempt_links (
     attempt_id        INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
@@ -562,6 +563,18 @@ CREATE TABLE IF NOT EXISTS attempt_links (
     updated_at        INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attempt_links_reason ON attempt_links(orphan_reason);
+
+-- Hai trường máy chủ gửi kèm bản ghi từ v7.3.17. Bảng riêng cùng lý do với
+-- attempt_links.
+--   trace_id: mã request HTTP gốc. Trùng requests.trace_id là ghép chắc chắn,
+--     và match_method của lượt ấy là 'trace_id'.
+--   response_model: tên model nhà cung cấp khai trong phản hồi, rỗng khi không
+--     khai. Chỉ để đối chiếu, không đem tra giá.
+CREATE TABLE IF NOT EXISTS attempt_traces (
+    attempt_id     INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+    trace_id       TEXT NOT NULL DEFAULT '',
+    response_model TEXT NOT NULL DEFAULT ''
+);
 
 -- Số đo phần ĐÍNH KÈM của thân request (khối base64 đã trừ khỏi số ký tự), chỉ
 -- ghi khi thân có đính kèm. Bảng riêng cùng lý do với attempt_links.
