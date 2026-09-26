@@ -12,7 +12,7 @@ SERVICE=cliproxyapi.service
 CPA_REPO=router-for-me/CLIProxyAPI
 PANEL_REPO=nguyenha935/Cli-Proxy-API-Management-Center
 PLUGIN="$ROOT/plugins/linux/amd64/manager-key-pro.so"
-KIRO_PLUGIN="$ROOT/plugins/linux/amd64/kiro.so"
+KIRO_PLUGIN="$ROOT/plugins/linux/amd64/kiro-ha.so"
 ARCHIVE=""
 RELEASE_TAG=""
 PANEL_TAG=""
@@ -70,7 +70,11 @@ download_panel(){
   [ -n "$asset" ] || die "release panel $PANEL_TAG không có management.html"
   curl -fsSL --retry 3 "$asset" -o "$output"
   [ -s "$output" ] || die "panel asset rỗng"
-  grep -Fq "$PANEL_TAG" "$output" || die "panel asset không chứa version $PANEL_TAG; chặn bản dev"
+  # Tag release có dạng vi-<giờ UTC>-<sha7>, còn chuỗi phiên bản nhúng trong panel
+  # là git describe theo bản gốc upstream (ví dụ v1.24.1-34-g8a69cdf). Hai chuỗi
+  # chung nhau đúng commit của release, nên kiểm commit ấy chứ không kiểm tag.
+  local sha7=${PANEL_TAG##*-}
+  grep -Fq "g$sha7" "$output" || die "panel asset không mang commit $sha7 của release $PANEL_TAG; chặn bản dev"
   if [ -n "$digest" ]; then
     want=${digest#sha256:}; got=$(sha256sum "$output" | awk '{print $1}')
     [ "$want" = "$got" ] || die "panel digest mismatch"
@@ -95,7 +99,7 @@ check_kiro(){
   [ -r "$KIRO_PLUGIN" ] || die "không có Kiro plugin: $KIRO_PLUGIN"
   command -v nm >/dev/null 2>&1 || die "thiếu lệnh bắt buộc: nm"
   nm -D "$KIRO_PLUGIN" | grep -q "cliproxy_plugin_init" || die "Kiro plugin thiếu symbol plugin ABI"
-  echo "OK Kiro ABI: kiro.so (chỉ kiểm tra, không tự thay plugin)"
+  echo "OK Kiro ABI: kiro-ha.so (chỉ kiểm tra, không tự thay plugin)"
 }
 
 check_all(){
@@ -159,7 +163,7 @@ update_cpa(){
     mv -f "$panel_path.new" "$panel_path"
   fi
   local panel_health="$stage/management-health.html"
-  if ! curl -fsS --retry 2 http://127.0.0.1:8317/management.html -o "$panel_health" || ! grep -Fq "$PANEL_TAG" "$panel_health"; then
+  if ! curl -fsS --retry 2 http://127.0.0.1:8317/management.html -o "$panel_health" || ! grep -Fq "g${PANEL_TAG##*-}" "$panel_health"; then
     echo "Health gate panel thất bại; rollback giao dịch từ $backup" >&2
     [ ! -f "$backup/management.html" ] || cp -f "$backup/management.html" "$panel_path"
     if [ "$cpa_change" = 1 ]; then

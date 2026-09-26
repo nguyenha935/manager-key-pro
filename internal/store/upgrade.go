@@ -600,6 +600,202 @@ func upgradeV11ToV12(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// upgradeV12ToV13 mở tầng gói: gói mang tập credential và preset của key, và
+// mỗi grant mang gate của chính nó.
+//
+// MỘT GIAO DỊCH cho tất cả. Hỏng ở bất cứ bước nào thì tệp dữ liệu về đúng bậc
+// 12, và điều đó quan trọng hơn bình thường ở đây: bậc lược đồ là một chiều, và
+// scripts/rollback-plugin chỉ phục hồi tệp .so chứ không phục hồi tệp dữ liệu.
+//
+// MỖI CỘT ĐỀU HỎI TRƯỚC, cùng lý do đã ghi ở upgradeV10ToV11: SQLite không có
+// ADD COLUMN IF NOT EXISTS, và phép kiểm nâng cấp dựng tệp cũ bằng cách mở một
+// tệp MỚI rồi hạ số phiên bản, nên tệp ấy đã có sẵn mọi cột thêm về sau. Một
+// bậc đòi cột phải vắng mặt là một bậc chỉ chạy được trên đúng một hình dạng
+// tệp.
+//
+// KHÔNG điền settlements.group_id cho dòng chốt cũ, dù cột mới thêm. Phép điền
+// ấy vô dụng: nội dung gói là bất biến nên mọi gói có tập credential đều là gói
+// sinh ra SAU bậc này, và trần của gói trên một credential vì thế không có lịch
+// sử nào để đọc. Nó cũng sẽ là câu UPDATE thứ hai vào bảng chốt tiền từ ngoài
+// gói money, thứ mà phép canh kiến trúc của gói ấy cấm đúng chỗ.
+func upgradeV12ToV13(ctx context.Context, db *sql.DB) error {
+	// Bảng, cột, và câu lệnh thêm cột. Thứ tự giữ nguyên cho dễ đọc; phép hỏi
+	// cột làm từng cái một nên thứ tự không mang nghĩa nào khác.
+	cột := []struct {
+		bảng, cột, câu string
+	}{
+		// Preset của gói: những gì admin vốn cài tay cho từng key.
+		{"packages", "log_mode", `ALTER TABLE packages ADD COLUMN log_mode TEXT NOT NULL DEFAULT ''`},
+		{"packages", "binding_mode", `ALTER TABLE packages ADD COLUMN binding_mode TEXT NOT NULL DEFAULT ''`},
+		{"packages", "binding_strategy", `ALTER TABLE packages ADD COLUMN binding_strategy TEXT NOT NULL DEFAULT ''`},
+		{"packages", "overflow_to_wallet", `ALTER TABLE packages ADD COLUMN overflow_to_wallet INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "ip_allowlist", `ALTER TABLE packages ADD COLUMN ip_allowlist TEXT NOT NULL DEFAULT '[]'`},
+		// Điều kiện bán. Hai cột đầu KHÔNG có NOT NULL: NULL là vô hạn, 0 là
+		// ngừng bán, và một con số không diễn đạt được cả hai.
+		{"packages", "max_per_user", `ALTER TABLE packages ADD COLUMN max_per_user INTEGER`},
+		{"packages", "stock_total", `ALTER TABLE packages ADD COLUMN stock_total INTEGER`},
+		{"packages", "sell_until", `ALTER TABLE packages ADD COLUMN sell_until INTEGER NOT NULL DEFAULT 0`},
+		// Vòng đời gói.
+		{"packages", "retired_at", `ALTER TABLE packages ADD COLUMN retired_at INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "purge_at", `ALTER TABLE packages ADD COLUMN purge_at INTEGER NOT NULL DEFAULT 0`},
+		// Cột có REFERENCES thêm được vì mặc định là NULL; SQLite chỉ từ chối
+		// khi cột mới có khoá ngoại VÀ một giá trị mặc định khác NULL.
+		{"packages", "replaces_id", `ALTER TABLE packages ADD COLUMN replaces_id TEXT REFERENCES packages(id) ON DELETE SET NULL`},
+		// Gate của gói, trên grant.
+		{"key_packages", "pkg_models", `ALTER TABLE key_packages ADD COLUMN pkg_models TEXT NOT NULL DEFAULT ''`},
+		{"key_packages", "pkg_rpm", `ALTER TABLE key_packages ADD COLUMN pkg_rpm INTEGER NOT NULL DEFAULT 0`},
+		{"key_packages", "purge_on_exhaust", `ALTER TABLE key_packages ADD COLUMN purge_on_exhaust INTEGER NOT NULL DEFAULT 0`},
+		// Nhóm gói trên dòng chốt, để canh trần của gói trên từng credential.
+		{"settlements", "group_id", `ALTER TABLE settlements ADD COLUMN group_id TEXT NOT NULL DEFAULT ''`},
+		// Mã chống gửi lại của đơn hàng.
+		{"orders", "ref_id", `ALTER TABLE orders ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''`},
+	}
+
+	steps := make([]string, 0, len(cột)+2)
+	for _, c := range cột {
+		có, errCheck := columnExists(ctx, db, c.bảng, c.cột)
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v12 lên v13: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, c.câu)
+		}
+	}
+	// Mỗi đơn CŨ nhận một mã riêng lấy từ chính khoá chính của nó. Đơn cũ không
+	// có khái niệm "lần gửi lại", nên một giá trị duy nhất là đúng nghĩa: nó
+	// không bao giờ khớp một lần gửi mới nào.
+	steps = append(steps, `UPDATE orders SET ref_id = 'legacy:' || id WHERE ref_id = ''`)
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v12 lên v13: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v12 lên v13 (%s): %w", step, err)
+		}
+	}
+
+	// Kiểm trùng NGAY SAU khi điền, chứ không để tới lúc ai đó tạo chỉ mục duy
+	// nhất trên (user_id, ref_id). Backfill theo khoá chính thì không thể trùng,
+	// nhưng phép kiểm này là thứ biến điều đó từ một lập luận thành một số đo,
+	// và nó rẻ.
+	var trùng int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
+	    SELECT user_id, ref_id FROM orders GROUP BY user_id, ref_id HAVING COUNT(*) > 1)`,
+	).Scan(&trùng); err != nil {
+		return fmt.Errorf("nâng cấp v12 lên v13 (kiểm trùng mã đơn): %w", err)
+	}
+	if trùng != 0 {
+		return fmt.Errorf("nâng cấp v12 lên v13: %d cặp (người dùng, mã đơn) trùng nhau", trùng)
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 13 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v12 lên v13 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v12 lên v13: %w", err)
+	}
+	return nil
+}
+
+// upgradeV13ToV14 mở trần CHUNG CHO CẢ ĐỢT BÁN trên một credential.
+//
+// Vì sao bậc này nhẹ, trong khi bản thiết kế trước đòi tách bộ đếm khỏi
+// key_packages: mục đích của tính năng là một tài khoản bên thứ ba mua dùng
+// không hết đem bán cho nhiều người, nên thứ phải dùng chung là QUOTA CỦA CÁI
+// TÀI KHOẢN ẤY, không phải hạn mức bán của gói. Trần trên credential đã có từ
+// bậc 13 và đã đo theo sổ chốt, nên "chung cho cả đợt bán" chỉ là ĐỔI TRỤC ĐO
+// từ một nhóm gói sang mọi nhóm gói của cùng một gói. Không bảng nào phải tách,
+// không khoá ngoại nào đổi đích, và hold_lines không bị chạm tới.
+//
+// MỘT GIAO DỊCH, và cột hỏi trước, đúng lý do đã ghi ở upgradeV12ToV13.
+//
+// Mặc định là 'per_buyer' vì đó là hành vi của bậc 13: mọi trần đã khai đều
+// đang đếm riêng từng người mua, và một bậc lược đồ không được đổi nghĩa của
+// dữ liệu đã có.
+func upgradeV13ToV14(ctx context.Context, db *sql.DB) error {
+	// MỘT bước, không hai. Chỉ mục idx_kp_package — đường đọc của phép đo chung
+	// — KHÔNG đứng ở đây: nó nằm trong tệp lược đồ, và tệp lược đồ chạy sau
+	// trọn chuỗi nâng cấp ở MỌI lần mở tệp dữ liệu. Đo được: bỏ câu tạo chỉ mục
+	// khỏi bậc này thì phép kiểm nâng cấp vẫn XANH, còn bỏ nó khỏi tệp lược đồ
+	// thì ĐỎ. Một câu lệnh không lần nào là câu duy nhất tạo ra kết quả là một
+	// câu dư.
+	steps := make([]string, 0, 1)
+
+	// HỎI BẢNG TRƯỚC, KHÔNG CHỈ HỎI CỘT. package_credentials do tệp lược đồ
+	// dựng, và tệp lược đồ chạy SAU trọn chuỗi nâng cấp; nên một tệp còn ở bậc
+	// 12 đi lên hôm nay sẽ qua đây khi bảng ấy chưa tồn tại. Đo được: phép kiểm
+	// nâng cấp v12 lên v13 chết ngay ở câu thêm cột.
+	//
+	// Bảng chưa có thì KHÔNG cần làm gì: tệp lược đồ chạy ngay sau sẽ dựng nó
+	// kèm sẵn cột phạm vi, với đúng mặc định ấy.
+	cóBảng, errTable := tableExists(ctx, db, "package_credentials")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v13 lên v14: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "package_credentials", "cap_scope")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps,
+				`ALTER TABLE package_credentials ADD COLUMN cap_scope TEXT NOT NULL DEFAULT 'per_buyer'`)
+		}
+	}
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v13 lên v14: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14 (%s): %w", step, err)
+		}
+	}
+
+	// Phạm vi lạ PHẢI rỗng trước khi bậc này chốt. Cột vừa thêm mang mặc định
+	// nên nó không thể lạ; phép kiểm có mặt vì bậc chạy lại được trên tệp đã
+	// có cột, và lúc đó giá trị là thứ người khác đã ghi.
+	if cóBảng {
+		var lạ int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM package_credentials WHERE cap_scope NOT IN ('per_buyer', 'shared')`,
+		).Scan(&lạ); err != nil {
+			return fmt.Errorf("nâng cấp v13 lên v14 (kiểm phạm vi trần): %w", err)
+		}
+		if lạ != 0 {
+			return fmt.Errorf("nâng cấp v13 lên v14: %d dòng credential có phạm vi trần lạ", lạ)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 14 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v13 lên v14 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v13 lên v14: %w", err)
+	}
+	return nil
+}
+
+// tableExists hỏi SQLite một bảng đã tồn tại chưa.
+//
+// Cần thiết vì tệp lược đồ chạy SAU chuỗi nâng cấp: một bậc chạm tới bảng do
+// tệp lược đồ dựng phải chịu được ca bảng ấy chưa có mặt.
+func tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	var đếm int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		table).Scan(&đếm); err != nil {
+		return false, fmt.Errorf("hỏi bảng %s có tồn tại: %w", table, err)
+	}
+	return đếm > 0, nil
+}
+
 // columnExists hỏi SQLite một bảng đã có cột nào chưa.
 func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
 	rows, errQuery := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
@@ -620,4 +816,120 @@ func columnExists(ctx context.Context, db *sql.DB, table, column string) (bool, 
 		return false, fmt.Errorf("duyệt cột bảng %s: %w", table, err)
 	}
 	return false, nil
+}
+
+// upgradeV14ToV15 cho đường TỰ ĐẾM nói được phần đệm bằng bao nhiêu.
+//
+// VÌ SAO CẦN MỘT CỘT. Trước bậc này, phép đếm thân chỉ trả một cục tổng ký tự,
+// nên đường tự đếm không có khoản đệm nào và chỉ so được với lời khai theo
+// TỔNG. Một lời khai cộng phần đệm hai lần lệch đúng bằng phần đệm ấy, nên phép
+// so theo tổng không bao giờ chỉ ra được nó: đo trên bản đang phục vụ, 5 lượt
+// khai tổng 100.256 mà bị chốt thành 195.601, và cả 5 lượt ấy tính ra không
+// đồng nào.
+//
+// Con số này đo được ở CỬA VÀO và chỉ ở đó: cache_control là một điểm cắt trong
+// thân, và thân không được giữ lại sau khi lượt xong. Nên nó phải có chỗ trong
+// hàng request, không tính lại được về sau.
+//
+// HỎI BẢNG TRƯỚC, KHÔNG CHỈ HỎI CỘT, đúng lý do đã ghi ở upgradeV13ToV14: bảng
+// requests do tệp lược đồ dựng, và tệp lược đồ chạy SAU trọn chuỗi nâng cấp.
+// Bảng chưa có thì không cần làm gì, vì tệp lược đồ dựng nó kèm sẵn cột.
+//
+// Mặc định 0 và KHÔNG backfill: con số này chỉ đo được lúc thân đi qua, nên mọi
+// hàng cũ để 0 là nói thật "không đo". Điền một con số suy ra cho hàng cũ là
+// bịa ra một phép đo chưa từng xảy ra.
+//
+// KHÔNG return sớm khi không có gì phải làm, và đó là chỗ bản đầu của bậc này
+// sai: nó thoát ngay khi cột đã có, nên KHÔNG đóng dấu phiên bản, và một tệp
+// đã có cột sẽ mắc ở bậc 14 mãi. Phép kiểm nâng cấp bắt đúng điều đó, với
+// "phiên bản = 14, muốn 15".
+func upgradeV14ToV15(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 1)
+
+	cóBảng, errTable := tableExists(ctx, db, "requests")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v14 lên v15: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "requests", "request_cached_chars")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v14 lên v15: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps,
+				`ALTER TABLE requests ADD COLUMN request_cached_chars INTEGER NOT NULL DEFAULT 0`)
+		}
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v14 lên v15: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v14 lên v15 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 15 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v14 lên v15 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v14 lên v15: %w", err)
+	}
+	return nil
+}
+
+// upgradeV15ToV16 BỎ cột request_cached_chars mà bậc 15 vừa thêm.
+//
+// VÌ SAO THÊM RỒI BỎ. Bậc 15 thêm cột ấy để lưu số ký tự nằm trước điểm cắt
+// đệm trong thân, rồi suy ra phần đệm từ VỊ TRÍ điểm cắt. Phép suy đó sai: đo
+// trên thân thật, điểm cắt cuối nằm ở 84 tới 87 phần trăm, nên nó đọc ra "gần
+// hết thân là đệm" và một lượt 1,88 triệu ký tự hiện ra token vào tươi bằng 86.
+// Phần đệm thật nằm ở khung usage, và bộ đọc usage nay nhận đủ mọi tên đã quét
+// thấy trên toàn bộ log.
+//
+// Bậc 15 vẫn ở lại trong chuỗi: tệp dữ liệu đang phục vụ đã đi qua nó, nên bỏ
+// nó khỏi mã sẽ làm một tệp bậc 14 không lên được. Hai bậc nối nhau thành thêm
+// rồi bỏ, và đó là cái giá đọc được của một bản vá sai hướng.
+//
+// DROP COLUMN cần SQLite 3.35 trở lên; máy này chạy 3.45.
+func upgradeV15ToV16(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 1)
+
+	cóBảng, errTable := tableExists(ctx, db, "requests")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v15 lên v16: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "requests", "request_cached_chars")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v15 lên v16: %w", errCheck)
+		}
+		if có {
+			steps = append(steps, `ALTER TABLE requests DROP COLUMN request_cached_chars`)
+		}
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v15 lên v16: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v15 lên v16 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 16 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v15 lên v16 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v15 lên v16: %w", err)
+	}
+	return nil
 }

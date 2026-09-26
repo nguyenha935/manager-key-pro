@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -59,6 +61,12 @@ type App struct {
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
 	mộtLầnVòng sync.Once
 }
+
+// hostRecordWait là thời gian tối đa một lượt đã trả chữ chờ bản ghi của máy
+// chủ trước khi chốt. Đo ngày 2026-09-25 trên 8.456 lượt gọi thành công đã
+// ghép: bản ghi tới sau lúc chốt lâu nhất 430 mili giây, p99,9 là 67. Xem
+// request.Engine.finalize.
+const hostRecordWait = time.Second
 
 // Management là mặt tiếp xúc mà tầng tuyến quản trị cung cấp.
 type Management interface {
@@ -131,6 +139,9 @@ func (a *App) Boot(cfg config.Config) error {
 		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
 		Served:   servedAdapter{db: db},
 		Settings: settingsAdapter{db: db},
+		Combos:   catalog.NewComboSource(cfg.CPAConfigPath),
+		HostWait: hostRecordWait,
+		Epoch:    a.Started,
 	}
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
@@ -275,6 +286,15 @@ func (a *App) refreshLoop() {
 		} else if n > 0 {
 			log.Printf("[mkp] đã dọn %d phiên hết hạn", n)
 		}
+		// LƯỚI ĐỠ cho lượt quét gói chờ xoá. Đường chính là MarkStates, chạy
+		// ngay khi một grant vừa xám; vòng này bắt hai ca đường chính không
+		// thấy: gói chờ xoá mà KHÔNG còn grant nào (nên không key nào kích
+		// MarkStates), và grant xám trên một key đã im lặng từ lâu.
+		if n, err := plans.SweepPurged(a.DB, store.Now()); err != nil {
+			log.Printf("[mkp] quét gói chờ xoá: %v", err)
+		} else if n > 0 {
+			log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)
+		}
 	}
 }
 
@@ -376,8 +396,9 @@ func (a *App) measureRatios() {
 		return
 	}
 	log.Printf("[mkp] tỷ lệ token: %.2f ký tự một token vào, %.2f ra, "+
-		"%d model có bản riêng, %d định dạng có bản riêng",
-		state.Global.Input, state.Global.Output, len(state.ByModel), len(state.ByFormat))
+		"%d model có bản riêng, %d định dạng có bản riêng, %d model có hệ số khung mở đầu",
+		state.Global.Input, state.Global.Output, len(state.ByModel), len(state.ByFormat),
+		len(state.OpeningFactors))
 }
 
 // hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.
@@ -433,10 +454,13 @@ func (a *App) priceSyncIfNewModels(report catalog.Report) {
 	}
 }
 
-// Close đóng cơ sở dữ liệu.
+// Close chốt nốt các request đang chờ bản ghi, rồi đóng cơ sở dữ liệu.
 func (a *App) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.Engine != nil {
+		a.Engine.Flush()
+	}
 	if a.Portal != nil {
 		if err := a.Portal.Close(); err != nil {
 			log.Printf("[mkp] đóng cổng người dùng: %v", err)
@@ -568,6 +592,45 @@ type pickPayload struct {
 	} `json:"Options"`
 }
 
+// lầnĐọcVéĐầu ghi MỘT dòng cho lần chọn credential ĐẦU TIÊN của một tiến
+// trình, và ghi dù có vé hay không.
+//
+// VÌ SAO CẦN MỘT DÒNG LOG CHO VIỆC NÀY. Phép kiểm chứng minh phía plugin, và
+// mã máy chủ đọc được là nó chuyển tiêu đề của cổng nhận sang hook chọn
+// credential. Nhưng trên bản chạy thật thì phép đo duy nhất có được là PHỦ
+// ĐỊNH: tiêu đề không xuất hiện trong log request gửi lên nhà cung cấp. Số 0
+// ấy nhất quán với CẢ HAI khả năng — "có tiêu đề nhưng không chuyển tiếp" và
+// "chưa bao giờ đặt tiêu đề".
+//
+// VÀ BẢN ĐẦU CỦA DÒNG NÀY CŨNG KHÔNG PHÂN BIỆT ĐƯỢC HAI CHUYỆN. Nó chỉ ghi khi
+// ĐỌC ĐƯỢC vé, nên không có dòng nào lại nhất quán với cả "chưa lượt nào đi
+// qua cổng chọn" và "có đi qua mà vé không tới". Đúng ca ấy đã xảy ra: sau
+// bản 0a5a91e, 63 hàng danh mục được nuôi sau khi khởi động lại — tức cổng
+// chọn CÓ chạy và CÓ rút được chuỗi key từ tiêu đề — mà không một dòng vé nào.
+// Nên dòng này nay nổ cả hai chiều, và chiều âm kể luôn TÊN các tiêu đề nhận
+// được: đó là thứ trả lời ngay "vé có nằm trong bộ tiêu đề không".
+//
+// HAI CỜ RIÊNG, không một cờ dùng chung. Máy chủ này còn phục vụ cả key của
+// chính nó, và những lượt ấy không đi qua cổng nhận của plugin nên không bao
+// giờ có vé. Một cờ dùng chung thì lượt đầu tiên thuộc loại đó sẽ ghi dòng âm
+// rồi che chiều dương vĩnh viễn trong cả tiến trình — đúng cái bẫy mà dòng
+// này được thêm vào để phá.
+var (
+	lầnĐọcVéĐầu   sync.Once
+	lầnThiếuVéĐầu sync.Once
+)
+
+// tênTiêuĐề trả TÊN các tiêu đề, đã sắp, và KHÔNG BAO GIỜ trả giá trị: một
+// trong những giá trị ấy là chuỗi key của người dùng.
+func tênTiêuĐề(headers map[string][]string) []string {
+	out := make([]string, 0, len(headers))
+	for tên := range headers {
+		out = append(out, tên)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
 	if a.DB == nil {
@@ -592,25 +655,56 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 		}(req.Provider, req.Candidates)
 	}
 	băm := crypto.HashKey(plaintext)
-	resp, refusal, err := scheduler.HandlePick(a.DB, req.PickRequest, băm)
+	// Vé phạm vi do cổng nhận ký. Có vé thì mã request là chắc chắn; không có
+	// vé thì lượt này không đi qua cổng nhận của plugin, và phép ghép cũ theo
+	// key và model là thứ duy nhất còn lại.
+	phạmVi, cóPhạmVi := request.ParseScope(req.Options.Headers)
+	if cóPhạmVi {
+		lầnĐọcVéĐầu.Do(func() {
+			log.Printf("[mkp] đọc được vé phạm vi ở cổng chọn credential, nhóm %q",
+				phạmVi.GroupID)
+		})
+	} else {
+		lầnThiếuVéĐầu.Do(func() {
+			log.Printf("[mkp] cổng chọn credential KHÔNG thấy vé phạm vi; tên tiêu đề nhận được: %s",
+				strings.Join(tênTiêuĐề(req.Options.Headers), ", "))
+		})
+	}
+	// Phạm vi gói đi vào thân hook bằng một trường KHÔNG giải mã được từ JSON,
+	// nên đường duy nhất vào được nó là qua chữ ký của vé, đã xác minh ở trên.
+	pick := req.PickRequest
+	if cóPhạmVi {
+		pick.PackageScope = phạmVi.Refs
+	}
+	resp, refusal, err := scheduler.HandlePick(a.DB, pick, băm)
 	if refusal != nil {
-		a.ghiMãTừChối(băm, req.PickRequest.Model, refusal.Code)
+		mãRequest := ""
+		if cóPhạmVi {
+			mãRequest = phạmVi.RequestID
+		}
+		a.ghiMãTừChối(mãRequest, băm, req.PickRequest.Model, refusal.Code)
 	}
 	return resp, refusal, err
 }
 
 // ghiMãTừChối nối một lần từ chối của cổng chọn credential về hàng request.
 //
-// Hook chọn credential của máy chủ KHÔNG mang mã request, nên phép ghép chạy
-// theo key và model trong bộ nhớ của chính plugin. Bản trước còn một nhánh đọc
-// mã request từ metadata, nhưng khoá ấy do một bản vá đặt và bản vá đã bỏ, nên
-// nhánh đó không còn tới được.
+// HAI ĐƯỜNG, ưu tiên đường chắc chắn. Có vé phạm vi thì mã request là chính
+// xác và gắn được đúng một hàng. Không có vé thì lùi về phép ghép theo key và
+// model trong bộ nhớ của chính plugin, thứ không xác định thứ tự khi hai
+// request cùng key cùng model đang chạy.
+//
+// Hook chọn credential của máy chủ không mang mã request; vé phạm vi là đường
+// plugin tự dựng để bù, và nó không đòi sửa gì ở máy chủ.
 //
 // Không nối được thì IM LẶNG lùi về nhãn cũ. Một lần từ chối đã tới client
 // rồi; chuyện còn lại chỉ là hàng trong sổ mang mã nào, và làm hỏng đường trả
 // lời vì một cái nhãn là đổi sai chiều.
-func (a *App) ghiMãTừChối(keyHash, model string, code outcome.Code) {
+func (a *App) ghiMãTừChối(requestID, keyHash, model string, code outcome.Code) {
 	if a.Engine == nil {
+		return
+	}
+	if a.Engine.NoteSchedulerRefusal(requestID, code) {
 		return
 	}
 	key, errKey := keys.ByHash(a.DB, keyHash)

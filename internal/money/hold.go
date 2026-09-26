@@ -26,6 +26,20 @@ type HoldInput struct {
 	Multiplier float64
 	// OverflowToWallet: khi mọi nhóm gói đều cạn, tính tiếp vào ví hay dừng.
 	OverflowToWallet bool
+
+	// GroupAllowed là CỔNG CỦA LỚP GÓI, do người gọi cài. nil nghĩa mọi nhóm
+	// đều được xét, đúng hành vi trước đây.
+	//
+	// Vì sao là một hàm truyền vào chứ không là phép kiểm viết thẳng ở đây:
+	// gói là LỚP TRÊN của key, và luật của lớp ấy hỏi những thứ gói này không
+	// được biết — credential còn sống trong danh mục không, gói đã nghỉ bán
+	// chưa, model có qua gate của gói không. Gói money chỉ biết tiền. Người
+	// gọi ở tầng trên trả lời, money vẫn là nơi DUY NHẤT ghi sổ.
+	//
+	// Nhóm bị cổng từ chối được BỎ QUA y như nhóm đã cạn, nên chuỗi gói vẫn
+	// chạy tiếp sang nhóm kế. Đó là hành vi Cậu chốt: không qua được gói này
+	// thì thử gói tiếp theo, hết gói mới từ chối.
+	GroupAllowed func(groupID string) bool
 }
 
 // Hold là kết quả giữ chỗ.
@@ -62,6 +76,9 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	}
 
 	for _, group := range groups {
+		if in.GroupAllowed != nil && !in.GroupAllowed(group.ID) {
+			continue
+		}
 		held, ok, errGroup := holdGroup(tx, l, group, in, at)
 		if errGroup != nil {
 			return out, errGroup

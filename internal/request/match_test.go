@@ -33,7 +33,7 @@ func TestBáoCáoThànhCôngKhôngGhépVàoRequestĐãPhụcVụ(t *testing.T) {
 
 	// Báo cáo thành công thứ nhất: HAI request cùng chờ nên không đoán, để mồ
 	// côi. Lúc request chốt nó tự nhận lượt của mình bằng mốc kết thúc.
-	id, cách := e.match(bản(false, 1_000_100), 1_000_100)
+	id, cách := ghép(e, bản(false, 1_000_100), 1_000_100)
 	if id != "" {
 		t.Fatalf("lượt đầu ghép vào %q bằng %q: hai request cùng chờ thì không"+
 			" được đoán", id, cách)
@@ -46,7 +46,7 @@ func TestBáoCáoThànhCôngKhôngGhépVàoRequestĐãPhụcVụ(t *testing.T) {
 	// Báo cáo thành công thứ hai: req-som KHÔNG còn là candidate, nên chỉ còn
 	// đúng một request chờ và phép ghép lại chắc chắn. Đây chính là luật một
 	// request chỉ được phục vụ một lần, và nó là thứ gỡ được thế mơ hồ.
-	id, cách = e.match(bản(false, 1_000_500), 1_000_500)
+	id, cách = ghép(e, bản(false, 1_000_500), 1_000_500)
 	if id != "req-muon" || cách != "auth_id" {
 		t.Errorf("lượt hai ghép vào %q bằng %q, muốn req-muon bằng auth_id:"+
 			" một request không được phục vụ hai lần", id, cách)
@@ -69,13 +69,13 @@ func TestNhiềuBáoCáoHỏngVẫnGhépVàoCùngRequest(t *testing.T) {
 		return in
 	}
 	dựngLượt(t, db, "req-mot", "cre-1", true, 1_000_050)
-	if id, _ := e.match(bản(1_000_100), 1_000_100); id != "req-mot" {
+	if id, _ := ghép(e, bản(1_000_100), 1_000_100); id != "req-mot" {
 		t.Errorf("báo cáo hỏng thứ hai ghép vào %q, muốn req-mot", id)
 	}
 	// Kể cả khi đã có một lượt THÀNH CÔNG: một lượt hỏng sau đó vẫn là bằng
 	// chứng của chính request ấy.
 	dựngLượt(t, db, "req-mot", "cre-1", false, 1_000_200)
-	if id, _ := e.match(bản(1_000_300), 1_000_300); id != "req-mot" {
+	if id, _ := ghép(e, bản(1_000_300), 1_000_300); id != "req-mot" {
 		t.Errorf("báo cáo hỏng sau khi đã phục vụ ghép vào %q, muốn req-mot", id)
 	}
 }
@@ -93,7 +93,7 @@ func TestHếtCandidateThìGhiTênCáchGhépKhác(t *testing.T) {
 	in.APIKey, in.AuthID, in.Provider = "khoa-1", "cre-1", "claude"
 	in.Model = "claude-opus-5"
 	in.RequestedAt = "1000200"
-	id, cách := e.match(in, 1_000_200)
+	id, cách := ghép(e, in, 1_000_200)
 	if id != "req-mot" {
 		t.Fatalf("ghép vào %q, muốn vẫn giữ req-mot chứ không đánh mất bằng chứng", id)
 	}
@@ -122,7 +122,7 @@ func TestHaiRequestCungChoThiKhongDoan(t *testing.T) {
 	in.Model = "claude-opus-5"
 	in.RequestedAt = fmt.Sprintf("%d", 1_000_500)
 
-	id, cách := e.match(in, 1_000_500)
+	id, cách := ghép(e, in, 1_000_500)
 	if id != "" {
 		t.Fatalf("ghép vào %q bằng %q: hai request cùng chờ thì không được đoán,"+
 			" phải để mồ côi cho đường nhận-lúc-chốt", id, cách)
@@ -140,10 +140,16 @@ func TestMotRequestChoThiGhepNgay(t *testing.T) {
 	in.Model = "claude-opus-5"
 	in.RequestedAt = fmt.Sprintf("%d", 1_000_500)
 
-	id, cách := e.match(in, 1_000_500)
+	id, cách := ghép(e, in, 1_000_500)
 	if id != "req-mot" || cách != "auth_id" {
 		t.Fatalf("ghép vào %q bằng %q, muốn req-mot bằng auth_id", id, cách)
 	}
+}
+
+// ghép gọi e.match và trả hai trường mà các phép kiểm ở đây hỏi.
+func ghép(e *Engine, in UsagePayload, at int64) (string, string) {
+	kq := e.match(in, at)
+	return kq.RequestID, kq.Method
 }
 
 func dựngRequest(t *testing.T, db *store.DB, id, keyID, authID string, startedAt int64) {

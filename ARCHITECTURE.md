@@ -67,15 +67,19 @@ chèn mọc ở gói khác sẽ vô hiệu hoá phép chặn mà không phép ki
 `finalized_at` đặt ĐÚNG BẰNG `settled_at`. Hai mốc lệch nhau dù một mili giây là
 dấu hiệu tiền chốt ở một nhịp khác với lúc log hiện.
 
-## Kết quả: đúng hai giá trị
+## Kết quả: đúng ba giá trị
 
-`outcome` chỉ có `ok` hoặc `failed`. Mã lỗi chỉ đi kèm khi `failed`. Mỗi mã có
-đúng MỘT nơi sinh ra nó, và mọi màn hình đọc thẳng cột đã lưu chứ không tự suy.
+`outcome` là `ok` (Thành công), `failed` (Thất bại) hoặc `canceled` (Stream
+canceled: luồng đã có đầu ra rồi đứt trước khung usage cuối). Mã lỗi đi kèm mọi
+kết quả không phải `ok`, và `canceled` luôn mang mã `interrupted_after_output`.
+Mỗi mã có đúng MỘT nơi sinh ra nó, và mọi màn hình đọc thẳng cột đã lưu chứ
+không tự suy.
 
-Luật xuyên suốt: **đã trả chữ cho người dùng thì chuyện gì xảy ra sau đó cũng
+Luật xuyên suốt: **đã trả đầu ra cho người dùng thì chuyện gì xảy ra sau đó cũng
 không xoá được việc đã phục vụ.** Người dùng nhận được chữ, nhà cung cấp đã tính
-tiền, nên hệ này cũng phải tính. Mã `interrupted_after_output` là mã DUY NHẤT
-vừa báo thất bại vừa có trừ tiền.
+tiền, nên hệ này cũng phải tính. Stream canceled là kết quả DUY NHẤT không thành
+công mà vẫn trừ tiền. Hai ngoại lệ không thu: trình khách nhận mã lỗi (HTTP từ
+400), và luồng bị cắt vì chính tiến trình đang tắt; cả hai là Thất bại.
 
 Bảng dịch mã lỗi sinh từ gói `outcome` và được nhúng vào cả trang quản trị lẫn
 trang người dùng lúc phục vụ. Một bảng, không sao chép.

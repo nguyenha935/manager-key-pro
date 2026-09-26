@@ -20,6 +20,10 @@ import (
 // trong bộ nhớ của tiến trình đã chết, nên phần đã phục vụ không dựng lại
 // được: chúng được hoàn nguyên phần giữ chỗ và nói rõ lý do.
 //
+// KHÔNG thu chiều vào của lượt gọi đã xử lý như request hoàn nguyên thường:
+// request bị cắt vì tiến trình dừng là lỗi của hệ thống (Cậu chốt ngày
+// 2026-09-25). Cùng luật với lượt chốt trong lúc tắt, xem restartCut.
+//
 // Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một trong hai nằm
 // trên đường đọc màn hình tổng quan và chạy ba giây một lần. Chúng tranh chấp
 // với cửa chốt tiền và hoàn 766 trên 1.802 phần giữ chỗ ngay trước khi cửa

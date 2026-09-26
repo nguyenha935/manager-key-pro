@@ -49,6 +49,29 @@ func TestTuyenCauHinhCongKhaiNoiDungCuaDangMo(t *testing.T) {
 	if body["telegram_enabled"] != true {
 		t.Error("có cả tên bot lẫn token mà vẫn báo Telegram không dùng được")
 	}
+
+	// NÚT MỞ APP ĐÒI THÊM MỘT THỨ NỮA: bí mật để bot báo vé về. Bot đủ mà bí
+	// mật chưa đặt thì nút ấy mở được app rồi đứng chờ tới hết hạn, đúng loại
+	// nút chết mà cả tuyến này tồn tại để tránh. Đây là cấu hình THẬT trên máy
+	// đang phục vụ lúc thêm tính năng: tên bot và token có, bí mật chưa.
+	if body["telegram_deeplink"] != false {
+		t.Error("chưa đặt bí mật đăng nhập mà đã báo nút mở app dùng được")
+	}
+	h.set(settingTelegramLoginSecret, "bi-mat-dang-nhap")
+	_, body = h.call(h.client(), "GET", "/config", nil, nil)
+	if body["telegram_deeplink"] != true {
+		t.Error("đủ cả ba mà vẫn báo nút mở app không dùng được")
+	}
+
+	// Và bí mật NẠP VÍ không bật được nút này: hai tuyến, hai bí mật.
+	h2 := newHarness(t)
+	h2.set("telegram_bot_username", "con_bot")
+	h2.set("telegram_bot_token", "123:abc")
+	h2.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
+	_, body = h2.call(h2.client(), "GET", "/config", nil, nil)
+	if body["telegram_deeplink"] != false {
+		t.Error("bí mật nạp ví bật được nút đăng nhập bằng app")
+	}
 }
 
 // ĐĂNG NHẬP KHI ĐANG CHỜ DUYỆT PHẢI NÓI RÕ LÀ CHỜ DUYỆT.

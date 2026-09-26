@@ -188,6 +188,15 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
  * không có luật này nó sẽ lấy màu của ô. */
 .tok-head{display:flex;align-items:baseline;gap:5px;justify-content:flex-end}
 .tok-head small{color:var(--text-tertiary);font:11px var(--font-mono);white-space:nowrap}
+/* Chuỗi model của shared.js: tên đầu ở trên, mỗi tên sau một dòng với dấu
+ * chuyển tiếp. Hai luật .kv (0,2,0 và 0,3,0) nặng hơn `.kv div` và `.kv span`
+ * (0,1,1) ở dưới, vốn đặt khoảng cách và cỡ chữ cho mọi div, span trong khối
+ * thông tin của modal, nên thắng dù đứng trước. */
+.mchain{display:flex;flex-direction:column;gap:1px;line-height:1.3;min-width:0}
+.mchain .mc-sub{display:flex;align-items:center;gap:3px;color:var(--text-tertiary);font-size:10.5px}
+.mchain .mc-sub svg{width:12px;height:12px;flex:none}
+.kv .mchain{gap:1px}
+.kv .mchain .mc-sub{font-size:11.5px}
 .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:middle}
 .row-actions{display:inline-flex;gap:4px;justify-content:flex-end;position:relative}
 .menu{position:fixed;z-index:25;min-width:190px;padding:5px;background:var(--paper);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);display:flex;flex-direction:column}
@@ -204,6 +213,12 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .strip.bind{display:grid;grid-template-columns:auto 1fr auto}
 .strip label.t{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
 .rail-card{display:grid;grid-template-columns:72px minmax(0,1fr);overflow:hidden;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
+/* Gói đã ngừng bán: viền gạch và chữ nhạt. KHÔNG ẩn, KHÔNG tắt: dòng này vẫn
+   đang phục vụ, xám chỉ nói "không mua thêm được nữa". Hai nhãn tình trạng giữ
+   nguyên độ rõ vì chúng là thứ phải đọc được nhất trên thẻ. */
+.rail-card.dungban{border-style:dashed;box-shadow:none}
+.rail-card.dungban .rail-top h4,.rail-card.dungban .qline{opacity:.68}
+.rail-card.dungban .pill{opacity:1}
 .rail{padding:16px 10px;text-align:center;background:var(--bg-primary);border-right:1px solid var(--line)}
 .rail.active{background:var(--ok-soft)}
 .rail .ord{display:block;color:var(--text-secondary);font:800 22px/1 var(--font-mono)}

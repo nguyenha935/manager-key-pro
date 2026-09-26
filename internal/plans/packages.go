@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -88,7 +89,33 @@ type Package struct {
 	AllowedModels []string `json:"allowed_models"`
 	RPM           int      `json:"rpm"`
 	Visible       bool     `json:"visible"`
-	CreatedAt     int64    `json:"created_at"`
+
+	// PRESET của key. Gieo vào hàng keys lúc bán key MỚI; lượt mua thêm không
+	// đụng hàng keys, vì gói thứ hai gieo tiếp là ghi đè gói thứ nhất.
+	LogMode         string `json:"log_mode"`
+	BindingMode     string `json:"binding_mode"`
+	BindingStrategy string `json:"binding_strategy"`
+	// Hai trường này là giá trị KHỞI TẠO, không phải luật: người dùng tự sửa
+	// được cả hai trên key của họ.
+	OverflowToWallet bool     `json:"overflow_to_wallet"`
+	IPAllowlist      []string `json:"ip_allowlist"`
+
+	// ĐIỀU KIỆN BÁN. nil là vô hạn, 0 là ngừng bán. Hai chuyện khác nhau, nên
+	// không dùng một con số nào làm dấu hiệu thay.
+	MaxPerUser *int64 `json:"max_per_user"`
+	StockTotal *int64 `json:"stock_total"`
+	// Mốc hết hạn bán, 0 là không hạn.
+	SellUntil int64 `json:"sell_until"`
+
+	// VÒNG ĐỜI. Hai cột duy nhất của gói được đổi sau khi tạo, vì mọi cột nội
+	// dung là bất biến: sửa gói tính là tạo gói mới.
+	RetiredAt int64 `json:"retired_at"`
+	PurgeAt   int64 `json:"purge_at"`
+	// Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng sản
+	// phẩm mà không phải đoán theo tên.
+	ReplacesID string `json:"replaces_id"`
+
+	CreatedAt int64 `json:"created_at"`
 }
 
 // Window là MỘT dòng hạn mức của một gói rao bán: bao nhiêu, đơn vị gì, trong
@@ -177,6 +204,12 @@ func decodeModels(raw string) []string {
 
 // validatePackage canh phần thân của một gói rao bán.
 func validatePackage(p Package) error {
+	// Preset của gói phải là giá trị KEY nhận được. Không canh ở đây thì lỗi
+	// nổ ở bước sinh key, tức sau khi đã trừ tiền, và người mua chỉ thấy một
+	// câu "hệ thống đang trục trặc".
+	if errPreset := keys.ValidatePresets(p.LogMode, p.BindingMode, p.BindingStrategy); errPreset != nil {
+		return fmt.Errorf("gói: %w", errPreset)
+	}
 	if p.Name == "" {
 		return fmt.Errorf("gói phải có tên")
 	}
@@ -189,34 +222,109 @@ func validatePackage(p Package) error {
 	if p.RPM < 0 {
 		return fmt.Errorf("rpm không được âm, đang là %d", p.RPM)
 	}
+	// nil là vô hạn nên không canh; 0 là ngừng bán nên hợp lệ. Chỉ số âm là vô
+	// nghĩa, và nó lọt vào được vì trang gửi số trần.
+	if p.MaxPerUser != nil && *p.MaxPerUser < 0 {
+		return fmt.Errorf("số lượt mua mỗi người không được âm, đang là %d", *p.MaxPerUser)
+	}
+	if p.StockTotal != nil && *p.StockTotal < 0 {
+		return fmt.Errorf("số suất bán không được âm, đang là %d", *p.StockTotal)
+	}
+	if p.SellUntil < 0 {
+		return fmt.Errorf("mốc hết hạn bán không được âm, đang là %d", p.SellUntil)
+	}
 	return nil
 }
 
 const packageColumns = `id, name, description, price_credit, duration_days,
-	allowed_models, rpm, visible, created_at`
+	allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
+	overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
+	retired_at, purge_at, COALESCE(replaces_id, ''), created_at`
 
 func scanPackage(row interface{ Scan(...any) error }) (Package, error) {
 	var p Package
-	var models string
-	var visible int
+	var models, ips string
+	var visible, overflow int
+	var maxPerUser, stockTotal sql.NullInt64
 	if errScan := row.Scan(&p.ID, &p.Name, &p.Description, &p.PriceCredit,
-		&p.DurationDays, &models, &p.RPM, &visible, &p.CreatedAt); errScan != nil {
+		&p.DurationDays, &models, &p.RPM, &visible,
+		&p.LogMode, &p.BindingMode, &p.BindingStrategy, &overflow, &ips,
+		&maxPerUser, &stockTotal, &p.SellUntil,
+		&p.RetiredAt, &p.PurgeAt, &p.ReplacesID, &p.CreatedAt); errScan != nil {
 		return Package{}, errScan
 	}
 	p.AllowedModels = decodeModels(models)
+	p.IPAllowlist = decodeModels(ips)
 	p.Visible = visible != 0
+	p.OverflowToWallet = overflow != 0
+	// NULL giữ nguyên là nil: nil là vô hạn, 0 là ngừng bán, và đổi NULL thành
+	// 0 ở đây sẽ biến một gói bán mãi thành một gói ngừng bán.
+	if maxPerUser.Valid {
+		v := maxPerUser.Int64
+		p.MaxPerUser = &v
+	}
+	if stockTotal.Valid {
+		v := stockTotal.Int64
+		p.StockTotal = &v
+	}
 	return p, nil
+}
+
+// cộtGóiGhiĐược trả về phần giá trị dùng chung cho câu thêm và câu sửa.
+//
+// Một hàm cho cả hai đường: hai bản mã hoá riêng đã từng để lại một đường ghi
+// đúng và một đường ghi thiếu, và lỗi ấy chỉ hiện ra khi ai đó sửa gói.
+func cộtGóiGhiĐược(p Package) ([]any, error) {
+	models, errModels := encodeModels(p.AllowedModels)
+	if errModels != nil {
+		return nil, errModels
+	}
+	ips, errIPs := encodeModels(p.IPAllowlist)
+	if errIPs != nil {
+		return nil, errIPs
+	}
+	visible := 0
+	if p.Visible {
+		visible = 1
+	}
+	overflow := 0
+	if p.OverflowToWallet {
+		overflow = 1
+	}
+	var maxPerUser, stockTotal any
+	if p.MaxPerUser != nil {
+		maxPerUser = *p.MaxPerUser
+	}
+	if p.StockTotal != nil {
+		stockTotal = *p.StockTotal
+	}
+	return []any{p.Name, p.Description, p.PriceCredit, p.DurationDays, models,
+		p.RPM, visible, p.LogMode, p.BindingMode, p.BindingStrategy, overflow,
+		ips, maxPerUser, stockTotal, p.SellUntil}, nil
 }
 
 // CreatePackage thêm một gói vào danh mục. Gói mới chưa có dòng hạn mức nào;
 // ReplaceWindows là chỗ khai chúng.
 func CreatePackage(db *store.DB, p Package) (Package, error) {
+	return createPackageOn(db.SQL(), p)
+}
+
+// CreatePackageTx là CreatePackage chạy trong giao dịch của người gọi.
+//
+// Hai vỏ mỏng trên một thân, đúng quy ước của gói này: một lời gọi qua
+// *store.DB bên trong giao dịch của người khác sẽ lấy một kết nối khác trong
+// hồ, và dưới WAL nó thấy ảnh chụp TRƯỚC giao dịch ấy.
+func CreatePackageTx(tx *sql.Tx, p Package) (Package, error) {
+	return createPackageOn(tx, p)
+}
+
+func createPackageOn(q queryer, p Package) (Package, error) {
 	if errValid := validatePackage(p); errValid != nil {
 		return Package{}, errValid
 	}
-	models, errModels := encodeModels(p.AllowedModels)
-	if errModels != nil {
-		return Package{}, errModels
+	giáTrị, errCột := cộtGóiGhiĐược(p)
+	if errCột != nil {
+		return Package{}, errCột
 	}
 	if p.ID == "" {
 		p.ID = newID("pkg")
@@ -224,66 +332,36 @@ func CreatePackage(db *store.DB, p Package) (Package, error) {
 	if p.CreatedAt == 0 {
 		p.CreatedAt = store.Now()
 	}
-	visible := 0
-	if p.Visible {
-		visible = 1
+	var replaces any
+	if p.ReplacesID != "" {
+		replaces = p.ReplacesID
 	}
-	if _, errExec := db.SQL().Exec(`
+	args := append([]any{p.ID}, giáTrị...)
+	args = append(args, p.RetiredAt, p.PurgeAt, replaces, p.CreatedAt)
+	if _, errExec := q.Exec(`
 		INSERT INTO packages (id, name, description, price_credit, duration_days,
-			allowed_models, rpm, visible, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Description, p.PriceCredit, p.DurationDays,
-		models, p.RPM, visible, p.CreatedAt); errExec != nil {
+			allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
+			overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
+			retired_at, purge_at, replaces_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		args...); errExec != nil {
 		return Package{}, fmt.Errorf("thêm gói: %w", errExec)
 	}
-	return GetPackage(db, p.ID)
-}
-
-// UpdatePackage ghi lại phần thân của một gói. Dòng hạn mức không đụng tới ở
-// đây: đổi cách bán và đổi hạn mức là hai việc, và gộp chúng sẽ khiến một lần
-// sửa tên gói lặng lẽ xoá mất các dòng hạn mức chưa kịp nạp lên màn hình.
-func UpdatePackage(db *store.DB, p Package) error {
-	if p.ID == "" {
-		return fmt.Errorf("cập nhật gói: thiếu mã gói")
-	}
-	if errValid := validatePackage(p); errValid != nil {
-		return errValid
-	}
-	models, errModels := encodeModels(p.AllowedModels)
-	if errModels != nil {
-		return errModels
-	}
-	visible := 0
-	if p.Visible {
-		visible = 1
-	}
-	result, errExec := db.SQL().Exec(`
-		UPDATE packages SET name = ?, description = ?, price_credit = ?,
-			duration_days = ?, allowed_models = ?, rpm = ?, visible = ?
-		WHERE id = ?`,
-		p.Name, p.Description, p.PriceCredit, p.DurationDays,
-		models, p.RPM, visible, p.ID)
-	if errExec != nil {
-		return fmt.Errorf("cập nhật gói: %w", errExec)
-	}
-	return requireOneRow(result, "cập nhật gói")
-}
-
-// DeletePackage xoá một gói khỏi danh mục. Các dòng package_windows đi theo nhờ
-// ON DELETE CASCADE; các key_packages đã bán ra thì KHÔNG, chúng chỉ mất liên
-// kết (ON DELETE SET NULL) và tiếp tục phục vụ. Đó là chủ ý: gỡ một gói khỏi
-// quầy không phải là cắt hạn mức của người đã mua.
-func DeletePackage(db *store.DB, id string) error {
-	result, errExec := db.SQL().Exec(`DELETE FROM packages WHERE id = ?`, id)
-	if errExec != nil {
-		return fmt.Errorf("xoá gói: %w", errExec)
-	}
-	return requireOneRow(result, "xoá gói")
+	return getPackageOn(q, p.ID)
 }
 
 // GetPackage đọc một gói.
 func GetPackage(db *store.DB, id string) (Package, error) {
-	p, errScan := scanPackage(db.SQL().QueryRow(
+	return getPackageOn(db.SQL(), id)
+}
+
+// GetPackageTx là GetPackage chạy trong giao dịch của người gọi.
+func GetPackageTx(tx *sql.Tx, id string) (Package, error) {
+	return getPackageOn(tx, id)
+}
+
+func getPackageOn(q queryer, id string) (Package, error) {
+	p, errScan := scanPackage(q.QueryRow(
 		`SELECT `+packageColumns+` FROM packages WHERE id = ?`, id))
 	if errScan != nil {
 		if errScan == sql.ErrNoRows {
@@ -409,6 +487,13 @@ func ValidateWindows(windows []Window) error {
 // Thay cả bộ chứ không sửa từng dòng: bộ dòng là một lời chào hàng duy nhất, và
 // một lần sửa nửa vời sẽ để lại một gói đang canh theo một dòng không ai khai.
 func ReplaceWindows(db *store.DB, packageID string, windows []Window) error {
+	return db.Tx(func(tx *sql.Tx) error {
+		return ReplaceWindowsTx(tx, packageID, windows)
+	})
+}
+
+// ReplaceWindowsTx là ReplaceWindows chạy trong giao dịch của người gọi.
+func ReplaceWindowsTx(tx *sql.Tx, packageID string, windows []Window) error {
 	if packageID == "" {
 		return fmt.Errorf("thay dòng hạn mức: thiếu mã gói")
 	}
@@ -416,29 +501,27 @@ func ReplaceWindows(db *store.DB, packageID string, windows []Window) error {
 		return errValid
 	}
 	now := store.Now()
-	return db.Tx(func(tx *sql.Tx) error {
-		if _, errExec := tx.Exec(
-			`DELETE FROM package_windows WHERE package_id = ?`, packageID); errExec != nil {
-			return fmt.Errorf("dọn dòng hạn mức cũ: %w", errExec)
+	if _, errExec := tx.Exec(
+		`DELETE FROM package_windows WHERE package_id = ?`, packageID); errExec != nil {
+		return fmt.Errorf("dọn dòng hạn mức cũ: %w", errExec)
+	}
+	for i, w := range windows {
+		priority := w.Priority
+		if priority <= 0 {
+			priority = DefaultPriority + i
 		}
-		for i, w := range windows {
-			priority := w.Priority
-			if priority <= 0 {
-				priority = DefaultPriority + i
-			}
-			var total any
-			if w.TotalAmount != nil {
-				total = *w.TotalAmount
-			}
-			if _, errExec := tx.Exec(`INSERT INTO package_windows
-				(id, package_id, window_hours, dimension, total_amount, priority, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now); errExec != nil {
-				return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
-			}
+		var total any
+		if w.TotalAmount != nil {
+			total = *w.TotalAmount
 		}
-		return nil
-	})
+		if _, errExec := tx.Exec(`INSERT INTO package_windows
+			(id, package_id, window_hours, dimension, total_amount, priority, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now); errExec != nil {
+			return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
+		}
+	}
+	return nil
 }
 
 // queryer là phần chung của *sql.DB và *sql.Tx.

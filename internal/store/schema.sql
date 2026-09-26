@@ -116,6 +116,33 @@ CREATE TABLE IF NOT EXISTS packages (
     allowed_models TEXT NOT NULL DEFAULT '[]',
     rpm            INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
     visible        INTEGER NOT NULL DEFAULT 1,
+    -- PRESET: những gì admin vốn cài tay cho từng key, nay gói mang sẵn.
+    -- Gieo vào hàng keys lúc bán key mới; lượt mua thêm KHÔNG đụng hàng keys,
+    -- vì gói thứ hai gieo tiếp là ghi đè gói thứ nhất.
+    log_mode           TEXT    NOT NULL DEFAULT '',
+    binding_mode       TEXT    NOT NULL DEFAULT '',
+    binding_strategy   TEXT    NOT NULL DEFAULT '',
+    overflow_to_wallet INTEGER NOT NULL DEFAULT 0,
+    -- Giá trị KHỞI TẠO, không phải luật: hai trường overflow và ip_allowlist
+    -- người dùng tự sửa được trên key của họ, nên gói chỉ đặt điểm bắt đầu.
+    ip_allowlist       TEXT    NOT NULL DEFAULT '[]',
+    -- ĐIỀU KIỆN BÁN. NULL là vô hạn, 0 là ngừng bán. Hai chuyện khác nhau, nên
+    -- không dùng một con số nào làm dấu hiệu thay.
+    max_per_user INTEGER,
+    stock_total  INTEGER,
+    -- Mốc hết hạn bán, 0 là không hạn.
+    sell_until   INTEGER NOT NULL DEFAULT 0,
+    -- VÒNG ĐỜI. Đây là HAI cột duy nhất của bảng này được đổi sau khi tạo: mọi
+    -- cột nội dung là bất biến, vì sửa gói tính là tạo gói mới. Nhờ vậy hàng đã
+    -- bán không bao giờ đổi nghĩa, và không cần bảng ảnh chụp nào.
+    --   retired_at khác 0: nghỉ bán. Grant còn dùng được vẫn chạy tới khi cạn.
+    --   purge_at   khác 0: admin đã xoá. Grant đã xám xoá ngay, grant còn dùng
+    --                      được thì cạn mới tự xoá, và hàng này mất sau cùng.
+    retired_at INTEGER NOT NULL DEFAULT 0,
+    purge_at   INTEGER NOT NULL DEFAULT 0,
+    -- Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng
+    -- sản phẩm mà không phải đoán theo tên.
+    replaces_id TEXT REFERENCES packages(id) ON DELETE SET NULL,
     created_at     INTEGER NOT NULL
 );
 
@@ -135,6 +162,41 @@ CREATE TABLE IF NOT EXISTS package_windows (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
     ON package_windows(package_id, window_hours, dimension);
+
+-- TẬP CREDENTIAL CỦA MỘT GÓI, kèm trần tay BẮT BUỘC.
+--
+-- Bảng con chứ không phải một cột JSON: phải join được để xác thực với
+-- upstream_accounts, phải đếm được cho màn hình, và phải mang trần riêng cho
+-- từng credential.
+--
+-- VÌ SAO TRẦN LÀ BẮT BUỘC, không có mặc định "không giới hạn": hạn mức thật
+-- còn lại của một credential là số DÒ ĐƯỢC, có thể NULL, và NULL khác 0 (xem
+-- credential_quota bên dưới). Bán quyền dùng một credential mà không có trần
+-- của chính mình là bán thứ không đếm được. Credential dò được quota thì vẫn
+-- đặt tay, và số dò được chỉ hiện ra cho biết.
+CREATE TABLE IF NOT EXISTS package_credentials (
+    package_id       TEXT NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+    -- Hai hình dạng, ĐÚNG khuôn keys.allowed_providers đang dùng:
+    --   "codex"            cả một nhà cung cấp
+    --   "codex:<auth_id>"  đúng một credential
+    account_ref      TEXT NOT NULL,
+    -- credit | token | request: đơn vị của trần này.
+    cap_dimension    TEXT NOT NULL,
+    cap_amount       INTEGER NOT NULL CHECK (cap_amount > 0),
+    -- 0 là trọn đời gói, khác 0 là số giờ của cửa sổ đo.
+    cap_window_hours INTEGER NOT NULL DEFAULT 0 CHECK (cap_window_hours >= 0),
+    -- per_buyer | shared: trần này đếm riêng từng người mua, hay đếm chung cho
+    -- cả đợt bán.
+    --
+    -- Đây là chỗ diễn đạt "một tài khoản bên thứ ba mua dùng không hết, bán cho
+    -- nhiều người": shared cộng phần đã rút của MỌI người mua gói này lại rồi
+    -- so với một trần, nên tổng mức dùng không vượt quota thật của tài khoản.
+    -- per_buyer là hành vi của bậc 13 và là mặc định, vì nó là điều một trần
+    -- không khai gì có nghĩa.
+    cap_scope        TEXT NOT NULL DEFAULT 'per_buyer',
+    created_at       INTEGER NOT NULL,
+    PRIMARY KEY (package_id, account_ref)
+);
 
 -- ------------------------------------------------------------------- key
 
@@ -210,8 +272,24 @@ CREATE TABLE IF NOT EXISTS key_packages (
     status         TEXT NOT NULL DEFAULT 'active',
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
-    created_by     TEXT NOT NULL DEFAULT ''
+    created_by     TEXT NOT NULL DEFAULT '',
+    -- GATE CỦA GÓI, sống trong grant chứ không trên hàng keys: một key mang
+    -- nhiều gói, nên đặt trên keys là gói sau ghi đè gói trước. Rỗng hoặc 0
+    -- nghĩa gói không có ý kiến, và lớp key xử một mình.
+    pkg_models TEXT    NOT NULL DEFAULT '',
+    pkg_rpm    INTEGER NOT NULL DEFAULT 0,
+    -- Đặt khi admin xoá gói mà grant còn dùng được: cạn thì tự xoá.
+    purge_on_exhaust INTEGER NOT NULL DEFAULT 0
 );
+-- Trần chung cho cả đợt bán đo bằng cách gom mọi nhóm gói của MỘT gói, nên
+-- đường đọc là key_packages theo package_id. Không có chỉ mục này thì mỗi lượt
+-- qua cổng gói là một lần quét trọn bảng grant.
+--
+-- Đứng ở ĐÂY, cạnh các chỉ mục khác của chính bảng này, chứ không cạnh bảng
+-- package_credentials nơi cột phạm vi được khai: tệp lược đồ chạy tuần tự, và
+-- một chỉ mục đặt trước bảng nó trỏ tới làm mọi lần mở tệp dữ liệu MỚI chết
+-- ngay ở bước áp lược đồ.
+CREATE INDEX IF NOT EXISTS idx_kp_package ON key_packages(package_id);
 CREATE INDEX IF NOT EXISTS idx_keypkg_key ON key_packages(key_id, group_priority, group_id);
 CREATE INDEX IF NOT EXISTS idx_keypkg_user ON key_packages(user_id);
 
@@ -246,9 +324,18 @@ CREATE TABLE IF NOT EXISTS orders (
     kind         TEXT NOT NULL,
     price_credit INTEGER NOT NULL,
     status       TEXT NOT NULL,
+    -- Mã chống gửi lại của MỘT lần bấm Mua, do trang sinh.
+    --
+    -- CHƯA có chỉ mục duy nhất trên (user_id, ref_id) ở bậc này: cột mặc định
+    -- rỗng và đường mua còn chưa điền nó, nên một chỉ mục duy nhất bây giờ sẽ
+    -- làm đơn thứ hai của cùng một người vỡ ngay ở tầng dữ liệu. Chỉ mục đi
+    -- cùng đợt điền nó, và chỉ mục không cần bậc lược đồ mới.
+    ref_id       TEXT NOT NULL DEFAULT '',
     created_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_pkg ON orders(package_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_user_pkg ON orders(user_id, package_id, status);
 
 CREATE TABLE IF NOT EXISTS key_account_bindings (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -324,7 +411,8 @@ CREATE TABLE IF NOT EXISTS requests (
     -- đo, không để quyết: nếu tỷ lệ 'complete' cao lên thì nghĩa là có một
     -- định dạng khung mới chưa nhận diện được khung cuối.
     finalized_by     TEXT NOT NULL DEFAULT '',
-    -- Đúng hai giá trị: ok | failed. Mã lỗi chỉ có khi failed.
+    -- Đúng ba giá trị: ok | failed | canceled (stream canceled: đã có đầu ra
+    -- rồi đứt trước khung usage cuối, vẫn thu). Mã lỗi có ở mọi kết quả khác ok.
     outcome          TEXT NOT NULL DEFAULT '',
     error_code       TEXT NOT NULL DEFAULT '',
     error_detail     TEXT NOT NULL DEFAULT '',
@@ -402,8 +490,15 @@ CREATE TABLE IF NOT EXISTS settlements (
     uncovered_reason TEXT NOT NULL DEFAULT '',
     settled_at   INTEGER NOT NULL,
     settled_by   TEXT NOT NULL DEFAULT '',
+    -- Nhóm gói đã trả tiền cho lượt này, chép từ hàng giữ chỗ lúc chốt.
+    --
+    -- Không có cột này thì câu "gói P đã rút bao nhiêu từ credential X" phải
+    -- join qua holds theo mã request, và đó là câu phải hỏi ở MỖI lượt chọn
+    -- credential để canh trần của gói. Rỗng nghĩa nguồn không phải hạn mức gói.
+    group_id     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (request_id, attempt_key)
 );
+CREATE INDEX IF NOT EXISTS idx_settle_group ON settlements(group_id, auth_id, settled_at);
 CREATE INDEX IF NOT EXISTS idx_settle_time ON settlements(settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_key ON settlements(key_id, settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_user ON settlements(user_id, settled_at DESC);
@@ -449,6 +544,62 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_attempt_unique ON attempts(key_id, auth_id, requested_at);
 CREATE INDEX IF NOT EXISTS idx_attempt_request ON attempts(request_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_time ON attempts(received_at DESC);
+
+-- Bằng chứng ghép của từng lượt gọi. Bảng RIÊNG chứ không phải cột mới của
+-- attempts: thêm bảng không cần nâng bậc lược đồ, nên bản đang chạy vẫn lùi về
+-- bản trước được mà không phải phục hồi tệp dữ liệu.
+--   session_id, parent_session_id: định danh PHIÊN máy chủ gửi kèm bản ghi. Là
+--     của phiên chứ không của request, nên chỉ để làm bằng chứng.
+--   candidates: số ứng viên phép ghép đã thấy khi quyết định trạng thái hiện tại.
+--   orphan_reason: rỗng khi đã ghép; no_candidate, ambiguous, hoặc
+--     trace_unknown (bản ghi mang mã request gốc mà không hàng request nào có).
+--   late: 1 khi bản ghi tới lúc request của nó ĐÃ chốt.
+CREATE TABLE IF NOT EXISTS attempt_links (
+    attempt_id        INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+    session_id        TEXT NOT NULL DEFAULT '',
+    parent_session_id TEXT NOT NULL DEFAULT '',
+    candidates        INTEGER NOT NULL DEFAULT 0,
+    orphan_reason     TEXT NOT NULL DEFAULT '',
+    late              INTEGER NOT NULL DEFAULT 0,
+    updated_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attempt_links_reason ON attempt_links(orphan_reason);
+
+-- Hai trường máy chủ gửi kèm bản ghi từ v7.3.17. Bảng riêng cùng lý do với
+-- attempt_links.
+--   trace_id: mã request HTTP gốc. Trùng requests.trace_id là ghép chắc chắn,
+--     và match_method của lượt ấy là 'trace_id'.
+--   response_model: tên model nhà cung cấp khai trong phản hồi, rỗng khi không
+--     khai. Chỉ để đối chiếu, không đem tra giá.
+CREATE TABLE IF NOT EXISTS attempt_traces (
+    attempt_id     INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+    trace_id       TEXT NOT NULL DEFAULT '',
+    response_model TEXT NOT NULL DEFAULT ''
+);
+
+-- Số đo phần ĐÍNH KÈM của thân request (khối base64 đã trừ khỏi số ký tự), chỉ
+-- ghi khi thân có đính kèm. Bảng riêng cùng lý do với attempt_links.
+--   images, image_tokens: số ảnh đọc được kích thước và token ước lượng của
+--     chúng. Chỉ dùng cho phép ƯỚC LƯỢNG chiều vào.
+--   Phép đo tỷ lệ chiều vào bỏ mọi thân có hàng ở đây: token ảnh không nói gì
+--   về tỷ lệ ký tự trên token của chữ.
+CREATE TABLE IF NOT EXISTS request_attachments (
+    request_id       TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    attachment_chars INTEGER NOT NULL DEFAULT 0,
+    images           INTEGER NOT NULL DEFAULT 0,
+    image_tokens     INTEGER NOT NULL DEFAULT 0
+);
+
+-- Số token vào máy chủ TỰ ĐẾM ở khung message_start (tiktoken o200k, bỏ qua
+-- ảnh), chỉ ghi cho luồng máy chủ dịch sang định dạng Claude từ nhà cung cấp
+-- không phải Claude. Bảng riêng cùng lý do với attempt_links.
+--   Luồng chạy trọn cho cặp số máy chủ đếm và lời khai cuối; phép đo lấy trung
+--   vị của lời khai chia số đếm theo từng model làm hệ số hiệu chỉnh cho luồng
+--   bị cắt trước khung usage cuối. Xem tokens.OpeningFactor.
+CREATE TABLE IF NOT EXISTS request_opening_counts (
+    request_id    TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    opening_input INTEGER NOT NULL
+);
 
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một

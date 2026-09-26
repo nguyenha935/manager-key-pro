@@ -128,10 +128,10 @@ const VOCAB = [
   'Lệch host',             // quy tắc 3: % lệch giữa số host báo và số nhà cung cấp khai
   'Đã thu',                // quy tắc 3: thu từ hạn mức, ví, hay chưa thu; khác 'Chi phí'
   'Stream',                // quy tắc 4
+  'Stream canceled',       // quy tắc 4: một trong ba trạng thái log, luồng đã có đầu ra rồi đứt; Cậu chốt đúng thuật ngữ này
   'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
-  'Phần key này được dùng', // quy tắc 3: trần của chính key này trên một credential đã gán
   // 'Hạn mức còn lại' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU HỎI
   // khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho một
   // key và MKP tự đếm. 'Hạn mức còn lại' là phần NHÀ CUNG CẤP còn cho một
@@ -143,10 +143,33 @@ const VOCAB = [
   // chính plugin này dò và lưu nó; và cột hiện phần CÒN LẠI chứ không hiện một
   // con số nguồn.
   'Hạn mức còn lại',
+  // 'Trần' dùng CHUNG cho hai bảng: trần của gói trên một credential, và trần
+  // của key trên một credential đã gán. Một khái niệm một tên, đúng quy tắc 2.
+  //
+  // Nó thay 'Phần key này được dùng' (câu cắt cụt, vi phạm quy tắc 1) và
+  // 'Hạn mức · Phạm vi trần' (ô hai dữ kiện của bản nhồi điều khiển vào bảng).
+  // Ô giờ chỉ chứa CHỮ mô tả trần đã cài cộng một nút Sửa, nên tên đơn là
+  // đúng thứ trong ô theo quy tắc 3.
+  //
+  // Vì sao bỏ hẳn lối nhồi điều khiển: đo được hai <select> vẽ đè nhau
+  // 104x33 px và một cái lòi khỏi ô chứa nó 129 px, trong khi mọi phép đo bề
+  // rộng vẫn đạt. Bề rộng đủ không nói gì về vị trí.
+  'Trần',
   'Đang bật',              // quy tắc 3: cờ bật tắt của một ràng buộc
   'Đăng nhập',             // quy tắc 3: kênh đăng nhập của user (Telegram / mật khẩu)
   'Kiểu hạn mức',          // quy tắc 1: hồi theo chu kỳ hay trọn đời
-  'Dòng hạn mức',          // quy tắc 3: các dòng của một gói
+  'Dòng hạn mức',
+  // Ba tên của bảng gói đã ngừng bán. 'Dòng' ở đây là dòng hạn mức của một key,
+  // đúng tên mà trang Key đang dùng cho cùng thứ đó — quy tắc 2, một khái niệm
+  // một tên; KHÔNG đặt thêm chữ 'Grant' dù mã nguồn gọi thế.
+  //
+  // Hai cột tách riêng theo quy tắc 2 vì chúng trả lời hai câu hỏi khác nhau,
+  // và đó chính là hai con số quyết định hậu quả của nút xoá: dòng còn phục vụ
+  // thì dùng hết mới tự mất, dòng đã xám thì mất ngay.
+  'Dòng còn phục vụ',
+  'Dòng đã xám',
+  // quy tắc 3: ô chứa trạng thái của việc XOÁ, không phải trạng thái của gói
+  'Trạng thái xoá',          // quy tắc 3: các dòng của một gói
   'Hiển thị',              // quy tắc 3: gói có hiện trên trang người dùng không
                 // quy tắc 3: hệ số giữ chỗ của một model
   'Endpoint',              // quy tắc 4: base url của credential

@@ -16,6 +16,36 @@ import (
 //
 // Phần không phân loại được KHÔNG tính tiền: nó nằm trong Shape để nhìn thấy
 // được, chứ không phải để thu.
+// UnclassifiedCost trả GIÁ của phần token không quy được về khoản nào, tính
+// theo giá token vào chưa đệm.
+//
+// VÌ SAO CẦN MỘT CON SỐ CHO PHẦN KHÔNG TÍNH TIỀN. Cost cố ý bỏ qua khoản ấy, và
+// điều đó đúng: thu tiền một khoản chưa biết là thu bừa. Nhưng bỏ qua rồi im
+// lặng thì tiền biến mất không dấu vết. Đo trên bản đang phục vụ: 5 lượt,
+// 574.882 token, giá 0, mà uncovered_micro cũng 0, nên sổ trả lời "tiền không
+// thu được: 0" trong khi tiền thật đã mất.
+//
+// Con số này KHÔNG bị trừ của ai. Nó là "lẽ ra phải thu chừng này", để sổ nói
+// thật và để phép kiểm bất biến nhìn thấy.
+//
+// Lấy giá token vào chưa đệm làm thước, và con số ấy NÓI QUÁ có chủ đích.
+//
+// Phần dư này là token nhà cung cấp khai mà không nói thuộc khoản nào. Nếu thật
+// ra nó là đệm đọc thì giá thật rẻ hơn tới năm mươi lần: đo trên một lượt thật,
+// 195.601 token dư tính theo giá vào ra 19.561 micro, còn tính theo khoản thật
+// (3.206 tươi, 95.345 đệm, 1.705 ra) chỉ 853 micro, tức lệch hai mươi ba lần.
+//
+// Vẫn chọn chiều nói quá, vì con số này KHÔNG bị trừ của ai: nó là một tiếng
+// gọi người vận hành tới xem. Một cảnh báo nói quá thì bị đi xem rồi bỏ qua,
+// còn một cảnh báo nói thiếu thì không ai tới. Khi khoản thật biết được thì
+// tính theo khoản, như đã làm cho năm dòng cũ ngày 2026-09-21.
+func UnclassifiedCost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
+	if rate.Free || rate.PerCallCredit > 0 || shape.Unclassified <= 0 {
+		return 0
+	}
+	return roundMicro(perMtok(shape.Unclassified, rate.InputPerMtok) * multiplier)
+}
+
 func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
 	if rate.Free {
 		return 0
@@ -100,14 +130,15 @@ const SettingHoldDefault = "hold_multiplier_default"
 // pricing chỉ có một hàng và hàng ấy cũng mang đúng 1,5.
 const DefaultHoldMultiplier = 1.5
 
-// TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt.
-//
-// Gói giá khai lại kiểu này thay vì nhập gói token, vì gói token nhập gói giá ở
-// đường ngược lại. Chỉ hai con số, nên chép rẻ hơn là vòng nhập.
+// TokenRatio là cặp tỷ lệ quy đổi ký tự sang token của một dòng chốt, kèm
+// phiên bản cách đếm đã sinh ra nó.
 type TokenRatio struct {
 	Input  float64 `json:"input,omitempty"`
 	Output float64 `json:"output,omitempty"`
 	Source string  `json:"source,omitempty"`
+	// Version do Snapshot đóng dấu bằng tokens.CountingVersion, bên gọi không
+	// phải điền.
+	Version int `json:"version,omitempty"`
 }
 
 // Snapshot là ảnh chụp đơn giá đã dùng, cất vào hàng chốt tiền.
@@ -127,11 +158,17 @@ func Snapshot(r Resolved, multiplier float64, ratio TokenRatio) string {
 		// liệu của hệ, nên thiếu nó thì một dòng chốt cũ không dựng lại được
 		// phép tính: đơn giá thì có ảnh chụp, còn số token thì không.
 		TokenRatio TokenRatio `json:"token_ratio,omitempty"`
-	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier, ratio})
+	}{r.Rate, r.Model, r.Matched, r.Origin, r.Revision, multiplier, stampVersion(ratio)})
 	if err != nil {
 		return ""
 	}
 	return string(raw)
+}
+
+// stampVersion đóng dấu phiên bản cách đếm lên tỷ lệ của một dòng sắp chốt.
+func stampVersion(r TokenRatio) TokenRatio {
+	r.Version = tokens.CountingVersion
+	return r
 }
 
 // ParseSnapshot đọc lại ảnh chụp đơn giá của một hàng đã chốt.

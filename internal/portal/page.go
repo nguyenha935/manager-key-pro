@@ -61,9 +61,8 @@ func pageWithLabels() string {
 		// trang trắng chứ không chỉ hỏng mấy cái nhãn.
 		pageBase = strings.Replace(pageTemplate, errCodesPlaceholder,
 			"ERR_LABELS = "+string(outcome.LabelsJSON())+";", 1)
-		// Lớp hàm dùng chung thay SAU, vì chính nó cũng mang một chỗ dành cho
-		// bảng dịch và webshared.JS đã thay chỗ ấy rồi. Thay trước thì phép thay
-		// ở trên sẽ với vào bên trong nó.
+		// Lớp hàm dùng chung thay SAU bảng dịch, để phép thay ở trên chỉ với
+		// tới chỗ dành sẵn của chính trang này.
 		pageBase = strings.Replace(pageBase, sharedPlaceholder, webshared.JS(), 1)
 		pageBase = strings.Replace(pageBase, sharedCSSPlaceholder, webshared.CSS(), 1)
 	})

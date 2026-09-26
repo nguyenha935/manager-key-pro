@@ -57,8 +57,9 @@ type logRow struct {
 	LatencyMs          int64 `json:"latency_ms"`
 	TTFTMs             int64 `json:"ttft_ms"`
 	AttemptCount       int64 `json:"attempt_count"`
-	// Outcome chỉ có hai giá trị: ok hoặc failed. ErrorCode chỉ khác rỗng khi
-	// failed, và nhãn tiếng Việt của nó do outcome.LabelsJSON cấp cho trang.
+	// Outcome có ba giá trị: ok, failed hoặc canceled (stream canceled). ErrorCode
+	// khác rỗng ở mọi kết quả không phải ok, và nhãn tiếng Việt của nó do
+	// outcome.LabelsJSON cấp cho trang.
 	Outcome    string `json:"outcome"`
 	ErrorCode  string `json:"error_code"`
 	HTTPStatus int    `json:"http_status"`
@@ -340,6 +341,7 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		Requests     int64 `json:"requests"`
 		OK           int64 `json:"ok"`
 		Failed       int64 `json:"failed"`
+		Canceled     int64 `json:"canceled"`
 		TotalTokens  int64 `json:"total_tokens"`
 		ChargedMicro int64 `json:"charged_micro"`
 	}
@@ -349,12 +351,13 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(total_tokens), 0),
 		       COALESCE(SUM(charged_micro), 0)
 		  FROM request_view
 		 WHERE user_id = ? AND started_at BETWEEN ? AND ?`,
 		who.User.ID, from, to).Scan(&totals.Requests, &totals.OK, &totals.Failed,
-		&totals.TotalTokens, &totals.ChargedMicro); errRow != nil {
+		&totals.Canceled, &totals.TotalTokens, &totals.ChargedMicro); errRow != nil {
 		fail(w, fmt.Errorf("đọc thống kê: %w", errRow))
 		return
 	}
@@ -363,6 +366,7 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		SELECT (started_at / ?) * ? AS slot,
 		       COUNT(*),
 		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(total_tokens), 0),
 		       COALESCE(SUM(charged_micro), 0)
 		  FROM request_view
@@ -379,13 +383,14 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		At           int64 `json:"at"`
 		Requests     int64 `json:"requests"`
 		Failed       int64 `json:"failed"`
+		Canceled     int64 `json:"canceled"`
 		TotalTokens  int64 `json:"total_tokens"`
 		ChargedMicro int64 `json:"charged_micro"`
 	}
 	points := make([]point, 0, 32)
 	for rows.Next() {
 		var p point
-		if errScan := rows.Scan(&p.At, &p.Requests, &p.Failed, &p.TotalTokens,
+		if errScan := rows.Scan(&p.At, &p.Requests, &p.Failed, &p.Canceled, &p.TotalTokens,
 			&p.ChargedMicro); errScan != nil {
 			fail(w, fmt.Errorf("đọc điểm thống kê: %w", errScan))
 			return
@@ -572,24 +577,27 @@ func (s *Server) keyStats(keyID string) (map[string]any, error) {
 	}
 
 	var (
-		sốRequest, xong, hỏng, đangChạy int64
-		mốcĐầu, mốcCuối                 int64
+		sốRequest, xong, hỏng, đứt, đangChạy int64
+		mốcĐầu, mốcCuối                      int64
 	)
 	// Một câu cho bảng request: nó ăn idx_requests_key_time.
 	if err := s.db.SQL().QueryRow(`
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN finalized_at IS NULL THEN 1 ELSE 0 END), 0),
 		       COALESCE(MIN(started_at), 0), COALESCE(MAX(started_at), 0)
 		  FROM requests WHERE key_id = ?`, keyID).
-		Scan(&sốRequest, &xong, &hỏng, &đangChạy, &mốcĐầu, &mốcCuối); err != nil {
+		Scan(&sốRequest, &xong, &hỏng, &đứt, &đangChạy, &mốcĐầu, &mốcCuối); err != nil {
 		return nil, fmt.Errorf("đọc thống kê request của key %s: %w", keyID, err)
 	}
 
-	// MẪU SỐ LÀ ok+failed. Xem chú thích trên đầu hàm.
+	// MẪU SỐ LÀ MỌI REQUEST ĐÃ CHỐT: ok, failed và canceled. Request còn đang
+	// chạy chưa có kết quả nên không vào; stream canceled là một kết quả
+	// không thành công, nên nó vào mẫu số chứ không vào tử số.
 	var tỷLệ float64
-	if đãChốt := xong + hỏng; đãChốt > 0 {
+	if đãChốt := xong + hỏng + đứt; đãChốt > 0 {
 		tỷLệ = math.Round(float64(xong)*1000/float64(đãChốt)) / 10
 	}
 
@@ -608,6 +616,7 @@ func (s *Server) keyStats(keyID string) (map[string]any, error) {
 		"requests":         sốRequest,
 		"ok":               xong,
 		"failed":           hỏng,
+		"canceled":         đứt,
 		"inflight":         đangChạy,
 		"ok_percent":       tỷLệ,
 		"first_at":         mốcĐầu,

@@ -37,9 +37,25 @@ type KeyPackage struct {
 	CycleEnd   int64
 	ValidUntil int64 // -1 là không có hạn chót
 	Status     string
-	CreatedAt  int64
-	UpdatedAt  int64
-	CreatedBy  string
+
+	// PkgModels và PkgRPM là GATE CỦA GÓI, sống trên grant chứ không trên hàng
+	// keys.
+	//
+	// Vì sao phải ở đây: một key giữ nhiều gói. Ghi gate vào hàng keys thì gói
+	// thứ hai gắn vào cùng key sẽ đè gói thứ nhất, và cả ý "mỗi gói một phạm
+	// vi riêng" sụp. Rỗng và 0 nghĩa là gói KHÔNG có ý kiến, và lớp key xử
+	// như trước.
+	PkgModels []string
+	PkgRPM    int
+
+	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
+	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
+	// thể có dòng KHÔNG mang cờ này: dòng đã xám lúc admin bấm xoá thì mất
+	// ngay, không cần chờ cạn.
+	PurgeOnExhaust bool
+	CreatedAt      int64
+	UpdatedAt      int64
+	CreatedBy      string
 }
 
 // IsUnlimited báo dòng này không có trần.
@@ -115,26 +131,38 @@ type AttachInput struct {
 	ValidUntil    int64 // chỉ có nghĩa với lifetime; <= 0 là không hạn chót
 	Lines         []Line
 	CreatedBy     string
+
+	// GATE CỦA GÓI, chép vào grant lúc gắn. Rỗng hoặc 0 nghĩa gói không có ý
+	// kiến, và lớp key xử một mình.
+	//
+	// Nằm trên grant chứ không trên hàng keys vì một key mang nhiều gói: đặt
+	// trên keys là gói sau ghi đè gói trước, và cả ý mỗi gói một phạm vi riêng
+	// sụp theo.
+	PkgModels []string
+	PkgRPM    int
 }
 
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
 	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
 	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
-	created_by`
+	created_by, pkg_models, pkg_rpm, purge_on_exhaust`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
+	var models string
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
 		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
-		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy); errScan != nil {
+		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM,
+		&p.PurgeOnExhaust); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
 		amount := total.Int64
 		p.TotalAmount = &amount
 	}
+	p.PkgModels = decodeModels(models)
 	return p, nil
 }
 
@@ -193,6 +221,24 @@ func validateAttach(in AttachInput) error {
 // theo phép VÀ, nên một nhóm thiếu dòng sẽ canh key theo một dòng không ai
 // khai, còn một nhóm thừa dòng sẽ chặn key vì một hạn mức chưa hề được bán.
 func Attach(db *store.DB, in AttachInput) (Group, error) {
+	var group Group
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		out, err := AttachTx(tx, in)
+		group = out
+		return err
+	})
+	if errTx != nil {
+		return Group{}, errTx
+	}
+	return group, nil
+}
+
+// AttachTx là Attach chạy trong giao dịch của người gọi.
+//
+// Cần thiết vì đường MUA phải gộp ba việc vào MỘT giao dịch: trừ ví, nối đơn
+// hàng với key, và gắn gói. Bản trước để chúng ở ba giao dịch rời rồi đền bù
+// bằng một lần hoàn tiền, và một nhánh lỗi ở giữa đã bỏ quên phần hoàn ấy.
+func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if errValid := validateAttach(in); errValid != nil {
 		return Group{}, errValid
 	}
@@ -208,7 +254,13 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 
 	groupID := newID("grp")
 	now := store.Now()
-	errTx := db.Tx(func(tx *sql.Tx) error {
+	// Mã hoá MỘT LẦN ngoài vòng lặp: mọi dòng của một grant mang cùng một gate,
+	// và mã hoá lại trong vòng lặp là một chỗ để hai dòng lệch nhau.
+	gateModels, errGate := encodeModels(in.PkgModels)
+	if errGate != nil {
+		return Group{}, fmt.Errorf("mã hoá danh sách model của gói: %w", errGate)
+	}
+	err := func() error {
 		for _, line := range in.Lines {
 			var cycleStart, cycleEnd int64
 			if in.QuotaMode == ModeRolling {
@@ -229,20 +281,21 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 				INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
 					group_priority, quota_mode, dimension, total_amount, used_amount,
 					window_hours, cycle_start, cycle_end, valid_until, status,
-					created_at, updated_at, created_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+					created_at, updated_at, created_by, pkg_models, pkg_rpm)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
 				newID("kpkg"), in.KeyID, in.UserID, packageID, groupID, priority,
 				in.QuotaMode, line.Dimension, total, line.WindowHours,
-				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy); errExec != nil {
+				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy,
+				gateModels, in.PkgRPM); errExec != nil {
 				return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
 			}
 		}
 		return nil
-	})
-	if errTx != nil {
-		return Group{}, errTx
+	}()
+	if err != nil {
+		return Group{}, err
 	}
-	return LoadGroup(db, in.KeyID, groupID)
+	return loadGroupOn(tx, in.KeyID, groupID)
 }
 
 // ByID đọc một dòng hạn mức.

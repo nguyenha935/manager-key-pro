@@ -78,7 +78,7 @@ func TestGoiChuKyHetHanTuLamMoiNgayTaiCongVao(t *testing.T) {
 	}
 
 	raw := h.admit("r40", true, `{}`)
-	if string(raw) != "{}" {
+	if đãChặn(raw) {
 		t.Fatalf("gói còn nguyên hạn mức mà request bị chặn ở cổng: %s", raw)
 	}
 
@@ -108,7 +108,7 @@ func TestGoiChuKyConHanMaCanHanMucThiVanChan(t *testing.T) {
 	}
 
 	raw := h.admit("r41", true, `{}`)
-	if string(raw) == "{}" {
+	if !đãChặn(raw) {
 		t.Fatal("gói đã cạn trong chu kỳ đang chạy mà request vẫn được cho qua")
 	}
 	if row := h.requestRow("r41"); row.ErrorCode != string(outcome.CodeQuotaExhausted) {
@@ -129,7 +129,7 @@ func TestLamMoiChuKyChiGhiMotDauMocDuNhieuRequest(t *testing.T) {
 	h.expireCycle(id, window)
 
 	for _, rid := range []string{"r42", "r43", "r44", "r45"} {
-		if raw := h.admit(rid, true, `{}`); string(raw) != "{}" {
+		if raw := h.admit(rid, true, `{}`); đãChặn(raw) {
 			t.Fatalf("%s bị chặn: %s", rid, raw)
 		}
 	}

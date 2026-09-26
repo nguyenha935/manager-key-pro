@@ -1,6 +1,9 @@
 package tokens
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"unicode/utf8"
+)
 
 // minBase64Run là độ dài tối thiểu của một chuỗi liền kiểu base64 để coi nó là
 // TỆP ĐÍNH KÈM chứ không phải chữ.
@@ -11,6 +14,23 @@ import "unicode/utf8"
 // thật mang ảnh PNG, phép quét trả về ĐÚNG 436.372 ký tự ở cả bốn ngưỡng 200,
 // 500, 1.000 và 2.000, khớp từng ký tự với tổng độ dài các trường "data" mà
 // phép phân tích JSON đọc ra; trên các thân không ảnh nó trả về 0 ở mọi ngưỡng.
+//
+// ĐO LẠI 2026-09-21 trên 1.201 tệp log, và tiền đề trên đứng vững: 58 thân có
+// trường "data", tổng 25.309.576 ký tự, và phép quét trả về ĐÚNG con số ấy ở
+// cả bảy ngưỡng 128, 200, 256, 500, 512, 1.000 và 2.000, khớp trong 8 ký tự ở
+// 58 trên 58 thân.
+//
+// ĐỪNG MỞ BỘ CHỮ SANG BASE64URL. Nghe thì hợp lý vì có khối dùng - và _, nhưng
+// đo được: thêm hai ký tự ấy trừ thêm 35,3 triệu ký tự nữa (4,09% thân thay vì
+// 1,72%), và chúng KHÔNG phải ảnh mà là chữ ký của khối suy luận gửi lại. Nhà
+// cung cấp CÓ tính chúng vào token vào: chia thân thành nhóm ít khối và nhóm
+// nhiều khối, không trừ gì thì hai nhóm lệch +9,5%, trừ theo bộ chữ hiện tại
+// lệch -22,5%, trừ theo base64url lệch -26,2%. Mở bộ chữ là làm hỏng thêm.
+//
+// CÁI GIÁ CÒN LẠI: thân có ảnh đọc ra 2,028 ký tự một token sau khi trừ, so với
+// 2,660 của thân không ảnh, tức thấp 24%. Lý do là ảnh vẫn tốn token của chính
+// nó. Không trừ gì thì lệch +61%, nên trừ vẫn là bên đúng hơn; phần token của
+// ảnh được cộng lại riêng, xem ImageTokens.
 const minBase64Run = 256
 
 // BodySize là số đo của một thân request, ĐÃ TRỪ phần đính kèm.
@@ -33,6 +53,17 @@ type BodySize struct {
 	Bytes int64
 	// AttachmentChars là số ký tự đã trừ ra, để người vận hành thấy được.
 	AttachmentChars int64
+	// Images là số khối đính kèm đọc được kích thước ảnh, và ImageTokens là
+	// token ước lượng của chúng theo imageTokens. Khối đính kèm không phải ảnh
+	// (PDF chẳng hạn) không có công thức nào, nên không được cộng.
+	Images      int64
+	ImageTokens int64
+	// HasCacheControl báo thân có xin dùng đệm hay không.
+	//
+	// Trả ở đây chứ không hỏi riêng: phép hỏi cũ dựng hai bản chép của TOÀN BỘ
+	// thân bằng string(body) rồi tìm chuỗi trong đó, trên thân thật gần 1 MB,
+	// ở đường nóng của mỗi request. Phép quét này vốn đã đi qua từng byte.
+	HasCacheControl bool
 }
 
 // MeasureBody đo một thân request trong MỘT lượt quét, không cấp phát.
@@ -45,13 +76,22 @@ type BodySize struct {
 // đọc ra 0 chuỗi base64 nào, nên đó là lỗi của phép quét chứ không phải dữ
 // liệu lạ.
 func MeasureBody(body []byte) BodySize {
-	var runes, dinhKem, chay int64
+	xinDem := bytes.Contains(body, []byte(`"cache_control"`)) ||
+		bytes.Contains(body, []byte(`"cachedContent"`))
+	var runes, dinhKem, chay, anh, tokenAnh int64
+	nhan := func(dau, cuoi int64) {
+		dinhKem += cuoi - dau
+		if w, h, ok := imageSize(body[dau:cuoi]); ok {
+			anh++
+			tokenAnh += imageTokens(w, h)
+		}
+	}
 	for i, b := range body {
 		if isBase64Byte(b) {
 			chay++
 		} else {
 			if chay >= minBase64Run && trongNgoacKep(body, int64(i)-chay, int64(i)) {
-				dinhKem += chay
+				nhan(int64(i)-chay, int64(i))
 			}
 			chay = 0
 		}
@@ -62,13 +102,16 @@ func MeasureBody(body []byte) BodySize {
 	}
 	if chay >= minBase64Run &&
 		trongNgoacKep(body, int64(len(body))-chay, int64(len(body))) {
-		dinhKem += chay
+		nhan(int64(len(body))-chay, int64(len(body)))
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
 	return BodySize{
 		Chars:           runes - dinhKem,
 		Bytes:           int64(len(body)) - dinhKem,
 		AttachmentChars: dinhKem,
+		Images:          anh,
+		ImageTokens:     tokenAnh,
+		HasCacheControl: xinDem,
 	}
 }
 

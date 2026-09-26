@@ -87,8 +87,8 @@ const toneClass = Shared.toneClass;
    học: cùng khung 24, cùng đầu nét bo tròn, cùng lối vẽ một nét. Nét đặt 1.75
    thay vì 2 cho mảnh hơn, đúng cảm giác của bộ icon macOS.
 
-   Bảng này TRÍCH MỘT LẦN bằng scripts/lucide-extract.py rồi dán vào đây. Không
-   có bước dựng nào phụ thuộc vào gói lucide lúc chạy. */
+   Bảng này chép MỘT LẦN từ gói lucide rồi dán vào đây. Không có bước dựng
+   nào phụ thuộc vào gói lucide lúc chạy. */
 const I = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 const ICON = {
   dashboard: I('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>'), // lucide layout-grid
@@ -124,6 +124,7 @@ const ICON = {
 const btn = (label, kind, icon, onclick, extra) => '<button class="btn'+(kind?' '+kind:'')+'"'+(onclick?' onclick="'+onclick+'"':'')+(extra?' '+extra:'')+'>'+(icon?ICON[icon]:'')+label+'</button>';
 const ibtn = (icon, onclick, kind, title) => '<button class="btn icon '+(kind||'sm')+'"'+(onclick?' onclick="'+onclick+'"':'')+(title?' title="'+esc(title)+'"':'')+' aria-label="'+icon+'">'+ICON[icon]+'</button>';
 const pill = Shared.pill;
+const modelChain = Shared.modelChain;
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
@@ -215,7 +216,9 @@ function resultCell(l){
   if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
   if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
   const meta = ERR_LABELS[l.error_code];
-  return '<span title="'+esc(meta ? meta.long : (l.error_code||''))+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
+  const tip = esc(meta ? meta.long : (l.error_code||''));
+  if (l.outcome === 'canceled') return '<span title="'+tip+'">'+pill('Stream canceled', 'warn', true)+'</span>';
+  return '<span title="'+tip+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
   if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');
@@ -234,7 +237,10 @@ const tokenSrc = s => s === 'upstream' ? pill('Nhà cung cấp khai', 'ok') : s 
 const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => l.key_id ? '<a onclick="go(\'key\',\''+esc(l.key_id)+'\')">'+esc(keyNameOf(l.key_id))+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? '<span class="mono">'+esc(m)+'</span>' : n(); }},
+  /* CÙNG hàm vẽ chuỗi của trang quản trị, nhưng chỉ hai tên: tên người dùng gọi
+   * và tên đã tính giá. Tên gửi lên nhà cung cấp không rời máy chủ; cột Nhà cung
+   * cấp đã nói lượt ấy đi đâu. */
+  {id:'model', title:'Model', render: l => modelChain([l.model_requested, l.model_resolved]) || n()},
   {id:'provider', title:'Nhà cung cấp', render: l => n(esc(l.provider||''))},
   {id:'result', title:'Kết quả', render: resultCell},
   {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : '-'); }},
@@ -285,7 +291,7 @@ try { _hidden = JSON.parse(localStorage.getItem('mkp.portal.hidden') || '[]'); }
 
 /* ===== Trạng thái & router ===== */
 let me = null;
-let myKeys = [];
+let myKeys = [], myKeysNext = null;
 const keyNameOf = id => { const k = myKeys.find(x => x.id === id); return k ? (k.name || k.masked) : id; };
 const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo tài khoản', pending:'Chờ duyệt', home:'Bảng điều khiển', shop:'Mua gói', wallet:'Ví', ref:'Giới thiệu', account:'Tài khoản', key:'' };
 /* Cấu hình đọc từ máy chủ lúc mở trang. Bản trước trang KHÔNG BAO GIỜ biết cửa
@@ -295,7 +301,7 @@ const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo t�
  *
  * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
  * có thể không mở. */
-let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
+let CFG = { registration_open: false, require_approval: false, telegram_enabled: false, telegram_deeplink: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
   /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
@@ -344,6 +350,10 @@ function liveRows(id, load){
 async function route(){
   closeMenus();
   stopLiveTimers();
+  /* Vòng hỏi Telegram phải chết cùng trang đã mở nó: một setInterval sống qua
+   * lần điều hướng sẽ gọi /auth/telegram/poll mãi trên một nonce không ai còn
+   * dùng. */
+  tgDừngChờ();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
   /* Chế độ của trang đăng nhập đi theo hash, không đi theo một biến rời: mở
@@ -370,6 +380,71 @@ async function route(){
 }
 window.addEventListener('hashchange', route);
 async function logout(){ try { await post('/auth/logout'); } catch(e){} me = null; go('check'); route(); }
+/* ===== MỞ THẲNG APP TELEGRAM =====
+   Login Widget bên dưới LUÔN mở oauth.telegram.org và đòi số điện thoại cùng
+   mã xác nhận, kể cả khi máy đã cài app. Đó là thiết kế của Telegram cho
+   widget, không phải lỗi cấu hình.
+
+   Đường này mở app thật: xin một vé, mở t.me/<bot>?start=<vé>, người dùng bấm
+   Start trong app, bot báo về, trang nhận phiên. Widget vẫn giữ làm đường dự
+   phòng cho máy không có app. */
+let _tgPoll = null;
+let _tgNonce = '';
+
+function tgTrạngThái(html){
+  const o = document.getElementById('tg-deep-state');
+  if (o) o.innerHTML = html;
+}
+
+async function tgMoApp(){
+  tgDừngChờ();
+  try {
+    const r = await post('/auth/telegram/start', {});
+    _tgNonce = r.nonce;
+    /* Mở t.me chứ không mở tg:// làm đường CHÍNH: t.me chạy trên mọi trình
+     * duyệt và tự giao cho app khi máy có app, còn tg:// không làm gì cả nếu
+     * app chưa cài và người dùng chỉ thấy một cú bấm im lặng. Liên kết tg://
+     * vẫn hiện ra cho ai muốn vào thẳng app. */
+    window.open(r.link, '_blank');
+    tgTrạngThái('<div class="sub" style="font-size:12.5px">Đang chờ bạn bấm <b>Start</b> trong Telegram…'
+      + ' <a href="' + esc(r.app_link) + '">mở thẳng app</a>'
+      + ' · <a onclick="tgMoApp()">mở lại</a></div>');
+    tgChờ(r.nonce, Number(r.ttl || 300));
+  } catch(e){ fail(e); }
+}
+
+/* Hỏi mỗi hai giây. Không dùng websocket cho một việc kéo dài vài chục giây:
+ * nó thêm một đường kết nối phải giữ và phải dọn, cho cùng một kết quả. */
+function tgChờ(nonce, ttl){
+  const hết = Date.now() + ttl * 1000;
+  _tgPoll = setInterval(async () => {
+    if (Date.now() > hết){
+      tgDừngChờ();
+      tgTrạngThái('<div class="sub" style="font-size:12.5px">Lần mở này đã hết hạn. <a onclick="tgMoApp()">Thử lại</a></div>');
+      return;
+    }
+    try {
+      const r = await get('/auth/telegram/poll?nonce=' + encodeURIComponent(nonce));
+      if (r.status === 'waiting') return;
+      if (r.status === 'expired'){
+        tgDừngChờ();
+        tgTrạngThái('<div class="sub" style="font-size:12.5px">Lần mở này đã hết hạn. <a onclick="tgMoApp()">Thử lại</a></div>');
+        return;
+      }
+      /* Không còn status nghĩa là tuyến đã cấp phiên và trả về hồ sơ, đúng như
+       * đường Login Widget trả. */
+      tgDừngChờ();
+      if (r.status === 'pending'){ _pendingUser = ''; return go('pending'); }
+      me = (await get('/me')).user;
+      go('home');
+    } catch(e){
+      tgDừngChờ();
+      fail(e);
+    }
+  }, 2000);
+}
+function tgDừngChờ(){ if (_tgPoll){ clearInterval(_tgPoll); _tgPoll = null; } }
+
 /* Telegram Login Widget nhúng thật: thẻ script của Telegram gọi ngược vào hàm toàn cục. */
 function mountTelegram(slotID, handler){
   const slot = document.getElementById(slotID);
@@ -391,8 +466,19 @@ function authCard(){
    * Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút
    * chết tệ hơn không có cái nút nào. */
   const tg = CFG.telegram_enabled && TG_BOT;
+  /* Widget thu vào mục gấp CHỈ KHI có nút mở app đứng trên nó. Thiếu bí mật
+   * đăng nhập thì widget là đường duy nhất, và gấp đường duy nhất lại sau một
+   * dòng chữ nhỏ là bắt người dùng đi tìm cách đăng nhập. */
+  const deep = tg && CFG.telegram_deeplink;
   return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Dán key để xem một key thì không cần tài khoản.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+    + (tg ? '<div style="display:flex;flex-direction:column;gap:8px">'
+        + (deep ? btn('Mở Telegram để đăng nhập', 'primary', '', 'tgMoApp()')
+            + '<div id="tg-deep-state"></div>'
+            + '<details style="font-size:12px"><summary class="muted" style="cursor:pointer">Máy này chưa cài Telegram?</summary>'
+            + '<div class="tg-slot" id="tg-login" style="margin-top:8px"></div></details>'
+          : '<div class="tg-slot" id="tg-login"></div>')
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
     + btn('Đăng nhập', 'primary', '', 'doLogin()')
     + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
@@ -439,7 +525,8 @@ function dungDat(ten, v){
 }
 function khoiLuongDung(a, tieuDe){
   const cot = a.buckets || [];
-  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0)));
+  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0) - Number(b.canceled||0)));
+  const dut = cot.map(b => Number(b.canceled||0));
   const loi = cot.map(b => Number(b.failed||0));
   const nhan = cot.map(b => fmtClock(b.start, a.bucket_ms));
   const hang = a.rows || [];
@@ -458,6 +545,7 @@ function khoiLuongDung(a, tieuDe){
       td(fmtK(r.tokens), 'r'),
       td(money(r.credit), 'r'),
       td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div> '+pct+'%', 'r'),
+      td(r.canceled ? '<b style="color:var(--warn)">'+fmtInt(r.canceled)+'</b>' : '-', 'r'),
       td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r'),
       td(agoCell(r.last_used), 'r'),
     ]);
@@ -473,6 +561,7 @@ function khoiLuongDung(a, tieuDe){
     + '<div class="ua-top"><div class="ua-totals">'
       + '<div><small>Tổng '+metricLabel(a.metric).toLowerCase()+'</small><b>'+metricText(t, a.metric)+'</b></div>'
       + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div>'
+      + '<div><small>Stream canceled</small><b style="color:'+(t.canceled?'var(--warn)':'inherit')+'">'+fmtInt(t.canceled)+'</b></div>'
       + '<div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
       + '<div><small>Credit đã trừ</small><b>'+money(t.credit)+'</b></div>'
       + '<div><small>Token vào / ra</small><b>'+fmtK(t.input_tokens)+' / '+fmtK(t.output_tokens)+'</b></div>'
@@ -480,13 +569,13 @@ function khoiLuongDung(a, tieuDe){
       + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'dungDat.bind(null,\'metric\')')
     + '</div>'
     + '<div>'+seg((a.ranges||[]).map(r => [r.key, r.label]), a.range, 'dungDat.bind(null,\'range\')')+'</div>'
-    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, loi], ['var(--ink)','var(--bad)'], 170, 760, nhan)
-        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
+    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, dut, loi], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, nhan)
+        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
         + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
         + donut(phanDonut, mauDonut, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()])
         + legend(dau.map((r, i) => [MODEL_COLORS[i], r.label+' '+Math.round(metricValue(r, a.metric)*100/tong)+'%']).concat(conLai > 0 ? [[MODEL_COLORS[5], 'Khác '+Math.round(conLai*100/tong)+'%']] : []))
         + '</div></div>' : '')
-    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
+    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
     + '</div>';
 }
 
@@ -656,9 +745,20 @@ async function veLaiHomeLog(){
   const khoi = document.getElementById('home-pager');
   if (khoi) khoi.innerHTML = pager(homePage, Number(r.total||0), CO_TRANG, 'homeLogPage');
 }
+/* Tải thêm GẮN VÀO danh sách đã có. Tải lại từ đầu sẽ đọc lại mọi trang đã
+ * xem, và trên một bảng đang đổi thì hai lần đọc cùng một trang không hứa cùng
+ * một kết quả. */
+async function loadMoreKeys(){
+  if (!myKeysNext) return;
+  const r = await get('/me/keys?cursor_at='+encodeURIComponent(myKeysNext.created_at)+'&cursor_id='+encodeURIComponent(myKeysNext.id));
+  myKeys = myKeys.concat(r.keys || []);
+  myKeysNext = r.next_cursor || null;
+  route();
+}
 async function renderHome(){
   const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
   myKeys = keys.keys || [];
+  myKeysNext = keys.next_cursor || null;
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];
@@ -667,10 +767,14 @@ async function renderHome(){
   liveRows('home-rows', async () => logTable((await get('/me/logs?'+homeLogQuery())).logs || [], _allowed, {empty:'Chưa có request nào'}));
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
-    + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed))), pts.map(x => x.failed)], ['var(--ink)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'</section></div>'
-    + sectionHead('Key của tôi', fmtInt(myKeys.length)+' key', '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
+    + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công, stream canceled và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed)-Number(x.canceled||0))), pts.map(x => Number(x.canceled||0)), pts.map(x => x.failed)], ['var(--ink)','var(--warn)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'</section></div>'
+    + sectionHead('Key của tôi', fmtInt(myKeys.length)+(myKeysNext ? ' key đã tải' : ' key'), '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
-    + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
+    /* Nút này chỉ hiện khi máy chủ còn trang. Ô chọn key ở khối log dưới đây
+     * dựng từ chính danh sách đã tải, nên câu nhắc nói rõ điều đó thay vì để
+     * người dùng tưởng một key của mình đã biến mất. */
+    + (myKeysNext ? '<div style="margin-top:10px">'+btn('Tải thêm key', 'sm', '', 'loadMoreKeys()')+'<span class="muted" style="font-size:12px;margin-left:8px">Ô chọn key bên dưới chỉ có '+fmtInt(myKeys.length)+' key đã tải.</span></div>' : '')
+    + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['canceled','Stream canceled'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
     + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}))
     + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
 }
@@ -714,7 +818,13 @@ async function renderKey(id){
   if (!myKeys.length){ try { myKeys = (await get('/me/keys')).keys || []; } catch(e){} }
   const [d, logs, shop] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?'+keyLogQuery()), get('/me/packages')]);
   const k = d.key || {}, v = d.view || {};
-  const ipText = (k.ip_allowlist||[]).join(', ');
+  _ipDraft = (k.ip_allowlist || []).slice();
+  /* Nhãn tính TRƯỚC, không nhúng vào cùng lời gọi ctl(): bộ trích của gate từ
+   * vựng quét trọn đoạn đối số, nên một tên trường nằm trong đó bị soi như chữ
+   * hiển thị. Trang quản trị đã ghi đúng bài học này một lần. */
+  const ôIP = '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px">'
+    + '<div id="key-ips-nhan" style="min-width:0">' + nhãnDanhSách(_ipDraft, 'Mọi IP') + '</div>'
+    + btn('Sửa', 'sm', '', 'suaIP()') + '</div>';
   _allowed = logs.columns || [];
   const plans = v.plans || [];
   const tabs = [['hanmuc','Hạn mức',plans.length],['log','Log',Number(logs.total||0)],['caidat','Cài đặt']];
@@ -726,7 +836,8 @@ async function renderKey(id){
       + '<div id="key-pager">'+pager(keyLogPage, Number(logs.total||0), CO_TRANG, 'keyLogPageGo')+'</div>';
   }
   else if (keyTab === 'caidat') body = '<div class="card"><div class="card-head"><div><h3>Cài đặt key</h3><p>Lưu là áp dụng ngay.</p></div>'+btn('Lưu', 'primary', '', 'saveKey()')+'</div><div class="card-pad field-grid">'
-      + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div><div class="f6">'+ctl('IP được phép (phẩy, trống = mọi IP)', inp('key-ips', ipText))+'</div>'
+      + '<div class="f6">'+ctl('Tên gọi', inp('key-name', k.name||''))+'</div>'
+      + '<div class="f6">'+ctl('IP được phép', ôIP)+'</div>'
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';
   else body = '<div style="display:grid;gap:12px">'+(plans.map((p, i) => Shared.theGoi(p, {
       dangPhucVu: p.group_id === v.serving_plan,
@@ -749,7 +860,7 @@ async function movePlan(index, delta){
 }
 function removePlan(groupID){ confirmDialog('Bỏ gói', 'Hạn mức còn lại của gói này mất. Không hoàn tác được.', 'Bỏ gói', async () => { try { await post('/me/keys/packages/remove', {key_id: currentKey, group_id: groupID}); ok('Đã bỏ gói'); route(); } catch(e){ fail(e); } }, true); }
 async function saveKey(){
-  try { await post('/me/keys/update', {id: currentKey, name: val('key-name').trim(), ip_allowlist: val('key-ips').split(/[\s,]+/).map(s => s.trim()).filter(Boolean), overflow_to_wallet: checked('key-overflow')}); ok('Đã lưu'); route(); } catch(e){ fail(e); }
+  try { await luuKey(_ipDraft); ok('Đã lưu'); route(); } catch(e){ fail(e); }
 }
 async function buyTopup(){
   const id = val('key-buy-pkg');
@@ -758,12 +869,92 @@ async function buyTopup(){
 }
 
 /* ===== Mua gói ===== */
+/* Phần credential của gói trên quầy: nói gói mở tới nhà cung cấp nào và trần
+ * bao nhiêu. KHÔNG có mã credential ở đây, và đường API cũng không gửi: mã của
+ * credential dạng OAuth là tên tệp đăng nhập, chứa email của tài khoản bên thứ
+ * ba. Quầy là trang của người mua. */
+function credBlock(p){
+  const list = p.credentials || [];
+  if (!list.length) return '';
+  return '<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">'
+    + list.map(c => '<div style="font-size:12px"><b>'+esc(c.provider)+'</b> <span class="muted">'
+        + (c.whole_provider ? 'cả nhà cung cấp' : fmtInt(c.count)+' credential')+'</span>'
+        /* Phạm vi phải nói ra, không để người mua tự suy: một trần của riêng
+         * mình và một trần chia với mọi người mua khác hiện lên giống nhau tới
+         * từng chữ số, mà đó là hai món hàng khác nhau. */
+        + (c.caps||[]).map(k => '<div class="muted" style="font-size:11.5px">Gói dùng tối đa '
+            + fmtQuota(k.cap_amount, k.dimension)+' '+esc(k.unit_label)+' · '+esc(k.period_label)
+            + (k.shared ? ' · dùng chung với người mua khác' : '')+'</div>').join('')
+        + '</div>').join('')
+    + '</div>';
+}
+/* ===== CHỌN TRONG MODAL, KHÔNG GÕ CHUỖI PHÂN CÁCH BẰNG PHẨY =====
+   Ô cũ đòi người dùng tự gõ "203.0.113.7, 192.168.1.*" vào một dòng. Một dấu
+   phẩy gõ thiếu biến hai mục thành một mục không tồn tại, và không ai báo. Nay
+   mỗi dòng một mục, trong một modal, và bảng ngoài chỉ hiển thị.
+
+   Trang quản trị dùng đúng khuôn này cho cùng một trường. */
+let _ipDraft = [];
+
+function nhãnDanhSách(mảng, rỗngLà){
+  const l = (mảng || []).filter(Boolean);
+  if (!l.length) return '<span class="muted">'+rỗngLà+'</span>';
+  return '<b title="'+esc(l.join('\n'))+'">'+fmtInt(l.length)+' mục</b>'
+    + '<div class="muted mono" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+    + esc(l.slice(0, 3).join(', ')) + (l.length > 3 ? ' …' : '') + '</div>';
+}
+
+/* luuKey gửi ĐỦ BA TRƯỜNG, luôn luôn.
+ *
+ * Tuyến /me/keys/update ghi đè cả hàng key: nó lấy Name từ thân yêu cầu, nên
+ * gửi thiếu name là XOÁ TÊN key. Comment ngay tại tuyến ấy đã ghi một lần cùng
+ * lớp lỗi với hai trường binding. Nên mọi đường lưu đi qua đúng hàm này. */
+async function luuKey(ips){
+  await post('/me/keys/update', {
+    id: currentKey,
+    name: (val('key-name') || '').trim(),
+    ip_allowlist: ips,
+    overflow_to_wallet: checked('key-overflow'),
+  });
+}
+
+/* Modal IP: chọn xong LƯU NGAY. Làm được ở đây vì key đã tồn tại và đã có mã;
+ * bên trang quản trị, hộp thoại gói không tự lưu được vì nó cũng dùng để TẠO
+ * gói và vì sửa gói tính là tạo gói mới. */
+function suaIP(){
+  showDialog({
+    head: 'IP được phép',
+    sub: 'Mỗi dòng một mục: IP nguyên văn, hậu tố * cho dải, hoặc CIDR. Trống = mọi IP.',
+    width: 520,
+    body: '<textarea id="ip-box" rows="6" style="font-family:var(--font-mono)" placeholder="203.0.113.7&#10;192.168.1.*&#10;10.0.0.0/8">'
+      + esc(_ipDraft.join('\n')) + '</textarea>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'luuIP()'),
+  });
+}
+async function luuIP(){
+  const ra = (val('ip-box') || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+  try {
+    await luuKey(ra);
+    _ipDraft = ra;
+    closeDialog();
+    const o = document.getElementById('key-ips-nhan');
+    if (o) o.innerHTML = nhãnDanhSách(ra, 'Mọi IP');
+    ok('Đã lưu danh sách IP');
+  } catch(e){ fail(e); }
+}
+
 async function renderShop(){
   const [shop, orders] = await Promise.all([get('/me/packages'), get('/me/orders')]);
   const cards = (shop.packages||[]).map(p => '<div class="shopcard"><h3>'+esc(p.name)+'</h3><p class="sub" style="font-size:12.5px">'+esc(p.description||'')+'</p><div class="price">'+money(p.price_credit)+'</div>'
     + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+'</div>').join('')+'</div>'
+    + credBlock(p)
     + '<div class="muted" style="font-size:12px">'+(p.duration_days ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn')+(p.rpm ? ' · '+fmtInt(p.rpm)+' request / phút' : '')+'</div>'
-    + '<div>'+btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')')+'</div></div>').join('');
+    /* Không mời bấm một nút chắc chắn bị từ chối. Lý do hiện ra nguyên văn từ
+     * máy chủ, vì bốn ca chặn khác nhau (rời quầy, hết giờ, hết suất, hết lượt
+     * của chính người này) và gộp thành một câu là buộc người mua đi hỏi. */
+    + '<div>'+(p.can_buy === false
+        ? '<button class="btn" disabled>'+esc(p.block_reason || 'Không mua được')+'</button>'
+        : btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')'))+'</div></div>').join('');
   const rows = (orders.orders||[]).map(o => tr([td(agoCell(o.created_at)), td(esc(o.package_name||o.package_id)), td(o.kind === 'topup' ? pill('thêm gói', 'info') : pill('key mới')), td(o.key_id ? '<a onclick="go(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(keyNameOf(o.key_id))+'</a>' : '-'), td(money(o.price_credit), 'r'), td(o.status === 'paid' ? pill('đã thanh toán', 'ok', true) : pill('đã hoàn tiền', 'warn', true))]));
   return masthead('Cửa hàng', 'Mua gói', 'Mua gói là sinh một key mới kèm hạn mức của gói. Muốn thêm gói vào key đang có thì mở key đó.', dockStat(money(me.balance), 'số dư ví') + btn('Nạp ví', '', '', 'go(\'wallet\')'))
     + '<div class="kpi-row" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">'+(cards || '<div class="empty">Chưa có gói nào được bày bán.</div>')+'</div>'

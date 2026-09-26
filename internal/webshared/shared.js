@@ -7,14 +7,6 @@
 (function (global) {
   'use strict';
 
-  // Bảng dịch mã lỗi, thay vào lúc phục vụ từ outcome.LabelsJSON.
-  //
-  // Cả chỗ dành sẵn LẪN cặp ngoặc rỗng ngay sau nó cùng bị thay, chứ không chỉ
-  // riêng khối chú thích. Thay mỗi khối chú thích sẽ để lại cặp ngoặc rỗng đứng
-  // ngay sau khối JSON vừa chèn, và cả tệp hỏng cú pháp ngay dòng đầu. Lỗi đó
-  // đã lọt tới lúc mở trang trên trình duyệt mới lộ.
-  var CODES = /*__ERRCODES__*/{};
-
   // ----- Hàm nền dùng chung -------------------------------------------------
   //
   // Chín hàm này từng là bản chép NGUYÊN VĂN ở cả hai trang. Chúng ở đây vì
@@ -57,6 +49,37 @@
       + (dot ? '<i></i>' : '') + cap(label) + '</span>';
   }
 
+  // ----- Chuỗi model --------------------------------------------------------
+  //
+  // Một request đi qua tối đa ba tên: tên khách gọi, tên hệ này tính giá (đích
+  // thật của combo, hoặc tên gọi khác), và tên gửi lên nhà cung cấp. Tên đầu ở
+  // dòng trên, mỗi tên sau một dòng dưới với dấu chuyển tiếp. Tên trùng liền
+  // kề gộp làm một, nên request gọi đúng tên thật chỉ còn một dòng.
+  //
+  // Bản trước ghép chữ "Yêu cầu", "Gửi nhà cung cấp" trước từng tên, và mỗi
+  // trang tự viết một bản.
+  var ICON_CHUYEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"'
+    + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>'; // lucide corner-down-right
+
+  // o.link(tên) trả HTML của một tên, mặc định là tên đã thoát. o.title là chữ
+  // hiện khi rê chuột, chưa thoát.
+  function modelChain(names, o) {
+    o = o || {};
+    var buoc = [];
+    (names || []).forEach(function (n) {
+      n = String(n == null ? '' : n).trim();
+      if (n && n !== buoc[buoc.length - 1]) buoc.push(n);
+    });
+    if (!buoc.length) return '';
+    var ten = function (n) { return o.link ? o.link(n) : esc(n); };
+    return '<div class="mchain"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>'
+      + '<span class="mc-top mono">' + ten(buoc[0]) + '</span>'
+      + buoc.slice(1).map(function (n) {
+        return '<span class="mc-sub mono">' + ICON_CHUYEN + ten(n) + '</span>';
+      }).join('') + '</div>';
+  }
+
   // ----- Khối gói hạn mức ---------------------------------------------------
   //
   // MỘT khuôn cho cả ba chỗ: chi tiết key của quản trị, trang key của người
@@ -95,12 +118,19 @@
     var dong = (p.lines || []).map(function (l) {
       return dongHanMuc(l, o.dongThaoTac ? o.dongThaoTac(l) : '');
     }).join('');
-    return '<article class="rail-card"><aside class="rail' + (o.dangPhucVu ? ' active' : '')
+    // Nhãn vòng đời dựng Ở ĐÂY, không ở từng trang: cả trang quản trị và cổng
+    // người dùng vẽ thẻ gói bằng chính hàm này, và bản trước mỗi chỗ tự viết
+    // là cách hai trang nói hai điều khác nhau về cùng một gói.
+    var nhanVongDoi = '';
+    if (p.purge_on_exhaust) nhanVongDoi = pill('Dùng hết là mất', 'warn');
+    else if (p.retired) nhanVongDoi = pill('Đã ngừng bán', '');
+    return '<article class="rail-card' + (p.retired || p.purge_on_exhaust ? ' dungban' : '')
+      + '"><aside class="rail' + (o.dangPhucVu ? ' active' : '')
       + '"><span class="ord">' + esc(p.position) + '</span><span class="lbl">gói</span></aside>'
       + '<div class="rail-body"><div class="rail-top"><h4>' + esc(p.label || 'Gói không tên')
       + '<span class="count">' + esc(p.mode_label || '')
       + (p.created_at ? ' · Gắn ' + fmtDay(p.created_at) : '') + '</span></h4>'
-      + (o.nutGoi ? '<div class="tools">' + o.nutGoi + '</div>' : '') + '</div>'
+      + (nhanVongDoi || o.nutGoi ? '<div class="tools">' + nhanVongDoi + (o.nutGoi || '') + '</div>' : '') + '</div>'
       + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '
         + esc(p.blocked_by) + (p.reopens_at ? ' · Đặt lại ' + fmtShortDate(p.reopens_at) : '')
         + '</p>' : '')
@@ -199,34 +229,6 @@
     if (!n || n < 0) return '';
     if (n < 1000) return n + ' ms';
     return (n / 1000).toFixed(1) + ' s';
-  }
-
-  // codeLabel tra bảng dịch. Mã lạ vẫn hiện ra nguyên văn thay vì biến mất:
-  // một mã chưa dịch là việc phải sửa, và giấu nó đi thì không ai biết.
-  function codeLabel(code) {
-    if (!code) return null;
-    return CODES[code] || { short: code, long: code, why: '', tone: 'warn', billed: false };
-  }
-
-  // outcomeBadge dựng huy hiệu kết quả từ ĐÚNG HAI CỘT đã lưu.
-  //
-  // Nó không suy diễn gì thêm. Kết quả chỉ có ok hoặc failed; mã lỗi chỉ đi kèm
-  // khi failed. Bản trước để giao diện tự ghép nhãn từ bốn cột ở ba bảng, nên
-  // một hàng thành công vẫn hiện chữ "gọi lại xong" hoặc "lượt cuối bị bỏ".
-  function outcomeBadge(row) {
-    var outcome = row && row.outcome;
-    if (outcome === 'ok') {
-      return '<span class="badge ok">Thành công</span>';
-    }
-    if (outcome !== 'failed') {
-      return '<span class="badge muted">Đang chạy</span>';
-    }
-    var label = codeLabel(row.error_code);
-    if (!label) return '<span class="badge error">Thất bại</span>';
-    var cls = label.tone === 'error' ? 'error' : (label.tone === 'muted' ? 'muted' : 'warn');
-    var billed = label.billed ? ' <span class="dot" title="Lượt này có trừ tiền">●</span>' : '';
-    return '<span class="badge ' + cls + '" title="' + esc(label.long) +
-      (label.why ? ' — ' + esc(label.why) : '') + '">' + esc(label.short) + '</span>' + billed;
   }
 
   // tokenSourceLabel nói con số token đến từ đâu. Hiện ra chứ không giấu: một
@@ -371,7 +373,6 @@
   }
 
   global.Shared = {
-    CODES: CODES,
     MICRO: MICRO,
     esc: esc,
     fmtMicro: fmtMicro,
@@ -381,8 +382,6 @@
     fmtClock: fmtClock,
     fmtAgo: fmtAgo,
     fmtMs: fmtMs,
-    codeLabel: codeLabel,
-    outcomeBadge: outcomeBadge,
     tokenSourceLabel: tokenSourceLabel,
     fmtK: fmtK,
     tokenBreakdown: tokenBreakdown,
@@ -396,6 +395,7 @@
     meterClass: meterClass,
     toneClass: toneClass,
     pill: pill,
+    modelChain: modelChain,
     dongHanMuc: dongHanMuc,
     theGoi: theGoi,
     NHAN_DON_VI: NHAN_DON_VI,

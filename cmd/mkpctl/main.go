@@ -217,6 +217,11 @@ func createKey(args []string) error {
 	}
 	// Chuỗi nguyên văn in ra ĐÚNG MỘT LẦN. Không đường nào đọc lại được nó nếu
 	// không có khoá giải mã.
+	// NÓI RÕ KEY NÀY CHƯA GẮN GÓI. Hai đường sinh key của sản phẩm đều đòi
+	// gói trong cùng một giao dịch; đường này là đường thoát cho việc vận
+	// hành, nên nó phải tự khai ra rằng key vừa tạo chưa gọi được gì.
 	fmt.Printf("đã tạo key %s cho %s\n%s\n", key.ID, key.UserID, plaintext)
+	fmt.Println("LƯU Ý: key này CHƯA có gói nào nên chưa gọi được gì. " +
+		"Gắn gói cho nó ở trang quản trị trước khi đưa cho người dùng.")
 	return nil
 }

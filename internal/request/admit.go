@@ -79,6 +79,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	kichCo := tokens.MeasureBody(in.Body)
 	f := &flow{
 		RequestID:     in.RequestID,
+		TraceID:       in.TraceID,
 		KeyID:         key.ID,
 		UserID:        key.UserID,
 		Kind:          kind,
@@ -92,9 +93,15 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		// Số ký tự của phần CHỮ, đã trừ tệp đính kèm dán base64. Xem
 		// tokens.BodySize: đếm cả ảnh thì một cuộc trò chuyện có ảnh 436.372
 		// ký tự bị ước lượng lệch +256%.
-		RequestBytes:     kichCo.Bytes,
-		RequestChars:     kichCo.Chars,
-		HasCacheControl:  hasCacheControl(in.Body),
+		RequestBytes: kichCo.Bytes,
+		RequestChars: kichCo.Chars,
+		// Cùng MỘT lượt quét cho cả ba số. Phép hỏi cũ dựng hai bản chép của
+		// toàn bộ thân bằng string(body) để tìm chuỗi, trên thân thật gần 1 MB,
+		// ở đường nóng của mỗi request.
+		HasCacheControl:  kichCo.HasCacheControl,
+		AttachmentChars:  kichCo.AttachmentChars,
+		Images:           kichCo.Images,
+		ImageTokens:      kichCo.ImageTokens,
 		Multiplier:       1,
 		OverflowToWallet: key.OverflowToWallet,
 	}
@@ -154,12 +161,19 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 			Message: "Không đọc được bảng giá, tạm thời không phục vụ", HTTPStatus: 503})
 	}
 	if resolved.Origin == pricing.OriginUnpricedFree {
-		if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
-			logf("ghi model chưa có giá: %v", err)
+		if combo, target, ok := e.comboPrice(f.ModelResolved); ok {
+			// Combo không có giá của riêng nó, và đó không phải một thiếu sót
+			// để báo: giá của nó là giá đích đã phục vụ, biết lúc chốt.
+			resolved = combo
+			f.ComboTarget = target
+		} else {
+			if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
+				logf("ghi model chưa có giá: %v", err)
+			}
+			// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có
+			// thể nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
+			pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 		}
-		// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có thể
-		// nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
-		pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
 	}
 	f.Price = resolved
 	// Hệ số ở đây CHỈ CÓ tầng key, và đó là tất cả những gì biết được lúc này:
@@ -194,18 +208,39 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// mọi đơn giá khác. Người vận hành đổi hệ số giữa chừng vì thế không làm
 	// đổi con số của một request đang chạy: phần hold và phần hoàn dùng chung
 	// một ảnh chụp, nếu không thì mỗi lần đổi cài đặt lại để lại một khoản lệch.
+	// CỔNG CỦA LỚP GÓI, chạy TRƯỚC phép giữ chỗ.
+	//
+	// Nó dựng ngoài giao dịch giữ chỗ vì nó chỉ ĐỌC, và vì nó hỏi cả danh mục
+	// credential lẫn sổ chốt — hai thứ không thuộc giao dịch tiền. Kết quả đi
+	// vào phép giữ chỗ dưới dạng một cổng: money vẫn là nơi duy nhất ghi sổ,
+	// còn luật của lớp gói do tầng này trả lời.
+	cổng := dựngCổngGói(e.DB, f.KeyID, f.Model, f.ModelResolved, at)
+
+	var giữChỗ money.Hold
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
-		_, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
+		out, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
 			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
 			OverflowToWallet: f.OverflowToWallet,
+			GroupAllowed: func(groupID string) bool {
+				return !cổng.chặn(groupID)
+			},
 		})
+		giữChỗ = out
 		return err
 	})
 	switch {
 	case holdErr == nil:
 		f.HoldPlaced = true
 	case errors.Is(holdErr, money.ErrQuotaExhausted):
+		// Mã của lớp GÓI thắng mã hạn mức, và chỉ khi mọi nhóm đều bị lớp gói
+		// chặn. Gói còn nguyên hạn mức mà không credential nào dùng được thì
+		// trả "hết hạn mức" là chỉ sai chỗ: người vận hành sẽ đi nạp thêm hạn
+		// mức cho một gói không thiếu hạn mức.
+		if cổng.mã != "" {
+			return e.refuseOpened(f, Decision{Code: cổng.mã,
+				Message: "Gói của key không còn nguồn để phục vụ lượt này", HTTPStatus: 503})
+		}
 		return e.refuseOpened(f, Decision{Code: outcome.CodeQuotaExhausted,
 			Message: "Hạn mức của key đã dùng hết", HTTPStatus: 429})
 	case errors.Is(holdErr, money.ErrInsufficientBalance):
@@ -223,7 +258,21 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	if err := keys.TouchLastUsed(e.DB, key.ID, at); err != nil {
 		logf("ghi mốc dùng key: %v", err)
 	}
-	return noChange, nil
+	// Vé phạm vi đi kèm câu trả lời của cổng nhận, và đó là đường DUY NHẤT để
+	// cổng chọn credential biết gói nào đang trả tiền cho lượt này.
+	//
+	// Nguồn ví thì GroupID rỗng, và vé vẫn được gửi: "cổng nhận đã quyết, và
+	// không có gói nào" khác hẳn "không có vé", vì cái sau còn nghĩa là cổng
+	// nhận chưa từng chạy cho request này.
+	return scopeResponse(Scope{
+		RequestID: f.RequestID,
+		GroupID:   giữChỗ.GroupID,
+		// Phạm vi credential của ĐÚNG nhóm đã trả tiền. Nguồn ví thì GroupID
+		// rỗng và map không có khoá ấy, nên Refs rỗng và cổng chọn credential
+		// không cắt gì — đúng nghĩa: ví không phải một gói, nó không ghim
+		// credential nào.
+		Refs: cổng.refs[giữChỗ.GroupID],
+	})
 }
 
 // open ghi hàng request. Ba con số đo được ở cửa vào luôn được ghi, kể cả khi
@@ -263,6 +312,14 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 			path, f.RequestBytes, f.RequestChars, cacheCtl,
 			f.LogMode, f.StartedAt); err != nil {
 			return fmt.Errorf("ghi hàng request: %w", err)
+		}
+		if f.AttachmentChars > 0 {
+			if _, err := tx.Exec(`
+				INSERT INTO request_attachments (request_id, attachment_chars, images, image_tokens)
+				VALUES (?,?,?,?)`,
+				f.RequestID, f.AttachmentChars, f.Images, f.ImageTokens); err != nil {
+				return fmt.Errorf("ghi số đo đính kèm: %w", err)
+			}
 		}
 		// Bản chụp nội dung có hạn xoá ở MỌI chế độ log. Bản trước chỉ đặt hạn
 		// cho chế độ đầy đủ, nên hàng của chế độ thường giữ nội dung khách hàng
@@ -326,6 +383,9 @@ type stampInput struct {
 	AuthBaseURL  string
 	AuthProvider string
 	FirstChunk   int64
+	// ModelResolved là tên model đã thật sự phục vụ, rỗng khi nó trùng tên đã
+	// giải lúc nhận. Cùng hình dạng CASE WHEN như bốn cột credential.
+	ModelResolved string
 }
 
 // stamp ghi kết quả cuối cùng lên hàng request.
@@ -356,6 +416,7 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		       auth_label       = CASE WHEN ? <> '' THEN ? ELSE auth_label END,
 		       auth_base_url    = CASE WHEN ? <> '' THEN ? ELSE auth_base_url END,
 		       auth_provider    = CASE WHEN ? <> '' THEN ? ELSE auth_provider END,
+		       model_resolved   = CASE WHEN ? <> '' THEN ? ELSE model_resolved END,
 		       first_chunk_at = CASE WHEN ? > 0 THEN ? ELSE first_chunk_at END
 		 WHERE request_id = ? AND finalized_at IS NULL`,
 		in.At, in.By, string(in.Outcome), string(in.Code), cap2k(in.Detail), in.HTTPStatus,
@@ -363,6 +424,7 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		in.AuthLabel, in.AuthLabel,
 		in.AuthBaseURL, in.AuthBaseURL,
 		in.AuthProvider, in.AuthProvider,
+		in.ModelResolved, in.ModelResolved,
 		in.FirstChunk, in.FirstChunk, requestID)
 	if err != nil {
 		return fmt.Errorf("đóng dấu request %s: %w", requestID, err)
@@ -403,11 +465,6 @@ func (e *Engine) retentionHours() int {
 // sẽ bật cờ oan, nhưng hậu quả chỉ là một dòng ghi chú sai, không phải một đồng
 // tiền sai. Phân tích trọn thân JSON cho mỗi request chỉ để sửa chuyện đó thì
 // đắt hơn giá trị nó mang lại: thân thật đã đo tới 800KB.
-func hasCacheControl(body []byte) bool {
-	return strings.Contains(string(body), `"cache_control"`) ||
-		strings.Contains(string(body), `"cachedContent"`)
-}
-
 func cap32(s string) string { return capAt(s, maxExcerpt) }
 func cap2k(s string) string { return capAt(s, 2048) }
 

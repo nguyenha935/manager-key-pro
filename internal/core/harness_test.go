@@ -11,8 +11,32 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
+
+// đãChặn nói câu trả lời của cổng nhận có CHẶN request hay không.
+//
+// Phép so cũ là so thân trả về với "{}", và nó chỉ đúng khi cổng nhận không
+// bao giờ trả thêm gì lúc cho qua. Từ khi nó gửi vé phạm vi thì "{}" không còn
+// là dấu hiệu của điều gì: cho qua cũng khác "{}". Phép so cũ vì thế vừa báo
+// oan ở chiều "phải cho qua", vừa ĐÚNG RỖNG ở chiều "phải chặn" — một phép
+// kiểm luôn xanh bất kể mã đúng hay sai.
+//
+// Dấu hiệu thật là cờ Terminate: đó là thứ duy nhất máy chủ đọc để dừng một
+// request.
+func đãChặn(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var out struct {
+		Terminate bool `json:"Terminate"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return false
+	}
+	return out.Terminate
+}
 
 // harness dựng một plugin đầy đủ trên tệp dữ liệu tạm, rồi cho gọi thẳng các
 // hook như máy chủ vẫn gọi.
@@ -274,6 +298,12 @@ type settlementRow struct {
 	SettledAt     int64
 	TotalTokens   int64
 	Output        int64
+	// AuthID, Provider và GroupID là ba trục của phép đối chiếu hai lớp: nhóm
+	// gói nào trả tiền, và credential nào đã phục vụ. Đọc rời hai thứ đó rồi
+	// so chéo là cách duy nhất chứng minh phạm vi gói được thi hành thật.
+	AuthID   string
+	Provider string
+	GroupID  string
 }
 
 func (h *harness) settlement(requestID, attemptKey string) (settlementRow, bool) {
@@ -281,11 +311,13 @@ func (h *harness) settlement(requestID, attemptKey string) (settlementRow, bool)
 	var s settlementRow
 	err := h.db.SQL().QueryRow(`
 		SELECT kind, cost_micro, charged_wallet_micro, charged_quota_micro_equiv,
-		       uncovered_micro, settled_at, total_tokens, output
+		       uncovered_micro, settled_at, total_tokens, output,
+		       auth_id, provider, group_id
 		  FROM settlements WHERE request_id = ? AND attempt_key = ?`,
 		requestID, attemptKey).
 		Scan(&s.Kind, &s.CostMicro, &s.ChargedWallet, &s.ChargedQuota,
-			&s.Uncovered, &s.SettledAt, &s.TotalTokens, &s.Output)
+			&s.Uncovered, &s.SettledAt, &s.TotalTokens, &s.Output,
+			&s.AuthID, &s.Provider, &s.GroupID)
 	if err != nil {
 		return s, false
 	}
@@ -449,4 +481,81 @@ func (h *harness) usageModel(authID, model string, in, out int64) {
 	if _, err := h.engine.Usage(mustJSON(h.t, rec)); err != nil {
 		h.t.Fatalf("bản ghi mức dùng: %v", err)
 	}
+}
+
+// ------------------------------------------------- dựng gói ghim credential
+
+// gieoCredential thêm một hàng danh mục, để cổng gói tra được là credential
+// còn sống. Thiếu bước này thì mọi mục ghim đều bị coi là đã mất.
+func (h *harness) gieoCredential(id, provider string) {
+	h.t.Helper()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO upstream_accounts (id, provider, status, sources, first_seen, last_seen)
+		VALUES (?, ?, 'active', 1, ?, ?)`, id, provider, store.Now(), store.Now()); err != nil {
+		h.t.Fatalf("gieo credential %s: %v", id, err)
+	}
+}
+
+// góiGhim là một gói trong danh mục kèm tập credential, đã gắn vào key thử.
+type góiGhim struct {
+	PackageID string
+	GroupID   string
+}
+
+// gắnGóiGhim tạo một gói, ghim tập credential cho nó, rồi gắn vào key thử.
+//
+// Trả về cả mã gói và mã nhóm vì phép kiểm cần cả hai: mã gói để đọc lại tập
+// credential, mã nhóm để đối chiếu với cột group_id của dòng chốt.
+func (h *harness) gắnGóiGhim(tên string, ưuTiên int, models []string,
+	creds []plans.Credential, lines ...plans.Line) góiGhim {
+	h.t.Helper()
+	pkg, errPkg := plans.CreatePackage(h.db, plans.Package{
+		ID: "pkg_" + tên, Name: tên, Visible: true,
+	})
+	if errPkg != nil {
+		h.t.Fatalf("tạo gói %s: %v", tên, errPkg)
+	}
+	for i := range creds {
+		creds[i].PackageID = pkg.ID
+	}
+	if len(creds) > 0 {
+		if err := plans.ReplaceCredentials(h.db, pkg.ID, creds); err != nil {
+			h.t.Fatalf("ghim credential cho gói %s: %v", tên, err)
+		}
+	}
+	group, errAttach := plans.Attach(h.db, plans.AttachInput{
+		KeyID: h.keyID, UserID: h.userID, PackageID: pkg.ID,
+		QuotaMode: plans.ModeLifetime, GroupPriority: ưuTiên,
+		Lines: lines, CreatedBy: "thu", PkgModels: models,
+	})
+	if errAttach != nil {
+		h.t.Fatalf("gắn gói %s: %v", tên, errAttach)
+	}
+	return góiGhim{PackageID: pkg.ID, GroupID: group.ID}
+}
+
+// ứngViên dựng một ứng viên theo đúng khuôn máy chủ gửi sang.
+func ứngViên(id, provider string) map[string]any {
+	return map[string]any{"ID": id, "Provider": provider}
+}
+
+// pickVớiVé gọi hook chọn credential với bộ tiêu đề ĐÃ TRỘN và trả về nguyên
+// câu trả lời, để phép kiểm đọc được cả credential đã chọn lẫn lần từ chối.
+func (h *harness) pickVớiVé(admitRaw []byte, provider string,
+	candidates ...map[string]any) (scheduler.PickResponse, *scheduler.Refusal) {
+	h.t.Helper()
+	headers := map[string][]string{"X-Api-Key": {h.plaintext}}
+	for k, v := range tiêuĐềTừCổngNhận(h.t, admitRaw) {
+		headers[k] = v
+	}
+	payload := mustJSON(h.t, map[string]any{
+		"Provider": provider, "Model": testModel,
+		"Candidates": candidates,
+		"Options":    map[string]any{"Headers": headers},
+	})
+	resp, refusal, err := h.app.Pick(payload)
+	if err != nil {
+		h.t.Fatalf("chọn credential: %v", err)
+	}
+	return resp, refusal
 }

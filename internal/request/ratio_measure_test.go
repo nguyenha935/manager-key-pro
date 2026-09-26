@@ -74,8 +74,8 @@ func TestKhongDuMauThiKhongNhan(t *testing.T) {
 // giữa claude-fable-5-1 và gpt-5.6-terra.
 func TestDoTachTheoModel(t *testing.T) {
 	db := newRatioDB(t)
-	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 40, 3.0)
-	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 40, 4.5)
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent", 40, 3.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "independent", 40, 4.5)
 
 	state, err := MeasureRatios(db)
 	if err != nil {
@@ -96,15 +96,17 @@ func TestDoTachTheoModel(t *testing.T) {
 
 // TestLoaiDongChotQuyUocCu là phép canh đắt nhất của bộ này.
 //
-// Dòng chốt trước bản sửa quy ước mang hình dạng token sai, nên đo trên chúng
-// là học lại chính cái sai. Nhà cung cấp tương thích OpenAI nay là quy ước tập
-// con, nên mọi dòng ghi "independent" của nó phải bị bỏ.
+// Dòng chốt bằng một quy ước không còn hiệu lực mang hình dạng token sai, nên
+// đo trên chúng là học lại chính cái sai. Khung trình khách claude đã dịch
+// mang quy ước tách rời bất kể nhà cung cấp, nên dòng ghi "subset" của cặp ấy
+// phải bị bỏ: đó là dòng đã trừ phần đệm hai lần.
 func TestLoaiDongChotQuyUocCu(t *testing.T) {
 	db := newRatioDB(t)
-	// 40 dòng mang quy ước CŨ, tỷ lệ 2,0 (hình dạng sai làm token vào phình).
-	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "independent", 40, 2.0)
+	// 40 dòng mang quy ước CŨ, tỷ lệ 6,0: trừ đệm hai lần làm token vào co lại
+	// nên tỷ lệ ký tự trên token bị đẩy lên.
+	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "subset", 40, 6.0)
 	// 40 dòng mang quy ước HIỆN HÀNH, tỷ lệ 4,0.
-	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "subset", 40, 4.0)
+	seedRatioRows(t, db, "mo-hinh-c", "claude", "openai-compatible-x", "independent", 40, 4.0)
 
 	state, err := MeasureRatios(db)
 	if err != nil {
@@ -123,18 +125,19 @@ func TestLoaiDongChotQuyUocCu(t *testing.T) {
 	}
 }
 
-// TestNhaCungCapChuaBietThiKhongLoc: phép lọc chỉ áp khi biết quy ước hiện hành
-// của nhà cung cấp. Không biết thì giữ mọi dòng, chứ không bỏ sạch.
-func TestNhaCungCapChuaBietThiKhongLoc(t *testing.T) {
+// TestQuyUocChuaBietThiKhongLoc: phép lọc chỉ áp khi biết quy ước hiện hành,
+// tức biết định dạng trình khách hoặc nhà cung cấp. Không biết cả hai thì giữ
+// mọi dòng, chứ không bỏ sạch.
+func TestQuyUocChuaBietThiKhongLoc(t *testing.T) {
 	db := newRatioDB(t)
-	seedRatioRows(t, db, "mo-hinh-d", "claude", "mot-nha-cung-cap-la", "independent", 40, 3.5)
+	seedRatioRows(t, db, "mo-hinh-d", "mot-dinh-dang-la", "mot-nha-cung-cap-la", "independent", 40, 3.5)
 
 	state, err := MeasureRatios(db)
 	if err != nil {
 		t.Fatalf("đo tỷ lệ: %v", err)
 	}
-	if _, ok := state.ByModel["mo-hinh-d|claude"]; !ok {
-		t.Fatalf("nhà cung cấp chưa biết mà dòng chốt bị bỏ sạch: %+v", state.ByModel)
+	if _, ok := state.ByModel["mo-hinh-d|mot-dinh-dang-la"]; !ok {
+		t.Fatalf("không biết quy ước mà dòng chốt bị bỏ sạch: %+v", state.ByModel)
 	}
 }
 
@@ -171,8 +174,8 @@ func TestDoTachTheoDinhDang(t *testing.T) {
 	// Hai model khác nhau trên CÙNG một định dạng, và một model trên định dạng
 	// khác. Không model nào đủ ba mươi mẫu một mình, nên bậc một để trống và
 	// bậc giữa phải đỡ.
-	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 16, 3.0)
-	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 16, 3.2)
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent", 16, 3.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "independent", 16, 3.2)
 	seedRatioRows(t, db, "mo-hinh-c", "openai", "openai-compatible-x", "subset", 32, 4.6)
 
 	state, err := MeasureRatios(db)
@@ -210,8 +213,8 @@ func TestDoTachTheoDinhDang(t *testing.T) {
 func TestBacGiuaKhongBiTranDoTanLoai(t *testing.T) {
 	db := newRatioDB(t)
 	// Hai model lệch nhau hơn trần độ tản 1,6 lần: 2,0 và 4,8.
-	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset", 16, 2.0)
-	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset", 16, 4.8)
+	seedRatioRows(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent", 16, 2.0)
+	seedRatioRows(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "independent", 16, 4.8)
 
 	state, err := MeasureRatios(db)
 	if err != nil {
@@ -263,7 +266,7 @@ func seedRatioRows(t *testing.T, db *store.DB, model, format, provider, conventi
 func TestChieuRaKhongBiTranDoTanLoai(t *testing.T) {
 	db := newRatioDB(t)
 	// Một cặp đủ mẫu, chiều vào chặt và chiều ra TẢN RỘNG quanh trung vị 2,0.
-	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent",
 		40, 3.0, 2.0, 3.0)
 
 	state, err := MeasureRatios(db)
@@ -297,12 +300,12 @@ func TestChieuRaKhongBiTranDoTanLoai(t *testing.T) {
 func TestChieuVaoTanQuaThiLuiXuongBacDinhDang(t *testing.T) {
 	db := newRatioDB(t)
 	// Cặp A: chiều vào tản hơn trần 1,6 lần nên bị loại; chiều ra lành.
-	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent",
 		40, 3.0, 2.0, 1.0)
-	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "subset",
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-a", "claude", "openai-compatible-x", "independent",
 		40, 9.0, 2.0, 1.0)
 	// Một model khác trên cùng định dạng, để bậc giữa có số riêng KHÁC bản chung.
-	seedRatioRowsHaiChieu(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "subset",
+	seedRatioRowsHaiChieu(t, db, "mo-hinh-b", "claude", "openai-compatible-x", "independent",
 		40, 6.0, 2.0, 1.0)
 	// Và một định dạng khác, đông mẫu, để bản chung bị kéo về phía nó.
 	seedRatioRowsHaiChieu(t, db, "mo-hinh-c", "openai", "openai-compatible-x", "subset",

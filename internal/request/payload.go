@@ -64,9 +64,11 @@ type CompletionPayload struct {
 
 // UsagePayload là một bản ghi mức dùng: một lượt gọi nhà cung cấp.
 //
-// Nó KHÔNG mang mã request, nên phải ghép lại bằng key, credential và mốc thời
-// gian. RequestedAt là lúc máy chủ MỞ lượt gọi đó, nên nó riêng cho từng lượt,
-// khác với cặp key và credential vốn dùng chung giữa nhiều request song song.
+// Từ máy chủ v7.3.17 nó mang TraceID, tức mã của request HTTP gốc, và đó là
+// phép ghép chính xác. Bản ghi không có TraceID thì vẫn phải ghép bằng key,
+// credential và mốc thời gian. RequestedAt là lúc máy chủ MỞ lượt gọi đó, nên
+// nó riêng cho từng lượt, khác với cặp key và credential vốn dùng chung giữa
+// nhiều request song song.
 type UsagePayload struct {
 	Provider     string `json:"Provider"`
 	Model        string `json:"Model"`
@@ -78,6 +80,24 @@ type UsagePayload struct {
 	RequestedAt  string `json:"RequestedAt"`
 	Latency      int64  `json:"Latency"`
 	TTFT         int64  `json:"TTFT"`
+
+	// TraceID lấy từ CÙNG nguồn với InterceptPayload.TraceID (mã request của
+	// lớp nhật ký máy chủ). Ở v7.3.17 nó là bộ đếm đếm lại mỗi lần máy chủ khởi
+	// động, nên chỉ trỏ đúng một hàng request trong một đời tiến trình; xem
+	// matchTrace. RequestID của bản ghi thì KHÔNG dùng được: máy chủ sinh một
+	// UUID mới cho mỗi bản ghi.
+	TraceID string `json:"TraceID"`
+	// ResponseModel là tên model chính nhà cung cấp khai trong phản hồi, rỗng
+	// khi không khai. Chỉ lưu làm bằng chứng, không đem tra giá: tên nhà cung
+	// cấp đặt không theo bảng giá của hệ này.
+	ResponseModel string `json:"ResponseModel"`
+
+	// SessionID và ParentSessionID là định danh PHIÊN của trình khách mà máy
+	// chủ gửi kèm bản ghi. Là của phiên, không phải của request: mọi request
+	// trong một phiên dùng chung, và hook nhận request không mang chúng, nên
+	// chúng không tự ghép được. Chỉ lưu làm bằng chứng, xem attempt_links.
+	SessionID       string `json:"SessionID"`
+	ParentSessionID string `json:"ParentSessionID"`
 
 	Failure struct {
 		StatusCode int    `json:"StatusCode"`

@@ -97,11 +97,28 @@ const oTong = await page.evaluate(() => {
   const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
   if (i < 0) return null;
   const rows = [...document.querySelectorAll('table tbody tr')];
-  // Lấy hàng CÓ đệm: chỉ hàng ấy mới bày ra được cả ba khoản.
-  const tr = rows.find(r => /đệm|đọc|ghi/.test(r.children[i]?.innerText || '')) || rows[0];
+  /* HÀNG PHẢI CÓ TÁCH KHOẢN, rồi mới xét tới có đệm hay không.
+   *
+   * Bản trước lùi về rows[0] khi không thấy hàng có đệm, và hàng mới nhất trên
+   * máy thật có thể là một lượt mà nhà cung cấp khai tổng mà không tách khoản.
+   * Đo 2026-09-21: hai lần chạy liền nhau đều đỏ vì hàng đầu là 195.601 kèm
+   * chữ "chưa tách khoản" — giao diện vẽ đúng, phép kiểm giòn theo dữ liệu, và
+   * một lần đỏ oan làm người đọc bỏ qua lần đỏ thật. */
+  /* "Có tách khoản" phải là CÓ SỐ KHÁC 0, không phải chỉ có ký tự mũi tên.
+   *
+   * Bản vá đầu của chốt này hỏi `includes('↓')` và nó chọn ngay một lượt tổng 0
+   * token: hàng ấy vẽ "↓0 / ↑0" nên vẫn đủ mũi tên và dấu gạch chéo, chốt xanh
+   * trên một hàng không nói gì. Cùng lớp lỗi giòn, chỉ đổi hình dạng. Khuôn
+   * đúng lấy từ chốt bảng log của trang key, nơi nó được viết đúng từ đầu. */
+  const coTach = r => /↓[\d.]*[1-9]|↑[\d.]*[1-9]/.test(r.children[i]?.innerText || '');
+  const coDem = r => /đệm|đọc|ghi/.test(r.children[i]?.innerText || '');
+  const tr = rows.filter(coTach).find(coDem) || rows.find(coTach) || rows[0];
   if (!tr) return null;
   const td = tr.children[i];
-  return td ? { text: td.innerText, soDong: td.innerText.split('\n').filter(Boolean).length } : null;
+  return td ? { text: td.innerText, soDong: td.innerText.split('\n').filter(Boolean).length,
+                coTach: coTach(tr),
+                soHangTach: rows.filter(coTach).length,
+                soHang: rows.length } : null;
 });
 ok('cột Tổng Token có mặt', oTong !== null);
 if (oTong) {
@@ -112,6 +129,10 @@ if (oTong) {
    * hay không. Lấy split[1] là để gate đổi nghĩa theo dữ liệu. */
   const cacDong = oTong.text.split('\n').filter(Boolean);
   const duoi = cacDong.find(d => d.includes('↓')) || cacDong[cacDong.length - 1] || '';
+  if (!oTong.coTach) {
+    console.log('    bỏ qua ba chốt hàng dưới: trong ' + oTong.soHang
+      + ' hàng log của bản sao không hàng nào có tách khoản');
+  } else {
   // Mũi tên xuống là token vào, mũi tên lên là token ra, dấu gạch chéo ở giữa.
   ok('hàng dưới có mũi tên vào ra và dấu gạch chéo',
      duoi.includes('↓') && duoi.includes('↑') && duoi.includes('/'),
@@ -123,8 +144,108 @@ if (oTong) {
    * một ô rộng 214px. */
   ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
      JSON.stringify(duoi));
+  }
   const tren = cacDong[0] || '';
   console.log('    dòng trên:', JSON.stringify(tren));
+}
+
+/* LƯỢT KHÔNG TÁCH KHOẢN PHẢI NÓI LÀ KHÔNG TÁCH, KHÔNG PHẢI ↓0 / ↑0.
+ *
+ * Đây là ca đã có trên máy thật và chưa ai canh: nhà cung cấp khai tổng mà mọi
+ * khoản bằng 0. "↓0 / ↑0" đọc ra là "không vào không ra", còn sự thật là
+ * "không biết tách" — hai câu khác nhau về một lượt đã thu tiền. */
+/* HỎI NGƯỢC LẠI, vì hỏi thuận thì chốt tự bỏ qua đúng lúc cần nó nhất.
+ *
+ * Bản đầu đi tìm một hàng "tổng > 0 mà KHÔNG có ↓". Đột biến bắt mã vẽ ↓0 / ↑0
+ * cho mọi lượt, nên không hàng nào còn khớp, và chốt in một dòng bỏ qua rồi
+ * ngồi im - MÙ với đúng cái nó phải bắt. Nay nó đếm VI PHẠM: lượt có tổng
+ * token mà hàng dưới đọc ra ↓0 / ↑0. Không có hàng nào để đếm cũng là xanh
+ * đúng nghĩa, vì câu hỏi là "không lượt nào được vẽ sai".
+ *
+ * TRỪ ca hợp lệ: lượt mà mọi token là đệm đọc lại thì vào 0 ra 0 là SỰ THẬT,
+ * và dòng trên của nó có phần đệm. Thiếu vế này là đỏ oan cho một lượt đúng. */
+const oKhongTach = await page.evaluate(() => {
+  const ths = [...document.querySelectorAll('table th')];
+  const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
+  if (i < 0) return { khong: 'không thấy cột Tổng token' };
+  const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
+  const viPham = [];
+  const dungCach = [];
+  for (const tr of document.querySelectorAll('table tbody tr')) {
+    const o = tr.children[i];
+    if (!o) continue;
+    const dong = o.innerText.split('\n').filter(Boolean);
+    const tong = soCua(dong[0]);
+    if (tong <= 0) continue;
+    const tren = dong[0] || '';
+    const duoi = dong.slice(1).join(' ');
+    const coDem = /↻|đệm|đọc lại|ghi/.test(tren);
+    if (/↓0(\D|$)/.test(duoi) && /↑0(\D|$)/.test(duoi) && !coDem) {
+      viPham.push(o.innerText.replace(/\n/g, ' '));
+    }
+    if (duoi.includes('chưa tách khoản')) {
+      dungCach.push({ text: o.innerText.replace(/\n/g, ' '),
+                      title: (o.querySelector('.tok-br') || {}).title || '' });
+    }
+  }
+  return { viPham, dungCach, soHang: document.querySelectorAll('table tbody tr').length };
+});
+if (oKhongTach.khong) {
+  console.log('    bỏ qua chốt không tách khoản:', oKhongTach.khong);
+} else {
+  ok('không lượt nào có tổng token mà vẽ ↓0 / ↑0',
+     oKhongTach.viPham.length === 0,
+     oKhongTach.viPham.length
+       ? oKhongTach.viPham.length + ' lượt: ' + JSON.stringify(oKhongTach.viPham.slice(0, 2))
+       : 'soi ' + oKhongTach.soHang + ' hàng');
+  if (!oKhongTach.dungCach.length) {
+    console.log('    bỏ qua chốt chữ giải thích: bản sao không có lượt nào khai tổng mà thiếu khoản');
+  } else {
+    ok('lượt thiếu khoản có chữ giải thích khi trỏ vào',
+       /không tách khoản/.test(oKhongTach.dungCach[0].title),
+       JSON.stringify(oKhongTach.dungCach[0].title));
+  }
+}
+
+/* HỎI TRỰC TIẾP HÀM VẼ, với lượt dựng sẵn.
+ *
+ * Hai chốt trên đi qua dữ liệu thật, và đo được rằng chúng KHÔNG chứng minh
+ * được gì: bản sao có hàng "khai tổng mà thiếu khoản" hay không là tuỳ lượt
+ * gần nhất trên máy đang phục vụ, nên một lần chạy đột biến rơi vào hôm không
+ * có hàng nào là xanh oan. Shared.tokenBreakdown lộ ra sẵn, nên hỏi thẳng nó
+ * ba lượt phủ đúng ba ranh giới. Chốt này không đổi nghĩa theo dữ liệu.
+ *
+ * Ranh giới giữa hai ca đầu là chỗ dễ sai nhất: cả hai đều có vào 0 và ra 0,
+ * nhưng một cái là "không biết tách" còn một cái là "biết, và đúng là 0". */
+const caVeToken = await page.evaluate(() => {
+  if (!window.Shared || !window.Shared.tokenBreakdown) return { khong: 'không thấy Shared.tokenBreakdown' };
+  const ve = l => {
+    const d = document.createElement('div');
+    d.innerHTML = window.Shared.tokenBreakdown(l);
+    return { chu: d.textContent, title: (d.querySelector('[title]') || {}).title || '' };
+  };
+  return {
+    thieuKhoan: ve({ total_tokens: 195601 }),
+    toanDem: ve({ total_tokens: 100, cache_read: 100 }),
+    binhThuong: ve({ uncached_input: 1917, output_tokens: 510, total_tokens: 2427 }),
+  };
+});
+if (caVeToken.khong) {
+  ok('hàm vẽ hàng dưới gọi được để soi từng ca', false, caVeToken.khong);
+} else {
+  ok('lượt khai tổng mà thiếu khoản thì NÓI là chưa tách, không vẽ số 0',
+     caVeToken.thieuKhoan.chu.includes('chưa tách khoản') && !/↓|↑/.test(caVeToken.thieuKhoan.chu),
+     JSON.stringify(caVeToken.thieuKhoan.chu));
+  ok('lượt thiếu khoản có chữ giải thích khi trỏ vào',
+     /không tách khoản/.test(caVeToken.thieuKhoan.title), JSON.stringify(caVeToken.thieuKhoan.title));
+  /* Lượt mà mọi token là đệm đọc lại thì vào 0 ra 0 là SỰ THẬT, và nó phải
+   * được vẽ ra số, không được mượn câu "chưa tách khoản". */
+  ok('lượt toàn đệm đọc lại thì vẽ số 0 thật, không mượn câu chưa tách',
+     /↓0/.test(caVeToken.toanDem.chu) && !caVeToken.toanDem.chu.includes('chưa tách khoản'),
+     JSON.stringify(caVeToken.toanDem.chu));
+  ok('lượt có tách khoản thì đọc ra đúng hai con số',
+     caVeToken.binhThuong.chu.includes('1.917') && caVeToken.binhThuong.chu.includes('510'),
+     JSON.stringify(caVeToken.binhThuong.chu));
 }
 
 /* Phần đệm: tìm ĐÚNG một lượt có đệm rồi mới hỏi, và nói rõ khi không có lượt
@@ -303,7 +424,75 @@ await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
-ok('modal nói rõ không chia được ra đệm', /KHÔNG chia được ra đệm/i.test(modal));
+/* CHỐT NÀY ĐÃ ĐỔI NGHĨA, và nó là ví dụ một phép kiểm khoá đúng cái sai.
+ *
+ * Bản trước đòi modal nói "KHÔNG chia được ra đệm", vì lúc ấy đường tự đếm thật
+ * sự chỉ có một cục tổng. Nhưng chính điều đó là lỗ: một lời khai cộng phần đệm
+ * hai lần lệch đúng bằng phần đệm ấy, nên phép so theo tổng gọi nó là "lệch
+ * 50%" mà không nói được lệch ở đâu, và 5 lượt trên bản đang phục vụ tính ra
+ * không đồng nào. Nay phép đếm thân chia được phần xin đệm, nên câu ấy thành
+ * câu SAI và chốt phải đòi điều ngược lại. */
+ok('modal KHÔNG còn nói là không chia được ra đệm', !/KHÔNG chia được ra đệm/i.test(modal));
+/* ĐƯỜNG TỰ ĐẾM PHẢI HIỆN PHẦN ĐỆM, LẤY TỪ LỜI KHAI.
+ *
+ * Chốt này đã đổi nghĩa HAI LẦN, và cả hai lần đều vì một con số sai bị đóng
+ * đinh thành kỳ vọng. Bản đầu trừ một phần đệm ĐOÁN theo vị trí điểm cắt, và
+ * trên thân thật điểm cắt nằm ở 84 tới 87 phần trăm nên một lượt 1,88 triệu ký
+ * tự hiện ra "vào 86 token". Bản sau bỏ hẳn phép đoán ấy và để cột đệm là một
+ * dấu gạch, tức đọc ra "không có đệm" trong khi phản hồi khai rõ có.
+ *
+ * Bản này đúng: phần đệm không đếm được bằng ký tự nên NHẬN từ lời khai, rồi
+ * TRỪ khỏi phần tươi để tổng vẫn đúng bằng tổng tự đếm mà ba khoản không chồng
+ * nhau. Đo được 118 trên 118 cặp lấy từ phản hồi đều có mặt trong sổ.
+ *
+ * ĐO BẰNG Ô SỐ, KHÔNG BẰNG CÂU CHỮ: chốt cũ chỉ soi một câu trong phụ đề, nên
+ * nó xanh dù các ô hiện số gì. */
+const oDemTuDem = await page.evaluate(async () => {
+  closeAllDialogs();
+  const r = await apiGet('/logs?limit=200');
+  const l = (r.logs || []).find(x => Number(x.cache_read || 0) > 0
+    && Number(x.est_input || 0) > Number(x.cache_read || 0));
+  if (!l) return {boQua: 'không dòng nào trong 200 dòng đầu có đệm đọc'};
+  await logDetail(l.request_id);
+  await new Promise(f => setTimeout(f, 1200));
+  /* TÌM BẢNG THEO HÀNG CỦA NÓ, không theo tiêu đề cột. Bản đầu bắt bảng đầu
+   * tiên có cột "Đọc cache", và đó là một bảng khác, nên nó báo không thấy
+   * hàng nào trong khi bảng cần tìm vẫn ở đó. */
+  const hangCua = t => [...t.querySelectorAll('tbody tr')]
+    .find(tr => tr.cells[0] && tr.cells[0].innerText.includes('Plugin đếm'));
+  const bang = [...document.querySelectorAll('.dialog-body table')].find(hangCua);
+  if (!bang) return {boQua: 'không thấy bảng có hàng Plugin đếm'};
+  const so = t => Number(String(t || '').replace(/[^0-9]/g, '') || -1);
+  const tuDem = hangCua(bang);
+  const khai = [...bang.querySelectorAll('tbody tr')]
+    .find(tr => tr.cells[0] && tr.cells[0].innerText.includes('Nhà cung cấp khai'));
+  if (!khai) return {boQua: 'không thấy hàng lời khai'};
+  return {
+    demKhai: so(khai.cells[2].innerText),
+    demTuDem: so(tuDem.cells[2].innerText),
+    vaoTuDem: so(tuDem.cells[1].innerText),
+    estInput: Number(l.est_input), cacheRead: Number(l.cache_read),
+    cacheWrite: Number(l.cache_write || 0),
+  };
+});
+if (oDemTuDem.boQua) {
+  console.log('BỎ QUA  ô đệm của đường tự đếm: ' + oDemTuDem.boQua);
+} else {
+  ok('hàng tự đếm hiện phần đệm bằng đúng con số lời khai',
+     oDemTuDem.demTuDem === oDemTuDem.demKhai && oDemTuDem.demTuDem > 0,
+     JSON.stringify(oDemTuDem));
+  ok('cột vào của hàng tự đếm đã trừ phần đệm',
+     oDemTuDem.vaoTuDem === Math.max(0,
+       oDemTuDem.estInput - oDemTuDem.cacheRead - oDemTuDem.cacheWrite),
+     JSON.stringify(oDemTuDem));
+}
+/* TRẢ MODAL VỀ ĐÚNG TRẠNG THÁI BAN ĐẦU: đúng MỘT lớp phủ, của chính lượt mà
+ * các phép kiểm dưới đây đang nói tới. Bản đầu xếp thêm lớp phủ mà chỉ có một
+ * lần Escape ở cuối, nên hộp thoại gói sau đó không bấm được và hai phép kiểm
+ * của nó đỏ oan; bản sau đóng sạch, và các phép kiểm nhãn hàng ngay dưới mất
+ * chỗ để đọc. */
+await page.evaluate(id => { closeAllDialogs(); if (id) logDetail(id); }, ridChiTiet);
+await page.waitForTimeout(1500);
 /* TỶ LỆ NẰM TRONG NHÃN HÀNG "Plugin đếm", không thành đoạn văn dưới bảng.
  * Không có nó thì "Lệch 40%" là một lời phán không căn cứ: người đọc không
  * biết con số ước lượng chia cho bao nhiêu. */
@@ -323,9 +512,14 @@ ok('nhãn tỷ lệ nói rõ nguồn của nó',
 ok('modal không còn đoạn văn tỷ lệ và đoạn văn đệm',
    !/Plugin đếm chia theo tỷ lệ/.test(modal) && !/Thân request CÓ xin đệm/.test(modal));
 /* LUẬT VIẾT HOA ĐẦU DÒNG. Chuỗi trong sổ là các mệnh đề viết thường ghép bằng
- * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. */
-const ghiChu = await page.evaluate(() =>
-  [...document.querySelectorAll('.dialog-body p.note')].map(x => x.innerText.trim()));
+ * "; ", nên chỗ hiện nó ra phải viết hoa chữ đầu. Ghi chú nằm ở cột cuối của
+ * bảng dòng chốt tiền: bản trước chỉ in ghi chú của dòng đầu thành một đoạn. */
+const ghiChu = await page.evaluate(() => {
+  const bang = [...document.querySelectorAll('.dialog-body table')]
+    .find(t => [...t.querySelectorAll('th')].some(h => h.innerText.trim().toLowerCase() === 'ghi chú'));
+  return bang ? [...bang.querySelectorAll('tbody tr')].map(r => r.cells[r.cells.length - 1].innerText.trim())
+    .filter(t => t && t !== '-') : [];
+});
 if (chonChiTiet.note) {
   ok('ghi chú trong modal viết hoa đầu dòng',
      ghiChu.length > 0 && ghiChu.every(t => !t || t[0] === t[0].toLocaleUpperCase('vi')),
@@ -333,6 +527,90 @@ if (chonChiTiet.note) {
 }
 await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
+
+// ---------------------------------------------- modal: một nguồn cho tiền và kết quả
+/* Cậu chỉ ra modal của request 9e385392: request "Thất bại", lượt gọi duy nhất
+ * "Thành công", chi phí $0,043836 mà cột Chi phí của lượt gọi toàn $0, lý do
+ * thu nằm ở dòng chốt thứ hai mà modal không hiện, và chữ "Gửi nhà cung cấp"
+ * đứng trước tên model thật. Mọi phép kiểm dưới đây đọc CHỮ ĐÃ VẼ: lỗi cũ nằm
+ * ở chỗ trang tự suy từ JSON, nên soi JSON không bắt được nó. */
+const motNguon = await page.evaluate(async () => {
+  const tim = async (q, dk) => ((await apiGet('/logs?limit=500' + q)).logs || []).find(dk);
+  const ca = {
+    streamCanceled: await tim('&outcome=canceled', l => Number(l.cost_micro) > 0),
+    khongBanGhi: await tim('', l => l.auth_id && l.finalized_at && !Number(l.attempt_count)),
+    chuoi: await tim('', l => l.model_requested && l.model_resolved && l.model_requested !== l.model_resolved),
+    tenGuiDi: await tim('', l => l.sent_model && l.sent_model !== l.model_resolved),
+    thanhCong: await tim('&outcome=ok', l => Number(l.cost_micro) > 0 && l.host_match === 'trace_id'),
+  };
+  const micro = t => { const m = String(t).match(/\$([\d.,]+)/); return m ? Math.round(Number(m[1].replace(/\./g, '').replace(',', '.')) * 1e6) : 0; };
+  const doc = async l => {
+    closeAllDialogs();
+    await logDetail(l.request_id);
+    await new Promise(f => setTimeout(f, 900));
+    const body = document.querySelector('.dialog-body');
+    if (!body) return {loi: 'không mở được modal'};
+    const kv = ten => { const d = [...body.querySelectorAll('.kv > div')].find(x => (x.querySelector('label') || {}).textContent === ten); return d || null; };
+    const bangLuot = [...body.querySelectorAll('table')].find(t => [...t.querySelectorAll('th')].some(h => /thứ tự/i.test(h.innerText)));
+    const tieuDe = bangLuot ? [...bangLuot.querySelectorAll('th')].map(h => h.innerText.trim().toLowerCase()) : [];
+    const iTien = tieuDe.indexOf('chi phí'), iKq = tieuDe.indexOf('kết quả');
+    const hang = bangLuot ? [...bangLuot.querySelectorAll('tbody tr')].filter(r => !r.classList.contains('sub') && r.cells.length === tieuDe.length) : [];
+    const host = [...body.querySelectorAll('tr')].find(r => /Host CPA báo/.test(r.innerText));
+    const kqRequest = kv('Kết quả');
+    return {
+      rid: l.request_id.slice(0, 8), outcome: l.outcome, hostMatch: l.host_match,
+      chiPhi: micro((kv('Chi phí') || {}).innerText || ''),
+      tongLuot: hang.reduce((s, r) => s + micro(r.cells[iTien].innerText), 0), soHang: hang.length,
+      kqLuot: hang.map(r => r.cells[iKq].innerText.trim()),
+      coVanThu: !!kqRequest && /Vẫn thu/.test(kqRequest.innerText),
+      // Ô giá trị là span ngay sau nhãn; dòng đầu của cả khối là chính nhãn.
+      kqChu: kqRequest ? (kqRequest.querySelector('span') || kqRequest).innerText.split('\n')[0].trim() : '',
+      khongBanGhi: /Máy chủ không gửi bản ghi cho lượt gọi này/.test(body.innerText),
+      modelChuoi: !!(kv('Model') && kv('Model').querySelector('.mchain .mc-sub svg')),
+      nhanHost: host ? host.cells[0].innerText.replace(/\s+/g, ' ') : '',
+      chuCu: /Gửi nhà cung cấp|Đã yêu cầu|Cùng trace/.test(body.innerText),
+    };
+  };
+  const out = {};
+  for (const [k, l] of Object.entries(ca)) out[k] = l ? await doc(l) : null;
+  closeAllDialogs();
+  return out;
+});
+for (const [k, v] of Object.entries(motNguon)) {
+  if (!v) { console.log(`BỎ QUA  modal ca ${k}: bản sao không có request nào như vậy`); continue; }
+  console.log(`    modal ca ${k}:`, JSON.stringify(v));
+  /* Số từ 1 credit trở lên hiện bốn chữ số lẻ, tức mỗi ô lệch tối đa 50 micro
+   * vì làm tròn; phép so cho đúng chừng ấy chứ không hơn. */
+  ok(`modal ${k}: tiền các lượt gọi cộng lại bằng chi phí request`,
+     (v.soHang > 0 || v.chiPhi === 0) && Math.abs(v.chiPhi - v.tongLuot) <= 50 * (v.soHang + 1), `${v.tongLuot} so với ${v.chiPhi}`);
+  ok(`modal ${k}: không còn chữ ghép thay icon và không còn Cùng trace`, !v.chuCu);
+  ok(`modal ${k}: nhãn hàng Host CPA báo không còn viết cứng`,
+     v.hostMatch === 'auth_id' || !/Ghép theo key \+ credential \+ thời điểm/.test(v.nhanHost), v.nhanHost);
+  if (v.outcome !== 'ok') ok(`modal ${k}: request không thành công thì không lượt nào hiện Thành công`,
+     !v.kqLuot.includes('Thành công'), JSON.stringify(v.kqLuot));
+}
+/* Ba trạng thái: luồng đã có đầu ra rồi đứt là Stream canceled, không phải
+ * Thất bại, và nó vẫn thu nên lý do thu nằm ngay ô Kết quả. */
+if (motNguon.streamCanceled) {
+  ok('modal stream canceled: ô Kết quả hiện Stream canceled', /^Stream canceled/.test(motNguon.streamCanceled.kqChu), motNguon.streamCanceled.kqChu);
+  ok('modal stream canceled mà vẫn thu nói lý do thu ngay ô Kết quả', motNguon.streamCanceled.coVanThu);
+}
+/* Request đã lên nhà cung cấp mà máy chủ không gửi bản ghi nào: modal vẫn hiện
+ * một lượt gọi mang nhãn không có bản ghi, thay vì "Không ghi nhận lượt gọi". */
+if (motNguon.khongBanGhi) ok('modal lượt gọi không có bản ghi vẫn hiện ra một hàng',
+   motNguon.khongBanGhi.soHang === 1 && motNguon.khongBanGhi.khongBanGhi, JSON.stringify(motNguon.khongBanGhi));
+if (motNguon.thanhCong) ok('modal request ghép theo mã gốc: nhãn host nói đúng cách ghép',
+   /mã request gốc/.test(motNguon.thanhCong.nhanHost), motNguon.thanhCong.nhanHost);
+for (const k of ['chuoi', 'tenGuiDi']) if (motNguon[k]) ok(`modal ca ${k}: ô Model vẽ chuỗi có icon chuyển tiếp`, motNguon[k].modelChuoi);
+/* Cột Model của bảng log: cùng hàm vẽ chuỗi, không còn chữ ghép. */
+const cotModelLog = await page.evaluate(async () => {
+  navigate('logs');
+  await new Promise(f => setTimeout(f, 2500));
+  const o = [...document.querySelectorAll('table .mchain')];
+  return {so: o.length, chuCu: [...document.querySelectorAll('table td')].some(td => /Gửi nhà cung cấp|^Yêu cầu /m.test(td.innerText))};
+});
+ok('bảng log vẽ cột Model bằng chuỗi model', cotModelLog.so > 0, JSON.stringify(cotModelLog));
+ok('bảng log không còn chữ Yêu cầu và Gửi nhà cung cấp', !cotModelLog.chuCu, JSON.stringify(cotModelLog));
 
 // ---------------------------------------------- bảng giá
 await page.evaluate(() => navigate('pricing'));
@@ -519,8 +797,16 @@ const thanhHanMuc = await page.evaluate(async () => {
   const s = document.querySelector('label.t .toggle span');
   if (s) s.click();
   await new Promise(r => setTimeout(r, 1600));
-  // Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
-  const cre = (_cpaAuths || []).map(a => [a, quotaOf(a.id).length])
+  /* Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
+   *
+   * ĐẾM BỂ SỐNG, không đếm mọi bản chụp. quotaThanhDuyNhat chỉ liệt kê bể
+   * chưa quá mốc làm mới, nên đếm cả bể đã quá mốc là so một con số KHÔNG LỌC
+   * với một danh sách ĐÃ LỌC: phép kiểm xanh cho tới khi có bể nào quá mốc,
+   * rồi đỏ mà không có gì hỏng. Đã xảy ra thật ngày 2026-09-20: hai bể 5 giờ
+   * quá mốc giữa hai lượt chạy, title còn 2 mục trong khi số bể vẫn là 4. */
+  const bểSống = rows => rows.filter(
+    r => !r.stale && r.used_percent !== null && r.used_percent !== undefined).length;
+  const cre = (_cpaAuths || []).map(a => [a, bểSống(quotaOf(a.id))])
     .sort((x, y) => y[1] - x[1])[0];
   if (!cre || !cre[1]) return { boQua: 'không credential nào có bản chụp hạn mức', soBanChup };
   const o = [...document.querySelectorAll('#bd-picker input[type=checkbox]')]
@@ -563,6 +849,411 @@ if (thanhHanMuc.boQua) {
        thanhHanMuc.title.split('·').length >= thanhHanMuc.soBe,
        JSON.stringify(thanhHanMuc.title));
   }
+}
+
+// ------------------------------------- tầng key: trần cũng cài trong modal
+//
+// CHUẨN CHUNG cho hai tầng, và đây là phép kiểm giữ nó. Bản trước nhồi tới năm
+// điều khiển vào ô trần của bảng này; comment của chính nó ghi hậu quả đo được:
+// năm điều khiển nằm ở sáu mức dọc, ô cao 141 px. Tầng gói đi lại đúng vết ấy.
+// Nay cả hai dùng một modal, nên hai bảng chỉ mang chữ.
+if (!thanhHanMuc.boQua) {
+  const thsKey = await page.evaluate(() =>
+    [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim()));
+  ok('bảng gán credential của key có cột Trần, cùng tên với bảng gói',
+     thsKey.includes('Trần'), JSON.stringify(thsKey));
+  ok('cột cũ "Phần key này được dùng" đã bỏ, hai tầng không còn hai tên',
+     !thsKey.some(x => /Phần key này/.test(x)), JSON.stringify(thsKey));
+
+  const ôNhậpKey = await page.evaluate(() =>
+    document.querySelectorAll('#bd-table tbody input, #bd-table tbody select').length);
+  ok('bảng gán credential của key không còn ô nhập nào', ôNhậpKey === 0, ôNhậpKey + ' ô nhập');
+
+  const chồngKey = await soChongLan(page, '#bd-table');
+  ok('hàng gán credential của key không có ô nào đè nhau hay lòi khỏi ô',
+     chồngKey.lỗi.length === 0,
+     chồngKey.sốÔ + ' ô' + (chồngKey.lỗi.length ? ' · ' + chồngKey.lỗi.join(' · ') : ''));
+
+  /* Nút Sửa trần phải mở ĐÚNG modal dùng chung, ở chế độ key: có Kiểu trần, và
+   * KHÔNG có phạm vi — phạm vi là khái niệm của gói, không của key. */
+  await page.evaluate(() => bindEditCap(0));
+  await page.waitForTimeout(700);
+  const môKey = await page.evaluate(() => ({
+    tầng: document.querySelectorAll('.overlay').length,
+    cóKiểu: !!document.getElementById('tm-kind'),
+    cóPhạmVi: !!document.getElementById('tm-scope'),
+    mụcKiểu: document.getElementById('tm-kind')
+      ? [...document.getElementById('tm-kind').options].map(o => o.value) : [],
+  }));
+  ok('nút Sửa trần của key mở modal dùng chung', môKey.tầng >= 1 && môKey.cóKiểu,
+     JSON.stringify(môKey));
+  ok('modal chế độ key có đủ ba kiểu trần',
+     JSON.stringify(môKey.mụcKiểu) === JSON.stringify(['none', 'manual', 'quota_percent']),
+     JSON.stringify(môKey.mụcKiểu));
+  ok('modal chế độ key KHÔNG có phạm vi trần, vì phạm vi là của gói',
+     môKey.cóPhạmVi === false);
+
+  /* Lưu một trần tay rồi đọc lại nhãn trên hàng: bảng phải nói đúng thứ vừa
+   * cài, nếu không người vận hành không có cách nào biết mình đã cài gì. */
+  const nhãnKey = await page.evaluate(() => {
+    document.getElementById('tm-kind').value = 'manual';
+    tmKindChanged();
+    document.getElementById('tm-amt').value = '7000';
+    document.getElementById('tm-period').value = '24';
+    tmSave();
+    const ths = [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim());
+    const i = ths.indexOf('Trần');
+    const tr = document.querySelector('#bd-table tbody tr');
+    return tr && i >= 0 ? tr.children[i].textContent.trim() : '(không đọc được)';
+  });
+  await page.waitForTimeout(500);
+  ok('bảng key hiện đúng trần vừa cài trong modal',
+     /7/.test(nhãnKey) && /token/i.test(nhãnKey), JSON.stringify(nhãnKey));
+  await page.screenshot({ path: `${OUT}/09b-key-tran-modal.png` });
+}
+
+// ---------------------------------------------- hộp thoại gói: bảng credential
+//
+// Khối này soi thứ webcheck không bao giờ thấy: hộp thoại gói có vẽ được bảng
+// credential ra không, và DỮ LIỆU CÓ TỚI không.
+//
+// Phép kiểm quan trọng nhất ở đây là "danh sách chọn có credential thật".
+// Trang Gói không đi qua đường nạp của trang Key, nên nếu showPackageForm
+// không tự nạp danh mục thì ô chọn sẽ rỗng và bảng vẫn trông bình thường: một
+// hàm vẽ đúng mà dữ liệu không tới thì vẫn là một ô sai. Đúng lớp lỗi ấy đã
+// xảy ra một lần ở khối gán credential của trang Key.
+await page.evaluate(() => navigate('packages'));
+await page.waitForTimeout(2500);
+/* DỌN SẠCH BIẾN TOÀN CỤC TRƯỚC KHI MỞ HỘP THOẠI, nếu không phép kiểm dưới đây
+ * mù.
+ *
+ * Đo được: bỏ hẳn đoạn nạp trong showPackageForm mà ô chọn vẫn có 78 mục, vì
+ * khối soi trang Key chạy TRƯỚC và renderKeyPage ghi vào đúng những biến này.
+ * Phép kiểm khi ấy canh "đã có trang nào nạp chưa", không canh "hộp thoại gói
+ * có tự nạp không" - mà cái sau mới là thứ hỏng được. */
+await page.evaluate(() => {
+  _cpaAuths = [];
+  _quotaRows = [];
+  _quotaProbers = [];
+  _quotaProbersOAuth = [];
+});
+await page.evaluate(() => showPackageForm(''));
+await page.waitForTimeout(3000);
+
+/* textContent chứ KHÔNG phải innerText: innerText áp cả text-transform của
+ * CSS, nên tiêu đề bảng trả về chữ hoa và phép so tên đã chốt luôn sai. Tên
+ * cần ghim là tên ĐÃ VIẾT, vì đó là tên mà scripts/webcheck soi trong từ vựng
+ * đóng. */
+const cotCred = await page.evaluate(() =>
+  [...document.querySelectorAll('#pc-box table th')].map(t => t.textContent.trim()));
+ok('bảng credential của gói có đủ 4 cột', cotCred.length === 4, JSON.stringify(cotCred));
+ok('cột credential của gói đúng tên đã chốt',
+   JSON.stringify(cotCred) === JSON.stringify(['Credential', 'Trần', 'Hạn mức còn lại', '']),
+   JSON.stringify(cotCred));
+ok('bảng credential mở ra RỖNG với gói mới',
+   (await page.$$('#pc-rows tr')).length === 0);
+
+/* Thêm credential MỞ MODAL ngay, không để lại một hàng trống: trần là bắt buộc,
+ * nên một hàng chưa cài gì là một hàng không gửi đi được. */
+await page.evaluate(() => pcAddRow('pc'));
+await page.waitForTimeout(700);
+const môĐã = await page.evaluate(() => document.querySelectorAll('.overlay').length);
+ok('bấm Thêm credential mở modal cài trần', môĐã >= 2, môĐã + ' tầng hộp thoại');
+
+const mụcCred = await page.evaluate(() => {
+  const s = document.getElementById('tm-ref');
+  return s ? [...s.options].map(o => o.value).filter(Boolean) : [];
+});
+ok('modal có mục credential thật, tức danh mục đã tới trang Gói',
+   mụcCred.length > 0, mụcCred.length + ' mục');
+ok('modal có cả mục cả nhà cung cấp và mục một credential',
+   mụcCred.some(v => !v.includes(':')) && mụcCred.some(v => v.includes(':')),
+   JSON.stringify(mụcCred.slice(0, 2)));
+
+const ôPhạmVi = await page.evaluate(() => {
+  const s = document.getElementById('tm-scope');
+  return s ? {giáTrị: s.value, mục: [...s.options].map(o => o.value)} : null;
+});
+ok('modal của gói có đúng hai phạm vi đã chốt',
+   !!ôPhạmVi && JSON.stringify(ôPhạmVi.mục) === JSON.stringify(['per_buyer', 'shared']),
+   JSON.stringify(ôPhạmVi && ôPhạmVi.mục));
+ok('dòng mới mặc định đếm riêng từng người mua',
+   !!ôPhạmVi && ôPhạmVi.giáTrị === 'per_buyer', ôPhạmVi && ôPhạmVi.giáTrị);
+
+/* Modal cũng phải không chồng lấn: nó là chỗ mọi ô nhập dồn về. */
+const chồngModal = await page.evaluate(() => {
+  const giao = (a, b) => {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 1 && h > 1 ? Math.round(w) + 'x' + Math.round(h) : null;
+  };
+  const hộp = [...document.querySelectorAll('.overlay')].pop();
+  const ô = [...hộp.querySelectorAll('.dialog-body input, .dialog-body select')]
+    .filter(e => e.offsetParent !== null);
+  const lỗi = [];
+  for (let i = 0; i < ô.length; i++)
+    for (let j = i + 1; j < ô.length; j++) {
+      const g = giao(ô[i].getBoundingClientRect(), ô[j].getBoundingClientRect());
+      if (g) lỗi.push('đè nhau ' + g);
+    }
+  return {sốÔ: ô.length, lỗi};
+});
+ok('modal cài trần không có ô nào đè nhau',
+   chồngModal.sốÔ > 0 && chồngModal.lỗi.length === 0,
+   chồngModal.sốÔ + ' ô' + (chồngModal.lỗi.length ? ' · ' + chồngModal.lỗi.join(' · ') : ''));
+
+/* TRẦN LÀ BẮT BUỘC: lưu mà bỏ trống thì modal không được đóng. */
+const cònMở = await page.evaluate(() => {
+  document.getElementById('tm-ref').value =
+    [...document.getElementById('tm-ref').options].map(o => o.value).find(v => v.includes(':'));
+  tmSave();
+  return document.querySelectorAll('.overlay').length;
+});
+ok('bỏ trống trần thì modal không đóng', cònMở >= 2, cònMở + ' tầng hộp thoại');
+
+const đọcRa = await page.evaluate(() => {
+  document.getElementById('tm-amt').value = '5000';
+  document.getElementById('tm-period').value = '24';
+  document.getElementById('tm-scope').value = 'shared';
+  tmSave();
+  return pcRead();
+});
+ok('lưu modal thì bảng nhận đúng một dòng đủ trường',
+   Array.isArray(đọcRa) && đọcRa.length === 1 && đọcRa[0].cap_amount === 5000
+   && đọcRa[0].cap_window_hours === 24 && đọcRa[0].cap_scope === 'shared',
+   JSON.stringify(đọcRa));
+
+const nhãnHàng = await page.evaluate(() =>
+  [...document.querySelectorAll('#pc-rows tr td')].map(t => t.textContent.trim()));
+ok('hàng hiện nhãn trần đã cài, không hiện ô nhập',
+   nhãnHàng.length === 4 && /5/.test(nhãnHàng[1]) && /Chung cả đợt/.test(nhãnHàng[1]),
+   JSON.stringify(nhãnHàng[1] || ''));
+
+/* BẢNG CHỈ MANG CHỮ, và phép đếm này phải đứng SAU khi bảng đã có hàng.
+ *
+ * BÀI HỌC ĐO ĐƯỢC: bản đầu đặt nó ngay sau khi mở hộp thoại, lúc bảng còn
+ * rỗng, nên nó đếm 0 và luôn xanh. Đột biến nhồi lại một <select> vào ô Trần đã
+ * đi qua nó không một tiếng nào — cùng lúc phép đo chồng lấn bên dưới đếm 3 ô
+ * thay vì 2, tức cái <select> ấy CÓ mặt thật. Một phép kiểm đặt trước lúc có dữ
+ * liệu để đo là một phép kiểm không đo gì.
+ *
+ * Nó giữ cho lối nhồi điều khiển vào ô bảng không quay lại: đo được lối ấy làm
+ * hai <select> đè nhau 104x33 px và một cái lòi khỏi ô 129 px, trong khi mọi
+ * phép đo bề rộng vẫn đạt. */
+const ôTrongBảng = await page.evaluate(() =>
+  document.querySelectorAll('#pc-box tbody input, #pc-box tbody select').length);
+ok('bảng credential không còn ô nhập nào, mọi thứ cài trong modal', ôTrongBảng === 0,
+   ôTrongBảng + ' ô nhập');
+
+const chồngGói = await soChongLan(page, '#pc-box');
+ok('hàng credential của gói không có ô nào đè nhau hay lòi khỏi ô',
+   chồngGói.lỗi.length === 0,
+   chồngGói.sốÔ + ' ô' + (chồngGói.lỗi.length ? ' · ' + chồngGói.lỗi.join(' · ') : ''));
+
+/* KHÔNG CÒN Ô TEXT PHÂN CÁCH BẰNG PHẨY.
+ *
+ * Model cho phép và IP được phép từng là hai ô text đòi người vận hành tự gõ
+ * "claude-sonnet-4, claude-opus-4". Ô ấy không biết host đang phục vụ model
+ * nào, không nói được model nào đã hết giá, và một dấu phẩy gõ thiếu biến hai
+ * mục thành một mục không tồn tại mà không ai báo. Tầng key đã dùng bộ chọn
+ * thật từ trước; hai gate dưới đây giữ cho tầng gói không tụt lại. */
+const ôPhẩy = await page.evaluate(() => ({
+  models: !!document.getElementById('pk-models'),
+  ips: !!document.getElementById('pk-ips'),
+  nhãnModels: (document.getElementById('pk-models-nhan') || {}).textContent || '',
+  nhãnIPs: (document.getElementById('pk-ips-nhan') || {}).textContent || '',
+}));
+ok('hộp thoại gói không còn ô text cho model và IP',
+   ôPhẩy.models === false && ôPhẩy.ips === false, JSON.stringify(ôPhẩy));
+ok('hai trường ấy hiện bằng CHỮ, có nhãn đọc được',
+   ôPhẩy.nhãnModels.length > 0 && ôPhẩy.nhãnIPs.length > 0,
+   JSON.stringify([ôPhẩy.nhãnModels, ôPhẩy.nhãnIPs]));
+
+/* Bấm Chọn mở đúng bộ chọn model của tầng key, và nó phải có MỤC THẬT: một bộ
+ * chọn rỗng là một ô text khó dùng hơn. */
+await page.evaluate(() => pkChonModel());
+await page.waitForTimeout(800);
+const bộChọn = await page.evaluate(() => {
+  const t = document.getElementById('ds-models');
+  return {có: !!t, mục: t ? t.querySelectorAll('input[type=checkbox]').length : 0};
+});
+ok('nút Chọn mở bộ chọn model có mục thật',
+   bộChọn.có && bộChọn.mục > 0, JSON.stringify(bộChọn));
+
+/* Chọn hai model rồi Xong: nhãn phải đổi, và thân yêu cầu phải mang MẢNG. */
+const sauChọn = await page.evaluate(() => {
+  const ô = [...document.querySelectorAll('#ds-models input[type=checkbox]')].slice(0, 2);
+  ô.forEach(x => { x.checked = true; mpChanged(x); });
+  const đãTick = ô.map(x => x.value);
+  dsLuuModel();
+  return {đãTick, nhãn: (document.getElementById('pk-models-nhan') || {}).textContent || '',
+          nháp: _pkDraft.allowed_models};
+});
+ok('chọn model xong thì nhãn và nháp đều đổi',
+   sauChọn.nháp.length === 2 && /2 mục/.test(sauChọn.nhãn),
+   JSON.stringify(sauChọn));
+ok('nháp giữ MẢNG tên model, không phải một chuỗi',
+   Array.isArray(sauChọn.nháp) && sauChọn.nháp.every(x => typeof x === 'string' && !x.includes(',')),
+   JSON.stringify(sauChọn.nháp));
+
+const trànGói = await page.evaluate(() => {
+  const d = document.querySelector('.dialog-body');
+  return d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1;
+});
+ok('hộp thoại gói không tràn ngang', trànGói >= 0 && trànGói <= 2, '(tràn ' + trànGói + 'px)');
+
+await page.screenshot({ path: `${OUT}/10-goi-credential.png`, fullPage: true });
+const racGói = await chuRac(page);
+ok('hộp thoại gói không in chữ rác của JavaScript', racGói.length === 0,
+   JSON.stringify(racGói.slice(0, 4)));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(800);
+
+// ---------------------------------------------- vòng đời gói
+//
+// Soi thứ webcheck không thấy: gói đã ngừng bán có rời bảng danh mục và hiện
+// ra ở bảng riêng của nó không, và hộp thoại sửa có NÓI RÕ hậu quả không.
+//
+// Cho một gói ngừng bán qua ĐÚNG tuyến thật (/packages/retire) chứ không ghi
+// thẳng cột: kiểm một trạng thái mà không phép nào trong bản chạy tạo ra là
+// kiểm một thứ không tồn tại. Bản sao dữ liệu sẽ mang thay đổi này, và nó chết
+// cùng bản sao.
+await page.evaluate(() => navigate('packages'));
+await page.waitForTimeout(2500);
+const góiNgừng = await page.evaluate(async () => {
+  const r = await apiGet('/packages');
+  const p = (r.packages || []).find(x => !Number(x.retired_at || 0));
+  if (!p) return null;
+  await apiPost('/packages/retire', {id: p.id});
+  return {id: p.id, name: p.name};
+});
+if (!góiNgừng) {
+  console.log('BỎ QUA  vòng đời gói: bản sao không có gói nào đang bán');
+} else {
+  await page.evaluate(() => navigate('packages'));
+  await page.waitForTimeout(2500);
+
+  const khối = await page.evaluate(() => {
+    // sectionHead vẽ tiêu đề bằng h2 trong .section-title, KHÔNG phải h3.
+    // Đọc sai thẻ là một phép kiểm luôn đỏ bất kể mã đúng hay sai.
+    const heads = [...document.querySelectorAll('.section-title h2')].map(h => h.textContent.trim());
+    const tables = [...document.querySelectorAll('table')].map(t => ({
+      cột: [...t.querySelectorAll('th')].map(x => x.textContent.trim()),
+      dòng: [...t.querySelectorAll('tbody tr')].map(r => r.innerText.replace(/\s+/g, ' ')),
+    }));
+    return {heads, tables};
+  });
+  ok('trang Gói có khối gói đã ngừng bán',
+     khối.heads.some(h => /ngừng bán/i.test(h)), JSON.stringify(khối.heads));
+
+  const bảngNgừng = khối.tables.find(t => t.cột.includes('Dòng còn phục vụ'));
+  ok('bảng gói đã ngừng bán đúng tên cột đã chốt',
+     !!bảngNgừng && JSON.stringify(bảngNgừng.cột) === JSON.stringify(
+       ['Gói', 'Dòng còn phục vụ', 'Dòng đã xám', 'Trạng thái xoá', 'Giá', '']),
+     JSON.stringify(bảngNgừng && bảngNgừng.cột));
+  ok('gói vừa ngừng bán nằm trong bảng đó',
+     !!bảngNgừng && bảngNgừng.dòng.some(d => d.includes(góiNgừng.name)),
+     JSON.stringify(bảngNgừng && bảngNgừng.dòng.slice(0, 2)));
+
+  const bảngBán = khối.tables.find(t => t.cột.includes('Kiểu hạn mức'));
+  ok('gói đã ngừng bán KHÔNG còn trong bảng danh mục',
+     !!bảngBán && !bảngBán.dòng.some(d => d.includes(góiNgừng.name)),
+     JSON.stringify(bảngBán && bảngBán.cột));
+
+  // Hộp thoại sửa phải nói hậu quả, và nhãn nút phải nói nó lần nữa: đây là
+  // chỗ người vận hành bấm, nên cảnh báo đứng ngay trên nút.
+  const cònBán = await page.evaluate(async () => {
+    const r = await apiGet('/packages');
+    const p = (r.packages || []).find(x => !Number(x.retired_at || 0));
+    return p ? p.id : '';
+  });
+  if (!cònBán) {
+    console.log('BỎ QUA  cảnh báo sửa gói: bản sao không còn gói nào đang bán');
+  } else {
+    await page.evaluate(id => showPackageForm(id), cònBán);
+    await page.waitForTimeout(2500);
+    const hộp = await page.evaluate(() => {
+      const d = document.querySelector('.dialog-body');
+      const nút = [...document.querySelectorAll('.dialog-foot .btn, .dialog-actions .btn, .btn.primary')]
+        .map(b => b.textContent.trim());
+      return {
+        chữ: d ? d.innerText.replace(/\s+/g, ' ') : '',
+        nút,
+        tràn: d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1,
+      };
+    });
+    ok('hộp thoại sửa gói cảnh báo nó tạo gói mới',
+       /tạo một gói mới/i.test(hộp.chữ), hộp.chữ.slice(0, 120));
+    ok('hộp thoại sửa gói nói gói cũ sẽ ngừng bán',
+       /ngừng bán/i.test(hộp.chữ));
+    ok('nhãn nút lưu nói đúng hậu quả',
+       hộp.nút.some(n => /tạo gói mới/i.test(n)), JSON.stringify(hộp.nút));
+    ok('hộp thoại sửa gói không tràn ngang', hộp.tràn >= 0 && hộp.tràn <= 2,
+       '(tràn ' + hộp.tràn + 'px)');
+    await page.screenshot({ path: `${OUT}/11-goi-vong-doi.png`, fullPage: true });
+    const racVòngĐời = await chuRac(page);
+    ok('hộp thoại sửa gói không in chữ rác của JavaScript', racVòngĐời.length === 0,
+       JSON.stringify(racVòngĐời.slice(0, 4)));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(800);
+  }
+}
+
+// ---------------------------------------------- tạo key từ hộp thoại
+/* TẠO KEY PHẢI ĐI HẾT ĐƯỜNG CỦA NGƯỜI BẤM: mở hộp thoại, điền, bấm nút.
+ *
+ * Ngày 2026-09-25 tạo key hỏng ở mọi cách chọn gói: máy chủ đòi gói đi cùng
+ * POST /keys (commit 38a65ac, 2026-09-20) mà hộp thoại vẫn gửi gói ở lời gọi
+ * thứ hai, nên lời gọi đầu luôn bị từ chối. Phép kiểm phía API xanh suốt năm
+ * ngày vì không phép kiểm nào bấm hộp thoại. Chạy trên bản sao dữ liệu nên key
+ * sinh ra ở đây không chạm tệp thật. */
+const taoKeyTuHop = async (cách) => {
+  await page.evaluate(() => navigate('keys'));
+  await page.waitForTimeout(2000);
+  let thân = null;
+  const nghe = req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/keys')) thân = req.postDataJSON();
+  };
+  page.on('request', nghe);
+  const chọn = await page.evaluate((cách) => {
+    document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+    showCreateKey();
+    if (cách === 'gói') {
+      const gói = (_pkgCache || []).find(p => !Number(p.retired_at || 0) && (p.windows || []).length);
+      if (!gói) return {bỏ: 'bản sao dữ liệu không có gói nào đang bán'};
+      const s = document.getElementById('ck-pkg');
+      s.value = gói.id;
+      s.dispatchEvent(new Event('change'));
+      return {gói: gói.id};
+    }
+    document.querySelector('.ck-amt').value = '1000000';
+    return {};
+  }, cách);
+  if (chọn.bỏ) {
+    page.off('request', nghe);
+    console.log(`BỎ QUA tạo key bằng ${cách}: ${chọn.bỏ}`);
+    return null;
+  }
+  await page.locator('.overlay .dialog-actions .btn.primary', { hasText: 'Tạo key' }).last().click();
+  await page.waitForTimeout(2500);
+  page.off('request', nghe);
+  const kq = await page.evaluate(() => ({
+    đầu: [...document.querySelectorAll('.overlay .dialog-head h2')].map(h => h.innerText.trim()),
+    lỗi: [...document.querySelectorAll('#toasts .toast.bad')].map(t => t.innerText.trim().slice(0, 140)),
+  }));
+  await page.evaluate(() => closeAllDialogs());
+  return { ...kq, thân, gói: chọn.gói };
+};
+for (const cách of ['dòng hạn mức tự khai', 'gói']) {
+  const kq = await taoKeyTuHop(cách);
+  if (!kq) continue;
+  ok(`tạo key bằng ${cách}: gói đi cùng lời gọi tạo key`,
+     !!(kq.thân && kq.thân.attach && (kq.thân.attach.lines || []).length &&
+        (cách !== 'gói' || kq.thân.attach.package_id === kq.gói)),
+     JSON.stringify(kq.thân && kq.thân.attach));
+  ok(`tạo key bằng ${cách}: tạo xong và hiện chuỗi key`,
+     kq.đầu.includes('Key đã tạo') && kq.lỗi.length === 0,
+     JSON.stringify({đầu: kq.đầu, lỗi: kq.lỗi}));
 }
 
 // ---------------------------------------------- trang hệ thống
@@ -641,6 +1332,58 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
     ? { moi: thanLuu.registration_require_invite, tran: thanLuu.public_auth_rpm }
     : null));
 
+/* Ô BÍ MẬT PHẢI TỰ SINH ĐƯỢC, ĐỌC ĐƯỢC, VÀ ĐI LÊN MÁY CHỦ.
+ *
+ * Người vận hành không nên phải tự nghĩ ra một chuỗi bí mật. Ba điều dễ hỏng
+ * mà không phép kiểm cú pháp nào thấy: một hàm sinh trả chuỗi CỐ ĐỊNH, một ô
+ * để nguyên kiểu password nên chuỗi vừa sinh không đọc được để dán sang bot,
+ * và một chuỗi sinh xong mà nút Lưu không gửi đi.
+ *
+ * KHÔNG in chuỗi ra log, chỉ in độ dài: đây là bản sao nhưng thói quen in bí
+ * mật ra log là thói quen sẽ theo sang bản thật. */
+const oBiMatDo = await page.evaluate(() => {
+  const el = document.getElementById('st-tglogin');
+  if (!el) return { khong: 'không thấy ô bí mật đăng nhập' };
+  const hop = el.closest('.ctl') || el.parentElement;
+  const nut = [...hop.querySelectorAll('button')];
+  const ten = nut.map(b => b.innerText.trim());
+  const nutSinh = nut.find(b => /tự sinh/i.test(b.innerText));
+  if (!nutSinh) return { khong: 'không thấy nút tự sinh', ten };
+  nutSinh.click();
+  const lan1 = el.value, kieu1 = el.type;
+  nutSinh.click();
+  const lan2 = el.value;
+  return { ten, kieu1, dai1: lan1.length, dai2: lan2.length,
+           khac: lan1 !== lan2, cuoi: lan2 };
+});
+if (oBiMatDo.khong) {
+  ok('ô bí mật đăng nhập có nút tự sinh', false,
+     oBiMatDo.khong + ' ' + JSON.stringify(oBiMatDo.ten || []));
+} else {
+  ok('ô bí mật đăng nhập có cả nút tự sinh và nút sao chép',
+     oBiMatDo.ten.some(x => /tự sinh/i.test(x)) && oBiMatDo.ten.some(x => /sao chép/i.test(x)),
+     JSON.stringify(oBiMatDo.ten));
+  ok('bấm Tự sinh thì ô có chuỗi đủ dài', oBiMatDo.dai1 >= 20, 'dài ' + oBiMatDo.dai1);
+  /* Chuỗi vừa sinh phải ĐỌC ĐƯỢC: nó còn phải dán sang bot. Để nguyên kiểu
+   * password thì người vận hành chỉ thấy một hàng dấu chấm. */
+  ok('chuỗi vừa sinh hiện ra để đọc được', oBiMatDo.kieu1 === 'text', oBiMatDo.kieu1);
+  /* CHỐT ĐẮT NHẤT CỦA KHỐI: một hàm trả chuỗi cố định vẫn làm mọi chốt trên
+   * xanh, nên phải sinh hai lần rồi so. */
+  ok('hai lần sinh ra hai chuỗi khác nhau', oBiMatDo.khac,
+     'hai chuỗi dài ' + oBiMatDo.dai1 + ' và ' + oBiMatDo.dai2);
+
+  let thanBiMat = null;
+  const batBiMat = r => { if (r.method() === 'POST' && /\/settings$/.test(r.url())) {
+    try { thanBiMat = JSON.parse(r.postData() || '{}'); } catch (e) { thanBiMat = {}; } } };
+  page.on('request', batBiMat);
+  await page.evaluate(() => saveSettings());
+  await page.waitForTimeout(1800);
+  page.off('request', batBiMat);
+  ok('lưu xong thì trang GỬI ĐÚNG chuỗi vừa sinh lên máy chủ',
+     !!thanBiMat && thanBiMat.telegram_login_secret === oBiMatDo.cuoi,
+     'gửi ' + String((thanBiMat || {}).telegram_login_secret || '').length + ' ký tự');
+}
+
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
  *
  * mkpdev dựng api.App trực tiếp và không đi qua core.Boot, nên SecretFault của
@@ -698,6 +1441,94 @@ await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));
 
+/* ĐO CHỒNG LẤN, không đo bề rộng.
+ *
+ * Bài học phải viết ra: bộ kiểm trước đo bề rộng TỪNG ô (phạm vi 140px, chu kỳ
+ * 104px) và độ tràn ngang của hộp thoại (0px) — cả ba đều đạt trong khi hai ô
+ * đang VẼ ĐÈ LÊN NHAU trên màn hình. Bề rộng đủ không nói gì về vị trí, và
+ * `.tbl` có overflow-x riêng nên một ô lòi sang cột bên không làm trang tràn.
+ *
+ * Hai phép đo ở đây là hai cách một hàng bảng vỡ:
+ *   1. hai điều khiển trong CÙNG một hàng giao nhau;
+ *   2. một điều khiển vượt ra ngoài ô chứa nó, tức nó đang nằm trên cột bên.
+ */
+async function soChongLan(page, chọn){
+  return await page.evaluate(sel => {
+    const giao = (a, b) => {
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return w > 1 && h > 1 ? Math.round(w) + 'x' + Math.round(h) : null;
+    };
+    const lỗi = [];
+    let sốÔ = 0;
+    for (const hàng of document.querySelectorAll(sel + ' tbody tr')) {
+      const ô = [...hàng.querySelectorAll('input, select, button')]
+        .filter(e => e.offsetParent !== null);
+      sốÔ += ô.length;
+      for (let i = 0; i < ô.length; i++) {
+        for (let j = i + 1; j < ô.length; j++) {
+          const g = giao(ô[i].getBoundingClientRect(), ô[j].getBoundingClientRect());
+          if (g) lỗi.push('đè nhau ' + g + ': ' + ô[i].tagName + '/' + ô[j].tagName);
+        }
+        const td = ô[i].closest('td');
+        if (!td) continue;
+        const r = ô[i].getBoundingClientRect(), o = td.getBoundingClientRect();
+        const lòi = Math.round(Math.max(0, r.right - o.right) + Math.max(0, o.left - r.left));
+        if (lòi > 2) lỗi.push('lòi khỏi ô ' + lòi + 'px: ' + ô[i].tagName);
+      }
+    }
+    return {sốÔ, lỗi};
+  }, chọn);
+}
+
+// ---------------------------------------------- trang danh sách key: tab
+/* TAB LỌC TRÊN NHỮNG GÌ ĐÃ TẢI, và con số trên tab phải nói đúng phạm vi ấy.
+ *
+ * Trạng thái là nhãn DẪN XUẤT do máy chủ tính, không phải một cột, nên nó không
+ * lọc được bằng SQL. Tab vì thế lọc ở trình duyệt; mời người vận hành đọc con
+ * số của trang đầu như con số của cả hệ là một lời nói dối, nên khi còn trang
+ * thì phải có một câu nói rõ. */
+await page.evaluate(() => navigate('keys'));
+await page.waitForTimeout(3000);
+
+const tabKey = await page.evaluate(() =>
+  [...document.querySelectorAll('.page-tabs .page-tab')].map(b => b.textContent.trim()));
+ok('trang danh sách key có tab trạng thái', tabKey.length >= 2, JSON.stringify(tabKey));
+ok('tab đầu là Tất cả', tabKey.length > 0 && tabKey[0].startsWith('Tất cả'),
+   JSON.stringify(tabKey[0] || ''));
+
+/* Ô chọn trạng thái CŨ phải biến mất: để cả hai lại là hai đường làm cùng một
+ * việc, và chúng sẽ lệch nhau ngay lần một trong hai được sửa. */
+const ôCũ = await page.evaluate(() => !!document.getElementById('kf-state'));
+ok('ô chọn trạng thái cũ đã bỏ, không còn hai đường lọc', ôCũ === false);
+
+/* Bấm một tab phải lọc THẬT, không chỉ đổi màu nút. */
+const lọc = await page.evaluate(() => {
+  const đếmHàng = () => document.querySelectorAll('.tbl tbody tr').length;
+  const trước = đếmHàng();
+  const nút = [...document.querySelectorAll('.page-tabs .page-tab')]
+    .find(b => !b.textContent.trim().startsWith('Tất cả'));
+  if (!nút) return null;
+  const nhãn = nút.textContent.trim();
+  nút.click();
+  return {trước, sau: đếmHàng(), nhãn};
+});
+ok('bấm tab lọc thật bảng, không chỉ đổi màu nút',
+   lọc !== null && lọc.sau > 0 && lọc.sau <= lọc.trước,
+   lọc ? `${lọc.nhãn}: ${lọc.trước} hàng → ${lọc.sau}` : '(chỉ có một trạng thái)');
+
+/* Nút tải thêm chỉ được hiện khi máy chủ CÒN trang. Hiện nó khi đã hết là mời
+ * bấm một lượt đọc trả về rỗng. */
+const tảiThêm = await page.evaluate(() => ({
+  còn: !!(typeof _keysNext !== 'undefined' && _keysNext),
+  nút: [...document.querySelectorAll('.pagination button')].some(b => /Tải thêm/.test(b.textContent)),
+}));
+ok('nút tải thêm khớp với việc máy chủ còn trang hay không',
+   tảiThêm.còn === tảiThêm.nút, JSON.stringify(tảiThêm));
+
+await page.evaluate(() => keysTabPick(''));
+await page.waitForTimeout(800);
+
 // ---------------------------------------------- hàng ô thống kê
 /* Ô THỨ NĂM TRONG LƯỚI BỐN CỘT. Thiết kế là bốn ô đều nhau; thêm ô thứ năm là
  * nó rơi xuống dòng riêng, đứng một mình ở một phần tư chiều ngang. Không phép
@@ -736,6 +1567,7 @@ await page.waitForTimeout(2000);
 const tranSys = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 ok('màn hẹp 430px: trang Hệ thống không tràn ngang', tranSys <= 2, `(tràn ${tranSys}px)`);
 await page.screenshot({ path: `${OUT}/07-hep-he-thong.png`, fullPage: true });
+
 await p2.setViewportSize({ width: 430, height: 900 });
 await p2.reload({ waitUntil: 'networkidle' });
 await p2.waitForTimeout(2000);
@@ -803,7 +1635,9 @@ if (!KEY_THU) {
       .map(r => r.children[iTong]).filter(Boolean)
       .map(td => td.innerText.split('\n').filter(Boolean))
       .filter(dong => soCua(dong[0]) > 0);
-    const tokenCell = oToken.length ? oToken[0].join(' · ') : '';
+    /* Cùng lý do như chốt ở trang Log: hàng đầu có thể là lượt khai tổng mà
+     * không tách khoản, và chốt dưới hỏi về ↓ / ↑. */
+    const tokenCell = (oToken.find(d => d.join(' ').includes('↓')) || oToken[0] || []).join(' · ');
     return {
       coTheKey: !!o.querySelector('.keycard'),
       soOThongKe: oTong.length,
@@ -827,7 +1661,9 @@ if (!KEY_THU) {
   /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
    * chốt bỏ: bảng nhà cung cấp 5 phút gần nhất, và dải chọn nhóm. */
   ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
-  ok('có ĐÚNG năm ô tổng', sau.soOThongKe === 5, 'thấy ' + sau.soOThongKe);
+  /* Sáu ô từ 2026-09-26: thêm ô Stream canceled cạnh ô Lỗi, trên cả hai
+   * trang. Dải ô là flex-wrap nên ô thứ sáu tự xuống dòng ở màn hẹp. */
+  ok('có ĐÚNG sáu ô tổng', sau.soOThongKe === 6, 'thấy ' + sau.soOThongKe);
   ok('có bảng theo model', sau.coBangModel);
   ok('bảng theo model có cột lượt gọi, token và chi phí',
      /* So không phân biệt hoa thường: CSS viết hoa tiêu đề bảng, nên
@@ -908,6 +1744,58 @@ if (!USER_THU || !PASS_THU) {
   console.log('    sau đăng nhập:', JSON.stringify(vao.hash), '· biểu đồ:', vao.coBieuDo);
   ok('đăng nhập bằng mật khẩu vào được Bảng điều khiển', vao.hash === '#home', JSON.stringify(vao.hash));
 
+  /* IP CHỌN TRONG MODAL, VÀ TÊN KEY KHÔNG ĐƯỢC MẤT.
+   *
+   * Khối này PHẢI nằm trong phần đã đăng nhập. Bản đầu đặt nó ở p2 — trang đó
+   * chưa có phiên nào — nên lời gọi /me/keys trả "chưa đăng nhập" và cả lượt
+   * chạy dừng bằng một exception, không phải một dòng đỏ.
+   *
+   * Tuyến /me/keys/update ghi đè cả hàng key và lấy Name từ thân yêu cầu, nên
+   * một đường lưu gửi thiếu name là XOÁ TÊN key; comment tại tuyến ấy đã ghi
+   * một lần cùng lớp lỗi với hai trường binding. Modal IP lưu ngay nên nó đi
+   * qua đúng con đường đó. */
+  const kEm = await p3.evaluate(async () => {
+    const r = await get('/me/keys');
+    return (r.keys || [])[0] || null;
+  });
+  if (!kEm) {
+    console.log('    bỏ qua phép kiểm IP: người dùng thử không có key nào');
+  } else {
+    await p3.evaluate(id => go('key', id), kEm.id);
+    await p3.waitForFunction(() => /key/.test(location.hash), null, {timeout: 10000});
+    await p3.waitForTimeout(1200);
+    await p3.evaluate(() => keyTabPick('caidat'));
+    await p3.waitForFunction(() => !!document.getElementById('key-ips-nhan'),
+      null, {timeout: 15000});
+
+    const ôCũ = await p3.evaluate(() => ({
+      ôText: !!document.getElementById('key-ips'),
+      nhãn: (document.getElementById('key-ips-nhan') || {}).textContent || '',
+      tên: (document.getElementById('key-name') || {}).value,
+    }));
+    ok('trang key của user không còn ô text IP phân cách bằng phẩy',
+       ôCũ.ôText === false, JSON.stringify(ôCũ));
+    ok('IP hiện bằng chữ, có nhãn đọc được', ôCũ.nhãn.length > 0, JSON.stringify(ôCũ.nhãn));
+
+    /* Lưu rồi ĐỌC LẠI TỪ MÁY CHỦ: một lời báo "Đã lưu" trên màn hình không
+     * chứng minh hàng trong bảng còn nguyên tên. */
+    const tênTrước = ôCũ.tên;
+    const kq = await p3.evaluate(async () => {
+      suaIP();
+      await new Promise(r => setTimeout(r, 400));
+      document.getElementById('ip-box').value = '203.0.113.7\n192.168.1.*';
+      await luuIP();
+      await new Promise(r => setTimeout(r, 700));
+      const r = await get('/me/keys/detail?id=' + encodeURIComponent(currentKey));
+      return {tên: (r.key || {}).name, ips: (r.key || {}).ip_allowlist || []};
+    });
+    ok('lưu IP qua modal thì máy chủ nhận đúng hai mục',
+       kq.ips.length === 2 && kq.ips.includes('203.0.113.7'), JSON.stringify(kq.ips));
+    ok('lưu IP KHÔNG làm mất tên key',
+       (kq.tên || '') === (tênTrước || ''),
+       JSON.stringify({trước: tênTrước, sau: kq.tên}));
+  }
+
   if (vao.hash === '#home') {
     /* CHIP TRONG TIÊU ĐỀ KHÔNG ĐƯỢC THỪA HƯỞNG CHỮ THƯA CỦA h1.
      * .masthead h1 đặt letter-spacing:-.04em, và ở cỡ chữ 40px đó là -1.6px.
@@ -975,6 +1863,17 @@ if (!USER_THU || !PASS_THU) {
       } else {
         console.log('BỎ QUA  phân trang tab Log: không key nào của user thử có hơn 50 dòng');
       }
+      /* CỘT MODEL CỦA CỔNG NGƯỜI DÙNG: cùng hàm vẽ chuỗi với trang quản trị,
+       * nhiều nhất hai tên, không còn chữ "Yêu cầu", và tên gửi lên nhà cung
+       * cấp không bao giờ tới trang này. */
+      const cotModel = await p3.evaluate(() => {
+        const o = [...document.querySelectorAll('#key-rows .mchain')];
+        return {so: o.length, nhieuNhat: Math.max(0, ...o.map(c => c.querySelectorAll('.mc-top, .mc-sub').length)),
+          chuCu: [...document.querySelectorAll('#key-rows td')].some(td => /^Yêu cầu /m.test(td.innerText))};
+      });
+      ok('cổng người dùng vẽ cột Model bằng chuỗi model dùng chung', cotModel.so > 0, JSON.stringify(cotModel));
+      ok('chuỗi model của cổng người dùng không quá hai tên', cotModel.nhieuNhat <= 2, JSON.stringify(cotModel));
+      ok('cột Model của cổng người dùng không còn chữ Yêu cầu', !cotModel.chuCu, JSON.stringify(cotModel));
     }
 
     await p3.evaluate(() => go('home'));
@@ -1020,6 +1919,57 @@ if (!USER_THU || !PASS_THU) {
   await p3.evaluate(() => go('home'));
   await p3.waitForTimeout(1800);
   await p3.screenshot({ path: `${OUT}/09-nguoi-dung-home.png`, fullPage: true });
+}
+
+// ===== CỔNG KHOÁ TỰ TÌM =====
+//
+// Bốn hàng này đóng đinh đúng bốn lời hứa: không bắt dán, bảng chạy thật, khoá
+// sai thì nói rõ và tự tìm lại, và tìm được thì NHỚ. Chạy trên một trang riêng
+// vì nó xoá sạch kho lưu trữ, và trang quản trị chính vẫn đang dùng kho ấy.
+//
+// KHÔNG DÙNG networkidle Ở ĐÂY. Khi chưa có khoá, trang gọi /health theo nhịp
+// thử lại, nên mạng không bao giờ rỗi và page.goto hết giờ sau 30 giây. Đo
+// được ngay lần chạy đầu của bốn hàng này.
+{
+  const pg = await b.newPage();
+  await pg.goto(ADMIN);
+  await pg.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(1200);
+  ok('không có khoá thì trang tự tìm, không bắt dán',
+     await pg.evaluate(() => !!document.querySelector('#gate-tim')
+       && !document.querySelector('#gate-key')));
+  const lau1 = await pg.evaluate(() => (document.querySelector('#gate-lau') || {}).textContent || '');
+  await pg.waitForTimeout(1700);
+  const lau2 = await pg.evaluate(() => (document.querySelector('#gate-lau') || {}).textContent || '');
+  ok('bảng tìm khoá chạy thật, số giây tăng', lau1 !== lau2, JSON.stringify([lau1, lau2]));
+
+  // MÁY CHỦ DEV KHÔNG TỪ CHỐI KHOÁ NÀO: đo được maKhoaSai 200 cho một khoá bịa,
+  // nên không thể chờ nó trả 403. Chặn đúng tuyến API và trả 403 để đo hành vi
+  // của trang, là thứ phép kiểm này nói về. Chỉ chặn tuyến API, không chặn
+  // đường tải trang.
+  await pg.route('**/v0/management/plugins/manager-key-pro/**', r =>
+    r.fulfill({status: 403, contentType: 'application/json', body: '{"error":"tu choi"}'}));
+  await pg.evaluate(() => localStorage.setItem('mkp.key', JSON.stringify('khong-phai-khoa-that')));
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(3000);
+  const canhKhoaSai = await pg.evaluate(() => ({
+    loi: (document.querySelector('#gate-loi') || {}).textContent || '',
+    coBang: !!document.querySelector('#gate-tim'),
+    conNhoKhoaHong: localStorage.getItem('mkp.key'),
+  }));
+  ok('khoá sai thì nói rõ máy chủ từ chối và tìm tiếp',
+     canhKhoaSai.coBang && /từ chối/.test(canhKhoaSai.loi) && !canhKhoaSai.conNhoKhoaHong,
+     JSON.stringify(canhKhoaSai));
+  await pg.unroute('**/v0/management/plugins/manager-key-pro/**');
+
+  await pg.evaluate(() => { localStorage.clear(); sessionStorage.setItem('mkp_key', 'mkpdev'); });
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(3000);
+  const daNho = await pg.evaluate(() => localStorage.getItem('mkp.key'));
+  ok('tìm được khoá thì nhớ lại để lần sau vào thẳng',
+     !!daNho && daNho.indexOf('mkpdev') >= 0, String(daNho));
+  await pg.close();
 }
 
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi

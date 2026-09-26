@@ -48,8 +48,18 @@ const (
 	settingSessionTTLDays            = "session_ttl_days"
 	settingTelegramBotToken          = "telegram_bot_token"
 	settingTelegramWebhookSecret     = "telegram_webhook_secret"
-	settingTunnelMode                = "tunnel_mode"
-	settingTunnelBinary              = "tunnel_binary"
+	// settingTelegramLoginSecret là bí mật RIÊNG của tuyến đăng nhập, và nó
+	// KHÔNG lùi về bí mật nạp ví khi trống.
+	//
+	// Hai tuyến cấp hai thứ quyền khác hẳn nhau: nạp ví cộng tiền, đăng nhập
+	// cấp PHIÊN. Ai giữ bí mật đăng nhập thì tự xin một vé bằng trình duyệt
+	// của mình rồi khai telegram_id của người khác, nên MỘT bí mật dùng cho cả
+	// hai biến quyền cộng tiền thành quyền vào bất kỳ tài khoản nào, kể cả tài
+	// khoản quản trị. Đường lùi im lặng chính là làm đúng điều đó mà không ai
+	// thấy, nên khoá này trống thì tuyến đăng nhập tắt hẳn.
+	settingTelegramLoginSecret = "telegram_login_secret"
+	settingTunnelMode          = "tunnel_mode"
+	settingTunnelBinary        = "tunnel_binary"
 )
 
 // Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường
@@ -195,6 +205,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
 	mux.HandleFunc("POST /auth/logout", s.authLogout)
 	mux.HandleFunc("POST /auth/telegram", s.chặnXácThực(s.authTelegram))
+	// Deep link vào app Telegram. Xin vé và hỏi trạng thái đều là đường công
+	// khai nên chúng chịu chặn tần suất của cổng xác thực.
+	mux.HandleFunc("POST /auth/telegram/start", s.chặnXácThực(s.telegramStart))
+	mux.HandleFunc("GET /auth/telegram/poll", s.chặnXácThực(s.telegramPoll))
 
 	mux.HandleFunc("GET /me", s.meProfile)
 	mux.HandleFunc("GET /me/wallet", s.meWallet)
@@ -233,6 +247,10 @@ func (s *Server) routes() *http.ServeMux {
 	// bí mật của nó tuy so bằng hmac.Equal (không rò theo thời gian) nhưng số
 	// lần thử thì trước bản này không có trần nào.
 	mux.HandleFunc("POST /webhook/recharge", s.chặnCôngKhai(s.webhookRecharge))
+	// Bot của người vận hành báo về khi có người bấm Start. Không phải Telegram
+	// gọi vào đây: plugin cố ý KHÔNG đặt setWebhook, vì làm vậy sẽ cắt con bot
+	// đang chạy trên cùng token. Lý do đầy đủ ở đầu telegramdeeplink.go.
+	mux.HandleFunc("POST /webhook/telegram-login", s.chặnCôngKhai(s.telegramClaim))
 
 	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)

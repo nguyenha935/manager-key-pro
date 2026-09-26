@@ -325,6 +325,22 @@ func (s *Server) meLinkTelegram(w http.ResponseWriter, r *http.Request) {
 //
 // Số không đọc được hay số âm rơi về mặc định chứ KHÔNG rơi về trần: một ô lọc
 // gõ sai không được biến thành lệnh đọc cả bảng.
+// mốcOf đọc một mốc thời gian từ query. 0 khi không khai hoặc không đọc được.
+//
+// Dùng cho con trỏ phân trang, nên giá trị lạ trả 0 tức "trang đầu": một con trỏ
+// gõ sai không được làm hỏng cả trang, nó chỉ đưa người đọc về đầu danh sách.
+func mốcOf(r *http.Request, tên string) int64 {
+	raw := strings.TrimSpace(r.URL.Query().Get(tên))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 func limitOf(r *http.Request, def, max int) int {
 	raw := strings.TrimSpace(r.URL.Query().Get("limit"))
 	if raw == "" {

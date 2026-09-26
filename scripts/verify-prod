@@ -33,6 +33,22 @@ info() {
 	printf '  .     %-56s %s\n' "$1" "$(q "$2")"
 }
 
+# cot_co hỏi tệp dữ liệu đã có một cột chưa.
+#
+# Cần vì kịch bản này chạy được trên CẢ tệp đang sống lẫn một bản chụp cũ, và
+# một phép kiểm nhắc tên cột chưa tồn tại làm SQLite hỏng ngay lúc phân tích
+# câu — hỏng TRỌN kịch bản, không phải một dòng đỏ. Tự hiệu chuẩn theo dữ liệu
+# như phép kiểm group_id không dùng được ở đây: ở đó cột đã có mặt, chỉ giá trị
+# là trống.
+cot_co() {
+	[ "$(q "SELECT COUNT(*) FROM pragma_table_info('$1') WHERE name = '$2';")" = "1" ]
+}
+
+# bang_co hỏi tệp dữ liệu đã có một bảng chưa, cùng lý do với cot_co.
+bang_co() {
+	[ "$(q "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '$1';")" = "1" ]
+}
+
 echo "kiểm chứng $DB"
 echo
 echo "bất biến phải bằng 0:"
@@ -68,6 +84,26 @@ check "hàng thành công vẫn mang mã lỗi" \
 check "hàng thất bại mà không có mã lỗi" \
 	"SELECT COUNT(*) FROM requests
 	  WHERE outcome = 'failed' AND error_code = '' AND started_at >= $SINCE;"
+
+# Ba trạng thái: ok, failed, canceled. Stream canceled là luồng đã có đầu ra rồi
+# đứt trước khung usage cuối: nó luôn mang đúng mã interrupted_after_output và
+# luôn có dòng chốt interrupted (vẫn thu). Trước ngày 2026-09-26 luồng ấy ghi
+# failed, và 18 request bị thu tiền mà log nói thất bại.
+check "hàng đã chốt mang kết quả ngoài ba giá trị" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE finalized_at IS NOT NULL AND outcome NOT IN ('ok', 'failed', 'canceled')
+	    AND started_at >= $SINCE;"
+check "stream canceled không mang mã đứt sau khi có đầu ra" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE outcome = 'canceled' AND error_code <> 'interrupted_after_output' AND started_at >= $SINCE;"
+check "mã đứt sau khi có đầu ra mà không phải stream canceled" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE error_code = 'interrupted_after_output' AND outcome <> 'canceled' AND started_at >= $SINCE;"
+check "stream canceled mà dòng chốt không phải interrupted" \
+	"SELECT COUNT(*) FROM requests r
+	  WHERE r.outcome = 'canceled' AND r.started_at >= $SINCE
+	    AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.request_id = r.request_id
+	                     AND s.attempt_key = 'served' AND s.kind = 'interrupted');"
 
 check "request có nhiều hơn một dòng đã phục vụ" \
 	"SELECT COUNT(*) FROM (
@@ -210,6 +246,136 @@ info "request có nhiều lượt thành công" \
 # không khi có một bản vá máy chủ gửi nó.
 info "lượt gọi ghép bằng đường phải đoán" \
 	"SELECT COUNT(*) FROM attempts WHERE match_method = 'auth_id_guessed';"
+# Chiều NGƯỢC của phép nhận lúc chốt: bản ghi tới SAU khi request của nó đã
+# chốt. Đo lúc thêm (2026-09-25): 592 trên 796 lượt thành công mồ côi thuộc lớp
+# này. Số này phải TĂNG theo lưu lượng, còn số lượt mồ côi mới phải giảm.
+info "lượt gọi nhận ngược sau lúc request chốt" \
+	"SELECT COUNT(*) FROM attempts WHERE match_method = 'late_latency';"
+info "request thành công mà không có lượt gọi nào, từ SINCE" \
+	"SELECT COUNT(*) FROM requests r WHERE r.kind = 'chat' AND r.outcome = 'ok'
+	   AND r.finalized_at IS NOT NULL AND r.started_at >= $SINCE
+	   AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.request_id = r.request_id);"
+# BẰNG CHỨNG GHÉP của từng lượt, ghi từ bản có bảng attempt_links. Mồ côi
+# phải nói vì sao, ghép giữa nhiều ứng viên là ghép phải đoán, và định danh
+# phiên máy chủ gửi kèm cho biết correlation ấy có tới plugin hay không.
+if bang_co attempt_links; then
+	info "lượt gọi mồ côi theo lý do" \
+		"SELECT COALESCE(GROUP_CONCAT(ly_do || ' ' || n, ', '), '0') FROM (
+		   SELECT CASE l.orphan_reason WHEN '' THEN 'chưa ghi' ELSE l.orphan_reason END AS ly_do,
+		          COUNT(*) AS n
+		     FROM attempts a JOIN attempt_links l ON l.attempt_id = a.id
+		    WHERE a.request_id IS NULL AND a.received_at >= $SINCE GROUP BY 1);"
+	info "lượt gọi tới lúc request đã chốt" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.late = 1 AND a.received_at >= $SINCE;"
+	info "lượt gọi ghép giữa nhiều ứng viên" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE a.request_id IS NOT NULL AND l.candidates > 1 AND a.received_at >= $SINCE;"
+	info "lượt gọi mang định danh phiên" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.session_id <> '' AND a.received_at >= $SINCE;"
+fi
+# MÃ REQUEST GỐC máy chủ v7.3.17 gửi kèm bản ghi. Có mã thì phép ghép là chắc
+# chắn, và chỉ lượt ghép như vậy mới được đem tên model và tổng chiều vào vào
+# dòng chốt. Tỷ lệ dưới phải tiến về trọn vẹn trên máy chủ từ v7.3.17.
+if bang_co attempt_traces; then
+	info "lượt gọi ghép theo mã gốc / tổng lượt gọi" \
+		"SELECT (SELECT COUNT(*) FROM attempts WHERE match_method = 'trace_id' AND received_at >= $SINCE)
+		        || ' / ' || (SELECT COUNT(*) FROM attempts WHERE received_at >= $SINCE);"
+	info "lượt gọi mang mã gốc mà không request nào có" \
+		"SELECT COUNT(*) FROM attempt_links l JOIN attempts a ON a.id = l.attempt_id
+		  WHERE l.orphan_reason = 'trace_unknown' AND a.received_at >= $SINCE;"
+	# Bản ghi tới SAU lúc chốt dù request đã chờ, nên lượt ấy chốt theo tên đã
+	# gọi. Đo lúc thêm: lâu nhất 430 mili giây trên 8.456 lượt, và chờ một
+	# giây. Số này khác 0 là thời gian chờ không còn đủ.
+	info "lượt đã trả chữ mà bản ghi tới sau lúc chốt" \
+		"SELECT COUNT(*) FROM attempts a JOIN settlements s
+		    ON s.request_id = a.request_id AND s.attempt_key = 'served'
+		  WHERE a.match_method = 'trace_id' AND a.failed = 0
+		    AND s.kind IN ('served', 'interrupted') AND a.received_at > s.settled_at
+		    AND s.settled_at >= $SINCE;"
+fi
+# MODEL THẬT của dòng chốt: tên phía máy chủ của lượt gọi đã phục vụ. Combo
+# phục vụ bằng đích nào thì dòng chốt mang tên đích ấy.
+info "dòng chốt theo model khác tên đã gọi" \
+	"SELECT COALESCE(GROUP_CONCAT(cap || ' ' || n, ', '), '0') FROM (
+	   SELECT r.model_requested || '→' || s.model AS cap, COUNT(*) AS n
+	     FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	    WHERE s.attempt_key = 'served' AND s.model <> r.model_requested
+	      AND s.settled_at >= $SINCE GROUP BY 1 ORDER BY 2 DESC LIMIT 8);"
+info "dòng combo chốt khi chưa có bản ghi" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE token_note LIKE '%chưa biết đích nào đã phục vụ combo%' AND settled_at >= $SINCE;"
+info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có giá" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE token_note LIKE '%model đã phục vụ chưa có giá%' AND settled_at >= $SINCE;"
+# CREDENTIAL CỦA DÒNG CÓ TIỀN. Hệ số giá của nhà cung cấp và credential đọc
+# theo credential đã phục vụ, nên dòng thu tiền mà không biết credential là dòng
+# đã bỏ hai tầng giá vốn. Đo ngày 2026-09-25 trước bản sửa: 6 trên 6 request
+# combo thiếu credential, dòng chốt hệ số 1 thay vì 7,5. Khác 0 sau bản sửa
+# nghĩa là hook chọn credential của lượt chạy lại không về tới request gốc VÀ
+# lượt ấy không có bản ghi nào để lấy credential.
+check "dòng có tiền mà thiếu credential" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind IN ('served', 'interrupted', 'consumed_no_output') AND cost_micro > 0
+	    AND auth_id = '' AND settled_at >= $SINCE;"
+# Luồng dừng trước khung usage cuối: số token vào ở khung mở đầu là số máy chủ
+# tự đếm, không phải lời khai. Chiều vào lấy số ấy nhân hệ số hiệu chỉnh của
+# model khi đã học được, không thì số tự đếm của plugin. Đo lúc thêm: 14 luồng
+# trong log gốc, 0 luồng có lời khai chiều vào từ nhà cung cấp.
+info "luồng dừng trước khung usage cuối: nhân hệ số / số tự đếm" \
+	"SELECT (SELECT COUNT(*) FROM settlements
+	           WHERE token_note LIKE '%khung mở đầu là số máy chủ tự đếm; đã nhân hệ số%'
+	             AND settled_at >= $SINCE)
+	        || ' / ' || (SELECT COUNT(*) FROM settlements
+	           WHERE token_note LIKE '%khung mở đầu là số máy chủ tự đếm; đã dùng số tự đếm%'
+	             AND settled_at >= $SINCE);"
+# Mẫu học hệ số: luồng đã dịch có số máy chủ đếm. Hệ số chỉ có từ 30 mẫu một
+# model, và chỉ được đo lại lúc khởi động.
+if bang_co request_opening_counts; then
+	info "luồng đã dịch có số máy chủ đếm, theo model" \
+		"SELECT group_concat(m || ' ' || n, ', ') FROM (
+		   SELECT s.model AS m, COUNT(*) AS n FROM request_opening_counts o
+		     JOIN settlements s ON s.request_id = o.request_id AND s.attempt_key = 'served'
+		    WHERE s.settled_at >= $SINCE GROUP BY 1 ORDER BY 2 DESC LIMIT 8);"
+fi
+# Request bị cắt vì tiến trình tắt: đóng ngay lúc tắt, hoặc ở lần khởi động
+# sau nếu không kịp. Cả hai đều không thu.
+info "request cắt vì tiến trình tắt: lúc tắt / lúc khởi động" \
+	"SELECT (SELECT COUNT(*) FROM requests WHERE error_code = 'plugin_restarted'
+	           AND finalized_by <> 'boot' AND finalized_at >= $SINCE)
+	        || ' / ' || (SELECT COUNT(*) FROM requests WHERE error_code = 'plugin_restarted'
+	           AND finalized_by = 'boot' AND finalized_at >= $SINCE);"
+check "request cắt vì tiến trình tắt mà vẫn thu" \
+	"SELECT COUNT(*) FROM request_view WHERE error_code = 'plugin_restarted'
+	    AND cost_micro <> 0 AND finalized_at >= $SINCE;"
+info "request theo trạng thái: thành công / stream canceled / thất bại" \
+	"SELECT SUM(outcome = 'ok') || ' / ' || SUM(outcome = 'canceled') || ' / ' || SUM(outcome = 'failed')
+	   FROM requests WHERE finalized_at IS NOT NULL AND kind = 'chat' AND started_at >= $SINCE;"
+# Máy chủ chỉ gửi bản ghi lượt gọi qua đường usage, và không gửi cho luồng bị
+# huỷ giữa chừng; modal dựng lượt gọi không có bản ghi từ chính request. Đo lúc
+# thêm: 17 request, 0 bản ghi mồ côi cùng khoảng.
+info "lên nhà cung cấp mà máy chủ không gửi bản ghi, theo mã lỗi" \
+	"SELECT COALESCE(group_concat(c || ' ' || n, ', '), '0') FROM (
+	   SELECT CASE WHEN r.error_code = '' THEN 'ok' ELSE r.error_code END AS c, COUNT(*) AS n
+	     FROM requests r
+	    WHERE r.finalized_at IS NOT NULL AND r.selected_auth_id <> '' AND r.started_at >= $SINCE
+	      AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.request_id = r.request_id)
+	    GROUP BY 1 ORDER BY 2 DESC);"
+# Trả rỗng: luồng kết thúc bình thường mà không có khối nội dung nào. Đo lúc
+# thêm: 82 request, tất cả kiro, lượt tin cuối chỉ có tool_result; plugin kiro
+# nuốt khung lỗi AWS và tự dựng end_turn.
+info "trả rỗng theo nhà cung cấp" \
+	"SELECT COALESCE(group_concat(p || ' ' || n, ', '), '0') FROM (
+	   SELECT COALESCE(NULLIF(auth_provider, ''), '(không rõ)') AS p, COUNT(*) AS n
+	     FROM requests WHERE error_code = 'no_output' AND started_at >= $SINCE
+	    GROUP BY 1 ORDER BY 2 DESC);"
+# Tổng chiều vào lấy theo bản ghi khi khung phản hồi khai thiếu. Đo lúc thêm:
+# 6 trên 437 dòng, cả 6 của một nhà cung cấp gửi hai khung usage.
+info "dòng lấy tổng vào theo bản ghi, theo nhà cung cấp" \
+	"SELECT COALESCE(GROUP_CONCAT(provider || ' ' || n, ', '), '0') FROM (
+	   SELECT provider, COUNT(*) AS n FROM settlements
+	    WHERE token_note LIKE '%đã lấy tổng của bản ghi%' AND settled_at >= $SINCE GROUP BY 1);"
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
 # coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng
@@ -235,7 +401,14 @@ info "429 hết hạn mức trên gói chu kỳ còn dư" \
 # để lại 214 dòng thiên lệch cho ra 5,154 trong khi toàn hệ là 3,005.
 #
 # Chỉ đếm những dòng mang quy ước còn hiệu lực: dòng chốt bằng quy ước cũ có
-# hình dạng token sai, nên chúng không nói được gì về tỷ lệ.
+# hình dạng token sai, nên chúng không nói được gì về tỷ lệ. Bảng CASE là bảng
+# của tokens.ExpectedConvention cho ba định dạng có trên sổ; định dạng khác giữ
+# nguyên. Hai phép loại còn lại giống MeasureRatios: chiều vào bỏ thân có đính
+# kèm, chiều ra bỏ lượt có suy luận.
+DINH_KEM=""
+if bang_co request_attachments; then
+	DINH_KEM="AND NOT EXISTS (SELECT 1 FROM request_attachments a WHERE a.request_id = r.request_id)"
+fi
 info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
 	   SELECT r.request_chars * 1.0 /
@@ -247,9 +420,13 @@ info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND r.request_chars > 0
 	      AND (s.uncached_input + s.cache_read + s.cache_write) > 0
-	      AND NOT (s.convention = 'independent' AND
-	               (s.provider LIKE 'openai-compatib%'
-	                OR s.provider IN ('codex', 'openai')))
+	      AND s.convention = CASE
+	            WHEN r.source_format = 'claude' THEN 'independent'
+	            WHEN r.source_format = 'openai' AND s.provider = 'antigravity'
+	              THEN 'separate_reasoning'
+	            WHEN r.source_format IN ('openai', 'openai-response') THEN 'subset'
+	            ELSE s.convention END
+	      $DINH_KEM
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
 info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	"SELECT CAST(ROUND(AVG(r) * 100) AS INT) FROM (
@@ -260,6 +437,7 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 	     FROM settlements s
 	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
 	      AND s.served_chars > 0 AND (s.output + s.reasoning) > 0
+	      AND s.reasoning = 0
 	  ) WHERE rn IN ((n + 1) / 2, (n + 2) / 2);"
 # LƯỢT CÓ KÝ TỰ TRÊN TOKEN NGOÀI DẢI CỦA CHỮ, trong 24 giờ gần nhất.
 #
@@ -287,35 +465,69 @@ info "lượt thân xin đệm mà nhà cung cấp im lặng" \
 	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
 	  WHERE s.kind <> 'released' AND r.has_cache_control = 1
 	    AND s.cache_read = 0 AND s.cache_write = 0;"
+# CHIỀU RA KHAI VƯỢT SÀN VẬT LÝ: nhiều token hiện hơn số ký tự đã đi qua.
+#
+# Đây là SỐ ĐO, không phải bất biến, và nó tồn tại vì audit 2026-09-21 cho thấy
+# chiều này là chiều duy nhất không có lớp nào gác trong khi nó đắt nhất: kiểm
+# chéo chiều vào chưa từng bắn lần nào trên 8.809 dòng, còn đo trên log gốc có
+# 38 phản hồi khai vượt với bội số trung vị 21 lần. Hệ hiện GIỮ NGUYÊN lời khai
+# và chỉ ghi chú, nên con số này là thứ nói khi nào đủ bằng chứng để ghi lại.
+info "lượt nhà cung cấp khai token ra vượt sàn vật lý" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
+info "tiền đã thu trên nhóm khai vượt sàn, micro" \
+	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
+	   FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
+# LỜI KHAI CÓ MÀ TỔNG TOKEN VÀO BẰNG 0 trong khi thân request có chữ. Reconcile
+# ước lượng chiều vào từ thân và ghi tokens.NoteInputVang; con số này đếm số
+# lần lớp ấy bắn. Lúc thêm (2026-09-25): 0 trên 21.250 dòng chốt.
+info "lượt nhà cung cấp không khai token vào, đã ước lượng" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind <> 'released' AND token_note LIKE '%không khai token vào%';"
+# LƯỢT NHÀ CUNG CẤP ĐÃ XỬ LÝ MÀ KHÔNG CHỮ NÀO TỚI NGƯỜI DÙNG: chỉ chiều vào
+# được thu, theo lời khai của host. Lúc thêm (2026-09-25): 20 trên 1.328 dòng
+# hoàn nguyên có lượt gọi thành công, 19 trong đó host khai token.
+info "dòng chốt thu chiều vào đã xử lý (consumed_no_output)" \
+	"SELECT COUNT(*) FROM settlements
+	  WHERE kind = 'consumed_no_output' AND settled_at >= $SINCE;"
+info "tiền đã thu trên nhóm consumed_no_output, micro" \
+	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
+	   FROM settlements WHERE kind = 'consumed_no_output' AND settled_at >= $SINCE;"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE kind <> 'released' AND rate_json LIKE '%token_ratio%';"
-# Dòng chốt mang quy ước KHÔNG khớp quy ước hiện hành của nhà cung cấp. Chúng là
-# di sản của bản trước bản sửa quy ước, và số token của chúng phình lên đúng
-# bằng phần đệm. Con số này chỉ được tăng khi có dòng mới ghi sai.
-info "dòng chốt mang quy ước cũ của cổng tương thích OpenAI" \
-	"SELECT COUNT(*) FROM settlements
-	  WHERE kind <> 'released' AND convention = 'independent'
-	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'));"
+# KHUNG CLAUDE ĐÃ DỊCH ĐỌC SAI QUY ƯỚC. CPA dịch mọi upstream sang Claude theo
+# lối Anthropic: token vào là phần tươi, phần đệm nằm ngoài. Dòng chốt served
+# của trình khách claude mà mang quy ước khác là dòng đã trừ phần đệm thêm một
+# lần (tokens.ConventionOf). Đây là di sản của bản đặt nhà cung cấp lên trước
+# định dạng (2026-09-18 tới lúc sửa); chỉ dòng có đệm mới lệch tiền.
+#
+# Số đo lúc sửa (2026-09-25): 3.529 dòng subset và 47 dòng separate_reasoning,
+# trong đó 2.787 và 9 dòng có đệm.
+info "dòng chốt khung Claude đọc sai quy ước, có đệm (di sản)" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind = 'served' AND s.token_source = 'upstream'
+	    AND r.source_format = 'claude' AND s.convention <> 'independent'
+	    AND s.cache_read + s.cache_write > 0;"
 # VÀ KHÔNG ĐƯỢC SINH THÊM DÒNG NHƯ VẬY.
 #
 # Dòng info ngay trên chỉ nói tổng di sản, nên một dòng mới ghi sai chìm trong
-# đó mà không ai thấy. Bất biến này hỏi 24 giờ gần nhất, và trừ đúng một nhánh
-# đã khai trong tokens.Classify: khi phần đệm LỚN HƠN token vào thì bộ số tự
-# khai rằng đệm nằm ngoài, và Classify lật quy ước sang độc lập một cách có chủ
-# đích. Mọi dòng độc lập KHÁC trên cổng tương thích OpenAI là lỗi.
+# đó mà không ai thấy. Bất biến này không có nhánh miễn nào: khung Claude đã
+# dịch không mang total nên ArbitrateByTotal không đổi quy ước của nó, và
+# Classify chỉ lật tập con SANG độc lập. Chỉ xét served, vì dòng interrupted
+# chốt từ số thô của upstream nên mang quy ước của nhà cung cấp là đúng.
 #
-# Số đo lúc thêm: 1.076 dòng di sản (tới 09-18 16:xx, mốc đưa nhà cung cấp lên
-# trước tên trường), và 1 dòng sau mốc ấy - đúng nhánh lật, đệm 40.192 lớn hơn
-# token vào 39.018.
-check "dòng chốt mới ghi sai quy ước cổng tương thích OpenAI" \
-	"SELECT COUNT(*) FROM settlements
-	  WHERE kind <> 'released' AND convention = 'independent'
-	    AND (provider LIKE 'openai-compatib%' OR provider IN ('codex', 'openai'))
-	    AND cache_read + cache_write <= uncached_input
-	    AND settled_at > (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000;"
+# Xét 24 giờ gần nhất VÀ từ SINCE: ngay sau khi deploy, chạy với SINCE bằng mốc
+# deploy để dòng do bản cũ ghi trong 24 giờ trước đó không làm nó đỏ oan.
+check "dòng chốt mới đọc khung Claude sai quy ước" \
+	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
+	  WHERE s.kind = 'served' AND s.token_source = 'upstream'
+	    AND r.source_format = 'claude' AND s.convention <> 'independent'
+	    AND s.settled_at > MAX($SINCE,
+	          (CAST(strftime('%s','now') AS INTEGER) - 86400) * 1000);"
 
 # Cột nguồn token chỉ được mang đúng ba giá trị đã khai. Chuỗi rỗng là dấu của
 # một đường chốt quên truyền nó: đo được 49 dòng như vậy, và bộ lọc theo nguồn
@@ -345,6 +557,170 @@ info "bể hạn mức mà nhà cung cấp không khai số" \
 # phải API công bố, nên nó đổi là probe câm và chỉ số này nói ra.
 info "credential dò hạn mức thất bại từ ba lần" \
 	"SELECT COUNT(*) FROM credential_quota WHERE fail_count >= 3;"
+# ---------------------------------------------- lớp gói
+# Trần của gói trên một credential là BẮT BUỘC: hạn mức thật của credential là
+# số dò được, có thể NULL, và NULL khác 0. Một dòng thiếu trần là một lời hứa
+# không đếm được.
+#
+# ĐÂY LÀ Ổ KHOÁ THỨ HAI, nói rõ để không ai đọc quá: chính bảng đã có
+# CHECK (cap_amount > 0), nên phép này KHÔNG chứng minh được bằng đột biến dữ
+# liệu — không chèn nổi một hàng vi phạm. Nó canh ca một bản di trú về sau dựng
+# lại bảng mà bỏ mất CHECK, lớp lỗi đã xảy ra thật ở dự án này.
+check "credential của gói thiếu trần" \
+	"SELECT COUNT(*) FROM package_credentials WHERE cap_amount <= 0;"
+
+# group_id của dòng chốt là trục của phép đo trần gói trên từng credential.
+# Thiếu nó trên một dòng CÓ giữ chỗ theo nhóm thì phép đo trả số nhỏ hơn thật,
+# và gói sẽ phục vụ quá trần của chính nó mà không ai thấy.
+#
+# PHÉP KIỂM TỰ HIỆU CHUẨN, và đó là điều bắt buộc ở đây: cột group_id sinh ra ở
+# bậc lược đồ 13 và KHÔNG được điền cho dòng cũ. Đo trọn bảng thì nó đỏ vĩnh
+# viễn vì 8295 dòng có trước cột, và một bất biến đỏ vĩnh viễn là một bất biến
+# không ai đọc. Mốc so là dòng ĐẦU TIÊN có nhóm, tức lúc tính năng lên sóng;
+# EXISTS viết tường minh chứ không mượn phép so với NULL, vì mượn NULL là để
+# lại đúng cái bẫy mà bản thiết kế đã ghi ra để tránh.
+check "dòng chốt mất nhóm gói trong khi phần giữ chỗ có nhóm" \
+	"SELECT COUNT(*) FROM settlements s JOIN holds h ON h.request_id = s.request_id
+	  WHERE EXISTS (SELECT 1 FROM settlements WHERE group_id <> '')
+	    AND h.group_id <> '' AND s.group_id = ''
+	    AND s.kind IN ('served', 'interrupted')
+	    AND s.settled_at >= (SELECT MIN(settled_at) FROM settlements WHERE group_id <> '')
+	    AND s.settled_at >= $SINCE;"
+
+# Gói ĐANG BÁN mà ghim một credential không còn trong danh mục: mua nó là mua
+# một thứ không phục vụ được. Đường tạo gói đã chặn từ đầu, phép này canh ca
+# credential biến mất SAU khi gói đã lên quầy.
+info "gói đang bán ghim credential không còn trong danh mục" \
+	"SELECT COUNT(*) FROM package_credentials pc
+	  JOIN packages p ON p.id = pc.package_id
+	  WHERE p.visible = 1
+	    AND NOT EXISTS (
+	      SELECT 1 FROM upstream_accounts a
+	       WHERE (instr(pc.account_ref, ':') = 0 AND a.provider = pc.account_ref)
+	          OR (instr(pc.account_ref, ':') > 0
+	              AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
+	              AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1)));"
+
+# SỐ ĐO, không phải bất biến, và lý do phải nói rõ: gói là điều kiện tiên
+# quyết để có key, nên hai đường sinh key của sản phẩm (mua ở cổng người dùng,
+# tạo ở trang quản trị) đều gắn gói trong CÙNG một giao dịch. Nhưng
+# `mkpctl create-key` là ĐƯỜNG THOÁT CÓ KHAI BÁO cho việc vận hành, và nó tạo
+# key trắng. Một con số khác 0 ở đây nghĩa là có key tạo bằng tay chưa gắn gói
+# — không sai, chỉ là chưa xong.
+info "key chưa có dòng hạn mức nào" \
+	"SELECT COUNT(*) FROM keys k
+	  WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id);"
+
+# ---------------------------------------------- điều kiện bán
+# Bán quá số suất đã khai. Phép đếm-rồi-so ở CanSell canh trước mỗi lượt mua,
+# nhưng nó đếm ngoài giao dịch trừ tiền, nên hai lượt mua đồng thời cùng thấy
+# còn suất. `_txlock=immediate` tuần tự hoá người ghi nên cửa sổ ấy rất hẹp;
+# con số này là thứ nói ra nếu nó không hẹp như tưởng.
+check "gói bán quá số suất đã khai" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.stock_total IS NOT NULL
+	    AND (SELECT COUNT(*) FROM orders WHERE package_id = p.id AND status = 'paid')
+	        > p.stock_total;"
+
+# Bán quá số lượt cho phép của MỘT người. Cùng lý do như trên, đo theo từng cặp
+# (người, gói).
+check "người mua quá số lượt cho phép của gói" \
+	"SELECT COUNT(*) FROM (
+	    SELECT o.user_id, o.package_id FROM orders o
+	      JOIN packages p ON p.id = o.package_id
+	     WHERE o.status = 'paid' AND p.max_per_user IS NOT NULL
+	     GROUP BY o.user_id, o.package_id
+	    HAVING COUNT(*) > MAX(p.max_per_user));"
+
+# ---------------------------------------------- vòng đời gói
+# Gói đã ngừng bán thì KHÔNG được còn trên quầy. Hai cột phải nói cùng một
+# điều, và RetirePackage đặt cả hai cùng lúc; lệch nhau nghĩa là có đường nào
+# khác ghi visible mà không đi qua đường vòng đời.
+check "gói đã ngừng bán mà còn trên quầy" \
+	"SELECT COUNT(*) FROM packages WHERE retired_at > 0 AND visible = 1;"
+
+# Gói đang chờ xoá thì dòng ĐÃ XÁM của nó phải mất rồi. Trừ đúng một ca có chủ
+# ý: dòng còn giữ chỗ cho một lượt đang bay được giữ lại, vì hold_lines có khoá
+# ngoại CASCADE tới key_packages nên xoá nó sẽ cuốn theo phép hoàn hạn mức.
+check "gói chờ xoá còn dòng đã xám không vướng giữ chỗ" \
+	"SELECT COUNT(*) FROM key_packages kp JOIN packages p ON p.id = kp.package_id
+	  WHERE p.purge_at > 0 AND kp.purge_on_exhaust = 1
+	    AND kp.status IN ('expired', 'exhausted', 'removed', 'disabled')
+	    AND NOT EXISTS (
+	      SELECT 1 FROM hold_lines hl JOIN holds h ON h.request_id = hl.request_id
+	       WHERE hl.key_package_id = kp.id AND h.status = 'open');"
+
+# SỐ ĐO, không phải bất biến: gói chờ xoá đã hết grant nhưng hàng gói còn đó.
+# Đường chính (MarkStates) quét ngay khi một dòng vừa xám, nhưng dòng bị gỡ
+# bằng tay qua đường quản trị thì không kích nó, và lúc ấy hàng gói nằm lại tới
+# lượt quét định kỳ. Một con số khác 0 ở đây là BÌNH THƯỜNG trong cửa sổ ấy;
+# nó chỉ đáng nhìn khi đứng mãi không về 0.
+# Ba phép dưới đây đọc cap_scope, cột sinh ra ở bậc lược đồ 14. Bọc lại để
+# kịch bản còn chạy được trên một bản chụp bậc 13.
+if cot_co package_credentials cap_scope; then
+# Phạm vi trần là DANH SÁCH ĐÓNG hai giá trị. Một chuỗi lạ không làm câu SQL
+# nào hỏng: NormalizeScope chỉ đổi rỗng thành per_buyer, nên mọi giá trị lạ
+# khác rơi vào nhánh mặc định và ĐẾM RIÊNG. Tức một dòng lẽ ra dùng chung sẽ
+# lặng lẽ cho mỗi người mua cả trần của đợt bán.
+check "credential của gói có phạm vi trần lạ" \
+	"SELECT COUNT(*) FROM package_credentials
+	  WHERE cap_scope NOT IN ('per_buyer', 'shared');"
+
+# SỐ ĐO, không phải bất biến: bể chung cạn là chuyện bình thường của một gói
+# bán hết hạn mức tài khoản. Nó đáng nhìn vì lúc ấy gói vẫn nằm trên quầy với
+# nút mua bị chặn, và người vận hành nên cho nó ngừng bán hẳn.
+#
+# Chỉ đếm gói mà MỌI dòng credential đều là phạm vi chung: còn một dòng riêng
+# thì người mua mới bắt đầu từ 0 trên dòng ấy, nên gói chưa cạn. Đây là đúng
+# phép mà CredentialPoolDry và cổng gói đang dùng.
+info "gói đang bày mà mọi trần đều là chung" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.visible = 1 AND p.retired_at = 0 AND p.purge_at = 0
+	    AND EXISTS (SELECT 1 FROM package_credentials WHERE package_id = p.id)
+	    AND NOT EXISTS (SELECT 1 FROM package_credentials
+	                     WHERE package_id = p.id AND cap_scope <> 'shared');"
+
+info "dòng credential đếm chung cho cả đợt bán" \
+	"SELECT COUNT(*) FROM package_credentials WHERE cap_scope = 'shared';"
+fi
+
+info "gói chờ xoá đã hết dòng mà hàng gói còn" \
+	"SELECT COUNT(*) FROM packages p
+	  WHERE p.purge_at > 0
+	    AND NOT EXISTS (SELECT 1 FROM key_packages WHERE package_id = p.id);"
+
+# SỐ ĐO cho chỗ hở đã biết của lớp gói, không phải bất biến. Sổ credential của
+# plugin có thể lạc hậu so với danh sách ứng viên thật, nên có ca cổng nhận
+# chọn gói rồi cổng chọn credential không thấy ứng viên nào của gói ấy. Bản này
+# chấp nhận ca đó (hạn mức được hoàn), và con số này là thứ nói khi nào nó
+# thôi là chuyện lẻ và thành chuyện phải làm bản chặt hơn.
+# TIỀN KHÔNG TÍNH ĐƯỢC CŨNG PHẢI VÀO SỔ NỢ.
+#
+# Đây là bất biến mà nếu có từ trước sẽ bắt được đúng chỗ tiền biến mất: đo ngày
+# 2026-09-21, 5 lượt của một model có 574.882 token dồn vào khoản không phân
+# loại, giá 0, và uncovered_micro cũng 0 nên chính lệnh này trả lời "tiền không
+# thu được: 0" trong khi tiền thật đã mất.
+#
+# LỌC BẰNG GIÁ, KHÔNG BẰNG cost_micro, và đó là chỗ bản đầu của phép kiểm này
+# tự làm mình mù: đúng những lượt cần bắt đều có cost_micro bằng 0, nên vế
+# "cost_micro > 0" loại sạch chúng và phép kiểm xanh trên chính lỗi nó sinh ra
+# để bắt. Đo lại: 5 lượt ấy khai input_per_mtok 100.000, tức có giá thật.
+#
+# Model khai miễn phí và model tính theo lượt gọi thì token không được định giá,
+# nên ở đó không có gì để ghi nợ và chúng bị loại bằng chính bản chụp giá.
+check "lượt có token không phân loại mà không ghi nợ" \
+	"SELECT COUNT(*) FROM settlements s
+	  WHERE s.unclassified > 0 AND s.uncovered_micro = 0
+	    AND COALESCE(json_extract(s.rate_json, '$.input_per_mtok'), 0) > 0
+	    AND COALESCE(json_extract(s.rate_json, '$.per_call_credit'), 0) = 0
+	    AND s.settled_at >= $SINCE;"
+
+info "lượt bị lớp gói từ chối" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE error_code IN ('package_scope_empty', 'package_no_credential',
+	                       'package_model_not_allowed')
+	    AND started_at >= $SINCE;"
+
 # Bản chụp đã qua mốc làm mới của nhà cung cấp: nó KHÔNG được dùng để chặn nữa.
 info "bể hạn mức đã quá mốc làm mới" \
 	"SELECT COUNT(*) FROM credential_quota

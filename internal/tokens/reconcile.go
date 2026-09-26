@@ -1,5 +1,12 @@
 package tokens
 
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
 // Hai hằng số dưới đây là toàn bộ phần "đoán" còn lại của hệ thống. Tỷ lệ quy
 // đổi ký tự sang token đã chuyển sang ratio.go, nơi nó được ĐO chứ không đoán.
 const (
@@ -7,12 +14,23 @@ const (
 	// dài thân request. Chọn từ số đo chứ không từ cảm tính: nhóm khai thật nằm
 	// trong khoảng 0,33 tới 5,31 byte một token; nhóm khai gian nằm từ 87 tới
 	// 25.315. Khoảng trống giữa hai nhóm rất rộng, và 40 nằm giữa.
+	//
+	// AUDIT 2026-09-21: lớp này CHƯA TỪNG BẮN. Trên 8.809 dòng chốt, 0 dòng
+	// mang ghi chú của nó, và tỷ lệ byte trên token cao nhất đo được là 21,4 so
+	// với ngưỡng 40. Nhóm khai gian 87 tới 25.315 không còn trong lưu lượng
+	// hiện tại. Giữ vì nó gần như không tốn gì và gác một lớp lỗi thật, nhưng
+	// đừng đọc sự tồn tại của nó thành "chiều vào đã được canh": nó chưa có
+	// dịp chứng minh điều đó trên dữ liệu này.
 	MaxBytesPerToken = 40.0
 
 	// MinCharsPerOutputToken: khai ra ít hơn số ký tự chia cho ngần này thì coi
 	// là khai thiếu. Ba là sàn vật lý cho một token tiếng Việt, nên mười hai là
 	// khoảng bốn lần sàn — đủ rộng để không bắt nhầm, đủ chặt để bắt được lời
 	// khai chỉ bằng một phần trăm thực tế.
+	//
+	// AUDIT 2026-09-21: lớp này đã bắn 6 lần trên 8.809 dòng chốt. Nó chỉ gác
+	// chiều khai THIẾU; chiều khai VƯỢT không có lớp nào và mới chỉ được ghi
+	// chú, xem NoteOutputVuotSan.
 	MinCharsPerOutputToken = 12
 )
 
@@ -39,14 +57,30 @@ type ReconcileInput struct {
 	// cấp không tính vào token vào.
 	HasCacheControl bool
 	SourceFormat    string
-	// Provider là nhà cung cấp đã thật sự phục vụ. Nó quyết định quy ước phần
-	// đệm, nên nó quan trọng hơn SourceFormat. Xem conventionByProvider.
+	// Provider là nhà cung cấp của credential được chọn cho request. Với quy
+	// ước nó chỉ lên tiếng ở hai chỗ: định dạng trình khách lạ, và một ngoại lệ
+	// translator (antigravity vào OpenAI Chat). Khung plugin nhận đã được dịch
+	// sang định dạng trình khách, nên SourceFormat mới quyết định. Xem
+	// ConventionOf.
 	Provider string
+	// ImageTokens là token ảnh ước lượng từ kích thước ảnh trong thân, xem
+	// BodySize.ImageTokens. Chỉ cộng vào phép ƯỚC LƯỢNG chiều vào: số ký tự của
+	// thân đã trừ phần ảnh, nên thiếu khoản này là ước lượng hụt đúng bằng nó.
+	ImageTokens int64
+	// Upstream báo Usage là SỐ THÔ của upstream, tức bản ghi máy chủ gửi qua
+	// usage.handle, chưa qua translator nào. Quy ước khi ấy đi theo nhà cung
+	// cấp (ConventionOfUpstream), không theo định dạng trình khách. Mọi bước
+	// còn lại giống hệt đường phản hồi: một pipeline cho cả hai biểu diễn.
+	Upstream bool
 	// Ratio là cặp tỷ lệ quy đổi ký tự sang token. Để trống thì dùng mặc định.
 	//
 	// Truyền VÀO chứ không tự tra: gói này là hàm thuần, và giữ nó thuần là lý
 	// do nó kiểm được bằng khung mẫu thật. Người gọi biết tra tỷ lệ ở đâu.
 	Ratio Ratios
+	// OpeningFactor là hệ số hiệu chỉnh số máy chủ tự đếm ở khung mở đầu cho
+	// model đã phục vụ, xem OpeningFactorFor. Để trống thì luồng bị cắt trước
+	// khung usage cuối dùng số tự đếm của plugin.
+	OpeningFactor OpeningFactor
 }
 
 // Result là kết quả hợp nhất.
@@ -64,6 +98,67 @@ type Result struct {
 // không khai token đệm nào. Nó là một hằng để cả phép đo của verify-prod lẫn
 // màn hình nhận ra đúng chuỗi ấy.
 const NoteCacheSilent = "thân xin dùng đệm nhưng nhà cung cấp không khai token đệm nào"
+
+// NoteOutputVuotSan là ghi chú cho lời khai token ra vượt XA lượng chữ đã thật
+// sự đi qua.
+//
+// TIỀN ĐỀ ĐẦU CỦA CHÍNH GHI CHÚ NÀY SAI, và nó báo oan ngay 100 giây sau khi
+// lên bản chạy. Bản đầu lấy sàn là "một token không ngắn hơn một ký tự" rồi so
+// shape.Output với ServedChars. Nhưng bộ đếm đếm RUNE, còn một rune nhiều byte
+// tốn nhiều token, nên tỷ lệ ký tự trên token TỤT XUỐNG DƯỚI 1 một cách hoàn
+// toàn hợp lệ với chữ nhiều byte. Sàn vật lý thật nằm ở BYTE trên token, không
+// phải ký tự trên token, mà số byte đã phục vụ thì hệ này không lưu.
+//
+// ĐÃ ĐO TRỌN VẸN mức sai của sàn cũ, sau khi nó chạy 42 phút trên bản chạy: nó
+// gán nhãn 8 lượt, và soi lại từng lượt thì 8 TRÊN 8 đều hợp lệ, không lượt nào
+// vượt thật. Tỷ lệ của chúng nằm trong 0,641 tới 0,962, tổng tiền trên nhóm ấy
+// 3.556.300 micro. Tám nhãn đó đã bị cắt khỏi sổ vì chúng làm phép đo của
+// verify-prod nói sai; tệp dữ liệu được chụp trước khi cắt.
+//
+// NGƯỠNG LẤY TỪ KHOẢNG TRỐNG ĐO ĐƯỢC, cùng cách MaxBytesPerToken được chọn.
+// Trên 1.680 phản hồi đo bằng chính bộ đếm này, mười bốn giá trị thấp nhất là
+// 0,001 0,007 rồi một chùm 0,043 tới 0,049, sau đó nhảy lên 0,102. Ngưỡng 0,05
+// nằm đúng trong khoảng trống ấy, bắn 14 trên 1.680 lượt, và cả mười bốn đều
+// nằm trong dải vượt 20 tới 8.661 lần. Tỷ lệ hợp lệ thấp nhất đo được là 0,641,
+// tức cách ngưỡng 12,8 lần.
+//
+// ĐÂY LÀ CHIỀU DUY NHẤT KHÔNG CÓ LỚP NÀO GÁC, và nó là chiều đắt nhất. Audit
+// ngày 2026-09-21 đếm số lần bắn của từng lớp trên 8.809 dòng chốt: kiểm chéo
+// chiều vào 0 lần, kiểm chéo chiều ra (khai THẤP) 6 lần, nhà cung cấp im lặng
+// hoàn toàn 0 lần. Trong khi đo trên toàn bộ log gốc bằng chính bộ đếm này:
+// 1.686 phản hồi khai từ 200 token ra trở lên, 38 lượt khai vượt sàn với bội
+// số trung vị 21 lần và cao nhất 963 lần — một lượt claude-opus-5 khai 99.164
+// token ra cho 103 ký tự chữ thật, thu 2.569.168 micro.
+//
+// VÌ SAO CHỈ GHI CHÚ, KHÔNG GHI LẠI CON SỐ. Ghi lại sẽ bắn trên 2,5% lưu lượng,
+// tức nhiều hơn lớp chiều thấp 37 lần, và mỗi lần cắt tiền đi trung vị 21 lần
+// dựa vào bộ đếm ký tự. Chính hôm nay bộ đếm ấy lộ ra hai chỗ hở (trường
+// thinking của khối không luồng, và ba lần đếm một đoạn chữ trên Responses
+// API), nên nó chưa đủ tin cậy để làm người quyết tiền ở chiều này. Ghi chú
+// làm con số NHÌN THẤY được và verify-prod đếm được; khi phép đo đủ dày thì
+// mới bàn tới việc ghi lại.
+//
+// KHÔNG SO VỚI shape.Output + shape.Reasoning, chỉ so với shape.Output. Suy
+// luận của Anthropic có gửi chữ nên nó nằm trong số ký tự, còn suy luận của
+// Responses API bị ẩn nên không có chữ nào. So với phần hiện là chiều an toàn
+// cho cả hai: mẫu số nhỏ hơn thì ngưỡng khó bắn hơn.
+const NoteOutputVuotSan = "nhà cung cấp khai token ra vượt xa lượng chữ đã gửi"
+
+// NoteInputVang là ghi chú của dòng chốt có lời khai mà TỔNG token vào bằng 0
+// trong khi thân request có chữ. Hằng để đếm được số lần nó bắn, xem vế dùng nó
+// trong Reconcile.
+const NoteInputVang = "nhà cung cấp không khai token vào, đã ước lượng từ độ dài yêu cầu"
+
+// NoteInputMoDau là ghi chú của luồng đã dịch sang định dạng Claude mà dừng
+// trước khung usage cuối: số token vào duy nhất có là số máy chủ tự đếm ở khung
+// mở đầu, không phải lời khai. Phần sau của ghi chú nói con số đã dùng: số ấy
+// nhân hệ số hiệu chỉnh của model, hoặc số tự đếm của plugin.
+const NoteInputMoDau = "luồng dừng trước khung usage cuối; token vào ở khung mở đầu là số máy chủ tự đếm"
+
+// minCharsPerOutputTokenSan là sàn của NoteOutputVuotSan, nghịch đảo viết ra
+// mặt để phép so là phép nhân số nguyên chứ không phải phép chia dấu phẩy động.
+// 0,05 ký tự một token, tức khai vượt hai mươi lần.
+const sanVuotBoi = 20
 
 // Reconcile hợp nhất lời khai của nhà cung cấp với số đo độc lập của chính
 // plugin, rồi trả hình dạng token cuối cùng.
@@ -88,7 +183,7 @@ func Reconcile(in ReconcileInput) Result {
 		return Result{
 			Shape:      estimateShape(in),
 			Source:     SourceEstimated,
-			Note:       "nhà cung cấp không khai số liệu; " + in.Ratio.Note(),
+			Note:       "nhà cung cấp không khai số liệu; " + in.noteVao(),
 			RealOutput: realOutput,
 		}
 	}
@@ -119,11 +214,48 @@ func Reconcile(in ReconcileInput) Result {
 	// Bỏ phép tha KHÔNG làm dòng nào bị coi là khai láo oan: đo trên 2.019 lượt
 	// có cờ đệm, tỷ lệ byte trên token cao nhất là 16,2 so với ngưỡng 40.
 	totalIn := raw.Input + raw.CacheRead + raw.CacheWrite
-	if !inputPlausible(in.RequestBytes, totalIn) {
+	// TỔNG CHIỀU VÀO BẰNG 0 LÀ THIẾU LỜI KHAI, không phải một lời khai. Thân
+	// request có chữ thì không thể tiêu 0 token vào, kể cả khi mọi token đều
+	// đọc từ đệm: phần đệm cũng nằm trong tổng này. Đó là giới hạn vật lý, không
+	// phải một ngưỡng chọn. inputPlausible tin mọi lời khai bằng 0, nên thiếu
+	// vế này thì nhà cung cấp chỉ khai token ra làm chiều vào của lượt ấy miễn
+	// phí. Đo ngày 2026-09-25: 0 trên 21.250 dòng chốt có tổng vào bằng 0 mà
+	// token ra khác 0.
+	// SỐ Ở KHUNG MỞ ĐẦU CỦA LUỒNG ĐÃ DỊCH KHÔNG PHẢI LỜI KHAI. Máy chủ đếm thân
+	// request bằng tiktoken o200k rồi ghi vào message_start cho mọi luồng trình
+	// khách Claude đi qua nhà cung cấp không phải Claude
+	// (helps/claude_input_tokens.go). Luồng chạy trọn thì khung cuối khai lại và
+	// thay nó; quét toàn bộ log gốc ngày 2026-09-25: 4.263 trên 4.263 luồng như
+	// vậy có khung sau khai lại. Chỉ luồng bị cắt trước khung cuối (12 luồng) còn
+	// giữ nó, và bản trước chốt nó như lời khai: request 7485eb4c thu 711.505
+	// token vào cho 67 ký tự đã gửi. Thứ tự đúng là lời khai trước, không có lời
+	// khai thì số tự đếm của plugin.
+	//
+	// Có hệ số hiệu chỉnh của model thì dùng số máy chủ đếm nhân hệ số, cộng
+	// token ảnh vì máy chủ bỏ qua khối ảnh khi đếm. Xem OpeningFactor.
+	if in.Usage.InputFromOpening && OpeningIsServerCount(in.SourceFormat, in.Provider) &&
+		(in.RequestChars > 0 || in.RequestBytes > 0) {
+		raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0
+		if f := in.OpeningFactor; f.Usable() && in.Usage.OpeningInput > 0 {
+			raw.Input = int64(math.Round(float64(in.Usage.OpeningInput)*f.Value)) + in.ImageTokens
+			note = fmt.Sprintf("%s; đã nhân hệ số hiệu chỉnh %.3f của model (%d mẫu)",
+				NoteInputMoDau, f.Value, f.Samples)
+			if in.ImageTokens > 0 {
+				note += "; gồm " + strconv.FormatInt(in.ImageTokens, 10) + " token ảnh ước lượng"
+			}
+		} else {
+			raw.Input = estimateInput(in)
+			note = NoteInputMoDau + "; đã dùng số tự đếm; " + in.noteVao()
+		}
+	} else if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
+		raw.Input = estimateInput(in)
+		raw.Total = 0
+		note = NoteInputVang + "; " + in.noteVao()
+	} else if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
-			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " + in.Ratio.Note()
+			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " + in.noteVao()
 		}
 	}
 
@@ -150,7 +282,21 @@ func Reconcile(in ReconcileInput) Result {
 		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " + in.Ratio.Note()
 	}
 
-	shape := Classify(raw, ConventionOf(in.Usage, in.SourceFormat, in.Provider))
+	conv := in.convention()
+	// Tổng nhà cung cấp khai phân xử khi quy ước đã chọn nói sai. Xem
+	// ArbitrateByTotal: không có vế này thì một credential mang nhãn claude
+	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
+	ghiChu := ""
+	if moi, doi := ArbitrateByTotal(raw, conv); doi {
+		conv = moi
+		// GHI VÀO ghiChu, KHÔNG vào note, và đó là cả điểm của biến thứ hai:
+		// note là dấu hiệu "một con số đã bị THAY", và nó hạ dòng ấy xuống
+		// nguồn ước lượng. Trọng tài không thay con số nào, nó chỉ đọc lời khai
+		// theo đúng quy ước, nên một dòng có lời khai đầy đủ không được mang
+		// nhãn "tôi bịa ra con số này".
+		ghiChu = "quy ước đã chọn không khớp tổng đã khai, tổng phân xử là " + string(moi)
+	}
+	shape := Classify(raw, conv)
 
 	// THÂN CÓ CỜ ĐỆM MÀ NHÀ CUNG CẤP IM LẶNG.
 	//
@@ -165,18 +311,51 @@ func Reconcile(in ReconcileInput) Result {
 	// có cách nào biết bao nhiêu token là đệm, và đoán ra một con số là tệ hơn.
 	//
 	// Nhưng nó phải NHÌN THẤY được, nếu không thì tiền thu vượt nằm im mãi.
-	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
-		if note != "" {
-			note += "; "
+	// LỜI KHAI KHÔNG PHÂN LOẠI ĐƯỢC KHOẢN NÀO THÌ SANG ĐƯỜNG TỰ ĐẾM.
+	//
+	// Đây là chỗ tiền biến mất mà không để lại dấu. Khi bộ số tự mâu thuẫn,
+	// Classify dồn cả tổng vào khoản không phân loại, và khoản ấy KHÔNG tính
+	// tiền. Ba đường đếm cùng tồn tại mà lượt ấy vẫn ra không đồng nào, vì hai
+	// đường còn lại chỉ được dùng để so sánh. Đo trên bản đang phục vụ: 5 lượt,
+	// 574.882 token, thu 0, và ghi nợ cũng 0 nên sổ báo "không thu được: 0".
+	//
+	// Chỉ nhận đường tự đếm khi lời khai không phân loại được KHOẢN NÀO. Ca
+	// tổng khai LỚN HƠN phần phân loại được thì các khoản vẫn có số thật, và
+	// vứt chúng đi để lấy một con số ước lượng là đổi số đúng thành số đoán.
+	if shape.Quality == QualityInconsistent && shape.Unclassified > 0 &&
+		shape.UncachedInput+shape.CacheRead+shape.CacheWrite+shape.Output+shape.Reasoning == 0 {
+		if est := estimateShape(in); est.Total > 0 {
+			shape = est
+			if note != "" {
+				note += "; "
+			}
+			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " + in.noteVao()
 		}
-		note += NoteCacheSilent
+	}
+
+	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
+		if ghiChu != "" {
+			ghiChu += "; "
+		}
+		ghiChu += NoteCacheSilent
+	}
+
+	// Số ký tự bằng 0 KHÔNG phải bằng chứng: nó có thể là bộ đếm chưa đọc được
+	// định dạng ấy. Chỉ khi đã đếm được chữ thì phép so mới nói được điều gì.
+	if in.ServedChars > 0 && shape.Output > in.ServedChars*sanVuotBoi {
+		if ghiChu != "" {
+			ghiChu += "; "
+		}
+		ghiChu += NoteOutputVuotSan
 	}
 
 	source := SourceUpstream
 	// Chỉ lời khai bị THAY mới hạ nguồn xuống ước lượng. Ghi chú về đệm im lặng
-	// không thay một con số nào, nên nó không được biến một dòng có lời khai
-	// đầy đủ thành dòng ước lượng.
-	if note != "" && note != NoteCacheSilent {
+	// và phán quyết của trọng tài không thay một con số nào, nên chúng không
+	// được biến một dòng có lời khai đầy đủ thành dòng ước lượng. Hai loại ghi
+	// chú vì thế nằm ở HAI biến, thay vì phân biệt bằng phép so chuỗi: phép so
+	// cũ đúng với một ghi chú và sai ngay khi có ghi chú thứ hai.
+	if note != "" {
 		source = SourceEstimated
 		// Hai cột PHẢI nói cùng một chuyện. Classify đặt Quality trước và độc
 		// lập với việc số liệu có bị thay hay không, nên trước đợt này cả 23
@@ -185,13 +364,41 @@ func Reconcile(in ReconcileInput) Result {
 		// đẳng thức khớp". Người vận hành đọc cột chất lượng sẽ tin nhầm.
 		shape.Quality = QualityEstimated
 	}
+	if ghiChu != "" {
+		if note != "" {
+			note += "; "
+		}
+		note += ghiChu
+	}
 	return Result{Shape: shape, Source: source, Note: note, RealOutput: realOutput}
+}
+
+// OpeningIsServerCount nói số token vào ở khung message_start là số máy chủ tự
+// đếm: trình khách nói định dạng Claude mà nhà cung cấp đã phục vụ không phải
+// Claude. Nhà cung cấp Claude tự gửi khung ấy, và con số ấy là lời khai thật.
+//
+// Không biết nhà cung cấp thì KHÔNG kết luận gì: không có bằng chứng con số ấy
+// là của máy chủ. Trên bản chạy thật, request có khung mà không có nhà cung cấp
+// chỉ là combo chưa về được credential, và settle điền credential từ lượt gọi
+// đã phục vụ trước khi hỏi hàm này.
+func OpeningIsServerCount(sourceFormat, provider string) bool {
+	switch normalizeFormat(sourceFormat) {
+	case "claude", "anthropic":
+	default:
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "", "claude", "anthropic", "kiro":
+		return false
+	}
+	return true
 }
 
 // inputPlausible kiểm tỷ lệ độ dài thân trên số token vào.
 //
-// Không có thước thì tin: thân rỗng hoặc lời khai bằng 0 đều không phải bằng
-// chứng của gian dối.
+// Không có thước thì tin: thân rỗng không phải bằng chứng của gian dối. Lời
+// khai bằng 0 cũng trả true ở đây, nhưng Reconcile đã tách nó ra trước khi hỏi
+// hàm này, xem NoteInputVang.
 func inputPlausible(requestBytes, inputTokens int64) bool {
 	if requestBytes <= 0 || inputTokens <= 0 {
 		return true
@@ -207,8 +414,16 @@ func estimateShape(in ReconcileInput) Shape {
 		Output:        output,
 		Total:         input + output,
 		Quality:       QualityUnclassified,
-		Convention:    ConventionOf(in.Usage, in.SourceFormat, in.Provider),
+		Convention:    in.convention(),
 	}
+}
+
+// convention chọn quy ước theo biểu diễn của Usage: khung đã dịch hay số thô.
+func (in ReconcileInput) convention() Convention {
+	if in.Upstream {
+		return ConventionOfUpstream(in.Usage, in.Provider)
+	}
+	return ConventionOf(in.Usage, in.SourceFormat, in.Provider)
 }
 
 // estimateInput ước lượng token vào từ độ dài thân request.
@@ -229,9 +444,19 @@ func estimateShape(in ReconcileInput) Shape {
 // lời khai thì không biết bao nhiêu là đệm, nên thu theo giá thường.
 func estimateInput(in ReconcileInput) int64 {
 	if in.RequestChars > 0 {
-		return estimateFromChars(in.RequestChars, in.Ratio.Input)
+		return estimateFromChars(in.RequestChars, in.Ratio.Input) + in.ImageTokens
 	}
-	return estimateFromChars(in.RequestBytes, in.Ratio.Input)
+	return estimateFromChars(in.RequestBytes, in.Ratio.Input) + in.ImageTokens
+}
+
+// noteVao là ghi chú của một phép ước lượng có chiều vào: tỷ lệ đã dùng, và
+// phần token ảnh nếu có, để dòng chốt tự nói con số của nó gồm những gì.
+func (in ReconcileInput) noteVao() string {
+	n := in.Ratio.Note()
+	if in.ImageTokens > 0 {
+		n += "; gồm " + strconv.FormatInt(in.ImageTokens, 10) + " token ảnh ước lượng"
+	}
+	return n
 }
 
 func estimateFromChars(chars int64, charsPerToken float64) int64 {

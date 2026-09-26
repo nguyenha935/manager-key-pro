@@ -9,13 +9,17 @@
 // hiện trên log, chậm nhất là năm phút, và 1.004 request bị ghi đè số liệu sau
 // khi người vận hành đã nhìn thấy chúng.
 //
-// Chốt tiền xảy ra ở đúng MỘT hàm, Finalize, và ba đường đều có quyền gọi nó:
-// khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết thúc máy chủ báo.
-// Đường nào tới trước thì chốt, hai đường sau thấy đã chốt rồi và lui.
+// Chốt tiền xảy ra ở đúng MỘT hàm, settle, và ba đường đều có quyền gọi nó qua
+// finalize: khung kết thúc của luồng, thân phản hồi đầy đủ, và lượt kết thúc
+// máy chủ báo. Đường nào tới trước thì chốt, hai đường sau thấy đã chốt rồi và
+// lui. Lượt đã trả chữ thì chờ bản ghi của máy chủ tối đa HostWait trước khi
+// chốt, vì chỉ bản ghi ấy biết model nào đã thật sự phục vụ; xem finalize.
 package request
 
 import (
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
@@ -89,6 +93,15 @@ type Settings interface {
 	TrustedIPHeader() string
 }
 
+// Combos trả lời một tên model có phải combo của plugin model-router trên máy
+// chủ không, và trỏ tới những model nào.
+type Combos interface {
+	// Targets trả các model đích theo thứ tự khai, rỗng khi tên không phải
+	// combo. Không đọc được cấu hình cũng trả rỗng: cổng nhận vẫn chạy như
+	// với một model chưa có giá.
+	Targets(model string) []string
+}
+
 // Engine giữ mọi thứ cần để chạy một request.
 type Engine struct {
 	DB       *store.DB
@@ -96,10 +109,30 @@ type Engine struct {
 	Gate     Gate
 	Served   ServedModels
 	Settings Settings
+	// Combos có thể nil; khi ấy combo được đối xử như mọi tên chưa có giá.
+	Combos Combos
+
+	// Epoch là mốc plugin khởi động, tức mốc tiến trình máy chủ bắt đầu bộ đếm
+	// mã request gốc. Phép ghép theo mã chỉ xét hàng mở từ mốc này; bằng 0 là
+	// xét mọi hàng. Xem matchTrace.
+	Epoch int64
+
+	// HostWait là thời gian tối đa một lượt ĐÃ TRẢ CHỮ chờ bản ghi của máy chủ
+	// trước khi chốt. Bằng 0 là chốt ngay tại nhịp khung cuối, như mọi phép
+	// kiểm dựng Engine trực tiếp giả định. Xem finalize.
+	HostWait time.Duration
 
 	// flows giữ bộ gom số liệu của các request ĐANG chạy, theo mã request.
 	// Hàng bị xoá ngay sau khi giao dịch chốt kết thúc.
 	flows sync.Map
+	// waiters giữ kênh báo "bản ghi thành công đã về" của request đang chờ
+	// chốt, theo mã request.
+	waiters sync.Map
+	// pending đếm các lượt chốt đang chờ, để lúc tắt plugin chốt nốt chúng.
+	pending sync.WaitGroup
+	// closing bật khi plugin bắt đầu tắt, xem Flush. Từ lúc ấy máy chủ đang
+	// dừng và huỷ mọi request còn chạy, nên một lượt "huỷ" là do chính hệ này.
+	closing atomic.Bool
 }
 
 // flow là bộ gom số liệu trong bộ nhớ của một request đang chạy.
@@ -110,7 +143,9 @@ type Engine struct {
 type flow struct {
 	mu sync.Mutex
 
-	RequestID     string
+	RequestID string
+	// TraceID là mã request HTTP gốc máy chủ gán, xem lookupByTrace.
+	TraceID       string
 	KeyID         string
 	UserID        string
 	Kind          string
@@ -128,6 +163,10 @@ type flow struct {
 	RequestBytes    int64
 	RequestChars    int64
 	HasCacheControl bool
+	// Phần đính kèm đã trừ khỏi hai số trên, và token ảnh ước lượng của nó.
+	AttachmentChars int64
+	Images          int64
+	ImageTokens     int64
 
 	// SchedulerRefusal giữ mã plugin đã từ chối bằng ở cổng chọn credential.
 	// Cổng đó chạy SAU khi hàng request đã mở, và lượt kết thúc của máy chủ
@@ -156,10 +195,17 @@ type flow struct {
 	// Finalized chặn hai đường cùng chốt. Khoá chính của bảng chốt tiền mới là
 	// phép canh thật; cờ này chỉ để khỏi mở giao dịch một cách vô ích.
 	Finalized bool
+	// Closing nói một đường đã hẹn chốt và đang chờ bản ghi của máy chủ. Khung
+	// và đường chốt tới sau đó bị bỏ như khi đã chốt: số liệu dùng để chốt là
+	// số liệu lúc hẹn, đúng như khi chốt ngay.
+	Closing bool
 
 	RateSnapshot string
 	Multiplier   float64
 	Price        priceSnapshot
+	// ComboTarget là đích combo đã dùng để giữ chỗ, rỗng khi tên gọi không
+	// phải combo. Xem comboPrice.
+	ComboTarget string
 
 	OverflowToWallet bool
 }
@@ -180,11 +226,61 @@ func (e *Engine) lookup(requestID string) (*flow, bool) {
 
 func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 
+// lookupByTrace tìm request đang chạy theo mã request HTTP gốc.
+//
+// Combo của model-router là model do một plugin phục vụ: máy chủ gọi hook
+// "đã chọn credential" của request gốc TRƯỚC khi có credential nào, rồi plugin
+// ấy chạy lại request cho model đích dưới một mã request MỚI. Credential thật vì
+// thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: 6 trên 6
+// request combo không có credential, và cả 3 dòng chốt combo tính hệ số 1 thay
+// vì 7,5 của hermesgate. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
+// ghi mức dùng của nó mang.
+//
+// Mã gốc là bộ đếm đếm lại mỗi lần máy chủ khởi động, và bộ nhớ này cũng chết
+// theo mỗi lần ấy, nên trong bộ nhớ không có hai request cùng mã.
+func (e *Engine) lookupByTrace(traceID string) (*flow, bool) {
+	if traceID == "" {
+		return nil, false
+	}
+	var found *flow
+	e.flows.Range(func(_, v any) bool {
+		if f, ok := v.(*flow); ok && f.TraceID == traceID {
+			found = f
+			return false
+		}
+		return true
+	})
+	return found, found != nil
+}
+
+// NoteSchedulerRefusal gắn mã từ chối vào ĐÚNG request, theo mã request.
+//
+// Dùng được từ khi cổng nhận gửi vé phạm vi sang cổng chọn credential: vé mang
+// mã request, nên không còn phải ghép theo key và model. Trả về true khi gắn
+// được, để nơi gọi biết mà lùi về phép ghép cũ chứ không phải đoán.
+func (e *Engine) NoteSchedulerRefusal(requestID string, code outcome.Code) bool {
+	if requestID == "" || code == "" {
+		return false
+	}
+	f, ok := e.lookup(requestID)
+	if !ok {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Finalized || f.SchedulerRefusal != "" {
+		return false
+	}
+	f.SchedulerRefusal = code
+	return true
+}
+
 // NoteSchedulerRefusalByKey gắn mã từ chối khi KHÔNG có mã request.
 //
-// Hook chọn credential của máy chủ không mang mã request. Bản trước giải bằng
-// một bản vá vào mã nguồn máy chủ; bản này giải bên trong plugin, vì yêu cầu
-// là hạn chế tối đa động chạm vào máy chủ.
+// ĐÂY LÀ ĐƯỜNG LÙI, không còn là đường chính. Đường chính là
+// NoteSchedulerRefusal, dùng mã request lấy từ vé phạm vi mà cổng nhận ký.
+// Đường này còn lại cho những lượt chọn credential không mang vé: request
+// không đi qua cổng nhận của plugin, hoặc không ký được vé.
 //
 // Phép ghép: trong số request ĐANG chạy của chính key ấy, lấy cái khớp model,
 // chưa chốt, và chưa mang mã từ chối nào. Nhiều cái cùng khớp thì lấy cái MỚI

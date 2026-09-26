@@ -23,6 +23,19 @@ import (
 // số cho hai kết quả". Lo ngại đó đúng và được giữ nguyên bằng cách khác: mỗi
 // dòng chốt có ước lượng đều GHI LẠI tỷ lệ đã dùng vào cột token_note, nên phép
 // tính của một dòng dựng lại được bất kỳ lúc nào, mà tỷ lệ vẫn bám dữ liệu thật.
+// CountingVersion là phiên bản CÁCH ĐẾM token của plugin, ghi vào ảnh chụp đơn
+// giá của mỗi dòng chốt. Tăng nó mỗi khi quy tắc chọn quy ước, phép tự đếm hay
+// phép đo tỷ lệ đổi, để một dòng cũ luôn nói được nó được đếm theo luật nào và
+// phép đo sau này tách được hai lớp. Dòng chốt trước bản này không mang số nào.
+//
+//	1  quy ước theo biểu diễn đang đọc; tổng vào bằng 0 được ước lượng; token
+//	   ảnh cộng vào phép ước lượng; tỷ lệ chiều vào bỏ thân có đính kèm, chiều
+//	   ra bỏ lượt có suy luận (2026-09-25).
+//	2  luồng đã dịch dừng trước khung usage cuối không lấy số máy chủ tự đếm ở
+//	   khung mở đầu làm lời khai: nhân hệ số hiệu chỉnh của model khi đã học
+//	   được, không thì dùng số tự đếm (2026-09-26).
+const CountingVersion = 2
+
 const (
 	// DefaultInputCharsPerToken và DefaultOutputCharsPerToken là số đo ngày
 	// 2026-09-15 trên 201 và 1.739 dòng. Chúng chỉ là điểm xuất phát: hệ tự đo
@@ -91,6 +104,20 @@ func usableRatio(v float64) bool {
 	return v >= minCharsPerToken && v <= maxCharsPerToken
 }
 
+// RatioUsable nói một tỷ lệ ký tự trên token có nằm trong khoảng tin được hay
+// không, để PHÉP ĐO cũng hỏi được câu mà phép đọc vẫn hỏi.
+//
+// VÌ SAO PHẢI MỞ RA. Khoảng này trước đây chỉ được áp lúc ĐỌC, trong
+// Normalized, nên một mẫu bất khả thi vẫn đi thẳng vào bản đo và chỉ bị thay ở
+// đầu ra. Hai lớp mà lớp sau cứu lớp trước: phép tính không sai, nhưng bản đo
+// mang số rác và màn hình hiện số rác ấy.
+//
+// Đo trên bản đang phục vụ: cặp gpt-6-astra và openai-response học ra 0,29 ký
+// tự một token chiều ra, tức 3,4 token cho mỗi ký tự. Con số ấy bất khả thi
+// theo mọi bộ mã hoá, và nó là hệ quả của phép đếm chữ không đọc được khung
+// Responses API chứ không phải một ngôn ngữ lạ.
+func RatioUsable(v float64) bool { return usableRatio(v) }
+
 // Note mô tả cặp tỷ lệ bằng chữ, để dán vào lý do của một dòng đã ước lượng.
 func (r Ratios) Note() string {
 	vao, ra := r.InputSource, r.OutputSource
@@ -137,7 +164,49 @@ type State struct {
 	ByModel map[string]Ratios `json:"by_model,omitempty"`
 	// Samples ghi cỡ mẫu để người đọc biết con số đáng tin tới đâu.
 	Samples map[string]int64 `json:"samples,omitempty"`
-	At      int64            `json:"at"`
+	// OpeningFactors là hệ số hiệu chỉnh số máy chủ tự đếm ở khung mở đầu, khoá
+	// theo model đã phục vụ; xem OpeningFactor.
+	OpeningFactors map[string]OpeningFactor `json:"opening_factors,omitempty"`
+	At             int64                    `json:"at"`
+}
+
+// OpeningFactor là trung vị của lời khai chiều vào cuối chia số máy chủ tự đếm
+// ở khung mở đầu, học trên luồng đã dịch chạy trọn của một model.
+//
+// VÌ SAO NHÂN MÀ KHÔNG DÙNG THẲNG SỐ MÁY CHỦ ĐẾM. Máy chủ đếm bằng tiktoken
+// o200k, không phải bộ tách từ của model đã phục vụ, và bỏ qua khối ảnh. Đo
+// trên log gốc ngày 2026-09-26: 3.196 luồng đã dịch, bỏ 387 luồng có đính kèm,
+// học trên nửa đầu và thử trên 1.398 luồng nửa sau. Số thô nằm trong khoảng
+// 10% của lời khai ở 52,9% luồng và tổng lệch +19,9%; nhân hệ số của model thì
+// 81,4% và tổng lệch -7,1%. Hệ số lệch hẳn nhau giữa các model, từ 0,725 tới
+// 1,013, nên một hệ số chung không dùng được.
+type OpeningFactor struct {
+	Value   float64 `json:"value"`
+	Samples int64   `json:"samples"`
+}
+
+// Khoảng tin được của một hệ số hiệu chỉnh. Hệ số đo được nằm trong 0,725 tới
+// 1,013; ngoài khoảng dưới đây là hai bộ tách từ không cùng một ngôn ngữ, hoặc
+// dữ liệu hỏng.
+const (
+	minOpeningFactor = 0.25
+	maxOpeningFactor = 4.0
+)
+
+// Usable nói hệ số có dùng được không.
+func (f OpeningFactor) Usable() bool { return f.Samples > 0 && FactorPlausible(f.Value) }
+
+// FactorPlausible nói một tỷ số lời khai trên số máy chủ đếm có nằm trong khoảng
+// tin được không, để phép đo hỏi được câu mà phép đọc hỏi; cùng lý do với
+// RatioUsable.
+func FactorPlausible(v float64) bool { return v >= minOpeningFactor && v <= maxOpeningFactor }
+
+// OpeningFactorFor trả hệ số hiệu chỉnh của một model, nếu đã học được.
+func OpeningFactorFor(model string) (OpeningFactor, bool) {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	f, ok := measured.OpeningFactors[model]
+	return f, ok && f.Usable()
 }
 
 // Bản đo giữ trong bộ nhớ, để đường chốt tiền không phải đọc cơ sở dữ liệu mỗi
@@ -155,6 +224,11 @@ func SetState(s State) {
 	}
 	for k, v := range s.ByModel {
 		s.ByModel[k] = v.Normalized()
+	}
+	for k, v := range s.OpeningFactors {
+		if !v.Usable() {
+			delete(s.OpeningFactors, k)
+		}
 	}
 	stateMu.Lock()
 	measured = s

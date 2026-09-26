@@ -60,15 +60,33 @@ func rowWithPlans(a *App, key keys.Key, now int64) (keyRow, error) {
 	}, nil
 }
 
+// rowsWithPlans gắn phần hạn mức vào CẢ danh sách bằng đường chỉ đọc.
+//
+// KHÔNG gọi rowWithPlans trong vòng lặp, và đó là điểm chính: hàm ấy đi qua
+// plans.BuildView, mà BuildView mở hai giao dịch GHI cộng một lần quét trọn
+// bảng gói cho mỗi key. Một trang chỉ để xem không được ghi, và lượt dọn vẫn
+// chạy ở trang chi tiết key, trong refreshLoop, và trong giao dịch của đường
+// tính tiền.
 func rowsWithPlans(a *App, list []keys.Key) ([]keyRow, error) {
 	now := store.Now()
+	facts := make([]plans.KeyFacts, 0, len(list))
+	for _, k := range list {
+		facts = append(facts, plans.KeyFacts{
+			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
+		})
+	}
+	views, errViews := plans.ReadViews(a.DB, facts, now)
+	if errViews != nil {
+		return nil, errViews
+	}
 	out := make([]keyRow, 0, len(list))
 	for _, k := range list {
-		r, err := rowWithPlans(a, k, now)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+		view := views[k.ID]
+		out = append(out, keyRow{
+			Key: k, Masked: k.Masked(),
+			Plans: view.Plans, ServingPlan: view.ServingPlan,
+			State: view.State, StateTone: view.StateTone,
+		})
 	}
 	return out, nil
 }
@@ -104,8 +122,18 @@ func keysList(a *App, c *Ctx) (any, error) {
 		}
 		return map[string]any{"keys": []keyRow{row}}, nil
 	}
-	limit, offset := c.limit(100, 500)
-	list, errList := keys.List(a.DB, int(limit), int(offset))
+	// CON TRỎ THEO GIÁ TRỊ, KHÔNG PHẢI OFFSET. Một key mới sinh ra giữa hai lần
+	// bấm sẽ đẩy cả danh sách xuống một hàng, và OFFSET đọc lại đúng hàng đã
+	// xem trong khi bỏ mất hàng kế. Con trỏ mang mốc tạo và mã của hàng cuối
+	// nên nó không bị dịch.
+	limit, _ := c.limit(100, 500)
+	list, tiếp, errList := keys.Page(a.DB, keys.PageOpt{
+		Limit: int(limit),
+		Cursor: keys.Cursor{
+			CreatedAt: c.Int("cursor_at", 0),
+			ID:        c.Str("cursor_id"),
+		},
+	})
 	if errList != nil {
 		return nil, errList
 	}
@@ -113,7 +141,11 @@ func keysList(a *App, c *Ctx) (any, error) {
 	if errRows != nil {
 		return nil, errRows
 	}
-	return map[string]any{"keys": rows}, nil
+	out := map[string]any{"keys": rows}
+	if !tiếp.Empty() {
+		out["next_cursor"] = tiếp
+	}
+	return out, nil
 }
 
 // keyInput là thân của tạo và sửa key.
@@ -130,6 +162,25 @@ type keyInput struct {
 	LogMode          string   `json:"log_mode"`
 	BindingMode      string   `json:"binding_mode"`
 	BindingStrategy  string   `json:"binding_strategy"`
+
+	// Attach là phần gắn gói, đi CÙNG lời gọi tạo key.
+	//
+	// Bắt buộc ở đường tạo key, và đó là luật Cậu chốt: user không tạo được
+	// key, nên gói là điều kiện tiên quyết để có key. Bản trước trang quản trị
+	// gọi hai tuyến rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng,
+	// nên một key trắng nằm lại trong danh sách — và trạng thái ấy còn được
+	// đặt tên sẵn là StateNoPackage, tức nó đã xảy ra đủ nhiều để có tên.
+	Attach *attachInput `json:"attach"`
+}
+
+// attachInput là thân gắn gói dùng chung cho hai đường: gắn thêm vào key có
+// sẵn, và gắn ngay lúc tạo key.
+type attachInput struct {
+	PackageID     string      `json:"package_id"`
+	QuotaMode     string      `json:"quota_mode"`
+	GroupPriority int         `json:"group_priority"`
+	ValidUntil    int64       `json:"valid_until"`
+	Lines         []lineInput `json:"lines"`
 }
 
 func (in keyInput) toCreate() keys.CreateInput {
@@ -153,14 +204,47 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 	if _, errUser := lookupUser(a, in.UserID); errUser != nil {
 		return nil, errUser
 	}
+	// GÓI LÀ ĐIỀU KIỆN TIÊN QUYẾT ĐỂ CÓ KEY.
+	//
+	// Luật Cậu chốt: user không tạo được key, nên mọi key đều ra đời cùng một
+	// gói. Đường quản trị cũng phải theo, nếu không nó là cái cửa hậu duy nhất
+	// sinh ra key trắng — và trạng thái ấy đã xảy ra đủ nhiều để có tên sẵn
+	// trong mã (StateNoPackage).
+	if in.Attach == nil || len(in.Attach.Lines) == 0 {
+		return nil, fmt.Errorf("%w: tạo key phải kèm gói hoặc dòng hạn mức", errBadRequest)
+	}
+	if errPkg := a.canhGóiGắnĐược(in.Attach.PackageID); errPkg != nil {
+		return nil, errPkg
+	}
 	in.ID = NewKeyID()
-	key, plaintext, errCreate := keys.Create(a.DB, a.Secret, in.toCreate())
-	if errCreate != nil {
-		return nil, errCreate
+
+	// MỘT GIAO DỊCH cho cả hai việc. Bản trước trang quản trị gọi hai tuyến
+	// rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng, nên key trắng
+	// nằm lại trong danh sách.
+	var key keys.Key
+	var plaintext string
+	var group plans.Group
+	if errTx := a.DB.Tx(func(tx *sql.Tx) error {
+		k, pt, errCreate := keys.CreateTx(tx, a.Secret, in.toCreate())
+		if errCreate != nil {
+			return errCreate
+		}
+		key, plaintext = k, pt
+		g, errAttach := plans.AttachTx(tx, in.Attach.toAttach(k.ID, k.UserID, "management"))
+		if errAttach != nil {
+			return errAttach
+		}
+		group = g
+		return nil
+	}); errTx != nil {
+		return nil, errTx
 	}
 	// Chuỗi nguyên văn đi ra ĐÚNG MỘT LẦN, ngay tại đây. Không đường nào đọc
 	// lại được nó nếu không có khoá giải mã.
-	return map[string]any{"key": keyRow{Key: key, Masked: key.Masked()}, "plaintext": plaintext}, nil
+	return map[string]any{
+		"key": keyRow{Key: key, Masked: key.Masked()}, "plaintext": plaintext,
+		"group": group,
+	}, nil
 }
 
 func keysDelete(a *App, c *Ctx) (any, error) {

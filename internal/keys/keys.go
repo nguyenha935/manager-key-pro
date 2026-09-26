@@ -148,16 +148,79 @@ func ByID(db *store.DB, id string) (Key, error) {
 
 // ByUser liệt kê key của một người dùng.
 func ByUser(db *store.DB, userID string) ([]Key, error) {
-	return query(db, `SELECT `+selectColumns+` FROM keys WHERE user_id = ? ORDER BY created_at DESC`, userID)
+	return query(db, `SELECT `+selectColumns+` FROM keys WHERE user_id = ?
+		ORDER BY created_at DESC, id DESC`, userID)
 }
 
-// List liệt kê mọi key, mới nhất trước.
-func List(db *store.DB, limit, offset int) ([]Key, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+// KHOÁ PHỤ `id DESC` KHÔNG PHẢI ĐỂ NHANH HƠN, NÓ LÀ MỘT PHÉP SỬA ĐÚNG.
+//
+// `ORDER BY created_at DESC` một mình không định nghĩa một thứ tự: hai key cùng
+// mốc tạo xếp theo thứ tự SQLite thấy tiện, và thứ tự ấy đổi giữa hai câu. Với
+// LIMIT/OFFSET thì hệ quả là một hàng bị bỏ qua hoặc hiện hai lần ở ranh giới
+// trang, không một lời báo nào. Mốc tạo tính bằng mili giây nên trùng là chuyện
+// có thể: cùng một giao dịch mua có thể sinh hai key trong một mili giây, và
+// trên dữ liệu đang chạy hôm nay chưa trùng lần nào (8 key, 0 cặp trùng).
+
+// Cursor là mốc của trang trước, theo đúng thứ tự đã khai.
+//
+// Rỗng nghĩa trang đầu. Nó KHÔNG phải số thứ tự: một con trỏ theo giá trị không
+// bị lệch khi có key mới chen vào đầu danh sách giữa hai lần bấm, còn OFFSET thì
+// bị — trang hai sẽ bỏ qua đúng bấy nhiêu hàng đã dịch xuống.
+type Cursor struct {
+	CreatedAt int64  `json:"created_at"`
+	ID        string `json:"id"`
+}
+
+// Empty nói con trỏ này là trang đầu.
+func (c Cursor) Empty() bool { return c.ID == "" }
+
+// PageOpt mô tả một trang cần đọc.
+type PageOpt struct {
+	UserID string // rỗng là mọi người dùng
+	Limit  int
+	Cursor Cursor
+}
+
+// Page đọc một trang theo con trỏ keyset, và trả con trỏ của trang kế.
+//
+// Con trỏ trả về rỗng nghĩa là hết. Cách biết: đọc Limit+1 hàng rồi cắt — một
+// phép đếm riêng để hỏi "còn nữa không" là một câu thứ hai trên một bảng có thể
+// đã đổi giữa hai câu.
+func Page(db *store.DB, opt PageOpt) ([]Key, Cursor, error) {
+	if opt.Limit <= 0 || opt.Limit > 500 {
+		opt.Limit = 100
 	}
-	return query(db, `SELECT `+selectColumns+` FROM keys ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-		limit, offset)
+	điềuKiện := make([]string, 0, 2)
+	tham := make([]any, 0, 4)
+	if opt.UserID != "" {
+		điềuKiện = append(điềuKiện, `user_id = ?`)
+		tham = append(tham, opt.UserID)
+	}
+	if !opt.Cursor.Empty() {
+		// Viết tường minh chứ không dùng so sánh bộ giá trị `(a,b) < (c,d)`:
+		// dạng ấy chỉ có từ SQLite 3.15 và câu này phải chạy trên mọi bản mà
+		// tệp dữ liệu có thể được mở bằng.
+		điềuKiện = append(điềuKiện,
+			`(created_at < ? OR (created_at = ? AND id < ?))`)
+		tham = append(tham, opt.Cursor.CreatedAt, opt.Cursor.CreatedAt, opt.Cursor.ID)
+	}
+	câu := `SELECT ` + selectColumns + ` FROM keys`
+	if len(điềuKiện) > 0 {
+		câu += ` WHERE ` + strings.Join(điềuKiện, ` AND `)
+	}
+	câu += ` ORDER BY created_at DESC, id DESC LIMIT ?`
+	tham = append(tham, opt.Limit+1)
+
+	list, errList := query(db, câu, tham...)
+	if errList != nil {
+		return nil, Cursor{}, errList
+	}
+	if len(list) <= opt.Limit {
+		return list, Cursor{}, nil
+	}
+	list = list[:opt.Limit]
+	cuối := list[len(list)-1]
+	return list, Cursor{CreatedAt: cuối.CreatedAt, ID: cuối.ID}, nil
 }
 
 func query(db *store.DB, statement string, args ...any) ([]Key, error) {
@@ -230,6 +293,23 @@ func normalizeBinding(mode, strategy string) (string, string, error) {
 // Chuỗi này không đọc lại được từ bảng nếu không có khoá giải mã, nên nơi gọi
 // phải đưa nó cho người dùng ngay.
 func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
+	return createOn(db.SQL(), secret, in)
+}
+
+// CreateTx là Create chạy trong giao dịch của người gọi.
+//
+// Cần thiết vì một key KHÔNG CÓ GÓI là một key không gọi được gì: hai việc
+// sinh key và gắn gói phải cùng thành hoặc cùng không, chứ không để lại một
+// hàng trắng khi việc thứ hai hỏng.
+func CreateTx(tx *sql.Tx, secret []byte, in CreateInput) (Key, string, error) {
+	return createOn(tx, secret, in)
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func createOn(q execer, secret []byte, in CreateInput) (Key, string, error) {
 	// MÃ RỖNG LÀ MỘT KEY KHÔNG AI TRỎ TỚI ĐƯỢC. Trang chi tiết, khối gán
 	// credential, hệ số riêng, mọi đường đều tra theo mã, nên một hàng mã rỗng
 	// chỉ ngồi đó làm vỡ danh sách. Đã xảy ra thật: mkpdev gọi hàm này mà quên
@@ -266,7 +346,7 @@ func Create(db *store.DB, secret []byte, in CreateInput) (Key, string, error) {
 	if in.OverflowToWallet {
 		overflow = 1
 	}
-	_, err = db.SQL().Exec(`
+	_, err = q.Exec(`
 		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, prefix, last4,
 			name, status, expires_at, overflow_to_wallet, allowed_models,
 			allowed_providers, ip_allowlist, rpm, log_mode, binding_mode, binding_strategy,
@@ -432,6 +512,38 @@ func Delete(db *store.DB, id string) error {
 	}
 	if n == 0 {
 		return store.ErrNotFound
+	}
+	return nil
+}
+
+// LogModeNormal và hai anh em là ba chế độ log hợp lệ; rỗng là mặc định.
+const (
+	LogModeNormal    = "normal"
+	LogModeFull      = "full"
+	LogModeErrorOnly = "error_only"
+)
+
+// ValidatePresets canh ba trường mà GÓI đặt sẵn cho key nó sinh ra.
+//
+// Xuất từ gói này chứ không chép danh sách sang tầng gói: giá trị hợp lệ là
+// của key, và hai bản danh sách là hai chỗ để chúng lệch nhau. Đã đo hậu quả
+// của việc không canh: một gói khai binding_mode "mixed" thì MỌI lượt mua nó
+// trả 500 ở bước sinh key, và người mua chỉ thấy "hệ thống đang trục trặc".
+//
+// Chỉ CANH, không chuẩn hoá: người gọi ở tầng gói lưu đúng thứ admin khai, và
+// rỗng nghĩa "gói không có ý kiến" chứ không phải một giá trị mặc định.
+//
+// Lưu ý phạm vi: đường ghi của chính gói này canh binding bằng
+// normalizeBinding từ trước, còn log_mode thì CHƯA BAO GIỜ được canh ở đó, và
+// hàm này không đổi điều đó.
+func ValidatePresets(logMode, bindingMode, bindingStrategy string) error {
+	switch logMode {
+	case "", LogModeNormal, LogModeFull, LogModeErrorOnly:
+	default:
+		return fmt.Errorf("chế độ log không hợp lệ: %q", logMode)
+	}
+	if _, _, err := normalizeBinding(bindingMode, bindingStrategy); err != nil {
+		return err
 	}
 	return nil
 }

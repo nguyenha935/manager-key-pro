@@ -26,12 +26,47 @@ const matchWindow int64 = 2000
 // đã gán nó nhầm cho request vừa xong — 13 trên 133 lượt đối chiếu sai vì thế.
 const lateSlack = 500
 
+// Lý do một lượt gọi mồ côi, ghi vào attempt_links để đếm được.
+const (
+	// orphanNoCandidate: không request nào của key đang mở trong cửa sổ.
+	orphanNoCandidate = "no_candidate"
+	// orphanAmbiguous: từ hai ứng viên trở lên, và không manh mối nào tách
+	// được chúng. Không đoán.
+	orphanAmbiguous = "ambiguous"
+	// orphanUnknownTrace: bản ghi mang mã request gốc mà không hàng request nào
+	// của key ấy có mã đó, tức lượt gọi không đi qua cổng nhận của plugin.
+	// Không lùi về phép đoán: đoán ở đây chỉ có thể gán nhầm.
+	orphanUnknownTrace = "trace_unknown"
+)
+
+// matchTraceID là match_method của lượt ghép theo mã request gốc: phép ghép
+// DUY NHẤT được coi là chắc chắn, nên nó là điều kiện để lấy tên model và tổng
+// token của lượt gọi ấy vào dòng chốt. Xem settle.
+const matchTraceID = "trace_id"
+
+// matchResult là kết quả một phép ghép, kèm bằng chứng để đếm lại được.
+type matchResult struct {
+	RequestID string
+	Method    string
+	// Candidates là số ứng viên của nhánh đã quyết định.
+	Candidates int
+	// Reason nói vì sao mồ côi, rỗng khi đã ghép.
+	Reason string
+}
+
+// lateLookback là giới hạn dưới của mốc mở request khi nhận ngược lượt gọi tới
+// sau lúc chốt. Chỉ để truy vấn đi qua chỉ mục (key_id, started_at): độ trễ từ
+// lúc request mở tới lúc máy chủ gọi lên nhà cung cấp đo được lớn nhất 59.783
+// mili giây, mười phút rộng gấp mười lần.
+const lateLookback int64 = 10 * 60 * 1000
+
 // divergenceFloor là ngưỡng dưới của độ lệch đáng ghi, tính bằng micro. Dưới
 // ngưỡng này thì lệch chỉ là chuyện làm tròn.
 const divergenceFloor int64 = 1000
 
 // Usage chạy ở hook usage.handle. Máy chủ gửi MỘT bản ghi cho mỗi lượt nó gọi
-// nhà cung cấp, qua một hàng đợi riêng, và bản ghi đó KHÔNG mang mã request.
+// nhà cung cấp, qua một hàng đợi riêng. Bản ghi không mang mã request của
+// plugin; từ v7.3.17 nó mang mã request HTTP gốc, xem matchTrace.
 //
 // Đây là đường BẰNG CHỨNG, không phải đường tiền. Nó làm ba việc:
 //
@@ -52,21 +87,39 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	}
 
 	requestedAt := parseTime(in.RequestedAt)
-	requestID, method := e.match(in, requestedAt)
+	kq := e.match(in, requestedAt)
 	attemptKey := fmt.Sprintf("%s@%d", in.AuthID, requestedAt)
 
-	if err := e.writeAttempt(in, requestID, attemptKey, requestedAt, method); err != nil {
+	attemptID, mới, err := e.writeAttempt(in, kq.RequestID, attemptKey, requestedAt, kq.Method)
+	if err != nil {
 		logf("ghi lượt gọi: %v", err)
 		return noChange, nil
 	}
-	if requestID == "" {
+	// Máy chủ phát lại một bản ghi đã có thì bằng chứng cũ giữ nguyên.
+	if mới {
+		// Bản ghi có mã request gốc mà không ghép được thì không đi nhận ngược
+		// bằng mốc thời gian: mã ấy đã nói lượt này không thuộc request nào.
+		if kq.RequestID == "" && !in.Failed && in.TraceID == "" {
+			if muộn, ok := e.claimLate(attemptID, in, requestedAt); ok {
+				kq = muộn
+			}
+		}
+		e.writeLink(attemptID, in, kq, kq.RequestID != "" && e.đãChốt(kq.RequestID))
+		e.writeTrace(attemptID, in)
+	}
+	if kq.RequestID != "" && !in.Failed {
+		// Request có thể đang chờ chính bản ghi này để chốt. Báo SAU khi hàng
+		// lượt gọi đã ghi, để phép chốt đọc lại là thấy.
+		e.hostArrived(kq.RequestID)
+	}
+	if kq.RequestID == "" {
 		// Lượt mồ côi. Vẫn giữ lại làm bằng chứng, nhưng không có gì để đối
 		// chiếu và không có gì để tính.
 		return noChange, nil
 	}
 
-	if err := e.reconcileAttempt(in, requestID, attemptKey, requestedAt); err != nil {
-		logf("đối chiếu lượt gọi %s: %v", requestID, err)
+	if err := e.reconcileAttempt(in, kq.RequestID, attemptKey, requestedAt); err != nil {
+		logf("đối chiếu lượt gọi %s: %v", kq.RequestID, err)
 	}
 	return noChange, nil
 }
@@ -112,7 +165,15 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 // Luật chỉ áp cho báo cáo THÀNH CÔNG. Một request hỏng nhiều credential rồi mới
 // được phục vụ là chuyện thường, nên nhiều báo cáo hỏng trên một request là
 // đúng, không phải dấu hiệu ghép sai.
-func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
+//
+// Mọi manh mối trên chỉ là đường lùi cho bản ghi KHÔNG mang mã request gốc.
+// Có mã thì matchTrace quyết định, xem đó.
+func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
+	if in.TraceID != "" {
+		if kq, ok := e.matchTrace(in); ok {
+			return kq
+		}
+	}
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, selected_auth_id, model_resolved
 		  FROM requests
@@ -123,39 +184,43 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 		in.APIKey, requestedAt+matchWindow, requestedAt-lateSlack, requestedAt)
 	if err != nil {
 		logf("tìm request cho lượt gọi: %v", err)
-		return "", ""
+		return matchResult{}
 	}
 	defer rows.Close()
 
 	var (
+		seen       int
 		byModel    string
 		candidates []string
+		// hỏng là mọi candidate cùng credential của một báo cáo HỎNG.
+		hỏng []string
 		// hợpLệ là mọi candidate cùng credential CHƯA được phục vụ. Nhiều hơn
 		// một là mơ hồ, và ở đây không có cách nào phân biệt chúng.
 		hợpLệ []string
 		// đãPhụcVụ là candidate trùng credential nhưng ĐÃ có lượt thành công
 		// trên credential ấy. Giữ lại để nếu mọi candidate đều như vậy thì vẫn
 		// ghép được, nhưng ghi bằng một tên khác để đếm ra được.
-		đãPhụcVụ string
+		đãPhụcVụ []string
 	)
 	for rows.Next() {
 		var id, authID, model string
 		if err := rows.Scan(&id, &authID, &model); err != nil {
 			continue
 		}
+		seen++
 		if in.AuthID != "" && authID == in.AuthID {
 			if in.Failed {
 				// Lượt HỎNG không kết thúc cùng lúc request chốt, nên đường
-				// nhận-lúc-chốt không áp được. Giữ đúng cách cũ.
-				return id, "auth_id"
+				// nhận-lúc-chốt không áp được. Giữ đúng cách cũ: request gần
+				// mốc nhất, nhưng đếm số candidate để biết lượt nào phải đoán.
+				hỏng = append(hỏng, id)
+				continue
 			}
 			if !e.đãCóLượtThànhCông(id, in.AuthID) {
 				hợpLệ = append(hợpLệ, id)
 				continue
 			}
-			if đãPhụcVụ == "" {
-				đãPhụcVụ = id
-			}
+			đãPhụcVụ = append(đãPhụcVụ, id)
 			continue
 		}
 		candidates = append(candidates, id)
@@ -163,16 +228,20 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 			byModel = id
 		}
 	}
+	if len(hỏng) > 0 {
+		return matchResult{RequestID: hỏng[0], Method: "auth_id", Candidates: len(hỏng)}
+	}
 	if len(hợpLệ) == 1 {
-		return hợpLệ[0], "auth_id"
+		return matchResult{RequestID: hợpLệ[0], Method: "auth_id", Candidates: 1}
 	}
 	if len(hợpLệ) > 1 {
 		// MƠ HỒ: để mồ côi. Lúc request chốt nó tự nhận lượt của mình bằng mốc
-		// kết thúc, chính xác hơn mọi phỏng đoán ở đây tới hai bậc.
-		return "", ""
+		// kết thúc, chính xác hơn mọi phỏng đoán ở đây tới hai bậc; tới sau lúc
+		// chốt thì claimLate nhận ngược bằng đúng mốc ấy.
+		return matchResult{Candidates: len(hợpLệ), Reason: orphanAmbiguous}
 	}
 	if byModel != "" {
-		return byModel, "time_model"
+		return matchResult{RequestID: byModel, Method: "time_model", Candidates: len(candidates)}
 	}
 	// Tên model KHÔNG khớp, nhưng chỉ có đúng một request của key này trong cửa
 	// sổ thời gian. Nhận, và ghi rõ đã ghép bằng đường yếu hơn.
@@ -183,7 +252,7 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	// Từ chối ghép ở đây thì bằng chứng biến mất khỏi màn hình, mà tiền thì
 	// không sai đi đâu cả: đường này chỉ ghi bằng chứng.
 	if len(candidates) == 1 {
-		return candidates[0], "time_only"
+		return matchResult{RequestID: candidates[0], Method: "time_only", Candidates: 1}
 	}
 	// Mọi candidate trùng credential đều đã được phục vụ. Còn hai khả năng, và
 	// ta không phân biệt được chúng từ payload: máy chủ báo lại một lượt cũ,
@@ -191,10 +260,88 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) (string, string) {
 	// gần nhất như bản trước, nhưng ghi tên khác để đếm được bao nhiêu lượt còn
 	// phải đoán, và để một bản sau có định danh request thật thì con số ấy phải
 	// về không.
-	if đãPhụcVụ != "" {
-		return đãPhụcVụ, "auth_id_guessed"
+	if len(đãPhụcVụ) > 0 {
+		return matchResult{RequestID: đãPhụcVụ[0], Method: "auth_id_guessed", Candidates: len(đãPhụcVụ)}
 	}
-	return "", ""
+	if seen == 0 {
+		return matchResult{Reason: orphanNoCandidate}
+	}
+	return matchResult{Candidates: len(candidates), Reason: orphanAmbiguous}
+}
+
+// matchTrace ghép bản ghi về hàng request có CÙNG mã request gốc.
+//
+// Đây là phép ghép chính xác mà mọi manh mối của match chỉ xấp xỉ: đo ngày
+// 2026-09-25 trên 3 ngày lượt gọi, các đường đoán đã ghép chéo giữa request
+// song song cùng key và credential, ví dụ request gọi glm-5.3-flash nhận lượt
+// gọi hy4 của request bên cạnh. Mọi lượt gọi của một request, kể cả khi combo
+// hay máy chủ đổi credential, mang cùng một mã, nên chúng về cùng một hàng.
+//
+// MÃ CHỈ DUY NHẤT TRONG MỘT ĐỜI TIẾN TRÌNH. Ở máy chủ v7.3.7 mã là tám ký tự
+// hex ngẫu nhiên (7 ngày, 16.845 hàng, không trùng), nhưng v7.3.17 dùng bộ
+// đếm bắt đầu lại từ 00000001 mỗi lần khởi động: đo ngày 2026-09-25, từ lúc
+// nâng lên tới 18:22 đã có 132 mã trùng trên 375 hàng qua năm lần khởi động.
+// Plugin khởi động cùng tiến trình máy chủ, nên hàng mở từ lúc ấy (Epoch) là
+// hàng của đúng bộ đếm đang chạy. Không có vế này thì mọi mã thấp đều gặp
+// hàng cũ cùng key và thành mơ hồ.
+//
+// Trả ok=false CHỈ khi đọc lỗi, để match lùi về đường cũ thay vì bỏ bằng
+// chứng. Không hàng nào có mã thì là mồ côi có lý do, không lùi.
+func (e *Engine) matchTrace(in UsagePayload) (matchResult, bool) {
+	rows, err := e.DB.SQL().Query(`
+		SELECT request_id FROM requests
+		 WHERE trace_id = ? AND key_id = ? AND kind = 'chat' AND started_at >= ? LIMIT 2`,
+		in.TraceID, in.APIKey, e.Epoch)
+	if err != nil {
+		logf("tìm request theo mã gốc %s: %v", in.TraceID, err)
+		return matchResult{}, false
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan == nil {
+			ids = append(ids, id)
+		}
+	}
+	errRows := rows.Err()
+	rows.Close()
+	if errRows != nil {
+		logf("duyệt request theo mã gốc %s: %v", in.TraceID, errRows)
+		return matchResult{}, false
+	}
+	switch len(ids) {
+	case 0:
+		return matchResult{Reason: orphanUnknownTrace}, true
+	case 1:
+		return matchResult{RequestID: ids[0], Method: matchTraceID, Candidates: 1}, true
+	}
+	return matchResult{Candidates: len(ids), Reason: orphanAmbiguous}, true
+}
+
+// writeTrace ghi hai trường máy chủ v7.3.17 gửi kèm bản ghi. Bản ghi của máy
+// chủ cũ không có gì để ghi. Lỗi chỉ vào log: đây là bằng chứng.
+func (e *Engine) writeTrace(attemptID int64, in UsagePayload) {
+	if in.TraceID == "" && in.ResponseModel == "" {
+		return
+	}
+	if _, err := e.DB.SQL().Exec(`
+		INSERT INTO attempt_traces (attempt_id, trace_id, response_model)
+		VALUES (?,?,?) ON CONFLICT (attempt_id) DO NOTHING`,
+		attemptID, in.TraceID, in.ResponseModel); err != nil {
+		logf("ghi mã gốc của lượt %d: %v", attemptID, err)
+	}
+}
+
+// đãChốt nói request đã chốt chưa. Lỗi đọc coi như chưa: cờ này chỉ là bằng
+// chứng.
+func (e *Engine) đãChốt(requestID string) bool {
+	var chốt int
+	if err := e.DB.SQL().QueryRow(
+		`SELECT finalized_at IS NOT NULL FROM requests WHERE request_id = ?`, requestID).
+		Scan(&chốt); err != nil {
+		return false
+	}
+	return chốt != 0
 }
 
 // đãCóLượtThànhCông nói request này đã có lượt gọi thành công nào trên credential
@@ -215,8 +362,11 @@ func (e *Engine) đãCóLượtThànhCông(requestID, authID string) bool {
 	return có != 0
 }
 
+// writeAttempt ghi hàng lượt gọi, và trả mã hàng cùng cờ "vừa ghi mới". Máy
+// chủ phát lại cùng một bản ghi là chuyện thường; lúc ấy cờ là false và mã là
+// của hàng đã có.
 func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
-	requestedAt int64, method string) error {
+	requestedAt int64, method string) (int64, bool, error) {
 	failed := 0
 	if in.Failed {
 		failed = 1
@@ -225,7 +375,7 @@ func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
 	if requestID != "" {
 		reqID = requestID
 	}
-	_, err := e.DB.SQL().Exec(`
+	res, err := e.DB.SQL().Exec(`
 		INSERT INTO attempts (request_id, attempt_key, key_id, auth_id, provider,
 			executor_type, model, alias, failed, failure_status, failure_body,
 			input, output, reasoning, cached, cache_read, cache_creation, total,
@@ -240,9 +390,50 @@ func (e *Engine) writeAttempt(in UsagePayload, requestID, attemptKey string,
 		in.Detail.TotalTokens,
 		requestedAt, in.Latency/1_000_000, in.TTFT/1_000_000, method, store.Now())
 	if err != nil {
-		return fmt.Errorf("ghi hàng lượt gọi: %w", err)
+		return 0, false, fmt.Errorf("ghi hàng lượt gọi: %w", err)
 	}
-	return nil
+	n, _ := res.RowsAffected()
+	var id int64
+	if errID := e.DB.SQL().QueryRow(`
+		SELECT id FROM attempts WHERE key_id = ? AND auth_id = ? AND requested_at = ?`,
+		in.APIKey, in.AuthID, requestedAt).Scan(&id); errID != nil {
+		return 0, false, fmt.Errorf("đọc mã hàng lượt gọi: %w", errID)
+	}
+	return id, n > 0, nil
+}
+
+// writeLink ghi bằng chứng ghép của một lượt gọi vừa tới. Lỗi chỉ được ghi
+// log: đây là bằng chứng, không được làm hỏng đường ghi lượt gọi.
+func (e *Engine) writeLink(attemptID int64, in UsagePayload, kq matchResult, late bool) {
+	muộn := 0
+	if late {
+		muộn = 1
+	}
+	if _, err := e.DB.SQL().Exec(`
+		INSERT INTO attempt_links (attempt_id, session_id, parent_session_id,
+			candidates, orphan_reason, late, updated_at)
+		VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT (attempt_id) DO UPDATE SET
+			candidates = excluded.candidates, orphan_reason = excluded.orphan_reason,
+			late = excluded.late, updated_at = excluded.updated_at`,
+		attemptID, in.SessionID, in.ParentSessionID, kq.Candidates, kq.Reason,
+		muộn, store.Now()); err != nil {
+		logf("ghi bằng chứng ghép của lượt %d: %v", attemptID, err)
+	}
+}
+
+// markLink đổi trạng thái ghép của một lượt gọi đã có, giữ nguyên định danh
+// phiên đã ghi. Hàng ghi trước khi có bảng này thì được thêm mới.
+func (e *Engine) markLink(attemptID int64, candidates int, reason string) {
+	if _, err := e.DB.SQL().Exec(`
+		INSERT INTO attempt_links (attempt_id, candidates, orphan_reason, updated_at)
+		VALUES (?,?,?,?)
+		ON CONFLICT (attempt_id) DO UPDATE SET
+			candidates = excluded.candidates, orphan_reason = excluded.orphan_reason,
+			updated_at = excluded.updated_at`,
+		attemptID, candidates, reason, store.Now()); err != nil {
+		logf("ghi bằng chứng ghép của lượt %d: %v", attemptID, err)
+	}
 }
 
 // claimWindow là biên độ cho phép khi một request vừa chốt đi nhận lượt gọi mồ
@@ -267,66 +458,192 @@ const claimWindow int64 = 2000
 // Chỉ nhận lượt MỒ CÔI. Một lượt đã ghép cho request khác không bị giật lại:
 // nếu phép ghép kia sai thì nó sai từ đường khác, và giật qua giật lại giữa hai
 // request là cách chắc chắn nhất để không ai tin được con số nào.
+//
+// CHỈ NHẬN KHI ĐÚNG MỘT ỨNG VIÊN, và chỉ lượt THÀNH CÔNG. Bản trước lấy lượt
+// gần mốc chốt nhất mà không hỏi còn ứng viên nào khác. Đo ngày 2026-09-25 trên
+// 4.110 lần nhận: 329 lần có một lượt khác gần mốc chốt hơn lượt đã nhận, tức
+// ghép chéo giữa các request song song trên cùng key và credential; ước lượng
+// 195 lần ngay lúc chốt đã có từ hai lượt mồ côi trong cửa sổ. Mơ hồ thì để mồ
+// côi và ghi rõ số ứng viên. Cả 4.110 lần đều là lượt thành công của request
+// thành công: mốc kết thúc của một lượt HỎNG không gắn với lúc request chốt.
 func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 	if e.DB == nil || keyID == "" || authID == "" || at <= 0 {
 		return
 	}
-	// Dựng lại bản ghi ngay trong lúc quét: Detail là struct ẩn danh của
-	// UsagePayload nên không khai riêng được một biến cùng kiểu.
-	var (
-		id         int64
-		attemptKey string
-		failed     int
-		in         UsagePayload
-	)
-	err := e.DB.SQL().QueryRow(`
-		SELECT id, attempt_key, failed, COALESCE(model, ''), COALESCE(provider, ''),
-		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
-		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
-		       COALESCE(total, 0)
-		  FROM attempts
+	// Lượt mồ côi MANG mã gốc thì đã được mã ấy nói là không thuộc request nào
+	// của plugin, nên không nhận nó bằng mốc thời gian.
+	ids, err := e.attemptIDs(`
+		SELECT id FROM attempts
 		 WHERE request_id IS NULL AND key_id = ? AND auth_id = ?
-		   AND latency_ms > 0
+		   AND failed = 0 AND latency_ms > 0
 		   AND ABS(requested_at + latency_ms - ?) <= ?
-		 ORDER BY ABS(requested_at + latency_ms - ?) LIMIT 1`,
-		keyID, authID, at, claimWindow, at).
-		Scan(&id, &attemptKey, &failed, &in.Model, &in.Provider,
-			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
-			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
-			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
+		   AND NOT EXISTS (SELECT 1 FROM attempt_traces t
+		                    WHERE t.attempt_id = attempts.id AND t.trace_id <> '')`,
+		keyID, authID, at, claimWindow)
 	if err != nil {
 		logf("tìm lượt gọi mồ côi của %s: %v", requestID, err)
 		return
 	}
+	if len(ids) == 0 {
+		return
+	}
+	if len(ids) > 1 {
+		for _, id := range ids {
+			e.markLink(id, len(ids), orphanAmbiguous)
+		}
+		return
+	}
+	id := ids[0]
+	in, attemptKey, err := e.loadAttempt(id)
+	if err != nil {
+		logf("đọc lượt gọi mồ côi %d của %s: %v", id, requestID, err)
+		return
+	}
 
-	if _, errUp := e.DB.SQL().Exec(`
+	res, errUp := e.DB.SQL().Exec(`
 		UPDATE attempts SET request_id = ?, match_method = 'finalize_latency'
-		 WHERE id = ? AND request_id IS NULL`, requestID, id); errUp != nil {
+		 WHERE id = ? AND request_id IS NULL`, requestID, id)
+	if errUp != nil {
 		logf("nhận lượt gọi %d về %s: %v", id, requestID, errUp)
 		return
 	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		// Đường nhận ngược đã nhận nó trước một nhịp.
+		return
+	}
+	e.markLink(id, 1, "")
 
 	// Đối chiếu như đường thường. Bản ghi dựng lại từ chính hàng vừa nhận, vì
 	// bản gốc đã đi qua từ lúc báo cáo tới; reconcileAttempt tự dựng hình dạng
 	// token từ nó.
-	in.APIKey, in.AuthID, in.Failed = keyID, authID, failed != 0
 	if errRec := e.reconcileAttempt(in, requestID, attemptKey, 0); errRec != nil {
 		logf("đối chiếu lượt gọi vừa nhận %s: %v", requestID, errRec)
 	}
 }
 
+// loadAttempt dựng lại bản ghi mức dùng từ một hàng lượt gọi đã lưu, cho các
+// đường đối chiếu chạy SAU lúc bản ghi gốc đã đi qua. Detail là struct ẩn danh
+// của UsagePayload nên không khai riêng được một biến cùng kiểu.
+func (e *Engine) loadAttempt(id int64) (UsagePayload, string, error) {
+	var (
+		in         UsagePayload
+		attemptKey string
+		failed     int
+	)
+	err := e.DB.SQL().QueryRow(`
+		SELECT attempt_key, failed, key_id, auth_id, COALESCE(model, ''), COALESCE(alias, ''),
+		       COALESCE(provider, ''),
+		       COALESCE(input, 0), COALESCE(output, 0), COALESCE(reasoning, 0),
+		       COALESCE(cached, 0), COALESCE(cache_read, 0), COALESCE(cache_creation, 0),
+		       COALESCE(total, 0)
+		  FROM attempts WHERE id = ?`, id).
+		Scan(&attemptKey, &failed, &in.APIKey, &in.AuthID, &in.Model, &in.Alias, &in.Provider,
+			&in.Detail.InputTokens, &in.Detail.OutputTokens, &in.Detail.ReasoningTokens,
+			&in.Detail.CachedTokens, &in.Detail.CacheReadTokens,
+			&in.Detail.CacheCreationTokens, &in.Detail.TotalTokens)
+	in.Failed = failed != 0
+	return in, attemptKey, err
+}
+
+// claimLate là chiều NGƯỢC của claimOrphanAttempt: request đã chốt TRƯỚC khi
+// bản ghi của nó tới, nên lúc chốt không có gì để nhận, còn lúc bản ghi tới
+// thì match chỉ thấy các request cùng credential mở gần nhau và để mồ côi.
+//
+// Đo ngày 2026-09-25 trên 796 lượt thành công mồ côi: 592 lượt có đúng một
+// request chốt khớp mốc kết thúc mà chưa có lượt thành công nào, và bản ghi tới
+// SAU lúc chốt. 95 lượt nữa tới trước lúc chốt nhưng câu INSERT commit sau phép
+// nhận lúc chốt, vì cả hai tranh một khoá ghi. Chạy ngay sau INSERT nên hai
+// phía khép kín: bên nào tới sau cũng thấy bên kia.
+//
+// Cùng luật với claimOrphanAttempt: đúng một ứng viên thì nhận, từ hai trở lên
+// thì trả lý do mơ hồ kèm số ứng viên. Trả false khi không có ứng viên nào, để
+// lý do của match giữ nguyên.
+func (e *Engine) claimLate(attemptID int64, in UsagePayload, requestedAt int64) (matchResult, bool) {
+	latency := in.Latency / 1_000_000
+	if in.AuthID == "" || latency <= 0 || requestedAt <= 0 {
+		return matchResult{}, false
+	}
+	end := requestedAt + latency
+	rows, err := e.DB.SQL().Query(`
+		SELECT r.request_id FROM requests r
+		 WHERE r.key_id = ? AND r.kind = 'chat'
+		   AND r.started_at BETWEEN ? AND ?
+		   AND r.selected_auth_id = ?
+		   AND r.finalized_at BETWEEN ? AND ?
+		   AND NOT EXISTS (SELECT 1 FROM attempts a
+		                    WHERE a.request_id = r.request_id
+		                      AND a.auth_id = ? AND a.failed = 0)`,
+		in.APIKey, requestedAt-lateLookback, requestedAt+matchWindow, in.AuthID,
+		end-claimWindow, end+claimWindow, in.AuthID)
+	if err != nil {
+		logf("tìm request đã chốt cho lượt gọi %d: %v", attemptID, err)
+		return matchResult{}, false
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan == nil {
+			ids = append(ids, id)
+		}
+	}
+	errRows := rows.Err()
+	rows.Close()
+	if errRows != nil {
+		logf("duyệt request đã chốt cho lượt gọi %d: %v", attemptID, errRows)
+		return matchResult{}, false
+	}
+
+	switch len(ids) {
+	case 0:
+		return matchResult{}, false
+	case 1:
+		res, errUp := e.DB.SQL().Exec(`
+			UPDATE attempts SET request_id = ?, match_method = 'late_latency'
+			 WHERE id = ? AND request_id IS NULL`, ids[0], attemptID)
+		if errUp != nil {
+			logf("nhận ngược lượt gọi %d về %s: %v", attemptID, ids[0], errUp)
+			return matchResult{}, false
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return matchResult{}, false
+		}
+		return matchResult{RequestID: ids[0], Method: "late_latency", Candidates: 1}, true
+	}
+	return matchResult{Candidates: len(ids), Reason: orphanAmbiguous}, true
+}
+
+// attemptIDs chạy một câu hỏi trả cột id của attempts và đóng con trỏ trước
+// khi trả, để bên gọi ghi tiếp mà không giữ một con trỏ đọc đang mở.
+func (e *Engine) attemptIDs(query string, args ...any) ([]int64, error) {
+	rows, err := e.DB.SQL().Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if errScan := rows.Scan(&id); errScan != nil {
+			return nil, errScan
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // reconcileAttempt quyết định làm gì với một lượt gọi đã ghép được.
 func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string, requestedAt int64) error {
-	format, provider := e.formatAndProviderOf(requestID)
-	shape := shapeOf(in, format, provider)
-	realOutput := in.Detail.OutputTokens > tokens.PlaceholderOutput
+	result, ratio := e.reconcileUpstream(in, requestID)
+	shape, realOutput := result.Shape, result.RealOutput
 
 	if !in.Failed {
-		// Lượt thành công: chính là lượt đã phục vụ, hoặc rất gần nó. Chỉ đối
-		// chiếu và ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
+		// Lượt thành công mà request đã HOÀN NGUYÊN: nhà cung cấp đã xử lý nó
+		// nhưng không chữ nào tới người dùng. Xem settleConsumed.
+		if e.servedKind(requestID) == money.KindReleased && declaredInput(in) > 0 {
+			return e.settleConsumed(in, requestID, result, ratio, "usage")
+		}
+		// Còn lại là chính lượt đã phục vụ, hoặc rất gần nó. Chỉ đối chiếu và
+		// ghi độ lệch, TUYỆT ĐỐI không đụng tiền.
 		return e.noteDivergence(in, requestID, attemptKey, shape)
 	}
 	if !realOutput {
@@ -354,7 +671,8 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 	if err != nil {
 		return err
 	}
-	resolved, errPrice := pricing.Resolve(e.DB, in.Model)
+	model := attemptModel(in)
+	resolved, errPrice := pricing.Resolve(e.DB, model)
 	if errPrice != nil {
 		// Không biết giá thì không thu, và nói rõ ra thay vì thu bừa.
 		return nil
@@ -367,14 +685,115 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 			AttemptKey: attemptKey,
 			Kind:       money.KindInterrupted,
 			KeyID:      key, UserID: user,
-			Model: in.Model, AuthID: in.AuthID, Provider: in.Provider,
-			Shape: shape, TokenSource: string(tokens.SourceUpstream),
+			Model: model, AuthID: in.AuthID, Provider: in.Provider,
+			Shape: shape, TokenSource: string(result.Source), TokenNote: result.Note,
 			Price: resolved, Multiplier: multiplier,
+			TokenRatio: pricing.TokenRatio{
+				Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
+			},
 			OverflowToWallet: overflow,
 			SettledBy:        "usage",
 		})
 		return err
 	})
+}
+
+// noteConsumed là ghi chú hằng của dòng consumed_no_output, để đếm được.
+const noteConsumed = "nhà cung cấp đã xử lý lượt gọi nhưng không chữ nào tới người dùng; chỉ thu chiều vào theo lời khai"
+
+// settleConsumed chốt CHIỀU VÀO của một lượt gọi mà nhà cung cấp đã xử lý
+// nhưng không chữ nào tới người dùng.
+//
+// Chính sách đã chốt ngày 2026-09-25: có lượt gọi THÀNH CÔNG và host khai token
+// vào thì thu chiều vào, kể cả phần đệm, theo đúng lời khai; phần ra không thu.
+// Upstream từ chối (lượt gọi hỏng, host khai 0 token) vẫn hoàn nguyên như cũ,
+// vì nhà cung cấp không xử lý gì và người dùng không nhận gì. Đo lúc thêm: trên
+// 1.328 dòng hoàn nguyên, 1.089 dòng chỉ có lượt gọi hỏng với 0 token, 244 dòng
+// không có lượt gọi nào, và 20 dòng có lượt gọi thành công, 19 trong đó host
+// khai token (ví dụ 122.464 token vào cho request 3f4496b5).
+//
+// Dòng hoàn nguyên giữ nguyên: nó đã trả phần giữ chỗ. Dòng này là dòng thứ
+// hai, khoá AttemptKeyConsumed, và trừ thẳng như dòng của lượt bị ngắt.
+func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens.Result,
+	ratio tokens.Ratios, by string) error {
+	shape := result.Shape
+	shape.Output, shape.Reasoning, shape.Unclassified = 0, 0, 0
+	shape.Total = shape.UncachedInput + shape.CacheRead + shape.CacheWrite
+	if shape.Total <= 0 {
+		return nil
+	}
+	key, user, overflow, err := e.ownerOf(requestID)
+	if err != nil {
+		return err
+	}
+	model := attemptModel(in)
+	resolved, errPrice := pricing.Resolve(e.DB, model)
+	if errPrice != nil {
+		// Không biết giá thì không thu, như lượt bị ngắt.
+		return nil
+	}
+	multiplier := pricing.EffectiveMultiplier(e.DB, in.Provider, in.AuthID, key)
+	note := noteConsumed
+	if result.Note != "" {
+		note += "; " + result.Note
+	}
+	return e.DB.Tx(func(tx *sql.Tx) error {
+		_, err := money.Settle(tx, e.Ledger, money.SettleInput{
+			RequestID:  requestID,
+			AttemptKey: money.AttemptKeyConsumed,
+			Kind:       money.KindConsumedNoOutput,
+			KeyID:      key, UserID: user,
+			Model: model, AuthID: in.AuthID, Provider: in.Provider,
+			Shape: shape, TokenSource: string(result.Source), TokenNote: note,
+			Price: resolved, Multiplier: multiplier,
+			TokenRatio: pricing.TokenRatio{
+				Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
+			},
+			OverflowToWallet: overflow,
+			SettledBy:        by,
+		})
+		return err
+	})
+}
+
+// consumeLinked chạy khi một request vừa HOÀN NGUYÊN, lúc chốt hoặc lúc khởi
+// động: nếu nó đã có lượt gọi thành công mà host khai token vào thì chốt chiều
+// vào của lượt ấy. Lượt tới sau lúc này thì reconcileAttempt tự lo.
+func (e *Engine) consumeLinked(requestID, by string) {
+	ids, err := e.attemptIDs(`
+		SELECT id FROM attempts
+		 WHERE request_id = ? AND failed = 0 AND `+attemptHasInput+`
+		 ORDER BY id LIMIT 1`, requestID)
+	if err != nil || len(ids) == 0 {
+		if err != nil {
+			logf("tìm lượt gọi đã xử lý của %s: %v", requestID, err)
+		}
+		return
+	}
+	in, _, err := e.loadAttempt(ids[0])
+	if err != nil {
+		logf("đọc lượt gọi %d của %s: %v", ids[0], requestID, err)
+		return
+	}
+	result, ratio := e.reconcileUpstream(in, requestID)
+	if err := e.settleConsumed(in, requestID, result, ratio, by); err != nil {
+		logf("chốt chiều vào đã xử lý của %s: %v", requestID, err)
+	}
+}
+
+// servedKind đọc loại của dòng chốt chính của request, rỗng khi chưa chốt.
+func (e *Engine) servedKind(requestID string) string {
+	var kind string
+	_ = e.DB.SQL().QueryRow(`
+		SELECT kind FROM settlements WHERE request_id = ? AND attempt_key = ?`,
+		requestID, money.AttemptKeyServed).Scan(&kind)
+	return kind
+}
+
+// declaredInput là tổng token vào host khai trong bản ghi, kể cả phần đệm.
+func declaredInput(in UsagePayload) int64 {
+	return in.Detail.InputTokens + max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens) +
+		in.Detail.CacheCreationTokens
 }
 
 // noteDivergence ghi độ lệch giữa lời khai của máy chủ và con số đã chốt.
@@ -436,64 +855,76 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 	return keyID, userID, key.OverflowToWallet, nil
 }
 
-// formatAndProviderOf đọc định dạng trình khách VÀ nhà cung cấp của một
-// request.
+// reconcileUpstream dựng hình dạng token từ lời khai của máy chủ, qua ĐÚNG
+// tokens.Reconcile mà đường phản hồi dùng: cùng phép chọn quy ước, cùng trọng
+// tài theo tổng, cùng phép kiểm chéo và cùng đường bù khi thiếu lời khai.
 //
-// Nhà cung cấp quan trọng hơn định dạng: nó quyết định quy ước phần đệm, xem
-// tokens.ConventionOf. Đọc cả hai trong một lượt hỏi vì đường này chạy cho mỗi
-// bản ghi mức dùng.
+// Bản trước gọi thẳng Classify, tức một pipeline thứ hai không có trọng tài và
+// không có phép bù nào, trên chính đường chốt tiền của lượt hỏng mà đã trả
+// chữ. Ba công thức nằm ở ba nơi là thứ từng làm cùng một request cho hai con
+// số lệch nhau tới mười tám triệu token. Và trước nữa, một bản dựng Usage mà
+// không đặt hai cờ quy ước đã bỏ sạch phần đệm cùng phần suy luận: đo trên
+// 1.444 lượt ghép được, 58.619.146 trong 180.759.093 token, tức 32,43 phần
+// trăm.
 //
-// Lỗi đọc và request không tìm thấy đều trả chuỗi rỗng: thiếu thông tin chỉ làm
-// quy ước lùi về mức không biết, đúng như trước, chứ không làm hỏng lượt ghi
-// bằng chứng.
-func (e *Engine) formatAndProviderOf(requestID string) (string, string) {
-	if requestID == "" {
-		return "", ""
+// Bản ghi này là SỐ THÔ của upstream, chưa qua translator, nên quy ước đi theo
+// nhà cung cấp chứ không theo định dạng trình khách: xem
+// tokens.ConventionOfUpstream. Và là nhà cung cấp GHI TRONG CHÍNH BẢN GHI, không
+// phải cột auth_provider của request: cột ấy là credential được chọn đầu tiên,
+// còn khi lượt đầu hỏng thì bản ghi thành công đến từ credential khác. Đo ngày
+// 2026-09-25: 34 trên 20.303 lượt gọi có số liệu mang nhà cung cấp khác dòng
+// request, và cả 34 khác NHÓM quy ước (request ghi claude, lượt phục vụ là ai
+// box), tức đọc theo request là cộng phần đệm hai lần. Cột provider có mặt ở
+// 28.479 trên 28.479 lượt gọi.
+//
+// Thước về thân request đọc từ dòng request. Số ký tự đã phục vụ thì KHÔNG
+// truyền: nó thuộc luồng đã chốt, không thuộc riêng lượt gọi này, nên phép
+// kiểm chéo chiều ra không có thước ở đây. Không đọc được dòng request thì các
+// thước bằng 0 và Reconcile chỉ còn phân loại lời khai, đúng như trước.
+func (e *Engine) reconcileUpstream(in UsagePayload, requestID string) (tokens.Result, tokens.Ratios) {
+	var (
+		format, model                   string
+		reqChars, reqBytes, imageTokens int64
+		hasCacheControl                 bool
+	)
+	if requestID != "" {
+		_ = e.DB.SQL().QueryRow(`
+			SELECT r.source_format, r.model_resolved, r.request_chars, r.request_bytes,
+			       r.has_cache_control, COALESCE(a.image_tokens, 0)
+			  FROM requests r LEFT JOIN request_attachments a ON a.request_id = r.request_id
+			 WHERE r.request_id = ?`, requestID).
+			Scan(&format, &model, &reqChars, &reqBytes, &hasCacheControl, &imageTokens)
 	}
-	var format, provider string
-	if err := e.DB.SQL().QueryRow(
-		`SELECT source_format, COALESCE(auth_provider, '')
-		   FROM requests WHERE request_id = ?`, requestID).
-		Scan(&format, &provider); err != nil {
-		return "", ""
-	}
-	return format, provider
+	ratio := tokens.RatioFor(format, model)
+	return tokens.Reconcile(tokens.ReconcileInput{
+		Usage:           usageOf(in),
+		RequestChars:    reqChars,
+		RequestBytes:    reqBytes,
+		HasCacheControl: hasCacheControl,
+		ImageTokens:     imageTokens,
+		SourceFormat:    format,
+		Provider:        in.Provider,
+		Upstream:        true,
+		Ratio:           ratio,
+	}), ratio
 }
 
-// shapeOf dựng hình dạng token từ lời khai của máy chủ.
-//
-// Đi qua đúng bộ phân loại mà đường sống dùng, không có công thức thứ hai. Ba
-// công thức nằm ở ba nơi chính là thứ làm cùng một request cho hai con số lệch
-// nhau tới mười tám triệu token trên toàn bộ lưu lượng đo được.
-//
-// PHẢI truyền quy ước vào. Bản trước dựng Usage mà không đặt hai cờ quy ước và
-// truyền định dạng rỗng, nên ConventionOf trả "không biết", Classify rơi vào
-// nhánh mặc định, và nhánh ấy BỎ SẠCH phần đệm cùng phần suy luận. Đo trên
-// 1.444 lượt ghép được: 58.619.146 trong 180.759.093 token bị bỏ, tức 32,43
-// phần trăm. Nó làm hỏng cột độ lệch, và nó nằm luôn trên đường tiền thật của
-// các lượt bị ngắt.
+// usageOf chép bản ghi của máy chủ sang bộ số gom được.
 //
 // Hai cờ suy từ TÊN TRƯỜNG máy chủ đã điền, không từ phép so số: máy chủ giữ
 // riêng ba cột cho ba tên trường của ba lối khai, nên một cột khác 0 là bằng
-// chứng nhà cung cấp dùng đúng lối ấy. Số 0 thì chưa nói được gì, và lúc đó
-// định dạng trình khách mới lên tiếng.
-func shapeOf(in UsagePayload, sourceFormat, provider string) tokens.Shape {
-	raw := tokens.Raw{
-		Input:      in.Detail.InputTokens,
-		Output:     in.Detail.OutputTokens,
-		Reasoning:  in.Detail.ReasoningTokens,
-		CacheRead:  max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens),
-		CacheWrite: in.Detail.CacheCreationTokens,
-		Total:      in.Detail.TotalTokens,
+// chứng nhà cung cấp dùng đúng lối ấy. Chúng chỉ lên tiếng khi nhà cung cấp lạ.
+func usageOf(in UsagePayload) tokens.Usage {
+	d := in.Detail
+	cacheRead := max64(d.CacheReadTokens, d.CachedTokens)
+	return tokens.Usage{
+		Input: d.InputTokens, Output: d.OutputTokens, Reasoning: d.ReasoningTokens,
+		CacheRead: cacheRead, CacheWrite: d.CacheCreationTokens, Total: d.TotalTokens,
+		HaveInput:   d.InputTokens > 0 || cacheRead > 0 || d.CacheCreationTokens > 0,
+		HaveOutput:  d.OutputTokens > 0,
+		SawSeparate: d.CacheReadTokens > 0 || d.CacheCreationTokens > 0,
+		SawSubset:   d.CachedTokens > 0,
 	}
-	usage := tokens.Usage{
-		Input: raw.Input, Output: raw.Output, Reasoning: raw.Reasoning,
-		CacheRead: raw.CacheRead, CacheWrite: raw.CacheWrite, Total: raw.Total,
-		HaveInput: raw.Input > 0, HaveOutput: raw.Output > 0,
-		SawSeparate: in.Detail.CacheReadTokens > 0 || in.Detail.CacheCreationTokens > 0,
-		SawSubset:   in.Detail.CachedTokens > 0,
-	}
-	return tokens.Classify(raw, tokens.ConventionOf(usage, sourceFormat, provider))
 }
 
 func max64(a, b int64) int64 {

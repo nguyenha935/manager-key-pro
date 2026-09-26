@@ -4,8 +4,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -28,7 +31,19 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, errList := keys.ByUser(s.db, who.User.ID)
+	// PHÂN TRANG THEO CON TRỎ, kể cả ở nhánh của một người.
+	//
+	// Trước bản này tuyến này đọc MỌI key của người dùng trong một câu, không
+	// trần: một người giữ nhiều key thì trang chủ tải hết rồi dựng hết. Con trỏ
+	// đi theo giá trị nên một key mới sinh ra giữa hai lần bấm không làm bỏ hàng.
+	list, tiếp, errList := keys.Page(s.db, keys.PageOpt{
+		UserID: who.User.ID,
+		Limit:  limitOf(r, 50, 200),
+		Cursor: keys.Cursor{
+			CreatedAt: mốcOf(r, "cursor_at"),
+			ID:        strings.TrimSpace(r.URL.Query().Get("cursor_id")),
+		},
+	})
 	if errList != nil {
 		fail(w, errList)
 		return
@@ -40,15 +55,23 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 		StateTone string `json:"state_tone"`
 		PlanCount int    `json:"plan_count"`
 	}
+	// Đường CHỈ ĐỌC cho cả danh sách. Vòng BuildView cũ mở hai giao dịch ghi
+	// mỗi key, trên một trang mà người dùng chỉ xem; lý do đầy đủ ở
+	// plans.ReadViews.
+	facts := make([]plans.KeyFacts, 0, len(list))
+	for _, k := range list {
+		facts = append(facts, plans.KeyFacts{
+			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
+		})
+	}
+	views, errViews := plans.ReadViews(s.db, facts, now)
+	if errViews != nil {
+		fail(w, errViews)
+		return
+	}
 	out := make([]item, 0, len(list))
 	for _, k := range list {
-		view, errView := plans.BuildView(s.db, plans.KeyFacts{
-			ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt,
-		}, now)
-		if errView != nil {
-			fail(w, errView)
-			return
-		}
+		view := views[k.ID]
 		out = append(out, item{
 			keyRow:    keyRow{Key: k, Masked: k.Masked()},
 			State:     view.State,
@@ -56,7 +79,11 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 			PlanCount: len(view.Plans),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
+	kq := map[string]any{"keys": out}
+	if !tiếp.Empty() {
+		kq["next_cursor"] = tiếp
+	}
+	writeJSON(w, http.StatusOK, kq)
 }
 
 func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +301,8 @@ func (s *Server) mePackageRemove(w http.ResponseWriter, r *http.Request) {
 // --------------------------------------------------------------- quầy bán
 
 func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireUser(w, r); !ok {
+	who, ok := s.requireUser(w, r)
+	if !ok {
 		return
 	}
 	// Chỉ gói đang bày: gói đã ẩn là gói người vận hành gỡ khỏi quầy, và người
@@ -291,7 +319,21 @@ func (s *Server) mePackages(w http.ResponseWriter, r *http.Request) {
 			fail(w, errWindows)
 			return
 		}
-		out = append(out, packageViewOf(p, windows))
+		creds, errCreds := plans.ListCredentials(s.db, p.ID)
+		if errCreds != nil {
+			fail(w, errCreds)
+			return
+		}
+		view := packageViewOf(p, windows, creds)
+		if errSell := plans.CanSell(s.db, p, who.User.ID, store.Now()); errSell == nil {
+			view.CanBuy = true
+		} else if errors.Is(errSell, plans.ErrNotForSale) {
+			view.BlockReason = errSell.Error()
+		} else {
+			fail(w, errSell)
+			return
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
 }
@@ -309,6 +351,45 @@ type packageView struct {
 	DurationDays int64        `json:"duration_days"`
 	RPM          int          `json:"rpm"`
 	Windows      []windowView `json:"windows"`
+	Credentials  []credView   `json:"credentials"`
+	// CanBuy và BlockReason để quầy không mời bấm một nút chắc chắn bị từ
+	// chối. Tính cho ĐÚNG người đang xem, vì "hết lượt" là chuyện của từng
+	// người chứ không của gói.
+	CanBuy      bool   `json:"can_buy"`
+	BlockReason string `json:"block_reason,omitempty"`
+}
+
+// credView là lời khai cho NGƯỜI MUA về phần credential của một gói, gom theo
+// nhà cung cấp, và nó cố ý KHÔNG mang mã credential.
+//
+// Vì sao phải cắt, chứ không chỉ là gọn hơn: mã của credential dạng OAuth là
+// tên tệp đăng nhập, và tên tệp đó chứa địa chỉ email của tài khoản
+// ("codex-…-a@gmail.com-free.json"). Quầy bán là trang của người mua, nên trả
+// mã sang là trả email của tài khoản bên thứ ba cho người ngoài. Người mua cần
+// biết gói mở tới nhà cung cấp nào và trần bao nhiêu; họ không cần biết là tài
+// khoản nào, và không được biết.
+type credView struct {
+	Provider string        `json:"provider"`
+	Whole    bool          `json:"whole_provider"`
+	Count    int           `json:"count"`
+	Caps     []credCapView `json:"caps"`
+}
+
+// credCapView là một trần của gói trên credential, dưới tên trường mà trang
+// đọc. Gửi số thô kèm nhãn, đúng khuôn windowView, để trang định dạng bằng
+// cùng bộ hàm chứ không có phép định dạng thứ hai.
+type credCapView struct {
+	Dimension   string `json:"dimension"`
+	UnitLabel   string `json:"unit_label"`
+	CapAmount   int64  `json:"cap_amount"`
+	WindowHours int64  `json:"window_hours"`
+	PeriodLabel string `json:"period_label"`
+	// Shared nói trần này đếm CHUNG với mọi người mua khác của cùng gói.
+	//
+	// Phải nói ra: một trần 100 triệu token của riêng mình và một trần 100
+	// triệu chia với người khác là hai món hàng khác nhau, và con số trên màn
+	// hình giống nhau tới từng chữ số.
+	Shared bool `json:"shared"`
 }
 
 // windowView là một dòng hạn mức của gói đang bày bán.
@@ -320,7 +401,55 @@ type windowView struct {
 	PeriodLabel string `json:"period_label"`
 }
 
-func packageViewOf(p plans.Package, windows []plans.Window) packageView {
+// credViewsOf gom tập credential của gói theo nhà cung cấp.
+//
+// Trần trùng nhau bị gộp: một gói ghim năm credential cùng một trần thì người
+// mua đọc "5 credential" và MỘT dòng trần, chứ không phải năm dòng giống nhau.
+// Trần khác nhau thì hiện đủ, vì lúc đó chúng là những lời hứa khác nhau.
+func credViewsOf(creds []plans.Credential) []credView {
+	theo := map[string]*credView{}
+	đãCó := map[string]bool{}
+	thứTự := make([]string, 0, len(creds))
+	for _, c := range creds {
+		nhàCC, mã := plans.SplitRef(c.AccountRef)
+		v, có := theo[nhàCC]
+		if !có {
+			v = &credView{Provider: nhàCC}
+			theo[nhàCC] = v
+			thứTự = append(thứTự, nhàCC)
+		}
+		if mã == "" {
+			v.Whole = true
+		} else {
+			v.Count++
+		}
+		// PHẠM VI NẰM TRONG KHOÁ GỘP. Thiếu nó thì một dòng trần riêng và một
+		// dòng trần chung có cùng đại lượng, cùng con số, cùng cửa sổ sẽ gộp
+		// thành MỘT dòng, và người mua đọc lời hứa của dòng bị bỏ.
+		khoá := fmt.Sprintf("%s|%s|%d|%d|%s", nhàCC, c.CapDimension, c.CapAmount,
+			c.CapWindowHours, plans.NormalizeScope(c.CapScope))
+		if đãCó[khoá] {
+			continue
+		}
+		đãCó[khoá] = true
+		v.Caps = append(v.Caps, credCapView{
+			Dimension:   c.CapDimension,
+			UnitLabel:   plans.UnitLabel(c.CapDimension),
+			CapAmount:   c.CapAmount,
+			WindowHours: c.CapWindowHours,
+			PeriodLabel: plans.PeriodLabel(c.CapWindowHours),
+			Shared:      plans.NormalizeScope(c.CapScope) == plans.ScopeShared,
+		})
+	}
+	sort.Strings(thứTự)
+	out := make([]credView, 0, len(thứTự))
+	for _, nhàCC := range thứTự {
+		out = append(out, *theo[nhàCC])
+	}
+	return out
+}
+
+func packageViewOf(p plans.Package, windows []plans.Window, creds []plans.Credential) packageView {
 	lines := make([]windowView, 0, len(windows))
 	for _, window := range windows {
 		lines = append(lines, windowView{
@@ -334,7 +463,8 @@ func packageViewOf(p plans.Package, windows []plans.Window) packageView {
 	return packageView{
 		ID: p.ID, Name: p.Name, Description: p.Description,
 		PriceCredit: p.PriceCredit, DurationDays: p.DurationDays, RPM: p.RPM,
-		Windows: lines,
+		Credentials: credViewsOf(creds),
+		Windows:     lines,
 	}
 }
 
@@ -430,8 +560,15 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		fail(w, errPkg)
 		return
 	}
-	if !pkg.Visible {
-		writeErr(w, http.StatusNotFound, "gói không còn bán")
+	// ĐIỀU KIỆN BÁN, hỏi cho ĐÚNG người này: rời quầy, hết giờ bán, hết suất,
+	// hết lượt của chính họ. Một câu từ chối nói rõ lý do, vì "gói không còn
+	// bán" cho cả bốn ca là buộc người mua đi hỏi người vận hành.
+	if errSell := plans.CanSell(s.db, pkg, who.User.ID, store.Now()); errSell != nil {
+		if errors.Is(errSell, plans.ErrNotForSale) {
+			writeErr(w, http.StatusNotFound, errSell.Error())
+			return
+		}
+		fail(w, errSell)
 		return
 	}
 	windows, errWindows := plans.ListWindows(s.db, pkg.ID)
@@ -471,33 +608,77 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plaintext := ""
+	keyMớiSinh := ""
 	if in.Kind == orderNewKey {
+		// GÓI GIEO TRỌN BỘ PRESET VÀO KEY MỚI, không chỉ model và rpm.
+		//
+		// Mục tiêu Cậu chốt: user không tạo được key, nên gói là nơi đặt sẵn
+		// mọi quyền hạn mà admin vốn cài tay cho từng key. Bản trước chỉ chép
+		// hai trường, nên một gói khai chế độ log hay cách gán credential thì
+		// key sinh ra vẫn mang mặc định của hệ.
 		created, secret, errCreate := keys.Create(s.db, s.secret, keys.CreateInput{
-			ID:            newKeyID(),
-			UserID:        who.User.ID,
-			Name:          keyNameOf(in.Name, pkg.Name),
-			ExpiresAt:     keys.NeverExpires,
-			AllowedModels: pkg.AllowedModels,
-			RPM:           pkg.RPM,
+			ID:               newKeyID(),
+			UserID:           who.User.ID,
+			Name:             keyNameOf(in.Name, pkg.Name),
+			ExpiresAt:        keys.NeverExpires,
+			AllowedModels:    pkg.AllowedModels,
+			RPM:              pkg.RPM,
+			LogMode:          pkg.LogMode,
+			BindingMode:      pkg.BindingMode,
+			BindingStrategy:  pkg.BindingStrategy,
+			OverflowToWallet: pkg.OverflowToWallet,
+			IPAllowlist:      pkg.IPAllowlist,
 		})
 		if errCreate != nil {
 			s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
 			fail(w, fmt.Errorf("sinh key cho đơn hàng: %w", errCreate))
 			return
 		}
-		target, plaintext = created, secret
-		if _, errLink := s.db.SQL().Exec(
-			`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
-			fail(w, fmt.Errorf("nối đơn hàng với key: %w", errLink))
-			return
-		}
+		target, plaintext, keyMớiSinh = created, secret, created.ID
 	}
 
-	group, errAttach := plans.Attach(s.db, attachFor(pkg, windows, target, who.User.ID))
-	if errAttach != nil {
+	// NỐI ĐƠN VÀ GẮN GÓI TRONG MỘT GIAO DỊCH.
+	//
+	// Bản trước để hai việc ở hai giao dịch rời, và nhánh lỗi của phép nối đơn
+	// `return` thẳng mà KHÔNG hoàn tiền: ví đã bị trừ, key đã sinh, không gói
+	// nào gắn, và không dòng nào đọc được để biết chuyện đó đã xảy ra. Gộp lại
+	// thì hoặc cả hai xong, hoặc không việc nào xong.
+	var group plans.Group
+	errGắn := s.db.Tx(func(tx *sql.Tx) error {
+		if keyMớiSinh != "" {
+			if _, errLink := tx.Exec(
+				`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
+				return fmt.Errorf("nối đơn hàng với key: %w", errLink)
+			}
+		}
+		out, errAttach := plans.AttachTx(tx, attachFor(pkg, windows, target, who.User.ID))
+		if errAttach != nil {
+			return fmt.Errorf("gắn gói vào key: %w", errAttach)
+		}
+		group = out
+		return nil
+	})
+	if errGắn != nil {
 		s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
-		fail(w, fmt.Errorf("gắn gói vào key: %w", errAttach))
+		// Và DỌN KEY MỒ CÔI. Một key không có gói nào là một key không gọi
+		// được gì, và nó là thứ bất biến "số key không có dòng hạn mức = 0"
+		// của đợt sau sẽ đếm.
+		if keyMớiSinh != "" {
+			if errDel := keys.Delete(s.db, keyMớiSinh); errDel != nil {
+				log.Printf("[mkp] KHÔNG dọn được key mồ côi %s sau khi đơn %s hỏng: %v",
+					keyMớiSinh, orderID, errDel)
+			}
+		}
+		fail(w, errGắn)
 		return
+	}
+	// HẾT ĐIỀU KIỆN BÁN THÌ GÓI TỰ RỜI QUẦY. Lỗi ở đây không được làm hỏng
+	// lượt mua đã xong: người mua đã trả tiền và đã có gói.
+	if nghỉ, errRetire := plans.RetireIfSoldOut(s.db, pkg.ID, store.Now()); errRetire != nil {
+		log.Printf("[mkp] không kiểm được điều kiện bán của gói %s sau lượt mua: %v",
+			pkg.ID, errRetire)
+	} else if nghỉ {
+		log.Printf("[mkp] gói %s đã hết điều kiện bán, tự rời quầy", pkg.ID)
 	}
 	s.audit(who.User.ID, target.ID, "portal.order.paid", s.clientIP(r))
 
@@ -537,10 +718,16 @@ func attachFor(pkg plans.Package, windows []plans.Window, key keys.Key, userID s
 		validUntil = store.Now() + pkg.DurationDays*24*60*60*1000
 	}
 	return plans.AttachInput{
-		KeyID:         key.ID,
-		UserID:        userID,
-		PackageID:     pkg.ID,
-		QuotaMode:     mode,
+		KeyID:     key.ID,
+		UserID:    userID,
+		PackageID: pkg.ID,
+		QuotaMode: mode,
+		// Gate của gói đi vào GRANT, không vào hàng keys. Một key mang nhiều
+		// gói, nên gieo vào keys là gói sau ghi đè gói trước — và hôm nay đường
+		// mua thêm không áp gì cả, tức gói mua thêm không mang theo quyền model
+		// của chính nó.
+		PkgModels:     pkg.AllowedModels,
+		PkgRPM:        pkg.RPM,
 		GroupPriority: plans.DefaultPriority,
 		ValidUntil:    validUntil,
 		Lines:         lines,

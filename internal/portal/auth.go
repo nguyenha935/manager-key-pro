@@ -382,10 +382,16 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 	// được, và một cái nút chết tệ hơn không có cái nút nào.
 	telegram := strings.TrimSpace(s.setting(settingTelegramBotUsername, "")) != "" &&
 		strings.TrimSpace(s.setting(settingTelegramBotToken, "")) != ""
+	// Nút mở app là một cờ RIÊNG, vì nó cần thêm một thứ nữa: bí mật để bot
+	// báo vé về. Bot có mà bí mật chưa đặt thì cái nút ấy mở được app rồi
+	// đứng đó chờ tới hết hạn, đúng loại nút chết mà câu trên vừa tránh.
+	deepLink := telegram &&
+		strings.TrimSpace(s.setting(settingTelegramLoginSecret, "")) != ""
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open": s.settingBool(settingRegistrationOpen),
 		"require_approval":  s.settingBool(settingRequireApproval),
 		"telegram_enabled":  telegram,
+		"telegram_deeplink": deepLink,
 	})
 }
 
@@ -461,6 +467,19 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.vàoBằngTelegram(w, r, telegramID, fields)
+}
+
+// vàoBằngTelegram đổi một mã Telegram ĐÃ XÁC THỰC thành phiên, và tạo tài khoản
+// khi mã ấy chưa gắn với ai.
+//
+// Tách ra vì có HAI đường tới đây: Login Widget (chữ ký của Telegram) và deep
+// link vào app (bot của người vận hành báo về qua webhook). Hai bản chép của
+// luồng tìm-hoặc-tạo-tài-khoản là hai chỗ để cờ đăng ký và cờ chờ duyệt trôi
+// khỏi nhau.
+//
+// Người gọi PHẢI xác thực trước. Hàm này tin telegramID.
+func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, telegramID int64, fields map[string]string) {
 	user, errUser := account.ByTelegramID(s.db, telegramID)
 	if errUser == nil {
 		if user.Status != account.StatusActive {

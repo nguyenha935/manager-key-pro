@@ -78,6 +78,26 @@ func (h *harness) set(key, value string) {
 func (h *harness) call(c *http.Client, method, path string, body any,
 	headers map[string]string) (int, map[string]any) {
 	h.t.Helper()
+	status, raw := h.callRaw(c, method, path, body, headers)
+	out := map[string]any{}
+	trimmed := bytes.TrimSpace([]byte(raw))
+	if len(trimmed) > 0 && bytes.HasPrefix(trimmed, []byte("{")) {
+		if err := json.Unmarshal(trimmed, &out); err != nil {
+			h.t.Fatalf("đọc JSON của %s %s: %v (%s)", method, path, err, raw)
+		}
+	}
+	return status, out
+}
+
+// callRaw trả THÂN THÔ, không qua bộ đọc JSON.
+//
+// Cần cho phép kiểm chống rò dữ liệu: một chuỗi bị rò nằm được ở bất kỳ đâu
+// trong thân, kể cả trong một trường mà bộ đọc bỏ qua hoặc một trường lồng sâu
+// mà phép kiểm không nghĩ tới. Soi nguyên văn là phép duy nhất không có góc
+// mù.
+func (h *harness) callRaw(c *http.Client, method, path string, body any,
+	headers map[string]string) (int, string) {
+	h.t.Helper()
 	var reader io.Reader
 	if body != nil {
 		raw, errMarshal := json.Marshal(body)
@@ -107,13 +127,7 @@ func (h *harness) call(c *http.Client, method, path string, body any,
 	if errRead != nil {
 		h.t.Fatalf("đọc thân trả lời: %v", errRead)
 	}
-	out := map[string]any{}
-	if len(bytes.TrimSpace(raw)) > 0 && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
-		if err := json.Unmarshal(raw, &out); err != nil {
-			h.t.Fatalf("đọc JSON của %s %s: %v (%s)", method, path, err, raw)
-		}
-	}
-	return resp.StatusCode, out
+	return resp.StatusCode, string(raw)
 }
 
 // register tạo một tài khoản qua chính tuyến công khai, và trả về client đã

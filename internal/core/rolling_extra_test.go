@@ -51,7 +51,7 @@ func TestDungDanKhongPhuThuocVaoLuotLamMoi(t *testing.T) {
 	}
 
 	raw := h.admit("r50", true, `{}`)
-	if string(raw) != "{}" {
+	if đãChặn(raw) {
 		t.Fatalf("không ai làm mới và request bị chặn: %s", raw)
 	}
 	if row := h.requestRow("r50"); row.ErrorCode == string(outcome.CodeQuotaExhausted) {
@@ -83,7 +83,7 @@ func TestCanHanMucTrongCuaSoDangChayThiVanChan(t *testing.T) {
 		t.Fatalf("đẩy dòng về trạng thái cạn: %v", err)
 	}
 
-	if raw := h.admit("r51", true, `{}`); string(raw) == "{}" {
+	if raw := h.admit("r51", true, `{}`); !đãChặn(raw) {
 		t.Fatal("gói cạn trong cửa sổ đang chạy mà request vẫn được cho qua")
 	}
 	if row := h.requestRow("r51"); row.ErrorCode != string(outcome.CodeQuotaExhausted) {
