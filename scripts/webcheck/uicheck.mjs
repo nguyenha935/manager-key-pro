@@ -563,7 +563,8 @@ const motNguon = await page.evaluate(async () => {
       tongLuot: hang.reduce((s, r) => s + micro(r.cells[iTien].innerText), 0), soHang: hang.length,
       kqLuot: hang.map(r => r.cells[iKq].innerText.trim()),
       coVanThu: !!kqRequest && /Vẫn thu/.test(kqRequest.innerText),
-      kqChu: kqRequest ? kqRequest.innerText.split('\n')[0].trim() : '',
+      // Ô giá trị là span ngay sau nhãn; dòng đầu của cả khối là chính nhãn.
+      kqChu: kqRequest ? (kqRequest.querySelector('span') || kqRequest).innerText.split('\n')[0].trim() : '',
       khongBanGhi: /Máy chủ không gửi bản ghi cho lượt gọi này/.test(body.innerText),
       modelChuoi: !!(kv('Model') && kv('Model').querySelector('.mchain .mc-sub svg')),
       nhanHost: host ? host.cells[0].innerText.replace(/\s+/g, ' ') : '',
@@ -1660,7 +1661,9 @@ if (!KEY_THU) {
   /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
    * chốt bỏ: bảng nhà cung cấp 5 phút gần nhất, và dải chọn nhóm. */
   ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
-  ok('có ĐÚNG năm ô tổng', sau.soOThongKe === 5, 'thấy ' + sau.soOThongKe);
+  /* Sáu ô từ 2026-09-26: thêm ô Stream canceled cạnh ô Lỗi, trên cả hai
+   * trang. Dải ô là flex-wrap nên ô thứ sáu tự xuống dòng ở màn hẹp. */
+  ok('có ĐÚNG sáu ô tổng', sau.soOThongKe === 6, 'thấy ' + sau.soOThongKe);
   ok('có bảng theo model', sau.coBangModel);
   ok('bảng theo model có cột lượt gọi, token và chi phí',
      /* So không phân biệt hoa thường: CSS viết hoa tiêu đề bảng, nên
