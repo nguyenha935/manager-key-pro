@@ -113,6 +113,7 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		AuthState string `json:"auth_state"`
 		Requests  int64  `json:"requests"`
 		Failed    int64  `json:"failed"`
+		Canceled  int64  `json:"canceled"`
 		LastUsed  int64  `json:"last_used"`
 	}
 	provRows, errProv := a.DB.SQL().Query(`
@@ -123,6 +124,7 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 			COALESCE(u.status, ''), COALESCE(u.disabled, 0), COALESCE(u.unavailable, 0),
 			COUNT(1),
 			COALESCE(SUM(CASE WHEN v.outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN v.outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 			MAX(v.started_at)
 		  FROM request_view v
 		  LEFT JOIN upstream_accounts u ON u.id = v.selected_auth_id
@@ -141,7 +143,7 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		var disabled, unavailable int
 		if errScan := provRows.Scan(&p.AuthID, &p.Provider, &p.Label, &p.BaseURL,
 			&status, &disabled, &unavailable,
-			&p.Requests, &p.Failed, &last); errScan != nil {
+			&p.Requests, &p.Failed, &p.Canceled, &last); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
 		}
 		p.LastUsed = last.Int64

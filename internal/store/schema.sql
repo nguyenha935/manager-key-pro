@@ -411,7 +411,8 @@ CREATE TABLE IF NOT EXISTS requests (
     -- đo, không để quyết: nếu tỷ lệ 'complete' cao lên thì nghĩa là có một
     -- định dạng khung mới chưa nhận diện được khung cuối.
     finalized_by     TEXT NOT NULL DEFAULT '',
-    -- Đúng hai giá trị: ok | failed. Mã lỗi chỉ có khi failed.
+    -- Đúng ba giá trị: ok | failed | canceled (stream canceled: đã có đầu ra
+    -- rồi đứt trước khung usage cuối, vẫn thu). Mã lỗi có ở mọi kết quả khác ok.
     outcome          TEXT NOT NULL DEFAULT '',
     error_code       TEXT NOT NULL DEFAULT '',
     error_detail     TEXT NOT NULL DEFAULT '',

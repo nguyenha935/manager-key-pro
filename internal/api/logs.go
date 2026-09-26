@@ -353,6 +353,51 @@ type attemptRow struct {
 	CostMicro int64  `json:"cost_micro"`
 }
 
+// unrecordedCall là lời gọi đã lên tới nhà cung cấp mà máy chủ KHÔNG gửi bản
+// ghi mức dùng nào, dựng từ chính hàng request.
+//
+// Bảng attempts chỉ sinh từ bản ghi của máy chủ, và máy chủ không gửi bản ghi
+// cho luồng bị huỷ giữa chừng. Đo ngày 2026-09-26: 17 request lên tới nhà cung
+// cấp mà không có lượt gọi nào (11 đứt sau khi có chữ, 2 cắt vì khởi động lại,
+// 1 khách huỷ), và 0 bản ghi mồ côi trong cùng khoảng, tức không có gì để ghép.
+// Modal từng nói "Không ghi nhận lượt gọi nào" cho một request đã chạy và đã
+// thu tiền. Plugin vẫn biết credential đã chọn, mốc thời gian, mã HTTP và lời
+// báo lỗi, nên nó trình bày chúng thành một lượt gọi mang nhãn không có bản
+// ghi, và KHÔNG ghi hàng giả nào vào attempts.
+type unrecordedCall struct {
+	AuthID      string `json:"auth_id"`
+	AuthLabel   string `json:"auth_label"`
+	AuthBaseURL string `json:"auth_base_url"`
+	Provider    string `json:"provider"`
+	Model       string `json:"model"`
+	LatencyMs   int64  `json:"latency_ms"`
+	TTFTMs      int64  `json:"ttft_ms"`
+	HTTPStatus  int    `json:"http_status"`
+	ErrorDetail string `json:"error_detail"`
+	// CostMicro là tiền của dòng chốt mức request, tức tiền của chính lời gọi
+	// này: không còn lượt nào khác để chia.
+	CostMicro int64 `json:"cost_micro"`
+}
+
+// unrecordedOf dựng lời gọi không có bản ghi, hoặc nil khi request có bản ghi
+// hoặc chưa từng lên tới nhà cung cấp (chặn ở cổng, lượt đếm token).
+func unrecordedOf(l logRow, attempts []attemptRow, unattached int64) *unrecordedCall {
+	if len(attempts) > 0 || l.AuthID == "" {
+		return nil
+	}
+	label := l.AuthLabel
+	if label == "" {
+		label = credentialTail(l.AuthID)
+	}
+	return &unrecordedCall{
+		AuthID: l.AuthID, AuthLabel: label, AuthBaseURL: l.AuthBaseURL,
+		Provider: l.Provider, Model: l.ModelResolved,
+		LatencyMs: l.LatencyMs, TTFTMs: l.TTFTMs,
+		HTTPStatus: l.HTTPStatus, ErrorDetail: l.ErrorDetail,
+		CostMicro: unattached,
+	}
+}
+
 // Kết quả của một lượt gọi trong chuỗi của một request.
 const (
 	// verdictRequest: lượt mang kết quả của chính request, tức lượt đã phục
@@ -546,6 +591,7 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 		"settlements":       settlements,
 		"served_attempt_id": at.Served,
 		"unattached_micro":  unattached,
+		"unrecorded_call":   unrecordedOf(logs[0], attempts, unattached),
 		"ratio": map[string]any{
 			"input":         tyLe.Input,
 			"output":        tyLe.Output,

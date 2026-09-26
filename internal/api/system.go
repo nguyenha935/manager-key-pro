@@ -147,6 +147,7 @@ func referralConfig(a *App) (account.ReferralConfig, error) {
 func stats(a *App, c *Ctx) (any, error) {
 	var (
 		served, billed, failedRequests int64
+		okRequests, canceledRequests   int64
 		totalTokens, cachedTokens      int64
 		totalCost, lastRequestAt       int64
 		cacheAsked                     int64
@@ -158,14 +159,16 @@ func stats(a *App, c *Ctx) (any, error) {
 		SELECT
 			COALESCE(SUM(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN charged_micro > 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(total_tokens), 0),
 			COALESCE(SUM(cache_read + cache_write), 0),
 			COALESCE(SUM(cost_micro), 0),
 			COALESCE(MAX(started_at), 0),
 			COALESCE(SUM(CASE WHEN has_cache_control = 1 THEN 1 ELSE 0 END), 0)
 		  FROM request_view`).
-		Scan(&served, &billed, &failedRequests, &totalTokens, &cachedTokens, &totalCost,
+		Scan(&served, &billed, &okRequests, &failedRequests, &canceledRequests, &totalTokens, &cachedTokens, &totalCost,
 			&lastRequestAt, &cacheAsked)
 	if errRow != nil {
 		return nil, fmt.Errorf("đọc thống kê: %w", errRow)
@@ -217,15 +220,19 @@ func stats(a *App, c *Ctx) (any, error) {
 		"total_cost_micro": totalCost,
 		"total_requests":   served,
 		"billed_requests":  billed,
-		"failed_requests":  failedRequests,
-		"last_request_at":  lastRequestAt,
-		"active_keys":      activeKeys,
-		"total_keys":       totalKeys,
-		"total_users":      totalUsers,
-		"pending_users":    pendingUsers,
-		"revenue_micro":    revenue,
-		"paid_orders":      paidOrders,
-		"total_tokens":     totalTokens,
+		// ok_requests là số request KẾT QUẢ thành công, khác total_requests là
+		// số request có token: stream canceled cũng có token.
+		"ok_requests":       okRequests,
+		"failed_requests":   failedRequests,
+		"canceled_requests": canceledRequests,
+		"last_request_at":   lastRequestAt,
+		"active_keys":       activeKeys,
+		"total_keys":        totalKeys,
+		"total_users":       totalUsers,
+		"pending_users":     pendingUsers,
+		"revenue_micro":     revenue,
+		"paid_orders":       paidOrders,
+		"total_tokens":      totalTokens,
 
 		"cost_quota_micro":    costQuota,
 		"cost_wallet_micro":   costWallet,

@@ -216,7 +216,9 @@ function resultCell(l){
   if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
   if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
   const meta = ERR_LABELS[l.error_code];
-  return '<span title="'+esc(meta ? meta.long : (l.error_code||''))+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
+  const tip = esc(meta ? meta.long : (l.error_code||''));
+  if (l.outcome === 'canceled') return '<span title="'+tip+'">'+pill('Stream canceled', 'warn', true)+'</span>';
+  return '<span title="'+tip+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
   if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');
@@ -523,7 +525,8 @@ function dungDat(ten, v){
 }
 function khoiLuongDung(a, tieuDe){
   const cot = a.buckets || [];
-  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0)));
+  const ok = cot.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0) - Number(b.canceled||0)));
+  const dut = cot.map(b => Number(b.canceled||0));
   const loi = cot.map(b => Number(b.failed||0));
   const nhan = cot.map(b => fmtClock(b.start, a.bucket_ms));
   const hang = a.rows || [];
@@ -542,6 +545,7 @@ function khoiLuongDung(a, tieuDe){
       td(fmtK(r.tokens), 'r'),
       td(money(r.credit), 'r'),
       td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div> '+pct+'%', 'r'),
+      td(r.canceled ? '<b style="color:var(--warn)">'+fmtInt(r.canceled)+'</b>' : '-', 'r'),
       td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r'),
       td(agoCell(r.last_used), 'r'),
     ]);
@@ -557,6 +561,7 @@ function khoiLuongDung(a, tieuDe){
     + '<div class="ua-top"><div class="ua-totals">'
       + '<div><small>Tổng '+metricLabel(a.metric).toLowerCase()+'</small><b>'+metricText(t, a.metric)+'</b></div>'
       + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div>'
+      + '<div><small>Stream canceled</small><b style="color:'+(t.canceled?'var(--warn)':'inherit')+'">'+fmtInt(t.canceled)+'</b></div>'
       + '<div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
       + '<div><small>Credit đã trừ</small><b>'+money(t.credit)+'</b></div>'
       + '<div><small>Token vào / ra</small><b>'+fmtK(t.input_tokens)+' / '+fmtK(t.output_tokens)+'</b></div>'
@@ -564,13 +569,13 @@ function khoiLuongDung(a, tieuDe){
       + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'dungDat.bind(null,\'metric\')')
     + '</div>'
     + '<div>'+seg((a.ranges||[]).map(r => [r.key, r.label]), a.range, 'dungDat.bind(null,\'range\')')+'</div>'
-    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, loi], ['var(--ink)','var(--bad)'], 170, 760, nhan)
-        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
+    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, dut, loi], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, nhan)
+        + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
         + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
         + donut(phanDonut, mauDonut, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()])
         + legend(dau.map((r, i) => [MODEL_COLORS[i], r.label+' '+Math.round(metricValue(r, a.metric)*100/tong)+'%']).concat(conLai > 0 ? [[MODEL_COLORS[5], 'Khác '+Math.round(conLai*100/tong)+'%']] : []))
         + '</div></div>' : '')
-    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
+    + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
     + '</div>';
 }
 
@@ -762,14 +767,14 @@ async function renderHome(){
   liveRows('home-rows', async () => logTable((await get('/me/logs?'+homeLogQuery())).logs || [], _allowed, {empty:'Chưa có request nào'}));
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
     + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
-    + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed))), pts.map(x => x.failed)], ['var(--ink)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']])+'</section></div>'
+    + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công, stream canceled và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed)-Number(x.canceled||0))), pts.map(x => Number(x.canceled||0)), pts.map(x => x.failed)], ['var(--ink)','var(--warn)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'</section></div>'
     + sectionHead('Key của tôi', fmtInt(myKeys.length)+(myKeysNext ? ' key đã tải' : ' key'), '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
     /* Nút này chỉ hiện khi máy chủ còn trang. Ô chọn key ở khối log dưới đây
      * dựng từ chính danh sách đã tải, nên câu nhắc nói rõ điều đó thay vì để
      * người dùng tưởng một key của mình đã biến mất. */
     + (myKeysNext ? '<div style="margin-top:10px">'+btn('Tải thêm key', 'sm', '', 'loadMoreKeys()')+'<span class="muted" style="font-size:12px;margin-left:8px">Ô chọn key bên dưới chỉ có '+fmtInt(myKeys.length)+' key đã tải.</span></div>' : '')
-    + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
+    + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['canceled','Stream canceled'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
     + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}))
     + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
 }

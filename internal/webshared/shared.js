@@ -7,14 +7,6 @@
 (function (global) {
   'use strict';
 
-  // Bảng dịch mã lỗi, thay vào lúc phục vụ từ outcome.LabelsJSON.
-  //
-  // Cả chỗ dành sẵn LẪN cặp ngoặc rỗng ngay sau nó cùng bị thay, chứ không chỉ
-  // riêng khối chú thích. Thay mỗi khối chú thích sẽ để lại cặp ngoặc rỗng đứng
-  // ngay sau khối JSON vừa chèn, và cả tệp hỏng cú pháp ngay dòng đầu. Lỗi đó
-  // đã lọt tới lúc mở trang trên trình duyệt mới lộ.
-  var CODES = /*__ERRCODES__*/{};
-
   // ----- Hàm nền dùng chung -------------------------------------------------
   //
   // Chín hàm này từng là bản chép NGUYÊN VĂN ở cả hai trang. Chúng ở đây vì
@@ -239,34 +231,6 @@
     return (n / 1000).toFixed(1) + ' s';
   }
 
-  // codeLabel tra bảng dịch. Mã lạ vẫn hiện ra nguyên văn thay vì biến mất:
-  // một mã chưa dịch là việc phải sửa, và giấu nó đi thì không ai biết.
-  function codeLabel(code) {
-    if (!code) return null;
-    return CODES[code] || { short: code, long: code, why: '', tone: 'warn', billed: false };
-  }
-
-  // outcomeBadge dựng huy hiệu kết quả từ ĐÚNG HAI CỘT đã lưu.
-  //
-  // Nó không suy diễn gì thêm. Kết quả chỉ có ok hoặc failed; mã lỗi chỉ đi kèm
-  // khi failed. Bản trước để giao diện tự ghép nhãn từ bốn cột ở ba bảng, nên
-  // một hàng thành công vẫn hiện chữ "gọi lại xong" hoặc "lượt cuối bị bỏ".
-  function outcomeBadge(row) {
-    var outcome = row && row.outcome;
-    if (outcome === 'ok') {
-      return '<span class="badge ok">Thành công</span>';
-    }
-    if (outcome !== 'failed') {
-      return '<span class="badge muted">Đang chạy</span>';
-    }
-    var label = codeLabel(row.error_code);
-    if (!label) return '<span class="badge error">Thất bại</span>';
-    var cls = label.tone === 'error' ? 'error' : (label.tone === 'muted' ? 'muted' : 'warn');
-    var billed = label.billed ? ' <span class="dot" title="Lượt này có trừ tiền">●</span>' : '';
-    return '<span class="badge ' + cls + '" title="' + esc(label.long) +
-      (label.why ? ' — ' + esc(label.why) : '') + '">' + esc(label.short) + '</span>' + billed;
-  }
-
   // tokenSourceLabel nói con số token đến từ đâu. Hiện ra chứ không giấu: một
   // con số ước lượng và một con số nhà cung cấp khai là hai thứ khác nhau, và
   // người vận hành có quyền biết mình đang nhìn cái nào.
@@ -409,7 +373,6 @@
   }
 
   global.Shared = {
-    CODES: CODES,
     MICRO: MICRO,
     esc: esc,
     fmtMicro: fmtMicro,
@@ -419,8 +382,6 @@
     fmtClock: fmtClock,
     fmtAgo: fmtAgo,
     fmtMs: fmtMs,
-    codeLabel: codeLabel,
-    outcomeBadge: outcomeBadge,
     tokenSourceLabel: tokenSourceLabel,
     fmtK: fmtK,
     tokenBreakdown: tokenBreakdown,

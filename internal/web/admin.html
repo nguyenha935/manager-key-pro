@@ -685,13 +685,16 @@ function credStatusPill(a){
 }
 const AUTH_STATE = {gone: ['Đã gỡ khỏi CPA', ''], disabled: ['Đã tắt', 'warn'], cooldown: ['Cooldown', 'warn'], error: ['Lỗi', 'bad']};
 function authStatePill(s){ if (!s || s === 'ready') return ''; const m = AUTH_STATE[s] || [s, 'bad']; return pill(m[0], m[1]); }
-/* Kết quả = một pill + mã HTTP số khi thất bại; tên mã chỉ ở dialog chi tiết. */
+/* Kết quả = một trong ba trạng thái: Thành công, Stream canceled (đã có đầu ra
+ * rồi đứt trước khung usage cuối, vẫn thu), Thất bại (kèm mã HTTP số). Tên mã
+ * chỉ ở dialog chi tiết. */
 function resultCell(l){
   if (l.kind === 'count') return pill('Đếm token', '');
   if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
   if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
   const meta = ERROR_CODES[l.error_code];
   const tip = meta ? (meta.long + (meta.why ? ' · ' + meta.why : '')) : (l.error_code || '');
+  if (l.outcome === 'canceled') return '<span title="'+esc(tip)+'">'+pill('Stream canceled', 'warn', true)+'</span>';
   return '<span title="'+esc(tip)+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
@@ -720,7 +723,7 @@ const LOG_COLS = [
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
-  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : '-'); }},
+  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(Shared.fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
@@ -877,7 +880,8 @@ async function uaTickLive(){
 }
 function uaRender(a){
   const buckets = a.buckets || [];
-  const okS = buckets.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0)));
+  const okS = buckets.map(b => Math.max(0, Number(b.requests||0) - Number(b.failed||0) - Number(b.canceled||0)));
+  const cancelS = buckets.map(b => Number(b.canceled||0));
   const failS = buckets.map(b => Number(b.failed||0));
   const labels = buckets.map(b => Shared.fmtClock(b.start, a.bucket_ms));
   const rows = a.rows || [];
@@ -895,13 +899,14 @@ function uaRender(a){
       + td(metricText(r, a.metric), 'r')
       + td('<div class="meter" style="width:90px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div>', 'r')
       + td(pct+'%', 'r muted')
+      + td(r.canceled ? '<b style="color:var(--warn)">'+fmtInt(r.canceled)+'</b>' : '-', 'r')
       + td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r')
       + td(agoCell(r.last_used), 'r')+'</tr>';
   });
   const lv = a.live || {};
   const provRows = (lv.providers||[]).map(p => '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify({auth_id:p.auth_id})+'))\'>'
     + td('<div style="display:flex;gap:8px;align-items:center">'+credCell(p.auth_id, p.auth_label, p.auth_base_url, p.provider)+authStatePill(p.auth_state)+'</div>')
-    + td(fmtInt(p.requests), 'r') + td(p.failed ? '<b style="color:var(--bad)">'+fmtInt(p.failed)+'</b>' : '-', 'r') + td(agoCell(p.last_used), 'r')+'</tr>');
+    + td(fmtInt(p.requests), 'r') + td(p.canceled ? '<b style="color:var(--warn)">'+fmtInt(p.canceled)+'</b>' : '-', 'r') + td(p.failed ? '<b style="color:var(--bad)">'+fmtInt(p.failed)+'</b>' : '-', 'r') + td(agoCell(p.last_used), 'r')+'</tr>');
   const t = a.totals || {};
   return '<div class="ua">'
     + '<div class="ua-top"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="live"><i></i>Đang chạy</span><b class="mono" style="font-size:20px" id="ua-live-rate">'+fmtInt(lv.minute_total||0)+' req/phút</b><span id="ua-live-inflight">'+pill(fmtInt(lv.inflight||0)+' đang xử lý', lv.inflight > 0 ? 'ok' : '', true)+'</span><span class="muted" style="font-size:12px" id="ua-live-last">'+(lv.last_request ? 'Cuối cùng: '+agoCell(lv.last_request) : '')+'</span></div>'
@@ -912,17 +917,17 @@ function uaRender(a){
       + seg([['model','Theo model'],['user_key','Key của user'],['provider','Nhà cung cấp'],['provider_key','Credential'],['user','User']], a.group, 'uaSet.bind(null,\'group\')')
     + '</div>'
     + '<div class="ua-totals"><div><small>Tổng '+metricLabel(a.metric).toLowerCase()+' ('+esc(a.range_label||'')+')</small><b>'+metricText(t, a.metric)+'</b></div>'
-      + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div><div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
+      + '<div><small>Lượt gọi</small><b>'+fmtInt(t.requests)+'</b></div><div><small>Stream canceled</small><b style="color:'+(t.canceled?'var(--warn)':'inherit')+'">'+fmtInt(t.canceled)+'</b></div><div><small>Lỗi</small><b style="color:'+(t.failed?'var(--bad)':'inherit')+'">'+fmtInt(t.failed)+'</b></div>'
       + '<div><small>Credit đã trừ</small><b>'+money(t.credit)+'</b></div><div><small>Token vào / ra</small><b>'+fmtK(t.input_tokens)+' / '+fmtK(t.output_tokens)+'</b></div></div>'
-    + '<div class="ua-grid ua-charts"><div>'+stackedBars([okS, failS], ['var(--ink)','var(--bad)'], 170, 760, labels)
-      + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(labels[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--bad)','Lỗi']]).replace('margin-top:9px','margin-top:0')+'<span class="muted" style="font-size:10.5px">'+esc(labels[labels.length-1]||'')+'</span></div></div>'
+    + '<div class="ua-grid ua-charts"><div>'+stackedBars([okS, cancelS, failS], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, labels)
+      + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(labels[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']]).replace('margin-top:9px','margin-top:0')+'<span class="muted" style="font-size:10.5px">'+esc(labels[labels.length-1]||'')+'</span></div></div>'
       + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo '+esc((a.group_label||'').toLowerCase())+'</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+' · '+esc(a.range_label||'')+'</span></div>'
       + (rows.length ? donut(donutParts, donutColors, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()]) + legend(top.map((r, i) => [MODEL_COLORS[i], r.label + ' ' + Math.round(metricValue(r, a.metric)*100/total) + '%']).concat(rest > 0 ? [[MODEL_COLORS[5], 'Khác ' + Math.round(rest*100/total) + '%']] : [])) : '<div class="empty">Chưa có dữ liệu</div>')
       + '</div></div>'
     + '<div class="ua-grid ua-tables"><div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">'+esc(a.group_label||'')+' dùng nhiều nhất</b><span class="muted" style="font-size:11px">Màu trùng biểu đồ · Bấm dòng để mở log</span></div>'
-      + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này', 'scroll')+'</div>'
+      + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này', 'scroll')+'</div>'
       + '<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">Nhà cung cấp - 5 phút gần nhất</b><span class="muted" style="font-size:11px">Theo credential đã phục vụ</span></div>'
-      + table(['Credential', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], provRows, 'Chưa có request nào trong 5 phút qua', 'scroll')+'</div></div>'
+      + table(['Credential', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], provRows, 'Chưa có request nào trong 5 phút qua', 'scroll')+'</div></div>'
   + '</div>';
 }
 const kpi = (accent, label, value, go) => '<button class="kpi" style="--tile-accent:'+accent+'" onclick="'+go+'"><span class="kpi-label">'+label+'</span><strong class="kpi-value">'+value+'</strong></button>';
@@ -932,11 +937,13 @@ async function renderDashboard(){
   const costQuota = Number(s.cost_quota_micro||0), costWallet = Number(s.cost_wallet_micro||0), costUnbilled = Number(s.cost_unbilled_micro||0);
   const costTotal = costQuota + costWallet + costUnbilled;
   const served = Number(s.total_requests||0), failed = Number(s.failed_requests||0);
+  const okReq = Number(s.ok_requests||0), canceled = Number(s.canceled_requests||0);
   const live = served > 0;
   onRendered(() => { uaLoad(); liveEvery(3000, uaTickLive); liveEvery(30000, uaLoad); });
   return '<div class="hero"><div>'
     + '<h1 class="hero-title">'+fmtInt(s.total_tokens)+' token thành công<span style="color:'+(live?'var(--ok)':'var(--text-quaternary)')+'">.</span></h1>'
-    + '<p class="hero-meta"><a onclick="openLogs({outcome:\'ok\'})">'+fmtInt(served)+' req thành công</a>'
+    + '<p class="hero-meta"><a onclick="openLogs({outcome:\'ok\'})">'+fmtInt(okReq)+' req thành công</a>'
+      + (canceled ? ' · <a style="color:var(--warn)" onclick="openLogs({outcome:\'canceled\'})">'+fmtInt(canceled)+' stream canceled</a>' : '')
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
     + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
@@ -2958,7 +2965,7 @@ async function renderLogs(){
       + ctl('Credential', sel('lf-cred', [['','Tất cả']].concat(_cpaAuths.map(a => [a.id, a.provider+' · '+credName(a.id, a.label)])), logState.auth_id))
       + '<div class="tools" style="align-self:end">'+btn('Áp dụng', 'primary', '', 'logApply()')+btn('Xoá lọc', 'ghost', '', 'openLogs({})')+'</div>'
       + '<div class="f12 tb-row">'
-      + ctl('Kết quả', sel('lf-outcome', [['','Tất cả'],['ok','Thành công'],['failed','Thất bại'],['running','Đang chạy']], logState.running ? 'running' : logState.outcome))
+      + ctl('Kết quả', sel('lf-outcome', [['','Tất cả'],['ok','Thành công'],['canceled','Stream canceled'],['failed','Thất bại'],['running','Đang chạy']], logState.running ? 'running' : logState.outcome))
       + ctl('Mã lỗi', sel('lf-code', [['','Tất cả']].concat(Object.keys(ERROR_CODES).sort().map(c => [c, c+' · '+ERROR_CODES[c].short])), logState.error_code))
       + ctl('Đã thu', sel('lf-charged', [['','Tất cả'],['quota','Trừ hạn mức'],['wallet','Trừ ví'],['unbilled','Chưa thu được']], logState.charged))
       + ctl('Nguồn token', sel('lf-src', [['','Tất cả'],['upstream','Nhà cung cấp khai'],['estimated','Ước tính']], logState.token_source))
@@ -3054,7 +3061,7 @@ function detailView(mode){
  * nằm ở ghi chú của dòng chốt thứ hai, thứ modal không bao giờ hiện. */
 const KIND_CHOT = {
   served: {l: 'Đã phục vụ', tone: 'ok'},
-  interrupted: {l: 'Đứt sau khi có chữ', tone: 'warn', why: 'Người dùng đã nhận một phần chữ trước khi đứt, phần đã trả vẫn tính'},
+  interrupted: {l: 'Stream canceled', tone: 'warn', why: 'Luồng đã trả đầu ra trước khi đứt, phần đã trả vẫn tính'},
   released: {l: 'Hoàn nguyên', tone: ''},
   consumed_no_output: {l: 'Thu chiều vào', tone: 'warn', why: 'Nhà cung cấp đã xử lý lượt gọi nhưng không chữ nào tới người dùng, chỉ thu chiều vào theo lời khai'},
 };
@@ -3138,8 +3145,8 @@ async function logDetail(requestID){
       const i = thuTu(s.attempt_id);
       return tr([td(pill(k.l, k.tone)), td(i >= 0 ? '#'+(i+1) : '<span class="muted">Mức request</span>'), td(money(s.cost_micro), 'r'), td(esc(cap(s.token_note || '')) || '<span class="muted">-</span>', 'wrap')]);
     });
-    /* Request thất bại mà vẫn thu: lý do nằm ngay ô Kết quả. */
-    const lyDoThu = log.outcome === 'failed' ? settlements.filter(s => Number(s.cost_micro) > 0 && KIND_CHOT[s.kind] && KIND_CHOT[s.kind].why)
+    /* Request không thành công mà vẫn thu: lý do nằm ngay ô Kết quả. */
+    const lyDoThu = log.outcome !== 'ok' ? settlements.filter(s => Number(s.cost_micro) > 0 && KIND_CHOT[s.kind] && KIND_CHOT[s.kind].why)
       .map(s => '<div class="muted" style="font-size:11.5px;margin-top:3px">Vẫn thu '+money(s.cost_micro)+': '+esc(KIND_CHOT[s.kind].why)+'</div>').join('') : '';
     /* TỶ LỆ ĐI NGAY TRÊN CON SỐ NÓ CHIA. Hàng "Plugin đếm" LÀ ký tự chia cho
      * tỷ lệ này, nên nhãn của chính hàng ấy là chỗ đọc được nó; một đoạn văn
@@ -3168,10 +3175,21 @@ async function logDetail(requestID){
       const why = a.failed ? (last ? 'Lượt cuối, request thất bại.' : 'Lượt này hỏng, CPA retry bằng credential khác.') : '';
       if (a.verdict === 'failed' && (why || a.failure_body)) attRows.push('<tr class="sub"><td></td><td colspan="6">'+(a.failure_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(a.failure_status)+'</span>' : '')+esc(why)+(a.failure_body ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(a.failure_body).slice(0, 400))+'</span>' : '')+'</td></tr>');
     });
-    /* Tiền của dòng chốt không gắn được về lượt nào: request không có lượt ghép
-     * chắc chắn, hoặc máy chủ chưa gửi bản ghi lượt gọi nào. Có hàng này thì
-     * cột Chi phí cộng lại luôn bằng chi phí của request. */
-    if (Number(d.unattached_micro || 0)) attRows.push(tr([td('', 'r muted'), td('<span class="muted">Chốt ở mức request</span>'), td(''), td('', 'r'), td(money(d.unattached_micro), 'r'), td('', 'r muted'), td('<span class="muted">'+(attempts.length ? 'Không lượt nào ghép theo mã request gốc' : 'Máy chủ chưa gửi bản ghi lượt gọi nào')+'</span>')]));
+    /* LƯỢT GỌI KHÔNG CÓ BẢN GHI. Request đã lên nhà cung cấp mà máy chủ không
+     * gửi bản ghi nào (thường là luồng bị huỷ giữa chừng): máy chủ tính hàng
+     * này từ chính request, và tiền của nó là dòng chốt mức request, nên cột
+     * Chi phí vẫn cộng lại đúng bằng chi phí của request. */
+    const unrec = d.unrecorded_call;
+    if (unrec){
+      attRows.push(tr([td('#1', 'r muted'), td(credCell(unrec.auth_id, unrec.auth_label, unrec.auth_base_url, unrec.provider)), td(modelChain([unrec.model]) || '-'), td('<span class="muted" title="Máy chủ không gửi bản ghi nên lượt này không có số token riêng; token của request ở bảng Ba nguồn">Không có</span>', 'r'), td(Number(unrec.cost_micro) ? money(unrec.cost_micro) : '<span class="muted">$0</span>', 'r'), td(Shared.fmtMs(unrec.latency_ms)||'-', 'r muted'), td(log.outcome === 'ok' ? pill('Thành công', 'ok', true) : codePill(log.error_code))]));
+      attRows.push('<tr class="sub"><td></td><td colspan="6">'+(unrec.http_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(unrec.http_status)+'</span>' : '')+'Máy chủ không gửi bản ghi cho lượt gọi này. Credential, thời gian và kết quả lấy từ chính request, tiền là dòng chốt của request.'+(unrec.error_detail ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(unrec.error_detail).slice(0, 400))+'</span>' : '')+'</td></tr>');
+    } else if (Number(d.unattached_micro || 0)){
+      /* Tiền của dòng chốt không gắn được về lượt nào: request không có lượt
+       * ghép chắc chắn. Có hàng này thì cột Chi phí cộng lại luôn bằng chi phí
+       * của request. */
+      attRows.push(tr([td('', 'r muted'), td('<span class="muted">Chốt ở mức request</span>'), td(''), td('', 'r'), td(money(d.unattached_micro), 'r'), td('', 'r muted'), td('<span class="muted">'+(attempts.length ? 'Không lượt nào ghép theo mã request gốc' : 'Máy chủ chưa gửi bản ghi lượt gọi nào')+'</span>')]));
+    }
+    const soLuot = attempts.length || (unrec ? 1 : 0);
     showDialog({ head: 'Request '+esc(String(log.request_id||'').slice(0, 8))+'…', sub: fmtFull(log.started_at)+' · '+(log.stream ? 'Stream' : 'Non-stream')+' · '+esc(log.provider||'-')+' · Độ trễ '+(Shared.fmtMs(log.latency_ms)||'-')+' · TTFT '+(Shared.fmtMs(log.ttft_ms)||'-')+' · IP '+esc(log.client_ip||'-'), width: 960,
       body: '<div class="kv">'
         + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\',\''+esc(log.key_id)+'\')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers(\''+esc(log.user_name)+'\')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
@@ -3182,7 +3200,7 @@ async function logDetail(requestID){
         + '<div><label>Đã thu</label><span>'+chargedCell(log)+(uncoveredWhy ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(uncoveredWhy)+'</div>' : '')+'</span></div>'
         + '</div>'
         + sectionHead('Token - Ba nguồn so chéo', '', '', '', 'ok', true) + table(['Nguồn số', {c:'r', l:'Vào'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Ra'}, 'Kết luận'], tokRows)
-        + sectionHead('Lượt gọi', fmtInt(attempts.length)+' lượt'+(attempts.length > 1 ? ' · Retry '+fmtInt(attempts.length-1)+' lần' : ''), '', '', 'ok', true) + table([{c:'r', l:'Thứ tự'}, 'Credential', 'Model', {c:'r', l:'Token vào / ra'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Độ trễ'}, 'Kết quả'], attRows, 'Không ghi nhận lượt gọi nào')
+        + sectionHead('Lượt gọi', fmtInt(soLuot)+' lượt'+(unrec ? ' · Không có bản ghi' : '')+(attempts.length > 1 ? ' · Retry '+fmtInt(attempts.length-1)+' lần' : ''), '', '', 'ok', true) + table([{c:'r', l:'Thứ tự'}, 'Credential', 'Model', {c:'r', l:'Token vào / ra'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Độ trễ'}, 'Kết quả'], attRows, 'Không ghi nhận lượt gọi nào')
         + (chotRows.length ? sectionHead('Dòng chốt tiền', fmtInt(chotRows.length)+' dòng', '', '', 'ok', true) + table(['Loại dòng chốt', 'Lượt gọi', {c:'r', l:'Chi phí'}, 'Ghi chú'], chotRows) : '')
         + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText(unescapeFromHost(_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+unescapeFromHost(_detail.bodies.response||\'\'))')+'</div></div>'
         + '<div class="split"><div><p class="eyebrow" style="margin-bottom:6px">Yêu cầu · '+fmtInt(log.input_tokens)+' token</p><div id="dt-req"></div></div><div><p class="eyebrow" style="margin-bottom:6px">Phản hồi · '+fmtInt(log.output_tokens)+' token'+(log.stream ? ' · stream' : '')+'</p><div id="dt-res"></div></div></div>',

@@ -248,9 +248,10 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	}
 
 	// Ba loại dòng chốt, và chúng nói đúng ba chuyện khác nhau:
-	//   served      đã phục vụ và thành công
-	//   interrupted đã trả chữ cho người dùng rồi mới đứt, VẪN tính tiền
-	//   released    chưa trả được chữ nào, hoàn nguyên phần giữ chỗ
+	//   served      đã phục vụ và thành công (kết quả ok)
+	//   interrupted đã trả đầu ra rồi mới đứt, VẪN tính tiền (kết quả
+	//               canceled: có đầu ra thì Decide chỉ trả ok hoặc canceled)
+	//   released    chưa trả được gì, hoàn nguyên phần giữ chỗ (kết quả failed)
 	kind := money.KindReleased
 	if result.RealOutput {
 		kind = money.KindServed

@@ -108,8 +108,8 @@ func TestDaTraChuRoiMoiDutThiVanTinhTien(t *testing.T) {
 	h.complete("r3", "canceled", 0, "client đóng kết nối")
 
 	row := h.requestRow("r3")
-	if row.Outcome != "failed" {
-		t.Fatalf("kết quả = %q, muốn failed", row.Outcome)
+	if row.Outcome != "canceled" {
+		t.Fatalf("kết quả = %q, muốn canceled", row.Outcome)
 	}
 	if row.ErrorCode != "interrupted_after_output" {
 		t.Fatalf("mã lỗi = %q, muốn interrupted_after_output", row.ErrorCode)

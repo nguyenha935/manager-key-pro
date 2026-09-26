@@ -60,9 +60,9 @@ var labels = map[Code]Label{
 		"Cổng nhận đã chọn gói, nhưng tới lúc chọn credential thì máy chủ không" +
 			" đưa ra ứng viên nào của gói ấy. Hạn mức đã giữ được hoàn lại.", "error", false},
 
-	CodeInterruptedAfterOutput: {"Đứt giữa chừng", "Đã trả chữ rồi mới đứt",
-		"Người dùng đã nhận được một phần trả lời trước khi kết nối đứt, nên" +
-			" phần đã trả vẫn được tính tiền.", "warn", true},
+	CodeInterruptedAfterOutput: {"Stream canceled", "Luồng đứt sau khi đã có đầu ra",
+		"Luồng đã trả chữ, suy luận hoặc lệnh gọi công cụ rồi đứt trước khung usage" +
+			" cuối. Phần đã trả vẫn tính, theo lời khai nếu có, không thì theo số tự đếm.", "warn", true},
 	CodeClientCanceled:      {"Đã huỷ", "Người gọi đóng kết nối trước khi có kết quả", "", "muted", false},
 	CodeUpstreamRateLimited: {"NCC quá tải", "Nhà cung cấp chặn vì gọi quá nhanh", "", "error", false},
 	CodeUpstreamAuth:        {"NCC từ chối", "Nhà cung cấp từ chối credential", "", "error", false},
@@ -70,8 +70,9 @@ var labels = map[Code]Label{
 	CodeUpstreamOverloaded:  {"NCC quá tải", "Nhà cung cấp đang quá tải", "", "error", false},
 	CodeUpstreamError:       {"NCC lỗi", "Nhà cung cấp báo lỗi", "", "error", false},
 	CodeUpstreamRejected:    {"NCC từ chối", "Nhà cung cấp từ chối yêu cầu", "", "error", false},
-	CodeNoOutput: {"Không kết quả", "Xong nhưng không có chữ nào",
-		"Nhà cung cấp báo hoàn tất mà không gửi nội dung nào.", "warn", false},
+	CodeNoOutput: {"Trả rỗng", "Nhà cung cấp kết thúc lượt mà không trả khối nội dung nào",
+		"Luồng kết thúc bình thường nhưng không có chữ, suy luận hay lệnh gọi công cụ" +
+			" nào, nên trình khách không nhận được gì và lượt này không thu.", "error", false},
 	CodePluginRestarted: {"Khởi động lại", "Tiến trình khởi động lại giữa chừng",
 		"Yêu cầu đang chạy khi tiến trình dừng, nên được đóng lại và hoàn hạn mức.", "muted", false},
 }

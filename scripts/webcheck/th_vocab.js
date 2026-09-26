@@ -128,6 +128,7 @@ const VOCAB = [
   'Lệch host',             // quy tắc 3: % lệch giữa số host báo và số nhà cung cấp khai
   'Đã thu',                // quy tắc 3: thu từ hạn mức, ví, hay chưa thu; khác 'Chi phí'
   'Stream',                // quy tắc 4
+  'Stream canceled',       // quy tắc 4: một trong ba trạng thái log, luồng đã có đầu ra rồi đứt; Cậu chốt đúng thuật ngữ này
   'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn

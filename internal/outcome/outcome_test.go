@@ -78,9 +78,9 @@ func TestDaTraChuThiKhongGiXoaDuocViecDaPhucVu(t *testing.T) {
 		{"máy chủ không nói gì mà có chữ",
 			Input{RealOutput: true}, OK, ""},
 		{"đã trả chữ rồi người gọi huỷ",
-			Input{Host: HostCanceled, RealOutput: true}, Failed, CodeInterruptedAfterOutput},
+			Input{Host: HostCanceled, RealOutput: true}, Canceled, CodeInterruptedAfterOutput},
 		{"đã trả chữ rồi nhà cung cấp hỏng",
-			Input{Host: HostFailed, HTTPStatus: 500, RealOutput: true}, Failed, CodeInterruptedAfterOutput},
+			Input{Host: HostFailed, HTTPStatus: 500, RealOutput: true}, Canceled, CodeInterruptedAfterOutput},
 		{"huỷ trước khi có chữ",
 			Input{Host: HostCanceled}, Failed, CodeClientCanceled},
 		{"xong mà không có chữ nào",
@@ -106,8 +106,9 @@ func TestDaTraChuThiKhongGiXoaDuocViecDaPhucVu(t *testing.T) {
 
 // TestThanhCongKhongBaoGioMangMaLoi canh luật một trục.
 //
-// Bản trước có sáu giá trị kết quả và mười hai nơi cùng quyết định thành hay
-// bại, nên 55% số dòng thành công vẫn mang kèm một mã lỗi.
+// Bản đầu có sáu giá trị kết quả và mười hai nơi cùng quyết định thành hay
+// bại, nên 55% số dòng thành công vẫn mang kèm một mã lỗi. Stream canceled
+// luôn mang đúng mã đứt sau khi có đầu ra, và chỉ sinh ra khi có đầu ra.
 func TestThanhCongKhongBaoGioMangMaLoi(t *testing.T) {
 	for _, host := range []HostOutcome{HostSucceeded, HostFailed, HostRejected, HostCanceled, ""} {
 		for _, status := range []int{0, 200, 400, 429, 500, 503} {
@@ -120,6 +121,13 @@ func TestThanhCongKhongBaoGioMangMaLoi(t *testing.T) {
 				if got.Outcome == Failed && got.Code == "" {
 					t.Fatalf("kết quả failed mà không có mã (máy chủ %q, mã trạng thái %d, có chữ %v)",
 						host, status, real)
+				}
+				if got.Outcome == Canceled && (got.Code != CodeInterruptedAfterOutput || !real) {
+					t.Fatalf("stream canceled mang mã %q, có chữ %v (máy chủ %q, mã trạng thái %d)",
+						got.Code, real, host, status)
+				}
+				if got.Outcome != OK && got.Outcome != Failed && got.Outcome != Canceled {
+					t.Fatalf("kết quả lạ %q", got.Outcome)
 				}
 			}
 		}

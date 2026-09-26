@@ -28,6 +28,7 @@ type chiTiet struct {
 	Settlements []settlementRow `json:"settlements"`
 	Served      int64           `json:"served_attempt_id"`
 	Unattached  int64           `json:"unattached_micro"`
+	Unrecorded  *unrecordedCall `json:"unrecorded_call"`
 	TraceGroup  json.RawMessage `json:"trace_group"`
 }
 
@@ -186,7 +187,7 @@ func TestLuotDutRiengCoDongChotCuaNo(t *testing.T) {
 // nó đã gửi chữ rồi mới đứt; tiền đi theo nó.
 func TestDutSauKhiCoChuMaLuotBaoHong(t *testing.T) {
 	app := newTestApp(t)
-	dựngChuỗi(t, app.DB, "r5", "failed", "interrupted_after_output",
+	dựngChuỗi(t, app.DB, "r5", "canceled", "interrupted_after_output",
 		[]luotGoi{{key: "A@1000", auth: "A", model: "m", alias: "m", match: "trace_id", failed: true, at: 1000}},
 		[]dongChot{{key: "served", kind: "interrupted", auth: "A", model: "m", cost: 28511}})
 
@@ -233,5 +234,29 @@ func TestHangLogDocLuotDaPhucVu(t *testing.T) {
 	}
 	if d.Attempts[1].Verdict != verdictUnused {
 		t.Fatalf("lượt không phục vụ: %q", d.Attempts[1].Verdict)
+	}
+}
+
+// TestLuotKhongCoBanGhiVanHienRa: luồng hermesggate đứt sau khi có chữ, máy
+// chủ không gửi bản ghi mức dùng nào. Đo ngày 2026-09-26: 11 request như vậy,
+// modal nói "Không ghi nhận lượt gọi nào" cho một request đã chạy và đã thu.
+// Request bị chặn ở cổng thì không lên nhà cung cấp, nên không có lượt nào.
+func TestLuotKhongCoBanGhiVanHienRa(t *testing.T) {
+	app := newTestApp(t)
+	dựngChuỗi(t, app.DB, "r10", "canceled", "interrupted_after_output", nil,
+		[]dongChot{{key: "served", kind: "interrupted", auth: "hermes:1", model: "m", cost: 7300}})
+	if _, err := app.DB.SQL().Exec(`UPDATE requests SET selected_auth_id = 'hermes:1',
+		auth_provider = 'openai-compatible-hermesggate', http_status = 0 WHERE request_id = 'r10'`); err != nil {
+		t.Fatal(err)
+	}
+	d := đọcChiTiết(t, app, "r10")
+	u := d.Unrecorded
+	if u == nil || u.AuthID != "hermes:1" || u.CostMicro != 7300 || u.AuthLabel == "" {
+		t.Fatalf("lời gọi không có bản ghi: %+v", u)
+	}
+
+	dựngChuỗi(t, app.DB, "r11", "failed", "accounting_unavailable", nil, nil)
+	if d := đọcChiTiết(t, app, "r11"); d.Unrecorded != nil {
+		t.Fatalf("request chặn ở cổng mà vẫn có lời gọi: %+v", d.Unrecorded)
 	}
 }

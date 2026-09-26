@@ -128,6 +128,7 @@ type Bucket struct {
 	InTok    int64 `json:"input_tokens"`
 	OutTok   int64 `json:"output_tokens"`
 	Failed   int64 `json:"failed"`
+	Canceled int64 `json:"canceled"`
 }
 
 // Row là một hàng của bảng xếp hạng nhóm.
@@ -141,6 +142,7 @@ type Row struct {
 	OutTok   int64  `json:"output_tokens"`
 	Credit   int64  `json:"credit"`
 	Failed   int64  `json:"failed"`
+	Canceled int64  `json:"canceled"`
 	LastUsed int64  `json:"last_used"`
 }
 
@@ -152,6 +154,7 @@ type Totals struct {
 	OutTok   int64 `json:"output_tokens"`
 	Credit   int64 `json:"credit"`
 	Failed   int64 `json:"failed"`
+	Canceled int64 `json:"canceled"`
 	Groups   int   `json:"groups"`
 }
 
@@ -320,16 +323,22 @@ func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
 		out[i].Start = from + int64(i)*bucketMs
 	}
 
+	// MIN ép hàng mở đúng mốc cuối vào cột cuối. Bộ lọc nhận cả hai đầu khoảng
+	// (started_at <= now) còn các cột là nửa mở, nên hàng có started_at bằng
+	// đúng now rơi vào cột thứ count, cột không tồn tại: nó có trong tổng của
+	// bảng mà mất khỏi biểu đồ. Phép kiểm tổng cột bằng tổng bảng đỏ 13 trên 40
+	// lần trên máy nhanh, nơi dữ liệu gieo và câu hỏi rơi vào cùng mili giây.
 	rows, errQuery := db.SQL().Query(`
-		SELECT (started_at - ?) / ? AS b,
+		SELECT MIN((started_at - ?) / ?, ?) AS b,
 			COUNT(1),
 			COALESCE(SUM(settled_tokens), 0),
 			COALESCE(SUM(cost_micro), 0),
 			COALESCE(SUM(settled_input), 0),
 			COALESCE(SUM(settled_output), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0)
 		  FROM request_view WHERE `+cond+`
-		 GROUP BY b`, append([]any{from, bucketMs}, args...)...)
+		 GROUP BY b`, append([]any{from, bucketMs, count - 1}, args...)...)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc cột biểu đồ: %w", errQuery)
 	}
@@ -339,7 +348,7 @@ func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
 		var b int64
 		var v Bucket
 		if errScan := rows.Scan(&b, &v.Requests, &v.Tokens, &v.Credit,
-			&v.InTok, &v.OutTok, &v.Failed); errScan != nil {
+			&v.InTok, &v.OutTok, &v.Failed, &v.Canceled); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng cột biểu đồ: %w", errScan)
 		}
 		// Câu lệnh đã chặn mốc ngoài khoảng, nhưng một hàng có mốc lạ sẽ làm
@@ -368,6 +377,7 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 			COALESCE(SUM(settled_output), 0),
 			COALESCE(SUM(cost_micro), 0),
 			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
 			MAX(started_at)
 		  FROM request_view WHERE `+cond+`
 		 GROUP BY g ORDER BY 2 DESC LIMIT `+fmt.Sprint(maxRows), args...)
@@ -381,7 +391,7 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 		var r Row
 		var last sql.NullInt64
 		if errScan := rows.Scan(&r.Key, &r.Requests, &r.Tokens, &r.InTok, &r.OutTok,
-			&r.Credit, &r.Failed, &last); errScan != nil {
+			&r.Credit, &r.Failed, &r.Canceled, &last); errScan != nil {
 			return nil, totals, fmt.Errorf("đọc hàng xếp hạng: %w", errScan)
 		}
 		r.LastUsed = last.Int64
@@ -393,6 +403,7 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 		totals.OutTok += r.OutTok
 		totals.Credit += r.Credit
 		totals.Failed += r.Failed
+		totals.Canceled += r.Canceled
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return nil, totals, fmt.Errorf("duyệt bảng xếp hạng: %w", errRows)

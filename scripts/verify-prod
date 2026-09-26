@@ -85,6 +85,26 @@ check "hàng thất bại mà không có mã lỗi" \
 	"SELECT COUNT(*) FROM requests
 	  WHERE outcome = 'failed' AND error_code = '' AND started_at >= $SINCE;"
 
+# Ba trạng thái: ok, failed, canceled. Stream canceled là luồng đã có đầu ra rồi
+# đứt trước khung usage cuối: nó luôn mang đúng mã interrupted_after_output và
+# luôn có dòng chốt interrupted (vẫn thu). Trước ngày 2026-09-26 luồng ấy ghi
+# failed, và 18 request bị thu tiền mà log nói thất bại.
+check "hàng đã chốt mang kết quả ngoài ba giá trị" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE finalized_at IS NOT NULL AND outcome NOT IN ('ok', 'failed', 'canceled')
+	    AND started_at >= $SINCE;"
+check "stream canceled không mang mã đứt sau khi có đầu ra" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE outcome = 'canceled' AND error_code <> 'interrupted_after_output' AND started_at >= $SINCE;"
+check "mã đứt sau khi có đầu ra mà không phải stream canceled" \
+	"SELECT COUNT(*) FROM requests
+	  WHERE error_code = 'interrupted_after_output' AND outcome <> 'canceled' AND started_at >= $SINCE;"
+check "stream canceled mà dòng chốt không phải interrupted" \
+	"SELECT COUNT(*) FROM requests r
+	  WHERE r.outcome = 'canceled' AND r.started_at >= $SINCE
+	    AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.request_id = r.request_id
+	                     AND s.attempt_key = 'served' AND s.kind = 'interrupted');"
+
 check "request có nhiều hơn một dòng đã phục vụ" \
 	"SELECT COUNT(*) FROM (
 	   SELECT request_id FROM settlements WHERE attempt_key = 'served'
@@ -329,6 +349,27 @@ info "request cắt vì tiến trình tắt: lúc tắt / lúc khởi động" \
 check "request cắt vì tiến trình tắt mà vẫn thu" \
 	"SELECT COUNT(*) FROM request_view WHERE error_code = 'plugin_restarted'
 	    AND cost_micro <> 0 AND finalized_at >= $SINCE;"
+info "request theo trạng thái: thành công / stream canceled / thất bại" \
+	"SELECT SUM(outcome = 'ok') || ' / ' || SUM(outcome = 'canceled') || ' / ' || SUM(outcome = 'failed')
+	   FROM requests WHERE finalized_at IS NOT NULL AND kind = 'chat' AND started_at >= $SINCE;"
+# Máy chủ chỉ gửi bản ghi lượt gọi qua đường usage, và không gửi cho luồng bị
+# huỷ giữa chừng; modal dựng lượt gọi không có bản ghi từ chính request. Đo lúc
+# thêm: 17 request, 0 bản ghi mồ côi cùng khoảng.
+info "lên nhà cung cấp mà máy chủ không gửi bản ghi, theo mã lỗi" \
+	"SELECT COALESCE(group_concat(c || ' ' || n, ', '), '0') FROM (
+	   SELECT CASE WHEN r.error_code = '' THEN 'ok' ELSE r.error_code END AS c, COUNT(*) AS n
+	     FROM requests r
+	    WHERE r.finalized_at IS NOT NULL AND r.selected_auth_id <> '' AND r.started_at >= $SINCE
+	      AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.request_id = r.request_id)
+	    GROUP BY 1 ORDER BY 2 DESC);"
+# Trả rỗng: luồng kết thúc bình thường mà không có khối nội dung nào. Đo lúc
+# thêm: 82 request, tất cả kiro, lượt tin cuối chỉ có tool_result; plugin kiro
+# nuốt khung lỗi AWS và tự dựng end_turn.
+info "trả rỗng theo nhà cung cấp" \
+	"SELECT COALESCE(group_concat(p || ' ' || n, ', '), '0') FROM (
+	   SELECT COALESCE(NULLIF(auth_provider, ''), '(không rõ)') AS p, COUNT(*) AS n
+	     FROM requests WHERE error_code = 'no_output' AND started_at >= $SINCE
+	    GROUP BY 1 ORDER BY 2 DESC);"
 # Tổng chiều vào lấy theo bản ghi khi khung phản hồi khai thiếu. Đo lúc thêm:
 # 6 trên 437 dòng, cả 6 của một nhà cung cấp gửi hai khung usage.
 info "dòng lấy tổng vào theo bản ghi, theo nhà cung cấp" \

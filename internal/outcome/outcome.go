@@ -1,15 +1,19 @@
-// Package outcome quyết định một request là thành công hay thất bại, và khi
-// thất bại thì vì lý do gì.
+// Package outcome quyết định một request là thành công, thất bại hay stream
+// canceled, và khi không thành công thì vì lý do gì.
 //
-// ĐÚNG HAI KẾT QUẢ. Bản trước có sáu giá trị kết quả, ba trục trạng thái nằm ở
-// ba bảng khác nhau, và mười hai chỗ trong mã cùng quyết định thành hay bại,
-// trong đó năm chỗ không hỏi bộ giải chung. Hệ quả đo được: 55% số dòng thành
-// công vẫn mang kèm một mã lỗi, và bốn cách đếm lỗi cho bốn con số khác nhau
-// trên cùng một khoảng thời gian (77, 1.167, 1.248 và 0).
+// ĐÚNG BA KẾT QUẢ. Bản đầu có sáu giá trị kết quả, ba trục trạng thái nằm ở ba
+// bảng khác nhau, và mười hai chỗ trong mã cùng quyết định thành hay bại, trong
+// đó năm chỗ không hỏi bộ giải chung. Hệ quả đo được: 55% số dòng thành công
+// vẫn mang kèm một mã lỗi, và bốn cách đếm lỗi cho bốn con số khác nhau trên
+// cùng một khoảng thời gian (77, 1.167, 1.248 và 0).
 //
-// Ở đây kết quả chỉ có ok hoặc failed. Mã lỗi chỉ đi kèm khi thất bại. Mỗi mã
-// có đúng MỘT nơi sinh ra nó, và mọi màn hình đọc thẳng cột đã lưu chứ không
-// tự suy diễn thêm.
+// Kết quả là ok, failed hoặc canceled. Canceled là luồng đã có đầu ra rồi đứt
+// trước khung usage cuối: nó bị thu như lượt đã phục vụ, nên không được lẫn vào
+// thất bại. Bản hai giá trị ghi nó là failed kèm một mã lỗi, và đo ngày
+// 2026-09-26 có 18 request bị thu tiền mà log ghi thất bại.
+//
+// Mã lỗi đi kèm mọi kết quả không phải ok. Mỗi mã có đúng MỘT nơi sinh ra nó,
+// và mọi màn hình đọc thẳng cột đã lưu chứ không tự suy diễn thêm.
 package outcome
 
 import "strings"
@@ -18,8 +22,9 @@ import "strings"
 type Outcome string
 
 const (
-	OK     Outcome = "ok"
-	Failed Outcome = "failed"
+	OK       Outcome = "ok"
+	Failed   Outcome = "failed"
+	Canceled Outcome = "canceled"
 )
 
 // Code là mã lỗi. Rỗng khi thành công.
@@ -70,9 +75,10 @@ const (
 
 // Nhóm mã do Decide sinh ra khi chốt một request.
 const (
-	// CodeInterruptedAfterOutput: đã trả chữ cho người dùng rồi mới đứt. CÓ trừ
-	// tiền phần đã trả. Đây là mã thay cho cả một nhóm nhãn mâu thuẫn của bản
-	// trước, nơi 42 request mang đồng thời "thành công" và "lượt cuối bị bỏ".
+	// CodeInterruptedAfterOutput: đã trả đầu ra cho người dùng rồi mới đứt, đi
+	// kèm kết quả Canceled. CÓ trừ tiền phần đã trả. Đây là mã thay cho cả một
+	// nhóm nhãn mâu thuẫn của bản trước, nơi 42 request mang đồng thời "thành
+	// công" và "lượt cuối bị bỏ".
 	CodeInterruptedAfterOutput Code = "interrupted_after_output"
 	// CodeClientCanceled: người dùng đóng kết nối trước khi nhận được gì.
 	CodeClientCanceled      Code = "client_canceled"
@@ -82,7 +88,9 @@ const (
 	CodeUpstreamOverloaded  Code = "upstream_overloaded"
 	CodeUpstreamError       Code = "upstream_error"
 	CodeUpstreamRejected    Code = "upstream_rejected"
-	// CodeNoOutput: máy chủ báo xong nhưng không khung nào mang chữ.
+	// CodeNoOutput: máy chủ báo xong nhưng không khung nào mang nội dung. Đo
+	// ngày 2026-09-26: cả 82 lượt là luồng kiro không có một khối nội dung nào,
+	// và trình khách gửi lại mỗi lượt ba lần; đó là lỗi, không phải lượt ngắn.
 	CodeNoOutput Code = "no_output"
 	// CodePluginRestarted: tiến trình dừng giữa chừng. Request được đóng lúc
 	// tắt, hoặc ở lần khởi động sau nếu không kịp; cả hai đều không thu.
@@ -134,8 +142,8 @@ func Decide(in Input) Verdict {
 		if in.Host == HostSucceeded || in.Host == "" {
 			return Verdict{Outcome: OK}
 		}
-		// Đã trả chữ rồi mới đứt. Thất bại, nhưng có trừ tiền phần đã trả.
-		return Verdict{Outcome: Failed, Code: CodeInterruptedAfterOutput, Detail: detail}
+		// Đã trả đầu ra rồi mới đứt: stream canceled, có trừ tiền phần đã trả.
+		return Verdict{Outcome: Canceled, Code: CodeInterruptedAfterOutput, Detail: detail}
 	}
 
 	// Chính plugin này đã từ chối thì không có gì để suy đoán: mã đã biết

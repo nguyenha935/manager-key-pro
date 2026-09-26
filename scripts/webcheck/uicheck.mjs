@@ -537,7 +537,8 @@ await page.waitForTimeout(800);
 const motNguon = await page.evaluate(async () => {
   const tim = async (q, dk) => ((await apiGet('/logs?limit=500' + q)).logs || []).find(dk);
   const ca = {
-    thatBaiCoThu: await tim('&outcome=failed', l => Number(l.cost_micro) > 0),
+    streamCanceled: await tim('&outcome=canceled', l => Number(l.cost_micro) > 0),
+    khongBanGhi: await tim('', l => l.auth_id && l.finalized_at && !Number(l.attempt_count)),
     chuoi: await tim('', l => l.model_requested && l.model_resolved && l.model_requested !== l.model_resolved),
     tenGuiDi: await tim('', l => l.sent_model && l.sent_model !== l.model_resolved),
     thanhCong: await tim('&outcome=ok', l => Number(l.cost_micro) > 0 && l.host_match === 'trace_id'),
@@ -562,6 +563,8 @@ const motNguon = await page.evaluate(async () => {
       tongLuot: hang.reduce((s, r) => s + micro(r.cells[iTien].innerText), 0), soHang: hang.length,
       kqLuot: hang.map(r => r.cells[iKq].innerText.trim()),
       coVanThu: !!kqRequest && /Vẫn thu/.test(kqRequest.innerText),
+      kqChu: kqRequest ? kqRequest.innerText.split('\n')[0].trim() : '',
+      khongBanGhi: /Máy chủ không gửi bản ghi cho lượt gọi này/.test(body.innerText),
       modelChuoi: !!(kv('Model') && kv('Model').querySelector('.mchain .mc-sub svg')),
       nhanHost: host ? host.cells[0].innerText.replace(/\s+/g, ' ') : '',
       chuCu: /Gửi nhà cung cấp|Đã yêu cầu|Cùng trace/.test(body.innerText),
@@ -582,10 +585,19 @@ for (const [k, v] of Object.entries(motNguon)) {
   ok(`modal ${k}: không còn chữ ghép thay icon và không còn Cùng trace`, !v.chuCu);
   ok(`modal ${k}: nhãn hàng Host CPA báo không còn viết cứng`,
      v.hostMatch === 'auth_id' || !/Ghép theo key \+ credential \+ thời điểm/.test(v.nhanHost), v.nhanHost);
-  if (v.outcome === 'failed') ok(`modal ${k}: request thất bại thì không lượt nào hiện Thành công`,
+  if (v.outcome !== 'ok') ok(`modal ${k}: request không thành công thì không lượt nào hiện Thành công`,
      !v.kqLuot.includes('Thành công'), JSON.stringify(v.kqLuot));
 }
-if (motNguon.thatBaiCoThu) ok('modal request thất bại mà vẫn thu nói lý do thu ngay ô Kết quả', motNguon.thatBaiCoThu.coVanThu);
+/* Ba trạng thái: luồng đã có đầu ra rồi đứt là Stream canceled, không phải
+ * Thất bại, và nó vẫn thu nên lý do thu nằm ngay ô Kết quả. */
+if (motNguon.streamCanceled) {
+  ok('modal stream canceled: ô Kết quả hiện Stream canceled', /^Stream canceled/.test(motNguon.streamCanceled.kqChu), motNguon.streamCanceled.kqChu);
+  ok('modal stream canceled mà vẫn thu nói lý do thu ngay ô Kết quả', motNguon.streamCanceled.coVanThu);
+}
+/* Request đã lên nhà cung cấp mà máy chủ không gửi bản ghi nào: modal vẫn hiện
+ * một lượt gọi mang nhãn không có bản ghi, thay vì "Không ghi nhận lượt gọi". */
+if (motNguon.khongBanGhi) ok('modal lượt gọi không có bản ghi vẫn hiện ra một hàng',
+   motNguon.khongBanGhi.soHang === 1 && motNguon.khongBanGhi.khongBanGhi, JSON.stringify(motNguon.khongBanGhi));
 if (motNguon.thanhCong) ok('modal request ghép theo mã gốc: nhãn host nói đúng cách ghép',
    /mã request gốc/.test(motNguon.thanhCong.nhanHost), motNguon.thanhCong.nhanHost);
 for (const k of ['chuoi', 'tenGuiDi']) if (motNguon[k]) ok(`modal ca ${k}: ô Model vẽ chuỗi có icon chuyển tiếp`, motNguon[k].modelChuoi);
