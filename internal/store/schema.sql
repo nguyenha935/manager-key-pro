@@ -482,6 +482,11 @@ CREATE TABLE IF NOT EXISTS settlements (
     multiplier     REAL NOT NULL DEFAULT 1,
     -- Số tiền của lượt này.
     cost_micro     INTEGER NOT NULL DEFAULT 0,
+    -- Phần gói token và gói lượt của CÙNG lần tính ra cost_micro: token nhân
+    -- hệ số, và một lượt cho dòng tính tiền đầu tiên của request. Trần
+    -- credential và trần gán trên key đọc hai cột này, không tự cộng lại.
+    billed_tokens   INTEGER NOT NULL DEFAULT 0,
+    billed_requests INTEGER NOT NULL DEFAULT 0,
     -- Đã thu thật ở đâu. Tổng hai cột này là con số trả lời "đã thu bao nhiêu".
     charged_wallet_micro       INTEGER NOT NULL DEFAULT 0,
     charged_quota_micro_equiv  INTEGER NOT NULL DEFAULT 0,

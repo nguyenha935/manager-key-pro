@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -56,8 +57,25 @@ type effectivePriceRow struct {
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
 	AdminSet bool `json:"admin_set"`
+	// ProviderMultiplier là hệ số của nhà cung cấp ở cột Provider, tra bằng
+	// đúng hàm và đúng tên mà đường chốt dùng. Applied là bốn đơn giá đã nhân
+	// nó, chỉ có khi hệ số khác 1: đó là giá một lượt đi qua nhà cung cấp ấy
+	// sẽ bị tính, chưa kể hệ số credential và key vì hai tầng đó tuỳ lượt gọi.
+	//
+	// Bản trước bảng này không đọc hệ số nào, nên đặt hệ số nhà cung cấp xong
+	// thì trên bảng giá không thấy được nhân ở đâu.
+	ProviderMultiplier float64       `json:"provider_multiplier"`
+	Applied            *appliedPrice `json:"applied,omitempty"`
 	// Served đúng khi máy chủ đang thật sự phục vụ model này.
 	Served bool `json:"served"`
+}
+
+// appliedPrice là bốn đơn giá đã nhân hệ số nhà cung cấp.
+type appliedPrice struct {
+	InputPerMtok  float64 `json:"input_per_mtok"`
+	OutputPerMtok float64 `json:"output_per_mtok"`
+	CacheRead     float64 `json:"cache_read_per_mtok"`
+	CacheWrite    float64 `json:"cache_write_per_mtok"`
 }
 
 // pricingEffective trả giá HIỆU LỰC.
@@ -76,10 +94,19 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 		if errResolve != nil {
 			return nil, errResolve
 		}
+		// Giá admin ĐÃ LƯU đi kèm, tra bằng tên đã chuẩn hoá như lúc lưu. Hộp
+		// sửa giá đổ đúng hàng này vào ô nhập; bản trước tự tìm trong danh sách
+		// bằng tên thô, nên model viết hoa khác đi mở ra hộp trống dù giá vẫn
+		// đang áp.
+		own, errOwn := adminPrice(a, model)
+		if errOwn != nil {
+			return nil, errOwn
+		}
 		return map[string]any{
 			"model":        model,
 			"resolved":     resolved,
 			"lookup_names": pricing.Candidates(model),
+			"admin":        own,
 		}, nil
 	}
 
@@ -138,8 +165,25 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 		return nil, fmt.Errorf("duyệt model máy chủ: %w", errRows)
 	}
 	_ = servedRows.Close()
+	// Tên nhà cung cấp theo đúng hệ tên của hệ số và dòng chốt, tính lúc đọc.
+	tenNhaCC, errMap := catalog.ProviderMapper(a.DB)
+	if errMap != nil {
+		return nil, errMap
+	}
+	for i := range served {
+		served[i].provider = tenNhaCC(served[i].ownedBy, served[i].provider)
+	}
 
 	seen := map[string]bool{}
+	heSo := map[string]float64{}
+	heSoCua := func(provider string) float64 {
+		if v, có := heSo[provider]; có {
+			return v
+		}
+		v := pricing.EffectiveMultiplier(a.DB, provider, "", "")
+		heSo[provider] = v
+		return v
+	}
 	out := make([]effectivePriceRow, 0, len(served)+len(adminModels))
 	add := func(model, ownedBy, provider string, isServed bool) {
 		model = strings.TrimSpace(model)
@@ -169,6 +213,13 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 				row.HoldOwn = &value
 			}
 			row.PricingRevision = resolved.Revision
+		}
+		row.ProviderMultiplier = heSoCua(provider)
+		if m := row.ProviderMultiplier; m != 1 {
+			row.Applied = &appliedPrice{
+				InputPerMtok: row.InputPerMtok * m, OutputPerMtok: row.OutputPerMtok * m,
+				CacheRead: row.CacheRead * m, CacheWrite: row.CacheWrite * m,
+			}
 		}
 		out = append(out, row)
 	}

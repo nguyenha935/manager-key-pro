@@ -22,7 +22,6 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
-	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Ba đơn vị đo hạn mức.
@@ -129,71 +128,89 @@ type Ledger struct {
 	Wallet Wallet
 }
 
-// UnitSpend quy số liệu của một lượt về đơn vị đo của một dòng hạn mức.
+// Charge là KẾT QUẢ DUY NHẤT của một lần tính cho một dòng chốt.
 //
-// Mỗi dòng có đơn vị riêng, và dòng nào cũng chỉ nhận con số đo bằng chính đơn
-// vị của nó. Bản trước gán MỘT đơn vị cho cả nhóm rồi trừ mọi dòng bằng con số
-// đó, nên một dòng đo bằng token lãnh nguyên con số tiền và ngược lại.
-func UnitSpend(dimension string, shape tokens.Shape, costMicro int64) int64 {
+// Mỗi request chỉ tính một lần, và mọi gói trừ theo đúng lần tính đó: gói
+// credit trừ tiền, gói token trừ token đã nhân hệ số, gói lượt trừ một lượt.
+// Ba con số ra từ một chỗ duy nhất trong Settle và được ghi xuống dòng chốt,
+// nên trần credential và trần gán trên key đọc lại đúng con số gói đã trừ.
+//
+// Bản trước chỉ tiền mới nhân hệ số: gói token trừ token thô, còn hai trần kia
+// tự cộng lại total_tokens và COUNT(*), tức ba nơi ra ba con số cho một lượt.
+type Charge struct {
+	CostMicro int64
+	// Tokens là tổng token nhân hệ số của chính lần tính này.
+	Tokens int64
+	// Requests là 1 cho dòng tính tiền ĐẦU TIÊN của một request, 0 cho mọi
+	// dòng sau. Gói lượt không dính tới giá: một request là một lượt, dù nó
+	// chốt thành mấy dòng.
+	Requests int64
+}
+
+func (c Charge) empty() bool {
+	return c.CostMicro <= 0 && c.Tokens <= 0 && c.Requests <= 0
+}
+
+// UnitSpend là phần một dòng hạn mức phải trừ, theo đơn vị của chính dòng ấy.
+//
+// Mỗi dòng chỉ nhận con số đo bằng đơn vị của nó. Bản trước gán MỘT đơn vị cho
+// cả nhóm rồi trừ mọi dòng bằng con số đó, nên một dòng đo bằng token lãnh
+// nguyên con số tiền và ngược lại.
+func UnitSpend(dimension string, c Charge) int64 {
 	switch dimension {
 	case DimensionToken:
-		// Đọc Total của hình dạng đã phân loại, không đọc lời khai thô: đường
-		// tự ước lượng không có lời khai nào, và đọc lời khai ở đó ra 0.
-		return shape.Total
+		return c.Tokens
 	case DimensionRequest:
-		// Một request là một đơn vị khi nó đã phục vụ. Chưa phục vụ gì thì 0,
-		// nên phép trừ chênh lúc chốt ra đúng 0 chứ không âm.
-		if shape.Billable() > 0 {
-			return 1
-		}
-		return 0
+		return c.Requests
 	default:
-		return costMicro
+		return c.CostMicro
 	}
 }
 
 // holdUnit là số hold cho một dòng, theo đơn vị của dòng đó.
 //
-// Hệ số hold nhân vào CẢ BA đơn vị, không riêng tiền: người vận hành đặt 0 là
-// nói "đừng thu trước gì cả", và một dòng đo bằng token vẫn giữ 30.000 token
-// thì câu nói ấy chỉ đúng một phần.
-//
+// Hệ số hold bằng 0 là "đừng thu trước gì cả", và câu ấy áp cho cả ba đơn vị.
 // Bỏ hold KHÔNG bỏ phép canh hạn mức: nhóm đã được lọc qua EligibleChain trước
-// khi tới đây, nên một gói đã cạn vẫn bị chặn như thường. Thứ mất đi chỉ là
-// phần thu trước.
-// HAI CON SỐ NỀN LÀ CON SỐ Ở HỆ SỐ MẶC ĐỊNH, nên chúng co giãn theo tỷ lệ giữa
-// hệ số hiệu lực và mặc định, không nhân thẳng hệ số. Nhân thẳng thì hôm nay
-// hold token nhảy từ 30.000 lên 45.000 chỉ vì hai hệ số cũ gộp làm một, tức một
-// bản nâng cấp lặng lẽ đổi số thu trước của 8 dòng hạn mức đang chạy.
-// HỆ SỐ GIÁ NHÂN VÀO PHẦN HOLD ĐO BẰNG TIỀN, không vào hai đại lượng còn lại:
-// nó là hệ số GIÁ, nó không làm một lượt tốn thêm token hay thêm request nào.
-// Thiếu vế này thì một key đặt hệ số 10 giữ trước đúng bằng key hệ số 1, tức
-// thu trước hụt 10 lần cho đúng nhóm đắt nhất — mà hold tồn tại chính để chặn
-// người hết tiền gọi liên tục.
+// khi tới đây, nên một gói đã cạn vẫn bị chặn như thường.
+//
+// Hold đi theo đúng luật của lần tính lúc chốt:
+//   - Tiền và token nhân hệ số giá. Lúc nhận request mới biết hệ số của key,
+//     nên phần hold chỉ nhân tầng ấy; lúc chốt tính lại đủ ba tầng.
+//   - Lượt luôn là một: gói lượt không dính tới giá, nên nó không phình theo
+//     hệ số hold. Bản trước nhân nó theo hệ số hold của model, và một model đặt
+//     hệ số hold từ 2,25 trở lên giữ HAI lượt, nên gói còn đúng một lượt bị từ
+//     chối ngay ở cửa vào.
+//
+// Số token nền là con số ở hệ số hold MẶC ĐỊNH, nên nó co giãn theo tỷ lệ giữa
+// hệ số hold hiệu lực và mặc định, không nhân thẳng.
 func holdUnit(dimension string, rate pricing.Rate, multiplier float64) int64 {
 	if rate.HoldMultiplier <= 0 {
 		return 0
 	}
-	scale := rate.HoldMultiplier / pricing.DefaultHoldMultiplier
 	switch dimension {
 	case DimensionToken:
-		return scaleUnit(holdTokens, scale)
+		return nhanHeSo(scaleUnit(holdTokens, rate.HoldMultiplier/pricing.DefaultHoldMultiplier), multiplier)
 	case DimensionRequest:
-		return scaleUnit(holdRequests, scale)
+		return holdRequests
 	default:
 		return nhanHeSo(pricing.HoldAmount(rate), multiplier)
 	}
 }
 
-// nhanHeSo nhân một khoản tiền với hệ số giá.
+// nhanHeSo nhân một số lượng (tiền hoặc token) với hệ số giá.
 //
 // Hệ số không hợp lệ lùi về 1 chứ không về 0: 1 là phần tử trung hoà, nó giữ
 // đúng số tiền của khi tính năng này chưa tồn tại, còn 0 là lặng lẽ tắt hold.
-func nhanHeSo(micro int64, multiplier float64) int64 {
+func nhanHeSo(amount int64, multiplier float64) int64 {
+	return int64(float64(amount)*heSoHopLe(multiplier) + 0.5)
+}
+
+// heSoHopLe là hệ số sẽ thật sự áp: hệ số không hợp lệ tính như 1.
+func heSoHopLe(multiplier float64) float64 {
 	if multiplier <= 0 || math.IsNaN(multiplier) || math.IsInf(multiplier, 0) {
-		return micro
+		return 1
 	}
-	return int64(float64(micro)*multiplier + 0.5)
+	return multiplier
 }
 
 // scaleUnit nhân một số nguyên với hệ số, và không bao giờ trả 0 khi hệ số còn

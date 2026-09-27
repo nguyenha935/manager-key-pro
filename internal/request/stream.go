@@ -106,11 +106,25 @@ func (e *Engine) authFacts(authID string) (label, baseURL string) {
 }
 
 func (e *Engine) providerOf(authID string) string {
+	return e.settleProvider(authID, "")
+}
+
+// settleProvider là MỘT cách suy nhà cung cấp cho mọi đường chốt: tên này vừa
+// ghi vào dòng chốt, vừa là khoá tra hệ số nhà cung cấp.
+//
+// Danh mục thắng, rồi tới tên máy chủ khai trong bản ghi mức dùng, cuối cùng
+// mới cắt chuỗi. Bản trước để đường chốt lúc kết thúc hỏi danh mục còn đường
+// bản ghi mức dùng lấy thẳng tên máy chủ khai, tức hai đường chốt tra hệ số
+// bằng hai nguồn tên.
+func (e *Engine) settleProvider(authID, reported string) string {
 	var provider string
 	if err := e.DB.SQL().QueryRow(
 		`SELECT provider FROM upstream_accounts WHERE id = ?`, authID).Scan(&provider); err == nil &&
 		provider != "" {
 		return provider
+	}
+	if reported != "" {
+		return reported
 	}
 	if i := strings.IndexByte(authID, ':'); i > 0 {
 		return authID[:i]

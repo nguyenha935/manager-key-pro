@@ -250,8 +250,8 @@ func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) erro
 // một mã không bao giờ thuộc hai nhà cung cấp, nhưng đòi cả hai thì phép đo
 // không phụ thuộc vào điều đó.
 //
-// Chỉ đếm lượt ĐÃ PHỤC VỤ và lượt BỊ NGẮT. Lượt đã hoàn (released) không rút
-// gì của gói, nên đếm nó là tính tiền một thứ không xảy ra.
+// Phần đã rút là phần gói ĐÃ TRỪ, đọc bằng BilledColumn: đúng kết quả của lần
+// tính, không tự cộng lại token thô.
 func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) {
 	if db == nil {
 		return 0, nil
@@ -280,21 +280,14 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 		tham = []any{groupID}
 	}
 
-	cột := "COALESCE(SUM(total_tokens), 0)"
-	switch c.CapDimension {
-	case DimensionRequest:
-		cột = "COUNT(*)"
-	case DimensionCredit:
-		cột = "COALESCE(SUM(cost_micro), 0)"
-	}
+	cột := BilledColumn(c.CapDimension)
 	từ := int64(0)
 	if c.CapWindowHours > 0 {
 		từ = store.Now() - c.CapWindowHours*3600*1000
 	}
 	nhàCC, mã := SplitRef(c.AccountRef)
 	câu := `SELECT ` + cột + ` FROM settlements
-		 WHERE ` + trục + ` AND settled_at >= ? AND kind IN ('served', 'interrupted')
-		   AND provider = ?`
+		 WHERE ` + trục + ` AND settled_at >= ? AND provider = ?`
 	tham = append(tham, từ, nhàCC)
 	if mã != "" {
 		câu += ` AND auth_id = ?`
@@ -306,6 +299,25 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 			c.AccountRef, phạmVi, err)
 	}
 	return dùng, nil
+}
+
+// BilledColumn là biểu thức cộng phần ĐÃ TRỪ của một đại lượng trên bảng chốt
+// tiền, đọc đúng kết quả lần tính mà gói đã trừ: token đã nhân hệ số, lượt tính
+// một lần cho mỗi request, credit là số tiền.
+//
+// Không lọc loại dòng: dòng hoàn nguyên mang 0 cả ba, còn dòng chiều vào đã xử
+// lý thì gói có trừ thật. Bản trước tự cộng total_tokens và COUNT(*) trên dòng
+// phục vụ và dòng bị ngắt, nên trần không nhìn thấy hệ số, đếm một request có
+// dòng bị ngắt thành hai lượt, và bỏ sót phần chiều vào gói đã trừ.
+func BilledColumn(dimension string) string {
+	switch dimension {
+	case DimensionRequest:
+		return "COALESCE(SUM(billed_requests), 0)"
+	case DimensionCredit:
+		return "COALESCE(SUM(cost_micro), 0)"
+	default:
+		return "COALESCE(SUM(billed_tokens), 0)"
+	}
 }
 
 // CredentialHasRoom nói credential còn chỗ dưới trần của gói không.

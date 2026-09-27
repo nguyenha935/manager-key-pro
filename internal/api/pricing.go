@@ -2,8 +2,11 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -32,12 +35,34 @@ type priceRow struct {
 	UpdatedAt      int64    `json:"updated_at"`
 }
 
+// priceColumns là các cột của một hàng bảng giá, theo đúng thứ tự scanPriceRow đọc.
+const priceColumns = `model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+	cache_read_per_mtok, cache_write_per_mtok, per_call_credit,
+	hold_multiplier, origin, updated_at`
+
+// scanPriceRow đọc một hàng bảng giá; ô NULL giữ nguyên nghĩa "chưa đặt".
+func scanPriceRow(scan func(...any) error) (priceRow, error) {
+	var (
+		p                      priceRow
+		perCall, cRead, cWrite sql.NullFloat64
+		hold                   sql.NullFloat64
+	)
+	if err := scan(&p.Model, &p.InputPerMtok, &p.OutputPerMtok,
+		&p.ReasoningPerMtok, &cRead, &cWrite,
+		&perCall, &hold, &p.Origin, &p.UpdatedAt); err != nil {
+		return p, err
+	}
+	p.HoldMultiplier = floatOrNil(hold)
+	p.PerCallCredit = floatOrNil(perCall)
+	p.CacheReadPerMtok = floatOrNil(cRead)
+	p.CacheWritePerMtok = floatOrNil(cWrite)
+	return p, nil
+}
+
 func pricingList(a *App, c *Ctx) (any, error) {
 	limit, offset := c.limit(500, 5000)
 	rows, errQuery := a.DB.SQL().Query(`
-		SELECT model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
-			cache_read_per_mtok, cache_write_per_mtok, per_call_credit,
-			hold_multiplier, origin, updated_at
+		SELECT `+priceColumns+`
 		  FROM pricing
 		 ORDER BY model
 		 LIMIT ? OFFSET ?`, limit, offset)
@@ -48,31 +73,9 @@ func pricingList(a *App, c *Ctx) (any, error) {
 
 	out := make([]priceRow, 0, 64)
 	for rows.Next() {
-		var (
-			p                      priceRow
-			perCall, cRead, cWrite sql.NullFloat64
-			hold                   sql.NullFloat64
-		)
-		if errScan := rows.Scan(&p.Model, &p.InputPerMtok, &p.OutputPerMtok,
-			&p.ReasoningPerMtok, &cRead, &cWrite,
-			&perCall, &hold, &p.Origin, &p.UpdatedAt); errScan != nil {
+		p, errScan := scanPriceRow(rows.Scan)
+		if errScan != nil {
 			return nil, fmt.Errorf("đọc hàng giá: %w", errScan)
-		}
-		if hold.Valid {
-			value := hold.Float64
-			p.HoldMultiplier = &value
-		}
-		if perCall.Valid {
-			value := perCall.Float64
-			p.PerCallCredit = &value
-		}
-		if cRead.Valid {
-			value := cRead.Float64
-			p.CacheReadPerMtok = &value
-		}
-		if cWrite.Valid {
-			value := cWrite.Float64
-			p.CacheWritePerMtok = &value
 		}
 		out = append(out, p)
 	}
@@ -80,6 +83,20 @@ func pricingList(a *App, c *Ctx) (any, error) {
 		return nil, fmt.Errorf("duyệt bảng giá: %w", errRows)
 	}
 	return map[string]any{"pricing": out}, nil
+}
+
+// adminPrice đọc hàng giá admin của MỘT model, tra bằng tên đã chuẩn hoá như
+// lúc lưu. nil nghĩa model chưa có hàng nào.
+func adminPrice(a *App, model string) (*priceRow, error) {
+	p, err := scanPriceRow(a.DB.SQL().QueryRow(
+		`SELECT `+priceColumns+` FROM pricing WHERE model = ?`, pricing.Canonical(model)).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("đọc giá admin của %s: %w", model, err)
+	}
+	return &p, nil
 }
 
 func pricingSet(a *App, c *Ctx) (any, error) {
@@ -331,6 +348,64 @@ type multiplierRow struct {
 	Multiplier float64 `json:"multiplier"`
 	Note       string  `json:"note"`
 	UpdatedAt  int64   `json:"updated_at"`
+	// Đối tượng của hệ số, đọc lúc liệt kê: tên để hiện, nhà cung cấp của
+	// credential, và trạng thái live | gone | missing. Màn hình không phải tự
+	// tra trong một danh sách credential mà nó có thể chưa nạp hay đã lọc.
+	TargetLabel    string `json:"target_label,omitempty"`
+	TargetProvider string `json:"target_provider,omitempty"`
+	TargetState    string `json:"target_state,omitempty"`
+}
+
+// Ba trạng thái của đối tượng một hệ số.
+const (
+	targetLive    = "live"
+	targetGone    = "gone"
+	targetMissing = "missing"
+)
+
+// multiplierTarget đọc đối tượng của một hệ số. Nhà cung cấp và credential
+// "còn" theo đúng catalog.LiveSQL; key còn khi hàng của nó còn.
+func multiplierTarget(a *App, scope, id string) (label, provider, state string, err error) {
+	switch scope {
+	case pricing.ScopeProvider:
+		live, errLive := catalog.ProviderLive(a.DB, id)
+		if errLive != nil || live {
+			return id, id, targetLive, errLive
+		}
+		var n int
+		if errRow := a.DB.SQL().QueryRow(
+			`SELECT COUNT(1) FROM upstream_accounts WHERE provider = ?`, id).Scan(&n); errRow != nil {
+			return "", "", "", fmt.Errorf("tra nhà cung cấp %s: %w", id, errRow)
+		}
+		if n > 0 {
+			return id, id, targetGone, nil
+		}
+		return id, id, targetMissing, nil
+	case pricing.ScopeUpstream:
+		var status string
+		errRow := a.DB.SQL().QueryRow(
+			`SELECT label, provider, status FROM upstream_accounts WHERE id = ?`, id).
+			Scan(&label, &provider, &status)
+		switch {
+		case errors.Is(errRow, sql.ErrNoRows):
+			return "", "", targetMissing, nil
+		case errRow != nil:
+			return "", "", "", fmt.Errorf("tra credential %s: %w", id, errRow)
+		case status == catalog.StatusGone:
+			return label, provider, targetGone, nil
+		}
+		return label, provider, targetLive, nil
+	case pricing.ScopeKey:
+		errRow := a.DB.SQL().QueryRow(`SELECT name FROM keys WHERE id = ?`, id).Scan(&label)
+		switch {
+		case errors.Is(errRow, sql.ErrNoRows):
+			return "", "", targetMissing, nil
+		case errRow != nil:
+			return "", "", "", fmt.Errorf("tra key %s: %w", id, errRow)
+		}
+		return label, "", targetLive, nil
+	}
+	return "", "", "", fmt.Errorf("%w: phạm vi hệ số %q", pricing.ErrInvalidValue, scope)
 }
 
 func multiplierList(a *App, c *Ctx) (any, error) {
@@ -340,26 +415,55 @@ func multiplierList(a *App, c *Ctx) (any, error) {
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc hệ số giá: %w", errQuery)
 	}
-	defer func() { _ = rows.Close() }()
-
 	out := make([]multiplierRow, 0, 16)
 	for rows.Next() {
 		var r multiplierRow
 		if errScan := rows.Scan(&r.Scope, &r.ScopeID, &r.Multiplier, &r.Note, &r.UpdatedAt); errScan != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("đọc hàng hệ số: %w", errScan)
 		}
 		out = append(out, r)
 	}
 	if errRows := rows.Err(); errRows != nil {
+		_ = rows.Close()
 		return nil, fmt.Errorf("duyệt hệ số giá: %w", errRows)
+	}
+	_ = rows.Close()
+	// Tra đối tượng SAU khi đóng con trỏ: đọc lồng trong lúc con trỏ còn mở
+	// giữ hai kết nối cùng lúc.
+	for i := range out {
+		label, provider, state, errTarget := multiplierTarget(a, out[i].Scope, out[i].ScopeID)
+		if errTarget != nil {
+			return nil, errTarget
+		}
+		out[i].TargetLabel, out[i].TargetProvider, out[i].TargetState = label, provider, state
 	}
 	return map[string]any{"multipliers": out}, nil
 }
 
+// multiplierSet đặt một hệ số, và chỉ cho đặt lên đối tượng ĐANG CÓ.
+//
+// Bản trước nhận mọi thứ: đối tượng rỗng, credential đã gỡ khỏi CPA, mã gõ
+// sai. Hệ số khi đó nằm trong bảng mà không bao giờ nhân vào lượt nào, và màn
+// hình vẫn báo đã đặt. Lỗi của người nhập ra 400, không ra 500.
 func multiplierSet(a *App, c *Ctx) (any, error) {
 	var in multiplierRow
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
+	}
+	in.ScopeID = strings.TrimSpace(in.ScopeID)
+	if in.ScopeID == "" {
+		return nil, fmt.Errorf("%w: chưa chọn đối tượng của hệ số", errBadRequest)
+	}
+	_, _, state, errTarget := multiplierTarget(a, in.Scope, in.ScopeID)
+	if errTarget != nil {
+		return nil, errTarget
+	}
+	switch state {
+	case targetGone:
+		return nil, fmt.Errorf("%w: %s đã gỡ khỏi CPA", errBadRequest, in.ScopeID)
+	case targetMissing:
+		return nil, fmt.Errorf("%w: không có %s nào mang mã %s", errBadRequest, in.Scope, in.ScopeID)
 	}
 	if errSet := pricing.SetMultiplier(a.DB, in.Scope, in.ScopeID, in.Multiplier, in.Note); errSet != nil {
 		return nil, errSet

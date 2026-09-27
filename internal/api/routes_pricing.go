@@ -13,7 +13,5 @@ func pricingExtraRoutes(app *App) []Route {
 
 		{"GET", "/fx", bind(app, fxGet), ""},
 		{"POST", "/fx", bind(app, fxSet), "fx.set"},
-
-		{"GET", "/upstream/keys", bind(app, upstreamKeys), ""},
 	}
 }

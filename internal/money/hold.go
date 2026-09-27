@@ -17,8 +17,9 @@ type HoldInput struct {
 	// và không bao giờ tra lại: sửa bảng giá giữa chừng không được làm đổi con
 	// số của một request đang chạy.
 	Price pricing.Resolved
-	// Multiplier là hệ số giá của key. Nó nhân vào phần hold đo bằng TIỀN, và
-	// đi vào ảnh chụp cùng cột key_multiplier của hàng giữ chỗ.
+	// Multiplier là hệ số giá của key. Nó nhân vào phần hold đo bằng tiền và
+	// bằng token, đúng như lần tính lúc chốt, và đi vào ảnh chụp cùng cột
+	// key_multiplier của hàng giữ chỗ.
 	//
 	// Chỉ có tầng key ở đây, và đó là tất cả những gì biết được lúc nhận
 	// request: máy chủ chưa chọn credential nên chưa có nhà cung cấp nào để

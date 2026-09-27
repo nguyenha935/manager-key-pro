@@ -45,6 +45,19 @@ const (
 	SourcePick    int64 = 8
 )
 
+// StatusGone là trạng thái của credential mà không nguồn nào còn thấy, tức đã
+// gỡ khỏi CPA. Hàng vẫn ở lại vì hệ số, trần và phân tích cũ còn trỏ tới nó.
+const StatusGone = "gone"
+
+// LiveSQL là định nghĩa DUY NHẤT của "credential đang có trên CPA", dạng điều
+// kiện SQL trên bảng upstream_accounts. Mọi danh sách chọn và mọi phép kiểm
+// credential còn sống dùng đúng câu này.
+//
+// Bản trước mỗi nơi tự lọc một kiểu: danh sách thường bỏ hàng gone, trang Bảng
+// giá hỏi all=1 nên ô chọn credential của hệ số có cả 136 hàng đã gỡ, còn phép
+// kiểm lúc gán và lúc bán gói không lọc gì nên credential đã gỡ vẫn qua.
+const LiveSQL = "status <> '" + StatusGone + "'"
+
 // TTLMillis là hạn dùng lại kết quả làm tươi gần nhất. Quá hạn thì lần gọi kế
 // tiếp làm tươi ĐỒNG BỘ, để người gọi luôn cầm dữ liệu đã kiểm chứng thay vì
 // một bản chụp cũ không biết cũ bao lâu.
@@ -455,12 +468,12 @@ func markGone(tx *sql.Tx, seen map[string]int64, scanStart int64) (int, error) {
 		}
 		status := r.status
 		if next == 0 {
-			status = "gone"
+			status = StatusGone
 		}
 		if next == r.sources && status == r.status {
 			continue
 		}
-		if status == "gone" && r.status != "gone" {
+		if status == StatusGone && r.status != StatusGone {
 			gone++
 		}
 		if _, errExec := tx.Exec(
@@ -533,9 +546,9 @@ func Harvest(db *store.DB, provider string, candidates []scheduler.Candidate) er
 
 // ------------------------------------------------------------- tra cứu
 
-// RefKnown cho biết một account_ref có khớp hàng danh mục nào không. Dùng để
-// bắt lỗi gõ sai lúc gán credential, trước khi một key lặng lẽ không đi tới
-// đâu.
+// RefKnown cho biết một account_ref có khớp credential ĐANG CÓ trên CPA không.
+// Dùng để bắt lỗi gõ sai hay credential đã gỡ lúc gán, trước khi một key lặng
+// lẽ không đi tới đâu.
 //
 // Hai hình dạng đang cùng lưu thành thật và cả hai phải tra được: định danh
 // đầy đủ của máy chủ ("claude:apikey:fd74e9378020") và phần đuôi trần, là tên
@@ -547,7 +560,7 @@ func RefKnown(db *store.DB, ref string) (bool, error) {
 	if db == nil || ref == "" {
 		return false, nil
 	}
-	known, errFull := existsID(db, ref)
+	known, errFull := CredentialLive(db, ref)
 	if errFull != nil {
 		return false, errFull
 	}
@@ -555,7 +568,7 @@ func RefKnown(db *store.DB, ref string) (bool, error) {
 		return true, nil
 	}
 	if parts := strings.Split(ref, ":"); len(parts) == 3 {
-		return existsID(db, parts[2])
+		return CredentialLive(db, parts[2])
 	}
 	return false, nil
 }
@@ -579,11 +592,11 @@ func ProviderRefLive(db *store.DB, ref string) (bool, error) {
 		return false, nil
 	}
 	if mã == "" {
-		return existsProvider(db, nhàCC)
+		return ProviderLive(db, nhàCC)
 	}
 	var one int
 	errRow := db.SQL().QueryRow(
-		`SELECT 1 FROM upstream_accounts WHERE id = ? AND provider = ? LIMIT 1`,
+		`SELECT 1 FROM upstream_accounts WHERE id = ? AND provider = ? AND `+LiveSQL+` LIMIT 1`,
 		mã, nhàCC).Scan(&one)
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
@@ -594,10 +607,11 @@ func ProviderRefLive(db *store.DB, ref string) (bool, error) {
 	return true, nil
 }
 
-func existsProvider(db *store.DB, provider string) (bool, error) {
+// ProviderLive cho biết nhà cung cấp còn ít nhất một credential đang có trên CPA.
+func ProviderLive(db *store.DB, provider string) (bool, error) {
 	var one int
 	errRow := db.SQL().QueryRow(
-		`SELECT 1 FROM upstream_accounts WHERE provider = ? LIMIT 1`, provider).Scan(&one)
+		`SELECT 1 FROM upstream_accounts WHERE provider = ? AND `+LiveSQL+` LIMIT 1`, provider).Scan(&one)
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
 		return false, nil
@@ -607,9 +621,10 @@ func existsProvider(db *store.DB, provider string) (bool, error) {
 	return true, nil
 }
 
-func existsID(db *store.DB, id string) (bool, error) {
+// CredentialLive cho biết một mã credential trần còn đang có trên CPA.
+func CredentialLive(db *store.DB, id string) (bool, error) {
 	var one int
-	errRow := db.SQL().QueryRow(`SELECT 1 FROM upstream_accounts WHERE id = ?`, id).Scan(&one)
+	errRow := db.SQL().QueryRow(`SELECT 1 FROM upstream_accounts WHERE id = ? AND `+LiveSQL, id).Scan(&one)
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
 		return false, nil

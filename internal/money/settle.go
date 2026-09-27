@@ -55,7 +55,11 @@ type Result struct {
 	// ba đường đều có quyền thử chốt, và đúng một đường thắng.
 	Already bool
 
-	CostMicro       int64
+	CostMicro int64
+	// BilledTokens và BilledRequests là phần gói token và gói lượt của lần
+	// tính này, đúng con số ghi xuống dòng chốt.
+	BilledTokens    int64
+	BilledRequests  int64
 	ChargedWallet   int64
 	ChargedQuota    int64
 	UncoveredMicro  int64
@@ -115,12 +119,18 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 		at = now()
 	}
 	var out Result
+	// Một hệ số cho cả lần tính: tiền, token của gói và ảnh chụp đơn giá đều
+	// dùng đúng con số này.
+	in.Multiplier = heSoHopLe(in.Multiplier)
 
-	if in.Kind != KindReleased {
-		out.CostMicro = pricing.Cost(in.Shape, in.Price.Rate, in.Multiplier)
+	charge, err := chargeOf(tx, in)
+	if err != nil {
+		return out, err
 	}
+	out.CostMicro = charge.CostMicro
+	out.BilledTokens, out.BilledRequests = charge.Tokens, charge.Requests
 
-	claimed, err := claim(tx, in, out.CostMicro, at)
+	claimed, err := claim(tx, in, charge, at)
 	if err != nil {
 		return out, err
 	}
@@ -128,7 +138,7 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 		return Result{Already: true}, nil
 	}
 
-	if err := applyCharges(tx, l, in, &out, at); err != nil {
+	if err := applyCharges(tx, l, in, charge, &out, at); err != nil {
 		return out, err
 	}
 
@@ -165,8 +175,37 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 	return out, nil
 }
 
+// chargeOf là LẦN TÍNH DUY NHẤT của một dòng chốt. Mọi gói trừ theo kết quả
+// của nó, và dòng chốt lưu lại đúng kết quả ấy.
+//
+// Lượt của gói chỉ tính cho dòng tính tiền đầu tiên của request: dòng của lượt
+// bị ngắt và dòng chiều vào đã xử lý vẫn thu tiền và token, nhưng không làm
+// một request thành hai lượt. Phép đếm đọc trong chính giao dịch chốt, nên hai
+// dòng của cùng request không thể cùng thấy "chưa có".
+func chargeOf(tx *sql.Tx, in SettleInput) (Charge, error) {
+	var c Charge
+	if in.Kind == KindReleased {
+		return c, nil
+	}
+	c.CostMicro = pricing.Cost(in.Shape, in.Price.Rate, in.Multiplier)
+	c.Tokens = nhanHeSo(in.Shape.Total, in.Multiplier)
+	if in.Shape.Billable() <= 0 {
+		return c, nil
+	}
+	var counted int
+	if err := tx.QueryRow(`
+		SELECT COUNT(*) FROM settlements WHERE request_id = ? AND billed_requests > 0`,
+		in.RequestID).Scan(&counted); err != nil {
+		return c, fmt.Errorf("đọc lượt đã tính của %s: %w", in.RequestID, err)
+	}
+	if counted == 0 {
+		c.Requests = 1
+	}
+	return c, nil
+}
+
 // claim chèn dòng chốt. Trả false khi một đường khác đã chèn trước.
-func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
+func claim(tx *sql.Tx, in SettleInput, c Charge, at int64) (bool, error) {
 	snapshot := in.RateSnapshot
 	if snapshot == "" {
 		snapshot = pricing.Snapshot(in.Price, in.Multiplier, in.TokenRatio)
@@ -176,14 +215,16 @@ func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
 			request_id, attempt_key, kind, key_id, user_id, model, auth_id, provider,
 			uncached_input, cache_read, cache_write, output, reasoning, unclassified,
 			total_tokens, token_source, token_quality, token_note, convention, served_chars,
-			rate_json, multiplier, cost_micro, settled_at, settled_by)
-		VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?)
+			rate_json, multiplier, cost_micro, billed_tokens, billed_requests,
+			settled_at, settled_by)
+		VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?,?)
 		ON CONFLICT (request_id, attempt_key) DO NOTHING`,
 		in.RequestID, in.AttemptKey, in.Kind, in.KeyID, in.UserID, in.Model, in.AuthID, in.Provider,
 		in.Shape.UncachedInput, in.Shape.CacheRead, in.Shape.CacheWrite,
 		in.Shape.Output, in.Shape.Reasoning, in.Shape.Unclassified,
 		in.Shape.Total, in.TokenSource, string(in.Shape.Quality), in.TokenNote, string(in.Shape.Convention),
-		in.ServedChars, snapshot, in.Multiplier, cost, at, in.SettledBy)
+		in.ServedChars, snapshot, in.Multiplier, c.CostMicro, c.Tokens, c.Requests,
+		at, in.SettledBy)
 	if err != nil {
 		return false, fmt.Errorf("ghi dòng chốt %s/%s: %w", in.RequestID, in.AttemptKey, err)
 	}
@@ -195,7 +236,7 @@ func claim(tx *sql.Tx, in SettleInput, cost int64, at int64) (bool, error) {
 }
 
 // applyCharges trừ hạn mức và ví theo đúng phần giữ chỗ đã có.
-func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) error {
+func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, at int64) error {
 	held, hasHold, err := loadHold(tx, in.RequestID)
 	if err != nil {
 		return err
@@ -205,16 +246,20 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 	if !hasHold {
 		// Không có phần giữ chỗ: đây là một lượt khác bị ngắt, phát hiện qua
 		// bản ghi mức dùng về sau. Trừ thẳng, không có gì để hoàn.
-		if in.Kind == KindReleased || out.CostMicro <= 0 {
+		//
+		// Chỉ bỏ qua khi lần tính ra 0 CẢ BA đại lượng. Bản trước bỏ qua khi
+		// tiền bằng 0, nên dòng của model miễn phí không trừ token hay lượt nào
+		// ở đường này, trong khi đường có hold vẫn trừ.
+		if in.Kind == KindReleased || c.empty() {
 			return nil
 		}
-		return chargeDirect(tx, l, in, out, at)
+		return chargeDirect(tx, l, in, c, out, at)
 	}
 
 	if in.Kind == KindReleased {
 		return releaseAll(tx, l, in, held, at)
 	}
-	return settleAgainstHold(tx, l, in, held, out, at)
+	return settleAgainstHold(tx, l, in, c, held, out, at)
 }
 
 // releaseAll hoàn nguyên phần giữ chỗ: request này không phục vụ được gì.
@@ -244,12 +289,12 @@ func releaseAll(tx *sql.Tx, l Ledger, in SettleInput, held Hold, at int64) error
 // vào chính dòng đó, hết chỗ thì tràn sang NHÓM KẾ chứ không sang dòng anh em:
 // các dòng trong một nhóm là các ngân sách độc lập, cộng chúng lại là sai
 // nghĩa.
-func settleAgainstHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Result, at int64) error {
+func settleAgainstHold(tx *sql.Tx, l Ledger, in SettleInput, c Charge, held Hold, out *Result, at int64) error {
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "settle", Actor: in.SettledBy}
 	worstShortfall := 0.0
 
 	for _, line := range held.Lines {
-		spend := UnitSpend(line.Dimension, in.Shape, out.CostMicro)
+		spend := UnitSpend(line.Dimension, c)
 		if spend < 0 {
 			spend = 0
 		}
@@ -347,7 +392,7 @@ func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Resu
 // những dòng kia cho một lượt mà nhóm đó không gánh nổi. Nhóm nào trừ đủ mọi
 // dòng thì nhóm đó gánh; không nhóm nào đủ thì tính vào ví, hoặc nói rõ là
 // không thu được.
-func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) error {
+func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, at int64) error {
 	groups, err := l.Quota.Groups(tx, in.KeyID, at)
 	if err != nil {
 		return fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
@@ -361,7 +406,7 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 	// thành một khoản không thu được, tức đổi sai chiều: doctrine của dự án nói
 	// trường hợp xấu nhất phải là một dòng đọc được, không phải một khoản mất.
 	for _, group := range groups {
-		covered, err := chargeGroup(tx, l, group, in, out.CostMicro, meta)
+		covered, err := chargeGroup(tx, l, group, c, meta)
 		if err != nil {
 			return err
 		}
@@ -370,6 +415,12 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 			out.GroupID = group.ID
 			return nil
 		}
+	}
+
+	// Không nhóm nào gánh, và lần tính không ra đồng nào: không có tiền để
+	// đặt vào ví hay ghi nợ. Gọi ví với 0 là ghi một dòng sổ về khoản không có.
+	if out.CostMicro <= 0 {
+		return nil
 	}
 
 	if in.OverflowToWallet {
@@ -386,11 +437,15 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, out *Result, at int64) e
 
 // chargeGroup thử trừ MỌI dòng của một nhóm. Thiếu một dòng thì trả lại tất cả
 // và báo nhóm này không gánh được.
-func chargeGroup(tx *sql.Tx, l Ledger, group Group, in SettleInput,
-	cost int64, meta MoveMeta) (bool, error) {
+//
+// Nhóm gánh được khi mọi dòng nhận đủ phần của nó, KỂ CẢ dòng có phần bằng 0:
+// gói lượt đã tính request này ở dòng tính tiền đầu tiên, nên dòng sau của cùng
+// request không trừ thêm lượt nào mà vẫn thuộc về gói ấy. Bản trước đòi phải
+// trừ được ít nhất một đơn vị, vì khi đó mỗi dòng đều trừ thêm một lượt.
+func chargeGroup(tx *sql.Tx, l Ledger, group Group, c Charge, meta MoveMeta) (bool, error) {
 	taken := make([]HeldLine, 0, len(group.Lines))
 	for _, line := range group.Lines {
-		want := UnitSpend(line.Dimension, in.Shape, cost)
+		want := UnitSpend(line.Dimension, c)
 		if want <= 0 {
 			continue
 		}
@@ -412,7 +467,7 @@ func chargeGroup(tx *sql.Tx, l Ledger, group Group, in SettleInput,
 			return false, nil
 		}
 	}
-	return len(taken) > 0, nil
+	return true, nil
 }
 
 // spill trừ phần vượt sang các nhóm KHÁC.

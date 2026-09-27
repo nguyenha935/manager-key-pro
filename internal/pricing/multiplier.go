@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -62,15 +63,22 @@ func multiplierOf(db *store.DB, scope, scopeID string) (float64, bool) {
 	return v, true
 }
 
+// ErrInvalidValue là lỗi do giá trị người vận hành nhập, không phải do hệ. Tầng
+// API trả nó thành 400.
+var ErrInvalidValue = errors.New("giá trị không hợp lệ")
+
 // SetMultiplier đặt hoặc sửa một hệ số.
 func SetMultiplier(db *store.DB, scope, scopeID string, multiplier float64, note string) error {
 	switch scope {
 	case ScopeProvider, ScopeUpstream, ScopeKey:
 	default:
-		return fmt.Errorf("phạm vi hệ số không hợp lệ: %q", scope)
+		return fmt.Errorf("%w: phạm vi hệ số %q", ErrInvalidValue, scope)
+	}
+	if scopeID == "" {
+		return fmt.Errorf("%w: thiếu đối tượng của hệ số", ErrInvalidValue)
 	}
 	if multiplier <= 0 || multiplier > 1000 {
-		return fmt.Errorf("hệ số phải nằm trong khoảng lớn hơn 0 và tối đa 1000, nhận %v", multiplier)
+		return fmt.Errorf("%w: hệ số phải lớn hơn 0 và tối đa 1000, nhận %v", ErrInvalidValue, multiplier)
 	}
 	_, err := db.SQL().Exec(`
 		INSERT INTO price_multipliers (scope, scope_id, multiplier, note, updated_at)

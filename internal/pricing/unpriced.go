@@ -204,10 +204,10 @@ func containsModel(sorted []string, model string) bool {
 func SetAlias(db *store.DB, alias, target, note string) error {
 	a, t := Canonical(alias), Canonical(target)
 	if a == "" || t == "" {
-		return fmt.Errorf("tên gọi khác và tên đích đều không được rỗng")
+		return fmt.Errorf("%w: tên gọi khác và tên đích đều không được rỗng", ErrInvalidValue)
 	}
 	if a == t {
-		return fmt.Errorf("tên gọi khác không được trỏ về chính nó")
+		return fmt.Errorf("%w: tên gọi khác không được trỏ về chính nó", ErrInvalidValue)
 	}
 	_, err := db.SQL().Exec(`
 		INSERT INTO pricing_alias (alias, target, note, origin, auto_reason, updated_at)
