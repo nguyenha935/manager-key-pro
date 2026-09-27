@@ -7,13 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
-	"gopkg.in/yaml.v3"
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 )
 
 // Nguồn giá CHÍNH NHÀ CUNG CẤP.
@@ -49,8 +48,9 @@ type providerEndpoint struct {
 	APIKey string
 }
 
-// hostPricingConfig chỉ đọc đúng những trường cần để hỏi giá. Cùng tên khoá
-// YAML với máy chủ; thiếu khoá thì bỏ qua khối đó chứ không đoán.
+// hostPricingConfig chỉ đọc đúng những trường cần để hỏi giá, theo tên khoá của
+// khuôn cũ mà hostcfg.Read đưa mọi tệp về; thiếu khoá thì bỏ qua khối đó chứ
+// không đoán.
 type hostPricingConfig struct {
 	GeminiKey    []pricingKeyBlock `yaml:"gemini-api-key"`
 	ClaudeKey    []pricingKeyBlock `yaml:"claude-api-key"`
@@ -77,13 +77,9 @@ func providerEndpoints(path string) ([]providerEndpoint, error) {
 	if path == "" {
 		return nil, nil
 	}
-	raw, errRead := os.ReadFile(path)
-	if errRead != nil {
-		return nil, fmt.Errorf("đọc cấu hình máy chủ: %w", errRead)
-	}
 	var cfg hostPricingConfig
-	if errYAML := yaml.Unmarshal(raw, &cfg); errYAML != nil {
-		return nil, fmt.Errorf("đọc cấu hình máy chủ: %w", errYAML)
+	if errRead := hostcfg.Read(path, &cfg); errRead != nil {
+		return nil, fmt.Errorf("đọc cấu hình máy chủ: %w", errRead)
 	}
 	byHost := map[string]providerEndpoint{}
 	add := func(base, key string) {
