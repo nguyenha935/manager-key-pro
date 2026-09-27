@@ -655,16 +655,24 @@ async function useGateKey(){
  * 24 cột, mỗi trang chỉ khác bộ cột đang bật, lưu riêng theo trang. Một dòng
  * một request; chuỗi lượt gọi chỉ xem trong dialog chi tiết. */
 const shortURL = u => String(u||'').replace(/^https?:\/\//, '').replace(/\/+$/, '');
-/* credName: tên credential từ nhãn admin đặt hoặc 4 ký tự cuối api-key; OAuth
- * dùng tên tệp đăng nhập (chứa email). */
+/* credName: tên hiện của một credential, và là chỗ DUY NHẤT quyết định nó.
+ *
+ * Nhãn của danh mục thắng: credential api-key mang khoá đã che đúng khuôn panel
+ * CPA (sk******14), credential đăng nhập mang nhãn máy chủ khai. Không có nhãn
+ * thì OAuth dùng tên tệp đăng nhập, còn api-key hiện # và bốn ký tự cuối của MÃ
+ * BĂM: đó là mã, không phải đuôi khoá. Bản trước gắn "sk…" vào đuôi mã băm nên
+ * key sk******14 trên panel hiện thành sk…a25b ở đây.
+ *
+ * Nhãn chụp cũ trong log có thể chính là đuôi mã băm ấy (máy chủ từng lấp nhãn
+ * rỗng bằng nó); nhận ra và bỏ, không coi là nhãn. */
 function credName(id, label){
-  const l = String(label||'').trim();
-  if (l && l.length > 4) return l;
-  if (l) return 'sk…' + l;
   const raw = String(id||'');
+  const ma = raw.indexOf(':') < 0 ? '' : raw.slice(raw.lastIndexOf(':') + 1);
+  const l = String(label||'').trim();
+  if (l && !(ma && l.length <= 4 && ma.endsWith(l))) return l;
   if (!raw) return '';
-  if (raw.indexOf(':') < 0) return raw.replace(/\.json$/, '');
-  return 'sk…' + raw.slice(-4);
+  if (!ma) return raw.replace(/\.json$/, '');
+  return '#' + ma.slice(-4);
 }
 function credCell(id, label, baseURL, provider){
   if (!id) return '<span class="muted">-</span>';
@@ -1821,7 +1829,7 @@ const credKindPill = a => pill(a && a.kind === 'oauth' ? 'OAuth' : 'api-key', a 
 function credSub(a){
   if (!a) return 'Không còn trong danh mục CPA';
   if (a.kind === 'oauth') return 'OAuth · '+a.provider+' · '+String(a.id).replace(/\.json$/, '');
-  return 'api-key · '+a.provider+(a.tail ? ' · sk…'+a.tail : '')+(a.base_url ? ' · '+shortURL(a.base_url) : '');
+  return 'api-key · '+a.provider+(a.base_url ? ' · '+shortURL(a.base_url) : '');
 }
 /* Cây nhà cung cấp › credential cho danh sách cho phép. Nhà cung cấp là một
  * nhóm gập được; tick cả nhóm hoặc tick từng credential. */
@@ -2876,7 +2884,7 @@ function pricingCredTab(providers){
     const m = _mults.find(x => x.scope === 'upstream' && x.scope_id === a.id);
     const pm = _mults.find(x => x.scope === 'provider' && x.scope_id === a.provider);
     return tr([
-      td(two(esc(credName(a.id, a.label)), esc((a.kind||'')+(a.tail ? ' · sk…'+a.tail : '')))),
+      td(two(esc(credName(a.id, a.label)), esc(a.kind||''))),
       td(esc(a.provider||'')),
       td('<span class="mono muted" style="font-size:11.5px">'+esc(shortURL(a.base_url)||'-')+'</span>'),
       td(credStatusPill(a)),
@@ -2891,7 +2899,7 @@ function pricingCredTab(providers){
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
-    + ctl('Tìm', inp('cf-q', credFilter.q, 'tên, 4 ký tự cuối, endpoint', 'search', 'onkeydown="if(event.key===\'Enter\')credApply()"'))
+    + ctl('Tìm', inp('cf-q', credFilter.q, 'tên, đuôi key, endpoint', 'search', 'onkeydown="if(event.key===\'Enter\')credApply()"'))
     + ctl('Nhà cung cấp', sel('cf-provider', [['','Tất cả']].concat((providers||[]).map(p => [p.provider, p.provider+' ('+fmtInt(p.ready)+' sẵn sàng / '+fmtInt(p.accounts)+')'])), credFilter.provider, 'onchange="credApply()"'))
     + ctl('Trạng thái', sel('cf-status', [['','Đang có trên CPA'],['ready','Sẵn sàng'],['cooldown','Cooldown'],['disabled','Đã tắt'],['error','Lỗi'],['gone','Đã gỡ khỏi CPA']], credFilter.status, 'onchange="credApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'credApply()')+btn('Quét lại CPA', 'sm', 'refresh', 'syncCPA()')+'</div></div>'

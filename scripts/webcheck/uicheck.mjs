@@ -65,6 +65,32 @@ const chuRac = async (pg) => pg.evaluate(() => {
   return thay;
 });
 
+/* thủPhạmTràn trả các phần tử GỐC của phần tràn ngang: phần tử vượt mép phải
+ * mà cha của nó không vượt, và không nằm trong khung tự cuộn hay tự cắt (khung
+ * ấy nuốt phần tràn, trang không tràn). Phép kiểm tràn chỉ nói "tràn 13px";
+ * thiếu dòng này thì phải tự đi dò xem là phần tử nào. */
+const thủPhạmTràn = (pg) => pg.evaluate(() => {
+  const w = document.documentElement.clientWidth;
+  const trongKhungCuộn = el => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowX)) return true;
+    }
+    return false;
+  };
+  const tên = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
+    + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+  const ra = [];
+  for (const el of document.querySelectorAll('body *')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || r.right <= w + 1 || trongKhungCuộn(el)) continue;
+    const cha = el.parentElement && el.parentElement.getBoundingClientRect();
+    if (cha && cha.right > w + 1) continue;
+    ra.push(tên(el) + ' phải=' + Math.round(r.right) + ' rộng=' + Math.round(r.width)
+      + ' chữ=' + JSON.stringify((el.innerText || '').trim().slice(0, 40)));
+  }
+  return ra.slice(0, 8);
+});
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -686,6 +712,31 @@ if (bangCre.khong) {
      bangCre.iNguon === bangCre.soCot - 2,
      'vị trí ' + bangCre.iNguon + ' trên ' + bangCre.soCot + ' cột');
 }
+/* NHÃN CREDENTIAL API-KEY LÀ KHOÁ ĐÃ CHE ĐÚNG KHUÔN PANEL CPA (sk******14).
+ *
+ * Bản trước nhãn rỗng và màn hình ghép "sk…" với đuôi MÃ BĂM, nên key hiện trên
+ * panel là sk******14 thì ở đây là sk…a25b. Bản sao dữ liệu chưa qua lượt nhập
+ * config nào của bản mới thì nhãn còn rỗng, nên vế đầu chỉ đo được sau lượt
+ * nhập; vế sau (không còn chữ "sk…" nào) thì luôn phải đúng. */
+const nhãnCre = await page.evaluate(async () => {
+  const auths = ((await apiGet('/cpa/auths')).auths || []).filter(a => a.id.indexOf(':') >= 0);
+  const khuôn = /^.{1,2}\*{6,8}.{1,2}$/;
+  const ôBảng = document.querySelectorAll('#page-content table td');
+  return {
+    apiKey: auths.length,
+    đúngKhuôn: auths.filter(a => khuôn.test(a.label || '')).length,
+    rỗng: auths.filter(a => !a.label).length,
+    chữSk: [...ôBảng].filter(td => td.innerText.includes('sk…')).length,
+  };
+});
+ok('bảng Credential không còn chữ sk… ghép từ đuôi mã băm', nhãnCre.chữSk === 0, JSON.stringify(nhãnCre));
+if (nhãnCre.rỗng === nhãnCre.apiKey) {
+  console.log('BỎ QUA  nhãn khoá đã che: bản sao chưa qua lượt nhập config nào của bản mới', JSON.stringify(nhãnCre));
+} else {
+  ok('credential api-key mang nhãn khoá đã che đúng khuôn panel CPA',
+     nhãnCre.đúngKhuôn === nhãnCre.apiKey, JSON.stringify(nhãnCre));
+}
+
 /* Ô CHỌN CREDENTIAL CỦA HỆ SỐ CHỈ CÓ CREDENTIAL ĐANG CÓ TRÊN CPA.
  *
  * Bản trước trang này nạp all=1, nên ô chọn có cả 136 credential đã gỡ, và
@@ -1579,6 +1630,11 @@ const ôRộng = await hàngÔ(page);
 ok('màn rộng: hàng ô thống kê không có dòng lẻ',
    ôRộng.length > 0 && ôRộng.every(x => x.ô % x.cột === 0), JSON.stringify(ôRộng));
 await đoCột(page, 1600, {'kpi-row': 4, 'kpi-row three': 3, 'tb-row': 6});
+/* Cỡ số của ô co theo bề rộng ô (cqi), trần 26px. Ở màn rộng nó phải đúng
+ * 26px như trước: co ở đây là co nhầm cả chỗ không cần. */
+const cỡSốRộng = await page.evaluate(() => [...document.querySelectorAll('.kpi-value')].map(e => getComputedStyle(e).fontSize));
+ok('màn rộng: số trong ô thống kê giữ cỡ 26px',
+   cỡSốRộng.length > 0 && cỡSốRộng.every(c => c === '26px'), JSON.stringify(cỡSốRộng));
 
 // ---------------------------------------------- hẹp màn hình
 await page.setViewportSize({ width: 430, height: 900 });
@@ -1587,12 +1643,18 @@ for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
   await page.waitForTimeout(2500);
   const tran = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(`màn hẹp 430px: trang ${trang} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
+  if (tran > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
   if (trang === 'dashboard') {
     const ôHẹp = await hàngÔ(page);
     ok('màn hẹp 430px: hàng ô thống kê không có dòng lẻ',
        ôHẹp.length > 0 && ôHẹp.every(x => x.ô % x.cột === 0), JSON.stringify(ôHẹp));
     /* Ba ô về MỘT cột, không phải hai: hai cột để lại một ô lẻ ở dòng dưới. */
     await đoCột(page, 430, {'kpi-row': 2, 'kpi-row three': 1, 'tb-row': 2});
+    /* Con số không được tràn khỏi ô của nó. Dãy chữ số không có chỗ ngắt, nên
+     * 1.055.949.115 ở cỡ cố định 26px từng làm cả trang tràn 13px. */
+    const sốTràn = await page.evaluate(() => [...document.querySelectorAll('.kpi-value')]
+      .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.innerText + ' ' + e.scrollWidth + '/' + e.clientWidth));
+    ok('màn hẹp 430px: số trong ô thống kê không tràn khỏi ô', sốTràn.length === 0, JSON.stringify(sốTràn));
   }
 }
 await page.screenshot({ path: `${OUT}/06-hep-quan-tri.png` });

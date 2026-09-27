@@ -244,6 +244,9 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 				return errUpsert
 			}
 		}
+		if errRelabel := relabelSnapshots(tx); errRelabel != nil {
+			return errRelabel
+		}
 		if !prune {
 			return nil
 		}
@@ -289,6 +292,28 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 	lastReport = report
 	cacheMu.Unlock()
 	return report, nil
+}
+
+// relabelSnapshots sửa nhãn đã chụp vào hàng request mà thật ra là bốn ký tự
+// cuối của mã băm định danh, bằng nhãn thật của credential trong danh mục.
+//
+// Cho tới bản này credential api-key khai trong config không có nhãn, nên đường
+// chụp lúc chọn credential lấp bằng đuôi mã băm và màn hình gắn thêm "sk…":
+// đo ngày 2026-09-27 có 7.885 hàng như vậy. Nhãn thật (api-key đã che) chỉ có
+// sau lượt nhập config, nên phép sửa chạy ở đây, ngay sau khi nhãn được ghi.
+// Credential đã gỡ khỏi config không còn khoá để che, nên hàng của nó giữ
+// nguyên và màn hình nhận ra đó là đuôi mã băm chứ không phải nhãn.
+func relabelSnapshots(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+		UPDATE requests
+		   SET auth_label = (SELECT u.label FROM upstream_accounts u WHERE u.id = requests.selected_auth_id)
+		 WHERE instr(selected_auth_id, ':') > 0
+		   AND auth_label = substr(selected_auth_id, -4)
+		   AND EXISTS (SELECT 1 FROM upstream_accounts u
+		                WHERE u.id = requests.selected_auth_id AND u.label <> '')`); err != nil {
+		return fmt.Errorf("sửa nhãn đã chụp của request: %w", err)
+	}
+	return nil
 }
 
 // accountFromHost đổi một credential máy chủ khai thành hàng danh mục.

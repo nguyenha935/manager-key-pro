@@ -75,8 +75,13 @@ type hostCompatKey struct {
 }
 
 // importFromHostConfig dựng một hàng danh mục cho mỗi credential khai trong
-// config.yaml, dưới ĐÚNG định danh máy chủ sẽ dùng, kèm 2 ký tự cuối của
-// api-key để nhật ký nhận ra credential nào đang phục vụ.
+// config.yaml, dưới ĐÚNG định danh máy chủ sẽ dùng, và nhãn là api-key đã che
+// theo đúng khuôn panel của CPA (maskAPIKey), để mọi màn hình gọi credential
+// bằng đúng cái tên người vận hành thấy trên panel.
+//
+// Bản trước ghi rằng nó giữ đuôi api-key, nhưng hàm add nhận khoá rồi bỏ đi.
+// Nhãn rỗng, và màn hình tự lấp bằng bốn ký tự cuối của MÃ BĂM kèm tiền tố
+// "sk…": key hiện trên panel là sk******14 thì MKP hiện sk…a25b.
 //
 // Định danh từng được bịa ("config-claude-0"), thứ không khớp bất cứ gì máy chủ
 // nói ra, nên gán một key vào credential khai trong cấu hình là không có tác
@@ -106,6 +111,7 @@ func importFromHostConfig(path string) ([]account, error) {
 			ID:       id,
 			Provider: provider,
 			Kind:     kind,
+			Label:    maskAPIKey(apiKey),
 			BaseURL:  baseURL,
 			Status:   status,
 			Disabled: status == "disabled",
@@ -188,6 +194,26 @@ func importFromHostConfig(path string) ([]account, error) {
 	}
 
 	return accounts, nil
+}
+
+// maskAPIKey che một api-key ĐÚNG như panel quản lý của CPA (hàm che khoá trong
+// static/management.html): hai ký tự đầu, sáu dấu sao, hai ký tự cuối, tổng
+// mười ký tự; khoá dưới bốn ký tự thì một ký tự mỗi đầu và tám dấu sao. Chép
+// đúng khuôn để hai màn hình gọi một credential bằng cùng một tên.
+//
+// Chỉ bốn ký tự của khoá đi ra khỏi hàm, đúng bằng thứ panel đã hiện; khoá đầy
+// đủ không bao giờ được gán vào trường nào sống lâu hơn lần gọi.
+func maskAPIKey(key string) string {
+	k := []rune(strings.TrimSpace(key))
+	if len(k) == 0 {
+		return ""
+	}
+	n := 2
+	if len(k) < 4 {
+		n = 1
+	}
+	stars := 10 - 2*n
+	return string(k[:n]) + strings.Repeat("*", stars) + string(k[len(k)-n:])
 }
 
 // compatProviderKey chép cách máy chủ đặt tên nhà cung cấp tương thích OpenAI:

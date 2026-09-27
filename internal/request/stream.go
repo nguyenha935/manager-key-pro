@@ -73,6 +73,18 @@ func (e *Engine) noteCredential(f *flow, authID string) {
 	}
 }
 
+// authFacts chụp nhãn và địa chỉ của credential để ghi vào hàng log.
+//
+// Nhãn là đúng nhãn của danh mục, rỗng thì để rỗng. Bản trước lấp nhãn rỗng
+// bằng bốn ký tự cuối của mã băm, và màn hình gắn thêm "sk…" nên đuôi mã băm
+// hiện ra như đuôi của api-key thật.
+func (e *Engine) authFacts(authID string) (label, baseURL string) {
+	_ = e.DB.SQL().QueryRow(
+		`SELECT COALESCE(label, ''), COALESCE(base_url, '') FROM upstream_accounts WHERE id = ?`,
+		authID).Scan(&label, &baseURL)
+	return label, baseURL
+}
+
 // providerOf tìm tên nhà cung cấp của một credential.
 //
 // Hỏi danh mục trước, vì mã credential có HAI dạng: dạng
@@ -84,27 +96,6 @@ func (e *Engine) noteCredential(f *flow, authID string) {
 //
 // Không tra được thì mới cắt chuỗi, và cắt ở dấu hai chấm ĐẦU TIÊN vì phần mã ở
 // cuối tự nó có thể chứa thêm dấu hai chấm.
-// authFacts chụp nhãn và địa chỉ của credential để ghi vào hàng log.
-//
-// Không có nhãn thì dùng bốn ký tự cuối của mã băm: đó là cách mọi màn hình
-// gọi một credential api-key, và hàng log phải gọi được nó kể cả khi danh mục
-// đã quên credential ấy.
-func (e *Engine) authFacts(authID string) (label, baseURL string) {
-	_ = e.DB.SQL().QueryRow(
-		`SELECT COALESCE(label, ''), COALESCE(base_url, '') FROM upstream_accounts WHERE id = ?`,
-		authID).Scan(&label, &baseURL)
-	if label == "" {
-		if i := strings.LastIndexByte(authID, ':'); i >= 0 && strings.Contains(authID, ":") {
-			hash := authID[i+1:]
-			if len(hash) > 4 {
-				hash = hash[len(hash)-4:]
-			}
-			label = hash
-		}
-	}
-	return label, baseURL
-}
-
 func (e *Engine) providerOf(authID string) string {
 	return e.settleProvider(authID, "")
 }
