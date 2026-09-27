@@ -49,12 +49,33 @@ func SweepAutoAlias(db *store.DB) (SweepReport, error) {
 	if errList != nil {
 		return report, errList
 	}
+	pool, errPool := LoadPool(db)
+	if errPool != nil {
+		return report, errPool
+	}
 	// Bước dọn chạy TRƯỚC bước thêm, và bước dọn đầu tiên là bước quan trọng
 	// nhất của cả hàm.
 	for _, row := range existing {
 		reason, drop := staleReason(db, row)
 		if !drop {
-			continue
+			// Hàng còn giá nhưng phép khớp hôm nay có thể chọn đích khác: luật khớp
+			// đã sửa, hoặc hồ đã có ứng viên tốt hơn. Model giải được giá qua hàng
+			// này nên không bao giờ vào lại danh sách cần map bên dưới, và model
+			// chưa ai gọi thì không có trong danh sách ấy ngay từ đầu. Vì vậy phải
+			// GHI ĐÈ đích tại đây; xoá rồi trông vào bước thêm là để model ấy đi
+			// đường miễn phí.
+			match, ok := AutoMatchIn(db, pool, row.alias)
+			if ok && match.Target == row.target {
+				continue
+			}
+			if ok {
+				if _, errWrite := writeAutoAlias(db, match); errWrite != nil {
+					return report, errWrite
+				}
+				report.Added = append(report.Added, match)
+				continue
+			}
+			reason = "không còn ứng viên đủ an toàn"
 		}
 		if _, errDel := db.SQL().Exec(
 			`DELETE FROM pricing_alias WHERE alias = ? AND origin = ?`, row.alias, AliasAuto); errDel != nil {
@@ -69,10 +90,6 @@ func SweepAutoAlias(db *store.DB) (SweepReport, error) {
 	}
 	if len(wanted) == 0 {
 		return report, nil
-	}
-	pool, errPool := LoadPool(db)
-	if errPool != nil {
-		return report, errPool
 	}
 	for _, model := range wanted {
 		match, ok := AutoMatchIn(db, pool, model)
