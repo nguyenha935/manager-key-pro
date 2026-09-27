@@ -347,11 +347,18 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
  * một ô lẻ ở dòng dưới - đúng cái xấu của ô thứ năm trong lưới bốn cột. Ba
  * ô xếp một cột. Hàng lọc sáu phần tử chia hết cho 2 nên giữ 2 cột. */
 @media (max-width:900px){.kpi-row.three{grid-template-columns:minmax(0,1fr)}.tb-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.kpi{display:flex;flex-direction:column;gap:6px;padding:18px 20px;border-radius:12px;border:1px solid var(--line);background:var(--paper);text-align:left;cursor:pointer}
+/* Con số của ô co theo BỀ RỘNG THẬT của ô, không theo màn hình: ô là một
+ * container và cỡ chữ tính bằng cqi, trần 26px như cũ. Ở 430px ô còn 142px
+ * chiều ngang cho chữ, và 1.055.949.115 ở 26px chữ đơn cách cần 200px: dãy
+ * chữ số không có chỗ ngắt nên cả trang tràn ngang 13px. overflow-wrap là chốt
+ * cuối cho con số dài hơn nữa: xuống dòng chứ không tràn. .kpi chỉ nằm trong
+ * lưới .kpi-row (cột minmax(0,1fr)), nên bề rộng của nó không phụ thuộc nội
+ * dung, đúng điều kiện của container-type:inline-size. */
+.kpi{display:flex;flex-direction:column;gap:6px;padding:18px 20px;border-radius:12px;border:1px solid var(--line);background:var(--paper);text-align:left;cursor:pointer;container-type:inline-size}
 .kpi::before{content:'';width:28px;height:3px;margin-bottom:2px;border-radius:99px;background:var(--tile-accent,var(--line-strong))}
 .kpi:hover{border-color:var(--info-border)}
 .kpi-label{font-size:12px;font-weight:600;color:var(--text-secondary)}
-.kpi-value{font:600 26px/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.kpi-value{font:600 clamp(16px,12cqi,26px)/1.1 var(--font-mono);letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .ua{padding:16px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
 .ua-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .ua-totals{display:flex;gap:22px;flex-wrap:wrap}

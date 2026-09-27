@@ -180,9 +180,6 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 	r.SourceFormat = sourceFormat
 	r.EstInput = tokens.EstimateFrom(requestChars, sourceFormat, r.ModelResolved, false)
 	r.EstOutput = tokens.EstimateFrom(servedChars, sourceFormat, r.ModelResolved, true)
-	if r.AuthLabel == "" {
-		r.AuthLabel = credentialTail(r.AuthID)
-	}
 	return r, nil
 }
 
@@ -385,12 +382,8 @@ func unrecordedOf(l logRow, attempts []attemptRow, unattached int64) *unrecorded
 	if len(attempts) > 0 || l.AuthID == "" {
 		return nil
 	}
-	label := l.AuthLabel
-	if label == "" {
-		label = credentialTail(l.AuthID)
-	}
 	return &unrecordedCall{
-		AuthID: l.AuthID, AuthLabel: label, AuthBaseURL: l.AuthBaseURL,
+		AuthID: l.AuthID, AuthLabel: l.AuthLabel, AuthBaseURL: l.AuthBaseURL,
 		Provider: l.Provider, Model: l.ModelResolved,
 		LatencyMs: l.LatencyMs, TTFTMs: l.TTFTMs,
 		HTTPStatus: l.HTTPStatus, ErrorDetail: l.ErrorDetail,
@@ -452,9 +445,6 @@ func queryAttempts(a *App, where string, args []any) ([]attemptRow, error) {
 			return nil, fmt.Errorf("đọc hàng lượt gọi: %w", errScan)
 		}
 		r.Failed = failed != 0
-		if r.AuthLabel == "" {
-			r.AuthLabel = credentialTail(r.AuthID)
-		}
 		out = append(out, r)
 	}
 	if errRows := rows.Err(); errRows != nil {

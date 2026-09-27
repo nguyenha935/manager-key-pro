@@ -148,9 +148,6 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		}
 		p.LastUsed = last.Int64
 		p.AuthState = authState(status, disabled != 0, unavailable != 0)
-		if p.Label == "" {
-			p.Label = credentialTail(p.AuthID)
-		}
 		providers = append(providers, p)
 	}
 	if errRows := provRows.Err(); errRows != nil {

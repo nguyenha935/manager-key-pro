@@ -56,26 +56,14 @@ type effectivePriceRow struct {
 	// Origin: admin | alias:<đích> | base:<nguồn> | unpriced.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
-	AdminSet bool `json:"admin_set"`
-	// ProviderMultiplier là hệ số của nhà cung cấp ở cột Provider, tra bằng
-	// đúng hàm và đúng tên mà đường chốt dùng. Applied là bốn đơn giá đã nhân
-	// nó, chỉ có khi hệ số khác 1: đó là giá một lượt đi qua nhà cung cấp ấy
-	// sẽ bị tính, chưa kể hệ số credential và key vì hai tầng đó tuỳ lượt gọi.
 	//
-	// Bản trước bảng này không đọc hệ số nào, nên đặt hệ số nhà cung cấp xong
-	// thì trên bảng giá không thấy được nhân ở đâu.
-	ProviderMultiplier float64       `json:"provider_multiplier"`
-	Applied            *appliedPrice `json:"applied,omitempty"`
+	// Bảng này KHÔNG nhân hệ số nhà cung cấp hay credential nào: một model đi
+	// qua nhiều credential, và hệ số chỉ nhân vào lượt đi qua đúng credential
+	// mang nó. Bản trước nhân giá model với hệ số của nhà cung cấp ở cột Provider,
+	// nên deepseek-v4.1-flash hiện ×14 dù có lượt đi qua ai box không đặt hệ số.
+	AdminSet bool `json:"admin_set"`
 	// Served đúng khi máy chủ đang thật sự phục vụ model này.
 	Served bool `json:"served"`
-}
-
-// appliedPrice là bốn đơn giá đã nhân hệ số nhà cung cấp.
-type appliedPrice struct {
-	InputPerMtok  float64 `json:"input_per_mtok"`
-	OutputPerMtok float64 `json:"output_per_mtok"`
-	CacheRead     float64 `json:"cache_read_per_mtok"`
-	CacheWrite    float64 `json:"cache_write_per_mtok"`
 }
 
 // pricingEffective trả giá HIỆU LỰC.
@@ -175,15 +163,6 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 	}
 
 	seen := map[string]bool{}
-	heSo := map[string]float64{}
-	heSoCua := func(provider string) float64 {
-		if v, có := heSo[provider]; có {
-			return v
-		}
-		v := pricing.EffectiveMultiplier(a.DB, provider, "", "")
-		heSo[provider] = v
-		return v
-	}
 	out := make([]effectivePriceRow, 0, len(served)+len(adminModels))
 	add := func(model, ownedBy, provider string, isServed bool) {
 		model = strings.TrimSpace(model)
@@ -213,13 +192,6 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 				row.HoldOwn = &value
 			}
 			row.PricingRevision = resolved.Revision
-		}
-		row.ProviderMultiplier = heSoCua(provider)
-		if m := row.ProviderMultiplier; m != 1 {
-			row.Applied = &appliedPrice{
-				InputPerMtok: row.InputPerMtok * m, OutputPerMtok: row.OutputPerMtok * m,
-				CacheRead: row.CacheRead * m, CacheWrite: row.CacheWrite * m,
-			}
 		}
 		out = append(out, row)
 	}

@@ -121,3 +121,81 @@ func TestChiCoRouterThiVanDungGiaCuaRouter(t *testing.T) {
 		t.Fatalf("giá vào = %v, muốn 1: model chỉ router có thì vẫn phải dùng", got.Rate.InputPerMtok)
 	}
 }
+
+// TestDanhMucCongKhaiKhongBiLoaiLaNgoaiLai dùng đúng số ngày 2026-09-27 của
+// deepseek-v4.1-flash. litellm và openrouter khai 0,035 vào, 0,29 ra, 0,001 đọc
+// cache; models.dev khai 0,15, 0,6 và 0,015. Luật loại ngoại lai từng coi
+// models.dev (cao hơn 4,3 lần) là nguồn sai đơn vị, nên giá đọc cache rơi 15
+// lần và nguồn thắng đổi theo từng lượt đồng bộ. Cậu chốt: giữa các danh mục
+// công khai mỗi ô lấy mức cao nhất, không loại nguồn nào.
+func TestDanhMucCongKhaiKhongBiLoaiLaNgoaiLai(t *testing.T) {
+	db := newDB(t)
+	putBaseCache(t, db, "litellm", "d", 0.035, 0.29, usdPtr(0.001), nil, false)
+	putBaseCache(t, db, "openrouter", "d", 0.035, 0.29, usdPtr(0.001), nil, false)
+	putBaseCache(t, db, "models.dev", "d", 0.15, 0.6, usdPtr(0.015), nil, false)
+
+	got, err := Resolve(db, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Rate.InputPerMtok != usdToMicro(0.15) || got.Rate.OutputPerMtok != usdToMicro(0.6) ||
+		got.Rate.CacheReadPerMtok != usdToMicro(0.015) {
+		t.Fatalf("giá = vào %v ra %v đọc cache %v, muốn mức cao nhất 0,15 / 0,6 / 0,015",
+			got.Rate.InputPerMtok, got.Rate.OutputPerMtok, got.Rate.CacheReadPerMtok)
+	}
+}
+
+// TestRouterLechDonViVanBiLoai là vế còn lại: luật loại ngoại lai vẫn chặn
+// router khai bằng đơn vị của chính họ (api.mintrouter.ai lệch đúng 7,16 lần).
+func TestRouterLechDonViVanBiLoai(t *testing.T) {
+	db := newDB(t)
+	putBaseCache(t, db, "provider:api.xkiro.com", "r", 1, 2, nil, nil, false)
+	putBaseCache(t, db, "provider:api.mintrouter.ai", "r", 7.16, 14.32, nil, nil, false)
+
+	got, err := Resolve(db, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Rate.InputPerMtok != usdToMicro(1) || got.Rate.OutputPerMtok != usdToMicro(2) {
+		t.Fatalf("giá = vào %v ra %v, muốn 1 / 2: router lệch đơn vị lọt qua",
+			got.Rate.InputPerMtok, got.Rate.OutputPerMtok)
+	}
+}
+
+// TestHangTenChinhXacThangHangNhaBanLai canh vế đi kèm: hàng có tiền tố nhà bán
+// lại chỉ để tra ra model không có hàng mang đúng tên, không góp giá khi đã có.
+// Thiếu vế này thì bỏ luật loại ngoại lai là để nhà bán lại đắt nhất quyết định
+// giá: số thật ngày 2026-09-27 là tee/ 0,65 vào và nebius/ 0,3 đọc cache.
+func TestHangTenChinhXacThangHangNhaBanLai(t *testing.T) {
+	db := newDB(t)
+	putBaseCache(t, db, "litellm", "d", 0.035, 0.29, usdPtr(0.001), nil, false)
+	putBaseCache(t, db, "models.dev", "d", 0.15, 0.6, usdPtr(0.015), nil, false)
+	putBaseCache(t, db, "models.dev", "tee/d", 0.65, 1.45, usdPtr(0.13), nil, false)
+	putBaseCache(t, db, "models.dev", "nebius/deepseek-ai/d", 0.3, 1.2, usdPtr(0.3), nil, false)
+
+	got, err := Resolve(db, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Rate.InputPerMtok != usdToMicro(0.15) || got.Rate.OutputPerMtok != usdToMicro(0.6) ||
+		got.Rate.CacheReadPerMtok != usdToMicro(0.015) {
+		t.Fatalf("giá = vào %v ra %v đọc cache %v, muốn giá của chính model 0,15 / 0,6 / 0,015",
+			got.Rate.InputPerMtok, got.Rate.OutputPerMtok, got.Rate.CacheReadPerMtok)
+	}
+}
+
+// TestChiCoHangNhaBanLaiThiVanTraDuoc: model chỉ được niêm yết qua nhà bán lại
+// thì vẫn phải có giá, lấy mức cao nhất trong các hàng ấy.
+func TestChiCoHangNhaBanLaiThiVanTraDuoc(t *testing.T) {
+	db := newDB(t)
+	putBaseCache(t, db, "models.dev", "deepinfra/rieng", 0.2, 0.6, usdPtr(0.006), nil, false)
+	putBaseCache(t, db, "litellm", "together-ai/rieng", 0.3, 1.2, usdPtr(0.006), nil, false)
+
+	got, err := Resolve(db, "rieng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Rate.InputPerMtok != usdToMicro(0.3) || got.Rate.OutputPerMtok != usdToMicro(1.2) {
+		t.Fatalf("giá = vào %v ra %v, muốn 0,3 / 1,2", got.Rate.InputPerMtok, got.Rate.OutputPerMtok)
+	}
+}

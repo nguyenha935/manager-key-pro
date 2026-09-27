@@ -655,16 +655,24 @@ async function useGateKey(){
  * 24 cột, mỗi trang chỉ khác bộ cột đang bật, lưu riêng theo trang. Một dòng
  * một request; chuỗi lượt gọi chỉ xem trong dialog chi tiết. */
 const shortURL = u => String(u||'').replace(/^https?:\/\//, '').replace(/\/+$/, '');
-/* credName: tên credential từ nhãn admin đặt hoặc 4 ký tự cuối api-key; OAuth
- * dùng tên tệp đăng nhập (chứa email). */
+/* credName: tên hiện của một credential, và là chỗ DUY NHẤT quyết định nó.
+ *
+ * Nhãn của danh mục thắng: credential api-key mang khoá đã che đúng khuôn panel
+ * CPA (sk******14), credential đăng nhập mang nhãn máy chủ khai. Không có nhãn
+ * thì OAuth dùng tên tệp đăng nhập, còn api-key hiện # và bốn ký tự cuối của MÃ
+ * BĂM: đó là mã, không phải đuôi khoá. Bản trước gắn "sk…" vào đuôi mã băm nên
+ * key sk******14 trên panel hiện thành sk…a25b ở đây.
+ *
+ * Nhãn chụp cũ trong log có thể chính là đuôi mã băm ấy (máy chủ từng lấp nhãn
+ * rỗng bằng nó); nhận ra và bỏ, không coi là nhãn. */
 function credName(id, label){
-  const l = String(label||'').trim();
-  if (l && l.length > 4) return l;
-  if (l) return 'sk…' + l;
   const raw = String(id||'');
+  const ma = raw.indexOf(':') < 0 ? '' : raw.slice(raw.lastIndexOf(':') + 1);
+  const l = String(label||'').trim();
+  if (l && !(ma && l.length <= 4 && ma.endsWith(l))) return l;
   if (!raw) return '';
-  if (raw.indexOf(':') < 0) return raw.replace(/\.json$/, '');
-  return 'sk…' + raw.slice(-4);
+  if (!ma) return raw.replace(/\.json$/, '');
+  return '#' + ma.slice(-4);
 }
 function credCell(id, label, baseURL, provider){
   if (!id) return '<span class="muted">-</span>';
@@ -1821,7 +1829,7 @@ const credKindPill = a => pill(a && a.kind === 'oauth' ? 'OAuth' : 'api-key', a 
 function credSub(a){
   if (!a) return 'Không còn trong danh mục CPA';
   if (a.kind === 'oauth') return 'OAuth · '+a.provider+' · '+String(a.id).replace(/\.json$/, '');
-  return 'api-key · '+a.provider+(a.tail ? ' · sk…'+a.tail : '')+(a.base_url ? ' · '+shortURL(a.base_url) : '');
+  return 'api-key · '+a.provider+(a.base_url ? ' · '+shortURL(a.base_url) : '');
 }
 /* Cây nhà cung cấp › credential cho danh sách cho phép. Nhà cung cấp là một
  * nhóm gập được; tick cả nhóm hoặc tick từng credential. */
@@ -2502,9 +2510,9 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
   const priceRows = rows.map(r => tr([
     td(two('<span class="mono">'+esc(r.model)+'</span>', esc(r.provider||r.owned_by||'')+(r.served ? '' : ' · Host không phục vụ'))),
-    td(giaCell(r, 'input_per_mtok', usd), 'r'), td(giaCell(r, 'output_per_mtok', usd), 'r'),
-    td(giaCell(r, 'cache_read_per_mtok', v => cacheCell(v, r.cache_read_from)), 'r'),
-    td(giaCell(r, 'cache_write_per_mtok', v => cacheCell(v, r.cache_write_from)), 'r'),
+    td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'),
+    td(cacheCell(r.cache_read_per_mtok, r.cache_read_from), 'r'),
+    td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
     td(holdCell(r), 'r'),
     td(originPill(r)),
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
@@ -2538,22 +2546,12 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + '<div style="display:flex;gap:8px 12px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap"><span>'+(sync && sync.at ? 'Đồng bộ cuối '+fmtShortDate(sync.at)+(sync.reason ? ' · '+esc(sync.reason) : '') : 'Chưa đồng bộ lần nào')+' · Tự chạy mỗi 6 giờ, lúc khởi động, khi host có model mới và khi gặp model chưa có giá</span>'+((sync && sync.sources) || []).map(syncSourceLine).join('')+'</div>'
     + dongHoldMacDinh()
     + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
-    + '<p class="note">Hàng của nhà cung cấp có đặt hệ số hiện giá ĐÃ NHÂN hệ số ấy, dòng nhỏ bên dưới là giá gốc. Hệ số credential và hệ số key nhân thêm theo từng lượt gọi. Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được: đọc 0,125 lần. Ghi đệm mặc định <b>0</b> vì phần lớn nhà cung cấp không thu khoản này, chỉ họ Anthropic mới suy 1,25 lần. Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
+    + '<p class="note">Đây là giá của MODEL, chưa nhân hệ số nào: một model đi qua nhiều credential, và hệ số nhà cung cấp, credential, key chỉ nhân vào lượt đi qua đúng đối tượng mang nó. Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được: đọc 0,125 lần. Ghi đệm mặc định <b>0</b> vì phần lớn nhà cung cấp không thu khoản này, chỉ họ Anthropic mới suy 1,25 lần. Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
     + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
     + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
     + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn. Gồm cả model host đang phục vụ mà chưa ai gọi tới.', '', 'warn')
     + table(['Model', 'Trạng thái', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
-}
-/* Một ô đơn giá. Nhà cung cấp của hàng có đặt hệ số thì con số chính là giá ĐÃ
- * NHÂN, đúng số một lượt đi qua nhà ấy bị tính, và giá gốc nằm ở dòng dưới.
- * Bản trước bảng này không đọc hệ số nào, nên đặt hệ số xong không thấy được
- * nhân ở đâu trên trang giá. */
-function giaCell(r, k, fmt){
-  if (!r.applied) return fmt(r[k]);
-  const goc = Number(r[k]) === 0 ? '$0' : usd(r[k]);
-  const heSo = Number(r.provider_multiplier).toLocaleString('vi-VN');
-  return fmt(r.applied[k])+'<div class="muted" style="font-size:10.5px">gốc '+goc+' · '+heSo+'×</div>';
 }
 /* Ô hệ số hold: con số hiệu lực ở trên, xuất xứ của nó ở dưới.
  *
@@ -2876,7 +2874,7 @@ function pricingCredTab(providers){
     const m = _mults.find(x => x.scope === 'upstream' && x.scope_id === a.id);
     const pm = _mults.find(x => x.scope === 'provider' && x.scope_id === a.provider);
     return tr([
-      td(two(esc(credName(a.id, a.label)), esc((a.kind||'')+(a.tail ? ' · sk…'+a.tail : '')))),
+      td(two(esc(credName(a.id, a.label)), esc(a.kind||''))),
       td(esc(a.provider||'')),
       td('<span class="mono muted" style="font-size:11.5px">'+esc(shortURL(a.base_url)||'-')+'</span>'),
       td(credStatusPill(a)),
@@ -2891,7 +2889,7 @@ function pricingCredTab(providers){
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
-    + ctl('Tìm', inp('cf-q', credFilter.q, 'tên, 4 ký tự cuối, endpoint', 'search', 'onkeydown="if(event.key===\'Enter\')credApply()"'))
+    + ctl('Tìm', inp('cf-q', credFilter.q, 'tên, đuôi key, endpoint', 'search', 'onkeydown="if(event.key===\'Enter\')credApply()"'))
     + ctl('Nhà cung cấp', sel('cf-provider', [['','Tất cả']].concat((providers||[]).map(p => [p.provider, p.provider+' ('+fmtInt(p.ready)+' sẵn sàng / '+fmtInt(p.accounts)+')'])), credFilter.provider, 'onchange="credApply()"'))
     + ctl('Trạng thái', sel('cf-status', [['','Đang có trên CPA'],['ready','Sẵn sàng'],['cooldown','Cooldown'],['disabled','Đã tắt'],['error','Lỗi'],['gone','Đã gỡ khỏi CPA']], credFilter.status, 'onchange="credApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'credApply()')+btn('Quét lại CPA', 'sm', 'refresh', 'syncCPA()')+'</div></div>'

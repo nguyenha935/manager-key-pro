@@ -251,7 +251,9 @@ func TestLuotKhongCoBanGhiVanHienRa(t *testing.T) {
 	}
 	d := đọcChiTiết(t, app, "r10")
 	u := d.Unrecorded
-	if u == nil || u.AuthID != "hermes:1" || u.CostMicro != 7300 || u.AuthLabel == "" {
+	// Nhãn là đúng nhãn chụp của request, ở đây rỗng: máy chủ không tự lấp đuôi
+	// mã băm nữa, trang tự gọi tên credential chưa có nhãn (credName).
+	if u == nil || u.AuthID != "hermes:1" || u.CostMicro != 7300 || u.AuthLabel != "" {
 		t.Fatalf("lời gọi không có bản ghi: %+v", u)
 	}
 

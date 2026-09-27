@@ -384,7 +384,7 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	// nào cũng có bản trần. Khớp cả phần sau gạch chéo cuối, để một model chỉ được
 	// niêm yết qua nhà bán lại vẫn tra ra.
 	rows, err := db.SQL().Query(`
-		SELECT source, input_per_mtok, output_per_mtok,
+		SELECT source, model, input_per_mtok, output_per_mtok,
 		       cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at
 		  FROM pricing_base WHERE model = ? OR model LIKE ?`, name, "%/"+name)
 	if err != nil {
@@ -394,6 +394,7 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 
 	type candidate struct {
 		source        string
+		exact         bool
 		synced        int64
 		pub           bool
 		in, out       float64
@@ -403,13 +404,15 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	for rows.Next() {
 		var (
 			c           candidate
+			model       string
 			in, out     sql.NullFloat64
 			isPublisher int
 		)
-		if errScan := rows.Scan(&c.source, &in, &out, &c.cRead, &c.cWrite,
+		if errScan := rows.Scan(&c.source, &model, &in, &out, &c.cRead, &c.cWrite,
 			&isPublisher, &c.synced); errScan != nil {
 			continue
 		}
+		c.exact = model == name
 		if !in.Valid || !out.Valid {
 			continue
 		}
@@ -436,6 +439,23 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 			same = append(same, c)
 		}
 	}
+	// TRONG BẬC ĐÓ, HÀNG MANG ĐÚNG TÊN MODEL THẮNG HÀNG CỦA NHÀ BÁN LẠI.
+	//
+	// Hàng có tiền tố ("tee/…", "nebius/…") được khớp để tra ra model CHỈ được
+	// niêm yết qua nhà bán lại, không phải để góp giá khi đã có hàng mang đúng
+	// tên. Gộp chúng vào là để giá của nhà bán lại đắt nhất quyết định: ngày
+	// 2026-09-27 deepseek-v4.1-flash có 24 hàng trong ba danh mục, và mức cao
+	// nhất là của tee/ (0,65 vào) và nebius/ (0,3 đọc cache) thay cho giá công
+	// bố 0,15 và 0,015.
+	exact := make([]candidate, 0, len(same))
+	for _, c := range same {
+		if c.exact {
+			exact = append(exact, c)
+		}
+	}
+	if len(exact) > 0 {
+		same = exact
+	}
 	// Thứ tự ổn định để tên ghi vào Origin không đổi giữa hai lần chạy.
 	sort.SliceStable(same, func(i, j int) bool {
 		a, b := same[i], same[j]
@@ -455,27 +475,38 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	// Lấy mức cao là chiều an toàn về doanh thu và không cần hệ phải biết khung
 	// giờ của từng nhà cung cấp. Cái giá của lựa chọn này: lượt chạy giờ thấp
 	// điểm bị thu theo giá giờ cao điểm.
-	// NGOẠI LAI LOẠI THEO HÀNG, KHÔNG THEO Ô.
+	// NGOẠI LAI CHỈ LOẠI Ở BẬC ROUTER BÁN LẠI, và loại theo HÀNG, không theo ô.
+	//
+	// Luật này sinh ra để chặn router khai bằng đơn vị của chính họ
+	// (api.mintrouter.ai lệch đúng 7,16 lần trên mọi model). Áp nó cho cả danh
+	// mục công khai là sai: ngày 2026-09-27 litellm và openrouter khai
+	// deepseek-v4.1-flash 0,035 vào và 0,001 đọc cache, models.dev khai 0,15 và
+	// 0,015; models.dev bị loại như một nguồn sai đơn vị, giá đọc cache rơi 15
+	// lần, và nguồn thắng đổi theo từng lượt đồng bộ. Cậu chốt: giữa các danh
+	// mục công khai mỗi ô lấy mức cao nhất, không loại nguồn nào.
 	//
 	// Loại theo ô cho ra một bộ giá trộn nhiều nguồn: một nguồn khai gấp mười
 	// lần bị loại ở ô giá vào nhưng vẫn thắng ở ô giá ra, nên hàng giá cuối
 	// cùng là thứ không nhà cung cấp nào từng công bố. Giá vào là ô mọi nguồn
 	// đều phải có, nên nó là thước để nhận cả hàng.
-	floorIn := same[0].in
-	for _, c := range same[1:] {
-		if c.in > 0 && (floorIn <= 0 || c.in < floorIn) {
-			floorIn = c.in
+	keep := same
+	if tier > 0 {
+		floorIn := same[0].in
+		for _, c := range same[1:] {
+			if c.in > 0 && (floorIn <= 0 || c.in < floorIn) {
+				floorIn = c.in
+			}
 		}
-	}
-	keep := make([]candidate, 0, len(same))
-	for _, c := range same {
-		if floorIn > 0 && c.in > floorIn*outlierFactor {
-			continue
+		keep = make([]candidate, 0, len(same))
+		for _, c := range same {
+			if floorIn > 0 && c.in > floorIn*outlierFactor {
+				continue
+			}
+			keep = append(keep, c)
 		}
-		keep = append(keep, c)
-	}
-	if len(keep) == 0 {
-		keep = same
+		if len(keep) == 0 {
+			keep = same
+		}
 	}
 
 	// Mỗi ô lấy mức CAO NHẤT trong các hàng còn lại. Số 0 do nguồn nêu rõ là
@@ -598,8 +629,9 @@ func chargesCacheWrite(model string) bool {
 	return strings.Contains(m, "claude") || strings.Contains(m, "anthropic")
 }
 
-// outlierFactor là trần chênh lệch được coi là HỢP LỆ giữa hai nguồn cùng bậc.
-// Nguồn nào cao hơn giá thấp nhất quá bấy nhiêu lần thì bị loại khỏi phép chọn.
+// outlierFactor là trần chênh lệch được coi là HỢP LỆ giữa hai endpoint router
+// bán lại. Router nào cao hơn giá thấp nhất quá bấy nhiêu lần thì bị loại khỏi
+// phép chọn. Danh mục công khai không đi qua luật này (xem baseRow).
 //
 // VÌ SAO CẦN. Luật "lấy mức cao nhất" là chiều an toàn về doanh thu, nhưng nó
 // giao toàn bộ quyền định giá cho nguồn nào khai cao nhất, kể cả khi nguồn ấy
@@ -610,11 +642,11 @@ func chargesCacheWrite(model string) bool {
 // là trung bình của chúng, nên một nguồn khai gấp mười lần chỉ lệch 1,8 lần so
 // với trung vị và lọt qua mọi ngưỡng hợp lý. Giá thấp nhất thì bắt được.
 //
-// VÌ SAO LÀ 4. Chênh lệch hợp lệ lớn nhất đo được giữa các danh mục công khai là
-// 2 lần, tức hai mức giá theo giờ của cùng một nhà cung cấp (DeepSeek khai
-// off-peak 0,15 và peak 0,3). Các khác biệt hợp lệ còn lại nhỏ hơn nhiều: bản
-// us-gov của Anthropic đắt hơn bản thường 1,2 lần. Bốn lần để chừa chỗ cho một
-// mức giá theo giờ chưa gặp, mà vẫn bắt được một nguồn sai đơn vị.
+// VÌ SAO LÀ 4. Bốn lần để chừa chỗ cho chênh lệch hợp lệ giữa hai router mà
+// vẫn bắt được một router khai sai đơn vị (7,16 lần). Con số này KHÔNG dùng
+// được cho danh mục công khai: ngày 2026-09-27 ba danh mục khai
+// deepseek-v4.1-flash chênh nhau 4,3 lần ở giá vào và 15 lần ở giá đọc cache,
+// và cả ba đều là số công bố chứ không phải lỗi đơn vị.
 //
 // Loại bỏ ở đây luôn nghiêng về thu ÍT hơn, nên nó không thể sinh ra thu vượt.
 const outlierFactor = 4.0
