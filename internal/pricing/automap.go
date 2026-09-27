@@ -35,6 +35,41 @@ const (
 // hồ bất kỳ: một token họ cộng ít nhất một token dẫn đầu nữa.
 const minStrongPrefix = 2
 
+// modelClasses là các từ chỉ HẠNG của một model trong dòng sản phẩm của nó.
+//
+// Hai tên mang hạng khác nhau là hai model khác giá, dù chung mọi token còn
+// lại. Đo trên bảng giá thật ngày 2026-09-27: trong cùng một nguồn, 323 cặp tên
+// chỉ khác nhau đúng một từ dưới đây thì 321 cặp khác giá, flash với pro chênh
+// trung vị 4 lần. Bỏ "air" (1 trên 2 cặp cùng giá) và "ultra" (3 trên 9).
+//
+// Thiếu phép xét này, deepseek-v4.1-pro từng được map về deepseek-v4.1-flash vì
+// chung ba token đầu, trong khi deepseek-v4-pro cùng hạng có sẵn giá.
+var modelClasses = map[string]bool{
+	"pro": true, "flash": true, "mini": true, "nano": true, "lite": true,
+	"max": true, "plus": true, "turbo": true, "small": true, "large": true,
+	"haiku": true, "sonnet": true, "opus": true,
+}
+
+// classConflict cho biết hai tên đều mang hạng mà hạng khác nhau.
+//
+// Tên không mang hạng nào thì không lệch với ai: "qwen-image" là bản gốc của
+// "qwen-image-3.0-pro" chứ không phải một hạng khác của nó.
+func classConflict(a, b []string) bool {
+	ca, cb := classesOf(a), classesOf(b)
+	return ca != "" && cb != "" && ca != cb
+}
+
+func classesOf(tokens []string) string {
+	var out []string
+	for _, t := range tokens {
+		if modelClasses[t] {
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
 // AutoMatch là một phép map kèm TRỌN lý do, để màn hình giải thích được và
 // người vận hành phán xét được mà không phải chạy lại thuật toán trong đầu.
 type AutoMatch struct {
@@ -192,26 +227,41 @@ func AutoMatchIn(db *store.DB, pool Pool, model string) (AutoMatch, bool) {
 		return AutoMatch{}, false
 	}
 
-	best := 0
-	for i := 1; i < len(list); i++ {
-		if better := compareCandidates(list[i], list[best], wantTokens); better {
-			best = i
+	// Ứng viên CÙNG HẠNG được xét trước. Chỉ khi không ứng viên cùng hạng nào đủ
+	// an toàn mới xét cả ứng viên lệch hạng như trước, vì đoán lệch hạng vẫn gần
+	// hơn phục vụ không công; nhờ vậy phép xét hạng không bao giờ đẩy một model
+	// đang map được sang đường miễn phí.
+	sameClass, overall := -1, -1
+	for i := range list {
+		if overall < 0 || compareCandidates(list[i], list[overall], wantTokens) {
+			overall = i
+		}
+		if classConflict(wantTokens, list[i].tokens) {
+			continue
+		}
+		if sameClass < 0 || compareCandidates(list[i], list[sameClass], wantTokens) {
+			sameClass = i
 		}
 	}
-	winner := list[best]
-
-	match := AutoMatch{
-		Model: want, Target: winner.name, Family: family, Format: format,
-		PoolSize: len(list), Spread: spreadOf(list),
-		Prefix:    commonPrefix(wantTokens, winner.tokens),
-		Shared:    sharedTokens(wantTokens, winner.tokens),
-		LengthGap: lengthGap(wantTokens, winner.tokens),
-	}
-	if match.Prefix >= minStrongPrefix {
-		return match, true
-	}
-	if len(list) <= maxCoherentPool && match.Spread <= maxCoherentSpread {
-		return match, true
+	spread := spreadOf(list)
+	for _, i := range []int{sameClass, overall} {
+		if i < 0 {
+			continue
+		}
+		winner := list[i]
+		match := AutoMatch{
+			Model: want, Target: winner.name, Family: family, Format: format,
+			PoolSize: len(list), Spread: spread,
+			Prefix:    commonPrefix(wantTokens, winner.tokens),
+			Shared:    sharedTokens(wantTokens, winner.tokens),
+			LengthGap: lengthGap(wantTokens, winner.tokens),
+		}
+		if match.Prefix >= minStrongPrefix {
+			return match, true
+		}
+		if len(list) <= maxCoherentPool && match.Spread <= maxCoherentSpread {
+			return match, true
+		}
 	}
 	return AutoMatch{}, false
 }
