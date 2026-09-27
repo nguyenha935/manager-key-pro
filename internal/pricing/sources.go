@@ -293,48 +293,85 @@ func rowComplete(row BaseRow) bool {
 }
 
 // dedupeRows gộp các hàng trùng tên TRONG CÙNG MỘT NGUỒN và sắp theo tên model
-// để kết quả đồng bộ ổn định giữa các lần chạy.
-//
-// Thứ tự ưu tiên: hàng ĐỦ HAI CHIỀU trước, rồi hàng của NHÀ PHÁT HÀNH, rồi
-// gặp trước thắng.
-//
-// Vế "nhà phát hành" là bản sửa chứ không phải trang trí. models.dev xếp giá
-// theo khối nhà cung cấp, nên cùng một tên xuất hiện ở khối "anthropic" (giá
-// niêm yết) và ở khối nhà bán lại sau khi normalizeName gỡ tiền tố. Chỉ có vế
-// "gặp trước thắng" thì cờ nhà phát hành rơi vào hàng nào là chuyện may rủi,
-// vì Go duyệt map theo thứ tự NGẪU NHIÊN. Đo trên bảng giá thật của bản trước:
-// trong 462 hàng models.dev thuộc các họ do chính nhà phát hành làm ra, chỉ 9
-// hàng còn cờ. Mất cờ không phải chuyện nhãn, vì phép chọn hàng lúc tra giá
-// chọn theo đúng cờ đó.
+// để kết quả đồng bộ ổn định giữa các lần chạy. Mỗi tên đi qua mergeRows.
 func dedupeRows(rows []BaseRow) []BaseRow {
-	// betterRow: hàng mới có thay được hàng đang giữ không?
-	betterRow := func(candidate, existing BaseRow) bool {
-		if rowComplete(candidate) != rowComplete(existing) {
-			// Hàng đủ luôn thắng, kể cả khi hàng đang giữ là của nhà phát
-			// hành: phép tra giá bỏ hàng thiếu, nên giữ nó lại là tự biến
-			// model thành chưa có giá ở nguồn này.
-			return rowComplete(candidate)
-		}
-		return candidate.IsPublisher && !existing.IsPublisher
-	}
-	byName := make(map[string]BaseRow, len(rows))
-	order := make([]string, 0, len(rows))
+	byName := make(map[string][]BaseRow, len(rows))
 	for _, row := range rows {
-		if row.Model == "" {
-			continue
+		if row.Model != "" {
+			byName[row.Model] = append(byName[row.Model], row)
 		}
-		existing, seen := byName[row.Model]
-		if !seen || betterRow(row, existing) {
-			byName[row.Model] = row
-			if !seen {
-				order = append(order, row.Model)
-			}
-		}
+	}
+	order := make([]string, 0, len(byName))
+	for name := range byName {
+		order = append(order, name)
 	}
 	sort.Strings(order)
 	out := make([]BaseRow, 0, len(order))
 	for _, name := range order {
-		out = append(out, byName[name])
+		out = append(out, mergeRows(byName[name]))
 	}
 	return out
+}
+
+// mergeRows chọn giá của MỘT tên từ mọi hàng mà một nguồn niêm yết cho nó.
+//
+// Chỉ xét hàng ĐỦ HAI CHIỀU khi có: phép tra giá bỏ hàng thiếu, nên để hàng
+// thiếu thắng là tự biến model thành chưa có giá ở nguồn này. rowComplete cũng
+// loại sẵn hàng niêm yết 0 cả hai chiều, tức các gói miễn phí của nhà cung cấp.
+//
+// Trong số đó, hàng của NHÀ PHÁT HÀNH thắng: đó là giá niêm yết. Không có thì
+// lấy TRUNG VỊ từng ô giá trên mọi nhà cung cấp (Cậu chốt 2026-09-27).
+//
+// Bản trước giữ hàng gặp trước. models.dev xếp giá theo khối nhà cung cấp và Go
+// duyệt map theo thứ tự NGẪU NHIÊN, nên mỗi lượt đồng bộ chọn giá của một nhà
+// cung cấp bất kỳ. Đo ngày 2026-09-27: 714 tên models.dev có từ hai nhà cung cấp
+// khác giá; giá vào của deepseek-v4.1-flash trên dòng chốt đổi 0,23184 → 0,375
+// → 0,30 trong bốn giờ, từ 20 nhà cung cấp niêm yết từ 0 tới 0,5.
+func mergeRows(rows []BaseRow) BaseRow {
+	pool := make([]BaseRow, 0, len(rows))
+	for _, row := range rows {
+		if rowComplete(row) {
+			pool = append(pool, row)
+		}
+	}
+	if len(pool) == 0 {
+		pool = rows
+	}
+	official := make([]BaseRow, 0, len(pool))
+	for _, row := range pool {
+		if row.IsPublisher {
+			official = append(official, row)
+		}
+	}
+	if len(official) > 0 {
+		pool = official
+	}
+	if len(pool) == 1 {
+		return pool[0]
+	}
+	cell := func(get func(BaseRow) *float64) *float64 {
+		values := make([]float64, 0, len(pool))
+		for _, row := range pool {
+			if v := get(row); v != nil {
+				values = append(values, *v)
+			}
+		}
+		if len(values) == 0 {
+			return nil
+		}
+		sort.Float64s(values)
+		mid := len(values) / 2
+		median := values[mid]
+		if len(values)%2 == 0 {
+			median = (values[mid-1] + values[mid]) / 2
+		}
+		return &median
+	}
+	return BaseRow{
+		Source: pool[0].Source, Model: pool[0].Model, IsPublisher: pool[0].IsPublisher,
+		InputPerMtok:         cell(func(r BaseRow) *float64 { return r.InputPerMtok }),
+		OutputPerMtok:        cell(func(r BaseRow) *float64 { return r.OutputPerMtok }),
+		CachedPerMtok:        cell(func(r BaseRow) *float64 { return r.CachedPerMtok }),
+		CacheCreationPerMtok: cell(func(r BaseRow) *float64 { return r.CacheCreationPerMtok }),
+	}
 }
