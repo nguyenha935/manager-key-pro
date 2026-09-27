@@ -414,6 +414,7 @@ func statusOf(err error) (int, string) {
 	case errors.Is(err, account.ErrInvalidValue),
 		errors.Is(err, account.ErrInsufficientBalance),
 		errors.Is(err, plans.ErrUnlimitedTopup),
+		errors.Is(err, pricing.ErrInvalidValue),
 		errors.Is(err, errBadRequest):
 		return http.StatusBadRequest, "invalid"
 	case errors.Is(err, pricing.ErrUnpriced):

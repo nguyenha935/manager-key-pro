@@ -53,11 +53,13 @@ func TestHeSoRiengCuaKeyVaoCaPhanHold(t *testing.T) {
 	}
 }
 
-// TestHeSoKhongLamDoiHoldDoBangToken là vế còn lại của cùng một luật.
+// TestHeSoNhanVaoHoldDoBangToken là vế token của cùng một luật.
 //
-// Hệ số là hệ số GIÁ. Nó không làm một lượt tốn thêm token hay thêm request
-// nào, nên hai đại lượng ấy phải giữ nguyên con số giữ chỗ.
-func TestHeSoKhongLamDoiHoldDoBangToken(t *testing.T) {
+// Mỗi request chỉ tính một lần, và gói token trừ token đã nhân hệ số của chính
+// lần tính ấy. Phần hold đi theo đúng luật đó: lúc nhận request mới biết hệ số
+// của key, nên hold token nhân tầng ấy. Bản trước giữ nguyên số token, tức một
+// key hệ số 8 giữ trước hụt 8 lần so với số nó sẽ bị trừ.
+func TestHeSoNhanVaoHoldDoBangToken(t *testing.T) {
 	tong := int64(1_000_000_000)
 	nen := newHarness(t)
 	nen.attach(plans.Line{Dimension: plans.DimensionToken, TotalAmount: &tong})
@@ -72,8 +74,8 @@ func TestHeSoKhongLamDoiHoldDoBangToken(t *testing.T) {
 	gap.attach(plans.Line{Dimension: plans.DimensionToken, TotalAmount: &tong})
 	gap.admit("r69b", true, `{}`)
 
-	if got := gap.usedAmountOf(plans.DimensionToken); got != mocNen {
-		t.Fatalf("hold đo bằng token = %d, muốn %d: hệ số giá không được đổi số token",
-			got, mocNen)
+	if got := gap.usedAmountOf(plans.DimensionToken); got != mocNen*8 {
+		t.Fatalf("hold đo bằng token = %d, muốn %d: hệ số key không vào phần hold token",
+			got, mocNen*8)
 	}
 }

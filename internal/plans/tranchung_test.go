@@ -20,7 +20,8 @@ import (
 
 // gieoDòngChốt ghi một dòng chốt đã phục vụ, gắn với một nhóm gói và một
 // credential. Đây là hình dạng mà CredentialUsage đo: provider giữ TÊN nhà cung
-// cấp, auth_id giữ MÃ ĐẦY ĐỦ.
+// cấp, auth_id giữ MÃ ĐẦY ĐỦ, và hai cột của lần tính mang đúng con số money
+// ghi ở hệ số 1: token của gói bằng tổng token, một lượt cho request.
 func gieoDòngChốt(t *testing.T, db *store.DB, requestID, keyID, userID, groupID, provider, authID string, tokens int64) {
 	t.Helper()
 	now := store.Now()
@@ -32,10 +33,10 @@ func gieoDòngChốt(t *testing.T, db *store.DB, requestID, keyID, userID, group
 	}
 	if _, err := db.SQL().Exec(`
 		INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id, model,
-			provider, auth_id, group_id, total_tokens, cost_micro,
-			charged_wallet_micro, charged_quota_micro_equiv, settled_at)
-		VALUES (?, 'served', 'served', ?, ?, 'mo-hinh-thu', ?, ?, ?, ?, 0, 0, 0, ?)`,
-		requestID, keyID, userID, provider, authID, groupID, tokens, now); err != nil {
+			provider, auth_id, group_id, total_tokens, billed_tokens, billed_requests,
+			cost_micro, charged_wallet_micro, charged_quota_micro_equiv, settled_at)
+		VALUES (?, 'served', 'served', ?, ?, 'mo-hinh-thu', ?, ?, ?, ?, ?, 1, 0, 0, 0, ?)`,
+		requestID, keyID, userID, provider, authID, groupID, tokens, tokens, now); err != nil {
 		t.Fatalf("gieo dòng chốt %s: %v", requestID, err)
 	}
 }

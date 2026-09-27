@@ -672,12 +672,10 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 		return err
 	}
 	model := attemptModel(in)
-	resolved, errPrice := pricing.Resolve(e.DB, model)
+	resolved, provider, multiplier, errPrice := e.attemptPrice(in, model, key)
 	if errPrice != nil {
-		// Không biết giá thì không thu, và nói rõ ra thay vì thu bừa.
-		return nil
+		return errPrice
 	}
-	multiplier := pricing.EffectiveMultiplier(e.DB, in.Provider, in.AuthID, key)
 
 	return e.DB.Tx(func(tx *sql.Tx) error {
 		_, err := money.Settle(tx, e.Ledger, money.SettleInput{
@@ -685,7 +683,7 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 			AttemptKey: attemptKey,
 			Kind:       money.KindInterrupted,
 			KeyID:      key, UserID: user,
-			Model: model, AuthID: in.AuthID, Provider: in.Provider,
+			Model: model, AuthID: in.AuthID, Provider: provider,
 			Shape: shape, TokenSource: string(result.Source), TokenNote: result.Note,
 			Price: resolved, Multiplier: multiplier,
 			TokenRatio: pricing.TokenRatio{
@@ -696,6 +694,22 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 		})
 		return err
 	})
+}
+
+// attemptPrice là giá và hệ số cho dòng chốt của một lượt gọi, qua ĐÚNG hai cửa
+// mà đường nhận request và đường chốt lúc kết thúc dùng: ResolveForBilling cho
+// đơn giá và settleProvider cho tên tra hệ số.
+//
+// Bản trước tra bằng Resolve, nên model chưa có giá trả lỗi và lượt ấy không
+// được chốt gì, trong khi đường nhận request phục vụ nó miễn phí và vẫn trừ
+// token, lượt của gói.
+func (e *Engine) attemptPrice(in UsagePayload, model, keyID string) (pricing.Resolved, string, float64, error) {
+	resolved, err := pricing.ResolveForBilling(e.DB, model)
+	if err != nil {
+		return pricing.Resolved{}, "", 0, fmt.Errorf("tra giá %s cho lượt gọi: %w", model, err)
+	}
+	provider := e.settleProvider(in.AuthID, in.Provider)
+	return resolved, provider, pricing.EffectiveMultiplier(e.DB, provider, in.AuthID, keyID), nil
 }
 
 // noteConsumed là ghi chú hằng của dòng consumed_no_output, để đếm được.
@@ -727,12 +741,10 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 		return err
 	}
 	model := attemptModel(in)
-	resolved, errPrice := pricing.Resolve(e.DB, model)
+	resolved, provider, multiplier, errPrice := e.attemptPrice(in, model, key)
 	if errPrice != nil {
-		// Không biết giá thì không thu, như lượt bị ngắt.
-		return nil
+		return errPrice
 	}
-	multiplier := pricing.EffectiveMultiplier(e.DB, in.Provider, in.AuthID, key)
 	note := noteConsumed
 	if result.Note != "" {
 		note += "; " + result.Note
@@ -743,7 +755,7 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 			AttemptKey: money.AttemptKeyConsumed,
 			Kind:       money.KindConsumedNoOutput,
 			KeyID:      key, UserID: user,
-			Model: model, AuthID: in.AuthID, Provider: in.Provider,
+			Model: model, AuthID: in.AuthID, Provider: provider,
 			Shape: shape, TokenSource: string(result.Source), TokenNote: note,
 			Price: resolved, Multiplier: multiplier,
 			TokenRatio: pricing.TokenRatio{

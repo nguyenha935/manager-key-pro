@@ -933,3 +933,73 @@ func upgradeV15ToV16(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV16ToV17 thêm hai cột billed_tokens và billed_requests vào bảng chốt
+// tiền, rồi điền lại mọi hàng cũ theo đúng luật của lần tính trong money.
+//
+// VÌ SAO: mỗi request chỉ tính một lần, và mọi gói trừ theo lần tính đó. Trước
+// bậc này chỉ tiền mới nhân hệ số; gói token trừ token thô, còn trần credential
+// và trần gán trên key tự cộng lại total_tokens và COUNT(*). Hai cột này là kết
+// quả của chính lần tính, để mọi nơi đọc lại thay vì tự tính.
+//
+// Luật điền lại chép đúng money.chargeOf:
+//   - billed_tokens = làm tròn(total_tokens × hệ số), hệ số không dương tính
+//     như 1; dòng hoàn nguyên mang 0.
+//   - billed_requests = 1 cho dòng tính tiền đầu tiên của mỗi request (theo
+//     settled_at rồi rowid), 0 cho mọi dòng khác. Dòng tính tiền là dòng không
+//     hoàn nguyên có phần token tính được giá lớn hơn 0.
+//
+// Đây là chỗ DUY NHẤT ngoài money được ghi bảng chốt tiền, và chỉ chạy một lần
+// lúc mở tệp dữ liệu, trước mọi đường nhận request.
+func upgradeV16ToV17(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 4)
+
+	cóBảng, errTable := tableExists(ctx, db, "settlements")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v16 lên v17: %w", errTable)
+	}
+	if cóBảng {
+		for _, cột := range []string{"billed_tokens", "billed_requests"} {
+			có, errCheck := columnExists(ctx, db, "settlements", cột)
+			if errCheck != nil {
+				return fmt.Errorf("nâng cấp v16 lên v17: %w", errCheck)
+			}
+			if !có {
+				steps = append(steps,
+					`ALTER TABLE settlements ADD COLUMN `+cột+` INTEGER NOT NULL DEFAULT 0`)
+			}
+		}
+		steps = append(steps, `
+			UPDATE settlements
+			   SET billed_tokens = CASE WHEN kind = 'released' THEN 0
+			       ELSE CAST(total_tokens * (CASE WHEN multiplier > 0 THEN multiplier ELSE 1 END) + 0.5 AS INTEGER) END`,
+			`
+			UPDATE settlements
+			   SET billed_requests = CASE WHEN rowid = (
+			       SELECT s2.rowid FROM settlements s2
+			        WHERE s2.request_id = settlements.request_id
+			          AND s2.kind <> 'released'
+			          AND s2.uncached_input + s2.cache_read + s2.cache_write + s2.output + s2.reasoning > 0
+			        ORDER BY s2.settled_at, s2.rowid LIMIT 1) THEN 1 ELSE 0 END`)
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v16 lên v17: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v16 lên v17 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 17 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v16 lên v17 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v16 lên v17: %w", err)
+	}
+	return nil
+}

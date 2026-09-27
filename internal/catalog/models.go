@@ -191,10 +191,10 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 	return body.Data, nil
 }
 
-// providerHints đọc tập tên nhà cung cấp thật trong danh mục, để ownedByToProvider
+// providerHints đọc tập tên nhà cung cấp đang có trên CPA, để ownedByToProvider
 // chỉ gợi ý những tên hệ này thật sự có.
 func providerHints(db *store.DB) (map[string]bool, error) {
-	rows, errQuery := db.SQL().Query(`SELECT DISTINCT provider FROM upstream_accounts`)
+	rows, errQuery := db.SQL().Query(`SELECT DISTINCT provider FROM upstream_accounts WHERE ` + LiveSQL)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc danh sách nhà cung cấp: %w", errQuery)
 	}
@@ -226,6 +226,14 @@ func ownedByToProvider(ownedBy string, known map[string]bool) string {
 	if known[owner] {
 		return owner
 	}
+	// Nhà cung cấp khai trong khối openai-compatibility của config: máy chủ
+	// báo owned_by là tên khối ("HermesgGate"), còn danh mục, hệ số và dòng
+	// chốt gọi nó là "openai-compatible-hermesggate". Thiếu phép ánh xạ này thì
+	// cột nhà cung cấp của bảng giá dùng một hệ tên riêng, và không cách nào
+	// đặt hệ số của một nhà cung cấp cạnh đúng giá của nó.
+	if compat := "openai-compatible-" + owner; known[compat] {
+		return compat
+	}
 	switch owner {
 	case "anthropic":
 		if known["claude"] {
@@ -244,6 +252,25 @@ func ownedByToProvider(ownedBy string, known map[string]bool) string {
 		}
 	}
 	return owner
+}
+
+// ProviderMapper dựng hàm đưa một model đang phục vụ về tên nhà cung cấp mà hệ
+// số và dòng chốt dùng, theo danh sách nhà cung cấp ĐANG CÓ lúc gọi.
+//
+// Gợi ý đã lưu trong host_models thắng khi nó còn là một nhà cung cấp đang có;
+// không thì ánh xạ lại từ owned_by. Cột ấy chỉ được viết lại ở lượt làm tươi
+// model, nên một màn hình đọc thẳng nó sẽ mang tên cũ cho tới lượt làm tươi kế.
+func ProviderMapper(db *store.DB) (func(ownedBy, hint string) string, error) {
+	known, err := providerHints(db)
+	if err != nil {
+		return nil, err
+	}
+	return func(ownedBy, hint string) string {
+		if known[strings.ToLower(strings.TrimSpace(hint))] {
+			return hint
+		}
+		return ownedByToProvider(ownedBy, known)
+	}, nil
 }
 
 // ServedModels đọc bảng host_models.

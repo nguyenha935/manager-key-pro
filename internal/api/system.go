@@ -309,7 +309,7 @@ func unbilledReasons(a *App) (map[string]*unbilledReason, error) {
 // không tắt, không đang tạm nghỉ.
 func upstreamHealth(a *App) (int64, int64, map[string]int64, error) {
 	var ready, total int64
-	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE status <> 'gone'`).Scan(&total); err != nil {
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE ` + catalog.LiveSQL).Scan(&total); err != nil {
 		return 0, 0, nil, fmt.Errorf("đếm credential: %w", err)
 	}
 	if err := a.DB.SQL().QueryRow(
@@ -324,7 +324,7 @@ func upstreamHealth(a *App) (int64, int64, map[string]int64, error) {
 			ELSE COALESCE(NULLIF(status, ''), 'unknown') END,
 			COUNT(1)
 		  FROM upstream_accounts
-		 WHERE status <> 'gone'
+		 WHERE ` + catalog.LiveSQL + `
 		   AND (disabled = 1 OR unavailable = 1 OR status IS NULL OR status <> 'active')
 		 GROUP BY 1`)
 	if errQuery != nil {
@@ -390,21 +390,25 @@ type providerRow struct {
 	Ready    int64  `json:"ready"`
 }
 
-// cpaAuths trả danh mục credential ĐANG CÓ trên máy chủ. Hàng đã gỡ chỉ trả
-// khi hỏi all=1: chúng còn trong bảng để nhật ký cũ gọi tên được, nhưng không
-// phải thứ người vận hành gán cho key hay đếm là "có".
+// cpaAuths trả danh mục credential ĐANG CÓ trên máy chủ, theo đúng một định
+// nghĩa (catalog.LiveSQL). Hàng đã gỡ chỉ trả khi hỏi status=gone, và khi đó
+// CHỈ trả hàng đã gỡ: chúng còn trong bảng để nhật ký cũ gọi tên được, nhưng
+// không bao giờ lẫn vào danh sách để chọn.
+//
+// Bản trước có all=1 trả cả hai loại lẫn vào nhau, và trang Bảng giá dùng nó
+// để dựng ô chọn credential của hệ số: 206 hàng, 136 trong đó đã gỡ.
 func cpaAuths(a *App, c *Ctx) (any, error) {
-	includeGone := 0
-	if c.Str("all") != "" {
-		includeGone = 1
+	where := catalog.LiveSQL
+	if c.Str("status") == catalog.StatusGone {
+		where = `status = '` + catalog.StatusGone + `'`
 	}
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT id, provider, kind, label, base_url, status, disabled,
 			status_message, unavailable, retry_after, sources,
 			first_seen, last_seen, host_seen_at, config_seen_at
 		  FROM upstream_accounts
-		 WHERE ? = 1 OR status <> 'gone'
-		 ORDER BY provider, id`, includeGone)
+		 WHERE ` + where + `
+		 ORDER BY provider, id`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc danh mục credential: %w", errQuery)
 	}
@@ -441,7 +445,7 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 		if c := counts[out[i].ID]; c != nil {
 			out[i].LogSuccess, out[i].LogFailed = c.ok, c.failed
 		}
-		if out[i].Status == "gone" {
+		if out[i].Status == catalog.StatusGone {
 			continue
 		}
 		pr := providers[out[i].Provider]
@@ -455,7 +459,7 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 		}
 	}
 	var gone int64
-	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE status = 'gone'`).Scan(&gone); err != nil {
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(1) FROM upstream_accounts WHERE status = '` + catalog.StatusGone + `'`).Scan(&gone); err != nil {
 		return nil, fmt.Errorf("đếm credential đã gỡ: %w", err)
 	}
 	providerList := make([]providerRow, 0, len(providers))

@@ -176,6 +176,34 @@ check "lượt đếm token tiêu tiền" \
 	  JOIN requests r ON r.request_id = s.request_id
 	  WHERE r.kind = 'count';"
 
+# MỖI REQUEST CHỈ TÍNH MỘT LẦN, và mọi gói trừ theo lần tính ấy. Hai cột
+# billed_tokens và billed_requests là kết quả của lần tính (money.chargeOf),
+# nên chúng phải khớp đúng luật: token nhân hệ số của chính dòng, dòng hoàn
+# nguyên mang 0, mỗi request nhiều nhất một lượt. Công thức chép đúng bậc nâng
+# lược đồ v17, bậc đã điền lại hàng cũ.
+if cot_co settlements billed_tokens; then
+	check "token của gói lệch tổng token × hệ số" \
+		"SELECT COUNT(*) FROM settlements
+		  WHERE billed_tokens <> CASE WHEN kind = 'released' THEN 0
+		        ELSE CAST(total_tokens * (CASE WHEN multiplier > 0 THEN multiplier ELSE 1 END) + 0.5 AS INTEGER) END;"
+	check "request mang hơn một lượt của gói" \
+		"SELECT COUNT(*) FROM (SELECT request_id FROM settlements
+		  GROUP BY request_id HAVING SUM(billed_requests) > 1);"
+	# Phần gói token THẬT SỰ trừ cho một request phải bằng token của lần tính.
+	# Chỉ xét request có trừ gói token và không dòng nào thiếu chỗ: dòng thiếu
+	# chỗ trừ được ít hơn phần của nó, và đó là nợ đã ghi, không phải lệch.
+	check "gói token trừ lệch token của lần tính" \
+		"SELECT COUNT(*) FROM (
+		   SELECT s.request_id, SUM(s.billed_tokens) AS da_tinh,
+		          (SELECT COALESCE(SUM(ql.delta), 0) FROM quota_ledger ql
+		             JOIN key_packages kp ON kp.id = ql.key_package_id
+		            WHERE ql.request_id = s.request_id AND kp.dimension = 'token') AS da_tru
+		     FROM settlements s
+		    WHERE s.settled_at >= $SINCE
+		    GROUP BY s.request_id
+		   HAVING SUM(s.uncovered_micro) = 0 AND da_tru <> 0 AND da_tru <> da_tinh);"
+fi
+
 echo
 echo "số đo để theo dõi, không phải bất biến:"
 
@@ -587,7 +615,8 @@ check "dòng chốt mất nhóm gói trong khi phần giữ chỗ có nhóm" \
 	    AND s.settled_at >= (SELECT MIN(settled_at) FROM settlements WHERE group_id <> '')
 	    AND s.settled_at >= $SINCE;"
 
-# Gói ĐANG BÁN mà ghim một credential không còn trong danh mục: mua nó là mua
+# Gói ĐANG BÁN mà ghim một credential không còn trên CPA (không có hàng, hoặc
+# hàng đã gỡ, cùng định nghĩa catalog.LiveSQL): mua nó là mua
 # một thứ không phục vụ được. Đường tạo gói đã chặn từ đầu, phép này canh ca
 # credential biến mất SAU khi gói đã lên quầy.
 info "gói đang bán ghim credential không còn trong danh mục" \
@@ -596,10 +625,11 @@ info "gói đang bán ghim credential không còn trong danh mục" \
 	  WHERE p.visible = 1
 	    AND NOT EXISTS (
 	      SELECT 1 FROM upstream_accounts a
-	       WHERE (instr(pc.account_ref, ':') = 0 AND a.provider = pc.account_ref)
-	          OR (instr(pc.account_ref, ':') > 0
-	              AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
-	              AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1)));"
+	       WHERE a.status <> 'gone'
+	         AND ((instr(pc.account_ref, ':') = 0 AND a.provider = pc.account_ref)
+	           OR (instr(pc.account_ref, ':') > 0
+	               AND a.provider = substr(pc.account_ref, 1, instr(pc.account_ref, ':') - 1)
+	               AND a.id = substr(pc.account_ref, instr(pc.account_ref, ':') + 1))));"
 
 # SỐ ĐO, không phải bất biến, và lý do phải nói rõ: gói là điều kiện tiên
 # quyết để có key, nên hai đường sinh key của sản phẩm (mua ở cổng người dùng,
@@ -740,6 +770,20 @@ info "credential đã biết" \
 	"SELECT COUNT(*) FROM upstream_accounts;"
 info "model máy chủ đang phục vụ" \
 	"SELECT COUNT(*) FROM host_models;"
+# Cột nhà cung cấp của bảng giá phải dùng cùng tên với hệ số và dòng chốt.
+# Model có owned_by không ánh xạ được về nhà cung cấp nào (model-router) vẫn
+# đếm ở đây, nên đây là số đo chứ không phải bất biến.
+info "model mang tên nhà cung cấp không có trên CPA" \
+	"SELECT COUNT(*) FROM host_models h
+	  WHERE h.provider_hint <> ''
+	    AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
+	                     WHERE u.provider = h.provider_hint AND u.status <> 'gone');"
+info "hệ số nhà cung cấp hoặc credential trỏ vào đối tượng đã gỡ" \
+	"SELECT COUNT(*) FROM price_multipliers m
+	  WHERE (m.scope = 'provider' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
+	           WHERE u.provider = m.scope_id AND u.status <> 'gone'))
+	     OR (m.scope = 'upstream' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
+	           WHERE u.id = m.scope_id AND u.status <> 'gone'));"
 info "tiền đã thu (micro)" \
 	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
 	   FROM settlements WHERE settled_at >= $SINCE;"

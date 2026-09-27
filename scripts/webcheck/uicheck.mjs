@@ -686,8 +686,48 @@ if (bangCre.khong) {
      bangCre.iNguon === bangCre.soCot - 2,
      'vị trí ' + bangCre.iNguon + ' trên ' + bangCre.soCot + ' cột');
 }
+/* Ô CHỌN CREDENTIAL CỦA HỆ SỐ CHỈ CÓ CREDENTIAL ĐANG CÓ TRÊN CPA.
+ *
+ * Bản trước trang này nạp all=1, nên ô chọn có cả 136 credential đã gỡ, và
+ * chọn sẵn hàng đầu. Đếm đối chiếu với chính API: danh sách đang có và danh
+ * sách đã gỡ. */
+await page.evaluate(() => priceTabPick('heso'));
+await page.waitForTimeout(2500);
+const oHeSo = await page.evaluate(async () => {
+  const song = ((await apiGet('/cpa/auths')).auths || []).map(a => a.id);
+  const daGo = ((await apiGet('/cpa/auths?status=gone')).auths || []).map(a => a.id);
+  document.getElementById('pm-scope').value = 'upstream';
+  await pmScopeChanged();
+  const opts = [...document.querySelectorAll('#pm-id option')].map(o => o.value);
+  return { song: song.length, daGo: daGo.length, chon: opts.filter(Boolean).length,
+           dauTrong: opts[0] === '', lanDaGo: opts.filter(v => daGo.includes(v)).length };
+});
+ok('ô chọn credential của hệ số có đúng các credential đang có trên CPA',
+   oHeSo.chon === oHeSo.song && oHeSo.lanDaGo === 0, JSON.stringify(oHeSo));
+ok('ô chọn đối tượng của hệ số mở đầu bằng dòng trống', oHeSo.dauTrong);
+
 await page.evaluate(() => priceTabPick('gia'));
 await page.waitForTimeout(2000);
+
+/* HỆ SỐ NHÀ CUNG CẤP PHẢI THẤY ĐƯỢC TRÊN BẢNG GIÁ.
+ *
+ * Mọi hàng của một nhà cung cấp có hệ số khác 1 phải mang giá đã nhân đúng hệ
+ * số ấy, và ô trên trang phải hiện dòng "gốc … ×". Bản trước bảng giá không
+ * đọc hệ số nào, và cột nhà cung cấp còn dùng một hệ tên khác với hệ số. */
+const giaNhan = await page.evaluate(async () => {
+  const heSo = {};
+  ((await apiGet('/pricing/multipliers')).multipliers || [])
+    .filter(m => m.scope === 'provider' && m.multiplier !== 1).forEach(m => { heSo[m.scope_id] = m.multiplier; });
+  const rows = (await apiGet('/pricing/effective')).rows || [];
+  const phaiNhan = rows.filter(r => heSo[r.provider]);
+  const sai = phaiNhan.filter(r => !r.applied || r.provider_multiplier !== heSo[r.provider]).map(r => r.model);
+  const oGoc = [...document.querySelectorAll('table td .muted')].filter(e => /^gốc .*×$/.test(e.innerText.trim())).length;
+  return { heSo, phaiNhan: phaiNhan.length, sai, oGoc };
+});
+ok('mọi hàng của nhà cung cấp có hệ số đều mang giá đã nhân',
+   giaNhan.phaiNhan > 0 && giaNhan.sai.length === 0, JSON.stringify(giaNhan));
+ok('ô giá của hàng có hệ số hiện giá gốc kèm hệ số',
+   giaNhan.oGoc >= giaNhan.phaiNhan * 2, 'ô "gốc" ' + giaNhan.oGoc + ' cho ' + giaNhan.phaiNhan + ' hàng');
 
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);

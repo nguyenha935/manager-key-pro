@@ -451,22 +451,18 @@ func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 }
 
 // BindingUsage đếm phần key đã dùng qua một credential trong cửa sổ của ràng
-// buộc, theo đại lượng của ràng buộc: token, request hay credit (micro).
+// buộc, theo đại lượng của ràng buộc: token, request hay credit (micro). Nó đọc
+// đúng phần gói đã trừ ở lần tính (plans.BilledColumn), cùng một luật với trần
+// credential của gói.
 func BindingUsage(db *store.DB, keyID string, b Binding) (int64, error) {
-	column := "COALESCE(SUM(total_tokens), 0)"
-	switch b.CapDimension {
-	case "request":
-		column = "COUNT(*)"
-	case "credit":
-		column = "COALESCE(SUM(cost_micro), 0)"
-	}
+	column := plans.BilledColumn(b.CapDimension)
 	since := int64(0)
 	if b.CapWindowHours > 0 {
 		since = store.Now() - b.CapWindowHours*3600*1000
 	}
 	var used int64
 	errRow := db.SQL().QueryRow(`SELECT `+column+` FROM settlements
-		 WHERE key_id = ? AND settled_at >= ? AND kind IN ('served', 'interrupted')
+		 WHERE key_id = ? AND settled_at >= ?
 		   AND (auth_id = ? OR auth_id LIKE ? OR ? LIKE '%:' || auth_id)`,
 		keyID, since, b.AccountRef, "%:"+b.AccountRef, b.AccountRef).Scan(&used)
 	if errRow != nil {

@@ -136,6 +136,19 @@ Ba phạm vi hệ số giá NHÂN CHỒNG chứ không cái nào thay cái nào.
 cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một cái thắng sẽ để khách
 được giảm giá đồng thời thoát luôn phần cộng giá vốn.
 
+**Mỗi request chỉ tính một lần, và mọi gói trừ theo đúng lần tính đó.**
+`money.chargeOf` ra ba con số cho mỗi dòng chốt: tiền (giá × hệ số), token của
+gói (tổng token × cùng hệ số) và lượt của gói (1 cho dòng tính tiền đầu tiên
+của request, 0 cho mọi dòng sau). Gói credit trừ tiền, gói token trừ token đã
+nhân, gói lượt trừ đúng một lượt vì nó không dính tới giá. Hai con số sau được
+ghi vào `settlements.billed_tokens` và `billed_requests`, và trần credential
+của gói lẫn trần gán trên key đọc lại chính hai cột ấy, không tự cộng token thô.
+
+**Credential đang có trên CPA có đúng một định nghĩa**, `catalog.LiveSQL`
+(`status <> 'gone'`). Lượt quét danh mục không xoá hàng mà đánh dấu `gone`, nên
+mọi danh sách chọn, mọi phép kiểm lúc gán, ghim hay bán gói, và cổng gói lúc
+nhận request đều lọc bằng câu ấy.
+
 ## Việc một lần lúc khởi động
 
 **Đóng request còn treo** — chạy ĐÚNG MỘT LẦN, chỉ đụng những hàng mà tiến

@@ -376,8 +376,13 @@ func TestCredentialBienMatSauKhiBanThiHienCanhBao(t *testing.T) {
 	}
 
 	// Credential bị gỡ khỏi máy chủ. Gói KHÔNG đổi một chữ.
+	//
+	// Gỡ ĐÚNG như máy thật làm: lượt quét danh mục không xoá hàng mà đặt
+	// status='gone' và sources=0. Bản trước của phép kiểm này xoá hẳn hàng, nên
+	// nó xanh trong khi trên máy thật cảnh báo không bao giờ bắn, vì phép tra
+	// credential còn sống không nhìn trạng thái.
 	if _, err := app.DB.SQL().Exec(
-		`DELETE FROM upstream_accounts WHERE id = ?`, mãAPIKey); err != nil {
+		`UPDATE upstream_accounts SET status = 'gone', sources = 0 WHERE id = ?`, mãAPIKey); err != nil {
 		t.Fatalf("gỡ credential khỏi danh mục: %v", err)
 	}
 
