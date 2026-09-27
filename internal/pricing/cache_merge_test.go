@@ -222,11 +222,16 @@ func TestGiaAdminDatSoKhongThiMienPhiThat(t *testing.T) {
 }
 
 // TestGopTheoOKhongDoiKetQuaCuaHangDayDu là vế không gây hại: một model mà nguồn
-// thắng đã nêu đủ bốn ô thì phải ra y hệt bản trước.
+// thắng đã nêu đủ bốn ô thì phải ra y hệt bản trước, không mượn ô nào.
+//
+// Nguồn kia thấp hơn ở MỌI ô. Bản trước dựng nó cao gấp gần mười lần và dựa vào
+// luật loại ngoại lai để bỏ nó; luật ấy nay không áp giữa các danh mục công khai
+// nữa (xem TestDanhMucCongKhaiKhongBiLoaiLaNgoaiLai), nên một danh mục cao hơn
+// thì thắng ô đó.
 func TestGopTheoOKhongDoiKetQuaCuaHangDayDu(t *testing.T) {
 	db := newDB(t)
 	putBaseCache(t, db, "models.dev", "model-du", 10.0, 40.0, usdPtr(0.25), usdPtr(12.5), true)
-	putBaseCache(t, db, "litellm", "model-du", 99.0, 99.0, usdPtr(99), usdPtr(99), false)
+	putBaseCache(t, db, "litellm", "model-du", 9.0, 39.0, usdPtr(0.2), usdPtr(12), false)
 
 	got, err := Resolve(db, "model-du")
 	if err != nil {

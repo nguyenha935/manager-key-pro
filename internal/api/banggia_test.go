@@ -10,9 +10,8 @@ import (
 )
 
 // Trang Bảng giá: hệ số chỉ đặt được lên đối tượng đang có, danh sách chọn chỉ
-// có credential đang có trên CPA, và bảng giá hiện giá đã nhân hệ số nhà cung
-// cấp. Bản trước sai cả ba: ô chọn có 136 credential đã gỡ, POST nhận đối tượng
-// rỗng hay đã gỡ, và bảng giá không đọc hệ số nào.
+// có credential đang có trên CPA, và bảng giá của model giữ giá gốc. Bản trước
+// ô chọn có 136 credential đã gỡ và POST nhận đối tượng rỗng hay đã gỡ.
 
 // gỡCredential đặt một credential về đúng trạng thái lượt quét danh mục để lại
 // khi không nguồn nào còn thấy nó: hàng còn, status='gone', sources=0.
@@ -165,24 +164,26 @@ func TestDanhSachCredentialChiCoCredentialDangCo(t *testing.T) {
 	}
 }
 
-func TestBangGiaHienGiaDaNhanHeSoNhaCungCap(t *testing.T) {
+// TestBangGiaGiuGiaGocCuaModel canh luật Cậu chốt: một model đi qua nhiều
+// credential, nên bảng giá của model KHÔNG nhân hệ số của nhà cung cấp hay
+// credential nào. Hệ số chỉ nhân vào lượt đi qua đúng đối tượng mang nó.
+// Cột nhà cung cấp vẫn phải dùng cùng tên với hệ số và dòng chốt.
+func TestBangGiaGiuGiaGocCuaModel(t *testing.T) {
 	app := newTestApp(t)
 	const hermes = "openai-compatible-hermesggate"
 	gieoCredential(t, app, "openai-compatibility:hermesggate:abc", hermes)
 	seedBase(t, app.DB, "models.dev", "deepseek-v4", 2, 8, 1)
-	seedBase(t, app.DB, "models.dev", "gpt-9", 3, 12, 1)
-	for _, m := range [][3]string{
-		// Gợi ý cũ còn lưu từ trước bản này: bảng giá phải tự đưa về đúng tên.
-		{"deepseek-v4", "HermesgGate", "hermesggate"},
-		{"gpt-9", "openai", "codex"},
-	} {
-		if _, err := app.DB.SQL().Exec(`
-			INSERT INTO host_models (model, owned_by, provider_hint, seen_at) VALUES (?,?,?,?)`,
-			m[0], m[1], m[2], store.Now()); err != nil {
-			t.Fatal(err)
-		}
+	// Gợi ý cũ còn lưu từ trước: bảng giá phải tự đưa về đúng tên.
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO host_models (model, owned_by, provider_hint, seen_at) VALUES (?,?,?,?)`,
+		"deepseek-v4", "HermesgGate", "hermesggate", store.Now()); err != nil {
+		t.Fatal(err)
 	}
 	if err := pricing.SetMultiplier(app.DB, pricing.ScopeProvider, hermes, 14, ""); err != nil {
+		t.Fatal(err)
+	}
+	goc, err := pricing.Resolve(app.DB, "deepseek-v4")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,27 +192,26 @@ func TestBangGiaHienGiaDaNhanHeSoNhaCungCap(t *testing.T) {
 		t.Fatalf("GET /pricing/effective trả %d: %s", status, body)
 	}
 	var out struct {
-		Rows []effectivePriceRow `json:"rows"`
+		Rows []map[string]any `json:"rows"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
-	rows := map[string]effectivePriceRow{}
-	for _, r := range out.Rows {
-		rows[r.Model] = r
+	if len(out.Rows) != 1 {
+		t.Fatalf("số hàng = %d, muốn 1", len(out.Rows))
 	}
-	d := rows["deepseek-v4"]
-	if d.Provider != hermes {
-		t.Fatalf("nhà cung cấp của hàng = %q, muốn %q (cùng tên với hệ số)", d.Provider, hermes)
+	r := out.Rows[0]
+	if r["provider"] != hermes {
+		t.Fatalf("nhà cung cấp của hàng = %v, muốn %q (cùng tên với hệ số)", r["provider"], hermes)
 	}
-	if d.ProviderMultiplier != 14 || d.Applied == nil {
-		t.Fatalf("hàng hermesggate: hệ số %v, giá đã nhân %+v; muốn 14 và có giá đã nhân", d.ProviderMultiplier, d.Applied)
+	if r["input_per_mtok"] != goc.InputPerMtok || r["output_per_mtok"] != goc.OutputPerMtok {
+		t.Fatalf("giá trên bảng vào %v ra %v, giá gốc vào %v ra %v: bảng giá model bị nhân hệ số",
+			r["input_per_mtok"], r["output_per_mtok"], goc.InputPerMtok, goc.OutputPerMtok)
 	}
-	if d.Applied.InputPerMtok != d.InputPerMtok*14 || d.Applied.OutputPerMtok != d.OutputPerMtok*14 {
-		t.Fatalf("giá đã nhân %+v, giá gốc vào %v ra %v", d.Applied, d.InputPerMtok, d.OutputPerMtok)
-	}
-	if g := rows["gpt-9"]; g.ProviderMultiplier != 1 || g.Applied != nil {
-		t.Fatalf("hàng không đặt hệ số: hệ số %v, giá đã nhân %+v; muốn 1 và không có", g.ProviderMultiplier, g.Applied)
+	for _, k := range []string{"applied", "provider_multiplier"} {
+		if _, có := r[k]; có {
+			t.Fatalf("hàng giá model còn trường %q của hệ số", k)
+		}
 	}
 }
 

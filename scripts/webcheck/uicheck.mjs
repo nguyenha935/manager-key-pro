@@ -760,25 +760,20 @@ ok('ô chọn đối tượng của hệ số mở đầu bằng dòng trống',
 await page.evaluate(() => priceTabPick('gia'));
 await page.waitForTimeout(2000);
 
-/* HỆ SỐ NHÀ CUNG CẤP PHẢI THẤY ĐƯỢC TRÊN BẢNG GIÁ.
+/* BẢNG GIÁ CỦA MODEL GIỮ GIÁ GỐC, KHÔNG NHÂN HỆ SỐ NÀO.
  *
- * Mọi hàng của một nhà cung cấp có hệ số khác 1 phải mang giá đã nhân đúng hệ
- * số ấy, và ô trên trang phải hiện dòng "gốc … ×". Bản trước bảng giá không
- * đọc hệ số nào, và cột nhà cung cấp còn dùng một hệ tên khác với hệ số. */
-const giaNhan = await page.evaluate(async () => {
-  const heSo = {};
-  ((await apiGet('/pricing/multipliers')).multipliers || [])
-    .filter(m => m.scope === 'provider' && m.multiplier !== 1).forEach(m => { heSo[m.scope_id] = m.multiplier; });
+ * Một model đi qua nhiều credential, nên hệ số của nhà cung cấp hay credential
+ * chỉ nhân vào lượt đi qua đúng đối tượng mang nó (Cậu chốt 2026-09-27). Bản
+ * trước nhân giá model với hệ số nhà cung cấp ở cột Provider. */
+const giaGoc = await page.evaluate(async () => {
   const rows = (await apiGet('/pricing/effective')).rows || [];
-  const phaiNhan = rows.filter(r => heSo[r.provider]);
-  const sai = phaiNhan.filter(r => !r.applied || r.provider_multiplier !== heSo[r.provider]).map(r => r.model);
-  const oGoc = [...document.querySelectorAll('table td .muted')].filter(e => /^gốc .*×$/.test(e.innerText.trim())).length;
-  return { heSo, phaiNhan: phaiNhan.length, sai, oGoc };
+  return {
+    hàngMangHệSố: rows.filter(r => 'applied' in r || 'provider_multiplier' in r).length,
+    ôGốc: [...document.querySelectorAll('table td .muted')].filter(e => /^gốc .*×$/.test(e.innerText.trim())).length,
+  };
 });
-ok('mọi hàng của nhà cung cấp có hệ số đều mang giá đã nhân',
-   giaNhan.phaiNhan > 0 && giaNhan.sai.length === 0, JSON.stringify(giaNhan));
-ok('ô giá của hàng có hệ số hiện giá gốc kèm hệ số',
-   giaNhan.oGoc >= giaNhan.phaiNhan * 2, 'ô "gốc" ' + giaNhan.oGoc + ' cho ' + giaNhan.phaiNhan + ' hàng');
+ok('bảng giá của model không nhân hệ số nhà cung cấp hay credential',
+   giaGoc.hàngMangHệSố === 0 && giaGoc.ôGốc === 0, JSON.stringify(giaGoc));
 
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);
