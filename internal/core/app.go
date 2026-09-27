@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +15,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
@@ -714,28 +713,23 @@ func (a *App) ghiMãTừChối(requestID, keyHash, model string, code outcome.Co
 	a.Engine.NoteSchedulerRefusalByKey(key.ID, model, code)
 }
 
-// portPattern đọc số cổng máy chủ nghe từ tệp cấu hình của nó.
-//
-// Đọc bằng biểu thức chính quy chứ không phân tích trọn YAML: gói này chỉ cần
-// một con số, và phân tích trọn tệp sẽ buộc nó biết hình dạng cấu hình của máy
-// chủ, thứ đổi theo từng phiên bản.
-var portPattern = regexp.MustCompile(`(?m)^\s*port:\s*"?(\d+)"?`)
-
 // hostLoopbackAddr trả địa chỉ loopback của máy chủ, rỗng khi không đọc được.
 //
 // Rỗng nghĩa là bỏ qua phép chờ: không biết cổng thì chờ cũng vô nghĩa, và làm
 // tươi danh mục ngay vẫn tốt hơn không làm gì.
+//
+// Bản trước tìm dòng "port:" đầu tiên bằng biểu thức chính quy để khỏi phải biết
+// hình dạng tệp. Từ CPA 8 cổng nằm trong "server", và dòng "port:" đầu tiên của
+// tệp không còn chắc là cổng của máy chủ; hostcfg mới là nơi biết hình dạng đó.
 func hostLoopbackAddr(configPath string) string {
 	if configPath == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
+	var cfg struct {
+		Port int `yaml:"port"`
+	}
+	if err := hostcfg.Read(configPath, &cfg); err != nil || cfg.Port <= 0 {
 		return ""
 	}
-	m := portPattern.FindSubmatch(raw)
-	if m == nil {
-		return ""
-	}
-	return "127.0.0.1:" + string(m[1])
+	return fmt.Sprintf("127.0.0.1:%d", cfg.Port)
 }

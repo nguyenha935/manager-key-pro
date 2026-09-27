@@ -2,14 +2,14 @@ package catalog
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 )
 
-// hostConfig là các khối credential trong config.yaml của máy chủ.
+// hostConfig là các khối credential trong config.yaml của máy chủ, theo tên
+// khoá của khuôn cũ mà hostcfg.Read đưa mọi tệp về.
 //
 // api-key ĐƯỢC đọc ở đây, và chỉ ở đây, vì máy chủ suy định danh của một
 // credential bằng cách băm chính credential đó — không có cách nào khác để gọi
@@ -94,13 +94,9 @@ type hostCompatKey struct {
 // tự dưới đây. Duyệt khác đi sẽ sinh ra cùng tập định danh nhưng sai trình tự,
 // nên hậu tố rơi vào nhầm hàng.
 func importFromHostConfig(path string) ([]account, error) {
-	raw, errRead := os.ReadFile(path)
-	if errRead != nil {
-		return nil, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
-	}
 	var cfg hostConfig
-	if errParse := yaml.Unmarshal(raw, &cfg); errParse != nil {
-		return nil, fmt.Errorf("phân tích tệp cấu hình: %w", errParse)
+	if errRead := hostcfg.Read(path, &cfg); errRead != nil {
+		return nil, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
 	}
 
 	idGen := newAuthIDGenerator()

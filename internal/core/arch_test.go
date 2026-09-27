@@ -27,6 +27,8 @@ var layers = map[string]int{
 	"internal/outcome": 0,
 	"internal/crypto":  0,
 	"internal/brand":   0,
+	// Đọc config.yaml của máy chủ theo một khuôn: chỉ nhập thư viện YAML.
+	"internal/hostcfg": 0,
 	// Lớp hàm JavaScript dùng chung của hai trang: tài sản tĩnh, chỉ cần bảng
 	// dịch mã lỗi ở cùng bậc.
 	"internal/webshared": 0,

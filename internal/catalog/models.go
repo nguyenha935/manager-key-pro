@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -46,7 +44,8 @@ type Model struct {
 	SeenAt       int64
 }
 
-// hostServeConfig là ba trường duy nhất cần đọc thêm từ config.yaml.
+// hostServeConfig là hai trường duy nhất cần đọc thêm từ config.yaml, theo tên
+// khoá của khuôn cũ mà hostcfg.Read đưa mọi tệp về.
 type hostServeConfig struct {
 	Port    int      `yaml:"port"`
 	APIKeys []string `yaml:"api-keys"`
@@ -146,13 +145,9 @@ func knownModels(db *store.DB) (map[string]bool, error) {
 
 // fetchServedModels gọi /v1/models qua loopback.
 func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel, error) {
-	raw, errRead := os.ReadFile(hostConfigPath)
-	if errRead != nil {
-		return nil, fmt.Errorf("đọc tệp cấu hình máy chủ: %w", errRead)
-	}
 	var cfg hostServeConfig
-	if errParse := yaml.Unmarshal(raw, &cfg); errParse != nil {
-		return nil, fmt.Errorf("phân tích tệp cấu hình máy chủ: %w", errParse)
+	if errRead := hostcfg.Read(hostConfigPath, &cfg); errRead != nil {
+		return nil, fmt.Errorf("đọc tệp cấu hình máy chủ: %w", errRead)
 	}
 	if len(cfg.APIKeys) == 0 {
 		return nil, fmt.Errorf("tệp cấu hình máy chủ không khai api-keys nào, không gọi được /v1/models")

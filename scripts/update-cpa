@@ -25,13 +25,17 @@ version_norm(){ printf '%s' "$1" | sed 's/^v//'; }
 version_ge(){ [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]; }
 release_json(){ curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1/releases/latest"; }
 
+# CPA 8 dời khoá client từ "api-keys" (danh sách) sang "access.api-keys", còn
+# "api-keys" thành ánh xạ khoá nhà cung cấp. Khuôn mới thắng khi có mặt, như
+# máy chủ đọc; đếm dòng "- " dưới "api-keys:" sẽ ra 0 trên tệp khuôn mới.
 native_key_count(){
-  awk '
-    /^api-keys:[[:space:]]*$/ { inkeys=1; next }
-    inkeys && /^[^[:space:]-][^:]*:/ { inkeys=0 }
-    inkeys && /^[[:space:]]*-[[:space:]]*[^[:space:]]/ { n++ }
-    END { print n+0 }
-  ' "$CFG"
+  python3 - "$CFG" <<'PY'
+import sys, yaml
+cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+access = cfg.get("access")
+keys = access["api-keys"] if isinstance(access, dict) and "api-keys" in access else cfg.get("api-keys")
+print(sum(1 for k in keys if str(k).strip()) if isinstance(keys, list) else 0)
+PY
 }
 
 load_release(){
@@ -43,7 +47,7 @@ load_release(){
 }
 
 check_cpa(){
-  need curl; need jq; need sha256sum; need tar; need systemctl
+  need curl; need jq; need sha256sum; need tar; need systemctl; need python3
   [ "$(id -u)" = 0 ] || die "phải chạy bằng root"
   [ -x "$BIN" ] || die "không có CPA binary: $BIN"
   [ -r "$CFG" ] || die "không có config.yaml: $CFG"
