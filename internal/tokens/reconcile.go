@@ -253,9 +253,10 @@ func Reconcile(in ReconcileInput) Result {
 		note = NoteInputVang + "; " + in.noteVao()
 	} else if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
+			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " +
+				in.noteVao() + "; " + daKhaiVao(raw)
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
-			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " + in.noteVao()
 		}
 	}
 
@@ -274,12 +275,13 @@ func Reconcile(in ReconcileInput) Result {
 	// chia nguyên tự cho 0, để người đọc sau thấy ngưỡng là một lựa chọn.
 	if in.ServedChars >= MinCharsPerOutputToken &&
 		raw.Output < in.ServedChars/MinCharsPerOutputToken {
-		raw.Output = estimateFromChars(in.ServedChars, in.Ratio.Output)
-		raw.Total = 0
 		if note != "" {
 			note += "; "
 		}
-		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " + in.Ratio.Note()
+		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " +
+			in.Ratio.Note() + "; nhà cung cấp khai " + strconv.FormatInt(raw.Output, 10) + " token ra"
+		raw.Output = estimateFromChars(in.ServedChars, in.Ratio.Output)
+		raw.Total = 0
 	}
 
 	conv := in.convention()
@@ -325,11 +327,12 @@ func Reconcile(in ReconcileInput) Result {
 	if shape.Quality == QualityInconsistent && shape.Unclassified > 0 &&
 		shape.UncachedInput+shape.CacheRead+shape.CacheWrite+shape.Output+shape.Reasoning == 0 {
 		if est := estimateShape(in); est.Total > 0 {
-			shape = est
 			if note != "" {
 				note += "; "
 			}
-			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " + in.noteVao()
+			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " +
+				in.noteVao() + "; nhà cung cấp khai tổng " + strconv.FormatInt(shape.Unclassified, 10) + " token"
+			shape = est
 		}
 	}
 
@@ -447,6 +450,15 @@ func estimateInput(in ReconcileInput) int64 {
 		return estimateFromChars(in.RequestChars, in.Ratio.Input) + in.ImageTokens
 	}
 	return estimateFromChars(in.RequestBytes, in.Ratio.Input) + in.ImageTokens
+}
+
+// daKhaiVao ghi lại lời khai chiều vào bị THAY, để dòng chốt tự nói con số nhà
+// cung cấp đã khai. Thiếu nó thì lời khai mất hẳn khỏi sổ: ngày 2026-09-30 phải
+// mở 12 tệp log gốc 19 MB mới tìm lại được 53.691 token của một lượt đã bị thay
+// thành 1.838.932, và mới biết lớp kiểm chéo đã bắn oan cả 12 lần.
+func daKhaiVao(r Raw) string {
+	return fmt.Sprintf("nhà cung cấp khai %d token vào (đệm đọc %d, đệm ghi %d)",
+		r.Input, r.CacheRead, r.CacheWrite)
 }
 
 // noteVao là ghi chú của một phép ước lượng có chiều vào: tỷ lệ đã dùng, và
