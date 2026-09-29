@@ -68,13 +68,13 @@ type BodySize struct {
 
 // MeasureBody đo một thân request trong MỘT lượt quét, không cấp phát.
 //
-// Chỉ trừ khi CẢ GIÁ TRỊ của một chuỗi JSON là base64, tức chuỗi dài ấy phải
-// được kẹp giữa hai dấu ngoặc kép. Luật lỏng hơn - chỉ cần một chuỗi liền đủ
-// dài - đã trừ oan trên dữ liệu thật: một mã ngẫu nhiên nằm giữa câu chữ có
-// dấu gạch dưới bị cắt thành mảnh 262 ký tự thuần base64, và phép quét ăn mất
-// 262 trong 218.245 ký tự chữ của lượt đó. Phép phân tích JSON cùng thân ấy
-// đọc ra 0 chuỗi base64 nào, nên đó là lỗi của phép quét chứ không phải dữ
-// liệu lạ.
+// Chỉ trừ khi chuỗi base64 là CẢ GIÁ TRỊ của một chuỗi JSON, hoặc là phần dữ
+// liệu của một URI data chiếm cả giá trị ấy, xem laDinhKem. Luật lỏng hơn - chỉ
+// cần một chuỗi liền đủ dài - đã trừ oan trên dữ liệu thật: một mã ngẫu nhiên
+// nằm giữa câu chữ có dấu gạch dưới bị cắt thành mảnh 262 ký tự thuần base64,
+// và phép quét ăn mất 262 trong 218.245 ký tự chữ của lượt đó. Phép phân tích
+// JSON cùng thân ấy đọc ra 0 chuỗi base64 nào, nên đó là lỗi của phép quét chứ
+// không phải dữ liệu lạ.
 func MeasureBody(body []byte) BodySize {
 	xinDem := bytes.Contains(body, []byte(`"cache_control"`)) ||
 		bytes.Contains(body, []byte(`"cachedContent"`))
@@ -90,7 +90,7 @@ func MeasureBody(body []byte) BodySize {
 		if isBase64Byte(b) {
 			chay++
 		} else {
-			if chay >= minBase64Run && trongNgoacKep(body, int64(i)-chay, int64(i)) {
+			if chay >= minBase64Run && laDinhKem(body, int64(i)-chay, int64(i)) {
 				nhan(int64(i)-chay, int64(i))
 			}
 			chay = 0
@@ -101,7 +101,7 @@ func MeasureBody(body []byte) BodySize {
 		}
 	}
 	if chay >= minBase64Run &&
-		trongNgoacKep(body, int64(len(body))-chay, int64(len(body))) {
+		laDinhKem(body, int64(len(body))-chay, int64(len(body))) {
 		nhan(int64(len(body))-chay, int64(len(body)))
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
@@ -128,11 +128,41 @@ func isBase64Byte(b byte) bool {
 // bodyRunes chỉ để phép kiểm đối chiếu phép đếm một lượt với thư viện chuẩn.
 func bodyRunes(body []byte) int64 { return int64(utf8.RuneCount(body)) }
 
-// trongNgoacKep nói chuỗi [dau, cuoi) có phải TRỌN giá trị của một chuỗi JSON,
-// tức ngay trước nó và ngay sau nó đều là dấu ngoặc kép.
-func trongNgoacKep(body []byte, dau, cuoi int64) bool {
-	if dau <= 0 || cuoi >= int64(len(body)) {
+// laDinhKem nói chuỗi [dau, cuoi) có phải dữ liệu của một tệp đính kèm: ngay
+// sau nó là dấu ngoặc kép đóng chuỗi JSON, và ngay trước nó là dấu ngoặc kép mở
+// chuỗi hoặc phần đầu của một URI data ("data:image/png;base64,<dữ liệu>").
+//
+// URI data là cách Chat Completions (image_url), Responses API (input_image,
+// file_data) và nhiều trình khách gửi tệp. Bản trước chỉ nhận dạng giá trị
+// thuần base64 nên đếm URI data như chữ. Đo ngày 2026-09-30 trên 4.274 thân
+// trong log gốc: đính kèm thật 444.842.988 ký tự, phép quét chỉ trừ được
+// 353.217.724, và cả phần thiếu là URI data. Một lượt gpt-6-astra qua codex
+// mang 7 ảnh PNG, 9.050.662 ký tự: đếm như chữ thì chiều vào thành 172 byte một
+// token, lớp kiểm chéo coi lời khai 53.691 token là gian và thay bằng 1.838.932.
+func laDinhKem(body []byte, dau, cuoi int64) bool {
+	if dau <= 0 || cuoi >= int64(len(body)) || body[cuoi] != '"' {
 		return false
 	}
-	return body[dau-1] == '"' && body[cuoi] == '"'
+	return body[dau-1] == '"' || dauURIData(body, dau)
+}
+
+// dauURIData nói ngay trước vị trí dau là phần đầu `"data:<kiểu>;base64,` của
+// một URI data mở một chuỗi JSON. Kiểu MIME ngắn, nên chỉ lùi tối đa 128 byte;
+// gặp dấu gạch chéo ngược là thôi, vì đó không còn là đầu một chuỗi đơn giản.
+func dauURIData(body []byte, dau int64) bool {
+	const duoi = ";base64,"
+	k := dau - int64(len(duoi))
+	if k <= 0 || string(body[k:dau]) != duoi {
+		return false
+	}
+	for k--; k >= 0 && k >= dau-128; k-- {
+		switch body[k] {
+		case '"':
+			// Dấu ngoặc kép đã thoát (\") nằm giữa chuỗi, không mở chuỗi nào.
+			return (k == 0 || body[k-1] != '\\') && bytes.HasPrefix(body[k+1:], []byte("data:"))
+		case '\\':
+			return false
+		}
+	}
+	return false
 }
