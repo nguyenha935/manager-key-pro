@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -23,7 +22,7 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 	// Phần dựng số nằm ở internal/usage, dùng CHUNG với cổng người dùng: hai
 	// màn hình phải cho cùng một con số cho cùng một câu hỏi. Ở đây chỉ còn
 	// phần riêng của trang quản trị.
-	out, errReport := usage.Report(a.DB, usage.Input{
+	in := usage.Input{
 		Range:    c.Str("range"),
 		Group:    c.Str("group"),
 		Metric:   c.Str("metric"),
@@ -32,12 +31,28 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 		Provider: c.Str("provider"),
 		AuthID:   c.Str("upstream_account"),
 		Model:    c.Str("model"),
-	})
+	}
+	out, errReport := usage.Report(a.DB, in)
 	if errReport != nil {
 		if errors.Is(errReport, usage.ErrBadInput) {
 			return nil, fmt.Errorf("%w: %s", errBadRequest, errReport.Error())
 		}
 		return nil, errReport
+	}
+
+	// Bảng nhà cung cấp hỏi ĐÚNG tập request của bảng chung: cùng khoảng, cùng
+	// bộ lọc, và cùng mốc from, to mà Report đã dùng. Tự lấy lại đồng hồ ở đây
+	// là lệch vài mili giây, đủ để một request rơi vào bảng này mà không vào
+	// bảng kia.
+	from, okFrom := out["from"].(int64)
+	to, okTo := out["to"].(int64)
+	if !okFrom || !okTo {
+		return nil, errors.New("khối thống kê thiếu mốc from, to")
+	}
+	cond, args := usage.Where(in, from, to)
+	providers, errProv := analyticsProviders(a, cond, args)
+	if errProv != nil {
+		return nil, errProv
 	}
 
 	live, errLive := analyticsLive(a, store.Now())
@@ -51,14 +66,96 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 	if errRecent != nil {
 		return nil, errRecent
 	}
+	out["providers"] = providers
 	out["live"] = live
 	out["recent"] = recent
 	return out, nil
 }
 
+// credentialUsageRow là một hàng của bảng nhà cung cấp trên trang Tổng quan.
+type credentialUsageRow struct {
+	AuthID    string `json:"auth_id"`
+	Provider  string `json:"provider"`
+	Label     string `json:"auth_label"`
+	BaseURL   string `json:"auth_base_url"`
+	AuthState string `json:"auth_state"`
+	Requests  int64  `json:"requests"`
+	Tokens    int64  `json:"tokens"`
+	Credit    int64  `json:"credit"`
+	Failed    int64  `json:"failed"`
+	Canceled  int64  `json:"canceled"`
+	LastUsed  int64  `json:"last_used"`
+}
+
+// analyticsProviders dựng bảng nhà cung cấp trên đúng bộ lọc của bảng chung.
+//
+// Bảng nhóm theo CREDENTIAL, không theo tên nhà cung cấp: một nhà có hàng trăm
+// credential và "claude đang lỗi" không nói được credential nào hỏng. Token và
+// credit cộng từ cùng hai cột với bảng chung (settled_tokens, cost_micro), nên
+// một credential ở đây cho đúng số của nó ở bảng chung khi nhóm theo
+// Credential.
+//
+// Tên, địa chỉ và nhà cung cấp đọc từ BẢN CHỤP TRÊN CHÍNH HÀNG LOG, ghi lúc
+// chọn credential; danh mục chỉ là đường lùi khi bản chụp trống, và chỉ góp
+// thêm trạng thái hiện tại (đã tắt, đã gỡ, đang nghỉ). Một credential bị tắt
+// hay gỡ khỏi máy chủ vẫn phải thống kê được từ log đã ghi.
+//
+// Nhóm theo MỖI mã credential. Bản chụp tên có thể đổi trong một khoảng dài
+// (credential được đặt lại nhãn), và nhóm theo cả nhãn như bản "5 phút" cũ sẽ
+// tách một credential thành hai hàng. Cột trần provider, auth_label,
+// auth_base_url lấy từ hàng có started_at lớn nhất: SQLite bảo đảm điều đó khi
+// câu hỏi gộp có đúng MỘT hàm max().
+//
+// Request chưa tới credential nào (bị chặn ở cửa hạn mức, giá, IP...) không
+// vào bảng này: đó là lỗi của cửa plugin, không phải của nhà cung cấp nào.
+func analyticsProviders(a *App, cond string, args []any) ([]credentialUsageRow, error) {
+	rows, errQuery := a.DB.SQL().Query(`
+		SELECT g.auth_id,
+			COALESCE(NULLIF(g.provider, ''), NULLIF(u.provider, ''), '(không rõ)'),
+			COALESCE(NULLIF(g.label, ''), u.label, ''),
+			COALESCE(NULLIF(g.base_url, ''), u.base_url, ''),
+			COALESCE(u.status, ''), COALESCE(u.disabled, 0), COALESCE(u.unavailable, 0),
+			g.requests, g.tokens, g.credit, g.failed, g.canceled, g.last_used
+		  FROM (
+			SELECT selected_auth_id AS auth_id, provider, auth_label AS label,
+				auth_base_url AS base_url, MAX(started_at) AS last_used,
+				COUNT(1) AS requests,
+				COALESCE(SUM(settled_tokens), 0) AS tokens,
+				COALESCE(SUM(cost_micro), 0) AS credit,
+				COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+				COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0) AS canceled
+			  FROM request_view
+			 WHERE `+cond+` AND selected_auth_id <> ''
+			 GROUP BY selected_auth_id
+		  ) g
+		  LEFT JOIN upstream_accounts u ON u.id = g.auth_id
+		 ORDER BY g.requests DESC`, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc bảng nhà cung cấp: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]credentialUsageRow, 0, 16)
+	for rows.Next() {
+		var p credentialUsageRow
+		var status string
+		var disabled, unavailable int
+		if errScan := rows.Scan(&p.AuthID, &p.Provider, &p.Label, &p.BaseURL,
+			&status, &disabled, &unavailable,
+			&p.Requests, &p.Tokens, &p.Credit, &p.Failed, &p.Canceled, &p.LastUsed); errScan != nil {
+			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
+		}
+		p.AuthState = authState(status, disabled != 0, unavailable != 0)
+		out = append(out, p)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt bảng nhà cung cấp: %w", errRows)
+	}
+	return out, nil
+}
+
 // analyticsLive là nhịp hiện tại của hệ: hai mươi ô ba giây cho một phút vừa
-// qua, các nhà cung cấp của năm phút gần nhất, số request đang chạy, và mốc gọi
-// cuối cùng.
+// qua, số request đang chạy, và mốc gọi cuối cùng.
 //
 // "Đang chạy" ở lược đồ này là một câu đếm thẳng: request nào chưa có mốc chốt
 // thì đang chạy. Bản trước phải dọn bảng giữ chỗ trước khi đếm vì hold của một
@@ -92,68 +189,6 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		return nil, fmt.Errorf("duyệt ô nhịp: %w", errRows)
 	}
 
-	// Bảng "nhà cung cấp năm phút gần nhất" nhóm theo CREDENTIAL, không theo tên
-	// nhà cung cấp: một nhà có hàng trăm credential và "claude đang lỗi" không
-	// nói được credential nào hỏng.
-	//
-	// Tên, địa chỉ và nhà cung cấp đọc từ BẢN CHỤP TRÊN CHÍNH HÀNG LOG, ghi lúc
-	// chọn credential. Danh mục chỉ là đường lùi khi bản chụp trống, và chỉ góp
-	// thêm trạng thái hiện tại (đã tắt, đã gỡ, đang nghỉ) để màn hình nói được
-	// "credential này vừa phục vụ nhưng giờ không còn". Một credential bị tắt
-	// hay gỡ khỏi máy chủ vẫn phải thống kê được từ log đã ghi, không cần hỏi
-	// lại máy chủ hay bất kỳ tệp nào.
-	//
-	// Request chưa tới credential nào (bị chặn ở cửa hạn mức, giá, IP...) không
-	// vào bảng này: đó là lỗi của cửa plugin, không phải của nhà cung cấp nào.
-	type providerLive struct {
-		AuthID    string `json:"auth_id"`
-		Provider  string `json:"provider"`
-		Label     string `json:"auth_label"`
-		BaseURL   string `json:"auth_base_url"`
-		AuthState string `json:"auth_state"`
-		Requests  int64  `json:"requests"`
-		Failed    int64  `json:"failed"`
-		Canceled  int64  `json:"canceled"`
-		LastUsed  int64  `json:"last_used"`
-	}
-	provRows, errProv := a.DB.SQL().Query(`
-		SELECT v.selected_auth_id,
-			COALESCE(NULLIF(v.provider, ''), NULLIF(u.provider, ''), '(không rõ)'),
-			COALESCE(NULLIF(v.auth_label, ''), u.label, ''),
-			COALESCE(NULLIF(v.auth_base_url, ''), u.base_url, ''),
-			COALESCE(u.status, ''), COALESCE(u.disabled, 0), COALESCE(u.unavailable, 0),
-			COUNT(1),
-			COALESCE(SUM(CASE WHEN v.outcome = 'failed' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN v.outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-			MAX(v.started_at)
-		  FROM request_view v
-		  LEFT JOIN upstream_accounts u ON u.id = v.selected_auth_id
-		 WHERE v.started_at > ? AND v.selected_auth_id <> ''
-		 GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 8 DESC`, now-5*usage.MinuteMs)
-	if errProv != nil {
-		return nil, fmt.Errorf("đọc nhà cung cấp gần nhất: %w", errProv)
-	}
-	defer func() { _ = provRows.Close() }()
-
-	providers := make([]providerLive, 0, 8)
-	for provRows.Next() {
-		var p providerLive
-		var last sql.NullInt64
-		var status string
-		var disabled, unavailable int
-		if errScan := provRows.Scan(&p.AuthID, &p.Provider, &p.Label, &p.BaseURL,
-			&status, &disabled, &unavailable,
-			&p.Requests, &p.Failed, &p.Canceled, &last); errScan != nil {
-			return nil, fmt.Errorf("đọc hàng nhà cung cấp: %w", errScan)
-		}
-		p.LastUsed = last.Int64
-		p.AuthState = authState(status, disabled != 0, unavailable != 0)
-		providers = append(providers, p)
-	}
-	if errRows := provRows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt nhà cung cấp: %w", errRows)
-	}
-
 	var inflight, lastRequest int64
 	if err := a.DB.SQL().QueryRow(
 		`SELECT COUNT(1) FROM requests WHERE finalized_at IS NULL`).Scan(&inflight); err != nil {
@@ -169,7 +204,6 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 		"slots":        slots,
 		"slot_ms":      slotMs,
 		"minute_total": minuteTotal,
-		"providers":    providers,
 		"inflight":     inflight,
 		"last_request": lastRequest,
 	}, nil
