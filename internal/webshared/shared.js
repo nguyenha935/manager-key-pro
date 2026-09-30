@@ -303,9 +303,13 @@
       + trongNgoac.join(' ') + ')</small>';
   }
 
-  // MODEL_COLORS là bảng màu của khối Hạn mức đã dùng: donut, chú giải và
-  // thanh tỷ trọng phải cùng một màu cho cùng một hàng, ở CẢ HAI trang.
-  var MODEL_COLORS = ['#2d6cdf', '#24836b', '#a96708', '#8657c8', '#b83b43', '#6d6760'];
+  // MODEL_COLORS là bảng màu của vòng tỷ trọng, lấy y hệt Model Router: bảy
+  // hàng đầu mỗi hàng một màu, các hàng còn lại gộp thành "Khác" mang màu thứ
+  // tám. Vòng, chú giải và bảng xếp hạng đều tô bằng shareColor nên cùng một
+  // hàng cùng một màu ở cả ba chỗ, trên CẢ HAI trang.
+  var MODEL_COLORS = ['#2d6cdf', '#24836b', '#a96708', '#8657c8', '#b83b43', '#47a7dc', '#70a84f', '#b88755'];
+  var SHARE_TOP = 7;
+  function shareColor(i) { return MODEL_COLORS[Math.min(i, SHARE_TOP)]; }
 
   // Ba hàm đại lượng: lấy số, viết số, và gọi tên. Chúng quyết định NHÃN trên
   // màn hình nên chúng ở đây, không ở từng trang - để mỗi trang một bản là mở
@@ -322,30 +326,236 @@
     return m === 'request' ? 'Lượt gọi' : m === 'credit' ? 'Credit' : 'Token';
   }
 
-  // donut vẽ vòng tỷ trọng. Nhận màu từ nơi gọi để chú giải bên cạnh dùng đúng
-  // bảng màu ấy.
-  function donut(parts, colors, h, center) {
-    var r = 78, cx = 150, cy = h / 2, C = 2 * Math.PI * r;
-    var total = parts.reduce(function (a, b) { return a + b; }, 0) || 1;
-    var acc = 0;
-    var out = '<svg class="chart-canvas" viewBox="0 0 300 ' + h + '" style="height:' + h + 'px">';
-    parts.forEach(function (p, i) {
-      var len = C * p / total;
-      out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="'
-        + colors[i] + '" stroke-width="26" stroke-dasharray="' + Math.max(len - 2, 0) + ' '
-        + (C - len + 2) + '" stroke-dashoffset="' + (-acc) + '" transform="rotate(-90 '
-        + cx + ' ' + cy + ')"/>';
-      acc += len;
+  // ===== Vòng tỷ trọng =====
+  //
+  // Học từ vòng "Provider model share" của Model Router. Bản ấy vẽ bằng canvas;
+  // ở đây là SVG vì hai trang dựng HTML bằng chuỗi rồi gán innerHTML, và SVG để
+  // CSS lo chuyển động. Số đo lấy nguyên từ bản gốc: khe mỗi đầu cung là
+  // min(0,07, 2π/n × 0,24) nhưng không quá 30% cung; vòng nền dày hơn vòng màu
+  // 4; cung được trỏ dày thêm 8, nhô ra 5 theo hướng giữa cung và phát sáng
+  // đúng màu của nó; các cung khác mờ còn 0,2. Độ dày và hiệu ứng ở shared.css.
+  //
+  // Trạng thái đang trỏ giữ theo KHOÁ của hàng, không theo số thứ tự: trang
+  // quản trị vẽ lại khối này mỗi 30 giây và khi đổi đại lượng, thứ tự có thể
+  // đổi, và thẻ nổi giữ theo số thứ tự sẽ nhảy sang hàng khác trong khi người
+  // xem không hề di chuột.
+  var DONUT = {w: 300, h: 240, r: 80, lift: 5};
+  var donuts = {};
+  var donutOn = {id: '', key: null, anchor: null};
+  var donutArmed = false;
+  var donutTip = null;
+
+  function shareItems(rows, m) {
+    var items = rows.slice(0, SHARE_TOP).map(function (r, i) {
+      return {key: 'row:' + r.key, row: r, label: r.label, sub: r.sub || '', color: MODEL_COLORS[i],
+        value: metricValue(r, m), requests: Number(r.requests) || 0, tokens: Number(r.tokens) || 0,
+        credit: Number(r.credit) || 0};
     });
-    if (center) {
-      out += '<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-size="22"'
-        + ' font-weight="750" font-family="var(--font-mono)" fill="var(--ink)">'
-        + esc(center[0]) + '</text><text x="' + cx + '" y="' + (cy + 14) + '"'
-        + ' text-anchor="middle" font-size="10" fill="var(--text-tertiary)">'
-        + esc(center[1]) + '</text>';
+    var rest = rows.slice(SHARE_TOP);
+    if (rest.length) {
+      var sum = function (f) { return rest.reduce(function (s, r) { return s + (Number(f(r)) || 0); }, 0); };
+      items.push({key: 'other', row: null, label: 'Khác', sub: 'Gộp ' + fmtInt(rest.length) + ' hàng còn lại',
+        color: MODEL_COLORS[SHARE_TOP], value: sum(function (r) { return metricValue(r, m); }),
+        requests: sum(function (r) { return r.requests; }), tokens: sum(function (r) { return r.tokens; }),
+        credit: sum(function (r) { return r.credit; })});
     }
-    return out + '</svg>';
+    // Hàng bằng 0 theo đại lượng đang xem (model miễn phí khi xem Credit) không
+    // có cung để trỏ. Lọc SAU khi gán màu để màu vẫn theo vị trí trong bảng.
+    return items.filter(function (it) { return it.value > 0; });
   }
+
+  function arcPath(a, b) {
+    var cx = DONUT.w / 2, cy = DONUT.h / 2, r = DONUT.r;
+    var p = function (t) { return (cx + Math.cos(t) * r).toFixed(2) + ' ' + (cy + Math.sin(t) * r).toFixed(2); };
+    var arc = 'A' + r + ' ' + r + ' 0 ';
+    // Cung trọn vòng có điểm đầu trùng điểm cuối và SVG không vẽ gì, nên tách
+    // làm hai nửa.
+    if (b - a >= Math.PI * 2 - 1e-6) return 'M' + p(a) + arc + '1 1 ' + p(a + Math.PI) + arc + '1 1 ' + p(a);
+    return 'M' + p(a) + arc + (b - a > Math.PI ? 1 : 0) + ' 1 ' + p(b);
+  }
+
+  function keyIndex(items, key) {
+    for (var i = 0; i < items.length; i++) if (items[i].key === key) return i;
+    return -1;
+  }
+
+  // shareRows xếp hàng theo đúng đại lượng đang xem. Máy chủ xếp theo số lượt
+  // gọi, nên khi xem Token các cung không đi từ lớn tới bé và "Khác" có thể
+  // nuốt một hàng ít lượt mà nhiều token. Phép xếp ổn định: hàng bằng nhau giữ
+  // thứ tự lượt gọi của máy chủ. Bảng xếp hạng dùng cùng thứ tự này để màu ở
+  // bảng trùng màu ở vòng.
+  function shareRows(rows, m) {
+    return (rows || []).slice().sort(function (a, b) { return metricValue(b, m) - metricValue(a, m); });
+  }
+
+  // Phần trăm viết kiểu Việt như mọi con số khác trên hai trang: "31,8%".
+  function sharePct(it, total, digits) {
+    return (it.value * 100 / total).toLocaleString('vi-VN', {minimumFractionDigits: digits, maximumFractionDigits: digits}) + '%';
+  }
+
+  // shareDonut vẽ vòng tỷ trọng kèm chú giải. Bấm một cung hay một mục chú giải
+  // thì gọi open(hàng); bỏ trống open thì các mục chỉ để xem. Mục "Khác" không
+  // bấm được vì nó không phải một hàng.
+  function shareDonut(id, rows, m, totals, open) {
+    var items = shareItems(rows || [], m);
+    if (!items.length) return '<div class="empty">Chưa có dữ liệu</div>';
+    var total = items.reduce(function (s, it) { return s + it.value; }, 0);
+    donuts[id] = {items: items, total: total, m: m, open: open || null};
+    var on = donutOn.id === id ? keyIndex(items, donutOn.key) : -1;
+    if (donutOn.id === id) setTimeout(donutRefresh, 0);
+    var cx = DONUT.w / 2, cy = DONUT.h / 2;
+    var gap = Math.min(0.07, Math.PI * 2 / items.length * 0.24);
+    var a = -Math.PI / 2, segs = '', hits = '', keys = '';
+    items.forEach(function (it, i) {
+      var b = a + it.value / total * Math.PI * 2, g = Math.min(gap, (b - a) * 0.3), mid = (a + b) / 2;
+      var act = i === on ? ' is-active' : '';
+      segs += '<path class="donut-seg' + act + '" style="--c:' + it.color + ';--dx:'
+        + (Math.cos(mid) * DONUT.lift).toFixed(2) + 'px;--dy:' + (Math.sin(mid) * DONUT.lift).toFixed(2)
+        + 'px" d="' + arcPath(a + g, b - g) + '"/>';
+      // Vùng trỏ phủ trọn cung, cả phần khe: rê chuột dọc vòng không rơi vào
+      // khoảng trống giữa hai cung mà làm thẻ nổi tắt rồi bật.
+      hits += '<path class="donut-hit" data-donut-i="' + i + '" d="' + arcPath(a, b) + '"/>';
+      var chu = cap(it.label) + ' ' + sharePct(it, total, 1), tag = open && it.row ? 'button' : 'span';
+      keys += '<' + tag + (tag === 'button' ? ' type="button"' : ' tabindex="0"') + ' class="donut-key' + act
+        + '" data-donut-i="' + i + '" style="--c:' + it.color + '" title="' + esc(chu) + '"><i></i><span>'
+        + esc(chu) + '</span></' + tag + '>';
+      a = b;
+    });
+    var ten = metricLabel(m).toLowerCase();
+    return '<div class="donut' + (on >= 0 ? ' has-active' : '') + '" data-donut="' + esc(id) + '">'
+      + '<svg class="donut-ring" viewBox="0 0 ' + DONUT.w + ' ' + DONUT.h + '" role="img" aria-label="'
+      + esc('Tỷ trọng theo ' + ten) + '"><circle class="donut-track" cx="' + cx + '" cy="' + cy + '" r="'
+      + DONUT.r + '"/>' + segs
+      + '<text class="donut-num" x="' + cx + '" y="' + (cy - 5) + '">' + esc(metricText(totals || {}, m)) + '</text>'
+      + '<text class="donut-sub" x="' + cx + '" y="' + (cy + 17) + '">' + esc(ten) + '</text>'
+      + hits + '</svg><div class="donut-legend">' + keys + '</div></div>';
+  }
+
+  function donutFind(el) {
+    var node = el && el.closest ? el.closest('[data-donut-i]') : null;
+    var root = node && node.closest('[data-donut]');
+    var d = root && donuts[root.getAttribute('data-donut')];
+    var item = d && d.items[Number(node.getAttribute('data-donut-i'))];
+    return item ? {id: root.getAttribute('data-donut'), d: d, item: item} : null;
+  }
+
+  // donutPaint bật tắt lớp trên chỗ đã vẽ chứ không dựng lại chuỗi: dựng lại
+  // thì phần tử dưới con trỏ bị thay và chuyển động CSS không bao giờ chạy.
+  function donutPaint(id) {
+    var root = document.querySelector('[data-donut="' + id + '"]'), d = donuts[id];
+    if (!root || !d) return;
+    var on = donutOn.id === id ? keyIndex(d.items, donutOn.key) : -1;
+    root.classList.toggle('has-active', on >= 0);
+    root.querySelectorAll('.donut-seg').forEach(function (el, i) { el.classList.toggle('is-active', i === on); });
+    root.querySelectorAll('.donut-key').forEach(function (el) {
+      el.classList.toggle('is-active', Number(el.getAttribute('data-donut-i')) === on);
+    });
+  }
+
+  function donutSet(id, key, anchor) {
+    var prev = donutOn.id, changed = prev !== id || donutOn.key !== key;
+    donutOn = {id: id, key: key, anchor: anchor};
+    if (changed) {
+      if (prev && prev !== id) donutPaint(prev);
+      donutPaint(id);
+    }
+    donutTipShow();
+  }
+
+  function donutClear() {
+    var prev = donutOn.id;
+    donutOn = {id: '', key: null, anchor: null};
+    if (prev) donutPaint(prev);
+    if (donutTip) donutTip.hidden = true;
+  }
+
+  // donutRefresh chạy sau mỗi lần vẽ lại khi đang trỏ: số trong thẻ nổi đổi
+  // theo dữ liệu mới, và hàng đã biến mất thì thẻ tắt.
+  function donutRefresh() {
+    var a = donutOn.anchor;
+    if (a && a.el && !a.el.isConnected) donutClear();
+    else donutTipShow();
+  }
+
+  function donutTipShow() {
+    var d = donuts[donutOn.id], i = d ? keyIndex(d.items, donutOn.key) : -1;
+    var root = donutOn.id ? document.querySelector('[data-donut="' + donutOn.id + '"]') : null;
+    if (!root || i < 0) { donutClear(); return; }
+    var it = d.items[i];
+    if (!donutTip) {
+      donutTip = document.createElement('div');
+      donutTip.className = 'chart-tip';
+      donutTip.setAttribute('role', 'tooltip');
+      document.body.appendChild(donutTip);
+    }
+    var dong = [['Lượt gọi', fmtInt(it.requests), it.color], ['Tỷ trọng ' + metricLabel(d.m).toLowerCase(), sharePct(it, d.total, 2)],
+      ['Tổng token', fmtInt(it.tokens)], ['Credit', '$' + fmtMicro(it.credit)]];
+    donutTip.innerHTML = '<div class="chart-tip-title">' + esc(it.label) + '</div>'
+      + (it.sub ? '<div class="chart-tip-sub">' + esc(it.sub) + '</div>' : '')
+      + '<div class="chart-tip-rows">' + dong.map(function (r) {
+        return '<div class="chart-tip-row"><i' + (r[2] ? ' style="background:' + r[2] + '"' : '') + '></i><span>'
+          + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
+      }).join('') + '</div>';
+    donutTip.hidden = false;
+    var a = donutOn.anchor || {}, x = a.x, y = a.y;
+    if (x === undefined) {
+      var el = a.el && a.el.isConnected ? a.el : root.querySelector('.donut-key[data-donut-i="' + i + '"]');
+      var rc = el.getBoundingClientRect();
+      x = rc.right;
+      y = rc.top + rc.height / 2;
+    }
+    var w = donutTip.offsetWidth, h = donutTip.offsetHeight;
+    donutTip.style.left = Math.max(8, Math.min(global.innerWidth - w - 8, x + 14)) + 'px';
+    donutTip.style.top = Math.max(8, Math.min(global.innerHeight - h - 8, y + 14)) + 'px';
+  }
+
+  // Một bộ nghe cho mọi vòng, gắn trên document: vòng được dựng lại bằng
+  // innerHTML nên không có chỗ nào để gắn bộ nghe riêng cho từng lần vẽ.
+  var trongTaiLieu = function (e) {
+    // Chạm có bắt giữ ngầm: e.target luôn là chỗ ngón tay đặt xuống, nên khi rê
+    // ngón qua các cung phải hỏi lại phần tử dưới điểm chạm.
+    return e.pointerType === 'touch' ? document.elementFromPoint(e.clientX, e.clientY) : e.target;
+  };
+  var theoConTro = function () { return donutOn.anchor && donutOn.anchor.x !== undefined; };
+  document.addEventListener('pointermove', function (e) {
+    var hit = donutFind(trongTaiLieu(e));
+    if (hit) donutSet(hit.id, hit.item.key, {x: e.clientX, y: e.clientY});
+    else if (theoConTro()) donutClear();
+  }, {passive: true});
+  document.addEventListener('pointerdown', function (e) {
+    var hit = donutFind(e.target);
+    // Chuột bấm là mở ngay như bản gốc. Chạm thì lần đầu chỉ hiện thẻ nổi, chạm
+    // lại đúng mục ấy mới mở: điện thoại không có bước "di chuột qua".
+    donutArmed = !!hit && (e.pointerType === 'mouse' || (donutOn.id === hit.id && donutOn.key === hit.item.key));
+    if (hit) donutSet(hit.id, hit.item.key, {x: e.clientX, y: e.clientY});
+    else if (donutOn.id) donutClear();
+  });
+  document.addEventListener('click', function (e) {
+    var hit = donutFind(e.target);
+    if (!hit) return;
+    // detail 0 là Enter hay Space trên nút chú giải.
+    var mo = e.detail === 0 || donutArmed;
+    donutArmed = false;
+    if (mo && hit.d.open && hit.item.row) hit.d.open(hit.item.row);
+  });
+  document.addEventListener('focusin', function (e) {
+    var hit = donutFind(e.target);
+    if (hit && e.target.matches('.donut-key:focus-visible')) donutSet(hit.id, hit.item.key, {el: e.target});
+  });
+  document.addEventListener('focusout', function (e) {
+    if (donutOn.anchor && donutOn.anchor.el === e.target) donutClear();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && donutOn.id) donutClear(); });
+  // Cuộn trang làm vòng trôi khỏi con trỏ mà không có pointermove nào, nên hỏi
+  // lại phần tử đang nằm dưới điểm con trỏ cuối cùng. Không xoá mù: sự kiện
+  // cuộn tới trễ một khung vẽ, và lượt cuộn vừa XONG ngay trước khi trỏ từng tắt
+  // luôn cung vừa được trỏ.
+  global.addEventListener('scroll', function () {
+    if (!theoConTro()) return;
+    var hit = donutFind(document.elementFromPoint(donutOn.anchor.x, donutOn.anchor.y));
+    if (!hit) donutClear();
+    else if (hit.id !== donutOn.id || hit.item.key !== donutOn.key) donutSet(hit.id, hit.item.key, donutOn.anchor);
+  }, {passive: true, capture: true});
 
   // oVaoToken dựng ô cột Vào: tổng token vào của nhà cung cấp, và phần đệm
   // nằm trong đó viết CÙNG một kiểu với cột Tổng token.
@@ -404,10 +614,13 @@
     nhanVaiTro: nhanVaiTro,
     NHAN_CHE_DO_LOG: NHAN_CHE_DO_LOG,
     MODEL_COLORS: MODEL_COLORS,
+    SHARE_TOP: SHARE_TOP,
+    shareColor: shareColor,
+    shareRows: shareRows,
     metricValue: metricValue,
     metricText: metricText,
     metricLabel: metricLabel,
-    donut: donut,
+    shareDonut: shareDonut,
     oVaoToken: oVaoToken,
     oTongToken: oTongToken
   };

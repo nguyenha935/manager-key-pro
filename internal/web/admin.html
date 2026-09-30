@@ -431,9 +431,8 @@ function pulseBars(vals){
   return vals.map(v => '<i style="height:'+Math.max(Math.round(v*100/m), 3)+'%'+(v?'':';background:var(--bg-tertiary)')+'" title="'+fmtInt(v)+' lượt gọi"></i>').join('');
 }
 const legend = items => '<div class="legend">'+items.map(([c, l]) => '<span><i style="background:'+c+'"></i>'+cap(l)+'</span>').join('')+'</div>';
-/* Năm thứ dưới đây dùng chung với cổng người dùng, ở shared.js. Giữ tên cũ
- * bằng một dòng gán, nên không chỗ gọi nào phải đổi. */
-const MODEL_COLORS = Shared.MODEL_COLORS;
+/* Vòng tỷ trọng và bảng màu của nó dùng chung với cổng người dùng, ở shared.js. */
+const {SHARE_TOP, shareColor, shareRows, shareDonut} = Shared;
 /* Bảng nhãn của các khoá máy nằm ở shared.js: cổng người dùng cũng hiện
  * chúng, và bản trước để mỗi trang tự viết nên khoá máy in thẳng ra màn
  * hình. Vai trò và chế độ log chỉ có ở trang này, nhưng vẫn đặt chung một
@@ -442,7 +441,6 @@ const nhanDonVi = Shared.nhanDonVi, nhanVaiTro = Shared.nhanVaiTro;
 const CHE_DO_LOG = Shared.NHAN_CHE_DO_LOG;
 const VAI_TRO = [['user', 'Người dùng'], ['admin', 'Quản trị']];
 const DAI_LUONG = [['token', 'Token'], ['request', 'Request'], ['credit', 'Credit ($)']];
-const donut = Shared.donut;
 
 /* ===== Bộ hẹn giờ của các khối live: navigate() dọn sạch trước khi vẽ trang mới ===== */
 let _liveTimers = [];
@@ -892,20 +890,16 @@ function uaRender(a){
   const cancelS = buckets.map(b => Number(b.canceled||0));
   const failS = buckets.map(b => Number(b.failed||0));
   const labels = buckets.map(b => Shared.fmtClock(b.start, a.bucket_ms));
-  const rows = a.rows || [];
+  const rows = shareRows(a.rows, a.metric);
   const total = metricValue(a.totals||{}, a.metric) || 1;
-  const top = rows.slice(0, 5);
-  const rest = rows.slice(5).reduce((s, r) => s + metricValue(r, a.metric), 0);
-  const donutParts = top.map(r => metricValue(r, a.metric)).concat(rest > 0 ? [rest] : []);
-  const donutColors = MODEL_COLORS.slice(0, top.length).concat(rest > 0 ? [MODEL_COLORS[5]] : []);
   const filterOf = r => a.group === 'model' ? {model:r.key} : a.group === 'provider' ? {provider:r.key} : a.group === 'provider_key' ? {auth_id:r.key} : a.group === 'user_key' ? {key_id:r.key} : {user_id:r.key};
   const groupRows = rows.map((r, i) => {
     const v = metricValue(r, a.metric), pct = Math.round(v*100/total);
     return '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify(filterOf(r))+'))\'>'
-      + td((i < 5 ? '<span class="sw" style="background:'+MODEL_COLORS[i]+'"></span>' : '')+(i+1), 'muted')
+      + td((i < SHARE_TOP ? '<span class="sw" style="background:'+shareColor(i)+'"></span>' : '')+(i+1), 'muted')
       + td(two(esc(r.label), esc(r.sub||'')))
       + td(metricText(r, a.metric), 'r')
-      + td('<div class="meter" style="width:90px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div>', 'r')
+      + td('<div class="meter" style="width:90px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+shareColor(i)+'"></i></div>', 'r')
       + td(pct+'%', 'r muted')
       + td(r.canceled ? '<b style="color:var(--warn)">'+fmtInt(r.canceled)+'</b>' : '-', 'r')
       + td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r')
@@ -930,7 +924,7 @@ function uaRender(a){
     + '<div class="ua-grid ua-charts"><div>'+stackedBars([okS, cancelS, failS], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, labels)
       + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(labels[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']]).replace('margin-top:9px','margin-top:0')+'<span class="muted" style="font-size:10.5px">'+esc(labels[labels.length-1]||'')+'</span></div></div>'
       + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo '+esc((a.group_label||'').toLowerCase())+'</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+' · '+esc(a.range_label||'')+'</span></div>'
-      + (rows.length ? donut(donutParts, donutColors, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()]) + legend(top.map((r, i) => [MODEL_COLORS[i], r.label + ' ' + Math.round(metricValue(r, a.metric)*100/total) + '%']).concat(rest > 0 ? [[MODEL_COLORS[5], 'Khác ' + Math.round(rest*100/total) + '%']] : [])) : '<div class="empty">Chưa có dữ liệu</div>')
+      + shareDonut('ua', rows, a.metric, t, r => openLogs(filterOf(r)))
       + '</div></div>'
     + '<div class="ua-grid ua-tables"><div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">'+esc(a.group_label||'')+' dùng nhiều nhất</b><span class="muted" style="font-size:11px">Màu trùng biểu đồ · Bấm dòng để mở log</span></div>'
       + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này', 'scroll')+'</div>'
