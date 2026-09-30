@@ -17,6 +17,7 @@
   --info:#2d6cdf;--info-soft:color-mix(in srgb,var(--info) 9%,var(--paper));--info-border:color-mix(in srgb,var(--info) 40%,var(--line));
   --c-input:#2d6cdf;--c-output:#24836b;--c-cache:#a96708;--c-reason:#8657c8;--c-cost:#b83b43;
   --grid-line:color-mix(in srgb,var(--text-secondary) 6%,transparent);
+  --chart-backdrop:color-mix(in srgb,var(--bg-tertiary) 55%,transparent);
   --aurora-a:color-mix(in srgb,var(--info) 13%,transparent);
   --aurora-b:color-mix(in srgb,var(--ok) 11%,transparent);
   --bg-pattern:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
@@ -33,6 +34,7 @@ html[data-theme="dark"]{
   --ok:#34c99a;--warn:#f0bd57;--bad:#e47c70;--info:#8eafff;
   --c-input:#8eafff;--c-output:#49d7aa;--c-cache:#f0bd57;--c-reason:#c4a2ff;--c-cost:#ff9b8f;
   --grid-line:color-mix(in srgb,var(--text-secondary) 7%,transparent);
+  --chart-backdrop:color-mix(in srgb,var(--bg-tertiary) 80%,transparent);
   --aurora-a:color-mix(in srgb,var(--info) 16%,transparent);
   --aurora-b:color-mix(in srgb,var(--ok) 13%,transparent);
   --shadow:0 14px 34px rgba(0,0,0,.35);--shadow-sm:0 5px 18px rgba(0,0,0,.25);
@@ -138,6 +140,35 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;color:var(--text-secondary);font-size:11px}
 .legend span{display:inline-flex;gap:5px;align-items:center}
 .legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+/* Vòng tỷ trọng (shareDonut trong shared.js), học từ Model Router: vòng màu dày
+   23, vòng nền 27; cung được trỏ dày 31, nhô ra theo --dx/--dy, phát sáng màu
+   của chính nó, các cung khác mờ còn 0,2. Vùng trỏ dày 47 để trỏ không phải
+   nhắm đúng mép cung. */
+.donut-ring{display:block;width:100%;height:240px;border:1px solid color-mix(in srgb,var(--line) 65%,transparent);border-radius:10px;background:linear-gradient(180deg,color-mix(in srgb,var(--chart-backdrop) 62%,transparent),transparent 68%)}
+.donut-track{fill:none;stroke:var(--chart-backdrop);stroke-width:27px}
+.donut-seg{fill:none;stroke:var(--c);stroke-width:23px;filter:drop-shadow(0 0 0 transparent);transition:stroke-width .16s ease,transform .16s ease,opacity .16s ease,filter .16s ease}
+.donut.has-active .donut-seg{opacity:.2}
+.donut .donut-seg.is-active{opacity:1;stroke-width:31px;transform:translate(var(--dx),var(--dy));filter:drop-shadow(0 0 7px var(--c))}
+.donut-hit{fill:none;stroke:transparent;stroke-width:47px;pointer-events:stroke;cursor:pointer}
+.donut-num{fill:var(--ink);font:750 23px var(--font-mono);text-anchor:middle;dominant-baseline:middle}
+.donut-sub{fill:var(--text-secondary);font-size:11px;text-anchor:middle;dominant-baseline:middle}
+.donut-legend{display:flex;flex-wrap:wrap;gap:8px 13px;margin-top:10px;font-size:11px}
+.donut-key{display:inline-flex;gap:5px;align-items:center;min-width:0;max-width:100%;padding:3px 6px;color:var(--text-secondary);background:transparent;border:1px solid transparent;border-radius:99px;line-height:1.3;cursor:default;transition:transform .16s ease,background-color .16s ease,border-color .16s ease,color .16s ease}
+button.donut-key{cursor:pointer}
+.donut-key i{flex:none;width:9px;height:9px;border-radius:2px;background:var(--c)}
+.donut-key span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.donut-key:hover,.donut-key:focus-visible,.donut-key.is-active{color:var(--ink);background:color-mix(in srgb,var(--c) 12%,transparent);border-color:color-mix(in srgb,var(--c) 40%,var(--line));transform:translateY(-1px)}
+.donut-key:focus-visible{outline:none}
+.chart-tip{position:fixed;z-index:30;display:grid;gap:7px;width:max-content;min-width:190px;max-width:min(310px,calc(100vw - 16px));padding:10px 11px;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:8px;box-shadow:var(--shadow);pointer-events:none}
+.chart-tip[hidden]{display:none}
+.chart-tip-title{max-width:280px;overflow-wrap:anywhere;font:750 11px/1.35 var(--font-mono)}
+.chart-tip-sub{margin-top:-5px;color:var(--text-tertiary);font-size:10.5px;overflow-wrap:anywhere}
+.chart-tip-rows{display:grid;gap:4px}
+.chart-tip-row{display:grid;grid-template-columns:7px minmax(70px,1fr) auto;gap:6px;align-items:center;font-size:11px}
+.chart-tip-row i{width:7px;height:7px;border-radius:2px}
+.chart-tip-row span{color:var(--text-secondary)}
+.chart-tip-row b{font:700 11px/1.3 var(--font-mono);font-variant-numeric:tabular-nums;text-align:right}
+@media (prefers-reduced-motion:reduce){.donut-seg,.donut-key{transition:none}}
 .ctl{min-width:0}
 .ctl label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 input[type=text],input[type=number],input[type=password],input[type=date],input[type=search],input:not([type]),select,textarea{width:100%;padding:8px 10px;color:var(--ink);background:var(--input);border:1px solid var(--line-strong);border-radius:7px;font-size:13px}

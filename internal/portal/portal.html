@@ -63,8 +63,7 @@ const money = n => '$' + Shared.fmtMicro(n);
  * khỏi hàng dưới, nên cùng một lượt gọi hiện hai kiểu ở hai màn hình. */
 const fmtK = Shared.fmtK;
 const oVaoToken = Shared.oVaoToken;
-const MODEL_COLORS = Shared.MODEL_COLORS;
-const donut = Shared.donut;
+const {SHARE_TOP, shareColor, shareRows, shareDonut} = Shared;
 const metricValue = Shared.metricValue;
 const metricText = Shared.metricText;
 const metricLabel = Shared.metricLabel;
@@ -529,22 +528,18 @@ function khoiLuongDung(a, tieuDe){
   const dut = cot.map(b => Number(b.canceled||0));
   const loi = cot.map(b => Number(b.failed||0));
   const nhan = cot.map(b => fmtClock(b.start, a.bucket_ms));
-  const hang = a.rows || [];
+  const hang = shareRows(a.rows, a.metric);
   const t = a.totals || {};
   const tong = metricValue(t, a.metric) || 1;
-  const dau = hang.slice(0, 5);
-  const conLai = hang.slice(5).reduce((x, r) => x + metricValue(r, a.metric), 0);
-  const phanDonut = dau.map(r => metricValue(r, a.metric)).concat(conLai > 0 ? [conLai] : []);
-  const mauDonut = MODEL_COLORS.slice(0, dau.length).concat(conLai > 0 ? [MODEL_COLORS[5]] : []);
   const hangBang = hang.map((r, i) => {
     const pct = Math.round(metricValue(r, a.metric)*100/tong);
     return tr([
-      td((i < 5 ? '<span class="sw" style="background:'+MODEL_COLORS[i]+'"></span>' : '')+(i+1), 'muted'),
+      td((i < SHARE_TOP ? '<span class="sw" style="background:'+shareColor(i)+'"></span>' : '')+(i+1), 'muted'),
       td('<span class="mono">'+esc(r.label)+'</span>'),
       td(fmtInt(r.requests), 'r'),
       td(fmtK(r.tokens), 'r'),
       td(money(r.credit), 'r'),
-      td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+(i < 5 ? MODEL_COLORS[i] : MODEL_COLORS[5])+'"></i></div> '+pct+'%', 'r'),
+      td('<div class="meter" style="width:80px;display:inline-block;vertical-align:middle"><i style="width:'+pct+'%;background:'+shareColor(i)+'"></i></div> '+pct+'%', 'r'),
       td(r.canceled ? '<b style="color:var(--warn)">'+fmtInt(r.canceled)+'</b>' : '-', 'r'),
       td(r.failed ? '<b style="color:var(--bad)">'+fmtInt(r.failed)+'</b>' : '-', 'r'),
       td(agoCell(r.last_used), 'r'),
@@ -572,8 +567,7 @@ function khoiLuongDung(a, tieuDe){
     + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, dut, loi], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, nhan)
         + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
         + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
-        + donut(phanDonut, mauDonut, 180, [metricText(t, a.metric), metricLabel(a.metric).toLowerCase()])
-        + legend(dau.map((r, i) => [MODEL_COLORS[i], r.label+' '+Math.round(metricValue(r, a.metric)*100/tong)+'%']).concat(conLai > 0 ? [[MODEL_COLORS[5], 'Khác '+Math.round(conLai*100/tong)+'%']] : []))
+        + shareDonut('dung', hang, a.metric, t)
         + '</div></div>' : '')
     + table(['Thứ tự', 'Model', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Tổng token'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], hangBang, trongRong)
     + '</div>';

@@ -1631,6 +1631,133 @@ const cỡSốRộng = await page.evaluate(() => [...document.querySelectorAll('
 ok('màn rộng: số trong ô thống kê giữ cỡ 26px',
    cỡSốRộng.length > 0 && cỡSốRộng.every(c => c === '26px'), JSON.stringify(cỡSốRộng));
 
+// ---------------------------------------------- vòng tỷ trọng
+/* Học từ vòng "Provider model share" của Model Router. Bản trước là một vòng
+ * tĩnh: trỏ vào không có gì, không thẻ nổi, không nói được hàng nào bao nhiêu
+ * lượt, và không phép kiểm nào hỏi tới nó. Mỗi hàng dưới đây là một điều vòng
+ * hứa. Chọn khoảng 30 ngày để có đủ hàng cho mục "Khác". */
+await page.evaluate(() => uaSet('range', '30d'));
+await page.waitForTimeout(2500);
+const coVong = await page.evaluate(() => !!document.querySelector('[data-donut="ua"]'));
+if (!coVong) {
+  console.log('\n== vòng tỷ trọng: bỏ qua, bản sao không có lượt gọi nào trong 30 ngày');
+} else {
+  console.log('\n== vòng tỷ trọng');
+  /* diemCung đọc điểm giữa cung thứ i từ chính path đã vẽ rồi đổi sang toạ độ
+   * màn hình, nên phép kiểm trỏ đúng chỗ người xem trỏ. */
+  const diemCung = i => page.evaluate(i => {
+    const p = document.querySelectorAll('[data-donut="ua"] .donut-hit')[i];
+    const q = p.getPointAtLength(p.getTotalLength() / 2), m = p.getScreenCTM();
+    return { x: q.x * m.a + q.y * m.c + m.e, y: q.x * m.b + q.y * m.d + m.f };
+  }, i);
+  const vong = () => page.evaluate(() => {
+    const root = document.querySelector('[data-donut="ua"]');
+    const tip = document.querySelector('.chart-tip');
+    return {
+      coSang: root.classList.contains('has-active'),
+      cung: [...root.querySelectorAll('.donut-seg')].map(s => {
+        const cs = getComputedStyle(s);
+        return { sang: s.classList.contains('is-active'), day: cs.strokeWidth, mo: cs.opacity, loc: cs.filter, doi: cs.transform };
+      }),
+      muc: [...root.querySelectorAll('.donut-key')].map(k => ({ sang: k.classList.contains('is-active'), chu: k.textContent })),
+      the: tip && !tip.hidden ? { ten: tip.querySelector('.chart-tip-title').textContent,
+        dong: tip.querySelectorAll('.chart-tip-row').length, khung: tip.getBoundingClientRect().toJSON() } : null,
+    };
+  });
+  const phanTram = chu => parseFloat(chu.match(/([0-9.,]+)%$/)[1].replace(',', '.'));
+  await page.locator('[data-donut="ua"]').scrollIntoViewIfNeeded();
+
+  const nghi = await vong();
+  ok('vòng: tối đa bảy hàng cộng mục "Khác", mỗi cung một mục chú giải',
+     nghi.cung.length === nghi.muc.length && nghi.cung.length >= 1 && nghi.cung.length <= 8, nghi.muc.map(m => m.chu).join(' | '));
+  /* Máy chủ xếp theo lượt gọi; vòng phải xếp theo đại lượng đang xem, nếu
+   * không "Khác" nuốt mất model ít lượt mà nhiều token. */
+  const pt = nghi.muc.filter(m => !/^Khác /.test(m.chu)).map(m => phanTram(m.chu));
+  ok('vòng: các cung đi từ lớn tới bé theo đại lượng đang xem', pt.every((v, i) => i === 0 || v <= pt[i - 1]), pt.join(' '));
+  const mau = await page.evaluate(() => ({
+    bang: [...document.querySelectorAll('.ua-tables tbody tr')].slice(0, 7).map(tr => getComputedStyle(tr.querySelector('.sw')).backgroundColor),
+    muc: [...document.querySelectorAll('[data-donut="ua"] .donut-key i')].slice(0, 7).map(i => getComputedStyle(i).backgroundColor),
+  }));
+  ok('vòng: màu ở bảng xếp hạng trùng màu ở chú giải', mau.muc.every((c, i) => c === mau.bang[i]), JSON.stringify(mau));
+  ok('vòng: lúc nghỉ không cung nào sáng, không thẻ nổi', !nghi.coSang && !nghi.the && nghi.cung.every(c => c.mo === '1'));
+
+  const p0 = await diemCung(0);
+  await page.mouse.move(p0.x, p0.y);
+  await page.waitForTimeout(300);
+  const tro = await vong();
+  ok('vòng: cung được trỏ dày 31px, phát sáng và nhô ra',
+     tro.cung[0].sang && tro.cung[0].day === '31px' && /drop-shadow/.test(tro.cung[0].loc) && tro.cung[0].doi !== 'none', JSON.stringify(tro.cung[0]));
+  ok('vòng: các cung còn lại mờ còn 0,2', tro.cung.slice(1).every(c => c.mo === '0.2'), tro.cung.map(c => c.mo).join(' '));
+  ok('vòng: mục chú giải cùng hàng sáng lên, chỉ mục ấy', tro.muc[0].sang && tro.muc.slice(1).every(m => !m.sang));
+  ok('vòng: thẻ nổi đủ bốn thông số và nằm trong màn hình',
+     tro.the && tro.the.dong === 4 && tro.the.khung.left >= 8 && tro.the.khung.right <= 1600 - 8, JSON.stringify(tro.the));
+  await page.screenshot({ path: `${OUT}/05b-vong-ty-trong.png` });
+
+  /* Khối này vẽ lại mỗi 30 giây. Thẻ nổi giữ theo khoá của hàng nên vẽ lại
+   * không làm nó tắt hay nhảy sang hàng khác. */
+  await page.evaluate(() => uaLoad());
+  await page.waitForTimeout(1200);
+  const veLai = await vong();
+  ok('vòng: vẽ lại khi đang trỏ vẫn sáng đúng hàng ấy', veLai.cung[0].sang && veLai.the && tro.the && veLai.the.ten === tro.the.ten, JSON.stringify(veLai.the));
+
+  const cuoi = nghi.muc.length - 1;
+  await page.locator('[data-donut="ua"] .donut-key').nth(cuoi).hover();
+  await page.waitForTimeout(300);
+  const troMuc = await vong();
+  ok('vòng: trỏ mục chú giải làm sáng đúng cung ấy',
+     troMuc.cung[cuoi].sang && troMuc.cung.filter(c => c.sang).length === 1 && troMuc.the && tro.the && troMuc.the.ten !== tro.the.ten);
+
+  await page.mouse.move(4, 4);
+  await page.waitForTimeout(300);
+  const roi = await vong();
+  ok('vòng: rời đi thì về trạng thái nghỉ', !roi.coSang && !roi.the && roi.cung.every(c => c.mo === '1'));
+
+  if (nghi.cung.length > 1) {
+    const p1 = await diemCung(1);
+    await page.mouse.click(p1.x, p1.y);
+    await page.waitForTimeout(1500);
+    const mo = await page.evaluate(() => [currentPage, logState.model]);
+    ok('vòng: bấm một cung mở log lọc theo đúng hàng ấy',
+       mo[0] === 'logs' && String(mo[1]).toLowerCase() === nghi.muc[1].chu.replace(/ [0-9.,]+%$/, '').toLowerCase(), JSON.stringify(mo));
+    await page.evaluate(() => navigate('dashboard'));
+    await page.waitForTimeout(2500);
+  }
+
+  /* Điện thoại không có bước "di chuột qua": chạm lần đầu chỉ được hiện thẻ
+   * nổi, chạm lại đúng cung ấy mới mở log. */
+  const cc = await b.newContext({ viewport: { width: 430, height: 900 }, hasTouch: true });
+  const pc = await cc.newPage();
+  await pc.goto(ADMIN);
+  await pc.evaluate(() => sessionStorage.setItem('mkp_key', 'mkpdev'));
+  await pc.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pc.waitForTimeout(2000);
+  await pc.evaluate(() => navigate('dashboard'));
+  await pc.waitForTimeout(2500);
+  await pc.evaluate(() => uaSet('range', '30d'));
+  await pc.waitForTimeout(2500);
+  await pc.locator('[data-donut="ua"]').scrollIntoViewIfNeeded();
+  const q0 = await pc.evaluate(() => {
+    const p = document.querySelector('[data-donut="ua"] .donut-hit');
+    const q = p.getPointAtLength(p.getTotalLength() / 2), m = p.getScreenCTM();
+    return { x: q.x * m.a + q.y * m.c + m.e, y: q.x * m.b + q.y * m.d + m.f };
+  });
+  await pc.touchscreen.tap(q0.x, q0.y);
+  await pc.waitForTimeout(500);
+  /* Đọc cung qua biến có kiểm: chạm lần đầu mà đã rời trang thì vòng không
+   * còn, và phép kiểm phải báo SAI chứ không được văng lỗi. */
+  const cham1 = await pc.evaluate(() => {
+    const cung = document.querySelector('[data-donut="ua"] .donut-seg');
+    return [currentPage, !!document.querySelector('.chart-tip:not([hidden])'), !!cung && cung.classList.contains('is-active')];
+  });
+  ok('vòng, cảm ứng: chạm lần đầu chỉ hiện thẻ nổi, chưa rời trang', cham1[0] === 'dashboard' && cham1[1] && cham1[2], JSON.stringify(cham1));
+  await pc.screenshot({ path: `${OUT}/05c-vong-cham.png` });
+  await pc.touchscreen.tap(q0.x, q0.y);
+  await pc.waitForTimeout(1500);
+  const cham2 = await pc.evaluate(() => currentPage);
+  ok('vòng, cảm ứng: chạm lại đúng cung ấy mới mở log', cham2 === 'logs', cham2);
+  await cc.close();
+}
+
 // ---------------------------------------------- hẹp màn hình
 await page.setViewportSize({ width: 430, height: 900 });
 for (const trang of ['logs', 'dashboard', 'keys', 'pricing']) {
