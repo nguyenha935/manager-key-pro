@@ -240,24 +240,7 @@ func Report(db *store.DB, in Input) (map[string]any, error) {
 
 	// Bộ lọc thêm dùng chung cho CẢ cột lẫn bảng: hai bên lọc khác nhau thì tổng
 	// của bảng không khớp tổng của biểu đồ ngay cạnh nó.
-	where := []string{"started_at >= ?", "started_at <= ?"}
-	args := []any{from, now}
-	for _, f := range []struct{ value, column string }{
-		{in.KeyID, "key_id"},
-		{in.UserID, "user_id"},
-		{in.Provider, "provider"},
-		{in.AuthID, "selected_auth_id"},
-	} {
-		if f.value != "" {
-			where = append(where, f.column+" = ?")
-			args = append(args, f.value)
-		}
-	}
-	if in.Model != "" {
-		where = append(where, "(model_resolved = ? OR model_requested = ?)")
-		args = append(args, in.Model, in.Model)
-	}
-	cond := strings.Join(where, " AND ")
+	cond, args := Where(in, from, now)
 
 	buckets, errBuckets := Buckets(db, cond, args, from, bucketMs, rng)
 	if errBuckets != nil {
@@ -309,6 +292,34 @@ func Report(db *store.DB, in Input) (map[string]any, error) {
 		"rows":        rows,
 		"totals":      totals,
 	}, nil
+}
+
+// Where dựng bộ lọc của một câu hỏi trong khoảng [from, to]: khoảng thời gian
+// cộng bốn bộ lọc, tất cả đi bằng tham số.
+//
+// Report dùng nó cho cột và bảng xếp hạng. Trang quản trị dùng nó cho bảng nhà
+// cung cấp, với ĐÚNG from và to mà Report trả về: bảng ấy từng tự hỏi "năm phút
+// gần nhất" và không qua bộ lọc nào, nên nó đứng cạnh bảng chung mà nói về một
+// tập request khác.
+func Where(in Input, from, to int64) (string, []any) {
+	where := []string{"started_at >= ?", "started_at <= ?"}
+	args := []any{from, to}
+	for _, f := range []struct{ value, column string }{
+		{in.KeyID, "key_id"},
+		{in.UserID, "user_id"},
+		{in.Provider, "provider"},
+		{in.AuthID, "selected_auth_id"},
+	} {
+		if f.value != "" {
+			where = append(where, f.column+" = ?")
+			args = append(args, f.value)
+		}
+	}
+	if in.Model != "" {
+		where = append(where, "(model_resolved = ? OR model_requested = ?)")
+		args = append(args, in.Model, in.Model)
+	}
+	return strings.Join(where, " AND "), args
 }
 
 // Buckets dựng các cột của biểu đồ.

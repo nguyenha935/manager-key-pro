@@ -1630,6 +1630,17 @@ await đoCột(page, 1600, {'kpi-row': 4, 'kpi-row three': 3, 'tb-row': 6});
 const cỡSốRộng = await page.evaluate(() => [...document.querySelectorAll('.kpi-value')].map(e => getComputedStyle(e).fontSize));
 ok('màn rộng: số trong ô thống kê giữ cỡ 26px',
    cỡSốRộng.length > 0 && cỡSốRộng.every(c => c === '26px'), JSON.stringify(cỡSốRộng));
+/* Bảng nhà cung cấp đi cùng khoảng và cùng đại lượng với bảng chung. Bản trước
+ * là "5 phút gần nhất" riêng: xem 30 ngày mà bảng này vẫn nói về 5 phút. */
+const ncc = await page.evaluate(() => {
+  const k = document.querySelector('#ua-providers');
+  return k && { tieuDe: k.querySelector('b').innerText, ghiChu: k.querySelector('.muted').innerText,
+    cot: [...k.querySelectorAll('th')].map(t => t.innerText.trim().toLowerCase()),
+    khoang: (document.querySelector('.ua-totals small') || {}).innerText || '' };
+});
+ok('Tổng quan: bảng nhà cung cấp theo đúng khoảng và đại lượng của bảng chung',
+   ncc && ncc.tieuDe === 'Nhà cung cấp' && ncc.khoang.includes(ncc.ghiChu.split(' · ')[1] || '?')
+     && ncc.cot.includes('token') && ncc.cot.includes('lượt gọi'), JSON.stringify(ncc));
 
 // ---------------------------------------------- vòng tỷ trọng
 /* Học từ vòng "Provider model share" của Model Router. Bản trước là một vòng
@@ -1869,7 +1880,11 @@ if (!KEY_THU) {
       coKhoiDung: !!o.querySelector('.ua'),
       coBangModel: !!o.querySelector('.ua table'),
       tieuDeBang: [...o.querySelectorAll('.ua table th')].map(x => x.innerText.trim()),
-      coBangNhaCungCap: /5 phút gần nhất/.test(o.innerText),
+      /* Nhận bảng bằng mã khối và cột Credential, KHÔNG bằng tiêu đề: tiêu đề
+       * từng là "Nhà cung cấp - 5 phút gần nhất" và đã đổi, nên phép kiểm dò
+       * theo chữ sẽ xanh mù. */
+      coBangNhaCungCap: !!o.querySelector('#ua-providers')
+        || [...o.querySelectorAll('th')].some(t => /^credential$/i.test(t.innerText.trim())),
       soDaiChon: o.querySelectorAll('.ua .seg').length,
       dungLopKpiChet: !!o.querySelector('.kpi'),
       coBangLog: !!o.querySelector('table'),
@@ -1883,7 +1898,7 @@ if (!KEY_THU) {
   console.log('    một dòng log:', JSON.stringify(sau.dongToken.replace(/\n/g, ' ').slice(0, 90)));
   ok('dán key xong thì có thẻ key', sau.coTheKey);
   /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
-   * chốt bỏ: bảng nhà cung cấp 5 phút gần nhất, và dải chọn nhóm. */
+   * chốt bỏ: bảng nhà cung cấp (theo credential), và dải chọn nhóm. */
   ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
   /* Sáu ô từ 2026-09-26: thêm ô Stream canceled cạnh ô Lỗi, trên cả hai
    * trang. Dải ô là flex-wrap nên ô thứ sáu tự xuống dòng ở màn hẹp. */
@@ -1895,7 +1910,7 @@ if (!KEY_THU) {
      ['lượt gọi', 'tổng token', 'chi phí']
        .every(x => sau.tieuDeBang.some(t => t.toLowerCase() === x)),
      JSON.stringify(sau.tieuDeBang));
-  ok('KHÔNG có bảng nhà cung cấp 5 phút gần nhất', !sau.coBangNhaCungCap);
+  ok('KHÔNG có bảng nhà cung cấp', !sau.coBangNhaCungCap);
   /* Đúng HAI dải chọn: mốc thời gian và đại lượng. Dải thứ ba là dải chọn nhóm,
    * và nó mở ra số của người khác. */
   ok('có đúng hai dải chọn, không có dải chọn nhóm', sau.soDaiChon === 2,

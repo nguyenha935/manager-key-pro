@@ -906,10 +906,19 @@ function uaRender(a){
       + td(agoCell(r.last_used), 'r')+'</tr>';
   });
   const lv = a.live || {};
-  const provRows = (lv.providers||[]).map(p => '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify({auth_id:p.auth_id})+'))\'>'
+  /* Bảng nhà cung cấp đi CÙNG khoảng, cùng bộ lọc và cùng đại lượng với bảng
+   * chung (máy chủ hỏi trên đúng một tập request). Bản trước là "5 phút gần
+   * nhất" riêng, nên hai bảng cạnh nhau nói về hai tập khác nhau. */
+  const coCotDaiLuong = a.metric !== 'request';
+  const provRows = shareRows(a.providers, a.metric).map(p => '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify({auth_id:p.auth_id})+'))\'>'
     + td('<div style="display:flex;gap:8px;align-items:center">'+credCell(p.auth_id, p.auth_label, p.auth_base_url, p.provider)+authStatePill(p.auth_state)+'</div>')
+    + (coCotDaiLuong ? td(metricText(p, a.metric), 'r') : '')
     + td(fmtInt(p.requests), 'r') + td(p.canceled ? '<b style="color:var(--warn)">'+fmtInt(p.canceled)+'</b>' : '-', 'r') + td(p.failed ? '<b style="color:var(--bad)">'+fmtInt(p.failed)+'</b>' : '-', 'r') + td(agoCell(p.last_used), 'r')+'</tr>');
   const t = a.totals || {};
+  /* Request bị chặn ở cửa plugin (hạn mức, giá, IP...) có trong tổng của bảng
+   * chung mà không thuộc credential nào, nên cộng bảng nhà cung cấp luôn thiếu
+   * đúng chừng ấy. Nói ra con số để hai bảng đối được với nhau. */
+  const chanCua = Number(t.requests||0) - (a.providers||[]).reduce((s, p) => s + Number(p.requests||0), 0);
   return '<div class="ua">'
     + '<div class="ua-top"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="live"><i></i>Đang chạy</span><b class="mono" style="font-size:20px" id="ua-live-rate">'+fmtInt(lv.minute_total||0)+' req/phút</b><span id="ua-live-inflight">'+pill(fmtInt(lv.inflight||0)+' đang xử lý', lv.inflight > 0 ? 'ok' : '', true)+'</span><span class="muted" style="font-size:12px" id="ua-live-last">'+(lv.last_request ? 'Cuối cùng: '+agoCell(lv.last_request) : '')+'</span></div>'
       + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'uaSet.bind(null,\'metric\')') + '</div>'
@@ -928,8 +937,8 @@ function uaRender(a){
       + '</div></div>'
     + '<div class="ua-grid ua-tables"><div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">'+esc(a.group_label||'')+' dùng nhiều nhất</b><span class="muted" style="font-size:11px">Màu trùng biểu đồ · Bấm dòng để mở log</span></div>'
       + table(['Thứ tự', esc(a.group_label||''), {c:'r', l:metricLabel(a.metric)}, {c:'r', l:''}, {c:'r', l:'Tỷ trọng'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], groupRows, 'Chưa có request nào trong khoảng này', 'scroll')+'</div>'
-      + '<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">Nhà cung cấp - 5 phút gần nhất</b><span class="muted" style="font-size:11px">Theo credential đã phục vụ</span></div>'
-      + table(['Credential', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}], provRows, 'Chưa có request nào trong 5 phút qua', 'scroll')+'</div></div>'
+      + '<div id="ua-providers"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">Nhà cung cấp</b><span class="muted" style="font-size:11px">Theo credential đã phục vụ · '+esc(a.range_label||'')+(chanCua > 0 ? ' · '+fmtInt(chanCua)+' request bị chặn ở cửa plugin' : '')+'</span></div>'
+      + table(['Credential'].concat(coCotDaiLuong ? [{c:'r', l:metricLabel(a.metric)}] : [], [{c:'r', l:'Lượt gọi'}, {c:'r', l:'Stream canceled'}, {c:'r', l:'Lỗi'}, {c:'r', l:'Lần gọi cuối'}]), provRows, 'Chưa có credential nào phục vụ trong khoảng này', 'scroll')+'</div></div>'
   + '</div>';
 }
 const kpi = (accent, label, value, go) => '<button class="kpi" style="--tile-accent:'+accent+'" onclick="'+go+'"><span class="kpi-label">'+label+'</span><strong class="kpi-value">'+value+'</strong></button>';
