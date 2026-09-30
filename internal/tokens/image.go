@@ -39,7 +39,22 @@ func imageTokens(w, h int64) int64 {
 // cả khối và không cấp phát: mỗi byte cần đọc được giải mã tại chỗ từ đúng bốn
 // ký tự chứa nó. Nhận PNG, GIF, JPEG và WebP; khối khác trả false.
 func imageSize(run []byte) (w, h int64, ok bool) {
-	at := func(k int64) (int64, bool) { return b64Byte(run, k) }
+	return imageSizeAt(func(k int64) (int64, bool) { return b64Byte(run, k) })
+}
+
+// imageSizeRaw đọc kích thước ảnh từ byte thô, tức tệp gửi trong thân
+// multipart/form-data chứ không dán base64.
+func imageSizeRaw(raw []byte) (w, h int64, ok bool) {
+	return imageSizeAt(func(k int64) (int64, bool) {
+		if k < 0 || k >= int64(len(raw)) {
+			return 0, false
+		}
+		return int64(raw[k]), true
+	})
+}
+
+// imageSizeAt đọc kích thước ảnh qua hàm lấy byte thứ k của tệp.
+func imageSizeAt(at func(int64) (int64, bool)) (w, h int64, ok bool) {
 	be16 := func(k int64) (int64, bool) {
 		a, ok1 := at(k)
 		b, ok2 := at(k + 1)
