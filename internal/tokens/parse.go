@@ -254,11 +254,16 @@ func (f frame) nodesOf() []node {
 //     tiền tố "data:", vì máy chủ đã dịch khung sang định dạng trình khách
 //     trước khi đưa cho plugin.
 //
-// Dạng 1 và dạng 3 không phân biệt được bằng ký tự đầu, nên đừng cố: cứ tách
-// theo dòng, rồi mới thử cả đoạn như một khối khi tách dòng không ra gì. Một
-// đối tượng JSON do máy sinh không chứa xuống dòng thô ngoài chuỗi, nên tách
-// dòng an toàn với dạng 1 thật.
+// Cả đoạn là MỘT khối JSON hợp lệ thì đọc nguyên khối, rồi mới tách theo dòng.
+// Bản trước tách dòng trước, dựa trên tiền đề "JSON do máy sinh không chứa xuống
+// dòng thô ngoài chuỗi", và tiền đề ấy sai: phản hồi /v1/images/edits là JSON in
+// đẹp 26 dòng. Tách dòng ra hai mảnh "{" không đọc được, khung usage mất, và lượt
+// trả ảnh thành công (HTTP 200, 1.372 token ảnh ra) bị ghi "no_output". Luồng
+// dạng 3 có nhiều khối nên không phải một khối hợp lệ, vẫn đi đường tách dòng.
 func Payloads(body string) []string {
+	if t := strings.TrimSpace(body); strings.HasPrefix(t, "{") && json.Valid([]byte(t)) {
+		return []string{t}
+	}
 	out := make([]string, 0, 8)
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)

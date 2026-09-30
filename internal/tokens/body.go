@@ -105,13 +105,65 @@ func MeasureBody(body []byte) BodySize {
 		nhan(int64(len(body))-chay, int64(len(body)))
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
+	bytesChu := int64(len(body)) - dinhKem
+	runes -= dinhKem
+	// Tệp gửi trong thân multipart là byte THÔ, không phải chuỗi base64, nên phép
+	// quét trên không thấy nó. Trừ nguyên phần tệp.
+	for _, tep := range multipartFiles(body) {
+		var r int64
+		for _, b := range tep {
+			if b&0xC0 != 0x80 {
+				r++
+			}
+		}
+		runes -= r
+		bytesChu -= int64(len(tep))
+		dinhKem += int64(len(tep))
+		if w, h, ok := imageSizeRaw(tep); ok {
+			anh++
+			tokenAnh += imageTokens(w, h)
+		}
+	}
 	return BodySize{
-		Chars:           runes - dinhKem,
-		Bytes:           int64(len(body)) - dinhKem,
+		Chars:           runes,
+		Bytes:           bytesChu,
 		AttachmentChars: dinhKem,
 		Images:          anh,
 		ImageTokens:     tokenAnh,
 		HasCacheControl: xinDem,
+	}
+}
+
+// multipartFiles trả nội dung mọi phần TỆP (phần có filename=) của một thân
+// multipart/form-data, nil khi thân không phải multipart.
+//
+// Đây là cách /v1/images/edits gửi ảnh gốc. Bản trước đếm cả ảnh PNG nhị phân
+// như chữ: một lượt 718.333 byte thành 544.350 "ký tự", lớp kiểm chéo chia số ấy
+// cho lời khai 2.025 token vào, coi là gian và thay bằng 145.500.
+func multipartFiles(body []byte) [][]byte {
+	eol := bytes.Index(body, []byte("\r\n"))
+	if !bytes.HasPrefix(body, []byte("--")) || eol < 3 || eol > 200 ||
+		!bytes.HasPrefix(body[eol+2:], []byte("Content-Disposition: form-data")) {
+		return nil
+	}
+	delim := append([]byte("\r\n"), body[:eol]...)
+	var out [][]byte
+	rest := body[eol+2:]
+	for {
+		end := bytes.Index(rest, delim)
+		if end < 0 {
+			return out
+		}
+		part := rest[:end]
+		if h := bytes.Index(part, []byte("\r\n\r\n")); h >= 0 &&
+			bytes.Contains(bytes.ToLower(part[:h]), []byte("filename=")) {
+			out = append(out, part[h+4:])
+		}
+		rest = rest[end+len(delim):]
+		if bytes.HasPrefix(rest, []byte("--")) {
+			return out
+		}
+		rest = bytes.TrimPrefix(rest, []byte("\r\n"))
 	}
 }
 
