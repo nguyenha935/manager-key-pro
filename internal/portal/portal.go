@@ -220,6 +220,7 @@ func (s *Server) routes() *http.ServeMux {
 	// người vận hành. Tuyến cũ trả logRow THÔ (không qua restrictLogs) cùng
 	// các dòng chốt có cả provider và hệ số giá, và giao diện chưa từng gọi
 	// nó - một cửa mở mà không ai dùng.
+	mux.HandleFunc("GET /me/stats", s.meStats)
 	mux.HandleFunc("GET /me/usage", s.meUsage)
 	mux.HandleFunc("GET /me/packages", s.mePackages)
 	mux.HandleFunc("GET /me/orders", s.meOrders)

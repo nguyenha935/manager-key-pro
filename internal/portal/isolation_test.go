@@ -128,10 +128,14 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 	if balance, _ := wallet["balance"].(float64); balance != 0 {
 		t.Fatalf("ví của A báo số dư %v, mà tiền đó là của B", balance)
 	}
-	_, dùng := h.call(clientA, "GET", "/me/usage", nil, nil)
-	totals, _ := dùng["totals"].(map[string]any)
-	if requests, _ := totals["requests"].(float64); requests != 0 {
-		t.Fatalf("thống kê của A đếm %v lượt gọi của người khác", requests)
+	// Hai tuyến thống kê, hai câu hỏi: /me/stats vẽ biểu đồ trang chủ, /me/usage
+	// vẽ khối Hạn mức đã dùng của trang Key. Cả hai phải đếm 0 cho A.
+	for _, tuyến := range []string{"/me/stats", "/me/usage"} {
+		_, tk := h.call(clientA, "GET", tuyến, nil, nil)
+		totals, _ := tk["totals"].(map[string]any)
+		if requests, _ := totals["requests"].(float64); requests != 0 {
+			t.Fatalf("%s của A đếm %v lượt gọi của người khác", tuyến, requests)
+		}
 	}
 
 	// Tổng của A cũng phải là 0: một con số tổng đếm cả request của người khác
