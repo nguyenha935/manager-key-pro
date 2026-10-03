@@ -2218,15 +2218,17 @@ if (!USER_THU || !PASS_THU) {
       coModel: the.filter(e => /model/i.test((e.querySelector('.gh') || {}).innerText || '')).length,
       coDongHanMuc: the.filter(e => e.querySelector('.goi .meter')).length,
       coGoiThat: (myKeys || []).filter(k => (k.plans || []).length).length,
-      khoiDung: !!document.querySelector('#home-usage .ua'),
-      bieuDoCu: !!document.querySelector('.chart-card'),
+      khoiDung: !!document.querySelector('#page .ua'),
+      soBieuDoCu: document.querySelectorAll('#page .chart-card').length,
     };
   });
   console.log('    trang chủ:', JSON.stringify(nha));
   ok('trang chủ: mỗi key một thẻ, thẻ nào cũng có gói và giới hạn model',
      nha.soThe === nha.soKey && nha.soThe > 0 && nha.coGoi === nha.soThe && nha.coModel === nha.soThe, JSON.stringify(nha));
   ok('trang chủ: key có gói thì thẻ có thanh hạn mức', nha.coDongHanMuc === nha.coGoiThat, JSON.stringify(nha));
-  ok('trang chủ: biểu đồ là khối Hạn mức đã dùng, không còn hai biểu đồ cũ', nha.khoiDung && !nha.bieuDoCu, JSON.stringify(nha));
+  /* Cậu chốt 2026-10-03: trang chủ GIỮ hai biểu đồ cũ (Token theo thời gian,
+   * Request). Khối Hạn mức đã dùng chỉ ở trang kiểm tra key và trang Key. */
+  ok('trang chủ: giữ hai biểu đồ cũ, không có khối Hạn mức đã dùng', nha.soBieuDoCu === 2 && !nha.khoiDung, JSON.stringify(nha));
 
   const kTong = await p3.evaluate(() => (myKeys[0] || {}).id || '');
   if (kTong) {

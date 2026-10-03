@@ -747,6 +747,7 @@ async function doRegister(){
 }
 
 /* ===== Bảng điều khiển ===== */
+let statRange = '24h';
 let homeKey = '';
 let homeOutcome = '';
 /* MỖI BẢNG LOG MỘT SỐ TRANG RIÊNG: bảng ở Bảng điều khiển và bảng ở tab Log của
@@ -768,6 +769,7 @@ function pager(trang, tong, coTrang, goiDoi){
 }
 function homeLogPage(d){ homePage = Math.max(1, homePage + d); veLaiHomeLog(); }
 function keyLogPageGo(d){ keyLogPage = Math.max(1, keyLogPage + d); veLaiKeyLog(); }
+function homeRange(r){ statRange = r; route(); }
 /* dongChinh chọn dòng hạn mức nói nhiều nhất về một key: trong gói đang phục
  * vụ (không có thì gói đầu), dòng đang chặn, nếu không thì dòng đã dùng nhiều
  * nhất. Dòng không giới hạn đứng sau mọi dòng có trần. */
@@ -804,8 +806,9 @@ function keyCard(k){
     + '<div class="row-actions">'+btn('Chi tiết', 'sm', '', 'go(\'key\',\''+k.id+'\')')+ibtn('copy', 'revealKey(\''+k.id+'\')', 'sm', 'Sao chép key')+'</div>'
     + '<div class="gh">'+gh.join('')+'</div></div>';
 }
-/* Câu hỏi của khối Hạn mức đã dùng: mọi key của tài khoản, hoặc một key. */
-const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+(keyID ? '&key_id='+encodeURIComponent(keyID) : '');
+/* Câu hỏi của khối Hạn mức đã dùng trên trang Key. Trang chủ KHÔNG dùng khối
+ * này: Cậu chốt 2026-10-03 trang chủ giữ hai biểu đồ cũ từ /me/stats. */
+const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID);
 function napLaiKhoiDung(hostID, keyID){
   dungNguon = async () => {
     const host = document.getElementById(hostID);
@@ -842,24 +845,26 @@ async function loadMoreKeys(){
   route();
 }
 async function renderHome(){
-  /* Biểu đồ là khối Hạn mức đã dùng cho MỌI key của tài khoản: cùng khối,
-   * cùng hàm Go với trang kiểm tra key và trang Key. Bản trước vẽ hai biểu đồ
-   * riêng từ /me/stats, một nguồn số thứ hai cho cùng câu hỏi. */
-  const [dung, keys, logs] = await Promise.all([get(dungQuery('')), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
+  /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (Cậu chốt 2026-10-03). Khối
+   * Hạn mức đã dùng chỉ có ở trang kiểm tra key và trang Key chi tiết. */
+  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
   myKeys = keys.keys || [];
   myKeysNext = keys.next_cursor || null;
   _allowed = logs.columns || [];
-  napLaiKhoiDung('home-usage', '');
+  const t = stats.totals || {};
+  const pts = stats.points || [];
+  const labels = pts.map(x => { const d = new Date(x.at); return stats.bucket_ms >= 86400000 ? pad2(d.getDate())+'/'+pad2(d.getMonth()+1) : pad2(d.getHours())+':'+pad2(d.getMinutes()); });
   const active = myKeys.filter(k => k.state === 'Đang dùng').length;
   liveRows('home-rows', async () => logTable((await get('/me/logs?'+homeLogQuery())).logs || [], _allowed, {empty:'Chưa có request nào'}));
-  return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
+  return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
+    + '<div class="chart-grid" style="margin-top:0"><section class="chart-card"><header><div><h3>Token theo thời gian</h3><p>Mọi key của bạn.</p></div>'+seg([['24h','24 giờ'],['7d','7 ngày'],['30d','30 ngày']], statRange, 'homeRange')+'</header>'+stackedBars([pts.map(x => x.total_tokens)], ['var(--c-input)'], 200, 620, labels)+legend([['var(--c-input)','Tổng token']])+'</section>'
+    + '<section class="chart-card"><header><div><h3>Request</h3><p>Thành công, stream canceled và lỗi.</p></div></header>'+stackedBars([pts.map(x => Math.max(0, Number(x.requests)-Number(x.failed)-Number(x.canceled||0))), pts.map(x => Number(x.canceled||0)), pts.map(x => x.failed)], ['var(--ink)','var(--warn)','var(--bad)'], 200, 320, labels)+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'</section></div>'
     + sectionHead('Key của tôi', fmtInt(myKeys.length)+(myKeysNext ? ' key đã tải' : ' key'), '', btn('Mua gói', 'sm', 'plus', 'go(\'shop\')'))
     + '<div style="display:grid;gap:10px">'+(myKeys.map(keyCard).join('') || '<div class="empty">Bạn chưa có key nào. Mua gói để nhận key.</div>')+'</div>'
     /* Nút này chỉ hiện khi máy chủ còn trang. Ô chọn key ở khối log dưới đây
      * dựng từ chính danh sách đã tải, nên câu nhắc nói rõ điều đó thay vì để
      * người dùng tưởng một key của mình đã biến mất. */
     + (myKeysNext ? '<div style="margin-top:10px">'+btn('Tải thêm key', 'sm', '', 'loadMoreKeys()')+'<span class="muted" style="font-size:12px;margin-left:8px">Ô chọn key bên dưới chỉ có '+fmtInt(myKeys.length)+' key đã tải.</span></div>' : '')
-    + '<div id="home-usage">'+khoiLuongDung(dung)+'</div>'
     + sectionHead('Request gần nhất', fmtInt(Number(logs.total||0))+' dòng', '', sel('hf-key', [['','Mọi key']].concat(myKeys.map(k => [k.id, k.name||k.masked])), homeKey, 'onchange="homeKey=this.value;homePage=1;route()"') + sel('hf-outcome', [['','Mọi kết quả'],['ok','Thành công'],['canceled','Stream canceled'],['failed','Thất bại']], homeOutcome, 'onchange="homeOutcome=this.value;homePage=1;route()"') + btn('Cột', 'sm', 'cols', 'openColMenu(this,_allowed)') + logLiveBtn())
     + liveHost('home-rows', logTable(logs.logs||[], _allowed, {empty:'Chưa có request nào'}))
     + '<div id="home-pager">'+pager(homePage, Number(logs.total||0), CO_TRANG, 'homeLogPage')+'</div>';
