@@ -890,7 +890,15 @@ if (!keyDeThu) {
  *
  * Và trước đó nó còn không vẽ nổi một thanh nào: renderKeyPage không nạp
  * /quota, nên _quotaRows rỗng và ô luôn rơi xuống nhánh chữ dự phòng. Chốt này
- * canh cả hai điều, vì một hàm vẽ đúng mà dữ liệu không tới thì vẫn là ô sai. */
+ * canh cả hai điều, vì một hàm vẽ đúng mà dữ liệu không tới thì vẫn là ô sai.
+ *
+ * KEY ĐƯỢC SOI LÀ KEY MỚI NHẤT CỦA BẢN SAO, nên cảnh này phải tự dựng điều nó
+ * cần chứ không được đoán dữ liệu hôm ấy. Bản trước ngầm coi key ấy chưa gán
+ * gì: bấm ô gạt để bật, rồi đọc HÀNG ĐẦU của bảng. Ngày 2026-10-03 key mới
+ * nhất đã gán sẵn một credential, nên cú bấm TẮT khối gán, và hàng đầu là
+ * credential cũ chứ không phải cái vừa chọn. Bể duy nhất của credential cũ
+ * làm mới mỗi phút nên ô nói "Hạn mức đã quá mốc làm mới", trong khi hàng của
+ * credential vừa chọn vẽ đúng một thanh: ba dòng đỏ mà giao diện không hỏng. */
 const thanhHanMuc = await page.evaluate(async () => {
   const r = await apiGet('/keys');
   const id = ((r.keys || [])[0] || {}).id;
@@ -902,9 +910,16 @@ const thanhHanMuc = await page.evaluate(async () => {
   await new Promise(r => setTimeout(r, 2000));
   // Dữ liệu hạn mức PHẢI tới được trang này.
   const soBanChup = (typeof _quotaRows === 'undefined' ? [] : _quotaRows).length;
-  const s = document.querySelector('label.t .toggle span');
-  if (s) s.click();
-  await new Promise(r => setTimeout(r, 1600));
+  /* BẬT khối gán, không BẤM ô gạt. Ô ấy là công tắc hai chiều: với key đã gán
+   * sẵn, một cú bấm là TẮT, và chữ đọc từ một khối đang ẩn không có dấu xuống
+   * dòng nên phép đếm dòng bên dưới mù. */
+  const soGanSan = _bindDraft ? _bindDraft.list.length : 0;
+  const gạt = document.getElementById('bd-bound');
+  if (gạt && !gạt.checked) {
+    const s = document.querySelector('label.t .toggle span');
+    if (s) s.click();
+    await new Promise(r => setTimeout(r, 1600));
+  }
   /* Ưu tiên credential NHIỀU bể nhất, vì đó là ca đã sinh ra đống chữ.
    *
    * ĐẾM BỂ SỐNG, không đếm mọi bản chụp. quotaThanhDuyNhat chỉ liệt kê bể
@@ -917,35 +932,51 @@ const thanhHanMuc = await page.evaluate(async () => {
   const cre = (_cpaAuths || []).map(a => [a, bểSống(quotaOf(a.id))])
     .sort((x, y) => y[1] - x[1])[0];
   if (!cre || !cre[1]) return { boQua: 'không credential nào có bản chụp hạn mức', soBanChup };
-  const o = [...document.querySelectorAll('#bd-picker input[type=checkbox]')]
-    .find(i => i.value === cre[0].id || String(i.value).endsWith(cre[0].id));
-  if (!o) return { boQua: 'không thấy ô tick cho ' + cre[0].id, soBanChup };
-  o.click();
-  const g = [...document.querySelectorAll('button')].find(e => /Gán các credential/i.test(e.innerText));
-  if (g) g.click();
-  await new Promise(r => setTimeout(r, 1800));
+  /* Đọc hàng CỦA credential vừa chọn, tìm theo credential chứ không theo vị
+   * trí: key đã gán sẵn thì hàng đầu là của credential khác. Credential đã gán
+   * sẵn thì không còn ô tick, vì hàng của nó đã có trong bảng.
+   *
+   * Từ đây trở xuống, không làm được là HỎNG chứ không phải bỏ qua: credential
+   * đã có trong danh mục CPA, nên thiếu ô tick hay thiếu hàng là trang hỏng. */
+  const hàngCủa = () => _bindDraft.list.findIndex(b => (authOf(b.account_ref) || {}).id === cre[0].id);
+  if (hàngCủa() < 0) {
+    const o = [...document.querySelectorAll('#bd-picker input[type=checkbox]')]
+      .find(i => i.value === cre[0].id || String(i.value).endsWith(cre[0].id));
+    if (!o) return { hỏng: 'không thấy ô tick cho credential vừa chọn', soBanChup };
+    o.click();
+    const g = [...document.querySelectorAll('button')].find(e => /Gán các credential/i.test(e.innerText));
+    if (g) g.click();
+    await new Promise(r => setTimeout(r, 1800));
+  }
+  const vt = hàngCủa();
   const ths = [...document.querySelectorAll('#bd-table th')].map(x => x.innerText.trim());
   const i = ths.findIndex(x => /hạn mức còn lại/i.test(x));
-  const tr = document.querySelector('#bd-table tbody tr');
-  if (!tr || i < 0) return { boQua: 'không dựng được hàng gán', ths, soBanChup };
+  const tr = document.querySelectorAll('#bd-table tbody tr')[vt];
+  if (!tr || i < 0) return { hỏng: 'không dựng được hàng gán', ths, vt, soBanChup };
   const td = tr.children[i];
   return {
-    soBanChup, soBe: cre[1],
+    soBanChup, soBe: cre[1], vt, soGanSan,
+    hiện: td.getClientRects().length > 0,
     chu: td.innerText.trim(),
     soDong: td.innerText.split('\n').filter(Boolean).length,
     soThanh: td.querySelectorAll('.meter').length,
     title: (td.querySelector('[title]') || {}).title || '',
   };
 });
-if (thanhHanMuc.boQua) {
+if (thanhHanMuc.hỏng) {
+  ok('gán được credential vừa chọn vào bảng của key', false, thanhHanMuc.hỏng);
+} else if (thanhHanMuc.boQua) {
   console.log('    bỏ qua chốt thanh hạn mức:', thanhHanMuc.boQua,
               '· bản chụp tới trang key:', thanhHanMuc.soBanChup);
   ok('dữ liệu hạn mức tới được trang chi tiết key', (thanhHanMuc.soBanChup || 0) > 0,
      'renderKeyPage không nạp /quota nên ô luôn rơi xuống chữ dự phòng');
 } else {
   console.log('    ô hạn mức:', JSON.stringify(thanhHanMuc.chu),
-              '· bể:', thanhHanMuc.soBe, '· title:', JSON.stringify(thanhHanMuc.title));
+              '· bể:', thanhHanMuc.soBe, '· title:', JSON.stringify(thanhHanMuc.title),
+              '· key gán sẵn:', thanhHanMuc.soGanSan, '· hàng đọc:', thanhHanMuc.vt + 1);
   ok('dữ liệu hạn mức tới được trang chi tiết key', thanhHanMuc.soBanChup > 0);
+  ok('khối gán credential đang HIỆN lúc đo ô hạn mức', thanhHanMuc.hiện,
+     'chữ của khối ẩn không có dòng nào để đếm');
   ok('ô hạn mức có ĐÚNG một thanh', thanhHanMuc.soThanh === 1,
      'có ' + thanhHanMuc.soThanh + ' thanh');
   ok('ô hạn mức chỉ một dòng chữ, không bày ra nhiều dòng', thanhHanMuc.soDong === 1,
@@ -965,7 +996,7 @@ if (thanhHanMuc.boQua) {
 // điều khiển vào ô trần của bảng này; comment của chính nó ghi hậu quả đo được:
 // năm điều khiển nằm ở sáu mức dọc, ô cao 141 px. Tầng gói đi lại đúng vết ấy.
 // Nay cả hai dùng một modal, nên hai bảng chỉ mang chữ.
-if (!thanhHanMuc.boQua) {
+if (!thanhHanMuc.boQua && !thanhHanMuc.hỏng) {
   const thsKey = await page.evaluate(() =>
     [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim()));
   ok('bảng gán credential của key có cột Trần, cùng tên với bảng gói',
@@ -984,7 +1015,7 @@ if (!thanhHanMuc.boQua) {
 
   /* Nút Sửa trần phải mở ĐÚNG modal dùng chung, ở chế độ key: có Kiểu trần, và
    * KHÔNG có phạm vi — phạm vi là khái niệm của gói, không của key. */
-  await page.evaluate(() => bindEditCap(0));
+  await page.evaluate(vt => bindEditCap(vt), thanhHanMuc.vt);
   await page.waitForTimeout(700);
   const môKey = await page.evaluate(() => ({
     tầng: document.querySelectorAll('.overlay').length,
@@ -1002,21 +1033,34 @@ if (!thanhHanMuc.boQua) {
      môKey.cóPhạmVi === false);
 
   /* Lưu một trần tay rồi đọc lại nhãn trên hàng: bảng phải nói đúng thứ vừa
-   * cài, nếu không người vận hành không có cách nào biết mình đã cài gì. */
-  const nhãnKey = await page.evaluate(() => {
+   * cài, nếu không người vận hành không có cách nào biết mình đã cài gì.
+   *
+   * Đặt ĐỦ mọi ô, và đặt đại lượng KHÁC đại lượng hàng đang mang. Modal mở
+   * bằng giá trị cũ của hàng, nên ô nào để nguyên là phép kiểm đang đọc dữ
+   * liệu của bản sao chứ không đọc modal: ngày 2026-10-03 hàng bị sửa mang sẵn
+   * trần credit, nhãn ra "7000 credit" và phép kiểm đòi chữ token đỏ dù modal
+   * đúng. Đổi đại lượng thì modal nào đánh rơi trường ấy lộ ra ngay. Nhãn đọc
+   * sau khi bỏ nút Sửa trần nằm cùng ô, nên so được trọn câu. */
+  const nhãnKey = await page.evaluate(vt => {
+    const cũ = _bindDraft.list[vt].cap_dimension || 'token';
+    const dim = cũ === 'request' ? 'token' : 'request';
     document.getElementById('tm-kind').value = 'manual';
     tmKindChanged();
+    document.getElementById('tm-dim').value = dim;
     document.getElementById('tm-amt').value = '7000';
     document.getElementById('tm-period').value = '24';
     tmSave();
     const ths = [...document.querySelectorAll('#bd-table th')].map(x => x.textContent.trim());
     const i = ths.indexOf('Trần');
-    const tr = document.querySelector('#bd-table tbody tr');
-    return tr && i >= 0 ? tr.children[i].textContent.trim() : '(không đọc được)';
-  });
+    const tr = document.querySelectorAll('#bd-table tbody tr')[vt];
+    if (!tr || i < 0) return { muốn: '7000 ' + dim + ' / 1 ngày', cũ, chu: '(không đọc được)' };
+    const ô = tr.children[i].cloneNode(true);
+    ô.querySelectorAll('button').forEach(e => e.remove());
+    return { muốn: '7000 ' + dim + ' / 1 ngày', cũ, chu: ô.textContent.replace(/\s+/g, ' ').trim() };
+  }, thanhHanMuc.vt);
   await page.waitForTimeout(500);
   ok('bảng key hiện đúng trần vừa cài trong modal',
-     /7/.test(nhãnKey) && /token/i.test(nhãnKey), JSON.stringify(nhãnKey));
+     nhãnKey.chu === nhãnKey.muốn, JSON.stringify(nhãnKey));
   await page.screenshot({ path: `${OUT}/09b-key-tran-modal.png` });
 }
 
