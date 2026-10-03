@@ -74,3 +74,39 @@ func TestDemBaTrangThai(t *testing.T) {
 		t.Fatalf("tổng %+v, muốn 5 request, 2 stream canceled, 1 lỗi", tot)
 	}
 }
+
+// TestMotKeyChiDemCuaKeyAy: hỏi bằng cả mã người lẫn mã key (trang Key của
+// cổng người dùng) thì mốc tự chọn và con số "toàn thời gian" là của KEY ẤY.
+// Bản trước lấy user_id trước: key ít dùng nhận mốc 1 giờ trống trơn vì key
+// khác của cùng người vừa chạy, và nhận tổng của cả tài khoản.
+func TestMotKeyChiDemCuaKeyAy(t *testing.T) {
+	db := newUsageDB(t)
+	now := store.Now()
+	chèn := func(id, key string, at int64) {
+		t.Helper()
+		if _, err := db.SQL().Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, model_requested, model_resolved,
+				started_at, finalized_at, outcome)
+			VALUES (?, ?, 'u1', 'm', 'm', ?, ?, 'ok')`, id, key, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Key ít dùng: một lượt cách đây ba ngày. Key bận: ba lượt vừa xong.
+	chèn("cu", "it-dung", now-3*24*3600_000)
+	for i := 0; i < 3; i++ {
+		chèn(fmt.Sprint("moi", i), "ban", now-int64(i)*1000)
+	}
+	out, err := Report(db, Input{UserID: "u1", KeyID: "it-dung"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["all_time"] != int64(1) {
+		t.Errorf("toàn thời gian = %v, muốn 1 (chỉ key ít dùng)", out["all_time"])
+	}
+	if out["range"] != "7d" {
+		t.Errorf("mốc tự chọn = %v, muốn 7d (mốc hẹp nhất phủ lượt ba ngày trước)", out["range"])
+	}
+	if tổng, _ := out["totals"].(Totals); tổng.Requests != 1 {
+		t.Errorf("tổng lượt gọi = %d, muốn 1", tổng.Requests)
+	}
+}

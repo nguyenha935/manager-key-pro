@@ -128,8 +128,8 @@ func TestNguoiDungAKhongDocDuocDuLieuCuaB(t *testing.T) {
 	if balance, _ := wallet["balance"].(float64); balance != 0 {
 		t.Fatalf("ví của A báo số dư %v, mà tiền đó là của B", balance)
 	}
-	_, stats := h.call(clientA, "GET", "/me/stats", nil, nil)
-	totals, _ := stats["totals"].(map[string]any)
+	_, dùng := h.call(clientA, "GET", "/me/usage", nil, nil)
+	totals, _ := dùng["totals"].(map[string]any)
 	if requests, _ := totals["requests"].(float64); requests != 0 {
 		t.Fatalf("thống kê của A đếm %v lượt gọi của người khác", requests)
 	}

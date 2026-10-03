@@ -304,110 +304,6 @@ func restrictLogs(list []logRow, columns []string) []map[string]any {
 	return out
 }
 
-// ---------------------------------------------------------------- thống kê
-
-// Ba khung thời gian của biểu đồ nhỏ, cùng bề rộng cột của từng khung.
-//
-// Cột rộng theo khung chứ không cố định: 30 ngày chia theo giờ là 720 điểm
-// trên một biểu đồ rộng vài trăm điểm ảnh, tức là vẽ ra thứ không ai đọc được
-// và bắt trình duyệt dựng 720 phần tử để làm việc đó.
-const (
-	hourMs = int64(60 * 60 * 1000)
-	dayMs  = 24 * hourMs
-)
-
-func rangeOf(name string) (span, bucket int64) {
-	switch name {
-	case "7d":
-		return 7 * dayMs, dayMs
-	case "30d":
-		return 30 * dayMs, dayMs
-	default:
-		return dayMs, hourMs
-	}
-}
-
-func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
-	who, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	name := strings.TrimSpace(r.URL.Query().Get("range"))
-	span, bucket := rangeOf(name)
-	to := store.Now()
-	from := to - span
-
-	var totals struct {
-		Requests     int64 `json:"requests"`
-		OK           int64 `json:"ok"`
-		Failed       int64 `json:"failed"`
-		Canceled     int64 `json:"canceled"`
-		TotalTokens  int64 `json:"total_tokens"`
-		ChargedMicro int64 `json:"charged_micro"`
-	}
-	// Một câu duy nhất, đọc từ request_view: tiền của một request chỉ có một
-	// nguồn, và khung nhìn đó là chỗ duy nhất cộng nó.
-	if errRow := s.db.SQL().QueryRow(`
-		SELECT COUNT(*),
-		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(total_tokens), 0),
-		       COALESCE(SUM(charged_micro), 0)
-		  FROM request_view
-		 WHERE user_id = ? AND started_at BETWEEN ? AND ?`,
-		who.User.ID, from, to).Scan(&totals.Requests, &totals.OK, &totals.Failed,
-		&totals.Canceled, &totals.TotalTokens, &totals.ChargedMicro); errRow != nil {
-		fail(w, fmt.Errorf("đọc thống kê: %w", errRow))
-		return
-	}
-
-	rows, errQuery := s.db.SQL().Query(`
-		SELECT (started_at / ?) * ? AS slot,
-		       COUNT(*),
-		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(total_tokens), 0),
-		       COALESCE(SUM(charged_micro), 0)
-		  FROM request_view
-		 WHERE user_id = ? AND started_at BETWEEN ? AND ?
-		 GROUP BY slot
-		 ORDER BY slot`, bucket, bucket, who.User.ID, from, to)
-	if errQuery != nil {
-		fail(w, fmt.Errorf("đọc chuỗi thống kê: %w", errQuery))
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	type point struct {
-		At           int64 `json:"at"`
-		Requests     int64 `json:"requests"`
-		Failed       int64 `json:"failed"`
-		Canceled     int64 `json:"canceled"`
-		TotalTokens  int64 `json:"total_tokens"`
-		ChargedMicro int64 `json:"charged_micro"`
-	}
-	points := make([]point, 0, 32)
-	for rows.Next() {
-		var p point
-		if errScan := rows.Scan(&p.At, &p.Requests, &p.Failed, &p.Canceled, &p.TotalTokens,
-			&p.ChargedMicro); errScan != nil {
-			fail(w, fmt.Errorf("đọc điểm thống kê: %w", errScan))
-			return
-		}
-		points = append(points, p)
-	}
-	if errRows := rows.Err(); errRows != nil {
-		fail(w, fmt.Errorf("duyệt chuỗi thống kê: %w", errRows))
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"from": from, "to": to, "bucket_ms": bucket,
-		"totals": totals, "points": points,
-	})
-}
-
 // ------------------------------------------------------ kiểm key công khai
 
 // keyFromRequest đọc chuỗi key khách đưa và tra hàng key của nó.
@@ -459,7 +355,12 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, errDung)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	gắn, errGắn := soCredentialGắn(s.db, []string{key.ID})
+	if errGắn != nil {
+		fail(w, errGắn)
+		return
+	}
+	out := map[string]any{
 		"masked":     key.Masked(),
 		"name":       key.Name,
 		"status":     key.Status,
@@ -468,7 +369,16 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		"view":       view,
 		"stats":      stats,
 		"usage":      dung,
-	})
+		// Người cầm chuỗi key KHÔNG phải chủ key: danh sách IP chỉ đếm.
+		"info": dựngThôngTinKey(key, gắn[key.ID], false),
+	}
+	// Người đang đăng nhập dán đúng key của mình thì trang mời mở thẳng trang
+	// quản lý key đó. Mã key chỉ đi ra khi phiên là của CHỦ key; phiên hỏng hay
+	// của người khác thì lượt kiểm vẫn trả như với khách.
+	if who, errWho := s.phiênCủa(r); errWho == nil && who.User.ID == key.UserID {
+		out["own_key_id"] = key.ID
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // nhómChoPhép là danh sách nhóm mở cho người dùng: CHỈ theo model.

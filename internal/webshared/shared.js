@@ -134,7 +134,53 @@
       + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '
         + esc(p.blocked_by) + (p.reopens_at ? ' · Đặt lại ' + fmtShortDate(p.reopens_at) : '')
         + '</p>' : '')
+      // Gate model của gói: request do gói này trả tiền phải khớp danh sách ấy,
+      // ngoài danh sách của key. Rỗng là gói không giới hạn model.
+      + (p.models && p.models.length ? '<p class="goi-model"><span class="muted">Model của gói</span>'
+        + chipList(p.models) + '</p>' : '')
       + dong + '</div></article>';
+  }
+
+  // ===== Thẻ thông tin key =====
+  //
+  // MỘT hàm vẽ cho mọi chỗ hiện điều khoản của key: trang kiểm tra key và tab
+  // Tổng quan của trang Key. Số liệu tới từ MỘT hàm dựng bên Go
+  // (dựngThôngTinKey), nên hai màn hình không thể nói hai điều khác nhau.
+  //
+  // Danh sách IP chỉ có khi người hỏi là chủ key (máy chủ quyết, không phải
+  // trang): người cầm một chuỗi key bị lộ chỉ thấy con số.
+  function chipList(list) {
+    return '<span class="kchips">' + (list || []).map(function (x) {
+      return '<code class="kchip">' + esc(x) + '</code>';
+    }).join('') + '</span>';
+  }
+
+  function thongTinKey(i) {
+    i = i || {};
+    var models = i.models || [], ips = i.ips || [], nha = i.providers || [];
+    var o = function (nhan, giaTri, rong) {
+      return '<div' + (rong ? ' class="rong"' : '') + '><dt>' + nhan + '</dt><dd>' + giaTri + '</dd></div>';
+    };
+    var hetHan = Number(i.expires_at) > 0 && Date.now() >= Number(i.expires_at);
+    var nhaText = nha.length ? nha.map(function (n) {
+      return '<div><b>' + esc(n.provider) + '</b> <span class="muted">· '
+        + (n.whole_provider ? 'Cả nhà cung cấp' : fmtInt(n.count) + ' credential') + '</span></div>';
+    }).join('') : 'Mọi nhà cung cấp';
+    var ipText = !Number(i.ip_count) ? 'Mọi IP'
+      : ips.length ? chipList(ips) : fmtInt(i.ip_count) + ' mục, chỉ chủ key xem được';
+    return '<section class="card kinfo"><div class="card-head"><div><h3>Thông tin key</h3>'
+      + '<p>Điều khoản người vận hành đặt cho key này.</p></div></div><dl class="kinfo-grid">'
+      + o('Hạn dùng', fmtDay(i.expires_at) + (hetHan ? ' ' + pill('Đã hết hạn', 'bad') : ''))
+      + o('Tạo lúc', fmtDay(i.created_at))
+      + o('Dùng cuối', i.last_used_at ? fmtAgo(i.last_used_at) : 'Chưa dùng')
+      + o('Giới hạn tốc độ', Number(i.rpm) > 0 ? fmtInt(i.rpm) + ' request/phút' : 'Không giới hạn')
+      + o('Hết gói thì trừ ví', i.overflow_to_wallet ? 'Bật' : 'Tắt')
+      + (Number(i.bound_credentials) > 0
+        ? o('Credential gán cố định', fmtInt(i.bound_credentials) + ' credential') : '')
+      + o('Model được phép', models.length ? chipList(models) : 'Mọi model', models.length > 3)
+      + o('Nhà cung cấp', nhaText)
+      + o('IP được phép', ipText, ips.length > 3)
+      + '</dl></section>';
   }
 
   // BẢNG NHÃN CỦA CÁC KHOÁ MÁY.
@@ -608,6 +654,7 @@
     modelChain: modelChain,
     dongHanMuc: dongHanMuc,
     theGoi: theGoi,
+    thongTinKey: thongTinKey,
     NHAN_DON_VI: NHAN_DON_VI,
     nhanDonVi: nhanDonVi,
     NHAN_VAI_TRO: NHAN_VAI_TRO,

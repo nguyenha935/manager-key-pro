@@ -25,34 +25,57 @@ type caller struct {
 // caller.User.ID chứ không theo một mã lấy từ thân yêu cầu. Đó là toàn bộ cơ
 // chế ngăn người dùng A đọc dữ liệu của người dùng B.
 func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (caller, bool) {
+	who, err := s.phiênCủa(r)
+	switch {
+	case err == nil:
+		return who, true
+	case errors.Is(err, errChưaĐăngNhập):
+		writeErr(w, http.StatusUnauthorized, "chưa đăng nhập")
+	case errors.Is(err, errPhiênHết):
+		s.clearSessionCookie(w)
+		writeErr(w, http.StatusUnauthorized, "phiên đã hết hạn, đăng nhập lại")
+	case errors.Is(err, errTàiKhoảnKhoá):
+		writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá hoặc chờ duyệt")
+	default:
+		fail(w, err)
+	}
+	return caller{}, false
+}
+
+var (
+	errChưaĐăngNhập = errors.New("chưa đăng nhập")
+	errPhiênHết     = errors.New("phiên đã hết hạn")
+	errTàiKhoảnKhoá = errors.New("tài khoản đang bị khoá hoặc chờ duyệt")
+)
+
+// phiênCủa đọc chủ phiên của request mà KHÔNG viết gì ra câu trả lời.
+//
+// requireUser là lớp vỏ của nó cho các tuyến /me/*. Tuyến kiểm key công khai
+// gọi thẳng hàm này: ở đó phiên là TUỲ CHỌN, chỉ để nói "key vừa dán là key của
+// bạn", và một phiên hỏng không được biến lượt kiểm key thành lỗi 401.
+func (s *Server) phiênCủa(r *http.Request) (caller, error) {
 	cookie, errCookie := r.Cookie(sessionCookie)
 	if errCookie != nil || cookie.Value == "" {
-		writeErr(w, http.StatusUnauthorized, "chưa đăng nhập")
-		return caller{}, false
+		return caller{}, errChưaĐăngNhập
 	}
 	session, errSession := account.SessionByToken(s.db, cookie.Value)
 	if errSession != nil {
 		if errors.Is(errSession, store.ErrNotFound) {
-			s.clearSessionCookie(w)
-			writeErr(w, http.StatusUnauthorized, "phiên đã hết hạn, đăng nhập lại")
-			return caller{}, false
+			return caller{}, errPhiênHết
 		}
-		fail(w, errSession)
-		return caller{}, false
+		return caller{}, errSession
 	}
 	user, errUser := account.ByID(s.db, session.UserID)
 	if errUser != nil {
-		fail(w, errUser)
-		return caller{}, false
+		return caller{}, errUser
 	}
 	// Trạng thái tài khoản xét ở MỖI request, không xét một lần lúc đăng nhập:
 	// người vận hành khoá một tài khoản đang mở sẵn trình duyệt thì lần bấm kế
 	// tiếp phải dừng lại, chứ không phải chờ cookie hết hạn sau hai tuần.
 	if user.Status != account.StatusActive {
-		writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá hoặc chờ duyệt")
-		return caller{}, false
+		return caller{}, errTàiKhoảnKhoá
 	}
-	return caller{User: user, Session: session}, true
+	return caller{User: user, Session: session}, nil
 }
 
 // setSessionCookie phát cookie phiên.
