@@ -24,6 +24,11 @@ import (
 type keyRow struct {
 	keys.Key
 	Masked string `json:"masked"`
+	// AllowedProviders CHE trường cùng tên của keys.Key: trường nông hơn thắng,
+	// và để rỗng thì omitempty bỏ hẳn nó khỏi thân trả lời. Danh sách thô chứa
+	// mã credential (tên tệp OAuth, có email bên thứ ba); màn hình đọc bản đã
+	// tóm trong thẻ thông tin.
+	AllowedProviders []string `json:"allowed_providers,omitempty"`
 }
 
 func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +59,11 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 		State     string `json:"state"`
 		StateTone string `json:"state_tone"`
 		PlanCount int    `json:"plan_count"`
+		// Thẻ key ở trang chủ hiện gói đang phục vụ và hạn mức còn lại, nên
+		// danh sách mang luôn các gói đã tính sẵn ở ReadViews.
+		ServingPlan string           `json:"serving_plan,omitempty"`
+		Plans       []plans.PlanView `json:"plans"`
+		Info        thôngTinKey      `json:"info"`
 	}
 	// Đường CHỈ ĐỌC cho cả danh sách. Vòng BuildView cũ mở hai giao dịch ghi
 	// mỗi key, trên một trang mà người dùng chỉ xem; lý do đầy đủ ở
@@ -69,14 +79,30 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 		fail(w, errViews)
 		return
 	}
+	ids := make([]string, 0, len(list))
+	for _, k := range list {
+		ids = append(ids, k.ID)
+	}
+	gắn, errGắn := soCredentialGắn(s.db, ids)
+	if errGắn != nil {
+		fail(w, errGắn)
+		return
+	}
 	out := make([]item, 0, len(list))
 	for _, k := range list {
 		view := views[k.ID]
+		gói := view.Plans
+		if gói == nil {
+			gói = []plans.PlanView{}
+		}
 		out = append(out, item{
-			keyRow:    keyRow{Key: k, Masked: k.Masked()},
-			State:     view.State,
-			StateTone: view.StateTone,
-			PlanCount: len(view.Plans),
+			keyRow:      keyRow{Key: k, Masked: k.Masked()},
+			State:       view.State,
+			StateTone:   view.StateTone,
+			PlanCount:   len(view.Plans),
+			ServingPlan: view.ServingPlan,
+			Plans:       gói,
+			Info:        dựngThôngTinKey(k, gắn[k.ID], true),
 		})
 	}
 	kq := map[string]any{"keys": out}
@@ -103,9 +129,15 @@ func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {
 		fail(w, errView)
 		return
 	}
+	gắn, errGắn := soCredentialGắn(s.db, []string{key.ID})
+	if errGắn != nil {
+		fail(w, errGắn)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key":  keyRow{Key: key, Masked: key.Masked()},
 		"view": view,
+		"info": dựngThôngTinKey(key, gắn[key.ID], true),
 	})
 }
 

@@ -6,6 +6,28 @@ const PORTAL = 'http://127.0.0.1:18788/';
 const OUT = '/tmp/mkpdev-shots';
 
 const loi = [];
+
+/* doNav đo thanh điều hướng của cổng người dùng: hàng tab có cuộn DỌC được
+ * không, tab nào nằm ngoài màn hình, và các khối có đè lên nhau không. */
+const doNav = pg => pg.evaluate(() => {
+  const r = e => e ? e.getBoundingClientRect() : null;
+  const t = document.querySelector('.nav-tabs'), on = document.querySelector('.nav-tab.on');
+  const thoat = [...document.querySelectorAll('.nav-health button')].find(b => /Thoát/.test(b.innerText));
+  const rb = r(document.querySelector('.nav .brand')), rt = r(t), rh = r(document.querySelector('.nav-health'));
+  const nhin = e => { const x = r(e); return !!x && x.width > 0 && x.left >= -1 && x.right <= innerWidth + 1; };
+  return {
+    vw: innerWidth,
+    tabs: [...document.querySelectorAll('.nav-tab')].map(e => e.innerText.trim()),
+    ngoaiManHinh: [...document.querySelectorAll('.nav-tab')].filter(e => !nhin(e)).map(e => e.innerText.trim()),
+    cuonDoc: t ? t.scrollHeight - t.clientHeight : -1,
+    tabDangChonThayDuoc: nhin(on),
+    coThoat: !!thoat && thoat.offsetParent !== null && nhin(thoat),
+    // Desktop một hàng: logo, tab, người dùng không được chồng nhau.
+    chong: rb && rt && rh && rt.top < rb.bottom && rb.top < rt.bottom
+      ? Math.max(0, rb.right - rt.left, rt.right - rh.left) : 0,
+    tranTrang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+});
 const ok = (dieu, that, ghi = '') => {
   console.log(`${that ? 'OK  ' : 'SAI '} ${dieu}${ghi ? '  ' + ghi : ''}`);
   if (!that) loi.push(dieu);
@@ -1957,6 +1979,38 @@ if (!KEY_THU) {
      hep.rongThanhDo > 150, hep.rongThanhDo + 'px');
   await p2.screenshot({ path: `${OUT}/08-kiem-tra-key.png`, fullPage: true });
   await p2.setViewportSize({ width: 1280, height: 900 });
+
+  /* THẺ THÔNG TIN KEY trên trang kiểm tra key: Cậu báo trang này thiếu model
+   * được phép và các giới hạn của key. Khách chưa đăng nhập thì không có lời
+   * mời mở trang quản lý key. */
+  const tt = await p2.evaluate(() => ({
+    the: !!document.querySelector('#check-out .kinfo'),
+    muc: [...document.querySelectorAll('#check-out .kinfo dt')].map(e => e.innerText.trim().toLowerCase()),
+    moiMo: /Đây là key của bạn/.test((document.querySelector('#check-out') || {}).innerText || ''),
+  }));
+  ok('trang kiểm tra key có thẻ thông tin key đủ model, tốc độ, IP, nhà cung cấp',
+     tt.the && ['model được phép', 'giới hạn tốc độ', 'ip được phép', 'nhà cung cấp', 'hạn dùng'].every(x => tt.muc.includes(x)), JSON.stringify(tt.muc));
+  ok('khách kiểm key KHÔNG được mời mở trang quản lý key', !tt.moiMo);
+}
+
+/* ===== THANH ĐIỀU HƯỚNG ĐIỆN THOẠI, CHƯA ĐĂNG NHẬP =====
+ *
+ * Cậu báo 2026-10-03: menu Kiểm tra key / Đăng nhập trên điện thoại bị cắt,
+ * vuốt thì cả vùng menu trôi mọi chiều. Đo trước khi sửa ở 390px: vùng tab
+ * 85px cho 199px nội dung, tab Đăng nhập nằm hẳn ngoài màn hình, hàng tab cuộn
+ * dọc được 1px. */
+{
+  const cm = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+  const pm = await cm.newPage();
+  await pm.goto(PORTAL, { waitUntil: 'networkidle' });
+  await pm.waitForTimeout(800);
+  const n = await doNav(pm);
+  console.log('    390px chưa đăng nhập:', JSON.stringify(n));
+  ok('390px chưa đăng nhập: mọi tab nằm trọn trong màn hình', n.tabs.length === 2 && n.ngoaiManHinh.length === 0, JSON.stringify(n.ngoaiManHinh));
+  ok('390px chưa đăng nhập: hàng tab KHÔNG cuộn dọc được', n.cuonDoc === 0, n.cuonDoc + 'px');
+  ok('390px chưa đăng nhập: trang không tràn ngang', n.tranTrang <= 0, n.tranTrang + 'px');
+  await pm.screenshot({ path: `${OUT}/07b-nav-dien-thoai.png` });
+  await cm.close();
 }
 
 // ---------------------------------------------- phần đã đăng nhập
@@ -2145,14 +2199,76 @@ if (!USER_THU || !PASS_THU) {
     await p3.waitForTimeout(1500);
   }
 
+
+  /* ===== TRANG NGƯỜI DÙNG ĐÃ ĐĂNG NHẬP: ĐỦ THÔNG TIN KEY =====
+   *
+   * Cậu báo 2026-10-03: đăng nhập rồi thì không kiểm key được nữa; trang Key
+   * thiếu biểu đồ và giới hạn; danh sách key ở trang chủ không có gói, hạn mức
+   * còn lại hay giới hạn model. */
+  await p3.evaluate(() => go('home'));
+  await p3.waitForTimeout(2500);
+  const nhaDN = await doNav(p3);
+  ok('đã đăng nhập: có tab Kiểm tra key', nhaDN.tabs.includes('Kiểm tra key'), JSON.stringify(nhaDN.tabs));
+  ok('đã đăng nhập, 1400px: logo, tab và người dùng không chồng nhau', nhaDN.chong <= 0, nhaDN.chong + 'px');
+  const nha = await p3.evaluate(() => {
+    const the = [...document.querySelectorAll('.keyitem')];
+    return {
+      soThe: the.length, soKey: (myKeys || []).length,
+      coGoi: the.filter(e => e.querySelector('.goi')).length,
+      coModel: the.filter(e => /model/i.test((e.querySelector('.gh') || {}).innerText || '')).length,
+      coDongHanMuc: the.filter(e => e.querySelector('.goi .meter')).length,
+      coGoiThat: (myKeys || []).filter(k => (k.plans || []).length).length,
+      khoiDung: !!document.querySelector('#home-usage .ua'),
+      bieuDoCu: !!document.querySelector('.chart-card'),
+    };
+  });
+  console.log('    trang chủ:', JSON.stringify(nha));
+  ok('trang chủ: mỗi key một thẻ, thẻ nào cũng có gói và giới hạn model',
+     nha.soThe === nha.soKey && nha.soThe > 0 && nha.coGoi === nha.soThe && nha.coModel === nha.soThe, JSON.stringify(nha));
+  ok('trang chủ: key có gói thì thẻ có thanh hạn mức', nha.coDongHanMuc === nha.coGoiThat, JSON.stringify(nha));
+  ok('trang chủ: biểu đồ là khối Hạn mức đã dùng, không còn hai biểu đồ cũ', nha.khoiDung && !nha.bieuDoCu, JSON.stringify(nha));
+
+  const kTong = await p3.evaluate(() => (myKeys[0] || {}).id || '');
+  if (kTong) {
+    await p3.evaluate(id => { keyTab = 'tongquan'; go('key', id); }, kTong);
+    await p3.waitForFunction(() => !!document.querySelector('#key-usage'), null, {timeout: 15000});
+    await p3.waitForTimeout(800);
+    const tk = await p3.evaluate(() => ({
+      tab: (document.querySelector('.page-tab.on') || {}).innerText || '',
+      the: !!document.querySelector('#page .kinfo'),
+      ip: [...document.querySelectorAll('#page .kinfo dt')].some(e => /IP/i.test(e.innerText)),
+      khoiDung: !!document.querySelector('#key-usage .ua'),
+      goi: document.querySelectorAll('#page .rail-card').length,
+    }));
+    ok('trang Key: tab đầu là Tổng quan, có thẻ thông tin key và khối Hạn mức đã dùng',
+       /Tổng quan/.test(tk.tab) && tk.the && tk.ip && tk.khoiDung, JSON.stringify(tk));
+    await p3.screenshot({ path: `${OUT}/09c-trang-key.png`, fullPage: true });
+  }
+
+  /* Chủ key đăng nhập dán đúng key của mình thì được mời mở trang quản lý. */
+  if (KEY_THU) {
+    await p3.evaluate(() => go('check'));
+    await p3.waitForTimeout(1000);
+    await p3.fill('#check-key', KEY_THU);
+    await p3.evaluate(() => doCheck());
+    await p3.waitForFunction(() => !!document.querySelector('#check-out .keycard, #check-out .note.bad'), null, {timeout: 15000});
+    const moi = await p3.evaluate(() => /Đây là key của bạn/.test((document.querySelector('#check-out') || {}).innerText || ''));
+    ok('đã đăng nhập: kiểm đúng key của mình thì được mời mở trang quản lý key', moi);
+  }
+
   // Sáu view ở màn hẹp.
   await p3.setViewportSize({ width: 430, height: 900 });
-  for (const v of ['home', 'shop', 'wallet', 'ref', 'account']) {
+  for (const v of ['home', 'check', 'shop', 'wallet', 'ref', 'account']) {
     await p3.evaluate(x => go(x), v);
     await p3.waitForTimeout(1500);
     const tran = await p3.evaluate(() =>
       Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
     ok('430px: view ' + v + ' không tràn ngang', tran <= 2, '(tràn ' + tran + 'px)');
+    /* Hàng tab ở màn hẹp: không cuộn dọc, tab đang chọn tự kéo vào màn hình,
+     * và vẫn có nút Thoát (bản trước giấu cả khối người dùng dưới 900px). */
+    const nh = await doNav(p3);
+    ok('430px: view ' + v + ' có nút Thoát, hàng tab không cuộn dọc, tab đang chọn nằm trong màn hình',
+       nh.coThoat && nh.cuonDoc === 0 && nh.tabDangChonThayDuoc, JSON.stringify(nh));
   }
   await p3.setViewportSize({ width: 1400, height: 1000 });
   await p3.evaluate(() => go('home'));

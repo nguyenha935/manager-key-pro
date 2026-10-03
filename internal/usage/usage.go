@@ -75,17 +75,10 @@ func RangeByKey(key string) (Range, bool) {
 // đo được một key có 3.583 request toàn thời gian mà biểu đồ trống trơn, đứng
 // ngay cạnh con số 3.583.
 func AutoRange(db *store.DB, userID, keyID string) (Range, bool) {
-	câu := `SELECT COALESCE(MAX(started_at), 0) FROM requests`
-	var args []any
-	if userID != "" {
-		câu += ` WHERE user_id = ?`
-		args = append(args, userID)
-	} else if keyID != "" {
-		câu += ` WHERE key_id = ?`
-		args = append(args, keyID)
-	}
+	điềuKiện, args := phạmViRequest(userID, keyID)
 	var latest int64
-	if err := db.SQL().QueryRow(câu, args...).Scan(&latest); err != nil || latest <= 0 {
+	if err := db.SQL().QueryRow(`SELECT COALESCE(MAX(started_at), 0) FROM requests`+điềuKiện,
+		args...).Scan(&latest); err != nil || latest <= 0 {
 		return ranges[defaultRangeIndex], false
 	}
 	now := store.Now()
@@ -96,6 +89,31 @@ func AutoRange(db *store.DB, userID, keyID string) (Range, bool) {
 	}
 	// Dữ liệu cũ hơn cả mốc rộng nhất: vẫn mở mốc rộng nhất để nhìn thấy được.
 	return ranges[len(ranges)-1], true
+}
+
+// phạmViRequest dựng mệnh đề WHERE cho câu đếm trên bảng requests theo ĐÚNG
+// phạm vi của người hỏi: có key thì lọc theo key, có người thì lọc theo người,
+// có cả hai thì cả hai.
+//
+// Bản trước chọn user_id TRƯỚC, nên trang Key của cổng người dùng (hỏi bằng cả
+// hai mã) nhận mốc tự chọn và con số "toàn thời gian" của cả tài khoản: đo
+// 2026-10-03, một key 9 dòng log được tự chọn mốc 1 giờ (key không có request
+// nào trong đó) và được nói "Toàn thời gian có 18.373 request".
+func phạmViRequest(userID, keyID string) (string, []any) {
+	var where []string
+	var args []any
+	if userID != "" {
+		where = append(where, "user_id = ?")
+		args = append(args, userID)
+	}
+	if keyID != "" {
+		where = append(where, "key_id = ?")
+		args = append(args, keyID)
+	}
+	if len(where) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(where, " AND "), args
 }
 
 // groups ánh xạ tên nhóm sang BIỂU THỨC trên request_view, kèm nhãn cột. Bảng
@@ -252,18 +270,11 @@ func Report(db *store.DB, in Input) (map[string]any, error) {
 	}
 
 	var allTime, latestAt int64
-	đếm := `SELECT COUNT(1), COALESCE(MAX(started_at), 0) FROM requests`
-	đếmArgs := []any{}
 	// Con số "toàn thời gian" phải chịu ĐÚNG phạm vi của người hỏi: nói với một
 	// người dùng rằng hệ có 7.500 request là trả lời câu hỏi của người khác.
-	if in.UserID != "" {
-		đếm += ` WHERE user_id = ?`
-		đếmArgs = append(đếmArgs, in.UserID)
-	} else if in.KeyID != "" {
-		đếm += ` WHERE key_id = ?`
-		đếmArgs = append(đếmArgs, in.KeyID)
-	}
-	if err := db.SQL().QueryRow(đếm, đếmArgs...).Scan(&allTime, &latestAt); err != nil {
+	điềuKiện, đếmArgs := phạmViRequest(in.UserID, in.KeyID)
+	if err := db.SQL().QueryRow(`SELECT COUNT(1), COALESCE(MAX(started_at), 0) FROM requests`+điềuKiện,
+		đếmArgs...).Scan(&allTime, &latestAt); err != nil {
 		return nil, fmt.Errorf("đếm toàn bộ request: %w", err)
 	}
 

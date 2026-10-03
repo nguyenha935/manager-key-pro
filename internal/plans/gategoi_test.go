@@ -2,6 +2,8 @@ package plans
 
 import (
 	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // TestGanGoiGhiGateVaoGrant canh gate của gói đi vào GRANT chứ không vào hàng
@@ -82,5 +84,37 @@ func TestGanGoiKhongKhaiGateThiDeTrong(t *testing.T) {
 	}
 	if got := decodeModels(models); len(got) != 0 {
 		t.Fatalf("danh sách model = %v, muốn rỗng", got)
+	}
+}
+
+// TestManHinhGoiHienModelCuaGoi: gate model của gói phải tới được màn hình, ở
+// CẢ HAI đường dựng (BuildView cho một key, ReadViews cho danh sách). Trước đợt
+// này gate chỉ nằm trong key_packages và người mua không cách nào biết gói của
+// mình chặn model nào.
+func TestManHinhGoiHienModelCuaGoi(t *testing.T) {
+	db := newTestDB(t)
+	userID := seedKey(t, db, "key-xem-gate")
+	total := int64(1000)
+	if _, err := Attach(db, AttachInput{
+		KeyID: "key-xem-gate", UserID: userID, QuotaMode: ModeLifetime,
+		Lines:     []Line{{Dimension: DimensionToken, TotalAmount: &total}},
+		PkgModels: []string{"claude-opus-5", "gpt-5.6-terra"},
+	}); err != nil {
+		t.Fatalf("gắn gói: %v", err)
+	}
+	facts := KeyFacts{ID: "key-xem-gate", Status: "active", ExpiresAt: -1}
+	now := store.Now()
+	một, errBuild := BuildView(db, facts, now)
+	if errBuild != nil {
+		t.Fatalf("BuildView: %v", errBuild)
+	}
+	nhiều, errRead := ReadViews(db, []KeyFacts{facts}, now)
+	if errRead != nil {
+		t.Fatalf("ReadViews: %v", errRead)
+	}
+	for tên, v := range map[string]View{"BuildView": một, "ReadViews": nhiều["key-xem-gate"]} {
+		if len(v.Plans) != 1 || len(v.Plans[0].Models) != 2 || v.Plans[0].Models[1] != "gpt-5.6-terra" {
+			t.Errorf("%s: model của gói = %+v", tên, v.Plans)
+		}
 	}
 }
