@@ -3428,8 +3428,8 @@ function sysSettings(s, cổng){
    * báo lỗi 2026-10-04 - đủ mọi ô mà không gì nhận /start. */
   const p = (cổng && cổng.portal) || null;
   const tgNoi = !p ? '' : p.telegram_ready
-    ? pill('Đã nối', 'ok') + '<span>Telegram gọi <code>'+esc((p.public_url||'')+'/webhook/telegram-bot')+'</code> với mỗi tin gửi bot. Nút Telegram đang hiện ở trang Đăng nhập, Đăng ký và Tài khoản. Bot này dành riêng cho trang: chương trình nào còn lấy tin của nó bằng getUpdates sẽ bị Telegram từ chối.</span>'
-    : pill('Chưa nối', 'warn') + '<span>'+esc(p.telegram_error||'')+'. Nút Telegram đang ẩn ở trang người dùng.</span>';
+    ? pill('Đã nối', 'ok') + '<span style="flex:1;min-width:240px">Telegram gọi <code>'+esc((p.public_url||'')+'/webhook/telegram-bot')+'</code> với mỗi tin gửi bot. Nút Telegram đang hiện ở trang Đăng nhập, Đăng ký và Tài khoản. Bot này dành riêng cho trang: chương trình nào còn lấy tin của nó bằng getUpdates sẽ bị Telegram từ chối.</span>'
+    : pill('Chưa nối', 'warn') + '<span style="flex:1;min-width:240px">'+esc(p.telegram_error||'')+'. Nút Telegram đang ẩn ở trang người dùng.</span>';
   const row = (id, title, desc, on) => '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">'+title+'</b><p class="sub" style="font-size:12px;margin:2px 0 0">'+desc+'</p></div>'+toggle(id, on)+'</div>';
   return '<div style="max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:14px">'
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
