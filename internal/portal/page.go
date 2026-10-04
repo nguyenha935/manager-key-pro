@@ -38,12 +38,10 @@ const (
 	sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
 	bgPlaceholder        = "/*__BGSTYLE__*/"
 	basePlaceholder      = "__MKP_BASE__"
-	telegramPlaceholder  = "__MKP_TELEGRAM_BOT__"
 )
 
-// settingTelegramBotUsername là TÊN con bot, khác với token của nó. Login
-// Widget của Telegram nhúng theo tên, không theo token, và token thì không bao
-// giờ được rời khỏi máy chủ.
+// settingTelegramBotUsername là TÊN con bot, khác với token của nó: tên dựng ra
+// link t.me, còn token không bao giờ rời khỏi máy chủ.
 const settingTelegramBotUsername = "telegram_bot_username"
 
 var (
@@ -85,7 +83,6 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	base := MountPath(s.setting(settingPortalPath, DefaultPortalPath))
 	page := strings.NewReplacer(
 		basePlaceholder, base,
-		telegramPlaceholder, s.setting(settingTelegramBotUsername, ""),
 		// Ảnh nền là cài đặt đổi được lúc đang chạy, nên khối CSS của nó thay ở
 		// MỖI lần mở trang, giống hai giá trị trên.
 		bgPlaceholder, ui.StyleFor(s.setting(ui.SettingBackground, ui.DefaultBackground), base,

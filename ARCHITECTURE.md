@@ -224,22 +224,27 @@ và `POST /me/keys/regenerate` cho chính chủ key, cả hai đều ghi sổ th
 
 ## Mặt công khai: đếm lượt và ghi sổ
 
-Bốn tuyến không đòi đăng nhập, chia **hai nhóm đếm riêng**, mỗi nhóm một cửa sổ
+Các tuyến không đòi đăng nhập chia **ba nhóm đếm riêng**, mỗi nhóm một cửa sổ
 một phút theo địa chỉ người gọi:
 
 | Nhóm | Tuyến | Trần mặc định | Khoá cài đặt |
 |---|---|---|---|
 | `check` | `/v1/key/check`, `/v1/key/logs`, `/v1/key/usage`, `/webhook/recharge` | 30 | `public_check_rpm` |
-| `auth` | `/auth/login`, `/auth/register`, `/auth/telegram` | 10 | `public_auth_rpm` |
+| `auth` | `/auth/login`, `/auth/register`, `/auth/telegram/start` | 10 | `public_auth_rpm` |
+| `tg-poll` | `/auth/telegram/poll` | 60 | `public_telegram_poll_rpm` |
 
-Hai nhóm KHÔNG dùng chung xô đếm: dùng chung thì một người dán key kiểm tra vài
-chục lượt sẽ tự khoá luôn đường đăng nhập của chính mình. Trần của nhóm `auth`
+Các nhóm KHÔNG dùng chung xô đếm: dùng chung thì một người dán key kiểm tra vài
+chục lượt sẽ tự khoá luôn đường đăng nhập của chính mình. Lượt hỏi của nút
+Telegram có nhóm riêng vì trang hỏi mỗi hai giây: chung xô với `auth` thì tới giây
+thứ 20 nó bị chặn và trang thôi chờ. Tuyến `/webhook/telegram-bot` không đếm lượt:
+mọi tin đến từ vài địa chỉ của Telegram, và kẻ gọi giả dừng ở phép so
+`secret_token`. Trần của nhóm `auth`
 thấp hơn vì mỗi lượt ở đó chạy Argon2id **m=64MiB** - không có trần thì đó là
 một đường làm cạn bộ nhớ, không chỉ một đường dò mật khẩu. Đặt 0 là bỏ chặn.
 
 `internal/portal/auth.go` ghi sổ thao tác: `portal.register`,
 `portal.register.rejected`, `portal.login`, `portal.login.failed`,
-`portal.login.telegram`, `portal.logout`. Trước đó cả tệp không ghi một dòng
+`portal.login.telegram`, `portal.link.telegram`, `portal.logout`. Trước đó cả tệp không ghi một dòng
 nào, nên một vòng lặp dò tên qua cửa đăng ký chạy xong mà không để lại dấu vết.
 Hai dòng thất bại luôn ghi `user_id` **rỗng**: ghi mã người dùng chỉ ở nhánh tên
 có thật thì chính bảng sổ thành oracle liệt kê tên.

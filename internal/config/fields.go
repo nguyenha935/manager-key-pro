@@ -122,7 +122,7 @@ func RegistrationMetadata() map[string]any {
 			{
 				"Name":        "telegram_bot_token",
 				"Type":        "string",
-				"Description": "Bot token Telegram Login Widget + webhook nạp ví. Để trống = tắt Telegram.",
+				"Description": "Bot token Telegram cho nút đăng nhập (plugin tự đặt webhook của bot) và webhook nạp ví. Để trống = tắt Telegram.",
 			},
 			{
 				"Name":        "telegram_webhook_secret",

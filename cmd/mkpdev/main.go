@@ -167,7 +167,10 @@ func main() {
 			st.Global.Input, st.Global.Output, len(st.ByModel), len(st.ByFormat))
 	}
 	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now()}
-	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: mkpdevSecret}); err != nil {
+	// Bot giả: bản sao mang token thật, và mkpdev không gọi ra mạng. Nút
+	// Telegram vẫn hiện để soi được giao diện của nó.
+	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: mkpdevSecret,
+		BotTelegram: portal.BotGiả}); err != nil {
 		log.Fatal(err)
 	}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

@@ -3272,7 +3272,7 @@ async function renderSystem(){
   if (sysTab === 'audit') body = await sysAudit();
   else if (sysTab === 'referral') body = await sysReferral();
   else if (sysTab === 'backup') body = sysBackup();
-  else if (sysTab === 'settings') body = sysSettings(s);
+  else if (sysTab === 'settings') body = sysSettings(s, await apiGet('/portal/status').catch(() => null));
   else if (sysTab === 'theme') body = await sysTheme();
   else body = await sysPortal(s);
   const tabs = [['portal','Trang người dùng'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
@@ -3422,7 +3422,14 @@ function doRestore(){
   }, true);
 }
 const boolSetting = v => ['1','true','yes','on'].includes(String(v||'').toLowerCase());
-function sysSettings(s){
+function sysSettings(s, cổng){
+  /* Trạng thái bot hỏi thẳng cổng đang chạy, không suy từ bảng cài đặt: có
+   * token và tên bot chưa có nghĩa là bot đã nối. Đó đúng là cấu hình lúc Cậu
+   * báo lỗi 2026-10-04 - đủ mọi ô mà không gì nhận /start. */
+  const p = (cổng && cổng.portal) || null;
+  const tgNoi = !p ? '' : p.telegram_ready
+    ? pill('Đã nối', 'ok') + '<span>Telegram gọi <code>'+esc((p.public_url||'')+'/webhook/telegram-bot')+'</code> với mỗi tin gửi bot. Nút Telegram đang hiện ở trang Đăng nhập, Đăng ký và Tài khoản. Bot này dành riêng cho trang: chương trình nào còn lấy tin của nó bằng getUpdates sẽ bị Telegram từ chối.</span>'
+    : pill('Chưa nối', 'warn') + '<span>'+esc(p.telegram_error||'')+'. Nút Telegram đang ẩn ở trang người dùng.</span>';
   const row = (id, title, desc, on) => '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">'+title+'</b><p class="sub" style="font-size:12px;margin:2px 0 0">'+desc+'</p></div>'+toggle(id, on)+'</div>';
   return '<div style="max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:14px">'
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
@@ -3438,17 +3445,14 @@ function sysSettings(s){
     + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Hai việc rời nhau: đăng nhập bằng Telegram, và một tuyến cho bot của mình tự nạp ví. Ô bí mật để trống là giữ nguyên cái đang có.</p></div></div><div class="card-pad field-grid">'
-    /* CÂU NÀY LÀ BƯỚC THỨ BA, VÀ NÓ NẰM NGOÀI MÀN HÌNH NÀY.
-     *
-     * Điền tên bot và token là đủ để máy chủ nói "Telegram dùng được", nhưng
-     * Telegram chỉ vẽ nút khi tên miền đã đăng ký ở BotFather. Đo trên bản thật
-     * 2026-09-19: token hợp lệ, tên bot khớp, mà nút vẫn là một hộp trắng chữ
-     * "Bot domain invalid". Không một chữ nào trên màn hình này nói ra bước
-     * còn thiếu, nên nay nó nói, kèm đúng tên miền đang mở trang. */
-    + '<div class="f4">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))
-    + '<span class="help">Điền xong còn một bước ở Telegram: mở BotFather, gõ <code>/setdomain</code>, chọn bot rồi gửi <code>'+esc(location.hostname)+'</code>. Thiếu bước này thì nút Telegram chỉ hiện <b>Bot domain invalid</b>.</span></div>'
-    + '<div class="f4">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
+    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Hai việc rời nhau: nút đăng nhập bằng Telegram trên trang người dùng, và một tuyến để bot của mình tự nạp ví. Ô để trống là giữ nguyên cái đang có.</p></div></div><div class="card-pad field-grid">'
+    /* Không còn bước nào ở BotFather: plugin tự đặt webhook của bot về trang,
+     * và đăng nhập không còn đi qua Telegram Login Widget (bước /setdomain
+     * trước đây là của widget). */
+    + '<div class="f6">'+ctl('Tên bot (không có @)', inp('st-tgname', s.telegram_bot_username||'', 'ten_bot'))
+    + '<span class="help">Phải đúng là bot của token bên cạnh: tên này dựng ra link mở Telegram cho người dùng.</span></div>'
+    + '<div class="f6">'+ctl('Bot token', inp('st-tgtoken', '', s.telegram_bot_token ? 'Đã đặt, nhập để thay' : 'Chưa đặt', 'password', 'autocomplete="new-password"'))+'</div>'
+    + (tgNoi ? '<div class="f12"><span class="help" style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">'+tgNoi+'</span></div>' : '')
     /* KHỐI CHỈ DẪN NÀY TRẢ LỜI MỘT CÂU HỎI THẬT.
      *
      * Cậu đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
@@ -3459,16 +3463,8 @@ function sysSettings(s){
      * không phải từ một phỏng đoán về tên miền. */
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
     + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Để trống là tắt tuyến, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng.</span></div>'
-    + '<div class="f12"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
-    /* BÍ MẬT ĐĂNG NHẬP LÀ MỘT CHUỖI KHÁC, VÀ ĐÓ LÀ CÓ CHỦ Ý.
-     *
-     * Hai tuyến cấp hai thứ quyền khác hẳn nhau: tuyến trên cộng tiền, tuyến
-     * này cấp phiên. Ai giữ chuỗi dưới thì tự xin một vé bằng trình duyệt của
-     * mình rồi khai id Telegram của người khác, nên dùng chung một chuỗi là
-     * biến quyền cộng tiền thành quyền vào bất kỳ tài khoản nào. */
-    + '<div class="f4">'+ctl('Bí mật cho tuyến đăng nhập', oBiMat('st-tglogin', s.telegram_login_secret))
-    + '<span class="help">Một chuỗi bí mật KHÁC chuỗi trên, cho tuyến mở app Telegram khi đăng nhập. Để trống là tắt tuyến đó, người dùng vẫn đăng nhập được bằng nút Telegram cũ.</span></div>'
-    + '<div class="f12"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/telegram-login</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi vừa rồi, thân JSON gồm <code>nonce</code> lấy từ <code>/start</code>, <code>telegram_id</code>, và tuỳ chọn <code>username</code>, <code>first_name</code>. Vé sống 5 phút, dùng một lần, và chỉ đổi được phiên trên đúng trình duyệt đã xin nó.</span></div></div></div>'
+    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
+    + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
 async function saveSettings(){
@@ -3483,7 +3479,6 @@ async function saveSettings(){
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
-  if (val('st-tglogin').trim()) body.telegram_login_secret = val('st-tglogin').trim();
   try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }
 }
 

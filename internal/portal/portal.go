@@ -48,18 +48,8 @@ const (
 	settingSessionTTLDays            = "session_ttl_days"
 	settingTelegramBotToken          = "telegram_bot_token"
 	settingTelegramWebhookSecret     = "telegram_webhook_secret"
-	// settingTelegramLoginSecret là bí mật RIÊNG của tuyến đăng nhập, và nó
-	// KHÔNG lùi về bí mật nạp ví khi trống.
-	//
-	// Hai tuyến cấp hai thứ quyền khác hẳn nhau: nạp ví cộng tiền, đăng nhập
-	// cấp PHIÊN. Ai giữ bí mật đăng nhập thì tự xin một vé bằng trình duyệt
-	// của mình rồi khai telegram_id của người khác, nên MỘT bí mật dùng cho cả
-	// hai biến quyền cộng tiền thành quyền vào bất kỳ tài khoản nào, kể cả tài
-	// khoản quản trị. Đường lùi im lặng chính là làm đúng điều đó mà không ai
-	// thấy, nên khoá này trống thì tuyến đăng nhập tắt hẳn.
-	settingTelegramLoginSecret = "telegram_login_secret"
-	settingTunnelMode          = "tunnel_mode"
-	settingTunnelBinary        = "tunnel_binary"
+	settingTunnelMode                = "tunnel_mode"
+	settingTunnelBinary              = "tunnel_binary"
 )
 
 // Khoá cài đặt hoa hồng. Tên phải TRÙNG ĐÚNG tên gói api dùng, vì cả hai đường
@@ -99,6 +89,9 @@ type Config struct {
 	// Rỗng thì mọi tuyến khác vẫn chạy, chỉ tuyến lộ lại key từ chối với một
 	// câu nói rõ lý do.
 	Secret []byte
+	// BotTelegram chọn cách cổng giữ webhook của bot đăng nhập: BotThật hay
+	// BotGiả. Rỗng là không giữ bot, và nút Telegram không hiện.
+	BotTelegram string
 }
 
 // Server là cổng người dùng.
@@ -119,6 +112,11 @@ type Server struct {
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
 	mu     sync.RWMutex
 	tunnel *Tunnel
+
+	// chếĐộBot, bot và dừngBot giữ webhook của bot Telegram: xem telegrambot.go.
+	chếĐộBot string
+	bot      trạngTháiBot
+	dừngBot  chan struct{}
 }
 
 // current là cổng đang chạy trong tiến trình này.
@@ -169,6 +167,7 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 		db:        db,
 		secret:    cfg.Secret,
 		startedAt: store.Now(),
+		chếĐộBot:  cfg.BotTelegram,
 	}
 	s.mux = s.routes()
 	s.http = &http.Server{
@@ -189,6 +188,10 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 	current = s
 	currentMu.Unlock()
 	s.startTunnelIfEnabled()
+	if s.chếĐộBot == BotThật {
+		s.dừngBot = make(chan struct{})
+		go s.giữBot(s.dừngBot)
+	}
 	log.Printf("[mkp] cổng người dùng đang nghe tại %s", s.addr)
 	return s, nil
 }
@@ -204,11 +207,14 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /auth/register", s.chặnXácThực(s.authRegister))
 	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
 	mux.HandleFunc("POST /auth/logout", s.authLogout)
-	mux.HandleFunc("POST /auth/telegram", s.chặnXácThực(s.authTelegram))
-	// Deep link vào app Telegram. Xin vé và hỏi trạng thái đều là đường công
-	// khai nên chúng chịu chặn tần suất của cổng xác thực.
+	// Nút Telegram: xin vé là một lượt đăng nhập nên chịu trần của nhóm xác
+	// thực. Lượt hỏi "xong chưa" có nhóm đếm RIÊNG: trang hỏi mỗi hai giây, nên
+	// chung xô 10 lượt một phút với đăng nhập thì tới giây thứ 20 lượt hỏi bị
+	// chặn, trang thôi chờ và hiện một thông báo 5 giây rồi tắt - đúng lỗi Cậu
+	// báo 2026-10-04.
 	mux.HandleFunc("POST /auth/telegram/start", s.chặnXácThực(s.telegramStart))
-	mux.HandleFunc("GET /auth/telegram/poll", s.chặnXácThực(s.telegramPoll))
+	mux.HandleFunc("GET /auth/telegram/poll", s.chặnNhóm("tg-poll", settingTelegramPollRPM,
+		DefaultTelegramPollRPM, "trang hỏi Telegram quá dày, thử lại sau một phút", s.telegramPoll))
 
 	mux.HandleFunc("GET /me", s.meProfile)
 	mux.HandleFunc("GET /me/wallet", s.meWallet)
@@ -234,7 +240,6 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
 	mux.HandleFunc("POST /me/orders", s.meBuy)
 	mux.HandleFunc("POST /me/set-password", s.meSetPassword)
-	mux.HandleFunc("POST /me/link-telegram", s.meLinkTelegram)
 	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
 
 	// HAI TUYẾN NÀY BỊ CHẶN TẦN SUẤT. Chúng là mặt công khai duy nhất của hệ,
@@ -247,10 +252,9 @@ func (s *Server) routes() *http.ServeMux {
 	// bí mật của nó tuy so bằng hmac.Equal (không rò theo thời gian) nhưng số
 	// lần thử thì trước bản này không có trần nào.
 	mux.HandleFunc("POST /webhook/recharge", s.chặnCôngKhai(s.webhookRecharge))
-	// Bot của người vận hành báo về khi có người bấm Start. Không phải Telegram
-	// gọi vào đây: plugin cố ý KHÔNG đặt setWebhook, vì làm vậy sẽ cắt con bot
-	// đang chạy trên cùng token. Lý do đầy đủ ở đầu telegramdeeplink.go.
-	mux.HandleFunc("POST /webhook/telegram-login", s.chặnCôngKhai(s.telegramClaim))
+	// Telegram gọi vào với mỗi tin nhắn gửi bot. Không chặn tần suất: lý do ở
+	// telegramUpdate.
+	mux.HandleFunc("POST "+đườngWebhookBot, s.telegramUpdate)
 
 	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)
@@ -298,6 +302,10 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.currentTunnel().Stop()
+	if s.dừngBot != nil {
+		close(s.dừngBot)
+		s.dừngBot = nil
+	}
 	currentMu.Lock()
 	if current == s {
 		current = nil

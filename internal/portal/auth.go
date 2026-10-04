@@ -400,21 +400,15 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 // đối không trả tên bot lẫn token: tên bot đã đi theo trang qua chỗ trống của
 // nó, còn token là bí mật.
 func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
-	// Telegram chỉ dùng được khi có CẢ tên bot lẫn token: tên để vẽ nút, token
-	// để kiểm chữ ký. Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập
-	// được, và một cái nút chết tệ hơn không có cái nút nào.
-	telegram := strings.TrimSpace(s.setting(settingTelegramBotUsername, "")) != "" &&
-		strings.TrimSpace(s.setting(settingTelegramBotToken, "")) != ""
-	// Nút mở app là một cờ RIÊNG, vì nó cần thêm một thứ nữa: bí mật để bot
-	// báo vé về. Bot có mà bí mật chưa đặt thì cái nút ấy mở được app rồi
-	// đứng đó chờ tới hết hạn, đúng loại nút chết mà câu trên vừa tránh.
-	deepLink := telegram &&
-		strings.TrimSpace(s.setting(settingTelegramLoginSecret, "")) != ""
+	// Nút Telegram chỉ hiện khi bot ĐÃ NỐI: webhook trỏ đúng về trang này và
+	// token đúng là con bot trong cài đặt. Có token mà bot chưa nối thì người
+	// dùng bấm Start rồi chờ tới hết hạn, và một cái nút chết tệ hơn không có
+	// cái nút nào.
+	telegram, _ := s.botSẵnSàng()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open": s.settingBool(settingRegistrationOpen),
 		"require_approval":  s.settingBool(settingRequireApproval),
 		"telegram_enabled":  telegram,
-		"telegram_deeplink": deepLink,
 	})
 }
 
@@ -443,63 +437,9 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 
 // --------------------------------------------------------------- Telegram
 
-// telegramFields đọc các trường Login Widget từ thân yêu cầu.
-//
-// Chúng vào dưới dạng chuỗi hết, kể cả id và auth_date, vì chữ ký được ký trên
-// CHÍNH chuỗi Telegram gửi: đọc id thành số rồi in lại có thể đổi cách viết và
-// làm chữ ký trượt.
-func telegramFields(r *http.Request) (map[string]string, error) {
-	var raw map[string]any
-	if err := readJSON(r, &raw); err != nil {
-		return nil, err
-	}
-	fields := make(map[string]string, len(raw))
-	for key, value := range raw {
-		switch v := value.(type) {
-		case string:
-			fields[key] = v
-		case float64:
-			fields[key] = strconv.FormatInt(int64(v), 10)
-		case bool:
-			fields[key] = strconv.FormatBool(v)
-		}
-	}
-	return fields, nil
-}
-
-func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
-	token := s.setting(settingTelegramBotToken, "")
-	if token == "" {
-		writeErr(w, http.StatusServiceUnavailable, "chưa cấu hình Telegram")
-		return
-	}
-	fields, errFields := telegramFields(r)
-	if errFields != nil {
-		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
-		return
-	}
-	// Phép kiểm chữ ký nằm trọn ở gói account, không viết lại ở đây: hai bản
-	// cùng một thuật toán là hai chỗ để chúng trôi khỏi nhau.
-	if errVerify := account.VerifyLoginWidget(token, fields); errVerify != nil {
-		writeErr(w, http.StatusUnauthorized, "chữ ký Telegram không hợp lệ")
-		return
-	}
-	telegramID, errParse := strconv.ParseInt(fields["id"], 10, 64)
-	if errParse != nil || telegramID == 0 {
-		writeErr(w, http.StatusBadRequest, "thiếu mã Telegram")
-		return
-	}
-
-	s.vàoBằngTelegram(w, r, telegramID, fields)
-}
-
 // vàoBằngTelegram đổi một mã Telegram ĐÃ XÁC THỰC thành phiên, và tạo tài khoản
-// khi mã ấy chưa gắn với ai.
-//
-// Tách ra vì có HAI đường tới đây: Login Widget (chữ ký của Telegram) và deep
-// link vào app (bot của người vận hành báo về qua webhook). Hai bản chép của
-// luồng tìm-hoặc-tạo-tài-khoản là hai chỗ để cờ đăng ký và cờ chờ duyệt trôi
-// khỏi nhau.
+// khi mã ấy chưa gắn với ai: đăng nhập và đăng ký bằng Telegram là một đường.
+// Tài khoản mới chịu đúng hai cờ của đường đăng ký thường.
 //
 // Người gọi PHẢI xác thực trước. Hàm này tin telegramID.
 func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, telegramID int64, fields map[string]string) {
@@ -558,10 +498,6 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 	s.issueSession(w, r, created)
 }
 
-// telegramUsername chọn tên đăng nhập cho tài khoản Telegram mới.
-//
-// Tên Telegram có thể trùng với một tài khoản đã có hoặc không hợp lệ, nên mã
-// Telegram là đường lùi: nó là số duy nhất và luôn dùng được.
 // telegramUsername chọn tên đăng nhập cho một tài khoản mở bằng Telegram, và
 // tên dự phòng LUÔN dùng được.
 //

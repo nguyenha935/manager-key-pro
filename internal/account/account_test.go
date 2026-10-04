@@ -1,17 +1,11 @@
 package account
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -493,69 +487,4 @@ func TestUpdateFieldsRefusesBalance(t *testing.T) {
 	if errStatus := SetStatus(db, u.ID, "không-có-thật"); !errors.Is(errStatus, ErrInvalidValue) {
 		t.Fatalf("đặt trạng thái lạ trả về %v, mong đợi ErrInvalidValue", errStatus)
 	}
-}
-
-func TestVerifyLoginWidget(t *testing.T) {
-	const botToken = "123456:token-thử"
-	fields := map[string]string{
-		"id":         "42",
-		"first_name": "Hà",
-		"username":   "nguyenha",
-		"auth_date":  "",
-	}
-	fields["auth_date"] = nowSeconds()
-
-	fields["hash"] = signTelegram(botToken, fields)
-	if errVerify := VerifyLoginWidget(botToken, fields); errVerify != nil {
-		t.Fatalf("chữ ký đúng bị từ chối: %v", errVerify)
-	}
-
-	// Sửa một trường bất kỳ là chữ ký phải trượt.
-	tampered := map[string]string{}
-	for k, v := range fields {
-		tampered[k] = v
-	}
-	tampered["id"] = "43"
-	if errVerify := VerifyLoginWidget(botToken, tampered); errVerify == nil {
-		t.Fatal("chữ ký của dữ liệu đã sửa vẫn được chấp nhận")
-	}
-
-	// Chữ ký cũ hơn 24 giờ bị từ chối dù đúng.
-	old := map[string]string{"id": "42", "auth_date": secondsAgo(25 * 3600)}
-	old["hash"] = signTelegram(botToken, old)
-	if errVerify := VerifyLoginWidget(botToken, old); errVerify == nil {
-		t.Fatal("chữ ký quá hạn vẫn được chấp nhận")
-	}
-
-	// Thiếu hash thì không có gì để kiểm.
-	if errVerify := VerifyLoginWidget(botToken, map[string]string{"id": "42"}); errVerify == nil {
-		t.Fatal("thiếu hash vẫn được chấp nhận")
-	}
-}
-
-func nowSeconds() string { return secondsAgo(0) }
-
-func secondsAgo(seconds int64) string {
-	return strconv.FormatInt(time.Now().Unix()-seconds, 10)
-}
-
-// signTelegram dựng lại chữ ký theo đúng cách Telegram ký, để phép kiểm so với
-// một chữ ký thật chứ không so với chính mã đang được kiểm.
-func signTelegram(botToken string, fields map[string]string) string {
-	keys := make([]string, 0, len(fields))
-	for key := range fields {
-		if key == "hash" {
-			continue
-		}
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	pairs := make([]string, 0, len(keys))
-	for _, key := range keys {
-		pairs = append(pairs, key+"="+fields[key])
-	}
-	secret := sha256.Sum256([]byte(botToken))
-	mac := hmac.New(sha256.New, secret[:])
-	mac.Write([]byte(strings.Join(pairs, "\n")))
-	return hex.EncodeToString(mac.Sum(nil))
 }

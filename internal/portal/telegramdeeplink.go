@@ -1,24 +1,17 @@
 package portal
 
-// ĐĂNG NHẬP TELEGRAM BẰNG DEEP LINK VÀO APP.
+// ĐĂNG NHẬP, ĐĂNG KÝ VÀ GẮN TELEGRAM: MỘT NÚT, MỘT ĐƯỜNG.
 //
-// VÌ SAO CẦN. Đường cũ là Telegram Login Widget, và widget LUÔN mở
-// oauth.telegram.org trong trình duyệt rồi đòi số điện thoại cùng mã xác nhận —
-// kể cả khi máy đã cài app Telegram. Đó là thiết kế của Telegram cho widget,
-// không phải lỗi cấu hình, và không có tham số nào bảo nó mở app. Đo được trên
-// dữ liệu đang chạy: token và tên bot đã cấu hình từ trước mà 0 trong 4 tài
-// khoản gắn được Telegram.
+// Trang xin một vé rồi mở https://t.me/<bot>?start=<vé>. Máy có app thì hệ
+// điều hành mở app ngay, máy không có app thì t.me mở Telegram Web. Người dùng
+// bấm Start, Telegram gọi webhook của chính trang (telegrambot.go), bot trả lời
+// ngay trong Telegram, và trang đang chờ nhận phiên.
 //
-// Đường mới: trang xin một nonce, mở https://t.me/<bot>?start=<nonce>. Máy có
-// app thì hệ điều hành mở app ngay, người dùng bấm Start, bot báo về, trang
-// nhận phiên.
-//
-// PLUGIN KHÔNG NÓI VỚI TELEGRAM, và đó là một quyết định có lý do đo được:
-// người vận hành đã có một con bot khác chạy trên cùng token. Telegram không
-// cho vừa webhook vừa getUpdates, nên setWebhook sẽ làm con bot ấy nhận 409 và
-// ngừng nhận tin; còn getUpdates thì hai bên giành update và tin rơi ngẫu nhiên
-// về một phía. Nên plugin chỉ MỞ MỘT TUYẾN cho bot gọi vào, đúng khuôn mà
-// webhook nạp ví đang dùng.
+// Một đường cho cả ba việc: mã Telegram chưa gắn với ai thì đăng nhập chính là
+// đăng ký, còn vé xin từ trang Tài khoản thì gắn mã ấy vào tài khoản đang đăng
+// nhập. Bản trước còn có Telegram Login Widget: một đường thứ hai đòi số điện
+// thoại và mã xác nhận trên trình duyệt, cần đăng ký tên miền với BotFather,
+// và trang Đăng ký chỉ có đường ấy. Cậu chốt 2026-10-04 bỏ hẳn.
 //
 // NONCE GIỮ TRONG BỘ NHỚ, không trong tệp dữ liệu. Nó sống vài phút và không
 // phải dữ liệu cần bền: đánh đổi là một lần deploy giữa lúc đăng nhập làm người
@@ -29,11 +22,15 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // nonceTTL là hạn dùng của một lần mở Telegram.
@@ -42,13 +39,25 @@ import (
 // một nonce lộ ra ngoài không còn giá trị bao lâu.
 const nonceTTL = 5 * time.Minute
 
+// settingTelegramPollRPM là trần lượt hỏi "xong chưa" của một địa chỉ.
+const settingTelegramPollRPM = "public_telegram_poll_rpm"
+
+// DefaultTelegramPollRPM là trần mặc định của lượt hỏi.
+//
+// Trang hỏi mỗi hai giây, tức 30 lượt một phút; 60 chừa chỗ cho hai thẻ cùng
+// chờ. Vé là 128 bit ngẫu nhiên gắn với cookie của trình duyệt, nên lượt hỏi
+// không phải một đường dò.
+const DefaultTelegramPollRPM = 60
+
 // véTelegram là một lần mở Telegram đang chờ.
 type véTelegram struct {
 	// bíMật gắn vé với ĐÚNG trình duyệt đã xin nó.
 	//
 	// Cần thiết vì nonce đi qua một URL t.me mà người dùng thấy được và có thể
 	// chia sẻ; thiếu vế này thì ai đọc được URL ấy cũng đổi được nó thành phiên.
-	bíMật      string
+	bíMật string
+	// chủ là tài khoản xin vé để GẮN Telegram. Rỗng là vé đăng nhập.
+	chủ        string
 	hếtHạn     time.Time
 	telegramID int64
 	trường     map[string]string
@@ -74,6 +83,33 @@ func (k *khoTelegram) dọn(bâyGiờ time.Time) {
 	}
 }
 
+// báo ghi danh tính Telegram của người vừa bấm Start vào vé, và nói vé có còn
+// hiệu lực không.
+//
+// NGƯỜI BẤM ĐẦU TIÊN GIỮ VÉ. Một lần bấm Start thứ hai, từ một tài khoản
+// Telegram khác cầm cùng đường link, không được đè lên: với vé gắn tài khoản,
+// đè lên nghĩa là gắn Telegram của người lạ vào tài khoản của chủ vé.
+func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.dọn(time.Now())
+	v, có := k.vé[nonce]
+	if !có {
+		return false
+	}
+	if v.đãBáo {
+		return v.telegramID == telegramID
+	}
+	v.telegramID = telegramID
+	v.trường = map[string]string{
+		"id":         strconv.FormatInt(telegramID, 10),
+		"username":   strings.TrimSpace(username),
+		"first_name": strings.TrimSpace(firstName),
+	}
+	v.đãBáo = true
+	return true
+}
+
 func mãNgẫuNhiên(sốByte int) (string, error) {
 	b := make([]byte, sốByte)
 	if _, err := rand.Read(b); err != nil {
@@ -83,18 +119,30 @@ func mãNgẫuNhiên(sốByte int) (string, error) {
 }
 
 // telegramStart sinh một vé và trả link mở app.
+//
+// Thân {"mode":"link"} là vé GẮN Telegram vào tài khoản đang đăng nhập; thân
+// trống hay mode khác là vé đăng nhập, cũng là vé đăng ký.
 func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
-	bot := strings.TrimSpace(s.setting(settingTelegramBotUsername, ""))
-	if bot == "" || strings.TrimSpace(s.setting(settingTelegramBotToken, "")) == "" {
-		writeErr(w, http.StatusServiceUnavailable, "chưa cấu hình Telegram")
+	// Bot chưa nối thì vé sinh ra sẽ chờ tới hết hạn. Nói ngay còn hơn để người
+	// dùng đứng nhìn một ô xoay. Lý do cụ thể chỉ ở trang quản trị: câu này đi
+	// ra trang công khai.
+	if sẵn, _ := s.botSẵnSàng(); !sẵn {
+		writeErr(w, http.StatusServiceUnavailable, "đăng nhập bằng Telegram đang tạm ngừng")
 		return
 	}
-	if strings.TrimSpace(s.setting(settingTelegramLoginSecret, "")) == "" {
-		// Thiếu bí mật thì bot không có cách nào báo về, nên vé sinh ra sẽ chờ
-		// tới hết hạn. Nói ngay còn hơn để người dùng đứng nhìn một ô xoay.
-		writeErr(w, http.StatusServiceUnavailable,
-			"chưa đặt bí mật đăng nhập Telegram (telegram_login_secret)")
-		return
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	// Thân trống là vé đăng nhập, không phải lỗi.
+	_ = readJSON(r, &in)
+	chủ := ""
+	if in.Mode == "link" {
+		who, errPhiên := s.phiênCủa(r)
+		if errPhiên != nil {
+			writeErr(w, http.StatusUnauthorized, "phiên đăng nhập đã hết, đăng nhập lại rồi gắn Telegram")
+			return
+		}
+		chủ = who.User.ID
 	}
 	nonce, errNonce := mãNgẫuNhiên(16)
 	bíMật, errBí := mãNgẫuNhiên(16)
@@ -105,7 +153,7 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 
 	khoVé.mu.Lock()
 	khoVé.dọn(time.Now())
-	khoVé.vé[nonce] = &véTelegram{bíMật: bíMật, hếtHạn: time.Now().Add(nonceTTL)}
+	khoVé.vé[nonce] = &véTelegram{bíMật: bíMật, chủ: chủ, hếtHạn: time.Now().Add(nonceTTL)}
 	khoVé.mu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -117,6 +165,7 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		MaxAge:   int(nonceTTL / time.Second),
 	})
+	bot := strings.TrimPrefix(strings.TrimSpace(s.setting(settingTelegramBotUsername, "")), "@")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"nonce": nonce,
 		// Hai dạng link: t.me để trình duyệt nào cũng mở được, tg:// để hệ điều
@@ -127,58 +176,83 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// telegramClaim là tuyến BOT gọi vào khi ai đó bấm Start.
-//
-// Thân yêu cầu mang nonce cùng danh tính Telegram của người bấm. Bí mật so bằng
-// hmac.Equal, không bằng phép so chuỗi: so chuỗi dừng ở byte lệch đầu tiên và
-// thời gian dừng nói cho kẻ dò biết nó đã đoán đúng bao nhiêu byte.
-func (s *Server) telegramClaim(w http.ResponseWriter, r *http.Request) {
-	secret := strings.TrimSpace(s.setting(settingTelegramLoginSecret, ""))
-	if secret == "" {
-		writeErr(w, http.StatusServiceUnavailable,
-			"chưa đặt bí mật đăng nhập Telegram (telegram_login_secret)")
-		return
-	}
-	if !hmac.Equal([]byte(r.Header.Get("X-Webhook-Secret")), []byte(secret)) {
-		writeErr(w, http.StatusUnauthorized, "bí mật webhook không đúng")
-		return
-	}
-	var in struct {
-		Nonce      string `json:"nonce"`
-		TelegramID int64  `json:"telegram_id"`
-		Username   string `json:"username"`
-		FirstName  string `json:"first_name"`
-	}
-	if errRead := readJSON(r, &in); errRead != nil {
-		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
-		return
-	}
-	in.Nonce = strings.TrimSpace(in.Nonce)
-	if in.Nonce == "" || in.TelegramID == 0 {
-		writeErr(w, http.StatusBadRequest, "thiếu nonce hoặc telegram_id")
-		return
-	}
+// Ba câu bot trả lời trong Telegram.
+const (
+	câuĐãXácNhận = "Đã xác nhận. Quay lại trình duyệt, trang sẽ tự tiếp tục."
+	câuVéHết     = "Lần mở này đã hết hạn hoặc đã được dùng. Bấm lại nút Telegram trên trang."
+)
 
-	khoVé.mu.Lock()
-	defer khoVé.mu.Unlock()
-	khoVé.dọn(time.Now())
-	v, có := khoVé.vé[in.Nonce]
-	if !có {
-		// Hết hạn hoặc chưa từng có. Trả 200 kèm dấu, không trả lỗi: bot thử
-		// lại một nonce đã hết hạn là chuyện thường, và một con bot nhận 4xx
-		// thường sẽ thử lại mãi.
-		writeJSON(w, http.StatusOK, map[string]any{"matched": false,
-			"reason": "nonce không còn hiệu lực"})
+// câuChỉDẫn trả lời /start không kèm vé: người dùng tự tìm tới bot thay vì đi
+// từ nút trên trang.
+func (s *Server) câuChỉDẫn() string {
+	return "Bot này dùng để đăng nhập. Mở " + s.Status().PublicURL + " rồi bấm nút Telegram."
+}
+
+// telegramUpdate là tuyến TELEGRAM gọi vào với mỗi tin nhắn gửi bot.
+//
+// Không qua bộ chặn tần suất: mọi tin của mọi người dùng đến từ vài địa chỉ
+// của Telegram, nên đếm theo địa chỉ là chặn chính Telegram lúc đông người.
+// Kẻ gọi giả thì dừng ở phép so secret_token, rẻ và không rò theo thời gian.
+//
+// Tin đã xác thực luôn nhận 200, kể cả tin không hiểu: Telegram gửi lại tin
+// nhận mã khác 2xx, và một tin lạ gửi lại mãi làm nghẽn cả hàng đợi của bot.
+//
+// Câu trả lời cho người dùng đi NGAY TRONG thân trả lời webhook (method
+// sendMessage), cách Bot API cho phép, nên không cần lời gọi ra ngoài nào.
+func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(s.setting(settingTelegramBotToken, ""))
+	if token == "" {
+		writeErr(w, http.StatusNotFound, "trang chưa có bot Telegram")
 		return
 	}
-	v.telegramID = in.TelegramID
-	v.trường = map[string]string{
-		"id":         strconv.FormatInt(in.TelegramID, 10),
-		"username":   strings.TrimSpace(in.Username),
-		"first_name": strings.TrimSpace(in.FirstName),
+	if !hmac.Equal([]byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token")), []byte(bíMậtWebhook(token))) {
+		writeErr(w, http.StatusUnauthorized, "secret_token không đúng")
+		return
 	}
-	v.đãBáo = true
-	writeJSON(w, http.StatusOK, map[string]any{"matched": true})
+	var u struct {
+		Message *struct {
+			Text string `json:"text"`
+			Chat struct {
+				ID   int64  `json:"id"`
+				Type string `json:"type"`
+			} `json:"chat"`
+			From *struct {
+				ID        int64  `json:"id"`
+				IsBot     bool   `json:"is_bot"`
+				Username  string `json:"username"`
+				FirstName string `json:"first_name"`
+			} `json:"from"`
+		} `json:"message"`
+	}
+	if errRead := readJSON(r, &u); errRead != nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	m := u.Message
+	// Chỉ trả lời /start trong chat riêng. Tin khác bỏ qua chứ không trả lời:
+	// bot này còn có thể có người nhắn vì việc khác, và tự động đáp mọi tin là
+	// đổi hành vi của nó nhiều hơn mức cần.
+	if m == nil || m.From == nil || m.From.IsBot || m.Chat.Type != "private" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	phần := strings.Fields(m.Text)
+	if len(phần) == 0 || strings.SplitN(phần[0], "@", 2)[0] != "/start" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	câu := s.câuChỉDẫn()
+	if len(phần) > 1 {
+		câu = câuVéHết
+		if khoVé.báo(phần[1], m.From.ID, m.From.Username, m.From.FirstName) {
+			câu = câuĐãXácNhận
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"method":  "sendMessage",
+		"chat_id": m.Chat.ID,
+		"text":    câu,
+	})
 }
 
 // telegramPoll là đường trang hỏi "xong chưa", và là chỗ phiên được cấp.
@@ -216,11 +290,46 @@ func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "waiting"})
 		return
 	}
-	telegramID, trường := v.telegramID, v.trường
+	telegramID, trường, chủ := v.telegramID, v.trường, v.chủ
 	delete(khoVé.vé, nonce)
 	khoVé.mu.Unlock()
 
-	// Từ đây trở đi là ĐÚNG luồng của Login Widget, gọi cùng một hàm: tìm tài
-	// khoản theo mã Telegram, hoặc tạo mới dưới đúng hai cờ của đường đăng ký.
+	if chủ != "" {
+		s.gắnTelegram(w, r, chủ, telegramID)
+		return
+	}
 	s.vàoBằngTelegram(w, r, telegramID, trường)
+}
+
+// gắnTelegram gắn một mã Telegram ĐÃ XÁC THỰC vào tài khoản đã xin vé.
+//
+// Phiên hiện tại phải vẫn là của chủ vé: vé xin lúc đang ở tài khoản A, rồi
+// trình duyệt đăng xuất và vào tài khoản B, thì mã Telegram không được rơi vào
+// B. Và một mã Telegram chỉ thuộc một tài khoản: gắn đè là cướp đường đăng
+// nhập của người kia.
+func (s *Server) gắnTelegram(w http.ResponseWriter, r *http.Request, chủ string, telegramID int64) {
+	who, errPhiên := s.phiênCủa(r)
+	if errPhiên != nil || who.User.ID != chủ {
+		writeErr(w, http.StatusUnauthorized, "phiên đăng nhập đã đổi, bấm gắn Telegram lại")
+		return
+	}
+	đangCó, errTra := account.ByTelegramID(s.db, telegramID)
+	switch {
+	case errTra == nil && đangCó.ID != chủ:
+		writeErr(w, http.StatusConflict, "tài khoản Telegram này đã gắn với một tài khoản khác")
+		return
+	case errTra == nil:
+		writeJSON(w, http.StatusOK, map[string]any{"linked": true})
+		return
+	case !errors.Is(errTra, store.ErrNotFound):
+		fail(w, errTra)
+		return
+	}
+	if errUpdate := account.UpdateFields(s.db, chủ,
+		map[string]any{"telegram_id": telegramID}); errUpdate != nil {
+		fail(w, errUpdate)
+		return
+	}
+	s.audit(chủ, "", "portal.link.telegram", s.clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"linked": true})
 }
