@@ -324,6 +324,11 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .note.warn{background:var(--warn-soft);border-color:var(--warn-border);color:var(--warn)}
 .note.bad{background:var(--bad-soft);border-color:var(--bad-border);color:var(--bad)}
 .note.ok{background:var(--ok-soft);border-color:var(--ok-border);color:var(--ok)}
+/* Ghi chú đứng ngay sau một bảng hay một thẻ key trong dòng chảy thường: reset
+ * *{margin:0} xoá mọi margin nên hai khối dính liền (ghi chú dưới bảng giá, dải
+ * báo dưới thẻ key ở trang kiểm tra key). Không đặt margin chung cho mọi .note:
+ * trong hộp thoại và các cột flex đã có gap, cộng thêm margin là gấp đôi. */
+.tbl+.note,.keycard+.note{margin-top:12px}
 .formula{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:600 12px var(--font-mono)}
 .formula .op{color:var(--text-tertiary)}
 .formula .t{padding:3px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--paper)}
