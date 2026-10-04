@@ -2250,10 +2250,19 @@ if (!KEY_THU) {
     window.__moRa = [];
     window.open = () => ({ close() {}, location: { set href(u) { window.__moRa.push(u); } } });
   });
+  /* Hai lượt hỏi đầu bị trả 429, như khi chạm trần tần suất: trang phải CHỜ
+   * TIẾP. Bản trước bỏ cuộc ở lỗi đầu tiên và hiện một thông báo 5 giây, đúng
+   * cái lỗi chớp qua Cậu không kịp đọc. Máy chủ đã tách lượt hỏi khỏi xô đăng
+   * nhập, nên không ép 429 thì phép soi không bao giờ đi qua nhánh này. */
+  let bi429 = 0;
+  await pt.route('**/auth/telegram/poll*', route => {
+    if (bi429 >= 2) return route.continue();
+    bi429++;
+    return route.fulfill({ status: 429, contentType: 'application/json',
+      body: JSON.stringify({ error: 'quá nhiều lượt từ địa chỉ này, thử lại sau một phút' }) });
+  });
   if (dn.nut.length === 1) await pt.click('#page .tg-khoi button');
-  /* Bản trước: lượt hỏi chung xô 10 lượt một phút với đăng nhập, nên tới
-   * khoảng giây thứ 20 nó bị chặn, trang thôi chờ và hiện thông báo 5 giây.
-   * Chờ 25 giây rồi mới đo. */
+  /* Chờ 25 giây: bản trước còn bị chặn thật quanh giây thứ 20. */
   await pt.waitForTimeout(25000);
   const cho = await pt.evaluate(() => ({
     moRa: window.__moRa,
@@ -2263,8 +2272,8 @@ if (!KEY_THU) {
   }));
   ok('bấm nút Telegram mở đúng link t.me kèm vé',
      cho.moRa.length === 1 && /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=[0-9a-f]{32}$/.test(cho.moRa[0]), JSON.stringify(cho.moRa));
-  ok('25 giây sau trang vẫn chờ Start, không thông báo lỗi nào',
-     /Đang chờ/.test(cho.trangThai) && cho.dangHoi && cho.loi.length === 0, JSON.stringify(cho));
+  ok('bị chặn tần suất thì trang chờ tiếp; 25 giây sau vẫn chờ Start, không thông báo lỗi nào',
+     bi429 === 2 && /Đang chờ/.test(cho.trangThai) && cho.dangHoi && cho.loi.length === 0, JSON.stringify({ bi429, ...cho }));
   await pt.screenshot({ path: `${OUT}/07c-nut-telegram.png` });
   await pt.evaluate(() => { if (typeof tgDungCho === 'function') tgDungCho(); });
   await pt.close();
