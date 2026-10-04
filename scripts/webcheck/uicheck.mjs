@@ -131,6 +131,24 @@ const ghiChuDinh = (pg) => pg.evaluate(() => {
   return { so: notes.length, dinh };
 });
 
+/* bangPhien đo bảng phiên đăng nhập (bảng có cột "Thiết bị"): khung có cuộn
+ * ngang không, ô nào vượt mép phải khung, và còn ô nào in chuỗi User-Agent thô.
+ * Cậu báo 2026-10-05: cột cuối bị cắt khi có địa chỉ IPv6 (đo 1052px nội dung
+ * trong khung 992px; ở 430px khuất 672px). */
+const bangPhien = (pg, chon) => pg.evaluate(chon => {
+  const tbl = [...document.querySelectorAll(chon)].find(t => [...t.querySelectorAll('th')].some(th => th.textContent.trim() === 'Thiết bị'));
+  if (!tbl) return null;
+  const r = tbl.getBoundingClientRect();
+  const o = [...tbl.querySelectorAll('tbody td')];
+  return {
+    hang: tbl.querySelectorAll('tbody tr').length,
+    tran: tbl.scrollWidth - tbl.clientWidth,
+    vuot: o.filter(td => td.getBoundingClientRect().right > r.right + 1).length,
+    tho: o.filter(td => /Mozilla\//.test(td.textContent)).length,
+  };
+}, chon);
+const phienGon = x => !!x && x.hang > 0 && x.tran <= 0 && x.vuot === 0 && x.tho === 0;
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -1840,6 +1858,16 @@ if (!USER_TG) {
   });
   ok('trang chi tiết người dùng: Telegram hiện @username, tên và ID',
      !!chiTiet && chiTiet.includes('@' + TG_THU) && chiTiet.includes('Người Thử') && /ID \d+/.test(chiTiet), JSON.stringify(chiTiet));
+  await page.evaluate(() => umPick('sessions'));
+  await page.waitForTimeout(1800);
+  const phienRong = await bangPhien(page, '.overlay .tbl');
+  ok('quản lý › Phiên: bảng nằm trọn trong hộp, tên thiết bị đọc được', phienGon(phienRong), JSON.stringify(phienRong));
+  await page.setViewportSize({ width: 430, height: 900 });
+  await page.waitForTimeout(800);
+  const phienHep = await bangPhien(page, '.overlay .tbl');
+  ok('quản lý › Phiên ở 430px: bảng nằm trọn trong hộp', phienGon(phienHep), JSON.stringify(phienHep));
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await page.waitForTimeout(500);
   await page.evaluate(() => closeDialog());
   await page.evaluate(() => navigate('keys'));
   await page.waitForTimeout(2500);
@@ -2586,6 +2614,14 @@ if (!USER_THU || !PASS_THU) {
   /* Đã gắn thì phải nói gắn với AI: @username, không chỉ "Đã gắn với Telegram". */
   ok('Tài khoản: gắn Telegram bằng cùng một nút; đã gắn thì hiện @username, không còn widget',
      !tgTk.widget && (tgTk.daGan ? tgTk.coTen : (tgTk.nut.length === 1 && tgTk.nut[0] === 'Gắn Telegram')), JSON.stringify(tgTk));
+  const tkRong = await bangPhien(p3, '#page .tbl');
+  ok('Tài khoản: bảng Phiên đăng nhập nằm trọn trong khung, tên thiết bị đọc được', phienGon(tkRong), JSON.stringify(tkRong));
+  await p3.setViewportSize({ width: 430, height: 900 });
+  await p3.waitForTimeout(800);
+  const tkHep = await bangPhien(p3, '#page .tbl');
+  ok('Tài khoản ở 430px: bảng Phiên đăng nhập nằm trọn trong khung', phienGon(tkHep), JSON.stringify(tkHep));
+  await p3.setViewportSize({ width: 1400, height: 1000 });
+  await p3.waitForTimeout(500);
 
   // Sáu view ở màn hẹp.
   await p3.setViewportSize({ width: 430, height: 900 });
