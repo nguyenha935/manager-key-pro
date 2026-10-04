@@ -1805,8 +1805,12 @@ ok('tab đầu là Tất cả', tabKey.length > 0 && tabKey[0].startsWith('Tất
  * người dùng, ô tìm, trang chi tiết. */
 const TG_THU = process.env.MKP_UI_TG || '';
 const USER_TG = process.env.MKP_UI_USER || '';
-if (!TG_THU || !USER_TG) {
-  console.log('    bỏ qua phần danh tính Telegram: không có MKP_UI_TG/MKP_UI_USER');
+if (!USER_TG) {
+  console.log('    bỏ qua phần danh tính Telegram: bản sao không có user thử');
+} else if (!TG_THU) {
+  /* Có user thử mà không có danh tính thử là mkpdev đã thôi cấp nó: báo SAI,
+   * không lặng lẽ bỏ qua cả nhóm phép kiểm. */
+  ok('mkpdev cấp danh tính Telegram thử cho user thử', false, 'MKP_UI_TG rỗng');
 } else {
   const chuKey = await page.evaluate(ten => [...document.querySelectorAll('table tbody tr')]
     .map(r => r.children[1]).filter(o => o && o.textContent.includes(ten))
