@@ -1799,6 +1799,48 @@ ok('trang danh sách key có tab trạng thái', tabKey.length >= 2, JSON.string
 ok('tab đầu là Tất cả', tabKey.length > 0 && tabKey[0].startsWith('Tất cả'),
    JSON.stringify(tabKey[0] || ''));
 
+/* DANH TÍNH TELEGRAM THAY CHO MÃ SỐ. Cậu báo 2026-10-05: trang quản lý chỉ hiện
+ * mã số Telegram, khó biết ai với ai. mkpdev gắn cho user thử danh tính
+ * @MKP_UI_TG (tên "Người Thử") trong bản sao. Bốn chỗ: cột chủ key, danh sách
+ * người dùng, ô tìm, trang chi tiết. */
+const TG_THU = process.env.MKP_UI_TG || '';
+const USER_TG = process.env.MKP_UI_USER || '';
+if (!TG_THU || !USER_TG) {
+  console.log('    bỏ qua phần danh tính Telegram: không có MKP_UI_TG/MKP_UI_USER');
+} else {
+  const chuKey = await page.evaluate(ten => [...document.querySelectorAll('table tbody tr')]
+    .map(r => r.children[1]).filter(o => o && o.textContent.includes(ten))
+    .map(o => o.textContent.replace(/\s+/g, ' ').trim()).slice(0, 3), USER_TG);
+  ok('trang Key: cột chủ key hiện @username Telegram',
+     chuKey.length > 0 && chuKey.every(x => x.includes('@' + TG_THU)), JSON.stringify(chuKey));
+
+  await page.evaluate(() => navigate('users'));
+  await page.waitForTimeout(2500);
+  const hangNguoi = await page.evaluate(ten => {
+    const r = [...document.querySelectorAll('table tbody tr')].find(x => x.children[0] && x.children[0].textContent.includes(ten));
+    return r ? r.children[1].textContent.replace(/\s+/g, ' ').trim() : null;
+  }, USER_TG);
+  ok('danh sách người dùng: cột Đăng nhập hiện @username và tên Telegram',
+     !!hangNguoi && hangNguoi.includes('@' + TG_THU) && hangNguoi.includes('Người Thử'), JSON.stringify(hangNguoi));
+
+  const timThay = await page.evaluate(async tg =>
+    ((await apiGet('/users?q=' + encodeURIComponent('@' + tg))).users || []).map(u => u.username), TG_THU);
+  ok('tìm người dùng theo @username Telegram', timThay.length === 1 && timThay[0] === USER_TG, JSON.stringify(timThay));
+
+  const idThu = await page.evaluate(ten => (_usersCache.find(u => u.username === ten) || {}).id, USER_TG);
+  await page.evaluate(id => openUserManage(id), idThu);
+  await page.waitForTimeout(2000);
+  const chiTiet = await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.overlay .ctl')].find(x => ((x.querySelector('label') || {}).textContent || '').trim() === 'Telegram');
+    return c ? c.textContent.replace(/\s+/g, ' ').trim() : null;
+  });
+  ok('trang chi tiết người dùng: Telegram hiện @username, tên và ID',
+     !!chiTiet && chiTiet.includes('@' + TG_THU) && chiTiet.includes('Người Thử') && /ID \d+/.test(chiTiet), JSON.stringify(chiTiet));
+  await page.evaluate(() => closeDialog());
+  await page.evaluate(() => navigate('keys'));
+  await page.waitForTimeout(2500);
+}
+
 /* Ô chọn trạng thái CŨ phải biến mất: để cả hai lại là hai đường làm cùng một
  * việc, và chúng sẽ lệch nhau ngay lần một trong hai được sửa. */
 const ôCũ = await page.evaluate(() => !!document.getElementById('kf-state'));
@@ -2531,13 +2573,15 @@ if (!USER_THU || !PASS_THU) {
   /* Trang Tài khoản gắn Telegram bằng CÙNG khối nút với Đăng nhập và Đăng ký. */
   await p3.evaluate(() => go('account'));
   await p3.waitForTimeout(1800);
-  const tgTk = await p3.evaluate(() => ({
+  const tgTk = await p3.evaluate(tg => ({
     nut: [...document.querySelectorAll('#page .tg-khoi button')].map(x => x.textContent.trim()),
     daGan: /Đã gắn với Telegram/.test((document.getElementById('page') || {}).textContent || ''),
+    coTen: !!tg && ((document.getElementById('page') || {}).textContent || '').includes('@' + tg),
     widget: !!document.querySelector('script[src*="telegram-widget"]'),
-  }));
-  ok('Tài khoản: gắn Telegram bằng cùng một nút, không còn widget',
-     !tgTk.widget && (tgTk.daGan || (tgTk.nut.length === 1 && tgTk.nut[0] === 'Gắn Telegram')), JSON.stringify(tgTk));
+  }), process.env.MKP_UI_TG || '');
+  /* Đã gắn thì phải nói gắn với AI: @username, không chỉ "Đã gắn với Telegram". */
+  ok('Tài khoản: gắn Telegram bằng cùng một nút; đã gắn thì hiện @username, không còn widget',
+     !tgTk.widget && (tgTk.daGan ? tgTk.coTen : (tgTk.nut.length === 1 && tgTk.nut[0] === 'Gắn Telegram')), JSON.stringify(tgTk));
 
   // Sáu view ở màn hẹp.
   await p3.setViewportSize({ width: 430, height: 900 });
