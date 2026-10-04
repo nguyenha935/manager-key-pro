@@ -1769,6 +1769,10 @@ function lineMenu(btnEl, id, status){
 }
 function keyPlansTab(k){
   const plans = k.plans || [];
+  /* Khối tự đặt hạn mức cần một dòng sẵn. Trước bản này không ai gọi qbInit
+   * cho nó, nên bảng hiện ra rỗng và người vận hành phải bấm Thêm dòng trước
+   * khi gõ được gì (đo bằng uicheck 2026-10-05). */
+  onRendered(() => qbInit('ap', null));
   const cards = plans.map((p, i) => Shared.theGoi(p, {
     dangPhucVu: p.group_id === k.serving_plan,
     nutGoi: pill(p.state, toneClass(p.tone), true)

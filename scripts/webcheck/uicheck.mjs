@@ -1467,42 +1467,74 @@ if (!góiNgừng) {
      !!bảngBán && !bảngBán.dòng.some(d => d.includes(góiNgừng.name)),
      JSON.stringify(bảngBán && bảngBán.cột));
 
-  // Hộp thoại sửa phải nói hậu quả, và nhãn nút phải nói nó lần nữa: đây là
-  // chỗ người vận hành bấm, nên cảnh báo đứng ngay trên nút.
+  /* HỘP SỬA GÓI NÓI ĐÚNG ĐIỀU SẼ XẢY RA (Cậu chốt 2026-10-05): chỉ đổi phần
+   * trưng bày thì nút là "Lưu" và gói giữ nguyên mã; đổi nội dung thì cảnh báo
+   * hiện ra và nút nói tạo gói mới. Bấm và gõ thật vào ô, không gọi hàm của
+   * trang: thứ cần đo là cái người vận hành thấy khi tay chạm vào. */
   const cònBán = await page.evaluate(async () => {
     const r = await apiGet('/packages');
     const p = (r.packages || []).find(x => !Number(x.retired_at || 0));
     return p ? p.id : '';
   });
-  if (!cònBán) {
-    console.log('BỎ QUA  cảnh báo sửa gói: bản sao không còn gói nào đang bán');
-  } else {
+  ok('sửa gói: bản sao còn gói đang bán để soi', !!cònBán);
+  if (cònBán) {
     await page.evaluate(id => showPackageForm(id), cònBán);
     await page.waitForTimeout(2500);
-    const hộp = await page.evaluate(() => {
-      const d = document.querySelector('.dialog-body');
-      const nút = [...document.querySelectorAll('.dialog-foot .btn, .dialog-actions .btn, .btn.primary')]
-        .map(b => b.textContent.trim());
+    const hộpNói = () => page.evaluate(() => {
+      const c = document.getElementById('pk-canhbao');
       return {
-        chữ: d ? d.innerText.replace(/\s+/g, ' ') : '',
-        nút,
-        tràn: d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1,
+        cảnh: !!c && getComputedStyle(c).display !== 'none'
+          && /tạo một gói mới/i.test(c.textContent) && /ngừng bán/i.test(c.textContent),
+        nút: ((document.getElementById('pk-luu') || {}).textContent || '').trim(),
       };
     });
-    ok('hộp thoại sửa gói cảnh báo nó tạo gói mới',
-       /tạo một gói mới/i.test(hộp.chữ), hộp.chữ.slice(0, 120));
-    ok('hộp thoại sửa gói nói gói cũ sẽ ngừng bán',
-       /ngừng bán/i.test(hộp.chữ));
-    ok('nhãn nút lưu nói đúng hậu quả',
-       hộp.nút.some(n => /tạo gói mới/i.test(n)), JSON.stringify(hộp.nút));
-    ok('hộp thoại sửa gói không tràn ngang', hộp.tràn >= 0 && hộp.tràn <= 2,
-       '(tràn ' + hộp.tràn + 'px)');
+    const đầu = await hộpNói();
+    ok('sửa gói: mở ra chưa đổi gì thì nút là Lưu, không cảnh báo tạo gói mới',
+       !đầu.cảnh && đầu.nút === 'Lưu', JSON.stringify(đầu));
+    await page.click('label.toggle:has(#pk-visible)');
+    const bậtTắt = await hộpNói();
+    ok('sửa gói: bật tắt hiển thị vẫn là Lưu tại chỗ',
+       !bậtTắt.cảnh && bậtTắt.nút === 'Lưu', JSON.stringify(bậtTắt));
+    const giáCũ = await page.inputValue('#pk-price');
+    await page.fill('#pk-price', String(Number(giáCũ || 0) + 1));
+    const đổiGiá = await hộpNói();
+    ok('sửa gói: đổi giá thì cảnh báo hiện và nút nói tạo gói mới',
+       đổiGiá.cảnh && /tạo gói mới/i.test(đổiGiá.nút), JSON.stringify(đổiGiá));
+    await page.fill('#pk-price', giáCũ);
+    const vềLại = await hộpNói();
+    ok('sửa gói: trả giá về như cũ thì nút về Lưu', !vềLại.cảnh && vềLại.nút === 'Lưu', JSON.stringify(vềLại));
+    const tràn = await page.evaluate(() => {
+      const d = document.querySelector('.dialog-body');
+      return d ? Math.max(0, d.scrollWidth - d.clientWidth) : -1;
+    });
+    ok('hộp thoại sửa gói không tràn ngang', tràn >= 0 && tràn <= 2, '(tràn ' + tràn + 'px)');
     await page.screenshot({ path: `${OUT}/11-goi-vong-doi.png`, fullPage: true });
     const racVòngĐời = await chuRac(page);
     ok('hộp thoại sửa gói không in chữ rác của JavaScript', racVòngĐời.length === 0,
        JSON.stringify(racVòngĐời.slice(0, 4)));
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(800);
+
+    // Lưu THẬT khi chỉ đổi hiển thị: gói giữ mã, danh mục không thêm gói nào.
+    const đọcGói = () => page.evaluate(async id => {
+      const r = await apiGet('/packages');
+      const ds = r.packages || [];
+      const g = ds.find(x => x.id === id);
+      return {n: ds.length, hiện: g ? g.visible : null, ngừng: g ? Number(g.retired_at || 0) : -1};
+    }, cònBán);
+    const trước = await đọcGói();
+    await page.click('#pk-luu');
+    await page.waitForTimeout(2200);
+    const sau = await đọcGói();
+    ok('sửa gói: lưu khi chỉ đổi hiển thị thì giữ mã gói, không sinh gói mới',
+       sau.n === trước.n && sau.ngừng === 0 && sau.hiện === !trước.hiện, JSON.stringify({trước, sau}));
+    // Trả hiển thị về như cũ bằng chính đường ấy, để các khối sau thấy quầy như trước.
+    await page.evaluate(id => showPackageForm(id), cònBán);
+    await page.waitForTimeout(2200);
+    await page.click('label.toggle:has(#pk-visible)');
+    await page.click('#pk-luu');
+    await page.waitForTimeout(2200);
+    const trảLại = await đọcGói();
+    ok('sửa gói: trả hiển thị về như cũ được, vẫn không sinh gói mới',
+       trảLại.n === trước.n && trảLại.hiện === trước.hiện, JSON.stringify(trảLại));
   }
 }
 
@@ -1872,6 +1904,119 @@ if (!USER_TG) {
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.waitForTimeout(500);
   await page.evaluate(() => closeDialog());
+  await page.evaluate(() => navigate('keys'));
+  await page.waitForTimeout(2500);
+}
+
+// ---------------------------------------------- hạn dùng gói trên trang key
+/* HẠN DÙNG CỦA GÓI (Cậu báo 2026-10-05): gói chu kỳ có thời hạn bán ra là
+ * dùng mãi, thẻ gói không ghi hạn dùng, và "Dời hạn dòng này" trả "không tìm
+ * thấy". Khối này đi đúng đường người vận hành: gắn một gói tự đặt, đặt lại
+ * mỗi ngày, hạn 3 ngày, qua hộp Gắn thêm gói; đọc thẻ; đổi hạn bằng nút trên
+ * thẻ; rồi dời thêm một ngày bằng hộp Gia hạn. Chạy trên bản sao dữ liệu. */
+const keyHạn = await page.evaluate(async ten => {
+  const users = (await apiGet('/users?limit=500')).users || [];
+  const u = users.find(x => x.username === ten);
+  if (!u) return '';
+  const r = await apiGet('/keys');
+  const ds = (r.rows || r.keys || r || []).filter(k => k && k.id && k.user_id === u.id);
+  return (ds[0] || {}).id || '';
+}, process.env.MKP_UI_USER || '');
+ok('hạn dùng gói: bản sao có key của user thử để soi', !!keyHạn, 'MKP_UI_USER=' + (process.env.MKP_UI_USER || ''));
+if (keyHạn) {
+  const trạngThái = id => page.evaluate(async id => {
+    const k = await apiGet('/keys/state?id=' + encodeURIComponent(id));
+    return {hạnKey: Number(k.expires_at), gói: (k.plans || []).map(p => ({
+      group: p.group_id, hạn: Number(p.valid_until || 0), mode: p.mode,
+      nhãn: (p.lines || []).map(l => l.period_label)}))};
+  }, id);
+  await page.evaluate(id => { keyTab = 'hanmuc'; navigate('key', id); }, keyHạn);
+  await page.waitForTimeout(2600);
+  const trướcGắn = await trạngThái(keyHạn);
+  const cóDòng = !!(await page.$('#ap-rows .ap-amt')) && !!(await page.$('#ap-days'));
+  ok('khối tự đặt hạn mức có sẵn một dòng và ô hạn dùng để gõ', cóDòng);
+  if (cóDòng) {
+    await page.selectOption('#ap-pkg', '');
+    await page.selectOption('#ap-mode', 'rolling');
+    await page.fill('#ap-rows .ap-amt', '1000');
+    await page.selectOption('#ap-rows .ap-period', '24');
+    await page.fill('#ap-days', '3');
+    await page.click('button:has-text("Gắn gói vào key")');
+    await page.waitForTimeout(2600);
+    const sauGắn = await trạngThái(keyHạn);
+    const mới = sauGắn.gói.find(g => !trướcGắn.gói.some(x => x.group === g.group));
+    ok('hạn dùng gói: gắn gói tự đặt mỗi ngày kèm 3 ngày thì gói có hạn dùng sau 3 ngày',
+       !!mới && mới.mode === 'rolling' && Math.abs(mới.hạn - (Date.now() + 3 * 86400000)) < 10 * 60 * 1000,
+       JSON.stringify(mới));
+    if (mới) {
+      const thẻ = await page.evaluate(g => {
+        const c = [...document.querySelectorAll('.rail-card')].find(x => x.innerHTML.includes(g));
+        return c ? {
+          hạn: (c.querySelector('.goi-han') || {}).textContent || '',
+          dòng: [...c.querySelectorAll('.qline small')].map(x => x.textContent),
+          nút: [...c.querySelectorAll('button')].map(x => x.textContent.trim()),
+        } : null;
+      }, mới.group);
+      ok('thẻ gói ghi hạn dùng và số ngày còn lại',
+         !!thẻ && /Hạn dùng đến/.test(thẻ.hạn) && /còn [23] ngày/.test(thẻ.hạn), JSON.stringify(thẻ));
+      ok('dòng hạn mức nói nhịp đặt lại, không đọc ra như hạn dùng',
+         !!thẻ && thẻ.dòng.some(x => /Hạn mức mỗi ngày/.test(x)) && !thẻ.dòng.some(x => /Hạn mức 1 ngày/.test(x)),
+         JSON.stringify(thẻ && thẻ.dòng));
+
+      await page.evaluate(g => {
+        const c = [...document.querySelectorAll('.rail-card')].find(x => x.innerHTML.includes(g));
+        const nút = c && c.querySelector('.qline button[aria-label="more"]');
+        if (nút) nút.click();
+      }, mới.group);
+      await page.waitForTimeout(500);
+      const menu = await page.evaluate(() => [...document.querySelectorAll('.menu button')].map(x => x.textContent.trim()));
+      ok('menu dòng hạn mức không còn mục dời hạn theo dòng',
+         menu.length > 0 && !menu.some(x => /Dời hạn/.test(x)), JSON.stringify(menu));
+      await page.evaluate(() => closeMenus());
+
+      // Đổi hạn dùng bằng nút trên thẻ: đúng thao tác từng trả "không tìm thấy".
+      const bấmĐổi = await page.evaluate(g => {
+        const c = [...document.querySelectorAll('.rail-card')].find(x => x.innerHTML.includes(g));
+        const n = c && [...c.querySelectorAll('button')].find(x => x.textContent.trim() === 'Đổi hạn dùng');
+        if (n) n.click();
+        return !!n;
+      }, mới.group);
+      ok('thẻ gói có nút Đổi hạn dùng', bấmĐổi);
+      if (bấmĐổi) {
+        await page.waitForTimeout(700);
+        const điềnSẵn = await page.inputValue('#pd-at');
+        const nămNgày = await page.evaluate(() => isoLocal(Date.now() + 5 * 86400000));
+        await page.fill('#pd-at', nămNgày);
+        await page.click('.overlay .dialog-actions .btn.primary');
+        await page.waitForTimeout(2200);
+        const lỗiĐổi = await page.evaluate(() => document.querySelectorAll('#toasts .toast.bad').length);
+        const sauĐổi = (await trạngThái(keyHạn)).gói.find(g => g.group === mới.group) || {};
+        ok('Đổi hạn dùng chạy với gói đặt lại theo chu kỳ, không báo lỗi',
+           !!điềnSẵn && lỗiĐổi === 0 && Math.abs(sauĐổi.hạn - (Date.now() + 5 * 86400000)) < 2 * 60 * 1000,
+           JSON.stringify({điềnSẵn, lỗiĐổi, hạn: sauĐổi.hạn}));
+      }
+
+      // Hộp Gia hạn: dời riêng gói một ngày; hạn key đứng yên.
+      const trướcGiaHạn = await trạngThái(keyHạn);
+      await page.evaluate(id => renewKey(id), keyHạn);
+      await page.waitForTimeout(1500);
+      const ô = 'input[data-plan="' + mới.group + '"]';
+      const cóÔ = await page.evaluate(sel => !!document.querySelector(sel), ô);
+      ok('hộp Gia hạn có ô dời hạn cho gói có hạn dùng', cóÔ);
+      if (cóÔ) {
+        await page.fill(ô, '1');
+        await page.click('.overlay .dialog-actions .btn.primary');
+        await page.waitForTimeout(2200);
+        const sauGiaHạn = await trạngThái(keyHạn);
+        const g0 = trướcGiaHạn.gói.find(g => g.group === mới.group) || {};
+        const g1 = sauGiaHạn.gói.find(g => g.group === mới.group) || {};
+        ok('Gia hạn dời hạn dùng gói thêm đúng 1 ngày, hạn key không đổi',
+           g1.hạn - g0.hạn === 86400000 && sauGiaHạn.hạnKey === trướcGiaHạn.hạnKey,
+           JSON.stringify({trước: g0.hạn, sau: g1.hạn, hạnKey: [trướcGiaHạn.hạnKey, sauGiaHạn.hạnKey]}));
+      }
+    }
+  }
+  await page.evaluate(() => closeAllDialogs());
   await page.evaluate(() => navigate('keys'));
   await page.waitForTimeout(2500);
 }
@@ -2275,8 +2420,10 @@ if (!KEY_THU) {
     muc: [...document.querySelectorAll('#check-out .kinfo dt')].map(e => e.innerText.trim().toLowerCase()),
     moiMo: /Đây là key của bạn/.test((document.querySelector('#check-out') || {}).innerText || ''),
   }));
-  ok('trang kiểm tra key có thẻ thông tin key đủ model, tốc độ, IP, nhà cung cấp',
-     tt.the && ['model được phép', 'giới hạn tốc độ', 'ip được phép', 'nhà cung cấp', 'hạn dùng'].every(x => tt.muc.includes(x)), JSON.stringify(tt.muc));
+  // "Hạn key", không còn "Hạn dùng": hạn dùng là của từng gói, ở thẻ gói
+  // (Cậu chốt 2026-10-05).
+  ok('trang kiểm tra key có thẻ thông tin key đủ model, tốc độ, IP, nhà cung cấp, hạn key',
+     tt.the && ['model được phép', 'giới hạn tốc độ', 'ip được phép', 'nhà cung cấp', 'hạn key'].every(x => tt.muc.includes(x)), JSON.stringify(tt.muc));
   ok('khách kiểm key KHÔNG được mời mở trang quản lý key', !tt.moiMo);
 }
 
@@ -2592,6 +2739,23 @@ if (!USER_THU || !PASS_THU) {
     ok('trang Key: tab đầu là Tổng quan, có thẻ thông tin key và khối Hạn mức đã dùng',
        /Tổng quan/.test(tk.tab) && tk.the && tk.ip && tk.khoiDung, JSON.stringify(tk));
     await p3.screenshot({ path: `${OUT}/09c-trang-key.png`, fullPage: true });
+  }
+
+  /* Trang Key của người dùng nói đúng hai mốc: thẻ gói ghi HẠN DÙNG của gói,
+   * thẻ thông tin key ghi "Hạn key". Bản trước gọi hạn key là "Hạn dùng", nên
+   * key mua qua cổng ghi "không hết hạn" ngay trên một gói 3 ngày. */
+  ok('trang Key của người dùng: có key đã gắn gói có hạn để soi', !!keyHạn);
+  if (keyHạn) {
+    await p3.evaluate(id => { keyTab = 'tongquan'; go('key', id); }, keyHạn);
+    await p3.waitForFunction(() => !!document.querySelector('#key-usage'), null, {timeout: 15000});
+    await p3.waitForTimeout(800);
+    const hd = await p3.evaluate(() => ({
+      hạn: [...document.querySelectorAll('#page .goi-han')].map(x => x.textContent),
+      dt: [...document.querySelectorAll('#page .kinfo dt')].map(x => x.textContent.trim()),
+    }));
+    ok('trang Key của người dùng: thẻ gói ghi hạn dùng, thẻ key ghi Hạn key',
+       hd.hạn.some(x => /Hạn dùng đến/.test(x)) && hd.dt.includes('Hạn key') && !hd.dt.includes('Hạn dùng'),
+       JSON.stringify(hd));
   }
 
   /* Chủ key đăng nhập dán đúng key của mình thì được mời mở trang quản lý. */
