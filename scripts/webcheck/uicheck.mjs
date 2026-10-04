@@ -1632,6 +1632,10 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
 
 /* Ô BÍ MẬT PHẢI TỰ SINH ĐƯỢC, ĐỌC ĐƯỢC, VÀ ĐI LÊN MÁY CHỦ.
  *
+ * Đo trên ô bí mật NẠP VÍ: ô bí mật đăng nhập đã bỏ cùng đường đăng nhập chờ
+ * bot ngoài (Cậu chốt 2026-10-04), còn bộ Tự sinh + Sao chép vẫn là một khối
+ * dùng chung nên phép đo giữ nguyên.
+ *
  * Người vận hành không nên phải tự nghĩ ra một chuỗi bí mật. Ba điều dễ hỏng
  * mà không phép kiểm cú pháp nào thấy: một hàm sinh trả chuỗi CỐ ĐỊNH, một ô
  * để nguyên kiểu password nên chuỗi vừa sinh không đọc được để dán sang bot,
@@ -1640,8 +1644,8 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
  * KHÔNG in chuỗi ra log, chỉ in độ dài: đây là bản sao nhưng thói quen in bí
  * mật ra log là thói quen sẽ theo sang bản thật. */
 const oBiMatDo = await page.evaluate(() => {
-  const el = document.getElementById('st-tglogin');
-  if (!el) return { khong: 'không thấy ô bí mật đăng nhập' };
+  const el = document.getElementById('st-tgsecret');
+  if (!el) return { khong: 'không thấy ô bí mật nạp ví' };
   const hop = el.closest('.ctl') || el.parentElement;
   const nut = [...hop.querySelectorAll('button')];
   const ten = nut.map(b => b.innerText.trim());
@@ -1655,10 +1659,10 @@ const oBiMatDo = await page.evaluate(() => {
            khac: lan1 !== lan2, cuoi: lan2 };
 });
 if (oBiMatDo.khong) {
-  ok('ô bí mật đăng nhập có nút tự sinh', false,
+  ok('ô bí mật nạp ví có nút tự sinh', false,
      oBiMatDo.khong + ' ' + JSON.stringify(oBiMatDo.ten || []));
 } else {
-  ok('ô bí mật đăng nhập có cả nút tự sinh và nút sao chép',
+  ok('ô bí mật nạp ví có cả nút tự sinh và nút sao chép',
      oBiMatDo.ten.some(x => /tự sinh/i.test(x)) && oBiMatDo.ten.some(x => /sao chép/i.test(x)),
      JSON.stringify(oBiMatDo.ten));
   ok('bấm Tự sinh thì ô có chuỗi đủ dài', oBiMatDo.dai1 >= 20, 'dài ' + oBiMatDo.dai1);
@@ -1678,8 +1682,8 @@ if (oBiMatDo.khong) {
   await page.waitForTimeout(1800);
   page.off('request', batBiMat);
   ok('lưu xong thì trang GỬI ĐÚNG chuỗi vừa sinh lên máy chủ',
-     !!thanBiMat && thanBiMat.telegram_login_secret === oBiMatDo.cuoi,
-     'gửi ' + String((thanBiMat || {}).telegram_login_secret || '').length + ' ký tự');
+     !!thanBiMat && thanBiMat.telegram_webhook_secret === oBiMatDo.cuoi,
+     'gửi ' + String((thanBiMat || {}).telegram_webhook_secret || '').length + ' ký tự');
 }
 
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
