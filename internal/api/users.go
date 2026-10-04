@@ -5,6 +5,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -21,10 +22,15 @@ type userRow struct {
 	ReferralCode string `json:"referral_code"`
 	ReferredBy   string `json:"referred_by,omitempty"`
 	TelegramID   *int64 `json:"telegram_id,omitempty"`
-	FailedLogins int    `json:"failed_logins"`
-	LockedUntil  int64  `json:"locked_until"`
-	CreatedAt    int64  `json:"created_at"`
-	LastLoginAt  int64  `json:"last_login_at"`
+	// Danh tính Telegram đọc từ telegram_profiles: @username (không có @) và
+	// tên hiện, cùng lần soát cuối để trang biết khi nào nên hỏi lại.
+	TelegramUsername  string `json:"telegram_username,omitempty"`
+	TelegramName      string `json:"telegram_name,omitempty"`
+	TelegramCheckedAt int64  `json:"telegram_checked_at,omitempty"`
+	FailedLogins      int    `json:"failed_logins"`
+	LockedUntil       int64  `json:"locked_until"`
+	CreatedAt         int64  `json:"created_at"`
+	LastLoginAt       int64  `json:"last_login_at"`
 }
 
 func rowOfUser(u account.User) userRow {
@@ -35,6 +41,70 @@ func rowOfUser(u account.User) userRow {
 		FailedLogins: u.FailedLogins, LockedUntil: u.LockedUntil,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 	}
+}
+
+// rowsWithTelegram dựng hàng màn hình cho nhiều tài khoản, kèm danh tính
+// Telegram đọc trong MỘT câu: danh sách 500 người không được thành 500 câu.
+func rowsWithTelegram(a *App, list []account.User) ([]userRow, error) {
+	ids := make([]int64, 0, len(list))
+	for _, u := range list {
+		if u.TelegramID != nil {
+			ids = append(ids, *u.TelegramID)
+		}
+	}
+	hồSơ, errProfile := account.TelegramProfiles(a.DB, ids)
+	if errProfile != nil {
+		return nil, errProfile
+	}
+	rows := make([]userRow, 0, len(list))
+	for _, u := range list {
+		row := rowOfUser(u)
+		if u.TelegramID != nil {
+			if p, có := hồSơ[*u.TelegramID]; có {
+				row.TelegramUsername, row.TelegramName, row.TelegramCheckedAt = p.Username, p.Name(), p.CheckedAt
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func rowWithTelegram(a *App, u account.User) (userRow, error) {
+	rows, err := rowsWithTelegram(a, []account.User{u})
+	if err != nil {
+		return userRow{}, err
+	}
+	return rows[0], nil
+}
+
+// usersTelegramRefresh hỏi lại Telegram danh tính hiện tại của một tài khoản.
+//
+// Trang chi tiết gọi nó khi danh tính đã cũ: người dùng đổi username trên
+// Telegram thì trang quản lý theo kịp ngay lúc mở, không phải chờ lượt soát
+// định kỳ. Telegram không trả lời được thì vẫn trả hàng đang có kèm lý do.
+func usersTelegramRefresh(a *App, c *Ctx) (any, error) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	u, errUser := lookupUser(a, in.ID)
+	if errUser != nil {
+		return nil, errUser
+	}
+	if u.TelegramID == nil {
+		return nil, fmt.Errorf("%w: tài khoản chưa gắn Telegram", errBadRequest)
+	}
+	lỗi := ""
+	if _, errRefresh := portal.Current().LàmMớiTelegram(*u.TelegramID); errRefresh != nil {
+		lỗi = errRefresh.Error()
+	}
+	row, errRow := rowWithTelegram(a, u)
+	if errRow != nil {
+		return nil, errRow
+	}
+	return map[string]any{"user": row, "refresh_error": lỗi}, nil
 }
 
 // lookupUser đọc một tài khoản và trả lỗi không tìm thấy y nguyên, để cổng đổi
@@ -55,9 +125,9 @@ func usersList(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
-	rows := make([]userRow, 0, len(list))
-	for _, u := range list {
-		rows = append(rows, rowOfUser(u))
+	rows, errRows := rowsWithTelegram(a, list)
+	if errRows != nil {
+		return nil, errRows
 	}
 	return map[string]any{"users": rows}, nil
 }
@@ -164,7 +234,13 @@ func usersUpdate(a *App, c *Ctx) (any, error) {
 	if errRead != nil {
 		return nil, errRead
 	}
-	return map[string]any{"user": rowOfUser(user)}, nil
+	// Kèm danh tính Telegram: trang thay hàng trong bộ nhớ bằng hàng này, và một
+	// hàng thiếu @username làm danh tính biến mất khỏi màn hình sau khi lưu.
+	row, errRow := rowWithTelegram(a, user)
+	if errRow != nil {
+		return nil, errRow
+	}
+	return map[string]any{"user": row}, nil
 }
 
 func usersStatus(a *App, c *Ctx) (any, error) {

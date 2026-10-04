@@ -50,6 +50,9 @@ const (
 	portalAddr = "127.0.0.1:18788"
 )
 
+// tenTelegramThu là @username của danh tính Telegram thử trong bản sao.
+const tenTelegramThu = "nguoi_thu_mkp"
+
 // chuanBiUserThu mở bản sao cho phép soi: một chuỗi key mới và một mật khẩu
 // mới cho cùng một user, in ra hai dòng có nhãn.
 //
@@ -117,9 +120,25 @@ func chuanBiUserThu(db *store.DB, userID string) error {
 	if err != nil {
 		return fmt.Errorf("đọc user %s: %w", userID, err)
 	}
+	// DANH TÍNH TELEGRAM THỬ. Phép soi phải thấy @username ở danh sách người
+	// dùng, trang chi tiết, cột chủ key và trang Tài khoản, nên user thử mang
+	// một danh tính đặt sẵn trong BẢN SAO. Đã gắn Telegram thì giữ mã ấy, chỉ đè
+	// tên hiện; chưa gắn thì gắn một mã không người thật nào có.
+	tgID := int64(777000001)
+	if người.TelegramID != nil {
+		tgID = *người.TelegramID
+	} else if err = account.UpdateFields(db, userID, map[string]any{"telegram_id": tgID}); err != nil {
+		return fmt.Errorf("gắn Telegram thử: %w", err)
+	}
+	if err = account.SaveTelegramProfile(db, account.TelegramProfile{
+		TelegramID: tgID, Username: tenTelegramThu, FirstName: "Người", LastName: "Thử",
+	}); err != nil {
+		return fmt.Errorf("ghi danh tính Telegram thử: %w", err)
+	}
 	fmt.Println("key=" + plaintext)
 	fmt.Println("user=" + người.Username)
 	fmt.Println("pass=" + matKhau)
+	fmt.Println("telegram=" + tenTelegramThu)
 	return nil
 }
 

@@ -59,9 +59,11 @@ say "không trang nào được tải tài nguyên từ mạng"
 # `s.src = 'https://telegram.org/...'`. Đó là lời gọi ra ngoài duy nhất có thật
 # trong cả hai trang, và nó là thứ phép kiểm bỏ sót.
 #
-# NGOẠI LỆ DUY NHẤT, khai tên: thẻ script của Telegram. Không tự phục vụ được vì
-# chữ ký đăng nhập do phía Telegram cấp, nên nó phải tới từ telegram.org.
-NGOAI_LE='https://telegram\.org/js/telegram-widget\.js'
+# NGOẠI LỆ DUY NHẤT, khai tên: thẻ <a> mở t.me. Đó là một liên kết người dùng
+# BẤM để mở Telegram (danh tính Telegram ở trang quản lý), không phải tài nguyên
+# trang tự tải. Ngoại lệ cũ cho script Telegram Login Widget đã bỏ cùng widget
+# (2026-10-04): để lại nó là để ngỏ đúng cái lỗ phép kiểm này sinh ra để bịt.
+NGOAI_LE='<a href="https://t\.me/'
 # shared.css NẰM TRONG DANH SÁCH: khối CSS dùng chung đã rời khỏi hai tệp trang,
 # nên quét mỗi hai tệp ấy là bỏ sót đúng chỗ một @import hay url(http...) sẽ nằm.
 for page in internal/web/admin.html internal/portal/portal.html internal/webshared/shared.css; do
@@ -72,7 +74,7 @@ for page in internal/web/admin.html internal/portal/portal.html internal/webshar
 		exit 1
 	fi
 done
-echo "   sạch (một ngoại lệ đã khai: thẻ script Telegram Login Widget)"
+echo "   sạch (một ngoại lệ đã khai: liên kết bấm mở t.me)"
 
 say "không trang nào tự cộng hai khoản đệm"
 # Phép cộng cache_read + cache_write là việc của tokenDem trong shared.js. Một

@@ -28,6 +28,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // Ba cách cổng giữ bot, chọn lúc dựng cổng (Config.BotTelegram).
@@ -49,6 +52,18 @@ const đườngWebhookBot = "/webhook/telegram-bot"
 // tên bot (trang quản trị lưu là áp ngay), địa chỉ công khai (đường hầm nhanh
 // đổi địa chỉ mỗi lần lên), và webhook bị một chương trình khác gỡ đi.
 const chuKỳSoátBot = 5 * time.Minute
+
+// tuổiDanhTính là tuổi tối đa của một danh tính Telegram trước khi lượt soát
+// hỏi lại Telegram. Người dùng nhắn bot hay đăng nhập thì danh tính tươi ngay,
+// mốc này chỉ bắt người đổi username mà không quay lại.
+const tuổiDanhTính = 6 * time.Hour
+
+// sốDanhTínhMỗiLượt chặn số lời gọi getChat trong một lượt soát, để một danh
+// sách dài không dồn hết vào một lúc.
+const sốDanhTínhMỗiLượt = 30
+
+// errBotKhôngChạy là lời đáp khi cổng không giữ bot thật (mkpdev, hay cổng tắt).
+var errBotKhôngChạy = errors.New("cổng không giữ bot Telegram nào")
 
 var (
 	// telegramAPI là gốc Bot API. Biến chứ không phải hằng để test trỏ được nó
@@ -224,10 +239,64 @@ func (s *Server) soátBotMộtLần() (bool, string, string) {
 	return true, "", muốn
 }
 
-// giữBot soát ngay rồi soát lại mỗi chuKỳSoátBot, tới khi cổng đóng.
+// LàmMớiTelegram hỏi Telegram danh tính hiện tại của một mã (getChat) và ghi
+// lại. Telegram không trả lời được thì vẫn đánh dấu đã hỏi, để lượt soát sau
+// không hỏi lại ngay đúng người ấy.
+func (s *Server) LàmMớiTelegram(telegramID int64) (account.TelegramProfile, error) {
+	if s == nil || s.chếĐộBot != BotThật {
+		return account.TelegramProfile{}, errBotKhôngChạy
+	}
+	token := strings.TrimSpace(s.setting(settingTelegramBotToken, ""))
+	if token == "" {
+		return account.TelegramProfile{}, errBotKhôngChạy
+	}
+	var chat struct {
+		Username  string `json:"username"`
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+	}
+	if err := gọiTelegram(token, "getChat", map[string]any{"chat_id": telegramID}, &chat); err != nil {
+		_ = account.TouchTelegramProfile(s.db, telegramID)
+		return account.TelegramProfile{}, err
+	}
+	p := account.TelegramProfile{TelegramID: telegramID, Username: chat.Username,
+		FirstName: chat.FirstName, LastName: chat.LastName}
+	if err := account.SaveTelegramProfile(s.db, p); err != nil {
+		return account.TelegramProfile{}, err
+	}
+	return p, nil
+}
+
+// làmMớiDanhTínhCũ hỏi lại danh tính đã cũ của các tài khoản đang gắn. Chỉ
+// ghi nhật ký một dòng mỗi lượt khi có lỗi, không một dòng mỗi người.
+func (s *Server) làmMớiDanhTínhCũ() {
+	ids, errStale := account.StaleTelegramIDs(s.db, store.Now()-tuổiDanhTính.Milliseconds(), sốDanhTínhMỗiLượt)
+	if errStale != nil {
+		log.Printf("[mkp] bot Telegram: %v", errStale)
+		return
+	}
+	hỏng, lỗiĐầu := 0, ""
+	for _, id := range ids {
+		if _, err := s.LàmMớiTelegram(id); err != nil {
+			if hỏng == 0 {
+				lỗiĐầu = err.Error()
+			}
+			hỏng++
+		}
+	}
+	if hỏng > 0 {
+		log.Printf("[mkp] bot Telegram: không hỏi được danh tính của %d/%d mã: %s", hỏng, len(ids), lỗiĐầu)
+	}
+}
+
+// giữBot soát ngay rồi soát lại mỗi chuKỳSoátBot, tới khi cổng đóng. Bot đã
+// nối thì cùng lượt làm mới danh tính Telegram đã cũ.
 func (s *Server) giữBot(dừng <-chan struct{}) {
 	for {
 		s.SoátBot()
+		if sẵn, _ := s.botSẵnSàng(); sẵn {
+			s.làmMớiDanhTínhCũ()
+		}
 		select {
 		case <-dừng:
 			return

@@ -287,9 +287,14 @@ func List(db *store.DB, filter ListFilter) ([]User, error) {
 	where := make([]string, 0, 3)
 	args := make([]any, 0, 5)
 	if q := strings.TrimSpace(filter.Q); q != "" {
-		where = append(where, `(username LIKE ? OR id LIKE ?)`)
+		// Tìm cả theo danh tính Telegram: mã số, @username, tên hiện. Ô tìm vốn ghi
+		// "telegram" mà trước bản này chỉ tìm username và id.
+		where = append(where, `(username LIKE ? OR id LIKE ? OR CAST(telegram_id AS TEXT) LIKE ?
+			OR telegram_id IN (SELECT telegram_id FROM telegram_profiles
+			                    WHERE username LIKE ? OR trim(first_name || ' ' || last_name) LIKE ?))`)
 		pattern := "%" + q + "%"
-		args = append(args, pattern, pattern)
+		tg := "%" + strings.TrimPrefix(q, "@") + "%"
+		args = append(args, pattern, pattern, pattern, tg, pattern)
 	}
 	if filter.Status != "" {
 		if !validStatus(filter.Status) {

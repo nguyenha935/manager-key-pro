@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -89,7 +90,7 @@ func (k *khoTelegram) dọn(bâyGiờ time.Time) {
 // NGƯỜI BẤM ĐẦU TIÊN GIỮ VÉ. Một lần bấm Start thứ hai, từ một tài khoản
 // Telegram khác cầm cùng đường link, không được đè lên: với vé gắn tài khoản,
 // đè lên nghĩa là gắn Telegram của người lạ vào tài khoản của chủ vé.
-func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName string) bool {
+func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName, lastName string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.dọn(time.Now())
@@ -105,6 +106,7 @@ func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName s
 		"id":         strconv.FormatInt(telegramID, 10),
 		"username":   strings.TrimSpace(username),
 		"first_name": strings.TrimSpace(firstName),
+		"last_name":  strings.TrimSpace(lastName),
 	}
 	v.đãBáo = true
 	return true
@@ -221,6 +223,7 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 				IsBot     bool   `json:"is_bot"`
 				Username  string `json:"username"`
 				FirstName string `json:"first_name"`
+				LastName  string `json:"last_name"`
 			} `json:"from"`
 		} `json:"message"`
 	}
@@ -236,6 +239,10 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	// Mỗi tin của người đã gắn mang username HIỆN TẠI của họ: ghi lại, để màn
+	// hình theo kịp khi họ đổi username trên Telegram.
+	s.ghiDanhTínhNếuĐãGắn(account.TelegramProfile{TelegramID: m.From.ID,
+		Username: m.From.Username, FirstName: m.From.FirstName, LastName: m.From.LastName})
 	phần := strings.Fields(m.Text)
 	if len(phần) == 0 || strings.SplitN(phần[0], "@", 2)[0] != "/start" {
 		w.WriteHeader(http.StatusOK)
@@ -244,7 +251,7 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 	câu := s.câuChỉDẫn()
 	if len(phần) > 1 {
 		câu = câuVéHết
-		if khoVé.báo(phần[1], m.From.ID, m.From.Username, m.From.FirstName) {
+		if khoVé.báo(phần[1], m.From.ID, m.From.Username, m.From.FirstName, m.From.LastName) {
 			câu = câuĐãXácNhận
 		}
 	}
@@ -296,9 +303,24 @@ func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
 
 	if chủ != "" {
 		s.gắnTelegram(w, r, chủ, telegramID)
+	} else {
+		s.vàoBằngTelegram(w, r, telegramID, trường)
+	}
+	// Ghi SAU khi gắn hay vào xong: mã chỉ được lưu danh tính khi nó đã thuộc một
+	// tài khoản, người chỉ bấm Start mà không vào đâu thì hệ không giữ tên họ.
+	s.ghiDanhTínhNếuĐãGắn(account.TelegramProfile{TelegramID: telegramID,
+		Username: trường["username"], FirstName: trường["first_name"], LastName: trường["last_name"]})
+}
+
+// ghiDanhTínhNếuĐãGắn ghi danh tính Telegram, chỉ khi mã ấy đang gắn với một
+// tài khoản. Lỗi chỉ ghi nhật ký: đăng nhập không được hỏng vì một dòng tên hiện.
+func (s *Server) ghiDanhTínhNếuĐãGắn(p account.TelegramProfile) {
+	if _, errUser := account.ByTelegramID(s.db, p.TelegramID); errUser != nil {
 		return
 	}
-	s.vàoBằngTelegram(w, r, telegramID, trường)
+	if errSave := account.SaveTelegramProfile(s.db, p); errSave != nil {
+		log.Printf("[mkp] ghi danh tính Telegram: %v", errSave)
+	}
 }
 
 // gắnTelegram gắn một mã Telegram ĐÃ XÁC THỰC vào tài khoản đã xin vé.
