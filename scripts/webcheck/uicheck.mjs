@@ -1598,6 +1598,18 @@ ok('tab Cài đặt có công tắc chỉ nhận người được mời', oCaiD
 ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== undefined,
   JSON.stringify(oCaiDatMoi.tran));
 
+/* THẺ TELEGRAM NÓI BOT ĐÃ NỐI HAY CHƯA. Trạng thái hỏi thẳng cổng đang chạy;
+ * mkpdev chạy bot giả nên là "Đã nối". Bản trước chỉ có các ô, và đủ mọi ô mà
+ * không gì nhận /start. Ô bí mật đăng nhập và bước /setdomain của BotFather là
+ * của đường cũ, đã bỏ. */
+const theTg = await page.evaluate(() => {
+  const the = [...document.querySelectorAll('.card')].find(c => ((c.querySelector('.card-head h3') || {}).textContent || '').trim() === 'Telegram');
+  return the ? { noi: /Đã nối/i.test(the.textContent), oBiMat: !!the.querySelector('#st-tglogin'),
+                 botFather: /setdomain|Bot domain invalid/.test(the.textContent) } : null;
+});
+ok('thẻ Telegram ở Cài đặt nói bot đã nối, không còn ô bí mật đăng nhập hay bước BotFather',
+   !!theTg && theTg.noi && !theTg.oBiMat && !theTg.botFather, JSON.stringify(theTg));
+
 /* BẮT Ở TẦNG MẠNG, không thay hàm trong trang.
  *
  * Bản đầu của phép kiểm này ghi đè window.apiPost và nó ĐỎ oan: apiPost khai
@@ -1620,6 +1632,10 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
 
 /* Ô BÍ MẬT PHẢI TỰ SINH ĐƯỢC, ĐỌC ĐƯỢC, VÀ ĐI LÊN MÁY CHỦ.
  *
+ * Đo trên ô bí mật NẠP VÍ: ô bí mật đăng nhập đã bỏ cùng đường đăng nhập chờ
+ * bot ngoài (Cậu chốt 2026-10-04), còn bộ Tự sinh + Sao chép vẫn là một khối
+ * dùng chung nên phép đo giữ nguyên.
+ *
  * Người vận hành không nên phải tự nghĩ ra một chuỗi bí mật. Ba điều dễ hỏng
  * mà không phép kiểm cú pháp nào thấy: một hàm sinh trả chuỗi CỐ ĐỊNH, một ô
  * để nguyên kiểu password nên chuỗi vừa sinh không đọc được để dán sang bot,
@@ -1628,8 +1644,8 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
  * KHÔNG in chuỗi ra log, chỉ in độ dài: đây là bản sao nhưng thói quen in bí
  * mật ra log là thói quen sẽ theo sang bản thật. */
 const oBiMatDo = await page.evaluate(() => {
-  const el = document.getElementById('st-tglogin');
-  if (!el) return { khong: 'không thấy ô bí mật đăng nhập' };
+  const el = document.getElementById('st-tgsecret');
+  if (!el) return { khong: 'không thấy ô bí mật nạp ví' };
   const hop = el.closest('.ctl') || el.parentElement;
   const nut = [...hop.querySelectorAll('button')];
   const ten = nut.map(b => b.innerText.trim());
@@ -1643,10 +1659,10 @@ const oBiMatDo = await page.evaluate(() => {
            khac: lan1 !== lan2, cuoi: lan2 };
 });
 if (oBiMatDo.khong) {
-  ok('ô bí mật đăng nhập có nút tự sinh', false,
+  ok('ô bí mật nạp ví có nút tự sinh', false,
      oBiMatDo.khong + ' ' + JSON.stringify(oBiMatDo.ten || []));
 } else {
-  ok('ô bí mật đăng nhập có cả nút tự sinh và nút sao chép',
+  ok('ô bí mật nạp ví có cả nút tự sinh và nút sao chép',
      oBiMatDo.ten.some(x => /tự sinh/i.test(x)) && oBiMatDo.ten.some(x => /sao chép/i.test(x)),
      JSON.stringify(oBiMatDo.ten));
   ok('bấm Tự sinh thì ô có chuỗi đủ dài', oBiMatDo.dai1 >= 20, 'dài ' + oBiMatDo.dai1);
@@ -1666,8 +1682,8 @@ if (oBiMatDo.khong) {
   await page.waitForTimeout(1800);
   page.off('request', batBiMat);
   ok('lưu xong thì trang GỬI ĐÚNG chuỗi vừa sinh lên máy chủ',
-     !!thanBiMat && thanBiMat.telegram_login_secret === oBiMatDo.cuoi,
-     'gửi ' + String((thanBiMat || {}).telegram_login_secret || '').length + ' ký tự');
+     !!thanBiMat && thanBiMat.telegram_webhook_secret === oBiMatDo.cuoi,
+     'gửi ' + String((thanBiMat || {}).telegram_webhook_secret || '').length + ' ký tự');
 }
 
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
@@ -2207,6 +2223,66 @@ if (!KEY_THU) {
   await cm.close();
 }
 
+/* ===== NÚT TELEGRAM: MỘT KHỐI CHO ĐĂNG NHẬP VÀ ĐĂNG KÝ =====
+ *
+ * Cậu báo 2026-10-04: bấm Start rồi mà không đăng nhập được, một lỗi chớp qua
+ * không kịp đọc, trang Đăng ký không có nút như trang Đăng nhập, và có hai hệ
+ * khác nhau. mkpdev chạy bot giả nên nút luôn hiện; window.open bị thay bằng
+ * một cửa sổ giả để phép soi không ra mạng. */
+{
+  const pt = await b.newPage({ viewport: { width: 1280, height: 900 } });
+  const nutTg = async (hash) => {
+    await pt.goto(PORTAL + hash, { waitUntil: 'networkidle' });
+    await pt.waitForTimeout(900);
+    return pt.evaluate(() => ({
+      nut: [...document.querySelectorAll('#page .tg-khoi button')].map(x => x.textContent.trim()),
+      widget: !!document.querySelector('script[src*="telegram-widget"], iframe[src*="oauth.telegram.org"]'),
+      gap: !!document.querySelector('#page details'),
+    }));
+  };
+  const dn = await nutTg('#auth');
+  const dk = await nutTg('#register');
+  ok('Đăng nhập và Đăng ký: mỗi trang đúng một nút Telegram, cùng một khối',
+     dn.nut.length === 1 && dk.nut.length === 1 && /Telegram/.test(dn.nut[0]) && /Telegram/.test(dk.nut[0]),
+     JSON.stringify({ dn, dk }));
+  ok('không còn Telegram Login Widget hay mục gấp "chưa cài Telegram"',
+     !dn.widget && !dk.widget && !dn.gap && !dk.gap, JSON.stringify({ dn, dk }));
+
+  await pt.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
+  await pt.waitForTimeout(900);
+  await pt.evaluate(() => {
+    window.__moRa = [];
+    window.open = () => ({ close() {}, location: { set href(u) { window.__moRa.push(u); } } });
+  });
+  /* Hai lượt hỏi đầu bị trả 429, như khi chạm trần tần suất: trang phải CHỜ
+   * TIẾP. Bản trước bỏ cuộc ở lỗi đầu tiên và hiện một thông báo 5 giây, đúng
+   * cái lỗi chớp qua Cậu không kịp đọc. Máy chủ đã tách lượt hỏi khỏi xô đăng
+   * nhập, nên không ép 429 thì phép soi không bao giờ đi qua nhánh này. */
+  let bi429 = 0;
+  await pt.route('**/auth/telegram/poll*', route => {
+    if (bi429 >= 2) return route.continue();
+    bi429++;
+    return route.fulfill({ status: 429, contentType: 'application/json',
+      body: JSON.stringify({ error: 'quá nhiều lượt từ địa chỉ này, thử lại sau một phút' }) });
+  });
+  if (dn.nut.length === 1) await pt.click('#page .tg-khoi button');
+  /* Chờ 25 giây: bản trước còn bị chặn thật quanh giây thứ 20. */
+  await pt.waitForTimeout(25000);
+  const cho = await pt.evaluate(() => ({
+    moRa: window.__moRa,
+    trangThai: ((document.getElementById('tg-state') || {}).textContent || '').trim(),
+    loi: [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent.trim()),
+    dangHoi: typeof _tgPoll !== 'undefined' && !!_tgPoll,
+  }));
+  ok('bấm nút Telegram mở đúng link t.me kèm vé',
+     cho.moRa.length === 1 && /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=[0-9a-f]{32}$/.test(cho.moRa[0]), JSON.stringify(cho.moRa));
+  ok('bị chặn tần suất thì trang chờ tiếp; 25 giây sau vẫn chờ Start, không thông báo lỗi nào',
+     bi429 === 2 && /Đang chờ/.test(cho.trangThai) && cho.dangHoi && cho.loi.length === 0, JSON.stringify({ bi429, ...cho }));
+  await pt.screenshot({ path: `${OUT}/07c-nut-telegram.png` });
+  await pt.evaluate(() => { if (typeof tgDungCho === 'function') tgDungCho(); });
+  await pt.close();
+}
+
 // ---------------------------------------------- phần đã đăng nhập
 const USER_THU = process.env.MKP_UI_USER || '';
 const PASS_THU = process.env.MKP_UI_PASS || '';
@@ -2451,6 +2527,17 @@ if (!USER_THU || !PASS_THU) {
     const moi = await p3.evaluate(() => /Đây là key của bạn/.test((document.querySelector('#check-out') || {}).innerText || ''));
     ok('đã đăng nhập: kiểm đúng key của mình thì được mời mở trang quản lý key', moi);
   }
+
+  /* Trang Tài khoản gắn Telegram bằng CÙNG khối nút với Đăng nhập và Đăng ký. */
+  await p3.evaluate(() => go('account'));
+  await p3.waitForTimeout(1800);
+  const tgTk = await p3.evaluate(() => ({
+    nut: [...document.querySelectorAll('#page .tg-khoi button')].map(x => x.textContent.trim()),
+    daGan: /Đã gắn với Telegram/.test((document.getElementById('page') || {}).textContent || ''),
+    widget: !!document.querySelector('script[src*="telegram-widget"]'),
+  }));
+  ok('Tài khoản: gắn Telegram bằng cùng một nút, không còn widget',
+     !tgTk.widget && (tgTk.daGan || (tgTk.nut.length === 1 && tgTk.nut[0] === 'Gắn Telegram')), JSON.stringify(tgTk));
 
   // Sáu view ở màn hẹp.
   await p3.setViewportSize({ width: 430, height: 900 });

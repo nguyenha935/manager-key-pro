@@ -1,79 +1,260 @@
 package portal
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 )
 
-// ĐĂNG NHẬP TELEGRAM BẰNG DEEP LINK.
+// ĐĂNG NHẬP, ĐĂNG KÝ VÀ GẮN TELEGRAM BẰNG MỘT NÚT.
 //
 // Đây là một đường ĐĂNG NHẬP, nên bộ kiểm này canh phép chặn trước khi canh
 // tiện lợi: một vé đổi được thành phiên bởi trình duyệt KHÁC là một lỗ đăng
 // nhập, và nonce đi qua một URL t.me mà người dùng thấy được.
 
-func bậtTelegram(h *harness) {
-	h.set(settingTelegramBotUsername, "bot_thu")
-	h.set(settingTelegramBotToken, "123456:token-thu")
-	h.set(settingTelegramLoginSecret, "bi-mat-cua-bot")
-	h.set(settingRegistrationOpen, "true")
+const tokenThử = "123456:token-thu"
+
+// telegramGiả là Bot API giả: getMe trả tên đặt sẵn, setWebhook được nhớ lại,
+// và mỗi phương thức đếm số lần bị gọi.
+type telegramGiả struct {
+	mu      sync.Mutex
+	tênBot  string
+	webhook string
+	secret  string
+	loại    []any
+	gọi     map[string]int
 }
 
-func xinVé(t *testing.T, h *harness, c *http.Client) (string, int) {
+func dựngTelegramGiả(t *testing.T, tênBot string) *telegramGiả {
 	t.Helper()
-	status, body := h.call(c, "POST", "/auth/telegram/start", map[string]any{}, nil)
+	g := &telegramGiả{tênBot: tênBot, gọi: map[string]int{}}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		phần := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/bot"), "/", 2)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.gọi[phần[1]]++
+		var result any
+		switch phần[1] {
+		case "getMe":
+			result = map[string]any{"id": 123456, "is_bot": true, "username": g.tênBot}
+		case "getWebhookInfo":
+			result = map[string]any{"url": g.webhook}
+		case "setWebhook":
+			g.webhook, _ = body["url"].(string)
+			g.secret, _ = body["secret_token"].(string)
+			g.loại, _ = body["allowed_updates"].([]any)
+			result = true
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "description": "Not Found"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
+	}))
+	t.Cleanup(ts.Close)
+	cũ := telegramAPI
+	telegramAPI = ts.URL
+	t.Cleanup(func() { telegramAPI = cũ })
+	return g
+}
+
+func (g *telegramGiả) số(method string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.gọi[method]
+}
+
+// càiBot đặt đúng cấu hình máy thật đang chạy: token, tên bot, tên miền công
+// khai https, cửa đăng ký mở.
+func càiBot(h *harness, tênBot string) {
+	h.set(settingTelegramBotUsername, tênBot)
+	h.set(settingTelegramBotToken, tokenThử)
+	h.set(settingTunnelMode, TunnelNamed)
+	h.set(settingPortalPublicURL, "https://vi-du.test")
+	h.set(settingRegistrationOpen, "true")
+	h.server.chếĐộBot = BotThật
+}
+
+// bậtTelegram cài bot rồi soát một lần trên Bot API giả, như lượt soát lúc
+// cổng khởi động.
+func bậtTelegram(t *testing.T, h *harness) *telegramGiả {
+	t.Helper()
+	g := dựngTelegramGiả(t, "bot_thu")
+	càiBot(h, "bot_thu")
+	h.server.SoátBot()
+	if sẵn, lỗi := h.server.botSẵnSàng(); !sẵn {
+		t.Fatalf("bot chưa sẵn sàng sau lượt soát: %s", lỗi)
+	}
+	return g
+}
+
+func xinVé(t *testing.T, h *harness, c *http.Client, body map[string]any) (string, int) {
+	t.Helper()
+	status, out := h.call(c, "POST", "/auth/telegram/start", body, nil)
 	if status != http.StatusOK {
 		return "", status
 	}
-	nonce, _ := body["nonce"].(string)
+	nonce, _ := out["nonce"].(string)
 	return nonce, status
 }
 
+// tin dựng một update Telegram như Bot API gửi tới webhook.
+func tin(text string, telegramID int64, tên, loạiChat string) map[string]any {
+	return map[string]any{"update_id": 1, "message": map[string]any{
+		"message_id": 1,
+		"text":       text,
+		"chat":       map[string]any{"id": telegramID, "type": loạiChat},
+		"from":       map[string]any{"id": telegramID, "is_bot": false, "username": tên, "first_name": tên},
+	}}
+}
+
+// gửiTin là Telegram gọi webhook, kèm đúng secret_token đã đặt.
+func gửiTin(h *harness, update map[string]any) (int, map[string]any) {
+	return h.call(h.client(), "POST", đườngWebhookBot, update,
+		map[string]string{"X-Telegram-Bot-Api-Secret-Token": bíMậtWebhook(tokenThử)})
+}
+
 func bấmStart(h *harness, nonce string, telegramID int64, tên string) (int, map[string]any) {
-	return h.call(h.client(), "POST", "/webhook/telegram-login",
-		map[string]any{"nonce": nonce, "telegram_id": telegramID, "username": tên},
-		map[string]string{"X-Webhook-Secret": "bi-mat-cua-bot"})
+	return gửiTin(h, tin("/start "+nonce, telegramID, tên, "private"))
+}
+
+// TestBotDatWebhookVeDungTrang: lượt soát đặt webhook về đúng địa chỉ công
+// khai của trang, kèm secret_token, chỉ nhận tin nhắn; soát lại khi không có
+// gì đổi thì không đặt lại, còn token đổi thì đặt lại vì secret đổi theo.
+func TestBotDatWebhookVeDungTrang(t *testing.T) {
+	h := newHarness(t)
+	g := bậtTelegram(t, h)
+
+	if g.webhook != "https://vi-du.test/user"+đườngWebhookBot {
+		t.Fatalf("webhook đặt về %q", g.webhook)
+	}
+	if g.secret != bíMậtWebhook(tokenThử) || len(g.secret) < 32 {
+		t.Fatalf("secret_token đặt cho Telegram không khớp phép so của tuyến: %q", g.secret)
+	}
+	if len(g.loại) != 1 || g.loại[0] != "message" {
+		t.Fatalf("allowed_updates = %v, muốn chỉ message", g.loại)
+	}
+	if _, body := h.call(h.client(), "GET", "/config", nil, nil); body["telegram_enabled"] != true {
+		t.Fatalf("bot đã nối mà trang không hiện nút: %v", body)
+	}
+
+	h.server.SoátBot()
+	if n := g.số("setWebhook"); n != 1 {
+		t.Fatalf("không có gì đổi mà soát lại vẫn đặt webhook, %d lần", n)
+	}
+
+	h.set(settingTelegramBotToken, "123456:token-moi")
+	h.server.SoátBot()
+	if n := g.số("setWebhook"); n != 2 {
+		t.Fatalf("token đổi mà không đặt lại webhook (secret cũ sẽ bị trả 401), %d lần", n)
+	}
+	if g.secret != bíMậtWebhook("123456:token-moi") {
+		t.Fatal("đặt lại webhook mà vẫn giữ secret của token cũ")
+	}
+}
+
+// TestBotChuaNoiThiNutAn: có token và tên bot mà bot chưa nối thì không có nút.
+//
+// Đây đúng là cấu hình máy thật lúc Cậu báo lỗi 2026-10-04: token, tên bot và
+// bí mật đều có, trang hiện nút, nhưng không gì nhận /start, nên người dùng bấm
+// Start rồi chờ tới hết hạn.
+func TestBotChuaNoiThiNutAn(t *testing.T) {
+	h := newHarness(t)
+	dựngTelegramGiả(t, "bot_thu")
+	càiBot(h, "bot_thu")
+
+	if _, body := h.call(h.client(), "GET", "/config", nil, nil); body["telegram_enabled"] != false {
+		t.Fatalf("bot chưa soát mà trang đã hiện nút: %v", body)
+	}
+	if _, status := xinVé(t, h, h.client(), map[string]any{}); status != http.StatusServiceUnavailable {
+		t.Fatalf("bot chưa nối mà vẫn phát vé, trả %d", status)
+	}
+}
+
+// TestBotKhongCoHttpsThiKhongDat: Telegram chỉ gọi webhook qua https. Trang chưa
+// có địa chỉ công khai thì không đặt webhook về một địa chỉ nội bộ, và nói rõ
+// lý do ở trang quản trị.
+func TestBotKhongCoHttpsThiKhongDat(t *testing.T) {
+	h := newHarness(t)
+	g := dựngTelegramGiả(t, "bot_thu")
+	càiBot(h, "bot_thu")
+	h.set(settingTunnelMode, TunnelOff)
+	h.server.SoátBot()
+
+	st := h.server.Status()
+	if st.TelegramReady || !strings.Contains(st.TelegramError, "https") {
+		t.Fatalf("không có https mà trạng thái là %v / %q", st.TelegramReady, st.TelegramError)
+	}
+	if g.số("setWebhook") != 0 {
+		t.Fatal("đặt webhook về một địa chỉ không phải https")
+	}
+}
+
+// TestBotSaiTenThiKhongDat: tên trong cài đặt dựng ra link t.me, token quyết
+// định tin về đâu. Lệch nhau thì người dùng bấm Start ở một bot và trang chờ
+// tin ở bot kia, nên phải dừng ở đây và nói rõ hai cái tên.
+func TestBotSaiTenThiKhongDat(t *testing.T) {
+	h := newHarness(t)
+	g := dựngTelegramGiả(t, "bot_khac")
+	càiBot(h, "bot_thu")
+	h.server.SoátBot()
+
+	st := h.server.Status()
+	if st.TelegramReady || !strings.Contains(st.TelegramError, "bot_khac") || !strings.Contains(st.TelegramError, "bot_thu") {
+		t.Fatalf("token của bot khác mà trạng thái là %v / %q", st.TelegramReady, st.TelegramError)
+	}
+	if g.số("setWebhook") != 0 {
+		t.Fatal("đặt webhook cho một bot không khớp tên trong cài đặt")
+	}
+}
+
+// TestLoiGoiTelegramKhongLoToken: lỗi mạng của net/http in nguyên địa chỉ đã
+// gọi, mà địa chỉ Bot API chứa token. Lỗi này đi vào nhật ký và trang quản trị.
+func TestLoiGoiTelegramKhongLoToken(t *testing.T) {
+	h := newHarness(t)
+	càiBot(h, "bot_thu")
+	cũ := telegramAPI
+	telegramAPI = "http://127.0.0.1:1"
+	t.Cleanup(func() { telegramAPI = cũ })
+	h.server.SoátBot()
+
+	st := h.server.Status()
+	if st.TelegramReady || st.TelegramError == "" {
+		t.Fatalf("gọi Telegram hỏng mà trạng thái là %v / %q", st.TelegramReady, st.TelegramError)
+	}
+	if strings.Contains(st.TelegramError, "token-thu") || strings.Contains(st.TelegramError, "/bot") {
+		t.Fatalf("lỗi để lộ token: %q", st.TelegramError)
+	}
 }
 
 // TestDeepLinkTraLinkMoApp: vé phải kèm CẢ HAI dạng link.
 //
 // t.me là đường chính vì nó chạy trên mọi trình duyệt và tự giao cho app khi
-// máy có app; tg:// là đường vào thẳng app. Thiếu t.me thì máy chưa cài app chỉ
-// thấy một cú bấm im lặng.
+// máy có app; tg:// là đường vào thẳng app.
 func TestDeepLinkTraLinkMoApp(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
 
 	status, body := h.call(h.client(), "POST", "/auth/telegram/start", map[string]any{}, nil)
 	if status != http.StatusOK {
 		t.Fatalf("xin vé trả %d: %v", status, body)
 	}
 	nonce, _ := body["nonce"].(string)
-	link, _ := body["link"].(string)
-	appLink, _ := body["app_link"].(string)
 	if len(nonce) < 16 {
 		t.Fatalf("nonce quá ngắn để không đoán được: %q", nonce)
 	}
-	if link != "https://t.me/bot_thu?start="+nonce {
-		t.Fatalf("link t.me sai: %q", link)
+	if body["link"] != "https://t.me/bot_thu?start="+nonce {
+		t.Fatalf("link t.me sai: %v", body["link"])
 	}
-	if appLink != "tg://resolve?domain=bot_thu&start="+nonce {
-		t.Fatalf("link app sai: %q", appLink)
-	}
-}
-
-// TestDeepLinkThieuBiMatWebhookThiNoiNgay: thiếu bí mật thì bot không có cách
-// nào báo về, nên vé sinh ra sẽ chờ tới hết hạn. Nói ngay còn hơn để người dùng
-// đứng nhìn một ô xoay.
-func TestDeepLinkThieuBiMatWebhookThiNoiNgay(t *testing.T) {
-	h := newHarness(t)
-	h.set(settingTelegramBotUsername, "bot_thu")
-	h.set(settingTelegramBotToken, "123456:token-thu")
-
-	status, body := h.call(h.client(), "POST", "/auth/telegram/start", map[string]any{}, nil)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("thiếu bí mật webhook mà trả %d: %v", status, body)
+	if body["app_link"] != "tg://resolve?domain=bot_thu&start="+nonce {
+		t.Fatalf("link app sai: %v", body["app_link"])
 	}
 }
 
@@ -83,56 +264,44 @@ func TestDeepLinkThieuBiMatWebhookThiNoiNgay(t *testing.T) {
 // cookie thì ai đọc được URL ấy cũng đổi nó thành phiên của chủ tài khoản.
 func TestDeepLinkTrinhDuyetKHACKhongDoiDuocVe(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
 
 	người := h.client()
-	nonce, status := xinVé(t, h, người)
+	nonce, status := xinVé(t, h, người, map[string]any{})
 	if status != http.StatusOK {
 		t.Fatalf("xin vé trả %d", status)
 	}
 	if code, body := bấmStart(h, nonce, 555001, "ainao"); code != http.StatusOK {
-		t.Fatalf("bot báo về trả %d: %v", code, body)
+		t.Fatalf("Telegram gọi webhook nhận %d: %v", code, body)
 	}
 
-	// Trình duyệt KHÁC, cũng đang dùng trang nên nó CÓ cookie của lần mở RIÊNG
-	// của nó, và nó cầm nonce của người kia.
-	//
-	// Phải là cookie SAI, không phải THIẾU cookie: bản đầu của phép kiểm này
-	// dùng một client chưa xin vé, nên nó bị chặn ở nhánh thiếu cookie và đột
-	// biến bỏ hẳn vế so cookie vẫn đi qua được.
+	// Trình duyệt KHÁC có cookie của lần mở RIÊNG của nó, và cầm nonce của
+	// người kia. Phải là cookie SAI, không phải THIẾU cookie: hai nhánh, hai
+	// lần đo.
 	kẻKhác := h.client()
-	if _, st := xinVé(t, h, kẻKhác); st != http.StatusOK {
+	if _, st := xinVé(t, h, kẻKhác, map[string]any{}); st != http.StatusOK {
 		t.Fatalf("kẻ khác xin vé riêng trả %d", st)
 	}
-	code, body := h.call(kẻKhác, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if code != http.StatusUnauthorized {
+	if code, body := h.call(kẻKhác, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("trình duyệt khác đổi được vé thành phiên: %d %v", code, body)
 	}
-
-	// Và THIẾU cookie cũng phải bị chặn — hai nhánh, hai lần đo.
-	trắng := h.client()
-	code, body = h.call(trắng, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if code != http.StatusUnauthorized {
+	if code, body := h.call(h.client(), "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("trình duyệt không có cookie đổi được vé: %d %v", code, body)
 	}
 
-	// Và trình duyệt ĐÚNG vẫn vào được.
-	code, body = h.call(người, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if code != http.StatusOK {
+	code, body := h.call(người, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	if code != http.StatusOK || body["user"] == nil {
 		t.Fatalf("trình duyệt đúng không vào được: %d %v", code, body)
-	}
-	if body["user"] == nil {
-		t.Fatalf("vào được mà không trả hồ sơ: %v", body)
 	}
 }
 
 // TestDeepLinkVeDungDungMotLan: một nonce bị đọc lại không cấp thêm phiên nào.
 func TestDeepLinkVeDungDungMotLan(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
 
 	c := h.client()
-	nonce, _ := xinVé(t, h, c)
+	nonce, _ := xinVé(t, h, c, map[string]any{})
 	bấmStart(h, nonce, 555002, "motlan")
 
 	if code, _ := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusOK {
@@ -144,62 +313,101 @@ func TestDeepLinkVeDungDungMotLan(t *testing.T) {
 	}
 }
 
-// TestDeepLinkChuaBamStartThiCho: trang phải biết phân biệt "chờ" với "hết hạn",
-// vì hai trạng thái ấy dẫn tới hai câu khác nhau trên màn hình.
+// TestDeepLinkChuaBamStartThiCho: trang phân biệt "chờ" với "hết hạn", vì hai
+// trạng thái dẫn tới hai câu khác nhau trên màn hình.
 func TestDeepLinkChuaBamStartThiCho(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
 
 	c := h.client()
-	nonce, _ := xinVé(t, h, c)
+	nonce, _ := xinVé(t, h, c, map[string]any{})
 	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
 	if code != http.StatusOK || body["status"] != "waiting" {
 		t.Fatalf("chưa ai bấm Start mà trả %d %v", code, body)
 	}
 }
 
-// TestDeepLinkBiMatWebhookSaiThiChan: bot giả không đổi được vé của ai.
-func TestDeepLinkBiMatWebhookSaiThiChan(t *testing.T) {
+// TestWebhookSaiSecretThiChan: kẻ gọi giả không đổi được vé của ai, kể cả khi
+// cầm bí mật nạp ví - quyền cộng tiền không được thành quyền cấp phiên.
+func TestWebhookSaiSecretThiChan(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
+	h.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
 
 	c := h.client()
-	nonce, _ := xinVé(t, h, c)
-	code, body := h.call(h.client(), "POST", "/webhook/telegram-login",
-		map[string]any{"nonce": nonce, "telegram_id": 555003},
-		map[string]string{"X-Webhook-Secret": "bi-mat-sai"})
-	if code != http.StatusUnauthorized {
-		t.Fatalf("bí mật sai mà trả %d: %v", code, body)
+	nonce, _ := xinVé(t, h, c, map[string]any{})
+	for _, secret := range []string{"", "sai", "bi-mat-nap-vi"} {
+		code, body := h.call(h.client(), "POST", đườngWebhookBot, tin("/start "+nonce, 555003, "gia", "private"),
+			map[string]string{"X-Telegram-Bot-Api-Secret-Token": secret})
+		if code != http.StatusUnauthorized {
+			t.Fatalf("secret %q mà webhook trả %d: %v", secret, code, body)
+		}
 	}
-
-	// Và vé vẫn đang chờ, không bị đánh dấu.
-	code, body = h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if body["status"] != "waiting" {
-		t.Fatalf("vé bị đánh dấu bởi một lời gọi sai bí mật: %d %v", code, body)
+	if _, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); body["status"] != "waiting" {
+		t.Fatalf("vé bị đánh dấu bởi một lời gọi sai secret: %v", body)
 	}
 }
 
-// TestDeepLinkNonceLaThiBotKhongNhanLoi4xx: bot thử lại một nonce đã hết hạn là
-// chuyện thường, và một con bot nhận 4xx thường sẽ thử lại mãi.
-func TestDeepLinkNonceLaThiBotKhongNhanLoi4xx(t *testing.T) {
+// TestBotTraLoiNgayTrongTelegram: người dùng bấm Start phải thấy bot trả lời.
+// Bản trước không có gì trả lời, nên người dùng nhìn một khung chat im lặng.
+func TestBotTraLoiNgayTrongTelegram(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
 
-	code, body := bấmStart(h, "khong-ton-tai", 555004, "la")
-	if code != http.StatusOK {
-		t.Fatalf("nonce lạ mà trả %d: %v", code, body)
+	c := h.client()
+	nonce, _ := xinVé(t, h, c, map[string]any{})
+	code, body := bấmStart(h, nonce, 555010, "traloi")
+	if code != http.StatusOK || body["method"] != "sendMessage" || body["text"] != câuĐãXácNhận {
+		t.Fatalf("Start đúng vé mà bot trả %d %v", code, body)
 	}
-	if body["matched"] != false {
-		t.Fatalf("nonce lạ mà báo khớp: %v", body)
+	if body["chat_id"] != float64(555010) {
+		t.Fatalf("bot trả lời nhầm chat: %v", body["chat_id"])
+	}
+
+	if _, body := bấmStart(h, "khong-ton-tai", 555010, "traloi"); body["text"] != câuVéHết {
+		t.Fatalf("vé lạ mà bot nói %v", body["text"])
+	}
+	if _, body := gửiTin(h, tin("/start", 555010, "traloi", "private")); !strings.Contains(fmt.Sprint(body["text"]), "https://vi-du.test/user") {
+		t.Fatalf("/start trơn mà bot không chỉ đường về trang: %v", body["text"])
+	}
+	if code, body := gửiTin(h, tin("xin chào", 555010, "traloi", "private")); code != http.StatusOK || body["method"] != nil {
+		t.Fatalf("tin thường mà bot vẫn đáp: %d %v", code, body)
+	}
+
+	// Trong nhóm thì không nhận vé: vé chỉ đổi ở chat riêng với bot.
+	c2 := h.client()
+	nonce2, _ := xinVé(t, h, c2, map[string]any{})
+	if code, body := gửiTin(h, tin("/start "+nonce2, 555011, "nhom", "group")); code != http.StatusOK || body["method"] != nil {
+		t.Fatalf("Start trong nhóm mà bot đáp: %d %v", code, body)
+	}
+	if _, body := h.call(c2, "GET", "/auth/telegram/poll?nonce="+nonce2, nil, nil); body["status"] != "waiting" {
+		t.Fatalf("Start trong nhóm mà vé bị đánh dấu: %v", body)
 	}
 }
 
-// TestDeepLinkDungCungLuongVoiWidget: hai đường vào phải cùng một luồng
-// tìm-hoặc-tạo-tài-khoản, nên một mã Telegram đã có tài khoản thì deep link
-// đăng nhập vào ĐÚNG tài khoản ấy, không tạo cái thứ hai.
-func TestDeepLinkDungCungLuongVoiWidget(t *testing.T) {
+// TestNguoiBamDauTienGiuVe: người thứ hai cầm cùng link không đè được vé.
+func TestNguoiBamDauTienGiuVe(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
+	bậtTelegram(t, h)
+
+	c := h.client()
+	nonce, _ := xinVé(t, h, c, map[string]any{})
+	bấmStart(h, nonce, 555020, "dautien")
+	if _, body := bấmStart(h, nonce, 555021, "thuhai"); body["text"] != câuVéHết {
+		t.Fatalf("người bấm thứ hai được báo %v", body["text"])
+	}
+	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	hồSơ, _ := body["user"].(map[string]any)
+	if code != http.StatusOK || hồSơ == nil || hồSơ["username"] != "dautien" {
+		t.Fatalf("vé không thuộc người bấm đầu tiên: %d %v", code, body)
+	}
+}
+
+// TestDeepLinkVaoDungTaiKhoanSanCo: mã Telegram đã có tài khoản thì vào ĐÚNG
+// tài khoản ấy, không tạo cái thứ hai.
+func TestDeepLinkVaoDungTaiKhoanSanCo(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
 
 	const tgID int64 = 555005
 	cũ, errCreate := account.Create(h.db, account.CreateUserInput{
@@ -210,20 +418,15 @@ func TestDeepLinkDungCungLuongVoiWidget(t *testing.T) {
 	}
 
 	c := h.client()
-	nonce, _ := xinVé(t, h, c)
+	nonce, _ := xinVé(t, h, c, map[string]any{})
 	bấmStart(h, nonce, tgID, "tênkhác")
 	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if code != http.StatusOK {
-		t.Fatalf("đăng nhập trả %d: %v", code, body)
-	}
 	hồSơ, _ := body["user"].(map[string]any)
-	if hồSơ == nil || hồSơ["username"] != cũ.Username {
-		t.Fatalf("deep link không vào đúng tài khoản sẵn có: %v", body)
+	if code != http.StatusOK || hồSơ == nil || hồSơ["username"] != cũ.Username {
+		t.Fatalf("không vào đúng tài khoản sẵn có: %d %v", code, body)
 	}
-
 	var đếm int
-	if err := h.db.SQL().QueryRow(
-		`SELECT COUNT(*) FROM users WHERE telegram_id = ?`, tgID).Scan(&đếm); err != nil {
+	if err := h.db.SQL().QueryRow(`SELECT COUNT(*) FROM users WHERE telegram_id = ?`, tgID).Scan(&đếm); err != nil {
 		t.Fatalf("đếm tài khoản: %v", err)
 	}
 	if đếm != 1 {
@@ -231,46 +434,122 @@ func TestDeepLinkDungCungLuongVoiWidget(t *testing.T) {
 	}
 }
 
-// TestDeepLinkBiMatNapViKhongBatDuocTuyenDangNhap: bí mật nạp ví KHÔNG bật được
-// tuyến đăng nhập.
-//
-// Hai tuyến cấp hai thứ quyền khác hẳn nhau. Nếu tuyến này lùi về khoá nạp ví
-// khi khoá riêng còn trống thì người vận hành đặt một chuỗi cho việc cộng tiền
-// và vô tình mở luôn đường cấp phiên, mà không một dòng nào trên màn hình nói
-// ra điều đó.
-func TestDeepLinkBiMatNapViKhongBatDuocTuyenDangNhap(t *testing.T) {
-	h := newHarness(t)
-	h.set(settingTelegramBotUsername, "bot_thu")
-	h.set(settingTelegramBotToken, "123456:token-thu")
-	h.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
+// telegramCủa đọc mã Telegram đang gắn với một tài khoản, 0 khi chưa gắn.
+func telegramCủa(t *testing.T, h *harness, userID string) int64 {
+	t.Helper()
+	u, err := account.ByID(h.db, userID)
+	if err != nil {
+		t.Fatalf("đọc tài khoản %s: %v", userID, err)
+	}
+	if u.TelegramID == nil {
+		return 0
+	}
+	return *u.TelegramID
+}
 
-	status, body := h.call(h.client(), "POST", "/auth/telegram/start", map[string]any{}, nil)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("chỉ có bí mật nạp ví mà tuyến đăng nhập đã mở: %d %v", status, body)
+// TestGanTelegramVaoTaiKhoanDangNhap: vé xin từ trang Tài khoản gắn mã Telegram
+// vào đúng tài khoản đang đăng nhập, không tạo tài khoản mới.
+func TestGanTelegramVaoTaiKhoanDangNhap(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
+
+	c := h.register("nguoigan", "mat-khau-du-dai")
+	nonce, status := xinVé(t, h, c, map[string]any{"mode": "link"})
+	if status != http.StatusOK {
+		t.Fatalf("xin vé gắn trả %d", status)
+	}
+	bấmStart(h, nonce, 555030, "gan")
+	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	if code != http.StatusOK || body["linked"] != true {
+		t.Fatalf("gắn Telegram trả %d %v", code, body)
+	}
+	if got := telegramCủa(t, h, h.userID(c)); got != 555030 {
+		t.Fatalf("tài khoản mang mã Telegram %d, muốn 555030", got)
+	}
+
+	// Vé gắn mà chưa đăng nhập thì không phát.
+	if _, status := xinVé(t, h, h.client(), map[string]any{"mode": "link"}); status != http.StatusUnauthorized {
+		t.Fatalf("chưa đăng nhập mà xin được vé gắn, trả %d", status)
 	}
 }
 
-// TestDeepLinkBiMatNapViKhongClaimDuoc: cầm bí mật nạp ví thì không đổi được vé.
-//
-// Đây là hình dạng thật của việc leo thang: bí mật nạp ví nằm trong con bot, và
-// ai đọc được nó thì tự xin một vé bằng trình duyệt của mình rồi khai id
-// Telegram của người khác. Chặn ở đây thì quyền cộng tiền dừng ở cộng tiền.
-func TestDeepLinkBiMatNapViKhongClaimDuoc(t *testing.T) {
+// TestGanTelegramDaThuocNguoiKhac: một mã Telegram chỉ thuộc một tài khoản; gắn
+// đè là cướp đường đăng nhập của người kia.
+func TestGanTelegramDaThuocNguoiKhac(t *testing.T) {
 	h := newHarness(t)
-	bậtTelegram(h)
-	h.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
+	bậtTelegram(t, h)
+
+	const tgID int64 = 555040
+	if _, err := account.Create(h.db, account.CreateUserInput{Username: "chucu", TelegramID: &[]int64{tgID}[0]}); err != nil {
+		t.Fatalf("tạo tài khoản sẵn: %v", err)
+	}
+	c := h.register("nguoimoi", "mat-khau-du-dai")
+	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link"})
+	bấmStart(h, nonce, tgID, "trung")
+	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusConflict {
+		t.Fatalf("gắn mã Telegram của người khác trả %d %v", code, body)
+	}
+	if got := telegramCủa(t, h, h.userID(c)); got != 0 {
+		t.Fatalf("tài khoản mới bị gắn mã %d của người khác", got)
+	}
+}
+
+// TestGanTelegramPhienDoiThiChan: vé xin lúc đang ở tài khoản A, trình duyệt
+// đổi sang tài khoản B, thì mã Telegram không được rơi vào B.
+func TestGanTelegramPhienDoiThiChan(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
+
+	c := h.register("taikhoana", "mat-khau-du-dai")
+	h.register("taikhoanb", "mat-khau-du-dai")
+	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link"})
+	h.call(c, "POST", "/auth/logout", nil, nil)
+	if code, body := h.call(c, "POST", "/auth/login",
+		map[string]string{"username": "taikhoanb", "password": "mat-khau-du-dai"}, nil); code != http.StatusOK {
+		t.Fatalf("đăng nhập B trả %d %v", code, body)
+	}
+	bấmStart(h, nonce, 555050, "doiphien")
+	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("phiên đã sang B mà vé của A vẫn gắn được: %d %v", code, body)
+	}
+	if got := telegramCủa(t, h, h.userID(c)); got != 0 {
+		t.Fatalf("tài khoản B bị gắn mã %d từ vé của A", got)
+	}
+}
+
+// TestHoiLaiKhongBiChanTranDangNhap: trang hỏi mỗi hai giây trong tối đa năm
+// phút. Bản trước đếm lượt hỏi chung xô 10 lượt một phút với đăng nhập, nên lượt
+// thứ mười bị chặn và trang thôi chờ - đúng lỗi Cậu báo 2026-10-04.
+func TestHoiLaiKhongBiChanTranDangNhap(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
+	h.set(settingPublicAuthRPM, "10")
 
 	c := h.client()
-	nonce, _ := xinVé(t, h, c)
-	code, body := h.call(h.client(), "POST", "/webhook/telegram-login",
-		map[string]any{"nonce": nonce, "telegram_id": 555009},
-		map[string]string{"X-Webhook-Secret": "bi-mat-nap-vi"})
-	if code != http.StatusUnauthorized {
-		t.Fatalf("bí mật nạp ví đổi được vé đăng nhập: %d %v", code, body)
+	nonce, _ := xinVé(t, h, c, map[string]any{})
+	for i := 1; i <= 30; i++ {
+		if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusOK {
+			t.Fatalf("lượt hỏi thứ %d bị trả %d: %v", i, code, body)
+		}
 	}
+	// Đăng nhập vẫn giữ trần riêng của nó.
+	for i := 0; i < 12; i++ {
+		h.call(c, "POST", "/auth/login", map[string]string{"username": "khongco", "password": "sai"}, nil)
+	}
+	if code, _ := h.call(c, "POST", "/auth/login", map[string]string{"username": "khongco", "password": "sai"}, nil); code != http.StatusTooManyRequests {
+		t.Fatalf("trần đăng nhập không còn chặn, trả %d", code)
+	}
+}
 
-	code, body = h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
-	if body["status"] != "waiting" {
-		t.Fatalf("vé bị đánh dấu bởi bí mật nạp ví: %d %v", code, body)
+// TestTuyenWidgetCuDaBo: widget và tuyến chờ bot ngoài đã bỏ. Còn một tuyến
+// nhận chữ ký widget là còn một đường đăng nhập không ai canh.
+func TestTuyenWidgetCuDaBo(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
+	for _, path := range []string{"/auth/telegram", "/me/link-telegram", "/webhook/telegram-login"} {
+		code, _ := h.call(h.client(), "POST", path, map[string]any{"id": 1}, nil)
+		if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+			t.Errorf("tuyến cũ %s vẫn trả %d", path, code)
+		}
 	}
 }

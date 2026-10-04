@@ -439,7 +439,7 @@ func TestTrangNhungBangDichChuKhongVietLaiBangThuHai(t *testing.T) {
 	page := string(raw)
 
 	for _, placeholder := range []string{errCodesPlaceholder, basePlaceholder,
-		telegramPlaceholder, sharedPlaceholder, sharedCSSPlaceholder} {
+		sharedPlaceholder, sharedCSSPlaceholder} {
 		if strings.Contains(page, placeholder) {
 			t.Errorf("trang còn nguyên chỗ dành sẵn %s", placeholder)
 		}
@@ -468,8 +468,10 @@ func TestTrangNhungBangDichChuKhongVietLaiBangThuHai(t *testing.T) {
 	if !strings.Contains(page, `const BASE = "/user"`) {
 		t.Error("trang không biết tiền tố đường dẫn của chính nó")
 	}
-	if !strings.Contains(page, "bot_cua_toi") {
-		t.Error("trang không nhận được tên con bot Telegram")
+	// Đăng nhập Telegram là MỘT nút mở app, không còn Login Widget (Cậu chốt
+	// 2026-10-04): đặt tên bot rồi mà trang vẫn không được nạp script widget.
+	if strings.Contains(page, "telegram-widget") || strings.Contains(page, "data-telegram-login") {
+		t.Error("trang còn nạp Telegram Login Widget")
 	}
 
 	// Đường dẫn API gõ sai phải là 404 chứ không phải trang HTML.

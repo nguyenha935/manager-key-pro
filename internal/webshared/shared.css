@@ -185,6 +185,9 @@ input::placeholder{color:var(--text-quaternary)}
 input[type=checkbox],input[type=radio]{accent-color:var(--ink);width:14px;height:14px}
 input[type=file]{font-size:12px}
 .help{display:block;margin-top:4px;color:var(--text-tertiary);font-size:11px;line-height:1.35}
+/* Địa chỉ trong chữ hướng dẫn không có chỗ ngắt, nên ở màn hẹp nó đẩy cả trang
+ * tràn ngang: đo ở 430px, trang Hệ thống tràn 72px vì địa chỉ webhook. */
+.help code{overflow-wrap:anywhere}
 .field-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
 .f2{grid-column:span 2;min-width:0}.f3{grid-column:span 3;min-width:0}.f4{grid-column:span 4;min-width:0}.f6{grid-column:span 6;min-width:0}.f8{grid-column:span 8;min-width:0}.f12{grid-column:1/-1;min-width:0}
 .check{display:flex;gap:8px;align-items:center;font-weight:500}

@@ -281,6 +281,10 @@ type Status struct {
 	TunnelURL   string `json:"tunnel_url"`
 	TunnelError string `json:"tunnel_error,omitempty"`
 	StartedAt   int64  `json:"started_at"`
+	// Bot Telegram: nút đăng nhập dùng được không, và vì sao nếu không. Trang
+	// quản trị là nơi DUY NHẤT nói lý do: trang công khai chỉ thấy nút ẩn đi.
+	TelegramReady bool   `json:"telegram_ready"`
+	TelegramError string `json:"telegram_error,omitempty"`
 }
 
 // Status mô tả cổng đang chạy. Nhận con trỏ rỗng vì cổng tắt là một cấu hình
@@ -292,16 +296,19 @@ func (s *Server) Status() Status {
 	mode := s.setting(settingTunnelMode, TunnelOff)
 	path := MountPath(s.setting(settingPortalPath, DefaultPortalPath))
 	tunnel := s.currentTunnel()
+	sẵn, lỗi := s.botSẵnSàng()
 	return Status{
-		Running:     true,
-		Addr:        s.addr,
-		Path:        path,
-		PublicURL:   s.publicURL(mode, path, tunnel),
-		TunnelMode:  mode,
-		TunnelUp:    tunnel.Running(),
-		TunnelURL:   tunnel.URL(),
-		TunnelError: tunnel.LastError(),
-		StartedAt:   s.startedAt,
+		TelegramReady: sẵn,
+		TelegramError: lỗi,
+		Running:       true,
+		Addr:          s.addr,
+		Path:          path,
+		PublicURL:     s.publicURL(mode, path, tunnel),
+		TunnelMode:    mode,
+		TunnelUp:      tunnel.Running(),
+		TunnelURL:     tunnel.URL(),
+		TunnelError:   tunnel.LastError(),
+		StartedAt:     s.startedAt,
 	}
 }
 

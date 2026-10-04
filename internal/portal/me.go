@@ -285,40 +285,6 @@ func (s *Server) meSetPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"updated": true})
 }
 
-// ------------------------------------------------------------ gắn Telegram
-
-func (s *Server) meLinkTelegram(w http.ResponseWriter, r *http.Request) {
-	who, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	token := s.setting(settingTelegramBotToken, "")
-	if token == "" {
-		writeErr(w, http.StatusServiceUnavailable, "chưa cấu hình Telegram")
-		return
-	}
-	fields, errFields := telegramFields(r)
-	if errFields != nil {
-		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
-		return
-	}
-	if errVerify := account.VerifyLoginWidget(token, fields); errVerify != nil {
-		writeErr(w, http.StatusUnauthorized, "chữ ký Telegram không hợp lệ")
-		return
-	}
-	telegramID, errParse := strconv.ParseInt(fields["id"], 10, 64)
-	if errParse != nil || telegramID == 0 {
-		writeErr(w, http.StatusBadRequest, "thiếu mã Telegram")
-		return
-	}
-	if errUpdate := account.UpdateFields(s.db, who.User.ID,
-		map[string]any{"telegram_id": telegramID}); errUpdate != nil {
-		fail(w, errUpdate)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"telegram_id": telegramID})
-}
-
 // ------------------------------------------------------------------ chung
 
 // limitOf đọc tham số limit của một màn hình danh sách.

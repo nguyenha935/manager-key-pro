@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/ui"
 	"github.com/nguyenha935/manager-key-pro/internal/web"
@@ -96,6 +97,10 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 	if errTx != nil {
 		return nil, errTx
 	}
+	// Token, tên bot và địa chỉ công khai quyết định webhook của bot Telegram.
+	// Soát ngay thay vì để người vận hành chờ tới lượt soát định kỳ: chạy nền
+	// vì nó gọi ra Telegram, và lưu cài đặt không được chờ một máy chủ ngoài.
+	go portal.Current().SoátBot()
 	values, errRead := readSettings(a)
 	if errRead != nil {
 		return nil, errRead

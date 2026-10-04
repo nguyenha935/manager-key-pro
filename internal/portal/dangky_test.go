@@ -35,42 +35,18 @@ func TestTuyenCauHinhCongKhaiNoiDungCuaDangMo(t *testing.T) {
 			body["registration_open"], body["require_approval"])
 	}
 
-	// TELEGRAM ĐÒI CẢ HAI: tên bot để vẽ nút, token để kiểm chữ ký. Thiếu một
-	// trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút chết tệ
-	// hơn không có cái nút nào. Trên máy thật tên bot đang RỖNG và không có
-	// hàng token nào cả.
+	// NÚT TELEGRAM CHỈ HIỆN KHI BOT ĐÃ NỐI. Có token và tên bot thôi chưa đủ:
+	// đó đúng là cấu hình máy thật lúc Cậu báo lỗi 2026-10-04, trang hiện nút
+	// mà không gì nhận /start. Phần bot đã nối thì nút hiện nằm ở
+	// TestBotDatWebhookVeDungTrang.
 	h.set("telegram_bot_username", "con_bot")
-	_, body = h.call(h.client(), "GET", "/config", nil, nil)
-	if body["telegram_enabled"] != false {
-		t.Error("có tên bot mà chưa có token thì KHÔNG được báo Telegram dùng được")
-	}
 	h.set("telegram_bot_token", "123:abc")
 	_, body = h.call(h.client(), "GET", "/config", nil, nil)
-	if body["telegram_enabled"] != true {
-		t.Error("có cả tên bot lẫn token mà vẫn báo Telegram không dùng được")
+	if body["telegram_enabled"] != false {
+		t.Error("có token và tên bot mà bot chưa nối đã báo Telegram dùng được")
 	}
-
-	// NÚT MỞ APP ĐÒI THÊM MỘT THỨ NỮA: bí mật để bot báo vé về. Bot đủ mà bí
-	// mật chưa đặt thì nút ấy mở được app rồi đứng chờ tới hết hạn, đúng loại
-	// nút chết mà cả tuyến này tồn tại để tránh. Đây là cấu hình THẬT trên máy
-	// đang phục vụ lúc thêm tính năng: tên bot và token có, bí mật chưa.
-	if body["telegram_deeplink"] != false {
-		t.Error("chưa đặt bí mật đăng nhập mà đã báo nút mở app dùng được")
-	}
-	h.set(settingTelegramLoginSecret, "bi-mat-dang-nhap")
-	_, body = h.call(h.client(), "GET", "/config", nil, nil)
-	if body["telegram_deeplink"] != true {
-		t.Error("đủ cả ba mà vẫn báo nút mở app không dùng được")
-	}
-
-	// Và bí mật NẠP VÍ không bật được nút này: hai tuyến, hai bí mật.
-	h2 := newHarness(t)
-	h2.set("telegram_bot_username", "con_bot")
-	h2.set("telegram_bot_token", "123:abc")
-	h2.set(settingTelegramWebhookSecret, "bi-mat-nap-vi")
-	_, body = h2.call(h2.client(), "GET", "/config", nil, nil)
-	if body["telegram_deeplink"] != false {
-		t.Error("bí mật nạp ví bật được nút đăng nhập bằng app")
+	if _, có := body["telegram_deeplink"]; có {
+		t.Error("/config còn trả cờ telegram_deeplink: hai cờ cho một nút là hai thứ để lệch nhau")
 	}
 }
 

@@ -24,7 +24,6 @@
 .keycard .nm b{font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .keycard .nm small{font:11.5px var(--font-mono);color:var(--text-tertiary)}
 .tg{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:7px;background:#2aabee;color:#fff;font-weight:700;border:0;justify-content:center}
-.tg-slot{display:flex;justify-content:center;min-height:40px}
 .avatar{width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--on-ink);display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--font-body);text-transform:uppercase}
 .plan.drag{opacity:.5}
 .shopcard{display:flex;flex-direction:column;gap:8px;padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
@@ -74,7 +73,6 @@
 <script>
 'use strict';
 const BASE = "__MKP_BASE__";
-const TG_BOT = "__MKP_TELEGRAM_BOT__";
 /* Bảng dịch mã lỗi tới từ gói outcome, thay vào lúc phục vụ bằng một CÂU LỆNH
  * gán trọn vẹn, nên tệp gốc vẫn mở thẳng bằng trình duyệt được. */
 let ERR_LABELS = {};
@@ -335,7 +333,7 @@ const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo t�
  *
  * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
  * có thể không mở. */
-let CFG = { registration_open: false, require_approval: false, telegram_enabled: false, telegram_deeplink: false };
+let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
   /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
@@ -390,7 +388,7 @@ async function route(){
   /* Vòng hỏi Telegram phải chết cùng trang đã mở nó: một setInterval sống qua
    * lần điều hướng sẽ gọi /auth/telegram/poll mãi trên một nonce không ai còn
    * dùng. */
-  tgDừngChờ();
+  tgDungCho();
   const [name, arg] = (location.hash.slice(1) || (me ? 'home' : 'check')).split(':');
   const view = VIEWS[name] !== undefined ? name : (me ? 'home' : 'check');
   /* Chế độ của trang đăng nhập đi theo hash, không đi theo một biến rời: mở
@@ -405,11 +403,6 @@ async function route(){
     const html = view === 'check' ? renderCheck() : (view === 'auth' || view === 'register') ? renderAuth()
       : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
     $('#page').innerHTML = html;
-    /* MỘT ô Telegram cho cả hai chế độ: authTelegram tự tạo tài khoản khi mã
-     * Telegram chưa gắn với ai, nên cùng một nút phục vụ cả đăng nhập lẫn
-     * đăng ký. */
-    if (view === 'auth' || view === 'register') mountTelegram('tg-login', 'onTelegramAuth');
-    if (view === 'account' && me && !me.telegram_id) mountTelegram('tg-link', 'onTelegramLink');
     window.scrollTo({top:0});
   } catch(e){
     if (e.status === 401){ me = null; return go('auth'); }
@@ -427,105 +420,96 @@ function canhTabDangChon(){
   const rt = t.getBoundingClientRect(), ro = on.getBoundingClientRect();
   t.scrollLeft += (ro.left + ro.width/2) - (rt.left + rt.width/2);
 }
-/* ===== MỞ THẲNG APP TELEGRAM =====
-   Login Widget bên dưới LUÔN mở oauth.telegram.org và đòi số điện thoại cùng
-   mã xác nhận, kể cả khi máy đã cài app. Đó là thiết kế của Telegram cho
-   widget, không phải lỗi cấu hình.
+/* ===== TELEGRAM: MỘT NÚT CHO ĐĂNG NHẬP, ĐĂNG KÝ VÀ GẮN TÀI KHOẢN =====
+   Bấm nút: trang xin một vé rồi mở t.me/<bot>?start=<vé>. Máy có app thì mở
+   app, không có app thì mở Telegram Web. Người dùng bấm Start, bot trả lời
+   ngay trong Telegram, còn trang hỏi máy chủ mỗi hai giây tới khi vé được dùng.
 
-   Đường này mở app thật: xin một vé, mở t.me/<bot>?start=<vé>, người dùng bấm
-   Start trong app, bot báo về, trang nhận phiên. Widget vẫn giữ làm đường dự
-   phòng cho máy không có app. */
+   Mã Telegram chưa gắn với ai thì đăng nhập chính là đăng ký, nên trang Đăng
+   nhập và trang Đăng ký dùng CÙNG một khối. Bản trước có thêm Telegram Login
+   Widget: trang Đăng ký chỉ có widget, trang Đăng nhập có cả hai, và widget đòi
+   số điện thoại cùng mã xác nhận ngay trên trình duyệt. Cậu chốt 2026-10-04 bỏ
+   hẳn widget. */
 let _tgPoll = null;
-let _tgNonce = '';
 
-function tgTrạngThái(html){
-  const o = document.getElementById('tg-deep-state');
-  if (o) o.innerHTML = html;
+/* tgKhoi dựng nút và ô trạng thái của nó. mode 'login' cho trang Đăng nhập và
+ * Đăng ký, 'link' cho trang Tài khoản. */
+function tgKhoi(mode, nhan){
+  return '<div class="tg-khoi" style="display:flex;flex-direction:column;gap:8px">'
+    + btn(nhan, 'primary', '', "tgMoApp('"+mode+"')")
+    + '<div id="tg-state" aria-live="polite"></div></div>';
+}
+function tgChia(chu){
+  return '<div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>'+chu+'<span style="flex:1;height:1px;background:var(--line)"></span></div>';
+}
+/* Trạng thái ở NGAY dưới nút và ở lại đó. Bản trước báo lỗi bằng một thông báo
+ * nổi tắt sau 5 giây, nên người dùng vừa từ Telegram quay về chỉ kịp thấy nó
+ * biến mất. */
+function tgTrangThai(html, tone){
+  const o = document.getElementById('tg-state');
+  if (o) o.innerHTML = html ? '<div class="note'+(tone ? ' '+tone : '')+'">'+html+'</div>' : '';
 }
 
-async function tgMoApp(){
-  tgDừngChờ();
+async function tgMoApp(mode){
+  tgDungCho();
+  /* Mở cửa sổ NGAY trong cú bấm: Safari trên iPhone chặn cửa sổ mở sau một lời
+   * gọi mạng, vì lúc ấy nó không còn là cú bấm của người dùng. Bị chặn hẳn thì
+   * vẫn còn link Mở Telegram ngay dưới nút. */
+  const cua = window.open('', '_blank');
   try {
-    const r = await post('/auth/telegram/start', {});
-    _tgNonce = r.nonce;
-    /* Mở t.me chứ không mở tg:// làm đường CHÍNH: t.me chạy trên mọi trình
-     * duyệt và tự giao cho app khi máy có app, còn tg:// không làm gì cả nếu
-     * app chưa cài và người dùng chỉ thấy một cú bấm im lặng. Liên kết tg://
-     * vẫn hiện ra cho ai muốn vào thẳng app. */
-    window.open(r.link, '_blank');
-    tgTrạngThái('<div class="sub" style="font-size:12.5px">Đang chờ bạn bấm <b>Start</b> trong Telegram…'
-      + ' <a href="' + esc(r.app_link) + '">mở thẳng app</a>'
-      + ' · <a onclick="tgMoApp()">mở lại</a></div>');
-    tgChờ(r.nonce, Number(r.ttl || 300));
-  } catch(e){ fail(e); }
+    const r = await post('/auth/telegram/start', {mode});
+    if (cua) cua.location.href = r.link;
+    tgTrangThai('Đang chờ bạn bấm <b>Start</b> trong Telegram. '
+      + '<a href="'+esc(r.link)+'" target="_blank" rel="noopener">Mở Telegram</a>'
+      + ' · <a href="'+esc(r.app_link)+'">mở thẳng app</a>');
+    tgCho(r.nonce, Number(r.ttl || 300), mode);
+  } catch(e){
+    if (cua) cua.close();
+    tgTrangThai(esc(e.message), 'bad');
+  }
 }
 
-/* Hỏi mỗi hai giây. Không dùng websocket cho một việc kéo dài vài chục giây:
- * nó thêm một đường kết nối phải giữ và phải dọn, cho cùng một kết quả. */
-function tgChờ(nonce, ttl){
-  const hết = Date.now() + ttl * 1000;
+/* Hỏi mỗi hai giây. Bị chặn tần suất hay rớt mạng thì CHỜ TIẾP: bản trước bỏ
+ * cuộc ở lỗi đầu tiên, nên quay lại từ Telegram chỉ thấy trang đứng yên. Lỗi
+ * thật (vé không thuộc trình duyệt này, Telegram đã gắn với người khác) dừng
+ * lại và hiện dưới nút. */
+function tgCho(nonce, ttl, mode){
+  const het = Date.now() + ttl * 1000;
+  let dangHoi = false;
   _tgPoll = setInterval(async () => {
-    if (Date.now() > hết){
-      tgDừngChờ();
-      tgTrạngThái('<div class="sub" style="font-size:12.5px">Lần mở này đã hết hạn. <a onclick="tgMoApp()">Thử lại</a></div>');
+    if (dangHoi) return;
+    if (Date.now() > het){
+      tgDungCho();
+      tgTrangThai('Lần mở này đã hết hạn. Bấm nút để thử lại.', 'warn');
       return;
     }
+    dangHoi = true;
     try {
       const r = await get('/auth/telegram/poll?nonce=' + encodeURIComponent(nonce));
       if (r.status === 'waiting') return;
-      if (r.status === 'expired'){
-        tgDừngChờ();
-        tgTrạngThái('<div class="sub" style="font-size:12.5px">Lần mở này đã hết hạn. <a onclick="tgMoApp()">Thử lại</a></div>');
-        return;
-      }
-      /* Không còn status nghĩa là tuyến đã cấp phiên và trả về hồ sơ, đúng như
-       * đường Login Widget trả. */
-      tgDừngChờ();
+      tgDungCho();
+      if (r.status === 'expired'){ tgTrangThai('Lần mở này đã hết hạn. Bấm nút để thử lại.', 'warn'); return; }
       if (r.status === 'pending'){ _pendingUser = ''; return go('pending'); }
       me = (await get('/me')).user;
+      if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
       go('home');
     } catch(e){
-      tgDừngChờ();
-      fail(e);
+      if (!e.status || e.status === 429) return;
+      tgDungCho();
+      tgTrangThai(esc(e.message), 'bad');
+    } finally {
+      dangHoi = false;
     }
   }, 2000);
 }
-function tgDừngChờ(){ if (_tgPoll){ clearInterval(_tgPoll); _tgPoll = null; } }
-
-/* Telegram Login Widget nhúng thật: thẻ script của Telegram gọi ngược vào hàm toàn cục. */
-function mountTelegram(slotID, handler){
-  const slot = document.getElementById(slotID);
-  if (!slot || !TG_BOT) return;
-  const s = document.createElement('script');
-  s.src = 'https://telegram.org/js/telegram-widget.js?22';
-  s.setAttribute('data-telegram-login', TG_BOT);
-  s.setAttribute('data-size', 'large');
-  s.setAttribute('data-onauth', handler+'(user)');
-  s.setAttribute('data-request-access', 'write');
-  slot.appendChild(s);
-}
-window.onTelegramAuth = async user => { try { const r = await post('/auth/telegram', user); if (r.status === 'pending'){ _pendingUser = String(user && user.username || ''); return go('pending'); } me = (await get('/me')).user; go('home'); } catch(e){ fail(e); } };
-window.onTelegramLink = async user => { try { await post('/me/link-telegram', user); ok('Đã liên kết Telegram'); me = (await get('/me')).user; route(); } catch(e){ fail(e); } };
+function tgDungCho(){ if (_tgPoll){ clearInterval(_tgPoll); _tgPoll = null; } }
 
 /* ===== Kiểm tra key (không cần tài khoản) + đăng nhập ===== */
 function authCard(){
-  /* Telegram chỉ vẽ khi máy chủ nói nó DÙNG ĐƯỢC, tức có cả tên bot lẫn token.
-   * Thiếu một trong hai thì nút vẽ ra cũng không đăng nhập được, và một cái nút
-   * chết tệ hơn không có cái nút nào. */
-  const tg = CFG.telegram_enabled && TG_BOT;
-  /* Widget thu vào mục gấp CHỈ KHI có nút mở app đứng trên nó. Thiếu bí mật
-   * đăng nhập thì widget là đường duy nhất, và gấp đường duy nhất lại sau một
-   * dòng chữ nhỏ là bắt người dùng đi tìm cách đăng nhập. */
-  const deep = tg && CFG.telegram_deeplink;
+  /* Nút Telegram chỉ vẽ khi máy chủ nói bot ĐÃ NỐI: một cái nút bấm xong
+   * rồi chờ tới hết hạn tệ hơn không có cái nút nào. */
   return '<div class="card"><div class="card-head"><div><h3>Đăng nhập</h3><p>Dán key để xem một key thì không cần tài khoản.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (tg ? '<div style="display:flex;flex-direction:column;gap:8px">'
-        + (deep ? btn('Mở Telegram để đăng nhập', 'primary', '', 'tgMoApp()')
-            + '<div id="tg-deep-state"></div>'
-            + '<details style="font-size:12px"><summary class="muted" style="cursor:pointer">Máy này chưa cài Telegram?</summary>'
-            + '<div class="tg-slot" id="tg-login" style="margin-top:8px"></div></details>'
-          : '<div class="tg-slot" id="tg-login"></div>')
-        + '</div>'
-        + '<div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+    + (CFG.telegram_enabled ? tgKhoi('login', 'Đăng nhập bằng Telegram') + tgChia('hoặc mật khẩu') : '')
     + ctl('Username', inp('login-user', '', 'username', 'text', 'autocomplete="username"')) + ctl('Mật khẩu', inp('login-pass', '', '••••••••', 'password', 'autocomplete="current-password" onkeydown="if(event.key===\'Enter\')doLogin()"'))
     + btn('Đăng nhập', 'primary', '', 'doLogin()')
     + '<span class="help">Sai mật khẩu nhiều lần thì tài khoản khoá 15 phút.</span></div></div>';
@@ -708,14 +692,13 @@ async function doLogin(){
  * tuyến đẩy về trang Đăng nhập. */
 /* theDangKy chỉ dựng THẺ, tiêu đề do renderAuth lo - đúng như authCard. Hai
  * chế độ dùng chung một khung nên chúng không thể lệch nhau về bề rộng hay
- * khoảng cách. Nút Telegram dùng chung một ô: cùng một lời gọi authTelegram,
- * và mã Telegram chưa gắn với ai thì chính nó là đường đăng ký. */
+ * khoảng cách. Nút Telegram là CÙNG khối tgKhoi với trang Đăng nhập: mã
+ * Telegram chưa gắn với ai thì chính nó là đường đăng ký. */
 function theDangKy(){
   let ref = '';
   try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
-  const tg = CFG.telegram_enabled && TG_BOT;
   return '<div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (tg ? '<div class="tg-slot" id="tg-login"></div><div style="display:flex;align-items:center;gap:10px;color:var(--text-tertiary);font-size:11px"><span style="flex:1;height:1px;background:var(--line)"></span>hoặc username và mật khẩu<span style="flex:1;height:1px;background:var(--line)"></span></div>' : '')
+    + (CFG.telegram_enabled ? tgKhoi('login', 'Đăng ký bằng Telegram') + tgChia('hoặc username và mật khẩu') : '')
     + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
     + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
     + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
@@ -1100,7 +1083,7 @@ async function renderAccount(){
     + '<div class="split" style="align-items:start"><div class="card"><div class="card-head"><div><h3>Mật khẩu</h3><p>Đổi xong, các thiết bị khác phải đăng nhập lại.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
     + (me.has_password ? ctl('Mật khẩu hiện tại', inp('pw-old', '', '', 'password', 'autocomplete="current-password"')) : '<p class="sub" style="font-size:12.5px">Tài khoản đang đăng nhập bằng Telegram, chưa có mật khẩu.</p>')
     + ctl('Mật khẩu mới', inp('pw-new', '', '', 'password', 'autocomplete="new-password"')) + '<div>'+btn('Đổi mật khẩu', 'primary', '', 'changePassword()')+'</div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+(me.telegram_id ? '<p class="sub">Đã liên kết với Telegram.</p>' : (TG_BOT ? '<div class="tg-slot" id="tg-link"></div>' : '<p class="sub">Người vận hành chưa bật Telegram.</p>'))+'</div></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+(me.telegram_id ? '<p class="sub">Đã gắn với Telegram.</p>' : (CFG.telegram_enabled ? tgKhoi('link', 'Gắn Telegram') : '<p class="sub">Đăng nhập bằng Telegram đang tạm ngừng.</p>'))+'</div></div></div>'
     + sectionHead('Phiên đăng nhập', fmtInt(rows.length), '', btn('Đăng xuất các thiết bị khác', 'sm danger', '', 'logoutOthers()'))
     + table(['Thiết bị', 'IP', 'Thời điểm', 'Thời hạn', ''], rows, 'Không có phiên nào');
 }

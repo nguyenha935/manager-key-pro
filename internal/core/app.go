@@ -157,8 +157,9 @@ func (a *App) Boot(cfg config.Config) error {
 	// được API, còn dừng plugin vì một cổng phụ là biến phiền toái thành một
 	// lần ngừng phục vụ.
 	if p, errPortal := portal.StartWith(db, portal.Config{
-		Listen: cfg.PortalListen,
-		Secret: a.Secret,
+		Listen:      cfg.PortalListen,
+		Secret:      a.Secret,
+		BotTelegram: portal.BotThật,
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
