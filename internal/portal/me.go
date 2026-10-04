@@ -26,8 +26,11 @@ type profile struct {
 	ReferralCode string `json:"referral_code"`
 	HasPassword  bool   `json:"has_password"`
 	TelegramID   *int64 `json:"telegram_id"`
-	CreatedAt    int64  `json:"created_at"`
-	LastLoginAt  int64  `json:"last_login_at"`
+	// Danh tính Telegram hiện tại: @username (không có @) và tên hiện.
+	TelegramUsername string `json:"telegram_username,omitempty"`
+	TelegramName     string `json:"telegram_name,omitempty"`
+	CreatedAt        int64  `json:"created_at"`
+	LastLoginAt      int64  `json:"last_login_at"`
 }
 
 func profileOf(u account.User) profile {
@@ -44,8 +47,14 @@ func (s *Server) meProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	hồSơ := profileOf(who.User)
+	if id := who.User.TelegramID; id != nil {
+		if tg, errTg := account.TelegramProfiles(s.db, []int64{*id}); errTg == nil {
+			hồSơ.TelegramUsername, hồSơ.TelegramName = tg[*id].Username, tg[*id].Name()
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":         profileOf(who.User),
+		"user":         hồSơ,
 		"referral_url": s.referralURL(who.User.ReferralCode),
 	})
 }

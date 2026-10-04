@@ -48,6 +48,21 @@ CREATE TABLE IF NOT EXISTS users (
     last_login_at   INTEGER NOT NULL DEFAULT 0,
     CHECK (referred_by IS NULL OR referred_by <> id)
 );
+
+-- Danh tính Telegram của tài khoản đã gắn: tên hiện và @username, để trang quản
+-- lý và trang người dùng nói được "đây là ai" thay cho một con số. Không lưu ảnh
+-- đại diện (Cậu chốt 2026-10-05). Username Telegram đổi được bất kỳ lúc nào, nên
+-- hàng được ghi đè ở mỗi lần gắn hay đăng nhập, mỗi tin người ấy gửi bot, và
+-- lượt soát định kỳ hỏi lại Telegram. Một BẢNG riêng chứ không phải cột của
+-- users: thêm bảng không cần bậc lược đồ, nên bản cũ vẫn lùi về được.
+CREATE TABLE IF NOT EXISTS telegram_profiles (
+    telegram_id INTEGER PRIMARY KEY,
+    username    TEXT NOT NULL DEFAULT '',
+    first_name  TEXT NOT NULL DEFAULT '',
+    last_name   TEXT NOT NULL DEFAULT '',
+    checked_at  INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
 
 CREATE TABLE IF NOT EXISTS sessions (

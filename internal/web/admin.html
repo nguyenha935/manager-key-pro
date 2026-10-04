@@ -988,6 +988,21 @@ let _keysCache = [];
 let _pkgCache = [];
 let keysFilter = {q:'', state:''};
 const userNameOf = id => { const u = _usersCache.find(x => x.id === id); return u ? u.username : (id || '-'); };
+/* DANH TÍNH TELEGRAM của một tài khoản: @username (bấm mở Telegram) và tên hiện,
+ * thay cho mã số mà trước đây không ai đọc ra là ai (Cậu báo 2026-10-05). Danh
+ * tính chưa có (vừa gắn, lượt soát chưa chạy) thì hiện mã số kèm nhãn. */
+function tgTay(u){
+  if (!u || !u.telegram_id) return '';
+  if (u.telegram_username) return '<a href="https://t.me/'+encodeURIComponent(u.telegram_username)+'" target="_blank" rel="noopener">@'+esc(u.telegram_username)+'</a>';
+  if (u.telegram_name) return esc(u.telegram_name);
+  return pill('Telegram', 'info')+' <span class="mono muted">'+esc(u.telegram_id)+'</span>';
+}
+function tgDanhTinh(u){
+  if (!u || !u.telegram_id) return '';
+  return u.telegram_username && u.telegram_name ? two(tgTay(u), esc(u.telegram_name)) : tgTay(u);
+}
+/* Chữ để tìm theo danh tính Telegram ở trang Key. */
+const tgChu = u => u && u.telegram_id ? ('@'+(u.telegram_username||'')+' '+(u.telegram_name||'')).toLowerCase() : '';
 const systemUserID = () => { const u = _usersCache.find(x => x.username === 'system'); return u ? u.id : ''; };
 function planCell(k){
   const plans = k.plans || [];
@@ -1041,13 +1056,14 @@ async function renderKeys(){
 }
 function keysBody(){
   const q = keysFilter.q.toLowerCase();
-  const list = _keysCache.filter(k => (!q || (k.name||'').toLowerCase().includes(q) || (k.last4||'').includes(q) || userNameOf(k.user_id).toLowerCase().includes(q)) && (!keysFilter.state || k.state === keysFilter.state));
+  const chuOf = id => _usersCache.find(x => x.id === id);
+  const list = _keysCache.filter(k => (!q || (k.name||'').toLowerCase().includes(q) || (k.last4||'').includes(q) || userNameOf(k.user_id).toLowerCase().includes(q) || tgChu(chuOf(k.user_id)).includes(q)) && (!keysFilter.state || k.state === keysFilter.state));
   const states = [...new Set(_keysCache.map(k => k.state).filter(Boolean))];
   const active = _keysCache.filter(k => k.state === 'Đang dùng').length;
   const tabs = [['', 'Tất cả', _keysCache.length]].concat(states.map(st => [st, st, _keysCache.filter(k => k.state === st).length]));
   const rows = list.map(k => tr([
     td('<a onclick="navigate(\'key\',\''+k.id+'\')">'+two(esc(k.name || 'Key không tên'), esc(k.masked||''))+'</a>'),
-    td('<a onclick="openUsers(\''+esc(userNameOf(k.user_id))+'\')">'+esc(userNameOf(k.user_id))+'</a>'),
+    td((chu => { const ten = '<a onclick="openUsers(\''+esc(userNameOf(k.user_id))+'\')">'+esc(userNameOf(k.user_id))+'</a>'; return chu && chu.telegram_id ? two(ten, tgTay(chu)) : ten; })(chuOf(k.user_id))),
     td(keyStatePill(k)),
     td(planCell(k)),
     td(usageCell(k)),
@@ -1059,7 +1075,7 @@ function keysBody(){
       dockStat(fmtInt(_keysCache.length), 'key') + dockStat(fmtInt(active), 'đang dùng') + btn('Tạo key', 'primary', 'plus', 'showCreateKey()'))
     + pageTabs(tabs, keysFilter.state, id => 'keysTabPick(\''+id.replace(/'/g, "\\'")+'\')')
     + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) auto">'
-      + ctl('Tìm', inp('kf-q', keysFilter.q, 'tên key, 4 ký tự cuối, username', 'search', 'onkeydown="if(event.key===\'Enter\')keysApply()"'))
+      + ctl('Tìm', inp('kf-q', keysFilter.q, 'tên key, 4 ký tự cuối, username, @telegram', 'search', 'onkeydown="if(event.key===\'Enter\')keysApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'keysApply()')+btn('Xoá lọc', 'sm ghost', '', 'keysFilter={q:\'\',state:\'\'};navigate(\'keys\')')+'</div></div><div style="height:12px"></div>'
     + table(['Key', 'Chủ sở hữu', 'Trạng thái', 'Gói đang dùng', 'Hạn mức', 'Thời hạn', {c:'r', l:'Lần gọi cuối'}, {c:'r', l:'Hành động', w:'150px'}], rows, _keysCache.length ? 'Không có key nào khớp bộ lọc' : 'Chưa có key nào. Bấm Tạo key để bắt đầu.')
     + '<div class="pagination"><span>'+fmtInt(list.length)+' / '+fmtInt(_keysCache.length)+' key đã tải</span>'
@@ -2114,7 +2130,7 @@ async function renderUsers(){
   const nameOf = id => (_usersCache.find(x => x.id === id) || {}).username || '';
   const rows = _usersCache.map(u => tr([
     td('<a onclick="openUserManage(\''+u.id+'\')">'+two(esc(u.username), esc(u.id))+'</a>'),
-    td((u.telegram_id ? pill('Telegram', 'info')+' ' : '') + (u.telegram_id ? '' : pill('mật khẩu'))),
+    td(u.telegram_id ? tgDanhTinh(u) : pill('mật khẩu')),
     td(esc(nhanVaiTro(u.role || 'user'))),
     td(userStatusPill(u)),
     td((Number(u.balance) < 0 ? '<span style="color:var(--bad)">' : '')+money(u.balance)+(Number(u.balance) < 0 ? '</span>' : ''), 'r'),
@@ -2125,7 +2141,7 @@ async function renderUsers(){
   return masthead('Khách hàng', 'Người dùng', 'Ví thuộc về user, không thuộc key. Nạp ví là doanh thu thật và là căn cứ trả thưởng giới thiệu.',
       dockStat(fmtInt(_usersCache.length), 'user') + dockStat(fmtInt(pending), 'chờ duyệt') + dockStat(money(balance), 'tổng số dư') + btn('Tạo user', 'primary', 'plus', 'showCreateUser()'))
     + '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(140px,1fr)) auto">'
-      + ctl('Tìm', inp('uf-q', usersFilter.q, 'username, telegram, id', 'search', 'onkeydown="if(event.key===\'Enter\')usersApply()"'))
+      + ctl('Tìm', inp('uf-q', usersFilter.q, 'username, @telegram, id', 'search', 'onkeydown="if(event.key===\'Enter\')usersApply()"'))
       + ctl('Trạng thái', sel('uf-status', [['','Tất cả'],['active','Hoạt động'],['pending','Chờ duyệt'],['banned','Bị chặn'],['disabled','Đã lưu trữ']], usersFilter.status, 'onchange="usersApply()"'))
       + ctl('Vai trò', sel('uf-role', [['', 'Tất cả']].concat(VAI_TRO), usersFilter.role, 'onchange="usersApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'usersApply()')+btn('Xoá lọc', 'sm ghost', '', 'openUsers(\'\')')+'</div></div><div style="height:12px"></div>'
@@ -2176,6 +2192,15 @@ async function openUserManage(id, tab){
   if (!u){ bad('Không tìm thấy user'); return; }
   umUser = u; umTab = tab || 'info';
   closeAllDialogs();
+  /* Danh tính cũ hơn 10 phút thì hỏi lại Telegram ngay lúc mở: người dùng đổi
+   * username thì trang theo kịp, không phải chờ lượt soát định kỳ 6 giờ. Chạy
+   * nền, hộp mở ngay với danh tính đang có rồi vẽ lại khi có bản mới. */
+  if (u.telegram_id && Date.now() - Number(u.telegram_checked_at||0) > 10*60*1000)
+    apiPost('/users/telegram/refresh', {id: u.id}).then(r => {
+      if (!r || !r.user || !umUser || umUser.id !== u.id) return;
+      Object.assign(u, r.user);
+      if (umTab === 'info') umRender();
+    }).catch(() => {});
   showDialog({ head: esc(u.username)+' '+userStatusPill(u).split('<div')[0], sub: esc(u.id)+' · Tạo '+fmtDay(u.created_at)+' · Đăng nhập cuối '+(u.last_login_at ? fmtShortDate(u.last_login_at) : 'chưa lần nào'), width: 860,
     body: '<div id="um-tabs"></div><div id="um-body"><div class="skel" style="height:200px"></div></div>',
     actions: btn('Đóng', '', '', 'closeDialog()') });
@@ -2201,7 +2226,7 @@ function umInfo(u){
   return '<div class="field-grid">'
     + '<div class="f4">'+ctl('Username', inp('us-user', u.username, '', 'text', sys ? 'disabled' : ''))+'</div>'
     + '<div class="f4">'+ctl('Vai trò', sel('us-role', VAI_TRO, u.role||'user'))+'</div>'
-    + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? pill('Đã liên kết', 'info')+esc(u.telegram_id) : 'Chưa liên kết')+'</div>')+'</div>'
+    + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? (u.telegram_username || u.telegram_name ? tgDanhTinh(u) : pill('Telegram', 'info'))+' <span class="muted mono" style="font-size:11px">ID '+esc(u.telegram_id)+'</span>' : 'Chưa liên kết')+'</div>')+'</div>'
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
     + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'

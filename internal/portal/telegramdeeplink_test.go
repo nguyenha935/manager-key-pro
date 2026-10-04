@@ -29,6 +29,8 @@ type telegramGiả struct {
 	secret  string
 	loại    []any
 	gọi     map[string]int
+	// chats là những người getChat trả lời được; mã khác nhận "chat not found".
+	chats map[int64]map[string]any
 }
 
 func dựngTelegramGiả(t *testing.T, tênBot string) *telegramGiả {
@@ -47,6 +49,14 @@ func dựngTelegramGiả(t *testing.T, tênBot string) *telegramGiả {
 			result = map[string]any{"id": 123456, "is_bot": true, "username": g.tênBot}
 		case "getWebhookInfo":
 			result = map[string]any{"url": g.webhook}
+		case "getChat":
+			id, _ := body["chat_id"].(float64)
+			c, có := g.chats[int64(id)]
+			if !có {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "description": "Bad Request: chat not found"})
+				return
+			}
+			result = c
 		case "setWebhook":
 			g.webhook, _ = body["url"].(string)
 			g.secret, _ = body["secret_token"].(string)
