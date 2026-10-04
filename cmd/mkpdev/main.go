@@ -53,6 +53,9 @@ const (
 // tenTelegramThu là @username của danh tính Telegram thử trong bản sao.
 const tenTelegramThu = "nguoi_thu_mkp"
 
+// ipThu là địa chỉ của phiên thử: IPv6 dạng đủ dài nhất, trong dải tài liệu.
+const ipThu = "2001:0db8:85a3:0000:0000:8a2e:0370:7334"
+
 // chuanBiUserThu mở bản sao cho phép soi: một chuỗi key mới và một mật khẩu
 // mới cho cùng một user, in ra hai dòng có nhãn.
 //
@@ -134,6 +137,15 @@ func chuanBiUserThu(db *store.DB, userID string) error {
 		TelegramID: tgID, Username: tenTelegramThu, FirstName: "Người", LastName: "Thử",
 	}); err != nil {
 		return fmt.Errorf("ghi danh tính Telegram thử: %w", err)
+	}
+	// PHIÊN THỬ mang địa chỉ IPv6 dài (dải tài liệu 2001:db8::/32, không phải IP
+	// thật) và chuỗi User-Agent dài thật: đúng dạng dữ liệu đã làm bảng phiên tràn
+	// khung (2026-10-05). Có nó thì phép soi bảng phiên không phụ thuộc vào việc
+	// bản thật lúc ấy có phiên IPv6 nào chưa hết hạn.
+	if _, err = account.CreateSession(db, userID, ipThu,
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0",
+		30); err != nil {
+		return fmt.Errorf("tạo phiên thử: %w", err)
 	}
 	fmt.Println("key=" + plaintext)
 	fmt.Println("user=" + người.Username)

@@ -145,9 +145,12 @@ const bangPhien = (pg, chon) => pg.evaluate(chon => {
     tran: tbl.scrollWidth - tbl.clientWidth,
     vuot: o.filter(td => td.getBoundingClientRect().right > r.right + 1).length,
     tho: o.filter(td => /Mozilla\//.test(td.textContent)).length,
+    // Phiên thử của mkpdev (IPv6 dài nhất, dải tài liệu): thiếu nó là phép đo
+    // đang đo trên một bảng không có dữ liệu từng làm bảng tràn.
+    ipDai: o.some(td => td.textContent.includes('2001:0db8:85a3:0000:0000:8a2e:0370:7334')),
   };
 }, chon);
-const phienGon = x => !!x && x.hang > 0 && x.tran <= 0 && x.vuot === 0 && x.tho === 0;
+const phienGon = x => !!x && x.hang > 0 && x.ipDai && x.tran <= 0 && x.vuot === 0 && x.tho === 0;
 
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
