@@ -628,8 +628,48 @@
       + tokenDem(l) + '</div><small>' + tokenBreakdown(l) + '</small></div>';
   }
 
+  // ----- Bảng phiên đăng nhập ---------------------------------------------
+  //
+  // Dùng chung cho bảng phiên ở trang Tài khoản và tab Phiên của trang quản lý.
+  // Bản trước in 70 ký tự đầu của chuỗi User-Agent ("Mozilla/5.0 (Windows NT
+  // 10.0; Win64; x64) AppleWebKit…") - không phân biệt được máy nào với máy
+  // nào - và địa chỉ IP trên một dòng không ngắt. Hai cột ấy rộng 438 và 308px
+  // nên bảng tràn khung và cột cuối bị khuất (đo 2026-10-05).
+
+  // thietBi đọc tên trình duyệt và hệ điều hành từ User-Agent. Thứ tự dò là
+  // thứ tự cần thiết: Edge, Opera, Samsung và Chrome trên iPhone đều mang chữ
+  // Chrome hay Safari của trình duyệt khác; iPhone mang "Mac OS X", Android
+  // mang "Linux". Không đọc ra gì (CLI, bot) thì trả đầu chuỗi gốc.
+  var TRINH_DUYET = [[/Edg(e|A|iOS)?\//, 'Edge'], [/OPR\/|Opera/, 'Opera'],
+    [/SamsungBrowser/, 'Samsung Internet'], [/CriOS|Chrome\//, 'Chrome'],
+    [/FxiOS|Firefox\//, 'Firefox'], [/Safari\//, 'Safari']];
+  var HE_DIEU_HANH = [[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'],
+    [/Windows/, 'Windows'], [/Mac OS X|Macintosh/, 'macOS'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']];
+  function thietBi(ua) {
+    var s = String(ua || '');
+    if (!s) return 'Không rõ';
+    var tim = function (ds) { for (var i = 0; i < ds.length; i++) if (ds[i][0].test(s)) return ds[i][1]; return ''; };
+    var trinh = tim(TRINH_DUYET), he = tim(HE_DIEU_HANH);
+    if (!trinh && !he) return s.slice(0, 40);
+    return [trinh, he].filter(Boolean).join(' · ');
+  }
+  // oPhienThietBi: tên thiết bị (chuỗi gốc ở tooltip) kèm nhãn nếu có, dòng
+  // dưới là IP được ngắt ở bất kỳ đâu. KHÔNG dùng khối .two: nó chặn mỗi dòng ở
+  // 200px và cắt "…", tức cắt mất đuôi một địa chỉ IPv6.
+  function oPhienThietBi(ua, ip, nhan) {
+    return '<div class="phien"><b title="' + esc(ua || '') + '">' + esc(thietBi(ua)) + (nhan ? ' ' + nhan : '') + '</b>'
+      + '<span class="phu">' + esc(ip || '-') + '</span></div>';
+  }
+  // oPhienThoiDiem: lúc đăng nhập (ô "trước đây bao lâu" của trang) và lúc hết hạn.
+  function oPhienThoiDiem(luc, hetHan) {
+    return '<div class="phien">' + luc + '<span class="phu">Hết hạn ' + fmtShortDate(hetHan) + '</span></div>';
+  }
+
   global.Shared = {
     MICRO: MICRO,
+    thietBi: thietBi,
+    oPhienThietBi: oPhienThietBi,
+    oPhienThoiDiem: oPhienThoiDiem,
     esc: esc,
     fmtMicro: fmtMicro,
     fmtTokens: fmtTokens,

@@ -216,6 +216,12 @@ tr.click:hover td{background:var(--ok-soft)}
 td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-space:normal}
 .two{display:flex;flex-direction:column;gap:1px;line-height:1.25}
 .two b{font-weight:650;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Ô bảng phiên đăng nhập: hai dòng, dòng phụ (IP, hạn) ngắt được ở bất kỳ đâu.
+ * Địa chỉ IPv6 không có chỗ ngắt, và luật th,td{white-space:nowrap} từng đẩy
+ * bảng phiên rộng hơn khung. */
+.phien{display:flex;flex-direction:column;gap:2px;line-height:1.3;white-space:normal;min-width:0}
+.phien b{font-weight:650;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.phien .phu{font:11px var(--font-mono);color:var(--text-tertiary);overflow-wrap:anywhere}
 .two small{color:var(--text-tertiary);font:11px var(--font-mono);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* .tok-head là hộp ngang của ô token: con số và phần đệm đứng cùng một dòng.
  * .two là flex dọc nên hai thứ chỉ cùng dòng khi có hộp riêng này; justify-content

@@ -188,9 +188,10 @@ const VOCAB = [
 //     của phiên, cùng khuôn với cột 'Key' hiện key đã che.
 //  'IP' — quy tắc 4. Không dịch: 'địa chỉ' một mình thì mơ hồ, 'địa chỉ IP' dài
 //     hơn dữ liệu nó đứng trên.
-//  'Thiết bị' — quy tắc 3, có giới hạn cần nói rõ: ô chứa chuỗi User-Agent, đó là
-//     bằng chứng DUY NHẤT về thiết bị mà một phiên có. Không đặt 'Trình duyệt' vì
-//     một phiên có thể mở từ CLI chứ không phải trình duyệt.
+//  'Thiết bị' — quy tắc 3, có giới hạn cần nói rõ: ô chứa tên đọc ra từ chuỗi
+//     User-Agent (chuỗi gốc ở tooltip), bằng chứng DUY NHẤT về thiết bị mà một
+//     phiên có. Không đặt 'Trình duyệt' vì một phiên có thể mở từ CLI chứ không
+//     phải trình duyệt. Ô này cũng mang IP ở dòng dưới.
 
 // Cặp <tên cũ, tên đã chốt>. Tên cũ quay lại VOCAB là đỏ — gộp đồng nghĩa một
 // lần rồi thì không để nó mọc lại dưới dạng một cột mới ở bảng khác.
