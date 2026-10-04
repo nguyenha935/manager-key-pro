@@ -107,7 +107,10 @@ func TestTrangCoKhoiCSSDungChung(t *testing.T) {
 // internet trong nhiều lần cài. Một thẻ trỏ ra ngoài sẽ chỉ là một ô trống trên
 // màn hình của người vận hành.
 func TestTrangKhongTaiGiTuMang(t *testing.T) {
-	page := string(AdminHTML())
+	// NGOẠI LỆ DUY NHẤT, đúng ngoại lệ đã khai ở scripts/webcheck/run.sh: thẻ <a>
+	// mở t.me là liên kết người dùng BẤM (danh tính Telegram), không phải tài
+	// nguyên trang tự tải. Hai bản của cùng một luật phải cùng một ngoại lệ.
+	page := strings.ReplaceAll(string(AdminHTML()), `<a href="https://t.me/`, "")
 	for _, pattern := range []string{`src="http`, `href="http`, `@import`, `//cdn.`} {
 		if strings.Contains(page, pattern) {
 			t.Errorf("trang tham chiếu tài nguyên ngoài: %q", pattern)
