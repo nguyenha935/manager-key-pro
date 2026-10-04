@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -165,8 +166,8 @@ func TestBiaMoKhongBiDungLai(t *testing.T) {
 	}
 }
 
-// TestBiaMoChiDanhChoHangTuMap: hàng người vận hành tự khai thì xoá hẳn, vì
-// không có gì dựng lại nó.
+// TestBiaMoChiDanhChoHangTuMap: hàng tự khai cho một tên lượt quét không map
+// được thì xoá hẳn, vì không có gì dựng lại nó.
 func TestBiaMoChiDanhChoHangTuMap(t *testing.T) {
 	db := newDB(t)
 	putBase(t, db, "models.dev", "qwen-image", 500_000, 2_000_000)
@@ -178,6 +179,78 @@ func TestBiaMoChiDanhChoHangTuMap(t *testing.T) {
 	}
 	if _, _, found := aliasOf(t, db, "ten-nguoi-khai"); found {
 		t.Fatal("hàng người vận hành tự khai phải xoá hẳn, không để bia mộ")
+	}
+}
+
+// TestSuaHangTuMapRoiBoVanKhongBiDungLai canh lỗi nút Sửa làm lộ ra. Sửa một
+// hàng tự map là nâng nó thành hàng người vận hành, và bản trước xoá hẳn mọi
+// hàng người vận hành khi bỏ, nên lượt đồng bộ kế dựng lại đúng phép map vừa
+// bỏ: người vận hành bấm Bỏ, sáu giờ sau hàng ấy hiện lại.
+func TestSuaHangTuMapRoiBoVanKhongBiDungLai(t *testing.T) {
+	db := newDB(t)
+	putBase(t, db, "models.dev", "qwen-image", 500_000, 2_000_000)
+	putBase(t, db, "models.dev", "qwen-image-lite", 100_000, 400_000)
+	putHostModel(t, db, "qwen-image-3.0-pro")
+	if _, err := SweepAutoAlias(db); err != nil {
+		t.Fatalf("quét lần đầu: %v", err)
+	}
+	if _, origin, _ := aliasOf(t, db, "qwen-image-3.0-pro"); origin != AliasAuto {
+		t.Fatalf("lượt quét chưa tự map qwen-image-3.0-pro (xuất xứ %q)", origin)
+	}
+
+	if err := SetAlias(db, "qwen-image-3.0-pro", "qwen-image-lite", "người vận hành sửa"); err != nil {
+		t.Fatalf("sửa hàng tự map: %v", err)
+	}
+	if _, origin, _ := aliasOf(t, db, "qwen-image-3.0-pro"); origin != AliasAdmin {
+		t.Fatalf("sửa xong xuất xứ = %q, muốn %q", origin, AliasAdmin)
+	}
+	if removed, err := BlockAlias(db, "qwen-image-3.0-pro"); err != nil || !removed {
+		t.Fatalf("bỏ hàng đã sửa: removed=%v err=%v", removed, err)
+	}
+
+	if _, err := SweepAutoAlias(db); err != nil {
+		t.Fatalf("quét lần hai: %v", err)
+	}
+	target, origin, found := aliasOf(t, db, "qwen-image-3.0-pro")
+	if !found || origin != AliasBlocked || target != "" {
+		t.Fatalf("lượt đồng bộ dựng lại hàng vừa bỏ: %q/%q (thấy %v)", target, origin, found)
+	}
+}
+
+// TestBoBiaMoLaKhongThay: bia mộ không còn hiện trên màn hình nên bỏ nó là
+// không thấy, và nó phải nằm nguyên. Xoá nó đi là mở đường cho lượt quét dựng
+// lại đúng hàng người vận hành đã bỏ.
+func TestBoBiaMoLaKhongThay(t *testing.T) {
+	db := newDB(t)
+	putBase(t, db, "models.dev", "qwen-image", 500_000, 2_000_000)
+	putHostModel(t, db, "qwen-image-3.0-pro")
+	if _, err := SweepAutoAlias(db); err != nil {
+		t.Fatalf("quét: %v", err)
+	}
+	if removed, err := BlockAlias(db, "qwen-image-3.0-pro"); err != nil || !removed {
+		t.Fatalf("bỏ hàng tự map: removed=%v err=%v", removed, err)
+	}
+
+	removed, err := BlockAlias(db, "qwen-image-3.0-pro")
+	if err != nil || removed {
+		t.Fatalf("bỏ một bia mộ: removed=%v err=%v, muốn không thấy", removed, err)
+	}
+	if _, origin, found := aliasOf(t, db, "qwen-image-3.0-pro"); !found || origin != AliasBlocked {
+		t.Fatalf("bia mộ bị đổi thành %q (thấy %v)", origin, found)
+	}
+}
+
+// TestTenGoiKhacKhongTroVeModelChuaCoGia: phép tra không lùi về tên gốc khi đích
+// hỏng, nên một tên gọi khác trỏ về model chưa có giá là phục vụ miễn phí trong
+// khi màn hình báo đã lưu.
+func TestTenGoiKhacKhongTroVeModelChuaCoGia(t *testing.T) {
+	db := newDB(t)
+	err := SetAlias(db, "ten-moi", "khong-co-gia", "")
+	if !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("đích chưa có giá: err=%v, muốn ErrInvalidValue", err)
+	}
+	if _, _, found := aliasOf(t, db, "ten-moi"); found {
+		t.Fatal("tên gọi khác trỏ về model chưa có giá vẫn được ghi")
 	}
 }
 

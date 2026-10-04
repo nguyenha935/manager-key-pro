@@ -279,19 +279,21 @@ type aliasRow struct {
 	Alias  string `json:"alias"`
 	Target string `json:"target"`
 	Note   string `json:"note"`
-	// Origin: admin | auto | blocked. Màn hình cần phân biệt một phép map hệ tự
-	// đoán với một quyết định của người vận hành, vì hai thứ đó đáng tin khác
-	// nhau và sửa được theo hai cách khác nhau.
+	// Origin: admin | auto. Màn hình cần phân biệt một phép map hệ tự đoán với
+	// một quyết định của người vận hành, vì hai thứ đó đáng tin khác nhau.
 	Origin string `json:"origin"`
 	// AutoReason là lý do của một hàng tự map, dạng JSON.
 	AutoReason string `json:"auto_reason,omitempty"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
 
+// aliasList KHÔNG trả bia mộ. Bia mộ là trí nhớ của lượt quét, không phải một
+// tên gọi khác: người vận hành bấm Bỏ là muốn hàng ấy biến mất, và bản trước
+// vẫn vẽ nó lại thành một hàng "đã bỏ".
 func aliasList(a *App, c *Ctx) (any, error) {
 	rows, errQuery := a.DB.SQL().Query(
 		`SELECT alias, target, note, origin, auto_reason, updated_at
-		   FROM pricing_alias ORDER BY alias`)
+		   FROM pricing_alias WHERE origin <> ? ORDER BY alias`, pricing.AliasBlocked)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc tên gọi khác: %w", errQuery)
 	}
@@ -329,7 +331,7 @@ func aliasDelete(a *App, c *Ctx) (any, error) {
 		return nil, errAlias
 	}
 	canonical := pricing.Canonical(alias)
-	// Hàng tự map để lại bia mộ chứ không biến mất, nếu không thì lượt quét sau
+	// Hàng lượt quét sẽ dựng lại thì để bia mộ, nếu không thì lượt đồng bộ sau
 	// tính ra đúng phép map vừa bị bỏ và dựng lại nó.
 	removed, errBlock := pricing.BlockAlias(a.DB, canonical)
 	if errBlock != nil {

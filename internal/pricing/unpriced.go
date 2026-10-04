@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -208,6 +209,15 @@ func SetAlias(db *store.DB, alias, target, note string) error {
 	}
 	if a == t {
 		return fmt.Errorf("%w: tên gọi khác không được trỏ về chính nó", ErrInvalidValue)
+	}
+	// Đích phải giải được giá. Phép tra không lùi về tên gốc khi đích hỏng, nên
+	// một tên gọi khác trỏ vào model chưa có giá làm model ấy phục vụ miễn phí,
+	// trong khi màn hình vẫn báo đã lưu.
+	if _, errGiá := Resolve(db, t); errGiá != nil {
+		if errors.Is(errGiá, ErrUnpriced) {
+			return fmt.Errorf("%w: model đích %s chưa có giá, trỏ về đó là phục vụ %s miễn phí", ErrInvalidValue, t, a)
+		}
+		return fmt.Errorf("giải giá model đích %q: %w", t, errGiá)
 	}
 	_, err := db.SQL().Exec(`
 		INSERT INTO pricing_alias (alias, target, note, origin, auto_reason, updated_at)

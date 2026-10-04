@@ -800,6 +800,120 @@ ok('bảng giá của model không nhân hệ số nhà cung cấp hay credentia
 ok('bảng giá hiện nguồn giá công khai', badge.nguon.length > 0, JSON.stringify(badge.nguon));
 console.log('    có nhãn bên thứ ba:', badge.benThuBa);
 
+/* ---------------------------------------------- tên gọi khác: bỏ là mất, sửa được
+ *
+ * Cậu báo 2026-10-04: bỏ một tên gọi khác thì nó không mất mà hiện thành hàng
+ * "đã bỏ", và không hàng nào sửa được dù thiết kế ghi "sửa được và bỏ được".
+ * Bia mộ là trí nhớ của lượt đồng bộ, không phải một tên gọi khác, nên máy chủ
+ * không trả nó nữa. Chốt này hỏi cả API lẫn chữ đã vẽ, rồi đi trọn một vòng
+ * sửa và bỏ bằng nút thật trên bản sao dữ liệu. Đặt cuối phần Bảng giá vì nó
+ * đổi dữ liệu của bản sao. Mỗi bước chỉ chạy khi bước trước mở được hộp, để một
+ * nút thiếu là một dòng SAI chứ không làm cả lượt soi dừng giữa chừng. Đọc
+ * chữ bằng textContent: th viết hoa bằng CSS, innerText trả "MODEL ĐÍCH". */
+const bangTenGoiKhac = () => page.evaluate(async () => {
+  const t = [...document.querySelectorAll('table')].find(x => [...x.querySelectorAll('th')].some(th => th.textContent.trim() === 'Model đích'));
+  const hang = t ? [...t.querySelectorAll('tbody tr')].filter(r => r.querySelector('.mono')) : [];
+  return {
+    api: (await apiGet('/pricing/alias')).alias || [], coBang: !!t,
+    hang: hang.map(r => ({
+      ten: r.children[0].textContent.trim(), dich: r.children[1].textContent.trim(), xuatXu: r.children[2].textContent.trim(),
+      sua: [...r.querySelectorAll('button')].some(x => x.textContent.trim() === 'Sửa'),
+      bo: !!r.querySelector('button[title="Bỏ"]'),
+    })),
+  };
+});
+const bamTrongHang = async (ten, nut) => {
+  const h = await page.evaluateHandle(([a, n]) => {
+    const t = [...document.querySelectorAll('table')].find(x => [...x.querySelectorAll('th')].some(th => th.textContent.trim() === 'Model đích'));
+    const r = t && [...t.querySelectorAll('tbody tr')].find(x => x.children[0] && x.children[0].textContent.trim() === a);
+    return r ? [...r.querySelectorAll('button')].find(x => n === 'Sửa' ? x.textContent.trim() === 'Sửa' : x.title === n) || null : null;
+  }, [ten, nut]);
+  const el = h.asElement();
+  if (!el) return false;
+  await el.click();
+  await page.waitForTimeout(600);
+  return true;
+};
+const hopTenGoiKhac = () => page.evaluate(() => {
+  const e = id => document.getElementById(id);
+  return { mo: !!e('al-target'), ten: e('al-alias')?.value, chiDoc: !!e('al-alias')?.readOnly, dich: e('al-target')?.value,
+           ghiChu: e('al-note')?.value, loiDan: document.querySelector('.overlay .dialog .note')?.textContent || '' };
+});
+const luuHop = async () => {
+  await page.locator('.overlay .dialog button', { hasText: 'Lưu' }).click();
+  await page.waitForTimeout(2000);
+};
+const tg0 = await bangTenGoiKhac();
+ok('bảng tên gọi khác không có hàng đã bỏ, API không trả bia mộ',
+   tg0.coBang && !tg0.api.some(a => a.origin === 'blocked' || !a.target) && !tg0.hang.some(h => /đã bỏ/i.test(h.xuatXu)),
+   JSON.stringify(tg0.hang.map(h => h.ten + ':' + h.xuatXu)));
+ok('mỗi hàng tên gọi khác có nút Sửa và nút Bỏ',
+   tg0.hang.length > 0 && tg0.hang.every(h => h.sua && h.bo), JSON.stringify(tg0.hang.filter(h => !h.sua || !h.bo).map(h => h.ten)));
+const mau = tg0.api.find(a => a.origin === 'auto' && a.target) || tg0.api.find(a => a.target);
+const dichCoGia = mau ? await page.evaluate(async ([a, d]) => {
+  const r = ((await apiGet('/pricing/effective')).rows || [])
+    .find(x => x.model && x.model !== a && x.model !== d && String(x.origin || '').indexOf('base:') === 0);
+  return r ? r.model : '';
+}, [mau.alias, mau.target]) : '';
+if (!mau || !dichCoGia) {
+  ok('bản sao có một tên gọi khác và một model có giá để thử sửa', false, JSON.stringify({ mau, dichCoGia }));
+} else {
+  let hop = (await bamTrongHang(mau.alias, 'Sửa')) ? await hopTenGoiKhac() : { mo: false };
+  ok('hộp Sửa điền sẵn đúng hàng, tên gọi khác chỉ đọc',
+     hop.mo && hop.ten === mau.alias && hop.chiDoc && hop.dich === mau.target, JSON.stringify(hop));
+  ok('hộp Sửa của hàng tự map nói lưu là chuyển thành hàng người vận hành, không đổ lý do tự map vào ô Ghi chú',
+     hop.mo && (mau.origin !== 'auto' || (/người vận hành/i.test(hop.loiDan) && hop.ghiChu === '')), JSON.stringify(hop));
+
+  // Đích chưa có giá: máy chủ từ chối, hộp vẫn mở, hàng không đổi.
+  if (hop.mo) {
+    await page.fill('#al-target', 'khong-co-model-nay-uicheck');
+    // Lời từ chối là một trả lời 400 CỐ Ý, và trình duyệt ghi nó vào console:
+    // bỏ đúng những dòng 400 sinh ra trong lượt lưu này, để phép "không có lỗi
+    // console" ở cuối vẫn bắt mọi lỗi khác.
+    const conTruoc = conLoi.length;
+    await luuHop();
+    for (let i = conLoi.length - 1; i >= conTruoc; i--) if (/status of 400/.test(conLoi[i])) conLoi.splice(i, 1);
+    const tuChoi = await page.evaluate(async a => ({
+      hopMo: !!document.getElementById('al-target'),
+      dich: ((await apiGet('/pricing/alias')).alias || []).find(x => x.alias === a)?.target,
+    }), mau.alias);
+    ok('model đích chưa có giá bị từ chối, hộp vẫn mở, hàng không đổi',
+       tuChoi.hopMo && tuChoi.dich === mau.target, JSON.stringify(tuChoi));
+    // Máy chủ lỡ nhận thì hộp đã đóng: mở lại để phần sau vẫn đo được.
+    if (!tuChoi.hopMo) hop = (await bamTrongHang(mau.alias, 'Sửa')) ? await hopTenGoiKhac() : { mo: false };
+  }
+
+  // Đích mới có giá: lưu xong hàng mang đích mới và thành hàng người vận hành.
+  let tg1 = null;
+  if (hop.mo) {
+    await page.fill('#al-target', dichCoGia);
+    await page.fill('#al-note', 'uicheck sửa');
+    await luuHop();
+    await page.waitForTimeout(800);
+    tg1 = await bangTenGoiKhac();
+  }
+  const a1 = tg1 && tg1.api.find(x => x.alias === mau.alias), h1 = tg1 && tg1.hang.find(x => x.ten === mau.alias);
+  ok('lưu hộp Sửa đổi đích và thành hàng người vận hành, trên API lẫn trên bảng',
+     !!a1 && a1.target === dichCoGia && a1.origin === 'admin' && a1.note === 'uicheck sửa'
+       && !!h1 && h1.dich === dichCoGia && /người vận hành/i.test(h1.xuatXu),
+     JSON.stringify({ a1, h1 }));
+
+  // Bỏ: có hộp xác nhận, bấm Bỏ là hàng biến khỏi API và khỏi bảng.
+  const truoc = (tg1 || tg0).hang.length;
+  const coXacNhan = (await bamTrongHang(mau.alias, 'Bỏ'))
+    && await page.locator('.overlay button.danger', { hasText: 'Bỏ' }).count() === 1;
+  ok('bấm Bỏ mở hộp xác nhận', coXacNhan);
+  if (coXacNhan) {
+    await page.locator('.overlay button.danger', { hasText: 'Bỏ' }).click();
+    await page.waitForTimeout(2500);
+  }
+  const tg2 = await bangTenGoiKhac();
+  ok('bỏ xong tên gọi khác biến khỏi API và khỏi bảng, không còn hàng đã bỏ',
+     !tg2.api.some(x => x.alias === mau.alias) && !tg2.hang.some(x => x.ten === mau.alias)
+       && tg2.hang.length === truoc - 1 && !tg2.hang.some(h => /đã bỏ/i.test(h.xuatXu)),
+     JSON.stringify({ truoc, sau: tg2.hang.length }));
+}
+
 /* KHÔNG canh cột hạn mức ở trang Bảng giá nữa, vì cột ấy đã bỏ.
  *
  * Nó chưa bao giờ được yêu cầu: hạn mức thuộc phần chọn credential của từng
