@@ -91,10 +91,10 @@
   // dongHanMuc vẽ MỘT dòng hạn mức: tên đơn vị, chu kỳ, thanh đo, số đã dùng.
   function dongHanMuc(l, thaoTac) {
     var pct = l.unlimited ? 0 : Number(l.used_percent || 0);
-    var khi = l.period_hours > 0
-      ? (l.reopens_at ? 'Đặt lại ' + fmtShortDate(l.reopens_at)
-        : (l.cycle_end ? 'Hết chu kỳ ' + fmtShortDate(l.cycle_end) : ''))
-      : (l.valid_until > 0 ? 'Hết hạn ' + fmtDay(l.valid_until) : 'Không thời hạn');
+    // Dòng chỉ nói lúc ĐẶT LẠI. Hạn dùng là của cả gói nên nó nằm ở đầu thẻ
+    // (hanDung), không lặp ở từng dòng. Máy chủ bỏ reopens_at khi cửa sổ kế mở
+    // từ hạn dùng trở đi, vì lúc đó không còn lần đặt lại nào.
+    var khi = l.period_hours > 0 && l.reopens_at ? 'Đặt lại ' + fmtShortDate(l.reopens_at) : '';
     return '<div class="qline"><div class="nm"><b>' + esc(l.unit_label)
       + (l.status_label ? ' ' + pill(l.status_label, toneClass(l.status_tone)) : '')
       + '</b><small>' + esc(l.period_label) + (l.blocking ? ' · Đang chặn' : '') + '</small></div>'
@@ -106,6 +106,22 @@
       + '<small>' + khi + '</small></div>'
       + (thaoTac ? '<div class="row-actions">' + thaoTac + '</div>' : '')
       + '</div>';
+  }
+
+  // hanDung là dòng HẠN DÙNG của một gói, ở đầu thẻ. Bản trước không có dòng
+  // này: thẻ chỉ ghi chu kỳ đặt lại ("Hạn mức 1 ngày"), nên không chỗ nào nói
+  // gói dùng tới bao giờ (Cậu báo 2026-10-05). Có giờ phút vì gói vài ngày hết
+  // hạn đúng giờ đã mua, không phải cuối ngày.
+  function hanDung(p) {
+    var vu = Number(p.valid_until || 0);
+    if (!(vu > 0)) return '<p class="goi-han">Không thời hạn</p>';
+    var d = new Date(vu);
+    var moc = fmtDay(vu) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    var con = vu - Date.now();
+    if (con <= 0) return '<p class="goi-han bad">Hết hạn ' + moc + '</p>';
+    var gio = Math.ceil(con / 3600000);
+    return '<p class="goi-han">Hạn dùng đến ' + moc + ' · còn '
+      + (gio >= 24 ? fmtInt(Math.floor(gio / 24)) + ' ngày' : fmtInt(gio) + ' giờ') + '</p>';
   }
 
   // theGoi vẽ MỘT thẻ gói: cột số thứ tự, tên gói, nút của trang, và các dòng.
@@ -131,6 +147,7 @@
       + '<span class="count">' + esc(p.mode_label || '')
       + (p.created_at ? ' · Gắn ' + fmtDay(p.created_at) : '') + '</span></h4>'
       + (nhanVongDoi || o.nutGoi ? '<div class="tools">' + nhanVongDoi + (o.nutGoi || '') + '</div>' : '') + '</div>'
+      + hanDung(p)
       + (p.blocked_by ? '<p class="note warn" style="margin-bottom:8px">Bị chặn ở '
         + esc(p.blocked_by) + (p.reopens_at ? ' · Đặt lại ' + fmtShortDate(p.reopens_at) : '')
         + '</p>' : '')
@@ -170,7 +187,10 @@
       : ips.length ? chipList(ips) : fmtInt(i.ip_count) + ' mục, chỉ chủ key xem được';
     return '<section class="card kinfo"><div class="card-head"><div><h3>Thông tin key</h3>'
       + '<p>Điều khoản người vận hành đặt cho key này.</p></div></div><dl class="kinfo-grid">'
-      + o('Hạn dùng', fmtDay(i.expires_at) + (hetHan ? ' ' + pill('Đã hết hạn', 'bad') : ''))
+      // "Hạn KEY", không phải "Hạn dùng": hạn dùng là của từng gói, ở thẻ gói.
+      // Hai thứ cùng tên là cách key mua qua cổng ghi "không hết hạn" ngay trên
+      // một gói 3 ngày.
+      + o('Hạn key', fmtDay(i.expires_at) + (hetHan ? ' ' + pill('Đã hết hạn', 'bad') : ''))
       + o('Tạo lúc', fmtDay(i.created_at))
       + o('Dùng cuối', i.last_used_at ? fmtAgo(i.last_used_at) : 'Chưa dùng')
       + o('Giới hạn tốc độ', Number(i.rpm) > 0 ? fmtInt(i.rpm) + ' request/phút' : 'Không giới hạn')

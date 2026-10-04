@@ -745,8 +745,10 @@ func attachFor(pkg plans.Package, windows []plans.Window, key keys.Key, userID s
 			WindowHours: window.WindowHours,
 		})
 	}
+	// Hạn dùng của gói áp cho CẢ HAI kiểu tổng. Bản trước chỉ tính cho gói
+	// trọn đời, nên gói "3 ngày, đặt lại mỗi 24 giờ" bán ra là dùng mãi.
 	validUntil := plans.NoDeadline
-	if mode == plans.ModeLifetime && pkg.DurationDays > 0 {
+	if pkg.DurationDays > 0 {
 		validUntil = store.Now() + pkg.DurationDays*24*60*60*1000
 	}
 	return plans.AttachInput{

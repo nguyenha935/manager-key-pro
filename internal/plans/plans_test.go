@@ -241,9 +241,9 @@ func TestMarkStatesRevivesBeforeExpiring(t *testing.T) {
 	if errStatus := SetStatus(db, line.ID, StatusExhausted); errStatus != nil {
 		t.Fatalf("đóng dấu cạn: %v", errStatus)
 	}
-	// Hạn chót lùi về quá khứ. Dòng đang 'exhausted' nên ExtendDeadline không
+	// Hạn chót lùi về quá khứ. Dòng đang 'exhausted' nên SetPlanDeadline không
 	// hồi sinh nó, đúng thứ ta cần để đo thứ tự của MarkStates.
-	if errExtend := ExtendDeadline(db, line.ID, now-hourMillis, "admin"); errExtend != nil {
+	if errExtend := SetPlanDeadline(db, "key_order", group.ID, now-hourMillis, "admin"); errExtend != nil {
 		t.Fatalf("dời hạn chót: %v", errExtend)
 	}
 

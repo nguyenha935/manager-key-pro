@@ -149,6 +149,9 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .kchips{display:flex;flex-wrap:wrap;gap:4px}
 .kchip{padding:2px 7px;border:1px solid var(--line);border-radius:6px;background:var(--ink-soft);font:600 11.5px var(--font-mono);white-space:nowrap}
 .goi-model{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;font-size:12px}
+/* Hạn dùng của gói, ngay dưới tên gói (hanDung trong shared.js). */
+.goi-han{margin:0 0 8px;color:var(--text-secondary);font-size:12px;font-variant-numeric:tabular-nums}
+.goi-han.bad{color:var(--bad);font-weight:650}
 /* Vòng tỷ trọng (shareDonut trong shared.js), học từ Model Router: vòng màu dày
    23, vòng nền 27; cung được trỏ dày 31, nhô ra theo --dx/--dy, phát sáng màu
    của chính nó, các cung khác mờ còn 0,2. Vùng trỏ dày 47 để trỏ không phải

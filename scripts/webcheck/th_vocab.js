@@ -132,6 +132,8 @@ const VOCAB = [
   'Request ID',            // quy tắc 4: mã request, đọc được để tra cứu
   'Đã dùng',               // quy tắc 3: phần đã tiêu của một dòng hạn mức hay một trần
   'Nạp thêm',              // quy tắc 3: ô nhập số nạp thêm ở dialog gia hạn
+  'Hạn dùng',              // quy tắc 2: mốc gói thôi phục vụ; khác 'Thời hạn' là SỐ NGÀY hiệu lực trong danh mục
+  'Số ngày dời',           // quy tắc 1: ô nhập số ngày dời hạn dùng của một gói ở dialog gia hạn
   // 'Hạn mức còn lại' đứng cạnh 'Hạn mức' theo đúng quy tắc 2: hai CÂU HỎI
   // khác nhau thì được khác tên. 'Hạn mức' là phần người vận hành CẤP cho một
   // key và MKP tự đếm. 'Hạn mức còn lại' là phần NHÀ CUNG CẤP còn cho một

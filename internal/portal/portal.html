@@ -665,7 +665,7 @@ async function doCheck(){
     const lichSu = Number(st.first_at||0) > 0
       ? two('Lịch sử '+fmtKhoang(st.first_at, st.last_at), 'Gọi cuối '+timeAgoText(st.last_at))
       : '<span class="muted">Chưa có request nào</span>';
-    out.innerHTML = '<div class="keycard"><div class="nm"><b>'+esc(info.name||'Key không tên')+' '+pill(v.state||info.status, toneClass(v.state_tone), true)+'</b><small>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(info.expires_at))+'</small></div>'
+    out.innerHTML = '<div class="keycard"><div class="nm"><b>'+esc(info.name||'Key không tên')+' '+pill(v.state||info.status, toneClass(v.state_tone), true)+'</b><small>'+esc(info.masked)+' · '+(info.expires_at === -1 ? 'Key không hết hạn' : 'Key hết hạn '+fmtDay(info.expires_at))+'</small></div>'
       + '<div>'+lichSu+'</div>'
       + '<div class="row-actions">'+btn('Kiểm tra lại', 'sm', 'refresh', 'doCheck()')+'</div></div>'
       + bien
@@ -769,7 +769,9 @@ function keyCard(k){
   let goi = '<span class="muted">Chưa gắn gói nào</span>';
   if (d){
     const l = d.l, pct = l && !l.unlimited ? Math.min(100, Number(l.used_percent || 0)) : 0;
-    goi = '<div class="goi-dau"><b>'+esc(d.goi.label || 'Gói không tên')+'</b>'+(k.plan_count > 1 ? '<span class="muted">'+fmtInt(k.plan_count)+' gói</span>' : '')+'</div>'
+    goi = '<div class="goi-dau"><b>'+esc(d.goi.label || 'Gói không tên')+'</b>'
+      + (Number(d.goi.valid_until) > 0 ? '<span class="muted">Hạn dùng đến '+fmtDay(d.goi.valid_until)+'</span>' : '')
+      + (k.plan_count > 1 ? '<span class="muted">'+fmtInt(k.plan_count)+' gói</span>' : '')+'</div>'
       + (l ? '<div class="meter"><i class="'+Shared.meterClass(pct)+'" style="width:'+pct+'%"></i></div>'
         + '<span class="muted">'+esc(l.unit_label)+' '+fmtQuota(l.used_amount, l.unit)+' / '+(l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))
         + (l.unlimited || l.remaining == null ? '' : ' · Còn '+fmtQuota(l.remaining, l.unit))+'</span>' : '');
@@ -784,7 +786,7 @@ function keyCard(k){
   if (Number(i.ip_count) > 0) gh.push(vien(fmtInt(i.ip_count)+' IP được phép'));
   if (Number(i.bound_credentials) > 0) gh.push(vien(fmtInt(i.bound_credentials)+' credential gán cố định'));
   gh.push(vien(k.last_used_at ? 'Dùng cuối '+timeAgoText(k.last_used_at) : 'Chưa dùng'));
-  return '<div class="keyitem"><div class="nm"><b>'+esc(k.name||'Key không tên')+' '+pill(k.state||k.status, toneClass(k.state_tone), true)+'</b><small>'+esc(k.masked)+' · '+(k.expires_at === -1 ? 'Không hết hạn' : 'Hết hạn '+fmtDay(k.expires_at))+'</small></div>'
+  return '<div class="keyitem"><div class="nm"><b>'+esc(k.name||'Key không tên')+' '+pill(k.state||k.status, toneClass(k.state_tone), true)+'</b><small>'+esc(k.masked)+' · '+(k.expires_at === -1 ? 'Key không hết hạn' : 'Key hết hạn '+fmtDay(k.expires_at))+'</small></div>'
     + '<div class="goi">'+goi+'</div>'
     + '<div class="row-actions">'+btn('Chi tiết', 'sm', '', 'go(\'key\',\''+k.id+'\')')+ibtn('copy', 'revealKey(\''+k.id+'\')', 'sm', 'Sao chép key')+'</div>'
     + '<div class="gh">'+gh.join('')+'</div></div>';

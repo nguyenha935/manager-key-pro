@@ -3,6 +3,8 @@ package plans
 import (
 	"database/sql"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -15,9 +17,13 @@ import (
 //	ẩn gói   → ngừng bán, và xám trên key ĐANG GIỮ nó, nhưng grant còn dùng
 //	           được VẪN CHẠY tới khi cạn. Ẩn là ngừng bán, không phải cắt
 //	           ngay thứ khách đã trả tiền.
-//	sửa gói  → tính là GÓI MỚI: gói cũ nghỉ bán, gói mới ra đời trỏ về nó.
-//	           Đây chỉ là đường tắt của "xoá gói cũ, tạo gói mới", nên cùng
-//	           một cơ chế.
+//	sửa gói  → đổi NỘI DUNG (giá, thời hạn, dòng hạn mức, credential, model,
+//	           rate limit, preset key) tính là GÓI MỚI: gói cũ nghỉ bán, gói
+//	           mới ra đời trỏ về nó. Đây chỉ là đường tắt của "xoá gói cũ,
+//	           tạo gói mới", nên cùng một cơ chế. Đổi phần TRƯNG BÀY (tên, mô
+//	           tả, hiện trên trang user, điều kiện bán) thì sửa tại chỗ: bắt
+//	           tạo gói mới chỉ để bật tắt hiển thị là vô lý (Cậu chốt
+//	           2026-10-05).
 //	admin xoá → grant ĐÃ XÁM xoá ngay; grant còn dùng được thì dùng hết mới
 //	           tự xoá; hàng packages mất CUỐI CÙNG.
 //
@@ -104,6 +110,97 @@ func ReplacePackage(db *store.DB, oldID string, p Package,
 		return Package{}, err
 	}
 	return mới, nil
+}
+
+// SameOffer báo hai bản của một gói có CÙNG NỘI DUNG, tức cùng một lời chào
+// hàng: người mua trước và người mua sau nhận đúng một thứ.
+//
+// Nội dung là mọi thứ quyết định người mua nhận gì: giá, thời hạn, rate limit,
+// model cho phép, preset gieo vào key, dòng hạn mức và tập credential kèm trần.
+// Phần trưng bày (tên, mô tả, hiện trên trang user, ba điều kiện bán) KHÔNG
+// nằm trong phép so: đổi chúng không đổi thứ ai đã mua hay sẽ mua.
+//
+// So theo TẬP, không theo thứ tự: màn hình gửi lại các dòng theo thứ tự nó
+// vẽ, và một lần đổi thứ tự không phải một gói khác.
+func SameOffer(old Package, oldWindows []Window, oldCreds []Credential,
+	p Package, windows []Window, creds []Credential) bool {
+	if old.PriceCredit != p.PriceCredit || old.DurationDays != p.DurationDays ||
+		old.RPM != p.RPM || old.LogMode != p.LogMode || old.BindingMode != p.BindingMode ||
+		old.BindingStrategy != p.BindingStrategy || old.OverflowToWallet != p.OverflowToWallet {
+		return false
+	}
+	return slices.Equal(tậpChuỗi(old.AllowedModels), tậpChuỗi(p.AllowedModels)) &&
+		slices.Equal(tậpChuỗi(old.IPAllowlist), tậpChuỗi(p.IPAllowlist)) &&
+		slices.Equal(dấuDòng(oldWindows), dấuDòng(windows)) &&
+		slices.Equal(dấuCredential(oldCreds), dấuCredential(creds))
+}
+
+func tậpChuỗi(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		out = append(out, strings.TrimSpace(s))
+	}
+	slices.Sort(out)
+	return out
+}
+
+func dấuDòng(windows []Window) []string {
+	out := make([]string, 0, len(windows))
+	for _, w := range windows {
+		trần := "vô hạn"
+		if w.TotalAmount != nil {
+			trần = fmt.Sprint(*w.TotalAmount)
+		}
+		out = append(out, fmt.Sprintf("%s|%d|%s", w.Dimension, w.WindowHours, trần))
+	}
+	slices.Sort(out)
+	return out
+}
+
+func dấuCredential(creds []Credential) []string {
+	out := make([]string, 0, len(creds))
+	for _, c := range creds {
+		out = append(out, fmt.Sprintf("%s|%s|%d|%d|%s", strings.TrimSpace(c.AccountRef),
+			c.CapDimension, c.CapAmount, c.CapWindowHours, NormalizeScope(c.CapScope)))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// UpdateListing sửa TẠI CHỖ phần trưng bày của một gói đang bán: tên, mô tả,
+// hiện trên trang user, và ba điều kiện bán. Mã gói giữ nguyên, nên key đã mua
+// không đổi gì, và gói không sinh bản sao nào.
+//
+// Chỉ gói còn đang bán: gói đã nghỉ bán hay đang chờ xoá thì bật hiển thị cho
+// nó là đưa một gói chết trở lại quầy.
+func UpdateListing(db *store.DB, id string, p Package) error {
+	if id == "" {
+		return fmt.Errorf("sửa gói: thiếu mã gói")
+	}
+	if errValid := validatePackage(p); errValid != nil {
+		return errValid
+	}
+	visible := 0
+	if p.Visible {
+		visible = 1
+	}
+	var maxPerUser, stockTotal any
+	if p.MaxPerUser != nil {
+		maxPerUser = *p.MaxPerUser
+	}
+	if p.StockTotal != nil {
+		stockTotal = *p.StockTotal
+	}
+	result, errExec := db.SQL().Exec(`
+		UPDATE packages
+		SET name = ?, description = ?, visible = ?,
+			max_per_user = ?, stock_total = ?, sell_until = ?
+		WHERE id = ? AND retired_at = 0 AND purge_at = 0`,
+		p.Name, p.Description, visible, maxPerUser, stockTotal, p.SellUntil, id)
+	if errExec != nil {
+		return fmt.Errorf("sửa gói %s: %w", id, errExec)
+	}
+	return requireOneRow(result, "sửa gói")
 }
 
 // MarkPurge là lúc admin bấm XOÁ.

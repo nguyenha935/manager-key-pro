@@ -147,9 +147,10 @@ CREATE TABLE IF NOT EXISTS packages (
     stock_total  INTEGER,
     -- Mốc hết hạn bán, 0 là không hạn.
     sell_until   INTEGER NOT NULL DEFAULT 0,
-    -- VÒNG ĐỜI. Đây là HAI cột duy nhất của bảng này được đổi sau khi tạo: mọi
-    -- cột nội dung là bất biến, vì sửa gói tính là tạo gói mới. Nhờ vậy hàng đã
-    -- bán không bao giờ đổi nghĩa, và không cần bảng ảnh chụp nào.
+    -- VÒNG ĐỜI. Cột NỘI DUNG (giá, thời hạn, model, rpm, preset, dòng hạn mức,
+    -- credential) là bất biến: đổi chúng là tạo gói mới. Nhờ vậy hàng đã bán
+    -- không bao giờ đổi nghĩa, và không cần bảng ảnh chụp nào. Phần TRƯNG BÀY
+    -- (tên, mô tả, visible, ba điều kiện bán) sửa tại chỗ, cùng hai cột dưới.
     --   retired_at khác 0: nghỉ bán. Grant còn dùng được vẫn chạy tới khi cạn.
     --   purge_at   khác 0: admin đã xoá. Grant đã xám xoá ngay, grant còn dùng
     --                      được thì cạn mới tự xoá, và hàng này mất sau cùng.
