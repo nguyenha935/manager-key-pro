@@ -2462,6 +2462,8 @@ let _holdDefault = 1.5;
  * số có cả 136 credential đã gỡ. */
 let _cpaGone = 0;
 let _cpaGoneAuths = [];
+/* Tên gọi khác của lần vẽ gần nhất, để hộp Sửa điền sẵn đúng hàng đang thấy. */
+let _aliases = [];
 let _cpaProviders = [];
 function priceTabPick(t){ priceTab = t; navigate('pricing'); }
 const originKind = r => r.admin_set ? 'admin' : r.origin === 'unpriced' ? 'unpriced' : String(r.origin||'').indexOf('admin+base:') === 0 ? 'admin' : String(r.origin||'').indexOf('base:') === 0 ? 'base' : String(r.origin||'').indexOf('alias:') === 0 ? 'alias' : 'other';
@@ -2521,14 +2523,16 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
   /* Hàng tự map và hàng người vận hành tự khai nằm chung một bảng nhưng phải
-   * phân biệt được: bỏ một hàng tự map để lại bia mộ, còn bỏ một hàng tự khai
-   * là xoá hẳn. Hai việc khác nhau sau cùng một cú bấm. */
+   * phân biệt được, vì một cái là phép đoán của hệ, một cái là quyết định của
+   * người. Hàng đã bỏ không có ở đây: máy chủ giữ nó làm trí nhớ cho lượt đồng
+   * bộ nhưng không trả về, nên bỏ là biến mất. */
+  _aliases = aliases;
   const aliasRows = aliases.map(a => tr([
     td('<span class="mono">'+esc(a.alias)+'</span>'),
     td('<span class="mono">'+esc(a.target)+'</span>'),
-    td(a.origin === 'auto' ? pill('tự map', 'info') : a.origin === 'blocked' ? pill('đã bỏ', '') : pill('người vận hành', 'ink')),
+    td(a.origin === 'auto' ? pill('tự map', 'info') : pill('người vận hành', 'ink')),
     td(esc(a.note||''), 'muted'),
-    td(a.origin === 'blocked' ? '' : ibtn('trash', 'delAlias(\''+esc(a.alias)+'\')', 'sm', 'Bỏ'), 'r'),
+    td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editAlias(\''+esc(a.alias)+'\')')+ibtn('trash', 'delAlias(\''+esc(a.alias)+'\')', 'sm', 'Bỏ')+'</div>', 'r'),
   ]));
   const freeRows = (unpriced||[]).map(u => tr([
     td('<span class="mono">'+esc(u.model)+'</span>'),
@@ -2551,8 +2555,8 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     + table(['Model', {c:'r', l:'Vào'}, {c:'r', l:'Ra'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Hold'}, 'Nguồn giá', {c:'r', l:'', w:'120px'}], priceRows, 'Không có model nào khớp')
     + '<p class="note">Đây là giá của MODEL, chưa nhân hệ số nào: một model đi qua nhiều credential, và hệ số nhà cung cấp, credential, key chỉ nhân vào lượt đi qua đúng đối tượng mang nó. Ô cache in nghiêng là ô nguồn thắng KHÔNG nêu giá: hệ mượn của nguồn khác, hoặc suy từ giá token vào theo tỷ lệ đo được: đọc 0,125 lần. Ghi đệm mặc định <b>0</b> vì phần lớn nhà cung cấp không thu khoản này, chỉ họ Anthropic mới suy 1,25 lần. Giá token suy luận luôn lấy bằng giá token ra vì không nguồn nào niêm yết riêng.</p>'
     + '<div class="pagination"><span>'+fmtInt(rows.length)+' model · '+fmtInt(eff.unpriced_count)+' chưa có giá</span></div>'
-    + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'addAlias()'))
-    + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'50px'}], aliasRows, 'Chưa có tên gọi khác nào')
+    + sectionHead('Tên gọi khác', fmtInt(aliases.length), 'Trỏ một tên model về model đã có giá. Hàng tự map do lượt đồng bộ sinh ra, sửa được và bỏ được.', btn('Thêm tên gọi khác', 'sm', 'plus', 'editAlias(\'\')'))
+    + table(['Tên gọi khác', 'Model đích', 'Xuất xứ', 'Ghi chú', {c:'r', l:'', w:'120px'}], aliasRows, 'Chưa có tên gọi khác nào')
     + sectionHead('Đang phục vụ miễn phí', fmtInt((unpriced||[]).length), 'Không nguồn nào niêm yết giá và không map được về model nào, nên vẫn phục vụ chứ không chặn. Gồm cả model host đang phục vụ mà chưa ai gọi tới.', '', 'warn')
     + table(['Model', 'Trạng thái', {c:'r', l:'Request miễn phí'}, {c:'r', l:'Token miễn phí'}, {c:'r', l:'Lần gặp cuối'}, {c:'r', l:'', w:'110px'}], freeRows, 'Không model nào đang phục vụ miễn phí');
 }
@@ -2677,14 +2681,29 @@ async function savePrice(){
 function delPrice(model){
   confirmDialog('Bỏ giá admin', 'Model '+esc(model)+' quay về giá nguồn đồng bộ hoặc bị chặn nếu không nguồn nào có.', 'Bỏ giá', async () => { try { await apiDelete('/pricing?model='+encodeURIComponent(model)); ok('Đã bỏ giá admin'); navigate('pricing'); } catch(e){ fail(e); } }, true);
 }
-function addAlias(){
-  showDialog({ head:'Thêm tên gọi khác', width: 520, body: '<div class="field-grid"><div class="f6">'+ctl('Tên gọi khác', inp('al-alias', '', 'combo/fast-code'))+'</div><div class="f6">'+ctl('Model đích', inp('al-target', '', 'claude-sonnet-5'))+'</div><div class="f12">'+ctl('Ghi chú', inp('al-note', ''))+'</div></div>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveAlias()') });
+/* Một hộp cho cả thêm lẫn sửa. Khi sửa, tên gọi khác đứng yên: nó là khoá của
+ * hàng, và với hàng tự map nó chính là tên model host đang phục vụ. Muốn đổi
+ * tên thì bỏ hàng cũ rồi thêm hàng mới.
+ *
+ * Ghi chú của hàng tự map là lý do lượt đồng bộ chọn đích, không phải lời của
+ * người vận hành, nên nó hiện thành chữ ở đầu hộp chứ không đổ vào ô Ghi chú:
+ * đổi đích rồi lưu với lý do cũ là ghi một câu sai vào hàng của mình. */
+function editAlias(alias){
+  const a = alias ? _aliases.find(x => x.alias === alias) : null;
+  if (alias && !a) return fail(new Error('Không còn tên gọi khác '+alias+'. Tải lại trang Bảng giá.'));
+  const tuMap = !!a && a.origin === 'auto';
+  showDialog({ head: a ? 'Sửa tên gọi khác' : 'Thêm tên gọi khác', width: 520,
+    body: (tuMap ? '<p class="note">Lượt đồng bộ tự map hàng này'+(a.note ? ' ('+esc(a.note)+')' : '')+'. Lưu là chuyển thành hàng người vận hành: lượt đồng bộ không tự đổi đích hay tự bỏ nó nữa.</p>' : '')
+      + '<div class="field-grid"><div class="f6">'+ctl('Tên gọi khác', inp('al-alias', a ? a.alias : '', 'combo/fast-code', 'text', a ? 'readonly' : ''))+'</div><div class="f6">'+ctl('Model đích', inp('al-target', a ? a.target : '', 'claude-sonnet-5'))+'</div><div class="f12">'+ctl('Ghi chú', inp('al-note', a && !tuMap ? a.note : ''))+'<span class="help">Model đích phải đang có giá. Trỏ về model chưa có giá là phục vụ tên này miễn phí, nên máy chủ từ chối.</span></div></div>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveAlias('+(a ? 'true' : 'false')+')') });
 }
-async function saveAlias(){
-  try { await apiPost('/pricing/alias', {alias: val('al-alias').trim(), target: val('al-target').trim(), note: val('al-note').trim()}); closeDialog(); ok('Đã thêm tên gọi khác'); navigate('pricing'); } catch(e){ fail(e); }
+async function saveAlias(sua){
+  try { await apiPost('/pricing/alias', {alias: val('al-alias').trim(), target: val('al-target').trim(), note: val('al-note').trim()}); closeDialog(); ok(sua ? 'Đã lưu tên gọi khác' : 'Đã thêm tên gọi khác'); navigate('pricing'); } catch(e){ fail(e); }
 }
-async function delAlias(alias){ try { await apiDelete('/pricing/alias?alias='+encodeURIComponent(alias)); ok('Đã bỏ tên gọi khác'); navigate('pricing'); } catch(e){ fail(e); } }
+function delAlias(alias){
+  const a = _aliases.find(x => x.alias === alias);
+  confirmDialog('Bỏ tên gọi khác', '<b class="mono">'+esc(alias)+'</b>'+(a && a.target ? ' thôi trỏ về <b class="mono">'+esc(a.target)+'</b>' : '')+' và biến khỏi bảng. Lượt đồng bộ không tự map lại tên này; muốn trỏ lại thì thêm tay. Nếu model chưa có giá riêng, nó được phục vụ miễn phí và hiện ở bảng Đang phục vụ miễn phí.', 'Bỏ', async () => { try { await apiDelete('/pricing/alias?alias='+encodeURIComponent(alias)); ok('Đã bỏ tên gọi khác'); navigate('pricing'); } catch(e){ fail(e); } }, true);
+}
 async function syncPricing(){
   try {
     const r = await apiPost('/pricing/sync');

@@ -240,14 +240,21 @@ func writeAutoAlias(db *store.DB, match AutoMatch) (bool, error) {
 	return affected > 0, nil
 }
 
-// BlockAlias bỏ một hàng tên gọi khác.
+// BlockAlias bỏ một hàng tên gọi khác, và hàng đã bỏ thì không quay lại.
 //
-// Hàng tự map để lại BIA MỘ thay vì biến mất: lượt quét sau chạy trên cùng dữ
-// liệu sẽ tính ra đúng phép map vừa bị bỏ, và dựng lại nó là làm quyết định của
-// người vận hành thành vô nghĩa. Hàng người vận hành tự khai thì xoá hẳn, vì
-// không có gì dựng lại nó.
+// Để lại BIA MỘ khi lượt quét sẽ dựng lại đúng tên ấy: lượt quét sau chạy trên
+// cùng dữ liệu tính ra đúng phép map vừa bị bỏ, và dựng lại nó là làm quyết định
+// của người vận hành thành vô nghĩa.
 //
-// Trả về false khi không có hàng nào mang tên ấy.
+// Câu hỏi là "lượt quét có dựng lại không", không phải "hàng này xuất xứ gì".
+// Bản trước chỉ nhìn xuất xứ hiện tại, nên một hàng tự map người vận hành đã
+// sửa (sửa là nâng xuất xứ thành admin) bị xoá hẳn khi bỏ, và lượt đồng bộ kế
+// dựng lại đúng phép map vừa bỏ. Hàng tự khai cho một tên lượt quét không map
+// được thì vẫn xoá hẳn: bia mộ ở đó không chặn được gì hôm nay, chỉ chặn phép
+// tự map về sau.
+//
+// Trả về false khi không có hàng nào mang tên ấy. Bia mộ cũng tính là không có:
+// màn hình không liệt kê nó, và xoá nó đi là mở đường cho lượt quét dựng lại.
 func BlockAlias(db *store.DB, alias string) (bool, error) {
 	canonical := Canonical(alias)
 	if canonical == "" {
@@ -262,12 +269,21 @@ func BlockAlias(db *store.DB, alias string) (bool, error) {
 	if errRow != nil {
 		return false, fmt.Errorf("đọc tên gọi khác %q: %w", canonical, errRow)
 	}
+	if origin == AliasBlocked {
+		return false, nil
+	}
 	if origin != AliasAuto {
-		if _, errDel := db.SQL().Exec(
-			`DELETE FROM pricing_alias WHERE alias = ?`, canonical); errDel != nil {
-			return false, fmt.Errorf("xoá tên gọi khác %q: %w", canonical, errDel)
+		again, errAgain := sweepWouldMap(db, canonical)
+		if errAgain != nil {
+			return false, errAgain
 		}
-		return true, nil
+		if !again {
+			if _, errDel := db.SQL().Exec(
+				`DELETE FROM pricing_alias WHERE alias = ?`, canonical); errDel != nil {
+				return false, fmt.Errorf("xoá tên gọi khác %q: %w", canonical, errDel)
+			}
+			return true, nil
+		}
 	}
 	if _, errExec := db.SQL().Exec(`
 		UPDATE pricing_alias
@@ -277,4 +293,20 @@ func BlockAlias(db *store.DB, alias string) (bool, error) {
 		return false, fmt.Errorf("dựng bia mộ cho %q: %w", canonical, errExec)
 	}
 	return true, nil
+}
+
+// sweepWouldMap trả lời câu lượt quét sẽ hỏi khi tên này không còn hàng nào:
+// nó chưa có giá riêng, và có một ứng viên đủ an toàn. Hỏi bằng chính
+// AutoMatchIn của lượt quét chứ không tự suy lại luật khớp, để hai nơi không
+// bao giờ trả lời khác nhau.
+func sweepWouldMap(db *store.DB, name string) (bool, error) {
+	if resolvesWithoutAlias(db, name) {
+		return false, nil
+	}
+	pool, errPool := LoadPool(db)
+	if errPool != nil {
+		return false, errPool
+	}
+	_, ok := AutoMatchIn(db, pool, name)
+	return ok, nil
 }

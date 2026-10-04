@@ -247,9 +247,51 @@ func TestTenGoiKhacSaiTra400(t *testing.T) {
 	for _, thân := range []string{
 		`{"alias":"mo-hinh","target":"mo-hinh"}`,
 		`{"alias":"","target":"mo-hinh"}`,
+		`{"alias":"mo-hinh-a","target":"khong-co-gia"}`,
 	} {
 		if status, body := call(t, app, "POST", "/pricing/alias", []byte(thân)); status != http.StatusBadRequest {
 			t.Errorf("%s: trả %d (%s), muốn 400", thân, status, body)
 		}
+	}
+}
+
+// TestDanhSachTenGoiKhacKhongHienBiaMo: người vận hành bấm Bỏ là muốn hàng ấy
+// biến mất. Bản trước trả cả bia mộ, và màn hình vẽ lại nó thành hàng "đã bỏ".
+func TestDanhSachTenGoiKhacKhongHienBiaMo(t *testing.T) {
+	app := newTestApp(t)
+	now := store.Now()
+	for _, h := range [][3]string{
+		{"ten-tu-map", "model-dich", pricing.AliasAuto},
+		{"ten-da-bo", "", pricing.AliasBlocked},
+	} {
+		if _, err := app.DB.SQL().Exec(
+			`INSERT INTO pricing_alias (alias, target, note, origin, updated_at) VALUES (?,?,'',?,?)`,
+			h[0], h[1], h[2], now); err != nil {
+			t.Fatalf("gieo tên gọi khác %s: %v", h[0], err)
+		}
+	}
+
+	status, body := call(t, app, "GET", "/pricing/alias", nil)
+	if status != http.StatusOK {
+		t.Fatalf("liệt kê trả %d (%s)", status, body)
+	}
+	var out struct {
+		Alias []aliasRow `json:"alias"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("đọc danh sách: %v", err)
+	}
+	if len(out.Alias) != 1 || out.Alias[0].Alias != "ten-tu-map" {
+		t.Fatalf("danh sách = %+v, muốn đúng một hàng ten-tu-map", out.Alias)
+	}
+
+	// Bia mộ không hiện thì bỏ nó là không thấy, và nó phải nằm nguyên.
+	if status, body := call(t, app, "DELETE", "/pricing/alias?alias=ten-da-bo", nil); status != http.StatusNotFound {
+		t.Fatalf("bỏ bia mộ trả %d (%s), muốn 404", status, body)
+	}
+	var origin string
+	if err := app.DB.SQL().QueryRow(
+		`SELECT origin FROM pricing_alias WHERE alias = 'ten-da-bo'`).Scan(&origin); err != nil || origin != pricing.AliasBlocked {
+		t.Fatalf("bia mộ sau lệnh bỏ: origin=%q err=%v", origin, err)
 	}
 }
