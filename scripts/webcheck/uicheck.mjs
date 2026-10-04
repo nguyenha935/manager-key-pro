@@ -867,7 +867,12 @@ if (!mau || !dichCoGia) {
   // Đích chưa có giá: máy chủ từ chối, hộp vẫn mở, hàng không đổi.
   if (hop.mo) {
     await page.fill('#al-target', 'khong-co-model-nay-uicheck');
+    // Lời từ chối là một trả lời 400 CỐ Ý, và trình duyệt ghi nó vào console:
+    // bỏ đúng những dòng 400 sinh ra trong lượt lưu này, để phép "không có lỗi
+    // console" ở cuối vẫn bắt mọi lỗi khác.
+    const conTruoc = conLoi.length;
     await luuHop();
+    for (let i = conLoi.length - 1; i >= conTruoc; i--) if (/status of 400/.test(conLoi[i])) conLoi.splice(i, 1);
     const tuChoi = await page.evaluate(async a => ({
       hopMo: !!document.getElementById('al-target'),
       dich: ((await apiGet('/pricing/alias')).alias || []).find(x => x.alias === a)?.target,
