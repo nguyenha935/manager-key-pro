@@ -113,6 +113,24 @@ const thủPhạmTràn = (pg) => pg.evaluate(() => {
   return ra.slice(0, 8);
 });
 
+/* ghiChuDinh đo mọi .note đang hiện: khoảng cách tới khối hiện ngay trên và
+ * ngay dưới nó trong cùng cha. Dưới 6px là dính liền, như ghi chú dưới bảng giá
+ * Cậu chụp 2026-10-04. Trả kèm số ghi chú đã đo để phép kiểm không xanh rỗng. */
+const ghiChuDinh = (pg) => pg.evaluate(() => {
+  const hien = e => e && e.offsetParent !== null && e.getBoundingClientRect().height > 0;
+  const ke = (e, buoc) => { let x = e[buoc]; while (x && !hien(x)) x = x[buoc]; return x; };
+  const notes = [...document.querySelectorAll('.note')].filter(hien);
+  const dinh = [];
+  for (const n of notes) {
+    const r = n.getBoundingClientRect(), p = ke(n, 'previousElementSibling'), s = ke(n, 'nextElementSibling');
+    const tren = p && p.getBoundingClientRect().bottom <= r.top + 1 ? r.top - p.getBoundingClientRect().bottom : null;
+    const duoi = s && s.getBoundingClientRect().top >= r.bottom - 1 ? s.getBoundingClientRect().top - r.bottom : null;
+    if ((tren !== null && tren < 6) || (duoi !== null && duoi < 6))
+      dinh.push({ chu: n.textContent.trim().slice(0, 40), tren: tren === null ? null : Math.round(tren), duoi: duoi === null ? null : Math.round(duoi) });
+  }
+  return { so: notes.length, dinh };
+});
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -794,6 +812,8 @@ const giaGoc = await page.evaluate(async () => {
     ôGốc: [...document.querySelectorAll('table td .muted')].filter(e => /^gốc .*×$/.test(e.innerText.trim())).length,
   };
 });
+const ghiChuGia = await ghiChuDinh(page);
+ok('ghi chú dưới bảng giá không dính bảng', ghiChuGia.so > 0 && ghiChuGia.dinh.length === 0, JSON.stringify(ghiChuGia));
 ok('bảng giá của model không nhân hệ số nhà cung cấp hay credential',
    giaGoc.hàngMangHệSố === 0 && giaGoc.ôGốc === 0, JSON.stringify(giaGoc));
 
@@ -2137,6 +2157,22 @@ if (!KEY_THU) {
      hep.rongThanhDo > 150, hep.rongThanhDo + 'px');
   await p2.screenshot({ path: `${OUT}/08-kiem-tra-key.png`, fullPage: true });
   await p2.setViewportSize({ width: 1280, height: 900 });
+
+  /* Dải báo (key hết hạn, chưa gắn gói, hết chỗ) đứng ngay dưới thẻ key. Key thử
+   * có gói nên trạng thái ấy không tự hiện: chèn đúng dải doCheck dựng vào đúng
+   * chỗ ấy, đo, rồi gỡ. */
+  const daiBao = await p2.evaluate(() => {
+    const the = document.querySelector('#check-out .keycard');
+    if (!the) return null;
+    const d = document.createElement('div');
+    d.className = 'note warn';
+    d.textContent = 'Key chưa gắn gói nào.';
+    the.after(d);
+    const gap = Math.round(d.getBoundingClientRect().top - the.getBoundingClientRect().bottom);
+    d.remove();
+    return gap;
+  });
+  ok('dải báo ngay dưới thẻ key không dính thẻ', daiBao !== null && daiBao >= 8, '(đo ' + daiBao + 'px)');
 
   /* THẺ THÔNG TIN KEY trên trang kiểm tra key: Cậu báo trang này thiếu model
    * được phép và các giới hạn của key. Khách chưa đăng nhập thì không có lời
