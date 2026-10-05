@@ -403,8 +403,12 @@ func TestReferralConfigUsesSharedKeys(t *testing.T) {
 }
 
 // TestKeysRenewMovesRealQuota canh đường gia hạn: nó phải dời hạn của key, dời
-// hạn chót của gói, và nạp vào ĐÚNG dòng hạn mức mà cổng chặn đọc — chứ không
-// phải vào một cột không ai đọc, như bản trước.
+// hạn dùng của gói được chỉ đích danh, và nạp vào ĐÚNG dòng hạn mức mà cổng chặn
+// đọc — chứ không phải vào một cột không ai đọc, như bản trước.
+//
+// Hạn key và hạn gói là HAI con số (Cậu chốt 2026-10-05): bản trước đặt hạn gói
+// trọn đời bằng đúng hạn key, và test này từng ghim đúng điều đó. Nay hai con
+// số được dời bằng hai số ngày khác nhau để thấy chúng không dính nhau.
 func TestKeysRenewMovesRealQuota(t *testing.T) {
 	app := newTestApp(t)
 	seedRequest(t, app.DB)
@@ -424,7 +428,8 @@ func TestKeysRenewMovesRealQuota(t *testing.T) {
 	}
 
 	status, body := call(t, app, "POST", "/keys/renew",
-		[]byte(`{"key_id":"k1","extend_days":30,"replenish":[{"id":"kp1","amount":500}]}`))
+		[]byte(`{"key_id":"k1","extend_days":30,"replenish":[{"id":"kp1","amount":500}],
+			"extend_plans":[{"group_id":"grp1","days":7}]}`))
 	if status != http.StatusOK {
 		t.Fatalf("POST /keys/renew trả %d: %s", status, body)
 	}
@@ -456,8 +461,9 @@ func TestKeysRenewMovesRealQuota(t *testing.T) {
 	if total != 1500 || used != 1000 {
 		t.Errorf("hạn mức sau gia hạn = %d/%d, mong 1500/1000", used, total)
 	}
-	if validUntil != expires {
-		t.Errorf("hạn chót gói = %d, mong theo hạn key %d", validUntil, expires)
+	// Gói đã quá hạn nên 7 ngày cộng từ lúc gia hạn, không cộng vào mốc đã qua.
+	if validUntil < now+7*dayMs || validUntil > store.Now()+7*dayMs {
+		t.Errorf("hạn dùng gói = %d, mong khoảng bây giờ + 7 ngày (%d)", validUntil, now+7*dayMs)
 	}
 	if lineStatus != "active" {
 		t.Errorf("trạng thái dòng = %q, mong active sau khi nạp thêm", lineStatus)
@@ -472,6 +478,39 @@ func TestKeysRenewMovesRealQuota(t *testing.T) {
 	}
 	if ledger < 2 {
 		t.Errorf("sổ hạn mức có %d dòng, mong ít nhất 2 (dời hạn chót và nạp thêm)", ledger)
+	}
+
+	// Dời riêng hạn key thì hạn gói đứng yên.
+	if status, body = call(t, app, "POST", "/keys/renew",
+		[]byte(`{"key_id":"k1","extend_days":10}`)); status != http.StatusOK {
+		t.Fatalf("dời riêng hạn key trả %d: %s", status, body)
+	}
+	var validAfter int64
+	if errRow := app.DB.SQL().QueryRow(
+		`SELECT valid_until FROM key_packages WHERE id = 'kp1'`).Scan(&validAfter); errRow != nil {
+		t.Fatalf("đọc lại hạn dùng gói: %v", errRow)
+	}
+	if validAfter != validUntil {
+		t.Errorf("dời hạn key mà hạn gói đổi %d -> %d", validUntil, validAfter)
+	}
+
+	// Ba lời dời hạn gói vô nghĩa bị từ chối trước khi ghi gì.
+	if _, errExec := app.DB.SQL().Exec(`
+		INSERT INTO key_packages (id, key_id, user_id, group_id, group_priority, quota_mode,
+			dimension, total_amount, used_amount, window_hours, cycle_start, cycle_end,
+			valid_until, status, created_at, updated_at)
+		VALUES ('kp2','k1','u1','grp2',200,'rolling','request',10,0,24,?,?,-1,'active',?,?)`,
+		now, now+24*3600*1000, now, now); errExec != nil {
+		t.Fatalf("gắn gói không hạn: %v", errExec)
+	}
+	for _, sai := range []string{
+		`{"key_id":"k1","extend_plans":[{"group_id":"grp2","days":3}]}`,
+		`{"key_id":"k1","extend_plans":[{"group_id":"grp-lạ","days":3}]}`,
+		`{"key_id":"k1","extend_plans":[{"group_id":"grp1","days":0}]}`,
+	} {
+		if status, _ = call(t, app, "POST", "/keys/renew", []byte(sai)); status != http.StatusBadRequest {
+			t.Errorf("%s trả %d, mong 400", sai, status)
+		}
 	}
 
 	// Dòng của key khác không được chạm tới qua một id gõ nhầm.

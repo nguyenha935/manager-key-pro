@@ -44,6 +44,9 @@ const (
 	PlanExhausted = StateQuotaExhausted
 	PlanWaiting   = StateWaitingRenewal
 	PlanDisabled  = "Đã tắt"
+	// PlanExpired: gói đã qua hạn dùng. Bản trước gọi nó "Hết hạn mức", tức
+	// bảo người đọc nạp thêm cho một gói mà nạp thêm không cứu được.
+	PlanExpired = StateExpired
 
 	// Một dòng có trần đúng bằng 0 thì không bao giờ đi qua được; nói "hết hạn
 	// mức" sẽ khiến người đọc ngồi chờ một lần nạp thêm không giúp được gì.
@@ -103,6 +106,9 @@ type PlanView struct {
 	ReopensAt int64      `json:"reopens_at,omitempty"`
 	Lines     []LineView `json:"lines"`
 	CreatedAt int64      `json:"created_at,omitempty"`
+	// ValidUntil là HẠN DÙNG của gói, vắng mặt khi gói không có hạn. Nó nằm ở
+	// mức gói chứ không ở từng dòng, vì hết hạn là cả gói thôi phục vụ.
+	ValidUntil int64 `json:"valid_until,omitempty"`
 
 	// Retired: gói của dòng này đã NGỪNG BÁN. Nó KHÔNG có nghĩa dòng hết dùng
 	// được — đó là điểm dễ hiểu sai nhất của cả vòng đời: ngừng bán là ngừng
@@ -173,12 +179,16 @@ func Tone(label string) string {
 }
 
 // ModeLabel gọi tên một trong hai kiểu tổng.
+//
+// KHÔNG còn "Trọn đời": gói trọn đời vẫn có hạn dùng, nên chữ ấy đọc ra như
+// gói dùng mãi, đúng chỗ người đọc nhầm (2026-10-05). Kiểu tổng chỉ nói hạn
+// mức có đặt lại hay không.
 func ModeLabel(mode string) string {
 	switch mode {
 	case ModeRolling:
-		return "Hồi theo thời gian"
+		return "Đặt lại theo chu kỳ"
 	case ModeLifetime:
-		return "Trọn đời"
+		return "Hạn mức một lần"
 	default:
 		return mode
 	}
@@ -209,17 +219,30 @@ func UnitLabel(dimension string) string {
 // một mình dưới tên dòng nên không ai đọc ra nghĩa: một giờ cái gì. Cách nói
 // của các nhà cung cấp là "5-hour limit" và "Weekly limit", tức con số luôn đi
 // kèm chữ chỉ nó là một hạn mức.
+//
+// Và nói rõ đó là NHỊP ĐẶT LẠI: "Hạn mức 1 ngày" đứng một mình đọc ra như gói
+// dùng được một ngày, trong khi thẻ gói không có chỗ nào ghi hạn dùng (Cậu báo
+// 2026-10-05). "Mỗi" là chữ tách hai nghĩa đó.
 func PeriodLabel(hours int64) string {
 	switch {
 	case hours <= 0:
-		return "Hạn mức trọn đời"
+		return "Hạn mức cả gói"
 	case hours%(24*30) == 0:
-		return fmt.Sprintf("Hạn mức %d tháng", hours/(24*30))
+		return "Hạn mức mỗi " + soLan(hours/(24*30), "tháng")
 	case hours%24 == 0:
-		return fmt.Sprintf("Hạn mức %d ngày", hours/24)
+		return "Hạn mức mỗi " + soLan(hours/24, "ngày")
 	default:
-		return fmt.Sprintf("Hạn mức %d giờ", hours)
+		return "Hạn mức mỗi " + soLan(hours, "giờ")
 	}
+}
+
+// soLan viết "ngày" cho 1 và "3 ngày" cho số lớn hơn: "mỗi 1 ngày" là cách nói
+// không ai dùng.
+func soLan(n int64, donVi string) string {
+	if n == 1 {
+		return donVi
+	}
+	return fmt.Sprintf("%d %s", n, donVi)
 }
 
 // toLineView suy các trường hiển thị của một dòng. Phần trăm đã dùng tính ở
@@ -257,8 +280,8 @@ func toLineView(line KeyPackage, now int64) LineView {
 		// Trần 0 là quy ước chặn hẳn, và nó đọc ra như một thanh đã đầy.
 		view.UsedPercent = 100
 	}
-	if line.ReopensAt() > 0 {
-		view.ReopensAt = line.ReopensAt()
+	if reopens := line.ReopensAt(now); reopens > 0 {
+		view.ReopensAt = reopens
 	}
 	return view
 }
@@ -279,6 +302,9 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			Mode: group.QuotaMode, ModeLabel: ModeLabel(group.QuotaMode),
 			Priority: group.Priority, Position: i + 1,
 			Lines: make([]LineView, 0, len(group.Members)),
+		}
+		if deadline := group.Deadline(); deadline > 0 {
+			plan.ValidUntil = deadline
 		}
 		if len(group.Members) > 0 {
 			plan.CreatedAt = group.CreatedAt()
@@ -325,6 +351,11 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			servingFound = true
 		case blocked == nil:
 			plan.State = PlanStandby
+		case group.ExpiredAt(now):
+			// Hết hạn đứng trên mọi lý do khác: nạp thêm hay chờ chu kỳ kế đều
+			// không cứu được, nên không dòng nào mang dấu "đang chặn" và không có
+			// mốc "đặt lại" nào để hứa.
+			plan.State = PlanExpired
 		default:
 			plan.State = PlanExhausted
 			for at := range plan.Lines {
@@ -354,8 +385,8 @@ func PlansAt(groups []Group, now int64) []PlanView {
 			if blocked.QuotaMode == ModeRolling && blocked.WindowHours <= 0 {
 				plan.State = StateInvalidAssignment
 			}
-			if blocked.ReopensAt() > 0 {
-				plan.ReopensAt = blocked.ReopensAt()
+			if reopens := blocked.ReopensAt(now); reopens > 0 {
+				plan.ReopensAt = reopens
 			}
 		}
 		plan.Tone = Tone(plan.State)
@@ -387,6 +418,7 @@ func KeyState(key KeyFacts, plans []PlanView, now int64) string {
 	}
 	waiting := false
 	invalid := false
+	allExpired := true
 	for _, plan := range plans {
 		switch plan.State {
 		case PlanServing, PlanStandby:
@@ -396,6 +428,14 @@ func KeyState(key KeyFacts, plans []PlanView, now int64) string {
 		case StateInvalidAssignment:
 			invalid = true
 		}
+		if plan.State != PlanExpired {
+			allExpired = false
+		}
+	}
+	// Mọi gói đều quá hạn dùng: "Hết hạn mức" sẽ bảo người đọc nạp thêm, mà nạp
+	// thêm không mở lại được gói đã hết hạn.
+	if allExpired {
+		return StateExpired
 	}
 	// "Chờ gia hạn" đứng trên "gán sai": nếu trên key có thứ sẽ tự quay lại thì
 	// đó là điều chủ key cần biết trước.

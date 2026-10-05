@@ -127,16 +127,17 @@ func keyPlansRemove(a *App, c *Ctx) (any, error) {
 	return map[string]any{"key_id": keyID, "group_id": groupID, "removed": true}, nil
 }
 
-// keyPlansUpdate gom bốn việc admin làm với một dòng hạn mức. Chúng đi chung
-// một tuyến vì chúng cùng sửa một dòng, và tách bốn tuyến sẽ là bốn chỗ phải
+// keyPlansUpdate gom ba việc admin làm với một dòng hạn mức. Chúng đi chung
+// một tuyến vì chúng cùng sửa một dòng, và tách ba tuyến sẽ là ba chỗ phải
 // giữ đồng bộ với nhau.
+//
+// Dời hạn KHÔNG còn ở đây: hạn dùng là của cả gói, xem keyPlansDeadline.
 func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 	var in struct {
-		ID         string `json:"id"`
-		Action     string `json:"action"`
-		Amount     int64  `json:"amount"`
-		ValidUntil int64  `json:"valid_until"`
-		Status     string `json:"status"`
+		ID     string `json:"id"`
+		Action string `json:"action"`
+		Amount int64  `json:"amount"`
+		Status string `json:"status"`
 	}
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
@@ -150,8 +151,6 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 		errAction = plans.Replenish(a.DB, in.ID, in.Amount, "management")
 	case "reset":
 		errAction = plans.Reset(a.DB, in.ID, "management")
-	case "extend":
-		errAction = plans.ExtendDeadline(a.DB, in.ID, in.ValidUntil, "management")
 	case "status":
 		errAction = plans.SetStatus(a.DB, in.ID, in.Status)
 	default:
@@ -165,6 +164,30 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 		return nil, errRead
 	}
 	return map[string]any{"line": line}, nil
+}
+
+// keyPlansDeadline đặt hạn dùng cho TRỌN một gói trên key, cả gói trọn đời lẫn
+// gói đặt lại theo chu kỳ. valid_until <= 0 là bỏ hạn.
+func keyPlansDeadline(a *App, c *Ctx) (any, error) {
+	var in struct {
+		KeyID      string `json:"key_id"`
+		GroupID    string `json:"group_id"`
+		ValidUntil int64  `json:"valid_until"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.KeyID == "" || in.GroupID == "" {
+		return nil, fmt.Errorf("%w: thiếu key_id hoặc group_id", errBadRequest)
+	}
+	if errSet := plans.SetPlanDeadline(a.DB, in.KeyID, in.GroupID, in.ValidUntil, "management"); errSet != nil {
+		return nil, errSet
+	}
+	deadline := in.ValidUntil
+	if deadline <= 0 {
+		deadline = plans.NoDeadline
+	}
+	return map[string]any{"key_id": in.KeyID, "group_id": in.GroupID, "valid_until": deadline}, nil
 }
 
 func keyPlansPriority(a *App, c *Ctx) (any, error) {
@@ -417,11 +440,39 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if errShape := plans.ValidateCredentials(creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
+	cũ, errOld := plans.GetPackage(a.DB, in.ID)
+	if errOld != nil {
+		return nil, errOld
+	}
+	dòngCũ, errWindows := plans.ListWindows(a.DB, in.ID)
+	if errWindows != nil {
+		return nil, errWindows
+	}
+	credCũ, errCreds := plans.ListCredentials(a.DB, in.ID)
+	if errCreds != nil {
+		return nil, errCreds
+	}
+	// CHỈ ĐỔI PHẦN TRƯNG BÀY thì sửa tại chỗ (Cậu chốt 2026-10-05): bắt tạo
+	// gói mới chỉ để bật tắt hiển thị là vô lý. Máy chủ tự so để quyết, nên
+	// màn hình đoán sai cũng không sinh được gói thừa; câu trả lời nói rõ đã
+	// làm cách nào.
+	//
+	// Đường này KHÔNG hỏi danh mục credential: nó không ghi credential nào, và
+	// một credential đã rời máy chủ không được làm kẹt cả nút bật tắt hiển thị.
+	if plans.SameOffer(cũ, dòngCũ, credCũ, in.toPackage(), in.toWindows(""), creds) {
+		if cũ.RetiredAt > 0 || cũ.PurgeAt > 0 {
+			return nil, fmt.Errorf("%w: gói %q đã ngừng bán nên không sửa được", errBadRequest, cũ.Name)
+		}
+		if errUpdate := plans.UpdateListing(a.DB, in.ID, in.toPackage()); errUpdate != nil {
+			return nil, errUpdate
+		}
+		return góiĐãSửa(a, in.ID, false)
+	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
 		return nil, errLive
 	}
-	// SỬA GÓI LÀ TẠO GÓI MỚI, và đó là cơ chế Cậu chốt, không phải một cách
-	// cài đặt.
+	// ĐỔI NỘI DUNG LÀ TẠO GÓI MỚI, và đó là cơ chế Cậu chốt, không phải một
+	// cách cài đặt.
 	//
 	// Lý do nó đơn giản hoá cả thiết kế: nội dung gói trở thành BẤT BIẾN, nên
 	// grant chỉ cần trỏ package_id rồi đọc thẳng nội dung gói, không cần bảng
@@ -437,14 +488,25 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if errReplace != nil {
 		return nil, errReplace
 	}
-	return readPackage(a, mới.ID)
+	return góiĐãSửa(a, mới.ID, true)
+}
+
+// góiĐãSửa trả gói sau lần sửa kèm cờ replaced: màn hình báo đúng điều đã
+// xảy ra (lưu tại chỗ hay sinh gói mới) thay vì đoán lại.
+func góiĐãSửa(a *App, id string, replaced bool) (any, error) {
+	out, errRead := readPackage(a, id)
+	if errRead != nil {
+		return nil, errRead
+	}
+	out["replaced"] = replaced
+	return out, nil
 }
 
 // packagesRetire cho một gói NGHỈ BÁN: rời quầy, và xám trên key đang giữ nó.
 //
-// Tuyến riêng chứ không phải một ô trong form sửa, vì ẩn gói KHÔNG phải sửa
-// nội dung: đi qua đường sửa thì nó sẽ tạo một gói mới đã ẩn rồi cho gói cũ
-// nghỉ bán, tức để lại hai gói chết thay vì một gói nghỉ bán.
+// Tuyến riêng chứ không phải công tắc hiển thị trong form sửa: tắt hiển thị
+// chỉ cất gói khỏi trang user và bật lại được, còn nghỉ bán là một chiều và
+// làm xám gói trên mọi key đang giữ nó.
 func packagesRetire(a *App, c *Ctx) (any, error) {
 	var in struct {
 		ID string `json:"id"`
@@ -472,7 +534,7 @@ func packagesDelete(a *App, c *Ctx) (any, error) {
 	return map[string]any{"deleted": id}, nil
 }
 
-func readPackage(a *App, id string) (any, error) {
+func readPackage(a *App, id string) (map[string]any, error) {
 	p, errGet := plans.GetPackage(a.DB, id)
 	if errGet != nil {
 		return nil, errGet

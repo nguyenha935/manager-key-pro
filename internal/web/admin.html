@@ -1099,11 +1099,15 @@ async function keysLoadMore(){
 /* ===== Bộ dựng hạn mức: một gói, nhiều dòng, một kiểu tổng ===== */
 const QB_PRESETS = [[1,'1 giờ'],[5,'5 giờ'],[24,'1 ngày'],[168,'7 ngày'],[720,'30 ngày']];
 let _qbSeq = 0;
-function quotaBuilder(prefix, mode, lines){
+/* coHan: khối này đang gắn một gói TỰ ĐẶT vào key, nên nó khai luôn hạn dùng
+ * của gói. Hộp sửa gói trong danh mục không cần: gói ở đó có ô Thời hạn riêng. */
+function quotaBuilder(prefix, mode, lines, coHan){
   mode = mode || 'rolling';
   return '<div class="card card-pad" id="'+prefix+'-box" style="display:flex;flex-direction:column;gap:10px">'
-    + ctl('Kiểu tổng của gói', sel(prefix+'-mode', [['rolling','Hồi theo chu kỳ'],['lifetime','Trọn đời']], mode, 'onchange="qbModeChanged(\''+prefix+'\')"'))
+    + ctl('Kiểu tổng của gói', sel(prefix+'-mode', [['rolling','Đặt lại theo chu kỳ'],['lifetime','Hạn mức một lần']], mode, 'onchange="qbModeChanged(\''+prefix+'\')"'))
     + '<span class="help" id="'+prefix+'-mode-hint"></span>'
+    + (coHan ? ctl('Hạn dùng gói (ngày)', inp(prefix+'-days', '', 'Trống = không thời hạn', 'number', 'min="1"'))
+      + '<span class="help">Hết hạn thì gói thôi phục vụ dù còn hạn mức, với cả hai kiểu tổng.</span>' : '')
     + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $.</span></div></div>';
 }
@@ -1131,6 +1135,7 @@ function qbAddRow(prefix, line){
     + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'qbRemoveRow(\''+id+'\',\''+prefix+'\')')+'</td>';
   body.appendChild(tr);
   qbModeChanged(prefix);
+  pkCapNhatNut();
 }
 function qbRemoveRow(rowID, prefix){
   const body = document.getElementById(prefix+'-rows');
@@ -1138,13 +1143,14 @@ function qbRemoveRow(rowID, prefix){
   if (body.children.length <= 1){ bad('Gói phải có ít nhất một dòng'); return; }
   const row = document.getElementById(rowID);
   if (row) row.remove();
+  pkCapNhatNut();
 }
 function qbPeriodChanged(s, prefix){ const c = s.parentElement.querySelector('.'+prefix+'-period-custom'); if (c) c.style.display = s.value === 'custom' ? '' : 'none'; }
 function qbModeChanged(prefix){
   const rolling = val(prefix+'-mode') !== 'lifetime';
   document.querySelectorAll('.'+prefix+'-period-col').forEach(el => { el.style.display = rolling ? '' : 'none'; });
   const hint = document.getElementById(prefix+'-mode-hint');
-  if (hint) hint.textContent = rolling ? 'Mỗi dòng tự hồi lại khi hết chu kỳ của nó, độc lập với các dòng khác.' : 'Hạn mức dùng một lần cho cả đời gói. Hết là hết, chỉ admin nạp thêm được.';
+  if (hint) hint.textContent = rolling ? 'Mỗi dòng tự đặt lại khi hết chu kỳ của nó, độc lập với các dòng khác.' : 'Hạn mức cấp một lần cho cả hạn dùng của gói. Hết là hết, chỉ admin nạp thêm được.';
 }
 /* ===== CHỌN TRONG MODAL, KHÔNG GÕ CHUỖI PHÂN CÁCH BẰNG PHẨY =====
    Một ô text đòi người vận hành tự gõ "claude-sonnet-4, claude-opus-4" là lối
@@ -1483,6 +1489,7 @@ function pcRender(prefix){
          + btn('Bỏ', 'sm ghost', '', 'pcRemoveRow(\''+prefix+'\','+i+')')+'</div>', 'r'),
     ]);
   }).join('');
+  pkCapNhatNut();
 }
 /* Thêm một dòng là MỞ MODAL ngay, không để lại một hàng trống: trần là bắt
  * buộc, nên một hàng chưa cài gì là một hàng không gửi đi được. */
@@ -1545,14 +1552,15 @@ function qbRead(prefix){
     if (raw !== ''){ total = quotaFromInput(raw, dimension); if (!(total >= 0)){ bad('Hạn mức phải là số không âm'); return null; } }
     lines.push({dimension, total_amount: total, window_hours: period});
   }
-  return {mode, lines};
+  const days = parseInt(val(prefix+'-days'), 10);
+  return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0};
 }
 /* Từ gói catalog ra thân gắn gói: cùng cách cổng người dùng gắn khi mua. */
 function attachFromPackage(pkg){
   const windows = pkg.windows || [];
   const mode = windows.some(w => Number(w.window_hours||0) <= 0) ? 'lifetime' : 'rolling';
   const body = {package_id: pkg.id, quota_mode: mode, lines: windows.map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: Number(w.window_hours||0)}))};
-  if (mode === 'lifetime' && Number(pkg.duration_days||0) > 0) body.valid_until = Date.now() + Number(pkg.duration_days)*86400000;
+  if (Number(pkg.duration_days||0) > 0) body.valid_until = Date.now() + Number(pkg.duration_days)*86400000;
   return body;
 }
 const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows||[]).length ? ' · '+fmtInt(p.windows.length)+' dòng' : '');
@@ -1566,7 +1574,7 @@ function showCreateKey(){
       + '<div class="f4">'+ctl('Rate limit (request / phút)', inp('ck-rpm', 0, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
       + '<div class="f4">'+ctl('Hết gói thì trừ ví', '<div style="padding:6px 0">'+toggle('ck-overflow', false)+'</div>')+'</div>'
       + '<div class="f12">'+ctl('Gói có sẵn', sel('ck-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ck-custom\').style.display=this.value?\'none\':\'\'"'))+'<span class="help">Key phải có gói. Không chọn gói thì khai hạn mức bên dưới, và máy chủ tạo key cùng gói trong một lần.</span></div>'
-      + '</div><div id="ck-custom">'+quotaBuilder('ck', 'rolling', null)+'</div>',
+      + '</div><div id="ck-custom">'+quotaBuilder('ck', 'rolling', null, true)+'</div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo key', 'primary', 'plus', 'doCreateKey()') });
   qbInit('ck', null);
 }
@@ -1584,7 +1592,7 @@ async function doCreateKey(){
     attach = attachFromPackage(p);
   } else {
     const q = qbRead('ck'); if (!q) return;
-    attach = {quota_mode: q.mode, lines: q.lines};
+    attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until};
   }
   const exp = val('ck-expires');
   try {
@@ -1650,14 +1658,21 @@ async function deleteKey(id){
       try { await apiDelete('/keys?id='+encodeURIComponent(id)); ok('Đã xoá key'); closeAllDialogs(); navigate('keys'); } catch(e){ fail(e); }
     }, true);
 }
-/* Gia hạn: dời hạn key và nạp thêm vào từng dòng hạn mức. */
+/* Gia hạn: dời hạn key, dời hạn dùng của từng gói, và nạp thêm vào từng dòng
+ * hạn mức. Hạn key và hạn gói là HAI thứ (Cậu chốt 2026-10-05): bản trước dời
+ * hạn key là kéo hạn mọi gói trọn đời theo, còn gói đặt lại theo chu kỳ thì
+ * không dời được chút nào. */
 async function renewKey(id){
   try {
     const k = await apiGet('/keys/state?id='+encodeURIComponent(id));
     const lines = [];
     (k.plans||[]).forEach(p => (p.lines||[]).forEach(l => lines.push(Object.assign({plan: p.label}, l))));
+    const coHan = (k.plans||[]).filter(p => Number(p.valid_until) > 0);
     showDialog({ head:'Gia hạn / nạp thêm', sub: esc(k.name||'')+' · '+esc(k.masked||''), width: 640,
-      body: ctl('Dời hạn key thêm (ngày)', inp('rk-days', 0, '', 'number'))+'<span class="help">0 = giữ nguyên hạn, số âm = rút ngắn. Gói trọn đời có hạn cũng được dời theo.</span>'
+      body: ctl('Dời hạn key thêm (ngày)', inp('rk-days', 0, '', 'number'))+'<span class="help">'+(Number(k.expires_at) === -1 ? 'Key không hết hạn nên ô này không đổi gì.' : '0 = giữ nguyên hạn, số âm = rút ngắn.')+' Chỉ đổi hạn key, không đổi hạn dùng của gói.</span>'
+        + (coHan.length ? '<div class="tbl"><table><thead><tr><th>Gói</th><th>Hạn dùng</th><th>Số ngày dời</th></tr></thead><tbody>'
+          + coHan.map(p => '<tr><td>'+esc(p.label||'')+'</td><td>'+fmtShortDate(p.valid_until)+'</td><td><input type="number" step="1" data-plan="'+esc(p.group_id)+'" placeholder="0" title="Số âm để rút ngắn"></td></tr>').join('')
+          + '</tbody></table></div>' : '')
         + (lines.length ? '<div class="tbl"><table><thead><tr><th>Gói</th><th>Đại lượng đo</th><th class="r">Đã dùng</th><th>Nạp thêm<span class="sub" style="font-weight:400"> · số âm để trừ</span></th></tr></thead><tbody>'
           + lines.map(l => '<tr><td>'+esc(l.plan||'')+'</td><td>'+esc(l.unit_label)+' · '+esc(l.period_label)+'</td><td class="r">'+fmtQuota(l.used_amount, l.unit)+(l.unlimited ? ' / ∞' : ' / '+fmtQuota(l.total_amount, l.unit))+'</td><td>'+(l.unlimited ? '<span class="muted">Không giới hạn</span>' : '<input type="number" step="any" data-line="'+esc(l.id)+'" data-unit="'+esc(l.unit)+'" placeholder="0" title="Số âm để trừ bớt trần">')+'</td></tr>').join('')
           + '</tbody></table></div>' : '<p class="note">Key chưa có dòng hạn mức nào để nạp thêm.</p>'),
@@ -1669,9 +1684,11 @@ async function doRenew(id){
   // Số ÂM đi được tới máy chủ: nó trừ bớt trần, đúng như ô nạp ví vẫn làm. Chỉ
   // ô trống và số 0 bị bỏ qua, vì chúng không nói người vận hành muốn gì.
   document.querySelectorAll('input[data-line]').forEach(i => { const v = i.value.trim(); const n = parseFloat(v); if (v !== '' && isFinite(n) && n !== 0) replenish.push({id: i.dataset.line, amount: quotaFromInput(v, i.dataset.unit)}); });
+  const extend_plans = [];
+  document.querySelectorAll('input[data-plan]').forEach(i => { const n = parseInt(i.value.trim(), 10); if (isFinite(n) && n !== 0) extend_plans.push({group_id: i.dataset.plan, days: n}); });
   const days = parseInt(val('rk-days'))||0;
-  if (!days && !replenish.length){ bad('Nhập số ngày hoặc số nạp thêm'); return; }
-  try { await apiPost('/keys/renew', {key_id: id, extend_days: days, replenish}); closeDialog(); ok('Đã gia hạn'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
+  if (!days && !replenish.length && !extend_plans.length){ bad('Nhập số ngày hoặc số nạp thêm'); return; }
+  try { await apiPost('/keys/renew', {key_id: id, extend_days: days, replenish, extend_plans}); closeDialog(); ok('Đã gia hạn'); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
 }
 /* ===== Trang key: sáu tab ===== */
 let keyTab = 'tongquan';
@@ -1717,8 +1734,8 @@ function keyOverviewTab(k){
   liveRows('key-rows', 5000, async () => logTable(((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || []).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
   return '<div class="kpi-row" style="margin-bottom:14px">'
     + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
-    + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+esc(serving.mode_label) : fmtInt(plans.length)+' gói')+'</div></div>'
-    + '<div class="card card-pad"><p class="eyebrow">Thời hạn</p><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+(Number(serving.valid_until) > 0 ? 'hạn dùng đến '+fmtShortDate(serving.valid_until) : 'không thời hạn') : fmtInt(plans.length)+' gói')+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Hạn key</p><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Giới hạn</p><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+((k.bindings||[]).length ? fmtInt(k.bindings.length)+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' mục cho phép' : 'Mọi nhà cung cấp'))+'</div></div>'
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Chỉ key này', '', 'ok', true)
@@ -1747,17 +1764,21 @@ function lineRow(l){
 function lineMenu(btnEl, id, status){
   openMenu(btnEl, [
     {label:'Đặt lại về 0', fn:'()=>planAction(\''+id+'\',{action:\'reset\'})', icon:'refresh'},
-    {label:'Dời hạn dòng này', fn:'()=>extendLine(\''+id+'\')'},
     status === 'disabled' ? {label:'Bật lại dòng', fn:'()=>planAction(\''+id+'\',{action:\'status\',status:\'active\'})'} : {label:'Tắt dòng này', fn:'()=>planAction(\''+id+'\',{action:\'status\',status:\'disabled\'})'},
   ]);
 }
 function keyPlansTab(k){
   const plans = k.plans || [];
+  /* Khối tự đặt hạn mức cần một dòng sẵn. Trước bản này không ai gọi qbInit
+   * cho nó, nên bảng hiện ra rỗng và người vận hành phải bấm Thêm dòng trước
+   * khi gõ được gì (đo bằng uicheck 2026-10-05). */
+  onRendered(() => qbInit('ap', null));
   const cards = plans.map((p, i) => Shared.theGoi(p, {
     dangPhucVu: p.group_id === k.serving_plan,
     nutGoi: pill(p.state, toneClass(p.tone), true)
       + ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
       + ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+      + btn('Đổi hạn dùng', 'sm', '', 'planDeadline(\''+k.id+'\',\''+esc(p.group_id)+'\','+Number(p.valid_until||0)+')')
       + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')'),
     dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
       + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>',
@@ -1767,14 +1788,14 @@ function keyPlansTab(k){
     + sectionHead('Gắn thêm gói', '', '')
     + '<div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">'
     + ctl('Gói có sẵn', sel('ap-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ap-custom\').style.display=this.value?\'none\':\'\'"'))
-    + '<div id="ap-custom">'+quotaBuilder('ap', 'rolling', null)+'</div>'
+    + '<div id="ap-custom">'+quotaBuilder('ap', 'rolling', null, true)+'</div>'
     + '<div>'+btn('Gắn gói vào key', 'primary', 'plus', 'attachPlan(\''+k.id+'\')')+'</div></div>';
 }
 async function attachPlan(keyID){
   const pkgID = val('ap-pkg');
   let body;
   if (pkgID){ const p = _pkgCache.find(x => x.id === pkgID); if (!p){ bad('Không tìm thấy gói'); return; } body = attachFromPackage(p); }
-  else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines}; }
+  else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until}; }
   try { await apiPost('/keys/packages', Object.assign({key_id: keyID}, body)); ok('Đã gắn gói'); navigate('key', keyID); } catch(e){ fail(e); }
 }
 function removePlan(keyID, groupID){
@@ -1800,9 +1821,22 @@ function replenishLine(lineID, unit){
   showDialog({ head:'Nạp thêm', width: 420, body: ctl('Số nạp thêm ('+(unit === 'credit' ? '$' : unit)+')', inp('rl-amt', '', '', 'number', 'step="any"')),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', '', 'closeDialog();planAction(\''+lineID+'\',{action:\'replenish\',amount:quotaFromInput(val(\'rl-amt\'),\''+unit+'\')})') });
 }
-function extendLine(lineID){
-  showDialog({ head:'Dời hạn dòng', width: 420, body: ctl('Hạn mới', inp('el-date', '', '', 'date'))+'<span class="help">Chỉ áp cho gói trọn đời. Trống = bỏ hạn.</span>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'closeDialog();planAction(\''+lineID+'\',{action:\'extend\',valid_until:val(\'el-date\')?dateInputToEndEpoch(val(\'el-date\')):0})') });
+/* Hạn dùng là của CẢ GÓI, nên nút nằm trên thẻ gói. Bản trước đặt "Dời hạn
+ * dòng này" trên từng dòng và nó chỉ chạy với dòng trọn đời: bấm trên một gói
+ * đặt lại theo chu kỳ trả "không tìm thấy" (Cậu báo 2026-10-05). Ô có giờ phút
+ * vì gói mua vài ngày hết hạn đúng giờ đã mua. */
+function planDeadline(keyID, groupID, validUntil){
+  showDialog({ head:'Đổi hạn dùng gói', width: 420,
+    body: ctl('Hạn dùng đến', inp('pd-at', validUntil > 0 ? isoLocal(validUntil) : '', '', 'datetime-local'))
+      + '<span class="help">Trống = không thời hạn. Gói đã hết hạn mà dời ra sau lúc này thì phục vụ lại ngay.</span>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'savePlanDeadline(\''+keyID+'\',\''+groupID+'\')') });
+}
+async function savePlanDeadline(keyID, groupID){
+  const at = mocThoiGian(val('pd-at'));
+  try {
+    await apiPost('/keys/packages/deadline', {key_id: keyID, group_id: groupID, valid_until: at});
+    closeDialog(); ok(at ? 'Đã đổi hạn dùng gói' : 'Đã bỏ hạn dùng gói'); navigate('key', keyID);
+  } catch(e){ fail(e); }
 }
 function keyLogTab(k){
   liveRows('keytab-rows', 5000, async () => logTable((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || [], 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
@@ -2317,7 +2351,7 @@ async function renderPackages(){
     const rolling = (p.windows||[]).length && p.windows.every(w => Number(w.window_hours||0) > 0);
     return tr([
       td(two(esc(p.name), esc(p.description||''))),
-      td((p.windows||[]).length ? pill(rolling ? 'Hồi theo chu kỳ' : 'Trọn đời', rolling ? 'info' : '') : pill('chưa có dòng', 'warn')),
+      td((p.windows||[]).length ? pill(rolling ? 'Đặt lại theo chu kỳ' : 'Hạn mức một lần', rolling ? 'info' : '') : pill('chưa có dòng', 'warn')),
       td((p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+windowLine(w)+'</div>').join('') || '<span class="muted">-</span>'),
       td((p.credentials||[]).length
         ? fmtInt(p.credentials.length)+' credential'
@@ -2326,7 +2360,7 @@ async function renderPackages(){
       td(Number(p.duration_days) > 0 ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn'),
       td(money(p.price_credit), 'r'),
       td(p.visible ? pill('đang bán', 'ok', true) : pill('chưa bày', 'warn')),
-      td('<div class="row-actions">'+ibtn('edit', 'showPackageForm(\''+p.id+'\')', 'sm', 'Sửa, sinh gói mới')
+      td('<div class="row-actions">'+ibtn('edit', 'showPackageForm(\''+p.id+'\')', 'sm', 'Sửa gói')
         +ibtn('x', 'retirePackage(\''+p.id+'\')', 'sm', 'Cho ngừng bán')+'</div>', 'r'),
     ]);
   };
@@ -2379,18 +2413,21 @@ async function showPackageForm(id){
    * lại bằng split(','); nay chúng là chữ, nên giá trị phải có chỗ ở.
    *
    * KHÔNG tự lưu ở đây, và đó là chủ ý: hộp thoại này vừa dùng để TẠO gói (chưa
-   * có mã để lưu vào) vừa để sửa, mà sửa gói tính là tạo gói mới. Tự lưu một
-   * nửa nội dung sẽ sinh ra một gói mới mỗi lần bấm Xong. */
+   * có mã để lưu vào) vừa để sửa, mà đổi nội dung gói tính là tạo gói mới. Tự
+   * lưu một nửa nội dung sẽ sinh ra một gói mới mỗi lần bấm Xong. */
   _pkDraft = {
     allowed_models: (p.allowed_models || []).slice(),
     ip_allowlist: (p.ip_allowlist || []).slice(),
   };
-  showDialog({ head: p.id ? 'Sửa gói, sinh gói mới' : 'Tạo gói', width: 760,
-    /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Sửa gói là
-     * TẠO GÓI MỚI rồi cho gói này ngừng bán - cùng một cơ chế với xoá gói cũ
-     * tạo gói mới, chỉ ngắn hơn. Người bấm phải biết điều đó trước khi bấm,
-     * nên nó đứng ngay trên nút chứ không nằm trong một hộp xác nhận thứ hai. */
-    body: (p.id ? '<p class="note warn" style="margin-bottom:14px">Lưu là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>' : '')
+  _pkGoc = null;
+  const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
+    /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Đổi NỘI DUNG
+     * là TẠO GÓI MỚI rồi cho gói này ngừng bán; đổi phần trưng bày thì lưu tại
+     * chỗ (Cậu chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
+     * nội dung, và nó đứng ngay trên nút chứ không nằm trong một hộp xác nhận
+     * thứ hai. Máy chủ vẫn tự so để quyết (plans.SameOffer). */
+    body: (p.id ? '<p class="note warn" id="pk-canhbao" style="margin-bottom:14px;display:none">Đổi giá, thời hạn, hạn mức, credential, model, rate limit hay preset của key là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>'
+        + '<p class="help" id="pk-taicho" style="margin:0 0 14px">Tên, mô tả, hiển thị và điều kiện bán lưu thẳng vào gói này.</p>' : '')
       + '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
       + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'</div>'
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
@@ -2412,10 +2449,36 @@ async function showPackageForm(id){
       + '<div class="f6">'+ctl('IP được phép', '<div id="pk-ips-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-ips-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonIP()')+'</div>')+'</div></div>'
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Tạo gói mới, cho gói này ngừng bán' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')') });
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Lưu' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')', 'id="pk-luu"') });
   qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
   pcInit('pc', p.credentials, p.cred_used);
   pkVeNhan();
+  if (p.id){
+    hop.addEventListener('input', pkCapNhatNut);
+    hop.addEventListener('change', pkCapNhatNut);
+    _pkGoc = pkNoiDung(hop);
+  }
+}
+/* SỬA TẠI CHỖ HAY TẠO GÓI MỚI. Phần trưng bày là sáu ô dưới đây; mọi ô khác
+ * trong hộp, cùng hai danh sách nháp và bảng credential, là nội dung. Đọc giá
+ * trị THÔ của ô chứ không đọc qua qbRead/pcRead: hai hàm ấy báo lỗi lên màn
+ * hình, mà phép so này chạy ở mỗi phím gõ. */
+const PK_TRUNG_BAY = new Set(['pk-name', 'pk-desc', 'pk-visible', 'pk-maxuser', 'pk-stock', 'pk-selluntil']);
+let _pkGoc = null;
+function pkNoiDung(hop){
+  hop = hop || (document.getElementById('pk-name') || {closest: () => null}).closest('.overlay');
+  if (!hop) return null;
+  const o = [...hop.querySelectorAll('input,select,textarea')].filter(el => !PK_TRUNG_BAY.has(el.id))
+    .map(el => el.type === 'checkbox' ? el.checked : el.value);
+  return JSON.stringify([o, _pkDraft, _pcRows]);
+}
+function pkCapNhatNut(){
+  if (_pkGoc == null) return;
+  const doi = pkNoiDung() !== _pkGoc;
+  const canh = document.getElementById('pk-canhbao'), taiCho = document.getElementById('pk-taicho'), nut = document.getElementById('pk-luu');
+  if (canh) canh.style.display = doi ? '' : 'none';
+  if (taiCho) taiCho.style.display = doi ? 'none' : '';
+  if (nut) nut.textContent = doi ? 'Tạo gói mới, cho gói này ngừng bán' : 'Lưu';
 }
 let _pkDraft = {allowed_models: [], ip_allowlist: []};
 function pkVeNhan(){
@@ -2423,6 +2486,7 @@ function pkVeNhan(){
   if (m) m.innerHTML = nhãnDanhSách(_pkDraft.allowed_models, 'Mọi model host đang phục vụ');
   const i = document.getElementById('pk-ips-nhan');
   if (i) i.innerHTML = nhãnDanhSách(_pkDraft.ip_allowlist, 'Mọi IP');
+  pkCapNhatNut();
 }
 function pkChonModel(){
   moChonModelModal(_pkDraft.allowed_models, ra => { _pkDraft.allowed_models = ra; pkVeNhan(); });
@@ -2449,8 +2513,9 @@ async function savePackage(id){
     ip_allowlist: _pkDraft.ip_allowlist.slice() };
   if (!body.name){ bad('Nhập tên gói'); return; }
   try {
-    if (id){ body.id = id; await apiPost('/packages/update', body); } else await apiPost('/packages', body);
-    closeDialog(); ok(id ? 'Đã tạo gói mới, gói cũ ngừng bán' : 'Đã tạo gói'); navigate('packages');
+    /* Câu báo theo điều MÁY CHỦ đã làm (replaced), không theo nhãn nút. */
+    const r = id ? await apiPost('/packages/update', Object.assign(body, {id})) : await apiPost('/packages', body);
+    closeDialog(); ok(!id ? 'Đã tạo gói' : r && r.replaced ? 'Đã tạo gói mới, gói cũ ngừng bán' : 'Đã lưu gói'); navigate('packages');
   } catch(e){ fail(e); }
 }
 /* Hộp xác nhận nói ĐÚNG CON SỐ sẽ mất ngay và số sẽ mất sau, không nói một

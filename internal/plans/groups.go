@@ -75,7 +75,7 @@ func chặnDẫnXuất(member *KeyPackage, now int64) bool {
 	if !member.HasRoomAt(now) {
 		return true
 	}
-	return member.QuotaMode == ModeLifetime && member.ValidUntil > 0 && member.ValidUntil <= now
+	return member.ValidUntil > 0 && member.ValidUntil <= now
 }
 
 // BlockingLine là bản cho ĐƯỜNG TÍNH TIỀN.
@@ -119,6 +119,37 @@ func (g Group) BlockingLineDerived(now int64) *KeyPackage {
 		}
 	}
 	return nil
+}
+
+// Deadline là hạn dùng của gói: hạn chót sớm nhất trong các dòng, NoDeadline
+// khi không dòng nào có hạn. Gắn gói và đặt hạn đều ghi cả nhóm một lượt, nên
+// các dòng mang cùng một hạn; "sớm nhất" chỉ khác "của dòng đầu" trên dữ liệu
+// sửa tay, và khi đó dòng hết hạn trước là dòng chặn cả gói.
+func (g Group) Deadline() int64 {
+	deadline := NoDeadline
+	for _, member := range g.Members {
+		if member.Status == StatusRemoved || member.ValidUntil <= 0 {
+			continue
+		}
+		if deadline <= 0 || member.ValidUntil < deadline {
+			deadline = member.ValidUntil
+		}
+	}
+	return deadline
+}
+
+// ExpiredAt báo gói đã hết hạn dùng tại now: có dòng đã đóng dấu hết hạn, hoặc
+// hạn đã qua mà lượt dọn cột trạng thái chưa chạy.
+func (g Group) ExpiredAt(now int64) bool {
+	for _, member := range g.Members {
+		if member.Status == StatusRemoved {
+			continue
+		}
+		if member.Status == StatusExpired || (member.ValidUntil > 0 && member.ValidUntil <= now) {
+			return true
+		}
+	}
+	return false
 }
 
 // CreatedAt là tuổi của nhóm, dùng làm khoá phụ khi hai nhóm cùng thứ tự.
@@ -346,7 +377,7 @@ func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewe
 // cũ vẫn đọc được nguyên vẹn, và cộng nó ra đúng phần đã dùng của chu kỳ đó.
 func RenewDue(db *store.DB, keyID string, now int64) error {
 	rows, errQuery := db.SQL().Query(`
-		SELECT id, cycle_end FROM key_packages
+		SELECT id, cycle_end, valid_until FROM key_packages
 		WHERE key_id = ? AND quota_mode = 'rolling'
 		  AND status IN ('active','exhausted','awaiting_renewal')
 		  AND cycle_end > 0 AND cycle_end <= ?`, keyID, now)
@@ -354,13 +385,14 @@ func RenewDue(db *store.DB, keyID string, now int64) error {
 		return fmt.Errorf("đọc dòng tới hạn làm mới: %w", errQuery)
 	}
 	type due struct {
-		id       string
-		cycleEnd int64
+		id         string
+		cycleEnd   int64
+		validUntil int64
 	}
 	pending := make([]due, 0, 4)
 	for rows.Next() {
 		var d due
-		if errScan := rows.Scan(&d.id, &d.cycleEnd); errScan != nil {
+		if errScan := rows.Scan(&d.id, &d.cycleEnd, &d.validUntil); errScan != nil {
 			_ = rows.Close()
 			return fmt.Errorf("đọc hàng tới hạn làm mới: %w", errScan)
 		}
@@ -376,7 +408,10 @@ func RenewDue(db *store.DB, keyID string, now int64) error {
 
 	for _, d := range pending {
 		cycleEnd := d.cycleEnd
-		for i := 0; i < maxRenewCatchUp && cycleEnd > 0 && cycleEnd <= now; i++ {
+		// Không mở cửa sổ nào từ hạn dùng trở đi: gói đã hết hạn, và mỗi lần mở
+		// là một dấu mốc chu kỳ trong sổ cho một hạn mức không ai dùng được.
+		for i := 0; i < maxRenewCatchUp && cycleEnd > 0 && cycleEnd <= now &&
+			(d.validUntil <= 0 || cycleEnd < d.validUntil); i++ {
 			renewed, errRenew := RenewCAS(db, d.id, cycleEnd)
 			if errRenew != nil {
 				return errRenew
@@ -406,7 +441,8 @@ func RenewDue(db *store.DB, keyID string, now int64) error {
 //     ra khỏi hàm này là 'expired' chứ không phải 'active'. Đây cũng là đường
 //     tự chữa cho những hàng đã mắc từ trước, khi phép hoàn của bản cũ không mở
 //     dấu: lần đầu mở trang key là chúng sống lại, không cần sửa tay dữ liệu.
-//  2. Lifetime quá hạn chót thì 'expired', bất kể còn bao nhiêu hạn mức.
+//  2. Quá hạn dùng thì 'expired', bất kể còn bao nhiêu hạn mức và bất kể kiểu
+//     tổng: gói đặt lại theo chu kỳ cũng có hạn dùng.
 //  3. Lifetime hết hạn mức thì 'exhausted', nằm đó tới khi admin ra tay.
 //  4. Rolling hết hạn mức giữa chu kỳ thì 'awaiting_renewal'. Chu kỳ KHÔNG được
 //     mở sớm chỉ vì gói đã cạn — mở sớm là tặng thêm một cửa sổ hạn mức.
@@ -439,7 +475,7 @@ func MarkStatesTx(tx *sql.Tx, keyID string, now int64) error {
 		},
 		{
 			`UPDATE key_packages SET status = 'expired', updated_at = ?
-			 WHERE key_id = ? AND quota_mode = 'lifetime' AND status = 'active'
+			 WHERE key_id = ? AND status IN ('active','exhausted','awaiting_renewal')
 			   AND valid_until > 0 AND valid_until <= ?`,
 			[]any{now, keyID, now},
 		},

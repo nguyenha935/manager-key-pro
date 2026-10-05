@@ -92,16 +92,21 @@ func (p KeyPackage) HasRoomAt(now int64) bool {
 	return p.EffectiveUsed(now) < *p.TotalAmount
 }
 
-// ReopensAt là lúc dòng này dùng lại được: chu kỳ kế với gói rolling, hạn chót
-// với gói lifetime, 0 khi không biết.
-func (p KeyPackage) ReopensAt() int64 {
-	if p.QuotaMode == ModeRolling {
-		return p.CycleEnd
+// ReopensAt là lúc dòng đang cạn dùng lại được: lúc cửa sổ đang chạy đóng, với
+// dòng đặt lại theo chu kỳ. 0 khi không có lúc nào như thế.
+//
+// Dòng không chu kỳ KHÔNG mở lại theo thời gian. Bản trước trả hạn chót của
+// nó, tức màn hình hứa "đặt lại" đúng vào lúc gói hết hạn. Cửa sổ kế mở ở hoặc
+// sau hạn dùng cũng không phải một lần mở lại: lúc đó gói đã hết hạn.
+//
+// Đọc cửa sổ ĐANG CHẠY chứ không đọc cycle_end đã lưu: đường danh sách key
+// dựng nhãn mà không chạy RenewDue trước, nên cột ấy có thể cũ một nhịp.
+func (p KeyPackage) ReopensAt(now int64) int64 {
+	end := p.CurrentCycleEnd(now)
+	if end <= 0 || (p.ValidUntil > 0 && end >= p.ValidUntil) {
+		return 0
 	}
-	if p.ValidUntil > 0 {
-		return p.ValidUntil
-	}
-	return 0
+	return end
 }
 
 // Line là một dòng hạn mức lúc gắn gói vào key: bao nhiêu, đơn vị gì, chu kỳ
@@ -128,7 +133,7 @@ type AttachInput struct {
 	PackageID     string
 	QuotaMode     string
 	GroupPriority int
-	ValidUntil    int64 // chỉ có nghĩa với lifetime; <= 0 là không hạn chót
+	ValidUntil    int64 // hạn dùng của gói, cho cả hai kiểu tổng; <= 0 là không hạn
 	Lines         []Line
 	CreatedBy     string
 
@@ -246,9 +251,13 @@ func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if priority <= 0 {
 		priority = DefaultPriority
 	}
+	// HẠN DÙNG áp cho CẢ HAI kiểu tổng. Bản trước vứt nó đi với gói rolling
+	// ("gói rolling sống bằng chu kỳ"), nên gói ghi 3 ngày mà hạn mức đặt lại
+	// mỗi 24 giờ bán ra là dùng mãi: đo được 1 grant như vậy trên bản thật ngày
+	// 2026-10-05. Chu kỳ là nhịp ĐẶT LẠI hạn mức, hạn dùng là lúc gói hết
+	// phục vụ; hai chuyện khác nhau.
 	validUntil := in.ValidUntil
-	if validUntil <= 0 || in.QuotaMode == ModeRolling {
-		// Gói rolling sống bằng chu kỳ, không bằng hạn chót.
+	if validUntil <= 0 {
 		validUntil = NoDeadline
 	}
 
@@ -358,7 +367,7 @@ func eligibleOn(q queryer, keyID string, now int64) ([]KeyPackage, error) {
 		WHERE key_id = ? AND `+keyOwnedClause+`
 		  AND status = 'active'
 		  AND (total_amount IS NULL OR `+sqlUsedEffective+` < total_amount)
-		  AND (quota_mode <> 'lifetime' OR valid_until <= 0 OR valid_until > ?)
+		  AND (valid_until <= 0 OR valid_until > ?)
 		ORDER BY group_priority ASC, created_at ASC, dimension ASC`,
 		concat(keyID, usedEffectiveArgs(now), now)...)
 	if errQuery != nil {
@@ -497,38 +506,72 @@ func Reset(db *store.DB, keyPackageID, actor string) error {
 	})
 }
 
-// ExtendDeadline dời hạn chót của một dòng lifetime, và gỡ dấu 'expired' khi
-// hạn chót mới còn ở phía trước.
+// SetPlanDeadline đặt hạn dùng cho TRỌN một gói trên key: mọi dòng chung
+// group_id, dù gói là trọn đời hay đặt lại theo chu kỳ. validUntil <= 0 là bỏ
+// hạn. Dòng đang 'expired' mở lại khi hạn mới còn ở phía trước; rút hạn về quá
+// khứ thì lượt MarkStates kế tiếp đóng dấu hết hạn.
 //
-// Hạn mức không đổi ở đây, nhưng lần dời vẫn để lại một dòng sổ delta 0: dòng
-// thời gian của một gói phải đọc được liền mạch ở một chỗ, không phải ghép từ
-// hai bảng.
-func ExtendDeadline(db *store.DB, keyPackageID string, validUntil int64, actor string) error {
+// Theo GÓI chứ không theo dòng, và đó là chỗ bản trước sai: hạn dùng là của
+// gói, nhưng nút dời hạn nằm trên từng dòng và câu ghi chỉ khớp dòng trọn đời,
+// nên bấm trên một dòng đặt lại theo chu kỳ trả "không tìm thấy" (Cậu báo
+// 2026-10-05). Dời một dòng mà không dời các dòng cùng gói cũng để lại một
+// phép VÀ có hai hạn chót.
+//
+// Mỗi dòng vẫn để lại một dòng sổ delta 0: dòng thời gian của một gói phải đọc
+// được liền mạch ở một chỗ, không phải ghép từ hai bảng.
+func SetPlanDeadline(db *store.DB, keyID, groupID string, validUntil int64, actor string) error {
+	if keyID == "" || groupID == "" {
+		return fmt.Errorf("đặt hạn dùng gói: thiếu key_id hoặc group_id")
+	}
+	deadline := validUntil
+	if deadline <= 0 {
+		deadline = NoDeadline
+	}
 	return db.Tx(func(tx *sql.Tx) error {
-		now := store.Now()
-		deadline := validUntil
-		if deadline <= 0 {
-			deadline = NoDeadline
+		rows, errRows := tx.Query(`
+			SELECT id FROM key_packages
+			WHERE key_id = ? AND group_id = ? AND status <> 'removed'`, keyID, groupID)
+		if errRows != nil {
+			return fmt.Errorf("đọc dòng của gói: %w", errRows)
 		}
-		result, errExec := tx.Exec(`
+		var ids []string
+		for rows.Next() {
+			var id string
+			if errScan := rows.Scan(&id); errScan != nil {
+				_ = rows.Close()
+				return fmt.Errorf("đọc mã dòng của gói: %w", errScan)
+			}
+			ids = append(ids, id)
+		}
+		if errClose := rows.Close(); errClose != nil {
+			return fmt.Errorf("đóng con trỏ dòng của gói: %w", errClose)
+		}
+		if errIter := rows.Err(); errIter != nil {
+			return fmt.Errorf("duyệt dòng của gói: %w", errIter)
+		}
+		if len(ids) == 0 {
+			return store.ErrNotFound
+		}
+		now := store.Now()
+		if _, errExec := tx.Exec(`
 			UPDATE key_packages
 			SET valid_until = ?,
 				status = CASE WHEN status = 'expired' AND (? <= 0 OR ? > ?)
 						 THEN 'active' ELSE status END,
 				updated_at = ?
-			WHERE id = ? AND quota_mode = 'lifetime'`,
-			deadline, deadline, deadline, now, now, keyPackageID)
-		if errExec != nil {
-			return fmt.Errorf("dời hạn chót: %w", errExec)
+			WHERE key_id = ? AND group_id = ? AND status <> 'removed'`,
+			deadline, deadline, deadline, now, now, keyID, groupID); errExec != nil {
+			return fmt.Errorf("đặt hạn dùng gói: %w", errExec)
 		}
-		if errRow := requireOneRow(result, "dời hạn chót"); errRow != nil {
-			return errRow
+		for _, id := range ids {
+			if _, errMove := MoveQuota(tx, MoveInput{
+				KeyPackageID: id,
+				Action:       ActionAdminExtend,
+				Actor:        actor,
+			}); errMove != nil {
+				return errMove
+			}
 		}
-		_, errMove := MoveQuota(tx, MoveInput{
-			KeyPackageID: keyPackageID,
-			Action:       ActionAdminExtend,
-			Actor:        actor,
-		})
-		return errMove
+		return nil
 	})
 }

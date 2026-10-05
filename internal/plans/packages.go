@@ -107,8 +107,8 @@ type Package struct {
 	// Mốc hết hạn bán, 0 là không hạn.
 	SellUntil int64 `json:"sell_until"`
 
-	// VÒNG ĐỜI. Hai cột duy nhất của gói được đổi sau khi tạo, vì mọi cột nội
-	// dung là bất biến: sửa gói tính là tạo gói mới.
+	// VÒNG ĐỜI. Cột nội dung là bất biến: đổi nội dung là tạo gói mới (xem
+	// SameOffer). Ngoài hai cột này, chỉ phần trưng bày sửa được tại chỗ.
 	RetiredAt int64 `json:"retired_at"`
 	PurgeAt   int64 `json:"purge_at"`
 	// Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng sản

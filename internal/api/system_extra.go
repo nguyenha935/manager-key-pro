@@ -30,8 +30,19 @@ type renewLine struct {
 	Amount int64  `json:"amount"`
 }
 
-// keysRenew gia hạn một key: dời hạn của chính key, dời hạn chót của các gói
-// lifetime đang gắn theo hạn mới, và nạp thêm cho những dòng được chỉ đích danh.
+// renewPlan là một gói được dời hạn dùng trong lần gia hạn, tính bằng ngày.
+type renewPlan struct {
+	GroupID string `json:"group_id"`
+	Days    int64  `json:"days"`
+}
+
+// keysRenew gia hạn một key: dời hạn của chính key, dời hạn dùng của những gói
+// được chỉ đích danh, và nạp thêm cho những dòng được chỉ đích danh.
+//
+// HẠN KEY VÀ HẠN GÓI LÀ HAI THỨ (Cậu chốt 2026-10-05). Bản trước đặt hạn mọi
+// gói trọn đời bằng đúng hạn key mỗi lần dời hạn key, tức một gói mua 30 ngày
+// có thể bị kéo dài hay cắt ngắn theo một con số không phải của nó, còn gói
+// đặt lại theo chu kỳ thì không được dời chút nào.
 //
 // Vì sao hạn mức đi qua plans.Replenish chứ không qua một câu UPDATE ở đây: mọi
 // thay đổi của total_amount phải để lại một dòng quota_ledger, và plans.Replenish
@@ -40,10 +51,11 @@ type renewLine struct {
 // hạn mức thật không đổi một đơn vị nào.
 func keysRenew(a *App, c *Ctx) (any, error) {
 	var in struct {
-		KeyID      string      `json:"key_id"`
-		ExtendDays int64       `json:"extend_days"`
-		ExpiresAt  *int64      `json:"expires_at"`
-		Replenish  []renewLine `json:"replenish"`
+		KeyID       string      `json:"key_id"`
+		ExtendDays  int64       `json:"extend_days"`
+		ExpiresAt   *int64      `json:"expires_at"`
+		Replenish   []renewLine `json:"replenish"`
+		ExtendPlans []renewPlan `json:"extend_plans"`
 	}
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
@@ -51,8 +63,8 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	if in.KeyID == "" {
 		return nil, fmt.Errorf("%w: thiếu key_id", errBadRequest)
 	}
-	if in.ExtendDays == 0 && in.ExpiresAt == nil && len(in.Replenish) == 0 {
-		return nil, fmt.Errorf("%w: cần extend_days, expires_at hoặc replenish", errBadRequest)
+	if in.ExtendDays == 0 && in.ExpiresAt == nil && len(in.Replenish) == 0 && len(in.ExtendPlans) == 0 {
+		return nil, fmt.Errorf("%w: cần extend_days, expires_at, replenish hoặc extend_plans", errBadRequest)
 	}
 	key, errKey := keys.ByID(a.DB, in.KeyID)
 	if errKey != nil {
@@ -81,6 +93,24 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 				errBadRequest, top.ID, key.ID)
 		}
 	}
+	// Gói được dời hạn cũng canh trọn TRƯỚC khi ghi, cùng lý do.
+	gói := make(map[string]plans.Group, len(lines))
+	for _, g := range plans.GroupsFrom(key.ID, lines) {
+		gói[g.ID] = g
+	}
+	for _, p := range in.ExtendPlans {
+		g, có := gói[p.GroupID]
+		switch {
+		case p.Days == 0:
+			return nil, fmt.Errorf("%w: số ngày dời của gói %s phải khác 0", errBadRequest, p.GroupID)
+		case !có:
+			return nil, fmt.Errorf("%w: gói %q không thuộc key %s", errBadRequest, p.GroupID, key.ID)
+		case g.Deadline() <= 0:
+			// Dời thêm N ngày cho một gói không hạn là ĐẶT một hạn mới, tức làm
+			// ngược điều người bấm "gia hạn" muốn. Đặt hạn là một nút riêng.
+			return nil, fmt.Errorf("%w: gói %s không có hạn dùng để dời", errBadRequest, p.GroupID)
+		}
+	}
 
 	now := store.Now()
 	expires := key.ExpiresAt
@@ -101,7 +131,6 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 		expires = base + in.ExtendDays*dayMs
 	}
 
-	extended := 0
 	if expires != key.ExpiresAt {
 		// Cột trạng thái đi CẢ HAI CHIỀU theo hạn mới, nhưng chỉ giữa 'active'
 		// và 'expired'. Key bị admin tắt hay cấm thì một lần dời hạn không được
@@ -124,16 +153,17 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 			now, key.ID); errExec != nil {
 			return nil, fmt.Errorf("dời hạn key %s: %w", key.ID, errExec)
 		}
-		// Hạn chót của gói lifetime đi theo hạn của key: một gói sống lâu hơn
-		// chính key chỉ là hạn mức không ai dùng được.
-		for _, line := range lines {
-			if line.QuotaMode != plans.ModeLifetime || line.Status == plans.StatusRemoved {
-				continue
-			}
-			if errExtend := plans.ExtendDeadline(a.DB, line.ID, expires, "management"); errExtend != nil {
-				return nil, errExtend
-			}
-			extended++
+	}
+
+	// Cùng luật nền với hạn key: gói đã quá hạn thì cộng từ bây giờ, nhưng chỉ
+	// khi đang NỚI; rút ngắn thì tính trên hạn cũ.
+	for _, p := range in.ExtendPlans {
+		base := gói[p.GroupID].Deadline()
+		if p.Days > 0 && base < now {
+			base = now
+		}
+		if errSet := plans.SetPlanDeadline(a.DB, key.ID, p.GroupID, base+p.Days*dayMs, "management"); errSet != nil {
+			return nil, errSet
 		}
 	}
 
@@ -147,7 +177,7 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	return map[string]any{
 		"key_id":            key.ID,
 		"expires_at":        expires,
-		"lines_extended":    extended,
+		"plans_extended":    len(in.ExtendPlans),
 		"lines_replenished": replenished,
 	}, nil
 }
