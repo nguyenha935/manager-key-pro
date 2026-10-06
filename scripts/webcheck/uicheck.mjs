@@ -1739,6 +1739,87 @@ if (oBiMatDo.khong) {
      'gửi ' + String((thanBiMat || {}).telegram_webhook_secret || '').length + ' ký tự');
 }
 
+/* SỔ THAO TÁC NÓI KHOÁ CÀI ĐẶT NÀO ĐÃ ĐỔI (Cậu yêu cầu 2026-10-06).
+ *
+ * Bấm Lưu thật trên tab Cài đặt sau khi đổi ba ô: công tắc chỉ nhận người được
+ * mời, ô bí mật nạp ví, và ô header IP mang một chuỗi dài không có chỗ ngắt.
+ * Trang gửi cả lô khoá, nên dòng sổ chỉ được có đúng ba khoá ấy. Bí mật chỉ ghi
+ * "(đã đổi)" và không được có trong câu trả lời /audit. Chuỗi dài phải xuống
+ * dòng trong ô Chi tiết thay vì kéo bảng tràn ngang. Xong thì trả ba khoá về
+ * như cũ. Bí mật cũ lúc này là chuỗi khối trên vừa tự sinh, và không bị in ra. */
+{
+  const cũ = await page.evaluate(async () => (await apiGet('/settings')).settings || {});
+  const hiện = v => v === undefined ? '(chưa có)' : (v === '' ? '(trống)' : v);
+  const mờiMới = cũ.registration_require_invite === 'true' ? 'false' : 'true';
+  const bíMật = 'phepkiem-so-' + Math.random().toString(36).slice(2, 12);
+  const header = 'X-Phep-Kiem-So-' + 'A'.repeat(100);
+  await page.evaluate(([m, s, h]) => {
+    const ô = id => document.getElementById(id) || {};
+    ô('st-invite').checked = m === 'true';
+    ô('st-tgsecret').value = s;
+    ô('st-ipheader').value = h;
+  }, [mờiMới, bíMật, header]);
+  await page.evaluate(() => saveSettings());
+  await page.waitForTimeout(1800);
+  await page.evaluate(() => sysTabPick('audit'));
+  await page.waitForTimeout(2000);
+  const sổ = await page.evaluate(async s => {
+    const hàng = [...document.querySelectorAll('.tbl tbody tr')]
+      .find(tr => ((tr.children[2] || {}).textContent || '').trim() === 'settings.set');
+    const ô = hàng ? hàng.children[4] : null;
+    const khung = ô ? ô.closest('.tbl') : null;
+    const thô = JSON.stringify(await apiGet('/audit?action=settings.set&limit=20'));
+    /* Đo tràn HAI LẦN: một lần ẩn mọi dòng settings.set, một lần hiện. Sổ trên
+     * bản sao chép từ bản thật, nên bảng có thể đã tràn vì một dòng khác; điều
+     * cần chứng minh là dòng settings.set không làm bảng rộng thêm. */
+    const tràn = () => khung ? khung.scrollWidth - khung.clientWidth : null;
+    const dòngSổ = khung ? [...khung.querySelectorAll('tbody tr')]
+      .filter(tr => ((tr.children[2] || {}).textContent || '').trim() === 'settings.set') : [];
+    dòngSổ.forEach(tr => { tr.style.display = 'none'; });
+    const trànKhôngSổ = tràn();
+    dòngSổ.forEach(tr => { tr.style.display = ''; });
+    const cột = khung ? [...khung.querySelectorAll('thead th')].map((th, i) => Math.max(0,
+      ...[...khung.querySelectorAll('tbody tr')].map(tr => (tr.children[i] || {}).scrollWidth || 0))) : [];
+    /* Mỗi ô IPv4 nằm trên đúng MỘT dòng: getClientRects của chữ trả một hộp cho
+     * mỗi dòng nó chiếm. Ngắt được ở bất kỳ đâu mà không có bề rộng tối thiểu
+     * thì bảng bóp cột IP, và cả IPv4 cũng vỡ thành nhiều dòng. */
+    const ôIPv4 = khung ? [...khung.querySelectorAll('tbody tr')]
+      .map(tr => tr.children[5]).filter(td => td && /^[0-9.]+$/.test(td.textContent.trim())) : [];
+    const ipv4NhiềuDòng = ôIPv4.filter(td => {
+      const r = document.createRange(); r.selectNodeContents(td);
+      return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1;
+    }).length;
+    return { chiTiết: ô ? ô.textContent.trim() : null, tràn: tràn(), trànKhôngSổ, cột,
+             ipv4: ôIPv4.length, ipv4NhiềuDòng,
+             ôTràn: ô ? ô.scrollWidth - ô.clientWidth : null, lộ: thô.includes(s) };
+  }, bíMật);
+  const muốn = `POST /settings: registration_require_invite ${hiện(cũ.registration_require_invite)} → ${mờiMới}; `
+    + `telegram_webhook_secret (đã đổi); trusted_ip_header ${hiện(cũ.trusted_ip_header)} → ${header}`;
+  /* Che mọi bí mật đã biết trước khi in: lúc bản vá làm lộ giá trị, dòng sổ in
+   * ra log sẽ mang chính bí mật cũ, mà trên bản sao đó có thể là bí mật thật.
+   * Thay đúng chuỗi đã biết bằng độ dài của nó, không đoán theo hình dạng. */
+  const che = t => [cũ.telegram_webhook_secret, cũ.telegram_bot_token, cũ.telegram_login_secret, bíMật]
+    .filter(Boolean).reduce((a, v) => a.split(v).join('<bí mật ' + v.length + ' ký tự>'), t || '');
+  ok('Sổ thao tác: bấm Lưu Cài đặt chỉ ghi ba khoá vừa đổi, kèm cũ → mới',
+     sổ.chiTiết === muốn, JSON.stringify(che(sổ.chiTiết)));
+  ok('Sổ thao tác: bí mật nạp ví chỉ ghi "(đã đổi)", không có trong câu trả lời /audit',
+     sổ.chiTiết !== null && sổ.lộ === false && !sổ.chiTiết.includes(bíMật), 'lộ ' + sổ.lộ);
+  ok('Sổ thao tác: chi tiết dài xuống dòng trong ô, không làm bảng rộng thêm',
+     sổ.ôTràn !== null && sổ.ôTràn <= 1 && sổ.tràn <= sổ.trànKhôngSổ + 1,
+     JSON.stringify({ ôTràn: sổ.ôTràn, tràn: sổ.tràn, trànKhôngSổ: sổ.trànKhôngSổ, cột: sổ.cột }));
+  /* Bản sao mang sổ thật, có dòng IPv6 38 ký tự: trước khi ô IP ngắt được thì
+   * bảng tràn 47px ở màn này, kể cả khi ẩn hết dòng settings.set. */
+  ok('Sổ thao tác: bảng không tràn ngang ở màn 1600px, kể cả dòng IPv6',
+     sổ.tràn !== null && sổ.tràn <= 1, JSON.stringify({ tràn: sổ.tràn, cột: sổ.cột }));
+  ok('Sổ thao tác: mỗi địa chỉ IPv4 nằm trên một dòng',
+     sổ.ipv4 > 0 && sổ.ipv4NhiềuDòng === 0, JSON.stringify({ ipv4: sổ.ipv4, nhiềuDòng: sổ.ipv4NhiềuDòng }));
+  await page.screenshot({ path: `${OUT}/04b-so-thao-tac.png` });
+  await page.evaluate(c => apiPost('/settings', c), {
+    registration_require_invite: cũ.registration_require_invite ?? 'false',
+    telegram_webhook_secret: cũ.telegram_webhook_secret ?? '',
+    trusted_ip_header: cũ.trusted_ip_header ?? '' });
+}
+
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
  *
  * mkpdev dựng api.App trực tiếp và không đi qua core.Boot, nên SecretFault của
