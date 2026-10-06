@@ -183,9 +183,7 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 	// lúc người dùng bấm vào liên kết giới thiệu.
 	code := strings.TrimSpace(in.ReferralCode)
 	if code == "" {
-		if cookie, errCookie := r.Cookie(referralCookie); errCookie == nil {
-			code = strings.TrimSpace(cookie.Value)
-		}
+		code = mãGiớiThiệuTừCookie(r)
 	}
 	referredBy := s.referrerID(code)
 
@@ -196,8 +194,7 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 	// email hay kênh nào khác để nói riêng với họ, nên không che được. Bật nút
 	// này thì chỉ người giữ một mã giới thiệu hợp lệ mới tới được chỗ đó.
 	if s.settingBool(settingRegistrationRequireInvite) && referredBy == "" {
-		writeErr(w, http.StatusForbidden,
-			"trang chỉ nhận đăng ký qua liên kết giới thiệu")
+		writeErr(w, http.StatusForbidden, câuThiếuMãGiớiThiệu(code))
 		return
 	}
 
@@ -243,6 +240,25 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.issueSession(w, r, user)
+}
+
+// câuThiếuMãGiớiThiệu nói người đăng ký sai ở đâu: chưa nhập mã, hay mã nhập
+// không thuộc ai. Một câu chung cho cả hai thì người gõ nhầm một ký tự không
+// biết là mình đã gõ nhầm.
+func câuThiếuMãGiớiThiệu(mã string) string {
+	if mã == "" {
+		return "trang chỉ nhận đăng ký bằng mã giới thiệu; nhập mã giới thiệu trước"
+	}
+	return "mã giới thiệu không đúng"
+}
+
+// mãGiớiThiệuTừCookie đọc mã mà trang đã cất khi người dùng bấm vào liên kết
+// giới thiệu. Một hàm cho cả hai đường đăng ký, để chúng không đọc hai cách.
+func mãGiớiThiệuTừCookie(r *http.Request) string {
+	if cookie, err := r.Cookie(referralCookie); err == nil {
+		return strings.TrimSpace(cookie.Value)
+	}
+	return ""
 }
 
 // referrerID đổi một mã giới thiệu thành mã người giới thiệu.
@@ -408,7 +424,10 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open": s.settingBool(settingRegistrationOpen),
 		"require_approval":  s.settingBool(settingRequireApproval),
-		"telegram_enabled":  telegram,
+		// Trang cần cờ này để đặt ô mã giới thiệu lên đầu và khoá các nút đăng
+		// ký tới khi có mã. Máy chủ vẫn tự kiểm ở cả hai đường đăng ký.
+		"require_invite":   s.settingBool(settingRegistrationRequireInvite),
+		"telegram_enabled": telegram,
 	})
 }
 
@@ -439,14 +458,31 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 
 // vàoBằngTelegram đổi một mã Telegram ĐÃ XÁC THỰC thành phiên, và tạo tài khoản
 // khi mã ấy chưa gắn với ai: đăng nhập và đăng ký bằng Telegram là một đường.
-// Tài khoản mới chịu đúng hai cờ của đường đăng ký thường.
+// Tài khoản mới chịu đúng BA cờ của đường đăng ký thường: mở đăng ký, chỉ nhận
+// người có mã giới thiệu, và duyệt tay.
+//
+// mãGiớiThiệu là mã đi theo vé, tức mã người dùng gõ trên trang Đăng ký trước
+// khi bấm nút. Vé không mang mã thì lùi về cookie của liên kết giới thiệu,
+// đúng như đường mật khẩu.
 //
 // Người gọi PHẢI xác thực trước. Hàm này tin telegramID.
-func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, telegramID int64, fields map[string]string) {
+func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, telegramID int64,
+	fields map[string]string, mãGiớiThiệu string) {
 	user, errUser := account.ByTelegramID(s.db, telegramID)
 	if errUser == nil {
+		// Cùng hai câu với đường mật khẩu. Bản trước trả một câu lỗi gộp "khoá
+		// hoặc chờ duyệt", nên người vừa đăng ký bằng Telegram bấm lại nút là
+		// thấy chữ đỏ thay vì trang Chờ duyệt.
+		if user.Status == account.StatusPending {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":    "tài khoản đang chờ người vận hành duyệt",
+				"status":   string(account.StatusPending),
+				"username": user.Username,
+			})
+			return
+		}
 		if user.Status != account.StatusActive {
-			writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá hoặc chờ duyệt")
+			writeErr(w, http.StatusForbidden, "tài khoản đang bị khoá")
 			return
 		}
 		s.audit(user.ID, "", "portal.login.telegram", s.clientIP(r))
@@ -458,9 +494,27 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 		return
 	}
 	// Chưa có tài khoản nào gắn mã Telegram này: đây là một lần ĐĂNG KÝ, nên
-	// nó chịu đúng hai cờ của đường đăng ký thường.
+	// nó chịu đúng ba cờ của đường đăng ký thường.
 	if !s.settingBool(settingRegistrationOpen) {
 		writeErr(w, http.StatusForbidden, "trang chưa mở đăng ký")
+		return
+	}
+	mã := strings.TrimSpace(mãGiớiThiệu)
+	if mã == "" {
+		mã = mãGiớiThiệuTừCookie(r)
+	}
+	ngườiGiớiThiệu := s.referrerID(mã)
+	// CHỈ NHẬN NGƯỜI ĐƯỢC MỜI ở cả đường Telegram. Bản trước bỏ sót cờ này
+	// ở đây, nên khi nó bật thì Telegram là đường đăng ký không cần mã: đo trên
+	// bản thật ngày 2026-10-05 có một tài khoản chờ duyệt tạo bằng Telegram,
+	// không mã giới thiệu, trong lúc cờ đang bật.
+	if s.settingBool(settingRegistrationRequireInvite) && ngườiGiớiThiệu == "" {
+		s.audit("", "", "portal.register.rejected", s.clientIP(r))
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "Telegram này chưa có tài khoản, và trang chỉ nhận đăng ký bằng mã giới thiệu. " +
+				"Mở Tạo tài khoản, nhập mã rồi bấm Đăng ký bằng Telegram.",
+			"status": "invite_required",
+		})
 		return
 	}
 	status := account.StatusActive
@@ -477,7 +531,7 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 			Username:   u,
 			TelegramID: &telegramID,
 			Status:     status,
-			ReferredBy: s.referrerID(referralFromRequest(r)),
+			ReferredBy: ngườiGiớiThiệu,
 		})
 	}
 	created, errCreate := dựng(tên)
@@ -488,10 +542,17 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 		fail(w, errCreate)
 		return
 	}
+	// Bản trước không ghi dòng sổ nào ở đây, nên tài khoản tạo bằng Telegram
+	// không để lại dấu đăng ký: đo được một tài khoản như vậy bị xoá ngày
+	// 2026-10-05 mà sổ không có lần đăng ký nào của nó.
+	s.audit(created.ID, "", "portal.register.telegram", s.clientIP(r))
 	if status != account.StatusActive {
+		// Trả TÊN đăng nhập: trang Chờ duyệt bảo người dùng gửi tên này cho
+		// người vận hành, và tên của tài khoản Telegram là tên hệ tự chọn.
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":  account.StatusPending,
-			"message": "đã tạo tài khoản, chờ người vận hành duyệt",
+			"status":   account.StatusPending,
+			"message":  "đã tạo tài khoản, chờ người vận hành duyệt",
+			"username": created.Username,
 		})
 		return
 	}
@@ -511,14 +572,4 @@ func telegramUsername(fields map[string]string, telegramID int64) (string, strin
 		return duPhong, duPhong
 	}
 	return name, duPhong
-}
-
-func referralFromRequest(r *http.Request) string {
-	if code := strings.TrimSpace(r.URL.Query().Get("ref")); code != "" {
-		return code
-	}
-	if cookie, err := r.Cookie(referralCookie); err == nil {
-		return strings.TrimSpace(cookie.Value)
-	}
-	return ""
 }
