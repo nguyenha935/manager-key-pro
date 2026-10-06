@@ -58,11 +58,15 @@ type véTelegram struct {
 	// chia sẻ; thiếu vế này thì ai đọc được URL ấy cũng đổi được nó thành phiên.
 	bíMật string
 	// chủ là tài khoản xin vé để GẮN Telegram. Rỗng là vé đăng nhập.
-	chủ        string
-	hếtHạn     time.Time
-	telegramID int64
-	trường     map[string]string
-	đãBáo      bool
+	chủ string
+	// mãGiớiThiệu là mã người dùng gõ trên trang Đăng ký trước khi bấm nút.
+	// Nó đi theo vé vì lúc bấm Start trang không còn gửi gì nữa: phiên được cấp
+	// ở lượt hỏi, và lượt hỏi không mang thân.
+	mãGiớiThiệu string
+	hếtHạn      time.Time
+	telegramID  int64
+	trường      map[string]string
+	đãBáo       bool
 }
 
 // khoTelegram giữ các vé đang chờ.
@@ -122,8 +126,14 @@ func mãNgẫuNhiên(sốByte int) (string, error) {
 
 // telegramStart sinh một vé và trả link mở app.
 //
-// Thân {"mode":"link"} là vé GẮN Telegram vào tài khoản đang đăng nhập; thân
-// trống hay mode khác là vé đăng nhập, cũng là vé đăng ký.
+// Thân {"mode":"link"} là vé GẮN Telegram vào tài khoản đang đăng nhập.
+// {"mode":"register","ref":"<mã>"} là vé từ trang Đăng ký, mang mã giới thiệu.
+// Thân trống hay mode khác là vé đăng nhập, cũng là vé đăng ký khi Telegram
+// chưa có tài khoản.
+//
+// Vé đăng ký bị từ chối NGAY, trước khi mở Telegram, khi trang chưa mở đăng ký
+// hoặc khi trang chỉ nhận người có mã giới thiệu mà mã thiếu hay sai: bắt người
+// dùng bấm Start rồi mới báo là để họ đi hết một vòng vô ích.
 func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 	// Bot chưa nối thì vé sinh ra sẽ chờ tới hết hạn. Nói ngay còn hơn để người
 	// dùng đứng nhìn một ô xoay. Lý do cụ thể chỉ ở trang quản trị: câu này đi
@@ -134,11 +144,25 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Mode string `json:"mode"`
+		Ref  string `json:"ref"`
 	}
 	// Thân trống là vé đăng nhập, không phải lỗi.
 	_ = readJSON(r, &in)
+	mã := strings.TrimSpace(in.Ref)
+	if in.Mode == "register" {
+		if !s.settingBool(settingRegistrationOpen) {
+			writeErr(w, http.StatusForbidden, "trang chưa mở đăng ký")
+			return
+		}
+		if s.settingBool(settingRegistrationRequireInvite) && s.referrerID(mã) == "" {
+			writeErr(w, http.StatusBadRequest, câuThiếuMãGiớiThiệu(mã))
+			return
+		}
+	}
 	chủ := ""
 	if in.Mode == "link" {
+		// Vé gắn Telegram không đăng ký ai, nên không mang mã giới thiệu nào.
+		mã = ""
 		who, errPhiên := s.phiênCủa(r)
 		if errPhiên != nil {
 			writeErr(w, http.StatusUnauthorized, "phiên đăng nhập đã hết, đăng nhập lại rồi gắn Telegram")
@@ -155,7 +179,8 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 
 	khoVé.mu.Lock()
 	khoVé.dọn(time.Now())
-	khoVé.vé[nonce] = &véTelegram{bíMật: bíMật, chủ: chủ, hếtHạn: time.Now().Add(nonceTTL)}
+	khoVé.vé[nonce] = &véTelegram{bíMật: bíMật, chủ: chủ, mãGiớiThiệu: mã,
+		hếtHạn: time.Now().Add(nonceTTL)}
 	khoVé.mu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -297,14 +322,14 @@ func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "waiting"})
 		return
 	}
-	telegramID, trường, chủ := v.telegramID, v.trường, v.chủ
+	telegramID, trường, chủ, mã := v.telegramID, v.trường, v.chủ, v.mãGiớiThiệu
 	delete(khoVé.vé, nonce)
 	khoVé.mu.Unlock()
 
 	if chủ != "" {
 		s.gắnTelegram(w, r, chủ, telegramID)
 	} else {
-		s.vàoBằngTelegram(w, r, telegramID, trường)
+		s.vàoBằngTelegram(w, r, telegramID, trường, mã)
 	}
 	// Ghi SAU khi gắn hay vào xong: mã chỉ được lưu danh tính khi nó đã thuộc một
 	// tài khoản, người chỉ bấm Start mà không vào đâu thì hệ không giữ tên họ.

@@ -2507,6 +2507,99 @@ if (!KEY_THU) {
   await pt.close();
 }
 
+/* ===== MÃ GIỚI THIỆU BẮT BUỘC: CHẶN TRƯỚC NÚT ĐĂNG KÝ =====
+ *
+ * Cậu báo 2026-10-06: bật "chỉ nhận đăng ký qua liên kết giới thiệu" mà nút
+ * Telegram vẫn đăng ký được, sinh một tài khoản chờ duyệt rồi báo lỗi. Khối này
+ * TỰ BẬT cờ trên bản sao (không dựa vào cấu hình bản sao đang mang), soi trang
+ * Đăng ký, rồi trả cờ về như cũ. window.open được thay như khối trên, và hai câu
+ * trả lời 403 của lượt hỏi được dựng bằng route để đi đúng nhánh của trang. */
+{
+  const cờCũ = await page.evaluate(async () => {
+    const s = (await apiGet('/settings')).settings || {};
+    return {registration_open: String(s.registration_open || 'false'),
+            registration_require_invite: String(s.registration_require_invite || 'false')};
+  });
+  const mãĐúng = await page.evaluate(async () =>
+    (((await apiGet('/users?limit=500')).users || []).find(u => u.referral_code) || {}).referral_code || '');
+  await page.evaluate(() => apiPost('/settings', {registration_open: 'true', registration_require_invite: 'true'}));
+  const pr = await b.newPage({ viewport: { width: 1280, height: 900 } });
+  pr.setDefaultTimeout(8000);
+  await pr.goto(PORTAL + '#register', { waitUntil: 'networkidle' });
+  await pr.waitForTimeout(900);
+  const đọc = () => pr.evaluate(() => {
+    const ô = document.getElementById('reg-ref');
+    const khoá = id => { const n = document.getElementById(id); return n ? n.disabled : null; };
+    return {
+      ôĐầu: (document.querySelector('#page .card input') || {}).id || '',
+      nhãn: ô ? ((ô.closest('.ctl') || {}).textContent || '').trim() : '',
+      tg: khoá('tg-btn'), dk: khoá('reg-btn'),
+    };
+  });
+  const đầu = await đọc();
+  ok('chỉ nhận người có mã: ô mã giới thiệu đứng đầu thẻ Đăng ký và ghi là bắt buộc',
+     đầu.ôĐầu === 'reg-ref' && /Mã giới thiệu/.test(đầu.nhãn) && !/nếu có/.test(đầu.nhãn), JSON.stringify(đầu));
+  ok('chỉ nhận người có mã: nút Telegram và nút Tạo tài khoản khoá khi ô mã trống',
+     đầu.tg === true && đầu.dk === true, JSON.stringify(đầu));
+  await pr.fill('#reg-ref', 'MAKHONGCO');
+  const cóMã = await đọc();
+  ok('gõ mã thì hai nút đăng ký mở', cóMã.tg === false && cóMã.dk === false, JSON.stringify(cóMã));
+
+  await pr.evaluate(() => {
+    window.__moRa = []; window.__đóng = 0;
+    window.open = () => ({ close() { window.__đóng++; }, location: { set href(u) { window.__moRa.push(u); } } });
+  });
+  if (cóMã.tg === false) await pr.click('#tg-btn');
+  await pr.waitForTimeout(1500);
+  const sai = await pr.evaluate(() => ({ moRa: window.__moRa, đóng: window.__đóng,
+    trạngThái: ((document.getElementById('tg-state') || {}).textContent || '').trim() }));
+  ok('mã sai: không mở Telegram, báo mã không đúng ngay dưới nút',
+     sai.moRa.length === 0 && sai.đóng === 1 && /mã giới thiệu không đúng/i.test(sai.trạngThái), JSON.stringify(sai));
+
+  ok('bản sao có một mã giới thiệu thật để soi', !!mãĐúng);
+  if (mãĐúng) {
+    await pr.fill('#reg-ref', mãĐúng);
+    if (await pr.isEnabled('#tg-btn')) await pr.click('#tg-btn');
+    await pr.waitForTimeout(1500);
+    const đúng = await pr.evaluate(() => ({ moRa: window.__moRa,
+      trạngThái: ((document.getElementById('tg-state') || {}).textContent || '').trim() }));
+    ok('mã đúng: mở Telegram kèm vé và chờ Start',
+       đúng.moRa.length === 1 && /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=[0-9a-f]{32}$/.test(đúng.moRa[0]) && /Đang chờ/.test(đúng.trạngThái),
+       JSON.stringify(đúng));
+    await pr.evaluate(() => tgDungCho());
+  }
+  await pr.fill('#reg-ref', '');
+  const xoá = await đọc();
+  ok('xoá mã thì hai nút khoá lại', xoá.tg === true && xoá.dk === true, JSON.stringify(xoá));
+
+  /* Hai câu trả lời 403 của lượt hỏi: Telegram chưa có tài khoản ở trang chỉ
+   * nhận người có mã thì chỉ đường sang Tạo tài khoản; đang chờ duyệt thì sang
+   * trang Chờ duyệt kèm tên, không in chữ đỏ. */
+  const hỏiTrả = async (thân) => {
+    await pr.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
+    await pr.waitForTimeout(700);
+    await pr.evaluate(() => { window.open = () => ({ close() {}, location: { set href(u) {} } }); });
+    await pr.unroute('**/auth/telegram/poll*').catch(() => {});
+    await pr.route('**/auth/telegram/poll*', route => route.fulfill({ status: 403,
+      contentType: 'application/json', body: JSON.stringify(thân) }));
+    await pr.click('#page .tg-khoi button');
+    await pr.waitForTimeout(3200);
+    return pr.evaluate(() => ({ hash: location.hash,
+      trạngThái: ((document.getElementById('tg-state') || {}).innerHTML || ''),
+      trang: ((document.getElementById('page') || {}).textContent || '').replace(/\s+/g, ' ').slice(0, 400) }));
+  };
+  const cầnMã = await hỏiTrả({error: 'Telegram này chưa có tài khoản, và trang chỉ nhận đăng ký bằng mã giới thiệu.', status: 'invite_required'});
+  ok('Telegram chưa có tài khoản ở trang chỉ nhận người có mã: báo rõ và chỉ sang Tạo tài khoản',
+     /mã giới thiệu/.test(cầnMã.trạngThái) && /authTab\('register'\)/.test(cầnMã.trạngThái) && !/class="note bad"/.test(cầnMã.trạngThái),
+     JSON.stringify(cầnMã.trạngThái.slice(0, 200)));
+  const chờ = await hỏiTrả({error: 'tài khoản đang chờ người vận hành duyệt', status: 'pending', username: 'nguoi_cho_duyet'});
+  ok('đang chờ duyệt: sang trang Chờ duyệt kèm tên, không in chữ đỏ',
+     /pending/.test(chờ.hash) && chờ.trang.includes('nguoi_cho_duyet'), JSON.stringify(chờ));
+  await pr.screenshot({ path: `${OUT}/07d-ma-gioi-thieu.png` });
+  await pr.close();
+  await page.evaluate(c => apiPost('/settings', c), cờCũ);
+}
+
 // ---------------------------------------------- phần đã đăng nhập
 const USER_THU = process.env.MKP_UI_USER || '';
 const PASS_THU = process.env.MKP_UI_PASS || '';

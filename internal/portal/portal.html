@@ -333,7 +333,7 @@ const VIEWS = { check:'Kiểm tra key', auth:'Đăng nhập', register:'Tạo t�
  *
  * Mặc định đóng hết: chưa hỏi được máy chủ thì đừng mời người ta vào một cửa
  * có thể không mở. */
-let CFG = { registration_open: false, require_approval: false, telegram_enabled: false };
+let CFG = { registration_open: false, require_approval: false, require_invite: false, telegram_enabled: false };
 function go(name, arg){ location.hash = name + (arg ? ':' + arg : ''); }
 function nav(active){
   /* HAI tab khi chưa đăng nhập, không ba, và KHÔNG có nút Đăng nhập ở góc phải.
@@ -432,11 +432,13 @@ function canhTabDangChon(){
    hẳn widget. */
 let _tgPoll = null;
 
-/* tgKhoi dựng nút và ô trạng thái của nó. mode 'login' cho trang Đăng nhập và
- * Đăng ký, 'link' cho trang Tài khoản. */
-function tgKhoi(mode, nhan){
+/* tgKhoi dựng nút và ô trạng thái của nó. mode 'login' cho trang Đăng nhập,
+ * 'register' cho trang Đăng ký (vé mang mã giới thiệu), 'link' cho trang Tài
+ * khoản. khoa vẽ nút ở trạng thái khoá: trang Đăng ký khoá nó tới khi có mã
+ * giới thiệu, lúc trang chỉ nhận người có mã. */
+function tgKhoi(mode, nhan, khoa){
   return '<div class="tg-khoi" style="display:flex;flex-direction:column;gap:8px">'
-    + btn(nhan, 'primary', '', "tgMoApp('"+mode+"')")
+    + btn(nhan, 'primary', '', "tgMoApp('"+mode+"')", 'id="tg-btn"'+(khoa ? ' disabled' : ''))
     + '<div id="tg-state" aria-live="polite"></div></div>';
 }
 function tgChia(chu){
@@ -452,12 +454,20 @@ function tgTrangThai(html, tone){
 
 async function tgMoApp(mode){
   tgDungCho();
+  /* Vé từ trang Đăng ký mang mã giới thiệu: lúc người dùng bấm Start thì trang
+   * không còn gửi gì nữa, nên mã phải đi theo vé ngay từ đầu. Trang chỉ nhận
+   * người có mã mà ô còn trống thì dừng TRƯỚC khi mở cửa sổ Telegram. */
+  const than = {mode};
+  if (mode === 'register'){
+    than.ref = val('reg-ref').trim();
+    if (CFG.require_invite && !than.ref){ tgTrangThai('Nhập mã giới thiệu trước.', 'warn'); return; }
+  }
   /* Mở cửa sổ NGAY trong cú bấm: Safari trên iPhone chặn cửa sổ mở sau một lời
    * gọi mạng, vì lúc ấy nó không còn là cú bấm của người dùng. Bị chặn hẳn thì
    * vẫn còn link Mở Telegram ngay dưới nút. */
   const cua = window.open('', '_blank');
   try {
-    const r = await post('/auth/telegram/start', {mode});
+    const r = await post('/auth/telegram/start', than);
     if (cua) cua.location.href = r.link;
     tgTrangThai('Đang chờ bạn bấm <b>Start</b> trong Telegram. '
       + '<a href="'+esc(r.link)+'" target="_blank" rel="noopener">Mở Telegram</a>'
@@ -489,13 +499,21 @@ function tgCho(nonce, ttl, mode){
       if (r.status === 'waiting') return;
       tgDungCho();
       if (r.status === 'expired'){ tgTrangThai('Lần mở này đã hết hạn. Bấm nút để thử lại.', 'warn'); return; }
-      if (r.status === 'pending'){ _pendingUser = ''; return go('pending'); }
+      if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
       me = (await get('/me')).user;
       if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
       go('home');
     } catch(e){
       if (!e.status || e.status === 429) return;
       tgDungCho();
+      /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
+       * thái có trang riêng: bản trước in "tài khoản đang bị khoá hoặc chờ duyệt"
+       * dưới nút cho người vừa đăng ký bằng Telegram bấm lại. Còn Telegram chưa
+       * có tài khoản ở trang chỉ nhận người có mã thì chỉ đường sang Tạo tài
+       * khoản, nơi có ô mã. */
+      const st = e.body && e.body.status;
+      if (st === 'pending'){ _pendingUser = e.body.username || ''; return go('pending'); }
+      if (st === 'invite_required'){ tgTrangThai(esc(e.message)+' <a onclick="authTab(\'register\')">Mở Tạo tài khoản</a>', 'warn'); return; }
       tgTrangThai(esc(e.message), 'bad');
     } finally {
       dangHoi = false;
@@ -696,13 +714,21 @@ async function doLogin(){
  * Telegram chưa gắn với ai thì chính nó là đường đăng ký. */
 function theDangKy(){
   let ref = '';
-  try { ref = new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''; } catch(e){}
+  try { ref = decodeURIComponent(new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''); } catch(e){}
+  /* TRANG CHỈ NHẬN NGƯỜI CÓ MÃ GIỚI THIỆU: ô mã lên ĐẦU và ghi là bắt buộc,
+   * còn cả hai nút đăng ký khoá tới khi ô có chữ. Bản trước để ô ở cuối với
+   * chữ "(nếu có)", và nút Telegram đăng ký được mà không cần mã (Cậu báo
+   * 2026-10-06). Mã đúng hay sai do máy chủ nói ở lần bấm, ở cả hai đường. */
+  const batBuoc = !!CFG.require_invite, khoa = batBuoc && !ref.trim();
+  const oMa = ctl(batBuoc ? 'Mã giới thiệu' : 'Mã giới thiệu (nếu có)',
+    inp('reg-ref', ref, batBuoc ? 'Bắt buộc' : '', 'text', 'autocomplete="off" oninput="regMaDoi()"'));
   return '<div class="card"><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + (CFG.telegram_enabled ? tgKhoi('login', 'Đăng ký bằng Telegram') + tgChia('hoặc username và mật khẩu') : '')
+    + (batBuoc ? oMa + '<span class="help">Trang chỉ nhận đăng ký bằng mã giới thiệu. Nhập mã trước, rồi chọn Telegram hoặc username và mật khẩu.</span>' : '')
+    + (CFG.telegram_enabled ? tgKhoi('register', 'Đăng ký bằng Telegram', khoa) + tgChia('hoặc username và mật khẩu') : '')
     + ctl('Username', inp('reg-user', '', 'username', 'text', 'autocomplete="username"'))
     + ctl('Mật khẩu', inp('reg-pass', '', '', 'password', 'autocomplete="new-password" onkeydown="if(event.key===\'Enter\')doRegister()"'))
-    + ctl('Mã giới thiệu (nếu có)', inp('reg-ref', decodeURIComponent(ref||''), ''))
-    + btn('Tạo tài khoản', 'primary', '', 'doRegister()')
+    + (batBuoc ? '' : oMa)
+    + btn('Tạo tài khoản', 'primary', '', 'doRegister()', 'id="reg-btn"'+(khoa ? ' disabled' : ''))
     + (CFG.require_approval ? '<span class="help">Người vận hành duyệt xong thì tài khoản mới đăng nhập được.</span>' : '')
     + '</div></div>';
 }
@@ -710,6 +736,12 @@ function theDangKy(){
  *
  * Bản trước chỉ nổi một thông báo rồi tắt, và lần đăng nhập sau nhận đúng câu
  * "tài khoản đang bị khoá hoặc chờ duyệt" — gộp hai chuyện khác hẳn nhau. */
+/* regMaDoi mở hai nút đăng ký khi ô mã có chữ, và khoá lại khi ô trống. */
+function regMaDoi(){
+  if (!CFG.require_invite) return;
+  const co = !!val('reg-ref').trim();
+  ['tg-btn', 'reg-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !co; });
+}
 let _pendingUser = '';
 function renderPending(){
   return masthead('Manager Key Pro', 'Chờ duyệt', 'Tài khoản đã tạo xong và đang chờ người vận hành duyệt.')
@@ -720,9 +752,11 @@ function renderPending(){
     + '</div></div></div>';
 }
 async function doRegister(){
-  const u = val('reg-user').trim();
+  const u = val('reg-user').trim(), ref = val('reg-ref').trim();
+  // Phím Enter ở ô mật khẩu đi thẳng vào đây, không qua nút đang khoá.
+  if (CFG.require_invite && !ref){ bad('Nhập mã giới thiệu trước'); return; }
   try {
-    const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref: val('reg-ref').trim()});
+    const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref});
     closeDialog();
     if (r.status === 'pending'){ _pendingUser = u; return go('pending'); }
     me = r.user; go('home');
