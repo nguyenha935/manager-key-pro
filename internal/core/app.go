@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -183,6 +184,13 @@ func (a *App) Boot(cfg config.Config) error {
 	// v1 không có bước di trú. Lấp chỗ trống ngay lúc khởi động, không đè lên
 	// một tỷ giá đã có.
 	pricing.MigrateFXLegacy(a.DB)
+	// Cấu hình hoa hồng cũng mất theo đúng cách ấy: bốn khoá của bản trước mang
+	// tên gạch dưới, mã này đọc tên dấu chấm.
+	if note, errRef := api.MigrateReferralLegacy(a.DB); errRef != nil {
+		log.Printf("[mkp] %v", errRef)
+	} else if note != "" {
+		log.Printf("[mkp] %s", note)
+	}
 
 	a.booted = true
 	go a.firstRefresh()
