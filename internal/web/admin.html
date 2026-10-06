@@ -2131,7 +2131,7 @@ function treeValuesKeepUnseen(id, daKhai){
 }
 function keyHistoryTab(k){
   const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(String(q.request_id).slice(0,8))+'…</a>' : '-')]));
-  const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>')]));
+  const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào')
     + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào');
 }
@@ -3447,7 +3447,7 @@ async function sysAudit(){
   const q = auditFilter.q.toLowerCase();
   const list = (r.audit||[]).filter(a => !q || (a.actor+' '+a.action+' '+a.detail+' '+a.key_id+' '+a.user_id+' '+a.ip).toLowerCase().includes(q));
   const actions = [...new Set((r.audit||[]).map(a => a.action))].sort();
-  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\',\''+esc(a.key_id)+'\')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>')]));
+  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\',\''+esc(a.key_id)+'\')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
     + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống') + '<div class="pagination"><span>'+fmtInt(list.length)+' dòng · Giữ vĩnh viễn</span></div>';
 }

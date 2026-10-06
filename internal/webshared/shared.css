@@ -210,6 +210,15 @@ th{position:sticky;top:0;z-index:1;color:var(--text-secondary);font-size:10px;fo
 th.r,td.r{text-align:right}
 td.r{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 td.wrap{white-space:normal}
+/* Hai ô của bảng sổ thao tác ngắt được ở bất kỳ đâu. Ô Chi tiết: dòng
+ * settings.set liệt kê từng khoá đã đổi kèm giá trị, có khi là chuỗi dài không
+ * có chỗ ngắt. Ô IP: địa chỉ IPv6 dài 38 ký tự; đo ngày 2026-10-06 thì 14 dòng
+ * như vậy trên bản thật kéo bảng rộng hơn khung 47px ở màn 1600px. Ô IP có
+ * bề rộng tối thiểu: thiếu nó thì bảng bóp cột về một ký tự và cả IPv4 cũng
+ * vỡ thành ba dòng; 120px giữ một IPv4 dài nhất trên một dòng. */
+td.so-chitiet,td.so-ip{white-space:normal;overflow-wrap:anywhere}
+td.so-chitiet{min-width:240px}
+td.so-ip{min-width:120px}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:color-mix(in srgb,var(--bg-primary) 55%,transparent)}
 tr.expanded td{background:var(--ok-soft)}

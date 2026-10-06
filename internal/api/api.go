@@ -77,6 +77,9 @@ type Ctx struct {
 
 	fields map[string]any
 	parsed bool
+	// auditDetail là phần chi tiết riêng của dòng sổ kiểm toán mà tuyến tự
+	// đặt, đi sau phương thức và đường dẫn. Rỗng thì sổ chỉ ghi hai thứ đó.
+	auditDetail string
 }
 
 // Response là câu trả lời không phải JSON: trang quản trị và tệp ảnh.
@@ -446,10 +449,14 @@ func (a *App) audit(action string, c *Ctx) {
 			keyID = id
 		}
 	}
+	detail := c.Method + " " + c.Path
+	if c.auditDetail != "" {
+		detail += ": " + c.auditDetail
+	}
 	_, _ = a.DB.SQL().Exec(`
 		INSERT INTO audit_log (user_id, key_id, actor, action, detail, created_at)
 		VALUES (?, ?, 'management', ?, ?, ?)`,
-		userID, keyID, action, c.Method+" "+c.Path, store.Now())
+		userID, keyID, action, detail, store.Now())
 }
 
 // ------------------------------------------------------------------ tham số

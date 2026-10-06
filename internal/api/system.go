@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
@@ -82,20 +84,38 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 		return nil, fmt.Errorf("%w: không có khoá nào để ghi", errBadRequest)
 	}
 	// Một giao dịch cho cả lô: ghi được nửa số khoá rồi hỏng sẽ để lại một cấu
-	// hình chưa từng ai đặt.
+	// hình chưa từng ai đặt. Giá trị cũ đọc trong CÙNG giao dịch, nên sổ nói
+	// đúng cái mà lần ghi này đã đổi.
+	var đổi []string
 	errTx := a.DB.Tx(func(tx *sql.Tx) error {
 		for key, value := range in {
+			var cũ sql.NullString
+			if errOld := tx.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).
+				Scan(&cũ); errOld != nil && !errors.Is(errOld, sql.ErrNoRows) {
+				return fmt.Errorf("đọc cài đặt %q: %w", key, errOld)
+			}
 			if _, errExec := tx.Exec(`
 				INSERT INTO settings (key, value) VALUES (?, ?)
 				ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 				key, value); errExec != nil {
 				return fmt.Errorf("ghi cài đặt %q: %w", key, errExec)
 			}
+			if !cũ.Valid || cũ.String != value {
+				đổi = append(đổi, settingChange(key, cũ, value))
+			}
 		}
 		return nil
 	})
 	if errTx != nil {
 		return nil, errTx
+	}
+	// Trang Cài đặt gửi cả lô khoá ở mỗi lần Lưu, nên sổ chỉ ghi khoá có giá
+	// trị khác đi. Bản trước ghi mỗi "POST /settings": đo ngày 2026-10-06 thì
+	// sáu dòng sổ không dòng nào nói được cờ mã giới thiệu bật lúc nào.
+	sort.Strings(đổi)
+	c.auditDetail = "không khoá nào đổi giá trị"
+	if len(đổi) > 0 {
+		c.auditDetail = strings.Join(đổi, "; ")
 	}
 	// Token, tên bot và địa chỉ công khai quyết định webhook của bot Telegram.
 	// Soát ngay thay vì để người vận hành chờ tới lượt soát định kỳ: chạy nền
@@ -106,6 +126,49 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 		return nil, errRead
 	}
 	return map[string]any{"settings": values}, nil
+}
+
+// settingAuditValues là các khoá được ghi GIÁ TRỊ vào sổ kiểm toán: cờ bật
+// tắt, con số, đường dẫn và tên công khai. Đây là danh sách CHO PHÉP chứ không
+// phải danh sách cấm: khoá bí mật (token bot, bí mật webhook, bí mật đăng nhập)
+// và mọi khoá chưa khai ở đây chỉ được ghi tên kèm "(đã đổi)". Khoá mới mặc
+// định không lộ giá trị, đó là chiều an toàn.
+var settingAuditValues = map[string]bool{
+	"registration_open": true, "require_approval": true, "registration_require_invite": true,
+	"min_password_len": true, "login_lock_after": true, "session_ttl_days": true,
+	"public_auth_rpm": true, "trusted_ip_header": true, "skip_exhausted_credentials": true,
+	"telegram_bot_username": true, "portal_public_url": true, "portal_path": true,
+	"user_log_columns": true, "full_log_retention_hours": true, "hold_multiplier_default": true,
+	"log_mode_global": true, "tunnel_mode": true, "fx_mode": true, "fx_usd_vnd": true,
+	settingReferralMode: true, settingReferralTiers: true,
+	settingReferralFixed: true, settingReferralQualify: true,
+}
+
+// auditTextMax là số ký tự tối đa của một tên khoá hay một giá trị trong sổ.
+const auditTextMax = 120
+
+// settingChange viết một khoá đã đổi cho sổ kiểm toán.
+func settingChange(key string, cũ sql.NullString, mới string) string {
+	tên := auditText(key)
+	if !settingAuditValues[key] {
+		return tên + " (đã đổi)"
+	}
+	trước := "(chưa có)"
+	if cũ.Valid {
+		trước = auditText(cũ.String)
+	}
+	return tên + " " + trước + " → " + auditText(mới)
+}
+
+// auditText cắt một chuỗi về auditTextMax ký tự và gọi tên chuỗi rỗng.
+func auditText(s string) string {
+	if s == "" {
+		return "(trống)"
+	}
+	if r := []rune(s); len(r) > auditTextMax {
+		return string(r[:auditTextMax]) + "…"
+	}
+	return s
 }
 
 // referralConfig đọc cấu hình hoa hồng từ bảng cài đặt.
