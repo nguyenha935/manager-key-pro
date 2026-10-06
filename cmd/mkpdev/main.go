@@ -197,6 +197,14 @@ func main() {
 		fmt.Printf("tỷ lệ: vào %.3f, ra %.3f, %d model riêng, %d định dạng riêng\n",
 			st.Global.Input, st.Global.Output, len(st.ByModel), len(st.ByFormat))
 	}
+	// Cùng phép di trú mà core.Boot chạy lúc khởi động: bản sao mang cấu hình
+	// hoa hồng dưới tên khoá của bản trước, và trang Giới thiệu phải thấy đúng
+	// thứ bản thật sẽ thấy.
+	if note, errRef := api.MigrateReferralLegacy(db); errRef != nil {
+		log.Printf("%v", errRef)
+	} else if note != "" {
+		fmt.Println(note)
+	}
 	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now()}
 	// Bot giả: bản sao mang token thật, và mkpdev không gọi ra mạng. Nút
 	// Telegram vẫn hiện để soi được giao diện của nó.

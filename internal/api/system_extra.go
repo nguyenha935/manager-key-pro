@@ -551,49 +551,10 @@ func referralConfigSet(a *App, c *Ctx) (any, error) {
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
-	// Chuỗi rỗng là TẮT hoa hồng, và đó là một lựa chọn hợp lệ; mọi giá trị
-	// khác hai chế độ đã khai thì bị chặn ngay, chứ không lặng lẽ thành "tắt"
-	// sau khi đã ghi xuống.
-	if in.Mode != "" && in.Mode != account.ReferralPercent && in.Mode != account.ReferralFixed {
-		return nil, fmt.Errorf("%w: chế độ giới thiệu %q không có", errBadRequest, in.Mode)
+	if errCheck := checkReferral(in); errCheck != nil {
+		return nil, errCheck
 	}
-	for tier, percent := range in.Tiers {
-		if percent < 0 || percent > 100 {
-			return nil, fmt.Errorf("%w: phần trăm tầng %d phải từ 0 tới 100, đang là %d",
-				errBadRequest, tier+1, percent)
-		}
-	}
-	if in.FixedCredit < 0 || in.QualifyRecharge < 0 {
-		return nil, fmt.Errorf("%w: số tiền cấu hình không được âm", errBadRequest)
-	}
-	// nil đóng gói thành "null", và một ô cấu hình mang chữ null thì lần đọc
-	// sau không ra danh sách nào. Ghi "[]" để mọi lần đọc đều ra một danh sách.
-	tiers := in.Tiers
-	if tiers == nil {
-		tiers = []int{}
-	}
-	rawTiers, errTiers := json.Marshal(tiers)
-	if errTiers != nil {
-		return nil, fmt.Errorf("đóng gói danh sách tầng: %w", errTiers)
-	}
-	values := map[string]string{
-		settingReferralMode:    in.Mode,
-		settingReferralTiers:   string(rawTiers),
-		settingReferralFixed:   strconv.FormatInt(in.FixedCredit, 10),
-		settingReferralQualify: strconv.FormatInt(in.QualifyRecharge, 10),
-	}
-	errTx := a.DB.Tx(func(tx *sql.Tx) error {
-		for key, value := range values {
-			if _, errExec := tx.Exec(`
-				INSERT INTO settings (key, value) VALUES (?, ?)
-				ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-				key, value); errExec != nil {
-				return fmt.Errorf("ghi cấu hình giới thiệu %q: %w", key, errExec)
-			}
-		}
-		return nil
-	})
-	if errTx != nil {
+	if errTx := a.DB.Tx(func(tx *sql.Tx) error { return writeReferral(tx, in) }); errTx != nil {
 		return nil, errTx
 	}
 	// Đọc lại qua chính đường mà đường nạp tiền đọc: màn hình phải thấy đúng
@@ -603,6 +564,154 @@ func referralConfigSet(a *App, c *Ctx) (any, error) {
 		return nil, errCfg
 	}
 	return map[string]any{"config": rowOfReferral(cfg)}, nil
+}
+
+// checkReferral là phép kiểm DUY NHẤT của cấu hình hoa hồng. Tuyến màn hình và
+// phép di trú lúc khởi động cùng đi qua nó: payPercent trả đúng con số nó được
+// đưa, nên một tầng 150% lọt vào bảng settings là trả 150% khoản nạp thật.
+func checkReferral(in referralConfigRow) error {
+	// Chuỗi rỗng là TẮT hoa hồng, và đó là một lựa chọn hợp lệ; mọi giá trị
+	// khác hai chế độ đã khai thì bị chặn ngay, chứ không lặng lẽ thành "tắt"
+	// sau khi đã ghi xuống.
+	if in.Mode != "" && in.Mode != account.ReferralPercent && in.Mode != account.ReferralFixed {
+		return fmt.Errorf("%w: chế độ giới thiệu %q không có", errBadRequest, in.Mode)
+	}
+	for tier, percent := range in.Tiers {
+		if percent < 0 || percent > 100 {
+			return fmt.Errorf("%w: phần trăm tầng %d phải từ 0 tới 100, đang là %d",
+				errBadRequest, tier+1, percent)
+		}
+	}
+	if in.FixedCredit < 0 || in.QualifyRecharge < 0 {
+		return fmt.Errorf("%w: số tiền cấu hình không được âm", errBadRequest)
+	}
+	return nil
+}
+
+// writeReferral ghi cả bốn khoá trong giao dịch của người gọi.
+func writeReferral(tx *sql.Tx, in referralConfigRow) error {
+	// nil đóng gói thành "null", và một ô cấu hình mang chữ null thì lần đọc
+	// sau không ra danh sách nào. Ghi "[]" để mọi lần đọc đều ra một danh sách.
+	tiers := in.Tiers
+	if tiers == nil {
+		tiers = []int{}
+	}
+	rawTiers, errTiers := json.Marshal(tiers)
+	if errTiers != nil {
+		return fmt.Errorf("đóng gói danh sách tầng: %w", errTiers)
+	}
+	for key, value := range map[string]string{
+		settingReferralMode:    in.Mode,
+		settingReferralTiers:   string(rawTiers),
+		settingReferralFixed:   strconv.FormatInt(in.FixedCredit, 10),
+		settingReferralQualify: strconv.FormatInt(in.QualifyRecharge, 10),
+	} {
+		if _, errExec := tx.Exec(`
+			INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			key, value); errExec != nil {
+			return fmt.Errorf("ghi cấu hình giới thiệu %q: %w", key, errExec)
+		}
+	}
+	return nil
+}
+
+// referralLegacyKeys là tên bốn khoá cấu hình hoa hồng của bản v0.2.0; tên mới
+// là bốn hằng settingReferral* mà writeReferral ghi. Đợt viết lại v1 (2026-09-13) đổi tên chúng sang dấu chấm mà không có
+// bước di trú, còn mkpctl import chép nguyên tên khoá cũ. Đo trên bản thật ngày
+// 2026-10-06: chế độ percent, tầng [10,3,1] nằm ở tên cũ, tên mới không tồn tại,
+// nên màn hình và cả hai đường nạp tiền đều đọc ra "tắt hoa hồng".
+var referralLegacyKeys = [...]string{
+	"referral_mode", "referral_tiers", "referral_fixed_credit", "referral_qualify_recharge",
+}
+
+// MigrateReferralLegacy chuyển cấu hình hoa hồng của bản trước sang các khoá mã
+// này đọc, đúng khuôn của pricing.MigrateFXLegacy: chạy mỗi lần khởi động, tự
+// im khi không có gì để làm, và không bao giờ đè lên cấu hình đã đặt.
+//
+// Bốn khoá đi chung một giao dịch: chuyển chế độ mà thiếu danh sách tầng là
+// dựng ra một cấu hình chưa từng ai đặt. Đã có khoá mới nào thì người vận hành
+// đã lưu trên màn hình, nên khoá cũ chỉ còn là rác và bị dọn. Giá trị cũ phải
+// qua checkReferral; hỏng thì không chuyển và GIỮ khoá cũ để còn đọc lại được.
+//
+// Trả câu mô tả việc đã làm cho nơi gọi ghi log, rỗng khi không có gì.
+func MigrateReferralLegacy(db *store.DB) (string, error) {
+	if db == nil {
+		return "", nil
+	}
+	var note string
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		old := map[string]string{}
+		for _, key := range referralLegacyKeys {
+			var value string
+			switch errRow := tx.QueryRow(`SELECT value FROM settings WHERE key = ?`,
+				key).Scan(&value); {
+			case errRow == nil:
+				old[key] = value
+			case !errors.Is(errRow, sql.ErrNoRows):
+				return fmt.Errorf("đọc khoá cũ %q: %w", key, errRow)
+			}
+		}
+		if len(old) == 0 {
+			return nil
+		}
+		var set int
+		if errRow := tx.QueryRow(`SELECT COUNT(*) FROM settings WHERE key IN (?, ?, ?, ?)`,
+			settingReferralMode, settingReferralTiers, settingReferralFixed,
+			settingReferralQualify).Scan(&set); errRow != nil {
+			return fmt.Errorf("đọc cấu hình hoa hồng hiện có: %w", errRow)
+		}
+		note = "dọn khoá hoa hồng của bản trước: cấu hình đã đặt trên màn hình được giữ"
+		if set == 0 {
+			in, errParse := referralFromLegacy(old)
+			if errParse == nil {
+				errParse = checkReferral(in)
+			}
+			if errParse != nil {
+				note = "không di trú cấu hình hoa hồng của bản trước, giữ nguyên khoá cũ: " + errParse.Error()
+				return nil
+			}
+			if errWrite := writeReferral(tx, in); errWrite != nil {
+				return errWrite
+			}
+			note = fmt.Sprintf("di trú cấu hình hoa hồng của bản trước: chế độ %q, tầng %v, "+
+				"thưởng cố định %d, ngưỡng nạp %d", in.Mode, in.Tiers, in.FixedCredit, in.QualifyRecharge)
+		}
+		for _, key := range referralLegacyKeys {
+			if _, errExec := tx.Exec(`DELETE FROM settings WHERE key = ?`, key); errExec != nil {
+				return fmt.Errorf("dọn khoá cũ %q: %w", key, errExec)
+			}
+		}
+		return nil
+	})
+	if errTx != nil {
+		return "", fmt.Errorf("di trú cấu hình hoa hồng: %w", errTx)
+	}
+	return note, nil
+}
+
+// referralFromLegacy đọc bốn giá trị chuỗi của bản trước. Khoá vắng là số 0 và
+// danh sách rỗng, đúng như màn hình lưu một cấu hình chưa điền.
+func referralFromLegacy(old map[string]string) (referralConfigRow, error) {
+	in := referralConfigRow{Mode: strings.TrimSpace(old["referral_mode"])}
+	if raw := strings.TrimSpace(old["referral_tiers"]); raw != "" {
+		if errJSON := json.Unmarshal([]byte(raw), &in.Tiers); errJSON != nil {
+			return in, fmt.Errorf("danh sách tầng %q không đọc được: %w", raw, errJSON)
+		}
+	}
+	for _, f := range []struct {
+		key string
+		dst *int64
+	}{{"referral_fixed_credit", &in.FixedCredit}, {"referral_qualify_recharge", &in.QualifyRecharge}} {
+		if raw := strings.TrimSpace(old[f.key]); raw != "" {
+			n, errParse := strconv.ParseInt(raw, 10, 64)
+			if errParse != nil {
+				return in, fmt.Errorf("%s %q không phải số: %w", f.key, raw, errParse)
+			}
+			*f.dst = n
+		}
+	}
+	return in, nil
 }
 
 // referralRow là một dòng tổng hợp hoa hồng. Gói account trả cấu trúc không có
