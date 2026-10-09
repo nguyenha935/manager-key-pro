@@ -32,7 +32,7 @@ const maxExcerpt = 32 * 1024
 //	máy chủ có phục vụ model đó không
 //	địa chỉ gọi
 //	số lượt mỗi phút
-//	lượt đếm token thì dừng ở đây, không giữ chỗ
+//	lượt đếm token thì dừng ở đây, không giữ chỗ, chờ câu trả lời
 //	giá của model
 //	giữ chỗ hạn mức hoặc ví
 //
@@ -139,11 +139,10 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	}
 
 	// Lượt đếm token dừng ở đây: nó không gọi model, nên không có gì để giữ
-	// chỗ và không có gì để tính tiền.
+	// chỗ và không có gì để tính tiền. Hàng chưa đóng: kết quả đếm tới sau,
+	// xem count.go.
 	if kind == KindCount {
-		if err := e.closeCount(f, at); err != nil {
-			logf("đóng lượt đếm %s: %v", in.RequestID, err)
-		}
+		e.register(f)
 		return noChange, nil
 	}
 
@@ -360,11 +359,6 @@ func (e *Engine) refuseOpened(f *flow, d Decision) ([]byte, error) {
 		status = 403
 	}
 	return terminate(status, string(d.Code), d.Message, d.RetryAfter)
-}
-
-// closeCount đóng một lượt đếm token: thành công, không tiền, không lượt gọi.
-func (e *Engine) closeCount(f *flow, at int64) error {
-	return e.stamp(f, stampInput{Outcome: outcome.OK, By: ByPolicy, At: at})
 }
 
 // stampInput là những gì cần để đóng dấu kết thúc một hàng request.

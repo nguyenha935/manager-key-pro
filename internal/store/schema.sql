@@ -622,6 +622,16 @@ CREATE TABLE IF NOT EXISTS request_opening_counts (
     opening_input INTEGER NOT NULL
 );
 
+-- Kết quả của lượt đếm token (kind = 'count'): số token máy chủ trả lời. Chỉ
+-- có hàng khi lượt đếm thành công và thân câu trả lời mang một con số. Lượt
+-- đếm không bao giờ tính tiền, nên con số này không đi vào sổ nào khác. Bảng
+-- riêng chứ không phải cột của requests, cùng lý do với attempt_links: thêm
+-- bảng không phải nâng bậc lược đồ.
+CREATE TABLE IF NOT EXISTS request_count_results (
+    request_id   TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    input_tokens INTEGER NOT NULL
+);
+
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
 -- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó

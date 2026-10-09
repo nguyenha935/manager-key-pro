@@ -35,7 +35,12 @@ func (e *Engine) Picked(payload []byte) ([]byte, error) {
 		}
 	}
 	authID := metaString(in.Metadata, metaSelectedAuthID)
-	if authID == "" {
+	// Lượt đếm không ghi credential: cột Credential của nó nói "Không gọi ra
+	// ngoài", và câu ấy đúng với lưu lượng thật. Đo ngày 2026-10-09: cả 18 log
+	// gốc của lượt đếm máy chủ còn giữ không có lượt gọi nhà cung cấp nào, vì
+	// máy chủ tự đếm khi credential không trỏ thẳng tới Anthropic. Ghi
+	// credential vào đây còn kéo lượt đếm vào bảng thống kê theo credential.
+	if authID == "" || f.Kind == KindCount {
 		return noChange, nil
 	}
 	e.noteCredential(f, authID)
@@ -146,7 +151,9 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 		return noChange, nil
 	}
 	f, ok := e.lookup(in.RequestID)
-	if !ok {
+	// Lượt đếm không trả luồng. Gác vì khung cuối của luồng là đường dẫn tới
+	// cửa tính tiền, và lượt đếm không bao giờ được đi tới đó.
+	if !ok || f.Kind == KindCount {
 		return noChange, nil
 	}
 
@@ -205,11 +212,12 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 		// Việc lọc danh sách model xử lý TRƯỚC khi vào đây, ở ResponseAfter.
 		return noChange, nil
 	}
-	// Lượt đếm token đã đóng từ cửa vào và không đi qua đây. Bản trước không
-	// gác, nên hook này đọc thân của lượt đếm, mà thân đó chính là một khung
-	// khai số token, rồi tính tiền số token của một câu nhắc chưa hề được gửi
-	// đi. Đó đúng là chuyện lượt đếm tự trừ tiền của người dùng.
+	// Lượt đếm token rẽ sang đường riêng và KHÔNG BAO GIỜ đi tới cửa tính
+	// tiền. Thân của nó là một khung khai số token; bản trước từng đọc khung ấy
+	// như lời khai mức dùng và tính tiền số token của một câu nhắc chưa hề được
+	// gửi đi. Giờ con số ấy chỉ được ghi làm kết quả của phép đếm.
 	if f.Kind == KindCount {
+		e.countAnswered(f, in.StatusCode, in.Body)
 		return noChange, nil
 	}
 

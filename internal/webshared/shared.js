@@ -648,6 +648,24 @@
       + tokenDem(l) + '</div><small>' + tokenBreakdown(l) + '</small></div>';
   }
 
+  // ----- Ô Kết quả của lượt đếm token -------------------------------------
+  //
+  // Lượt đếm không gọi model và không tính tiền, nên nó không mang nhãn Thành
+  // công hay Thất bại của lượt gọi model. Ô nói thẳng kết quả của phép đếm: số
+  // token, hoặc lỗi kèm mã HTTP. Lượt đếm ghi trước khi plugin lưu kết quả thì
+  // không có số, và giữ nhãn trần như cũ. Hai trang dùng chung hàm này vì mỗi
+  // trang có một bản resultCell riêng.
+  function oKetQuaDem(l, tip) {
+    if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang đếm', 'warn', true);
+    if (l.outcome === 'ok') {
+      return pill(l.count_tokens === null || l.count_tokens === undefined ? 'Đếm token'
+        : 'Đếm token · ' + fmtInt(l.count_tokens) + ' token', '');
+    }
+    var huy = l.error_code === 'client_canceled';
+    var nhan = huy ? 'Đếm token · đã huỷ' : 'Đếm token · lỗi' + (l.http_status ? ' ' + l.http_status : '');
+    return '<span title="' + esc(tip || '') + '">' + pill(nhan, huy ? 'warn' : 'bad') + '</span>';
+  }
+
   // ----- Bảng phiên đăng nhập ---------------------------------------------
   //
   // Dùng chung cho bảng phiên ở trang Tài khoản và tab Phiên của trang quản lý.
@@ -729,6 +747,7 @@
     metricLabel: metricLabel,
     shareDonut: shareDonut,
     oVaoToken: oVaoToken,
-    oTongToken: oTongToken
+    oTongToken: oTongToken,
+    oKetQuaDem: oKetQuaDem
   };
 })(window);

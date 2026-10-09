@@ -187,21 +187,27 @@ func TestLuotDemTokenKhongGiuChoKhongTinhTien(t *testing.T) {
 
 	h.admitCount("r6")
 
+	// Hàng còn mở: kết quả của phép đếm chưa về.
+	if row := h.requestRow("r6"); row.HasFinal {
+		t.Fatalf("lượt đếm đã đóng ngay ở cửa vào: %+v", row)
+	}
+	h.khôngTínhTiền("r6")
+
+	// Máy chủ trả lời đúng hình dạng thật của request e540088e.
+	h.body("r6", 200, `{"input_tokens":8538}`)
+	h.complete("r6", "succeeded", 200, "")
+
 	row := h.requestRow("r6")
-	if row.Outcome != "ok" {
-		t.Fatalf("lượt đếm ra kết quả %q, muốn ok", row.Outcome)
+	if row.Outcome != "ok" || row.ErrorCode != "" || row.FinalizedBy != "body" {
+		t.Fatalf("lượt đếm = %+v, muốn ok, không mã lỗi, đóng tại body", row)
 	}
-	if row.ErrorCode != "" {
-		t.Fatalf("lượt đếm mang mã lỗi %q", row.ErrorCode)
+	c := h.countRow("r6")
+	if c.HTTPStatus != 200 || c.Tokens == nil || *c.Tokens != 8538 {
+		t.Fatalf("mã HTTP %d, số %v; muốn 200 và 8538", c.HTTPStatus, c.Tokens)
 	}
-	if n := h.countSettlements("r6"); n != 0 {
-		t.Fatalf("lượt đếm sinh %d dòng chốt, muốn 0", n)
-	}
-	if got := h.usedAmount(); got != 0 {
-		t.Fatalf("lượt đếm tiêu %d hạn mức, muốn 0", got)
-	}
-	if got := h.holdStatus("r6"); got != "" {
-		t.Fatalf("lượt đếm tạo phần giữ chỗ trạng thái %q", got)
+	h.khôngTínhTiền("r6")
+	if n := h.engine.InFlight(); n != 0 {
+		t.Errorf("còn %d request trong bộ nhớ, muốn 0", n)
 	}
 }
 

@@ -67,6 +67,10 @@ type logRow struct {
 	ErrorCode       string `json:"error_code"`
 	ErrorDetail     string `json:"error_detail"`
 	HTTPStatus      int    `json:"http_status"`
+	// CountTokens là kết quả của lượt đếm token: số token máy chủ trả lời.
+	// Rỗng ở mọi lượt chat, ở lượt đếm lỗi, và ở lượt đếm ghi trước khi plugin
+	// lưu kết quả đếm. Nó không phải token đã tính tiền: lượt đếm không tính.
+	CountTokens *int64 `json:"count_tokens"`
 
 	// Ba trường dưới đây nói bằng từ vựng của người vận hành thay vì bằng băm.
 	//
@@ -130,7 +134,8 @@ const logColumns = `v.request_id, COALESCE(v.trace_id, ''), v.started_at, v.fina
 	v.source_format, v.request_chars, v.served_chars,
 	COALESCE(h.input, 0), COALESCE(h.output, 0), COALESCE(h.total, 0), COALESCE(h.cached, 0),
 	h.id IS NOT NULL, COALESCE(h.match_method, ''),
-	COALESCE(h.model, ''), COALESCE(x.response_model, '')`
+	COALESCE(h.model, ''), COALESCE(x.response_model, ''),
+	(SELECT c.input_tokens FROM request_count_results c WHERE c.request_id = v.request_id)`
 
 // logFrom: hàng log đọc từ khung nhìn và KHÔNG nối bảng sống nào. Tên key,
 // tên người dùng, nhãn credential đều là bản chụp nằm sẵn trong hàng, nên xoá
@@ -167,7 +172,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&r.KeyName, &r.KeyLast4, &r.UserName, &r.AuthID, &r.AuthLabel, &r.AuthBaseURL,
 		&sourceFormat, &requestChars, &servedChars,
 		&r.HostInput, &r.HostOutput, &r.HostTotal, &r.HostCached, &hostMatched, &r.HostMatch,
-		&r.SentModel, &r.ResponseModel)
+		&r.SentModel, &r.ResponseModel, &r.CountTokens)
 	if errScan != nil {
 		return r, fmt.Errorf("đọc hàng log: %w", errScan)
 	}
