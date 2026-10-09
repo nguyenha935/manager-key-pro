@@ -367,6 +367,19 @@ if bang_co request_opening_counts; then
 		     JOIN settlements s ON s.request_id = o.request_id AND s.attempt_key = 'served'
 		    WHERE s.settled_at >= $SINCE GROUP BY 1 ORDER BY 2 DESC LIMIT 8);"
 fi
+# Kết quả của lượt đếm: thành công có số, thành công không số, lỗi. "Không số"
+# là lượt ghi trước khi plugin lưu kết quả đếm, hoặc thân trả lời không mang
+# con số; với lượt mới nó phải gần như bằng 0.
+if bang_co request_count_results; then
+	info "lượt đếm token: có số / không số / lỗi" \
+		"SELECT (SELECT COUNT(*) FROM requests r JOIN request_count_results c ON c.request_id = r.request_id
+		           WHERE r.kind = 'count' AND r.started_at >= $SINCE)
+		        || ' / ' || (SELECT COUNT(*) FROM requests r
+		           WHERE r.kind = 'count' AND r.outcome = 'ok' AND r.started_at >= $SINCE
+		             AND NOT EXISTS (SELECT 1 FROM request_count_results c WHERE c.request_id = r.request_id))
+		        || ' / ' || (SELECT COUNT(*) FROM requests
+		           WHERE kind = 'count' AND outcome <> 'ok' AND started_at >= $SINCE);"
+fi
 # Request bị cắt vì tiến trình tắt: đóng ngay lúc tắt, hoặc ở lần khởi động
 # sau nếu không kịp. Cả hai đều không thu.
 info "request cắt vì tiến trình tắt: lúc tắt / lúc khởi động" \

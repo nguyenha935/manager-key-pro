@@ -244,13 +244,13 @@ const post = (p, b) => api(p, {method:'POST', body: JSON.stringify(b||{})});
 /* ===== Bảng log dùng chung: cột do admin cho phép ===== */
 const n = v => (v === null || v === undefined || v === '') ? '<span class="muted">-</span>' : v;
 function resultCell(l){
-  if (l.kind === 'count') return pill('Đếm token', '');
+  const meta = ERR_LABELS[l.error_code];
+  const tip = meta ? meta.long : (l.error_code||'');
+  if (l.kind === 'count') return Shared.oKetQuaDem(l, tip);
   if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
   if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
-  const meta = ERR_LABELS[l.error_code];
-  const tip = esc(meta ? meta.long : (l.error_code||''));
-  if (l.outcome === 'canceled') return '<span title="'+tip+'">'+pill('Stream canceled', 'warn', true)+'</span>';
-  return '<span title="'+tip+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
+  if (l.outcome === 'canceled') return '<span title="'+esc(tip)+'">'+pill('Stream canceled', 'warn', true)+'</span>';
+  return '<span title="'+esc(tip)+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }
 function chargedCell(l){
   if (l.kind === 'count' || l.finalized_at === null || l.finalized_at === undefined) return pill(l.kind === 'count' ? 'Không tính' : 'Hold', '');

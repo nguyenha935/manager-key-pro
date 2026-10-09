@@ -63,6 +63,9 @@ type logRow struct {
 	Outcome    string `json:"outcome"`
 	ErrorCode  string `json:"error_code"`
 	HTTPStatus int    `json:"http_status"`
+	// CountTokens là kết quả của lượt đếm token, cùng nghĩa với trang quản
+	// trị: rỗng ở mọi lượt không phải lượt đếm thành công có số.
+	CountTokens *int64 `json:"count_tokens"`
 }
 
 // logColumns đọc từ request_view, với ĐÚNG những biểu thức tiền và token mà
@@ -79,7 +82,8 @@ const logColumns = `request_id, started_at, finalized_at, key_id, kind, stream,
 	CASE WHEN finalized_at IS NULL THEN 0 ELSE finalized_at - started_at END,
 	CASE WHEN first_chunk_at > 0 THEN first_chunk_at - started_at ELSE 0 END,
 	(SELECT COUNT(*) FROM attempts t WHERE t.request_id = request_view.request_id),
-	outcome, error_code, http_status`
+	outcome, error_code, http_status,
+	(SELECT c.input_tokens FROM request_count_results c WHERE c.request_id = request_view.request_id)`
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {
 	var (
@@ -94,7 +98,7 @@ func scanLogRow(rows *sql.Rows) (logRow, error) {
 		&row.ChargedWalletMicro, &row.ChargedQuotaMicro, &row.UncoveredMicro,
 		&row.SettlementLines, &row.UnclassifiedTokens,
 		&row.LatencyMs, &row.TTFTMs, &row.AttemptCount,
-		&row.Outcome, &row.ErrorCode, &row.HTTPStatus); errScan != nil {
+		&row.Outcome, &row.ErrorCode, &row.HTTPStatus, &row.CountTokens); errScan != nil {
 		return row, fmt.Errorf("đọc hàng nhật ký: %w", errScan)
 	}
 	row.Stream = stream != 0
@@ -219,7 +223,7 @@ var logColumnFields = map[string][]string{
 	"key":         {"key_id"},
 	"model":       {"model_requested", "model_resolved"},
 	"provider":    {"provider"},
-	"result":      {"outcome", "error_code", "http_status"},
+	"result":      {"outcome", "error_code", "http_status", "count_tokens"},
 	"attempts":    {"attempt_count", "settlement_lines"},
 	"latency":     {"latency_ms"},
 	"ttft":        {"ttft_ms"},

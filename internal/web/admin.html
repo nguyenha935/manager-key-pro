@@ -695,11 +695,11 @@ function authStatePill(s){ if (!s || s === 'ready') return ''; const m = AUTH_ST
  * rồi đứt trước khung usage cuối, vẫn thu), Thất bại (kèm mã HTTP số). Tên mã
  * chỉ ở dialog chi tiết. */
 function resultCell(l){
-  if (l.kind === 'count') return pill('Đếm token', '');
-  if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
-  if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
   const meta = ERROR_CODES[l.error_code];
   const tip = meta ? (meta.long + (meta.why ? ' · ' + meta.why : '')) : (l.error_code || '');
+  if (l.kind === 'count') return Shared.oKetQuaDem(l, tip);
+  if (l.finalized_at === null || l.finalized_at === undefined) return pill('Đang chạy', 'warn', true);
+  if (l.outcome === 'ok') return pill('Thành công', 'ok', true);
   if (l.outcome === 'canceled') return '<span title="'+esc(tip)+'">'+pill('Stream canceled', 'warn', true)+'</span>';
   return '<span title="'+esc(tip)+'">'+pill('Thất bại', 'bad', true)+(l.http_status ? '<span class="errno">'+fmtInt(l.http_status)+'</span>' : '')+'</span>';
 }

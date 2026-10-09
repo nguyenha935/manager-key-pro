@@ -422,6 +422,60 @@ ok('có cả đệm ghi thì tách riêng bằng dấu cộng',
 ok('phần đệm vẽ bằng thẻ small để giữ màu và độ dày của .two small',
    /^<small /.test(veThu.demCaHai), veThu.demCaHai.slice(0, 40));
 
+/* LƯỢT ĐẾM TOKEN: ô Kết quả nói kết quả của phép đếm, ở cả hai trang.
+ *
+ * Bản trước chốt lượt đếm ngay ở cửa vào nên ô chỉ nói "Đếm token", kể cả khi
+ * máy chủ trả 8.538 token hay trả lỗi. Hỏi thẳng resultCell của mỗi trang với
+ * lượt dựng sẵn ở mọi nhánh (không phụ thuộc dữ liệu), rồi đối chiếu bảng log
+ * thật của bản sao với chính API của nó. */
+const LUOT_DEM_THU = {
+  coSo: {kind: 'count', finalized_at: 1, outcome: 'ok', count_tokens: 8538},
+  khongSo: {kind: 'count', finalized_at: 1, outcome: 'ok', count_tokens: null},
+  loi: {kind: 'count', finalized_at: 1, outcome: 'failed', error_code: 'upstream_rejected', http_status: 400},
+  huy: {kind: 'count', finalized_at: 1, outcome: 'failed', error_code: 'client_canceled', http_status: 0},
+  dangDem: {kind: 'count', finalized_at: null, outcome: ''},
+};
+const MUON_DEM = {coSo: 'Đếm token · 8.538 token', khongSo: 'Đếm token',
+  loi: 'Đếm token · lỗi 400', huy: 'Đếm token · đã huỷ', dangDem: 'Đang đếm'};
+const nhanDemMuon = l => l.finalized_at == null ? 'Đang đếm'
+  : l.outcome === 'ok' ? (l.count_tokens == null ? 'Đếm token' : 'Đếm token · ' + Number(l.count_tokens).toLocaleString('vi-VN') + ' token')
+  : l.error_code === 'client_canceled' ? 'Đếm token · đã huỷ'
+  : 'Đếm token · lỗi' + (l.http_status ? ' ' + l.http_status : '');
+const veDem = pg => pg.evaluate(ca => Object.fromEntries(Object.entries(ca).map(([k, l]) => {
+  const d = document.createElement('div');
+  d.innerHTML = resultCell(l);
+  return [k, d.textContent.trim()];
+})), LUOT_DEM_THU);
+const demQT = await veDem(page);
+ok('trang quản trị: ô Kết quả của lượt đếm nói đúng kết quả ở mọi nhánh',
+   Object.keys(MUON_DEM).every(k => demQT[k] === MUON_DEM[k]), JSON.stringify(demQT));
+
+await page.evaluate(() => openLogs({kind: 'count'}));
+await page.waitForTimeout(2500);
+const demThat = await page.evaluate(async () => {
+  const r = await apiGet('/logs?kind=count&limit=50');
+  const ths = [...document.querySelectorAll('table th')];
+  const i = ths.findIndex(t => /^kết quả$/i.test(t.innerText.trim()));
+  const o = [...document.querySelectorAll('table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
+  return { api: (r.logs || []).map(l => ({finalized_at: l.finalized_at, outcome: l.outcome,
+             error_code: l.error_code, http_status: l.http_status, count_tokens: l.count_tokens})),
+           cot: i, o };
+});
+const demLech = demThat.api.map((l, k) => [nhanDemMuon(l), demThat.o[k]]).filter(([m, c]) => m !== c);
+console.log('    lượt đếm trong bản sao:', demThat.api.length,
+            '· có số:', demThat.api.filter(l => l.count_tokens != null).length,
+            '· lỗi:', demThat.api.filter(l => l.outcome && l.outcome !== 'ok').length);
+if (demThat.api.length === 0) {
+  console.log('    bản sao không có lượt đếm nào, bỏ phần đối chiếu bảng thật');
+} else {
+  ok('bảng log thật: ô Kết quả của từng lượt đếm khớp API của nó',
+     demThat.cot >= 0 && demThat.o.length === demThat.api.length && demLech.length === 0,
+     JSON.stringify(demLech.slice(0, 3)) + ' · ' + demThat.o.length + '/' + demThat.api.length + ' hàng');
+}
+await page.screenshot({ path: `${OUT}/01b-log-luot-dem.png`, fullPage: false });
+await page.evaluate(() => openLogs({}));
+await page.waitForTimeout(1500);
+
 /* PHÉP RÚT GỌN, hỏi thẳng hàm, CẢ HAI đường.
  *
  * Đường dễ hỏng nhất là đường CŨ: fmtK đang phục vụ nhãn trục biểu đồ và ô tóm
@@ -1873,6 +1927,9 @@ const conLoi2 = [];
 p2.on('console', m => { if (m.type() === 'error') conLoi2.push(m.text()); });
 p2.on('pageerror', e => conLoi2.push('pageerror: ' + e.message));
 await p2.goto(PORTAL, { waitUntil: 'networkidle' });
+const demND = await veDem(p2);
+ok('trang người dùng: ô Kết quả của lượt đếm nói đúng kết quả ở mọi nhánh',
+   Object.keys(MUON_DEM).every(k => demND[k] === MUON_DEM[k]), JSON.stringify(demND));
 await p2.waitForTimeout(2000);
 await p2.screenshot({ path: `${OUT}/05-cong-nguoi-dung.png` });
 ok('cổng người dùng vẽ được', (await p2.title()).length > 0, JSON.stringify(await p2.title()));

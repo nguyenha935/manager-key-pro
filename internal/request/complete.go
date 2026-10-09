@@ -28,6 +28,7 @@ func (e *Engine) Complete(payload []byte) ([]byte, error) {
 		return noChange, nil
 	}
 	if f.Kind == KindCount {
+		e.countCompleted(f, in)
 		return noChange, nil
 	}
 	e.finalize(f, finalInput{

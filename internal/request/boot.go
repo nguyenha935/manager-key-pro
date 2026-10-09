@@ -12,7 +12,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
-// CloseOrphans đóng những request còn treo từ lần chạy trước.
+// CloseOrphans đóng những request còn treo từ lần chạy trước, cả lượt chat lẫn
+// lượt đếm token.
 //
 // Đây là NGOẠI LỆ DUY NHẤT của luật không có vòng dọn, và nó hẹp có chủ đích:
 // chạy đúng một lần lúc khởi động, chỉ đụng những hàng mà tiến trình cũ chết
@@ -52,7 +53,20 @@ func (e *Engine) CloseOrphans() (int, error) {
 	rows.Close()
 
 	at := store.Now()
-	closed := 0
+	// Lượt đếm còn treo không có phần giữ chỗ hay tiền nào để hoàn: chỉ đóng
+	// dấu. Lượt đếm chờ câu trả lời trong bộ nhớ, xem count.go, nên tiến trình
+	// dừng giữa chừng cũng để lại chúng.
+	res, err := e.DB.SQL().Exec(`
+		UPDATE requests
+		   SET finalized_at = ?, finalized_by = ?, outcome = ?, error_code = ?, error_detail = ?
+		 WHERE finalized_at IS NULL AND kind = 'count'`,
+		at, ByBoot, string(outcome.Failed), string(outcome.CodePluginRestarted),
+		"tiến trình dừng khi lượt đếm đang chạy")
+	if err != nil {
+		return 0, fmt.Errorf("đóng lượt đếm còn treo: %w", err)
+	}
+	counts, _ := res.RowsAffected()
+	closed := int(counts)
 	for _, o := range pending {
 		overflow := false
 		if key, errKey := keys.ByID(e.DB, o.keyID); errKey == nil {
