@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
+	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 )
 
 // Nguồn giá CHÍNH NHÀ CUNG CẤP.
@@ -31,15 +31,9 @@ import (
 // ProviderSourcePrefix đánh dấu hàng giá đến từ chính endpoint.
 const ProviderSourcePrefix = "provider:"
 
-var hostConfigPath atomic.Value // string
-
-// SetHostConfigPath cho nguồn nhà cung cấp biết config.yaml của máy chủ ở đâu.
-func SetHostConfigPath(path string) { hostConfigPath.Store(strings.TrimSpace(path)) }
-
-func configPath() string {
-	v, _ := hostConfigPath.Load().(string)
-	return v
-}
+// configPath là config.yaml của máy chủ, hỏi lại ở mỗi lần dùng nên đổi
+// đường dẫn trong trang quản trị có hiệu lực ngay. Biến để test thay được.
+var configPath = hostpath.Path
 
 // providerEndpoint là một endpoint có khoá, đủ để hỏi /v1/models.
 type providerEndpoint struct {

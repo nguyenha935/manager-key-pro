@@ -470,8 +470,9 @@ async function navigate(page, arg){
     else if (page==='pricing') html = await renderPricing();
     else if (page==='logs') html = await renderLogs();
     else if (page==='system') html = await renderSystem();
+    if (!_setup) await loadSetup();
     if (currentPage !== page) return;
-    content.innerHTML = html;
+    content.innerHTML = setupBanner(page) + html;
     window.scrollTo({top:0});
     if (typeof afterRender === 'function') afterRender(page);
   } catch(e){
@@ -3356,6 +3357,151 @@ async function logDetail(requestID){
 function scrubLog(requestID){
   confirmDialog('Làm sạch nội dung', 'Xoá nội dung yêu cầu và phản hồi đã lưu của request này. Số liệu tiền và token giữ nguyên.', 'Làm sạch', async () => { try { await apiPut('/logs', {request_id: requestID}); ok('Đã làm sạch nội dung'); closeAllDialogs(); } catch(e){ fail(e); } }, true);
 }
+/* ===== Đường dẫn: config.yaml của CPA và tệp dữ liệu =====
+ *
+ * MKP chạy TRONG tiến trình CPA nên tự tìm được config.yaml theo đúng quy tắc
+ * CPA dùng (gói hostpath). Không tìm thấy thì MỌI trang hiện một băng nhập tay:
+ * danh mục credential, bảng giá theo nhà cung cấp, cổng API và mẫu cấu hình
+ * tunnel đều đọc từ tệp ấy, nên thiếu nó là thiếu ở nhiều trang cùng lúc. */
+let _setup = null;
+const SETUP_SOURCE = {manual: 'Nhập tay trong trang này', plugin: 'Khai trong cấu hình plugin của CPA (cpa_config_path)', store: 'Tự tìm theo chế độ lưu trữ của CPA', flag: 'Tự tìm theo cờ -config của CPA', workdir: 'Tự tìm trong thư mục làm việc của CPA'};
+const DB_SOURCE = {plugin: 'Khai trong cấu hình plugin của CPA (db_path)', cpa_dir: 'Cạnh config.yaml của CPA', workdir: 'Thư mục làm việc của CPA', fallback: 'Thư mục dự phòng'};
+async function loadSetup(){
+  try { _setup = await apiGet('/setup/paths'); } catch(e){ _setup = null; }
+  return _setup;
+}
+function setupBanner(page){
+  const s = _setup;
+  if (!s || (page === 'system' && sysTab === 'paths')) return '';
+  const cfg = s.cpa_config || {}, db = s.db || {};
+  let out = '';
+  if (!cfg.path) out += '<div class="note warn setup-banner" id="setup-banner"><b>Chưa tìm thấy config.yaml của CPA.</b> Danh mục credential, bảng giá theo nhà cung cấp, cổng API và mẫu cấu hình tunnel đều cần tệp này. Điền đường dẫn tuyệt đối rồi bấm Kiểm tra. Cách tìm tệp ở tab <a onclick="sysTabPick(\'paths\')">Hệ thống · Đường dẫn</a>.'+cpaPathForm('sb')+'</div>';
+  if (db.warning) out += '<div class="note warn setup-banner">'+esc(db.warning)+'</div>';
+  return out;
+}
+function cpaPathForm(id){
+  return '<div class="pathform">'+inp(id+'-path', '', '/duong/dan/toi/config.yaml', 'text', 'spellcheck="false" autocomplete="off"')
+    + btn('Kiểm tra', 'sm', '', 'cpaPathCheck(\''+id+'\')') + btn('Lưu', 'primary sm', '', 'cpaPathSave(\''+id+'\')') + '</div>'
+    + '<span class="help" id="'+id+'-msg"></span>';
+}
+async function cpaPathCheck(id){
+  const path = (val(id+'-path') || '').trim();
+  const msg = document.getElementById(id+'-msg');
+  if (!path){ if (msg) msg.textContent = 'Chưa điền đường dẫn.'; return; }
+  try {
+    const r = await apiPost('/setup/cpa-config/check', {path});
+    if (msg) msg.textContent = r.ok ? 'Đọc được. Cổng API của CPA trong tệp này: '+r.port+'.' : 'Không dùng được: '+r.reason+'.';
+  } catch(e){ fail(e); }
+}
+async function cpaPathSave(id){
+  const path = (val(id+'-path') || '').trim();
+  if (!path){ bad('Chưa điền đường dẫn', 'Điền đường dẫn tuyệt đối tới config.yaml của CPA'); return; }
+  try {
+    await apiPost('/setup/cpa-config', {path});
+    ok('Đã lưu đường dẫn config.yaml', 'Danh mục credential đang được làm tươi');
+    await loadSetup();
+    navigate(currentPage);
+  } catch(e){ fail(e); }
+}
+function cpaPathReset(){
+  confirmDialog('Về tự tìm', 'Bỏ đường dẫn đã nhập tay và để plugin tự tìm config.yaml theo cách CPA chọn tệp của nó.', 'Về tự tìm', async () => {
+    try { await apiPost('/setup/cpa-config', {path: ''}); ok('Đã về tự tìm'); await loadSetup(); navigate('system'); } catch(e){ fail(e); }
+  });
+}
+async function sysPaths(){
+  const s = await loadSetup() || {};
+  const cfg = s.cpa_config || {}, db = s.db || {};
+  const kv = (label, value) => '<div class="kvline"><label>'+label+'</label><span>'+value+'</span></div>';
+  const tried = (cfg.tried || []).map(c => '<li><span class="mono">'+esc(c.path||'')+'</span><span class="muted"> · '+esc(SETUP_SOURCE[c.source]||c.source)+'</span> · '
+    + (c.reason ? '<span class="bad-text">'+esc(c.reason)+'</span>' : 'Dùng được, cổng '+esc(String(c.port))) + '</li>').join('');
+  const manual = (cfg.tried || []).some(c => c.source === 'manual');
+  return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
+    + sectionHead('Tệp config.yaml của CPA', '', cfg.path ? 'Đã tìm thấy' : 'Chưa tìm thấy', '', cfg.path ? 'ok' : 'bad', true)
+    + '<div class="card card-pad">'
+    + (cfg.path ? kv('Đường dẫn', '<span class="mono">'+esc(cfg.path)+'</span>') + kv('Nguồn', esc(SETUP_SOURCE[cfg.source]||cfg.source)) + kv('Cổng API của CPA', '<span class="mono">'+esc(String(cfg.port))+'</span>')
+      : '<p class="note warn">Chưa tìm thấy tệp nào dùng được. Danh mục credential, bảng giá theo nhà cung cấp và mẫu cấu hình tunnel sẽ thiếu cho tới khi có đường dẫn đúng.</p>')
+    + (tried ? '<p class="eyebrow" style="margin:12px 0 4px">Đã thử theo thứ tự</p><ul class="tried">'+tried+'</ul>' : '')
+    + '<p class="eyebrow" style="margin:12px 0 4px">Đặt đường dẫn bằng tay</p>' + cpaPathForm('cp')
+    + (manual ? '<div style="margin-top:8px">'+btn('Về tự tìm', 'sm', 'refresh', 'cpaPathReset()')+'</div>' : '')
+    + '<span class="help">Đường dẫn nhập ở đây thắng cpa_config_path trong cấu hình plugin, và có hiệu lực ngay, không cần khởi động lại CPA.</span>'
+    + '</div>'
+    + sectionHead('Cách tìm config.yaml', '', '', '', 'ok', true)
+    + '<div class="card card-pad guide"><ul class="steps">'
+    + '<li><b>Plugin tự tìm theo đúng thứ tự của CPA:</b> chế độ lưu trữ Postgres, object hoặc git (tệp nằm ở <span class="mono">&lt;thư mục store&gt;/config/config.yaml</span>), rồi cờ <span class="mono">-config</span>, cuối cùng là <span class="mono">config.yaml</span> trong thư mục làm việc của CPA. Cài CPA theo cách chuẩn thì không phải điền gì.</li>'
+    + '<li><b>CPA chạy bằng systemd:</b> chạy <span class="mono">systemctl cat &lt;tên dịch vụ&gt;</span>. Tệp là <span class="mono">&lt;WorkingDirectory&gt;/config.yaml</span>, trừ khi dòng ExecStart có <span class="mono">-config &lt;đường dẫn&gt;</span>.</li>'
+    + '<li><b>CPA chạy bằng Docker chính thức:</b> trong container tệp luôn là <span class="mono">/CLIProxyAPI/config.yaml</span>; ở máy chủ nó là tệp được gắn vào (biến <span class="mono">CLI_PROXY_CONFIG_PATH</span> của docker-compose, mặc định <span class="mono">./config.yaml</span>).</li>'
+    + '<li><b>Không rõ CPA chạy thế nào:</b> tìm tiến trình bằng <span class="mono">ps aux | grep -i cli-proxy</span>, xem cờ <span class="mono">-config</span> trên dòng lệnh, rồi xem thư mục làm việc bằng <span class="mono">readlink /proc/&lt;PID&gt;/cwd</span>.</li>'
+    + '</ul></div>'
+    + sectionHead('Tệp dữ liệu', '', esc(DB_SOURCE[db.source]||db.source||'Không rõ'), '', db.warning ? 'warn' : 'ok', true)
+    + '<div class="card card-pad">' + kv('Đường dẫn', '<span class="mono">'+esc(db.path||'-')+'</span>')
+    + (db.warning ? '<p class="note warn" style="margin-top:8px">'+esc(db.warning)+'</p>' : '')
+    + '<span class="help">Tệp dữ liệu mở TRƯỚC mọi cài đặt trong trang này, nên chỗ của nó chỉ đổi được bằng db_path trong cấu hình plugin của CPA, rồi khởi động lại CPA. Để trống thì plugin đặt tệp cạnh config.yaml của CPA.</span>'
+    + '</div></div>';
+}
+
+/* ===== Hướng dẫn công bố =====
+ *
+ * Trang người dùng và API là HAI dịch vụ ở hai cổng: API do CPA phục vụ, trang
+ * người dùng do plugin phục vụ. Khách cần cả hai, nên cách gọn nhất là một tên
+ * miền chia theo đường dẫn. Mẫu cấu hình dựng bằng số thật của máy này: cổng
+ * API đọc từ config.yaml, cổng và đường dẫn trang lấy từ cổng đang chạy. */
+let _guideSnips = {};
+function originOf(u){ try { return new URL(u).origin; } catch(e){ return String(u||'').replace(/\/+$/, ''); } }
+function hostnameOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
+function apiAddressRow(p, apiPort, s){
+  const mode = p.tunnel_mode || 'off';
+  let url = '', note = '';
+  if (!apiPort) note = 'Chưa đọc được cổng API vì chưa tìm thấy config.yaml của CPA (tab Đường dẫn).';
+  else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+(p.path||'/user')+' về trang người dùng, mọi đường khác về CPA.'; }
+  else if (mode === 'quick') note = 'Đường hầm nhanh chỉ công bố trang người dùng, không công bố API. Khách cần một tên miền cho API, xem hướng dẫn bên dưới.';
+  else { url = 'http://<IP máy chủ>:'+apiPort+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
+  return sectionHead('Địa chỉ API cho khách', '', '', '', 'ok', true)
+    + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<span class="help">'+esc(note)+' Đây là base URL khách điền vào client, kèm key do plugin cấp.</span>';
+}
+function portalGuide(p, apiPort, s){
+  const domain = hostnameOf(s.portal_public_url) || 'api.example.com';
+  const port = apiPort || 8317;
+  const portalPort = (String(p.addr||'').match(/:(\d+)$/) || [])[1] || '8788';
+  const path = p.path || '/user';
+  const atRoot = path === '/';
+  const re = '^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|$)';
+  const mode = p.tunnel_mode || 'off';
+  _guideSnips = {
+    cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain+'\nsudo cloudflared service install',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
+  };
+  const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
+  const block = (open, title, body) => '<details class="guide"'+(open ? ' open' : '')+'><summary>'+title+'</summary><div class="guide-body">'+body+'</div></details>';
+  const sau = (header) => '<ol class="steps">'
+    + '<li>Trong cấu hình plugin của CPA, đặt <span class="mono">portal_listen: 127.0.0.1:'+portalPort+'</span> để cổng trang người dùng không lộ ra ngoài, rồi khởi động lại CPA.</li>'
+    + '<li>Ở khối Cách công bố phía trên, chọn <b>Tên miền tuỳ chỉnh</b>, điền <span class="mono">https://'+esc(domain)+'</span> rồi bấm Lưu.</li>'
+    + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
+    + '</ol>';
+  return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span> về trang người dùng, mọi đường khác về CPA.</p>'
+    + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
+    + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
+    + '</div>'
+    + block(mode === 'named', 'Cloudflare Tunnel có tên (khuyên dùng, không cần mở cổng)',
+      '<p>Cần một tên miền đã đưa vào Cloudflare. Chạy trên máy chủ CPA:</p>' + snip('cfCmd', 'Tạo tunnel và bản ghi DNS')
+      + '<p>Tệp cấu hình của tunnel (thường là <span class="mono">/etc/cloudflared/config.yml</span>), thay mã tunnel do lệnh create in ra. Dòng có <span class="mono">path</span> phải đứng TRƯỚC dòng chỉ có hostname:</p>' + snip('cfYml', 'config.yml')
+      + '<p>Sau đó:</p>' + sau('Cf-Connecting-Ip'))
+    + block(false, 'Tên miền trỏ thẳng IP máy chủ (Caddy hoặc nginx)',
+      '<p>Tạo bản ghi DNS A trỏ <span class="mono">'+esc(domain)+'</span> về IP máy chủ, chỉ mở cổng 80 và 443 ở tường lửa. Không mở thẳng cổng '+esc(String(port))+' hay '+esc(portalPort)+'. Caddy tự lấy chứng chỉ HTTPS:</p>' + snip('caddy', 'Caddyfile')
+      + '<p>Hoặc nginx. Phần <span class="mono">proxy_buffering off</span> là bắt buộc để câu trả lời stream không bị giữ lại:</p>' + snip('nginx', 'nginx')
+      + '<p>Sau đó:</p>' + sau('X-Forwarded-For với Caddy, X-Real-Ip với nginx'))
+    + block(mode === 'quick', 'Đường hầm nhanh (chỉ để thử)',
+      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, KHÔNG công bố API.</p>'
+      + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
+        : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
+    + block(mode === 'off', 'Chỉ trong mạng nội bộ',
+      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
+}
+
 /* ===== Hệ thống ===== */
 let sysTab = 'portal';
 function sysTabPick(t){ sysTab = t; navigate('system'); }
@@ -3369,8 +3515,9 @@ async function renderSystem(){
   else if (sysTab === 'backup') body = sysBackup();
   else if (sysTab === 'settings') body = sysSettings(s, await apiGet('/portal/status').catch(() => null));
   else if (sysTab === 'theme') body = await sysTheme();
+  else if (sysTab === 'paths') body = await sysPaths();
   else body = await sysPortal(s);
-  const tabs = [['portal','Trang người dùng'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
+  const tabs = [['portal','Trang người dùng'],['paths','Đường dẫn'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
   return masthead('Vận hành', 'Hệ thống', 'Địa chỉ trang người dùng, sổ thao tác của admin, thưởng giới thiệu, sao lưu và các cài đặt trước đây chỉ sửa được trong config.yaml.',
       dockStat(esc(s.portal_path||'/user'), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
     + pageTabs(tabs, sysTab, id => 'sysTabPick(\''+id+'\')') + body;
@@ -3394,13 +3541,15 @@ async function sysPortal(s){
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
     + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText(\''+esc(p.public_url||'')+'\')')+btn('Mở', 'sm', 'open', 'window.open(\''+esc(p.public_url||'')+'\',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
+    + apiAddressRow(p, r.api_port, s)
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
     + '<div class="card pubcard">'
-    + opt('named', 'Tên miền tuỳ chỉnh', 'Reverse proxy hoặc tunnel do Cậu tự vận hành trỏ về cổng plugin. Địa chỉ cố định.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
-    + opt('quick', 'Cloudflare Quick Tunnel', 'Không cần cài đặt, chạy ngay. Địa chỉ trycloudflare.com đổi mỗi lần bật lại, chỉ dùng tạm.', mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
+    + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
+    + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
     + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path||'/user'))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
+    + portalGuide(p, r.api_port, s)
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
     + '<div class="card card-pad"><p class="sub" style="font-size:12.5px;margin-bottom:10px">Cùng bảng log với trang admin nhưng user chỉ thấy các cột được tick. Credential, IP và Lệch host không bao giờ rời máy chủ.</p>'
     + '<div class="colmenu-list" id="uc-list">'+LOG_COLS.filter(c => USER_COL_IDS.includes(c.id)).map(c => '<label class="'+(on.has(c.id)?'on':'')+'"><input type="checkbox" value="'+c.id+'"'+(on.has(c.id)?' checked':'')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked)">'+c.title+'</label>').join('')+'</div>'
@@ -3536,7 +3685,7 @@ function sysSettings(s, cổng){
     + '<div class="f8"><span class="help">Đếm theo địa chỉ người gọi, cho cả ba tuyến đăng nhập, đăng ký và Telegram cộng lại. Mỗi lượt đăng nhập chạy một phép băm Argon2id <b>64 MiB</b>, nên không có trần thì ai cũng bắt được máy chủ cấp bấy nhiêu bộ nhớ cho mỗi lượt thử. Trần này có xô đếm RIÊNG, không dùng chung với trần của tuyến kiểm key. <b>Đặt 0 là bỏ chặn.</b> Địa chỉ lấy theo tiêu đề khai bên dưới; chưa khai thì mọi người sau proxy chung một xô.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
-    + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy của Cậu thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
+    + '<div class="f8"><span class="help">Plugin KHÔNG nhìn thấy địa chỉ kết nối trực tiếp, nên nó chỉ biết những gì tiêu đề nói. Đứng sau Cloudflare thì khai <b>Cf-Connecting-Ip</b>, sau nginx thì khai <b>X-Real-Ip</b>. Để trống thì mọi key có danh sách IP sẽ chặn sạch, vì không có bằng chứng thì một danh sách cho phép phải chặn chứ không được mở. Chỉ khai tiêu đề mà proxy phía trước thật sự ghi đè; tiêu đề nào client tự đặt được là danh sách IP mất tác dụng.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'

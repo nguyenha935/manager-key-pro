@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -225,12 +226,13 @@ func TestXinDongBoNenChayTheoSuKien(t *testing.T) {
 	db := newDB(t)
 	stubFetch(t, allSourcesOK(t))
 	lastSyncAt.Store(0)
-	t.Cleanup(func() { SetHostConfigPath(""); lastSyncAt.Store(0) })
+	t.Cleanup(func() { configPath = hostpath.Path; lastSyncAt.Store(0) })
 
 	if RequestSync(db, "chưa gắn máy chủ") {
 		t.Fatal("chưa có đường dẫn cấu hình máy chủ mà đã chạy đồng bộ nền")
 	}
-	SetHostConfigPath(t.TempDir() + "/config.yaml")
+	hostConfig := t.TempDir() + "/config.yaml"
+	configPath = func() string { return hostConfig }
 	if !RequestSync(db, "kiểm thử") {
 		t.Fatal("lời xin đầu tiên phải chạy")
 	}

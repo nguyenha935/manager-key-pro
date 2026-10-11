@@ -281,6 +281,12 @@ type Status struct {
 	TunnelURL   string `json:"tunnel_url"`
 	TunnelError string `json:"tunnel_error,omitempty"`
 	StartedAt   int64  `json:"started_at"`
+	// TunnelBinary là tệp cloudflared đã khai, CloudflaredPath là chỗ tìm thấy
+	// nó, rỗng khi máy không có. Đường hầm nhanh CHỈ chạy được khi có tệp ấy:
+	// plugin không tự tải về, nên trang quản trị phải nói trước khi người vận
+	// hành bấm chọn.
+	TunnelBinary    string `json:"tunnel_binary"`
+	CloudflaredPath string `json:"cloudflared_path,omitempty"`
 	// Bot Telegram: nút đăng nhập dùng được không, và vì sao nếu không. Trang
 	// quản trị là nơi DUY NHẤT nói lý do: trang công khai chỉ thấy nút ẩn đi.
 	TelegramReady bool   `json:"telegram_ready"`
@@ -297,18 +303,22 @@ func (s *Server) Status() Status {
 	path := MountPath(s.setting(settingPortalPath, DefaultPortalPath))
 	tunnel := s.currentTunnel()
 	sẵn, lỗi := s.botSẵnSàng()
+	binary := s.setting(settingTunnelBinary, "cloudflared")
+	found, _ := exec.LookPath(binary)
 	return Status{
-		TelegramReady: sẵn,
-		TelegramError: lỗi,
-		Running:       true,
-		Addr:          s.addr,
-		Path:          path,
-		PublicURL:     s.publicURL(mode, path, tunnel),
-		TunnelMode:    mode,
-		TunnelUp:      tunnel.Running(),
-		TunnelURL:     tunnel.URL(),
-		TunnelError:   tunnel.LastError(),
-		StartedAt:     s.startedAt,
+		TunnelBinary:    binary,
+		CloudflaredPath: found,
+		TelegramReady:   sẵn,
+		TelegramError:   lỗi,
+		Running:         true,
+		Addr:            s.addr,
+		Path:            path,
+		PublicURL:       s.publicURL(mode, path, tunnel),
+		TunnelMode:      mode,
+		TunnelUp:        tunnel.Running(),
+		TunnelURL:       tunnel.URL(),
+		TunnelError:     tunnel.LastError(),
+		StartedAt:       s.startedAt,
 	}
 }
 

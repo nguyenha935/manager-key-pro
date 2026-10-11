@@ -19,6 +19,14 @@ Kiến trúc và lý do đằng sau từng quyết định nằm ở [ARCHITECTU
 - **Bảng giá**: đồng bộ từ ba nguồn công khai, tên gọi khác do người vận hành
   khai, hệ số giá theo nhà cung cấp, credential và key.
 
+## Cài đặt và công bố
+
+Khai plugin trong CPA, chỗ MKP tìm `config.yaml` của CPA và đặt tệp dữ liệu,
+và cách cho khách vào được API lẫn trang người dùng (Cloudflare Tunnel, Caddy,
+nginx, đường hầm nhanh): xem [docs/CAI-DAT.md](docs/CAI-DAT.md). Trang quản trị
+hiện cùng hướng dẫn ở Hệ thống · Đường dẫn và Hệ thống · Trang người dùng, với
+mẫu cấu hình điền sẵn số của máy đang chạy.
+
 ## Chạy thử
 
 ```bash

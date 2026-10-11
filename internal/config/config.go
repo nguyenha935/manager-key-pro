@@ -56,17 +56,19 @@ type Config struct {
 
 // Parse giải mã khối YAML thô CPA gửi trong plugin.register.
 func Parse(raw string) (Config, error) {
+	// db_path và cpa_config_path KHÔNG có mặc định ở đây: để trống nghĩa là
+	// tự tìm (gói hostpath và core.resolveDBPath). Bản trước ghim cả hai vào
+	// /root/cliproxyapi, tức bố cục máy của tác giả, nên một bản cài ở chỗ khác
+	// không mở được tệp dữ liệu và plugin không khởi động.
 	cfg := Config{
-		DBPath:  "/root/cliproxyapi/mkp.db",
 		LogMode: "standard",
 		// Mặc định để một bản cài mới chạy được khi chưa có cấu hình nào: listener
 		// trả lời trên mọi interface, trang nằm ở /user, và không tunnel nào được
 		// bật nếu người vận hành không yêu cầu.
-		PortalListen:  ":8788",
-		PortalPath:    "/user",
-		TunnelMode:    TunnelOff,
-		TunnelBinary:  "cloudflared",
-		CPAConfigPath: "/root/cliproxyapi/config.yaml",
+		PortalListen: ":8788",
+		PortalPath:   "/user",
+		TunnelMode:   TunnelOff,
+		TunnelBinary: "cloudflared",
 	}
 	// CPA mã hoá base64 khối YAML trước khi gửi (quan sát được trong observed.jsonl
 	// của bản PoC). Giải được thì dùng bản đã giải, không giải được thì coi như

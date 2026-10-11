@@ -22,17 +22,21 @@ const modelRouterPlugin = "model-router"
 // hỏi tốn một lần stat chứ không phải một lần phân tích YAML: tệp chỉ được
 // phân tích lại khi mốc sửa hoặc kích thước đổi.
 type ComboSource struct {
-	path string
+	path func() string
 
-	mu      sync.Mutex
-	modTime time.Time
-	size    int64
-	routes  map[string][]string
+	mu         sync.Mutex
+	loadedPath string
+	modTime    time.Time
+	size       int64
+	routes     map[string][]string
 }
 
 // NewComboSource dựng nguồn combo đọc từ tệp cấu hình của máy chủ.
-func NewComboSource(path string) *ComboSource {
-	return &ComboSource{path: strings.TrimSpace(path)}
+//
+// path được hỏi lại ở mỗi lần đọc, nên đổi đường dẫn config trong trang quản
+// trị có hiệu lực ngay mà không phải dựng lại nguồn.
+func NewComboSource(path func() string) *ComboSource {
+	return &ComboSource{path: path}
 }
 
 // hostPlugins chỉ lấy khối plugins.configs, mỗi plugin giữ dạng nút thô: khối
@@ -58,7 +62,11 @@ type modelRouterConfig struct {
 // Targets trả các model đích của combo theo thứ tự khai, rỗng khi tên không
 // phải combo hoặc không đọc được cấu hình. So tên không phân biệt hoa thường.
 func (c *ComboSource) Targets(model string) []string {
-	if c == nil || c.path == "" {
+	if c == nil || c.path == nil {
+		return nil
+	}
+	path := strings.TrimSpace(c.path())
+	if path == "" {
 		return nil
 	}
 	name := strings.ToLower(strings.TrimSpace(model))
@@ -67,7 +75,7 @@ func (c *ComboSource) Targets(model string) []string {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reloadIfChanged()
+	c.reloadIfChanged(path)
 	return append([]string(nil), c.routes[name]...)
 }
 
@@ -77,17 +85,20 @@ func (c *ComboSource) Targets(model string) []string {
 // Phân tích hỏng thì GIỮ bảng cũ: tệp đang được ghi dở không được làm mất combo
 // của mọi request trong lúc đó. Mốc vẫn được nhớ để không phân tích lại một tệp
 // hỏng ở mỗi request; lần sửa kế sẽ đổi mốc và đọc lại.
-func (c *ComboSource) reloadIfChanged() {
-	info, err := os.Stat(c.path)
+//
+// Đường dẫn đổi (người vận hành sửa trong trang quản trị) cũng là một lần đọc
+// lại, kể cả khi tệp mới tình cờ cùng mốc sửa và kích thước với tệp cũ.
+func (c *ComboSource) reloadIfChanged(path string) {
+	info, err := os.Stat(path)
 	if err != nil {
-		c.routes, c.modTime, c.size = nil, time.Time{}, 0
+		c.routes, c.modTime, c.size, c.loadedPath = nil, time.Time{}, 0, ""
 		return
 	}
-	if c.routes != nil && info.ModTime().Equal(c.modTime) && info.Size() == c.size {
+	if c.routes != nil && path == c.loadedPath && info.ModTime().Equal(c.modTime) && info.Size() == c.size {
 		return
 	}
-	c.modTime, c.size = info.ModTime(), info.Size()
-	routes, errParse := parseCombos(c.path)
+	c.modTime, c.size, c.loadedPath = info.ModTime(), info.Size(), path
+	routes, errParse := parseCombos(path)
 	if errParse != nil {
 		log.Printf("[mkp] đọc combo model-router: %v", errParse)
 		if c.routes == nil {
