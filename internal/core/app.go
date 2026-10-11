@@ -143,7 +143,16 @@ func (a *App) Boot(cfg config.Config) error {
 	a.DB = db
 	a.Cfg = cfg
 	a.DBLocation = loc
-	hostpath.Refresh(db.SQL())
+	// Một dòng nói cả hai đường dẫn và vì sao: không có API quản trị trong tay
+	// thì journal là chỗ duy nhất trả lời được "plugin đang đọc tệp nào".
+	found := hostpath.Refresh(db.SQL())
+	if found.Path != "" {
+		log.Printf("[mkp] config.yaml của CPA: %s (nguồn %s, cổng %d); tệp dữ liệu: %s (nguồn %s)",
+			found.Path, found.Source, found.Port, loc.Path, loc.Source)
+	} else {
+		log.Printf("[mkp] CHƯA tìm thấy config.yaml của CPA (đã thử %d chỗ); tệp dữ liệu: %s (nguồn %s)",
+			len(found.Tried), loc.Path, loc.Source)
+	}
 	// Khoá hỏng KHÔNG chặn khởi động: phần lớn hệ thống vẫn chạy được mà không
 	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
 	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
