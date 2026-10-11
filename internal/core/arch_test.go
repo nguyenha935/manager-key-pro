@@ -34,6 +34,9 @@ var layers = map[string]int{
 	"internal/webshared": 0,
 	// Bậc 1: kho dữ liệu.
 	"internal/store": 1,
+	// Tìm config.yaml của máy chủ theo đúng quy tắc của CPA. Nhập hostcfg và
+	// đọc MỘT hàng cài đặt qua *sql.DB chuẩn, không nhập store.
+	"internal/hostpath": 1,
 	// Bậc 2: nghiệp vụ trên kho dữ liệu.
 	"internal/keys":    2,
 	"internal/account": 2,

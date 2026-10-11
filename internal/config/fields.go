@@ -50,7 +50,7 @@ func RegistrationMetadata() map[string]any {
 			{
 				"Name":        "db_path",
 				"Type":        "string",
-				"Description": "Đường dẫn file SQLite. Mặc định: manager-key-pro.db trong thư mục CPA.",
+				"Description": "Đường dẫn tệp dữ liệu SQLite. Để trống = mkp.db cạnh config.yaml của CPA (tự tìm). Đổi chỗ này cần khởi động lại CPA; thư mục cha được tạo nếu chưa có.",
 			},
 			{
 				"Name":        "encryption_key",
@@ -87,7 +87,7 @@ func RegistrationMetadata() map[string]any {
 				"Name":        "tunnel_mode",
 				"Type":        "enum",
 				"EnumValues":  []string{"off", "quick", "named"},
-				"Description": "Cách để trang người dùng có URL công khai. off = dùng thẳng địa chỉ listener (xấu nhưng chạy). quick = plugin tự chạy cloudflared tạo tunnel tạm, không cần tài khoản, không cần DNS — URL hiện ngay trong panel. named = Cậu tự dựng tunnel/domain rồi điền portal_public_url.",
+				"Description": "Cách để trang người dùng có URL công khai. off = dùng thẳng địa chỉ listener (xấu nhưng chạy). quick = plugin tự chạy cloudflared (phải có sẵn trên máy) tạo tunnel tạm, chỉ cho trang người dùng, địa chỉ đổi mỗi lần bật lại. named = tên miền của người vận hành (Cloudflare Tunnel có tên hoặc reverse proxy), điền portal_public_url. Hướng dẫn và mẫu cấu hình ở Hệ thống · Trang người dùng.",
 			},
 			{
 				"Name":        "tunnel_binary",
@@ -132,7 +132,7 @@ func RegistrationMetadata() map[string]any {
 			{
 				"Name":        "cpa_config_path",
 				"Type":        "string",
-				"Description": "Đường dẫn config.yaml của CPA để nạp danh sách tài khoản upstream (chỉ đọc base-url + models). Mặc định: /root/cliproxyapi/config.yaml. Thiếu file = chỉ cảnh báo.",
+				"Description": "Đường dẫn config.yaml của CPA (chỉ đọc). Để trống = tự tìm đúng tệp CPA đang dùng: cờ -config, chế độ lưu trữ, hoặc thư mục làm việc. Trang quản trị (Hệ thống · Đường dẫn) cũng đặt được và thắng giá trị ở đây.",
 			},
 		},
 	}

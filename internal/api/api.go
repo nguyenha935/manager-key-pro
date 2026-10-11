@@ -51,6 +51,10 @@ type App struct {
 	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Chỉ để hiện ra ô
 	// tình trạng; gói này không tự đo được, giá trị đi vào từ ngoài.
 	SecretFault string
+
+	// DBPath, DBSource và DBWarning nói tệp dữ liệu đang mở nằm ở đâu và vì
+	// sao (xem core.resolveDBPath). Rỗng khi người gọi không biết, như mkpdev.
+	DBPath, DBSource, DBWarning string
 	// StartedAt là mốc khởi động, cho ô tình trạng.
 	StartedAt int64
 	// InFlight đếm request đang chạy. Máy trạng thái nằm ở lớp plugin nên con
@@ -221,6 +225,7 @@ func Routes(app *App) []Route {
 	out = append(out, pricingExtraRoutes(app)...)
 	out = append(out, systemExtraRoutes(app)...)
 	out = append(out, portalAdminRoutes(app)...)
+	out = append(out, setupRoutes(app)...)
 	return out
 }
 

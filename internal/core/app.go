@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
+	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
@@ -39,6 +41,10 @@ type App struct {
 	Cfg     config.Config
 	Secret  []byte
 	Started int64
+
+	// DBLocation là tệp dữ liệu đang mở và vì sao nó nằm ở đó. Trang quản trị
+	// hiện nó cạnh đường dẫn config của CPA.
+	DBLocation DBLocation
 
 	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Nó đi ra /health
 	// để người vận hành thấy ở MỌI trang, chứ không chỉ một dòng log lúc khởi
@@ -113,12 +119,40 @@ func (a *App) Boot(cfg config.Config) error {
 		return nil
 	}
 
-	db, err := store.Open(cfg.DBPath)
+	// Tìm config.yaml của CPA TRƯỚC khi mở tệp dữ liệu, vì tệp dữ liệu mặc
+	// định nằm cạnh nó. Lần tìm này chưa có đường nhập tay: đường ấy nằm trong
+	// chính tệp dữ liệu, nên phải tìm lại sau khi mở.
+	hostpath.SetPluginPath(cfg.CPAConfigPath)
+	early := hostpath.Refresh(nil)
+	wd, _ := os.Getwd()
+	userDir, _ := os.UserConfigDir()
+	loc, errLoc := resolveDBPath(cfg.DBPath, early.Path, wd, userDir)
+	if errLoc != nil {
+		return fmt.Errorf("chọn tệp dữ liệu: %w", errLoc)
+	}
+	if warn := volumeWarning(loc.Path, inContainer(), mountPoints()); warn != "" {
+		loc.Warning = strings.TrimSpace(loc.Warning + " " + warn)
+	}
+	if loc.Warning != "" {
+		log.Printf("[mkp] %s", loc.Warning)
+	}
+	db, err := store.Open(loc.Path)
 	if err != nil {
-		return fmt.Errorf("mở cơ sở dữ liệu: %w", err)
+		return fmt.Errorf("mở cơ sở dữ liệu %s: %w", loc.Path, err)
 	}
 	a.DB = db
 	a.Cfg = cfg
+	a.DBLocation = loc
+	// Một dòng nói cả hai đường dẫn và vì sao: không có API quản trị trong tay
+	// thì journal là chỗ duy nhất trả lời được "plugin đang đọc tệp nào".
+	found := hostpath.Refresh(db.SQL())
+	if found.Path != "" {
+		log.Printf("[mkp] config.yaml của CPA: %s (nguồn %s, cổng %d); tệp dữ liệu: %s (nguồn %s)",
+			found.Path, found.Source, found.Port, loc.Path, loc.Source)
+	} else {
+		log.Printf("[mkp] CHƯA tìm thấy config.yaml của CPA (đã thử %d chỗ); tệp dữ liệu: %s (nguồn %s)",
+			len(found.Tried), loc.Path, loc.Source)
+	}
 	// Khoá hỏng KHÔNG chặn khởi động: phần lớn hệ thống vẫn chạy được mà không
 	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
 	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
@@ -139,7 +173,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
 		Served:   servedAdapter{db: db},
 		Settings: settingsAdapter{db: db},
-		Combos:   catalog.NewComboSource(cfg.CPAConfigPath),
+		Combos:   catalog.NewComboSource(hostpath.Path),
 		HostWait: hostRecordWait,
 		Epoch:    a.Started,
 	}
@@ -173,8 +207,6 @@ func (a *App) Boot(cfg config.Config) error {
 	// Bảng giá đồng bộ theo SỰ KIỆN, không theo đồng hồ: lúc khởi động, khi
 	// máy chủ có model mới, khi một request gặp model chưa có giá, và khi
 	// người vận hành bấm nút. Không còn vòng định kỳ nào trong plugin.
-	pricing.SetHostConfigPath(a.Cfg.CPAConfigPath)
-
 	// Nạp bản đo tỷ lệ token của lần chạy trước NGAY tại đây, đồng bộ: request
 	// đầu tiên có thể tới trước khi lượt đo lại kịp chạy, và nó phải dùng con
 	// số đã đo chứ không phải mặc định.
@@ -415,7 +447,7 @@ func (a *App) measureRatios() {
 // thật cần khoá API và sẽ ghi một dòng từ chối vào nhật ký máy chủ mỗi hai
 // giây.
 func (a *App) hostPortOpen() bool {
-	addr := hostLoopbackAddr(a.Cfg.CPAConfigPath)
+	addr := hostLoopbackAddr(hostpath.Path())
 	if addr == "" {
 		return true
 	}
@@ -440,7 +472,7 @@ func (a *App) refreshCatalog(force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	report, err := catalog.Refresh(ctx, a.DB, catalog.Config{
-		HostConfigPath: a.Cfg.CPAConfigPath,
+		HostConfigPath: hostpath.Path(),
 		FetchHostAuths: a.HostAuths,
 	}, force)
 	if err != nil {

@@ -461,3 +461,20 @@ pre.raw{border:1px solid var(--line);border-radius:10px;background:var(--bg-prim
 @keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
 .keyline{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-primary);font:600 13px var(--font-mono);word-break:break-all}
 .gate{max-width:420px;margin:80px auto;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.setup-banner{margin-bottom:14px}
+.setup-banner .pathform{margin-top:8px}
+.pathform{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pathform input{flex:1 1 220px;min-width:0;font-family:var(--font-mono)}
+.kvline{display:flex;gap:12px;padding:4px 0;flex-wrap:wrap}
+.kvline label{min-width:150px;color:var(--text-tertiary);font-size:12px}
+.kvline span{flex:1;min-width:0;word-break:break-all}
+ul.tried,ol.steps,ul.steps{margin:4px 0 0 18px;font-size:12.5px;line-height:1.55}
+ul.tried li,ol.steps li,ul.steps li{margin:3px 0;word-break:break-word}
+.bad-text{color:var(--bad)}
+details.guide{border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+details.guide summary{cursor:pointer;padding:10px 14px;font-weight:600;font-size:13px}
+details.guide .guide-body{padding:0 14px 12px;font-size:12.5px;line-height:1.55}
+details.guide .guide-body p{margin:8px 0}
+.guide-intro p{margin:0 0 8px;font-size:12.5px;line-height:1.55}
+.snip{margin:6px 0}
+.snip-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--text-tertiary);margin-bottom:4px}

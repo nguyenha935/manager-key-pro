@@ -1,5 +1,7 @@
 // Soi giao diện quản trị và cổng người dùng trên bản sao dữ liệu.
 import { chromium } from '/opt/sshdeck/source/node_modules/playwright/index.mjs';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
 
 const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/';
 const PORTAL = 'http://127.0.0.1:18788/';
@@ -164,6 +166,80 @@ await page.goto(ADMIN);
 await page.evaluate(() => sessionStorage.setItem('mkp_key', 'mkpdev'));
 await page.goto(ADMIN, { waitUntil: 'networkidle' });
 await page.waitForTimeout(3000);
+
+// ---------------------------------------------- đường dẫn config.yaml của CPA
+//
+// mkpdev KHÔNG chạy trong tiến trình CPA, nên bộ tự tìm không thấy tệp nào:
+// đúng hình dạng một bản cài có config.yaml nằm ở chỗ lạ. Cảnh này đi trọn
+// đường người vận hành đi: thấy băng, kiểm một tệp sai, lưu một tệp đúng, băng
+// biến mất, và hướng dẫn tunnel dựng mẫu bằng cổng đọc từ tệp ấy.
+//
+// Cổng của tệp mẫu CỐ Ý khác 8317: hướng dẫn dùng 8317 khi chưa đọc được cổng,
+// nên một tệp mẫu mang 8317 không phân biệt được "đọc từ tệp" với "rơi về mặc
+// định".
+const CPA_MAU = pathJoin(process.env.MKPDEV_ROOT || '/tmp/mkpdev-data', 'cpa-config-mau.yaml');
+writeFileSync(CPA_MAU, 'server:\n  port: 18451\n', { mode: 0o600 });
+await page.evaluate(() => navigate('dashboard'));
+await page.waitForTimeout(2500);
+const băng = await page.evaluate(() => {
+  const b = document.getElementById('setup-banner');
+  return { có: !!b && b.offsetParent !== null, ô: !!document.getElementById('sb-path'),
+    liênKết: !!(b && [...b.querySelectorAll('a')].some(a => /Đường dẫn/.test(a.textContent))) };
+});
+ok('băng nhập đường dẫn hiện khi chưa tìm thấy config.yaml của CPA', băng.có && băng.ô, JSON.stringify(băng));
+ok('băng chỉ tới tab Đường dẫn để biết cách tìm tệp', băng.liênKết);
+await page.screenshot({ path: `${OUT}/00a-bang-duong-dan.png` });
+
+await page.fill('#sb-path', '/etc/hostname');
+await page.evaluate(() => [...document.querySelectorAll('#setup-banner button')].find(b => /Kiểm tra/.test(b.textContent)).click());
+await page.waitForTimeout(1200);
+const kiểmSai = await page.evaluate(() => (document.getElementById('sb-msg') || {}).textContent || '');
+ok('kiểm một tệp không phải config của CPA thì nói lý do, không lưu', /Không dùng được/.test(kiểmSai), JSON.stringify(kiểmSai));
+
+await page.fill('#sb-path', CPA_MAU);
+await page.evaluate(() => [...document.querySelectorAll('#setup-banner button')].find(b => b.textContent.trim() === 'Lưu').click());
+await page.waitForTimeout(3000);
+const sauLưu = await page.evaluate(() => !!document.getElementById('setup-banner'));
+ok('lưu tệp đúng thì băng biến mất', sauLưu === false);
+
+await page.evaluate(() => sysTabPick('paths'));
+await page.waitForTimeout(2500);
+const tabĐườngDẫn = await page.evaluate(() => document.getElementById('page-content').innerText);
+ok('tab Đường dẫn hiện tệp đã lưu, nguồn nhập tay và cổng đọc từ tệp',
+   tabĐườngDẫn.includes(CPA_MAU) && /Nhập tay/.test(tabĐườngDẫn) && /18451/.test(tabĐườngDẫn),
+   JSON.stringify(tabĐườngDẫn.slice(0, 300)));
+ok('tab Đường dẫn có hướng dẫn tìm tệp cho systemd, Docker và chạy tay',
+   /systemctl cat/.test(tabĐườngDẫn) && /\/CLIProxyAPI\/config\.yaml/.test(tabĐườngDẫn) && /readlink/.test(tabĐườngDẫn));
+await page.screenshot({ path: `${OUT}/00b-tab-duong-dan.png`, fullPage: true });
+
+await page.evaluate(() => sysTabPick('portal'));
+await page.waitForTimeout(2500);
+const hướngDẫn = await page.evaluate(() => ({
+  chữ: document.getElementById('page-content').innerText,
+  mẫu: typeof _guideSnips === 'object' ? _guideSnips : {},
+  khối: document.querySelectorAll('details.guide').length,
+}));
+ok('trang người dùng có địa chỉ API cho khách', /Địa chỉ API cho khách/i.test(hướngDẫn.chữ));
+ok('hướng dẫn công bố có đủ bốn cách', hướngDẫn.khối === 4, 'có ' + hướngDẫn.khối);
+ok('mẫu cloudflared chia đường theo trang người dùng và dùng cổng đọc từ config.yaml',
+   /path: \^\/user\(\/\|\$\)/.test(hướngDẫn.mẫu.cfYml || '') && /127\.0\.0\.1:18451/.test(hướngDẫn.mẫu.cfYml || ''),
+   JSON.stringify(hướngDẫn.mẫu.cfYml || ''));
+ok('mẫu Caddy và nginx dùng cổng đọc từ config.yaml',
+   /18451/.test(hướngDẫn.mẫu.caddy || '') && /18451/.test(hướngDẫn.mẫu.nginx || '') && /proxy_buffering off/.test(hướngDẫn.mẫu.nginx || ''));
+ok('không còn câu sai "không cần cài đặt" cho đường hầm nhanh', !/Không cần cài đặt/i.test(hướngDẫn.chữ));
+ok('chữ hiển thị không gọi người vận hành bằng tên riêng của tác giả', !/\bCậu\b/.test(hướngDẫn.chữ + tabĐườngDẫn));
+await page.screenshot({ path: `${OUT}/00c-huong-dan-cong-bo.png`, fullPage: true });
+
+await page.setViewportSize({ width: 430, height: 900 });
+for (const tab of ['paths', 'portal']) {
+  await page.evaluate(t => sysTabPick(t), tab);
+  await page.waitForTimeout(2200);
+  const tran = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  ok(`màn hẹp 430px: Hệ thống · ${tab} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
+  if (tran > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
+}
+await page.setViewportSize({ width: 1600, height: 1100 });
+await page.evaluate(() => sysTabPick('portal'));
 
 // ---------------------------------------------- trang log quản trị
 await page.evaluate(() => navigate('logs'));

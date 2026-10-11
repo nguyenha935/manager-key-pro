@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,7 +46,7 @@ func ghiCấuHình(t *testing.T, path, nộiDung string, mốc time.Time) {
 func TestDocComboModelRouter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	ghiCấuHình(t, path, cấuHìnhCombo, time.Unix(1_700_000_000, 0))
-	src := NewComboSource(path)
+	src := NewComboSource(func() string { return path })
 
 	if got := src.Targets("bao-an"); !reflect.DeepEqual(got, []string{"gpt-6-astra", "claude-opus-5"}) {
 		t.Fatalf("đích của bao-an %v", got)
@@ -74,7 +75,33 @@ plugins:
           targets:
             - model: gpt-6-astra
 `, time.Unix(1_700_000_000, 0))
-	if got := NewComboSource(path).Targets("bao-an"); len(got) != 0 {
+	if got := NewComboSource(func() string { return path }).Targets("bao-an"); len(got) != 0 {
 		t.Fatalf("plugin tắt mà vẫn trả đích %v", got)
+	}
+}
+
+// TestComboĐọcLạiKhiĐổiĐườngDẫn: người vận hành sửa đường dẫn config.yaml
+// trong trang quản trị thì combo phải theo tệp MỚI ngay, kể cả khi hai tệp
+// tình cờ cùng mốc sửa và cùng kích thước - mốc và kích thước chỉ nói tệp CŨ
+// có đổi không, không nói đây có còn là tệp cũ không.
+func TestComboĐọcLạiKhiĐổiĐườngDẫn(t *testing.T) {
+	dir := t.TempDir()
+	cũ, mới := filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")
+	mốc := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	ghiCấuHình(t, cũ, cấuHìnhCombo, mốc)
+	// Cùng độ dài với cấuHìnhCombo: chỉ đổi đích của Bao-An.
+	ghiCấuHình(t, mới, strings.Replace(cấuHìnhCombo, "gpt-6-astra", "gpt-6-ASTRA", 1), mốc)
+	path := cũ
+	src := NewComboSource(func() string { return path })
+	if got := src.Targets("bao-an"); !reflect.DeepEqual(got, []string{"gpt-6-astra", "claude-opus-5"}) {
+		t.Fatalf("tệp cũ: %v", got)
+	}
+	path = mới
+	if got := src.Targets("bao-an"); !reflect.DeepEqual(got, []string{"gpt-6-ASTRA", "claude-opus-5"}) {
+		t.Fatalf("đổi đường dẫn mà vẫn đọc tệp cũ: %v", got)
+	}
+	path = ""
+	if got := src.Targets("bao-an"); len(got) != 0 {
+		t.Fatalf("chưa tìm thấy config thì không có combo nào: %v", got)
 	}
 }

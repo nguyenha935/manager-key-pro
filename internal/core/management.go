@@ -8,6 +8,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 )
 
 // management nối bảng tuyến quản trị vào vòng đời plugin.
@@ -64,6 +65,9 @@ func AttachManagement(a *App) {
 		DB:          a.DB,
 		Secret:      a.Secret,
 		SecretFault: a.SecretFault,
+		DBPath:      a.DBLocation.Path,
+		DBSource:    a.DBLocation.Source,
+		DBWarning:   a.DBLocation.Warning,
 		StartedAt:   a.Started,
 		InFlight: func() int {
 			if a.Engine == nil {
@@ -73,7 +77,7 @@ func AttachManagement(a *App) {
 		},
 		Sync: func(ctx context.Context, force bool) (catalog.Report, error) {
 			report, err := catalog.Refresh(ctx, a.DB, catalog.Config{
-				HostConfigPath: a.Cfg.CPAConfigPath,
+				HostConfigPath: hostpath.Path(),
 				FetchHostAuths: a.HostAuths,
 			}, force)
 			if err == nil {
