@@ -526,6 +526,43 @@ const demQT = await veDem(page);
 ok('trang quản trị: ô Kết quả của lượt đếm nói đúng kết quả ở mọi nhánh',
    Object.keys(MUON_DEM).every(k => demQT[k] === MUON_DEM[k]), JSON.stringify(demQT));
 
+/* MÃ REQUEST: hiện 8 ký tự CUỐI ở cả hai trang.
+ *
+ * Từ CPA 8.0.29 mã request là UUIDv7 mà 8 ký tự đầu là dấu thời gian, nên hai
+ * request cách nhau vài giây cùng đầu mã. Hỏi thẳng hàm vẽ cột của mỗi trang
+ * với hai mã chung đầu, rồi đối chiếu bảng log thật với chính API của nó. */
+const MA_THU = ['019a1f2e-7b3c-7d4e-8f50-61a2b3c4d5e6', '019a1f2e-7b3d-7a11-9b22-0c3d4e5f6a7b'];
+const veMa = pg => pg.evaluate(ma => ma.map(id => {
+  const d = document.createElement('div');
+  d.innerHTML = LOG_COLS.find(c => c.id === 'rid').render({request_id: id});
+  return d.textContent.trim();
+}), MA_THU);
+const maMuon = id => '…' + id.slice(-8);
+const maQT = await veMa(page);
+ok('trang quản trị: cột Request ID hiện 8 ký tự cuối, hai mã chung đầu vẫn khác nhau',
+   maQT[0] === maMuon(MA_THU[0]) && maQT[1] === maMuon(MA_THU[1]) && maQT[0] !== maQT[1], JSON.stringify(maQT));
+/* Cột Request ID KHÔNG nằm trong bộ cột mặc định của trang Log: bật nó lên
+ * cho lượt đối chiếu này rồi trả bộ cột về như cũ. */
+const cotCu = await page.evaluate(() => {
+  const cu = store.get('cols.log', null);
+  store.set('cols.log', PRESETS.log.concat('rid'));
+  return cu;
+});
+await page.evaluate(() => openLogs({}));
+await page.waitForTimeout(2500);
+const maThat = await page.evaluate(async () => {
+  const r = await apiGet('/logs?limit=50');
+  const ths = [...document.querySelectorAll('table thead th')];
+  const i = ths.findIndex(t => /^request id$/i.test(t.innerText.trim()));
+  const o = [...document.querySelectorAll('table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
+  return { ids: (r.logs || []).map(l => l.request_id), cot: i, o };
+});
+await page.evaluate(cu => store.set('cols.log', cu), cotCu);
+const maLech = maThat.o.map((c, k) => [maMuon(maThat.ids[k] || ''), c]).filter(([m, c]) => m !== c);
+ok('bảng log thật: cột Request ID của từng hàng là 8 ký tự cuối của mã trong API',
+   maThat.cot >= 0 && maThat.o.length > 0 && maThat.o.length <= maThat.ids.length && maLech.length === 0,
+   JSON.stringify(maLech.slice(0, 3)) + ' · ' + maThat.o.length + '/' + maThat.ids.length + ' hàng');
+
 await page.evaluate(() => openLogs({kind: 'count'}));
 await page.waitForTimeout(2500);
 const demThat = await page.evaluate(async () => {
@@ -640,6 +677,11 @@ else await page.evaluate(() => document.querySelector('table tbody tr')?.click()
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/02-modal-chi-tiet.png` });
 const modal = await page.evaluate(() => document.body.innerText);
+if (ridChiTiet) {
+  const dauModal = await page.evaluate(() => (document.querySelector('.dialog-head h2') || {}).innerText || '');
+  ok('tiêu đề modal chi tiết mang 8 ký tự cuối của mã request',
+     dauModal.trim() === 'Request ' + maMuon(ridChiTiet), JSON.stringify(dauModal));
+}
 ok('modal có bảng ba nguồn so chéo', /Ba nguồn so chéo/i.test(modal));
 /* CHỐT NÀY ĐÃ ĐỔI NGHĨA, và nó là ví dụ một phép kiểm khoá đúng cái sai.
  *
@@ -775,7 +817,7 @@ const motNguon = await page.evaluate(async () => {
     const host = [...body.querySelectorAll('tr')].find(r => /Host CPA báo/.test(r.innerText));
     const kqRequest = kv('Kết quả');
     return {
-      rid: l.request_id.slice(0, 8), outcome: l.outcome, hostMatch: l.host_match,
+      rid: l.request_id.slice(-8), outcome: l.outcome, hostMatch: l.host_match,
       chiPhi: micro((kv('Chi phí') || {}).innerText || ''),
       tongLuot: hang.reduce((s, r) => s + micro(r.cells[iTien].innerText), 0), soHang: hang.length,
       kqLuot: hang.map(r => r.cells[iKq].innerText.trim()),
@@ -2004,6 +2046,9 @@ p2.on('console', m => { if (m.type() === 'error') conLoi2.push(m.text()); });
 p2.on('pageerror', e => conLoi2.push('pageerror: ' + e.message));
 await p2.goto(PORTAL, { waitUntil: 'networkidle' });
 const demND = await veDem(p2);
+const maND = await veMa(p2);
+ok('trang người dùng: cột Request ID hiện 8 ký tự cuối, hai mã chung đầu vẫn khác nhau',
+   maND[0] === maMuon(MA_THU[0]) && maND[1] === maMuon(MA_THU[1]) && maND[0] !== maND[1], JSON.stringify(maND));
 ok('trang người dùng: ô Kết quả của lượt đếm nói đúng kết quả ở mọi nhánh',
    Object.keys(MUON_DEM).every(k => demND[k] === MUON_DEM[k]), JSON.stringify(demND));
 await p2.waitForTimeout(2000);

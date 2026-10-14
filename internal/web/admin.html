@@ -751,7 +751,7 @@ const LOG_COLS = [
   {id:'charged', title:'Đã thu', render: chargedCell},
   {id:'stream', title:'Stream', render: l => l.stream ? 'stream' : 'non-stream'},
   {id:'ip', title:'IP', render: l => '<span class="mono muted">'+esc(l.client_ip||'-')+'</span>'},
-  {id:'rid', title:'Request ID', render: l => '<span class="mono muted" title="'+esc(l.request_id)+'">'+esc(String(l.request_id||'').slice(0,8))+'…</span>'},
+  {id:'rid', title:'Request ID', render: l => '<span class="mono muted" title="'+esc(l.request_id)+'">'+esc(Shared.maRequestNgan(l.request_id))+'</span>'},
 ];
 const PRESETS = {
   log: ['time','key','user','model','cred','result','attempts','latency','ttft','input','output','cache_read','total','cost','charged'],
@@ -2131,7 +2131,7 @@ function treeValuesKeepUnseen(id, daKhai){
   return treeValues(id).concat((daKhai||[]).filter(v => !coONay.has(v)));
 }
 function keyHistoryTab(k){
-  const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(String(q.request_id).slice(0,8))+'…</a>' : '-')]));
+  const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
   const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào')
     + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào');
@@ -3336,7 +3336,7 @@ async function logDetail(requestID){
       attRows.push(tr([td('', 'r muted'), td('<span class="muted">Chốt ở mức request</span>'), td(''), td('', 'r'), td(money(d.unattached_micro), 'r'), td('', 'r muted'), td('<span class="muted">'+(attempts.length ? 'Không lượt nào ghép theo mã request gốc' : 'Máy chủ chưa gửi bản ghi lượt gọi nào')+'</span>')]));
     }
     const soLuot = attempts.length || (unrec ? 1 : 0);
-    showDialog({ head: 'Request '+esc(String(log.request_id||'').slice(0, 8))+'…', sub: fmtFull(log.started_at)+' · '+(log.stream ? 'Stream' : 'Non-stream')+' · '+esc(log.provider||'-')+' · Độ trễ '+(Shared.fmtMs(log.latency_ms)||'-')+' · TTFT '+(Shared.fmtMs(log.ttft_ms)||'-')+' · IP '+esc(log.client_ip||'-'), width: 960,
+    showDialog({ head: 'Request '+esc(Shared.maRequestNgan(log.request_id)), sub: fmtFull(log.started_at)+' · '+(log.stream ? 'Stream' : 'Non-stream')+' · '+esc(log.provider||'-')+' · Độ trễ '+(Shared.fmtMs(log.latency_ms)||'-')+' · TTFT '+(Shared.fmtMs(log.ttft_ms)||'-')+' · IP '+esc(log.client_ip||'-'), width: 960,
       body: '<div class="kv">'
         + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\',\''+esc(log.key_id)+'\')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers(\''+esc(log.user_name)+'\')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
         + '<div><label>Model</label>'+(modelChain([log.model_requested, log.model_resolved, log.sent_model], {title: tenTuKhai(log)}) || '<span>-</span>')+'</div>'

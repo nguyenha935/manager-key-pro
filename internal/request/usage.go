@@ -64,6 +64,11 @@ const lateLookback int64 = 10 * 60 * 1000
 // ngưỡng này thì lệch chỉ là chuyện làm tròn.
 const divergenceFloor int64 = 1000
 
+// KeyNgoàiMKP là nhãn ghi vào attempts.key_id thay cho key của một lượt gọi
+// không đi qua key MKP. Không mã key MKP nào trùng được nó: mã key luôn mang
+// tiền tố k_ hoặc key_.
+const KeyNgoàiMKP = "not-mkp-key"
+
 // Usage chạy ở hook usage.handle. Máy chủ gửi MỘT bản ghi cho mỗi lượt nó gọi
 // nhà cung cấp, qua một hàng đợi riêng. Bản ghi không mang mã request của
 // plugin; từ v7.3.17 nó mang mã request HTTP gốc, xem matchTrace.
@@ -84,6 +89,17 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	}
 	if in.APIKey == "" {
 		return noChange, nil
+	}
+	// KEY KHÔNG PHẢI CỦA MKP THÌ KHÔNG LƯU NGUYÊN VĂN.
+	//
+	// Máy chủ gửi bản ghi cho MỌI lượt gọi, kể cả lượt xác thực bằng key gốc
+	// khai trong config.yaml của máy chủ, và khi ấy APIKey chính là chuỗi key
+	// bí mật. Bản trước ghi nó nguyên văn vào attempts.key_id: đo ngày
+	// 2026-10-15, 51 lượt trong 30 ngày mang đúng một key gốc, không lượt nào
+	// thuộc request của MKP. Lượt vẫn được ghi, vì tab Credential đếm lượt thành
+	// công và hỏng của từng credential từ mọi lượt gọi; chỉ key bị thay bằng nhãn.
+	if !e.làKeyMKP(in.APIKey) {
+		in.APIKey = KeyNgoàiMKP
 	}
 
 	requestedAt := parseTime(in.RequestedAt)
@@ -122,6 +138,19 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 		logf("đối chiếu lượt gọi %s: %v", kq.RequestID, err)
 	}
 	return noChange, nil
+}
+
+// làKeyMKP nói chuỗi máy chủ gửi có phải mã một key của MKP không. Đọc qua kết
+// nối chung, ngoài mọi giao dịch. Lỗi đọc thì coi như không phải: cái giá là
+// một lượt gọi không ghép được về request của nó, còn coi nhầm là phải thì có
+// thể lưu nguyên văn một key bí mật.
+func (e *Engine) làKeyMKP(id string) bool {
+	var có int
+	if err := e.DB.SQL().QueryRow(`SELECT EXISTS(SELECT 1 FROM keys WHERE id = ?)`, id).Scan(&có); err != nil {
+		logf("tra key của lượt gọi: %v", err)
+		return false
+	}
+	return có != 0
 }
 
 // match ghép một bản ghi mức dùng về đúng request.

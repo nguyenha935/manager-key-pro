@@ -296,7 +296,7 @@ const LOG_COLS = [
   {id:'cost', title:'Chi phí', r:true, render: l => Number(l.cost_micro||0) ? money(l.cost_micro) : '<span class="muted">$0</span>'},
   {id:'charged', title:'Đã thu', render: chargedCell},
   {id:'stream', title:'Stream', render: l => l.stream ? 'stream' : 'non-stream'},
-  {id:'rid', title:'Request ID', render: l => '<span class="mono muted" title="'+esc(l.request_id)+'">'+esc(String(l.request_id||'').slice(0,8))+'…</span>'},
+  {id:'rid', title:'Request ID', render: l => '<span class="mono muted" title="'+esc(l.request_id)+'">'+esc(Shared.maRequestNgan(l.request_id))+'</span>'},
 ];
 let _allowed = [];
 let _hidden = [];

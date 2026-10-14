@@ -666,6 +666,17 @@
     return '<span title="' + esc(tip || '') + '">' + pill(nhan, huy ? 'warn' : 'bad') + '</span>';
   }
 
+  // ----- Mã request rút gọn -----------------------------------------------
+  //
+  // Hiện 8 ký tự CUỐI. Từ CPA 8.0.29 mã request là UUIDv7, và 8 ký tự đầu của
+  // UUIDv7 là dấu thời gian: mọi request trong cùng khoảng 65 giây mang chung
+  // tám ký tự ấy, nên cột Request ID hiện y hệt nhau. Log của CPA cũng in 8 ký
+  // tự cuối (logging.ShortRequestID), nên hai bên tra chéo được bằng mắt.
+  function maRequestNgan(id) {
+    var s = String(id || '');
+    return s.length > 8 ? '…' + s.slice(-8) : s;
+  }
+
   // ----- Bảng phiên đăng nhập ---------------------------------------------
   //
   // Dùng chung cho bảng phiên ở trang Tài khoản và tab Phiên của trang quản lý.
@@ -748,6 +759,7 @@
     shareDonut: shareDonut,
     oVaoToken: oVaoToken,
     oTongToken: oTongToken,
-    oKetQuaDem: oKetQuaDem
+    oKetQuaDem: oKetQuaDem,
+    maRequestNgan: maRequestNgan
   };
 })(window);
