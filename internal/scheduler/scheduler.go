@@ -34,11 +34,15 @@ import (
 )
 
 // Candidate là một credential máy chủ đưa ra để chọn.
+//
+// Attributes là các trường định tuyến máy chủ gửi kèm, đã bỏ trường nhạy cảm.
+// Bộ chọn đọc "weight" trong đó, xem trọngSốCủa.
 type Candidate struct {
-	ID       string `json:"ID"`
-	Provider string `json:"Provider"`
-	Priority int    `json:"Priority"`
-	Status   string `json:"Status"`
+	ID         string            `json:"ID"`
+	Provider   string            `json:"Provider"`
+	Priority   int               `json:"Priority"`
+	Status     string            `json:"Status"`
+	Attributes map[string]string `json:"Attributes,omitempty"`
 }
 
 // PickRequest là lượt chọn máy chủ gửi sang.
@@ -169,7 +173,7 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 	if len(key.AllowedProviders) > 0 {
 		var errNarrow *Refusal
 		var cắtThêm bool
-		candidates, cắtThêm, errNarrow = narrowByProviders(key, req.Provider, candidates)
+		candidates, cắtThêm, errNarrow = narrowByProviders(db, key, req.Provider, candidates)
 		if errNarrow != nil {
 			return PickResponse{}, errNarrow, nil
 		}
@@ -185,7 +189,8 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		// chọn lại trong cả tập gốc, tức đi qua đúng thứ vừa bị cấm. Chọn trong
 		// phần đã lọc là lối an toàn duy nhất còn lại.
 		if narrowed {
-			return giữThứTựMáyChủ(candidates), nil, nil
+			resp, từChối := chọnTrongTậpĐãCắt(key.ID, req.Model, candidates)
+			return resp, từChối, nil
 		}
 		return PickResponse{}, nil, errList
 	}
@@ -208,7 +213,8 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		if bỏCạn {
 			eligible = bỏRàngBuộcĐãCạn(db, eligible)
 		}
-		return pickBound(key, eligible), nil, nil
+		resp, từChối := pickBound(key, req.Model, eligible)
+		return resp, từChối, nil
 	}
 
 	// KHÔNG lọc credential đã cạn TRƯỚC matchBindings, dù đọc thì gọn hơn. Ví
@@ -222,35 +228,28 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 	}
 	if narrowed {
 		// Không ràng buộc nào, nhưng tập ứng viên đã bị cắt bớt: phải tự chọn,
-		// vì trả lại cho máy chủ là trả lại cả tập gốc.
-		return giữThứTựMáyChủ(candidates), nil, nil
+		// vì trả lại cho máy chủ là trả lại cả tập gốc. Chọn giống máy chủ,
+		// xem nhucpa.go.
+		resp, từChối := chọnTrongTậpĐãCắt(key.ID, req.Model, candidates)
+		return resp, từChối, nil
 	}
 	// Key không khai gì để phải chen vào.
 	return notHandled()
 }
 
-// giữThứTựMáyChủ chọn ứng viên ĐẦU TIÊN theo đúng thứ tự máy chủ đưa sang.
-//
-// Dùng cho key KHÔNG gán credential, tức key chỉ có danh sách cho phép hoặc
-// chỉ bị cắt bởi nút bỏ qua credential đã cạn. XOAY TÀI KHOẢN LÀ VIỆC CỦA MÁY
-// CHỦ: nó mới biết ưu tiên trong cấu hình, trọng số, phiên dính theo người
-// gọi, và trạng thái sống của từng credential. Bản trước chia lượt đều ở đây,
-// tức lặng lẽ thay bộ xoay của máy chủ bằng một bộ xoay khác cho mọi key có
-// danh sách, trong khi phần tự xoay chỉ được đặt ra cho chức năng gán
-// credential riêng cho từng key.
-//
-// Không trả notHandled được: hook không có cách nào trả "tập đã cắt" cho máy
-// chủ tự chọn, nên trả lại là trả lại cả tập gốc, tức đi qua đúng thứ vừa bị
-// cắt. Lấy phần tử đầu là cách duy nhất còn lại để giữ được lựa chọn của máy
-// chủ, và nó đúng bằng việc chế độ "dùng mặc định của CPA" đang làm trong
-// pickBound.
+// chọnTrongTậpĐãCắt chọn cho key KHÔNG gán credential mà tập ứng viên đã bị cắt
+// bởi danh sách cho phép, phạm vi gói hoặc nút bỏ qua credential đã cạn.
+func chọnTrongTậpĐãCắt(keyID, model string, candidates []Candidate) (PickResponse, *Refusal) {
+	return chọnNhưMáyChủ(keyID, model, candidates, outcome.CodeAllowedUnavailable,
+		"không credential nào key này được phép dùng đang dùng được")
+}
 
 // narrowByProviders cắt danh sách ứng viên xuống phần key được phép.
 //
 // Trả về (ứng viên còn lại, đã cắt bớt hay chưa, từ chối nếu không còn gì).
 // candidates truyền vào chứ KHÔNG đọc req.Candidates: lớp gói đã cắt trước, và
 // đọc lại tập gốc ở đây là lặng lẽ mở lại đúng những ứng viên vừa bị gói loại.
-func narrowByProviders(key keyRow, reqProvider string, candidates []Candidate) ([]Candidate, bool, *Refusal) {
+func narrowByProviders(db *store.DB, key keyRow, reqProvider string, candidates []Candidate) ([]Candidate, bool, *Refusal) {
 	provider := strings.TrimSpace(reqProvider)
 
 	if provider != "" {
@@ -283,10 +282,36 @@ func narrowByProviders(key keyRow, reqProvider string, candidates []Candidate) (
 		}
 	}
 	if len(allowed) == 0 {
+		// Danh sách trỏ tới credential CÓ THẬT mà máy chủ không đưa ra cái nào:
+		// chúng đang nghỉ, hết hạn mức hoặc bị tắt. Đó không phải "không được
+		// phép". Đo ngày 2026-10-13: hai lần 403 của một key thu hẹp về kiro
+		// rơi đúng lúc các tài khoản kiro hết hạn mức tháng.
+		if cóCredentialĐượcPhép(db, key) {
+			return nil, false, refuse(outcome.CodeAllowedUnavailable, 503,
+				"các credential key này được phép dùng đều đang không dùng được, thử lại sau")
+		}
 		return nil, false, refuse(outcome.CodeProviderNotAllowed, 403,
 			"không credential nào được phép dùng cho key này")
 	}
 	return allowed, len(allowed) != len(candidates), nil
+}
+
+// cóCredentialĐượcPhép nói danh sách cho phép của key có trỏ tới credential nào
+// còn trong danh mục (chưa gỡ khỏi máy chủ) hay không. Dùng CÙNG phép khớp với
+// vòng lọc ứng viên. Lỗi đọc thì trả false, tức giữ mã cũ.
+func cóCredentialĐượcPhép(db *store.DB, key keyRow) bool {
+	rows, err := db.SQL().Query(`SELECT id, provider FROM upstream_accounts WHERE status <> 'gone'`)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var c Candidate
+		if rows.Scan(&c.ID, &c.Provider) == nil && candidateListed(key, c) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadKey đọc hàng keys theo băm. found=false nghĩa là request không mang key
@@ -364,31 +389,22 @@ type weighted struct {
 	binding   Binding
 }
 
-func giữThứTựMáyChủ(candidates []Candidate) PickResponse {
-	if len(candidates) == 0 {
-		return PickResponse{}
-	}
-	return PickResponse{AuthID: candidates[0].ID, Handled: true}
-}
-
 // pickBound chọn trong các credential đã gán theo chế độ của key.
 //
-//   - cpa      : lấy ứng viên đầu tiên theo ĐÚNG thứ tự máy chủ đưa ra, tức lựa
-//     chọn mặc định của CPA thu hẹp trong tập đã gán. Hook không có
-//     cách nào trả "tập đã cắt" cho máy chủ tự chọn, nên đây là cách
-//     duy nhất giữ được thứ tự của máy chủ.
+//   - cpa      : chọn giống máy chủ trong tập đã gán: bậc ưu tiên cao nhất của
+//     máy chủ, xoay theo routing.strategy của nó (xem nhucpa.go).
 //   - plugin   : round-robin quay vòng đều giữa các ứng viên; priority lấy ứng
 //     viên có ràng buộc ưu tiên nhỏ nhất (thứ tự trong bảng), hết
 //     phần được cấp hay cooldown thì dropExhausted và máy chủ đã loại
 //     nó khỏi danh sách nên tự rơi sang dòng kế.
-func pickBound(key keyRow, eligible []weighted) PickResponse {
+func pickBound(key keyRow, model string, eligible []weighted) (PickResponse, *Refusal) {
 	if len(eligible) == 0 {
-		return PickResponse{}
+		return PickResponse{}, nil
 	}
 	switch key.BindingMode {
 	case "plugin":
 		if key.BindingStrategy == "round-robin" {
-			return pickAmong(key.ID, candidatesOf(eligible))
+			return pickAmong(key.ID, candidatesOf(eligible)), nil
 		}
 		best := eligible[0]
 		for _, e := range eligible[1:] {
@@ -397,9 +413,10 @@ func pickBound(key keyRow, eligible []weighted) PickResponse {
 				best = e
 			}
 		}
-		return PickResponse{AuthID: best.candidate.ID, Handled: true}
+		return PickResponse{AuthID: best.candidate.ID, Handled: true}, nil
 	default:
-		return PickResponse{AuthID: eligible[0].candidate.ID, Handled: true}
+		return chọnNhưMáyChủ(key.ID, model, candidatesOf(eligible), outcome.CodeBindingUnavailable,
+			"không credential nào được gán cho key này đang dùng được")
 	}
 }
 
@@ -519,9 +536,8 @@ func providerOf(cand Candidate, fallback string) string {
 
 // pickAmong quay vòng ĐỀU giữa các ứng viên bằng một con trỏ theo key.
 //
-// CHỈ dùng cho chiến lược round-robin của chức năng gán credential riêng cho
-// từng key. Key không gán credential đi qua giữThứTựMáyChủ, vì xoay tài khoản
-// là việc của máy chủ.
+// CHỈ dùng cho chiến lược round-robin của chế độ "plugin tự chọn". Tập đã cắt
+// mà không theo chế độ đó thì chọn giống máy chủ, xem nhucpa.go.
 //
 // KHÔNG CÓ TRỌNG SỐ, và đó là bỏ dead code chứ không phải bỏ tính năng. Bản
 // trước nhận []weighted rồi chia theo trường share, kèm một đoạn chú thích dài
