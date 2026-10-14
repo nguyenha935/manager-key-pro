@@ -286,6 +286,21 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 	if f.HasCacheControl {
 		cacheCtl = 1
 	}
+	// HẠN XOÁ TÍNH TRƯỚC KHI MỞ GIAO DỊCH, và đây là chỗ bắt buộc.
+	//
+	// Thời gian giữ đọc từ bảng cài đặt qua hồ kết nối chung. Đọc nó BÊN TRONG
+	// giao dịch là giữ khoá ghi trong lúc xin thêm một kết nối thứ hai. Hồ chỉ
+	// có bốn kết nối, và khi ba kết nối kia đang bận chờ chính khoá ấy, mỗi
+	// kết nối chờ tối đa busy_timeout 5 giây, thì giao dịch đang giữ khoá cũng
+	// phải chờ theo. Go trả kết nối rảnh cho một người chờ chọn NGẪU NHIÊN, nên
+	// nó có thể thua nhiều lượt liền.
+	//
+	// Đo ngày 14/10: một key bắn chùm 5–9 request trong 0,3 giây. Có 8 đợt
+	// như vậy, mỗi đợt 3 thao tác hỏng sau mỗi 5 giây, đợt dài nhất 40 giây:
+	// 14 request bị trả 503, 3 lượt đã phục vụ mà chốt tiền hỏng. Tái hiện
+	// bằng 8 request × 5 vòng: 28/40 bị chặn khi đọc trong giao dịch, 0/40 khi
+	// đọc trước.
+	purge := f.StartedAt + int64(e.retentionHours())*3600_000
 	return e.DB.Tx(func(tx *sql.Tx) error {
 		// Bản chụp tên key và tên người dùng ghi NGAY vào hàng log. Đây là lần
 		// duy nhất bảng sống được hỏi cho dòng log này; từ đây về sau dòng log
@@ -327,7 +342,6 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 		if f.LogMode == "full" {
 			excerpt = cap32(string(in.Body))
 		}
-		purge := f.StartedAt + int64(e.retentionHours())*3600_000
 		if _, err := tx.Exec(`
 			INSERT INTO request_bodies (request_id, request_excerpt, purge_after)
 			VALUES (?,?,?)`, f.RequestID, excerpt, purge); err != nil {
