@@ -154,12 +154,31 @@ func ghép(e *Engine, in UsagePayload, at int64) (string, string) {
 
 func dựngRequest(t *testing.T, db *store.DB, id, keyID, authID string, startedAt int64) {
 	t.Helper()
+	dựngKey(t, db, keyID)
 	if _, err := db.SQL().Exec(`
 		INSERT INTO requests (request_id, key_id, user_id, kind, started_at,
 			source_format, model_resolved, selected_auth_id, auth_provider)
 		VALUES (?, ?, 'u', 'chat', ?, 'claude', 'claude-opus-5', ?, 'claude')`,
 		id, keyID, startedAt, authID); err != nil {
 		t.Fatalf("dựng request %s: %v", id, err)
+	}
+}
+
+// dựngKey tạo key cho request. Trên máy thật request chỉ mở được khi key có
+// trong bảng keys, và đường usage dựa vào đúng điều đó để nhận ra key của MKP
+// (xem làKeyMKP): bản ghi mang key không có trong bảng thì bị che key.
+func dựngKey(t *testing.T, db *store.DB, keyID string) {
+	t.Helper()
+	if _, err := db.SQL().Exec(`
+		INSERT INTO users (id, username, referral_code, created_at) VALUES ('u', 'u', 'ref-u', 0)
+		ON CONFLICT(id) DO NOTHING`); err != nil {
+		t.Fatalf("dựng người dùng: %v", err)
+	}
+	if _, err := db.SQL().Exec(`
+		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
+		VALUES (?, 'u', ?, x'00', x'00', 0, 0)
+		ON CONFLICT(id) DO NOTHING`, keyID, "hash-"+keyID); err != nil {
+		t.Fatalf("dựng key %s: %v", keyID, err)
 	}
 }
 
