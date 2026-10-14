@@ -186,7 +186,21 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
 		logf("tìm request cho lượt gọi: %v", err)
 		return matchResult{}
 	}
-	defer rows.Close()
+	// Đọc HẾT rồi đóng con trỏ trước khi hỏi tiếp. Hỏi đãCóLượtThànhCông trong
+	// lúc con trỏ còn mở là một lượt ghép chiếm hai kết nối của hồ cùng lúc, và
+	// khi hồ đang tắc vì chờ khoá ghi thì nó giữ một kết nối để chờ kết nối kia.
+	type ứngViên struct{ id, authID, model string }
+	var ds []ứngViên
+	for rows.Next() {
+		var c ứngViên
+		if err := rows.Scan(&c.id, &c.authID, &c.model); err != nil {
+			continue
+		}
+		ds = append(ds, c)
+	}
+	if err := rows.Close(); err != nil {
+		logf("đóng danh sách request cho lượt gọi: %v", err)
+	}
 
 	var (
 		seen       int
@@ -202,11 +216,8 @@ func (e *Engine) match(in UsagePayload, requestedAt int64) matchResult {
 		// ghép được, nhưng ghi bằng một tên khác để đếm ra được.
 		đãPhụcVụ []string
 	)
-	for rows.Next() {
-		var id, authID, model string
-		if err := rows.Scan(&id, &authID, &model); err != nil {
-			continue
-		}
+	for _, c := range ds {
+		id, authID, model := c.id, c.authID, c.model
 		seen++
 		if in.AuthID != "" && authID == in.AuthID {
 			if in.Failed {

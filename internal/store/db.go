@@ -36,6 +36,15 @@ type DB struct {
 	sql *sql.DB
 }
 
+// CỡHồ là số kết nối tối đa của hồ.
+//
+// SQLite chỉ cho một người ghi tại một thời điểm. Giữ hồ kết nối nhỏ để không
+// có nhiều kết nối cùng xếp hàng chờ khoá ghi. Cái giá là một giao dịch ghi
+// KHÔNG BAO GIỜ được xin thêm kết nối của hồ: nó giữ khoá trong lúc chờ những
+// kết nối đang chờ chính khoá ấy. Mở ra ngoài gói vì phép kiểm chùm request
+// đồng thời phải chạy trên đúng cỡ hồ của bản thật.
+const CỡHồ = 4
+
 // Open mở tệp dữ liệu và áp lược đồ. Gọi lại trên tệp đã có là an toàn: mọi
 // câu lệnh trong schema.sql đều có IF NOT EXISTS.
 func Open(path string) (*DB, error) {
@@ -50,10 +59,8 @@ func Open(path string) (*DB, error) {
 	if errOpen != nil {
 		return nil, fmt.Errorf("mở sqlite %q: %w", path, errOpen)
 	}
-	// SQLite chỉ cho một người ghi tại một thời điểm. Giữ hồ kết nối nhỏ để
-	// không có nhiều kết nối cùng xếp hàng chờ khoá ghi.
-	handle.SetMaxOpenConns(4)
-	handle.SetMaxIdleConns(4)
+	handle.SetMaxOpenConns(CỡHồ)
+	handle.SetMaxIdleConns(CỡHồ)
 	handle.SetConnMaxLifetime(time.Hour)
 
 	db := &DB{sql: handle}

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -57,6 +59,39 @@ type harness struct {
 
 const testModel = "claude-opus-5"
 
+// hồThửKếtNối là cỡ hồ kết nối của mọi phép kiểm dựng bằng harness.
+//
+// MỘT, không phải store.CỡHồ như bản thật, và đó là cố ý. Với một kết nối,
+// giao dịch ghi nào xin thêm kết nối của hồ là treo ngay, nên mọi phép kiểm
+// harness đều thành bộ dò cho lỗi ấy. Với bốn kết nối, lỗi chỉ lộ ra khi ba
+// kết nối kia cùng bận, tức chỉ dưới tải thật: ngày 14/10 nó gây 8 đợt
+// SQLITE_BUSY mà không phép kiểm nào thấy.
+const hồThửKếtNối = 1
+
+// hạnTreo là thời gian tối đa một phép kiểm harness được chạy. Phép kiểm lâu
+// nhất chạy 3,8 giây khi chạy riêng gói này. Chạy cả bộ thì các gói tranh CPU
+// và gói này chậm đi hơn gấp đôi (100 giây thành 229 giây), nên hạn để rộng.
+const hạnTreo = 60 * time.Second
+
+// canhTreo biến một lần treo thành một lỗi đọc được.
+//
+// Giao dịch xin thêm kết nối thì phép kiểm treo vĩnh viễn, và go test chỉ báo
+// khi hết giờ của cả gói, mười phút sau. Đồng hồ này dừng tiến trình sau hạn
+// và in vị trí của mọi goroutine: goroutine đứng ở database/sql.(*DB).conn bên
+// dưới một store.(*DB).Tx là chỗ phải sửa.
+func canhTreo(t *testing.T, hạn time.Duration) {
+	t.Helper()
+	tên := t.Name()
+	đồngHồ := time.AfterFunc(hạn, func() {
+		buf := make([]byte, 1<<20)
+		n := runtime.Stack(buf, true)
+		panic(fmt.Sprintf("phép kiểm %s treo quá %s: nghi một giao dịch ghi đang xin thêm "+
+			"kết nối của hồ (harness chạy hồ %d kết nối).\nVị trí mọi goroutine:\n%s",
+			tên, hạn, hồThửKếtNối, buf[:n]))
+	})
+	t.Cleanup(func() { đồngHồ.Stop() })
+}
+
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
@@ -68,6 +103,9 @@ func newHarness(t *testing.T) *harness {
 			t.Errorf("đóng cơ sở dữ liệu: %v", err)
 		}
 	})
+	db.SQL().SetMaxOpenConns(hồThửKếtNối)
+	db.SQL().SetMaxIdleConns(hồThửKếtNối)
+	canhTreo(t, hạnTreo)
 
 	app := &App{DB: db, Secret: []byte("0123456789abcdef0123456789abcdef")}
 	app.Engine = &request.Engine{
