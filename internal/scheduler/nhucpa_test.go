@@ -114,18 +114,20 @@ func TestFillFirstLayUngVienDau(t *testing.T) {
 }
 
 // Một ứng viên biến khỏi danh sách (đang nghỉ, đã thử) thì vòng xoay đi tiếp từ
-// đúng chỗ, không quay về đầu.
+// đúng chỗ, không quay về đầu. Hai ca: ứng viên vắng là ca kế tiếp (lượt 2), và
+// ứng viên vắng CHÍNH LÀ lần chọn trước (lượt 5) - ca sau mới phân biệt được
+// phép "lấy ID kế tiếp" với phép "tìm lần chọn trước theo vị trí".
 func TestXoayDiTiepKhiUngVienVangMat(t *testing.T) {
 	đặtChiếnLược(t, xoayVòng)
 	db := openTestDB(t, "key-vang", "hash-vang", []string{"kiro"})
 	đủ := lượtTrộn(kiro("kiro-a", 0, ""), kiro("kiro-b", 0, ""), kiro("kiro-c", 0, ""))
 	thiếuB := lượtTrộn(kiro("kiro-a", 0, ""), kiro("kiro-c", 0, ""))
 	var dãy []string
-	for _, req := range []PickRequest{đủ, thiếuB, đủ, đủ} {
+	for _, req := range []PickRequest{đủ, thiếuB, đủ, đủ, thiếuB, đủ} {
 		resp, _, _ := HandlePick(db, req, "hash-vang")
 		dãy = append(dãy, resp.AuthID)
 	}
-	muốn := []string{"kiro-a", "kiro-c", "kiro-a", "kiro-b"}
+	muốn := []string{"kiro-a", "kiro-c", "kiro-a", "kiro-b", "kiro-c", "kiro-a"}
 	for i := range muốn {
 		if dãy[i] != muốn[i] {
 			t.Fatalf("dãy chọn = %v, muốn %v", dãy, muốn)
