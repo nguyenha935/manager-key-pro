@@ -79,7 +79,3 @@ bin/mkpctl import-legacy --db <tệp mới> --from <tệp cũ>
 
 Khoá mã hoá chỉ nhận qua biến môi trường, không nhận trên dòng lệnh: dòng lệnh
 đi vào lịch sử shell.
-
-## Vận hành CLIProxyAPI
-
-Quy trình cập nhật chính máy chủ nằm ở [CPA-UPDATE.md](CPA-UPDATE.md).
