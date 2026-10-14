@@ -42,7 +42,7 @@ type Key struct {
 	IPAllowlist      []string `json:"ip_allowlist"`
 	RPM              int      `json:"rpm"`
 	LogMode          string   `json:"log_mode"`
-	// BindingMode: cpa (chọn theo thứ tự máy chủ đưa) | plugin (tự chọn theo
+	// BindingMode: cpa (chọn giống máy chủ trong tập đã gán) | plugin (tự chọn theo
 	// BindingStrategy: round-robin | priority). Chỉ có nghĩa khi key gán credential.
 	BindingMode     string `json:"binding_mode"`
 	BindingStrategy string `json:"binding_strategy"`

@@ -2041,7 +2041,7 @@ function bindAddSelected(){
 function bindModeCard(d){
   const opt = (v, title, desc, extra) => '<div class="opt'+(d.mode === v ? ' on' : '')+'" onclick="bindMode(\''+v+'\')"><input type="radio" name="bd-mode"'+(d.mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra||'')+'</div>'+(d.mode === v ? pill('đang dùng', 'ok', true) : '<span></span>')+'</div>';
   return '<div class="card"><div class="card-head"><div><h3>Cách chọn credential khi gán nhiều</h3></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:8px;padding-top:12px;padding-bottom:12px">'
-    + opt('cpa', 'Dùng mặc định của CPA', 'Plugin chỉ giới hạn trong các credential đã gán; CPA tự chọn credential theo cơ chế sẵn có của nó.')
+    + opt('cpa', 'Dùng mặc định của CPA', 'Plugin chỉ giới hạn trong các credential đã gán, rồi chọn giống CPA: bậc ưu tiên cao nhất, xoay vòng theo cách chọn đặt trong config.yaml của CPA (routing.strategy).')
     + opt('plugin', 'Plugin tự chọn', 'Plugin chỉ định credential cho từng lượt gọi qua hook <span class="mono">scheduler.pick</span>.', '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" onclick="event.stopPropagation()">'+seg([['round-robin', 'Round-robin'], ['priority', 'Priority']], d.strategy, 'bindStrategy')+'<span class="sub" style="font-size:12px">round-robin: xoay vòng theo lượt · priority: theo thứ tự trong bảng, hết phần quota, cooldown hoặc mất trên host thì tới dòng kế</span></div>')
     + '</div></div>';
 }

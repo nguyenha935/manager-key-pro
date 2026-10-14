@@ -7,8 +7,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// ba ứng viên theo đúng thứ tự máy chủ đưa sang. Thứ tự này là dữ kiện của mọi
-// phép kiểm dưới đây: cred-a đứng đầu, nên nó là lựa chọn của máy chủ.
+// ba ứng viên sắp theo ID, đúng như máy chủ đưa sang.
 var baCred = PickRequest{
 	Provider: "codex",
 	Candidates: []Candidate{
@@ -42,22 +41,18 @@ func ghiBểCạn(t *testing.T, db *store.DB, authID string) {
 
 // ---------------------------------------------------------------- việc 1
 
-// KEY CHỈ CÓ DANH SÁCH CHO PHÉP THÌ KHÔNG ĐƯỢC TỰ XOAY.
+// KEY CHỈ CÓ DANH SÁCH CHO PHÉP THÌ CHỌN GIỐNG MÁY CHỦ TRONG PHẦN CÒN LẠI.
 //
-// Xoay tài khoản là việc của máy chủ: nó mới biết ưu tiên trong cấu hình,
-// trọng số, phiên dính theo người gọi và trạng thái sống của từng credential.
-// Bản trước chia lượt đều ở đường này, tức lặng lẽ thay bộ xoay của máy chủ
-// bằng một bộ xoay khác cho MỌI key có danh sách, trong khi phần tự xoay chỉ
-// được đặt ra cho chức năng gán credential riêng cho từng key.
-//
-// Không phép kiểm nào canh chỗ này trước đó, nên hành vi cũ trôi qua im lặng.
-func TestDanhSáchChoPhépGiữThứTựMáyChủ(t *testing.T) {
-	// Danh sách cắt cred-a ra, để lại cred-b rồi cred-c theo thứ tự máy chủ.
+// Phép kiểm cũ ở đây đòi cả 100 lượt vào cred-b, "ứng viên đứng đầu thứ tự máy
+// chủ". Thứ tự ấy chỉ là thứ tự ID, và phép kiểm đã khoá đúng lỗi dồn mọi lượt
+// vào một tài khoản. Nay phần còn lại được xoay như máy chủ xoay.
+func TestDanhSáchChoPhépXoayTrongPhầnCònLại(t *testing.T) {
+	đặtChiếnLược(t, xoayVòng)
+	// Danh sách cắt cred-a ra, để lại cred-b và cred-c.
 	db := openTestDB(t, "key-ds", "hash-ds", []string{"codex:cred-b", "codex:cred-c"})
 	counts := pickCounts(t, db, "hash-ds", baCred)
-	if counts["cred-b"] != 100 {
-		t.Fatalf("chia lượt = %v, muốn cả 100 lượt vào cred-b: sau khi cắt thì"+
-			" nó là ứng viên đứng đầu thứ tự máy chủ", counts)
+	if counts["cred-a"] != 0 || counts["cred-b"] != 50 || counts["cred-c"] != 50 {
+		t.Fatalf("chia lượt = %v, muốn cred-a 0, cred-b và cred-c mỗi cái 50", counts)
 	}
 }
 
@@ -102,20 +97,16 @@ func TestNútBỏQuaCạnMặcĐịnhTắt(t *testing.T) {
 	}
 }
 
-// Bật nút thì credential đã cạn bị bỏ qua, VÀ phần còn lại vẫn giữ thứ tự máy
-// chủ chứ không quay vòng.
+// Bật nút thì credential đã cạn bị bỏ qua, và phần còn lại được chọn giống máy
+// chủ. Phép kiểm cũ đòi cả 100 lượt vào cred-b, tức khoá đúng lỗi dồn lượt.
 func TestBậtNútThìBỏQuaCredentialĐãCạn(t *testing.T) {
+	đặtChiếnLược(t, xoayVòng)
 	db := openTestDB(t, "key-bat", "hash-bat", nil)
 	đặtCàiĐặt(t, db, SettingBỏQuaĐãCạn, "true")
 	ghiBểCạn(t, db, "cred-a")
 	counts := pickCounts(t, db, "hash-bat", baCred)
-	if counts["cred-a"] != 0 {
-		t.Errorf("chia lượt = %v, cred-a đã cạn mà vẫn nhận lượt", counts)
-	}
-	if counts["cred-b"] != 100 {
-		t.Errorf("chia lượt = %v, muốn cả 100 lượt vào cred-b: bỏ qua cred-a"+
-			" rồi thì cred-b đứng đầu thứ tự máy chủ, và bỏ qua không phải là"+
-			" cớ để tự quay vòng", counts)
+	if counts["cred-a"] != 0 || counts["cred-b"] != 50 || counts["cred-c"] != 50 {
+		t.Errorf("chia lượt = %v, muốn cred-a 0 (đã cạn), cred-b và cred-c mỗi cái 50", counts)
 	}
 }
 

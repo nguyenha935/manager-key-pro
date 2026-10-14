@@ -186,15 +186,18 @@ var twoCreds = PickRequest{
 	},
 }
 
-// TestCPAModeKeepsHostOrder canh chế độ "Dùng mặc định của CPA": trong các
-// credential đã gán, lấy cái đứng đầu theo thứ tự máy chủ đưa sang, không chia.
-func TestCPAModeKeepsHostOrder(t *testing.T) {
+// TestCPAModeChoosesLikeHost canh chế độ "Dùng mặc định của CPA": trong các
+// credential đã gán, chọn giống máy chủ. Priority của RÀNG BUỘC không tham gia;
+// chỉ priority máy chủ gửi kèm ứng viên mới quyết định bậc. Phép kiểm cũ ở đây
+// đòi 100 lượt cho credential đầu, tức khoá đúng lỗi dồn lượt.
+func TestCPAModeChoosesLikeHost(t *testing.T) {
+	đặtChiếnLược(t, xoayVòng)
 	db := openTestDB(t, "key-cpa", "hash-cpa", nil)
 	addBinding(t, db, "key-cpa", "cred-a", 100, 5, true)
 	addBinding(t, db, "key-cpa", "cred-b", 100, 0, true)
 	counts := pickCounts(t, db, "hash-cpa", twoCreds)
-	if counts["cred-a"] != 100 {
-		t.Fatalf("chia lượt = %v, muốn 100 lượt cho credential đứng đầu thứ tự máy chủ", counts)
+	if counts["cred-a"] != 50 || counts["cred-b"] != 50 {
+		t.Fatalf("chia lượt = %v, muốn 50/50", counts)
 	}
 }
 

@@ -49,6 +49,9 @@ var labels = map[Code]Label{
 
 	CodeProviderNotAllowed: {"NCC bị chặn", "Nhà cung cấp không nằm trong danh sách cho phép", "", "warn", false},
 	CodeBindingUnavailable: {"Hết credential", "Không credential nào được gán còn dùng được", "", "error", false},
+	CodeAllowedUnavailable: {"Credential nghỉ", "Mọi credential key được phép dùng đều đang không dùng được",
+		"Danh sách cho phép của key vẫn trỏ tới credential có thật, nhưng lúc này máy chủ" +
+			" không đưa ra cái nào: chúng đang nghỉ, hết hạn mức hoặc bị tắt.", "error", false},
 
 	CodePackageNoCredential: {"Gói hết nguồn", "Gói không còn credential nào dùng được",
 		"Gói vẫn còn hạn mức, nhưng mọi credential nó cho phép đều đã mất khỏi" +

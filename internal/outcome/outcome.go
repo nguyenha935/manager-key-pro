@@ -50,6 +50,10 @@ const (
 const (
 	CodeProviderNotAllowed Code = "provider_not_allowed"
 	CodeBindingUnavailable Code = "binding_unavailable"
+	// CodeAllowedUnavailable: danh sách cho phép của key trỏ tới credential có
+	// thật, nhưng lúc này máy chủ không đưa ra cái nào. Khác hẳn
+	// CodeProviderNotAllowed: key ĐƯỢC phép, chỉ là chưa có gì để dùng.
+	CodeAllowedUnavailable Code = "allowed_unavailable"
 )
 
 // Nhóm mã của LỚP GÓI, tách khỏi hai mã trên và tách khỏi CodeQuotaExhausted.
