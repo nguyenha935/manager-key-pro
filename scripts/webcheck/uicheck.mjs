@@ -528,9 +528,10 @@ ok('trang quản trị: ô Kết quả của lượt đếm nói đúng kết qu
 
 /* MÃ REQUEST: hiện 8 ký tự CUỐI ở cả hai trang.
  *
- * Từ CPA 8.0.29 mã request là UUIDv7 mà 8 ký tự đầu là dấu thời gian, nên hai
- * request cách nhau vài giây cùng đầu mã. Hỏi thẳng hàm vẽ cột của mỗi trang
- * với hai mã chung đầu, rồi đối chiếu bảng log thật với chính API của nó. */
+ * Cùng quy ước với log của CPA. Mã thử là hai UUIDv7 chung đầu, dạng của
+ * trace_id từ CPA 8.0.29 (request_id của plugin vẫn là UUIDv4): hiện 8 ký tự
+ * đầu thì hai mã in y hệt nhau. Hỏi thẳng hàm vẽ cột của mỗi trang, rồi đối
+ * chiếu bảng log thật với chính API của nó. */
 const MA_THU = ['019a1f2e-7b3c-7d4e-8f50-61a2b3c4d5e6', '019a1f2e-7b3d-7a11-9b22-0c3d4e5f6a7b'];
 const veMa = pg => pg.evaluate(ma => ma.map(id => {
   const d = document.createElement('div');
