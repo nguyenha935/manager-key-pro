@@ -668,10 +668,12 @@
 
   // ----- Mã request rút gọn -----------------------------------------------
   //
-  // Hiện 8 ký tự CUỐI. Từ CPA 8.0.29 mã request là UUIDv7, và 8 ký tự đầu của
-  // UUIDv7 là dấu thời gian: mọi request trong cùng khoảng 65 giây mang chung
-  // tám ký tự ấy, nên cột Request ID hiện y hệt nhau. Log của CPA cũng in 8 ký
-  // tự cuối (logging.ShortRequestID), nên hai bên tra chéo được bằng mắt.
+  // Hiện 8 ký tự CUỐI, cùng quy ước với log của CPA (logging.ShortRequestID).
+  // Mã request của plugin là UUIDv4 ngẫu nhiên nên đầu hay cuối đều phân biệt
+  // được; cái giữ quy ước này là mã KHÁC: từ CPA 8.0.29, mã HTTP mà log CPA in
+  // (trace_id) là UUIDv7, mà 8 ký tự đầu của UUIDv7 là dấu thời gian. Đo ngày
+  // 2026-10-15: 57 trace_id chỉ có 20 tiền tố 8 ký tự khác nhau, còn request_id
+  // vẫn 57/57 UUIDv4. Hiện đầu mã là trùng ngay khi có trang hiện trace_id.
   function maRequestNgan(id) {
     var s = String(id || '');
     return s.length > 8 ? '…' + s.slice(-8) : s;
