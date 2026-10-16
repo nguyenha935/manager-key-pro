@@ -45,8 +45,8 @@ type hostKeyBlock struct {
 // cung cấp; Alias là tên khách gọi, rỗng khi khách gọi thẳng bằng Name. Máy chủ
 // chỉ công bố tên khách gọi trong /v1/models.
 type ConfigModel struct {
-	Name  string `yaml:"name"`
-	Alias string `yaml:"alias"`
+	Name  string `yaml:"name" json:"name"`
+	Alias string `yaml:"alias" json:"alias"`
 }
 
 // Exposed là tên khách gọi model này, theo đúng luật của máy chủ: có alias thì

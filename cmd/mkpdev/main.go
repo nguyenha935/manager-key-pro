@@ -211,8 +211,9 @@ func main() {
 	// người dùng, nên mkpdev không bao giờ phục vụ /v1/embeddings. Lượt gọi
 	// thử thì có chạy, và nó gọi đúng base-url của config.yaml đang chọn; tệp
 	// mẫu của uicheck trỏ mọi base-url về 127.0.0.1.
-	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now(),
-		Embed: embed.New(db, nil, hostpath.Path)}
+	emb := embed.New(db, nil, hostpath.Path)
+	emb.Secret = mkpdevSecret
+	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now(), Embed: emb}
 	// Bot giả: bản sao mang token thật, và mkpdev không gọi ra mạng. Nút
 	// Telegram vẫn hiện để soi được giao diện của nó.
 	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: mkpdevSecret,

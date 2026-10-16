@@ -24,6 +24,7 @@
 package embed
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -92,9 +93,15 @@ type Service struct {
 	// ConfigPath trả đường dẫn config.yaml của máy chủ ở thời điểm gọi:
 	// người vận hành đổi được nó mà không cần khởi động lại.
 	ConfigPath func() string
+	// Secret là encryption_key của plugin, khoá của khoá nhà cung cấp ở nguồn
+	// riêng. Không dùng được thì nguồn riêng không lưu được khoá mới.
+	Secret []byte
 
-	mu         sync.Mutex
-	cache      credCache
+	mu    sync.Mutex
+	cache credCache
+	// own là nguồn riêng đã giải khoá, giữ tới lần lưu hay xoá kế tiếp.
+	own        []source
+	ownOK      bool
 	transports map[string]*http.Transport
 	// cool là mốc (ms) credential được dùng lại sau một lỗi tạm thời. Chỉ
 	// sống trong bộ nhớ: nó là trạng thái của vài phút, không phải sổ sách.
@@ -162,18 +169,51 @@ func (s *Service) credentials() (catalog.HostCredentials, error) {
 	return host, nil
 }
 
-// credential tìm một credential theo định danh, kèm proxy chung.
-func (s *Service) credential(id string) (catalog.ConfigCredential, string, bool) {
+// source là một credential đường embeddings gọi được: một khối trong
+// config.yaml của CPA, hoặc một nguồn riêng người vận hành thêm vào MKP.
+type source struct {
+	catalog.ConfigCredential
+	// Dialect là giao thức gọi. Khối của CPA suy theo loại khối; nguồn riêng
+	// thì người vận hành chọn.
+	Dialect string
+	Own     bool
+}
+
+// sources trả mọi credential gọi được, kèm proxy chung của CPA.
+//
+// Chưa tìm thấy config.yaml không phải lỗi ở đây: nguồn riêng vẫn chạy được
+// khi không có CPA nào để đọc. Đọc hỏng một tệp CÓ THẬT thì là lỗi, và người
+// gọi không được coi danh sách thiếu ấy là đủ.
+func (s *Service) sources() ([]source, string, error) {
+	var out []source
 	host, err := s.credentials()
-	if err != nil {
-		return catalog.ConfigCredential{}, "", false
+	switch {
+	case err == nil:
+		for _, c := range host.Credentials {
+			out = append(out, source{ConfigCredential: c, Dialect: dialectOf(c.Kind)})
+		}
+	case !errors.Is(err, errNoConfig):
+		return nil, "", err
 	}
-	for _, c := range host.Credentials {
+	own, errOwn := s.ownSources()
+	if errOwn != nil {
+		return nil, "", errOwn
+	}
+	return append(out, own...), host.ProxyURL, nil
+}
+
+// credential tìm một credential theo định danh, kèm proxy chung.
+func (s *Service) credential(id string) (source, string, bool) {
+	list, proxy, err := s.sources()
+	if err != nil {
+		return source{}, "", false
+	}
+	for _, c := range list {
 		if c.ID == id {
-			return c, host.ProxyURL, true
+			return c, proxy, true
 		}
 	}
-	return catalog.ConfigCredential{}, "", false
+	return source{}, "", false
 }
 
 // client trả http.Client đi qua proxy của credential, rồi proxy chung. Mỗi

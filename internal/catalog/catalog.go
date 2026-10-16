@@ -10,6 +10,8 @@
 //	             hợp chúng lúc chạy nên chúng KHÔNG xuất hiện ở nguồn 1.
 //	4 thư mục xác thực  credential dạng OAuth, mỗi cái một tệp JSON.
 //	8 lúc chọn credential  quan sát thụ động trên đường request.
+//	16 nguồn riêng của MKP  nhà cung cấp embedding người vận hành thêm thẳng
+//	             vào plugin. Không lượt quét CPA nào thấy hay bác bỏ được nó.
 //
 // Cột sources là cờ bit ghi lại nguồn nào đang thấy một credential, nên câu
 // hỏi "vì sao hàng này còn ở đây" luôn có câu trả lời. Hàng không nguồn nào
@@ -43,6 +45,9 @@ const (
 	SourceConfig  int64 = 2
 	SourceAuthDir int64 = 4
 	SourcePick    int64 = 8
+	// SourceOwn là credential plugin tự giữ (nhà cung cấp embedding riêng).
+	// Chỉ UpsertOwn và RemoveOwn đặt hay gỡ bit này.
+	SourceOwn int64 = 16
 )
 
 // StatusGone là trạng thái của credential mà không nguồn nào còn thấy, tức đã
@@ -451,6 +456,9 @@ func boolInt(v bool) int {
 //     quan sát lúc chọn credential vừa chạy song song và vừa ghi nó; coi nó là
 //     đã chết ở đây là xoá nhãn của một credential đang phục vụ.
 //
+// Bit SourceOwn KHÔNG thuộc phép quét: credential ấy plugin tự giữ, nên không
+// nguồn nào của CPA thấy nó, và thiếu luật này thì mỗi lượt quét đặt nó 'gone'.
+//
 // KHÔNG XOÁ HÀNG. Ràng buộc của key và nhật ký cũ vẫn trỏ tới các định danh
 // này; xoá là làm mù mọi lượt gọi đã đi qua chúng.
 func markGone(tx *sql.Tx, seen map[string]int64, scanStart int64) (int, error) {
@@ -484,10 +492,11 @@ func markGone(tx *sql.Tx, seen map[string]int64, scanStart int64) (int, error) {
 	gone := 0
 	for _, r := range all {
 		bits, found := seen[r.id]
-		if !found && r.lastSeen >= scanStart {
+		own := r.sources & SourceOwn
+		if !found && own == 0 && r.lastSeen >= scanStart {
 			continue // luật 3
 		}
-		next := bits
+		next := bits | own
 		if found {
 			next |= r.sources & SourcePick // luật 1
 		}

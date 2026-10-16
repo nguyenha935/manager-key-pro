@@ -184,6 +184,7 @@ func (a *App) Boot(cfg config.Config) error {
 	}
 
 	a.Embed = embed.New(db, a.Engine, hostpath.Path)
+	a.Embed.Secret = a.Secret
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)

@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/embed"
 )
 
 // embedRoutes là các tuyến của trang Embedding.
@@ -14,7 +17,55 @@ func embedRoutes(app *App) []Route {
 		{"POST", "/embeddings/enabled", bind(app, embedEnabled), "embeddings.enabled"},
 		{"POST", "/embeddings/mark", bind(app, embedMark), "embeddings.mark"},
 		{"POST", "/embeddings/probe", bind(app, embedProbe), "embeddings.probe"},
+		{"POST", "/embeddings/providers", bind(app, embedProviderSave), "embeddings.provider"},
+		{"POST", "/embeddings/providers/delete", bind(app, embedProviderDelete), "embeddings.provider.delete"},
 	}
+}
+
+// embedProviderSave thêm hoặc sửa một nguồn riêng. Sổ thao tác ghi tên và mã,
+// KHÔNG BAO GIỜ ghi khoá: chi tiết của dòng sổ do tuyến tự đặt, không lấy từ
+// thân yêu cầu.
+func embedProviderSave(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	var in embed.ProviderInput
+	if err := c.Bind(&in); err != nil {
+		return nil, err
+	}
+	p, err := a.Embed.SaveProvider(in)
+	if err != nil {
+		if errors.Is(err, embed.ErrInvalid) {
+			return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+		}
+		return nil, err
+	}
+	how := "sửa"
+	if in.ID == "" {
+		how = "thêm"
+	}
+	c.auditDetail = how + " " + p.Name + " (" + p.ID + ")"
+	embedSyncLater(a)
+	return p, nil
+}
+
+func embedProviderDelete(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	if err := a.Embed.DeleteProvider(id); err != nil {
+		if errors.Is(err, embed.ErrInvalid) {
+			return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+		}
+		return nil, err
+	}
+	c.auditDetail = id
+	embedSyncLater(a)
+	return map[string]any{"deleted": id}, nil
 }
 
 func embedService(a *App) error {

@@ -217,6 +217,16 @@ curl https://api.example.com/v1/embeddings \
   -d '{"model": "gemini-embedding-2", "input": ["xin chào", "tạm biệt"]}'
 ```
 
+**Nguồn riêng của MKP.** Nhà cung cấp không có trong CPA thì thêm thẳng ở trang
+**Embedding**, mục *Nguồn riêng của MKP*: tên gọi, giao thức (OpenAI `/embeddings`
+hoặc Gemini), base URL, khoá, proxy và danh sách model (mỗi dòng `tên gửi nhà cung
+cấp` hoặc `tên gửi nhà cung cấp = tên khách gọi`). Khoá được mã hoá bằng
+`encryption_key` của plugin, không bao giờ hiện lại, và `mkpctl rotate-secret`
+mã lại cả khoá này. Mỗi nguồn là một credential của nhà cung cấp `mkp-embed`
+trong danh mục, nên gán credential cho key, ghim vào gói, hệ số giá và log đều
+dùng được với nó. Nguồn riêng vẫn chạy khi MKP không tìm thấy `config.yaml` của
+CPA.
+
 `dimensions` và `encoding_format: base64` dùng được với mọi giao thức. Nhà cung
 cấp nào không khai số token (đường tương thích OpenAI của Google là một ví dụ đã
 đo) thì MKP ước lượng từ độ dài yêu cầu, và dòng chốt ghi rõ là ước lượng.
