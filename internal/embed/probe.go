@@ -96,7 +96,7 @@ func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
 		raw:   map[string]json.RawMessage{"input": json.RawMessage(`"ping"`)},
 		model: t.Model, texts: []string{"ping"}, count: 1,
 	}
-	res := s.invoke(ctx, c, global, t, req)
+	res := s.invoke(ctx, c.ConfigCredential, global, t, req)
 	s.record(t, res, classify(res), true)
 	return nil
 }

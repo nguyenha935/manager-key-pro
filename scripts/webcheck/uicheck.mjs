@@ -325,6 +325,73 @@ await page.waitForTimeout(2500);
 const sauBỏ = await page.evaluate(() => [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]));
 ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat-x'), JSON.stringify(sauBỏ));
 
+// Nguồn riêng: thêm qua hộp thoại, khoá không bao giờ quay lại trang, sửa
+// không gửi khoá thì giữ khoá, xoá thì rời bảng. base-url trỏ 127.0.0.1:9 như
+// tệp mẫu, nên lượt gọi thử bị từ chối kết nối ngay trên máy này.
+const KHOA_UI = 'khoa-ui-thu-7c1d';
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+await page.evaluate(() => embProviderForm(''));
+await page.waitForTimeout(600);
+await page.fill('#emp-name', 'Nguồn thử');
+await page.fill('#emp-base', 'http://127.0.0.1:9/v1');
+await page.fill('#emp-key', KHOA_UI);
+await page.fill('#emp-models', 'jina-embeddings-v3 = emb-thu\nbge-m3');
+await page.screenshot({ path: `${OUT}/00f-them-nguon.png` });
+await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+await page.waitForTimeout(5000);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const nguồn = await page.evaluate(k => ({
+  hàng: [...document.querySelectorAll('tr[data-prov]')].map(r => r.innerText),
+  cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => r.dataset.emb.startsWith('mkp-embed:')).map(r => r.innerText),
+  lộKhoá: document.documentElement.innerHTML.includes(k),
+}), KHOA_UI);
+ok('thêm nguồn riêng thì nó hiện trong bảng kèm bốn ký tự cuối của khoá',
+   nguồn.hàng.length === 1 && /Nguồn thử/.test(nguồn.hàng[0]) && /…7c1d/.test(nguồn.hàng[0]), JSON.stringify(nguồn.hàng));
+ok('model của nguồn riêng thành cặp embedding, nhận biết là nguồn riêng của MKP',
+   nguồn.cặp.length === 2 && nguồn.cặp.every(t => /nguồn riêng của MKP/.test(t)) && nguồn.cặp.some(t => /emb-thu/.test(t)),
+   JSON.stringify(nguồn.cặp));
+ok('khoá của nguồn riêng không bao giờ quay lại trang', !nguồn.lộKhoá);
+
+const idNguồn = await page.evaluate(() => document.querySelector('tr[data-prov]').dataset.prov);
+await page.evaluate(id => embProviderForm(id), idNguồn);
+await page.waitForTimeout(600);
+const ôKhoá = await page.evaluate(() => ({ giáTrị: document.getElementById('emp-key').value, gợiÝ: document.getElementById('emp-key').placeholder }));
+ok('hộp sửa không điền lại khoá, chỉ nói đang có khoá …7c1d', ôKhoá.giáTrị === '' && /…7c1d/.test(ôKhoá.gợiÝ), JSON.stringify(ôKhoá));
+await page.fill('#emp-name', 'Nguồn thử đã sửa');
+await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+await page.waitForTimeout(3000);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const sauSửa = await page.evaluate(() => [...document.querySelectorAll('tr[data-prov]')].map(r => r.innerText));
+ok('sửa tên không gửi khoá thì khoá vẫn còn', sauSửa.length === 1 && /Nguồn thử đã sửa/.test(sauSửa[0]) && /…7c1d/.test(sauSửa[0]), JSON.stringify(sauSửa));
+
+await page.setViewportSize({ width: 430, height: 900 });
+await page.evaluate(id => embProviderForm(id), idNguồn);
+await page.waitForTimeout(800);
+const trànHộp = await page.evaluate(() => {
+  const d = document.querySelector('.overlay .dialog');
+  return { trang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    hộp: d ? d.scrollWidth - d.clientWidth : -1 };
+});
+ok('màn hẹp 430px: hộp thoại nguồn riêng không tràn ngang', trànHộp.trang <= 2 && trànHộp.hộp >= 0 && trànHộp.hộp <= 2, JSON.stringify(trànHộp));
+await page.screenshot({ path: `${OUT}/00g-sua-nguon-430.png` });
+await page.evaluate(() => closeAllDialogs());
+await page.setViewportSize({ width: 1600, height: 1100 });
+
+await page.evaluate(id => embProviderDelete(id), idNguồn);
+await page.waitForTimeout(600);
+await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Xoá').click());
+await page.waitForTimeout(4000);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const sauXoá = await page.evaluate(() => ({
+  nguồn: document.querySelectorAll('tr[data-prov]').length,
+  cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => r.dataset.emb.startsWith('mkp-embed:')).length,
+}));
+ok('xoá nguồn riêng thì nguồn và cặp của nó rời bảng', sauXoá.nguồn === 0 && sauXoá.cặp === 0, JSON.stringify(sauXoá));
+
 await page.evaluate(() => sysTabPick('portal'));
 await page.waitForTimeout(2500);
 const mẫuEmb = await page.evaluate(() => _guideSnips);

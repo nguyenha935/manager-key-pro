@@ -103,6 +103,7 @@ const VOCAB = [
   'Loại khối',             // quy tắc 1 và 3: loại khối credential trong config.yaml của CPA
   'Số model',              // quy tắc 1: số model một loại khối khai
   'Số model embedding',    // quy tắc 2: cùng gốc 'Số model', khác câu hỏi
+  'Endpoint',              // quy tắc 4: base URL của nguồn embedding riêng; 'endpoint' giữ tiếng Anh theo GLOSSARY
 
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',

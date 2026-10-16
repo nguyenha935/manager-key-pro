@@ -10,7 +10,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// rotateSecret mã lại bản mã của MỌI key khách từ khoá cũ sang khoá mới.
+// rotateSecret mã lại MỌI bản mã từ khoá cũ sang khoá mới: chuỗi key khách và
+// khoá nhà cung cấp của nguồn embedding riêng.
 //
 // VÌ SAO CẦN LỆNH NÀY. Bản trước rơi về một khoá 64 hex ghi cứng trong
 // internal/config/config.go, tức một khoá nằm trong kho mã, và bản chạy thật
@@ -56,44 +57,63 @@ func rotateSecret(args []string) error {
 	}
 	defer func() { _ = db.Close() }()
 
+	// MỌI bảng giữ bản mã bằng khoá này, không chỉ bảng key. Thiếu một bảng
+	// ở đây thì sau lần xoay khoá, bản mã của bảng ấy không giải được nữa và
+	// không ai biết cho tới khi có người cần tới nó.
+	type bảngMã struct {
+		tên, nhãn string
+	}
+	bảng := []bảngMã{
+		{"keys", "key"},
+		// Khoá nhà cung cấp của nguồn embedding riêng. Nguồn không có khoá
+		// (máy chủ nội bộ như Ollama) thì không có bản mã để chuyển.
+		{"embed_providers", "khoá nguồn embedding"},
+	}
 	type hàng struct {
-		id     string
-		cipher []byte
-		nonce  []byte
+		bảng, nhãn string
+		id         string
+		cipher     []byte
+		nonce      []byte
 	}
 	var đọc []hàng
-	rows, errQuery := db.SQL().Query(`SELECT id, key_cipher, key_nonce FROM keys ORDER BY id`)
-	if errQuery != nil {
-		return fmt.Errorf("đọc bảng key: %w", errQuery)
-	}
-	for rows.Next() {
-		var h hàng
-		if errScan := rows.Scan(&h.id, &h.cipher, &h.nonce); errScan != nil {
-			_ = rows.Close()
-			return fmt.Errorf("đọc hàng key: %w", errScan)
+	for _, b := range bảng {
+		rows, errQuery := db.SQL().Query(`SELECT id, key_cipher, key_nonce FROM ` + b.tên +
+			` WHERE key_cipher IS NOT NULL AND length(key_cipher) > 0 ORDER BY id`)
+		if errQuery != nil {
+			return fmt.Errorf("đọc bảng %s: %w", b.tên, errQuery)
 		}
-		đọc = append(đọc, h)
+		n := 0
+		for rows.Next() {
+			h := hàng{bảng: b.tên, nhãn: b.nhãn}
+			if errScan := rows.Scan(&h.id, &h.cipher, &h.nonce); errScan != nil {
+				_ = rows.Close()
+				return fmt.Errorf("đọc hàng %s: %w", b.tên, errScan)
+			}
+			đọc = append(đọc, h)
+			n++
+		}
+		if errRows := rows.Err(); errRows != nil {
+			_ = rows.Close()
+			return fmt.Errorf("duyệt bảng %s: %w", b.tên, errRows)
+		}
+		if errClose := rows.Close(); errClose != nil {
+			return fmt.Errorf("đóng con trỏ: %w", errClose)
+		}
+		fmt.Printf("đọc %d %s\n", n, b.nhãn)
 	}
-	if errRows := rows.Err(); errRows != nil {
-		_ = rows.Close()
-		return fmt.Errorf("duyệt bảng key: %w", errRows)
-	}
-	if errClose := rows.Close(); errClose != nil {
-		return fmt.Errorf("đóng con trỏ: %w", errClose)
-	}
-	fmt.Printf("đọc %d key\n", len(đọc))
 
 	// Giải TRƯỚC toàn bộ, ngoài giao dịch: một hàng không giải được là dừng
 	// ngay, chưa ghi gì cả.
 	bảnRõ := make(map[string]string, len(đọc))
+	khoáHàng := func(h hàng) string { return h.bảng + "\x00" + h.id }
 	for _, h := range đọc {
 		rõ, errGiải := crypto.DecryptKey(h.cipher, h.nonce, cũ)
 		if errGiải != nil {
-			return fmt.Errorf("khoá cũ không giải được key %s: %w", h.id, errGiải)
+			return fmt.Errorf("khoá cũ không giải được %s %s: %w", h.nhãn, h.id, errGiải)
 		}
-		bảnRõ[h.id] = rõ
+		bảnRõ[khoáHàng(h)] = rõ
 	}
-	fmt.Printf("khoá cũ giải được cả %d key\n", len(bảnRõ))
+	fmt.Printf("khoá cũ giải được cả %d bản mã\n", len(bảnRõ))
 	if *dryRun {
 		fmt.Println("dry-run: không ghi gì")
 		return nil
@@ -102,30 +122,31 @@ func rotateSecret(args []string) error {
 	đổi := 0
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		for _, h := range đọc {
-			cipherMới, nonceMới, errMã := crypto.EncryptKey(bảnRõ[h.id], mới)
+			rõ := bảnRõ[khoáHàng(h)]
+			cipherMới, nonceMới, errMã := crypto.EncryptKey(rõ, mới)
 			if errMã != nil {
-				return fmt.Errorf("mã lại key %s: %w", h.id, errMã)
+				return fmt.Errorf("mã lại %s %s: %w", h.nhãn, h.id, errMã)
 			}
 			// Kiểm NGAY: bản mã mới phải giải lại đúng bản rõ cũ.
 			lại, errLại := crypto.DecryptKey(cipherMới, nonceMới, mới)
 			if errLại != nil {
-				return fmt.Errorf("bản mã mới của key %s không giải lại được: %w", h.id, errLại)
+				return fmt.Errorf("bản mã mới của %s %s không giải lại được: %w", h.nhãn, h.id, errLại)
 			}
-			if lại != bảnRõ[h.id] {
-				return fmt.Errorf("bản mã mới của key %s giải ra khác bản rõ cũ", h.id)
+			if lại != rõ {
+				return fmt.Errorf("bản mã mới của %s %s giải ra khác bản rõ cũ", h.nhãn, h.id)
 			}
 			res, errUp := tx.Exec(
-				`UPDATE keys SET key_cipher = ?, key_nonce = ?, updated_at = ? WHERE id = ?`,
+				`UPDATE `+h.bảng+` SET key_cipher = ?, key_nonce = ?, updated_at = ? WHERE id = ?`,
 				cipherMới, nonceMới, store.Now(), h.id)
 			if errUp != nil {
-				return fmt.Errorf("ghi key %s: %w", h.id, errUp)
+				return fmt.Errorf("ghi %s %s: %w", h.nhãn, h.id, errUp)
 			}
 			n, errRows := res.RowsAffected()
 			if errRows != nil {
-				return fmt.Errorf("đếm hàng đã ghi của key %s: %w", h.id, errRows)
+				return fmt.Errorf("đếm hàng đã ghi của %s %s: %w", h.nhãn, h.id, errRows)
 			}
 			if n != 1 {
-				return fmt.Errorf("ghi key %s đụng %d hàng, muốn 1", h.id, n)
+				return fmt.Errorf("ghi %s %s đụng %d hàng, muốn 1", h.nhãn, h.id, n)
 			}
 			đổi++
 		}
@@ -134,7 +155,7 @@ func rotateSecret(args []string) error {
 	if errTx != nil {
 		return errTx
 	}
-	fmt.Printf("đã chuyển %d key sang khoá mới\n", đổi)
+	fmt.Printf("đã chuyển %d bản mã sang khoá mới\n", đổi)
 	fmt.Println("BƯỚC KẾ: đặt khoá mới vào encryption_key của config.yaml rồi khởi động lại dịch vụ")
 	return nil
 }

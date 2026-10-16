@@ -32,10 +32,11 @@ type TargetView struct {
 
 // Overview là toàn bộ trang Embedding.
 type Overview struct {
-	Scan    ScanReport   `json:"scan"`
-	Targets []TargetView `json:"targets"`
-	Marks   []string     `json:"marks"`
-	Syncing bool         `json:"syncing"`
+	Scan      ScanReport   `json:"scan"`
+	Targets   []TargetView `json:"targets"`
+	Marks     []string     `json:"marks"`
+	Providers []Provider   `json:"providers"`
+	Syncing   bool         `json:"syncing"`
 }
 
 // Overview đọc bảng model embedding kèm lần quét gần nhất.
@@ -81,6 +82,11 @@ func (s *Service) Overview() (Overview, error) {
 	for m := range marks {
 		out.Marks = append(out.Marks, m)
 	}
+	providers, err := s.Providers()
+	if err != nil {
+		return out, err
+	}
+	out.Providers = providers
 	return out, nil
 }
 

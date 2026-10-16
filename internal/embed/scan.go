@@ -16,6 +16,10 @@ import (
 
 var errNoConfig = errors.New("chưa tìm thấy config.yaml của CPA")
 
+// DetectedByOwn: model của một nguồn riêng. Người vận hành thêm nguồn ấy chính
+// để phục vụ embeddings, nên mọi model của nó là model embedding.
+const DetectedByOwn = "own"
+
 // target là một model embedding trên một credential.
 type target struct {
 	CredentialID string
@@ -125,7 +129,7 @@ type ScanReport struct {
 // vận hành thì giữ.
 func (s *Service) Scan() (ScanReport, error) {
 	report := ScanReport{At: store.Now(), ConfigPath: s.configPath()}
-	host, err := s.credentials()
+	list, _, err := s.sources()
 	if err != nil {
 		report.Error = err.Error()
 		s.setLast(report)
@@ -140,8 +144,8 @@ func (s *Service) Scan() (ScanReport, error) {
 
 	kinds := map[string]*KindCount{}
 	var targets []target
-	for _, c := range host.Credentials {
-		d := dialectOf(c.Kind)
+	for _, c := range list {
+		d := c.Dialect
 		k := kinds[c.Kind]
 		if k == nil {
 			k = &KindCount{Kind: c.Kind, Dialect: d}
@@ -162,7 +166,10 @@ func (s *Service) Scan() (ScanReport, error) {
 				continue
 			}
 			k.Models++
-			why := s.detect(upstream, exposed, marks)
+			why := DetectedByOwn
+			if !c.Own {
+				why = s.detect(upstream, exposed, marks)
+			}
 			if why == "" {
 				continue
 			}

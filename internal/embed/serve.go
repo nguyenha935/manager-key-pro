@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
@@ -24,7 +23,7 @@ import (
 // candidate là một cặp credential và model đang phục vụ được.
 type candidate struct {
 	t    target
-	cred catalog.ConfigCredential
+	cred source
 }
 
 // candidates trả mọi cặp phục vụ được tên model khách gọi.
@@ -35,12 +34,12 @@ type candidate struct {
 // giao thức ("unsupported") không được đưa ra; cặp chưa gọi thử lần nào thì
 // được, vì lượt gọi thật cũng là một lần gọi thử.
 func (s *Service) candidates(model string) ([]candidate, error) {
-	host, err := s.credentials()
+	list, _, err := s.sources()
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[string]catalog.ConfigCredential, len(host.Credentials))
-	for _, c := range host.Credentials {
+	byID := make(map[string]source, len(list))
+	for _, c := range list {
 		if !c.Disabled {
 			byID[c.ID] = c
 		}
@@ -155,8 +154,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		return refusal(outcome.CodeModelNotServed, http.StatusNotFound,
 			"không credential nào phục vụ model embedding "+req.model, 0)
 	}
-	host, _ := s.credentials()
-	globalProxy := host.ProxyURL
+	_, globalProxy, _ := s.sources()
 
 	tried := map[string]bool{}
 	var last *served
@@ -204,7 +202,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		}
 		tried[c.cred.ID] = true
 
-		res := s.invoke(ctx, c.cred, globalProxy, c.t, req)
+		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, req)
 		verdict := classify(res)
 		s.record(c.t, res, verdict, false)
 		if verdict == verdictOK {

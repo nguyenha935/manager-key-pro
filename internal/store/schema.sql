@@ -981,3 +981,24 @@ CREATE TABLE IF NOT EXISTS embed_marks (
     model     TEXT PRIMARY KEY,
     marked_at INTEGER NOT NULL
 );
+
+-- Nhà cung cấp embedding người vận hành thêm THẲNG vào MKP, không qua CPA.
+-- Khoá mã hoá bằng encryption_key của plugin như chuỗi key khách (AES-256-GCM),
+-- và mkpctl rotate-secret mã lại cả bảng này. key_last4 là bốn ký tự cuối, để
+-- nhận ra khoá mà không giải mã.
+CREATE TABLE IF NOT EXISTS embed_providers (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    dialect    TEXT NOT NULL,
+    base_url   TEXT NOT NULL DEFAULT '',
+    key_cipher BLOB,
+    key_nonce  BLOB,
+    key_last4  TEXT NOT NULL DEFAULT '',
+    proxy_url  TEXT NOT NULL DEFAULT '',
+    -- JSON [{"name": tên gửi nhà cung cấp, "alias": tên khách gọi}].
+    models     TEXT NOT NULL DEFAULT '[]',
+    priority   INTEGER NOT NULL DEFAULT 0,
+    disabled   INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
