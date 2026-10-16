@@ -27,6 +27,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -67,6 +68,9 @@ type App struct {
 	// Sync: lời gọi ra ngoài phải đi qua máy chủ, và chỉ lớp plugin nói chuyện
 	// được với máy chủ. Rỗng nghĩa là bản đang chạy không dò được.
 	ProbeQuota func(ctx context.Context, authID string) error
+	// Embed là đường embeddings, cho trang Embedding. Nil khi bản đang chạy
+	// không dựng nó (mkpdev, phép kiểm), và các tuyến ấy trả 503.
+	Embed *embed.Service
 
 	once  sync.Once
 	table map[string]Route
@@ -226,6 +230,7 @@ func Routes(app *App) []Route {
 	out = append(out, systemExtraRoutes(app)...)
 	out = append(out, portalAdminRoutes(app)...)
 	out = append(out, setupRoutes(app)...)
+	out = append(out, embedRoutes(app)...)
 	return out
 }
 

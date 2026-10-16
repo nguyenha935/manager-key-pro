@@ -348,6 +348,21 @@ func replaceSource(db *store.DB, source string, rows []BaseRow) error {
 				return fmt.Errorf("ghi giá %s: %w", row.Model, errExec)
 			}
 		}
+		// Loại model đi CÙNG giao dịch với bảng giá của nguồn ấy: một nguồn
+		// thay xong nửa chừng không được để lại loại model của lần đồng bộ cũ.
+		if _, errDel := tx.Exec(`DELETE FROM model_modes WHERE source = ?`, source); errDel != nil {
+			return fmt.Errorf("xoá loại model cũ: %w", errDel)
+		}
+		for _, row := range rows {
+			if row.Mode == "" {
+				continue
+			}
+			if _, errExec := tx.Exec(
+				`INSERT INTO model_modes (source, model, mode) VALUES (?,?,?)`,
+				source, row.Model, row.Mode); errExec != nil {
+				return fmt.Errorf("ghi loại model %s: %w", row.Model, errExec)
+			}
+		}
 		return nil
 	})
 	if err != nil {

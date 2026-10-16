@@ -207,6 +207,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		// cơ sở dữ liệu: đây là đường nóng của một request thật.
 		Ratio:         ratio,
 		OpeningFactor: openingFactor,
+		Delivered:     f.Delivered,
 	})
 	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
 	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là

@@ -92,6 +92,10 @@ type Config struct {
 	// BotTelegram chọn cách cổng giữ webhook của bot đăng nhập: BotThật hay
 	// BotGiả. Rỗng là không giữ bot, và nút Telegram không hiện.
 	BotTelegram string
+	// Embeddings phục vụ POST /v1/embeddings. Cổng không biết gì về việc ấy;
+	// lớp nối dây đưa vào, vì máy chủ không có đường embeddings nào và cổng
+	// này là cổng duy nhất plugin tự mở. Nil thì tuyến không có.
+	Embeddings http.Handler
 }
 
 // Server là cổng người dùng.
@@ -117,6 +121,8 @@ type Server struct {
 	chếĐộBot string
 	bot      trạngTháiBot
 	dừngBot  chan struct{}
+
+	embeddings http.Handler
 }
 
 // current là cổng đang chạy trong tiến trình này.
@@ -163,11 +169,12 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 	// Địa chỉ lấy từ chính listener chứ không từ tham số: cấu hình có thể ghi
 	// cổng 0 để hệ tự chọn, và khi đó tham số không nói được cổng thật.
 	s := &Server{
-		addr:      listener.Addr().String(),
-		db:        db,
-		secret:    cfg.Secret,
-		startedAt: store.Now(),
-		chếĐộBot:  cfg.BotTelegram,
+		addr:       listener.Addr().String(),
+		db:         db,
+		secret:     cfg.Secret,
+		startedAt:  store.Now(),
+		chếĐộBot:   cfg.BotTelegram,
+		embeddings: cfg.Embeddings,
 	}
 	s.mux = s.routes()
 	s.http = &http.Server{
@@ -255,6 +262,14 @@ func (s *Server) routes() *http.ServeMux {
 	// Telegram gọi vào với mỗi tin nhắn gửi bot. Không chặn tần suất: lý do ở
 	// telegramUpdate.
 	mux.HandleFunc("POST "+đườngWebhookBot, s.telegramUpdate)
+
+	// Embeddings KHÔNG đi qua bộ đếm công khai: nó mang key, và số lượt mỗi
+	// phút của key do cổng nhận canh như mọi request khác. Nhận cả đường trần
+	// lẫn đường dưới tiền tố trang (ServeHTTP bóc tiền tố), nên một reverse
+	// proxy chỉ chuyển /user vẫn dùng được /user/v1/embeddings.
+	if s.embeddings != nil {
+		mux.Handle("POST /v1/embeddings", s.embeddings)
+	}
 
 	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)

@@ -195,6 +195,7 @@ const ICON = {
   users: I('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>'), // lucide users
   packages: I('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/>'), // lucide package
   pricing: I('<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'), // lucide dollar-sign
+  embeddings: I('<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>'), // lucide layers
   logs: I('<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>'), // lucide scroll-text
   system: I('<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>'), // lucide settings
   copy: I('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'), // lucide copy
@@ -448,7 +449,7 @@ function liveEvery(ms, fn){ const id = setInterval(fn, ms); _liveTimers.push(id)
 function stopLiveTimers(){ _liveTimers.forEach(clearInterval); _liveTimers = []; }
 
 /* ===== Router ===== */
-const PAGES = [['dashboard','Tổng quan'],['keys','Key'],['users','Người dùng'],['packages','Gói & Đơn'],['pricing','Bảng giá'],['logs','Log'],['system','Hệ thống']];
+const PAGES = [['dashboard','Tổng quan'],['keys','Key'],['users','Người dùng'],['packages','Gói & Đơn'],['pricing','Bảng giá'],['embeddings','Embedding'],['logs','Log'],['system','Hệ thống']];
 let currentPage = 'dashboard';
 let currentKeyID = '';
 async function navigate(page, arg){
@@ -468,6 +469,7 @@ async function navigate(page, arg){
     else if (page==='users') html = await renderUsers();
     else if (page==='packages') html = await renderPackages();
     else if (page==='pricing') html = await renderPricing();
+    else if (page==='embeddings') html = await renderEmbeddings();
     else if (page==='logs') html = await renderLogs();
     else if (page==='system') html = await renderSystem();
     if (!_setup) await loadSetup();
@@ -726,11 +728,11 @@ const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
   {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : '') : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
-  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
+  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(Shared.fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
@@ -3439,6 +3441,106 @@ async function sysPaths(){
     + '</div></div>';
 }
 
+/* ===== Embedding =====
+ *
+ * CPA không có đường /v1/embeddings, nên plugin tự phục vụ nó trên cổng trang
+ * người dùng: quét model embedding khai trong config.yaml của CPA, gọi thử một
+ * câu ngắn, rồi phục vụ bằng đúng key, gói và giá như mọi request. Trang này
+ * cho thấy plugin đã thấy gì, gọi được gì, và vì sao một cặp không dùng được. */
+const EMB_STATE = {
+  ok: ['Dùng được', 'ok'],
+  pending: ['Chưa gọi thử', 'warn'],
+  failed: ['Nhà cung cấp từ chối', 'bad'],
+  unsupported: ['Chưa có giao thức', ''],
+};
+const EMB_DIALECT = {openai: 'OpenAI /embeddings', gemini: 'Gemini batchEmbedContents'};
+const EMB_WHY = {name: 'tên model', litellm: 'litellm khai là embedding', operator: 'đánh dấu tay'};
+let _embPoll = null;
+async function renderEmbeddings(){
+  const [ov, ps] = await Promise.all([apiGet('/embeddings'), apiGet('/portal/status').catch(() => null)]);
+  const list = ov.targets || [], scan = ov.scan || {};
+  const models = [...new Set(list.map(t => t.model))];
+  const usable = models.filter(m => list.some(t => t.model === m && t.state === 'ok' && t.enabled));
+  const broken = list.filter(t => t.state === 'failed').length;
+  if (ov.syncing) embPollUntilDone();
+
+  const p = (ps && ps.portal) || {};
+  const s = (ps && ps.settings) || {};
+  const base = p.public_url ? originOf(p.public_url) : (p.addr ? 'http://'+p.addr : '');
+  const url = base ? base + '/v1/embeddings' : '';
+  const sample = 'curl '+(url || 'https://<tên miền>/v1/embeddings')+' \\\n  -H "Authorization: Bearer <key>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model": "'+(usable[0] || models[0] || '<model>')+'", "input": ["xin chào"]}\'';
+  _embSample = sample;
+
+  const rows = list.map(t => {
+    const st = EMB_STATE[t.state] || [t.state, ''];
+    const why = t.detail ? (t.http_status ? 'HTTP '+t.http_status+': ' : '') + t.detail : '';
+    const extra = t.state === 'ok' ? fmtInt(t.dims)+' chiều · '+(t.usage_reported ? 'nhà cung cấp khai token' : 'token ước tính') : (why ? esc(why) : '');
+    const cool = t.cooling ? ' '+pill('cooldown tới '+fmtFull(t.cooling).slice(11), 'warn') : '';
+    const name = t.upstream && t.upstream !== t.model ? two(esc(t.model), 'gửi nhà cung cấp: '+esc(t.upstream)) : two(esc(t.model), '');
+    return tr([
+      td(name),
+      td(two(esc(t.label || Shared.maRequestNgan(t.credential_id)), esc(t.kind || ''))),
+      td(esc(EMB_DIALECT[t.dialect] || 'Không có'), 'muted'),
+      td(esc(EMB_WHY[t.detected_by] || t.detected_by), 'muted'),
+      td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(extra ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+extra+'</div>' : '')+(t.state_at ? '<div style="font-size:11px">'+agoCell(t.state_at)+'</div>' : ''), 'wrap'),
+      td(t.dialect ? '<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end">'
+        + toggle('emb-'+esc(t.credential_id)+'-'+esc(t.model), t.enabled, "embToggle('"+esc(t.credential_id)+"','"+esc(t.model)+"',this.checked)")
+        + btn('Gọi thử lại', 'sm', 'refresh', "embProbe('"+esc(t.credential_id)+"','"+esc(t.model)+"')")+'</div>' : '<span class="muted">-</span>', 'r'),
+    ], '', 'data-emb="'+esc(t.credential_id)+'|'+esc(t.model)+'"');
+  });
+
+  const kinds = (scan.kinds || []).map(k => tr([
+    td(code(k.kind)),
+    td(esc(EMB_DIALECT[k.dialect] || 'Không có đường embeddings'), k.dialect ? '' : 'muted'),
+    td(fmtInt(k.credentials)+(k.disabled ? ' <span class="muted">('+fmtInt(k.disabled)+' đang tắt)</span>' : ''), 'r'),
+    td(fmtInt(k.models), 'r'),
+    td(k.embedding ? '<b>'+fmtInt(k.embedding)+'</b>' : '0', 'r'),
+  ]));
+
+  const marks = (ov.marks || []).sort();
+  return masthead('Model', 'Embedding',
+      'CPA không có đường /v1/embeddings, nên plugin tự phục vụ: quét model embedding khai trong config.yaml của CPA, gọi thử, rồi tính tiền bằng đúng key, gói và giá như mọi request.',
+      dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối'))
+    + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<span class="help">Đường này nằm trên cổng trang người dùng, không nằm trên cổng của CPA. Tên miền dùng chung với API phải chuyển riêng /v1/embeddings về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
+    + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_embSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
+    + sectionHead('Model embedding', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'embScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
+    + table(['Model', 'Credential', 'Giao thức', 'Cách nhận biết', 'Trạng thái', {l:'Hành động', c:'r'}], rows,
+        'Chưa thấy model embedding nào. Khai model trong khối credential ở config.yaml của CPA (mục models), hoặc đánh dấu tay một model ở bên dưới.')
+    + '<div style="height:16px"></div>' + sectionHead('Loại credential đã quét', '', scan.at ? 'Quét lúc '+fmtFull(scan.at) : '', '', 'ok', true)
+    + table(['Loại khối', 'Giao thức', {l:'Credential', c:'r'}, {l:'Số model', c:'r'}, {l:'Số model embedding', c:'r'}], kinds, 'Chưa quét được config.yaml của CPA.')
+    + '<span class="help">Chỉ credential khai trong config.yaml mới được quét. Credential OAuth (tệp xác thực) không khai model ở đó, và các nhà cung cấp ấy không có API embeddings. Khối Vertex chưa có giao thức gọi.</span>'
+    + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model mà tên không nói là embedding', '', 'ok', true)
+    + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi nhà cung cấp)', inp('emb-mark', '', 'ví dụ bge-m3-custom'))+btn('Đánh dấu', 'primary', 'plus', 'embMark(val(\'emb-mark\'), true)')+'</div>'
+    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "embMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
+    + '</div>';
+}
+let _embSample = '';
+function embPollUntilDone(){
+  if (_embPoll) return;
+  _embPoll = setInterval(async () => {
+    try {
+      const ov = await apiGet('/embeddings');
+      if (!ov.syncing){ clearInterval(_embPoll); _embPoll = null; if (currentPage === 'embeddings') navigate('embeddings'); }
+    } catch(e){ clearInterval(_embPoll); _embPoll = null; }
+  }, 2000);
+}
+async function embScan(){
+  try { await apiPost('/embeddings/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('embeddings'); } catch(e){ fail(e); }
+}
+async function embToggle(cred, model, on){
+  try { await apiPost('/embeddings/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); } catch(e){ fail(e); navigate('embeddings'); }
+}
+async function embProbe(cred, model){
+  try { await apiPost('/embeddings/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('embeddings'); } catch(e){ fail(e); }
+}
+async function embMark(model, on){
+  model = String(model || '').trim();
+  if (!model){ bad('Nhập tên model'); return; }
+  try { await apiPost('/embeddings/mark', {model, embedding: on}); ok(on ? 'Đã đánh dấu' : 'Đã bỏ đánh dấu', model); navigate('embeddings'); } catch(e){ fail(e); }
+}
+
 /* ===== Hướng dẫn công bố =====
  *
  * Trang người dùng và API là HAI dịch vụ ở hai cổng: API do CPA phục vụ, trang
@@ -3469,9 +3571,9 @@ function portalGuide(p, apiPort, s){
   const mode = p.tunnel_mode || 'off';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain+'\nsudo cloudflared service install',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
@@ -3482,7 +3584,7 @@ function portalGuide(p, apiPort, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span> về trang người dùng, mọi đường khác về CPA.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span> và <span class="mono">/v1/embeddings</span> về trang người dùng, mọi đường khác về CPA. Embeddings đi về cổng trang người dùng vì CPA không có đường ấy; plugin tự phục vụ nó.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'
@@ -3495,11 +3597,11 @@ function portalGuide(p, apiPort, s){
       + '<p>Hoặc nginx. Phần <span class="mono">proxy_buffering off</span> là bắt buộc để câu trả lời stream không bị giữ lại:</p>' + snip('nginx', 'nginx')
       + '<p>Sau đó:</p>' + sau('X-Forwarded-For với Caddy, X-Real-Ip với nginx'))
     + block(mode === 'quick', 'Đường hầm nhanh (chỉ để thử)',
-      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, KHÔNG công bố API.</p>'
+      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng và /v1/embeddings, KHÔNG công bố API chat.</p>'
       + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
         : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
     + block(mode === 'off', 'Chỉ trong mạng nội bộ',
-      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
+      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
 }
 
 /* ===== Hệ thống ===== */

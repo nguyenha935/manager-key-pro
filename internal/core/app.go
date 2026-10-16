@@ -17,6 +17,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -62,6 +63,10 @@ type App struct {
 
 	// Portal là cổng HTTP riêng cho người dùng cuối. Nil khi cấu hình tắt nó.
 	Portal *portal.Server
+
+	// Embed phục vụ /v1/embeddings trên cổng người dùng: máy chủ không có
+	// đường embeddings nào, xem gói embed.
+	Embed *embed.Service
 
 	booted bool
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
@@ -178,6 +183,8 @@ func (a *App) Boot(cfg config.Config) error {
 		Epoch:    a.Started,
 	}
 
+	a.Embed = embed.New(db, a.Engine, hostpath.Path)
+
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
 	} else if n > 0 {
@@ -195,6 +202,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Listen:      cfg.PortalListen,
 		Secret:      a.Secret,
 		BotTelegram: portal.BotThật,
+		Embeddings:  a.Embed,
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
@@ -483,6 +491,21 @@ func (a *App) refreshCatalog(force bool) {
 		log.Printf("[mkp] danh mục: %s", e)
 	}
 	a.priceSyncIfNewModels(report)
+	a.syncEmbeddings()
+}
+
+// syncEmbeddings quét lại model embedding và gọi thử model mới, trên luồng
+// riêng. Nó đi sau mỗi lượt làm tươi danh mục vì đó là lúc config.yaml có thể
+// vừa đổi; không có vòng định kỳ nào của riêng nó.
+func (a *App) syncEmbeddings() {
+	if a.Embed == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		a.Embed.Sync(ctx)
+	}()
 }
 
 // priceSyncIfNewModels xin đồng bộ giá khi máy chủ vừa phục vụ model chưa từng

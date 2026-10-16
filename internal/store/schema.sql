@@ -929,3 +929,55 @@ LEFT JOIN (
 -- dòng log nói về cái người dùng nhận được.
 LEFT JOIN settlements v
        ON v.request_id = r.request_id AND v.attempt_key = 'served';
+
+-- Loại model mà nguồn giá khai, hiện chỉ litellm có ("embedding", "chat"...).
+-- Thay cùng giao dịch với bảng giá của nguồn ấy. Đường embeddings đọc nó để
+-- nhận ra model mà tên không nói gì; không gì khác đọc nó.
+CREATE TABLE IF NOT EXISTS model_modes (
+    source TEXT NOT NULL,
+    model  TEXT NOT NULL,
+    mode   TEXT NOT NULL,
+    PRIMARY KEY (source, model)
+);
+CREATE INDEX IF NOT EXISTS idx_model_modes_model ON model_modes(model);
+
+-- Model embedding tìm thấy trên từng credential khai trong config.yaml của máy
+-- chủ, và kết quả lần gọi cuối. Máy chủ không có đường embeddings nào, nên
+-- plugin tự gọi nhà cung cấp; bảng này là danh sách những gì nó được phép gọi.
+--
+-- Hàng là SỐ LIỆU SUY RA từ config.yaml: lượt quét thêm hàng mới, cập nhật hàng
+-- cũ, và xoá hàng mà config không còn khai. Thứ duy nhất người vận hành đặt là
+-- cột enabled.
+CREATE TABLE IF NOT EXISTS embed_targets (
+    credential_id  TEXT NOT NULL,
+    -- Tên khách gọi: alias nếu khối khai alias, không thì tên gốc.
+    model          TEXT NOT NULL,
+    -- Tên gửi nhà cung cấp.
+    upstream       TEXT NOT NULL,
+    provider       TEXT NOT NULL,
+    -- Giao thức gọi: 'openai', 'gemini', hoặc '' khi loại credential này không
+    -- có đường embeddings nào plugin biết gọi.
+    dialect        TEXT NOT NULL,
+    -- Vì sao model này được coi là embedding: 'name', 'litellm', 'operator'.
+    detected_by    TEXT NOT NULL,
+    -- 'pending' chưa gọi lần nào, 'ok' lần gọi cuối trả vector, 'failed' nhà
+    -- cung cấp từ chối hẳn, 'unsupported' không có giao thức để gọi.
+    state          TEXT NOT NULL DEFAULT 'pending',
+    state_at       INTEGER NOT NULL DEFAULT 0,
+    http_status    INTEGER NOT NULL DEFAULT 0,
+    detail         TEXT NOT NULL DEFAULT '',
+    dims           INTEGER NOT NULL DEFAULT 0,
+    -- 1 khi lần gọi thành công cuối có khai số token; 0 thì phải ước lượng.
+    usage_reported INTEGER NOT NULL DEFAULT 0,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    seen_at        INTEGER NOT NULL,
+    PRIMARY KEY (credential_id, model)
+);
+CREATE INDEX IF NOT EXISTS idx_embed_targets_model ON embed_targets(model);
+
+-- Model người vận hành đánh dấu là embedding dù tên và nguồn giá không nói vậy.
+-- Khoá là tên khách gọi đã chuẩn hoá (pricing.Canonical).
+CREATE TABLE IF NOT EXISTS embed_marks (
+    model     TEXT PRIMARY KEY,
+    marked_at INTEGER NOT NULL
+);

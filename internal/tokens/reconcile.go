@@ -81,6 +81,11 @@ type ReconcileInput struct {
 	// model đã phục vụ, xem OpeningFactorFor. Để trống thì luồng bị cắt trước
 	// khung usage cuối dùng số tự đếm của plugin.
 	OpeningFactor OpeningFactor
+	// Delivered nói người gọi đã nhận một kết quả KHÔNG PHẢI CHỮ, như vector
+	// của embeddings. Bộ đếm ký tự không thấy kết quả ấy và lời khai không có
+	// token ra nào, nên thiếu cờ này một lượt embeddings thành công bị coi là
+	// chưa trả gì: không thu, và hoàn nguyên phần giữ chỗ.
+	Delivered bool
 }
 
 // Result là kết quả hợp nhất.
@@ -171,13 +176,15 @@ const sanVuotBoi = 20
 // Thứ tự: tin lời khai, nhưng kiểm chéo trước khi tin. Không khai, hoặc khai
 // không qua được kiểm chéo, thì ước lượng và nói rõ là ước lượng.
 func Reconcile(in ReconcileInput) Result {
-	realOutput := in.ServedChars > 0 || in.Usage.RealOutput()
+	realOutput := in.ServedChars > 0 || in.Usage.RealOutput() || in.Delivered
 	in.Ratio = in.Ratio.Normalized()
 
 	if !in.Usage.Any() {
 		// Nhà cung cấp im lặng hoàn toàn. Một số cổng trung gian không bao giờ
-		// khai số liệu, và với chúng đây là đường duy nhất.
-		if in.ServedChars <= 0 {
+		// khai số liệu, và với chúng đây là đường duy nhất. Đường tương thích
+		// OpenAI của Google cũng vậy với embeddings: đo ngày 2026-10-11, không
+		// lượt nào có usage.
+		if in.ServedChars <= 0 && !in.Delivered {
 			return Result{Source: SourceNone, RealOutput: realOutput}
 		}
 		return Result{
