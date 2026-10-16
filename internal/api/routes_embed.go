@@ -1,0 +1,107 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// embedRoutes là các tuyến của trang Embedding.
+func embedRoutes(app *App) []Route {
+	return []Route{
+		{"GET", "/embeddings", bind(app, embedOverview), ""},
+		{"POST", "/embeddings/scan", bind(app, embedScan), ""},
+		{"POST", "/embeddings/enabled", bind(app, embedEnabled), "embeddings.enabled"},
+		{"POST", "/embeddings/mark", bind(app, embedMark), "embeddings.mark"},
+		{"POST", "/embeddings/probe", bind(app, embedProbe), "embeddings.probe"},
+	}
+}
+
+func embedService(a *App) error {
+	if a.Embed == nil {
+		return fmt.Errorf("%w: đường embeddings chưa chạy", errUnavailable)
+	}
+	return nil
+}
+
+func embedOverview(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	return a.Embed.Overview()
+}
+
+// embedSyncLater quét lại và gọi thử trên một luồng riêng. Một lượt có thể gọi
+// tới vài chục model, mỗi model tối đa 20 giây, nên tuyến trả lời ngay và
+// trang hỏi lại bằng GET /embeddings; cờ syncing nói lượt ấy còn chạy.
+func embedSyncLater(a *App) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		a.Embed.SyncNow(ctx)
+	}()
+}
+
+func embedScan(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	embedSyncLater(a)
+	return map[string]any{"started": true}, nil
+}
+
+func embedEnabled(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	cred, errCred := c.Require("credential_id")
+	if errCred != nil {
+		return nil, errCred
+	}
+	model, errModel := c.Require("model")
+	if errModel != nil {
+		return nil, errModel
+	}
+	on := c.Bool("enabled")
+	if err := a.Embed.SetEnabled(cred, model, on); err != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	c.auditDetail = fmt.Sprintf("%s trên %s: %v", model, cred, on)
+	return a.Embed.Overview()
+}
+
+func embedMark(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	model, errModel := c.Require("model")
+	if errModel != nil {
+		return nil, errModel
+	}
+	on := c.Bool("embedding")
+	if err := a.Embed.Mark(model, on); err != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	c.auditDetail = fmt.Sprintf("%s: %v", model, on)
+	embedSyncLater(a)
+	return map[string]any{"started": true}, nil
+}
+
+// embedProbe gọi thử lại một cặp, hoặc mọi credential của một model khi
+// credential_id rỗng.
+func embedProbe(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	model, errModel := c.Require("model")
+	if errModel != nil {
+		return nil, errModel
+	}
+	cred := c.Str("credential_id")
+	if err := a.Embed.Reprobe(cred, model); err != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	c.auditDetail = model + " " + cred
+	embedSyncLater(a)
+	return map[string]any{"started": true}, nil
+}

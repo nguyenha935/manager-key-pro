@@ -82,9 +82,11 @@ func AttachManagement(a *App) {
 			}, force)
 			if err == nil {
 				a.priceSyncIfNewModels(report)
+				a.syncEmbeddings()
 			}
 			return report, err
 		},
 		ProbeQuota: a.ProbeQuotaNow,
+		Embed:      a.Embed,
 	}}
 }

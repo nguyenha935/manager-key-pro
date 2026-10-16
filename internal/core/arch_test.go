@@ -57,8 +57,10 @@ var layers = map[string]int{
 	"internal/scheduler": 3,
 	"internal/catalog":   3,
 	"internal/portal":    3,
-	// Bậc 4: máy trạng thái request.
+	// Bậc 4: máy trạng thái request, và đường embeddings plugin tự phục vụ:
+	// nó nhập request (cùng bậc) để đi qua đúng cổng nhận và hàm chốt.
 	"internal/request": 4,
+	"internal/embed":   4,
 	// Bậc 5: cổng ABI và tuyến quản trị.
 	"internal/plugin": 5,
 	"internal/api":    5,
