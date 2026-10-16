@@ -13,10 +13,13 @@ import (
 //
 // api-key ĐƯỢC đọc ở đây, và chỉ ở đây, vì máy chủ suy định danh của một
 // credential bằng cách băm chính credential đó — không có cách nào khác để gọi
-// đúng cái tên máy chủ sẽ dùng. Giá trị đó sống trong biến cục bộ của lần gọi,
-// đi vào một phép băm, và không bao giờ được gán vào trường nào sống lâu hơn
-// lần gọi, không ghi nhật ký, không trả ra. Xem cpa_authid.go.
+// đúng cái tên máy chủ sẽ dùng. Danh mục chỉ đưa nó vào một phép băm và một
+// phép che bốn ký tự, rồi bỏ đi. Đường embeddings là nơi DUY NHẤT giữ nó lâu
+// hơn lần gọi, vì nó phải tự gọi nhà cung cấp mà máy chủ không gọi hộ; xem
+// ConfigCredential. Không nơi nào ghi nó xuống đĩa, ghi nhật ký hay trả ra.
 type hostConfig struct {
+	// ProxyURL là proxy chung của máy chủ, dùng khi khối không khai proxy riêng.
+	ProxyURL        string         `yaml:"proxy-url"`
 	GeminiKey       []hostKeyBlock `yaml:"gemini-api-key"`
 	InteractionsKey []hostKeyBlock `yaml:"interactions-api-key"`
 	CodexKey        []hostKeyBlock `yaml:"codex-api-key"`
@@ -29,10 +32,59 @@ type hostConfig struct {
 // hostKeyBlock là một mục *-api-key.
 type hostKeyBlock struct {
 	APIKey   string            `yaml:"api-key"`
+	Priority int               `yaml:"priority"`
 	BaseURL  string            `yaml:"base-url"`
 	ProxyURL string            `yaml:"proxy-url"`
 	Prefix   string            `yaml:"prefix"`
 	Headers  map[string]string `yaml:"headers"`
+	Models   []ConfigModel     `yaml:"models"`
+	Excluded []string          `yaml:"excluded-models"`
+}
+
+// ConfigModel là một mục models của một khối credential. Name là tên gửi nhà
+// cung cấp; Alias là tên khách gọi, rỗng khi khách gọi thẳng bằng Name. Máy chủ
+// chỉ công bố tên khách gọi trong /v1/models.
+type ConfigModel struct {
+	Name  string `yaml:"name"`
+	Alias string `yaml:"alias"`
+}
+
+// Exposed là tên khách gọi model này, theo đúng luật của máy chủ: có alias thì
+// là alias.
+func (m ConfigModel) Exposed() string {
+	if alias := strings.TrimSpace(m.Alias); alias != "" {
+		return alias
+	}
+	return strings.TrimSpace(m.Name)
+}
+
+// ConfigCredential là một credential khai trong config.yaml, đủ để GỌI nó chứ
+// không chỉ để gọi tên nó.
+//
+// APIKey là bản rõ. Chỉ đường embeddings giữ trường này quá lần gọi: máy chủ
+// không có đường embeddings nào, nên plugin phải tự gọi đúng nhà cung cấp mà
+// máy chủ sẽ gọi, bằng đúng khoá ấy. Nó không bao giờ được ghi xuống đĩa, ghi
+// nhật ký, hay trả ra một tuyến nào.
+type ConfigCredential struct {
+	ID       string
+	Provider string
+	Kind     string
+	BaseURL  string
+	// ProxyURL là proxy của riêng credential, rỗng khi dùng proxy chung.
+	ProxyURL string
+	Prefix   string
+	Headers  map[string]string
+	Priority int
+	Disabled bool
+	Models   []ConfigModel
+	Excluded []string
+	APIKey   string
+}
+
+// HostCredentials là mọi credential khai trong config.yaml, kèm proxy chung.
+type HostCredentials struct {
+	ProxyURL    string
+	Credentials []ConfigCredential
 }
 
 // sortedHeaders chép đúng config.FormatSortedHeaders của máy chủ: tên và giá
@@ -60,12 +112,16 @@ func sortedHeaders(headers map[string]string) string {
 
 // hostCompat là một khối nhà cung cấp tương thích OpenAI.
 type hostCompat struct {
-	Name          string          `yaml:"name"`
-	Disabled      bool            `yaml:"disabled"`
-	BaseURL       string          `yaml:"base-url"`
-	APIKey        string          `yaml:"api-key"`
-	ProxyURL      string          `yaml:"proxy-url"`
-	APIKeyEntries []hostCompatKey `yaml:"api-key-entries"`
+	Name          string            `yaml:"name"`
+	Disabled      bool              `yaml:"disabled"`
+	Priority      int               `yaml:"priority"`
+	Prefix        string            `yaml:"prefix"`
+	Headers       map[string]string `yaml:"headers"`
+	Models        []ConfigModel     `yaml:"models"`
+	BaseURL       string            `yaml:"base-url"`
+	APIKey        string            `yaml:"api-key"`
+	ProxyURL      string            `yaml:"proxy-url"`
+	APIKeyEntries []hostCompatKey   `yaml:"api-key-entries"`
 }
 
 // hostCompatKey là một mục api-key-entries.
@@ -94,25 +150,48 @@ type hostCompatKey struct {
 // tự dưới đây. Duyệt khác đi sẽ sinh ra cùng tập định danh nhưng sai trình tự,
 // nên hậu tố rơi vào nhầm hàng.
 func importFromHostConfig(path string) ([]account, error) {
+	host, err := ReadHostCredentials(path)
+	if err != nil {
+		return nil, err
+	}
+	accounts := make([]account, 0, len(host.Credentials))
+	for _, c := range host.Credentials {
+		status := "active"
+		if c.Disabled {
+			status = "disabled"
+		}
+		accounts = append(accounts, account{
+			ID:       c.ID,
+			Provider: c.Provider,
+			Kind:     c.Kind,
+			Label:    maskAPIKey(c.APIKey),
+			BaseURL:  c.BaseURL,
+			Status:   status,
+			Disabled: c.Disabled,
+			Source:   SourceConfig,
+		})
+	}
+	return accounts, nil
+}
+
+// ReadHostCredentials đọc mọi credential khai trong config.yaml, mỗi cái dưới
+// ĐÚNG định danh máy chủ sẽ dùng. Đây là chỗ DUY NHẤT tính định danh ấy: danh
+// mục và đường embeddings cùng đọc qua nó, nên hai bên không thể gọi một
+// credential bằng hai tên.
+func ReadHostCredentials(path string) (HostCredentials, error) {
 	var cfg hostConfig
 	if errRead := hostcfg.Read(path, &cfg); errRead != nil {
-		return nil, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
+		return HostCredentials{}, fmt.Errorf("đọc tệp cấu hình: %w", errRead)
 	}
 
 	idGen := newAuthIDGenerator()
-	accounts := make([]account, 0, 16)
-
-	add := func(id, provider, kind, baseURL, status, apiKey string) {
-		accounts = append(accounts, account{
-			ID:       id,
-			Provider: provider,
-			Kind:     kind,
-			Label:    maskAPIKey(apiKey),
-			BaseURL:  baseURL,
-			Status:   status,
-			Disabled: status == "disabled",
-			Source:   SourceConfig,
-		})
+	out := HostCredentials{
+		ProxyURL:    strings.TrimSpace(cfg.ProxyURL),
+		Credentials: make([]ConfigCredential, 0, 16),
+	}
+	add := func(c ConfigCredential) {
+		c.APIKey = strings.TrimSpace(c.APIKey)
+		out.Credentials = append(out.Credentials, c)
 	}
 
 	// Thứ tự dưới đây LÀ thứ tự tổng hợp của máy chủ. Không đổi.
@@ -137,7 +216,12 @@ func importFromHostConfig(path string) ([]account, error) {
 			}
 			id := idGen.next(group.kind, key, block.BaseURL, block.ProxyURL, block.Prefix,
 				sortedHeaders(block.Headers))
-			add(id, group.provider, group.kind, block.BaseURL, "active", key)
+			add(ConfigCredential{
+				ID: id, Provider: group.provider, Kind: group.kind,
+				BaseURL: block.BaseURL, ProxyURL: block.ProxyURL, Prefix: block.Prefix,
+				Headers: block.Headers, Priority: block.Priority,
+				Models: block.Models, Excluded: block.Excluded, APIKey: key,
+			})
 		}
 	}
 
@@ -153,43 +237,54 @@ func importFromHostConfig(path string) ([]account, error) {
 		// sạch nhận diện của mọi lượt gọi đã đi qua nó. Đo trên bản sao dữ liệu
 		// thật: 6 credential thuộc nhóm bị tắt đang gánh 6.160 hàng sử dụng, và
 		// mỗi vòng nhập lại làm chúng mù thêm một lần.
-		status := "active"
-		if compat.Disabled {
-			status = "disabled"
-		}
 		providerName := strings.ToLower(strings.TrimSpace(compat.Name))
 		if providerName == "" {
 			providerName = "openai-compatibility"
 		}
 		kind := "openai-compatibility:" + providerName
-		provider := compatProviderKey(providerName)
+		base := ConfigCredential{
+			Provider: compatProviderKey(providerName), Kind: kind,
+			BaseURL: compat.BaseURL, Prefix: compat.Prefix, Headers: compat.Headers,
+			Priority: compat.Priority, Disabled: compat.Disabled, Models: compat.Models,
+		}
 		if len(compat.APIKeyEntries) > 0 {
 			for _, entry := range compat.APIKeyEntries {
-				id := idGen.next(kind, entry.APIKey, compat.BaseURL, entry.ProxyURL)
-				add(id, provider, kind, compat.BaseURL, status, strings.TrimSpace(entry.APIKey))
+				c := base
+				c.ID = idGen.next(kind, entry.APIKey, compat.BaseURL, entry.ProxyURL)
+				c.ProxyURL, c.APIKey = entry.ProxyURL, entry.APIKey
+				add(c)
 			}
 			continue
 		}
 		if strings.TrimSpace(compat.APIKey) != "" {
 			// Khoá khai ngay trên khối, không qua api-key-entries.
-			id := idGen.next(kind, compat.APIKey, compat.BaseURL, compat.ProxyURL)
-			add(id, provider, kind, compat.BaseURL, status, strings.TrimSpace(compat.APIKey))
+			c := base
+			c.ID = idGen.next(kind, compat.APIKey, compat.BaseURL, compat.ProxyURL)
+			c.ProxyURL, c.APIKey = compat.ProxyURL, compat.APIKey
+			add(c)
 			continue
 		}
 		// Không khai khoá nào: máy chủ vẫn tổng hợp một credential, băm riêng
 		// địa chỉ gốc.
-		add(idGen.next(kind, compat.BaseURL), provider, kind, compat.BaseURL, status, "")
+		c := base
+		c.ID = idGen.next(kind, compat.BaseURL)
+		add(c)
 	}
 
 	for _, block := range cfg.VertexKey {
 		// Vertex KHÔNG bỏ qua khoá rỗng — máy chủ tổng hợp credential trong cả
 		// hai trường hợp, nên khoá rỗng vẫn phải được băm.
-		id := idGen.next("vertex:apikey", block.APIKey, block.BaseURL, block.ProxyURL,
-			block.Prefix, sortedHeaders(block.Headers))
-		add(id, "vertex", "vertex:apikey", block.BaseURL, "active", strings.TrimSpace(block.APIKey))
+		add(ConfigCredential{
+			ID: idGen.next("vertex:apikey", block.APIKey, block.BaseURL, block.ProxyURL,
+				block.Prefix, sortedHeaders(block.Headers)),
+			Provider: "vertex", Kind: "vertex:apikey",
+			BaseURL: block.BaseURL, ProxyURL: block.ProxyURL, Prefix: block.Prefix,
+			Headers: block.Headers, Priority: block.Priority,
+			Models: block.Models, Excluded: block.Excluded, APIKey: block.APIKey,
+		})
 	}
 
-	return accounts, nil
+	return out, nil
 }
 
 // maskAPIKey che một api-key ĐÚNG như panel quản lý của CPA (hàm che khoá trong

@@ -24,6 +24,10 @@ type BaseRow struct {
 	CachedPerMtok        *float64 `json:"cached_per_mtok"`
 	CacheCreationPerMtok *float64 `json:"cache_creation_per_mtok"`
 	IsPublisher          bool     `json:"is_publisher"`
+	// Mode là loại model nguồn khai, hiện chỉ litellm khai ("embedding",
+	// "chat"...). Nó không đụng tới giá; replaceSource chép nó sang bảng
+	// model_modes để đường embeddings nhận ra model mà tên không nói gì.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Source là một nguồn giá công khai. Parse đổi tài liệu tải về thành các hàng
@@ -89,6 +93,7 @@ func parseLiteLLM(raw []byte) ([]BaseRow, error) {
 		OutputCostPerToken     *float64 `json:"output_cost_per_token"`
 		CacheReadInputCost     *float64 `json:"cache_read_input_token_cost"`
 		CacheCreationInputCost *float64 `json:"cache_creation_input_token_cost"`
+		Mode                   string   `json:"mode"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("đọc bảng giá litellm: %w", err)
@@ -110,7 +115,7 @@ func parseLiteLLM(raw []byte) ([]BaseRow, error) {
 			Source: "litellm", Model: bare,
 			InputPerMtok: scale(entry.InputCostPerToken), OutputPerMtok: scale(entry.OutputCostPerToken),
 			CachedPerMtok: scale(entry.CacheReadInputCost), CacheCreationPerMtok: scale(entry.CacheCreationInputCost),
-			IsPublisher: publisher,
+			IsPublisher: publisher, Mode: strings.ToLower(strings.TrimSpace(entry.Mode)),
 		})
 	}
 	return dedupeRows(out), nil
@@ -347,7 +352,9 @@ func mergeRows(rows []BaseRow) BaseRow {
 		pool = official
 	}
 	if len(pool) == 1 {
-		return pool[0]
+		one := pool[0]
+		one.Mode = modeOf(rows)
+		return one
 	}
 	cell := func(get func(BaseRow) *float64) *float64 {
 		values := make([]float64, 0, len(pool))
@@ -373,5 +380,17 @@ func mergeRows(rows []BaseRow) BaseRow {
 		OutputPerMtok:        cell(func(r BaseRow) *float64 { return r.OutputPerMtok }),
 		CachedPerMtok:        cell(func(r BaseRow) *float64 { return r.CachedPerMtok }),
 		CacheCreationPerMtok: cell(func(r BaseRow) *float64 { return r.CacheCreationPerMtok }),
+		Mode:                 modeOf(rows),
 	}
+}
+
+// modeOf lấy loại model của một tên từ MỌI hàng nguồn niêm yết cho nó, kể cả
+// hàng bị loại khỏi phép chọn giá: loại model không phụ thuộc giá nào thắng.
+func modeOf(rows []BaseRow) string {
+	for _, row := range rows {
+		if row.Mode != "" {
+			return row.Mode
+		}
+	}
+	return ""
 }

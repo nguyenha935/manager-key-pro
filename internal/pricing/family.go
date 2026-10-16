@@ -99,7 +99,12 @@ type formatRule struct {
 // tiền tố sẽ xếp codex-auto-review vào nhóm code và tách nó khỏi codex-mini,
 // tức tách nó khỏi đúng hai ứng viên duy nhất map được.
 var formatRules = []formatRule{
-	{format: FormatEmbedding, prefix: []string{"embed"}},
+	// Năm token nguyên vẹn là năm họ model embedding đặt tên không có chữ
+	// "embed": bge-m3, multilingual-e5-large, gte-qwen2, all-MiniLM-L6-v2,
+	// voyage-3. Thiếu chúng thì đường embeddings không nhận ra model mà người
+	// vận hành vừa khai, và phép map giá xếp chúng chung nhóm với model chữ.
+	{format: FormatEmbedding, prefix: []string{"embed"},
+		exact: []string{"bge", "e5", "gte", "minilm", "voyage"}},
 	{format: FormatRerank, prefix: []string{"rerank"}},
 	{format: FormatTranscription, exact: []string{"whisper", "transcribe", "transcription", "stt", "asr"}},
 	{format: FormatSpeech, exact: []string{"tts", "speech", "voice"}},
