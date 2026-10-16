@@ -69,6 +69,12 @@ func TestEmbedNguonRiengGoiTinhTienVaKhongLoKhoa(t *testing.T) {
 	if strings.Contains(string(raw), khoáRiêng) {
 		t.Fatal("trang quản trị nhận được khoá của nguồn riêng")
 	}
+	// Trang đọc m.name và m.alias viết thường. Đo ngày 2026-10-16: thiếu thẻ
+	// json thì Go trả Name/Alias, hộp sửa hiện ô model trống và lần lưu sau bị
+	// từ chối "cần ít nhất một model".
+	if !strings.Contains(string(raw), `"models":[{"name":"jina-embeddings-v3","alias":"emb-jina"}]`) {
+		t.Errorf("danh sách model của nguồn không theo khuôn trang đọc: %s", raw)
+	}
 	var thấy bool
 	for _, v := range ov.Targets {
 		if v.CredentialID == p.ID && v.Model == "emb-jina" {
