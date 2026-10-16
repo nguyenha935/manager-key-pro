@@ -452,10 +452,13 @@ func TestEmbed400TraThangKhongThuLaiKhongThu(t *testing.T) {
 	if h.usedAmount() != 0 {
 		t.Errorf("lượt hỏng vẫn tiêu %d hạn mức", h.usedAmount())
 	}
-	// Lỗi của khách KHÔNG làm cặp credential và model thành "failed".
-	for k, v := range h.targets() {
-		if strings.HasSuffix(k, "Gemini Embedding 2") && strings.HasPrefix(v, "failed") {
-			t.Errorf("%s bị đánh dấu failed vì lỗi của khách", k)
+	// Lỗi của khách KHÔNG làm cặp credential và model thành "failed". Duyệt
+	// từng hàng chứ không qua targets(): hai khoá Gemini cùng khai một model,
+	// và một map theo loại khối với tên model chỉ giữ được một trong hai.
+	ov, _ := h.svc.Overview()
+	for _, v := range ov.Targets {
+		if v.State == "failed" {
+			t.Errorf("%s trên %s bị đánh dấu failed vì lỗi của khách", v.Model, v.CredentialID)
 		}
 	}
 }
