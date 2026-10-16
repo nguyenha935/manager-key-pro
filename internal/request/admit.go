@@ -122,7 +122,13 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 		cloaked = firstNonEmpty(in.RequestedModel, in.Model)
 	}
 
-	kichCo := tokens.MeasureBody(in.Body)
+	// Embeddings đo phần chữ của input chứ không đo cả thân: câu ngắn thì khung
+	// JSON chiếm gần hết thân, xem tokens.MeasureEmbeddingInput.
+	do := tokens.MeasureBody
+	if kind == KindEmbed {
+		do = tokens.MeasureEmbeddingInput
+	}
+	kichCo := do(in.Body)
 	f := &flow{
 		RequestID:     in.RequestID,
 		TraceID:       in.TraceID,

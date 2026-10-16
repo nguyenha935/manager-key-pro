@@ -562,3 +562,67 @@ func TestEmbedMangTokenKhongGuiGemini(t *testing.T) {
 }
 
 func writeFile(path, content string) error { return os.WriteFile(path, []byte(content), 0o600) }
+
+// googleKhai trả vector như googleTrảVector nhưng khai đúng n token cho cả lô.
+func googleKhai(n int) func(int, lượtGọiGiả) (int, string) {
+	return func(_ int, c lượtGọiGiả) (int, string) {
+		reqs, _ := c.Body["requests"].([]any)
+		vecs := make([]string, len(reqs))
+		for i := range reqs {
+			vecs[i] = `{"values":[0.5,-0.25,1]}`
+		}
+		return 200, fmt.Sprintf(`{"embeddings":[%s],"usageMetadata":{"promptTokenCount":%d}}`,
+			strings.Join(vecs, ","), n)
+	}
+}
+
+func (h *embedHarness) chốtCủa(id string) (source, note string, total, cost, reqChars, reqBytes int64) {
+	h.t.Helper()
+	if err := h.db.SQL().QueryRow(`
+		SELECT s.token_source, COALESCE(s.token_note,''), s.total_tokens, s.cost_micro,
+		       r.request_chars, r.request_bytes
+		  FROM settlements s JOIN requests r USING (request_id)
+		 WHERE s.request_id = ? AND s.attempt_key = 'served'`, id).
+		Scan(&source, &note, &total, &cost, &reqChars, &reqBytes); err != nil {
+		h.t.Fatalf("đọc dòng chốt: %v", err)
+	}
+	return
+}
+
+// TestEmbedCauNganTinLoiKhaiThat dựng lại lượt thật c6e12c16 ngày 2026-10-16:
+// một câu ngắn, Google khai 1 token. Bản cũ đo cả thân JSON, đọc ra hàng chục
+// byte một token, bác lời khai đúng và thu 17 token.
+func TestEmbedCauNganTinLoiKhaiThat(t *testing.T) {
+	h := newEmbedHarness(t)
+	h.attachCredit(1_000_000_000)
+	h.google.trả = googleKhai(1)
+	rec, _ := h.post(`{"model":"Gemini Embedding 2","input":"xin chào"}`)
+	if rec.Code != 200 {
+		t.Fatalf("mã %d, thân %s", rec.Code, rec.Body.String())
+	}
+	id, _, _, _, _ := h.lastRequest()
+	source, note, total, cost, reqChars, reqBytes := h.chốtCủa(id)
+	if source != "upstream" || total != 1 || cost != 1 || strings.Contains(note, "không tương xứng") {
+		t.Errorf("nguồn=%s token=%d tiền=%d ghi chú=%q, muốn lời khai 1 token được tin", source, total, cost, note)
+	}
+	if reqChars != 8 || reqBytes != 9 {
+		t.Errorf("độ dài yêu cầu %d ký tự %d byte, muốn đúng phần chữ 8 và 9", reqChars, reqBytes)
+	}
+}
+
+// TestEmbedLoiKhaiGianVanBiBac: đo trên phần chữ không được nới lớp kiểm chéo.
+// 2.000 ký tự mà khai 1 token thì vẫn là lời khai gian.
+func TestEmbedLoiKhaiGianVanBiBac(t *testing.T) {
+	h := newEmbedHarness(t)
+	h.attachCredit(1_000_000_000)
+	h.google.trả = googleKhai(1)
+	rec, _ := h.post(`{"model":"Gemini Embedding 2","input":"` + strings.Repeat("a", 2000) + `"}`)
+	if rec.Code != 200 {
+		t.Fatalf("mã %d, thân %s", rec.Code, rec.Body.String())
+	}
+	id, _, _, _, _ := h.lastRequest()
+	source, note, total, _, _, _ := h.chốtCủa(id)
+	if source != "estimated" || total < 100 || !strings.Contains(note, "nhà cung cấp khai 1 token vào") {
+		t.Errorf("nguồn=%s token=%d ghi chú=%q, muốn lời khai bị bác và ước lượng lại", source, total, note)
+	}
+}
