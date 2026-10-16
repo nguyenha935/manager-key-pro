@@ -178,7 +178,22 @@ await page.waitForTimeout(3000);
 // nên một tệp mẫu mang 8317 không phân biệt được "đọc từ tệp" với "rơi về mặc
 // định".
 const CPA_MAU = pathJoin(process.env.MKPDEV_ROOT || '/tmp/mkpdev-data', 'cpa-config-mau.yaml');
-writeFileSync(CPA_MAU, 'server:\n  port: 18451\n', { mode: 0o600 });
+writeFileSync(CPA_MAU, [
+  'server:', '  port: 18451',
+  'gemini-api-key:',
+  '  - api-key: khoa-gia-1', '    base-url: http://127.0.0.1:9',
+  '    models:', '      - name: gemini-embedding-2', '        alias: Gemini Embedding 2',
+  '      - name: gemini-flash-lite-latest',
+  '  - api-key: khoa-gia-2', '    base-url: http://127.0.0.1:9',
+  '    models:', '      - name: gemini-embedding-2', '        alias: Gemini Embedding 2',
+  'openai-compatibility:',
+  '  - name: thu', '    base-url: http://127.0.0.1:9/v1',
+  '    api-key-entries:', '      - api-key: khoa-gia-3',
+  '    models:', '      - name: text-embedding-3-small', '      - name: gpt-chat-x',
+  'vertex-api-key:',
+  '  - api-key: khoa-gia-4', '    models:', '      - name: text-embedding-005',
+  '',
+].join('\n'), { mode: 0o600 });
 await page.evaluate(() => navigate('dashboard'));
 await page.waitForTimeout(2500);
 const băng = await page.evaluate(() => {
@@ -238,6 +253,93 @@ for (const tab of ['paths', 'portal']) {
   ok(`màn hẹp 430px: Hệ thống · ${tab} không tràn ngang`, tran <= 2, `(tràn ${tran}px)`);
   if (tran > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
 }
+await page.setViewportSize({ width: 1600, height: 1100 });
+await page.evaluate(() => sysTabPick('portal'));
+
+// ---------------------------------------------- trang Embedding
+//
+// Tệp mẫu ở trên khai thêm hai khối có model embedding, một khối Vertex và một
+// model chữ. Mọi base-url trỏ về 127.0.0.1:9, nên lượt gọi thử bị từ chối kết
+// nối NGAY trên máy này: không gọi ra mạng, và đó đúng là ca "lỗi tạm thời"
+// mà trang phải nói ra được.
+await page.setViewportSize({ width: 1600, height: 1100 });
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const tabEmb = await page.evaluate(() => [...document.querySelectorAll('.nav-tab')].map(e => e.innerText.trim()));
+ok('thanh điều hướng có tab Embedding', tabEmb.includes('Embedding'), JSON.stringify(tabEmb));
+await page.evaluate(() => embScan());
+await page.waitForFunction(() => !document.getElementById('page-content').innerText.includes('Đang quét và gọi thử'),
+  null, { timeout: 30000 }).catch(() => {});
+await page.waitForTimeout(2500);
+/* Địa chỉ muốn thấy lấy từ CHÍNH /portal/status chứ không viết cứng: bản sao
+ * mang địa chỉ công khai của bản thật, nên trang đúng là trang hiện địa chỉ ấy,
+ * và chỉ rơi về cổng loopback khi chưa đặt địa chỉ công khai. */
+const emb = await page.evaluate(async () => {
+  const st = await apiGet('/portal/status');
+  const p = st.portal || {};
+  return {
+    chữ: document.getElementById('page-content').innerText,
+    muốn: (p.public_url ? originOf(p.public_url) : 'http://' + p.addr) + '/v1/embeddings',
+    hàng: [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]),
+  };
+});
+ok('trang Embedding có địa chỉ /v1/embeddings trên cổng trang người dùng',
+   emb.chữ.includes(emb.muốn) && /\/v1\/embeddings$/.test(emb.muốn), JSON.stringify({ muốn: emb.muốn }));
+ok('trang Embedding liệt kê đủ model embedding khai trong config.yaml và bỏ model chữ',
+   emb.hàng.filter(m => m === 'Gemini Embedding 2').length === 2 && emb.hàng.includes('text-embedding-3-small')
+   && emb.hàng.includes('text-embedding-005') && !emb.hàng.includes('gpt-chat-x'), JSON.stringify(emb.hàng));
+ok('lượt gọi thử bị từ chối kết nối thì trang nói lý do, không im lặng',
+   /Chưa gọi thử/.test(emb.chữ) && /connect|refused|từ chối/i.test(emb.chữ), JSON.stringify(emb.chữ.slice(0, 1200)));
+ok('khối Vertex hiện là chưa có giao thức', /Chưa có giao thức/.test(emb.chữ));
+await page.screenshot({ path: `${OUT}/00d-embedding.png`, fullPage: true });
+
+// Công tắc là thứ duy nhất người vận hành đặt trên bảng này: tắt rồi tải lại
+// trang thì phải còn tắt.
+const hàngĐầu = await page.evaluate(() => document.querySelector('tr[data-emb]').dataset.emb);
+await page.evaluate(k => {
+  const r = [...document.querySelectorAll('tr[data-emb]')].find(x => x.dataset.emb === k);
+  const i = r.querySelector('label.toggle input');
+  if (i.checked) r.querySelector('label.toggle span').click();
+}, hàngĐầu);
+await page.waitForTimeout(1500);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const tắt = await page.evaluate(k => {
+  const r = [...document.querySelectorAll('tr[data-emb]')].find(x => x.dataset.emb === k);
+  return r ? r.querySelector('label.toggle input').checked : null;
+}, hàngĐầu);
+ok('tắt một cặp credential và model thì tải lại vẫn tắt', tắt === false, JSON.stringify({ hàngĐầu, tắt }));
+
+// Đánh dấu tay: model chữ thành một hàng mới, bỏ đánh dấu thì hàng ấy mất.
+await page.fill('#emb-mark', 'gpt-chat-x');
+await page.evaluate(() => embMark(val('emb-mark'), true));
+await page.waitForTimeout(4000);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const sauĐánhDấu = await page.evaluate(() => [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]));
+ok('đánh dấu tay một model thì nó thành model embedding', sauĐánhDấu.includes('gpt-chat-x'), JSON.stringify(sauĐánhDấu));
+await page.evaluate(() => embMark('gpt-chat-x', false));
+await page.waitForTimeout(4000);
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const sauBỏ = await page.evaluate(() => [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]));
+ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat-x'), JSON.stringify(sauBỏ));
+
+await page.evaluate(() => sysTabPick('portal'));
+await page.waitForTimeout(2500);
+const mẫuEmb = await page.evaluate(() => _guideSnips);
+ok('mẫu cloudflared, Caddy và nginx chuyển /v1/embeddings về cổng trang người dùng',
+   /path: \^\/v1\/embeddings\$\n\s+service: http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.cfYml || '')
+   && /\/v1\/embeddings/.test(mẫuEmb.caddy || '') && /location = \/v1\/embeddings \{\n\s+proxy_pass http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.nginx || ''),
+   JSON.stringify(mẫuEmb.cfYml || ''));
+
+await page.setViewportSize({ width: 430, height: 900 });
+await page.evaluate(() => navigate('embeddings'));
+await page.waitForTimeout(2500);
+const trànEmb = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+ok('màn hẹp 430px: trang Embedding không tràn ngang', trànEmb <= 2, `(tràn ${trànEmb}px)`);
+if (trànEmb > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
+await page.screenshot({ path: `${OUT}/00e-embedding-430.png`, fullPage: true });
 await page.setViewportSize({ width: 1600, height: 1100 });
 await page.evaluate(() => sysTabPick('portal'));
 

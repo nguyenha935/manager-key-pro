@@ -83,9 +83,12 @@ Khách cần **hai** địa chỉ:
 - **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định 8788, đường dẫn
   `/user`): xem key, hạn mức, log, mua gói.
 
-Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user` về trang người
-dùng, mọi đường khác về CPA. Trang quản trị hiện **Địa chỉ API cho khách** và
-mẫu cấu hình đã điền sẵn số của máy.
+Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user` và
+`/v1/embeddings` về trang người dùng, mọi đường khác về CPA. Trang quản trị hiện
+**Địa chỉ API cho khách** và mẫu cấu hình đã điền sẵn số của máy.
+
+`/v1/embeddings` đi về cổng trang người dùng vì CPA không có đường embeddings
+nào; MKP tự phục vụ nó, xem mục 4.
 
 ### Cloudflare Tunnel có tên (khuyên dùng)
 
@@ -109,6 +112,9 @@ ingress:
     path: ^/user(/|$)
     service: http://127.0.0.1:8788
   - hostname: api.example.com
+    path: ^/v1/embeddings$
+    service: http://127.0.0.1:8788
+  - hostname: api.example.com
     service: http://127.0.0.1:8317
   - service: http_status:404
 ```
@@ -120,7 +126,7 @@ hay 8788.
 
 ```caddyfile
 api.example.com {
-	@portal path /user /user/*
+	@portal path /user /user/* /v1/embeddings
 	handle @portal {
 		reverse_proxy 127.0.0.1:8788
 	}
@@ -153,9 +159,64 @@ lại; mẫu đầy đủ có trong trang quản trị.
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
 - Địa chỉ **đổi** mỗi lần bật lại, nên link đã gửi khách sẽ hỏng.
-- Nó **chỉ công bố trang người dùng**, không công bố API.
+- Nó **chỉ công bố trang người dùng** và `/v1/embeddings`, không công bố API
+  chat.
 
 ### Chỉ trong mạng nội bộ
 
 `tunnel_mode: off`. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`; trang
-người dùng cần `portal_listen` nghe ngoài 127.0.0.1, ví dụ `:8788`.
+người dùng cần `portal_listen` nghe ngoài 127.0.0.1, ví dụ `:8788`. Embeddings
+khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`.
+
+## 4. Embeddings
+
+CPA không có đường `/v1/embeddings` (đã đọc tới bản 8.0.29). MKP phục vụ nó
+trên cổng trang người dùng, bằng **chính credential khai trong `config.yaml`
+của CPA**, và tính tiền bằng đúng key, gói, giá và hệ số như mọi request.
+
+**Thêm một model embedding** là khai nó trong khối credential của CPA, như mọi
+model khác:
+
+```yaml
+gemini-api-key:
+  - api-key: AIza...
+    models:
+      - name: gemini-embedding-2      # tên gửi nhà cung cấp
+        alias: gemini-embedding-2     # tên khách gọi; bỏ trống thì khách gọi bằng name
+openai-compatibility:
+  - name: jina
+    base-url: https://api.jina.ai/v1
+    api-key-entries:
+      - api-key: jina_...
+    models:
+      - name: jina-embeddings-v3
+```
+
+`alias` là tên khách gọi, không phải tên hiển thị; tên hiển thị khai ở
+`display-name`. Một alias có dấu cách buộc khách gửi đúng chuỗi ấy.
+
+Mỗi lần danh mục được làm tươi, MKP quét lại `config.yaml`, nhận ra model
+embedding (theo tên, theo loại model litellm khai, hoặc người vận hành đánh dấu
+tay ở trang **Embedding**) và gọi thử một câu ngắn. Model dùng được ngay khi lần
+gọi thử trả vector.
+
+| Khối credential | Giao thức MKP gọi |
+|---|---|
+| `gemini-api-key`, `interactions-api-key` | Gemini `batchEmbedContents` (tối đa 100 câu một lần, MKP tự chia lô) |
+| `openai-compatibility`, `codex-api-key`, `xai-api-key` | OpenAI `/embeddings`, chuyển tiếp nguyên thân |
+| `claude-api-key` | OpenAI `/embeddings` trên base-url của khối; chỉ dùng được khi cổng ấy có đường này |
+| `vertex-api-key` | chưa hỗ trợ |
+| credential OAuth (tệp xác thực) | không có: các nhà cung cấp ấy không có API embeddings |
+
+Khách gọi theo khuôn OpenAI:
+
+```bash
+curl https://api.example.com/v1/embeddings \
+  -H "Authorization: Bearer <key do MKP cấp>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gemini-embedding-2", "input": ["xin chào", "tạm biệt"]}'
+```
+
+`dimensions` và `encoding_format: base64` dùng được với mọi giao thức. Nhà cung
+cấp nào không khai số token (đường tương thích OpenAI của Google là một ví dụ đã
+đo) thì MKP ước lượng từ độ dài yêu cầu, và dòng chốt ghi rõ là ước lượng.

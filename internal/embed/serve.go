@@ -249,7 +249,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		wait = int((soonest - store.Now() + 999) / 1000)
 	}
 	return refusal(outcome.CodeAllowedUnavailable, http.StatusServiceUnavailable,
-		"mọi credential của model này đang tạm nghỉ, thử lại sau", wait)
+		"mọi credential của model này đang cooldown, thử lại sau", wait)
 }
 
 func refusal(code outcome.Code, status int, message string, retryAfter int) served {

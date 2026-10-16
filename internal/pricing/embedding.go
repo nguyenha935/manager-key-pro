@@ -26,11 +26,21 @@ func IsEmbedding(db *store.DB, model string) (bool, string) {
 	if db == nil {
 		return false, ""
 	}
+	// Khớp tên đầy đủ, HOẶC tên đứng sau dấu gạch chéo cuối của một khoá
+	// litellm: normalizeName chỉ bỏ tiền tố nhà bán lại nó biết, còn litellm
+	// đặt nhiều model embedding dưới tiền tố của nền tảng (vertex_ai/,
+	// jina_ai/, bedrock/...). So bằng substr chứ không bằng LIKE: dấu gạch
+	// dưới trong tên model là ký tự đại diện của LIKE.
 	bare, _ := normalizeName(model)
+	name := Canonical(bare)
 	var mode string
-	if err := db.SQL().QueryRow(
-		`SELECT mode FROM model_modes WHERE model = ? AND mode = 'embedding' LIMIT 1`,
-		Canonical(bare)).Scan(&mode); err == nil {
+	if err := db.SQL().QueryRow(`
+		SELECT mode FROM model_modes
+		 WHERE mode = 'embedding'
+		   AND (model = ?1 OR (length(model) > length(?1) + 1
+		        AND substr(model, -length(?1)) = ?1
+		        AND substr(model, -length(?1) - 1, 1) = '/'))
+		 LIMIT 1`, name).Scan(&mode); err == nil {
 		return true, EmbeddingByLiteLLM
 	}
 	return false, ""
