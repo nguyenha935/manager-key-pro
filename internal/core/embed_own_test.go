@@ -146,11 +146,13 @@ func TestEmbedNguonRiengKhoaMaHoaSaiThiBaoLoi(t *testing.T) {
 			t.Errorf("nguồn không giải được khoá vẫn có cặp phục vụ: %+v", v)
 		}
 	}
-	// Không có khoá mã hoá dùng được thì không lưu được khoá mới.
+	// Không có khoá mã hoá dùng được thì không lưu được khoá mới, và câu lỗi
+	// nói đúng lý do cho người vận hành, không phải lỗi thư viện mã hoá.
 	h.svc.Secret = nil
-	if _, err := h.svc.SaveProvider(embed.ProviderInput{Name: "x", Dialect: embed.DialectOpenAI,
-		BaseURL: "https://x.example/v1", APIKey: "k", Models: []catalog.ConfigModel{{Name: "m"}}}); err == nil {
-		t.Error("lưu được khoá khi không có khoá mã hoá")
+	_, err := h.svc.SaveProvider(embed.ProviderInput{Name: "x", Dialect: embed.DialectOpenAI,
+		BaseURL: "https://x.example/v1", APIKey: "k", Models: []catalog.ConfigModel{{Name: "m"}}})
+	if err == nil || !strings.Contains(err.Error(), "khoá mã hoá của plugin không dùng được") {
+		t.Errorf("lưu khi không có khoá mã hoá: %v", err)
 	}
 }
 
