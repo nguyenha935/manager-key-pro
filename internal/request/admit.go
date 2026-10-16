@@ -46,17 +46,63 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	if in.RequestID == "" {
 		return noChange, nil
 	}
+	kq := e.admit(in)
+	switch {
+	case kq.refused != nil:
+		return terminate(kq.refused.HTTPStatus, string(kq.refused.Code),
+			kq.refused.Message, kq.refused.RetryAfter)
+	case kq.scope != nil:
+		return scopeResponse(*kq.scope)
+	}
+	return noChange, nil
+}
 
+// admitResult là kết quả của cổng nhận, trước khi dịch sang câu trả lời của
+// một người gọi cụ thể. Ba lối ra loại trừ nhau: từ chối, nhận kèm phạm vi
+// gói, hoặc không phải việc của plugin (cả hai con trỏ rỗng).
+type admitResult struct {
+	refused *Decision
+	scope   *Scope
+	// keyErr là lỗi đọc key. Máy chủ coi nó là "không phải việc của plugin",
+	// nhưng đường embeddings không có máy chủ nào phía sau để lo thay.
+	keyErr error
+}
+
+// AdmitDirect chạy cổng nhận cho một request KHÔNG đi qua máy chủ, tức lượt
+// embeddings mà chính plugin phục vụ. Cùng chuỗi phép canh, cùng phép giữ
+// chỗ, cùng hàng request như Admit; chỉ khác chỗ câu trả lời đi về.
+//
+// Admitted=false và Refusal=nil nghĩa là key không phải của plugin, hoặc đọc
+// key lỗi (KeyErr). Người gọi phải từ chối cả hai: không có máy chủ nào phía
+// sau để xác thực thay.
+func (e *Engine) AdmitDirect(in InterceptPayload) Admission {
+	kq := e.admit(in)
+	out := Admission{Refusal: kq.refused, KeyErr: kq.keyErr}
+	if kq.scope != nil {
+		out.Admitted, out.Scope = true, *kq.scope
+	}
+	return out
+}
+
+// Admission là câu trả lời của AdmitDirect.
+type Admission struct {
+	Admitted bool
+	Scope    Scope
+	Refusal  *Decision
+	KeyErr   error
+}
+
+func (e *Engine) admit(in InterceptPayload) admitResult {
 	key, found, err := e.keyOf(in)
 	if err != nil {
 		// Lỗi đọc tạm thời KHÔNG chặn: chặn ở đây biến một lần nghẽn cơ sở dữ
 		// liệu thành mất toàn bộ lưu lượng.
 		logf("không đọc được key ở cổng vào: %v", err)
-		return noChange, nil
+		return admitResult{keyErr: err}
 	}
 	if !found {
 		// Không phải request của plugin này. Máy chủ tự lo.
-		return noChange, nil
+		return admitResult{}
 	}
 
 	at := store.Now()
@@ -143,7 +189,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// xem count.go.
 	if kind == KindCount {
 		e.register(f)
-		return noChange, nil
+		return admitResult{}
 	}
 
 	// Giá phải biết TRƯỚC khi phục vụ. Không nguồn nào niêm yết thì lượt này
@@ -263,7 +309,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 	// Nguồn ví thì GroupID rỗng, và vé vẫn được gửi: "cổng nhận đã quyết, và
 	// không có gói nào" khác hẳn "không có vé", vì cái sau còn nghĩa là cổng
 	// nhận chưa từng chạy cho request này.
-	return scopeResponse(Scope{
+	return admitResult{scope: &Scope{
 		RequestID: f.RequestID,
 		GroupID:   giữChỗ.GroupID,
 		// Phạm vi credential của ĐÚNG nhóm đã trả tiền. Nguồn ví thì GroupID
@@ -271,7 +317,7 @@ func (e *Engine) Admit(payload []byte) ([]byte, error) {
 		// không cắt gì — đúng nghĩa: ví không phải một gói, nó không ghim
 		// credential nào.
 		Refs: cổng.refs[giữChỗ.GroupID],
-	})
+	}}
 }
 
 // open ghi hàng request. Ba con số đo được ở cửa vào luôn được ghi, kể cả khi
@@ -353,7 +399,7 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 
 // refuse từ chối một request CHƯA kịp mở hàng. Nó mở hàng rồi đóng luôn, vì
 // một lần từ chối cũng là một sự kiện người vận hành cần nhìn thấy.
-func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) ([]byte, error) {
+func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) admitResult {
 	if err := e.open(f, in, e.trustedClientIP(in.Headers), metaString(in.Metadata, metaRequestPath)); err != nil {
 		logf("mở request bị từ chối %s: %v", f.RequestID, err)
 	}
@@ -361,18 +407,17 @@ func (e *Engine) refuse(f *flow, in InterceptPayload, d Decision) ([]byte, error
 }
 
 // refuseOpened đóng một hàng đã mở với mã từ chối rồi chặn request lại.
-func (e *Engine) refuseOpened(f *flow, d Decision) ([]byte, error) {
+func (e *Engine) refuseOpened(f *flow, d Decision) admitResult {
 	if err := e.stamp(f, stampInput{
 		Outcome: outcome.Failed, Code: d.Code, Detail: d.Message,
 		HTTPStatus: d.HTTPStatus, By: ByPolicy, At: store.Now(),
 	}); err != nil {
 		logf("đóng dấu request bị từ chối %s: %v", f.RequestID, err)
 	}
-	status := d.HTTPStatus
-	if status == 0 {
-		status = 403
+	if d.HTTPStatus == 0 {
+		d.HTTPStatus = 403
 	}
-	return terminate(status, string(d.Code), d.Message, d.RetryAfter)
+	return admitResult{refused: &d}
 }
 
 // stampInput là những gì cần để đóng dấu kết thúc một hàng request.

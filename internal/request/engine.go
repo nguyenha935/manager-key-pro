@@ -35,9 +35,15 @@ import (
 // ghi mức dùng của một request KHÁC bám vào hàng của lượt đếm, mang theo 66.703
 // token vào cho một thân 22.559 byte. Tiền đó không phải của lượt đếm, nhưng nó
 // bị ghi lên lượt đếm và biến mất khỏi request thật.
+//
+// Lượt embeddings là loại thứ ba. Máy chủ không có đường embeddings nào, nên
+// lượt ấy không đi qua hook của máy chủ: cổng người dùng của plugin nhận nó,
+// gọi nhà cung cấp, rồi chốt bằng FinishEmbed. Nó vẫn đi qua ĐÚNG cổng nhận và
+// ĐÚNG hàm chốt của hai loại kia.
 const (
 	KindChat  = "chat"
 	KindCount = "count"
+	KindEmbed = "embed"
 )
 
 // Chỗ đã chốt. Cột này để ĐO chứ không để quyết: tỷ lệ 'complete' cao lên
@@ -189,6 +195,9 @@ type flow struct {
 
 	FirstChunkAt int64
 	ResponseBuf  []byte
+	// Delivered nói người gọi đã nhận một kết quả không phải chữ, xem
+	// tokens.ReconcileInput.Delivered. Chỉ đường embeddings đặt nó.
+	Delivered bool
 
 	// HoldPlaced nói request này có phần giữ chỗ cần đóng hay không.
 	HoldPlaced bool

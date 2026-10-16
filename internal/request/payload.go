@@ -136,11 +136,15 @@ func metaString(meta map[string]any, key string) string {
 // KindFromPath phân loại một đường HTTP.
 //
 // Nhận cả hai cách viết vì hai giao thức viết khác nhau: một bên dùng
-// count_tokens, bên kia dùng countTokens.
+// count_tokens, bên kia dùng countTokens. Embeddings cũng vậy: /embeddings của
+// OpenAI, embedContent và batchEmbedContents của Gemini.
 func KindFromPath(path string) string {
 	lowered := strings.ToLower(path)
-	if strings.Contains(lowered, "count_tokens") || strings.Contains(lowered, "counttokens") {
+	switch {
+	case strings.Contains(lowered, "count_tokens") || strings.Contains(lowered, "counttokens"):
 		return KindCount
+	case strings.HasSuffix(lowered, "/embeddings") || strings.Contains(lowered, "embedcontent"):
+		return KindEmbed
 	}
 	return KindChat
 }
