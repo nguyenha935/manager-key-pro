@@ -132,6 +132,8 @@ openai-compatibility:
       - api-key: okey-a
     models:
       - name: text-embedding-3-small
+      - name: text-embedding-3-large
+        alias: emb-lon
       - name: gpt-chat-x
 claude-api-key:
   - api-key: ckey
@@ -229,8 +231,8 @@ func TestEmbedQuetNhanDungModel(t *testing.T) {
 			t.Errorf("model chữ %s bị coi là embedding", v.Model)
 		}
 	}
-	if n != 2 || len(ov.Targets) != 5 {
-		t.Errorf("Gemini Embedding 2 có %d hàng, tổng %d hàng; muốn 2 và 5", n, len(ov.Targets))
+	if n != 2 || len(ov.Targets) != 6 {
+		t.Errorf("Gemini Embedding 2 có %d hàng, tổng %d hàng; muốn 2 và 6", n, len(ov.Targets))
 	}
 }
 
@@ -354,6 +356,34 @@ func TestEmbedNhaCungCapKhongKhaiThiUocLuongVaGhiRo(t *testing.T) {
 	if outcome != "ok" || source != "estimated" || total <= 0 || cost != total ||
 		!strings.Contains(note, "không khai") {
 		t.Errorf("outcome=%s nguồn=%s token=%d tiền=%d ghi chú=%q", outcome, source, total, cost, note)
+	}
+}
+
+// TestEmbedOpenAIDoiTenModelHaiChieu canh alias trên đường OpenAI: nhà cung cấp
+// nhận tên gốc, khách nhận lại đúng tên mình gọi, và giá tra theo tên khách gọi
+// như mọi request đi qua máy chủ.
+func TestEmbedOpenAIDoiTenModelHaiChieu(t *testing.T) {
+	h := newEmbedHarness(t)
+	h.attachCredit(1_000_000_000)
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('emb-lon', 1000000, 0, 'admin', ?)`, store.Now()); err != nil {
+		t.Fatalf("đặt giá: %v", err)
+	}
+	rec, out := h.post(`{"model":"emb-lon","input":["a","b"],"user":"giu-nguyen"}`)
+	if rec.Code != 200 {
+		t.Fatalf("mã %d, thân %s", rec.Code, rec.Body.String())
+	}
+	calls := h.openai.gọi()
+	if len(calls) != 1 || calls[0].Body["model"] != "text-embedding-3-large" || calls[0].Body["user"] != "giu-nguyen" {
+		t.Fatalf("thân gửi nhà cung cấp: %+v", calls)
+	}
+	if out["model"] != "emb-lon" {
+		t.Errorf("khách nhận model %v, muốn emb-lon", out["model"])
+	}
+	id, _, _, _, _ := h.lastRequest()
+	if s, _ := h.settlement(id, "served"); s.TotalTokens != 80 || s.CostMicro != 80 {
+		t.Errorf("dòng chốt: %+v", s)
 	}
 }
 
