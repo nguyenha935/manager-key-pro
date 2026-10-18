@@ -106,7 +106,14 @@ func newEmbedHarness(t *testing.T) *embedHarness {
 	t.Helper()
 	h := &embedHarness{harness: newHarness(t)}
 	h.google = &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) { return 200, googleTrảVector(c) }}
-	h.openai = &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) { return 200, openaiTrảVector(c, true) }}
+	// Cổng OpenAI giả chỉ có /embeddings, như OpenAI thật: hai đường riêng của
+	// khuôn Voyage trả 404 khi lượt gọi thử dò tới.
+	h.openai = &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) {
+		if !strings.HasSuffix(c.Path, "/embeddings") {
+			return 404, `{"error":{"message":"not found"}}`
+		}
+		return 200, openaiTrảVector(c, true)
+	}}
 	gs := httptest.NewServer(h.google)
 	ops := httptest.NewServer(h.openai)
 	t.Cleanup(gs.Close)

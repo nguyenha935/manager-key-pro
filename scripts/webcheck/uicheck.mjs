@@ -291,6 +291,18 @@ ok('trang Embedding liệt kê đủ model embedding khai trong config.yaml và 
 ok('lượt gọi thử bị từ chối kết nối thì trang nói lý do, không im lặng',
    /Chưa gọi thử/.test(emb.chữ) && /connect|refused|từ chối/i.test(emb.chữ), JSON.stringify(emb.chữ.slice(0, 1200)));
 ok('khối Vertex hiện là chưa có giao thức', /Chưa có giao thức/.test(emb.chữ));
+// Credential kiểu OpenAI được dò ở cả ba đường; chưa đường nào trả vector thì ô
+// giao thức nói loại credential, và rê chuột thấy kết quả của từng đường.
+const giaoThức = await page.evaluate(() => {
+  const r = [...document.querySelectorAll('tr[data-emb]')].find(x => x.dataset.emb.endsWith('|text-embedding-3-small'));
+  const o = r ? r.children[2] : null;
+  const s = o ? o.querySelector('span') : null;
+  return { chữ: o ? o.innerText.trim() : '', tiêuĐề: s ? s.title : '' };
+});
+ok('cặp kiểu OpenAI chưa gọi được kể đủ ba đường đã dò khi rê chuột',
+   giaoThức.chữ === 'Tương thích OpenAI (tự dò 3 đường)'
+   && ['/embeddings:', '/multimodalembeddings:', '/contextualizedembeddings:'].every(x => giaoThức.tiêuĐề.includes(x)),
+   JSON.stringify(giaoThức));
 await page.screenshot({ path: `${OUT}/00d-embedding.png`, fullPage: true });
 
 // Công tắc là thứ duy nhất người vận hành đặt trên bảng này: tắt rồi tải lại
@@ -328,6 +340,10 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
 // Nguồn riêng: thêm qua hộp thoại, khoá không bao giờ quay lại trang, sửa
 // không gửi khoá thì giữ khoá, xoá thì rời bảng. base-url trỏ 127.0.0.1:9 như
 // tệp mẫu, nên lượt gọi thử bị từ chối kết nối ngay trên máy này.
+//
+// Mọi phép đo dưới đây chỉ nhìn NGUỒN THỬ do chính cảnh này thêm: bản sao dữ
+// liệu mang theo nguồn riêng của bản thật (từ 2026-10-18 có nguồn Voyage), nên
+// đếm cả bảng là đo dữ liệu chứ không đo trang.
 const KHOA_UI = 'khoa-ui-thu-7c1d';
 await page.evaluate(() => navigate('embeddings'));
 await page.waitForTimeout(2500);
@@ -342,11 +358,16 @@ await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button'
 await page.waitForTimeout(5000);
 await page.evaluate(() => navigate('embeddings'));
 await page.waitForTimeout(2500);
-const nguồn = await page.evaluate(k => ({
-  hàng: [...document.querySelectorAll('tr[data-prov]')].map(r => r.innerText),
-  cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => r.dataset.emb.startsWith('mkp-embed:')).map(r => r.innerText),
-  lộKhoá: document.documentElement.innerHTML.includes(k),
-}), KHOA_UI);
+const nguồn = await page.evaluate(k => {
+  const hàng = [...document.querySelectorAll('tr[data-prov]')].filter(r => /Nguồn thử/.test(r.innerText));
+  const id = hàng.length ? hàng[0].dataset.prov : '';
+  return {
+    id,
+    hàng: hàng.map(r => r.innerText),
+    cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => id && r.dataset.emb.startsWith(id + '|')).map(r => r.innerText),
+    lộKhoá: document.documentElement.innerHTML.includes(k),
+  };
+}, KHOA_UI);
 ok('thêm nguồn riêng thì nó hiện trong bảng kèm bốn ký tự cuối của khoá',
    nguồn.hàng.length === 1 && /Nguồn thử/.test(nguồn.hàng[0]) && /…7c1d/.test(nguồn.hàng[0]), JSON.stringify(nguồn.hàng));
 ok('model của nguồn riêng thành cặp embedding, nhận biết là nguồn riêng của MKP',
@@ -354,7 +375,7 @@ ok('model của nguồn riêng thành cặp embedding, nhận biết là nguồn
    JSON.stringify(nguồn.cặp));
 ok('khoá của nguồn riêng không bao giờ quay lại trang', !nguồn.lộKhoá);
 
-const idNguồn = await page.evaluate(() => document.querySelector('tr[data-prov]').dataset.prov);
+const idNguồn = nguồn.id;
 await page.evaluate(id => embProviderForm(id), idNguồn);
 await page.waitForTimeout(600);
 const ôKhoá = await page.evaluate(() => ({ giáTrị: document.getElementById('emp-key').value, gợiÝ: document.getElementById('emp-key').placeholder }));
@@ -364,7 +385,7 @@ await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button'
 await page.waitForTimeout(3000);
 await page.evaluate(() => navigate('embeddings'));
 await page.waitForTimeout(2500);
-const sauSửa = await page.evaluate(() => [...document.querySelectorAll('tr[data-prov]')].map(r => r.innerText));
+const sauSửa = await page.evaluate(id => [...document.querySelectorAll('tr[data-prov]')].filter(r => r.dataset.prov === id).map(r => r.innerText), idNguồn);
 ok('sửa tên không gửi khoá thì khoá vẫn còn', sauSửa.length === 1 && /Nguồn thử đã sửa/.test(sauSửa[0]) && /…7c1d/.test(sauSửa[0]), JSON.stringify(sauSửa));
 
 await page.setViewportSize({ width: 430, height: 900 });
@@ -386,10 +407,10 @@ await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button'
 await page.waitForTimeout(4000);
 await page.evaluate(() => navigate('embeddings'));
 await page.waitForTimeout(2500);
-const sauXoá = await page.evaluate(() => ({
-  nguồn: document.querySelectorAll('tr[data-prov]').length,
-  cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => r.dataset.emb.startsWith('mkp-embed:')).length,
-}));
+const sauXoá = await page.evaluate(id => ({
+  nguồn: [...document.querySelectorAll('tr[data-prov]')].filter(r => r.dataset.prov === id).length,
+  cặp: [...document.querySelectorAll('tr[data-emb]')].filter(r => r.dataset.emb.startsWith(id + '|')).length,
+}), idNguồn);
 ok('xoá nguồn riêng thì nguồn và cặp của nó rời bảng', sauXoá.nguồn === 0 && sauXoá.cặp === 0, JSON.stringify(sauXoá));
 
 await page.evaluate(() => sysTabPick('portal'));
@@ -1121,8 +1142,11 @@ if (bangCre.khong) {
  * panel là sk******14 thì ở đây là sk…a25b. Bản sao dữ liệu chưa qua lượt nhập
  * config nào của bản mới thì nhãn còn rỗng, nên vế đầu chỉ đo được sau lượt
  * nhập; vế sau (không còn chữ "sk…" nào) thì luôn phải đúng. */
+// Nguồn riêng của MKP (mkp-embed:...) không phải credential của CPA: nhãn của
+// nó là tên người vận hành đặt kèm bốn ký tự cuối của khoá, xem embed.ownLabel.
 const nhãnCre = await page.evaluate(async () => {
-  const auths = ((await apiGet('/cpa/auths')).auths || []).filter(a => a.id.indexOf(':') >= 0);
+  const auths = ((await apiGet('/cpa/auths')).auths || [])
+    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:'));
   const khuôn = /^.{1,2}\*{6,8}.{1,2}$/;
   const ôBảng = document.querySelectorAll('#page-content table td');
   return {

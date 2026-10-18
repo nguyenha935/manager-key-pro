@@ -3453,7 +3453,10 @@ const EMB_STATE = {
   failed: ['Nhà cung cấp từ chối', 'bad'],
   unsupported: ['Chưa có giao thức', ''],
 };
-const EMB_DIALECT = {openai: 'OpenAI /embeddings', gemini: 'Gemini batchEmbedContents'};
+const EMB_DIALECT = {openai: 'Tương thích OpenAI (tự dò 3 đường)', gemini: 'Gemini batchEmbedContents'};
+// Giao thức của từng cặp: lượt gọi thử thử mọi đường của loại credential và ghi
+// đường nào trả vector, xem embed.protocolsOf.
+const EMB_PROTO = {openai: '/embeddings', gemini: 'batchEmbedContents', multimodal: '/multimodalembeddings', contextual: '/contextualizedembeddings'};
 const EMB_WHY = {name: 'tên model', litellm: 'litellm khai là embedding', operator: 'đánh dấu tay', own: 'nguồn riêng của MKP'};
 let _embProviders = [];
 let _embPoll = null;
@@ -3474,14 +3477,19 @@ async function renderEmbeddings(){
 
   const rows = list.map(t => {
     const st = EMB_STATE[t.state] || [t.state, ''];
-    const why = t.detail ? (t.http_status ? 'HTTP '+t.http_status+': ' : '') + t.detail : '';
+    const prots = t.protocols || [];
+    // Nhiều giao thức thì chi tiết đã kể từng đường kèm mã HTTP của nó.
+    const why = t.detail ? (t.http_status && prots.length < 2 ? 'HTTP '+t.http_status+': ' : '') + t.detail : '';
+    const okp = prots.filter(p => p.state === 'ok').map(p => EMB_PROTO[p.protocol] || p.protocol);
+    const protoTitle = prots.map(p => (EMB_PROTO[p.protocol] || p.protocol)+': '+(p.state === 'ok' ? 'trả vector' : (p.http_status ? 'HTTP '+p.http_status+' ' : '')+p.detail)).join('\n');
     const extra = t.state === 'ok' ? fmtInt(t.dims)+' chiều · '+(t.usage_reported ? 'nhà cung cấp khai token' : 'token ước tính') : (why ? esc(why) : '');
     const cool = t.cooling ? ' '+pill('cooldown tới '+fmtFull(t.cooling).slice(11), 'warn') : '';
     const name = t.upstream && t.upstream !== t.model ? two(esc(t.model), 'gửi nhà cung cấp: '+esc(t.upstream)) : two(esc(t.model), '');
     return tr([
       td(name),
       td(two(esc(t.label || Shared.maRequestNgan(t.credential_id)), esc(t.kind || ''))),
-      td(esc(EMB_DIALECT[t.dialect] || 'Không có'), 'muted'),
+      td(okp.length ? '<span title="'+esc(protoTitle)+'">'+okp.map(code).join(' ')+'</span>'
+        : '<span class="muted" title="'+esc(protoTitle)+'">'+esc(EMB_DIALECT[t.dialect] || 'Không có')+'</span>', 'wrap'),
       td(esc(EMB_WHY[t.detected_by] || t.detected_by), 'muted'),
       td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(extra ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+extra+'</div>' : '')+(t.state_at ? '<div style="font-size:11px">'+agoCell(t.state_at)+'</div>' : ''), 'wrap'),
       td(t.dialect ? '<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end">'
@@ -3517,6 +3525,7 @@ async function renderEmbeddings(){
       dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối'))
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
     + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<span class="help">input nhận mọi dạng của OpenAI (chuỗi, mảng chuỗi, mảng token), thêm mục nội dung <span class="mono">[[{"type":"text",…},{"type":"image_url",…}]]</span> cho một vector mỗi mục, và tài liệu chia đoạn <span class="mono">[["đoạn 1","đoạn 2"]]</span> cho một vector mỗi đoạn. Plugin tự chọn đường gọi hợp với model và dạng input.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng, không nằm trên cổng của CPA. Tên miền dùng chung với API phải chuyển riêng /v1/embeddings về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_embSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
     + sectionHead('Model embedding', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'embScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
@@ -3524,7 +3533,7 @@ async function renderEmbeddings(){
         'Chưa thấy model embedding nào. Khai model trong khối credential ở config.yaml của CPA (mục models), hoặc đánh dấu tay một model ở bên dưới.')
     + '<div style="height:16px"></div>' + sectionHead('Nguồn riêng của MKP', fmtInt(_embProviders.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "embProviderForm('')"), 'ok')
     + table(['Tên gọi', 'Giao thức', 'Endpoint', 'Model', 'Trạng thái', {l:'Hành động', c:'r'}], provRows,
-        'Chưa có nguồn riêng nào. Thêm một nhà cung cấp embedding không có trong CPA: OpenAI, Jina, Voyage, Mistral, Ollama, hay bất kỳ dịch vụ nào có /embeddings.')
+        'Chưa có nguồn riêng nào. Thêm một nhà cung cấp embedding không có trong CPA: OpenAI, Jina, Voyage (cả model đa phương thức và theo ngữ cảnh), Mistral, Ollama, hay bất kỳ dịch vụ nào có /embeddings.')
     + '<span class="help">Khoá được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại; mkpctl rotate-secret mã lại cả khoá này. Model của nguồn riêng đều được coi là embedding và được gọi thử ngay khi lưu.</span>'
     + '<div style="height:16px"></div>' + sectionHead('Loại credential đã quét', '', scan.at ? 'Quét lúc '+fmtFull(scan.at) : '', '', 'ok', true)
     + table(['Loại khối', 'Giao thức', {l:'Credential', c:'r'}, {l:'Số model', c:'r'}, {l:'Số model embedding', c:'r'}], kinds, 'Chưa quét được config.yaml của CPA.')
@@ -3545,12 +3554,12 @@ function embProviderForm(id){
     width: 620,
     body: '<div style="display:grid;gap:12px">'
       + hai(ctl('Tên gọi', inp('emp-name', p.name || '', 'ví dụ Jina')),
-            ctl('Giao thức', sel('emp-dialect', [['openai', 'OpenAI /embeddings'], ['gemini', 'Gemini batchEmbedContents']], p.dialect)))
+            ctl('Giao thức', sel('emp-dialect', [['openai', EMB_DIALECT.openai], ['gemini', EMB_DIALECT.gemini]], p.dialect)))
       + ctl('Base URL', inp('emp-base', p.base_url || '', 'https://api.jina.ai/v1'))
       + hai(ctl('API key', inp('emp-key', '', p.has_key ? 'đang có khoá …'+p.key_last4+', để trống là giữ' : 'để trống nếu không cần khoá', 'password', 'autocomplete="new-password"')),
             ctl('Proxy', inp('emp-proxy', p.proxy_url || '', 'để trống là gọi thẳng')))
       + ctl('Model', '<textarea id="emp-models" rows="4" style="font-family:var(--font-mono)" placeholder="jina-embeddings-v3&#10;text-embedding-3-small = emb-nho">'+esc(models)+'</textarea>')
-      + '<span class="help">Mỗi dòng một model: tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Giao thức Gemini để trống Base URL là gọi Google.</span>'
+      + '<span class="help">Mỗi dòng một model: tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Giao thức Gemini để trống Base URL là gọi Google. Giao thức tương thích OpenAI tự dò /embeddings, /multimodalembeddings và /contextualizedembeddings cho từng model.</span>'
       + hai(ctl('Ưu tiên', inp('emp-prio', String(p.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('emp-disabled', !!p.disabled))
             + (p.has_key ? ctl('Xoá khoá đang có', toggle('emp-clear', false)) : '')+'</div>')

@@ -24,6 +24,10 @@ import (
 type candidate struct {
 	t    target
 	cred source
+	// protocols là các giao thức gọi được, theo thứ tự ưu tiên: những giao
+	// thức đã trả vector, hoặc mọi giao thức của loại credential khi cặp chưa
+	// có kết quả gọi thử nào.
+	protocols []string
 }
 
 // candidates trả mọi cặp phục vụ được tên model khách gọi.
@@ -35,6 +39,10 @@ type candidate struct {
 // được, vì lượt gọi thật cũng là một lần gọi thử.
 func (s *Service) candidates(model string) ([]candidate, error) {
 	list, _, err := s.sources()
+	if err != nil {
+		return nil, err
+	}
+	working, err := s.okProtocols()
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +71,11 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 			continue
 		}
 		if t.Model == model || (c.Prefix != "" && strings.TrimSpace(c.Prefix)+"/"+t.Model == model) {
-			out = append(out, candidate{t: t, cred: c})
+			protocols := working[[2]string{t.CredentialID, t.Model}]
+			if len(protocols) == 0 {
+				protocols = protocolsOf(t.Dialect)
+			}
+			out = append(out, candidate{t: t, cred: c, protocols: protocols})
 		}
 	}
 	return out, rows.Err()
@@ -202,15 +214,16 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		}
 		tried[c.cred.ID] = true
 
-		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, req)
+		protocol := pickProtocol(c.protocols, req)
+		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, protocol, req)
 		verdict := classify(res)
-		s.record(c.t, req, res, verdict, false)
+		s.record(c.t, protocol, req, res, verdict)
 		if verdict == verdictOK {
 			return served{
 				result: request.EmbedResult{
 					AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
 					InputTokens: res.tokens, UsageReported: res.usage,
-					ResponseNote: fmt.Sprintf("%d vector × %d chiều", res.vectors, res.dims),
+					ResponseNote: fmt.Sprintf("%d vector × %d chiều qua %s%s", res.vectors, res.dims, protocol, res.note),
 				},
 				body: res.body,
 			}
