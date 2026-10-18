@@ -13,7 +13,7 @@ func TestDocRequestNhanDuCacHinhDang(t *testing.T) {
 	cases := []struct {
 		body  string
 		count int
-		texts bool
+		items bool
 		err   string
 	}{
 		{`{"model":"m","input":"một"}`, 1, true, ""},
@@ -36,8 +36,8 @@ func TestDocRequestNhanDuCacHinhDang(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || req.count != c.count || (req.texts != nil) != c.texts {
-			t.Errorf("%s: count=%d texts=%v lỗi=%v", c.body, req.count, req.texts, err)
+		if err != nil || req.count != c.count || (req.items != nil) != c.items {
+			t.Errorf("%s: count=%d items=%v lỗi=%v", c.body, req.count, req.items, err)
 		}
 	}
 	many := `{"model":"m","input":[` + strings.Repeat(`"x",`, maxInputs) + `"x"]}`

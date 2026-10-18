@@ -204,7 +204,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 
 		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, req)
 		verdict := classify(res)
-		s.record(c.t, res, verdict, false)
+		s.record(c.t, req, res, verdict, false)
 		if verdict == verdictOK {
 			return served{
 				result: request.EmbedResult{
