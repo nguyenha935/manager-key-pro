@@ -3,6 +3,7 @@ package embed
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -28,6 +29,17 @@ type TargetView struct {
 	Enabled       bool   `json:"enabled"`
 	// Cooling là mốc (ms) credential hết nghỉ, 0 khi không nghỉ.
 	Cooling int64 `json:"cooling"`
+	// Protocols là kết quả gọi thử từng giao thức, theo thứ tự ưu tiên.
+	Protocols []ProtocolView `json:"protocols"`
+}
+
+// ProtocolView là kết quả gọi thử một giao thức trên một cặp.
+type ProtocolView struct {
+	Protocol   string `json:"protocol"`
+	State      string `json:"state"`
+	HTTPStatus int    `json:"http_status"`
+	Detail     string `json:"detail"`
+	Dims       int    `json:"dims"`
 }
 
 // Overview là toàn bộ trang Embedding.
@@ -45,6 +57,10 @@ func (s *Service) Overview() (Overview, error) {
 	s.mu.Lock()
 	out.Scan = s.last
 	s.mu.Unlock()
+	protocols, err := s.protocolViews()
+	if err != nil {
+		return out, err
+	}
 	rows, err := s.DB.SQL().Query(`
 		SELECT t.credential_id, COALESCE(u.label, ''), t.provider,
 		       t.model, t.upstream, t.dialect, t.detected_by, t.state, t.state_at,
@@ -67,6 +83,10 @@ func (s *Service) Overview() (Overview, error) {
 		}
 		v.UsageReported, v.Enabled = usage == 1, enabled == 1
 		v.Kind = kindOf(v.CredentialID)
+		v.Protocols = protocols[[2]string{v.CredentialID, v.Model}]
+		if v.Protocols == nil {
+			v.Protocols = []ProtocolView{}
+		}
 		if busy, until := s.cooling(v.CredentialID, now); busy {
 			v.Cooling = until
 		}
@@ -87,6 +107,41 @@ func (s *Service) Overview() (Overview, error) {
 		return out, err
 	}
 	out.Providers = providers
+	return out, nil
+}
+
+// protocolViews đọc mọi kết quả gọi thử theo giao thức, khoá theo credential
+// và model.
+func (s *Service) protocolViews() (map[[2]string][]ProtocolView, error) {
+	rows, err := s.DB.SQL().Query(`
+		SELECT p.credential_id, p.model, p.protocol, p.state, p.http_status, p.detail, p.dims, t.dialect
+		  FROM embed_protocols p
+		  JOIN embed_targets t ON t.credential_id = p.credential_id AND t.model = p.model`)
+	if err != nil {
+		return nil, fmt.Errorf("đọc giao thức của model embedding: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[[2]string][]ProtocolView{}
+	dialects := map[[2]string]string{}
+	for rows.Next() {
+		var k [2]string
+		var v ProtocolView
+		var dialect string
+		if err := rows.Scan(&k[0], &k[1], &v.Protocol, &v.State, &v.HTTPStatus, &v.Detail, &v.Dims, &dialect); err != nil {
+			return nil, err
+		}
+		out[k] = append(out[k], v)
+		dialects[k] = dialect
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for k, list := range out {
+		order := protocolsOf(dialects[k])
+		slices.SortFunc(list, func(a, b ProtocolView) int {
+			return slices.Index(order, a.Protocol) - slices.Index(order, b.Protocol)
+		})
+	}
 	return out, nil
 }
 

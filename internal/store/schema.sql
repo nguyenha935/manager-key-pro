@@ -975,6 +975,31 @@ CREATE TABLE IF NOT EXISTS embed_targets (
 );
 CREATE INDEX IF NOT EXISTS idx_embed_targets_model ON embed_targets(model);
 
+-- Kết quả gọi thử từng GIAO THỨC trên một cặp credential và model. Một model
+-- có thể chỉ trả lời ở một đường riêng: Voyage đặt model đa phương thức ở
+-- /multimodalembeddings và model theo ngữ cảnh ở /contextualizedembeddings, còn
+-- /embeddings của họ trả 400 cho các model ấy. Nên lượt gọi thử thử mọi giao
+-- thức của loại credential và ghi từng kết quả; đường phục vụ chỉ chọn giao
+-- thức có state 'ok'.
+--
+-- Hàng là SỐ LIỆU SUY RA, đi theo hàng embed_targets cùng khoá: lượt quét xoá
+-- hàng của cặp đã mất hoặc đổi tên gửi nhà cung cấp, lượt gọi thử viết lại cả
+-- bộ hàng của cặp. Cặp chưa có hàng nào (gọi thử trước khi bảng này có, hoặc
+-- chưa gọi thử) được phục vụ bằng giao thức hợp với dạng input.
+CREATE TABLE IF NOT EXISTS embed_protocols (
+    credential_id TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    -- 'openai', 'gemini', 'multimodal', 'contextual'.
+    protocol      TEXT NOT NULL,
+    -- 'ok' trả vector, 'failed' nhà cung cấp từ chối, 'pending' lỗi tạm thời.
+    state         TEXT NOT NULL,
+    http_status   INTEGER NOT NULL DEFAULT 0,
+    detail        TEXT NOT NULL DEFAULT '',
+    dims          INTEGER NOT NULL DEFAULT 0,
+    state_at      INTEGER NOT NULL,
+    PRIMARY KEY (credential_id, model, protocol)
+);
+
 -- Model người vận hành đánh dấu là embedding dù tên và nguồn giá không nói vậy.
 -- Khoá là tên khách gọi đã chuẩn hoá (pricing.Canonical).
 CREATE TABLE IF NOT EXISTS embed_marks (

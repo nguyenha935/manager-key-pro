@@ -75,16 +75,19 @@ func TestEmbedGeminiNhanAnhVaChu(t *testing.T) {
 
 // TestEmbedOpenAIChuyenNguyenMucNoiDung: giao thức OpenAI không dịch gì, nên
 // mục nội dung đi tới nhà cung cấp đúng từng byte khách gửi và nhà cung cấp
-// tự quyết nó nhận dạng nào.
+// tự quyết nó nhận dạng nào. Cặp đã gọi thử và chỉ /embeddings trả lời, nên
+// mục có ảnh không bị chuyển sang đường đa phương thức.
 func TestEmbedOpenAIChuyenNguyenMucNoiDung(t *testing.T) {
 	h := newEmbedHarness(t)
 	h.attachCredit(1_000_000_000)
+	h.svc.SyncNow(context.Background())
+	before := len(h.openai.gọi())
 	input := `[[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"https://anh.test/a.png"}}],{"image":"https://anh.test/b.png"}]`
 	rec, _ := h.post(`{"model":"text-embedding-3-small","input":` + input + `}`)
 	if rec.Code != 200 {
 		t.Fatalf("mã %d, thân %s", rec.Code, rec.Body.String())
 	}
-	calls := h.openai.gọi()
+	calls := h.openai.gọi()[before:]
 	var want any
 	_ = json.Unmarshal([]byte(input), &want)
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0].Body["input"], want) {

@@ -17,10 +17,13 @@
 //	phục vụ chọn credential bằng đúng bộ chọn của đường chat (scheduler),
 //	        gọi, chốt
 //
-// Gọi theo GIAO THỨC chứ không theo hãng: gần như mọi hãng có embeddings nói
-// một trong hai giao thức dưới đây, nên hai bộ gọi phủ được chúng. Lần gọi thử
-// là thứ quyết định một cặp credential và model có dùng được không, không phải
-// phép đoán theo loại khối.
+// Gọi theo GIAO THỨC chứ không theo hãng. Loại credential cho biết cách xác
+// thực (Bearer và base URL, hay khoá Google), và mỗi loại có một danh sách
+// giao thức: credential kiểu OpenAI thử /embeddings, /multimodalembeddings và
+// /contextualizedembeddings; credential Gemini thử batchEmbedContents. Lần gọi
+// thử ghi giao thức nào trả lời cho từng cặp credential và model, và lượt phục
+// vụ chọn trong số đó theo dạng input (xem pickProtocol). Không có phép đoán
+// theo tên hãng hay tên model nào.
 package embed
 
 import (
@@ -41,8 +44,9 @@ import (
 
 // Hai giao thức gọi embeddings mà plugin biết.
 const (
-	// DialectOpenAI: POST <base>/embeddings, khoá Bearer. OpenAI, xAI, Mistral,
-	// Jina, Voyage, Together, SiliconFlow, OpenRouter, Ollama, vLLM...
+	// DialectOpenAI: base URL và khoá Bearer. OpenAI, xAI, Mistral, Jina,
+	// Voyage, Together, SiliconFlow, OpenRouter, Ollama, vLLM... Ba giao thức
+	// đi trên nó, xem protocolsOf.
 	DialectOpenAI = "openai"
 	// DialectGemini: POST <base>/v1beta/models/<model>:batchEmbedContents,
 	// khoá x-goog-api-key. Đường này khai số token; đường tương thích OpenAI

@@ -48,19 +48,21 @@ func dialectOf(kind string) string {
 	return ""
 }
 
-// endpointOf dựng địa chỉ gọi. Địa chỉ gốc mặc định lấy đúng từ các bộ gọi
-// của máy chủ (gemini_executor, claude_executor) cho khối không khai base-url;
-// Codex thì khác máy chủ có chủ đích: máy chủ gọi chatgpt.com/backend-api/codex
-// vốn không có embeddings, còn khoá API của OpenAI gọi được api.openai.com/v1.
-func endpointOf(c catalog.ConfigCredential, dialect, upstream string) string {
+// endpointOf dựng địa chỉ gọi của một giao thức. Địa chỉ gốc mặc định lấy đúng
+// từ các bộ gọi của máy chủ (gemini_executor, claude_executor) cho khối không
+// khai base-url; Codex thì khác máy chủ có chủ đích: máy chủ gọi
+// chatgpt.com/backend-api/codex vốn không có embeddings, còn khoá API của
+// OpenAI gọi được api.openai.com/v1. Ba giao thức kiểu OpenAI dùng chung địa
+// chỉ gốc, mỗi giao thức một đường.
+func endpointOf(c catalog.ConfigCredential, protocol, upstream string) string {
 	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	switch dialect {
-	case DialectGemini:
+	switch protocol {
+	case ProtocolGemini:
 		if base == "" {
 			base = "https://generativelanguage.googleapis.com"
 		}
 		return base + "/v1beta/models/" + url.PathEscape(upstream) + ":batchEmbedContents"
-	case DialectOpenAI:
+	case ProtocolOpenAI, ProtocolMultimodal, ProtocolContextual:
 		switch {
 		case base != "" && c.Kind == "claude:apikey" && !strings.HasSuffix(base, "/v1"):
 			// Khối Claude khai địa chỉ gốc không kèm /v1, vì bộ gọi của máy
@@ -76,7 +78,11 @@ func endpointOf(c catalog.ConfigCredential, dialect, upstream string) string {
 		if base == "" {
 			return ""
 		}
-		return base + "/embeddings"
+		return base + map[string]string{
+			ProtocolOpenAI:     "/embeddings",
+			ProtocolMultimodal: "/multimodalembeddings",
+			ProtocolContextual: "/contextualizedembeddings",
+		}[protocol]
 	}
 	return ""
 }
@@ -216,6 +222,16 @@ func (s *Service) writeTargets(targets []target, at int64) error {
 			if t.Dialect == "" {
 				state = StateUnsupported
 			}
+			// Đổi tên gửi nhà cung cấp hay giao thức là một model KHÁC: kết quả
+			// gọi thử từng giao thức của model cũ không còn đúng.
+			if _, err := tx.Exec(`
+				DELETE FROM embed_protocols
+				 WHERE credential_id = ? AND model = ? AND EXISTS (
+				       SELECT 1 FROM embed_targets
+				        WHERE credential_id = ? AND model = ? AND (upstream <> ? OR dialect <> ?))`,
+				t.CredentialID, t.Model, t.CredentialID, t.Model, t.Upstream, t.Dialect); err != nil {
+				return fmt.Errorf("dọn kết quả gọi thử của %s: %w", t.Model, err)
+			}
 			if _, err := tx.Exec(`
 				INSERT INTO embed_targets
 					(credential_id, model, upstream, provider, dialect, detected_by, state, seen_at)
@@ -245,6 +261,12 @@ func (s *Service) writeTargets(targets []target, at int64) error {
 		}
 		if _, err := tx.Exec(`DELETE FROM embed_targets WHERE seen_at < ?`, at); err != nil {
 			return fmt.Errorf("dọn model embedding config không còn khai: %w", err)
+		}
+		if _, err := tx.Exec(`
+			DELETE FROM embed_protocols WHERE NOT EXISTS (
+			       SELECT 1 FROM embed_targets t
+			        WHERE t.credential_id = embed_protocols.credential_id AND t.model = embed_protocols.model)`); err != nil {
+			return fmt.Errorf("dọn kết quả gọi thử của model không còn khai: %w", err)
 		}
 		return nil
 	})

@@ -775,6 +775,30 @@ info "ràng buộc đặt trần phần trăm mà credential chưa có bản ch�
 	  WHERE b.cap_kind = 'quota_percent' AND b.enabled = 1
 	    AND NOT EXISTS (SELECT 1 FROM credential_quota q WHERE q.auth_id = b.account_ref);"
 
+# Đường embeddings: kết quả gọi thử theo giao thức đi theo cặp credential và
+# model. Hàng mồ côi là lượt quét quên dọn; cặp "ok" mà mọi giao thức đã thử
+# đều hỏng là trạng thái chung lệch với chính kết quả của nó. Cặp chưa có hàng
+# nào là cặp gọi thử trước khi bảng này có: nó được phục vụ bằng giao thức hợp
+# với dạng input, nên đó là số đo chứ không phải lỗi.
+if bang_co embed_protocols; then
+	check "kết quả giao thức của cặp embedding không còn" \
+		"SELECT COUNT(*) FROM embed_protocols p
+		  WHERE NOT EXISTS (SELECT 1 FROM embed_targets t
+		                     WHERE t.credential_id = p.credential_id AND t.model = p.model);"
+	check "cặp embedding dùng được mà không giao thức nào trả vector" \
+		"SELECT COUNT(*) FROM embed_targets t
+		  WHERE t.state = 'ok'
+		    AND EXISTS (SELECT 1 FROM embed_protocols p
+		                 WHERE p.credential_id = t.credential_id AND p.model = t.model)
+		    AND NOT EXISTS (SELECT 1 FROM embed_protocols p
+		                     WHERE p.credential_id = t.credential_id AND p.model = t.model AND p.state = 'ok');"
+	info "cặp embedding chưa có kết quả theo giao thức" \
+		"SELECT COUNT(*) FROM embed_targets t
+		  WHERE t.dialect <> ''
+		    AND NOT EXISTS (SELECT 1 FROM embed_protocols p
+		                     WHERE p.credential_id = t.credential_id AND p.model = t.model);"
+fi
+
 info "model bị chặn vì chưa có giá" \
 	"SELECT COUNT(*) FROM unpriced_models;"
 info "credential không nguồn nào còn thấy" \

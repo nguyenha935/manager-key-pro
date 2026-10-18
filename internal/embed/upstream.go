@@ -30,25 +30,34 @@ type callResult struct {
 	// message là câu lỗi của nhà cung cấp, hoặc của bước gọi.
 	message    string
 	retryAfter time.Duration
+	// note là phần thêm vào ghi chú phản hồi của log, ví dụ số điểm ảnh.
+	note string
 }
 
 func (r callResult) ok() bool { return r.status == http.StatusOK && r.vectors > 0 }
 
-// invoke gọi một credential cho một request.
+// caller là bộ gọi của một giao thức.
+type caller func(context.Context, *http.Client, string, catalog.ConfigCredential, target, embedRequest) callResult
+
+var callers = map[string]caller{
+	ProtocolOpenAI:     callOpenAI,
+	ProtocolGemini:     callGemini,
+	ProtocolMultimodal: callMultimodal,
+	ProtocolContextual: callContextual,
+}
+
+// invoke gọi một credential cho một request, bằng một giao thức.
 func (s *Service) invoke(ctx context.Context, c catalog.ConfigCredential, globalProxy string,
-	t target, req embedRequest) callResult {
-	endpoint := endpointOf(c, t.Dialect, t.Upstream)
+	t target, protocol string, req embedRequest) callResult {
+	call := callers[protocol]
+	if call == nil {
+		return callResult{message: "giao thức không biết: " + protocol}
+	}
+	endpoint := endpointOf(c, protocol, t.Upstream)
 	if endpoint == "" {
 		return callResult{message: "loại credential này không có đường embeddings nào"}
 	}
-	client := s.client(c.ProxyURL, globalProxy)
-	switch t.Dialect {
-	case DialectGemini:
-		return callGemini(ctx, client, endpoint, c, t, req)
-	case DialectOpenAI:
-		return callOpenAI(ctx, client, endpoint, c, t, req)
-	}
-	return callResult{message: "giao thức không biết: " + t.Dialect}
+	return call(ctx, s.client(c.ProxyURL, globalProxy), endpoint, c, t, req)
 }
 
 // post gửi một thân JSON và đọc phản hồi có trần.
