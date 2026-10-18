@@ -2543,6 +2543,8 @@ if (!coVong) {
     };
   });
   const phanTram = chu => parseFloat(chu.match(/([0-9.,]+)%$/)[1].replace(',', '.'));
+  // tenCua đọc tên hàng từ chữ của một mục chú giải ("Gpt-6-astra 39,0%").
+  const tenCua = m => m.chu.replace(/ [0-9.,]+%$/, '').toLowerCase();
   await page.locator('[data-donut="ua"]').scrollIntoViewIfNeeded();
 
   const nghi = await vong();
@@ -2552,11 +2554,23 @@ if (!coVong) {
    * không "Khác" nuốt mất model ít lượt mà nhiều token. */
   const pt = nghi.muc.filter(m => !/^Khác /.test(m.chu)).map(m => phanTram(m.chu));
   ok('vòng: các cung đi từ lớn tới bé theo đại lượng đang xem', pt.every((v, i) => i === 0 || v <= pt[i - 1]), pt.join(' '));
-  const mau = await page.evaluate(() => ({
-    bang: [...document.querySelectorAll('.ua-tables tbody tr')].slice(0, 7).map(tr => getComputedStyle(tr.querySelector('.sw')).backgroundColor),
-    muc: [...document.querySelectorAll('[data-donut="ua"] .donut-key i')].slice(0, 7).map(i => getComputedStyle(i).backgroundColor),
-  }));
-  ok('vòng: màu ở bảng xếp hạng trùng màu ở chú giải', mau.muc.every((c, i) => c === mau.bang[i]), JSON.stringify(mau));
+  /* Chỉ đọc ô màu của BẢNG XẾP HẠNG. .ua-tables chứa cả bảng Nhà cung cấp, vốn
+   * không có ô màu; bản trước lấy bảy hàng đầu của cả hai bảng, nên khi khoảng
+   * đang xem có ít hơn bảy model nó đọc lan sang bảng Nhà cung cấp và chết vì
+   * getComputedStyle(null) (2026-10-18, bản sao có 3 model). Chú giải là TIỀN
+   * TỐ của các ô màu chứ không nhất thiết bằng số ô: shareItems bỏ hàng bằng 0
+   * theo đại lượng đang xem SAU khi gán màu, và bảng xếp giảm dần nên hàng bằng
+   * 0 nằm cuối (cùng ngày: 3 mục chú giải, 4 ô màu, hàng thứ tư 0 token). Chú
+   * giải rỗng là đỏ chứ không xanh vì rỗng. */
+  const mau = await page.evaluate(() => {
+    const bangXepHang = document.querySelector('.ua-tables > div:not(#ua-providers) table');
+    return {
+      bang: [...(bangXepHang ? bangXepHang.querySelectorAll('tbody tr .sw') : [])].slice(0, 7).map(e => getComputedStyle(e).backgroundColor),
+      muc: [...document.querySelectorAll('[data-donut="ua"] .donut-key i')].slice(0, 7).map(i => getComputedStyle(i).backgroundColor),
+    };
+  });
+  ok('vòng: màu ở bảng xếp hạng trùng màu ở chú giải',
+     mau.muc.length > 0 && mau.bang.length >= mau.muc.length && mau.muc.every((c, i) => c === mau.bang[i]), JSON.stringify(mau));
   ok('vòng: lúc nghỉ không cung nào sáng, không thẻ nổi', !nghi.coSang && !nghi.the && nghi.cung.every(c => c.mo === '1'));
 
   const p0 = await diemCung(0);
@@ -2576,9 +2590,17 @@ if (!coVong) {
   await page.evaluate(() => uaLoad());
   await page.waitForTimeout(1200);
   const veLai = await vong();
-  ok('vòng: vẽ lại khi đang trỏ vẫn sáng đúng hàng ấy', veLai.cung[0].sang && veLai.the && tro.the && veLai.the.ten === tro.the.ten, JSON.stringify(veLai.the));
+  /* So theo HÀNG chứ không theo vị trí: khoảng "1 giờ" trượt theo đồng hồ trong
+   * khi bản sao dữ liệu đứng yên, nên giữa hai lần vẽ thứ tự hàng có thể đổi.
+   * Ngày 2026-10-18 thẻ nổi vẫn đúng gpt-6-astra sau khi vẽ lại, nhưng hàng ấy
+   * không còn ở vị trí 0 và phép kiểm cũ đỏ. */
+  const iSang = veLai.cung.findIndex(c => c.sang);
+  ok('vòng: vẽ lại khi đang trỏ vẫn sáng đúng hàng ấy',
+     veLai.cung.filter(c => c.sang).length === 1 && veLai.the && tro.the && veLai.the.ten === tro.the.ten
+     && tenCua(veLai.muc[iSang]) === tro.the.ten.toLowerCase(),
+     JSON.stringify({ the: veLai.the, sang: iSang >= 0 ? veLai.muc[iSang].chu : null }));
 
-  const cuoi = nghi.muc.length - 1;
+  const cuoi = veLai.muc.length - 1;
   await page.locator('[data-donut="ua"] .donut-key').nth(cuoi).hover();
   await page.waitForTimeout(300);
   const troMuc = await vong();
@@ -2590,13 +2612,15 @@ if (!coVong) {
   const roi = await vong();
   ok('vòng: rời đi thì về trạng thái nghỉ', !roi.coSang && !roi.the && roi.cung.every(c => c.mo === '1'));
 
-  if (nghi.cung.length > 1) {
+  // Chụp lại ngay trước khi bấm, cùng lý do với phép kiểm vẽ lại ở trên.
+  const truocBam = await vong();
+  if (truocBam.cung.length > 1) {
     const p1 = await diemCung(1);
     await page.mouse.click(p1.x, p1.y);
     await page.waitForTimeout(1500);
     const mo = await page.evaluate(() => [currentPage, logState.model]);
     ok('vòng: bấm một cung mở log lọc theo đúng hàng ấy',
-       mo[0] === 'logs' && String(mo[1]).toLowerCase() === nghi.muc[1].chu.replace(/ [0-9.,]+%$/, '').toLowerCase(), JSON.stringify(mo));
+       mo[0] === 'logs' && String(mo[1]).toLowerCase() === tenCua(truocBam.muc[1]), JSON.stringify({ mo, muon: truocBam.muc[1].chu }));
     await page.evaluate(() => navigate('dashboard'));
     await page.waitForTimeout(2500);
   }
