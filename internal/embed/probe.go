@@ -94,10 +94,10 @@ func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
 	defer cancel()
 	req := embedRequest{
 		raw:   map[string]json.RawMessage{"input": json.RawMessage(`"ping"`)},
-		model: t.Model, texts: []string{"ping"}, count: 1,
+		model: t.Model, items: []item{{{text: "ping"}}}, count: 1,
 	}
 	res := s.invoke(ctx, c.ConfigCredential, global, t, req)
-	s.record(t, res, classify(res), true)
+	s.record(t, req, res, classify(res), true)
 	return nil
 }
 
@@ -120,7 +120,12 @@ func (s *Service) target(credentialID, model string) (target, error) {
 // về cặp credential và model, nên không ghi. Lỗi tạm thời giữ trạng thái cũ
 // của một cặp đã chạy được; chỉ cặp chưa chạy lần nào mới ghi chi tiết lỗi để
 // người vận hành đọc.
-func (s *Service) record(t target, res callResult, v verdict, probe bool) {
+//
+// Số chiều trên bảng là số chiều MẶC ĐỊNH của model. Một lượt khách xin
+// dimensions trả đúng số chiều khách chọn, nên không được ghi đè cột ấy: ngày
+// 2026-10-16 lượt 7b90166b xin 1536 và cột của một credential Gemini hiện 1536
+// trong khi sáu credential khác cùng model hiện 3072.
+func (s *Service) record(t target, req embedRequest, res callResult, v verdict, probe bool) {
 	now := store.Now()
 	var err error
 	switch v {
@@ -129,12 +134,16 @@ func (s *Service) record(t target, res callResult, v verdict, probe bool) {
 		if res.usage {
 			usage = 1
 		}
+		dims := res.dims
+		if req.dims > 0 {
+			dims = 0
+		}
 		_, err = s.DB.SQL().Exec(`
 			UPDATE embed_targets
 			   SET state = ?, state_at = ?, http_status = ?, detail = '',
-			       dims = ?, usage_reported = ?
+			       dims = CASE WHEN ? > 0 THEN ? ELSE dims END, usage_reported = ?
 			 WHERE credential_id = ? AND model = ?`,
-			StateOK, now, http.StatusOK, res.dims, usage, t.CredentialID, t.Model)
+			StateOK, now, http.StatusOK, dims, dims, usage, t.CredentialID, t.Model)
 	case verdictCredential, verdictModel, verdictClient:
 		// Một câu "ping" bị từ chối không phải lỗi của khách nào: nhà cung
 		// cấp không nhận model hay giao thức này ở credential ấy.

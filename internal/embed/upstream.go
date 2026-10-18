@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -17,79 +16,6 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 )
-
-// embedRequest là thân request khách gửi, theo khuôn OpenAI.
-type embedRequest struct {
-	// raw giữ trọn thân để đường OpenAI chuyển tiếp nguyên vẹn mọi trường
-	// riêng của từng hãng (input_type của Voyage, task của Jina...).
-	raw   map[string]json.RawMessage
-	model string
-	// texts là các câu; nil khi khách gửi mảng token số.
-	texts []string
-	// count là số câu, đúng cả khi input là mảng token.
-	count  int
-	dims   int
-	base64 bool
-}
-
-// parseEmbedRequest đọc thân request. Lỗi trả về là câu nói cho khách.
-func parseEmbedRequest(body []byte) (embedRequest, error) {
-	var req embedRequest
-	if err := json.Unmarshal(body, &req.raw); err != nil || req.raw == nil {
-		return req, errors.New("thân request phải là một đối tượng JSON")
-	}
-	if err := json.Unmarshal(req.raw["model"], &req.model); err != nil || strings.TrimSpace(req.model) == "" {
-		return req, errors.New("thiếu trường model")
-	}
-	req.model = strings.TrimSpace(req.model)
-	input, ok := req.raw["input"]
-	if !ok {
-		return req, errors.New("thiếu trường input")
-	}
-	var one string
-	var many []string
-	var tokens []json.RawMessage
-	switch {
-	case json.Unmarshal(input, &one) == nil:
-		req.texts = []string{one}
-	case json.Unmarshal(input, &many) == nil:
-		req.texts = many
-	case json.Unmarshal(input, &tokens) == nil:
-		// Mảng token số: [1,2,3] là MỘT câu, [[1,2],[3]] là nhiều câu.
-		req.count = 1
-		if len(tokens) > 0 && bytes.HasPrefix(bytes.TrimSpace(tokens[0]), []byte("[")) {
-			req.count = len(tokens)
-		}
-	default:
-		return req, errors.New("input phải là chuỗi, mảng chuỗi, hoặc mảng token")
-	}
-	if req.texts != nil {
-		req.count = len(req.texts)
-	}
-	if req.count == 0 {
-		return req, errors.New("input không được rỗng")
-	}
-	if req.count > maxInputs {
-		return req, fmt.Errorf("input có %d câu, tối đa %d", req.count, maxInputs)
-	}
-	if raw, ok := req.raw["dimensions"]; ok && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &req.dims); err != nil || req.dims <= 0 {
-			return req, errors.New("dimensions phải là số nguyên dương")
-		}
-	}
-	if raw, ok := req.raw["encoding_format"]; ok && string(raw) != "null" {
-		var f string
-		_ = json.Unmarshal(raw, &f)
-		switch f {
-		case "float", "":
-		case "base64":
-			req.base64 = true
-		default:
-			return req, errors.New(`encoding_format chỉ nhận "float" hoặc "base64"`)
-		}
-	}
-	return req, nil
-}
 
 // callResult là kết quả MỘT lần gọi nhà cung cấp.
 type callResult struct {
@@ -243,36 +169,38 @@ func dimsOf(raw json.RawMessage) int {
 	return len(v)
 }
 
-// callGemini gọi batchEmbedContents, mỗi lần tối đa geminiBatch câu, rồi dựng
+// callGemini gọi batchEmbedContents, mỗi lần tối đa geminiBatch mục, rồi dựng
 // lại câu trả lời theo khuôn OpenAI kèm số token.
+//
+// Mỗi mục là MỘT content, và mọi phần của nó gộp thành một vector. Tệp đi bằng
+// inlineData (base64) hoặc fileData (đường dẫn, Google tự tải). Đo ngày
+// 2026-10-18 trên gemini-embedding-2: một ảnh PNG 8×8 khai 258 token theo cả
+// hai lối, chữ kèm ảnh trong một content cho 1 vector 261 token, hai content
+// cho 2 vector, và thiếu mimeType thì bị từ chối 400.
 func callGemini(ctx context.Context, client *http.Client, endpoint string, c catalog.ConfigCredential,
 	t target, req embedRequest) callResult {
-	if req.texts == nil {
+	if req.items == nil {
 		return callResult{status: http.StatusBadRequest,
-			message: "model này chỉ nhận input là chữ, không nhận mảng token"}
-	}
-	type part struct {
-		Text string `json:"text"`
-	}
-	type item struct {
-		Model   string `json:"model"`
-		Content struct {
-			Parts []part `json:"parts"`
-		} `json:"content"`
-		OutputDimensionality int `json:"outputDimensionality,omitempty"`
+			message: "model này chỉ nhận chữ và tệp, không nhận mảng token hay tài liệu chia đoạn"}
 	}
 	headers := headersOf(c, map[string]string{"x-goog-api-key": c.APIKey})
-	data := make([]map[string]any, 0, len(req.texts))
+	data := make([]map[string]any, 0, len(req.items))
 	res := callResult{status: http.StatusOK, usage: true}
-	for start := 0; start < len(req.texts); start += geminiBatch {
-		end := min(start+geminiBatch, len(req.texts))
-		items := make([]item, 0, end-start)
-		for _, text := range req.texts[start:end] {
-			it := item{Model: "models/" + t.Upstream, OutputDimensionality: req.dims}
-			it.Content.Parts = []part{{Text: text}}
-			items = append(items, it)
+	for start := 0; start < len(req.items); start += geminiBatch {
+		end := min(start+geminiBatch, len(req.items))
+		reqs := make([]map[string]any, 0, end-start)
+		for _, it := range req.items[start:end] {
+			parts := make([]map[string]any, 0, len(it))
+			for _, p := range it {
+				parts = append(parts, geminiPart(p))
+			}
+			r := map[string]any{"model": "models/" + t.Upstream, "content": map[string]any{"parts": parts}}
+			if req.dims > 0 {
+				r["outputDimensionality"] = req.dims
+			}
+			reqs = append(reqs, r)
 		}
-		body, _ := json.Marshal(map[string]any{"requests": items})
+		body, _ := json.Marshal(map[string]any{"requests": reqs})
 		status, header, raw, err := post(ctx, client, endpoint, headers, body)
 		if err != nil {
 			return callResult{status: status, message: err.Error()}
@@ -321,6 +249,21 @@ func callGemini(ctx context.Context, client *http.Client, endpoint string, c cat
 	res.vectors = len(data)
 	res.body, _ = json.Marshal(out)
 	return res
+}
+
+// geminiPart dựng một phần của content theo khuôn Gemini.
+func geminiPart(p part) map[string]any {
+	if !p.isFile() {
+		return map[string]any{"text": p.text}
+	}
+	mime := p.mime
+	if mime == "" {
+		mime = defaultMIME(p.kind)
+	}
+	if p.url != "" {
+		return map[string]any{"fileData": map[string]string{"mimeType": mime, "fileUri": p.url}}
+	}
+	return map[string]any{"inlineData": map[string]string{"mimeType": mime, "data": p.data}}
 }
 
 // floatsToBase64 đổi một mảng số JSON sang chuỗi base64 float32 little-endian,
