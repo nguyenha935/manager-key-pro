@@ -388,15 +388,22 @@ function toggleLogLive(){
   route();
 }
 const liveHost = (id, html) => '<div id="' + id + '">' + html + '</div>';
+/* Mỗi bảng log một bộ đếm lượt, chung cho nút lật trang và nhịp live: một lượt
+ * nhịp gửi đi trước khi lật trang mang câu hỏi của trang cũ, về sau thì vẽ hàng
+ * của trang cũ dưới thanh phân trang của trang mới. Nút lật trang mở lượt mới,
+ * nhịp chỉ đi theo lượt đang có. */
+const _luotBang = {};
+const luotBang = id => _luotBang[id] || (_luotBang[id] = Shared.moiNhat());
 function liveRows(id, load){
   if (!logLiveOn()) return;
   _liveTimers.push(setInterval(async () => {
     const host = document.getElementById(id);
     if (!host) return;
+    const conMoi = luotBang(id).theo();
     try {
       const html = await load();
       // Trang có thể đã đổi trong lúc chờ mạng; chỉ ghi khi host vẫn là host cũ.
-      if (document.getElementById(id) === host) host.innerHTML = html;
+      if (conMoi() && document.getElementById(id) === host) host.innerHTML = html;
     } catch(e){}
   }, 10000));
 }
@@ -594,6 +601,10 @@ function renderCheck(){
 let dungKhoang = '';
 let dungDaiLuong = 'token';
 let dungNguon = null;   // hàm nạp lại, tuỳ trang đang mở
+/* Đổi mốc hay đại lượng nhanh tay thì lượt cũ có thể về sau và vẽ đè số của
+ * lựa chọn trước. Hai bản dungNguon (trang kiểm tra key, trang key) cùng hỏi bộ
+ * đếm này trước khi ghi. */
+const dungLuot = Shared.moiNhat();
 function dungDat(ten, v){
   if (ten === 'range') dungKhoang = v; else dungDaiLuong = v;
   if (dungNguon) dungNguon();
@@ -695,8 +706,9 @@ async function doCheck(){
     dungNguon = async () => {
       const host = document.getElementById('ck-usage');
       if (!host) return;
+      const conMoi = dungLuot();
       const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong), kèmKey);
-      host.innerHTML = khoiLuongDung(a);
+      if (conMoi()) host.innerHTML = khoiLuongDung(a);
     };
     const [info, logs] = await Promise.all([
       api('/v1/key/check', kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
@@ -858,8 +870,9 @@ function napLaiKhoiDung(hostID, keyID){
   dungNguon = async () => {
     const host = document.getElementById(hostID);
     if (!host) return;
+    const conMoi = dungLuot();
     const a = await get(dungQuery(keyID));
-    if (document.getElementById(hostID) === host) host.innerHTML = khoiLuongDung(a);
+    if (conMoi() && document.getElementById(hostID) === host) host.innerHTML = khoiLuongDung(a);
   };
 }
 /* homeLogQuery và keyLogQuery là MỘT chỗ dựng câu hỏi cho mỗi bảng. Bản trước
@@ -873,7 +886,9 @@ function homeLogQuery(){
   return p.toString();
 }
 async function veLaiHomeLog(){
+  const conMoi = luotBang('home-rows')();
   const r = await get('/me/logs?'+homeLogQuery());
+  if (!conMoi()) return;
   const host = document.getElementById('home-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {empty:'Chưa có request nào'});
   const khoi = document.getElementById('home-pager');
@@ -941,7 +956,9 @@ function keyLogQuery(){
   return 'limit='+CO_TRANG+'&offset='+((keyLogPage-1)*CO_TRANG)+'&key_id='+encodeURIComponent(currentKey);
 }
 async function veLaiKeyLog(){
+  const conMoi = luotBang('key-rows')();
   const r = await get('/me/logs?'+keyLogQuery());
+  if (!conMoi()) return;
   const host = document.getElementById('key-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'});
   const khoi = document.getElementById('key-pager');

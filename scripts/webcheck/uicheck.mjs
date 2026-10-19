@@ -185,6 +185,25 @@ const canhLoi = (pg, chon) => pg.evaluate(chon => {
   window.__canhLoi.observe(document.body, { childList: true, subtree: true });
 }, chon);
 const docLoi = pg => pg.evaluate(() => { window.__canhLoi.disconnect(); return window.__loiThoang; });
+/* LƯỢT CŨ CỦA MỘT BỘ NẠP không được vẽ đè lượt mới: đổi khoảng thời gian, đổi
+ * tab, lật trang nhanh tay. Giữ lời gọi của lượt đầu 3 giây, chạy lượt đầu rồi
+ * ngay lượt sau, chờ trả lời của lượt sau, cắm mốc vào khung, rồi chờ lượt cũ
+ * về. Trả về mốc còn không, và doc() lúc lượt sau vừa vẽ (dauVe) và lúc cuối. */
+const napCu = async (pg, { giu, dau, sau, thamSo, cho, khung, doc }) => {
+  await pg.route(giu, async r => { await new Promise(f => setTimeout(f, 3000)); await r.continue().catch(() => {}); });
+  const traLoi = pg.waitForResponse(r => cho(new URL(r.url())), { timeout: 15000 }).catch(() => null);
+  await pg.evaluate(dau, thamSo);
+  await pg.evaluate(sau, thamSo);
+  await traLoi;
+  await pg.waitForTimeout(300);
+  const dauVe = doc ? await pg.evaluate(doc) : null;
+  if (khung) await pg.evaluate(k => { const m = document.createElement('i'); m.id = 'moc-nap-moi'; document.querySelector(k).appendChild(m); }, khung);
+  await pg.waitForTimeout(4000);
+  const cuoi = doc ? await pg.evaluate(doc) : null;
+  const conMoc = khung ? await pg.evaluate(() => !!document.getElementById('moc-nap-moi')) : null;
+  await pg.unroute(giu);
+  return { dauVe, cuoi, conMoc };
+};
 
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
@@ -2465,6 +2484,14 @@ if (!USER_TG) {
   ok('quản lý › Phiên ở 430px: bảng nằm trọn trong hộp', phienGon(phienHep), JSON.stringify(phienHep));
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.waitForTimeout(500);
+  /* Đổi tab nhanh tay: tab trước về sau thì bản trước vẽ đè lên tab đang chọn. */
+  const umCu = await napCu(page, {
+    giu: u => u.pathname.endsWith('/users/ledger'),
+    dau: () => umPick('wallet'), sau: () => umPick('keys'),
+    cho: u => u.pathname.endsWith('/users/keys'),
+    khung: '#um-body', doc: () => umTab });
+  ok('quản lý người dùng: đổi tab nhanh tay thì tab cũ không vẽ đè tab đang chọn',
+     umCu.conMoc && umCu.cuoi === 'keys', JSON.stringify(umCu));
   await page.evaluate(() => closeDialog());
   await page.evaluate(() => navigate('keys'));
   await page.waitForTimeout(2500);
@@ -2641,6 +2668,20 @@ const ncc = await page.evaluate(() => {
 ok('Tổng quan: bảng nhà cung cấp theo đúng khoảng và đại lượng của bảng chung',
    ncc && ncc.tieuDe === 'Nhà cung cấp' && ncc.khoang.includes(ncc.ghiChu.split(' · ')[1] || '?')
      && ncc.cot.includes('token') && ncc.cot.includes('lượt gọi'), JSON.stringify(ncc));
+/* Đổi khoảng thời gian nhanh tay: lượt của khoảng trước về sau thì bản trước vẽ
+ * biểu đồ cũ và kéo ua.range về lại. */
+const dsKhoang = await page.evaluate(async () => ((await apiGet(uaQuery())).ranges || []).map(r => r.key));
+if (dsKhoang.length < 2) {
+  console.log('    bỏ qua chốt lượt cũ của biểu đồ Tổng quan: máy chủ trả dưới hai khoảng');
+} else {
+  const uaCu = await napCu(page, {
+    giu: u => u.pathname.endsWith('/usage/analytics') && u.searchParams.get('range') === dsKhoang[0],
+    dau: k => uaSet('range', k[0]), sau: k => uaSet('range', k[1]), thamSo: dsKhoang,
+    cho: u => u.pathname.endsWith('/usage/analytics') && u.searchParams.get('range') === dsKhoang[1],
+    doc: () => ua.range });
+  ok('Tổng quan: đổi khoảng nhanh tay thì khoảng cũ không vẽ đè biểu đồ',
+     uaCu.dauVe !== dsKhoang[0] && uaCu.cuoi === uaCu.dauVe, JSON.stringify({ ...uaCu, khoang: dsKhoang.slice(0, 2) }));
+}
 
 // ---------------------------------------------- vòng tỷ trọng
 /* Học từ vòng "Provider model share" của Model Router. Bản trước là một vòng
@@ -3370,6 +3411,19 @@ if (!USER_THU || !PASS_THU) {
     ok('trang 2 bật lại nút Trước', !t2.truocTat);
     await p3.evaluate(() => homeLogPage(-1));
     await p3.waitForTimeout(1500);
+    /* Lật trang nhanh tay: trang trước về sau thì bản trước vẽ hàng và thanh phân
+     * trang của nó trong khi đang đứng ở trang kia. Không cắm mốc vào bảng: nhịp
+     * live 10 giây vẽ lại bảng một cách hợp lệ và sẽ cuốn mốc đi. */
+    const coTrang = await p3.evaluate(() => String(CO_TRANG));
+    const trangCu = await napCu(p3, {
+      giu: u => u.pathname.endsWith('/me/logs') && u.searchParams.get('offset') === coTrang,
+      dau: () => homeLogPage(1), sau: () => homeLogPage(-1),
+      cho: u => u.pathname.endsWith('/me/logs') && u.searchParams.get('offset') === '0',
+      doc: () => ({ trang: homePage, pager: ((document.getElementById('home-pager') || {}).innerText || '').replace(/\n/g, ' '),
+        dongDau: ((document.querySelector('#home-rows tbody tr') || {}).innerText || '').slice(0, 40) }) });
+    ok('Bảng điều khiển: lật trang nhanh tay thì trang cũ không vẽ đè trang đang đứng',
+       trangCu.cuoi.trang === 1 && /trang 1 \//.test(trangCu.cuoi.pager) && trangCu.cuoi.dongDau === t1.dongDau,
+       JSON.stringify(trangCu));
   }
 
 
@@ -3456,6 +3510,22 @@ if (!USER_THU || !PASS_THU) {
     ok('trang Key: tab đầu là Tổng quan, có thẻ thông tin key và khối Hạn mức đã dùng',
        /Tổng quan/.test(tk.tab) && tk.the && tk.ip && tk.khoiDung, JSON.stringify(tk));
     await p3.screenshot({ path: `${OUT}/09c-trang-key.png`, fullPage: true });
+    /* Đổi mốc nhanh tay ở khối Hạn mức đã dùng: mốc trước về sau thì bản trước
+     * vẽ đè số của mốc đang chọn. */
+    const dsMoc = await p3.evaluate(async id => ((await get(dungQuery(id))).ranges || []).map(r => r.key), kTong);
+    if (dsMoc.length < 2) {
+      console.log('    bỏ qua chốt lượt cũ của khối Hạn mức đã dùng: máy chủ trả dưới hai mốc');
+    } else {
+      const dungCu = await napCu(p3, {
+        giu: u => u.pathname.endsWith('/me/usage') && u.searchParams.get('range') === dsMoc[0],
+        dau: m => dungDat('range', m[0]), sau: m => dungDat('range', m[1]), thamSo: dsMoc,
+        cho: u => u.pathname.endsWith('/me/usage') && u.searchParams.get('range') === dsMoc[1],
+        khung: '#key-usage', doc: () => dungKhoang });
+      ok('trang Key: đổi mốc nhanh tay thì mốc cũ không vẽ đè khối Hạn mức đã dùng',
+         dungCu.conMoc, JSON.stringify({ ...dungCu, moc: dsMoc.slice(0, 2) }));
+      // Trả mốc về mặc định cho các cảnh sau.
+      await p3.evaluate(() => { dungKhoang = ''; });
+    }
   }
 
   /* Trang Key của người dùng nói đúng hai mốc: thẻ gói ghi HẠN DÙNG của gói,
