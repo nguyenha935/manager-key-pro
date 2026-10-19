@@ -198,7 +198,8 @@ function toast(title, text, tone){
 }
 const ok = (t, x) => toast(t, x, 'ok');
 const bad = (t, x) => toast(t, x, 'bad');
-const fail = e => bad('Không thực hiện được', e && e.message ? e.message : String(e));
+// Lượt điều hướng cũ không phải lỗi của người dùng nên không báo.
+const fail = e => { if (e !== LUOT_CU) bad('Không thực hiện được', e && e.message ? e.message : String(e)); };
 function showDialog(o){
   const ov = document.createElement('div');
   ov.className = 'overlay';
@@ -233,11 +234,29 @@ function syncTheme(){
   apply(mq.matches ? 'dark' : 'light');
   mq.addEventListener('change', e => apply(e.matches ? 'dark' : 'light'));
 }
-const api = (path, opts) => fetch(BASE + path, Object.assign({headers: {'Content-Type': 'application/json'}, credentials: 'same-origin'}, opts || {})).then(async res => {
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok){ const e = new Error(body.error || ('Lỗi '+res.status)); e.status = res.status; e.body = body; throw e; }
-  return body;
-});
+/* ===== Lượt điều hướng =====
+ *
+ * Trang vẽ SAU khi chờ API, nên lượt cũ có thể về sau lượt mới. Bản trước không
+ * so gì cả: lượt về sau cùng thắng, và lượt cũ của trang key ghi _ipDraft của
+ * key cũ trong khi nút Lưu gửi nó kèm currentKey của key đang xem. Nên mỗi
+ * route() mang một số lượt; mọi lượt GET phát ra trong lúc nó chờ mang theo số
+ * ấy, và về tới nơi mà đã có lượt mới thì ném LUOT_CU: hàm vẽ cũ dừng ngay ở chỗ
+ * chờ, trước mọi dòng ghi trạng thái.
+ *
+ * Hàm vẽ KHÔNG được nuốt LUOT_CU: nuốt rồi gọi tiếp thì lượt GET sau mang số
+ * của lượt mới và lọt qua. Giá trị dự phòng đi qua macDinh(), webcheck canh. */
+let _luot = 0, _luotDangVe = 0;
+const LUOT_CU = new Error('Lượt điều hướng đã bị thay');
+const macDinh = v => e => { if (e === LUOT_CU) throw e; return v; };
+const api = (path, opts) => {
+  const luot = opts && opts.method && opts.method !== 'GET' ? 0 : _luotDangVe;
+  return fetch(BASE + path, Object.assign({headers: {'Content-Type': 'application/json'}, credentials: 'same-origin'}, opts || {})).then(async res => {
+    const body = await res.json().catch(() => ({}));
+    if (luot && luot !== _luot) throw LUOT_CU;
+    if (!res.ok){ const e = new Error(body.error || ('Lỗi '+res.status)); e.status = res.status; e.body = body; throw e; }
+    return body;
+  });
+};
 const get = p => api(p);
 const post = (p, b) => api(p, {method:'POST', body: JSON.stringify(b||{})});
 
@@ -383,6 +402,8 @@ function liveRows(id, load){
 }
 
 async function route(){
+  const luot = ++_luot;
+  _luotDangVe = luot;
   closeMenus();
   stopLiveTimers();
   /* Vòng hỏi Telegram phải chết cùng trang đã mở nó: một setInterval sống qua
@@ -402,9 +423,14 @@ async function route(){
   try {
     const html = view === 'check' ? renderCheck() : (view === 'auth' || view === 'register') ? renderAuth()
       : view === 'pending' ? renderPending() : view === 'home' ? await renderHome() : view === 'shop' ? await renderShop() : view === 'wallet' ? await renderWallet() : view === 'ref' ? await renderRef() : view === 'account' ? await renderAccount() : await renderKey(arg);
+    if (luot !== _luot) return;
+    _luotDangVe = 0;
     $('#page').innerHTML = html;
     window.scrollTo({top:0});
   } catch(e){
+    // Lượt đã bị thay thì trang đang hiện là của lượt mới, kể cả khi lượt cũ lỗi.
+    if (luot !== _luot) return;
+    _luotDangVe = 0;
     if (e.status === 401){ me = null; return go('auth'); }
     $('#page').innerHTML = '<div class="note bad">'+esc(e.message)+'</div>';
   }
@@ -925,7 +951,7 @@ async function renderKey(id){
   if (id && id !== currentKey) keyLogPage = 1;
   currentKey = id || currentKey;
   if (!currentKey) return renderHome();
-  if (!myKeys.length){ try { myKeys = (await get('/me/keys')).keys || []; } catch(e){} }
+  if (!myKeys.length) myKeys = (await get('/me/keys').catch(macDinh({}))).keys || [];
   /* Khối Hạn mức đã dùng chỉ nạp khi đang ở tab Tổng quan: hai tab kia không
    * vẽ nó. */
   const [d, logs, shop, dung] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?'+keyLogQuery()), get('/me/packages'),

@@ -144,13 +144,30 @@ function readPanelMgmtKey(){
 }
 let mgmtKey = readPanelMgmtKey();
 
+/* ===== Lượt điều hướng =====
+ *
+ * Trang vẽ SAU khi chờ API, nên lượt điều hướng cũ có thể về sau lượt mới. Để
+ * nó chạy tiếp thì nó đè trang đang xem (bảng Đếm token hiện hàng chat), và đè
+ * cả trạng thái mà các nút Lưu dùng: _keyState của key cũ lọt vào trang key mới
+ * thì Lưu ghi vào key cũ. Nên mỗi navigate() mang một số lượt; mọi lượt GET phát
+ * ra trong lúc nó chờ mang theo số ấy, và về tới nơi mà đã có lượt mới thì ném
+ * LUOT_CU: hàm vẽ cũ dừng ngay ở chỗ chờ, trước mọi dòng ghi trạng thái.
+ *
+ * Hàm vẽ KHÔNG được nuốt LUOT_CU: nuốt rồi gọi tiếp thì lượt GET sau mang số
+ * của lượt mới và lọt qua. Giá trị dự phòng đi qua macDinh(), webcheck canh. */
+let _luot = 0, _luotDangVe = 0;
+const LUOT_CU = new Error('Lượt điều hướng đã bị thay');
+const macDinh = v => e => { if (e === LUOT_CU) throw e; return v; };
+
 /* ===== API ===== */
 async function api(method, path, body){
+  const luot = method === 'GET' ? _luotDangVe : 0;
   const opts = { method, headers:{'Authorization':'Bearer '+mgmtKey} };
   if (body !== undefined){ opts.headers['Content-Type']='application/json'; opts.body = JSON.stringify(body); }
   const r = await fetch(MGMT_BASE + path, opts);
   let data = null;
   try { data = await r.json(); } catch(e){}
+  if (luot && luot !== _luot) throw LUOT_CU;
   if (r.status === 401 || r.status === 403){ khoaBiTuChoi(r.status); throw new Error('Khoá quản trị bị từ chối'); }
   if (!r.ok) throw new Error(unescapeFromHost((data && data.error) || (method+' '+path+': '+r.status)));
   return data;
@@ -290,8 +307,9 @@ function toast(title, text, tone){
 }
 const ok = (title, text) => toast(title, text, 'ok');
 const bad = (title, text) => toast(title, text, 'bad');
-/* Lỗi từ API luôn đi qua đây: một chỗ, một cách nói. */
-const fail = e => bad('Không thực hiện được', e && e.message ? e.message : String(e));
+/* Lỗi từ API luôn đi qua đây: một chỗ, một cách nói. Lượt điều hướng cũ không
+ * phải lỗi của người dùng nên không báo. */
+const fail = e => { if (e !== LUOT_CU) bad('Không thực hiện được', e && e.message ? e.message : String(e)); };
 
 /* ===== Dialog: chồng nhiều tầng, ESC đóng tầng trên cùng ===== */
 function showDialog(o){
@@ -460,6 +478,10 @@ async function navigate(page, arg){
   $$('.nav-tab').forEach(el => el.classList.toggle('on', el.dataset.page === (page === 'key' ? 'keys' : page)));
   const content = $('#page-content');
   if (!content) return;
+  const luot = ++_luot;
+  _luotDangVe = luot;
+  // Hook của một lượt chưa kịp vẽ chết theo lượt ấy, không chạy trên trang mới.
+  _afterRenderHooks = [];
   content.innerHTML = '<div class="skel" style="height:40px;width:300px"></div><div class="skel" style="height:140px"></div><div class="skel" style="height:320px"></div>';
   try {
     let html = '';
@@ -473,11 +495,15 @@ async function navigate(page, arg){
     else if (page==='logs') html = await renderLogs();
     else if (page==='system') html = await renderSystem();
     if (!_setup) await loadSetup();
-    if (currentPage !== page) return;
+    if (luot !== _luot) return;
+    _luotDangVe = 0;
     content.innerHTML = setupBanner(page) + html;
     window.scrollTo({top:0});
     if (typeof afterRender === 'function') afterRender(page);
   } catch(e){
+    // Lượt đã bị thay thì trang đang hiện là của lượt mới, kể cả khi lượt cũ lỗi.
+    if (luot !== _luot) return;
+    _luotDangVe = 0;
     content.innerHTML = '<div class="note bad" style="margin-top:20px"><b>Không tải được trang.</b> '+esc(e.message)+'</div><div style="margin-top:10px">'+btn('Thử lại', '', 'refresh', "navigate('"+page+"')")+'</div>';
   }
 }
@@ -499,7 +525,10 @@ async function renderHealth(){
     }
     el.title = '';
     el.innerHTML = '<i></i>CPA · schema v'+esc(h.schema_version)+' · '+fmtInt(h.in_flight)+' đang chạy';
-  } catch(e){ el.innerHTML = '<i class="bad"></i>Không nối được plugin'; }
+  } catch(e){
+    // Nhịp rơi vào lúc đang chuyển trang thì giữ ô như cũ, đừng báo mất nối.
+    if (e !== LUOT_CU) el.innerHTML = '<i class="bad"></i>Không nối được plugin';
+  }
 }
 /* VERSION đến từ internal/config, thay vào lúc phục vụ. Chuỗi ở đây chỉ là bản
  * dự phòng để mở thẳng tệp vẫn chạy. Bản trước gõ cứng "v1" ngay trong thẻ, nên
@@ -514,9 +543,13 @@ function renderApp(){
     + '<div class="nav-health" id="nav-health"><i></i>…</div></nav>'
     + '<main class="shell" id="page-content"></main>';
   renderHealth();
-  liveEvery(30000, renderHealth);
+  /* Nhịp của ô tình trạng KHÔNG đi qua liveEvery: navigate() ngay dòng dưới dọn
+   * mọi nhịp live, nên bản trước giết nhịp này trước khi nó kịp chạy một lần. */
+  clearInterval(_healthTimer);
+  _healthTimer = setInterval(renderHealth, 30000);
   navigate(currentPage);
 }
+let _healthTimer = 0;
 /* ===== CỔNG KHOÁ: TỰ TÌM, TỰ NHỚ, TỰ THỬ LẠI =====
  *
  * Người dùng không phải dán khoá. Trang tự quét mọi chỗ khoá có thể nằm, thử
@@ -1713,9 +1746,9 @@ async function renderKeyPage(){
    * một ô sai. */
   const [k, users, auths, models, prices, mults, quota] = await Promise.all([
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
-    apiGet('/users?limit=500'), apiGet('/cpa/auths').catch(() => ({auths:[]})), apiGet('/cpa/models').catch(() => ({models:[]})),
-    apiGet('/pricing/effective').catch(() => ({rows:[]})), apiGet('/pricing/multipliers').catch(() => ({multipliers:[]})),
-    apiGet('/credential-quota').catch(() => ({rows:[], probers:[], probers_oauth:[]})),
+    apiGet('/users?limit=500'), apiGet('/cpa/auths').catch(macDinh({auths:[]})), apiGet('/cpa/models').catch(macDinh({models:[]})),
+    apiGet('/pricing/effective').catch(macDinh({rows:[]})), apiGet('/pricing/multipliers').catch(macDinh({multipliers:[]})),
+    apiGet('/credential-quota').catch(macDinh({rows:[], probers:[], probers_oauth:[]})),
   ]);
   _keyState = k; _usersCache = users.users || []; _cpaAuths = auths.auths || []; _cpaModels = models.models || []; _priceRows = prices.rows || []; _keyMults = mults.multipliers || [];
   _quotaRows = quota.rows || [];
@@ -2587,7 +2620,7 @@ function originPill(r){
 const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximumFractionDigits: 4}) : '<span class="muted">-</span>';
 async function renderPricing(){
   const xemDaGo = priceTab === 'cred' && credFilter.status === 'gone';
-  const [eff, mults, cpa, fx, alias, free, daGo] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths').catch(() => ({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(() => ({unpriced:[]})), xemDaGo ? apiGet('/cpa/auths?status=gone').catch(() => ({auths:[]})) : null]);
+  const [eff, mults, cpa, fx, alias, free, daGo] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths').catch(macDinh({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(macDinh({unpriced:[]})), xemDaGo ? apiGet('/cpa/auths?status=gone').catch(macDinh({auths:[]})) : null]);
   _mults = mults.multipliers || [];
   _holdDefault = Number(eff.hold_default);
   if (!isFinite(_holdDefault) || _holdDefault < 0) _holdDefault = 1.5;
@@ -3092,7 +3125,7 @@ function logPageSize(n){ logState.pageSize = Number(n); logState.page = 1; navig
 function logPage(d){ logState.page = Math.max(1, logState.page + d); navigate('logs'); }
 const activeFilters = () => Object.keys(LOG_FILTER_EMPTY).filter(k => !['page','pageSize'].includes(k) && String(logState[k]||'') !== '').length;
 async function renderLogs(){
-  const [r, cfg, cpa] = await Promise.all([apiGet('/logs?'+logQuery()), apiGet('/logs/config'), apiGet('/cpa/auths').catch(() => ({auths:[]}))]);
+  const [r, cfg, cpa] = await Promise.all([apiGet('/logs?'+logQuery()), apiGet('/logs/config'), apiGet('/cpa/auths').catch(macDinh({auths:[]}))]);
   liveRows('log-rows', 5000, async () => logTable((await apiGet('/logs?'+logQuery())).logs || [], 'log'));
   _cpaAuths = cpa.auths || [];
   const logs = r.logs || [];
@@ -3461,7 +3494,7 @@ const EMB_WHY = {name: 'tên model', litellm: 'litellm khai là embedding', oper
 let _embProviders = [];
 let _embPoll = null;
 async function renderEmbeddings(){
-  const [ov, ps] = await Promise.all([apiGet('/embeddings'), apiGet('/portal/status').catch(() => null)]);
+  const [ov, ps] = await Promise.all([apiGet('/embeddings'), apiGet('/portal/status').catch(macDinh(null))]);
   const list = ov.targets || [], scan = ov.scan || {};
   const models = [...new Set(list.map(t => t.model))];
   const usable = models.filter(m => list.some(t => t.model === m && t.state === 'ok' && t.enabled));
@@ -3686,7 +3719,7 @@ async function renderSystem(){
   if (sysTab === 'audit') body = await sysAudit();
   else if (sysTab === 'referral') body = await sysReferral();
   else if (sysTab === 'backup') body = sysBackup();
-  else if (sysTab === 'settings') body = sysSettings(s, await apiGet('/portal/status').catch(() => null));
+  else if (sysTab === 'settings') body = sysSettings(s, await apiGet('/portal/status').catch(macDinh(null)));
   else if (sysTab === 'theme') body = await sysTheme();
   else if (sysTab === 'paths') body = await sysPaths();
   else body = await sysPortal(s);
