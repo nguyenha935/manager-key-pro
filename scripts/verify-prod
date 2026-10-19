@@ -29,8 +29,13 @@ check() {
 	fi
 }
 
+# Số đo gom lại và in thành mục riêng ở cuối. Bất biến và số đo nằm xen nhau
+# theo chủ đề trong kịch bản, nên bản trước in tiêu đề số đo một lần ở giữa và
+# mọi bất biến viết sau chỗ ấy rơi xuống dưới nó: 14 dòng ok/LỖI nằm lẫn trong
+# mục "không phải bất biến".
+so_do=()
 info() {
-	printf '  .     %-56s %s\n' "$1" "$(q "$2")"
+	so_do+=("$(printf '  .     %-56s %s' "$1" "$(q "$2")")")
 }
 
 # cot_co hỏi tệp dữ liệu đã có một cột chưa.
@@ -203,9 +208,6 @@ if cot_co settlements billed_tokens; then
 		    GROUP BY s.request_id
 		   HAVING SUM(s.uncovered_micro) = 0 AND da_tru <> 0 AND da_tru <> da_tinh);"
 fi
-
-echo
-echo "số đo để theo dõi, không phải bất biến:"
 
 info "tổng request" \
 	"SELECT COUNT(*) FROM requests WHERE started_at >= $SINCE;"
@@ -833,6 +835,10 @@ info "tiền đã thu (micro)" \
 	   FROM settlements WHERE settled_at >= $SINCE;"
 info "tiền không thu được (micro)" \
 	"SELECT COALESCE(SUM(uncovered_micro), 0) FROM settlements WHERE settled_at >= $SINCE;"
+
+echo
+echo "số đo để theo dõi, không phải bất biến:"
+printf '%s\n' "${so_do[@]}"
 
 echo
 if [ "$fail" -ne 0 ]; then
