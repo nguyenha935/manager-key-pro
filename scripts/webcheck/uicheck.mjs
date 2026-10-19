@@ -154,6 +154,24 @@ const bangPhien = (pg, chon) => pg.evaluate(chon => {
 }, chon);
 const phienGon = x => !!x && x.hang > 0 && x.ipDai && x.tran <= 0 && x.vuot === 0 && x.tho === 0;
 
+/* TRANG LOG VẼ SAU BA LƯỢT GỌI API (logs, logs/config, cpa/auths), và trong
+ * lúc chờ navigate() để khung xương thay cho cả trang. Chờ một khoảng cố định
+ * thì khi máy bận phép kiểm đọc trúng khung xương: lượt 2026-10-19 báo "cột Vào
+ * có mặt" SAI sau 1,5 giây chờ, và giữ cpa/auths lại 4 giây tái hiện đúng dòng
+ * đó. Nên chờ chính bảng của trang Log; trả về rỗng khi bảng đã vẽ, còn quá hạn
+ * thì trả về điều trang đang hiện để dòng SAI tự nói lý do. */
+const choBangLog = async (pg, ms = 15000) => {
+  await pg.waitForFunction(() => document.querySelector('#log-rows table thead th')
+    || document.querySelector('#page-content > .note.bad'), null, { timeout: ms }).catch(() => {});
+  return pg.evaluate(ms => {
+    if (document.querySelector('#log-rows table thead th')) return '';
+    const hong = document.querySelector('#page-content > .note.bad');
+    if (hong) return 'trang báo lỗi: ' + hong.innerText.trim().slice(0, 160);
+    return document.querySelector('#page-content .skel')
+      ? 'sau ' + ms / 1000 + ' giây trang vẫn là khung xương' : 'trang không có bảng log';
+  }, ms);
+};
+
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
@@ -433,10 +451,10 @@ await page.evaluate(() => sysTabPick('portal'));
 
 // ---------------------------------------------- trang log quản trị
 await page.evaluate(() => navigate('logs'));
-await page.waitForTimeout(3000);
+const veBangDau = await choBangLog(page);
 await page.screenshot({ path: `${OUT}/01-log-quan-tri.png`, fullPage: false });
 
-const cotLog = await page.$$eval('table th', ths => ths.map(t => t.innerText.trim()));
+const cotLog = await page.$$eval('#log-rows table th', ths => ths.map(t => t.innerText.trim()));
 console.log('cột bảng log:', JSON.stringify(cotLog));
 
 /* HAI PHÉP KIỂM VỀ ĐỆM PHẢI TÌM ĐÚNG MỘT LƯỢT CÓ ĐỆM.
@@ -446,10 +464,10 @@ console.log('cột bảng log:', JSON.stringify(cotLog));
  * ngay lần chạy sau khi có dữ liệu mới, trong khi màn hình không đổi gì. Một
  * phép kiểm nói dối theo cả hai chiều thì nó không canh được gì. */
 const oTong = await page.evaluate(() => {
-  const ths = [...document.querySelectorAll('table th')];
+  const ths = [...document.querySelectorAll('#log-rows table th')];
   const i = ths.findIndex(t => /tổng token/i.test(t.innerText));
   if (i < 0) return null;
-  const rows = [...document.querySelectorAll('table tbody tr')];
+  const rows = [...document.querySelectorAll('#log-rows table tbody tr')];
   /* HÀNG PHẢI CÓ TÁCH KHOẢN, rồi mới xét tới có đệm hay không.
    *
    * Bản trước lùi về rows[0] khi không thấy hàng có đệm, và hàng mới nhất trên
@@ -473,7 +491,7 @@ const oTong = await page.evaluate(() => {
                 soHangTach: rows.filter(coTach).length,
                 soHang: rows.length } : null;
 });
-ok('cột Tổng Token có mặt', oTong !== null);
+ok('cột Tổng Token có mặt', oTong !== null, oTong ? '' : veBangDau || 'tiêu đề ' + JSON.stringify(cotLog));
 if (oTong) {
   console.log('    nội dung:', JSON.stringify(oTong.text));
   ok('cột Tổng Token bố cục hai hàng', oTong.soDong >= 2, `(${oTong.soDong} hàng)`);
@@ -740,27 +758,27 @@ const cotCu = await page.evaluate(() => {
   return cu;
 });
 await page.evaluate(() => openLogs({}));
-await page.waitForTimeout(2500);
+const veMaThat = await choBangLog(page);
 const maThat = await page.evaluate(async () => {
   const r = await apiGet('/logs?limit=50');
-  const ths = [...document.querySelectorAll('table thead th')];
+  const ths = [...document.querySelectorAll('#log-rows table thead th')];
   const i = ths.findIndex(t => /^request id$/i.test(t.innerText.trim()));
-  const o = [...document.querySelectorAll('table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
+  const o = [...document.querySelectorAll('#log-rows table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
   return { ids: (r.logs || []).map(l => l.request_id), cot: i, o };
 });
 await page.evaluate(cu => store.set('cols.log', cu), cotCu);
 const maLech = maThat.o.map((c, k) => [maMuon(maThat.ids[k] || ''), c]).filter(([m, c]) => m !== c);
 ok('bảng log thật: cột Request ID của từng hàng là 8 ký tự cuối của mã trong API',
    maThat.cot >= 0 && maThat.o.length > 0 && maThat.o.length <= maThat.ids.length && maLech.length === 0,
-   JSON.stringify(maLech.slice(0, 3)) + ' · ' + maThat.o.length + '/' + maThat.ids.length + ' hàng');
+   veMaThat || JSON.stringify(maLech.slice(0, 3)) + ' · ' + maThat.o.length + '/' + maThat.ids.length + ' hàng');
 
 await page.evaluate(() => openLogs({kind: 'count'}));
-await page.waitForTimeout(2500);
+const veDemThat = await choBangLog(page);
 const demThat = await page.evaluate(async () => {
   const r = await apiGet('/logs?kind=count&limit=50');
-  const ths = [...document.querySelectorAll('table th')];
+  const ths = [...document.querySelectorAll('#log-rows table thead th')];
   const i = ths.findIndex(t => /^kết quả$/i.test(t.innerText.trim()));
-  const o = [...document.querySelectorAll('table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
+  const o = [...document.querySelectorAll('#log-rows table tbody tr')].map(tr => tr.children[i] ? tr.children[i].innerText.trim() : null);
   return { api: (r.logs || []).map(l => ({finalized_at: l.finalized_at, outcome: l.outcome,
              error_code: l.error_code, http_status: l.http_status, count_tokens: l.count_tokens})),
            cot: i, o };
@@ -774,11 +792,11 @@ if (demThat.api.length === 0) {
 } else {
   ok('bảng log thật: ô Kết quả của từng lượt đếm khớp API của nó',
      demThat.cot >= 0 && demThat.o.length === demThat.api.length && demLech.length === 0,
-     JSON.stringify(demLech.slice(0, 3)) + ' · ' + demThat.o.length + '/' + demThat.api.length + ' hàng');
+     veDemThat || JSON.stringify(demLech.slice(0, 3)) + ' · ' + demThat.o.length + '/' + demThat.api.length + ' hàng');
 }
 await page.screenshot({ path: `${OUT}/01b-log-luot-dem.png`, fullPage: false });
 await page.evaluate(() => openLogs({}));
-await page.waitForTimeout(1500);
+const veBangVao = await choBangLog(page);
 
 /* PHÉP RÚT GỌN, hỏi thẳng hàm, CẢ HAI đường.
  *
@@ -831,17 +849,18 @@ ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
  * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và khi sửa cột kia em
  * không đi tìm chỗ nào khác cũng vẽ phần đệm. */
 const oVao = await page.evaluate(() => {
-  const ths = [...document.querySelectorAll('table th')];
+  const ths = [...document.querySelectorAll('#log-rows table thead th')];
   const i = ths.findIndex(t => t.innerText.trim().toLowerCase() === 'vào');
-  if (i < 0) return null;
-  const tr = [...document.querySelectorAll('table tbody tr')]
+  if (i < 0) return { thieu: ths.map(t => t.innerText.trim()), boCot: colsFor('log') };
+  const tr = [...document.querySelectorAll('#log-rows table tbody tr')]
     .find(r => (r.children[i] || {}).innerText && /↻|đệm/.test(r.children[i].innerText));
   if (!tr) return { boQua: 'không hàng nào trong trang có đệm' };
   return { chu: tr.children[i].innerText.replace(/\n/g, ' ') };
 });
-if (!oVao) ok('cột Vào có mặt', false);
-else if (oVao.boQua) console.log('    bỏ qua chốt cột Vào:', oVao.boQua);
-else {
+ok('cột Vào có mặt', !oVao.thieu, oVao.thieu
+  ? veBangVao || 'tiêu đề ' + JSON.stringify(oVao.thieu) + ' · bộ cột ' + JSON.stringify(oVao.boCot) : '');
+if (oVao.boQua) console.log('    bỏ qua chốt cột Vào:', oVao.boQua);
+else if (oVao.chu) {
   console.log('    ô cột Vào:', JSON.stringify(oVao.chu));
   ok('cột Vào viết phần đệm bằng dấu ↻', oVao.chu.includes('↻'), JSON.stringify(oVao.chu));
   ok('cột Vào KHÔNG còn dịch phần đệm ra chữ', !/đệm/.test(oVao.chu), JSON.stringify(oVao.chu));
@@ -1053,14 +1072,14 @@ if (motNguon.thanhCong) ok('modal request ghép theo mã gốc: nhãn host nói 
    /mã request gốc/.test(motNguon.thanhCong.nhanHost), motNguon.thanhCong.nhanHost);
 for (const k of ['chuoi', 'tenGuiDi']) if (motNguon[k]) ok(`modal ca ${k}: ô Model vẽ chuỗi có icon chuyển tiếp`, motNguon[k].modelChuoi);
 /* Cột Model của bảng log: cùng hàm vẽ chuỗi, không còn chữ ghép. */
-const cotModelLog = await page.evaluate(async () => {
-  navigate('logs');
-  await new Promise(f => setTimeout(f, 2500));
-  const o = [...document.querySelectorAll('table .mchain')];
-  return {so: o.length, chuCu: [...document.querySelectorAll('table td')].some(td => /Gửi nhà cung cấp|^Yêu cầu /m.test(td.innerText))};
+await page.evaluate(() => navigate('logs'));
+const veModelLog = await choBangLog(page);
+const cotModelLog = await page.evaluate(() => {
+  const o = [...document.querySelectorAll('#log-rows table .mchain')];
+  return {so: o.length, chuCu: [...document.querySelectorAll('#log-rows table td')].some(td => /Gửi nhà cung cấp|^Yêu cầu /m.test(td.innerText))};
 });
-ok('bảng log vẽ cột Model bằng chuỗi model', cotModelLog.so > 0, JSON.stringify(cotModelLog));
-ok('bảng log không còn chữ Yêu cầu và Gửi nhà cung cấp', !cotModelLog.chuCu, JSON.stringify(cotModelLog));
+ok('bảng log vẽ cột Model bằng chuỗi model', cotModelLog.so > 0, veModelLog || JSON.stringify(cotModelLog));
+ok('bảng log không còn chữ Yêu cầu và Gửi nhà cung cấp', !veModelLog && !cotModelLog.chuCu, veModelLog || JSON.stringify(cotModelLog));
 
 // ---------------------------------------------- bảng giá
 await page.evaluate(() => navigate('pricing'));
