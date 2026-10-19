@@ -211,7 +211,8 @@ func keyPackageOptions(a *App, c *Ctx) (any, error) {
 // PackageID và KeyID là con trỏ vì lược đồ để đơn sống tiếp khi gói hay key
 // bị xoá (ON DELETE SET NULL): đơn là bằng chứng đã thu tiền. Bản trước đọc
 // package_id vào chuỗi, nên xoá một gói còn đơn làm cả danh sách đơn hàng báo
-// lỗi "converting NULL to string" (2026-10-19).
+// lỗi "converting NULL to string" (2026-10-19). PackageName là tên chụp lúc
+// mua (orders.package_name), không phải tên hiện tại của gói.
 type orderRow struct {
 	ID          string  `json:"id"`
 	UserID      string  `json:"user_id"`
@@ -247,7 +248,8 @@ func ordersList(a *App, c *Ctx) (any, error) {
 
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT o.id, o.user_id, COALESCE(u.username, ''), o.package_id,
-			COALESCE(p.name, ''), o.key_id, o.kind, o.price_credit, o.status, o.created_at
+			CASE WHEN o.package_name <> '' THEN o.package_name ELSE COALESCE(p.name, '') END,
+			o.key_id, o.kind, o.price_credit, o.status, o.created_at
 		  FROM orders o
 		  LEFT JOIN users u ON u.id = o.user_id
 		  LEFT JOIN packages p ON p.id = o.package_id`+where+`

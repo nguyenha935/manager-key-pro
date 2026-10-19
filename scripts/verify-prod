@@ -799,6 +799,13 @@ if bang_co embed_protocols; then
 		                     WHERE p.credential_id = t.credential_id AND p.model = t.model);"
 fi
 
+# Đơn còn trỏ về một gói thì phải mang tên gói chụp lúc mua: bậc 18 điền lại
+# cho đơn cũ, và đường mua ghi nó trong cùng giao dịch với đơn.
+if cot_co orders package_name; then
+	check "đơn hàng còn trỏ về gói mà thiếu tên gói" \
+		"SELECT COUNT(*) FROM orders WHERE package_id IS NOT NULL AND package_name = '';"
+fi
+
 info "model bị chặn vì chưa có giá" \
 	"SELECT COUNT(*) FROM unpriced_models;"
 info "credential không nguồn nào còn thấy" \
