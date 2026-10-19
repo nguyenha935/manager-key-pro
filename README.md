@@ -54,7 +54,7 @@ Ba lỗi tràn ngang trên điện thoại đã lọt qua `webcheck` và chỉ b
 scripts/deploy-plugin            # dựng từ cây hiện tại rồi đổi tên vào chỗ
 scripts/deploy-plugin --ref TAG  # dựng từ một mốc cụ thể
 scripts/rollback-plugin --prev   # lùi một bước
-scripts/verify-prod              # hỏi mười một bất biến trên tệp dữ liệu thật
+scripts/verify-prod              # hỏi các bất biến trên tệp dữ liệu thật, rồi in số đo
 ```
 
 Không bao giờ chép đè thư viện đang chạy. Đã đo năm lần máy chủ chết vì đúng
