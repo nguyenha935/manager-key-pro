@@ -2303,7 +2303,7 @@ function umKeys(keys){
 const orderKindPill = k => k === 'new_key' ? pill('key mới') : pill('gia hạn', 'info');
 const orderStatusPill = s => s === 'paid' ? pill('đã trả', 'ok', true) : s === 'refunded' ? pill('đã hoàn', 'warn', true) : pill(s||'?', 'bad', true);
 function umOrders(orders){
-  const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(o.package_id ? esc(o.package_name||o.package_id) : '<span class="muted">Gói đã xoá</span>'), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
+  const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào');
 }
 function umSessions(u, list){
@@ -2377,7 +2377,7 @@ async function renderPackages(){
   ]);
   const pkgRows = đangBán.map(dòngGói);
   const nghỉRows = nghỉBán.map(dòngNghỉ);
-  const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers(\''+esc(o.username||'')+'\')">'+esc(o.username||o.user_id||'')+'</a>'), td(o.package_id ? esc(o.package_name||o.package_id) : '<span class="muted">Gói đã xoá</span>'), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
+  const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers(\''+esc(o.username||'')+'\')">'+esc(o.username||o.user_id||'')+'</a>'), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   const body = pkgTab === 'don'
     ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào')
     : sectionHead('Gói trong catalog', fmtInt(đangBán.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true)

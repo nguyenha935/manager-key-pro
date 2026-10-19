@@ -506,7 +506,9 @@ func (s *Server) meOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, errQuery := s.db.SQL().Query(`
-		SELECT o.id, o.package_id, COALESCE(p.name, ''), COALESCE(o.key_id, ''),
+		SELECT o.id, o.package_id,
+		       CASE WHEN o.package_name <> '' THEN o.package_name ELSE COALESCE(p.name, '') END,
+		       COALESCE(o.key_id, ''),
 		       o.kind, o.price_credit, o.status, o.created_at
 		  FROM orders o
 		  LEFT JOIN packages p ON p.id = o.package_id
@@ -520,7 +522,8 @@ func (s *Server) meOrders(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = rows.Close() }()
 
 	// PackageID là con trỏ: gói bị xoá thì đơn vẫn còn, chỉ mất liên kết (ON
-	// DELETE SET NULL), và trang hiện "Gói đã xoá" cho ô ấy.
+	// DELETE SET NULL). PackageName là tên chụp lúc mua, nên nó còn đó cả khi
+	// gói đã đổi tên hay đã bị xoá.
 	type row struct {
 		ID          string  `json:"id"`
 		PackageID   *string `json:"package_id"`
@@ -787,10 +790,12 @@ func (s *Server) chargeOrder(userID, orderID string, pkg plans.Package, kind, ke
 		if keyID != "" {
 			keyColumn = keyID
 		}
+		// Tên gói chụp NGAY lúc mua: gói có thể đổi tên hay bị xoá về sau, và
+		// đơn phải còn nói được khách đã mua gói nào.
 		if _, errExec := tx.Exec(`
-			INSERT INTO orders (id, user_id, package_id, key_id, kind, price_credit, status, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'paid', ?)`,
-			orderID, userID, pkg.ID, keyColumn, kind, pkg.PriceCredit, store.Now()); errExec != nil {
+			INSERT INTO orders (id, user_id, package_id, package_name, key_id, kind, price_credit, status, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
+			orderID, userID, pkg.ID, pkg.Name, keyColumn, kind, pkg.PriceCredit, store.Now()); errExec != nil {
 			return fmt.Errorf("ghi đơn hàng: %w", errExec)
 		}
 		return nil

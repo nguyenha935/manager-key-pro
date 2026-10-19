@@ -121,6 +121,9 @@ node scripts/webcheck/secret_fault.js
 say "tên thiết bị của bảng phiên đăng nhập"
 node scripts/webcheck/thiet_bi.js
 
+say "ô Gói của đơn hàng"
+node scripts/webcheck/don_hang_goi.js
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

@@ -679,6 +679,16 @@
     return s.length > 8 ? '…' + s.slice(-8) : s;
   }
 
+  // oGoiCuaDon vẽ ô Gói của một đơn hàng. Tên là tên CHỤP LÚC MUA, nên gói có
+  // đổi tên hay bị xoá thì ô vẫn nói khách đã mua gói nào; gói đã xoá (đơn mất
+  // liên kết) thì ghi kèm "đã xoá". Đơn ghi trước khi có tên chụp mà gói đã
+  // xoá thì không còn tên nào để hiện.
+  function oGoiCuaDon(o) {
+    var ten = (o && o.package_name) || '';
+    if (o && o.package_id) return esc(ten || o.package_id);
+    return ten ? esc(ten) + ' <span class="muted">· đã xoá</span>' : '<span class="muted">Gói đã xoá</span>';
+  }
+
   // ----- Bảng phiên đăng nhập ---------------------------------------------
   //
   // Dùng chung cho bảng phiên ở trang Tài khoản và tab Phiên của trang quản lý.
@@ -762,6 +772,7 @@
     oVaoToken: oVaoToken,
     oTongToken: oTongToken,
     oKetQuaDem: oKetQuaDem,
-    maRequestNgan: maRequestNgan
+    maRequestNgan: maRequestNgan,
+    oGoiCuaDon: oGoiCuaDon
   };
 })(window);

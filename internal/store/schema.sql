@@ -337,6 +337,10 @@ CREATE TABLE IF NOT EXISTS orders (
     -- kết: đơn là bằng chứng đã thu tiền, không phải thứ chặn một thao tác.
     package_id   TEXT REFERENCES packages(id) ON DELETE SET NULL,
     key_id       TEXT REFERENCES keys(id) ON DELETE SET NULL,
+    -- Tên gói CHỤP LÚC MUA. package_id mất khi gói bị xoá, và tên hiện tại của
+    -- gói có thể đã đổi, nên chỉ cột này nói khách đã mua gói nào. Đơn ghi
+    -- trước bậc 18 mà gói đã xoá thì không còn nguồn nào cho tên: rỗng.
+    package_name TEXT NOT NULL DEFAULT '',
     kind         TEXT NOT NULL,
     price_credit INTEGER NOT NULL,
     status       TEXT NOT NULL,

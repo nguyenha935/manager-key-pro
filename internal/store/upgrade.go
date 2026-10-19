@@ -1003,3 +1003,57 @@ func upgradeV16ToV17(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV17ToV18 thêm cột package_name vào bảng đơn hàng: tên gói chụp lúc
+// mua.
+//
+// VÌ SAO: orders.package_id là ON DELETE SET NULL, vì đơn là bằng chứng đã thu
+// tiền và phải sống tiếp khi gói bị xoá. Nhưng tên gói chỉ nằm trên hàng
+// packages, nên xoá gói là đơn mất luôn việc khách đã mua gói nào: ngày
+// 2026-10-19 trang đơn hàng chỉ còn ghi được "Gói đã xoá".
+//
+// Điền lại: đơn còn trỏ về một gói lấy tên HIỆN TẠI của gói ấy, nguồn gần nhất
+// còn lại. Đơn đã mất liên kết thì không còn nguồn nào (sổ kiểm toán ghi lượt
+// mua mà không ghi gói), nên để rỗng.
+func upgradeV17ToV18(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 2)
+
+	cóBảng, errTable := tableExists(ctx, db, "orders")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v17 lên v18: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "orders", "package_name")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v17 lên v18: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, `ALTER TABLE orders ADD COLUMN package_name TEXT NOT NULL DEFAULT ''`)
+		}
+		steps = append(steps, `
+			UPDATE orders
+			   SET package_name = (SELECT p.name FROM packages p WHERE p.id = orders.package_id)
+			 WHERE package_name = '' AND package_id IS NOT NULL
+			   AND EXISTS (SELECT 1 FROM packages p WHERE p.id = orders.package_id)`)
+	}
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v17 lên v18: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v17 lên v18 (%s): %w", step, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 18 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v17 lên v18 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v17 lên v18: %w", err)
+	}
+	return nil
+}

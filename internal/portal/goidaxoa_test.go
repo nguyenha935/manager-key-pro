@@ -12,7 +12,8 @@ import (
 // TestDonHangVanHienSauKhiXoaKeyVaGoi đi đúng chuỗi trên bản thật ngày
 // 2026-10-19: mua gói, xoá key (grant của nó mất theo), rồi xoá gói. Gói không
 // còn grant nào nên hàng packages mất ngay và đơn còn lại không trỏ về gói hay
-// key nào. Trang Đơn hàng của người mua phải vẫn hiện đơn ấy.
+// key nào. Trang Đơn hàng của người mua phải vẫn hiện đơn ấy, kèm tên gói chụp
+// lúc mua: gói đổi tên trước khi bị xoá cũng không làm đơn đổi theo.
 func TestDonHangVanHienSauKhiXoaKeyVaGoi(t *testing.T) {
 	h := newHarness(t)
 	h.set(settingRegistrationOpen, "1")
@@ -29,6 +30,14 @@ func TestDonHangVanHienSauKhiXoaKeyVaGoi(t *testing.T) {
 	}
 	key, _ := body["key"].(map[string]any)
 	keyID, _ := key["id"].(string)
+	var chụp string
+	if err := h.db.SQL().QueryRow(`SELECT package_name FROM orders WHERE user_id = ?`, userID).Scan(&chụp); err != nil || chụp != "goi se xoa" {
+		t.Fatalf("đơn vừa mua mang tên gói %q (%v), muốn tên lúc mua", chụp, err)
+	}
+	pkg.Name = "goi da doi ten"
+	if err := plans.UpdateListing(h.db, pkg.ID, pkg); err != nil {
+		t.Fatalf("đổi tên gói: %v", err)
+	}
 	if err := keys.Delete(h.db, keyID); err != nil {
 		t.Fatalf("xoá key: %v", err)
 	}
@@ -49,7 +58,7 @@ func TestDonHangVanHienSauKhiXoaKeyVaGoi(t *testing.T) {
 		t.Fatalf("có %d đơn hàng, muốn 1: %v", len(list), orders)
 	}
 	o, _ := list[0].(map[string]any)
-	if o["package_id"] != nil || o["package_name"] != "" || o["key_id"] != "" || o["status"] != "paid" {
+	if o["package_id"] != nil || o["package_name"] != "goi se xoa" || o["key_id"] != "" || o["status"] != "paid" {
 		t.Errorf("đơn sau khi xoá key và gói: %v", o)
 	}
 }
