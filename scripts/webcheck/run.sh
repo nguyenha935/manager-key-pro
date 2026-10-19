@@ -124,6 +124,9 @@ node scripts/webcheck/thiet_bi.js
 say "ô Gói của đơn hàng"
 node scripts/webcheck/don_hang_goi.js
 
+say "hàm vẽ trang không nuốt lượt điều hướng cũ"
+node scripts/webcheck/luot_dieu_huong.js
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

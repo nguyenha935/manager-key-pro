@@ -171,6 +171,20 @@ const choBangLog = async (pg, ms = 15000) => {
       ? 'sau ' + ms / 1000 + ' giây trang vẫn là khung xương' : 'trang không có bảng log';
   }, ms);
 };
+/* Lượt cũ mà lỗi có thể phủ chữ lỗi lên trang mới chỉ một thoáng, rồi lượt mới
+ * vẽ đè: đọc trang lúc cuối thì không thấy. Đo 2026-10-19 ở cổng người dùng:
+ * bỏ phép so trong nhánh lỗi của route() mà cảnh trang chủ → Mua gói vẫn xanh.
+ * Nên canh suốt cảnh và trả về chữ lỗi đầu tiên hiện ra. */
+const canhLoi = (pg, chon) => pg.evaluate(chon => {
+  if (window.__canhLoi) window.__canhLoi.disconnect();
+  window.__loiThoang = '';
+  window.__canhLoi = new MutationObserver(() => {
+    const n = document.querySelector(chon);
+    if (n && !window.__loiThoang) window.__loiThoang = n.innerText.trim().slice(0, 160);
+  });
+  window.__canhLoi.observe(document.body, { childList: true, subtree: true });
+}, chon);
+const docLoi = pg => pg.evaluate(() => { window.__canhLoi.disconnect(); return window.__loiThoang; });
 
 const b = await chromium.launch();
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
@@ -184,6 +198,10 @@ await page.goto(ADMIN);
 await page.evaluate(() => sessionStorage.setItem('mkp_key', 'mkpdev'));
 await page.goto(ADMIN, { waitUntil: 'networkidle' });
 await page.waitForTimeout(3000);
+/* Đếm lượt /health của trang này từ lúc nạp xong, để chốt cuối phần quản trị
+ * hỏi nhịp 30 giây của ô tình trạng còn sống không. */
+const nhipSucKhoe = { tu: Date.now(), so: 0 };
+page.on('request', r => { if (r.url().endsWith('/manager-key-pro/health')) nhipSucKhoe.so++; });
 
 // ---------------------------------------------- đường dẫn config.yaml của CPA
 //
@@ -866,6 +884,44 @@ else if (oVao.chu) {
   ok('cột Vào KHÔNG còn dịch phần đệm ra chữ', !/đệm/.test(oVao.chu), JSON.stringify(oVao.chu));
 }
 
+/* LƯỢT CŨ CỦA TRANG LOG KHÔNG ĐÈ BỘ LỌC MỚI. Giữ lượt /logs không lọc 3 giây,
+ * mở trang Log rồi chuyển ngay sang Đếm token. Bản trước chỉ so tên trang nên
+ * lượt chậm về sau đè bảng (đo 2026-10-19: bảng Đếm token hiện 50 hàng chat), và
+ * lượt chậm mà lỗi thì phủ "Không tải được trang" lên bảng đang đúng. */
+const giuLogChat = u => u.pathname.endsWith('/manager-key-pro/logs') && !u.searchParams.get('kind');
+const luotLogCu = async traLoi => {
+  await page.route(giuLogChat, async r => {
+    await new Promise(f => setTimeout(f, 3000));
+    await (traLoi ? r.fulfill(traLoi) : r.continue()).catch(() => {});
+  });
+  const conTruoc = conLoi.length;
+  await canhLoi(page, '#page-content > .note.bad');
+  await page.evaluate(() => { openLogs({}); openLogs({kind: 'count'}); });
+  const ve = await choBangLog(page);
+  await page.waitForTimeout(4000);
+  // Trả lời 500 là CỐ Ý và trình duyệt ghi nó vào console: bỏ đúng những dòng
+  // ấy, để phép "không có lỗi console" ở cuối vẫn bắt mọi lỗi khác.
+  if (traLoi) for (let i = conLoi.length - 1; i >= conTruoc; i--) if (/status of 500/.test(conLoi[i])) conLoi.splice(i, 1);
+  const kq = await page.evaluate(() => {
+    const ths = [...document.querySelectorAll('#log-rows table thead th')];
+    const i = ths.findIndex(t => /^kết quả$/i.test(t.innerText.trim()));
+    const o = [...document.querySelectorAll('#log-rows table tbody tr')].filter(tr => !tr.querySelector('td.empty'))
+      .map(tr => ((tr.children[i] || {}).innerText || '').trim());
+    return { boLoc: logState.kind, cot: i, hang: o.length,
+      khongPhaiDem: o.filter(t => !/^(Đếm token|Đang đếm)/.test(t)).slice(0, 3) };
+  });
+  await page.unroute(giuLogChat);
+  return { ve, ...kq, loi: await docLoi(page) };
+};
+const logCu = await luotLogCu(null);
+ok('lượt cũ của trang Log không đè bảng của bộ lọc mới',
+   !logCu.ve && logCu.boLoc === 'count' && logCu.cot >= 0 && !logCu.loi && logCu.khongPhaiDem.length === 0, JSON.stringify(logCu));
+const logCuLoi = await luotLogCu({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'lượt cũ hỏng' }) });
+ok('lượt cũ hỏng không phủ thông báo lỗi lên bảng của bộ lọc mới',
+   !logCuLoi.ve && logCuLoi.cot >= 0 && !logCuLoi.loi && logCuLoi.khongPhaiDem.length === 0, JSON.stringify(logCuLoi));
+await page.evaluate(() => openLogs({}));
+await choBangLog(page);
+
 // ---------------------------------------------- modal chi tiết log
 /* Mở chi tiết của một lượt ĐÃ CHỐT: lượt đang chạy chưa có số nào để đối chiếu,
  * nên bảng ba nguồn của nó không nói được gì và hai câu mới không có căn cứ. */
@@ -1419,6 +1475,30 @@ if (!keyDeThu) {
        guiBaoNhieu >= truoc.trongState,
        'state ' + truoc.trongState + ', gửi ' + guiBaoNhieu);
   }
+}
+
+/* ---------------------------------------------- lượt cũ của trang key
+ *
+ * Giữ /keys/state của key A lại 3 giây, mở A rồi mở ngay B: lượt của A về sau
+ * cùng. Bản trước để nó ghi _keyState = A trong khi trang hiện B, và các nút Lưu
+ * của trang key gửi keyInputFrom(_keyState, ...): ghi vào A thứ người vận hành
+ * gõ cho B. */
+const haiKey = await page.evaluate(async () => ((await apiGet('/keys?limit=2')).keys || []).map(k => k.id));
+if (haiKey.length < 2) {
+  console.log('    bỏ qua chốt lượt cũ của trang key: bản sao có dưới hai key');
+} else {
+  const [kA, kB] = haiKey;
+  const giuA = u => u.pathname.endsWith('/keys/state') && u.searchParams.get('id') === kA;
+  await page.route(giuA, async r => { await new Promise(f => setTimeout(f, 3000)); await r.continue().catch(() => {}); });
+  await canhLoi(page, '#page-content > .note.bad');
+  await page.evaluate(([a, b]) => { keyTab = 'tongquan'; navigate('key', a); navigate('key', b); }, [kA, kB]);
+  await page.waitForFunction(id => _keyState && _keyState.id === id, kB, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(4000);
+  const sau = await page.evaluate(() => ({ state: _keyState && _keyState.id, ua: ua.keyId }));
+  sau.loi = await docLoi(page);
+  await page.unroute(giuA);
+  ok('lượt cũ của trang key không đè trạng thái mà nút Lưu gửi đi',
+     sau.state === kB && sau.ua === kB && !sau.loi, JSON.stringify({ ...sau, A: kA, B: kB }));
 }
 
 /* ---------------------------------------------- một thanh, không bày chữ
@@ -2203,6 +2283,16 @@ if (oBiMatDo.khong) {
     registration_require_invite: cũ.registration_require_invite ?? 'false',
     telegram_webhook_secret: cũ.telegram_webhook_secret ?? '',
     trusted_ip_header: cũ.trusted_ip_header ?? '' });
+}
+
+/* NHỊP CỦA Ô TÌNH TRẠNG CÒN SỐNG. renderApp đặt nhịp 30 giây rồi gọi navigate(),
+ * và bản trước navigate() dọn luôn nhịp ấy trước khi nó chạy lần nào: ô tình
+ * trạng đứng yên ở số đọc lúc mở trang. */
+{
+  const giay = (Date.now() - nhipSucKhoe.tu) / 1000;
+  const muon = Math.floor(giay / 30) - 1;
+  ok('ô tình trạng tự đọc lại /health mỗi 30 giây', giay >= 90 && nhipSucKhoe.so >= muon,
+     `${nhipSucKhoe.so} lượt trong ${Math.round(giay)} giây, cần ít nhất ${muon}`);
 }
 
 /* Ô TÌNH TRẠNG KHI KHOÁ MÃ HOÁ KHÔNG DÙNG ĐƯỢC.
@@ -3282,6 +3372,44 @@ if (!USER_THU || !PASS_THU) {
     await p3.waitForTimeout(1500);
   }
 
+
+  /* ===== LƯỢT CŨ KHÔNG ĐÈ TRANG MỚI =====
+   *
+   * Bản trước của route() không so gì: lượt về sau cùng thắng. Mỗi cảnh giữ một
+   * lời gọi của trang đầu 3 giây, mở trang đầu rồi chuyển ngay sang trang sau,
+   * cắm một mốc vào trang sau khi nó vẽ xong, rồi chờ lượt cũ về. Mốc còn tức
+   * lượt cũ không vẽ đè; nhịp live còn 0 tức nó không để lại nhịp của trang cũ. */
+  const luotCongCu = async (giu, dau, sau, thamSo) => {
+    await p3.evaluate(() => go('wallet'));
+    await p3.waitForFunction(() => location.hash === '#wallet' && !document.querySelector('#page .skel'), null, { timeout: 15000 });
+    await p3.route(giu, async r => { await new Promise(f => setTimeout(f, 3000)); await r.continue().catch(() => {}); });
+    await canhLoi(p3, '#page > .note.bad');
+    await p3.evaluate(dau, thamSo);
+    await p3.waitForFunction(() => !!document.querySelector('#page .skel'), null, { timeout: 5000 }).catch(() => {});
+    await p3.evaluate(sau, thamSo);
+    await p3.waitForFunction(() => !document.querySelector('#page .skel'), null, { timeout: 15000 }).catch(() => {});
+    await p3.evaluate(() => { const m = document.createElement('i'); m.id = 'moc-luot-moi'; document.getElementById('page').appendChild(m); });
+    await p3.waitForTimeout(4000);
+    const kq = await p3.evaluate(() => ({ hash: location.hash, conMoc: !!document.getElementById('moc-luot-moi'),
+      nhipLive: _liveTimers.length, khoa: currentKey, ip: _ipDraft.slice() }));
+    kq.loi = await docLoi(p3);
+    await p3.unroute(giu);
+    return kq;
+  };
+  const nhaCu = await luotCongCu(u => u.pathname.endsWith('/me/logs'), () => go('home'), () => go('shop'));
+  ok('cổng người dùng: lượt cũ của trang chủ không vẽ đè trang Mua gói',
+     nhaCu.hash === '#shop' && nhaCu.conMoc && nhaCu.nhipLive === 0 && !nhaCu.loi, JSON.stringify(nhaCu));
+  const haiKeyEm = await p3.evaluate(async () => ((await get('/me/keys')).keys || []).slice(0, 2).map(k => k.id));
+  if (haiKeyEm.length < 2) {
+    console.log('    bỏ qua chốt lượt cũ của trang key ở cổng: người dùng thử có dưới hai key');
+  } else {
+    const [kA, kB] = haiKeyEm;
+    const ipB = await p3.evaluate(async id => ((await get('/me/keys/detail?id=' + encodeURIComponent(id))).key || {}).ip_allowlist || [], kB);
+    const keyCu = await luotCongCu(u => u.pathname.endsWith('/me/keys/detail') && u.searchParams.get('id') === kA,
+      ([a]) => go('key', a), ([, b]) => go('key', b), [kA, kB]);
+    ok('cổng người dùng: lượt cũ của trang key không đè trang và danh sách IP đang sửa',
+       keyCu.conMoc && !keyCu.loi && keyCu.khoa === kB && JSON.stringify(keyCu.ip) === JSON.stringify(ipB), JSON.stringify({ ...keyCu, A: kA, B: kB, ipB }));
+  }
 
   /* ===== TRANG NGƯỜI DÙNG ĐÃ ĐĂNG NHẬP: ĐỦ THÔNG TIN KEY =====
    *
