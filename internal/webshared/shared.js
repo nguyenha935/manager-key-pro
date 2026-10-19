@@ -689,6 +689,19 @@
     return ten ? esc(ten) + ' <span class="muted">· đã xoá</span>' : '<span class="muted">Gói đã xoá</span>';
   }
 
+  // moiNhat dựng bộ đếm lượt cho MỘT chỗ vẽ. Bộ nạp chờ API rồi mới ghi ra màn
+  // hình, nên lượt cũ có thể về sau lượt mới và đè dữ liệu cũ lên: đổi khoảng
+  // thời gian, đổi tab, lật trang. Gọi bộ đếm là mở một lượt mới; gọi .theo()
+  // là đi theo lượt đang có mà không mở lượt mới - dành cho nhịp live, để một
+  // lượt nhịp không giành quyền của nút lật trang. Cả hai trả về hàm hỏi "lượt
+  // này còn là lượt mới nhất không", hỏi ngay trước khi ghi.
+  function moiNhat() {
+    var n = 0;
+    var mo = function () { var m = ++n; return function () { return m === n; }; };
+    mo.theo = function () { var m = n; return function () { return m === n; }; };
+    return mo;
+  }
+
   // ----- Bảng phiên đăng nhập ---------------------------------------------
   //
   // Dùng chung cho bảng phiên ở trang Tài khoản và tab Phiên của trang quản lý.
@@ -773,6 +786,7 @@
     oTongToken: oTongToken,
     oKetQuaDem: oKetQuaDem,
     maRequestNgan: maRequestNgan,
-    oGoiCuaDon: oGoiCuaDon
+    oGoiCuaDon: oGoiCuaDon,
+    moiNhat: moiNhat
   };
 })(window);

@@ -892,17 +892,21 @@ function uaQuery(){
   if (ua.keyId) p.set('key_id', ua.keyId);
   return '/usage/analytics?' + p.toString();
 }
+/* Đổi khoảng thời gian nhanh tay thì lượt cũ có thể về sau: nó vẽ biểu đồ cũ và
+ * kéo ua.range về lại. Chỉ lượt mới nhất được ghi. */
+const uaLuot = Shared.moiNhat();
 async function uaLoad(){
   const host = $('#ua-host');
   if (!host) return;
+  const conMoi = uaLuot();
   try {
     const a = await apiGet(uaQuery());
-    if (!$('#ua-host')) return;
+    if (!conMoi() || !$('#ua-host')) return;
     ua.range = a.range || ua.range;
     host.innerHTML = uaRender(a);
     const rr = $('#rr-host');
     if (rr && a.recent) rr.innerHTML = logTable(a.recent, 'dashboard', {empty: 'Chưa có request nào'});
-  } catch(e){ host.innerHTML = '<div class="note bad">Không đọc được số liệu: '+esc(e.message)+'</div>'; }
+  } catch(e){ if (conMoi()) host.innerHTML = '<div class="note bad">Không đọc được số liệu: '+esc(e.message)+'</div>'; }
 }
 /* Nhịp 3 giây chỉ chạm phần live, không vẽ lại biểu đồ. */
 async function uaTickLive(){
@@ -2278,18 +2282,23 @@ async function openUserManage(id, tab){
 }
 const UM_TABS = [['info','Thông tin'],['wallet','Ví & sổ cái'],['keys','Key'],['orders','Đơn'],['sessions','Phiên'],['xoa','Xoá']];
 function umPick(t){ umTab = t; umRender(); }
+/* Đổi tab nhanh tay thì tab cũ có thể về sau và vẽ đè lên tab đang chọn. Chỉ
+ * lượt mới nhất được ghi. */
+const umLuot = Shared.moiNhat();
 async function umRender(){
-  const u = umUser;
+  const u = umUser, conMoi = umLuot();
   $('#um-tabs').innerHTML = pageTabs(UM_TABS, umTab, id => 'umPick(\''+id+'\')');
   const body = $('#um-body');
   try {
-    if (umTab === 'info') body.innerHTML = umInfo(u);
-    else if (umTab === 'wallet'){ const r = await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit=200'); body.innerHTML = umWallet(u, r.entries||[]); }
-    else if (umTab === 'keys'){ const r = await apiGet('/users/keys?id='+encodeURIComponent(u.id)); body.innerHTML = umKeys(r.keys||[]); }
-    else if (umTab === 'orders'){ const r = await apiGet('/orders?user_id='+encodeURIComponent(u.id)); body.innerHTML = umOrders(r.orders||[]); }
-    else if (umTab === 'sessions'){ const r = await apiGet('/users/sessions?id='+encodeURIComponent(u.id)); body.innerHTML = umSessions(u, r.sessions||[]); }
-    else if (umTab === 'xoa'){ const r = await apiGet('/users/delete-preflight?id='+encodeURIComponent(u.id)); body.innerHTML = umDelete(u, r); }
-  } catch(e){ body.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
+    let html;
+    if (umTab === 'info') html = umInfo(u);
+    else if (umTab === 'wallet') html = umWallet(u, (await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit=200')).entries||[]);
+    else if (umTab === 'keys') html = umKeys((await apiGet('/users/keys?id='+encodeURIComponent(u.id))).keys||[]);
+    else if (umTab === 'orders') html = umOrders((await apiGet('/orders?user_id='+encodeURIComponent(u.id))).orders||[]);
+    else if (umTab === 'sessions') html = umSessions(u, (await apiGet('/users/sessions?id='+encodeURIComponent(u.id))).sessions||[]);
+    else if (umTab === 'xoa') html = umDelete(u, await apiGet('/users/delete-preflight?id='+encodeURIComponent(u.id)));
+    if (html !== undefined && conMoi()) body.innerHTML = html;
+  } catch(e){ if (conMoi()) body.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }
 function umInfo(u){
   const sys = u.username === 'system';
