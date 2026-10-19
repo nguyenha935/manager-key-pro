@@ -207,11 +207,16 @@ func keyPackageOptions(a *App, c *Ctx) (any, error) {
 
 // orderRow là một đơn hàng trên màn hình. Tên người mua và tên gói đi kèm để
 // màn hình không phải hỏi lại hai bảng khác cho từng dòng.
+//
+// PackageID và KeyID là con trỏ vì lược đồ để đơn sống tiếp khi gói hay key
+// bị xoá (ON DELETE SET NULL): đơn là bằng chứng đã thu tiền. Bản trước đọc
+// package_id vào chuỗi, nên xoá một gói còn đơn làm cả danh sách đơn hàng báo
+// lỗi "converting NULL to string" (2026-10-19).
 type orderRow struct {
 	ID          string  `json:"id"`
 	UserID      string  `json:"user_id"`
 	Username    string  `json:"username"`
-	PackageID   string  `json:"package_id"`
+	PackageID   *string `json:"package_id"`
 	PackageName string  `json:"package_name"`
 	KeyID       *string `json:"key_id"`
 	Kind        string  `json:"kind"`
