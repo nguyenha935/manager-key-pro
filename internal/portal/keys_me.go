@@ -519,15 +519,17 @@ func (s *Server) meOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = rows.Close() }()
 
+	// PackageID là con trỏ: gói bị xoá thì đơn vẫn còn, chỉ mất liên kết (ON
+	// DELETE SET NULL), và trang hiện "Gói đã xoá" cho ô ấy.
 	type row struct {
-		ID          string `json:"id"`
-		PackageID   string `json:"package_id"`
-		PackageName string `json:"package_name"`
-		KeyID       string `json:"key_id"`
-		Kind        string `json:"kind"`
-		PriceCredit int64  `json:"price_credit"`
-		Status      string `json:"status"`
-		CreatedAt   int64  `json:"created_at"`
+		ID          string  `json:"id"`
+		PackageID   *string `json:"package_id"`
+		PackageName string  `json:"package_name"`
+		KeyID       string  `json:"key_id"`
+		Kind        string  `json:"kind"`
+		PriceCredit int64   `json:"price_credit"`
+		Status      string  `json:"status"`
+		CreatedAt   int64   `json:"created_at"`
 	}
 	out := make([]row, 0, 32)
 	for rows.Next() {
