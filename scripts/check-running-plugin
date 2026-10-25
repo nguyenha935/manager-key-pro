@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Kiểm tiến trình CPA đang chạy ĐÚNG bản MKP vừa đặt vào chỗ.
+#
+# CPA từ 8.0.31 nạp plugin từ BẢN SHADOW theo nội dung,
+#   /tmp/cliproxy-pluginhost/pid-<pid>/cliproxy-plugin-<id>-<32 hex đầu sha256>.so
+# và không bao giờ dlclose. /proc/<pid>/maps vì thế không còn nhắc tới
+# manager-key-pro.so, nên phép đếm "(deleted)" mà deploy-plugin dùng trước đây
+# luôn ra 0 (đo 2026-10-25, sau khi nâng CPA lên 8.0.42). Phép kiểm đúng: tiến
+# trình ánh xạ bản shadow mang đúng 32 hex đầu mã băm của tệp đã deploy. CPA cũ
+# hơn ánh xạ thẳng tệp gốc: ánh xạ ấy không được mang chữ (deleted), và tệp ở chỗ
+# phải chính là tệp đã deploy.
+#
+# Dùng: scripts/check-running-plugin <sha256 của tệp đã deploy>
+# MAPS trỏ vào một tệp maps có sẵn thay cho tiến trình thật (phép kiểm webcheck).
+
+WANT=${1:?cần sha256 của tệp đã deploy}
+SERVICE=${SERVICE:-cliproxyapi.service}
+LIVE=${LIVE:-/root/cliproxyapi/plugins/linux/amd64/manager-key-pro.so}
+PLUGIN_ID=${PLUGIN_ID:-manager-key-pro}
+if [ -z "${MAPS:-}" ]; then
+	PID=$(systemctl --user show "$SERVICE" -p MainPID --value)
+	MAPS=/proc/$PID/maps
+fi
+[ -r "$MAPS" ] || { echo "   LỖI: không đọc được $MAPS" >&2; exit 1; }
+
+want=${WANT:0:32}
+shadow=$(grep -oE "/[^ ]*/cliproxy-plugin-$PLUGIN_ID-[0-9a-f]{32}\.so" "$MAPS" | sort -u || true)
+if [ -n "$shadow" ]; then
+	printf '%s\n' "$shadow" | sed 's/^/   bản shadow: /'
+	if printf '%s\n' "$shadow" | grep -q -- "-$want\.so$"; then
+		echo "   khớp mã băm tệp đã deploy ($want…)"
+		exit 0
+	fi
+	echo "   LỖI: không bản shadow nào mang mã băm tệp đã deploy ($want…)" >&2
+	exit 1
+fi
+
+# CPA cũ: maps có sáu cột, cột thứ sáu là đường dẫn; tệp đã bị thay thì có thêm
+# cột "(deleted)".
+if awk -v p="$LIVE" '$6 == p && $7 == "(deleted)" { found = 1 } END { exit !found }' "$MAPS"; then
+	echo "   LỖI: tiến trình vẫn giữ bản đã bị thay của $LIVE (deleted)" >&2
+	exit 1
+fi
+if awk -v p="$LIVE" '$6 == p && NF == 6 { found = 1 } END { exit !found }' "$MAPS"; then
+	have=$(sha256sum "$LIVE" | cut -c1-32)
+	if [ "$have" = "$want" ]; then
+		echo "   CPA ánh xạ thẳng $LIVE, tệp ở chỗ khớp mã băm đã deploy ($want…)"
+		exit 0
+	fi
+	echo "   LỖI: tệp ở chỗ ($have…) không phải tệp đã deploy ($want…)" >&2
+	exit 1
+fi
+echo "   LỖI: tiến trình không ánh xạ $PLUGIN_ID nào ($MAPS)" >&2
+exit 1
