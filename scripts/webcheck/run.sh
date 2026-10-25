@@ -130,6 +130,9 @@ node scripts/webcheck/moi_nhat.js
 say "hàm vẽ trang không nuốt lượt điều hướng cũ"
 node scripts/webcheck/luot_dieu_huong.js
 
+say "kiểm bản plugin đang chạy sau deploy"
+bash scripts/webcheck/running_plugin.sh
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

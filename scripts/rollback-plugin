@@ -70,7 +70,10 @@ if [ "$TARGET" = "--prev" ]; then
 	for i in $(seq 1 30); do
 		sleep 1
 		code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$PORTAL_HEALTH" || echo 000)
-		[ "$code" = "200" ] && { echo "== khoẻ sau ${i}s"; exit 0; }
+		if [ "$code" = "200" ]; then
+			echo "== khoẻ sau ${i}s, kiểm bản đang chạy"
+			SERVICE="$SERVICE" LIVE="$LIVE" exec "$ROOT/scripts/check-running-plugin" "$(sha256sum "$LIVE" | cut -d' ' -f1)"
+		fi
 	done
 	echo "== KHÔNG khoẻ sau 30s" >&2
 	exit 1

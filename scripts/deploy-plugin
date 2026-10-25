@@ -104,16 +104,13 @@ if [ "$ok" != "1" ]; then
 	exit 1
 fi
 
-say "kiểm tiến trình không giữ thư viện đã bị xoá"
-# grep -c IN ra "0" rồi vẫn thoát với mã 1 khi không khớp dòng nào, nên phải
-# nuốt mã thoát chứ đừng thêm một "0" thứ hai bằng `|| echo 0` — biến sẽ mang
-# hai dòng và phép so sánh bên dưới luôn sai.
-deleted=$(grep -c '\.so.*(deleted)' "/proc/$PID/maps" 2>/dev/null || true)
-deleted=${deleted:-0}
-echo "   pid $PID, số ánh xạ .so (deleted): $deleted"
-if [ "$deleted" != "0" ]; then
-	grep '\.so.*(deleted)' "/proc/$PID/maps" | awk '{print "   " $6, $7}' | sort -u >&2
-	echo "   CẢNH BÁO: vẫn còn thư viện bị xoá đang được ánh xạ" >&2
+say "kiểm tiến trình đang chạy đúng bản vừa deploy"
+# Lấy kịch bản kiểm từ ROOT chứ không từ BUILD_DIR: một mốc cũ dựng bằng --ref
+# có thể chưa có nó.
+echo "   pid $PID"
+if ! SERVICE="$SERVICE" LIVE="$LIVE" "$ROOT/scripts/check-running-plugin" "$NEW_SHA"; then
+	echo "   lùi lại bằng: scripts/rollback-plugin --prev" >&2
+	exit 1
 fi
 
 say "xác nhận bản đang chạy"
