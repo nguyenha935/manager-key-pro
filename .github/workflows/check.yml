@@ -40,9 +40,10 @@ jobs:
     runs-on: [self-hosted, mkp]
     # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
     # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
-    # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này trên tiny đo
-    # được 8 phút khi test còn chạy trên đĩa (xem bước go test), cộng tối đa 45
-    # phút của bước đợi máy rảnh ngay dưới.
+    # một job nằm chờ một runner không tồn tại. Phần kiểm thật, từ checkout tới
+    # webcheck, trên tiny đo được khoảng 20 giây (lượt 42217173426; khoảng 7
+    # phút khi test còn ghi đĩa, xem bước go test). Gần như cả trần là để chừa
+    # chỗ cho tối đa 45 phút của bước đợi máy rảnh ngay dưới.
     timeout-minutes: 70
     steps:
       # ĐỢI MÁY RẢNH rồi mới kiểm. Runner này dùng chung tiny-server với hai
@@ -148,6 +149,8 @@ jobs:
       # 12,6 giây trên máy của GitHub (lượt 40198959048) mà 382–411 giây trên
       # tiny (42176593840, 42176021683). Còn internal/tokens không đụng đĩa thì
       # tiny lại nhanh hơn (1,3 → 0,6 giây). Tức là chậm vì fsync, không vì CPU.
+      # Sau khi chuyển sang tmpfs (lượt 42217173426): cả bước go test còn 15
+      # giây, internal/core còn 5,1 giây, nhanh hơn cả máy của GitHub.
       #
       # TMPDIR trỏ vào /dev/shm thì t.TempDir() và thư mục tạm của go build đều
       # nằm trong RAM (/dev/shm không mount noexec nên binary test chạy được).
