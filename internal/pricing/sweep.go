@@ -181,7 +181,7 @@ func unresolvedModels(db *store.DB) ([]string, error) {
 	defer func() { _ = rows.Close() }()
 
 	seen := map[string]bool{}
-	out := make([]string, 0, 16)
+	names := make([]string, 0, 16)
 	for rows.Next() {
 		var model string
 		if errScan := rows.Scan(&model); errScan != nil {
@@ -192,15 +192,22 @@ func unresolvedModels(db *store.DB) ([]string, error) {
 			continue
 		}
 		seen[name] = true
+		names = append(names, name)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("duyệt model cần map: %w", errRows)
+	}
+	// Resolve xin thêm kết nối của hồ, nên chỉ gọi khi câu đọc trên đã trả kết
+	// nối của nó (cùng lý do với usage.GroupRows).
+	_ = rows.Close()
+	out := make([]string, 0, len(names))
+	for _, name := range names {
 		if _, err := Resolve(db, name); err == nil {
 			continue
 		} else if !errors.Is(err, ErrUnpriced) {
 			return nil, fmt.Errorf("giải giá %q: %w", name, err)
 		}
 		out = append(out, name)
-	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("duyệt model cần map: %w", errRows)
 	}
 	sort.Strings(out)
 	return out, nil
