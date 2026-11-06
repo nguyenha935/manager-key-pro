@@ -29,17 +29,15 @@ permissions:
 
 jobs:
   kiem:
-    # GIỮ `ubuntu-latest`, KHÔNG ghim `ubuntu-24.04`.
+    # CHẠY TRÊN tiny-server, runner tự host nhãn `mkp` (user ghrunner, thư mục
+    # /home/ghrunner/runner-mkp). Ngày 2026-11-06 GitHub thôi khởi động job trên
+    # máy của nó vì tài khoản đã hết phút Actions miễn phí, nên `ubuntu-latest`
+    # không chạy được nữa. Kho riêng tư nên không có PR của người lạ chạy mã trên
+    # máy này.
     #
-    # Actions có cảnh báo rằng nhãn này chuyển sang Ubuntu 26 từ 2026-10-19, và
-    # ghim một phiên bản cụ thể trông như cách "sửa cảnh báo". Nhưng đo được
-    # ngay trong kho này: image ĐÃ GHIM `macos-13` bị gỡ và job của nó nằm chờ
-    # đúng 24 giờ rồi bị giết, bốn lần liền từ 2026-08-17 tới 2026-09-18. Ghim
-    # là đổi một dòng thông báo vô hại lấy đúng cái hố ấy, chỉ là muộn hơn.
-    #
-    # Rủi ro của việc không ghim đã được `timeout-minutes` chặn: một lượt
-    # chuyển image mà làm hỏng gì thì báo sau 20 phút, không phải sau 24 giờ.
-    runs-on: ubuntu-latest
+    # Runner của tài khoản cá nhân chỉ phục vụ MỘT kho: hai runner `newmu` cùng
+    # máy không nhận job của kho này, nên kho này có runner riêng.
+    runs-on: [self-hosted, mkp]
     # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
     # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
     # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này đo được khoảng

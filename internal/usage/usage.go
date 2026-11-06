@@ -417,7 +417,6 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 			return nil, totals, fmt.Errorf("đọc hàng xếp hạng: %w", errScan)
 		}
 		r.LastUsed = last.Int64
-		r.Label, r.Sub = Label(db, group, r.Key)
 		out = append(out, r)
 		totals.Requests += r.Requests
 		totals.Tokens += r.Tokens
@@ -429,6 +428,15 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return nil, totals, fmt.Errorf("duyệt bảng xếp hạng: %w", errRows)
+	}
+	// Gắn nhãn SAU khi câu đọc trên đã trả kết nối: Label xin thêm một kết nối
+	// của hồ. Gọi nó trong vòng rows.Next() là giữ một kết nối trong lúc chờ kết
+	// nối thứ hai, và bốn lượt nhóm theo user chạy cùng lúc là đủ giữ cả bốn kết
+	// nối của hồ rồi chờ nhau mãi. Ngày 2026-11-06 đúng chuyện đó làm MKP treo
+	// cứng 14 phút, kéo theo cả đường tính tiền.
+	_ = rows.Close()
+	for i := range out {
+		out[i].Label, out[i].Sub = Label(db, group, out[i].Key)
 	}
 	totals.Groups = len(out)
 	return out, totals, nil
