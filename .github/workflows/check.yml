@@ -41,9 +41,62 @@ jobs:
     # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
     # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
     # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này đo được khoảng
-    # 4 phút trên máy phục vụ.
-    timeout-minutes: 20
+    # 4 phút khi máy rảnh và hơn 8 phút khi máy đang biên dịch, cộng tối đa 45
+    # phút của bước đợi máy rảnh ngay dưới.
+    timeout-minutes: 70
     steps:
+      # ĐỢI MÁY RẢNH rồi mới kiểm. Runner này dùng chung tiny-server với hai
+      # runner của NEWMU và các lượt build tay, mà vài phép kiểm đo thời gian:
+      # TestChumRequestDongThoiKhongKetSo đòi mọi lượt nhận dưới 5 giây và đỏ ở
+      # lượt chạy 42173845948 với 5,011 giây, lúc load 15 phút là 6,93 vì máy
+      # đang biên dịch C++; chạy lại riêng nó khi máy rảnh thì 2,1–3,9 giây.
+      #
+      # Máy BẬN khi có một trong ba thứ: job của runner khác (Runner.Worker
+      # không nằm dưới thư mục của runner này), trình biên dịch C/C++ đang
+      # chạy, hoặc load một phút từ số nhân trở lên. Phải rảnh ba lần đọc liền,
+      # cách nhau 20 giây, vì giữa hai tệp của một lượt make vẫn có khe trống.
+      # Quá 45 phút thì kiểm luôn và để lại cảnh báo, chứ không đợi vô hạn.
+      - name: đợi tiny rảnh
+        run: |
+          goc="${RUNNER_TEMP%/_work/*}"
+          het=$((SECONDS + 45 * 60))
+          ranh=0
+          lan=0
+          while :; do
+            ban=""
+            for pid in $(pgrep -x 'Runner.Worker' || true); do
+              exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null) || continue
+              case "$exe" in
+                "$goc"/*) ;;
+                *) ban="runner khác đang chạy job" ;;
+              esac
+            done
+            if [ -z "$ban" ] && pgrep -x 'cc1(plus)?' >/dev/null; then
+              ban="đang biên dịch C/C++"
+            fi
+            if [ -z "$ban" ] && awk -v n="$(nproc)" '{ exit !($1 >= n) }' /proc/loadavg; then
+              ban="load $(cut -d' ' -f1 /proc/loadavg) trên $(nproc) nhân"
+            fi
+            if [ -z "$ban" ]; then
+              ranh=$((ranh + 1))
+              if [ "$ranh" -ge 3 ]; then
+                echo "máy rảnh sau $((SECONDS / 60)) phút đợi"
+                break
+              fi
+            else
+              ranh=0
+              if [ $((lan % 3)) -eq 0 ]; then
+                echo "đợi: $ban"
+              fi
+            fi
+            if [ "$SECONDS" -ge "$het" ]; then
+              echo "::warning::đợi 45 phút mà máy vẫn bận ($ban); kiểm luôn, phép kiểm đo thời gian có thể đỏ vì tải"
+              break
+            fi
+            lan=$((lan + 1))
+            sleep 20
+          done
+
       # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: cả năm action
       # trong hai tệp này đều chạy `using: node24` ở bản đang ghim, và đọc
       # action.yml của từng bản thì không thiếu một đầu vào nào đang truyền.
