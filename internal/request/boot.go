@@ -12,8 +12,14 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
-// CloseOrphans đóng những request còn treo từ lần chạy trước, cả lượt chat lẫn
-// lượt đếm token.
+// CloseOrphans đóng những request còn treo từ lần chạy trước: lượt chat, lượt
+// embeddings, lượt Live, và lượt đếm token.
+//
+// Embeddings và Live đi chung đường hoàn nguyên với chat vì chúng cũng giữ chỗ
+// ở cổng nhận. Bản trước chỉ quét 'chat', nên một lượt embeddings mà tiến trình
+// chết giữa chừng thì treo mãi kèm phần giữ chỗ không ai hoàn; lượt Live sống
+// lâu hơn nhiều (một lượt kéo dài tới khi nhà cung cấp báo xong), nên lỗ ấy
+// phải bịt trước khi có nó.
 //
 // Đây là NGOẠI LỆ DUY NHẤT của luật không có vòng dọn, và nó hẹp có chủ đích:
 // chạy đúng một lần lúc khởi động, chỉ đụng những hàng mà tiến trình cũ chết
@@ -32,7 +38,7 @@ import (
 func (e *Engine) CloseOrphans() (int, error) {
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, key_id, user_id, model_resolved
-		  FROM requests WHERE finalized_at IS NULL AND kind = 'chat'`)
+		  FROM requests WHERE finalized_at IS NULL AND kind IN ('chat', 'embed', 'live')`)
 	if err != nil {
 		return 0, fmt.Errorf("tìm request còn treo: %w", err)
 	}

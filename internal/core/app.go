@@ -21,6 +21,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/live"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -67,6 +68,9 @@ type App struct {
 	// Embed phục vụ /v1/embeddings trên cổng người dùng: máy chủ không có
 	// đường embeddings nào, xem gói embed.
 	Embed *embed.Service
+	// Live phục vụ Gemini Live (WebSocket BidiGenerateContent) trên cổng người
+	// dùng: máy chủ không có đường ấy, xem gói live.
+	Live *live.Service
 
 	booted bool
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
@@ -185,6 +189,7 @@ func (a *App) Boot(cfg config.Config) error {
 
 	a.Embed = embed.New(db, a.Engine, hostpath.Path)
 	a.Embed.Secret = a.Secret
+	a.Live = live.New(db, a.Engine, hostpath.Path)
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
@@ -204,6 +209,8 @@ func (a *App) Boot(cfg config.Config) error {
 		Secret:      a.Secret,
 		BotTelegram: portal.BotThật,
 		Embeddings:  a.Embed,
+		Live:        a.Live,
+		LivePaths:   live.Routes(),
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
@@ -525,6 +532,10 @@ func (a *App) Close() error {
 	if a.Engine != nil {
 		a.Engine.Flush()
 	}
+	// Phiên Live đóng SAU Flush, khi cờ đang tắt của Engine đã bật: lượt dở
+	// của chúng chốt thành lỗi hệ thống, không thu. Và TRƯỚC khi đóng cơ sở dữ
+	// liệu, vì chốt lượt cần nó.
+	a.Live.Close()
 	if a.Portal != nil {
 		if err := a.Portal.Close(); err != nil {
 			log.Printf("[mkp] đóng cổng người dùng: %v", err)

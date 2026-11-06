@@ -61,10 +61,10 @@ func (m ConfigModel) Exposed() string {
 // ConfigCredential là một credential khai trong config.yaml, đủ để GỌI nó chứ
 // không chỉ để gọi tên nó.
 //
-// APIKey là bản rõ. Chỉ đường embeddings giữ trường này quá lần gọi: máy chủ
-// không có đường embeddings nào, nên plugin phải tự gọi đúng nhà cung cấp mà
-// máy chủ sẽ gọi, bằng đúng khoá ấy. Nó không bao giờ được ghi xuống đĩa, ghi
-// nhật ký, hay trả ra một tuyến nào.
+// APIKey là bản rõ. Chỉ đường embeddings và đường Gemini Live giữ trường này
+// quá lần gọi: máy chủ không có hai đường ấy, nên plugin phải tự gọi đúng nhà
+// cung cấp mà máy chủ sẽ gọi, bằng đúng khoá ấy. Nó không bao giờ được ghi
+// xuống đĩa, ghi nhật ký, hay trả ra một tuyến nào.
 type ConfigCredential struct {
 	ID       string
 	Provider string

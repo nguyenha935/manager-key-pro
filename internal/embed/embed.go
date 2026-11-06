@@ -31,7 +31,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,7 +101,7 @@ type Service struct {
 	Secret []byte
 
 	mu    sync.Mutex
-	cache credCache
+	cache catalog.HostCache
 	// own là nguồn riêng đã giải khoá, giữ tới lần lưu hay xoá kế tiếp.
 	own        []source
 	ownOK      bool
@@ -126,20 +125,6 @@ func New(db *store.DB, engine *request.Engine, configPath func() string) *Servic
 	}
 }
 
-// credCache giữ lần đọc config.yaml gần nhất, đọc lại khi tệp đổi.
-//
-// KHOÁ NẰM TRONG BỘ NHỚ, và đây là chỗ duy nhất của plugin làm vậy. Máy chủ
-// không gọi embeddings hộ, nên plugin phải cầm đúng khoá máy chủ sẽ dùng để
-// gọi đúng nhà cung cấp ấy. Khoá không bao giờ đi xuống đĩa, vào nhật ký, hay
-// ra một tuyến nào; nó chỉ đi tới chính nhà cung cấp, như với máy chủ.
-type credCache struct {
-	path string
-	mod  time.Time
-	size int64
-	host catalog.HostCredentials
-	ok   bool
-}
-
 func (s *Service) configPath() string {
 	if s.ConfigPath == nil {
 		return ""
@@ -148,29 +133,13 @@ func (s *Service) configPath() string {
 }
 
 // credentials trả mọi credential khai trong config.yaml, đọc lại khi tệp đổi.
+// Khoá nằm trong bộ nhớ, xem catalog.HostCache.
 func (s *Service) credentials() (catalog.HostCredentials, error) {
 	path := s.configPath()
 	if path == "" {
 		return catalog.HostCredentials{}, errNoConfig
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return catalog.HostCredentials{}, err
-	}
-	s.mu.Lock()
-	if c := s.cache; c.ok && c.path == path && c.mod.Equal(st.ModTime()) && c.size == st.Size() {
-		s.mu.Unlock()
-		return c.host, nil
-	}
-	s.mu.Unlock()
-	host, err := catalog.ReadHostCredentials(path)
-	if err != nil {
-		return catalog.HostCredentials{}, err
-	}
-	s.mu.Lock()
-	s.cache = credCache{path: path, mod: st.ModTime(), size: st.Size(), host: host, ok: true}
-	s.mu.Unlock()
-	return host, nil
+	return s.cache.Read(path)
 }
 
 // source là một credential đường embeddings gọi được: một khối trong

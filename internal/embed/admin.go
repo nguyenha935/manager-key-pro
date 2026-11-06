@@ -42,7 +42,7 @@ type ProtocolView struct {
 	Dims       int    `json:"dims"`
 }
 
-// Overview là toàn bộ trang Embedding.
+// Overview là toàn bộ tab Embeddings của trang API bổ sung.
 type Overview struct {
 	Scan      ScanReport   `json:"scan"`
 	Targets   []TargetView `json:"targets"`

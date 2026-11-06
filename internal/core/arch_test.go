@@ -57,10 +57,13 @@ var layers = map[string]int{
 	"internal/scheduler": 3,
 	"internal/catalog":   3,
 	"internal/portal":    3,
-	// Bậc 4: máy trạng thái request, và đường embeddings plugin tự phục vụ:
-	// nó nhập request (cùng bậc) để đi qua đúng cổng nhận và hàm chốt.
+	// Bậc 4: máy trạng thái request, và hai đường plugin tự phục vụ
+	// (embeddings, Gemini Live): chúng nhập request (cùng bậc) để đi qua đúng
+	// cổng nhận và hàm chốt. Cổng người dùng ở bậc 3 nên KHÔNG nhập chúng: nó
+	// nhận http.Handler và danh sách đường từ lớp nối dây.
 	"internal/request": 4,
 	"internal/embed":   4,
+	"internal/live":    4,
 	// Bậc 5: cổng ABI và tuyến quản trị.
 	"internal/plugin": 5,
 	"internal/api":    5,

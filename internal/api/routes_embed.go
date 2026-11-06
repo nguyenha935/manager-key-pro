@@ -9,7 +9,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
 )
 
-// embedRoutes là các tuyến của trang Embedding.
+// embedRoutes là các tuyến của phần Embeddings trên trang API bổ sung.
 func embedRoutes(app *App) []Route {
 	return []Route{
 		{"GET", "/embeddings", bind(app, embedOverview), ""},

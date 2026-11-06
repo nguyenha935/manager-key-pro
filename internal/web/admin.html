@@ -212,7 +212,7 @@ const ICON = {
   users: I('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>'), // lucide users
   packages: I('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/>'), // lucide package
   pricing: I('<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'), // lucide dollar-sign
-  embeddings: I('<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>'), // lucide layers
+  apis: I('<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>'), // lucide layers
   logs: I('<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>'), // lucide scroll-text
   system: I('<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>'), // lucide settings
   copy: I('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'), // lucide copy
@@ -467,7 +467,7 @@ function liveEvery(ms, fn){ const id = setInterval(fn, ms); _liveTimers.push(id)
 function stopLiveTimers(){ _liveTimers.forEach(clearInterval); _liveTimers = []; }
 
 /* ===== Router ===== */
-const PAGES = [['dashboard','Tổng quan'],['keys','Key'],['users','Người dùng'],['packages','Gói & Đơn'],['pricing','Bảng giá'],['embeddings','Embedding'],['logs','Log'],['system','Hệ thống']];
+const PAGES = [['dashboard','Tổng quan'],['keys','Key'],['users','Người dùng'],['packages','Gói & Đơn'],['pricing','Bảng giá'],['apis','API bổ sung'],['logs','Log'],['system','Hệ thống']];
 let currentPage = 'dashboard';
 let currentKeyID = '';
 async function navigate(page, arg){
@@ -491,7 +491,7 @@ async function navigate(page, arg){
     else if (page==='users') html = await renderUsers();
     else if (page==='packages') html = await renderPackages();
     else if (page==='pricing') html = await renderPricing();
-    else if (page==='embeddings') html = await renderEmbeddings();
+    else if (page==='apis') html = await renderApis();
     else if (page==='logs') html = await renderLogs();
     else if (page==='system') html = await renderSystem();
     if (!_setup) await loadSetup();
@@ -761,7 +761,7 @@ const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
   {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : '') : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : '') : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
@@ -3483,11 +3483,27 @@ async function sysPaths(){
     + '</div></div>';
 }
 
-/* ===== Embedding =====
+/* ===== API bổ sung =====
+ *
+ * Những đường khách gọi mà CPA không có, nên plugin tự phục vụ trên cổng trang
+ * người dùng và tính tiền bằng đúng key, gói và giá như mọi request: Embeddings
+ * (/v1/embeddings) và Gemini Live (WebSocket BidiGenerateContent). Mỗi đường một
+ * tab; masthead và dock là của tab đang mở. */
+let apiTab = 'embeddings';
+function apiTabPick(t){ apiTab = t; navigate('apis'); }
+async function renderApis(){
+  const part = apiTab === 'live' ? await renderLive() : await renderEmbeddings();
+  return masthead('Model', 'API bổ sung',
+      'CPA không có các đường này, nên plugin tự phục vụ chúng trên cổng trang người dùng bằng credential khai trong config.yaml của CPA, và tính tiền bằng đúng key, gói và giá như mọi request.',
+      part.dock)
+    + pageTabs([['embeddings','Embeddings'],['live','Gemini Live']], apiTab, id => 'apiTabPick(\''+id+'\')') + part.body;
+}
+
+/* ===== Embeddings =====
  *
  * CPA không có đường /v1/embeddings, nên plugin tự phục vụ nó trên cổng trang
  * người dùng: quét model embedding khai trong config.yaml của CPA, gọi thử một
- * câu ngắn, rồi phục vụ bằng đúng key, gói và giá như mọi request. Trang này
+ * câu ngắn, rồi phục vụ bằng đúng key, gói và giá như mọi request. Phần này
  * cho thấy plugin đã thấy gì, gọi được gì, và vì sao một cặp không dùng được. */
 const EMB_STATE = {
   ok: ['Dùng được', 'ok'],
@@ -3562,9 +3578,8 @@ async function renderEmbeddings(){
       td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "embProviderForm('"+esc(p.id)+"')")+ibtn('trash', "embProviderDelete('"+esc(p.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
     ], '', 'data-prov="'+esc(p.id)+'"');
   });
-  return masthead('Model', 'Embedding',
-      'CPA không có đường /v1/embeddings, nên plugin tự phục vụ: quét model embedding khai trong config.yaml của CPA, gọi thử, rồi tính tiền bằng đúng key, gói và giá như mọi request.',
-      dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối'))
+  const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
+  return {dock, body: '<span class="help">Plugin quét model embedding khai trong config.yaml của CPA, gọi thử một câu ngắn, rồi phục vụ.</span>'
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
     + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
     + '<span class="help">input nhận mọi dạng của OpenAI (chuỗi, mảng chuỗi, mảng token), thêm mục nội dung <span class="mono">[[{"type":"text",…},{"type":"image_url",…}]]</span> cho một vector mỗi mục, và tài liệu chia đoạn <span class="mono">[["đoạn 1","đoạn 2"]]</span> cho một vector mỗi đoạn. Plugin tự chọn đường gọi hợp với model và dạng input.</span>'
@@ -3583,9 +3598,58 @@ async function renderEmbeddings(){
     + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model mà tên không nói là embedding', '', 'ok', true)
     + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi nhà cung cấp)', inp('emb-mark', '', 'ví dụ bge-m3-custom'))+btn('Đánh dấu', 'primary', 'plus', 'embMark(val(\'emb-mark\'), true)')+'</div>'
     + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "embMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
-    + '</div>';
+    + '</div>'};
 }
 let _embSample = '';
+
+/* ===== Gemini Live =====
+ *
+ * CPA không có đường WebSocket BidiGenerateContent, nên plugin tự phục vụ nó:
+ * nối tới Google bằng khoá Gemini khai trong config.yaml, và MỖI LƯỢT hỏi đáp
+ * của một phiên là một request. Phần này chỉ đọc: đường Live dùng đúng các khối
+ * gemini-api-key của CPA, không có gì để bật tắt. */
+const LIVE_WHY = {realtime: 'nguồn giá khai realtime', name: 'tên có chữ live'};
+let _liveSample = '';
+async function renderLive(){
+  const [ov, ps] = await Promise.all([apiGet('/live'), apiGet('/portal/status').catch(macDinh(null))]);
+  const models = ov.models || [], sessions = ov.sessions || [];
+  const p = (ps && ps.portal) || {};
+  const base = p.public_url ? originOf(p.public_url) : (p.addr ? 'http://'+p.addr : '');
+  const path = (ov.paths || [])[0] || '';
+  const url = base && path ? base.replace(/^http/, 'ws') + path : '';
+  const first = models.find(m => !m.disabled);
+  const sample = 'from google import genai\n\nclient = genai.Client(\n    api_key="<key>",\n    http_options={"base_url": "'+(base || 'https://<tên miền>')+'"},\n)\nconfig = {"response_modalities": ["AUDIO"], "output_audio_transcription": {}}\n\nasync with client.aio.live.connect(model="'+(first ? first.upstream : '<model>')+'", config=config) as session:\n    await session.send_client_content(turns={"role": "user", "parts": [{"text": "xin chào"}]})\n    async for message in session.receive():\n        ...';
+  _liveSample = sample;
+  const rows = models.map(m => tr([
+    td(m.upstream && m.upstream !== m.model ? two(esc(m.model), 'gửi Google: '+esc(m.upstream)) : two(esc(m.model), '')),
+    td(two(esc(m.label || Shared.maRequestNgan(m.credential_id)), 'gemini-api-key')),
+    td(esc(LIVE_WHY[m.detected_by] || m.detected_by), 'muted'),
+    td(m.disabled ? pill('Khối đang tắt', '', true) : m.cooling ? pill('cooldown tới '+fmtFull(m.cooling).slice(11), 'warn') : pill('Dùng được', 'ok', true)),
+  ], '', 'data-live="'+esc(m.credential_id)+'|'+esc(m.model)+'"'));
+  const sessRows = sessions.map(s => tr([
+    td(code(s.id)),
+    td(s.key_id ? '<a onclick="navigate(\'key\',\''+esc(s.key_id)+'\')">'+esc(s.key_name || s.key_id)+'</a>' : '-'),
+    td(esc(s.model)),
+    td('<span class="mono" style="font-size:12px">'+esc(Shared.maRequestNgan(s.credential_id || '-'))+'</span>'),
+    td(agoCell(s.started_at)),
+    td(fmtInt(s.turns), 'r'),
+    td(agoCell(s.last_active)),
+  ], '', 'data-session="'+esc(s.id)+'"'));
+  const dock = dockStat(fmtInt(new Set(models.map(m => m.model)).size), 'model Live') + dockStat(fmtInt(sessions.length), 'phiên đang mở');
+  return {dock, body: '<span class="help">Plugin nối tới Google bằng khoá Gemini khai trong config.yaml của CPA. Mỗi lượt hỏi đáp của một phiên là một request: qua cổng nhận trước khi tới Google, chốt bằng số token Google khai cho lượt ấy.</span>'
+    + (ov.config_error ? '<div class="note warn">'+esc(ov.config_error)+'</div>' : '')
+    + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<span class="help">Đúng đường WebSocket của Google, nên thư viện Gemini nào cũng dùng được: chỉ đổi base URL sang tên miền này và dùng key do plugin cấp, gửi bằng tiêu đề x-goog-api-key hoặc tham số ?key=. Tên model nhận cả tên khách gọi lẫn tên của Google. Model Live chỉ trả âm thanh: xin TEXT thì Google đóng phiên với mã 1007, muốn có chữ thì bật output_audio_transcription.</span>'
+    + '<span class="help">Đường này nằm trên cổng trang người dùng. Tên miền dùng chung với API phải chuyển riêng đường /ws/google.ai.generativelanguage… về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
+    + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng Python (google-genai)</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_liveSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
+    + sectionHead('Model Live', fmtInt(rows.length)+' cặp credential và model', '', '', 'ok')
+    + table(['Model', 'Credential', 'Cách nhận biết', 'Trạng thái'], rows,
+        'Chưa thấy model Live nào trên các khối gemini-api-key của config.yaml. Khai model trong mục models của khối, ví dụ gemini-3.8-live.')
+    + '<span class="help">Đường Live nhận mọi model khai trên khối gemini-api-key và để Google quyết định model nào nói chuyện được; bảng này chỉ liệt kê model nguồn giá khai là realtime hoặc có chữ live trong tên. Credential OAuth và khối Vertex không có đường này. Bảng giá có một giá vào và một giá ra cho mỗi model, trong khi Google tính token âm thanh đắt hơn chữ: đặt giá riêng ở Bảng giá nếu cần. Ghi chú của mỗi dòng chốt có số token TEXT và AUDIO.</span>'
+    + '<div style="height:16px"></div>' + sectionHead('Phiên đang mở', fmtInt(sessRows.length)+' phiên', '', btn('Tải lại', 'sm', 'refresh', "navigate('apis')"), 'ok')
+    + table(['Phiên', 'Key', 'Model', 'Credential', 'Thời điểm', {l:'Lượt gọi', c:'r'}, 'Lần gọi cuối'], sessRows, 'Không có phiên nào đang mở.')};
+}
 function embProviderForm(id){
   const p = _embProviders.find(x => x.id === id) || {dialect: 'openai', models: [], priority: 0};
   const models = (p.models || []).map(m => m.alias && m.alias !== m.name ? m.name+' = '+m.alias : m.name).join('\n');
@@ -3621,13 +3685,13 @@ async function embProviderSave(id){
     await apiPost('/embeddings/providers', body);
     closeDialog();
     ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Model của nguồn được gọi thử ngay');
-    navigate('embeddings');
+    navigate('apis');
   } catch(e){ fail(e); }
 }
 function embProviderDelete(id){
   const p = _embProviders.find(x => x.id === id) || {name: id};
   confirmDialog('Xoá nguồn '+esc(p.name)+'?', 'Khoá của nguồn bị xoá theo. Log cũ vẫn giữ tên credential này.', 'Xoá', async () => {
-    try { await apiPost('/embeddings/providers/delete', {id}); ok('Đã xoá nguồn', p.name); navigate('embeddings'); } catch(e){ fail(e); }
+    try { await apiPost('/embeddings/providers/delete', {id}); ok('Đã xoá nguồn', p.name); navigate('apis'); } catch(e){ fail(e); }
   }, true);
 }
 function embPollUntilDone(){
@@ -3635,23 +3699,23 @@ function embPollUntilDone(){
   _embPoll = setInterval(async () => {
     try {
       const ov = await apiGet('/embeddings');
-      if (!ov.syncing){ clearInterval(_embPoll); _embPoll = null; if (currentPage === 'embeddings') navigate('embeddings'); }
+      if (!ov.syncing){ clearInterval(_embPoll); _embPoll = null; if (currentPage === 'apis' && apiTab === 'embeddings') navigate('apis'); }
     } catch(e){ clearInterval(_embPoll); _embPoll = null; }
   }, 2000);
 }
 async function embScan(){
-  try { await apiPost('/embeddings/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('embeddings'); } catch(e){ fail(e); }
+  try { await apiPost('/embeddings/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('apis'); } catch(e){ fail(e); }
 }
 async function embToggle(cred, model, on){
-  try { await apiPost('/embeddings/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); } catch(e){ fail(e); navigate('embeddings'); }
+  try { await apiPost('/embeddings/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); } catch(e){ fail(e); navigate('apis'); }
 }
 async function embProbe(cred, model){
-  try { await apiPost('/embeddings/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('embeddings'); } catch(e){ fail(e); }
+  try { await apiPost('/embeddings/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('apis'); } catch(e){ fail(e); }
 }
 async function embMark(model, on){
   model = String(model || '').trim();
   if (!model){ bad('Nhập tên model'); return; }
-  try { await apiPost('/embeddings/mark', {model, embedding: on}); ok(on ? 'Đã đánh dấu' : 'Đã bỏ đánh dấu', model); navigate('embeddings'); } catch(e){ fail(e); }
+  try { await apiPost('/embeddings/mark', {model, embedding: on}); ok(on ? 'Đã đánh dấu' : 'Đã bỏ đánh dấu', model); navigate('apis'); } catch(e){ fail(e); }
 }
 
 /* ===== Hướng dẫn công bố =====
@@ -3682,11 +3746,13 @@ function portalGuide(p, apiPort, s){
   const atRoot = path === '/';
   const re = '^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|$)';
   const mode = p.tunnel_mode || 'off';
+  // Đường Gemini Live: đúng đường của Google, kể cả dạng có tiền tố phiên bản.
+  const liveRe = '^(/v1(alpha|beta))?/ws/google\\.ai\\.generativelanguage\\.';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain+'\nsudo cloudflared service install',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
@@ -3697,7 +3763,7 @@ function portalGuide(p, apiPort, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span> và <span class="mono">/v1/embeddings</span> về trang người dùng, mọi đường khác về CPA. Embeddings đi về cổng trang người dùng vì CPA không có đường ấy; plugin tự phục vụ nó.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings và Gemini Live đi về cổng trang người dùng vì CPA không có hai đường ấy; plugin tự phục vụ chúng.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'
@@ -3710,11 +3776,11 @@ function portalGuide(p, apiPort, s){
       + '<p>Hoặc nginx. Phần <span class="mono">proxy_buffering off</span> là bắt buộc để câu trả lời stream không bị giữ lại:</p>' + snip('nginx', 'nginx')
       + '<p>Sau đó:</p>' + sau('X-Forwarded-For với Caddy, X-Real-Ip với nginx'))
     + block(mode === 'quick', 'Đường hầm nhanh (chỉ để thử)',
-      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng và /v1/embeddings, KHÔNG công bố API chat.</p>'
+      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, /v1/embeddings và Gemini Live, KHÔNG công bố API chat.</p>'
       + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
         : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
     + block(mode === 'off', 'Chỉ trong mạng nội bộ',
-      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
+      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>, Gemini Live ở <span class="mono">ws://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
 }
 
 /* ===== Hệ thống ===== */

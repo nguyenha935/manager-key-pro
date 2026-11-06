@@ -96,6 +96,11 @@ type Config struct {
 	// lớp nối dây đưa vào, vì máy chủ không có đường embeddings nào và cổng
 	// này là cổng duy nhất plugin tự mở. Nil thì tuyến không có.
 	Embeddings http.Handler
+	// Live phục vụ Gemini Live, tức WebSocket BidiGenerateContent, trên mọi
+	// đường trong LivePaths, cùng lý do với Embeddings. Đường do gói live khai,
+	// lớp nối dây chuyển vào: cổng không nhập gói ấy. Nil thì tuyến không có.
+	Live      http.Handler
+	LivePaths []string
 }
 
 // Server là cổng người dùng.
@@ -123,6 +128,8 @@ type Server struct {
 	dừngBot  chan struct{}
 
 	embeddings http.Handler
+	live       http.Handler
+	livePaths  []string
 }
 
 // current là cổng đang chạy trong tiến trình này.
@@ -175,6 +182,8 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 		startedAt:  store.Now(),
 		chếĐộBot:   cfg.BotTelegram,
 		embeddings: cfg.Embeddings,
+		live:       cfg.Live,
+		livePaths:  cfg.LivePaths,
 	}
 	s.mux = s.routes()
 	s.http = &http.Server{
@@ -269,6 +278,13 @@ func (s *Server) routes() *http.ServeMux {
 	// proxy chỉ chuyển /user vẫn dùng được /user/v1/embeddings.
 	if s.embeddings != nil {
 		mux.Handle("POST /v1/embeddings", s.embeddings)
+	}
+	// Gemini Live: WebSocket nên chỉ GET. Cùng lý do không chặn tần suất như
+	// embeddings: mỗi lượt của phiên qua cổng nhận.
+	if s.live != nil {
+		for _, p := range s.livePaths {
+			mux.Handle("GET "+p, s.live)
+		}
 	}
 
 	mux.HandleFunc("GET /config", s.publicConfig)

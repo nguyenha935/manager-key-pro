@@ -239,6 +239,7 @@ writeFileSync(CPA_MAU, [
   '  - api-key: khoa-gia-1', '    base-url: http://127.0.0.1:9',
   '    models:', '      - name: gemini-embedding-2', '        alias: Gemini Embedding 2',
   '      - name: gemini-flash-lite-latest',
+  '      - name: gemini-3.8-live', '        alias: Gemini 3.8 Live',
   '  - api-key: khoa-gia-2', '    base-url: http://127.0.0.1:9',
   '    models:', '      - name: gemini-embedding-2', '        alias: Gemini Embedding 2',
   'openai-compatibility:',
@@ -311,17 +312,17 @@ for (const tab of ['paths', 'portal']) {
 await page.setViewportSize({ width: 1600, height: 1100 });
 await page.evaluate(() => sysTabPick('portal'));
 
-// ---------------------------------------------- trang Embedding
+// ---------------------------------------------- trang API bổ sung, tab Embeddings
 //
-// Tệp mẫu ở trên khai thêm hai khối có model embedding, một khối Vertex và một
-// model chữ. Mọi base-url trỏ về 127.0.0.1:9, nên lượt gọi thử bị từ chối kết
+// Tab Embeddings là tab mặc định của trang. Tệp mẫu ở trên khai thêm hai khối
+// có model embedding, một khối Vertex, một model chữ và một model Live. Mọi base-url trỏ về 127.0.0.1:9, nên lượt gọi thử bị từ chối kết
 // nối NGAY trên máy này: không gọi ra mạng, và đó đúng là ca "lỗi tạm thời"
 // mà trang phải nói ra được.
 await page.setViewportSize({ width: 1600, height: 1100 });
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const tabEmb = await page.evaluate(() => [...document.querySelectorAll('.nav-tab')].map(e => e.innerText.trim()));
-ok('thanh điều hướng có tab Embedding', tabEmb.includes('Embedding'), JSON.stringify(tabEmb));
+ok('thanh điều hướng có tab API bổ sung, không còn tab Embedding riêng', tabEmb.includes('API bổ sung') && !tabEmb.includes('Embedding'), JSON.stringify(tabEmb));
 await page.evaluate(() => embScan());
 await page.waitForFunction(() => !document.getElementById('page-content').innerText.includes('Đang quét và gọi thử'),
   null, { timeout: 30000 }).catch(() => {});
@@ -338,11 +339,12 @@ const emb = await page.evaluate(async () => {
     hàng: [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]),
   };
 });
-ok('trang Embedding có địa chỉ /v1/embeddings trên cổng trang người dùng',
+ok('tab Embeddings có địa chỉ /v1/embeddings trên cổng trang người dùng',
    emb.chữ.includes(emb.muốn) && /\/v1\/embeddings$/.test(emb.muốn), JSON.stringify({ muốn: emb.muốn }));
-ok('trang Embedding liệt kê đủ model embedding khai trong config.yaml và bỏ model chữ',
+ok('tab Embeddings liệt kê đủ model embedding khai trong config.yaml và bỏ model chữ lẫn model Live',
    emb.hàng.filter(m => m === 'Gemini Embedding 2').length === 2 && emb.hàng.includes('text-embedding-3-small')
-   && emb.hàng.includes('text-embedding-005') && !emb.hàng.includes('gpt-chat-x'), JSON.stringify(emb.hàng));
+   && emb.hàng.includes('text-embedding-005') && !emb.hàng.includes('gpt-chat-x') && !emb.hàng.includes('Gemini 3.8 Live'),
+   JSON.stringify(emb.hàng));
 ok('lượt gọi thử bị từ chối kết nối thì trang nói lý do, không im lặng',
    /Chưa gọi thử/.test(emb.chữ) && /connect|refused|từ chối/i.test(emb.chữ), JSON.stringify(emb.chữ.slice(0, 1200)));
 ok('khối Vertex hiện là chưa có giao thức', /Chưa có giao thức/.test(emb.chữ));
@@ -369,7 +371,7 @@ await page.evaluate(k => {
   if (i.checked) r.querySelector('label.toggle span').click();
 }, hàngĐầu);
 await page.waitForTimeout(1500);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const tắt = await page.evaluate(k => {
   const r = [...document.querySelectorAll('tr[data-emb]')].find(x => x.dataset.emb === k);
@@ -381,13 +383,13 @@ ok('tắt một cặp credential và model thì tải lại vẫn tắt', tắt 
 await page.fill('#emb-mark', 'gpt-chat-x');
 await page.evaluate(() => embMark(val('emb-mark'), true));
 await page.waitForTimeout(4000);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const sauĐánhDấu = await page.evaluate(() => [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]));
 ok('đánh dấu tay một model thì nó thành model embedding', sauĐánhDấu.includes('gpt-chat-x'), JSON.stringify(sauĐánhDấu));
 await page.evaluate(() => embMark('gpt-chat-x', false));
 await page.waitForTimeout(4000);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const sauBỏ = await page.evaluate(() => [...document.querySelectorAll('tr[data-emb]')].map(r => r.dataset.emb.split('|')[1]));
 ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat-x'), JSON.stringify(sauBỏ));
@@ -400,7 +402,7 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
 // liệu mang theo nguồn riêng của bản thật (từ 2026-10-18 có nguồn Voyage), nên
 // đếm cả bảng là đo dữ liệu chứ không đo trang.
 const KHOA_UI = 'khoa-ui-thu-7c1d';
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 await page.evaluate(() => embProviderForm(''));
 await page.waitForTimeout(600);
@@ -411,7 +413,7 @@ await page.fill('#emp-models', 'jina-embeddings-v3 = emb-thu\nbge-m3');
 await page.screenshot({ path: `${OUT}/00f-them-nguon.png` });
 await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
 await page.waitForTimeout(5000);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const nguồn = await page.evaluate(k => {
   const hàng = [...document.querySelectorAll('tr[data-prov]')].filter(r => /Nguồn thử/.test(r.innerText));
@@ -438,7 +440,7 @@ ok('hộp sửa không điền lại khoá, chỉ nói đang có khoá …7c1d',
 await page.fill('#emp-name', 'Nguồn thử đã sửa');
 await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
 await page.waitForTimeout(3000);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const sauSửa = await page.evaluate(id => [...document.querySelectorAll('tr[data-prov]')].filter(r => r.dataset.prov === id).map(r => r.innerText), idNguồn);
 ok('sửa tên không gửi khoá thì khoá vẫn còn', sauSửa.length === 1 && /Nguồn thử đã sửa/.test(sauSửa[0]) && /…7c1d/.test(sauSửa[0]), JSON.stringify(sauSửa));
@@ -460,7 +462,7 @@ await page.evaluate(id => embProviderDelete(id), idNguồn);
 await page.waitForTimeout(600);
 await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Xoá').click());
 await page.waitForTimeout(4000);
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const sauXoá = await page.evaluate(id => ({
   nguồn: [...document.querySelectorAll('tr[data-prov]')].filter(r => r.dataset.prov === id).length,
@@ -475,15 +477,66 @@ ok('mẫu cloudflared, Caddy và nginx chuyển /v1/embeddings về cổng trang
    /path: \^\/v1\/embeddings\$\n\s+service: http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.cfYml || '')
    && /\/v1\/embeddings/.test(mẫuEmb.caddy || '') && /location = \/v1\/embeddings \{\n\s+proxy_pass http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.nginx || ''),
    JSON.stringify(mẫuEmb.cfYml || ''));
+/* Luật Live của mẫu phải khớp ĐÚNG bốn đường cổng người dùng nhận, và không
+ * khớp đường chat của CPA. Lấy biểu thức từ chính mẫu cloudflared rồi chạy nó. */
+const luậtLive = ((mẫuEmb.cfYml || '').match(/path: (\^\(\/v1[^\n]*generativelanguage[^\n]*)\n\s+service: http:\/\/127\.0\.0\.1:18788/) || [])[1] || '';
+const khớpLive = luậtLive ? (() => { const re = new RegExp(luậtLive); return {
+  nhận: ['/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+         '/v1beta/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+         '/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent'].every(x => re.test(x)),
+  bỏ: !re.test('/v1/chat/completions') && !re.test('/v1beta/models/gemini-3.8-flash:generateContent') } })() : {};
+ok('mẫu cloudflared chuyển đường Gemini Live về cổng trang người dùng, và chỉ đường ấy',
+   khớpLive.nhận === true && khớpLive.bỏ === true, JSON.stringify({ luậtLive, khớpLive }));
+ok('mẫu Caddy và nginx cũng chuyển đường Gemini Live, nginx có Upgrade',
+   /\/ws\/google\.ai\.generativelanguage\.\*/.test(mẫuEmb.caddy || '') && /\/v1beta\/ws\/\*/.test(mẫuEmb.caddy || '')
+   && /location ~ \^\(\/v1\(alpha\|beta\)\)\?\/ws\/google\\\.ai\\\.generativelanguage\\\. \{\n\s+proxy_pass http:\/\/127\.0\.0\.1:18788;\n\s+proxy_http_version 1\.1;[\s\S]*?proxy_set_header Upgrade/.test(mẫuEmb.nginx || ''),
+   JSON.stringify({ caddy: mẫuEmb.caddy, nginx: mẫuEmb.nginx }));
 
 await page.setViewportSize({ width: 430, height: 900 });
-await page.evaluate(() => navigate('embeddings'));
+await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
 const trànEmb = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-ok('màn hẹp 430px: trang Embedding không tràn ngang', trànEmb <= 2, `(tràn ${trànEmb}px)`);
+ok('màn hẹp 430px: tab Embeddings không tràn ngang', trànEmb <= 2, `(tràn ${trànEmb}px)`);
 if (trànEmb > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
 await page.screenshot({ path: `${OUT}/00e-embedding-430.png`, fullPage: true });
 await page.setViewportSize({ width: 1600, height: 1100 });
+
+// ---------------------------------------------- trang API bổ sung, tab Gemini Live
+//
+// mkpdev dựng đường Live chỉ để đọc: không gắn vào cổng, không Engine, nên
+// không phiên nào mở được và không gì gọi ra mạng. Tab này phải cho thấy địa
+// chỉ wss đúng của cổng trang người dùng và model Live khai trong tệp mẫu.
+await page.evaluate(() => apiTabPick('live'));
+await page.waitForTimeout(2500);
+const liveTab = await page.evaluate(async () => {
+  const st = await apiGet('/portal/status');
+  const p = st.portal || {};
+  const base = p.public_url ? originOf(p.public_url) : 'http://' + p.addr;
+  return {
+    chữ: document.getElementById('page-content').innerText,
+    muốn: base.replace(/^http/, 'ws') + '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+    tabCon: [...document.querySelectorAll('.page-tab')].map(e => e.innerText.trim()),
+    hàng: [...document.querySelectorAll('tr[data-live]')].map(r => ({ khoá: r.dataset.live, chữ: r.innerText })),
+  };
+});
+ok('trang API bổ sung có hai tab con Embeddings và Gemini Live',
+   liveTab.tabCon.length === 2 && liveTab.tabCon[0] === 'Embeddings' && liveTab.tabCon[1] === 'Gemini Live', JSON.stringify(liveTab.tabCon));
+ok('tab Gemini Live có địa chỉ wss của cổng trang người dùng', liveTab.chữ.includes(liveTab.muốn), JSON.stringify({ muốn: liveTab.muốn }));
+ok('tab Gemini Live liệt kê model Live của khối gemini-api-key trong tệp mẫu',
+   liveTab.hàng.some(h => h.khoá.endsWith('|Gemini 3.8 Live') && /gửi Google: gemini-3\.8-live/.test(h.chữ))
+   && !liveTab.hàng.some(h => /embedding|flash-lite/i.test(h.khoá)), JSON.stringify(liveTab.hàng));
+ok('tab Gemini Live nói không có phiên nào đang mở', /Không có phiên nào đang mở/.test(liveTab.chữ));
+await page.screenshot({ path: `${OUT}/00h-gemini-live.png`, fullPage: true });
+await page.setViewportSize({ width: 430, height: 900 });
+await page.evaluate(() => navigate('apis'));
+await page.waitForTimeout(2500);
+const trànLive = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+ok('màn hẹp 430px: tab Gemini Live không tràn ngang', trànLive <= 2, `(tràn ${trànLive}px)`);
+if (trànLive > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
+await page.screenshot({ path: `${OUT}/00i-gemini-live-430.png`, fullPage: true });
+await page.setViewportSize({ width: 1600, height: 1100 });
+await page.evaluate(() => apiTabPick('embeddings'));
+await page.waitForTimeout(1500);
 await page.evaluate(() => sysTabPick('portal'));
 
 // ---------------------------------------------- trang log quản trị

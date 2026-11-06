@@ -124,9 +124,20 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 
 	// Embeddings đo phần chữ của input chứ không đo cả thân: câu ngắn thì khung
 	// JSON chiếm gần hết thân, xem tokens.MeasureEmbeddingInput.
+	//
+	// Lượt Live KHÔNG ĐO GÌ, và đó là chủ đích. Thân của nó chỉ là khung mở
+	// lượt (setup, hoặc khung đầu tiên của lượt), không phải chiều vào của
+	// lượt: Google tính lại cả ngữ cảnh của phiên ở mỗi lượt (đo được 548 rồi
+	// 593 token) trong khi khung mở lượt hai chỉ vài chục ký tự, và âm thanh
+	// trực tiếp tới thành nhiều khung. Đo khung ấy thì một lượt đứt trước khi
+	// nhà cung cấp khai số bị ước lượng chiều vào từ độ dài của nó, tức một
+	// con số bịa. Không đo thì không có gì để ước lượng.
 	do := tokens.MeasureBody
-	if kind == KindEmbed {
+	switch kind {
+	case KindEmbed:
 		do = tokens.MeasureEmbeddingInput
+	case KindLive:
+		do = func([]byte) tokens.BodySize { return tokens.BodySize{} }
 	}
 	kichCo := do(in.Body)
 	f := &flow{

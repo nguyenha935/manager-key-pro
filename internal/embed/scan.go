@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -89,22 +88,6 @@ func endpointOf(c catalog.ConfigCredential, protocol, upstream string) string {
 
 // excluded nói một model có bị khối loại trừ không, theo luật ký tự đại diện
 // của máy chủ: '*' khớp mọi chuỗi, không phân biệt chữ hoa.
-func excluded(patterns []string, m catalog.ConfigModel) bool {
-	for _, p := range patterns {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		re, err := regexp.Compile("(?i)^" + strings.ReplaceAll(regexp.QuoteMeta(p), `\*`, ".*") + "$")
-		if err != nil {
-			continue
-		}
-		if re.MatchString(strings.TrimSpace(m.Name)) || re.MatchString(m.Exposed()) {
-			return true
-		}
-	}
-	return false
-}
 
 // KindCount là số đo của một loại khối credential trong lần quét.
 type KindCount struct {
@@ -168,7 +151,7 @@ func (s *Service) Scan() (ScanReport, error) {
 			if upstream == "" {
 				upstream = exposed
 			}
-			if exposed == "" || excluded(c.Excluded, m) {
+			if exposed == "" || catalog.Excluded(c.Excluded, m) {
 				continue
 			}
 			k.Models++
