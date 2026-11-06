@@ -40,8 +40,8 @@ jobs:
     runs-on: [self-hosted, mkp]
     # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
     # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
-    # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này đo được khoảng
-    # 4 phút khi máy rảnh và hơn 8 phút khi máy đang biên dịch, cộng tối đa 45
+    # một job nằm chờ một runner không tồn tại. Trọn bộ kiểm này trên tiny đo
+    # được 8 phút khi test còn chạy trên đĩa (xem bước go test), cộng tối đa 45
     # phút của bước đợi máy rảnh ngay dưới.
     timeout-minutes: 70
     steps:
@@ -104,10 +104,18 @@ jobs:
       # chạy trên Node 24 kèm cảnh báo deprecated.
       - uses: actions/checkout@v7
 
+      # TẮT cache của setup-go: máy này tự giữ cache của Go trên đĩa giữa các
+      # lượt (/home/ghrunner/go/pkg/mod 309 MB, ~/.cache/go-build 230 MB).
+      #
+      # Bật thì mỗi lượt tải gói 126 MB do GitHub giữ rồi giải nén ĐÈ lên module
+      # cache sẵn có. Tệp trong đó chỉ đọc (r--r--r--, thư mục r-xr-xr-x) nên tar
+      # báo 7.115 lỗi "Cannot open: File exists", thoát mã 2, và setup-go ghi
+      # cảnh báo khôi phục thất bại (lượt 42176593840). Bước dọn cuối job còn tải
+      # gói ấy lên lại, mất 19–39 giây mỗi lượt mà không được gì.
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
-          cache: true
+          cache: false
 
       # QUÉT CẢ CÂY, không quét theo chỉ mục git.
       #
@@ -132,8 +140,25 @@ jobs:
       #
       # Không test nào gọi mạng ngoài (đã kiểm: chỉ httptest nội bộ), nên lượt
       # chạy này tất định.
+      #
+      # CHẠY TRÊN tmpfs, không trên đĩa của tiny. Phần lớn test mở SQLite thật
+      # trong t.TempDir(), và mỗi lần commit là một lần fsync. Đĩa của tiny là
+      # SSD SATA Samsung MZ7TE256; lúc go test chạy, iostat đo 204 lần flush mỗi
+      # giây và đĩa bận 90%. Cùng bộ test, đo theo từng gói: internal/core mất
+      # 12,6 giây trên máy của GitHub (lượt 40198959048) mà 382–411 giây trên
+      # tiny (42176593840, 42176021683). Còn internal/tokens không đụng đĩa thì
+      # tiny lại nhanh hơn (1,3 → 0,6 giây). Tức là chậm vì fsync, không vì CPU.
+      #
+      # TMPDIR trỏ vào /dev/shm thì t.TempDir() và thư mục tạm của go build đều
+      # nằm trong RAM (/dev/shm không mount noexec nên binary test chạy được).
+      # Các test này kiểm hành vi, không kiểm độ bền khi mất điện, nên phép kiểm
+      # không mất gì. Mỗi lượt một thư mục riêng, xoá khi xong kể cả khi đỏ.
       - name: go test
-        run: go test ./... -count=1
+        run: |
+          TMPDIR=$(mktemp -d /dev/shm/mkp-test.XXXXXX)
+          export TMPDIR
+          trap 'rm -rf "$TMPDIR"' EXIT
+          go test ./... -count=1
 
       # webcheck chỉ cần bash, python3 và node, không mở cơ sở dữ liệu và không
       # cần máy chủ nào đang chạy.
