@@ -222,6 +222,11 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if modelNote != "" {
 		result.Note = joinNote(result.Note, modelNote)
 	}
+	// Nối SAU Reconcile, như ghi chú về model: nó không thay con số nào, nên
+	// không được hạ nguồn token xuống ước lượng.
+	if f.UsageNote != "" {
+		result.Note = joinNote(result.Note, f.UsageNote)
+	}
 	if clientGotError(in) {
 		result.RealOutput = false
 	}

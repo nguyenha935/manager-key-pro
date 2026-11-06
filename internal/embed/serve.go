@@ -2,8 +2,6 @@ package embed
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,7 +107,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requestID := newRequestID()
+	requestID := request.NewID()
 	adm := s.Engine.AdmitDirect(request.InterceptPayload{
 		RequestID: requestID, SourceFormat: "openai",
 		Model: req.model, RequestedModel: req.model,
@@ -348,14 +346,4 @@ func writeError(w http.ResponseWriter, status int, code, message string, retryAf
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{"type": code, "message": message},
 	})
-}
-
-// newRequestID sinh mã request dạng UUID ngẫu nhiên, cùng dạng mã máy chủ đặt.
-func newRequestID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	h := hex.EncodeToString(b)
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }

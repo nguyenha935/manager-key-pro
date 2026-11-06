@@ -40,10 +40,16 @@ import (
 // lượt ấy không đi qua hook của máy chủ: cổng người dùng của plugin nhận nó,
 // gọi nhà cung cấp, rồi chốt bằng FinishEmbed. Nó vẫn đi qua ĐÚNG cổng nhận và
 // ĐÚNG hàm chốt của hai loại kia.
+//
+// Lượt Live là loại thứ tư, cùng lý do: máy chủ không có đường WebSocket
+// BidiGenerateContent nào. Một phiên Live có nhiều lượt, và MỖI LƯỢT là một
+// request: mở bằng AdmitDirect, chốt bằng FinishLive khi nhà cung cấp báo lượt
+// xong, xem gói live.
 const (
 	KindChat  = "chat"
 	KindCount = "count"
 	KindEmbed = "embed"
+	KindLive  = "live"
 )
 
 // Chỗ đã chốt. Cột này để ĐO chứ không để quyết: tỷ lệ 'complete' cao lên
@@ -196,8 +202,12 @@ type flow struct {
 	FirstChunkAt int64
 	ResponseBuf  []byte
 	// Delivered nói người gọi đã nhận một kết quả không phải chữ, xem
-	// tokens.ReconcileInput.Delivered. Chỉ đường embeddings đặt nó.
+	// tokens.ReconcileInput.Delivered. Chỉ đường embeddings và đường Live đặt
+	// nó.
 	Delivered bool
+	// UsageNote là ghi chú về lời khai mà chỉ đường gọi biết, nối vào ghi chú
+	// của dòng chốt. Chỉ đường Live đặt nó: số token theo phương thức.
+	UsageNote string
 
 	// HoldPlaced nói request này có phần giữ chỗ cần đóng hay không.
 	HoldPlaced bool

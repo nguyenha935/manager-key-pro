@@ -83,12 +83,13 @@ Khách cần **hai** địa chỉ:
 - **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định 8788, đường dẫn
   `/user`): xem key, hạn mức, log, mua gói.
 
-Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user` và
-`/v1/embeddings` về trang người dùng, mọi đường khác về CPA. Trang quản trị hiện
-**Địa chỉ API cho khách** và mẫu cấu hình đã điền sẵn số của máy.
+Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user`, `/v1/embeddings`
+và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang người dùng,
+mọi đường khác về CPA. Trang quản trị hiện **Địa chỉ API cho khách** và mẫu cấu
+hình đã điền sẵn số của máy.
 
-`/v1/embeddings` đi về cổng trang người dùng vì CPA không có đường embeddings
-nào; MKP tự phục vụ nó, xem mục 4.
+`/v1/embeddings` và Gemini Live đi về cổng trang người dùng vì CPA không có hai
+đường ấy; MKP tự phục vụ chúng, xem mục 4 và mục 5.
 
 ### Cloudflare Tunnel có tên (khuyên dùng)
 
@@ -115,6 +116,9 @@ ingress:
     path: ^/v1/embeddings$
     service: http://127.0.0.1:8788
   - hostname: api.example.com
+    path: ^(/v1(alpha|beta))?/ws/google\.ai\.generativelanguage\.
+    service: http://127.0.0.1:8788
+  - hostname: api.example.com
     service: http://127.0.0.1:8317
   - service: http_status:404
 ```
@@ -126,7 +130,7 @@ hay 8788.
 
 ```caddyfile
 api.example.com {
-	@portal path /user /user/* /v1/embeddings
+	@portal path /user /user/* /v1/embeddings /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
 	handle @portal {
 		reverse_proxy 127.0.0.1:8788
 	}
@@ -139,7 +143,8 @@ api.example.com {
 ```
 
 Với nginx, `proxy_buffering off` là bắt buộc để câu trả lời stream không bị giữ
-lại; mẫu đầy đủ có trong trang quản trị.
+lại, và khối của Gemini Live cần `Upgrade`/`Connection` để nâng cấp WebSocket;
+mẫu đầy đủ có trong trang quản trị.
 
 ### Sau khi có tên miền
 
@@ -159,14 +164,15 @@ lại; mẫu đầy đủ có trong trang quản trị.
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
 - Địa chỉ **đổi** mỗi lần bật lại, nên link đã gửi khách sẽ hỏng.
-- Nó **chỉ công bố trang người dùng** và `/v1/embeddings`, không công bố API
-  chat.
+- Nó **chỉ công bố trang người dùng**, `/v1/embeddings` và Gemini Live, không
+  công bố API chat.
 
 ### Chỉ trong mạng nội bộ
 
 `tunnel_mode: off`. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`; trang
 người dùng cần `portal_listen` nghe ngoài 127.0.0.1, ví dụ `:8788`. Embeddings
-khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`.
+khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Gemini Live ở
+`ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
 ## 4. Embeddings
 
@@ -197,7 +203,7 @@ openai-compatibility:
 
 Mỗi lần danh mục được làm tươi, MKP quét lại `config.yaml`, nhận ra model
 embedding (theo tên, theo loại model litellm khai, hoặc người vận hành đánh dấu
-tay ở trang **Embedding**) và gọi thử một câu ngắn. Model dùng được ngay khi lần
+tay ở trang **API bổ sung**, tab *Embeddings*) và gọi thử một câu ngắn. Model dùng được ngay khi lần
 gọi thử trả vector.
 
 | Khối credential | Giao thức MKP gọi |
@@ -218,7 +224,7 @@ curl https://api.example.com/v1/embeddings \
 ```
 
 **Nguồn riêng của MKP.** Nhà cung cấp không có trong CPA thì thêm thẳng ở trang
-**Embedding**, mục *Nguồn riêng của MKP*: tên gọi, giao thức (OpenAI `/embeddings`
+**API bổ sung**, tab *Embeddings*, mục *Nguồn riêng của MKP*: tên gọi, giao thức (OpenAI `/embeddings`
 hoặc Gemini), base URL, khoá, proxy và danh sách model (mỗi dòng `tên gửi nhà cung
 cấp` hoặc `tên gửi nhà cung cấp = tên khách gọi`). Khoá được mã hoá bằng
 `encryption_key` của plugin, không bao giờ hiện lại, và `mkpctl rotate-secret`
@@ -230,3 +236,63 @@ CPA.
 `dimensions` và `encoding_format: base64` dùng được với mọi giao thức. Nhà cung
 cấp nào không khai số token (đường tương thích OpenAI của Google là một ví dụ đã
 đo) thì MKP ước lượng từ độ dài yêu cầu, và dòng chốt ghi rõ là ước lượng.
+
+## 5. Gemini Live
+
+CPA không có đường WebSocket `BidiGenerateContent` của Gemini Live (đã đọc tới
+bản 8.0.58): khách gọi tới nhận 404. MKP phục vụ nó trên cổng trang người dùng,
+bằng **chính các khối `gemini-api-key` trong `config.yaml` của CPA**, đúng đường
+của Google:
+
+```
+wss://api.example.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent
+```
+
+MKP nhận cả dạng `v1alpha` và dạng có tiền tố phiên bản (`/v1beta/ws/…`) mà thư
+viện Gemini dựng khi base URL kết bằng `/v1beta`. Thư viện Gemini nào cũng dùng
+được: đổi base URL sang tên miền của mình và dùng key do MKP cấp, gửi bằng tiêu
+đề `x-goog-api-key` hoặc tham số `?key=`. Token tạm thời (`access_token`) chưa hỗ
+trợ.
+
+```python
+from google import genai
+
+client = genai.Client(api_key="<key do MKP cấp>",
+                      http_options={"base_url": "https://api.example.com"})
+config = {"response_modalities": ["AUDIO"], "output_audio_transcription": {}}
+async with client.aio.live.connect(model="gemini-3.8-live", config=config) as session:
+    ...
+```
+
+**Thêm một model Live** là khai nó trong khối `gemini-api-key`, như mọi model:
+
+```yaml
+gemini-api-key:
+  - api-key: AIza...
+    models:
+      - name: gemini-3.8-live
+        alias: Gemini 3.8 Live
+```
+
+Khách gọi được bằng cả alias lẫn tên của Google (`gemini-3.8-live`); MKP quy về
+alias, vì danh sách model của CPA chỉ có alias. Credential OAuth và khối Vertex
+không có đường này. Model Live chỉ trả âm thanh: xin `TEXT` thì Google đóng phiên
+với mã 1007; muốn có chữ thì bật `output_audio_transcription`.
+
+**Tính tiền theo lượt.** Mỗi lượt hỏi đáp của một phiên là một request: lượt đầu
+qua cổng nhận ngay khi khách gửi `setup` (trước khi MKP nối tới Google), mỗi lượt
+sau qua cổng nhận khi khách gửi nội dung đầu tiên của lượt, và chốt bằng
+`usageMetadata` Google khai khi lượt xong. Hết hạn mức hay số dư thì phiên đóng
+với mã 1008 trước khi nội dung ấy tới Google; một phiên dài tiêu vượt nhiều nhất
+một lượt. Google tính lại cả ngữ cảnh của phiên ở mỗi lượt, nên lượt sau thường
+nhiều token vào hơn lượt trước. Gói lượt trừ một lượt cho mỗi lượt hỏi đáp.
+
+**Giá âm thanh.** Bảng giá có một giá vào và một giá ra cho mỗi model, nên token
+âm thanh tính theo giá đó. Google tính âm thanh đắt hơn chữ (nguồn giá litellm khai
+`gemini-3.8-live`: chữ 0,75 vào / 4,5 ra, âm thanh 3 vào / 12 ra USD mỗi triệu
+token). Muốn thu theo âm thanh thì đặt giá riêng cho model ở **Bảng giá**. Ghi chú
+của mỗi dòng chốt có số token theo phương thức (`TEXT`, `AUDIO`).
+
+Trang **API bổ sung**, tab *Gemini Live*, hiện địa chỉ cho khách, các model Live
+khai trong `config.yaml` và các phiên đang mở. Khởi động lại CPA đóng mọi phiên
+với mã 1012; lượt đang dở lúc ấy không thu.

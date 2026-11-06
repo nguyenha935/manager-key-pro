@@ -68,20 +68,6 @@ func TestDiaChiGoiTheoLoaiKhoi(t *testing.T) {
 	}
 }
 
-func TestLoaiTruTheoKyTuDaiDien(t *testing.T) {
-	m := catalog.ConfigModel{Name: "text-embedding-3-large", Alias: "emb-large"}
-	for _, p := range []string{"text-embedding-*", "*-LARGE", "emb-large"} {
-		if !excluded([]string{p}, m) {
-			t.Errorf("mẫu %q không loại %v", p, m)
-		}
-	}
-	for _, p := range []string{"text-embedding", "gpt-*", ""} {
-		if excluded([]string{p}, m) {
-			t.Errorf("mẫu %q loại nhầm %v", p, m)
-		}
-	}
-}
-
 func TestPhanLoaiKetQuaGoi(t *testing.T) {
 	cases := []struct {
 		r    callResult

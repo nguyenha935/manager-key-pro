@@ -88,5 +88,6 @@ func AttachManagement(a *App) {
 		},
 		ProbeQuota: a.ProbeQuotaNow,
 		Embed:      a.Embed,
+		Live:       a.Live,
 	}}
 }

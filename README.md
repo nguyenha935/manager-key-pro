@@ -27,9 +27,10 @@ nginx, đường hầm nhanh): xem [docs/CAI-DAT.md](docs/CAI-DAT.md). Trang qu�
 hiện cùng hướng dẫn ở Hệ thống · Đường dẫn và Hệ thống · Trang người dùng, với
 mẫu cấu hình điền sẵn số của máy đang chạy.
 
-CPA không có đường `/v1/embeddings`; MKP tự phục vụ nó bằng credential khai
-trong `config.yaml` của CPA và tính tiền như mọi request. Cách khai model và
-các giao thức hỗ trợ: mục 4 của [docs/CAI-DAT.md](docs/CAI-DAT.md).
+CPA không có đường `/v1/embeddings` và đường WebSocket Gemini Live; MKP tự phục
+vụ cả hai bằng credential khai trong `config.yaml` của CPA và tính tiền như mọi
+request (Gemini Live tính theo từng lượt hỏi đáp). Cách khai model và các giao
+thức hỗ trợ: mục 4 và mục 5 của [docs/CAI-DAT.md](docs/CAI-DAT.md).
 
 ## Chạy thử
 

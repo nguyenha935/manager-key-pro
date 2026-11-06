@@ -96,10 +96,10 @@ const VOCAB = [
   'Request miễn phí',      // quy tắc 1: số request đã phục vụ không công của một model chưa có giá
   'Token miễn phí',        // quy tắc 2: cùng cặp với hàng trên, đo bằng token
   'Lần gặp cuối',          // quy tắc 2: khác 'Lần gọi cuối' vì đây là lần cổng vào GẶP tên model
-  // Trang Embedding: plugin tự gọi nhà cung cấp, nên nó có những câu hỏi mà
-  // đường chat (máy chủ gọi) không có.
+  // Trang API bổ sung (Embeddings, Gemini Live): plugin tự gọi nhà cung cấp,
+  // nên nó có những câu hỏi mà đường chat (máy chủ gọi) không có.
   'Giao thức',             // quy tắc 3: ô chứa giao thức plugin dùng để gọi (OpenAI /embeddings, Gemini)
-  'Cách nhận biết',        // quy tắc 1: vì sao model được coi là embedding; 'Nhận ra vì' là ngữ động từ
+  'Cách nhận biết',        // quy tắc 1: vì sao model được coi là embedding hay model Live; 'Nhận ra vì' là ngữ động từ
   'Loại khối',             // quy tắc 1 và 3: loại khối credential trong config.yaml của CPA
   'Số model',              // quy tắc 1: số model một loại khối khai
   'Số model embedding',    // quy tắc 2: cùng gốc 'Số model', khác câu hỏi
