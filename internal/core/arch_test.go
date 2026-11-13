@@ -120,6 +120,29 @@ func TestGoiThuanKhongNhapGiCuaDuAn(t *testing.T) {
 	}
 }
 
+// TestImportsOfDocDuocTep canh chính phép đọc: importsOf không đọc được tệp
+// nào thì mọi phép kiểm bậc ở trên đều xanh suông, vì một gói không nhập gì
+// thì không phạm luật nào.
+func TestImportsOfDocDuocTep(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("tìm gốc cây mã: %v", err)
+	}
+	got := importsOf(t, filepath.Join(root, "internal/core"))
+	for _, want := range []string{"internal/request", "internal/store"} {
+		found := false
+		for _, g := range got {
+			if g == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("importsOf(internal/core) = %v, thiếu %s", got, want)
+		}
+	}
+}
+
 // importsOf trả các gói của dự án mà một thư mục nhập, bỏ qua tệp kiểm thử.
 //
 // Đọc từng tệp .go thay cho parser.ParseDir: hàm ấy đã bị đánh dấu bỏ từ Go
