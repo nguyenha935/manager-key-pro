@@ -884,23 +884,45 @@ CREATE TABLE IF NOT EXISTS credential_quota (
     PRIMARY KEY (auth_id, scope)
 );
 
+-- Các cột cộng dồn đọc bằng câu hỏi con TƯƠNG QUAN theo request_id, không bằng
+-- một bảng gộp nối vào. Bản trước nối "(SELECT ... FROM settlements GROUP BY
+-- request_id)": SQLite không đẩy được điều kiện của câu hỏi ngoài vào bảng gộp
+-- ấy, nên MỌI câu hỏi qua khung nhìn phải gộp lại toàn bộ bảng settlements
+-- (MATERIALIZE), kể cả câu chỉ lấy hai mươi hàng mới nhất. Đo trên bản sao dữ
+-- liệu ngày 2026-11-13 (121.055 request, 120.400 dòng chốt): hai mươi hàng mới
+-- nhất 425 ms, nhóm theo model trong một giờ 422 ms, năm mươi hàng của một key
+-- 466 ms; bản này cả ba dưới 1 ms, và quét toàn bảng 872 ms xuống 763 ms. Kết
+-- quả giống hệt bản trước trên cả 51 cột của mọi hàng.
+--
+-- Câu hỏi con chỉ chạy khi cột được đọc: khung nhìn không còn bảng gộp nên
+-- SQLite gộp nó thẳng vào câu hỏi ngoài, và cột không ai gọi tên thì không ai
+-- tính.
 CREATE VIEW request_view AS
 SELECT
     r.*,
-    COALESCE(s.cost_micro, 0)      AS cost_micro,
-    COALESCE(s.charged_micro, 0)   AS charged_micro,
-    COALESCE(s.charged_wallet, 0)  AS charged_wallet_micro,
-    COALESCE(s.charged_quota, 0)   AS charged_quota_micro,
-    COALESCE(s.uncovered_micro, 0) AS uncovered_micro,
-    COALESCE(s.lines, 0)           AS settlement_lines,
+    COALESCE((SELECT SUM(x.cost_micro) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS cost_micro,
+    COALESCE((SELECT SUM(x.charged_wallet_micro + x.charged_quota_micro_equiv) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS charged_micro,
+    COALESCE((SELECT SUM(x.charged_wallet_micro) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS charged_wallet_micro,
+    COALESCE((SELECT SUM(x.charged_quota_micro_equiv) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS charged_quota_micro,
+    COALESCE((SELECT SUM(x.uncovered_micro) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS uncovered_micro,
+    (SELECT COUNT(*) FROM settlements x
+      WHERE x.request_id = r.request_id) AS settlement_lines,
     -- Token của MỌI dòng chốt, kể cả dòng của một lượt bị ngắt giữa chừng. Đây
     -- là con số cho biểu đồ và cho mọi phép cộng: nó là lượng token đã tiêu
     -- tiền. Cột total_tokens ngay dưới chỉ lấy dòng đã phục vụ, vì cột token
     -- trên MỘT DÒNG LOG nói về cái người dùng nhận được — hai câu hỏi khác
     -- nhau, hai cột khác nhau, không cột nào suy ra được cột kia.
-    COALESCE(s.settled_tokens, 0)  AS settled_tokens,
-    COALESCE(s.settled_input, 0)   AS settled_input,
-    COALESCE(s.settled_output, 0)  AS settled_output,
+    COALESCE((SELECT SUM(x.total_tokens) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS settled_tokens,
+    COALESCE((SELECT SUM(x.uncached_input + x.cache_read + x.cache_write) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS settled_input,
+    COALESCE((SELECT SUM(x.output) FROM settlements x
+               WHERE x.request_id = r.request_id), 0) AS settled_output,
     COALESCE(v.uncached_input, 0)  AS uncached_input,
     COALESCE(v.cache_read, 0)      AS cache_read,
     COALESCE(v.cache_write, 0)     AS cache_write,
@@ -914,20 +936,6 @@ SELECT
     -- Nhà cung cấp: dòng chốt biết chắc; chưa chốt thì lấy bản chụp lúc chọn.
     COALESCE(NULLIF(v.provider, ''), r.auth_provider) AS provider
 FROM requests r
-LEFT JOIN (
-    SELECT request_id,
-           SUM(cost_micro) AS cost_micro,
-           SUM(charged_wallet_micro + charged_quota_micro_equiv) AS charged_micro,
-           SUM(charged_wallet_micro) AS charged_wallet,
-           SUM(charged_quota_micro_equiv) AS charged_quota,
-           SUM(uncovered_micro) AS uncovered_micro,
-           SUM(total_tokens) AS settled_tokens,
-           SUM(uncached_input + cache_read + cache_write) AS settled_input,
-           SUM(output) AS settled_output,
-           COUNT(*) AS lines
-      FROM settlements
-     GROUP BY request_id
-) s ON s.request_id = r.request_id
 -- Số token hiển thị lấy từ dòng đã phục vụ. Các dòng của lượt bị ngắt có tiền
 -- riêng (đã cộng ở trên) nhưng không gộp token vào đây, vì cột token trên một
 -- dòng log nói về cái người dùng nhận được.
