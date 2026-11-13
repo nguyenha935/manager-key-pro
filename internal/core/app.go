@@ -300,7 +300,27 @@ func (a *App) mởVòngĐịnhKỳ() {
 	a.mộtLầnVòng.Do(func() {
 		go a.refreshLoop()
 		go a.quotaLoop()
+		go a.staleLoop()
 	})
+}
+
+// staleInterval là nhịp của vòng chốt request mà máy chủ đã im lặng, xem
+// request.SettleStale. Năm phút là đủ: ngưỡng im lặng là một giờ, nên chốt
+// muộn thêm vài phút không đổi gì, còn một lượt quét chỉ duyệt bộ nhớ.
+const staleInterval = 5 * time.Minute
+
+// staleLoop chốt request chat mà máy chủ không còn hook nào tới.
+func (a *App) staleLoop() {
+	ticker := time.NewTicker(staleInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if a.DB == nil || a.Engine == nil {
+			return
+		}
+		if n := a.Engine.SettleStale(store.Now(), request.StaleAfter); n > 0 {
+			log.Printf("[mkp] đã chốt %d request mà máy chủ im lặng quá %s", n, request.StaleAfter)
+		}
+	}
 }
 
 // refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.
@@ -346,7 +366,7 @@ func (a *App) refreshLoop() {
 		// ngay khi một grant vừa xám; vòng này bắt hai ca đường chính không
 		// thấy: gói chờ xoá mà KHÔNG còn grant nào (nên không key nào kích
 		// MarkStates), và grant xám trên một key đã im lặng từ lâu.
-		if n, err := plans.SweepPurged(a.DB, store.Now()); err != nil {
+		if n, err := plans.SweepPurged(a.DB); err != nil {
 			log.Printf("[mkp] quét gói chờ xoá: %v", err)
 		} else if n > 0 {
 			log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)

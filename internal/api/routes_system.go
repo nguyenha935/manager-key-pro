@@ -10,6 +10,7 @@ func systemExtraRoutes(app *App) []Route {
 		{"GET", "/orders", bind(app, ordersList), ""},
 		{"GET", "/audit", bind(app, auditList), ""},
 		{"GET", "/usage/analytics", bind(app, usageAnalytics), ""},
+		{"GET", "/usage/live", bind(app, usageLive), ""},
 
 		{"GET", "/logs/config", bind(app, logsConfigGet), ""},
 		{"POST", "/logs/config", bind(app, logsConfigSet), "logs.config"},

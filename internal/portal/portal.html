@@ -396,15 +396,19 @@ const _luotBang = {};
 const luotBang = id => _luotBang[id] || (_luotBang[id] = Shared.moiNhat());
 function liveRows(id, load){
   if (!logLiveOn()) return;
+  // Chờ lượt trước về rồi mới gửi lượt mới, và nghỉ khi tab bị ẩn: cùng luật
+  // với nhịp của trang quản trị, xem liveEvery ở đó.
+  let dangChay = false;
   _liveTimers.push(setInterval(async () => {
     const host = document.getElementById(id);
-    if (!host) return;
+    if (!host || dangChay || document.hidden) return;
+    dangChay = true;
     const conMoi = luotBang(id).theo();
     try {
       const html = await load();
       // Trang có thể đã đổi trong lúc chờ mạng; chỉ ghi khi host vẫn là host cũ.
       if (conMoi() && document.getElementById(id) === host) host.innerHTML = html;
-    } catch(e){}
+    } catch(e){} finally { dangChay = false; }
   }, 10000));
 }
 

@@ -105,6 +105,10 @@ type Response struct {
 	NoStore bool
 }
 
+// screenWait là thời gian một tuyến chờ chỗ của màn hình. Biến chứ không phải
+// hằng chỉ để phép kiểm khỏi chờ mười giây.
+var screenWait = store.ScreenWait
+
 // errBadRequest là lỗi do người gọi, không phải do hệ. Nó ra 400.
 var errBadRequest = errors.New("yêu cầu không hợp lệ")
 
@@ -340,6 +344,17 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 	if !found {
 		return reply(http.StatusNotFound, "application/json",
 			mustJSON(map[string]string{"error": "không có tuyến " + method + " " + clean}))
+	}
+
+	// Mọi tuyến giữ một chỗ của màn hình, trừ /health là tuyến không đọc cơ sở
+	// dữ liệu. Xem store.ScreenSlots.
+	if clean != "/health" {
+		release, errHold := a.DB.HoldScreen(screenWait)
+		if errHold != nil {
+			return reply(http.StatusServiceUnavailable, "application/json",
+				mustJSON(map[string]string{"error": errHold.Error(), "code": "busy"}))
+		}
+		defer release()
 	}
 
 	ctx := &Ctx{Method: method, Path: clean, Query: query, Body: body}

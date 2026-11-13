@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -37,18 +36,4 @@ func SetSetting(db *store.DB, key, value string) error {
 
 func isNotFound(err error) bool {
 	return errors.Is(err, store.ErrNotFound) || errors.Is(err, sql.ErrNoRows)
-}
-
-// toCode quy một giá trị mã lỗi về kiểu của gói outcome.
-//
-// Các gói canh trả về outcome.Code sẵn; chuỗi thường chỉ xuất hiện ở vài chỗ
-// gọi trong chính gói này.
-func toCode(v any) outcome.Code {
-	switch c := v.(type) {
-	case outcome.Code:
-		return c
-	case string:
-		return outcome.Code(c)
-	}
-	return ""
 }

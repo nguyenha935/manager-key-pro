@@ -229,7 +229,7 @@ func TestQuetDinhKyDonGoiChoXoaKhongConGrant(t *testing.T) {
 		t.Fatalf("đánh dấu chờ xoá: %v", err)
 	}
 
-	mất, errSweep := SweepPurged(db, store.Now())
+	mất, errSweep := SweepPurged(db)
 	if errSweep != nil {
 		t.Fatalf("quét: %v", errSweep)
 	}

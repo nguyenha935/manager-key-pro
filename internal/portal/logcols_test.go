@@ -26,7 +26,6 @@ var (
 	reĐọcTrường = regexp.MustCompile(`\bl\.([a-z_][a-z0-9_]*)\b`)
 	reKhaiHàm   = regexp.MustCompile(`(?:function\s+([A-Za-z_$][\w$]*)\s*\(\s*l\b|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*l\s*=>)`)
 	reMụcCột    = regexp.MustCompile(`\{\s*id:\s*'([a-z_]+)'`)
-	reTênHàm    = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*\(`)
 	// Mọi định danh, KỂ CẢ tham chiếu hàm không có ngoặc. "render: oTongToken"
 	// là một tham chiếu chứ không phải một lời gọi, và bản đầu của phép kiểm này
 	// bỏ sót đúng nó: đột biến trả bản đồ cột về như cũ mà nó vẫn xanh. Quét

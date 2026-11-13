@@ -311,7 +311,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.URL.Path = strings.TrimPrefix(path, prefix)
 		}
 	}
+	if gatedByScreen(r) {
+		release, errHold := s.db.HoldScreen(screenWait)
+		if errHold != nil {
+			writeErr(w, http.StatusServiceUnavailable, errHold.Error())
+			return
+		}
+		defer release()
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// screenWait là thời gian một lời gọi chờ chỗ của màn hình. Biến chứ không
+// phải hằng chỉ để phép kiểm khỏi chờ mười giây.
+var screenWait = store.ScreenWait
+
+// gatedByScreen nói một lời gọi có phải phép ĐỌC của màn hình không: các
+// trang của người dùng và ba tuyến công khai tra cứu key. Chúng giữ một chỗ
+// của màn hình, xem store.ScreenSlots.
+//
+// Embeddings, Live, đăng nhập, webhook và tệp tĩnh không đi qua đây. Hai
+// đường đầu là request của khách; webhook nạp tiền mà trả bận là để nhà cung
+// cấp thanh toán gửi lại, không có lý do gì bắt nó chờ trang thống kê.
+func gatedByScreen(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	p := r.URL.Path
+	return p == "/me" || strings.HasPrefix(p, "/me/") || strings.HasPrefix(p, "/v1/key/")
 }
 
 // MountPath rút một tiền tố cấu hình về dạng "" hoặc "/x" không có gạch chéo

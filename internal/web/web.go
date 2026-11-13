@@ -52,9 +52,6 @@ const (
 )
 
 var (
-	sharedOnce sync.Once
-	sharedJS   string
-
 	adminOnce sync.Once
 	adminPage []byte
 )
