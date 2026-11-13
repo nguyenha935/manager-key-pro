@@ -130,6 +130,9 @@ node scripts/webcheck/moi_nhat.js
 say "hàm vẽ trang không nuốt lượt điều hướng cũ"
 node scripts/webcheck/luot_dieu_huong.js
 
+say "nhịp live không gửi chồng lượt"
+node scripts/webcheck/nhip_live.js
+
 say "kiểm bản plugin đang chạy sau deploy"
 bash scripts/webcheck/running_plugin.sh
 

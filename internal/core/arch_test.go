@@ -121,33 +121,40 @@ func TestGoiThuanKhongNhapGiCuaDuAn(t *testing.T) {
 }
 
 // importsOf trả các gói của dự án mà một thư mục nhập, bỏ qua tệp kiểm thử.
+//
+// Đọc từng tệp .go thay cho parser.ParseDir: hàm ấy đã bị đánh dấu bỏ từ Go
+// 1.25, và ở đây chỉ cần phần nhập của mỗi tệp.
 func importsOf(t *testing.T, dir string) []string {
 	t.Helper()
-	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, func(info os.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, parser.ImportsOnly)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("đọc thư mục %s: %v", dir, err)
 	}
 
+	fset := token.NewFileSet()
 	seen := map[string]bool{}
 	var out []string
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, imp := range file.Imports {
-				path, errQuote := strconv.Unquote(imp.Path.Value)
-				if errQuote != nil {
-					t.Fatalf("đọc đường dẫn nhập %s: %v", imp.Path.Value, errQuote)
-				}
-				if !strings.HasPrefix(path, modulePath) {
-					continue
-				}
-				rel := strings.TrimPrefix(path, modulePath)
-				if !seen[rel] {
-					seen[rel] = true
-					out = append(out, rel)
-				}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, errParse := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
+		if errParse != nil {
+			t.Fatalf("đọc tệp %s: %v", name, errParse)
+		}
+		for _, imp := range file.Imports {
+			path, errQuote := strconv.Unquote(imp.Path.Value)
+			if errQuote != nil {
+				t.Fatalf("đọc đường dẫn nhập %s: %v", imp.Path.Value, errQuote)
+			}
+			if !strings.HasPrefix(path, modulePath) {
+				continue
+			}
+			rel := strings.TrimPrefix(path, modulePath)
+			if !seen[rel] {
+				seen[rel] = true
+				out = append(out, rel)
 			}
 		}
 	}

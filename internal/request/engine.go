@@ -60,6 +60,9 @@ const (
 	ByComplete   = "complete"
 	ByPolicy     = "policy"
 	ByBoot       = "boot"
+	// ByStale là lượt chốt của vòng dọn request mà máy chủ không còn báo gì,
+	// xem SettleStale.
+	ByStale = "stale"
 )
 
 // Gate là cổng canh ở cửa vào: trạng thái chủ key, danh sách model, địa chỉ
@@ -227,19 +230,33 @@ type flow struct {
 	ComboTarget string
 
 	OverflowToWallet bool
+
+	// lastSeen là mốc mili giây lần cuối một hook của máy chủ tìm tới request
+	// này, xem lookup. SettleStale đọc nó để biết máy chủ đã im với request ấy
+	// bao lâu. Nguyên tử vì hook ghi nó mà không giữ khoá của flow.
+	lastSeen atomic.Int64
 }
 
 // register đưa một request đang chạy vào bộ nhớ.
-func (e *Engine) register(f *flow) { e.flows.Store(f.RequestID, f) }
+func (e *Engine) register(f *flow) {
+	f.lastSeen.Store(store.Now())
+	e.flows.Store(f.RequestID, f)
+}
 
 // lookup tìm request đang chạy. Không thấy nghĩa là request này không phải của
 // plugin, hoặc đã chốt và dọn xong.
+//
+// Mọi hook của máy chủ tìm request qua đây hoặc qua lookupByTrace, nên hai hàm
+// này là chỗ ghi mốc lastSeen.
 func (e *Engine) lookup(requestID string) (*flow, bool) {
 	v, ok := e.flows.Load(requestID)
 	if !ok {
 		return nil, false
 	}
 	f, ok := v.(*flow)
+	if ok {
+		f.lastSeen.Store(store.Now())
+	}
 	return f, ok
 }
 
@@ -269,6 +286,9 @@ func (e *Engine) lookupByTrace(traceID string) (*flow, bool) {
 		}
 		return true
 	})
+	if found != nil {
+		found.lastSeen.Store(store.Now())
+	}
 	return found, found != nil
 }
 

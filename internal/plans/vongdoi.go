@@ -237,10 +237,7 @@ func MarkPurge(db *store.DB, id string, at int64) error {
 //
 // Trả về số HÀNG PACKAGES đã mất, để người gọi ghi log được một con số thay vì
 // một câu chung chung.
-func SweepPurged(db *store.DB, at int64) (int, error) {
-	if at == 0 {
-		at = store.Now()
-	}
+func SweepPurged(db *store.DB) (int, error) {
 	var đãXoá int
 	err := db.Tx(func(tx *sql.Tx) error {
 		rows, errRows := tx.Query(`SELECT id FROM packages WHERE purge_at > 0`)

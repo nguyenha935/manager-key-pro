@@ -34,6 +34,8 @@ var ErrNotFound = errors.New("không tìm thấy")
 // DB bọc kết nối SQLite dùng chung cho mọi kho dữ liệu.
 type DB struct {
 	sql *sql.DB
+	// screens là các chỗ dành cho màn hình, xem ScreenSlots.
+	screens chan struct{}
 }
 
 // CỡHồ là số kết nối tối đa của hồ.
@@ -44,6 +46,25 @@ type DB struct {
 // kết nối đang chờ chính khoá ấy. Mở ra ngoài gói vì phép kiểm chùm request
 // đồng thời phải chạy trên đúng cỡ hồ của bản thật.
 const CỡHồ = 4
+
+// ScreenSlots là số lời gọi của màn hình (trang quản trị, cổng người dùng) được
+// chạy cùng lúc, xem HoldScreen.
+//
+// Hai trên bốn kết nối: hai kết nối còn lại luôn để dành cho đường request của
+// khách. Ngày 2026-11-13 trang Tổng quan hỏi khối thống kê ba giây một lần, mỗi
+// lượt tốn ba tới năm giây, và các lượt chồng lên nhau. Từ 14:08 tới 14:19 mỗi
+// lượt kéo dài một tới hai phút, hook của plugin phải chờ kết nối tới khi máy
+// chủ huỷ, và khách nhận 401 sau đúng tám giây.
+const ScreenSlots = CỡHồ - 2
+
+// ScreenWait là thời gian tối đa một lời gọi của màn hình chờ chỗ.
+//
+// Hết chỗ là hệ đang bận. Trả lỗi bận sau vài giây tốt hơn để lời gọi xếp hàng
+// tới khi máy chủ cắt nó sau hai phút, vì hàng đợi ấy chính là thứ đã nghẽn.
+const ScreenWait = 10 * time.Second
+
+// ErrScreenBusy báo mọi chỗ của màn hình đang bận quá ScreenWait.
+var ErrScreenBusy = errors.New("hệ đang bận, thử lại sau ít giây")
 
 // Open mở tệp dữ liệu và áp lược đồ. Gọi lại trên tệp đã có là an toàn: mọi
 // câu lệnh trong schema.sql đều có IF NOT EXISTS.
@@ -63,7 +84,7 @@ func Open(path string) (*DB, error) {
 	handle.SetMaxIdleConns(CỡHồ)
 	handle.SetConnMaxLifetime(time.Hour)
 
-	db := &DB{sql: handle}
+	db := &DB{sql: handle, screens: make(chan struct{}, ScreenSlots)}
 	if errPrepare := db.prepare(); errPrepare != nil {
 		if errClose := handle.Close(); errClose != nil {
 			return nil, fmt.Errorf("%w (và đóng kết nối: %v)", errPrepare, errClose)
@@ -256,3 +277,26 @@ func (d *DB) Tx(fn func(tx *sql.Tx) error) (err error) {
 
 // Now là mốc thời gian mili giây dùng cho mọi bảng.
 func Now() int64 { return time.Now().UnixMilli() }
+
+// HoldScreen giữ một chỗ của màn hình trong lúc một lời gọi của trang quản trị
+// hay cổng người dùng chạy. Gọi hàm trả về để nhả chỗ.
+//
+// Chờ quá wait thì trả ErrScreenBusy. Đường request của khách KHÔNG đi qua đây.
+func (d *DB) HoldScreen(wait time.Duration) (func(), error) {
+	if d.screens == nil {
+		return func() {}, nil
+	}
+	select {
+	case d.screens <- struct{}{}:
+		return func() { <-d.screens }, nil
+	default:
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case d.screens <- struct{}{}:
+		return func() { <-d.screens }, nil
+	case <-timer.C:
+		return nil, ErrScreenBusy
+	}
+}

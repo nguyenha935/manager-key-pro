@@ -1,0 +1,70 @@
+package request
+
+import (
+	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+)
+
+// StaleAfter là khoảng máy chủ im lặng với một request chat mà sau đó
+// SettleStale chốt nó.
+//
+// Một giờ, rộng hơn nhiều so với một luồng dài thật: mốc tính từ hook CUỐI
+// CÙNG tìm tới request, không tính từ lúc mở, nên một luồng đang chảy chữ
+// thì mỗi khung đều đặt lại mốc.
+const StaleAfter = time.Hour
+
+// noteStale là lý do ghi vào dòng chốt của request do SettleStale chốt.
+const noteStale = "máy chủ không báo kết thúc request trong một giờ, plugin tự chốt theo số liệu đã gom"
+
+// SettleStale chốt những request chat mà máy chủ đã im lặng quá idle.
+//
+// VÌ SAO CẦN. Request chat chỉ được chốt khi một hook của máy chủ tới: khung
+// cuối, thân phản hồi, hoặc lượt kết thúc. Ngày 2026-11-13 plugin nghẽn mười
+// một phút (14:08–14:19). Máy chủ ghi 589 lời gọi hook bị huỷ, và mười hai
+// request đã trả chữ không có dòng log chốt nào, cũng không bao giờ chốt: hook
+// đưa chúng tới settle đã không tới. Một request khác (00:54) thì
+// có chạy tới settle, nhưng giao dịch gặp SQLITE_BUSY. settle gỡ cờ để "đường
+// sau còn thử lại", mà cả ba đường đều đã đi qua rồi. Cả mười ba treo tới lần
+// khởi động sau, giữ nguyên phần giữ chỗ hạn mức của khách.
+//
+// VÌ SAO KHÔNG GIẪM LÊN CỬA CHỐT như hai vòng quét đã bỏ (xem CloseOrphans).
+// Vòng cũ đóng phần giữ chỗ BẰNG SQL, bên ngoài cửa chốt, nên hoàn trước khi
+// cửa chốt kịp trừ. Hàm này không tự đụng tới tiền: nó gọi chính settle, dưới
+// khoá của flow, với cờ Finalized. Một hook tới cùng lúc thì một trong hai
+// thấy cờ và lui. Nó bỏ qua flow đang hẹn chốt (goroutine của finalize sẽ chốt
+// trong HostWait), và chỉ xét chat. Embeddings và Live do chính plugin phục vụ
+// từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed hoặc FinishLive khi
+// thoát.
+//
+// Chốt THEO SỐ LIỆU ĐÃ GOM, như khi máy chủ báo lượt thất bại: đã trả chữ thì
+// tính phần đã trả, chưa trả gì thì hoàn nguyên. Khác với CloseOrphans: hàm
+// ấy chạy lúc khởi động, khi bộ gom số liệu đã chết theo tiến trình cũ.
+//
+// Trả về số request đã chốt.
+func (e *Engine) SettleStale(now int64, idle time.Duration) int {
+	cutoff := now - idle.Milliseconds()
+	var stale []*flow
+	e.flows.Range(func(_, v any) bool {
+		if f, ok := v.(*flow); ok && f.Kind == KindChat && f.lastSeen.Load() <= cutoff {
+			stale = append(stale, f)
+		}
+		return true
+	})
+	settled := 0
+	for _, f := range stale {
+		f.mu.Lock()
+		skip := f.Finalized || f.Closing
+		f.mu.Unlock()
+		if skip {
+			continue
+		}
+		e.settle(f, finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale})
+		f.mu.Lock()
+		if f.Finalized {
+			settled++
+		}
+		f.mu.Unlock()
+	}
+	return settled
+}

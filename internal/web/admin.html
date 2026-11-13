@@ -463,7 +463,21 @@ const DAI_LUONG = [['token', 'Token'], ['request', 'Request'], ['credit', 'Credi
 
 /* ===== Bộ hẹn giờ của các khối live: navigate() dọn sạch trước khi vẽ trang mới ===== */
 let _liveTimers = [];
-function liveEvery(ms, fn){ const id = setInterval(fn, ms); _liveTimers.push(id); return id; }
+/* Mỗi nhịp chờ lượt trước về rồi mới gửi lượt mới, và nghỉ khi tab bị ẩn.
+ * Bản trước gửi đều tay bất kể lượt trước: ngày 2026-11-13 khối thống kê tốn
+ * ba tới năm giây mà nhịp là ba giây, các lượt chồng lên nhau, hai tab mở cả
+ * ngày gửi 12.635 lượt, và từ 14:08 tới 14:19 plugin nghẽn tới mức khách nhận
+ * 401. */
+function liveEvery(ms, fn){
+  let dangChay = false;
+  const id = setInterval(async () => {
+    if (dangChay || document.hidden) return;
+    dangChay = true;
+    try { await fn(); } catch(e){} finally { dangChay = false; }
+  }, ms);
+  _liveTimers.push(id);
+  return id;
+}
 function stopLiveTimers(){ _liveTimers.forEach(clearInterval); _liveTimers = []; }
 
 /* ===== Router ===== */
@@ -908,11 +922,17 @@ async function uaLoad(){
     if (rr && a.recent) rr.innerHTML = logTable(a.recent, 'dashboard', {empty: 'Chưa có request nào'});
   } catch(e){ if (conMoi()) host.innerHTML = '<div class="note bad">Không đọc được số liệu: '+esc(e.message)+'</div>'; }
 }
-/* Nhịp 3 giây chỉ chạm phần live, không vẽ lại biểu đồ. */
+/* Nhịp 3 giây chỉ chạm phần live, không vẽ lại biểu đồ, và hỏi tuyến nhịp
+ * riêng chứ không hỏi lại cả khối thống kê. Hai mươi hàng gần nhất tốn gần
+ * một giây nên chỉ xin mười giây một lần. */
+const UA_RECENT_MS = 10000;
+let uaRecentAt = 0;
 async function uaTickLive(){
   if (!$('#ua-live-rate')) return;
   try {
-    const a = await apiGet(uaQuery());
+    const xinHang = Date.now() - uaRecentAt >= UA_RECENT_MS;
+    const a = await apiGet('/usage/live' + (xinHang ? '?recent=1' : ''));
+    if (xinHang) uaRecentAt = Date.now();
     const lv = a.live || {};
     const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
     set('ua-live-rate', fmtInt(lv.minute_total||0) + ' req/phút');
