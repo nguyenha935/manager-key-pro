@@ -17,6 +17,8 @@ func systemoneRoutes(app *App) []Route {
 		{"POST", "/systemone/sources", bind(app, systemoneSourceSave), "systemone.source"},
 		{"POST", "/systemone/sources/delete", bind(app, systemoneSourceDelete), "systemone.source.delete"},
 		{"POST", "/systemone/probe", bind(app, systemoneProbe), "systemone.probe"},
+		// Chỉ đọc danh sách của nhà cung cấp, không đổi gì: không ghi sổ thao tác.
+		{"POST", "/systemone/models", bind(app, systemoneModels), ""},
 	}
 }
 
@@ -76,6 +78,28 @@ func systemoneSourceDelete(a *App, c *Ctx) (any, error) {
 	}
 	c.auditDetail = id
 	return map[string]any{"deleted": id}, nil
+}
+
+// systemoneModels lấy danh sách model của một nguồn, kể cả nguồn chưa lưu: form
+// gửi đúng các ô đang có. POST chứ không GET vì thân có thể mang khoá vừa gõ.
+func systemoneModels(a *App, c *Ctx) (any, error) {
+	if err := systemoneService(a); err != nil {
+		return nil, err
+	}
+	var in systemone.ListInput
+	if err := c.Bind(&in); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := a.SystemOne.ListModels(ctx, in)
+	if err != nil {
+		if errors.Is(err, systemone.ErrInvalid) {
+			return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+		}
+		return nil, fmt.Errorf("%w: %v", errUnavailable, err)
+	}
+	return out, nil
 }
 
 // systemoneProbe gọi thử một nguồn bằng một câu hỏi ngắn. Chờ ngay trong tuyến:
