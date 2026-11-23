@@ -133,6 +133,9 @@ node scripts/webcheck/luot_dieu_huong.js
 say "nhịp live không gửi chồng lượt"
 node scripts/webcheck/nhip_live.js
 
+say "ô Model và danh sách tick của nguồn Decision khớp nhau"
+node scripts/webcheck/chon_model_decision.js
+
 say "kiểm bản plugin đang chạy sau deploy"
 bash scripts/webcheck/running_plugin.sh
 
