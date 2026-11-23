@@ -3740,7 +3740,7 @@ function soSourceForm(id){
       + ctl('Khoá', sel('so-keyfrom', creds, s.key_from || ''))
       + hai(ctl('Khoá riêng', inp('so-key', '', s.has_key ? 'đang có khoá …'+s.key_last4+', để trống là giữ' : 'chỉ khi không mượn khoá của CPA', 'password', 'autocomplete="new-password"')),
             ctl('Proxy', inp('so-proxy', s.proxy_url || '', 'để trống là theo credential CPA hoặc gọi thẳng')))
-      + ctl('Model', '<textarea id="so-models" rows="4" style="font-family:var(--font-mono)" placeholder="jev-1.13-free&#10;jev-1.14 = jev">'+esc(models)+'</textarea>')
+      + ctl('Model', '<textarea id="so-models" rows="4" style="font-family:var(--font-mono)" oninput="soSyncTicks()" placeholder="jev-1.13-free&#10;jev-1.14 = jev">'+esc(models)+'</textarea>')
       + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "soFetchModels('"+esc(id || '')+"')")+'</div><div id="so-list"></div>'
       + '<span class="help">Bấm Lấy danh sách model để chọn từ danh sách của nhà cung cấp, bằng địa chỉ và khoá đang điền ở trên. Ô Model vẫn sửa tay được: mỗi dòng một model, tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Để trống Base URL là dùng OpenCode ('+esc(_soDefaultBase)+'); plugin gọi &lt;Base URL&gt;/systemone.</span>'
       + hai(ctl('Ưu tiên', inp('so-prio', String(s.priority || 0), '', 'number')),
@@ -3752,7 +3752,9 @@ function soSourceForm(id){
 }
 /* Danh sách model của nhà cung cấp. Tick một model là thêm một dòng vào ô
  * Model, bỏ tick là gỡ dòng ấy; dòng đã có tên khách gọi (= alias) được giữ
- * nguyên, và dòng gõ tay không có trong danh sách không bị đụng tới. */
+ * nguyên, và dòng gõ tay không có trong danh sách không bị đụng tới. Chiều
+ * ngược lại cũng giữ: sửa chữ trong ô Model thì ô tick theo tên ở đầu mỗi dòng
+ * (phần trước dấu =), xem soSyncTicks. */
 const soPrice = v => '$'+Number(v).toLocaleString('vi-VN', {maximumFractionDigits: 4});
 function soModelLines(){
   return val('so-models').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
@@ -3782,6 +3784,13 @@ async function soFetchModels(id){
         : '<div class="empty">Nhà cung cấp không liệt kê model nào đi được đường này</div>')
       + '</div></div><span class="help">'+esc(note)+', lấy từ '+esc(r.url)+'. Model chưa có giá ở Bảng giá thì khách gọi không mất tiền: đặt giá hoặc tên gọi khác trước khi mở.</span>';
   } catch(e){ box.innerHTML = ''; fail(e); }
+}
+function soSyncTicks(){
+  const names = new Set(soModelLines().map(l => l.name));
+  document.querySelectorAll('#so-tree input[type=checkbox]').forEach(cb => {
+    cb.checked = names.has(cb.value);
+    cb.closest('.tree-c').classList.toggle('on', cb.checked);
+  });
 }
 function soPick(cb){
   cb.closest('.tree-c').classList.toggle('on', cb.checked);
