@@ -83,13 +83,13 @@ Khách cần **hai** địa chỉ:
 - **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định 8788, đường dẫn
   `/user`): xem key, hạn mức, log, mua gói.
 
-Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user`, `/v1/embeddings`
-và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang người dùng,
-mọi đường khác về CPA. Trang quản trị hiện **Địa chỉ API cho khách** và mẫu cấu
-hình đã điền sẵn số của máy.
+Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user`, `/v1/embeddings`,
+`/v1/systemone` và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang
+người dùng, mọi đường khác về CPA. Trang quản trị hiện **Địa chỉ API cho khách**
+và mẫu cấu hình đã điền sẵn số của máy.
 
-`/v1/embeddings` và Gemini Live đi về cổng trang người dùng vì CPA không có hai
-đường ấy; MKP tự phục vụ chúng, xem mục 4 và mục 5.
+`/v1/embeddings`, `/v1/systemone` và Gemini Live đi về cổng trang người dùng vì
+CPA không có ba đường ấy; MKP tự phục vụ chúng, xem mục 4, 5 và 6.
 
 ### Cloudflare Tunnel có tên (khuyên dùng)
 
@@ -116,6 +116,9 @@ ingress:
     path: ^/v1/embeddings$
     service: http://127.0.0.1:8788
   - hostname: api.example.com
+    path: ^/v1/systemone$
+    service: http://127.0.0.1:8788
+  - hostname: api.example.com
     path: ^(/v1(alpha|beta))?/ws/google\.ai\.generativelanguage\.
     service: http://127.0.0.1:8788
   - hostname: api.example.com
@@ -130,7 +133,7 @@ hay 8788.
 
 ```caddyfile
 api.example.com {
-	@portal path /user /user/* /v1/embeddings /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
+	@portal path /user /user/* /v1/embeddings /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
 	handle @portal {
 		reverse_proxy 127.0.0.1:8788
 	}
@@ -164,14 +167,15 @@ mẫu đầy đủ có trong trang quản trị.
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
 - Địa chỉ **đổi** mỗi lần bật lại, nên link đã gửi khách sẽ hỏng.
-- Nó **chỉ công bố trang người dùng**, `/v1/embeddings` và Gemini Live, không
-  công bố API chat.
+- Nó **chỉ công bố trang người dùng**, `/v1/embeddings`, `/v1/systemone` và
+  Gemini Live, không công bố API chat.
 
 ### Chỉ trong mạng nội bộ
 
 `tunnel_mode: off`. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`; trang
 người dùng cần `portal_listen` nghe ngoài 127.0.0.1, ví dụ `:8788`. Embeddings
-khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Gemini Live ở
+khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Decision ở
+`http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
 ## 4. Embeddings
@@ -296,3 +300,57 @@ của mỗi dòng chốt có số token theo phương thức (`TEXT`, `AUDIO`).
 Trang **API bổ sung**, tab *Gemini Live*, hiện địa chỉ cho khách, các model Live
 khai trong `config.yaml` và các phiên đang mở. Khởi động lại CPA đóng mọi phiên
 với mã 1012; lượt đang dở lúc ấy không thu.
+## 6. Decision (System One)
+
+Model **quyết định** (Jev của TypeSafe AI, GPT 6 Luna Decision, Gemini Decision 1)
+không sinh chữ: khách gửi một trạng thái (`state`) và các câu hỏi có kiểu
+(`questions`), model trả giá trị và xác suất cho từng câu. Lối gọi này không phải
+chat completions và CPA không có đường nào cho nó (đã tìm trong mã nguồn 8.1.2).
+MKP phục vụ `POST /v1/systemone` trên cổng trang người dùng:
+
+```bash
+curl https://api.example.com/v1/systemone \
+  -H "Authorization: Bearer <key do MKP cấp>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "jev-1.13-free",
+       "state": "Đơn hàng giao trễ ba ngày, khách muốn hoàn tiền ngay.",
+       "questions": {
+         "urgent": {"type": "noul", "instructions": "Yêu cầu này có cần xử lý gấp không?"},
+         "frustration": {"type": "score", "instructions": "Khách bực đến mức nào?",
+                         "criteria": ["Bình thường", "Bực", "Rất giận"]}}}'
+```
+
+Câu trả lời giữ nguyên khuôn của nhà cung cấp (`answers` khoá theo mã câu hỏi,
+`usage.input_tokens`, `usage.output_tokens`), trừ hai trường của riêng nhà cung
+cấp: `usage.cost` (giá gốc) và `usage.opencode` (sổ thanh toán của OpenCode).
+
+**Nguồn** khai ở trang **API bổ sung**, tab *Decision*: tên gọi, địa chỉ gốc (để
+trống là OpenCode, `https://opencode.ai/inference/systemone/v1`; MKP gọi
+`<địa chỉ gốc>/systemone`), danh sách model, và khoá theo một trong hai cách:
+
+- **Khoá của một credential trong `config.yaml` của CPA**, ví dụ khối
+  `openai-compatibility` OpenCode. MKP đọc khoá từ tệp ấy ở mỗi lần gọi, không
+  lưu vào dữ liệu của mình; proxy và tiêu đề của khối đi theo, trừ tiêu đề có giá
+  trị bắt đầu bằng `$` (biến CPA tự điền lúc gọi, như `$CPA-SESSION-ID`).
+- **Khoá riêng**, mã hoá bằng `encryption_key` như nguồn embedding riêng;
+  `mkpctl rotate-secret` mã lại cả khoá này.
+
+Nút *Gọi thử* gửi một câu hỏi có/không ngắn và ghi kết quả. Lượt gọi thử không
+tính tiền khách nào.
+
+**Tính tiền** theo `usage` nhà cung cấp khai, bằng giá của model ở **Bảng giá**.
+Model chưa có giá thì được phục vụ miễn phí như mọi model khác: tên model của
+OpenCode (`jev-1.14`) khác tên trong nguồn giá litellm (`typesafe/jev-1.14.0`),
+nên phải đặt giá hoặc tên gọi khác trước khi mở cho khách.
+
+**Lỗi.** Lỗi của chính request (400, 422) trả nguyên lý do của nhà cung cấp cho
+khách và không thử nguồn khác. Lỗi của nguồn (401, 402 hết credit, 403, 429, 5xx)
+thì MKP cho nguồn ấy nghỉ và thử nguồn khác; khách chỉ nhận mã lỗi, không nhận câu
+của nhà cung cấp, và mọi đường link trong câu lỗi bị gỡ trước khi ghi log (câu 402
+của OpenCode mang trang nạp tiền có mã tổ chức của tài khoản).
+
+Đo ngày 2026-11-23 trên OpenCode với khoá gói Go: `jev-1.13-free` trả lời câu
+`noul` và `score`; câu `choice` trả 422 *Upstream request failed: Endpoint is
+unavailable* ở mọi cách viết đã thử, kể cả gọi thẳng OpenCode không qua MKP.
+`jev-1.14`, `jev-1.13` và hai model Decision kia tính vào credit OpenCode Models
+(trả theo lượt), gói Go không bao: chưa có credit thì nhà cung cấp trả 402.

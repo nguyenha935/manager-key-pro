@@ -14,6 +14,10 @@ trước khi nâng.
 - **Gemini Live** (#49): MKP tự phục vụ WebSocket `BidiGenerateContent`, vì CPA
   không có đường này. Mỗi lượt hỏi đáp tính là một request. Trang quản trị gộp
   hai đường vào trang "API bổ sung".
+- **Decision / System One** (#53): MKP tự phục vụ `POST /v1/systemone` cho Jev và
+  các model quyết định, vì CPA không có lối gọi này. Nguồn khai ở tab "Decision"
+  của trang API bổ sung, mượn khoá của một credential CPA (ví dụ khối OpenCode)
+  hoặc dùng khoá riêng. Tính tiền theo token vào và ra nhà cung cấp khai.
 - **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
   tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
   Telegram.
@@ -34,6 +38,9 @@ trước khi nâng.
 
 - Hồ kết nối không còn tự khoá (#28, #45): các đường không xin thêm kết nối
   trong lúc đang giữ khoá ghi.
+- Model của nguồn riêng không còn bị cổng nhận chặn bằng `model_not_served`
+  (#53). Cổng chỉ tin danh sách model của CPA, nên model của nguồn embedding
+  riêng (như Voyage) chưa từng gọi được.
 - Trang quản trị không chiếm hồ kết nối nữa (#50).
   - Nhịp 3 giây của trang Tổng quan hỏi tuyến nhẹ `/usage/live`.
   - Mọi nhịp tự động chờ lượt trước rồi mới gửi tiếp, và nghỉ khi tab bị ẩn.

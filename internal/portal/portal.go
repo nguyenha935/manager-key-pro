@@ -101,6 +101,9 @@ type Config struct {
 	// lớp nối dây chuyển vào: cổng không nhập gói ấy. Nil thì tuyến không có.
 	Live      http.Handler
 	LivePaths []string
+	// SystemOne phục vụ POST /v1/systemone (Jev và các model quyết định),
+	// cùng lý do với Embeddings. Nil thì tuyến không có.
+	SystemOne http.Handler
 }
 
 // Server là cổng người dùng.
@@ -130,6 +133,7 @@ type Server struct {
 	embeddings http.Handler
 	live       http.Handler
 	livePaths  []string
+	systemone  http.Handler
 }
 
 // current là cổng đang chạy trong tiến trình này.
@@ -184,6 +188,7 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 		embeddings: cfg.Embeddings,
 		live:       cfg.Live,
 		livePaths:  cfg.LivePaths,
+		systemone:  cfg.SystemOne,
 	}
 	s.mux = s.routes()
 	s.http = &http.Server{
@@ -286,6 +291,10 @@ func (s *Server) routes() *http.ServeMux {
 			mux.Handle("GET "+p, s.live)
 		}
 	}
+	// System One: cùng lý do không chặn tần suất như embeddings.
+	if s.systemone != nil {
+		mux.Handle("POST /v1/systemone", s.systemone)
+	}
 
 	mux.HandleFunc("GET /config", s.publicConfig)
 	mux.HandleFunc("GET /health", s.health)
@@ -330,8 +339,8 @@ var screenWait = store.ScreenWait
 // trang của người dùng và ba tuyến công khai tra cứu key. Chúng giữ một chỗ
 // của màn hình, xem store.ScreenSlots.
 //
-// Embeddings, Live, đăng nhập, webhook và tệp tĩnh không đi qua đây. Hai
-// đường đầu là request của khách; webhook nạp tiền mà trả bận là để nhà cung
+// Embeddings, Live, System One, đăng nhập, webhook và tệp tĩnh không đi qua
+// đây. Ba đường đầu là request của khách; webhook nạp tiền mà trả bận là để nhà cung
 // cấp thanh toán gửi lại, không có lý do gì bắt nó chờ trang thống kê.
 func gatedByScreen(r *http.Request) bool {
 	if r.Method != http.MethodGet {

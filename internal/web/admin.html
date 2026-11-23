@@ -775,11 +775,11 @@ const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
   {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : '') : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : l.kind === 'decide' ? ' '+pill('Decision', 'info') : '') : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
-  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
+  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'decide') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(Shared.fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
@@ -3507,16 +3507,16 @@ async function sysPaths(){
  *
  * Những đường khách gọi mà CPA không có, nên plugin tự phục vụ trên cổng trang
  * người dùng và tính tiền bằng đúng key, gói và giá như mọi request: Embeddings
- * (/v1/embeddings) và Gemini Live (WebSocket BidiGenerateContent). Mỗi đường một
- * tab; masthead và dock là của tab đang mở. */
+ * (/v1/embeddings), Gemini Live (WebSocket BidiGenerateContent) và Decision
+ * (/v1/systemone). Mỗi đường một tab; masthead và dock là của tab đang mở. */
 let apiTab = 'embeddings';
 function apiTabPick(t){ apiTab = t; navigate('apis'); }
 async function renderApis(){
-  const part = apiTab === 'live' ? await renderLive() : await renderEmbeddings();
+  const part = apiTab === 'live' ? await renderLive() : apiTab === 'decide' ? await renderDecide() : await renderEmbeddings();
   return masthead('Model', 'API bổ sung',
-      'CPA không có các đường này, nên plugin tự phục vụ chúng trên cổng trang người dùng bằng credential khai trong config.yaml của CPA, và tính tiền bằng đúng key, gói và giá như mọi request.',
+      'CPA không có các đường này, nên plugin tự phục vụ chúng trên cổng trang người dùng, bằng credential khai trong config.yaml của CPA hoặc nguồn người vận hành thêm vào plugin, và tính tiền bằng đúng key, gói và giá như mọi request.',
       part.dock)
-    + pageTabs([['embeddings','Embeddings'],['live','Gemini Live']], apiTab, id => 'apiTabPick(\''+id+'\')') + part.body;
+    + pageTabs([['embeddings','Embeddings'],['live','Gemini Live'],['decide','Decision']], apiTab, id => 'apiTabPick(\''+id+'\')') + part.body;
 }
 
 /* ===== Embeddings =====
@@ -3670,6 +3670,114 @@ async function renderLive(){
     + '<div style="height:16px"></div>' + sectionHead('Phiên đang mở', fmtInt(sessRows.length)+' phiên', '', btn('Tải lại', 'sm', 'refresh', "navigate('apis')"), 'ok')
     + table(['Phiên', 'Key', 'Model', 'Credential', 'Thời điểm', {l:'Lượt gọi', c:'r'}, 'Lần gọi cuối'], sessRows, 'Không có phiên nào đang mở.')};
 }
+/* ===== Decision (System One) =====
+ *
+ * Model QUYẾT ĐỊNH (Jev, GPT 6 Luna Decision, Gemini Decision 1) gọi bằng state
+ * và questions chứ không bằng messages, nên CPA không có đường nào cho chúng.
+ * Plugin phục vụ POST /v1/systemone bằng các nguồn khai ở đây: mỗi nguồn một
+ * địa chỉ gốc, một danh sách model, và khoá mượn của một credential CPA hoặc
+ * khoá riêng. */
+let _soSources = [], _soCreds = [], _soDefaultBase = '', _soSample = '';
+async function renderDecide(){
+  const [ov, ps] = await Promise.all([apiGet('/systemone'), apiGet('/portal/status').catch(macDinh(null))]);
+  _soSources = ov.sources || [];
+  _soCreds = ov.cpa_credentials || [];
+  _soDefaultBase = ov.default_base_url || '';
+  const p = (ps && ps.portal) || {};
+  const base = p.public_url ? originOf(p.public_url) : (p.addr ? 'http://'+p.addr : '');
+  const url = base ? base + '/v1/systemone' : '';
+  const usable = new Set();
+  _soSources.forEach(s => { if (!s.disabled && !s.error) (s.models || []).forEach(m => usable.add(m.alias || m.name)); });
+  const first = [...usable][0] || '<model>';
+  const sample = 'curl '+(url || 'https://<tên miền>/v1/systemone')+' \\\n  -H "Authorization: Bearer <key>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model": "'+first+'", "state": "Đơn hàng giao trễ ba ngày, khách muốn hoàn tiền ngay.", "questions": {"urgent": {"type": "noul", "instructions": "Yêu cầu này có cần xử lý gấp không?"}, "frustration": {"type": "score", "instructions": "Khách bực đến mức nào?", "criteria": ["Bình thường", "Bực", "Rất giận"]}}}\'';
+  _soSample = sample;
+  const rows = _soSources.map(s => {
+    const ms = (s.models || []).map(m => m.alias && m.alias !== m.name ? m.alias+' → '+m.name : m.name);
+    const keyLine = s.key_from ? 'khoá của '+(s.key_from_label || s.key_from) : (s.has_key ? 'khoá riêng …'+s.key_last4 : 'không khoá');
+    const st = s.error ? pill('Không gọi được', 'bad', true) : (s.disabled ? pill('Đang tắt', '', true)
+      : (s.cooling ? pill('nghỉ tới '+fmtFull(s.cooling).slice(11), 'warn') : pill('Đang bật', 'ok', true)));
+    const pr = s.probe || {};
+    const probe = pr.at ? pill(pr.state === 'ok' ? 'Gọi thử được' : 'Gọi thử hỏng', pr.state === 'ok' ? 'ok' : 'bad', true)
+        + '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(pr.model || '')+(pr.http_status ? ' · HTTP '+pr.http_status : '')+(pr.detail ? ' · '+esc(pr.detail) : '')+'</div>'
+        + '<div style="font-size:11px">'+agoCell(pr.at)+'</div>'
+      : '<span class="muted">Chưa gọi thử</span>';
+    return tr([
+      td(two(esc(s.name), esc(keyLine))),
+      td('<span class="mono" style="font-size:12px">'+esc(s.base_url)+'</span>', 'wrap'),
+      td(esc(ms.join(', ')), 'wrap'),
+      td(st+(s.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(s.error)+'</div>' : ''), 'wrap'),
+      td(probe, 'wrap'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Gọi thử', 'sm', 'refresh', "soProbe('"+esc(s.id)+"')")
+        + btn('Sửa', 'sm', 'edit', "soSourceForm('"+esc(s.id)+"')")+ibtn('trash', "soSourceDelete('"+esc(s.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+    ], '', 'data-so="'+esc(s.id)+'"');
+  });
+  const dock = dockStat(fmtInt(usable.size), 'model phục vụ được') + dockStat(fmtInt(_soSources.length), 'nguồn');
+  return {dock, body: '<span class="help">Model quyết định trả lời các câu hỏi có kiểu (có/không, chọn một, chấm điểm) về một trạng thái, kèm xác suất, thay vì sinh chữ. Plugin chuyển request tới nguồn khai bên dưới và tính tiền theo token nhà cung cấp khai.</span>'
+    + (ov.config_error ? '<div class="note warn">'+esc(ov.config_error)+'</div>' : '')
+    + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<span class="help">Thân request theo khuôn System One: model, state (chữ, hoặc mảng phần nội dung có ảnh cho model nhận ảnh) và questions là object khoá theo mã câu hỏi. Câu trả lời giữ nguyên khuôn của nhà cung cấp, trừ giá gốc và sổ thanh toán của nhà cung cấp trong usage.</span>'
+    + '<span class="help">Đường này nằm trên cổng trang người dùng. Tên miền dùng chung với API phải chuyển riêng /v1/systemone về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
+    + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_soSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
+    + sectionHead('Nguồn', fmtInt(_soSources.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "soSourceForm('')"), 'ok')
+    + table(['Tên gọi', 'Endpoint', 'Model', 'Trạng thái', 'Kết quả gọi thử', {l:'Hành động', c:'r'}], rows,
+        'Chưa có nguồn nào. Thêm một nguồn có đường /systemone, ví dụ OpenCode với khoá của khối OpenCode đã khai trong config.yaml của CPA.')
+    + '<span class="help">Khoá mượn của credential CPA được đọc từ config.yaml ở mỗi lần gọi và không lưu vào plugin. Khoá riêng được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại; mkpctl rotate-secret mã lại cả khoá này. Model chưa có giá ở Bảng giá thì được phục vụ miễn phí: đặt giá hoặc tên gọi khác trước khi mở cho khách.</span>'};
+}
+function soSourceForm(id){
+  const s = _soSources.find(x => x.id === id) || {base_url: '', models: [], priority: 0, key_from: ''};
+  const models = (s.models || []).map(m => m.alias && m.alias !== m.name ? m.name+' = '+m.alias : m.name).join('\n');
+  const creds = [['', 'Khoá riêng, nhập ở ô bên dưới']].concat(_soCreds.map(c => [c.id, esc(c.label)+' · '+esc(c.kind)]));
+  if (s.key_from && !_soCreds.some(c => c.id === s.key_from)) creds.push([s.key_from, esc(s.key_from_label || s.key_from)+' (không còn trong config.yaml)']);
+  const hai = (a, b) => '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">'+a+b+'</div>';
+  showDialog({
+    head: id ? 'Sửa nguồn Decision' : 'Thêm nguồn Decision',
+    sub: 'Khoá không bao giờ hiện lại sau khi lưu.',
+    width: 620,
+    body: '<div style="display:grid;gap:12px">'
+      + ctl('Tên gọi', inp('so-name', s.name || '', 'ví dụ OpenCode'))
+      + ctl('Base URL', inp('so-base', s.base_url || '', _soDefaultBase))
+      + ctl('Khoá', sel('so-keyfrom', creds, s.key_from || ''))
+      + hai(ctl('Khoá riêng', inp('so-key', '', s.has_key ? 'đang có khoá …'+s.key_last4+', để trống là giữ' : 'chỉ khi không mượn khoá của CPA', 'password', 'autocomplete="new-password"')),
+            ctl('Proxy', inp('so-proxy', s.proxy_url || '', 'để trống là theo credential CPA hoặc gọi thẳng')))
+      + ctl('Model', '<textarea id="so-models" rows="4" style="font-family:var(--font-mono)" placeholder="jev-1.13-free&#10;jev-1.14 = jev">'+esc(models)+'</textarea>')
+      + '<span class="help">Mỗi dòng một model: tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Để trống Base URL là dùng OpenCode ('+esc(_soDefaultBase)+'); plugin gọi &lt;Base URL&gt;/systemone.</span>'
+      + hai(ctl('Ưu tiên', inp('so-prio', String(s.priority || 0), '', 'number')),
+            '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('so-disabled', !!s.disabled))
+            + (s.has_key ? ctl('Xoá khoá riêng', toggle('so-clear', false)) : '')+'</div>')
+      + '</div>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "soSourceSave('"+esc(id || '')+"')"),
+  });
+}
+async function soSourceSave(id){
+  const models = val('so-models').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const i = l.indexOf('=');
+    return i < 0 ? {name: l, alias: ''} : {name: l.slice(0, i).trim(), alias: l.slice(i + 1).trim()};
+  });
+  const body = {id, name: val('so-name'), base_url: val('so-base'), key_from: val('so-keyfrom'),
+    api_key: val('so-key'), clear_key: checked('so-clear'), proxy_url: val('so-proxy'),
+    priority: parseInt(val('so-prio') || '0', 10) || 0, models, disabled: checked('so-disabled')};
+  try {
+    await apiPost('/systemone/sources', body);
+    closeDialog();
+    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Bấm Gọi thử để kiểm khoá và model');
+    navigate('apis');
+  } catch(e){ fail(e); }
+}
+function soSourceDelete(id){
+  const s = _soSources.find(x => x.id === id) || {name: id};
+  confirmDialog('Xoá nguồn '+esc(s.name)+'?', 'Khoá riêng của nguồn bị xoá theo. Log cũ vẫn giữ tên nguồn này.', 'Xoá', async () => {
+    try { await apiPost('/systemone/sources/delete', {id}); ok('Đã xoá nguồn', s.name); navigate('apis'); } catch(e){ fail(e); }
+  }, true);
+}
+async function soProbe(id){
+  try {
+    const p = await apiPost('/systemone/probe', {id});
+    if (p.state === 'ok') ok('Gọi thử được', p.model);
+    else bad('Gọi thử hỏng', (p.http_status ? 'HTTP '+p.http_status+': ' : '')+(p.detail || ''));
+    navigate('apis');
+  } catch(e){ fail(e); }
+}
 function embProviderForm(id){
   const p = _embProviders.find(x => x.id === id) || {dialect: 'openai', models: [], priority: 0};
   const models = (p.models || []).map(m => m.alias && m.alias !== m.name ? m.name+' = '+m.alias : m.name).join('\n');
@@ -3770,9 +3878,9 @@ function portalGuide(p, apiPort, s){
   const liveRe = '^(/v1(alpha|beta))?/ws/google\\.ai\\.generativelanguage\\.';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain+'\nsudo cloudflared service install',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
@@ -3783,7 +3891,7 @@ function portalGuide(p, apiPort, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings và Gemini Live đi về cổng trang người dùng vì CPA không có hai đường ấy; plugin tự phục vụ chúng.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có ba đường ấy; plugin tự phục vụ chúng.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'
@@ -3796,11 +3904,11 @@ function portalGuide(p, apiPort, s){
       + '<p>Hoặc nginx. Phần <span class="mono">proxy_buffering off</span> là bắt buộc để câu trả lời stream không bị giữ lại:</p>' + snip('nginx', 'nginx')
       + '<p>Sau đó:</p>' + sau('X-Forwarded-For với Caddy, X-Real-Ip với nginx'))
     + block(mode === 'quick', 'Đường hầm nhanh (chỉ để thử)',
-      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, /v1/embeddings và Gemini Live, KHÔNG công bố API chat.</p>'
+      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, /v1/embeddings, /v1/systemone và Gemini Live, KHÔNG công bố API chat.</p>'
       + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
         : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
     + block(mode === 'off', 'Chỉ trong mạng nội bộ',
-      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>, Gemini Live ở <span class="mono">ws://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
+      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>, Decision ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/systemone</span>, Gemini Live ở <span class="mono">ws://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
 }
 
 /* ===== Hệ thống ===== */

@@ -148,6 +148,8 @@ func KindFromPath(path string) string {
 		return KindEmbed
 	case strings.Contains(lowered, "bidigeneratecontent"):
 		return KindLive
+	case strings.HasSuffix(lowered, "/systemone"):
+		return KindDecide
 	}
 	return KindChat
 }

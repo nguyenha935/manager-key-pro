@@ -45,11 +45,16 @@ import (
 // BidiGenerateContent nào. Một phiên Live có nhiều lượt, và MỖI LƯỢT là một
 // request: mở bằng AdmitDirect, chốt bằng FinishLive khi nhà cung cấp báo lượt
 // xong, xem gói live.
+//
+// Lượt Decision là loại thứ năm: System One (Jev và các model quyết định) gọi
+// bằng state và questions chứ không bằng messages, và máy chủ không có đường
+// nào cho nó. Mở bằng AdmitDirect, chốt bằng FinishDecide, xem gói systemone.
 const (
-	KindChat  = "chat"
-	KindCount = "count"
-	KindEmbed = "embed"
-	KindLive  = "live"
+	KindChat   = "chat"
+	KindCount  = "count"
+	KindEmbed  = "embed"
+	KindLive   = "live"
+	KindDecide = "decide"
 )
 
 // Chỗ đã chốt. Cột này để ĐO chứ không để quyết: tỷ lệ 'complete' cao lên
