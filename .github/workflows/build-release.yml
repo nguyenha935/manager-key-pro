@@ -40,7 +40,10 @@ jobs:
   # đường để lại một bản nháp chứ không để lại một bản phát hành thiếu tệp.
   chuan-bi:
     needs: kiem
-    runs-on: ubuntu-latest
+    # TẠM chạy trên runner tiny, như check.yml: từ 2026-11-06 tài khoản hết phút
+    # Actions nên runner của GitHub không nhận job. Có lại phút thì trả ba job
+    # và ma trận dưới đây về runner của GitHub.
+    runs-on: [self-hosted, mkp]
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.doc.outputs.tag }}
@@ -80,16 +83,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # TẠM CHỈ linux/amd64, dựng trên runner tiny. tiny là máy amd64 và không
+        # có trình biên dịch C chéo nào (không aarch64-linux-gnu-gcc, không zig,
+        # không osxcross), mà .so c-shared cần cgo của đúng nền tảng đích. Hai
+        # dòng arm64 bên dưới giữ nguyên để trả về khi có lại phút Actions; bản
+        # phát hành trong lúc này không có tệp cho linux/arm64 và darwin/arm64,
+        # và RELEASE_PLATFORMS ở job release nói đúng điều ấy.
         include:
           - goos: linux
             goarch: amd64
-            runner: ubuntu-latest
-          - goos: linux
-            goarch: arm64
-            runner: ubuntu-24.04-arm
-          - goos: darwin
-            goarch: arm64
-            runner: macos-14
+            runner: [self-hosted, mkp]
+          # - goos: linux
+          #   goarch: arm64
+          #   runner: ubuntu-24.04-arm
+          # - goos: darwin
+          #   goarch: arm64
+          #   runner: macos-14
           # BỎ darwin/amd64. Runner macos-13 là image Intel cuối cùng và nó
           # KHÔNG còn được cấp: cả bốn lần chạy trước, từ 2026-08-17 tới
           # 2026-09-18, job ấy nằm chờ đúng 24 giờ rồi bị giết - đó là nguồn
@@ -117,10 +126,12 @@ jobs:
         with:
           ref: ${{ needs.chuan-bi.outputs.tag || github.ref }}
 
+      # cache tắt trên runner tiny, cùng lý do với check.yml: máy tự giữ cache
+      # của Go giữa các lượt, và cache của setup-go giải nén đè lên tệp chỉ đọc.
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
-          cache: true
+          cache: false
 
       - name: Dựng .so c-shared
         env:
@@ -158,7 +169,7 @@ jobs:
   release:
     if: needs.chuan-bi.outputs.tag != ''
     needs: [chuan-bi, build]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, mkp]
     timeout-minutes: 15
     steps:
       # checksums.txt phủ MỌI nền tảng nên chỉ viết được sau khi tất cả đã lên.
@@ -166,8 +177,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.chuan-bi.outputs.tag }}
+          # Phải khớp ma trận build ở trên. Trả arm64 về ma trận thì trả cả
+          # linux_arm64 và darwin_arm64 về đây.
+          RELEASE_PLATFORMS: linux_amd64
         run: |
           set -e
+          rm -rf sums checksums.txt
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --dir sums --pattern 'manager-key-pro_*.zip.sha256'
           # awk kết thúc mọi dòng nó in, nên một tệp thiếu dấu xuống dòng cuối
@@ -175,7 +190,7 @@ jobs:
           # CRLF không thể để lại dấu về sót trong tên tệp.
           awk '{ sub(/\r$/, ""); if (NF) print }' sums/*.sha256 > checksums.txt
           cat checksums.txt
-          for t in linux_amd64 linux_arm64 darwin_arm64; do
+          for t in $RELEASE_PLATFORMS; do
             grep -q " manager-key-pro_${t}.zip\$" checksums.txt || {
               echo "checksums.txt thiếu manager-key-pro_${t}.zip" >&2; exit 1; }
           done

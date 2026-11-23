@@ -1,0 +1,90 @@
+# Nhật ký thay đổi
+
+## 1.2.0
+
+Từ 1.1.0: 49 PR (#3–#51). Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
+Nâng bậc là một chiều: lùi về 1.1.0 thì phải phục hồi cả tệp dữ liệu đã sao lưu
+trước khi nâng.
+
+### Tính năng mới
+
+- **Embeddings** (#32–#36): MKP tự phục vụ `/v1/embeddings` trên cổng người
+  dùng, bằng credential của CPA hoặc nguồn riêng của MKP. Có khuôn input chung,
+  Gemini nhận được ảnh và tệp, giao thức dò theo từng model.
+- **Gemini Live** (#49): MKP tự phục vụ WebSocket `BidiGenerateContent`, vì CPA
+  không có đường này. Mỗi lượt hỏi đáp tính là một request. Trang quản trị gộp
+  hai đường vào trang "API bổ sung".
+- **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
+  tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
+  Telegram.
+- **Gói gắn credential** (#3, #27): gói ghim được credential. Scheduler chọn
+  giống máy chủ trong tập credential đã thu hẹp.
+
+### Tính tiền và đếm token
+
+- Một lần tính cho mọi gói (#4): gói token trừ token × hệ số, gói lượt luôn trừ
+  1. Bảng giá hiện hệ số.
+- Đếm token một đường (#3, #9, #34): thân request không tính tệp gửi dạng data
+  URI. Embeddings chỉ đo phần chữ của input.
+- Giá nền là giá của chính model (#5, #8): nhiều nhà cung cấp cùng tên thì lấy
+  trung vị. Tự map giá xét hạng model (#7).
+- Ghi kết quả của lượt đếm token (#25). Đơn hàng giữ tên gói lúc mua (#39).
+
+### Ổn định
+
+- Hồ kết nối không còn tự khoá (#28, #45): các đường không xin thêm kết nối
+  trong lúc đang giữ khoá ghi.
+- Trang quản trị không chiếm hồ kết nối nữa (#50).
+  - Nhịp 3 giây của trang Tổng quan hỏi tuyến nhẹ `/usage/live`.
+  - Mọi nhịp tự động chờ lượt trước rồi mới gửi tiếp, và nghỉ khi tab bị ẩn.
+  - Lời gọi của màn hình giữ tối đa 2 trên 4 kết nối; quá 10 giây thì trả
+    503 "bận".
+- Request chat mà CPA im lặng quá 1 giờ được tự chốt theo số liệu đã gom (#50).
+  Trước đây chúng treo tới lần khởi động sau, kèm phần giữ chỗ hạn mức.
+- `request_view` không còn gộp lại cả bảng `settlements` ở mỗi câu hỏi (#51).
+  Kết quả giống hệt bản cũ.
+  - Hai mươi request gần nhất: 0,65 s → 1 ms.
+  - Thống kê 1 ngày: 1,42 s → 0,24 s.
+- `verify-prod`: phép đối chiếu sổ hạn mức không còn chạy theo bình phương số
+  dòng sổ (trước quá 25 phút, nay 0,24 giây).
+
+### Tương thích CPA
+
+- Đọc `config.yaml` của CPA ở cả khuôn cũ lẫn khuôn CPA 8, và tự tìm tệp ấy
+  (#6, #26).
+- Theo thay đổi của CPA 8.0.29 (#30): mã request hiện 8 ký tự cuối, không lưu
+  key gốc của CPA.
+- `deploy-plugin` kiểm bản đang chạy theo bản shadow của CPA (#44).
+- Đã chạy trên CPA 8.0.42.
+
+### Giao diện
+
+- Trang người dùng: menu điện thoại, kiểm key khi đã đăng nhập, đủ thông tin
+  key (#13, #15).
+- Sửa nhiều lỗi nhỏ ở tên gọi khác, ghi chú, bảng phiên, hạn dùng gói và đơn
+  hàng của gói đã xoá (#16, #17, #20, #21, #38).
+- Lượt điều hướng cũ không đè trang của lượt mới (#41, #42).
+
+### Lưu ý khi dùng
+
+- **Giá âm thanh của Gemini Live đang tính theo giá chữ.** Bảng giá chỉ có một
+  giá vào và một giá ra cho mỗi model. litellm khai cho `gemini-3.8-live`: chữ
+  0,75 / 4,5 USD mỗi triệu token, âm thanh 3 / 12 USD. Một phiên nói chuyện vì
+  thế bị thu thiếu khoảng 2–4 lần. Ghi chú của mỗi dòng chốt Live có số token
+  TEXT/AUDIO để đối chiếu sau.
+  - Muốn thu đúng ngay bây giờ: đặt giá admin riêng cho model Live trong Bảng
+    giá.
+- **Bản phát hành này chỉ có tệp cho linux/amd64.** Tài khoản GitHub hết phút
+  Actions từ 2026-11-06, nên bước dựng tạm chạy trên runner tự host (amd64,
+  không có trình biên dịch C chéo). Tệp cho linux/arm64 và darwin/arm64 sẽ quay
+  lại khi bước dựng trở về runner của GitHub.
+- **CPA có thể sập vì bộ nhớ hỏng khi nạp nhiều plugin Go cùng lúc.** Từ
+  2026-09-15 tới 2026-11-23, máy chủ của tác giả gặp 8 lần như vậy (một lần mỗi
+  khoảng 9 ngày). Plugin chạy dạng `.so` c-shared, mỗi plugin mang một runtime
+  Go riêng trong tiến trình CPA.
+  - Mỗi lần hỏng một kiểu khác nhau, và hỏng ở cả runtime của CPA lẫn runtime
+    của plugin khác (jshandler).
+  - Chưa chứng minh được thành phần nào ghi hỏng bộ nhớ. Lớp cgo của MKP chép dữ
+    liệu vào và ra, không giữ con trỏ nào qua lời gọi.
+  - systemd tự khởi động lại CPA sau khoảng 10 giây. Request đang chạy lúc đó bị
+    cắt và được đóng lúc khởi động với 0 đồng.

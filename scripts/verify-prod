@@ -153,8 +153,16 @@ check "số dư ví lệch tổng sổ cái" \
 # phải lấy CÙNG MỘT MỐC mà mã sản phẩm lấy, không được tự chọn một mốc gần
 # đúng. Mốc của gói rolling là mốc mở cửa sổ đang chạy, viết đúng như
 # sqlCycleStart trong cycle.go.
+#
+# Dòng 'cycle' cuối của mỗi gói tính MỘT LẦN trong khối moc, và khối ấy
+# MATERIALIZED. Bản trước đặt câu tìm dòng ấy ngay trong điều kiện của phép
+# cộng, và SQLite chạy lại nó cho TỪNG dòng sổ của gói: chi phí bậc hai theo
+# số dòng sổ. Ngày 2026-11-23, 345.726 dòng sổ (thêm 41.621 dòng từ 14/11),
+# phép kiểm này chạy quá 25 phút chưa xong trên bản sao trong /dev/shm; bản
+# này 0,24 giây, cùng kết quả 0. Không MATERIALIZED thì SQLite gộp khối moc
+# vào câu ngoài và lại chạy câu tìm cho từng dòng sổ.
 check "hạn mức đã dùng lệch tổng sổ hạn mức" \
-	"WITH moc AS (
+	"WITH moc AS MATERIALIZED (
 	   SELECT kp.id,
 	          CASE WHEN kp.quota_mode <> 'rolling' OR kp.window_hours <= 0 OR kp.cycle_start <= 0
 	                 OR CAST(strftime('%s','now') AS INTEGER)*1000 <= kp.cycle_start
@@ -163,7 +171,9 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	                    + ((CAST(strftime('%s','now') AS INTEGER)*1000 - kp.cycle_start)
 	                       / (kp.window_hours*3600000)) * (kp.window_hours*3600000)
 	          END AS cua_so,
-	          kp.used_cycle, kp.used_amount
+	          kp.used_cycle, kp.used_amount,
+	          COALESCE((SELECT MAX(c.rowid) FROM quota_ledger c
+	                     WHERE c.key_package_id = kp.id AND c.action = 'cycle'), 0) AS moc_cycle
 	     FROM key_packages kp)
 	 SELECT COUNT(*) FROM moc
 	  WHERE CASE WHEN moc.cua_so IS NOT NULL AND moc.used_cycle < moc.cua_so
@@ -173,8 +183,7 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	     WHERE ql.key_package_id = moc.id
 	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset')
 	       AND (moc.cua_so IS NULL OR ql.created_at >= moc.cua_so)
-	       AND ql.rowid > COALESCE((SELECT MAX(c.rowid) FROM quota_ledger c
-	                                 WHERE c.key_package_id = moc.id AND c.action = 'cycle'), 0));"
+	       AND ql.rowid > moc.moc_cycle);"
 
 check "lượt đếm token tiêu tiền" \
 	"SELECT COUNT(*) FROM settlements s
