@@ -38,7 +38,7 @@ import (
 func (e *Engine) CloseOrphans() (int, error) {
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, key_id, user_id, model_resolved
-		  FROM requests WHERE finalized_at IS NULL AND kind IN ('chat', 'embed', 'live')`)
+		  FROM requests WHERE finalized_at IS NULL AND kind IN ('chat', 'embed', 'live', 'decide')`)
 	if err != nil {
 		return 0, fmt.Errorf("tìm request còn treo: %w", err)
 	}

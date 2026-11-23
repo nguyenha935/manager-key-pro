@@ -32,6 +32,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/systemone"
 )
 
 // Route là một tuyến quản trị.
@@ -74,6 +75,9 @@ type App struct {
 	Embed *embed.Service
 	// Live là đường Gemini Live, cho trang API bổ sung. Nil thì tuyến trả 503.
 	Live *live.Service
+	// SystemOne là đường System One, cho trang API bổ sung. Nil thì tuyến trả
+	// 503.
+	SystemOne *systemone.Service
 
 	once  sync.Once
 	table map[string]Route
@@ -239,6 +243,7 @@ func Routes(app *App) []Route {
 	out = append(out, setupRoutes(app)...)
 	out = append(out, embedRoutes(app)...)
 	out = append(out, liveRoutes(app)...)
+	out = append(out, systemoneRoutes(app)...)
 	return out
 }
 

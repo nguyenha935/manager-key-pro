@@ -1039,3 +1039,31 @@ CREATE TABLE IF NOT EXISTS embed_providers (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+-- Nguồn System One (POST /v1/systemone: Jev và các model quyết định), xem gói
+-- systemone. Mỗi nguồn là một địa chỉ gốc, một danh sách model và MỘT trong hai
+-- cách lấy khoá: key_from là định danh một credential trong config.yaml của
+-- CPA (khoá đọc từ tệp ấy lúc gọi, không lưu ở đây), hoặc khoá riêng mã hoá
+-- bằng encryption_key như embed_providers, và mkpctl rotate-secret mã lại cả
+-- bảng này. probe_* là kết quả lần gọi thử gần nhất của người vận hành.
+CREATE TABLE IF NOT EXISTS systemone_sources (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    base_url     TEXT NOT NULL,
+    key_from     TEXT NOT NULL DEFAULT '',
+    key_cipher   BLOB,
+    key_nonce    BLOB,
+    key_last4    TEXT NOT NULL DEFAULT '',
+    proxy_url    TEXT NOT NULL DEFAULT '',
+    -- JSON [{"name": tên gửi nhà cung cấp, "alias": tên khách gọi}].
+    models       TEXT NOT NULL DEFAULT '[]',
+    priority     INTEGER NOT NULL DEFAULT 0,
+    disabled     INTEGER NOT NULL DEFAULT 0,
+    probe_state  TEXT NOT NULL DEFAULT '',
+    probe_at     INTEGER NOT NULL DEFAULT 0,
+    probe_model  TEXT NOT NULL DEFAULT '',
+    probe_status INTEGER NOT NULL DEFAULT 0,
+    probe_detail TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);

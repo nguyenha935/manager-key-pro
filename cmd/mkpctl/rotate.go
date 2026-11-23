@@ -11,7 +11,8 @@ import (
 )
 
 // rotateSecret mã lại MỌI bản mã từ khoá cũ sang khoá mới: chuỗi key khách và
-// khoá nhà cung cấp của nguồn embedding riêng.
+// khoá nhà cung cấp của nguồn embedding riêng, và khoá riêng của nguồn System
+// One.
 //
 // VÌ SAO CẦN LỆNH NÀY. Bản trước rơi về một khoá 64 hex ghi cứng trong
 // internal/config/config.go, tức một khoá nằm trong kho mã, và bản chạy thật
@@ -68,6 +69,9 @@ func rotateSecret(args []string) error {
 		// Khoá nhà cung cấp của nguồn embedding riêng. Nguồn không có khoá
 		// (máy chủ nội bộ như Ollama) thì không có bản mã để chuyển.
 		{"embed_providers", "khoá nguồn embedding"},
+		// Khoá riêng của nguồn System One. Nguồn mượn khoá của CPA không có
+		// bản mã nào ở đây.
+		{"systemone_sources", "khoá nguồn System One"},
 	}
 	type hàng struct {
 		bảng, nhãn string

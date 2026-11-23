@@ -134,14 +134,25 @@ func (g gateAdapter) Check(in request.GateInput) request.Decision {
 	}
 }
 
-// servedAdapter trả lời máy chủ có phục vụ model này không.
+// servedAdapter trả lời hệ có phục vụ model này không.
 //
 // Bản chụp được đọc lại mỗi lần hỏi, và gói danh mục tự lo phần đệm theo thời
 // gian sống. Chưa biết thì cho qua, và đó là chiều an toàn có chủ đích.
-type servedAdapter struct{ db *store.DB }
+//
+// own hỏi các đường plugin tự phục vụ (nguồn embedding riêng, nguồn System
+// One). Model của chúng không bao giờ có trong /v1/models của CPA, nên chỉ hỏi
+// danh sách của CPA là chặn chúng bằng model_not_served.
+type servedAdapter struct {
+	db  *store.DB
+	own func(string) bool
+}
 
 func (s servedAdapter) Serves(model string) (bool, bool) {
-	return catalog.ServedLookup(s.db)(model)
+	ok, known := catalog.ServedLookup(s.db)(model)
+	if !ok && s.own != nil && s.own(model) {
+		return true, true
+	}
+	return ok, known
 }
 
 // SettingTrustedIPHeader là tên tiêu đề mang địa chỉ người gọi thật.

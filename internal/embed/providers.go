@@ -317,6 +317,30 @@ func (s *Service) ownSources() ([]source, error) {
 	return out, nil
 }
 
+// OwnServes nói có nguồn riêng đang bật nào khai model này không, so tên không
+// phân biệt chữ hoa như danh sách model của máy chủ. Cổng nhận hỏi nó, vì
+// model của nguồn riêng không bao giờ có trong /v1/models của CPA: thiếu phép
+// hỏi này thì khách gọi voyage-4 của nguồn Voyage bị trả model_not_served
+// (đo ngày 2026-11-23 trên bản sao dữ liệu thật).
+func (s *Service) OwnServes(model string) bool {
+	name := strings.ToLower(strings.TrimSpace(model))
+	if name == "" || s == nil {
+		return false
+	}
+	own, err := s.ownSources()
+	if err != nil {
+		return false
+	}
+	for _, c := range own {
+		for _, m := range c.Models {
+			if strings.ToLower(m.Exposed()) == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Service) forgetOwn() {
 	s.mu.Lock()
 	s.own, s.ownOK = nil, false

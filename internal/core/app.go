@@ -32,6 +32,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/systemone"
 )
 
 // App là toàn bộ trạng thái sống của plugin.
@@ -71,6 +72,9 @@ type App struct {
 	// Live phục vụ Gemini Live (WebSocket BidiGenerateContent) trên cổng người
 	// dùng: máy chủ không có đường ấy, xem gói live.
 	Live *live.Service
+	// SystemOne phục vụ POST /v1/systemone (Jev và các model quyết định) trên
+	// cổng người dùng: máy chủ không có đường ấy, xem gói systemone.
+	SystemOne *systemone.Service
 
 	booted bool
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
@@ -179,8 +183,8 @@ func (a *App) Boot(cfg config.Config) error {
 			Quota:  quotaAdapter{db: db},
 			Wallet: walletAdapter{},
 		},
-		Gate:     gateAdapter{db: db, served: servedAdapter{db: db}.Serves},
-		Served:   servedAdapter{db: db},
+		Gate:     gateAdapter{db: db, served: servedAdapter{db: db, own: a.ownServes}.Serves},
+		Served:   servedAdapter{db: db, own: a.ownServes},
 		Settings: settingsAdapter{db: db},
 		Combos:   catalog.NewComboSource(hostpath.Path),
 		HostWait: hostRecordWait,
@@ -190,6 +194,8 @@ func (a *App) Boot(cfg config.Config) error {
 	a.Embed = embed.New(db, a.Engine, hostpath.Path)
 	a.Embed.Secret = a.Secret
 	a.Live = live.New(db, a.Engine, hostpath.Path)
+	a.SystemOne = systemone.New(db, a.Engine, hostpath.Path)
+	a.SystemOne.Secret = a.Secret
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
@@ -211,6 +217,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Embeddings:  a.Embed,
 		Live:        a.Live,
 		LivePaths:   live.Routes(),
+		SystemOne:   a.SystemOne,
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
@@ -243,6 +250,16 @@ func (a *App) Boot(cfg config.Config) error {
 	a.booted = true
 	go a.firstRefresh()
 	return nil
+}
+
+// ownServes nói một model có thuộc một đường plugin tự phục vụ không: nguồn
+// embedding riêng hoặc nguồn System One. Đọc hai con trỏ ở lúc hỏi, vì cổng
+// nhận được dựng trước hai đường ấy.
+func (a *App) ownServes(model string) bool {
+	if a.Embed != nil && a.Embed.OwnServes(model) {
+		return true
+	}
+	return a.SystemOne != nil && a.SystemOne.Serves(model)
 }
 
 // firstRefresh làm tươi danh mục lần đầu, SAU khi máy chủ đã mở cổng của nó.

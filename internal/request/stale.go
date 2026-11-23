@@ -33,9 +33,9 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // cửa chốt kịp trừ. Hàm này không tự đụng tới tiền: nó gọi chính settle, dưới
 // khoá của flow, với cờ Finalized. Một hook tới cùng lúc thì một trong hai
 // thấy cờ và lui. Nó bỏ qua flow đang hẹn chốt (goroutine của finalize sẽ chốt
-// trong HostWait), và chỉ xét chat. Embeddings và Live do chính plugin phục vụ
-// từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed hoặc FinishLive khi
-// thoát.
+// trong HostWait), và chỉ xét chat. Embeddings, Live và Decision do chính
+// plugin phục vụ từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed,
+// FinishLive hoặc FinishDecide khi thoát.
 //
 // Chốt THEO SỐ LIỆU ĐÃ GOM, như khi máy chủ báo lượt thất bại: đã trả chữ thì
 // tính phần đã trả, chưa trả gì thì hoàn nguyên. Khác với CloseOrphans: hàm

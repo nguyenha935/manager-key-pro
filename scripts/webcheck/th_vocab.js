@@ -104,6 +104,7 @@ const VOCAB = [
   'Số model',              // quy tắc 1: số model một loại khối khai
   'Số model embedding',    // quy tắc 2: cùng gốc 'Số model', khác câu hỏi
   'Endpoint',              // quy tắc 4: base URL của nguồn embedding riêng; 'endpoint' giữ tiếng Anh theo GLOSSARY
+  'Kết quả gọi thử',       // quy tắc 3: kết cục của lần gọi thử gần nhất một nguồn Decision (một SỰ KIỆN, nên 'Kết quả' chứ không 'Trạng thái'); cột 'Trạng thái' cạnh nó là tình trạng bật/tắt của nguồn
 
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',
   'Endpoint · Nhà cung cấp', 'Ghi chú', 'Giá', 'Giới thiệu', 'Gói', 'Gói đang dùng',
