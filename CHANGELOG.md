@@ -18,8 +18,14 @@ trước khi nâng.
   các model quyết định, vì CPA không có lối gọi này. Nguồn khai ở tab "Decision"
   của trang API bổ sung, mượn khoá của một credential CPA (ví dụ khối OpenCode)
   hoặc dùng khoá riêng. Tính tiền theo token vào và ra nhà cung cấp khai.
-  Form nguồn lấy được danh sách model của nhà cung cấp để tick chọn, chỉ hiện
-  model đi đường System One, kèm giá niêm yết và trạng thái giá MKP (#54).
+  Form nguồn lấy được danh sách model của nhà cung cấp để tick chọn, kèm giá
+  niêm yết và trạng thái giá MKP (#54, #55).
+  Địa chỉ gốc theo chuẩn `TYPESAFE_BASE_URL` (mặc định `https://api.typesafe.ai`);
+  MKP tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được
+  cho từng nguồn (#56). Đã đo danh sách thật của OpenRouter, Vercel, Venice, AI/ML
+  API và OpenCode. Chưa làm: Cloudflare Workers AI, OpenAI Decisions API, thân
+  request nén zstd/gzip của SDK TypeSafe, base riêng cho SDK, tiêu đề tuỳ chọn
+  của TypeSafe (xem docs/CAI-DAT.md mục 6).
 - **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
   tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
   Telegram.

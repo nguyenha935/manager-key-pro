@@ -35,13 +35,15 @@ func TestSystemOneLayDanhSachModelKieuOpenCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(seen, ",") != "/inference/systemone/v1/models,/inference/v1/models" {
+	// Bốn đường dưới gốc /inference/systemone đều 404, đường thứ năm bỏ đoạn
+	// systemone mới là chỗ OpenCode liệt kê.
+	if len(seen) != 5 || seen[4] != "/inference/v1/models" || seen[0] != "/inference/systemone/v1/models" {
 		t.Errorf("thứ tự hỏi: %v", seen)
 	}
-	if keys[1] != "khoa-cpa-opencode" {
-		t.Errorf("hỏi danh sách bằng khoá %q", keys[1])
+	if keys[4] != "khoa-cpa-opencode" {
+		t.Errorf("hỏi danh sách bằng khoá %q", keys[4])
 	}
-	if out.Filter != systemone.FilterSystemOne || out.Total != 4 || len(out.Models) != 2 {
+	if out.Kind != systemone.ListMarked || out.Total != 4 || len(out.Models) != 2 || out.Error != "" {
 		t.Fatalf("danh sách: %+v", out)
 	}
 	byID := map[string]systemone.ListedModel{}
@@ -70,7 +72,7 @@ func TestSystemOneLayDanhSachBangKhoaRiengDaLuu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key != "khoa-rieng-b" || out.Filter != systemone.FilterNone || len(out.Models) != 2 {
+	if key != "khoa-rieng-b" || out.Kind != systemone.ListUnmarked || len(out.Models) != 2 {
 		t.Errorf("khoá %q, danh sách %+v", key, out)
 	}
 	// Khoá vừa gõ trên form thắng khoá đã lưu.
@@ -82,9 +84,14 @@ func TestSystemOneLayDanhSachBangKhoaRiengDaLuu(t *testing.T) {
 func TestSystemOneLayDanhSachHongNoiRoLyDo(t *testing.T) {
 	h := newSystemOneHarness(t)
 	h.up.trả = func(int, lượtSystemOne) (int, string) { return 401, `{"error":{"message":"bad key"}}` }
-	_, err := h.svc.ListModels(t.Context(), systemone.ListInput{BaseURL: h.base, KeyFrom: h.cpaCred})
-	if err == nil || !strings.Contains(err.Error(), "HTTP 401") {
-		t.Errorf("lỗi: %v", err)
+	out, err := h.svc.ListModels(t.Context(), systemone.ListInput{BaseURL: h.base, KeyFrom: h.cpaCred})
+	if err != nil || out.Error == "" || len(out.Attempts) == 0 {
+		t.Fatalf("danh sách hỏng phải có lý do: %+v, lỗi %v", out, err)
+	}
+	for _, a := range out.Attempts {
+		if a.Status != 401 || a.Note != "bad key" {
+			t.Errorf("lần thử %+v", a)
+		}
 	}
 	if _, err := h.svc.ListModels(t.Context(), systemone.ListInput{BaseURL: h.base, KeyFrom: "khong-co"}); err == nil {
 		t.Error("credential CPA không có mà vẫn lấy danh sách")
@@ -120,12 +127,13 @@ func TestTuyenQuanTriLayDanhSachModel(t *testing.T) {
 	if res.StatusCode != 200 || !strings.Contains(string(res.Body), `"jev-1.14"`) || strings.Contains(string(res.Body), `"gpt-6-luna"`) {
 		t.Errorf("tuyến trả %d: %s", res.StatusCode, res.Body)
 	}
-	// Nhà cung cấp hỏng: tuyến trả lỗi có lý do, không phải 500 câm.
+	// Nhà cung cấp hỏng: tuyến trả 200 kèm error và từng đường đã thử, để form
+	// hiện lý do ngay, không phải một mã 503 câm.
 	h.up.trả = func(int, lượtSystemOne) (int, string) { return 503, `{}` }
 	raw, _ = app.Dispatch("POST", "/systemone/models", body)
 	_ = json.Unmarshal(raw, &env)
 	_ = json.Unmarshal(env.Result, &res)
-	if res.StatusCode == 200 || res.StatusCode == 500 || !strings.Contains(string(res.Body), "HTTP 503") {
-		t.Errorf("lỗi nhà cung cấp qua tuyến: %d %s", res.StatusCode, res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(res.Body), `"error"`) || !strings.Contains(string(res.Body), `"status":503`) {
+		t.Errorf("lỗi nhà cung cấp qua tuyến phải trả 200 kèm lý do: %d %s", res.StatusCode, res.Body)
 	}
 }

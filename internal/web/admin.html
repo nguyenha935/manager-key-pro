@@ -3689,7 +3689,7 @@ async function renderDecide(){
   const usable = new Set();
   _soSources.forEach(s => { if (!s.disabled && !s.error) (s.models || []).forEach(m => usable.add(m.alias || m.name)); });
   const first = [...usable][0] || '<model>';
-  const sample = 'curl '+(url || 'https://<tên miền>/v1/systemone')+' \\\n  -H "Authorization: Bearer <key>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model": "'+first+'", "state": "Đơn hàng giao trễ ba ngày, khách muốn hoàn tiền ngay.", "questions": {"urgent": {"type": "noul", "instructions": "Yêu cầu này có cần xử lý gấp không?"}, "frustration": {"type": "score", "instructions": "Khách bực đến mức nào?", "criteria": ["Bình thường", "Bực", "Rất giận"]}}}\'';
+  const sample = 'curl '+(url || 'https://<tên miền>/v1/systemone')+' \\\n  -H "Authorization: Bearer <key>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model": "'+first+'", "state": "Đơn hàng giao trễ ba ngày, khách muốn hoàn tiền ngay.", "questions": {"urgent": {"type": "noul", "instructions": "Yêu cầu này có cần xử lý gấp không?"}, "team": {"type": "choice", "instructions": "Bộ phận nào nên nhận?", "criteria": {"refund": "Hoàn tiền, đổi hàng", "shipping": "Giao hàng chậm hoặc thất lạc"}}, "frustration": {"type": "score", "instructions": "Khách bực đến mức nào?", "criteria": ["Bình thường", "Bực", "Rất giận"]}}}\'';
   _soSample = sample;
   const rows = _soSources.map(s => {
     const ms = (s.models || []).map(m => m.alias && m.alias !== m.name ? m.alias+' → '+m.name : m.name);
@@ -3703,7 +3703,7 @@ async function renderDecide(){
       : '<span class="muted">Chưa gọi thử</span>';
     return tr([
       td(two(esc(s.name), esc(keyLine))),
-      td('<span class="mono" style="font-size:12px">'+esc(s.base_url)+'</span>', 'wrap'),
+      td('<span class="mono" style="font-size:12px">'+esc(s.base_url)+'</span>'+soRouteLine(s.route), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(s.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(s.error)+'</div>' : ''), 'wrap'),
       td(probe, 'wrap'),
@@ -3724,6 +3724,22 @@ async function renderDecide(){
         'Chưa có nguồn nào. Thêm một nguồn có đường /systemone, ví dụ OpenCode với khoá của khối OpenCode đã khai trong config.yaml của CPA.')
     + '<span class="help">Khoá mượn của credential CPA được đọc từ config.yaml ở mỗi lần gọi và không lưu vào plugin. Khoá riêng được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại; mkpctl rotate-secret mã lại cả khoá này. Model chưa có giá ở Bảng giá thì được phục vụ miễn phí: đặt giá hoặc tên gọi khác trước khi mở cho khách.</span>'};
 }
+/* Đường đã dò của một nguồn: plugin tự thử các đường đã biết và lưu đường
+ * chạy được (systemone/routes.go). Chưa dò thì nói là sẽ dò ở lần gọi đầu. */
+function soRouteLine(rt){
+  rt = rt || {};
+  const dòng = (nhãn, v) => '<div class="muted" style="font-size:11.5px;margin-top:3px">'+nhãn+': <span class="mono">'+esc(v)+'</span></div>';
+  if (!rt.call_url && !rt.list_url) return '<div class="muted" style="font-size:11.5px;margin-top:3px">Chưa dò đường: bấm Gọi thử, hoặc lượt gọi đầu tiên tự dò</div>';
+  return (rt.call_url ? dòng('Gọi'+(rt.call_state === 'tentative' ? ' (chưa trả answers)' : ''), rt.call_url) : '')
+    + (rt.list_url ? dòng('Danh sách', rt.list_url) : '');
+}
+function soAttempts(list){
+  if (!list || !list.length) return '';
+  return '<div class="tree" style="margin-top:8px"><div class="tree-body" style="max-height:200px">'
+    + list.map(a => '<div class="tree-c m3" style="padding-left:12px"><span class="mono" style="font-size:11.5px">'+esc(a.status || '-')+'</span>'
+      + '<div class="who"><span class="mono" style="font-size:11.5px">'+esc(a.url)+'</span><small>'+esc(a.note || '')+'</small></div><span></span></div>').join('')
+    + '</div></div>';
+}
 function soSourceForm(id){
   const s = _soSources.find(x => x.id === id) || {base_url: '', models: [], priority: 0, key_from: ''};
   const models = (s.models || []).map(m => m.alias && m.alias !== m.name ? m.name+' = '+m.alias : m.name).join('\n');
@@ -3737,12 +3753,13 @@ function soSourceForm(id){
     body: '<div style="display:grid;gap:12px">'
       + ctl('Tên gọi', inp('so-name', s.name || '', 'ví dụ OpenCode'))
       + ctl('Base URL', inp('so-base', s.base_url || '', _soDefaultBase))
+      + '<span class="help">Địa chỉ gốc như TYPESAFE_BASE_URL của SDK. Plugin tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được. Ví dụ: TypeSafe https://api.typesafe.ai, OpenRouter https://openrouter.ai/api, Vercel https://ai-gateway.vercel.sh/typesafe, Venice https://api.venice.ai/api, AI/ML API https://api.aimlapi.com, OpenCode https://opencode.ai/inference/systemone. Để trống là TypeSafe.</span>'
       + ctl('Khoá', sel('so-keyfrom', creds, s.key_from || ''))
       + hai(ctl('Khoá riêng', inp('so-key', '', s.has_key ? 'đang có khoá …'+s.key_last4+', để trống là giữ' : 'chỉ khi không mượn khoá của CPA', 'password', 'autocomplete="new-password"')),
             ctl('Proxy', inp('so-proxy', s.proxy_url || '', 'để trống là theo credential CPA hoặc gọi thẳng')))
       + ctl('Model', '<textarea id="so-models" rows="4" style="font-family:var(--font-mono)" oninput="soSyncTicks()" placeholder="jev-1.13-free&#10;jev-1.14 = jev">'+esc(models)+'</textarea>')
       + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "soFetchModels('"+esc(id || '')+"')")+'</div><div id="so-list"></div>'
-      + '<span class="help">Bấm Lấy danh sách model để chọn từ danh sách của nhà cung cấp, bằng địa chỉ và khoá đang điền ở trên. Ô Model vẫn sửa tay được: mỗi dòng một model, tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Để trống Base URL là dùng OpenCode ('+esc(_soDefaultBase)+'); plugin gọi &lt;Base URL&gt;/systemone.</span>'
+      + '<span class="help">Bấm Lấy danh sách model để chọn từ danh sách của nhà cung cấp, bằng địa chỉ và khoá đang điền ở trên. Ô Model vẫn sửa tay được: mỗi dòng một model, tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi".</span>'
       + hai(ctl('Ưu tiên', inp('so-prio', String(s.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('so-disabled', !!s.disabled))
             + (s.has_key ? ctl('Xoá khoá riêng', toggle('so-clear', false)) : '')+'</div>')
@@ -3768,11 +3785,15 @@ async function soFetchModels(id){
   try {
     const r = await apiPost('/systemone/models', {id, base_url: val('so-base'), key_from: val('so-keyfrom'),
       api_key: val('so-key'), proxy_url: val('so-proxy')});
+    if (r.error){
+      box.innerHTML = '<div class="note warn">'+esc(r.error)+'. Các đường đã thử:</div>'+soAttempts(r.attempts);
+      return;
+    }
     const list = r.models || [];
     const chosen = new Set(soModelLines().map(l => l.name));
-    const note = r.filter === 'systemone' ? fmtInt(list.length)+' trên '+fmtInt(r.total)+' model đi đường System One'
-      : r.filter === 'decision' ? fmtInt(list.length)+' trên '+fmtInt(r.total)+' model là model quyết định'
-      : 'Nhà cung cấp không cho biết model nào là System One, hiện cả '+fmtInt(r.total)+' model';
+    const note = r.kind === 'typesafe' ? fmtInt(list.length)+' model, khuôn TypeSafe'
+      : r.kind === 'marked' ? fmtInt(list.length)+' trên '+fmtInt(r.total)+' model là model quyết định'
+      : 'Nhà cung cấp không cho biết model nào là model quyết định, hiện cả '+fmtInt(r.total)+' model';
     const giá = m => m.input_price === undefined || m.input_price === null ? ''
       : (!m.input_price && !m.output_price ? 'nhà cung cấp: miễn phí' : 'nhà cung cấp: '+soPrice(m.input_price)+' vào / '+soPrice(m.output_price || 0)+' ra mỗi triệu token');
     box.innerHTML = '<div class="tree" id="so-tree"><div class="tree-head"><input type="search" placeholder="Lọc model" oninput="treeFilter(this)"></div>'
@@ -3824,7 +3845,7 @@ async function soProbe(id){
   try {
     const p = await apiPost('/systemone/probe', {id});
     if (p.state === 'ok') ok('Gọi thử được', p.model);
-    else bad('Gọi thử hỏng', (p.http_status ? 'HTTP '+p.http_status+': ' : '')+(p.detail || ''));
+    else bad('Gọi thử hỏng', p.detail || '');
     navigate('apis');
   } catch(e){ fail(e); }
 }

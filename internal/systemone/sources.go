@@ -39,9 +39,11 @@ type Source struct {
 	Priority     int                   `json:"priority"`
 	Disabled     bool                  `json:"disabled"`
 	Probe        Probe                 `json:"probe"`
-	Cooling      int64                 `json:"cooling"`
-	CreatedAt    int64                 `json:"created_at"`
-	UpdatedAt    int64                 `json:"updated_at"`
+	// Route là các đường đã dò cho địa chỉ gốc hiện tại; rỗng khi chưa dò.
+	Route     Route `json:"route"`
+	Cooling   int64 `json:"cooling"`
+	CreatedAt int64 `json:"created_at"`
+	UpdatedAt int64 `json:"updated_at"`
 	// Error khác rỗng khi nguồn không gọi được: khoá riêng không giải được,
 	// hoặc credential CPA mà nó mượn khoá không còn trong config.yaml.
 	Error string `json:"error,omitempty"`
@@ -54,6 +56,8 @@ type Probe struct {
 	Model      string `json:"model"`
 	HTTPStatus int    `json:"http_status"`
 	Detail     string `json:"detail"`
+	// Attempts là từng đường đã thử ở lần gọi thử vừa xong; không lưu.
+	Attempts []Attempt `json:"attempts,omitempty"`
 }
 
 // Trạng thái gọi thử.
@@ -242,6 +246,8 @@ func (s *Service) SaveSource(in SourceInput) (Source, error) {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return Source{}, invalid("không có nguồn %s", in.ID)
 		}
+		// Đổi địa chỉ gốc không cần xoá đường đã dò: route() chỉ nhận đường
+		// dò trên đúng địa chỉ gốc hiện tại.
 		s.unrest(in.ID)
 	}
 	r, err := s.sourceRow(in.ID)
@@ -272,6 +278,7 @@ func (s *Service) DeleteSource(id string) error {
 		return invalid("không có nguồn %s", id)
 	}
 	s.unrest(id)
+	s.forgetRoute(id)
 	return catalog.RemoveOwn(s.DB, id)
 }
 
@@ -293,15 +300,20 @@ func findCredential(host catalog.HostCredentials, id string) (catalog.ConfigCred
 	return catalog.ConfigCredential{}, false
 }
 
-// upstream là một nguồn đã sẵn sàng gọi: khoá đã giải, địa chỉ đã dựng.
+// upstream là một nguồn đã sẵn sàng gọi: khoá đã giải, đường đã biết hoặc
+// danh sách đường để dò.
 type upstream struct {
-	ID       string
-	Endpoint string
-	APIKey   string
-	ProxyURL string
-	Headers  map[string]string
-	Models   []catalog.ConfigModel
-	Priority int
+	ID   string
+	Base string
+	// Endpoint là đường gọi đã dò; rỗng khi chưa dò, và khi ấy lượt gọi thử
+	// lần lượt Candidates.
+	Endpoint   string
+	Candidates []string
+	APIKey     string
+	ProxyURL   string
+	Headers    map[string]string
+	Models     []catalog.ConfigModel
+	Priority   int
 }
 
 // upstreamOf dựng một nguồn để gọi, hoặc trả lý do nó không gọi được.
@@ -315,8 +327,11 @@ func (s *Service) upstreamOf(r sourceRow, host catalog.HostCredentials, hostErr 
 		return upstream{}, r.Error
 	}
 	u := upstream{
-		ID: r.ID, Endpoint: strings.TrimRight(r.BaseURL, "/") + "/systemone",
+		ID: r.ID, Base: normBase(r.BaseURL), Candidates: callCandidates(r.BaseURL),
 		ProxyURL: r.ProxyURL, Models: r.Models, Priority: r.Priority,
+	}
+	if rt, ok := s.route(r.ID, r.BaseURL); ok && rt.CallURL != "" {
+		u.Endpoint = rt.CallURL
 	}
 	switch {
 	case r.KeyFrom != "":
@@ -391,6 +406,9 @@ func (s *Service) Sources() ([]Source, error) {
 		r.Error = why
 		if r.KeyFrom != "" {
 			r.KeyFromLabel = labels[r.KeyFrom]
+		}
+		if rt, ok := s.route(r.ID, r.BaseURL); ok {
+			r.Route = rt
 		}
 		if busy, until := s.cooling(r.ID, now); busy {
 			r.Cooling = until

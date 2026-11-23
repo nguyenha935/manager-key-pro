@@ -1,0 +1,341 @@
+package systemone
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// TỰ DÒ ĐƯỜNG. Model quyết định là một hệ có vài kiểu gọi và vài kiểu liệt kê
+// đã biết (tra tài liệu chính chủ ngày 2026-11-24), nên người vận hành chỉ
+// điền địa chỉ gốc như TYPESAFE_BASE_URL của SDK, còn plugin thử lần lượt các
+// đường đã biết và LƯU đường nào chạy được cho nguồn ấy.
+//
+//	gọi        <gốc>/v1/systemone   TypeSafe, OpenRouter, Vercel, Venice,
+//	                                DigitalOcean, Baseten, Databricks, eu/jev
+//	           <gốc>/systemone      gốc đã kèm /v1, OpenCode kiểu cũ
+//	           <gốc>/v1/decisions   AI/ML API (thân vẫn theo khuôn System One)
+//	           <gốc>/decisions
+//	liệt kê    <gốc>/v1/models      TypeSafe ({"models":[{name}]}), Vercel
+//	           ...?output_modalities=decisions   OpenRouter
+//	           ...?type=decision                 Venice
+//	           <gốc>/models                      AI/ML API
+//	           và các gốc bỏ /v1 ở cuối hoặc bỏ đoạn systemone (OpenCode
+//	           liệt kê ở /inference/v1/models)
+//
+// CHƯA KHỚP, để đợt sau: Cloudflare Workers AI (thân bọc trong {"input":...},
+// không có model) và OpenAI Decisions API (questions là mảng, predicate,
+// choices/levels). Hai nhà ấy không đường nào ở trên trả answers, nên lượt
+// dò báo "không đường nào khớp" chứ không im lặng.
+
+// Trạng thái của đường gọi đã lưu.
+const (
+	// RouteOK: đường đã trả answers.
+	RouteOK = "ok"
+	// RouteTentative: đường có thật (không 404/405) nhưng chưa trả answers,
+	// thường vì khoá hoặc credit. Lượt gọi thật dùng nó; trả answers thì nâng
+	// thành RouteOK.
+	RouteTentative = "tentative"
+)
+
+// Route là các đường đã dò của một nguồn. Chỉ đúng với BaseURL lúc dò: đổi
+// địa chỉ gốc là dò lại.
+type Route struct {
+	BaseURL    string `json:"base_url"`
+	CallURL    string `json:"call_url"`
+	CallState  string `json:"call_state"`
+	ListURL    string `json:"list_url"`
+	ListKind   string `json:"list_kind"`
+	DetectedAt int64  `json:"detected_at"`
+}
+
+// Attempt là một lần thử một đường.
+type Attempt struct {
+	URL    string `json:"url"`
+	Status int    `json:"status"`
+	Note   string `json:"note"`
+}
+
+// showURL là địa chỉ để trang quản trị hiện: nguyên văn, trừ phần mật khẩu
+// nếu địa chỉ có user:pass. Khác scrub, vốn gỡ hẳn mọi link khỏi câu trả khách.
+func showURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User(u.User.Username())
+	return u.String()
+}
+
+func normBase(base string) string {
+	return strings.TrimRight(strings.TrimSpace(base), "/")
+}
+
+// callCandidates trả các đường gọi thử, theo thứ tự.
+func callCandidates(base string) []string {
+	b := normBase(base)
+	return dedupe([]string{b + "/v1/systemone", b + "/systemone", b + "/v1/decisions", b + "/decisions"})
+}
+
+// listRoots trả các gốc để tìm danh sách: chính địa chỉ gốc, bản bỏ /v1 ở
+// cuối, và bản bỏ đoạn systemone.
+func listRoots(base string) []string {
+	b := normBase(base)
+	out := []string{b}
+	if strings.HasSuffix(b, "/v1") {
+		out = append(out, strings.TrimSuffix(b, "/v1"))
+	}
+	if u, err := url.Parse(b); err == nil && u.Host != "" {
+		segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+		var kept []string
+		for _, s := range segs {
+			if s != "" && !strings.EqualFold(s, "systemone") {
+				kept = append(kept, s)
+			}
+		}
+		if len(kept) != len(segs) {
+			if len(kept) > 0 && kept[len(kept)-1] == "v1" {
+				kept = kept[:len(kept)-1]
+			}
+			u.Path = "/" + strings.Join(kept, "/")
+			u.RawQuery, u.Fragment = "", ""
+			out = append(out, strings.TrimRight(u.String(), "/"))
+		}
+	}
+	return dedupe(out)
+}
+
+// listCandidates trả các địa chỉ danh sách thử, theo thứ tự.
+func listCandidates(base string) []string {
+	var out []string
+	for _, r := range listRoots(base) {
+		out = append(out,
+			r+"/v1/models",
+			r+"/v1/models?output_modalities=decisions",
+			r+"/v1/models?type=decision",
+			r+"/models",
+		)
+	}
+	return dedupe(out)
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Cách một danh sách được hiểu.
+const (
+	// ListTypeSafe: {"models":[{"name":...}]}, khuôn của TypeSafe (và đường
+	// /typesafe/v1/models của Vercel). Mọi mục đều là model quyết định.
+	ListTypeSafe = "typesafe"
+	// ListMarked: danh sách có trường đánh dấu loại model; chỉ giữ mục được
+	// đánh dấu là model quyết định.
+	ListMarked = "marked"
+	// ListUnmarked: danh sách không nói model nào là model quyết định, nên
+	// hiện hết. Chỉ dùng khi không đường nào cho danh sách có đánh dấu.
+	ListUnmarked = "unmarked"
+)
+
+// parsedList là một danh sách đã đọc.
+type parsedList struct {
+	kind    string
+	total   int
+	entries []map[string]json.RawMessage
+}
+
+// parseList đọc mọi khuôn danh sách đã tra: {"models":[...]}, {"data":[...]}
+// và mảng trần. ok=false khi thân không phải danh sách model.
+func parseList(data []byte) (parsedList, bool) {
+	var obj map[string]json.RawMessage
+	var entries []map[string]json.RawMessage
+	typesafe := false
+	if json.Unmarshal(data, &obj) == nil && obj != nil {
+		switch {
+		case json.Unmarshal(obj["models"], &entries) == nil && entries != nil:
+			typesafe = true
+			for _, e := range entries {
+				if _, hasName := e["name"]; !hasName {
+					typesafe = false
+					break
+				}
+				if _, hasID := e["id"]; hasID {
+					typesafe = false
+					break
+				}
+			}
+		case json.Unmarshal(obj["data"], &entries) == nil && entries != nil:
+		default:
+			return parsedList{}, false
+		}
+	} else if json.Unmarshal(data, &entries) != nil || entries == nil {
+		return parsedList{}, false
+	}
+	out := parsedList{total: len(entries)}
+	if typesafe {
+		out.kind, out.entries = ListTypeSafe, entries
+		return out, true
+	}
+	marked := false
+	for _, e := range entries {
+		if hasMarkerField(e) {
+			marked = true
+			break
+		}
+	}
+	if !marked {
+		out.kind, out.entries = ListUnmarked, entries
+		return out, true
+	}
+	out.kind = ListMarked
+	for _, e := range entries {
+		if isDecision(e) {
+			out.entries = append(out.entries, e)
+		}
+	}
+	return out, true
+}
+
+// hasMarkerField nói một mục có trường nào cho biết loại model không.
+func hasMarkerField(e map[string]json.RawMessage) bool {
+	for _, k := range []string{"api", "type", "architecture", "output_modalities", "modalities"} {
+		if _, ok := e[k]; ok {
+			return true
+		}
+	}
+	return strings.HasPrefix(entryID(e), "decision-models/")
+}
+
+// isDecision nhận ra model quyết định theo mọi dấu hiệu đã đo:
+//
+//	OpenCode       api.systemone, type "decision", modalities.output ["decision"]
+//	OpenRouter     architecture.output_modalities ["decisions"]
+//	Vercel         type "evaluation"
+//	Venice         type "decision"
+//	AI/ML API      type "internal/decisions"
+//	Baseten        id bắt đầu bằng decision-models/
+func isDecision(e map[string]json.RawMessage) bool {
+	var api map[string]json.RawMessage
+	if json.Unmarshal(e["api"], &api) == nil {
+		if _, ok := api["systemone"]; ok {
+			return true
+		}
+	}
+	var t string
+	if json.Unmarshal(e["type"], &t) == nil {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "decision", "decisions", "evaluation", "internal/decisions":
+			return true
+		}
+	}
+	var arch struct {
+		Output []string `json:"output_modalities"`
+	}
+	if json.Unmarshal(e["architecture"], &arch) == nil && hasDecision(arch.Output) {
+		return true
+	}
+	var outs []string
+	if json.Unmarshal(e["output_modalities"], &outs) == nil && hasDecision(outs) {
+		return true
+	}
+	var mods struct {
+		Output []string `json:"output"`
+	}
+	if json.Unmarshal(e["modalities"], &mods) == nil && hasDecision(mods.Output) {
+		return true
+	}
+	return strings.HasPrefix(entryID(e), "decision-models/")
+}
+
+func hasDecision(list []string) bool {
+	for _, v := range list {
+		if v = strings.ToLower(v); v == "decision" || v == "decisions" {
+			return true
+		}
+	}
+	return false
+}
+
+// entryID là tên gọi model của một mục: id, hoặc name với khuôn TypeSafe.
+func entryID(e map[string]json.RawMessage) string {
+	var id string
+	if json.Unmarshal(e["id"], &id) == nil && strings.TrimSpace(id) != "" {
+		return strings.TrimSpace(id)
+	}
+	if json.Unmarshal(e["name"], &id) == nil {
+		return strings.TrimSpace(id)
+	}
+	return ""
+}
+
+// route đọc đường đã dò của một nguồn; ok=false khi chưa dò hoặc đã đổi địa
+// chỉ gốc từ lần dò ấy.
+func (s *Service) route(id, base string) (Route, bool) {
+	if s == nil || s.DB == nil {
+		return Route{}, false
+	}
+	var r Route
+	err := s.DB.SQL().QueryRow(`
+		SELECT base_url, call_url, call_state, list_url, list_kind, detected_at
+		  FROM systemone_routes WHERE source_id = ?`, id).
+		Scan(&r.BaseURL, &r.CallURL, &r.CallState, &r.ListURL, &r.ListKind, &r.DetectedAt)
+	if errors.Is(err, sql.ErrNoRows) || err != nil {
+		return Route{}, false
+	}
+	if normBase(r.BaseURL) != normBase(base) {
+		return Route{}, false
+	}
+	return r, true
+}
+
+// saveCall lưu đường gọi đã dò của một nguồn. Đổi địa chỉ gốc thì đường danh
+// sách cũ cũng không còn đúng.
+func (s *Service) saveCall(id, base, callURL, state string) {
+	s.saveRoute(id, base, func(r *Route) { r.CallURL, r.CallState = callURL, state })
+}
+
+// saveList lưu địa chỉ danh sách đã dò của một nguồn.
+func (s *Service) saveList(id, base, listURL, kind string) {
+	s.saveRoute(id, base, func(r *Route) { r.ListURL, r.ListKind = listURL, kind })
+}
+
+func (s *Service) saveRoute(id, base string, set func(*Route)) {
+	if s == nil || s.DB == nil || id == "" {
+		return
+	}
+	r, ok := s.route(id, base)
+	if !ok {
+		r = Route{BaseURL: normBase(base)}
+	}
+	set(&r)
+	r.DetectedAt = store.Now()
+	if _, err := s.DB.SQL().Exec(`
+		INSERT INTO systemone_routes (source_id, base_url, call_url, call_state, list_url, list_kind, detected_at)
+		VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(source_id) DO UPDATE SET
+			base_url = excluded.base_url, call_url = excluded.call_url, call_state = excluded.call_state,
+			list_url = excluded.list_url, list_kind = excluded.list_kind, detected_at = excluded.detected_at`,
+		id, r.BaseURL, r.CallURL, r.CallState, r.ListURL, r.ListKind, r.DetectedAt); err != nil {
+		logf("lưu đường đã dò của %s: %v", id, err)
+	}
+}
+
+func (s *Service) forgetRoute(id string) {
+	if s == nil || s.DB == nil {
+		return
+	}
+	if _, err := s.DB.SQL().Exec(`DELETE FROM systemone_routes WHERE source_id = ?`, id); err != nil {
+		logf("xoá đường đã dò của %s: %v", id, err)
+	}
+}

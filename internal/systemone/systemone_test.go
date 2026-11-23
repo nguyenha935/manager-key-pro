@@ -119,12 +119,12 @@ func TestNguonMuonKhoaBoTieuDeTheCho(t *testing.T) {
 			"User-Agent": "ua/1.0", "x-opencode-session": "$CPA-SESSION-ID",
 		},
 	}}}
-	r := sourceRow{Source: Source{ID: "s", BaseURL: "https://x/v1/", KeyFrom: "openai-compatibility:OpenCode:abc"}}
+	r := sourceRow{Source: Source{ID: "s", BaseURL: "https://x/", KeyFrom: "openai-compatibility:OpenCode:abc"}}
 	u, why := s.upstreamOf(r, host, nil)
 	if why != "" {
 		t.Fatal(why)
 	}
-	if u.Endpoint != "https://x/v1/systemone" || u.APIKey != "k" || u.ProxyURL != "http://proxy-chung:1" {
+	if u.Endpoint != "" || u.Candidates[0] != "https://x/v1/systemone" || u.APIKey != "k" || u.ProxyURL != "http://proxy-chung:1" {
 		t.Errorf("nguồn dựng sai: %+v", u)
 	}
 	if u.Headers["User-Agent"] != "ua/1.0" {
