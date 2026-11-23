@@ -18,6 +18,8 @@ trước khi nâng.
   các model quyết định, vì CPA không có lối gọi này. Nguồn khai ở tab "Decision"
   của trang API bổ sung, mượn khoá của một credential CPA (ví dụ khối OpenCode)
   hoặc dùng khoá riêng. Tính tiền theo token vào và ra nhà cung cấp khai.
+  Form nguồn lấy được danh sách model của nhà cung cấp để tick chọn, chỉ hiện
+  model đi đường System One, kèm giá niêm yết và trạng thái giá MKP (#54).
 - **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
   tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
   Telegram.

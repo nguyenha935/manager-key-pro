@@ -335,6 +335,15 @@ trống là OpenCode, `https://opencode.ai/inference/systemone/v1`; MKP gọi
 - **Khoá riêng**, mã hoá bằng `encryption_key` như nguồn embedding riêng;
   `mkpctl rotate-secret` mã lại cả khoá này.
 
+Nút *Lấy danh sách model* trong form nguồn hỏi danh sách model của nhà cung cấp
+bằng địa chỉ và khoá đang điền (kể cả khi nguồn chưa lưu), rồi cho tick chọn thay
+vì gõ tay. MKP thử `<địa chỉ gốc>/models`, rồi bỏ đoạn `systemone` khỏi đường dẫn
+và thử lại: OpenCode liệt kê ở `/inference/v1/models`, không ở
+`/inference/systemone/v1/models` (404). Danh sách có trường `api` thì chỉ giữ model
+mang `api.systemone`; chỉ có `type` thì giữ `type: decision`; danh sách kiểu OpenAI
+trơn thì hiện tất cả. Mỗi model kèm giá niêm yết của nhà cung cấp và cho biết Bảng
+giá của MKP đã có giá cho nó chưa.
+
 Nút *Gọi thử* gửi một câu hỏi có/không ngắn và ghi kết quả. Lượt gọi thử không
 tính tiền khách nào.
 

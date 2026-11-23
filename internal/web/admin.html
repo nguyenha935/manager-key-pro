@@ -3741,13 +3741,54 @@ function soSourceForm(id){
       + hai(ctl('Khoá riêng', inp('so-key', '', s.has_key ? 'đang có khoá …'+s.key_last4+', để trống là giữ' : 'chỉ khi không mượn khoá của CPA', 'password', 'autocomplete="new-password"')),
             ctl('Proxy', inp('so-proxy', s.proxy_url || '', 'để trống là theo credential CPA hoặc gọi thẳng')))
       + ctl('Model', '<textarea id="so-models" rows="4" style="font-family:var(--font-mono)" placeholder="jev-1.13-free&#10;jev-1.14 = jev">'+esc(models)+'</textarea>')
-      + '<span class="help">Mỗi dòng một model: tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Để trống Base URL là dùng OpenCode ('+esc(_soDefaultBase)+'); plugin gọi &lt;Base URL&gt;/systemone.</span>'
+      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "soFetchModels('"+esc(id || '')+"')")+'</div><div id="so-list"></div>'
+      + '<span class="help">Bấm Lấy danh sách model để chọn từ danh sách của nhà cung cấp, bằng địa chỉ và khoá đang điền ở trên. Ô Model vẫn sửa tay được: mỗi dòng một model, tên gửi nhà cung cấp, hoặc "tên gửi nhà cung cấp = tên khách gọi". Để trống Base URL là dùng OpenCode ('+esc(_soDefaultBase)+'); plugin gọi &lt;Base URL&gt;/systemone.</span>'
       + hai(ctl('Ưu tiên', inp('so-prio', String(s.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('so-disabled', !!s.disabled))
             + (s.has_key ? ctl('Xoá khoá riêng', toggle('so-clear', false)) : '')+'</div>')
       + '</div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "soSourceSave('"+esc(id || '')+"')"),
   });
+}
+/* Danh sách model của nhà cung cấp. Tick một model là thêm một dòng vào ô
+ * Model, bỏ tick là gỡ dòng ấy; dòng đã có tên khách gọi (= alias) được giữ
+ * nguyên, và dòng gõ tay không có trong danh sách không bị đụng tới. */
+const soPrice = v => '$'+Number(v).toLocaleString('vi-VN', {maximumFractionDigits: 4});
+function soModelLines(){
+  return val('so-models').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const i = l.indexOf('=');
+    return {raw: l, name: (i < 0 ? l : l.slice(0, i)).trim()};
+  });
+}
+async function soFetchModels(id){
+  const box = document.getElementById('so-list');
+  box.innerHTML = '<span class="help">Đang lấy danh sách model…</span>';
+  try {
+    const r = await apiPost('/systemone/models', {id, base_url: val('so-base'), key_from: val('so-keyfrom'),
+      api_key: val('so-key'), proxy_url: val('so-proxy')});
+    const list = r.models || [];
+    const chosen = new Set(soModelLines().map(l => l.name));
+    const note = r.filter === 'systemone' ? fmtInt(list.length)+' trên '+fmtInt(r.total)+' model đi đường System One'
+      : r.filter === 'decision' ? fmtInt(list.length)+' trên '+fmtInt(r.total)+' model là model quyết định'
+      : 'Nhà cung cấp không cho biết model nào là System One, hiện cả '+fmtInt(r.total)+' model';
+    const giá = m => m.input_price === undefined || m.input_price === null ? ''
+      : (!m.input_price && !m.output_price ? 'nhà cung cấp: miễn phí' : 'nhà cung cấp: '+soPrice(m.input_price)+' vào / '+soPrice(m.output_price || 0)+' ra mỗi triệu token');
+    box.innerHTML = '<div class="tree" id="so-tree"><div class="tree-head"><input type="search" placeholder="Lọc model" oninput="treeFilter(this)"></div>'
+      + '<div class="tree-body" style="max-height:240px">'
+      + (list.length ? list.map(m => '<label class="tree-c m3'+(chosen.has(m.id) ? ' on' : '')+'" data-text="'+esc((m.id+' '+(m.name || '')).toLowerCase())+'">'
+          + '<input type="checkbox" value="'+esc(m.id)+'"'+(chosen.has(m.id) ? ' checked' : '')+' onchange="soPick(this)">'
+          + '<div class="who"><span class="mono">'+esc(m.id)+'</span><small>'+esc([m.name, giá(m)].filter(Boolean).join(' · '))+'</small></div>'
+          + (m.priced ? pill('Có giá MKP', 'ok') : pill('Chưa có giá, phục vụ miễn phí', 'warn'))+'</label>').join('')
+        : '<div class="empty">Nhà cung cấp không liệt kê model nào đi được đường này</div>')
+      + '</div></div><span class="help">'+esc(note)+', lấy từ '+esc(r.url)+'. Model chưa có giá ở Bảng giá thì khách gọi không mất tiền: đặt giá hoặc tên gọi khác trước khi mở.</span>';
+  } catch(e){ box.innerHTML = ''; fail(e); }
+}
+function soPick(cb){
+  cb.closest('.tree-c').classList.toggle('on', cb.checked);
+  let lines = soModelLines();
+  if (cb.checked){ if (!lines.some(l => l.name === cb.value)) lines.push({raw: cb.value, name: cb.value}); }
+  else lines = lines.filter(l => l.name !== cb.value);
+  document.getElementById('so-models').value = lines.map(l => l.raw).join('\n');
 }
 async function soSourceSave(id){
   const models = val('so-models').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
