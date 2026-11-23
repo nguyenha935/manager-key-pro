@@ -9,7 +9,7 @@ package config
 // Đổi ở đây thì phải đổi kèm hai chỗ NGOÀI kho: tag của kho, và trường
 // "version" của mục manager-key-pro trong registry.json ở kho
 // nguyenha935/cliproxy-plugins.
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên
