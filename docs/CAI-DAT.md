@@ -331,6 +331,25 @@ khuôn của nhà cung cấp (`answers` khoá theo mã câu hỏi, `usage.input_
 `usage.cost_details`, `usage.is_byok`, `usage.opencode`, `provider`, `id`,
 `provider_metadata`, `meta`.
 
+### Thân request như SDK chính chủ
+
+Cổng nhận đúng những gì API chính chủ của TypeSafe nhận, nên khách chỉ đổi
+`TYPESAFE_BASE_URL` sang địa chỉ của plugin:
+
+- **Thân nén:** `Content-Encoding: zstd`, `gzip` hoặc `x-gzip`, đúng một lớp, cửa sổ
+  zstd tối đa 8 MiB. SDK chính chủ nén mọi thân từ 1.024 byte bằng zstd (Node có
+  `zstdCompress`, Python 3.14 hoặc gói phụ `typesafe-sdk[zstd]`) và không tự lùi về
+  thân không nén khi lỗi. Kiểu nén khác hoặc hai lớp trả 415, thân nén hỏng trả 400.
+- **Ảnh:** thân `multipart/form-data` (phần đầu tên `request` là JSON, các phần sau
+  là ảnh, asset trỏ tới bằng `part`), là cách SDK gửi mọi ảnh, hoặc `data_base64`
+  trong JSON. Thân multipart đi tiếp nhà cung cấp vẫn là multipart.
+- **Trần thân:** 32 MiB, áp cho cả thân nén lẫn thân đã giải, như TypeSafe.
+- **Tiêu đề bật tính năng:** `TypeSafe-Danger-Zone-Images: true` (ảnh, câu hỏi
+  `box`) và `TypeSafe-Danger-Zone-Long-Context: true` (ngữ cảnh 262k) được chuyển
+  tiếp. SDK không tự đặt; khách thêm qua `defaultHeaders`/`headers`.
+- **Mã request:** câu trả lời và câu lỗi sau cổng nhận có `X-TypeSafe-Request-Id`
+  bằng mã request của MKP; SDK đọc nó vào `requestId`.
+
 ### Nguồn và tự dò đường
 
 Nguồn khai ở trang **API bổ sung**, tab *Decision*: tên gọi, **địa chỉ gốc** (như
@@ -395,12 +414,6 @@ nào khớp" chứ không im lặng.
 - **OpenAI Decisions API** (`POST https://api.openai.com/v1/decisions`,
   `gpt-6-luna`): khuôn khác hẳn (`input`, `questions` là mảng, `predicate`,
   `choices`, `levels`, câu trả lời là mảng). Cần dịch hai chiều.
-- **Thân request nén zstd từ SDK chính chủ của TypeSafe**: SDK nén thân trên
-  1 KiB theo mặc định ở Node ≥ 22.15 và Python 3.14. Khách dùng SDK phải đặt
-  `compression: false` cho tới khi MKP giải được zstd (gzip cũng chưa nhận).
-- **Base riêng cho SDK** (`https://api.example.com/typesafe`, có cả
-  `/typesafe/v1/models`): hiện `models.list()` của SDK đi vào danh sách chat của
-  CPA và báo lỗi; gọi `/v1/systemone` thì chạy.
-- **Tiêu đề tuỳ chọn của TypeSafe** (`TypeSafe-Danger-Zone-Images`,
-  `TypeSafe-Danger-Zone-Long-Context`, cho ảnh, câu hỏi `box` và ngữ cảnh 262k):
-  chưa chuyển tiếp.
+- **Danh sách model quyết định cho khách** (`GET /v1/models` hay một base riêng
+  kiểu `/typesafe/v1/models`): mỗi nhà cung cấp liệt kê một kiểu, chưa có chuẩn
+  chung. Đợi chuẩn chung; khách gọi model bằng tên ở `/v1/systemone`.

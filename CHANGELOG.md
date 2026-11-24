@@ -23,9 +23,10 @@ trước khi nâng.
   Địa chỉ gốc theo chuẩn `TYPESAFE_BASE_URL` (mặc định `https://api.typesafe.ai`);
   MKP tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được
   cho từng nguồn (#56). Đã đo danh sách thật của OpenRouter, Vercel, Venice, AI/ML
-  API và OpenCode. Chưa làm: Cloudflare Workers AI, OpenAI Decisions API, thân
-  request nén zstd/gzip của SDK TypeSafe, base riêng cho SDK, tiêu đề tuỳ chọn
-  của TypeSafe (xem docs/CAI-DAT.md mục 6).
+  API và OpenCode. Cổng nhận thân nén zstd/gzip, thân multipart có ảnh, trần
+  32 MiB và hai tiêu đề TypeSafe-Danger-Zone như API chính chủ, trả
+  `X-TypeSafe-Request-Id` (#57). Chưa làm: Cloudflare Workers AI, OpenAI Decisions
+  API (xem docs/CAI-DAT.md mục 6).
 - **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
   tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
   Telegram.
