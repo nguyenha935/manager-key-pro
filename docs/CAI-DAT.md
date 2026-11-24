@@ -302,11 +302,12 @@ khai trong `config.yaml` và các phiên đang mở. Khởi động lại CPA đ
 với mã 1012; lượt đang dở lúc ấy không thu.
 ## 6. Decision (System One)
 
-Model **quyết định** (Jev của TypeSafe AI, GPT 6 Luna Decision, Gemini Decision 1)
-không sinh chữ: khách gửi một trạng thái (`state`) và các câu hỏi có kiểu
-(`questions`), model trả giá trị và xác suất cho từng câu. Lối gọi này không phải
-chat completions và CPA không có đường nào cho nó (đã tìm trong mã nguồn 8.1.2).
-MKP phục vụ `POST /v1/systemone` trên cổng trang người dùng:
+Model **quyết định** (Jev của TypeSafe AI, Gemini Decision 1, model quyết định của
+Baseten, Perplexity, Microsoft…) không sinh chữ: khách gửi một trạng thái (`state`)
+và các câu hỏi có kiểu (`questions`), model trả giá trị và xác suất cho từng câu.
+Lối gọi này không phải chat completions và CPA không có đường nào cho nó (đã tìm
+trong mã nguồn 8.1.2). MKP phục vụ `POST /v1/systemone` trên cổng trang người
+dùng, theo đúng khuôn của TypeSafe ([OpenAPI chính chủ](https://api.typesafe.ai/openapi.json)):
 
 ```bash
 curl https://api.example.com/v1/systemone \
@@ -316,50 +317,90 @@ curl https://api.example.com/v1/systemone \
        "state": "Đơn hàng giao trễ ba ngày, khách muốn hoàn tiền ngay.",
        "questions": {
          "urgent": {"type": "noul", "instructions": "Yêu cầu này có cần xử lý gấp không?"},
+         "team": {"type": "choice", "instructions": "Bộ phận nào nên nhận?",
+                  "criteria": {"refund": "Hoàn tiền, đổi hàng", "shipping": "Giao hàng chậm"}},
          "frustration": {"type": "score", "instructions": "Khách bực đến mức nào?",
                          "criteria": ["Bình thường", "Bực", "Rất giận"]}}}'
 ```
 
-Câu trả lời giữ nguyên khuôn của nhà cung cấp (`answers` khoá theo mã câu hỏi,
-`usage.input_tokens`, `usage.output_tokens`), trừ hai trường của riêng nhà cung
-cấp: `usage.cost` (giá gốc) và `usage.opencode` (sổ thanh toán của OpenCode).
+Ba kiểu câu hỏi: `noul` (có/không, `criteria` tuỳ chọn `{"true":…, "false":…}`),
+`choice` (**`criteria` là object** tên lựa chọn → mô tả, 1–255 mục) và `score`
+(**`criteria` là mảng** mô tả từng mức, 1–10 mức, mức đầu là 0). Câu trả lời giữ
+khuôn của nhà cung cấp (`answers` khoá theo mã câu hỏi, `usage.input_tokens`,
+`usage.output_tokens`), trừ các trường của riêng nhà cung cấp bị bỏ: `usage.cost`,
+`usage.cost_details`, `usage.is_byok`, `usage.opencode`, `provider`, `id`,
+`provider_metadata`, `meta`.
 
-**Nguồn** khai ở trang **API bổ sung**, tab *Decision*: tên gọi, địa chỉ gốc (để
-trống là OpenCode, `https://opencode.ai/inference/systemone/v1`; MKP gọi
-`<địa chỉ gốc>/systemone`), danh sách model, và khoá theo một trong hai cách:
+### Nguồn và tự dò đường
 
-- **Khoá của một credential trong `config.yaml` của CPA**, ví dụ khối
-  `openai-compatibility` OpenCode. MKP đọc khoá từ tệp ấy ở mỗi lần gọi, không
-  lưu vào dữ liệu của mình; proxy và tiêu đề của khối đi theo, trừ tiêu đề có giá
-  trị bắt đầu bằng `$` (biến CPA tự điền lúc gọi, như `$CPA-SESSION-ID`).
-- **Khoá riêng**, mã hoá bằng `encryption_key` như nguồn embedding riêng;
-  `mkpctl rotate-secret` mã lại cả khoá này.
+Nguồn khai ở trang **API bổ sung**, tab *Decision*: tên gọi, **địa chỉ gốc** (như
+`TYPESAFE_BASE_URL` của SDK, để trống là `https://api.typesafe.ai`), danh sách model,
+và khoá: mượn khoá của một credential trong `config.yaml` của CPA (đọc ở mỗi lần
+gọi, không lưu vào MKP; proxy và tiêu đề của khối đi theo, trừ tiêu đề có giá trị
+bắt đầu bằng `$`) hoặc khoá riêng mã hoá bằng `encryption_key` (`mkpctl
+rotate-secret` mã lại cả khoá này).
 
-Nút *Lấy danh sách model* trong form nguồn hỏi danh sách model của nhà cung cấp
-bằng địa chỉ và khoá đang điền (kể cả khi nguồn chưa lưu), rồi cho tick chọn thay
-vì gõ tay. MKP thử `<địa chỉ gốc>/models`, rồi bỏ đoạn `systemone` khỏi đường dẫn
-và thử lại: OpenCode liệt kê ở `/inference/v1/models`, không ở
-`/inference/systemone/v1/models` (404). Danh sách có trường `api` thì chỉ giữ model
-mang `api.systemone`; chỉ có `type` thì giữ `type: decision`; danh sách kiểu OpenAI
-trơn thì hiện tất cả. Mỗi model kèm giá niêm yết của nhà cung cấp và cho biết Bảng
-giá của MKP đã có giá cho nó chưa.
+Người vận hành không khai đường gọi. MKP **thử lần lượt các đường đã biết và lưu
+đường chạy được** cho nguồn ấy:
 
-Nút *Gọi thử* gửi một câu hỏi có/không ngắn và ghi kết quả. Lượt gọi thử không
-tính tiền khách nào.
+- **Gọi:** `<gốc>/v1/systemone`, `<gốc>/systemone`, `<gốc>/v1/decisions`,
+  `<gốc>/decisions`. 404 hay 405 là đường không có, thử đường kế. Đường trả
+  `answers` được lưu; nút *Gọi thử* còn lưu đường có thật mà chưa trả `answers`
+  (401, 402, 403 vì khoá hay credit) ở trạng thái "chưa trả answers". Lượt khách
+  gọi thật dùng đường đã lưu; nguồn chưa dò thì lượt đầu tự dò.
+- **Liệt kê model** (nút *Lấy danh sách model*): `<gốc>/v1/models`, cùng các biến
+  thể `?output_modalities=decisions` và `?type=decision`, `<gốc>/models`, và các gốc
+  bỏ `/v1` ở cuối hoặc bỏ đoạn `systemone`. Danh sách theo khuôn TypeSafe
+  (`{"models":[{"name":…}]}`) hoặc có đánh dấu model quyết định được nhận ngay;
+  danh sách không đánh dấu gì chỉ dùng khi không còn đường nào khác, và khi ấy hiện
+  hết. Không lấy được thì form kể từng đường đã thử kèm mã HTTP và câu lỗi.
+- Đổi địa chỉ gốc của nguồn là bỏ các đường đã lưu và dò lại.
+
+Đã đo ngày 2026-11-24 với chính mã này (danh sách công khai, không khoá):
+
+| Nhà cung cấp | Địa chỉ gốc | Kết quả |
+|---|---|---|
+| TypeSafe (chính chủ) | `https://api.typesafe.ai` | cần khoá: không khoá thì 403, báo đúng lý do; khuôn danh sách theo OpenAPI chính chủ |
+| OpenRouter | `https://openrouter.ai/api` | 45 model quyết định (`?output_modalities=decisions`; danh sách mặc định 476 model không có model quyết định nào) |
+| Vercel AI Gateway | `https://ai-gateway.vercel.sh/typesafe` | khuôn TypeSafe, 26 model |
+| Venice | `https://api.venice.ai/api` | 2 model (`?type=decision`) |
+| AI/ML API | `https://api.aimlapi.com` | 12 trên 1.529 model; gọi ở `/v1/decisions` |
+| OpenCode | `https://opencode.ai/inference/systemone` | 5 trên 105 model; gọi thử `jev-1.13-free` trả `answers` |
+
+Dấu hiệu model quyết định đã nhận: `api.systemone` và `type: decision` (OpenCode),
+`architecture.output_modalities: ["decisions"]` (OpenRouter), `type: evaluation`
+(Vercel), `type: decision` (Venice), `type: internal/decisions` (AI/ML API), id bắt
+đầu bằng `decision-models/` (Baseten). DigitalOcean, Databricks, Baseten và eu/jev
+gọi ở `/v1/systemone` theo tài liệu của họ nhưng chưa đo được (cần khoá).
 
 **Tính tiền** theo `usage` nhà cung cấp khai, bằng giá của model ở **Bảng giá**.
-Model chưa có giá thì được phục vụ miễn phí như mọi model khác: tên model của
-OpenCode (`jev-1.14`) khác tên trong nguồn giá litellm (`typesafe/jev-1.14.0`),
-nên phải đặt giá hoặc tên gọi khác trước khi mở cho khách.
+Model chưa có giá thì được phục vụ miễn phí như mọi model khác; danh sách model
+trong form ghi rõ model nào "chưa có giá". Tên model của nhà cung cấp thường khác
+tên trong nguồn giá litellm (`jev-1.14` của OpenCode, `typesafe/jev-1.14` của
+OpenRouter, so với `typesafe/jev-1.14.0`), nên phải đặt giá hoặc tên gọi khác.
 
 **Lỗi.** Lỗi của chính request (400, 422) trả nguyên lý do của nhà cung cấp cho
-khách và không thử nguồn khác. Lỗi của nguồn (401, 402 hết credit, 403, 429, 5xx)
-thì MKP cho nguồn ấy nghỉ và thử nguồn khác; khách chỉ nhận mã lỗi, không nhận câu
-của nhà cung cấp, và mọi đường link trong câu lỗi bị gỡ trước khi ghi log (câu 402
-của OpenCode mang trang nạp tiền có mã tổ chức của tài khoản).
+khách, đọc được cả khuôn `{"detail":…}` của TypeSafe; không thử nguồn khác. Lỗi
+của nguồn (401, 402, 403, 429, 5xx) thì MKP cho nguồn ấy nghỉ và thử nguồn khác;
+khách chỉ nhận mã lỗi, và mọi đường link trong câu lỗi bị gỡ trước khi ghi log.
 
-Đo ngày 2026-11-23 trên OpenCode với khoá gói Go: `jev-1.13-free` trả lời câu
-`noul` và `score`; câu `choice` trả 422 *Upstream request failed: Endpoint is
-unavailable* ở mọi cách viết đã thử, kể cả gọi thẳng OpenCode không qua MKP.
-`jev-1.14`, `jev-1.13` và hai model Decision kia tính vào credit OpenCode Models
-(trả theo lượt), gói Go không bao: chưa có credit thì nhà cung cấp trả 402.
+### Chưa làm
+
+Những phần dưới đây chưa khớp với cách gọi hiện tại; tự dò sẽ báo "không đường gọi
+nào khớp" chứ không im lặng.
+
+- **Cloudflare Workers AI** (`typesafe/jev`, `clef`): thân bọc trong
+  `{"input": {...}}`, không có `model`, gọi ở
+  `/client/v4/accounts/<id>/ai/run`. Cần một kiểu gọi riêng.
+- **OpenAI Decisions API** (`POST https://api.openai.com/v1/decisions`,
+  `gpt-6-luna`): khuôn khác hẳn (`input`, `questions` là mảng, `predicate`,
+  `choices`, `levels`, câu trả lời là mảng). Cần dịch hai chiều.
+- **Thân request nén zstd từ SDK chính chủ của TypeSafe**: SDK nén thân trên
+  1 KiB theo mặc định ở Node ≥ 22.15 và Python 3.14. Khách dùng SDK phải đặt
+  `compression: false` cho tới khi MKP giải được zstd (gzip cũng chưa nhận).
+- **Base riêng cho SDK** (`https://api.example.com/typesafe`, có cả
+  `/typesafe/v1/models`): hiện `models.list()` của SDK đi vào danh sách chat của
+  CPA và báo lỗi; gọi `/v1/systemone` thì chạy.
+- **Tiêu đề tuỳ chọn của TypeSafe** (`TypeSafe-Danger-Zone-Images`,
+  `TypeSafe-Danger-Zone-Long-Context`, cho ảnh, câu hỏi `box` và ngữ cảnh 262k):
+  chưa chuyển tiếp.

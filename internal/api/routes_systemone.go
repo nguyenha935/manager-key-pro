@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/systemone"
@@ -92,12 +93,17 @@ func systemoneModels(a *App, c *Ctx) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	// Không đường nào cho danh sách thì vẫn trả 200: out.Error và out.Attempts
+	// nói từng đường đã thử, để trang hiện lý do ngay trong form.
 	out, err := a.SystemOne.ListModels(ctx, in)
 	if err != nil {
 		if errors.Is(err, systemone.ErrInvalid) {
 			return nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
-		return nil, fmt.Errorf("%w: %v", errUnavailable, err)
+		return nil, err
+	}
+	if out.Error != "" {
+		log.Printf("[mkp] systemone: lấy danh sách model của %s: %s (%d đường đã thử)", in.BaseURL, out.Error, len(out.Attempts))
 	}
 	return out, nil
 }

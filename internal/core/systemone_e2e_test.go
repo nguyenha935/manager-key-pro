@@ -27,6 +27,7 @@ type openCodeGiả struct {
 
 type lượtSystemOne struct {
 	Path    string
+	Query   string
 	Key     string
 	Headers http.Header
 	Body    map[string]any
@@ -34,7 +35,7 @@ type lượtSystemOne struct {
 
 func (p *openCodeGiả) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
-	c := lượtSystemOne{Path: r.URL.Path, Key: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+	c := lượtSystemOne{Path: r.URL.Path, Query: r.URL.RawQuery, Key: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
 		Headers: r.Header.Clone()}
 	_ = json.Unmarshal(raw, &c.Body)
 	p.mu.Lock()
@@ -77,10 +78,17 @@ type systemoneHarness struct {
 func newSystemOneHarness(t *testing.T) *systemoneHarness {
 	t.Helper()
 	h := &systemoneHarness{harness: newHarness(t)}
-	h.up = &openCodeGiả{trả: func(_ int, c lượtSystemOne) (int, string) { return 200, jevTrảLời(c) }}
+	// Như OpenCode thật: chỉ đường /inference/systemone/v1/systemone trả lời,
+	// mọi đường khác 404, để phép dò đường phải tìm ra nó.
+	h.up = &openCodeGiả{trả: func(_ int, c lượtSystemOne) (int, string) {
+		if c.Path != "/inference/systemone/v1/systemone" {
+			return 404, `{"error":{"message":"not found"}}`
+		}
+		return 200, jevTrảLời(c)
+	}}
 	srv := httptest.NewServer(h.up)
 	t.Cleanup(srv.Close)
-	h.base = srv.URL + "/inference/systemone/v1"
+	h.base = srv.URL + "/inference/systemone"
 
 	cfg := fmt.Sprintf(`port: 8317
 openai-compatibility:

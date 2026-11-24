@@ -277,18 +277,54 @@ type callResult struct {
 }
 
 // call gửi thân khách tới một nguồn, chỉ thay tên model bằng tên gửi đi.
+//
+// Nguồn đã dò thì gọi đúng đường đã lưu. Chưa dò thì thử lần lượt các đường
+// đã biết (routes.go): 404 hay 405 là đường không có, thử đường kế; đường đầu
+// tiên trả lời khác là đường của lượt này, và nếu nó trả answers thì được lưu
+// cho nguồn. Không thử tiếp sau một câu trả lời khác 404/405, vì mỗi lần thử
+// với model trả phí là một lần nhà cung cấp tính tiền.
 func (s *Service) call(ctx context.Context, u upstream, upstreamModel, exposed string,
 	raw map[string]json.RawMessage) callResult {
+	body, err := requestBody(raw, upstreamModel)
+	if err != nil {
+		return callResult{message: err.Error()}
+	}
+	if u.Endpoint != "" {
+		return s.send(ctx, u, u.Endpoint, body, exposed)
+	}
+	var tried []string
+	for _, ep := range u.Candidates {
+		res := s.send(ctx, u, ep, body, exposed)
+		if pathMissing(res.status) {
+			tried = append(tried, fmt.Sprintf("%s → HTTP %d", scrub(ep), res.status))
+			continue
+		}
+		if classify(res) == verdictOK {
+			s.saveCall(u.ID, u.Base, ep, RouteOK)
+		}
+		return res
+	}
+	return callResult{status: http.StatusNotFound,
+		message: "không đường gọi nào của nhà cung cấp khớp: " + strings.Join(tried, "; ")}
+}
+
+// pathMissing nói một mã HTTP có nghĩa "đường này không có" không.
+func pathMissing(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusMethodNotAllowed
+}
+
+func requestBody(raw map[string]json.RawMessage, upstreamModel string) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(raw))
 	for k, v := range raw {
 		out[k] = v
 	}
 	out["model"], _ = json.Marshal(upstreamModel)
-	body, err := json.Marshal(out)
-	if err != nil {
-		return callResult{message: err.Error()}
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.Endpoint, bytes.NewReader(body))
+	return json.Marshal(out)
+}
+
+// send gửi một thân đã dựng tới đúng một đường.
+func (s *Service) send(ctx context.Context, u upstream, endpoint string, body []byte, exposed string) callResult {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return callResult{message: err.Error()}
 	}
@@ -328,10 +364,14 @@ func (s *Service) call(ctx context.Context, u upstream, upstreamModel, exposed s
 }
 
 // sanitize đọc câu trả lời thành công: lấy usage, đặt lại tên model khách gọi,
-// và bỏ hai trường chỉ của nhà cung cấp. usage.cost là giá gốc nhà cung cấp
-// tính, usage.opencode là sổ thanh toán của OpenCode (nguồn trả tiền, giá niêm
-// yết): khách của plugin trả theo bảng giá của plugin, nên hai con số ấy vừa
-// sai với họ vừa lộ nhà cung cấp.
+// và bỏ những trường chỉ của nhà cung cấp. Khách của plugin trả theo bảng giá
+// của plugin, nên giá gốc vừa sai với họ vừa lộ nhà cung cấp:
+//
+//	usage.cost, usage.cost_details, usage.is_byok   OpenRouter (cost cả OpenCode)
+//	usage.opencode                                  sổ thanh toán của OpenCode
+//	provider, id                                    OpenRouter ("TypeSafe", gen-dec-…)
+//	provider_metadata                               Vercel (giá và định tuyến)
+//	meta                                            AI/ML API, eu/jev (giá, nhà cung cấp)
 func sanitize(data []byte, exposed string) ([]byte, int64, int64, bool, bool) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil || top == nil {
@@ -356,10 +396,14 @@ func sanitize(data []byte, exposed string) ([]byte, int64, int64, bool, bool) {
 			if !okOut {
 				outTok = 0
 			}
-			delete(u, "cost")
-			delete(u, "opencode")
+			for _, k := range []string{"cost", "cost_details", "is_byok", "opencode"} {
+				delete(u, k)
+			}
 			top["usage"], _ = json.Marshal(u)
 		}
+	}
+	for _, k := range []string{"provider", "id", "provider_metadata", "meta"} {
+		delete(top, k)
 	}
 	clean, err := json.Marshal(top)
 	if err != nil {
@@ -395,21 +439,27 @@ func scrub(s string) string {
 	return strings.TrimSpace(urlPattern.ReplaceAllString(s, "<link>"))
 }
 
-// errorMessage đọc câu lỗi trong thân phản hồi lỗi, theo khuôn
-// {"error":{"message":...}} mà OpenCode dùng.
+// errorMessage đọc câu lỗi trong thân phản hồi lỗi, theo mọi khuôn đã tra:
+//
+//	{"error":{"message":...}}            OpenCode, OpenRouter, Vercel
+//	{"error":"..."}                      eu/jev
+//	{"detail":"..."}                     TypeSafe 400, Databricks
+//	{"detail":{"message":...}}           TypeSafe 401/403
+//	{"detail":[{"loc":..,"msg":..}]}     TypeSafe/Databricks 422 (FastAPI)
+//	{"title":..,"message":..}            AI/ML API
 func errorMessage(data []byte, status int) string {
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-		} `json:"error"`
-		Message string `json:"message"`
-	}
+	var top map[string]json.RawMessage
 	msg := ""
-	if json.Unmarshal(data, &e) == nil {
-		msg = e.Error.Message
+	if json.Unmarshal(data, &top) == nil {
+		msg = textOf(top["error"])
 		if msg == "" {
-			msg = e.Message
+			msg = textOf(top["detail"])
+		}
+		if msg == "" {
+			msg = textOf(top["message"])
+		}
+		if msg == "" {
+			msg = textOf(top["title"])
 		}
 	}
 	if msg == "" {
@@ -422,6 +472,41 @@ func errorMessage(data []byte, status int) string {
 		msg = http.StatusText(status)
 	}
 	return truncate(scrub(msg), 300)
+}
+
+// textOf rút câu chữ từ một trường lỗi: chuỗi, object có message/msg, hoặc
+// mảng lỗi kiểu FastAPI (nối các msg kèm vị trí).
+func textOf(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return strings.TrimSpace(str)
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Msg     string `json:"msg"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && (obj.Message != "" || obj.Msg != "") {
+		return strings.TrimSpace(obj.Message + obj.Msg)
+	}
+	var list []struct {
+		Loc []any  `json:"loc"`
+		Msg string `json:"msg"`
+	}
+	if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
+		var parts []string
+		for _, e := range list {
+			loc := make([]string, 0, len(e.Loc))
+			for _, l := range e.Loc {
+				loc = append(loc, fmt.Sprint(l))
+			}
+			parts = append(parts, strings.TrimSpace(strings.Join(loc, ".")+": "+e.Msg))
+		}
+		return strings.Join(parts, "; ")
+	}
+	return ""
 }
 
 func retryAfter(h http.Header) time.Duration {

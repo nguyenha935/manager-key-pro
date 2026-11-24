@@ -1067,3 +1067,18 @@ CREATE TABLE IF NOT EXISTS systemone_sources (
     created_at   INTEGER NOT NULL,
     updated_at   INTEGER NOT NULL
 );
+
+-- Đường đã dò của từng nguồn System One (systemone/routes.go): đường gọi trả
+-- answers (call_state 'ok') hoặc đường có thật mà chưa trả answers vì khoá hay
+-- credit ('tentative'), và địa chỉ danh sách model cùng khuôn của nó. Chỉ đúng
+-- với base_url lúc dò: đổi địa chỉ gốc của nguồn là dò lại. Bảng riêng chứ
+-- không thêm cột vào systemone_sources để không phải nâng bậc lược đồ.
+CREATE TABLE IF NOT EXISTS systemone_routes (
+    source_id   TEXT PRIMARY KEY,
+    base_url    TEXT NOT NULL,
+    call_url    TEXT NOT NULL DEFAULT '',
+    call_state  TEXT NOT NULL DEFAULT '',
+    list_url    TEXT NOT NULL DEFAULT '',
+    list_kind   TEXT NOT NULL DEFAULT '',
+    detected_at INTEGER NOT NULL DEFAULT 0
+);

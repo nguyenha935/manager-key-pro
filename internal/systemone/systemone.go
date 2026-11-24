@@ -11,8 +11,9 @@
 // gọi nhà cung cấp, và chốt tiền qua đúng cổng nhận và hàm chốt của mọi request
 // khác, như đường embeddings.
 //
-// NGUỒN do người vận hành khai trên trang API bổ sung: địa chỉ gốc, danh sách
-// model, và khoá. Khoá lấy theo một trong hai cách: dùng khoá của một khối
+// NGUỒN do người vận hành khai trên trang API bổ sung: địa chỉ gốc (như
+// TYPESAFE_BASE_URL của SDK; đường gọi và đường liệt kê do plugin tự dò, xem
+// routes.go), danh sách model, và khoá. Khoá lấy theo một trong hai cách: dùng khoá của một khối
 // credential đã khai trong config.yaml của CPA (plugin đọc khoá từ tệp ấy ở
 // lúc gọi, không chép đi đâu), hoặc một khoá riêng mã hoá bằng encryption_key
 // của plugin như nguồn embedding riêng.
@@ -38,9 +39,10 @@ const (
 	// về nó bằng danh sách nhà cung cấp cho phép, và hệ số giá theo nhà cung
 	// cấp áp lên nó.
 	OwnProvider = "mkp-systemone"
-	// DefaultBaseURL là địa chỉ gốc của OpenCode, nơi khoá OpenCode gọi được
-	// cả Jev lẫn hai model quyết định kia. Đường gọi là <gốc>/systemone.
-	DefaultBaseURL = "https://opencode.ai/inference/systemone/v1"
+	// DefaultBaseURL là địa chỉ gốc CHÍNH CHỦ của TypeSafe, như
+	// TYPESAFE_BASE_URL mặc định của SDK. Đường gọi và đường liệt kê tự dò, xem
+	// routes.go.
+	DefaultBaseURL = "https://api.typesafe.ai"
 
 	// maxRequestBytes là trần thân request của người gọi. State nhận cả ảnh,
 	// âm thanh và PDF dán base64 cho model nhận được chúng.

@@ -3,7 +3,6 @@ package systemone
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"sort"
 	"strings"
 
@@ -65,15 +64,19 @@ func (s *Service) Overview() (Overview, error) {
 const probeState = "Đây là một lượt gọi thử của Manager Key Pro."
 
 // ProbeSource gọi thử một nguồn bằng model đầu tiên của nó, hoặc model chỉ
-// định, rồi ghi kết quả. Lượt gọi thử không đi qua cổng nhận và không tính
-// tiền khách nào: nó là chi phí của người vận hành, một câu hỏi rất ngắn.
+// định, và DÒ LẠI đường gọi từ đầu: thử mọi đường đã biết (routes.go), đường
+// trả answers được lưu là RouteOK. Không đường nào trả answers thì đường đầu
+// tiên có thật (không 404/405, ví dụ 401/402 vì khoá hay credit) được lưu là
+// RouteTentative, để lượt gọi thật vẫn biết đi đâu. Attempts kể từng đường.
+//
+// Lượt gọi thử không đi qua cổng nhận và không tính tiền khách nào: nó là chi
+// phí của người vận hành, vài trăm token mỗi đường có thật.
 func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, error) {
 	r, err := s.sourceRow(id)
 	if err != nil {
 		return Probe{}, err
 	}
-	pick := ""
-	upstreamName := ""
+	pick, upstreamName := "", ""
 	for _, m := range r.Models {
 		if model == "" || strings.EqualFold(m.Exposed(), model) {
 			pick, upstreamName = m.Exposed(), m.Name
@@ -83,7 +86,7 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 	if pick == "" {
 		return Probe{}, invalid("nguồn %s không khai model %s", id, model)
 	}
-	p := Probe{At: store.Now(), Model: pick}
+	p := Probe{At: store.Now(), Model: pick, Attempts: []Attempt{}}
 	host, hostErr := s.hostCredentials()
 	u, why := s.upstreamOf(r, host, hostErr)
 	if why != "" {
@@ -95,20 +98,41 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 		"is_test": map[string]any{"type": "noul", "instructions": "Is this a test request?"},
 	})
 	state, _ := json.Marshal(probeState)
-	res := s.call(ctx, u, upstreamName, pick, map[string]json.RawMessage{"state": state, "questions": questions})
-	p.HTTPStatus = res.status
-	if classify(res) == verdictOK {
-		p.State = ProbeOK
-		p.Detail = "trả answers"
-		if res.usage {
-			p.Detail += ", nhà cung cấp khai token"
+	body, err := requestBody(map[string]json.RawMessage{"state": state, "questions": questions}, upstreamName)
+	if err != nil {
+		return Probe{}, err
+	}
+	var tentative *callResult
+	tentativeURL := ""
+	for _, ep := range u.Candidates {
+		res := s.send(ctx, u, ep, body, pick)
+		note := res.message
+		if classify(res) == verdictOK {
+			note = "trả answers"
 		}
-		s.unrest(id)
+		p.Attempts = append(p.Attempts, Attempt{URL: showURL(ep), Status: res.status, Note: note})
+		if classify(res) == verdictOK {
+			s.saveCall(id, u.Base, ep, RouteOK)
+			s.unrest(id)
+			p.State, p.HTTPStatus, p.Detail = ProbeOK, res.status, "trả answers qua "+showURL(ep)
+			if res.usage {
+				p.Detail += ", nhà cung cấp khai token"
+			}
+			s.recordProbe(id, p)
+			return p, nil
+		}
+		if tentative == nil && res.status != 0 && !pathMissing(res.status) {
+			r := res
+			tentative, tentativeURL = &r, ep
+		}
+	}
+	p.State = ProbeFailed
+	if tentative != nil {
+		s.saveCall(id, u.Base, tentativeURL, RouteTentative)
+		p.HTTPStatus = tentative.status
+		p.Detail = "đường " + showURL(tentativeURL) + " có thật nhưng chưa trả answers: " + tentative.message
 	} else {
-		p.State, p.Detail = ProbeFailed, res.message
-		if p.Detail == "" && res.status != 0 {
-			p.Detail = http.StatusText(res.status)
-		}
+		p.Detail = "không đường gọi nào khớp (404/405 hoặc không kết nối được)"
 	}
 	s.recordProbe(id, p)
 	return p, nil
