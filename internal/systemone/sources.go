@@ -305,10 +305,10 @@ func findCredential(host catalog.HostCredentials, id string) (catalog.ConfigCred
 type upstream struct {
 	ID   string
 	Base string
-	// Endpoint là đường gọi đã dò; rỗng khi chưa dò, và khi ấy lượt gọi thử
-	// lần lượt Candidates.
-	Endpoint   string
-	Candidates []string
+	// Route là đường đã dò cho địa chỉ gốc hiện tại, nil khi chưa dò; đường
+	// chưa chốt thì lượt gọi dò lại theo Candidates.
+	Route      *Route
+	Candidates []callCandidate
 	APIKey     string
 	ProxyURL   string
 	Headers    map[string]string
@@ -330,8 +330,8 @@ func (s *Service) upstreamOf(r sourceRow, host catalog.HostCredentials, hostErr 
 		ID: r.ID, Base: normBase(r.BaseURL), Candidates: callCandidates(r.BaseURL),
 		ProxyURL: r.ProxyURL, Models: r.Models, Priority: r.Priority,
 	}
-	if rt, ok := s.route(r.ID, r.BaseURL); ok && rt.CallURL != "" {
-		u.Endpoint = rt.CallURL
+	if rt, ok := s.route(r.ID, r.BaseURL); ok {
+		u.Route = &rt
 	}
 	switch {
 	case r.KeyFrom != "":

@@ -124,7 +124,7 @@ func TestNguonMuonKhoaBoTieuDeTheCho(t *testing.T) {
 	if why != "" {
 		t.Fatal(why)
 	}
-	if u.Endpoint != "" || u.Candidates[0] != "https://x/v1/systemone" || u.APIKey != "k" || u.ProxyURL != "http://proxy-chung:1" {
+	if u.Route != nil || u.Candidates[0] != (callCandidate{"https://x/v1/systemone", KindSystemOne}) || u.APIKey != "k" || u.ProxyURL != "http://proxy-chung:1" {
 		t.Errorf("nguồn dựng sai: %+v", u)
 	}
 	if u.Headers["User-Agent"] != "ua/1.0" {

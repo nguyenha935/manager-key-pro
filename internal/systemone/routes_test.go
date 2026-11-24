@@ -8,15 +8,19 @@ import (
 
 func TestDuongGoiThuTheoThuTu(t *testing.T) {
 	got := callCandidates("https://api.typesafe.ai/")
-	want := []string{
-		"https://api.typesafe.ai/v1/systemone", "https://api.typesafe.ai/systemone",
-		"https://api.typesafe.ai/v1/decisions", "https://api.typesafe.ai/decisions",
+	b := "https://api.typesafe.ai"
+	want := []callCandidate{
+		{b + "/v1/systemone", KindSystemOne}, {b + "/systemone", KindSystemOne},
+		{b + "/v1/decisions", KindSystemOne}, {b + "/v1/decisions", KindOpenAI},
+		{b + "/decisions", KindSystemOne}, {b + "/decisions", KindOpenAI}, {b + "/decisions", KindGoogle},
+		{b + "/v1/scaledown", KindSystemOne}, {b + "/v1beta/decisions", KindGoogle},
+		{b + "/run", KindCloudflare}, {b + "/run/{model}", KindSystemOne},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("TypeSafe: %v", got)
 	}
 	// Gốc đã kèm /v1 (OpenCode lưu từ bản trước): đường thứ hai là đường đúng.
-	if got := callCandidates("https://opencode.ai/inference/systemone/v1"); got[1] != "https://opencode.ai/inference/systemone/v1/systemone" {
+	if got := callCandidates("https://opencode.ai/inference/systemone/v1"); got[1].URL != "https://opencode.ai/inference/systemone/v1/systemone" {
 		t.Errorf("gốc có /v1: %v", got)
 	}
 }

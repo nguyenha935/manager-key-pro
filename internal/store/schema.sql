@@ -1082,3 +1082,21 @@ CREATE TABLE IF NOT EXISTS systemone_routes (
     list_kind   TEXT NOT NULL DEFAULT '',
     detected_at INTEGER NOT NULL DEFAULT 0
 );
+
+-- Bảng thay systemone_routes từ khi một đường gọi là ba thứ: địa chỉ, khuôn
+-- thân (call_kind: systemone, cloudflare, google, openai) và kiểu gửi khoá
+-- (call_auth, list_auth: bearer, api-key, x-api-key, x-goog-api-key). Bảng
+-- mới chứ không thêm cột để không nâng bậc lược đồ: bản cũ lùi về vẫn đọc bảng
+-- cũ của nó, và bản mới đọc bảng cũ khi nguồn chưa có hàng ở đây.
+CREATE TABLE IF NOT EXISTS systemone_paths (
+    source_id   TEXT PRIMARY KEY,
+    base_url    TEXT NOT NULL,
+    call_url    TEXT NOT NULL DEFAULT '',
+    call_kind   TEXT NOT NULL DEFAULT '',
+    call_auth   TEXT NOT NULL DEFAULT '',
+    call_state  TEXT NOT NULL DEFAULT '',
+    list_url    TEXT NOT NULL DEFAULT '',
+    list_kind   TEXT NOT NULL DEFAULT '',
+    list_auth   TEXT NOT NULL DEFAULT '',
+    detected_at INTEGER NOT NULL DEFAULT 0
+);
