@@ -229,8 +229,8 @@ curl https://api.example.com/v1/embeddings \
 
 **Nguồn riêng của MKP.** Nhà cung cấp không có trong CPA thì thêm thẳng ở trang
 **API bổ sung**, tab *Embeddings*, mục *Nguồn riêng của MKP*: tên gọi, giao thức (OpenAI `/embeddings`
-hoặc Gemini), base URL, khoá, proxy và danh sách model (mỗi dòng `tên gửi nhà cung
-cấp` hoặc `tên gửi nhà cung cấp = tên khách gọi`). Khoá được mã hoá bằng
+hoặc Gemini), base URL, khoá, proxy và bảng model như CPA: mỗi hàng một tên gửi
+nhà cung cấp và một bí danh tùy chọn là tên khách gọi. Khoá được mã hoá bằng
 `encryption_key` của plugin, không bao giờ hiện lại, và `mkpctl rotate-secret`
 mã lại cả khoá này. Mỗi nguồn là một credential của nhà cung cấp `mkp-embed`
 trong danh mục, nên gán credential cho key, ghim vào gói, hệ số giá và log đều

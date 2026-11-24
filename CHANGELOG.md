@@ -1,5 +1,14 @@
 # Nhật ký thay đổi
 
+## Chưa phát hành
+
+- **Bảng model kiểu CPA** (#60): form nguồn Decision và nguồn Embedding nhập model
+  bằng bảng, mỗi hàng một tên gửi nhà cung cấp và một bí danh tùy chọn (tên khách
+  gọi), có nút thêm và bỏ hàng, thay cho ô chữ với cú pháp `tên = bí danh`. Hai
+  nguồn Decision đặt cùng một bí danh thì khách gọi tên ấy được chia theo Ưu tiên.
+  Máy chủ từ chối hàng có bí danh mà thiếu tên model; nguồn Embedding so trùng
+  tên khách gọi không phân biệt chữ hoa, như phía phục vụ.
+
 ## 1.2.0
 
 Từ 1.1.0: 56 PR (#3–#58). Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
