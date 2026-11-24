@@ -2,7 +2,7 @@
 
 ## 1.2.0
 
-Từ 1.1.0: 49 PR (#3–#51). Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
+Từ 1.1.0: 56 PR (#3–#58). Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
 Nâng bậc là một chiều: lùi về 1.1.0 thì phải phục hồi cả tệp dữ liệu đã sao lưu
 trước khi nâng.
 
