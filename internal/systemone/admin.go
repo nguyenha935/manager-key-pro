@@ -98,7 +98,7 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 		"is_test": map[string]any{"type": "noul", "instructions": "Is this a test request?"},
 	})
 	state, _ := json.Marshal(probeState)
-	body, err := requestBody(map[string]json.RawMessage{"state": state, "questions": questions}, upstreamName)
+	body, err := requestBody(decideRequest{raw: map[string]json.RawMessage{"state": state, "questions": questions}}, upstreamName)
 	if err != nil {
 		return Probe{}, err
 	}

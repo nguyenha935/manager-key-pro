@@ -44,9 +44,10 @@ const (
 	// routes.go.
 	DefaultBaseURL = "https://api.typesafe.ai"
 
-	// maxRequestBytes là trần thân request của người gọi. State nhận cả ảnh,
-	// âm thanh và PDF dán base64 cho model nhận được chúng.
-	maxRequestBytes = 8 << 20
+	// maxRequestBytes là trần thân request của người gọi, áp cho cả thân nén
+	// lẫn thân đã giải (wire.go). Bằng trần của API chính chủ TypeSafe: một ảnh
+	// được tới 16 MiB, cả thân 32 MiB.
+	maxRequestBytes = 32 << 20
 	// maxResponseBytes là trần thân phản hồi đọc từ nhà cung cấp. Câu trả lời
 	// chỉ là một giá trị và một xác suất mỗi câu hỏi.
 	maxResponseBytes = 4 << 20

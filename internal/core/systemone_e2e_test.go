@@ -31,12 +31,14 @@ type lượtSystemOne struct {
 	Key     string
 	Headers http.Header
 	Body    map[string]any
+	// Raw là thân nguyên như nhà cung cấp nhận, cho thân multipart.
+	Raw []byte
 }
 
 func (p *openCodeGiả) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	c := lượtSystemOne{Path: r.URL.Path, Query: r.URL.RawQuery, Key: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
-		Headers: r.Header.Clone()}
+		Headers: r.Header.Clone(), Raw: raw}
 	_ = json.Unmarshal(raw, &c.Body)
 	p.mu.Lock()
 	n := len(p.calls)

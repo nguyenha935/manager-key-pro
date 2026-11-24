@@ -24,6 +24,12 @@ import (
 type decideRequest struct {
 	model string
 	raw   map[string]json.RawMessage
+	// multipart: khách gửi thân multipart; parts là các phần ảnh sau phần
+	// request, theo đúng thứ tự (wire.go).
+	multipart bool
+	parts     []part
+	// headers là các tiêu đề bật tính năng khách gửi, chuyển tiếp nguyên.
+	headers map[string]string
 }
 
 // parseRequest kiểm đúng phần khung mà mọi nhà cung cấp System One cùng đòi:
@@ -81,22 +87,22 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large",
-				fmt.Sprintf("thân request vượt %d MB", maxRequestBytes>>20), 0)
-			return
-		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "không đọc được thân request", 0)
+	body, werr := readBody(w, r)
+	if werr != nil {
+		writeError(w, werr.status, werr.code, werr.message, 0)
 		return
 	}
-	req, errParse := parseRequest(body)
+	js, parts, multi, werr := splitMultipart(r.Header.Get("Content-Type"), body)
+	if werr != nil {
+		writeError(w, werr.status, werr.code, werr.message, 0)
+		return
+	}
+	req, errParse := parseRequest(js)
 	if errParse != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", errParse.Error(), 0)
 		return
 	}
+	req.multipart, req.parts, req.headers = multi, parts, optionalHeaders(r.Header)
 	plaintext := request.ExtractKey(r.Header)
 	if plaintext == "" {
 		writeError(w, http.StatusUnauthorized, "invalid_api_key", "thiếu key", 0)
@@ -123,6 +129,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// SDK chính chủ đọc tiêu đề này vào requestId của câu trả và của lỗi; đây
+	// là mã khách đưa người vận hành để tra hàng request.
+	w.Header().Set("X-TypeSafe-Request-Id", requestID)
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
 	out := s.serve(ctx, req, adm.Scope.Refs, crypto.HashKey(plaintext))
@@ -215,7 +224,7 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 		}
 		tried[c.up.ID] = true
 
-		res := s.call(ctx, c.up, c.upstream, req.model, req.raw)
+		res := s.call(ctx, c.up, c.upstream, req)
 		verdict := classify(res)
 		if verdict == verdictOK {
 			return served{
@@ -283,18 +292,17 @@ type callResult struct {
 // tiên trả lời khác là đường của lượt này, và nếu nó trả answers thì được lưu
 // cho nguồn. Không thử tiếp sau một câu trả lời khác 404/405, vì mỗi lần thử
 // với model trả phí là một lần nhà cung cấp tính tiền.
-func (s *Service) call(ctx context.Context, u upstream, upstreamModel, exposed string,
-	raw map[string]json.RawMessage) callResult {
-	body, err := requestBody(raw, upstreamModel)
+func (s *Service) call(ctx context.Context, u upstream, upstreamModel string, req decideRequest) callResult {
+	body, err := requestBody(req, upstreamModel)
 	if err != nil {
 		return callResult{message: err.Error()}
 	}
 	if u.Endpoint != "" {
-		return s.send(ctx, u, u.Endpoint, body, exposed)
+		return s.send(ctx, u, u.Endpoint, body, req.model)
 	}
 	var tried []string
 	for _, ep := range u.Candidates {
-		res := s.send(ctx, u, ep, body, exposed)
+		res := s.send(ctx, u, ep, body, req.model)
 		if pathMissing(res.status) {
 			tried = append(tried, fmt.Sprintf("%s → HTTP %d", scrub(ep), res.status))
 			continue
@@ -313,25 +321,20 @@ func pathMissing(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusMethodNotAllowed
 }
 
-func requestBody(raw map[string]json.RawMessage, upstreamModel string) ([]byte, error) {
-	out := make(map[string]json.RawMessage, len(raw))
-	for k, v := range raw {
-		out[k] = v
-	}
-	out["model"], _ = json.Marshal(upstreamModel)
-	return json.Marshal(out)
-}
-
-// send gửi một thân đã dựng tới đúng một đường.
-func (s *Service) send(ctx context.Context, u upstream, endpoint string, body []byte, exposed string) callResult {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+// send gửi một thân đã dựng tới đúng một đường. Tiêu đề bật tính năng của
+// khách đặt sau tiêu đề của nguồn: khách xin ảnh thì nguồn không tắt được.
+func (s *Service) send(ctx context.Context, u upstream, endpoint string, p payload, exposed string) callResult {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(p.body))
 	if err != nil {
 		return callResult{message: err.Error()}
 	}
 	for k, v := range u.Headers {
 		httpReq.Header.Set(k, v)
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range p.headers {
+		httpReq.Header.Set(k, v)
+	}
+	httpReq.Header.Set("Content-Type", p.contentType)
 	if u.APIKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+u.APIKey)
 	}
