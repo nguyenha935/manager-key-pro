@@ -111,3 +111,22 @@ func TestKhongGhiMatKhauProxyVaoNhatKy(t *testing.T) {
 		t.Errorf("mật khẩu proxy lọt vào nhật ký: %s", got)
 	}
 }
+
+func TestModelCuaNguonRiengBiDanhVaTrungChuHoa(t *testing.T) {
+	base := ProviderInput{Name: "N", Dialect: DialectOpenAI, BaseURL: "https://x/v1"}
+	in := base
+	in.Models = []catalog.ConfigModel{{Name: "", Alias: "emb-nho"}}
+	if err := in.normalize(); err == nil || !strings.Contains(err.Error(), "emb-nho") {
+		t.Errorf("bí danh không tên model phải bị từ chối: %v", err)
+	}
+	in = base
+	in.Models = []catalog.ConfigModel{{Name: "a", Alias: "Emb"}, {Name: "emb"}}
+	if err := in.normalize(); err == nil {
+		t.Error("tên khách gọi trùng khác chữ hoa phải bị từ chối")
+	}
+	in = base
+	in.Models = []catalog.ConfigModel{{Name: "models/text-embedding-004", Alias: "emb"}, {}}
+	if err := in.normalize(); err != nil || len(in.Models) != 1 || in.Models[0].Name != "text-embedding-004" {
+		t.Errorf("hàng trống bỏ, tiền tố models/ bỏ: %v %+v", err, in.Models)
+	}
+}
