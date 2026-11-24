@@ -3721,23 +3721,30 @@ async function renderDecide(){
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_soSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
     + sectionHead('Nguồn', fmtInt(_soSources.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "soSourceForm('')"), 'ok')
     + table(['Tên gọi', 'Endpoint', 'Model', 'Trạng thái', 'Kết quả gọi thử', {l:'Hành động', c:'r'}], rows,
-        'Chưa có nguồn nào. Thêm một nguồn có đường /systemone, ví dụ OpenCode với khoá của khối OpenCode đã khai trong config.yaml của CPA.')
+        'Chưa có nguồn nào. Thêm một nguồn bằng địa chỉ gốc của nhà cung cấp, ví dụ TypeSafe với khoá riêng, hoặc OpenCode với khoá của khối OpenCode đã khai trong config.yaml của CPA.')
     + '<span class="help">Khoá mượn của credential CPA được đọc từ config.yaml ở mỗi lần gọi và không lưu vào plugin. Khoá riêng được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại; mkpctl rotate-secret mã lại cả khoá này. Model chưa có giá ở Bảng giá thì được phục vụ miễn phí: đặt giá hoặc tên gọi khác trước khi mở cho khách.</span>'};
 }
 /* Đường đã dò của một nguồn: plugin tự thử các đường đã biết và lưu đường
  * chạy được (systemone/routes.go). Chưa dò thì nói là sẽ dò ở lần gọi đầu. */
+const SO_KIND = {systemone: 'System One', cloudflare: 'Cloudflare', google: 'Google', openai: 'OpenAI'};
+/* Khuôn thân và tiêu đề khoá của một đường gọi, ví dụ "OpenAI · khoá x-goog-api-key". */
+function soCallHow(kind, auth){
+  const k = SO_KIND[kind] || '';
+  const a = auth ? 'khoá '+(auth === 'bearer' ? 'Bearer' : auth) : '';
+  return [k, a].filter(Boolean).join(' · ');
+}
 function soRouteLine(rt){
   rt = rt || {};
-  const dòng = (nhãn, v) => '<div class="muted" style="font-size:11.5px;margin-top:3px">'+nhãn+': <span class="mono">'+esc(v)+'</span></div>';
+  const dòng = (nhãn, v, kèm) => '<div class="muted" style="font-size:11.5px;margin-top:3px">'+nhãn+': <span class="mono">'+esc(v)+'</span>'+(kèm ? ' · '+esc(kèm) : '')+'</div>';
   if (!rt.call_url && !rt.list_url) return '<div class="muted" style="font-size:11.5px;margin-top:3px">Chưa dò đường: bấm Gọi thử, hoặc lượt gọi đầu tiên tự dò</div>';
-  return (rt.call_url ? dòng('Gọi'+(rt.call_state === 'tentative' ? ' (chưa trả answers)' : ''), rt.call_url) : '')
+  return (rt.call_url ? dòng('Gọi'+(rt.call_state === 'tentative' ? ' (chưa trả answers)' : ''), rt.call_url, soCallHow(rt.call_kind, rt.call_auth)) : '')
     + (rt.list_url ? dòng('Danh sách', rt.list_url) : '');
 }
 function soAttempts(list){
   if (!list || !list.length) return '';
   return '<div class="tree" style="margin-top:8px"><div class="tree-body" style="max-height:200px">'
     + list.map(a => '<div class="tree-c m3" style="padding-left:12px"><span class="mono" style="font-size:11.5px">'+esc(a.status || '-')+'</span>'
-      + '<div class="who"><span class="mono" style="font-size:11.5px">'+esc(a.url)+'</span><small>'+esc(a.note || '')+'</small></div><span></span></div>').join('')
+      + '<div class="who"><span class="mono" style="font-size:11.5px">'+esc(a.url)+'</span><small>'+esc([soCallHow(a.kind, a.auth), a.note].filter(Boolean).join(' · '))+'</small></div><span></span></div>').join('')
     + '</div></div>';
 }
 function soSourceForm(id){
@@ -3753,7 +3760,7 @@ function soSourceForm(id){
     body: '<div style="display:grid;gap:12px">'
       + ctl('Tên gọi', inp('so-name', s.name || '', 'ví dụ OpenCode'))
       + ctl('Base URL', inp('so-base', s.base_url || '', _soDefaultBase))
-      + '<span class="help">Địa chỉ gốc như TYPESAFE_BASE_URL của SDK. Plugin tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được. Ví dụ: TypeSafe https://api.typesafe.ai, OpenRouter https://openrouter.ai/api, Vercel https://ai-gateway.vercel.sh/typesafe, Venice https://api.venice.ai/api, AI/ML API https://api.aimlapi.com, OpenCode https://opencode.ai/inference/systemone. Để trống là TypeSafe.</span>'
+      + '<span class="help">Địa chỉ gốc như TYPESAFE_BASE_URL của SDK. Plugin tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được. Plugin cũng tự nhận khuôn thân (System One, Cloudflare, Google, OpenAI) và tiêu đề gửi khoá. Ví dụ: TypeSafe https://api.typesafe.ai, OpenRouter https://openrouter.ai/api, Vercel https://ai-gateway.vercel.sh/typesafe, Venice https://api.venice.ai/api, AI/ML API https://api.aimlapi.com, OpenCode https://opencode.ai/inference/systemone, Microsoft Foundry https://&lt;resource&gt;.services.ai.azure.com/providers/microsoft, ScaleDown https://api.scaledown.xyz, Cloudflare https://api.cloudflare.com/client/v4/accounts/&lt;account id&gt;/ai, Google https://generativelanguage.googleapis.com, OpenAI https://api.openai.com. Để trống là TypeSafe.</span>'
       + ctl('Khoá', sel('so-keyfrom', creds, s.key_from || ''))
       + hai(ctl('Khoá riêng', inp('so-key', '', s.has_key ? 'đang có khoá …'+s.key_last4+', để trống là giữ' : 'chỉ khi không mượn khoá của CPA', 'password', 'autocomplete="new-password"')),
             ctl('Proxy', inp('so-proxy', s.proxy_url || '', 'để trống là theo credential CPA hoặc gọi thẳng')))

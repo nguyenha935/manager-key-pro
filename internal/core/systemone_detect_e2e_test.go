@@ -263,15 +263,15 @@ func TestDoDuongKhoaHongLuuTentative(t *testing.T) {
 	}
 }
 
-// Không đường nào khớp (ví dụ Cloudflare, OpenAI Decisions): gọi thử báo rõ,
-// lượt thật trả lỗi kèm danh sách đường đã thử, không tính tiền.
+// Không đường nào khớp: gọi thử báo rõ và kể đủ 11 ứng viên (địa chỉ kèm
+// khuôn thân), lượt thật trả lỗi kèm lý do, không tính tiền.
 func TestDoDuongKhongDuongNaoKhop(t *testing.T) {
 	h := newSystemOneHarness(t)
 	h.attachCredit(1_000_000_000)
 	_, base := dựngNhàGiả(t, nil)
 	src := h.nguồn(base, "jev-1.13-free")
 	probe, _ := h.svc.ProbeSource(t.Context(), src.ID, "")
-	if probe.State != systemone.ProbeFailed || len(probe.Attempts) != 4 || !strings.Contains(probe.Detail, "không đường gọi nào khớp") {
+	if probe.State != systemone.ProbeFailed || len(probe.Attempts) != 11 || !strings.Contains(probe.Detail, "không đường gọi nào khớp") {
 		t.Fatalf("gọi thử: %+v", probe)
 	}
 	if rt := h.routeOf(src.ID); rt.CallURL != "" {

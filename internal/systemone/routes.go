@@ -13,24 +13,38 @@ import (
 // TỰ DÒ ĐƯỜNG. Model quyết định là một hệ có vài kiểu gọi và vài kiểu liệt kê
 // đã biết (tra tài liệu chính chủ ngày 2026-11-24), nên người vận hành chỉ
 // điền địa chỉ gốc như TYPESAFE_BASE_URL của SDK, còn plugin thử lần lượt các
-// đường đã biết và LƯU đường nào chạy được cho nguồn ấy.
+// đường đã biết và LƯU đường nào chạy được cho nguồn ấy. Một đường là ba thứ đi
+// cùng nhau: địa chỉ, khuôn thân (dialects.go) và kiểu gửi khoá.
 //
-//	gọi        <gốc>/v1/systemone   TypeSafe, OpenRouter, Vercel, Venice,
-//	                                DigitalOcean, Baseten, Databricks, eu/jev
-//	           <gốc>/systemone      gốc đã kèm /v1, OpenCode kiểu cũ
-//	           <gốc>/v1/decisions   AI/ML API (thân vẫn theo khuôn System One)
-//	           <gốc>/decisions
-//	liệt kê    <gốc>/v1/models      TypeSafe ({"models":[{name}]}), Vercel
-//	           ...?output_modalities=decisions   OpenRouter
-//	           ...?type=decision                 Venice
-//	           <gốc>/models                      AI/ML API
-//	           và các gốc bỏ /v1 ở cuối hoặc bỏ đoạn systemone (OpenCode
-//	           liệt kê ở /inference/v1/models)
+//	gọi   <gốc>/v1/systemone   System One   TypeSafe, OpenRouter, Vercel, Venice,
+//	                                        DigitalOcean, Baseten, Databricks,
+//	                                        eu/jev, Microsoft Foundry
+//	                                        (<resource>/providers/microsoft)
+//	      <gốc>/systemone      System One   gốc đã kèm /v1, OpenCode kiểu cũ
+//	      <gốc>/v1/decisions   System One   AI/ML API
+//	                           OpenAI       OpenAI Decisions
+//	      <gốc>/decisions      cả hai, và Google khi gốc đã kèm /v1beta
+//	      <gốc>/v1/scaledown   System One   ScaleDown
+//	      <gốc>/v1beta/decisions  Google    Gemini Decisions
+//	      <gốc>/run            Cloudflare   Workers AI, model bên thứ ba
+//	                                        (typesafe/jev): thân bọc
+//	                                        {"model","input"}
+//	      <gốc>/run/{model}    System One   Workers AI, model của Cloudflare
+//	                                        (@cf/cloudflare/clef)
+//	khoá  Authorization: Bearer, api-key (Microsoft Foundry), x-api-key
+//	      (ScaleDown), x-goog-api-key (Google)
+//	liệt kê <gốc>/v1/models    TypeSafe ({"models":[{name}]}), Vercel
+//	      ...?output_modalities=decisions   OpenRouter
+//	      ...?type=decision                 Venice
+//	      <gốc>/models                      AI/ML API
+//	      và các gốc bỏ /v1 ở cuối hoặc bỏ đoạn systemone (OpenCode liệt kê ở
+//	      /inference/v1/models)
 //
-// CHƯA KHỚP, để đợt sau: Cloudflare Workers AI (thân bọc trong {"input":...},
-// không có model) và OpenAI Decisions API (questions là mảng, predicate,
-// choices/levels). Hai nhà ấy không đường nào ở trên trả answers, nên lượt
-// dò báo "không đường nào khớp" chứ không im lặng.
+// Luật dò (dial trong serve.go): 404, 405, 400 và 422 là "không phải đường
+// này hoặc không phải khuôn này", thử ứng viên kế; 401 và 403 là "không phải
+// kiểu gửi khoá này", thử kiểu kế trên cùng địa chỉ, và mọi kiểu đều bị từ
+// chối thì dừng (khoá sai); câu trả lời có answers chốt đường; 402, 429, 5xx
+// hay không kết nối được là lỗi của nguồn, dừng và lưu đường tạm.
 
 // Trạng thái của đường gọi đã lưu.
 const (
@@ -45,17 +59,25 @@ const (
 // Route là các đường đã dò của một nguồn. Chỉ đúng với BaseURL lúc dò: đổi
 // địa chỉ gốc là dò lại.
 type Route struct {
-	BaseURL    string `json:"base_url"`
-	CallURL    string `json:"call_url"`
+	BaseURL string `json:"base_url"`
+	CallURL string `json:"call_url"`
+	// CallKind là khuôn thân của đường gọi, CallAuth là kiểu gửi khoá.
+	CallKind   string `json:"call_kind"`
+	CallAuth   string `json:"call_auth"`
 	CallState  string `json:"call_state"`
 	ListURL    string `json:"list_url"`
 	ListKind   string `json:"list_kind"`
+	ListAuth   string `json:"list_auth"`
 	DetectedAt int64  `json:"detected_at"`
 }
 
 // Attempt là một lần thử một đường.
 type Attempt struct {
-	URL    string `json:"url"`
+	URL string `json:"url"`
+	// Kind và Auth là khuôn thân và kiểu gửi khoá của lần thử gọi; rỗng ở lần
+	// thử danh sách.
+	Kind   string `json:"kind,omitempty"`
+	Auth   string `json:"auth,omitempty"`
 	Status int    `json:"status"`
 	Note   string `json:"note"`
 }
@@ -75,11 +97,43 @@ func normBase(base string) string {
 	return strings.TrimRight(strings.TrimSpace(base), "/")
 }
 
-// callCandidates trả các đường gọi thử, theo thứ tự.
-func callCandidates(base string) []string {
-	b := normBase(base)
-	return dedupe([]string{b + "/v1/systemone", b + "/systemone", b + "/v1/decisions", b + "/decisions"})
+// callCandidate là một ứng viên dò: địa chỉ và khuôn thân.
+type callCandidate struct {
+	URL  string
+	Kind string
 }
+
+// callCandidates trả các ứng viên gọi thử, theo thứ tự. Đường của nhiều nhà
+// đứng trước; cùng một địa chỉ thì khuôn System One trước.
+func callCandidates(base string) []callCandidate {
+	b := normBase(base)
+	list := []callCandidate{
+		{b + "/v1/systemone", KindSystemOne},
+		{b + "/systemone", KindSystemOne},
+		{b + "/v1/decisions", KindSystemOne},
+		{b + "/v1/decisions", KindOpenAI},
+		{b + "/decisions", KindSystemOne},
+		{b + "/decisions", KindOpenAI},
+		{b + "/decisions", KindGoogle},
+		{b + "/v1/scaledown", KindSystemOne},
+		{b + "/v1beta/decisions", KindGoogle},
+		{b + "/run", KindCloudflare},
+		{b + "/run/" + modelSlot, KindSystemOne},
+	}
+	seen := map[callCandidate]bool{}
+	out := list[:0]
+	for _, c := range list {
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// modelSlot trong địa chỉ gọi được thay bằng tên model gửi đi, cho các nhà đặt
+// model trên đường dẫn (Cloudflare /ai/run/@cf/cloudflare/clef).
+const modelSlot = "{model}"
 
 // listRoots trả các gốc để tìm danh sách: chính địa chỉ gốc, bản bỏ /v1 ở
 // cuối, và bản bỏ đoạn systemone.
@@ -287,10 +341,25 @@ func (s *Service) route(id, base string) (Route, bool) {
 	}
 	var r Route
 	err := s.DB.SQL().QueryRow(`
-		SELECT base_url, call_url, call_state, list_url, list_kind, detected_at
-		  FROM systemone_routes WHERE source_id = ?`, id).
-		Scan(&r.BaseURL, &r.CallURL, &r.CallState, &r.ListURL, &r.ListKind, &r.DetectedAt)
-	if errors.Is(err, sql.ErrNoRows) || err != nil {
+		SELECT base_url, call_url, call_kind, call_auth, call_state, list_url, list_kind, list_auth, detected_at
+		  FROM systemone_paths WHERE source_id = ?`, id).
+		Scan(&r.BaseURL, &r.CallURL, &r.CallKind, &r.CallAuth, &r.CallState,
+			&r.ListURL, &r.ListKind, &r.ListAuth, &r.DetectedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Đường dò bởi bản #56 nằm ở bảng cũ, và bản ấy chỉ biết khuôn System
+		// One với khoá Bearer.
+		err = s.DB.SQL().QueryRow(`
+			SELECT base_url, call_url, call_state, list_url, list_kind, detected_at
+			  FROM systemone_routes WHERE source_id = ?`, id).
+			Scan(&r.BaseURL, &r.CallURL, &r.CallState, &r.ListURL, &r.ListKind, &r.DetectedAt)
+		if r.CallURL != "" {
+			r.CallKind, r.CallAuth = KindSystemOne, AuthBearer
+		}
+		if r.ListURL != "" {
+			r.ListAuth = AuthBearer
+		}
+	}
+	if err != nil {
 		return Route{}, false
 	}
 	if normBase(r.BaseURL) != normBase(base) {
@@ -301,13 +370,15 @@ func (s *Service) route(id, base string) (Route, bool) {
 
 // saveCall lưu đường gọi đã dò của một nguồn. Đổi địa chỉ gốc thì đường danh
 // sách cũ cũng không còn đúng.
-func (s *Service) saveCall(id, base, callURL, state string) {
-	s.saveRoute(id, base, func(r *Route) { r.CallURL, r.CallState = callURL, state })
+func (s *Service) saveCall(id, base string, c callCandidate, auth, state string) {
+	s.saveRoute(id, base, func(r *Route) {
+		r.CallURL, r.CallKind, r.CallAuth, r.CallState = c.URL, c.Kind, auth, state
+	})
 }
 
 // saveList lưu địa chỉ danh sách đã dò của một nguồn.
-func (s *Service) saveList(id, base, listURL, kind string) {
-	s.saveRoute(id, base, func(r *Route) { r.ListURL, r.ListKind = listURL, kind })
+func (s *Service) saveList(id, base, listURL, kind, auth string) {
+	s.saveRoute(id, base, func(r *Route) { r.ListURL, r.ListKind, r.ListAuth = listURL, kind, auth })
 }
 
 func (s *Service) saveRoute(id, base string, set func(*Route)) {
@@ -321,12 +392,15 @@ func (s *Service) saveRoute(id, base string, set func(*Route)) {
 	set(&r)
 	r.DetectedAt = store.Now()
 	if _, err := s.DB.SQL().Exec(`
-		INSERT INTO systemone_routes (source_id, base_url, call_url, call_state, list_url, list_kind, detected_at)
-		VALUES (?,?,?,?,?,?,?)
+		INSERT INTO systemone_paths (source_id, base_url, call_url, call_kind, call_auth, call_state,
+		                             list_url, list_kind, list_auth, detected_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(source_id) DO UPDATE SET
-			base_url = excluded.base_url, call_url = excluded.call_url, call_state = excluded.call_state,
-			list_url = excluded.list_url, list_kind = excluded.list_kind, detected_at = excluded.detected_at`,
-		id, r.BaseURL, r.CallURL, r.CallState, r.ListURL, r.ListKind, r.DetectedAt); err != nil {
+			base_url = excluded.base_url, call_url = excluded.call_url, call_kind = excluded.call_kind,
+			call_auth = excluded.call_auth, call_state = excluded.call_state, list_url = excluded.list_url,
+			list_kind = excluded.list_kind, list_auth = excluded.list_auth, detected_at = excluded.detected_at`,
+		id, r.BaseURL, r.CallURL, r.CallKind, r.CallAuth, r.CallState,
+		r.ListURL, r.ListKind, r.ListAuth, r.DetectedAt); err != nil {
 		logf("lưu đường đã dò của %s: %v", id, err)
 	}
 }
@@ -335,7 +409,10 @@ func (s *Service) forgetRoute(id string) {
 	if s == nil || s.DB == nil {
 		return
 	}
-	if _, err := s.DB.SQL().Exec(`DELETE FROM systemone_routes WHERE source_id = ?`, id); err != nil {
-		logf("xoá đường đã dò của %s: %v", id, err)
+	for _, q := range []string{`DELETE FROM systemone_paths WHERE source_id = ?`,
+		`DELETE FROM systemone_routes WHERE source_id = ?`} {
+		if _, err := s.DB.SQL().Exec(q, id); err != nil {
+			logf("xoá đường đã dò của %s: %v", id, err)
+		}
 	}
 }

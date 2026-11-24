@@ -64,10 +64,10 @@ func (s *Service) Overview() (Overview, error) {
 const probeState = "Đây là một lượt gọi thử của Manager Key Pro."
 
 // ProbeSource gọi thử một nguồn bằng model đầu tiên của nó, hoặc model chỉ
-// định, và DÒ LẠI đường gọi từ đầu: thử mọi đường đã biết (routes.go), đường
-// trả answers được lưu là RouteOK. Không đường nào trả answers thì đường đầu
-// tiên có thật (không 404/405, ví dụ 401/402 vì khoá hay credit) được lưu là
-// RouteTentative, để lượt gọi thật vẫn biết đi đâu. Attempts kể từng đường.
+// định, và DÒ LẠI đường gọi từ đầu theo luật ở routes.go (dial): đường trả
+// answers được lưu là RouteOK; lỗi của nguồn (402, 429, 5xx, khoá bị mọi kiểu
+// từ chối) lưu đường tạm, để lượt gọi thật vẫn biết đi đâu. Attempts kể từng
+// lần thử: địa chỉ, khuôn thân, kiểu gửi khoá.
 //
 // Lượt gọi thử không đi qua cổng nhận và không tính tiền khách nào: nó là chi
 // phí của người vận hành, vài trăm token mỗi đường có thật.
@@ -98,42 +98,41 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 		"is_test": map[string]any{"type": "noul", "instructions": "Is this a test request?"},
 	})
 	state, _ := json.Marshal(probeState)
-	body, err := requestBody(decideRequest{raw: map[string]json.RawMessage{"state": state, "questions": questions}}, upstreamName)
-	if err != nil {
-		return Probe{}, err
-	}
-	var tentative *callResult
-	tentativeURL := ""
-	for _, ep := range u.Candidates {
-		res := s.send(ctx, u, ep, body, pick)
-		note := res.message
-		if classify(res) == verdictOK {
-			note = "trả answers"
+	req := decideRequest{model: pick, raw: map[string]json.RawMessage{"state": state, "questions": questions}}
+	res, attempts := s.dial(ctx, u, upstreamName, req, true)
+	p.Attempts = append(p.Attempts, attempts...)
+	p.HTTPStatus = res.status
+	switch {
+	case res.answered:
+		s.unrest(id)
+		p.State, p.Detail = ProbeOK, "trả answers"
+		if rt, ok := s.route(id, u.Base); ok {
+			p.Detail += " qua " + showURL(rt.CallURL) + " (" + kindLabel(rt.CallKind) + ", khoá " + rt.CallAuth + ")"
 		}
-		p.Attempts = append(p.Attempts, Attempt{URL: showURL(ep), Status: res.status, Note: note})
-		if classify(res) == verdictOK {
-			s.saveCall(id, u.Base, ep, RouteOK)
-			s.unrest(id)
-			p.State, p.HTTPStatus, p.Detail = ProbeOK, res.status, "trả answers qua "+showURL(ep)
-			if res.usage {
-				p.Detail += ", nhà cung cấp khai token"
-			}
-			s.recordProbe(id, p)
-			return p, nil
+		if res.usage {
+			p.Detail += ", nhà cung cấp khai token"
 		}
-		if tentative == nil && res.status != 0 && !pathMissing(res.status) {
-			r := res
-			tentative, tentativeURL = &r, ep
+	case res.status == 0 || pathMissing(res.status):
+		p.State, p.Detail = ProbeFailed, "không đường gọi nào khớp (404/405 hoặc không kết nối được)"
+		if res.message != "" && res.status == 0 {
+			p.Detail += ": " + res.message
 		}
-	}
-	p.State = ProbeFailed
-	if tentative != nil {
-		s.saveCall(id, u.Base, tentativeURL, RouteTentative)
-		p.HTTPStatus = tentative.status
-		p.Detail = "đường " + showURL(tentativeURL) + " có thật nhưng chưa trả answers: " + tentative.message
-	} else {
-		p.Detail = "không đường gọi nào khớp (404/405 hoặc không kết nối được)"
+	default:
+		p.State, p.Detail = ProbeFailed, "chưa trả answers: "+res.message
 	}
 	s.recordProbe(id, p)
 	return p, nil
+}
+
+// kindLabel là tên khuôn thân để hiện cho người vận hành.
+func kindLabel(kind string) string {
+	switch kind {
+	case KindCloudflare:
+		return "khuôn Cloudflare"
+	case KindGoogle:
+		return "khuôn Google"
+	case KindOpenAI:
+		return "khuôn OpenAI"
+	}
+	return "khuôn System One"
 }

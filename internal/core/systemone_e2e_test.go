@@ -269,23 +269,30 @@ func TestSystemOneDoiNguonKhiHetCredit(t *testing.T) {
 	}
 }
 
+// Lỗi của chính request ở đường đã chốt: trả thẳng lý do, không thử đường
+// khác, không thử nguồn khác. (Nguồn chưa chốt đường thì 400 còn là "không
+// phải khuôn này" và lượt ấy dò tiếp, xem TestDoDuongOpenAIQuaV1Decisions.)
 func TestSystemOneLoiCuaRequestTraThang(t *testing.T) {
 	h := newSystemOneHarness(t)
 	h.attachCredit(1_000_000_000)
 	h.addSource(systemone.SourceInput{Name: "A", KeyFrom: h.cpaCred, Priority: 10})
 	h.addSource(systemone.SourceInput{Name: "B", APIKey: "khoa-rieng-b"})
+	if rec, _ := h.post(thânJev); rec.Code != 200 {
+		t.Fatalf("lượt chốt đường: mã %d", rec.Code)
+	}
+	trước, đãThu := len(h.up.gọi()), h.usedAmount()
 	h.up.trả = func(int, lượtSystemOne) (int, string) {
 		return 400, `{"error":{"type":"invalid_request_error","message":"questions.urgent.type must be noul, choice or score"}}`
 	}
 	rec, out := h.post(thânJev)
-	if rec.Code != 400 || len(h.up.gọi()) != 1 {
-		t.Fatalf("mã %d, %d lượt gọi; muốn 400 và đúng 1 lượt", rec.Code, len(h.up.gọi()))
+	if rec.Code != 400 || len(h.up.gọi())-trước != 1 {
+		t.Fatalf("mã %d, %d lượt gọi; muốn 400 và đúng 1 lượt", rec.Code, len(h.up.gọi())-trước)
 	}
 	if e, _ := out["error"].(map[string]any); !strings.Contains(fmt.Sprint(e["message"]), "must be noul") {
 		t.Errorf("khách không nhận lý do của nhà cung cấp: %v", out)
 	}
-	if id, _, _, _, _, _ := h.lastRequest(); h.usedAmount() != 0 {
-		t.Errorf("lượt hỏng %s bị tính %d", id, h.usedAmount())
+	if id, _, _, _, _, _ := h.lastRequest(); h.usedAmount() != đãThu {
+		t.Errorf("lượt hỏng %s bị tính %d", id, h.usedAmount()-đãThu)
 	}
 }
 

@@ -283,37 +283,121 @@ type callResult struct {
 	// message là câu lỗi của nhà cung cấp hoặc của bước gọi, đã gỡ đường link.
 	message    string
 	retryAfter time.Duration
+	// works: nhà cung cấp hiểu đúng đường và khuôn (trả answers, hoặc trả
+	// refusal của OpenAI). local: plugin từ chối trước khi gửi vì khuôn của
+	// đường không chở được request.
+	works, local bool
 }
 
 // call gửi thân khách tới một nguồn, chỉ thay tên model bằng tên gửi đi.
-//
-// Nguồn đã dò thì gọi đúng đường đã lưu. Chưa dò thì thử lần lượt các đường
-// đã biết (routes.go): 404 hay 405 là đường không có, thử đường kế; đường đầu
-// tiên trả lời khác là đường của lượt này, và nếu nó trả answers thì được lưu
-// cho nguồn. Không thử tiếp sau một câu trả lời khác 404/405, vì mỗi lần thử
-// với model trả phí là một lần nhà cung cấp tính tiền.
 func (s *Service) call(ctx context.Context, u upstream, upstreamModel string, req decideRequest) callResult {
-	body, err := requestBody(req, upstreamModel)
-	if err != nil {
-		return callResult{message: err.Error()}
+	res, _ := s.dial(ctx, u, upstreamModel, req, false)
+	return res
+}
+
+// dial gửi request tới một nguồn và trả kết quả cùng từng lần thử.
+//
+// Nguồn có đường đã chốt (RouteOK) thì đi thẳng đường ấy, trừ khi redetect
+// (nút Gọi thử). Không thì dò theo luật ở routes.go: ứng viên lần lượt, mỗi
+// ứng viên thử các kiểu gửi khoá; đường tạm đã lưu và kiểu khoá vừa được nhận
+// được thử trước. Lỗi của chính request ở đường thật (400/422) vẫn làm thử
+// tiếp, vì cùng mã ấy cũng là "không phải khuôn này" (OpenAI và AI/ML API cùng
+// đường /v1/decisions); dò xong mà không đường nào trả answers thì trả câu lỗi
+// đầu tiên không phải 404/405, ưu tiên lời từ chối của chính plugin.
+func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, req decideRequest,
+	redetect bool) (callResult, []Attempt) {
+	if rt := u.Route; rt != nil && rt.CallState == RouteOK && !redetect {
+		return s.attempt(ctx, u, callCandidate{rt.CallURL, rt.CallKind}, rt.CallAuth, upstreamModel, req), nil
 	}
-	if u.Endpoint != "" {
-		return s.send(ctx, u, u.Endpoint, body, req.model)
+	cands, preferred := u.Candidates, ""
+	if rt := u.Route; rt != nil && rt.CallURL != "" {
+		saved := callCandidate{rt.CallURL, rt.CallKind}
+		cands = append([]callCandidate{saved}, without(cands, saved)...)
+		preferred = rt.CallAuth
 	}
-	var tried []string
-	for _, ep := range u.Candidates {
-		res := s.send(ctx, u, ep, body, req.model)
-		if pathMissing(res.status) {
-			tried = append(tried, fmt.Sprintf("%s → HTTP %d", scrub(ep), res.status))
-			continue
+	var attempts []Attempt
+	var first, local *callResult
+	for _, c := range cands {
+		var refused *callResult
+		for _, auth := range authOrder(preferred) {
+			res := s.attempt(ctx, u, c, auth, upstreamModel, req)
+			attempts = append(attempts, Attempt{URL: showURL(c.URL), Kind: c.Kind, Auth: auth,
+				Status: res.status, Note: attemptNote(res)})
+			switch {
+			case res.local:
+				if local == nil {
+					local = &res
+				}
+			case res.works:
+				s.saveCall(u.ID, u.Base, c, auth, RouteOK)
+				return res, attempts
+			case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
+				if refused == nil {
+					refused = &res
+				}
+				continue
+			case pathMissing(res.status) || res.status == http.StatusBadRequest ||
+				res.status == http.StatusUnprocessableEntity:
+				preferred = auth
+				if first == nil && !pathMissing(res.status) {
+					first = &res
+				}
+			default:
+				// 402, 429, 5xx, không kết nối được: lỗi của nguồn.
+				s.saveCall(u.ID, u.Base, c, auth, RouteTentative)
+				return res, attempts
+			}
+			refused = nil
+			break
 		}
-		if classify(res) == verdictOK {
-			s.saveCall(u.ID, u.Base, ep, RouteOK)
+		if refused != nil {
+			// Mọi kiểu gửi khoá đều bị từ chối: khoá sai, thử đường khác vô ích.
+			s.saveCall(u.ID, u.Base, c, AuthBearer, RouteTentative)
+			return *refused, attempts
 		}
-		return res
+	}
+	switch {
+	case local != nil:
+		return *local, attempts
+	case first != nil:
+		return *first, attempts
 	}
 	return callResult{status: http.StatusNotFound,
-		message: "không đường gọi nào của nhà cung cấp khớp: " + strings.Join(tried, "; ")}
+		message: "không đường gọi nào của nhà cung cấp khớp"}, attempts
+}
+
+func without(list []callCandidate, c callCandidate) []callCandidate {
+	out := make([]callCandidate, 0, len(list))
+	for _, x := range list {
+		if x != c {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// authOrder đặt kiểu gửi khoá đã được nhận lên đầu.
+func authOrder(preferred string) []string {
+	if preferred == "" {
+		return authStyles
+	}
+	out := []string{preferred}
+	for _, a := range authStyles {
+		if a != preferred {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func attemptNote(res callResult) string {
+	switch {
+	case res.answered:
+		return "trả answers"
+	case res.works:
+		return "đúng đường, " + res.message
+	}
+	return res.message
 }
 
 // pathMissing nói một mã HTTP có nghĩa "đường này không có" không.
@@ -321,9 +405,25 @@ func pathMissing(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusMethodNotAllowed
 }
 
+// attempt dựng thân theo khuôn của ứng viên rồi gửi.
+func (s *Service) attempt(ctx context.Context, u upstream, c callCandidate, auth, upstreamModel string,
+	req decideRequest) callResult {
+	p, err := encode(c.Kind, req, upstreamModel, c.URL)
+	if err != nil {
+		var le *localError
+		if errors.As(err, &le) {
+			return callResult{status: http.StatusBadRequest, message: le.message, local: true}
+		}
+		return callResult{message: err.Error()}
+	}
+	endpoint := strings.ReplaceAll(c.URL, modelSlot, upstreamModel)
+	return s.send(ctx, u, endpoint, p, c.Kind, auth, req)
+}
+
 // send gửi một thân đã dựng tới đúng một đường. Tiêu đề bật tính năng của
 // khách đặt sau tiêu đề của nguồn: khách xin ảnh thì nguồn không tắt được.
-func (s *Service) send(ctx context.Context, u upstream, endpoint string, p payload, exposed string) callResult {
+func (s *Service) send(ctx context.Context, u upstream, endpoint string, p payload, kind, auth string,
+	req decideRequest) callResult {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(p.body))
 	if err != nil {
 		return callResult{message: err.Error()}
@@ -335,9 +435,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 		httpReq.Header.Set(k, v)
 	}
 	httpReq.Header.Set("Content-Type", p.contentType)
-	if u.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+u.APIKey)
-	}
+	setAuth(httpReq.Header, auth, u.APIKey)
 	resp, err := s.client(u.ProxyURL).Do(httpReq)
 	if err != nil {
 		return callResult{message: scrub(err.Error())}
@@ -357,12 +455,22 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 		res.message = errorMessage(data, resp.StatusCode)
 		return res
 	}
-	clean, in, outTok, usage, answered := sanitize(data, exposed)
+	data, err = decode(kind, data, req)
+	var refused *refusalError
+	switch {
+	case errors.As(err, &refused):
+		res.status, res.works, res.message = http.StatusUnprocessableEntity, true, refused.Error()
+		return res
+	case err != nil:
+		res.message = "không đọc được câu trả lời của nhà cung cấp: " + scrub(err.Error())
+		return res
+	}
+	clean, in, outTok, usage, answered := sanitize(data, req.model)
 	if !answered {
 		res.message = "nhà cung cấp trả 200 mà không có answers"
 		return res
 	}
-	res.body, res.input, res.output, res.usage, res.answered = clean, in, outTok, usage, true
+	res.body, res.input, res.output, res.usage, res.answered, res.works = clean, in, outTok, usage, true, true
 	return res
 }
 
@@ -450,11 +558,15 @@ func scrub(s string) string {
 //	{"detail":{"message":...}}           TypeSafe 401/403
 //	{"detail":[{"loc":..,"msg":..}]}     TypeSafe/Databricks 422 (FastAPI)
 //	{"title":..,"message":..}            AI/ML API
+//	{"errors":[{"code":..,"message":..}]}  Cloudflare
 func errorMessage(data []byte, status int) string {
 	var top map[string]json.RawMessage
 	msg := ""
 	if json.Unmarshal(data, &top) == nil {
 		msg = textOf(top["error"])
+		if msg == "" {
+			msg = textOf(top["errors"])
+		}
 		if msg == "" {
 			msg = textOf(top["detail"])
 		}
@@ -495,12 +607,17 @@ func textOf(raw json.RawMessage) string {
 		return strings.TrimSpace(obj.Message + obj.Msg)
 	}
 	var list []struct {
-		Loc []any  `json:"loc"`
-		Msg string `json:"msg"`
+		Loc     []any  `json:"loc"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
 	}
 	if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
 		var parts []string
 		for _, e := range list {
+			if e.Message != "" {
+				parts = append(parts, strings.TrimSpace(e.Message))
+				continue
+			}
 			loc := make([]string, 0, len(e.Loc))
 			for _, l := range e.Loc {
 				loc = append(loc, fmt.Sprint(l))

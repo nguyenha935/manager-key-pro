@@ -360,13 +360,47 @@ bắt đầu bằng `$`) hoặc khoá riêng mã hoá bằng `encryption_key` (`
 rotate-secret` mã lại cả khoá này).
 
 Người vận hành không khai đường gọi. MKP **thử lần lượt các đường đã biết và lưu
-đường chạy được** cho nguồn ấy:
+đường chạy được** cho nguồn ấy. Một đường là ba thứ: địa chỉ, khuôn thân và tiêu đề
+gửi khoá. Khách luôn gọi và luôn nhận khuôn System One; plugin dịch ở hai đầu cho
+nhà dùng khuôn khác.
 
-- **Gọi:** `<gốc>/v1/systemone`, `<gốc>/systemone`, `<gốc>/v1/decisions`,
-  `<gốc>/decisions`. 404 hay 405 là đường không có, thử đường kế. Đường trả
-  `answers` được lưu; nút *Gọi thử* còn lưu đường có thật mà chưa trả `answers`
-  (401, 402, 403 vì khoá hay credit) ở trạng thái "chưa trả answers". Lượt khách
-  gọi thật dùng đường đã lưu; nguồn chưa dò thì lượt đầu tự dò.
+- **Gọi:**
+
+  | Đường | Khuôn thân | Nhà cung cấp |
+  |---|---|---|
+  | `<gốc>/v1/systemone` | System One | TypeSafe, OpenRouter, Vercel, Venice, DigitalOcean, Baseten, Databricks, eu/jev, Microsoft Foundry (gốc `<resource>/providers/microsoft`) |
+  | `<gốc>/systemone` | System One | gốc đã kèm `/v1` |
+  | `<gốc>/v1/decisions`, `<gốc>/decisions` | System One, rồi OpenAI | AI/ML API; OpenAI Decisions |
+  | `<gốc>/decisions` | Google | gốc đã kèm `/v1beta` |
+  | `<gốc>/v1/scaledown` | System One | ScaleDown |
+  | `<gốc>/v1beta/decisions` | Google | Gemini Decisions |
+  | `<gốc>/run` | Cloudflare (`{"model","input"}`) | Workers AI, model bên thứ ba (`typesafe/jev`) |
+  | `<gốc>/run/<model>` | System One, tên ngắn | Workers AI, model của Cloudflare (`@cf/cloudflare/clef`) |
+
+  Tiêu đề khoá thử theo thứ tự: `Authorization: Bearer`, `api-key` (Microsoft
+  Foundry), `x-api-key` (ScaleDown), `x-goog-api-key` (Google).
+- **Luật dò:** 404, 405, 400 và 422 là "không phải đường này hoặc không phải khuôn
+  này", thử ứng viên kế. 401 và 403 là "không phải tiêu đề khoá này", thử tiêu đề
+  kế trên cùng đường; mọi tiêu đề đều bị từ chối thì dừng vì khoá sai. Câu trả lời
+  có `answers` chốt đường. 402, 429, 5xx hay không kết nối được là lỗi của nguồn:
+  dừng và lưu đường ở trạng thái "chưa trả answers". Lượt khách gọi thật dùng
+  đường đã chốt; nguồn chưa chốt thì lượt ấy tự dò. Nút *Gọi thử* luôn dò lại từ
+  đầu và kể từng lần thử (đường, khuôn, tiêu đề khoá, mã HTTP).
+- **Dịch khuôn:**
+  - *Cloudflare:* thân bọc `{"model","input":{state, questions, assets}}`, gỡ phong
+    bì `{"result":…}` nếu có; ảnh multipart của khách đổi sang `data_base64`.
+  - *Google:* `state` thành `input` (object thì thành chuỗi JSON, như tài liệu
+    Google dặn), tiêu chí noul `{true,false}` thành
+    `{true_description,false_description}`; usage `total_input_tokens` /
+    `total_output_tokens` thành `input_tokens` / `output_tokens`.
+  - *OpenAI:* câu hỏi thành mảng có `name`; noul thành `predicate` (tiêu chí
+    đúng/sai ghép vào câu vì predicate không có ô tiêu chí), choice thành
+    `choices[{value,description}]`, score thành `levels[{label}]`; state object
+    đi bằng phần `input_json`. Câu trả lời đổi ngược lại, legend của score lấy
+    từ tiêu chí của chính request. Câu `refusal` của OpenAI trả khách 422 kèm
+    tên câu bị từ chối, không tính tiền.
+  - Google và OpenAI không chở được ảnh (`assets`) và câu `box`: plugin trả 400
+    nói rõ lý do, không gọi nhà cung cấp.
 - **Liệt kê model** (nút *Lấy danh sách model*): `<gốc>/v1/models`, cùng các biến
   thể `?output_modalities=decisions` và `?type=decision`, `<gốc>/models`, và các gốc
   bỏ `/v1` ở cuối hoặc bỏ đoạn `systemone`. Danh sách theo khuôn TypeSafe
@@ -385,6 +419,13 @@ Người vận hành không khai đường gọi. MKP **thử lần lượt các
 | Venice | `https://api.venice.ai/api` | 2 model (`?type=decision`) |
 | AI/ML API | `https://api.aimlapi.com` | 12 trên 1.529 model; gọi ở `/v1/decisions` |
 | OpenCode | `https://opencode.ai/inference/systemone` | 5 trên 105 model; gọi thử `jev-1.13-free` trả `answers` |
+
+Microsoft Foundry, ScaleDown, Cloudflare, Google và OpenAI mới kiểm bằng máy chủ giả
+dựng theo ví dụ trong tài liệu chính chủ của từng nhà, chưa gọi thật (không có
+khoá). Đo không khoá ngày 2026-11-24: Cloudflare trả 404 "No route for that URI"
+cho đường không có và 401 cho `/ai/run`, `/ai/run/@cf/…` và `/ai/v1/…`.
+Microsoft, OpenAI và ScaleDown không có danh sách đánh dấu model quyết định:
+gõ tên model vào ô Model.
 
 Dấu hiệu model quyết định đã nhận: `api.systemone` và `type: decision` (OpenCode),
 `architecture.output_modalities: ["decisions"]` (OpenRouter), `type: evaluation`
@@ -405,15 +446,6 @@ khách chỉ nhận mã lỗi, và mọi đường link trong câu lỗi bị g�
 
 ### Chưa làm
 
-Những phần dưới đây chưa khớp với cách gọi hiện tại; tự dò sẽ báo "không đường gọi
-nào khớp" chứ không im lặng.
-
-- **Cloudflare Workers AI** (`typesafe/jev`, `clef`): thân bọc trong
-  `{"input": {...}}`, không có `model`, gọi ở
-  `/client/v4/accounts/<id>/ai/run`. Cần một kiểu gọi riêng.
-- **OpenAI Decisions API** (`POST https://api.openai.com/v1/decisions`,
-  `gpt-6-luna`): khuôn khác hẳn (`input`, `questions` là mảng, `predicate`,
-  `choices`, `levels`, câu trả lời là mảng). Cần dịch hai chiều.
 - **Danh sách model quyết định cho khách** (`GET /v1/models` hay một base riêng
   kiểu `/typesafe/v1/models`): mỗi nhà cung cấp liệt kê một kiểu, chưa có chuẩn
   chung. Đợi chuẩn chung; khách gọi model bằng tên ở `/v1/systemone`.

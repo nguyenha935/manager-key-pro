@@ -96,15 +96,22 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 	if err != nil {
 		return ModelList{}, err
 	}
-	cands := listCandidates(u.Base)
-	if rt, ok := s.route(in.ID, u.Base); ok && rt.ListURL != "" {
-		cands = dedupe(append([]string{rt.ListURL}, cands...))
+	cands, auth := listCandidates(u.Base), ""
+	if rt, ok := s.route(in.ID, u.Base); ok {
+		if rt.ListURL != "" {
+			cands = dedupe(append([]string{rt.ListURL}, cands...))
+		}
+		auth = rt.ListAuth
+		if auth == "" {
+			auth = rt.CallAuth
+		}
 	}
 	out := ModelList{Models: []ListedModel{}, Attempts: []Attempt{}}
 	var chosen, fallback *parsedList
-	chosenURL, fallbackURL := "", ""
+	chosenURL, fallbackURL, chosenAuth, fallbackAuth := "", "", "", ""
 	for _, ep := range cands {
-		status, data, why := s.fetchList(ctx, u, ep)
+		status, data, why, used := s.fetchListAuth(ctx, u, ep, auth)
+		auth = used
 		at := Attempt{URL: showURL(ep), Status: status, Note: why}
 		if status == http.StatusOK {
 			pl, ok := parseList(data)
@@ -113,16 +120,16 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 				at.Note = "không phải danh sách model"
 			case pl.kind == ListTypeSafe:
 				at.Note = fmt.Sprintf("khuôn TypeSafe, %d model", len(pl.entries))
-				chosen, chosenURL = &pl, ep
+				chosen, chosenURL, chosenAuth = &pl, ep, used
 			case pl.kind == ListMarked && len(pl.entries) > 0:
 				at.Note = fmt.Sprintf("%d trên %d model là model quyết định", len(pl.entries), pl.total)
-				chosen, chosenURL = &pl, ep
+				chosen, chosenURL, chosenAuth = &pl, ep, used
 			case pl.kind == ListMarked:
 				at.Note = fmt.Sprintf("%d model, không model quyết định nào", pl.total)
 			default:
 				at.Note = fmt.Sprintf("%d model, danh sách không nói model nào là model quyết định", pl.total)
 				if fallback == nil {
-					fallback, fallbackURL = &pl, ep
+					fallback, fallbackURL, fallbackAuth = &pl, ep, used
 				}
 			}
 		}
@@ -132,7 +139,7 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 		}
 	}
 	if chosen == nil {
-		chosen, chosenURL = fallback, fallbackURL
+		chosen, chosenURL, chosenAuth = fallback, fallbackURL, fallbackAuth
 	}
 	if chosen == nil {
 		out.Error = "không đường nào trả danh sách model"
@@ -152,13 +159,34 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 	}
 	sort.Slice(out.Models, func(i, j int) bool { return out.Models[i].ID < out.Models[j].ID })
 	if in.ID != "" {
-		s.saveList(in.ID, u.Base, chosenURL, chosen.kind)
+		s.saveList(in.ID, u.Base, chosenURL, chosen.kind, chosenAuth)
 	}
 	return out, nil
 }
 
+// fetchListAuth đọc một địa chỉ danh sách, thử các kiểu gửi khoá khi bị từ
+// chối (401, 403); kiểu đã được nhận thử trước. used là kiểu của lần đọc cuối.
+// Nguồn không khoá thì chỉ đọc một lần.
+func (s *Service) fetchListAuth(ctx context.Context, u upstream, endpoint, preferred string) (int, []byte, string, string) {
+	order := authOrder(preferred)
+	if u.APIKey == "" {
+		order = order[:1]
+	}
+	var status int
+	var data []byte
+	var why, used string
+	for _, a := range order {
+		status, data, why = s.fetchList(ctx, u, endpoint, a)
+		used = a
+		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+			break
+		}
+	}
+	return status, data, why, used
+}
+
 // fetchList đọc thân một địa chỉ danh sách. why là lý do khi không đọc được.
-func (s *Service) fetchList(ctx context.Context, u upstream, endpoint string) (int, []byte, string) {
+func (s *Service) fetchList(ctx context.Context, u upstream, endpoint, auth string) (int, []byte, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return 0, nil, scrub(err.Error())
@@ -166,9 +194,7 @@ func (s *Service) fetchList(ctx context.Context, u upstream, endpoint string) (i
 	for k, v := range u.Headers {
 		req.Header.Set(k, v)
 	}
-	if u.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+u.APIKey)
-	}
+	setAuth(req.Header, auth, u.APIKey)
 	resp, err := s.client(u.ProxyURL).Do(req)
 	if err != nil {
 		return 0, nil, scrub(err.Error())
