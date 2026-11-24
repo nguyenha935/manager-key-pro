@@ -1,9 +1,11 @@
-// Cổng hành vi: ô Model và danh sách tick của form nguồn Decision luôn khớp.
+// Cổng hành vi: bảng model (mỗi hàng tên model + bí danh, kiểu CPA) và danh
+// sách tick của form nguồn Decision luôn khớp nhau.
 //
 // Ngày 2026-11-24 Cậu sửa chữ trong ô Model mà dòng tương ứng ở danh sách vẫn
-// tick: tick chỉ chạy một chiều (danh sách → ô). Cổng này chạy THẬT ba hàm cắt
-// ra từ trang (soModelLines, soSyncTicks, soPick) trên một DOM giả, và soi cả
-// chỗ gắn soSyncTicks vào ô Model.
+// tick; cùng ngày Cậu không đặt được bí danh vì ô chữ đòi cú pháp "tên = bí
+// danh" không ai tìm ra, nên ô chữ được thay bằng bảng. Cổng này chạy THẬT các
+// hàm cắt ra từ trang (modelRows, modelPick, soSyncTicks, modelRowsInput) trên
+// một DOM giả, và soi chỗ gắn chúng vào nhau.
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -20,16 +22,28 @@ function catHam(src, ten) {
   return dong.slice(i, j + 1).join('\n');
 }
 
-const nguon = ['soModelLines', 'soSyncTicks', 'soPick'].map(t => {
-  const s = catHam(admin, t);
-  if (!s) loi.push('không thấy hàm ' + t + ' trong trang');
-  return s;
-}).join('\n');
-
-if (!/<textarea id="so-models"[^>]*oninput="soSyncTicks\(\)"/.test(admin)) {
-  loi.push('ô Model (so-models) không gọi soSyncTicks khi sửa chữ');
+const ten = ['modelRows', 'modelPick', 'soSyncTicks', 'modelRowsInput', 'soPick', 'soSourceSave', 'embProviderSave', 'modelRowsInner'];
+const ham = {};
+for (const t of ten) {
+  ham[t] = catHam(admin, t);
+  if (!ham[t]) loi.push('không thấy hàm ' + t + ' trong trang');
 }
 
+// Chỗ gắn: ô trong hàng gọi modelRowsInput, nó gọi soSyncTicks cho bảng
+// so-models; tick gọi modelPick rồi vẽ lại bảng; hai form lưu đọc từ bảng.
+if (ham.modelRowsInner && !/oninput="modelRowsInput\(/.test(ham.modelRowsInner)) loi.push('ô trong hàng không gọi modelRowsInput');
+if (ham.modelRowsInput && !/'so-models'\)\s*soSyncTicks\(\)/.test(ham.modelRowsInput)) loi.push('modelRowsInput không gọi soSyncTicks cho so-models');
+if (ham.soPick && !/modelRowsSet\('so-models', modelPick\(modelRows\('so-models'\)/.test(ham.soPick)) loi.push('soPick không đi qua modelPick');
+if (ham.soSourceSave && !/modelRows\('so-models'\)/.test(ham.soSourceSave)) loi.push('nguồn Decision không lưu từ bảng model');
+if (ham.embProviderSave && !/modelRows\('emp-models'\)/.test(ham.embProviderSave)) loi.push('nguồn Embedding không lưu từ bảng model');
+for (const id of ['so-models', 'emp-models']) {
+  if (!new RegExp("modelRowsHTML\\('" + id + "'").test(admin)) loi.push('form không vẽ bảng ' + id);
+}
+if (/<textarea id="(so|emp)-models"/.test(admin)) loi.push('còn ô chữ model kiểu cũ');
+
+// DOM giả: các hàng của bảng so-models và các ô tick của danh sách.
+let hang = [];
+const datHang = list => { hang = list.map(([n, a]) => ({ n: { value: n }, a: { value: a } })); };
 const ids = ['gemini-decision-1', 'jev-1.13', 'jev-1.13-free', 'jev-1.14'];
 const hop = ids.map(v => {
   const dong = { cls: new Set() };
@@ -37,51 +51,58 @@ const hop = ids.map(v => {
   cb.dong = dong;
   return cb;
 });
-const o = { value: '' };
 const ctx = {
   document: {
-    getElementById: id => (id === 'so-models' ? o : null),
-    querySelectorAll: () => hop,
+    querySelectorAll: sel => {
+      if (sel === '#so-models .mrow:not(.mrow-head)') {
+        return hang.map(h => ({ querySelector: q => (q === '[data-f=name]' ? h.n : h.a) }));
+      }
+      if (sel === '#so-tree input[type=checkbox]') return hop;
+      return [];
+    },
   },
-  val: id => (id === 'so-models' ? o.value : ''),
 };
 vm.createContext(ctx);
-if (!loi.length) vm.runInContext(nguon, ctx);
+if (!loi.length) vm.runInContext(['modelRows', 'modelPick', 'soSyncTicks'].map(t => ham[t]).join('\n'), ctx);
 
 const dangTick = () => hop.filter(c => c.checked).map(c => c.value).sort().join(',');
 const khopNen = () => hop.every(c => c.checked === c.dong.cls.has('on'));
-function ca(ten, chu, muon) {
-  o.value = chu;
+function caTick(tenCa, list, muon) {
+  datHang(list);
   ctx.soSyncTicks();
   const co = dangTick();
-  if (co !== muon) loi.push(`${ten}: tick [${co}], muốn [${muon}]`);
-  if (!khopNen()) loi.push(`${ten}: nền dòng không khớp ô tick`);
+  if (co !== muon) loi.push(`${tenCa}: tick [${co}], muốn [${muon}]`);
+  if (!khopNen()) loi.push(`${tenCa}: nền dòng không khớp ô tick`);
+}
+const chuoi = l => JSON.stringify(l);
+function caChon(tenCa, list, name, on, muon) {
+  const co = ctx.modelPick(list, name, on);
+  if (chuoi(co) !== chuoi(muon)) loi.push(`${tenCa}: ${chuoi(co)}, muốn ${chuoi(muon)}`);
 }
 
 if (!loi.length) {
-  ca('hai dòng', 'jev-1.14\njev-1.13-free', 'jev-1.13-free,jev-1.14');
-  ca('sửa một chữ', 'jev-1.14x\njev-1.13-free', 'jev-1.13-free');
-  ca('xoá dòng', 'jev-1.13-free', 'jev-1.13-free');
-  ca('dòng có tên khách gọi', 'jev-1.14 = jev', 'jev-1.14');
-  ca('khoảng trắng thừa', '  jev-1.13   \n\n', 'jev-1.13');
-  ca('tên gõ tay không có trong danh sách', 'model-rieng', '');
-  ca('trống', '', '');
+  caTick('hai hàng', [['jev-1.14', ''], ['jev-1.13-free', '']], 'jev-1.13-free,jev-1.14');
+  caTick('sửa một chữ', [['jev-1.14x', ''], ['jev-1.13-free', '']], 'jev-1.13-free');
+  caTick('hàng có bí danh', [['jev-1.14', 'jev']], 'jev-1.14');
+  caTick('khoảng trắng thừa', [['  jev-1.13  ', ''], ['', '']], 'jev-1.13');
+  caTick('tên gõ tay không có trong danh sách', [['model-rieng', '']], '');
+  caTick('trống', [['', '']], '');
 
-  // Tick và bỏ tick: dòng alias và dòng gõ tay được giữ.
-  o.value = 'jev-1.14 = jev\nmodel-rieng';
-  ctx.soSyncTicks();
-  const j13 = hop.find(c => c.value === 'jev-1.13');
-  j13.checked = true;
-  ctx.soPick(j13);
-  if (o.value !== 'jev-1.14 = jev\nmodel-rieng\njev-1.13') loi.push('tick thêm: ô thành ' + JSON.stringify(o.value));
-  const j14 = hop.find(c => c.value === 'jev-1.14');
-  j14.checked = false;
-  ctx.soPick(j14);
-  if (o.value !== 'model-rieng\njev-1.13') loi.push('bỏ tick: ô thành ' + JSON.stringify(o.value));
+  datHang([['jev-1.13-free', ' jev-1.13 '], ['', ''], ['', 'mo-coi']]);
+  const doc = ctx.modelRows('so-models');
+  if (chuoi(doc) !== chuoi([{ name: 'jev-1.13-free', alias: 'jev-1.13' }, { name: '', alias: 'mo-coi' }])) {
+    loi.push('đọc bảng: ' + chuoi(doc) + ' (bỏ hàng trống, giữ hàng chỉ có bí danh để máy chủ báo lỗi)');
+  }
+
+  const coBiDanh = [{ name: 'jev-1.14', alias: 'jev' }, { name: 'model-rieng', alias: '' }];
+  caChon('tick thêm', coBiDanh, 'jev-1.13', true, coBiDanh.concat([{ name: 'jev-1.13', alias: '' }]));
+  caChon('tick lấp hàng trống', [{ name: '', alias: '' }], 'jev-1.13', true, [{ name: 'jev-1.13', alias: '' }]);
+  caChon('tick lại tên đã có giữ bí danh', coBiDanh, 'jev-1.14', true, coBiDanh);
+  caChon('bỏ tick', coBiDanh, 'jev-1.14', false, [{ name: 'model-rieng', alias: '' }]);
 }
 
 if (loi.length) {
-  console.error('ô Model và danh sách tick lệch nhau:\n  ' + loi.join('\n  '));
+  console.error('bảng model và danh sách tick lệch nhau:\n  ' + loi.join('\n  '));
   process.exit(1);
 }
-console.log('   9 ca đúng: sửa chữ trong ô Model tự tick hoặc bỏ tick, tick sửa ô mà giữ alias và dòng gõ tay');
+console.log('   11 ca đúng: sửa tên trong bảng tự tick hoặc bỏ tick, tick thêm hoặc gỡ hàng mà giữ bí danh và hàng gõ tay; hai form lưu từ bảng');

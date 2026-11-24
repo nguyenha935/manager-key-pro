@@ -144,3 +144,22 @@ func TestNguonMuonKhoaBoTieuDeTheCho(t *testing.T) {
 		t.Errorf("402 ra mã %s", code)
 	}
 }
+
+func TestModelCuaNguonBiDanhPhaiCoTen(t *testing.T) {
+	base := SourceInput{Name: "N", BaseURL: "https://x"}
+	in := base
+	in.Models = []catalog.ConfigModel{{Name: "jev-1.13-free", Alias: "jev-1.13"}, {Name: "", Alias: ""}}
+	if err := in.normalize(); err != nil || len(in.Models) != 1 || in.Models[0].Exposed() != "jev-1.13" {
+		t.Errorf("hàng trống phải bị bỏ, bí danh giữ: %v %+v", err, in.Models)
+	}
+	in = base
+	in.Models = []catalog.ConfigModel{{Name: "jev-1.13-free"}, {Name: " ", Alias: "jev-latest"}}
+	if err := in.normalize(); err == nil || !strings.Contains(err.Error(), "jev-latest") {
+		t.Errorf("bí danh không tên model phải bị từ chối: %v", err)
+	}
+	in = base
+	in.Models = []catalog.ConfigModel{{Name: "a", Alias: "Jev"}, {Name: "jev"}}
+	if err := in.normalize(); err == nil {
+		t.Error("tên khách gọi trùng khác chữ hoa phải bị từ chối")
+	}
+}

@@ -96,12 +96,17 @@ func (in *ProviderInput) normalize() error {
 		m.Name = strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
 		m.Alias = strings.TrimSpace(m.Alias)
 		if m.Name == "" {
+			if m.Alias != "" {
+				return invalid("bí danh %q chưa có tên model đi kèm", m.Alias)
+			}
 			continue
 		}
-		if seen[m.Exposed()] {
+		// So không phân biệt chữ hoa, như phía phục vụ (OwnServes).
+		k := strings.ToLower(m.Exposed())
+		if seen[k] {
 			return invalid("tên khách gọi %q trùng", m.Exposed())
 		}
-		seen[m.Exposed()] = true
+		seen[k] = true
 		models = append(models, m)
 	}
 	if len(models) == 0 {

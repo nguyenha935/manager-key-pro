@@ -111,6 +111,9 @@ func (in *SourceInput) normalize() error {
 	for _, m := range in.Models {
 		m.Name, m.Alias = strings.TrimSpace(m.Name), strings.TrimSpace(m.Alias)
 		if m.Name == "" {
+			if m.Alias != "" {
+				return invalid("bí danh %q chưa có tên model đi kèm", m.Alias)
+			}
 			continue
 		}
 		k := strings.ToLower(m.Exposed())

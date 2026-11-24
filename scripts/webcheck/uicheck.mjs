@@ -30,6 +30,16 @@ const doNav = pg => pg.evaluate(() => {
     tranTrang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
 });
+/* điềnModel điền bảng model kiểu CPA của một form như người dùng: gõ vào các
+ * hàng đang có, thiếu hàng thì bấm "Thêm model". list là các cặp [tên, bí danh]. */
+const điềnModel = async (pg, id, list) => {
+  for (let i = 0; i < list.length; i++) {
+    if (i >= await pg.locator(`#${id} .mrow:not(.mrow-head)`).count()) await pg.locator(`#${id} + div button`).click();
+    const hàng = pg.locator(`#${id} .mrow:not(.mrow-head)`).nth(i);
+    await hàng.locator('[data-f=name]').fill(list[i][0]);
+    await hàng.locator('[data-f=alias]').fill(list[i][1] || '');
+  }
+};
 const ok = (dieu, that, ghi = '') => {
   console.log(`${that ? 'OK  ' : 'SAI '} ${dieu}${ghi ? '  ' + ghi : ''}`);
   if (!that) loi.push(dieu);
@@ -401,6 +411,62 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
 // Mọi phép đo dưới đây chỉ nhìn NGUỒN THỬ do chính cảnh này thêm: bản sao dữ
 // liệu mang theo nguồn riêng của bản thật (từ 2026-10-18 có nguồn Voyage), nên
 // đếm cả bảng là đo dữ liệu chứ không đo trang.
+/* BẢNG MODEL KIỂU CPA CỦA NGUỒN DECISION (Cậu yêu cầu 2026-11-24: ô chữ cũ
+ * đòi cú pháp "tên = bí danh" nên không ai đặt được bí danh).
+ *
+ * Thêm một nguồn thử bằng bảng: hai model, một có bí danh; thêm rồi bỏ một hàng
+ * thừa; lưu; mở lại thì bảng hiện đúng hai hàng như đã lưu. Đo cả màn 430px:
+ * hai ô trong hàng không tràn khỏi hộp. Hàng có bí danh mà thiếu tên model do
+ * test Go của máy chủ canh. Chỉ đo nguồn THỬ của chính cảnh này, rồi xoá nó. */
+{
+  await page.evaluate(() => apiTabPick('decide'));
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => soSourceForm(''));
+  await page.waitForTimeout(600);
+  await page.fill('#so-name', 'Nguồn Decision thử');
+  await page.fill('#so-base', 'http://127.0.0.1:9');
+  await page.fill('#so-key', 'khoa-so-thu-1a2b');
+  await điềnModel(page, 'so-models', [['jev-1.13-free', 'jev-1.13'], ['hang-thua', ''], ['jev-1.14', '']]);
+  await page.locator('#so-models .mrow:not(.mrow-head)').nth(1).locator('button').click();
+  const bảng = await page.evaluate(() => modelRows('so-models'));
+  ok('bảng model Decision: thêm ba hàng, bỏ hàng giữa thì còn hai hàng đúng thứ tự, giữ bí danh',
+     JSON.stringify(bảng) === JSON.stringify([{ name: 'jev-1.13-free', alias: 'jev-1.13' }, { name: 'jev-1.14', alias: '' }]),
+     JSON.stringify(bảng));
+  await page.screenshot({ path: `${OUT}/00e-bang-model-decision.png` });
+  await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+  await page.waitForTimeout(2500);
+  const đãLưu = await page.evaluate(async () => {
+    const ov = await apiGet('/systemone');
+    return (ov.sources || []).find(x => x.name === 'Nguồn Decision thử') || null;
+  });
+  ok('bảng model Decision: lưu ra đúng tên model và bí danh',
+     !!đãLưu && JSON.stringify(đãLưu.models) === JSON.stringify([{ name: 'jev-1.13-free', alias: 'jev-1.13' }, { name: 'jev-1.14', alias: '' }]),
+     JSON.stringify(đãLưu && đãLưu.models));
+  if (đãLưu) {
+    await page.evaluate(() => apiTabPick('decide'));
+    await page.waitForTimeout(2500);
+    await page.evaluate(id => soSourceForm(id), đãLưu.id);
+    await page.waitForTimeout(600);
+    const mở = await page.evaluate(() => modelRows('so-models'));
+    ok('bảng model Decision: mở lại thì hiện đúng hai hàng đã lưu',
+       JSON.stringify(mở) === JSON.stringify(đãLưu.models), JSON.stringify(mở));
+    await page.setViewportSize({ width: 430, height: 900 });
+    await page.waitForTimeout(400);
+    const tràn = await page.evaluate(() => [...document.querySelectorAll('#so-models .mrow')].map(r => {
+      const hộp = r.getBoundingClientRect();
+      return Math.max(0, ...[...r.children].map(c => c.getBoundingClientRect().right - hộp.right));
+    }));
+    ok('bảng model Decision ở màn 430px: không ô nào tràn khỏi hàng', tràn.length > 0 && tràn.every(x => x <= 1), JSON.stringify(tràn));
+    await page.screenshot({ path: `${OUT}/00e-bang-model-decision-430.png` });
+    await page.setViewportSize({ width: 1600, height: 1100 });
+    await page.evaluate(() => closeDialog());
+    await page.evaluate(id => apiPost('/systemone/sources/delete', { id }), đãLưu.id);
+  }
+  // Trả trang API bổ sung về tab Embeddings cho các cảnh sau.
+  await page.evaluate(() => apiTabPick('embeddings'));
+  await page.waitForTimeout(1500);
+}
+
 const KHOA_UI = 'khoa-ui-thu-7c1d';
 await page.evaluate(() => navigate('apis'));
 await page.waitForTimeout(2500);
@@ -409,7 +475,7 @@ await page.waitForTimeout(600);
 await page.fill('#emp-name', 'Nguồn thử');
 await page.fill('#emp-base', 'http://127.0.0.1:9/v1');
 await page.fill('#emp-key', KHOA_UI);
-await page.fill('#emp-models', 'jina-embeddings-v3 = emb-thu\nbge-m3');
+await điềnModel(page, 'emp-models', [['jina-embeddings-v3', 'emb-thu'], ['bge-m3', '']]);
 await page.screenshot({ path: `${OUT}/00f-them-nguon.png` });
 await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
 await page.waitForTimeout(5000);
@@ -519,8 +585,8 @@ const liveTab = await page.evaluate(async () => {
     hàng: [...document.querySelectorAll('tr[data-live]')].map(r => ({ khoá: r.dataset.live, chữ: r.innerText })),
   };
 });
-ok('trang API bổ sung có hai tab con Embeddings và Gemini Live',
-   liveTab.tabCon.length === 2 && liveTab.tabCon[0] === 'Embeddings' && liveTab.tabCon[1] === 'Gemini Live', JSON.stringify(liveTab.tabCon));
+ok('trang API bổ sung có ba tab con Embeddings, Gemini Live và Decision',
+   JSON.stringify(liveTab.tabCon) === JSON.stringify(['Embeddings', 'Gemini Live', 'Decision']), JSON.stringify(liveTab.tabCon));
 ok('tab Gemini Live có địa chỉ wss của cổng trang người dùng', liveTab.chữ.includes(liveTab.muốn), JSON.stringify({ muốn: liveTab.muốn }));
 ok('tab Gemini Live liệt kê model Live của khối gemini-api-key trong tệp mẫu',
    liveTab.hàng.some(h => h.khoá.endsWith('|Gemini 3.8 Live') && /gửi Google: gemini-3\.8-live/.test(h.chữ))
@@ -1289,11 +1355,13 @@ if (bangCre.khong) {
  * panel là sk******14 thì ở đây là sk…a25b. Bản sao dữ liệu chưa qua lượt nhập
  * config nào của bản mới thì nhãn còn rỗng, nên vế đầu chỉ đo được sau lượt
  * nhập; vế sau (không còn chữ "sk…" nào) thì luôn phải đúng. */
-// Nguồn riêng của MKP (mkp-embed:...) không phải credential của CPA: nhãn của
-// nó là tên người vận hành đặt kèm bốn ký tự cuối của khoá, xem embed.ownLabel.
+// Nguồn riêng của MKP (mkp-embed:..., mkp-systemone:...) không phải credential
+// của CPA: nhãn của nó là tên người vận hành đặt kèm bốn ký tự cuối của khoá,
+// xem embed.ownLabel. Bộ lọc thiếu mkp-systemone từ PR #53 nên phép này đỏ
+// ngay khi bản thật có nguồn Decision.
 const nhãnCre = await page.evaluate(async () => {
   const auths = ((await apiGet('/cpa/auths')).auths || [])
-    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:'));
+    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:') && !a.id.startsWith('mkp-systemone:'));
   const khuôn = /^.{1,2}\*{6,8}.{1,2}$/;
   const ôBảng = document.querySelectorAll('#page-content table td');
   return {
