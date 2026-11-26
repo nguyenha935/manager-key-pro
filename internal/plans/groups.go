@@ -235,6 +235,12 @@ func LoadGroup(db *store.DB, keyID, groupID string) (Group, error) {
 	return loadGroupOn(db.SQL(), keyID, groupID)
 }
 
+// LoadGroupTx là LoadGroup đọc trên giao dịch của người gọi. Đường chốt tiền
+// dùng nó để đọc lại đúng nhóm đã nhận lượt lúc cổng nhận.
+func LoadGroupTx(tx *sql.Tx, keyID, groupID string) (Group, error) {
+	return loadGroupOn(tx, keyID, groupID)
+}
+
 func loadGroupOn(q queryer, keyID, groupID string) (Group, error) {
 	rows, errList := listOn(q, keyID)
 	if errList != nil {

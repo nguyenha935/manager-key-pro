@@ -30,6 +30,13 @@ const (
 	ActionAdminExtend = "admin_extend"
 	// ActionOrderTopup là một đơn hàng nạp thêm trần cho gói đang có.
 	ActionOrderTopup = "order_topup"
+	// ActionUsage cộng mức dùng THẬT của một lượt đã phục vụ vào dòng của gói
+	// đã nhận lượt ấy. Đây là phép ghi của luật "còn hạn mức thì cho chạy":
+	// cổng nhận chỉ hỏi dòng còn chỗ hay không, không giữ trước theo ước tính,
+	// và lúc chốt dòng nhận nguyên phần đã dùng, KỂ CẢ khi phần ấy vượt trần.
+	// Phần vượt nằm ngay trên dòng (used_amount > total_amount) và lượt kế bị
+	// chặn vì dòng đã hết chỗ.
+	ActionUsage = "usage"
 	// ActionCycle đánh dấu một chu kỳ của gói hồi theo thời gian đã đóng và
 	// phần đã dùng bắt đầu lại từ 0.
 	//
@@ -87,7 +94,7 @@ const (
 // không mất khỏi lịch sử.
 func actionAxis(action string) (int, bool) {
 	switch action {
-	case ActionHold, ActionSettle, ActionRefund, ActionRelease, ActionInterrupted:
+	case ActionHold, ActionSettle, ActionRefund, ActionRelease, ActionInterrupted, ActionUsage:
 		return axisUsed, true
 	case ActionAdminReset:
 		return axisUsed, true
@@ -153,7 +160,7 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 			// gọi tự khai.
 			delta = -used
 		}
-		applied, errApply := applyUsed(tx, in.KeyPackageID, delta, nowMill)
+		applied, errApply := applyUsed(tx, in.KeyPackageID, delta, nowMill, in.Action == ActionUsage)
 		if errApply != nil {
 			return 0, errApply
 		}
@@ -207,9 +214,30 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 
 // applyUsed dịch used_amount. Trả về số đã xin dịch, hoặc ErrNoRoom khi câu
 // cập nhật không chạm được hàng nào.
-func applyUsed(tx *sql.Tx, keyPackageID string, delta, now int64) (int64, error) {
+//
+// vượtTrần chỉ đúng cho ActionUsage: phần dùng THẬT của một lượt đã phục vụ.
+// Lượt ấy đã chạy và nhà cung cấp đã tính tiền, nên câu ghi không được từ chối
+// vì trần hay vì trạng thái — từ chối ở đây là biến một lượt đã phục vụ thành
+// một khoản không ai trả.
+func applyUsed(tx *sql.Tx, keyPackageID string, delta, now int64, vượtTrần bool) (int64, error) {
 	if delta == 0 {
 		return 0, nil
+	}
+	if delta > 0 && vượtTrần {
+		result, errExec := tx.Exec(`
+			UPDATE key_packages
+			SET used_amount = `+sqlUsedEffective+` + ?,
+				used_cycle  = `+sqlCycleStart+`,
+				updated_at  = ?
+			WHERE id = ?`,
+			concat(usedEffectiveArgs(now), delta, cycleStartArgs(now), now, keyPackageID)...)
+		if errExec != nil {
+			return 0, fmt.Errorf("cộng mức dùng: %w", errExec)
+		}
+		if errRow := requireOneRow(result, "cộng mức dùng"); errRow != nil {
+			return 0, errRow
+		}
+		return delta, nil
 	}
 	if delta > 0 {
 		// Vế `<phần đã dùng hiệu lực> + ? <= total_amount` nằm trong chính câu
@@ -383,6 +411,17 @@ func ConsumeTxAs(tx *sql.Tx, in MoveInput) (taken int64, err error) {
 		return 0, errMove
 	}
 	return want, nil
+}
+
+// ChargeTxAs cộng mức dùng thật vào một dòng, kể cả khi vượt trần. Xem
+// ActionUsage. Action trong in bị bỏ qua: hàm này chỉ ghi đúng một lý do.
+func ChargeTxAs(tx *sql.Tx, in MoveInput) error {
+	if in.Delta <= 0 {
+		return nil
+	}
+	in.Action = ActionUsage
+	_, err := MoveQuota(tx, in)
+	return err
 }
 
 // RefundTx hoàn amount vào một dòng hạn mức trong giao dịch của người gọi, kèm

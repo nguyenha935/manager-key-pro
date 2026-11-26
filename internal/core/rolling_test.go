@@ -101,9 +101,13 @@ func TestGoiChuKyConHanMaCanHanMucThiVanChan(t *testing.T) {
 	h := newHarness(t)
 	id := h.attachRolling(1, 1)
 
-	// Chu kỳ còn hiệu lực, nhưng hạn mức đã dùng hết.
+	// Chu kỳ còn hiệu lực, nhưng hạn mức đã dùng hết TRONG CHÍNH chu kỳ ấy.
+	//
+	// used_cycle phải mang mốc của chu kỳ đang chạy. Bản trước chỉ đặt
+	// used_amount, nên phần đã dùng thuộc về "chu kỳ 0" và tính ra 0 ở chu kỳ
+	// hiện tại; phép kiểm chỉ xanh vì con số giữ trước lớn hơn phần còn lại.
 	if _, err := h.db.SQL().Exec(
-		`UPDATE key_packages SET used_amount = total_amount WHERE id = ?`, id); err != nil {
+		`UPDATE key_packages SET used_amount = total_amount, used_cycle = cycle_start WHERE id = ?`, id); err != nil {
 		t.Fatalf("đẩy dòng về trạng thái cạn: %v", err)
 	}
 

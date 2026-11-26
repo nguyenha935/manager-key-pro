@@ -74,6 +74,11 @@ type LineView struct {
 	Remaining   *int64 `json:"remaining"`
 	Unlimited   bool   `json:"unlimited"`
 	UsedPercent int    `json:"used_percent"`
+	// Over là phần đã dùng VƯỢT trần, 0 khi chưa vượt. Cổng nhận cho chạy khi
+	// dòng còn chỗ và lượt cuối được tính trọn, nên một dòng có thể vượt trần
+	// đúng bằng phần của lượt cuối ấy. Màn hình nói ra con số thay vì giấu nó
+	// sau thanh đo đã đầy.
+	Over int64 `json:"over,omitempty"`
 	// Blocking đánh dấu dòng đang chặn gói này, tức trần nào chạm trước. Đúng
 	// một dòng mang dấu đó khi gói đã cạn.
 	Blocking    bool   `json:"blocking"`
@@ -276,6 +281,9 @@ func toLineView(line KeyPackage, now int64) LineView {
 			percent = 100
 		}
 		view.UsedPercent = percent
+		if over := line.EffectiveUsed(now) - total; over > 0 {
+			view.Over = over
+		}
 	} else {
 		// Trần 0 là quy ước chặn hẳn, và nó đọc ra như một thanh đã đầy.
 		view.UsedPercent = 100

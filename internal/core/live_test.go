@@ -548,8 +548,10 @@ func TestKhoiDongLaiDongCaHangEmbedVaLive(t *testing.T) {
 			t.Fatalf("%s không qua cổng nhận: %+v", r.id, adm.Refusal)
 		}
 	}
-	if h.usedAmount() == 0 {
-		t.Fatal("hai lượt không giữ chỗ nào: phép kiểm không đo gì")
+	for _, id := range []string{"emb-treo", "live-treo"} {
+		if got := h.holdStatus(id); got != "open" {
+			t.Fatalf("%s: phần giữ chỗ %q, muốn open: phép kiểm không đo gì", id, got)
+		}
 	}
 	h.engine = &request.Engine{
 		DB:       h.db,
@@ -569,6 +571,11 @@ func TestKhoiDongLaiDongCaHangEmbedVaLive(t *testing.T) {
 	}
 	if got := h.usedAmount(); got != 0 {
 		t.Fatalf("phần giữ chỗ chưa được hoàn: còn %d", got)
+	}
+	for _, id := range []string{"emb-treo", "live-treo"} {
+		if got := h.holdStatus(id); got != "released" {
+			t.Errorf("%s: phần giữ chỗ %q sau khi khởi động lại, muốn released", id, got)
+		}
 	}
 }
 

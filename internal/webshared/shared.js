@@ -103,6 +103,7 @@
       + '<div class="val">' + fmtQuota(l.used_amount, l.unit) + ' / '
       + (l.unlimited ? '∞' : fmtQuota(l.total_amount, l.unit))
       + (l.unlimited ? '' : ' (' + pct + '%)')
+      + (Number(l.over || 0) > 0 ? '<small class="qover">Vượt ' + fmtQuota(l.over, l.unit) + '</small>' : '')
       + '<small>' + khi + '</small></div>'
       + (thaoTac ? '<div class="row-actions">' + thaoTac + '</div>' : '')
       + '</div>';
