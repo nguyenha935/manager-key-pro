@@ -104,12 +104,23 @@ một phép nhân thẳng, không còn nhánh rẽ nào về bộ nhớ đệm.
 
 ## Hạn mức: phép VÀ trong nhóm, dự phòng giữa các nhóm
 
-Các dòng cùng `group_id` hợp thành một gói: request chỉ đi qua khi MỌI dòng còn
-chỗ, và mỗi dòng bị trừ theo ĐƠN VỊ RIÊNG của nó. Giữa các nhóm là dự phòng có
-thứ tự; key chỉ bị chặn khi mọi nhóm cạn.
+Các dòng cùng `group_id` hợp thành một gói: request chỉ đi qua khi MỌI dòng áp
+cho nó còn chỗ, và mỗi dòng bị trừ theo ĐƠN VỊ RIÊNG của nó. Giữa các nhóm là dự
+phòng có thứ tự; key chỉ bị chặn khi mọi nhóm cạn.
 
-Giữ chỗ là tất-cả-hoặc-không-gì. Một nhóm giữ được nửa số dòng nghĩa là request
-đó đã tiêu hạn mức của những dòng kia mà không bao giờ chạy.
+**Còn hạn mức thì cho chạy.** Cổng nhận không giữ trước gì: nhóm đầu tiên mà mọi
+dòng áp cho lượt còn `đã dùng < trần` nhận lượt. Lúc chốt, mọi dòng áp cho lượt
+của đúng nhóm ấy nhận phần dùng thật, kể cả khi vượt trần (lý do sổ `usage`);
+phần vượt nằm ngay trên dòng và lượt kế bị chặn. Không tràn sang nhóm khác. Ví
+vẫn giữ trước, vì ví trả trước không xuống âm được.
+
+**Phạm vi model của dòng** (`scope_models`, rỗng là mọi model): dòng chỉ áp cho
+lượt gọi model trong danh sách, khớp bằng tên khách gọi hoặc tên đã giải như gate
+model của gói. Nhờ vậy một gói khai được "100M token tổng, trong đó 20M cho
+opus". Nhóm không có dòng nào áp cho model của lượt thì không phục vụ lượt ấy.
+
+**RPM của gói** (`pkg_rpm`) đếm theo nhóm gói, không theo key: hết lượt trong
+phút trượt thì nhóm bị bỏ qua như mọi phép chặn khác của gói.
 
 `total_amount` NULL là không giới hạn; 0 là chặn hẳn. Hai chuyện khác nhau.
 

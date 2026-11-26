@@ -80,8 +80,7 @@ type Line struct {
 
 // Group là một nhóm gói: request chỉ đi qua khi MỌI dòng trong nhóm còn chỗ.
 type Group struct {
-	ID    string
-	Lines []Line
+	ID string
 }
 
 // Quota là mặt tiếp xúc với gói hạn mức.
@@ -91,13 +90,16 @@ type Group struct {
 // rõ ĐÚNG những gì đường tiền được phép làm với hạn mức. Bốn việc, không hơn.
 type Quota interface {
 	// Groups trả các nhóm còn dùng được của một key, theo thứ tự dự phòng.
-	Groups(tx *sql.Tx, keyID string, now int64) ([]Group, error)
+	// Groups trả các nhóm phục vụ được MỘT lượt gọi model ấy, theo thứ tự dự
+	// phòng: dòng có phạm vi model khác không chặn nhóm.
+	Groups(tx *sql.Tx, keyID string, now int64, requested, resolved string) ([]Group, error)
 	// Consume trừ hạn mức, trả số thật sự trừ được (có thể ít hơn số xin).
 	// Charge cộng mức dùng THẬT vào một dòng, kể cả khi vượt trần. Đây là phép
 	// ghi duy nhất của đường chốt: cổng nhận không giữ trước gì nữa.
 	Charge(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// GroupLines đọc lại các dòng còn hiệu lực của đúng nhóm đã nhận lượt.
-	GroupLines(tx *sql.Tx, keyID, groupID string) ([]Line, error)
+	// Chỉ các dòng tính cho model của lượt (phạm vi rỗng hoặc khớp).
+	GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved string) ([]Line, error)
 	// Refund hoàn hạn mức, kèm hồi sinh trạng thái gói nếu gói còn chỗ trở lại.
 	Refund(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// MarkStates tính lại trạng thái dẫn xuất của mọi gói trên key.

@@ -342,6 +342,53 @@ func (l *RateLimiter) Check(key Key, nowMillis int64) Verdict {
 	return Pass()
 }
 
+// RPM CỦA GÓI. Một key mang nhiều gói, mỗi gói có thể khai số lượt mỗi phút
+// riêng, nên bộ đếm của gói mang mã của nhóm gói chứ không của key.
+//
+// Hai bước tách nhau vì cổng gói hỏi MỌI nhóm để chọn một: hỏi kèm ghi nhận
+// sẽ đếm một lượt vào cả những nhóm không được chọn. Cổng gói hỏi bằng
+// PackageRPMRoom, rồi chỉ nhóm thật sự nhận lượt được ghi bằng NotePackageRPM.
+// Khe giữa hai bước có thể cho lọt vài lượt khi nhiều lượt cùng tới; chấp nhận
+// được vì RPM là chặn lạm dụng, không phải chặn tiền.
+
+// PackageRPMRoom báo nhóm gói còn lượt trong phút trượt hay không, không ghi gì.
+func PackageRPMRoom(groupID string, rpm int) bool {
+	return defaultLimiter.room(packageRPMKey(groupID), rpm, nowMillis())
+}
+
+// NotePackageRPM ghi một lượt cho nhóm gói vừa nhận lượt.
+func NotePackageRPM(groupID string, rpm int) {
+	if rpm <= 0 {
+		return
+	}
+	defaultLimiter.note(packageRPMKey(groupID), nowMillis())
+}
+
+func packageRPMKey(groupID string) string { return "goi:" + groupID }
+
+func (l *RateLimiter) room(id string, rpm int, nowMillis int64) bool {
+	if rpm <= 0 {
+		return true
+	}
+	windowStart := nowMillis - windowMillis
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, ts := range l.hits[id] {
+		if ts >= windowStart {
+			n++
+		}
+	}
+	return n < rpm
+}
+
+func (l *RateLimiter) note(id string, nowMillis int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sweepLocked(nowMillis-windowMillis, nowMillis)
+	l.hits[id] = append(l.hits[id], nowMillis)
+}
+
 // sweepLocked bỏ các key không còn lượt nào trong cửa sổ, tối đa một lần mỗi
 // cửa sổ. Phải gọi khi đã giữ khoá.
 //

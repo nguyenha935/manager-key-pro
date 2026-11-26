@@ -188,6 +188,7 @@ const VOCAB = [
   'Số người đã mời',       // quy tắc 1
   'Lần thưởng cuối',       // quy tắc 2: cùng khuôn 'Lần gọi cuối'
   'Kết luận',              // quy tắc 3: kết luận so chéo của một nguồn số
+  'Model áp dụng',         // quy tắc 3: ô chứa các model mà dòng hạn mức tính cho
 ];
 
 // Bốn tên thêm cho bảng người dùng và bảng phiên đăng nhập, kèm căn cứ:

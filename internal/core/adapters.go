@@ -33,18 +33,14 @@ import (
 // từng lần đẩy chu kỳ một.
 type quotaAdapter struct{ db *store.DB }
 
-func (quotaAdapter) Groups(tx *sql.Tx, keyID string, now int64) ([]money.Group, error) {
-	groups, err := plans.EligibleChainTx(tx, keyID, now)
+func (quotaAdapter) Groups(tx *sql.Tx, keyID string, now int64, requested, resolved string) ([]money.Group, error) {
+	groups, err := plans.EligibleChainForTx(tx, keyID, now, requested, resolved)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]money.Group, 0, len(groups))
 	for _, g := range groups {
-		lines := make([]money.Line, 0, len(g.Members))
-		for _, m := range g.Members {
-			lines = append(lines, money.Line{KeyPackageID: m.ID, Dimension: m.Dimension})
-		}
-		out = append(out, money.Group{ID: g.ID, Lines: lines})
+		out = append(out, money.Group{ID: g.ID})
 	}
 	return out, nil
 }
@@ -57,7 +53,7 @@ func (quotaAdapter) Charge(tx *sql.Tx, keyPackageID string, amount int64,
 // GroupLines đọc lại các dòng của đúng nhóm đã nhận lượt. Dòng đã gỡ hoặc đã
 // tắt không có mặt (GroupsFrom bỏ chúng), nên gói admin gỡ giữa lượt không gánh
 // thêm gì nữa.
-func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID string) ([]money.Line, error) {
+func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved string) ([]money.Line, error) {
 	group, err := plans.LoadGroupTx(tx, keyID, groupID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
@@ -67,6 +63,9 @@ func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID string) ([]money.Line,
 	}
 	lines := make([]money.Line, 0, len(group.Members))
 	for _, m := range group.Members {
+		if !m.AppliesTo(requested, resolved) {
+			continue
+		}
 		lines = append(lines, money.Line{KeyPackageID: m.ID, Dimension: m.Dimension})
 	}
 	return lines, nil

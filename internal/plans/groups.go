@@ -273,6 +273,32 @@ func EligibleChainTx(tx *sql.Tx, keyID string, now int64) ([]Group, error) {
 	return eligibleChainOn(tx, keyID, now)
 }
 
+// EligibleChainFor là EligibleChain cho MỘT lượt gọi: nhóm được giữ khi nó
+// phục vụ được model ấy (ServesModel), nên dòng có phạm vi của model khác không
+// chặn nhóm. Đây là bản mà cổng nhận và đường chốt phải dùng.
+func EligibleChainFor(db *store.DB, keyID string, now int64, requested, resolved string) ([]Group, error) {
+	return eligibleChainForOn(db.SQL(), keyID, now, requested, resolved)
+}
+
+// EligibleChainForTx là EligibleChainFor đọc trên giao dịch của người gọi.
+func EligibleChainForTx(tx *sql.Tx, keyID string, now int64, requested, resolved string) ([]Group, error) {
+	return eligibleChainForOn(tx, keyID, now, requested, resolved)
+}
+
+func eligibleChainForOn(q queryer, keyID string, now int64, requested, resolved string) ([]Group, error) {
+	all, errChain := chainOn(q, keyID)
+	if errChain != nil {
+		return nil, errChain
+	}
+	out := make([]Group, 0, len(all))
+	for _, group := range all {
+		if group.ServesModel(now, requested, resolved) {
+			out = append(out, group)
+		}
+	}
+	return out, nil
+}
+
 func eligibleChainOn(q queryer, keyID string, now int64) ([]Group, error) {
 	all, errChain := chainOn(q, keyID)
 	if errChain != nil {

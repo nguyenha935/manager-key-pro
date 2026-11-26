@@ -1057,3 +1057,55 @@ func upgradeV17ToV18(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV18ToV19 thêm PHẠM VI MODEL cho dòng hạn mức: cột scope_models trên
+// package_windows (dòng của gói) và key_packages (dòng đã gắn vào key).
+//
+// Chỉ mục duy nhất của package_windows phải dựng lại có thêm cột này: hai dòng
+// cùng đơn vị, cùng chu kỳ giờ hợp lệ nếu khác phạm vi ("100M token tổng" và
+// "20M token cho opus"). Bỏ chỉ mục cũ ở đây; lược đồ dựng lại bản mới ngay
+// sau bước nâng bậc.
+//
+// Dữ liệu cũ mang phạm vi rỗng, tức mọi model: đúng nghĩa của chúng trước bậc
+// này, nên không điền lại gì.
+func upgradeV18ToV19(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 3)
+	for _, c := range []struct{ bảng, câu string }{
+		{"package_windows", `ALTER TABLE package_windows ADD COLUMN scope_models TEXT NOT NULL DEFAULT ''`},
+		{"key_packages", `ALTER TABLE key_packages ADD COLUMN scope_models TEXT NOT NULL DEFAULT ''`},
+	} {
+		cóBảng, errTable := tableExists(ctx, db, c.bảng)
+		if errTable != nil {
+			return fmt.Errorf("nâng cấp v18 lên v19: %w", errTable)
+		}
+		if !cóBảng {
+			continue
+		}
+		có, errCheck := columnExists(ctx, db, c.bảng, "scope_models")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v18 lên v19: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, c.câu)
+		}
+	}
+	steps = append(steps, `DROP INDEX IF EXISTS idx_pkgwin_unique`)
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v18 lên v19: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v18 lên v19 (%s): %w", step, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 19 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v18 lên v19 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v18 lên v19: %w", err)
+	}
+	return nil
+}

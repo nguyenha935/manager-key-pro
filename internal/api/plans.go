@@ -16,6 +16,8 @@ type lineInput struct {
 	Dimension   string `json:"dimension"`
 	TotalAmount *int64 `json:"total_amount"`
 	WindowHours int64  `json:"window_hours"`
+	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
+	ScopeModels []string `json:"scope_models"`
 }
 
 func keyPlansList(a *App, c *Ctx) (any, error) {
@@ -126,6 +128,7 @@ func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 	for _, l := range in.Lines {
 		lines = append(lines, plans.Line{
 			Dimension: l.Dimension, TotalAmount: l.TotalAmount, WindowHours: l.WindowHours,
+			ScopeModels: l.ScopeModels,
 		})
 	}
 	mode := in.QuotaMode
@@ -423,6 +426,7 @@ func (in packageInput) toWindows(packageID string) []plans.Window {
 		out = append(out, plans.Window{
 			PackageID: packageID, WindowHours: w.WindowHours,
 			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+			ScopeModels: w.ScopeModels,
 		})
 	}
 	return out

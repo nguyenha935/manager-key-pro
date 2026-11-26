@@ -267,8 +267,12 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 	if err := refundLines(tx, l, in, held.Lines, ActionRefundLegacy); err != nil {
 		return err
 	}
+	requested, resolved, err := modelsOf(tx, in)
+	if err != nil {
+		return err
+	}
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "usage", Actor: in.SettledBy}
-	charged, err := chargeGroupFull(tx, l, in.KeyID, held.GroupID, c, meta)
+	charged, err := chargeGroupFull(tx, l, in.KeyID, held.GroupID, requested, resolved, c, meta)
 	if err != nil {
 		return err
 	}
@@ -284,6 +288,26 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 	}
 	out.ChargedQuota = out.CostMicro
 	return closeHold(tx, in.RequestID, "settled", at)
+}
+
+// modelsOf trả cặp tên model mà CỔNG NHẬN đã dùng để chọn nhóm: tên khách gọi
+// (requests.model_requested) và tên đã giải (holds.model). Lúc chốt phải khớp
+// phạm vi model bằng ĐÚNG cặp ấy; tên nhà cung cấp trả về (in.Model) có thể
+// khác tên đã giải, và khớp bằng nó là tính vào một dòng cổng nhận không hề hỏi.
+// Không có phần giữ chỗ thì lấy in.Model cho tên đã giải.
+func modelsOf(tx *sql.Tx, in SettleInput) (string, string, error) {
+	var requested, resolved string
+	err := tx.QueryRow(`
+		SELECT COALESCE(r.model_requested, ''), COALESCE(h.model, '')
+		  FROM requests r LEFT JOIN holds h ON h.request_id = r.request_id
+		 WHERE r.request_id = ?`, in.RequestID).Scan(&requested, &resolved)
+	if err != nil && err != sql.ErrNoRows {
+		return "", "", fmt.Errorf("đọc model của %s: %w", in.RequestID, err)
+	}
+	if resolved == "" {
+		resolved = in.Model
+	}
+	return requested, resolved, nil
 }
 
 // ActionRefundLegacy là lý do sổ khi trả lại phần giữ chỗ kiểu cũ.
@@ -327,11 +351,12 @@ func releaseAll(tx *sql.Tx, l Ledger, in SettleInput, held Hold, at int64) error
 // nhóm ấy gánh trọn lượt. Phần vượt hiện ngay trên dòng và lượt kế bị chặn.
 //
 // Trả false khi nhóm không còn dòng nào để ghi.
-func chargeGroupFull(tx *sql.Tx, l Ledger, keyID, groupID string, c Charge, meta MoveMeta) (bool, error) {
+func chargeGroupFull(tx *sql.Tx, l Ledger, keyID, groupID, requested, resolved string,
+	c Charge, meta MoveMeta) (bool, error) {
 	if groupID == "" {
 		return false, nil
 	}
-	lines, err := l.Quota.GroupLines(tx, keyID, groupID)
+	lines, err := l.Quota.GroupLines(tx, keyID, groupID, requested, resolved)
 	if err != nil {
 		return false, fmt.Errorf("đọc dòng của nhóm %s: %w", groupID, err)
 	}
@@ -383,14 +408,18 @@ func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Resu
 // Đường này KHÔNG áp cổng của lớp gói, và đó là chủ ý: chữ đã trả cho khách rồi,
 // nên tiền phải đáp xuống đâu đó.
 func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, at int64) error {
-	groups, err := l.Quota.Groups(tx, in.KeyID, at)
+	requested, resolved, err := modelsOf(tx, in)
+	if err != nil {
+		return err
+	}
+	groups, err := l.Quota.Groups(tx, in.KeyID, at, requested, resolved)
 	if err != nil {
 		return fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
 	}
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID,
 		Action: "interrupted", Actor: in.SettledBy}
 	for _, group := range groups {
-		charged, err := chargeGroupFull(tx, l, in.KeyID, group.ID, c, meta)
+		charged, err := chargeGroupFull(tx, l, in.KeyID, group.ID, requested, resolved, c, meta)
 		if err != nil {
 			return err
 		}

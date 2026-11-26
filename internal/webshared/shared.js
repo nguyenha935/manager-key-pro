@@ -97,7 +97,9 @@
     var khi = l.period_hours > 0 && l.reopens_at ? 'Đặt lại ' + fmtShortDate(l.reopens_at) : '';
     return '<div class="qline"><div class="nm"><b>' + esc(l.unit_label)
       + (l.status_label ? ' ' + pill(l.status_label, toneClass(l.status_tone)) : '')
-      + '</b><small>' + esc(l.period_label) + (l.blocking ? ' · Đang chặn' : '') + '</small></div>'
+      + '</b><small>' + esc(l.period_label)
+      + ((l.scope_models || []).length ? ' · chỉ ' + esc(l.scope_models.join(', ')) : '')
+      + (l.blocking ? ' · Đang chặn' : '') + '</small></div>'
       + '<div class="meter"><i class="' + meterClass(pct) + '" style="width:'
       + Math.min(pct, 100) + '%"></i></div>'
       + '<div class="val">' + fmtQuota(l.used_amount, l.unit) + ' / '

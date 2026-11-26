@@ -174,10 +174,16 @@ CREATE TABLE IF NOT EXISTS package_windows (
     -- dùng một con số nào làm dấu hiệu thay.
     total_amount INTEGER,
     priority     INTEGER NOT NULL DEFAULT 0,
-    created_at   INTEGER NOT NULL
+    created_at   INTEGER NOT NULL,
+    -- PHẠM VI MODEL của dòng: JSON danh sách model (cùng cú pháp danh sách
+    -- model của gói). Rỗng là mọi model. Dòng có phạm vi chỉ tính cho lượt gọi
+    -- model trong danh sách, nên một gói khai được "100M token tổng, trong đó
+    -- 20M cho opus".
+    scope_models TEXT NOT NULL DEFAULT ''
 );
+-- Hai dòng cùng đơn vị, cùng chu kỳ chỉ trùng khi cùng cả phạm vi model.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
-    ON package_windows(package_id, window_hours, dimension);
+    ON package_windows(package_id, window_hours, dimension, scope_models);
 
 -- TẬP CREDENTIAL CỦA MỘT GÓI, kèm trần tay BẮT BUỘC.
 --
@@ -295,7 +301,9 @@ CREATE TABLE IF NOT EXISTS key_packages (
     pkg_models TEXT    NOT NULL DEFAULT '',
     pkg_rpm    INTEGER NOT NULL DEFAULT 0,
     -- Đặt khi admin xoá gói mà grant còn dùng được: cạn thì tự xoá.
-    purge_on_exhaust INTEGER NOT NULL DEFAULT 0
+    purge_on_exhaust INTEGER NOT NULL DEFAULT 0,
+    -- Phạm vi model của dòng, chép từ dòng của gói lúc gắn. Rỗng là mọi model.
+    scope_models TEXT NOT NULL DEFAULT ''
 );
 -- Trần chung cho cả đợt bán đo bằng cách gom mọi nhóm gói của MỘT gói, nên
 -- đường đọc là key_packages theo package_id. Không có chỉ mục này thì mỗi lượt

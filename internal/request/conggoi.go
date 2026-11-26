@@ -32,6 +32,9 @@ type cổngGói struct {
 	// credential nào, và đó là một lời khai chứ không phải chỗ bỏ trống: vé
 	// phạm vi mang nó sang cổng chọn credential, nơi rỗng = không cắt gì.
 	refs map[string][]string
+	// rpm là số lượt mỗi phút của từng nhóm qua được (0 là không giới hạn), để
+	// cổng nhận ghi một lượt cho ĐÚNG nhóm đã nhận lượt.
+	rpm map[string]int
 	// mã là lý do khi MỌI nhóm đều bị lớp gói chặn. Rỗng khi còn ít nhất một
 	// nhóm qua được, vì lúc đó phép từ chối (nếu có) là của tầng tiền chứ
 	// không của tầng gói.
@@ -52,8 +55,8 @@ func (c cổngGói) chặn(groupID string) bool {
 // là chặn một lượt khách đã trả tiền, còn không cắt chỉ là chưa thi hành một
 // giới hạn mà đợt sau sẽ thi hành.
 func dựngCổngGói(db *store.DB, keyID, requested, resolved string, at int64) cổngGói {
-	out := cổngGói{choPhép: map[string]bool{}, refs: map[string][]string{}}
-	nhóm, errChain := plans.EligibleChain(db, keyID, at)
+	out := cổngGói{choPhép: map[string]bool{}, refs: map[string][]string{}, rpm: map[string]int{}}
+	nhóm, errChain := plans.EligibleChainFor(db, keyID, at, requested, resolved)
 	if errChain != nil {
 		logf("đọc chuỗi gói của key %s cho cổng gói: %v", keyID, errChain)
 		return cổngGói{}
@@ -76,6 +79,7 @@ func dựngCổngGói(db *store.DB, keyID, requested, resolved string, at int64)
 		}
 		out.choPhép[g.ID] = true
 		out.refs[g.ID] = refs
+		out.rpm[g.ID] = rpmCủaNhóm(g)
 	}
 	// Mã của tầng gói chỉ được nói ra khi KHÔNG nhóm nào qua được. Còn một
 	// nhóm qua mà request vẫn bị từ chối thì lý do thật là hạn mức của nhóm ấy,
@@ -94,6 +98,12 @@ func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string) (ou
 		if v := policy.CheckPackageModel(m.PkgModels, requested, resolved); !v.Allowed {
 			return v.Code, nil, nil
 		}
+	}
+
+	// RPM CỦA GÓI: ghi lúc bán từ lâu nhưng trước bản này không gate nào đọc.
+	// Nhóm đã hết lượt trong phút thì bỏ qua, như mọi phép chặn khác của gói.
+	if rpm := rpmCủaNhóm(g); rpm > 0 && !policy.PackageRPMRoom(g.ID, rpm) {
+		return outcome.CodeRateLimited, nil, nil
 	}
 
 	// Gắn tay thì không có gói trong danh mục để đọc tập credential.
@@ -133,4 +143,16 @@ func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string) (ou
 		return outcome.CodePackageNoCredential, nil, nil
 	}
 	return "", sống, nil
+}
+
+// rpmCủaNhóm là số lượt mỗi phút của một nhóm gói. Mọi dòng của một grant chép
+// cùng một con số lúc gắn; lấy số nhỏ nhất khác 0 cho chắc trên dữ liệu sửa tay.
+func rpmCủaNhóm(g plans.Group) int {
+	rpm := 0
+	for _, m := range g.Members {
+		if m.PkgRPM > 0 && (rpm == 0 || m.PkgRPM < rpm) {
+			rpm = m.PkgRPM
+		}
+	}
+	return rpm
 }

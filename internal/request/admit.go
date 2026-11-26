@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -282,7 +283,7 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	holdErr := e.DB.Tx(func(tx *sql.Tx) error {
 		out, err := money.PlaceHold(tx, e.Ledger, money.HoldInput{
 			RequestID: f.RequestID, KeyID: f.KeyID, UserID: f.UserID,
-			Model: f.ModelResolved, Price: resolved, Multiplier: f.Multiplier,
+			Model: f.ModelResolved, Requested: f.Model, Price: resolved, Multiplier: f.Multiplier,
 			OverflowToWallet: f.OverflowToWallet,
 			GroupAllowed: func(groupID string) bool {
 				return !cổng.chặn(groupID)
@@ -294,11 +295,16 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	switch {
 	case holdErr == nil:
 		f.HoldPlaced = true
+		policy.NotePackageRPM(giữChỗ.GroupID, cổng.rpm[giữChỗ.GroupID])
 	case errors.Is(holdErr, money.ErrQuotaExhausted):
 		// Mã của lớp GÓI thắng mã hạn mức, và chỉ khi mọi nhóm đều bị lớp gói
 		// chặn. Gói còn nguyên hạn mức mà không credential nào dùng được thì
 		// trả "hết hạn mức" là chỉ sai chỗ: người vận hành sẽ đi nạp thêm hạn
 		// mức cho một gói không thiếu hạn mức.
+		if cổng.mã == outcome.CodeRateLimited {
+			return e.refuseOpened(f, Decision{Code: cổng.mã,
+				Message: "Gói của key đã vượt số lượt mỗi phút", HTTPStatus: 429})
+		}
 		if cổng.mã != "" {
 			return e.refuseOpened(f, Decision{Code: cổng.mã,
 				Message: "Gói của key không còn nguồn để phục vụ lượt này", HTTPStatus: 503})

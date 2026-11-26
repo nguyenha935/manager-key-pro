@@ -1171,8 +1171,8 @@ function quotaBuilder(prefix, mode, lines, coHan){
     + '<span class="help" id="'+prefix+'-mode-hint"></span>'
     + (coHan ? ctl('Hạn dùng gói (ngày)', inp(prefix+'-days', '', 'Trống = không thời hạn', 'number', 'min="1"'))
       + '<span class="help">Hết hạn thì gói thôi phục vụ dù còn hạn mức, với cả hai kiểu tổng.</span>' : '')
-    + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $.</span></div></div>';
+    + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th>Model áp dụng</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $. Model áp dụng: trống = mọi model; ghi tên hoặc mẫu (vd <code>claude-opus-*</code>, cách nhau bằng dấu phẩy) thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó 20M cho opus".</span></div></div>';
 }
 function qbInit(prefix, lines){
   const body = document.getElementById(prefix+'-rows');
@@ -1195,6 +1195,7 @@ function qbAddRow(prefix, line){
     + '<td><input type="number" step="any" class="'+prefix+'-amt" placeholder="Trống = không giới hạn" value="'+(line.total_amount == null ? '' : quotaToInput(line.total_amount, dim))+'"></td>'
     + '<td class="'+prefix+'-period-col"><select class="'+prefix+'-period" onchange="qbPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(Number(period)===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="custom"'+(period > 0 && !preset ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(period > 0 && !preset ? '' : ';display:none')+'" value="'+(period > 0 && !preset ? period : '')+'"></td>'
+    + '<td><input class="'+prefix+'-scope" placeholder="Mọi model" value="'+esc((line.scope_models||[]).join(', '))+'"></td>'
     + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'qbRemoveRow(\''+id+'\',\''+prefix+'\')')+'</td>';
   body.appendChild(tr);
   qbModeChanged(prefix);
@@ -1608,12 +1609,14 @@ function qbRead(prefix){
       period = s.value === 'custom' ? parseInt(row.querySelector('.'+prefix+'-period-custom').value || '', 10) : parseInt(s.value, 10);
       if (!(period > 0)){ bad('Nhập chu kỳ (số giờ) cho mọi dòng'); return null; }
     }
-    const dup = dimension+'@'+period;
-    if (seen[dup]){ bad('Trùng dòng', dimension+' cùng chu kỳ khai hai lần'); return null; }
+    const scopeEl = row.querySelector('.'+prefix+'-scope');
+    const scope_models = [...new Set((scopeEl ? scopeEl.value : '').split(",").map(x => x.trim()).filter(Boolean))].sort();
+    const dup = dimension+'@'+period+'@'+scope_models.join(',');
+    if (seen[dup]){ bad('Trùng dòng', dimension+' cùng chu kỳ và cùng phạm vi model khai hai lần'); return null; }
     seen[dup] = true;
     let total = null;
     if (raw !== ''){ total = quotaFromInput(raw, dimension); if (!(total >= 0)){ bad('Hạn mức phải là số không âm'); return null; } }
-    lines.push({dimension, total_amount: total, window_hours: period});
+    lines.push({dimension, total_amount: total, window_hours: period, scope_models});
   }
   const days = parseInt(val(prefix+'-days'), 10);
   return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0};
@@ -2397,7 +2400,7 @@ let pkgTab = 'goi';
 function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
 /* Nhãn đơn vị đọc qua bảng dùng chung, không in raw dimension: bản trước ra
  * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
-const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '');
+const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '');
 async function renderPackages(){
   const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
   _pkgCache = pk.packages || [];
@@ -2513,7 +2516,7 @@ async function showPackageForm(id){
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Lưu' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')', 'id="pk-luu"') });
-  qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours})));
+  qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours, scope_models: w.scope_models})));
   pcInit('pc', p.credentials, p.cred_used);
   pkVeNhan();
   if (p.id){
@@ -2563,7 +2566,7 @@ async function savePackage(id){
   const creds = pcRead('pc');
   if (creds === null) return;
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
-    allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0})),
+    allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0, scope_models: l.scope_models})),
     credentials: creds,
     /* Trống -> null (vô hạn), KHÔNG phải 0 (ngừng bán). parseInt('') là NaN
      * nên phải tự xét chuỗi rỗng trước, chứ `parseInt(x)||null` biến số 0
