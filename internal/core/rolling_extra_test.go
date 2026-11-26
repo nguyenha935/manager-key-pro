@@ -58,14 +58,17 @@ func TestDungDanKhongPhuThuocVaoLuotLamMoi(t *testing.T) {
 		t.Fatal("trả quota_exhausted cho một gói vừa bước sang cửa sổ mới")
 	}
 
-	// Phần đã dùng phải là của LƯỢT NÀY, không phải của cửa sổ đã đóng.
+	// Phần đã dùng phải là của LƯỢT NÀY, không phải của cửa sổ đã đóng. Cổng
+	// nhận không trừ trước, nên phải chạy xong lượt thì mới có phần dùng thật.
+	h.picked("r50", "claude:oauth:A")
+	h.body("r50", 200, thânXong)
 	var used int64
 	if err := h.db.SQL().QueryRow(
 		`SELECT used_amount FROM key_packages WHERE id = ?`, id).Scan(&used); err != nil {
 		t.Fatalf("đọc phần đã dùng: %v", err)
 	}
-	if used >= 1_000_000_000 {
-		t.Fatalf("phần đã dùng = %d, vẫn mang con số của cửa sổ đã đóng", used)
+	if used != giáMộtLượt {
+		t.Fatalf("phần đã dùng = %d, muốn đúng phần của lượt này %d (không mang con số của cửa sổ đã đóng)", used, giáMộtLượt)
 	}
 }
 

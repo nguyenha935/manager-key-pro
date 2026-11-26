@@ -3,8 +3,6 @@ package core
 import (
 	"testing"
 
-	"github.com/nguyenha935/manager-key-pro/internal/plans"
-
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 )
 
@@ -49,33 +47,6 @@ func TestHeSoRiengCuaKeyVaoCaPhanHold(t *testing.T) {
 
 	if got := gap.heldWallet("r68"); got != mocNen*8 {
 		t.Fatalf("key hệ số 8 giữ trước %d micro, muốn %d: hệ số không vào phần hold",
-			got, mocNen*8)
-	}
-}
-
-// TestHeSoNhanVaoHoldDoBangToken là vế token của cùng một luật.
-//
-// Mỗi request chỉ tính một lần, và gói token trừ token đã nhân hệ số của chính
-// lần tính ấy. Phần hold đi theo đúng luật đó: lúc nhận request mới biết hệ số
-// của key, nên hold token nhân tầng ấy. Bản trước giữ nguyên số token, tức một
-// key hệ số 8 giữ trước hụt 8 lần so với số nó sẽ bị trừ.
-func TestHeSoNhanVaoHoldDoBangToken(t *testing.T) {
-	tong := int64(1_000_000_000)
-	nen := newHarness(t)
-	nen.attach(plans.Line{Dimension: plans.DimensionToken, TotalAmount: &tong})
-	nen.admit("r69a", true, `{}`)
-	mocNen := nen.usedAmountOf(plans.DimensionToken)
-	if mocNen <= 0 {
-		t.Fatalf("mốc nền hold token = %d, phép kiểm cần một con số dương", mocNen)
-	}
-
-	gap := newHarness(t)
-	gap.setMult(pricing.ScopeKey, gap.keyID, 8)
-	gap.attach(plans.Line{Dimension: plans.DimensionToken, TotalAmount: &tong})
-	gap.admit("r69b", true, `{}`)
-
-	if got := gap.usedAmountOf(plans.DimensionToken); got != mocNen*8 {
-		t.Fatalf("hold đo bằng token = %d, muốn %d: hệ số key không vào phần hold token",
 			got, mocNen*8)
 	}
 }

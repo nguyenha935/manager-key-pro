@@ -297,6 +297,7 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .meter i.warn{background:var(--warn)}.meter i.bad{background:var(--bad)}
 .qline .val{font:600 12px var(--font-mono);text-align:right}
 .qline .val small{display:block;color:var(--text-tertiary);font-weight:500;font-size:10.5px}
+.qline .val small.qover{color:var(--bad);font-weight:600}
 .tree{border:1px solid var(--line-strong);border-radius:10px;background:var(--input);overflow:hidden}
 .tree.off{opacity:.45;pointer-events:none}
 .tree-head{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg-primary)}

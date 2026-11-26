@@ -9,6 +9,7 @@ package core
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -48,9 +49,27 @@ func (quotaAdapter) Groups(tx *sql.Tx, keyID string, now int64) ([]money.Group, 
 	return out, nil
 }
 
-func (quotaAdapter) Consume(tx *sql.Tx, keyPackageID string, amount int64,
-	meta money.MoveMeta) (int64, error) {
-	return plans.ConsumeTxAs(tx, moveInput(keyPackageID, amount, meta))
+func (quotaAdapter) Charge(tx *sql.Tx, keyPackageID string, amount int64,
+	meta money.MoveMeta) error {
+	return plans.ChargeTxAs(tx, moveInput(keyPackageID, amount, meta))
+}
+
+// GroupLines đọc lại các dòng của đúng nhóm đã nhận lượt. Dòng đã gỡ hoặc đã
+// tắt không có mặt (GroupsFrom bỏ chúng), nên gói admin gỡ giữa lượt không gánh
+// thêm gì nữa.
+func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID string) ([]money.Line, error) {
+	group, err := plans.LoadGroupTx(tx, keyID, groupID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]money.Line, 0, len(group.Members))
+	for _, m := range group.Members {
+		lines = append(lines, money.Line{KeyPackageID: m.ID, Dimension: m.Dimension})
+	}
+	return lines, nil
 }
 
 func (quotaAdapter) Refund(tx *sql.Tx, keyPackageID string, amount int64,

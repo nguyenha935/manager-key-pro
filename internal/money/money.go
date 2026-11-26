@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -58,14 +57,6 @@ const AttemptKeyServed = "served"
 // công thì lượt tới sau thấy dòng đã có và lui.
 const AttemptKeyConsumed = "consumed"
 
-// Ước lượng giữ chỗ cho hai đơn vị không phải tiền. Chưa gọi nhà cung cấp thì
-// chưa biết sẽ tốn bao nhiêu; hai con số này chỉ cần đủ lớn để chặn một key đã
-// cạn gọi liên tục, và chúng được hoàn đúng phần chênh ngay lúc chốt.
-const (
-	holdTokens   int64 = 30_000
-	holdRequests int64 = 1
-)
-
 // ErrQuotaExhausted: mọi nhóm gói của key đều cạn và key không cho tính tiếp
 // vào ví.
 var ErrQuotaExhausted = errors.New("hạn mức của key đã cạn")
@@ -102,7 +93,11 @@ type Quota interface {
 	// Groups trả các nhóm còn dùng được của một key, theo thứ tự dự phòng.
 	Groups(tx *sql.Tx, keyID string, now int64) ([]Group, error)
 	// Consume trừ hạn mức, trả số thật sự trừ được (có thể ít hơn số xin).
-	Consume(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) (int64, error)
+	// Charge cộng mức dùng THẬT vào một dòng, kể cả khi vượt trần. Đây là phép
+	// ghi duy nhất của đường chốt: cổng nhận không giữ trước gì nữa.
+	Charge(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
+	// GroupLines đọc lại các dòng còn hiệu lực của đúng nhóm đã nhận lượt.
+	GroupLines(tx *sql.Tx, keyID, groupID string) ([]Line, error)
 	// Refund hoàn hạn mức, kèm hồi sinh trạng thái gói nếu gói còn chỗ trở lại.
 	Refund(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// MarkStates tính lại trạng thái dẫn xuất của mọi gói trên key.
@@ -167,36 +162,6 @@ func UnitSpend(dimension string, c Charge) int64 {
 	}
 }
 
-// holdUnit là số hold cho một dòng, theo đơn vị của dòng đó.
-//
-// Hệ số hold bằng 0 là "đừng thu trước gì cả", và câu ấy áp cho cả ba đơn vị.
-// Bỏ hold KHÔNG bỏ phép canh hạn mức: nhóm đã được lọc qua EligibleChain trước
-// khi tới đây, nên một gói đã cạn vẫn bị chặn như thường.
-//
-// Hold đi theo đúng luật của lần tính lúc chốt:
-//   - Tiền và token nhân hệ số giá. Lúc nhận request mới biết hệ số của key,
-//     nên phần hold chỉ nhân tầng ấy; lúc chốt tính lại đủ ba tầng.
-//   - Lượt luôn là một: gói lượt không dính tới giá, nên nó không phình theo
-//     hệ số hold. Bản trước nhân nó theo hệ số hold của model, và một model đặt
-//     hệ số hold từ 2,25 trở lên giữ HAI lượt, nên gói còn đúng một lượt bị từ
-//     chối ngay ở cửa vào.
-//
-// Số token nền là con số ở hệ số hold MẶC ĐỊNH, nên nó co giãn theo tỷ lệ giữa
-// hệ số hold hiệu lực và mặc định, không nhân thẳng.
-func holdUnit(dimension string, rate pricing.Rate, multiplier float64) int64 {
-	if rate.HoldMultiplier <= 0 {
-		return 0
-	}
-	switch dimension {
-	case DimensionToken:
-		return nhanHeSo(scaleUnit(holdTokens, rate.HoldMultiplier/pricing.DefaultHoldMultiplier), multiplier)
-	case DimensionRequest:
-		return holdRequests
-	default:
-		return nhanHeSo(pricing.HoldAmount(rate), multiplier)
-	}
-}
-
 // nhanHeSo nhân một số lượng (tiền hoặc token) với hệ số giá.
 //
 // Hệ số không hợp lệ lùi về 1 chứ không về 0: 1 là phần tử trung hoà, nó giữ
@@ -211,16 +176,6 @@ func heSoHopLe(multiplier float64) float64 {
 		return 1
 	}
 	return multiplier
-}
-
-// scaleUnit nhân một số nguyên với hệ số, và không bao giờ trả 0 khi hệ số còn
-// dương: hold nửa đơn vị vẫn là hold, còn 0 nghĩa là tắt.
-func scaleUnit(base int64, scale float64) int64 {
-	n := int64(float64(base)*scale + 0.5)
-	if n < 1 {
-		return 1
-	}
-	return n
 }
 
 // rowsAffected là phép kiểm duy nhất chống ghi hai lần.

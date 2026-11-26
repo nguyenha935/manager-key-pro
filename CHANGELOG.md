@@ -2,7 +2,15 @@
 
 ## Chưa phát hành
 
-- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua**: gắn thêm vào key
+- **Còn hạn mức thì cho chạy**: cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
+  (đã dùng < trần) hay không, không giữ trước theo ước tính nữa. Lượt đã nhận
+  được tính trọn lúc chốt, kể cả khi vượt trần; phần vượt hiện ngay trên dòng
+  ("Vượt …") và lượt kế bị chặn. Không còn tràn phần thiếu sang gói kế hay ghi
+  nợ. Bản trước giữ trước một con số ước lượng lệch xa thật (tới 15$ cho một
+  lượt trung bình 0,31$), nên key còn hạn mức bị từ chối oan. Ví vẫn giữ trước
+  như cũ, vì ví trả trước không xuống âm được. Lượt đang chạy lúc nâng bản mang
+  phần giữ chỗ kiểu cũ được hoàn đúng phần đã giữ rồi mới tính.
+- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua** (#61): gắn thêm vào key
   và tạo key kèm gói giờ chỉ gửi mã gói; máy chủ dựng các dòng hạn mức, danh
   sách model, rpm và hạn dùng từ chính gói trong danh mục, bằng đúng hàm của
   đường mua (`plans.FromPackage`). Bản trước trang quản trị tự chép các dòng

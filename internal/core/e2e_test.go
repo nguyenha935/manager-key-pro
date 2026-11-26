@@ -135,9 +135,13 @@ func TestChuaTraChuNaoThiHoanNguyen(t *testing.T) {
 	h.attachCredit(10_000_000)
 
 	h.admit("r4", true, `{"messages":[]}`)
-	usedAfterHold := h.usedAmount()
-	if usedAfterHold == 0 {
-		t.Fatal("nhận request mà không giữ chỗ nào")
+	// Cổng nhận không trừ trước gì (còn hạn mức thì cho chạy), nhưng vẫn ghi
+	// hàng giữ chỗ để biết gói nào nhận lượt; lượt không phục vụ phải đóng nó.
+	if got := h.usedAmount(); got != 0 {
+		t.Fatalf("cổng nhận đã trừ trước %d", got)
+	}
+	if got := h.holdStatus("r4"); got != "open" {
+		t.Fatalf("phần giữ chỗ ở trạng thái %q lúc nhận, muốn open", got)
 	}
 	h.complete("r4", "canceled", 0, "client đóng kết nối")
 
@@ -258,7 +262,12 @@ func TestCungCredentialThiChiDoiChieuChuKhongThuThem(t *testing.T) {
 
 func TestHetHanMucThiTuChoiNgayTaiCua(t *testing.T) {
 	h := newHarness(t)
-	h.attachCredit(1) // gần như không có chỗ
+	// Dòng đã dùng chạm trần. Dòng còn dù chỉ một micro thì vẫn cho chạy
+	// (còn hạn mức thì cho chạy), nên ca "hết hạn mức" phải là dòng đã chạm trần.
+	h.attachCredit(1)
+	if _, err := h.db.SQL().Exec(`UPDATE key_packages SET used_amount = 1 WHERE key_id = ?`, h.keyID); err != nil {
+		t.Fatalf("đẩy dòng chạm trần: %v", err)
+	}
 
 	raw := h.admit("r9", true, `{"messages":[]}`)
 	if !đãChặn(raw) {

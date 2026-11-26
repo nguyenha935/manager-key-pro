@@ -43,7 +43,11 @@ type HoldInput struct {
 	GroupAllowed func(groupID string) bool
 }
 
-// Hold là kết quả giữ chỗ.
+// Hold là kết quả của cổng nhận: lượt này do nhóm gói nào hay do ví trả.
+//
+// Lines chỉ còn ở phần giữ chỗ KIỂU CŨ, ghi trước bản "còn hạn mức thì cho
+// chạy". Lượt đang bay lúc nâng bản vẫn mang chúng, và đường chốt hoàn lại
+// đúng các con số ấy trước khi cộng mức dùng thật.
 type Hold struct {
 	Source      string
 	GroupID     string
@@ -58,15 +62,12 @@ type HeldLine struct {
 	Amount       int64
 }
 
-// PlaceHold giữ chỗ cho một request và ghi hàng giữ chỗ.
+// PlaceHold quyết ai trả cho một request và ghi hàng giữ chỗ.
 //
-// Thứ tự: thử từng nhóm gói theo thứ tự dự phòng; trong một nhóm phải giữ được
-// MỌI dòng, không thì trả lại những dòng vừa giữ và sang nhóm kế. Hết nhóm thì
-// tính vào ví nếu key cho phép, không thì từ chối.
-//
-// Phép tất-cả-hoặc-không-gì là bắt buộc chứ không phải cho gọn: một nhóm giữ
-// được nửa số dòng nghĩa là request đó đã tiêu hạn mức của những dòng kia mà
-// không bao giờ chạy, và không ai đi hoàn lại.
+// Thứ tự: nhóm gói đầu tiên (theo thứ tự dự phòng) mà mọi dòng còn chỗ thì nhận
+// lượt, không trừ gì trước. Hết nhóm thì giữ chỗ trên ví nếu key cho phép,
+// không thì từ chối. Ví vẫn giữ trước, vì ví trả trước không xuống âm được: bỏ
+// giữ chỗ ở ví là biến lượt đã chạy mà ví không đủ thành một khoản mất.
 func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	at := now()
 	out := Hold{}
@@ -76,20 +77,22 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 		return out, fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
 	}
 
+	// CÒN HẠN MỨC THÌ CHO CHẠY (Cậu chốt 26/11/2026).
+	//
+	// Nhóm đầu tiên còn chỗ ở MỌI dòng nhận lượt, và không dòng nào bị trừ trước.
+	// Groups đã lọc qua EligibleChain, tức chỉ trả nhóm mà mọi dòng còn
+	// used < total; đó chính là câu hỏi "còn hạn mức không", không cần ước tính.
+	// Lúc chốt, nhóm ấy nhận nguyên phần dùng thật kể cả khi vượt trần.
+	//
+	// Bản trước giữ trước một con số ước lượng trên từng dòng rồi đòi trừ đủ cả
+	// nhóm. Ước lượng lệch xa thật (một model giữ tới 15$ trong khi lượt thật
+	// trung bình 0,31$), nên key còn 9,6$ bị từ chối 17 lần.
 	for _, group := range groups {
 		if in.GroupAllowed != nil && !in.GroupAllowed(group.ID) {
 			continue
 		}
-		held, ok, errGroup := holdGroup(tx, l, group, in, at)
-		if errGroup != nil {
-			return out, errGroup
-		}
-		if !ok {
-			continue
-		}
 		out.Source = SourceKeyQuota
 		out.GroupID = group.ID
-		out.Lines = held
 		return out, writeHold(tx, in, out, at)
 	}
 
@@ -111,50 +114,6 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	out.Source = SourceWallet
 	out.WalletMicro = amount
 	return out, writeHold(tx, in, out, at)
-}
-
-// holdGroup thử giữ mọi dòng của một nhóm.
-func holdGroup(tx *sql.Tx, l Ledger, group Group, in HoldInput, at int64) ([]HeldLine, bool, error) {
-	held := make([]HeldLine, 0, len(group.Lines))
-	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "hold", Actor: "request"}
-
-	for _, line := range group.Lines {
-		want := holdUnit(line.Dimension, in.Price.Rate, in.Multiplier)
-		taken, err := l.Quota.Consume(tx, line.KeyPackageID, want, meta)
-		if err != nil {
-			return nil, false, fmt.Errorf("giữ chỗ gói %s: %w", line.KeyPackageID, err)
-		}
-		if taken < want {
-			// Dòng này không đủ chỗ. Trả lại tất cả những gì vừa giữ trong
-			// nhóm, kể cả phần vừa trừ một phần của chính dòng này.
-			if taken > 0 {
-				held = append(held, HeldLine{line.KeyPackageID, line.Dimension, taken})
-			}
-			if err := releaseLines(tx, l, held, in, "release"); err != nil {
-				return nil, false, err
-			}
-			return nil, false, nil
-		}
-		held = append(held, HeldLine{line.KeyPackageID, line.Dimension, taken})
-	}
-	if err := l.Quota.MarkStates(tx, in.KeyID, at); err != nil {
-		return nil, false, fmt.Errorf("tính lại trạng thái gói: %w", err)
-	}
-	return held, true, nil
-}
-
-// releaseLines hoàn lại một loạt dòng đã giữ.
-func releaseLines(tx *sql.Tx, l Ledger, lines []HeldLine, in HoldInput, action string) error {
-	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: action, Actor: "request"}
-	for _, line := range lines {
-		if line.Amount <= 0 {
-			continue
-		}
-		if err := l.Quota.Refund(tx, line.KeyPackageID, line.Amount, meta); err != nil {
-			return fmt.Errorf("hoàn chỗ gói %s: %w", line.KeyPackageID, err)
-		}
-	}
-	return nil
 }
 
 // writeHold ghi hàng giữ chỗ và các dòng của nó.
