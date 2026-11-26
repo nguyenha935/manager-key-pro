@@ -433,6 +433,29 @@ type windowView struct {
 	PeriodLabel string `json:"period_label"`
 	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
 	ScopeModels []string `json:"scope_models"`
+	// ScopeRefs: dòng chỉ tính khi lượt chạy trên các nguồn này, ĐÃ CẮT MÃ
+	// credential (xem nguồnChoNgườiMua).
+	ScopeRefs []string `json:"scope_refs"`
+}
+
+// nguồnChoNgườiMua đổi danh sách mục nguồn thành nhãn cho NGƯỜI MUA: chỉ tên
+// nhà cung cấp, kèm "một tài khoản" khi mục là một credential cụ thể.
+//
+// KHÔNG BAO GIỜ trả mã credential ra quầy: mã của credential OAuth là tên tệp
+// đăng nhập và chứa email của tài khoản bên thứ ba.
+func nguồnChoNgườiMua(refs []string) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		nhàCC, mã := plans.SplitRef(ref)
+		if nhàCC == "" {
+			continue
+		}
+		if mã != "" {
+			nhàCC += " (một tài khoản)"
+		}
+		out = append(out, nhàCC)
+	}
+	return out
 }
 
 // credViewsOf gom tập credential của gói theo nhà cung cấp.
@@ -493,6 +516,7 @@ func packageViewOf(p plans.Package, windows []plans.Window, creds []plans.Creden
 			WindowHours: window.WindowHours,
 			PeriodLabel: plans.PeriodLabel(window.WindowHours),
 			ScopeModels: window.ScopeModels,
+			ScopeRefs:   nguồnChoNgườiMua(window.ScopeRefs),
 		})
 	}
 	return packageView{

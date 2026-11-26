@@ -99,7 +99,9 @@ type Quota interface {
 	Charge(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// GroupLines đọc lại các dòng còn hiệu lực của đúng nhóm đã nhận lượt.
 	// Chỉ các dòng tính cho model của lượt (phạm vi rỗng hoặc khớp).
-	GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved string) ([]Line, error)
+	// provider và authID là credential lượt đã chạy: dòng có phạm vi nguồn chỉ
+	// được tính khi khớp.
+	GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved, provider, authID string) ([]Line, error)
 	// Refund hoàn hạn mức, kèm hồi sinh trạng thái gói nếu gói còn chỗ trở lại.
 	Refund(tx *sql.Tx, keyPackageID string, amount int64, meta MoveMeta) error
 	// MarkStates tính lại trạng thái dẫn xuất của mọi gói trên key.

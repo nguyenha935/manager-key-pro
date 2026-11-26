@@ -99,6 +99,7 @@
       + (l.status_label ? ' ' + pill(l.status_label, toneClass(l.status_tone)) : '')
       + '</b><small>' + esc(l.period_label)
       + ((l.scope_models || []).length ? ' · chỉ ' + esc(l.scope_models.join(', ')) : '')
+      + ((l.scope_refs || []).length ? ' · nguồn ' + esc(l.scope_refs.join(', ')) : '')
       + (l.blocking ? ' · Đang chặn' : '') + '</small></div>'
       + '<div class="meter"><i class="' + meterClass(pct) + '" style="width:'
       + Math.min(pct, 100) + '%"></i></div>'

@@ -442,3 +442,30 @@ func TestHetLuotMuaThiTuyenThatTuChoiVaQuayNoiRoLyDo(t *testing.T) {
 		t.Fatalf("quầy không bày gói nào có mã %s: %v", pkg.ID, items)
 	}
 }
+
+// Phạm vi nguồn của dòng cũng không được rò mã credential: quầy chỉ nói nhà
+// cung cấp, kèm "một tài khoản" khi dòng áp cho một credential cụ thể.
+func TestQuayBanKhongRoMaCredentialTrongPhamViNguon(t *testing.T) {
+	const mãOAuth = "codex-1566d7b8-a@gmail.com-free.json"
+
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	pkg := h.makePackage("goi nguon", 0)
+	tổng, riêng := int64(1000), int64(100)
+	if err := plans.ReplaceWindows(h.db, pkg.ID, []plans.Window{
+		{Dimension: plans.DimensionToken, TotalAmount: &tổng},
+		{Dimension: plans.DimensionToken, TotalAmount: &riêng, ScopeRefs: []string{"codex:" + mãOAuth}},
+	}); err != nil {
+		t.Fatalf("khai dòng gói: %v", err)
+	}
+	_, thô := h.callRaw(c, "GET", "/me/packages", nil, nil)
+	for _, rò := range []string{mãOAuth, "a@gmail.com", "1566d7b8"} {
+		if strings.Contains(thô, rò) {
+			t.Errorf("quầy bán trả chuỗi %q, tức rò mã credential: %s", rò, thô)
+		}
+	}
+	if !strings.Contains(thô, `codex (một tài khoản)`) {
+		t.Errorf("quầy bán không nói dòng áp cho một tài khoản codex: %s", thô)
+	}
+}

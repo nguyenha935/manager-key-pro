@@ -1109,3 +1109,54 @@ func upgradeV18ToV19(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV19ToV20 thêm PHẠM VI NGUỒN: cột scope_refs trên dòng gói và dòng đã
+// gắn, pkg_refs (nguồn được dùng của grant) trên key_packages, allowed_refs
+// trên packages. Bảng source_caps (trần trên nguồn) và hai chỉ mục sổ chốt do
+// lược đồ tạo ngay sau bước này.
+//
+// Chỉ mục duy nhất của dòng gói dựng lại có thêm scope_refs. Dữ liệu cũ mang
+// phạm vi rỗng (mọi nguồn), đúng nghĩa của chúng trước bậc này.
+func upgradeV19ToV20(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 5)
+	for _, c := range []struct{ bảng, cột, câu string }{
+		{"package_windows", "scope_refs", `ALTER TABLE package_windows ADD COLUMN scope_refs TEXT NOT NULL DEFAULT ''`},
+		{"key_packages", "scope_refs", `ALTER TABLE key_packages ADD COLUMN scope_refs TEXT NOT NULL DEFAULT ''`},
+		{"key_packages", "pkg_refs", `ALTER TABLE key_packages ADD COLUMN pkg_refs TEXT NOT NULL DEFAULT ''`},
+		{"packages", "allowed_refs", `ALTER TABLE packages ADD COLUMN allowed_refs TEXT NOT NULL DEFAULT ''`},
+	} {
+		cóBảng, errTable := tableExists(ctx, db, c.bảng)
+		if errTable != nil {
+			return fmt.Errorf("nâng cấp v19 lên v20: %w", errTable)
+		}
+		if !cóBảng {
+			continue
+		}
+		có, errCheck := columnExists(ctx, db, c.bảng, c.cột)
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v19 lên v20: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, c.câu)
+		}
+	}
+	steps = append(steps, `DROP INDEX IF EXISTS idx_pkgwin_unique`)
+
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v19 lên v20: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v19 lên v20 (%s): %w", step, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 20 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v19 lên v20 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v19 lên v20: %w", err)
+	}
+	return nil
+}

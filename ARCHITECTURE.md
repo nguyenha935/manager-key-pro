@@ -122,6 +122,29 @@ opus". Nhóm không có dòng nào áp cho model của lượt thì không phụ
 **RPM của gói** (`pkg_rpm`) đếm theo nhóm gói, không theo key: hết lượt trong
 phút trượt thì nhóm bị bỏ qua như mọi phép chặn khác của gói.
 
+**Nguồn**: mục `"<ncc>"` (cả nhà cung cấp) hoặc `"<ncc>:<mã credential>"`, cùng
+khuôn danh sách nhà cung cấp của key. Ba lớp tách nhau, như LiteLLM và APIM:
+
+1. *Quyền lợi của khách* nằm trên gói của key. **Nguồn được dùng** (`pkg_refs`,
+   chép từ `packages.allowed_refs`) là phép CẤM: lượt của grant chỉ chạy trên các
+   nguồn ấy. **Phạm vi nguồn của dòng** (`scope_refs`) là phép ĐẾM: dòng chỉ tính
+   khi lượt chạy trên nguồn của nó, và không cấm nguồn khác. Cổng gói dựng tập
+   credential lượt được chạy (bỏ nguồn của dòng nguồn đã đầy; nhóm không có dòng
+   chung thì chỉ giữ nguồn của dòng nguồn còn chỗ) và đưa nó sang cổng chọn
+   credential qua vé phạm vi. Lúc chốt, dòng nguồn chỉ được cộng khi khớp
+   credential thật đã chạy.
+2. *Sức chứa của nguồn* nằm trên chính nguồn: **trần trên nguồn** (`source_caps`)
+   tính chung mọi lượt qua MKP, không phân biệt key hay gói, cộng lại từ sổ chốt
+   trong cửa sổ trượt (không lưu bộ đếm). Chạm trần thì nguồn bị loại ở cổng chọn
+   credential, cho mọi lượt kể cả lượt trả bằng ví.
+3. *Định tuyến* để CPA tự chọn trong tập đã cắt.
+
+Gán credential cho key (`key_account_bindings`) và gán credential cho gói
+(`package_credentials`, kèm trần riêng của gói) là hai tính năng có trước, giữ
+nguyên và chạy cùng mô hình nguồn: cổng gói lấy credential đã gán còn sống và
+còn chỗ trước, rồi mới áp nguồn được dùng, dòng nguồn và trần trên nguồn trong
+phần còn lại.
+
 `total_amount` NULL là không giới hạn; 0 là chặn hẳn. Hai chuyện khác nhau.
 
 Mọi thay đổi `used_amount` đi qua một hàm và để lại một dòng `quota_ledger`.

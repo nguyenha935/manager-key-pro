@@ -75,6 +75,10 @@ const (
 	// sách ứng viên thật, vì máy chủ đã lọc theo cooldown và theo model trước
 	// khi gửi sang.
 	CodePackageScopeEmpty Code = "package_scope_empty"
+	// CodeSourceCapReached: mọi credential còn lại cho lượt này đều đã chạm
+	// trần trên nguồn (sức chứa của chính credential hoặc của cả nhà cung cấp,
+	// tính chung cho mọi key).
+	CodeSourceCapReached Code = "source_cap_reached"
 )
 
 // Nhóm mã do Decide sinh ra khi chốt một request.

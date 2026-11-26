@@ -189,6 +189,7 @@ const VOCAB = [
   'Lần thưởng cuối',       // quy tắc 2: cùng khuôn 'Lần gọi cuối'
   'Kết luận',              // quy tắc 3: kết luận so chéo của một nguồn số
   'Model áp dụng',         // quy tắc 3: ô chứa các model mà dòng hạn mức tính cho
+  'Nguồn áp dụng',         // quy tắc 3: ô chứa nhà cung cấp hoặc credential mà dòng hạn mức hay trần trên nguồn tính cho
 ];
 
 // Bốn tên thêm cho bảng người dùng và bảng phiên đăng nhập, kèm căn cứ:

@@ -181,6 +181,8 @@ type attachInput struct {
 	GroupPriority int         `json:"group_priority"`
 	ValidUntil    int64       `json:"valid_until"`
 	Lines         []lineInput `json:"lines"`
+	// PkgRefs là nguồn được dùng của gói admin tự đặt. Rỗng là mọi nguồn.
+	PkgRefs []string `json:"pkg_refs"`
 }
 
 func (in keyInput) toCreate() keys.CreateInput {

@@ -1170,13 +1170,51 @@ function quotaBuilder(prefix, mode, lines, coHan){
     + ctl('Kiểu tổng của gói', sel(prefix+'-mode', [['rolling','Đặt lại theo chu kỳ'],['lifetime','Hạn mức một lần']], mode, 'onchange="qbModeChanged(\''+prefix+'\')"'))
     + '<span class="help" id="'+prefix+'-mode-hint"></span>'
     + (coHan ? ctl('Hạn dùng gói (ngày)', inp(prefix+'-days', '', 'Trống = không thời hạn', 'number', 'min="1"'))
-      + '<span class="help">Hết hạn thì gói thôi phục vụ dù còn hạn mức, với cả hai kiểu tổng.</span>' : '')
-    + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th>Model áp dụng</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $. Model áp dụng: trống = mọi model; ghi tên hoặc mẫu (vd <code>claude-opus-*</code>, cách nhau bằng dấu phẩy) thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó 20M cho opus".</span></div></div>';
+      + '<span class="help">Hết hạn thì gói thôi phục vụ dù còn hạn mức, với cả hai kiểu tổng.</span>'
+      + ctl('Nguồn được dùng', '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="'+prefix+'-refs-nhan"></div>'+btn('Chọn', 'sm', '', 'qbChonNguon(\''+prefix+'\')')+'</div>')
+      + '<span class="help">Trống = mọi nguồn. Chọn thì lượt của gói chỉ chạy trên các nguồn này (cả nhà cung cấp hoặc từng credential).</span>' : '')
+    + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th>Model áp dụng</th><th>Nguồn áp dụng</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $. Model áp dụng: trống = mọi model; ghi tên hoặc mẫu (vd <code>claude-opus-*</code>, cách nhau bằng dấu phẩy) thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó 20M cho opus". Nguồn áp dụng: dòng chỉ tính khi lượt chạy trên nguồn đó (cả nhà cung cấp hoặc một credential); nó không cấm chạy nguồn khác — muốn cấm thì dùng Nguồn được dùng.</span></div></div>';
+}
+/* Nguồn được dùng của gói TỰ ĐẶT trên key (ô chỉ có ở khối gắn gói, coHan). */
+let _qbRefs = {};
+function qbRefsVe(prefix){
+  const el = document.getElementById(prefix+'-refs-nhan');
+  if (el) el.innerHTML = nhãnDanhSách(_qbRefs[prefix]||[], 'Mọi nguồn');
+}
+function qbChonNguon(prefix){
+  moChonNguonModal(_qbRefs[prefix]||[], ra => { _qbRefs[prefix] = ra; qbRefsVe(prefix); });
+}
+/* Một ô chọn nguồn cho một dòng: mọi nguồn, cả một nhà cung cấp, hoặc đúng một
+ * credential — cùng khuôn mục với danh sách nhà cung cấp của key. Mục đã lưu mà
+ * danh mục không còn thấy vẫn hiện, để lưu lại không xoá mất nó. */
+function qbRefOptions(selected){
+  let html = pcRefOptions(selected).replace('<option value="">— chọn —</option>', '<option value="">Mọi nguồn</option>');
+  if (selected && html.indexOf('value="'+esc(selected)+'"') < 0) html += '<option value="'+esc(selected)+'" selected>'+esc(selected)+' (không còn trong danh mục)</option>';
+  return html;
+}
+function moChonNguonModal(giáTrị, onLưu){
+  _dsCtx = {onLưu: onLưu};
+  showDialog({
+    head: 'Chọn nguồn được dùng',
+    sub: 'Tick cả nhà cung cấp hoặc từng credential. Trống = mọi nguồn.',
+    width: 760,
+    body: providerTree('ds-refs', giáTrị || []),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Xong', 'primary', '', 'dsLuuNguon()'),
+  });
+}
+function dsLuuNguon(){
+  const ra = treeValues('ds-refs');
+  const fn = _dsCtx && _dsCtx.onLưu;
+  _dsCtx = null;
+  closeDialog();
+  if (fn) fn(ra);
 }
 function qbInit(prefix, lines){
   const body = document.getElementById(prefix+'-rows');
   if (!body) return;
+  _qbRefs[prefix] = [];
+  qbRefsVe(prefix);
   body.innerHTML = '';
   ((lines && lines.length) ? lines : [{}]).forEach(l => qbAddRow(prefix, l));
   qbModeChanged(prefix);
@@ -1196,6 +1234,7 @@ function qbAddRow(prefix, line){
     + '<td class="'+prefix+'-period-col"><select class="'+prefix+'-period" onchange="qbPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(Number(period)===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="custom"'+(period > 0 && !preset ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(period > 0 && !preset ? '' : ';display:none')+'" value="'+(period > 0 && !preset ? period : '')+'"></td>'
     + '<td><input class="'+prefix+'-scope" placeholder="Mọi model" value="'+esc((line.scope_models||[]).join(', '))+'"></td>'
+    + '<td><select class="'+prefix+'-src">'+qbRefOptions((line.scope_refs||[])[0]||'')+'</select></td>'
     + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'qbRemoveRow(\''+id+'\',\''+prefix+'\')')+'</td>';
   body.appendChild(tr);
   qbModeChanged(prefix);
@@ -1611,18 +1650,26 @@ function qbRead(prefix){
     }
     const scopeEl = row.querySelector('.'+prefix+'-scope');
     const scope_models = [...new Set((scopeEl ? scopeEl.value : '').split(",").map(x => x.trim()).filter(Boolean))].sort();
-    const dup = dimension+'@'+period+'@'+scope_models.join(',');
-    if (seen[dup]){ bad('Trùng dòng', dimension+' cùng chu kỳ và cùng phạm vi model khai hai lần'); return null; }
+    const srcEl = row.querySelector('.'+prefix+'-src');
+    const scope_refs = srcEl && srcEl.value ? [srcEl.value] : [];
+    const dup = dimension+'@'+period+'@'+scope_models.join(',')+'@'+scope_refs.join(',');
+    if (seen[dup]){ bad('Trùng dòng', dimension+' cùng chu kỳ, cùng phạm vi model và nguồn khai hai lần'); return null; }
     seen[dup] = true;
     let total = null;
     if (raw !== ''){ total = quotaFromInput(raw, dimension); if (!(total >= 0)){ bad('Hạn mức phải là số không âm'); return null; } }
-    lines.push({dimension, total_amount: total, window_hours: period, scope_models});
+    lines.push({dimension, total_amount: total, window_hours: period, scope_models, scope_refs});
   }
   const days = parseInt(val(prefix+'-days'), 10);
-  return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0};
+  return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0, pkg_refs: (_qbRefs[prefix]||[]).slice()};
 }
 const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows||[]).length ? ' · '+fmtInt(p.windows.length)+' dòng' : '');
-function showCreateKey(){
+/* Ô nguồn của khối hạn mức cần danh mục credential; trang danh sách key không
+ * nạp nó, nên nạp trước khi mở hộp thoại. Nạp hỏng thì ô chỉ còn "Mọi nguồn". */
+async function showCreateKey(){
+  if (!_cpaAuths.length){ try { _cpaAuths = (await apiGet('/cpa/auths')).auths || []; } catch(e){} }
+  showCreateKeyForm();
+}
+function showCreateKeyForm(){
   const sys = systemUserID();
   showDialog({ head:'Tạo key mới', width: 760,
     body: '<div class="field-grid">'
@@ -1650,7 +1697,7 @@ async function doCreateKey(){
     attach = {package_id: p.id};
   } else {
     const q = qbRead('ck'); if (!q) return;
-    attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until};
+    attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs};
   }
   const exp = val('ck-expires');
   try {
@@ -1856,7 +1903,7 @@ async function attachPlan(keyID){
    * danh mục, bằng đúng hàm của đường mua. Bản trước tự chép các dòng ở đây
    * và gói gắn vào mất danh sách model và rpm. */
   if (pkgID){ body = {package_id: pkgID}; }
-  else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until}; }
+  else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs}; }
   try { await apiPost('/keys/packages', Object.assign({key_id: keyID}, body)); ok('Đã gắn gói'); navigate('key', keyID); } catch(e){ fail(e); }
 }
 function removePlan(keyID, groupID){
@@ -2400,7 +2447,7 @@ let pkgTab = 'goi';
 function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
 /* Nhãn đơn vị đọc qua bảng dùng chung, không in raw dimension: bản trước ra
  * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
-const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '');
+const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '');
 async function renderPackages(){
   const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
   _pkgCache = pk.packages || [];
@@ -2484,6 +2531,7 @@ async function showPackageForm(id){
   _pkDraft = {
     allowed_models: (p.allowed_models || []).slice(),
     ip_allowlist: (p.ip_allowlist || []).slice(),
+    allowed_refs: (p.allowed_refs || []).slice(),
   };
   _pkGoc = null;
   const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
@@ -2513,10 +2561,11 @@ async function showPackageForm(id){
       + '<div class="f4">'+ctl('Chiến lược chọn', sel('pk-bindstrat', [['','Mặc định của hệ'],['priority','Theo ưu tiên'],['round-robin','Chia lượt']], p.binding_strategy||''))+'</div>'
       + '<div class="f6">'+ctl('Cho tính tiếp vào ví khi gói cạn', '<div style="padding:6px 0">'+toggle('pk-overflow', !!p.overflow_to_wallet)+'</div>')+'</div>'
       + '<div class="f6">'+ctl('IP được phép', '<div id="pk-ips-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-ips-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonIP()')+'</div>')+'</div></div>'
+      + '<div class="field-grid" style="margin-bottom:12px"><div class="f12">'+ctl('Nguồn được dùng', '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-refs-nhan"></div>'+btn('Chọn', 'sm', '', 'pkChonNguon()')+'</div>')+'<span class="help">Trống = mọi nguồn. Chọn thì key mua gói chỉ chạy trên các nguồn này (cả nhà cung cấp hoặc từng credential). Muốn đặt hạn mức riêng cho một nguồn thì dùng cột Nguồn áp dụng của dòng.</span></div></div>'
       + quotaBuilder('pk', rolling ? 'rolling' : 'lifetime', p.windows)
       + credBuilder('pc'),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn(p.id ? 'Lưu' : 'Tạo gói', 'primary', '', 'savePackage(\''+(p.id||'')+'\')', 'id="pk-luu"') });
-  qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours, scope_models: w.scope_models})));
+  qbInit('pk', (p.windows||[]).map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: w.window_hours, scope_models: w.scope_models, scope_refs: w.scope_refs})));
   pcInit('pc', p.credentials, p.cred_used);
   pkVeNhan();
   if (p.id){
@@ -2546,16 +2595,21 @@ function pkCapNhatNut(){
   if (taiCho) taiCho.style.display = doi ? 'none' : '';
   if (nut) nut.textContent = doi ? 'Tạo gói mới, cho gói này ngừng bán' : 'Lưu';
 }
-let _pkDraft = {allowed_models: [], ip_allowlist: []};
+let _pkDraft = {allowed_models: [], ip_allowlist: [], allowed_refs: []};
 function pkVeNhan(){
   const m = document.getElementById('pk-models-nhan');
   if (m) m.innerHTML = nhãnDanhSách(_pkDraft.allowed_models, 'Mọi model host đang phục vụ');
   const i = document.getElementById('pk-ips-nhan');
   if (i) i.innerHTML = nhãnDanhSách(_pkDraft.ip_allowlist, 'Mọi IP');
+  const r = document.getElementById('pk-refs-nhan');
+  if (r) r.innerHTML = nhãnDanhSách(_pkDraft.allowed_refs, 'Mọi nguồn');
   pkCapNhatNut();
 }
 function pkChonModel(){
   moChonModelModal(_pkDraft.allowed_models, ra => { _pkDraft.allowed_models = ra; pkVeNhan(); });
+}
+function pkChonNguon(){
+  moChonNguonModal(_pkDraft.allowed_refs, ra => { _pkDraft.allowed_refs = ra; pkVeNhan(); });
 }
 function pkChonIP(){
   moNhapIPModal(_pkDraft.ip_allowlist, ra => { _pkDraft.ip_allowlist = ra; pkVeNhan(); });
@@ -2568,6 +2622,7 @@ async function savePackage(id){
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
     allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0, scope_models: l.scope_models})),
     credentials: creds,
+    allowed_refs: _pkDraft.allowed_refs.slice(),
     /* Trống -> null (vô hạn), KHÔNG phải 0 (ngừng bán). parseInt('') là NaN
      * nên phải tự xét chuỗi rỗng trước, chứ `parseInt(x)||null` biến số 0
      * thành null và làm mất đúng nghĩa "ngừng bán". */
@@ -2650,6 +2705,7 @@ function originPill(r){
 const usd = v => Number(v) ? '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximumFractionDigits: 4}) : '<span class="muted">-</span>';
 async function renderPricing(){
   const xemDaGo = priceTab === 'cred' && credFilter.status === 'gone';
+  _sourceCaps = priceTab === 'cred' ? ((await apiGet('/source-caps').catch(macDinh({caps: []}))).caps || []) : [];
   const [eff, mults, cpa, fx, alias, free, daGo] = await Promise.all([apiGet('/pricing/effective?q='+encodeURIComponent(priceFilter.q)), apiGet('/pricing/multipliers'), apiGet('/cpa/auths').catch(macDinh({auths:[], providers:[]})), apiGet('/fx'), apiGet('/pricing/alias'), apiGet('/pricing/unpriced').catch(macDinh({unpriced:[]})), xemDaGo ? apiGet('/cpa/auths?status=gone').catch(macDinh({auths:[]})) : null]);
   _mults = mults.multipliers || [];
   _holdDefault = Number(eff.hold_default);
@@ -3076,6 +3132,7 @@ function pricingCredTab(providers){
     + ctl('Nhà cung cấp', sel('cf-provider', [['','Tất cả']].concat((providers||[]).map(p => [p.provider, p.provider+' ('+fmtInt(p.ready)+' sẵn sàng / '+fmtInt(p.accounts)+')'])), credFilter.provider, 'onchange="credApply()"'))
     + ctl('Trạng thái', sel('cf-status', [['','Đang có trên CPA'],['ready','Sẵn sàng'],['cooldown','Cooldown'],['disabled','Đã tắt'],['error','Lỗi'],['gone','Đã gỡ khỏi CPA']], credFilter.status, 'onchange="credApply()"'))
     + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'credApply()')+btn('Quét lại CPA', 'sm', 'refresh', 'syncCPA()')+'</div></div>'
+    + sourceCapsBlock()
     + sectionHead('Credential CPA', fmtInt(list.length)+' / '+fmtInt(credFilter.status === 'gone' ? _cpaGone : _cpaAuths.length), (credFilter.status === 'gone' ? 'Đã gỡ khỏi CPA, chỉ còn tên trong log cũ' : 'Đang có trên CPA, theo lần quét gần nhất: host, config.yaml và thư mục đăng nhập')+(_cpaGone && credFilter.status !== 'gone' ? ' · '+fmtInt(_cpaGone)+' đã gỡ' : ''))
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một. Cột Lượt gọi đếm lượt CPA gọi lên nhà cung cấp bằng credential này, dạng thành công / lỗi.</p>'
     /* KHÔNG có cột hạn mức ở đây. Hạn mức thuộc phần chọn credential của từng
@@ -3087,6 +3144,51 @@ function pricingCredTab(providers){
      * lại: cột nào cũng sai nội dung, và tiêu đề căn phải nằm trên nội dung
      * căn trái. */
     + table(['Credential', 'Nhà cung cấp', 'Endpoint', 'Trạng thái', {c:'r', l:'Lượt gọi'}, {c:'r', l:'Hệ số'}, 'Nguồn phát hiện', {c:'r', l:'', w:'150px'}], rows, 'Không đọc được credential nào từ CPA');
+}
+/* TRẦN TRÊN NGUỒN: sức chứa của chính một credential hoặc cả một nhà cung cấp,
+ * tính chung cho mọi key. Một khối riêng trên bảng credential chứ không thêm
+ * cột vào bảng: bảng ấy đã rộng hơn khung. */
+let _sourceCaps = [];
+const CAP_DIM = {token: 'Token', request: 'Request', credit: 'Credit ($)'};
+function sourceCapsBlock(){
+  const rows = _sourceCaps.map(c => {
+    const pct = c.amount > 0 ? Math.round(c.used * 100 / c.amount) : 0;
+    return tr([
+      td('<span class="mono">'+esc(c.ref)+'</span>'),
+      td(esc(CAP_DIM[c.dimension] || c.dimension)),
+      td(fmtQuota(c.used, c.dimension)+' <span class="muted">('+fmtInt(pct)+'%)</span>', 'r'),
+      td(fmtQuota(c.amount, c.dimension), 'r'),
+      td(fmtInt(c.window_hours)+' giờ trượt', 'r'),
+      td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editSourceCap(\''+esc(c.ref)+'\')')+ibtn('trash', 'delSourceCap(\''+esc(c.ref)+'\')', 'sm', 'Bỏ trần')+'</div>', 'r'),
+    ], c.used >= c.amount ? 'expanded' : '');
+  });
+  return sectionHead('Trần trên nguồn', fmtInt(_sourceCaps.length)+' trần', 'Sức chứa của chính một credential hoặc cả nhà cung cấp, tính chung cho mọi key và mọi gói. Chạm trần thì nguồn bị loại khỏi danh sách chọn cho tới khi cửa sổ trượt nhả bớt.')
+    + '<div style="margin:0 0 10px">'+btn('Thêm trần', 'sm', 'plus', 'editSourceCap(\'\')')+'</div>'
+    + table(['Nguồn áp dụng', 'Đại lượng đo', {c:'r', l:'Đã dùng'}, {c:'r', l:'Trần'}, {c:'r', l:'Chu kỳ'}, {c:'r', l:'', w:'120px'}], rows, 'Chưa đặt trần nào');
+}
+function editSourceCap(ref){
+  const c = _sourceCaps.find(x => x.ref === ref) || {dimension: 'credit', window_hours: 24};
+  showDialog({ head: ref ? 'Sửa trần trên nguồn' : 'Thêm trần trên nguồn', width: 520,
+    body: '<div class="field-grid">'
+      + '<div class="f12">'+ctl('Nguồn', '<select id="sc-ref"'+(ref ? ' disabled' : '')+'>'+pcRefOptions(ref)+'</select>')+'<span class="help">Cả nhà cung cấp hoặc đúng một credential.</span></div>'
+      + '<div class="f4">'+ctl('Đơn vị', sel('sc-dim', [['credit','Credit ($)'],['token','Token'],['request','Request']], c.dimension))+'</div>'
+      + '<div class="f4">'+ctl('Trần', inp('sc-amt', c.amount != null ? quotaToInput(c.amount, c.dimension) : '', '', 'number', 'step="any" min="0"'))+'</div>'
+      + '<div class="f4">'+ctl('Cửa sổ trượt (giờ)', inp('sc-win', c.window_hours, '', 'number', 'min="1"'))+'</div>'
+      + '</div><span class="help">Credit tính theo giá gốc, trước hệ số của key. Token là tổng token thật, Request là số lượt đã phục vụ.</span>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveSourceCap()') });
+}
+async function saveSourceCap(){
+  const ref = val('sc-ref'), dimension = val('sc-dim');
+  if (!ref){ bad('Chọn nguồn'); return; }
+  const amount = quotaFromInput(val('sc-amt'), dimension), window_hours = parseInt(val('sc-win'), 10);
+  if (!(amount > 0)){ bad('Trần phải lớn hơn 0'); return; }
+  if (!(window_hours > 0)){ bad('Cửa sổ phải từ 1 giờ'); return; }
+  try { await apiPost('/source-caps', {ref, dimension, amount, window_hours}); closeDialog(); ok('Đã lưu trần'); navigate('pricing'); } catch(e){ fail(e); }
+}
+function delSourceCap(ref){
+  confirmDialog('Bỏ trần', 'Bỏ trần trên nguồn <b>'+esc(ref)+'</b>. Nguồn này dùng không giới hạn trở lại.', 'Bỏ trần', async () => {
+    try { await apiPost('/source-caps/delete', {ref}); ok('Đã bỏ trần'); navigate('pricing'); } catch(e){ fail(e); }
+  }, true);
 }
 function credApply(){ credFilter = {q: (val('cf-q')||'').trim(), provider: val('cf-provider'), status: val('cf-status')}; navigate('pricing'); }
 async function syncCPA(){

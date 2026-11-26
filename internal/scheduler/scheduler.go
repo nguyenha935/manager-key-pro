@@ -180,6 +180,28 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		narrowed = narrowed || cắtThêm
 	}
 
+	// TRẦN TRÊN NGUỒN: sức chứa của chính credential hoặc cả nhà cung cấp, tính
+	// chung cho MỌI key. Áp cho mọi lượt, kể cả lượt trả bằng ví, nên nó nằm ở
+	// đây chứ không ở cổng gói. Lỗi đọc thì không cắt: cắt sai là chặn một lượt
+	// khách đã trả tiền, còn không cắt chỉ là chưa thi hành một trần.
+	if chạm, errCap := plans.CappedSources(db, store.Now()); errCap != nil {
+		log.Printf("[mkp] đọc trần trên nguồn: %v", errCap)
+	} else if len(chạm) > 0 {
+		còn := make([]Candidate, 0, len(candidates))
+		for _, cand := range candidates {
+			if !plans.RefMatches(chạm, cand.Provider, cand.ID) {
+				còn = append(còn, cand)
+			}
+		}
+		if len(còn) == 0 {
+			return PickResponse{}, refuse(outcome.CodeSourceCapReached, 503,
+				"mọi credential dùng được cho lượt này đều đã chạm trần trên nguồn"), nil
+		}
+		if len(còn) != len(candidates) {
+			candidates, narrowed = còn, true
+		}
+	}
+
 	bỏCạn := bỏQuaĐãCạnBật(db)
 
 	bindings, errList := ListBindings(db, key.ID)
@@ -699,24 +721,7 @@ func candidateListed(key keyRow, cand Candidate) bool {
 // gói sẽ cho qua thứ key chặn hoặc ngược lại, và cái sai là cái không ai chạy
 // trên đường thật.
 func refListed(refs []string, cand Candidate) bool {
-	provider := strings.TrimSpace(cand.Provider)
-	if provider == "" {
-		return false
-	}
-	id := strings.TrimSpace(cand.ID)
-	for _, ref := range refs {
-		prov, credID := splitProviderEntry(ref)
-		if !strings.EqualFold(prov, provider) {
-			continue
-		}
-		if credID == "" {
-			return true // cả nhà cung cấp
-		}
-		if id != "" && strings.EqualFold(credID, id) {
-			return true // đúng credential này
-		}
-	}
-	return false
+	return plans.RefMatches(refs, cand.Provider, cand.ID)
 }
 
 // cắtTheoPhạmVi giữ đúng những ứng viên thuộc phạm vi credential của gói, theo
