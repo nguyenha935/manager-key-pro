@@ -688,7 +688,7 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("nối đơn hàng với key: %w", errLink)
 			}
 		}
-		out, errAttach := plans.AttachTx(tx, attachFor(pkg, windows, target, who.User.ID))
+		out, errAttach := plans.AttachTx(tx, plans.FromPackage(pkg, windows, target.ID, who.User.ID, "portal", plans.DefaultPriority, store.Now()))
 		if errAttach != nil {
 			return fmt.Errorf("gắn gói vào key: %w", errAttach)
 		}
@@ -729,49 +729,6 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		body["plaintext"] = plaintext
 	}
 	writeJSON(w, http.StatusOK, body)
-}
-
-// attachFor dịch một gói rao bán thành lời gắn vào key.
-//
-// Kiểu tổng suy ra từ chính các dòng: chỉ khi MỌI dòng có chu kỳ thì gói mới
-// là gói làm mới theo chu kỳ. Một dòng không chu kỳ nằm trong gói rolling sẽ
-// không bao giờ làm mới được, và chủ key chỉ thấy "hết hạn mức" rồi ngồi chờ
-// một lần làm mới không bao giờ tới.
-func attachFor(pkg plans.Package, windows []plans.Window, key keys.Key, userID string) plans.AttachInput {
-	mode := plans.ModeRolling
-	lines := make([]plans.Line, 0, len(windows))
-	for _, window := range windows {
-		if window.WindowHours <= 0 {
-			mode = plans.ModeLifetime
-		}
-		lines = append(lines, plans.Line{
-			Dimension:   window.Dimension,
-			TotalAmount: window.TotalAmount,
-			WindowHours: window.WindowHours,
-		})
-	}
-	// Hạn dùng của gói áp cho CẢ HAI kiểu tổng. Bản trước chỉ tính cho gói
-	// trọn đời, nên gói "3 ngày, đặt lại mỗi 24 giờ" bán ra là dùng mãi.
-	validUntil := plans.NoDeadline
-	if pkg.DurationDays > 0 {
-		validUntil = store.Now() + pkg.DurationDays*24*60*60*1000
-	}
-	return plans.AttachInput{
-		KeyID:     key.ID,
-		UserID:    userID,
-		PackageID: pkg.ID,
-		QuotaMode: mode,
-		// Gate của gói đi vào GRANT, không vào hàng keys. Một key mang nhiều
-		// gói, nên gieo vào keys là gói sau ghi đè gói trước — và hôm nay đường
-		// mua thêm không áp gì cả, tức gói mua thêm không mang theo quyền model
-		// của chính nó.
-		PkgModels:     pkg.AllowedModels,
-		PkgRPM:        pkg.RPM,
-		GroupPriority: plans.DefaultPriority,
-		ValidUntil:    validUntil,
-		Lines:         lines,
-		CreatedBy:     "portal",
-	}
 }
 
 // chargeOrder trừ tiền và ghi đơn hàng trong MỘT giao dịch.

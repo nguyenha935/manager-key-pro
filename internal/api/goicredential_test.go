@@ -245,6 +245,13 @@ func TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi(t *testing.T) {
 	if errPkg != nil {
 		t.Fatalf("tạo gói: %v", errPkg)
 	}
+	// Gói phải có dòng hạn mức: gắn gói có sẵn giờ dựng grant từ CHÍNH các dòng
+	// của gói (plans.FromPackage), và gói không dòng nào bị từ chối 400.
+	nghìn := int64(1000)
+	if errW := plans.ReplaceWindows(app.DB, pkg.ID, []plans.Window{
+		{Dimension: "token", TotalAmount: &nghìn}}); errW != nil {
+		t.Fatalf("khai dòng gói: %v", errW)
+	}
 	thânGắn := func(id string) []byte {
 		return []byte(`{"key_id": "k9", "package_id": "` + id + `",
 			"quota_mode": "lifetime",

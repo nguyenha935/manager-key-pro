@@ -2191,10 +2191,14 @@ const taoKeyTuHop = async (cách) => {
 for (const cách of ['dòng hạn mức tự khai', 'gói']) {
   const kq = await taoKeyTuHop(cách);
   if (!kq) continue;
+  /* Gói có sẵn chỉ gửi MÃ GÓI: máy chủ dựng lời gắn từ chính gói trong danh
+   * mục. Bản trước chép các dòng ở đây và gói gắn vào mất model và rpm. */
+  const gắn = kq.thân && kq.thân.attach;
   ok(`tạo key bằng ${cách}: gói đi cùng lời gọi tạo key`,
-     !!(kq.thân && kq.thân.attach && (kq.thân.attach.lines || []).length &&
-        (cách !== 'gói' || kq.thân.attach.package_id === kq.gói)),
-     JSON.stringify(kq.thân && kq.thân.attach));
+     !!gắn && (cách === 'gói'
+       ? (gắn.package_id === kq.gói && !gắn.lines)
+       : (gắn.lines || []).length > 0),
+     JSON.stringify(gắn));
   ok(`tạo key bằng ${cách}: tạo xong và hiện chuỗi key`,
      kq.đầu.includes('Key đã tạo') && kq.lỗi.length === 0,
      JSON.stringify({đầu: kq.đầu, lỗi: kq.lỗi}));
@@ -2642,6 +2646,35 @@ if (keyHạn) {
   }, id);
   await page.evaluate(id => { keyTab = 'hanmuc'; navigate('key', id); }, keyHạn);
   await page.waitForTimeout(2600);
+  /* GẮN GÓI CÓ SẴN: thân yêu cầu chỉ có key_id và package_id, và gói hiện ra
+   * trên key. Máy chủ là nơi duy nhất dựng các dòng từ gói. */
+  const góiCóSẵn = await page.evaluate(() => {
+    const p = (_pkgCache || []).find(x => !Number(x.retired_at || 0) && (x.windows || []).length);
+    return p ? p.id : '';
+  });
+  if (!góiCóSẵn) {
+    console.log('BỎ QUA gắn gói có sẵn: bản sao dữ liệu không có gói nào đang bán');
+  } else {
+    let thânGắn = null;
+    const ngheGắn = req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/keys/packages')) thânGắn = req.postDataJSON();
+    };
+    const trướcCóSẵn = await trạngThái(keyHạn);
+    page.on('request', ngheGắn);
+    await page.selectOption('#ap-pkg', góiCóSẵn);
+    await page.click('button:has-text("Gắn gói vào key")');
+    await page.waitForTimeout(2600);
+    page.off('request', ngheGắn);
+    const sauCóSẵn = await trạngThái(keyHạn);
+    ok('gắn gói có sẵn: chỉ gửi mã gói, không gửi dòng tự chép',
+       !!thânGắn && Object.keys(thânGắn).sort().join(',') === 'key_id,package_id' && thânGắn.package_id === góiCóSẵn,
+       JSON.stringify(thânGắn));
+    ok('gắn gói có sẵn: key có thêm đúng một gói',
+       sauCóSẵn.gói.length === trướcCóSẵn.gói.length + 1,
+       JSON.stringify({trước: trướcCóSẵn.gói.length, sau: sauCóSẵn.gói.length}));
+    await page.evaluate(id => { keyTab = 'hanmuc'; navigate('key', id); }, keyHạn);
+    await page.waitForTimeout(2600);
+  }
   const trướcGắn = await trạngThái(keyHạn);
   const cóDòng = !!(await page.$('#ap-rows .ap-amt')) && !!(await page.$('#ap-days'));
   ok('khối tự đặt hạn mức có sẵn một dòng và ô hạn dùng để gõ', cóDòng);

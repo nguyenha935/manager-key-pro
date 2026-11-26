@@ -44,23 +44,57 @@ func keyPlansAttach(a *App, c *Ctx) (any, error) {
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
-	if in.KeyID == "" || len(in.Lines) == 0 {
-		return nil, fmt.Errorf("%w: thiếu key_id hoặc dòng hạn mức", errBadRequest)
+	if in.KeyID == "" {
+		return nil, fmt.Errorf("%w: thiếu key_id", errBadRequest)
 	}
 	key, errKey := keys.ByID(a.DB, in.KeyID)
 	if errKey != nil {
 		return nil, errKey
 	}
-	if errPkg := a.canhGóiGắnĐược(in.PackageID); errPkg != nil {
-		return nil, errPkg
-	}
 	// Chủ gói lấy từ CHÍNH key chứ không nhận từ thân yêu cầu: gắn hạn mức của
 	// người này lên key của người kia là một lỗi không ai đọc ra được về sau.
-	group, errAttach := plans.Attach(a.DB, in.toAttach(key.ID, key.UserID, "management"))
+	attach, errBuild := a.lờiGắn(in.attachInput, key.ID, key.UserID)
+	if errBuild != nil {
+		return nil, errBuild
+	}
+	group, errAttach := plans.Attach(a.DB, attach)
 	if errAttach != nil {
 		return nil, errAttach
 	}
 	return map[string]any{"group": group}, nil
+}
+
+// lờiGắn dựng lời gắn từ thân yêu cầu của hai đường quản trị: gắn thêm vào key
+// có sẵn, và gắn ngay lúc tạo key.
+//
+// CÓ package_id THÌ GÓI TRONG DANH MỤC LÀ NGUỒN DUY NHẤT. Các dòng, kiểu tổng
+// và hạn dùng client gửi kèm bị bỏ qua, và lời gắn dựng bằng plans.FromPackage,
+// đúng hàm đường mua của user dùng. Bản trước nhận các dòng trang quản trị tự
+// chép trong trình duyệt, và API không có chỗ cho model hay rpm, nên gói admin
+// gắn vào mất cả hai. Chỉ thứ tự ưu tiên là admin chọn được.
+//
+// Không có package_id thì là hạn mức admin tự đặt, và phải có ít nhất một dòng.
+func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInput, error) {
+	if in.PackageID == "" {
+		if len(in.Lines) == 0 {
+			return plans.AttachInput{}, fmt.Errorf("%w: thiếu gói hoặc dòng hạn mức", errBadRequest)
+		}
+		return in.toAttach(keyID, userID, "management"), nil
+	}
+	pkg, errPkg := a.canhGóiGắnĐược(in.PackageID)
+	if errPkg != nil {
+		return plans.AttachInput{}, errPkg
+	}
+	windows, errWindows := plans.ListWindows(a.DB, pkg.ID)
+	if errWindows != nil {
+		return plans.AttachInput{}, errWindows
+	}
+	if len(windows) == 0 {
+		return plans.AttachInput{}, fmt.Errorf("%w: gói %q chưa khai dòng hạn mức nào",
+			errBadRequest, pkg.ID)
+	}
+	return plans.FromPackage(pkg, windows, keyID, userID, "management",
+		in.GroupPriority, store.Now()), nil
 }
 
 // canhGóiGắnĐược tra mã gói trước khi ghi một dòng hạn mức trỏ vào nó.
@@ -73,23 +107,20 @@ func keyPlansAttach(a *App, c *Ctx) (any, error) {
 // 400 đọc được thay vì một lỗi khoá ngoại 500. Thứ chỉ nó làm được là ca gói
 // CÓ THẬT đang chờ xoá — gắn thêm vào đó là dựng lại đúng thứ vừa được lệnh
 // dọn đi, và không khoá ngoại nào biết điều đó.
-func (a *App) canhGóiGắnĐược(packageID string) error {
-	if packageID == "" {
-		return nil
-	}
+func (a *App) canhGóiGắnĐược(packageID string) (plans.Package, error) {
 	pkg, errPkg := plans.GetPackage(a.DB, packageID)
 	if errPkg != nil {
-		return fmt.Errorf("%w: không tra được gói %q", errBadRequest, packageID)
+		return plans.Package{}, fmt.Errorf("%w: không tra được gói %q", errBadRequest, packageID)
 	}
 	if pkg.PurgeAt > 0 {
-		return fmt.Errorf("%w: gói %q đang chờ xoá nên không gắn thêm được",
+		return plans.Package{}, fmt.Errorf("%w: gói %q đang chờ xoá nên không gắn thêm được",
 			errBadRequest, packageID)
 	}
-	return nil
+	return pkg, nil
 }
 
-// toAttach đổi thân yêu cầu thành đầu vào của plans.Attach, và điền mặc định
-// ở MỘT chỗ để hai đường gọi không lệch nhau.
+// toAttach đổi thân yêu cầu của hạn mức admin TỰ ĐẶT thành đầu vào của
+// plans.Attach. Gói trong danh mục không đi qua đây, xem lờiGắn.
 func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 	lines := make([]plans.Line, 0, len(in.Lines))
 	for _, l := range in.Lines {
@@ -106,7 +137,7 @@ func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 		priority = plans.DefaultPriority
 	}
 	return plans.AttachInput{
-		KeyID: keyID, UserID: userID, PackageID: in.PackageID,
+		KeyID: keyID, UserID: userID,
 		QuotaMode: mode, GroupPriority: priority, ValidUntil: in.ValidUntil,
 		Lines: lines, CreatedBy: by,
 	}
