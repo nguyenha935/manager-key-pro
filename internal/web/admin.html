@@ -1618,14 +1618,6 @@ function qbRead(prefix){
   const days = parseInt(val(prefix+'-days'), 10);
   return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0};
 }
-/* Từ gói catalog ra thân gắn gói: cùng cách cổng người dùng gắn khi mua. */
-function attachFromPackage(pkg){
-  const windows = pkg.windows || [];
-  const mode = windows.some(w => Number(w.window_hours||0) <= 0) ? 'lifetime' : 'rolling';
-  const body = {package_id: pkg.id, quota_mode: mode, lines: windows.map(w => ({dimension: w.dimension, total_amount: w.total_amount, window_hours: Number(w.window_hours||0)}))};
-  if (Number(pkg.duration_days||0) > 0) body.valid_until = Date.now() + Number(pkg.duration_days)*86400000;
-  return body;
-}
 const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows||[]).length ? ' · '+fmtInt(p.windows.length)+' dòng' : '');
 function showCreateKey(){
   const sys = systemUserID();
@@ -1652,7 +1644,7 @@ async function doCreateKey(){
   if (pkgID){
     const p = _pkgCache.find(x => x.id === pkgID);
     if (!p){ bad('Không tìm thấy gói', 'Tải lại trang rồi chọn lại gói'); return; }
-    attach = attachFromPackage(p);
+    attach = {package_id: p.id};
   } else {
     const q = qbRead('ck'); if (!q) return;
     attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until};
@@ -1857,7 +1849,10 @@ function keyPlansTab(k){
 async function attachPlan(keyID){
   const pkgID = val('ap-pkg');
   let body;
-  if (pkgID){ const p = _pkgCache.find(x => x.id === pkgID); if (!p){ bad('Không tìm thấy gói'); return; } body = attachFromPackage(p); }
+  /* Gắn gói có sẵn chỉ gửi mã gói: máy chủ dựng lời gắn từ chính gói trong
+   * danh mục, bằng đúng hàm của đường mua. Bản trước tự chép các dòng ở đây
+   * và gói gắn vào mất danh sách model và rpm. */
+  if (pkgID){ body = {package_id: pkgID}; }
   else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until}; }
   try { await apiPost('/keys/packages', Object.assign({key_id: keyID}, body)); ok('Đã gắn gói'); navigate('key', keyID); } catch(e){ fail(e); }
 }

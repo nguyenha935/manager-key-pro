@@ -2,6 +2,12 @@
 
 ## Chưa phát hành
 
+- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua**: gắn thêm vào key
+  và tạo key kèm gói giờ chỉ gửi mã gói; máy chủ dựng các dòng hạn mức, danh
+  sách model, rpm và hạn dùng từ chính gói trong danh mục, bằng đúng hàm của
+  đường mua (`plans.FromPackage`). Bản trước trang quản trị tự chép các dòng
+  trong trình duyệt và API không nhận model hay rpm, nên gói admin gắn vào mất
+  cả hai. Gói chưa khai dòng hạn mức nào thì không gắn được (400).
 - **Bảng model kiểu CPA** (#60): form nguồn Decision và nguồn Embedding nhập model
   bằng bảng, mỗi hàng một tên gửi nhà cung cấp và một bí danh tùy chọn (tên khách
   gọi), có nút thêm và bỏ hàng, thay cho ô chữ với cú pháp `tên = bí danh`. Hai

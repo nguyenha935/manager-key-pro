@@ -210,13 +210,14 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 	// gói. Đường quản trị cũng phải theo, nếu không nó là cái cửa hậu duy nhất
 	// sinh ra key trắng — và trạng thái ấy đã xảy ra đủ nhiều để có tên sẵn
 	// trong mã (StateNoPackage).
-	if in.Attach == nil || len(in.Attach.Lines) == 0 {
+	if in.Attach == nil {
 		return nil, fmt.Errorf("%w: tạo key phải kèm gói hoặc dòng hạn mức", errBadRequest)
 	}
-	if errPkg := a.canhGóiGắnĐược(in.Attach.PackageID); errPkg != nil {
-		return nil, errPkg
-	}
 	in.ID = NewKeyID()
+	attach, errBuild := a.lờiGắn(*in.Attach, in.ID, in.UserID)
+	if errBuild != nil {
+		return nil, errBuild
+	}
 
 	// MỘT GIAO DỊCH cho cả hai việc. Bản trước trang quản trị gọi hai tuyến
 	// rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng, nên key trắng
@@ -230,7 +231,8 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 			return errCreate
 		}
 		key, plaintext = k, pt
-		g, errAttach := plans.AttachTx(tx, in.Attach.toAttach(k.ID, k.UserID, "management"))
+		attach.KeyID, attach.UserID = k.ID, k.UserID
+		g, errAttach := plans.AttachTx(tx, attach)
 		if errAttach != nil {
 			return errAttach
 		}
