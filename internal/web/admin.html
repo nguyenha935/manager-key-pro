@@ -1173,8 +1173,40 @@ function quotaBuilder(prefix, mode, lines, coHan){
       + '<span class="help">Hết hạn thì gói thôi phục vụ dù còn hạn mức, với cả hai kiểu tổng.</span>'
       + ctl('Nguồn được dùng', '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="'+prefix+'-refs-nhan"></div>'+btn('Chọn', 'sm', '', 'qbChonNguon(\''+prefix+'\')')+'</div>')
       + '<span class="help">Trống = mọi nguồn. Chọn thì lượt của gói chỉ chạy trên các nguồn này (cả nhà cung cấp hoặc từng credential).</span>' : '')
-    + '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th>Model áp dụng</th><th>Nguồn áp dụng</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $. Model áp dụng: trống = mọi model; ghi tên hoặc mẫu (vd <code>claude-opus-*</code>, cách nhau bằng dấu phẩy) thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó 20M cho opus". Nguồn áp dụng: dòng chỉ tính khi lượt chạy trên nguồn đó (cả nhà cung cấp hoặc một credential); nó không cấm chạy nguồn khác — muốn cấm thì dùng Nguồn được dùng.</span></div></div>';
+    + qbBảng(prefix, 'Dòng nào cạn trước thì dòng đó chặn. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $.')
+    + '</div>';
+}
+/* qbBảng là bảng dòng hạn mức, dùng chung cho bộ dựng gói và khối giới hạn
+ * riêng của key. Model và nguồn CHỌN trong modal từ danh sách CPA đang có,
+ * không gõ tay. */
+function qbBảng(prefix, help){
+  return '<div class="tbl"><table><thead><tr><th>Đại lượng đo</th><th>Hạn mức</th><th class="'+prefix+'-period-col">Chu kỳ</th><th>Model áp dụng</th><th>Nguồn áp dụng</th><th></th></tr></thead><tbody id="'+prefix+'-rows"></tbody></table></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+btn('Thêm dòng', 'sm', 'plus', 'qbAddRow(\''+prefix+'\')')+'<span class="help" style="margin:0">'+help+' Model áp dụng: trống = mọi model; chọn model (hoặc mẫu như <code>claude-opus-*</code>) thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó 20M cho opus". Nguồn áp dụng: dòng chỉ tính khi lượt chạy trên nguồn đó (cả nhà cung cấp hoặc từng credential); nó không cấm chạy nguồn khác — muốn cấm thì dùng Nguồn được dùng.</span></div>';
+}
+/* gioiHanRieng là GIỚI HẠN RIÊNG CHO KEY khi gắn một gói có sẵn: các dòng thêm
+ * vào cùng gói trên key này, chạy theo phép VÀ với dòng của gói. Kiểu tổng theo
+ * gói (ô ẩn prefix-mode), nên không có ô chọn kiểu tổng. Được để trống. */
+function gioiHanRieng(prefix){
+  return '<div class="card card-pad" id="'+prefix+'-box" style="display:flex;flex-direction:column;gap:10px">'
+    + '<div><b style="font-size:13px">Giới hạn riêng cho key này</b><p class="sub" style="font-size:12px;margin:2px 0 0">Thêm vào gói trên key này, không đổi gói trong danh mục. Ví dụ gói 100M token, riêng opus tối đa 20M, hoặc một credential tối đa 5$ mỗi ngày. Không cần thì để trống.</p></div>'
+    + '<input type="hidden" id="'+prefix+'-mode" value="rolling">'
+    + qbBảng(prefix, 'Dòng riêng hết trước thì chặn trước, như mọi dòng của gói. Bỏ trống hạn mức = không giới hạn. Dòng credit nhập bằng $.')
+    + '</div>';
+}
+/* Kiểu tổng của grant sinh từ một gói, suy y như máy chủ (plans.FromPackage):
+ * chỉ khi MỌI dòng có chu kỳ thì là gói đặt lại theo chu kỳ. */
+function kieuTongCuaGoi(p){
+  return (p.windows||[]).every(w => Number(w.window_hours||0) > 0) ? 'rolling' : 'lifetime';
+}
+/* Ô "Gói có sẵn" đổi: chọn gói thì ẩn khối tự đặt và hiện khối giới hạn riêng
+ * theo kiểu tổng của gói. */
+function goiCoSanDoi(selEl, custom, extra, xp){
+  const p = _pkgCache.find(x => x.id === selEl.value);
+  const c = document.getElementById(custom), e = document.getElementById(extra), m = document.getElementById(xp+'-mode');
+  if (c) c.style.display = p ? 'none' : '';
+  if (e) e.style.display = p ? '' : 'none';
+  if (m) m.value = p ? kieuTongCuaGoi(p) : 'rolling';
+  qbModeChanged(xp);
 }
 /* Nguồn được dùng của gói TỰ ĐẶT trên key (ô chỉ có ở khối gắn gói, coHan). */
 let _qbRefs = {};
@@ -1185,19 +1217,39 @@ function qbRefsVe(prefix){
 function qbChonNguon(prefix){
   moChonNguonModal(_qbRefs[prefix]||[], ra => { _qbRefs[prefix] = ra; qbRefsVe(prefix); });
 }
-/* Một ô chọn nguồn cho một dòng: mọi nguồn, cả một nhà cung cấp, hoặc đúng một
- * credential — cùng khuôn mục với danh sách nhà cung cấp của key. Mục đã lưu mà
- * danh mục không còn thấy vẫn hiện, để lưu lại không xoá mất nó. */
-function qbRefOptions(selected){
-  let html = pcRefOptions(selected).replace('<option value="">— chọn —</option>', '<option value="">Mọi nguồn</option>');
-  if (selected && html.indexOf('value="'+esc(selected)+'"') < 0) html += '<option value="'+esc(selected)+'" selected>'+esc(selected)+' (không còn trong danh mục)</option>';
-  return html;
+/* Model và nguồn của MỘT dòng nằm trong ô ẩn (JSON), sửa bằng modal chọn. Mục
+ * đã lưu mà danh mục không còn thấy vẫn giữ và vẫn hiện, để lưu lại không xoá
+ * mất nó. */
+function qbDocDong(tr, prefix, loai){
+  const el = tr && tr.querySelector('.'+prefix+'-'+loai);
+  try { return el ? (JSON.parse(el.value || '[]') || []) : []; } catch(e){ return []; }
 }
-function moChonNguonModal(giáTrị, onLưu){
+function qbVeDong(tr, prefix){
+  const m = tr.querySelector('.'+prefix+'-scope-nhan'), n = tr.querySelector('.'+prefix+'-src-nhan');
+  if (m) m.innerHTML = nhãnDanhSách(qbDocDong(tr, prefix, 'scope'), 'Mọi model');
+  if (n) n.innerHTML = nhãnDanhSách(qbDocDong(tr, prefix, 'src'), 'Mọi nguồn');
+}
+function qbChonModelDong(rowID, prefix){
+  const tr = document.getElementById(rowID);
+  if (!tr) return;
+  moChonModelModal(qbDocDong(tr, prefix, 'scope'), ra => {
+    tr.querySelector('.'+prefix+'-scope').value = JSON.stringify(ra);
+    qbVeDong(tr, prefix);
+  }, 'Chọn model áp dụng cho dòng', 'Trống = mọi model. Gõ mẫu như claude-opus-* rồi Enter để thêm.');
+}
+function qbChonNguonDong(rowID, prefix){
+  const tr = document.getElementById(rowID);
+  if (!tr) return;
+  moChonNguonModal(qbDocDong(tr, prefix, 'src'), ra => {
+    tr.querySelector('.'+prefix+'-src').value = JSON.stringify(ra);
+    qbVeDong(tr, prefix);
+  }, 'Chọn nguồn áp dụng cho dòng', 'Tick cả nhà cung cấp hoặc từng credential. Trống = mọi nguồn.');
+}
+function moChonNguonModal(giáTrị, onLưu, head, sub){
   _dsCtx = {onLưu: onLưu};
   showDialog({
-    head: 'Chọn nguồn được dùng',
-    sub: 'Tick cả nhà cung cấp hoặc từng credential. Trống = mọi nguồn.',
+    head: head || 'Chọn nguồn được dùng',
+    sub: sub || 'Tick cả nhà cung cấp hoặc từng credential. Trống = mọi nguồn.',
     width: 760,
     body: providerTree('ds-refs', giáTrị || []),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Xong', 'primary', '', 'dsLuuNguon()'),
@@ -1210,13 +1262,14 @@ function dsLuuNguon(){
   closeDialog();
   if (fn) fn(ra);
 }
-function qbInit(prefix, lines){
+function qbInit(prefix, lines, rong){
   const body = document.getElementById(prefix+'-rows');
   if (!body) return;
   _qbRefs[prefix] = [];
   qbRefsVe(prefix);
   body.innerHTML = '';
-  ((lines && lines.length) ? lines : [{}]).forEach(l => qbAddRow(prefix, l));
+  body.dataset.rong = rong ? '1' : '';
+  ((lines && lines.length) ? lines : (rong ? [] : [{}])).forEach(l => qbAddRow(prefix, l));
   qbModeChanged(prefix);
 }
 function qbAddRow(prefix, line){
@@ -1233,17 +1286,18 @@ function qbAddRow(prefix, line){
     + '<td><input type="number" step="any" class="'+prefix+'-amt" placeholder="Trống = không giới hạn" value="'+(line.total_amount == null ? '' : quotaToInput(line.total_amount, dim))+'"></td>'
     + '<td class="'+prefix+'-period-col"><select class="'+prefix+'-period" onchange="qbPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(Number(period)===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="custom"'+(period > 0 && !preset ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(period > 0 && !preset ? '' : ';display:none')+'" value="'+(period > 0 && !preset ? period : '')+'"></td>'
-    + '<td><input class="'+prefix+'-scope" placeholder="Mọi model" value="'+esc((line.scope_models||[]).join(', '))+'"></td>'
-    + '<td><select class="'+prefix+'-src">'+qbRefOptions((line.scope_refs||[])[0]||'')+'</select></td>'
+    + '<td><div style="display:flex;gap:8px;align-items:center;justify-content:space-between;min-width:150px"><input type="hidden" class="'+prefix+'-scope" value="'+esc(JSON.stringify(line.scope_models||[]))+'"><div class="'+prefix+'-scope-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'qbChonModelDong(\''+id+'\',\''+prefix+'\')')+'</div></td>'
+    + '<td><div style="display:flex;gap:8px;align-items:center;justify-content:space-between;min-width:150px"><input type="hidden" class="'+prefix+'-src" value="'+esc(JSON.stringify(line.scope_refs||[]))+'"><div class="'+prefix+'-src-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'qbChonNguonDong(\''+id+'\',\''+prefix+'\')')+'</div></td>'
     + '<td class="r">'+btn('Bỏ', 'sm ghost', '', 'qbRemoveRow(\''+id+'\',\''+prefix+'\')')+'</td>';
   body.appendChild(tr);
+  qbVeDong(tr, prefix);
   qbModeChanged(prefix);
   pkCapNhatNut();
 }
 function qbRemoveRow(rowID, prefix){
   const body = document.getElementById(prefix+'-rows');
   if (!body) return;
-  if (body.children.length <= 1){ bad('Gói phải có ít nhất một dòng'); return; }
+  if (body.children.length <= 1 && !body.dataset.rong){ bad('Gói phải có ít nhất một dòng'); return; }
   const row = document.getElementById(rowID);
   if (row) row.remove();
   pkCapNhatNut();
@@ -1280,11 +1334,11 @@ function nhãnDanhSách(mảng, rỗngLà){
  *
  * Mẫu tên có dấu * vẫn thêm được ngay trong ô lọc, y như ở trang key: gói có
  * thể muốn "claude-*" mà không phải liệt kê từng model. */
-function moChonModelModal(giáTrị, onLưu){
+function moChonModelModal(giáTrị, onLưu, head, sub){
   _dsCtx = {onLưu: onLưu};
   showDialog({
-    head: 'Chọn model cho phép',
-    sub: 'Trống = mọi model host đang phục vụ. Gõ mẫu như claude-* rồi Enter để thêm.',
+    head: head || 'Chọn model cho phép',
+    sub: sub || 'Trống = mọi model host đang phục vụ. Gõ mẫu như claude-* rồi Enter để thêm.',
     width: 640,
     body: '<div class="card-head" style="padding:0 0 8px"><div></div><span class="pill ink" id="ds-models-count"></span></div>'
       + modelPicker('ds-models', giáTrị || []),
@@ -1637,7 +1691,7 @@ function pcRead(prefix){
 function qbRead(prefix){
   const mode = val(prefix+'-mode') || 'rolling';
   const body = document.getElementById(prefix+'-rows');
-  if (!body || !body.children.length){ bad('Gói phải có ít nhất một dòng'); return null; }
+  if (!body || (!body.children.length && !body.dataset.rong)){ bad('Gói phải có ít nhất một dòng'); return null; }
   const lines = [], seen = {};
   for (const row of body.children){
     const dimension = row.querySelector('.'+prefix+'-dim').value;
@@ -1648,10 +1702,8 @@ function qbRead(prefix){
       period = s.value === 'custom' ? parseInt(row.querySelector('.'+prefix+'-period-custom').value || '', 10) : parseInt(s.value, 10);
       if (!(period > 0)){ bad('Nhập chu kỳ (số giờ) cho mọi dòng'); return null; }
     }
-    const scopeEl = row.querySelector('.'+prefix+'-scope');
-    const scope_models = [...new Set((scopeEl ? scopeEl.value : '').split(",").map(x => x.trim()).filter(Boolean))].sort();
-    const srcEl = row.querySelector('.'+prefix+'-src');
-    const scope_refs = srcEl && srcEl.value ? [srcEl.value] : [];
+    const scope_models = [...new Set(qbDocDong(row, prefix, 'scope').map(x => String(x).trim()).filter(Boolean))].sort();
+    const scope_refs = [...new Set(qbDocDong(row, prefix, 'src').map(x => String(x).trim()).filter(Boolean))].sort();
     const dup = dimension+'@'+period+'@'+scope_models.join(',')+'@'+scope_refs.join(',');
     if (seen[dup]){ bad('Trùng dòng', dimension+' cùng chu kỳ, cùng phạm vi model và nguồn khai hai lần'); return null; }
     seen[dup] = true;
@@ -1667,6 +1719,7 @@ const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows
  * nạp nó, nên nạp trước khi mở hộp thoại. Nạp hỏng thì ô chỉ còn "Mọi nguồn". */
 async function showCreateKey(){
   if (!_cpaAuths.length){ try { _cpaAuths = (await apiGet('/cpa/auths')).auths || []; } catch(e){} }
+  if (!_cpaModels.length){ try { _cpaModels = (await apiGet('/cpa/models')).models || []; } catch(e){} }
   showCreateKeyForm();
 }
 function showCreateKeyForm(){
@@ -1678,10 +1731,12 @@ function showCreateKeyForm(){
       + '<div class="f4">'+ctl('Hết hạn', inp('ck-expires', '', '', 'date'))+'<span class="help">Trống = không hết hạn.</span></div>'
       + '<div class="f4">'+ctl('Rate limit (request / phút)', inp('ck-rpm', 0, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
       + '<div class="f4">'+ctl('Hết gói thì trừ ví', '<div style="padding:6px 0">'+toggle('ck-overflow', false)+'</div>')+'</div>'
-      + '<div class="f12">'+ctl('Gói có sẵn', sel('ck-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ck-custom\').style.display=this.value?\'none\':\'\'"'))+'<span class="help">Key phải có gói. Không chọn gói thì khai hạn mức bên dưới, và máy chủ tạo key cùng gói trong một lần.</span></div>'
-      + '</div><div id="ck-custom">'+quotaBuilder('ck', 'rolling', null, true)+'</div>',
+      + '<div class="f12">'+ctl('Gói có sẵn', sel('ck-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="goiCoSanDoi(this,\'ck-custom\',\'ck-extra\',\'cx\')"'))+'<span class="help">Key phải có gói. Không chọn gói thì khai hạn mức bên dưới, và máy chủ tạo key cùng gói trong một lần.</span></div>'
+      + '</div><div id="ck-custom">'+quotaBuilder('ck', 'rolling', null, true)+'</div>'
+      + '<div id="ck-extra" style="display:none">'+gioiHanRieng('cx')+'</div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo key', 'primary', 'plus', 'doCreateKey()') });
   qbInit('ck', null);
+  qbInit('cx', [], true);
 }
 /* Gói đi CÙNG lời gọi tạo key: máy chủ tạo key và gắn gói trong một giao dịch,
  * và từ chối POST /keys không kèm gói. Bản trước gửi gói ở lời gọi thứ hai nên
@@ -1694,7 +1749,8 @@ async function doCreateKey(){
   if (pkgID){
     const p = _pkgCache.find(x => x.id === pkgID);
     if (!p){ bad('Không tìm thấy gói', 'Tải lại trang rồi chọn lại gói'); return; }
-    attach = {package_id: p.id};
+    const x = qbRead('cx'); if (!x) return;
+    attach = {package_id: p.id, extra_lines: x.lines};
   } else {
     const q = qbRead('ck'); if (!q) return;
     attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs};
@@ -1877,12 +1933,13 @@ function keyPlansTab(k){
   /* Khối tự đặt hạn mức cần một dòng sẵn. Trước bản này không ai gọi qbInit
    * cho nó, nên bảng hiện ra rỗng và người vận hành phải bấm Thêm dòng trước
    * khi gõ được gì (đo bằng uicheck 2026-10-05). */
-  onRendered(() => qbInit('ap', null));
+  onRendered(() => { qbInit('ap', null); qbInit('ax', [], true); });
   const cards = plans.map((p, i) => Shared.theGoi(p, {
     dangPhucVu: p.group_id === k.serving_plan,
     nutGoi: pill(p.state, toneClass(p.tone), true)
       + ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
       + ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
+      + btn('Thêm giới hạn', 'sm', 'plus', 'planAddLimits(\''+k.id+'\',\''+esc(p.group_id)+'\',\''+esc(p.mode||'')+'\')')
       + btn('Đổi hạn dùng', 'sm', '', 'planDeadline(\''+k.id+'\',\''+esc(p.group_id)+'\','+Number(p.valid_until||0)+')')
       + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')'),
     dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
@@ -1892,19 +1949,37 @@ function keyPlansTab(k){
     + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới. Trong một gói, mọi dòng đều phải còn chỗ.</p>'
     + sectionHead('Gắn thêm gói', '', '')
     + '<div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + ctl('Gói có sẵn', sel('ap-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="document.getElementById(\'ap-custom\').style.display=this.value?\'none\':\'\'"'))
+    + ctl('Gói có sẵn', sel('ap-pkg', [['','Tự đặt hạn mức bên dưới']].concat(_pkgCache.filter(p => !Number(p.retired_at||0)).map(p => [p.id, pkgOptionLabel(p)])), '', 'onchange="goiCoSanDoi(this,\'ap-custom\',\'ap-extra\',\'ax\')"'))
     + '<div id="ap-custom">'+quotaBuilder('ap', 'rolling', null, true)+'</div>'
+    + '<div id="ap-extra" style="display:none">'+gioiHanRieng('ax')+'</div>'
     + '<div>'+btn('Gắn gói vào key', 'primary', 'plus', 'attachPlan(\''+k.id+'\')')+'</div></div>';
 }
 async function attachPlan(keyID){
   const pkgID = val('ap-pkg');
   let body;
-  /* Gắn gói có sẵn chỉ gửi mã gói: máy chủ dựng lời gắn từ chính gói trong
-   * danh mục, bằng đúng hàm của đường mua. Bản trước tự chép các dòng ở đây
-   * và gói gắn vào mất danh sách model và rpm. */
-  if (pkgID){ body = {package_id: pkgID}; }
+  /* Gắn gói có sẵn gửi mã gói: máy chủ dựng các dòng từ chính gói trong danh
+   * mục, bằng đúng hàm của đường mua. Phần tự khai chỉ là GIỚI HẠN RIÊNG cho
+   * key này, thêm vào cùng gói. */
+  if (pkgID){ const x = qbRead('ax'); if (!x) return; body = {package_id: pkgID, extra_lines: x.lines}; }
   else { const q = qbRead('ap'); if (!q) return; body = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs}; }
   try { await apiPost('/keys/packages', Object.assign({key_id: keyID}, body)); ok('Đã gắn gói'); navigate('key', keyID); } catch(e){ fail(e); }
+}
+/* Thêm giới hạn riêng vào một gói ĐÃ gắn trên key. Kiểu tổng theo gói. */
+function planAddLimits(keyID, groupID, mode){
+  showDialog({ head: 'Thêm giới hạn riêng cho gói này', width: 860,
+    sub: 'Các dòng thêm vào gói trên key này, chạy cùng các dòng sẵn có: dòng nào hết trước thì chặn trước. Gói trong danh mục không đổi.',
+    body: gioiHanRieng('gx'),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Thêm', 'primary', '', 'savePlanLimits(\''+keyID+'\',\''+groupID+'\')') });
+  const m = document.getElementById('gx-mode');
+  if (m) m.value = mode === 'lifetime' ? 'lifetime' : 'rolling';
+  qbInit('gx', null);
+}
+async function savePlanLimits(keyID, groupID){
+  const x = qbRead('gx'); if (!x) return;
+  try {
+    await apiPost('/keys/packages/lines', {key_id: keyID, group_id: groupID, lines: x.lines});
+    closeDialog(); ok('Đã thêm giới hạn riêng'); navigate('key', keyID);
+  } catch(e){ fail(e); }
 }
 function removePlan(keyID, groupID){
   confirmDialog('Bỏ gói', 'Hạn mức còn lại của gói này mất. Không hoàn tác được.', 'Bỏ gói', async () => {
@@ -2043,7 +2118,9 @@ function mpAddPattern(id, input){
   const v = input.value.trim();
   if (!v.includes('*')){ bad('Mẫu phải có dấu *', 'Ví dụ claude-* để cho phép mọi model bắt đầu bằng claude-'); return; }
   const t = document.getElementById(id);
-  const dup = Array.from(t.querySelectorAll('input')).find(i => i.value === v);
+  /* Chỉ tìm trong các ô tick: ô lọc cũng là một input, và nó đang chứa đúng
+   * chuỗi vừa gõ, nên tìm trên mọi input luôn "trùng" với chính ô lọc. */
+  const dup = Array.from(t.querySelectorAll('.tree-body input[type=checkbox]')).find(i => i.value === v);
   if (dup){ dup.checked = true; dup.closest('.tree-c').classList.add('on'); }
   else t.querySelector('.tree-body').insertAdjacentHTML('afterbegin', modelRow(v, true));
   input.value = ''; treeFilter(input); mpCount(id);

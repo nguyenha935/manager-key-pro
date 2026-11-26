@@ -183,6 +183,10 @@ type attachInput struct {
 	Lines         []lineInput `json:"lines"`
 	// PkgRefs là nguồn được dùng của gói admin tự đặt. Rỗng là mọi nguồn.
 	PkgRefs []string `json:"pkg_refs"`
+	// ExtraLines là GIỚI HẠN RIÊNG CHO KEY NÀY khi gắn một gói có sẵn: thêm
+	// vào cùng grant, chạy theo phép VÀ với các dòng của gói (vd "gói 100M
+	// token, riêng opus tối đa 20M"). Gói trong danh mục không đổi.
+	ExtraLines []lineInput `json:"extra_lines"`
 }
 
 func (in keyInput) toCreate() keys.CreateInput {

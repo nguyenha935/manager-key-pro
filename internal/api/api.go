@@ -175,6 +175,7 @@ func Routes(app *App) []Route {
 		{"POST", "/keys/packages", bind(app, keyPlansAttach), "key.package.attach"},
 		{"DELETE", "/keys/packages", bind(app, keyPlansRemove), "key.package.remove"},
 		{"POST", "/keys/packages/update", bind(app, keyPlansUpdate), "key.package.update"},
+		{"POST", "/keys/packages/lines", bind(app, keyPlansAddLines), "key.package.lines"},
 		{"POST", "/keys/packages/deadline", bind(app, keyPlansDeadline), "key.package.deadline"},
 		{"POST", "/keys/packages/group-priority", bind(app, keyPlansPriority), "key.package.priority"},
 

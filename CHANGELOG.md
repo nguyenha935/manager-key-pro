@@ -2,6 +2,19 @@
 
 ## Chưa phát hành
 
+- **Giới hạn riêng cho key khi gắn gói có sẵn**: ô "Gắn thêm gói" (và hộp tạo
+  key) chọn gói có sẵn thì hiện khối "Giới hạn riêng cho key này": các dòng hạn
+  mức theo model và theo nguồn thêm vào CHÍNH gói đó trên key, chạy theo phép VÀ
+  với dòng của gói (vd gói 100M token, riêng opus tối đa 20M). Gói trong danh
+  mục không đổi. Gói đã gắn có nút "Thêm giới hạn" trên thẻ gói (API mới
+  `POST /keys/packages/lines`). Dòng riêng trùng dòng của gói, sai kiểu chu kỳ,
+  hay trỏ nguồn không có thì bị từ chối 400.
+- **Model và nguồn của dòng hạn mức chọn từ danh sách**: cột "Model áp dụng"
+  mở bộ chọn model CPA đang phục vụ (thêm được mẫu `claude-*`), cột "Nguồn áp
+  dụng" mở cây nhà cung cấp / credential và chọn được nhiều mục; thôi gõ tay.
+- **Sửa bộ chọn model**: gõ mẫu có `*` rồi Enter từng lỗi JavaScript và không
+  thêm được gì (phép tìm mục trùng quét cả ô lọc, mà ô lọc chứa đúng chuỗi vừa
+  gõ). Lỗi có ở mọi bộ chọn model, kể cả tab Giới hạn của key.
 - **Phạm vi nguồn, nguồn được dùng, trần trên nguồn**: nguồn là cả một nhà cung
   cấp hoặc đúng một credential.
   - Mỗi dòng hạn mức có cột "Nguồn áp dụng": dòng chỉ tính khi lượt chạy trên

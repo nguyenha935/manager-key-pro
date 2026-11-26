@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
@@ -81,6 +82,9 @@ func keyPlansAttach(a *App, c *Ctx) (any, error) {
 // Không có package_id thì là hạn mức admin tự đặt, và phải có ít nhất một dòng.
 func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInput, error) {
 	if in.PackageID == "" {
+		if len(in.ExtraLines) > 0 {
+			return plans.AttachInput{}, fmt.Errorf("%w: giới hạn riêng chỉ đi kèm gói có sẵn; gói tự đặt thì khai thẳng vào các dòng", errBadRequest)
+		}
 		if len(in.Lines) == 0 {
 			return plans.AttachInput{}, fmt.Errorf("%w: thiếu gói hoặc dòng hạn mức", errBadRequest)
 		}
@@ -101,8 +105,67 @@ func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInpu
 		return plans.AttachInput{}, fmt.Errorf("%w: gói %q chưa khai dòng hạn mức nào",
 			errBadRequest, pkg.ID)
 	}
-	return plans.FromPackage(pkg, windows, keyID, userID, "management",
-		in.GroupPriority, store.Now()), nil
+	out := plans.FromPackage(pkg, windows, keyID, userID, "management",
+		in.GroupPriority, store.Now())
+	if len(in.ExtraLines) > 0 {
+		if errSrc := a.canhNguồnCònSống(nguồnCủa(nil, in.ExtraLines)); errSrc != nil {
+			return plans.AttachInput{}, errSrc
+		}
+		for _, l := range dòngTừ(in.ExtraLines) {
+			// Gói hạn mức một lần không có chu kỳ, nên dòng riêng cũng không.
+			if out.QuotaMode != plans.ModeRolling && l.WindowHours != 0 {
+				return plans.AttachInput{}, fmt.Errorf("%w: gói %q là hạn mức một lần nên giới hạn riêng không có chu kỳ",
+					errBadRequest, pkg.ID)
+			}
+			out.Lines = append(out.Lines, l)
+		}
+		if errValid := plans.ValidateAttach(out); errValid != nil {
+			return plans.AttachInput{}, fmt.Errorf("%w: %v", errBadRequest, errValid)
+		}
+	}
+	return out, nil
+}
+
+// dòngTừ đổi các dòng của thân yêu cầu thành dòng hạn mức.
+func dòngTừ(in []lineInput) []plans.Line {
+	lines := make([]plans.Line, 0, len(in))
+	for _, l := range in {
+		lines = append(lines, plans.Line{
+			Dimension: l.Dimension, TotalAmount: l.TotalAmount, WindowHours: l.WindowHours,
+			ScopeModels: l.ScopeModels, ScopeRefs: l.ScopeRefs,
+		})
+	}
+	return lines
+}
+
+// keyPlansAddLines thêm giới hạn riêng vào một gói ĐÃ gắn trên key. Xem
+// plans.AddLines.
+func keyPlansAddLines(a *App, c *Ctx) (any, error) {
+	var in struct {
+		KeyID   string      `json:"key_id"`
+		GroupID string      `json:"group_id"`
+		Lines   []lineInput `json:"lines"`
+	}
+	if errBind := c.Bind(&in); errBind != nil {
+		return nil, errBind
+	}
+	if in.KeyID == "" || in.GroupID == "" {
+		return nil, fmt.Errorf("%w: thiếu key_id hoặc group_id", errBadRequest)
+	}
+	if len(in.Lines) == 0 {
+		return nil, fmt.Errorf("%w: thiếu dòng hạn mức", errBadRequest)
+	}
+	if errSrc := a.canhNguồnCònSống(nguồnCủa(nil, in.Lines)); errSrc != nil {
+		return nil, errSrc
+	}
+	group, err := plans.AddLines(a.DB, in.KeyID, in.GroupID, dòngTừ(in.Lines), "management")
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	return map[string]any{"group": group}, nil
 }
 
 // canhGóiGắnĐược tra mã gói trước khi ghi một dòng hạn mức trỏ vào nó.
@@ -130,13 +193,7 @@ func (a *App) canhGóiGắnĐược(packageID string) (plans.Package, error) {
 // toAttach đổi thân yêu cầu của hạn mức admin TỰ ĐẶT thành đầu vào của
 // plans.Attach. Gói trong danh mục không đi qua đây, xem lờiGắn.
 func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
-	lines := make([]plans.Line, 0, len(in.Lines))
-	for _, l := range in.Lines {
-		lines = append(lines, plans.Line{
-			Dimension: l.Dimension, TotalAmount: l.TotalAmount, WindowHours: l.WindowHours,
-			ScopeModels: l.ScopeModels, ScopeRefs: l.ScopeRefs,
-		})
-	}
+	lines := dòngTừ(in.Lines)
 	mode := in.QuotaMode
 	if mode == "" {
 		mode = plans.ModeLifetime
