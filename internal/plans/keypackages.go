@@ -48,6 +48,10 @@ type KeyPackage struct {
 	PkgModels []string
 	PkgRPM    int
 
+	// ScopeModels là PHẠM VI MODEL của dòng: dòng chỉ tính cho lượt gọi model
+	// trong danh sách. Rỗng là mọi model. Xem AppliesTo.
+	ScopeModels []string
+
 	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
 	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
 	// thể có dòng KHÔNG mang cờ này: dòng đã xám lúc admin bấm xoá thì mất
@@ -115,6 +119,8 @@ type Line struct {
 	Dimension   string
 	TotalAmount *int64 // nil là không giới hạn
 	WindowHours int64  // 0 là không có chu kỳ
+	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
+	ScopeModels []string
 }
 
 // AttachInput mô tả MỘT gói đang được gắn vào một key.
@@ -150,17 +156,17 @@ type AttachInput struct {
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
 	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
 	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
-	created_by, pkg_models, pkg_rpm, purge_on_exhaust`
+	created_by, pkg_models, pkg_rpm, purge_on_exhaust, scope_models`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
-	var models string
+	var models, scope string
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
 		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
 		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM,
-		&p.PurgeOnExhaust); errScan != nil {
+		&p.PurgeOnExhaust, &scope); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
@@ -168,6 +174,7 @@ func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 		p.TotalAmount = &amount
 	}
 	p.PkgModels = decodeModels(models)
+	p.ScopeModels = decodeModels(scope)
 	return p, nil
 }
 
@@ -201,6 +208,7 @@ func validateAttach(in AttachInput) error {
 			WindowHours: line.WindowHours,
 			Dimension:   line.Dimension,
 			TotalAmount: line.TotalAmount,
+			ScopeModels: line.ScopeModels,
 		})
 	}
 	if errValid := ValidateWindows(windows); errValid != nil {
@@ -286,16 +294,20 @@ func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 			if in.PackageID != "" {
 				packageID = in.PackageID
 			}
+			scope, errScope := encodeScope(line.ScopeModels)
+			if errScope != nil {
+				return fmt.Errorf("mã hoá phạm vi model của dòng %s: %w", line.Dimension, errScope)
+			}
 			if _, errExec := tx.Exec(`
 				INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
 					group_priority, quota_mode, dimension, total_amount, used_amount,
 					window_hours, cycle_start, cycle_end, valid_until, status,
-					created_at, updated_at, created_by, pkg_models, pkg_rpm)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+					created_at, updated_at, created_by, pkg_models, pkg_rpm, scope_models)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
 				newID("kpkg"), in.KeyID, in.UserID, packageID, groupID, priority,
 				in.QuotaMode, line.Dimension, total, line.WindowHours,
 				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy,
-				gateModels, in.PkgRPM); errExec != nil {
+				gateModels, in.PkgRPM, scope); errExec != nil {
 				return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
 			}
 		}

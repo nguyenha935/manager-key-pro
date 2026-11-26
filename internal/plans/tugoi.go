@@ -24,6 +24,7 @@ func FromPackage(pkg Package, windows []Window, keyID, userID, by string, priori
 			Dimension:   window.Dimension,
 			TotalAmount: window.TotalAmount,
 			WindowHours: window.WindowHours,
+			ScopeModels: window.ScopeModels,
 		})
 	}
 	validUntil := NoDeadline

@@ -13,6 +13,9 @@ type HoldInput struct {
 	KeyID     string
 	UserID    string
 	Model     string
+	// Requested là tên model khách gọi. Phạm vi model của dòng khớp khi tên
+	// khách gọi HOẶC tên đã giải (Model) khớp, như gate model của gói.
+	Requested string
 	// Price là đơn giá đã giải tại cửa vào. Nó được chụp lại vào hàng giữ chỗ
 	// và không bao giờ tra lại: sửa bảng giá giữa chừng không được làm đổi con
 	// số của một request đang chạy.
@@ -72,7 +75,7 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 	at := now()
 	out := Hold{}
 
-	groups, err := l.Quota.Groups(tx, in.KeyID, at)
+	groups, err := l.Quota.Groups(tx, in.KeyID, at, in.Requested, in.Model)
 	if err != nil {
 		return out, fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
 	}

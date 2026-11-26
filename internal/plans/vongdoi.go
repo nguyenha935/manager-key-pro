@@ -151,7 +151,8 @@ func dấuDòng(windows []Window) []string {
 		if w.TotalAmount != nil {
 			trần = fmt.Sprint(*w.TotalAmount)
 		}
-		out = append(out, fmt.Sprintf("%s|%d|%s", w.Dimension, w.WindowHours, trần))
+		out = append(out, fmt.Sprintf("%s|%d|%s|%s", w.Dimension, w.WindowHours, trần,
+			strings.Join(NormalizeScopeModels(w.ScopeModels), ",")))
 	}
 	slices.Sort(out)
 	return out

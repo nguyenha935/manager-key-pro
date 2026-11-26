@@ -431,6 +431,8 @@ type windowView struct {
 	TotalAmount *int64 `json:"total_amount"`
 	WindowHours int64  `json:"window_hours"`
 	PeriodLabel string `json:"period_label"`
+	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
+	ScopeModels []string `json:"scope_models"`
 }
 
 // credViewsOf gom tập credential của gói theo nhà cung cấp.
@@ -490,6 +492,7 @@ func packageViewOf(p plans.Package, windows []plans.Window, creds []plans.Creden
 			TotalAmount: window.TotalAmount,
 			WindowHours: window.WindowHours,
 			PeriodLabel: plans.PeriodLabel(window.WindowHours),
+			ScopeModels: window.ScopeModels,
 		})
 	}
 	return packageView{

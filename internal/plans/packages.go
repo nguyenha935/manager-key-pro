@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -132,6 +133,8 @@ type Window struct {
 	TotalAmount *int64 `json:"total_amount"`
 	Priority    int    `json:"priority"`
 	CreatedAt   int64  `json:"created_at"`
+	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
+	ScopeModels []string `json:"scope_models"`
 }
 
 // ValidDimension canh đơn vị đo. Lược đồ cố ý không có CHECK cho cột này, vì
@@ -400,15 +403,17 @@ func ListPackages(db *store.DB, onlyVisible bool) ([]Package, error) {
 	return out, nil
 }
 
-const windowColumns = `id, package_id, window_hours, dimension, total_amount, priority, created_at`
+const windowColumns = `id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models`
 
 func scanWindow(row interface{ Scan(...any) error }) (Window, error) {
 	var w Window
 	var total sql.NullInt64
+	var scope string
 	if errScan := row.Scan(&w.ID, &w.PackageID, &w.WindowHours, &w.Dimension,
-		&total, &w.Priority, &w.CreatedAt); errScan != nil {
+		&total, &w.Priority, &w.CreatedAt, &scope); errScan != nil {
 		return Window{}, errScan
 	}
+	w.ScopeModels = decodeModels(scope)
 	if total.Valid {
 		amount := total.Int64
 		w.TotalAmount = &amount
@@ -460,6 +465,7 @@ func ValidateWindows(windows []Window) error {
 	type lineKey struct {
 		hours     int64
 		dimension string
+		scope     string
 	}
 	seen := make(map[lineKey]bool, len(windows))
 	for _, w := range windows {
@@ -473,9 +479,13 @@ func ValidateWindows(windows []Window) error {
 		if w.TotalAmount != nil && *w.TotalAmount < 0 {
 			return fmt.Errorf("hạn mức %s mỗi %d giờ không được âm", w.Dimension, w.WindowHours)
 		}
-		key := lineKey{hours: w.WindowHours, dimension: w.Dimension}
+		// Cùng đơn vị, cùng chu kỳ chỉ là trùng khi cùng cả phạm vi model:
+		// "100M token tổng" và "20M token cho opus" là hai ngân sách khác nhau.
+		key := lineKey{hours: w.WindowHours, dimension: w.Dimension,
+			scope: strings.Join(NormalizeScopeModels(w.ScopeModels), ",")}
 		if seen[key] {
-			return fmt.Errorf("trùng dòng hạn mức: %s mỗi %d giờ khai hai lần", w.Dimension, w.WindowHours)
+			return fmt.Errorf("trùng dòng hạn mức: %s mỗi %d giờ khai hai lần cho cùng phạm vi model",
+				w.Dimension, w.WindowHours)
 		}
 		seen[key] = true
 	}
@@ -514,10 +524,14 @@ func ReplaceWindowsTx(tx *sql.Tx, packageID string, windows []Window) error {
 		if w.TotalAmount != nil {
 			total = *w.TotalAmount
 		}
+		scope, errScope := encodeScope(w.ScopeModels)
+		if errScope != nil {
+			return fmt.Errorf("mã hoá phạm vi model: %w", errScope)
+		}
 		if _, errExec := tx.Exec(`INSERT INTO package_windows
-			(id, package_id, window_hours, dimension, total_amount, priority, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now); errExec != nil {
+			(id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now, scope); errExec != nil {
 			return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
 		}
 	}

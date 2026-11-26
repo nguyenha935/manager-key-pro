@@ -2030,6 +2030,28 @@ await page.waitForTimeout(800);
 // thẳng cột: kiểm một trạng thái mà không phép nào trong bản chạy tạo ra là
 // kiểm một thứ không tồn tại. Bản sao dữ liệu sẽ mang thay đổi này, và nó chết
 // cùng bản sao.
+/* PHẠM VI MODEL PHẢI SỐNG QUA HỘP SỬA GÓI. Bản đầu của PR 3 nạp các dòng vào
+ * hộp sửa mà bỏ mất phạm vi, nên mở một gói có phạm vi rồi bấm Lưu là xoá nó.
+ * Tạo gói qua ĐÚNG tuyến thật trên bản sao rồi đọc lại ô trong hộp thoại. */
+await page.evaluate(() => navigate('packages'));
+await page.waitForTimeout(2500);
+const góiPhạmVi = await page.evaluate(async () => {
+  const r = await apiPost('/packages', {name: 'uicheck phạm vi', price_credit: 0, visible: false,
+    windows: [{dimension: 'token', total_amount: 1000, window_hours: 24},
+              {dimension: 'token', total_amount: 100, window_hours: 24, scope_models: ['claude-opus-*']}]});
+  return (r.package || {}).id || '';
+});
+if (góiPhạmVi) {
+  await page.evaluate(() => navigate('packages'));
+  await page.waitForTimeout(2500);
+  await page.evaluate(id => showPackageForm(id), góiPhạmVi);
+  await page.waitForTimeout(1500);
+  const ôPhạmVi = await page.evaluate(() => [...document.querySelectorAll('.pk-scope')].map(i => i.value).sort());
+  ok('hộp sửa gói giữ phạm vi model của từng dòng',
+     JSON.stringify(ôPhạmVi) === JSON.stringify(['', 'claude-opus-*']), JSON.stringify(ôPhạmVi));
+  await page.evaluate(() => closeAllDialogs());
+}
+
 await page.evaluate(() => navigate('packages'));
 await page.waitForTimeout(2500);
 const góiNgừng = await page.evaluate(async () => {
@@ -2642,7 +2664,8 @@ if (keyHạn) {
     const k = await apiGet('/keys/state?id=' + encodeURIComponent(id));
     return {hạnKey: Number(k.expires_at), gói: (k.plans || []).map(p => ({
       group: p.group_id, hạn: Number(p.valid_until || 0), mode: p.mode,
-      nhãn: (p.lines || []).map(l => l.period_label)}))};
+      nhãn: (p.lines || []).map(l => l.period_label),
+      phạmVi: (p.lines || []).map(l => (l.scope_models || []).join(','))}))};
   }, id);
   await page.evaluate(id => { keyTab = 'hanmuc'; navigate('key', id); }, keyHạn);
   await page.waitForTimeout(2600);
@@ -2684,10 +2707,14 @@ if (keyHạn) {
     await page.fill('#ap-rows .ap-amt', '1000');
     await page.selectOption('#ap-rows .ap-period', '24');
     await page.fill('#ap-days', '3');
+    await page.fill('#ap-rows .ap-scope', 'claude-opus-*, claude-sonnet-*');
     await page.click('button:has-text("Gắn gói vào key")');
     await page.waitForTimeout(2600);
     const sauGắn = await trạngThái(keyHạn);
     const mới = sauGắn.gói.find(g => !trướcGắn.gói.some(x => x.group === g.group));
+    ok('phạm vi model: ô Model áp dụng đi tới dòng hạn mức, đã chuẩn hoá',
+       !!mới && mới.phạmVi.length === 1 && mới.phạmVi[0] === 'claude-opus-*,claude-sonnet-*',
+       JSON.stringify(mới && mới.phạmVi));
     ok('hạn dùng gói: gắn gói tự đặt mỗi ngày kèm 3 ngày thì gói có hạn dùng sau 3 ngày',
        !!mới && mới.mode === 'rolling' && Math.abs(mới.hạn - (Date.now() + 3 * 86400000)) < 10 * 60 * 1000,
        JSON.stringify(mới));

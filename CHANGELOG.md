@@ -2,6 +2,15 @@
 
 ## Chưa phát hành
 
+- **Phạm vi model cho dòng hạn mức**: mỗi dòng (của gói trong danh mục hoặc gói
+  admin tự đặt trên key) có cột "Model áp dụng". Trống là mọi model; ghi tên hoặc
+  mẫu (`claude-opus-*`) thì dòng chỉ tính cho các model đó, nên khai được "100M
+  token tổng, trong đó 20M cho opus". Dòng của model khác đầy không chặn lượt
+  này; nhóm không có dòng nào cho model của lượt thì không phục vụ lượt ấy. Đổi
+  phạm vi là đổi nội dung gói (sinh gói mới). Lược đồ 18 → 19.
+- **RPM của gói được thi hành**: trước đây chỉ ghi lúc bán mà không gate nào
+  đọc. Giờ mỗi gói trên key đếm số lượt mỗi phút riêng; hết lượt thì rơi xuống
+  gói kế, không còn gói nào thì 429 `rate_limited`.
 - **Còn hạn mức thì cho chạy**: cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
   (đã dùng < trần) hay không, không giữ trước theo ước tính nữa. Lượt đã nhận
   được tính trọn lúc chốt, kể cả khi vượt trần; phần vượt hiện ngay trên dòng
