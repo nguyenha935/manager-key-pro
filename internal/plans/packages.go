@@ -90,6 +90,9 @@ type Package struct {
 	AllowedModels []string `json:"allowed_models"`
 	RPM           int      `json:"rpm"`
 	Visible       bool     `json:"visible"`
+	// AllowedRefs là NGUỒN ĐƯỢC DÙNG của gói: mục "<ncc>" (cả nguồn) hoặc
+	// "<ncc>:<mã>" (một credential). Rỗng là mọi nguồn. Chép vào grant lúc gắn.
+	AllowedRefs []string `json:"allowed_refs"`
 
 	// PRESET của key. Gieo vào hàng keys lúc bán key MỚI; lượt mua thêm không
 	// đụng hàng keys, vì gói thứ hai gieo tiếp là ghi đè gói thứ nhất.
@@ -135,6 +138,9 @@ type Window struct {
 	CreatedAt   int64  `json:"created_at"`
 	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
 	ScopeModels []string `json:"scope_models"`
+	// ScopeRefs: dòng chỉ tính khi lượt chạy trên các nguồn này. Rỗng là mọi
+	// nguồn.
+	ScopeRefs []string `json:"scope_refs"`
 }
 
 // ValidDimension canh đơn vị đo. Lược đồ cố ý không có CHECK cho cột này, vì
@@ -242,21 +248,22 @@ func validatePackage(p Package) error {
 const packageColumns = `id, name, description, price_credit, duration_days,
 	allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
 	overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
-	retired_at, purge_at, COALESCE(replaces_id, ''), created_at`
+	retired_at, purge_at, COALESCE(replaces_id, ''), created_at, allowed_refs`
 
 func scanPackage(row interface{ Scan(...any) error }) (Package, error) {
 	var p Package
-	var models, ips string
+	var models, ips, refs string
 	var visible, overflow int
 	var maxPerUser, stockTotal sql.NullInt64
 	if errScan := row.Scan(&p.ID, &p.Name, &p.Description, &p.PriceCredit,
 		&p.DurationDays, &models, &p.RPM, &visible,
 		&p.LogMode, &p.BindingMode, &p.BindingStrategy, &overflow, &ips,
 		&maxPerUser, &stockTotal, &p.SellUntil,
-		&p.RetiredAt, &p.PurgeAt, &p.ReplacesID, &p.CreatedAt); errScan != nil {
+		&p.RetiredAt, &p.PurgeAt, &p.ReplacesID, &p.CreatedAt, &refs); errScan != nil {
 		return Package{}, errScan
 	}
 	p.AllowedModels = decodeModels(models)
+	p.AllowedRefs = decodeModels(refs)
 	p.IPAllowlist = decodeModels(ips)
 	p.Visible = visible != 0
 	p.OverflowToWallet = overflow != 0
@@ -301,9 +308,13 @@ func cộtGóiGhiĐược(p Package) ([]any, error) {
 	if p.StockTotal != nil {
 		stockTotal = *p.StockTotal
 	}
+	refs, errRefs := encodeScope(p.AllowedRefs)
+	if errRefs != nil {
+		return nil, errRefs
+	}
 	return []any{p.Name, p.Description, p.PriceCredit, p.DurationDays, models,
 		p.RPM, visible, p.LogMode, p.BindingMode, p.BindingStrategy, overflow,
-		ips, maxPerUser, stockTotal, p.SellUntil}, nil
+		ips, maxPerUser, stockTotal, p.SellUntil, refs}, nil
 }
 
 // CreatePackage thêm một gói vào danh mục. Gói mới chưa có dòng hạn mức nào;
@@ -345,8 +356,8 @@ func createPackageOn(q queryer, p Package) (Package, error) {
 		INSERT INTO packages (id, name, description, price_credit, duration_days,
 			allowed_models, rpm, visible, log_mode, binding_mode, binding_strategy,
 			overflow_to_wallet, ip_allowlist, max_per_user, stock_total, sell_until,
-			retired_at, purge_at, replaces_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			allowed_refs, retired_at, purge_at, replaces_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		args...); errExec != nil {
 		return Package{}, fmt.Errorf("thêm gói: %w", errExec)
 	}
@@ -403,17 +414,18 @@ func ListPackages(db *store.DB, onlyVisible bool) ([]Package, error) {
 	return out, nil
 }
 
-const windowColumns = `id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models`
+const windowColumns = `id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models, scope_refs`
 
 func scanWindow(row interface{ Scan(...any) error }) (Window, error) {
 	var w Window
 	var total sql.NullInt64
-	var scope string
+	var scope, refs string
 	if errScan := row.Scan(&w.ID, &w.PackageID, &w.WindowHours, &w.Dimension,
-		&total, &w.Priority, &w.CreatedAt, &scope); errScan != nil {
+		&total, &w.Priority, &w.CreatedAt, &scope, &refs); errScan != nil {
 		return Window{}, errScan
 	}
 	w.ScopeModels = decodeModels(scope)
+	w.ScopeRefs = decodeModels(refs)
 	if total.Valid {
 		amount := total.Int64
 		w.TotalAmount = &amount
@@ -466,6 +478,7 @@ func ValidateWindows(windows []Window) error {
 		hours     int64
 		dimension string
 		scope     string
+		refs      string
 	}
 	seen := make(map[lineKey]bool, len(windows))
 	for _, w := range windows {
@@ -482,9 +495,10 @@ func ValidateWindows(windows []Window) error {
 		// Cùng đơn vị, cùng chu kỳ chỉ là trùng khi cùng cả phạm vi model:
 		// "100M token tổng" và "20M token cho opus" là hai ngân sách khác nhau.
 		key := lineKey{hours: w.WindowHours, dimension: w.Dimension,
-			scope: strings.Join(NormalizeScopeModels(w.ScopeModels), ",")}
+			scope: strings.Join(NormalizeScopeModels(w.ScopeModels), ","),
+			refs:  strings.Join(NormalizeScopeModels(w.ScopeRefs), ",")}
 		if seen[key] {
-			return fmt.Errorf("trùng dòng hạn mức: %s mỗi %d giờ khai hai lần cho cùng phạm vi model",
+			return fmt.Errorf("trùng dòng hạn mức: %s mỗi %d giờ khai hai lần cho cùng phạm vi model và nguồn",
 				w.Dimension, w.WindowHours)
 		}
 		seen[key] = true
@@ -528,10 +542,14 @@ func ReplaceWindowsTx(tx *sql.Tx, packageID string, windows []Window) error {
 		if errScope != nil {
 			return fmt.Errorf("mã hoá phạm vi model: %w", errScope)
 		}
+		refs, errRefs := encodeScope(w.ScopeRefs)
+		if errRefs != nil {
+			return fmt.Errorf("mã hoá phạm vi nguồn: %w", errRefs)
+		}
 		if _, errExec := tx.Exec(`INSERT INTO package_windows
-			(id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now, scope); errExec != nil {
+			(id, package_id, window_hours, dimension, total_amount, priority, created_at, scope_models, scope_refs)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			newID("pw"), packageID, w.WindowHours, w.Dimension, total, priority, now, scope, refs); errExec != nil {
 			return fmt.Errorf("thêm dòng hạn mức: %w", errExec)
 		}
 	}

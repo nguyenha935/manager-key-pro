@@ -1112,7 +1112,7 @@ async function luuIP(){
 async function renderShop(){
   const [shop, orders] = await Promise.all([get('/me/packages'), get('/me/orders')]);
   const cards = (shop.packages||[]).map(p => '<div class="shopcard"><h3>'+esc(p.name)+'</h3><p class="sub" style="font-size:12.5px">'+esc(p.description||'')+'</p><div class="price">'+money(p.price_credit)+'</div>'
-    + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+'</div>').join('')+'</div>'
+    + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '')+'</div>').join('')+'</div>'
     + credBlock(p)
     + '<div class="muted" style="font-size:12px">'+(p.duration_days ? fmtInt(p.duration_days)+' ngày' : 'Không hết hạn')+(p.rpm ? ' · '+fmtInt(p.rpm)+' request / phút' : '')+'</div>'
     /* Không mời bấm một nút chắc chắn bị từ chối. Lý do hiện ra nguyên văn từ

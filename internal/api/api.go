@@ -178,6 +178,10 @@ func Routes(app *App) []Route {
 		{"POST", "/keys/packages/deadline", bind(app, keyPlansDeadline), "key.package.deadline"},
 		{"POST", "/keys/packages/group-priority", bind(app, keyPlansPriority), "key.package.priority"},
 
+		{"GET", "/source-caps", bind(app, sourceCapsList), ""},
+		{"POST", "/source-caps", bind(app, sourceCapsSet), "source_cap.set"},
+		{"POST", "/source-caps/delete", bind(app, sourceCapsDelete), "source_cap.delete"},
+
 		{"GET", "/keys/bindings", bind(app, bindingsList), ""},
 		{"POST", "/keys/bindings", bind(app, bindingsSet), "key.bindings"},
 

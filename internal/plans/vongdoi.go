@@ -35,7 +35,9 @@ import (
 //
 // awaiting_renewal KHÔNG nằm trong đây, và đó là điểm dễ sai nhất: dòng rolling
 // chờ gia hạn sẽ sống lại ở chu kỳ sau, nên xoá nó là xoá một thứ còn hạn.
-const sqlXám = `status IN ('expired', 'exhausted', 'removed', 'disabled')`
+const sqlXám = `status IN ` + trạngTháiXám
+
+const trạngTháiXám = `('expired', 'exhausted', 'removed', 'disabled')`
 
 // RetirePackage cho một gói NGHỈ BÁN.
 //
@@ -131,6 +133,7 @@ func SameOffer(old Package, oldWindows []Window, oldCreds []Credential,
 	}
 	return slices.Equal(tậpChuỗi(old.AllowedModels), tậpChuỗi(p.AllowedModels)) &&
 		slices.Equal(tậpChuỗi(old.IPAllowlist), tậpChuỗi(p.IPAllowlist)) &&
+		slices.Equal(NormalizeScopeModels(old.AllowedRefs), NormalizeScopeModels(p.AllowedRefs)) &&
 		slices.Equal(dấuDòng(oldWindows), dấuDòng(windows)) &&
 		slices.Equal(dấuCredential(oldCreds), dấuCredential(creds))
 }
@@ -151,8 +154,9 @@ func dấuDòng(windows []Window) []string {
 		if w.TotalAmount != nil {
 			trần = fmt.Sprint(*w.TotalAmount)
 		}
-		out = append(out, fmt.Sprintf("%s|%d|%s|%s", w.Dimension, w.WindowHours, trần,
-			strings.Join(NormalizeScopeModels(w.ScopeModels), ",")))
+		out = append(out, fmt.Sprintf("%s|%d|%s|%s|%s", w.Dimension, w.WindowHours, trần,
+			strings.Join(NormalizeScopeModels(w.ScopeModels), ","),
+			strings.Join(NormalizeScopeModels(w.ScopeRefs), ",")))
 	}
 	slices.Sort(out)
 	return out
@@ -284,13 +288,28 @@ func quétMộtGói(tx *sql.Tx, id string) error {
 // grant đang giữ chỗ sẽ cuốn theo dòng giữ chỗ và phép hoàn hạn mức của lượt
 // đang bay mất đích để hoàn về.
 func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
+	// DỌN THEO CẢ NHÓM, không theo từng dòng. Bản trước xoá từng dòng đã xám,
+	// nên một grant nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng
+	// các dòng còn lại — tức gỡ luôn cái trần đã cạn. Grant có dòng phạm vi
+	// model hay nguồn luôn có nhiều dòng, nên chỗ ấy không còn là ca hiếm.
+	//
+	// Một nhóm là xám khi một DÒNG CHUNG (không phạm vi model, không phạm vi
+	// nguồn) đã xám — dòng ấy chặn mọi lượt — hoặc khi mọi dòng đều xám. Dòng
+	// có phạm vi xám chỉ chặn phần của nó, nên một mình nó không làm nhóm xám.
 	if _, err := tx.Exec(`
 		DELETE FROM key_packages
-		 WHERE package_id = ? AND purge_on_exhaust = 1 AND `+sqlXám+`
+		 WHERE package_id = ? AND purge_on_exhaust = 1
+		   AND group_id IN (
+		     SELECT g.group_id FROM key_packages g WHERE g.package_id = ?
+		      GROUP BY g.group_id
+		     HAVING SUM(CASE WHEN g.status IN `+trạngTháiXám+`
+		                      AND g.scope_models = '' AND g.scope_refs = '' THEN 1 ELSE 0 END) > 0
+		         OR SUM(CASE WHEN g.status IN `+trạngTháiXám+` THEN 0 ELSE 1 END) = 0)
 		   AND NOT EXISTS (
-		     SELECT 1 FROM hold_lines hl JOIN holds h ON h.request_id = hl.request_id
-		      WHERE hl.key_package_id = key_packages.id AND h.status = 'open')`,
-		id); err != nil {
+		     SELECT 1 FROM key_packages k JOIN hold_lines hl ON hl.key_package_id = k.id
+		       JOIN holds h ON h.request_id = hl.request_id
+		      WHERE k.group_id = key_packages.group_id AND h.status = 'open')`,
+		id, id); err != nil {
 		return 0, fmt.Errorf("xoá grant đã xám của gói %s: %w", id, err)
 	}
 	var còn int

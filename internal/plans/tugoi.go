@@ -25,6 +25,7 @@ func FromPackage(pkg Package, windows []Window, keyID, userID, by string, priori
 			TotalAmount: window.TotalAmount,
 			WindowHours: window.WindowHours,
 			ScopeModels: window.ScopeModels,
+			ScopeRefs:   window.ScopeRefs,
 		})
 	}
 	validUntil := NoDeadline
@@ -43,6 +44,7 @@ func FromPackage(pkg Package, windows []Window, keyID, userID, by string, priori
 		// gói, gieo vào keys là gói sau ghi đè gói trước.
 		PkgModels:     pkg.AllowedModels,
 		PkgRPM:        pkg.RPM,
+		PkgRefs:       pkg.AllowedRefs,
 		GroupPriority: priority,
 		ValidUntil:    validUntil,
 		Lines:         lines,

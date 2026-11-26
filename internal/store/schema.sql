@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS packages (
     -- Gói mới sinh ra khi sửa trỏ về gói cũ, để đọc được lịch sử một dòng
     -- sản phẩm mà không phải đoán theo tên.
     replaces_id TEXT REFERENCES packages(id) ON DELETE SET NULL,
+    -- Nguồn được dùng của gói (khuôn mục như trên), chép vào grant lúc gắn.
+    allowed_refs TEXT NOT NULL DEFAULT '',
     created_at     INTEGER NOT NULL
 );
 
@@ -179,11 +181,16 @@ CREATE TABLE IF NOT EXISTS package_windows (
     -- model của gói). Rỗng là mọi model. Dòng có phạm vi chỉ tính cho lượt gọi
     -- model trong danh sách, nên một gói khai được "100M token tổng, trong đó
     -- 20M cho opus".
-    scope_models TEXT NOT NULL DEFAULT ''
+    scope_models TEXT NOT NULL DEFAULT '',
+    -- PHẠM VI NGUỒN của dòng: JSON danh sách mục "<nhà cung cấp>" (cả nguồn)
+    -- hoặc "<nhà cung cấp>:<mã credential>" (một credential), cùng khuôn danh
+    -- sách nhà cung cấp của key. Rỗng là mọi nguồn. Dòng có phạm vi nguồn chỉ
+    -- tính khi lượt chạy trên nguồn đó; nó không cấm key chạy nguồn khác.
+    scope_refs   TEXT NOT NULL DEFAULT ''
 );
 -- Hai dòng cùng đơn vị, cùng chu kỳ chỉ trùng khi cùng cả phạm vi model.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pkgwin_unique
-    ON package_windows(package_id, window_hours, dimension, scope_models);
+    ON package_windows(package_id, window_hours, dimension, scope_models, scope_refs);
 
 -- TẬP CREDENTIAL CỦA MỘT GÓI, kèm trần tay BẮT BUỘC.
 --
@@ -303,7 +310,13 @@ CREATE TABLE IF NOT EXISTS key_packages (
     -- Đặt khi admin xoá gói mà grant còn dùng được: cạn thì tự xoá.
     purge_on_exhaust INTEGER NOT NULL DEFAULT 0,
     -- Phạm vi model của dòng, chép từ dòng của gói lúc gắn. Rỗng là mọi model.
-    scope_models TEXT NOT NULL DEFAULT ''
+    scope_models TEXT NOT NULL DEFAULT '',
+    -- Phạm vi nguồn của dòng, chép từ dòng của gói. Rỗng là mọi nguồn.
+    scope_refs   TEXT NOT NULL DEFAULT '',
+    -- NGUỒN ĐƯỢC DÙNG của cả grant (chép từ packages.allowed_refs, hoặc admin
+    -- tự đặt): cùng khuôn mục. Rỗng là mọi nguồn. Đây là phép CẤM; dòng theo
+    -- nguồn là phép ĐẾM.
+    pkg_refs     TEXT NOT NULL DEFAULT ''
 );
 -- Trần chung cho cả đợt bán đo bằng cách gom mọi nhóm gói của MỘT gói, nên
 -- đường đọc là key_packages theo package_id. Không có chỉ mục này thì mỗi lượt
@@ -535,6 +548,24 @@ CREATE INDEX IF NOT EXISTS idx_settle_group ON settlements(group_id, auth_id, se
 CREATE INDEX IF NOT EXISTS idx_settle_time ON settlements(settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_key ON settlements(key_id, settled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_settle_user ON settlements(user_id, settled_at DESC);
+-- Phép đo trần trên nguồn cộng sổ chốt theo credential hoặc theo nhà cung cấp
+-- trong cửa sổ trượt.
+CREATE INDEX IF NOT EXISTS idx_settle_auth ON settlements(auth_id, settled_at);
+CREATE INDEX IF NOT EXISTS idx_settle_provider ON settlements(provider, settled_at);
+
+-- TRẦN TRÊN NGUỒN: sức chứa của chính một credential (ref "<ncc>:<mã>") hoặc cả
+-- một nhà cung cấp (ref "<ncc>"), tính chung cho MỌI lượt qua MKP, không phân
+-- biệt key hay gói. Phần đã dùng không lưu: mỗi lần xét cộng lại từ sổ chốt
+-- trong cửa sổ trượt window_hours, nên không có trạng thái nào phải gia hạn.
+-- Chạm trần thì nguồn bị loại khỏi danh sách chọn.
+CREATE TABLE IF NOT EXISTS source_caps (
+    ref          TEXT PRIMARY KEY,
+    dimension    TEXT NOT NULL,
+    amount       INTEGER NOT NULL CHECK (amount > 0),
+    window_hours INTEGER NOT NULL CHECK (window_hours > 0),
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
 
 -- BẰNG CHỨNG TỪNG LƯỢT GỌI. Host gửi một bản ghi cho mỗi lượt nó gọi nhà
 -- cung cấp, và bản ghi đó KHÔNG mang mã request, nên phải ghép lại bằng key,

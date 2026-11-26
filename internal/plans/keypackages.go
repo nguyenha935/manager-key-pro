@@ -51,6 +51,11 @@ type KeyPackage struct {
 	// ScopeModels là PHẠM VI MODEL của dòng: dòng chỉ tính cho lượt gọi model
 	// trong danh sách. Rỗng là mọi model. Xem AppliesTo.
 	ScopeModels []string
+	// ScopeRefs là PHẠM VI NGUỒN của dòng: dòng chỉ tính khi lượt chạy trên
+	// nguồn này. Rỗng là mọi nguồn. Xem AppliesToCall.
+	ScopeRefs []string
+	// PkgRefs là NGUỒN ĐƯỢC DÙNG của cả grant. Rỗng là mọi nguồn.
+	PkgRefs []string
 
 	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
 	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
@@ -121,6 +126,9 @@ type Line struct {
 	WindowHours int64  // 0 là không có chu kỳ
 	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
 	ScopeModels []string
+	// ScopeRefs: dòng chỉ tính khi lượt chạy trên các nguồn này. Rỗng là mọi
+	// nguồn.
+	ScopeRefs []string
 }
 
 // AttachInput mô tả MỘT gói đang được gắn vào một key.
@@ -151,22 +159,24 @@ type AttachInput struct {
 	// sụp theo.
 	PkgModels []string
 	PkgRPM    int
+	// PkgRefs là nguồn được dùng của grant. Rỗng là mọi nguồn.
+	PkgRefs []string
 }
 
 const keyPackageColumns = `id, key_id, user_id, COALESCE(package_id,''), group_id,
 	group_priority, quota_mode, dimension, total_amount, used_amount, used_cycle,
 	window_hours, cycle_start, cycle_end, valid_until, status, created_at, updated_at,
-	created_by, pkg_models, pkg_rpm, purge_on_exhaust, scope_models`
+	created_by, pkg_models, pkg_rpm, purge_on_exhaust, scope_models, scope_refs, pkg_refs`
 
 func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	var p KeyPackage
 	var total sql.NullInt64
-	var models, scope string
+	var models, scope, scopeRefs, pkgRefs string
 	if errScan := row.Scan(&p.ID, &p.KeyID, &p.UserID, &p.PackageID, &p.GroupID,
 		&p.GroupPriority, &p.QuotaMode, &p.Dimension, &total, &p.UsedRaw, &p.UsedCycle,
 		&p.WindowHours, &p.CycleStart, &p.CycleEnd, &p.ValidUntil, &p.Status,
 		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &models, &p.PkgRPM,
-		&p.PurgeOnExhaust, &scope); errScan != nil {
+		&p.PurgeOnExhaust, &scope, &scopeRefs, &pkgRefs); errScan != nil {
 		return KeyPackage{}, errScan
 	}
 	if total.Valid {
@@ -175,6 +185,8 @@ func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 	}
 	p.PkgModels = decodeModels(models)
 	p.ScopeModels = decodeModels(scope)
+	p.ScopeRefs = decodeModels(scopeRefs)
+	p.PkgRefs = decodeModels(pkgRefs)
 	return p, nil
 }
 
@@ -209,6 +221,7 @@ func validateAttach(in AttachInput) error {
 			Dimension:   line.Dimension,
 			TotalAmount: line.TotalAmount,
 			ScopeModels: line.ScopeModels,
+			ScopeRefs:   line.ScopeRefs,
 		})
 	}
 	if errValid := ValidateWindows(windows); errValid != nil {
@@ -277,6 +290,10 @@ func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if errGate != nil {
 		return Group{}, fmt.Errorf("mã hoá danh sách model của gói: %w", errGate)
 	}
+	pkgRefs, errPkgRefs := encodeScope(in.PkgRefs)
+	if errPkgRefs != nil {
+		return Group{}, fmt.Errorf("mã hoá nguồn được dùng của gói: %w", errPkgRefs)
+	}
 	err := func() error {
 		for _, line := range in.Lines {
 			var cycleStart, cycleEnd int64
@@ -298,16 +315,21 @@ func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 			if errScope != nil {
 				return fmt.Errorf("mã hoá phạm vi model của dòng %s: %w", line.Dimension, errScope)
 			}
+			scopeRefs, errRefs := encodeScope(line.ScopeRefs)
+			if errRefs != nil {
+				return fmt.Errorf("mã hoá phạm vi nguồn của dòng %s: %w", line.Dimension, errRefs)
+			}
 			if _, errExec := tx.Exec(`
 				INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
 					group_priority, quota_mode, dimension, total_amount, used_amount,
 					window_hours, cycle_start, cycle_end, valid_until, status,
-					created_at, updated_at, created_by, pkg_models, pkg_rpm, scope_models)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+					created_at, updated_at, created_by, pkg_models, pkg_rpm, scope_models,
+					scope_refs, pkg_refs)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
 				newID("kpkg"), in.KeyID, in.UserID, packageID, groupID, priority,
 				in.QuotaMode, line.Dimension, total, line.WindowHours,
 				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy,
-				gateModels, in.PkgRPM, scope); errExec != nil {
+				gateModels, in.PkgRPM, scope, scopeRefs, pkgRefs); errExec != nil {
 				return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
 			}
 		}

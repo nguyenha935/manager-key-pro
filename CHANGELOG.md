@@ -2,6 +2,22 @@
 
 ## Chưa phát hành
 
+- **Phạm vi nguồn, nguồn được dùng, trần trên nguồn**: nguồn là cả một nhà cung
+  cấp hoặc đúng một credential.
+  - Mỗi dòng hạn mức có cột "Nguồn áp dụng": dòng chỉ tính khi lượt chạy trên
+    nguồn đó, nên khai được "100$ tổng, trong đó 20$ trên tài khoản dùng chung".
+    Dòng nguồn đầy chỉ loại nguồn của nó.
+  - Gói (trong danh mục và gói admin tự đặt) có "Nguồn được dùng": lượt chỉ chạy
+    trên các nguồn ấy. Là nội dung gói.
+  - Trang Bảng giá › Credential có khối "Trần trên nguồn": trần token, request
+    hoặc credit (giá gốc, trước hệ số key) trong cửa sổ trượt, tính chung mọi
+    key. Chạm trần thì nguồn bị loại khỏi danh sách chọn; mọi nguồn chạm trần
+    thì từ chối `source_cap_reached`.
+  - Gán credential cho key và gán credential cho gói (kèm trần riêng mỗi người
+    mua / chung cả đợt bán) GIỮ NGUYÊN và chạy cùng các phép trên: lượt của gói
+    chỉ đi trên giao của credential đã gán và nguồn được dùng. Lược đồ 19 → 20.
+- **Dọn gói chờ xoá theo cả nhóm**: bản trước xoá từng dòng đã cạn, nên grant
+  nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng các dòng còn lại.
 - **Phạm vi model cho dòng hạn mức**: mỗi dòng (của gói trong danh mục hoặc gói
   admin tự đặt trên key) có cột "Model áp dụng". Trống là mọi model; ghi tên hoặc
   mẫu (`claude-opus-*`) thì dòng chỉ tính cho các model đó, nên khai được "100M

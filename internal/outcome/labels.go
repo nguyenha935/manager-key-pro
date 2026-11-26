@@ -63,6 +63,10 @@ var labels = map[Code]Label{
 		"Cổng nhận đã chọn gói, nhưng tới lúc chọn credential thì máy chủ không" +
 			" đưa ra ứng viên nào của gói ấy. Hạn mức đã giữ được hoàn lại.", "error", false},
 
+	CodeSourceCapReached: {"Nguồn chạm trần", "Mọi credential dùng được đều đã chạm trần trên nguồn",
+		"Trần trên nguồn là sức chứa của chính credential hoặc cả nhà cung cấp, tính" +
+			" chung cho mọi key. Nâng trần hoặc chờ cửa sổ trượt nhả bớt.", "error", false},
+
 	CodeInterruptedAfterOutput: {"Stream canceled", "Luồng đứt sau khi đã có đầu ra",
 		"Luồng đã trả chữ, suy luận hoặc lệnh gọi công cụ rồi đứt trước khung usage" +
 			" cuối. Phần đã trả vẫn tính, theo lời khai nếu có, không thì theo số tự đếm.", "warn", true},

@@ -272,7 +272,7 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 		return err
 	}
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID, Action: "usage", Actor: in.SettledBy}
-	charged, err := chargeGroupFull(tx, l, in.KeyID, held.GroupID, requested, resolved, c, meta)
+	charged, err := chargeGroupFull(tx, l, in, held.GroupID, requested, resolved, c, meta)
 	if err != nil {
 		return err
 	}
@@ -351,12 +351,12 @@ func releaseAll(tx *sql.Tx, l Ledger, in SettleInput, held Hold, at int64) error
 // nhóm ấy gánh trọn lượt. Phần vượt hiện ngay trên dòng và lượt kế bị chặn.
 //
 // Trả false khi nhóm không còn dòng nào để ghi.
-func chargeGroupFull(tx *sql.Tx, l Ledger, keyID, groupID, requested, resolved string,
+func chargeGroupFull(tx *sql.Tx, l Ledger, in SettleInput, groupID, requested, resolved string,
 	c Charge, meta MoveMeta) (bool, error) {
 	if groupID == "" {
 		return false, nil
 	}
-	lines, err := l.Quota.GroupLines(tx, keyID, groupID, requested, resolved)
+	lines, err := l.Quota.GroupLines(tx, in.KeyID, groupID, requested, resolved, in.Provider, in.AuthID)
 	if err != nil {
 		return false, fmt.Errorf("đọc dòng của nhóm %s: %w", groupID, err)
 	}
@@ -419,7 +419,7 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 	meta := MoveMeta{KeyID: in.KeyID, RequestID: in.RequestID,
 		Action: "interrupted", Actor: in.SettledBy}
 	for _, group := range groups {
-		charged, err := chargeGroupFull(tx, l, in.KeyID, group.ID, requested, resolved, c, meta)
+		charged, err := chargeGroupFull(tx, l, in, group.ID, requested, resolved, c, meta)
 		if err != nil {
 			return err
 		}

@@ -23,6 +23,7 @@ import (
 const (
 	credA = "codex-a@thu.json"
 	credB = "codex-b@thu.json"
+	credC = "codex-c@thu.json"
 )
 
 func trầnToken(gói string, ref string, trần int64) plans.Credential {

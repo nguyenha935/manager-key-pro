@@ -18,6 +18,9 @@ type lineInput struct {
 	WindowHours int64  `json:"window_hours"`
 	// ScopeModels: dòng chỉ tính cho các model này. Rỗng là mọi model.
 	ScopeModels []string `json:"scope_models"`
+	// ScopeRefs: dòng chỉ tính khi lượt chạy trên các nguồn này ("<ncc>" hoặc
+	// "<ncc>:<mã>"). Rỗng là mọi nguồn.
+	ScopeRefs []string `json:"scope_refs"`
 }
 
 func keyPlansList(a *App, c *Ctx) (any, error) {
@@ -81,6 +84,9 @@ func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInpu
 		if len(in.Lines) == 0 {
 			return plans.AttachInput{}, fmt.Errorf("%w: thiếu gói hoặc dòng hạn mức", errBadRequest)
 		}
+		if errSrc := a.canhNguồnCònSống(nguồnCủa(in.PkgRefs, in.Lines)); errSrc != nil {
+			return plans.AttachInput{}, errSrc
+		}
 		return in.toAttach(keyID, userID, "management"), nil
 	}
 	pkg, errPkg := a.canhGóiGắnĐược(in.PackageID)
@@ -128,7 +134,7 @@ func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 	for _, l := range in.Lines {
 		lines = append(lines, plans.Line{
 			Dimension: l.Dimension, TotalAmount: l.TotalAmount, WindowHours: l.WindowHours,
-			ScopeModels: l.ScopeModels,
+			ScopeModels: l.ScopeModels, ScopeRefs: l.ScopeRefs,
 		})
 	}
 	mode := in.QuotaMode
@@ -140,7 +146,7 @@ func (in attachInput) toAttach(keyID, userID, by string) plans.AttachInput {
 		priority = plans.DefaultPriority
 	}
 	return plans.AttachInput{
-		KeyID: keyID, UserID: userID,
+		KeyID: keyID, UserID: userID, PkgRefs: in.PkgRefs,
 		QuotaMode: mode, GroupPriority: priority, ValidUntil: in.ValidUntil,
 		Lines: lines, CreatedBy: by,
 	}
@@ -349,6 +355,8 @@ type packageInput struct {
 	RPM           int         `json:"rpm"`
 	Visible       bool        `json:"visible"`
 	Windows       []lineInput `json:"windows"`
+	// AllowedRefs là nguồn được dùng của gói. Rỗng là mọi nguồn.
+	AllowedRefs []string `json:"allowed_refs"`
 
 	// Preset của key mà gói mang sẵn.
 	LogMode          string   `json:"log_mode"`
@@ -417,7 +425,34 @@ func (in packageInput) toPackage() plans.Package {
 		BindingStrategy: in.BindingStrategy, OverflowToWallet: in.OverflowToWallet,
 		IPAllowlist: in.IPAllowlist, MaxPerUser: in.MaxPerUser,
 		StockTotal: in.StockTotal, SellUntil: in.SellUntil,
+		AllowedRefs: in.AllowedRefs,
 	}
+}
+
+// nguồnCủa gom mọi mục nguồn một thân yêu cầu khai: nguồn được dùng của gói và
+// phạm vi nguồn của từng dòng.
+func nguồnCủa(allowed []string, lines []lineInput) []string {
+	out := append([]string{}, allowed...)
+	for _, l := range lines {
+		out = append(out, l.ScopeRefs...)
+	}
+	return out
+}
+
+// canhNguồnCònSống hỏi danh mục credential xem mọi mục nguồn có thật không,
+// TRƯỚC khi ghi: một gói cấm hay đếm theo một nguồn không tồn tại là một gói
+// không phục vụ được gì, mà không có lỗi nào để đọc ở chỗ bán.
+func (a *App) canhNguồnCònSống(refs []string) error {
+	for _, ref := range refs {
+		có, err := catalog.ProviderRefLive(a.DB, ref)
+		if err != nil {
+			return fmt.Errorf("tra nguồn %q trong danh mục: %w", ref, err)
+		}
+		if !có {
+			return fmt.Errorf("%w: nguồn %q không có trong danh mục credential", errBadRequest, ref)
+		}
+	}
+	return nil
 }
 
 func (in packageInput) toWindows(packageID string) []plans.Window {
@@ -426,7 +461,7 @@ func (in packageInput) toWindows(packageID string) []plans.Window {
 		out = append(out, plans.Window{
 			PackageID: packageID, WindowHours: w.WindowHours,
 			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
-			ScopeModels: w.ScopeModels,
+			ScopeModels: w.ScopeModels, ScopeRefs: w.ScopeRefs,
 		})
 	}
 	return out
@@ -445,6 +480,9 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
 		return nil, errLive
+	}
+	if errSrc := a.canhNguồnCònSống(nguồnCủa(in.AllowedRefs, in.Windows)); errSrc != nil {
+		return nil, errSrc
 	}
 	created, errCreate := plans.CreatePackage(a.DB, in.toPackage())
 	if errCreate != nil {
@@ -505,6 +543,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
 		return nil, errLive
+	}
+	if errSrc := a.canhNguồnCònSống(nguồnCủa(in.AllowedRefs, in.Windows)); errSrc != nil {
+		return nil, errSrc
 	}
 	// ĐỔI NỘI DUNG LÀ TẠO GÓI MỚI, và đó là cơ chế Cậu chốt, không phải một
 	// cách cài đặt.

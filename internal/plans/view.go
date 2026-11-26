@@ -81,6 +81,8 @@ type LineView struct {
 	Over int64 `json:"over,omitempty"`
 	// ScopeModels là phạm vi model của dòng; rỗng là mọi model.
 	ScopeModels []string `json:"scope_models"`
+	// ScopeRefs là phạm vi nguồn của dòng; rỗng là mọi nguồn.
+	ScopeRefs []string `json:"scope_refs"`
 	// Blocking đánh dấu dòng đang chặn gói này, tức trần nào chạm trước. Đúng
 	// một dòng mang dấu đó khi gói đã cạn.
 	Blocking    bool   `json:"blocking"`
@@ -266,6 +268,7 @@ func toLineView(line KeyPackage, now int64) LineView {
 		CycleStart: line.CurrentCycleStart(now), CycleEnd: line.CurrentCycleEnd(now),
 		Status: line.Status, StatusLabel: LineStatusLabel(line),
 		ScopeModels: line.ScopeModels,
+		ScopeRefs:   line.ScopeRefs,
 	}
 	if line.ValidUntil > 0 {
 		view.ValidUntil = line.ValidUntil

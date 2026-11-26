@@ -36,8 +36,8 @@ func TestNangCapV18LenV19(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	var version int
-	if err := db.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != 19 {
-		t.Fatalf("phiên bản sau nâng cấp = %d (%v), muốn 19", version, err)
+	if err := db.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("phiên bản sau nâng cấp = %d (%v), muốn %d", version, err, SchemaVersion)
 	}
 	var scope string
 	if err := db.SQL().QueryRow(`SELECT scope_models FROM package_windows WHERE id = 'w1'`).Scan(&scope); err != nil || scope != "" {

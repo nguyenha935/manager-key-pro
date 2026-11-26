@@ -53,7 +53,7 @@ func (quotaAdapter) Charge(tx *sql.Tx, keyPackageID string, amount int64,
 // GroupLines đọc lại các dòng của đúng nhóm đã nhận lượt. Dòng đã gỡ hoặc đã
 // tắt không có mặt (GroupsFrom bỏ chúng), nên gói admin gỡ giữa lượt không gánh
 // thêm gì nữa.
-func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved string) ([]money.Line, error) {
+func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved, provider, authID string) ([]money.Line, error) {
 	group, err := plans.LoadGroupTx(tx, keyID, groupID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
@@ -63,7 +63,7 @@ func (quotaAdapter) GroupLines(tx *sql.Tx, keyID, groupID, requested, resolved s
 	}
 	lines := make([]money.Line, 0, len(group.Members))
 	for _, m := range group.Members {
-		if !m.AppliesTo(requested, resolved) {
+		if !m.AppliesToCall(requested, resolved, provider, authID) {
 			continue
 		}
 		lines = append(lines, money.Line{KeyPackageID: m.ID, Dimension: m.Dimension})

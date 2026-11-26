@@ -1,6 +1,8 @@
 package request
 
 import (
+	"fmt"
+
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -19,9 +21,9 @@ import (
 // ứng viên theo phạm vi ấy TRƯỚC khi bộ máy của tầng key chạy trong phần còn
 // lại.
 //
-// Ba phép hỏi cho mỗi nhóm gói, theo đúng thứ tự chuỗi:
+// Bốn phép hỏi cho mỗi nhóm gói, theo đúng thứ tự chuỗi:
 //
-//	gate model của gói  ·  credential của gói còn ai sống và còn chỗ  ·  (hạn mức, do money xử)
+//	gate model của gói  ·  rpm của gói  ·  credential gán cho gói + nguồn chạy được (xétNguồn)  ·  (hạn mức, do money xử)
 //
 // Không qua thì BỎ QUA nhóm đó và thử nhóm kế, hết nhóm mới từ chối — đúng
 // hình dạng "key có nhiều gói thì thử tiếp gói tiếp theo hoặc từ chối".
@@ -64,9 +66,14 @@ func dựngCổngGói(db *store.DB, keyID, requested, resolved string, at int64)
 	if len(nhóm) == 0 {
 		return out
 	}
+	chạm, errCap := plans.CappedSources(db, at)
+	if errCap != nil {
+		logf("đọc trần trên nguồn cho cổng gói của key %s: %v", keyID, errCap)
+	}
+	nc := &nguồnCache{chạmTrần: chạm}
 	var mãĐầu outcome.Code
 	for _, g := range nhóm {
-		mã, refs, err := xétMộtNhóm(db, g, requested, resolved)
+		mã, refs, err := xétMộtNhóm(db, g, requested, resolved, at, nc)
 		if err != nil {
 			logf("xét nhóm gói %s của key %s: %v", g.ID, keyID, err)
 			return cổngGói{}
@@ -91,7 +98,7 @@ func dựngCổngGói(db *store.DB, keyID, requested, resolved string, at int64)
 }
 
 // xétMộtNhóm trả mã từ chối (rỗng = qua) và phạm vi credential của nhóm.
-func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string) (outcome.Code, []string, error) {
+func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string, at int64, nc *nguồnCache) (outcome.Code, []string, error) {
 	// Gate model của gói: mọi thành viên của nhóm phải cho qua. Nhóm là một
 	// phép VÀ về hạn mức, nên nó cũng là phép VÀ về quyền.
 	for _, m := range g.Members {
@@ -106,43 +113,99 @@ func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string) (ou
 		return outcome.CodeRateLimited, nil, nil
 	}
 
-	// Gắn tay thì không có gói trong danh mục để đọc tập credential.
-	if g.PackageID == "" {
-		return "", nil, nil
-	}
-	creds, errCreds := plans.ListCredentials(db, g.PackageID)
-	if errCreds != nil {
-		return "", nil, errCreds
-	}
-	if len(creds) == 0 {
-		return "", nil, nil
-	}
+	return xétNguồn(db, g, requested, resolved, at, nc)
+}
 
-	sống := make([]string, 0, len(creds))
-	for _, c := range creds {
-		có, errLive := catalog.ProviderRefLive(db, c.AccountRef)
-		if errLive != nil {
-			return "", nil, errLive
-		}
-		if !có {
-			continue
-		}
-		cònChỗ, errRoom := plans.CredentialHasRoom(db, g.ID, c)
-		if errRoom != nil {
-			return "", nil, errRoom
-		}
-		if !cònChỗ {
-			continue
-		}
-		sống = append(sống, c.AccountRef)
+// nguồnCache là những thứ cổng gói đọc MỘT lần cho cả lượt, dù xét bao nhiêu
+// nhóm: nguồn đã chạm trần, và danh sách credential còn trong danh mục (chỉ đọc
+// khi có nhóm thật sự phải cắt).
+type nguồnCache struct {
+	chạmTrần []string
+	sống     []credential
+	đãĐọc    bool
+}
+
+type credential struct{ provider, id string }
+
+func (c *nguồnCache) credentials(db *store.DB) ([]credential, error) {
+	if c.đãĐọc {
+		return c.sống, nil
 	}
-	// Gói CÓ ghim credential mà không cái nào dùng được: nhóm này không phục
-	// vụ được gì, dù hạn mức còn nguyên. Đây là chỗ mã riêng của tầng gói tồn
-	// tại để nói.
-	if len(sống) == 0 {
+	rows, err := db.SQL().Query(`SELECT id, provider FROM upstream_accounts WHERE ` + catalog.LiveSQL)
+	if err != nil {
+		return nil, fmt.Errorf("liệt kê credential cho cổng gói: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cr credential
+		if err := rows.Scan(&cr.id, &cr.provider); err != nil {
+			return nil, err
+		}
+		c.sống = append(c.sống, cr)
+	}
+	c.đãĐọc = true
+	return c.sống, rows.Err()
+}
+
+// xétNguồn dựng tập credential lượt này được chạy, cho một nhóm đã qua gate
+// model và rpm.
+//
+// Năm điều cắt, theo đúng thứ tự:
+//  0. credential đã GÁN CHO GÓI (package_credentials), chỉ giữ cái còn sống và
+//     còn chỗ dưới trần của gói — tính năng gán cũ, giữ nguyên;
+//  1. nguồn được dùng của grant (rỗng là mọi nguồn) — phép CẤM;
+//  2. bỏ nguồn của các dòng theo nguồn đã đầy — dòng đếm đã hết chỗ;
+//  3. nhóm không có dòng chung nào áp cho lượt thì chỉ giữ nguồn của các dòng
+//     theo nguồn còn chỗ, để lượt nào cũng có ít nhất một dòng đếm;
+//  4. bỏ credential đã chạm trần trên nguồn, để lượt rơi được xuống nhóm kế
+//     thay vì đụng phép chặn ở cổng chọn credential.
+//
+// Không điều nào cần cắt thì trả phạm vi rỗng (không cắt gì), và không đọc danh
+// mục credential lần nào: đó là đường của gần như mọi lượt.
+func xétNguồn(db *store.DB, g plans.Group, requested, resolved string, at int64, nc *nguồnCache) (outcome.Code, []string, error) {
+	ghim, cóGhim, err := credentialGhimCònDùng(db, g)
+	if err != nil {
+		return "", nil, err
+	}
+	// Gói CÓ gán credential mà không cái nào dùng được: nhóm này không phục vụ
+	// được gì, dù hạn mức còn nguyên.
+	if cóGhim && len(ghim) == 0 {
 		return outcome.CodePackageNoCredential, nil, nil
 	}
-	return "", sống, nil
+	route := g.RouteFor(at, requested, resolved)
+	allowed := g.Refs()
+	if len(allowed) == 0 && len(route.FullRefs) == 0 && route.Common && len(nc.chạmTrần) == 0 {
+		return "", ghim, nil
+	}
+	creds, err := nc.credentials(db)
+	if err != nil {
+		return "", nil, err
+	}
+	refs := make([]string, 0, len(creds))
+	for _, c := range creds {
+		if cóGhim && !plans.RefMatches(ghim, c.provider, c.id) {
+			continue
+		}
+		if len(allowed) > 0 && !plans.RefMatches(allowed, c.provider, c.id) {
+			continue
+		}
+		if plans.RefMatches(route.FullRefs, c.provider, c.id) {
+			continue
+		}
+		if !route.Common && !plans.RefMatches(route.OpenRefs, c.provider, c.id) {
+			continue
+		}
+		if plans.RefMatches(nc.chạmTrần, c.provider, c.id) {
+			continue
+		}
+		refs = append(refs, c.provider+":"+c.id)
+	}
+	// Nhóm còn hạn mức mà không nguồn nào chạy được: đây là chỗ mã riêng của
+	// tầng gói tồn tại để nói, thay vì "hết hạn mức".
+	if len(refs) == 0 {
+		return outcome.CodePackageNoCredential, nil, nil
+	}
+	return "", refs, nil
 }
 
 // rpmCủaNhóm là số lượt mỗi phút của một nhóm gói. Mọi dòng của một grant chép
@@ -155,4 +218,36 @@ func rpmCủaNhóm(g plans.Group) int {
 		}
 	}
 	return rpm
+}
+
+// credentialGhimCònDùng đọc tập credential admin đã GÁN CHO GÓI của nhóm và giữ
+// cái còn sống trong danh mục, còn chỗ dưới trần riêng của gói. cóGhim = false
+// khi gói không gán credential nào (hoặc nhóm gắn tay, không có gói trong danh
+// mục): khi ấy không cắt gì.
+func credentialGhimCònDùng(db *store.DB, g plans.Group) (sống []string, cóGhim bool, err error) {
+	if g.PackageID == "" {
+		return nil, false, nil
+	}
+	creds, err := plans.ListCredentials(db, g.PackageID)
+	if err != nil || len(creds) == 0 {
+		return nil, false, err
+	}
+	sống = make([]string, 0, len(creds))
+	for _, c := range creds {
+		có, errLive := catalog.ProviderRefLive(db, c.AccountRef)
+		if errLive != nil {
+			return nil, true, errLive
+		}
+		if !có {
+			continue
+		}
+		cònChỗ, errRoom := plans.CredentialHasRoom(db, g.ID, c)
+		if errRoom != nil {
+			return nil, true, errRoom
+		}
+		if cònChỗ {
+			sống = append(sống, c.AccountRef)
+		}
+	}
+	return sống, true, nil
 }
