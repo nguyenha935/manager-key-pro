@@ -318,7 +318,36 @@ func (a *App) mởVòngĐịnhKỳ() {
 		go a.refreshLoop()
 		go a.quotaLoop()
 		go a.staleLoop()
+		go a.modelSourceLoop()
 	})
+}
+
+// modelSourceInterval là nhịp xả bản đồ nguồn của model (catalog/nguonmodel.go).
+// Một phút: model mới xuất hiện trong danh sách khách trễ tối đa chừng ấy, và
+// một lượt xả chỉ ghi vài trăm hàng.
+const modelSourceInterval = time.Minute
+
+// modelSourceLoop xả bản đồ nguồn model. Lượt đầu chạy ngay, đọc lại 30 ngày sổ
+// request (đo 1,4 giây trên bản sao 1,6 GB), nên nó chạy ở vòng nền chứ không
+// lúc mở cơ sở dữ liệu.
+func (a *App) modelSourceLoop() {
+	xả := func() {
+		if a.DB == nil {
+			return
+		}
+		if err := catalog.FlushModelSources(a.DB, store.Now()); err != nil {
+			log.Printf("[mkp] xả nguồn model: %v", err)
+		}
+	}
+	xả()
+	ticker := time.NewTicker(modelSourceInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if a.DB == nil {
+			return
+		}
+		xả()
+	}
 }
 
 // staleInterval là nhịp của vòng chốt request mà máy chủ đã im lặng, xem
@@ -760,6 +789,8 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	// bao giờ được chờ một lần ghi danh mục, và phép ghi đó tự hạn chế tần suất
 	// theo từng nhà cung cấp.
 	if len(req.Candidates) > 0 {
+		// Nguồn của model: chỉ ghi vào bộ nhớ, vòng nền xả xuống bảng.
+		catalog.NoteModelCandidates(req.Model, req.Candidates)
 		go func(provider string, candidates []scheduler.Candidate) {
 			if err := catalog.Harvest(a.DB, provider, candidates); err != nil {
 				log.Printf("[mkp] nuôi danh mục: %v", err)

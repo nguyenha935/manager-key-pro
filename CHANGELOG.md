@@ -2,6 +2,21 @@
 
 ## Chưa phát hành
 
+- **Danh sách model của key chỉ gồm model chạy được**: `/v1/models` (và dạng
+  gemini, Codex) giờ lọc cho MỌI key, không chỉ key khai danh sách model. Model
+  hiện khi key được phép gọi nó, có đường trả tiền (một gói trên key phục vụ
+  được nó, hoặc key bật trừ ví), và trên đường ấy còn credential phục vụ model
+  đó mà key được dùng (nhà cung cấp cho phép, credential gán cho key, nguồn được
+  dùng và credential gán của gói, dòng theo nguồn). Thứ tạm thời KHÔNG làm model
+  biến mất: hạn mức đang hết, trần trên nguồn, credential cooldown hay vừa lỗi
+  503. Model mà mọi credential đã bị gỡ hay bị tắt thì ẩn; model chưa có bằng
+  chứng nguồn nào thì giữ. Key không gói và không trừ ví, hay key hết hạn, thì
+  không còn model nào.
+- **Bản đồ nguồn của model** (bảng mới `model_sources`): máy chủ không cho plugin
+  biết model chạy trên credential nào (`/v1/models` chỉ ghi một nhà cung cấp mỗi
+  model), nên MKP gom từ tập ứng viên của mỗi lượt chọn credential và từ sổ
+  request (cả bí danh lẫn tên đã giải), xả mỗi phút; lượt đầu sau khởi động đọc
+  lại 30 ngày sổ.
 - **Giới hạn riêng cho key khi gắn gói có sẵn**: ô "Gắn thêm gói" (và hộp tạo
   key) chọn gói có sẵn thì hiện khối "Giới hạn riêng cho key này": các dòng hạn
   mức theo model và theo nguồn thêm vào CHÍNH gói đó trên key, chạy theo phép VÀ
