@@ -2046,7 +2046,7 @@ if (góiPhạmVi) {
   await page.waitForTimeout(2500);
   await page.evaluate(id => showPackageForm(id), góiPhạmVi);
   await page.waitForTimeout(1500);
-  const ôPhạmVi = await page.evaluate(() => [...document.querySelectorAll('.pk-scope')].map(i => i.value).sort());
+  const ôPhạmVi = await page.evaluate(() => [...document.querySelectorAll('.pk-scope')].map(i => JSON.parse(i.value || '[]').join(',')).sort());
   ok('hộp sửa gói giữ phạm vi model của từng dòng',
      JSON.stringify(ôPhạmVi) === JSON.stringify(['', 'claude-opus-*']), JSON.stringify(ôPhạmVi));
   await page.evaluate(() => closeAllDialogs());
@@ -2660,6 +2660,18 @@ const keyHạn = await page.evaluate(async ten => {
 }, process.env.MKP_UI_USER || '');
 ok('hạn dùng gói: bản sao có key của user thử để soi', !!keyHạn, 'MKP_UI_USER=' + (process.env.MKP_UI_USER || ''));
 if (keyHạn) {
+  /* Model của một dòng CHỌN trong modal (bộ chọn model của CPA), không gõ tay:
+   * bấm Chọn ở ô Model áp dụng, gõ mẫu vào ô lọc rồi Enter, bấm Xong. */
+  const chọnModelDòng = async (hàng, mẫu) => {
+    await page.click(hàng + ' td:nth-child(4) button');
+    await page.waitForTimeout(400);
+    for (const m of mẫu) {
+      await page.fill('#ds-models input[type=search]', m);
+      await page.press('#ds-models input[type=search]', 'Enter');
+    }
+    await page.locator('button:has-text("Xong")').last().click();
+    await page.waitForTimeout(300);
+  };
   const trạngThái = id => page.evaluate(async id => {
     const k = await apiGet('/keys/state?id=' + encodeURIComponent(id));
     return {hạnKey: Number(k.expires_at), gói: (k.plans || []).map(p => ({
@@ -2683,18 +2695,56 @@ if (keyHạn) {
       if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/keys/packages')) thânGắn = req.postDataJSON();
     };
     const trướcCóSẵn = await trạngThái(keyHạn);
+    const sốDòngGói = await page.evaluate(id => ((_pkgCache || []).find(x => x.id === id) || {windows: []}).windows.length, góiCóSẵn);
     page.on('request', ngheGắn);
     await page.selectOption('#ap-pkg', góiCóSẵn);
+    const hiệnRiêng = await page.evaluate(() => {
+      const e = document.getElementById('ap-extra'), c = document.getElementById('ap-custom');
+      return !!e && e.style.display !== 'none' && !!c && c.style.display === 'none';
+    });
+    ok('chọn gói có sẵn thì hiện khối giới hạn riêng cho key, ẩn khối tự đặt', hiệnRiêng);
+    await page.click('#ax-box button:has-text("Thêm dòng")');
+    await page.fill('#ax-rows tr:last-child .ax-amt', '20');
+    if (await page.isVisible('#ax-rows tr:last-child .ax-period')) await page.selectOption('#ax-rows tr:last-child .ax-period', '24');
+    await chọnModelDòng('#ax-rows tr:last-child', ['claude-opus-*']);
     await page.click('button:has-text("Gắn gói vào key")');
     await page.waitForTimeout(2600);
     page.off('request', ngheGắn);
     const sauCóSẵn = await trạngThái(keyHạn);
-    ok('gắn gói có sẵn: chỉ gửi mã gói, không gửi dòng tự chép',
-       !!thânGắn && Object.keys(thânGắn).sort().join(',') === 'key_id,package_id' && thânGắn.package_id === góiCóSẵn,
+    ok('gắn gói có sẵn: gửi mã gói và giới hạn riêng, không gửi dòng tự chép của gói',
+       !!thânGắn && Object.keys(thânGắn).sort().join(',') === 'extra_lines,key_id,package_id' && thânGắn.package_id === góiCóSẵn
+       && thânGắn.extra_lines.length === 1 && JSON.stringify(thânGắn.extra_lines[0].scope_models) === '["claude-opus-*"]',
        JSON.stringify(thânGắn));
     ok('gắn gói có sẵn: key có thêm đúng một gói',
        sauCóSẵn.gói.length === trướcCóSẵn.gói.length + 1,
        JSON.stringify({trước: trướcCóSẵn.gói.length, sau: sauCóSẵn.gói.length}));
+    const góiMới = sauCóSẵn.gói.find(g => !trướcCóSẵn.gói.some(x => x.group === g.group));
+    ok('gói gắn kèm giới hạn riêng: đủ dòng của gói cộng đúng một dòng riêng theo model đã chọn',
+       !!góiMới && góiMới.phạmVi.length === sốDòngGói + 1 && góiMới.phạmVi.filter(x => x === 'claude-opus-*').length === 1,
+       JSON.stringify({sốDòngGói, góiMới}));
+    if (góiMới) {
+      /* THÊM GIỚI HẠN vào gói đã gắn: nút trên thẻ gói mở hộp thoại, chọn model
+       * bằng bộ chọn, bấm Thêm thì gói có thêm đúng một dòng. */
+      await page.evaluate(g => {
+        const c = [...document.querySelectorAll('.rail-card')].find(x => x.innerHTML.includes(g));
+        const b = c && [...c.querySelectorAll('button')].find(x => x.textContent.trim() === 'Thêm giới hạn');
+        if (b) b.click();
+      }, góiMới.group);
+      await page.waitForTimeout(600);
+      const cóHộp = !!(await page.$('#gx-rows .gx-amt'));
+      ok('nút Thêm giới hạn trên thẻ gói mở hộp thoại có sẵn một dòng', cóHộp);
+      if (cóHộp) {
+        await page.fill('#gx-rows tr:last-child .gx-amt', '5');
+        if (await page.isVisible('#gx-rows tr:last-child .gx-period')) await page.selectOption('#gx-rows tr:last-child .gx-period', '24');
+        await chọnModelDòng('#gx-rows tr:last-child', ['claude-sonnet-*']);
+        await page.locator('button:has-text("Thêm")').last().click();
+        await page.waitForTimeout(2600);
+        const sauThêm = (await trạngThái(keyHạn)).gói.find(g => g.group === góiMới.group);
+        ok('thêm giới hạn vào gói đã gắn: gói có thêm đúng một dòng theo model đã chọn',
+           !!sauThêm && sauThêm.phạmVi.length === góiMới.phạmVi.length + 1 && sauThêm.phạmVi.includes('claude-sonnet-*'),
+           JSON.stringify(sauThêm));
+      }
+    }
     await page.evaluate(id => { keyTab = 'hanmuc'; navigate('key', id); }, keyHạn);
     await page.waitForTimeout(2600);
   }
@@ -2707,7 +2757,7 @@ if (keyHạn) {
     await page.fill('#ap-rows .ap-amt', '1000');
     await page.selectOption('#ap-rows .ap-period', '24');
     await page.fill('#ap-days', '3');
-    await page.fill('#ap-rows .ap-scope', 'claude-opus-*, claude-sonnet-*');
+    await chọnModelDòng('#ap-rows tr:first-child', ['claude-opus-*', 'claude-sonnet-*']);
     await page.click('button:has-text("Gắn gói vào key")');
     await page.waitForTimeout(2600);
     const sauGắn = await trạngThái(keyHạn);

@@ -204,6 +204,10 @@ func scanKeyPackage(row interface{ Scan(...any) error }) (KeyPackage, error) {
 const keyOwnedClause = `EXISTS (SELECT 1 FROM keys k WHERE k.id = key_packages.key_id)`
 
 // validateAttach canh một lần gắn gói trước khi có hàng nào được ghi.
+// ValidateAttach là phép kiểm của Attach, mở ra để lớp API trả 400 kèm lý do
+// thay vì để lời gắn sai rơi xuống thành lỗi nội bộ.
+func ValidateAttach(in AttachInput) error { return validateAttach(in) }
+
 func validateAttach(in AttachInput) error {
 	if in.KeyID == "" || in.UserID == "" {
 		return fmt.Errorf("gắn gói: thiếu key_id hoặc user_id")
@@ -294,49 +298,15 @@ func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if errPkgRefs != nil {
 		return Group{}, fmt.Errorf("mã hoá nguồn được dùng của gói: %w", errPkgRefs)
 	}
-	err := func() error {
-		for _, line := range in.Lines {
-			var cycleStart, cycleEnd int64
-			if in.QuotaMode == ModeRolling {
-				// Mở chu kỳ đầu ngay, để gói dùng được mà không cần một lần làm
-				// mới riêng.
-				cycleStart = now
-				cycleEnd = now + line.WindowHours*3600*1000
-			}
-			var total any
-			if line.TotalAmount != nil {
-				total = *line.TotalAmount
-			}
-			var packageID any
-			if in.PackageID != "" {
-				packageID = in.PackageID
-			}
-			scope, errScope := encodeScope(line.ScopeModels)
-			if errScope != nil {
-				return fmt.Errorf("mã hoá phạm vi model của dòng %s: %w", line.Dimension, errScope)
-			}
-			scopeRefs, errRefs := encodeScope(line.ScopeRefs)
-			if errRefs != nil {
-				return fmt.Errorf("mã hoá phạm vi nguồn của dòng %s: %w", line.Dimension, errRefs)
-			}
-			if _, errExec := tx.Exec(`
-				INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
-					group_priority, quota_mode, dimension, total_amount, used_amount,
-					window_hours, cycle_start, cycle_end, valid_until, status,
-					created_at, updated_at, created_by, pkg_models, pkg_rpm, scope_models,
-					scope_refs, pkg_refs)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
-				newID("kpkg"), in.KeyID, in.UserID, packageID, groupID, priority,
-				in.QuotaMode, line.Dimension, total, line.WindowHours,
-				cycleStart, cycleEnd, validUntil, now, now, in.CreatedBy,
-				gateModels, in.PkgRPM, scope, scopeRefs, pkgRefs); errExec != nil {
-				return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
-			}
+	nền := nềnGrant{
+		keyID: in.KeyID, userID: in.UserID, packageID: in.PackageID, groupID: groupID,
+		priority: priority, mode: in.QuotaMode, validUntil: validUntil, by: in.CreatedBy,
+		gateModels: gateModels, rpm: in.PkgRPM, pkgRefs: pkgRefs,
+	}
+	for _, line := range in.Lines {
+		if err := chènDòng(tx, nền, line, now); err != nil {
+			return Group{}, err
 		}
-		return nil
-	}()
-	if err != nil {
-		return Group{}, err
 	}
 	return loadGroupOn(tx, in.KeyID, groupID)
 }
@@ -608,4 +578,147 @@ func SetPlanDeadline(db *store.DB, keyID, groupID string, validUntil int64, acto
 		}
 		return nil
 	})
+}
+
+// nềnGrant là phần MỌI dòng của một grant dùng chung: chủ, gói, nhóm, ưu tiên,
+// kiểu tổng, hạn dùng, gate của gói. Một chỗ ghi cho cả lúc gắn gói lẫn lúc
+// thêm dòng vào grant đã có, để hai đường không lệch nhau ở cột nào.
+type nềnGrant struct {
+	keyID, userID, packageID, groupID string
+	priority                          int
+	mode                              string
+	validUntil                        int64
+	by                                string
+	gateModels                        string
+	rpm                               int
+	pkgRefs                           string
+	purge                             bool
+}
+
+func chènDòng(tx *sql.Tx, nền nềnGrant, line Line, now int64) error {
+	var cycleStart, cycleEnd int64
+	if nền.mode == ModeRolling {
+		// Mở chu kỳ đầu ngay, để dòng dùng được mà không cần một lần làm mới
+		// riêng.
+		cycleStart = now
+		cycleEnd = now + line.WindowHours*3600*1000
+	}
+	var total any
+	if line.TotalAmount != nil {
+		total = *line.TotalAmount
+	}
+	var packageID any
+	if nền.packageID != "" {
+		packageID = nền.packageID
+	}
+	scope, errScope := encodeScope(line.ScopeModels)
+	if errScope != nil {
+		return fmt.Errorf("mã hoá phạm vi model của dòng %s: %w", line.Dimension, errScope)
+	}
+	scopeRefs, errRefs := encodeScope(line.ScopeRefs)
+	if errRefs != nil {
+		return fmt.Errorf("mã hoá phạm vi nguồn của dòng %s: %w", line.Dimension, errRefs)
+	}
+	purge := 0
+	if nền.purge {
+		purge = 1
+	}
+	if _, errExec := tx.Exec(`
+		INSERT INTO key_packages (id, key_id, user_id, package_id, group_id,
+			group_priority, quota_mode, dimension, total_amount, used_amount,
+			window_hours, cycle_start, cycle_end, valid_until, status,
+			created_at, updated_at, created_by, pkg_models, pkg_rpm, scope_models,
+			scope_refs, pkg_refs, purge_on_exhaust)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		newID("kpkg"), nền.keyID, nền.userID, packageID, nền.groupID, nền.priority,
+		nền.mode, line.Dimension, total, line.WindowHours,
+		cycleStart, cycleEnd, nền.validUntil, now, now, nền.by,
+		nền.gateModels, nền.rpm, scope, scopeRefs, nền.pkgRefs, purge); errExec != nil {
+		return fmt.Errorf("gắn dòng hạn mức %s: %w", line.Dimension, errExec)
+	}
+	return nil
+}
+
+// AddLines thêm dòng hạn mức vào một grant ĐÃ CÓ trên key: giới hạn riêng của
+// key này trên gói đó, ví dụ "gói 100M token, riêng opus tối đa 20M".
+//
+// Dòng mới mang đúng nền của grant (gói, nhóm, ưu tiên, kiểu tổng, hạn dùng,
+// gate model/rpm/nguồn được dùng) nên nó chạy theo phép VÀ với các dòng sẵn có:
+// dòng nào hết trước thì chặn trước. Gói trong danh mục KHÔNG đổi.
+//
+// Trùng một dòng còn sống (cùng đại lượng, chu kỳ, phạm vi model và nguồn) là
+// lỗi, như khi khai gói. Grant kiểu đặt lại theo chu kỳ thì dòng mới phải có
+// chu kỳ; grant hạn mức một lần thì dòng mới không có chu kỳ.
+func AddLines(db *store.DB, keyID, groupID string, lines []Line, by string) (Group, error) {
+	if keyID == "" || groupID == "" {
+		return Group{}, fmt.Errorf("thêm dòng: thiếu key_id hoặc group_id")
+	}
+	if len(lines) == 0 {
+		return Group{}, fmt.Errorf("thêm dòng: phải có ít nhất một dòng hạn mức")
+	}
+	var group Group
+	errTx := db.Tx(func(tx *sql.Tx) error {
+		rows, err := listOn(tx, keyID)
+		if err != nil {
+			return err
+		}
+		var mẫu *KeyPackage
+		windows := make([]Window, 0, len(rows)+len(lines))
+		for i := range rows {
+			r := rows[i]
+			if r.GroupID != groupID || r.Status == StatusRemoved {
+				continue
+			}
+			if mẫu == nil {
+				mẫu = &rows[i]
+			}
+			if r.Status == StatusDisabled {
+				continue
+			}
+			windows = append(windows, Window{WindowHours: r.WindowHours, Dimension: r.Dimension,
+				TotalAmount: r.TotalAmount, ScopeModels: r.ScopeModels, ScopeRefs: r.ScopeRefs})
+		}
+		if mẫu == nil {
+			return fmt.Errorf("thêm dòng: key %s không có gói %s: %w", keyID, groupID, store.ErrNotFound)
+		}
+		for _, line := range lines {
+			if mẫu.QuotaMode == ModeRolling && line.WindowHours <= 0 {
+				return fmt.Errorf("thêm dòng: gói đặt lại theo chu kỳ nên dòng %s phải khai số giờ lớn hơn 0", line.Dimension)
+			}
+			if mẫu.QuotaMode != ModeRolling && line.WindowHours != 0 {
+				return fmt.Errorf("thêm dòng: gói hạn mức một lần nên dòng %s không có chu kỳ", line.Dimension)
+			}
+			windows = append(windows, Window{WindowHours: line.WindowHours, Dimension: line.Dimension,
+				TotalAmount: line.TotalAmount, ScopeModels: line.ScopeModels, ScopeRefs: line.ScopeRefs})
+		}
+		if err := ValidateWindows(windows); err != nil {
+			return err
+		}
+		gateModels, err := encodeModels(mẫu.PkgModels)
+		if err != nil {
+			return fmt.Errorf("mã hoá danh sách model của gói: %w", err)
+		}
+		pkgRefs, err := encodeScope(mẫu.PkgRefs)
+		if err != nil {
+			return fmt.Errorf("mã hoá nguồn được dùng của gói: %w", err)
+		}
+		nền := nềnGrant{
+			keyID: keyID, userID: mẫu.UserID, packageID: mẫu.PackageID, groupID: groupID,
+			priority: mẫu.GroupPriority, mode: mẫu.QuotaMode, validUntil: mẫu.ValidUntil, by: by,
+			gateModels: gateModels, rpm: mẫu.PkgRPM, pkgRefs: pkgRefs, purge: mẫu.PurgeOnExhaust,
+		}
+		now := store.Now()
+		for _, line := range lines {
+			if err := chènDòng(tx, nền, line, now); err != nil {
+				return err
+			}
+		}
+		out, err := loadGroupOn(tx, keyID, groupID)
+		group = out
+		return err
+	})
+	if errTx != nil {
+		return Group{}, errTx
+	}
+	return group, nil
 }
