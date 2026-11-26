@@ -825,6 +825,18 @@ CREATE TABLE IF NOT EXISTS upstream_accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_upstream_provider ON upstream_accounts(provider);
 
+-- NGUỒN CỦA TỪNG MODEL: credential nào phục vụ được model nào, gom từ tập ứng
+-- viên máy chủ đưa lúc chọn credential và từ sổ request. Máy chủ không nói điều
+-- này cho plugin ở chỗ nào khác. Danh sách model trả cho khách đọc bảng này để
+-- chỉ hiện model mà key đó chạy được. Xem catalog/nguonmodel.go.
+CREATE TABLE IF NOT EXISTS model_sources (
+    model     TEXT NOT NULL,
+    auth_id   TEXT NOT NULL,
+    provider  TEXT NOT NULL DEFAULT '',
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY (model, auth_id)
+);
+
 CREATE TABLE IF NOT EXISTS host_models (
     model         TEXT PRIMARY KEY,
     owned_by      TEXT NOT NULL DEFAULT '',

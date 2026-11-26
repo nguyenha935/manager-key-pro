@@ -518,6 +518,26 @@ var (
 	cursors  = map[string]int64{}
 )
 
+// UsableByKey trả lời câu hỏi tầng key của HandlePick cho MỘT credential, theo
+// CẤU TRÚC: key có được đi qua credential này không (danh sách nhà cung cấp cho
+// phép, credential đã gán). Nó bỏ mọi thứ tạm thời mà HandlePick xét (trần trên
+// nguồn, credential đã cạn): danh sách model hỏi "chạy được không", và một
+// credential tạm hết chỗ thì gọi lại sau vẫn chạy.
+func UsableByKey(allowedProviders []string, bindings []Binding, cand Candidate) bool {
+	if len(allowedProviders) > 0 && !refListed(allowedProviders, cand) {
+		return false
+	}
+	if !hasEnabled(bindings) {
+		return true
+	}
+	for _, b := range bindings {
+		if b.Enabled && candidateMatches(cand.ID, b.AccountRef, cand.Provider) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasEnabled(bindings []Binding) bool {
 	for _, b := range bindings {
 		if b.Enabled {

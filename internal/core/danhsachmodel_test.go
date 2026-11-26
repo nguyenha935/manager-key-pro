@@ -13,6 +13,11 @@ import (
 const khoáThử = "sk-phep-kiem-danh-sach-model"
 
 // dựngApp dựng một App có đúng một key, kèm danh sách model cho phép.
+//
+// Key bật trừ ví để có ĐƯỜNG TRẢ TIỀN: danh sách model chỉ hiện model key chạy
+// được, và một key không gói, không ví thì không chạy được gì (xem
+// bộLọcKhảDụng). Các phép kiểm dưới đây canh lọc theo danh sách model của key
+// và hình dạng thân, không canh đường trả tiền.
 func dựngApp(t *testing.T, choPhép []string) *App {
 	t.Helper()
 	db, errOpen := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
@@ -33,8 +38,8 @@ func dựngApp(t *testing.T, choPhép []string) *App {
 	}
 	if _, err := db.SQL().Exec(`
 		INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce,
-		                  allowed_models, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?)`,
+		                  allowed_models, overflow_to_wallet, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,1,?,?)`,
 		"k1", "u1", crypto.HashKey(khoáThử), []byte{1}, []byte{2},
 		string(raw), now, now); err != nil {
 		t.Fatalf("thêm key: %v", err)

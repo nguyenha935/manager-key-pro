@@ -5,10 +5,14 @@ import (
 	"log"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // Lọc danh sách model BẰNG HOOK SẴN CÓ CỦA MÁY CHỦ, không cần bản vá nào.
@@ -61,7 +65,6 @@ type danhSáchModelOut struct {
 //   - Không phải lượt liệt kê model.
 //   - Không đọc được chuỗi key của người gọi từ header.
 //   - Không tra ra key, hoặc lỗi đọc cơ sở dữ liệu.
-//   - Key không khai danh sách model, tức được dùng tất cả.
 //   - Thân không phải hình dạng danh sách model nào đã biết.
 //   - Lọc xong không bỏ được model nào.
 //
@@ -92,11 +95,13 @@ func (a *App) lọcDanhSáchModel(payload []byte) ([]byte, bool) {
 		}
 		return nil, false
 	}
-	if len(key.AllowedModels) == 0 {
+	giữ, errLọc := a.bộLọcKhảDụng(key, store.Now())
+	if errLọc != nil {
+		log.Printf("[mkp] lọc danh sách model, dựng bộ lọc: %v", errLọc)
 		return nil, false
 	}
 
-	thân, đổi := lọcThânDanhSách(in.Body, key)
+	thân, đổi := lọcThânDanhSách(in.Body, giữ)
 	if !đổi {
 		return nil, false
 	}
@@ -121,7 +126,7 @@ var khoáMảngModel = []string{"data", "models"}
 // rơi hết những trường nó không khai. Phần tử nào KHÔNG đọc ra được tên thì
 // GIỮ LẠI, vì không đọc ra tên là chuyện của hình dạng thân, không phải bằng
 // chứng rằng key không được thấy nó.
-func lọcThânDanhSách(thân []byte, key keys.Key) ([]byte, bool) {
+func lọcThânDanhSách(thân []byte, giữMục func(tên string) bool) ([]byte, bool) {
 	var gốc map[string]json.RawMessage
 	if err := json.Unmarshal(thân, &gốc); err != nil {
 		return nil, false
@@ -135,11 +140,10 @@ func lọcThânDanhSách(thân []byte, key keys.Key) ([]byte, bool) {
 		if err := json.Unmarshal(thô, &mục); err != nil || len(mục) == 0 {
 			continue
 		}
-		pk := policy.Key{ID: key.ID, AllowedModels: key.AllowedModels}
 		giữ := make([]json.RawMessage, 0, len(mục))
 		for _, m := range mục {
 			tên := tênModel(m)
-			if tên == "" || len(policy.AllowedModels(pk, []string{matchName(tên)})) == 1 {
+			if tên == "" || giữMục(matchName(tên)) {
 				giữ = append(giữ, m)
 			}
 		}
@@ -203,4 +207,96 @@ func tênModel(mục json.RawMessage) string {
 func matchName(model string) string {
 	plain, _ := request.Uncloak(strings.TrimPrefix(model, "models/"))
 	return plain
+}
+
+// bộLọcKhảDụng dựng phép hỏi "key này CHẠY ĐƯỢC model ấy không" cho một lượt
+// liệt kê model. Danh sách model trả cho khách chỉ gồm model khả dụng.
+//
+// Một model khả dụng khi đủ ba điều, khớp đúng các cổng của lượt gọi thật:
+//
+//  1. Danh sách model của key cho phép nó.
+//  2. Có đường trả tiền: một gói trên key phục vụ được nó theo cấu trúc
+//     (request.GroupServesModel), hoặc key bật trừ ví.
+//  3. Trên đường ấy còn ít nhất một credential phục vụ model đó mà key được dùng
+//     (danh sách nhà cung cấp, credential gán cho key, nguồn của gói).
+//
+// KHÔNG xét gì tạm thời: hạn mức đang hết, trần trên nguồn, credential đang
+// cooldown hay vừa lỗi 503. Những thứ ấy gọi lại là qua; để model biến mất vì
+// chúng là sai (Cậu chốt 2026-11-26). Rpm cũng không xét.
+//
+// Model chưa có bằng chứng nguồn nào (chưa ai gọi, bản đồ chưa có) thì xét bằng
+// nhà cung cấp ghi trong /v1/models; vẫn không ra credential nào thì GIỮ, vì
+// không biết thì không được ẩn. Model có bằng chứng mà mọi credential đã mất
+// hay bị tắt thì ẩn: chắc chắn không chạy được.
+func (a *App) bộLọcKhảDụng(key keys.Key, now int64) (func(tên string) bool, error) {
+	pk := policy.Key{ID: key.ID, AllowedModels: key.AllowedModels}
+	if !key.Active() || key.Expired(now) {
+		return func(string) bool { return false }, nil
+	}
+	rows, err := plans.List(a.DB, key.ID)
+	if err != nil {
+		return nil, err
+	}
+	groups := plans.GroupsFrom(key.ID, rows)
+	bindings, err := scheduler.ListBindings(a.DB, key.ID)
+	if err != nil {
+		return nil, err
+	}
+	nguồn, biết, err := catalog.ModelSources(a.DB, now)
+	if err != nil {
+		return nil, err
+	}
+	gợiÝ := map[string]string{}
+	if hostModels, errHM := catalog.ServedModels(a.DB); errHM == nil {
+		for _, m := range hostModels {
+			if m.ProviderHint != "" {
+				gợiÝ[m.Model] = m.ProviderHint
+			}
+		}
+	}
+	theoNhàCC := map[string][]catalog.SourceCred{}
+
+	return func(tên string) bool {
+		if len(policy.AllowedModels(pk, []string{tên})) != 1 {
+			return false
+		}
+		creds, đãBiết := nguồn[tên], biết[tên]
+		if !đãBiết {
+			if p := gợiÝ[tên]; p != "" {
+				ds, có := theoNhàCC[p]
+				if !có {
+					ds, _ = catalog.LiveCredsOfProviders(a.DB, []string{p})
+					theoNhàCC[p] = ds
+				}
+				creds, đãBiết = ds, len(ds) > 0
+			}
+		}
+		chạyĐược := func(lọc func(provider, id string) bool) bool {
+			if !đãBiết {
+				return true
+			}
+			for _, c := range creds {
+				if lọc != nil && !lọc(c.Provider, c.ID) {
+					continue
+				}
+				if scheduler.UsableByKey(key.AllowedProviders, bindings,
+					scheduler.Candidate{ID: c.ID, Provider: c.Provider}) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, g := range groups {
+			ok, lọc, errG := request.GroupServesModel(a.DB, g, tên, now)
+			if errG != nil {
+				// Đọc hỏng thì không ẩn: ẩn nhầm là khách mất một model đang chạy.
+				log.Printf("[mkp] lọc danh sách model, xét gói %s: %v", g.ID, errG)
+				return true
+			}
+			if ok && chạyĐược(lọc) {
+				return true
+			}
+		}
+		return key.OverflowToWallet && chạyĐược(nil)
+	}, nil
 }

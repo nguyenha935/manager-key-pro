@@ -225,6 +225,12 @@ func rpmCủaNhóm(g plans.Group) int {
 // khi gói không gán credential nào (hoặc nhóm gắn tay, không có gói trong danh
 // mục): khi ấy không cắt gì.
 func credentialGhimCònDùng(db *store.DB, g plans.Group) (sống []string, cóGhim bool, err error) {
+	return credentialGhim(db, g, true)
+}
+
+// credentialGhim là credentialGhimCònDùng, kèm lựa chọn có xét chỗ dưới trần
+// của gói hay không. Danh sách model không xét: trần đặt lại theo chu kỳ.
+func credentialGhim(db *store.DB, g plans.Group, xétChỗ bool) (sống []string, cóGhim bool, err error) {
 	if g.PackageID == "" {
 		return nil, false, nil
 	}
@@ -241,6 +247,10 @@ func credentialGhimCònDùng(db *store.DB, g plans.Group) (sống []string, cóG
 		if !có {
 			continue
 		}
+		if !xétChỗ {
+			sống = append(sống, c.AccountRef)
+			continue
+		}
 		cònChỗ, errRoom := plans.CredentialHasRoom(db, g.ID, c)
 		if errRoom != nil {
 			return nil, true, errRoom
@@ -250,4 +260,59 @@ func credentialGhimCònDùng(db *store.DB, g plans.Group) (sống []string, cóG
 		}
 	}
 	return sống, true, nil
+}
+
+// GroupServesModel trả lời theo CẤU TRÚC: nhóm gói này có phục vụ được model ấy
+// không, và trên những credential nào. Đây là câu hỏi của danh sách model trả
+// cho khách, nên nó KHÔNG xét gì tạm thời: hạn mức đang hết (đặt lại theo chu
+// kỳ), dòng nguồn đang đầy, trần riêng của gói trên credential. Nó vẫn xét thứ
+// không tự đổi: hạn dùng của gói đã qua, danh sách model của gói, phạm vi model
+// của các dòng, credential gán cho gói, nguồn được dùng.
+//
+// Khớp từng điều với dựngCổngGói và xétNguồn, chỉ bỏ phần tạm thời.
+func GroupServesModel(db *store.DB, g plans.Group, model string, now int64) (bool, func(provider, id string) bool, error) {
+	if d := g.Deadline(); d > 0 && d <= now {
+		return false, nil, nil
+	}
+	common := false
+	var nguồnDòng []string
+	for _, m := range g.Members {
+		if m.Status == plans.StatusRemoved {
+			continue
+		}
+		if m.Status == plans.StatusExpired {
+			return false, nil, nil
+		}
+		if !policy.CheckPackageModel(m.PkgModels, model, model).Allowed {
+			return false, nil, nil
+		}
+		if !m.AppliesTo(model, model) {
+			continue
+		}
+		if m.IsSourceLine() {
+			nguồnDòng = append(nguồnDòng, m.ScopeRefs...)
+		} else {
+			common = true
+		}
+	}
+	if !common && len(nguồnDòng) == 0 {
+		return false, nil, nil
+	}
+	ghim, cóGhim, err := credentialGhim(db, g, false)
+	if err != nil {
+		return false, nil, err
+	}
+	if cóGhim && len(ghim) == 0 {
+		return false, nil, nil
+	}
+	allowed := g.Refs()
+	return true, func(provider, id string) bool {
+		if cóGhim && !plans.RefMatches(ghim, provider, id) {
+			return false
+		}
+		if len(allowed) > 0 && !plans.RefMatches(allowed, provider, id) {
+			return false
+		}
+		return common || plans.RefMatches(nguồnDòng, provider, id)
+	}, nil
 }
