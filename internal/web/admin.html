@@ -1880,7 +1880,7 @@ async function renderKeyPage(){
   _quotaProbers = quota.probers || [];
   _quotaProbersOAuth = quota.probers_oauth || [];
   _bindDraft = null;
-  const tabs = [['tongquan','Tổng quan'],['hanmuc','Hạn mức',(k.plans||[]).length],['log','Log',(k.logs||[]).length],['gioihan','Giới hạn'],['nguon','Nhà cung cấp & credential',(k.bindings||[]).length],['lichsu','Lịch sử']];
+  const tabs = [['tongquan','Tổng quan'],['hanmuc','Hạn mức',(k.plans||[]).length],['log','Log',(k.logs||[]).length],['gioihan','Giới hạn'],['nguon','Nhà cung cấp & credential',boundCount(k)],['lichsu','Lịch sử']];
   const body = keyTab === 'hanmuc' ? keyPlansTab(k) : keyTab === 'log' ? keyLogTab(k) : keyTab === 'gioihan' ? keyLimitsTab(k) : keyTab === 'nguon' ? keyBindingTab(k) : keyTab === 'lichsu' ? keyHistoryTab(k) : keyOverviewTab(k);
   return '<div class="crumbs"><a onclick="navigate(\'keys\')">Key</a><span>›</span><b>'+esc(k.name || k.masked)+'</b></div>'
     + masthead(esc(k.masked)+' · Tạo '+fmtDay(k.created_at)+' · Dùng cuối '+timeAgoText(k.last_used_at), esc(k.name || 'Key không tên')+' '+keyStatePill(k), '',
@@ -1897,7 +1897,7 @@ function keyOverviewTab(k){
     + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+(Number(serving.valid_until) > 0 ? 'hạn dùng đến '+fmtShortDate(serving.valid_until) : 'không thời hạn') : fmtInt(plans.length)+' gói')+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Hạn key</p><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
-    + '<div class="card card-pad"><p class="eyebrow">Giới hạn</p><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+((k.bindings||[]).length ? fmtInt(k.bindings.length)+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' mục cho phép' : 'Mọi nhà cung cấp'))+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Giới hạn</p><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+(boundCount(k) ? fmtInt(boundCount(k))+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' mục cho phép' : 'Mọi nhà cung cấp'))+'</div></div>'
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Chỉ key này', '', 'ok', true)
     + '<div id="ua-host"><div class="skel" style="height:300px"></div></div>'
@@ -2161,10 +2161,13 @@ async function saveKeyLimits(id){
   } catch(e){ fail(e); }
 }
 /* ===== Tab Nhà cung cấp & credential ===== */
+/* boundCount đếm credential gán cố định ĐANG BẬT. Hàng đã tắt vẫn nằm trong
+ * k.bindings để bật lại được, nhưng không chặn lượt gọi nào. */
+const boundCount = k => (k.bindings||[]).filter(b => b.enabled !== false).length;
 function bindingDraft(k){
   if (_bindDraft) return _bindDraft;
   const list = (k.bindings||[]).map(b => Object.assign({}, b)).sort((a, b) => (a.priority||0) - (b.priority||0));
-  _bindDraft = { bound: list.length > 0, mode: k.binding_mode || 'cpa', strategy: k.binding_strategy || 'priority', list };
+  _bindDraft = { bound: list.some(b => b.enabled !== false), mode: k.binding_mode || 'cpa', strategy: k.binding_strategy || 'priority', list };
   return _bindDraft;
 }
 const authOf = ref => _cpaAuths.find(a => a.id === ref || (String(ref).indexOf(':') >= 0 && String(ref).endsWith(':'+a.id))) || null;
@@ -2244,7 +2247,12 @@ function renderBindTable(){
   put('bd-modes', bindModeCard(d));
   put('bd-picker-host', bindPicker(d));
   put('bd-pill', d.bound ? pill('Đang gán '+fmtInt(d.list.length)+' credential', 'ink') : pill('Dùng danh sách cho phép', ''));
-  put('bd-count', fmtInt(d.list.length));
+  /* Đầu khối và nút Lưu LUÔN hiện. Bản trước đặt chúng trong bd-bound-wrap,
+   * khối bị ẩn khi tắt công tắc, nên trạng thái tắt không bao giờ lưu được. */
+  put('bd-bound-head', sectionHead('Credential được gán', fmtInt(d.list.length), d.bound ? 'Ghi đè danh sách cho phép' : 'Đang tắt',
+    btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+_keyState.id+'\')'), d.bound ? 'ok' : 'warn'));
+  put('bd-off-note', d.bound ? '' : '<div class="note" style="margin-bottom:12px">Bấm <b>Lưu</b> để key chỉ dùng danh sách cho phép bên dưới.'
+    + (d.list.length ? ' '+fmtInt(d.list.length)+' credential đã gán được giữ lại kèm trần, không dùng tới khi bật lại.' : '') + '</div>');
   put('bd-allow-head', sectionHead('Danh sách cho phép', '', d.bound ? 'Áp trước, rồi mới tới credential gán cố định' : 'Áp dụng khi không gán cố định', btn('Lưu', 'primary sm', '', 'saveAllowedProviders(\''+_keyState.id+'\')'), d.bound ? 'warn' : 'ok'));
   const tg = document.getElementById('bd-bound'); if (tg) tg.checked = d.bound;
   const bw = document.getElementById('bd-bound-wrap'); if (bw) bw.style.display = d.bound ? '' : 'none';
@@ -2254,8 +2262,8 @@ function keyBindingTab(k){
   const d = bindingDraft(k);
   onRendered(() => { renderBindTable(); treeCount('kb-tree'); });
   return '<div class="strip bind" style="margin-bottom:14px"><label class="t">'+toggle('bd-bound', d.bound, '_bindDraft.bound=this.checked;renderBindTable()')+'Gán credential cố định cho key này</label><span class="sub" style="font-size:12.5px">Ba lớp áp lần lượt, mỗi lớp chỉ hẹp thêm: gói của key, rồi danh sách cho phép, rồi credential gán ở đây. Bật: key đi qua phần còn lại sau cả ba. Tắt: dừng ở hai lớp đầu.</span><span id="bd-pill"></span></div>'
+    + '<div id="bd-bound-head"></div><div id="bd-off-note"></div>'
     + '<div id="bd-bound-wrap">'
-    + sectionHead('Credential được gán', '<span id="bd-count"></span>', 'Ghi đè danh sách cho phép', btn('Lưu', 'primary sm', '', 'saveBoundCredentials(\''+k.id+'\')'))
     + '<div id="bd-modes" style="margin-bottom:12px"></div>'
     + '<div id="bd-table"></div>'
     + '<div class="note" style="margin-top:10px">Bấm <b>Sửa trần</b> trên một hàng để cài. Trần <b>% hạn mức nhà cung cấp</b> chỉ chặn được với credential có bản chụp, tức hàng nào có thanh ở cột <b>Hạn mức còn lại</b>. Credential không dò được thì đặt trần tay hoặc để không giới hạn. Hết trần thì lượt kế chuyển sang credential khác; không còn cái nào thì request bị từ chối 503.</div>'
@@ -2281,12 +2289,15 @@ function keyBindingTab(k){
  * danh sách cho phép: keyInputFrom lấy allowed_* từ _keyState, không từ cây. */
 async function saveBoundCredentials(id){
   const d = _bindDraft;
-  const bindings = d.bound ? d.list.map((b, i) => ({account_ref: b.account_ref, share_percent: 100, priority: i, enabled: b.enabled !== false, cap_kind: b.cap_kind||'none', cap_dimension: b.cap_dimension||'token', cap_amount: Number(b.cap_amount)||0, cap_window_hours: Number(b.cap_window_hours)||24})) : [];
+  /* Tắt KHÔNG xoá: mọi hàng được giữ kèm trần với enabled=false. Bộ chọn
+   * credential coi key không có ràng buộc nào đang bật là key không gán, nên
+   * tắt vẫn dừng ở hai lớp đầu, còn bật lại là dùng tiếp đúng danh sách cũ. */
+  const bindings = d.list.map((b, i) => ({account_ref: b.account_ref, share_percent: 100, priority: i, enabled: d.bound, cap_kind: b.cap_kind||'none', cap_dimension: b.cap_dimension||'token', cap_amount: Number(b.cap_amount)||0, cap_window_hours: Number(b.cap_window_hours)||24}));
   if (d.bound && !bindings.length){ bad('Chưa gán credential nào', 'Tắt gán cố định hoặc gán ít nhất một credential'); return; }
   try {
     await apiPost('/keys/bindings', {key_id: id, bindings});
     await apiPost('/keys/update', keyInputFrom(_keyState, {binding_mode: d.mode, binding_strategy: d.strategy}));
-    ok(d.bound ? 'Đã lưu ' + fmtInt(bindings.length) + ' credential được gán' : 'Đã tắt gán cố định');
+    ok(d.bound ? 'Đã lưu ' + fmtInt(bindings.length) + ' credential được gán' : 'Đã tắt gán cố định' + (bindings.length ? ', giữ lại ' + fmtInt(bindings.length) + ' credential để bật lại' : ''));
     navigate('key', id);
   } catch(e){ fail(e); }
 }

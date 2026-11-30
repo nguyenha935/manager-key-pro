@@ -2,6 +2,14 @@
 
 ## Chưa phát hành
 
+- **Tắt "Gán credential cố định cho key này" lưu được, và giữ danh sách**:
+  tắt công tắc từng ẩn cả nút Lưu của khối "Credential được gán", nên trạng
+  thái tắt không bao giờ lưu được. Nút Lưu giờ luôn hiện. Lưu ở trạng thái tắt
+  giữ mọi credential đã gán kèm trần với `enabled=false` thay vì xoá sạch như
+  mã cũ, nên bật lại là dùng tiếp đúng danh sách cũ. Bộ chọn credential vốn coi
+  key không có ràng buộc nào đang bật là key không gán, nên định tuyến không
+  đổi. `/keys/bindings` chỉ đòi credential còn trong danh mục với hàng đang
+  bật. Số đếm trên tab và ở Tổng quan chỉ tính credential đang bật.
 - **Danh sách model của key chỉ gồm model chạy được**: `/v1/models` (và dạng
   gemini, Codex) giờ lọc cho MỌI key, không chỉ key khai danh sách model. Model
   hiện khi key được phép gọi nó, có đường trả tiền (một gói trên key phục vụ

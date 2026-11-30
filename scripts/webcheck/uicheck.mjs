@@ -1750,6 +1750,91 @@ if (thanhHanMuc.hỏng) {
   }
 }
 
+/* ---------------------------------------------- tắt gán cố định lưu được
+ *
+ * Bản trước đặt nút Lưu của khối "Credential được gán" trong chính phần bị
+ * ẩn khi tắt công tắc, nên trạng thái tắt không bao giờ lưu được. Và nếu gọi
+ * được lệnh lưu thì nó gửi danh sách rỗng, tức xoá luôn credential và trần đã
+ * cài. Nay tắt giữ danh sách với enabled=false.
+ *
+ * Cảnh này tự dựng điều nó cần trên BẢN SAO: dọn danh sách của key mới nhất,
+ * gán đúng một credential đang có trong danh mục, lưu bật, rồi tắt, lưu, đọc
+ * lại, bật lại, lưu, đọc lại. Không dựa vào việc key ấy hôm nay gán gì. */
+const tatGan = await page.evaluate(async () => {
+  const đợi = ms => new Promise(r => setTimeout(r, ms));
+  const r = await apiGet('/keys');
+  const id = ((r.keys || [])[0] || {}).id;
+  if (!id) return { boQua: 'không đọc được key nào' };
+  const tabNguồn = () => [...document.querySelectorAll('button')].find(e => /Nhà cung cấp/i.test(e.innerText));
+  const mởTab = async () => {
+    await navigate('key', id);
+    await đợi(2600);
+    const t = tabNguồn();
+    if (t) t.click();
+    await đợi(1800);
+  };
+  const gạt = () => document.getElementById('bd-bound');
+  const bấmGạt = async () => { document.querySelector('label.t .toggle span').click(); await đợi(800); };
+  const nútLưu = () => [...document.querySelectorAll('#bd-bound-head button')].find(b => /Lưu/.test(b.innerText));
+  await mởTab();
+  if (!gạt()) return { hỏng: 'không thấy công tắc gán cố định' };
+  if (!gạt().checked) await bấmGạt();
+  _bindDraft.list = [];
+  renderBindTable();
+  const o = document.querySelector('#bd-picker input[type=checkbox]');
+  if (!o) return { boQua: 'danh mục bản sao không có credential nào để gán' };
+  o.click();
+  const g = [...document.querySelectorAll('button')].find(e => /Gán các credential/i.test(e.innerText));
+  if (!g) return { hỏng: 'không thấy nút Gán các credential đã chọn' };
+  g.click();
+  await đợi(1200);
+  if (!nútLưu()) return { hỏng: 'khối đang bật mà không thấy nút Lưu' };
+  nútLưu().click();
+  await đợi(2600);
+  await mởTab();
+  const bật = { bound: _bindDraft.bound, soHang: _bindDraft.list.length };
+  await bấmGạt();
+  const n = nútLưu();
+  const hiệnNút = !!n && n.getClientRects().length > 0;
+  if (!hiệnNút) return { bật, hiệnNút };
+  n.click();
+  await đợi(2600);
+  await mởTab();
+  const tắt = { bound: _bindDraft.bound, gạt: gạt().checked, soHang: _bindDraft.list.length, tab: (tabNguồn() || {}).innerText || '' };
+  await bấmGạt();
+  nútLưu().click();
+  await đợi(2600);
+  await mởTab();
+  const bậtLại = { bound: _bindDraft.bound, gạt: gạt().checked, soHang: _bindDraft.list.length };
+  return { bật, hiệnNút, tắt, bậtLại };
+});
+// Ảnh trạng thái tắt CHƯA lưu, để người xem thấy nút Lưu và lời nhắc.
+await page.evaluate(async () => {
+  document.querySelector('label.t .toggle span').click();
+  await new Promise(r => setTimeout(r, 800));
+  window.scrollTo(0, 0);
+});
+await page.screenshot({ path: `${OUT}/00h-tat-gan-co-dinh.png` });
+await page.evaluate(async () => {
+  document.querySelector('label.t .toggle span').click();
+  await new Promise(r => setTimeout(r, 800));
+});
+if (tatGan.boQua) {
+  console.log('    bỏ qua chốt tắt gán cố định:', tatGan.boQua);
+} else if (tatGan.hỏng) {
+  ok('dựng được key gán một credential trên bản sao', false, tatGan.hỏng);
+} else {
+  console.log('    tắt gán cố định:', JSON.stringify(tatGan));
+  ok('lưu được trạng thái bật với một credential', tatGan.bật.bound && tatGan.bật.soHang === 1, JSON.stringify(tatGan.bật));
+  ok('tắt công tắc thì nút Lưu của khối gán vẫn hiện', tatGan.hiệnNút);
+  if (tatGan.tắt) {
+    ok('lưu tắt rồi tải lại: công tắc vẫn tắt', !tatGan.tắt.bound && !tatGan.tắt.gạt, JSON.stringify(tatGan.tắt));
+    ok('tắt giữ lại danh sách credential đã gán', tatGan.tắt.soHang === 1, JSON.stringify(tatGan.tắt));
+    ok('tab không đếm credential đã tắt', /\b0$/.test(tatGan.tắt.tab.trim()), JSON.stringify(tatGan.tắt.tab));
+    ok('bật lại dùng tiếp đúng danh sách cũ', tatGan.bậtLại.bound && tatGan.bậtLại.gạt && tatGan.bậtLại.soHang === 1, JSON.stringify(tatGan.bậtLại));
+  }
+}
+
 // ------------------------------------- tầng key: trần cũng cài trong modal
 //
 // CHUẨN CHUNG cho hai tầng, và đây là phép kiểm giữ nó. Bản trước nhồi tới năm
