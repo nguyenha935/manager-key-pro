@@ -440,6 +440,12 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 	}
 	if !in.Force {
 		for _, b := range in.Bindings {
+			// Hàng đã tắt không chặn lượt gọi nào, nên credential của nó có đã
+			// rời CPA cũng không sao. Đòi nó còn sống thì trạng thái tắt không
+			// lưu được đúng lúc cần tắt nhất.
+			if !b.Enabled {
+				continue
+			}
 			known, errKnown := catalog.RefKnown(a.DB, b.AccountRef)
 			if errKnown != nil {
 				return nil, errKnown
