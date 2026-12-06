@@ -144,14 +144,20 @@ func metaString(meta map[string]any, key string) string {
 // WebSocket BidiGenerateContent của Gemini.
 func KindFromPath(path string) string {
 	lowered := strings.ToLower(path)
+	pathOnly := lowered
+	if i := strings.IndexByte(pathOnly, '?'); i >= 0 {
+		pathOnly = pathOnly[:i]
+	}
 	switch {
-	case strings.Contains(lowered, "count_tokens") || strings.Contains(lowered, "counttokens"):
+	case strings.Contains(pathOnly, "count_tokens") || strings.Contains(pathOnly, "counttokens"):
 		return KindCount
-	case strings.HasSuffix(lowered, "/embeddings") || strings.Contains(lowered, "embedcontent"):
+	case strings.HasSuffix(pathOnly, "/embeddings") || strings.Contains(pathOnly, "embedcontent"):
 		return KindEmbed
-	case strings.Contains(lowered, "bidigeneratecontent"):
+	case strings.HasSuffix(pathOnly, "/rerank"):
+		return KindRerank
+	case strings.Contains(pathOnly, "bidigeneratecontent"):
 		return KindLive
-	case strings.HasSuffix(lowered, "/systemone"):
+	case strings.HasSuffix(pathOnly, "/systemone"):
 		return KindDecide
 	}
 	return KindChat

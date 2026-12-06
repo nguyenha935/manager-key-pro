@@ -104,6 +104,8 @@ type Config struct {
 	// SystemOne phục vụ POST /v1/systemone (Jev và các model quyết định),
 	// cùng lý do với Embeddings. Nil thì tuyến không có.
 	SystemOne http.Handler
+	// Rerank phục vụ POST /v1/rerank và POST /v2/rerank. Nil thì tuyến không có.
+	Rerank http.Handler
 }
 
 // Server là cổng người dùng.
@@ -134,6 +136,7 @@ type Server struct {
 	live       http.Handler
 	livePaths  []string
 	systemone  http.Handler
+	rerank     http.Handler
 }
 
 // current là cổng đang chạy trong tiến trình này.
@@ -189,6 +192,7 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 		live:       cfg.Live,
 		livePaths:  cfg.LivePaths,
 		systemone:  cfg.SystemOne,
+		rerank:     cfg.Rerank,
 	}
 	s.mux = s.routes()
 	s.http = &http.Server{
@@ -294,6 +298,18 @@ func (s *Server) routes() *http.ServeMux {
 	// System One: cùng lý do không chặn tần suất như embeddings.
 	if s.systemone != nil {
 		mux.Handle("POST /v1/systemone", s.systemone)
+	}
+	// Rerank: nhận cả /v1/rerank (chuẩn / Jina / Voyage / TEI) và /v2/rerank (Cohere v2).
+	// Các phương thức khác POST bị từ chối bằng 405 Method Not Allowed.
+	if s.rerank != nil {
+		mux.Handle("POST /v1/rerank", s.rerank)
+		mux.Handle("POST /v2/rerank", s.rerank)
+		notAllowed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", http.MethodPost)
+			writeErr(w, http.StatusMethodNotAllowed, "chỉ nhận POST")
+		})
+		mux.Handle("GET /v1/rerank", notAllowed)
+		mux.Handle("GET /v2/rerank", notAllowed)
 	}
 
 	mux.HandleFunc("GET /config", s.publicConfig)

@@ -812,6 +812,30 @@ fi
 
 # Đơn còn trỏ về một gói thì phải mang tên gói chụp lúc mua: bậc 18 điền lại
 # cho đơn cũ, và đường mua ghi nó trong cùng giao dịch với đơn.
+if bang_co rerank_protocols; then
+	check "kết quả giao thức của cặp rerank không còn" \
+		"SELECT COUNT(*) FROM rerank_protocols p
+		  WHERE NOT EXISTS (SELECT 1 FROM rerank_targets t
+		                     WHERE t.credential_id = p.credential_id AND t.model = p.model);"
+	check "cặp rerank dùng được mà không giao thức nào thành công" \
+		"SELECT COUNT(*) FROM rerank_targets t
+		  WHERE t.state = 'ok'
+		    AND EXISTS (SELECT 1 FROM rerank_protocols p
+		                 WHERE p.credential_id = t.credential_id AND p.model = t.model)
+		    AND NOT EXISTS (SELECT 1 FROM rerank_protocols p
+		                     WHERE p.credential_id = t.credential_id AND p.model = t.model
+		                       AND p.state = 'ok');"
+fi
+if bang_co rerank_providers; then
+	check "nguồn rerank có bản mã nhưng thiếu nonce" \
+		"SELECT COUNT(*) FROM rerank_providers
+		  WHERE key_cipher IS NOT NULL AND length(key_cipher) > 0
+		    AND (key_nonce IS NULL OR length(key_nonce) = 0);"
+	check "nguồn rerank mượn khoá lại giữ bản mã riêng" \
+		"SELECT COUNT(*) FROM rerank_providers
+		  WHERE key_from <> '' AND key_cipher IS NOT NULL AND length(key_cipher) > 0;"
+fi
+
 if cot_co orders package_name; then
 	check "đơn hàng còn trỏ về gói mà thiếu tên gói" \
 		"SELECT COUNT(*) FROM orders WHERE package_id IS NOT NULL AND package_name = '';"

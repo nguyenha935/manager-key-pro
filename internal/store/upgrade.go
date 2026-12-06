@@ -1197,3 +1197,74 @@ func upgradeV20ToV21(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV21ToV22 thêm bốn bảng cho đường Rerank chính thức (/v1/rerank và
+// /v2/rerank): rerank_targets, rerank_protocols, rerank_marks và rerank_providers.
+func upgradeV21ToV22(ctx context.Context, db *sql.DB) error {
+	steps := []string{
+		`CREATE TABLE IF NOT EXISTS rerank_targets (
+			credential_id  TEXT NOT NULL,
+			model          TEXT NOT NULL,
+			upstream       TEXT NOT NULL,
+			provider       TEXT NOT NULL,
+			dialect        TEXT NOT NULL,
+			detected_by    TEXT NOT NULL,
+			state          TEXT NOT NULL DEFAULT 'pending',
+			state_at       INTEGER NOT NULL DEFAULT 0,
+			http_status    INTEGER NOT NULL DEFAULT 0,
+			detail         TEXT NOT NULL DEFAULT '',
+			usage_reported INTEGER NOT NULL DEFAULT 0,
+			enabled        INTEGER NOT NULL DEFAULT 1,
+			seen_at        INTEGER NOT NULL,
+			PRIMARY KEY (credential_id, model)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_rerank_targets_model ON rerank_targets(model)`,
+		`CREATE TABLE IF NOT EXISTS rerank_protocols (
+			credential_id TEXT NOT NULL,
+			model         TEXT NOT NULL,
+			protocol      TEXT NOT NULL,
+			state         TEXT NOT NULL,
+			http_status   INTEGER NOT NULL DEFAULT 0,
+			detail        TEXT NOT NULL DEFAULT '',
+			state_at      INTEGER NOT NULL,
+			PRIMARY KEY (credential_id, model, protocol)
+		)`,
+		`CREATE TABLE IF NOT EXISTS rerank_marks (
+			model     TEXT PRIMARY KEY,
+			marked_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS rerank_providers (
+			id         TEXT PRIMARY KEY,
+			name       TEXT NOT NULL,
+			dialect    TEXT NOT NULL,
+			base_url   TEXT NOT NULL DEFAULT '',
+			key_from   TEXT NOT NULL DEFAULT '',
+			key_cipher BLOB,
+			key_nonce  BLOB,
+			key_last4  TEXT NOT NULL DEFAULT '',
+			proxy_url  TEXT NOT NULL DEFAULT '',
+			models     TEXT NOT NULL DEFAULT '[]',
+			priority   INTEGER NOT NULL DEFAULT 0,
+			disabled   INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+	}
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v21 lên v22: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v21 lên v22: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 22 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v21 lên v22 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v21 lên v22: %w", err)
+	}
+	return nil
+}

@@ -778,11 +778,11 @@ const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
   {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
   {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : l.kind === 'decide' ? ' '+pill('Decision', 'info') : '') : n(); }},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'rerank' ? ' '+pill('Rerank', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : l.kind === 'decide' ? ' '+pill('Decision', 'info') : '') : n(); }},
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
-  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'decide' || l.kind === 'live') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
+  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'rerank' || l.kind === 'decide' || l.kind === 'live') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(Shared.fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
@@ -3372,7 +3372,7 @@ async function renderLogs(){
       + ctl('Nguồn token', sel('lf-src', [['','Tất cả'],['upstream','Nhà cung cấp khai'],['estimated','Ước tính']], logState.token_source))
       + ctl('Nhà cung cấp', sel('lf-provider', [['','Tất cả']].concat(provs.map(p => [p, p])), logState.provider))
       + '<div></div>'
-      + ctl('Loại', sel('lf-kind', [['','Tất cả'],['chat','Chat'],['count','Đếm token'],['embed','Embeddings'],['live','Gemini Live'],['decide','Decision']], logState.kind))
+      + ctl('Loại', sel('lf-kind', [['','Tất cả'],['chat','Chat'],['count','Đếm token'],['embed','Embeddings'],['rerank','Rerank'],['live','Gemini Live'],['decide','Decision']], logState.kind))
       + ctl('Mã HTTP', inp('lf-http', logState.http_status, '429', 'text'))
       + ctl('Request ID', inp('lf-rid', logState.request_id, 'uuid', 'text'))
       + ctl('Có đọc cache', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-cache"'+(logState.cache ? ' checked' : '')+'> Chỉ request có đọc cache</label>')
@@ -3703,11 +3703,11 @@ async function sysPaths(){
 let apiTab = 'embeddings';
 function apiTabPick(t){ apiTab = t; navigate('apis'); }
 async function renderApis(){
-  const part = apiTab === 'live' ? await renderLive() : apiTab === 'decide' ? await renderDecide() : await renderEmbeddings();
+  const part = apiTab === 'rerank' ? await renderRerank() : apiTab === 'live' ? await renderLive() : apiTab === 'decide' ? await renderDecide() : await renderEmbeddings();
   return masthead('Model', 'API bổ sung',
       'CPA không có các đường này, nên plugin tự phục vụ chúng trên cổng trang người dùng, bằng credential khai trong config.yaml của CPA hoặc nguồn người vận hành thêm vào plugin, và tính tiền bằng đúng key, gói và giá như mọi request.',
       part.dock)
-    + pageTabs([['embeddings','Embeddings'],['live','Gemini Live'],['decide','Decision']], apiTab, id => 'apiTabPick(\''+id+'\')') + part.body;
+    + pageTabs([['embeddings','Embeddings'],['rerank','Rerank'],['live','Gemini Live'],['decide','Decision']], apiTab, id => 'apiTabPick(\''+id+'\')') + part.body;
 }
 
 /* ===== Embeddings =====
@@ -3812,6 +3812,103 @@ async function renderEmbeddings(){
     + '</div>'};
 }
 let _embSample = '';
+
+/* ===== Rerank ===== */
+const RR_STATE = {
+  ok: ['Dùng được', 'ok'],
+  pending: ['Chưa gọi thử', 'warn'],
+  failed: ['Nhà cung cấp từ chối', 'bad'],
+  unsupported: ['Chưa có giao thức', ''],
+};
+const RR_DIALECT = {
+  openai: 'Chuẩn OpenAI / Jina / vLLM (tự dò)',
+  cohere: 'Cohere (/v2/rerank)',
+  voyage: 'Voyage (/v1/rerank)',
+  tei: 'TEI (/rerank)',
+};
+const RR_PROTO = {cohere: 'Cohere / Jina', voyage: 'Voyage', tei: 'TEI'};
+const RR_WHY = {name: 'tên model', litellm: 'litellm khai là rerank', operator: 'đánh dấu tay', own: 'nguồn riêng của MKP'};
+let _rrProviders = [], _rrBorrowable = [], _rrPoll = null, _rrSample = '';
+async function renderRerank(){
+  const [ov, ps] = await Promise.all([apiGet('/rerank'), apiGet('/portal/status').catch(macDinh(null))]);
+  const list = ov.targets || [], scan = ov.scan || {};
+  const models = [...new Set(list.map(t => t.model))];
+  const usable = models.filter(m => list.some(t => t.model === m && t.state === 'ok' && t.enabled));
+  const broken = list.filter(t => t.state === 'failed').length;
+  if (ov.syncing) rrPollUntilDone();
+
+  const p = (ps && ps.portal) || {};
+  const base = p.public_url ? originOf(p.public_url) : (p.addr ? 'http://'+p.addr : '');
+  const url = base ? base + '/v1/rerank' : '';
+  const urlV2 = base ? base + '/v2/rerank' : '';
+  const sample = 'curl '+(url || 'https://<tên miền>/v1/rerank')+' \\\n  -H "Authorization: Bearer <key>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model": "'+(usable[0] || models[0] || '<model>')+'", "query": "xin chào", "documents": ["tài liệu 1", "tài liệu 2"], "top_n": 2}\'';
+  _rrSample = sample;
+
+  const rows = list.map(t => {
+    const st = RR_STATE[t.state] || [t.state, ''];
+    const prots = t.protocols || [];
+    const why = t.detail ? (t.http_status && prots.length < 2 ? 'HTTP '+t.http_status+': ' : '') + t.detail : '';
+    const okp = prots.filter(x => x.state === 'ok').map(x => RR_PROTO[x.protocol] || x.protocol);
+    const protoTitle = prots.map(x => (RR_PROTO[x.protocol] || x.protocol)+': '+(x.state === 'ok' ? 'xếp hạng được' : (x.http_status ? 'HTTP '+x.http_status+' ' : '')+x.detail)).join('\n');
+    const extra = t.state === 'ok' ? (t.usage_reported ? 'nhà cung cấp khai số liệu' : 'token ước tính') : (why ? esc(why) : '');
+    const cool = t.cooling ? ' '+pill('cooldown tới '+fmtFull(t.cooling).slice(11), 'warn') : '';
+    const name = t.upstream && t.upstream !== t.model ? two(esc(t.model), 'gửi nhà cung cấp: '+esc(t.upstream)) : two(esc(t.model), '');
+    return tr([
+      td(name),
+      td(two(esc(t.label || Shared.maRequestNgan(t.credential_id)), esc(t.kind || ''))),
+      td(okp.length ? '<span title="'+esc(protoTitle)+'">'+okp.map(code).join(' ')+'</span>'
+        : '<span class="muted" title="'+esc(protoTitle)+'">'+esc(RR_DIALECT[t.dialect] || 'Không có')+'</span>', 'wrap'),
+      td(esc(RR_WHY[t.detected_by] || t.detected_by), 'muted'),
+      td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(extra ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+extra+'</div>' : ''), 'wrap'),
+      td('<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">'
+        + (t.dialect ? btn('Gọi thử', 'sm', 'refresh', "rrProbe('"+esc(t.credential_id)+"','"+esc(t.model)+"')") : '')
+        + toggle('', t.enabled, "rrToggle('"+esc(t.credential_id)+"','"+esc(t.model)+"',this.checked)")+'</div>', 'r'),
+    ], '', 'data-rerank="'+esc(t.credential_id)+'|'+esc(t.model)+'"');
+  });
+  const kinds = (scan.kinds || []).map(k => tr([
+    td(code(k.kind)),
+    td(k.kind === 'openai-compatibility' ? RR_DIALECT.openai : (k.kind === 'mkp-rerank' ? 'Nguồn riêng của MKP' : 'Chưa hỗ trợ'), 'muted'),
+    td(fmtInt(k.credentials)+(k.disabled ? ' ('+fmtInt(k.disabled)+' đang tắt)' : ''), 'r'),
+    td(fmtInt(k.models), 'r'),
+    td(fmtInt(k.rerank), 'r'),
+  ]));
+  const marks = ov.marks || [];
+  _rrProviders = ov.providers || [];
+  _rrBorrowable = ov.borrowable_keys || [];
+  const provRows = _rrProviders.map(x => {
+    const ms = (x.models || []).map(m => m.alias && m.alias !== m.name ? m.alias+' → '+m.name : m.name);
+    const keyLine = x.key_from ? 'mượn khoá của '+(x.key_from_label || x.key_from) : (x.has_key ? 'khoá …'+x.key_last4 : 'không khoá');
+    const st = x.error ? pill('Lỗi khoá', 'bad', true) : (x.disabled ? pill('Đang tắt', '', true) : pill('Đang bật', 'ok', true));
+    return tr([
+      td(two(esc(x.name), esc(keyLine))),
+      td(esc(RR_DIALECT[x.dialect] || x.dialect), 'muted'),
+      td(x.base_url ? '<span class="mono" style="font-size:12px">'+esc(x.base_url)+'</span>' : '<span class="muted">-</span>', 'wrap'),
+      td(esc(ms.join(', ')), 'wrap'),
+      td(st+(x.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(x.error)+'</div>' : ''), 'wrap'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "rrProviderForm('"+esc(x.id)+"')")+ibtn('trash', "rrProviderDelete('"+esc(x.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+    ], '', 'data-rr-prov="'+esc(x.id)+'"');
+  });
+  const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
+  return {dock, body: '<span class="help">Plugin phục vụ cả /v1/rerank (chuẩn Cohere v1, Jina, Voyage, vLLM, TEI) và /v2/rerank (Cohere v2) trên cổng trang người dùng, nhận cả top_n lẫn top_k và tính tiền bằng đúng key, gói và bảng giá.</span>'
+    + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + (urlV2 ? '<span class="help">Hỗ trợ thêm khuôn Cohere v2 tại <span class="mono">'+esc(urlV2)+'</span>. Tên miền dùng chung với API cần chuyển riêng /v1/rerank và /v2/rerank về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>' : '')
+    + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_rrSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
+    + sectionHead('Model rerank', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'rrScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
+    + table(['Model', 'Credential', 'Giao thức', 'Cách nhận biết', 'Trạng thái', {l:'Hành động', c:'r'}], rows,
+        'Chưa thấy model rerank nào. Khai model trong config.yaml của CPA, thêm nguồn riêng bên dưới, hoặc đánh dấu tay một model.')
+    + '<div style="height:16px"></div>' + sectionHead('Nguồn riêng của MKP', fmtInt(_rrProviders.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "rrProviderForm('')"), 'ok')
+    + table(['Tên gọi', 'Giao thức', 'Endpoint', 'Model', 'Trạng thái', {l:'Hành động', c:'r'}], provRows,
+        'Chưa có nguồn riêng nào. Thêm nhà cung cấp rerank như Cohere, Jina, Voyage, SiliconFlow, vLLM hoặc TEI; có thể mượn sẵn khoá từ nguồn Embeddings hoặc CPA.')
+    + '<span class="help">Khoá riêng được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại; mkpctl rotate-secret mã lại cả bảng này.</span>'
+    + '<div style="height:16px"></div>' + sectionHead('Loại credential đã quét', '', scan.at ? 'Quét lúc '+fmtFull(scan.at) : '', '', 'ok', true)
+    + table(['Loại khối', 'Giao thức', {l:'Credential', c:'r'}, {l:'Số model', c:'r'}, {l:'Số model rerank', c:'r'}], kinds, 'Chưa quét được config.yaml của CPA.')
+    + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model mà tên không nói là rerank', '', 'ok', true)
+    + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi nhà cung cấp)', inp('rr-mark', '', 'ví dụ jina-colbert-v2'))+btn('Đánh dấu', 'primary', 'plus', 'rrMark(val(\'rr-mark\'), true)')+'</div>'
+    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "rrMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
+    + '</div>'};
+}
+
 
 /* ===== Gemini Live =====
  *
@@ -4148,6 +4245,73 @@ async function embMark(model, on){
   try { await apiPost('/embeddings/mark', {model, embedding: on}); ok(on ? 'Đã đánh dấu' : 'Đã bỏ đánh dấu', model); navigate('apis'); } catch(e){ fail(e); }
 }
 
+function rrProviderForm(id){
+  const p = _rrProviders.find(x => x.id === id) || {dialect: 'openai', key_from: '', models: [], priority: 0};
+  const hai = (a, b) => '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">'+a+b+'</div>';
+  const borrowOpts = [['', 'Dùng khoá riêng hoặc không khoá']].concat(_rrBorrowable.map(b => [b.id, b.label + ' (' + b.kind + ')']));
+  showDialog({
+    head: id ? 'Sửa nguồn rerank' : 'Thêm nguồn rerank',
+    sub: 'Có thể nhập khoá riêng (mã hoá bằng encryption_key) hoặc mượn sẵn khoá từ nguồn Embeddings / CPA.',
+    width: 620,
+    body: '<div style="display:grid;gap:12px">'
+      + hai(ctl('Tên gọi', inp('rrp-name', p.name || '', 'ví dụ Cohere hoặc Jina')),
+            ctl('Giao thức', sel('rrp-dialect', [['openai', RR_DIALECT.openai], ['cohere', RR_DIALECT.cohere], ['voyage', RR_DIALECT.voyage], ['tei', RR_DIALECT.tei]], p.dialect)))
+      + ctl('Base URL', inp('rrp-base', p.base_url || '', 'https://api.cohere.com hoặc https://api.jina.ai/v1'))
+      + ctl('Mượn khoá có sẵn', sel('rrp-keyfrom', borrowOpts, p.key_from || ''))
+      + hai(ctl('API key riêng', inp('rrp-key', '', p.has_key && !p.key_from ? 'đang có khoá …'+p.key_last4+', để trống là giữ' : 'để trống nếu mượn khoá hoặc không cần khoá', 'password', 'autocomplete="new-password"')),
+            ctl('Proxy', inp('rrp-proxy', p.proxy_url || '', 'để trống là gọi thẳng')))
+      + ctl('Model', modelRowsHTML('rrp-models', p.models || [], ['ví dụ rerank-v3.5', 'Bí danh model (tùy chọn)']))
+      + hai(ctl('Ưu tiên', inp('rrp-prio', String(p.priority || 0), '', 'number')),
+            '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('rrp-disabled', !!p.disabled))
+            + (p.has_key && !p.key_from ? ctl('Xoá khoá đang có', toggle('rrp-clear', false)) : '')+'</div>')
+      + '</div>',
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "rrProviderSave('"+esc(id || '')+"')"),
+  });
+}
+async function rrProviderSave(id){
+  const models = modelRows('rrp-models');
+  const body = {id, name: val('rrp-name'), dialect: val('rrp-dialect'), base_url: val('rrp-base'),
+    key_from: val('rrp-keyfrom'), api_key: val('rrp-key'), clear_key: checked('rrp-clear'),
+    proxy_url: val('rrp-proxy'), priority: parseInt(val('rrp-prio') || '0', 10) || 0,
+    models, disabled: checked('rrp-disabled')};
+  try {
+    await apiPost('/rerank/providers', body);
+    closeDialog();
+    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Model của nguồn được gọi thử ngay');
+    navigate('apis');
+  } catch(e){ fail(e); }
+}
+function rrProviderDelete(id){
+  const p = _rrProviders.find(x => x.id === id) || {name: id};
+  confirmDialog('Xoá nguồn '+esc(p.name)+'?', 'Khoá riêng của nguồn bị xoá theo. Log cũ vẫn giữ tên credential này.', 'Xoá', async () => {
+    try { await apiPost('/rerank/providers/delete', {id}); ok('Đã xoá nguồn', p.name); navigate('apis'); } catch(e){ fail(e); }
+  }, true);
+}
+function rrPollUntilDone(){
+  if (_rrPoll) return;
+  _rrPoll = setInterval(async () => {
+    try {
+      const ov = await apiGet('/rerank');
+      if (!ov.syncing){ clearInterval(_rrPoll); _rrPoll = null; if (currentPage === 'apis' && apiTab === 'rerank') navigate('apis'); }
+    } catch(e){ clearInterval(_rrPoll); _rrPoll = null; }
+  }, 2000);
+}
+async function rrScan(){
+  try { await apiPost('/rerank/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('apis'); } catch(e){ fail(e); }
+}
+async function rrToggle(cred, model, on){
+  try { await apiPost('/rerank/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); } catch(e){ fail(e); navigate('apis'); }
+}
+async function rrProbe(cred, model){
+  try { await apiPost('/rerank/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('apis'); } catch(e){ fail(e); }
+}
+async function rrMark(model, on){
+  model = String(model || '').trim();
+  if (!model){ bad('Nhập tên model'); return; }
+  try { await apiPost('/rerank/mark', {model, rerank: on}); ok(on ? 'Đã đánh dấu' : 'Đã bỏ đánh dấu', model); navigate('apis'); } catch(e){ fail(e); }
+}
+
+
 /* ===== Hướng dẫn công bố =====
  *
  * Trang người dùng và API là HAI dịch vụ ở hai cổng: API do CPA phục vụ, trang
@@ -4180,9 +4344,9 @@ function portalGuide(p, apiPort, s){
   const liveRe = '^(/v1(alpha|beta))?/ws/google\\.ai\\.generativelanguage\\.';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain+'\nsudo cloudflared service install',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 443 ssl;\n    server_name '+domain+';\n    # ssl_certificate và ssl_certificate_key: dùng certbot --nginx để tự điền\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
@@ -4193,7 +4357,7 @@ function portalGuide(p, apiPort, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có ba đường ấy; plugin tự phục vụ chúng.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/rerank</span>, <span class="mono">/v2/rerank</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings, Rerank, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có bốn đường ấy; plugin tự phục vụ chúng.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'
@@ -4206,7 +4370,7 @@ function portalGuide(p, apiPort, s){
       + '<p>Hoặc nginx. Phần <span class="mono">proxy_buffering off</span> là bắt buộc để câu trả lời stream không bị giữ lại:</p>' + snip('nginx', 'nginx')
       + '<p>Sau đó:</p>' + sau('X-Forwarded-For với Caddy, X-Real-Ip với nginx'))
     + block(mode === 'quick', 'Đường hầm nhanh (chỉ để thử)',
-      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, /v1/embeddings, /v1/systemone và Gemini Live, KHÔNG công bố API chat.</p>'
+      '<p>Plugin tự chạy cloudflared và đọc địa chỉ trycloudflare.com nó in ra. Địa chỉ ĐỔI mỗi lần bật lại, nên link giới thiệu và link đã gửi cho khách sẽ hỏng. Đường hầm này chỉ công bố trang người dùng, /v1/embeddings, /v1/rerank, /v2/rerank, /v1/systemone và Gemini Live, KHÔNG công bố API chat.</p>'
       + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
         : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
     + block(mode === 'off', 'Chỉ trong mạng nội bộ',

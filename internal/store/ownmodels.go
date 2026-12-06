@@ -108,6 +108,41 @@ func OwnServedModels(db *DB) ([]OwnModel, error) {
 		_ = rows.Close()
 	}
 
+	// 4. Model rerank đã kiểm dùng được từ nguồn riêng mkp-rerank.
+	if rows, err := db.SQL().Query(`
+		SELECT model, COALESCE(provider, ''), seen_at
+		  FROM rerank_targets
+		 WHERE enabled = 1 AND state = 'ok' AND credential_id LIKE 'mkp-rerank:%'`); err == nil {
+		for rows.Next() {
+			var m, p string
+			var at int64
+			if rows.Scan(&m, &p, &at) == nil {
+				add(m, p, at)
+			}
+		}
+		_ = rows.Close()
+	}
+
+	// 5. Model nguồn riêng rerank đang bật (kể cả vừa thêm chưa kịp probe xong).
+	if rows, err := db.SQL().Query(`
+		SELECT models, updated_at FROM rerank_providers WHERE disabled = 0`); err == nil {
+		for rows.Next() {
+			var raw string
+			var at int64
+			if rows.Scan(&raw, &at) != nil {
+				continue
+			}
+			var ms []ownModelJSON
+			if json.Unmarshal([]byte(raw), &ms) != nil {
+				continue
+			}
+			for _, m := range ms {
+				add(m.exposed(), "mkp-rerank", at)
+			}
+		}
+		_ = rows.Close()
+	}
+
 	return out, nil
 }
 

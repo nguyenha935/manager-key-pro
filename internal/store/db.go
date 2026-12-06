@@ -21,7 +21,7 @@ import (
 var schemaSQL string
 
 // SchemaVersion là phiên bản lược đồ mà mã nguồn này biết đọc.
-const SchemaVersion = 21
+const SchemaVersion = 22
 
 // ErrSchemaMismatch báo tệp dữ liệu thuộc về một phiên bản khác.
 var ErrSchemaMismatch = errors.New("phiên bản lược đồ không khớp")
@@ -222,6 +222,12 @@ func (d *DB) prepare() error {
 			return errUp
 		}
 		version = 21
+	}
+	if errRow == nil && version == 21 {
+		if errUp := upgradeV21ToV22(context.Background(), d.sql); errUp != nil {
+			return errUp
+		}
+		version = 22
 	}
 	if _, errExec := d.sql.Exec(schemaSQL); errExec != nil {
 		return fmt.Errorf("áp lược đồ: %w", errExec)

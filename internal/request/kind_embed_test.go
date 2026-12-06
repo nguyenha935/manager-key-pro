@@ -14,6 +14,12 @@ func TestLoaiRequestTheoDuongDan(t *testing.T) {
 		"/v1beta/models/x:batchEmbedContents":            KindEmbed,
 		// Một tên model chứa "embeddings" không biến lượt chat thành embed.
 		"/v1/chat/completions?model=embeddings": KindChat,
+		"/v1/rerank":                            KindRerank,
+		"/v2/rerank":                            KindRerank,
+		"/rerank":                               KindRerank,
+		"/user/v1/rerank":                       KindRerank,
+		"/user/v2/rerank":                       KindRerank,
+		"/v1/chat/completions?model=rerank":     KindChat,
 	}
 	for path, want := range cases {
 		if got := KindFromPath(path); got != want {

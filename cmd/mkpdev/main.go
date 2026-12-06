@@ -31,6 +31,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/systemone"
 )
@@ -222,7 +223,9 @@ func main() {
 	// người dùng. Nút gọi thử thì gọi đúng base_url của nguồn trong bản sao.
 	so := systemone.New(db, nil, hostpath.Path)
 	so.Secret = mkpdevSecret
-	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now(), Embed: emb, Live: lv, SystemOne: so}
+	rr := rerank.New(db, nil, hostpath.Path)
+	rr.Secret = mkpdevSecret
+	app := &api.App{DB: db, Secret: mkpdevSecret, StartedAt: store.Now(), Embed: emb, Live: lv, SystemOne: so, Rerank: rr}
 	// Bot giả: bản sao mang token thật, và mkpdev không gọi ra mạng. Nút
 	// Telegram vẫn hiện để soi được giao diện của nó.
 	if _, err := portal.StartWith(db, portal.Config{Listen: portalAddr, Secret: mkpdevSecret,

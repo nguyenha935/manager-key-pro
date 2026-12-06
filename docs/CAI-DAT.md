@@ -84,12 +84,12 @@ Khách cần **hai** địa chỉ:
   `/user`): xem key, hạn mức, log, mua gói.
 
 Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user`, `/v1/embeddings`,
-`/v1/systemone` và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang
+`/v1/rerank`, `/v2/rerank`, `/v1/systemone` và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang
 người dùng, mọi đường khác về CPA. Trang quản trị hiện **Địa chỉ API cho khách**
 và mẫu cấu hình đã điền sẵn số của máy.
 
-`/v1/embeddings`, `/v1/systemone` và Gemini Live đi về cổng trang người dùng vì
-CPA không có ba đường ấy; MKP tự phục vụ chúng, xem mục 4, 5 và 6.
+`/v1/embeddings`, `/v1/rerank`, `/v2/rerank`, `/v1/systemone` và Gemini Live đi về
+cổng trang người dùng vì CPA không có bốn đường ấy; MKP tự phục vụ chúng, xem mục 4, 5 và 6.
 
 ### Cloudflare Tunnel có tên (khuyên dùng)
 
@@ -116,6 +116,9 @@ ingress:
     path: ^/v1/embeddings$
     service: http://127.0.0.1:8788
   - hostname: api.example.com
+    path: ^/v[12]/rerank$
+    service: http://127.0.0.1:8788
+  - hostname: api.example.com
     path: ^/v1/systemone$
     service: http://127.0.0.1:8788
   - hostname: api.example.com
@@ -133,7 +136,7 @@ hay 8788.
 
 ```caddyfile
 api.example.com {
-	@portal path /user /user/* /v1/embeddings /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
+	@portal path /user /user/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
 	handle @portal {
 		reverse_proxy 127.0.0.1:8788
 	}

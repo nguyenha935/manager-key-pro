@@ -30,6 +30,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/quota"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/systemone"
@@ -75,6 +76,8 @@ type App struct {
 	// SystemOne phục vụ POST /v1/systemone (Jev và các model quyết định) trên
 	// cổng người dùng: máy chủ không có đường ấy, xem gói systemone.
 	SystemOne *systemone.Service
+	// Rerank phục vụ POST /v1/rerank và /v2/rerank trên cổng người dùng.
+	Rerank *rerank.Service
 
 	booted bool
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
@@ -196,6 +199,8 @@ func (a *App) Boot(cfg config.Config) error {
 	a.Live = live.New(db, a.Engine, hostpath.Path)
 	a.SystemOne = systemone.New(db, a.Engine, hostpath.Path)
 	a.SystemOne.Secret = a.Secret
+	a.Rerank = rerank.New(db, a.Engine, hostpath.Path)
+	a.Rerank.Secret = a.Secret
 
 	if n, errOrphan := a.Engine.CloseOrphans(); errOrphan != nil {
 		log.Printf("[mkp] đóng request còn treo: %v", errOrphan)
@@ -218,6 +223,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Live:        a.Live,
 		LivePaths:   live.Routes(),
 		SystemOne:   a.SystemOne,
+		Rerank:      a.Rerank,
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
 	} else {
@@ -259,7 +265,10 @@ func (a *App) ownServes(model string) bool {
 	if a.Embed != nil && a.Embed.OwnServes(model) {
 		return true
 	}
-	return a.SystemOne != nil && a.SystemOne.Serves(model)
+	if a.SystemOne != nil && a.SystemOne.Serves(model) {
+		return true
+	}
+	return a.Rerank != nil && a.Rerank.OwnServes(model)
 }
 
 // servedByKind kiểm model có được phục vụ theo ĐÚNG đường API khách đang gọi,
@@ -282,6 +291,11 @@ func (a *App) servedByKind(kind, model string) (bool, bool) {
 			return true, false
 		}
 		return a.SystemOne.ServesLookup(model)
+	case request.KindRerank:
+		if a.Rerank == nil {
+			return true, false
+		}
+		return a.Rerank.Serves(model)
 	default:
 		// Đường chat và đếm token đi vào CPA nên chỉ tra host_models của CPA.
 		return catalog.ServedLookup(a.DB)(model)
@@ -592,6 +606,7 @@ func (a *App) refreshCatalog(force bool) {
 	}
 	a.priceSyncIfNewModels(report)
 	a.syncEmbeddings()
+	a.syncRerank()
 }
 
 // syncEmbeddings quét lại model embedding và gọi thử model mới, trên luồng
@@ -605,6 +620,17 @@ func (a *App) syncEmbeddings() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		a.Embed.Sync(ctx)
+	}()
+}
+
+func (a *App) syncRerank() {
+	if a.Rerank == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		a.Rerank.Sync(ctx)
 	}()
 }
 

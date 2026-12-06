@@ -55,6 +55,7 @@ const (
 	KindEmbed  = "embed"
 	KindLive   = "live"
 	KindDecide = "decide"
+	KindRerank = "rerank"
 )
 
 // Chỗ đã chốt. Cột này để ĐO chứ không để quyết: tỷ lệ 'complete' cao lên
