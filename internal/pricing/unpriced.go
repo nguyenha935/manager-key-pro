@@ -188,6 +188,16 @@ func servedSeenAt(db *store.DB) (map[string]int64, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt danh mục máy chủ: %w", errRows)
 	}
+	_ = rows.Close()
+	if own, errOwn := store.OwnServedModels(db); errOwn == nil {
+		for _, om := range own {
+			if name := Canonical(om.Model); name != "" {
+				if old, ok := out[name]; !ok || om.SeenAt > old {
+					out[name] = om.SeenAt
+				}
+			}
+		}
+	}
 	return out, nil
 }
 

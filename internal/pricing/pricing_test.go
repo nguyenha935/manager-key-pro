@@ -386,12 +386,15 @@ func TestHeSoHoldCuaNguoiVanHanh(t *testing.T) {
 	if got := HoldAmount(Rate{HoldMultiplier: DefaultHoldMultiplier / 2}); got != nen/2 {
 		t.Fatalf("hệ số một nửa hold %d micro, muốn %d", got, nen/2)
 	}
-	// Lượt tính theo lần gọi cũng phải theo cùng cái núm ấy.
-	if got := HoldAmount(Rate{PerCallCredit: 2, HoldMultiplier: 0}); got != 0 {
+	// Lượt tính theo lần gọi cũng phải theo cùng cái núm ấy (đơn vị micro-credit).
+	if got := HoldAmount(Rate{PerCallCredit: 2_000_000, HoldMultiplier: 0}); got != 0 {
 		t.Fatalf("lượt tính theo lần gọi không nghe hệ số 0: %d micro", got)
 	}
-	perCall := HoldAmount(Rate{PerCallCredit: 2, HoldMultiplier: 1})
-	if got := HoldAmount(Rate{PerCallCredit: 2, HoldMultiplier: 3}); got != perCall*3 {
+	perCall := HoldAmount(Rate{PerCallCredit: 2_000_000, HoldMultiplier: 1})
+	if perCall != 2_000_000 {
+		t.Fatalf("lượt tính theo lần gọi hold %d micro, muốn 2000000", perCall)
+	}
+	if got := HoldAmount(Rate{PerCallCredit: 2_000_000, HoldMultiplier: 3}); got != perCall*3 {
 		t.Fatalf("lượt tính theo lần gọi không nhân đúng tỷ lệ: %d micro", got)
 	}
 }

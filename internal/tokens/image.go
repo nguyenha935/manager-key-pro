@@ -42,6 +42,16 @@ func imageSize(run []byte) (w, h int64, ok bool) {
 	return imageSizeAt(func(k int64) (int64, bool) { return b64Byte(run, k) })
 }
 
+// MeasureImageRaw ước lượng token của một tệp ảnh thô trong O(1), chỉ đọc phần
+// đầu tệp để lấy kích thước rộng × cao. Trả false khi không phải PNG/GIF/JPEG/WebP.
+func MeasureImageRaw(raw []byte) (int64, bool) {
+	w, h, ok := imageSizeRaw(raw)
+	if !ok {
+		return 0, false
+	}
+	return imageTokens(w, h), true
+}
+
 // imageSizeRaw đọc kích thước ảnh từ byte thô, tức tệp gửi trong thân
 // multipart/form-data chứ không dán base64.
 func imageSizeRaw(raw []byte) (w, h int64, ok bool) {

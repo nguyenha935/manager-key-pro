@@ -1,11 +1,9 @@
 // Package store giữ cơ sở dữ liệu SQLite: lược đồ, kết nối, và các kho dữ
 // liệu mỏng bọc quanh từng bảng.
 //
-// Ở đây không có bậc nâng cấp lược đồ. Lược đồ nằm trọn trong schema.sql và
-// mang số phiên bản 1; mở một tệp dữ liệu mang phiên bản khác là lỗi, không
-// phải việc phải tự sửa. Bản trước cộng dồn 44 bậc nâng cấp, trong đó quá nửa
-// chỉ để dọn hậu quả của lỗi cũ, và một bậc trong số đó phải chạy lại ở MỌI
-// lần khởi động vì SQLite không sửa được ràng buộc CHECK.
+// Lược đồ khởi tạo nằm trọn trong schema.sql ở bậc SchemaVersion; các bậc nâng
+// cấp một chiều nằm trong upgrade.go và chỉ chạy các DDL tức thì lúc khởi động.
+// Mở một tệp dữ liệu mang phiên bản mã nguồn không biết đọc là lỗi (ErrSchemaMismatch).
 package store
 
 import (
@@ -23,7 +21,7 @@ import (
 var schemaSQL string
 
 // SchemaVersion là phiên bản lược đồ mà mã nguồn này biết đọc.
-const SchemaVersion = 20
+const SchemaVersion = 21
 
 // ErrSchemaMismatch báo tệp dữ liệu thuộc về một phiên bản khác.
 var ErrSchemaMismatch = errors.New("phiên bản lược đồ không khớp")
@@ -218,6 +216,12 @@ func (d *DB) prepare() error {
 			return errUp
 		}
 		version = 20
+	}
+	if errRow == nil && version == 20 {
+		if errUp := upgradeV20ToV21(context.Background(), d.sql); errUp != nil {
+			return errUp
+		}
+		version = 21
 	}
 	if _, errExec := d.sql.Exec(schemaSQL); errExec != nil {
 		return fmt.Errorf("áp lược đồ: %w", errExec)

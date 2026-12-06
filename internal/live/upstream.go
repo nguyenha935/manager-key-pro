@@ -65,6 +65,29 @@ func (s *Service) exposedName(model string) string {
 	return cands[0].exposed
 }
 
+// Serves trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của Gemini Live.
+// Giữ đúng triết lý mở của Live: mọi model khai trên khối gemini-api-key đang
+// bật đều được cho qua để Google quyết định; chưa đọc được config.yaml thì trả
+// (true, false) theo chiều an toàn.
+func (s *Service) Serves(model string) (bool, bool) {
+	if strings.TrimSpace(model) == "" || s == nil {
+		return true, false
+	}
+	creds, _, err := s.credentials()
+	if err != nil || len(creds) == 0 {
+		return true, false
+	}
+	for _, c := range creds {
+		if c.Disabled {
+			continue
+		}
+		if _, _, ok := matchModel(c, model); ok {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 // candidates trả mọi khối đang bật phục vụ được tên model khách gọi.
 func (s *Service) candidates(model string) ([]candidate, string, error) {
 	creds, proxy, err := s.credentials()

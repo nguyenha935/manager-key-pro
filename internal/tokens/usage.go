@@ -54,6 +54,9 @@ type Usage struct {
 	SawSeparate bool // phần đệm nằm NGOÀI token vào (lối Anthropic)
 	SawSubset   bool // phần đệm nằm TRONG token vào (lối OpenAI, Gemini, DeepSeek)
 
+	// SearchUnits là số đơn vị tìm kiếm nhà cung cấp khai (Cohere Rerank).
+	SearchUnits int64
+
 	HaveInput  bool
 	HaveOutput bool
 
@@ -69,7 +72,7 @@ type Usage struct {
 }
 
 // Any báo đã gom được gì chưa.
-func (u Usage) Any() bool { return u.HaveInput || u.HaveOutput }
+func (u Usage) Any() bool { return u.HaveInput || u.HaveOutput || u.SearchUnits > 0 }
 
 // RealOutput báo luồng này đã thật sự trả chữ cho người dùng hay chưa, xét
 // theo số liệu nhà cung cấp khai.

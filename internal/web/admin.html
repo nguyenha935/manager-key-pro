@@ -782,7 +782,7 @@ const LOG_COLS = [
   {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})">'+esc(l.provider)+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
-  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'decide') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
+  {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'decide' || l.kind === 'live') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
   {id:'latency', title:'Độ trễ', r:true, render: l => n(Shared.fmtMs(l.latency_ms))},
   {id:'ttft', title:'TTFT', r:true, render: l => n(Shared.fmtMs(l.ttft_ms))},
   {id:'tps', title:'Token/s', r:true, render: l => { const ms = Number(l.latency_ms||0), o = Number(l.output_tokens||0); return ms > 0 && o > 0 ? fmtInt(Math.round(o*1000/ms)) : n(); }},
@@ -2820,7 +2820,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
   const provOpts = [...new Set((eff.rows||[]).map(r => r.provider||r.owned_by).filter(Boolean))].sort();
   const priceRows = rows.map(r => tr([
     td(two('<span class="mono">'+esc(r.model)+'</span>', esc(r.provider||r.owned_by||'')+(r.served ? '' : ' · Host không phục vụ'))),
-    td(usd(r.input_per_mtok), 'r'), td(usd(r.output_per_mtok), 'r'),
+    td(r.per_call_credit > 0 && !r.input_per_mtok && !r.output_per_mtok ? usd(r.per_call_credit)+'/lượt' : usd(r.input_per_mtok), 'r'), td(r.per_call_credit > 0 && !r.input_per_mtok && !r.output_per_mtok ? '-' : usd(r.output_per_mtok), 'r'),
     td(cacheCell(r.cache_read_per_mtok, r.cache_read_from), 'r'),
     td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
     td(holdCell(r), 'r'),
@@ -2944,7 +2944,7 @@ async function editPrice(model){
    * chú thích, chỗ không ai lưu nhầm được. */
   const gOwn = k => own && own[k] !== null && own[k] !== undefined ? own[k]/1e6 : '';
   showDialog({ head: model ? 'Giá admin cho '+esc(model) : 'Đặt giá cho một model', width: 620,
-    body: '<p class="note">'+(cur ? 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.' : (model ? 'Model này chưa có giá ở nguồn nào nên đang được phục vụ miễn phí.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
+    body: '<p class="note">'+(cur ? (cur.per_call_credit > 0 && !cur.input_per_mtok && !cur.output_per_mtok ? 'Đang tính '+usd(cur.per_call_credit)+' mỗi lượt, nguồn '+esc(cur.origin||'')+'.' : 'Đang tính '+usd(cur.input_per_mtok)+' vào và '+usd(cur.output_per_mtok)+' ra cho 1 triệu token, nguồn '+esc(cur.origin||'')+'.') : (model ? 'Model này chưa có giá ở nguồn nào nên đang được phục vụ miễn phí.' : 'Tên phải khớp đúng tên model host phục vụ.'))+' Giá nhập ở đây đè lên mọi nguồn khác.</p>'
       + '<div class="field-grid"><div class="f12">'+ctl('Model', inp('pr-model', model||'', 'ví dụ: claude-sonnet-5', 'text', model ? 'readonly' : ''))+'</div>'
       + '<div class="f6">'+ctl('Token vào ($ / 1M)', inp('pr-in', gOwn('input_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Token ra ($ / 1M)', inp('pr-out', gOwn('output_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div>'
       + '<div class="f6">'+ctl('Đọc cache ($ / 1M)', inp('pr-cr', gOwn('cache_read_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div><div class="f6">'+ctl('Ghi cache ($ / 1M)', inp('pr-cw', gOwn('cache_write_per_mtok'), 'Trống = theo nguồn', 'number', 'step="any"'))+'</div>'
@@ -3372,7 +3372,7 @@ async function renderLogs(){
       + ctl('Nguồn token', sel('lf-src', [['','Tất cả'],['upstream','Nhà cung cấp khai'],['estimated','Ước tính']], logState.token_source))
       + ctl('Nhà cung cấp', sel('lf-provider', [['','Tất cả']].concat(provs.map(p => [p, p])), logState.provider))
       + '<div></div>'
-      + ctl('Loại', sel('lf-kind', [['','Tất cả'],['chat','Chat'],['count','Đếm token']], logState.kind))
+      + ctl('Loại', sel('lf-kind', [['','Tất cả'],['chat','Chat'],['count','Đếm token'],['embed','Embeddings'],['live','Gemini Live'],['decide','Decision']], logState.kind))
       + ctl('Mã HTTP', inp('lf-http', logState.http_status, '429', 'text'))
       + ctl('Request ID', inp('lf-rid', logState.request_id, 'uuid', 'text'))
       + ctl('Có đọc cache', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-cache"'+(logState.cache ? ' checked' : '')+'> Chỉ request có đọc cache</label>')

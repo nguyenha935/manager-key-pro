@@ -65,9 +65,9 @@ check "request treo quá 15 phút" \
 
 # Loại các lần bị chặn ngay ở cổng. Chúng chưa hề gọi nhà cung cấp và chưa hề
 # giữ chỗ, nên không có gì để chốt; đòi một dòng tiền ở đó là đòi sai.
-check "request chat đã chạy mà thiếu dòng tiền" \
+check "request có tính tiền đã chạy mà thiếu dòng tiền" \
 	"SELECT COUNT(*) FROM requests r
-	  WHERE r.kind = 'chat' AND r.finalized_at IS NOT NULL
+	  WHERE r.kind <> 'count' AND r.finalized_at IS NOT NULL
 	    AND r.finalized_by <> 'policy' AND r.started_at >= $SINCE
 	    AND NOT EXISTS (SELECT 1 FROM settlements s
 	                     WHERE s.request_id = r.request_id AND s.attempt_key = 'served');"
@@ -181,7 +181,7 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	        <> (
 	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
 	     WHERE ql.key_package_id = moc.id
-	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset')
+	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset','usage')
 	       AND (moc.cua_so IS NULL OR ql.created_at >= moc.cua_so)
 	       AND ql.rowid > moc.moc_cycle);"
 

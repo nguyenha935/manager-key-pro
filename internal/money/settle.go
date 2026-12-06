@@ -189,7 +189,7 @@ func chargeOf(tx *sql.Tx, in SettleInput) (Charge, error) {
 	}
 	c.CostMicro = pricing.Cost(in.Shape, in.Price.Rate, in.Multiplier)
 	c.Tokens = nhanHeSo(in.Shape.Total, in.Multiplier)
-	if in.Shape.Billable() <= 0 {
+	if in.Shape.Billable() <= 0 && in.Shape.SearchUnits <= 0 && c.CostMicro <= 0 {
 		return c, nil
 	}
 	var counted int

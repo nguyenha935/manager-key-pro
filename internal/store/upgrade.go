@@ -1160,3 +1160,40 @@ func upgradeV19ToV20(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// upgradeV20ToV21 thêm cột per_call_credit (giá cố định theo lượt, đơn vị USD)
+// vào pricing_base để các nguồn công khai như LiteLLM lưu được model tính theo
+// lượt (ví dụ Cohere Rerank input_cost_per_query).
+func upgradeV20ToV21(ctx context.Context, db *sql.DB) error {
+	steps := make([]string, 0, 2)
+	cóBảng, errTable := tableExists(ctx, db, "pricing_base")
+	if errTable != nil {
+		return fmt.Errorf("nâng cấp v20 lên v21: %w", errTable)
+	}
+	if cóBảng {
+		có, errCheck := columnExists(ctx, db, "pricing_base", "per_call_credit")
+		if errCheck != nil {
+			return fmt.Errorf("nâng cấp v20 lên v21: %w", errCheck)
+		}
+		if !có {
+			steps = append(steps, `ALTER TABLE pricing_base ADD COLUMN per_call_credit REAL`)
+		}
+	}
+	tx, errTx := db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("mở giao dịch nâng cấp v20 lên v21: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, step := range steps {
+		if _, err := tx.ExecContext(ctx, step); err != nil {
+			return fmt.Errorf("nâng cấp v20 lên v21 (%s): %w", step, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE schema_meta SET version = 21 WHERE id = 1`); err != nil {
+		return fmt.Errorf("nâng cấp v20 lên v21 (đóng dấu phiên bản): %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("chốt nâng cấp v20 lên v21: %w", err)
+	}
+	return nil
+}

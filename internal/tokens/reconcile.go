@@ -187,8 +187,12 @@ func Reconcile(in ReconcileInput) Result {
 		if in.ServedChars <= 0 && !in.Delivered {
 			return Result{Source: SourceNone, RealOutput: realOutput}
 		}
+		sh := estimateShape(in)
+		if realOutput {
+			sh.SearchUnits = in.Usage.SearchUnits
+		}
 		return Result{
-			Shape:      estimateShape(in),
+			Shape:      sh,
 			Source:     SourceEstimated,
 			Note:       "nhà cung cấp không khai số liệu; " + in.noteVao(),
 			RealOutput: realOutput,
@@ -257,7 +261,12 @@ func Reconcile(in ReconcileInput) Result {
 	} else if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
 		raw.Input = estimateInput(in)
 		raw.Total = 0
-		note = NoteInputVang + "; " + in.noteVao()
+		if in.Usage.SearchUnits > 0 {
+			note = fmt.Sprintf("nhà cung cấp khai %d search_units, không khai token; %s",
+				in.Usage.SearchUnits, in.noteVao())
+		} else {
+			note = NoteInputVang + "; " + in.noteVao()
+		}
 	} else if !inputPlausible(in.RequestBytes, totalIn) {
 		if est := estimateInput(in); est > totalIn {
 			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " +
@@ -373,6 +382,9 @@ func Reconcile(in ReconcileInput) Result {
 		// nguồn bảo "tôi bịa ra con số này", cột chất lượng bảo "hoàn chỉnh,
 		// đẳng thức khớp". Người vận hành đọc cột chất lượng sẽ tin nhầm.
 		shape.Quality = QualityEstimated
+	}
+	if realOutput {
+		shape.SearchUnits = in.Usage.SearchUnits
 	}
 	if ghiChu != "" {
 		if note != "" {

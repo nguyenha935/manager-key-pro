@@ -103,9 +103,12 @@ var formatRules = []formatRule{
 	// "embed": bge-m3, multilingual-e5-large, gte-qwen2, all-MiniLM-L6-v2,
 	// voyage-3. Thiếu chúng thì đường embeddings không nhận ra model mà người
 	// vận hành vừa khai, và phép map giá xếp chúng chung nhóm với model chữ.
+	// Rerank ĐỨNG TRƯỚC Embedding: "rerank" là tên tác vụ cụ thể, còn "bge" và
+	// "voyage" là tên họ hãng làm cả hai loại model. Đặt ngược thì bge-reranker-v2-m3
+	// và voyage-rerank-2.5 bị nhận nhầm là model embedding.
+	{format: FormatRerank, prefix: []string{"rerank"}, exact: []string{"rank", "ranker"}},
 	{format: FormatEmbedding, prefix: []string{"embed"},
 		exact: []string{"bge", "e5", "gte", "minilm", "voyage"}},
-	{format: FormatRerank, prefix: []string{"rerank"}},
 	{format: FormatTranscription, exact: []string{"whisper", "transcribe", "transcription", "stt", "asr"}},
 	{format: FormatSpeech, exact: []string{"tts", "speech", "voice"}},
 	{format: FormatAudio, exact: []string{"audio", "realtime"}},

@@ -1,7 +1,7 @@
 # Từ vựng chữ hiển thị
 
 Một khái niệm — một tên. Đây là bản chốt cho **chữ người dùng đọc** trên
-`internal/plugin/web/index.html` và `internal/portal/web_index.html`:
+`internal/web/admin.html`, `internal/portal/portal.html` và `internal/webshared/shared.js`:
 `page-desc`, `section-desc`, `note`, `tbl-empty`, `title=`, và bộ
 `ERROR_CODES` (`label` / `short` / `why`).
 

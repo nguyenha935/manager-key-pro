@@ -200,6 +200,16 @@ func unresolvedModels(db *store.DB) ([]string, error) {
 	// Resolve xin thêm kết nối của hồ, nên chỉ gọi khi câu đọc trên đã trả kết
 	// nối của nó (cùng lý do với usage.GroupRows).
 	_ = rows.Close()
+	if own, errOwn := store.OwnServedModels(db); errOwn == nil {
+		for _, om := range own {
+			name := Canonical(om.Model)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
 	out := make([]string, 0, len(names))
 	for _, name := range names {
 		if _, err := Resolve(db, name); err == nil {

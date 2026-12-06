@@ -427,6 +427,14 @@ func (s *Service) Sources() ([]Source, error) {
 //
 // Đọc thẳng bảng, không giải khoá: cổng nhận hỏi ở MỌI request và chỉ cần biết
 // tên.
+// ServesLookup trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của /v1/systemone.
+func (s *Service) ServesLookup(model string) (bool, bool) {
+	if strings.TrimSpace(model) == "" || s == nil || s.DB == nil {
+		return true, false
+	}
+	return s.Serves(model), true
+}
+
 func (s *Service) Serves(model string) bool {
 	name := strings.ToLower(strings.TrimSpace(model))
 	if name == "" || s == nil || s.DB == nil {

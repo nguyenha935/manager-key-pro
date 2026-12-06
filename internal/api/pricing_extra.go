@@ -44,8 +44,9 @@ type effectivePriceRow struct {
 	// thấy giá ghi cache. Ba lỗi của bản trước sống lặng lẽ đúng vì vậy.
 	CacheWrite float64 `json:"cache_write_per_mtok"`
 	// Xuất xứ của từng ô cache khi nó không đến từ nguồn thắng.
-	CacheReadFrom  string `json:"cache_read_from,omitempty"`
-	CacheWriteFrom string `json:"cache_write_from,omitempty"`
+	CacheReadFrom  string  `json:"cache_read_from,omitempty"`
+	CacheWriteFrom string  `json:"cache_write_from,omitempty"`
+	PerCallCredit  float64 `json:"per_call_credit,omitempty"`
 	// HoldMult là hệ số hold HIỆU LỰC, tức con số thật sự nhân vào phần thu
 	// trước. HoldOwn khác nil khi model đặt riêng; nil là đi theo mặc định của
 	// cả hệ. Thiếu vế thứ hai thì màn hình không nói được con số ấy từ đâu ra,
@@ -161,6 +162,13 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 	for i := range served {
 		served[i].provider = tenNhaCC(served[i].ownedBy, served[i].provider)
 	}
+	// Gộp model nguồn riêng đang bật (mkp-embed, mkp-systemone...) để hiện trên
+	// Bảng giá hiệu lực và được đếm vào unpriced_count trước khi khách gọi.
+	if own, errOwn := store.OwnServedModels(a.DB); errOwn == nil {
+		for _, om := range own {
+			served = append(served, hostModel{model: om.Model, ownedBy: om.Provider, provider: om.Provider})
+		}
+	}
 
 	seen := map[string]bool{}
 	out := make([]effectivePriceRow, 0, len(served)+len(adminModels))
@@ -186,6 +194,7 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			row.CacheWrite = resolved.CacheWritePerMtok
 			row.CacheReadFrom = resolved.CacheReadFrom
 			row.CacheWriteFrom = resolved.CacheWriteFrom
+			row.PerCallCredit = resolved.PerCallCredit
 			row.HoldMult = resolved.HoldMultiplier
 			if own, có := adminHold[pricing.Canonical(model)]; có {
 				value := own
@@ -258,6 +267,7 @@ type baseRow struct {
 	OutputPerMtok        *float64 `json:"output_per_mtok"`
 	CachedPerMtok        *float64 `json:"cached_per_mtok"`
 	CacheCreationPerMtok *float64 `json:"cache_creation_per_mtok"`
+	PerCallCredit        *float64 `json:"per_call_credit,omitempty"`
 	IsPublisher          bool     `json:"is_publisher"`
 	SyncedAt             int64    `json:"synced_at"`
 }
@@ -278,7 +288,7 @@ func pricingBase(a *App, c *Ctx) (any, error) {
 
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT source, model, input_per_mtok, output_per_mtok,
-			cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at
+			cached_per_mtok, cache_creation_per_mtok, per_call_credit, is_publisher, synced_at
 		  FROM pricing_base
 		 WHERE 1 = 1`+where+`
 		 ORDER BY model, source
@@ -291,18 +301,19 @@ func pricingBase(a *App, c *Ctx) (any, error) {
 	out := make([]baseRow, 0, 64)
 	for rows.Next() {
 		var (
-			r                       baseRow
-			in, output, cRead, cNew sql.NullFloat64
-			isPublisher             int
+			r                                baseRow
+			in, output, cRead, cNew, perCall sql.NullFloat64
+			isPublisher                      int
 		)
 		if errScan := rows.Scan(&r.Source, &r.Model, &in, &output, &cRead, &cNew,
-			&isPublisher, &r.SyncedAt); errScan != nil {
+			&perCall, &isPublisher, &r.SyncedAt); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng giá đã đồng bộ: %w", errScan)
 		}
 		r.InputPerMtok = floatOrNil(in)
 		r.OutputPerMtok = floatOrNil(output)
 		r.CachedPerMtok = floatOrNil(cRead)
 		r.CacheCreationPerMtok = floatOrNil(cNew)
+		r.PerCallCredit = floatOrNil(perCall)
 		r.IsPublisher = isPublisher != 0
 		out = append(out, r)
 	}

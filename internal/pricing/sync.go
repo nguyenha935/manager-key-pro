@@ -330,8 +330,8 @@ func replaceSource(db *store.DB, source string, rows []BaseRow) error {
 		stmt, errPrepare := tx.Prepare(`
 			INSERT INTO pricing_base
 				(source, model, input_per_mtok, output_per_mtok,
-				 cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at)
-			VALUES (?,?,?,?,?,?,?,?)`)
+				 cached_per_mtok, cache_creation_per_mtok, per_call_credit, is_publisher, synced_at)
+			VALUES (?,?,?,?,?,?,?,?,?)`)
 		if errPrepare != nil {
 			return fmt.Errorf("dựng câu ghi giá: %w", errPrepare)
 		}
@@ -344,6 +344,7 @@ func replaceSource(db *store.DB, source string, rows []BaseRow) error {
 			if _, errExec := stmt.Exec(source, row.Model,
 				nullable(row.InputPerMtok), nullable(row.OutputPerMtok),
 				nullable(row.CachedPerMtok), nullable(row.CacheCreationPerMtok),
+				nullable(row.PerCallCredit),
 				publisher, now); errExec != nil {
 				return fmt.Errorf("ghi giá %s: %w", row.Model, errExec)
 			}

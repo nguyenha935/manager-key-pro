@@ -115,7 +115,7 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	}
 	// Hàng chỉ mang hệ số: không có giá vào lẫn giá ra. Nó hợp lệ, và phép canh
 	// đơn giá bên dưới không áp cho nó vì không có đơn giá nào để canh.
-	chiHeSo := in.InputPerMtok == nil && in.OutputPerMtok == nil
+	chiHeSo := in.InputPerMtok == nil && in.OutputPerMtok == nil && in.PerCallCredit == nil
 	// Phép canh phải nhìn hệ số SẼ THẬT SỰ ÁP, nên ô trống lấp bằng mặc định
 	// của cả hệ. Con số lưu xuống vẫn là NULL.
 	rate := pricing.Rate{HoldMultiplier: pricing.HoldDefault(a.DB)}

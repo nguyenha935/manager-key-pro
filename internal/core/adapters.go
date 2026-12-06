@@ -111,11 +111,17 @@ func (walletAdapter) Adjust(tx *sql.Tx, userID string, delta int64,
 // đứng trước danh sách địa chỉ vì nó bắt được nhiều lỗi cấu hình hơn; số lượt
 // mỗi phút đứng cuối vì nó có tác dụng phụ là ghi nhận một lượt.
 type gateAdapter struct {
-	db     *store.DB
-	served func(string) (bool, bool)
+	db           *store.DB
+	served       func(string) (bool, bool)
+	servedByKind func(kind, model string) (bool, bool)
 }
 
 func (g gateAdapter) Check(in request.GateInput) request.Decision {
+	servedFn := g.served
+	if g.servedByKind != nil {
+		kind := in.Kind
+		servedFn = func(m string) (bool, bool) { return g.servedByKind(kind, m) }
+	}
 	gateIn := policy.GateInput{
 		Key: policy.Key{
 			ID:            in.Key.ID,
@@ -129,7 +135,7 @@ func (g gateAdapter) Check(in request.GateInput) request.Decision {
 		ResolvedModel: in.ResolvedModel,
 		ClientIP:      in.ClientIP,
 		IsCount:       in.IsCount,
-		Served:        g.served,
+		Served:        servedFn,
 	}
 	if user, err := account.ByID(g.db, in.Key.UserID); err == nil {
 		gateIn.UserStatus = user.Status

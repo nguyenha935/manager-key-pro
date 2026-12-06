@@ -575,6 +575,23 @@ func cpaModels(a *App, c *Ctx) (any, error) {
 	if errModels != nil {
 		return nil, errModels
 	}
+	if own, errOwn := store.OwnServedModels(a.DB); errOwn == nil && len(own) > 0 {
+		seen := make(map[string]bool, len(models))
+		for _, m := range models {
+			seen[strings.ToLower(strings.TrimSpace(m.Model))] = true
+		}
+		for _, om := range own {
+			k := strings.ToLower(strings.TrimSpace(om.Model))
+			if k == "" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			models = append(models, catalog.Model{
+				Model: om.Model, OwnedBy: om.Provider, ProviderHint: om.Provider, SeenAt: om.SeenAt,
+			})
+		}
+		sort.Slice(models, func(i, j int) bool { return models[i].Model < models[j].Model })
+	}
 	return map[string]any{"models": models}, nil
 }
 

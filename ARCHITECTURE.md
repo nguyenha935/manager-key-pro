@@ -196,7 +196,7 @@ chỉ kiểm độ dài nên không thấy ca thứ ba, và ca thứ ba đã x�
 trạng thái đi ra `/health` thành `secret_fault`, và ô tình trạng của trang quản
 trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 
-## Vòng nền: đúng hai ticker định kỳ
+## Vòng nền: bốn ticker định kỳ
 
 1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
    Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, và
@@ -204,8 +204,12 @@ trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 2. **`quotaLoop`** — `internal/core/app.go`, nhịp `quotaInterval` = 5 phút, có
    trần `quotaPerTick` lần dò thật mỗi lượt. Vòng riêng vì cửa sổ hạn mức ngắn
    nhất đã gặp thật ngắn hơn hẳn sáu giờ.
+3. **`staleLoop`** — `internal/core/app.go`, nhịp 5 phút, tự chốt các lượt
+   chat im lặng quá `StaleAfter` (1 giờ) theo số liệu đã gom.
+4. **`modelSourceLoop`** — `internal/core/app.go`, nhịp 1 phút, xả bản đồ nguồn
+   của từng model xuống `model_sources` ngoài đường nóng.
 
-Không có vòng nào khác. Bản trước có hai vòng quét chạy suốt vòng đời tiến
+Mọi vòng chỉ được khởi chạy một lần qua `sync.Once` (`mởVòngĐịnhKỳ`). Bản trước có hai vòng quét chạy suốt vòng đời tiến
 trình, một trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một
 lần.
 
@@ -348,13 +352,13 @@ Dựng ra tệp tạm cùng thư mục rồi ĐỔI TÊN. Không bao giờ ghi �
 tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì đúng việc đó, mỗi lần
 trùng một lệnh chép đè.
 
-Lược đồ đang ở **phiên bản 12** (`internal/store/db.go`, `SchemaVersion`), và
-mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc: khác phiên bản thì
-`ErrSchemaMismatch`, không có phép đoán nào.
+Lược đồ đang theo hằng **`SchemaVersion`** trong `internal/store/db.go` (hiện
+**phiên bản 21**), và mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc:
+khác phiên bản thì `ErrSchemaMismatch`, không có phép đoán nào.
 
-Có **11 bậc nâng cấp**, `upgradeV1ToV2` tới `upgradeV11ToV12`
-(`internal/store/upgrade.go`), và chúng chạy một chiều, đúng một lần cho mỗi
-bậc. Còn cần cả 11: một tệp dữ liệu dựng từ bản đầu phải đi hết đường ấy mới
+Các bậc nâng cấp `upgradeV1ToV2` tới `upgradeV20ToV21` nằm trong
+`internal/store/upgrade.go` và chạy một chiều, chỉ bằng DDL tức thì lúc mở tệp,
+đúng một lần cho mỗi bậc. Vẫn giữ chuỗi đầy đủ: một tệp dữ liệu dựng từ bản đầu phải đi hết đường ấy mới
 đọc được. Bản trước bản viết lại cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả
 của lỗi cũ, và một bậc phải chạy lại ở mọi lần khởi động - đó là con số cũ, và
 nó không còn đúng với cây mã này.

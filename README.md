@@ -64,7 +64,7 @@ việc đó.
 
 ## Chuyển đổi cơ sở dữ liệu
 
-Lược đồ mang phiên bản 1 và mã nguồn từ chối mở tệp mang phiên bản khác. Chuyển
+Lược đồ nằm ở `SchemaVersion` trong `internal/store/db.go` (tự nâng cấp một chiều bằng DDL tức thì từ v1, từ chối mở tệp mang phiên bản mới hơn). Chuyển
 từ bản cũ sang chạy một lần:
 
 ```bash
