@@ -317,3 +317,67 @@ func TestLiveLuotHaiKiemTraLaiPhamViNguon(t *testing.T) {
 		t.Fatalf("còn %d hold mở sau khi từ chối lượt 2", openHolds)
 	}
 }
+
+func TestEmbedQA2TatModelChanTaiGateVaDuPhongTienQuet(t *testing.T) {
+	h := newEmbedHarness(t)
+	h.svc.Secret = h.app.Secret
+	h.app.Embed = h.svc
+	h.engine.Gate = gateAdapter{db: h.db, servedByKind: h.app.servedByKind}
+	h.attachCredit(1_000_000_000)
+	now := store.Now()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('emb-on', 1000000, 0, 'admin', ?),
+		       ('emb-off', 1000000, 0, 'admin', ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	p, err := h.svc.SaveProvider(embed.ProviderInput{
+		Name: "Voyage", Dialect: embed.DialectOpenAI, BaseURL: h.openaiURL(),
+		APIKey: "k", Models: []catalog.ConfigModel{{Name: "emb-on"}, {Name: "emb-off"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Vừa SaveProvider chưa chạy Scan -> vẫn gọi được ngay nhờ dự phòng tiền-quét!
+	recPre, _ := h.post(`{"model":"emb-on","input":["xin chào"]}`)
+	if recPre.Code != http.StatusOK {
+		t.Fatalf("dự phòng tiền-quét embed thất bại: mã %d, thân %s", recPre.Code, recPre.Body.String())
+	}
+
+	// 2. Sau khi Scan và gạt tắt emb-off -> chặn ngay tại Gate (policy/model_not_served), không mở hold mới!
+	if _, err := h.svc.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SetEnabled(p.ID, "emb-off", false); err != nil {
+		t.Fatal(err)
+	}
+	own, err := store.OwnServedModels(h.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range own {
+		if m.Model == "emb-off" {
+			t.Fatalf("emb-off đã tắt vẫn lọt vào OwnServedModels: %+v", own)
+		}
+	}
+	var holdsBefore, settlesBefore int
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM holds`).Scan(&holdsBefore)
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM settlements`).Scan(&settlesBefore)
+
+	recOff, _ := h.post(`{"model":"emb-off","input":["xin chào"]}`)
+	if recOff.Code == http.StatusOK {
+		t.Fatalf("emb-off đã tắt không được phục vụ")
+	}
+	var finBy, errCode string
+	_ = h.db.SQL().QueryRow(`SELECT finalized_by, error_code FROM requests ORDER BY started_at DESC, rowid DESC LIMIT 1`).Scan(&finBy, &errCode)
+	if finBy != "policy" || errCode != "model_not_served" {
+		t.Fatalf("emb-off phải bị chặn ở policy/model_not_served, nhận %q/%q", finBy, errCode)
+	}
+	var holdsAfter, settlesAfter int
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM holds`).Scan(&holdsAfter)
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM settlements`).Scan(&settlesAfter)
+	if holdsAfter != holdsBefore || settlesAfter != settlesBefore {
+		t.Fatalf("chặn ở Gate không được mở thêm hold/settlement: holds %d->%d, settlements %d->%d",
+			holdsBefore, holdsAfter, settlesBefore, settlesAfter)
+	}
+}

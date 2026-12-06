@@ -7,7 +7,7 @@ import (
 )
 
 // OwnModel là một model đang được phục vụ bởi nguồn riêng của MKP (Embeddings,
-// System One, và sau này là Rerank) — những model CPA không biết qua /v1/models.
+// System One, Rerank) — những model CPA không biết qua /v1/models.
 //
 // Đặt ở gói store (bậc 1) để cả pricing (bậc 2), catalog (bậc 3) lẫn api (bậc 5)
 // dùng chung một nguồn sự thật mà không vi phạm đồ thị phụ thuộc một chiều.
@@ -30,7 +30,10 @@ func (m ownModelJSON) exposed() string {
 }
 
 // OwnServedModels đọc các model đang bật của những đường plugin tự phục vụ.
-// Luôn đóng mọi con trỏ đọc trước khi trả về để an toàn với MaxOpenConns(1).
+// Quy tắc đồng nhất với cổng Serves: cặp nguồn riêng đã có hàng trong *_targets
+// chỉ được tính khi enabled=1 và state IN ('ok','pending'); cặp chưa có hàng
+// trong *_targets mới dự phòng tiền-quét từ JSON models của nguồn đang bật.
+// Luôn đóng mọi con trỏ đọc trước khi mở truy vấn kế tiếp để an toàn với MaxOpenConns(1).
 func OwnServedModels(db *DB) ([]OwnModel, error) {
 	if db == nil {
 		return nil, nil
@@ -53,28 +56,34 @@ func OwnServedModels(db *DB) ([]OwnModel, error) {
 		out = append(out, OwnModel{Model: model, Provider: provider, SeenAt: seenAt})
 	}
 
-	// 1. Model embedding đã kiểm dùng được (ưu tiên nguồn riêng mkp-embed).
+	// 1. Model embedding của nguồn riêng mkp-embed đã quét trong embed_targets.
+	inEmbed := map[[2]string]bool{}
 	if rows, err := db.SQL().Query(`
-		SELECT model, COALESCE(provider, ''), seen_at
+		SELECT credential_id, model, COALESCE(provider, ''), seen_at, enabled, state
 		  FROM embed_targets
-		 WHERE enabled = 1 AND state = 'ok' AND credential_id LIKE 'mkp-embed:%'`); err == nil {
+		 WHERE credential_id LIKE 'mkp-embed:%'`); err == nil {
 		for rows.Next() {
-			var m, p string
+			var credID, m, p, st string
 			var at int64
-			if rows.Scan(&m, &p, &at) == nil {
+			var en int
+			if rows.Scan(&credID, &m, &p, &at, &en, &st) != nil {
+				continue
+			}
+			inEmbed[[2]string{credID, strings.ToLower(m)}] = true
+			if en == 1 && (st == "ok" || st == "pending") {
 				add(m, p, at)
 			}
 		}
 		_ = rows.Close()
 	}
 
-	// 2. Model nguồn riêng embedding đang bật (kể cả vừa thêm chưa kịp probe xong).
+	// 2. Dự phòng tiền-quét cho nguồn riêng embedding đang bật mà cặp chưa có trong embed_targets.
 	if rows, err := db.SQL().Query(`
-		SELECT models, updated_at FROM embed_providers WHERE disabled = 0`); err == nil {
+		SELECT id, models, updated_at FROM embed_providers WHERE disabled = 0`); err == nil {
 		for rows.Next() {
-			var raw string
+			var id, raw string
 			var at int64
-			if rows.Scan(&raw, &at) != nil {
+			if rows.Scan(&id, &raw, &at) != nil {
 				continue
 			}
 			var ms []ownModelJSON
@@ -82,7 +91,11 @@ func OwnServedModels(db *DB) ([]OwnModel, error) {
 				continue
 			}
 			for _, m := range ms {
-				add(m.exposed(), "mkp-embed", at)
+				exp := m.exposed()
+				if exp == "" || inEmbed[[2]string{id, strings.ToLower(exp)}] {
+					continue
+				}
+				add(exp, "mkp-embed", at)
 			}
 		}
 		_ = rows.Close()
@@ -108,28 +121,34 @@ func OwnServedModels(db *DB) ([]OwnModel, error) {
 		_ = rows.Close()
 	}
 
-	// 4. Model rerank đã kiểm dùng được từ nguồn riêng mkp-rerank.
+	// 4. Model rerank của nguồn riêng mkp-rerank đã quét trong rerank_targets.
+	inRerank := map[[2]string]bool{}
 	if rows, err := db.SQL().Query(`
-		SELECT model, COALESCE(provider, ''), seen_at
+		SELECT credential_id, model, COALESCE(provider, ''), seen_at, enabled, state
 		  FROM rerank_targets
-		 WHERE enabled = 1 AND state = 'ok' AND credential_id LIKE 'mkp-rerank:%'`); err == nil {
+		 WHERE credential_id LIKE 'mkp-rerank:%'`); err == nil {
 		for rows.Next() {
-			var m, p string
+			var credID, m, p, st string
 			var at int64
-			if rows.Scan(&m, &p, &at) == nil {
+			var en int
+			if rows.Scan(&credID, &m, &p, &at, &en, &st) != nil {
+				continue
+			}
+			inRerank[[2]string{credID, strings.ToLower(m)}] = true
+			if en == 1 && (st == "ok" || st == "pending") {
 				add(m, p, at)
 			}
 		}
 		_ = rows.Close()
 	}
 
-	// 5. Model nguồn riêng rerank đang bật (kể cả vừa thêm chưa kịp probe xong).
+	// 5. Dự phòng tiền-quét cho nguồn riêng rerank đang bật mà cặp chưa có trong rerank_targets.
 	if rows, err := db.SQL().Query(`
-		SELECT models, updated_at FROM rerank_providers WHERE disabled = 0`); err == nil {
+		SELECT id, models, updated_at FROM rerank_providers WHERE disabled = 0`); err == nil {
 		for rows.Next() {
-			var raw string
+			var id, raw string
 			var at int64
-			if rows.Scan(&raw, &at) != nil {
+			if rows.Scan(&id, &raw, &at) != nil {
 				continue
 			}
 			var ms []ownModelJSON
@@ -137,7 +156,11 @@ func OwnServedModels(db *DB) ([]OwnModel, error) {
 				continue
 			}
 			for _, m := range ms {
-				add(m.exposed(), "mkp-rerank", at)
+				exp := m.exposed()
+				if exp == "" || inRerank[[2]string{id, strings.ToLower(exp)}] {
+					continue
+				}
+				add(exp, "mkp-rerank", at)
 			}
 		}
 		_ = rows.Close()

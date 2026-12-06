@@ -220,3 +220,24 @@ func TestTatModelKhongLachQuaVongDuPhongVaObjectRong(t *testing.T) {
 		t.Fatalf("formatClientResponse phải sort giảm dần và cắt top_n=1: %s (%v)", out, err)
 	}
 }
+
+func TestScrubKhuIPv4IPv6TrongChuoiDialTCP(t *testing.T) {
+	c1 := scrub(`Post "http://10.0.0.5:8080/rerank": dial tcp 10.0.0.5:8080: connect: connection refused`)
+	if strings.Contains(c1, "10.0.0.5") || strings.Contains(c1, "8080") {
+		t.Fatalf("QA-1: còn lộ IPv4:port trong dial tcp: %q", c1)
+	}
+	if !strings.Contains(c1, "dial tcp <máy chủ>: connect") {
+		t.Fatalf("QA-1: scrub nuốt khoảng trắng hoặc sai định dạng: %q", c1)
+	}
+	c2 := scrub(`dial tcp [::1]:8080: i/o timeout`)
+	if strings.Contains(c2, "::1") || strings.Contains(c2, "8080") {
+		t.Fatalf("QA-1: còn lộ IPv6:port: %q", c2)
+	}
+	if c2 != `dial tcp <máy chủ>: i/o timeout` {
+		t.Fatalf("QA-1: scrub IPv6 = %q", c2)
+	}
+	c3 := scrub(`connect to (192.168.1.9:9999), failed at 172.16.0.2`)
+	if strings.Contains(c3, "192.168.1.9") || strings.Contains(c3, "172.16.0.2") || strings.Contains(c3, "9999") {
+		t.Fatalf("QA-1: còn lộ IP trong ngoặc/cuối chuỗi: %q", c3)
+	}
+}

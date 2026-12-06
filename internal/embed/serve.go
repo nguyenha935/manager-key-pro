@@ -51,18 +51,25 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 		}
 	}
 	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model, upstream, provider, dialect, detected_by
+		SELECT credential_id, model, upstream, provider, dialect, detected_by, enabled, state
 		  FROM embed_targets
-		 WHERE enabled = 1 AND dialect <> '' AND state IN (?, ?)`, StateOK, StatePending)
+		 WHERE dialect <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("đọc model embedding: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []candidate
+	inTargets := map[[2]string]bool{}
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy); err != nil {
+		var enabled int
+		var state string
+		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy, &enabled, &state); err != nil {
 			return nil, err
+		}
+		inTargets[[2]string{t.CredentialID, strings.ToLower(t.Model)}] = true
+		if enabled != 1 || (state != StateOK && state != StatePending) {
+			continue
 		}
 		c, ok := byID[t.CredentialID]
 		if !ok {
@@ -76,7 +83,36 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 			out = append(out, candidate{t: t, cred: c, protocols: protocols})
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Nguồn riêng vừa thêm chưa chạy kịp Scan vẫn phục vụ được ngay; cặp đã có
+	// trong embed_targets thì bắt buộc tôn trọng enabled và state.
+	for _, c := range list {
+		if !c.Own || c.Disabled {
+			continue
+		}
+		for _, m := range c.Models {
+			exposed := m.Exposed()
+			if !strings.EqualFold(exposed, model) {
+				continue
+			}
+			if inTargets[[2]string{c.ID, strings.ToLower(exposed)}] {
+				break
+			}
+			up := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+			if up == "" {
+				up = exposed
+			}
+			t := target{
+				CredentialID: c.ID, Model: exposed, Upstream: up,
+				Provider: c.Provider, Dialect: c.Dialect, DetectedBy: DetectedByOwn,
+			}
+			out = append(out, candidate{t: t, cred: c, protocols: protocolsOf(c.Dialect)})
+			break
+		}
+	}
+	return out, nil
 }
 
 // ServeHTTP phục vụ POST /v1/embeddings.
