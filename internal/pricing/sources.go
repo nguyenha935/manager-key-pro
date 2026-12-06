@@ -23,7 +23,10 @@ type BaseRow struct {
 	OutputPerMtok        *float64 `json:"output_per_mtok"`
 	CachedPerMtok        *float64 `json:"cached_per_mtok"`
 	CacheCreationPerMtok *float64 `json:"cache_creation_per_mtok"`
-	IsPublisher          bool     `json:"is_publisher"`
+	// PerCallCredit là đơn giá USD cho một lượt gọi (ví dụ input_cost_per_query
+	// của Cohere Rerank trong LiteLLM). baseRow quy đổi sang micro-credit.
+	PerCallCredit *float64 `json:"per_call_credit,omitempty"`
+	IsPublisher   bool     `json:"is_publisher"`
 	// Mode là loại model nguồn khai, hiện chỉ litellm khai ("embedding",
 	// "chat"...). Nó không đụng tới giá; replaceSource chép nó sang bảng
 	// model_modes để đường embeddings nhận ra model mà tên không nói gì.
@@ -93,6 +96,7 @@ func parseLiteLLM(raw []byte) ([]BaseRow, error) {
 		OutputCostPerToken     *float64 `json:"output_cost_per_token"`
 		CacheReadInputCost     *float64 `json:"cache_read_input_token_cost"`
 		CacheCreationInputCost *float64 `json:"cache_creation_input_token_cost"`
+		InputCostPerQuery      *float64 `json:"input_cost_per_query"`
 		Mode                   string   `json:"mode"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -107,7 +111,7 @@ func parseLiteLLM(raw []byte) ([]BaseRow, error) {
 	}
 	out := make([]BaseRow, 0, 1024)
 	for name, entry := range doc {
-		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil {
+		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.InputCostPerQuery == nil {
 			continue
 		}
 		bare, publisher := normalizeName(name)
@@ -115,7 +119,8 @@ func parseLiteLLM(raw []byte) ([]BaseRow, error) {
 			Source: "litellm", Model: bare,
 			InputPerMtok: scale(entry.InputCostPerToken), OutputPerMtok: scale(entry.OutputCostPerToken),
 			CachedPerMtok: scale(entry.CacheReadInputCost), CacheCreationPerMtok: scale(entry.CacheCreationInputCost),
-			IsPublisher: publisher, Mode: strings.ToLower(strings.TrimSpace(entry.Mode)),
+			PerCallCredit: entry.InputCostPerQuery,
+			IsPublisher:   publisher, Mode: strings.ToLower(strings.TrimSpace(entry.Mode)),
 		})
 	}
 	return dedupeRows(out), nil
@@ -286,13 +291,16 @@ func familyProvider(name string) string {
 // một hàng chỉ có giá vào sẽ tính token ra bằng không, tức bán phần đắt nhất
 // của một lượt gọi với giá không đồng.
 func rowComplete(row BaseRow) bool {
-	if row.InputPerMtok == nil || row.OutputPerMtok == nil {
-		return false
-	}
-	for _, p := range []*float64{row.InputPerMtok, row.OutputPerMtok, row.CachedPerMtok, row.CacheCreationPerMtok} {
+	for _, p := range []*float64{row.InputPerMtok, row.OutputPerMtok, row.CachedPerMtok, row.CacheCreationPerMtok, row.PerCallCredit} {
 		if p != nil && (math.IsNaN(*p) || math.IsInf(*p, 0) || *p < 0) {
 			return false
 		}
+	}
+	if row.PerCallCredit != nil && *row.PerCallCredit > 0 {
+		return true
+	}
+	if row.InputPerMtok == nil || row.OutputPerMtok == nil {
+		return false
 	}
 	return *row.InputPerMtok > 0 || *row.OutputPerMtok > 0
 }
@@ -380,6 +388,7 @@ func mergeRows(rows []BaseRow) BaseRow {
 		OutputPerMtok:        cell(func(r BaseRow) *float64 { return r.OutputPerMtok }),
 		CachedPerMtok:        cell(func(r BaseRow) *float64 { return r.CachedPerMtok }),
 		CacheCreationPerMtok: cell(func(r BaseRow) *float64 { return r.CacheCreationPerMtok }),
+		PerCallCredit:        cell(func(r BaseRow) *float64 { return r.PerCallCredit }),
 		Mode:                 modeOf(rows),
 	}
 }

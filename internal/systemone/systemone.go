@@ -55,7 +55,7 @@ const (
 	maxAttempts = 3
 	// requestBudget là thời gian tối đa của một request. Cổng người dùng cắt
 	// mọi phản hồi ở 30 giây (WriteTimeout), nên phải xong trước đó.
-	requestBudget = 25 * time.Second
+	requestBudget = 90 * time.Second
 )
 
 // Service là đường System One. Một bản cho cả tiến trình.

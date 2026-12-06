@@ -68,7 +68,7 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 		if !ok {
 			continue
 		}
-		if t.Model == model || (c.Prefix != "" && strings.TrimSpace(c.Prefix)+"/"+t.Model == model) {
+		if strings.EqualFold(t.Model, model) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+t.Model, model)) {
 			protocols := working[[2]string{t.CredentialID, t.Model}]
 			if len(protocols) == 0 {
 				protocols = protocolsOf(t.Dialect)

@@ -54,9 +54,12 @@ type Shape struct {
 	Reasoning int64
 	// Unclassified là phần tổng không quy được về khoản nào. Không tính tiền.
 	Unclassified int64
-	Total        int64
-	Quality      Quality
-	Convention   Convention
+	// SearchUnits là số đơn vị tìm kiếm (ví dụ Cohere Rerank billed_units.search_units)
+	// dùng để nhân với đơn giá PerCallCredit khi model tính theo lượt.
+	SearchUnits int64
+	Total       int64
+	Quality     Quality
+	Convention  Convention
 }
 
 // Billable là phần được tính tiền: mọi khoản trừ phần không phân loại.

@@ -19,6 +19,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -263,6 +264,10 @@ func (sess *session) settleLeft(e ending) {
 	sess.turn = nil
 	sess.mu.Unlock()
 	if t != nil {
+		if t.completed {
+			sess.finishDone(t)
+			return
+		}
 		sess.finish(t, e)
 	}
 }
@@ -351,10 +356,42 @@ func (sess *session) openTurn(body []byte) *ending {
 		return &ending{code: websocket.StatusPolicyViolation, reason: "invalid_api_key: key không hợp lệ"}
 	}
 	sess.mu.Lock()
-	sess.turns++
-	if sess.turns == 1 {
-		sess.scope = adm.Scope
+	already := sess.turns >= 1 && sess.cred.ID != ""
+	cred := sess.cred
+	sess.mu.Unlock()
+	if already {
+		prov := cred.Provider
+		if prov == "" {
+			prov = "gemini"
+		}
+		_, ref, errPick := scheduler.PickOwn(sess.svc.DB, scheduler.PickRequest{
+			Model: sess.model,
+			Candidates: []scheduler.Candidate{{
+				ID: cred.ID, Provider: prov, Priority: cred.Priority, Status: "active",
+			}},
+			PackageScope: adm.Scope.Refs,
+		}, sess.keyHash)
+		if errPick != nil || ref != nil {
+			status, code, msg := http.StatusServiceUnavailable, outcome.CodeAccountingUnavailable,
+				"không kiểm tra được phạm vi nguồn cho lượt mới"
+			if ref != nil {
+				status, code, msg = ref.HTTPStatus, ref.Code, ref.Message
+			} else {
+				logf("kiểm tra lại credential %s cho lượt mới của %s: %v", cred.ID, sess.model, errPick)
+			}
+			sess.svc.Engine.FinishLive(request.LiveResult{
+				RequestID: id, AuthID: cred.ID, Host: outcome.HostFailed,
+				HTTPStatus: status, Delivered: false, Refusal: code, Error: msg,
+			})
+			return &ending{
+				code:   websocket.StatusPolicyViolation,
+				reason: string(code) + ": " + msg,
+			}
+		}
 	}
+	sess.mu.Lock()
+	sess.turns++
+	sess.scope = adm.Scope
 	sess.turn = &turn{requestID: id, n: sess.turns}
 	sess.mu.Unlock()
 	return nil
@@ -532,6 +569,8 @@ func (sess *session) finish(t *turn, e ending) {
 			Thoughts: u.ThoughtsTokenCount,
 		}
 		res.UsageNote = usageNote(*u)
+	} else if t.completed {
+		res.UsageNote = "nhà cung cấp đã báo hoàn tất lượt nhưng không gửi usageMetadata"
 	}
 	sess.svc.Engine.FinishLive(res)
 }

@@ -51,7 +51,11 @@ func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
 		return 0
 	}
 	if rate.PerCallCredit > 0 {
-		return roundMicro(rate.PerCallCredit * 1_000_000 * multiplier)
+		units := shape.SearchUnits
+		if units <= 0 {
+			units = 1
+		}
+		return roundMicro(rate.PerCallCredit * float64(units) * multiplier)
 	}
 	sum := perMtok(shape.UncachedInput, rate.InputPerMtok) +
 		perMtok(shape.CacheRead, rate.CacheReadPerMtok) +
@@ -105,7 +109,7 @@ func HoldAmount(rate Rate) int64 {
 		return 0
 	}
 	if rate.PerCallCredit > 0 {
-		return roundMicro(rate.PerCallCredit * 1_000_000 * rate.HoldMultiplier)
+		return roundMicro(rate.PerCallCredit * rate.HoldMultiplier)
 	}
 	// Nửa credit nhân hệ số hiệu lực. Con số nền không phụ thuộc model vì phần
 	// phụ thuộc model đã nằm trong hệ số.

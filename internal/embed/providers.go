@@ -346,6 +346,59 @@ func (s *Service) OwnServes(model string) bool {
 	return false
 }
 
+// Serves trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của đường /v1/embeddings.
+// Khi bảng embed_targets lẫn embed_providers đều chưa có hàng nào (có thể vừa
+// khởi động trước lượt quét nền đầu tiên), trả (true, false) theo chiều an toàn.
+func (s *Service) Serves(model string) (bool, bool) {
+	name := strings.ToLower(strings.TrimSpace(model))
+	if name == "" || s == nil || s.DB == nil {
+		return true, false
+	}
+	if s.OwnServes(name) {
+		return true, true
+	}
+	list, _, errSrc := s.sources()
+	if errSrc != nil {
+		return true, false
+	}
+	byID := make(map[string]source, len(list))
+	for _, c := range list {
+		if !c.Disabled {
+			byID[c.ID] = c
+		}
+	}
+	rows, err := s.DB.SQL().Query(`
+		SELECT credential_id, model FROM embed_targets
+		 WHERE enabled = 1 AND dialect <> '' AND state IN (?, ?)`, StateOK, StatePending)
+	if err != nil {
+		return true, false
+	}
+	defer func() { _ = rows.Close() }()
+	total := 0
+	for rows.Next() {
+		var credID, m string
+		if rows.Scan(&credID, &m) != nil {
+			continue
+		}
+		c, ok := byID[credID]
+		if !ok {
+			continue
+		}
+		total++
+		if strings.EqualFold(m, name) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+m, name)) {
+			return true, true
+		}
+	}
+	if total == 0 {
+		// Chưa quét xong lần đầu và cũng không có nguồn riêng nào khai model này.
+		own, _ := s.ownSources()
+		if len(own) == 0 {
+			return true, false
+		}
+	}
+	return false, true
+}
+
 func (s *Service) forgetOwn() {
 	s.mu.Lock()
 	s.own, s.ownOK = nil, false

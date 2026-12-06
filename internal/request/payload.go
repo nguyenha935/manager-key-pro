@@ -31,8 +31,11 @@ type InterceptPayload struct {
 	// hạn mức của chính máy chủ dùng.
 	ResponseHeaders map[string][]string `json:"ResponseHeaders"`
 	Body            []byte              `json:"Body"`
-	Metadata        map[string]any      `json:"Metadata"`
-	StatusCode      int                 `json:"StatusCode"`
+	// PreMeasured là kết quả đo thân do đường tự phục vụ (ví dụ multipart của
+	// System One) tính sẵn để tránh quét lại tệp nhị phân lớn trên đường nóng.
+	PreMeasured *tokens.BodySize `json:"-"`
+	Metadata    map[string]any   `json:"Metadata"`
+	StatusCode  int              `json:"StatusCode"`
 }
 
 // ChunkPayload là thân của response.intercept_stream_chunk.

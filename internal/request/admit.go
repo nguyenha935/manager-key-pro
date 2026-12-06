@@ -140,7 +140,12 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	case KindLive:
 		do = func([]byte) tokens.BodySize { return tokens.BodySize{} }
 	}
-	kichCo := do(in.Body)
+	var kichCo tokens.BodySize
+	if in.PreMeasured != nil {
+		kichCo = *in.PreMeasured
+	} else {
+		kichCo = do(in.Body)
+	}
 	f := &flow{
 		RequestID:     in.RequestID,
 		TraceID:       in.TraceID,
@@ -181,7 +186,7 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	}
 
 	decision := e.Gate.Check(GateInput{
-		Key: key, Model: f.Model, ResolvedModel: f.ModelResolved,
+		Key: key, Kind: kind, Model: f.Model, ResolvedModel: f.ModelResolved,
 		ClientIP: e.trustedClientIP(in.Headers), IsCount: kind == KindCount,
 	})
 	if !decision.Allowed {

@@ -1,6 +1,6 @@
 -- Lược đồ Manager Key Pro v1.
 --
--- Một tệp duy nhất, không có bậc nâng cấp nào. Bản trước tích 44 tệp nâng cấp
+-- Lược đồ khởi tạo tại phiên bản SchemaVersion trong internal/store/db.go; các bậc nâng cấp nằm ở upgrade.go. Bản trước tích 44 tệp nâng cấp
 -- vì bảng request_logs gánh ba vai cùng lúc: hàng trạng thái, bản chụp nội
 -- dung, và sổ cộng dồn tiền/token. Mỗi lần một vai đổi là cả ba phải đổi theo.
 -- Ở đây bốn vai của một request nằm ở bốn bảng riêng, và chỉ bảng chốt tiền
@@ -762,6 +762,7 @@ CREATE TABLE IF NOT EXISTS pricing_base (
     output_per_mtok         REAL,
     cached_per_mtok         REAL,
     cache_creation_per_mtok REAL,
+    per_call_credit         REAL,
     is_publisher            INTEGER NOT NULL DEFAULT 0,
     synced_at               INTEGER NOT NULL,
     PRIMARY KEY (source, model)

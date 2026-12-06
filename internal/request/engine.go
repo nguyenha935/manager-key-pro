@@ -79,6 +79,7 @@ type Gate interface {
 // GateInput là những gì cổng cần biết.
 type GateInput struct {
 	Key           keys.Key
+	Kind          string
 	Model         string
 	ResolvedModel string
 	ClientIP      string

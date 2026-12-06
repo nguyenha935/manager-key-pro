@@ -142,22 +142,33 @@ func MeasureBody(body []byte) BodySize {
 // cho lời khai 2.025 token vào, coi là gian và thay bằng 145.500.
 func multipartFiles(body []byte) [][]byte {
 	eol := bytes.Index(body, []byte("\r\n"))
-	if !bytes.HasPrefix(body, []byte("--")) || eol < 3 || eol > 200 ||
-		!bytes.HasPrefix(body[eol+2:], []byte("Content-Disposition: form-data")) {
+	if !bytes.HasPrefix(body, []byte("--")) || eol < 3 || eol > 200 {
+		return nil
+	}
+	rest := body[eol+2:]
+	probeLen := len(rest)
+	if probeLen > 40 {
+		probeLen = 40
+	}
+	firstLow := bytes.ToLower(rest[:probeLen])
+	if !bytes.HasPrefix(firstLow, []byte("content-disposition: form-data")) &&
+		!bytes.HasPrefix(firstLow, []byte("content-type:")) {
 		return nil
 	}
 	delim := append([]byte("\r\n"), body[:eol]...)
 	var out [][]byte
-	rest := body[eol+2:]
 	for {
 		end := bytes.Index(rest, delim)
 		if end < 0 {
 			return out
 		}
 		part := rest[:end]
-		if h := bytes.Index(part, []byte("\r\n\r\n")); h >= 0 &&
-			bytes.Contains(bytes.ToLower(part[:h]), []byte("filename=")) {
-			out = append(out, part[h+4:])
+		if h := bytes.Index(part, []byte("\r\n\r\n")); h >= 0 {
+			hdrLow := bytes.ToLower(part[:h])
+			if bytes.Contains(hdrLow, []byte("filename=")) ||
+				bytes.Contains(hdrLow, []byte("content-type: image/")) {
+				out = append(out, part[h+4:])
+			}
 		}
 		rest = rest[end+len(delim):]
 		if bytes.HasPrefix(rest, []byte("--")) {

@@ -183,7 +183,7 @@ func (a *App) Boot(cfg config.Config) error {
 			Quota:  quotaAdapter{db: db},
 			Wallet: walletAdapter{},
 		},
-		Gate:     gateAdapter{db: db, served: servedAdapter{db: db, own: a.ownServes}.Serves},
+		Gate:     gateAdapter{db: db, servedByKind: a.servedByKind},
 		Served:   servedAdapter{db: db, own: a.ownServes},
 		Settings: settingsAdapter{db: db},
 		Combos:   catalog.NewComboSource(hostpath.Path),
@@ -260,6 +260,32 @@ func (a *App) ownServes(model string) bool {
 		return true
 	}
 	return a.SystemOne != nil && a.SystemOne.Serves(model)
+}
+
+// servedByKind kiểm model có được phục vụ theo ĐÚNG đường API khách đang gọi,
+// tránh cho model nguồn riêng (Voyage, Jev...) lọt vào đường chat của CPA hay
+// model chat lọt vào đường embeddings / Decision.
+func (a *App) servedByKind(kind, model string) (bool, bool) {
+	switch kind {
+	case request.KindEmbed:
+		if a.Embed == nil {
+			return true, false
+		}
+		return a.Embed.Serves(model)
+	case request.KindLive:
+		if a.Live == nil {
+			return true, false
+		}
+		return a.Live.Serves(model)
+	case request.KindDecide:
+		if a.SystemOne == nil {
+			return true, false
+		}
+		return a.SystemOne.ServesLookup(model)
+	default:
+		// Đường chat và đếm token đi vào CPA nên chỉ tra host_models của CPA.
+		return catalog.ServedLookup(a.DB)(model)
+	}
 }
 
 // firstRefresh làm tươi danh mục lần đầu, SAU khi máy chủ đã mở cổng của nó.

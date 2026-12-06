@@ -81,7 +81,7 @@ const (
 	maxAttempts = 3
 	// requestBudget là thời gian tối đa của một request. Cổng người dùng cắt
 	// mọi phản hồi ở 30 giây (WriteTimeout), nên phải xong trước đó.
-	requestBudget = 25 * time.Second
+	requestBudget = 90 * time.Second
 	// probeRetry là khoảng chờ trước khi gọi thử lại một model mà lần thử
 	// trước gặp lỗi tạm thời (429, 5xx, lỗi mạng).
 	probeRetry = 30 * time.Minute

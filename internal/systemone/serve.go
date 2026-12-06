@@ -18,6 +18,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // decideRequest là thân khách gửi, đã kiểm khung.
@@ -110,10 +111,24 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestID := request.NewID()
+	admitBody := body
+	var preMeasured *tokens.BodySize
+	if multi {
+		admitBody = js
+		sz := tokens.MeasureBody(js)
+		for _, p := range parts {
+			sz.AttachmentChars += int64(len(p.data))
+			if tok, ok := tokens.MeasureImageRaw(p.data); ok {
+				sz.Images++
+				sz.ImageTokens += tok
+			}
+		}
+		preMeasured = &sz
+	}
 	adm := s.Engine.AdmitDirect(request.InterceptPayload{
 		RequestID: requestID, SourceFormat: "openai",
 		Model: req.model, RequestedModel: req.model,
-		Headers: r.Header, Body: body,
+		Headers: r.Header, Body: admitBody, PreMeasured: preMeasured,
 		Metadata: map[string]any{"request_path": r.URL.Path},
 	})
 	switch {

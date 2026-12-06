@@ -37,7 +37,8 @@ type Rate struct {
 	ReasoningPerMtok  float64 `json:"reasoning_per_mtok"`
 	CacheReadPerMtok  float64 `json:"cache_read_per_mtok"`
 	CacheWritePerMtok float64 `json:"cache_write_per_mtok"`
-	// Khác 0 nghĩa là tính theo lượt gọi thay vì theo token.
+	// Khác 0 nghĩa là tính theo lượt gọi thay vì theo token, đơn vị micro-credit
+	// cho mỗi lượt (cùng hệ đơn vị micro-credit với các trường trên).
 	PerCallCredit  float64 `json:"per_call_credit"`
 	HoldMultiplier float64 `json:"hold_multiplier"`
 	// Free đánh dấu một đơn giá miễn phí CÓ CHỦ ĐÍCH.
@@ -303,11 +304,14 @@ func adminRow(db *store.DB, name string) (priceRow, bool) {
 		r.ReasoningPerMtok = reason.Float64
 	}
 
+	oneSided := FormatOf(name) == FormatEmbedding || FormatOf(name) == FormatRerank
+	hasPerCall := perCall.Valid && perCall.Float64 > 0
+	hasPrice := (in.Valid && out2.Valid) || hasPerCall || (oneSided && in.Valid)
 	out := priceRow{
 		origin: origin, revision: fmt.Sprintf("%d", updated),
-		// Đủ giá là có CẢ giá vào lẫn giá ra. Nửa cái giá không phải là giá,
-		// đúng luật mà bảng giá nền đã áp.
-		hasPrice:      in.Valid && out2.Valid,
+		// Đủ giá là có cả vào lẫn ra, HOẶC có giá cố định mỗi lượt, HOẶC là
+		// model một chiều (embedding / rerank) đã đặt giá vào.
+		hasPrice:      hasPrice,
 		hasCacheRead:  cRead.Valid,
 		hasCacheWrite: cWrite.Valid,
 		hasHold:       hold.Valid,
@@ -385,7 +389,7 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	// niêm yết qua nhà bán lại vẫn tra ra.
 	rows, err := db.SQL().Query(`
 		SELECT source, model, input_per_mtok, output_per_mtok,
-		       cached_per_mtok, cache_creation_per_mtok, is_publisher, synced_at
+		       cached_per_mtok, cache_creation_per_mtok, per_call_credit, is_publisher, synced_at
 		  FROM pricing_base WHERE model = ? OR model LIKE ?`, name, "%/"+name)
 	if err != nil {
 		return priceRow{}, false
@@ -397,7 +401,9 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		exact         bool
 		synced        int64
 		pub           bool
+		haveTok       bool
 		in, out       float64
+		perCall       sql.NullFloat64
 		cRead, cWrite sql.NullFloat64
 	}
 	list := make([]candidate, 0, 4)
@@ -409,14 +415,20 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 			isPublisher int
 		)
 		if errScan := rows.Scan(&c.source, &model, &in, &out, &c.cRead, &c.cWrite,
-			&isPublisher, &c.synced); errScan != nil {
+			&c.perCall, &isPublisher, &c.synced); errScan != nil {
 			continue
 		}
 		c.exact = model == name
-		if !in.Valid || !out.Valid {
+		hasTok := in.Valid && out.Valid
+		hasCall := c.perCall.Valid && c.perCall.Float64 > 0
+		if !hasTok && !hasCall {
 			continue
 		}
-		c.in, c.out, c.pub = in.Float64, out.Float64, isPublisher != 0
+		c.haveTok = hasTok
+		if hasTok {
+			c.in, c.out = in.Float64, out.Float64
+		}
+		c.pub = isPublisher != 0
 		list = append(list, c)
 	}
 	if len(list) == 0 {
@@ -530,8 +542,15 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		return bestVal, bestSrc, found
 	}
 
-	inVal, inSrc, _ := pick(func(c candidate) (float64, bool) { return c.in, true })
-	outVal, _, _ := pick(func(c candidate) (float64, bool) { return c.out, true })
+	inVal, inSrc, haveIn := pick(func(c candidate) (float64, bool) { return c.in, c.haveTok })
+	outVal, _, _ := pick(func(c candidate) (float64, bool) { return c.out, c.haveTok })
+	callVal, callSrc, haveCall := pick(func(c candidate) (float64, bool) {
+		return c.perCall.Float64, c.perCall.Valid && c.perCall.Float64 > 0
+	})
+	originSrc := inSrc
+	if !haveIn && haveCall {
+		originSrc = callSrc
+	}
 
 	r := Rate{
 		InputPerMtok:     usdToMicro(inVal),
@@ -539,7 +558,10 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 		ReasoningPerMtok: usdToMicro(outVal),
 		HoldMultiplier:   HoldDefault(db),
 	}
-	out := priceRow{origin: inSrc, revision: fmt.Sprintf("%d", keep[0].synced)}
+	if haveCall {
+		r.PerCallCredit = usdToMicro(callVal)
+	}
+	out := priceRow{origin: originSrc, revision: fmt.Sprintf("%d", keep[0].synced)}
 
 	readVal, readSrc, haveRead := pick(func(c candidate) (float64, bool) {
 		return c.cRead.Float64, c.cRead.Valid
