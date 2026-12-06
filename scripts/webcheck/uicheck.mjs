@@ -543,6 +543,15 @@ ok('mẫu cloudflared, Caddy và nginx chuyển /v1/embeddings về cổng trang
    /path: \^\/v1\/embeddings\$\n\s+service: http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.cfYml || '')
    && /\/v1\/embeddings/.test(mẫuEmb.caddy || '') && /location = \/v1\/embeddings \{\n\s+proxy_pass http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.nginx || ''),
    JSON.stringify(mẫuEmb.cfYml || ''));
+const luậtRerank = ((mẫuEmb.cfYml || '').match(/path: (\^\/v\[12\]\/rerank\$)\n\s+service: http:\/\/127\.0\.0\.1:18788/) || [])[1] || '';
+const khớpRerank = luậtRerank ? (() => { const re = new RegExp(luậtRerank); return {
+  nhận: ['/v1/rerank', '/v2/rerank'].every(x => re.test(x)),
+  bỏ: !re.test('/v1/chat/completions') && !re.test('/v1/embeddings') } })() : {};
+ok('mẫu cloudflared, Caddy và nginx chuyển /v1/rerank và /v2/rerank về cổng trang người dùng',
+   khớpRerank.nhận === true && khớpRerank.bỏ === true
+   && /\/v1\/rerank \/v2\/rerank/.test(mẫuEmb.caddy || '')
+   && /location ~ \^\/v\[12\]\/rerank\$ \{\n\s+proxy_pass http:\/\/127\.0\.0\.1:18788/.test(mẫuEmb.nginx || ''),
+   JSON.stringify({ luậtRerank, khớpRerank }));
 /* Luật Live của mẫu phải khớp ĐÚNG bốn đường cổng người dùng nhận, và không
  * khớp đường chat của CPA. Lấy biểu thức từ chính mẫu cloudflared rồi chạy nó. */
 const luậtLive = ((mẫuEmb.cfYml || '').match(/path: (\^\(\/v1[^\n]*generativelanguage[^\n]*)\n\s+service: http:\/\/127\.0\.0\.1:18788/) || [])[1] || '';
@@ -585,8 +594,63 @@ const liveTab = await page.evaluate(async () => {
     hàng: [...document.querySelectorAll('tr[data-live]')].map(r => ({ khoá: r.dataset.live, chữ: r.innerText })),
   };
 });
-ok('trang API bổ sung có ba tab con Embeddings, Gemini Live và Decision',
-   JSON.stringify(liveTab.tabCon) === JSON.stringify(['Embeddings', 'Gemini Live', 'Decision']), JSON.stringify(liveTab.tabCon));
+ok('trang API bổ sung có bốn tab con Embeddings, Rerank, Gemini Live và Decision',
+   JSON.stringify(liveTab.tabCon) === JSON.stringify(['Embeddings', 'Rerank', 'Gemini Live', 'Decision']), JSON.stringify(liveTab.tabCon));
+
+// ---------------------------------------------- trang API bổ sung, tab Rerank
+await page.evaluate(() => apiTabPick('rerank'));
+await page.waitForTimeout(2500);
+const rrInit = await page.evaluate(async () => {
+  const st = await apiGet('/portal/status');
+  const p = st.portal || {};
+  const base = p.public_url ? originOf(p.public_url) : 'http://' + p.addr;
+  return { chữ: document.getElementById('page-content').innerText, muốn: base + '/v1/rerank' };
+});
+ok('tab Rerank có địa chỉ /v1/rerank trên cổng trang người dùng', rrInit.chữ.includes(rrInit.muốn), JSON.stringify({ muốn: rrInit.muốn }));
+const KHOA_RR = 'khoa-rr-ui-9a4e';
+await page.evaluate(() => rrProviderForm(''));
+await page.waitForTimeout(600);
+await page.fill('#rrp-name', 'Nguồn Rerank thử');
+await page.fill('#rrp-base', 'http://127.0.0.1:9/v1');
+await page.fill('#rrp-key', KHOA_RR);
+await điềnModel(page, 'rrp-models', [['rerank-v3.5', 'rr-thu']]);
+await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+await page.waitForTimeout(4500);
+await page.evaluate(() => navigate('apis'));
+await page.waitForTimeout(2500);
+const rrNguon = await page.evaluate(k => {
+  const hàng = [...document.querySelectorAll('tr[data-rr-prov]')].filter(r => /Nguồn Rerank thử/.test(r.innerText));
+  const id = hàng.length ? hàng[0].dataset.rrProv : '';
+  return {
+    id,
+    hàng: hàng.map(r => r.innerText),
+    cặp: [...document.querySelectorAll('tr[data-rerank]')].filter(r => id && r.dataset.rerank.startsWith(id + '|')).map(r => r.innerText),
+    lộKhoá: document.documentElement.innerHTML.includes(k),
+  };
+}, KHOA_RR);
+ok('tab Rerank: thêm nguồn riêng hiện kèm 4 ký tự cuối và không lộ khoá',
+   rrNguon.hàng.length === 1 && /…9a4e/.test(rrNguon.hàng[0]) && !rrNguon.lộKhoá && rrNguon.cặp.length === 1,
+   JSON.stringify(rrNguon));
+await page.setViewportSize({ width: 430, height: 900 });
+await page.evaluate(() => navigate('apis'));
+await page.waitForTimeout(2000);
+const trànRr = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+ok('màn hẹp 430px: tab Rerank không tràn ngang', trànRr <= 2, `(tràn ${trànRr}px)`);
+await page.screenshot({ path: `${OUT}/00j-rerank-430.png`, fullPage: true });
+await page.setViewportSize({ width: 1600, height: 1100 });
+await page.evaluate(id => rrProviderDelete(id), rrNguon.id);
+await page.waitForTimeout(600);
+await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Xoá').click());
+await page.waitForTimeout(3500);
+await page.evaluate(() => navigate('apis'));
+await page.waitForTimeout(2000);
+const rrSauXoa = await page.evaluate(id => ({
+  nguồn: [...document.querySelectorAll('tr[data-rr-prov]')].filter(r => r.dataset.rrProv === id).length,
+  cặp: [...document.querySelectorAll('tr[data-rerank]')].filter(r => r.dataset.rerank.startsWith(id + '|')).length,
+}), rrNguon.id);
+ok('tab Rerank: xoá nguồn riêng thì nguồn và cặp rời bảng', rrSauXoa.nguồn === 0 && rrSauXoa.cặp === 0, JSON.stringify(rrSauXoa));
+await page.evaluate(() => apiTabPick('live'));
+await page.waitForTimeout(2000);
 ok('tab Gemini Live có địa chỉ wss của cổng trang người dùng', liveTab.chữ.includes(liveTab.muốn), JSON.stringify({ muốn: liveTab.muốn }));
 ok('tab Gemini Live liệt kê model Live của khối gemini-api-key trong tệp mẫu',
    liveTab.hàng.some(h => h.khoá.endsWith('|Gemini 3.8 Live') && /gửi Google: gemini-3\.8-live/.test(h.chữ))
@@ -1361,7 +1425,7 @@ if (bangCre.khong) {
 // ngay khi bản thật có nguồn Decision.
 const nhãnCre = await page.evaluate(async () => {
   const auths = ((await apiGet('/cpa/auths')).auths || [])
-    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:') && !a.id.startsWith('mkp-systemone:'));
+    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:') && !a.id.startsWith('mkp-systemone:') && !a.id.startsWith('mkp-rerank:'));
   const khuôn = /^.{1,2}\*{6,8}.{1,2}$/;
   const ôBảng = document.querySelectorAll('#page-content table td');
   return {

@@ -353,10 +353,10 @@ tiến trình ánh xạ bộ nhớ: đo được 5 lần máy chủ chết vì �
 trùng một lệnh chép đè.
 
 Lược đồ đang theo hằng **`SchemaVersion`** trong `internal/store/db.go` (hiện
-**phiên bản 21**), và mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc:
+**phiên bản 22**), và mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc:
 khác phiên bản thì `ErrSchemaMismatch`, không có phép đoán nào.
 
-Các bậc nâng cấp `upgradeV1ToV2` tới `upgradeV20ToV21` nằm trong
+Các bậc nâng cấp `upgradeV1ToV2` tới `upgradeV21ToV22` nằm trong
 `internal/store/upgrade.go` và chạy một chiều, chỉ bằng DDL tức thì lúc mở tệp,
 đúng một lần cho mỗi bậc. Vẫn giữ chuỗi đầy đủ: một tệp dữ liệu dựng từ bản đầu phải đi hết đường ấy mới
 đọc được. Bản trước bản viết lại cộng dồn 44 bậc, quá nửa chỉ để dọn hậu quả

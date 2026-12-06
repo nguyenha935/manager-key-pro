@@ -31,6 +31,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/live"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/systemone"
 )
@@ -78,6 +79,8 @@ type App struct {
 	// SystemOne là đường System One, cho trang API bổ sung. Nil thì tuyến trả
 	// 503.
 	SystemOne *systemone.Service
+	// Rerank là đường Rerank (/v1/rerank, /v2/rerank). Nil thì tuyến trả 503.
+	Rerank *rerank.Service
 
 	once  sync.Once
 	table map[string]Route
@@ -249,6 +252,7 @@ func Routes(app *App) []Route {
 	out = append(out, embedRoutes(app)...)
 	out = append(out, liveRoutes(app)...)
 	out = append(out, systemoneRoutes(app)...)
+	out = append(out, rerankRoutes(app)...)
 	return out
 }
 

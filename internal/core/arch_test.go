@@ -65,6 +65,7 @@ var layers = map[string]int{
 	"internal/embed":     4,
 	"internal/live":      4,
 	"internal/systemone": 4,
+	"internal/rerank":    4,
 	// Bậc 5: cổng ABI và tuyến quản trị.
 	"internal/plugin": 5,
 	"internal/api":    5,

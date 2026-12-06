@@ -1,0 +1,175 @@
+package rerank
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+func TestEndpointOfChongLapV1VaChuanHoaCohere(t *testing.T) {
+	cases := []struct {
+		base, dialect, proto, want string
+	}{
+		{"https://api.jina.ai", DialectOpenAI, ProtocolCohere, "https://api.jina.ai/v1/rerank"},
+		{"https://api.jina.ai/v1", DialectOpenAI, ProtocolCohere, "https://api.jina.ai/v1/rerank"},
+		{"https://api.jina.ai/v1/", DialectOpenAI, ProtocolCohere, "https://api.jina.ai/v1/rerank"},
+		{"https://api.voyageai.com/v1", DialectVoyage, ProtocolVoyage, "https://api.voyageai.com/v1/rerank"},
+		{"https://api.cohere.com/compatibility/v1", DialectOpenAI, ProtocolCohere, "https://api.cohere.com/v2/rerank"},
+		{"https://api.cohere.com", DialectCohere, ProtocolCohere, "https://api.cohere.com/v2/rerank"},
+		{"http://127.0.0.1:8080", DialectTEI, ProtocolTEI, "http://127.0.0.1:8080/rerank"},
+		{"https://gw.example.com/v2", DialectOpenAI, ProtocolCohere, "https://gw.example.com/v2/rerank"},
+		{"https://api.cohere.com/v2/rerank", DialectCohere, ProtocolCohere, "https://api.cohere.com/v2/rerank"},
+	}
+	for _, tc := range cases {
+		if got := endpointOf(tc.base, tc.dialect, tc.proto); got != tc.want {
+			t.Errorf("endpointOf(%q, %q, %q) = %q, muốn %q", tc.base, tc.dialect, tc.proto, got, tc.want)
+		}
+	}
+}
+
+func TestParseVaFormatBaKhuonClient(t *testing.T) {
+	body := []byte(`{"model":"rerank-v3.5","query":"mèo","documents":["a",{"text":"b"}],"top_n":2,"return_documents":true}`)
+	reqV2, err := parseRerankRequest(body, "/v2/rerank", "cohere-python/5.0")
+	if err != nil || reqV2.format != formatCohereV2 || !reqV2.returnDocuments || len(reqV2.docs) != 2 {
+		t.Fatalf("parse /v2/rerank: (%+v, %v)", reqV2, err)
+	}
+	outV2, err := formatClientResponse(reqV2, "req-1", callResult{
+		status: 200, items: []rankedItem{{Index: 1, Score: 0.9}, {Index: 0, Score: 0.2}},
+		searchUnits: 1, tokens: 42, usage: true,
+	})
+	if err != nil || !strings.Contains(string(outV2), `"text":"b"`) || !strings.Contains(string(outV2), `"search_units":1`) {
+		t.Fatalf("format Cohere v2: %s (%v)", outV2, err)
+	}
+
+	// Voyage SDK với top_k
+	reqVoy, err := parseRerankRequest([]byte(`{"model":"rerank-2","query":"q","documents":["d0","d1"],"top_k":1,"return_documents":true}`), "/v1/rerank", "voyageai/0.3")
+	if err != nil || reqVoy.format != formatVoyage || reqVoy.topN != 1 {
+		t.Fatalf("parse Voyage: (%+v, %v)", reqVoy, err)
+	}
+	outVoy, err := formatClientResponse(reqVoy, "req-2", callResult{
+		status: 200, items: []rankedItem{{Index: 1, Score: 0.88}}, tokens: 55, usage: true,
+	})
+	if err != nil || !strings.Contains(string(outVoy), `"data":[`) || !strings.Contains(string(outVoy), `"document":"d1"`) {
+		t.Fatalf("format Voyage: %s (%v)", outVoy, err)
+	}
+
+	// Index vượt biên phải báo lỗi, không panic.
+	if _, err := formatClientResponse(reqV2, "req-bad", callResult{status: 200, items: []rankedItem{{Index: 9, Score: 0.5}}}); err == nil {
+		t.Fatalf("index vượt biên phải trả lỗi")
+	}
+}
+
+func TestBaGiaoThucUpstreamVaKhuLoiNoiBo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cohere/v2/rerank":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{"results":[{"index":1,"relevance_score":0.95}],"meta":{"billed_units":{"search_units":2}}}`))
+		case "/voyage/v1/rerank":
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req["top_k"] == nil {
+				w.WriteHeader(400)
+				return
+			}
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"relevance_score":0.8}],"usage":{"total_tokens":77}}`))
+		case "/tei/rerank":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`[{"index":0,"score":0.2},{"index":1,"score":0.9}]`))
+		case "/bad/v1/rerank":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{"results":[{"index":99,"relevance_score":0.9}]}`))
+		default:
+			w.WriteHeader(502)
+			_, _ = w.Write([]byte(`{"error":{"message":"upstream http://10.0.0.5:8080/internal crashed"}}`))
+		}
+	}))
+	defer srv.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	svc := New(db, nil, nil)
+	req := rerankRequest{model: "m", query: "q", docs: []string{"d0", "d1"}, topN: 1}
+
+	rC := svc.invoke(context.Background(), catalog.ConfigCredential{BaseURL: srv.URL + "/cohere", APIKey: "k"}, "", target{Upstream: "m", Dialect: DialectCohere}, ProtocolCohere, req)
+	if !rC.ok() || rC.searchUnits != 2 || rC.items[0].Index != 1 {
+		t.Fatalf("callCohere = %+v", rC)
+	}
+	rV := svc.invoke(context.Background(), catalog.ConfigCredential{BaseURL: srv.URL + "/voyage/v1", APIKey: "k"}, "", target{Upstream: "m", Dialect: DialectVoyage}, ProtocolVoyage, req)
+	if !rV.ok() || rV.tokens != 77 {
+		t.Fatalf("callVoyage = %+v", rV)
+	}
+	rT := svc.invoke(context.Background(), catalog.ConfigCredential{BaseURL: srv.URL + "/tei"}, "", target{Upstream: "m", Dialect: DialectTEI}, ProtocolTEI, req)
+	if !rT.ok() || len(rT.items) != 1 || rT.items[0].Index != 1 {
+		t.Fatalf("callTEI = %+v", rT)
+	}
+	rBad := svc.invoke(context.Background(), catalog.ConfigCredential{BaseURL: srv.URL + "/bad/v1"}, "", target{Upstream: "m", Dialect: DialectOpenAI}, ProtocolCohere, req)
+	if rBad.ok() {
+		t.Fatalf("index vượt biên không được coi là ok: %+v", rBad)
+	}
+	rErr := svc.invoke(context.Background(), catalog.ConfigCredential{BaseURL: srv.URL + "/err/v1"}, "", target{Upstream: "m", Dialect: DialectOpenAI}, ProtocolCohere, req)
+	if strings.Contains(rErr.message, "10.0.0.5") || strings.Contains(rErr.message, "http://") {
+		t.Fatalf("lỗi còn lộ URL/IP nội bộ: %q", rErr.message)
+	}
+}
+
+func TestMuonKhoaEmbedVaBaoLoiKhiNguonGocBiXoa(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	sec, _ := crypto.ParseSecret("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	c, n, _ := crypto.EncryptKey("voyage-shared-key-7777", sec)
+	now := store.Now()
+	if _, err := db.SQL().Exec(`
+		INSERT INTO embed_providers (id, name, dialect, base_url, key_cipher, key_nonce, key_last4, models, created_at, updated_at)
+		VALUES ('mkp-embed:e1', 'Voyage Embed', 'openai', 'https://api.voyageai.com/v1', ?, ?, '7777', '[{"name":"voyage-4"}]', ?, ?)`,
+		c, n, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(db, nil, nil)
+	svc.Secret = sec
+	p, err := svc.SaveProvider(ProviderInput{
+		Name: "Voyage Rerank", Dialect: DialectVoyage, BaseURL: "https://api.voyageai.com/v1",
+		KeyFrom: "mkp-embed:e1", Models: []catalog.ConfigModel{{Name: "rerank-2"}},
+	})
+	if err != nil {
+		t.Fatalf("SaveProvider key_from: %v", err)
+	}
+	if p.KeyLast4 != "7777" || !p.HasKey {
+		t.Fatalf("SaveProvider = %+v", p)
+	}
+	// Xác minh không nhân bản key_cipher trong DB.
+	var storedCipher []byte
+	_ = db.SQL().QueryRow(`SELECT key_cipher FROM rerank_providers WHERE id = ?`, p.ID).Scan(&storedCipher)
+	if len(storedCipher) != 0 {
+		t.Fatalf("nguồn mượn khoá không được lưu bản mã trùng")
+	}
+	srcs, _, err := svc.sources()
+	if err != nil || len(srcs) != 1 || srcs[0].APIKey != "voyage-shared-key-7777" {
+		t.Fatalf("giải khoá mượn = %+v, %v", srcs, err)
+	}
+
+	// Xoá nguồn embed gốc -> Providers() phải báo Error rõ ràng, không crash.
+	if _, err := db.SQL().Exec(`DELETE FROM embed_providers WHERE id = 'mkp-embed:e1'`); err != nil {
+		t.Fatal(err)
+	}
+	prs, err := svc.Providers()
+	if err != nil || len(prs) != 1 || prs[0].Error == "" {
+		t.Fatalf("sau khi xoá nguồn embed gốc phải báo lỗi rõ ràng: %+v (%v)", prs, err)
+	}
+}

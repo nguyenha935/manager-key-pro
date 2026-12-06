@@ -137,6 +137,13 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	switch kind {
 	case KindEmbed:
 		do = tokens.MeasureEmbeddingInput
+	case KindRerank:
+		do = func(b []byte) tokens.BodySize {
+			if sz, ok := tokens.MeasureRerankInput(b); ok {
+				return sz
+			}
+			return tokens.MeasureBody(b)
+		}
 	case KindLive:
 		do = func([]byte) tokens.BodySize { return tokens.BodySize{} }
 	}

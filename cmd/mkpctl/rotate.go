@@ -72,6 +72,9 @@ func rotateSecret(args []string) error {
 		// Khoá riêng của nguồn System One. Nguồn mượn khoá của CPA không có
 		// bản mã nào ở đây.
 		{"systemone_sources", "khoá nguồn System One"},
+		// Khoá riêng của nguồn rerank. Nguồn mượn khoá qua key_from hoặc máy
+		// chủ nội bộ không có bản mã nào ở đây.
+		{"rerank_providers", "khoá nguồn rerank"},
 	}
 	type hàng struct {
 		bảng, nhãn string

@@ -1152,3 +1152,64 @@ CREATE TABLE IF NOT EXISTS systemone_paths (
     list_auth   TEXT NOT NULL DEFAULT '',
     detected_at INTEGER NOT NULL DEFAULT 0
 );
+
+-- Model rerank phát hiện từ config.yaml của CPA hoặc nguồn riêng của MKP, xem
+-- gói rerank. Mỗi hàng là một cặp credential và tên model khách gọi.
+CREATE TABLE IF NOT EXISTS rerank_targets (
+    credential_id  TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    upstream       TEXT NOT NULL,
+    provider       TEXT NOT NULL,
+    -- Giao thức gọi: 'cohere', 'voyage', 'tei', 'openai', hoặc ''.
+    dialect        TEXT NOT NULL,
+    -- Vì sao model này được coi là rerank: 'name', 'litellm', 'operator', 'own'.
+    detected_by    TEXT NOT NULL,
+    state          TEXT NOT NULL DEFAULT 'pending',
+    state_at       INTEGER NOT NULL DEFAULT 0,
+    http_status    INTEGER NOT NULL DEFAULT 0,
+    detail         TEXT NOT NULL DEFAULT '',
+    usage_reported INTEGER NOT NULL DEFAULT 0,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    seen_at        INTEGER NOT NULL,
+    PRIMARY KEY (credential_id, model)
+);
+CREATE INDEX IF NOT EXISTS idx_rerank_targets_model ON rerank_targets(model);
+
+-- Kết quả gọi thử từng giao thức rerank ('cohere', 'voyage', 'tei') trên một
+-- cặp credential và model.
+CREATE TABLE IF NOT EXISTS rerank_protocols (
+    credential_id TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    protocol      TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    http_status   INTEGER NOT NULL DEFAULT 0,
+    detail        TEXT NOT NULL DEFAULT '',
+    state_at      INTEGER NOT NULL,
+    PRIMARY KEY (credential_id, model, protocol)
+);
+
+-- Model người vận hành đánh dấu tay là rerank. Khoá đã chuẩn hoá bằng pricing.Canonical.
+CREATE TABLE IF NOT EXISTS rerank_marks (
+    model     TEXT PRIMARY KEY,
+    marked_at INTEGER NOT NULL
+);
+
+-- Nguồn rerank người vận hành thêm thẳng vào MKP (mkp-rerank:*). Có thể dùng
+-- khoá riêng (mã hoá AES-256-GCM bằng encryption_key) hoặc mượn khoá qua
+-- key_from ('mkp-embed:<id>' hoặc mã credential trong config.yaml của CPA).
+CREATE TABLE IF NOT EXISTS rerank_providers (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    dialect    TEXT NOT NULL,
+    base_url   TEXT NOT NULL DEFAULT '',
+    key_from   TEXT NOT NULL DEFAULT '',
+    key_cipher BLOB,
+    key_nonce  BLOB,
+    key_last4  TEXT NOT NULL DEFAULT '',
+    proxy_url  TEXT NOT NULL DEFAULT '',
+    models     TEXT NOT NULL DEFAULT '[]',
+    priority   INTEGER NOT NULL DEFAULT 0,
+    disabled   INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
