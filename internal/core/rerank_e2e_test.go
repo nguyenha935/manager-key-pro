@@ -366,3 +366,86 @@ func TestRerankE2ECloseOrphansDongRequestVaHoanGiuCho(t *testing.T) {
 		t.Fatalf("vẫn còn %d hold mở cho request rerank đã đóng", openHolds)
 	}
 }
+
+func TestRerankQA2TatModelChanNgayTaiGateKhongMoHoldVaKhongVaoOwnModels(t *testing.T) {
+	h, svc := newRerankTestHarness(t)
+	h.engine.Gate = gateAdapter{db: h.db, servedByKind: h.app.servedByKind}
+	h.attachCredit(1_000_000_000)
+	now := store.Now()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('rr-on', 1000000, 0, 'admin', ?),
+		       ('rr-off', 1000000, 0, 'admin', ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.9}],"usage":{"total_tokens":10}}`))
+	}))
+	defer srv.Close()
+
+	p, err := svc.SaveProvider(rerank.ProviderInput{
+		Name: "Jina", Dialect: rerank.DialectOpenAI, BaseURL: srv.URL + "/v1",
+		APIKey: "k", Models: []catalog.ConfigModel{{Name: "rr-on"}, {Name: "rr-off"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetEnabled(p.ID, "rr-off", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. OwnServedModels chỉ còn rr-on, không còn rr-off.
+	own, err := store.OwnServedModels(h.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasOn, hasOff := false, false
+	for _, m := range own {
+		if m.Model == "rr-on" {
+			hasOn = true
+		}
+		if m.Model == "rr-off" {
+			hasOff = true
+		}
+	}
+	if !hasOn || hasOff {
+		t.Fatalf("OwnServedModels = %+v, muốn có rr-on và KHÔNG có rr-off", own)
+	}
+
+	// 2. Gọi rr-off phải bị Gate chặn ngay tại policy: 0 hold, 0 settlement.
+	req := httptest.NewRequest(http.MethodPost, "/v1/rerank",
+		strings.NewReader(`{"model":"rr-off","query":"q","documents":["a"]}`))
+	req.Header.Set("Authorization", "Bearer "+h.plaintext)
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Fatalf("rr-off đã tắt không được phục vụ")
+	}
+	var finBy, errCode string
+	if err := h.db.SQL().QueryRow(`SELECT finalized_by, error_code FROM requests ORDER BY started_at DESC LIMIT 1`).Scan(&finBy, &errCode); err != nil {
+		t.Fatal(err)
+	}
+	if finBy != "policy" || errCode != "model_not_served" {
+		t.Fatalf("rr-off phải bị chặn ở policy/model_not_served, nhận %q/%q", finBy, errCode)
+	}
+	var holdsN, settlesN int
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM holds`).Scan(&holdsN)
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM settlements`).Scan(&settlesN)
+	if holdsN != 0 || settlesN != 0 {
+		t.Fatalf("chặn ở Gate không được mở hold/settlement: holds=%d settlements=%d", holdsN, settlesN)
+	}
+
+	// 3. rr-on vẫn phục vụ bình thường 200 OK.
+	reqOn := httptest.NewRequest(http.MethodPost, "/v1/rerank",
+		strings.NewReader(`{"model":"rr-on","query":"q","documents":["a"]}`))
+	reqOn.Header.Set("Authorization", "Bearer "+h.plaintext)
+	recOn := httptest.NewRecorder()
+	svc.ServeHTTP(recOn, reqOn)
+	if recOn.Code != 200 {
+		t.Fatalf("rr-on mã %d: %s", recOn.Code, recOn.Body.String())
+	}
+}

@@ -329,8 +329,28 @@ func (s *Service) ownSources() ([]source, error) {
 // (đo ngày 2026-11-23 trên bản sao dữ liệu thật).
 func (s *Service) OwnServes(model string) bool {
 	name := strings.ToLower(strings.TrimSpace(model))
-	if name == "" || s == nil {
+	if name == "" || s == nil || s.DB == nil {
 		return false
+	}
+	inTargets := map[[2]string]bool{}
+	okOwn := map[[2]string]bool{}
+	if trows, err := s.DB.SQL().Query(`
+		SELECT credential_id, model, enabled, state
+		  FROM embed_targets
+		 WHERE credential_id LIKE 'mkp-embed:%'`); err == nil {
+		for trows.Next() {
+			var credID, m, st string
+			var en int
+			if trows.Scan(&credID, &m, &en, &st) != nil {
+				continue
+			}
+			k := [2]string{credID, strings.ToLower(m)}
+			inTargets[k] = true
+			if en == 1 && (st == StateOK || st == StatePending) {
+				okOwn[k] = true
+			}
+		}
+		_ = trows.Close()
 	}
 	own, err := s.ownSources()
 	if err != nil {
@@ -338,24 +358,30 @@ func (s *Service) OwnServes(model string) bool {
 	}
 	for _, c := range own {
 		for _, m := range c.Models {
-			if strings.ToLower(m.Exposed()) == name {
-				return true
+			exposed := strings.ToLower(m.Exposed())
+			if exposed != name {
+				continue
 			}
+			k := [2]string{c.ID, exposed}
+			if inTargets[k] {
+				if okOwn[k] {
+					return true
+				}
+				continue
+			}
+			return true
 		}
 	}
 	return false
 }
 
 // Serves trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của đường /v1/embeddings.
-// Khi bảng embed_targets lẫn embed_providers đều chưa có hàng nào (có thể vừa
-// khởi động trước lượt quét nền đầu tiên), trả (true, false) theo chiều an toàn.
+// Cặp đã có hàng trong embed_targets phải tôn trọng enabled=1 và state IN ('ok','pending');
+// nguồn riêng vừa lưu chưa kịp quét được dự phòng tiền-quét khi chưa có hàng trong bảng.
 func (s *Service) Serves(model string) (bool, bool) {
 	name := strings.ToLower(strings.TrimSpace(model))
 	if name == "" || s == nil || s.DB == nil {
 		return true, false
-	}
-	if s.OwnServes(name) {
-		return true, true
 	}
 	list, _, errSrc := s.sources()
 	if errSrc != nil {
@@ -368,28 +394,53 @@ func (s *Service) Serves(model string) (bool, bool) {
 		}
 	}
 	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model FROM embed_targets
-		 WHERE enabled = 1 AND dialect <> '' AND state IN (?, ?)`, StateOK, StatePending)
+		SELECT credential_id, model, enabled, state
+		  FROM embed_targets
+		 WHERE dialect <> ''`)
 	if err != nil {
 		return true, false
 	}
-	defer func() { _ = rows.Close() }()
-	total := 0
+	inTargets := map[[2]string]bool{}
+	seenAny := 0
+	matched := false
 	for rows.Next() {
-		var credID, m string
-		if rows.Scan(&credID, &m) != nil {
+		var credID, m, st string
+		var en int
+		if rows.Scan(&credID, &m, &en, &st) != nil {
 			continue
 		}
+		inTargets[[2]string{credID, strings.ToLower(m)}] = true
 		c, ok := byID[credID]
 		if !ok {
 			continue
 		}
-		total++
+		seenAny++
+		if en != 1 || (st != StateOK && st != StatePending) {
+			continue
+		}
 		if strings.EqualFold(m, name) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+m, name)) {
-			return true, true
+			matched = true
 		}
 	}
-	if total == 0 {
+	_ = rows.Close()
+	if matched {
+		return true, true
+	}
+	for _, c := range list {
+		if !c.Own || c.Disabled {
+			continue
+		}
+		for _, m := range c.Models {
+			exposed := strings.ToLower(m.Exposed())
+			if exposed != name {
+				continue
+			}
+			if !inTargets[[2]string{c.ID, exposed}] {
+				return true, true
+			}
+		}
+	}
+	if seenAny == 0 && len(inTargets) == 0 {
 		// Chưa quét xong lần đầu và cũng không có nguồn riêng nào khai model này.
 		own, _ := s.ownSources()
 		if len(own) == 0 {

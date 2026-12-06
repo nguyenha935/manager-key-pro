@@ -332,12 +332,14 @@ func callTEI(ctx context.Context, client *http.Client, endpoint string, c catalo
 
 var (
 	reURL    = regexp.MustCompile(`https?://[^\s"'<>)]+`)
-	reIPPort = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?`)
+	reIPPort = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
+	reIPv6   = regexp.MustCompile(`\[[0-9a-fA-F:]+\](?::\d+)?`)
 )
 
 // scrub khử địa chỉ máy chủ, URL và IP nội bộ khỏi câu lỗi trước khi trả khách.
 func scrub(s string) string {
 	s = reURL.ReplaceAllString(s, "<nguồn>")
+	s = reIPv6.ReplaceAllString(s, "<máy chủ>")
 	s = reIPPort.ReplaceAllString(s, "<máy chủ>")
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	if len([]rune(s)) > 300 {
