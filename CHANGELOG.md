@@ -2,44 +2,55 @@
 
 ## Chưa phát hành
 
-- **Tắt "Gán credential cố định cho key này" lưu được, và giữ danh sách**:
-  tắt công tắc từng ẩn cả nút Lưu của khối "Credential được gán", nên trạng
-  thái tắt không bao giờ lưu được. Nút Lưu giờ luôn hiện. Lưu ở trạng thái tắt
-  giữ mọi credential đã gán kèm trần với `enabled=false` thay vì xoá sạch như
-  mã cũ, nên bật lại là dùng tiếp đúng danh sách cũ. Bộ chọn credential vốn coi
-  key không có ràng buộc nào đang bật là key không gán, nên định tuyến không
-  đổi. `/keys/bindings` chỉ đòi credential còn trong danh mục với hàng đang
-  bật. Số đếm trên tab và ở Tổng quan chỉ tính credential đang bật.
-- **Danh sách model của key chỉ gồm model chạy được**: `/v1/models` (và dạng
-  gemini, Codex) giờ lọc cho MỌI key, không chỉ key khai danh sách model. Model
-  hiện khi key được phép gọi nó, có đường trả tiền (một gói trên key phục vụ
-  được nó, hoặc key bật trừ ví), và trên đường ấy còn credential phục vụ model
-  đó mà key được dùng (nhà cung cấp cho phép, credential gán cho key, nguồn được
-  dùng và credential gán của gói, dòng theo nguồn). Thứ tạm thời KHÔNG làm model
-  biến mất: hạn mức đang hết, trần trên nguồn, credential cooldown hay vừa lỗi
-  503. Model mà mọi credential đã bị gỡ hay bị tắt thì ẩn; model chưa có bằng
-  chứng nguồn nào thì giữ. Key không gói và không trừ ví, hay key hết hạn, thì
-  không còn model nào.
-- **Bản đồ nguồn của model** (bảng mới `model_sources`): máy chủ không cho plugin
-  biết model chạy trên credential nào (`/v1/models` chỉ ghi một nhà cung cấp mỗi
-  model), nên MKP gom từ tập ứng viên của mỗi lượt chọn credential và từ sổ
-  request (cả bí danh lẫn tên đã giải), xả mỗi phút; lượt đầu sau khởi động đọc
-  lại 30 ngày sổ.
-- **Giới hạn riêng cho key khi gắn gói có sẵn**: ô "Gắn thêm gói" (và hộp tạo
-  key) chọn gói có sẵn thì hiện khối "Giới hạn riêng cho key này": các dòng hạn
-  mức theo model và theo nguồn thêm vào CHÍNH gói đó trên key, chạy theo phép VÀ
-  với dòng của gói (vd gói 100M token, riêng opus tối đa 20M). Gói trong danh
-  mục không đổi. Gói đã gắn có nút "Thêm giới hạn" trên thẻ gói (API mới
+## 1.3.0
+
+Từ 1.2.0: 12 PR (#60–#71). Lược đồ dữ liệu 18 → 22, tự nâng bậc lúc khởi động.
+Nâng bậc là một chiều: lùi về 1.2.0 thì phải phục hồi cả tệp dữ liệu đã sao lưu
+trước khi nâng.
+
+### Tính năng mới
+
+- **Rerank** (#69, #70, #71): MKP tự phục vụ `POST /v1/rerank` và
+  `POST /v2/rerank` trên cổng người dùng, bằng nguồn riêng của MKP hoặc mượn
+  khoá từ credential của CPA (`openai-compatibility:<tên>`, `claude` khai
+  `BaseURL`) và các nguồn API bổ sung khác.
+  - Hỗ trợ ba giao thức nhà cung cấp (`cohere`, `voyage`, `tei`), tự dò đa giao
+    thức khi mục tiêu chưa có dấu (`StatePending`), và chuẩn hoá đường dẫn tránh
+    lặp `/v1/v1/rerank` hoặc đổi Cohere `/compatibility/v1` sang `/v2/rerank`.
+  - Nhận ba khuôn trình khách (`/v1/rerank`, `/v2/rerank`, Voyage SDK), tự ghép
+    văn bản `document` từ bộ nhớ khi `return_documents: true` (có kiểm biên chỉ
+    số), sắp kết quả giảm dần theo điểm và cắt theo `top_n`, khử cả IPv4 và IPv6
+    trong chuỗi lỗi kết nối.
+  - Thêm tab thứ tư "Rerank" ở trang API bổ sung, hỗ trợ xoay khoá mã hoá trong
+    `mkpctl rotate-encryption-key` và bổ sung 4 bất biến vào `verify-prod` (tổng
+    36 bất biến). Lược đồ 21 → 22.
+- **Danh sách model của key chỉ gồm model chạy được** (#66): `/v1/models` (và
+  dạng gemini, Codex) giờ lọc cho MỌI key, không chỉ key khai danh sách model.
+  Model hiện khi key được phép gọi nó, có đường trả tiền (một gói trên key phục
+  vụ được nó, hoặc key bật trừ ví), và trên đường ấy còn credential phục vụ
+  model đó mà key được dùng (nhà cung cấp cho phép, credential gán cho key,
+  nguồn được dùng và credential gán của gói, dòng theo nguồn). Thứ tạm thời
+  KHÔNG làm model biến mất: hạn mức đang hết, trần trên nguồn, credential
+  cooldown hay vừa lỗi 503. Model mà mọi credential đã bị gỡ hay bị tắt thì ẩn;
+  model chưa có bằng chứng nguồn nào thì giữ. Key không gói và không trừ ví, hay
+  key hết hạn, thì không còn model nào.
+- **Bản đồ nguồn của model** (#66, bảng mới `model_sources`): máy chủ không cho
+  plugin biết model chạy trên credential nào (`/v1/models` chỉ ghi một nhà cung
+  cấp mỗi model), nên MKP gom từ tập ứng viên của mỗi lượt chọn credential và từ
+  sổ request (cả bí danh lẫn tên đã giải), xả mỗi phút; lượt đầu sau khởi động
+  đọc lại 30 ngày sổ.
+- **Giới hạn riêng cho key khi gắn gói có sẵn** (#65): ô "Gắn thêm gói" (và hộp
+  tạo key) chọn gói có sẵn thì hiện khối "Giới hạn riêng cho key này": các dòng
+  hạn mức theo model và theo nguồn thêm vào CHÍNH gói đó trên key, chạy theo
+  phép VÀ với dòng của gói (vd gói 100M token, riêng opus tối đa 20M). Gói trong
+  danh mục không đổi. Gói đã gắn có nút "Thêm giới hạn" trên thẻ gói (API mới
   `POST /keys/packages/lines`). Dòng riêng trùng dòng của gói, sai kiểu chu kỳ,
   hay trỏ nguồn không có thì bị từ chối 400.
-- **Model và nguồn của dòng hạn mức chọn từ danh sách**: cột "Model áp dụng"
-  mở bộ chọn model CPA đang phục vụ (thêm được mẫu `claude-*`), cột "Nguồn áp
-  dụng" mở cây nhà cung cấp / credential và chọn được nhiều mục; thôi gõ tay.
-- **Sửa bộ chọn model**: gõ mẫu có `*` rồi Enter từng lỗi JavaScript và không
-  thêm được gì (phép tìm mục trùng quét cả ô lọc, mà ô lọc chứa đúng chuỗi vừa
-  gõ). Lỗi có ở mọi bộ chọn model, kể cả tab Giới hạn của key.
-- **Phạm vi nguồn, nguồn được dùng, trần trên nguồn**: nguồn là cả một nhà cung
-  cấp hoặc đúng một credential.
+- **Model và nguồn của dòng hạn mức chọn từ danh sách** (#65): cột "Model áp
+  dụng" mở bộ chọn model CPA đang phục vụ (thêm được mẫu `claude-*`), cột "Nguồn
+  áp dụng" mở cây nhà cung cấp / credential và chọn được nhiều mục; thôi gõ tay.
+- **Phạm vi nguồn, nguồn được dùng, trần trên nguồn** (#64): nguồn là cả một nhà
+  cung cấp hoặc đúng một credential.
   - Mỗi dòng hạn mức có cột "Nguồn áp dụng": dòng chỉ tính khi lượt chạy trên
     nguồn đó, nên khai được "100$ tổng, trong đó 20$ trên tài khoản dùng chung".
     Dòng nguồn đầy chỉ loại nguồn của nó.
@@ -52,18 +63,33 @@
   - Gán credential cho key và gán credential cho gói (kèm trần riêng mỗi người
     mua / chung cả đợt bán) GIỮ NGUYÊN và chạy cùng các phép trên: lượt của gói
     chỉ đi trên giao của credential đã gán và nguồn được dùng. Lược đồ 19 → 20.
-- **Dọn gói chờ xoá theo cả nhóm**: bản trước xoá từng dòng đã cạn, nên grant
-  nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng các dòng còn lại.
-- **Phạm vi model cho dòng hạn mức**: mỗi dòng (của gói trong danh mục hoặc gói
-  admin tự đặt trên key) có cột "Model áp dụng". Trống là mọi model; ghi tên hoặc
-  mẫu (`claude-opus-*`) thì dòng chỉ tính cho các model đó, nên khai được "100M
-  token tổng, trong đó 20M cho opus". Dòng của model khác đầy không chặn lượt
-  này; nhóm không có dòng nào cho model của lượt thì không phục vụ lượt ấy. Đổi
-  phạm vi là đổi nội dung gói (sinh gói mới). Lược đồ 18 → 19.
-- **RPM của gói được thi hành**: trước đây chỉ ghi lúc bán mà không gate nào
-  đọc. Giờ mỗi gói trên key đếm số lượt mỗi phút riêng; hết lượt thì rơi xuống
-  gói kế, không còn gói nào thì 429 `rate_limited`.
-- **Còn hạn mức thì cho chạy**: cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
+- **Phạm vi model cho dòng hạn mức và thi hành RPM của gói** (#63):
+  - Mỗi dòng hạn mức (của gói trong danh mục hoặc gói admin tự đặt trên key) có
+    cột "Model áp dụng". Trống là mọi model; ghi tên hoặc mẫu (`claude-opus-*`)
+    thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó
+    20M cho opus". Dòng của model khác đầy không chặn lượt này; nhóm không có
+    dòng nào cho model của lượt thì không phục vụ lượt ấy. Đổi phạm vi là đổi
+    nội dung gói (sinh gói mới). Lược đồ 18 → 19.
+  - RPM của gói được thi hành: trước đây chỉ ghi lúc bán mà không gate nào đọc.
+    Giờ mỗi gói trên key đếm số lượt mỗi phút riêng; hết lượt thì rơi xuống gói
+    kế, không còn gói nào thì 429 `rate_limited`.
+- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua** (#61): gắn thêm
+  vào key và tạo key kèm gói giờ chỉ gửi mã gói; máy chủ dựng các dòng hạn mức,
+  danh sách model, rpm và hạn dùng từ chính gói trong danh mục, bằng đúng hàm
+  của đường mua (`plans.FromPackage`). Bản trước trang quản trị tự chép các dòng
+  trong trình duyệt và API không nhận model hay rpm, nên gói admin gắn vào mất
+  cả hai. Gói chưa khai dòng hạn mức nào thì không gắn được (400).
+- **Bảng model kiểu CPA** (#60): form nguồn Decision và nguồn Embedding nhập
+  model bằng bảng, mỗi hàng một tên gửi nhà cung cấp và một bí danh tùy chọn
+  (tên khách gọi), có nút thêm và bỏ hàng, thay cho ô chữ với cú pháp
+  `tên = bí danh`. Hai nguồn Decision đặt cùng một bí danh thì khách gọi tên ấy
+  được chia theo Ưu tiên. Máy chủ từ chối hàng có bí danh mà thiếu tên model;
+  nguồn Embedding so trùng tên khách gọi không phân biệt chữ hoa, như phía phục
+  vụ.
+
+### Tính tiền và đếm token
+
+- **Còn hạn mức thì cho chạy** (#62): cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
   (đã dùng < trần) hay không, không giữ trước theo ước tính nữa. Lượt đã nhận
   được tính trọn lúc chốt, kể cả khi vượt trần; phần vượt hiện ngay trên dòng
   ("Vượt …") và lượt kế bị chặn. Không còn tràn phần thiếu sang gói kế hay ghi
@@ -71,18 +97,54 @@
   lượt trung bình 0,31$), nên key còn hạn mức bị từ chối oan. Ví vẫn giữ trước
   như cũ, vì ví trả trước không xuống âm được. Lượt đang chạy lúc nâng bản mang
   phần giữ chỗ kiểu cũ được hoàn đúng phần đã giữ rồi mới tính.
-- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua** (#61): gắn thêm vào key
-  và tạo key kèm gói giờ chỉ gửi mã gói; máy chủ dựng các dòng hạn mức, danh
-  sách model, rpm và hạn dùng từ chính gói trong danh mục, bằng đúng hàm của
-  đường mua (`plans.FromPackage`). Bản trước trang quản trị tự chép các dòng
-  trong trình duyệt và API không nhận model hay rpm, nên gói admin gắn vào mất
-  cả hai. Gói chưa khai dòng hạn mức nào thì không gắn được (400).
-- **Bảng model kiểu CPA** (#60): form nguồn Decision và nguồn Embedding nhập model
-  bằng bảng, mỗi hàng một tên gửi nhà cung cấp và một bí danh tùy chọn (tên khách
-  gọi), có nút thêm và bỏ hàng, thay cho ô chữ với cú pháp `tên = bí danh`. Hai
-  nguồn Decision đặt cùng một bí danh thì khách gọi tên ấy được chia theo Ưu tiên.
-  Máy chủ từ chối hàng có bí danh mà thiếu tên model; nguồn Embedding so trùng
-  tên khách gọi không phân biệt chữ hoa, như phía phục vụ.
+- **Đơn giá theo lượt gọi (`per_call_credit`) và bảng giá nguồn riêng** (#68,
+  #71): thêm cột `pricing_base.per_call_credit` tính theo micro-credit mỗi lượt
+  (lược đồ 20 → 21), đọc `input_cost_per_query` của LiteLLM cho model rerank và
+  bỏ phép nhân thừa 1.000.000× ở giá lượt. Bảo toàn `SearchUnits` qua
+  `tokens.Reconcile`, gói `request` luôn trừ 1 lượt ở `money.chargeOf`, nhận
+  diện rerank trước embedding, hiển thị giá lượt trên trang quản trị theo
+  `per_call_credit > 0`, và gộp các model của nguồn riêng (`OwnServedModels`)
+  vào bảng giá quản trị mà không chèn vào `GET /v1/models` của CPA.
+
+### Ổn định
+
+- **API bổ sung (`Embeddings`, `Gemini Live`, `Decision`) và cổng người dùng**
+  (#68, #70, #71):
+  - So khớp tên model không phân biệt chữ hoa và đồng bộ quy tắc `inTargets`
+    trên cả `Embeddings` lẫn `Rerank` để khi tắt lẻ một model của nguồn riêng
+    thì cổng chặn ngay (`model_not_served`), không rơi xuống ứng viên dự phòng
+    hay lọt vào `OwnServedModels`.
+  - `Gemini Live`: hoàn phần giữ chỗ khi `turnComplete` thiếu `usageMetadata` và
+    kiểm lại phạm vi gói từ lượt thứ hai trở đi (hoàn giữ chỗ trước khi đóng mã
+    `1008`).
+  - `Decision`: tách phần JSON sạch cho `request_excerpt` với thân multipart và
+    giữ `ImageTokens` qua `PreMeasured`.
+  - Nâng thời gian chờ cho đường dài (`portal` `WriteTimeout: 120s`, gọi nhà
+    cung cấp `90s`); `CloseOrphans` lúc khởi động đóng mọi request khác `count`
+    (kể cả `rerank`) và hoàn phần giữ chỗ.
+- **Tắt "Gán credential cố định cho key này" lưu được, và giữ danh sách** (#67):
+  tắt công tắc từng ẩn cả nút Lưu của khối "Credential được gán", nên trạng thái
+  tắt không bao giờ lưu được. Nút Lưu giờ luôn hiện. Lưu ở trạng thái tắt giữ
+  mọi credential đã gán kèm trần với `enabled=false` thay vì xoá sạch như mã cũ,
+  nên bật lại là dùng tiếp đúng danh sách cũ. Bộ chọn credential vốn coi key
+  không có ràng buộc nào đang bật là key không gán, nên định tuyến không đổi.
+  `/keys/bindings` chỉ đòi credential còn trong danh mục với hàng đang bật. Số
+  đếm trên tab và ở Tổng quan chỉ tính credential đang bật.
+- **Sửa bộ chọn model** (#65): gõ mẫu có `*` rồi Enter từng lỗi JavaScript và
+  không thêm được gì (phép tìm mục trùng quét cả ô lọc, mà ô lọc chứa đúng chuỗi
+  vừa gõ). Lỗi có ở mọi bộ chọn model, kể cả tab Giới hạn của key.
+- **Dọn gói chờ xoá theo cả nhóm** (#64): bản trước xoá từng dòng đã cạn, nên
+  grant nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng các dòng còn
+  lại.
+
+### Tương thích CPA
+
+- Đã chạy trên CPA 8.1.2.
+
+### Lưu ý khi dùng
+
+- **Bản phát hành này vẫn tạm chỉ có tệp cho linux/amd64.** Bước dựng chạy trên
+  runner tự host (amd64, không có trình biên dịch C chéo), giống bản 1.2.0.
 
 ## 1.2.0
 
