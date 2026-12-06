@@ -3867,7 +3867,7 @@ async function renderRerank(){
   });
   const kinds = (scan.kinds || []).map(k => tr([
     td(code(k.kind)),
-    td(k.kind === 'openai-compatibility' ? RR_DIALECT.openai : (k.kind === 'mkp-rerank' ? 'Nguồn riêng của MKP' : 'Chưa hỗ trợ'), 'muted'),
+    td((k.kind.startsWith('openai-compatibility') || k.kind === 'codex:apikey' || k.kind === 'xai:apikey' || k.kind === 'claude:apikey') ? RR_DIALECT.openai : (k.kind === 'mkp-rerank' ? 'Nguồn riêng của MKP' : 'Chưa hỗ trợ'), 'muted'),
     td(fmtInt(k.credentials)+(k.disabled ? ' ('+fmtInt(k.disabled)+' đang tắt)' : ''), 'r'),
     td(fmtInt(k.models), 'r'),
     td(fmtInt(k.rerank), 'r'),

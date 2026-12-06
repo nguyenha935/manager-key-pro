@@ -173,3 +173,50 @@ func TestMuonKhoaEmbedVaBaoLoiKhiNguonGocBiXoa(t *testing.T) {
 		t.Fatalf("sau khi xoá nguồn embed gốc phải báo lỗi rõ ràng: %+v (%v)", prs, err)
 	}
 }
+
+func TestTatModelKhongLachQuaVongDuPhongVaObjectRong(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	sec, _ := crypto.ParseSecret("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	svc := New(db, nil, nil)
+	svc.Secret = sec
+	p, err := svc.SaveProvider(ProviderInput{
+		Name: "Jina", Dialect: DialectOpenAI, BaseURL: "https://api.jina.ai/v1",
+		APIKey: "jina-k", Models: []catalog.ConfigModel{{Name: "jina-reranker-v2"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trước Scan vẫn có ứng viên dự phòng.
+	cands0, err := svc.candidates("jina-reranker-v2")
+	if err != nil || len(cands0) != 1 {
+		t.Fatalf("trước Scan muốn 1 ứng viên, được %d (%v)", len(cands0), err)
+	}
+	if _, err := svc.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	// Tắt cặp -> KHÔNG được lách qua vòng dự phòng.
+	if err := svc.SetEnabled(p.ID, "jina-reranker-v2", false); err != nil {
+		t.Fatal(err)
+	}
+	cands1, err := svc.candidates("jina-reranker-v2")
+	if err != nil || len(cands1) != 0 {
+		t.Fatalf("sau khi tắt enabled=0 vẫn lọt %d ứng viên (%v)", len(cands1), err)
+	}
+
+	// Object rỗng trong documents vẫn hợp lệ (RAG chunk trống) và format cắt đúng top_n + sort giảm dần.
+	req, err := parseRerankRequest([]byte(`{"model":"m","query":"q","documents":["a",{"title":"","body":""},"c"],"top_n":1}`), "/v1/rerank", "")
+	if err != nil || len(req.docs) != 3 || req.docs[1] != "" {
+		t.Fatalf("parse object rỗng: %+v (%v)", req, err)
+	}
+	out, err := formatClientResponse(req, "r1", callResult{
+		status: 200,
+		items:  []rankedItem{{Index: 0, Score: 0.2}, {Index: 2, Score: 0.9}},
+	})
+	if err != nil || !strings.Contains(string(out), `"index":2`) || strings.Contains(string(out), `"index":0`) {
+		t.Fatalf("formatClientResponse phải sort giảm dần và cắt top_n=1: %s (%v)", out, err)
+	}
+}

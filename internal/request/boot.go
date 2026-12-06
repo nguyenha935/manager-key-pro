@@ -12,8 +12,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
-// CloseOrphans đóng những request còn treo từ lần chạy trước: lượt chat, lượt
-// embeddings, lượt Live, và lượt đếm token.
+// CloseOrphans đóng những request còn treo từ lần chạy trước: mọi lượt tính
+// tiền (chat, embed, rerank, live, decide) và lượt đếm token.
 //
 // Embeddings và Live đi chung đường hoàn nguyên với chat vì chúng cũng giữ chỗ
 // ở cổng nhận. Bản trước chỉ quét 'chat', nên một lượt embeddings mà tiến trình
@@ -38,7 +38,7 @@ import (
 func (e *Engine) CloseOrphans() (int, error) {
 	rows, err := e.DB.SQL().Query(`
 		SELECT request_id, key_id, user_id, model_resolved
-		  FROM requests WHERE finalized_at IS NULL AND kind IN ('chat', 'embed', 'live', 'decide')`)
+		  FROM requests WHERE finalized_at IS NULL AND kind <> 'count'`)
 	if err != nil {
 		return 0, fmt.Errorf("tìm request còn treo: %w", err)
 	}

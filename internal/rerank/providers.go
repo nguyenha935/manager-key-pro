@@ -332,9 +332,13 @@ func (s *Service) resolveKey(r providerRow, hostCreds []catalog.ConfigCredential
 			}
 			return plain, fromLabel, ""
 		}
+		labels := s.accountLabels()
 		for _, hc := range hostCreds {
 			if hc.ID == r.KeyFrom {
-				lbl := cpaLabel(hc)
+				lbl := labels[hc.ID]
+				if lbl == "" {
+					lbl = cpaLabel(hc)
+				}
 				return hc.APIKey, lbl, ""
 			}
 		}
@@ -392,11 +396,15 @@ func (s *Service) BorrowableKeys() []BorrowableKey {
 		_ = rows.Close()
 	}
 	if host, err := s.credentials(); err == nil {
+		labels := s.accountLabels()
 		for _, c := range host.Credentials {
-			if c.Disabled || c.Kind != "openai-compatibility" || strings.TrimSpace(c.APIKey) == "" {
+			if c.Disabled || strings.TrimSpace(c.APIKey) == "" {
 				continue
 			}
-			lbl := cpaLabel(c)
+			lbl := labels[c.ID]
+			if lbl == "" {
+				lbl = cpaLabel(c)
+			}
 			out = append(out, BorrowableKey{
 				ID: c.ID, Label: lbl, Kind: c.Kind, BaseURL: c.BaseURL, KeyLast4: crypto.Last4(c.APIKey),
 			})
@@ -526,4 +534,23 @@ func cpaLabel(c catalog.ConfigCredential) string {
 		return name + " …" + l4
 	}
 	return name
+}
+
+func (s *Service) accountLabels() map[string]string {
+	out := map[string]string{}
+	if s == nil || s.DB == nil {
+		return out
+	}
+	rows, err := s.DB.SQL().Query(`SELECT id, COALESCE(label, '') FROM upstream_accounts`)
+	if err != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, lbl string
+		if rows.Scan(&id, &lbl) == nil && lbl != "" {
+			out[id] = lbl
+		}
+	}
+	return out
 }

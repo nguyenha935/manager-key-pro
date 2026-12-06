@@ -130,12 +130,16 @@ func docToText(raw json.RawMessage) (string, bool) {
 	}
 	sort.Strings(ks)
 	var parts []string
+	hasStr := false
 	for _, k := range ks {
-		if v, ok := obj[k].(string); ok && v != "" {
-			parts = append(parts, v)
+		if v, ok := obj[k].(string); ok {
+			hasStr = true
+			if v != "" {
+				parts = append(parts, v)
+			}
 		}
 	}
-	if len(parts) == 0 {
+	if !hasStr {
 		return "", false
 	}
 	return strings.Join(parts, " "), true
@@ -155,11 +159,16 @@ func formatClientResponse(req rerankRequest, reqID string, res callResult) ([]by
 			return nil, fmt.Errorf("chỉ số kết quả %d vượt biên danh sách tài liệu (%d)", it.Index, len(req.docs))
 		}
 	}
+	items := append([]rankedItem(nil), res.items...)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
+	if req.topN > 0 && len(items) > req.topN {
+		items = items[:req.topN]
+	}
 
 	switch req.format {
 	case formatCohereV2:
-		results := make([]map[string]any, 0, len(res.items))
-		for _, it := range res.items {
+		results := make([]map[string]any, 0, len(items))
+		for _, it := range items {
 			row := map[string]any{
 				"index":           it.Index,
 				"relevance_score": it.Score,
@@ -185,8 +194,8 @@ func formatClientResponse(req rerankRequest, reqID string, res callResult) ([]by
 		})
 
 	case formatVoyage:
-		data := make([]map[string]any, 0, len(res.items))
-		for _, it := range res.items {
+		data := make([]map[string]any, 0, len(items))
+		for _, it := range items {
 			row := map[string]any{
 				"index":           it.Index,
 				"relevance_score": it.Score,
@@ -204,8 +213,8 @@ func formatClientResponse(req rerankRequest, reqID string, res callResult) ([]by
 		})
 
 	default:
-		results := make([]map[string]any, 0, len(res.items))
-		for _, it := range res.items {
+		results := make([]map[string]any, 0, len(items))
+		for _, it := range items {
 			row := map[string]any{
 				"index":           it.Index,
 				"relevance_score": it.Score,
