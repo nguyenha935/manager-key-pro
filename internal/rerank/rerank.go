@@ -115,8 +115,9 @@ type source struct {
 }
 
 func dialectOfCPA(kind string) string {
-	switch kind {
-	case "openai-compatibility":
+	switch {
+	case kind == "codex:apikey", kind == "xai:apikey", kind == "claude:apikey",
+		kind == "openai-compatibility", strings.HasPrefix(kind, "openai-compatibility:"):
 		return DialectOpenAI
 	default:
 		return ""
@@ -129,7 +130,12 @@ func (s *Service) sources() ([]source, string, error) {
 	switch {
 	case err == nil:
 		for _, c := range host.Credentials {
-			out = append(out, source{ConfigCredential: c, Dialect: dialectOfCPA(c.Kind)})
+			d := dialectOfCPA(c.Kind)
+			// Khối claude:apikey không khai base-url trỏ Anthropic gốc (không có rerank).
+			if c.Kind == "claude:apikey" && strings.TrimSpace(c.BaseURL) == "" {
+				d = ""
+			}
+			out = append(out, source{ConfigCredential: c, Dialect: d})
 		}
 	case !errors.Is(err, errNoConfig):
 		return nil, "", err

@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -258,5 +261,108 @@ func TestRerankE2EFailoverMuonKhoaVaPhamViGoi(t *testing.T) {
 	}
 	if strings.Contains(rec2.Body.String(), "192.168.1.9") || strings.Contains(rec2.Body.String(), "http://") {
 		t.Fatalf("lỗi trả khách vẫn lộ URL/IP nội bộ: %s", rec2.Body.String())
+	}
+}
+
+func TestRerankE2EQuetConfigCPAV8VaTuDoGiaoThucKhiChuaProbe(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(1_000_000_000)
+	now := store.Now()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('rerank-v3.5', 1000000, 0, 'admin', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cổng trung gian khai dưới openai-compatibility nhưng nói giao thức Voyage (từ chối top_n, trả data[]).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/rerank" {
+			w.WriteHeader(404)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, hasTopN := body["top_n"]; hasTopN {
+			w.WriteHeader(422)
+			_, _ = w.Write([]byte(`{"detail":"top_n not accepted, use top_k"}`))
+			return
+		}
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"data":[{"index":1,"relevance_score":0.94}],"usage":{"total_tokens":88}}`))
+	}))
+	defer srv.Close()
+
+	// Cấu hình khuôn CPA v8 thật (api-keys.openai-compatibility).
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := "server:\n  port: 8317\napi-keys:\n  openai-compatibility:\n    - name: tokenharbor\n      base-url: " + srv.URL + "/v1\n      keys:\n        - api-key: th-secret-9999\n      models:\n        - name: rerank-v3.5\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := rerank.New(h.db, h.engine, func() string { return cfgPath })
+	svc.Secret = h.app.Secret
+	h.app.Rerank = svc
+
+	// Chỉ Scan (CHƯA Probe): cặp ở trạng thái pending với DialectOpenAI.
+	rep, err := svc.Scan()
+	if err != nil || rep.Targets != 1 {
+		t.Fatalf("Scan CPA v8: %+v (%v)", rep, err)
+	}
+	ov, err := svc.Overview()
+	if err != nil || len(ov.Targets) != 1 || ov.Targets[0].Dialect != rerank.DialectOpenAI {
+		t.Fatalf("Overview CPA v8 target sai dialect: %+v (%v)", ov.Targets, err)
+	}
+	if len(ov.BorrowableKeys) != 1 || !strings.HasPrefix(ov.BorrowableKeys[0].Kind, "openai-compatibility:") {
+		t.Fatalf("BorrowableKeys phải chứa credential openai-compatibility:tokenharbor, nhận %+v", ov.BorrowableKeys)
+	}
+
+	// Gọi trực tiếp khi cặp còn StatePending -> phải tự nhảy từ cohere (422) sang voyage (200)!
+	req := httptest.NewRequest(http.MethodPost, "/v1/rerank",
+		strings.NewReader(`{"model":"rerank-v3.5","query":"q","documents":["d0","d1"],"top_n":1}`))
+	req.Header.Set("Authorization", "Bearer "+h.plaintext)
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"index":1`) {
+		t.Fatalf("tự dò giao thức ở lượt gọi đầu thất bại: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRerankE2ECloseOrphansDongRequestVaHoanGiuCho(t *testing.T) {
+	h, _ := newRerankTestHarness(t)
+	h.attachCredit(1_000_000_000)
+	now := store.Now()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('rerank-v3.5', 1000000, 0, 'admin', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	reqID := request.NewID()
+	adm := h.engine.AdmitDirect(request.InterceptPayload{
+		RequestID: reqID, SourceFormat: "openai",
+		Model: "rerank-v3.5", RequestedModel: "rerank-v3.5",
+		Headers:  http.Header{"Authorization": {"Bearer " + h.plaintext}},
+		Body:     []byte(`{"model":"rerank-v3.5","query":"q","documents":["a"]}`),
+		Metadata: map[string]any{"request_path": "/v1/rerank"},
+	})
+	if !adm.Admitted {
+		t.Fatalf("AdmitDirect thất bại: %+v", adm)
+	}
+	// Giả lập plugin khởi động lại khi request rerank còn treo chưa chốt.
+	closed, err := h.engine.CloseOrphans()
+	if err != nil || closed < 1 {
+		t.Fatalf("CloseOrphans = (%d, %v), muốn >= 1", closed, err)
+	}
+	var outcome, code string
+	var fin *int64
+	if err := h.db.SQL().QueryRow(`SELECT outcome, error_code, finalized_at FROM requests WHERE request_id = ?`, reqID).Scan(&outcome, &code, &fin); err != nil {
+		t.Fatal(err)
+	}
+	if fin == nil || outcome != "failed" || code != "plugin_restarted" {
+		t.Fatalf("request rerank treo chưa được đóng đúng: outcome=%q code=%q fin=%v", outcome, code, fin)
+	}
+	var openHolds int
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM holds WHERE request_id = ? AND status = 'held'`, reqID).Scan(&openHolds)
+	if openHolds != 0 {
+		t.Fatalf("vẫn còn %d hold mở cho request rerank đã đóng", openHolds)
 	}
 }

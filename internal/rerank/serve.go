@@ -23,6 +23,7 @@ type candidate struct {
 	t         target
 	cred      source
 	protocols []string
+	probedOK  bool
 }
 
 func (s *Service) candidates(model string) ([]candidate, error) {
@@ -41,19 +42,25 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 		}
 	}
 	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model, upstream, provider, dialect, detected_by
+		SELECT credential_id, model, upstream, provider, dialect, detected_by, enabled, state
 		  FROM rerank_targets
-		 WHERE enabled = 1 AND dialect <> '' AND state IN (?, ?)`, StateOK, StatePending)
+		 WHERE dialect <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("đọc model rerank: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []candidate
-	seenCred := map[string]bool{}
+	inTargets := map[[2]string]bool{}
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy); err != nil {
+		var enabled int
+		var state string
+		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy, &enabled, &state); err != nil {
 			return nil, err
+		}
+		inTargets[[2]string{t.CredentialID, strings.ToLower(t.Model)}] = true
+		if enabled != 1 || (state != StateOK && state != StatePending) {
+			continue
 		}
 		c, ok := byID[t.CredentialID]
 		if !ok {
@@ -61,35 +68,40 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 		}
 		if strings.EqualFold(t.Model, model) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+t.Model, model)) {
 			protocols := working[[2]string{t.CredentialID, t.Model}]
-			if len(protocols) == 0 {
+			probedOK := len(protocols) > 0
+			if !probedOK {
 				protocols = protocolsOf(t.Dialect)
 			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocols})
-			seenCred[t.CredentialID] = true
+			out = append(out, candidate{t: t, cred: c, protocols: protocols, probedOK: probedOK})
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Nguồn riêng vừa thêm chưa chạy kịp SyncNow vẫn phục vụ được ngay.
+	// Nguồn riêng vừa thêm chưa chạy kịp Scan (chưa có hàng trong rerank_targets)
+	// vẫn phục vụ được ngay; cặp đã có hàng trong bảng thì tôn trọng enabled/state.
 	for _, c := range list {
-		if !c.Own || c.Disabled || seenCred[c.ID] {
+		if !c.Own || c.Disabled {
 			continue
 		}
 		for _, m := range c.Models {
 			exposed := m.Exposed()
-			if strings.EqualFold(exposed, model) {
-				up := strings.TrimSpace(m.Name)
-				if up == "" {
-					up = exposed
-				}
-				t := target{
-					CredentialID: c.ID, Model: exposed, Upstream: up,
-					Provider: c.Provider, Dialect: c.Dialect, DetectedBy: DetectedByOwn,
-				}
-				out = append(out, candidate{t: t, cred: c, protocols: protocolsOf(c.Dialect)})
+			if !strings.EqualFold(exposed, model) {
+				continue
+			}
+			if inTargets[[2]string{c.ID, strings.ToLower(exposed)}] {
 				break
 			}
+			up := strings.TrimSpace(m.Name)
+			if up == "" {
+				up = exposed
+			}
+			t := target{
+				CredentialID: c.ID, Model: exposed, Upstream: up,
+				Provider: c.Provider, Dialect: c.Dialect, DetectedBy: DetectedByOwn,
+			}
+			out = append(out, candidate{t: t, cred: c, protocols: protocolsOf(c.Dialect)})
+			break
 		}
 	}
 	return out, nil
@@ -229,12 +241,28 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 		}
 		tried[c.cred.ID] = true
 
-		protocol := ProtocolCohere
-		if len(c.protocols) > 0 {
-			protocol = c.protocols[0]
+		protos := c.protocols
+		if len(protos) == 0 {
+			protos = []string{ProtocolCohere}
 		}
-		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, protocol, req)
-		v := classify(res)
+		if c.probedOK {
+			protos = protos[:1]
+		}
+		var protocol string
+		var res callResult
+		var v verdict
+		for idx, p := range protos {
+			protocol = p
+			res = s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, p, req)
+			v = classify(res)
+			if v == verdictOK || idx == len(protos)-1 {
+				break
+			}
+			// Lỗi khoá/hết hạn mức/mạng/5xx là lỗi của credential chứ không phải sai giao thức.
+			if v == verdictCredential || res.status == 0 || res.status == http.StatusTooManyRequests || res.status >= 500 {
+				break
+			}
+		}
 		s.recordLive(c.t, protocol, res, v)
 		if v == verdictOK {
 			body, errFmt := formatClientResponse(req, reqID, res)

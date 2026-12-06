@@ -68,12 +68,16 @@ func rerankDocText(raw json.RawMessage) (string, bool) {
 	}
 	sort.Strings(keys)
 	var parts []string
+	hasStr := false
 	for _, k := range keys {
-		if v, ok := obj[k].(string); ok && v != "" {
-			parts = append(parts, v)
+		if v, ok := obj[k].(string); ok {
+			hasStr = true
+			if v != "" {
+				parts = append(parts, v)
+			}
 		}
 	}
-	if len(parts) == 0 {
+	if !hasStr {
 		return "", false
 	}
 	return strings.Join(parts, " "), true
