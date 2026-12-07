@@ -71,24 +71,28 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 	if db != nil {
 		rows, err := db.SQL().Query(`
 			SELECT s.id, s.kind, s.provider, s.name, s.dialect, s.base_url,
-			       k.id, k.label, k.key_last4
+			       k.id, k.label, k.key_last4, COALESCE(b.base_url, '')
 			  FROM extra_sources s
 			  JOIN extra_source_keys k ON k.source_id = s.id
+			  LEFT JOIN extra_source_key_bases b ON b.key_id = k.id
 			 WHERE s.disabled = 0 AND k.disabled = 0
 			 ORDER BY s.kind, s.name, k.seq, k.id`)
 		if err != nil {
 			return out, err
 		}
 		for rows.Next() {
-			var srcID, srcKind, prov, name, dialect, baseURL, kid, klbl, last4 string
-			if err := rows.Scan(&srcID, &srcKind, &prov, &name, &dialect, &baseURL, &kid, &klbl, &last4); err != nil {
+			var srcID, srcKind, prov, name, dialect, baseURL, kid, klbl, last4, keyBase string
+			if err := rows.Scan(&srcID, &srcKind, &prov, &name, &dialect, &baseURL, &kid, &klbl, &last4, &keyBase); err != nil {
 				_ = rows.Close()
 				return out, err
 			}
 			if excludeSourceID != "" && srcID == excludeSourceID {
 				continue
 			}
-			ep := SourceEndpoint(Source{Kind: srcKind, Dialect: dialect, BaseURL: baseURL}).ForKind(kind)
+			// Mỗi khoá hiện địa chỉ nó thật sự gọi: khoá có địa chỉ riêng (Account ID
+			// của từng token Cloudflare) thì địa chỉ ấy.
+			ep := MemberEndpoint(Source{Kind: srcKind, Dialect: dialect, BaseURL: baseURL},
+				ResolvedMember{BaseURL: keyBase}).ForKind(kind)
 			p := ensure(prov, name+" (mkp-"+srcKind+")", "mkp", ep)
 			lbl := klbl
 			if lbl == "" {

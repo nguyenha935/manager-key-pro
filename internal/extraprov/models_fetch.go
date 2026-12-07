@@ -76,7 +76,7 @@ func FetchModels(
 	}
 	src.Kind = kind
 	var members []ResolvedMember
-	if apiKey == "" || baseURL == "" {
+	if apiKey == "" || baseURL == "" || IsAccountTemplate(baseURL) {
 		members, _ = ResolveSourceMembers(db, secret, host, src)
 	}
 	if apiKey == "" {
@@ -86,9 +86,24 @@ func FetchModels(
 				if proxyURL == "" {
 					proxyURL = m.ProxyURL
 				}
+				// Khoá riêng gắn với tài khoản hay máy chủ của nó: hỏi đúng địa chỉ của
+				// khoá. Khoá mượn đi nhánh BorrowedEndpoint bên dưới (khuôn, kiểu gửi
+				// khoá và luật một nhóm).
+				ownAddr := baseURL == "" && m.Group == "" && m.BorrowedFrom == "" && m.BaseURL != ""
+				if ownAddr || IsAccountTemplate(baseURL) {
+					at := src
+					at.BaseURL = baseURL
+					if b := MemberEndpoint(at, m).BaseURL; b != "" {
+						baseURL = strings.TrimRight(b, "/")
+					}
+				}
 				break
 			}
 		}
+	}
+	if IsAccountTemplate(baseURL) {
+		return FetchModelsResult{Models: []FetchedModel{}, Source: "endpoint",
+			Detail: "Khoá dùng để lấy danh sách chưa có Account ID: điền Account ID cho khoá rồi lấy lại."}, nil
 	}
 	// Để trống địa chỉ mà mượn khoá: hỏi đúng nhà của khoá mượn, theo khuôn
 	// của khoá mượn (cùng luật với lúc lưu và lúc gọi).

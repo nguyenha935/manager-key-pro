@@ -94,9 +94,14 @@ type protocolResult struct {
 }
 
 func credFromUnitMember(u extraprov.ScanUnit, m extraprov.ResolvedMember) catalog.ConfigCredential {
+	// Khoá có địa chỉ gọi riêng (OwnScanUnit điền) thì gọi địa chỉ ấy.
+	base := m.BaseURL
+	if base == "" {
+		base = u.BaseURL
+	}
 	return catalog.ConfigCredential{
 		ID: m.ID, Provider: m.Provider, Kind: u.Kind,
-		BaseURL: u.BaseURL, ProxyURL: m.ProxyURL, Prefix: u.Prefix,
+		BaseURL: base, ProxyURL: m.ProxyURL, Prefix: u.Prefix,
 		Headers: m.Headers, Priority: u.Priority, Models: u.Models,
 		Excluded: u.Excluded, APIKey: m.APIKey,
 	}

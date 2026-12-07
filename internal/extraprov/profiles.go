@@ -41,13 +41,31 @@ type Profile struct {
 	// Hidden: hồ sơ chỉ để nhận ra khuôn của credential CPA, không hiện trong ô
 	// chọn nhà cung cấp (chưa có gì chứng minh nhà ấy dùng được ở đây).
 	Hidden bool `json:"-"`
+	// KeyAddress nói khoá của nhà này gắn với một thứ riêng của nó, nên mỗi
+	// khoá mang địa chỉ riêng: "account" là Account ID bắt buộc theo từng khoá
+	// (Cloudflare: token thuộc một tài khoản), "url" là địa chỉ riêng tuỳ chọn
+	// (nhà không có địa chỉ chung: tài nguyên Foundry, máy chủ tự host). Nhà có
+	// địa chỉ chung cố định thì rỗng.
+	KeyAddress string `json:"key_address,omitempty"`
 }
+
+// Kiểu địa chỉ riêng của khoá.
+const (
+	KeyAddressAccount = "account"
+	KeyAddressURL     = "url"
+)
 
 // CloudflareAccountTemplate là khuôn gốc chung của mọi đường Workers AI.
 const CloudflareAccountTemplate = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai"
 
 // accountBaseRe là địa chỉ Workers AI đã điền Account ID (32 ký tự hex).
 var accountBaseRe = regexp.MustCompile(`^https://api\.cloudflare\.com/client/v4/accounts/[0-9a-fA-F]{32}/ai(/v1)?$`)
+
+// IsAccountTemplate nói địa chỉ là khuôn còn chỗ trống {account_id}: nguồn mà
+// Account ID nằm ở từng khoá.
+func IsAccountTemplate(base string) bool {
+	return strings.Contains(base, "{account_id}")
+}
 
 // checkAccountBase từ chối địa chỉ của nhà định danh bằng Account ID mà chưa
 // có Account ID hợp lệ, hoặc sai gốc của loại API (Decision gọi ".../ai",
@@ -56,6 +74,15 @@ var accountBaseRe = regexp.MustCompile(`^https://api\.cloudflare\.com/client/v4/
 func checkAccountBase(kind, base string) error {
 	p, ok := ProfileForBase(base)
 	if !ok || len(p.BaseTemplates) == 0 {
+		return nil
+	}
+	// Khuôn còn chỗ trống chỉ hợp lệ khi mọi khoá mang Account ID riêng; bước
+	// kiểm khoá của SaveSource lo phần ấy.
+	if IsAccountTemplate(base) {
+		root := strings.TrimSuffix(strings.TrimSuffix(base, "/v1"), "/")
+		if root != CloudflareAccountTemplate {
+			return fmt.Errorf("%w: khuôn địa chỉ %s phải là %s", ErrInvalid, p.Label, CloudflareAccountTemplate)
+		}
 		return nil
 	}
 	if !accountBaseRe.MatchString(base) {
@@ -129,14 +156,14 @@ var profiles = []Profile{
 	// bằng khoá của tài nguyên.
 	{ID: ProfileFoundry, Label: "Microsoft Foundry", Auth: AuthBearer,
 		BaseHint: "https://<tài nguyên Foundry>/providers/microsoft",
-		Formats:  map[string]string{KindSystemOne: ""}, NoList: true,
+		Formats:  map[string]string{KindSystemOne: ""}, NoList: true, KeyAddress: KeyAddressURL,
 		ListNote: "Foundry gọi model bằng tên deployment đã tạo trong tài nguyên: gõ tên deployment vào bảng Model."},
 	// Cloudflare Workers AI: token + Account ID; Decision đi /ai/run/{model}
 	// (9router, LiteLLM), Embeddings đi /ai/v1/embeddings khuôn OpenAI
 	// (new-api), Rerank đi /ai/run/{model} khuôn riêng; danh sách model ở
 	// /ai/models/search.
 	{ID: ProfileCloudflare, Label: "Cloudflare Workers AI", Auth: AuthBearer,
-		Hosts: []string{"api.cloudflare.com"},
+		Hosts: []string{"api.cloudflare.com"}, KeyAddress: KeyAddressAccount,
 		// Rerank: reranker duy nhất của Workers AI là @cf/baai/bge-reranker-base,
 		// gọi POST {gốc}/run/{model} với {query, contexts:[{text}], top_k} và
 		// nhận {response:[{id, score}]} (schema-input/output.json chính chủ,
@@ -162,10 +189,10 @@ var profiles = []Profile{
 		Formats: map[string]string{KindEmbed: "openai", KindRerank: "openai"}},
 	{ID: ProfileTEI, Label: "Text Embeddings Inference (tự host)", Auth: AuthBearer,
 		BaseHint: "http://<máy chủ TEI>:8080",
-		Formats:  map[string]string{KindRerank: "tei"}},
+		Formats:  map[string]string{KindRerank: "tei"}, KeyAddress: KeyAddressURL},
 	{ID: ProfileCompat, Label: "Tương thích OpenAI (vLLM, Ollama, SiliconFlow...)", Auth: AuthBearer,
 		BaseHint: "https://<địa chỉ>/v1",
-		Formats:  map[string]string{KindEmbed: "openai", KindRerank: "openai", KindSystemOne: ""}},
+		Formats:  map[string]string{KindEmbed: "openai", KindRerank: "openai", KindSystemOne: ""}, KeyAddress: KeyAddressURL},
 }
 
 // ProfileByID trả hồ sơ theo mã.
@@ -356,6 +383,16 @@ func BorrowedEndpoint(members []ResolvedMember, kind string) (Endpoint, bool, er
 	return ep.ForKind(kind), group != "", nil
 }
 
+// GroupBase là phần địa chỉ dùng để gom khoá mượn thành nhóm. Nhà định danh
+// bằng Account ID gom mọi tài khoản của nó thành một nhóm (mỗi khoá vẫn gọi
+// tài khoản của mình, xem MemberEndpoint); nhà khác gom theo địa chỉ.
+func GroupBase(ep Endpoint) string {
+	if len(ep.Profile.BaseTemplates) > 0 && CloudflareAPIRoot(ep.BaseURL) != "" {
+		return ep.Profile.ID + ":{account_id}"
+	}
+	return ep.BaseURL
+}
+
 func groupLabel(m ResolvedMember) string {
 	base := m.Borrowed.BaseURL
 	if base == "" {
@@ -369,6 +406,36 @@ func groupLabel(m ResolvedMember) string {
 		prov = prov[:i]
 	}
 	return prov + " (" + base + ")"
+}
+
+// MemberEndpoint là nơi một khoá của nguồn src thực sự gọi, theo loại API của
+// nguồn. Luật, theo thứ tự: địa chỉ riêng của khoá (khoá gắn với tài khoản hay
+// máy chủ của nó) > Base URL người vận hành điền cho nguồn > địa chỉ của chính
+// khoá mượn (mỗi khoá mượn giữ địa chỉ của nó: hai token Cloudflare của hai tài
+// khoản gọi hai tài khoản) > mặc định của nguồn. Khuôn còn {account_id} không
+// bao giờ được trả về như một địa chỉ gọi.
+func MemberEndpoint(src Source, m ResolvedMember) Endpoint {
+	own := m.Group == "" && m.BorrowedFrom == ""
+	if own && strings.TrimSpace(m.BaseURL) != "" {
+		ep := endpointFor(m.BaseURL, "")
+		if !ep.Known {
+			// Địa chỉ riêng của máy chủ tự host: khuôn và kiểu khoá vẫn của nguồn.
+			src.BaseURL = m.BaseURL
+			return SourceEndpoint(src)
+		}
+		return ep.ForKind(src.Kind)
+	}
+	if b := strings.TrimSpace(src.BaseURL); b != "" && !IsAccountTemplate(b) {
+		return SourceEndpoint(src).ForKind(src.Kind)
+	}
+	if m.Group != "" {
+		return m.Borrowed.ForKind(src.Kind)
+	}
+	ep := SourceEndpoint(src)
+	if IsAccountTemplate(ep.BaseURL) {
+		ep.BaseURL = ""
+	}
+	return ep
 }
 
 // EffectiveEndpoint là nơi một nguồn thực sự gọi. Luật, theo thứ tự:

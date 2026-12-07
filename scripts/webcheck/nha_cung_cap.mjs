@@ -68,6 +68,25 @@ const oNha = pfx => page.evaluate(p => {
     nhan: Object.fromEntries(o.map(x => [x.value, x.textContent])) };
 }, pfx);
 const ds = {};
+/* Cloudflare: token thuộc một tài khoản nên Account ID nằm ở TỪNG hàng khoá
+ * (như 9router); Base URL của nguồn là khuôn chỉ đọc. */
+const ACCT = '0123456789abcdef0123456789abcdef', ACCT2 = 'fedcba9876543210fedcba9876543210';
+const CF_TPL = 'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai';
+const docTk = pfx => page.evaluate(p => ({
+  base: document.getElementById(p + '-base').value,
+  khoa: document.getElementById(p + '-base').readOnly,
+  loi: (document.getElementById(p + '-acctmsg') || {}).textContent || '',
+  kieu: (document.getElementById(p + '-keys') || {}).dataset?.mode || '',
+  cot: [...document.querySelectorAll('#' + p + '-keys .krow-head span')].map(e => e.textContent),
+  khoaGui: readKeyRows(p),
+}), pfx);
+/* dienKhoa gõ khoá và Account ID vào hàng thứ i (thêm hàng khi thiếu). */
+const dienKhoa = async (pfx, i, key, addr) => {
+  if (i >= await page.locator('#' + pfx + '-keys .krow:not(.krow-head)').count()) await page.evaluate(p => keyRowAdd(p), pfx);
+  const hang = page.locator('#' + pfx + '-keys .krow:not(.krow-head)').nth(i);
+  await hang.locator('[data-kf=key]').fill(key);
+  await hang.locator('[data-kf=addr]').fill(addr);
+};
 const tick = (pfx, ten) => page.evaluate(([p, t]) => {
   const cb = [...document.querySelectorAll('#' + p + '-borrow input[data-role=bprov]')].find(x => x.value === t);
   cb.checked = true;
@@ -97,11 +116,12 @@ ok('Rerank chọn Cohere thì Base URL và giao thức được điền', f.base
 /* Cloudflare có reranker (@cf/baai/bge-reranker-base): Rerank chọn được, hỏi
  * Account ID, gốc ".../ai" và khuôn cloudflare. */
 await page.selectOption('#rrp-prov', 'cloudflare');
-await page.fill('#rrp-acct', '0123456789abcdef0123456789abcdef');
-await page.dispatchEvent('#rrp-acct', 'input');
+await dienKhoa('rrp', 0, 'tok-a', ACCT);
 f = await docForm('rrp');
-ok('Rerank chọn Cloudflare thì hỏi Account ID, gốc .../ai và giao thức Cloudflare',
-  f.base === 'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai' && f.dialect === 'cloudflare', JSON.stringify(f));
+let rrTk = await docTk('rrp');
+ok('Rerank chọn Cloudflare: khuôn gốc .../ai, giao thức Cloudflare, Account ID ở từng khoá',
+  f.base === CF_TPL && f.dialect === 'cloudflare' && rrTk.kieu === 'account'
+  && rrTk.khoaGui[0].base_url === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai', JSON.stringify({ f, rrTk }));
 await page.selectOption('#rrp-prov', 'cohere');
 await page.fill('#rrp-base', '');
 await page.evaluate(() => baseHintUpdate('rrp'));
@@ -129,28 +149,29 @@ ds.systemone = await oNha('so');
 await page.selectOption('#so-prov', 'scaledown');
 f = await docForm('so');
 ok('Decision chọn ScaleDown thì Base URL là địa chỉ ScaleDown và gợi ý theo khoá tắt', f.base === 'https://api.scaledown.ai' && f.goiY === '', JSON.stringify(f));
-// Cloudflare: chỉ hỏi Account ID (như 9router, LiteLLM, new-api, one-api),
-// Base URL tự dựng và khoá không cho sửa tay.
-const ACCT = '0123456789abcdef0123456789abcdef';
-const docTk = pfx => page.evaluate(p => ({
-  hang: (document.getElementById(p + '-acctrow') || {}).style?.display !== 'none',
-  base: document.getElementById(p + '-base').value,
-  khoa: document.getElementById(p + '-base').readOnly,
-  loi: (document.getElementById(p + '-acctmsg') || {}).textContent || '',
-}), pfx);
 await page.selectOption('#so-prov', 'cloudflare');
 let tk = await docTk('so');
-ok('Decision chọn Cloudflare thì hiện ô Account ID, Base URL khoá và còn trống', tk.hang && tk.khoa && tk.base === '' && /Account ID/.test(tk.loi), JSON.stringify(tk));
-await page.fill('#so-acct', 'abc');
+ok('Decision chọn Cloudflare: Base URL là khuôn chỉ đọc, mỗi hàng khoá có cột Account ID',
+  tk.khoa && tk.base === CF_TPL && tk.kieu === 'account' && tk.cot.includes('Account ID') && /từng hàng khoá/.test(tk.loi), JSON.stringify(tk));
+await dienKhoa('so', 0, 'tok-a', ACCT);
+await dienKhoa('so', 1, 'tok-b', ACCT2);
 tk = await docTk('so');
-ok('Account ID sai thì báo, không dựng địa chỉ', tk.base === '' && /32 ký tự/.test(tk.loi), JSON.stringify(tk));
-await page.fill('#so-acct', ACCT);
+ok('hai token của hai tài khoản: mỗi khoá gửi đi gốc .../accounts/<Account ID của nó>/ai',
+  tk.khoaGui.length === 2 && tk.khoaGui[0].base_url === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai'
+  && tk.khoaGui[1].base_url === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT2 + '/ai', JSON.stringify(tk.khoaGui));
+ok('lấy danh sách model bằng khoá vừa gõ thì hỏi đúng tài khoản của khoá ấy',
+  await page.evaluate(() => fetchBase('so')) === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai');
+await page.evaluate(() => keyRowAdd('so'));
 tk = await docTk('so');
-ok('Account ID đúng thì địa chỉ Decision là .../accounts/<id>/ai',
-  tk.base === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai', JSON.stringify(tk));
+ok('thêm hàng khoá không làm mất Account ID đã gõ', tk.khoaGui.length === 2 && tk.khoaGui[1].base_url.includes(ACCT2), JSON.stringify(tk.khoaGui));
+await page.selectOption('#so-prov', 'foundry');
+tk = await docTk('so');
+ok('Foundry: khoá gắn với tài nguyên nên mỗi hàng khoá có cột Địa chỉ riêng, địa chỉ Cloudflare cũ không mang theo',
+  tk.kieu === 'url' && tk.cot.includes('Địa chỉ riêng') && !tk.khoa && tk.khoaGui.every(k => k.base_url === ''), JSON.stringify(tk));
 await page.selectOption('#so-prov', 'typesafe');
 tk = await docTk('so');
-ok('đổi sang nhà khác thì ô Account ID ẩn, Base URL mở lại', !tk.hang && !tk.khoa && tk.base === 'https://api.typesafe.ai', JSON.stringify(tk));
+ok('đổi sang nhà có địa chỉ chung: Base URL mở lại, khoá không mang địa chỉ riêng',
+  !tk.khoa && tk.base === 'https://api.typesafe.ai' && tk.kieu === '' && tk.khoaGui.every(k => k.base_url === ''), JSON.stringify(tk));
 await page.evaluate(() => closeDialog());
 
 // Embeddings: chọn Gemini thì giao thức gemini; mượn Gemini để trống địa chỉ cũng vậy.
@@ -171,10 +192,12 @@ await page.selectOption('#emp-prov', 'voyage');
 f = await docForm('emp');
 ok('Embeddings chọn Voyage thì địa chỉ Voyage, giao thức OpenAI', f.base === 'https://api.voyageai.com/v1' && f.dialect === 'openai', JSON.stringify(f));
 await page.selectOption('#emp-prov', 'cloudflare');
-await page.fill('#emp-acct', ACCT);
+await dienKhoa('emp', 0, 'tok-a', ACCT);
 f = await docForm('emp');
-ok('Embeddings chọn Cloudflare thì gốc .../ai/v1, giao thức OpenAI',
-  f.base === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai/v1' && f.dialect === 'openai', JSON.stringify(f));
+const embTk = await docTk('emp');
+ok('Embeddings chọn Cloudflare: khuôn gốc .../ai/v1, giao thức OpenAI, Account ID ở từng khoá',
+  f.base === CF_TPL + '/v1' && f.dialect === 'openai' && embTk.kieu === 'account'
+  && embTk.khoaGui[0].base_url === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai', JSON.stringify({ f, embTk }));
 await page.selectOption('#emp-prov', '');
 await tick('emp', 'gemini');
 f = await docForm('emp');

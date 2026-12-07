@@ -195,6 +195,24 @@ func validateHTTPURL(raw, field string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
+// validateKeyBase kiểm địa chỉ riêng của một khoá. Địa chỉ Workers AI quy về
+// gốc ".../accounts/<id>/ai" (gốc của từng loại API dựng lúc gọi, xem ForKind)
+// và phải có Account ID đủ 32 ký tự.
+func validateKeyBase(raw string) (string, error) {
+	base, err := validateHTTPURL(raw, "địa chỉ riêng của khoá")
+	if err != nil || base == "" {
+		return base, err
+	}
+	if p, ok := ProfileForBase(base); ok && len(p.BaseTemplates) > 0 {
+		root := CloudflareAPIRoot(base)
+		if root == "" || !accountBaseRe.MatchString(root) {
+			return "", fmt.Errorf("%w: khoá %s phải có Account ID 32 ký tự (dạng %s)", ErrInvalid, p.Label, CloudflareAccountTemplate)
+		}
+		return root, nil
+	}
+	return base, nil
+}
+
 func validateProxyURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -407,6 +425,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		nonce     []byte
 		last4     string
 		proxyURL  string
+		baseURL   string
 		disabled  int
 		createdAt int64
 	}
@@ -467,6 +486,10 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 				if errKP != nil {
 					return errKP
 				}
+				kBase, errKB := validateKeyBase(ki.BaseURL)
+				if errKB != nil {
+					return errKB
+				}
 				kid := strings.TrimSpace(ki.ID)
 				plain := strings.TrimSpace(ki.APIKey)
 				if kid == "" {
@@ -488,6 +511,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					seq:       idx,
 					label:     strings.TrimSpace(ki.Label),
 					proxyURL:  kProxy,
+					baseURL:   kBase,
 					disabled:  boolToInt(ki.Disabled),
 					createdAt: now,
 				}
@@ -552,6 +576,21 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		if opts.RequireKey && activeKeys == 0 && len(borrowRefs) == 0 {
 			return fmt.Errorf("%w: nguồn này cần ít nhất một khoá riêng đang bật hoặc một nguồn mượn khoá", ErrInvalid)
 		}
+		// Nguồn dùng khuôn {account_id}: Account ID nằm ở từng khoá, nên khoá riêng
+		// đang bật nào thiếu nó thì không gọi được tài khoản nào.
+		if IsAccountTemplate(baseURL) {
+			if !replaceKeys {
+				return fmt.Errorf("%w: nguồn theo Account ID của từng khoá phải gửi kèm danh sách khoá", ErrInvalid)
+			}
+			for i, pk := range toWrite {
+				if pk.disabled == 0 && pk.baseURL == "" {
+					return fmt.Errorf("%w: khoá thứ %d chưa có Account ID", ErrInvalid, i+1)
+				}
+			}
+			if activeKeys == 0 && len(borrowRefs) == 0 {
+				return fmt.Errorf("%w: cần ít nhất một khoá đang bật kèm Account ID, hoặc mượn khoá", ErrInvalid)
+			}
+		}
 
 		if _, err := tx.Exec(`
 			INSERT INTO extra_sources
@@ -587,6 +626,9 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					if _, err := tx.Exec(`DELETE FROM extra_source_keys WHERE id = ? AND source_id = ?`, oid, id); err != nil {
 						return err
 					}
+					if _, err := tx.Exec(`DELETE FROM extra_source_key_bases WHERE key_id = ?`, oid); err != nil {
+						return err
+					}
 					if oid != id {
 						removedKeyIDs = append(removedKeyIDs, oid)
 					}
@@ -609,19 +651,23 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					pk.id, id, pk.seq, pk.label, pk.cipher, pk.nonce, pk.last4, pk.proxyURL, pk.disabled, pk.createdAt, now); err != nil {
 					return fmt.Errorf("lưu khoá nguồn %s: %w", pk.id, err)
 				}
+				if err := saveKeyBase(tx, pk.id, pk.baseURL); err != nil {
+					return err
+				}
 			}
 		}
 
 		rows, err := tx.Query(`
-			SELECT id, seq, label, key_last4, proxy_url, disabled, created_at, updated_at
-			  FROM extra_source_keys WHERE source_id = ? ORDER BY seq, created_at, id`, id)
+			SELECT k.id, k.seq, k.label, k.key_last4, k.proxy_url, COALESCE(b.base_url, ''), k.disabled, k.created_at, k.updated_at
+			  FROM extra_source_keys k LEFT JOIN extra_source_key_bases b ON b.key_id = k.id
+			 WHERE k.source_id = ? ORDER BY k.seq, k.created_at, k.id`, id)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var kv KeyView
 			var dis int
-			if err := rows.Scan(&kv.ID, &kv.Seq, &kv.Label, &kv.KeyLast4, &kv.ProxyURL, &dis, &kv.CreatedAt, &kv.UpdatedAt); err != nil {
+			if err := rows.Scan(&kv.ID, &kv.Seq, &kv.Label, &kv.KeyLast4, &kv.ProxyURL, &kv.BaseURL, &dis, &kv.CreatedAt, &kv.UpdatedAt); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -639,12 +685,25 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	if len(finalKeys) == 1 && finalKeys[0].KeyLast4 != "" {
 		mainLabel = name + " …" + finalKeys[0].KeyLast4
 	}
+	// Mỗi khoá hiện địa chỉ nó thật sự gọi: khoá có địa chỉ riêng thì địa chỉ ấy.
+	keyBase := func(kv KeyView) string {
+		if kv.BaseURL != "" {
+			return MemberEndpoint(Source{Kind: kind, BaseURL: baseURL, Dialect: dialect}, ResolvedMember{BaseURL: kv.BaseURL}).BaseURL
+		}
+		return shownBase
+	}
+	mainBase := shownBase
+	for _, kv := range finalKeys {
+		if kv.ID == id {
+			mainBase = keyBase(kv)
+		}
+	}
 	if err := catalog.UpsertOwn(db, catalog.OwnAccount{
 		ID:       id,
 		Provider: prov,
 		Kind:     "mkp-" + kind,
 		Label:    mainLabel,
-		BaseURL:  shownBase,
+		BaseURL:  mainBase,
 		Disabled: in.Disabled,
 	}); err != nil {
 		return Source{}, err
@@ -664,7 +723,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 			Provider: prov,
 			Kind:     "mkp-" + kind,
 			Label:    lbl,
-			BaseURL:  shownBase,
+			BaseURL:  keyBase(kv),
 			Disabled: in.Disabled || kv.Disabled,
 		}); err != nil {
 			return Source{}, err
@@ -675,6 +734,18 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	}
 
 	return GetSource(db, kind, id)
+}
+
+// saveKeyBase ghi (hoặc xoá khi rỗng) địa chỉ riêng của một khoá.
+func saveKeyBase(tx *sql.Tx, keyID, base string) error {
+	if base == "" {
+		_, err := tx.Exec(`DELETE FROM extra_source_key_bases WHERE key_id = ?`, keyID)
+		return err
+	}
+	_, err := tx.Exec(`
+		INSERT INTO extra_source_key_bases (key_id, base_url) VALUES (?, ?)
+		ON CONFLICT(key_id) DO UPDATE SET base_url = excluded.base_url`, keyID, base)
+	return err
 }
 
 // DeleteSource xoá nguồn khỏi extra_sources, extra_source_keys, extra_targets,
@@ -706,6 +777,10 @@ func DeleteSource(db *store.DB, kind, id string) error {
 		n, _ := res.RowsAffected()
 		if n == 0 {
 			return store.ErrNotFound
+		}
+		if _, err := tx.Exec(`DELETE FROM extra_source_key_bases WHERE key_id IN
+			(SELECT id FROM extra_source_keys WHERE source_id = ?)`, id); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM extra_source_keys WHERE source_id = ?`, id); err != nil {
 			return err
@@ -801,9 +876,9 @@ func attachSourceKeys(db *store.DB, srcs []Source) error {
 		byID[srcs[i].ID] = i
 	}
 	rows, err := db.SQL().Query(`
-		SELECT id, source_id, seq, label, key_last4, proxy_url, disabled, created_at, updated_at
-		  FROM extra_source_keys
-		 ORDER BY source_id, seq, created_at, id`)
+		SELECT k.id, k.source_id, k.seq, k.label, k.key_last4, k.proxy_url, COALESCE(b.base_url, ''), k.disabled, k.created_at, k.updated_at
+		  FROM extra_source_keys k LEFT JOIN extra_source_key_bases b ON b.key_id = k.id
+		 ORDER BY k.source_id, k.seq, k.created_at, k.id`)
 	if err != nil {
 		return err
 	}
@@ -812,7 +887,7 @@ func attachSourceKeys(db *store.DB, srcs []Source) error {
 		var kv KeyView
 		var srcID string
 		var dis int
-		if err := rows.Scan(&kv.ID, &srcID, &kv.Seq, &kv.Label, &kv.KeyLast4, &kv.ProxyURL, &dis, &kv.CreatedAt, &kv.UpdatedAt); err != nil {
+		if err := rows.Scan(&kv.ID, &srcID, &kv.Seq, &kv.Label, &kv.KeyLast4, &kv.ProxyURL, &kv.BaseURL, &dis, &kv.CreatedAt, &kv.UpdatedAt); err != nil {
 			return err
 		}
 		kv.Disabled = dis != 0
@@ -904,31 +979,38 @@ func GetSourceByID(db *store.DB, id string) (Source, error) {
 	return slice[0], nil
 }
 
+// keyEndpoint là endpoint của một khoá trong nguồn target, dùng khi khoá ấy
+// được mượn: khoá có địa chỉ riêng thì địa chỉ ấy.
+func keyEndpoint(target Source, k decryptedKey) Endpoint {
+	return MemberEndpoint(target, ResolvedMember{BaseURL: k.baseURL})
+}
+
 type decryptedKey struct {
 	id       string
 	label    string
 	apiKey   string
 	last4    string
 	proxyURL string
+	baseURL  string
 }
 
 func decryptOwnKeys(db *store.DB, secret []byte, sourceID string) ([]decryptedKey, string) {
 	rows, err := db.SQL().Query(`
-		SELECT id, label, key_cipher, key_nonce, key_last4, proxy_url
-		  FROM extra_source_keys
-		 WHERE source_id = ? AND disabled = 0
-		 ORDER BY seq, created_at, id`, sourceID)
+		SELECT k.id, k.label, k.key_cipher, k.key_nonce, k.key_last4, k.proxy_url, COALESCE(b.base_url, '')
+		  FROM extra_source_keys k LEFT JOIN extra_source_key_bases b ON b.key_id = k.id
+		 WHERE k.source_id = ? AND k.disabled = 0
+		 ORDER BY k.seq, k.created_at, k.id`, sourceID)
 	if err != nil {
 		return nil, "không đọc được khoá nguồn"
 	}
 	type rawKey struct {
-		id, label, last4, proxy string
-		cipher, nonce           []byte
+		id, label, last4, proxy, base string
+		cipher, nonce                 []byte
 	}
 	var raw []rawKey
 	for rows.Next() {
 		var rk rawKey
-		if rows.Scan(&rk.id, &rk.label, &rk.cipher, &rk.nonce, &rk.last4, &rk.proxy) == nil {
+		if rows.Scan(&rk.id, &rk.label, &rk.cipher, &rk.nonce, &rk.last4, &rk.proxy, &rk.base) == nil {
 			raw = append(raw, rk)
 		}
 	}
@@ -950,7 +1032,7 @@ func decryptOwnKeys(db *store.DB, secret []byte, sourceID string) ([]decryptedKe
 			continue
 		}
 		out = append(out, decryptedKey{
-			id: rk.id, label: rk.label, apiKey: plain, last4: rk.last4, proxyURL: rk.proxy,
+			id: rk.id, label: rk.label, apiKey: plain, last4: rk.last4, proxyURL: rk.proxy, baseURL: rk.base,
 		})
 	}
 	return out, firstErr
@@ -1009,7 +1091,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 					apiKey:   k.apiKey,
 					proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 					fromRef:  ref,
-					ep:       SourceEndpoint(target),
+					ep:       keyEndpoint(target, k),
 					group:    "mkp:" + target.ID,
 				})
 			}
@@ -1033,7 +1115,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 						apiKey:   k.apiKey,
 						proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 						fromRef:  ref,
-						ep:       SourceEndpoint(target),
+						ep:       keyEndpoint(target, k),
 						group:    "mkp:" + target.ID,
 					})
 				}
@@ -1053,7 +1135,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 						apiKey:   k.apiKey,
 						proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 						fromRef:  ref,
-						ep:       SourceEndpoint(target),
+						ep:       keyEndpoint(target, k),
 						group:    "mkp:" + target.ID,
 					})
 				}
@@ -1081,7 +1163,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 					headers:  CleanHeaders(c.Headers),
 					fromRef:  ref,
 					ep:       ep,
-					group:    "cpa:" + strings.ToLower(c.Provider) + "|" + ep.BaseURL,
+					group:    "cpa:" + strings.ToLower(c.Provider) + "|" + GroupBase(ep),
 				})
 			}
 		}
@@ -1124,6 +1206,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 			APIKey:   k.apiKey,
 			ProxyURL: firstNonEmpty(k.proxyURL, baseProxy),
 			Headers:  cloneMap(baseHeaders),
+			BaseURL:  k.baseURL,
 		})
 	}
 	for _, b := range borrowedList {
@@ -1167,6 +1250,10 @@ func EnrichSourceView(db *store.DB, secret []byte, host catalog.HostCredentials,
 	ep, fromBorrow := EffectiveEndpoint(*src, mems)
 	src.EffectiveBaseURL = ep.BaseURL
 	switch {
+	case IsAccountTemplate(src.BaseURL):
+		// Mỗi khoá gọi tài khoản của nó: không có một địa chỉ chung để hiện.
+		src.BaseFrom = "key"
+		src.EffectiveBaseURL = ""
 	case strings.TrimSpace(src.BaseURL) != "":
 		src.BaseFrom = "source"
 	case fromBorrow:
@@ -1197,8 +1284,23 @@ func EnrichSourceView(db *store.DB, secret []byte, host catalog.HostCredentials,
 // OwnScanUnit dựng một ScanUnit từ một Source và các thành viên đã giải của nó.
 func OwnScanUnit(src Source, members []ResolvedMember) ScanUnit {
 	ep, fromBorrow := EffectiveEndpoint(src, members)
-	if strings.TrimSpace(src.BaseURL) == "" {
+	// Mỗi khoá mang địa chỉ GỌI của nó: khoá gắn với tài khoản hay máy chủ
+	// riêng (Account ID của Cloudflare, tài nguyên Foundry) không gọi chung một
+	// địa chỉ với cả nguồn.
+	called := make([]ResolvedMember, len(members))
+	for i, m := range members {
+		m.BaseURL = MemberEndpoint(src, m).BaseURL
+		called[i] = m
+	}
+	members = called
+	if b := strings.TrimSpace(src.BaseURL); b == "" || IsAccountTemplate(b) {
 		src.BaseURL = ep.BaseURL
+		if IsAccountTemplate(src.BaseURL) {
+			src.BaseURL = ""
+			if len(members) > 0 {
+				src.BaseURL = members[0].BaseURL
+			}
+		}
 	}
 	if fromBorrow {
 		if d := ep.Dialect(src.Kind); d != "" {

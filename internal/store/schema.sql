@@ -1279,6 +1279,15 @@ CREATE TABLE IF NOT EXISTS extra_source_keys (
 );
 CREATE INDEX IF NOT EXISTS idx_extra_source_keys_source ON extra_source_keys(source_id, seq);
 
+-- Địa chỉ riêng của một khoá nguồn, cho nhà mà khoá gắn với một thứ của riêng
+-- nó: Cloudflare (Account ID của token), Microsoft Foundry (tài nguyên), máy chủ
+-- tự host. Bảng riêng thay vì thêm cột: bản cũ của plugin vẫn mở được tệp dữ
+-- liệu (schema.sql chạy mỗi lần mở), nên lùi bản không cần bậc lược đồ.
+CREATE TABLE IF NOT EXISTS extra_source_key_bases (
+    key_id   TEXT PRIMARY KEY,
+    base_url TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS extra_targets (
     kind             TEXT NOT NULL,
     unit_id          TEXT NOT NULL,

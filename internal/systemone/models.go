@@ -82,6 +82,9 @@ func (s *Service) listUpstream(in ListInput) (upstream, error) {
 	}
 
 	if typed != "" {
+		if extraprov.IsAccountTemplate(base) {
+			return upstream{}, invalid("khoá vừa gõ chưa có Account ID")
+		}
 		base = orDefault(base)
 		return upstream{
 			ID: in.ID, SourceID: in.ID, Base: normBase(base),

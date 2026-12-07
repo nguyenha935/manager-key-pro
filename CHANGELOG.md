@@ -4,6 +4,21 @@
 
 ### Sửa lỗi
 
+- **Account ID của Cloudflare đi theo từng khoá; khoá gắn với tài nguyên hay
+  máy chủ riêng mang địa chỉ riêng.** Trước đây Account ID nằm ở địa chỉ chung
+  của nguồn, nên một nguồn chỉ gọi được một tài khoản: token của tài khoản khác
+  bị gửi sai tài khoản. Giờ:
+  - Mỗi khoá có thể mang địa chỉ riêng (bảng mới `extra_source_key_bases`,
+    không nâng bậc lược đồ, lùi bản không cần khôi phục tệp dữ liệu).
+    Cloudflare bắt buộc Account ID ở từng khoá; Foundry, TEI, tương thích
+    OpenAI và *Khác* có địa chỉ riêng tuỳ chọn.
+  - Gọi, gọi thử, lấy danh sách model, cây mượn khoá đều dùng địa chỉ của từng
+    khoá; khoá mượn giữ địa chỉ của chủ nó. Khoá Cloudflare của nhiều tài khoản
+    trong `config.yaml` của CPA là một nhóm, mượn chung được.
+  - Decision: đường gọi dò bằng một khoá được dời sang gốc của khoá khác, không
+    dò lại.
+  - Nguồn Cloudflare cũ ghi Account ID ở địa chỉ nguồn vẫn chạy; mở form thì
+    Account ID ấy tự về từng khoá.
 - **Bốn tab API bổ sung cùng một bảng nhà cung cấp, đủ loại API của từng nhà.**
   Trước đây ô Nhà cung cấp mỗi tab một danh sách (Cohere chỉ ở Rerank, Cloudflare
   thiếu ở Rerank), và cây mượn khoá ẩn hẳn nhóm khoá không hợp với tab, nên khoá

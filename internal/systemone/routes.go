@@ -356,6 +356,46 @@ func entryID(e map[string]json.RawMessage) string {
 // route đọc đường đã dò của một nguồn; ok=false khi chưa dò hoặc đã đổi địa
 // chỉ gốc từ lần dò ấy.
 func (s *Service) route(id, base string) (Route, bool) {
+	r, ok := s.storedRoute(id)
+	if !ok || normBase(r.BaseURL) != normBase(base) {
+		return Route{}, false
+	}
+	return r, true
+}
+
+// routeAt là đường đã dò của nguồn, dời sang gốc base của một khoá có địa chỉ
+// riêng. Các khoá của một nguồn cùng một nhà, cùng cấu trúc đường; chỉ gốc khác
+// (Account ID của Cloudflare, tài nguyên Foundry), nên đường dò bằng khoá này
+// dùng được cho khoá kia sau khi thay gốc.
+func (s *Service) routeAt(id, base string) (Route, bool) {
+	r, ok := s.storedRoute(id)
+	if !ok {
+		return Route{}, false
+	}
+	from, to := normBase(r.BaseURL), normBase(base)
+	if from == to {
+		return r, true
+	}
+	move := func(u string) (string, bool) {
+		if u == "" {
+			return "", true
+		}
+		if !strings.HasPrefix(u, from+"/") && u != from {
+			return "", false
+		}
+		return to + strings.TrimPrefix(u, from), true
+	}
+	call, okC := move(r.CallURL)
+	list, okL := move(r.ListURL)
+	if !okC || !okL {
+		return Route{}, false
+	}
+	r.BaseURL, r.CallURL, r.ListURL = to, call, list
+	return r, true
+}
+
+// storedRoute đọc đường đã dò của nguồn, không so địa chỉ gốc.
+func (s *Service) storedRoute(id string) (Route, bool) {
 	if s == nil || s.DB == nil {
 		return Route{}, false
 	}
@@ -380,9 +420,6 @@ func (s *Service) route(id, base string) (Route, bool) {
 		}
 	}
 	if err != nil {
-		return Route{}, false
-	}
-	if normBase(r.BaseURL) != normBase(base) {
 		return Route{}, false
 	}
 	return r, true

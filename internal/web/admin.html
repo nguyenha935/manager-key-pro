@@ -14,6 +14,7 @@
 @media (max-width:900px){.nav{padding-right:24px;grid-template-columns:auto 1fr}.nav-tabs{justify-self:stretch;overflow:auto;min-width:0;scrollbar-width:none}.nav-tabs::-webkit-scrollbar{display:none}.page-tabs{justify-content:flex-start;overflow-x:auto;min-width:0;scrollbar-width:none}.page-tabs::-webkit-scrollbar{display:none}.nav-health{display:none}.hero{grid-template-columns:minmax(0,1fr)}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.ua-grid,.chart-grid,.split{grid-template-columns:minmax(0,1fr)}.masthead{grid-template-columns:minmax(0,1fr)}.colmenu-list{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(0,1fr)}.tools{justify-content:flex-start}}
 .krows,.hrows{display:grid;gap:6px}
 .krow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.85fr) minmax(0,.95fr) auto;gap:6px;align-items:center}
+.krows.k5 .krow{grid-template-columns:minmax(0,1.25fr) minmax(0,1.1fr) minmax(0,.75fr) minmax(0,.8fr) auto}
 .hrow{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr) auto;gap:6px;align-items:center}
 .krow-head span,.hrow-head span{font-size:11.5px;color:var(--text-tertiary)}
 .krow-act{display:inline-flex;gap:8px;align-items:center;justify-content:flex-end;white-space:nowrap}
@@ -3830,28 +3831,73 @@ function sourceKeySummary(s){
  * Hàng đầu tiên luôn giữ id="${pfx}-key" để giữ tương thích hoàn toàn với
  * kịch bản kiểm tự động và thói quen thao tác nhanh một khoá. */
 function keyRowsInit(p){
+  /* Nguồn Cloudflare cũ ghi một Account ID chung ở địa chỉ nguồn: mở form thì
+   * Account ID ấy về từng khoá, vì giờ Account ID đi theo token. */
+  const shared = ACCOUNT_RE.test(p.base_url || '') ? p.base_url : '';
   if (Array.isArray(p.keys) && p.keys.length){
-    return p.keys.map(k => ({id: k.id || '', key_last4: k.key_last4 || '', api_key: '', label: k.label || '', proxy_url: k.proxy_url || '', disabled: !!k.disabled}));
+    return p.keys.map(k => ({id: k.id || '', key_last4: k.key_last4 || '', api_key: '', label: k.label || '', proxy_url: k.proxy_url || '', base_url: k.base_url || shared, disabled: !!k.disabled}));
   }
   if (p.has_key && !p.key_from && !(p.borrow_refs && p.borrow_refs.length)){
-    return [{id: p.id || '', key_last4: p.key_last4 || '', api_key: '', label: '', proxy_url: '', disabled: false}];
+    return [{id: p.id || '', key_last4: p.key_last4 || '', api_key: '', label: '', proxy_url: '', base_url: shared, disabled: false}];
   }
-  return [{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', disabled: false}];
+  return [{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', base_url: '', disabled: false}];
+}
+/* Khoá gắn với một thứ riêng của nó thì mỗi khoá mang địa chỉ riêng:
+ * 'account' là Account ID bắt buộc (Cloudflare: token thuộc một tài khoản),
+ * 'url' là địa chỉ riêng tuỳ chọn (nhà không có địa chỉ chung: tài nguyên
+ * Foundry, máy chủ tự host, hay chưa chọn nhà). Nhà có địa chỉ chung: ''. */
+function keyAddrMode(pfx){
+  const st = XP_FORM[pfx];
+  if (!st) return '';
+  const el = document.getElementById(pfx+'-prov');
+  const id = el ? el.value : (st.on || '');
+  if (!id) return 'url';
+  const p = st.profs.find(x => x.id === id);
+  return p ? (p.key_address || '') : '';
+}
+const ACCOUNT_ROOT = id => 'https://api.cloudflare.com/client/v4/accounts/'+id+'/ai';
+function keyAddrOf(mode, base){
+  if (mode === 'account') return ((base || '').match(ACCOUNT_RE) || [])[1] || '';
+  return mode === 'url' ? (base || '') : '';
+}
+function keyAddrBase(mode, v){
+  v = (v || '').trim();
+  if (!v) return '';
+  return mode === 'account' ? ACCOUNT_ROOT(v) : v;
+}
+function keyRowsBox(pfx, keys){
+  const mode = keyAddrMode(pfx);
+  return '<div class="krows'+(mode ? ' k5' : '')+'" id="'+pfx+'-keys" data-mode="'+mode+'">'+keyRowsInner(pfx, keys)+'</div>';
+}
+function keyRowsRefresh(pfx){
+  const box = document.getElementById(pfx+'-keys');
+  if (!box) return;
+  const list = snapshotKeyRows(pfx);
+  // Đổi sang nhà có kiểu địa chỉ khác: địa chỉ của nhà trước không còn nghĩa.
+  if ((box.dataset.mode || '') !== keyAddrMode(pfx)) list.forEach(k => { k.base_url = ''; });
+  box.outerHTML = keyRowsBox(pfx, list);
 }
 function keyRowsHTML(pfx, keys){
-  return '<div class="krows" id="'+pfx+'-keys">'+keyRowsInner(pfx, keys)+'</div>'
+  return keyRowsBox(pfx, keys)
     + '<div style="margin-top:6px">'+btn('Thêm khoá riêng', 'sm', 'plus', "keyRowAdd('"+pfx+"')")+'</div>';
 }
 function keyRowsInner(pfx, keys){
-  const list = keys && keys.length ? keys : [{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', disabled: false}];
-  return '<div class="krow krow-head"><span>API key</span><span>Tên khoá</span><span>Proxy riêng</span><span></span></div>'
+  const list = keys && keys.length ? keys : [{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', base_url: '', disabled: false}];
+  const mode = keyAddrMode(pfx);
+  const addrHead = mode === 'account' ? '<span>Account ID</span>' : mode === 'url' ? '<span>Địa chỉ riêng</span>' : '';
+  return '<div class="krow krow-head"><span>API key</span>'+addrHead+'<span>Tên khoá</span><span>Proxy riêng</span><span></span></div>'
     + list.map((k, idx) => {
         const ph = k.id && k.key_last4
           ? 'Đang có khoá …'+k.key_last4+', để trống là giữ'
           : (idx === 0 ? 'Để trống nếu mượn khoá hoặc không cần khoá' : 'Nhập API key mới');
         const idAttr = idx === 0 ? ' id="'+pfx+'-key"' : '';
-        return '<div class="krow" data-kid="'+esc(k.id || '')+'" data-last4="'+esc(k.key_last4 || '')+'">'
+        return '<div class="krow" data-kid="'+esc(k.id || '')+'" data-last4="'+esc(k.key_last4 || '')+'" data-base="'+esc(k.base_url || '')+'">'
           + '<input type="password" autocomplete="new-password"'+idAttr+' data-kf="key" value="'+esc(k.api_key || '')+'" placeholder="'+esc(ph)+'">'
+          + (mode === 'account'
+              ? '<input type="text" class="mono" data-kf="addr" value="'+esc(keyAddrOf(mode, k.base_url))+'" placeholder="Account ID của token (32 ký tự)" title="Workers & Pages → Account Details của tài khoản sở hữu token">'
+              : mode === 'url'
+              ? '<input type="text" class="mono" data-kf="addr" value="'+esc(keyAddrOf(mode, k.base_url))+'" placeholder="Để trống là dùng Base URL của nguồn">'
+              : '')
           + '<input type="text" data-kf="label" value="'+esc(k.label || '')+'" placeholder="Tên khoá (tùy chọn)">'
           + '<input type="text" class="mono" data-kf="proxy" value="'+esc(k.proxy_url || '')+'" placeholder="Proxy riêng (tùy chọn)">'
           + '<div class="krow-act"><label class="check" title="Tắt tạm khoá này"><input type="checkbox" data-kf="disabled"'+(k.disabled ? ' checked' : '')+'> Tắt</label>'
@@ -3859,19 +3905,26 @@ function keyRowsInner(pfx, keys){
       }).join('');
 }
 function snapshotKeyRows(pfx){
-  return [...document.querySelectorAll('#'+pfx+'-keys .krow:not(.krow-head)')].map(r => ({
-    id: r.dataset.kid || '',
-    key_last4: r.dataset.last4 || '',
-    api_key: (r.querySelector('[data-kf=key]').value || '').trim(),
-    label: (r.querySelector('[data-kf=label]').value || '').trim(),
-    proxy_url: (r.querySelector('[data-kf=proxy]').value || '').trim(),
-    disabled: !!r.querySelector('[data-kf=disabled]').checked,
-  }));
+  const box = document.getElementById(pfx+'-keys');
+  // Kiểu địa chỉ của bảng ĐANG VẼ (không phải của nhà vừa chọn), để đọc đúng ô.
+  const shown = box ? (box.dataset.mode || '') : '';
+  return [...document.querySelectorAll('#'+pfx+'-keys .krow:not(.krow-head)')].map(r => {
+    const a = r.querySelector('[data-kf=addr]');
+    return {
+      id: r.dataset.kid || '',
+      key_last4: r.dataset.last4 || '',
+      api_key: (r.querySelector('[data-kf=key]').value || '').trim(),
+      base_url: a ? keyAddrBase(shown, a.value) : (r.dataset.base || ''),
+      label: (r.querySelector('[data-kf=label]').value || '').trim(),
+      proxy_url: (r.querySelector('[data-kf=proxy]').value || '').trim(),
+      disabled: !!r.querySelector('[data-kf=disabled]').checked,
+    };
+  });
 }
 function keyRowAdd(pfx){
-  const list = snapshotKeyRows(pfx).concat([{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', disabled: false}]);
+  const list = snapshotKeyRows(pfx).concat([{id: '', key_last4: '', api_key: '', label: '', proxy_url: '', base_url: '', disabled: false}]);
   const box = document.getElementById(pfx+'-keys');
-  if (box) box.innerHTML = keyRowsInner(pfx, list);
+  if (box) box.outerHTML = keyRowsBox(pfx, list);
   const inputs = document.querySelectorAll('#'+pfx+'-keys [data-kf=key]');
   if (inputs.length) inputs[inputs.length - 1].focus();
 }
@@ -3881,16 +3934,28 @@ function keyRowDel(b, pfx){
   const list = snapshotKeyRows(pfx);
   if (i >= 0) list.splice(i, 1);
   const box = document.getElementById(pfx+'-keys');
-  if (box) box.innerHTML = keyRowsInner(pfx, list);
+  if (box) box.outerHTML = keyRowsBox(pfx, list);
 }
 function readKeyRows(pfx){
+  /* Nhà có địa chỉ chung thì khoá không mang địa chỉ riêng: đổi nhà cung cấp
+   * không để lại địa chỉ của nhà trước. */
+  const keep = !!keyAddrMode(pfx);
   return snapshotKeyRows(pfx)
-    .filter(k => k.id || k.api_key || k.label || k.proxy_url)
-    .map(k => ({id: k.id, label: k.label, api_key: k.api_key, proxy_url: k.proxy_url, disabled: k.disabled}));
+    .filter(k => k.id || k.api_key || k.label || k.proxy_url || (keep && k.base_url))
+    .map(k => ({id: k.id, label: k.label, api_key: k.api_key, proxy_url: k.proxy_url, base_url: keep ? k.base_url : '', disabled: k.disabled}));
+}
+function firstTypedRow(pfx){
+  return snapshotKeyRows(pfx).find(k => !k.disabled && k.api_key) || null;
 }
 function firstTypedKey(pfx){
-  const hit = snapshotKeyRows(pfx).find(k => !k.disabled && k.api_key);
+  const hit = firstTypedRow(pfx);
   return hit ? hit.api_key : '';
+}
+/* Địa chỉ để lấy danh sách model bằng khoá vừa gõ: địa chỉ riêng của chính
+ * khoá ấy nếu có (Account ID của token Cloudflare), không thì Base URL. */
+function fetchBase(pfx){
+  const hit = firstTypedRow(pfx);
+  return (keyAddrMode(pfx) && hit && hit.base_url) || val(pfx+'-base');
 }
 
 /* Ô "Nhà cung cấp" dùng chung cho bốn tab. Hồ sơ do máy chủ gửi kèm cây mượn
@@ -3904,9 +3969,9 @@ function profileOfBase(profs, base){
   const p = profs.find(x => (x.hosts || []).includes(host));
   return p ? p.id : '';
 }
-/* Nhà định danh bằng Account ID (Cloudflare) có base_templates: form hỏi
- * Account ID, Base URL tự dựng theo khuôn của loại API và khoá không cho sửa
- * tay — như 9router, LiteLLM, new-api, one-api. */
+/* Nhà định danh bằng Account ID (Cloudflare) có base_templates: Account ID đi
+ * theo token nên nằm ở từng hàng khoá (như 9router), Base URL của nguồn là
+ * khuôn chỉ đọc theo loại API. */
 const ACCOUNT_RE = /\/accounts\/([0-9a-f]{32})\//i;
 const XP_KIND = {embed: 'Embeddings', rerank: 'Rerank', live: 'Gemini Live', systemone: 'Decision'};
 /* Cả bốn tab nhận CÙNG một danh sách nhà cung cấp theo cùng thứ tự; nhà không
@@ -3914,10 +3979,9 @@ const XP_KIND = {embed: 'Embeddings', rerank: 'Rerank', live: 'Gemini Live', sys
  * kia không là điều trang nói ra chứ không phải điều người xem phải đoán. */
 function providerPickHTML(pfx, kind, borrowable, src){
   const profs = (borrowable && borrowable.profiles) || [];
-  XP_FORM[pfx] = {kind, profs, borrowable};
-  const acct = ((src.base_url || '').match(ACCOUNT_RE) || [])[1] || '';
-  setTimeout(() => { accountRowSync(pfx, acct); baseHintUpdate(pfx); }, 0);
   const on = profileOfBase(profs, src.base_url || '');
+  XP_FORM[pfx] = {kind, profs, borrowable, on};
+  setTimeout(() => { baseTemplateSync(pfx); baseHintUpdate(pfx); }, 0);
   const opt = (v, l, off) => '<option value="'+esc(v)+'"'+(v === on ? ' selected' : '')+(off ? ' disabled' : '')+'>'+l+'</option>';
   return '<select id="'+pfx+'-prov" onchange="providerPicked(\''+pfx+'\')">'
     + opt('', 'Khác (tự điền Base URL)', false)
@@ -3926,9 +3990,7 @@ function providerPickHTML(pfx, kind, borrowable, src){
         return opt(p.id, esc(p.label) + (has ? '' : ' — không có '+esc(XP_KIND[kind] || kind)), !has);
       }).join('')
     + '</select>'
-    + '<div id="'+pfx+'-acctrow" style="display:none;margin-top:8px">'
-    + inp(pfx+'-acct', acct, 'Account ID (32 ký tự, ở Workers & Pages → Account Details)', 'text', 'oninput="accountChanged(\''+pfx+'\')"')
-    + '<span class="help" id="'+pfx+'-acctmsg"></span></div>';
+    + '<span class="help" id="'+pfx+'-acctmsg"></span>';
 }
 function profilePicked(pfx){
   const st = XP_FORM[pfx];
@@ -3938,27 +4000,17 @@ function accountTemplate(pfx){
   const st = XP_FORM[pfx], p = profilePicked(pfx);
   return p && p.base_templates ? (p.base_templates[st.kind] || '') : '';
 }
-function accountRowSync(pfx, acct){
-  const row = document.getElementById(pfx+'-acctrow'), base = document.getElementById(pfx+'-base');
-  if (!row || !base) return;
+/* Nhà theo Account ID: Base URL của nguồn là khuôn chỉ đọc, Account ID điền ở
+ * từng khoá. Nhà khác: mở lại ô Base URL. */
+function baseTemplateSync(pfx){
+  const base = document.getElementById(pfx+'-base'), msg = document.getElementById(pfx+'-acctmsg');
+  if (!base) return;
   const tpl = accountTemplate(pfx);
-  row.style.display = tpl ? '' : 'none';
+  const was = base.readOnly;
   base.readOnly = !!tpl;
-  if (tpl){
-    if (acct !== undefined) document.getElementById(pfx+'-acct').value = acct;
-    accountChanged(pfx);
-  }
-}
-function accountChanged(pfx){
-  const tpl = accountTemplate(pfx), base = document.getElementById(pfx+'-base'), msg = document.getElementById(pfx+'-acctmsg');
-  if (!tpl || !base) return;
-  const acct = val(pfx+'-acct').trim();
-  const okAcct = /^[0-9a-f]{32}$/i.test(acct);
-  base.value = okAcct ? tpl.replace('{account_id}', acct) : '';
-  base.placeholder = tpl;
-  if (msg) msg.textContent = !acct ? 'Cần Account ID để gọi và lấy danh sách model.'
-    : okAcct ? 'Gọi qua '+base.value : 'Account ID phải đủ 32 ký tự 0-9, a-f.';
-  baseHintUpdate(pfx);
+  if (tpl) base.value = tpl;
+  else if (was) base.value = '';
+  if (msg) msg.textContent = tpl ? 'Mỗi token thuộc một tài khoản: điền Account ID ở từng hàng khoá bên dưới.' : '';
 }
 function setDialect(pfx, want){
   const d = document.getElementById(pfx+'-dialect');
@@ -3974,7 +4026,8 @@ function providerPicked(pfx){
     if (p && p.base_hint) base.placeholder = p.base_hint;
   }
   setDialect(pfx, p && p.formats ? p.formats[st.kind] : '');
-  accountRowSync(pfx);
+  baseTemplateSync(pfx);
+  keyRowsRefresh(pfx);
   baseHintUpdate(pfx);
 }
 function borrowGroupOf(pfx){
@@ -4000,6 +4053,7 @@ function modelSourcePill(source, hint){
   return hint ? pill('Gợi ý bảng giá', 'info') : pill('Endpoint', 'ok');
 }
 function srcBaseHTML(x){
+  if (x.base_from === 'key') return 'Theo Account ID của từng khoá';
   if (x.base_url) return esc(x.base_url);
   if (x.base_from === 'borrow' && x.effective_base_url) return 'Theo khoá: '+esc(x.effective_base_url);
   if (x.effective_base_url) return esc(x.effective_base_url)+' (mặc định)';
@@ -4173,7 +4227,7 @@ async function xpFetchModels(kind, pfx, sourceID){
       source_id: sourceID || '',
       kind,
       dialect: val(pfx+'-dialect') || (kind === 'live' ? 'gemini' : ''),
-      base_url: val(pfx+'-base'),
+      base_url: fetchBase(pfx),
       proxy_url: val(pfx+'-proxy'),
       api_key: firstTypedKey(pfx),
       borrow_refs: readBorrowRefs(pfx),
@@ -4660,7 +4714,7 @@ async function soFetchModels(id){
   try {
     if ((borrowRefs.length && !typedKey) || val('so-prov')){
       const r = await apiPost('/systemone/models/fetch', {
-        source_id: id || '', kind: 'systemone', base_url: val('so-base'),
+        source_id: id || '', kind: 'systemone', base_url: fetchBase('so'),
         proxy_url: val('so-proxy'), api_key: typedKey, borrow_refs: borrowRefs, headers,
       });
       const list = r.models || [];
@@ -4679,7 +4733,7 @@ async function soFetchModels(id){
         + '</div></div>' + headNote;
       return;
     }
-    const r = await apiPost('/systemone/models', {id, base_url: val('so-base'), key_from: '',
+    const r = await apiPost('/systemone/models', {id, base_url: fetchBase('so'), key_from: '',
       api_key: typedKey, proxy_url: val('so-proxy')});
     if (r.error){
       box.innerHTML = '<div class="note warn">'+esc(r.error)+'. Các đường đã thử:</div>'+soAttempts(r.attempts);
