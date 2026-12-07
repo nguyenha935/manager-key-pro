@@ -211,17 +211,14 @@ func TestNhaKhongCoDuongLietKeKhongGuiYeuCau(t *testing.T) {
 	if p, _ := ProfileByID(ProfileFoundry); !p.NoList || p.ListNote == "" {
 		t.Errorf("Foundry phải ghi rõ không có danh sách: %+v", p)
 	}
-	for _, kind := range []string{KindEmbed, KindRerank} {
-		for _, p := range ProfilesFor(kind) {
-			if p.ID == ProfileXAI || p.ID == ProfileAnthropic {
-				t.Errorf("%s: %s chưa kiểm được thì không hiện trong ô chọn", kind, p.ID)
-			}
+	for _, p := range ProfilesShown() {
+		if p.ID == ProfileXAI || p.ID == ProfileAnthropic {
+			t.Errorf("%s chưa kiểm được thì không hiện trong ô chọn", p.ID)
 		}
 	}
-	for _, p := range ProfilesFor(KindRerank) {
-		if p.ID == ProfileCloudflare {
-			t.Error("Rerank của Cloudflare chưa có khuôn trong MKP thì không hiện")
-		}
+	cf, _ := ProfileByID(ProfileCloudflare)
+	if cf.Formats[KindRerank] != "cloudflare" || cf.BaseTemplates[KindRerank] != CloudflareAccountTemplate {
+		t.Errorf("Rerank của Cloudflare phải đi khuôn cloudflare ở gốc .../ai: %+v", cf)
 	}
 }
 

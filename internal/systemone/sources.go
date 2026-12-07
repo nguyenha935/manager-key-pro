@@ -381,7 +381,7 @@ func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCrede
 		}
 		return nil, why
 	}
-	if _, _, errB := extraprov.BorrowedEndpoint(mems); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
+	if _, _, errB := extraprov.BorrowedEndpoint(mems, src.Kind); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
 		return nil, errB.Error()
 	}
 	ep, fromBorrow := extraprov.EffectiveEndpoint(src, mems)

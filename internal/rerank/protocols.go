@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
 )
 
@@ -25,6 +26,8 @@ func protocolsOf(dialect string) []string {
 		return []string{ProtocolTEI, ProtocolCohere}
 	case DialectCohere, DialectOpenAI:
 		return []string{ProtocolCohere, ProtocolVoyage, ProtocolTEI}
+	case DialectCloudflare:
+		return []string{ProtocolCloudflare}
 	default:
 		return nil
 	}
@@ -38,6 +41,16 @@ func endpointOf(baseURL, dialect, protocol string) string {
 		return ""
 	}
 	low := strings.ToLower(base)
+
+	if protocol == ProtocolCloudflare || dialect == DialectCloudflare {
+		// Model nằm trên đường dẫn: bộ gọi nối thêm "/{model}". Gốc Embeddings
+		// (".../ai/v1") cũng đưa về ".../ai".
+		root := extraprov.CloudflareAPIRoot(base)
+		if root == "" {
+			return ""
+		}
+		return root + "/run"
+	}
 
 	if protocol == ProtocolTEI || dialect == DialectTEI {
 		if strings.HasSuffix(low, "/rerank") {
@@ -101,6 +114,8 @@ func (s *Service) invoke(ctx context.Context, c catalog.ConfigCredential, global
 		return callVoyage(ctx, cli, endpoint, c, t.Upstream, req)
 	case ProtocolTEI:
 		return callTEI(ctx, cli, endpoint, c, req)
+	case ProtocolCloudflare:
+		return callCloudflare(ctx, cli, endpoint+"/"+t.Upstream, c, req)
 	default:
 		return callResult{message: "giao thức rerank không được hỗ trợ"}
 	}
@@ -330,6 +345,56 @@ func callTEI(ctx context.Context, client *http.Client, endpoint string, c catalo
 	return callResult{status: status, items: items}
 }
 
+// callCloudflare gọi reranker của Workers AI (@cf/baai/bge-reranker-base).
+// Theo schema chính chủ (schema-input/output.json, tra 2026-12-07): thân là
+// {query, contexts:[{text}], top_k}, kết quả {response:[{id, score}]} với id là
+// chỉ số tài liệu; API REST bọc nó trong {result, success, errors}. Workers AI
+// không khai số token, nên lượt này chốt theo ước lượng như TEI.
+func callCloudflare(ctx context.Context, client *http.Client, endpoint string, c catalog.ConfigCredential,
+	req rerankRequest) callResult {
+	contexts := make([]map[string]string, 0, len(req.docs))
+	for _, d := range req.docs {
+		contexts = append(contexts, map[string]string{"text": d})
+	}
+	payload := map[string]any{"query": req.query, "contexts": contexts}
+	if req.topN > 0 {
+		payload["top_k"] = req.topN
+	}
+	status, hdr, raw, err := postJSON(ctx, client, endpoint, headersOf(c), payload)
+	if err != nil {
+		return callResult{status: status, message: scrub(err.Error())}
+	}
+	if status != http.StatusOK {
+		return callResult{status: status, message: errorMessage(raw, status), retryAfter: retryAfter(hdr)}
+	}
+	type ranked struct {
+		Response []struct {
+			ID    int     `json:"id"`
+			Score float64 `json:"score"`
+		} `json:"response"`
+	}
+	var doc struct {
+		ranked
+		Result *ranked `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return callResult{status: status, message: "phản hồi không phải JSON"}
+	}
+	list := doc.Response
+	if doc.Result != nil {
+		list = doc.Result.Response
+	}
+	items := make([]rankedItem, 0, len(list))
+	for _, r := range list {
+		items = append(items, rankedItem{Index: r.ID, Score: r.Score})
+	}
+	if err := validateItems(items, len(req.docs)); err != nil {
+		return callResult{status: status, message: err.Error()}
+	}
+	// Xếp theo điểm và cắt top_n do formatClientResponse làm chung cho mọi khuôn.
+	return callResult{status: status, items: items}
+}
+
 // scrub khử địa chỉ máy chủ, URL, IP nội bộ và khoá khỏi câu lỗi trước khi trả khách.
 func scrub(s string) string {
 	return errscrub.ScrubError(s)
@@ -340,8 +405,17 @@ func errorMessage(raw []byte, status int) string {
 		Error   any    `json:"error"`
 		Message string `json:"message"`
 		Detail  string `json:"detail"`
+		// Errors là khuôn lỗi của API Cloudflare: {"success":false,"errors":[{"code","message"}]}.
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
 	if json.Unmarshal(raw, &top) == nil {
+		for _, e := range top.Errors {
+			if strings.TrimSpace(e.Message) != "" {
+				return scrub(e.Message)
+			}
+		}
 		switch e := top.Error.(type) {
 		case string:
 			if strings.TrimSpace(e) != "" {

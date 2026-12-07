@@ -374,7 +374,30 @@ có quyền Workers AI. Địa chỉ tự dựng thành
 `https://api.cloudflare.com/client/v4/accounts/<Account ID>/ai`; model Clef
 (`@cf/cloudflare/clef`, `clef-flash`, `clef-omni`) đi `/ai/run/<model>`,
 `typesafe/jev` đi `/ai/run`. Ở tab Embeddings, Cloudflare gọi
-`.../ai/v1/embeddings` khuôn OpenAI.
+`.../ai/v1/embeddings` khuôn OpenAI. Ở tab Rerank, reranker
+`@cf/baai/bge-reranker-base` đi `.../ai/run/<model>` (thân `{query, contexts}`);
+Workers AI không khai số token nên lượt rerank chốt theo ước lượng. Mượn khoá
+Cloudflare từ nguồn của tab khác thì MKP tự đổi gốc `.../ai` hay `.../ai/v1`
+theo loại API.
+
+**Cohere:** cùng một khoá Cohere dùng được cho cả Rerank (`/v2/rerank`) và
+Embeddings (đường tương thích OpenAI `/compatibility/v1/embeddings`, Cohere khai
+đủ số token). Khoá đã thêm ở nguồn Rerank mượn lại được ở tab Embeddings.
+
+**Bảng nhà cung cấp:** cả bốn tab hiện cùng một danh sách. Nhà không có loại API
+của tab hiện mờ, ghi rõ lý do (ví dụ "Cohere không có Gemini Live"); nhóm khoá
+không dùng được ở tab ấy cũng hiện mờ trong cây mượn khoá thay vì bị ẩn.
+
+| Nhà | Embeddings | Rerank | Gemini Live | Decision |
+|---|---|---|---|---|
+| Google Gemini | có | không | có | có |
+| Cohere | có | có | không | không |
+| Voyage AI, Jina AI | có | có | không | không |
+| OpenAI | có | không | không | có |
+| Cloudflare Workers AI | có | có | không | có |
+| TypeSafe, ScaleDown, Microsoft Foundry | không | không | không | có |
+| TEI (tự host) | không | có | không | không |
+| Tương thích OpenAI | có | có | không | có |
 
 Người vận hành không khai đường gọi. MKP **thử lần lượt các đường đã biết và lưu
 đường chạy được** cho nguồn ấy. Một đường là ba thứ: địa chỉ, khuôn thân và tiêu đề

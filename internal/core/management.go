@@ -82,8 +82,7 @@ func AttachManagement(a *App) {
 			}, force)
 			if err == nil {
 				a.priceSyncIfNewModels(report)
-				a.syncEmbeddings()
-				a.syncRerank()
+				a.syncExtras()
 			}
 			return report, err
 		},

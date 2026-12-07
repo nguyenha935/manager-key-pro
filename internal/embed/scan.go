@@ -58,6 +58,16 @@ func endpointOf(c catalog.ConfigCredential, protocol, upstream string) string {
 		if base == "" {
 			return ""
 		}
+		if isCohereHost(base) {
+			// Cohere mở embeddings khuôn OpenAI ở /compatibility/v1 (đo
+			// 2026-12-07 bằng khoá thật); hai đường riêng của Voyage không có ở đó.
+			if protocol != ProtocolOpenAI {
+				return ""
+			}
+			if !strings.HasSuffix(strings.ToLower(base), "/compatibility/v1") {
+				base += "/compatibility/v1"
+			}
+		}
 		return base + map[string]string{
 			ProtocolOpenAI:     "/embeddings",
 			ProtocolMultimodal: "/multimodalembeddings",
@@ -65,6 +75,16 @@ func endpointOf(c catalog.ConfigCredential, protocol, upstream string) string {
 		}[protocol]
 	}
 	return ""
+}
+
+// isCohereHost nói địa chỉ là API chính chủ của Cohere.
+func isCohereHost(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "api.cohere.com" || h == "api.cohere.ai"
 }
 
 type KindCount struct {

@@ -582,6 +582,11 @@ await page.setViewportSize({ width: 1600, height: 1100 });
 // mkpdev dựng đường Live chỉ để đọc: không gắn vào cổng, không Engine, nên
 // không phiên nào mở được và không gì gọi ra mạng. Tab này phải cho thấy địa
 // chỉ wss đúng của cổng trang người dùng và model Live khai trong tệp mẫu.
+//
+// mkpdev không chạy vòng làm tươi của lõi, nên trước lượt quét bảng hàng Live
+// vẫn là bản chép từ dữ liệu thật chứ không phải tệp mẫu. Quét như tab
+// Embeddings ở trên gọi embScan, rồi mới đo.
+await page.evaluate(() => apiPost('/live/scan'));
 await page.evaluate(() => apiTabPick('live'));
 await page.waitForTimeout(2500);
 const liveTab = await page.evaluate(async () => {
@@ -3336,8 +3341,15 @@ if (dsKhoang.length < 2) {
  * tĩnh: trỏ vào không có gì, không thẻ nổi, không nói được hàng nào bao nhiêu
  * lượt, và không phép kiểm nào hỏi tới nó. Mỗi hàng dưới đây là một điều vòng
  * hứa. Chọn khoảng 30 ngày để có đủ hàng cho mục "Khác". */
-await page.evaluate(() => uaSet('range', '30d'));
-await page.waitForTimeout(2500);
+/* Chờ ĐÚNG lượt 30 ngày chứ không chờ một khoảng cố định: trên bản sao lượt ấy
+ * mất 3,6 giây (đo 2026-12-07), nên chờ 2,5 giây là trỏ vào vòng của khoảng cũ
+ * và lần vẽ lại bên dưới mang dữ liệu khác về. */
+await Promise.all([
+  page.waitForResponse(r => r.url().includes('/usage/analytics') && new URL(r.url()).searchParams.get('range') === '30d',
+    { timeout: 30000 }),
+  page.evaluate(() => uaSet('range', '30d')),
+]);
+await page.waitForTimeout(500);
 const coVong = await page.evaluate(() => !!document.querySelector('[data-donut="ua"]'));
 if (!coVong) {
   console.log('\n== vòng tỷ trọng: bỏ qua, bản sao không có lượt gọi nào trong 30 ngày');

@@ -14,18 +14,16 @@ const oauthUnsupportedReason = "Tài khoản OAuth chưa hỗ trợ mượn kho�
 // và từ các nguồn riêng MKP có khoá riêng đang bật), đồng thời đọc thống kê
 // chỉ-đọc các tài khoản OAuth đang hoạt động nhưng chưa hỗ trợ mượn (Điểm 2).
 //
-// kind khác rỗng thì bỏ các khoá BIẾT CHẮC không phục vụ loại API ấy (khoá ở
-// địa chỉ chính chủ của một nhà không có loại API đó); khoá chưa biết vẫn hiện.
+// kind khác rỗng thì nhóm khoá BIẾT CHẮC không phục vụ loại API ấy (khoá ở
+// địa chỉ chính chủ của một nhà không có loại API đó) mang lý do Unsupported và
+// xếp cuối; khoá chưa biết dùng được như thường.
 // Mỗi khoá mang địa chỉ thật nó sẽ được gọi (kể cả mặc định của CPA khi khối
 // để trống base-url) và hồ sơ của nó.
 func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID, kind string) (BorrowableOptions, error) {
 	out := BorrowableOptions{
 		Providers:        []BorrowableProvider{},
 		UnsupportedOAuth: []UnsupportedOAuthGroup{},
-		Profiles:         ProfilesFor(kind),
-	}
-	if out.Profiles == nil {
-		out.Profiles = []Profile{}
+		Profiles:         ProfilesShown(),
 	}
 	provMap := map[string]*BorrowableProvider{}
 	var order []string
@@ -44,6 +42,7 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 			Profile:      ep.Profile.ID,
 			ProfileLabel: ep.Profile.Label,
 			Dialect:      ep.Dialect(kind),
+			Unsupported:  ep.UnsupportedReason(kind),
 			Credentials:  []BorrowableCredential{},
 		}
 		provMap[prov] = p
@@ -55,10 +54,7 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 		if c.Disabled || strings.TrimSpace(c.APIKey) == "" {
 			continue
 		}
-		ep := CredentialEndpoint(c)
-		if kind != "" && !ep.Supports(kind) {
-			continue
-		}
+		ep := CredentialEndpoint(c).ForKind(kind)
 		p := ensure(c.Provider, c.Provider, "cpa", ep)
 		p.Credentials = append(p.Credentials, BorrowableCredential{
 			Ref:          c.Provider + ":" + c.ID,
@@ -92,10 +88,7 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 			if excludeSourceID != "" && srcID == excludeSourceID {
 				continue
 			}
-			ep := SourceEndpoint(Source{Kind: srcKind, Dialect: dialect, BaseURL: baseURL})
-			if kind != "" && !ep.Supports(kind) {
-				continue
-			}
+			ep := SourceEndpoint(Source{Kind: srcKind, Dialect: dialect, BaseURL: baseURL}).ForKind(kind)
 			p := ensure(prov, name+" (mkp-"+srcKind+")", "mkp", ep)
 			lbl := klbl
 			if lbl == "" {
@@ -141,7 +134,15 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 		_ = oRows.Close()
 	}
 
-	sort.Strings(order)
+	// Nhóm dùng được đứng trước, nhóm không dùng được xếp cuối; trong mỗi phần
+	// theo tên.
+	sort.SliceStable(order, func(i, j int) bool {
+		ui, uj := provMap[order[i]].Unsupported != "", provMap[order[j]].Unsupported != ""
+		if ui != uj {
+			return !ui
+		}
+		return order[i] < order[j]
+	})
 	for _, prov := range order {
 		out.Providers = append(out.Providers, *provMap[prov])
 	}
