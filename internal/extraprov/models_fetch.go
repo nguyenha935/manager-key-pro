@@ -3,6 +3,7 @@ package extraprov
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -143,6 +144,15 @@ func FetchModels(
 		}
 		if errFetch != nil {
 			fetchErr = scrub.ScrubError(errFetch.Error())
+			var le *listError
+			if errors.As(errFetch, &le) && le.refused() {
+				who := prof.Label
+				if who == "" {
+					who = "Nhà cung cấp"
+				}
+				fetchErr = who + " từ chối khoá (" + fetchErr + "): kiểm lại khoá" +
+					map[bool]string{true: " và Account ID", false: ""}[len(prof.BaseTemplates) > 0]
+			}
 		}
 	}
 
@@ -153,7 +163,7 @@ func FetchModels(
 		if detail == "" {
 			detail = "Danh sách có sẵn của " + prof.Label
 			if fetchErr != "" {
-				detail += " (đường liệt kê model: " + fetchErr + ")"
+				detail = fetchErr + ". Danh sách dưới đây là danh sách có sẵn của " + prof.Label + ", chưa được nhà cung cấp xác nhận."
 			}
 		}
 		out := make([]FetchedModel, 0, len(list))
@@ -337,9 +347,69 @@ func getList(ctx context.Context, cli *http.Client, target, apiKey, auth string,
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &listError{status: resp.StatusCode, message: providerMessage(body)}
 	}
 	return body, nil
+}
+
+// listError là câu trả lời không thành công của đường liệt kê model, giữ lời
+// của chính nhà cung cấp (đã gỡ đường link) để trang nói được lý do.
+type listError struct {
+	status  int
+	message string
+}
+
+func (e *listError) Error() string {
+	if e.message == "" {
+		return fmt.Sprintf("HTTP %d", e.status)
+	}
+	return fmt.Sprintf("HTTP %d: %s", e.status, e.message)
+}
+
+// refused nói nhà cung cấp từ chối khoá (hay Account ID): Cloudflare trả 400
+// "Authentication failed", nhà khác trả 401/403.
+func (e *listError) refused() bool {
+	return e.status == http.StatusUnauthorized || e.status == http.StatusForbidden ||
+		(e.status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.message), "auth"))
+}
+
+// providerMessage đọc lời lỗi theo các khuôn đã gặp: {"errors":[{"message"}]}
+// (Cloudflare), {"error":{"message"}} (OpenAI, Google), {"message"}, {"detail"}.
+func providerMessage(body []byte) string {
+	var doc struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Detail  string          `json:"detail"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	msg := ""
+	switch {
+	case len(doc.Errors) > 0:
+		msg = doc.Errors[0].Message
+	case len(doc.Error) > 0:
+		var e struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(doc.Error, &e) == nil && e.Message != "" {
+			msg = e.Message
+		} else {
+			_ = json.Unmarshal(doc.Error, &msg)
+		}
+	case doc.Message != "":
+		msg = doc.Message
+	default:
+		msg = doc.Detail
+	}
+	msg = scrub.ScrubError(strings.TrimSpace(msg))
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
 }
 
 // cloudflarePageSize và cách lật trang theo đúng wrangler (CLI chính chủ,

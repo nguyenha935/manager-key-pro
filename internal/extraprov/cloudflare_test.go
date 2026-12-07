@@ -224,3 +224,24 @@ func TestNhaKhongCoDuongLietKeKhongGuiYeuCau(t *testing.T) {
 		}
 	}
 }
+
+// Khoá hay Account ID sai: Cloudflare trả 400 "Authentication failed" (đo
+// 2026-12-07 bằng token giả). Trang phải nói thẳng nhà cung cấp từ chối khoá,
+// không chỉ "HTTP 400", và nói danh sách có sẵn chưa được xác nhận.
+func TestCloudflareTuChoiKhoaNoiRoLyDo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":9106,"message":"Authentication failed (status: 400)"}],"messages":[],"result":null}`))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	db, _ := openTestDB(t)
+	res, _ := FetchModels(context.Background(), db, nil, catalog.HostCredentials{}, func(string) *http.Client {
+		return &http.Client{Transport: toServer{u}}
+	}, FetchModelsRequest{Kind: KindSystemOne, BaseURL: "https://api.cloudflare.com/client/v4/accounts/" + cfAcct + "/ai", APIKey: "sai"})
+	for _, want := range []string{"từ chối khoá", "Authentication failed", "Account ID", "chưa được nhà cung cấp xác nhận"} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("thiếu %q trong %q", want, res.Detail)
+		}
+	}
+}
