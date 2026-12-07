@@ -80,3 +80,5 @@ echo "== soi bằng trình duyệt"
 mkdir -p /tmp/mkpdev-shots
 cd "$PLAYWRIGHT_ROOT"
 node "$OLDPWD/scripts/webcheck/uicheck.mjs"
+# Ô Nhà cung cấp và cây mượn khoá của bốn form nguồn (tệp config mẫu riêng).
+node "$OLDPWD/scripts/webcheck/nha_cung_cap.mjs"

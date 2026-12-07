@@ -21,7 +21,7 @@ type Profile struct {
 	ID      string            `json:"id"`
 	Label   string            `json:"label"`
 	BaseURL string            `json:"base_url,omitempty"`
-	Hosts   []string          `json:"-"`
+	Hosts   []string          `json:"hosts,omitempty"`
 	Auth    string            `json:"auth"`
 	Formats map[string]string `json:"formats"`
 	// BaseHint là chữ gợi ý cho ô Base URL khi nhà ấy không có địa chỉ chung
