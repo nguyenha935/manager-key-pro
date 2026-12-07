@@ -157,6 +157,9 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 	for _, ep := range cands {
 		status, data, why, used := s.fetchListAuth(ctx, u, ep, auth)
 		auth = used
+		if status == http.StatusOK {
+			data = s.restOfPages(ctx, u, ep, used, data)
+		}
 		at := Attempt{URL: showURL(ep), Status: status, Note: why}
 		if status == http.StatusOK {
 			pl, ok := parseList(data)
@@ -228,6 +231,22 @@ func (s *Service) fetchListAuth(ctx context.Context, u upstream, endpoint, prefe
 		}
 	}
 	return status, data, why, used
+}
+
+// restOfPages đọc các trang sau của một danh sách có phân trang (Gemini mặc định
+// 50 model một trang) và gộp lại thành một thân.
+func (s *Service) restOfPages(ctx context.Context, u upstream, endpoint, auth string, first []byte) []byte {
+	pages := [][]byte{first}
+	next := extraprov.NextPageURL(endpoint, first)
+	for i := 1; next != "" && i < extraprov.MaxModelPages; i++ {
+		status, data, _ := s.fetchList(ctx, u, next, auth)
+		if status != http.StatusOK {
+			break
+		}
+		pages = append(pages, data)
+		next = extraprov.NextPageURL(next, data)
+	}
+	return extraprov.MergeModelPages(pages)
 }
 
 // fetchList đọc thân một địa chỉ danh sách. why là lý do khi không đọc được.
