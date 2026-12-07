@@ -609,6 +609,15 @@ func (a *App) refreshCatalog(force bool) {
 		log.Printf("[mkp] danh mục: %s", e)
 	}
 	a.priceSyncIfNewModels(report)
+	a.syncExtras()
+}
+
+// syncExtras quét lại cấu hình cho ba đường API bổ sung có bảng hàng quét:
+// Embeddings, Gemini Live và Rerank. Mọi chỗ làm tươi danh mục gọi đúng hàm
+// này. Trước đây mỗi chỗ tự liệt kê, và nút quét lại của trang quản trị (cùng
+// lượt đổi đường dẫn config.yaml) quên Live: tab Gemini Live đứng nguyên tới
+// lượt khởi động sau.
+func (a *App) syncExtras() {
 	a.syncEmbeddings()
 	a.syncLive()
 	a.syncRerank()

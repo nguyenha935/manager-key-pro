@@ -4,6 +4,12 @@
 
 ### Sửa lỗi
 
+- **Quét lại danh mục giờ làm tươi cả Gemini Live.** Nút quét lại danh mục của
+  trang quản trị, và lượt chạy ngay sau khi đổi đường dẫn `config.yaml`, làm
+  tươi Embeddings và Rerank nhưng quên Live: thêm một khoá Gemini có model Live
+  vào `config.yaml` rồi bấm quét lại thì tab Gemini Live vẫn đứng nguyên tới lần
+  khởi động sau (hoặc tới khi bấm quét trong chính tab ấy). Hai chỗ làm tươi giờ
+  gọi chung một hàm cho cả ba đường.
 - **Khoá mượn gọi đúng nhà của khoá, đúng kiểu gửi khoá** (cả bốn đường API bổ
   sung). Trước đây nguồn mượn khoá chỉ lấy chuỗi khoá, còn địa chỉ và khuôn của
   khoá bị bỏ: nguồn Decision mượn khoá Gemini mà để trống Base URL bị lặng lẽ ghi
