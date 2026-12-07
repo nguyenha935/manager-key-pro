@@ -986,7 +986,25 @@ SELECT
     COALESCE(v.token_quality, '')  AS token_quality,
     COALESCE(v.served_chars, 0)    AS served_chars,
     -- Nhà cung cấp: dòng chốt biết chắc; chưa chốt thì lấy bản chụp lúc chọn.
-    COALESCE(NULLIF(v.provider, ''), r.auth_provider) AS provider
+    -- Phương án 6B (O(1), không JOIN mới, không UPDATE lịch sử): gộp dòng lịch sử
+    -- mang họ cũ mkp-<kind> cùng với dòng mới mang mkp-<kind>-<hex12> dựa trên
+    -- selected_auth_id = 'mkp-<kind>:<hex12>[:sub]'.
+    CASE
+        WHEN COALESCE(NULLIF(v.provider, ''), r.auth_provider) IN ('mkp-embed', 'mkp-rerank', 'mkp-live', 'mkp-systemone')
+         AND r.selected_auth_id LIKE (COALESCE(NULLIF(v.provider, ''), r.auth_provider) || ':%')
+         AND length(substr(r.selected_auth_id, length(COALESCE(NULLIF(v.provider, ''), r.auth_provider)) + 2)) > 0
+        THEN COALESCE(NULLIF(v.provider, ''), r.auth_provider) || '-' ||
+             CASE
+                 WHEN instr(substr(r.selected_auth_id, length(COALESCE(NULLIF(v.provider, ''), r.auth_provider)) + 2), ':') > 1
+                 THEN substr(
+                     substr(r.selected_auth_id, length(COALESCE(NULLIF(v.provider, ''), r.auth_provider)) + 2),
+                     1,
+                     instr(substr(r.selected_auth_id, length(COALESCE(NULLIF(v.provider, ''), r.auth_provider)) + 2), ':') - 1
+                 )
+                 ELSE substr(r.selected_auth_id, length(COALESCE(NULLIF(v.provider, ''), r.auth_provider)) + 2)
+             END
+        ELSE COALESCE(NULLIF(v.provider, ''), r.auth_provider)
+    END AS provider
 FROM requests r
 -- Số token hiển thị lấy từ dòng đã phục vụ. Các dòng của lượt bị ngắt có tiền
 -- riêng (đã cộng ở trên) nhưng không gộp token vào đây, vì cột token trên một
@@ -1212,4 +1230,92 @@ CREATE TABLE IF NOT EXISTS rerank_providers (
     disabled   INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
+);
+
+-- ============================================================================
+-- BẢNG HỢP NHẤT CHO 4 ĐƯỜNG API BỔ SUNG (embed, rerank, live, systemone)
+-- Giữ nguyên SchemaVersion = 22 và giữ nguyên 9 bảng cũ (Phương án 4C) để
+-- rollback tức thì sang bản trước không bao giờ vỡ DB. Dữ liệu từ 9 bảng cũ
+-- được chép một lần nguyên tử bởi migrateExtraV1 (cờ settings.extra_v1_migrated).
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS extra_sources (
+    id           TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    provider     TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    dialect      TEXT NOT NULL DEFAULT '',
+    base_url     TEXT NOT NULL DEFAULT '',
+    proxy_url    TEXT NOT NULL DEFAULT '',
+    prefix       TEXT NOT NULL DEFAULT '',
+    headers      TEXT NOT NULL DEFAULT '{}',
+    models       TEXT NOT NULL DEFAULT '[]',
+    excluded     TEXT NOT NULL DEFAULT '[]',
+    borrow_refs  TEXT NOT NULL DEFAULT '[]',
+    priority     INTEGER NOT NULL DEFAULT 0,
+    disabled     INTEGER NOT NULL DEFAULT 0,
+    probe_state  TEXT NOT NULL DEFAULT '',
+    probe_at     INTEGER NOT NULL DEFAULT 0,
+    probe_model  TEXT NOT NULL DEFAULT '',
+    probe_status INTEGER NOT NULL DEFAULT 0,
+    probe_detail TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_extra_sources_kind ON extra_sources(kind);
+
+CREATE TABLE IF NOT EXISTS extra_source_keys (
+    id         TEXT PRIMARY KEY,
+    source_id  TEXT NOT NULL,
+    seq        INTEGER NOT NULL DEFAULT 0,
+    label      TEXT NOT NULL DEFAULT '',
+    key_cipher BLOB NOT NULL,
+    key_nonce  BLOB NOT NULL,
+    key_last4  TEXT NOT NULL DEFAULT '',
+    proxy_url  TEXT NOT NULL DEFAULT '',
+    disabled   INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_extra_source_keys_source ON extra_source_keys(source_id, seq);
+
+CREATE TABLE IF NOT EXISTS extra_targets (
+    kind             TEXT NOT NULL,
+    unit_id          TEXT NOT NULL,
+    model            TEXT NOT NULL,
+    upstream         TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    dialect          TEXT NOT NULL DEFAULT '',
+    detected_by      TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL DEFAULT 'pending',
+    state_at         INTEGER NOT NULL DEFAULT 0,
+    http_status      INTEGER NOT NULL DEFAULT 0,
+    detail           TEXT NOT NULL DEFAULT '',
+    dims             INTEGER NOT NULL DEFAULT 0,
+    usage_reported   INTEGER NOT NULL DEFAULT 0,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    disabled_members TEXT NOT NULL DEFAULT '[]',
+    seen_at          INTEGER NOT NULL,
+    PRIMARY KEY (kind, unit_id, model)
+);
+CREATE INDEX IF NOT EXISTS idx_extra_targets_kind_model ON extra_targets(kind, model);
+
+CREATE TABLE IF NOT EXISTS extra_protocols (
+    kind        TEXT NOT NULL,
+    unit_id     TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    protocol    TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    http_status INTEGER NOT NULL DEFAULT 0,
+    detail      TEXT NOT NULL DEFAULT '',
+    dims        INTEGER NOT NULL DEFAULT 0,
+    state_at    INTEGER NOT NULL,
+    PRIMARY KEY (kind, unit_id, model, protocol)
+);
+
+CREATE TABLE IF NOT EXISTS extra_marks (
+    kind      TEXT NOT NULL,
+    model     TEXT NOT NULL,
+    marked_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, model)
 );

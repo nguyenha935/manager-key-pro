@@ -1,0 +1,291 @@
+// Package extraprov giữ hạ tầng dùng chung bậc 3 cho bốn đường API bổ sung của
+// MKP (Embeddings, Rerank, Gemini Live, System One): kho nguồn riêng đa khoá,
+// mượn khoá đa nguồn (API key), gom cụm credential CPA giữ công tắc từng khoá
+// lẻ (5B), khớp prefix theo force-model-prefix (CPA 8.1.2), và lấy danh sách
+// model có dự phòng từ bảng giá.
+package extraprov
+
+import (
+	"errors"
+
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+)
+
+const (
+	KindEmbed     = "embed"
+	KindRerank    = "rerank"
+	KindLive      = "live"
+	KindSystemOne = "systemone"
+
+	StatePending     = "pending"
+	StateOK          = "ok"
+	StateFailed      = "failed"
+	StateUnsupported = "unsupported"
+
+	DetectedByName     = "name"
+	DetectedByLiteLLM  = "litellm"
+	DetectedByOperator = "operator"
+	DetectedByOwn      = "own"
+
+	// MaxProbeMembers là trần số khoá thành viên thử khi dò một cụm (5B).
+	MaxProbeMembers = 3
+)
+
+// ErrInvalid là lỗi dữ liệu người nhập, không phải lỗi hệ thống.
+var ErrInvalid = errors.New("dữ liệu không hợp lệ")
+
+// KeyView là bản xem an toàn của một khoá riêng trong extra_source_keys: không
+// bao giờ chứa bản rõ hay bản mã, chỉ bốn ký tự cuối để phân biệt.
+type KeyView struct {
+	ID        string `json:"id"`
+	Seq       int    `json:"seq"`
+	Label     string `json:"label"`
+	KeyLast4  string `json:"key_last4"`
+	ProxyURL  string `json:"proxy_url"`
+	Disabled  bool   `json:"disabled"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+	Error     string `json:"error,omitempty"`
+}
+
+// KeyInput là một dòng khoá người vận hành gửi lên trong danh sách keys.
+// Nếu ID khác rỗng và APIKey rỗng khi sửa nguồn -> giữ nguyên bản mã cũ.
+type KeyInput struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	APIKey   string `json:"api_key"`
+	ProxyURL string `json:"proxy_url"`
+	Disabled bool   `json:"disabled"`
+}
+
+// ProbeSummary là kết quả lần dò gần nhất gắn với nguồn (dùng cho System One
+// và các nguồn muốn lưu dấu lần thử).
+type ProbeSummary struct {
+	State  string `json:"state"`
+	At     int64  `json:"at"`
+	Model  string `json:"model"`
+	Status int    `json:"status"`
+	Detail string `json:"detail"`
+}
+
+// Source là một nguồn riêng lưu trong extra_sources kèm danh sách KeyView.
+// Giữ đủ các trường cũ (key_from, key_from_label, key_last4, has_key) để giao
+// diện hiện tại đọc không vỡ trước khi nâng cấp sang PR 3.
+type Source struct {
+	ID           string                `json:"id"`
+	Kind         string                `json:"kind"`
+	Provider     string                `json:"provider"`
+	Name         string                `json:"name"`
+	Dialect      string                `json:"dialect"`
+	BaseURL      string                `json:"base_url"`
+	ProxyURL     string                `json:"proxy_url"`
+	Prefix       string                `json:"prefix"`
+	Headers      map[string]string     `json:"headers"`
+	Models       []catalog.ConfigModel `json:"models"`
+	Excluded     []string              `json:"excluded"`
+	BorrowRefs   []string              `json:"borrow_refs"`
+	Keys         []KeyView             `json:"keys"`
+	KeyFrom      string                `json:"key_from"`
+	KeyFromLabel string                `json:"key_from_label,omitempty"`
+	KeyLast4     string                `json:"key_last4"`
+	HasKey       bool                  `json:"has_key"`
+	KeyCount     int                   `json:"key_count"`
+	Priority     int                   `json:"priority"`
+	Disabled     bool                  `json:"disabled"`
+	Probe        ProbeSummary          `json:"probe"`
+	CreatedAt    int64                 `json:"created_at"`
+	UpdatedAt    int64                 `json:"updated_at"`
+	Error        string                `json:"error,omitempty"`
+}
+
+// SourceInput là payload tạo/sửa một nguồn riêng. Hỗ trợ cả khuôn đa khoá mới
+// (keys + borrow_refs) lẫn khuôn cũ (api_key + clear_key + key_from).
+type SourceInput struct {
+	ID         string                `json:"id"`
+	Name       string                `json:"name"`
+	Dialect    string                `json:"dialect"`
+	BaseURL    string                `json:"base_url"`
+	ProxyURL   string                `json:"proxy_url"`
+	Prefix     string                `json:"prefix"`
+	Headers    map[string]string     `json:"headers"`
+	Models     []catalog.ConfigModel `json:"models"`
+	Excluded   []string              `json:"excluded"`
+	BorrowRefs []string              `json:"borrow_refs"`
+	Keys       []KeyInput            `json:"keys"`
+	APIKey     string                `json:"api_key"`
+	ClearKey   bool                  `json:"clear_key"`
+	KeyFrom    string                `json:"key_from"`
+	Priority   int                   `json:"priority"`
+	Disabled   bool                  `json:"disabled"`
+}
+
+// SaveOptions cấu hình luật kiểm tra riêng của từng đường API bổ sung.
+type SaveOptions struct {
+	RequireBaseURL  bool
+	DefaultBaseURL  string
+	AllowedDialects []string
+	DefaultDialect  string
+	RequireKey      bool
+}
+
+// ResolvedMember là một khoá gọi thật trong RAM (không bao giờ tuần tự hoá ra JSON).
+type ResolvedMember struct {
+	ID           string            `json:"-"`
+	SourceID     string            `json:"-"`
+	Provider     string            `json:"-"`
+	Label        string            `json:"-"`
+	APIKey       string            `json:"-"`
+	ProxyURL     string            `json:"-"`
+	Headers      map[string]string `json:"-"`
+	BorrowedFrom string            `json:"-"`
+}
+
+// ScanUnit là đơn vị quét và lưu trong extra_targets: một cụm CPA (>=2 khoá
+// cùng chữ ký), một credential CPA đơn lẻ, hoặc một nguồn riêng MKP.
+type ScanUnit struct {
+	UnitID    string
+	IsCluster bool
+	IsOwn     bool
+	Provider  string
+	Kind      string
+	Dialect   string
+	BaseURL   string
+	ProxyURL  string
+	Prefix    string
+	Headers   map[string]string
+	Models    []catalog.ConfigModel
+	Excluded  []string
+	Priority  int
+	Members   []ResolvedMember
+}
+
+// ContainsMember báo đơn vị có chứa khoá thành viên mang ID đó không.
+func (u ScanUnit) ContainsMember(id string) bool {
+	for _, m := range u.Members {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// TargetMemberView là bản xem từng khoá thành viên trong một TargetView (5B).
+type TargetMemberView struct {
+	CredentialID string `json:"credential_id"`
+	Label        string `json:"label"`
+	Enabled      bool   `json:"enabled"`
+	Cooling      bool   `json:"cooling,omitempty"`
+}
+
+// TargetRow ánh xạ một hàng trong extra_targets.
+type TargetRow struct {
+	Kind            string
+	UnitID          string
+	Model           string
+	Upstream        string
+	Provider        string
+	Dialect         string
+	DetectedBy      string
+	State           string
+	StateAt         int64
+	HTTPStatus      int
+	Detail          string
+	Dims            int
+	UsageReported   bool
+	Enabled         bool
+	DisabledMembers []string
+	SeenAt          int64
+}
+
+// ProtocolRow ánh xạ một hàng trong extra_protocols.
+type ProtocolRow struct {
+	Kind       string `json:"-"`
+	UnitID     string `json:"-"`
+	Model      string `json:"-"`
+	Protocol   string `json:"protocol"`
+	State      string `json:"state"`
+	HTTPStatus int    `json:"http_status"`
+	Detail     string `json:"detail"`
+	Dims       int    `json:"dims,omitempty"`
+	StateAt    int64  `json:"state_at"`
+}
+
+// DesiredTarget là cặp (unit, model) tìm thấy trong lượt quét hiện tại.
+type DesiredTarget struct {
+	UnitID     string
+	Model      string
+	Upstream   string
+	Provider   string
+	Dialect    string
+	DetectedBy string
+}
+
+// SyncResult tóm tắt thay đổi của SyncTargets.
+type SyncResult struct {
+	Total   int
+	Added   int
+	Updated int
+	Removed int
+}
+
+// BorrowableCredential là một khoá API key có thể mượn.
+type BorrowableCredential struct {
+	Ref          string `json:"ref"`
+	CredentialID string `json:"credential_id"`
+	Provider     string `json:"provider"`
+	Label        string `json:"label"`
+	BaseURL      string `json:"base_url,omitempty"`
+	Source       string `json:"source"`
+}
+
+// BorrowableProvider gom các khoá API key mượn được theo nhà cung cấp.
+type BorrowableProvider struct {
+	Provider    string                 `json:"provider"`
+	Label       string                 `json:"label"`
+	Source      string                 `json:"source"`
+	Count       int                    `json:"count"`
+	Credentials []BorrowableCredential `json:"credentials"`
+}
+
+// UnsupportedOAuthGroup thống kê chỉ-đọc các tài khoản OAuth đang hoạt động
+// nhưng chưa hỗ trợ mượn trực tiếp vì host.auth.get không làm mới token (Điểm 2).
+type UnsupportedOAuthGroup struct {
+	Provider string `json:"provider"`
+	Count    int    `json:"count"`
+	Reason   string `json:"reason"`
+}
+
+// BorrowableOptions là danh sách nguồn mượn khoá hợp nhất cho giao diện.
+type BorrowableOptions struct {
+	Providers        []BorrowableProvider    `json:"providers"`
+	UnsupportedOAuth []UnsupportedOAuthGroup `json:"unsupported_oauth"`
+}
+
+// FetchModelsRequest là đầu vào cho POST /admin/api/<kind>/models/fetch.
+type FetchModelsRequest struct {
+	SourceID   string            `json:"source_id"`
+	Kind       string            `json:"kind"`
+	Dialect    string            `json:"dialect"`
+	BaseURL    string            `json:"base_url"`
+	ProxyURL   string            `json:"proxy_url"`
+	APIKey     string            `json:"api_key"`
+	KeyFrom    string            `json:"key_from"`
+	BorrowRefs []string          `json:"borrow_refs"`
+	Headers    map[string]string `json:"headers"`
+}
+
+// FetchedModel là một model trả về từ endpoint /models hoặc dự phòng bảng giá.
+type FetchedModel struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	DisplayName     string `json:"display_name,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	FromCatalogHint bool   `json:"from_catalog_hint,omitempty"`
+}
+
+// FetchModelsResult là kết quả lấy danh sách model.
+type FetchModelsResult struct {
+	Models []FetchedModel `json:"models"`
+	Source string         `json:"source"`
+	Detail string         `json:"detail,omitempty"`
+}

@@ -8,10 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// SyncLoop chạy vòng quét và dò giao thức nền cho đường rerank.
 func (s *Service) SyncLoop(ctx context.Context) {
 	s.SyncNow(ctx)
 	tk := time.NewTicker(syncInterval)
@@ -26,7 +27,6 @@ func (s *Service) SyncLoop(ctx context.Context) {
 	}
 }
 
-// Sync chạy đồng bộ nếu chưa có lượt nào đang chạy (dùng cho làm tươi danh mục nền).
 func (s *Service) Sync(ctx context.Context) {
 	if !s.syncMu.TryLock() {
 		return
@@ -35,7 +35,6 @@ func (s *Service) Sync(ctx context.Context) {
 	s.runSync(ctx)
 }
 
-// SyncNow quét lại cấu hình và dò các cặp chưa có kết quả.
 func (s *Service) SyncNow(ctx context.Context) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
@@ -66,13 +65,13 @@ func (s *Service) runSync(ctx context.Context) {
 
 func (s *Service) dueProbes(now int64) ([]target, error) {
 	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model FROM rerank_targets t
-		 WHERE dialect <> '' AND enabled = 1 AND state_at <= ?
+		SELECT unit_id, model FROM extra_targets t
+		 WHERE kind = ? AND dialect <> '' AND enabled = 1 AND state_at <= ?
 		   AND (state = ? OR (state = ? AND NOT EXISTS (
-		        SELECT 1 FROM rerank_protocols p
-		         WHERE p.credential_id = t.credential_id AND p.model = t.model)))
-		 ORDER BY state_at, credential_id, model LIMIT ?`,
-		now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
+		        SELECT 1 FROM extra_protocols p
+		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)))
+		 ORDER BY state_at, unit_id, model LIMIT ?`,
+		extraprov.KindRerank, now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
 	if err != nil {
 		return nil, err
 	}
@@ -94,15 +93,40 @@ type protocolResult struct {
 	verdict  verdict
 }
 
-// Probe gọi thử một cặp credential + model rerank theo thứ tự giao thức của dialect.
-func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
-	t, err := s.target(credentialID, model)
-	if err != nil {
-		return err
+func credFromUnitMember(u extraprov.ScanUnit, m extraprov.ResolvedMember) catalog.ConfigCredential {
+	return catalog.ConfigCredential{
+		ID: m.ID, Provider: m.Provider, Kind: u.Kind,
+		BaseURL: u.BaseURL, ProxyURL: m.ProxyURL, Prefix: u.Prefix,
+		Headers: m.Headers, Priority: u.Priority, Models: u.Models,
+		Excluded: u.Excluded, APIKey: m.APIKey,
 	}
-	c, global, ok := s.credential(credentialID)
-	if !ok {
-		return fmt.Errorf("không còn credential %s", credentialID)
+}
+
+func (s *Service) Probe(ctx context.Context, unitOrMemberID, model string) error {
+	units, host, errU := s.scanUnits()
+	if errU != nil {
+		return errU
+	}
+	var unit *extraprov.ScanUnit
+	for i := range units {
+		if units[i].UnitID == unitOrMemberID || units[i].ContainsMember(unitOrMemberID) {
+			unit = &units[i]
+			break
+		}
+	}
+	if unit == nil {
+		return fmt.Errorf("không còn credential %s", unitOrMemberID)
+	}
+	tr, errT := s.targetRow(unit.UnitID, model)
+	if errT != nil {
+		return errT
+	}
+	if len(extraprov.ActiveMembers(*unit, tr.DisabledMembers)) == 0 {
+		return fmt.Errorf("mọi khoá thành viên của %s đang bị tắt", unit.UnitID)
+	}
+	t := target{
+		CredentialID: tr.UnitID, Model: tr.Model, Upstream: tr.Upstream,
+		Provider: tr.Provider, Dialect: tr.Dialect, DetectedBy: tr.DetectedBy,
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -114,38 +138,40 @@ func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
 	}
 	var tried []protocolResult
 	for _, p := range protocolsOf(t.Dialect) {
-		res := s.invoke(ctx, c.ConfigCredential, global, t, p, req)
-		v := classify(res)
-		tried = append(tried, protocolResult{protocol: p, res: res, verdict: v})
-		if v == verdictOK {
-			break
+		var chosen callResult
+		var chosenVerdict verdict
+		gotAny := false
+		extraprov.ProbeMembers(*unit, tr.DisabledMembers, func(m extraprov.ResolvedMember) (int, bool) {
+			c := credFromUnitMember(*unit, m)
+			res := s.invoke(ctx, c, host.ProxyURL, t, p, req)
+			v := classify(res)
+			chosen = res
+			chosenVerdict = v
+			gotAny = true
+			return res.status, v == verdictOK
+		})
+		if gotAny {
+			tried = append(tried, protocolResult{protocol: p, res: chosen, verdict: chosenVerdict})
+			if chosenVerdict == verdictOK {
+				break
+			}
 		}
 	}
 	s.recordProbe(t, tried)
 	return nil
 }
 
-func (s *Service) target(credentialID, model string) (target, error) {
-	t := target{CredentialID: credentialID, Model: model}
-	err := s.DB.SQL().QueryRow(`
-		SELECT upstream, provider, dialect, detected_by FROM rerank_targets
-		 WHERE credential_id = ? AND model = ?`, credentialID, model).
-		Scan(&t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy)
+func (s *Service) targetRow(unitID, model string) (extraprov.TargetRow, error) {
+	rows, err := extraprov.ListTargets(s.DB, extraprov.KindRerank)
 	if err != nil {
-		return t, fmt.Errorf("không có model %s trên credential %s: %w", model, credentialID, err)
+		return extraprov.TargetRow{}, err
 	}
-	return t, nil
-}
-
-// rerankTargetExists kiểm hàng cha trong rerank_targets còn tồn tại trong cùng
-// giao dịch hay không để tránh sinh hàng mồ côi ở rerank_protocols.
-func rerankTargetExists(tx *sql.Tx, credentialID, model string) (bool, error) {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM rerank_targets WHERE credential_id = ? AND model = ?`, credentialID, model).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
+	for _, r := range rows {
+		if r.UnitID == unitID && r.Model == model {
+			return r, nil
+		}
 	}
-	return err == nil, err
+	return extraprov.TargetRow{}, fmt.Errorf("không có model %s trên credential %s", model, unitID)
 }
 
 func (s *Service) recordProbe(t target, tried []protocolResult) {
@@ -153,77 +179,65 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 		return
 	}
 	now := store.Now()
-	err := s.DB.Tx(func(tx *sql.Tx) error {
-		if ok, err := rerankTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM rerank_protocols WHERE credential_id = ? AND model = ?`,
-			t.CredentialID, t.Model); err != nil {
-			return err
-		}
-		var best *protocolResult
-		transient := false
-		var why []string
-		for i := range tried {
-			r := &tried[i]
-			pState := StateFailed
-			switch r.verdict {
-			case verdictOK:
-				pState = StateOK
-				if best == nil {
-					best = r
-				}
-			case verdictTransient:
-				pState = StatePending
-				transient = true
+	var best *protocolResult
+	transient := false
+	var why []string
+	protos := make([]extraprov.ProtocolRow, 0, len(tried))
+	for i := range tried {
+		r := &tried[i]
+		pState := StateFailed
+		switch r.verdict {
+		case verdictOK:
+			pState = StateOK
+			if best == nil {
+				best = r
 			}
-			if _, err := tx.Exec(`
-				INSERT INTO rerank_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
-				VALUES (?,?,?,?,?,?,?)`,
-				t.CredentialID, t.Model, r.protocol, pState, r.res.status, r.res.message, now); err != nil {
-				return err
-			}
-			if pState != StateOK && r.res.message != "" {
-				why = append(why, r.protocol+": "+r.res.message)
-			}
+		case verdictTransient:
+			pState = StatePending
+			transient = true
 		}
-		state := StateFailed
-		httpStatus := 0
-		detail := strings.Join(why, "; ")
-		usageRep := 0
-		if best != nil {
-			state = StateOK
-			httpStatus = best.res.status
-			detail = ""
-			if best.res.usage {
-				usageRep = 1
-			}
-		} else if transient {
-			state = StatePending
-			httpStatus = tried[0].res.status
-		} else if len(tried) > 0 {
-			httpStatus = tried[0].res.status
+		protos = append(protos, extraprov.ProtocolRow{
+			Kind: extraprov.KindRerank, UnitID: t.CredentialID, Model: t.Model,
+			Protocol: r.protocol, State: pState, HTTPStatus: r.res.status,
+			Detail: r.res.message, Dims: 0, StateAt: now,
+		})
+		if pState != StateOK && r.res.message != "" {
+			why = append(why, r.protocol+": "+r.res.message)
 		}
-		_, err := tx.Exec(`
-			UPDATE rerank_targets
-			   SET state = ?, state_at = ?, http_status = ?, detail = ?, usage_reported = ?
-			 WHERE credential_id = ? AND model = ?`,
-			state, now, httpStatus, detail, usageRep, t.CredentialID, t.Model)
-		return err
-	})
-	if err != nil {
+	}
+	state := StateFailed
+	httpStatus := 0
+	detail := strings.Join(why, "; ")
+	usageRep := false
+	if best != nil {
+		state = StateOK
+		httpStatus = best.res.status
+		detail = ""
+		usageRep = best.res.usage
+	} else if transient {
+		state = StatePending
+		httpStatus = tried[0].res.status
+	} else if len(tried) > 0 {
+		httpStatus = tried[0].res.status
+	}
+	if err := extraprov.UpdateTargetOutcome(s.DB, extraprov.KindRerank, t.CredentialID, t.Model,
+		state, httpStatus, detail, 0, usageRep, now, protos); err != nil {
 		logf("ghi kết quả gọi thử %s: %v", t.Model, err)
 	}
 }
 
-func (s *Service) recordLive(t target, protocol string, res callResult, v verdict) {
+func (s *Service) recordLive(t target, protocol string, res callResult, v verdict, multiMember bool) {
 	if v != verdictOK && v != verdictCredential && v != verdictModel {
+		return
+	}
+	if v == verdictCredential && multiMember {
 		return
 	}
 	now := store.Now()
 	_ = s.DB.Tx(func(tx *sql.Tx) error {
-		if ok, err := rerankTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
-			return err
+		ok, errEx := extraprov.TargetExistsTx(tx, extraprov.KindRerank, t.CredentialID, t.Model)
+		if errEx != nil || !ok {
+			return errEx
 		}
 		switch v {
 		case verdictOK:
@@ -232,25 +246,25 @@ func (s *Service) recordLive(t target, protocol string, res callResult, v verdic
 				u = 1
 			}
 			if _, err := tx.Exec(`
-				UPDATE rerank_targets
+				UPDATE extra_targets
 				   SET state = ?, state_at = ?, http_status = 200, detail = '', usage_reported = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateOK, now, u, t.CredentialID, t.Model); err != nil {
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateOK, now, u, extraprov.KindRerank, t.CredentialID, t.Model); err != nil {
 				return err
 			}
 			_, err := tx.Exec(`
-				INSERT INTO rerank_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
-				VALUES (?,?,?,?,200,'',?)
-				ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+				INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
+				VALUES (?,?,?,?,?,200,'',0,?)
+				ON CONFLICT(kind, unit_id, model, protocol) DO UPDATE SET
 					state = excluded.state, http_status = 200, detail = '', state_at = excluded.state_at`,
-				t.CredentialID, t.Model, protocol, StateOK, now)
+				extraprov.KindRerank, t.CredentialID, t.Model, protocol, StateOK, now)
 			return err
 		case verdictCredential, verdictModel:
 			_, err := tx.Exec(`
-				UPDATE rerank_targets
+				UPDATE extra_targets
 				   SET state = ?, state_at = ?, http_status = ?, detail = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateFailed, now, res.status, res.message, t.CredentialID, t.Model)
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateFailed, now, res.status, res.message, extraprov.KindRerank, t.CredentialID, t.Model)
 			return err
 		}
 		return nil
@@ -259,10 +273,10 @@ func (s *Service) recordLive(t target, protocol string, res callResult, v verdic
 
 func (s *Service) okProtocols() (map[[2]string][]string, error) {
 	rows, err := s.DB.SQL().Query(`
-		SELECT p.credential_id, p.model, p.protocol, t.dialect
-		  FROM rerank_protocols p
-		  JOIN rerank_targets t ON t.credential_id = p.credential_id AND t.model = p.model
-		 WHERE p.state = ?`, StateOK)
+		SELECT p.unit_id, p.model, p.protocol, t.dialect
+		  FROM extra_protocols p
+		  JOIN extra_targets t ON t.kind = p.kind AND t.unit_id = p.unit_id AND t.model = p.model
+		 WHERE p.kind = ? AND p.state = ?`, extraprov.KindRerank, StateOK)
 	if err != nil {
 		return nil, err
 	}

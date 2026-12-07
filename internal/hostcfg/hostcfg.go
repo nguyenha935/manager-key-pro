@@ -43,6 +43,9 @@ var families = []struct{ old, current string }{
 var moved = []struct{ section, key, old string }{
 	{"server", "port", "port"},
 	{"access", "api-keys", "api-keys"},
+	// CPA 8.1.2 (commit 85225381): internal/config/config_v8.go:84 ánh xạ
+	// "force-model-prefix" <-> "routing.force-model-prefix" (sdk_config.go:85-88).
+	{"routing", "force-model-prefix", "force-model-prefix"},
 }
 
 // legacy đưa tài liệu về khuôn cũ theo đúng luật của máy chủ: giá trị ở khuôn

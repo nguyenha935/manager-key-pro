@@ -325,7 +325,7 @@ func relabelSnapshots(tx *sql.Tx) error {
 func accountFromHost(entry HostAuth) (account, bool) {
 	id := strings.TrimSpace(entry.ID)
 	provider := strings.TrimSpace(entry.Provider)
-	if id == "" || provider == "" {
+	if id == "" || provider == "" || strings.HasPrefix(id, ".") || strings.EqualFold(provider, "unknown") {
 		return account{}, false
 	}
 	return account{
@@ -629,9 +629,16 @@ func ProviderRefLive(db *store.DB, ref string) (bool, error) {
 		return ProviderLive(db, nhàCC)
 	}
 	var one int
-	errRow := db.SQL().QueryRow(
-		`SELECT 1 FROM upstream_accounts WHERE id = ? AND provider = ? AND `+LiveSQL+` LIMIT 1`,
-		mã, nhàCC).Scan(&one)
+	var errRow error
+	if plans.IsLegacyOwnFamily(nhàCC) {
+		errRow = db.SQL().QueryRow(
+			`SELECT 1 FROM upstream_accounts WHERE (id = ? OR id LIKE ?) AND (provider = ? OR provider LIKE ?) AND `+LiveSQL+` LIMIT 1`,
+			mã, mã+":%", nhàCC, nhàCC+"-%").Scan(&one)
+	} else {
+		errRow = db.SQL().QueryRow(
+			`SELECT 1 FROM upstream_accounts WHERE id = ? AND provider = ? AND `+LiveSQL+` LIMIT 1`,
+			mã, nhàCC).Scan(&one)
+	}
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
 		return false, nil
@@ -644,8 +651,15 @@ func ProviderRefLive(db *store.DB, ref string) (bool, error) {
 // ProviderLive cho biết nhà cung cấp còn ít nhất một credential đang có trên CPA.
 func ProviderLive(db *store.DB, provider string) (bool, error) {
 	var one int
-	errRow := db.SQL().QueryRow(
-		`SELECT 1 FROM upstream_accounts WHERE provider = ? AND `+LiveSQL+` LIMIT 1`, provider).Scan(&one)
+	var errRow error
+	if plans.IsLegacyOwnFamily(provider) {
+		errRow = db.SQL().QueryRow(
+			`SELECT 1 FROM upstream_accounts WHERE (provider = ? OR provider LIKE ?) AND `+LiveSQL+` LIMIT 1`,
+			provider, provider+"-%").Scan(&one)
+	} else {
+		errRow = db.SQL().QueryRow(
+			`SELECT 1 FROM upstream_accounts WHERE provider = ? AND `+LiveSQL+` LIMIT 1`, provider).Scan(&one)
+	}
 	switch {
 	case errors.Is(errRow, sql.ErrNoRows):
 		return false, nil

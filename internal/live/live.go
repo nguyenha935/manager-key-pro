@@ -1,102 +1,73 @@
 // Package live phục vụ Gemini Live, tức đường WebSocket BidiGenerateContent,
 // thay cho máy chủ.
-//
-// VÌ SAO PLUGIN PHẢI TỰ LÀM. CPA không có đường WebSocket nào cho Gemini: đọc
-// tới bản 8.0.58 (main ngày 2026-11-06), không chỗ nào nhắc BidiGenerateContent,
-// và khách gọi tới nhận 404 (journal CPA ngày 2026-11-06: 8 lần). Cùng lý do với
-// embeddings, plugin không mở được tuyến mới trên cổng của máy chủ, nên cổng
-// người dùng của plugin nhận kết nối, plugin tự nối tới Google bằng đúng khoá
-// Gemini khai trong config.yaml của máy chủ, và chốt tiền qua đúng cổng nhận và
-// hàm chốt của mọi request khác.
-//
-// MỘT PHIÊN, NHIỀU REQUEST. Một kết nối Live sống nhiều phút và có nhiều lượt
-// hỏi đáp. Mỗi lượt là MỘT request:
-//
-//	lượt đầu  mở bằng AdmitDirect ngay khi khách gửi setup, TRƯỚC khi nối tới
-//	          nhà cung cấp: key sai, hết hạn mức hay model không được phép thì
-//	          khách bị từ chối mà không tốn lượt gọi nào
-//	lượt sau  mở khi khách gửi nội dung đầu tiên sau lượt trước (clientContent,
-//	          realtimeInput hay toolResponse); cổng nhận từ chối thì phiên đóng
-//	          TRƯỚC khi nội dung ấy tới nhà cung cấp
-//	chốt      khi nhà cung cấp báo turnComplete, bằng usageMetadata của lượt ấy
-//
-// Nhờ vậy hạn mức và số dư được kiểm ở MỖI lượt như mọi request, và một phiên
-// dài tiêu vượt số dư nhiều nhất một lượt.
-//
-// CHUYỂN NGUYÊN KHUNG. Plugin chỉ sửa đúng hai thứ: tên model trong setup (tên
-// khách gọi thành tên gửi nhà cung cấp) và khoá (khoá của khách không bao giờ đi
-// tiếp; khoá khai trong config.yaml đi bằng tiêu đề x-goog-api-key, không nằm
-// trong địa chỉ). Mọi khung khác đi qua nguyên văn; chiều về chỉ được ĐỌC để
-// lấy số liệu.
-//
-// Credential chọn MỘT LẦN cho cả phiên, ở lượt đầu, bằng đúng bộ chọn của đường
-// embeddings (scheduler.PickOwn) theo phạm vi gói của lượt ấy: phiên Live gắn
-// với một khoá Google, kể cả handle nối lại phiên.
 package live
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 const (
-	// defaultBase là địa chỉ gốc khi khối không khai base-url, cùng địa chỉ
-	// gemini_executor của máy chủ dùng.
-	defaultBase = "https://generativelanguage.googleapis.com"
-	// credentialKind là loại khối gọi được Live: khoá API của Google AI Studio.
-	// Credential OAuth (gemini-cli, antigravity) và Vertex không có đường này.
-	credentialKind = "gemini:apikey"
-	// setupWait là thời gian khách có để gửi setup sau khi nối.
-	setupWait = 15 * time.Second
-	// upstreamSetupWait là thời gian nhà cung cấp có để trả setupComplete. Đo
-	// ngày 2026-11-06: 0,6 tới 1,0 giây.
+	OwnProvider   = "mkp-live"
+	DialectGemini = "gemini"
+	ProtocolBidi  = "bidi"
+
+	StatePending     = extraprov.StatePending
+	StateOK          = extraprov.StateOK
+	StateFailed      = extraprov.StateFailed
+	StateUnsupported = extraprov.StateUnsupported
+
+	DetectedByRealtime = "realtime"
+	DetectedByName     = extraprov.DetectedByName
+	DetectedByOperator = extraprov.DetectedByOperator
+	DetectedByOwn      = extraprov.DetectedByOwn
+
+	defaultBase       = "https://generativelanguage.googleapis.com"
+	credentialKind    = "gemini:apikey"
+	setupWait         = 15 * time.Second
 	upstreamSetupWait = 20 * time.Second
-	// idleLimit: không khung nào đi qua cả hai chiều trong ngần này thì đóng.
-	idleLimit = 10 * time.Minute
-	// maxMessageBytes là trần một khung, cả hai chiều. Một khung hình ảnh hay
-	// một đoạn âm thanh dài cũng chỉ vài trăm KB.
-	maxMessageBytes = 16 << 20
-	// maxAttempts là số credential tối đa thử để nối một phiên.
-	maxAttempts = 3
-	// resumeTTL là thời gian một handle nối lại phiên còn dùng được. Tài liệu
-	// Live API của Google: handle có hiệu lực hai giờ sau khi phiên kết thúc.
-	resumeTTL = 2 * time.Hour
-	// maxPins là trần số handle nối lại giữ trong bộ nhớ.
-	maxPins = 4096
-	// closeWait là thời gian lúc tắt plugin chờ các phiên đóng và chốt xong.
-	closeWait = 5 * time.Second
+	idleLimit         = 10 * time.Minute
+	maxMessageBytes   = 16 << 20
+	maxAttempts       = 3
+	resumeTTL         = 2 * time.Hour
+	maxPins           = 4096
+	closeWait         = 5 * time.Second
 )
 
 var errNoConfig = errors.New("chưa tìm thấy config.yaml của CPA")
 
 // Service là đường Gemini Live. Một bản cho cả tiến trình.
 type Service struct {
-	DB     *store.DB
-	Engine *request.Engine
-	// ConfigPath trả đường dẫn config.yaml của máy chủ ở thời điểm gọi.
+	DB         *store.DB
+	Engine     *request.Engine
 	ConfigPath func() string
+	Secret     []byte
 
 	cache catalog.HostCache
 
 	mu         sync.Mutex
 	transports map[string]*http.Transport
-	// cool là mốc (ms) credential được dùng lại sau một lỗi khi nối. Chỉ
-	// sống trong bộ nhớ: nó là trạng thái của vài phút, không phải sổ sách.
-	cool map[string]int64
-	// pins ghim handle nối lại phiên vào credential đã cấp nó.
-	pins     map[string]pin
-	sessions map[*session]struct{}
-	closing  bool
-	wg       sync.WaitGroup
+	cool       map[string]int64
+	pins       map[string]pin
+	sessions   map[*session]struct{}
+	closing    bool
+	wg         sync.WaitGroup
+
+	last    ScanReport
+	syncMu  sync.Mutex
+	syncing atomic.Bool
 }
 
 type pin struct {
@@ -116,10 +87,6 @@ func New(db *store.DB, engine *request.Engine, configPath func() string) *Servic
 }
 
 // Close đóng mọi phiên đang mở rồi chờ chúng chốt xong, tối đa closeWait.
-//
-// Gọi SAU Engine.Flush: cờ đang tắt của Engine phải bật trước, để lượt đang dở
-// của các phiên bị cắt chốt thành lỗi hệ thống và không thu gì, đúng luật của
-// mọi request bị cắt vì tiến trình tắt.
 func (s *Service) Close() {
 	if s == nil {
 		return
@@ -146,7 +113,6 @@ func (s *Service) Close() {
 	}
 }
 
-// enter giữ một chỗ cho phiên sắp mở, false khi plugin đang tắt.
 func (s *Service) enter() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,16 +139,20 @@ func (s *Service) unregister(sess *session) {
 	s.mu.Unlock()
 }
 
-// credentials trả mọi khối Gemini khai trong config.yaml, kèm proxy chung.
-func (s *Service) credentials() ([]catalog.ConfigCredential, string, error) {
+func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
 	path := ""
 	if s.ConfigPath != nil {
 		path = strings.TrimSpace(s.ConfigPath())
 	}
 	if path == "" {
-		return nil, "", errNoConfig
+		return catalog.HostCredentials{}, errNoConfig
 	}
-	host, err := s.cache.Read(path)
+	return s.cache.Read(path)
+}
+
+// credentials trả mọi khối Gemini khai trong config.yaml, kèm proxy chung.
+func (s *Service) credentials() ([]catalog.ConfigCredential, string, error) {
+	host, err := s.hostCredentials()
 	if err != nil {
 		return nil, "", err
 	}
@@ -195,9 +165,57 @@ func (s *Service) credentials() ([]catalog.ConfigCredential, string, error) {
 	return out, host.ProxyURL, nil
 }
 
-// client trả http.Client đi qua proxy của credential, rồi proxy chung. Mỗi
-// proxy một Transport. Transport tự dựng không bật HTTP/2, và đó là điều bắt
-// tay WebSocket cần.
+// scanUnits gom cụm các khối gemini:apikey của CPA (5B) và nối các nguồn riêng mkp-live.
+func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	var out []extraprov.ScanUnit
+	host, err := s.hostCredentials()
+	switch {
+	case err == nil:
+		for _, u := range extraprov.BuildCPAScanUnits(host) {
+			if u.Kind != credentialKind {
+				continue
+			}
+			u.Dialect = DialectGemini
+			out = append(out, u)
+		}
+	case !errors.Is(err, errNoConfig):
+		return nil, host, err
+	}
+	if s.DB != nil {
+		ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindLive)
+		if errOwn != nil {
+			return nil, host, errOwn
+		}
+		for _, src := range ownSrcs {
+			if src.Disabled {
+				continue
+			}
+			mems, errMsg := extraprov.ResolveSourceMembers(s.DB, s.Secret, host, src)
+			if len(mems) == 0 && errMsg != "" {
+				continue
+			}
+			u := extraprov.OwnScanUnit(src, mems)
+			u.Dialect = DialectGemini
+			out = append(out, u)
+		}
+	}
+	return out, host, nil
+}
+
+func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {
+	req.Kind = extraprov.KindLive
+	if strings.TrimSpace(req.Dialect) == "" {
+		req.Dialect = DialectGemini
+	}
+	if strings.TrimSpace(req.BaseURL) == "" {
+		req.BaseURL = defaultBase
+	}
+	host, _ := s.hostCredentials()
+	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
+		return s.client(proxy, host.ProxyURL)
+	}, req)
+}
+
 func (s *Service) client(own, global string) *http.Client {
 	proxy := strings.TrimSpace(own)
 	if proxy == "" {
@@ -220,7 +238,6 @@ func (s *Service) client(own, global string) *http.Client {
 	return &http.Client{Transport: tr}
 }
 
-// redactProxy bỏ phần mật khẩu của một địa chỉ proxy trước khi ghi nhật ký.
 func redactProxy(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.User == nil {
@@ -230,7 +247,6 @@ func redactProxy(raw string) string {
 	return u.String()
 }
 
-// cooling nói credential còn đang nghỉ không, tại mốc now (ms).
 func (s *Service) cooling(id string, now int64) (bool, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,14 +254,12 @@ func (s *Service) cooling(id string, now int64) (bool, int64) {
 	return until > now, until
 }
 
-// rest cho credential nghỉ tới mốc now + d.
 func (s *Service) rest(id string, d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cool[id] = store.Now() + d.Milliseconds()
 }
 
-// pin ghim handle nối lại vào credential đã cấp nó.
 func (s *Service) pin(handle, credentialID string) {
 	if handle == "" || credentialID == "" {
 		return
@@ -259,7 +273,6 @@ func (s *Service) pin(handle, credentialID string) {
 				delete(s.pins, h)
 			}
 		}
-		// Vẫn đầy thì bỏ cái sắp hết hạn nhất: nó là cái ít được dùng lại nhất.
 		for len(s.pins) >= maxPins {
 			oldest, at := "", int64(0)
 			for h, p := range s.pins {
@@ -273,7 +286,6 @@ func (s *Service) pin(handle, credentialID string) {
 	s.pins[handle] = pin{credentialID: credentialID, until: now + resumeTTL.Milliseconds()}
 }
 
-// pinned trả credential đã cấp handle, rỗng khi không biết hoặc đã hết hạn.
 func (s *Service) pinned(handle string) string {
 	if handle == "" {
 		return ""

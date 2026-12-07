@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -65,15 +67,17 @@ type candidate struct {
 // candidates trả mọi nguồn khai tên model khách gọi, so không phân biệt chữ
 // hoa như cổng nhận.
 func (s *Service) candidates(model string) ([]candidate, error) {
-	list, err := s.upstreams()
+	list, host, err := s.upstreams()
 	if err != nil {
 		return nil, err
 	}
-	want := strings.ToLower(model)
 	var out []candidate
 	for _, u := range list {
 		for _, m := range u.Models {
-			if strings.ToLower(m.Exposed()) == want {
+			if catalog.Excluded(u.Excluded, m) {
+				continue
+			}
+			if extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, m.Exposed(), model) {
 				out = append(out, candidate{up: u, upstream: m.Name})
 				break
 			}
@@ -212,7 +216,7 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 			}
 			byID[c.up.ID] = c
 			list = append(list, scheduler.Candidate{
-				ID: c.up.ID, Provider: OwnProvider, Priority: c.up.Priority, Status: "active",
+				ID: c.up.ID, Provider: c.up.providerName(), Priority: c.up.Priority, Status: "active",
 			})
 		}
 		if len(list) == 0 {
@@ -344,7 +348,7 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 					local = &res
 				}
 			case res.works:
-				s.saveCall(u.ID, u.Base, c, auth, RouteOK)
+				s.saveCall(u.sourceID(), u.Base, c, auth, RouteOK)
 				return res, attempts
 			case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
 				if refused == nil {
@@ -359,7 +363,7 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 				}
 			default:
 				// 402, 429, 5xx, không kết nối được: lỗi của nguồn.
-				s.saveCall(u.ID, u.Base, c, auth, RouteTentative)
+				s.saveCall(u.sourceID(), u.Base, c, auth, RouteTentative)
 				return res, attempts
 			}
 			refused = nil
@@ -367,7 +371,7 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 		}
 		if refused != nil {
 			// Mọi kiểu gửi khoá đều bị từ chối: khoá sai, thử đường khác vô ích.
-			s.saveCall(u.ID, u.Base, c, AuthBearer, RouteTentative)
+			s.saveCall(u.sourceID(), u.Base, c, AuthBearer, RouteTentative)
 			return *refused, attempts
 		}
 	}

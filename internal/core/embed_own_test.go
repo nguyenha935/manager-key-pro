@@ -54,7 +54,7 @@ func TestEmbedNguonRiengGoiTinhTienVaKhongLoKhoa(t *testing.T) {
 	// Khoá KHÔNG có ở bản rõ trong cơ sở dữ liệu, và không có trong thứ trang
 	// quản trị nhận.
 	var cipher []byte
-	if err := h.db.SQL().QueryRow(`SELECT key_cipher FROM embed_providers WHERE id = ?`, p.ID).Scan(&cipher); err != nil {
+	if err := h.db.SQL().QueryRow(`SELECT key_cipher FROM extra_source_keys WHERE source_id = ?`, p.ID).Scan(&cipher); err != nil {
 		t.Fatal(err)
 	}
 	if len(cipher) == 0 || strings.Contains(string(cipher), khoáRiêng) {
@@ -96,7 +96,7 @@ func TestEmbedNguonRiengGoiTinhTienVaKhongLoKhoa(t *testing.T) {
 	}
 	id, kind, outcome, _, auth := h.lastRequest()
 	s, _ := h.settlement(id, "served")
-	if kind != "embed" || outcome != "ok" || auth != p.ID || s.Provider != embed.OwnProvider || s.TotalTokens != 80 {
+	if kind != "embed" || outcome != "ok" || auth != p.ID || s.Provider != p.Provider || s.TotalTokens != 80 {
 		t.Errorf("hàng request %s/%s auth=%s, dòng chốt %+v", kind, outcome, auth, s)
 	}
 }

@@ -57,6 +57,7 @@ var layers = map[string]int{
 	"internal/money":     3,
 	"internal/scheduler": 3,
 	"internal/catalog":   3,
+	"internal/extraprov": 3,
 	"internal/portal":    3,
 	// Bậc 4: máy trạng thái request, và ba đường plugin tự phục vụ
 	// (embeddings, Gemini Live, System One): chúng nhập request (cùng bậc) để

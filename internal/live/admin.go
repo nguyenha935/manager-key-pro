@@ -2,27 +2,49 @@ package live
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// ModelView là một cặp khối Gemini và model Live trên trang quản trị.
+// ModelView là một cặp khối Gemini và model Live trên trang quản trị (giữ nguyên
+// cho giao diện hiện tại & uicheck Audit-G3).
 type ModelView struct {
 	CredentialID string `json:"credential_id"`
 	Label        string `json:"label"`
-	// Model là tên khách gọi, Upstream là tên gửi Google.
-	Model    string `json:"model"`
-	Upstream string `json:"upstream"`
-	// DetectedBy nói vì sao model được coi là model Live: "realtime" khi nguồn
-	// giá khai mode realtime, "name" khi tên có chữ live.
-	DetectedBy string `json:"detected_by"`
-	Disabled   bool   `json:"disabled"`
-	// Cooling là mốc (ms) credential hết nghỉ, 0 khi không nghỉ.
-	Cooling int64 `json:"cooling"`
+	Model        string `json:"model"`
+	Upstream     string `json:"upstream"`
+	DetectedBy   string `json:"detected_by"`
+	Disabled     bool   `json:"disabled"`
+	Cooling      int64  `json:"cooling"`
+}
+
+// TargetView là một cặp (cụm hoặc nguồn riêng, model Live) trong extra_targets.
+type TargetView struct {
+	CredentialID  string                       `json:"credential_id"`
+	Provider      string                       `json:"provider"`
+	Kind          string                       `json:"kind"`
+	Label         string                       `json:"label"`
+	Model         string                       `json:"model"`
+	Upstream      string                       `json:"upstream"`
+	Dialect       string                       `json:"dialect"`
+	DetectedBy    string                       `json:"detected_by"`
+	Enabled       bool                         `json:"enabled"`
+	State         string                       `json:"state"`
+	StateAt       int64                        `json:"state_at"`
+	HTTPStatus    int                          `json:"http_status"`
+	Detail        string                       `json:"detail"`
+	Protocols     []extraprov.ProtocolRow      `json:"protocols"`
+	Cooling       int64                        `json:"cooling"`
+	IsCluster     bool                         `json:"is_cluster"`
+	MemberCount   int                          `json:"member_count,omitempty"`
+	ActiveMembers int                          `json:"active_members,omitempty"`
+	Members       []extraprov.TargetMemberView `json:"members"`
 }
 
 // SessionView là một phiên đang mở.
@@ -38,25 +60,38 @@ type SessionView struct {
 }
 
 // Overview là phần Gemini Live của trang API bổ sung.
+// Giữ nguyên 100% 5 trường cũ (paths, credentials, models, sessions, config_error)
+// và bổ sung các trường thống nhất cho PR 3.
 type Overview struct {
-	// Paths là các đường khách gọi trên cổng trang người dùng.
-	Paths []string `json:"paths"`
-	// Credentials là số khối Gemini khai trong config.yaml.
-	Credentials int           `json:"credentials"`
-	Models      []ModelView   `json:"models"`
-	Sessions    []SessionView `json:"sessions"`
-	// ConfigError là lỗi đọc config.yaml, rỗng khi đọc được.
-	ConfigError string `json:"config_error,omitempty"`
+	Paths            []string                          `json:"paths"`
+	Credentials      int                               `json:"credentials"`
+	Models           []ModelView                       `json:"models"`
+	Sessions         []SessionView                     `json:"sessions"`
+	ConfigError      string                            `json:"config_error,omitempty"`
+	Syncing          bool                              `json:"syncing"`
+	Scan             ScanReport                        `json:"scan"`
+	Targets          []TargetView                      `json:"targets"`
+	Marks            []string                          `json:"marks"`
+	Providers        []Provider                        `json:"providers"`
+	Sources          []Provider                        `json:"sources"`
+	Borrowable       extraprov.BorrowableOptions       `json:"borrowable"`
+	UnsupportedOAuth []extraprov.UnsupportedOAuthGroup `json:"unsupported_oauth"`
 }
 
-// Overview đọc các model Live khai trong config.yaml và các phiên đang mở.
-//
-// Đường Live nhận MỌI model khai trên khối Gemini và để Google quyết định model
-// nào nói chuyện được. Danh sách ở đây chỉ để người vận hành thấy: nó giữ model
-// mà nguồn giá khai mode realtime (litellm làm vậy cho cả họ Live), cộng model
-// có chữ live trong tên cho model nguồn giá chưa biết.
 func (s *Service) Overview() (Overview, error) {
-	out := Overview{Models: []ModelView{}, Sessions: []SessionView{}}
+	out := Overview{
+		Models:    []ModelView{},
+		Sessions:  []SessionView{},
+		Targets:   []TargetView{},
+		Marks:     []string{},
+		Providers: []Provider{},
+		Sources:   []Provider{},
+		Syncing:   s.syncing.Load(),
+	}
+	s.mu.Lock()
+	out.Scan = s.last
+	s.mu.Unlock()
+
 	for _, v := range Versions {
 		out.Paths = append(out.Paths, Path(v))
 	}
@@ -68,12 +103,20 @@ func (s *Service) Overview() (Overview, error) {
 	if err != nil {
 		return out, err
 	}
-	creds, _, errCreds := s.credentials()
+	host, errHost := s.hostCredentials()
 	switch {
-	case errors.Is(errCreds, errNoConfig):
-		out.ConfigError = errCreds.Error()
-	case errCreds != nil:
-		out.ConfigError = "đọc config.yaml: " + errCreds.Error()
+	case errors.Is(errHost, errNoConfig):
+		out.ConfigError = errHost.Error()
+	case errHost != nil:
+		out.ConfigError = "đọc config.yaml: " + errHost.Error()
+	}
+	var creds []catalog.ConfigCredential
+	if errHost == nil {
+		for _, c := range host.Credentials {
+			if c.Kind == credentialKind {
+				creds = append(creds, c)
+			}
+		}
 	}
 	out.Credentials = len(creds)
 	now := store.Now()
@@ -90,9 +133,9 @@ func (s *Service) Overview() (Overview, error) {
 			why := ""
 			switch {
 			case realtime[pricing.Canonical(name)] || realtime[pricing.Canonical(m.Exposed())]:
-				why = "realtime"
+				why = DetectedByRealtime
 			case liveName(name) || liveName(m.Exposed()):
-				why = "name"
+				why = DetectedByName
 			default:
 				continue
 			}
@@ -103,6 +146,98 @@ func (s *Service) Overview() (Overview, error) {
 		}
 	}
 	sort.SliceStable(out.Models, func(i, j int) bool { return out.Models[i].Model < out.Models[j].Model })
+
+	// Bổ sung bảng targets / marks / providers / borrowable hợp nhất.
+	units, _, _ := s.scanUnits()
+	unitByID := map[string]extraprov.ScanUnit{}
+	for _, u := range units {
+		unitByID[u.UnitID] = u
+	}
+	if rows, errT := extraprov.ListTargets(s.DB, extraprov.KindLive); errT == nil {
+		protos, _ := extraprov.ListProtocols(s.DB, extraprov.KindLive)
+		for _, tr := range rows {
+			u, hasUnit := unitByID[tr.UnitID]
+			kind := ""
+			lbl := labels[tr.UnitID]
+			isCluster := false
+			memberCount := 0
+			activeCount := 0
+			var members []extraprov.TargetMemberView
+			var coolUntil int64
+			if hasUnit {
+				kind = u.Kind
+				isCluster = u.IsCluster
+				memberCount = len(u.Members)
+				activeCount = len(extraprov.ActiveMembers(u, tr.DisabledMembers))
+				members = extraprov.BuildMemberViews(u, tr.Enabled, tr.DisabledMembers, func(cid string) bool {
+					busy, _ := s.cooling(cid, now)
+					return busy
+				})
+				for i := range members {
+					if ml := labels[members[i].CredentialID]; ml != "" {
+						members[i].Label = ml
+					}
+				}
+				coolUntil = extraprov.UnitCooling(u, tr.DisabledMembers, func(cid string) (bool, int64) {
+					return s.cooling(cid, now)
+				})
+				if lbl == "" {
+					if isCluster {
+						lbl = fmt.Sprintf("%s (%d/%d khoá)", u.Provider, activeCount, memberCount)
+					} else if len(members) > 0 {
+						lbl = members[0].Label
+					}
+				}
+			} else if busy, until := s.cooling(tr.UnitID, now); busy {
+				coolUntil = until
+			}
+			pRows := protos[[2]string{tr.UnitID, tr.Model}]
+			if pRows == nil {
+				pRows = []extraprov.ProtocolRow{}
+			}
+			if members == nil {
+				members = []extraprov.TargetMemberView{}
+			}
+			out.Targets = append(out.Targets, TargetView{
+				CredentialID:  tr.UnitID,
+				Provider:      tr.Provider,
+				Kind:          kind,
+				Label:         lbl,
+				Model:         tr.Model,
+				Upstream:      tr.Upstream,
+				Dialect:       tr.Dialect,
+				DetectedBy:    tr.DetectedBy,
+				Enabled:       tr.Enabled,
+				State:         tr.State,
+				StateAt:       tr.StateAt,
+				HTTPStatus:    tr.HTTPStatus,
+				Detail:        tr.Detail,
+				Protocols:     pRows,
+				Cooling:       coolUntil,
+				IsCluster:     isCluster,
+				MemberCount:   memberCount,
+				ActiveMembers: activeCount,
+				Members:       members,
+			})
+		}
+	}
+	if marks, errM := extraprov.ListMarks(s.DB, extraprov.KindLive); errM == nil && marks != nil {
+		out.Marks = marks
+	}
+	if prs, errP := s.Providers(); errP == nil && prs != nil {
+		out.Providers = prs
+		out.Sources = prs
+	}
+	if b, errB := extraprov.BuildBorrowable(s.DB, host, ""); errB == nil {
+		out.Borrowable = b
+		out.UnsupportedOAuth = b.UnsupportedOAuth
+	} else {
+		out.Borrowable = extraprov.BorrowableOptions{
+			Providers:        []extraprov.BorrowableProvider{},
+			UnsupportedOAuth: []extraprov.UnsupportedOAuthGroup{},
+		}
+		out.UnsupportedOAuth = []extraprov.UnsupportedOAuthGroup{}
+	}
 
 	s.mu.Lock()
 	list := make([]*session, 0, len(s.sessions))
@@ -123,8 +258,6 @@ func (s *Service) Overview() (Overview, error) {
 	return out, nil
 }
 
-// liveName nói tên model có chữ live đứng riêng: gemini-3.8-live và
-// gemini-live-2.5-flash có, olive-7b thì không.
 func liveName(model string) bool {
 	for _, tok := range strings.FieldsFunc(strings.ToLower(model), func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
@@ -136,9 +269,10 @@ func liveName(model string) bool {
 	return false
 }
 
-// realtimeModels trả mọi model mà một nguồn giá khai mode realtime, theo tên
-// đã chuẩn hoá.
 func (s *Service) realtimeModels() (map[string]bool, error) {
+	if s == nil || s.DB == nil {
+		return map[string]bool{}, nil
+	}
 	rows, err := s.DB.SQL().Query(`SELECT DISTINCT model FROM model_modes WHERE mode = 'realtime'`)
 	if err != nil {
 		return nil, err
@@ -158,8 +292,10 @@ func (s *Service) realtimeModels() (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// labels trả nhãn của mọi credential trong danh mục.
 func (s *Service) labels() (map[string]string, error) {
+	if s == nil || s.DB == nil {
+		return map[string]string{}, nil
+	}
 	rows, err := s.DB.SQL().Query(`SELECT id, label FROM upstream_accounts`)
 	if err != nil {
 		return nil, err

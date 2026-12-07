@@ -11,6 +11,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -132,12 +133,11 @@ func TestMuonKhoaEmbedVaBaoLoiKhiNguonGocBiXoa(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	sec, _ := crypto.ParseSecret("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	c, n, _ := crypto.EncryptKey("voyage-shared-key-7777", sec)
-	now := store.Now()
-	if _, err := db.SQL().Exec(`
-		INSERT INTO embed_providers (id, name, dialect, base_url, key_cipher, key_nonce, key_last4, models, created_at, updated_at)
-		VALUES ('mkp-embed:e1', 'Voyage Embed', 'openai', 'https://api.voyageai.com/v1', ?, ?, '7777', '[{"name":"voyage-4"}]', ?, ?)`,
-		c, n, now, now); err != nil {
+	embSrc, err := extraprov.SaveSource(db, sec, extraprov.KindEmbed, extraprov.SourceInput{
+		Name: "Voyage Embed", Dialect: "openai", BaseURL: "https://api.voyageai.com/v1",
+		APIKey: "voyage-shared-key-7777", Models: []catalog.ConfigModel{{Name: "voyage-4"}},
+	}, extraprov.SaveOptions{RequireBaseURL: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -145,7 +145,7 @@ func TestMuonKhoaEmbedVaBaoLoiKhiNguonGocBiXoa(t *testing.T) {
 	svc.Secret = sec
 	p, err := svc.SaveProvider(ProviderInput{
 		Name: "Voyage Rerank", Dialect: DialectVoyage, BaseURL: "https://api.voyageai.com/v1",
-		KeyFrom: "mkp-embed:e1", Models: []catalog.ConfigModel{{Name: "rerank-2"}},
+		KeyFrom: embSrc.ID, Models: []catalog.ConfigModel{{Name: "rerank-2"}},
 	})
 	if err != nil {
 		t.Fatalf("SaveProvider key_from: %v", err)
@@ -154,18 +154,18 @@ func TestMuonKhoaEmbedVaBaoLoiKhiNguonGocBiXoa(t *testing.T) {
 		t.Fatalf("SaveProvider = %+v", p)
 	}
 	// Xác minh không nhân bản key_cipher trong DB.
-	var storedCipher []byte
-	_ = db.SQL().QueryRow(`SELECT key_cipher FROM rerank_providers WHERE id = ?`, p.ID).Scan(&storedCipher)
-	if len(storedCipher) != 0 {
-		t.Fatalf("nguồn mượn khoá không được lưu bản mã trùng")
+	var ownKeyCount int
+	_ = db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_source_keys WHERE source_id = ?`, p.ID).Scan(&ownKeyCount)
+	if ownKeyCount != 0 {
+		t.Fatalf("nguồn mượn khoá không được lưu bản mã trùng, lại có %d khoá riêng", ownKeyCount)
 	}
-	srcs, _, err := svc.sources()
-	if err != nil || len(srcs) != 1 || srcs[0].APIKey != "voyage-shared-key-7777" {
-		t.Fatalf("giải khoá mượn = %+v, %v", srcs, err)
+	units, _, err := svc.scanUnits()
+	if err != nil || len(units) != 1 || len(units[0].Members) != 1 || units[0].Members[0].APIKey != "voyage-shared-key-7777" {
+		t.Fatalf("giải khoá mượn = %+v, %v", units, err)
 	}
 
 	// Xoá nguồn embed gốc -> Providers() phải báo Error rõ ràng, không crash.
-	if _, err := db.SQL().Exec(`DELETE FROM embed_providers WHERE id = 'mkp-embed:e1'`); err != nil {
+	if err := extraprov.DeleteSource(db, extraprov.KindEmbed, embSrc.ID); err != nil {
 		t.Fatal(err)
 	}
 	prs, err := svc.Providers()
@@ -191,7 +191,7 @@ func TestTatModelKhongLachQuaVongDuPhongVaObjectRong(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Trước Scan vẫn có ứng viên dự phòng.
-	cands0, err := svc.candidates("jina-reranker-v2")
+	cands0, _, err := svc.candidates("jina-reranker-v2")
 	if err != nil || len(cands0) != 1 {
 		t.Fatalf("trước Scan muốn 1 ứng viên, được %d (%v)", len(cands0), err)
 	}
@@ -202,7 +202,7 @@ func TestTatModelKhongLachQuaVongDuPhongVaObjectRong(t *testing.T) {
 	if err := svc.SetEnabled(p.ID, "jina-reranker-v2", false); err != nil {
 		t.Fatal(err)
 	}
-	cands1, err := svc.candidates("jina-reranker-v2")
+	cands1, _, err := svc.candidates("jina-reranker-v2")
 	if err != nil || len(cands1) != 0 {
 		t.Fatalf("sau khi tắt enabled=0 vẫn lọt %d ứng viên (%v)", len(cands1), err)
 	}
@@ -250,9 +250,9 @@ func TestRecordLiveKhongSinhHangMoCoiKhiChuaCoTarget(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	svc := New(db, nil, nil)
-	svc.recordLive(target{CredentialID: "mkp-rerank:ghost", Model: "rerank-2"}, ProtocolVoyage, callResult{status: 200, usage: true}, verdictOK)
+	svc.recordLive(target{CredentialID: "mkp-rerank:ghost", Model: "rerank-2"}, ProtocolVoyage, callResult{status: 200, usage: true}, verdictOK, false)
 	var orphanCount int
-	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM rerank_protocols`).Scan(&orphanCount); err != nil {
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_protocols WHERE kind = 'rerank'`).Scan(&orphanCount); err != nil {
 		t.Fatalf("đếm rerank_protocols: %v", err)
 	}
 	if orphanCount != 0 {

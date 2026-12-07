@@ -233,6 +233,9 @@ func (d *DB) prepare() error {
 		return fmt.Errorf("áp lược đồ: %w", errExec)
 	}
 	if errRow == nil && version == SchemaVersion {
+		if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
+			return errMig
+		}
 		return nil
 	}
 	errRow = d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
@@ -243,6 +246,9 @@ func (d *DB) prepare() error {
 			`INSERT INTO schema_meta (id, version) VALUES (1, ?)`, SchemaVersion); errStamp != nil {
 			return fmt.Errorf("đóng dấu phiên bản lược đồ: %w", errStamp)
 		}
+		if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
+			return errMig
+		}
 		return nil
 	case errRow != nil:
 		return fmt.Errorf("đọc phiên bản lược đồ: %w", errRow)
@@ -251,6 +257,9 @@ func (d *DB) prepare() error {
 		// mã này sẽ đọc sai mọi bảng, nên dừng ở đây là đúng.
 		return fmt.Errorf("%w: tệp dữ liệu phiên bản %d, mã nguồn đọc phiên bản %d",
 			ErrSchemaMismatch, version, SchemaVersion)
+	}
+	if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
+		return errMig
 	}
 	return nil
 }

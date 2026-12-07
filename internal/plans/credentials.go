@@ -286,12 +286,35 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 		từ = store.Now() - c.CapWindowHours*3600*1000
 	}
 	nhàCC, mã := SplitRef(c.AccountRef)
-	câu := `SELECT ` + cột + ` FROM settlements
-		 WHERE ` + trục + ` AND settled_at >= ? AND provider = ?`
-	tham = append(tham, từ, nhàCC)
-	if mã != "" {
-		câu += ` AND auth_id = ?`
-		tham = append(tham, mã)
+	câu := `SELECT ` + cột + ` FROM settlements WHERE ` + trục + ` AND settled_at >= ?`
+	tham = append(tham, từ)
+	if kind, srcID, ok := OwnProviderSourceID(nhàCC); ok {
+		legacyFam := "mkp-" + kind
+		if mã == "" {
+			câu += ` AND (provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
+			tham = append(tham, nhàCC, legacyFam, srcID, srcID+":%")
+		} else if strings.EqualFold(mã, srcID) {
+			câu += ` AND (auth_id = ? OR auth_id LIKE ?) AND (provider = ? OR provider = ?)`
+			tham = append(tham, mã, srcID+":bm-%", nhàCC, legacyFam)
+		} else {
+			câu += ` AND auth_id = ? AND (provider = ? OR provider = ?)`
+			tham = append(tham, mã, nhàCC, legacyFam)
+		}
+	} else if IsLegacyOwnFamily(nhàCC) {
+		if mã == "" {
+			câu += ` AND (provider = ? OR provider LIKE ?)`
+			tham = append(tham, nhàCC, nhàCC+"-%")
+		} else {
+			câu += ` AND (provider = ? OR provider LIKE ?) AND (auth_id = ? OR auth_id LIKE ?)`
+			tham = append(tham, nhàCC, nhàCC+"-%", mã, mã+":%")
+		}
+	} else {
+		câu += ` AND provider = ?`
+		tham = append(tham, nhàCC)
+		if mã != "" {
+			câu += ` AND auth_id = ?`
+			tham = append(tham, mã)
+		}
 	}
 	var dùng int64
 	if err := db.SQL().QueryRow(câu, tham...).Scan(&dùng); err != nil {

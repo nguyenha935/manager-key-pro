@@ -3,14 +3,14 @@ package systemone
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// CPACredential là một credential của config.yaml mà nguồn có thể mượn khoá:
-// chỉ tên và chỗ, KHÔNG BAO GIỜ có khoá.
 type CPACredential struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
@@ -18,66 +18,74 @@ type CPACredential struct {
 	BaseURL string `json:"base_url"`
 }
 
-// Overview là toàn bộ tab Decision của trang API bổ sung.
 type Overview struct {
-	Sources        []Source        `json:"sources"`
-	CPACredentials []CPACredential `json:"cpa_credentials"`
-	DefaultBaseURL string          `json:"default_base_url"`
-	ConfigError    string          `json:"config_error,omitempty"`
+	Sources          []Source                          `json:"sources"`
+	Providers        []Source                          `json:"providers"`
+	CPACredentials   []CPACredential                   `json:"cpa_credentials"`
+	Borrowable       extraprov.BorrowableOptions       `json:"borrowable"`
+	UnsupportedOAuth []extraprov.UnsupportedOAuthGroup `json:"unsupported_oauth"`
+	DefaultBaseURL   string                            `json:"default_base_url"`
+	ConfigError      string                            `json:"config_error,omitempty"`
 }
 
-// Overview đọc mọi nguồn kèm danh sách credential CPA có khoá.
 func (s *Service) Overview() (Overview, error) {
-	out := Overview{DefaultBaseURL: DefaultBaseURL, Sources: []Source{}, CPACredentials: []CPACredential{}}
+	out := Overview{
+		DefaultBaseURL: DefaultBaseURL,
+		Sources:        []Source{},
+		Providers:      []Source{},
+		CPACredentials: []CPACredential{},
+		Borrowable: extraprov.BorrowableOptions{
+			Providers:        []extraprov.BorrowableProvider{},
+			UnsupportedOAuth: []extraprov.UnsupportedOAuthGroup{},
+		},
+		UnsupportedOAuth: []extraprov.UnsupportedOAuthGroup{},
+	}
 	sources, err := s.Sources()
 	if err != nil {
 		return out, err
 	}
 	out.Sources = sources
+	out.Providers = sources
 	host, errHost := s.hostCredentials()
 	if errHost != nil {
 		out.ConfigError = "không đọc được config.yaml của CPA: " + errHost.Error()
-		return out, nil
-	}
-	labels := s.accountLabels()
-	for _, c := range host.Credentials {
-		if c.APIKey == "" {
-			continue
+	} else {
+		labels := s.accountLabels()
+		for _, c := range host.Credentials {
+			if c.APIKey == "" {
+				continue
+			}
+			label := labels[c.ID]
+			if label == "" {
+				label = c.ID
+			}
+			out.CPACredentials = append(out.CPACredentials, CPACredential{
+				ID: c.ID, Label: label, Kind: c.Kind, BaseURL: c.BaseURL,
+			})
 		}
-		label := labels[c.ID]
-		if label == "" {
-			label = c.ID
-		}
-		out.CPACredentials = append(out.CPACredentials, CPACredential{
-			ID: c.ID, Label: label, Kind: c.Kind, BaseURL: c.BaseURL,
+		sort.Slice(out.CPACredentials, func(i, j int) bool {
+			return out.CPACredentials[i].Label < out.CPACredentials[j].Label
 		})
 	}
-	sort.Slice(out.CPACredentials, func(i, j int) bool {
-		return out.CPACredentials[i].Label < out.CPACredentials[j].Label
-	})
+	if b, errB := extraprov.BuildBorrowable(s.DB, host, ""); errB == nil {
+		out.Borrowable = b
+		out.UnsupportedOAuth = b.UnsupportedOAuth
+	}
 	return out, nil
 }
 
-// probeState là trạng thái của lượt gọi thử, đi cùng MỘT câu hỏi có/không: đủ
-// để nhà cung cấp trả answers và usage. Đo ngày 2026-11-23 trên OpenCode với
-// jev-1.13-free: một câu dài tương đương tốn 290 token vào.
 const probeState = "Đây là một lượt gọi thử của Manager Key Pro."
 
-// ProbeSource gọi thử một nguồn bằng model đầu tiên của nó, hoặc model chỉ
-// định, và DÒ LẠI đường gọi từ đầu theo luật ở routes.go (dial): đường trả
-// answers được lưu là RouteOK; lỗi của nguồn (402, 429, 5xx, khoá bị mọi kiểu
-// từ chối) lưu đường tạm, để lượt gọi thật vẫn biết đi đâu. Attempts kể từng
-// lần thử: địa chỉ, khuôn thân, kiểu gửi khoá.
-//
-// Lượt gọi thử không đi qua cổng nhận và không tính tiền khách nào: nó là chi
-// phí của người vận hành, vài trăm token mỗi đường có thật.
 func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, error) {
-	r, err := s.sourceRow(id)
+	src, err := extraprov.GetSource(s.DB, extraprov.KindSystemOne, id)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return Probe{}, invalid("không có nguồn %s", id)
+		}
 		return Probe{}, err
 	}
 	pick, upstreamName := "", ""
-	for _, m := range r.Models {
+	for _, m := range src.Models {
 		if model == "" || strings.EqualFold(m.Exposed(), model) {
 			pick, upstreamName = m.Exposed(), m.Name
 			break
@@ -88,8 +96,8 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 	}
 	p := Probe{At: store.Now(), Model: pick, Attempts: []Attempt{}}
 	host, hostErr := s.hostCredentials()
-	u, why := s.upstreamOf(r, host, hostErr)
-	if why != "" {
+	ups, why := s.upstreamsOfSource(src, host, hostErr)
+	if why != "" || len(ups) == 0 {
 		p.State, p.Detail = ProbeFailed, why
 		s.recordProbe(id, p)
 		return p, nil
@@ -99,14 +107,30 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 	})
 	state, _ := json.Marshal(probeState)
 	req := decideRequest{model: pick, raw: map[string]json.RawMessage{"state": state, "questions": questions}}
-	res, attempts := s.dial(ctx, u, upstreamName, req, true)
-	p.Attempts = append(p.Attempts, attempts...)
+
+	limit := len(ups)
+	if limit > extraprov.MaxProbeMembers {
+		limit = extraprov.MaxProbeMembers
+	}
+	var res callResult
+	for i := 0; i < limit; i++ {
+		rTry, attempts := s.dial(ctx, ups[i], upstreamName, req, true)
+		p.Attempts = append(p.Attempts, attempts...)
+		res = rTry
+		if res.answered {
+			break
+		}
+		v := classify(res)
+		if v == verdictClient || v == verdictModel {
+			break
+		}
+	}
 	p.HTTPStatus = res.status
 	switch {
 	case res.answered:
 		s.unrest(id)
 		p.State, p.Detail = ProbeOK, "trả answers"
-		if rt, ok := s.route(id, u.Base); ok {
+		if rt, ok := s.route(id, ups[0].Base); ok {
 			p.Detail += " qua " + showURL(rt.CallURL) + " (" + kindLabel(rt.CallKind) + ", khoá " + rt.CallAuth + ")"
 		}
 		if res.usage {
@@ -124,7 +148,6 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 	return p, nil
 }
 
-// kindLabel là tên khuôn thân để hiện cho người vận hành.
 func kindLabel(kind string) string {
 	switch kind {
 	case KindCloudflare:

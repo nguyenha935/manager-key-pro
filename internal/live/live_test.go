@@ -9,7 +9,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	"os"
+	"path/filepath"
+
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 func TestTimModelTrongKhoi(t *testing.T) {
@@ -213,6 +217,103 @@ func TestUpstreamEndingKhuURLVaIP(t *testing.T) {
 	for _, bad := range []string{"internal.host", "9000", "::1", "8080", "https://"} {
 		if strings.Contains(e2.detail, bad) || strings.Contains(e2.reason, bad) {
 			t.Errorf("upstreamEnding(CloseError) còn lộ %q: reason=%q detail=%q", bad, e2.reason, e2.detail)
+		}
+	}
+}
+
+func TestQA742LiveOverviewClusterEnabledVaCooling(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "live-qa742.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := `port: 8317
+gemini-api-key:
+  - api-key: gkey-live-1
+    models:
+      - name: gemini-3.8-live
+  - api-key: gkey-live-2
+    models:
+      - name: gemini-3.8-live
+`
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, nil, func() string { return cfgPath })
+	if _, err := svc.Scan(); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	ov0, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov0.Targets) != 1 || !ov0.Targets[0].IsCluster || len(ov0.Targets[0].Members) != 2 || ov0.Targets[0].MemberCount != 2 || ov0.Targets[0].ActiveMembers != 2 {
+		t.Fatalf("cụm Live không đúng: %+v", ov0.Targets)
+	}
+	m0 := ov0.Targets[0].Members[0].CredentialID
+	m1 := ov0.Targets[0].Members[1].CredentialID
+	now := store.Now()
+
+	// Cooling chỉ 1/2 khoá -> hàng cụm phải Cooling == 0.
+	svc.mu.Lock()
+	svc.cool[m0] = now + 60_000
+	svc.mu.Unlock()
+	ov1, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov1.Targets[0].Cooling != 0 {
+		t.Fatalf("QA-74-2: chỉ 1/2 khoá cooling mà TargetView.Cooling = %d, muốn 0", ov1.Targets[0].Cooling)
+	}
+	coolMembers := 0
+	for _, mem := range ov1.Targets[0].Members {
+		if mem.Cooling {
+			coolMembers++
+		}
+	}
+	if coolMembers != 1 {
+		t.Fatalf("muốn đúng 1 thành viên cooling, nhận %d", coolMembers)
+	}
+
+	// Cooling cả 2/2 khoá -> hàng cụm trả min(until).
+	svc.mu.Lock()
+	svc.cool[m1] = now + 30_000
+	svc.mu.Unlock()
+	ov2, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov2.Targets[0].Cooling != now+30_000 {
+		t.Fatalf("QA-74-2: cả 2/2 khoá cooling mà TargetView.Cooling = %d, muốn %d", ov2.Targets[0].Cooling, now+30_000)
+	}
+
+	// Tắt 1 khoá lẻ trong cụm -> ActiveMembers giảm từ 2 xuống 1, MemberCount giữ nguyên 2.
+	if err := svc.SetEnabled(m0, ov2.Targets[0].Model, false); err != nil {
+		t.Fatalf("SetEnabled(member false): %v", err)
+	}
+	ovHalf, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ovHalf.Targets[0].MemberCount != 2 || ovHalf.Targets[0].ActiveMembers != 1 {
+		t.Fatalf("QA-74-2: sau tắt 1 khoá lẻ MemberCount=%d ActiveMembers=%d, muốn 2 và 1", ovHalf.Targets[0].MemberCount, ovHalf.Targets[0].ActiveMembers)
+	}
+
+	// Tắt cả cụm -> mọi Members[i].Enabled phải là false.
+	if err := svc.SetEnabled(ov2.Targets[0].CredentialID, ov2.Targets[0].Model, false); err != nil {
+		t.Fatalf("SetEnabled(cluster false): %v", err)
+	}
+	ov3, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov3.Targets[0].Enabled {
+		t.Fatal("hàng cụm phải ở trạng thái Enabled=false")
+	}
+	for _, mem := range ov3.Targets[0].Members {
+		if mem.Enabled {
+			t.Fatalf("QA-74-2: tắt cả cụm nhưng thành viên %s vẫn Enabled=true", mem.CredentialID)
 		}
 	}
 }

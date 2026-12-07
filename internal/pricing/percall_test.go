@@ -101,8 +101,8 @@ func TestOwnServedModelsHienTrongUnpriced(t *testing.T) {
 	db := newDB(t)
 	now := store.Now()
 	if _, err := db.SQL().Exec(`
-		INSERT INTO systemone_sources (id, name, base_url, models, disabled, created_at, updated_at)
-		VALUES ('mkp-systemone:abc', 'Jev', 'https://x', '[{"name":"jev-unpriced-99"}]', 0, ?, ?)`, now, now); err != nil {
+		INSERT INTO extra_sources (id, kind, provider, name, base_url, models, disabled, created_at, updated_at)
+		VALUES ('mkp-systemone:abc', 'systemone', 'mkp-systemone-abc', 'Jev', 'https://x', '[{"name":"jev-unpriced-99"}]', 0, ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := Unpriced(db)
@@ -117,5 +117,30 @@ func TestOwnServedModelsHienTrongUnpriced(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("Unpriced thiếu model nguồn riêng chưa có giá: %+v", rows)
+	}
+}
+
+func TestResolveModelCoTienToPrefix(t *testing.T) {
+	db := newDB(t)
+	now := store.Now()
+	if _, err := db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('voyage-4', 60000, 0, 'admin', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	// Không có giá riêng cho teamA/voyage-4 -> rơi về giá gốc voyage-4.
+	res, err := Resolve(db, "teamA/voyage-4")
+	if err != nil || res.InputPerMtok != 60000 {
+		t.Fatalf("Resolve(teamA/voyage-4) fallback = %+v (%v), muốn InputPerMtok=60000", res, err)
+	}
+	// Có giá riêng cho teamA/voyage-4 -> ưu tiên giá riêng.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('teama/voyage-4', 90000, 0, 'admin', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := Resolve(db, "teamA/voyage-4")
+	if err != nil || res2.InputPerMtok != 90000 {
+		t.Fatalf("Resolve(teamA/voyage-4) exact = %+v (%v), muốn InputPerMtok=90000", res2, err)
 	}
 }

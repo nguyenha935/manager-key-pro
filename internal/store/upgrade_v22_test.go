@@ -31,13 +31,15 @@ func TestNangCapV21LenV22VaOwnServedModelsRerank(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mở lại để nâng cấp v21 lên v22: %v", err)
 	}
-	defer func() { _ = db2.Close() }()
 
 	var v int
 	if err := db2.SQL().QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&v); err != nil || v != SchemaVersion {
 		t.Fatalf("phiên bản sau nâng cấp = %d (%v), muốn %d", v, err, SchemaVersion)
 	}
-	for _, tbl := range []string{"rerank_targets", "rerank_protocols", "rerank_marks", "rerank_providers"} {
+	for _, tbl := range []string{
+		"rerank_targets", "rerank_protocols", "rerank_marks", "rerank_providers",
+		"extra_sources", "extra_source_keys", "extra_targets", "extra_protocols", "extra_marks",
+	} {
 		var name string
 		if err := db2.SQL().QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name); err != nil {
 			t.Fatalf("thiếu bảng %s sau nâng cấp v22: %v", tbl, err)
@@ -50,17 +52,31 @@ func TestNangCapV21LenV22VaOwnServedModelsRerank(t *testing.T) {
 		now, now); err != nil {
 		t.Fatal(err)
 	}
-	ms, err := OwnServedModels(db2)
+	// Xoá cờ extra_v1_migrated rồi mở lại để kiểm luồng di trú 4C sang extra_sources.
+	if _, err := db2.SQL().Exec(`DELETE FROM settings WHERE key = ?`, ExtraV1MigratedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db3, err := Open(path)
+	if err != nil {
+		t.Fatalf("mở lại để chạy migrateExtraV1: %v", err)
+	}
+	defer func() { _ = db3.Close() }()
+
+	ms, err := OwnServedModels(db3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for _, m := range ms {
-		if m.Model == "cohere-rerank" && m.Provider == "mkp-rerank" {
+		if m.Model == "cohere-rerank" && m.Provider == "mkp-rerank-r1" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("OwnServedModels thiếu model của rerank_providers: %+v", ms)
+		t.Fatalf("OwnServedModels thiếu model của rerank_providers sau di trú 4C: %+v", ms)
 	}
 }

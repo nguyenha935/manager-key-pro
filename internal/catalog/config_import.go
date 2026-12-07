@@ -19,14 +19,15 @@ import (
 // ConfigCredential. Không nơi nào ghi nó xuống đĩa, ghi nhật ký hay trả ra.
 type hostConfig struct {
 	// ProxyURL là proxy chung của máy chủ, dùng khi khối không khai proxy riêng.
-	ProxyURL        string         `yaml:"proxy-url"`
-	GeminiKey       []hostKeyBlock `yaml:"gemini-api-key"`
-	InteractionsKey []hostKeyBlock `yaml:"interactions-api-key"`
-	CodexKey        []hostKeyBlock `yaml:"codex-api-key"`
-	XAIKey          []hostKeyBlock `yaml:"xai-api-key"`
-	ClaudeKey       []hostKeyBlock `yaml:"claude-api-key"`
-	VertexKey       []hostKeyBlock `yaml:"vertex-api-key"`
-	OpenAICompat    []hostCompat   `yaml:"openai-compatibility"`
+	ProxyURL         string         `yaml:"proxy-url"`
+	ForceModelPrefix bool           `yaml:"force-model-prefix"`
+	GeminiKey        []hostKeyBlock `yaml:"gemini-api-key"`
+	InteractionsKey  []hostKeyBlock `yaml:"interactions-api-key"`
+	CodexKey         []hostKeyBlock `yaml:"codex-api-key"`
+	XAIKey           []hostKeyBlock `yaml:"xai-api-key"`
+	ClaudeKey        []hostKeyBlock `yaml:"claude-api-key"`
+	VertexKey        []hostKeyBlock `yaml:"vertex-api-key"`
+	OpenAICompat     []hostCompat   `yaml:"openai-compatibility"`
 }
 
 // hostKeyBlock là một mục *-api-key.
@@ -83,8 +84,9 @@ type ConfigCredential struct {
 
 // HostCredentials là mọi credential khai trong config.yaml, kèm proxy chung.
 type HostCredentials struct {
-	ProxyURL    string
-	Credentials []ConfigCredential
+	ProxyURL         string
+	ForceModelPrefix bool
+	Credentials      []ConfigCredential
 }
 
 // sortedHeaders chép đúng config.FormatSortedHeaders của máy chủ: tên và giá
@@ -186,8 +188,9 @@ func ReadHostCredentials(path string) (HostCredentials, error) {
 
 	idGen := newAuthIDGenerator()
 	out := HostCredentials{
-		ProxyURL:    strings.TrimSpace(cfg.ProxyURL),
-		Credentials: make([]ConfigCredential, 0, 16),
+		ProxyURL:         strings.TrimSpace(cfg.ProxyURL),
+		ForceModelPrefix: cfg.ForceModelPrefix,
+		Credentials:      make([]ConfigCredential, 0, 16),
 	}
 	add := func(c ConfigCredential) {
 		c.APIKey = strings.TrimSpace(c.APIKey)

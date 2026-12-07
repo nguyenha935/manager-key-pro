@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 )
 
-// embedRoutes là các tuyến của phần Embeddings trên trang API bổ sung.
 func embedRoutes(app *App) []Route {
 	return []Route{
 		{"GET", "/embeddings", bind(app, embedOverview), ""},
@@ -19,12 +19,12 @@ func embedRoutes(app *App) []Route {
 		{"POST", "/embeddings/probe", bind(app, embedProbe), "embeddings.probe"},
 		{"POST", "/embeddings/providers", bind(app, embedProviderSave), "embeddings.provider"},
 		{"POST", "/embeddings/providers/delete", bind(app, embedProviderDelete), "embeddings.provider.delete"},
+		{"POST", "/embeddings/sources", bind(app, embedProviderSave), "embeddings.provider"},
+		{"POST", "/embeddings/sources/delete", bind(app, embedProviderDelete), "embeddings.provider.delete"},
+		{"POST", "/embeddings/models/fetch", bind(app, embedModelsFetch), ""},
 	}
 }
 
-// embedProviderSave thêm hoặc sửa một nguồn riêng. Sổ thao tác ghi tên và mã,
-// KHÔNG BAO GIỜ ghi khoá: chi tiết của dòng sổ do tuyến tự đặt, không lấy từ
-// thân yêu cầu.
 func embedProviderSave(a *App, c *Ctx) (any, error) {
 	if err := embedService(a); err != nil {
 		return nil, err
@@ -68,6 +68,19 @@ func embedProviderDelete(a *App, c *Ctx) (any, error) {
 	return map[string]any{"deleted": id}, nil
 }
 
+func embedModelsFetch(a *App, c *Ctx) (any, error) {
+	if err := embedService(a); err != nil {
+		return nil, err
+	}
+	var req extraprov.FetchModelsRequest
+	if err := c.Bind(&req); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.Embed.FetchModels(ctx, req)
+}
+
 func embedService(a *App) error {
 	if a.Embed == nil {
 		return fmt.Errorf("%w: đường embeddings chưa chạy", errUnavailable)
@@ -82,9 +95,6 @@ func embedOverview(a *App, c *Ctx) (any, error) {
 	return a.Embed.Overview()
 }
 
-// embedSyncLater quét lại và gọi thử trên một luồng riêng. Một lượt có thể gọi
-// tới vài chục model, mỗi model tối đa 20 giây, nên tuyến trả lời ngay và
-// trang hỏi lại bằng GET /embeddings; cờ syncing nói lượt ấy còn chạy.
 func embedSyncLater(a *App) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -138,8 +148,6 @@ func embedMark(a *App, c *Ctx) (any, error) {
 	return map[string]any{"started": true}, nil
 }
 
-// embedProbe gọi thử lại một cặp, hoặc mọi credential của một model khi
-// credential_id rỗng.
 func embedProbe(a *App, c *Ctx) (any, error) {
 	if err := embedService(a); err != nil {
 		return nil, err

@@ -1,10 +1,6 @@
 package systemone
 
 import (
-	"crypto/rand"
-	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -12,74 +8,80 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // ErrInvalid là lỗi do người nhập, không phải do hệ.
-var ErrInvalid = errors.New("dữ liệu không hợp lệ")
+var ErrInvalid = extraprov.ErrInvalid
 
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
-// Source là một nguồn như trang quản trị thấy: KHÔNG có khoá, chỉ bốn ký tự
-// cuối của khoá riêng, hoặc tên credential CPA mà nguồn mượn khoá.
+// Source là một nguồn như trang quản trị thấy: giữ đủ toàn bộ trường JSON cũ
+// đồng thời bổ sung các trường đa khoá/prefix/headers của extraprov.
 type Source struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	BaseURL string `json:"base_url"`
-	// KeyFrom là định danh credential CPA mà nguồn dùng khoá; rỗng khi nguồn
-	// có khoá riêng.
+	ID           string                `json:"id"`
+	Provider     string                `json:"provider"`
+	Name         string                `json:"name"`
+	Dialect      string                `json:"dialect,omitempty"`
+	BaseURL      string                `json:"base_url"`
 	KeyFrom      string                `json:"key_from"`
 	KeyFromLabel string                `json:"key_from_label"`
 	KeyLast4     string                `json:"key_last4"`
 	HasKey       bool                  `json:"has_key"`
+	KeyCount     int                   `json:"key_count"`
 	ProxyURL     string                `json:"proxy_url"`
+	Prefix       string                `json:"prefix,omitempty"`
+	Headers      map[string]string     `json:"headers,omitempty"`
 	Models       []catalog.ConfigModel `json:"models"`
+	Excluded     []string              `json:"excluded,omitempty"`
+	BorrowRefs   []string              `json:"borrow_refs"`
+	Keys         []extraprov.KeyView   `json:"keys"`
 	Priority     int                   `json:"priority"`
 	Disabled     bool                  `json:"disabled"`
 	Probe        Probe                 `json:"probe"`
-	// Route là các đường đã dò cho địa chỉ gốc hiện tại; rỗng khi chưa dò.
-	Route     Route `json:"route"`
-	Cooling   int64 `json:"cooling"`
-	CreatedAt int64 `json:"created_at"`
-	UpdatedAt int64 `json:"updated_at"`
-	// Error khác rỗng khi nguồn không gọi được: khoá riêng không giải được,
-	// hoặc credential CPA mà nó mượn khoá không còn trong config.yaml.
-	Error string `json:"error,omitempty"`
+	Route        Route                 `json:"route"`
+	Cooling      int64                 `json:"cooling"`
+	CreatedAt    int64                 `json:"created_at"`
+	UpdatedAt    int64                 `json:"updated_at"`
+	Error        string                `json:"error,omitempty"`
 }
 
 // Probe là kết quả lần gọi thử gần nhất của một nguồn.
 type Probe struct {
-	State      string `json:"state"`
-	At         int64  `json:"at"`
-	Model      string `json:"model"`
-	HTTPStatus int    `json:"http_status"`
-	Detail     string `json:"detail"`
-	// Attempts là từng đường đã thử ở lần gọi thử vừa xong; không lưu.
-	Attempts []Attempt `json:"attempts,omitempty"`
+	State      string    `json:"state"`
+	At         int64     `json:"at"`
+	Model      string    `json:"model"`
+	HTTPStatus int       `json:"http_status"`
+	Detail     string    `json:"detail"`
+	Attempts   []Attempt `json:"attempts,omitempty"`
 }
 
-// Trạng thái gọi thử.
 const (
 	ProbeOK     = "ok"
 	ProbeFailed = "failed"
 )
 
-// SourceInput là thứ người vận hành gửi lên. ID rỗng là thêm mới. APIKey rỗng
-// khi sửa là GIỮ khoá riêng cũ, trừ khi ClearKey hoặc KeyFrom khác rỗng: trang
-// không bao giờ nhận lại khoá, nên nó không gửi lại được khoá cũ.
+// SourceInput là thứ người vận hành gửi lên (hỗ trợ cả khuôn cũ và khuôn đa khoá mới).
 type SourceInput struct {
-	ID       string                `json:"id"`
-	Name     string                `json:"name"`
-	BaseURL  string                `json:"base_url"`
-	KeyFrom  string                `json:"key_from"`
-	APIKey   string                `json:"api_key"`
-	ClearKey bool                  `json:"clear_key"`
-	ProxyURL string                `json:"proxy_url"`
-	Models   []catalog.ConfigModel `json:"models"`
-	Priority int                   `json:"priority"`
-	Disabled bool                  `json:"disabled"`
+	ID         string                `json:"id"`
+	Name       string                `json:"name"`
+	Dialect    string                `json:"dialect"`
+	BaseURL    string                `json:"base_url"`
+	KeyFrom    string                `json:"key_from"`
+	APIKey     string                `json:"api_key"`
+	ClearKey   bool                  `json:"clear_key"`
+	ProxyURL   string                `json:"proxy_url"`
+	Prefix     string                `json:"prefix"`
+	Headers    map[string]string     `json:"headers"`
+	Models     []catalog.ConfigModel `json:"models"`
+	Excluded   []string              `json:"excluded"`
+	BorrowRefs []string              `json:"borrow_refs"`
+	Keys       []extraprov.KeyInput  `json:"keys"`
+	Priority   int                   `json:"priority"`
+	Disabled   bool                  `json:"disabled"`
 }
 
 func (in *SourceInput) normalize() error {
@@ -103,25 +105,12 @@ func (in *SourceInput) normalize() error {
 			return invalid("địa chỉ %q không đọc được", raw)
 		}
 	}
-	if in.KeyFrom != "" && in.APIKey != "" {
+	if len(in.Keys) == 0 && len(in.BorrowRefs) == 0 && in.KeyFrom != "" && in.APIKey != "" {
 		return invalid("chọn MỘT nguồn khoá: credential của CPA hoặc khoá riêng")
 	}
-	seen := map[string]bool{}
-	models := make([]catalog.ConfigModel, 0, len(in.Models))
-	for _, m := range in.Models {
-		m.Name, m.Alias = strings.TrimSpace(m.Name), strings.TrimSpace(m.Alias)
-		if m.Name == "" {
-			if m.Alias != "" {
-				return invalid("bí danh %q chưa có tên model đi kèm", m.Alias)
-			}
-			continue
-		}
-		k := strings.ToLower(m.Exposed())
-		if seen[k] {
-			return invalid("tên khách gọi %q trùng", m.Exposed())
-		}
-		seen[k] = true
-		models = append(models, m)
+	models, errM := extraprov.ValidateModels(in.Models, false)
+	if errM != nil {
+		return errM
 	}
 	if len(models) == 0 {
 		return invalid("cần ít nhất một model")
@@ -130,170 +119,131 @@ func (in *SourceInput) normalize() error {
 	return nil
 }
 
-func newSourceID() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return OwnProvider + ":" + hex.EncodeToString(b)
+func toExtraInput(in SourceInput) extraprov.SourceInput {
+	return extraprov.SourceInput{
+		ID:         in.ID,
+		Name:       in.Name,
+		Dialect:    in.Dialect,
+		BaseURL:    in.BaseURL,
+		ProxyURL:   in.ProxyURL,
+		Prefix:     in.Prefix,
+		Headers:    in.Headers,
+		Models:     in.Models,
+		Excluded:   in.Excluded,
+		BorrowRefs: in.BorrowRefs,
+		Keys:       in.Keys,
+		APIKey:     in.APIKey,
+		ClearKey:   in.ClearKey,
+		KeyFrom:    in.KeyFrom,
+		Priority:   in.Priority,
+		Disabled:   in.Disabled,
+	}
 }
 
-const sourceCols = `id, name, base_url, key_from, key_cipher, key_nonce, key_last4, proxy_url,
-	models, priority, disabled, probe_state, probe_at, probe_model, probe_status, probe_detail,
-	created_at, updated_at`
-
-type sourceRow struct {
-	Source
-	cipher, nonce []byte
+func fromExtraSource(src extraprov.Source) Source {
+	return Source{
+		ID:           src.ID,
+		Provider:     src.Provider,
+		Name:         src.Name,
+		Dialect:      src.Dialect,
+		BaseURL:      src.BaseURL,
+		KeyFrom:      src.KeyFrom,
+		KeyFromLabel: src.KeyFromLabel,
+		KeyLast4:     src.KeyLast4,
+		HasKey:       src.HasKey,
+		KeyCount:     src.KeyCount,
+		ProxyURL:     src.ProxyURL,
+		Prefix:       src.Prefix,
+		Headers:      src.Headers,
+		Models:       src.Models,
+		Excluded:     src.Excluded,
+		BorrowRefs:   src.BorrowRefs,
+		Keys:         src.Keys,
+		Priority:     src.Priority,
+		Disabled:     src.Disabled,
+		Probe: Probe{
+			State:      src.Probe.State,
+			At:         src.Probe.At,
+			Model:      src.Probe.Model,
+			HTTPStatus: src.Probe.Status,
+			Detail:     src.Probe.Detail,
+		},
+		CreatedAt: src.CreatedAt,
+		UpdatedAt: src.UpdatedAt,
+		Error:     src.Error,
+	}
 }
 
-func scanSource(sc interface{ Scan(...any) error }) (sourceRow, error) {
-	var r sourceRow
-	var models string
-	var disabled int
-	if err := sc.Scan(&r.ID, &r.Name, &r.BaseURL, &r.KeyFrom, &r.cipher, &r.nonce, &r.KeyLast4,
-		&r.ProxyURL, &models, &r.Priority, &disabled, &r.Probe.State, &r.Probe.At, &r.Probe.Model,
-		&r.Probe.HTTPStatus, &r.Probe.Detail, &r.CreatedAt, &r.UpdatedAt); err != nil {
-		return r, err
-	}
-	r.Disabled = disabled == 1
-	r.HasKey = len(r.cipher) > 0
-	if err := json.Unmarshal([]byte(models), &r.Models); err != nil {
-		r.Error = "danh sách model hỏng: " + err.Error()
-	}
-	return r, nil
-}
-
-func (s *Service) sourceRows() ([]sourceRow, error) {
-	rows, err := s.DB.SQL().Query(`SELECT ` + sourceCols + ` FROM systemone_sources ORDER BY priority DESC, name, id`)
-	if err != nil {
-		return nil, fmt.Errorf("đọc nguồn System One: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []sourceRow
-	for rows.Next() {
-		r, err := scanSource(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (s *Service) sourceRow(id string) (sourceRow, error) {
-	r, err := scanSource(s.DB.SQL().QueryRow(`SELECT `+sourceCols+` FROM systemone_sources WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return r, invalid("không có nguồn %s", id)
-	}
-	return r, err
-}
-
-// SaveSource thêm hoặc sửa một nguồn, rồi ghi nó vào danh mục credential để
-// nhật ký, bộ chọn và lớp gói gọi được tên nó.
+// SaveSource thêm hoặc sửa một nguồn trên extra_sources/extra_source_keys.
 func (s *Service) SaveSource(in SourceInput) (Source, error) {
 	if err := in.normalize(); err != nil {
 		return Source{}, err
 	}
-	if in.KeyFrom != "" {
-		host, err := s.hostCredentials()
-		if err != nil {
-			return Source{}, fmt.Errorf("đọc config.yaml của CPA để tìm credential %s: %w", in.KeyFrom, err)
-		}
-		if _, ok := findCredential(host, in.KeyFrom); !ok {
-			return Source{}, invalid("config.yaml của CPA không có credential %s", in.KeyFrom)
+	if in.KeyFrom != "" && len(in.BorrowRefs) == 0 {
+		if strings.HasPrefix(in.KeyFrom, "mkp-") {
+			src, errGet := extraprov.GetSourceByID(s.DB, in.KeyFrom)
+			if errGet != nil {
+				return Source{}, invalid("không thấy nguồn %s để mượn khoá", in.KeyFrom)
+			}
+			if !src.HasKey {
+				return Source{}, invalid("nguồn %s không có khoá để mượn", in.KeyFrom)
+			}
+		} else {
+			host, err := s.hostCredentials()
+			if err != nil {
+				return Source{}, fmt.Errorf("đọc config.yaml của CPA để tìm credential %s: %w", in.KeyFrom, err)
+			}
+			if _, ok := findCredential(host, in.KeyFrom); !ok {
+				return Source{}, invalid("config.yaml của CPA không có credential %s", in.KeyFrom)
+			}
 		}
 	}
-	var cipher, nonce []byte
-	last4 := ""
-	if in.APIKey != "" {
-		if len(s.Secret) != 32 {
-			return Source{}, fmt.Errorf("khoá mã hoá của plugin không dùng được, không lưu được khoá riêng")
+	needEnc := in.APIKey != ""
+	for _, k := range in.Keys {
+		if strings.TrimSpace(k.APIKey) != "" {
+			needEnc = true
+			break
 		}
-		var err error
-		if cipher, nonce, err = crypto.EncryptKey(in.APIKey, s.Secret); err != nil {
-			return Source{}, fmt.Errorf("mã hoá khoá: %w", err)
-		}
-		last4 = crypto.Last4(in.APIKey)
 	}
-	modelsJSON, _ := json.Marshal(in.Models)
-	now := store.Now()
-	if in.ID == "" {
-		in.ID = newSourceID()
-		if _, err := s.DB.SQL().Exec(`
-			INSERT INTO systemone_sources (id, name, base_url, key_from, key_cipher, key_nonce, key_last4,
-				proxy_url, models, priority, disabled, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			in.ID, in.Name, in.BaseURL, in.KeyFrom, cipher, nonce, last4, in.ProxyURL,
-			string(modelsJSON), in.Priority, boolInt(in.Disabled), now, now); err != nil {
-			return Source{}, fmt.Errorf("thêm nguồn: %w", err)
-		}
-	} else {
-		keyCols := ""
-		args := []any{in.Name, in.BaseURL, in.KeyFrom, in.ProxyURL, string(modelsJSON), in.Priority,
-			boolInt(in.Disabled), now}
-		switch {
-		case in.APIKey != "":
-			keyCols = ", key_cipher = ?, key_nonce = ?, key_last4 = ?"
-			args = append(args, cipher, nonce, last4)
-		case in.ClearKey || in.KeyFrom != "":
-			// Mượn khoá của CPA thì khoá riêng cũ không còn được dùng: xoá nó,
-			// đừng để một bản mã không ai cần nằm lại trong tệp dữ liệu.
-			keyCols = ", key_cipher = NULL, key_nonce = NULL, key_last4 = ''"
-		}
-		args = append(args, in.ID)
-		res, err := s.DB.SQL().Exec(`
-			UPDATE systemone_sources SET name = ?, base_url = ?, key_from = ?, proxy_url = ?, models = ?,
-				priority = ?, disabled = ?, updated_at = ?`+keyCols+` WHERE id = ?`, args...)
-		if err != nil {
-			return Source{}, fmt.Errorf("sửa nguồn: %w", err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+	if needEnc && len(s.Secret) != 32 {
+		return Source{}, fmt.Errorf("khoá mã hoá của plugin không dùng được, không lưu được khoá riêng")
+	}
+
+	saved, err := extraprov.SaveSource(s.DB, s.Secret, extraprov.KindSystemOne, toExtraInput(in), extraprov.SaveOptions{
+		DefaultBaseURL: DefaultBaseURL,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return Source{}, invalid("không có nguồn %s", in.ID)
 		}
-		// Đổi địa chỉ gốc không cần xoá đường đã dò: route() chỉ nhận đường
-		// dò trên đúng địa chỉ gốc hiện tại.
-		s.unrest(in.ID)
-	}
-	r, err := s.sourceRow(in.ID)
-	if err != nil {
 		return Source{}, err
 	}
-	if !r.HasKey && r.KeyFrom == "" {
-		// Nguồn không khoá vẫn lưu được (máy chủ nội bộ), nhưng phải nói ra.
-		logf("nguồn %s không có khoá nào", r.ID)
+	s.unrest(saved.ID)
+	if !saved.HasKey && len(saved.BorrowRefs) == 0 {
+		logf("nguồn %s không có khoá nào", saved.ID)
 	}
-	if err := catalog.UpsertOwn(s.DB, catalog.OwnAccount{
-		ID: r.ID, Provider: OwnProvider, Kind: OwnProvider, Label: sourceLabel(r.Source),
-		BaseURL: r.BaseURL, Disabled: r.Disabled,
-	}); err != nil {
-		return r.Source, err
+	host, _ := s.hostCredentials()
+	extraprov.EnrichSourceView(s.DB, s.Secret, host, s.accountLabels(), &saved)
+	out := fromExtraSource(saved)
+	if rt, ok := s.route(saved.ID, saved.BaseURL); ok {
+		out.Route = rt
 	}
-	return r.Source, nil
+	return out, nil
 }
 
-// DeleteSource xoá một nguồn. Khoá riêng đi theo hàng; hàng danh mục thì ở lại
-// dưới trạng thái 'gone' để nhật ký cũ vẫn gọi được tên nó.
+// DeleteSource xoá một nguồn khỏi extra_sources/extra_source_keys và xoá đường đã dò.
 func (s *Service) DeleteSource(id string) error {
-	res, err := s.DB.SQL().Exec(`DELETE FROM systemone_sources WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("xoá nguồn: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return invalid("không có nguồn %s", id)
+	if err := extraprov.DeleteSource(s.DB, extraprov.KindSystemOne, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return invalid("không có nguồn %s", id)
+		}
+		return err
 	}
 	s.unrest(id)
 	s.forgetRoute(id)
-	return catalog.RemoveOwn(s.DB, id)
+	return nil
 }
 
-// sourceLabel là nhãn credential trong danh mục và nhật ký.
-func sourceLabel(src Source) string {
-	if src.KeyLast4 == "" {
-		return src.Name
-	}
-	return src.Name + " …" + src.KeyLast4
-}
-
-// findCredential tìm một credential của CPA theo định danh.
 func findCredential(host catalog.HostCredentials, id string) (catalog.ConfigCredential, bool) {
 	for _, c := range host.Credentials {
 		if c.ID == id {
@@ -303,13 +253,21 @@ func findCredential(host catalog.HostCredentials, id string) (catalog.ConfigCred
 	return catalog.ConfigCredential{}, false
 }
 
-// upstream là một nguồn đã sẵn sàng gọi: khoá đã giải, đường đã biết hoặc
-// danh sách đường để dò.
+// sourceRow giữ lại để các unit test cũ như TestNguonMuonKhoaBoTieuDeTheCho biên dịch và chạy nguyên bản.
+type sourceRow struct {
+	Source
+	cipher, nonce []byte
+}
+
+// upstream là một khoá gọi đã giải thuộc một nguồn System One.
+// ID là mã khoá (truyền vào scheduler/cooldown/settlement), SourceID là mã nguồn gốc (truyền vào systemone_paths).
 type upstream struct {
-	ID   string
-	Base string
-	// Route là đường đã dò cho địa chỉ gốc hiện tại, nil khi chưa dò; đường
-	// chưa chốt thì lượt gọi dò lại theo Candidates.
+	ID         string
+	SourceID   string
+	Provider   string
+	Base       string
+	Prefix     string
+	Excluded   []string
 	Route      *Route
 	Candidates []callCandidate
 	APIKey     string
@@ -319,19 +277,30 @@ type upstream struct {
 	Priority   int
 }
 
-// upstreamOf dựng một nguồn để gọi, hoặc trả lý do nó không gọi được.
-//
-// Nguồn mượn khoá của CPA lấy cả proxy và tiêu đề của khối ấy, TRỪ tiêu đề có
-// giá trị bắt đầu bằng "$": đó là biến thế chỗ do chính CPA điền lúc gọi (khối
-// OpenCode trên máy này khai x-opencode-session: "$CPA-SESSION-ID"), và gửi
-// nguyên văn là gửi một chuỗi vô nghĩa.
+func (u upstream) sourceID() string {
+	if u.SourceID != "" {
+		return u.SourceID
+	}
+	return u.ID
+}
+
+func (u upstream) providerName() string {
+	if u.Provider != "" {
+		return u.Provider
+	}
+	return OwnProvider
+}
+
+// upstreamOf giữ tương thích cho unit test nội bộ (TestNguonMuonKhoaBoTieuDeTheCho).
 func (s *Service) upstreamOf(r sourceRow, host catalog.HostCredentials, hostErr error) (upstream, string) {
 	if r.Error != "" {
 		return upstream{}, r.Error
 	}
 	u := upstream{
-		ID: r.ID, Base: normBase(r.BaseURL), Candidates: callCandidates(r.BaseURL),
-		ProxyURL: r.ProxyURL, Models: r.Models, Priority: r.Priority,
+		ID: r.ID, SourceID: r.ID, Provider: r.Provider,
+		Base: normBase(r.BaseURL), Prefix: r.Prefix, Excluded: r.Excluded,
+		Candidates: callCandidates(r.BaseURL),
+		ProxyURL:   r.ProxyURL, Models: r.Models, Priority: r.Priority,
 	}
 	if rt, ok := s.route(r.ID, r.BaseURL); ok {
 		u.Route = &rt
@@ -355,14 +324,12 @@ func (s *Service) upstreamOf(r sourceRow, host catalog.HostCredentials, hostErr 
 		if u.ProxyURL == "" {
 			u.ProxyURL = host.ProxyURL
 		}
-		for k, v := range c.Headers {
-			if strings.HasPrefix(strings.TrimSpace(v), "$") {
-				continue
-			}
-			if u.Headers == nil {
-				u.Headers = map[string]string{}
-			}
-			u.Headers[k] = v
+		hdrs := extraprov.CleanHeaders(c.Headers)
+		for k, v := range extraprov.CleanHeaders(r.Headers) {
+			hdrs[k] = v
+		}
+		if len(hdrs) > 0 {
+			u.Headers = hdrs
 		}
 	case r.HasKey:
 		key, err := crypto.DecryptKey(r.cipher, r.nonce, s.Secret)
@@ -370,64 +337,131 @@ func (s *Service) upstreamOf(r sourceRow, host catalog.HostCredentials, hostErr 
 			return upstream{}, "khoá mã hoá của plugin không giải được khoá của nguồn này"
 		}
 		u.APIKey = key
+		if len(r.Headers) > 0 {
+			u.Headers = extraprov.CleanHeaders(r.Headers)
+		}
+	default:
+		if len(r.Headers) > 0 {
+			u.Headers = extraprov.CleanHeaders(r.Headers)
+		}
 	}
 	return u, ""
 }
 
-// upstreams trả mọi nguồn đang bật gọi được.
-func (s *Service) upstreams() ([]upstream, error) {
-	rows, err := s.sourceRows()
+func hasNonOwnBorrowRef(refs []string) bool {
+	for _, ref := range refs {
+		r := strings.TrimSpace(ref)
+		if r != "" && !strings.HasPrefix(r, "mkp-") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCredentials, hostErr error) ([]upstream, string) {
+	if src.Error != "" {
+		return nil, src.Error
+	}
+	if len(src.BorrowRefs) > 0 && hasNonOwnBorrowRef(src.BorrowRefs) && len(src.Keys) == 0 && hostErr != nil {
+		return nil, "không đọc được config.yaml của CPA: " + hostErr.Error()
+	}
+	mems, why := extraprov.ResolveSourceMembers(s.DB, s.Secret, host, src)
+	if len(mems) == 0 {
+		if why == "" {
+			why = "nguồn không có khoá hiệu lực"
+		}
+		return nil, why
+	}
+	var rtPtr *Route
+	if rt, ok := s.route(src.ID, src.BaseURL); ok {
+		rtCopy := rt
+		rtPtr = &rtCopy
+	}
+	base := normBase(src.BaseURL)
+	cands := callCandidates(src.BaseURL)
+	out := make([]upstream, 0, len(mems))
+	for _, m := range mems {
+		out = append(out, upstream{
+			ID:         m.ID,
+			SourceID:   src.ID,
+			Provider:   src.Provider,
+			Base:       base,
+			Prefix:     src.Prefix,
+			Excluded:   src.Excluded,
+			Route:      rtPtr,
+			Candidates: cands,
+			APIKey:     m.APIKey,
+			ProxyURL:   m.ProxyURL,
+			Headers:    m.Headers,
+			Models:     src.Models,
+			Priority:   src.Priority,
+		})
+	}
+	return out, ""
+}
+
+// upstreams trả mọi khoá gọi đang bật của các nguồn System One.
+func (s *Service) upstreams() ([]upstream, catalog.HostCredentials, error) {
+	srcs, err := extraprov.ListSources(s.DB, extraprov.KindSystemOne)
 	if err != nil {
-		return nil, err
+		return nil, catalog.HostCredentials{}, err
 	}
 	host, hostErr := s.hostCredentials()
 	var out []upstream
-	for _, r := range rows {
-		if r.Disabled {
+	for _, src := range srcs {
+		if src.Disabled {
 			continue
 		}
-		if u, why := s.upstreamOf(r, host, hostErr); why == "" {
-			out = append(out, u)
+		if ups, why := s.upstreamsOfSource(src, host, hostErr); why == "" {
+			out = append(out, ups...)
 		}
 	}
-	return out, nil
+	return out, host, nil
 }
 
-// Sources trả mọi nguồn cho trang quản trị, không kèm khoá. Nguồn không gọi
-// được mang Error để trang nói lý do.
+// Sources trả mọi nguồn cho trang quản trị, không kèm khoá.
 func (s *Service) Sources() ([]Source, error) {
-	rows, err := s.sourceRows()
+	srcs, err := extraprov.ListSources(s.DB, extraprov.KindSystemOne)
 	if err != nil {
 		return nil, err
 	}
 	host, hostErr := s.hostCredentials()
 	labels := s.accountLabels()
 	now := store.Now()
-	out := make([]Source, 0, len(rows))
-	for _, r := range rows {
-		_, why := s.upstreamOf(r, host, hostErr)
-		r.Error = why
-		if r.KeyFrom != "" {
-			r.KeyFromLabel = labels[r.KeyFrom]
+	out := make([]Source, 0, len(srcs))
+	for i := range srcs {
+		extraprov.EnrichSourceView(s.DB, s.Secret, host, labels, &srcs[i])
+		ups, why := s.upstreamsOfSource(srcs[i], host, hostErr)
+		if why != "" {
+			srcs[i].Error = why
 		}
-		if rt, ok := s.route(r.ID, r.BaseURL); ok {
-			r.Route = rt
+		item := fromExtraSource(srcs[i])
+		if rt, ok := s.route(item.ID, item.BaseURL); ok {
+			item.Route = rt
 		}
-		if busy, until := s.cooling(r.ID, now); busy {
-			r.Cooling = until
+		if len(ups) > 0 {
+			allCooling := true
+			var soonest int64
+			for _, u := range ups {
+				if busy, until := s.cooling(u.ID, now); busy {
+					if soonest == 0 || until < soonest {
+						soonest = until
+					}
+				} else {
+					allCooling = false
+				}
+			}
+			if allCooling && soonest > 0 {
+				item.Cooling = soonest
+			}
+		} else if busy, until := s.cooling(item.ID, now); busy {
+			item.Cooling = until
 		}
-		out = append(out, r.Source)
+		out = append(out, item)
 	}
 	return out, nil
 }
 
-// Serves nói có nguồn đang bật nào khai model này không, so tên không phân
-// biệt chữ hoa như danh sách model của máy chủ. Cổng nhận hỏi nó, vì model của
-// nguồn plugin tự giữ không bao giờ có trong /v1/models của CPA.
-//
-// Đọc thẳng bảng, không giải khoá: cổng nhận hỏi ở MỌI request và chỉ cần biết
-// tên.
-// ServesLookup trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của /v1/systemone.
 func (s *Service) ServesLookup(model string) (bool, bool) {
 	if strings.TrimSpace(model) == "" || s == nil || s.DB == nil {
 		return true, false
@@ -436,26 +470,24 @@ func (s *Service) ServesLookup(model string) (bool, bool) {
 }
 
 func (s *Service) Serves(model string) bool {
-	name := strings.ToLower(strings.TrimSpace(model))
+	name := strings.TrimSpace(model)
 	if name == "" || s == nil || s.DB == nil {
 		return false
 	}
-	rows, err := s.DB.SQL().Query(`SELECT models FROM systemone_sources WHERE disabled = 0`)
+	srcs, err := extraprov.ListSources(s.DB, extraprov.KindSystemOne)
 	if err != nil {
 		return false
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var raw string
-		if rows.Scan(&raw) != nil {
+	host, _ := s.hostCredentials()
+	for _, src := range srcs {
+		if src.Disabled {
 			continue
 		}
-		var models []catalog.ConfigModel
-		if json.Unmarshal([]byte(raw), &models) != nil {
-			continue
-		}
-		for _, m := range models {
-			if strings.ToLower(m.Exposed()) == name {
+		for _, m := range src.Models {
+			if catalog.Excluded(src.Excluded, m) {
+				continue
+			}
+			if extraprov.MatchModel(src.Prefix, host.ForceModelPrefix, m.Exposed(), name) {
 				return true
 			}
 		}
@@ -463,10 +495,11 @@ func (s *Service) Serves(model string) bool {
 	return false
 }
 
-// accountLabels đọc nhãn của mọi credential trong danh mục, để trang nói được
-// "khoá của khối OpenCode" thay vì một chuỗi băm.
 func (s *Service) accountLabels() map[string]string {
 	out := map[string]string{}
+	if s == nil || s.DB == nil {
+		return out
+	}
 	rows, err := s.DB.SQL().Query(`SELECT id, COALESCE(label, '') FROM upstream_accounts`)
 	if err != nil {
 		return out
@@ -482,10 +515,13 @@ func (s *Service) accountLabels() map[string]string {
 }
 
 func (s *Service) recordProbe(id string, p Probe) {
-	if _, err := s.DB.SQL().Exec(`
-		UPDATE systemone_sources
-		   SET probe_state = ?, probe_at = ?, probe_model = ?, probe_status = ?, probe_detail = ?
-		 WHERE id = ?`, p.State, p.At, p.Model, p.HTTPStatus, truncate(p.Detail, 300), id); err != nil {
+	if err := extraprov.RecordSourceProbe(s.DB, extraprov.KindSystemOne, id, extraprov.ProbeSummary{
+		State:  p.State,
+		At:     p.At,
+		Model:  p.Model,
+		Status: p.HTTPStatus,
+		Detail: truncate(p.Detail, 300),
+	}); err != nil {
 		logf("ghi kết quả gọi thử %s: %v", id, err)
 	}
 }
@@ -496,11 +532,4 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
-}
-
-func boolInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
 }

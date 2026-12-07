@@ -204,7 +204,7 @@ func TestSystemOneTinhTienTheoTokenNhaCungCapKhai(t *testing.T) {
 	}
 	// 290 vào × 1 micro + 23 ra × 2 micro.
 	if s.TotalTokens != 313 || s.Output != 23 || s.CostMicro != 290+2*23 || s.AuthID != src.ID ||
-		s.Provider != systemone.OwnProvider {
+		s.Provider != src.Provider {
 		t.Errorf("dòng chốt: %+v", s)
 	}
 	if h.usedAmount() != s.CostMicro {

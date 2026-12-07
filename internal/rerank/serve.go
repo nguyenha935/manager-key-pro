@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -20,76 +22,81 @@ import (
 )
 
 type candidate struct {
-	t         target
-	cred      source
-	protocols []string
-	probedOK  bool
+	t           target
+	cred        catalog.ConfigCredential
+	protocols   []string
+	probedOK    bool
+	multiMember bool
 }
 
-func (s *Service) candidates(model string) ([]candidate, error) {
-	list, _, err := s.sources()
+func (s *Service) candidates(model string) ([]candidate, string, error) {
+	units, host, err := s.scanUnits()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	working, err := s.okProtocols()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	byID := make(map[string]source, len(list))
-	for _, c := range list {
-		if !c.Disabled {
-			byID[c.ID] = c
-		}
+	byID := make(map[string]extraprov.ScanUnit, len(units))
+	for _, u := range units {
+		byID[u.UnitID] = u
 	}
-	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model, upstream, provider, dialect, detected_by, enabled, state
-		  FROM rerank_targets
-		 WHERE dialect <> ''`)
+	targets, err := extraprov.ListTargets(s.DB, extraprov.KindRerank)
 	if err != nil {
-		return nil, fmt.Errorf("đọc model rerank: %w", err)
+		return nil, "", fmt.Errorf("đọc model rerank: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []candidate
 	inTargets := map[[2]string]bool{}
-	for rows.Next() {
-		var t target
-		var enabled int
-		var state string
-		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy, &enabled, &state); err != nil {
-			return nil, err
-		}
-		inTargets[[2]string{t.CredentialID, strings.ToLower(t.Model)}] = true
-		if enabled != 1 || (state != StateOK && state != StatePending) {
+	for _, tr := range targets {
+		if tr.Dialect == "" {
 			continue
 		}
-		c, ok := byID[t.CredentialID]
+		inTargets[[2]string{tr.UnitID, strings.ToLower(tr.Model)}] = true
+		if !tr.Enabled || (tr.State != StateOK && tr.State != StatePending) {
+			continue
+		}
+		u, ok := byID[tr.UnitID]
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(t.Model, model) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+t.Model, model)) {
-			protocols := working[[2]string{t.CredentialID, t.Model}]
-			probedOK := len(protocols) > 0
-			if !probedOK {
-				protocols = protocolsOf(t.Dialect)
-			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocols, probedOK: probedOK})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Nguồn riêng vừa thêm chưa chạy kịp Scan (chưa có hàng trong rerank_targets)
-	// vẫn phục vụ được ngay; cặp đã có hàng trong bảng thì tôn trọng enabled/state.
-	for _, c := range list {
-		if !c.Own || c.Disabled {
+		if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, tr.Model, model) {
 			continue
 		}
-		for _, m := range c.Models {
+		active := extraprov.ActiveMembers(u, tr.DisabledMembers)
+		if len(active) == 0 {
+			continue
+		}
+		protocols := working[[2]string{tr.UnitID, tr.Model}]
+		probedOK := len(protocols) > 0
+		if !probedOK {
+			protocols = protocolsOf(tr.Dialect)
+		}
+		t := target{
+			CredentialID: tr.UnitID, Model: tr.Model, Upstream: tr.Upstream,
+			Provider: tr.Provider, Dialect: tr.Dialect, DetectedBy: tr.DetectedBy,
+		}
+		for _, m := range active {
+			out = append(out, candidate{
+				t:           t,
+				cred:        credFromUnitMember(u, m),
+				protocols:   protocols,
+				probedOK:    probedOK,
+				multiMember: len(active) > 1,
+			})
+		}
+	}
+
+	for _, u := range units {
+		if !u.IsOwn || len(u.Members) == 0 {
+			continue
+		}
+		for _, m := range u.Models {
 			exposed := m.Exposed()
-			if !strings.EqualFold(exposed, model) {
+			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, model) {
 				continue
 			}
-			if inTargets[[2]string{c.ID, strings.ToLower(exposed)}] {
+			if inTargets[[2]string{u.UnitID, strings.ToLower(exposed)}] {
 				break
 			}
 			up := strings.TrimSpace(m.Name)
@@ -97,17 +104,23 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 				up = exposed
 			}
 			t := target{
-				CredentialID: c.ID, Model: exposed, Upstream: up,
-				Provider: c.Provider, Dialect: c.Dialect, DetectedBy: DetectedByOwn,
+				CredentialID: u.UnitID, Model: exposed, Upstream: up,
+				Provider: u.Provider, Dialect: u.Dialect, DetectedBy: DetectedByOwn,
 			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocolsOf(c.Dialect)})
+			for _, mem := range u.Members {
+				out = append(out, candidate{
+					t:           t,
+					cred:        credFromUnitMember(u, mem),
+					protocols:   protocolsOf(u.Dialect),
+					multiMember: len(u.Members) > 1,
+				})
+			}
 			break
 		}
 	}
-	return out, nil
+	return out, host.ProxyURL, nil
 }
 
-// ServeHTTP phục vụ POST /v1/rerank và POST /v2/rerank.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
@@ -183,7 +196,7 @@ type served struct {
 }
 
 func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, refs []string, keyHash string) served {
-	cands, err := s.candidates(req.model)
+	cands, globalProxy, err := s.candidates(req.model)
 	if err != nil {
 		logf("tìm credential cho %s: %v", req.model, err)
 		return refusal(outcome.CodeAccountingUnavailable, http.StatusServiceUnavailable,
@@ -193,7 +206,6 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 		return refusal(outcome.CodeModelNotServed, http.StatusNotFound,
 			"không credential nào phục vụ model rerank "+req.model, 0)
 	}
-	_, globalProxy, _ := s.sources()
 
 	tried := map[string]bool{}
 	var last *served
@@ -253,17 +265,16 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 		var v verdict
 		for idx, p := range protos {
 			protocol = p
-			res = s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, p, req)
+			res = s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
 			v = classify(res)
 			if v == verdictOK || idx == len(protos)-1 {
 				break
 			}
-			// Lỗi khoá/hết hạn mức/mạng/5xx là lỗi của credential chứ không phải sai giao thức.
 			if v == verdictCredential || res.status == 0 || res.status == http.StatusTooManyRequests || res.status >= 500 {
 				break
 			}
 		}
-		s.recordLive(c.t, protocol, res, v)
+		s.recordLive(c.t, protocol, res, v, c.multiMember)
 		if v == verdictOK {
 			body, errFmt := formatClientResponse(req, reqID, res)
 			if errFmt == nil {

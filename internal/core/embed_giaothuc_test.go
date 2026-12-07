@@ -313,12 +313,12 @@ func TestEmbedDangInputSaiGiaoThucBiTuChoiKhongGoi(t *testing.T) {
 func TestEmbedPhanQuyetCuDuocGoiThuLai(t *testing.T) {
 	h := newEmbedHarness(t)
 	_, p := h.thêmVoyage()
-	if _, err := h.db.SQL().Exec(`DELETE FROM embed_protocols WHERE credential_id = ? AND model = 'voyage-multimodal-3.5'`, p.ID); err != nil {
+	if _, err := h.db.SQL().Exec(`DELETE FROM extra_protocols WHERE kind = 'embed' AND unit_id = ? AND model = 'voyage-multimodal-3.5'`, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.db.SQL().Exec(`
-		UPDATE embed_targets SET state = 'failed', http_status = 400, detail = 'Model voyage-multimodal-3.5 is not supported',
-		       state_at = ? WHERE credential_id = ? AND model = 'voyage-multimodal-3.5'`, store.Now()-3_600_000, p.ID); err != nil {
+		UPDATE extra_targets SET state = 'failed', http_status = 400, detail = 'Model voyage-multimodal-3.5 is not supported',
+		       state_at = ? WHERE kind = 'embed' AND unit_id = ? AND model = 'voyage-multimodal-3.5'`, store.Now()-3_600_000, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.SyncNow(context.Background())
@@ -328,7 +328,7 @@ func TestEmbedPhanQuyetCuDuocGoiThuLai(t *testing.T) {
 	}
 	// Một cặp failed CÓ hàng giao thức là phán quyết mới: không gọi thử lại.
 	old := store.Now() - 3_600_000
-	if _, err := h.db.SQL().Exec(`UPDATE embed_targets SET state_at = ? WHERE credential_id = ? AND model = 'voyage-khong-co'`,
+	if _, err := h.db.SQL().Exec(`UPDATE extra_targets SET state_at = ? WHERE kind = 'embed' AND unit_id = ? AND model = 'voyage-khong-co'`,
 		old, p.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestEmbedDoiTenGuiNhaCungCapXoaKetQuaGiaoThuc(t *testing.T) {
 		t.Errorf("sau khi đổi tên gửi đi: %s, %d hàng giao thức; muốn pending và 0", v.State, len(v.Protocols))
 	}
 	var orphans int
-	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM embed_protocols WHERE credential_id = ? AND model NOT IN (SELECT model FROM embed_targets WHERE credential_id = ?)`,
+	_ = h.db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_protocols WHERE kind = 'embed' AND unit_id = ? AND model NOT IN (SELECT model FROM extra_targets WHERE kind = 'embed' AND unit_id = ?)`,
 		p.ID, p.ID).Scan(&orphans)
 	if orphans != 0 {
 		t.Errorf("còn %d hàng giao thức của model đã bỏ", orphans)

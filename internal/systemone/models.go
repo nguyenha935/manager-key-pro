@@ -10,7 +10,11 @@ import (
 	"sort"
 	"strings"
 
+	"errors"
+
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // maxListBytes là trần thân danh sách model đọc từ nhà cung cấp. Danh sách
@@ -20,11 +24,13 @@ const maxListBytes = 16 << 20
 // ListInput là thứ form nguồn gửi lên để lấy danh sách model, kể cả khi nguồn
 // chưa lưu. APIKey rỗng và ID khác rỗng thì dùng khoá riêng đã lưu của nguồn.
 type ListInput struct {
-	ID       string `json:"id"`
-	BaseURL  string `json:"base_url"`
-	KeyFrom  string `json:"key_from"`
-	APIKey   string `json:"api_key"`
-	ProxyURL string `json:"proxy_url"`
+	ID         string            `json:"id"`
+	BaseURL    string            `json:"base_url"`
+	KeyFrom    string            `json:"key_from"`
+	BorrowRefs []string          `json:"borrow_refs"`
+	APIKey     string            `json:"api_key"`
+	ProxyURL   string            `json:"proxy_url"`
+	Headers    map[string]string `json:"headers"`
 }
 
 // ListedModel là một model nhà cung cấp liệt kê.
@@ -56,33 +62,71 @@ type ModelList struct {
 // listUpstream dựng khoá và tiêu đề để lấy danh sách, theo đúng luật của lượt
 // gọi: mượn khoá CPA, khoá vừa gõ trên form, hoặc khoá riêng đã lưu.
 func (s *Service) listUpstream(in ListInput) (upstream, error) {
-	r := sourceRow{Source: Source{
-		ID: in.ID, BaseURL: strings.TrimSpace(in.BaseURL), KeyFrom: strings.TrimSpace(in.KeyFrom),
-		ProxyURL: strings.TrimSpace(in.ProxyURL),
-	}}
-	if r.BaseURL == "" {
-		r.BaseURL = DefaultBaseURL
+	base := strings.TrimSpace(in.BaseURL)
+	if base == "" {
+		base = DefaultBaseURL
 	}
-	if u, err := url.Parse(r.BaseURL); err != nil || u.Host == "" || u.Scheme == "" {
-		return upstream{}, invalid("địa chỉ %q không đọc được", r.BaseURL)
+	if u, err := url.Parse(base); err != nil || u.Host == "" || u.Scheme == "" {
+		return upstream{}, invalid("địa chỉ %q không đọc được", base)
 	}
+	kf := strings.TrimSpace(in.KeyFrom)
 	typed := strings.TrimSpace(in.APIKey)
-	if r.KeyFrom == "" && typed == "" && in.ID != "" {
-		saved, err := s.sourceRow(in.ID)
+	proxy := strings.TrimSpace(in.ProxyURL)
+	host, hostErr := s.hostCredentials()
+
+	if kf != "" && len(in.BorrowRefs) == 0 && !strings.HasPrefix(kf, "mkp-") {
+		r := sourceRow{Source: Source{ID: in.ID, BaseURL: base, KeyFrom: kf, ProxyURL: proxy, Headers: in.Headers}}
+		u, why := s.upstreamOf(r, host, hostErr)
+		if why != "" {
+			return upstream{}, invalid("%s", why)
+		}
+		return u, nil
+	}
+
+	if typed != "" {
+		return upstream{
+			ID: in.ID, SourceID: in.ID, Base: normBase(base),
+			APIKey: typed, ProxyURL: proxy, Headers: extraprov.CleanHeaders(in.Headers),
+		}, nil
+	}
+
+	if len(in.BorrowRefs) > 0 || strings.HasPrefix(kf, "mkp-") {
+		refs := extraprov.NormalizeStrings(in.BorrowRefs)
+		if len(refs) == 0 && kf != "" {
+			if conv := extraprov.LegacyKeyFromToRef(s.DB, kf); conv != "" {
+				refs = []string{conv}
+			}
+		}
+		tmp := extraprov.Source{ID: in.ID, BaseURL: base, ProxyURL: proxy, Headers: in.Headers, BorrowRefs: refs}
+		ups, why := s.upstreamsOfSource(tmp, host, hostErr)
+		if why != "" || len(ups) == 0 {
+			return upstream{}, invalid("%s", why)
+		}
+		return ups[0], nil
+	}
+
+	if in.ID != "" {
+		saved, err := extraprov.GetSource(s.DB, extraprov.KindSystemOne, in.ID)
 		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return upstream{}, invalid("không có nguồn %s", in.ID)
+			}
 			return upstream{}, err
 		}
-		r.cipher, r.nonce, r.HasKey = saved.cipher, saved.nonce, saved.HasKey
+		saved.BaseURL = base
+		if proxy != "" {
+			saved.ProxyURL = proxy
+		}
+		ups, why := s.upstreamsOfSource(saved, host, hostErr)
+		if why != "" || len(ups) == 0 {
+			return upstream{}, invalid("%s", why)
+		}
+		return ups[0], nil
 	}
-	host, hostErr := s.hostCredentials()
-	u, why := s.upstreamOf(r, host, hostErr)
-	if why != "" {
-		return upstream{}, invalid("%s", why)
-	}
-	if r.KeyFrom == "" && typed != "" {
-		u.APIKey = typed
-	}
-	return u, nil
+
+	return upstream{
+		Base: normBase(base), ProxyURL: proxy, Headers: extraprov.CleanHeaders(in.Headers),
+	}, nil
 }
 
 // ListModels dò danh sách model của nguồn (routes.go), giữ model quyết định,
