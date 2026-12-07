@@ -4,6 +4,14 @@
 
 ### Sửa lỗi
 
+- **Decision: địa chỉ chính chủ gửi khoá đúng kiểu, thử đường đúng trước.**
+  Nguồn Decision Gemini điền sẵn Base URL Google (gọi thử bằng khoá thật
+  2026-12-08): MKP thử 9 đường sai và gửi khoá Google bằng
+  `Authorization: Bearer` trước khi tới `/v1beta/decisions`, vì luật "chỉ kiểu
+  khoá của nhà ấy" chỉ áp khi địa chỉ lấy từ khoá mượn. Giờ địa chỉ chính chủ
+  (Gemini, Cloudflare, ScaleDown, TypeSafe, OpenAI) luôn chỉ dùng kiểu gửi khoá
+  của nhà ấy, và Gemini, Cloudflare, ScaleDown thử đường của nhà mình đầu tiên.
+  Địa chỉ lạ (cổng trung gian) vẫn dò đủ như trước.
 - **Embeddings không còn gọi thử đường riêng của Voyage ở nhà khác.** Lượt gọi
   thử (và lượt gọi đầu của model chưa thử) dò cả `/multimodalembeddings` và
   `/contextualizedembeddings` trên mọi địa chỉ khuôn OpenAI; đo 2026-12-07 trên

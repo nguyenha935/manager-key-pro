@@ -385,15 +385,22 @@ func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCrede
 		return nil, errB.Error()
 	}
 	ep, fromBorrow := extraprov.EffectiveEndpoint(src, mems)
-	auth := ""
-	if fromBorrow {
-		auth = ep.Auth()
-	}
 	out := make([]upstream, 0, len(mems))
 	for _, m := range mems {
 		// Mỗi khoá gọi địa chỉ của nó: token Cloudflare của tài khoản nào thì
 		// gọi tài khoản ấy (MemberEndpoint).
-		mb := extraprov.MemberEndpoint(src, m).BaseURL
+		me := extraprov.MemberEndpoint(src, m)
+		mb := me.BaseURL
+		// Địa chỉ chính chủ của một nhà (dù điền tay hay lấy từ khoá mượn): chỉ
+		// gửi khoá theo kiểu của nhà ấy. Đo 2026-12-08 trên nguồn Gemini điền
+		// sẵn Base URL: lượt dò gửi khoá Google bằng Bearer tới 9 đường sai.
+		auth := ""
+		switch {
+		case me.Known:
+			auth = me.Auth()
+		case fromBorrow:
+			auth = ep.Auth()
+		}
 		if strings.TrimSpace(mb) == "" {
 			return nil, "nguồn chưa có địa chỉ: điền Base URL hoặc mượn khoá của một nhà cung cấp có địa chỉ"
 		}

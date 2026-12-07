@@ -101,11 +101,25 @@ type callCandidate struct {
 	Kind string
 }
 
-// callCandidates trả các ứng viên gọi thử, theo thứ tự. Đường của nhiều nhà
-// đứng trước; cùng một địa chỉ thì khuôn System One trước.
+// callCandidates trả các ứng viên gọi thử, theo thứ tự. Địa chỉ chính chủ của
+// nhà đã biết đường thì đường ấy đứng đầu; sau đó đường của nhiều nhà trước,
+// cùng một địa chỉ thì khuôn System One trước.
 func callCandidates(base string) []callCandidate {
 	b := normBase(base)
-	list := []callCandidate{
+	// Địa chỉ chính chủ của một nhà đã biết đường: thử đường ấy trước, các đường
+	// chung vẫn giữ phía sau phòng khi nhà đổi.
+	var first []callCandidate
+	if p, ok := extraprov.ProfileForBase(b); ok {
+		switch p.ID {
+		case extraprov.ProfileGemini:
+			first = []callCandidate{{b + "/v1beta/decisions", KindGoogle}}
+		case extraprov.ProfileCloudflare:
+			first = []callCandidate{{b + "/run/" + modelSlot, KindSystemOne}, {b + "/run", KindCloudflare}}
+		case extraprov.ProfileScaleDown:
+			first = []callCandidate{{b + "/v1/scaledown", KindSystemOne}}
+		}
+	}
+	list := append(first, []callCandidate{
 		{b + "/v1/systemone", KindSystemOne},
 		{b + "/systemone", KindSystemOne},
 		{b + "/v1/decisions", KindSystemOne},
@@ -117,7 +131,7 @@ func callCandidates(base string) []callCandidate {
 		{b + "/v1beta/decisions", KindGoogle},
 		{b + "/run", KindCloudflare},
 		{b + "/run/" + modelSlot, KindSystemOne},
-	}
+	}...)
 	seen := map[callCandidate]bool{}
 	out := list[:0]
 	for _, c := range list {
