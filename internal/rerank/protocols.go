@@ -391,10 +391,7 @@ func callCloudflare(ctx context.Context, client *http.Client, endpoint string, c
 	if err := validateItems(items, len(req.docs)); err != nil {
 		return callResult{status: status, message: err.Error()}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
-	if req.topN > 0 && len(items) > req.topN {
-		items = items[:req.topN]
-	}
+	// Xếp theo điểm và cắt top_n do formatClientResponse làm chung cho mọi khuôn.
 	return callResult{status: status, items: items}
 }
 
