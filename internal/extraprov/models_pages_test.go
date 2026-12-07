@@ -29,7 +29,8 @@ func geminiTwoPages(t *testing.T, seen *[]string, mu *sync.Mutex) *httptest.Serv
 			_, _ = w.Write([]byte(`{"models":[
 				{"name":"models/gemini-embedding-2","supportedGenerationMethods":["embedContent","countTokens"]},
 				{"name":"models/gemini-4-live","supportedGenerationMethods":["bidiGenerateContent"]},
-				{"name":"models/gemini-decision-1","supportedGenerationMethods":["createDecision"]}]}`))
+				{"name":"models/gemini-decision-1","supportedGenerationMethods":["createDecision"]},
+				{"name":"models/genie-4","displayName":"Genie 4"}]}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"models":[

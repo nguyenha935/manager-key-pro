@@ -363,8 +363,15 @@ func parseModelsPayload(body []byte, kind string, gemini bool) []FetchedModel {
 	for _, d := range doc.Data {
 		add(firstNonEmpty(d.ID, d.Name), "")
 	}
+	// Danh sách có khai phương thức thì model không khai phương thức nào là
+	// model không gọi được bằng đường nào ở đây (genie-4 của Google, đo
+	// 2026-12-07); danh sách không khai gì (cổng trung gian) thì giữ hết.
+	anyMethods := false
 	for _, m := range doc.Models {
-		if gemini && len(m.SupportedGenerationMethods) > 0 {
+		anyMethods = anyMethods || len(m.SupportedGenerationMethods) > 0
+	}
+	for _, m := range doc.Models {
+		if gemini && anyMethods {
 			ok := false
 			for _, want := range geminiMethods[kind] {
 				ok = ok || hasMethod(m.SupportedGenerationMethods, want)
