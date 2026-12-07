@@ -3893,7 +3893,65 @@ function firstTypedKey(pfx){
   return hit ? hit.api_key : '';
 }
 
-/* Cây mượn khoá theo cụm hoặc từng khoá lẻ, tách rõ nhóm OAuth chỉ-đọc. */
+/* Ô "Nhà cung cấp" dùng chung cho bốn tab. Hồ sơ do máy chủ gửi kèm cây mượn
+ * khoá (borrowable.profiles): chọn một nhà thì điền Base URL và khuôn của nhà
+ * ấy. Để trống Base URL mà mượn khoá thì nguồn gọi theo địa chỉ và khuôn của
+ * khoá mượn; dòng gợi ý dưới ô Base URL nói rõ địa chỉ ấy. */
+const XP_FORM = {};
+function profileOfBase(profs, base){
+  let host = '';
+  try { host = new URL(base).hostname.toLowerCase(); } catch(e){ return ''; }
+  const p = profs.find(x => (x.hosts || []).includes(host));
+  return p ? p.id : '';
+}
+function providerPickHTML(pfx, kind, borrowable, src){
+  const profs = (borrowable && borrowable.profiles) || [];
+  XP_FORM[pfx] = {kind, profs, borrowable};
+  setTimeout(() => baseHintUpdate(pfx), 0);
+  const opts = [['', 'Khác (tự điền Base URL)']].concat(profs.map(p => [p.id, esc(p.label)]));
+  return sel(pfx+'-prov', opts, profileOfBase(profs, src.base_url || ''), 'onchange="providerPicked(\''+pfx+'\')"');
+}
+function setDialect(pfx, want){
+  const d = document.getElementById(pfx+'-dialect');
+  if (d && want && [...d.options].some(o => o.value === want)) d.value = want;
+}
+function providerPicked(pfx){
+  const st = XP_FORM[pfx];
+  if (!st) return;
+  const p = st.profs.find(x => x.id === val(pfx+'-prov'));
+  const base = document.getElementById(pfx+'-base');
+  if (base){
+    base.value = p && p.base_url ? p.base_url : '';
+    if (p && p.base_hint) base.placeholder = p.base_hint;
+  }
+  setDialect(pfx, p && p.formats ? p.formats[st.kind] : '');
+  baseHintUpdate(pfx);
+}
+function borrowGroupOf(pfx){
+  const st = XP_FORM[pfx];
+  const refs = readBorrowRefs(pfx);
+  if (!st || !refs.length) return null;
+  const provs = (st.borrowable && st.borrowable.providers) || [];
+  return provs.find(g => g.provider === refs[0] || (g.credentials || []).some(c => c.ref === refs[0])) || null;
+}
+function baseHintUpdate(pfx){
+  const el = document.getElementById(pfx+'-basehint');
+  if (!el) return;
+  const g = val(pfx+'-base') ? null : borrowGroupOf(pfx);
+  if (!g || !g.base_url){ el.textContent = ''; return; }
+  const nha = g.profile_label && g.profile !== 'openai-compatible' ? ' ('+g.profile_label+')' : '';
+  el.textContent = 'Để trống Base URL: gọi theo khoá mượn, '+g.base_url+nha+'.';
+  setDialect(pfx, g.dialect);
+}
+function srcBaseHTML(x){
+  if (x.base_url) return esc(x.base_url);
+  if (x.base_from === 'borrow' && x.effective_base_url) return 'Theo khoá: '+esc(x.effective_base_url);
+  if (x.effective_base_url) return esc(x.effective_base_url)+' (mặc định)';
+  return '-';
+}
+
+/* Cây mượn khoá theo cụm hoặc từng khoá lẻ, tách rõ nhóm OAuth chỉ-đọc. Mỗi
+ * nhóm hiện địa chỉ thật nó sẽ được gọi; một nguồn chỉ mượn một nhóm. */
 function borrowRefsInit(p, borrowable){
   if (Array.isArray(p.borrow_refs) && p.borrow_refs.length) return p.borrow_refs.slice();
   if (!p.key_from) return [];
@@ -3921,6 +3979,7 @@ function borrowTreeHTML(pfx, borrowable, selectedRefs, excludeProvider){
       + '<input type="checkbox" data-role="bprov" value="'+esc(g.provider)+'"'+(whole ? ' checked' : '')+' onclick="event.stopPropagation()" onchange="borrowGroupChanged(this,\''+pfx+'\')">'
       + '<span class="chev">'+ICON.chevron+'</span>'
       + '<b title="'+esc(g.provider)+'">'+esc(gLabel)+' <span class="count">'+fmtInt(g.count || creds.length)+' khoá</span></b>'
+      + (g.base_url ? '<small class="mono muted" title="'+esc(g.base_url)+'">'+esc(shortURL(g.base_url))+'</small>' : '')
       + (g.source === 'mkp' ? pill('MKP', 'info') : pill('CPA', ''))
       + '</div>'
       + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'
@@ -3943,20 +4002,36 @@ function borrowCountText(refs){
   const n = (refs || []).length;
   return n ? fmtInt(n)+' mục đang mượn' : 'Không mượn';
 }
+function borrowOnlyGroup(g, pfx){
+  const box = document.getElementById(pfx+'-borrow');
+  if (!box || !g) return;
+  box.querySelectorAll('.tree-group').forEach(o => {
+    if (o === g) return;
+    o.querySelectorAll('input[data-role=bprov], input[data-role=bcred]').forEach(c => {
+      c.checked = false;
+      const row = c.closest('.tree-c');
+      if (row) row.classList.remove('on');
+    });
+  });
+}
 function borrowGroupChanged(cb, pfx){
   const g = cb.closest('.tree-group');
   if (cb.checked && g){
     g.querySelectorAll('input[data-role=bcred]').forEach(c => { c.checked = false; c.closest('.tree-c').classList.remove('on'); });
+    borrowOnlyGroup(g, pfx);
   }
   borrowUpdateCount(pfx);
+  baseHintUpdate(pfx);
 }
 function borrowCredChanged(cb, pfx){
   cb.closest('.tree-c').classList.toggle('on', cb.checked);
   if (cb.checked){
     const p = cb.closest('.tree-group').querySelector('input[data-role=bprov]');
     if (p) p.checked = false;
+    borrowOnlyGroup(cb.closest('.tree-group'), pfx);
   }
   borrowUpdateCount(pfx);
+  baseHintUpdate(pfx);
 }
 function borrowUpdateCount(pfx){
   const el = document.getElementById(pfx+'-borrow-count');
@@ -4149,7 +4224,7 @@ async function renderEmbeddings(){
     return tr([
       td(two(esc(p.name), esc(sourceKeySummary(p)))),
       td(esc(EMB_DIALECT[p.dialect] || p.dialect), 'muted'),
-      td('<span class="mono" style="font-size:12px">'+esc(p.base_url || (p.dialect === 'gemini' ? 'Google (mặc định)' : '-'))+'</span>'+(p.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(p.prefix)+'</div>' : ''), 'wrap'),
+      td('<span class="mono" style="font-size:12px">'+srcBaseHTML(p)+'</span>'+(p.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(p.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td('<span title="'+esc(p.error||'')+'">'+st+'</span>'),
       td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "embProviderForm('"+esc(p.id)+"')")+ibtn('trash', "embProviderDelete('"+esc(p.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
@@ -4251,7 +4326,7 @@ async function renderRerank(){
     return tr([
       td(two(esc(x.name), esc(sourceKeySummary(x)))),
       td(esc(RR_DIALECT[x.dialect] || x.dialect), 'muted'),
-      td((x.base_url ? '<span class="mono" style="font-size:12px">'+esc(x.base_url)+'</span>' : '<span class="muted">-</span>')+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
+      td('<span class="mono" style="font-size:12px">'+srcBaseHTML(x)+'</span>'+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(x.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(x.error)+'</div>' : ''), 'wrap'),
       td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "rrProviderForm('"+esc(x.id)+"')")+ibtn('trash', "rrProviderDelete('"+esc(x.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
@@ -4333,7 +4408,7 @@ async function renderLive(){
     return tr([
       td(two(esc(x.name), esc(sourceKeySummary(x)))),
       td('Gemini Live (WebSocket)', 'muted'),
-      td('<span class="mono" style="font-size:12px">'+esc(x.base_url || 'Google (mặc định)')+'</span>'+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
+      td('<span class="mono" style="font-size:12px">'+srcBaseHTML(x)+'</span>'+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(x.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(x.error)+'</div>' : ''), 'wrap'),
       td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "liveProviderForm('"+esc(x.id)+"')")+ibtn('trash', "liveProviderDelete('"+esc(x.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
@@ -4401,7 +4476,7 @@ async function renderDecide(){
       : '<span class="muted">Chưa gọi thử</span>';
     return tr([
       td(two(esc(s.name), esc(sourceKeySummary(s)))),
-      td('<span class="mono" style="font-size:12px">'+esc(s.base_url)+'</span>'+(s.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(s.prefix)+'</div>' : '')+soRouteLine(s.route), 'wrap'),
+      td('<span class="mono" style="font-size:12px">'+srcBaseHTML(s)+'</span>'+(s.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(s.prefix)+'</div>' : '')+soRouteLine(s.route), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(s.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(s.error)+'</div>' : ''), 'wrap'),
       td(probe, 'wrap'),
@@ -4450,10 +4525,12 @@ function soSourceForm(id){
     sub: 'Có thể nhập nhiều khoá riêng (xoay vòng tự động) và/hoặc mượn khoá từ CPA hay nguồn MKP khác.',
     width: 680,
     body: '<div style="display:grid;gap:12px">'
+      + ctl('Nhà cung cấp', providerPickHTML('so', 'systemone', _soBorrowable, s))
       + hai(ctl('Tên gọi', inp('so-name', s.name || '', 'Ví dụ OpenCode')),
             ctl('Proxy mặc định', inp('so-proxy', s.proxy_url || '', 'Để trống là theo credential CPA hoặc gọi thẳng')))
-      + ctl('Base URL', inp('so-base', s.base_url || '', _soDefaultBase || 'https://api.typesafe.ai'))
-      + '<span class="help">Địa chỉ gốc như TYPESAFE_BASE_URL của SDK. Plugin tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được. Để trống là TypeSafe.</span>'
+      + ctl('Base URL', inp('so-base', s.base_url || '', _soDefaultBase || 'https://api.typesafe.ai', 'text', 'oninput="baseHintUpdate(\'so\')"'))
+      + '<span class="help">Địa chỉ gốc như TYPESAFE_BASE_URL của SDK. Plugin tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được. Để trống: mượn khoá thì theo địa chỉ của khoá mượn, không mượn thì TypeSafe.</span>'
+      + '<span class="help" id="so-basehint"></span>'
       + ctl('Khoá riêng', keyRowsHTML('so', keyRowsInit(s)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('so', _soBorrowable, borrowRefsInit(s, _soBorrowable), s.provider || ''))
       + ctl('Model', modelRowsHTML('so-models', s.models || [], ['Ví dụ jev-1.13-free', 'Bí danh model (tùy chọn)']))
@@ -4613,15 +4690,17 @@ function embProviderForm(id){
     sub: 'Khoá riêng được mã hoá bằng encryption_key của plugin và không bao giờ hiện lại. Có thể nhập nhiều khoá hoặc mượn khoá từ nguồn khác.',
     width: 680,
     body: '<div style="display:grid;gap:12px">'
+      + ctl('Nhà cung cấp', providerPickHTML('emp', 'embed', _embBorrowable, p))
       + hai(ctl('Tên gọi', inp('emp-name', p.name || '', 'Ví dụ Jina')),
             ctl('Giao thức', sel('emp-dialect', [['openai', EMB_DIALECT.openai], ['gemini', EMB_DIALECT.gemini]], p.dialect)))
-      + hai(ctl('Base URL', inp('emp-base', p.base_url || '', 'https://api.jina.ai/v1')),
+      + hai(ctl('Base URL', inp('emp-base', p.base_url || '', 'https://api.jina.ai/v1', 'text', 'oninput="baseHintUpdate(\'emp\')"')),
             ctl('Proxy mặc định', inp('emp-proxy', p.proxy_url || '', 'Để trống là gọi thẳng')))
+      + '<span class="help" id="emp-basehint"></span>'
       + ctl('Khoá riêng', keyRowsHTML('emp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('emp', _embBorrowable, borrowRefsInit(p, _embBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('emp-models', p.models || [], ['Ví dụ jina-embeddings-v3', 'Bí danh model (tùy chọn)']))
       + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('embed','emp','"+esc(id || '')+"')")+'</div><div id="emp-list"></div>'
-      + '<span class="help">Mỗi hàng một model, như CPA: tên gửi nhà cung cấp, và bí danh là tên khách gọi. Giao thức Gemini để trống Base URL là gọi Google. Giao thức tương thích OpenAI tự dò /embeddings, /multimodalembeddings và /contextualizedembeddings cho từng model.</span>'
+      + '<span class="help">Mỗi hàng một model, như CPA: tên gửi nhà cung cấp, và bí danh là tên khách gọi. Giao thức Gemini để trống Base URL là gọi Google; mượn khoá mà để trống Base URL thì gọi theo địa chỉ và giao thức của khoá mượn. Giao thức tương thích OpenAI tự dò /embeddings, /multimodalembeddings và /contextualizedembeddings cho từng model.</span>'
       + advancedFieldsHTML('emp', p)
       + hai(ctl('Ưu tiên', inp('emp-prio', String(p.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('emp-disabled', !!p.disabled))+'</div>')
@@ -4682,10 +4761,12 @@ function rrProviderForm(id){
     sub: 'Có thể nhập nhiều khoá riêng (mã hoá bằng encryption_key) và/hoặc mượn khoá từ cụm Embeddings / CPA.',
     width: 680,
     body: '<div style="display:grid;gap:12px">'
+      + ctl('Nhà cung cấp', providerPickHTML('rrp', 'rerank', _rrBorrowable, p))
       + hai(ctl('Tên gọi', inp('rrp-name', p.name || '', 'Ví dụ Cohere hoặc Jina')),
             ctl('Giao thức', sel('rrp-dialect', [['openai', RR_DIALECT.openai], ['cohere', RR_DIALECT.cohere], ['voyage', RR_DIALECT.voyage], ['tei', RR_DIALECT.tei]], p.dialect)))
-      + hai(ctl('Base URL', inp('rrp-base', p.base_url || '', 'https://api.cohere.com hoặc https://api.jina.ai/v1')),
+      + hai(ctl('Base URL', inp('rrp-base', p.base_url || '', 'Chọn nhà cung cấp ở trên, hoặc điền địa chỉ', 'text', 'oninput="baseHintUpdate(\'rrp\')"')),
             ctl('Proxy mặc định', inp('rrp-proxy', p.proxy_url || '', 'Để trống là gọi thẳng')))
+      + '<span class="help" id="rrp-basehint"></span>'
       + ctl('Khoá riêng', keyRowsHTML('rrp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('rrp', _rrBorrowable, borrowRefsInit(p, _rrBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('rrp-models', p.models || [], ['Ví dụ rerank-v3.5', 'Bí danh model (tùy chọn)']))
@@ -4750,9 +4831,11 @@ function liveProviderForm(id){
     sub: 'Có thể nhập nhiều khoá Gemini riêng hoặc mượn khoá API key sẵn có từ CPA / nguồn MKP khác.',
     width: 680,
     body: '<div style="display:grid;gap:12px">'
+      + ctl('Nhà cung cấp', providerPickHTML('lvp', 'live', _liveBorrowable, p))
       + hai(ctl('Tên gọi', inp('lvp-name', p.name || '', 'Ví dụ Google AI Studio')),
             ctl('Proxy mặc định', inp('lvp-proxy', p.proxy_url || '', 'Để trống là gọi thẳng')))
-      + ctl('Base URL', inp('lvp-base', p.base_url || '', 'Để trống là https://generativelanguage.googleapis.com'))
+      + ctl('Base URL', inp('lvp-base', p.base_url || '', 'Để trống là https://generativelanguage.googleapis.com', 'text', 'oninput="baseHintUpdate(\'lvp\')"'))
+      + '<span class="help" id="lvp-basehint"></span>'
       + ctl('Khoá riêng', keyRowsHTML('lvp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('lvp', _liveBorrowable, borrowRefsInit(p, _liveBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('lvp-models', p.models || [], ['Ví dụ gemini-2.5-flash-native-audio-preview', 'Bí danh model (tùy chọn)']))

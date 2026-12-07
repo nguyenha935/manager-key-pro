@@ -22,6 +22,10 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 	out := BorrowableOptions{
 		Providers:        []BorrowableProvider{},
 		UnsupportedOAuth: []UnsupportedOAuthGroup{},
+		Profiles:         ProfilesFor(kind),
+	}
+	if out.Profiles == nil {
+		out.Profiles = []Profile{}
 	}
 	provMap := map[string]*BorrowableProvider{}
 	var order []string
@@ -39,6 +43,7 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 			BaseURL:      ep.BaseURL,
 			Profile:      ep.Profile.ID,
 			ProfileLabel: ep.Profile.Label,
+			Dialect:      ep.Dialect(kind),
 			Credentials:  []BorrowableCredential{},
 		}
 		provMap[prov] = p

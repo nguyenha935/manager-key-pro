@@ -171,3 +171,30 @@ func TestLayDanhSachModelMuonKhoaHoiDungNha(t *testing.T) {
 		t.Fatalf("mượn trộn phải báo lỗi và không gửi khoá đi đâu: %v %+v", seen, res)
 	}
 }
+
+func TestCayMuonKhoaGuiHoSoVaKhuonChoForm(t *testing.T) {
+	db, _ := openTestDB(t)
+	host := testHost("https://a.example/v1", "https://b.example/v1")
+	opts, err := BuildBorrowable(db, host, "", KindEmbed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, p := range opts.Profiles {
+		ids = append(ids, p.ID)
+	}
+	if strings.Join(ids, ",") != "gemini,voyage,jina,openai,xai,openai-compatible" {
+		t.Errorf("hồ sơ của Embeddings: %v", ids)
+	}
+	for _, g := range opts.Providers {
+		if g.Provider == "gemini" && g.Dialect != "gemini" {
+			t.Errorf("nhóm Gemini ở Embeddings phải mang khuôn gemini, nhận %q", g.Dialect)
+		}
+		if g.Provider == "openai-compatible-a" && g.Dialect != "openai" {
+			t.Errorf("nhóm OpenAI-compatible ở Embeddings phải mang khuôn openai, nhận %q", g.Dialect)
+		}
+	}
+	if rr, _ := BuildBorrowable(db, host, "", KindRerank); len(rr.Profiles) == 0 || rr.Profiles[0].ID != ProfileCohere || rr.Profiles[0].Formats[KindRerank] != "cohere" {
+		t.Errorf("Rerank phải có Cohere với khuôn cohere đứng đầu: %+v", rr.Profiles)
+	}
+}

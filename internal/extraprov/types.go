@@ -265,6 +265,9 @@ type BorrowableProvider struct {
 	BaseURL      string `json:"base_url,omitempty"`
 	Profile      string `json:"profile,omitempty"`
 	ProfileLabel string `json:"profile_label,omitempty"`
+	// Dialect là khuôn của loại API đang xem theo nhóm khoá này (rỗng khi
+	// không biết); nguồn để trống Base URL mà mượn nhóm này sẽ dùng khuôn ấy.
+	Dialect string `json:"dialect,omitempty"`
 }
 
 // UnsupportedOAuthGroup thống kê chỉ-đọc các tài khoản OAuth đang hoạt động
@@ -279,6 +282,9 @@ type UnsupportedOAuthGroup struct {
 type BorrowableOptions struct {
 	Providers        []BorrowableProvider    `json:"providers"`
 	UnsupportedOAuth []UnsupportedOAuthGroup `json:"unsupported_oauth"`
+	// Profiles là các nhà cung cấp có sẵn cấu hình cho loại API đang xem, để
+	// form nguồn điền địa chỉ và khuôn khi chọn.
+	Profiles []Profile `json:"profiles"`
 }
 
 // FetchModelsRequest là đầu vào cho POST /admin/api/<kind>/models/fetch.
