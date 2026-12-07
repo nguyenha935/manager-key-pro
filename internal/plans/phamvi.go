@@ -113,6 +113,35 @@ func IsLegacyOwnFamily(prov string) bool {
 	}
 }
 
+// VirtualBorrowSourceID tách mã nguồn gốc "mkp-<kind>:<hex>" từ mã khoá mượn
+// ảo "mkp-<kind>:<hex>:bm-<suffix>". Tuyệt đối không khớp khoá riêng phụ
+// "mkp-<kind>:<hex>:<6hex>" để giữ nguyên cô lập giữa các khoá riêng cùng nguồn.
+func VirtualBorrowSourceID(authID string) (sourceID string, ok bool) {
+	authID = strings.TrimSpace(authID)
+	for _, k := range []string{"embed", "rerank", "live", "systemone"} {
+		pfx := "mkp-" + k + ":"
+		if len(authID) <= len(pfx) || !strings.EqualFold(authID[:len(pfx)], pfx) {
+			continue
+		}
+		rest := authID[len(pfx):]
+		idx := strings.IndexByte(rest, ':')
+		if idx <= 0 {
+			return "", false
+		}
+		hexPart := strings.TrimSpace(rest[:idx])
+		sub := rest[idx+1:]
+		if hexPart == "" || len(sub) <= 3 || !strings.EqualFold(sub[:3], "bm-") {
+			return "", false
+		}
+		suffix := strings.TrimSpace(sub[3:])
+		if suffix == "" || strings.Contains(suffix, ":") {
+			return "", false
+		}
+		return "mkp-" + k + ":" + hexPart, true
+	}
+	return "", false
+}
+
 // RefMatches báo credential (nhà cung cấp, mã) có nằm trong danh sách mục không.
 // Credential không khai nhà cung cấp thì không khớp mục nào: không ai chứng minh
 // được nó thuộc về đâu.
@@ -133,6 +162,11 @@ func RefMatches(refs []string, provider, id string) bool {
 			}
 			if id != "" && strings.EqualFold(credID, id) {
 				return true // đúng credential này, không ăn lan sang khoá khác cùng nguồn
+			}
+			// Khoá mượn ảo ":bm-" nằm dưới credential gốc <sourceID> của nguồn riêng,
+			// không ăn lan sang khoá riêng phụ ":<6hex>".
+			if srcOfID, ok := VirtualBorrowSourceID(id); ok && strings.EqualFold(credID, srcOfID) {
+				return true
 			}
 			continue
 		}

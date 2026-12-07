@@ -13,6 +13,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/usage"
 )
@@ -276,5 +277,172 @@ openai-compatibility:
 	s, ok := h.settlement(id, "served")
 	if !ok || outcome != "ok" || s.TotalTokens != 40 || s.CostMicro != 80 {
 		t.Fatalf("dòng chốt với prefix: ok=%v outcome=%s s=%+v (muốn 40 token, 80 micro)", ok, outcome, s)
+	}
+}
+
+// TestExtraProvQA741MuonCumChayQuaAccountRefVaDemUsage chứng minh nguồn riêng
+// mượn cụm >= 2 khoá CPA vẫn đi qua được cổng gói khi AccountRef ghim đúng
+// credential gốc "<source.Provider>:<source.ID>", được đếm đủ bởi
+// plans.CredentialUsage / plans.SourceCapUsed và hiển thị nhãn thân thiện.
+func TestExtraProvQA741MuonCumChayQuaAccountRefVaDemUsage(t *testing.T) {
+	h := newHarness(t)
+
+	up := &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) {
+		if !strings.HasSuffix(c.Path, "/embeddings") {
+			return 404, `{"error":{"message":"not found"}}`
+		}
+		return 200, openaiTrảVector(c, true)
+	}}
+	srv := httptest.NewServer(up)
+	t.Cleanup(srv.Close)
+
+	cfg := fmt.Sprintf(`port: 8317
+gemini-api-key:
+  - api-key: gkey-borrow-1
+    base-url: %[1]s
+    models:
+      - name: gemini-embedding-2
+  - api-key: gkey-borrow-2
+    base-url: %[1]s
+    models:
+      - name: gemini-embedding-2
+`, srv.URL)
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := writeFile(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := embed.New(h.db, h.engine, func() string { return cfgPath })
+	svc.Secret = h.app.Secret
+	h.app.Embed = svc
+	h.engine.Gate = gateAdapter{db: h.db, servedByKind: h.app.servedByKind}
+
+	p, err := svc.SaveProvider(embed.ProviderInput{
+		Name:       "Voyage Borrow Cluster",
+		Dialect:    embed.DialectOpenAI,
+		BaseURL:    srv.URL + "/v1",
+		BorrowRefs: []string{"gemini"},
+		Models:     []catalog.ConfigModel{{Name: "voyage-borrow-4"}},
+	})
+	if err != nil {
+		t.Fatalf("SaveProvider mượn cụm: %v", err)
+	}
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('voyage-borrow-4', 1000000, 0, 'admin', ?)`, store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	svc.SyncNow(context.Background())
+
+	total := int64(1_000_000_000)
+	accountRef := p.Provider + ":" + p.ID
+	grp, err := plans.Attach(h.db, plans.AttachInput{
+		KeyID: h.keyID, UserID: h.userID, QuotaMode: plans.ModeLifetime,
+		Lines:     []plans.Line{{Dimension: plans.DimensionCredit, TotalAmount: &total}},
+		PkgRefs:   []string{accountRef},
+		CreatedBy: "test",
+	})
+	if err != nil {
+		t.Fatalf("Attach gói ghim AccountRef: %v", err)
+	}
+
+	eh := &embedHarness{harness: h, svc: svc}
+	for i := 0; i < 2; i++ {
+		rec, _ := eh.post(`{"model":"voyage-borrow-4","input":["câu kiểm tra mượn cụm"]}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("QA-74-1: lượt %d với AccountRef=%s trả %d: %s", i+1, accountRef, rec.Code, rec.Body.String())
+		}
+	}
+
+	usedReq, err := plans.CredentialUsage(h.db, grp.ID, plans.Credential{
+		AccountRef: accountRef, CapDimension: plans.DimensionRequest, CapAmount: 100, CapWindowHours: 24,
+	})
+	if err != nil || usedReq != 2 {
+		t.Fatalf("QA-74-1: CredentialUsage(%s) = %d (%v), muốn 2", accountRef, usedReq, err)
+	}
+	capReq, err := plans.SourceCapUsed(h.db, plans.SourceCap{
+		Ref: accountRef, Dimension: plans.DimensionRequest, Amount: 100, WindowHours: 24,
+	}, store.Now())
+	if err != nil || capReq != 2 {
+		t.Fatalf("QA-74-1: SourceCapUsed(%s) = %d (%v), muốn 2", accountRef, capReq, err)
+	}
+	id, _, outcome, _, _ := eh.lastRequest()
+	s, ok := h.settlement(id, "served")
+	if !ok || outcome != "ok" || !strings.HasPrefix(s.AuthID, p.ID+":bm-") {
+		t.Fatalf("QA-74-1: dòng chốt sai: ok=%v outcome=%s auth_id=%q", ok, outcome, s.AuthID)
+	}
+	if lbl, sub := usage.Label(h.db, "provider_key", s.AuthID); lbl != "Voyage Borrow Cluster · khoá mượn" || !strings.Contains(sub, p.Provider) {
+		t.Fatalf("QA-74-1: usage.Label(provider_key, %s) = (%q, %q)", s.AuthID, lbl, sub)
+	}
+}
+
+// TestExtraProvQA742EmbedClusterCoolingChiBaoKhiTatCaActiveNghi chứng minh khi
+// chỉ 1/2 khoá trong cụm Gemini bị 429 vào cooling, TargetView.Cooling của hàng
+// cụm phải bằng 0 (còn khoá rảnh), còn Members vẫn đánh dấu đúng 1 khoá cooling.
+func TestExtraProvQA742EmbedClusterCoolingChiBaoKhiTatCaActiveNghi(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(1_000_000_000)
+
+	google := &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) {
+		if c.Key == "gkey-cool-1" {
+			return http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`
+		}
+		return http.StatusOK, googleTrảVector(c)
+	}}
+	srv := httptest.NewServer(google)
+	t.Cleanup(srv.Close)
+
+	cfg := fmt.Sprintf(`port: 8317
+gemini-api-key:
+  - api-key: gkey-cool-1
+    base-url: %[1]s
+    models:
+      - name: gemini-embedding-2
+  - api-key: gkey-cool-2
+    base-url: %[1]s
+    models:
+      - name: gemini-embedding-2
+`, srv.URL)
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := writeFile(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, origin, updated_at)
+		VALUES ('gemini-embedding-2', 1000000, 0, 'admin', ?)`, store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	svc := embed.New(h.db, h.engine, func() string { return cfgPath })
+	svc.Secret = h.app.Secret
+	if _, err := svc.Scan(); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	eh := &embedHarness{harness: h, svc: svc}
+	for i := 0; i < 4; i++ {
+		rec, _ := eh.post(`{"model":"gemini-embedding-2","input":"xin chào"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("lượt %d trả %d: %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+
+	ov, err := svc.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Targets) != 1 || !ov.Targets[0].IsCluster || len(ov.Targets[0].Members) != 2 {
+		t.Fatalf("cụm embed sai: %+v", ov.Targets)
+	}
+	coolCount := 0
+	for _, mem := range ov.Targets[0].Members {
+		if mem.Cooling {
+			coolCount++
+		}
+	}
+	if coolCount != 1 {
+		t.Fatalf("muốn đúng 1 thành viên đang cooling, nhận %d (%+v)", coolCount, ov.Targets[0].Members)
+	}
+	if ov.Targets[0].Cooling != 0 {
+		t.Fatalf("QA-74-2: chỉ 1/2 khoá cooling mà TargetView.Cooling = %d, muốn 0", ov.Targets[0].Cooling)
 	}
 }

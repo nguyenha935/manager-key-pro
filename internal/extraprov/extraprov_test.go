@@ -84,7 +84,7 @@ func TestSaveSourceDaKhoaGiuKhoaCuVaBorrowRefs(t *testing.T) {
 	if rErr != "" || len(rMems) != 2 {
 		t.Fatalf("ResolveSourceMembers rerank = %d (%q), muốn 2", len(rMems), rErr)
 	}
-	if !strings.HasPrefix(rMems[0].ID, rerankSrc.ID+":b") || !strings.HasPrefix(rMems[1].ID, rerankSrc.ID+":b") || rMems[0].ID == rMems[1].ID {
+	if !strings.HasPrefix(rMems[0].ID, rerankSrc.ID+":bm-") || !strings.HasPrefix(rMems[1].ID, rerankSrc.ID+":bm-") || rMems[0].ID == rMems[1].ID {
 		t.Fatalf("ID ảo cho đa khoá mượn sai: %q vs %q", rMems[0].ID, rMems[1].ID)
 	}
 	if rMems[0].Provider != rerankSrc.Provider || rMems[1].Provider != rerankSrc.Provider {
@@ -240,5 +240,43 @@ func TestMatchModelForcePrefixVaBuildBorrowableVaCatalogHint(t *testing.T) {
 	wrote, err := ReplaceProtocols(db, KindEmbed, "missing-unit", "m-alpha", []ProtocolRow{{Protocol: "openai", State: StateOK, StateAt: now}})
 	if err != nil || wrote {
 		t.Fatalf("ReplaceProtocols cho target không tồn tại phải trả wrote=false, nhận (%v,%v)", wrote, err)
+	}
+}
+
+func TestQA742UnitCoolingChiBaoKhiTatCaActiveNghi(t *testing.T) {
+	u := ScanUnit{
+		UnitID:    "cluster:gemini:abc",
+		IsCluster: true,
+		Members: []ResolvedMember{
+			{ID: "m1"},
+			{ID: "m2"},
+			{ID: "m3"},
+		},
+	}
+	cool := map[string]int64{"m1": 5000}
+	fn := func(id string) (bool, int64) {
+		v := cool[id]
+		return v > 0, v
+	}
+
+	// 1/3 active cooling -> 0.
+	if got := UnitCooling(u, nil, fn); got != 0 {
+		t.Fatalf("1/3 active cooling = %d, muốn 0", got)
+	}
+	// 3/3 active cooling -> min(until).
+	cool["m2"] = 3000
+	cool["m3"] = 7000
+	if got := UnitCooling(u, nil, fn); got != 3000 {
+		t.Fatalf("3/3 active cooling = %d, muốn 3000", got)
+	}
+	// m3 bị tắt (không cooling), chỉ m1 + m2 active và cả hai đều cooling -> min(5000, 4000) = 4000.
+	cool["m2"] = 4000
+	delete(cool, "m3")
+	if got := UnitCooling(u, []string{"m3"}, fn); got != 4000 {
+		t.Fatalf("1 disabled + 2/2 active cooling = %d, muốn 4000", got)
+	}
+	// Tắt hết cả 3 (0 active) -> 0.
+	if got := UnitCooling(u, []string{"m1", "m2", "m3"}, fn); got != 0 {
+		t.Fatalf("0 active = %d, muốn 0", got)
 	}
 }

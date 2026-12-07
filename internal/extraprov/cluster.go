@@ -274,6 +274,32 @@ func BuildMemberViews(u ScanUnit, targetEnabled bool, disabledMembers []string, 
 	return out
 }
 
+// UnitCooling trả mốc (ms) sớm nhất một đơn vị (cụm hoặc nguồn) hết nghỉ khi
+// TẤT CẢ thành viên đang bật (ActiveMembers) đều đang cooling; nếu còn ít nhất
+// một thành viên active không cooling hoặc không có thành viên active nào thì
+// trả 0. Dùng chung cho embed, rerank và live để không báo "đang nghỉ" giả ở
+// cấp cụm khi chỉ 1/N khoá bị cooling.
+func UnitCooling(u ScanUnit, disabledMembers []string, coolingFn func(id string) (bool, int64)) int64 {
+	if coolingFn == nil {
+		return 0
+	}
+	active := ActiveMembers(u, disabledMembers)
+	if len(active) == 0 {
+		return 0
+	}
+	var soonest int64
+	for _, m := range active {
+		busy, until := coolingFn(m.ID)
+		if !busy {
+			return 0
+		}
+		if until > 0 && (soonest == 0 || until < soonest) {
+			soonest = until
+		}
+	}
+	return soonest
+}
+
 func parseDisabledMembers(raw string) []string {
 	var list []string
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {

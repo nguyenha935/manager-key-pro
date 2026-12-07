@@ -293,6 +293,9 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 		if mã == "" {
 			câu += ` AND (provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
 			tham = append(tham, nhàCC, legacyFam, srcID, srcID+":%")
+		} else if strings.EqualFold(mã, srcID) {
+			câu += ` AND (auth_id = ? OR auth_id LIKE ?) AND (provider = ? OR provider = ?)`
+			tham = append(tham, mã, srcID+":bm-%", nhàCC, legacyFam)
 		} else {
 			câu += ` AND auth_id = ? AND (provider = ? OR provider = ?)`
 			tham = append(tham, mã, nhàCC, legacyFam)

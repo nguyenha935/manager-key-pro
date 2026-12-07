@@ -63,12 +63,13 @@ func NewSubKeyID(sourceID string) (string, error) {
 	return sourceID + ":" + h, nil
 }
 
-// VirtualBorrowID sinh mã định danh tất định "<sourceID>:b<6 hex>" cho khoá
-// mượn khi nguồn riêng có từ hai khoá hiệu lực trở lên. Nhờ dạng "mkp-<kind>:<hex>:...",
-// plans.ProviderFromOwnAuthID luôn suy chuẩn về đúng Provider của nguồn riêng.
+// VirtualBorrowID sinh mã định danh tất định "<sourceID>:bm-<6 hex>" cho khoá
+// mượn khi nguồn riêng có từ hai khoá hiệu lực trở lên. Tiền tố ":bm-" tách
+// biệt hoàn toàn khỏi NewSubKeyID ("<sourceID>:<6 hex>") để plans và usage nhận
+// diện chính xác khoá mượn mà không ăn lan sang khoá riêng phụ cùng nguồn.
 func VirtualBorrowID(sourceID, borrowedID string) string {
 	sum := sha256.Sum256([]byte(sourceID + "\x00" + borrowedID))
-	return sourceID + ":b" + hex.EncodeToString(sum[:3])
+	return sourceID + ":bm-" + hex.EncodeToString(sum[:3])
 }
 
 // Last4 lấy tối đa bốn ký tự cuối của khoá để nhận diện mà không lộ bí mật.

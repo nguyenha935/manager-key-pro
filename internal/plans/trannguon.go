@@ -107,6 +107,9 @@ func SourceCapUsed(db *store.DB, c SourceCap, now int64) (int64, error) {
 		if id == "" {
 			where = `(provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
 			args = []any{prov, legacyFam, srcID, srcID + ":%"}
+		} else if strings.EqualFold(id, srcID) {
+			where = `(auth_id = ? OR auth_id LIKE ?) AND (provider = ? OR provider = ?)`
+			args = []any{id, srcID + ":bm-%", prov, legacyFam}
 		} else {
 			where = `auth_id = ? AND (provider = ? OR provider = ?)`
 			args = []any{id, prov, legacyFam}

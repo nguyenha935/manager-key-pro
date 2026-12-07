@@ -2,6 +2,7 @@ package live
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -25,23 +26,25 @@ type ModelView struct {
 
 // TargetView là một cặp (cụm hoặc nguồn riêng, model Live) trong extra_targets.
 type TargetView struct {
-	CredentialID string                       `json:"credential_id"`
-	Provider     string                       `json:"provider"`
-	Kind         string                       `json:"kind"`
-	Label        string                       `json:"label"`
-	Model        string                       `json:"model"`
-	Upstream     string                       `json:"upstream"`
-	Dialect      string                       `json:"dialect"`
-	DetectedBy   string                       `json:"detected_by"`
-	Enabled      bool                         `json:"enabled"`
-	State        string                       `json:"state"`
-	StateAt      int64                        `json:"state_at"`
-	HTTPStatus   int                          `json:"http_status"`
-	Detail       string                       `json:"detail"`
-	Protocols    []extraprov.ProtocolRow      `json:"protocols"`
-	Cooling      int64                        `json:"cooling"`
-	IsCluster    bool                         `json:"is_cluster"`
-	Members      []extraprov.TargetMemberView `json:"members"`
+	CredentialID  string                       `json:"credential_id"`
+	Provider      string                       `json:"provider"`
+	Kind          string                       `json:"kind"`
+	Label         string                       `json:"label"`
+	Model         string                       `json:"model"`
+	Upstream      string                       `json:"upstream"`
+	Dialect       string                       `json:"dialect"`
+	DetectedBy    string                       `json:"detected_by"`
+	Enabled       bool                         `json:"enabled"`
+	State         string                       `json:"state"`
+	StateAt       int64                        `json:"state_at"`
+	HTTPStatus    int                          `json:"http_status"`
+	Detail        string                       `json:"detail"`
+	Protocols     []extraprov.ProtocolRow      `json:"protocols"`
+	Cooling       int64                        `json:"cooling"`
+	IsCluster     bool                         `json:"is_cluster"`
+	MemberCount   int                          `json:"member_count,omitempty"`
+	ActiveMembers int                          `json:"active_members,omitempty"`
+	Members       []extraprov.TargetMemberView `json:"members"`
 }
 
 // SessionView là một phiên đang mở.
@@ -157,39 +160,36 @@ func (s *Service) Overview() (Overview, error) {
 			kind := ""
 			lbl := labels[tr.UnitID]
 			isCluster := false
+			memberCount := 0
+			activeCount := 0
 			var members []extraprov.TargetMemberView
 			var coolUntil int64
 			if hasUnit {
 				kind = u.Kind
 				isCluster = u.IsCluster
-				disSet := map[string]bool{}
-				for _, dm := range tr.DisabledMembers {
-					disSet[dm] = true
-				}
-				members = make([]extraprov.TargetMemberView, 0, len(u.Members))
-				for _, m := range u.Members {
-					busy, until := s.cooling(m.ID, now)
-					if busy && (coolUntil == 0 || until < coolUntil) {
-						coolUntil = until
+				memberCount = len(u.Members)
+				activeCount = len(extraprov.ActiveMembers(u, tr.DisabledMembers))
+				members = extraprov.BuildMemberViews(u, tr.Enabled, tr.DisabledMembers, func(cid string) bool {
+					busy, _ := s.cooling(cid, now)
+					return busy
+				})
+				for i := range members {
+					if ml := labels[members[i].CredentialID]; ml != "" {
+						members[i].Label = ml
 					}
-					ml := labels[m.ID]
-					if ml == "" {
-						ml = m.Label
-					}
-					members = append(members, extraprov.TargetMemberView{
-						CredentialID: m.ID,
-						Label:        ml,
-						Enabled:      !disSet[m.ID],
-						Cooling:      busy,
-					})
 				}
+				coolUntil = extraprov.UnitCooling(u, tr.DisabledMembers, func(cid string) (bool, int64) {
+					return s.cooling(cid, now)
+				})
 				if lbl == "" {
 					if isCluster {
-						lbl = u.Provider + " (" + u.Kind + ")"
+						lbl = fmt.Sprintf("%s (%d/%d khoá)", u.Provider, activeCount, memberCount)
 					} else if len(members) > 0 {
 						lbl = members[0].Label
 					}
 				}
+			} else if busy, until := s.cooling(tr.UnitID, now); busy {
+				coolUntil = until
 			}
 			pRows := protos[[2]string{tr.UnitID, tr.Model}]
 			if pRows == nil {
@@ -199,23 +199,25 @@ func (s *Service) Overview() (Overview, error) {
 				members = []extraprov.TargetMemberView{}
 			}
 			out.Targets = append(out.Targets, TargetView{
-				CredentialID: tr.UnitID,
-				Provider:     tr.Provider,
-				Kind:         kind,
-				Label:        lbl,
-				Model:        tr.Model,
-				Upstream:     tr.Upstream,
-				Dialect:      tr.Dialect,
-				DetectedBy:   tr.DetectedBy,
-				Enabled:      tr.Enabled,
-				State:        tr.State,
-				StateAt:      tr.StateAt,
-				HTTPStatus:   tr.HTTPStatus,
-				Detail:       tr.Detail,
-				Protocols:    pRows,
-				Cooling:      coolUntil,
-				IsCluster:    isCluster,
-				Members:      members,
+				CredentialID:  tr.UnitID,
+				Provider:      tr.Provider,
+				Kind:          kind,
+				Label:         lbl,
+				Model:         tr.Model,
+				Upstream:      tr.Upstream,
+				Dialect:       tr.Dialect,
+				DetectedBy:    tr.DetectedBy,
+				Enabled:       tr.Enabled,
+				State:         tr.State,
+				StateAt:       tr.StateAt,
+				HTTPStatus:    tr.HTTPStatus,
+				Detail:        tr.Detail,
+				Protocols:     pRows,
+				Cooling:       coolUntil,
+				IsCluster:     isCluster,
+				MemberCount:   memberCount,
+				ActiveMembers: activeCount,
+				Members:       members,
 			})
 		}
 	}

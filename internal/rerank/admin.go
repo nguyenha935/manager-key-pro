@@ -115,11 +115,9 @@ func (s *Service) Overview() (Overview, error) {
 			if v.Label == "" && u.IsCluster {
 				v.Label = fmt.Sprintf("%s (%d/%d khoá)", u.Provider, v.ActiveMembers, v.MemberCount)
 			}
-			for _, m := range u.Members {
-				if busy, until := s.cooling(m.ID, now); busy && until > v.Cooling {
-					v.Cooling = until
-				}
-			}
+			v.Cooling = extraprov.UnitCooling(u, r.DisabledMembers, func(cid string) (bool, int64) {
+				return s.cooling(cid, now)
+			})
 		} else if busy, until := s.cooling(v.CredentialID, now); busy {
 			v.Cooling = until
 		}

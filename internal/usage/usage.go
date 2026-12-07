@@ -480,6 +480,39 @@ func Label(db *store.DB, group, key string) (string, string) {
 		if err := db.SQL().QueryRow(`
 			SELECT COALESCE(label, ''), COALESCE(base_url, ''), COALESCE(provider, '')
 			  FROM upstream_accounts WHERE id = ?`, key).Scan(&label, &baseURL, &provider); err != nil {
+			if srcID, ok := plans.VirtualBorrowSourceID(key); ok {
+				var srcName, srcBase, srcProv string
+				if errSrc := db.SQL().QueryRow(`
+					SELECT COALESCE(name, ''), COALESCE(base_url, ''), COALESCE(provider, '')
+					  FROM extra_sources WHERE id = ?`, srcID).Scan(&srcName, &srcBase, &srcProv); errSrc == nil {
+					srcName = strings.TrimSpace(srcName)
+					if srcName == "" {
+						srcName = ShortID(srcID)
+					}
+					sub := strings.TrimSpace(srcProv)
+					if srcBase = strings.TrimSpace(srcBase); srcBase != "" {
+						sub = strings.TrimSpace(sub + " · " + srcBase)
+					}
+					return srcName + " · khoá mượn", sub
+				}
+				var uLabel, uBase, uProv, uStatus string
+				if errUp := db.SQL().QueryRow(`
+					SELECT COALESCE(label, ''), COALESCE(base_url, ''), COALESCE(provider, ''), COALESCE(status, '')
+					  FROM upstream_accounts WHERE id = ?`, srcID).Scan(&uLabel, &uBase, &uProv, &uStatus); errUp == nil {
+					uLabel = strings.TrimSpace(uLabel)
+					if uLabel == "" {
+						uLabel = ShortID(srcID)
+					}
+					sub := strings.TrimSpace(uProv)
+					if uBase = strings.TrimSpace(uBase); uBase != "" {
+						sub = strings.TrimSpace(sub + " · " + uBase)
+					}
+					if uStatus == "gone" || uStatus == "" {
+						sub = strings.TrimSpace(sub + " · đã gỡ")
+					}
+					return uLabel + " · khoá mượn", sub
+				}
+			}
 			return ShortID(key), ""
 		}
 		if label == "" {
