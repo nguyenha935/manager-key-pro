@@ -161,10 +161,10 @@ func listRoots(base string) []string {
 	return dedupe(out)
 }
 
-// listCandidates trả các địa chỉ danh sách thử, theo thứ tự. Danh sách của
-// Gemini (/v1beta/models, cỡ trang lớn nhất) đứng đầu với địa chỉ của Google,
-// đứng cuối với địa chỉ chưa biết, và không có với nhà chính chủ khác: /v1/models của Google không có model quyết định
-// (28 model, 0 model quyết định — đo 2026-12-07).
+// listCandidates trả các địa chỉ danh sách thử, theo thứ tự. Với địa chỉ của
+// Google, danh sách Gemini (/v1beta/models, cỡ trang lớn nhất) đứng đầu:
+// /v1/models của Google không có model quyết định (28 model, 0 model quyết
+// định — đo 2026-12-07). Địa chỉ khác giữ đúng bốn đường như trước.
 func listCandidates(base string) []string {
 	var out, gemini []string
 	for _, r := range listRoots(base) {
@@ -176,14 +176,10 @@ func listCandidates(base string) []string {
 		)
 		gemini = append(gemini, r+"/v1beta/models?pageSize=1000")
 	}
-	switch p, ok := extraprov.ProfileForBase(base); {
-	case ok && p.ID == extraprov.ProfileGemini:
+	if p, ok := extraprov.ProfileForBase(base); ok && p.ID == extraprov.ProfileGemini {
 		return dedupe(append(gemini, out...))
-	case ok:
-		// Nhà chính chủ khác Google không có danh sách khuôn Gemini.
-		return dedupe(out)
 	}
-	return dedupe(append(out, gemini...))
+	return dedupe(out)
 }
 
 func dedupe(in []string) []string {

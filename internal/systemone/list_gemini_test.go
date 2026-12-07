@@ -14,10 +14,11 @@ import (
 
 // TestDanhSachGoKhoaTayDocDungKhuonGemini: đường gõ khoá tay của Decision đọc
 // {"models":[{"name"}]} của Gemini thành khuôn TypeSafe (mọi model là model
-// quyết định) và chỉ đọc trang đầu.
+// quyết định) và chỉ đọc trang đầu. Máy chủ giả trả khuôn Gemini ở /models
+// (đường có sẵn cho mọi địa chỉ); thứ tự đường của địa chỉ Google kiểm riêng.
 func TestDanhSachGoKhoaTayDocDungKhuonGemini(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1beta/models" {
+		if r.URL.Path != "/models" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
