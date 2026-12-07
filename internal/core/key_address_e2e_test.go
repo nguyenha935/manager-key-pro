@@ -100,7 +100,9 @@ func TestSystemOneE2EKhoaCoDiaChiRiengDungDuongDaDo(t *testing.T) {
 		if !strings.HasPrefix(c.Path, want+"/") {
 			return 401, `{"error":{"message":"wrong resource"}}`
 		}
-		if strings.TrimPrefix(c.Path, want) != "/inference/systemone/v1/systemone" {
+		// Đường đúng là ứng viên thứ ba khi dò (/v1/decisions), nên dò lại tốn ba
+		// lượt còn dùng lại đường đã dò chỉ một.
+		if strings.TrimPrefix(c.Path, want) != "/v1/decisions" {
 			return 404, `{"error":{"message":"not found"}}`
 		}
 		mu.Lock()
@@ -114,10 +116,10 @@ func TestSystemOneE2EKhoaCoDiaChiRiengDungDuongDaDo(t *testing.T) {
 		return 200, jevTrảLời(c)
 	}
 	srvBase := strings.TrimSuffix(h.base, "/inference/systemone")
-	h.addSource(systemone.SourceInput{Name: "hai tai nguyen", BaseURL: srvBase + "/r1/inference/systemone",
+	h.addSource(systemone.SourceInput{Name: "hai tai nguyen", BaseURL: srvBase + "/r1",
 		Keys: []extraprov.KeyInput{
 			{APIKey: "k1"},
-			{APIKey: "k2", BaseURL: srvBase + "/r2/inference/systemone"},
+			{APIKey: "k2", BaseURL: srvBase + "/r2"},
 		}})
 
 	if rec, _ := h.post(thânJev); rec.Code != 200 {
@@ -133,7 +135,7 @@ func TestSystemOneE2EKhoaCoDiaChiRiengDungDuongDaDo(t *testing.T) {
 			k2 = append(k2, c.Path)
 		}
 	}
-	if len(k2) != 1 || k2[0] != "/r2/inference/systemone/v1/systemone" {
+	if len(k2) != 1 || k2[0] != "/r2/v1/decisions" {
 		t.Fatalf("khoá 2 phải gọi thẳng đường đã dò ở gốc của nó, một lần: %v", k2)
 	}
 	for _, c := range h.up.gọi() {
