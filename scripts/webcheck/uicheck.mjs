@@ -243,7 +243,7 @@ page.on('request', r => { if (r.url().endsWith('/manager-key-pro/health')) nhipS
 // nên một tệp mẫu mang 8317 không phân biệt được "đọc từ tệp" với "rơi về mặc
 // định".
 const CPA_MAU = pathJoin(process.env.MKPDEV_ROOT || '/tmp/mkpdev-data', 'cpa-config-mau.yaml');
-writeFileSync(CPA_MAU, [
+const CPA_MAU_NOI_DUNG = [
   'server:', '  port: 18451',
   'gemini-api-key:',
   '  - api-key: khoa-gia-1', '    base-url: http://127.0.0.1:9',
@@ -259,7 +259,8 @@ writeFileSync(CPA_MAU, [
   'vertex-api-key:',
   '  - api-key: khoa-gia-4', '    models:', '      - name: text-embedding-005',
   '',
-].join('\n'), { mode: 0o600 });
+].join('\n');
+writeFileSync(CPA_MAU, CPA_MAU_NOI_DUNG, { mode: 0o600 });
 await page.evaluate(() => navigate('dashboard'));
 await page.waitForTimeout(2500);
 const băng = await page.evaluate(() => {
@@ -665,6 +666,273 @@ ok('màn hẹp 430px: tab Gemini Live không tràn ngang', trànLive <= 2, `(tr�
 if (trànLive > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
 await page.screenshot({ path: `${OUT}/00i-gemini-live-430.png`, fullPage: true });
 await page.setViewportSize({ width: 1600, height: 1100 });
+// ---------------------------------------------- PR 3: Hợp nhất 4 tab API bổ sung, đa khoá, mượn cụm, gợi ý model, 5B và Audit-G2
+{
+  const KHOA_M1 = 'khoa-da-1-a1b2';
+  const KHOA_M2 = 'khoa-da-2-c3d4';
+  await page.evaluate(() => { apiTabPick('embeddings'); });
+  await page.waitForTimeout(2000);
+  await page.evaluate(() => embProviderForm(''));
+  await page.waitForTimeout(600);
+  await page.fill('#emp-name', 'Voyage Đa Khoá Thử');
+  await page.fill('#emp-base', 'http://127.0.0.1:9/v1');
+  await page.fill('#emp-key', KHOA_M1);
+  await page.evaluate(() => keyRowAdd('emp'));
+  await page.waitForTimeout(200);
+  await page.evaluate(k2 => {
+    const rows = document.querySelectorAll('#emp-keys .krow:not(.krow-head)');
+    rows[1].querySelector('[data-kf=key]').value = k2;
+    rows[1].querySelector('[data-kf=label]').value = 'Khoá phụ';
+  }, KHOA_M2);
+  await điềnModel(page, 'emp-models', [['voyage-3.5', '']]);
+  await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => navigate('apis'));
+  await page.waitForTimeout(2000);
+
+  const daKhoa = await page.evaluate(async ([k1, k2]) => {
+    const ov = await apiGet('/embeddings');
+    const src = (ov.providers || ov.sources || []).find(s => s.name === 'Voyage Đa Khoá Thử') || null;
+    const tr = src ? document.querySelector('tr[data-prov="' + src.id + '"]') : null;
+    const html = document.documentElement.innerHTML;
+    return {
+      id: src ? src.id : '',
+      provider: src ? src.provider : '',
+      keyCount: src ? (src.keys || []).length : 0,
+      dong: tr ? tr.innerText : '',
+      loKhoa: html.includes(k1) || html.includes(k2),
+    };
+  }, [KHOA_M1, KHOA_M2]);
+  ok('PR3 đa khoá: nguồn Embeddings lưu 2 khoá riêng, hiện "2 khoá riêng" và không lộ khoá',
+     daKhoa.id && daKhoa.keyCount === 2 && /2 khoá riêng/.test(daKhoa.dong) && !daKhoa.loKhoa,
+     JSON.stringify(daKhoa));
+
+  // Mở sửa kiểm giữ nguyên 2 dòng khoá với placeholder đuôi 4 ký tự cuối
+  await page.evaluate(id => embProviderForm(id), daKhoa.id);
+  await page.waitForTimeout(600);
+  const suaDaKhoa = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#emp-keys .krow:not(.krow-head)')];
+    return rows.map(r => {
+      const inp = r.querySelector('[data-kf=key]');
+      return { val: inp.value, ph: inp.placeholder, lbl: r.querySelector('[data-kf=label]').value };
+    });
+  });
+  ok('PR3 đa khoá: mở sửa giữ nguyên 2 dòng khoá, không điền lại bản rõ',
+     suaDaKhoa.length === 2 && suaDaKhoa.every(x => x.val === '') && /…a1b2/.test(suaDaKhoa[0].ph) && /…c3d4/.test(suaDaKhoa[1].ph),
+     JSON.stringify(suaDaKhoa));
+  await page.evaluate(() => closeAllDialogs());
+
+  // Audit-G2: kiểm nhãn thân thiện trên /cpa/auths, Bảng giá Hệ số và Credential (giữ nguyên value gốc)
+  await page.evaluate(() => { priceTab = 'heso'; navigate('pricing'); });
+  await page.waitForSelector('#pm-id', { timeout: 20000 });
+  const g2HeSo = await page.evaluate(async prov => {
+    const cpa = await apiGet('/cpa/auths');
+    const opt = [...document.querySelectorAll('#pm-id option')].find(o => o.value === prov);
+    return {
+      apiLabel: (cpa.provider_labels || {})[prov] || '',
+      optVal: opt ? opt.value : '',
+      optText: opt ? opt.textContent : '',
+    };
+  }, daKhoa.provider);
+  ok('PR3 Audit-G2: /cpa/auths và Bảng giá Hệ số hiện tên thân thiện, giữ nguyên value kỹ thuật',
+     g2HeSo.apiLabel === 'Voyage Đa Khoá Thử' && g2HeSo.optVal === daKhoa.provider && g2HeSo.optText.includes('Voyage Đa Khoá Thử') && !g2HeSo.optText.includes(daKhoa.provider),
+     JSON.stringify(g2HeSo));
+
+  await page.evaluate(() => priceTabPick('cred'));
+  await page.waitForSelector('#cf-provider', { timeout: 20000 });
+  const g2Cred = await page.evaluate(prov => {
+    const opt = [...document.querySelectorAll('#cf-provider option')].find(o => o.value === prov);
+    const body = document.getElementById('page-content').innerText;
+    return { optText: opt ? opt.textContent : '', coTen: body.includes('Voyage Đa Khoá Thử') };
+  }, daKhoa.provider);
+  ok('PR3 Audit-G2: Bảng giá Credential hiện tên thân thiện cho nguồn MKP',
+     g2Cred.optText.includes('Voyage Đa Khoá Thử') && g2Cred.coTen, JSON.stringify(g2Cred));
+  await page.evaluate(() => { priceTab = 'gia'; });
+
+  // Rerank: mượn cả cụm từ nguồn Embeddings + Lấy danh sách model (catalog_hint offline) + kiểm 430px
+  await page.evaluate(() => { apiTab = 'rerank'; navigate('apis'); });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => rrProviderForm(''));
+  await page.waitForTimeout(600);
+  await page.fill('#rrp-name', 'Rerank Mượn Cụm Thử');
+  await page.selectOption('#rrp-dialect', 'voyage');
+  await page.fill('#rrp-base', 'http://127.0.0.1:9/v1');
+  const cayMuon = await page.evaluate(prov => {
+    const cb = [...document.querySelectorAll('#rrp-borrow input[data-role=bprov]')].find(i => i.value === prov);
+    if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+    const oauthCheckboxes = document.querySelectorAll('#rrp-borrow ~ .note input[type=checkbox]').length;
+    return { thayCum: !!cb, oauthCheckboxes, refs: readBorrowRefs('rrp') };
+  }, daKhoa.provider);
+  ok('PR3 mượn khoá: cây mượn có cả cụm Embeddings và không có checkbox OAuth',
+     cayMuon.thayCum && cayMuon.oauthCheckboxes === 0 && cayMuon.refs.includes(daKhoa.provider),
+     JSON.stringify(cayMuon));
+
+  await page.evaluate(() => xpFetchModels('rerank', 'rrp', ''));
+  await page.waitForFunction(() => document.querySelectorAll('#rrp-tree input[type=checkbox]').length > 0, null, { timeout: 15000 }).catch(() => {});
+  const goiYModel = await page.evaluate(() => {
+    const cbs = [...document.querySelectorAll('#rrp-tree input[type=checkbox]')];
+    const target = cbs.find(c => c.value === 'rerank-2.5') || cbs[0];
+    if (target && !target.checked) { target.checked = true; target.dispatchEvent(new Event('change')); }
+    return {
+      soGoiY: cbs.length,
+      chon: target ? target.value : '',
+      bangModel: modelRows('rrp-models').map(m => m.name),
+      coChuThichGoiY: /bảng giá nội bộ|Gợi ý bảng giá/.test((document.getElementById('rrp-list') || {}).innerText || ''),
+    };
+  });
+  ok('PR3 lấy danh sách model: rơi về catalog_hint Voyage và tick đồng bộ vào bảng model',
+     goiYModel.soGoiY > 0 && goiYModel.chon && goiYModel.bangModel.includes(goiYModel.chon) && goiYModel.coChuThichGoiY,
+     JSON.stringify(goiYModel));
+
+  await page.setViewportSize({ width: 430, height: 900 });
+  await page.waitForTimeout(500);
+  const tranHopRr = await page.evaluate(() => {
+    const d = document.querySelector('.overlay .dialog');
+    return { trang: document.documentElement.scrollWidth - document.documentElement.clientWidth, hop: d ? d.scrollWidth - d.clientWidth : -1 };
+  });
+  ok('PR3 màn hẹp 430px: hộp thoại đa khoá + cây mượn + cây model không tràn ngang',
+     tranHopRr.trang <= 2 && tranHopRr.hop >= 0 && tranHopRr.hop <= 2, JSON.stringify(tranHopRr));
+  await page.setViewportSize({ width: 1600, height: 1100 });
+
+  await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => navigate('apis'));
+  await page.waitForTimeout(2000);
+  const rrMuon = await page.evaluate(async prov => {
+    const ov = await apiGet('/rerank');
+    const src = (ov.providers || ov.sources || []).find(s => s.name === 'Rerank Mượn Cụm Thử') || null;
+    const tr = src ? document.querySelector('tr[data-rr-prov="' + src.id + '"]') : null;
+    return { id: src ? src.id : '', refs: src ? (src.borrow_refs || []) : [], dong: tr ? tr.innerText : '' };
+  }, daKhoa.provider);
+  ok('PR3 mượn khoá: nguồn Rerank lưu borrow_refs cả cụm và hiện tên nguồn được mượn',
+     rrMuon.id && rrMuon.refs.includes(daKhoa.provider) && /Voyage Đa Khoá Thử/.test(rrMuon.dong),
+     JSON.stringify(rrMuon));
+
+  // Dọn 2 nguồn thử
+  if (rrMuon.id) await page.evaluate(id => apiPost('/rerank/providers/delete', { id }), rrMuon.id);
+  if (daKhoa.id) await page.evaluate(id => apiPost('/embeddings/providers/delete', { id }), daKhoa.id);
+  await page.waitForTimeout(1500);
+
+  // Tab Gemini Live hợp nhất: thêm & xoá nguồn riêng
+  await page.evaluate(() => apiTabPick('live'));
+  await page.waitForTimeout(2000);
+  await page.evaluate(() => liveProviderForm(''));
+  await page.waitForTimeout(500);
+  await page.fill('#lvp-name', 'Live Riêng Thử');
+  await page.fill('#lvp-base', 'http://127.0.0.1:9');
+  await page.fill('#lvp-key', 'khoa-lv-ui-9f8e');
+  await điềnModel(page, 'lvp-models', [['gemini-live-thu', '']]);
+  await page.evaluate(() => [...document.querySelectorAll('.dialog-actions button')].find(b => b.textContent.trim() === 'Lưu').click());
+  await page.waitForTimeout(3000);
+  await page.evaluate(() => navigate('apis'));
+  await page.waitForTimeout(2000);
+  const lvNguon = await page.evaluate(() => {
+    const tr = [...document.querySelectorAll('tr[data-lv-prov]')].find(r => /Live Riêng Thử/.test(r.innerText));
+    return {
+      id: tr ? tr.dataset.lvProv : '',
+      dong: tr ? tr.innerText : '',
+      loKhoa: document.documentElement.innerHTML.includes('khoa-lv-ui-9f8e'),
+    };
+  });
+  ok('PR3 Gemini Live hợp nhất: thêm nguồn riêng hiện kèm …9f8e và không lộ khoá',
+     lvNguon.id && /…9f8e/.test(lvNguon.dong) && !lvNguon.loKhoa, JSON.stringify(lvNguon));
+  if (lvNguon.id) {
+    await page.evaluate(id => apiPost('/live/providers/delete', { id }), lvNguon.id);
+    await page.waitForTimeout(1500);
+  }
+
+  // Gom cụm 5B: thêm tạm khoa-gia-2b cùng chữ ký với khoa-gia-2, quét lại, bung cụm, tắt/bật khoá lẻ, kiểm 430px rồi khôi phục
+  const cpaCum = CPA_MAU_NOI_DUNG.replace(
+    "  - api-key: khoa-gia-2\n    base-url: http://127.0.0.1:9\n    models:\n      - name: gemini-embedding-2\n        alias: Gemini Embedding 2",
+    "  - api-key: khoa-gia-2\n    base-url: http://127.0.0.1:9\n    models:\n      - name: gemini-embedding-2\n        alias: Gemini Embedding 2\n  - api-key: khoa-gia-2b\n    base-url: http://127.0.0.1:9\n    models:\n      - name: gemini-embedding-2\n        alias: Gemini Embedding 2"
+  );
+  writeFileSync(CPA_MAU, cpaCum, { mode: 0o600 });
+  try {
+    await page.evaluate(() => { apiTab = 'embeddings'; navigate('apis'); });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => embScan());
+    await page.waitForFunction(() => !document.getElementById('page-content').innerText.includes('Đang quét và gọi thử'),
+      null, { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(2500);
+    await page.evaluate(() => navigate('apis'));
+    await page.waitForTimeout(2000);
+
+    const cumTruoc = await page.evaluate(() => {
+      const btn = document.querySelector('button[data-cluster-btn]');
+      const tr = btn ? btn.closest('tr') : null;
+      return { key: btn ? btn.dataset.clusterBtn : '', dong: tr ? tr.innerText : '' };
+    });
+    ok('PR3 cụm 5B: hai khoá cùng chữ ký gom thành 1 hàng cụm 2/2 khoá có nút Bung khoá',
+       cumTruoc.key && /2\/2 khoá/.test(cumTruoc.dong), JSON.stringify(cumTruoc));
+
+    await page.evaluate(k => clusterToggle(k), cumTruoc.key);
+    await page.waitForTimeout(300);
+    const cumBung = await page.evaluate(k => {
+      const subs = [...document.querySelectorAll('tr.xp-sub-row')].filter(r => r.dataset.memberOf === k);
+      return {
+        soCon: subs.length,
+        dangHien: subs.filter(r => r.offsetParent !== null).length,
+        khongGanDataEmb: subs.every(r => !r.hasAttribute('data-emb')),
+      };
+    }, cumTruoc.key);
+    ok('PR3 cụm 5B: bấm Bung khoá hiện 2 hàng thành viên và không gắn data-emb cấp 1',
+       cumBung.soCon === 2 && cumBung.dangHien === 2 && cumBung.khongGanDataEmb, JSON.stringify(cumBung));
+
+    // Tắt 1 khoá lẻ trong cụm
+    await page.evaluate(k => {
+      const sub = [...document.querySelectorAll('tr.xp-sub-row')].find(r => r.dataset.memberOf === k);
+      const sp = sub && sub.querySelector('label.toggle span');
+      if (sp) sp.click();
+    }, cumTruoc.key);
+    await page.waitForFunction(k => {
+      const b = [...document.querySelectorAll('button[data-cluster-btn]')].find(x => x.dataset.clusterBtn === k);
+      return !!(b && b.closest('tr') && /1\/2 khoá/.test(b.closest('tr').innerText));
+    }, cumTruoc.key, { timeout: 15000 }).catch(() => {});
+    const sauTat = await page.evaluate(k => {
+      const btn = [...document.querySelectorAll('button[data-cluster-btn]')].find(b => b.dataset.clusterBtn === k);
+      const tr = btn ? btn.closest('tr') : null;
+      const subs = [...document.querySelectorAll('tr.xp-sub-row')].filter(r => r.dataset.memberOf === k);
+      return {
+        dong: tr ? tr.innerText : '',
+        vanMo: subs.length === 2 && subs.every(r => r.offsetParent !== null),
+        trangThai: subs.map(r => r.querySelector('label.toggle input').checked),
+      };
+    }, cumTruoc.key);
+    ok('PR3 cụm 5B: tắt 1 khoá lẻ cập nhật thành 1/2 khoá và giữ cụm đang bung sau reload',
+       /1\/2 khoá/.test(sauTat.dong) && sauTat.vanMo && sauTat.trangThai.filter(Boolean).length === 1,
+       JSON.stringify(sauTat));
+
+    await page.setViewportSize({ width: 430, height: 900 });
+    await page.waitForTimeout(500);
+    const tranCum = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    ok('PR3 màn hẹp 430px: bảng Embeddings khi cụm 5B đang bung không tràn ngang', tranCum <= 2, `(tràn ${tranCum}px)`);
+    await page.setViewportSize({ width: 1600, height: 1100 });
+
+    // Bật lại khoá lẻ vừa tắt
+    await page.evaluate(k => {
+      const sub = [...document.querySelectorAll('tr.xp-sub-row')].find(r => r.dataset.memberOf === k && !r.querySelector('label.toggle input').checked);
+      const sp = sub && sub.querySelector('label.toggle span');
+      if (sp) sp.click();
+    }, cumTruoc.key);
+    await page.waitForFunction(k => {
+      const b = [...document.querySelectorAll('button[data-cluster-btn]')].find(x => x.dataset.clusterBtn === k);
+      return !!(b && b.closest('tr') && /2\/2 khoá/.test(b.closest('tr').innerText));
+    }, cumTruoc.key, { timeout: 15000 }).catch(() => {});
+    const sauBat = await page.evaluate(k => {
+      const btn = [...document.querySelectorAll('button[data-cluster-btn]')].find(b => b.dataset.clusterBtn === k);
+      const tr = btn ? btn.closest('tr') : null;
+      return tr ? tr.innerText : '';
+    }, cumTruoc.key);
+    ok('PR3 cụm 5B: bật lại khoá lẻ khôi phục thành 2/2 khoá', /2\/2 khoá/.test(sauBat), JSON.stringify(sauBat));
+  } finally {
+    writeFileSync(CPA_MAU, CPA_MAU_NOI_DUNG, { mode: 0o600 });
+    await page.evaluate(() => embScan());
+    await page.waitForFunction(() => !document.getElementById('page-content').innerText.includes('Đang quét và gọi thử'),
+      null, { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(2000);
+  }
+}
+
 await page.evaluate(() => apiTabPick('embeddings'));
 await page.waitForTimeout(1500);
 await page.evaluate(() => sysTabPick('portal'));
