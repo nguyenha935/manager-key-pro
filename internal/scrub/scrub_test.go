@@ -49,9 +49,9 @@ func TestScrubErrorKhuURLIPVaKhoa(t *testing.T) {
 		},
 		{
 			ten:       "khử Bearer token và API key",
-			in:        `Authorization: Bearer secret_tok_999; invalid key sk-proj-1234567890abcdef1234 and AIzaSyDummyKey1234567890abcd and pa-1234567890abcdef12`,
+			in:        `Authorization: Bearer secret_tok_999; invalid key sk-proj-1234567890abcdef1234 and AIzaSyDummyKey1234567890abcd and pa-1234567890abcdef12 and jina_1234567890abcdef1234`,
 			wantSub:   []string{"Bearer <khoá>", "<khoá>"},
-			forbidSub: []string{"secret_tok_999", "sk-proj-", "AIzaSy", "pa-123456"},
+			forbidSub: []string{"secret_tok_999", "sk-proj-", "AIzaSy", "pa-123456", "jina_1234"},
 		},
 		{
 			ten:       "gộp xuống dòng và cắt ngắn 300 rune",

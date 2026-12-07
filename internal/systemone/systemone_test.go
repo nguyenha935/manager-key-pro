@@ -1,6 +1,7 @@
 package systemone
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -82,6 +83,11 @@ func TestScrubGoDuongLink(t *testing.T) {
 	netMsg := scrub(`Post "http://10.0.0.5:8080/v1/decisions": dial tcp [::1]:8080: connect: connection refused`)
 	if strings.Contains(netMsg, "10.0.0.5") || strings.Contains(netMsg, "::1") || strings.Contains(netMsg, "8080") {
 		t.Errorf("câu lỗi mạng còn lộ IP/cổng nội bộ: %q", netMsg)
+	}
+	var svc Service
+	badRes := svc.send(context.Background(), upstream{}, "http://10.0.0.5:8080/v1/\x7f", payload{}, "", "", decideRequest{})
+	if strings.Contains(badRes.message, "10.0.0.5") || strings.Contains(badRes.message, "8080") {
+		t.Errorf("send lỗi tạo request còn lộ URL/IP nội bộ: %q", badRes.message)
 	}
 }
 

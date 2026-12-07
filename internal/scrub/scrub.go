@@ -27,7 +27,7 @@ var (
 	reIPv6Leading = regexp.MustCompile(`(^|[\s("',=])(::(?:(?:[0-9a-fA-F]{1,4}:){0,5}(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*))\b(?:%[0-9a-zA-Z._-]+)?`)
 	reIPv4        = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
 	reBearer      = regexp.MustCompile(`(?i)\bBearer\s+[^\s"'<>.,;)]+`)
-	reAPIKey      = regexp.MustCompile(`\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|pa-[A-Za-z0-9_-]{16,})\b`)
+	reAPIKey      = regexp.MustCompile(`\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|pa-[A-Za-z0-9_-]{16,}|jina_[A-Za-z0-9_-]{16,})\b`)
 	reNewline     = regexp.MustCompile(`[\r\n]+`)
 )
 

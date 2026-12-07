@@ -429,7 +429,7 @@ func (s *Service) attempt(ctx context.Context, u upstream, c callCandidate, auth
 		if errors.As(err, &le) {
 			return callResult{status: http.StatusBadRequest, message: le.message, local: true}
 		}
-		return callResult{message: err.Error()}
+		return callResult{message: scrub(err.Error())}
 	}
 	endpoint := strings.ReplaceAll(c.URL, modelSlot, upstreamModel)
 	return s.send(ctx, u, endpoint, p, c.Kind, auth, req)
@@ -441,7 +441,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	req decideRequest) callResult {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(p.body))
 	if err != nil {
-		return callResult{message: err.Error()}
+		return callResult{message: scrub(err.Error())}
 	}
 	for k, v := range u.Headers {
 		httpReq.Header.Set(k, v)
@@ -474,7 +474,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	var refused *refusalError
 	switch {
 	case errors.As(err, &refused):
-		res.status, res.works, res.message = http.StatusUnprocessableEntity, true, refused.Error()
+		res.status, res.works, res.message = http.StatusUnprocessableEntity, true, scrub(refused.Error())
 		return res
 	case err != nil:
 		res.message = "không đọc được câu trả lời của nhà cung cấp: " + scrub(err.Error())

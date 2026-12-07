@@ -284,3 +284,58 @@ func TestServeKhuDiaChiNoiBoKhiLoiKetNoi(t *testing.T) {
 		}
 	}
 }
+
+func TestServeNhanhTienQuetKhongSinhHangMoCoiProtocols(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/embeddings":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Model voyage-context-4 is not supported by this endpoint"}}`))
+		case "/v1/contextualizedembeddings":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"data":[{"embedding":[0.4,0.5]}]}],"usage":{"total_tokens":7}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+		}
+	}))
+	defer srv.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	svc := New(db, nil, nil)
+	svc.Secret = make([]byte, 32)
+	if _, err := svc.SaveProvider(ProviderInput{
+		Name:    "Voyage PreScan",
+		Dialect: DialectOpenAI,
+		BaseURL: srv.URL + "/v1",
+		APIKey:  "pa-test-key-1234567890",
+		Models:  []catalog.ConfigModel{{Name: "voyage-context-4"}},
+	}); err != nil {
+		t.Fatalf("SaveProvider: %v", err)
+	}
+	// Cố ý KHÔNG chèn hàng vào embed_targets (mô phỏng nhánh dự phòng tiền-quét).
+	req, err := parseEmbedRequest([]byte(`{"model":"voyage-context-4","input":["xin chào"]}`))
+	if err != nil {
+		t.Fatalf("parseEmbedRequest: %v", err)
+	}
+	out := svc.serve(context.Background(), req, nil, "kh-test")
+	if !out.result.Delivered || out.result.HTTPStatus != http.StatusOK {
+		t.Fatalf("nhánh tiền-quét phải phục vụ 200: status=%d msg=%q", out.result.HTTPStatus, out.message)
+	}
+	if !strings.Contains(out.result.ResponseNote, "qua contextual") {
+		t.Errorf("nhánh tiền-quét không dò đúng giao thức contextual: %q", out.result.ResponseNote)
+	}
+	var orphanCount int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM embed_protocols`).Scan(&orphanCount); err != nil {
+		t.Fatalf("đếm embed_protocols: %v", err)
+	}
+	if orphanCount != 0 {
+		t.Fatalf("QA-73-1: nhánh tiền-quét để lại %d hàng mồ côi trong embed_protocols", orphanCount)
+	}
+}
