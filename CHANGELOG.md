@@ -26,6 +26,21 @@
     duy nhất nói địa chỉ, kiểu gửi khoá và loại API của Gemini, Cohere, Voyage,
     Jina, OpenAI, TypeSafe, ScaleDown, Anthropic, xAI và các mẫu tự host.
   - Nguồn Decision không mượn khoá mà để trống địa chỉ vẫn là TypeSafe như cũ.
+- **Lấy danh sách model đọc hết trang và lọc đúng loại API.** Danh sách của
+  Google mặc định chỉ 50 model một trang, và mọi model Live, `gemini-embedding-2`
+  và `gemini-decision-1` nằm ở trang 2 (đo 2026-12-07), nên nút "Lấy danh sách
+  model" của Live, Embeddings và Decision đều thiếu model. Giờ:
+  - Gemini hỏi `pageSize=1000` và theo `nextPageToken`; Cohere hỏi
+    `/v1/models?endpoint=<rerank|embed>` và theo `next_page_token` (tối đa 20
+    trang).
+  - Model Gemini được lọc theo phương thức của loại API: `bidiGenerateContent`
+    (Live), `embedContent` (Embeddings), `createDecision` (Decision); model
+    không khai phương thức nào (`genie-4`) bị bỏ. Model Cohere lọc theo
+    `endpoints`.
+  - Đường gõ khoá tay của Decision đọc danh sách Gemini đúng khuôn (trước đây coi
+    mọi model là model quyết định và hỏi `/v1/models`, nơi Google không có model
+    quyết định), hỏi `/v1beta/models` trước với địa chỉ của Google.
+  - Gợi ý từ bảng giá có cho Decision (model `decisions`/`evaluation`, theo nhà).
 
 ## 1.3.0
 
