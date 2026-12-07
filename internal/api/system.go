@@ -533,7 +533,53 @@ func cpaAuths(a *App, c *Ctx) (any, error) {
 		return providerList[i].Provider < providerList[j].Provider
 	})
 
-	return map[string]any{"auths": out, "providers": providerList, "gone": gone}, nil
+	provLabels := map[string]string{}
+	if lRows, errL := a.DB.SQL().Query(`
+		SELECT provider, COALESCE(label, ''), COALESCE(status, '')
+		  FROM upstream_accounts
+		 WHERE provider LIKE 'mkp-%'
+		 ORDER BY id`); errL == nil {
+		for lRows.Next() {
+			var prov, lbl, st string
+			if lRows.Scan(&prov, &lbl, &st) == nil {
+				prov = strings.TrimSpace(prov)
+				lbl = strings.TrimSpace(lbl)
+				if prov == "" || lbl == "" {
+					continue
+				}
+				if st == catalog.StatusGone {
+					if _, exists := provLabels[prov]; !exists {
+						provLabels[prov] = lbl + " · đã gỡ"
+					}
+				} else {
+					provLabels[prov] = lbl
+				}
+			}
+		}
+		_ = lRows.Close()
+	}
+	if sRows, errS := a.DB.SQL().Query(`
+		SELECT provider, COALESCE(name, '')
+		  FROM extra_sources`); errS == nil {
+		for sRows.Next() {
+			var prov, name string
+			if sRows.Scan(&prov, &name) == nil {
+				prov = strings.TrimSpace(prov)
+				name = strings.TrimSpace(name)
+				if prov != "" && name != "" {
+					provLabels[prov] = name
+				}
+			}
+		}
+		_ = sRows.Close()
+	}
+
+	return map[string]any{
+		"auths":           out,
+		"providers":       providerList,
+		"gone":            gone,
+		"provider_labels": provLabels,
+	}, nil
 }
 
 type authCount struct{ ok, failed int64 }

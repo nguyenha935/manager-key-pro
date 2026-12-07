@@ -219,6 +219,7 @@ func main() {
 	// Đường Live cũng chỉ để trang đọc: không gắn vào cổng người dùng, không
 	// có Engine, nên mkpdev không bao giờ nối tới Google.
 	lv := live.New(db, nil, hostpath.Path)
+	lv.Secret = mkpdevSecret
 	// Đường System One cũng chỉ để trang đọc và sửa nguồn: không gắn vào cổng
 	// người dùng. Nút gọi thử thì gọi đúng base_url của nguồn trong bản sao.
 	so := systemone.New(db, nil, hostpath.Path)
