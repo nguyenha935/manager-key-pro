@@ -90,17 +90,29 @@ func FetchModels(
 	}
 	// Để trống địa chỉ mà mượn khoá: hỏi đúng nhà của khoá mượn, theo khuôn
 	// của khoá mượn (cùng luật với lúc lưu và lúc gọi).
+	// Khuôn và kiểu gửi khoá: của khoá mượn khi địa chỉ lấy từ khoá mượn, không
+	// thì của nhà nhận ra được từ địa chỉ, mặc định Bearer.
+	var ep Endpoint
 	if baseURL == "" {
-		ep, ok, errB := BorrowedEndpoint(members)
+		bep, ok, errB := BorrowedEndpoint(members)
 		if errB != nil {
 			return FetchModelsResult{Models: []FetchedModel{}, Source: "endpoint", Detail: errB.Error()}, nil
 		}
 		if ok {
+			ep = bep
 			baseURL = strings.TrimRight(ep.BaseURL, "/")
 			if d := ep.Dialect(kind); d != "" {
 				dialect = d
 			}
 		}
+	}
+	if ep.Profile.ID == "" {
+		ep = endpointFor(baseURL, "")
+	}
+	gemini := ep.Profile.ID == ProfileGemini || dialect == "gemini" || kind == KindLive
+	auth := ep.Auth()
+	if gemini {
+		auth = AuthGoogle
 	}
 	if proxyURL == "" {
 		proxyURL = host.ProxyURL
@@ -118,7 +130,7 @@ func FetchModels(
 		}
 		rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, dialect, baseURL, apiKey, headers)
+		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, gemini, baseURL, apiKey, auth, headers)
 		if errFetch == nil && len(models) > 0 {
 			return FetchModelsResult{Models: models, Source: "endpoint"}, nil
 		}
@@ -141,16 +153,8 @@ func FetchModels(
 	return FetchModelsResult{Models: []FetchedModel{}, Source: "catalog_hint", Detail: "Không tìm thấy model phù hợp"}, nil
 }
 
-func isGeminiEndpoint(kind, dialect, baseURL string) bool {
-	if dialect == "gemini" || kind == KindLive {
-		return true
-	}
-	return strings.Contains(strings.ToLower(baseURL), "generativelanguage.googleapis.com")
-}
-
-func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, dialect, baseURL, apiKey string, headers map[string]string) ([]FetchedModel, error) {
+func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind string, gemini bool, baseURL, apiKey, auth string, headers map[string]string) ([]FetchedModel, error) {
 	var urls []string
-	gemini := isGeminiEndpoint(kind, dialect, baseURL)
 	if gemini {
 		if strings.HasSuffix(baseURL, "/v1beta") || strings.HasSuffix(baseURL, "/v1") {
 			urls = []string{baseURL + "/models"}
@@ -176,10 +180,16 @@ func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, dialec
 			req.Header.Set(k, v)
 		}
 		if apiKey != "" {
-			if gemini {
+			switch auth {
+			case AuthGoogle:
+				req.Header.Del("Authorization")
 				req.Header.Set("x-goog-api-key", apiKey)
-			} else if req.Header.Get("Authorization") == "" {
-				req.Header.Set("Authorization", "Bearer "+apiKey)
+			case AuthXAPI:
+				req.Header.Set("x-api-key", apiKey)
+			default:
+				if req.Header.Get("Authorization") == "" {
+					req.Header.Set("Authorization", "Bearer "+apiKey)
+				}
 			}
 		}
 		resp, err := cli.Do(req)
