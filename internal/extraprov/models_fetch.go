@@ -3,12 +3,14 @@ package extraprov
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,25 +124,56 @@ func FetchModels(
 		baseURL = GeminiBaseURL
 	}
 
+	profile := ep.Profile.ID
+	if gemini {
+		profile = ProfileGemini
+	}
+	prof, _ := ProfileByID(profile)
+
 	var fetchErr string
-	if baseURL != "" {
+	if baseURL != "" && !prof.NoList {
 		cli := &http.Client{Timeout: 15 * time.Second}
 		if clientFn != nil {
 			cli = clientFn(proxyURL)
 		}
 		rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		profile := ep.Profile.ID
-		if gemini {
-			profile = ProfileGemini
-		}
 		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, profile, baseURL, apiKey, auth, headers)
 		if errFetch == nil && len(models) > 0 {
 			return FetchModelsResult{Models: models, Source: "endpoint"}, nil
 		}
 		if errFetch != nil {
 			fetchErr = scrub.ScrubError(errFetch.Error())
+			var le *listError
+			if errors.As(errFetch, &le) && le.refused() {
+				who := prof.Label
+				if who == "" {
+					who = "Nhà cung cấp"
+				}
+				fetchErr = who + " từ chối khoá (" + fetchErr + "): kiểm lại khoá" +
+					map[bool]string{true: " và Account ID", false: ""}[len(prof.BaseTemplates) > 0]
+			}
 		}
+	}
+
+	// Nhà có danh sách có sẵn (không có đường liệt kê, hoặc đường ấy không trả
+	// được gì): dùng danh sách ấy và nói rõ nguồn.
+	if list := prof.Builtin[kind]; len(list) > 0 {
+		detail := prof.ListNote
+		if detail == "" {
+			detail = "Danh sách có sẵn của " + prof.Label
+			if fetchErr != "" {
+				detail = fetchErr + ". Danh sách dưới đây là danh sách có sẵn của " + prof.Label + ", chưa được nhà cung cấp xác nhận."
+			}
+		}
+		out := make([]FetchedModel, 0, len(list))
+		for _, m := range list {
+			out = append(out, FetchedModel{ID: m, Name: m, FromCatalogHint: true})
+		}
+		return FetchModelsResult{Models: out, Source: "builtin", Detail: detail}, nil
+	}
+	if prof.NoList {
+		return FetchModelsResult{Models: []FetchedModel{}, Source: "none", Detail: prof.ListNote}, nil
 	}
 
 	hints := CatalogHint(db, kind, dialect, baseURL)
@@ -250,6 +283,9 @@ func MergeModelPages(pages [][]byte) []byte {
 }
 
 func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, profile, baseURL, apiKey, auth string, headers map[string]string) ([]FetchedModel, error) {
+	if profile == ProfileCloudflare {
+		return fetchCloudflareModels(ctx, cli, kind, baseURL, apiKey, headers)
+	}
 	gemini := profile == ProfileGemini
 	var lastErr error
 	for _, targetURL := range listURLs(kind, profile, baseURL) {
@@ -267,7 +303,7 @@ func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, profil
 		if len(pages) == 0 {
 			continue
 		}
-		models := parseModelsPayload(MergeModelPages(pages), kind, gemini)
+		models := filterForProfile(profile, kind, parseModelsPayload(MergeModelPages(pages), kind, gemini))
 		if len(models) > 0 {
 			return models, nil
 		}
@@ -311,9 +347,201 @@ func getList(ctx context.Context, cli *http.Client, target, apiKey, auth string,
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &listError{status: resp.StatusCode, message: providerMessage(body)}
 	}
 	return body, nil
+}
+
+// listError là câu trả lời không thành công của đường liệt kê model, giữ lời
+// của chính nhà cung cấp (đã gỡ đường link) để trang nói được lý do.
+type listError struct {
+	status  int
+	message string
+}
+
+func (e *listError) Error() string {
+	if e.message == "" {
+		return fmt.Sprintf("HTTP %d", e.status)
+	}
+	return fmt.Sprintf("HTTP %d: %s", e.status, e.message)
+}
+
+// refused nói nhà cung cấp từ chối khoá (hay Account ID): Cloudflare trả 400
+// "Authentication failed", nhà khác trả 401/403.
+func (e *listError) refused() bool {
+	return e.status == http.StatusUnauthorized || e.status == http.StatusForbidden ||
+		(e.status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.message), "auth"))
+}
+
+// providerMessage đọc lời lỗi theo các khuôn đã gặp: {"errors":[{"message"}]}
+// (Cloudflare), {"error":{"message"}} (OpenAI, Google), {"message"}, {"detail"}.
+func providerMessage(body []byte) string {
+	var doc struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Detail  string          `json:"detail"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	msg := ""
+	switch {
+	case len(doc.Errors) > 0:
+		msg = doc.Errors[0].Message
+	case len(doc.Error) > 0:
+		var e struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(doc.Error, &e) == nil && e.Message != "" {
+			msg = e.Message
+		} else {
+			_ = json.Unmarshal(doc.Error, &msg)
+		}
+	case doc.Message != "":
+		msg = doc.Message
+	default:
+		msg = doc.Detail
+	}
+	msg = scrub.ScrubError(strings.TrimSpace(msg))
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
+}
+
+// cloudflarePageSize và cách lật trang theo đúng wrangler (CLI chính chủ,
+// cloudflare/workers-sdk packages/wrangler/src/ai/utils.ts): per_page=50, tăng
+// page tới khi một trang trả ít hơn 50 mục.
+const cloudflarePageSize = 50
+
+// CloudflareAPIRoot trả gốc ".../accounts/{id}/ai" của một địa chỉ Workers AI
+// (gốc Decision ".../ai" hay gốc Embeddings ".../ai/v1"); rỗng khi không phải.
+func CloudflareAPIRoot(baseURL string) string {
+	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	b = strings.TrimSuffix(b, "/v1")
+	if !strings.HasSuffix(b, "/ai") {
+		return ""
+	}
+	return b
+}
+
+// fetchCloudflareModels đọc GET {gốc}/models/search như wrangler: phong bì
+// {success, result:[...]}, mỗi model có name (tên gọi, ví dụ
+// "@cf/baai/bge-m3"; id là UUID) và task.name (ví dụ "Text Embeddings").
+// Embeddings lọc theo task "Text Embeddings"; Decision lọc model Clef và Jev
+// (không công cụ chính chủ nào nói task của chúng).
+func fetchCloudflareModels(ctx context.Context, cli *http.Client, kind, baseURL, apiKey string, headers map[string]string) ([]FetchedModel, error) {
+	root := CloudflareAPIRoot(baseURL)
+	if root == "" {
+		return nil, fmt.Errorf("địa chỉ Cloudflare phải có dạng .../accounts/<Account ID>/ai")
+	}
+	q := url.Values{"per_page": {strconv.Itoa(cloudflarePageSize)}}
+	if kind == KindEmbed {
+		q.Set("task", "Text Embeddings")
+	}
+	var out []FetchedModel
+	seen := map[string]bool{}
+	for page := 1; page <= MaxModelPages; page++ {
+		q.Set("page", strconv.Itoa(page))
+		body, err := getList(ctx, cli, root+"/models/search?"+q.Encode(), apiKey, AuthBearer, headers)
+		if err != nil {
+			if page == 1 {
+				return nil, err
+			}
+			break
+		}
+		var doc struct {
+			Success bool `json:"success"`
+			Result  []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				Task        *struct {
+					Name string `json:"name"`
+				} `json:"task"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(body, &doc); err != nil || !doc.Success {
+			return nil, fmt.Errorf("Cloudflare không trả danh sách model")
+		}
+		for _, m := range doc.Result {
+			name := strings.TrimSpace(m.Name)
+			task := ""
+			if m.Task != nil {
+				task = m.Task.Name
+			}
+			ok := false
+			switch kind {
+			case KindEmbed:
+				ok = strings.EqualFold(task, "Text Embeddings")
+			case KindSystemOne:
+				low := strings.ToLower(name)
+				ok = strings.Contains(low, "/clef") || strings.HasPrefix(low, "typesafe/")
+			}
+			if !ok || name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, FetchedModel{ID: name, Name: name, DisplayName: strings.TrimSpace(m.Description)})
+		}
+		if len(doc.Result) < cloudflarePageSize {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if len(out) == 0 {
+		return nil, fmt.Errorf("Cloudflare không liệt kê model nào cho loại API này")
+	}
+	return out, nil
+}
+
+// filterForProfile lọc danh sách của nhà không khai loại API trên từng model
+// bằng quy ước tên đã đo hay đã tra:
+//   - Jina (GET api.jina.ai/v1/models, đo 2026-12-07): mọi model trong một
+//     danh sách, id mang tiền tố "jina-ai/" còn API rerank/embeddings nhận tên
+//     trần; reranker là jina-reranker-*, jina-colbert-*.
+//   - OpenAI (tài liệu chính chủ): /v1/models không có trường khả năng;
+//     embeddings là text-embedding-*, decisions chỉ nhận gpt-6-luna.
+func filterForProfile(profile, kind string, in []FetchedModel) []FetchedModel {
+	var keep func(id string) bool
+	strip := ""
+	switch profile {
+	case ProfileJina:
+		strip = "jina-ai/"
+		rerank := func(id string) bool {
+			return strings.Contains(id, "reranker") || strings.Contains(id, "colbert")
+		}
+		switch kind {
+		case KindRerank:
+			keep = rerank
+		case KindEmbed:
+			keep = func(id string) bool {
+				return !rerank(id) && (strings.Contains(id, "embedding") || strings.Contains(id, "clip"))
+			}
+		}
+	case ProfileOpenAI:
+		switch kind {
+		case KindEmbed:
+			keep = func(id string) bool { return strings.HasPrefix(id, "text-embedding-") }
+		case KindSystemOne:
+			keep = func(id string) bool { return strings.HasPrefix(id, "gpt-6-luna") }
+		}
+	}
+	if keep == nil && strip == "" {
+		return in
+	}
+	out := in[:0]
+	for _, m := range in {
+		id := strings.TrimPrefix(m.ID, strip)
+		if keep != nil && !keep(strings.ToLower(id)) {
+			continue
+		}
+		m.ID, m.Name = id, id
+		out = append(out, m)
+	}
+	return out
 }
 
 // geminiMethods là phương thức Gemini của từng loại API; model không có phương

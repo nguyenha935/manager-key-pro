@@ -368,6 +368,14 @@ Gemini là `https://generativelanguage.googleapis.com`, đường
 nguồn dùng khoá riêng thì là `https://api.typesafe.ai`. Một nguồn chỉ mượn khoá
 của một nhà cung cấp. Luật này chung cho cả bốn đường API bổ sung.
 
+**Cloudflare Workers AI:** chọn *Cloudflare Workers AI* ở ô Nhà cung cấp rồi
+nhập **Account ID** (32 ký tự, ở Workers & Pages → Account Details) và API token
+có quyền Workers AI. Địa chỉ tự dựng thành
+`https://api.cloudflare.com/client/v4/accounts/<Account ID>/ai`; model Clef
+(`@cf/cloudflare/clef`, `clef-flash`, `clef-omni`) đi `/ai/run/<model>`,
+`typesafe/jev` đi `/ai/run`. Ở tab Embeddings, Cloudflare gọi
+`.../ai/v1/embeddings` khuôn OpenAI.
+
 Người vận hành không khai đường gọi. MKP **thử lần lượt các đường đã biết và lưu
 đường chạy được** cho nguồn ấy. Một đường là ba thứ: địa chỉ, khuôn thân và tiêu đề
 gửi khoá. Khách luôn gọi và luôn nhận khuôn System One; plugin dịch ở hai đầu cho

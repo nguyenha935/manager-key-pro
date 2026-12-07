@@ -103,6 +103,28 @@ ok('Decision mượn Gemini, để trống Base URL thì nói gọi Google',
 await page.selectOption('#so-prov', 'scaledown');
 f = await docForm('so');
 ok('Decision chọn ScaleDown thì Base URL là địa chỉ ScaleDown và gợi ý theo khoá tắt', f.base === 'https://api.scaledown.ai' && f.goiY === '', JSON.stringify(f));
+// Cloudflare: chỉ hỏi Account ID (như 9router, LiteLLM, new-api, one-api),
+// Base URL tự dựng và khoá không cho sửa tay.
+const ACCT = '0123456789abcdef0123456789abcdef';
+const docTk = pfx => page.evaluate(p => ({
+  hang: (document.getElementById(p + '-acctrow') || {}).style?.display !== 'none',
+  base: document.getElementById(p + '-base').value,
+  khoa: document.getElementById(p + '-base').readOnly,
+  loi: (document.getElementById(p + '-acctmsg') || {}).textContent || '',
+}), pfx);
+await page.selectOption('#so-prov', 'cloudflare');
+let tk = await docTk('so');
+ok('Decision chọn Cloudflare thì hiện ô Account ID, Base URL khoá và còn trống', tk.hang && tk.khoa && tk.base === '' && /Account ID/.test(tk.loi), JSON.stringify(tk));
+await page.fill('#so-acct', 'abc');
+tk = await docTk('so');
+ok('Account ID sai thì báo, không dựng địa chỉ', tk.base === '' && /32 ký tự/.test(tk.loi), JSON.stringify(tk));
+await page.fill('#so-acct', ACCT);
+tk = await docTk('so');
+ok('Account ID đúng thì địa chỉ Decision là .../accounts/<id>/ai',
+  tk.base === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai', JSON.stringify(tk));
+await page.selectOption('#so-prov', 'typesafe');
+tk = await docTk('so');
+ok('đổi sang nhà khác thì ô Account ID ẩn, Base URL mở lại', !tk.hang && !tk.khoa && tk.base === 'https://api.typesafe.ai', JSON.stringify(tk));
 await page.evaluate(() => closeDialog());
 
 // Embeddings: chọn Gemini thì giao thức gemini; mượn Gemini để trống địa chỉ cũng vậy.
@@ -110,6 +132,11 @@ await moForm('embeddings', 'embProviderForm');
 await page.selectOption('#emp-prov', 'voyage');
 f = await docForm('emp');
 ok('Embeddings chọn Voyage thì địa chỉ Voyage, giao thức OpenAI', f.base === 'https://api.voyageai.com/v1' && f.dialect === 'openai', JSON.stringify(f));
+await page.selectOption('#emp-prov', 'cloudflare');
+await page.fill('#emp-acct', ACCT);
+f = await docForm('emp');
+ok('Embeddings chọn Cloudflare thì gốc .../ai/v1, giao thức OpenAI',
+  f.base === 'https://api.cloudflare.com/client/v4/accounts/' + ACCT + '/ai/v1' && f.dialect === 'openai', JSON.stringify(f));
 await page.selectOption('#emp-prov', '');
 await tick('emp', 'gemini');
 f = await docForm('emp');

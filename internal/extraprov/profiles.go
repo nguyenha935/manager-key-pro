@@ -3,6 +3,7 @@ package extraprov
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
@@ -27,6 +28,43 @@ type Profile struct {
 	// BaseHint là chữ gợi ý cho ô Base URL khi nhà ấy không có địa chỉ chung
 	// (tự host, hay địa chỉ theo tài khoản).
 	BaseHint string `json:"base_hint,omitempty"`
+	// BaseTemplates là khuôn địa chỉ theo loại API của nhà định danh bằng
+	// Account ID ({account_id}): form hỏi Account ID thay cho Base URL, như
+	// 9router, LiteLLM, new-api và one-api cùng làm với Cloudflare.
+	BaseTemplates map[string]string `json:"base_templates,omitempty"`
+	// NoList: nhà không có đường liệt kê model (theo tài liệu chính chủ), nên
+	// không hỏi; Builtin là danh sách có sẵn theo loại API, dùng cả khi đường
+	// liệt kê không trả được gì. ListNote giải thích cho người vận hành.
+	NoList   bool                `json:"-"`
+	Builtin  map[string][]string `json:"-"`
+	ListNote string              `json:"list_note,omitempty"`
+	// Hidden: hồ sơ chỉ để nhận ra khuôn của credential CPA, không hiện trong ô
+	// chọn nhà cung cấp (chưa có gì chứng minh nhà ấy dùng được ở đây).
+	Hidden bool `json:"-"`
+}
+
+// CloudflareAccountTemplate là khuôn gốc chung của mọi đường Workers AI.
+const CloudflareAccountTemplate = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai"
+
+// accountBaseRe là địa chỉ Workers AI đã điền Account ID (32 ký tự hex).
+var accountBaseRe = regexp.MustCompile(`^https://api\.cloudflare\.com/client/v4/accounts/[0-9a-fA-F]{32}/ai(/v1)?$`)
+
+// checkAccountBase từ chối địa chỉ của nhà định danh bằng Account ID mà chưa
+// có Account ID hợp lệ, hoặc sai gốc của loại API (Decision gọi ".../ai",
+// Embeddings gọi ".../ai/v1"). Không có bước này thì nguồn lưu được nhưng mọi
+// lượt gọi và lấy danh sách đều hỏng.
+func checkAccountBase(kind, base string) error {
+	p, ok := ProfileForBase(base)
+	if !ok || len(p.BaseTemplates) == 0 {
+		return nil
+	}
+	if !accountBaseRe.MatchString(base) {
+		return fmt.Errorf("%w: địa chỉ %s phải có Account ID 32 ký tự (dạng %s)", ErrInvalid, p.Label, p.BaseTemplates[kind])
+	}
+	if tpl := p.BaseTemplates[kind]; tpl != "" && strings.HasSuffix(tpl, "/v1") != strings.HasSuffix(base, "/v1") {
+		return fmt.Errorf("%w: %s cho loại API này phải dùng gốc dạng %s", ErrInvalid, p.Label, tpl)
+	}
+	return nil
 }
 
 // Kiểu gửi khoá.
@@ -76,21 +114,41 @@ var profiles = []Profile{
 	{ID: ProfileTypeSafe, Label: "TypeSafe", BaseURL: "https://api.typesafe.ai",
 		Hosts: []string{"api.typesafe.ai"}, Auth: AuthBearer,
 		Formats: map[string]string{KindSystemOne: ""}},
+	// ScaleDown: docs.scaledown.ai/api-reference/decisions — POST /v1/scaledown,
+	// x-api-key, model chỉ nhận classify hoặc classify-1, không có danh sách.
 	{ID: ProfileScaleDown, Label: "ScaleDown", BaseURL: "https://api.scaledown.ai",
 		Hosts: []string{"api.scaledown.ai"}, Auth: AuthXAPI,
-		Formats: map[string]string{KindSystemOne: ""}},
+		Formats: map[string]string{KindSystemOne: ""},
+		NoList:  true, Builtin: map[string][]string{KindSystemOne: {"classify", "classify-1"}},
+		ListNote: "ScaleDown không có đường liệt kê model; model là classify hoặc classify-1 (tài liệu chính chủ)."},
+	// Foundry: model là TÊN DEPLOYMENT của người vận hành, không liệt kê được
+	// bằng khoá của tài nguyên.
 	{ID: ProfileFoundry, Label: "Microsoft Foundry", Auth: AuthBearer,
 		BaseHint: "https://<tài nguyên Foundry>/providers/microsoft",
-		Formats:  map[string]string{KindSystemOne: ""}},
+		Formats:  map[string]string{KindSystemOne: ""}, NoList: true,
+		ListNote: "Foundry gọi model bằng tên deployment của Cậu: gõ tên deployment vào bảng Model."},
+	// Cloudflare Workers AI: token + Account ID; Decision đi /ai/run/{model}
+	// (9router, LiteLLM), Embeddings đi /ai/v1/embeddings khuôn OpenAI
+	// (new-api); danh sách model ở /ai/models/search. Rerank của Cloudflare
+	// ({query, contexts}) chưa có khuôn trong MKP nên không khai.
 	{ID: ProfileCloudflare, Label: "Cloudflare Workers AI", Auth: AuthBearer,
-		BaseHint: "https://api.cloudflare.com/client/v4/accounts/<mã tài khoản>/ai",
-		Formats:  map[string]string{KindSystemOne: ""}},
+		Hosts:   []string{"api.cloudflare.com"},
+		Formats: map[string]string{KindSystemOne: "", KindEmbed: "openai"},
+		BaseTemplates: map[string]string{
+			KindSystemOne: CloudflareAccountTemplate,
+			KindEmbed:     CloudflareAccountTemplate + "/v1",
+		},
+		Builtin: map[string][]string{
+			KindSystemOne: {"@cf/cloudflare/clef", "@cf/cloudflare/clef-flash", "@cf/cloudflare/clef-omni", "typesafe/jev"},
+			KindEmbed: {"@cf/baai/bge-base-en-v1.5", "@cf/baai/bge-large-en-v1.5", "@cf/baai/bge-small-en-v1.5",
+				"@cf/baai/bge-m3", "@cf/google/embeddinggemma-300m", "@cf/qwen/qwen3-embedding-0.6b", "@cf/pfnet/plamo-embedding-1b"},
+		}},
 	{ID: ProfileAnthropic, Label: "Anthropic", BaseURL: "https://api.anthropic.com",
-		Hosts: []string{"api.anthropic.com"}, Auth: AuthXAPI,
+		Hosts: []string{"api.anthropic.com"}, Auth: AuthXAPI, Hidden: true,
 		Formats: map[string]string{}},
 	// xAI không khai Hosts: chưa tra được xAI mở embeddings hay rerank, nên khoá
 	// xAI không bao giờ bị coi là biết chắc (chỉ biết khuôn OpenAI).
-	{ID: ProfileXAI, Label: "xAI", BaseURL: "https://api.x.ai/v1", Auth: AuthBearer,
+	{ID: ProfileXAI, Label: "xAI", BaseURL: "https://api.x.ai/v1", Auth: AuthBearer, Hidden: true,
 		Formats: map[string]string{KindEmbed: "openai", KindRerank: "openai"}},
 	{ID: ProfileTEI, Label: "Text Embeddings Inference (tự host)", Auth: AuthBearer,
 		BaseHint: "http://<máy chủ TEI>:8080",
@@ -115,7 +173,7 @@ func ProfileByID(id string) (Profile, bool) {
 func ProfilesFor(kind string) []Profile {
 	var out []Profile
 	for _, p := range profiles {
-		if _, ok := p.Formats[kind]; ok {
+		if _, ok := p.Formats[kind]; ok && !p.Hidden {
 			out = append(out, p)
 		}
 	}
