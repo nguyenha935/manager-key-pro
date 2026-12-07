@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -160,9 +161,12 @@ func listRoots(base string) []string {
 	return dedupe(out)
 }
 
-// listCandidates trả các địa chỉ danh sách thử, theo thứ tự.
+// listCandidates trả các địa chỉ danh sách thử, theo thứ tự. Với địa chỉ của
+// Google, danh sách Gemini (/v1beta/models, cỡ trang lớn nhất) đứng đầu:
+// /v1/models của Google không có model quyết định (28 model, 0 model quyết
+// định — đo 2026-12-07). Địa chỉ khác giữ đúng bốn đường như trước.
 func listCandidates(base string) []string {
-	var out []string
+	var out, gemini []string
 	for _, r := range listRoots(base) {
 		out = append(out,
 			r+"/v1/models",
@@ -170,6 +174,10 @@ func listCandidates(base string) []string {
 			r+"/v1/models?type=decision",
 			r+"/models",
 		)
+		gemini = append(gemini, r+"/v1beta/models?pageSize=1000")
+	}
+	if p, ok := extraprov.ProfileForBase(base); ok && p.ID == extraprov.ProfileGemini {
+		return dedupe(append(gemini, out...))
 	}
 	return dedupe(out)
 }
@@ -225,6 +233,11 @@ func parseList(data []byte) (parsedList, bool) {
 					typesafe = false
 					break
 				}
+				// Gemini cũng là {"models":[{"name"}]}, nhưng có phương thức.
+				if _, gemini := e["supportedGenerationMethods"]; gemini {
+					typesafe = false
+					break
+				}
 			}
 		case json.Unmarshal(obj["data"], &entries) == nil && entries != nil:
 		default:
@@ -260,7 +273,7 @@ func parseList(data []byte) (parsedList, bool) {
 
 // hasMarkerField nói một mục có trường nào cho biết loại model không.
 func hasMarkerField(e map[string]json.RawMessage) bool {
-	for _, k := range []string{"api", "type", "architecture", "output_modalities", "modalities"} {
+	for _, k := range []string{"api", "type", "architecture", "output_modalities", "modalities", "supportedGenerationMethods"} {
 		if _, ok := e[k]; ok {
 			return true
 		}
@@ -276,7 +289,16 @@ func hasMarkerField(e map[string]json.RawMessage) bool {
 //	Venice         type "decision"
 //	AI/ML API      type "internal/decisions"
 //	Baseten        id bắt đầu bằng decision-models/
+//	Google Gemini  supportedGenerationMethods có createDecision
 func isDecision(e map[string]json.RawMessage) bool {
+	var methods []string
+	if json.Unmarshal(e["supportedGenerationMethods"], &methods) == nil {
+		for _, m := range methods {
+			if m == "createDecision" {
+				return true
+			}
+		}
+	}
 	var api map[string]json.RawMessage
 	if json.Unmarshal(e["api"], &api) == nil {
 		if _, ok := api["systemone"]; ok {
@@ -325,7 +347,8 @@ func entryID(e map[string]json.RawMessage) string {
 		return strings.TrimSpace(id)
 	}
 	if json.Unmarshal(e["name"], &id) == nil {
-		return strings.TrimSpace(id)
+		// Gemini gọi tên là models/<tên>; tên gửi đi là phần sau.
+		return strings.TrimPrefix(strings.TrimSpace(id), "models/")
 	}
 	return ""
 }

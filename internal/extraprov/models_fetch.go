@@ -119,7 +119,7 @@ func FetchModels(
 	}
 
 	if baseURL == "" && (dialect == "gemini" || kind == KindLive) {
-		baseURL = "https://generativelanguage.googleapis.com"
+		baseURL = GeminiBaseURL
 	}
 
 	var fetchErr string
@@ -130,7 +130,11 @@ func FetchModels(
 		}
 		rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, gemini, baseURL, apiKey, auth, headers)
+		profile := ep.Profile.ID
+		if gemini {
+			profile = ProfileGemini
+		}
+		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, profile, baseURL, apiKey, auth, headers)
 		if errFetch == nil && len(models) > 0 {
 			return FetchModelsResult{Models: models, Source: "endpoint"}, nil
 		}
@@ -153,71 +157,175 @@ func FetchModels(
 	return FetchModelsResult{Models: []FetchedModel{}, Source: "catalog_hint", Detail: "Không tìm thấy model phù hợp"}, nil
 }
 
-func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind string, gemini bool, baseURL, apiKey, auth string, headers map[string]string) ([]FetchedModel, error) {
-	var urls []string
-	if gemini {
-		if strings.HasSuffix(baseURL, "/v1beta") || strings.HasSuffix(baseURL, "/v1") {
-			urls = []string{baseURL + "/models"}
-		} else {
-			urls = []string{baseURL + "/v1beta/models"}
+// listURLs trả các địa chỉ danh sách thử theo thứ tự, theo hồ sơ của nhà:
+// Gemini hỏi /v1beta/models cỡ trang lớn nhất (mặc định chỉ 50, và model Live,
+// gemini-embedding-2, gemini-decision-1 đều nằm ở trang 2 — đo 2026-12-07);
+// Cohere lọc theo loại API ngay trên đường (?endpoint=); còn lại /models.
+func listURLs(kind, profile, baseURL string) []string {
+	v1 := strings.HasSuffix(baseURL, "/v1")
+	switch profile {
+	case ProfileGemini:
+		if strings.HasSuffix(baseURL, "/v1beta") || v1 {
+			return []string{baseURL + "/models?pageSize=1000"}
 		}
-	} else {
-		urls = []string{baseURL + "/models"}
-		if !strings.HasSuffix(baseURL, "/v1") {
-			urls = append(urls, baseURL+"/v1/models")
+		return []string{baseURL + "/v1beta/models?pageSize=1000"}
+	case ProfileCohere:
+		ep := map[string]string{KindRerank: "rerank", KindEmbed: "embed"}[kind]
+		root := baseURL
+		if !v1 {
+			root += "/v1"
 		}
+		if ep != "" {
+			return []string{root + "/models?endpoint=" + ep + "&page_size=1000"}
+		}
+		return []string{root + "/models?page_size=1000"}
 	}
+	urls := []string{baseURL + "/models"}
+	if !v1 {
+		urls = append(urls, baseURL+"/v1/models")
+	}
+	return urls
+}
 
-	var lastErr error
-	for _, targetURL := range urls {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-		if err != nil {
-			lastErr = err
+// NextPageURL là địa chỉ trang sau của một danh sách model, theo hai khuôn phân
+// trang đã tra: Google (nextPageToken → pageToken) và Cohere (next_page_token →
+// page_token). Rỗng khi hết trang.
+func NextPageURL(endpoint string, body []byte) string {
+	var top struct {
+		Google string `json:"nextPageToken"`
+		Cohere string `json:"next_page_token"`
+	}
+	if json.Unmarshal(body, &top) != nil {
+		return ""
+	}
+	key, tok := "pageToken", strings.TrimSpace(top.Google)
+	if tok == "" {
+		key, tok = "page_token", strings.TrimSpace(top.Cohere)
+	}
+	if tok == "" {
+		return ""
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set(key, tok)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// MaxModelPages là trần số trang đọc của một danh sách model.
+const MaxModelPages = 20
+
+// MergeModelPages gộp mảng models (hoặc data) của nhiều trang thành một thân
+// cùng khuôn, để bộ đọc danh sách đọc một lần.
+func MergeModelPages(pages [][]byte) []byte {
+	if len(pages) == 1 {
+		return pages[0]
+	}
+	key := ""
+	var all []json.RawMessage
+	for _, pg := range pages {
+		var top map[string]json.RawMessage
+		if json.Unmarshal(pg, &top) != nil {
 			continue
 		}
-		req.Header.Set("Accept", "application/json")
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		if apiKey != "" {
-			switch auth {
-			case AuthGoogle:
-				req.Header.Del("Authorization")
-				req.Header.Set("x-goog-api-key", apiKey)
-			case AuthXAPI:
-				req.Header.Set("x-api-key", apiKey)
-			default:
-				if req.Header.Get("Authorization") == "" {
-					req.Header.Set("Authorization", "Bearer "+apiKey)
+		for _, k := range []string{"models", "data"} {
+			var items []json.RawMessage
+			if json.Unmarshal(top[k], &items) == nil && items != nil {
+				if key == "" {
+					key = k
 				}
+				all = append(all, items...)
+				break
 			}
 		}
-		resp, err := cli.Do(req)
-		if err != nil {
-			lastErr = err
+	}
+	if key == "" {
+		return pages[0]
+	}
+	out, _ := json.Marshal(map[string][]json.RawMessage{key: all})
+	return out
+}
+
+func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, profile, baseURL, apiKey, auth string, headers map[string]string) ([]FetchedModel, error) {
+	gemini := profile == ProfileGemini
+	var lastErr error
+	for _, targetURL := range listURLs(kind, profile, baseURL) {
+		var pages [][]byte
+		next := targetURL
+		for i := 0; next != "" && i < MaxModelPages; i++ {
+			body, err := getList(ctx, cli, next, apiKey, auth, headers)
+			if err != nil {
+				lastErr = err
+				break
+			}
+			pages = append(pages, body)
+			next = NextPageURL(next, body)
+		}
+		if len(pages) == 0 {
 			continue
 		}
-		body, errRead := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		_ = resp.Body.Close()
-		if errRead != nil {
-			lastErr = errRead
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-			continue
-		}
-		models := parseModelsPayload(body, kind, gemini)
+		models := parseModelsPayload(MergeModelPages(pages), kind, gemini)
 		if len(models) > 0 {
 			return models, nil
 		}
-		lastErr = fmt.Errorf("phản hồi không có model nào")
+		lastErr = fmt.Errorf("phản hồi không có model nào dùng được cho loại API này")
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("không gọi được endpoint /models")
 	}
 	return nil, lastErr
 }
+
+func getList(ctx context.Context, cli *http.Client, target, apiKey, auth string, headers map[string]string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if apiKey != "" {
+		switch auth {
+		case AuthGoogle:
+			req.Header.Del("Authorization")
+			req.Header.Set("x-goog-api-key", apiKey)
+		case AuthXAPI:
+			req.Header.Set("x-api-key", apiKey)
+		default:
+			if req.Header.Get("Authorization") == "" {
+				req.Header.Set("Authorization", "Bearer "+apiKey)
+			}
+		}
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return body, nil
+}
+
+// geminiMethods là phương thức Gemini của từng loại API; model không có phương
+// thức nào trong đó thì không dùng được cho loại ấy.
+var geminiMethods = map[string][]string{
+	KindLive:      {"bidiGenerateContent"},
+	KindEmbed:     {"embedContent", "batchEmbedContents"},
+	KindSystemOne: {"createDecision"},
+}
+
+// cohereEndpoint là giá trị endpoints[] của Cohere cho từng loại API.
+var cohereEndpoint = map[string]string{KindRerank: "rerank", KindEmbed: "embed"}
 
 func parseModelsPayload(body []byte, kind string, gemini bool) []FetchedModel {
 	var doc struct {
@@ -230,6 +338,7 @@ func parseModelsPayload(body []byte, kind string, gemini bool) []FetchedModel {
 			Name                       string   `json:"name"`
 			DisplayName                string   `json:"displayName"`
 			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			Endpoints                  []string `json:"endpoints"`
 		} `json:"models"`
 	}
 	if json.Unmarshal(body, &doc) != nil {
@@ -254,14 +363,25 @@ func parseModelsPayload(body []byte, kind string, gemini bool) []FetchedModel {
 	for _, d := range doc.Data {
 		add(firstNonEmpty(d.ID, d.Name), "")
 	}
+	// Danh sách có khai phương thức thì model không khai phương thức nào là
+	// model không gọi được bằng đường nào ở đây (genie-4 của Google, đo
+	// 2026-12-07); danh sách không khai gì (cổng trung gian) thì giữ hết.
+	anyMethods := false
 	for _, m := range doc.Models {
-		if gemini && len(m.SupportedGenerationMethods) > 0 {
-			if kind == KindLive && !hasMethod(m.SupportedGenerationMethods, "bidiGenerateContent") {
+		anyMethods = anyMethods || len(m.SupportedGenerationMethods) > 0
+	}
+	for _, m := range doc.Models {
+		if gemini && anyMethods {
+			ok := false
+			for _, want := range geminiMethods[kind] {
+				ok = ok || hasMethod(m.SupportedGenerationMethods, want)
+			}
+			if !ok {
 				continue
 			}
-			if kind == KindEmbed && !hasMethod(m.SupportedGenerationMethods, "embedContent") && !hasMethod(m.SupportedGenerationMethods, "batchEmbedContents") {
-				continue
-			}
+		}
+		if want := cohereEndpoint[kind]; want != "" && m.Endpoints != nil && !hasMethod(m.Endpoints, want) {
+			continue
 		}
 		add(firstNonEmpty(m.Name, m.ID), m.DisplayName)
 	}
@@ -313,6 +433,20 @@ func CatalogHint(db *store.DB, kind, dialect, baseURL string) []FetchedModel {
 		candidates = append(candidates, m)
 	}
 
+	if kind == KindSystemOne {
+		// Bảng mode của LiteLLM gọi model quyết định là "decisions" hoặc
+		// "evaluation" (đo trên dữ liệu thật 2026-12-07: 11 và 42 model).
+		rows, err := db.SQL().Query(`SELECT DISTINCT model FROM model_modes WHERE lower(mode) IN ('decisions', 'evaluation') ORDER BY model`)
+		if err == nil {
+			for rows.Next() {
+				var m string
+				if rows.Scan(&m) == nil {
+					addCand(m)
+				}
+			}
+			_ = rows.Close()
+		}
+	}
 	if wantMode != "" {
 		rows, err := db.SQL().Query(`SELECT DISTINCT model FROM model_modes WHERE lower(mode) = ? ORDER BY model`, wantMode)
 		if err == nil {
@@ -325,7 +459,7 @@ func CatalogHint(db *store.DB, kind, dialect, baseURL string) []FetchedModel {
 			_ = rows.Close()
 		}
 	}
-	if kind == KindLive || len(candidates) == 0 {
+	if kind == KindLive || (len(candidates) == 0 && kind != KindSystemOne) {
 		rows, err := db.SQL().Query(`SELECT DISTINCT model FROM pricing_base ORDER BY model`)
 		if err == nil {
 			for rows.Next() {
@@ -342,6 +476,10 @@ func CatalogHint(db *store.DB, kind, dialect, baseURL string) []FetchedModel {
 	isCohere := dialect == "cohere" || strings.Contains(hostHint, "cohere")
 	isGemini := dialect == "gemini" || strings.Contains(hostHint, "googleapis")
 	isOpenAI := strings.Contains(hostHint, "openai.com")
+	hostProfile := ""
+	if p, ok := ProfileForBase(baseURL); ok {
+		hostProfile = p.ID
+	}
 
 	var out []FetchedModel
 	for _, m := range candidates {
@@ -366,6 +504,19 @@ func CatalogHint(db *store.DB, kind, dialect, baseURL string) []FetchedModel {
 			match = strings.HasPrefix(base, "text-embedding-")
 		case kind == KindLive:
 			match = strings.Contains(base, "live") || strings.Contains(base, "native-audio")
+		case kind == KindSystemOne:
+			switch {
+			case isGemini:
+				match = strings.HasPrefix(base, "gemini-")
+			case hostProfile == ProfileTypeSafe:
+				match = strings.HasPrefix(base, "jev")
+			case hostProfile == ProfileOpenAI:
+				match = strings.HasPrefix(base, "gpt-")
+			case hostProfile == ProfileScaleDown:
+				match = strings.Contains(low, "scaledown") || strings.HasPrefix(base, "classify")
+			default:
+				match = true
+			}
 		default:
 			match = wantMode != ""
 		}
