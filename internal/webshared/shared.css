@@ -311,6 +311,8 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .tree-p .chev{color:var(--text-tertiary);width:14px;height:14px;display:flex;transition:transform .15s ease}
 .tree-p .chev svg{width:14px;height:14px}
 .tree-p.open .chev{transform:rotate(90deg)}
+/* Nhóm khoá không phục vụ loại API của tab: vẫn mở xem được, không chọn được. */
+.tree-group.off .tree-p,.tree-group.off .tree-c{opacity:.55}
 .tree-p input[type=checkbox],.tree-c input[type=checkbox]{margin:0}
 .tree-c{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:7px 12px 7px 40px;border-top:1px solid var(--line);font-size:12.5px}
 .tree-c.m3{grid-template-columns:auto 1fr auto}

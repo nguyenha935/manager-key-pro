@@ -91,7 +91,7 @@ func (s *Service) SaveProvider(in ProviderInput) (Provider, error) {
 		Host:            &host,
 		RequireBaseURL:  true,
 		DefaultDialect:  DialectOpenAI,
-		AllowedDialects: []string{DialectOpenAI, DialectCohere, DialectVoyage, DialectTEI},
+		AllowedDialects: []string{DialectOpenAI, DialectCohere, DialectVoyage, DialectTEI, DialectCloudflare},
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return Provider{}, invalid("không có nguồn %s", in.ID)

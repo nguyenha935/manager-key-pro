@@ -50,7 +50,10 @@ func TestCredentialEndpointTheoMacDinhCuaCPA(t *testing.T) {
 	}
 }
 
-func TestCayMuonKhoaAnNhomBietChacKhongHop(t *testing.T) {
+// TestCayMuonKhoaGhiLyDoNhomBietChacKhongHop: nhóm khoá biết chắc không phục
+// vụ loại API vẫn hiện trong cây, xếp cuối và kèm lý do (trước 2026-12-07 nhóm
+// ấy bị ẩn hẳn, nên khoá thêm ở tab khác biến mất không lời giải thích).
+func TestCayMuonKhoaGhiLyDoNhomBietChacKhongHop(t *testing.T) {
 	db, _ := openTestDB(t)
 	host := testHost("https://a.example/v1", "https://b.example/v1")
 	provs := func(kind string) map[string]BorrowableProvider {
@@ -65,14 +68,22 @@ func TestCayMuonKhoaAnNhomBietChacKhongHop(t *testing.T) {
 		return out
 	}
 	rr := provs(KindRerank)
-	if _, ok := rr["gemini"]; ok {
-		t.Error("tab Rerank vẫn mời mượn khoá Gemini chính chủ (Gemini không có rerank)")
+	if rr["gemini"].Unsupported != "Google Gemini không có Rerank" {
+		t.Errorf("nhóm Gemini ở Rerank phải kèm lý do: %+v", rr["gemini"])
 	}
-	if _, ok := rr["claude"]; ok {
-		t.Error("tab Rerank vẫn mời mượn khoá Anthropic chính chủ")
+	if rr["claude"].Unsupported != "Anthropic không có Rerank" {
+		t.Errorf("nhóm Anthropic ở Rerank phải kèm lý do: %+v", rr["claude"])
 	}
-	if _, ok := rr["openai-compatible-a"]; !ok {
-		t.Error("nhóm OpenAI-compatible chưa biết phải được giữ")
+	if g, ok := rr["openai-compatible-a"]; !ok || g.Unsupported != "" {
+		t.Errorf("nhóm OpenAI-compatible chưa biết phải dùng được: %+v", g)
+	}
+	opts, _ := BuildBorrowable(db, host, "", KindRerank)
+	var order []string
+	for _, g := range opts.Providers {
+		order = append(order, g.Provider)
+	}
+	if strings.Join(order, ",") != "openai-compatible-a,openai-compatible-b,claude,gemini" {
+		t.Errorf("nhóm dùng được phải đứng trước: %v", order)
 	}
 	so := provs(KindSystemOne)
 	g, ok := so["gemini"]
@@ -179,13 +190,6 @@ func TestCayMuonKhoaGuiHoSoVaKhuonChoForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
-	for _, p := range opts.Profiles {
-		ids = append(ids, p.ID)
-	}
-	if strings.Join(ids, ",") != "gemini,voyage,jina,openai,cloudflare,openai-compatible" {
-		t.Errorf("hồ sơ của Embeddings: %v", ids)
-	}
 	for _, g := range opts.Providers {
 		if g.Provider == "gemini" && g.Dialect != "gemini" {
 			t.Errorf("nhóm Gemini ở Embeddings phải mang khuôn gemini, nhận %q", g.Dialect)
@@ -194,7 +198,42 @@ func TestCayMuonKhoaGuiHoSoVaKhuonChoForm(t *testing.T) {
 			t.Errorf("nhóm OpenAI-compatible ở Embeddings phải mang khuôn openai, nhận %q", g.Dialect)
 		}
 	}
-	if rr, _ := BuildBorrowable(db, host, "", KindRerank); len(rr.Profiles) == 0 || rr.Profiles[0].ID != ProfileCohere || rr.Profiles[0].Formats[KindRerank] != "cohere" {
-		t.Errorf("Rerank phải có Cohere với khuôn cohere đứng đầu: %+v", rr.Profiles)
+}
+
+// TestBonTabCungMotDanhSachNhaCungCap canh phàn nàn ngày 2026-12-07: tab này
+// có Cohere, tab kia có Cloudflare, tab khác không, nên khoá Cohere thêm ở
+// Rerank không thấy đâu ở Embeddings. Giờ cả bốn tab nhận CÙNG một danh sách,
+// và bảng loại API của từng nhà khớp tài liệu chính chủ (Cohere có Embeddings,
+// Cloudflare có Rerank).
+func TestBonTabCungMotDanhSachNhaCungCap(t *testing.T) {
+	db, _ := openTestDB(t)
+	host := testHost("https://a.example/v1", "https://b.example/v1")
+	want := map[string]string{
+		KindEmbed:     "gemini,cohere,voyage,jina,openai,cloudflare,openai-compatible",
+		KindRerank:    "cohere,voyage,jina,cloudflare,tei,openai-compatible",
+		KindLive:      "gemini",
+		KindSystemOne: "gemini,openai,typesafe,scaledown,foundry,cloudflare,openai-compatible",
+	}
+	var first string
+	for _, kind := range []string{KindEmbed, KindRerank, KindLive, KindSystemOne} {
+		opts, err := BuildBorrowable(db, host, "", kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all, has []string
+		for _, p := range opts.Profiles {
+			all = append(all, p.ID)
+			if _, ok := p.Formats[kind]; ok {
+				has = append(has, p.ID)
+			}
+		}
+		if first == "" {
+			first = strings.Join(all, ",")
+		} else if got := strings.Join(all, ","); got != first {
+			t.Errorf("%s: danh sách nhà cung cấp khác tab đầu:\n%s\n%s", kind, got, first)
+		}
+		if got := strings.Join(has, ","); got != want[kind] {
+			t.Errorf("%s: nhà có loại API này = %s, muốn %s", kind, got, want[kind])
+		}
 	}
 }

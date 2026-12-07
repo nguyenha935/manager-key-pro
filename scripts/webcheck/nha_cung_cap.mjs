@@ -56,8 +56,18 @@ const moForm = async (tab, form) => {
 };
 const nhom = pfx => page.evaluate(p => [...document.querySelectorAll('#' + p + '-borrow .tree-group')].map(g => ({
   ten: g.querySelector('input[data-role=bprov]').value,
+  nhan: (g.querySelector('.tree-p b') || {}).textContent || '',
   diaChi: (g.querySelector('.tree-p small') || {}).textContent || '',
+  khoa: g.querySelector('input[data-role=bprov]').disabled,
+  mo: g.classList.contains('off'),
 })), pfx);
+/* oNha đọc ô Nhà cung cấp: giá trị theo thứ tự, và những giá trị chọn được. */
+const oNha = pfx => page.evaluate(p => {
+  const o = [...document.querySelectorAll('#' + p + '-prov option')];
+  return { tatCa: o.map(x => x.value), duoc: o.filter(x => !x.disabled).map(x => x.value),
+    nhan: Object.fromEntries(o.map(x => [x.value, x.textContent])) };
+}, pfx);
+const ds = {};
 const tick = (pfx, ten) => page.evaluate(([p, t]) => {
   const cb = [...document.querySelectorAll('#' + p + '-borrow input[data-role=bprov]')].find(x => x.value === t);
   cb.checked = true;
@@ -73,11 +83,26 @@ const docForm = pfx => page.evaluate(p => ({
 // Rerank: chọn Cohere thì điền địa chỉ và giao thức; cây không có Gemini.
 await moForm('rerank', 'rrProviderForm');
 const rrNhom = await nhom('rrp');
-ok('tab Rerank không mời mượn khoá Gemini chính chủ, vẫn có nhóm OpenAI-compatible',
-  !rrNhom.some(g => g.ten === 'gemini') && rrNhom.some(g => g.ten === 'openai-compatible-thu'), JSON.stringify(rrNhom));
+/* Khoá Gemini chính chủ không phục vụ Rerank: nhóm vẫn hiện (để khoá không
+ * biến mất không lời giải thích) nhưng mờ, không chọn được, kèm lý do. */
+const rrGem = rrNhom.find(g => g.ten === 'gemini');
+const rrThu = rrNhom.find(g => g.ten === 'openai-compatible-thu');
+ok('tab Rerank: nhóm Gemini hiện mờ, không chọn được, nói rõ Gemini không có Rerank; nhóm OpenAI-compatible chọn được',
+  !!rrGem && rrGem.khoa && rrGem.mo && rrGem.diaChi === 'Google Gemini không có Rerank' && !!rrThu && !rrThu.khoa,
+  JSON.stringify(rrNhom));
+ds.rerank = await oNha('rrp');
 await page.selectOption('#rrp-prov', 'cohere');
 let f = await docForm('rrp');
 ok('Rerank chọn Cohere thì Base URL và giao thức được điền', f.base === 'https://api.cohere.com' && f.dialect === 'cohere', JSON.stringify(f));
+/* Cloudflare có reranker (@cf/baai/bge-reranker-base): Rerank chọn được, hỏi
+ * Account ID, gốc ".../ai" và khuôn cloudflare. */
+await page.selectOption('#rrp-prov', 'cloudflare');
+await page.fill('#rrp-acct', '0123456789abcdef0123456789abcdef');
+await page.dispatchEvent('#rrp-acct', 'input');
+f = await docForm('rrp');
+ok('Rerank chọn Cloudflare thì hỏi Account ID, gốc .../ai và giao thức Cloudflare',
+  f.base === 'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai' && f.dialect === 'cloudflare', JSON.stringify(f));
+await page.selectOption('#rrp-prov', 'cohere');
 await page.fill('#rrp-base', '');
 await page.evaluate(() => baseHintUpdate('rrp'));
 await tick('rrp', 'openai-compatible-thu');
@@ -100,6 +125,7 @@ await tick('so', 'gemini');
 f = await docForm('so');
 ok('Decision mượn Gemini, để trống Base URL thì nói gọi Google',
   JSON.stringify(f.muon) === '["gemini"]' && f.goiY.includes('generativelanguage.googleapis.com'), JSON.stringify(f));
+ds.systemone = await oNha('so');
 await page.selectOption('#so-prov', 'scaledown');
 f = await docForm('so');
 ok('Decision chọn ScaleDown thì Base URL là địa chỉ ScaleDown và gợi ý theo khoá tắt', f.base === 'https://api.scaledown.ai' && f.goiY === '', JSON.stringify(f));
@@ -129,6 +155,18 @@ await page.evaluate(() => closeDialog());
 
 // Embeddings: chọn Gemini thì giao thức gemini; mượn Gemini để trống địa chỉ cũng vậy.
 await moForm('embeddings', 'embProviderForm');
+ds.embed = await oNha('emp');
+/* Cohere có Embeddings (đường tương thích OpenAI /compatibility/v1/embeddings,
+ * đo bằng khoá thật 2026-12-07): Embeddings chọn được Cohere. */
+await page.selectOption('#emp-prov', 'cohere');
+f = await docForm('emp');
+ok('Embeddings chọn Cohere thì địa chỉ Cohere, giao thức OpenAI', f.base === 'https://api.cohere.com' && f.dialect === 'openai', JSON.stringify(f));
+/* Khoá Cohere đã thêm ở tab Rerank phải dùng lại được ở Embeddings. Bản sao dữ
+ * liệu thật có nguồn Rerank Cohere thì nhóm ấy phải có mặt và chọn được. */
+const embNhom = await nhom('emp');
+const coRr = embNhom.filter(g => /\(mkp-rerank\)/.test(g.nhan) && /api\.cohere\.com/.test(g.diaChi));
+if (!coRr.length) console.log('    bỏ qua kiểm khoá Cohere dùng lại: bản sao không có nguồn Rerank Cohere');
+else ok('khoá của nguồn Rerank Cohere hiện ở Embeddings và chọn được', coRr.every(g => !g.khoa && !g.mo), JSON.stringify(coRr));
 await page.selectOption('#emp-prov', 'voyage');
 f = await docForm('emp');
 ok('Embeddings chọn Voyage thì địa chỉ Voyage, giao thức OpenAI', f.base === 'https://api.voyageai.com/v1' && f.dialect === 'openai', JSON.stringify(f));
@@ -143,10 +181,22 @@ f = await docForm('emp');
 ok('Embeddings mượn Gemini, để trống Base URL thì giao thức chuyển sang gemini', f.base === '' && f.dialect === 'gemini', JSON.stringify(f));
 await page.evaluate(() => closeDialog());
 
-// Live: chỉ Gemini là nhà có sẵn.
+// Live: chọn được chỉ Gemini; nhà khác hiện mờ kèm lý do.
 await moForm('live', 'liveProviderForm');
-const lv = await page.evaluate(() => [...document.querySelectorAll('#lvp-prov option')].map(o => o.value));
-ok('Live chỉ có Gemini và "Khác"', JSON.stringify(lv) === '["","gemini"]', JSON.stringify(lv));
+ds.live = await oNha('lvp');
+ok('Live chọn được chỉ Gemini và "Khác", nhà khác ghi rõ không có Gemini Live',
+  JSON.stringify(ds.live.duoc) === '["","gemini"]' && / — không có Gemini Live$/.test(ds.live.nhan.cohere || ''), JSON.stringify(ds.live));
+/* Bốn tab cùng một danh sách nhà cung cấp, cùng thứ tự (trước 2026-12-07 tab
+ * này có Cohere, tab kia có Cloudflare, tab khác không). */
+const tabs = ['embed', 'rerank', 'live', 'systemone'];
+ok('bốn tab cùng một danh sách nhà cung cấp theo cùng thứ tự',
+  tabs.every(k => ds[k] && JSON.stringify(ds[k].tatCa) === JSON.stringify(ds.embed.tatCa)) && ds.embed.tatCa.length > 8,
+  JSON.stringify(Object.fromEntries(tabs.map(k => [k, ds[k] && ds[k].tatCa]))));
+ok('mỗi tab chọn được đúng nhà có loại API ấy',
+  JSON.stringify(ds.embed.duoc) === '["","gemini","cohere","voyage","jina","openai","cloudflare","openai-compatible"]'
+  && JSON.stringify(ds.rerank.duoc) === '["","cohere","voyage","jina","cloudflare","tei","openai-compatible"]'
+  && JSON.stringify(ds.systemone.duoc) === '["","gemini","openai","typesafe","scaledown","foundry","cloudflare","openai-compatible"]',
+  JSON.stringify(Object.fromEntries(tabs.map(k => [k, ds[k] && ds[k].duoc]))));
 await page.evaluate(() => closeDialog());
 await page.screenshot({ path: '/tmp/mkpdev-shots/nha-cung-cap.png' });
 

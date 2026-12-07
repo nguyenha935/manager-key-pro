@@ -3908,13 +3908,24 @@ function profileOfBase(profs, base){
  * Account ID, Base URL tự dựng theo khuôn của loại API và khoá không cho sửa
  * tay — như 9router, LiteLLM, new-api, one-api. */
 const ACCOUNT_RE = /\/accounts\/([0-9a-f]{32})\//i;
+const XP_KIND = {embed: 'Embeddings', rerank: 'Rerank', live: 'Gemini Live', systemone: 'Decision'};
+/* Cả bốn tab nhận CÙNG một danh sách nhà cung cấp theo cùng thứ tự; nhà không
+ * có loại API của tab hiện mờ kèm lý do thay vì biến mất, để tab này có mà tab
+ * kia không là điều trang nói ra chứ không phải điều người xem phải đoán. */
 function providerPickHTML(pfx, kind, borrowable, src){
   const profs = (borrowable && borrowable.profiles) || [];
   XP_FORM[pfx] = {kind, profs, borrowable};
   const acct = ((src.base_url || '').match(ACCOUNT_RE) || [])[1] || '';
   setTimeout(() => { accountRowSync(pfx, acct); baseHintUpdate(pfx); }, 0);
-  const opts = [['', 'Khác (tự điền Base URL)']].concat(profs.map(p => [p.id, esc(p.label)]));
-  return sel(pfx+'-prov', opts, profileOfBase(profs, src.base_url || ''), 'onchange="providerPicked(\''+pfx+'\')"')
+  const on = profileOfBase(profs, src.base_url || '');
+  const opt = (v, l, off) => '<option value="'+esc(v)+'"'+(v === on ? ' selected' : '')+(off ? ' disabled' : '')+'>'+l+'</option>';
+  return '<select id="'+pfx+'-prov" onchange="providerPicked(\''+pfx+'\')">'
+    + opt('', 'Khác (tự điền Base URL)', false)
+    + profs.map(p => {
+        const has = !!p.formats && Object.prototype.hasOwnProperty.call(p.formats, kind);
+        return opt(p.id, esc(p.label) + (has ? '' : ' — không có '+esc(XP_KIND[kind] || kind)), !has);
+      }).join('')
+    + '</select>'
     + '<div id="'+pfx+'-acctrow" style="display:none;margin-top:8px">'
     + inp(pfx+'-acct', acct, 'Account ID (32 ký tự, ở Workers & Pages → Account Details)', 'text', 'oninput="accountChanged(\''+pfx+'\')"')
     + '<span class="help" id="'+pfx+'-acctmsg"></span></div>';
@@ -4019,16 +4030,20 @@ function borrowTreeHTML(pfx, borrowable, selectedRefs, excludeProvider){
     const open = whole || picked > 0;
     const gLabel = g.label || providerLabel(g.provider, '', true);
     const search = (g.provider + ' ' + gLabel + ' ' + creds.map(c => c.label + ' ' + c.credential_id + ' ' + (c.base_url || '')).join(' ')).toLowerCase();
-    return '<div class="tree-group" data-text="'+esc(search)+'">'
+    /* Nhóm biết chắc không phục vụ loại API của tab: vẫn hiện (mờ, kèm lý do)
+     * để khoá thêm ở tab khác không biến mất, nhưng không chọn được. */
+    const off = g.unsupported ? ' disabled' : '';
+    return '<div class="tree-group'+(g.unsupported ? ' off' : '')+'" data-text="'+esc(search)+'"'+(g.unsupported ? ' title="'+esc(g.unsupported)+'"' : '')+'>'
       + '<div class="tree-p'+(open ? ' open' : '')+'" onclick="treeToggle(this)">'
-      + '<input type="checkbox" data-role="bprov" value="'+esc(g.provider)+'"'+(whole ? ' checked' : '')+' onclick="event.stopPropagation()" onchange="borrowGroupChanged(this,\''+pfx+'\')">'
+      + '<input type="checkbox" data-role="bprov" value="'+esc(g.provider)+'"'+(whole ? ' checked' : '')+off+' onclick="event.stopPropagation()" onchange="borrowGroupChanged(this,\''+pfx+'\')">'
       + '<span class="chev">'+ICON.chevron+'</span>'
       + '<b title="'+esc(g.provider)+'">'+esc(gLabel)+' <span class="count">'+fmtInt(g.count || creds.length)+' khoá</span></b>'
-      + (g.base_url ? '<small class="mono muted" title="'+esc(g.base_url)+'">'+esc(shortURL(g.base_url))+'</small>' : '')
+      + (g.unsupported ? '<small class="muted" data-role="bwhy">'+esc(g.unsupported)+'</small>'
+        : g.base_url ? '<small class="mono muted" title="'+esc(g.base_url)+'">'+esc(shortURL(g.base_url))+'</small>' : '')
       + (g.source === 'mkp' ? pill('MKP', 'info') : pill('CPA', ''))
       + '</div>'
       + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'
-      + creds.map(c => '<label class="tree-c m3'+(sel.has(c.ref) ? ' on' : '')+'"><input type="checkbox" data-role="bcred" value="'+esc(c.ref)+'"'+(sel.has(c.ref) ? ' checked' : '')+' onchange="borrowCredChanged(this,\''+pfx+'\')">'
+      + creds.map(c => '<label class="tree-c m3'+(sel.has(c.ref) ? ' on' : '')+'"><input type="checkbox" data-role="bcred" value="'+esc(c.ref)+'"'+(sel.has(c.ref) ? ' checked' : '')+off+' onchange="borrowCredChanged(this,\''+pfx+'\')">'
           + '<div class="who"><span>'+esc(c.label)+'</span><small>'+esc(shortURL(c.base_url) || c.credential_id)+'</small></div><span></span></label>').join('')
       + '</div></div>';
   }).join('');
@@ -4311,8 +4326,9 @@ const RR_DIALECT = {
   cohere: 'Cohere (/v2/rerank)',
   voyage: 'Voyage (/v1/rerank)',
   tei: 'TEI (/rerank)',
+  cloudflare: 'Cloudflare Workers AI (/ai/run)',
 };
-const RR_PROTO = {cohere: 'Cohere / Jina', voyage: 'Voyage', tei: 'TEI'};
+const RR_PROTO = {cohere: 'Cohere / Jina', voyage: 'Voyage', tei: 'TEI', cloudflare: 'Cloudflare'};
 const RR_WHY = {name: 'tên model', litellm: 'litellm khai là rerank', operator: 'đánh dấu tay', own: 'nguồn riêng của MKP'};
 let _rrProviders = [], _rrBorrowable = {providers: [], unsupported_oauth: []}, _rrPoll = null, _rrSample = '';
 async function renderRerank(){
@@ -4808,7 +4824,7 @@ function rrProviderForm(id){
     body: '<div style="display:grid;gap:12px">'
       + ctl('Nhà cung cấp', providerPickHTML('rrp', 'rerank', _rrBorrowable, p))
       + hai(ctl('Tên gọi', inp('rrp-name', p.name || '', 'Ví dụ Cohere hoặc Jina')),
-            ctl('Giao thức', sel('rrp-dialect', [['openai', RR_DIALECT.openai], ['cohere', RR_DIALECT.cohere], ['voyage', RR_DIALECT.voyage], ['tei', RR_DIALECT.tei]], p.dialect)))
+            ctl('Giao thức', sel('rrp-dialect', [['openai', RR_DIALECT.openai], ['cohere', RR_DIALECT.cohere], ['voyage', RR_DIALECT.voyage], ['tei', RR_DIALECT.tei], ['cloudflare', RR_DIALECT.cloudflare]], p.dialect)))
       + hai(ctl('Base URL', inp('rrp-base', p.base_url || '', 'Chọn nhà cung cấp ở trên, hoặc điền địa chỉ', 'text', 'oninput="baseHintUpdate(\'rrp\')"')),
             ctl('Proxy mặc định', inp('rrp-proxy', p.proxy_url || '', 'Để trống là gọi thẳng')))
       + '<span class="help" id="rrp-basehint"></span>'

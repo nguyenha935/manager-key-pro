@@ -4,6 +4,25 @@
 
 ### Sửa lỗi
 
+- **Bốn tab API bổ sung cùng một bảng nhà cung cấp, đủ loại API của từng nhà.**
+  Trước đây ô Nhà cung cấp mỗi tab một danh sách (Cohere chỉ ở Rerank, Cloudflare
+  thiếu ở Rerank), và cây mượn khoá ẩn hẳn nhóm khoá không hợp với tab, nên khoá
+  Cohere thêm ở Rerank không thấy ở Embeddings. Giờ:
+  - Cả bốn tab cùng một danh sách theo cùng thứ tự; nhà không có loại API của
+    tab hiện mờ kèm lý do ("Cohere không có Gemini Live"). Nhóm khoá không dùng
+    được cũng hiện mờ kèm lý do trong cây mượn khoá, xếp cuối.
+  - **Cohere Embeddings**: gọi `/compatibility/v1/embeddings` khuôn OpenAI (đo
+    bằng khoá thật 2026-12-07: 200, khai `prompt_tokens`, không cần
+    `input_type`); danh sách model lấy ở `/v1/models?endpoint=embed` (7 model).
+    Khoá của nguồn Rerank Cohere mượn lại được ở Embeddings.
+  - **Cloudflare Rerank**: khuôn mới `cloudflare` gọi
+    `.../ai/run/@cf/baai/bge-reranker-base` với `{query, contexts:[{text}],
+    top_k}`, đọc `{result:{response:[{id, score}]}}` theo schema chính chủ;
+    chốt tiền theo ước lượng vì Workers AI không khai token. Danh sách model lọc
+    task "Text Classification" và tên có "rerank".
+  - Khoá Cloudflare mượn từ nguồn tab khác tự đổi gốc theo loại API: trước đây
+    nguồn Decision mượn khoá của nguồn Embeddings Cloudflare gọi
+    `.../ai/v1/run/...` và luôn hỏng.
 - **Quét lại danh mục giờ làm tươi cả Gemini Live.** Nút quét lại danh mục của
   trang quản trị, và lượt chạy ngay sau khi đổi đường dẫn `config.yaml`, làm
   tươi Embeddings và Rerank nhưng quên Live: thêm một khoá Gemini có model Live

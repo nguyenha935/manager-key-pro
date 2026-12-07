@@ -23,12 +23,17 @@ const (
 	DialectCohere = "cohere"
 	DialectVoyage = "voyage"
 	DialectTEI    = "tei"
+	// DialectCloudflare là Workers AI: POST {gốc}/run/{model}, xem callCloudflare.
+	DialectCloudflare = "cloudflare"
 )
 
 const (
 	ProtocolCohere = "cohere"
 	ProtocolVoyage = "voyage"
 	ProtocolTEI    = "tei"
+	// ProtocolCloudflare chỉ dùng cho khuôn cloudflare: địa chỉ Workers AI không
+	// trả lời khuôn nào khác, nên không dò chéo.
+	ProtocolCloudflare = "cloudflare"
 )
 
 const (

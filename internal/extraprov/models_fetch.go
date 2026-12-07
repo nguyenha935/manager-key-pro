@@ -96,7 +96,7 @@ func FetchModels(
 	// thì của nhà nhận ra được từ địa chỉ, mặc định Bearer.
 	var ep Endpoint
 	if baseURL == "" {
-		bep, ok, errB := BorrowedEndpoint(members)
+		bep, ok, errB := BorrowedEndpoint(members, kind)
 		if errB != nil {
 			return FetchModelsResult{Models: []FetchedModel{}, Source: "endpoint", Detail: errB.Error()}, nil
 		}
@@ -204,8 +204,10 @@ func listURLs(kind, profile, baseURL string) []string {
 		return []string{baseURL + "/v1beta/models?pageSize=1000"}
 	case ProfileCohere:
 		ep := map[string]string{KindRerank: "rerank", KindEmbed: "embed"}[kind]
-		root := baseURL
-		if !v1 {
+		// Danh sách của Cohere chỉ ở /v1/models, kể cả khi nguồn gọi đường
+		// tương thích /compatibility/v1.
+		root := strings.TrimSuffix(baseURL, "/compatibility/v1")
+		if !strings.HasSuffix(root, "/v1") {
 			root += "/v1"
 		}
 		if ep != "" {
@@ -431,7 +433,10 @@ func CloudflareAPIRoot(baseURL string) string {
 // fetchCloudflareModels đọc GET {gốc}/models/search như wrangler: phong bì
 // {success, result:[...]}, mỗi model có name (tên gọi, ví dụ
 // "@cf/baai/bge-m3"; id là UUID) và task.name (ví dụ "Text Embeddings").
-// Embeddings lọc theo task "Text Embeddings"; Decision lọc model Clef và Jev
+// Embeddings lọc theo task "Text Embeddings"; Rerank theo task "Text
+// Classification" (task Cloudflare gán cho bge-reranker-base) VÀ tên có
+// "rerank", vì task ấy còn chứa model phân loại cảm xúc; Decision lọc model
+// Clef và Jev
 // (không công cụ chính chủ nào nói task của chúng).
 func fetchCloudflareModels(ctx context.Context, cli *http.Client, kind, baseURL, apiKey string, headers map[string]string) ([]FetchedModel, error) {
 	root := CloudflareAPIRoot(baseURL)
@@ -439,8 +444,11 @@ func fetchCloudflareModels(ctx context.Context, cli *http.Client, kind, baseURL,
 		return nil, fmt.Errorf("địa chỉ Cloudflare phải có dạng .../accounts/<Account ID>/ai")
 	}
 	q := url.Values{"per_page": {strconv.Itoa(cloudflarePageSize)}}
-	if kind == KindEmbed {
+	switch kind {
+	case KindEmbed:
 		q.Set("task", "Text Embeddings")
+	case KindRerank:
+		q.Set("task", "Text Classification")
 	}
 	var out []FetchedModel
 	seen := map[string]bool{}
@@ -476,6 +484,8 @@ func fetchCloudflareModels(ctx context.Context, cli *http.Client, kind, baseURL,
 			switch kind {
 			case KindEmbed:
 				ok = strings.EqualFold(task, "Text Embeddings")
+			case KindRerank:
+				ok = strings.EqualFold(task, "Text Classification") && strings.Contains(strings.ToLower(name), "rerank")
 			case KindSystemOne:
 				low := strings.ToLower(name)
 				ok = strings.Contains(low, "/clef") || strings.HasPrefix(low, "typesafe/")

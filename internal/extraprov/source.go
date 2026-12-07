@@ -344,7 +344,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 			host = *opts.Host
 		}
 		mems, _ := resolveSourceMembers(db, secret, host, Source{ID: id, Kind: kind, BorrowRefs: borrowRefs}, map[string]bool{id: true})
-		ep, ok, errB := BorrowedEndpoint(mems)
+		ep, ok, errB := BorrowedEndpoint(mems, kind)
 		if errB != nil {
 			return Source{}, errB
 		}
@@ -1161,7 +1161,7 @@ func EnrichSourceView(db *store.DB, secret []byte, host catalog.HostCredentials,
 	if errMsg != "" {
 		src.Error = errMsg
 	}
-	if _, _, errB := BorrowedEndpoint(mems); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
+	if _, _, errB := BorrowedEndpoint(mems, src.Kind); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
 		src.Error = errB.Error()
 	}
 	ep, fromBorrow := EffectiveEndpoint(*src, mems)

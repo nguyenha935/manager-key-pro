@@ -101,7 +101,11 @@ var profiles = []Profile{
 		Formats: map[string]string{KindEmbed: "gemini", KindLive: "gemini", KindSystemOne: ""}},
 	{ID: ProfileCohere, Label: "Cohere", BaseURL: "https://api.cohere.com",
 		Hosts: []string{"api.cohere.com", "api.cohere.ai"}, Auth: AuthBearer,
-		Formats: map[string]string{KindRerank: "cohere"}},
+		// Embeddings đi đường tương thích OpenAI của Cohere
+		// (/compatibility/v1/embeddings, đo 2026-12-07 bằng khoá thật: 200, khuôn
+		// OpenAI, có prompt_tokens, không cần input_type). Tầng Embeddings tự
+		// thêm /compatibility/v1 cho địa chỉ Cohere, như tầng Rerank tự bỏ nó.
+		Formats: map[string]string{KindEmbed: "openai", KindRerank: "cohere"}},
 	{ID: ProfileVoyage, Label: "Voyage AI", BaseURL: "https://api.voyageai.com/v1",
 		Hosts: []string{"api.voyageai.com"}, Auth: AuthBearer,
 		Formats: map[string]string{KindEmbed: "openai", KindRerank: "voyage"}},
@@ -126,19 +130,25 @@ var profiles = []Profile{
 	{ID: ProfileFoundry, Label: "Microsoft Foundry", Auth: AuthBearer,
 		BaseHint: "https://<tài nguyên Foundry>/providers/microsoft",
 		Formats:  map[string]string{KindSystemOne: ""}, NoList: true,
-		ListNote: "Foundry gọi model bằng tên deployment của Cậu: gõ tên deployment vào bảng Model."},
+		ListNote: "Foundry gọi model bằng tên deployment đã tạo trong tài nguyên: gõ tên deployment vào bảng Model."},
 	// Cloudflare Workers AI: token + Account ID; Decision đi /ai/run/{model}
 	// (9router, LiteLLM), Embeddings đi /ai/v1/embeddings khuôn OpenAI
-	// (new-api); danh sách model ở /ai/models/search. Rerank của Cloudflare
-	// ({query, contexts}) chưa có khuôn trong MKP nên không khai.
+	// (new-api), Rerank đi /ai/run/{model} khuôn riêng; danh sách model ở
+	// /ai/models/search.
 	{ID: ProfileCloudflare, Label: "Cloudflare Workers AI", Auth: AuthBearer,
-		Hosts:   []string{"api.cloudflare.com"},
-		Formats: map[string]string{KindSystemOne: "", KindEmbed: "openai"},
+		Hosts: []string{"api.cloudflare.com"},
+		// Rerank: reranker duy nhất của Workers AI là @cf/baai/bge-reranker-base,
+		// gọi POST {gốc}/run/{model} với {query, contexts:[{text}], top_k} và
+		// nhận {response:[{id, score}]} (schema-input/output.json chính chủ,
+		// tra 2026-12-07); không có đường /v1 tương thích OpenAI cho rerank.
+		Formats: map[string]string{KindSystemOne: "", KindEmbed: "openai", KindRerank: "cloudflare"},
 		BaseTemplates: map[string]string{
 			KindSystemOne: CloudflareAccountTemplate,
 			KindEmbed:     CloudflareAccountTemplate + "/v1",
+			KindRerank:    CloudflareAccountTemplate,
 		},
 		Builtin: map[string][]string{
+			KindRerank:    {"@cf/baai/bge-reranker-base"},
 			KindSystemOne: {"@cf/cloudflare/clef", "@cf/cloudflare/clef-flash", "@cf/cloudflare/clef-omni", "typesafe/jev"},
 			KindEmbed: {"@cf/baai/bge-base-en-v1.5", "@cf/baai/bge-large-en-v1.5", "@cf/baai/bge-small-en-v1.5",
 				"@cf/baai/bge-m3", "@cf/google/embeddinggemma-300m", "@cf/qwen/qwen3-embedding-0.6b", "@cf/pfnet/plamo-embedding-1b"},
@@ -169,15 +179,31 @@ func ProfileByID(id string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// ProfilesFor trả các hồ sơ phục vụ một loại API, theo thứ tự hiển thị.
-func ProfilesFor(kind string) []Profile {
-	var out []Profile
+// ProfilesShown trả mọi hồ sơ hiện trong ô chọn, cùng một thứ tự cho cả bốn
+// tab. Ô chọn tự làm mờ nhà không có loại API của tab (theo Formats) kèm lý do,
+// thay vì mỗi tab một danh sách khác nhau.
+func ProfilesShown() []Profile {
+	out := []Profile{}
 	for _, p := range profiles {
-		if _, ok := p.Formats[kind]; ok && !p.Hidden {
+		if !p.Hidden {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// kindLabels là tên hiển thị của bốn loại API.
+var kindLabels = map[string]string{
+	KindEmbed: "Embeddings", KindRerank: "Rerank", KindLive: "Gemini Live", KindSystemOne: "Decision",
+}
+
+// UnsupportedReason là câu giải thích vì sao khoá ở endpoint này không dùng
+// được cho loại API kind; rỗng khi dùng được (hoặc chưa biết chắc).
+func (e Endpoint) UnsupportedReason(kind string) string {
+	if kind == "" || e.Supports(kind) {
+		return ""
+	}
+	return e.Profile.Label + " không có " + kindLabels[kind]
 }
 
 // ProfileForBase nhận ra hồ sơ chính chủ từ tên miền của một địa chỉ.
@@ -239,6 +265,25 @@ func (e Endpoint) Dialect(kind string) string {
 	return e.Profile.Formats[kind]
 }
 
+// ForKind trả endpoint đã đặt đúng gốc của một loại API. Nhà định danh bằng
+// Account ID có gốc khác nhau theo loại API (Cloudflare: Decision và Rerank
+// gọi ".../ai", Embeddings gọi ".../ai/v1"), nên khoá mượn từ nguồn loại khác
+// phải đổi gốc trước khi gọi; không có bước này nguồn Decision mượn khoá của
+// nguồn Embeddings Cloudflare gọi ".../ai/v1/run" và luôn hỏng.
+func (e Endpoint) ForKind(kind string) Endpoint {
+	tpl := e.Profile.BaseTemplates[kind]
+	if tpl == "" {
+		return e
+	}
+	if root := CloudflareAPIRoot(e.BaseURL); root != "" {
+		e.BaseURL = root
+		if strings.HasSuffix(tpl, "/v1") {
+			e.BaseURL += "/v1"
+		}
+	}
+	return e
+}
+
 // Auth là kiểu gửi khoá của endpoint, mặc định Bearer.
 func (e Endpoint) Auth() string {
 	if e.Profile.Auth != "" {
@@ -283,10 +328,11 @@ func SourceEndpoint(src Source) Endpoint {
 	return endpointFor(base, fallback)
 }
 
-// BorrowedEndpoint là endpoint chung của các khoá mượn trong members. ok=false
-// khi không có khoá mượn nào. Khoá mượn thuộc từ hai nhóm trở lên là lỗi: một
-// nguồn chỉ có một địa chỉ và một khuôn gọi.
-func BorrowedEndpoint(members []ResolvedMember) (Endpoint, bool, error) {
+// BorrowedEndpoint là endpoint chung của các khoá mượn trong members, đã đặt
+// đúng gốc của loại API kind (xem ForKind). ok=false khi không có khoá mượn
+// nào. Khoá mượn thuộc từ hai nhóm trở lên là lỗi: một nguồn chỉ có một địa chỉ
+// và một khuôn gọi.
+func BorrowedEndpoint(members []ResolvedMember, kind string) (Endpoint, bool, error) {
 	var ep Endpoint
 	group := ""
 	var labels []string
@@ -307,7 +353,7 @@ func BorrowedEndpoint(members []ResolvedMember) (Endpoint, bool, error) {
 		return Endpoint{}, true, fmt.Errorf("%w: chỉ được mượn khoá của MỘT nhà cung cấp (một nhóm credential CPA hoặc một nguồn MKP), đang chọn: %s",
 			ErrInvalid, strings.Join(labels, ", "))
 	}
-	return ep, group != "", nil
+	return ep.ForKind(kind), group != "", nil
 }
 
 func groupLabel(m ResolvedMember) string {
@@ -333,7 +379,7 @@ func EffectiveEndpoint(src Source, members []ResolvedMember) (Endpoint, bool) {
 	if strings.TrimSpace(src.BaseURL) != "" {
 		return SourceEndpoint(src), false
 	}
-	if ep, ok, err := BorrowedEndpoint(members); ok && err == nil {
+	if ep, ok, err := BorrowedEndpoint(members, src.Kind); ok && err == nil {
 		return ep, true
 	}
 	return SourceEndpoint(src), false

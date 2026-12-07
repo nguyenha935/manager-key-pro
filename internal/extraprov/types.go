@@ -268,6 +268,10 @@ type BorrowableProvider struct {
 	// Dialect là khuôn của loại API đang xem theo nhóm khoá này (rỗng khi
 	// không biết); nguồn để trống Base URL mà mượn nhóm này sẽ dùng khuôn ấy.
 	Dialect string `json:"dialect,omitempty"`
+	// Unsupported khác rỗng khi nhóm BIẾT CHẮC không phục vụ loại API đang
+	// xem: cây vẫn hiện nhóm (mờ, kèm câu này) để khoá đã thêm ở tab khác không
+	// biến mất không lời giải thích; lưu nguồn mượn nhóm ấy vẫn bị từ chối.
+	Unsupported string `json:"unsupported,omitempty"`
 }
 
 // UnsupportedOAuthGroup thống kê chỉ-đọc các tài khoản OAuth đang hoạt động
@@ -282,8 +286,8 @@ type UnsupportedOAuthGroup struct {
 type BorrowableOptions struct {
 	Providers        []BorrowableProvider    `json:"providers"`
 	UnsupportedOAuth []UnsupportedOAuthGroup `json:"unsupported_oauth"`
-	// Profiles là các nhà cung cấp có sẵn cấu hình cho loại API đang xem, để
-	// form nguồn điền địa chỉ và khuôn khi chọn.
+	// Profiles là mọi nhà cung cấp có sẵn cấu hình (cùng một danh sách cho cả
+	// bốn tab); Formats của từng nhà nói nó có loại API đang xem không.
 	Profiles []Profile `json:"profiles"`
 }
 
