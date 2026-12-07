@@ -41,6 +41,23 @@
     mọi model là model quyết định và hỏi `/v1/models`, nơi Google không có model
     quyết định), hỏi `/v1beta/models` trước với địa chỉ của Google.
   - Gợi ý từ bảng giá có cho Decision (model `decisions`/`evaluation`, theo nhà).
+- **Ô Nhà cung cấp ở bốn form nguồn** (Embeddings, Rerank, Gemini Live, Decision):
+  chọn một nhà thì điền Base URL và giao thức; cây mượn khoá chỉ cho một nhóm và
+  hiện địa chỉ thật của nhóm.
+- **Cloudflare Workers AI** (Decision, Embeddings) theo đúng cách 9router,
+  LiteLLM, new-api và one-api làm: chỉ hỏi **API token + Account ID**, địa chỉ tự
+  dựng (`.../accounts/<id>/ai` cho Decision, `.../ai/v1` cho Embeddings), Account
+  ID sai hay thiếu thì từ chối lưu. Danh sách model lấy từ
+  `GET .../ai/models/search` đúng như wrangler (50 mục một trang, lọc task
+  "Text Embeddings"; Decision là Clef và `typesafe/jev`); không lấy được thì dùng
+  danh sách có sẵn và nói rõ lý do (khoá bị từ chối kèm lời của Cloudflare).
+  Rerank của Cloudflare (`{query, contexts}`) chưa có khuôn nên không khai.
+- **Danh sách model từng nhà đúng loại** (đo bằng khoá thật 2026-12-07): Jina bỏ
+  tiền tố `jina-ai/` và tách reranker (9) với embeddings (16); OpenAI lọc
+  `text-embedding-*` và `gpt-6-luna` (Decision); ScaleDown dùng `classify`,
+  `classify-1` và không gửi yêu cầu; Foundry ghi rõ phải gõ tên deployment; xAI
+  rời ô chọn vì chưa có gì chứng minh dùng được. Đường liệt kê bị từ chối khoá
+  thì trang nói thẳng, không chỉ "HTTP 400".
 
 ## 1.3.0
 
