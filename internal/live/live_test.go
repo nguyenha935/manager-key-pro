@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -28,6 +29,10 @@ func TestTimModelTrongKhoi(t *testing.T) {
 		{"gemini-3.8-live", "gemini-3.8-live", "Gemini 3.8 Live", true},
 		{"goc/Gemini 3.8 Live", "gemini-3.8-live", "goc/Gemini 3.8 Live", true},
 		{"goc/gemini-3.8-live", "gemini-3.8-live", "goc/Gemini 3.8 Live", true},
+		{"GEMINI-3.8-LIVE", "gemini-3.8-live", "Gemini 3.8 Live", true},
+		{"gemini 3.8 live", "gemini-3.8-live", "Gemini 3.8 Live", true},
+		{"GOC/gemini-3.8-live", "gemini-3.8-live", "goc/Gemini 3.8 Live", true},
+		{"GoC/GEMINI 3.8 LIVE", "gemini-3.8-live", "goc/Gemini 3.8 Live", true},
 		{"gemini-3.5-live-translate-preview", "", "", false},
 		{"gemini-3.8-flash", "", "", false},
 	}
@@ -189,6 +194,25 @@ func TestTenModelLive(t *testing.T) {
 	for _, m := range []string{"olive-7b", "gemini-3.8-flash", "livebench"} {
 		if liveName(m) {
 			t.Errorf("%q nhận nhầm là model Live", m)
+		}
+	}
+}
+
+func TestUpstreamEndingKhuURLVaIP(t *testing.T) {
+	var sess session
+	e1 := sess.upstreamEnding(errors.New(`dial tcp 10.0.0.5:8443: wss://10.0.0.5:8443/ws/live?key=AIzaSyDummyKey1234567890abcd refused`))
+	for _, bad := range []string{"10.0.0.5", "8443", "wss://", "AIzaSy"} {
+		if strings.Contains(e1.detail, bad) {
+			t.Errorf("upstreamEnding(lỗi mạng) còn lộ %q trong detail: %q", bad, e1.detail)
+		}
+	}
+	e2 := sess.upstreamEnding(websocket.CloseError{
+		Code:   websocket.StatusPolicyViolation,
+		Reason: "rejected by https://internal.host:9000/v1 from [::1]:8080",
+	})
+	for _, bad := range []string{"internal.host", "9000", "::1", "8080", "https://"} {
+		if strings.Contains(e2.detail, bad) || strings.Contains(e2.reason, bad) {
+			t.Errorf("upstreamEnding(CloseError) còn lộ %q: reason=%q detail=%q", bad, e2.reason, e2.detail)
 		}
 	}
 }

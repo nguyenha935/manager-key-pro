@@ -143,12 +143,27 @@ func (s *Service) target(credentialID, model string) (target, error) {
 // khai token lấy từ giao thức đầu tiên trả vector theo thứ tự ưu tiên. Không
 // giao thức nào chạy mà có lỗi tạm thời thì cặp chờ gọi thử lại; còn lại là
 // "failed", kèm lời từ chối của từng giao thức để người vận hành đọc.
+// embedTargetExists kiểm hàng cha trong embed_targets còn tồn tại trong cùng
+// giao dịch hay không để không bao giờ sinh hàng mồ côi ở embed_protocols (khi
+// phục vụ ở nhánh tiền-quét hoặc khi DeleteProvider vừa xoá hàng cha).
+func embedTargetExists(tx *sql.Tx, credentialID, model string) (bool, error) {
+	var one int
+	err := tx.QueryRow(`SELECT 1 FROM embed_targets WHERE credential_id = ? AND model = ?`, credentialID, model).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Service) recordProbe(t target, tried []protocolResult) {
 	if len(tried) == 0 {
 		return
 	}
 	now := store.Now()
 	err := s.DB.Tx(func(tx *sql.Tx) error {
+		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM embed_protocols WHERE credential_id = ? AND model = ?`,
 			t.CredentialID, t.Model); err != nil {
 			return err
@@ -244,6 +259,9 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 		dims = 0
 	}
 	err := s.DB.Tx(func(tx *sql.Tx) error {
+		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+			return err
+		}
 		var err error
 		switch v {
 		case verdictOK:
@@ -291,6 +309,27 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 	})
 	if err != nil {
 		logf("ghi kết quả gọi %s trên %s: %v", t.Model, t.CredentialID, err)
+	}
+}
+
+// recordProtocolAttemptFailed ghi riêng một giao thức đã thử hỏng trong vòng tự
+// dò đa giao thức của cặp StatePending, KHÔNG đổi trạng thái tổng của embed_targets.
+func (s *Service) recordProtocolAttemptFailed(t target, protocol string, res callResult) {
+	now := store.Now()
+	if err := s.DB.Tx(func(tx *sql.Tx) error {
+		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+			return err
+		}
+		_, err := tx.Exec(`
+			INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
+			VALUES (?,?,?,?,?,?,?)
+			ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+				state = excluded.state, http_status = excluded.http_status,
+				detail = excluded.detail, state_at = excluded.state_at`,
+			t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now)
+		return err
+	}); err != nil {
+		logf("ghi kết quả thử giao thức %s của %s trên %s: %v", protocol, t.Model, t.CredentialID, err)
 	}
 }
 

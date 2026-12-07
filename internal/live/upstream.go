@@ -11,6 +11,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -39,10 +40,10 @@ func matchModel(c catalog.ConfigCredential, model string) (upstream, exposed str
 			continue
 		}
 		for _, n := range []string{m.Exposed(), name} {
-			if n == model {
+			if strings.EqualFold(n, model) {
 				return name, m.Exposed(), true
 			}
-			if prefix != "" && prefix+"/"+n == model {
+			if prefix != "" && strings.EqualFold(prefix+"/"+n, model) {
 				return name, prefix + "/" + m.Exposed(), true
 			}
 		}
@@ -331,7 +332,7 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 	setup, err := sess.setup.forUpstream(c.upstream)
 	if err != nil {
 		return nil, &failure{code: websocket.StatusInternalError, reason: "không dựng được setup",
-			status: http.StatusInternalServerError, detail: err.Error()}, verdictClient
+			status: http.StatusInternalServerError, detail: scrub.ScrubError(err.Error())}, verdictClient
 	}
 	dctx, cancel := context.WithTimeout(ctx, upstreamSetupWait)
 	defer cancel()
@@ -347,22 +348,23 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 			httpStatus = http.StatusBadGateway
 		}
 		return nil, &failure{code: code, reason: "nhà cung cấp từ chối kết nối",
-			status: httpStatus, detail: err.Error()}, v
+			status: httpStatus, detail: scrub.ScrubError(err.Error())}, v
 	}
 	if err := conn.Write(dctx, websocket.MessageText, setup); err != nil {
 		_ = conn.CloseNow()
 		return nil, &failure{code: websocket.StatusInternalError, reason: "không gửi được setup",
-			status: http.StatusBadGateway, detail: err.Error()}, verdictTransient
+			status: http.StatusBadGateway, detail: scrub.ScrubError(err.Error())}, verdictTransient
 	}
 	typ, first, err := conn.Read(dctx)
 	if err != nil {
 		code, reason := closeOf(err)
 		_ = conn.CloseNow()
-		detail := reason
+		cleanReason := scrub.ScrubError(reason)
+		detail := cleanReason
 		if detail == "" {
-			detail = err.Error()
+			detail = scrub.ScrubError(err.Error())
 		}
-		return nil, &failure{code: forwardable(code), reason: reason,
+		return nil, &failure{code: forwardable(code), reason: cleanReason,
 			status: statusOfClose(code), detail: detail}, classifyClose(code, reason)
 	}
 	return &connected{conn: conn, cred: c.cred, first: first, firstType: typ}, nil, 0

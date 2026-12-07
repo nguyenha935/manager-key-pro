@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
@@ -429,7 +429,7 @@ func (s *Service) attempt(ctx context.Context, u upstream, c callCandidate, auth
 		if errors.As(err, &le) {
 			return callResult{status: http.StatusBadRequest, message: le.message, local: true}
 		}
-		return callResult{message: err.Error()}
+		return callResult{message: scrub(err.Error())}
 	}
 	endpoint := strings.ReplaceAll(c.URL, modelSlot, upstreamModel)
 	return s.send(ctx, u, endpoint, p, c.Kind, auth, req)
@@ -441,7 +441,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	req decideRequest) callResult {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(p.body))
 	if err != nil {
-		return callResult{message: err.Error()}
+		return callResult{message: scrub(err.Error())}
 	}
 	for k, v := range u.Headers {
 		httpReq.Header.Set(k, v)
@@ -474,7 +474,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	var refused *refusalError
 	switch {
 	case errors.As(err, &refused):
-		res.status, res.works, res.message = http.StatusUnprocessableEntity, true, refused.Error()
+		res.status, res.works, res.message = http.StatusUnprocessableEntity, true, scrub(refused.Error())
 		return res
 	case err != nil:
 		res.message = "không đọc được câu trả lời của nhà cung cấp: " + scrub(err.Error())
@@ -556,13 +556,11 @@ func intField(m map[string]json.RawMessage, names ...string) (int64, bool) {
 	return 0, false
 }
 
-// urlPattern khớp mọi đường link trong câu lỗi của nhà cung cấp. Câu 402 của
-// OpenCode mang đường dẫn trang nạp tiền có mã tổ chức của tài khoản (đo ngày
+// scrub khử mọi đường link, IP nội bộ và khoá trong câu lỗi của nhà cung cấp.
+// Câu 402 của OpenCode mang trang nạp tiền có mã tổ chức của tài khoản (đo ngày
 // 2026-11-23), và câu ấy đi vào log của khách.
-var urlPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
-
 func scrub(s string) string {
-	return strings.TrimSpace(urlPattern.ReplaceAllString(s, "<link>"))
+	return errscrub.ScrubError(s)
 }
 
 // errorMessage đọc câu lỗi trong thân phản hồi lỗi, theo mọi khuôn đã tra:

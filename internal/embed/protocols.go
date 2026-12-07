@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 )
 
 // Bốn giao thức gọi. Giao thức là KHUÔN của một đường gọi, không phải một hãng:
@@ -40,8 +41,22 @@ func protocolsOf(dialect string) []string {
 // gọi được. Không giao thức nào hợp với dạng input thì trả giao thức đầu: bộ
 // gọi của nó tự từ chối bằng một câu nói rõ vì sao, mà không gọi ra ngoài.
 func pickProtocol(ok []string, req embedRequest) string {
-	if len(ok) == 0 {
+	list := orderedProtocols(ok, req, false)
+	if len(list) == 0 {
 		return ""
+	}
+	return list[0]
+}
+
+// orderedProtocols trả danh sách giao thức cần thử cho một request theo đúng
+// thứ tự ưu tiên theo dạng input. Cặp đã có kết quả gọi thử thành công
+// (probedOK=true) chỉ trả đúng 1 giao thức ưu tiên nhất; cặp đang StatePending
+// (probedOK=false) trả đủ các giao thức phù hợp dạng input để lượt phục vụ đầu
+// tiên tự dò qua /multimodalembeddings hoặc /contextualizedembeddings khi
+// /embeddings từ chối model.
+func orderedProtocols(avail []string, req embedRequest, probedOK bool) []string {
+	if len(avail) == 0 {
+		return nil
 	}
 	var want []string
 	switch {
@@ -55,12 +70,19 @@ func pickProtocol(ok []string, req embedRequest) string {
 	default:
 		want = []string{ProtocolOpenAI, ProtocolGemini, ProtocolMultimodal, ProtocolContextual}
 	}
+	var out []string
 	for _, w := range want {
-		if slices.Contains(ok, w) {
-			return w
+		if slices.Contains(avail, w) {
+			out = append(out, w)
+			if probedOK {
+				return out
+			}
 		}
 	}
-	return ok[0]
+	if len(out) == 0 {
+		return []string{avail[0]}
+	}
+	return out
 }
 
 func (r embedRequest) hasFiles() bool {
@@ -177,7 +199,7 @@ func callMultimodal(ctx context.Context, client *http.Client, endpoint string, c
 			}
 			vec, err := encodeVector(d.Embedding, req.base64)
 			if err != nil {
-				return callResult{status: http.StatusOK, message: err.Error()}
+				return callResult{status: http.StatusOK, message: scrub.ScrubError(err.Error())}
 			}
 			data = append(data, map[string]any{"object": "embedding", "index": start + i, "embedding": vec})
 		}
@@ -282,7 +304,7 @@ func callContextual(ctx context.Context, client *http.Client, endpoint string, c
 			for j, e := range d.Data {
 				vec, err := encodeVector(e.Embedding, req.base64)
 				if err != nil {
-					return callResult{status: http.StatusOK, message: err.Error()}
+					return callResult{status: http.StatusOK, message: scrub.ScrubError(err.Error())}
 				}
 				row := map[string]any{"object": "embedding", "index": len(data), "embedding": vec}
 				if expand {
@@ -321,7 +343,7 @@ func postVoyage(ctx context.Context, client *http.Client, endpoint string, c cat
 	body map[string]any, out any) *callResult {
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return &callResult{message: err.Error()}
+		return &callResult{message: scrub.ScrubError(err.Error())}
 	}
 	auth := map[string]string{}
 	if c.APIKey != "" {
@@ -329,7 +351,7 @@ func postVoyage(ctx context.Context, client *http.Client, endpoint string, c cat
 	}
 	status, header, resp, err := post(ctx, client, endpoint, headersOf(c, auth), raw)
 	if err != nil {
-		return &callResult{status: status, message: err.Error()}
+		return &callResult{status: status, message: scrub.ScrubError(err.Error())}
 	}
 	if status != http.StatusOK {
 		return &callResult{status: status, message: errorMessage(resp), retryAfter: retryAfter(header, resp)}

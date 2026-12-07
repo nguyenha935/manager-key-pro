@@ -137,12 +137,26 @@ func (s *Service) target(credentialID, model string) (target, error) {
 	return t, nil
 }
 
+// rerankTargetExists kiểm hàng cha trong rerank_targets còn tồn tại trong cùng
+// giao dịch hay không để tránh sinh hàng mồ côi ở rerank_protocols.
+func rerankTargetExists(tx *sql.Tx, credentialID, model string) (bool, error) {
+	var one int
+	err := tx.QueryRow(`SELECT 1 FROM rerank_targets WHERE credential_id = ? AND model = ?`, credentialID, model).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Service) recordProbe(t target, tried []protocolResult) {
 	if len(tried) == 0 {
 		return
 	}
 	now := store.Now()
 	err := s.DB.Tx(func(tx *sql.Tx) error {
+		if ok, err := rerankTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM rerank_protocols WHERE credential_id = ? AND model = ?`,
 			t.CredentialID, t.Model); err != nil {
 			return err
@@ -203,31 +217,44 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 }
 
 func (s *Service) recordLive(t target, protocol string, res callResult, v verdict) {
-	now := store.Now()
-	switch v {
-	case verdictOK:
-		u := 0
-		if res.usage {
-			u = 1
-		}
-		_, _ = s.DB.SQL().Exec(`
-			UPDATE rerank_targets
-			   SET state = ?, state_at = ?, http_status = 200, detail = '', usage_reported = ?
-			 WHERE credential_id = ? AND model = ?`,
-			StateOK, now, u, t.CredentialID, t.Model)
-		_, _ = s.DB.SQL().Exec(`
-			INSERT INTO rerank_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
-			VALUES (?,?,?,?,200,'',?)
-			ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
-				state = excluded.state, http_status = 200, detail = '', state_at = excluded.state_at`,
-			t.CredentialID, t.Model, protocol, StateOK, now)
-	case verdictCredential, verdictModel:
-		_, _ = s.DB.SQL().Exec(`
-			UPDATE rerank_targets
-			   SET state = ?, state_at = ?, http_status = ?, detail = ?
-			 WHERE credential_id = ? AND model = ?`,
-			StateFailed, now, res.status, res.message, t.CredentialID, t.Model)
+	if v != verdictOK && v != verdictCredential && v != verdictModel {
+		return
 	}
+	now := store.Now()
+	_ = s.DB.Tx(func(tx *sql.Tx) error {
+		if ok, err := rerankTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+			return err
+		}
+		switch v {
+		case verdictOK:
+			u := 0
+			if res.usage {
+				u = 1
+			}
+			if _, err := tx.Exec(`
+				UPDATE rerank_targets
+				   SET state = ?, state_at = ?, http_status = 200, detail = '', usage_reported = ?
+				 WHERE credential_id = ? AND model = ?`,
+				StateOK, now, u, t.CredentialID, t.Model); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`
+				INSERT INTO rerank_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
+				VALUES (?,?,?,?,200,'',?)
+				ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+					state = excluded.state, http_status = 200, detail = '', state_at = excluded.state_at`,
+				t.CredentialID, t.Model, protocol, StateOK, now)
+			return err
+		case verdictCredential, verdictModel:
+			_, err := tx.Exec(`
+				UPDATE rerank_targets
+				   SET state = ?, state_at = ?, http_status = ?, detail = ?
+				 WHERE credential_id = ? AND model = ?`,
+				StateFailed, now, res.status, res.message, t.CredentialID, t.Model)
+			return err
+		}
+		return nil
+	})
 }
 
 func (s *Service) okProtocols() (map[[2]string][]string, error) {

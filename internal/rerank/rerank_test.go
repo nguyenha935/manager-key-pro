@@ -241,3 +241,21 @@ func TestScrubKhuIPv4IPv6TrongChuoiDialTCP(t *testing.T) {
 		t.Fatalf("QA-1: còn lộ IP trong ngoặc/cuối chuỗi: %q", c3)
 	}
 }
+
+func TestRecordLiveKhongSinhHangMoCoiKhiChuaCoTarget(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	svc := New(db, nil, nil)
+	svc.recordLive(target{CredentialID: "mkp-rerank:ghost", Model: "rerank-2"}, ProtocolVoyage, callResult{status: 200, usage: true}, verdictOK)
+	var orphanCount int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM rerank_protocols`).Scan(&orphanCount); err != nil {
+		t.Fatalf("đếm rerank_protocols: %v", err)
+	}
+	if orphanCount != 0 {
+		t.Fatalf("QA-73-1: recordLive để lại %d hàng mồ côi trong rerank_protocols", orphanCount)
+	}
+}

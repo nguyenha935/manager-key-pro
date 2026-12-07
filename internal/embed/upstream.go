@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 )
 
 // callResult là kết quả MỘT lần gọi nhà cung cấp.
@@ -111,7 +112,7 @@ func callOpenAI(ctx context.Context, client *http.Client, endpoint string, c cat
 	out["model"], _ = json.Marshal(t.Upstream)
 	body, err := json.Marshal(out)
 	if err != nil {
-		return callResult{message: err.Error()}
+		return callResult{message: scrub.ScrubError(err.Error())}
 	}
 	auth := map[string]string{}
 	if c.APIKey != "" {
@@ -119,7 +120,7 @@ func callOpenAI(ctx context.Context, client *http.Client, endpoint string, c cat
 	}
 	status, header, raw, err := post(ctx, client, endpoint, headersOf(c, auth), body)
 	if err != nil {
-		return callResult{status: status, message: err.Error()}
+		return callResult{status: status, message: scrub.ScrubError(err.Error())}
 	}
 	if status != http.StatusOK {
 		return callResult{status: status, message: errorMessage(raw), retryAfter: retryAfter(header, raw)}
@@ -212,7 +213,7 @@ func callGemini(ctx context.Context, client *http.Client, endpoint string, c cat
 		body, _ := json.Marshal(map[string]any{"requests": reqs})
 		status, header, raw, err := post(ctx, client, endpoint, headers, body)
 		if err != nil {
-			return callResult{status: status, message: err.Error()}
+			return callResult{status: status, message: scrub.ScrubError(err.Error())}
 		}
 		if status != http.StatusOK {
 			return callResult{status: status, message: errorMessage(raw), retryAfter: retryAfter(header, raw)}
@@ -238,7 +239,7 @@ func callGemini(ctx context.Context, client *http.Client, endpoint string, c cat
 			if req.base64 {
 				enc, errEnc := floatsToBase64(e.Values)
 				if errEnc != nil {
-					return callResult{status: status, message: errEnc.Error()}
+					return callResult{status: status, message: scrub.ScrubError(errEnc.Error())}
 				}
 				vec = enc
 			}
@@ -300,18 +301,14 @@ func errorMessage(raw []byte) string {
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(doc.Error, &obj) == nil && obj.Message != "" {
-			return strings.TrimSpace(obj.Message)
+			return scrub.ScrubError(obj.Message)
 		}
 		var str string
 		if json.Unmarshal(doc.Error, &str) == nil && str != "" {
-			return str
+			return scrub.ScrubError(str)
 		}
 	}
-	msg := strings.TrimSpace(string(raw))
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
-	return msg
+	return scrub.ScrubError(string(raw))
 }
 
 // retryAfter đọc thời gian chờ nhà cung cấp đề nghị: tiêu đề Retry-After,

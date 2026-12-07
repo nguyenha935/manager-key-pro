@@ -1,6 +1,7 @@
 package embed
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
@@ -55,5 +56,26 @@ func TestDiaChiBaGiaoThucKieuOpenAI(t *testing.T) {
 		if got := endpointOf(cred, c.protocol, "m"); got != c.want {
 			t.Errorf("%s %s: %q, muốn %q", c.kind, c.protocol, got, c.want)
 		}
+	}
+}
+
+func TestOrderedProtocolsKhiPendingVaDaProbe(t *testing.T) {
+	all := []string{ProtocolOpenAI, ProtocolMultimodal, ProtocolContextual}
+	textReq, err := parseEmbedRequest([]byte(`{"model":"voyage-multimodal-3.5","input":["xin chào"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := orderedProtocols(all, textReq, false); !slices.Equal(got, all) {
+		t.Errorf("pending + text: got %v, want %v", got, all)
+	}
+	if got := orderedProtocols(all, textReq, true); !slices.Equal(got, []string{ProtocolOpenAI}) {
+		t.Errorf("probedOK + text: got %v, want [openai]", got)
+	}
+	tokReq, err := parseEmbedRequest([]byte(`{"model":"m","input":[[1,2,3]]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := orderedProtocols(all, tokReq, false); !slices.Equal(got, []string{ProtocolOpenAI}) {
+		t.Errorf("pending + mảng token chỉ nên thử openai: got %v", got)
 	}
 }
