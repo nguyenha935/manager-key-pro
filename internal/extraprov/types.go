@@ -42,6 +42,7 @@ type KeyView struct {
 	Label     string `json:"label"`
 	KeyLast4  string `json:"key_last4"`
 	ProxyURL  string `json:"proxy_url"`
+	BaseURL   string `json:"base_url,omitempty"`
 	Disabled  bool   `json:"disabled"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
@@ -55,6 +56,9 @@ type KeyInput struct {
 	Label    string `json:"label"`
 	APIKey   string `json:"api_key"`
 	ProxyURL string `json:"proxy_url"`
+	// BaseURL là địa chỉ riêng của khoá (xem Profile.KeyAddress); rỗng là
+	// dùng địa chỉ của nguồn.
+	BaseURL  string `json:"base_url"`
 	Disabled bool   `json:"disabled"`
 }
 
@@ -97,8 +101,9 @@ type Source struct {
 	UpdatedAt    int64                 `json:"updated_at"`
 	Error        string                `json:"error,omitempty"`
 	// EffectiveBaseURL là địa chỉ nguồn thực sự gọi, BaseFrom nói nó lấy từ
-	// đâu: "source" (người vận hành điền), "borrow" (theo khoá mượn) hay
-	// "default" (mặc định của đường, ví dụ Google cho Live).
+	// đâu: "source" (người vận hành điền), "borrow" (theo khoá mượn),
+	// "default" (mặc định của đường, ví dụ Google cho Live) hay "key" (mỗi khoá
+	// gọi địa chỉ riêng của nó, ví dụ Account ID của từng token Cloudflare).
 	EffectiveBaseURL string `json:"effective_base_url,omitempty"`
 	BaseFrom         string `json:"base_from,omitempty"`
 }
@@ -151,6 +156,10 @@ type ResolvedMember struct {
 	// của một nguồn phải chung một nhóm.
 	Borrowed Endpoint `json:"-"`
 	Group    string   `json:"-"`
+	// BaseURL là địa chỉ riêng của khoá (khoá gắn với tài khoản hay máy chủ
+	// của nó). Sau OwnScanUnit nó là địa chỉ GỌI của khoá theo loại API của
+	// nguồn; rỗng là gọi theo địa chỉ của đơn vị.
+	BaseURL string `json:"-"`
 }
 
 // ScanUnit là đơn vị quét và lưu trong extra_targets: một cụm CPA (>=2 khoá

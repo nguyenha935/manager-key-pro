@@ -385,22 +385,30 @@ func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCrede
 		return nil, errB.Error()
 	}
 	ep, fromBorrow := extraprov.EffectiveEndpoint(src, mems)
-	if strings.TrimSpace(ep.BaseURL) == "" {
-		return nil, "nguồn chưa có địa chỉ: điền Base URL hoặc mượn khoá của một nhà cung cấp có địa chỉ"
-	}
 	auth := ""
 	if fromBorrow {
 		auth = ep.Auth()
 	}
-	var rtPtr *Route
-	if rt, ok := s.route(src.ID, ep.BaseURL); ok {
-		rtCopy := rt
-		rtPtr = &rtCopy
-	}
-	base := normBase(ep.BaseURL)
-	cands := callCandidates(ep.BaseURL)
 	out := make([]upstream, 0, len(mems))
 	for _, m := range mems {
+		// Mỗi khoá gọi địa chỉ của nó: token Cloudflare của tài khoản nào thì
+		// gọi tài khoản ấy (MemberEndpoint).
+		mb := extraprov.MemberEndpoint(src, m).BaseURL
+		if strings.TrimSpace(mb) == "" {
+			return nil, "nguồn chưa có địa chỉ: điền Base URL hoặc mượn khoá của một nhà cung cấp có địa chỉ"
+		}
+		var rtPtr *Route
+		lookup := s.route
+		if normBase(mb) != normBase(ep.BaseURL) {
+			// Khoá có địa chỉ riêng: dùng đường đã dò của nguồn, dời sang gốc của khoá.
+			lookup = s.routeAt
+		}
+		if rt, ok := lookup(src.ID, mb); ok {
+			rtCopy := rt
+			rtPtr = &rtCopy
+		}
+		base := normBase(mb)
+		cands := callCandidates(mb)
 		out = append(out, upstream{
 			ID:         m.ID,
 			SourceID:   src.ID,

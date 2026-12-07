@@ -368,10 +368,13 @@ Gemini là `https://generativelanguage.googleapis.com`, đường
 nguồn dùng khoá riêng thì là `https://api.typesafe.ai`. Một nguồn chỉ mượn khoá
 của một nhà cung cấp. Luật này chung cho cả bốn đường API bổ sung.
 
-**Cloudflare Workers AI:** chọn *Cloudflare Workers AI* ở ô Nhà cung cấp rồi
-nhập **Account ID** (32 ký tự, ở Workers & Pages → Account Details) và API token
-có quyền Workers AI. Địa chỉ tự dựng thành
-`https://api.cloudflare.com/client/v4/accounts/<Account ID>/ai`; model Clef
+**Cloudflare Workers AI:** chọn *Cloudflare Workers AI* ở ô Nhà cung cấp. Mỗi
+API token thuộc một tài khoản, nên **Account ID** (32 ký tự, ở Workers & Pages →
+Account Details của tài khoản sở hữu token) điền ở **từng hàng khoá**: một nguồn
+chứa được token của nhiều tài khoản, mỗi token gọi
+`https://api.cloudflare.com/client/v4/accounts/<Account ID của nó>/ai`. Base URL
+của nguồn là khuôn chỉ đọc. Mượn khoá Cloudflare từ `config.yaml` của CPA thì các
+khối khác Account ID vẫn là một nhà cung cấp, mượn chung được; model Clef
 (`@cf/cloudflare/clef`, `clef-flash`, `clef-omni`) đi `/ai/run/<model>`,
 `typesafe/jev` đi `/ai/run`. Ở tab Embeddings, Cloudflare gọi
 `.../ai/v1/embeddings` khuôn OpenAI. Ở tab Rerank, reranker
@@ -383,6 +386,14 @@ theo loại API.
 **Cohere:** cùng một khoá Cohere dùng được cho cả Rerank (`/v2/rerank`) và
 Embeddings (đường tương thích OpenAI `/compatibility/v1/embeddings`, Cohere khai
 đủ số token). Khoá đã thêm ở nguồn Rerank mượn lại được ở tab Embeddings.
+
+**Khoá gắn với một thứ riêng:** nhà mà khoá thuộc về một tài khoản hay máy chủ
+riêng thì mỗi khoá mang địa chỉ riêng. Cloudflare: cột *Account ID* (bắt buộc).
+Microsoft Foundry, TEI, tương thích OpenAI và *Khác*: cột *Địa chỉ riêng* (để
+trống là Base URL của nguồn), cho một nguồn chứa khoá của nhiều tài nguyên hay
+nhiều máy chủ. Nhà có địa chỉ chung (Gemini, Cohere, Voyage, Jina, OpenAI,
+TypeSafe, ScaleDown) không có cột này. Lấy danh sách model bằng khoá vừa gõ thì
+hỏi đúng địa chỉ của khoá ấy.
 
 **Bảng nhà cung cấp:** cả bốn tab hiện cùng một danh sách. Nhà không có loại API
 của tab hiện mờ, ghi rõ lý do (ví dụ "Cohere không có Gemini Live"); nhóm khoá

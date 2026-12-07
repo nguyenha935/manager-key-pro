@@ -26,7 +26,10 @@ type candidate struct {
 }
 
 func credFromUnitMember(u extraprov.ScanUnit, m extraprov.ResolvedMember) catalog.ConfigCredential {
-	base := strings.TrimSpace(u.BaseURL)
+	base := strings.TrimSpace(m.BaseURL)
+	if base == "" {
+		base = strings.TrimSpace(u.BaseURL)
+	}
 	if base == "" && u.IsOwn {
 		base = defaultBase
 	}
