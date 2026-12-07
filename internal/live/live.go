@@ -34,7 +34,7 @@ const (
 	DetectedByOperator = extraprov.DetectedByOperator
 	DetectedByOwn      = extraprov.DetectedByOwn
 
-	defaultBase       = "https://generativelanguage.googleapis.com"
+	defaultBase       = extraprov.GeminiBaseURL
 	credentialKind    = "gemini:apikey"
 	setupWait         = 15 * time.Second
 	upstreamSetupWait = 20 * time.Second

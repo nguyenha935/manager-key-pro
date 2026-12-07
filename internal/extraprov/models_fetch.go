@@ -47,40 +47,37 @@ func FetchModels(
 		}
 	}
 
+	src := Source{ID: "mkp-fetch:tmp", Kind: kind, Provider: "mkp-fetch-tmp", BorrowRefs: borrowRefs, ProxyURL: proxyURL}
 	if srcID := strings.TrimSpace(req.SourceID); srcID != "" && db != nil {
-		if src, err := GetSourceByID(db, srcID); err == nil {
+		if saved, err := GetSourceByID(db, srcID); err == nil {
 			if kind == "" {
-				kind = src.Kind
+				kind = saved.Kind
 			}
 			if dialect == "" {
-				dialect = src.Dialect
+				dialect = saved.Dialect
 			}
 			if baseURL == "" {
-				baseURL = src.BaseURL
+				baseURL = saved.BaseURL
 			}
 			if proxyURL == "" {
-				proxyURL = src.ProxyURL
+				proxyURL = saved.ProxyURL
 			}
 			if len(headers) == 0 {
-				headers = CleanHeaders(src.Headers)
+				headers = CleanHeaders(saved.Headers)
 			}
-			if apiKey == "" && len(borrowRefs) == 0 {
-				members, _ := ResolveSourceMembers(db, secret, host, src)
-				for _, m := range members {
-					if m.APIKey != "" {
-						apiKey = m.APIKey
-						if proxyURL == "" {
-							proxyURL = m.ProxyURL
-						}
-						break
-					}
-				}
+			if len(borrowRefs) == 0 {
+				src = saved
+			} else {
+				src.ID = saved.ID
 			}
 		}
 	}
-	if apiKey == "" && len(borrowRefs) > 0 {
-		tmpSrc := Source{ID: "mkp-fetch:tmp", Kind: kind, Provider: "mkp-fetch-tmp", BorrowRefs: borrowRefs, ProxyURL: proxyURL}
-		members, _ := ResolveSourceMembers(db, secret, host, tmpSrc)
+	src.Kind = kind
+	var members []ResolvedMember
+	if apiKey == "" || baseURL == "" {
+		members, _ = ResolveSourceMembers(db, secret, host, src)
+	}
+	if apiKey == "" {
 		for _, m := range members {
 			if m.APIKey != "" {
 				apiKey = m.APIKey
@@ -88,6 +85,20 @@ func FetchModels(
 					proxyURL = m.ProxyURL
 				}
 				break
+			}
+		}
+	}
+	// Để trống địa chỉ mà mượn khoá: hỏi đúng nhà của khoá mượn, theo khuôn
+	// của khoá mượn (cùng luật với lúc lưu và lúc gọi).
+	if baseURL == "" {
+		ep, ok, errB := BorrowedEndpoint(members)
+		if errB != nil {
+			return FetchModelsResult{Models: []FetchedModel{}, Source: "endpoint", Detail: errB.Error()}, nil
+		}
+		if ok {
+			baseURL = strings.TrimRight(ep.BaseURL, "/")
+			if d := ep.Dialect(kind); d != "" {
+				dialect = d
 			}
 		}
 	}

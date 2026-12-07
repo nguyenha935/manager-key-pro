@@ -96,6 +96,11 @@ type Source struct {
 	CreatedAt    int64                 `json:"created_at"`
 	UpdatedAt    int64                 `json:"updated_at"`
 	Error        string                `json:"error,omitempty"`
+	// EffectiveBaseURL là địa chỉ nguồn thực sự gọi, BaseFrom nói nó lấy từ
+	// đâu: "source" (người vận hành điền), "borrow" (theo khoá mượn) hay
+	// "default" (mặc định của đường, ví dụ Google cho Live).
+	EffectiveBaseURL string `json:"effective_base_url,omitempty"`
+	BaseFrom         string `json:"base_from,omitempty"`
 }
 
 // SourceInput là payload tạo/sửa một nguồn riêng. Hỗ trợ cả khuôn đa khoá mới
@@ -126,6 +131,9 @@ type SaveOptions struct {
 	AllowedDialects []string
 	DefaultDialect  string
 	RequireKey      bool
+	// Host là các credential trong config.yaml của CPA, để giải khoá mượn khi
+	// lưu (kiểm một nhóm, lấy địa chỉ và khuôn của khoá mượn).
+	Host *catalog.HostCredentials
 }
 
 // ResolvedMember là một khoá gọi thật trong RAM (không bao giờ tuần tự hoá ra JSON).
@@ -138,6 +146,11 @@ type ResolvedMember struct {
 	ProxyURL     string            `json:"-"`
 	Headers      map[string]string `json:"-"`
 	BorrowedFrom string            `json:"-"`
+	// Borrowed là endpoint của chủ khoá mượn (credential CPA hay nguồn MKP);
+	// rỗng với khoá riêng của chính nguồn. Group là mã nhóm mượn: mọi khoá mượn
+	// của một nguồn phải chung một nhóm.
+	Borrowed Endpoint `json:"-"`
+	Group    string   `json:"-"`
 }
 
 // ScanUnit là đơn vị quét và lưu trong extra_targets: một cụm CPA (>=2 khoá
@@ -235,7 +248,9 @@ type BorrowableCredential struct {
 	Provider     string `json:"provider"`
 	Label        string `json:"label"`
 	BaseURL      string `json:"base_url,omitempty"`
-	Source       string `json:"source"`
+	// BaseDefault: khối không khai địa chỉ, BaseURL là mặc định của nhà ấy.
+	BaseDefault bool   `json:"base_default,omitempty"`
+	Source      string `json:"source"`
 }
 
 // BorrowableProvider gom các khoá API key mượn được theo nhà cung cấp.
@@ -245,6 +260,11 @@ type BorrowableProvider struct {
 	Source      string                 `json:"source"`
 	Count       int                    `json:"count"`
 	Credentials []BorrowableCredential `json:"credentials"`
+	// BaseURL là địa chỉ chung của cả nhóm (rỗng khi các khoá khác địa chỉ),
+	// Profile và ProfileLabel là hồ sơ nhà cung cấp của nhóm.
+	BaseURL      string `json:"base_url,omitempty"`
+	Profile      string `json:"profile,omitempty"`
+	ProfileLabel string `json:"profile_label,omitempty"`
 }
 
 // UnsupportedOAuthGroup thống kê chỉ-đọc các tài khoản OAuth đang hoạt động

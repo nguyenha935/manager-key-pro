@@ -52,7 +52,9 @@ func (s *Service) SaveProvider(in ProviderInput) (Provider, error) {
 		}
 	}
 
+	host, _ := s.hostCredentials()
 	p, err := extraprov.SaveSource(s.DB, s.Secret, extraprov.KindLive, in, extraprov.SaveOptions{
+		Host:            &host,
 		DefaultBaseURL:  defaultBase,
 		DefaultDialect:  DialectGemini,
 		AllowedDialects: []string{DialectGemini},
@@ -61,7 +63,6 @@ func (s *Service) SaveProvider(in ProviderInput) (Provider, error) {
 		return Provider{}, invalid("không có nguồn %s", in.ID)
 	}
 	if err == nil {
-		host, _ := s.hostCredentials()
 		labels, _ := s.labels()
 		extraprov.EnrichSourceView(s.DB, s.Secret, host, labels, &p)
 	}

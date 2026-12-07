@@ -293,25 +293,6 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	if name == "" {
 		return Source{}, fmt.Errorf("%w: thiếu tên nguồn", ErrInvalid)
 	}
-	dialect := strings.ToLower(strings.TrimSpace(in.Dialect))
-	if dialect == "" {
-		dialect = opts.DefaultDialect
-	}
-	if len(opts.AllowedDialects) > 0 && !slices.Contains(opts.AllowedDialects, dialect) {
-		return Source{}, fmt.Errorf("%w: giao thức %q không được hỗ trợ", ErrInvalid, dialect)
-	}
-	baseURL := strings.TrimSpace(in.BaseURL)
-	if baseURL == "" {
-		baseURL = opts.DefaultBaseURL
-	}
-	if opts.RequireBaseURL && baseURL == "" {
-		return Source{}, fmt.Errorf("%w: thiếu base_url", ErrInvalid)
-	}
-	var errURL error
-	baseURL, errURL = validateHTTPURL(baseURL, "base_url")
-	if errURL != nil {
-		return Source{}, errURL
-	}
 	proxyURL, errProxy := validateProxyURL(in.ProxyURL)
 	if errProxy != nil {
 		return Source{}, errProxy
@@ -352,6 +333,60 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		if strings.EqualFold(rProv, prov) || strings.EqualFold(rCred, id) || strings.EqualFold(ref, id) {
 			return Source{}, fmt.Errorf("%w: nguồn không thể mượn khoá của chính mình", ErrInvalid)
 		}
+	}
+
+	// Khoá mượn mang theo địa chỉ và khuôn của chủ nó: mọi khoá mượn phải chung
+	// một nhóm, và nhóm ấy phải phục vụ được loại API này.
+	var borrowEP *Endpoint
+	if len(borrowRefs) > 0 {
+		host := catalog.HostCredentials{}
+		if opts.Host != nil {
+			host = *opts.Host
+		}
+		mems, _ := resolveSourceMembers(db, secret, host, Source{ID: id, Kind: kind, BorrowRefs: borrowRefs}, map[string]bool{id: true})
+		ep, ok, errB := BorrowedEndpoint(mems)
+		if errB != nil {
+			return Source{}, errB
+		}
+		if ok {
+			if !ep.Supports(kind) {
+				return Source{}, fmt.Errorf("%w: khoá mượn (%s, %s) không phục vụ loại API này", ErrInvalid, ep.Profile.Label, ep.BaseURL)
+			}
+			borrowEP = &ep
+		}
+	}
+
+	dialect := strings.ToLower(strings.TrimSpace(in.Dialect))
+	baseURL := strings.TrimSpace(in.BaseURL)
+	if baseURL == "" && borrowEP != nil {
+		// Để trống địa chỉ là gọi theo khoá mượn: khuôn cũng theo khoá mượn.
+		if borrowEP.BaseURL == "" {
+			return Source{}, fmt.Errorf("%w: khoá mượn không có địa chỉ chung, hãy điền Base URL", ErrInvalid)
+		}
+		if d := borrowEP.Dialect(kind); d != "" {
+			dialect = d
+		}
+	}
+	if dialect == "" {
+		dialect = opts.DefaultDialect
+	}
+	if len(opts.AllowedDialects) > 0 && !slices.Contains(opts.AllowedDialects, dialect) {
+		return Source{}, fmt.Errorf("%w: giao thức %q không được hỗ trợ", ErrInvalid, dialect)
+	}
+	if baseURL == "" && borrowEP == nil {
+		baseURL = opts.DefaultBaseURL
+	}
+	if opts.RequireBaseURL && baseURL == "" && borrowEP == nil {
+		return Source{}, fmt.Errorf("%w: thiếu base_url", ErrInvalid)
+	}
+	var errURL error
+	baseURL, errURL = validateHTTPURL(baseURL, "base_url")
+	if errURL != nil {
+		return Source{}, errURL
+	}
+	shownBase := baseURL
+	if shownBase == "" && borrowEP != nil {
+		shownBase = borrowEP.BaseURL
 	}
 
 	headersJSON, _ := json.Marshal(headers)
@@ -606,7 +641,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		Provider: prov,
 		Kind:     "mkp-" + kind,
 		Label:    mainLabel,
-		BaseURL:  baseURL,
+		BaseURL:  shownBase,
 		Disabled: in.Disabled,
 	}); err != nil {
 		return Source{}, err
@@ -626,7 +661,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 			Provider: prov,
 			Kind:     "mkp-" + kind,
 			Label:    lbl,
-			BaseURL:  baseURL,
+			BaseURL:  shownBase,
 			Disabled: in.Disabled || kv.Disabled,
 		}); err != nil {
 			return Source{}, err
@@ -937,6 +972,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 		proxyURL string
 		headers  map[string]string
 		fromRef  string
+		ep       Endpoint
+		group    string
 	}
 	var borrowedList []borrowed
 	seenBorrow := map[string]bool{}
@@ -969,6 +1006,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 					apiKey:   k.apiKey,
 					proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 					fromRef:  ref,
+					ep:       SourceEndpoint(target),
+					group:    "mkp:" + target.ID,
 				})
 			}
 			continue
@@ -991,6 +1030,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 						apiKey:   k.apiKey,
 						proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 						fromRef:  ref,
+						ep:       SourceEndpoint(target),
+						group:    "mkp:" + target.ID,
 					})
 				}
 			}
@@ -1009,6 +1050,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 						apiKey:   k.apiKey,
 						proxyURL: firstNonEmpty(k.proxyURL, target.ProxyURL),
 						fromRef:  ref,
+						ep:       SourceEndpoint(target),
+						group:    "mkp:" + target.ID,
 					})
 				}
 			}
@@ -1026,6 +1069,7 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 				matched = (strings.EqualFold(c.Provider, prov) && strings.EqualFold(c.ID, credID)) || strings.EqualFold(c.ID, ref)
 			}
 			if matched {
+				ep := CredentialEndpoint(c)
 				addBorrow(borrowed{
 					origID:   c.ID,
 					label:    c.Provider + " · " + MaskKey(c.APIKey),
@@ -1033,6 +1077,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 					proxyURL: c.ProxyURL,
 					headers:  CleanHeaders(c.Headers),
 					fromRef:  ref,
+					ep:       ep,
+					group:    "cpa:" + strings.ToLower(c.Provider) + "|" + ep.BaseURL,
 				})
 			}
 		}
@@ -1095,6 +1141,8 @@ func resolveSourceMembers(db *store.DB, secret []byte, host catalog.HostCredenti
 			ProxyURL:     firstNonEmpty(src.ProxyURL, b.proxyURL, host.ProxyURL),
 			Headers:      hdrs,
 			BorrowedFrom: b.origID,
+			Borrowed:     b.ep,
+			Group:        b.group,
 		})
 	}
 	return out, decErr
@@ -1109,6 +1157,19 @@ func EnrichSourceView(db *store.DB, secret []byte, host catalog.HostCredentials,
 	mems, errMsg := ResolveSourceMembers(db, secret, host, *src)
 	if errMsg != "" {
 		src.Error = errMsg
+	}
+	if _, _, errB := BorrowedEndpoint(mems); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
+		src.Error = errB.Error()
+	}
+	ep, fromBorrow := EffectiveEndpoint(*src, mems)
+	src.EffectiveBaseURL = ep.BaseURL
+	switch {
+	case strings.TrimSpace(src.BaseURL) != "":
+		src.BaseFrom = "source"
+	case fromBorrow:
+		src.BaseFrom = "borrow"
+	case ep.BaseURL != "":
+		src.BaseFrom = "default"
 	}
 	if src.KeyFrom != "" {
 		if lbl := labels[src.KeyFrom]; lbl != "" {
@@ -1132,6 +1193,15 @@ func EnrichSourceView(db *store.DB, secret []byte, host catalog.HostCredentials,
 
 // OwnScanUnit dựng một ScanUnit từ một Source và các thành viên đã giải của nó.
 func OwnScanUnit(src Source, members []ResolvedMember) ScanUnit {
+	ep, fromBorrow := EffectiveEndpoint(src, members)
+	if strings.TrimSpace(src.BaseURL) == "" {
+		src.BaseURL = ep.BaseURL
+	}
+	if fromBorrow {
+		if d := ep.Dialect(src.Kind); d != "" {
+			src.Dialect = d
+		}
+	}
 	return ScanUnit{
 		UnitID:    src.ID,
 		IsCluster: len(members) >= 2,

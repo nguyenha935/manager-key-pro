@@ -138,7 +138,7 @@ func (s *Service) Overview() (Overview, error) {
 	out.Providers = providers
 	out.Sources = providers
 
-	if b, errB := extraprov.BuildBorrowable(s.DB, host, ""); errB == nil {
+	if b, errB := extraprov.BuildBorrowable(s.DB, host, "", extraprov.KindEmbed); errB == nil {
 		out.Borrowable = b
 		out.UnsupportedOAuth = b.UnsupportedOAuth
 	}

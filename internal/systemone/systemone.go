@@ -62,7 +62,10 @@ func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
 
 func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {
 	req.Kind = extraprov.KindSystemOne
-	if strings.TrimSpace(req.BaseURL) == "" {
+	// Để trống địa chỉ là TypeSafe, trừ khi mượn khoá (địa chỉ của khoá mượn)
+	// hay nguồn đã lưu (địa chỉ của nguồn).
+	if strings.TrimSpace(req.BaseURL) == "" && len(req.BorrowRefs) == 0 &&
+		strings.TrimSpace(req.KeyFrom) == "" && strings.TrimSpace(req.SourceID) == "" {
 		req.BaseURL = DefaultBaseURL
 	}
 	host, _ := s.hostCredentials()

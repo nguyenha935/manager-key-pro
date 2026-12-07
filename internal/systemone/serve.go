@@ -326,7 +326,11 @@ func (s *Service) call(ctx context.Context, u upstream, upstreamModel string, re
 func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, req decideRequest,
 	redetect bool) (callResult, []Attempt) {
 	if rt := u.Route; rt != nil && rt.CallState == RouteOK && !redetect {
-		return s.attempt(ctx, u, callCandidate{rt.CallURL, rt.CallKind}, rt.CallAuth, upstreamModel, req), nil
+		auth := rt.CallAuth
+		if u.Auth != "" {
+			auth = u.Auth
+		}
+		return s.attempt(ctx, u, callCandidate{rt.CallURL, rt.CallKind}, auth, upstreamModel, req), nil
 	}
 	cands, preferred := u.Candidates, ""
 	if rt := u.Route; rt != nil && rt.CallURL != "" {
@@ -338,7 +342,7 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 	var first, local *callResult
 	for _, c := range cands {
 		var refused *callResult
-		for _, auth := range authOrder(preferred) {
+		for _, auth := range u.authOrder(preferred) {
 			res := s.attempt(ctx, u, c, auth, upstreamModel, req)
 			attempts = append(attempts, Attempt{URL: showURL(c.URL), Kind: c.Kind, Auth: auth,
 				Status: res.status, Note: attemptNote(res)})
@@ -393,6 +397,15 @@ func without(list []callCandidate, c callCandidate) []callCandidate {
 		}
 	}
 	return out
+}
+
+// authOrder của một nguồn: kiểu bắt buộc nếu có, không thì mọi kiểu, kiểu đã
+// được nhận đứng đầu.
+func (u upstream) authOrder(preferred string) []string {
+	if u.Auth != "" {
+		return []string{u.Auth}
+	}
+	return authOrder(preferred)
 }
 
 // authOrder đặt kiểu gửi khoá đã được nhận lên đầu.
