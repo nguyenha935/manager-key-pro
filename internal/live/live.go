@@ -207,9 +207,8 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 	if strings.TrimSpace(req.Dialect) == "" {
 		req.Dialect = DialectGemini
 	}
-	if strings.TrimSpace(req.BaseURL) == "" {
-		req.BaseURL = defaultBase
-	}
+	// Để trống địa chỉ: extraprov.FetchModels tự chọn địa chỉ của khoá mượn,
+	// hoặc Google khi không mượn khoá.
 	host, _ := s.hostCredentials()
 	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
 		return s.client(proxy, host.ProxyURL)
