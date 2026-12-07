@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -26,6 +27,8 @@ type candidate struct {
 	// thức đã trả vector, hoặc mọi giao thức của loại credential khi cặp chưa
 	// có kết quả gọi thử nào.
 	protocols []string
+	// probedOK đúng khi cặp đã có ít nhất một giao thức được xác nhận trả vector.
+	probedOK bool
 }
 
 // candidates trả mọi cặp phục vụ được tên model khách gọi.
@@ -77,10 +80,11 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 		}
 		if strings.EqualFold(t.Model, model) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+t.Model, model)) {
 			protocols := working[[2]string{t.CredentialID, t.Model}]
-			if len(protocols) == 0 {
+			probedOK := len(protocols) > 0
+			if !probedOK {
 				protocols = protocolsOf(t.Dialect)
 			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocols})
+			out = append(out, candidate{t: t, cred: c, protocols: protocols, probedOK: probedOK})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -248,29 +252,66 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		}
 		tried[c.cred.ID] = true
 
-		protocol := pickProtocol(c.protocols, req)
-		res := s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, protocol, req)
-		verdict := classify(res)
-		s.record(c.t, protocol, req, res, verdict)
-		if verdict == verdictOK {
-			return served{
-				result: request.EmbedResult{
-					AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
-					InputTokens: res.tokens, UsageReported: res.usage,
-					ResponseNote: fmt.Sprintf("%d vector × %d chiều qua %s%s", res.vectors, res.dims, protocol, res.note),
-				},
-				body: res.body,
+		protos := orderedProtocols(c.protocols, req, c.probedOK)
+		if len(protos) == 0 {
+			continue
+		}
+		var res callResult
+		var verdict verdict
+		var protocol string
+		var triedAll []protocolResult
+		for idx, p := range protos {
+			protocol = p
+			res = s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, p, req)
+			verdict = classify(res)
+			if verdict == verdictOK {
+				s.record(c.t, p, req, res, verdict)
+				return served{
+					result: request.EmbedResult{
+						AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
+						InputTokens: res.tokens, UsageReported: res.usage,
+						ResponseNote: fmt.Sprintf("%d vector × %d chiều qua %s%s", res.vectors, res.dims, p, res.note),
+					},
+					body: res.body,
+				}
+			}
+			triedAll = append(triedAll, protocolResult{protocol: p, res: res, verdict: verdict})
+			// Cặp đang StatePending chưa từng được probe thành công: lỗi 400 (vd Voyage
+			// /v1/embeddings trả 400 "Model ... is not supported") hoặc 404/405 ở một
+			// giao thức không được cắt ngang hay đánh chết cả cặp; chỉ đánh dấu riêng
+			// giao thức ấy rồi thử tiếp giao thức kế.
+			if !c.probedOK && idx < len(protos)-1 && (verdict == verdictModel || verdict == verdictClient) && ctx.Err() == nil {
+				s.recordProtocolAttemptFailed(c.t, p, res)
+				continue
+			}
+			break
+		}
+		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
+			s.record(c.t, protocol, req, res, verdict)
+		} else {
+			allModel := len(triedAll) == len(protocolsOf(c.t.Dialect))
+			for _, tr := range triedAll {
+				if tr.verdict != verdictModel {
+					allModel = false
+					break
+				}
+			}
+			if allModel {
+				s.recordProbe(c.t, triedAll)
+			} else if verdict == verdictModel {
+				s.recordProtocolAttemptFailed(c.t, protocol, res)
 			}
 		}
 		status := res.status
 		if status == 0 {
 			status = http.StatusBadGateway
 		}
+		msg := scrub.ScrubError(res.message)
 		failed := served{
 			result: request.EmbedResult{
-				AuthID: c.cred.ID, HTTPStatus: status, Error: res.message,
+				AuthID: c.cred.ID, HTTPStatus: status, Error: msg,
 			},
-			code: errorCode(status), message: res.message,
+			code: errorCode(status), message: msg,
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed

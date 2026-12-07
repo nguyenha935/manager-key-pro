@@ -20,6 +20,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -531,12 +532,13 @@ func (sess *session) watchIdle(ctx context.Context, ends chan<- ending) {
 // upstreamEnding dịch một lần nhà cung cấp đóng hay đứt thành lý do kết thúc.
 func (sess *session) upstreamEnding(err error) ending {
 	code, reason := closeOf(err)
-	detail := fmt.Sprintf("nhà cung cấp đóng phiên (%d %s)", code, reason)
+	cleanReason := scrub.ScrubError(reason)
+	detail := fmt.Sprintf("nhà cung cấp đóng phiên (%d %s)", code, cleanReason)
 	if code < 0 {
-		detail = "mất kết nối tới nhà cung cấp: " + err.Error()
-		reason = "mất kết nối tới nhà cung cấp"
+		detail = "mất kết nối tới nhà cung cấp: " + scrub.ScrubError(err.Error())
+		cleanReason = "mất kết nối tới nhà cung cấp"
 	}
-	return ending{byUpstream: true, code: forwardable(code), reason: reason,
+	return ending{byUpstream: true, code: forwardable(code), reason: cleanReason,
 		host: outcome.HostFailed, status: statusOfClose(code), detail: detail}
 }
 

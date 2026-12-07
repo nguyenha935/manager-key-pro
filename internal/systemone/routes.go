@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 
+	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
+
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -85,12 +87,7 @@ type Attempt struct {
 // showURL là địa chỉ để trang quản trị hiện: nguyên văn, trừ phần mật khẩu
 // nếu địa chỉ có user:pass. Khác scrub, vốn gỡ hẳn mọi link khỏi câu trả khách.
 func showURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = url.User(u.User.Username())
-	return u.String()
+	return errscrub.ShowAdminURL(raw)
 }
 
 func normBase(base string) string {

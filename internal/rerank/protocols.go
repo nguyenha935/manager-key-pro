@@ -8,13 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
 )
 
 func protocolsOf(dialect string) []string {
@@ -330,22 +330,9 @@ func callTEI(ctx context.Context, client *http.Client, endpoint string, c catalo
 	return callResult{status: status, items: items}
 }
 
-var (
-	reURL    = regexp.MustCompile(`https?://[^\s"'<>)]+`)
-	reIPPort = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
-	reIPv6   = regexp.MustCompile(`\[[0-9a-fA-F:]+\](?::\d+)?`)
-)
-
-// scrub khử địa chỉ máy chủ, URL và IP nội bộ khỏi câu lỗi trước khi trả khách.
+// scrub khử địa chỉ máy chủ, URL, IP nội bộ và khoá khỏi câu lỗi trước khi trả khách.
 func scrub(s string) string {
-	s = reURL.ReplaceAllString(s, "<nguồn>")
-	s = reIPv6.ReplaceAllString(s, "<máy chủ>")
-	s = reIPPort.ReplaceAllString(s, "<máy chủ>")
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
-	if len([]rune(s)) > 300 {
-		s = string([]rune(s)[:300]) + "…"
-	}
-	return s
+	return errscrub.ScrubError(s)
 }
 
 func errorMessage(raw []byte, status int) string {

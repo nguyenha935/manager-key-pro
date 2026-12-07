@@ -294,6 +294,21 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 	}
 }
 
+// recordProtocolAttemptFailed ghi riêng một giao thức đã thử hỏng trong vòng tự
+// dò đa giao thức của cặp StatePending, KHÔNG đổi trạng thái tổng của embed_targets.
+func (s *Service) recordProtocolAttemptFailed(t target, protocol string, res callResult) {
+	now := store.Now()
+	if _, err := s.DB.SQL().Exec(`
+		INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
+		VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+			state = excluded.state, http_status = excluded.http_status,
+			detail = excluded.detail, state_at = excluded.state_at`,
+		t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now); err != nil {
+		logf("ghi kết quả thử giao thức %s của %s trên %s: %v", protocol, t.Model, t.CredentialID, err)
+	}
+}
+
 // okProtocols trả các giao thức đã trả vector của mọi cặp, khoá theo
 // credential và model, theo thứ tự ưu tiên của loại credential.
 func (s *Service) okProtocols() (map[[2]string][]string, error) {

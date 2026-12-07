@@ -1,12 +1,17 @@
 package embed
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 func TestDocRequestNhanDuCacHinhDang(t *testing.T) {
@@ -128,5 +133,154 @@ func TestModelCuaNguonRiengBiDanhVaTrungChuHoa(t *testing.T) {
 	in.Models = []catalog.ConfigModel{{Name: "models/text-embedding-004", Alias: "emb"}, {}}
 	if err := in.normalize(); err != nil || len(in.Models) != 1 || in.Models[0].Name != "text-embedding-004" {
 		t.Errorf("hàng trống bỏ, tiền tố models/ bỏ: %v %+v", err, in.Models)
+	}
+}
+
+func TestServeTuDoDaGiaoThucKhiStatePending(t *testing.T) {
+	cases := []struct {
+		ten     string
+		model   string
+		okPath  string
+		okProto string
+		okBody  string
+	}{
+		{
+			ten:     "Voyage multimodal ở StatePending tự dò sang /multimodalembeddings",
+			model:   "voyage-multimodal-3.5",
+			okPath:  "/v1/multimodalembeddings",
+			okProto: ProtocolMultimodal,
+			okBody:  `{"data":[{"index":0,"embedding":[0.1,0.2,0.3]}],"usage":{"total_tokens":5}}`,
+		},
+		{
+			ten:     "Voyage contextual ở StatePending tự dò sang /contextualizedembeddings",
+			model:   "voyage-context-4",
+			okPath:  "/v1/contextualizedembeddings",
+			okProto: ProtocolContextual,
+			okBody:  `{"data":[{"index":0,"data":[{"embedding":[0.4,0.5]}]}],"usage":{"total_tokens":7}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.ten, func(t *testing.T) {
+			var openAICalls atomic.Int32
+			var targetCalls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/embeddings":
+					openAICalls.Add(1)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"Model ` + tc.model + ` is not supported by this endpoint"}}`))
+				case tc.okPath:
+					targetCalls.Add(1)
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(tc.okBody))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+				}
+			}))
+			defer srv.Close()
+
+			db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+			if err != nil {
+				t.Fatalf("mở db: %v", err)
+			}
+			defer func() { _ = db.Close() }()
+
+			svc := New(db, nil, nil)
+			svc.Secret = make([]byte, 32)
+			saved, err := svc.SaveProvider(ProviderInput{
+				Name:    "Voyage Test",
+				Dialect: DialectOpenAI,
+				BaseURL: srv.URL + "/v1",
+				APIKey:  "pa-test-key-1234567890",
+				Models:  []catalog.ConfigModel{{Name: tc.model}},
+			})
+			if err != nil {
+				t.Fatalf("SaveProvider: %v", err)
+			}
+			now := store.Now()
+			if _, err := db.SQL().Exec(`
+				INSERT INTO embed_targets (credential_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
+				VALUES (?,?,?,?,?,?,1,?,?,?)`,
+				saved.ID, tc.model, tc.model, OwnProvider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
+				t.Fatalf("insert embed_targets: %v", err)
+			}
+
+			req, err := parseEmbedRequest([]byte(`{"model":"` + tc.model + `","input":["xin chào"]}`))
+			if err != nil {
+				t.Fatalf("parseEmbedRequest: %v", err)
+			}
+
+			// Lượt đầu tiên khi đang StatePending phải tự dò sang đúng giao thức và trả 200 ngay.
+			out1 := svc.serve(context.Background(), req, nil, "kh-test")
+			if !out1.result.Delivered || out1.result.HTTPStatus != http.StatusOK {
+				t.Fatalf("lượt 1 thất bại: status=%d code=%s msg=%q", out1.result.HTTPStatus, out1.code, out1.message)
+			}
+			if !strings.Contains(out1.result.ResponseNote, "qua "+tc.okProto) {
+				t.Errorf("lượt 1 không ghi đúng giao thức %s: %q", tc.okProto, out1.result.ResponseNote)
+			}
+			if openAICalls.Load() != 1 || targetCalls.Load() != 1 {
+				t.Errorf("số lần gọi lượt 1 bất thường: openai=%d target=%d", openAICalls.Load(), targetCalls.Load())
+			}
+
+			var state string
+			if err := db.SQL().QueryRow(`SELECT state FROM embed_targets WHERE credential_id = ? AND model = ?`, saved.ID, tc.model).Scan(&state); err != nil {
+				t.Fatalf("đọc state: %v", err)
+			}
+			if state != StateOK {
+				t.Errorf("embed_targets.state sau lượt 1 = %q, muốn %q", state, StateOK)
+			}
+
+			// Lượt thứ hai phải đi thẳng vào giao thức đã xác nhận, không gọi lại /v1/embeddings.
+			out2 := svc.serve(context.Background(), req, nil, "kh-test")
+			if !out2.result.Delivered || out2.result.HTTPStatus != http.StatusOK {
+				t.Fatalf("lượt 2 thất bại: status=%d msg=%q", out2.result.HTTPStatus, out2.message)
+			}
+			if openAICalls.Load() != 1 || targetCalls.Load() != 2 {
+				t.Errorf("lượt 2 gọi thừa /v1/embeddings: openai=%d target=%d", openAICalls.Load(), targetCalls.Load())
+			}
+		})
+	}
+}
+
+func TestServeKhuDiaChiNoiBoKhiLoiKetNoi(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatalf("mở db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	svc := New(db, nil, nil)
+	svc.Secret = make([]byte, 32)
+	saved, err := svc.SaveProvider(ProviderInput{
+		Name:    "Local Closed",
+		Dialect: DialectOpenAI,
+		BaseURL: "http://127.0.0.1:1/v1",
+		APIKey:  "sk-proj-secret1234567890abcdef",
+		Models:  []catalog.ConfigModel{{Name: "text-embedding-local"}},
+	})
+	if err != nil {
+		t.Fatalf("SaveProvider: %v", err)
+	}
+	now := store.Now()
+	if _, err := db.SQL().Exec(`
+		INSERT INTO embed_targets (credential_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
+		VALUES (?,?,?,?,?,?,1,?,?,?)`,
+		saved.ID, "text-embedding-local", "text-embedding-local", OwnProvider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
+		t.Fatalf("insert embed_targets: %v", err)
+	}
+	req, err := parseEmbedRequest([]byte(`{"model":"text-embedding-local","input":["ping"]}`))
+	if err != nil {
+		t.Fatalf("parseEmbedRequest: %v", err)
+	}
+	out := svc.serve(context.Background(), req, nil, "kh-test")
+	if out.result.Delivered {
+		t.Fatalf("mong lỗi kết nối, lại trả Delivered=true")
+	}
+	for _, bad := range []string{"127.0.0.1", "http://", ":1"} {
+		if strings.Contains(out.message, bad) || strings.Contains(out.result.Error, bad) {
+			t.Errorf("câu lỗi embed còn lộ %q: msg=%q err=%q", bad, out.message, out.result.Error)
+		}
 	}
 }

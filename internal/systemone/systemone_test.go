@@ -79,6 +79,10 @@ func TestScrubGoDuongLink(t *testing.T) {
 	if !strings.Contains(msg, "Insufficient balance") {
 		t.Errorf("câu lỗi mất nội dung: %q", msg)
 	}
+	netMsg := scrub(`Post "http://10.0.0.5:8080/v1/decisions": dial tcp [::1]:8080: connect: connection refused`)
+	if strings.Contains(netMsg, "10.0.0.5") || strings.Contains(netMsg, "::1") || strings.Contains(netMsg, "8080") {
+		t.Errorf("câu lỗi mạng còn lộ IP/cổng nội bộ: %q", netMsg)
+	}
 }
 
 func TestClassify(t *testing.T) {
