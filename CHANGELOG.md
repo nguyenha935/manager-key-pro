@@ -4,6 +4,13 @@
 
 ### Sửa lỗi
 
+- **Embeddings không còn gọi thử đường riêng của Voyage ở nhà khác.** Lượt gọi
+  thử (và lượt gọi đầu của model chưa thử) dò cả `/multimodalembeddings` và
+  `/contextualizedembeddings` trên mọi địa chỉ khuôn OpenAI; đo 2026-12-07 trên
+  nguồn Cloudflare thật: mỗi model tốn thêm 2 lượt nhận 400 "No route for that
+  URI". Giờ hai đường ấy chỉ hỏi ở Voyage và ở địa chỉ lạ (cổng phục vụ khuôn
+  Voyage như MongoDB Atlas). Cloudflare `/ai/v1/embeddings` không trả `usage`
+  (đo cùng ngày) nên lượt Cloudflare chốt theo ước lượng.
 - **Account ID của Cloudflare đi theo từng khoá; khoá gắn với tài nguyên hay
   máy chủ riêng mang địa chỉ riêng.** Trước đây Account ID nằm ở địa chỉ chung
   của nguồn, nên một nguồn chỉ gọi được một tài khoản: token của tài khoản khác

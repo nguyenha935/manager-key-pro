@@ -37,6 +37,18 @@ func protocolsOf(dialect string) []string {
 	return nil
 }
 
+// protocolsAt là các giao thức của dialect mà địa chỉ của credential c thật
+// sự có: không gọi thử, không dò qua đường mà nhà ấy không mở.
+func protocolsAt(dialect string, c catalog.ConfigCredential) []string {
+	var out []string
+	for _, p := range protocolsOf(dialect) {
+		if endpointOf(c, p, "m") != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // pickProtocol chọn giao thức cho một request trong các giao thức một cặp
 // gọi được. Không giao thức nào hợp với dạng input thì trả giao thức đầu: bộ
 // gọi của nó tự từ chối bằng một câu nói rõ vì sao, mà không gọi ra ngoài.
