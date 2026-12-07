@@ -2,6 +2,31 @@
 
 ## Chưa phát hành
 
+### Sửa lỗi
+
+- **Khoá mượn gọi đúng nhà của khoá, đúng kiểu gửi khoá** (cả bốn đường API bổ
+  sung). Trước đây nguồn mượn khoá chỉ lấy chuỗi khoá, còn địa chỉ và khuôn của
+  khoá bị bỏ: nguồn Decision mượn khoá Gemini mà để trống Base URL bị lặng lẽ ghi
+  địa chỉ TypeSafe và gửi khoá Google lên đó bằng `Authorization: Bearer` (đo
+  2026-12-07 bằng máy chủ giả). Giờ:
+  - Để trống Base URL mà mượn khoá thì nguồn gọi **địa chỉ của khoá mượn** (kể cả
+    mặc định của CPA khi khối để trống `base-url`, ví dụ Gemini là
+    `https://generativelanguage.googleapis.com`), theo **khuôn** của khoá mượn
+    (Embeddings mượn khoá Gemini thì dùng khuôn `gemini`) và **chỉ kiểu gửi khoá
+    của nhà ấy** (`x-goog-api-key` cho Gemini), không dò kiểu khác. Điền Base
+    URL thì vẫn ghi đè như trước. Rerank không cần Base URL khi đã mượn khoá.
+  - Một nguồn chỉ mượn khoá của **một** nhà cung cấp (một nhóm credential CPA
+    cùng địa chỉ, hoặc một nguồn MKP); trộn bị từ chối khi lưu và khi lấy danh
+    sách model.
+  - Cây mượn khoá của mỗi tab bỏ các nhóm **biết chắc** không phục vụ loại API
+    ấy (khoá ở địa chỉ chính chủ của Gemini không hiện ở Rerank, của Anthropic
+    không hiện ở đâu); nhóm chưa biết (OpenAI-compatible, cổng trung gian) vẫn
+    hiện. Mỗi nhóm hiện địa chỉ thật nó sẽ được gọi.
+  - Bảng hồ sơ nhà cung cấp dùng chung (`internal/extraprov/profiles.go`) là chỗ
+    duy nhất nói địa chỉ, kiểu gửi khoá và loại API của Gemini, Cohere, Voyage,
+    Jina, OpenAI, TypeSafe, ScaleDown, Anthropic, xAI và các mẫu tự host.
+  - Nguồn Decision không mượn khoá mà để trống địa chỉ vẫn là TypeSafe như cũ.
+
 ## 1.3.0
 
 Từ 1.2.0: 12 PR (#60–#71). Lược đồ dữ liệu 18 → 22, tự nâng bậc lúc khởi động.
