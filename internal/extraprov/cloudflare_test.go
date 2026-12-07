@@ -31,7 +31,7 @@ func (t toServer) RoundTrip(r *http.Request) (*http.Response, error) {
 // cloudflareSearch dựng GET /client/v4/accounts/{id}/ai/models/search theo đúng
 // khuôn wrangler đọc (cloudflare/workers-sdk packages/wrangler/src/ai): phong bì
 // {success, result}, mỗi mục {id: UUID, name, task{name}}, 50 mục một trang.
-func cloudflareSearch(t *testing.T, models []map[string]any, seen *[]string, mu *sync.Mutex) *httptest.Server {
+func cloudflareSearch(t *testing.T, models []map[string]any, seen *[]string, mu *sync.Mutex, ignoreTask bool) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		*seen = append(*seen, r.URL.RequestURI()+" auth="+r.Header.Get("Authorization"))
@@ -43,7 +43,7 @@ func cloudflareSearch(t *testing.T, models []map[string]any, seen *[]string, mu 
 		}
 		var list []map[string]any
 		for _, m := range models {
-			if task := r.URL.Query().Get("task"); task != "" {
+			if task := r.URL.Query().Get("task"); task != "" && !ignoreTask {
 				if tk, _ := m["task"].(map[string]any); tk == nil || tk["name"] != task {
 					continue
 				}
@@ -88,7 +88,7 @@ func TestDanhSachCloudflareTheoDungDuongCuaWrangler(t *testing.T) {
 	)
 	var mu sync.Mutex
 	var seen []string
-	srv := cloudflareSearch(t, models, &seen, &mu)
+	srv := cloudflareSearch(t, models, &seen, &mu, false)
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	cli := func(string) *http.Client { return &http.Client{Transport: toServer{u}} }
@@ -122,7 +122,7 @@ func TestDanhSachCloudflareTheoDungDuongCuaWrangler(t *testing.T) {
 		t.Fatalf("phải lật trang như wrangler (59 mục: trang 1 đủ 50, trang 2 còn 9): %v", seen)
 	}
 	// Danh sách không có model quyết định nào: rơi về danh sách có sẵn, nói rõ.
-	srv2 := cloudflareSearch(t, models[:3], &seen, &mu)
+	srv2 := cloudflareSearch(t, models[:3], &seen, &mu, false)
 	defer srv2.Close()
 	u2, _ := url.Parse(srv2.URL)
 	res2, _ := FetchModels(context.Background(), db, nil, catalog.HostCredentials{}, func(string) *http.Client {
@@ -130,6 +130,17 @@ func TestDanhSachCloudflareTheoDungDuongCuaWrangler(t *testing.T) {
 	}, FetchModelsRequest{Kind: KindSystemOne, BaseURL: root, APIKey: "cf-token-1"})
 	if res2.Source != "builtin" || len(res2.Models) != 4 || res2.Models[0].ID != "@cf/cloudflare/clef" {
 		t.Fatalf("không liệt kê được thì dùng danh sách có sẵn: %+v", res2)
+	}
+	// Cloudflare bỏ qua tham số task (chuỗi task không được tài liệu chốt):
+	// MKP vẫn phải tự giữ đúng model embeddings.
+	srv3 := cloudflareSearch(t, models, &seen, &mu, true)
+	defer srv3.Close()
+	u3, _ := url.Parse(srv3.URL)
+	res3, _ := FetchModels(context.Background(), db, nil, catalog.HostCredentials{}, func(string) *http.Client {
+		return &http.Client{Transport: toServer{u3}}
+	}, FetchModelsRequest{Kind: KindEmbed, BaseURL: root + "/v1", APIKey: "cf-token-1"})
+	if len(res3.Models) != 2 || res3.Models[0].ID != "@cf/baai/bge-m3" {
+		t.Fatalf("Cloudflare không lọc task thì MKP phải tự lọc: %+v", res3)
 	}
 }
 
