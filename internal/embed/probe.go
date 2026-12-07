@@ -133,7 +133,7 @@ func (s *Service) Probe(ctx context.Context, unitOrMemberID, model string) error
 		model: t.Model, items: []item{{{text: "ping"}}}, count: 1,
 	}
 	var tried []protocolResult
-	for _, p := range protocolsOf(t.Dialect) {
+	for _, p := range protocolsAt(t.Dialect, credFromUnitMember(*unit, active[0])) {
 		var chosen callResult
 		var chosenVerdict verdict
 		gotAny := false

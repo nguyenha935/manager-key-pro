@@ -69,19 +69,21 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 		if len(active) == 0 {
 			continue
 		}
-		protocols := working[[2]string{tr.UnitID, tr.Model}]
-		probedOK := len(protocols) > 0
-		if !probedOK {
-			protocols = protocolsOf(tr.Dialect)
-		}
+		found := working[[2]string{tr.UnitID, tr.Model}]
+		probedOK := len(found) > 0
 		t := target{
 			CredentialID: tr.UnitID, Model: tr.Model, Upstream: tr.Upstream,
 			Provider: tr.Provider, Dialect: tr.Dialect, DetectedBy: tr.DetectedBy,
 		}
 		for _, m := range active {
+			cred := credFromUnitMember(u, m)
+			protocols := found
+			if !probedOK {
+				protocols = protocolsAt(tr.Dialect, cred)
+			}
 			out = append(out, candidate{
 				t:           t,
-				cred:        credFromUnitMember(u, m),
+				cred:        cred,
 				protocols:   protocols,
 				probedOK:    probedOK,
 				multiMember: len(active) > 1,
@@ -111,10 +113,11 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 				Provider: u.Provider, Dialect: u.Dialect, DetectedBy: DetectedByOwn,
 			}
 			for _, mem := range u.Members {
+				cred := credFromUnitMember(u, mem)
 				out = append(out, candidate{
 					t:           t,
-					cred:        credFromUnitMember(u, mem),
-					protocols:   protocolsOf(u.Dialect),
+					cred:        cred,
+					protocols:   protocolsAt(u.Dialect, cred),
 					multiMember: len(u.Members) > 1,
 				})
 			}
@@ -284,7 +287,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
 			s.record(c.t, protocol, req, res, verdict, c.multiMember)
 		} else {
-			allModel := len(triedAll) == len(protocolsOf(c.t.Dialect))
+			allModel := len(triedAll) == len(protocolsAt(c.t.Dialect, c.cred))
 			for _, tr := range triedAll {
 				if tr.verdict != verdictModel {
 					allModel = false

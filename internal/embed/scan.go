@@ -58,15 +58,19 @@ func endpointOf(c catalog.ConfigCredential, protocol, upstream string) string {
 		if base == "" {
 			return ""
 		}
-		if isCohereHost(base) {
-			// Cohere mở embeddings khuôn OpenAI ở /compatibility/v1 (đo
-			// 2026-12-07 bằng khoá thật); hai đường riêng của Voyage không có ở đó.
-			if protocol != ProtocolOpenAI {
+		// Hai đường riêng của Voyage (multimodal, contextual) chỉ có ở Voyage và
+		// ở cổng phục vụ khuôn Voyage có địa chỉ lạ (MongoDB Atlas). Nhà chính chủ
+		// khác không có: đo 2026-12-07 trên Cloudflare, cả hai trả 400 "No route
+		// for that URI" ở mọi lượt gọi thử.
+		if protocol != ProtocolOpenAI {
+			if p, ok := extraprov.ProfileForBase(base); ok && p.ID != extraprov.ProfileVoyage {
 				return ""
 			}
-			if !strings.HasSuffix(strings.ToLower(base), "/compatibility/v1") {
-				base += "/compatibility/v1"
-			}
+		}
+		if protocol == ProtocolOpenAI && isCohereHost(base) && !strings.HasSuffix(strings.ToLower(base), "/compatibility/v1") {
+			// Cohere mở embeddings khuôn OpenAI ở /compatibility/v1 (đo
+			// 2026-12-07 bằng khoá thật).
+			base += "/compatibility/v1"
 		}
 		return base + map[string]string{
 			ProtocolOpenAI:     "/embeddings",
