@@ -3904,12 +3904,50 @@ function profileOfBase(profs, base){
   const p = profs.find(x => (x.hosts || []).includes(host));
   return p ? p.id : '';
 }
+/* Nhà định danh bằng Account ID (Cloudflare) có base_templates: form hỏi
+ * Account ID, Base URL tự dựng theo khuôn của loại API và khoá không cho sửa
+ * tay — như 9router, LiteLLM, new-api, one-api. */
+const ACCOUNT_RE = /\/accounts\/([0-9a-f]{32})\//i;
 function providerPickHTML(pfx, kind, borrowable, src){
   const profs = (borrowable && borrowable.profiles) || [];
   XP_FORM[pfx] = {kind, profs, borrowable};
-  setTimeout(() => baseHintUpdate(pfx), 0);
+  const acct = ((src.base_url || '').match(ACCOUNT_RE) || [])[1] || '';
+  setTimeout(() => { accountRowSync(pfx, acct); baseHintUpdate(pfx); }, 0);
   const opts = [['', 'Khác (tự điền Base URL)']].concat(profs.map(p => [p.id, esc(p.label)]));
-  return sel(pfx+'-prov', opts, profileOfBase(profs, src.base_url || ''), 'onchange="providerPicked(\''+pfx+'\')"');
+  return sel(pfx+'-prov', opts, profileOfBase(profs, src.base_url || ''), 'onchange="providerPicked(\''+pfx+'\')"')
+    + '<div id="'+pfx+'-acctrow" style="display:none;margin-top:8px">'
+    + inp(pfx+'-acct', acct, 'Account ID (32 ký tự, ở Workers & Pages → Account Details)', 'text', 'oninput="accountChanged(\''+pfx+'\')"')
+    + '<span class="help" id="'+pfx+'-acctmsg"></span></div>';
+}
+function profilePicked(pfx){
+  const st = XP_FORM[pfx];
+  return st ? st.profs.find(x => x.id === val(pfx+'-prov')) : null;
+}
+function accountTemplate(pfx){
+  const st = XP_FORM[pfx], p = profilePicked(pfx);
+  return p && p.base_templates ? (p.base_templates[st.kind] || '') : '';
+}
+function accountRowSync(pfx, acct){
+  const row = document.getElementById(pfx+'-acctrow'), base = document.getElementById(pfx+'-base');
+  if (!row || !base) return;
+  const tpl = accountTemplate(pfx);
+  row.style.display = tpl ? '' : 'none';
+  base.readOnly = !!tpl;
+  if (tpl){
+    if (acct !== undefined) document.getElementById(pfx+'-acct').value = acct;
+    accountChanged(pfx);
+  }
+}
+function accountChanged(pfx){
+  const tpl = accountTemplate(pfx), base = document.getElementById(pfx+'-base'), msg = document.getElementById(pfx+'-acctmsg');
+  if (!tpl || !base) return;
+  const acct = val(pfx+'-acct').trim();
+  const okAcct = /^[0-9a-f]{32}$/i.test(acct);
+  base.value = okAcct ? tpl.replace('{account_id}', acct) : '';
+  base.placeholder = tpl;
+  if (msg) msg.textContent = !acct ? 'Cần Account ID để gọi và lấy danh sách model.'
+    : okAcct ? 'Gọi qua '+base.value : 'Account ID phải đủ 32 ký tự 0-9, a-f.';
+  baseHintUpdate(pfx);
 }
 function setDialect(pfx, want){
   const d = document.getElementById(pfx+'-dialect');
@@ -3918,13 +3956,14 @@ function setDialect(pfx, want){
 function providerPicked(pfx){
   const st = XP_FORM[pfx];
   if (!st) return;
-  const p = st.profs.find(x => x.id === val(pfx+'-prov'));
+  const p = profilePicked(pfx);
   const base = document.getElementById(pfx+'-base');
   if (base){
     base.value = p && p.base_url ? p.base_url : '';
     if (p && p.base_hint) base.placeholder = p.base_hint;
   }
   setDialect(pfx, p && p.formats ? p.formats[st.kind] : '');
+  accountRowSync(pfx);
   baseHintUpdate(pfx);
 }
 function borrowGroupOf(pfx){
@@ -3942,6 +3981,12 @@ function baseHintUpdate(pfx){
   const nha = g.profile_label && g.profile !== 'openai-compatible' ? ' ('+g.profile_label+')' : '';
   el.textContent = 'Để trống Base URL: gọi theo khoá mượn, '+g.base_url+nha+'.';
   setDialect(pfx, g.dialect);
+}
+/* Nhãn nguồn của một model trong danh sách lấy về: hỏi thẳng nhà cung cấp,
+ * danh sách có sẵn của nhà (nhà không có đường liệt kê), hay gợi ý bảng giá. */
+function modelSourcePill(source, hint){
+  if (source === 'builtin') return pill('Danh sách có sẵn', 'info');
+  return hint ? pill('Gợi ý bảng giá', 'info') : pill('Endpoint', 'ok');
 }
 function srcBaseHTML(x){
   if (x.base_url) return esc(x.base_url);
@@ -4136,7 +4181,7 @@ async function xpFetchModels(kind, pfx, sourceID){
           return '<label class="tree-c m3'+(chosen.has(mid) ? ' on' : '')+'" data-text="'+esc((mid+' '+(m.display_name || '')).toLowerCase())+'">'
             + '<input type="checkbox" value="'+esc(mid)+'"'+(chosen.has(mid) ? ' checked' : '')+' onchange="xpPickModel(\''+pfx+'\',this)">'
             + '<div class="who"><span class="mono">'+esc(mid)+'</span><small>'+esc(sub)+'</small></div>'
-            + (m.from_catalog_hint ? pill('Gợi ý bảng giá', 'info') : pill('Endpoint', 'ok'))+'</label>';
+            + modelSourcePill(r.source, m.from_catalog_hint)+'</label>';
         }).join('')
       + '</div></div>' + headNote;
   } catch(e){ box.innerHTML = ''; fail(e); }
@@ -4597,7 +4642,7 @@ async function soFetchModels(id){
   const typedKey = firstTypedKey('so');
   const headers = readHeaderRows('so');
   try {
-    if (borrowRefs.length && !typedKey){
+    if ((borrowRefs.length && !typedKey) || val('so-prov')){
       const r = await apiPost('/systemone/models/fetch', {
         source_id: id || '', kind: 'systemone', base_url: val('so-base'),
         proxy_url: val('so-proxy'), api_key: typedKey, borrow_refs: borrowRefs, headers,
@@ -4613,7 +4658,7 @@ async function soFetchModels(id){
             return '<label class="tree-c m3'+(chosen.has(mid) ? ' on' : '')+'" data-text="'+esc((mid+' '+(m.display_name || '')).toLowerCase())+'">'
               + '<input type="checkbox" value="'+esc(mid)+'"'+(chosen.has(mid) ? ' checked' : '')+' onchange="soPick(this)">'
               + '<div class="who"><span class="mono">'+esc(mid)+'</span><small>'+esc(m.display_name || '')+'</small></div>'
-              + (m.from_catalog_hint ? pill('Gợi ý bảng giá', 'info') : pill('Endpoint', 'ok'))+'</label>';
+              + modelSourcePill(r.source, m.from_catalog_hint)+'</label>';
           }).join('')
         + '</div></div>' + headNote;
       return;

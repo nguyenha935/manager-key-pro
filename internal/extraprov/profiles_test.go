@@ -183,7 +183,7 @@ func TestCayMuonKhoaGuiHoSoVaKhuonChoForm(t *testing.T) {
 	for _, p := range opts.Profiles {
 		ids = append(ids, p.ID)
 	}
-	if strings.Join(ids, ",") != "gemini,voyage,jina,openai,xai,openai-compatible" {
+	if strings.Join(ids, ",") != "gemini,voyage,jina,openai,cloudflare,openai-compatible" {
 		t.Errorf("hồ sơ của Embeddings: %v", ids)
 	}
 	for _, g := range opts.Providers {

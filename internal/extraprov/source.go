@@ -384,6 +384,9 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	if errURL != nil {
 		return Source{}, errURL
 	}
+	if err := checkAccountBase(kind, baseURL); err != nil {
+		return Source{}, err
+	}
 	shownBase := baseURL
 	if shownBase == "" && borrowEP != nil {
 		shownBase = borrowEP.BaseURL
