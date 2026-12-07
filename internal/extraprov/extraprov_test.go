@@ -205,7 +205,7 @@ func TestMatchModelForcePrefixVaBuildBorrowableVaCatalogHint(t *testing.T) {
 		       ('kiro-2.json', 'a2', 'kiro', 'oauth', 'k2', '', 'active', 0, '', 0, 0, 4, ?, ?, 0, 0)`, now, now, now, now)
 	opts, err := BuildBorrowable(db, catalog.HostCredentials{
 		Credentials: []catalog.ConfigCredential{{ID: "gemini:apikey:1", Provider: "gemini", APIKey: "AIza123456"}},
-	}, "")
+	}, "", "")
 	if err != nil || len(opts.Providers) != 1 || len(opts.UnsupportedOAuth) != 1 || opts.UnsupportedOAuth[0].Provider != "kiro" || opts.UnsupportedOAuth[0].Count != 2 {
 		t.Fatalf("BuildBorrowable sai: %+v (%v)", opts, err)
 	}

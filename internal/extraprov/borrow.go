@@ -13,22 +13,33 @@ const oauthUnsupportedReason = "Tài khoản OAuth chưa hỗ trợ mượn kho�
 // BuildBorrowable dựng danh sách khoá API key có thể mượn (từ config.yaml CPA
 // và từ các nguồn riêng MKP có khoá riêng đang bật), đồng thời đọc thống kê
 // chỉ-đọc các tài khoản OAuth đang hoạt động nhưng chưa hỗ trợ mượn (Điểm 2).
-func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID string) (BorrowableOptions, error) {
+//
+// kind khác rỗng thì bỏ các khoá BIẾT CHẮC không phục vụ loại API ấy (khoá ở
+// địa chỉ chính chủ của một nhà không có loại API đó); khoá chưa biết vẫn hiện.
+// Mỗi khoá mang địa chỉ thật nó sẽ được gọi (kể cả mặc định của CPA khi khối
+// để trống base-url) và hồ sơ của nó.
+func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID, kind string) (BorrowableOptions, error) {
 	out := BorrowableOptions{
 		Providers:        []BorrowableProvider{},
 		UnsupportedOAuth: []UnsupportedOAuthGroup{},
 	}
 	provMap := map[string]*BorrowableProvider{}
 	var order []string
-	ensure := func(prov, label, source string) *BorrowableProvider {
+	ensure := func(prov, label, source string, ep Endpoint) *BorrowableProvider {
 		if p, ok := provMap[prov]; ok {
+			if p.BaseURL != ep.BaseURL {
+				p.BaseURL = ""
+			}
 			return p
 		}
 		p := &BorrowableProvider{
-			Provider:    prov,
-			Label:       label,
-			Source:      source,
-			Credentials: []BorrowableCredential{},
+			Provider:     prov,
+			Label:        label,
+			Source:       source,
+			BaseURL:      ep.BaseURL,
+			Profile:      ep.Profile.ID,
+			ProfileLabel: ep.Profile.Label,
+			Credentials:  []BorrowableCredential{},
 		}
 		provMap[prov] = p
 		order = append(order, prov)
@@ -39,13 +50,18 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 		if c.Disabled || strings.TrimSpace(c.APIKey) == "" {
 			continue
 		}
-		p := ensure(c.Provider, c.Provider, "cpa")
+		ep := CredentialEndpoint(c)
+		if kind != "" && !ep.Supports(kind) {
+			continue
+		}
+		p := ensure(c.Provider, c.Provider, "cpa", ep)
 		p.Credentials = append(p.Credentials, BorrowableCredential{
 			Ref:          c.Provider + ":" + c.ID,
 			CredentialID: c.ID,
 			Provider:     c.Provider,
 			Label:        MaskKey(c.APIKey),
-			BaseURL:      strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"),
+			BaseURL:      ep.BaseURL,
+			BaseDefault:  strings.TrimSpace(c.BaseURL) == "" && ep.BaseURL != "",
 			Source:       "cpa",
 		})
 		p.Count = len(p.Credentials)
@@ -53,7 +69,7 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 
 	if db != nil {
 		rows, err := db.SQL().Query(`
-			SELECT s.id, s.kind, s.provider, s.name, s.base_url,
+			SELECT s.id, s.kind, s.provider, s.name, s.dialect, s.base_url,
 			       k.id, k.label, k.key_last4
 			  FROM extra_sources s
 			  JOIN extra_source_keys k ON k.source_id = s.id
@@ -63,15 +79,19 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 			return out, err
 		}
 		for rows.Next() {
-			var srcID, kind, prov, name, baseURL, kid, klbl, last4 string
-			if err := rows.Scan(&srcID, &kind, &prov, &name, &baseURL, &kid, &klbl, &last4); err != nil {
+			var srcID, srcKind, prov, name, dialect, baseURL, kid, klbl, last4 string
+			if err := rows.Scan(&srcID, &srcKind, &prov, &name, &dialect, &baseURL, &kid, &klbl, &last4); err != nil {
 				_ = rows.Close()
 				return out, err
 			}
 			if excludeSourceID != "" && srcID == excludeSourceID {
 				continue
 			}
-			p := ensure(prov, name+" (mkp-"+kind+")", "mkp")
+			ep := SourceEndpoint(Source{Kind: srcKind, Dialect: dialect, BaseURL: baseURL})
+			if kind != "" && !ep.Supports(kind) {
+				continue
+			}
+			p := ensure(prov, name+" (mkp-"+srcKind+")", "mkp", ep)
 			lbl := klbl
 			if lbl == "" {
 				lbl = name
@@ -84,7 +104,8 @@ func BuildBorrowable(db *store.DB, host catalog.HostCredentials, excludeSourceID
 				CredentialID: kid,
 				Provider:     prov,
 				Label:        lbl,
-				BaseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+				BaseURL:      ep.BaseURL,
+				BaseDefault:  strings.TrimSpace(baseURL) == "" && ep.BaseURL != "",
 				Source:       "mkp",
 			})
 			p.Count = len(p.Credentials)

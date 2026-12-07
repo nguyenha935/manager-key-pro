@@ -63,34 +63,33 @@ type ModelList struct {
 // gọi: mượn khoá CPA, khoá vừa gõ trên form, hoặc khoá riêng đã lưu.
 func (s *Service) listUpstream(in ListInput) (upstream, error) {
 	base := strings.TrimSpace(in.BaseURL)
-	if base == "" {
-		base = DefaultBaseURL
-	}
-	if u, err := url.Parse(base); err != nil || u.Host == "" || u.Scheme == "" {
-		return upstream{}, invalid("địa chỉ %q không đọc được", base)
+	if base != "" {
+		if u, err := url.Parse(base); err != nil || u.Host == "" || u.Scheme == "" {
+			return upstream{}, invalid("địa chỉ %q không đọc được", base)
+		}
 	}
 	kf := strings.TrimSpace(in.KeyFrom)
 	typed := strings.TrimSpace(in.APIKey)
 	proxy := strings.TrimSpace(in.ProxyURL)
 	host, hostErr := s.hostCredentials()
-
-	if kf != "" && len(in.BorrowRefs) == 0 && !strings.HasPrefix(kf, "mkp-") {
-		r := sourceRow{Source: Source{ID: in.ID, BaseURL: base, KeyFrom: kf, ProxyURL: proxy, Headers: in.Headers}}
-		u, why := s.upstreamOf(r, host, hostErr)
-		if why != "" {
-			return upstream{}, invalid("%s", why)
+	// Để trống địa chỉ mà không mượn khoá thì là TypeSafe như trước; mượn khoá
+	// thì địa chỉ là của khoá mượn (upstreamsOfSource).
+	orDefault := func(b string) string {
+		if b == "" {
+			return DefaultBaseURL
 		}
-		return u, nil
+		return b
 	}
 
 	if typed != "" {
+		base = orDefault(base)
 		return upstream{
 			ID: in.ID, SourceID: in.ID, Base: normBase(base),
 			APIKey: typed, ProxyURL: proxy, Headers: extraprov.CleanHeaders(in.Headers),
 		}, nil
 	}
 
-	if len(in.BorrowRefs) > 0 || strings.HasPrefix(kf, "mkp-") {
+	if len(in.BorrowRefs) > 0 || kf != "" {
 		refs := extraprov.NormalizeStrings(in.BorrowRefs)
 		if len(refs) == 0 && kf != "" {
 			if conv := extraprov.LegacyKeyFromToRef(s.DB, kf); conv != "" {
@@ -113,7 +112,9 @@ func (s *Service) listUpstream(in ListInput) (upstream, error) {
 			}
 			return upstream{}, err
 		}
-		saved.BaseURL = base
+		if base != "" || len(saved.BorrowRefs) == 0 {
+			saved.BaseURL = orDefault(base)
+		}
 		if proxy != "" {
 			saved.ProxyURL = proxy
 		}
@@ -125,7 +126,7 @@ func (s *Service) listUpstream(in ListInput) (upstream, error) {
 	}
 
 	return upstream{
-		Base: normBase(base), ProxyURL: proxy, Headers: extraprov.CleanHeaders(in.Headers),
+		Base: normBase(orDefault(base)), ProxyURL: proxy, Headers: extraprov.CleanHeaders(in.Headers),
 	}, nil
 }
 
@@ -212,7 +213,7 @@ func (s *Service) ListModels(ctx context.Context, in ListInput) (ModelList, erro
 // chối (401, 403); kiểu đã được nhận thử trước. used là kiểu của lần đọc cuối.
 // Nguồn không khoá thì chỉ đọc một lần.
 func (s *Service) fetchListAuth(ctx context.Context, u upstream, endpoint, preferred string) (int, []byte, string, string) {
-	order := authOrder(preferred)
+	order := u.authOrder(preferred)
 	if u.APIKey == "" {
 		order = order[:1]
 	}

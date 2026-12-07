@@ -38,15 +38,18 @@ type Source struct {
 	Models       []catalog.ConfigModel `json:"models"`
 	Excluded     []string              `json:"excluded,omitempty"`
 	BorrowRefs   []string              `json:"borrow_refs"`
-	Keys         []extraprov.KeyView   `json:"keys"`
-	Priority     int                   `json:"priority"`
-	Disabled     bool                  `json:"disabled"`
-	Probe        Probe                 `json:"probe"`
-	Route        Route                 `json:"route"`
-	Cooling      int64                 `json:"cooling"`
-	CreatedAt    int64                 `json:"created_at"`
-	UpdatedAt    int64                 `json:"updated_at"`
-	Error        string                `json:"error,omitempty"`
+	// EffectiveBaseURL và BaseFrom: xem extraprov.Source.
+	EffectiveBaseURL string              `json:"effective_base_url,omitempty"`
+	BaseFrom         string              `json:"base_from,omitempty"`
+	Keys             []extraprov.KeyView `json:"keys"`
+	Priority         int                 `json:"priority"`
+	Disabled         bool                `json:"disabled"`
+	Probe            Probe               `json:"probe"`
+	Route            Route               `json:"route"`
+	Cooling          int64               `json:"cooling"`
+	CreatedAt        int64               `json:"created_at"`
+	UpdatedAt        int64               `json:"updated_at"`
+	Error            string              `json:"error,omitempty"`
 }
 
 // Probe là kết quả lần gọi thử gần nhất của một nguồn.
@@ -93,7 +96,7 @@ func (in *SourceInput) normalize() error {
 	if in.Name == "" || len([]rune(in.Name)) > 60 {
 		return invalid("tên gọi phải có, tối đa 60 ký tự")
 	}
-	if in.BaseURL == "" {
+	if in.BaseURL == "" && len(in.BorrowRefs) == 0 && in.KeyFrom == "" {
 		in.BaseURL = DefaultBaseURL
 	}
 	for _, raw := range []string{in.BaseURL, in.ProxyURL} {
@@ -142,25 +145,27 @@ func toExtraInput(in SourceInput) extraprov.SourceInput {
 
 func fromExtraSource(src extraprov.Source) Source {
 	return Source{
-		ID:           src.ID,
-		Provider:     src.Provider,
-		Name:         src.Name,
-		Dialect:      src.Dialect,
-		BaseURL:      src.BaseURL,
-		KeyFrom:      src.KeyFrom,
-		KeyFromLabel: src.KeyFromLabel,
-		KeyLast4:     src.KeyLast4,
-		HasKey:       src.HasKey,
-		KeyCount:     src.KeyCount,
-		ProxyURL:     src.ProxyURL,
-		Prefix:       src.Prefix,
-		Headers:      src.Headers,
-		Models:       src.Models,
-		Excluded:     src.Excluded,
-		BorrowRefs:   src.BorrowRefs,
-		Keys:         src.Keys,
-		Priority:     src.Priority,
-		Disabled:     src.Disabled,
+		ID:               src.ID,
+		Provider:         src.Provider,
+		Name:             src.Name,
+		Dialect:          src.Dialect,
+		BaseURL:          src.BaseURL,
+		KeyFrom:          src.KeyFrom,
+		KeyFromLabel:     src.KeyFromLabel,
+		KeyLast4:         src.KeyLast4,
+		HasKey:           src.HasKey,
+		KeyCount:         src.KeyCount,
+		ProxyURL:         src.ProxyURL,
+		Prefix:           src.Prefix,
+		Headers:          src.Headers,
+		Models:           src.Models,
+		Excluded:         src.Excluded,
+		BorrowRefs:       src.BorrowRefs,
+		Keys:             src.Keys,
+		EffectiveBaseURL: src.EffectiveBaseURL,
+		BaseFrom:         src.BaseFrom,
+		Priority:         src.Priority,
+		Disabled:         src.Disabled,
 		Probe: Probe{
 			State:      src.Probe.State,
 			At:         src.Probe.At,
@@ -209,7 +214,9 @@ func (s *Service) SaveSource(in SourceInput) (Source, error) {
 		return Source{}, fmt.Errorf("khoá mã hoá của plugin không dùng được, không lưu được khoá riêng")
 	}
 
+	host, _ := s.hostCredentials()
 	saved, err := extraprov.SaveSource(s.DB, s.Secret, extraprov.KindSystemOne, toExtraInput(in), extraprov.SaveOptions{
+		Host:           &host,
 		DefaultBaseURL: DefaultBaseURL,
 	})
 	if err != nil {
@@ -222,7 +229,6 @@ func (s *Service) SaveSource(in SourceInput) (Source, error) {
 	if !saved.HasKey && len(saved.BorrowRefs) == 0 {
 		logf("nguồn %s không có khoá nào", saved.ID)
 	}
-	host, _ := s.hostCredentials()
 	extraprov.EnrichSourceView(s.DB, s.Secret, host, s.accountLabels(), &saved)
 	out := fromExtraSource(saved)
 	if rt, ok := s.route(saved.ID, saved.BaseURL); ok {
@@ -275,6 +281,9 @@ type upstream struct {
 	Headers    map[string]string
 	Models     []catalog.ConfigModel
 	Priority   int
+	// Auth là kiểu gửi khoá BẮT BUỘC: khoá mượn gọi đúng địa chỉ của chủ nó thì
+	// gửi đúng kiểu của chủ nó, không dò kiểu khác.
+	Auth string
 }
 
 func (u upstream) sourceID() string {
@@ -372,13 +381,24 @@ func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCrede
 		}
 		return nil, why
 	}
+	if _, _, errB := extraprov.BorrowedEndpoint(mems); errB != nil && strings.TrimSpace(src.BaseURL) == "" {
+		return nil, errB.Error()
+	}
+	ep, fromBorrow := extraprov.EffectiveEndpoint(src, mems)
+	if strings.TrimSpace(ep.BaseURL) == "" {
+		return nil, "nguồn chưa có địa chỉ: điền Base URL hoặc mượn khoá của một nhà cung cấp có địa chỉ"
+	}
+	auth := ""
+	if fromBorrow {
+		auth = ep.Auth()
+	}
 	var rtPtr *Route
-	if rt, ok := s.route(src.ID, src.BaseURL); ok {
+	if rt, ok := s.route(src.ID, ep.BaseURL); ok {
 		rtCopy := rt
 		rtPtr = &rtCopy
 	}
-	base := normBase(src.BaseURL)
-	cands := callCandidates(src.BaseURL)
+	base := normBase(ep.BaseURL)
+	cands := callCandidates(ep.BaseURL)
 	out := make([]upstream, 0, len(mems))
 	for _, m := range mems {
 		out = append(out, upstream{
@@ -395,6 +415,7 @@ func (s *Service) upstreamsOfSource(src extraprov.Source, host catalog.HostCrede
 			Headers:    m.Headers,
 			Models:     src.Models,
 			Priority:   src.Priority,
+			Auth:       auth,
 		})
 	}
 	return out, ""

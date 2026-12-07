@@ -47,40 +47,37 @@ func FetchModels(
 		}
 	}
 
+	src := Source{ID: "mkp-fetch:tmp", Kind: kind, Provider: "mkp-fetch-tmp", BorrowRefs: borrowRefs, ProxyURL: proxyURL}
 	if srcID := strings.TrimSpace(req.SourceID); srcID != "" && db != nil {
-		if src, err := GetSourceByID(db, srcID); err == nil {
+		if saved, err := GetSourceByID(db, srcID); err == nil {
 			if kind == "" {
-				kind = src.Kind
+				kind = saved.Kind
 			}
 			if dialect == "" {
-				dialect = src.Dialect
+				dialect = saved.Dialect
 			}
 			if baseURL == "" {
-				baseURL = src.BaseURL
+				baseURL = saved.BaseURL
 			}
 			if proxyURL == "" {
-				proxyURL = src.ProxyURL
+				proxyURL = saved.ProxyURL
 			}
 			if len(headers) == 0 {
-				headers = CleanHeaders(src.Headers)
+				headers = CleanHeaders(saved.Headers)
 			}
-			if apiKey == "" && len(borrowRefs) == 0 {
-				members, _ := ResolveSourceMembers(db, secret, host, src)
-				for _, m := range members {
-					if m.APIKey != "" {
-						apiKey = m.APIKey
-						if proxyURL == "" {
-							proxyURL = m.ProxyURL
-						}
-						break
-					}
-				}
+			if len(borrowRefs) == 0 {
+				src = saved
+			} else {
+				src.ID = saved.ID
 			}
 		}
 	}
-	if apiKey == "" && len(borrowRefs) > 0 {
-		tmpSrc := Source{ID: "mkp-fetch:tmp", Kind: kind, Provider: "mkp-fetch-tmp", BorrowRefs: borrowRefs, ProxyURL: proxyURL}
-		members, _ := ResolveSourceMembers(db, secret, host, tmpSrc)
+	src.Kind = kind
+	var members []ResolvedMember
+	if apiKey == "" || baseURL == "" {
+		members, _ = ResolveSourceMembers(db, secret, host, src)
+	}
+	if apiKey == "" {
 		for _, m := range members {
 			if m.APIKey != "" {
 				apiKey = m.APIKey
@@ -90,6 +87,32 @@ func FetchModels(
 				break
 			}
 		}
+	}
+	// Để trống địa chỉ mà mượn khoá: hỏi đúng nhà của khoá mượn, theo khuôn
+	// của khoá mượn (cùng luật với lúc lưu và lúc gọi).
+	// Khuôn và kiểu gửi khoá: của khoá mượn khi địa chỉ lấy từ khoá mượn, không
+	// thì của nhà nhận ra được từ địa chỉ, mặc định Bearer.
+	var ep Endpoint
+	if baseURL == "" {
+		bep, ok, errB := BorrowedEndpoint(members)
+		if errB != nil {
+			return FetchModelsResult{Models: []FetchedModel{}, Source: "endpoint", Detail: errB.Error()}, nil
+		}
+		if ok {
+			ep = bep
+			baseURL = strings.TrimRight(ep.BaseURL, "/")
+			if d := ep.Dialect(kind); d != "" {
+				dialect = d
+			}
+		}
+	}
+	if ep.Profile.ID == "" {
+		ep = endpointFor(baseURL, "")
+	}
+	gemini := ep.Profile.ID == ProfileGemini || dialect == "gemini" || kind == KindLive
+	auth := ep.Auth()
+	if gemini {
+		auth = AuthGoogle
 	}
 	if proxyURL == "" {
 		proxyURL = host.ProxyURL
@@ -107,7 +130,7 @@ func FetchModels(
 		}
 		rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, dialect, baseURL, apiKey, headers)
+		models, errFetch := fetchModelsFromEndpoint(rCtx, cli, kind, gemini, baseURL, apiKey, auth, headers)
 		if errFetch == nil && len(models) > 0 {
 			return FetchModelsResult{Models: models, Source: "endpoint"}, nil
 		}
@@ -130,16 +153,8 @@ func FetchModels(
 	return FetchModelsResult{Models: []FetchedModel{}, Source: "catalog_hint", Detail: "Không tìm thấy model phù hợp"}, nil
 }
 
-func isGeminiEndpoint(kind, dialect, baseURL string) bool {
-	if dialect == "gemini" || kind == KindLive {
-		return true
-	}
-	return strings.Contains(strings.ToLower(baseURL), "generativelanguage.googleapis.com")
-}
-
-func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, dialect, baseURL, apiKey string, headers map[string]string) ([]FetchedModel, error) {
+func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind string, gemini bool, baseURL, apiKey, auth string, headers map[string]string) ([]FetchedModel, error) {
 	var urls []string
-	gemini := isGeminiEndpoint(kind, dialect, baseURL)
 	if gemini {
 		if strings.HasSuffix(baseURL, "/v1beta") || strings.HasSuffix(baseURL, "/v1") {
 			urls = []string{baseURL + "/models"}
@@ -165,10 +180,16 @@ func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, dialec
 			req.Header.Set(k, v)
 		}
 		if apiKey != "" {
-			if gemini {
+			switch auth {
+			case AuthGoogle:
+				req.Header.Del("Authorization")
 				req.Header.Set("x-goog-api-key", apiKey)
-			} else if req.Header.Get("Authorization") == "" {
-				req.Header.Set("Authorization", "Bearer "+apiKey)
+			case AuthXAPI:
+				req.Header.Set("x-api-key", apiKey)
+			default:
+				if req.Header.Get("Authorization") == "" {
+					req.Header.Set("Authorization", "Bearer "+apiKey)
+				}
 			}
 		}
 		resp, err := cli.Do(req)

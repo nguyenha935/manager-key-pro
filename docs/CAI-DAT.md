@@ -356,11 +356,17 @@ Cổng nhận đúng những gì API chính chủ của TypeSafe nhận, nên kh
 ### Nguồn và tự dò đường
 
 Nguồn khai ở trang **API bổ sung**, tab *Decision*: tên gọi, **địa chỉ gốc** (như
-`TYPESAFE_BASE_URL` của SDK, để trống là `https://api.typesafe.ai`), danh sách model,
-và khoá: mượn khoá của một credential trong `config.yaml` của CPA (đọc ở mỗi lần
-gọi, không lưu vào MKP; proxy và tiêu đề của khối đi theo, trừ tiêu đề có giá trị
-bắt đầu bằng `$`) hoặc khoá riêng mã hoá bằng `encryption_key` (`mkpctl
-rotate-secret` mã lại cả khoá này).
+`TYPESAFE_BASE_URL` của SDK), danh sách model, và khoá: mượn khoá của một
+credential trong `config.yaml` của CPA (đọc ở mỗi lần gọi, không lưu vào MKP;
+proxy và tiêu đề của khối đi theo, trừ tiêu đề có giá trị bắt đầu bằng `$`) hoặc
+khoá riêng mã hoá bằng `encryption_key` (`mkpctl rotate-secret` mã lại cả khoá
+này).
+
+Để trống địa chỉ gốc: nguồn mượn khoá thì gọi **địa chỉ của khoá mượn** (khoá
+Gemini là `https://generativelanguage.googleapis.com`, đường
+`/v1beta/decisions`) và chỉ gửi khoá theo kiểu của nhà ấy (`x-goog-api-key`);
+nguồn dùng khoá riêng thì là `https://api.typesafe.ai`. Một nguồn chỉ mượn khoá
+của một nhà cung cấp. Luật này chung cho cả bốn đường API bổ sung.
 
 Người vận hành không khai đường gọi. MKP **thử lần lượt các đường đã biết và lưu
 đường chạy được** cho nguồn ấy. Một đường là ba thứ: địa chỉ, khuôn thân và tiêu đề

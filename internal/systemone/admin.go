@@ -67,7 +67,7 @@ func (s *Service) Overview() (Overview, error) {
 			return out.CPACredentials[i].Label < out.CPACredentials[j].Label
 		})
 	}
-	if b, errB := extraprov.BuildBorrowable(s.DB, host, ""); errB == nil {
+	if b, errB := extraprov.BuildBorrowable(s.DB, host, "", extraprov.KindSystemOne); errB == nil {
 		out.Borrowable = b
 		out.UnsupportedOAuth = b.UnsupportedOAuth
 	}
