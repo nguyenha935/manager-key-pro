@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -19,89 +21,85 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// candidate là một cặp credential và model đang phục vụ được.
 type candidate struct {
-	t    target
-	cred source
-	// protocols là các giao thức gọi được, theo thứ tự ưu tiên: những giao
-	// thức đã trả vector, hoặc mọi giao thức của loại credential khi cặp chưa
-	// có kết quả gọi thử nào.
-	protocols []string
-	// probedOK đúng khi cặp đã có ít nhất một giao thức được xác nhận trả vector.
-	probedOK bool
+	t           target
+	cred        catalog.ConfigCredential
+	protocols   []string
+	probedOK    bool
+	multiMember bool
 }
 
-// candidates trả mọi cặp phục vụ được tên model khách gọi.
-//
-// Khớp ĐÚNG TÊN, như máy chủ khớp tên model: tên khách gọi là alias nếu khối
-// khai alias. Credential có prefix thì nhận thêm "<prefix>/<tên>", như máy
-// chủ. Cặp đã gọi thử mà nhà cung cấp từ chối hẳn ("failed") hoặc không có
-// giao thức ("unsupported") không được đưa ra; cặp chưa gọi thử lần nào thì
-// được, vì lượt gọi thật cũng là một lần gọi thử.
-func (s *Service) candidates(model string) ([]candidate, error) {
-	list, _, err := s.sources()
+// candidates trả mọi khoá thành viên đang bật (bỏ qua disabled_members của 5B)
+// phục vụ được model khách gọi theo đúng ForceModelPrefix.
+func (s *Service) candidates(model string) ([]candidate, string, error) {
+	units, host, err := s.scanUnits()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	working, err := s.okProtocols()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	byID := make(map[string]source, len(list))
-	for _, c := range list {
-		if !c.Disabled {
-			byID[c.ID] = c
-		}
+	byID := make(map[string]extraprov.ScanUnit, len(units))
+	for _, u := range units {
+		byID[u.UnitID] = u
 	}
-	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model, upstream, provider, dialect, detected_by, enabled, state
-		  FROM embed_targets
-		 WHERE dialect <> ''`)
+	targets, err := extraprov.ListTargets(s.DB, extraprov.KindEmbed)
 	if err != nil {
-		return nil, fmt.Errorf("đọc model embedding: %w", err)
+		return nil, "", fmt.Errorf("đọc model embedding: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []candidate
 	inTargets := map[[2]string]bool{}
-	for rows.Next() {
-		var t target
-		var enabled int
-		var state string
-		if err := rows.Scan(&t.CredentialID, &t.Model, &t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy, &enabled, &state); err != nil {
-			return nil, err
-		}
-		inTargets[[2]string{t.CredentialID, strings.ToLower(t.Model)}] = true
-		if enabled != 1 || (state != StateOK && state != StatePending) {
+	for _, tr := range targets {
+		if tr.Dialect == "" {
 			continue
 		}
-		c, ok := byID[t.CredentialID]
+		inTargets[[2]string{tr.UnitID, strings.ToLower(tr.Model)}] = true
+		if !tr.Enabled || (tr.State != StateOK && tr.State != StatePending) {
+			continue
+		}
+		u, ok := byID[tr.UnitID]
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(t.Model, model) || (c.Prefix != "" && strings.EqualFold(strings.TrimSpace(c.Prefix)+"/"+t.Model, model)) {
-			protocols := working[[2]string{t.CredentialID, t.Model}]
-			probedOK := len(protocols) > 0
-			if !probedOK {
-				protocols = protocolsOf(t.Dialect)
-			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocols, probedOK: probedOK})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Nguồn riêng vừa thêm chưa chạy kịp Scan vẫn phục vụ được ngay; cặp đã có
-	// trong embed_targets thì bắt buộc tôn trọng enabled và state.
-	for _, c := range list {
-		if !c.Own || c.Disabled {
+		if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, tr.Model, model) {
 			continue
 		}
-		for _, m := range c.Models {
+		active := extraprov.ActiveMembers(u, tr.DisabledMembers)
+		if len(active) == 0 {
+			continue
+		}
+		protocols := working[[2]string{tr.UnitID, tr.Model}]
+		probedOK := len(protocols) > 0
+		if !probedOK {
+			protocols = protocolsOf(tr.Dialect)
+		}
+		t := target{
+			CredentialID: tr.UnitID, Model: tr.Model, Upstream: tr.Upstream,
+			Provider: tr.Provider, Dialect: tr.Dialect, DetectedBy: tr.DetectedBy,
+		}
+		for _, m := range active {
+			out = append(out, candidate{
+				t:           t,
+				cred:        credFromUnitMember(u, m),
+				protocols:   protocols,
+				probedOK:    probedOK,
+				multiMember: len(active) > 1,
+			})
+		}
+	}
+
+	// Dự phòng tiền-quét cho nguồn riêng vừa lưu chưa kịp Scan.
+	for _, u := range units {
+		if !u.IsOwn || len(u.Members) == 0 {
+			continue
+		}
+		for _, m := range u.Models {
 			exposed := m.Exposed()
-			if !strings.EqualFold(exposed, model) {
+			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, model) {
 				continue
 			}
-			if inTargets[[2]string{c.ID, strings.ToLower(exposed)}] {
+			if inTargets[[2]string{u.UnitID, strings.ToLower(exposed)}] {
 				break
 			}
 			up := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
@@ -109,17 +107,23 @@ func (s *Service) candidates(model string) ([]candidate, error) {
 				up = exposed
 			}
 			t := target{
-				CredentialID: c.ID, Model: exposed, Upstream: up,
-				Provider: c.Provider, Dialect: c.Dialect, DetectedBy: DetectedByOwn,
+				CredentialID: u.UnitID, Model: exposed, Upstream: up,
+				Provider: u.Provider, Dialect: u.Dialect, DetectedBy: DetectedByOwn,
 			}
-			out = append(out, candidate{t: t, cred: c, protocols: protocolsOf(c.Dialect)})
+			for _, mem := range u.Members {
+				out = append(out, candidate{
+					t:           t,
+					cred:        credFromUnitMember(u, mem),
+					protocols:   protocolsOf(u.Dialect),
+					multiMember: len(u.Members) > 1,
+				})
+			}
 			break
 		}
 	}
-	return out, nil
+	return out, host.ProxyURL, nil
 }
 
-// ServeHTTP phục vụ POST /v1/embeddings.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
@@ -181,7 +185,6 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeError(w, out.result.HTTPStatus, out.code, out.message, out.retryAfter)
 }
 
-// served là kết quả của một request: lời chốt cho hàm chốt, và câu trả khách.
 type served struct {
 	result     request.EmbedResult
 	body       []byte
@@ -190,11 +193,8 @@ type served struct {
 	retryAfter int
 }
 
-// serve chọn credential, gọi, và thử credential khác khi lỗi là của RIÊNG
-// credential ấy (hết hạn mức, khoá hỏng, model không có ở đó). Lỗi của chính
-// request (400) trả thẳng cho khách: credential khác cũng sẽ trả đúng như vậy.
 func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, keyHash string) served {
-	cands, err := s.candidates(req.model)
+	cands, globalProxy, err := s.candidates(req.model)
 	if err != nil {
 		logf("tìm credential cho %s: %v", req.model, err)
 		return refusal(outcome.CodeAccountingUnavailable, http.StatusServiceUnavailable,
@@ -204,7 +204,6 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		return refusal(outcome.CodeModelNotServed, http.StatusNotFound,
 			"không credential nào phục vụ model embedding "+req.model, 0)
 	}
-	_, globalProxy, _ := s.sources()
 
 	tried := map[string]bool{}
 	var last *served
@@ -262,10 +261,10 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		var triedAll []protocolResult
 		for idx, p := range protos {
 			protocol = p
-			res = s.invoke(ctx, c.cred.ConfigCredential, globalProxy, c.t, p, req)
+			res = s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
 			verdict = classify(res)
 			if verdict == verdictOK {
-				s.record(c.t, p, req, res, verdict)
+				s.record(c.t, p, req, res, verdict, c.multiMember)
 				return served{
 					result: request.EmbedResult{
 						AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
@@ -276,10 +275,6 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				}
 			}
 			triedAll = append(triedAll, protocolResult{protocol: p, res: res, verdict: verdict})
-			// Cặp đang StatePending chưa từng được probe thành công: lỗi 400 (vd Voyage
-			// /v1/embeddings trả 400 "Model ... is not supported") hoặc 404/405 ở một
-			// giao thức không được cắt ngang hay đánh chết cả cặp; chỉ đánh dấu riêng
-			// giao thức ấy rồi thử tiếp giao thức kế.
 			if !c.probedOK && idx < len(protos)-1 && (verdict == verdictModel || verdict == verdictClient) && ctx.Err() == nil {
 				s.recordProtocolAttemptFailed(c.t, p, res)
 				continue
@@ -287,7 +282,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			break
 		}
 		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
-			s.record(c.t, protocol, req, res, verdict)
+			s.record(c.t, protocol, req, res, verdict, c.multiMember)
 		} else {
 			allModel := len(triedAll) == len(protocolsOf(c.t.Dialect))
 			for _, tr := range triedAll {
@@ -346,21 +341,13 @@ func refusal(code outcome.Code, status int, message string, retryAfter int) serv
 	}
 }
 
-// Bốn loại kết quả của một lần gọi, theo việc thử credential khác có ích không.
 type verdict int
 
 const (
 	verdictOK verdict = iota
-	// verdictTransient: hết hạn mức, quá tải, lỗi mạng. Credential nghỉ một
-	// lúc, thử credential khác.
 	verdictTransient
-	// verdictCredential: khoá hỏng hoặc không có quyền. Credential nghỉ lâu,
-	// thử credential khác, và cặp này bị đánh dấu failed.
 	verdictCredential
-	// verdictModel: model không có ở credential này. Đánh dấu failed, thử
-	// credential khác.
 	verdictModel
-	// verdictClient: lỗi của chính request. Trả thẳng, không thử nữa.
 	verdictClient
 )
 
@@ -370,8 +357,6 @@ func classify(r callResult) verdict {
 		return verdictOK
 	case r.status == 0, r.status == http.StatusTooManyRequests, r.status == http.StatusRequestTimeout,
 		r.status >= 500, r.status == http.StatusOK:
-		// 200 mà không có vector là phản hồi hỏng của nhà cung cấp, không phải
-		// lỗi của khách.
 		return verdictTransient
 	case r.status == http.StatusUnauthorized, r.status == http.StatusForbidden,
 		r.status == http.StatusPaymentRequired:
@@ -392,8 +377,6 @@ func restFor(r callResult) time.Duration {
 	return 30 * time.Second
 }
 
-// errorCode đặt mã lỗi trả khách cho một mã HTTP của nhà cung cấp, cùng bảng
-// với cột error_code của hàng request.
 func errorCode(status int) string {
 	switch {
 	case status == http.StatusTooManyRequests:
@@ -410,7 +393,6 @@ func errorCode(status int) string {
 	return string(outcome.CodeUpstreamRejected)
 }
 
-// writeError trả lỗi theo đúng khuôn mà cổng nhận dùng cho mọi lần từ chối.
 func writeError(w http.ResponseWriter, status int, code, message string, retryAfter int) {
 	if status == 0 {
 		status = http.StatusBadGateway

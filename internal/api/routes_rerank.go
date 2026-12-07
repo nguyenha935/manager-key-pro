@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 )
 
@@ -18,6 +19,9 @@ func rerankRoutes(app *App) []Route {
 		{"POST", "/rerank/probe", bind(app, rerankProbe), "rerank.probe"},
 		{"POST", "/rerank/providers", bind(app, rerankProviderSave), "rerank.provider"},
 		{"POST", "/rerank/providers/delete", bind(app, rerankProviderDelete), "rerank.provider.delete"},
+		{"POST", "/rerank/sources", bind(app, rerankProviderSave), "rerank.provider"},
+		{"POST", "/rerank/sources/delete", bind(app, rerankProviderDelete), "rerank.provider.delete"},
+		{"POST", "/rerank/models/fetch", bind(app, rerankModelsFetch), ""},
 	}
 }
 
@@ -124,7 +128,6 @@ func rerankProviderSave(a *App, c *Ctx) (any, error) {
 	if in.ID == "" {
 		how = "thêm"
 	}
-	// Không bao giờ ghi khoá vào sổ thao tác.
 	c.auditDetail = how + " " + p.Name + " (" + p.ID + ")"
 	rerankSyncLater(a)
 	return p, nil
@@ -147,4 +150,17 @@ func rerankProviderDelete(a *App, c *Ctx) (any, error) {
 	c.auditDetail = id
 	rerankSyncLater(a)
 	return map[string]any{"deleted": id}, nil
+}
+
+func rerankModelsFetch(a *App, c *Ctx) (any, error) {
+	if err := rerankService(a); err != nil {
+		return nil, err
+	}
+	var req extraprov.FetchModelsRequest
+	if err := c.Bind(&req); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.Rerank.FetchModels(ctx, req)
 }

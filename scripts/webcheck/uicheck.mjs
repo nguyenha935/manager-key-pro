@@ -1425,7 +1425,7 @@ if (bangCre.khong) {
 // ngay khi bản thật có nguồn Decision.
 const nhãnCre = await page.evaluate(async () => {
   const auths = ((await apiGet('/cpa/auths')).auths || [])
-    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:') && !a.id.startsWith('mkp-systemone:') && !a.id.startsWith('mkp-rerank:'));
+    .filter(a => a.id.indexOf(':') >= 0 && !a.id.startsWith('mkp-embed:') && !a.id.startsWith('mkp-systemone:') && !a.id.startsWith('mkp-rerank:') && !a.id.startsWith('mkp-live:'));
   const khuôn = /^.{1,2}\*{6,8}.{1,2}$/;
   const ôBảng = document.querySelectorAll('#page-content table td');
   return {

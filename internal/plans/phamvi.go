@@ -62,6 +62,57 @@ func (p KeyPackage) AppliesTo(requested, resolved string) bool {
 // khi lượt chạy trên nguồn của nó, và không cấm key chạy nguồn khác. Đây là
 // cách LiteLLM và APIM đặt trần theo nguồn.
 
+// OwnProviderSourceID tách tên nhà cung cấp nguồn riêng chuẩn mới
+// "mkp-(embed|rerank|live|systemone)-<hex>" thành loại đường (kind) và mã
+// nguồn gốc "mkp-<kind>:<hex>". Không khớp nếu chứa dấu hai chấm.
+func OwnProviderSourceID(prov string) (kind, sourceID string, ok bool) {
+	prov = strings.TrimSpace(prov)
+	if prov == "" || strings.Contains(prov, ":") {
+		return "", "", false
+	}
+	for _, k := range []string{"embed", "rerank", "live", "systemone"} {
+		pfx := "mkp-" + k + "-"
+		if len(prov) > len(pfx) && strings.EqualFold(prov[:len(pfx)], pfx) {
+			hex := strings.TrimSpace(prov[len(pfx):])
+			if hex != "" {
+				return k, "mkp-" + k + ":" + hex, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// ProviderFromOwnAuthID suy tên nhà cung cấp "mkp-<kind>-<hex>" từ mã khoá
+// nguồn riêng "mkp-<kind>:<hex>" hoặc "mkp-<kind>:<hex>:<subkey>".
+func ProviderFromOwnAuthID(authID string) (provider string, ok bool) {
+	authID = strings.TrimSpace(authID)
+	for _, k := range []string{"embed", "rerank", "live", "systemone"} {
+		pfx := "mkp-" + k + ":"
+		if len(authID) > len(pfx) && strings.EqualFold(authID[:len(pfx)], pfx) {
+			rest := authID[len(pfx):]
+			if i := strings.IndexByte(rest, ':'); i >= 0 {
+				rest = rest[:i]
+			}
+			rest = strings.TrimSpace(rest)
+			if rest != "" {
+				return "mkp-" + k + "-" + rest, true
+			}
+		}
+	}
+	return "", false
+}
+
+// IsLegacyOwnFamily báo tên nhà cung cấp là họ nguồn riêng kiểu cũ (mkp-embed,
+// mkp-rerank, mkp-live, mkp-systemone) chưa tách theo mã nguồn.
+func IsLegacyOwnFamily(prov string) bool {
+	switch strings.ToLower(strings.TrimSpace(prov)) {
+	case "mkp-embed", "mkp-rerank", "mkp-live", "mkp-systemone":
+		return true
+	default:
+		return false
+	}
+}
+
 // RefMatches báo credential (nhà cung cấp, mã) có nằm trong danh sách mục không.
 // Credential không khai nhà cung cấp thì không khớp mục nào: không ai chứng minh
 // được nó thuộc về đâu.
@@ -71,16 +122,30 @@ func RefMatches(refs []string, provider, id string) bool {
 		return false
 	}
 	id = strings.TrimSpace(id)
+	lowerProv := strings.ToLower(provider)
+	lowerID := strings.ToLower(id)
 	for _, ref := range refs {
 		prov, credID := SplitRef(ref)
-		if !strings.EqualFold(prov, provider) {
+		// Nhánh chuẩn: khớp chính xác nhà cung cấp và (nếu có) đúng một khoá cụ thể.
+		if strings.EqualFold(prov, provider) {
+			if credID == "" {
+				return true // cả nhà cung cấp hoặc cả nguồn riêng
+			}
+			if id != "" && strings.EqualFold(credID, id) {
+				return true // đúng credential này, không ăn lan sang khoá khác cùng nguồn
+			}
 			continue
 		}
-		if credID == "" {
-			return true // cả nhà cung cấp
-		}
-		if id != "" && strings.EqualFold(credID, id) {
-			return true // đúng credential này
+		// Nhánh tương thích ngược: quy tắc cũ ghi họ mkp-<kind> (hoặc mkp-<kind>:mkp-<kind>:<hex>)
+		// vẫn khớp nguồn mới mang provider mkp-<kind>-<hex> và mọi khoá con của nó.
+		if IsLegacyOwnFamily(prov) && strings.HasPrefix(lowerProv, strings.ToLower(prov)+"-") {
+			if credID == "" {
+				return true
+			}
+			lowerCred := strings.ToLower(credID)
+			if id != "" && (lowerID == lowerCred || strings.HasPrefix(lowerID, lowerCred+":")) {
+				return true
+			}
 		}
 	}
 	return false

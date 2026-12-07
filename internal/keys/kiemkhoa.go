@@ -37,7 +37,7 @@ func KiemKhoa(db *store.DB, secret []byte) error {
 
 	// Không có key khách nào: kiểm bản mã khoá nguồn của các đường API bổ sung.
 	// Các bảng này không có cột key_hash; AES-256-GCM đã tự xác thực tính toàn vẹn.
-	for _, tbl := range []string{"embed_providers", "systemone_sources", "rerank_providers"} {
+	for _, tbl := range []string{"extra_source_keys", "embed_providers", "systemone_sources", "rerank_providers"} {
 		var c, n []byte
 		err := db.SQL().QueryRow(
 			`SELECT key_cipher, key_nonce FROM `+tbl+` WHERE key_cipher IS NOT NULL AND length(key_cipher) > 0 ORDER BY id LIMIT 1`,

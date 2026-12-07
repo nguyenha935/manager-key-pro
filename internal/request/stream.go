@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
@@ -118,6 +119,12 @@ func (e *Engine) settleProvider(authID, reported string) string {
 		`SELECT provider FROM upstream_accounts WHERE id = ?`, authID).Scan(&provider); err == nil &&
 		provider != "" {
 		return provider
+	}
+	if reported != "" && !plans.IsLegacyOwnFamily(reported) {
+		return reported
+	}
+	if ownProv, ok := plans.ProviderFromOwnAuthID(authID); ok {
+		return ownProv
 	}
 	if reported != "" {
 		return reported

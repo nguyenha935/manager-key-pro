@@ -100,9 +100,31 @@ func DeleteSourceCap(db *store.DB, ref string) error {
 // chia multiplier), lượt là số request đã phục vụ.
 func SourceCapUsed(db *store.DB, c SourceCap, now int64) (int64, error) {
 	prov, id := SplitRef(c.Ref)
-	where, arg := "provider = ?", prov
-	if id != "" {
-		where, arg = "auth_id = ?", id
+	var where string
+	var args []any
+	if kind, srcID, ok := OwnProviderSourceID(prov); ok {
+		legacyFam := "mkp-" + kind
+		if id == "" {
+			where = `(provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
+			args = []any{prov, legacyFam, srcID, srcID + ":%"}
+		} else {
+			where = `auth_id = ? AND (provider = ? OR provider = ?)`
+			args = []any{id, prov, legacyFam}
+		}
+	} else if IsLegacyOwnFamily(prov) {
+		if id == "" {
+			where = `(provider = ? OR provider LIKE ?)`
+			args = []any{prov, prov + "-%"}
+		} else {
+			where = `(provider = ? OR provider LIKE ?) AND (auth_id = ? OR auth_id LIKE ?)`
+			args = []any{prov, prov + "-%", id, id + ":%"}
+		}
+	} else if id != "" {
+		where = `auth_id = ?`
+		args = []any{id}
+	} else {
+		where = `provider = ?`
+		args = []any{prov}
 	}
 	var expr string
 	switch c.Dimension {
@@ -113,10 +135,11 @@ func SourceCapUsed(db *store.DB, c SourceCap, now int64) (int64, error) {
 	default:
 		expr = "COALESCE(SUM(CAST(cost_micro / CASE WHEN multiplier > 0 THEN multiplier ELSE 1 END AS INTEGER)), 0)"
 	}
+	args = append(args, now-c.WindowHours*3600*1000)
 	var used int64
 	err := db.SQL().QueryRow(`SELECT `+expr+` FROM settlements
 		WHERE `+where+` AND settled_at >= ? AND kind IN ('served', 'interrupted', 'consumed_no_output')`,
-		arg, now-c.WindowHours*3600*1000).Scan(&used)
+		args...).Scan(&used)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("đo trần trên nguồn %s: %w", c.Ref, err)
 	}

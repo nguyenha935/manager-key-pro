@@ -121,17 +121,17 @@ func TestModelCuaNguonRiengBiDanhVaTrungChuHoa(t *testing.T) {
 	base := ProviderInput{Name: "N", Dialect: DialectOpenAI, BaseURL: "https://x/v1"}
 	in := base
 	in.Models = []catalog.ConfigModel{{Name: "", Alias: "emb-nho"}}
-	if err := in.normalize(); err == nil || !strings.Contains(err.Error(), "emb-nho") {
+	if err := validateProviderInput(&in); err == nil || !strings.Contains(err.Error(), "emb-nho") {
 		t.Errorf("bí danh không tên model phải bị từ chối: %v", err)
 	}
 	in = base
 	in.Models = []catalog.ConfigModel{{Name: "a", Alias: "Emb"}, {Name: "emb"}}
-	if err := in.normalize(); err == nil {
+	if err := validateProviderInput(&in); err == nil {
 		t.Error("tên khách gọi trùng khác chữ hoa phải bị từ chối")
 	}
 	in = base
 	in.Models = []catalog.ConfigModel{{Name: "models/text-embedding-004", Alias: "emb"}, {}}
-	if err := in.normalize(); err != nil || len(in.Models) != 1 || in.Models[0].Name != "text-embedding-004" {
+	if err := validateProviderInput(&in); err != nil || len(in.Models) != 1 || in.Models[0].Name != "text-embedding-004" {
 		t.Errorf("hàng trống bỏ, tiền tố models/ bỏ: %v %+v", err, in.Models)
 	}
 }
@@ -201,10 +201,10 @@ func TestServeTuDoDaGiaoThucKhiStatePending(t *testing.T) {
 			}
 			now := store.Now()
 			if _, err := db.SQL().Exec(`
-				INSERT INTO embed_targets (credential_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
-				VALUES (?,?,?,?,?,?,1,?,?,?)`,
-				saved.ID, tc.model, tc.model, OwnProvider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
-				t.Fatalf("insert embed_targets: %v", err)
+				INSERT INTO extra_targets (kind, unit_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
+				VALUES ('embed',?,?,?,?,?,?,1,?,?,?)`,
+				saved.ID, tc.model, tc.model, saved.Provider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
+				t.Fatalf("insert extra_targets: %v", err)
 			}
 
 			req, err := parseEmbedRequest([]byte(`{"model":"` + tc.model + `","input":["xin chào"]}`))
@@ -225,7 +225,7 @@ func TestServeTuDoDaGiaoThucKhiStatePending(t *testing.T) {
 			}
 
 			var state string
-			if err := db.SQL().QueryRow(`SELECT state FROM embed_targets WHERE credential_id = ? AND model = ?`, saved.ID, tc.model).Scan(&state); err != nil {
+			if err := db.SQL().QueryRow(`SELECT state FROM extra_targets WHERE kind = 'embed' AND unit_id = ? AND model = ?`, saved.ID, tc.model).Scan(&state); err != nil {
 				t.Fatalf("đọc state: %v", err)
 			}
 			if state != StateOK {
@@ -265,10 +265,10 @@ func TestServeKhuDiaChiNoiBoKhiLoiKetNoi(t *testing.T) {
 	}
 	now := store.Now()
 	if _, err := db.SQL().Exec(`
-		INSERT INTO embed_targets (credential_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
-		VALUES (?,?,?,?,?,?,1,?,?,?)`,
-		saved.ID, "text-embedding-local", "text-embedding-local", OwnProvider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
-		t.Fatalf("insert embed_targets: %v", err)
+		INSERT INTO extra_targets (kind, unit_id, model, upstream, provider, dialect, detected_by, enabled, state, state_at, seen_at)
+		VALUES ('embed',?,?,?,?,?,?,1,?,?,?)`,
+		saved.ID, "text-embedding-local", "text-embedding-local", saved.Provider, DialectOpenAI, DetectedByOwn, StatePending, now, now); err != nil {
+		t.Fatalf("insert extra_targets: %v", err)
 	}
 	req, err := parseEmbedRequest([]byte(`{"model":"text-embedding-local","input":["ping"]}`))
 	if err != nil {
@@ -332,7 +332,7 @@ func TestServeNhanhTienQuetKhongSinhHangMoCoiProtocols(t *testing.T) {
 		t.Errorf("nhánh tiền-quét không dò đúng giao thức contextual: %q", out.result.ResponseNote)
 	}
 	var orphanCount int
-	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM embed_protocols`).Scan(&orphanCount); err != nil {
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_protocols WHERE kind = 'embed'`).Scan(&orphanCount); err != nil {
 		t.Fatalf("đếm embed_protocols: %v", err)
 	}
 	if orphanCount != 0 {

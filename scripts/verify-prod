@@ -836,6 +836,28 @@ if bang_co rerank_providers; then
 		  WHERE key_from <> '' AND key_cipher IS NOT NULL AND length(key_cipher) > 0;"
 fi
 
+if bang_co extra_sources; then
+	check "khoá nguồn API bổ sung mồ côi thiếu nguồn" \
+		"SELECT COUNT(*) FROM extra_source_keys k
+		  WHERE NOT EXISTS (SELECT 1 FROM extra_sources s WHERE s.id = k.source_id);"
+	check "khoá nguồn API bổ sung rỗng bản mã hoặc thiếu nonce" \
+		"SELECT COUNT(*) FROM extra_source_keys
+		  WHERE key_cipher IS NULL OR length(key_cipher) = 0
+		     OR key_nonce IS NULL OR length(key_nonce) = 0;"
+	check "kết quả giao thức extra_protocols mồ côi thiếu target" \
+		"SELECT COUNT(*) FROM extra_protocols p
+		  WHERE NOT EXISTS (SELECT 1 FROM extra_targets t
+		                     WHERE t.kind = p.kind AND t.unit_id = p.unit_id AND t.model = p.model);"
+	check "cặp extra_targets dùng được mà không giao thức nào ok" \
+		"SELECT COUNT(*) FROM extra_targets t
+		  WHERE t.state = 'ok'
+		    AND EXISTS (SELECT 1 FROM extra_protocols p
+		                 WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)
+		    AND NOT EXISTS (SELECT 1 FROM extra_protocols p
+		                     WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model
+		                       AND p.state = 'ok');"
+fi
+
 if cot_co orders package_name; then
 	check "đơn hàng còn trỏ về gói mà thiếu tên gói" \
 		"SELECT COUNT(*) FROM orders WHERE package_id IS NOT NULL AND package_name = '';"

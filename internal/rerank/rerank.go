@@ -1,13 +1,8 @@
 // Package rerank phục vụ /v1/rerank và /v2/rerank thay cho máy chủ CPA.
-//
-// Plugin tự quét các model rerank khai trong config.yaml của CPA (tầng tên
-// model, bảng model_modes của LiteLLM, hoặc người vận hành đánh dấu tay) lẫn
-// các nguồn riêng thêm thẳng vào MKP (rerank_providers), gọi thử tự động theo
-// ba giao thức chuẩn (Cohere/Jina, Voyage, TEI), và chốt tiền qua đúng Engine
-// và scheduler như mọi request khác.
 package rerank
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -18,11 +13,11 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Các kiểu giao thức nguồn rerank.
 const (
 	DialectOpenAI = "openai"
 	DialectCohere = "cohere"
@@ -30,24 +25,22 @@ const (
 	DialectTEI    = "tei"
 )
 
-// Ba giao thức dây gửi lên nhà cung cấp.
 const (
 	ProtocolCohere = "cohere"
 	ProtocolVoyage = "voyage"
 	ProtocolTEI    = "tei"
 )
 
-// Trạng thái của một cặp credential và model trong rerank_targets.
 const (
-	StatePending     = "pending"
-	StateOK          = "ok"
-	StateFailed      = "failed"
-	StateUnsupported = "unsupported"
+	StatePending     = extraprov.StatePending
+	StateOK          = extraprov.StateOK
+	StateFailed      = extraprov.StateFailed
+	StateUnsupported = extraprov.StateUnsupported
 )
 
 const (
-	DetectedByOperator = "operator"
-	DetectedByOwn      = "own"
+	DetectedByOperator = extraprov.DetectedByOperator
+	DetectedByOwn      = extraprov.DetectedByOwn
 )
 
 const (
@@ -63,7 +56,6 @@ const (
 
 var errNoConfig = errors.New("chưa biết vị trí config.yaml của CPA")
 
-// Service là dịch vụ phục vụ /v1/rerank và /v2/rerank.
 type Service struct {
 	DB         *store.DB
 	Engine     *request.Engine
@@ -74,14 +66,11 @@ type Service struct {
 	mu         sync.Mutex
 	transports map[string]*http.Transport
 	cool       map[string]int64
-	own        []source
-	ownOK      bool
 	last       ScanReport
 	syncMu     sync.Mutex
 	syncing    atomic.Bool
 }
 
-// New dựng dịch vụ rerank.
 func New(db *store.DB, engine *request.Engine, configPath func() string) *Service {
 	return &Service{
 		DB:         db,
@@ -107,16 +96,14 @@ func (s *Service) credentials() (catalog.HostCredentials, error) {
 	return s.cache.Read(path)
 }
 
-// source là một credential gọi rerank được: từ config.yaml CPA hoặc nguồn riêng.
-type source struct {
-	catalog.ConfigCredential
-	Dialect string
-	Own     bool
-}
-
-func dialectOfCPA(kind string) string {
+func dialectOfCPA(kind, baseURL string) string {
 	switch {
-	case kind == "codex:apikey", kind == "xai:apikey", kind == "claude:apikey",
+	case kind == "claude:apikey":
+		if strings.TrimSpace(baseURL) == "" {
+			return ""
+		}
+		return DialectOpenAI
+	case kind == "codex:apikey", kind == "xai:apikey",
 		kind == "openai-compatibility", strings.HasPrefix(kind, "openai-compatibility:"):
 		return DialectOpenAI
 	default:
@@ -124,40 +111,41 @@ func dialectOfCPA(kind string) string {
 	}
 }
 
-func (s *Service) sources() ([]source, string, error) {
-	var out []source
+func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	var out []extraprov.ScanUnit
 	host, err := s.credentials()
 	switch {
 	case err == nil:
-		for _, c := range host.Credentials {
-			d := dialectOfCPA(c.Kind)
-			// Khối claude:apikey không khai base-url trỏ Anthropic gốc (không có rerank).
-			if c.Kind == "claude:apikey" && strings.TrimSpace(c.BaseURL) == "" {
-				d = ""
-			}
-			out = append(out, source{ConfigCredential: c, Dialect: d})
+		for _, u := range extraprov.BuildCPAScanUnits(host) {
+			u.Dialect = dialectOfCPA(u.Kind, u.BaseURL)
+			out = append(out, u)
 		}
 	case !errors.Is(err, errNoConfig):
-		return nil, "", err
+		return nil, host, err
 	}
-	own, errOwn := s.ownSources(host.Credentials)
+	ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindRerank)
 	if errOwn != nil {
-		return nil, "", errOwn
+		return nil, host, errOwn
 	}
-	return append(out, own...), host.ProxyURL, nil
+	for _, src := range ownSrcs {
+		if src.Disabled {
+			continue
+		}
+		mems, errMsg := extraprov.ResolveSourceMembers(s.DB, s.Secret, host, src)
+		if len(mems) == 0 && errMsg != "" {
+			continue
+		}
+		out = append(out, extraprov.OwnScanUnit(src, mems))
+	}
+	return out, host, nil
 }
 
-func (s *Service) credential(id string) (source, string, bool) {
-	list, proxy, err := s.sources()
-	if err != nil {
-		return source{}, "", false
-	}
-	for _, c := range list {
-		if c.ID == id {
-			return c, proxy, true
-		}
-	}
-	return source{}, "", false
+func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {
+	req.Kind = extraprov.KindRerank
+	host, _ := s.credentials()
+	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
+		return s.client(proxy, host.ProxyURL)
+	}, req)
 }
 
 func (s *Service) client(own, global string) *http.Client {

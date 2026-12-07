@@ -66,6 +66,9 @@ func rotateSecret(args []string) error {
 	}
 	bảng := []bảngMã{
 		{"keys", "key"},
+		// Bảng hợp nhất các khoá riêng của 4 đường API bổ sung (4C: xoay đồng
+		// thời cùng 3 bảng cũ bên dưới để rollback tức thì không gãy giải mã).
+		{"extra_source_keys", "khoá nguồn API bổ sung"},
 		// Khoá nhà cung cấp của nguồn embedding riêng. Nguồn không có khoá
 		// (máy chủ nội bộ như Ollama) thì không có bản mã để chuyển.
 		{"embed_providers", "khoá nguồn embedding"},

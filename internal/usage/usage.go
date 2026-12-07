@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -489,6 +490,38 @@ func Label(db *store.DB, group, key string) (string, string) {
 			sub = strings.TrimSpace(sub + " · " + baseURL)
 		}
 		return label, sub
+	case "provider":
+		if kind, srcID, ok := plans.OwnProviderSourceID(key); ok {
+			var name, baseURL string
+			if err := db.SQL().QueryRow(`
+				SELECT COALESCE(name, ''), COALESCE(base_url, '')
+				  FROM extra_sources WHERE id = ?`, srcID).Scan(&name, &baseURL); err == nil {
+				label := strings.TrimSpace(name)
+				if label == "" {
+					label = ShortID(srcID)
+				}
+				sub := "mkp-" + kind
+				if baseURL = strings.TrimSpace(baseURL); baseURL != "" {
+					sub += " · " + baseURL
+				}
+				return label, sub
+			}
+			var label, status string
+			if err := db.SQL().QueryRow(`
+				SELECT COALESCE(label, ''), COALESCE(status, '')
+				  FROM upstream_accounts WHERE id = ?`, srcID).Scan(&label, &status); err == nil {
+				label = strings.TrimSpace(label)
+				if label == "" {
+					label = ShortID(srcID)
+				}
+				sub := "mkp-" + kind
+				if status == "gone" || status == "" {
+					sub += " · đã gỡ"
+				}
+				return label, sub
+			}
+		}
+		return key, ""
 	}
 	return key, ""
 }

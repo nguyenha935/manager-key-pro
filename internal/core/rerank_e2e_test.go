@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
-	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -182,11 +182,11 @@ func TestRerankE2EFailoverMuonKhoaVaPhamViGoi(t *testing.T) {
 	h, svc := newRerankTestHarness(t)
 	now := store.Now()
 	// Tạo nguồn Embeddings có khoá để rerank dự phòng mượn lại.
-	c, n, _ := crypto.EncryptKey("shared-embed-key-555", h.app.Secret)
-	if _, err := h.db.SQL().Exec(`
-		INSERT INTO embed_providers (id, name, dialect, base_url, key_cipher, key_nonce, key_last4, models, created_at, updated_at)
-		VALUES ('mkp-embed:e9', 'Jina Embed', 'openai', 'https://api.jina.ai/v1', ?, ?, '555', '[{"name":"jina-embeddings-v3"}]', ?, ?)`,
-		c, n, now, now); err != nil {
+	embSrc, err := extraprov.SaveSource(h.db, h.app.Secret, extraprov.KindEmbed, extraprov.SourceInput{
+		Name: "Jina Embed", Dialect: "openai", BaseURL: "https://api.jina.ai/v1",
+		APIKey: "shared-embed-key-555", Models: []catalog.ConfigModel{{Name: "jina-embeddings-v3"}},
+	}, extraprov.SaveOptions{RequireBaseURL: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.db.SQL().Exec(`
@@ -221,7 +221,7 @@ func TestRerankE2EFailoverMuonKhoaVaPhamViGoi(t *testing.T) {
 	}
 	if _, err := svc.SaveProvider(rerank.ProviderInput{
 		Name: "NguonDuPhong", Dialect: rerank.DialectOpenAI, BaseURL: srv.URL + "/good/v1",
-		KeyFrom: "mkp-embed:e9", Priority: 2, Models: []catalog.ConfigModel{{Name: "jina-reranker-v2"}},
+		KeyFrom: embSrc.ID, Priority: 2, Models: []catalog.ConfigModel{{Name: "jina-reranker-v2"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

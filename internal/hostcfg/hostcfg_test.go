@@ -26,11 +26,12 @@ type nhomTuongThich struct {
 }
 
 type cauHinh struct {
-	Port    int              `yaml:"port"`
-	APIKeys []string         `yaml:"api-keys"`
-	Claude  []khoa           `yaml:"claude-api-key"`
-	Codex   []khoa           `yaml:"codex-api-key"`
-	Compat  []nhomTuongThich `yaml:"openai-compatibility"`
+	Port             int              `yaml:"port"`
+	ForceModelPrefix bool             `yaml:"force-model-prefix"`
+	APIKeys          []string         `yaml:"api-keys"`
+	Claude           []khoa           `yaml:"claude-api-key"`
+	Codex            []khoa           `yaml:"codex-api-key"`
+	Compat           []nhomTuongThich `yaml:"openai-compatibility"`
 }
 
 func docTep(t *testing.T, dong ...string) cauHinh {
@@ -162,5 +163,22 @@ func TestNhomSaiHinhBaoLoi(t *testing.T) {
 		if err := Read(path, &cfg); err == nil {
 			t.Errorf("%s: muốn lỗi, nhận %+v", ten, cfg)
 		}
+	}
+}
+
+// TestReadForceModelPrefix kiểm ánh xạ force-model-prefix ở cả khuôn cũ,
+// khuôn v8 (routing.force-model-prefix), và ưu tiên khuôn v8 khi có cả hai.
+func TestReadForceModelPrefix(t *testing.T) {
+	if got := docTep(t, "force-model-prefix: true"); !got.ForceModelPrefix {
+		t.Fatal("khuôn cũ force-model-prefix: true không đọc được")
+	}
+	if got := docTep(t, "routing:", "  force-model-prefix: true"); !got.ForceModelPrefix {
+		t.Fatal("khuôn v8 routing.force-model-prefix: true không đọc được")
+	}
+	if got := docTep(t, "force-model-prefix: true", "routing:", "  force-model-prefix: false"); got.ForceModelPrefix {
+		t.Fatal("khi có cả hai khuôn, routing.force-model-prefix phải thắng khuôn cũ")
+	}
+	if got := docTep(t, "force-model-prefix: false", "routing:", "  force-model-prefix: true"); !got.ForceModelPrefix {
+		t.Fatal("khi có cả hai khuôn, routing.force-model-prefix: true phải thắng false cũ")
 	}
 }

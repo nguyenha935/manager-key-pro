@@ -1,32 +1,8 @@
 // Package embed phục vụ /v1/embeddings thay cho máy chủ.
-//
-// VÌ SAO PLUGIN PHẢI TỰ LÀM. CPA không có đường embeddings nào ở mọi bản đã
-// đọc (8.0.2 tới 8.0.29): không tuyến /v1/embeddings, và đường Gemini của nó
-// chỉ nhận generateContent, streamGenerateContent và countTokens. Chủ dự án đã
-// đóng yêu cầu ấy với lý do không định làm. Plugin cũng không mở được tuyến
-// mới trên cổng của máy chủ. Nên cổng người dùng của plugin nhận request,
-// plugin tự gọi nhà cung cấp bằng đúng credential khai trong config.yaml của
-// máy chủ, và chốt tiền qua đúng cổng nhận và hàm chốt của mọi request khác.
-//
-// MỘT MODEL ĐI QUA BA BƯỚC trước khi phục vụ được:
-//
-//	quét    đọc mọi khối credential trong config.yaml, giữ model nào là
-//	        embedding (tên, loại model litellm khai, hoặc người vận hành đánh
-//	        dấu), ghi vào embed_targets
-//	gọi thử một câu ngắn ngay khi thấy model mới; trả vector thì "ok"
-//	phục vụ chọn credential bằng đúng bộ chọn của đường chat (scheduler),
-//	        gọi, chốt
-//
-// Gọi theo GIAO THỨC chứ không theo hãng. Loại credential cho biết cách xác
-// thực (Bearer và base URL, hay khoá Google), và mỗi loại có một danh sách
-// giao thức: credential kiểu OpenAI thử /embeddings, /multimodalembeddings và
-// /contextualizedembeddings; credential Gemini thử batchEmbedContents. Lần gọi
-// thử ghi giao thức nào trả lời cho từng cặp credential và model, và lượt phục
-// vụ chọn trong số đó theo dạng input (xem pickProtocol). Không có phép đoán
-// theo tên hãng hay tên model nào.
 package embed
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -37,81 +13,50 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Hai giao thức gọi embeddings mà plugin biết.
 const (
-	// DialectOpenAI: base URL và khoá Bearer. OpenAI, xAI, Mistral, Jina,
-	// Voyage, Together, SiliconFlow, OpenRouter, Ollama, vLLM... Ba giao thức
-	// đi trên nó, xem protocolsOf.
 	DialectOpenAI = "openai"
-	// DialectGemini: POST <base>/v1beta/models/<model>:batchEmbedContents,
-	// khoá x-goog-api-key. Đường này khai số token; đường tương thích OpenAI
-	// của Google thì không (đo ngày 2026-10-11).
 	DialectGemini = "gemini"
 )
 
-// Trạng thái của một cặp credential và model, cột embed_targets.state.
 const (
-	StatePending     = "pending"
-	StateOK          = "ok"
-	StateFailed      = "failed"
-	StateUnsupported = "unsupported"
+	StatePending     = extraprov.StatePending
+	StateOK          = extraprov.StateOK
+	StateFailed      = extraprov.StateFailed
+	StateUnsupported = extraprov.StateUnsupported
 )
 
-// DetectedByOperator: người vận hành tự đánh dấu model là embedding. Hai lý
-// do kia (theo tên, theo litellm) khai ở pricing.
-const DetectedByOperator = "operator"
+const DetectedByOperator = extraprov.DetectedByOperator
 
 const (
-	// geminiBatch là số câu tối đa một lần gọi batchEmbedContents. Đo ngày
-	// 2026-10-16: 100 câu trả 200, 101 câu trả 400 "at most 100 requests can
-	// be in one batch".
-	geminiBatch = 100
-	// maxInputs là số câu tối đa một request, bằng trần của OpenAI.
-	maxInputs = 2048
-	// maxRequestBytes là trần thân request của người gọi.
-	maxRequestBytes = 8 << 20
-	// maxResponseBytes là trần thân phản hồi đọc từ nhà cung cấp. 2048 vector
-	// 3072 chiều dạng JSON vào khoảng 60 MB.
+	geminiBatch      = 100
+	maxInputs        = 2048
+	maxRequestBytes  = 8 << 20
 	maxResponseBytes = 96 << 20
-	// maxAttempts là số credential tối đa thử cho MỘT request.
-	maxAttempts = 3
-	// requestBudget là thời gian tối đa của một request. Cổng người dùng cắt
-	// mọi phản hồi ở 30 giây (WriteTimeout), nên phải xong trước đó.
-	requestBudget = 90 * time.Second
-	// probeRetry là khoảng chờ trước khi gọi thử lại một model mà lần thử
-	// trước gặp lỗi tạm thời (429, 5xx, lỗi mạng).
-	probeRetry = 30 * time.Minute
-	// probePerSync là trần số lần gọi thử của một lượt đồng bộ.
-	probePerSync = 50
+	maxAttempts      = 3
+	requestBudget    = 90 * time.Second
+	probeRetry       = 30 * time.Minute
+	probePerSync     = 50
 )
 
 // Service là đường embeddings. Một bản cho cả tiến trình.
 type Service struct {
-	DB     *store.DB
-	Engine *request.Engine
-	// ConfigPath trả đường dẫn config.yaml của máy chủ ở thời điểm gọi:
-	// người vận hành đổi được nó mà không cần khởi động lại.
+	DB         *store.DB
+	Engine     *request.Engine
 	ConfigPath func() string
-	// Secret là encryption_key của plugin, khoá của khoá nhà cung cấp ở nguồn
-	// riêng. Không dùng được thì nguồn riêng không lưu được khoá mới.
-	Secret []byte
+	Secret     []byte
 
-	mu    sync.Mutex
 	cache catalog.HostCache
-	// own là nguồn riêng đã giải khoá, giữ tới lần lưu hay xoá kế tiếp.
-	own        []source
-	ownOK      bool
+
+	mu         sync.Mutex
 	transports map[string]*http.Transport
-	// cool là mốc (ms) credential được dùng lại sau một lỗi tạm thời. Chỉ
-	// sống trong bộ nhớ: nó là trạng thái của vài phút, không phải sổ sách.
-	cool map[string]int64
-	last ScanReport
-	// syncMu cho đúng một lượt đồng bộ chạy một lúc; syncing để trang quản
-	// trị nói "đang gọi thử".
+	cool       map[string]int64
+	last       ScanReport
+
 	syncMu  sync.Mutex
 	syncing atomic.Bool
 }
@@ -132,8 +77,6 @@ func (s *Service) configPath() string {
 	return strings.TrimSpace(s.ConfigPath())
 }
 
-// credentials trả mọi credential khai trong config.yaml, đọc lại khi tệp đổi.
-// Khoá nằm trong bộ nhớ, xem catalog.HostCache.
 func (s *Service) credentials() (catalog.HostCredentials, error) {
 	path := s.configPath()
 	if path == "" {
@@ -142,55 +85,46 @@ func (s *Service) credentials() (catalog.HostCredentials, error) {
 	return s.cache.Read(path)
 }
 
-// source là một credential đường embeddings gọi được: một khối trong
-// config.yaml của CPA, hoặc một nguồn riêng người vận hành thêm vào MKP.
-type source struct {
-	catalog.ConfigCredential
-	// Dialect là giao thức gọi. Khối của CPA suy theo loại khối; nguồn riêng
-	// thì người vận hành chọn.
-	Dialect string
-	Own     bool
-}
-
-// sources trả mọi credential gọi được, kèm proxy chung của CPA.
-//
-// Chưa tìm thấy config.yaml không phải lỗi ở đây: nguồn riêng vẫn chạy được
-// khi không có CPA nào để đọc. Đọc hỏng một tệp CÓ THẬT thì là lỗi, và người
-// gọi không được coi danh sách thiếu ấy là đủ.
-func (s *Service) sources() ([]source, string, error) {
-	var out []source
+// scanUnits gom mọi đơn vị quét của đường embeddings: cụm/đơn lẻ CPA (5B)
+// cộng với mọi nguồn riêng đang bật từ extra_sources (đa khoá + borrow_refs).
+func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	var out []extraprov.ScanUnit
 	host, err := s.credentials()
 	switch {
 	case err == nil:
-		for _, c := range host.Credentials {
-			out = append(out, source{ConfigCredential: c, Dialect: dialectOf(c.Kind)})
+		for _, u := range extraprov.BuildCPAScanUnits(host) {
+			u.Dialect = dialectOf(u.Kind)
+			out = append(out, u)
 		}
 	case !errors.Is(err, errNoConfig):
-		return nil, "", err
+		return nil, host, err
 	}
-	own, errOwn := s.ownSources()
+	ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindEmbed)
 	if errOwn != nil {
-		return nil, "", errOwn
+		return nil, host, errOwn
 	}
-	return append(out, own...), host.ProxyURL, nil
-}
-
-// credential tìm một credential theo định danh, kèm proxy chung.
-func (s *Service) credential(id string) (source, string, bool) {
-	list, proxy, err := s.sources()
-	if err != nil {
-		return source{}, "", false
-	}
-	for _, c := range list {
-		if c.ID == id {
-			return c, proxy, true
+	for _, src := range ownSrcs {
+		if src.Disabled {
+			continue
 		}
+		mems, errMsg := extraprov.ResolveSourceMembers(s.DB, s.Secret, host, src)
+		if len(mems) == 0 && errMsg != "" {
+			continue
+		}
+		out = append(out, extraprov.OwnScanUnit(src, mems))
 	}
-	return source{}, "", false
+	return out, host, nil
 }
 
-// client trả http.Client đi qua proxy của credential, rồi proxy chung. Mỗi
-// proxy một Transport để kết nối được dùng lại.
+// FetchModels lấy danh sách model từ /models hoặc dự phòng bảng giá nội bộ.
+func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {
+	req.Kind = extraprov.KindEmbed
+	host, _ := s.credentials()
+	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
+		return s.client(proxy, host.ProxyURL)
+	}, req)
+}
+
 func (s *Service) client(own, global string) *http.Client {
 	proxy := strings.TrimSpace(own)
 	if proxy == "" {
@@ -216,7 +150,6 @@ func (s *Service) client(own, global string) *http.Client {
 	return &http.Client{Transport: tr}
 }
 
-// redactProxy bỏ phần mật khẩu của một địa chỉ proxy trước khi ghi nhật ký.
 func redactProxy(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.User == nil {
@@ -226,7 +159,6 @@ func redactProxy(raw string) string {
 	return u.String()
 }
 
-// cooling nói credential còn đang nghỉ không, tại mốc now (ms).
 func (s *Service) cooling(id string, now int64) (bool, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -234,7 +166,6 @@ func (s *Service) cooling(id string, now int64) (bool, int64) {
 	return until > now, until
 }
 
-// rest cho credential nghỉ tới mốc now + d.
 func (s *Service) rest(id string, d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

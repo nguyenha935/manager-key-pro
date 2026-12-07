@@ -88,7 +88,7 @@ func importFromAuthDir(dir string) ([]account, error) {
 
 	out := make([]account, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		raw, errFile := os.ReadFile(filepath.Join(dir, entry.Name()))
@@ -103,7 +103,7 @@ func importFromAuthDir(dir string) ([]account, error) {
 			continue
 		}
 		provider := strings.ToLower(strings.TrimSpace(meta.Type))
-		if provider == "" {
+		if provider == "" || provider == "unknown" {
 			continue
 		}
 		// Máy chủ đổi tên kiểu "gemini" trần thành gemini-cli khi tổng hợp, nên

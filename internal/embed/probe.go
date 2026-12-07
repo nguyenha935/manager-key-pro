@@ -11,15 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Sync quét lại config.yaml rồi gọi thử mọi model chưa gọi thử lần nào.
-//
-// Chạy sau mỗi lượt làm tươi danh mục, tức đúng lúc config.yaml có thể vừa
-// đổi; không có vòng định kỳ riêng nào. Một lượt chạy một lúc: lượt tự động
-// tới trong khi lượt trước chưa xong thì thôi, vì lượt trước sẽ thấy cùng một
-// tệp. Lượt người vận hành bấm thì chờ, xem SyncNow.
 func (s *Service) Sync(ctx context.Context) {
 	if !s.syncMu.TryLock() {
 		return
@@ -28,8 +24,6 @@ func (s *Service) Sync(ctx context.Context) {
 	s.runSync(ctx)
 }
 
-// SyncNow như Sync nhưng chờ lượt đang chạy xong thay vì bỏ qua: người vận
-// hành vừa đánh dấu hay vừa bấm gọi thử thì lượt của họ phải chạy.
 func (s *Service) SyncNow(ctx context.Context) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
@@ -54,28 +48,19 @@ func (s *Service) runSync(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		s.Probe(ctx, t.CredentialID, t.Model)
+		_ = s.Probe(ctx, t.CredentialID, t.Model)
 	}
 }
 
-// dueProbes trả các cặp chưa gọi thử, các cặp mà lần thử trước gặp lỗi tạm
-// thời từ probeRetry trở lên, và các cặp bị đánh "failed" mà không có kết quả
-// của giao thức nào.
-//
-// Nhóm cuối là phán quyết của bộ gọi thử cũ, vốn chỉ thử /embeddings: ngày
-// 2026-10-18 bốn model Voyage (multimodal-3, multimodal-3.5, context-3,
-// context-4) bị đánh failed vì /embeddings trả 400, trong khi chúng phục vụ ở
-// đường riêng. Một lượt gọi thử mới luôn để lại hàng giao thức, nên mỗi cặp
-// như vậy chỉ được thử lại một lần.
 func (s *Service) dueProbes(now int64) ([]target, error) {
 	rows, err := s.DB.SQL().Query(`
-		SELECT credential_id, model FROM embed_targets t
-		 WHERE dialect <> '' AND enabled = 1 AND state_at <= ?
+		SELECT unit_id, model FROM extra_targets t
+		 WHERE kind = ? AND dialect <> '' AND enabled = 1 AND state_at <= ?
 		   AND (state = ? OR (state = ? AND NOT EXISTS (
-		        SELECT 1 FROM embed_protocols p
-		         WHERE p.credential_id = t.credential_id AND p.model = t.model)))
-		 ORDER BY state_at, credential_id, model LIMIT ?`,
-		now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
+		        SELECT 1 FROM extra_protocols p
+		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)))
+		 ORDER BY state_at, unit_id, model LIMIT ?`,
+		extraprov.KindEmbed, now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
 	if err != nil {
 		return nil, err
 	}
@@ -91,18 +76,50 @@ func (s *Service) dueProbes(now int64) ([]target, error) {
 	return out, rows.Err()
 }
 
-// Probe gọi thử MỘT cặp credential và model bằng một câu ngắn, ở MỌI giao thức
-// của loại credential ấy, rồi ghi kết quả. Lượt gọi thử không đi qua cổng nhận
-// và không tính vào key nào: nó là chi phí của người vận hành, vài token mỗi
-// model. Ping bị từ chối là một lỗi 4xx của nhà cung cấp và không tốn token.
-func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
-	t, err := s.target(credentialID, model)
-	if err != nil {
-		return err
+type protocolResult struct {
+	protocol string
+	res      callResult
+	verdict  verdict
+}
+
+func credFromUnitMember(u extraprov.ScanUnit, m extraprov.ResolvedMember) catalog.ConfigCredential {
+	return catalog.ConfigCredential{
+		ID: m.ID, Provider: m.Provider, Kind: u.Kind,
+		BaseURL: u.BaseURL, ProxyURL: m.ProxyURL, Prefix: u.Prefix,
+		Headers: m.Headers, Priority: u.Priority, Models: u.Models,
+		Excluded: u.Excluded, APIKey: m.APIKey,
 	}
-	c, global, ok := s.credential(credentialID)
-	if !ok {
-		return fmt.Errorf("config.yaml không còn credential %s", credentialID)
+}
+
+// Probe gọi thử một đơn vị (cụm/đơn lẻ/nguồn riêng) ở mọi giao thức của dialect.
+// Với cụm >=2 khoá, ProbeMembers bỏ qua disabled_members, dừng ngay khi 200 hoặc
+// 400/404/405/422, và failover tối đa 3 khoá khi gặp 0/401/402/403/429/5xx (5B).
+func (s *Service) Probe(ctx context.Context, unitOrMemberID, model string) error {
+	units, host, errU := s.scanUnits()
+	if errU != nil {
+		return errU
+	}
+	var unit *extraprov.ScanUnit
+	for i := range units {
+		if units[i].UnitID == unitOrMemberID || units[i].ContainsMember(unitOrMemberID) {
+			unit = &units[i]
+			break
+		}
+	}
+	if unit == nil {
+		return fmt.Errorf("không còn credential %s", unitOrMemberID)
+	}
+	tr, errT := s.targetRow(unit.UnitID, model)
+	if errT != nil {
+		return errT
+	}
+	active := extraprov.ActiveMembers(*unit, tr.DisabledMembers)
+	if len(active) == 0 {
+		return fmt.Errorf("mọi khoá thành viên của %s đang bị tắt", unit.UnitID)
+	}
+	t := target{
+		CredentialID: tr.UnitID, Model: tr.Model, Upstream: tr.Upstream,
+		Provider: tr.Provider, Dialect: tr.Dialect, DetectedBy: tr.DetectedBy,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -112,47 +129,37 @@ func (s *Service) Probe(ctx context.Context, credentialID, model string) error {
 	}
 	var tried []protocolResult
 	for _, p := range protocolsOf(t.Dialect) {
-		res := s.invoke(ctx, c.ConfigCredential, global, t, p, req)
-		tried = append(tried, protocolResult{protocol: p, res: res, verdict: classify(res)})
+		var chosen callResult
+		var chosenVerdict verdict
+		gotAny := false
+		extraprov.ProbeMembers(*unit, tr.DisabledMembers, func(m extraprov.ResolvedMember) (int, bool) {
+			c := credFromUnitMember(*unit, m)
+			res := s.invoke(ctx, c, host.ProxyURL, t, p, req)
+			v := classify(res)
+			chosen = res
+			chosenVerdict = v
+			gotAny = true
+			return res.status, v == verdictOK
+		})
+		if gotAny {
+			tried = append(tried, protocolResult{protocol: p, res: chosen, verdict: chosenVerdict})
+		}
 	}
 	s.recordProbe(t, tried)
 	return nil
 }
 
-// protocolResult là kết quả gọi thử một giao thức.
-type protocolResult struct {
-	protocol string
-	res      callResult
-	verdict  verdict
-}
-
-func (s *Service) target(credentialID, model string) (target, error) {
-	t := target{CredentialID: credentialID, Model: model}
-	err := s.DB.SQL().QueryRow(`
-		SELECT upstream, provider, dialect, detected_by FROM embed_targets
-		 WHERE credential_id = ? AND model = ?`, credentialID, model).
-		Scan(&t.Upstream, &t.Provider, &t.Dialect, &t.DetectedBy)
+func (s *Service) targetRow(unitID, model string) (extraprov.TargetRow, error) {
+	rows, err := extraprov.ListTargets(s.DB, extraprov.KindEmbed)
 	if err != nil {
-		return t, fmt.Errorf("không có model %s trên credential %s: %w", model, credentialID, err)
+		return extraprov.TargetRow{}, err
 	}
-	return t, nil
-}
-
-// recordProbe ghi một lượt gọi thử: mỗi giao thức một hàng, rồi trạng thái
-// chung của cặp. Cặp dùng được khi MỘT giao thức trả vector; số chiều và cờ
-// khai token lấy từ giao thức đầu tiên trả vector theo thứ tự ưu tiên. Không
-// giao thức nào chạy mà có lỗi tạm thời thì cặp chờ gọi thử lại; còn lại là
-// "failed", kèm lời từ chối của từng giao thức để người vận hành đọc.
-// embedTargetExists kiểm hàng cha trong embed_targets còn tồn tại trong cùng
-// giao dịch hay không để không bao giờ sinh hàng mồ côi ở embed_protocols (khi
-// phục vụ ở nhánh tiền-quét hoặc khi DeleteProvider vừa xoá hàng cha).
-func embedTargetExists(tx *sql.Tx, credentialID, model string) (bool, error) {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM embed_targets WHERE credential_id = ? AND model = ?`, credentialID, model).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
+	for _, r := range rows {
+		if r.UnitID == unitID && r.Model == model {
+			return r, nil
+		}
 	}
-	return err == nil, err
+	return extraprov.TargetRow{}, fmt.Errorf("không có model %s trên credential %s", model, unitID)
 }
 
 func (s *Service) recordProbe(t target, tried []protocolResult) {
@@ -160,76 +167,83 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 		return
 	}
 	now := store.Now()
+	var best *protocolResult
+	transient := false
+	var why []string
+	protos := make([]extraprov.ProtocolRow, 0, len(tried))
+	for i := range tried {
+		r := &tried[i]
+		state := StateFailed
+		switch r.verdict {
+		case verdictOK:
+			state = StateOK
+			if best == nil {
+				best = r
+			}
+		case verdictTransient:
+			state, transient = StatePending, true
+		}
+		if r.verdict != verdictOK {
+			why = append(why, r.protocol+": "+describe(r.res))
+		}
+		protos = append(protos, extraprov.ProtocolRow{
+			Kind: extraprov.KindEmbed, UnitID: t.CredentialID, Model: t.Model,
+			Protocol: r.protocol, State: state, HTTPStatus: r.res.status,
+			Detail: clip(r.res.message), Dims: r.res.dims, StateAt: now,
+		})
+	}
+	detail := clip(tried[0].res.message)
+	if len(tried) > 1 {
+		detail = clip(strings.Join(why, " · "))
+	}
 	err := s.DB.Tx(func(tx *sql.Tx) error {
-		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
+		ok, errEx := extraprov.TargetExistsTx(tx, extraprov.KindEmbed, t.CredentialID, t.Model)
+		if errEx != nil || !ok {
+			return errEx
+		}
+		if _, err := tx.Exec(`DELETE FROM extra_protocols WHERE kind = ? AND unit_id = ? AND model = ?`,
+			extraprov.KindEmbed, t.CredentialID, t.Model); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM embed_protocols WHERE credential_id = ? AND model = ?`,
-			t.CredentialID, t.Model); err != nil {
-			return err
-		}
-		var best *protocolResult
-		transient := false
-		var why []string
-		for i := range tried {
-			r := &tried[i]
-			state := StateFailed
-			switch r.verdict {
-			case verdictOK:
-				state = StateOK
-				if best == nil {
-					best = r
-				}
-			case verdictTransient:
-				state, transient = StatePending, true
-			}
-			if r.verdict != verdictOK {
-				why = append(why, r.protocol+": "+describe(r.res))
-			}
+		for _, p := range protos {
 			if _, err := tx.Exec(`
-				INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, dims, state_at)
-				VALUES (?,?,?,?,?,?,?,?)`,
-				t.CredentialID, t.Model, r.protocol, state, r.res.status, clip(r.res.message), r.res.dims, now); err != nil {
+				INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
+				VALUES (?,?,?,?,?,?,?,?,?)`,
+				p.Kind, p.UnitID, p.Model, p.Protocol, p.State, p.HTTPStatus, p.Detail, p.Dims, p.StateAt); err != nil {
 				return err
 			}
 		}
-		// Một giao thức duy nhất thì chi tiết là câu của nhà cung cấp, như
-		// trước khi có nhiều giao thức; nhiều giao thức thì ghi từng cái.
-		detail := clip(tried[0].res.message)
-		if len(tried) > 1 {
-			detail = clip(strings.Join(why, " · "))
-		}
-		var err error
 		switch {
 		case best != nil:
 			usage := 0
 			if best.res.usage {
 				usage = 1
 			}
-			_, err = tx.Exec(`
-				UPDATE embed_targets
+			_, err := tx.Exec(`
+				UPDATE extra_targets
 				   SET state = ?, state_at = ?, http_status = ?, detail = '', dims = ?, usage_reported = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateOK, now, http.StatusOK, best.res.dims, usage, t.CredentialID, t.Model)
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateOK, now, http.StatusOK, best.res.dims, usage, extraprov.KindEmbed, t.CredentialID, t.Model)
+			return err
 		case transient:
-			_, err = tx.Exec(`
-				UPDATE embed_targets SET state_at = ?, http_status = ?, detail = ?
-				 WHERE credential_id = ? AND model = ? AND state = ?`,
-				now, tried[0].res.status, detail, t.CredentialID, t.Model, StatePending)
+			_, err := tx.Exec(`
+				UPDATE extra_targets SET state_at = ?, http_status = ?, detail = ?
+				 WHERE kind = ? AND unit_id = ? AND model = ? AND state = ?`,
+				now, tried[0].res.status, detail, extraprov.KindEmbed, t.CredentialID, t.Model, StatePending)
+			return err
 		default:
-			_, err = tx.Exec(`
-				UPDATE embed_targets SET state = ?, state_at = ?, http_status = ?, detail = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateFailed, now, tried[0].res.status, detail, t.CredentialID, t.Model)
+			_, err := tx.Exec(`
+				UPDATE extra_targets SET state = ?, state_at = ?, http_status = ?, detail = ?
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateFailed, now, tried[0].res.status, detail, extraprov.KindEmbed, t.CredentialID, t.Model)
+			return err
 		}
-		return err
 	})
 	if err != nil {
 		logf("ghi kết quả gọi thử %s trên %s: %v", t.Model, t.CredentialID, err)
 	}
 }
 
-// describe tóm một kết quả hỏng thành một câu ngắn.
 func describe(r callResult) string {
 	if r.status == 0 {
 		return r.message
@@ -237,20 +251,12 @@ func describe(r callResult) string {
 	return fmt.Sprintf("HTTP %d %s", r.status, r.message)
 }
 
-// record ghi kết quả của một lượt gọi THẬT: hàng của giao thức đã dùng, rồi
-// trạng thái chung của cặp.
-//
-// Lượt gọi thật là bằng chứng mới hơn lần gọi thử. Nhưng một lượt bị nhà cung
-// cấp trả 400 nói về request của khách, không nói gì về cặp credential và
-// model, nên không ghi. Lỗi tạm thời giữ trạng thái cũ của một cặp đã chạy
-// được; chỉ cặp chưa chạy lần nào mới ghi chi tiết lỗi để người vận hành đọc.
-//
-// Số chiều trên bảng là số chiều MẶC ĐỊNH của model. Một lượt khách xin
-// dimensions trả đúng số chiều khách chọn, nên không được ghi đè cột ấy: ngày
-// 2026-10-16 lượt 7b90166b xin 1536 và cột của một credential Gemini hiện 1536
-// trong khi sáu credential khác cùng model hiện 3072.
-func (s *Service) record(t target, protocol string, req embedRequest, res callResult, v verdict) {
+func (s *Service) record(t target, protocol string, req embedRequest, res callResult, v verdict, multiMember bool) {
 	if v == verdictClient {
+		return
+	}
+	// Nếu là cụm nhiều khoá mà chỉ 1 khoá lẻ lỗi xác thực (401/403/402), không đánh chết cả cụm.
+	if v == verdictCredential && multiMember {
 		return
 	}
 	now := store.Now()
@@ -259,8 +265,9 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 		dims = 0
 	}
 	err := s.DB.Tx(func(tx *sql.Tx) error {
-		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
-			return err
+		ok, errEx := extraprov.TargetExistsTx(tx, extraprov.KindEmbed, t.CredentialID, t.Model)
+		if errEx != nil || !ok {
+			return errEx
 		}
 		var err error
 		switch v {
@@ -270,40 +277,40 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 				usage = 1
 			}
 			if _, err = tx.Exec(`
-				INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, dims, state_at)
-				VALUES (?,?,?,?,?,'',?,?)
-				ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+				INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
+				VALUES (?,?,?,?,?,?,'',?,?)
+				ON CONFLICT(kind, unit_id, model, protocol) DO UPDATE SET
 					state = excluded.state, http_status = excluded.http_status, detail = '',
-					dims = CASE WHEN excluded.dims > 0 THEN excluded.dims ELSE embed_protocols.dims END,
+					dims = CASE WHEN excluded.dims > 0 THEN excluded.dims ELSE extra_protocols.dims END,
 					state_at = excluded.state_at`,
-				t.CredentialID, t.Model, protocol, StateOK, http.StatusOK, dims, now); err != nil {
+				extraprov.KindEmbed, t.CredentialID, t.Model, protocol, StateOK, http.StatusOK, dims, now); err != nil {
 				return err
 			}
 			_, err = tx.Exec(`
-				UPDATE embed_targets
+				UPDATE extra_targets
 				   SET state = ?, state_at = ?, http_status = ?, detail = '',
 				       dims = CASE WHEN ? > 0 THEN ? ELSE dims END, usage_reported = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateOK, now, http.StatusOK, dims, dims, usage, t.CredentialID, t.Model)
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateOK, now, http.StatusOK, dims, dims, usage, extraprov.KindEmbed, t.CredentialID, t.Model)
 		case verdictCredential, verdictModel:
 			if _, err = tx.Exec(`
-				INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
-				VALUES (?,?,?,?,?,?,?)
-				ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+				INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
+				VALUES (?,?,?,?,?,?,?,0,?)
+				ON CONFLICT(kind, unit_id, model, protocol) DO UPDATE SET
 					state = excluded.state, http_status = excluded.http_status,
 					detail = excluded.detail, state_at = excluded.state_at`,
-				t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now); err != nil {
+				extraprov.KindEmbed, t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now); err != nil {
 				return err
 			}
 			_, err = tx.Exec(`
-				UPDATE embed_targets SET state = ?, state_at = ?, http_status = ?, detail = ?
-				 WHERE credential_id = ? AND model = ?`,
-				StateFailed, now, res.status, clip(res.message), t.CredentialID, t.Model)
+				UPDATE extra_targets SET state = ?, state_at = ?, http_status = ?, detail = ?
+				 WHERE kind = ? AND unit_id = ? AND model = ?`,
+				StateFailed, now, res.status, clip(res.message), extraprov.KindEmbed, t.CredentialID, t.Model)
 		case verdictTransient:
 			_, err = tx.Exec(`
-				UPDATE embed_targets SET state_at = ?, http_status = ?, detail = ?
-				 WHERE credential_id = ? AND model = ? AND state = ?`,
-				now, res.status, clip(res.message), t.CredentialID, t.Model, StatePending)
+				UPDATE extra_targets SET state_at = ?, http_status = ?, detail = ?
+				 WHERE kind = ? AND unit_id = ? AND model = ? AND state = ?`,
+				now, res.status, clip(res.message), extraprov.KindEmbed, t.CredentialID, t.Model, StatePending)
 		}
 		return err
 	})
@@ -312,35 +319,32 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 	}
 }
 
-// recordProtocolAttemptFailed ghi riêng một giao thức đã thử hỏng trong vòng tự
-// dò đa giao thức của cặp StatePending, KHÔNG đổi trạng thái tổng của embed_targets.
 func (s *Service) recordProtocolAttemptFailed(t target, protocol string, res callResult) {
 	now := store.Now()
 	if err := s.DB.Tx(func(tx *sql.Tx) error {
-		if ok, err := embedTargetExists(tx, t.CredentialID, t.Model); err != nil || !ok {
-			return err
+		ok, errEx := extraprov.TargetExistsTx(tx, extraprov.KindEmbed, t.CredentialID, t.Model)
+		if errEx != nil || !ok {
+			return errEx
 		}
 		_, err := tx.Exec(`
-			INSERT INTO embed_protocols (credential_id, model, protocol, state, http_status, detail, state_at)
-			VALUES (?,?,?,?,?,?,?)
-			ON CONFLICT(credential_id, model, protocol) DO UPDATE SET
+			INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
+			VALUES (?,?,?,?,?,?,?,0,?)
+			ON CONFLICT(kind, unit_id, model, protocol) DO UPDATE SET
 				state = excluded.state, http_status = excluded.http_status,
 				detail = excluded.detail, state_at = excluded.state_at`,
-			t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now)
+			extraprov.KindEmbed, t.CredentialID, t.Model, protocol, StateFailed, res.status, clip(res.message), now)
 		return err
 	}); err != nil {
 		logf("ghi kết quả thử giao thức %s của %s trên %s: %v", protocol, t.Model, t.CredentialID, err)
 	}
 }
 
-// okProtocols trả các giao thức đã trả vector của mọi cặp, khoá theo
-// credential và model, theo thứ tự ưu tiên của loại credential.
 func (s *Service) okProtocols() (map[[2]string][]string, error) {
 	rows, err := s.DB.SQL().Query(`
-		SELECT p.credential_id, p.model, p.protocol, t.dialect
-		  FROM embed_protocols p
-		  JOIN embed_targets t ON t.credential_id = p.credential_id AND t.model = p.model
-		 WHERE p.state = ?`, StateOK)
+		SELECT p.unit_id, p.model, p.protocol, t.dialect
+		  FROM extra_protocols p
+		  JOIN extra_targets t ON t.kind = p.kind AND t.unit_id = p.unit_id AND t.model = p.model
+		 WHERE p.kind = ? AND p.state = ?`, extraprov.KindEmbed, StateOK)
 	if err != nil {
 		return nil, fmt.Errorf("đọc giao thức của model embedding: %w", err)
 	}
@@ -348,11 +352,11 @@ func (s *Service) okProtocols() (map[[2]string][]string, error) {
 	out := map[[2]string][]string{}
 	order := map[[2]string]string{}
 	for rows.Next() {
-		var cred, model, protocol, dialect string
-		if err := rows.Scan(&cred, &model, &protocol, &dialect); err != nil {
+		var unitID, model, protocol, dialect string
+		if err := rows.Scan(&unitID, &model, &protocol, &dialect); err != nil {
 			return nil, err
 		}
-		k := [2]string{cred, model}
+		k := [2]string{unitID, model}
 		out[k] = append(out[k], protocol)
 		order[k] = dialect
 	}
@@ -371,7 +375,6 @@ func (s *Service) okProtocols() (map[[2]string][]string, error) {
 	return out, nil
 }
 
-// clip cắt câu lỗi về độ dài đủ đọc trên giao diện, không cắt giữa một ký tự.
 func clip(s string) string {
 	const limit = 500
 	if len(s) <= limit {

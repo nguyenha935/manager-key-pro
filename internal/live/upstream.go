@@ -9,55 +9,82 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// candidate là một khối Gemini khai model khách gọi.
+// candidate là một khoá (CPA hoặc nguồn riêng mkp-live) khai model khách gọi.
 type candidate struct {
-	cred catalog.ConfigCredential
-	// upstream là tên gửi nhà cung cấp.
-	upstream string
-	// exposed là tên máy chủ phục vụ model ấy, tức tên trong danh sách model
-	// của máy chủ: alias nếu khối khai alias, kèm prefix nếu khách gọi kèm.
-	exposed string
+	cred      catalog.ConfigCredential
+	unitID    string
+	baseModel string
+	upstream  string
+	exposed   string
 }
 
-// matchModel tìm model khách gọi trong một khối.
-//
-// Nhận cả tên khách gọi (alias) lẫn tên gửi nhà cung cấp: thư viện Gemini nào
-// cũng viết tên của Google, còn khách quen bảng model của máy chủ thì viết
-// alias. Credential có prefix thì nhận thêm "<prefix>/<tên>", như máy chủ. Chỉ
-// model KHAI trong khối mới được nhận: khối không khai model nào không phục vụ
-// gì ở đây, vì không có danh mục nào nói khối ấy gọi được Live.
-func matchModel(c catalog.ConfigCredential, model string) (upstream, exposed string, ok bool) {
-	prefix := strings.TrimSpace(c.Prefix)
-	for _, m := range c.Models {
+func credFromUnitMember(u extraprov.ScanUnit, m extraprov.ResolvedMember) catalog.ConfigCredential {
+	base := strings.TrimSpace(u.BaseURL)
+	if base == "" && u.IsOwn {
+		base = defaultBase
+	}
+	proxy := strings.TrimSpace(m.ProxyURL)
+	if proxy == "" {
+		proxy = strings.TrimSpace(u.ProxyURL)
+	}
+	hdrs := extraprov.CleanHeaders(u.Headers)
+	for k, v := range m.Headers {
+		hdrs[k] = v
+	}
+	prov := m.Provider
+	if prov == "" {
+		prov = u.Provider
+	}
+	return catalog.ConfigCredential{
+		ID:       m.ID,
+		Provider: prov,
+		Kind:     u.Kind,
+		APIKey:   m.APIKey,
+		BaseURL:  base,
+		ProxyURL: proxy,
+		Prefix:   u.Prefix,
+		Headers:  hdrs,
+		Models:   u.Models,
+		Excluded: u.Excluded,
+		Priority: u.Priority,
+	}
+}
+
+// matchModelWithForce tìm model khách gọi trong một danh sách model, hỗ trợ
+// cả tên khách gọi (alias) lẫn tên gốc Google, và áp chuẩn force-model-prefix (CPA 8.1.2).
+func matchModelWithForce(prefix string, forcePrefix bool, excluded []string, models []catalog.ConfigModel, model string) (upstream, exposed, baseExposed string, ok bool) {
+	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
+	for _, m := range models {
 		name := strings.TrimSpace(m.Name)
-		if name == "" || catalog.Excluded(c.Excluded, m) {
+		if name == "" || catalog.Excluded(excluded, m) {
 			continue
 		}
-		for _, n := range []string{m.Exposed(), name} {
-			if strings.EqualFold(n, model) {
-				return name, m.Exposed(), true
+		base := m.Exposed()
+		for _, n := range []string{base, name} {
+			if (!forcePrefix || prefix == "") && strings.EqualFold(n, model) {
+				return name, base, base, true
 			}
 			if prefix != "" && strings.EqualFold(prefix+"/"+n, model) {
-				return name, prefix + "/" + m.Exposed(), true
+				return name, prefix + "/" + base, base, true
 			}
 		}
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
-// exposedName trả tên máy chủ phục vụ cho tên khách gửi, hoặc chính tên ấy khi
-// không khối nào khai nó.
-//
-// CỔNG NHẬN PHẢI THẤY TÊN NÀY, không phải tên khách gửi. Máy chủ chỉ liệt kê
-// alias (host_models ngày 2026-11-06 có "Gemini 3.8 Live", không có
-// "gemini-3.8-live"), nên khách viết tên của Google sẽ bị cổng nhận từ chối là
-// model máy chủ không phục vụ, dù khối có khai đúng model ấy.
+// matchModel giữ chữ ký cũ cho unit test và tương thích ngược.
+func matchModel(c catalog.ConfigCredential, model string) (upstream, exposed string, ok bool) {
+	up, ex, _, ok := matchModelWithForce(c.Prefix, false, c.Excluded, c.Models, model)
+	return up, ex, ok
+}
+
 func (s *Service) exposedName(model string) string {
 	cands, _, err := s.candidates(model)
 	if err != nil || len(cands) == 0 {
@@ -67,57 +94,79 @@ func (s *Service) exposedName(model string) string {
 }
 
 // Serves trả lời (cóPhụcVụ, cóBằngChứng) cho cổng nhận của Gemini Live.
-// Giữ đúng triết lý mở của Live: mọi model khai trên khối gemini-api-key đang
-// bật đều được cho qua để Google quyết định; chưa đọc được config.yaml thì trả
-// (true, false) theo chiều an toàn.
 func (s *Service) Serves(model string) (bool, bool) {
 	if strings.TrimSpace(model) == "" || s == nil {
 		return true, false
 	}
-	creds, _, err := s.credentials()
-	if err != nil || len(creds) == 0 {
+	units, host, err := s.scanUnits()
+	if err != nil || len(units) == 0 {
 		return true, false
 	}
-	for _, c := range creds {
-		if c.Disabled {
+	tmap := s.targetMap()
+	for _, u := range units {
+		if len(u.Members) == 0 {
 			continue
 		}
-		if _, _, ok := matchModel(c, model); ok {
-			return true, true
+		_, _, base, ok := matchModelWithForce(u.Prefix, host.ForceModelPrefix, u.Excluded, u.Models, model)
+		if !ok {
+			continue
 		}
+		if tr, exists := tmap[[2]string{u.UnitID, strings.ToLower(base)}]; exists {
+			if !tr.Enabled || len(extraprov.ActiveMembers(u, tr.DisabledMembers)) == 0 {
+				continue
+			}
+		}
+		return true, true
 	}
 	return false, true
 }
 
-// candidates trả mọi khối đang bật phục vụ được tên model khách gọi.
+// candidates trả mọi khoá đang bật phục vụ được tên model khách gọi.
 func (s *Service) candidates(model string) ([]candidate, string, error) {
-	creds, proxy, err := s.credentials()
+	units, host, err := s.scanUnits()
 	if err != nil {
 		return nil, "", err
 	}
+	tmap := s.targetMap()
 	var out []candidate
-	for _, c := range creds {
-		if c.Disabled {
+	for _, u := range units {
+		if len(u.Members) == 0 {
 			continue
 		}
-		if upstream, exposed, ok := matchModel(c, model); ok {
-			out = append(out, candidate{cred: c, upstream: upstream, exposed: exposed})
+		upstream, exposed, base, ok := matchModelWithForce(u.Prefix, host.ForceModelPrefix, u.Excluded, u.Models, model)
+		if !ok {
+			continue
+		}
+		active := u.Members
+		if tr, exists := tmap[[2]string{u.UnitID, strings.ToLower(base)}]; exists {
+			if !tr.Enabled {
+				continue
+			}
+			active = extraprov.ActiveMembers(u, tr.DisabledMembers)
+			if len(active) == 0 {
+				continue
+			}
+		}
+		for _, m := range active {
+			out = append(out, candidate{
+				cred:      credFromUnitMember(u, m),
+				unitID:    u.UnitID,
+				baseModel: base,
+				upstream:  upstream,
+				exposed:   exposed,
+			})
 		}
 	}
-	return out, proxy, nil
+	return out, host.ProxyURL, nil
 }
 
-// failure là lý do một phiên không nối được tới nhà cung cấp.
 type failure struct {
-	// code và reason gửi cho khách.
-	code   websocket.StatusCode
-	reason string
-	// status, refusal và detail đi vào hàng request của lượt đầu.
+	code    websocket.StatusCode
+	reason  string
 	status  int
 	refusal outcome.Code
 	detail  string
-	// authID là credential của lần thử cuối, rỗng khi chưa thử credential nào.
-	authID string
+	authID  string
 }
 
 func refused(code outcome.Code, status int, message string) *failure {
@@ -127,25 +176,15 @@ func refused(code outcome.Code, status int, message string) *failure {
 	}
 }
 
-// Bốn loại kết quả của một lần nối, theo việc thử credential khác có ích không.
 type verdict int
 
 const (
-	// verdictTransient: hết hạn mức, quá tải, lỗi mạng. Credential nghỉ một
-	// lúc, thử credential khác.
 	verdictTransient verdict = iota
-	// verdictCredential: khoá hỏng hoặc không có quyền. Credential nghỉ lâu,
-	// thử credential khác.
 	verdictCredential
-	// verdictOther: lý do không rõ thuộc credential hay model (ví dụ model
-	// không có ở credential này). Không cho nghỉ, thử credential khác.
 	verdictOther
-	// verdictClient: lỗi của chính setup. Credential khác cũng trả như vậy,
-	// nên trả thẳng cho khách.
 	verdictClient
 )
 
-// classifyHandshake phân loại một lần bắt tay hỏng theo mã HTTP.
 func classifyHandshake(status int) verdict {
 	switch {
 	case status == 0, status == http.StatusTooManyRequests, status == http.StatusRequestTimeout, status >= 500:
@@ -158,13 +197,6 @@ func classifyHandshake(status int) verdict {
 	return verdictClient
 }
 
-// classifyClose phân loại một lần nhà cung cấp đóng phiên trước setupComplete.
-//
-// 1007 là lỗi của setup: đo ngày 2026-11-06, xin TEXT cho một model chỉ trả
-// âm thanh thì Google đóng 1007 kèm "The requested combination of response
-// modalities (TEXT) is not supported by the model". 1008 gom cả khoá hỏng lẫn
-// model không có, nên lý do quyết định: chỉ khi nó nói về khoá hay hạn mức thì
-// credential mới phải nghỉ.
 func classifyClose(code websocket.StatusCode, reason string) verdict {
 	lowered := strings.ToLower(reason)
 	switch {
@@ -190,8 +222,6 @@ func restFor(v verdict) time.Duration {
 	return 0
 }
 
-// dial nối tới nhà cung cấp bằng khoá của credential. Khoá đi bằng tiêu đề,
-// không nằm trong địa chỉ, nên không lọt vào câu lỗi hay nhật ký nào.
 func (s *Service) dial(ctx context.Context, c catalog.ConfigCredential, globalProxy, version string) (*websocket.Conn, int, error) {
 	u, err := endpoint(c.BaseURL, version)
 	if err != nil {
@@ -201,7 +231,9 @@ func (s *Service) dial(ctx context.Context, c catalog.ConfigCredential, globalPr
 	for k, v := range c.Headers {
 		h.Set(k, v)
 	}
-	h.Set("X-Goog-Api-Key", c.APIKey)
+	if strings.TrimSpace(c.APIKey) != "" {
+		h.Set("X-Goog-Api-Key", c.APIKey)
+	}
 	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
 		HTTPClient:      s.client(c.ProxyURL, globalProxy),
 		HTTPHeader:      h,
@@ -221,17 +253,13 @@ func (s *Service) dial(ctx context.Context, c catalog.ConfigCredential, globalPr
 	return conn, 0, nil
 }
 
-// connected là một phiên đã nối xong tới nhà cung cấp.
 type connected struct {
-	conn *websocket.Conn
-	cred catalog.ConfigCredential
-	// first là khung đầu nhà cung cấp trả (setupComplete), chưa gửi khách.
+	conn      *websocket.Conn
+	cred      catalog.ConfigCredential
 	first     []byte
 	firstType websocket.MessageType
 }
 
-// connect chọn credential, nối, gửi setup, và chờ setupComplete. Thử credential
-// khác khi lỗi là của RIÊNG credential ấy; lỗi của setup trả thẳng cho khách.
 func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 	s := sess.svc
 	cands, globalProxy, err := s.candidates(sess.setup.model)
@@ -270,7 +298,6 @@ func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 				ID: c.cred.ID, Provider: c.cred.Provider, Priority: c.cred.Priority, Status: "active",
 			})
 		}
-		// Handle nối lại chỉ dùng được trên khoá đã cấp nó: thử khoá ấy trước.
 		if pinned != "" && attempt == 0 {
 			for _, c := range list {
 				if c.ID == pinned {
@@ -327,7 +354,6 @@ func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 		"mọi credential của model này đang nghỉ"+wait)
 }
 
-// attempt nối một credential và chờ setupComplete.
 func (sess *session) attempt(ctx context.Context, c candidate, globalProxy string) (*connected, *failure, verdict) {
 	setup, err := sess.setup.forUpstream(c.upstream)
 	if err != nil {
@@ -367,5 +393,6 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		return nil, &failure{code: forwardable(code), reason: cleanReason,
 			status: statusOfClose(code), detail: detail}, classifyClose(code, reason)
 	}
+	sess.svc.recordLiveOK(c.unitID, c.baseModel)
 	return &connected{conn: conn, cred: c.cred, first: first, firstType: typ}, nil, 0
 }

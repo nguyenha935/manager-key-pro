@@ -197,6 +197,7 @@ func (a *App) Boot(cfg config.Config) error {
 	a.Embed = embed.New(db, a.Engine, hostpath.Path)
 	a.Embed.Secret = a.Secret
 	a.Live = live.New(db, a.Engine, hostpath.Path)
+	a.Live.Secret = a.Secret
 	a.SystemOne = systemone.New(db, a.Engine, hostpath.Path)
 	a.SystemOne.Secret = a.Secret
 	a.Rerank = rerank.New(db, a.Engine, hostpath.Path)
@@ -263,6 +264,9 @@ func (a *App) Boot(cfg config.Config) error {
 // nhận được dựng trước hai đường ấy.
 func (a *App) ownServes(model string) bool {
 	if a.Embed != nil && a.Embed.OwnServes(model) {
+		return true
+	}
+	if a.Live != nil && a.Live.OwnServes(model) {
 		return true
 	}
 	if a.SystemOne != nil && a.SystemOne.Serves(model) {
@@ -606,6 +610,7 @@ func (a *App) refreshCatalog(force bool) {
 	}
 	a.priceSyncIfNewModels(report)
 	a.syncEmbeddings()
+	a.syncLive()
 	a.syncRerank()
 }
 
@@ -620,6 +625,17 @@ func (a *App) syncEmbeddings() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		a.Embed.Sync(ctx)
+	}()
+}
+
+func (a *App) syncLive() {
+	if a.Live == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		a.Live.Sync(ctx)
 	}()
 }
 
