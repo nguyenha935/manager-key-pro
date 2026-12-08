@@ -646,6 +646,34 @@ func candidateMatches(candidateID, accountRef, provider string) bool {
 			return true
 		}
 	}
+	// Khoá mượn ảo ":bm-" của nguồn riêng MKP thuộc về credential gốc <sourceID>
+	// (hàng duy nhất của nguồn mượn trong upstream_accounts); tuyệt đối không ăn
+	// lan sang khoá riêng phụ ":<6hex>" cùng nguồn.
+	srcOfCand, isBM := plans.VirtualBorrowSourceID(candidateID)
+	if isBM && strings.EqualFold(srcOfCand, accountRef) {
+		return true
+	}
+	// Khớp định dạng "<provider>:<credential-id>" thống nhất với plans.SplitRef
+	// (hỗ trợ cả khoá riêng phụ lẫn khoá mượn ảo ":bm-" và họ cũ mkp-<kind>).
+	refProv, refCred := plans.SplitRef(accountRef)
+	if refCred != "" && provider != "" {
+		if strings.EqualFold(refProv, provider) {
+			if strings.EqualFold(refCred, candidateID) {
+				return true
+			}
+			if isBM && strings.EqualFold(refCred, srcOfCand) {
+				return true
+			}
+		}
+		if plans.IsLegacyOwnFamily(refProv) &&
+			strings.HasPrefix(strings.ToLower(provider), strings.ToLower(refProv)+"-") {
+			lowerCred := strings.ToLower(refCred)
+			lowerCand := strings.ToLower(candidateID)
+			if lowerCand == lowerCred || strings.HasPrefix(lowerCand, lowerCred+":") {
+				return true
+			}
+		}
+	}
 	return false
 }
 

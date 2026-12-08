@@ -79,9 +79,25 @@ type App struct {
 	// Rerank phục vụ POST /v1/rerank và /v2/rerank trên cổng người dùng.
 	Rerank *rerank.Service
 
+	// hostCache giữ bản đọc gần nhất của config.yaml (theo đường dẫn, mtime, cỡ)
+	// để đường /v1/models đọc khoá mượn CPA và force-model-prefix không phải giải YAML mỗi lượt.
+	hostCache catalog.HostCache
+
 	booted bool
 	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
 	mộtLầnVòng sync.Once
+}
+
+func (a *App) readHostCredentials() catalog.HostCredentials {
+	path := strings.TrimSpace(hostpath.Path())
+	if path == "" {
+		return catalog.HostCredentials{}
+	}
+	host, err := a.hostCache.Read(path)
+	if err != nil {
+		return catalog.HostCredentials{}
+	}
+	return host
 }
 
 // hostRecordWait là thời gian tối đa một lượt đã trả chữ chờ bản ghi của máy

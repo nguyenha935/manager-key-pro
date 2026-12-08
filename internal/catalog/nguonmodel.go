@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -148,7 +149,29 @@ type SourceCred struct {
 // Credential đang tạm không dùng được (cooldown, hết hạn mức ở nhà cung cấp,
 // lỗi 503 tạm thời) VẪN tính là dùng được: đó là chuyện tạm, gọi lại là chạy,
 // không phải lý do để model biến khỏi danh sách.
+func isOwnSourceRow(provider, authID string) bool {
+	if _, _, ok := plans.OwnProviderSourceID(provider); ok {
+		return true
+	}
+	if plans.IsLegacyOwnFamily(provider) {
+		return true
+	}
+	_, ok := plans.ProviderFromOwnAuthID(authID)
+	return ok
+}
+
 func ModelSources(db *store.DB, now int64) (map[string][]SourceCred, map[string]bool, error) {
+	return readModelSources(db, now, false)
+}
+
+// CPAModelSources giống ModelSources nhưng bỏ qua mọi hàng thuộc nguồn riêng
+// của MKP (mkp-*), để nhánh CPA ở danh sách model không bị vết model_sources
+// của nguồn riêng che khuất gợi ý host_models trên các model kép.
+func CPAModelSources(db *store.DB, now int64) (map[string][]SourceCred, map[string]bool, error) {
+	return readModelSources(db, now, true)
+}
+
+func readModelSources(db *store.DB, now int64, skipOwn bool) (map[string][]SourceCred, map[string]bool, error) {
 	rows, err := db.SQL().Query(`
 		SELECT ms.model, ms.auth_id, COALESCE(ua.provider, ms.provider),
 		       CASE WHEN ua.id IS NOT NULL AND ua.disabled = 0 AND ua.`+LiveSQL+` THEN 1 ELSE 0 END
@@ -157,22 +180,85 @@ func ModelSources(db *store.DB, now int64) (map[string][]SourceCred, map[string]
 	if err != nil {
 		return nil, nil, fmt.Errorf("đọc nguồn model: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	dùng := map[string][]SourceCred{}
-	biết := map[string]bool{}
+	type rowItem struct {
+		model string
+		cred  SourceCred
+		alive bool
+		bmSrc string
+	}
+	var items []rowItem
+	bmNeed := map[string]bool{}
 	for rows.Next() {
-		var model string
-		var c SourceCred
+		var it rowItem
 		var sống int
-		if err := rows.Scan(&model, &c.ID, &c.Provider, &sống); err != nil {
+		if err := rows.Scan(&it.model, &it.cred.ID, &it.cred.Provider, &sống); err != nil {
+			_ = rows.Close()
 			return nil, nil, err
 		}
-		biết[model] = true
-		if sống == 1 {
-			dùng[model] = append(dùng[model], c)
+		if skipOwn && isOwnSourceRow(it.cred.Provider, it.cred.ID) {
+			continue
+		}
+		it.alive = sống == 1
+		if !it.alive {
+			if srcID, ok := plans.VirtualBorrowSourceID(it.cred.ID); ok {
+				it.bmSrc = srcID
+				bmNeed[srcID] = true
+			}
+		}
+		items = append(items, it)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		_ = rows.Close()
+		return nil, nil, errRows
+	}
+	_ = rows.Close()
+
+	// Khoá mượn ảo ":bm-" không có hàng riêng trong upstream_accounts; đối chiếu
+	// trạng thái sống qua hàng đại diện nguồn gốc <sourceID> của nó.
+	bmAlive := map[string]string{}
+	if len(bmNeed) > 0 {
+		args := make([]any, 0, len(bmNeed))
+		for id := range bmNeed {
+			args = append(args, id)
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+		bmRows, errBM := db.SQL().Query(`SELECT id, provider FROM upstream_accounts
+			WHERE disabled = 0 AND `+LiveSQL+` AND id IN (`+ph+`)`, args...)
+		if errBM != nil {
+			return nil, nil, fmt.Errorf("đọc nguồn gốc cho khoá mượn ảo: %w", errBM)
+		}
+		for bmRows.Next() {
+			var id, prov string
+			if err := bmRows.Scan(&id, &prov); err != nil {
+				_ = bmRows.Close()
+				return nil, nil, err
+			}
+			bmAlive[id] = prov
+		}
+		if errBM := bmRows.Err(); errBM != nil {
+			_ = bmRows.Close()
+			return nil, nil, errBM
+		}
+		_ = bmRows.Close()
+	}
+
+	dùng := map[string][]SourceCred{}
+	biết := map[string]bool{}
+	for _, it := range items {
+		biết[it.model] = true
+		if !it.alive && it.bmSrc != "" {
+			if prov, ok := bmAlive[it.bmSrc]; ok {
+				it.alive = true
+				if prov != "" {
+					it.cred.Provider = prov
+				}
+			}
+		}
+		if it.alive {
+			dùng[it.model] = append(dùng[it.model], it.cred)
 		}
 	}
-	return dùng, biết, rows.Err()
+	return dùng, biết, nil
 }
 
 // LiveCredsOfProviders trả credential còn trong danh mục, không bị tắt, của

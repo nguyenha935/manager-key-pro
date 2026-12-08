@@ -36,6 +36,11 @@ const modelFetchTimeout = 8 * time.Second
 // defaultHostPort là cổng máy chủ dùng khi config.yaml không khai.
 const defaultHostPort = 8317
 
+// InternalSyncHeader đánh dấu lượt đồng bộ danh mục nội bộ gọi /v1/models qua
+// loopback để hook lọc/hợp nhất model của chính plugin nhường nguyên bản, tránh
+// tự mồi model nguồn riêng MKP vào bảng host_models của CPA.
+const InternalSyncHeader = "X-MKP-Internal-Sync"
+
 // Model là một model máy chủ đang phục vụ.
 type Model struct {
 	Model        string
@@ -168,6 +173,7 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 		return nil, errReq
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKeys[0]))
+	req.Header.Set(InternalSyncHeader, "1")
 
 	resp, errDo := http.DefaultClient.Do(req)
 	if errDo != nil {

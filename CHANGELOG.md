@@ -16,6 +16,24 @@
 
 ### Sửa lỗi
 
+- **Model nguồn riêng của MKP hiện trở lại trên `GET /v1/models` và `GET /v1/models/{model}` (chuẩn OpenAI).**
+  Trước đây hook danh sách model chỉ cắt bớt danh mục của CPA mà không hợp nhất
+  model của bốn đường API bổ sung (Embeddings, Rerank, Gemini Live, Decision),
+  đồng thời mã khoá mượn ảo `:bm-` lưu trong `model_sources` không có hàng
+  trong `upstream_accounts` nên làm ẩn cả những model trùng CPA như
+  `gemini-decision-1` sau khi chạy thật. Giờ:
+  - Hợp nhất model nguồn riêng đang bật vào phản hồi OpenAI chuẩn kèm `owned_by`
+    sạch (không lộ mã nội bộ `mkp-*`), giữ nguyên không chèn vào Codex CLI,
+    Grok Shell, Anthropic hay `/v1beta/models`, và gắn header nội bộ
+    `X-MKP-Internal-Sync` cùng kiểm tra `Kind` để `host_models` không tự mồi.
+  - Giải thành viên sống từ metadata (không giải mã AES-GCM trên đường nóng),
+    giữ nhánh gợi ý CPA cho model kép, đồng nhất kiểm tra trạng thái key và chủ
+    key với `Authenticate`, và cập nhật lại `first_id`/`last_id` khi lọc danh
+    sách Anthropic.
+  - Sửa `ModelSources` và `scheduler.candidateMatches` nhận đúng mã khoá mượn
+    ảo `:bm-` theo nguồn gốc (giữ cô lập khoá riêng phụ), đồng thời sửa
+    `store.OwnServedModels` loại nguồn đã tắt, áp `excluded` và không rò dạng
+    `<prefix>/<model>` khi target bị tắt hoặc lỗi.
 - **Chặn khoá Cloudflare mà API key chính là Account ID của nó.** 2026-12-08
   một khoá như thế lưu lại nhiều lần: ô API key để trống là giữ khoá cũ, và lần
   lưu nào cũng "thành công". Giờ lưu bị từ chối, nói đúng khoá thứ mấy, cả khi

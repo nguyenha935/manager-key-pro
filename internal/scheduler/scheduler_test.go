@@ -287,3 +287,63 @@ func TestCandidateMatchesBothShapes(t *testing.T) {
 		})
 	}
 }
+
+// TestCandidateMatchesVirtualBorrowAndOwnSourceIsolation canh khớp đồng nhất
+// giữa UsableByKey và PickOwn cho mã khoá mượn ảo ":bm-" của nguồn riêng MKP,
+// đồng thời giữ nguyên cô lập giữa các khoá riêng phụ cùng nguồn.
+func TestCandidateMatchesVirtualBorrowAndOwnSourceIsolation(t *testing.T) {
+	bmCand := Candidate{ID: "mkp-rerank:ecb1af36a727:bm-0d1f22", Provider: "mkp-rerank-ecb1af36a727"}
+
+	for _, tc := range []struct {
+		name string
+		ref  string
+		want bool
+	}{
+		{"mã nguồn gốc trần", "mkp-rerank:ecb1af36a727", true},
+		{"mã nguồn gốc kèm provider", "mkp-rerank-ecb1af36a727:mkp-rerank:ecb1af36a727", true},
+		{"mã họ cũ tương thích ngược", "mkp-rerank:mkp-rerank:ecb1af36a727", true},
+		{"nguồn khác không khớp", "mkp-rerank:aaaaaaaaaaaa", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := []Binding{{AccountRef: tc.ref, Enabled: true}}
+			if got := UsableByKey(nil, b, bmCand); got != tc.want {
+				t.Fatalf("UsableByKey(ref=%q) = %v, muốn %v", tc.ref, got, tc.want)
+			}
+			db := openTestDB(t, "k-"+tc.name, "h-"+tc.name, nil)
+			addBinding(t, db, "k-"+tc.name, tc.ref, 100, 0, true)
+			resp, ref, errPick := PickOwn(db, PickRequest{
+				Model:      "bge-reranker-base",
+				Candidates: []Candidate{bmCand},
+			}, "h-"+tc.name)
+			if errPick != nil {
+				t.Fatalf("PickOwn lỗi: %v", errPick)
+			}
+			if tc.want && (ref != nil || resp.AuthID != bmCand.ID) {
+				t.Fatalf("PickOwn(ref=%q) = (%+v, %v), muốn chọn %s", tc.ref, resp, ref, bmCand.ID)
+			}
+			if !tc.want && ref == nil {
+				t.Fatalf("PickOwn(ref=%q) phải từ chối, nhận %+v", tc.ref, resp)
+			}
+		})
+	}
+
+	// Cô lập khoá riêng phụ: không ăn lan sang khoá khác hoặc mã nguồn trần.
+	subCand := Candidate{ID: "mkp-embed:af003d0e5a16:164147", Provider: "mkp-embed-af003d0e5a16"}
+	for _, tc := range []struct {
+		name string
+		ref  string
+		want bool
+	}{
+		{"đúng khoá phụ trần", "mkp-embed:af003d0e5a16:164147", true},
+		{"đúng khoá phụ kèm provider", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16:164147", true},
+		{"khoá phụ khác cùng nguồn", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16:999999", false},
+		{"mã nguồn trần không ăn lan sang khoá phụ", "mkp-embed:af003d0e5a16", false},
+		{"mã nguồn kèm provider không ăn lan sang khoá phụ", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16", false},
+	} {
+		t.Run("subkey/"+tc.name, func(t *testing.T) {
+			if got := candidateMatches(subCand.ID, tc.ref, subCand.Provider); got != tc.want {
+				t.Fatalf("candidateMatches(%q, %q) = %v, muốn %v", subCand.ID, tc.ref, got, tc.want)
+			}
+		})
+	}
+}
