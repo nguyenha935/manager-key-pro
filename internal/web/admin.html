@@ -4767,6 +4767,41 @@ function soPick(cb){
   cb.closest('.tree-c').classList.toggle('on', cb.checked);
   modelRowsSet('so-models', modelPick(modelRows('so-models'), cb.value, cb.checked));
 }
+/* sourceSaved báo đã lưu rồi hỏi nhà cung cấp bằng TỪNG khoá riêng đang bật
+ * của nguồn (đường liệt kê model, không tốn lượt gọi). Khoá bị từ chối hiện
+ * trong một hộp riêng: 2026-12-08 một khoá Cloudflare giữ Account ID ở ô API
+ * key qua nhiều lần lưu mà trang chỉ báo "Đã sửa nguồn". */
+async function sourceSaved(path, form, saved, wasEdit, note){
+  const title = wasEdit ? 'Đã sửa nguồn' : 'Đã thêm nguồn';
+  if (!saved || !saved.id){ ok(title, note); return; }
+  let r;
+  try { r = await apiPost(path+'/sources/check', {id: saved.id}); }
+  catch(e){ bad(title+', chưa kiểm được khoá', e && e.message ? e.message : String(e)); return; }
+  const keys = r.keys || [];
+  if (!keys.length){ ok(title, r.detail || note); return; }
+  const n = s => keys.filter(k => k.state === s).length;
+  const lo = keys.filter(k => k.state === 'refused' || k.state === 'error');
+  if (!lo.length){
+    ok(title, fmtInt(n('ok'))+'/'+fmtInt(keys.length)+' khoá được nhà cung cấp nhận'
+      + (n('skipped') ? ', '+fmtInt(n('skipped'))+' khoá không kiểm được ('+keys.find(k => k.state === 'skipped').detail+')' : '')+'. '+note);
+    return;
+  }
+  const rows = lo.map(k => tr([
+    td('#'+k.seq, 'r muted'),
+    td(two(esc(k.label || 'Khoá thứ '+k.seq), k.key_last4 ? '…'+esc(k.key_last4) : '')),
+    td(k.state === 'refused' ? pill('Bị từ chối', 'bad', true) : pill('Không hỏi được', 'warn', true)),
+    td('<span class="muted">'+esc(k.detail || '')+'</span>'),
+  ]));
+  showDialog({
+    head: title+': '+fmtInt(lo.length)+'/'+fmtInt(keys.length)+' khoá có vấn đề',
+    sub: 'Nguồn đã lưu. Đã hỏi nhà cung cấp bằng từng khoá riêng đang bật: '+fmtInt(n('ok'))+' khoá được nhận'
+      + (n('refused') ? ', '+fmtInt(n('refused'))+' khoá bị từ chối' : '')
+      + (n('error') ? ', '+fmtInt(n('error'))+' khoá không hỏi được' : '') + '.',
+    body: table([{l:'Thứ tự', c:'r', w:'70px'}, 'Credential', 'Kết quả', 'Lý do'], rows),
+    actions: btn('Đóng', '', '', 'closeDialog()') + btn('Sửa nguồn', 'primary', '', 'closeDialog();'+form+'(\''+esc(saved.id)+'\')'),
+    width: 820,
+  });
+}
 async function soSourceSave(id){
   const models = modelRows('so-models');
   const body = {
@@ -4776,10 +4811,10 @@ async function soSourceSave(id){
     priority: parseInt(val('so-prio') || '0', 10) || 0, models, disabled: checked('so-disabled'),
   };
   try {
-    await apiPost('/systemone/sources', body);
+    const saved = await apiPost('/systemone/sources', body);
     closeDialog();
-    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Bấm Gọi thử để kiểm khoá và model');
     navigate('apis');
+    sourceSaved('/systemone', 'soSourceForm', saved, id, 'Bấm Gọi thử để kiểm model');
   } catch(e){ fail(e); }
 }
 function soSourceDelete(id){
@@ -4832,10 +4867,10 @@ async function embProviderSave(id){
     priority: parseInt(val('emp-prio') || '0', 10) || 0, models, disabled: checked('emp-disabled'),
   };
   try {
-    await apiPost('/embeddings/providers', body);
+    const saved = await apiPost('/embeddings/providers', body);
     closeDialog();
-    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Model của nguồn được gọi thử ngay');
     navigate('apis');
+    sourceSaved('/embeddings', 'embProviderForm', saved, id, 'Model của nguồn được gọi thử ngay');
   } catch(e){ fail(e); }
 }
 function embProviderDelete(id){
@@ -4902,10 +4937,10 @@ async function rrProviderSave(id){
     priority: parseInt(val('rrp-prio') || '0', 10) || 0, models, disabled: checked('rrp-disabled'),
   };
   try {
-    await apiPost('/rerank/providers', body);
+    const saved = await apiPost('/rerank/providers', body);
     closeDialog();
-    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Model của nguồn được gọi thử ngay');
     navigate('apis');
+    sourceSaved('/rerank', 'rrProviderForm', saved, id, 'Model của nguồn được gọi thử ngay');
   } catch(e){ fail(e); }
 }
 function rrProviderDelete(id){
@@ -4971,10 +5006,10 @@ async function liveProviderSave(id){
     priority: parseInt(val('lvp-prio') || '0', 10) || 0, models, disabled: checked('lvp-disabled'),
   };
   try {
-    await apiPost('/live/providers', body);
+    const saved = await apiPost('/live/providers', body);
     closeDialog();
-    ok(id ? 'Đã sửa nguồn' : 'Đã thêm nguồn', 'Đã cập nhật danh sách model Live');
     navigate('apis');
+    sourceSaved('/live', 'liveProviderForm', saved, id, 'Đã cập nhật danh sách model Live');
   } catch(e){ fail(e); }
 }
 function liveProviderDelete(id){

@@ -21,6 +21,7 @@ func systemoneRoutes(app *App) []Route {
 		{"POST", "/systemone/probe", bind(app, systemoneProbe), "systemone.probe"},
 		{"POST", "/systemone/models", bind(app, systemoneModels), ""},
 		{"POST", "/systemone/models/fetch", bind(app, systemoneModelsFetch), ""},
+		{"POST", "/systemone/sources/check", bind(app, systemoneKeysCheck), ""},
 	}
 }
 

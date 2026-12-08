@@ -22,6 +22,7 @@ func rerankRoutes(app *App) []Route {
 		{"POST", "/rerank/sources", bind(app, rerankProviderSave), "rerank.provider"},
 		{"POST", "/rerank/sources/delete", bind(app, rerankProviderDelete), "rerank.provider.delete"},
 		{"POST", "/rerank/models/fetch", bind(app, rerankModelsFetch), ""},
+		{"POST", "/rerank/sources/check", bind(app, rerankKeysCheck), ""},
 	}
 }
 

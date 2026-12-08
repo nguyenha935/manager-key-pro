@@ -395,6 +395,13 @@ nhiều máy chủ. Nhà có địa chỉ chung (Gemini, Cohere, Voyage, Jina, O
 TypeSafe, ScaleDown) không có cột này. Lấy danh sách model bằng khoá vừa gõ thì
 hỏi đúng địa chỉ của khoá ấy.
 
+**Kiểm khoá sau khi lưu:** lưu nguồn xong, trang hỏi nhà cung cấp bằng từng khoá
+riêng đang bật (đường liệt kê model, không tốn lượt gọi model). Khoá bị từ chối
+hiện trong một hộp riêng kèm câu trả lời của nhà cung cấp; nút *Sửa nguồn* mở lại
+form. Khoá mượn không được kiểm ở đây (chúng thuộc nguồn hay credential khác).
+Cloudflare: lưu bị từ chối nếu ô API key của một khoá đang bật chính là Account
+ID của khoá ấy.
+
 **Bảng nhà cung cấp:** cả bốn tab hiện cùng một danh sách. Nhà không có loại API
 của tab hiện mờ, ghi rõ lý do (ví dụ "Cohere không có Gemini Live"); nhóm khoá
 không dùng được ở tab ấy cũng hiện mờ trong cây mượn khoá thay vì bị ẩn.
