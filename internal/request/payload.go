@@ -14,6 +14,7 @@ import (
 // InterceptPayload là thân của hai hook request.intercept_before và
 // request.intercept_after, và cũng là của response.intercept_after.
 type InterceptPayload struct {
+	Kind           string              `json:"Kind"`
 	RequestID      string              `json:"RequestID"`
 	TraceID        string              `json:"TraceID"`
 	SourceFormat   string              `json:"SourceFormat"`
