@@ -59,7 +59,7 @@ const (
 const CloudflareAccountTemplate = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai"
 
 // accountBaseRe là địa chỉ Workers AI đã điền Account ID (32 ký tự hex).
-var accountBaseRe = regexp.MustCompile(`^https://api\.cloudflare\.com/client/v4/accounts/[0-9a-fA-F]{32}/ai(/v1)?$`)
+var accountBaseRe = regexp.MustCompile(`^https://api\.cloudflare\.com/client/v4/accounts/([0-9a-fA-F]{32})/ai(/v1)?$`)
 
 // IsAccountTemplate nói địa chỉ là khuôn còn chỗ trống {account_id}: nguồn mà
 // Account ID nằm ở từng khoá.

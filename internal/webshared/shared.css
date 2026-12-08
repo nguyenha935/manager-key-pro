@@ -182,7 +182,9 @@ button.donut-key{cursor:pointer}
 .chart-tip-row b{font:700 11px/1.3 var(--font-mono);font-variant-numeric:tabular-nums;text-align:right}
 @media (prefers-reduced-motion:reduce){.donut-seg,.donut-key{transition:none}}
 .ctl{min-width:0}
-.ctl label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+/* Chỉ nhãn của chính ô (con trực tiếp): ô chứa danh sách chọn (cây mượn khoá,
+ * danh sách model) có những <label> là cả một hàng, chúng không phải nhãn. */
+.ctl>label{display:block;margin-bottom:5px;color:var(--text-secondary);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 input[type=text],input[type=number],input[type=password],input[type=date],input[type=search],input:not([type]),select,textarea{width:100%;padding:8px 10px;color:var(--ink);background:var(--input);border:1px solid var(--line-strong);border-radius:7px;font-size:13px}
 input::placeholder{color:var(--text-quaternary)}
 input[type=checkbox],input[type=radio]{accent-color:var(--ink);width:14px;height:14px}

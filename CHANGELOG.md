@@ -2,8 +2,30 @@
 
 ## Chưa phát hành
 
+### Thêm
+
+- **Lưu nguồn xong thì kiểm từng khoá với nhà cung cấp.** Sau khi lưu một nguồn
+  API bổ sung, trang hỏi nhà cung cấp bằng TỪNG khoá riêng đang bật, qua đường
+  liệt kê model (không tốn lượt gọi model), mỗi khoá ở đúng địa chỉ của nó.
+  Khoá bị từ chối hay không hỏi được hiện trong một hộp riêng: số hàng, tên
+  khoá, câu trả lời của nhà cung cấp. Trước đây trang chỉ báo "Đã sửa nguồn".
+  Đường mới: `POST /<embeddings|rerank|live|systemone>/sources/check`
+  (`{"id": ...}`). Nhà không có đường liệt kê (Voyage trả 404) ghi là "không
+  kiểm được". Đo bằng khoá thật 2026-12-08: Cloudflare 19/19 khoá được nhận
+  (4,6 giây), Cohere 39/42 (3 khoá Cohere trả 401 "Incorrect API key").
+
 ### Sửa lỗi
 
+- **Chặn khoá Cloudflare mà API key chính là Account ID của nó.** 2026-12-08
+  một khoá như thế lưu lại nhiều lần: ô API key để trống là giữ khoá cũ, và lần
+  lưu nào cũng "thành công". Giờ lưu bị từ chối, nói đúng khoá thứ mấy, cả khi
+  khoá ấy là khoá cũ được giữ lại. Khoá đang tắt không chặn việc lưu.
+- **Cây mượn khoá: hàng khoá lẻ không còn chữ hoa đậm to.** Hàng khoá (và danh
+  sách model) là thẻ `<label>` nằm trong ô form, nên luật nhãn ô (`.ctl label`:
+  chữ hoa, đậm 800, 10,5px, `display:block`) áp lên cả hàng: chữ thô hơn hàng
+  nhóm và ô tick rớt xuống dòng riêng. Luật giờ chỉ áp nhãn trực tiếp của ô
+  (`.ctl>label`); ô tick "Tắt" của hàng khoá và hai ô lọc ở trang Log cũng về
+  đúng kiểu `.check`.
 - **Decision: địa chỉ chính chủ gửi khoá đúng kiểu, thử đường đúng trước.**
   Nguồn Decision Gemini điền sẵn Base URL Google (gọi thử bằng khoá thật
   2026-12-08): MKP thử 9 đường sai và gửi khoá Google bằng

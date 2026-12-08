@@ -78,6 +78,18 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 	}, req)
 }
 
+// CheckKeys hỏi nhà cung cấp bằng từng khoá riêng đang bật của một nguồn.
+func (s *Service) CheckKeys(ctx context.Context, sourceID string) (extraprov.KeyCheckResult, error) {
+	host, _ := s.hostCredentials()
+	return extraprov.CheckOwnKeys(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
+		p := strings.TrimSpace(proxy)
+		if p == "" {
+			p = host.ProxyURL
+		}
+		return s.client(p)
+	}, extraprov.KindSystemOne, sourceID)
+}
+
 func (s *Service) client(proxy string) *http.Client {
 	proxy = strings.TrimSpace(proxy)
 	s.mu.Lock()

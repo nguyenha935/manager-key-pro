@@ -428,6 +428,8 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		baseURL   string
 		disabled  int
 		createdAt int64
+		// plain là khoá rõ, chỉ để kiểm trước khi ghi; không bao giờ lưu.
+		plain string
 	}
 
 	var removedKeyIDs []string
@@ -526,6 +528,7 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					pk.cipher = c
 					pk.nonce = n
 					pk.last4 = Last4(plain)
+					pk.plain = plain
 					if prev, ok := oldMap[kid]; ok {
 						pk.createdAt = prev.createdAt
 					}
@@ -539,6 +542,9 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					pk.nonce = prev.nonce
 					pk.last4 = prev.last4
 					pk.createdAt = prev.createdAt
+					if len(secret) > 0 {
+						pk.plain, _ = crypto.DecryptKey(prev.cipher, prev.nonce, secret)
+					}
 				}
 				toWrite = append(toWrite, pk)
 			}
@@ -555,12 +561,27 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 					return fmt.Errorf("mã hoá khoá nguồn: %w", errEnc)
 				}
 				toWrite = []preparedKey{{
-					id: id, seq: 0, cipher: c, nonce: n, last4: Last4(plain), createdAt: now,
+					id: id, seq: 0, cipher: c, nonce: n, last4: Last4(plain), createdAt: now, plain: plain,
 				}}
 			case in.ClearKey || (legacyKeyFrom != "" && len(in.BorrowRefs) == 0):
 				replaceKeys = true
 				toWrite = nil
 			}
+		}
+
+		// Khoá Cloudflare đang bật mà API key chính là Account ID của nó thì
+		// không gọi được gì. Ô API key để trống là GIỮ khoá cũ, nên khoá cũ cũng
+		// được kiểm: 2026-12-08 một khoá như thế lưu lại nhiều lần mà không ai
+		// biết, vì lần lưu nào cũng "thành công".
+		for i, pk := range toWrite {
+			acct := cloudflareAccountOf(firstNonEmpty(pk.baseURL, baseURL))
+			if pk.disabled != 0 || acct == "" || !strings.EqualFold(strings.TrimSpace(pk.plain), acct) {
+				continue
+			}
+			if pk.keepOld {
+				return fmt.Errorf("%w: khoá thứ %d đang lưu Account ID ở ô API key, không phải API token Cloudflare: dán API token vào ô API key của khoá này", ErrInvalid, i+1)
+			}
+			return fmt.Errorf("%w: khoá thứ %d: ô API key đang là Account ID, không phải API token Cloudflare", ErrInvalid, i+1)
 		}
 
 		activeKeys := 0
@@ -734,6 +755,16 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	}
 
 	return GetSource(db, kind, id)
+}
+
+// cloudflareAccountOf trả Account ID trong một địa chỉ Workers AI; rỗng khi
+// địa chỉ không phải của Cloudflare hay còn là khuôn.
+func cloudflareAccountOf(base string) string {
+	m := accountBaseRe.FindStringSubmatch(CloudflareAPIRoot(base))
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
 
 // saveKeyBase ghi (hoặc xoá khi rỗng) địa chỉ riêng của một khoá.

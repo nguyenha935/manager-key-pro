@@ -223,6 +223,49 @@ ok('mỗi tab chọn được đúng nhà có loại API ấy',
 await page.evaluate(() => closeDialog());
 await page.screenshot({ path: '/tmp/mkpdev-shots/nha-cung-cap.png' });
 
+/* Hàng khoá trong cây mượn khoá là một <label> nằm trong ô .ctl, nên luật
+ * nhãn ô (chữ hoa, đậm 800, 10,5px, display:block) từng áp lên cả hàng: chữ
+ * to thô hơn nhóm và ô tick rớt xuống dòng riêng (đo 2026-12-08). */
+await moForm('embeddings', 'embProviderForm');
+const chu = await page.evaluate(() => {
+  document.querySelectorAll('#emp-borrow .tree-kids').forEach(k => { k.style.display = ''; });
+  const st = e => { if (!e) return null; const c = getComputedStyle(e); return { co: c.fontSize, dam: c.fontWeight, hoa: c.textTransform, kieu: c.display }; };
+  return { hang: st(document.querySelector('#emp-borrow .tree-c')), ten: st(document.querySelector('#emp-borrow .tree-c .who span')),
+    nhanO: st(document.querySelector('.dialog .ctl > label')) };
+});
+ok('hàng khoá lẻ trong cây mượn khoá: chữ thường cỡ 12,5px, xếp lưới như hàng nhóm; nhãn ô vẫn chữ hoa',
+  !!chu.hang && chu.hang.hoa === 'none' && chu.hang.kieu === 'grid' && chu.ten.co === '12.5px' && Number(chu.ten.dam) < 700
+  && !!chu.nhanO && chu.nhanO.hoa === 'uppercase', JSON.stringify(chu));
+await page.screenshot({ path: '/tmp/mkpdev-shots/cay-muon-khoa.png' });
+await page.evaluate(() => closeDialog());
+
+/* Sau khi lưu, trang hỏi nhà cung cấp bằng từng khoá (đường /sources/check)
+ * và khoá bị từ chối hiện trong một hộp riêng, không chỉ "Đã sửa nguồn".
+ * Câu trả lời của máy chủ ở đây là giả (cảnh này không lưu nguồn nào). */
+let hoiKiem = null;
+await page.route('**/embeddings/sources/check', async r => {
+  hoiKiem = r.request().postDataJSON();
+  await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ source_id: hoiKiem.id, keys: [
+    { seq: 1, id: 'k1', label: 'a@x', key_last4: 'aaaa', state: 'ok' },
+    { seq: 17, id: 'k17', label: 'n7ce', key_last4: '8343', state: 'refused', detail: 'HTTP 400: Authentication error' },
+    { seq: 18, id: 'k18', label: '', key_last4: 'zzzz', state: 'error', detail: 'HTTP 500' },
+  ] }) });
+});
+await page.evaluate(() => sourceSaved('/embeddings', 'embProviderForm', { id: 'mkp-embed:thu' }, true, 'ghi chú'));
+await page.waitForTimeout(400);
+const hop = await page.evaluate(() => {
+  const d = [...document.querySelectorAll('.overlay')].pop();
+  return d ? { tieuDe: d.querySelector('h2').textContent, phu: d.querySelector('.dialog-head p').textContent,
+    hang: [...d.querySelectorAll('tbody tr')].map(r => r.innerText.replace(/\s+/g, ' ').trim()) } : null;
+});
+ok('lưu xong mà có khoá bị từ chối thì hộp riêng nói đúng khoá nào và nhà cung cấp trả lời gì',
+  !!hoiKiem && hoiKiem.id === 'mkp-embed:thu' && !!hop && hop.tieuDe === 'Đã sửa nguồn: 2/3 khoá có vấn đề'
+  && hop.hang.length === 2 && /^#17 n7ce …8343 Bị từ chối HTTP 400: Authentication error$/.test(hop.hang[0])
+  && /^#18 Khoá thứ 18 …zzzz Không hỏi được HTTP 500$/.test(hop.hang[1]), JSON.stringify({ hoiKiem, hop }));
+await page.screenshot({ path: '/tmp/mkpdev-shots/kiem-khoa-sau-luu.png' });
+await page.evaluate(() => closeDialog());
+await page.unroute('**/embeddings/sources/check');
+
 // Trả mkpdev về đường dẫn trước cảnh này.
 await page.evaluate(async p => { await apiPost('/setup/cpa-config', { path: p }); }, truoc);
 await browser.close();

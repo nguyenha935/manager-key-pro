@@ -22,6 +22,7 @@ func embedRoutes(app *App) []Route {
 		{"POST", "/embeddings/sources", bind(app, embedProviderSave), "embeddings.provider"},
 		{"POST", "/embeddings/sources/delete", bind(app, embedProviderDelete), "embeddings.provider.delete"},
 		{"POST", "/embeddings/models/fetch", bind(app, embedModelsFetch), ""},
+		{"POST", "/embeddings/sources/check", bind(app, embedKeysCheck), ""},
 	}
 }
 

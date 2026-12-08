@@ -324,7 +324,7 @@ func fetchModelsFromEndpoint(ctx context.Context, cli *http.Client, kind, profil
 		if len(models) > 0 {
 			return models, nil
 		}
-		lastErr = fmt.Errorf("phản hồi không có model nào dùng được cho loại API này")
+		lastErr = noModelsError("phản hồi không có model nào dùng được cho loại API này")
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("không gọi được endpoint /models")
@@ -368,6 +368,12 @@ func getList(ctx context.Context, cli *http.Client, target, apiKey, auth string,
 	}
 	return body, nil
 }
+
+// noModelsError là danh sách trả về được (nhà cung cấp nhận khoá) nhưng không
+// có model nào của loại API đang hỏi.
+type noModelsError string
+
+func (e noModelsError) Error() string { return string(e) }
 
 // listError là câu trả lời không thành công của đường liệt kê model, giữ lời
 // của chính nhà cung cấp (đã gỡ đường link) để trang nói được lý do.
@@ -517,7 +523,7 @@ func fetchCloudflareModels(ctx context.Context, cli *http.Client, kind, baseURL,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	if len(out) == 0 {
-		return nil, fmt.Errorf("Cloudflare không liệt kê model nào cho loại API này")
+		return nil, noModelsError("Cloudflare không liệt kê model nào cho loại API này")
 	}
 	return out, nil
 }

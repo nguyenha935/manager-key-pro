@@ -22,6 +22,7 @@ func liveRoutes(app *App) []Route {
 		{"POST", "/live/sources", bind(app, liveProviderSave), "live.provider"},
 		{"POST", "/live/sources/delete", bind(app, liveProviderDelete), "live.provider.delete"},
 		{"POST", "/live/models/fetch", bind(app, liveModelsFetch), ""},
+		{"POST", "/live/sources/check", bind(app, liveKeysCheck), ""},
 	}
 }
 
