@@ -4797,7 +4797,7 @@ async function sourceSaved(path, form, saved, wasEdit, note){
     sub: 'Nguồn đã lưu. Đã hỏi nhà cung cấp bằng từng khoá riêng đang bật: '+fmtInt(n('ok'))+' khoá được nhận'
       + (n('refused') ? ', '+fmtInt(n('refused'))+' khoá bị từ chối' : '')
       + (n('error') ? ', '+fmtInt(n('error'))+' khoá không hỏi được' : '') + '.',
-    body: table([{l:'Hàng', c:'r', w:'60px'}, 'Khoá', 'Kết quả', 'Nhà cung cấp trả lời'], rows),
+    body: table([{l:'Thứ tự', c:'r', w:'70px'}, 'Credential', 'Kết quả', 'Lý do'], rows),
     actions: btn('Đóng', '', '', 'closeDialog()') + btn('Sửa nguồn', 'primary', '', 'closeDialog();'+form+'(\''+esc(saved.id)+'\')'),
     width: 820,
   });
