@@ -136,6 +136,9 @@ node scripts/webcheck/nhip_live.js
 say "bảng model và danh sách tick của nguồn Decision khớp nhau"
 node scripts/webcheck/chon_model_decision.js
 
+say "tên nhà cung cấp không mượn nhãn credential"
+node scripts/webcheck/ten_nha_cung_cap.js
+
 say "kiểm bản plugin đang chạy sau deploy"
 bash scripts/webcheck/running_plugin.sh
 

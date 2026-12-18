@@ -1888,11 +1888,9 @@ function ownProviderFamily(p){
 function providerLabel(p, hint, withKind){
   const s = String(p || '').trim();
   if (!s) return '';
-  let name = String(hint || '').trim() || _cpaProviderLabels[s] || '';
-  if (!name){
-    const a = (_cpaAuths || []).find(x => x.provider === s && x.label);
-    if (a) name = String(a.label).replace(/\s*[·(].*$/, '').trim();
-  }
+  // Tên nhà cung cấp chỉ lấy từ gợi ý hoặc bảng tên máy chủ khai. Nhãn của MỘT
+  // credential (email OAuth, key đã che) không phải tên nhà cung cấp.
+  const name = String(hint || '').trim() || _cpaProviderLabels[s] || '';
   const fam = ownProviderFamily(s);
   if (!name) return fam ? (fam + ' (' + s.slice(-6) + ')') : s;
   if (withKind && fam && !name.toLowerCase().includes(fam.toLowerCase())) return name + ' (' + fam + ')';
