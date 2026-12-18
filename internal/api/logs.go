@@ -223,7 +223,6 @@ func logsList(a *App, c *Ctx) (any, error) {
 		{"user_id", "v.user_id"},
 		{"outcome", "v.outcome"},
 		{"error_code", "v.error_code"},
-		{"model", "v.model_resolved"},
 		{"provider", "v.provider"},
 		{"auth_id", "v.selected_auth_id"},
 		{"request_id", "v.request_id"},
@@ -233,6 +232,13 @@ func logsList(a *App, c *Ctx) (any, error) {
 			clauses = append(clauses, f.column+" = ?")
 			args = append(args, v)
 		}
+	}
+	// Model khớp cả tên client gọi lẫn tên model đã phục vụ, như bộ lọc của
+	// trang báo cáo (usage.Where). Lọc riêng model_resolved thì gõ một bí danh
+	// chỉ ra các lượt hỏng: lượt thành công đã mang tên model thật.
+	if v := c.Str("model"); v != "" {
+		clauses = append(clauses, "(v.model_requested = ? OR v.model_resolved = ?)")
+		args = append(args, v, v)
 	}
 	// Tìm theo chữ người vận hành gõ: tên key, bốn số cuối, tên người dùng.
 	if q := strings.TrimSpace(c.Str("q")); q != "" {

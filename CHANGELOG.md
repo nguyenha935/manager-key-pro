@@ -16,6 +16,20 @@
 
 ### Sửa lỗi
 
+- **Trang log: ô lọc Model khớp cả tên client gọi lẫn tên model đã phục vụ.**
+  Ô lọc chỉ so `model_resolved`, nên gõ một bí danh (ví dụ `deepseek`, trỏ tới
+  `deepseek-flash` và `deepseek-v4.1-flash-free`) chỉ ra các lượt chưa model nào
+  phục vụ xong, tức toàn lượt hỏng: đo 2026-12-17 trên bản thật, 407 dòng khớp
+  `model_resolved = deepseek` (401 hỏng) trong khi 13.747 lượt gọi bằng bí danh
+  ấy. Giờ ô lọc khớp `model_requested` hoặc `model_resolved`, như bộ lọc của
+  trang báo cáo.
+- **Tên nhà cung cấp không còn mượn nhãn của một credential.** Nhà cung cấp
+  không có tên trong bảng tên máy chủ khai (codex, devin, claude, gemini, kiro)
+  thì trang lấy nhãn của credential ĐẦU TIÊN cùng nhà làm tên nhà: dòng thứ hai
+  của ô Credential ở trang log ghi cùng một email dưới mọi credential codex, và
+  key đã che (`sk******10`) thành tên nhà Claude. Giờ những nhà ấy hiện đúng mã
+  nhà cung cấp; Kiro hiện `kiro` thay cho `Kiro Free`.
+
 - **Model nguồn riêng của MKP hiện trở lại trên `GET /v1/models` và `GET /v1/models/{model}` (chuẩn OpenAI).**
   Trước đây hook danh sách model chỉ cắt bớt danh mục của CPA mà không hợp nhất
   model của bốn đường API bổ sung (Embeddings, Rerank, Gemini Live, Decision),
