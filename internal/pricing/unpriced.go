@@ -1,7 +1,6 @@
 package pricing
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -90,6 +89,7 @@ func Unpriced(db *store.DB) ([]UnpricedRow, error) {
 	if errWanted != nil {
 		return nil, errWanted
 	}
+	free := freeServed(db, wanted)
 
 	out := make([]UnpricedRow, 0, len(wanted))
 	for _, model := range wanted {
@@ -109,7 +109,7 @@ func Unpriced(db *store.DB) ([]UnpricedRow, error) {
 				row.LastSeen = seenAt
 			}
 		}
-		row.FreeRequests, row.FreeTokens = freeServed(db, model)
+		row.FreeRequests, row.FreeTokens = free[model].requests, free[model].tokens
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -245,22 +245,50 @@ func SetAlias(db *store.DB, alias, target, note string) error {
 	return nil
 }
 
-// freeServed đếm phần đã phục vụ không công của một model.
+// freeCount là phần đã phục vụ không công của một model.
+type freeCount struct{ requests, tokens int64 }
+
+// freeServed đếm phần đã phục vụ không công, theo model.
 //
 // Nhận ra bằng XUẤT XỨ trong ảnh chụp đơn giá chứ không bằng cost_micro = 0:
 // một lượt gọi hỏng cũng chốt 0 đồng, và một model admin cố ý đặt giá 0 cũng
 // vậy. Chỉ xuất xứ nói được nguyên nhân.
 //
-// Lỗi đọc trả về hai số 0 chứ không nổi lên: đây là một con số phụ trên màn
+// MỘT câu cho cả danh sách chứ không một câu cho mỗi model: settlements không
+// có chỉ mục theo model nên mỗi câu là một lượt quét cả bảng. Đo 2026-12-18
+// trên bản sao 318.323 hàng: ~0,09 giây mỗi lượt, cộng lại ~1,9 giây cho mỗi
+// lần mở trang Bảng giá. Lọc model trước LIKE: gộp mà không lọc thì LIKE chạy
+// trên rate_json của mọi hàng, đo được ~0,9 giây.
+//
+// Lỗi đọc trả về bảng rỗng chứ không nổi lên: đây là một con số phụ trên màn
 // hình, nó không đáng làm cả danh sách hỏng.
-func freeServed(db *store.DB, model string) (requests, tokens int64) {
-	var r, t sql.NullInt64
-	if err := db.SQL().QueryRow(`
-		SELECT count(*), COALESCE(sum(total_tokens), 0)
-		  FROM settlements
-		 WHERE model = ? AND rate_json LIKE ?`,
-		model, "%\"origin\":\""+OriginUnpricedFree+"\"%").Scan(&r, &t); err != nil {
-		return 0, 0
+func freeServed(db *store.DB, models []string) map[string]freeCount {
+	out := make(map[string]freeCount, len(models))
+	if len(models) == 0 {
+		return out
 	}
-	return r.Int64, t.Int64
+	args := make([]any, 0, len(models)+1)
+	for _, m := range models {
+		args = append(args, m)
+	}
+	args = append(args, "%\"origin\":\""+OriginUnpricedFree+"\"%")
+	rows, errQuery := db.SQL().Query(`
+		SELECT model, count(*), COALESCE(sum(total_tokens), 0)
+		  FROM settlements
+		 WHERE model IN (?`+strings.Repeat(",?", len(models)-1)+`) AND rate_json LIKE ?
+		 GROUP BY model`, args...)
+	if errQuery != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			model string
+			c     freeCount
+		)
+		if rows.Scan(&model, &c.requests, &c.tokens) == nil {
+			out[model] = c
+		}
+	}
+	return out
 }
