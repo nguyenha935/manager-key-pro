@@ -4051,7 +4051,10 @@ if (!USER_THU || !PASS_THU) {
       return {
         chu: kh ? kh.innerText.replace(/\n/g, ' ') : '',
         soDong: rows.length,
-        dongDau: rows.length ? rows[0].innerText.slice(0, 40) : '',
+        // Mốc tuyệt đối (data-ts) thay cho chữ "N phút trước": chữ ấy đổi khi
+        // đồng hồ qua mốc phút giữa hai lần đọc, và phép so dưới đỏ oan.
+        dongDau: rows.length ? (rows[0].querySelector('[data-ts]') || {dataset: {}}).dataset.ts + '|'
+          + [...rows[0].children].slice(1).map(td => td.innerText).join('\t').slice(0, 40) : '',
         truocTat: !!(kh && kh.querySelector('button[disabled]')),
       };
     });
@@ -4080,7 +4083,8 @@ if (!USER_THU || !PASS_THU) {
       dau: () => homeLogPage(1), sau: () => homeLogPage(-1),
       cho: u => u.pathname.endsWith('/me/logs') && u.searchParams.get('offset') === '0',
       doc: () => ({ trang: homePage, pager: ((document.getElementById('home-pager') || {}).innerText || '').replace(/\n/g, ' '),
-        dongDau: ((document.querySelector('#home-rows tbody tr') || {}).innerText || '').slice(0, 40) }) });
+        dongDau: (r => r ? (r.querySelector('[data-ts]') || {dataset: {}}).dataset.ts + '|'
+          + [...r.children].slice(1).map(td => td.innerText).join('\t').slice(0, 40) : '')(document.querySelector('#home-rows tbody tr')) }) });
     ok('Bảng điều khiển: lật trang nhanh tay thì trang cũ không vẽ đè trang đang đứng',
        trangCu.cuoi.trang === 1 && /trang 1 \//.test(trangCu.cuoi.pager) && trangCu.cuoi.dongDau === t1.dongDau,
        JSON.stringify(trangCu));

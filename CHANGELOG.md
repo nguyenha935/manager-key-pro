@@ -16,6 +16,15 @@
 
 ### Sửa lỗi
 
+- **Trang Bảng giá mở nhanh hơn: danh sách chưa có giá đếm phần không công
+  bằng một câu.** `/pricing/unpriced` đếm lượt phục vụ không công bằng một
+  câu cho MỖI model chưa có giá, và `settlements` không có chỉ mục theo model
+  nên mỗi câu quét cả bảng. Đo 2026-12-18 trên bản sao 318.323 hàng, 15 model:
+  ~1,9 giây cho mỗi lần mở trang hay đổi tab Bảng giá. Giờ một câu lọc đúng
+  các model ấy rồi gộp: `Unpriced` còn ~0,38 giây. Cũng là lý do 9 phép kiểm
+  của `scripts/uicheck` ở trang Bảng giá đỏ: trang vẽ xong sau 2,2–2,4 giây,
+  còn phép kiểm đọc sau 2–2,5 giây.
+
 - **Trang log: ô lọc Model khớp cả tên client gọi lẫn tên model đã phục vụ.**
   Ô lọc chỉ so `model_resolved`, nên gõ một bí danh (ví dụ `deepseek`, trỏ tới
   `deepseek-flash` và `deepseek-v4.1-flash-free`) chỉ ra các lượt chưa model nào
