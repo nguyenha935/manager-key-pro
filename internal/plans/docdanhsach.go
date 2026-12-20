@@ -74,7 +74,7 @@ func ReadViews(db *store.DB, keyList []KeyFacts, now int64) (map[string]View, er
 	}
 
 	for _, k := range keyList {
-		groups := GroupsFrom(k.ID, theoKey[k.ID])
+		groups := GroupsForView(k.ID, theoKey[k.ID])
 		plans := PlansAt(groups, now)
 		gánNhãn(plans, bảng)
 		view := View{KeyID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt, Plans: plans}

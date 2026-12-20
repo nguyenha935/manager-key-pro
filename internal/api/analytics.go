@@ -55,7 +55,7 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 		return nil, errProv
 	}
 
-	live, errLive := analyticsLive(a, store.Now())
+	live, errLive := analyticsLive(a, store.Now(), in.KeyID, in.UserID)
 	if errLive != nil {
 		return nil, errLive
 	}
@@ -85,7 +85,7 @@ func recentRows(a *App) ([]logRow, error) {
 // hàng gần nhất 0,7) trong khi phần nhịp chỉ tốn 0,2 mili giây. Trang tự quyết
 // khi nào cần hai mươi hàng, xem uaTickLive.
 func usageLive(a *App, c *Ctx) (any, error) {
-	live, errLive := analyticsLive(a, store.Now())
+	live, errLive := analyticsLive(a, store.Now(), "", "")
 	if errLive != nil {
 		return nil, errLive
 	}
@@ -189,12 +189,26 @@ func analyticsProviders(a *App, cond string, args []any) ([]credentialUsageRow, 
 // thì đang chạy. Bản trước phải dọn bảng giữ chỗ trước khi đếm vì hold của một
 // request có thể bị request khác đóng hộ, và con số đếm được là hai bảy ba mươi
 // trong khi hệ chỉ chạy một hai lượt. Cột finalized_at bỏ hẳn chuyện đó.
-func analyticsLive(a *App, now int64) (map[string]any, error) {
+//
+// keyID, userID rỗng là toàn hệ. Trang một key hay một user hỏi kèm mã của nó:
+// bản trước bỏ qua bộ lọc, nên dải "Đang chạy" dưới chữ "Chỉ key này" đếm
+// request của mọi key.
+func analyticsLive(a *App, now int64, keyID, userID string) (map[string]any, error) {
 	const slotMs = 3000
+	loc, locArgs := "1 = 1", []any{}
+	if keyID != "" {
+		loc += " AND key_id = ?"
+		locArgs = append(locArgs, keyID)
+	}
+	if userID != "" {
+		loc += " AND user_id = ?"
+		locArgs = append(locArgs, userID)
+	}
 	slots := make([]int64, 20)
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT (? - started_at) / ? AS s, COUNT(1)
-		  FROM requests WHERE started_at > ? GROUP BY s`, now, slotMs, now-usage.MinuteMs)
+		  FROM requests WHERE started_at > ? AND `+loc+` GROUP BY s`,
+		append([]any{now, slotMs, now - usage.MinuteMs}, locArgs...)...)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc nhịp một phút: %w", errQuery)
 	}
@@ -219,11 +233,11 @@ func analyticsLive(a *App, now int64) (map[string]any, error) {
 
 	var inflight, lastRequest int64
 	if err := a.DB.SQL().QueryRow(
-		`SELECT COUNT(1) FROM requests WHERE finalized_at IS NULL`).Scan(&inflight); err != nil {
+		`SELECT COUNT(1) FROM requests WHERE finalized_at IS NULL AND `+loc, locArgs...).Scan(&inflight); err != nil {
 		return nil, fmt.Errorf("đếm request đang chạy: %w", err)
 	}
 	if err := a.DB.SQL().QueryRow(
-		`SELECT COALESCE(MAX(started_at), 0) FROM requests`).Scan(&lastRequest); err != nil {
+		`SELECT COALESCE(MAX(started_at), 0) FROM requests WHERE `+loc, locArgs...).Scan(&lastRequest); err != nil {
 		return nil, fmt.Errorf("đọc mốc gọi cuối: %w", err)
 	}
 

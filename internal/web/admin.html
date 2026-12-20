@@ -444,20 +444,8 @@ function chepBiMat(id){
 }
 
 /* ===== Biểu đồ SVG ===== */
-function stackedBars(series, colors, h, w, labels){
-  const n = series[0] ? series[0].length : 0;
-  if (!n) return '<div class="empty">Chưa có dữ liệu trong khoảng này</div>';
-  const pad = 34, gw = w - pad - 8, bw = gw / n;
-  const totals = Array.from({length:n}, (_, i) => series.reduce((a, s) => a + Number(s[i]||0), 0));
-  const max = Math.max(...totals, 1) * 1.08;
-  let out = '<svg class="chart-canvas" viewBox="0 0 '+w+' '+h+'" style="height:'+h+'px">';
-  for (let g = 0; g <= 4; g++){ const y = 10 + (h-34)*g/4; out += '<line x1="'+pad+'" x2="'+w+'" y1="'+y+'" y2="'+y+'" stroke="var(--line)" stroke-dasharray="2 4"/><text x="'+(pad-5)+'" y="'+(y+3)+'" font-size="9" text-anchor="end" fill="var(--text-tertiary)" font-family="var(--font-mono)">'+fmtK(Math.round(max*(4-g)/4))+'</text>'; }
-  for (let i = 0; i < n; i++){
-    let y = h - 24;
-    series.forEach((s, k) => { const bh = (h-34)*Number(s[i]||0)/max; y -= bh; if (bh > 0) out += '<rect x="'+(pad+i*bw+1).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+Math.max(bw-2, 1).toFixed(1)+'" height="'+bh.toFixed(1)+'" fill="'+colors[k]+'" rx="1"><title>'+esc(labels && labels[i] ? labels[i] : '')+' · '+fmtInt(s[i])+'</title></rect>'; });
-  }
-  return out + '</svg>';
-}
+/* Biểu đồ cột chồng dùng chung với cổng người dùng, ở shared.js. */
+const stackedBars = (s, c, h, w, l) => Shared.stackedBars(s, c, h, w, l, 'Chưa có dữ liệu trong khoảng này');
 function pulseBars(vals){
   const m = Math.max(...vals, 1);
   return vals.map(v => '<i style="height:'+Math.max(Math.round(v*100/m), 3)+'%'+(v?'':';background:var(--bg-tertiary)')+'" title="'+fmtInt(v)+' lượt gọi"></i>').join('');
@@ -1088,7 +1076,9 @@ function usageCell(k){
   const plans = k.plans || [];
   if (!plans.length) return '<span class="muted">-</span>';
   const serving = plans.find(p => p.group_id === k.serving_plan) || plans[0];
-  const lines = serving.lines || [];
+  // Dòng đã tắt vẫn có trong gói để trang key bật lại được, nhưng nó không canh
+  // gì nên không được làm dòng đại diện.
+  const lines = (serving.lines || []).filter(l => l.status !== 'disabled');
   if (!lines.length) return '<span class="muted">-</span>';
   const line = lines.find(l => l.blocking) || lines.slice().sort((a, b) => (b.used_percent||0) - (a.used_percent||0))[0];
   if (line.unlimited) return two('<span class="mono">'+fmtQuota(line.used_amount, line.unit)+' / ∞</span>', esc(line.unit_label)+' · '+esc(line.period_label));
@@ -1921,12 +1911,17 @@ async function renderKeyPage(){
    * giờ vẽ được một thanh nào: nó luôn rơi xuống nhánh chữ dự phòng. Đống chữ
    * ấy chính là thứ Cậu thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
    * một ô sai. */
-  const [k, users, auths, models, prices, mults, quota] = await Promise.all([
+  const [k, users, auths, models, prices, mults, quota, pkgs] = await Promise.all([
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
     apiGet('/users?limit=500'), apiGet('/cpa/auths').catch(macDinh({auths:[]})), apiGet('/cpa/models').catch(macDinh({models:[]})),
     apiGet('/pricing/effective').catch(macDinh({rows:[]})), apiGet('/pricing/multipliers').catch(macDinh({multipliers:[]})),
     apiGet('/credential-quota').catch(macDinh({rows:[], probers:[], probers_oauth:[]})),
+    apiGet('/packages'),
   ]);
+  /* Danh mục gói cho ô "Gói có sẵn" ở tab Hạn mức. Bản trước chỉ danh sách Key
+   * và trang Gói & Đơn nạp nó, nên mở key từ chỗ khác (trang user, log, tải
+   * lại trang) thì ô ấy trống và không gắn được gói nào trong danh mục. */
+  _pkgCache = pkgs.packages || [];
   _keyState = k; _usersCache = users.users || []; ingestCPA(auths); _cpaModels = models.models || []; _priceRows = prices.rows || []; _keyMults = mults.multipliers || [];
   _quotaRows = quota.rows || [];
   _quotaProbers = quota.probers || [];
@@ -1939,12 +1934,15 @@ async function renderKeyPage(){
         btn('Sao chép key', '', 'copy', 'copyKeyNow(\''+k.id+'\')') + '<span class="row-actions"><button class="btn icon" aria-label="more" onclick="keyMenu(this,_keyState)">'+ICON.more+'</button></span>')
     + pageTabs(tabs, keyTab, id => 'keyTabPick(\''+id+'\')') + body;
 }
+/* Tab Tổng quan chỉ bày mười request gần nhất; tab Log bày đủ. Tiêu đề đếm
+ * đúng số đang bày: bản trước ghi "50 dòng" trên một bảng mười dòng. */
+const KEY_RECENT = 10;
 function keyOverviewTab(k){
   const plans = k.plans || [];
   const serving = plans.find(p => p.group_id === k.serving_plan);
   ua.keyId = k.id;
   onRendered(() => { uaLoad(); liveEvery(30000, uaLoad); });
-  liveRows('key-rows', 5000, async () => logTable(((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || []).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
+  liveRows('key-rows', 5000, async () => logTable(((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || []).slice(0, KEY_RECENT), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
   return '<div class="kpi-row" style="margin-bottom:14px">'
     + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+(Number(serving.valid_until) > 0 ? 'hạn dùng đến '+fmtShortDate(serving.valid_until) : 'không thời hạn') : fmtInt(plans.length)+' gói')+'</div></div>'
@@ -1953,8 +1951,8 @@ function keyOverviewTab(k){
     + '</div>'
     + sectionHead('Hạn mức đã dùng', '', 'Chỉ key này', '', 'ok', true)
     + '<div id="ua-host"><div class="skel" style="height:300px"></div></div>'
-    + sectionHead('Request gần nhất', fmtInt((k.logs||[]).length)+' dòng', '', colPickerBtn('keypage') + logLiveBtn() + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})'))
-    + liveHost('key-rows', logTable((k.logs||[]).slice(0, 10), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
+    + sectionHead('Request gần nhất', fmtInt(Math.min((k.logs||[]).length, KEY_RECENT))+' dòng', '', colPickerBtn('keypage') + logLiveBtn() + btn('Mở log đầy đủ', 'sm', '', 'openLogs({key_id:\''+k.id+'\'})'))
+    + liveHost('key-rows', logTable((k.logs||[]).slice(0, KEY_RECENT), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
 }
 /* Tên và chủ key sửa trong một hộp riêng, mở từ menu ⋯ ở cả danh sách lẫn trang key. */
 async function editKeyInfo(id){
@@ -2054,7 +2052,16 @@ async function planAction(lineID, body){
 }
 function replenishLine(lineID, unit){
   showDialog({ head:'Nạp thêm', width: 420, body: ctl('Số nạp thêm ('+(unit === 'credit' ? '$' : unit)+')', inp('rl-amt', '', '', 'number', 'step="any"')),
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', '', 'closeDialog();planAction(\''+lineID+'\',{action:\'replenish\',amount:quotaFromInput(val(\'rl-amt\'),\''+unit+'\')})') });
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', '', 'replenishSave(\''+lineID+'\',\''+unit+'\')') });
+}
+/* Đọc ô TRƯỚC khi đóng hộp. closeDialog gỡ hộp khỏi trang, và bản trước đóng
+ * trước rồi mới đọc, nên mọi lần bấm Nạp đều gửi amount null và nhận 500
+ * (Cậu báo 2026-12-20). Số sai thì giữ hộp mở để sửa. */
+function replenishSave(lineID, unit){
+  const raw = val('rl-amt').trim(), amount = quotaFromInput(raw, unit);
+  if (!raw || !isFinite(amount) || amount === 0){ bad('Nhập số nạp thêm', 'Số phải khác 0.'); return; }
+  closeDialog();
+  planAction(lineID, {action:'replenish', amount});
 }
 /* Hạn dùng là của CẢ GÓI, nên nút nằm trên thẻ gói. Bản trước đặt "Dời hạn
  * dòng này" trên từng dòng và nó chỉ chạy với dòng trọn đời: bấm trên một gói

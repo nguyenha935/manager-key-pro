@@ -178,17 +178,8 @@ const toggle = (id, on) => '<label class="toggle"><input type="checkbox" id="'+i
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
 const legend = items => '<div class="legend">'+items.map(([c, l]) => '<span><i style="background:'+c+'"></i>'+cap(l)+'</span>').join('')+'</div>';
-function stackedBars(series, colors, h, w, labels){
-  const n = series[0] ? series[0].length : 0;
-  if (!n) return '<div class="empty">Chưa có lượt gọi nào trong khoảng này</div>';
-  const pad = 34, gw = w - pad - 8, bw = gw / n;
-  const totals = Array.from({length:n}, (_, i) => series.reduce((a, s) => a + Number(s[i]||0), 0));
-  const max = Math.max(...totals, 1) * 1.08;
-  let out = '<svg class="chart-canvas" viewBox="0 0 '+w+' '+h+'" style="height:'+h+'px">';
-  for (let g = 0; g <= 4; g++){ const y = 10 + (h-34)*g/4; out += '<line x1="'+pad+'" x2="'+w+'" y1="'+y+'" y2="'+y+'" stroke="var(--line)" stroke-dasharray="2 4"/><text x="'+(pad-5)+'" y="'+(y+3)+'" font-size="9" text-anchor="end" fill="var(--text-tertiary)" font-family="var(--font-mono)">'+fmtK(Math.round(max*(4-g)/4))+'</text>'; }
-  for (let i = 0; i < n; i++){ let y = h - 24; series.forEach((s, k) => { const bh = (h-34)*Number(s[i]||0)/max; y -= bh; if (bh > 0) out += '<rect x="'+(pad+i*bw+1).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+Math.max(bw-2,1).toFixed(1)+'" height="'+bh.toFixed(1)+'" fill="'+colors[k]+'" rx="1"><title>'+esc(labels && labels[i] ? labels[i] : '')+' · '+fmtInt(s[i])+'</title></rect>'; }); }
-  return out + '</svg>';
-}
+/* Biểu đồ cột chồng dùng chung với trang quản trị, ở shared.js. */
+const stackedBars = (s, c, h, w, l) => Shared.stackedBars(s, c, h, w, l, 'Chưa có lượt gọi nào trong khoảng này');
 function toast(title, text, tone){
   const el = document.createElement('div');
   el.className = 'toast'+(tone?' '+tone:'');
@@ -836,7 +827,8 @@ function dongChinh(k){
   const ds = k.plans || [];
   const goi = ds.find(p => p.group_id === k.serving_plan) || ds[0];
   if (!goi) return null;
-  const lines = goi.lines || [];
+  // Dòng đã tắt không canh gì nên không được làm dòng đại diện của gói.
+  const lines = (goi.lines || []).filter(l => l.status !== 'disabled');
   const muc = l => l.unlimited ? -1 : Number(l.used_percent || 0);
   return {goi, l: lines.find(l => l.blocking) || lines.slice().sort((a, b) => muc(b) - muc(a))[0]};
 }

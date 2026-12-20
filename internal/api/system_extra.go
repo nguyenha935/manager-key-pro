@@ -93,9 +93,10 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 				errBadRequest, top.ID, key.ID)
 		}
 	}
-	// Gói được dời hạn cũng canh trọn TRƯỚC khi ghi, cùng lý do.
+	// Gói được dời hạn cũng canh trọn TRƯỚC khi ghi, cùng lý do. Gồm cả gói đã
+	// tắt hết dòng: hộp gia hạn bày nó, và SetPlanDeadline dời được nó.
 	gói := make(map[string]plans.Group, len(lines))
-	for _, g := range plans.GroupsFrom(key.ID, lines) {
+	for _, g := range plans.GroupsForView(key.ID, lines) {
 		gói[g.ID] = g
 	}
 	for _, p := range in.ExtendPlans {

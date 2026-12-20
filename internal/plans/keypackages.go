@@ -484,7 +484,7 @@ func SetGroupPriority(db *store.DB, keyID, groupID string, priority int) error {
 // một dòng sổ.
 func Replenish(db *store.DB, keyPackageID string, extra int64, actor string) error {
 	if extra == 0 {
-		return fmt.Errorf("số dịch trần phải khác 0")
+		return ErrZeroDelta
 	}
 	return db.Tx(func(tx *sql.Tx) error {
 		_, errMove := MoveQuota(tx, MoveInput{
