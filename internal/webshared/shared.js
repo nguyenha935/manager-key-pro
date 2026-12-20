@@ -743,7 +743,54 @@
     return '<div class="phien">' + luc + '<span class="phu">Hết hạn ' + fmtShortDate(hetHan) + '</span></div>';
   }
 
+  // chiaTruc chọn bước chia trục dọc là 1, 2 hay 5 nhân lũy thừa của 10, cho
+  // nhiều nhất bốn khoảng, và đỉnh trục là bội của bước. Bản trước lấy số lớn
+  // nhất nhân 1,08 chia bốn rồi làm tròn từng nhãn, nên trục sáu lượt gọi ghi
+  // 6 · 5 · 3 · 2 · 0. Biểu đồ chỉ vẽ số đếm nên bước nhỏ nhất là 1.
+  function chiaTruc(lonNhat) {
+    var m = Math.max(lonNhat, 1), tho = m / 4;
+    var mu = Math.pow(10, Math.floor(Math.log10(tho))), buoc = mu;
+    [1, 2, 5, 10].some(function (k) { buoc = k * mu; return buoc >= tho; });
+    buoc = Math.max(1, Math.round(buoc));
+    return { buoc: buoc, dinh: buoc * Math.ceil(m / buoc) };
+  }
+
+  // stackedBars vẽ cột chồng theo thời gian. series là các dãy cùng độ dài,
+  // colors là màu từng dãy, labels là nhãn từng cột cho tooltip, trong là câu
+  // hiện khi không có cột nào. Dùng chung cho trang quản trị và cổng người dùng.
+  function stackedBars(series, colors, h, w, labels, trong) {
+    var n = series[0] ? series[0].length : 0;
+    if (!n) return '<div class="empty">' + esc(trong || 'Chưa có dữ liệu trong khoảng này') + '</div>';
+    var pad = 34, gw = w - pad - 8, bw = gw / n, cao = h - 34;
+    var lonNhat = 0;
+    for (var i = 0; i < n; i++) {
+      var tong = 0;
+      for (var k = 0; k < series.length; k++) tong += Number(series[k][i] || 0);
+      if (tong > lonNhat) lonNhat = tong;
+    }
+    var truc = chiaTruc(lonNhat), soKhoang = truc.dinh / truc.buoc;
+    var out = '<svg class="chart-canvas" viewBox="0 0 ' + w + ' ' + h + '" style="height:' + h + 'px">';
+    for (var g = 0; g <= soKhoang; g++) {
+      var y = 10 + cao * g / soKhoang;
+      out += '<line x1="' + pad + '" x2="' + w + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="2 4"/>'
+        + '<text x="' + (pad - 5) + '" y="' + (y + 3) + '" font-size="9" text-anchor="end" fill="var(--text-tertiary)" font-family="var(--font-mono)">'
+        + fmtK(truc.dinh - truc.buoc * g) + '</text>';
+    }
+    for (var c = 0; c < n; c++) {
+      var day = h - 24;
+      for (var s = 0; s < series.length; s++) {
+        var bh = cao * Number(series[s][c] || 0) / truc.dinh;
+        day -= bh;
+        if (bh > 0) out += '<rect x="' + (pad + c * bw + 1).toFixed(1) + '" y="' + day.toFixed(1) + '" width="' + Math.max(bw - 2, 1).toFixed(1)
+          + '" height="' + bh.toFixed(1) + '" fill="' + colors[s] + '" rx="1"><title>' + esc(labels && labels[c] ? labels[c] : '')
+          + ' · ' + fmtInt(series[s][c]) + '</title></rect>';
+      }
+    }
+    return out + '</svg>';
+  }
+
   global.Shared = {
+    stackedBars: stackedBars,
     MICRO: MICRO,
     thietBi: thietBi,
     oPhienThietBi: oPhienThietBi,

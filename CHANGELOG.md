@@ -16,6 +16,40 @@
 
 ### Sửa lỗi
 
+- **Trang key, tab Hạn mức: nút Nạp thêm chạy được.** Nút Nạp đóng hộp thoại
+  rồi mới đọc ô số tiền, lúc ô đã bị gỡ khỏi trang, nên mọi lần bấm gửi
+  `amount: null` và nhận 500 "số dịch trần phải khác 0". Giờ trang đọc ô trước,
+  ô trống hay số 0 thì báo ngay và giữ hộp mở. Máy chủ trả 400 (không còn 500)
+  cho số nạp bằng 0 (`plans.ErrZeroDelta`) và cho trạng thái dòng lạ.
+
+- **Trang key, tab Hạn mức: ô Gói có sẵn luôn có danh mục.** Danh mục gói chỉ
+  được nạp ở danh sách Key và trang Gói & Đơn, nên mở key từ chỗ khác (trang
+  user, log, tải lại trang) thì ô ấy chỉ còn "Tự đặt hạn mức" và không gắn
+  được gói nào trong danh mục. Trang key giờ tự nạp danh mục.
+
+- **Trang key, tab Hạn mức: dòng đã tắt vẫn hiện để bật lại.** Màn hình gom
+  gói bằng cùng hàm với cổng chặn, hàm này bỏ dòng đã tắt, nên bấm "Tắt dòng
+  này" là dòng biến mất và không còn nút "Bật lại dòng"; tắt hết các dòng thì
+  cả gói biến mất. Đường đọc giờ giữ dòng đã tắt, ghi nhãn "Đã tắt"
+  (`plans.GroupsForView`), còn phép suy trạng thái gói chỉ nhìn dòng đang hiệu
+  lực. Gói tắt hết dòng ghi "Đã tắt", và key chỉ còn những gói ấy ghi "Chưa có
+  gói", đúng như cổng chặn thấy. Cổng chặn không đổi.
+
+- **Trang key, tab Tổng quan: dải "Đang chạy" là của chính key.** Số req/phút,
+  số đang xử lý, mốc gọi cuối và vạch nhịp nằm dưới chữ "Chỉ key này" nhưng
+  đếm request của mọi key. `/usage/analytics` giờ lọc phần nhịp theo `key_id`
+  và `user_id` như phần thống kê; `/usage/live` của trang Tổng quan vẫn là
+  toàn hệ.
+
+- **Biểu đồ cột: trục dọc chia đều.** Nhãn trục lấy số lớn nhất nhân 1,08 chia
+  bốn rồi làm tròn từng nhãn, nên trục sáu lượt gọi ghi 6 · 5 · 3 · 2 · 0. Bước
+  chia giờ là 1, 2 hay 5 nhân lũy thừa của 10 (0 · 2 · 4 · 6). Hàm vẽ trước có
+  hai bản chép ở trang quản trị và cổng người dùng, giờ là một bản ở
+  `shared.js`.
+
+- **Trang key, tab Tổng quan: tiêu đề "Request gần nhất" đếm đúng.** Tiêu đề
+  ghi "50 dòng" trên một bảng chỉ bày mười dòng.
+
 - **Trang Bảng giá mở nhanh hơn: danh sách chưa có giá đếm phần không công
   bằng một câu.** `/pricing/unpriced` đếm lượt phục vụ không công bằng một
   câu cho MỖI model chưa có giá, và `settlements` không có chỉ mục theo model

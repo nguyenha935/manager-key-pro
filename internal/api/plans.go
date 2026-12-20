@@ -249,6 +249,9 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 	case "reset":
 		errAction = plans.Reset(a.DB, in.ID, "management")
 	case "status":
+		if !plans.ValidStatus(in.Status) {
+			return nil, fmt.Errorf("%w: trạng thái lạ %q", errBadRequest, in.Status)
+		}
 		errAction = plans.SetStatus(a.DB, in.ID, in.Status)
 	default:
 		return nil, fmt.Errorf("%w: action %q không có", errBadRequest, in.Action)

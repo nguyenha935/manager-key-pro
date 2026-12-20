@@ -311,13 +311,16 @@ func PlansAt(groups []Group, now int64) []PlanView {
 	out := make([]PlanView, 0, len(groups))
 	servingFound := false
 	for i, group := range groups {
+		// Dòng đã tắt vẫn hiện, nhưng mọi phép suy trạng thái chỉ nhìn các dòng
+		// đang canh request: cổng chặn không thấy dòng đã tắt thì nhãn cũng không.
+		live := group.hiệuLực()
 		plan := PlanView{
 			GroupID: group.ID, PackageID: group.PackageID,
 			Mode: group.QuotaMode, ModeLabel: ModeLabel(group.QuotaMode),
 			Priority: group.Priority, Position: i + 1,
 			Lines: make([]LineView, 0, len(group.Members)),
 		}
-		if deadline := group.Deadline(); deadline > 0 {
+		if deadline := live.Deadline(); deadline > 0 {
 			plan.ValidUntil = deadline
 		}
 		if len(group.Members) > 0 {
@@ -354,18 +357,26 @@ func PlansAt(groups []Group, now int64) []PlanView {
 		if len(plan.Lines) == 0 {
 			continue
 		}
+		// Mọi dòng của gói đều đã tắt: gói không phục vụ, không chặn, và không
+		// có gì để chờ. Nó còn trên màn hình chỉ để người vận hành bật lại.
+		if len(live.Members) == 0 {
+			plan.State = PlanDisabled
+			plan.Tone = Tone(plan.State)
+			out = append(out, plan)
+			continue
+		}
 
 		// BẢN SUY, không phải bản của đường tính tiền: nhãn phải đúng kể cả
 		// khi chưa ai chạy lượt dọn cột trạng thái. Lý do đầy đủ ở
 		// Group.BlockingLineDerived.
-		blocked := group.BlockingLineDerived(now)
+		blocked := live.BlockingLineDerived(now)
 		switch {
 		case blocked == nil && !servingFound:
 			plan.State = PlanServing
 			servingFound = true
 		case blocked == nil:
 			plan.State = PlanStandby
-		case group.ExpiredAt(now):
+		case live.ExpiredAt(now):
 			// Hết hạn đứng trên mọi lý do khác: nạp thêm hay chờ chu kỳ kế đều
 			// không cứu được, nên không dòng nào mang dấu "đang chặn" và không có
 			// mốc "đặt lại" nào để hứa.
@@ -427,6 +438,14 @@ func KeyState(key KeyFacts, plans []PlanView, now int64) string {
 	if key.ExpiresAt > 0 && key.ExpiresAt <= now {
 		return StateExpired
 	}
+	// Gói đã tắt hết dòng không canh gì: với cổng chặn nó như chưa gắn.
+	hiệuLực := make([]PlanView, 0, len(plans))
+	for _, plan := range plans {
+		if plan.State != PlanDisabled {
+			hiệuLực = append(hiệuLực, plan)
+		}
+	}
+	plans = hiệuLực
 	if len(plans) == 0 {
 		return StateNoPackage
 	}
@@ -474,12 +493,12 @@ func BuildView(db *store.DB, key KeyFacts, now int64) (View, error) {
 	if errMark := MarkStates(db, key.ID, now); errMark != nil {
 		return View{}, fmt.Errorf("tính lại trạng thái: %w", errMark)
 	}
-	groups, errChain := Chain(db, key.ID)
-	if errChain != nil {
-		return View{}, fmt.Errorf("đọc chuỗi gói: %w", errChain)
+	rows, errList := List(db, key.ID)
+	if errList != nil {
+		return View{}, fmt.Errorf("đọc chuỗi gói: %w", errList)
 	}
 
-	plans := PlansAt(groups, now)
+	plans := PlansAt(GroupsForView(key.ID, rows), now)
 	if errLabel := labelPlans(db, plans); errLabel != nil {
 		return View{}, errLabel
 	}

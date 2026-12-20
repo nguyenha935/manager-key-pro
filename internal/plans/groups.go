@@ -194,11 +194,42 @@ func chainOn(q queryer, keyID string) ([]Group, error) {
 // Hàng không có group_id được cho một nhóm riêng chứ không gộp chung: hai dòng
 // không nhóm là hai gói độc lập, và gộp chúng lại sẽ canh theo phép VÀ hai dòng
 // chưa bao giờ định canh lẫn nhau.
+//
+// Dòng đã tắt bị loại: nó không canh request nào. Màn hình thì vẫn phải thấy
+// nó, xem GroupsForView.
 func GroupsFrom(keyID string, rows []KeyPackage) []Group {
+	return gomNhóm(keyID, rows, false)
+}
+
+// GroupsForView là GroupsFrom GIỮ LẠI dòng đã tắt, cho đường đọc.
+//
+// Bản trước dùng chung GroupsFrom cho màn hình, nên bấm "Tắt dòng này" là dòng
+// biến khỏi trang và nút "Bật lại dòng" không còn chỗ nào để bấm; tắt hết các
+// dòng của một gói thì cả gói biến mất. Phép xét trạng thái của nhóm vẫn chỉ
+// nhìn dòng đang hiệu lực, xem Group.hiệuLực.
+func GroupsForView(keyID string, rows []KeyPackage) []Group {
+	return gomNhóm(keyID, rows, true)
+}
+
+// hiệuLực là nhóm chỉ còn các dòng đang canh request: bỏ dòng đã tắt và đã gỡ.
+// Mọi phép suy trạng thái trên đường đọc đi qua đây, để một dòng đã tắt không
+// làm cả gói đọc ra "bị chặn" trong khi cổng vẫn cho qua.
+func (g Group) hiệuLực() Group {
+	out := g
+	out.Members = make([]KeyPackage, 0, len(g.Members))
+	for _, member := range g.Members {
+		if member.Status != StatusRemoved && member.Status != StatusDisabled {
+			out.Members = append(out.Members, member)
+		}
+	}
+	return out
+}
+
+func gomNhóm(keyID string, rows []KeyPackage, giữDòngTắt bool) []Group {
 	groups := make([]Group, 0, len(rows))
 	index := make(map[string]int, len(rows))
 	for i, row := range rows {
-		if row.Status == StatusRemoved || row.Status == StatusDisabled {
+		if row.Status == StatusRemoved || (row.Status == StatusDisabled && !giữDòngTắt) {
 			continue
 		}
 		id := row.GroupID

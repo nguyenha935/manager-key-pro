@@ -55,6 +55,10 @@ var ErrNoRoom = errors.New("dòng hạn mức không còn chỗ")
 // ErrUnlimitedTopup báo không thể nạp thêm trần cho một dòng vốn không có trần.
 var ErrUnlimitedTopup = errors.New("dòng không giới hạn thì không có trần để nạp thêm")
 
+// ErrZeroDelta báo một lần dịch trần với số 0. Đây là lỗi của người nhập, không
+// phải sự cố của hệ: bản trước trả nó dưới dạng lỗi thường nên API báo 500.
+var ErrZeroDelta = errors.New("số nạp thêm phải khác 0")
+
 // ErrTotalBelowUsed báo phép trừ trần sẽ hạ trần xuống dưới phần đã dùng.
 //
 // Đây là điều kiện duy nhất chặn một số âm. Trừ bớt trần là thao tác hợp lệ, và
@@ -169,7 +173,7 @@ func MoveQuota(tx *sql.Tx, in MoveInput) (usedAfter int64, err error) {
 		// Số ÂM là hợp lệ: nó trừ bớt trần. Chỉ số 0 bị chặn, vì một lần dịch
 		// không dịch gì chỉ để lại một dòng sổ rỗng.
 		if delta == 0 {
-			return 0, fmt.Errorf("dịch hạn mức %q: số phải khác 0", in.Action)
+			return 0, fmt.Errorf("dịch hạn mức %q: %w", in.Action, ErrZeroDelta)
 		}
 		if !total.Valid {
 			return 0, ErrUnlimitedTopup

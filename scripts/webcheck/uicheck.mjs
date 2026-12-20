@@ -4312,6 +4312,99 @@ if (!USER_THU || !PASS_THU) {
   await pg.close();
 }
 
+/* TRANG KEY: TAB HẠN MỨC VÀ TAB TỔNG QUAN (Cậu báo 2026-12-20).
+ *
+ * Bấm như người vận hành: Nạp thêm phải nâng trần, ô trống thì giữ hộp mở; mở
+ * thẳng trang key vẫn phải có danh mục gói; tắt một dòng thì dòng còn trên trang
+ * để bật lại. Tab Tổng quan: dải "Đang chạy" là của chính key, trục biểu đồ chia
+ * đều, tiêu đề "Request gần nhất" đếm đúng số dòng đang bày. */
+{
+  const keyHm = await page.evaluate(async () => {
+    const ds = (await apiGet('/keys?limit=100')).keys || [];
+    for (const k of ds) {
+      const st = await apiGet('/keys/state?id=' + encodeURIComponent(k.id));
+      if ((st.plans || []).some(p => (p.lines || []).some(l => !l.unlimited && l.status === 'active')) && (st.logs || []).length) return k.id;
+    }
+    return '';
+  });
+  if (!keyHm) {
+    console.log('    bỏ qua trang key: không key nào có dòng hạn mức có trần và có request');
+  } else {
+    /* Cuộn nút vào màn hình và chờ một nhịp RỒI mới bấm. Menu đóng khi trang
+     * cuộn, và sự kiện cuộn tới ở khung hình kế: Playwright cuộn rồi bấm ngay
+     * thì menu vừa mở đã bị đóng (đo 2026-12-21: không có menu, một sự kiện
+     * cuộn). Người dùng thật luôn cuộn xong mới bấm được. */
+    const bamMenuDong = async nut => { await nut.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await nut.click(); await page.waitForTimeout(300); };
+    const moKey = async tab => { await page.evaluate(([id, t]) => { keyTab = t; navigate('key', id); }, [keyHm, tab]); await page.waitForTimeout(2600); };
+    // Mở THẲNG, không qua danh sách Key: xoá danh mục các bước trước đã nạp.
+    await page.evaluate(() => { _pkgCache = []; });
+    await moKey('hanmuc');
+    const soGoi = await page.locator('#ap-pkg option').count();
+    const soDanhMuc = await page.evaluate(async () => ((await apiGet('/packages')).packages || []).filter(p => !Number(p.retired_at || 0)).length);
+    ok('mở thẳng trang key vẫn có danh mục gói để gắn', soGoi === soDanhMuc + 1, soGoi + ' lựa chọn / ' + soDanhMuc + ' gói');
+
+    const dong = await page.evaluate(() => { for (const p of _keyState.plans) for (const l of p.lines) if (!l.unlimited && l.status === 'active') return l; return null; });
+    const tranCua = async id => page.evaluate(async ([k, lid]) => { const st = await apiGet('/keys/state?id=' + encodeURIComponent(k)); for (const p of st.plans) for (const l of p.lines) if (l.id === lid) return l; return null; }, [keyHm, id]);
+    const guiNap = [];
+    const batNap = r => { if (r.method() === 'POST' && /keys\/packages\/update/.test(r.url())) guiNap.push(r.postData()); };
+    page.on('request', batNap);
+    await page.locator(`button[onclick^="replenishLine('${dong.id}'"]`).click();
+    await page.waitForTimeout(400);
+    await page.locator('.overlay button', { hasText: /^Nạp$/ }).click();
+    await page.waitForTimeout(600);
+    const conHop = await page.locator('#rl-amt').count();
+    ok('Nạp thêm để trống thì giữ hộp mở, không gửi gì', conHop === 1 && guiNap.length === 0, JSON.stringify({ conHop, guiNap }));
+    await page.fill('#rl-amt', '5');
+    await page.locator('.overlay button', { hasText: /^Nạp$/ }).click();
+    await page.waitForTimeout(2400);
+    page.off('request', batNap);
+    const sauNap = await tranCua(dong.id);
+    const buocNap = dong.unit === 'credit' ? 5e6 : 5;
+    ok('Nạp thêm 5 nâng trần đúng 5', sauNap && sauNap.total_amount - dong.total_amount === buocNap,
+       JSON.stringify({ truoc: dong.total_amount, sau: sauNap && sauNap.total_amount, gui: guiNap }));
+
+    await moKey('hanmuc');
+    await bamMenuDong(page.locator(`button[onclick^="lineMenu(this,'${dong.id}'"]`));
+    await page.locator('.menu button', { hasText: 'Tắt dòng này' }).click();
+    await page.waitForTimeout(2600);
+    const nutBat = page.locator(`button[onclick^="lineMenu(this,'${dong.id}','disabled'"]`);
+    const conDong = await nutBat.count();
+    ok('tắt dòng xong dòng vẫn còn trên trang để bật lại', conDong === 1, String(conDong));
+    if (conDong) {
+      await bamMenuDong(nutBat);
+      await page.locator('.menu button', { hasText: 'Bật lại dòng' }).click();
+      await page.waitForTimeout(2600);
+    }
+    const sauBat = await tranCua(dong.id);
+    ok('bật lại dòng đưa nó về đang dùng', sauBat && sauBat.status === 'active', JSON.stringify(sauBat && sauBat.status));
+
+    await moKey('tongquan');
+    await page.waitForTimeout(1500);
+    const tq = await page.evaluate(async id => {
+      const a = await apiGet('/usage/analytics?range=1h&group=model&metric=request&key_id=' + encodeURIComponent(id));
+      const st = await apiGet('/keys/state?id=' + encodeURIComponent(id));
+      const so = t => { t = t.trim(); const m = { k: 1e3, M: 1e6, B: 1e9 }[t.slice(-1)] || 1; return parseFloat((m > 1 ? t.slice(0, -1) : t).replace(/\./g, '').replace(',', '.')) * m; };
+      const nhan = [...document.querySelectorAll('#ua-host svg.chart-canvas text')].map(e => so(e.textContent));
+      const host = document.getElementById('key-rows');
+      const head = host && host.previousElementSibling ? host.previousElementSibling.innerText : '';
+      return {
+        lastKey: Math.max(0, ...(st.logs || []).map(l => Number(l.started_at || 0))),
+        lastLive: Number((a.live || {}).last_request || 0),
+        nhan,
+        dauDem: (head.match(/(\d+)\s*dòng/) || [])[1],
+        hangBay: host ? host.querySelectorAll('tbody tr').length : -1,
+      };
+    }, keyHm);
+    ok('dải Đang chạy của trang key là của chính key', tq.lastLive === tq.lastKey, JSON.stringify({ lastLive: tq.lastLive, lastKey: tq.lastKey }));
+    const buocTruc = tq.nhan.slice(1).map((v, i) => tq.nhan[i] - v);
+    ok('trục dọc biểu đồ chia đều, kết thúc ở 0',
+       tq.nhan.length >= 2 && tq.nhan[tq.nhan.length - 1] === 0 && buocTruc.every(d => d > 0 && d === buocTruc[0]),
+       JSON.stringify(tq.nhan));
+    ok('tiêu đề Request gần nhất đếm đúng số dòng đang bày', Number(tq.dauDem) === tq.hangBay, JSON.stringify({ dauDem: tq.dauDem, hangBay: tq.hangBay }));
+    await page.screenshot({ path: `${OUT}/12-key-tong-quan.png`, fullPage: true });
+  }
+}
+
 // Cổng người dùng chưa đăng nhập trả 401 cho lời gọi phiên: đó là hành vi
 // ĐÚNG, không phải lỗi, nên bỏ nó ra khỏi phép đếm.
 const con2Thuc = conLoi2.filter(t => !/401|Unauthorized/i.test(t));
