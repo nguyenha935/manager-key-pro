@@ -1954,6 +1954,80 @@ if (!keyDeThu) {
   }
 }
 
+/* ---------------------------------------------- mục chết trong danh sách cho phép
+ *
+ * Mục đã khai mà CPA không còn credential nào cho nó. Bản trước không vẽ ô cho
+ * nó nhưng vẫn lặng lẽ gửi kèm khi lưu. Bỏ hết tick thì ô đếm ghi "Không giới
+ * hạn" mà danh sách lưu xuống lại chỉ gồm mục chết, và cổng chặn 403 mọi
+ * request của key (đo ngày 2026-12-21 trên key DUY).
+ *
+ * Chốt hỏi đúng ba điều người vận hành thấy và gửi: mục chết hiện ra, bỏ chọn
+ * thì ô đếm nói thật, và lệnh gửi lên là danh sách rỗng. */
+if (keyDeThu) {
+  const MUC_CHET = 'uicheck-khong-con:abc.json';
+  const goc = await page.evaluate(async ({ id, chet }) => {
+    navigate('key', id);
+    await new Promise(r => setTimeout(r, 2000));
+    const ds = (_keyState.allowed_providers || []).slice();
+    await apiPost('/keys/update', keyInputFrom(_keyState, { allowed_providers: ds.concat([chet]) }));
+    return ds;
+  }, { id: keyDeThu, chet: MUC_CHET });
+  await page.evaluate(id => navigate('key', id), keyDeThu);
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => { const t = [...document.querySelectorAll('button')]
+    .find(e => /Nhà cung cấp/i.test(e.innerText)); if (t) t.click(); });
+  await page.waitForTimeout(2200);
+  const hien = await page.evaluate(chet => {
+    const o = [...document.querySelectorAll('#kb-tree .tree-gone input')].find(i => i.value === chet);
+    return { co: !!o, tick: !!(o && o.checked) };
+  }, MUC_CHET);
+  ok('mục chết hiện trong nhóm "không thấy trên CPA", tick sẵn', hien.co && hien.tick, JSON.stringify(hien));
+  await page.screenshot({ path: `${OUT}/13-muc-chet-cho-phep.png` });
+
+  await page.evaluate(() => { const b = [...document.querySelectorAll('#kb-tree .tree-head button')]
+    .find(e => e.innerText.trim() === 'Bỏ chọn'); if (b) b.click(); });
+  await page.waitForTimeout(400);
+  const dem = await page.evaluate(() => (document.getElementById('kb-tree-count') || {}).textContent || '');
+  ok('bỏ chọn hết thì ô đếm ghi Không giới hạn', dem === 'Không giới hạn', dem);
+
+  const gui = [];
+  const bat2 = r => { if (r.method() === 'POST' && /keys\/update/.test(r.url())) gui.push(r.postData()); };
+  page.on('request', bat2);
+  await page.evaluate(() => { const h = document.getElementById('bd-allow-head');
+    const l = h ? [...h.querySelectorAll('button')].find(e => e.innerText.trim() === 'Lưu') : null;
+    if (l) l.click(); });
+  await page.waitForTimeout(3000);
+  page.off('request', bat2);
+  let guiDs = null;
+  try { guiDs = JSON.parse(gui[gui.length - 1]).allowed_providers; } catch (e) {}
+  ok('bỏ chọn hết rồi Lưu gửi danh sách rỗng, không kèm mục chết',
+     Array.isArray(guiDs) && guiDs.length === 0, JSON.stringify(guiDs));
+
+  /* Trả key về như cũ để các chốt sau đọc đúng dữ liệu. */
+  await page.evaluate(async ({ id, ds }) => {
+    navigate('key', id);
+    await new Promise(r => setTimeout(r, 2000));
+    await apiPost('/keys/update', keyInputFrom(_keyState, { allowed_providers: ds }));
+  }, { id: keyDeThu, ds: goc });
+  await page.waitForTimeout(800);
+}
+
+/* Hộp chọn nguồn của gói dùng cùng cây. Bản trước bấm Xong là LẶNG LẼ XOÁ mục
+ * chết, vì nó đọc thuần các ô đã tick mà mục chết không có ô. */
+{
+  await page.evaluate(() => {
+    window.__nguonRa = null;
+    moChonNguonModal(['uicheck-khong-con'], ra => { window.__nguonRa = ra; });
+  });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { const b = [...document.querySelectorAll('.dialog button')]
+    .find(e => e.innerText.trim() === 'Xong'); if (b) b.click(); });
+  await page.waitForTimeout(400);
+  const ra = await page.evaluate(() => window.__nguonRa);
+  ok('hộp chọn nguồn không lặng lẽ xoá mục không thấy trên CPA',
+     Array.isArray(ra) && ra.includes('uicheck-khong-con'), JSON.stringify(ra));
+}
+
 /* ---------------------------------------------- lượt cũ của trang key
  *
  * Giữ /keys/state của key A lại 3 giây, mở A rồi mở ngay B: lượt của A về sau

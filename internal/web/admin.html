@@ -2110,14 +2110,15 @@ function treeCount(id){
     if (sum) sum.textContent = whole ? 'cả nhà cung cấp' : picked ? picked+' credential được chọn' : 'không dùng';
     g.querySelector('.tree-p input').style.accentColor = !whole && picked ? 'var(--warn)' : '';
   });
+  const gone = t.querySelectorAll('.tree-gone input:checked').length;
   const el = document.getElementById(id+'-count');
-  if (el) el.textContent = provs || creds ? [provs ? provs+' nhà cung cấp' : '', creds ? creds+' credential' : ''].filter(Boolean).join(' · ') : 'Không giới hạn';
+  if (el) el.textContent = provs || creds || gone ? [provs ? provs+' nhà cung cấp' : '', creds ? creds+' credential' : '', gone ? gone+' mục không thấy trên CPA' : ''].filter(Boolean).join(' · ') : 'Không giới hạn';
 }
 function treeSetAll(id, on){
   const t = document.getElementById(id);
   if (!t) return;
   t.querySelectorAll('.tree-p input').forEach(i => { i.checked = on; });
-  t.querySelectorAll('.tree-kids input').forEach(i => { i.checked = false; i.parentElement.classList.remove('on'); });
+  t.querySelectorAll('.tree-kids input, .tree-gone input').forEach(i => { i.checked = false; i.parentElement.classList.remove('on'); });
   treeCount(id);
 }
 const credKindPill = a => pill(a && a.kind === 'oauth' ? 'OAuth' : 'api-key', a && a.kind === 'oauth' ? 'info' : '');
@@ -2128,12 +2129,28 @@ function credSub(a){
   return 'api-key · '+pl+(a.base_url ? ' · '+shortURL(a.base_url) : '');
 }
 /* Cây nhà cung cấp › credential cho danh sách cho phép. Nhà cung cấp là một
- * nhóm gập được; tick cả nhóm hoặc tick từng credential. */
+ * nhóm gập được; tick cả nhóm hoặc tick từng credential.
+ *
+ * Mục đã khai mà CPA không còn credential nào cho nó vẫn được VẼ, tick sẵn,
+ * trong nhóm riêng ở đầu cây. Bản trước không vẽ chúng: hộp chọn nguồn của gói
+ * thì lặng lẽ xoá chúng khi bấm Xong, còn danh sách cho phép của key thì lặng
+ * lẽ giữ chúng mà người vận hành không thấy để bỏ. Bỏ hết tick khi đó vẫn lưu
+ * xuống một danh sách chỉ gồm mục chết, và cổng chặn 403 mọi request. */
 function providerTree(id, selected){
   const sel = new Set(selected || []);
   const groups = {};
   _cpaAuths.forEach(a => { if (!a.provider) return; (groups[a.provider] = groups[a.provider] || []).push(a); });
   const provs = Object.keys(groups).sort();
+  const coO = new Set(provs.concat(_cpaAuths.filter(a => a.provider).map(a => a.provider+':'+a.id)));
+  const chet = (selected || []).filter(v => !coO.has(v));
+  const dongChet = v => {
+    const i = v.indexOf(':');
+    const p = i < 0 ? v : v.slice(0, i), ma = i < 0 ? '' : v.slice(i + 1);
+    const ten = ma ? credName(ma) : providerLabel(p, '', true);
+    const phu = ma ? providerLabel(p, '', false)+' · '+ma : 'cả nhà cung cấp · '+p;
+    return '<div class="tree-c m3 on" data-text="'+esc((v+' '+ten).toLowerCase())+'"><input type="checkbox" value="'+esc(v)+'" checked onchange="this.parentElement.classList.toggle(\'on\',this.checked);treeCount(\''+id+'\')"><div class="who"><span>'+esc(ten)+'</span><small>'+esc(phu)+'</small></div>'+pill('không thấy trên CPA', 'warn')+'</div>';
+  };
+  const nhomChet = chet.length ? '<div class="tree-gone"><div class="tree-gone-head"><b>Đã khai nhưng không thấy trên CPA</b><span class="count">'+fmtInt(chet.length)+' mục</span><span class="muted" style="font-size:11px">Không request nào đi qua được các mục này. Bỏ tick rồi lưu để xoá.</span></div>'+chet.map(dongChet).join('')+'</div>' : '';
   const group = p => {
     const creds = groups[p];
     const whole = sel.has(p);
@@ -2146,7 +2163,7 @@ function providerTree(id, selected){
       + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'+creds.map(a => { const v = p+':'+a.id; return '<div class="tree-c m5'+(sel.has(v) ? ' on' : '')+'"><input type="checkbox" value="'+esc(v)+'"'+(sel.has(v) ? ' checked' : '')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked);treeCount(\''+id+'\')"><div class="who"><span>'+esc(credName(a.id, a.label))+'</span><small>'+esc(credSub(a))+'</small></div>'+credStatusPill(a)+'<span class="mono muted" style="font-size:11px">'+fmtInt((a.log_success||0)+(a.log_failed||0))+' lượt</span>'+ibtn('open', 'openCredential(\''+esc(a.id)+'\')', 'sm', 'Mở trang credential')+'</div>'; }).join('')+'</div></div>';
   };
   return '<div class="tree" id="'+id+'"><div class="tree-head"><input type="search" placeholder="Lọc nhà cung cấp hoặc credential" oninput="treeFilter(this)">'+pill(fmtInt(_cpaAuths.length)+' credential đang có trên CPA', 'ok', true)+btn('Chọn tất cả', 'sm ghost', '', 'treeSetAll(\''+id+'\',true)')+btn('Bỏ chọn', 'sm ghost', '', 'treeSetAll(\''+id+'\',false)')+'<span class="count" id="'+id+'-count"></span></div><div class="tree-body">'
-    + provs.map(group).join('') + (provs.length ? '' : '<div class="empty">Chưa đọc được credential nào từ CPA</div>') + '</div></div>';
+    + nhomChet + provs.map(group).join('') + (provs.length ? '' : '<div class="empty">Chưa đọc được credential nào từ CPA</div>') + '</div></div>';
 }
 /* ===== Tab Giới hạn: model được phép (kèm giá), tốc độ, thời hạn, IP ===== */
 const fmtUsdShort = v => '$'+(Number(v)/1e6).toLocaleString('vi-VN', {maximumFractionDigits: 2});
@@ -2364,28 +2381,18 @@ async function saveBoundCredentials(id){
 }
 
 /* saveAllowedProviders lưu danh sách cho phép. Nó KHÔNG đụng tới ràng buộc
- * credential, và nó GIỮ LẠI những nhà cung cấp đã khai mà cây không vẽ được. */
+ * credential. Gửi đúng các ô đang tick: mục đã khai mà CPA không còn cũng có ô
+ * (xem providerTree), nên giữ hay bỏ nó là việc người vận hành thấy và chọn. */
 async function saveAllowedProviders(id){
   const d = _bindDraft;
   try {
     await apiPost('/keys/update', keyInputFrom(_keyState, {binding_mode: d.mode, binding_strategy: d.strategy,
-      allowed_providers: treeValuesKeepUnseen('kb-tree', _keyState.allowed_providers||[])}));
+      allowed_providers: treeValues('kb-tree')}));
     ok('Đã lưu danh sách cho phép');
     navigate('key', id);
   } catch(e){ fail(e); }
 }
 
-/* treeValuesKeepUnseen trả các ô đã tick, CỘNG những giá trị đã khai mà cây
- * không có ô nào cho chúng.
- *
- * Cây chỉ vẽ nhà cung cấp còn tồn tại trên CPA. Một nhà cung cấp đã khai mà
- * credential của nó đã bị gỡ thì không có ô, nên đọc thuần các ô đã tick sẽ âm
- * thầm xoá nó. Người vận hành không bấm gì vào nó, nên không được coi là họ
- * đã bỏ nó: bỏ một thứ phải là một hành động, không phải một hệ quả. */
-function treeValuesKeepUnseen(id, daKhai){
-  const coONay = new Set(Array.from(document.querySelectorAll('#'+id+' input')).map(i => i.value));
-  return treeValues(id).concat((daKhai||[]).filter(v => !coONay.has(v)));
-}
 function keyHistoryTab(k){
   const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
   const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
