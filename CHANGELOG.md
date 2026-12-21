@@ -16,6 +16,15 @@
 
 ### Sửa lỗi
 
+- **Danh sách cho phép của key: bỏ hết tick là mở cho mọi nhà cung cấp, thật.**
+  Cây chọn không vẽ những mục đã khai mà CPA không còn credential nào cho nó,
+  nhưng nút Lưu vẫn lặng lẽ gửi kèm chúng. Bỏ hết tick thì ô đếm ghi "Không
+  giới hạn" mà danh sách lưu xuống chỉ gồm mục chết, và cổng chặn 403 "không
+  credential nào được phép dùng cho key này" mọi request của key. Giờ các mục
+  ấy hiện trong nhóm "Đã khai nhưng không thấy trên CPA", tick sẵn, bỏ được, và
+  nút Lưu gửi đúng các ô đang tick. Hộp chọn nguồn của gói dùng cùng cây, nên
+  bấm Xong không còn lặng lẽ xoá các mục ấy.
+
 - **Trang key, tab Hạn mức: nút Nạp thêm chạy được.** Nút Nạp đóng hộp thoại
   rồi mới đọc ô số tiền, lúc ô đã bị gỡ khỏi trang, nên mọi lần bấm gửi
   `amount: null` và nhận 500 "số dịch trần phải khác 0". Giờ trang đọc ô trước,

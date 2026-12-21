@@ -320,6 +320,11 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .tree-c.m3{grid-template-columns:auto 1fr auto}
 .tree-c.m5{grid-template-columns:auto 1fr auto auto auto}
 .tree-c.on{background:var(--ok-soft)}
+.tree-gone{border-bottom:1px solid var(--line)}
+.tree-gone-head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:9px 12px;background:var(--warn-soft)}
+.tree-gone-head b{font-size:13px;color:var(--warn)}
+.tree-gone .tree-c{padding-left:12px}
+.tree-gone .tree-c.on{background:transparent}
 .tree-c .who span{font-size:12.5px}
 .off-block{opacity:.55;pointer-events:none}
 .tree-c .who{display:flex;flex-direction:column;line-height:1.25}
