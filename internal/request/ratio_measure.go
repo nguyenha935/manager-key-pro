@@ -84,7 +84,7 @@ type ratioSample struct {
 // Hai, nó dùng tổng chia tổng với lý lẽ "mục tiêu là tổng token ước lượng khớp
 // tổng token thật". Nhưng tiền được thu theo TỪNG LƯỢT, nên sai số của từng
 // lượt mới là thứ người dùng trả. Tổng chia tổng để một vài lượt có đuôi dài
-// kéo cả tỷ lệ: đo trên hermesggate cho 4,843 trong khi trung vị là 4,159 và
+// kéo cả tỷ lệ: đo trên relaygate cho 4,843 trong khi trung vị là 4,159 và
 // nửa số lượt nằm trong khoảng 4,074 tới 4,283.
 //
 // Ba, nó chỉ chia theo định dạng trình khách. Tỷ lệ phụ thuộc bộ tách từ của

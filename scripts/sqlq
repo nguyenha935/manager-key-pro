@@ -20,6 +20,7 @@ Dùng:
   scripts/sqlq <tệp.db> '<câu SQL>'
   scripts/sqlq --backup <nguồn.db> <đích.db>
 """
+import os
 import sqlite3
 import sys
 
@@ -44,6 +45,8 @@ def sao(nguon, dich):
     Connection.backup của python dùng đúng API sao lưu trực tuyến của SQLite,
     nên nó an toàn khi tệp nguồn đang được ghi - khác hẳn `cp`.
     """
+    # Bản sao mang đúng những thứ tệp gốc mang, nên chỉ chủ tệp được đọc.
+    os.close(os.open(dich, os.O_CREAT | os.O_WRONLY, 0o600))
     src = moChiDoc(nguon)
     try:
         dst = sqlite3.connect(dich)

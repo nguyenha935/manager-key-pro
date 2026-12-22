@@ -25,10 +25,10 @@ import (
 // không canh gì.
 const (
 	// api-key: mã tự chứa dấu hai chấm, nên mục có BỐN đoạn.
-	mãAPIKey  = "claude:apikey:fd74e9378020"
+	mãAPIKey  = "claude:apikey:a1a1a1a1a1a1"
 	mụcAPIKey = "claude:" + mãAPIKey
 	// OAuth: mã là tên tệp đăng nhập, nên mục có HAI đoạn.
-	mãOAuth  = "codex-1566d7b8-a@gmail.com-free.json"
+	mãOAuth  = "codex-12345678-a@gmail.com-free.json"
 	mụcOAuth = "codex:" + mãOAuth
 )
 

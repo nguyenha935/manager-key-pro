@@ -122,13 +122,13 @@ func TestKhoáĐăngKýTheoCặpVàCụThểThắngChung(t *testing.T) {
 	defer func() { registered = giu }()
 
 	Register("openai-compatibility", "", fakeProbe{kind: "chung"})
-	Register("openai-compatibility", "api.ai-box.vn", fakeProbe{kind: "rieng"})
+	Register("openai-compatibility", "co-probe.example", fakeProbe{kind: "rieng"})
 
-	p, ok := ProberFor("openai-compatibility", "https://api.ai-box.vn/v1")
+	p, ok := ProberFor("openai-compatibility", "https://co-probe.example/v1")
 	if !ok || p.Kind() != "rieng" {
 		t.Errorf("base URL có probe riêng mà chọn %v", p)
 	}
-	p, ok = ProberFor("openai-compatibility", "https://zendigikey.shop/v1")
+	p, ok = ProberFor("openai-compatibility", "https://khong-probe.example/v1")
 	if !ok || p.Kind() != "chung" {
 		t.Errorf("base URL không có probe riêng mà không tụt về bản chung, chọn %v", p)
 	}
@@ -139,12 +139,12 @@ func TestKhoáĐăngKýTheoCặpVàCụThểThắngChung(t *testing.T) {
 
 func TestCắtHostTừBaseURLĐủKiểuViết(t *testing.T) {
 	for vao, muon := range map[string]string{
-		"https://api.ai-box.vn/v1":            "api.ai-box.vn",
-		"api.ai-box.vn/v1":                    "api.ai-box.vn",
-		"https://api.qwencoder.cloud/api/v1":  "api.qwencoder.cloud",
-		"http://127.0.0.1:9/v1":               "127.0.0.1:9",
-		"https://router.nguyenthanhha.com/v1": "router.nguyenthanhha.com",
-		"":                                    "",
+		"https://co-probe.example/v1":    "co-probe.example",
+		"co-probe.example/v1":            "co-probe.example",
+		"https://sau-hon.example/api/v1": "sau-hon.example",
+		"http://127.0.0.1:9/v1":          "127.0.0.1:9",
+		"https://router.example.com/v1":  "router.example.com",
+		"":                               "",
 	} {
 		if got := hostOf(vao); got != muon {
 			t.Errorf("cắt host của %q ra %q, muốn %q", vao, got, muon)

@@ -163,7 +163,7 @@ func authGet(ctx context.Context, address, apiKey string) ([]byte, error) {
 // khai giá.
 //
 // Hai cách khai gặp trên thực tế: khối "pricing" theo đô cho mỗi triệu token
-// (input, output, cache_read, cache_write, unit=per_1m_tokens) như MintRouter;
+// (input, output, cache_read, cache_write, unit=per_1m_tokens) như một số nhà;
 // và khối "pricing" theo đô cho MỖI token dạng chuỗi (prompt, completion) như
 // OpenRouter và các endpoint mô phỏng nó. Model không có khối giá thì bị bỏ
 // qua — không có giá thì không có hàng, không đoán.

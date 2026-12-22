@@ -21,29 +21,16 @@ jobs:
   kiem:
     uses: ./.github/workflows/check.yml
 
-  # TÀI SẢN ĐI THẲNG VÀO MỘT RELEASE NHÁP, KHÔNG QUA actions/upload-artifact.
-  #
-  # Bản trước dùng artifact làm hàng trung chuyển giữa các job build và job
-  # release, và nó CHƯA BAO GIỜ phát hành được: sáu lượt chạy từ 2026-08-17 tới
-  # 2026-09-20 đều dựng .so thành công rồi hỏng ở đúng bước tải artifact với
-  # "Artifact storage quota has been hit". Xoá 3727 MB artifact của tài khoản
-  # rồi chạy lại sau 9 giờ 17 phút vẫn hỏng y như vậy.
-  #
-  # Tài sản của release KHÔNG nằm trong hạn mức ấy, và đây là số đo chứng minh
-  # chứ không phải suy luận: kho anh em nguyenha935/kiro-cpa-plugin phát hành
-  # v0.9.3 lúc 2026-09-19 13:42 với 13 tài sản nặng 103 MB - tức SAU khi hạn
-  # mức artifact đã đầy và đang làm hỏng kho này. Workflow của nó đi đúng đường
-  # dưới đây, và khuôn này bắt chước nó.
+  # TÀI SẢN ĐI THẲNG VÀO MỘT RELEASE NHÁP, KHÔNG QUA actions/upload-artifact:
+  # hạn mức lưu artifact của tài khoản từng làm hỏng sáu lượt phát hành liền,
+  # còn tài sản của release không nằm trong hạn mức ấy.
   #
   # Nháp trước, chốt sau: mỗi job build tự tải phần của nó lên, và bản phát
   # hành chỉ thôi nháp khi mọi nền tảng đã lên xong. Một lượt chạy đứt giữa
   # đường để lại một bản nháp chứ không để lại một bản phát hành thiếu tệp.
   chuan-bi:
     needs: kiem
-    # TẠM chạy trên runner tiny, như check.yml: từ 2026-11-06 tài khoản hết phút
-    # Actions nên runner của GitHub không nhận job. Có lại phút thì trả ba job
-    # và ma trận dưới đây về runner của GitHub.
-    runs-on: [self-hosted, mkp]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.doc.outputs.tag }}
@@ -83,93 +70,69 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TẠM CHỈ linux/amd64, dựng trên runner tiny. tiny là máy amd64 và không
-        # có trình biên dịch C chéo nào (không aarch64-linux-gnu-gcc, không zig,
-        # không osxcross), mà .so c-shared cần cgo của đúng nền tảng đích. Hai
-        # dòng arm64 bên dưới giữ nguyên để trả về khi có lại phút Actions; bản
-        # phát hành trong lúc này không có tệp cho linux/arm64 và darwin/arm64,
-        # và RELEASE_PLATFORMS ở job release nói đúng điều ấy.
+        # Thư viện c-shared cần cgo của đúng nền tảng đích. macos-latest là máy
+        # arm64; clang của nó dựng luôn bản Intel bằng -arch x86_64.
+        #
+        # thu: chạy go test trên chính nền tảng ấy trước khi đóng gói. linux/amd64
+        # đã chạy ở check.yml; bản Intel của macOS không chạy được trên máy arm64.
         include:
-          - goos: linux
-            goarch: amd64
-            runner: [self-hosted, mkp]
-          # - goos: linux
-          #   goarch: arm64
-          #   runner: ubuntu-24.04-arm
-          # - goos: darwin
-          #   goarch: arm64
-          #   runner: macos-14
-          # BỎ darwin/amd64. Runner macos-13 là image Intel cuối cùng và nó
-          # KHÔNG còn được cấp: cả bốn lần chạy trước, từ 2026-08-17 tới
-          # 2026-09-18, job ấy nằm chờ đúng 24 giờ rồi bị giết - đó là nguồn
-          # của con số 24h0m2s ở mọi lượt. Và không ai dùng bản Intel: máy của
-          # người vận hành là mac-mini-m4, tức arm64.
-          #
-          # Cần lại bản Intel thì phải cross-compile từ runner arm64, không
-          # phải đổi tên image.
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest, cc: gcc, thu: false }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm, cc: gcc, thu: true }
+          - { goos: darwin, goarch: arm64, runner: macos-latest, cc: clang -arch arm64, thu: true }
+          - { goos: darwin, goarch: amd64, runner: macos-latest, cc: clang -arch x86_64, thu: false }
+          - { goos: windows, goarch: amd64, runner: windows-latest, cc: gcc, thu: true }
     runs-on: ${{ matrix.runner }}
     # Trần BẮT BUỘC: thiếu nó, một runner không tồn tại tốn 24 giờ mới báo.
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       RELEASE_TAG: ${{ needs.chuan-bi.outputs.tag }}
     steps:
-      # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: bản đang ghim
-      # chạy `using: node24`, và đọc action.yml của nó thì không thiếu đầu vào
-      # nào đang truyền.
-      #
       # DỰNG TỪ CHÍNH TAG ĐANG PHÁT HÀNH. workflow_dispatch chạy trên một
       # NHÁNH, nên không ghim ref thì một bản phát hành v1.1.0 có thể mang tệp
-      # dựng từ mã của nhánh - khác mã đã tag. Lần này hai bên chỉ lệch đúng
-      # tệp workflow, nhưng một đường phát hành đúng thì không được phụ thuộc
-      # vào chuyện đó.
+      # dựng từ mã của nhánh - khác mã đã tag.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.chuan-bi.outputs.tag || github.ref }}
 
-      # cache tắt trên runner tiny, cùng lý do với check.yml: máy tự giữ cache
-      # của Go giữa các lượt, và cache của setup-go giải nén đè lên tệp chỉ đọc.
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26.x"
-          cache: false
+          go-version-file: go.mod
+          cache: true
 
-      - name: Dựng .so c-shared
+      # Test mở SQLite thật trong thư mục tạm và mỗi lần ghi là một lần đồng bộ
+      # đĩa. Ổ C: của máy Windows chậm tới mức riêng internal/core quá 10 phút,
+      # nên thư mục tạm chuyển sang ổ làm việc của runner.
+      - name: go test trên nền tảng này
+        if: matrix.thu
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "1"
-        run: |
-          set -e
-          OUT="manager-key-pro_${GOOS}_${GOARCH}"
-          go build -buildvcs=false -buildmode=c-shared -o "${OUT}.so" ./cmd/manager-key-pro
-          ls -la "${OUT}".*
-          zip -j "${OUT}.zip" "${OUT}.so"
-          # sha256sum không có trên macOS; ở đó dùng shasum.
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "${OUT}.zip" > "${OUT}.zip.sha256"
-          else
-            shasum -a 256 "${OUT}.zip" > "${OUT}.zip.sha256"
-          fi
-          cat "${OUT}.zip.sha256"
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: go test ./... -count=1 -timeout 20m
+
+      # Tên tệp và bố cục zip là hợp đồng với trình cài plugin của CPA, nên nằm
+      # trong một kịch bản chạy tay được chứ không nằm rải trong tệp này.
+      - name: Dựng và đóng gói
+        env:
+          CC: ${{ matrix.cc }}
+        run: python3 scripts/dong-goi "${{ matrix.goos }}" "${{ matrix.goarch }}" dist
 
       - name: Tải tài sản lên bản nháp
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
         run: |
-          OUT="manager-key-pro_${GOOS}_${GOARCH}"
           # --clobber: một lượt chạy lại phải ghi đè được phần của chính nó,
           # nếu không lần thử thứ hai luôn hỏng vì tệp đã tồn tại.
-          gh release upload "$RELEASE_TAG" \
-            "${OUT}.zip" "${OUT}.zip.sha256" \
+          gh release upload "$RELEASE_TAG" dist/*.zip dist/*.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --clobber
 
   release:
     if: needs.chuan-bi.outputs.tag != ''
     needs: [chuan-bi, build]
-    runs-on: [self-hosted, mkp]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # checksums.txt phủ MỌI nền tảng nên chỉ viết được sau khi tất cả đã lên.
@@ -177,22 +140,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.chuan-bi.outputs.tag }}
-          # Phải khớp ma trận build ở trên. Trả arm64 về ma trận thì trả cả
-          # linux_arm64 và darwin_arm64 về đây.
-          RELEASE_PLATFORMS: linux_amd64
+          # Phải khớp ma trận build ở trên.
+          RELEASE_PLATFORMS: linux_amd64 linux_arm64 darwin_arm64 darwin_amd64 windows_amd64
         run: |
           set -e
+          version="${TAG#v}"
           rm -rf sums checksums.txt
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --dir sums --pattern 'manager-key-pro_*.zip.sha256'
+            --dir sums --pattern "manager-key-pro_${version}_*.zip.sha256"
           # awk kết thúc mọi dòng nó in, nên một tệp thiếu dấu xuống dòng cuối
-          # không thể dán hai mục thành một dòng không đọc được, và một tệp
-          # CRLF không thể để lại dấu về sót trong tên tệp.
+          # không thể dán hai mục thành một dòng không đọc được.
           awk '{ sub(/\r$/, ""); if (NF) print }' sums/*.sha256 > checksums.txt
           cat checksums.txt
           for t in $RELEASE_PLATFORMS; do
-            grep -q " manager-key-pro_${t}.zip\$" checksums.txt || {
-              echo "checksums.txt thiếu manager-key-pro_${t}.zip" >&2; exit 1; }
+            grep -q " manager-key-pro_${version}_${t}.zip\$" checksums.txt || {
+              echo "checksums.txt thiếu manager-key-pro_${version}_${t}.zip" >&2; exit 1; }
           done
           gh release upload "$TAG" checksums.txt \
             --repo "$GITHUB_REPOSITORY" --clobber

@@ -222,12 +222,12 @@ func TestKiemKeyCongKhaiKhongCanDangNhap(t *testing.T) {
 // hiển thị.
 //
 // Mã của credential dạng OAuth là TÊN TỆP ĐĂNG NHẬP, và tên tệp đó chứa địa
-// chỉ email của tài khoản bên thứ ba: "codex-1566d7b8-a@gmail.com-free.json".
+// chỉ email của tài khoản bên thứ ba: "codex-12345678-a@gmail.com-free.json".
 // Quầy bán là trang của người mua, nên trả nguyên mã sang là đưa email của
 // những tài khoản người vận hành đã mua cho người ngoài đọc. Người mua cần
 // biết gói mở tới nhà cung cấp nào và trần bao nhiêu; đó là tất cả.
 func TestQuayBanKhongRoMaCredential(t *testing.T) {
-	const mãOAuth = "codex-1566d7b8-a@gmail.com-free.json"
+	const mãOAuth = "codex-12345678-a@gmail.com-free.json"
 
 	h := newHarness(t)
 	h.set(settingRegistrationOpen, "1")
@@ -236,14 +236,14 @@ func TestQuayBanKhongRoMaCredential(t *testing.T) {
 	if err := plans.ReplaceCredentials(h.db, pkg.ID, []plans.Credential{
 		{PackageID: pkg.ID, AccountRef: "codex:" + mãOAuth,
 			CapDimension: plans.DimensionToken, CapAmount: 5000, CapWindowHours: 24},
-		{PackageID: pkg.ID, AccountRef: "claude:claude:apikey:fd74e9378020",
+		{PackageID: pkg.ID, AccountRef: "claude:claude:apikey:a1a1a1a1a1a1",
 			CapDimension: plans.DimensionToken, CapAmount: 5000, CapWindowHours: 24},
 	}); err != nil {
 		t.Fatalf("ghim credential: %v", err)
 	}
 
 	_, thô := h.callRaw(c, "GET", "/me/packages", nil, nil)
-	for _, rò := range []string{mãOAuth, "a@gmail.com", "fd74e9378020", "apikey"} {
+	for _, rò := range []string{mãOAuth, "a@gmail.com", "a1a1a1a1a1a1", "apikey"} {
 		if strings.Contains(thô, rò) {
 			t.Errorf("quầy bán trả chuỗi %q, tức rò mã credential: %s", rò, thô)
 		}
@@ -446,7 +446,7 @@ func TestHetLuotMuaThiTuyenThatTuChoiVaQuayNoiRoLyDo(t *testing.T) {
 // Phạm vi nguồn của dòng cũng không được rò mã credential: quầy chỉ nói nhà
 // cung cấp, kèm "một tài khoản" khi dòng áp cho một credential cụ thể.
 func TestQuayBanKhongRoMaCredentialTrongPhamViNguon(t *testing.T) {
-	const mãOAuth = "codex-1566d7b8-a@gmail.com-free.json"
+	const mãOAuth = "codex-12345678-a@gmail.com-free.json"
 
 	h := newHarness(t)
 	h.set(settingRegistrationOpen, "1")
@@ -460,7 +460,7 @@ func TestQuayBanKhongRoMaCredentialTrongPhamViNguon(t *testing.T) {
 		t.Fatalf("khai dòng gói: %v", err)
 	}
 	_, thô := h.callRaw(c, "GET", "/me/packages", nil, nil)
-	for _, rò := range []string{mãOAuth, "a@gmail.com", "1566d7b8"} {
+	for _, rò := range []string{mãOAuth, "a@gmail.com", "12345678"} {
 		if strings.Contains(thô, rò) {
 			t.Errorf("quầy bán trả chuỗi %q, tức rò mã credential: %s", rò, thô)
 		}

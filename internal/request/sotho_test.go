@@ -26,8 +26,8 @@ func dựngRequestCóThân(t *testing.T, db *store.DB, id string, reqChars int64
 
 // TestSoThoDiTheoNhaCungCapCuaBanGhi dựng lại lượt gọi thành công của request
 // c95b4416. Dòng request ghi auth_provider claude vì credential claude được
-// chọn đầu tiên và trả rỗng, rồi ai box phục vụ. Bản ghi của máy chủ là số thô
-// của ai box: 48.166 vào ĐÃ gồm 44.032 đệm, tổng 49.352.
+// chọn đầu tiên và trả rỗng, rồi relay box phục vụ. Bản ghi của máy chủ là số thô
+// của relay box: 48.166 vào ĐÃ gồm 44.032 đệm, tổng 49.352.
 //
 // Đọc theo nhà cung cấp của dòng request (claude, tách rời) là cộng phần đệm
 // thêm một lần. Đường này chốt tiền cho lượt hỏng mà đã trả chữ.
@@ -37,7 +37,7 @@ func TestSoThoDiTheoNhaCungCapCuaBanGhi(t *testing.T) {
 	dựngRequestCóThân(t, db, "req-c95b", 180000)
 
 	var in UsagePayload
-	in.Provider = "openai-compatible-ai box"
+	in.Provider = "openai-compatible-relay box"
 	in.Detail.InputTokens = 48166
 	in.Detail.OutputTokens = 1186
 	in.Detail.ReasoningTokens = 643
@@ -47,7 +47,7 @@ func TestSoThoDiTheoNhaCungCapCuaBanGhi(t *testing.T) {
 
 	r, _ := e.reconcileUpstream(in, "req-c95b")
 	if r.Shape.UncachedInput != 48166-44032 || r.Shape.CacheRead != 44032 {
-		t.Fatalf("vào tươi %d, đệm đọc %d; muốn %d và 44032: bản ghi của ai box"+
+		t.Fatalf("vào tươi %d, đệm đọc %d; muốn %d và 44032: bản ghi của relay box"+
 			" đã gồm phần đệm", r.Shape.UncachedInput, r.Shape.CacheRead, 48166-44032)
 	}
 	if r.Shape.Total != 49352 {

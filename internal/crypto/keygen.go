@@ -42,8 +42,8 @@ func Prefix(plaintext string) string {
 // EncryptKey wraps the plaintext key in AES-256-GCM with a random nonce. Returns
 // (ciphertext, nonce, error). The secret must be exactly 32 bytes (AES-256).
 func EncryptKey(plaintext string, secret []byte) ([]byte, []byte, error) {
-	if len(secret) != 32 {
-		return nil, nil, fmt.Errorf("secret must be 32 bytes, got %d", len(secret))
+	if len(secret) != SecretBytes {
+		return nil, nil, ErrSecret
 	}
 	block, errCipher := aes.NewCipher(secret)
 	if errCipher != nil {
@@ -64,8 +64,8 @@ func EncryptKey(plaintext string, secret []byte) ([]byte, []byte, error) {
 // DecryptKey unwraps the ciphertext back into plaintext. The secret must match the
 // one used in EncryptKey.
 func DecryptKey(ciphertext, nonce, secret []byte) (string, error) {
-	if len(secret) != 32 {
-		return "", fmt.Errorf("secret must be 32 bytes, got %d", len(secret))
+	if len(secret) != SecretBytes {
+		return "", ErrSecret
 	}
 	block, errCipher := aes.NewCipher(secret)
 	if errCipher != nil {
@@ -77,7 +77,7 @@ func DecryptKey(ciphertext, nonce, secret []byte) (string, error) {
 	}
 	plaintext, errOpen := gcm.Open(nil, nonce, ciphertext, nil)
 	if errOpen != nil {
-		return "", fmt.Errorf("decrypt: %w", errOpen)
+		return "", ErrSecretMismatch
 	}
 	return string(plaintext), nil
 }

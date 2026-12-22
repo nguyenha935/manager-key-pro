@@ -170,16 +170,16 @@ func TestDanhSachCredentialChiCoCredentialDangCo(t *testing.T) {
 // Cột nhà cung cấp vẫn phải dùng cùng tên với hệ số và dòng chốt.
 func TestBangGiaGiuGiaGocCuaModel(t *testing.T) {
 	app := newTestApp(t)
-	const hermes = "openai-compatible-hermesggate"
-	gieoCredential(t, app, "openai-compatibility:hermesggate:abc", hermes)
+	const relay = "openai-compatible-relaygate"
+	gieoCredential(t, app, "openai-compatibility:relaygate:abc", relay)
 	seedBase(t, app.DB, "models.dev", "deepseek-v4", 2, 8, 1)
 	// Gợi ý cũ còn lưu từ trước: bảng giá phải tự đưa về đúng tên.
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO host_models (model, owned_by, provider_hint, seen_at) VALUES (?,?,?,?)`,
-		"deepseek-v4", "HermesgGate", "hermesggate", store.Now()); err != nil {
+		"deepseek-v4", "RelayGate", "relaygate", store.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := pricing.SetMultiplier(app.DB, pricing.ScopeProvider, hermes, 14, ""); err != nil {
+	if err := pricing.SetMultiplier(app.DB, pricing.ScopeProvider, relay, 14, ""); err != nil {
 		t.Fatal(err)
 	}
 	goc, err := pricing.Resolve(app.DB, "deepseek-v4")
@@ -201,8 +201,8 @@ func TestBangGiaGiuGiaGocCuaModel(t *testing.T) {
 		t.Fatalf("số hàng = %d, muốn 1", len(out.Rows))
 	}
 	r := out.Rows[0]
-	if r["provider"] != hermes {
-		t.Fatalf("nhà cung cấp của hàng = %v, muốn %q (cùng tên với hệ số)", r["provider"], hermes)
+	if r["provider"] != relay {
+		t.Fatalf("nhà cung cấp của hàng = %v, muốn %q (cùng tên với hệ số)", r["provider"], relay)
 	}
 	if r["input_per_mtok"] != goc.InputPerMtok || r["output_per_mtok"] != goc.OutputPerMtok {
 		t.Fatalf("giá trên bảng vào %v ra %v, giá gốc vào %v ra %v: bảng giá model bị nhân hệ số",
@@ -301,12 +301,12 @@ func TestCPAAuthsTraProviderLabelsChoNguonSongVaDaGo(t *testing.T) {
 	now := store.Now()
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO extra_sources (id, kind, provider, name, base_url, created_at, updated_at)
-		VALUES ('mkp-systemone:05ae424ea6c8', 'systemone', 'mkp-systemone-05ae424ea6c8', 'Jev', 'https://jev.example', ?, ?)`, now, now); err != nil {
+		VALUES ('mkp-systemone:b2b2b2b2b2b2', 'systemone', 'mkp-systemone-b2b2b2b2b2b2', 'Jev', 'https://jev.example', ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO upstream_accounts (id, auth_index, provider, kind, label, base_url, status, disabled, status_message, unavailable, retry_after, sources, first_seen, last_seen, host_seen_at, config_seen_at)
-		VALUES ('mkp-systemone:02061ef2b2ad', '', 'mkp-systemone-02061ef2b2ad', 'mkp-systemone', 'OpenCode', '', 'gone', 0, '', 0, 0, 0, ?, ?, 0, 0)`, now, now); err != nil {
+		VALUES ('mkp-systemone:b3b3b3b3b3b3', '', 'mkp-systemone-b3b3b3b3b3b3', 'mkp-systemone', 'OpenCode', '', 'gone', 0, '', 0, 0, 0, ?, ?, 0, 0)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	status, body := call(t, app, "GET", "/cpa/auths", nil)
@@ -319,10 +319,10 @@ func TestCPAAuthsTraProviderLabelsChoNguonSongVaDaGo(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.ProviderLabels["mkp-systemone-05ae424ea6c8"] != "Jev" {
-		t.Fatalf("provider_labels[Jev] = %q, muốn Jev", out.ProviderLabels["mkp-systemone-05ae424ea6c8"])
+	if out.ProviderLabels["mkp-systemone-b2b2b2b2b2b2"] != "Jev" {
+		t.Fatalf("provider_labels[Jev] = %q, muốn Jev", out.ProviderLabels["mkp-systemone-b2b2b2b2b2b2"])
 	}
-	if out.ProviderLabels["mkp-systemone-02061ef2b2ad"] != "OpenCode · đã gỡ" {
-		t.Fatalf("provider_labels[OpenCode gone] = %q, muốn OpenCode · đã gỡ", out.ProviderLabels["mkp-systemone-02061ef2b2ad"])
+	if out.ProviderLabels["mkp-systemone-b3b3b3b3b3b3"] != "OpenCode · đã gỡ" {
+		t.Fatalf("provider_labels[OpenCode gone] = %q, muốn OpenCode · đã gỡ", out.ProviderLabels["mkp-systemone-b3b3b3b3b3b3"])
 	}
 }

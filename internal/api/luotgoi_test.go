@@ -97,7 +97,7 @@ func đọcChiTiết(t *testing.T, app *App, rid string) chiTiet {
 // "Thành công" với $0 trong khi request "Thất bại" và đã thu.
 func TestLuotKhongCoChuMangTienVaKetQuaCuaRequest(t *testing.T) {
 	app := newTestApp(t)
-	cre := "kiro-builder-id-d-9067642ac7-8418f488.json"
+	cre := "kiro-builder-id-d-0000000000-11111111.json"
 	dựngChuỗi(t, app.DB, "r9e", "failed", "no_output",
 		[]luotGoi{{key: cre + "@1000", auth: cre, model: "claude-sonnet-4.5", alias: "claude-sonnet-4-5",
 			match: "trace_id", input: 14612, at: 1000}},
@@ -237,23 +237,23 @@ func TestHangLogDocLuotDaPhucVu(t *testing.T) {
 	}
 }
 
-// TestLuotKhongCoBanGhiVanHienRa: luồng hermesggate đứt sau khi có chữ, máy
+// TestLuotKhongCoBanGhiVanHienRa: luồng relaygate đứt sau khi có chữ, máy
 // chủ không gửi bản ghi mức dùng nào. Đo ngày 2026-09-26: 11 request như vậy,
 // modal nói "Không ghi nhận lượt gọi nào" cho một request đã chạy và đã thu.
 // Request bị chặn ở cổng thì không lên nhà cung cấp, nên không có lượt nào.
 func TestLuotKhongCoBanGhiVanHienRa(t *testing.T) {
 	app := newTestApp(t)
 	dựngChuỗi(t, app.DB, "r10", "canceled", "interrupted_after_output", nil,
-		[]dongChot{{key: "served", kind: "interrupted", auth: "hermes:1", model: "m", cost: 7300}})
-	if _, err := app.DB.SQL().Exec(`UPDATE requests SET selected_auth_id = 'hermes:1',
-		auth_provider = 'openai-compatible-hermesggate', http_status = 0 WHERE request_id = 'r10'`); err != nil {
+		[]dongChot{{key: "served", kind: "interrupted", auth: "relay:1", model: "m", cost: 7300}})
+	if _, err := app.DB.SQL().Exec(`UPDATE requests SET selected_auth_id = 'relay:1',
+		auth_provider = 'openai-compatible-relaygate', http_status = 0 WHERE request_id = 'r10'`); err != nil {
 		t.Fatal(err)
 	}
 	d := đọcChiTiết(t, app, "r10")
 	u := d.Unrecorded
 	// Nhãn là đúng nhãn chụp của request, ở đây rỗng: máy chủ không tự lấp đuôi
 	// mã băm nữa, trang tự gọi tên credential chưa có nhãn (credName).
-	if u == nil || u.AuthID != "hermes:1" || u.CostMicro != 7300 || u.AuthLabel != "" {
+	if u == nil || u.AuthID != "relay:1" || u.CostMicro != 7300 || u.AuthLabel != "" {
 		t.Fatalf("lời gọi không có bản ghi: %+v", u)
 	}
 

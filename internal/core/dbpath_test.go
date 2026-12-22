@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,9 @@ func TestResolveDBPathFallbackOnlyWhenNoFileAndNotWritable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ghi được vào thư mục chỉ đọc, không dựng được ca này")
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows không chặn ghi vào thư mục bằng chmod, không dựng được ca này")
+	}
 	ro := t.TempDir()
 	user := t.TempDir()
 	if errChmod := os.Chmod(ro, 0o500); errChmod != nil {
@@ -74,6 +78,9 @@ func TestResolveDBPathKeepsExistingFileInReadOnlyDir(t *testing.T) {
 }
 
 func TestVolumeWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("điểm gắn đọc từ /proc, chỉ có trong container Linux")
+	}
 	mounts := []string{"/", "/CLIProxyAPI/config.yaml", "/CLIProxyAPI/plugins", "/root/.cli-proxy-api", "/CLIProxyAPI/logs"}
 	if w := volumeWarning("/CLIProxyAPI/mkp.db", true, mounts); w == "" {
 		t.Fatal("db on the container root must warn")

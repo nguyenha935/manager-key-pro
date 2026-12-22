@@ -135,11 +135,11 @@ func TestRefusalCarriesHTTPStatus(t *testing.T) {
 // credential. Tách bằng dấu hai chấm ĐẦU TIÊN, vì id của máy chủ tự nó chứa
 // nhiều dấu hai chấm.
 func TestProviderEntryPinsOneCredential(t *testing.T) {
-	db := openTestDB(t, "key-pin", "hash-pin", []string{"codex:claude:apikey:fd74e9378020"})
+	db := openTestDB(t, "key-pin", "hash-pin", []string{"codex:claude:apikey:a1a1a1a1a1a1"})
 	req := PickRequest{
 		Provider: "codex",
 		Candidates: []Candidate{
-			{ID: "claude:apikey:fd74e9378020", Provider: "codex"},
+			{ID: "claude:apikey:a1a1a1a1a1a1", Provider: "codex"},
 			{ID: "codex-khac", Provider: "codex"},
 		},
 	}
@@ -147,7 +147,7 @@ func TestProviderEntryPinsOneCredential(t *testing.T) {
 	if errPick != nil || refusal != nil {
 		t.Fatalf("phải chọn được, nhận refusal=%v err=%v", refusal, errPick)
 	}
-	if resp.AuthID != "claude:apikey:fd74e9378020" {
+	if resp.AuthID != "claude:apikey:a1a1a1a1a1a1" {
 		t.Fatalf("AuthID = %q, muốn credential đã ghim", resp.AuthID)
 	}
 }
@@ -273,9 +273,9 @@ func TestCandidateMatchesBothShapes(t *testing.T) {
 		want        bool
 	}{
 		{"trùng nguyên văn", "abc.json", "abc.json", "codex", true},
-		{"ràng buộc đầy đủ, ứng viên trần", "fd74e9378020", "claude:apikey:fd74e9378020", "claude", true},
-		{"ràng buộc đầy đủ nhưng sai nhà cung cấp", "fd74e9378020", "claude:apikey:fd74e9378020", "codex", false},
-		{"ứng viên đầy đủ, ràng buộc trần", "claude:apikey:fd74e9378020", "fd74e9378020", "claude", true},
+		{"ràng buộc đầy đủ, ứng viên trần", "a1a1a1a1a1a1", "claude:apikey:a1a1a1a1a1a1", "claude", true},
+		{"ràng buộc đầy đủ nhưng sai nhà cung cấp", "a1a1a1a1a1a1", "claude:apikey:a1a1a1a1a1a1", "codex", false},
+		{"ứng viên đầy đủ, ràng buộc trần", "claude:apikey:a1a1a1a1a1a1", "a1a1a1a1a1a1", "claude", true},
 		{"không liên quan", "a", "b", "claude", false},
 		{"chuỗi rỗng không bao giờ khớp", "", "", "claude", false},
 	}
@@ -292,16 +292,16 @@ func TestCandidateMatchesBothShapes(t *testing.T) {
 // giữa UsableByKey và PickOwn cho mã khoá mượn ảo ":bm-" của nguồn riêng MKP,
 // đồng thời giữ nguyên cô lập giữa các khoá riêng phụ cùng nguồn.
 func TestCandidateMatchesVirtualBorrowAndOwnSourceIsolation(t *testing.T) {
-	bmCand := Candidate{ID: "mkp-rerank:ecb1af36a727:bm-0d1f22", Provider: "mkp-rerank-ecb1af36a727"}
+	bmCand := Candidate{ID: "mkp-rerank:c4c4c4c4c4c4:bm-0d1f22", Provider: "mkp-rerank-c4c4c4c4c4c4"}
 
 	for _, tc := range []struct {
 		name string
 		ref  string
 		want bool
 	}{
-		{"mã nguồn gốc trần", "mkp-rerank:ecb1af36a727", true},
-		{"mã nguồn gốc kèm provider", "mkp-rerank-ecb1af36a727:mkp-rerank:ecb1af36a727", true},
-		{"mã họ cũ tương thích ngược", "mkp-rerank:mkp-rerank:ecb1af36a727", true},
+		{"mã nguồn gốc trần", "mkp-rerank:c4c4c4c4c4c4", true},
+		{"mã nguồn gốc kèm provider", "mkp-rerank-c4c4c4c4c4c4:mkp-rerank:c4c4c4c4c4c4", true},
+		{"mã họ cũ tương thích ngược", "mkp-rerank:mkp-rerank:c4c4c4c4c4c4", true},
 		{"nguồn khác không khớp", "mkp-rerank:aaaaaaaaaaaa", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,17 +328,17 @@ func TestCandidateMatchesVirtualBorrowAndOwnSourceIsolation(t *testing.T) {
 	}
 
 	// Cô lập khoá riêng phụ: không ăn lan sang khoá khác hoặc mã nguồn trần.
-	subCand := Candidate{ID: "mkp-embed:af003d0e5a16:164147", Provider: "mkp-embed-af003d0e5a16"}
+	subCand := Candidate{ID: "mkp-embed:d7d7d7d7d7d7:164147", Provider: "mkp-embed-d7d7d7d7d7d7"}
 	for _, tc := range []struct {
 		name string
 		ref  string
 		want bool
 	}{
-		{"đúng khoá phụ trần", "mkp-embed:af003d0e5a16:164147", true},
-		{"đúng khoá phụ kèm provider", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16:164147", true},
-		{"khoá phụ khác cùng nguồn", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16:999999", false},
-		{"mã nguồn trần không ăn lan sang khoá phụ", "mkp-embed:af003d0e5a16", false},
-		{"mã nguồn kèm provider không ăn lan sang khoá phụ", "mkp-embed-af003d0e5a16:mkp-embed:af003d0e5a16", false},
+		{"đúng khoá phụ trần", "mkp-embed:d7d7d7d7d7d7:164147", true},
+		{"đúng khoá phụ kèm provider", "mkp-embed-d7d7d7d7d7d7:mkp-embed:d7d7d7d7d7d7:164147", true},
+		{"khoá phụ khác cùng nguồn", "mkp-embed-d7d7d7d7d7d7:mkp-embed:d7d7d7d7d7d7:999999", false},
+		{"mã nguồn trần không ăn lan sang khoá phụ", "mkp-embed:d7d7d7d7d7d7", false},
+		{"mã nguồn kèm provider không ăn lan sang khoá phụ", "mkp-embed-d7d7d7d7d7d7:mkp-embed:d7d7d7d7d7d7", false},
 	} {
 		t.Run("subkey/"+tc.name, func(t *testing.T) {
 			if got := candidateMatches(subCand.ID, tc.ref, subCand.Provider); got != tc.want {

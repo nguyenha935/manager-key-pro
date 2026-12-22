@@ -3,12 +3,22 @@ package crypto
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 )
 
 // SecretBytes là độ dài khoá AES-256 yêu cầu.
 const SecretBytes = 32
+
+// Hai lỗi của khoá mã hoá. Câu chữ đi thẳng ra trang quản trị, nên nói luôn việc
+// phải làm: người gặp nó thường là người vừa cài xong và chưa đọc tài liệu.
+var (
+	// ErrSecret: chưa đặt khoá, hoặc khoá đặt sai dạng.
+	ErrSecret = errors.New("chưa có khoá mã hoá dùng được. Đặt encryption_key (64 ký tự hex, tạo bằng lệnh openssl rand -hex 32) trong cấu hình plugin manager-key-pro của CPA rồi khởi động lại CPA")
+	// ErrSecretMismatch: khoá đúng dạng nhưng không giải được bản mã.
+	ErrSecretMismatch = errors.New("khoá mã hoá đang dùng không giải được dữ liệu đã lưu. Đặt lại đúng encryption_key đã dùng lúc tạo rồi khởi động lại CPA")
+)
 
 // ParseSecret đổi khoá mã hoá từ dạng người viết trong cấu hình sang 32 byte.
 //

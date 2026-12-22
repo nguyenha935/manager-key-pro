@@ -11,6 +11,8 @@
 #   - Chỉ nghe 127.0.0.1.
 #   - Dừng bằng unit riêng của systemd, không bao giờ giết theo mẫu dòng lệnh.
 set -euo pipefail
+# Bản sao dữ liệu thật nằm trong /tmp: chỉ người chạy được đọc.
+umask 077
 
 cd "$(dirname "$0")/.."
 DB_THAT="${MKP_DB:-/root/cliproxyapi/mkp.db}"

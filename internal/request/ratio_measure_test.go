@@ -19,7 +19,7 @@ import (
 // TestTrungViKhongBiDuoiKeoLech là lý do đổi khỏi tổng chia tổng.
 //
 // Chín lượt quanh 4,0 và một lượt có đuôi 40,0: trung vị vẫn 4,0 còn tổng chia
-// tổng bị kéo lên. Đo trên hermesggate: tổng chia tổng cho 4,843 trong khi
+// tổng bị kéo lên. Đo trên relaygate: tổng chia tổng cho 4,843 trong khi
 // trung vị là 4,159 và nửa số lượt nằm trong 4,074 tới 4,283.
 func TestTrungViKhongBiDuoiKeoLech(t *testing.T) {
 	list := make([]ratioSample, 0, 40)

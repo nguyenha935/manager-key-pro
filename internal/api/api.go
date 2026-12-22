@@ -27,6 +27,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/live"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -470,6 +471,9 @@ func statusOf(err error) (int, string) {
 		return http.StatusNotFound, "unpriced"
 	case errors.Is(err, errUnavailable):
 		return http.StatusServiceUnavailable, "unavailable"
+	case errors.Is(err, crypto.ErrSecret), errors.Is(err, crypto.ErrSecretMismatch):
+		// Thiếu cấu hình, không phải sự cố: thông điệp nói phải đặt gì ở đâu.
+		return http.StatusServiceUnavailable, "secret_fault"
 	default:
 		return http.StatusInternalServerError, "internal"
 	}

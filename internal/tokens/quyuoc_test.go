@@ -19,7 +19,7 @@ func dựngRaw(u Usage) Raw {
 }
 
 // TestKhungDaDichDiTheoDinhDangTrinhKhach dựng lại NGUYÊN VĂN hai khung usage
-// mà trình khách claude nhận ở request 5b8c9780 (hy4 qua hermesggate), log gốc
+// mà trình khách claude nhận ở request 5b8c9780 (hy4 qua relaygate), log gốc
 // ngày 2026-09-24.
 //
 // Upstream khai prompt_tokens 647.475 gồm 647.360 đệm, total 647.875. CPA đã
@@ -34,7 +34,7 @@ func TestKhungDaDichDiTheoDinhDangTrinhKhach(t *testing.T) {
 		u.Merge(k)
 	}
 
-	conv := ConventionOf(u, "claude", "openai-compatible-hermesggate")
+	conv := ConventionOf(u, "claude", "openai-compatible-relaygate")
 	if conv != ConventionIndependent {
 		t.Fatalf("quy ước = %q, muốn %q: khung đã dịch sang Claude mang quy ước"+
 			" của Claude dù upstream là cổng tương thích OpenAI", conv, ConventionIndependent)
@@ -60,7 +60,7 @@ func TestKhungDaDichDiTheoDinhDangTrinhKhach(t *testing.T) {
 
 // TestHaiBieuDienMotHinhDang: cùng một lượt đọc qua hai biểu diễn phải ra cùng
 // một hình dạng. Nguyên văn từ log gốc của request 1aa1ca75, deepseek qua
-// hermesggate, trình khách claude.
+// relaygate, trình khách claude.
 //
 // Đây là lượt sổ từng ghi phần tươi 67.715 thay vì 99.971, vì nó áp quy ước tập
 // con của nhà cung cấp lên khung đã trừ đệm.
@@ -75,7 +75,7 @@ func TestHaiBieuDienMotHinhDang(t *testing.T) {
 	var thô Usage
 	thô.Merge(`{"usage":{"prompt_tokens":132227,"completion_tokens":219,"total_tokens":132446,"completion_tokens_details":{"accepted_prediction_tokens":0,"audio_tokens":0,"reasoning_tokens":178,"rejected_prediction_tokens":0,"cached_tokens":0},"prompt_tokens_details":{"accepted_prediction_tokens":0,"audio_tokens":0,"reasoning_tokens":0,"rejected_prediction_tokens":0,"cached_tokens":32256}}}`)
 
-	const nhàCungCấp = "openai-compatible-hermesggate"
+	const nhàCungCấp = "openai-compatible-relaygate"
 	a := Classify(dựngRaw(dịch), ConventionOf(dịch, "claude", nhàCungCấp))
 	b := Classify(dựngRaw(thô), ConventionOfUpstream(thô, nhàCungCấp))
 
@@ -113,7 +113,7 @@ func TestQuyUocGocCuaDinhDang(t *testing.T) {
 		u                Usage
 		muốn             Convention
 	}{
-		{"claude", "openai-compatible-hermesggate", gộp, ConventionIndependent},
+		{"claude", "openai-compatible-relaygate", gộp, ConventionIndependent},
 		{"claude", "codex", gộp, ConventionIndependent},
 		{"anthropic", "gemini", Usage{}, ConventionIndependent},
 		{"openai", "claude", tách, ConventionSubset},
@@ -132,7 +132,7 @@ func TestQuyUocGocCuaDinhDang(t *testing.T) {
 		}
 	}
 	// Định dạng lạ thì lùi về nhà cung cấp, rồi mới tới tên trường.
-	if got := ConventionOf(tách, "", "openai-compatible-ai box"); got != ConventionSubset {
+	if got := ConventionOf(tách, "", "openai-compatible-relay box"); got != ConventionSubset {
 		t.Errorf("định dạng rỗng không lùi về nhà cung cấp: %q", got)
 	}
 	if got := ConventionOf(tách, "", "grok"); got != ConventionIndependent {
@@ -204,9 +204,9 @@ func TestQuyUocTheoNhaCungCapDuBaNhom(t *testing.T) {
 		{"kiro", ConventionIndependent},
 		{"codex", ConventionSubset},
 		{"openai", ConventionSubset},
-		{"openai-compatible-hermesggate", ConventionSubset},
-		{"openai-compatible-ai box", ConventionSubset},
-		{"openai-compatibility:pix4k", ConventionSubset},
+		{"openai-compatible-relaygate", ConventionSubset},
+		{"openai-compatible-relay box", ConventionSubset},
+		{"openai-compatibility:relaya", ConventionSubset},
 		{"gemini", ConventionSeparateReasoning},
 		{"antigravity", ConventionSeparateReasoning},
 	} {
@@ -223,7 +223,7 @@ func TestQuyUocTheoNhaCungCapDuBaNhom(t *testing.T) {
 	// Số thô: nhà cung cấp thắng tên trường, và chỉ nhà cung cấp lạ mới lùi
 	// về tên trường.
 	sep := Usage{Input: 10, Output: 5, CacheRead: 3, SawSeparate: true}
-	if got := ConventionOfUpstream(sep, "openai-compatible-ai box"); got != ConventionSubset {
+	if got := ConventionOfUpstream(sep, "openai-compatible-relay box"); got != ConventionSubset {
 		t.Fatalf("số thô của cổng tương thích OpenAI cho %q, muốn tập con", got)
 	}
 	if got := ConventionOfUpstream(sep, "grok"); got != ConventionIndependent {

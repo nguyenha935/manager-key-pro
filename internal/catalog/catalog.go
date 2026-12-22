@@ -585,7 +585,7 @@ func Harvest(db *store.DB, provider string, candidates []scheduler.Candidate) er
 // lẽ không đi tới đâu.
 //
 // Hai hình dạng đang cùng lưu thành thật và cả hai phải tra được: định danh
-// đầy đủ của máy chủ ("claude:apikey:fd74e9378020") và phần đuôi trần, là tên
+// đầy đủ của máy chủ ("claude:apikey:a1a1a1a1a1a1") và phần đuôi trần, là tên
 // tệp của credential dạng OAuth. Dạng đầy đủ được thử TRƯỚC; cắt về phần đuôi
 // vô điều kiện, việc bản trước làm, khiến mọi credential suy từ cấu hình trông
 // như không tồn tại.
@@ -612,7 +612,7 @@ func RefKnown(db *store.DB, ref string) (bool, error) {
 // trần, còn mục danh sách cho phép mang thêm tên nhà cung cấp ở đầu.
 //
 // Vì sao phải có hàm riêng, đo được: mã credential của máy này tự chứa dấu hai
-// chấm, nên mục đầy đủ là "claude:claude:apikey:fd74e9378020". RefKnown thử
+// chấm, nên mục đầy đủ là "claude:claude:apikey:a1a1a1a1a1a1". RefKnown thử
 // nguyên chuỗi rồi chỉ cắt khi đếm được ĐÚNG ba đoạn, nên với bốn đoạn nó trả
 // "không tồn tại"; với mục hai đoạn của credential OAuth
 // ("codex:codex-….json") nó cũng trả "không tồn tại". Tức dùng RefKnown ở tầng

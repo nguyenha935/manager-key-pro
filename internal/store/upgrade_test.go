@@ -408,7 +408,7 @@ func TestNangCapV12LenV13(t *testing.T) {
 	if _, err := db.SQL().Exec(`
 		INSERT INTO package_credentials (package_id, account_ref, cap_dimension,
 			cap_amount, cap_window_hours, created_at)
-		VALUES ('pkg1', 'claude:claude:apikey:fd74e9378020', 'token', 5000, 24, 1)`); err != nil {
+		VALUES ('pkg1', 'claude:claude:apikey:a1a1a1a1a1a1', 'token', 5000, 24, 1)`); err != nil {
 		t.Fatalf("bảng mới phải ghi được: %v", err)
 	}
 	if _, err := db.SQL().Exec(`

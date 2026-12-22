@@ -10,11 +10,11 @@ import (
 // Combo của model-router: máy chủ báo credential của request gốc trước khi có
 // credential nào, rồi plugin chạy lại request cho model đích dưới một mã request
 // mới. Đo ngày 2026-09-25: 6 trên 6 request combo không có credential, và dòng
-// chốt tính hệ số 1 thay vì 7,5 của hermesgate.
+// chốt tính hệ số 1 thay vì 7,5 của relaygate.
 
 const (
-	credHermes     = "openai-compatibility:hermesggate:666d33e11030"
-	providerHermes = "openai-compatible-hermesggate"
+	credRelay     = "openai-compatibility:relaygate:e8e8e8e8e8e8"
+	providerRelay = "openai-compatible-relaygate"
 )
 
 // frameCuốiDịch là khung usage cuối của một luồng máy chủ dịch sang định dạng
@@ -24,11 +24,11 @@ data: {"type":"message_delta","usage":{"input_tokens":1000,"output_tokens":200}}
 
 `
 
-func (h *harness) chuẩnBịHermes() {
+func (h *harness) chuẩnBịRelay() {
 	h.t.Helper()
 	h.attachCredit(10_000_000_000)
-	h.putAuth(credHermes, "sk…1030", providerHermes, "https://api.hermesgate.app/v1")
-	h.setMult(pricing.ScopeProvider, providerHermes, 7.5)
+	h.putAuth(credRelay, "sk…1030", providerRelay, "https://api.relaygate.example/v1")
+	h.setMult(pricing.ScopeProvider, providerRelay, 7.5)
 }
 
 func (h *harness) chạyKhungDịch(requestID string) {
@@ -43,19 +43,19 @@ func (h *harness) chạyKhungDịch(requestID string) {
 // mã request lạ nhưng cùng mã request gốc.
 func TestComboNhanCredentialTheoMaGoc(t *testing.T) {
 	h := newHarness(t)
-	h.chuẩnBịHermes()
+	h.chuẩnBịRelay()
 	h.admit("c1", true, `{"messages":[]}`)
 	// Lượt của request gốc: chưa có credential nào.
 	h.picked("c1", "")
 	// Lượt chạy lại cho model đích.
 	payload := mustJSON(t, map[string]any{
 		"RequestID": "chay-lai-c1", "TraceID": "trace-c1",
-		"Metadata": map[string]any{"selected_auth_id": credHermes},
+		"Metadata": map[string]any{"selected_auth_id": credRelay},
 	})
 	if _, err := h.engine.Picked(payload); err != nil {
 		t.Fatal(err)
 	}
-	if s := h.authSnapshot("c1"); s.ID != credHermes || s.Provider != providerHermes {
+	if s := h.authSnapshot("c1"); s.ID != credRelay || s.Provider != providerRelay {
 		t.Fatalf("khi đang chạy, hàng request mang credential %+v", s)
 	}
 
@@ -69,11 +69,11 @@ func TestComboNhanCredentialTheoMaGoc(t *testing.T) {
 // request gốc, nhưng bản ghi mức dùng của lượt đã phục vụ mang mã request gốc.
 func TestComboLayCredentialCuaLuotDaPhucVu(t *testing.T) {
 	h := newHarness(t)
-	h.chuẩnBịHermes()
+	h.chuẩnBịRelay()
 	h.admit("c2", true, `{"messages":[]}`)
 	rec := map[string]any{
-		"Provider": providerHermes, "Model": testModel, "APIKey": h.keyID,
-		"AuthID": credHermes, "ExecutorType": "OpenAICompatExecutor",
+		"Provider": providerRelay, "Model": testModel, "APIKey": h.keyID,
+		"AuthID": credRelay, "ExecutorType": "OpenAICompatExecutor",
 		"RequestedAt": time.Now().UTC().Format(time.RFC3339Nano), "Latency": int64(900_000_000),
 		"TraceID": "trace-c2",
 		"Detail":  map[string]any{"InputTokens": 1000, "OutputTokens": 200, "TotalTokens": 1200},
@@ -86,7 +86,7 @@ func TestComboLayCredentialCuaLuotDaPhucVu(t *testing.T) {
 	if m := h.settledMultiplier("c2"); m != 7.5 {
 		t.Fatalf("hệ số %v, muốn 7,5", m)
 	}
-	if s := h.authSnapshot("c2"); s.ID != credHermes || s.Provider != providerHermes || s.Label == "" {
+	if s := h.authSnapshot("c2"); s.ID != credRelay || s.Provider != providerRelay || s.Label == "" {
 		t.Fatalf("hàng request mang credential %+v", s)
 	}
 	var auth, provider string
@@ -94,7 +94,7 @@ func TestComboLayCredentialCuaLuotDaPhucVu(t *testing.T) {
 		WHERE request_id = 'c2' AND attempt_key = 'served'`).Scan(&auth, &provider); err != nil {
 		t.Fatal(err)
 	}
-	if auth != credHermes || provider != providerHermes {
+	if auth != credRelay || provider != providerRelay {
 		t.Fatalf("dòng chốt mang %q / %q", auth, provider)
 	}
 }

@@ -43,7 +43,7 @@ func TestSốKhaiĐọcĐượcSốChuỗiVàKhôngKhai(t *testing.T) {
 // MỘT TRƯỜNG LẠ KHÔNG ĐƯỢC LÀM VỠ CẢ BẢN ĐỌC.
 //
 // Đây là phép kiểm cho đúng phản hồi đã đo thật ngày 2026-09-18 trên credential
-// codex-39e8294f: rate_limit hoàn hảo, nhưng credits.balance là chuỗi "0". Bản
+// một credential codex: rate_limit hoàn hảo, nhưng credits.balance là chuỗi "0". Bản
 // trước mất cả hai cửa sổ vì một dấu ngoặc kép, và hai credential đã thất bại
 // 34.780 lần.
 func TestTrườngLạKhôngLàmVỡBảnĐọcCodex(t *testing.T) {

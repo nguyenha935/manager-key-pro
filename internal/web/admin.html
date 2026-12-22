@@ -5091,7 +5091,7 @@ function portalGuide(p, apiPort, s){
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
   const block = (open, title, body) => '<details class="guide"'+(open ? ' open' : '')+'><summary>'+title+'</summary><div class="guide-body">'+body+'</div></details>';
   const sau = (header) => '<ol class="steps">'
-    + '<li>Trong cấu hình plugin của CPA, đặt <span class="mono">portal_listen: 127.0.0.1:'+portalPort+'</span> để cổng trang người dùng không lộ ra ngoài, rồi khởi động lại CPA.</li>'
+    + '<li>Trong cấu hình plugin của CPA, <span class="mono">portal_listen</span> phải là <span class="mono">127.0.0.1:'+portalPort+'</span> để cổng trang người dùng không lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.</li>'
     + '<li>Ở khối Cách công bố phía trên, chọn <b>Tên miền tuỳ chỉnh</b>, điền <span class="mono">https://'+esc(domain)+'</span> rồi bấm Lưu.</li>'
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
@@ -5113,7 +5113,7 @@ function portalGuide(p, apiPort, s){
       + (p.cloudflared_path ? '<p>Máy này đã có cloudflared: <span class="mono">'+esc(p.cloudflared_path)+'</span>.</p>'
         : '<p class="note warn">Máy này chưa có <span class="mono">'+esc(p.tunnel_binary||'cloudflared')+'</span>. Cài nó trên chính máy chạy CPA (trong container nếu CPA chạy bằng Docker), hoặc khai tunnel_binary trỏ tới tệp đã có. Với Linux x86_64:</p>' + snip('cfBin', 'Cài cloudflared')))
     + block(mode === 'off', 'Chỉ trong mạng nội bộ',
-      '<p>Không cấu hình gì thêm. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>, Decision ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/systemone</span>, Gemini Live ở <span class="mono">ws://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</span>. Muốn vậy thì portal_listen phải nghe ngoài 127.0.0.1, ví dụ <span class="mono">:'+esc(portalPort)+'</span>.</p>');
+      '<p>Đặt <span class="mono">portal_listen: :'+esc(portalPort)+'</span> trong cấu hình plugin của CPA rồi khởi động lại CPA, vì mặc định cổng này chỉ nghe trên chính máy. Khách trong cùng mạng dùng <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(String(port))+'/v1</span> để gọi API và <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort+(path === '/' ? '' : path))+'</span> để vào trang người dùng; embeddings ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/embeddings</span>, Decision ở <span class="mono">http://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/v1/systemone</span>, Gemini Live ở <span class="mono">ws://&lt;IP máy chủ&gt;:'+esc(portalPort)+'/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</span>.</p>');
 }
 
 /* ===== Hệ thống ===== */

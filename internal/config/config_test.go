@@ -86,7 +86,7 @@ func TestParseDefaultsWhenKeysMissing(t *testing.T) {
 		// Hai đường dẫn để trống nghĩa là tự tìm; không được ghim một bố cục máy.
 		{"db_path", cfg.DBPath, ""},
 		{"log_mode", cfg.LogMode, "standard"},
-		{"portal_listen", cfg.PortalListen, ":8788"},
+		{"portal_listen", cfg.PortalListen, "127.0.0.1:8788"},
 		{"portal_path", cfg.PortalPath, "/user"},
 		{"tunnel_mode", cfg.TunnelMode, TunnelOff},
 		{"tunnel_binary", cfg.TunnelBinary, "cloudflared"},

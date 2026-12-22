@@ -34,9 +34,9 @@ const ctx = {
     { id: 'codex-1', provider: 'codex', label: 'a@example.com' },
     { id: 'codex-2', provider: 'codex', label: 'b@example.com' },
     { id: 'claude-1', provider: 'claude', label: 'sk******10' },
-    { id: 'kiro-1', provider: 'kiro', label: 'Kiro Free · Builder ID · 0428a408' },
+    { id: 'kiro-1', provider: 'kiro', label: 'Kiro Free · Builder ID · 22222222' },
   ],
-  _cpaProviderLabels: { 'mkp-rerank-f69d1e87056d': 'Cohere' },
+  _cpaProviderLabels: { 'mkp-rerank-c6c6c6c6c6c6': 'Cohere' },
 };
 if (!loi.length) {
   vm.runInNewContext((OWN ? OWN[0] : '') + '\n' + nguon.join('\n') + '\nthis.providerLabel = providerLabel;', ctx);
@@ -45,9 +45,9 @@ if (!loi.length) {
   can('codex không mang email của credential đầu', pl('codex', '', true), 'codex');
   can('claude không mang key đã che', pl('claude', '', true), 'claude');
   can('kiro không mang nhãn credential', pl('kiro', '', true), 'kiro');
-  can('tên máy chủ khai vẫn được dùng', pl('mkp-rerank-f69d1e87056d', '', true), 'Cohere (Rerank)');
+  can('tên máy chủ khai vẫn được dùng', pl('mkp-rerank-c6c6c6c6c6c6', '', true), 'Cohere (Rerank)');
   can('gợi ý vẫn đứng trước', pl('codex', 'Codex', false), 'Codex');
-  can('nguồn riêng chưa có tên hiện loại và đuôi mã', pl('mkp-embed-af003d0e5a16', '', true), 'Embeddings (0e5a16)');
+  can('nguồn riêng chưa có tên hiện loại và đuôi mã', pl('mkp-embed-d7d7d7d7d7d7', '', true), 'Embeddings (d7d7d7)');
 }
 
 if (loi.length) {

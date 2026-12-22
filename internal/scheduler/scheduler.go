@@ -618,7 +618,7 @@ func ForgetCursor(keyID string) {
 // lưu hay không.
 //
 // Hai dạng đang cùng lưu thành thật, và CẢ HAI phải khớp:
-//   - định danh đầy đủ máy chủ dùng, "claude:apikey:fd74e9378020" — dạng của
+//   - định danh đầy đủ máy chủ dùng, "claude:apikey:a1a1a1a1a1a1" — dạng của
 //     credential suy ra từ tệp cấu hình;
 //   - phần đuôi trần, là tên tệp xác thực của credential dạng OAuth.
 //

@@ -16,6 +16,21 @@
 
 ### Sửa lỗi
 
+- **Bản phát hành cài được từ kho plugin của CPA.** Tệp nén thiếu số phiên bản
+  trong tên và thư viện bên trong mang tên khác khuôn, nên trình cài của CPA từ
+  chối cả hai. Giờ `scripts/dong-goi` đóng gói đúng khuôn, có đủ linux amd64 và
+  arm64, macOS arm64 và Intel, Windows amd64; tag phải khớp hằng số `Version`.
+- **Chưa đặt `encryption_key` mà tạo key thì được báo phải làm gì.** Trước đây
+  trả 500 "secret must be 32 bytes, got 0". Giờ trả 503 kèm chỗ đặt khoá và lệnh
+  tạo khoá; đặt sai khoá thì đường lộ lại key cũng nói rõ.
+- **Tệp dữ liệu mới tạo chỉ chủ tệp đọc được (0600).** Trước đây quyền theo umask
+  của máy, thường là 0644. Bản chụp khi sao lưu cũng vậy. Tệp đã có thì giữ
+  nguyên quyền; nên tự chạy `chmod 600 mkp.db*`.
+- **Cổng trang người dùng mặc định chỉ nghe `127.0.0.1:8788`.** Trước đây nghe mọi
+  interface bằng HTTP trần. Bản cài không khai `portal_listen` mà đang cho khách
+  vào thẳng bằng IP, hoặc chạy trong Docker, phải khai `portal_listen: ":8788"`.
+- **Dựng bằng Go 1.26.12**, bản có các bản vá bảo mật của thư viện chuẩn. `go.mod`
+  là nơi duy nhất khai phiên bản Go.
 - **Danh sách cho phép của key: bỏ hết tick là mở cho mọi nhà cung cấp, thật.**
   Cây chọn không vẽ những mục đã khai mà CPA không còn credential nào cho nó,
   nhưng nút Lưu vẫn lặng lẽ gửi kèm chúng. Bỏ hết tick thì ô đếm ghi "Không

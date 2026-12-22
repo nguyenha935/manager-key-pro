@@ -31,7 +31,7 @@ type Config struct {
 	DBPath        string `yaml:"db_path"`
 	EncryptionKey string `yaml:"encryption_key"` // hex, hoặc "env:TÊN" để đọc từ biến môi trường
 	LogMode       string `yaml:"log_mode"`       // full|standard|error_only
-	PortalListen  string `yaml:"portal_listen"`  // ví dụ ":8788"
+	PortalListen  string `yaml:"portal_listen"`  // ví dụ "127.0.0.1:8788"
 	PortalBaseURL string `yaml:"portal_base_url"`
 	// PortalPath là nơi trang người dùng trả lời, mặc định "/user". Nó cấu hình
 	// được vì reverse proxy của người vận hành mới quyết định đường dẫn nào được
@@ -62,10 +62,11 @@ func Parse(raw string) (Config, error) {
 	// không mở được tệp dữ liệu và plugin không khởi động.
 	cfg := Config{
 		LogMode: "standard",
-		// Mặc định để một bản cài mới chạy được khi chưa có cấu hình nào: listener
-		// trả lời trên mọi interface, trang nằm ở /user, và không tunnel nào được
-		// bật nếu người vận hành không yêu cầu.
-		PortalListen: ":8788",
+		// Mặc định để một bản cài mới chạy được khi chưa có cấu hình nào mà không
+		// tự mở gì ra ngoài: cổng này là HTTP trần và nhận mật khẩu, nên chỉ nghe
+		// trên chính máy, chờ reverse proxy hoặc tunnel có HTTPS đứng trước. Muốn
+		// nghe mọi interface (mạng nội bộ, Docker) thì khai ":8788".
+		PortalListen: "127.0.0.1:8788",
 		PortalPath:   "/user",
 		TunnelMode:   TunnelOff,
 		TunnelBinary: "cloudflared",

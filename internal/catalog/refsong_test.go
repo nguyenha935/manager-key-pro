@@ -11,8 +11,8 @@ import (
 // 2026-09-20: 26 hàng có mã tự chứa hai dấu hai chấm, 167 hàng có mã là tên
 // tệp đăng nhập.
 const (
-	mãAPIKey = "claude:apikey:fd74e9378020"
-	mãOAuth  = "codex-1566d7b8-a@gmail.com-free.json"
+	mãAPIKey = "claude:apikey:a1a1a1a1a1a1"
+	mãOAuth  = "codex-12345678-a@gmail.com-free.json"
 )
 
 func gieoHàngDanhMục(t *testing.T, db *store.DB, id, provider string) {
@@ -118,12 +118,12 @@ func TestCredentialDaGoKhongConSong(t *testing.T) {
 }
 
 // TestOwnedByCuaKhoiOpenAICompatVeDungTenNhaCungCap canh cột nhà cung cấp của
-// bảng giá: máy chủ báo owned_by là tên khối trong config ("HermesgGate"), còn
-// hệ số và dòng chốt gọi nó là "openai-compatible-hermesggate".
+// bảng giá: máy chủ báo owned_by là tên khối trong config ("RelayGate"), còn
+// hệ số và dòng chốt gọi nó là "openai-compatible-relaygate".
 func TestOwnedByCuaKhoiOpenAICompatVeDungTenNhaCungCap(t *testing.T) {
-	known := map[string]bool{"openai-compatible-hermesggate": true, "claude": true}
-	if got := ownedByToProvider("HermesgGate", known); got != "openai-compatible-hermesggate" {
-		t.Errorf("HermesgGate → %q, muốn openai-compatible-hermesggate", got)
+	known := map[string]bool{"openai-compatible-relaygate": true, "claude": true}
+	if got := ownedByToProvider("RelayGate", known); got != "openai-compatible-relaygate" {
+		t.Errorf("RelayGate → %q, muốn openai-compatible-relaygate", got)
 	}
 	if got := ownedByToProvider("anthropic", known); got != "claude" {
 		t.Errorf("anthropic → %q, muốn claude", got)

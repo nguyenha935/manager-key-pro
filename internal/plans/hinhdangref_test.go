@@ -8,7 +8,7 @@ import "testing"
 // Vì sao phải có: bản trước tầng gói tra mã credential bằng một phép hiểu
 // KHÁC, và phép kiểm của nó xanh vì nó tự chọn một chuỗi ba đoạn mà màn hình
 // không bao giờ sinh ra. Đo trên máy ngày 2026-09-20: 26 hàng danh mục có mã
-// TỰ CHỨA hai dấu hai chấm ("claude:apikey:fd74e9378020") và 167 hàng có mã
+// TỰ CHỨA hai dấu hai chấm ("claude:apikey:a1a1a1a1a1a1") và 167 hàng có mã
 // không chứa dấu nào (tên tệp đăng nhập OAuth). Mục danh sách cho phép là tên
 // nhà cung cấp cộng dấu hai chấm cộng MÃ ĐẦY ĐỦ, nên hai hình dạng đó cho ra
 // mục bốn đoạn và mục hai đoạn.
@@ -17,9 +17,9 @@ func TestSplitRefTheoHinhDangThat(t *testing.T) {
 		tên, mục, nhàCC, mã string
 	}{
 		{"api-key: mã tự chứa dấu hai chấm",
-			"claude:claude:apikey:fd74e9378020", "claude", "claude:apikey:fd74e9378020"},
+			"claude:claude:apikey:a1a1a1a1a1a1", "claude", "claude:apikey:a1a1a1a1a1a1"},
 		{"OAuth: mã là tên tệp",
-			"codex:codex-1566d7b8-a@gmail.com-free.json", "codex", "codex-1566d7b8-a@gmail.com-free.json"},
+			"codex:codex-12345678-a@gmail.com-free.json", "codex", "codex-12345678-a@gmail.com-free.json"},
 		{"cả nhà cung cấp", "claude", "claude", ""},
 		{"khoảng trắng hai đầu", "  claude : x  ", "claude", "x"},
 	}
@@ -53,8 +53,8 @@ func TestMucThieuNhaCungCapBiTuChoi(t *testing.T) {
 func TestMucHopLeVanQuaPhepCanhHinhDang(t *testing.T) {
 	for _, mục := range []string{
 		"claude",
-		"claude:claude:apikey:fd74e9378020",
-		"codex:codex-1566d7b8-a@gmail.com-free.json",
+		"claude:claude:apikey:a1a1a1a1a1a1",
+		"codex:codex-12345678-a@gmail.com-free.json",
 	} {
 		if err := ValidateCredentials([]Credential{{
 			AccountRef: mục, CapDimension: "token", CapAmount: 10,

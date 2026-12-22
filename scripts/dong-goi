@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Dựng thư viện c-shared và đóng gói đúng khuôn trình cài plugin của CPA.
+
+Khuôn ấy là hợp đồng, đọc từ internal/pluginstore của CPA và README của kho
+CLIProxyAPI-Plugins-Store:
+
+  - tệp nén tên <id>_<phiên bản>_<goos>_<goarch>.zip, phiên bản không có chữ v;
+  - bên trong, NGAY GỐC, đúng một thư viện tên <id>.so, <id>.dylib hoặc <id>.dll;
+  - mã băm theo dạng của sha256sum.
+
+Sai một trong ba thì CPA không cài được. Bản phát hành v1.3.0 sai cả tên tệp nén
+lẫn tên thư viện, nên kịch bản này đọc lại tệp vừa ghi rồi mới báo xong.
+
+Dùng:
+  scripts/dong-goi <goos> <goarch> <thư mục ra>
+
+RELEASE_TAG (nếu có) phải bằng "v" cộng hằng số Version của mã nguồn: CPA lấy
+phiên bản từ tag, còn panel hiện hằng số, hai nơi lệch nhau thì không ai biết
+máy đang chạy bản nào.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import zipfile
+
+ID = "manager-key-pro"
+DUOI = {"linux": ".so", "darwin": ".dylib", "windows": ".dll"}
+
+# Ảnh Docker chính thức của CPA dựng trên Debian bookworm, glibc 2.36. Thư viện
+# đòi bản mới hơn thì CPA trong container không nạp được nó.
+GLIBC_TOI_DA = (2, 36)
+
+GOC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+
+def hong(cau):
+    sys.exit("dong-goi: " + cau)
+
+
+def phien_ban():
+    with open(os.path.join(GOC, "internal", "config", "fields.go"), encoding="utf-8") as f:
+        m = re.search(r'^const Version = "(\d+(?:\.\d+)+)"$', f.read(), re.M)
+    if not m:
+        hong("không đọc được const Version trong internal/config/fields.go")
+    tag = os.environ.get("RELEASE_TAG", "").strip()
+    if tag and tag != "v" + m.group(1):
+        hong("tag %s không khớp const Version = %s" % (tag, m.group(1)))
+    return m.group(1)
+
+
+def kiem_thu_vien(du_lieu, goos):
+    if b"cliproxy_plugin_init" not in du_lieu:
+        hong("thư viện không xuất cliproxy_plugin_init, CPA sẽ không nạp được")
+    if goos != "linux":
+        return
+    can = {tuple(int(x) for x in v.split(b".")) for v in re.findall(rb"GLIBC_(\d+\.\d+)", du_lieu)}
+    if can and max(can) > GLIBC_TOI_DA:
+        hong("thư viện đòi glibc %d.%d, ảnh Docker của CPA chỉ có %d.%d" % (max(can) + GLIBC_TOI_DA))
+
+
+def main(argv):
+    if len(argv) != 4 or argv[1] not in DUOI:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    goos, goarch, ra = argv[1], argv[2], os.path.abspath(argv[3])
+    ban = phien_ban()
+    os.makedirs(ra, exist_ok=True)
+    ten = ID + DUOI[goos]
+    thu_vien = os.path.join(ra, ten)
+
+    # -trimpath: không để đường dẫn của máy dựng nằm lại trong tệp phát hành.
+    # -buildvcs=false: phép đóng dấu của git hỏng trong cây làm việc phụ.
+    subprocess.run(
+        ["go", "build", "-trimpath", "-buildvcs=false", "-buildmode=c-shared",
+         "-o", thu_vien, "./cmd/manager-key-pro"],
+        cwd=GOC, check=True,
+        env=dict(os.environ, GOOS=goos, GOARCH=goarch, CGO_ENABLED="1"))
+    with open(thu_vien, "rb") as f:
+        du_lieu = f.read()
+    kiem_thu_vien(du_lieu, goos)
+
+    goi = os.path.join(ra, "%s_%s_%s_%s.zip" % (ID, ban, goos, goarch))
+    muc = zipfile.ZipInfo(ten, (1980, 1, 1, 0, 0, 0))
+    muc.compress_type = zipfile.ZIP_DEFLATED
+    muc.create_system = 3  # để quyền tệp dưới đây được đọc đúng, kể cả dựng trên Windows
+    muc.external_attr = 0o100755 << 16
+    with zipfile.ZipFile(goi, "w") as z:
+        z.writestr(muc, du_lieu)
+    with zipfile.ZipFile(goi) as z:
+        if z.namelist() != [ten] or z.read(ten) != du_lieu:
+            hong("tệp nén ghi ra không đọc lại được đúng một thư viện " + ten)
+
+    with open(goi, "rb") as f:
+        bam = hashlib.sha256(f.read()).hexdigest()
+    with open(goi + ".sha256", "w", encoding="ascii", newline="\n") as f:
+        f.write("%s  %s\n" % (bam, os.path.basename(goi)))
+    os.remove(thu_vien)
+    tieu_de = os.path.join(ra, ID + ".h")
+    if os.path.exists(tieu_de):
+        os.remove(tieu_de)
+    print("%s  %s  (%s, %d byte)" % (bam, os.path.basename(goi), ten, len(du_lieu)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
