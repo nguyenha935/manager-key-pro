@@ -468,6 +468,7 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, errGắn)
 		return
 	}
+	cheNguồn(view.Plans)
 	out := map[string]any{
 		"masked":     key.Masked(),
 		"name":       key.Name,

@@ -91,7 +91,7 @@ func (s *Server) meKeys(w http.ResponseWriter, r *http.Request) {
 	out := make([]item, 0, len(list))
 	for _, k := range list {
 		view := views[k.ID]
-		gói := view.Plans
+		gói := cheNguồn(view.Plans)
 		if gói == nil {
 			gói = []plans.PlanView{}
 		}
@@ -134,6 +134,7 @@ func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {
 		fail(w, errGắn)
 		return
 	}
+	cheNguồn(view.Plans)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key":  keyRow{Key: key, Masked: key.Masked()},
 		"view": view,
@@ -456,6 +457,17 @@ func nguồnChoNgườiMua(refs []string) []string {
 		out = append(out, nhàCC)
 	}
 	return out
+}
+
+// cheNguồn thay phạm vi nguồn của mọi dòng gói bằng nhãn cho người dùng, xem
+// nguồnChoNgườiMua. Mọi tuyến trả PlanView ra trang người dùng phải đi qua đây.
+func cheNguồn(gói []plans.PlanView) []plans.PlanView {
+	for i := range gói {
+		for j := range gói[i].Lines {
+			gói[i].Lines[j].ScopeRefs = nguồnChoNgườiMua(gói[i].Lines[j].ScopeRefs)
+		}
+	}
+	return gói
 }
 
 // credViewsOf gom tập credential của gói theo nhà cung cấp.

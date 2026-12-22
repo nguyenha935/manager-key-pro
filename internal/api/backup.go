@@ -13,6 +13,7 @@ import (
 
 	_ "modernc.org/sqlite" // mở tệp sao lưu để đọc dấu phiên bản lược đồ
 
+	"github.com/nguyenha935/manager-key-pro/internal/dia"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -39,7 +40,17 @@ func dbFilePath(a *App) (string, error) {
 	return path, nil
 }
 
-// backupExport xuất một bản chụp NHẤT QUÁN của cơ sở dữ liệu.
+// maxTảiVề là cỡ lớn nhất của bản chụp còn trả qua trình duyệt.
+//
+// Tuyến quản trị trả lời bằng JSON base64 qua cổng plugin, nên mỗi byte của bản
+// chụp nằm trong bộ nhớ của CPA năm, sáu lần: đo trên tệp 147 MB, đỉnh 757 MB
+// chỉ ở phía plugin. Tệp 2 GB thì hệ điều hành giết CPA, và mọi khách đứt theo.
+// Biến chứ không phải hằng để phép kiểm hạ được nó.
+var maxTảiVề int64 = 100 << 20
+
+// backupExport xuất một bản chụp NHẤT QUÁN của cơ sở dữ liệu. Bản nhỏ trả thẳng
+// cho trình duyệt; bản lớn nằm lại trên máy chủ, cạnh tệp dữ liệu, và câu trả
+// lời nói nó ở đâu.
 //
 // VACUUM INTO là cách duy nhất lấy được bản chụp đó khi tệp đang được ghi: nó
 // chạy trong một giao dịch đọc, nên bản ra không bao giờ chứa nửa giao dịch của
@@ -49,6 +60,19 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	dbPath, errPath := dbFilePath(a)
 	if errPath != nil {
 		return nil, errPath
+	}
+	var cỡ int64
+	if errCỡ := a.DB.SQL().QueryRow(
+		`SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&cỡ); errCỡ != nil {
+		return nil, fmt.Errorf("hỏi cỡ cơ sở dữ liệu: %w", errCỡ)
+	}
+	đủ, trống, errĐĩa := dia.ĐủChỗ(dbPath, cỡ)
+	if errĐĩa != nil {
+		return nil, fmt.Errorf("hỏi chỗ trống của ổ đĩa: %w", errĐĩa)
+	}
+	if !đủ {
+		return nil, fmt.Errorf("%w: ổ đĩa còn %d MB, bản sao lưu cần %d MB và phải chừa 1 GB cho dữ liệu đang chạy",
+			errUnavailable, trống>>20, cỡ>>20)
 	}
 	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
 	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.
@@ -67,6 +91,22 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	}
 	if _, errVacuum := a.DB.SQL().Exec(`VACUUM INTO ?`, tmp); errVacuum != nil {
 		return nil, fmt.Errorf("chụp cơ sở dữ liệu: %w", errVacuum)
+	}
+	bảnChụp, errStat := os.Stat(tmp)
+	if errStat != nil {
+		return nil, fmt.Errorf("đọc bản chụp: %w", errStat)
+	}
+	if bảnChụp.Size() > maxTảiVề {
+		đích := fmt.Sprintf("%s.backup-%s", dbPath, time.Now().UTC().Format("20060102-150405"))
+		if errĐổi := os.Rename(tmp, đích); errĐổi != nil {
+			return nil, fmt.Errorf("đặt bản sao lưu: %w", errĐổi)
+		}
+		return map[string]any{
+			"path":  đích,
+			"bytes": bảnChụp.Size(),
+			"message": "Bản sao lưu quá lớn để tải qua trình duyệt nên nằm lại trên máy chủ, cạnh tệp dữ liệu. " +
+				"Chép nó sang máy khác rồi xoá ở đây: mỗi lần bấm tạo thêm một tệp cỡ này.",
+		}, nil
 	}
 	data, errRead := os.ReadFile(tmp)
 	if errRead != nil {
@@ -166,11 +206,12 @@ func restoreUpload(a *App, c *Ctx) (any, error) {
 		_ = os.Remove(staging)
 		return nil, errVersion
 	}
-	if version != store.SchemaVersion {
-		// Tệp của bản cũ mang phiên bản 37; mở nó bằng mã này sẽ đọc sai mọi
-		// bảng. Từ chối trước khi để lại tệp nào là chỗ duy nhất chặn được.
+	if version < 1 || version > store.SchemaVersion {
+		// Tệp bậc thấp hơn thì nhận: lần mở kế tiếp tự nâng nó lên. Bậc CAO hơn
+		// là tệp của một bản mới hơn, mã này đọc sai mọi bảng của nó. Từ chối
+		// trước khi để lại tệp nào là chỗ duy nhất chặn được.
 		_ = os.Remove(staging)
-		return nil, fmt.Errorf("%w: tệp sao lưu mang lược đồ phiên bản %d, mã nguồn đọc phiên bản %d",
+		return nil, fmt.Errorf("%w: tệp sao lưu mang lược đồ phiên bản %d, bản đang chạy đọc tới phiên bản %d",
 			errBadRequest, version, store.SchemaVersion)
 	}
 	target := fmt.Sprintf("%s.restored-%d", dbPath, now)
