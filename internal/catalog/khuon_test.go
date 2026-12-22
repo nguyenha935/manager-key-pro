@@ -130,3 +130,22 @@ func TestHoiModelTheoKhuonMoi(t *testing.T) {
 		t.Fatalf("Authorization = %q, muốn khoá client của access.api-keys", got)
 	}
 }
+
+// TestHoiModelKhiCPABatHTTPS: CPA tự bật HTTPS thì cổng của nó không nói HTTP nữa, và
+// chứng chỉ cấp cho tên miền công khai. Đọc được ở cả hai khuôn cấu hình.
+func TestHoiModelKhiCPABatHTTPS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"m1","owned_by":"x"}]}`)
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	for tên, tệp := range map[string]string{
+		"khuôn cũ":  "port: %d\napi-keys: [k]\ntls:\n  enable: true\n  cert: a\n  key: b\n",
+		"khuôn mới": "server:\n  port: %d\n  tls:\n    enable: true\naccess:\n  api-keys: [k]\n",
+	} {
+		path := writeFile(t, t.TempDir(), "config.yaml", fmt.Sprintf(tệp, port))
+		if models, err := fetchServedModels(context.Background(), path); err != nil || len(models) != 1 {
+			t.Errorf("%s: %+v, %v", tên, models, err)
+		}
+	}
+}

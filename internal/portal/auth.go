@@ -353,7 +353,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if !cóUser {
 		ok = false
 	}
-	if !ok {
+	// ĐANG BỊ KHOÁ LÀ MỘT ĐƯỜNG THẤT BẠI NHƯ MỌI ĐƯỜNG KHÁC, kể cả khi mật khẩu
+	// đúng. Trả lời khác đi cho mật khẩu đúng là khoá mà vẫn cho dò: kẻ dò thử tiếp
+	// trong lúc khoá, thấy câu trả lời đổi là biết đã trúng, rồi chờ hết khoá.
+	if !ok || user.IsLocked(now) {
 		// Đếm lần sai CHỈ cho tài khoản thật, có mật khẩu, và chưa bị khoá.
 		// Đếm cho tên không tồn tại là tạo state mới và mở đường DoS; đếm cho
 		// tài khoản chỉ-Telegram là khoá một đường đăng nhập họ không dùng.
@@ -371,19 +374,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		// thời gian - đúng cái bất biến của hàm này.
 		s.audit("", "", "portal.login.failed", s.clientIP(r))
 		// MỘT câu duy nhất, và KHÔNG có locked_until: sự có mặt của trường ấy
-		// tự nó nói tên này có thật.
-		writeErr(w, http.StatusUnauthorized, "tên đăng nhập hoặc mật khẩu không đúng")
-		return
-	}
-
-	// Tới đây người gửi đã tự chứng minh danh tính, nên nói về trạng thái khoá
-	// không còn là oracle nữa. Giao diện đọc locked_until ở mọi status, nên
-	// nhánh này giữ đúng 429 kèm trường ấy.
-	if user.IsLocked(now) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":        "tài khoản đang bị khoá vì đăng nhập sai nhiều lần",
-			"locked_until": user.LockedUntil,
-		})
+		// tự nó nói tên này có thật. Câu nhắc về khoá nói với MỌI người, nên
+		// người đang bị khoá vẫn biết vì sao mà nó không nói gì về riêng họ.
+		writeErr(w, http.StatusUnauthorized, fmt.Sprintf(
+			"tên đăng nhập hoặc mật khẩu không đúng; sai nhiều lần thì tài khoản tạm khoá %d phút", loginLockMs/60_000))
 		return
 	}
 	if user.Status != account.StatusActive {

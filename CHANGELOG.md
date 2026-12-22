@@ -27,6 +27,15 @@
 
 ### Sửa lỗi
 
+- **Khoá đăng nhập ngăn được việc dò mật khẩu.** Trong lúc tài khoản bị khoá, mật khẩu
+  đúng từng nhận một câu trả lời khác, nên kẻ dò biết mình đã trúng. Nay mọi lần đăng
+  nhập hỏng nhận cùng một câu, có nhắc việc tạm khoá 15 phút. Người vận hành vẫn thấy và
+  mở được khoá ở trang Người dùng. Một loạt lần sai cùng lúc cũng không gỡ mất khoá.
+- **Kết nối chậm không làm mọi trang báo "hệ đang bận".** Chỗ của màn hình được nhả trước
+  khi gửi câu trả lời.
+- **Trên 500 người dùng, đổi tên key không chuyển key sang người khác.** Chủ hiện tại luôn
+  có trong ô chọn, và tạo key mới vẫn mặc định cho tài khoản hệ thống.
+- **CPA tự bật HTTPS thì danh sách model vẫn đọc được.**
 - **Lỗi khoá không còn tắt model Embeddings và Rerank với mọi khách.** Một lượt gọi
   gặp 401, 402 hay 403 từng đánh dấu cả model là hỏng cho tới khi có người bấm "Gọi thử
   lại". Nay chỉ khoá ấy nghỉ mười phút. Model hỏng vì khoá lúc gọi thử cũng tự được

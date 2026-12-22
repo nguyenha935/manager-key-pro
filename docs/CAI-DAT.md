@@ -149,7 +149,9 @@ sudo systemctl restart cloudflared
 ### Tên miền trỏ thẳng IP (Caddy hoặc nginx)
 
 Tạo bản ghi DNS A trỏ về IP máy chủ, chỉ mở cổng 80 và 443. Không mở thẳng 8317
-hay 8788.
+hay 8788. Các mẫu dưới đây gọi CPA bằng HTTP trên chính máy; CPA tự bật HTTPS
+(`server.tls.enable`) thì đổi `http://127.0.0.1:8317` thành `https://` và cho proxy bỏ
+qua tên trong chứng chỉ.
 
 ```caddyfile
 api.example.com {

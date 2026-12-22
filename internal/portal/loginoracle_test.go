@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,27 +155,36 @@ func TestKhoaVaSaiMatKhauVanLaThatBaiThuong(t *testing.T) {
 	}
 }
 
-// TestKhoaVaMatKhauDungThiNoiRoDangKhoa: mật khẩu ĐÚNG thì người gửi đã tự
-// chứng minh danh tính, nên lúc này nói về khoá không còn là oracle. Giao diện
-// đọc locked_until ở mọi status nên nhánh này phải giữ nguyên.
-func TestKhoaVaMatKhauDungThiNoiRoDangKhoa(t *testing.T) {
+// TestDangKhoaThiMatKhauDungCungNhuSai: đang bị khoá mà mật khẩu đúng nhận câu trả
+// lời khác thì khoá không ngăn được dò: thử tiếp trong lúc khoá, thấy câu trả lời đổi
+// là biết đã trúng. Người bị khoá vẫn biết vì sao, vì câu chung nhắc tới khoá.
+func TestDangKhoaThiMatKhauDungCungNhuSai(t *testing.T) {
 	s, db := dựngServer(t)
 	u := dựngUser(t, db, "bikhoa2", "matkhaurat-dai")
-	mốc := store.Now() + 3600000
 	if _, err := db.SQL().Exec(
-		`UPDATE users SET locked_until = ? WHERE id = ?`, mốc, u.ID); err != nil {
+		`UPDATE users SET locked_until = ? WHERE id = ?`, store.Now()+3600000, u.ID); err != nil {
 		t.Fatalf("khoá tài khoản: %v", err)
 	}
-
-	status, thân, đếm := gọiĐăngNhập(t, s, "bikhoa2", "matkhaurat-dai")
+	mãSai, thânSai, _ := gọiĐăngNhập(t, s, "bikhoa2", "matkhausai-dai")
+	mãĐúng, thânĐúng, đếm := gọiĐăngNhập(t, s, "bikhoa2", "matkhaurat-dai")
+	mãLạ, thânLạ, _ := gọiĐăngNhập(t, s, "khongco", "matkhaurat-dai")
 	if đếm != 1 {
 		t.Errorf("gọi phép xác thực %d lần, muốn ĐÚNG 1", đếm)
 	}
-	if status != http.StatusTooManyRequests {
-		t.Errorf("status %d, muốn 429", status)
+	if mãĐúng != http.StatusUnauthorized || mãSai != mãĐúng || mãLạ != mãĐúng ||
+		!reflect.DeepEqual(thânSai, thânĐúng) || !reflect.DeepEqual(thânLạ, thânĐúng) {
+		t.Errorf("phân biệt được khi đang khoá: sai %d %v, đúng %d %v, tên lạ %d %v",
+			mãSai, thânSai, mãĐúng, thânĐúng, mãLạ, thânLạ)
 	}
-	if thân["locked_until"] == nil {
-		t.Error("mật khẩu đúng mà thân không có locked_until: giao diện mất thông báo khoá")
+	if câu, _ := thânĐúng["error"].(string); !strings.Contains(câu, "tạm khoá 15 phút") {
+		t.Errorf("câu trả lời không nhắc gì tới khoá: %q", câu)
+	}
+	// Hết khoá thì mật khẩu đúng vào được.
+	if err := account.ClearLock(db, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mã, _, _ := gọiĐăngNhập(t, s, "bikhoa2", "matkhaurat-dai"); mã != http.StatusOK {
+		t.Errorf("hết khoá mà mật khẩu đúng trả %d", mã)
 	}
 }
 

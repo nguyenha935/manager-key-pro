@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -50,12 +51,20 @@ type Model struct {
 	SeenAt       int64
 }
 
-// hostServeConfig là hai trường duy nhất cần đọc thêm từ config.yaml, theo tên
-// khoá của khuôn cũ mà hostcfg.Read đưa mọi tệp về.
+// hostServeConfig là những trường cần đọc thêm từ config.yaml, theo tên khoá của
+// khuôn cũ mà hostcfg.Read đưa mọi tệp về.
 type hostServeConfig struct {
 	Port    int      `yaml:"port"`
 	APIKeys []string `yaml:"api-keys"`
+	TLS     struct {
+		Enable bool `yaml:"enable"`
+	} `yaml:"tls"`
 }
+
+// loopbackTLS gọi chính máy chủ CPA khi nó tự bật HTTPS. Chứng chỉ ấy cấp cho tên
+// miền công khai, không cho 127.0.0.1, nên không kiểm được tên; địa chỉ gọi là hằng
+// loopback, không ra khỏi máy.
+var loopbackTLS = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
 // hostModel là một mục trong câu trả lời /v1/models.
 type hostModel struct {
@@ -168,7 +177,11 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 
 	// Loopback: request không bao giờ ra khỏi máy, nên api-key không đi đâu
 	// khác.
-	url := fmt.Sprintf("http://127.0.0.1:%d/v1/models", port)
+	scheme, client := "http", http.DefaultClient
+	if cfg.TLS.Enable {
+		scheme, client = "https", loopbackTLS
+	}
+	url := fmt.Sprintf("%s://127.0.0.1:%d/v1/models", scheme, port)
 	req, errReq := http.NewRequestWithContext(callCtx, http.MethodGet, url, nil)
 	if errReq != nil {
 		return nil, errReq
@@ -176,7 +189,7 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKeys[0]))
 	req.Header.Set(InternalSyncHeader, "1")
 
-	resp, errDo := http.DefaultClient.Do(req)
+	resp, errDo := client.Do(req)
 	if errDo != nil {
 		return nil, fmt.Errorf("gọi /v1/models: %w", errDo)
 	}

@@ -784,7 +784,7 @@ async function doCheck(){
 }
 async function doLogin(){
   try { const r = await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); me = r.user; go('home'); }
-  catch(e){ if (e.body && e.body.locked_until) bad('Tài khoản đang khoá', 'Thử lại sau '+fmtShortDate(e.body.locked_until)); else fail(e); }
+  catch(e){ fail(e); }
 }
 /* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
  * tả. Cửa đóng thì trang này không tới được: thanh điều hướng giấu tab, và định

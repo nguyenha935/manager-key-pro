@@ -42,6 +42,7 @@ var families = []struct{ old, current string }{
 // moved là các khoá đơn plugin cần, đã dời vào một mục của khuôn mới.
 var moved = []struct{ section, key, old string }{
 	{"server", "port", "port"},
+	{"server", "tls", "tls"},
 	{"access", "api-keys", "api-keys"},
 	// CPA 8.1.2 (commit 85225381): internal/config/config_v8.go:84 ánh xạ
 	// "force-model-prefix" <-> "routing.force-model-prefix" (sdk_config.go:85-88).

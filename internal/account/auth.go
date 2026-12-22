@@ -159,16 +159,25 @@ func RecordFailedLogin(db *store.DB, userID string, lockAfter int, lockForMs int
 	var lockedUntil int64
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		var failed int
-		errRow := tx.QueryRow(`SELECT failed_logins FROM users WHERE id = ?`, userID).Scan(&failed)
+		var locked int64
+		errRow := tx.QueryRow(`SELECT failed_logins, locked_until FROM users WHERE id = ?`, userID).Scan(&failed, &locked)
 		if isNoRows(errRow) {
 			return ErrNotFound
 		}
 		if errRow != nil {
 			return fmt.Errorf("đọc số lần đăng nhập sai: %w", errRow)
 		}
+		// Lần sai này đọc tài khoản trước khi khoá được đặt: băm mật khẩu mất vài
+		// chục mili giây, và một loạt lần sai cùng lúc thì lần chạm ngưỡng xong
+		// trước. Ghi tiếp ở đây là gỡ mất chính cái khoá ấy.
+		now := store.Now()
+		if locked > now {
+			lockedUntil = locked
+			return nil
+		}
 		failed++
 		if lockAfter > 0 && failed >= lockAfter {
-			lockedUntil = store.Now() + lockForMs
+			lockedUntil = now + lockForMs
 			failed = 0
 		}
 		if _, errExec := tx.Exec(
