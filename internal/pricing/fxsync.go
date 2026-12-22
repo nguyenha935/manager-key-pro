@@ -187,7 +187,8 @@ func SyncFX(ctx context.Context, db *store.DB) FXState {
 	return state
 }
 
-// LoadFXState đọc bản ghi lần lấy gần nhất.
+// LoadFXState đọc bản ghi lần tự lấy gần nhất. Đang đặt tay thì nguồn, mốc và lỗi
+// của lần ấy nói về một con số không còn dùng, nên không trả chúng.
 func LoadFXState(db *store.DB) FXState {
 	var out FXState
 	if db == nil {
@@ -200,6 +201,9 @@ func LoadFXState(db *store.DB) FXState {
 	}
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return FXState{}
+	}
+	if FXMode(db) == "manual" {
+		out.Source, out.Error, out.AsOf, out.NextAt = "", "", 0, 0
 	}
 	return out
 }
