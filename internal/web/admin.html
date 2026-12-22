@@ -3611,7 +3611,7 @@ async function renderLogs(){
   return masthead('Vận hành', 'Log', 'Mỗi dòng một request, tự đủ dữ liệu lúc ghi: tên key, 4 ký tự cuối, user, credential. Token ghi cả ba nguồn để so chéo.',
       dockStat(fmtInt(total), 'request khớp') + dockStat(fmtInt(activeFilters()), 'bộ lọc đang bật') + dockStat(fmtInt(overrides.length), 'key ghi đè chế độ log'))
     + '<div class="strip"><div class="g"><span class="sub" style="font-size:12px">Chế độ log toàn cục</span>'+sel('lg-mode', (cfg.modes||['normal','full','error_only']).map(m => [m, m === 'full' ? 'full (ghi nội dung)' : m]), cfg.global||'normal')+'</div>'
-      + '<div class="g"><span class="sub" style="font-size:12px">Giữ nội dung full</span><input type="number" id="lg-ttl" value="'+esc(r.full_retention_hours||24)+'" style="width:70px"><span class="sub" style="font-size:12px">giờ</span></div>'
+      + '<div class="g"><span class="sub" style="font-size:12px">Giữ nội dung full</span><input type="number" id="lg-ttl" value="'+esc(r.full_retention_hours)+'" style="width:70px"><span class="sub" style="font-size:12px">giờ</span></div>'
       + '<div class="g"><span class="count">'+fmtInt(overrides.length)+' key đang ghi đè</span>'+btn('Sửa', 'sm ghost', '', 'showLogOverrides()')+'</div>'
       + '<span style="flex:1"></span>'+btn('Lưu', 'primary sm', '', 'saveLogConfig()')+'</div>'
     + '<div class="toolbar" style="margin-top:10px;--tb-cols:repeat(5,minmax(0,1fr)) auto">'
@@ -3641,8 +3641,8 @@ async function renderLogs(){
 async function saveLogConfig(){
   try {
     await apiPost('/logs/config', {global: val('lg-mode')});
-    await apiPost('/settings', {full_log_retention_hours: String(parseInt(val('lg-ttl'))||24)});
-    ok('Đã lưu cấu hình log');
+    await apiPost('/settings', {full_log_retention_hours: soHoacMacDinh('lg-ttl')});
+    ok('Đã lưu cấu hình log'); navigate('logs');
   } catch(e){ fail(e); }
 }
 async function showLogOverrides(){
@@ -5342,7 +5342,7 @@ async function renderSystem(){
   else body = await sysPortal(s);
   const tabs = [['portal','Trang người dùng'],['paths','Đường dẫn'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
   return masthead('Vận hành', 'Hệ thống', 'Địa chỉ trang người dùng, sổ thao tác của admin, thưởng giới thiệu, sao lưu và các cài đặt trước đây chỉ sửa được trong config.yaml.',
-      dockStat(esc(s.portal_path||'/user'), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
+      dockStat(esc(s.portal_path), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
     + pageTabs(tabs, sysTab, id => 'sysTabPick(\''+id+'\')') + body;
 }
 let _portal = null;
@@ -5359,8 +5359,7 @@ async function sysPortal(s){
   /* Chọn một cách công bố chỉ đổi bản nháp; bấm Lưu mới gọi máy chủ. Bản
    * trước áp dụng ngay khi bấm, nên đổi qua đổi lại là tunnel bật tắt liên tục. */
   const opt = (v, title, desc, extra) => '<div class="opt'+(mode === v ? ' on' : '')+'" data-mode="'+v+'" onclick="ptPick(\''+v+'\')"><input type="radio" name="pt-mode"'+(mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra ? '<div style="margin-top:8px" onclick="event.stopPropagation()">'+extra+'</div>' : '')+'</div>'+(mode === v ? pill('đang dùng', 'ok', true) : '<span data-role="pt-new"></span>')+'</div>';
-  const userCols = String(s.user_log_columns||'').split(',').map(x => x.trim()).filter(Boolean);
-  const on = new Set(userCols.length ? userCols : ['time','key','model','provider','result','latency','input','output','cost']);
+  const on = new Set(String(s.user_log_columns||'').split(',').map(x => x.trim()));
   return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
     + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
@@ -5371,7 +5370,7 @@ async function sysPortal(s){
     + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
     + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
-    + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path||'/user'))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
+    + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
     + portalGuide(p, r.api_port, s)
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
@@ -5391,7 +5390,7 @@ function ptPick(v){
   });
 }
 async function savePortal(){
-  const url = val('pt-url').trim().replace(/\/+$/, ''), path = val('pt-path').trim() || '/user';
+  const url = val('pt-url').trim().replace(/\/+$/, ''), path = val('pt-path').trim();
   if (_ptMode === 'named' && !url){ bad('Nhập tên miền công khai', 'Cách công bố Tên miền tuỳ chỉnh cần một địa chỉ'); return; }
   const cur = (_portal && _portal.tunnel_mode) || 'off';
   try {
@@ -5524,8 +5523,8 @@ function sysSettings(s, cổng){
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
-    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div>'
-    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm||10, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm, '', 'number'))+'</div>'
     + '<div class="f8"><span class="help">Đếm theo địa chỉ người gọi, cho cả ba tuyến đăng nhập, đăng ký và Telegram cộng lại. Mỗi lượt đăng nhập chạy một phép băm Argon2id <b>64 MiB</b>, nên không có trần thì ai cũng bắt được máy chủ cấp bấy nhiêu bộ nhớ cho mỗi lượt thử. Trần này có xô đếm RIÊNG, không dùng chung với trần của tuyến kiểm key. <b>Đặt 0 là bỏ chặn.</b> Địa chỉ lấy theo tiêu đề khai bên dưới; chưa khai thì mọi người sau proxy chung một xô.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
@@ -5551,17 +5550,18 @@ function sysSettings(s, cổng){
      * không phải từ một phỏng đoán về tên miền. */
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
     + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Để trống là tắt tuyến, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng.</span></div>'
-    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
+    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+s.portal_path)+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
+/* Ô số để trống hay bằng 0 gửi chuỗi rỗng: máy chủ dùng số mặc định của chính nó. */
+const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');
 async function saveSettings(){
-  /* Ô trần để TRỐNG thì lùi về mặc định, không lùi về 0: 0 nghĩa là bỏ chặn,
-   * và xoá một ô số không được âm thầm tắt một phép gác. */
+  /* Riêng ô trần xác thực giữ số 0: 0 nghĩa là bỏ chặn. */
   const authRPM = val('st-authrpm').trim();
-  const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
+  const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
     registration_require_invite: checked('st-invite') ? 'true' : 'false',
-    public_auth_rpm: authRPM === '' ? '10' : String(Math.max(0, parseInt(authRPM)||0)),
+    public_auth_rpm: authRPM === '' ? '' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };

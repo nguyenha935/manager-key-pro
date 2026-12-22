@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/ui"
 	"github.com/nguyenha935/manager-key-pro/internal/web"
@@ -67,8 +68,28 @@ func readSettings(a *App) (map[string]string, error) {
 	return out, nil
 }
 
-func settingsGet(a *App, c *Ctx) (any, error) {
+// settingFullLogHours là khoá số giờ giữ nội dung, trùng khoá gói core đọc.
+const settingFullLogHours = "full_log_retention_hours"
+
+// effectiveSettings là bảng cài đặt như máy chủ đang dùng: khoá chưa đặt hoặc để
+// trống mang giá trị mặc định thật, lấy từ chính nơi dùng nó.
+func effectiveSettings(a *App) (map[string]string, error) {
 	values, errRead := readSettings(a)
+	if errRead != nil {
+		return nil, errRead
+	}
+	defaults := portal.SettingDefaults()
+	defaults[settingFullLogHours] = strconv.Itoa(request.DefaultFullLogHours)
+	for key, value := range defaults {
+		if strings.TrimSpace(values[key]) == "" {
+			values[key] = value
+		}
+	}
+	return values, nil
+}
+
+func settingsGet(a *App, c *Ctx) (any, error) {
+	values, errRead := effectiveSettings(a)
 	if errRead != nil {
 		return nil, errRead
 	}
@@ -121,7 +142,7 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 	// Soát ngay thay vì để người vận hành chờ tới lượt soát định kỳ: chạy nền
 	// vì nó gọi ra Telegram, và lưu cài đặt không được chờ một máy chủ ngoài.
 	go portal.Current().SoátBot()
-	values, errRead := readSettings(a)
+	values, errRead := effectiveSettings(a)
 	if errRead != nil {
 		return nil, errRead
 	}
@@ -138,7 +159,7 @@ var settingAuditValues = map[string]bool{
 	"min_password_len": true, "login_lock_after": true, "session_ttl_days": true,
 	"public_auth_rpm": true, "trusted_ip_header": true, "skip_exhausted_credentials": true,
 	"telegram_bot_username": true, "portal_public_url": true, "portal_path": true,
-	"user_log_columns": true, "full_log_retention_hours": true, "hold_multiplier_default": true,
+	"user_log_columns": true, settingFullLogHours: true, "hold_multiplier_default": true,
 	"log_mode_global": true, "tunnel_mode": true, "fx_mode": true, "fx_usd_vnd": true,
 	settingReferralMode: true, settingReferralTiers: true,
 	settingReferralFixed: true, settingReferralQualify: true,
