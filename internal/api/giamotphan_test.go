@@ -8,6 +8,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 func demHang(t *testing.T, app *App, cau string, args ...any) int {
@@ -151,5 +152,89 @@ func TestBangGiaNoiDungHoldTuDau(t *testing.T) {
 	}
 	if len(out.Rows) != 3 {
 		t.Fatalf("số hàng = %d, muốn 3", len(out.Rows))
+	}
+}
+
+// TestBangGiaBayGiaRequestDai: giá của request dài có trên bảng giá, và mất khi
+// người vận hành đặt giá vào hay giá ra.
+func TestBangGiaBayGiaRequestDai(t *testing.T) {
+	app := newTestApp(t)
+	seedBase(t, app.DB, "models.dev", "m", 2, 10, 1)
+	for _, cau := range []string{
+		`INSERT INTO pricing_base_tiers (source, model, above_tokens, input_per_mtok, output_per_mtok)
+		 VALUES ('models.dev', 'm', 272000, 4, 15)`,
+		`INSERT INTO host_models (model, seen_at) VALUES ('m', 1)`,
+	} {
+		if _, err := app.DB.SQL().Exec(cau); err != nil {
+			t.Fatal(err)
+		}
+	}
+	soBac := func() int {
+		_, body := call(t, app, "GET", "/pricing/effective", nil)
+		var out struct {
+			Rows []effectivePriceRow `json:"rows"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || len(out.Rows) != 1 {
+			t.Fatalf("đọc bảng giá: %v %s", err, body)
+		}
+		return len(out.Rows[0].Tiers)
+	}
+	if n := soBac(); n != 1 {
+		t.Fatalf("bảng giá bày %d bậc, muốn 1", n)
+	}
+	if status, body := call(t, app, "POST", "/pricing", []byte(`{"model":"m","output_per_mtok":9000000}`)); status != http.StatusOK {
+		t.Fatalf("đặt giá ra trả %d: %s", status, body)
+	}
+	if n := soBac(); n != 0 {
+		t.Fatalf("đã đặt giá phẳng mà bảng giá còn bày %d bậc", n)
+	}
+}
+
+// TestChiTietLogNoiBacGia: dòng chốt của request dài nói được bậc giá đã áp, đọc
+// từ ảnh chụp chứ không tra lại bảng giá hôm nay.
+func TestChiTietLogNoiBacGia(t *testing.T) {
+	app := newTestApp(t)
+	seedBase(t, app.DB, "models.dev", "m", 2, 10, 1)
+	now := store.Now()
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO pricing_base_tiers (source, model, above_tokens, input_per_mtok, output_per_mtok)
+		VALUES ('models.dev', 'm', 272000, 4, 15)`); err != nil {
+		t.Fatal(err)
+	}
+	gieoKey(t, app, "k1")
+	price, err := pricing.Resolve(app.DB, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, vao := range map[string]int64{"r-ngan": 272_000, "r-dai": 272_001} {
+		p := price
+		p.Rate = p.Rate.For(tokens.Shape{UncachedInput: vao})
+		if _, err := app.DB.SQL().Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, model_requested, model_resolved, started_at, finalized_at, outcome)
+			VALUES (?, 'k1', 'u-k1', 'm', 'm', ?, ?, 'ok')`, id, now, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.DB.SQL().Exec(`
+			INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id, model, uncached_input, rate_json, settled_at)
+			VALUES (?, 'served', 'served', 'k1', 'u-k1', 'm', ?, ?, ?)`,
+			id, vao, pricing.Snapshot(p, 1, pricing.TokenRatio{}), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := app.DB.SQL().Exec(`DELETE FROM pricing_base`); err != nil {
+		t.Fatal(err)
+	}
+	for id, bac := range map[string]int64{"r-ngan": 0, "r-dai": 272_000} {
+		_, body := call(t, app, "GET", "/logs/attempts?request_id="+id, nil)
+		var out struct {
+			Settlements []settlementRow `json:"settlements"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || len(out.Settlements) != 1 {
+			t.Fatalf("%s: %v %s", id, err, body)
+		}
+		tier := out.Settlements[0].PriceTier
+		if (tier != nil) != (bac > 0) || (tier != nil && (tier.Above != bac || tier.InputPerMtok != 4_000_000)) {
+			t.Errorf("%s: bậc giá = %+v, muốn ngưỡng %d", id, tier, bac)
+		}
 	}
 }

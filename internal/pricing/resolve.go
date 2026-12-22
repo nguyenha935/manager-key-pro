@@ -20,11 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // ErrUnpriced nghĩa là không nguồn nào nêu giá đầy đủ cho model.
@@ -41,6 +43,10 @@ type Rate struct {
 	// cho mỗi lượt (cùng hệ đơn vị micro-credit với các trường trên).
 	PerCallCredit  float64 `json:"per_call_credit"`
 	HoldMultiplier float64 `json:"hold_multiplier"`
+	// Tiers là các bậc giá của request dài, theo ngưỡng tăng dần. Applied là bậc
+	// đã tính tiền cho một lượt, chỉ có trong ảnh chụp của dòng chốt, xem For.
+	Tiers   []PriceTier `json:"tiers,omitempty"`
+	Applied *PriceTier  `json:"applied_tier,omitempty"`
 	// Free đánh dấu một đơn giá miễn phí CÓ CHỦ ĐÍCH.
 	//
 	// Nó tồn tại để phân biệt "không thu vì đã quyết định như vậy" với "ra 0
@@ -48,6 +54,17 @@ type Rate struct {
 	// cả khi cờ này bật, nên một hàng LƯU TRONG BẢNG không cách nào trở thành
 	// miễn phí do tai nạn; chỉ đơn giá dựng trong mã mới đi qua được.
 	Free bool `json:"free,omitempty"`
+}
+
+// PriceTier là bộ giá áp cho CẢ request khi tổng token vào lớn hơn Above, cùng
+// đơn vị với Rate.
+type PriceTier struct {
+	Above             int64   `json:"above"`
+	InputPerMtok      float64 `json:"input_per_mtok"`
+	OutputPerMtok     float64 `json:"output_per_mtok"`
+	ReasoningPerMtok  float64 `json:"reasoning_per_mtok"`
+	CacheReadPerMtok  float64 `json:"cache_read_per_mtok"`
+	CacheWritePerMtok float64 `json:"cache_write_per_mtok"`
 }
 
 // Resolved là đơn giá kèm xuất xứ, để màn hình bảng giá nói được vì sao một
@@ -293,6 +310,24 @@ func (a adminPrice) over(db reader, s Resolved) Resolved {
 	if a.cacheWrite.Valid {
 		r.CacheWritePerMtok, out.CacheWriteFrom = a.cacheWrite.Float64, ""
 	}
+	// Giá vào hay giá ra người vận hành đặt là một giá phẳng cho mọi độ dài, nên
+	// nó thay luôn các bậc. Chỉ đặt ô khác thì bậc còn, và ô đã gõ thắng ở mọi bậc.
+	r.Tiers = nil
+	if !a.in.Valid && !a.out.Valid && !a.perCall.Valid {
+		r.Tiers = slices.Clone(s.Tiers)
+	}
+	for i := range r.Tiers {
+		t := &r.Tiers[i]
+		if a.reason.Valid {
+			t.ReasoningPerMtok = a.reason.Float64
+		}
+		if a.cacheRead.Valid {
+			t.CacheReadPerMtok = a.cacheRead.Float64
+		}
+		if a.cacheWrite.Valid {
+			t.CacheWritePerMtok = a.cacheWrite.Float64
+		}
+	}
 	if a.full {
 		out.Origin, out.Matched, out.Revision = "admin", a.name, a.revision
 	} else if !strings.HasPrefix(s.Origin, "admin") {
@@ -409,7 +444,7 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	// niêm yết qua nhà bán lại vẫn tra ra.
 	rows, err := db.Query(`
 		SELECT source, model, input_per_mtok, output_per_mtok,
-		       cached_per_mtok, cache_creation_per_mtok, per_call_credit, is_publisher, synced_at
+		       cached_per_mtok, cache_creation_per_mtok, per_call_credit, synced_at
 		  FROM pricing_base WHERE model = ? OR model LIKE ?`, name, "%/"+name)
 	if err != nil {
 		return Resolved{}, false
@@ -417,40 +452,28 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	defer func() { _ = rows.Close() }()
 
 	type candidate struct {
-		source        string
-		exact         bool
-		synced        int64
-		pub           bool
-		haveTok       bool
-		in, out       float64
-		perCall       sql.NullFloat64
-		cRead, cWrite sql.NullFloat64
+		BaseRow
+		exact  bool
+		synced int64
 	}
 	list := make([]candidate, 0, 4)
 	for rows.Next() {
-		var (
-			c           candidate
-			model       string
-			in, out     sql.NullFloat64
-			isPublisher int
-		)
-		if errScan := rows.Scan(&c.source, &model, &in, &out, &c.cRead, &c.cWrite,
-			&c.perCall, &isPublisher, &c.synced); errScan != nil {
+		var c candidate
+		if errScan := rows.Scan(&c.Source, &c.Model, &c.InputPerMtok, &c.OutputPerMtok, &c.CachedPerMtok,
+			&c.CacheCreationPerMtok, &c.PerCallCredit, &c.synced); errScan != nil {
 			continue
 		}
-		c.exact = model == name
-		hasTok := in.Valid && out.Valid
-		hasCall := c.perCall.Valid && c.perCall.Float64 > 0
-		if !hasTok && !hasCall {
-			continue
+		c.exact = c.Model == name
+		if c.InputPerMtok == nil || c.OutputPerMtok == nil {
+			if c.PerCallCredit == nil || *c.PerCallCredit <= 0 {
+				continue
+			}
+			// Nửa giá token không phải là giá, kể cả ở hàng tính theo lượt.
+			c.InputPerMtok, c.OutputPerMtok = nil, nil
 		}
-		c.haveTok = hasTok
-		if hasTok {
-			c.in, c.out = in.Float64, out.Float64
-		}
-		c.pub = isPublisher != 0
 		list = append(list, c)
 	}
+	_ = rows.Close()
 	if len(list) == 0 {
 		return Resolved{}, false
 	}
@@ -459,15 +482,15 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	// giá của router bán lại không được góp một ô nào, kể cả ô mà danh mục công
 	// khai để trống: trộn hai bậc trong một hàng giá cho ra một bộ số không
 	// nhà cung cấp nào từng công bố.
-	tier := sourceTier(list[0].source)
+	tier := sourceTier(list[0].Source)
 	for _, c := range list[1:] {
-		if t := sourceTier(c.source); t < tier {
+		if t := sourceTier(c.Source); t < tier {
 			tier = t
 		}
 	}
 	same := make([]candidate, 0, len(list))
 	for _, c := range list {
-		if sourceTier(c.source) == tier {
+		if sourceTier(c.Source) == tier {
 			same = append(same, c)
 		}
 	}
@@ -491,10 +514,10 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	// Thứ tự ổn định để tên ghi vào Origin không đổi giữa hai lần chạy.
 	sort.SliceStable(same, func(i, j int) bool {
 		a, b := same[i], same[j]
-		if ra, rb := sourceRank(a.source), sourceRank(b.source); ra != rb {
+		if ra, rb := sourceRank(a.Source), sourceRank(b.Source); ra != rb {
 			return ra < rb
 		}
-		return a.source < b.source
+		return a.Source < b.Source
 	})
 
 	// TRONG CÙNG BẬC, LẤY MỨC CAO NHẤT CHO TỪNG Ô.
@@ -523,15 +546,21 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	// đều phải có, nên nó là thước để nhận cả hàng.
 	keep := same
 	if tier > 0 {
-		floorIn := same[0].in
+		in := func(c candidate) float64 {
+			if c.InputPerMtok == nil {
+				return 0
+			}
+			return *c.InputPerMtok
+		}
+		floorIn := in(same[0])
 		for _, c := range same[1:] {
-			if c.in > 0 && (floorIn <= 0 || c.in < floorIn) {
-				floorIn = c.in
+			if v := in(c); v > 0 && (floorIn <= 0 || v < floorIn) {
+				floorIn = v
 			}
 		}
 		keep = make([]candidate, 0, len(same))
 		for _, c := range same {
-			if floorIn > 0 && c.in > floorIn*outlierFactor {
+			if floorIn > 0 && in(c) > floorIn*outlierFactor {
 				continue
 			}
 			keep = append(keep, c)
@@ -541,84 +570,133 @@ func baseRow(db reader, name string) (Resolved, bool) {
 		}
 	}
 
-	// Mỗi ô lấy mức CAO NHẤT trong các hàng còn lại. Số 0 do nguồn nêu rõ là
-	// một giá trị thật, nghĩa là nhà cung cấp không thu khoản đó, nên nó tham
-	// gia phép chọn chứ không bị coi là ô trống.
-	pick := func(get func(candidate) (float64, bool)) (float64, string, bool) {
+	priced := make([]BaseRow, len(keep))
+	for i, c := range keep {
+		priced[i] = c.BaseRow
+	}
+	readTiers(db, name, priced)
+	out := highestCells(name, priced)
+	out.Revision = fmt.Sprintf("%d", keep[0].synced)
+	out.HoldMultiplier = holdDefault(db)
+	if !Valid(out.Rate) {
+		return Resolved{}, false
+	}
+	if out.PerCallCredit > 0 {
+		return out, true
+	}
+	// Bậc của request dài đi qua ĐÚNG phép chọn trên, với giá mà mỗi hàng tính cho
+	// một request dài như thế. Bậc không đổi ô nào so với bậc ngay dưới thì bỏ.
+	below := out.Rate.pricesFor(tokens.Shape{})
+	for _, above := range thresholds(priced) {
+		long := make([]BaseRow, len(priced))
+		for i, row := range priced {
+			long[i] = row.at(above)
+		}
+		tier := highestCells(name, long).Rate.pricesFor(tokens.Shape{})
+		if tier == below {
+			continue
+		}
+		below = tier
+		tier.Above = above
+		out.Tiers = append(out.Tiers, tier)
+	}
+	return out, true
+}
+
+// readTiers gắn bậc giá đã đồng bộ vào các hàng của một tên. Không đọc được thì
+// các hàng giữ giá thường: báo model chưa có giá ở đây là phục vụ nó miễn phí.
+func readTiers(db reader, name string, rows []BaseRow) {
+	found, err := db.Query(`
+		SELECT source, model, above_tokens, input_per_mtok, output_per_mtok,
+		       cached_per_mtok, cache_creation_per_mtok
+		  FROM pricing_base_tiers WHERE model = ? OR model LIKE ?`, name, "%/"+name)
+	if err != nil {
+		return
+	}
+	defer func() { _ = found.Close() }()
+	tiers := map[[2]string][]BaseTier{}
+	for found.Next() {
+		var (
+			source, model string
+			t             BaseTier
+		)
+		if found.Scan(&source, &model, &t.Above, &t.InputPerMtok, &t.OutputPerMtok,
+			&t.CachedPerMtok, &t.CacheCreationPerMtok) != nil {
+			continue
+		}
+		key := [2]string{source, model}
+		tiers[key] = append(tiers[key], t)
+	}
+	for i, row := range rows {
+		rows[i] = row.withTiers(tiers[[2]string{row.Source, row.Model}])
+	}
+}
+
+// highestCells dựng giá từ các hàng của một tên, mỗi ô lấy mức CAO NHẤT. Số 0 do
+// nguồn nêu rõ là một giá trị thật, nghĩa là nhà cung cấp không thu khoản đó, nên
+// nó tham gia phép chọn chứ không bị coi là ô trống.
+func highestCells(name string, rows []BaseRow) Resolved {
+	pick := func(get func(BaseRow) *float64) (float64, string, bool) {
 		var (
 			bestVal float64
 			bestSrc string
 			found   bool
 		)
-		for _, c := range keep {
-			v, ok := get(c)
-			if !ok {
+		for _, row := range rows {
+			v := get(row)
+			if v == nil {
 				continue
 			}
-			if !found || v > bestVal {
-				bestVal, bestSrc, found = v, c.source, true
+			if !found || *v > bestVal {
+				bestVal, bestSrc, found = *v, row.Source, true
 			}
 		}
 		return bestVal, bestSrc, found
 	}
 
-	inVal, inSrc, haveIn := pick(func(c candidate) (float64, bool) { return c.in, c.haveTok })
-	outVal, _, _ := pick(func(c candidate) (float64, bool) { return c.out, c.haveTok })
-	callVal, callSrc, haveCall := pick(func(c candidate) (float64, bool) {
-		return c.perCall.Float64, c.perCall.Valid && c.perCall.Float64 > 0
+	inVal, inSrc, haveIn := pick(func(r BaseRow) *float64 { return r.InputPerMtok })
+	outVal, _, _ := pick(func(r BaseRow) *float64 { return r.OutputPerMtok })
+	callVal, callSrc, haveCall := pick(func(r BaseRow) *float64 {
+		if r.PerCallCredit == nil || *r.PerCallCredit <= 0 {
+			return nil
+		}
+		return r.PerCallCredit
 	})
 	originSrc := inSrc
 	if !haveIn && haveCall {
 		originSrc = callSrc
 	}
 
-	r := Rate{
-		InputPerMtok:     usdToMicro(inVal),
-		OutputPerMtok:    usdToMicro(outVal),
-		ReasoningPerMtok: usdToMicro(outVal),
-		HoldMultiplier:   holdDefault(db),
-	}
+	out := Resolved{Model: name, Matched: name, Origin: "base:" + originSrc, source: originSrc}
+	r := &out.Rate
+	r.InputPerMtok = usdToMicro(inVal)
+	r.OutputPerMtok, r.ReasoningPerMtok = usdToMicro(outVal), usdToMicro(outVal)
 	if haveCall {
 		r.PerCallCredit = usdToMicro(callVal)
 	}
-	out := Resolved{Model: name, Matched: name, Origin: "base:" + originSrc, source: originSrc,
-		Revision: fmt.Sprintf("%d", keep[0].synced)}
 
-	readVal, readSrc, haveRead := pick(func(c candidate) (float64, bool) {
-		return c.cRead.Float64, c.cRead.Valid
-	})
+	readVal, readSrc, haveRead := pick(func(r BaseRow) *float64 { return r.CachedPerMtok })
 	if haveRead {
 		r.CacheReadPerMtok = usdToMicro(readVal)
 		if readSrc != inSrc {
 			out.CacheReadFrom = "nguồn " + readSrc
 		}
+	} else {
+		r.CacheReadPerMtok, out.CacheReadFrom = math.Round(r.InputPerMtok*cacheReadRatio), cacheFromRatio
 	}
-	writeVal, writeSrc, haveWrite := pick(func(c candidate) (float64, bool) {
-		return c.cWrite.Float64, c.cWrite.Valid
-	})
-	if haveWrite {
+	writeVal, writeSrc, haveWrite := pick(func(r BaseRow) *float64 { return r.CacheCreationPerMtok })
+	switch {
+	case haveWrite:
 		r.CacheWritePerMtok = usdToMicro(writeVal)
 		if writeSrc != inSrc {
 			out.CacheWriteFrom = "nguồn " + writeSrc
 		}
+	case chargesCacheWrite(name):
+		r.CacheWritePerMtok, out.CacheWriteFrom = math.Round(r.InputPerMtok*cacheWriteRatio), cacheFromRatio
+	default:
+		out.CacheWriteFrom = cacheWriteFree
 	}
-	if !haveRead {
-		r.CacheReadPerMtok, out.CacheReadFrom = math.Round(r.InputPerMtok*cacheReadRatio), cacheFromRatio
-	}
-	if !haveWrite {
-		if chargesCacheWrite(name) {
-			r.CacheWritePerMtok, out.CacheWriteFrom =
-				math.Round(r.InputPerMtok*cacheWriteRatio), cacheFromRatio
-		} else {
-			r.CacheWritePerMtok, out.CacheWriteFrom = 0, cacheWriteFree
-		}
-	}
-
-	if !Valid(r) {
-		return Resolved{}, false
-	}
-	out.Rate = r
-	return out, true
+	return out
 }
 
 // sourceTier là BẬC tin cậy của một nguồn giá. Bậc nhỏ thắng, và bậc dưới chỉ

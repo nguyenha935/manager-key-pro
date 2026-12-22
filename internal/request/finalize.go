@@ -294,8 +294,9 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// một kết nối khác trong lúc giao dịch ghi đang giữ khoá là đúng cách chuốc
 	// lấy SQLITE_BUSY.
 	multiplier := pricing.EffectiveMultiplier(e.DB, f.Provider, f.SelectedAuthID, f.KeyID)
-	// Ảnh chụp đơn giá phải mang chính hệ số vừa dùng để tính tiền, nếu không
-	// hàng chốt không dựng lại được phép tính của chính nó.
+	// Ảnh chụp đơn giá phải mang chính hệ số và bậc giá vừa dùng để tính tiền, nếu
+	// không hàng chốt không dựng lại được phép tính của chính nó.
+	price.Rate = price.Rate.For(result.Shape)
 	snapshot := pricing.Snapshot(price, multiplier, pricing.TokenRatio{
 		Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
 	})

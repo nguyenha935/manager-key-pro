@@ -9,10 +9,11 @@ import (
 
 // Cost tính tiền của một lượt, đơn vị micro-credit.
 //
-// Đây là phép nhân thẳng, không có nhánh rẽ nào. Sở dĩ được vậy là vì lớp token
-// đã chia số liệu thành năm khoản KHÔNG chồng lấn trước khi tới đây, nên mỗi
-// khoản chỉ việc nhân với đơn giá của nó. Bản trước để phép chia khoản nằm lẫn
-// trong phép nhân giá, và đó là chỗ sinh ra ba công thức khác nhau ở ba nơi.
+// Chọn bộ giá theo độ dài của request rồi nhân thẳng, không có nhánh rẽ nào khác.
+// Sở dĩ được vậy là vì lớp token đã chia số liệu thành năm khoản KHÔNG chồng lấn
+// trước khi tới đây, nên mỗi khoản chỉ việc nhân với đơn giá của nó. Bản trước để
+// phép chia khoản nằm lẫn trong phép nhân giá, và đó là chỗ sinh ra ba công thức
+// khác nhau ở ba nơi.
 //
 // Phần không phân loại được KHÔNG tính tiền: nó nằm trong Shape để nhìn thấy
 // được, chứ không phải để thu.
@@ -43,7 +44,7 @@ func UnclassifiedCost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
 	if rate.Free || rate.PerCallCredit > 0 || shape.Unclassified <= 0 {
 		return 0
 	}
-	return roundMicro(perMtok(shape.Unclassified, rate.InputPerMtok) * multiplier)
+	return roundMicro(perMtok(shape.Unclassified, rate.pricesFor(shape).InputPerMtok) * multiplier)
 }
 
 func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
@@ -57,12 +58,41 @@ func Cost(shape tokens.Shape, rate Rate, multiplier float64) int64 {
 		}
 		return roundMicro(rate.PerCallCredit * float64(units) * multiplier)
 	}
-	sum := perMtok(shape.UncachedInput, rate.InputPerMtok) +
-		perMtok(shape.CacheRead, rate.CacheReadPerMtok) +
-		perMtok(shape.CacheWrite, rate.CacheWritePerMtok) +
-		perMtok(shape.Output, rate.OutputPerMtok) +
-		perMtok(shape.Reasoning, rate.ReasoningPerMtok)
+	p := rate.pricesFor(shape)
+	sum := perMtok(shape.UncachedInput, p.InputPerMtok) +
+		perMtok(shape.CacheRead, p.CacheReadPerMtok) +
+		perMtok(shape.CacheWrite, p.CacheWritePerMtok) +
+		perMtok(shape.Output, p.OutputPerMtok) +
+		perMtok(shape.Reasoning, p.ReasoningPerMtok)
 	return roundMicro(sum * multiplier)
+}
+
+// pricesFor chọn bộ giá cho một lượt: bậc cao nhất mà tổng token vào VƯỢT ngưỡng,
+// không vượt bậc nào thì giá thường, với Above bằng 0. Tổng gồm cả phần đọc và
+// ghi cache, và cả request tính theo một bộ giá, đúng cách nhà cung cấp tính.
+func (r Rate) pricesFor(shape tokens.Shape) PriceTier {
+	p := PriceTier{
+		InputPerMtok: r.InputPerMtok, OutputPerMtok: r.OutputPerMtok, ReasoningPerMtok: r.ReasoningPerMtok,
+		CacheReadPerMtok: r.CacheReadPerMtok, CacheWritePerMtok: r.CacheWritePerMtok,
+	}
+	total := shape.UncachedInput + shape.CacheRead + shape.CacheWrite
+	for _, t := range r.Tiers {
+		if total > t.Above && t.Above > p.Above {
+			p = t
+		}
+	}
+	return p
+}
+
+// For là đơn giá này kèm bậc đã áp cho một lượt, để cất vào ảnh chụp. Các ô giá
+// thường và danh sách bậc giữ nguyên: phép đối chiếu tính lại tiền theo một số
+// token khác, và số ấy có thể rơi vào bậc khác.
+func (r Rate) For(shape tokens.Shape) Rate {
+	r.Applied = nil
+	if p := r.pricesFor(shape); p.Above > 0 && !r.Free && r.PerCallCredit <= 0 {
+		r.Applied = &p
+	}
+	return r
 }
 
 func perMtok(tokenCount int64, ratePerMtok float64) float64 {

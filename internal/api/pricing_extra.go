@@ -47,6 +47,8 @@ type effectivePriceRow struct {
 	CacheReadFrom  string  `json:"cache_read_from,omitempty"`
 	CacheWriteFrom string  `json:"cache_write_from,omitempty"`
 	PerCallCredit  float64 `json:"per_call_credit,omitempty"`
+	// Tiers là giá của request dài, xem pricing.PriceTier.
+	Tiers []pricing.PriceTier `json:"tiers,omitempty"`
 	// HoldMult là hệ số hold HIỆU LỰC, tức con số thật sự nhân vào phần thu
 	// trước. HoldOwn khác nil khi model đặt riêng, HoldFrom là model khác đã cho
 	// con số ấy (tên đã cắt hậu tố, đích của tên gọi khác); cả hai rỗng là đi theo
@@ -190,6 +192,7 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			row.CacheReadFrom = resolved.CacheReadFrom
 			row.CacheWriteFrom = resolved.CacheWriteFrom
 			row.PerCallCredit = resolved.PerCallCredit
+			row.Tiers = resolved.Tiers
 			row.HoldMult = resolved.HoldMultiplier
 			if resolved.HoldFrom == pricing.Canonical(model) {
 				row.HoldOwn = &row.HoldMult

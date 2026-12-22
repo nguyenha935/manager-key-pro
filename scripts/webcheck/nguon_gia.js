@@ -1,4 +1,5 @@
-// Cổng tĩnh: nhãn Nguồn giá và ô Hold của Bảng giá nói đúng giá đang thu.
+// Cổng tĩnh: nhãn Nguồn giá và ô Hold của Bảng giá nói đúng giá đang thu,
+// và giá của request dài đọc được bằng lời.
 //
 // Bản trước hễ model có hàng admin là ghi "admin đặt", kể cả khi hàng ấy chỉ sửa
 // một ô, chưa đủ để thành giá, hoặc đang bị tên gọi khác che. Chạy chính các hàm
@@ -13,12 +14,13 @@ const khuc = (tu, den) => {
   if (i < 0 || j < 0) throw new Error('không thấy đoạn ' + tu);
   return nguon.slice(i, j);
 };
+const usd = v => (v ? '$' + v / 1e6 : '-');
 const chu = html => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|').replace(/^\||\|$/g, '');
-const ctx = vm.createContext({ esc: s => String(s).replace(/</g, '&lt;') });
+const ctx = vm.createContext({ usd, fmtInt: n => String(n), esc: s => String(s).replace(/</g, '&lt;') });
 vm.runInContext('const pill = l => l; const two = (b, s) => b + "|" + s; const fmtHold = v => v + "×";'
-  + khuc('const originKind', 'async function renderPricing') + khuc('function holdCell', '/* Một ô giá cache')
-  + ';this.f = {originKind, originPill, holdCell};', ctx);
-const { originKind, originPill, holdCell } = ctx.f;
+  + khuc('const originKind', 'const usd = ') + khuc('const tierPrices', 'async function renderPricing') + khuc('function holdCell', '/* Hệ số hold mặc định')
+  + ';this.f = {originKind, originPill, holdCell, tierLine};', ctx);
+const { originKind, originPill, holdCell, tierLine } = ctx.f;
 
 const CA = [
   [{ origin: 'admin', admin_set: true }, 'admin', 'admin đặt'],
@@ -38,8 +40,11 @@ for (const [r, loai, nhan] of CA) {
 so('hold riêng', holdCell({ hold_multiplier: 0, hold_own: 0 }), '0×|model đặt riêng');
 so('hold của model khác', holdCell({ hold_multiplier: 3, hold_from: 'gpt-x' }), '3×|theo gpt-x');
 so('hold mặc định', holdCell({ hold_multiplier: 1 }), '1×|theo mặc định của hệ');
+// Request dài: nói rõ ngưỡng, và ô bằng 0 là miễn phí chứ không phải không biết.
+so('bậc giá', chu(tierLine({ above: 272000, input_per_mtok: 4e6, output_per_mtok: 15e6, cache_read_per_mtok: 2e5, cache_write_per_mtok: 0 })),
+  'Request dài hơn 272000 token vào (kể cả phần cache): cả request tính $4 vào · $15 ra · $0.2 đọc cache · $0 ghi cache');
 if (loi.length) {
   console.error('Bảng giá nói sai giá đang thu:\n  ' + loi.join('\n  '));
   process.exit(1);
 }
-console.log(`   ${CA.length} xuất xứ và 3 kiểu hold hiện đúng`);
+console.log(`   ${CA.length} xuất xứ, 3 kiểu hold và giá request dài hiện đúng`);

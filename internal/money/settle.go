@@ -122,6 +122,8 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 	// Một hệ số cho cả lần tính: tiền, token của gói và ảnh chụp đơn giá đều
 	// dùng đúng con số này.
 	in.Multiplier = heSoHopLe(in.Multiplier)
+	// Bậc giá của request dài chọn theo chính số token sắp ghi vào dòng này.
+	in.Price.Rate = in.Price.Rate.For(in.Shape)
 
 	charge, err := chargeOf(tx, in)
 	if err != nil {
