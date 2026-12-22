@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/request"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // Kết quả của lượt đếm token: hook trả lời ghi số, hook kết thúc ghi lỗi, và
@@ -201,4 +203,48 @@ func TestDongLuotDemConTreoLucKhoiDong(t *testing.T) {
 		t.Fatalf("lượt đếm = %+v, muốn failed plugin_restarted tại boot", row)
 	}
 	h.khôngTínhTiền("d1")
+}
+
+// TestLuotDemGhiHongThiDongLai: cơ sở dữ liệu bận đúng lúc ghi kết quả. Kết quả chỉ nằm
+// trong bộ nhớ, nên lần ghi sau, đi từ đường nào, cũng phải ghi đúng kết quả ấy: hook
+// kết thúc tới sau không mang số token.
+func TestLuotDemGhiHongThiDongLai(t *testing.T) {
+	for tên, ghiLại := range map[string]func(h *harness){
+		"hook kết thúc": func(h *harness) { h.complete("d1", "succeeded", 200, "") },
+		"vòng dọn": func(h *harness) {
+			if n := h.engine.SettleStale(store.Now(), request.StaleAfter); n != 1 {
+				h.t.Errorf("vòng dọn đóng %d lượt, muốn 1", n)
+			}
+		},
+		"tắt plugin": func(h *harness) { h.engine.Flush() },
+	} {
+		t.Run(tên, func(t *testing.T) {
+			h := newHarness(t)
+			h.admitCount("d1")
+			chặn := func(câu string) {
+				if _, err := h.db.SQL().Exec(câu); err != nil {
+					t.Fatal(err)
+				}
+			}
+			chặn(`CREATE TRIGGER ban BEFORE UPDATE ON requests BEGIN SELECT RAISE(ABORT, 'database is locked'); END`)
+			h.body("d1", 200, `{"input_tokens":8538}`)
+			h.complete("d1", "succeeded", 200, "")
+			if h.requestRow("d1").HasFinal {
+				t.Fatal("tiền đề sai: hai lần ghi đầu phải hỏng")
+			}
+			chặn(`DROP TRIGGER ban`)
+
+			ghiLại(h)
+			if r := h.requestRow("d1"); r.Outcome != "ok" || r.FinalizedBy != "body" {
+				t.Errorf("lượt đếm = %+v, muốn ok tại body", r)
+			}
+			if c := h.countRow("d1"); c.Tokens == nil || *c.Tokens != 8538 {
+				t.Errorf("số token %v, muốn 8538", c.Tokens)
+			}
+			if n := h.engine.InFlight(); n != 0 {
+				t.Errorf("còn %d request trong bộ nhớ, muốn 0", n)
+			}
+			h.khôngTínhTiền("d1")
+		})
+	}
 }

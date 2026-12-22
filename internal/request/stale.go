@@ -23,7 +23,7 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // CHỐT LẠI thì không chờ idle và không kể loại: số liệu đã có đủ, chỉ thiếu lần
 // ghi. Embeddings, Rerank, Decision và Live chỉ gọi cửa chốt đúng một lần, nên
 // trước đây một lần SQLITE_BUSY ở đó giữ phần giữ chỗ của khách tới lúc khởi động
-// lại, rồi hoàn nguyên một lượt đã phục vụ.
+// lại, rồi hoàn nguyên một lượt đã phục vụ. Lượt đếm token cũng ghi lại ở đây.
 //
 // VÌ SAO CẦN. Request chat chỉ được chốt khi một hook của máy chủ tới: khung
 // cuối, thân phản hồi, hoặc lượt kết thúc. Ngày 2026-11-13 plugin nghẽn mười
@@ -53,33 +53,41 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 	e.settleTools("", ByStale)
 	cutoff := now - idle.Milliseconds()
-	return e.settleAgain() + e.settleEach(func(f *flow) (finalInput, bool) {
-		return finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale},
-			f.Kind == KindChat && f.retry.Load() == nil && f.lastSeen.Load() <= cutoff
+	return e.settleAgain() + e.settleEach(func(f *flow) func() {
+		if f.Kind != KindChat || f.retry.Load() != nil || f.lastSeen.Load() > cutoff {
+			return nil
+		}
+		return func() {
+			e.settle(f, finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale})
+		}
 	})
 }
 
 // settleAgain chốt lại những request mà lần chốt trước ghi hỏng, bằng đúng số liệu
 // của lần ấy.
 func (e *Engine) settleAgain() int {
-	return e.settleEach(func(f *flow) (finalInput, bool) {
+	return e.settleEach(func(f *flow) func() {
 		if in := f.retry.Load(); in != nil {
-			return *in, true
+			return func() { e.settle(f, *in) }
 		}
-		return finalInput{}, false
+		if r := f.countRetry.Load(); r != nil {
+			return func() { e.closeCount(f, *r) }
+		}
+		return nil
 	})
 }
 
-// settleEach chốt mọi request mà chọn nhận, và trả số request đã chốt.
-func (e *Engine) settleEach(chọn func(*flow) (finalInput, bool)) int {
+// settleEach chạy phép chốt mà chọn trả về cho từng request, nil là bỏ qua, và trả
+// số request đã chốt.
+func (e *Engine) settleEach(chọn func(*flow) func()) int {
 	settled := 0
 	e.flows.Range(func(_, v any) bool {
 		f, ok := v.(*flow)
 		if !ok {
 			return true
 		}
-		in, nhận := chọn(f)
-		if !nhận {
+		chốt := chọn(f)
+		if chốt == nil {
 			return true
 		}
 		f.mu.Lock()
@@ -88,7 +96,7 @@ func (e *Engine) settleEach(chọn func(*flow) (finalInput, bool)) int {
 		if skip {
 			return true
 		}
-		e.settle(f, in)
+		chốt()
 		f.mu.Lock()
 		if f.Finalized {
 			settled++

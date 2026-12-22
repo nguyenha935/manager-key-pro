@@ -248,6 +248,8 @@ type flow struct {
 	// chốt lại bằng đúng số liệu ấy. Lần chốt thành công gỡ cả flow nên không ai
 	// phải xoá nó.
 	retry atomic.Pointer[finalInput]
+	// countRetry là cùng thứ ấy cho lượt đếm token, vốn không đi qua settle.
+	countRetry atomic.Pointer[countResult]
 
 	// lastSeen là mốc mili giây lần cuối một hook của máy chủ tìm tới request
 	// này, xem lookup. SettleStale đọc nó để biết máy chủ đã im với request ấy
