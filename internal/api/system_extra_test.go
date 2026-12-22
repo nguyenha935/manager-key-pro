@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -517,5 +519,80 @@ func TestKeysRenewMovesRealQuota(t *testing.T) {
 	if status, _ = call(t, app, "POST", "/keys/renew",
 		[]byte(`{"key_id":"k1","replenish":[{"id":"kp-lạ","amount":10}]}`)); status != http.StatusBadRequest {
 		t.Errorf("id dòng lạ trả %d, mong 400", status)
+	}
+}
+
+// TestBackupLonNamLaiTrenMayChu: bản chụp vượt trần không đi qua bộ nhớ của CPA
+// mà nằm lại cạnh tệp dữ liệu, và câu trả lời nói nó ở đâu.
+func TestBackupLonNamLaiTrenMayChu(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	cũ := maxTảiVề
+	maxTảiVề = 1
+	t.Cleanup(func() { maxTảiVề = cũ })
+
+	status, body := call(t, app, "GET", "/backup", nil)
+	var out struct {
+		Path    string `json:"path"`
+		Bytes   int64  `json:"bytes"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &out); status != http.StatusOK || err != nil {
+		t.Fatalf("GET /backup trả %d, %v: %.200s", status, err, body)
+	}
+	tệp, err := os.Stat(out.Path)
+	if err != nil || tệp.Size() != out.Bytes || out.Message == "" {
+		t.Fatalf("câu trả lời %+v không khớp tệp trên đĩa: %v", out, err)
+	}
+	if runtime.GOOS != "windows" && tệp.Mode().Perm() != 0o600 {
+		t.Errorf("bản sao lưu có quyền %v, muốn 0600: nó mang băm key và số dư", tệp.Mode().Perm())
+	}
+	db, err := store.Open(out.Path)
+	if err != nil {
+		t.Fatalf("mở bản sao lưu: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	if err = db.SQL().QueryRow(`SELECT COUNT(*) FROM settlements`).Scan(&n); err != nil || n == 0 {
+		t.Errorf("bản sao lưu thiếu dòng chốt: %d, %v", n, err)
+	}
+	if còn, _ := filepath.Glob(out.Path[:strings.LastIndex(out.Path, ".backup-")] + "*.tmp"); len(còn) != 0 {
+		t.Errorf("còn tệp tạm: %v", còn)
+	}
+}
+
+// TestRestoreNhanBanCuHon: bản sao lưu của một bản plugin cũ hơn vẫn nhận, vì
+// lần mở kế tiếp tự nâng lược đồ của nó.
+func TestRestoreNhanBanCuHon(t *testing.T) {
+	app := newTestApp(t)
+	_, backup := call(t, app, "GET", "/backup", nil)
+	nguồn := filepath.Join(t.TempDir(), "cu.db")
+	if err := os.WriteFile(nguồn, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := sql.Open("sqlite", "file:"+nguồn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.Exec(`UPDATE schema_meta SET version = ?`, store.SchemaVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.Close()
+	if status, body := call(t, app, "POST", "/restore", restorePayload(t, nguồn)); status != http.StatusOK {
+		t.Fatalf("bản sao lưu cũ hơn một bậc bị từ chối %d: %s", status, body)
+	}
+}
+
+// TestBackupMotLuotMoiLuc: bấm hai lần không tạo hai bản chụp chồng nhau.
+func TestBackupMotLuotMoiLuc(t *testing.T) {
+	app := newTestApp(t)
+	đangSaoLưu.Lock()
+	status, body := call(t, app, "GET", "/backup", nil)
+	đangSaoLưu.Unlock()
+	if status == http.StatusOK || !strings.Contains(string(body), "đang chạy") {
+		t.Fatalf("lượt thứ hai trả %d: %.200s", status, body)
+	}
+	if status, _ = call(t, app, "GET", "/backup", nil); status != http.StatusOK {
+		t.Fatalf("lượt sau khi xong trả %d", status)
 	}
 }

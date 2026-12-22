@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // mở tệp sao lưu để đọc dấu phiên bản lược đồ
 
+	"github.com/nguyenha935/manager-key-pro/internal/dia"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -39,16 +41,43 @@ func dbFilePath(a *App) (string, error) {
 	return path, nil
 }
 
-// backupExport xuất một bản chụp NHẤT QUÁN của cơ sở dữ liệu.
+// maxTảiVề là cỡ lớn nhất của bản chụp còn trả qua trình duyệt.
+//
+// Tuyến quản trị trả lời bằng JSON base64 qua cổng plugin, nên mỗi byte của bản
+// chụp nằm trong bộ nhớ của CPA năm, sáu lần: đo trên tệp 147 MB, đỉnh 757 MB
+// chỉ ở phía plugin. Tệp 2 GB thì hệ điều hành giết CPA, và mọi khách đứt theo.
+// Biến chứ không phải hằng để phép kiểm hạ được nó.
+var maxTảiVề int64 = 100 << 20
+
+// đangSaoLưu cho đúng một bản chụp chạy mỗi lúc. Chụp 2 GB mất hơn hai mươi giây:
+// bấm hai lần thì hai lượt chiếm hết chỗ của màn hình, khách mở trang nào cũng nhận
+// "hệ đang bận", và mỗi lượt hỏi ổ đĩa mà không biết lượt kia đang ghi.
+var đangSaoLưu sync.Mutex
+
+// backupExport xuất một bản chụp NHẤT QUÁN của cơ sở dữ liệu. Bản nhỏ trả thẳng
+// cho trình duyệt; bản lớn nằm lại trên máy chủ, cạnh tệp dữ liệu, và câu trả
+// lời nói nó ở đâu.
 //
 // VACUUM INTO là cách duy nhất lấy được bản chụp đó khi tệp đang được ghi: nó
 // chạy trong một giao dịch đọc, nên bản ra không bao giờ chứa nửa giao dịch của
 // người khác. Chép tệp bằng tay trong lúc WAL đang mở thì chép về một tệp cụt,
 // vì phần mới nhất còn nằm ở tệp -wal chưa nhập vào.
 func backupExport(a *App, c *Ctx) (any, error) {
+	if !đangSaoLưu.TryLock() {
+		return nil, fmt.Errorf("%w: một bản sao lưu khác đang chạy, chờ nó xong", errUnavailable)
+	}
+	defer đangSaoLưu.Unlock()
 	dbPath, errPath := dbFilePath(a)
 	if errPath != nil {
 		return nil, errPath
+	}
+	var cỡ int64
+	if errCỡ := a.DB.SQL().QueryRow(
+		`SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&cỡ); errCỡ != nil {
+		return nil, fmt.Errorf("hỏi cỡ cơ sở dữ liệu: %w", errCỡ)
+	}
+	if errĐĩa := dia.ĐủChỗ(dbPath, cỡ); errĐĩa != nil {
+		return nil, fmt.Errorf("%w: %v", errUnavailable, errĐĩa)
 	}
 	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
 	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.
@@ -67,6 +96,22 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	}
 	if _, errVacuum := a.DB.SQL().Exec(`VACUUM INTO ?`, tmp); errVacuum != nil {
 		return nil, fmt.Errorf("chụp cơ sở dữ liệu: %w", errVacuum)
+	}
+	bảnChụp, errStat := os.Stat(tmp)
+	if errStat != nil {
+		return nil, fmt.Errorf("đọc bản chụp: %w", errStat)
+	}
+	if bảnChụp.Size() > maxTảiVề {
+		đích := fmt.Sprintf("%s.backup-%s", dbPath, time.Now().UTC().Format("20060102-150405"))
+		if errĐổi := os.Rename(tmp, đích); errĐổi != nil {
+			return nil, fmt.Errorf("đặt bản sao lưu: %w", errĐổi)
+		}
+		return map[string]any{
+			"path":  đích,
+			"bytes": bảnChụp.Size(),
+			"message": "Bản sao lưu quá lớn để tải qua trình duyệt nên nằm lại trên máy chủ, cạnh tệp dữ liệu. " +
+				"Chép nó sang máy khác rồi xoá ở đây: mỗi lần bấm tạo thêm một tệp cỡ này.",
+		}, nil
 	}
 	data, errRead := os.ReadFile(tmp)
 	if errRead != nil {
@@ -166,11 +211,12 @@ func restoreUpload(a *App, c *Ctx) (any, error) {
 		_ = os.Remove(staging)
 		return nil, errVersion
 	}
-	if version != store.SchemaVersion {
-		// Tệp của bản cũ mang phiên bản 37; mở nó bằng mã này sẽ đọc sai mọi
-		// bảng. Từ chối trước khi để lại tệp nào là chỗ duy nhất chặn được.
+	if version < 1 || version > store.SchemaVersion {
+		// Tệp bậc thấp hơn thì nhận: lần mở kế tiếp tự nâng nó lên. Bậc CAO hơn
+		// là tệp của một bản mới hơn, mã này đọc sai mọi bảng của nó. Từ chối
+		// trước khi để lại tệp nào là chỗ duy nhất chặn được.
 		_ = os.Remove(staging)
-		return nil, fmt.Errorf("%w: tệp sao lưu mang lược đồ phiên bản %d, mã nguồn đọc phiên bản %d",
+		return nil, fmt.Errorf("%w: tệp sao lưu mang lược đồ phiên bản %d, bản đang chạy đọc tới phiên bản %d",
 			errBadRequest, version, store.SchemaVersion)
 	}
 	target := fmt.Sprintf("%s.restored-%d", dbPath, now)

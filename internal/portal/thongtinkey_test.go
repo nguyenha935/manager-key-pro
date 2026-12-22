@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -23,6 +24,17 @@ func datGioiHan(t *testing.T, db *store.DB, keyID string) {
 	if _, err := db.SQL().Exec(`INSERT INTO key_account_bindings (key_id, account_ref, created_at) VALUES (?, ?, ?), (?, ?, ?)`,
 		keyID, "codex:codex-chu.thu@example.com.json", store.Now(), keyID, "codex:codex-khac@example.com.json", store.Now()); err != nil {
 		t.Fatalf("gán credential cho key: %v", err)
+	}
+	// Một dòng gói ghim đúng một tài khoản: phạm vi nguồn của nó là mã credential.
+	k, err := keys.ByID(db, keyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trần := int64(1000)
+	if _, err := plans.Attach(db, plans.AttachInput{KeyID: keyID, UserID: k.UserID, QuotaMode: plans.ModeRolling, CreatedBy: "thu",
+		Lines: []plans.Line{{Dimension: plans.DimensionToken, TotalAmount: &trần, WindowHours: 24,
+			ScopeRefs: []string{"codex:codex-chu.thu@example.com.json"}}}}); err != nil {
+		t.Fatalf("gắn gói ghim nguồn: %v", err)
 	}
 }
 
@@ -49,6 +61,17 @@ func TestKiemKeyCongKhaiCoThongTinKhongLoBiMat(t *testing.T) {
 	for _, bíMật := range []string{"example.com", "203.0.113.7", "10.0.0.0/8"} {
 		if strings.Contains(raw, bíMật) {
 			t.Errorf("kiểm key công khai lộ %q", bíMật)
+		}
+	}
+	// Chủ key thấy dải IP của mình, nhưng mã credential thì không ai ngoài người
+	// vận hành được thấy.
+	for _, đường := range []string{"/me/keys", "/me/keys/detail?id=" + k.ID, "/v1/key/check"} {
+		_, thô := h.callRaw(chu, "GET", đường, nil, bearer)
+		if strings.Contains(thô, "example.com") || strings.Contains(thô, "codex-chu") {
+			t.Errorf("%s lộ mã credential: %s", đường, thô)
+		}
+		if !strings.Contains(thô, "codex (một tài khoản)") {
+			t.Errorf("%s không nói dòng gói áp cho một tài khoản codex: %s", đường, thô)
 		}
 	}
 	_, out := h.call(h.client(), "GET", "/v1/key/check", nil, bearer)

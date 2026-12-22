@@ -5253,35 +5253,53 @@ async function saveReferral(){
   } catch(e){ fail(e); }
 }
 function sysBackup(){
-  return '<div class="card" style="max-width:720px;margin:0 auto"><div class="card-head"><div><h3>Sao lưu & phục hồi</h3><p>Xoá plugin là mất toàn bộ user, ví và key. Tải DB về định kỳ và cất ở nơi riêng.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + '<div>'+btn('Tải bản sao lưu', 'primary', 'download', 'downloadBackup()')+'</div>'
-    + '<div class="note bad">Phục hồi sẽ thay toàn bộ dữ liệu hiện tại bằng tệp được chọn. Chỉ nhận tệp SQLite do chính plugin sao lưu.</div>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="file" id="restore-file" accept=".db,.sqlite" style="width:auto">'+btn('Phục hồi từ tệp', 'danger', '', 'doRestore()')+'</div></div></div>';
+  return '<div class="card" style="max-width:720px;margin:0 auto"><div class="card-head"><div><h3>Sao lưu & phục hồi</h3><p>Xoá plugin là mất toàn bộ user, ví và key. Tạo bản sao lưu định kỳ và cất ở máy khác. Tệp trên 100 MB nằm lại trên máy chủ thay vì tải qua trình duyệt.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
+    + '<div>'+btn('<span>Tạo bản sao lưu</span>', 'primary', 'download', 'downloadBackup()', 'id="sao-luu"')+'</div>'
+    + '<div class="note warn">Trang này chỉ kiểm tệp rồi đặt nó cạnh dữ liệu đang chạy. Dữ liệu chỉ được thay khi bạn dừng CPA và đổi tên tệp, theo các bước hiện ra sau khi gửi. Chỉ nhận tệp do chính plugin sao lưu.</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="file" id="restore-file" accept=".db,.sqlite" style="width:auto">'+btn('Gửi tệp phục hồi', '', '', 'doRestore()')+'</div></div></div>';
 }
 async function downloadBackup(){
+  const nut = document.getElementById('sao-luu');
+  if (nut){ nut.disabled = true; nut.lastChild.textContent = 'Đang chụp dữ liệu…'; }
   try {
     const r = await fetch(MGMT_BASE + '/backup', {headers:{'Authorization':'Bearer '+mgmtKey}});
-    if (!r.ok) throw new Error('Sao lưu: '+r.status);
-    const blob = await r.blob();
+    const laJSON = (r.headers.get('Content-Type') || '').includes('json');
+    const d = laJSON ? await r.json().catch(() => ({})) : null;
+    if (!r.ok) throw new Error((d && d.error) || ('Sao lưu: '+r.status));
+    if (d){ tepTrenMayChu('Đã tạo bản sao lưu trên máy chủ', d); return; }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(await r.blob());
     a.download = 'manager-key-pro-'+new Date().toISOString().slice(0,10)+'.db';
     a.click();
     ok('Đang tải bản sao lưu');
   } catch(e){ fail(e); }
+  finally { if (nut){ nut.disabled = false; nut.lastChild.textContent = 'Tạo bản sao lưu'; } }
 }
+/* tepTrenMayChu nói một tệp đang nằm ở đâu trên máy chủ và việc còn phải làm.
+ * Hộp thoại chứ không phải thông báo: thông báo tự tắt, mà người đọc còn phải
+ * làm theo từng bước. */
+function tepTrenMayChu(dau, d){
+  showDialog({head: dau, sub: fmtInt(Math.ceil(Number(d.bytes||0)/1048576))+' MB', width: 640,
+    body: '<div class="pubbox"><span class="url">'+escFromHost(d.path)+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText('+jsArg(unescapeFromHost(d.path))+')')+'</div><p style="margin-top:12px">'+escFromHost(d.message)+'</p>',
+    actions: btn('Đóng', 'primary', '', 'closeDialog()')});
+}
+const TRAN_TEP_PHUC_HOI = 100*1024*1024;
 function doRestore(){
   const f = document.getElementById('restore-file').files[0];
   if (!f){ bad('Chọn tệp sao lưu trước'); return; }
-  confirmDialog('Phục hồi dữ liệu', 'Toàn bộ dữ liệu hiện tại bị thay bằng '+esc(f.name)+'. Không hoàn tác được.', 'Phục hồi', async () => {
+  if (f.size > TRAN_TEP_PHUC_HOI){
+    bad('Tệp quá lớn để gửi qua trình duyệt', 'Chép tệp lên máy chủ, dừng CPA, thay tệp dữ liệu ghi ở tab Đường dẫn, xoá hai tệp -wal và -shm cạnh nó, rồi khởi động lại.');
+    return;
+  }
+  confirmDialog('Gửi tệp phục hồi', 'Kiểm '+esc(f.name)+' rồi đặt nó cạnh dữ liệu đang chạy. Dữ liệu hiện tại chưa bị thay.', 'Gửi tệp', async () => {
     try {
       const buf = await f.arrayBuffer();
       const r = await fetch(MGMT_BASE + '/restore', {method:'POST', headers:{'Authorization':'Bearer '+mgmtKey, 'Content-Type':'application/octet-stream'}, body: buf});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || ('Phục hồi: '+r.status));
-      ok('Phục hồi xong'); navigate('dashboard');
+      tepTrenMayChu('Đã nhận tệp, chưa thay dữ liệu', data);
     } catch(e){ fail(e); }
-  }, true);
+  });
 }
 const boolSetting = v => ['1','true','yes','on'].includes(String(v||'').toLowerCase());
 function sysSettings(s, cổng){
