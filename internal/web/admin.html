@@ -1207,7 +1207,7 @@ function keyMenu(btnEl, k){
     {label:'Tạo chuỗi mới', fn:'()=>regenerateKey(\''+k.id+'\')', icon:'refresh'},
   ];
   if (k.status === 'active') items.push({label:'Tạm tắt', fn:'()=>setKeyStatus(\''+k.id+'\',\'disabled\')'});
-  if (k.status === 'disabled') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
+  if (k.status === 'disabled' || k.status === 'banned') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
   if (k.status !== 'banned') items.push({label:'Thu hồi', fn:'()=>setKeyStatus(\''+k.id+'\',\'banned\')', danger:true});
   items.push({label:'Xoá key', fn:'()=>deleteKey(\''+k.id+'\')', icon:'trash', danger:true});
   openMenu(btnEl, items);

@@ -118,7 +118,14 @@ const fetch = async (url, o = {}) => {
     ['$1 Credit còn lại', '3.500 Token còn lại', 'Không giới hạn']);
   delete key.plans;
 
+  /* ===== Menu ⋯ chỉ mời việc làm được, và mời đủ ===== */
+  const menu = async ma => [...(await lam(ma)).ve.matchAll(/<button class="[^"]*" onclick="closeMenus\(\);[^"]*">(?:<svg.*?<\/svg>)?([^<]*)</g)].map(m => m[1]);
+  const nut = '{getBoundingClientRect: () => ({top: 0, bottom: 0, right: 0})}';
+  for (const [status, muon] of [['active', ['Tạm tắt', 'Thu hồi']], ['disabled', ['Bật lại', 'Thu hồi']], ['banned', ['Bật lại']], ['expired', ['Thu hồi']]]) {
+    la('việc đổi trạng thái cho key ' + status, (await menu(`keyMenu(${nut}, {id: 'k_1', status: '${status}'})`)).filter(x => ['Tạm tắt', 'Bật lại', 'Thu hồi'].includes(x)), muon);
+  }
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
