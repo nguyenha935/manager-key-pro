@@ -1020,7 +1020,7 @@ const metricValue = Shared.metricValue;
 const metricText = Shared.metricText;
 const metricLabel = Shared.metricLabel;
 function uaQuery(){
-  const p = new URLSearchParams({range: ua.range, group: ua.group, metric: ua.metric});
+  const p = new URLSearchParams({range: ua.range, group: ua.group, metric: ua.metric, tz: new Date().getTimezoneOffset()});
   if (ua.keyId) p.set('key_id', ua.keyId);
   return '/usage/analytics?' + p.toString();
 }

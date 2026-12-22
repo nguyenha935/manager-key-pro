@@ -26,6 +26,7 @@ func usageAnalytics(a *App, c *Ctx) (any, error) {
 		Range:    c.Str("range"),
 		Group:    c.Str("group"),
 		Metric:   c.Str("metric"),
+		TZ:       c.Str("tz"),
 		KeyID:    c.Str("key_id"),
 		UserID:   c.Str("user_id"),
 		Provider: c.Str("provider"),

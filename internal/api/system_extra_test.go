@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/usage"
@@ -119,6 +120,24 @@ func TestAnalyticsTienVaTokenChiTuBangChotTien(t *testing.T) {
 	// Hai request: một có dòng chốt, một không. Cả hai đều là lượt đã xảy ra.
 	if total, _ := analyticsTotal(t, app, "request"); total != 2 {
 		t.Errorf("số lượt = %d, mong 2 (đếm cả request không có dòng chốt)", total)
+	}
+}
+
+// TestAnalyticsCotNgayTheoGioNguoiXem: trang quản trị gửi múi giờ của trình
+// duyệt, và cột một ngày phải bắt đầu lúc 0 giờ của người xem.
+func TestAnalyticsCotNgayTheoGioNguoiXem(t *testing.T) {
+	app := newTestApp(t)
+	for tz, đầuNgày := range map[string]string{"-420": "17:00", "": "00:00"} {
+		_, body := call(t, app, "GET", "/usage/analytics?range=30d&tz="+tz, nil)
+		var out struct {
+			Buckets []usage.Bucket `json:"buckets"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || len(out.Buckets) != 31 {
+			t.Fatalf("tz=%q: %d cột (lỗi %v), muốn 31", tz, len(out.Buckets), err)
+		}
+		if giờ := time.UnixMilli(out.Buckets[0].Start).UTC().Format("15:04"); giờ != đầuNgày {
+			t.Errorf("tz=%q: cột bắt đầu lúc %s giờ UTC, muốn %s", tz, giờ, đầuNgày)
+		}
 	}
 }
 

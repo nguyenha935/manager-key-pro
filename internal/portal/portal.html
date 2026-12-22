@@ -251,6 +251,8 @@ const api = (path, opts) => {
   });
 };
 const get = p => api(p);
+/* Múi giờ của người xem, để máy chủ chia cột một ngày đúng ngày lịch của họ. */
+const muiGio = () => 'tz='+new Date().getTimezoneOffset();
 /* Bấm đúp "Mua" gửi hai lệnh y hệt nhau và trừ ví hai lần. Lệnh trùng với lệnh
  * đang chạy bị bỏ như một lượt đã bị thay. */
 const _dangGui = new Set();
@@ -754,11 +756,11 @@ async function doCheck(){
       const host = document.getElementById('ck-usage');
       if (!host) return;
       const conMoi = dungLuot();
-      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong), kèmKey);
+      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&'+muiGio(), kèmKey);
       if (conMoi()) host.innerHTML = khoiLuongDung(a);
     };
     const [info, logs] = await Promise.all([
-      api('/v1/key/check', kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
+      api('/v1/key/check?'+muiGio(), kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
     const v = info.view || {}, st = info.stats || {};
     /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
      * chuyện thì không có dải nào, và khoảng trắng đó chính là câu trả lời. */
@@ -913,7 +915,7 @@ function keyCard(k){
 }
 /* Câu hỏi của khối Hạn mức đã dùng trên trang Key. Trang chủ KHÔNG dùng khối
  * này: Cậu chốt 2026-10-03 trang chủ giữ hai biểu đồ cũ từ /me/stats. */
-const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID);
+const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID)+'&'+muiGio();
 function napLaiKhoiDung(hostID, keyID){
   dungNguon = async () => {
     const host = document.getElementById(hostID);
@@ -955,7 +957,7 @@ async function loadMoreKeys(){
 async function renderHome(){
   /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (Cậu chốt 2026-10-03). Khối
    * Hạn mức đã dùng chỉ có ở trang kiểm tra key và trang Key chi tiết. */
-  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
+  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange+'&'+muiGio()), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
   myKeys = keys.keys || [];
   myKeysNext = keys.next_cursor || null;
   _allowed = logs.columns || [];
