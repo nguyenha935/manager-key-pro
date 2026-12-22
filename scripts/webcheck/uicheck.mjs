@@ -2798,6 +2798,41 @@ ok('tab Cài đặt có công tắc chỉ nhận người được mời', oCaiD
 ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== undefined,
   JSON.stringify(oCaiDatMoi.tran));
 
+/* SAO LƯU VÀ PHỤC HỒI NÓI ĐÚNG VIỆC ĐÃ LÀM. Bản trước báo "Phục hồi xong" trong
+ * khi máy chủ mới chỉ đặt tệp cạnh dữ liệu đang chạy, và bản sao lưu lớn đi qua bộ
+ * nhớ của CPA. Hai câu trả lời của máy chủ dựng bằng route: phép soi này hỏi trang
+ * nói gì, còn việc của máy chủ có phép kiểm Go. */
+{
+  await page.evaluate(() => { sysTab = 'backup'; return navigate('system'); });
+  await page.waitForTimeout(900);
+  const trảJSON = thân => route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(thân) });
+  await page.route('**/backup', trảJSON({ path: '/srv/cpa/mkp.db.backup-20260101-000000', bytes: 2001485824, message: 'Chép nó sang máy khác rồi xoá ở đây.' }));
+  await page.route('**/restore', trảJSON({ path: '/srv/cpa/mkp.db.restored-1', bytes: 4096, restart_required: true, message: 'Dừng máy chủ, xoá mkp.db-wal và mkp.db-shm, đổi tên tệp trên thành mkp.db, rồi khởi động lại.' }));
+  const hộp = () => page.evaluate(() => { const d = [...document.querySelectorAll('.overlay .dialog')].pop(); return d ? d.innerText.replace(/\s+/g, ' ') : ''; });
+  await page.locator('#sao-luu').click();
+  await page.waitForTimeout(700);
+  const lớn = await hộp();
+  ok('nút Tạo bản sao lưu bấm lại được sau khi xong', await page.evaluate(() => {
+    const n = document.getElementById('sao-luu'); return !n.disabled && n.innerText.trim() === 'Tạo bản sao lưu'; }));
+  ok('bản sao lưu lớn: hộp thoại nói tệp nằm ở đâu trên máy chủ', lớn.includes('/srv/cpa/mkp.db.backup-20260101-000000') && lớn.includes('1.909 MB') && /xoá ở đây/.test(lớn), JSON.stringify(lớn.slice(0, 220)));
+  await page.screenshot({ path: `${OUT}/09-sao-luu.png` });
+  await page.evaluate(() => closeDialog());
+  await page.setInputFiles('#restore-file', { name: 'cu.db', mimeType: 'application/octet-stream', buffer: Buffer.from('SQLite format 3\0') });
+  await page.locator('button', { hasText: 'Gửi tệp phục hồi' }).click();
+  await page.waitForTimeout(400);
+  await page.locator('.overlay button', { hasText: 'Gửi tệp' }).last().click();
+  await page.waitForTimeout(900);
+  const phục = await hộp();
+  const báo = await page.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent.trim()).join(' | '));
+  ok('gửi tệp phục hồi: nói chưa thay dữ liệu và hiện các bước còn lại, không báo xong', /chưa thay dữ liệu/.test(phục) && phục.includes('/srv/cpa/mkp.db.restored-1') && /khởi động lại/.test(phục) && !/Phục hồi xong/.test(báo + phục), JSON.stringify({ phục: phục.slice(0, 260), báo }));
+  await page.screenshot({ path: `${OUT}/09b-phuc-hoi.png` });
+  await page.evaluate(() => closeDialog());
+  await page.unroute('**/backup'); await page.unroute('**/restore');
+  /* Trả trang về tab Cài đặt: các phép soi ngay sau đứng ở đó. */
+  await page.evaluate(() => { sysTab = 'settings'; return navigate('system'); });
+  await page.waitForTimeout(1200);
+}
+
 /* THẺ TELEGRAM NÓI BOT ĐÃ NỐI HAY CHƯA. Trạng thái hỏi thẳng cổng đang chạy;
  * mkpdev chạy bot giả nên là "Đã nối". Bản trước chỉ có các ô, và đủ mọi ô mà
  * không gì nhận /start. Ô bí mật đăng nhập và bước /setdomain của BotFather là
@@ -3535,10 +3570,13 @@ if (!coVong) {
   ok('vòng: trỏ mục chú giải làm sáng đúng cung ấy',
      troMuc.cung[cuoi].sang && troMuc.cung.filter(c => c.sang).length === 1 && troMuc.the && tro.the && troMuc.the.ten !== tro.the.ten);
 
+  /* Độ mờ đi qua một chuyển động, và máy bận thì nó chưa về hẳn 1 sau 300 mili
+   * giây. Chờ trạng thái nghỉ tới hai giây: trang kẹt thật thì vẫn đỏ. */
   await page.mouse.move(4, 4);
-  await page.waitForTimeout(300);
-  const roi = await vong();
-  ok('vòng: rời đi thì về trạng thái nghỉ', !roi.coSang && !roi.the && roi.cung.every(c => c.mo === '1'));
+  const nghiHan = v => !v.coSang && !v.the && v.cung.every(c => c.mo === '1');
+  let roi = await vong();
+  for (let i = 0; i < 20 && !nghiHan(roi); i++) { await page.waitForTimeout(100); roi = await vong(); }
+  ok('vòng: rời đi thì về trạng thái nghỉ', nghiHan(roi), nghiHan(roi) ? '' : JSON.stringify({ coSang: roi.coSang, the: roi.the, mo: roi.cung.map(c => c.mo) }));
 
   // Chụp lại ngay trước khi bấm, cùng lý do với phép kiểm vẽ lại ở trên.
   const truocBam = await vong();

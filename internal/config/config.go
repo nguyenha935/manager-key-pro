@@ -15,43 +15,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Tunnel modes cho khoá tunnel_mode. Giữ nguyên ba giá trị của mã cũ vì chúng
-// nằm trong config.yaml đang chạy trên máy thật; đổi là hỏng cấu hình đó.
-const (
-	TunnelOff   = "off"
-	TunnelQuick = "quick"
-	TunnelNamed = "named"
-)
-
-// Config phản chiếu khối YAML dưới plugins.configs.manager-key-pro.
-// CPA tự trộn enabled/priority; phần còn lại do plugin sở hữu.
+// Config là những khoá plugin đọc trong khối plugins.configs.manager-key-pro.
+//
+// Chỉ có những gì phải biết TRƯỚC khi mở tệp dữ liệu. Mọi cài đặt khác (đăng ký,
+// Telegram, đường hầm, tên miền...) nằm trong tệp ấy và sửa ở trang quản trị. Bản
+// trước khai thêm mười ba khoá không ai đọc: điền require_approval: true ở đây
+// không chặn ai, và gõ sai tunnel_mode thì cả plugin không khởi động.
+//
+// Khoá lạ trong YAML bị bỏ qua, nên config.yaml còn mang các khoá cũ vẫn chạy.
 type Config struct {
-	Enabled       bool   `yaml:"enabled"`
-	Priority      int    `yaml:"priority"`
 	DBPath        string `yaml:"db_path"`
 	EncryptionKey string `yaml:"encryption_key"` // hex, hoặc "env:TÊN" để đọc từ biến môi trường
-	LogMode       string `yaml:"log_mode"`       // full|standard|error_only
 	PortalListen  string `yaml:"portal_listen"`  // ví dụ "127.0.0.1:8788"
-	PortalBaseURL string `yaml:"portal_base_url"`
-	// PortalPath là nơi trang người dùng trả lời, mặc định "/user". Nó cấu hình
-	// được vì reverse proxy của người vận hành mới quyết định đường dẫn nào được
-	// chuyển tiếp, và plugin phải khớp với nó.
-	PortalPath string `yaml:"portal_path"`
-	// PortalPublicURL là địa chỉ người dùng thật sự vào được, khi người vận hành
-	// biết nó. Link giới thiệu và nút sao chép trong panel dựng từ giá trị này.
-	PortalPublicURL string `yaml:"portal_public_url"`
-	// TunnelMode là off | quick | named.
-	TunnelMode string `yaml:"tunnel_mode"`
-	// TunnelBinary là tệp cloudflared cho tunnel_mode: quick.
-	TunnelBinary          string `yaml:"tunnel_binary"`
-	TelegramBotToken      string `yaml:"telegram_bot_token"`
-	TelegramWebhookSecret string `yaml:"telegram_webhook_secret"`
-	RegistrationOpen      bool   `yaml:"registration_open"`
-	RequireApproval       bool   `yaml:"require_approval"`
-	MinPasswordLen        int    `yaml:"min_password_len"`
-	LoginLockAfter        int    `yaml:"login_lock_after"`
-	SessionTTLDays        int    `yaml:"session_ttl_days"`
-	CPAConfigPath         string `yaml:"cpa_config_path"`
+	CPAConfigPath string `yaml:"cpa_config_path"`
 }
 
 // Parse giải mã khối YAML thô CPA gửi trong plugin.register.
@@ -61,15 +37,11 @@ func Parse(raw string) (Config, error) {
 	// /root/cliproxyapi, tức bố cục máy của tác giả, nên một bản cài ở chỗ khác
 	// không mở được tệp dữ liệu và plugin không khởi động.
 	cfg := Config{
-		LogMode: "standard",
 		// Mặc định để một bản cài mới chạy được khi chưa có cấu hình nào mà không
 		// tự mở gì ra ngoài: cổng này là HTTP trần và nhận mật khẩu, nên chỉ nghe
 		// trên chính máy, chờ reverse proxy hoặc tunnel có HTTPS đứng trước. Muốn
 		// nghe mọi interface (mạng nội bộ, Docker) thì khai ":8788".
 		PortalListen: "127.0.0.1:8788",
-		PortalPath:   "/user",
-		TunnelMode:   TunnelOff,
-		TunnelBinary: "cloudflared",
 	}
 	// CPA mã hoá base64 khối YAML trước khi gửi (quan sát được trong observed.jsonl
 	// của bản PoC). Giải được thì dùng bản đã giải, không giải được thì coi như
@@ -95,32 +67,6 @@ func Parse(raw string) (Config, error) {
 		// secret_fault và ô tình trạng chuyển đỏ.
 		cfg.EncryptionKey = os.Getenv(strings.TrimPrefix(cfg.EncryptionKey, "env:"))
 	}
-	cfg.PortalPath = normalizePortalPath(cfg.PortalPath)
-	switch cfg.TunnelMode {
-	case TunnelOff, TunnelQuick, TunnelNamed:
-	case "":
-		cfg.TunnelMode = TunnelOff
-	default:
-		// Một mode không nhận ra thì không được lặng lẽ bật tunnel, cũng không được
-		// lặng lẽ bỏ tunnel người vận hành đã yêu cầu: từ chối và nói rõ.
-		return cfg, fmt.Errorf("tunnel_mode %q is not one of off, quick, named", cfg.TunnelMode)
-	}
-	if cfg.TunnelBinary == "" {
-		cfg.TunnelBinary = "cloudflared"
-	}
-	if cfg.TunnelMode == TunnelNamed {
-		// Tunnel named là tunnel hoặc tên miền của chính người vận hành: plugin
-		// không tự dò ra địa chỉ, chỉ có thể được cho biết. Để trống thì URL công
-		// khai rơi về địa chỉ listener, và panel hiện một link trông như đã cấu
-		// hình nhưng ngoài mạng không vào được. Từ chối luôn.
-		declared := strings.TrimSpace(cfg.PortalPublicURL)
-		if declared == "" {
-			declared = strings.TrimSpace(cfg.PortalBaseURL)
-		}
-		if declared == "" {
-			return cfg, fmt.Errorf("tunnel_mode %q requires portal_public_url to be set", TunnelNamed)
-		}
-	}
 	// KHÔNG có khoá dự phòng, và KHÔNG từ chối khởi động vì thiếu khoá.
 	//
 	// Bản trước rơi về một khoá 64 hex ghi cứng ngay trong tệp này, tức một
@@ -135,24 +81,4 @@ func Parse(raw string) (Config, error) {
 	// /health thành secret_fault, ô tình trạng trên mọi trang chuyển đỏ, còn
 	// hai tuyến cần khoá thì tự nói lý do.
 	return cfg, nil
-}
-
-// normalizePortalPath chốt đường dẫn của trang: có dấu gạch chéo đầu, không có
-// dấu cuối, và "/user" khi bỏ trống. Đường dẫn "/" được giữ nguyên, đó là người
-// vận hành muốn trang nằm ngay gốc site.
-func normalizePortalPath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "/user"
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	if path != "/" {
-		path = strings.TrimRight(path, "/")
-	}
-	if path == "" {
-		return "/"
-	}
-	return path
 }

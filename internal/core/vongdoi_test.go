@@ -108,6 +108,19 @@ func TestCapNhatNongNhuongCho(t *testing.T) {
 	if !cổngNgườiDùngSống(portal) {
 		t.Fatal("bản cũ không mở được cổng người dùng")
 	}
+	// Một bản khác nạp lúc cổng còn bị giữ vẫn chạy, và trang quản trị nói đúng
+	// lý do thay vì "portal_listen trống".
+	bịChặn := New()
+	if _, err := bịChặn.Register(thânĐăngKý(t, t.TempDir(), cổngTrống(t), portal)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bịChặn.ManagementHandle(mustJSON(t, map[string]any{"Method": "GET", "Path": "/portal/status"}))
+	if err != nil || bịChặn.App.PortalFault == "" || !strings.Contains(bịChặn.App.PortalFault, "in use") && !strings.Contains(bịChặn.App.PortalFault, "Only one usage") {
+		t.Errorf("lý do không mở được cổng: %q (%s, %v)", bịChặn.App.PortalFault, raw, err)
+	}
+	if err = bịChặn.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if raw, err := cũ.Quiesce(); err != nil || !strings.Contains(string(raw), `"ok":true`) {
 		t.Fatalf("nhường chỗ: %s %v", raw, err)
 	}

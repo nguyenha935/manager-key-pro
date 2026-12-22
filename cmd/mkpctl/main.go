@@ -1,6 +1,5 @@
 // Command mkpctl là công cụ dòng lệnh của Manager Key Pro: dựng tài khoản quản
-// trị đầu tiên, tạo tài khoản và key, và chép dữ liệu từ tệp của bản cũ sang
-// lược đồ mới.
+// trị đầu tiên, tạo tài khoản và key, và xoay khoá mã hoá.
 //
 // KHOÁ MÃ HOÁ KHÔNG BAO GIỜ ĐI QUA THAM SỐ DÒNG LỆNH. Tham số nằm lại trong
 // lịch sử vỏ lệnh và trong bảng tiến trình, nên khoá chỉ nhận qua biến môi
@@ -38,8 +37,6 @@ func main() {
 		err = createKey(os.Args[2:])
 	case "rotate-secret":
 		err = rotateSecret(os.Args[2:])
-	case "import-legacy":
-		err = importLegacy(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -56,7 +53,6 @@ func usage() {
   mkpctl init-admin    --db <tệp> --username <tên> --password <mật khẩu>
   mkpctl create-user   --db <tệp> --username <tên> --password <mật khẩu> [--balance <micro-credit>]
   mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã> [--name <tên>]
-  mkpctl import-legacy --db <tệp mới> --from <tệp cũ>
   mkpctl rotate-secret --db <tệp> --old-secret-env <TÊN> --new-secret-env <TÊN> [--dry-run]
 
 Khoá mã hoá chỉ nhận qua biến môi trường: --secret-env nhận TÊN biến, không

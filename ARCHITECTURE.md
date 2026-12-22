@@ -312,11 +312,13 @@ Khoá cài đặt ấy khai ở HAI gói (`core.SettingTrustedIPHeader` và
 
 ### Cấu hình: hai khoá phải biết
 
-`db_path` mặc định là `/root/cliproxyapi/mkp.db`, tức **một đường dẫn của bản
-chạy thật**. Mặc định ấy là có chủ đích: bản cài mới chưa có config vẫn khởi
-động được. Hệ quả là mọi môi trường KHÁC phải đặt `db_path` tường minh, nếu
-không nó mở đúng tệp dữ liệu của bản thật. `config.yaml` đang chạy có đặt khoá
-này.
+`db_path` để trống nghĩa là `mkp.db` cạnh `config.yaml` của CPA; thư mục ấy không ghi
+được thì dùng thư mục cấu hình của người dùng hệ thống và cảnh báo. Quy tắc nằm ở
+`core/dbpath.go`. Khai một đường dẫn mà mở không được thì plugin báo lỗi, không lặng
+lẽ dùng tệp khác.
+
+Khối cấu hình của plugin chỉ có bốn khoá, xem `config.Config`: những gì phải biết
+trước khi mở tệp dữ liệu. Mọi cài đặt khác nằm trong bảng `settings`.
 
 `encryption_key` **không có giá trị dự phòng**. Bản trước rơi về một khoá 64
 hex ghi cứng ngay trong `internal/config/config.go`, tức một khoá nằm trong kho

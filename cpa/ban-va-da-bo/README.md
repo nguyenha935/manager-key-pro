@@ -46,9 +46,8 @@ response. Sửa một dòng khai trường là cả phương án không cần v�
 ## Sinh lại nếu một ngày cần đối chiếu
 
 ```bash
-cd /root/dev/cliproxyapi-src
-git checkout v7.3.7
-git apply --3way /root/dev/cpa/ban-va-da-bo/0001-model-visibility-hook.patch
+git -C "$CPA_SRC" checkout v7.3.7
+git -C "$CPA_SRC" apply --3way "$PWD/cpa/ban-va-da-bo/0001-model-visibility-hook.patch"
 ```
 
 Chúng viết cho `v7.3.7`. Với bản mới hơn thì phải gộp tay.

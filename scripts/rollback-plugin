@@ -9,10 +9,6 @@ set -Eeuo pipefail
 # Dùng:
 #   scripts/rollback-plugin --prev              # về bản ngay trước
 #   scripts/rollback-plugin <commit|tag>        # dựng lại từ mốc đó rồi deploy
-#
-# Lưu ý khi lùi về legacy-snapshot-20260913 (bản trước khi viết lại): lược đồ
-# cơ sở dữ liệu của hai bản KHÔNG tương thích. Phải đổi tên tệp DB về bản cũ
-# trước khi khởi động, script sẽ nhắc.
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LIVE=${LIVE:-/root/cliproxyapi/plugins/linux/amd64/manager-key-pro.so}
@@ -53,7 +49,7 @@ canh_bac_luoc_do() {
 		echo "   Bản đích sẽ dừng ngay lúc khởi động (ErrSchemaMismatch)." >&2
 		echo "   Đường đi đúng: phục hồi tệp dữ liệu từ bản chụp chụp TRƯỚC bậc $bac_tep," >&2
 		echo "   rồi mới lùi .so. Bản chụp nằm cạnh tệp dữ liệu, ví dụ:" >&2
-		ls -1t /root/mkp-truoc-bac*.db 2>/dev/null | head -3 | sed 's/^/     /' >&2
+		ls -1t "$DB".truoc-v* 2>/dev/null | head -3 | sed 's/^/     /' >&2
 		exit 1
 	fi
 	echo "== bậc lược đồ đạt: tệp $bac_tep, bản đích đọc được $bac_dich"
@@ -78,18 +74,6 @@ if [ "$TARGET" = "--prev" ]; then
 	echo "== KHÔNG khoẻ sau 30s" >&2
 	exit 1
 fi
-
-case "$TARGET" in
-legacy-snapshot-*)
-	echo "CHÚ Ý: $TARGET là bản TRƯỚC khi viết lại — lược đồ DB khác hẳn."
-	echo "Trước khi chạy tiếp, đổi tên DB về bản cũ:"
-	echo "  mv /root/cliproxyapi/mkp.db /root/cliproxyapi/mkp.db.v1-\$(date +%F)"
-	echo "  mv /root/cliproxyapi/mkp.db.legacy-<ngày> /root/cliproxyapi/mkp.db"
-	printf 'Đã đổi tên DB chưa? [y/N] '
-	read -r answer
-	[ "$answer" = "y" ] || { echo "dừng."; exit 1; }
-	;;
-esac
 
 # Đường lùi về một mốc bất kỳ dựng lại từ mã nguồn, nên bậc đọc được lấy từ
 # chính mã nguồn tại mốc đó, không từ manifest nào.

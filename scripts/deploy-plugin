@@ -57,8 +57,7 @@ NEW_SHA=$(sha256sum "$STAGE" | cut -d' ' -f1)
 OLD_SHA=$(sha256sum "$LIVE" 2>/dev/null | cut -d' ' -f1 || echo "(chưa có)")
 # Mã băm chỉ so được giữa hai bản dựng từ CÙNG một thư mục nguồn: trình biên
 # dịch nhúng đường dẫn tệp nguồn vào phần gỡ lỗi, nên cùng một commit dựng ở
-# /root/dev/manager-key-pro và ở /root/dev/worktrees/... cho hai mã băm khác
-# nhau. Muốn biết "bản đang chạy sinh từ commit nào" thì đọc manifest, đừng so
+# hai cây làm việc cho hai mã băm khác nhau. Muốn biết "bản đang chạy sinh từ commit nào" thì đọc manifest, đừng so
 # mã băm với một bản dựng ở chỗ khác.
 say "mã băm"
 echo "   đang chạy : $OLD_SHA"

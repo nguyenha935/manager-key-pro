@@ -110,7 +110,6 @@ Không cần mở cổng nào. Cần tên miền đã đưa vào Cloudflare.
 cloudflared tunnel login
 cloudflared tunnel create cpa
 cloudflared tunnel route dns cpa api.example.com
-sudo cloudflared service install
 ```
 
 `/etc/cloudflared/config.yml` — dòng có `path` phải đứng **trước** dòng chỉ có
@@ -140,6 +139,13 @@ ingress:
   - service: http_status:404
 ```
 
+Có tệp ấy rồi mới cài dịch vụ, vì lệnh cài đọc nó:
+
+```bash
+sudo cloudflared service install
+sudo systemctl restart cloudflared
+```
+
 ### Tên miền trỏ thẳng IP (Caddy hoặc nginx)
 
 Tạo bản ghi DNS A trỏ về IP máy chủ, chỉ mở cổng 80 và 443. Không mở thẳng 8317
@@ -159,9 +165,11 @@ api.example.com {
 }
 ```
 
-Với nginx, `proxy_buffering off` là bắt buộc để câu trả lời stream không bị giữ
-lại, và khối của Gemini Live cần `Upgrade`/`Connection` để nâng cấp WebSocket;
-mẫu đầy đủ có trong trang quản trị.
+Với nginx, ba dòng là bắt buộc: `proxy_buffering off` để câu trả lời stream không
+bị giữ lại, `client_max_body_size 64m` để request trên 1 MB (ngữ cảnh dài, ảnh)
+không bị trả 413, và `Upgrade`/`Connection` ở khối của Gemini Live để nâng cấp
+WebSocket. Mẫu đầy đủ có trong trang quản trị; nạp mẫu xong thì chạy
+`sudo certbot --nginx -d api.example.com` để có HTTPS.
 
 ### Sau khi có tên miền
 
@@ -175,8 +183,8 @@ mẫu đầy đủ có trong trang quản trị.
 
 ### Đường hầm nhanh (chỉ để thử)
 
-`tunnel_mode: quick` cho plugin tự chạy `cloudflared` và lấy một địa chỉ
-`trycloudflare.com`. Ba giới hạn:
+Ở **Hệ thống · Trang người dùng**, chọn **Đường hầm nhanh** để plugin tự chạy
+`cloudflared` và lấy một địa chỉ `trycloudflare.com`. Ba giới hạn:
 
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
@@ -186,11 +194,36 @@ mẫu đầy đủ có trong trang quản trị.
 
 ### Chỉ trong mạng nội bộ
 
-`tunnel_mode: off` và `portal_listen: ":8788"`, vì mặc định cổng này chỉ nghe trên
-chính máy. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`. Embeddings
+Khai `portal_listen: ":8788"` trong cấu hình plugin, vì mặc định cổng này chỉ nghe
+trên chính máy. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`. Embeddings
 khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Decision ở
 `http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
+
+### Cập nhật và lùi bản
+
+**Trước khi cập nhật**, tạo một bản sao lưu ở **Hệ thống · Sao lưu** và cất ở máy
+khác.
+
+Cập nhật từ kho plugin của CPA không cần khởi động lại CPA: bản cũ tự nhả cổng trang
+người dùng và tệp dữ liệu cho bản mới. Những request đang chạy đúng lúc ấy vẫn trả
+lời xong nhưng không tính tiền, và khách gọi trong khoảng một giây giữa hai bản nhận
+401 (đang có kết nối dài ở trang người dùng thì tới năm giây). **Riêng lần cập nhật từ bản 1.3.0 trở về trước thì phải khởi động lại CPA ngay
+sau đó**: các bản ấy chưa biết nhường chỗ, nên trang người dùng vẫn chạy mã cũ.
+
+**Lùi về bản cũ** cần để ý tệp dữ liệu, vì bản cũ không mở được tệp mà bản mới đã
+nâng bậc. Trước mỗi lần nâng, plugin chụp nguyên vẹn tệp cũ sang
+`mkp.db.truoc-v<bậc cũ>` cạnh tệp dữ liệu và ghi đường dẫn vào nhật ký của CPA. Đã có
+bản chụp cùng bậc thì bản ấy đổi tên thành `….cu`. Ổ đĩa không đủ chỗ thì nhật ký nói
+rõ là không chụp được. Để lùi:
+
+1. Dừng CPA và cài lại bản plugin cũ.
+2. Cất `mkp.db` đi, xoá `mkp.db-wal` và `mkp.db-shm`, rồi đổi tên
+   `mkp.db.truoc-v<bậc cũ>` thành `mkp.db`.
+3. Khởi động CPA. Mọi thứ ghi sau lần nâng bậc nằm lại trong tệp vừa cất.
+
+Bản mới không nâng bậc thì chỉ cần cài lại bản cũ. Chạy ổn rồi thì xoá được tệp
+`truoc-v…`.
 
 ## 4. Embeddings
 

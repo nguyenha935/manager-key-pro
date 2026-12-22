@@ -81,6 +81,9 @@ echo "   quản trị 127.0.0.1:18317, cổng người dùng 127.0.0.1:18788"
 echo "== soi bằng trình duyệt"
 mkdir -p /tmp/mkpdev-shots
 cd "$PLAYWRIGHT_ROOT"
-node "$OLDPWD/scripts/webcheck/uicheck.mjs"
-# Ô Nhà cung cấp và cây mượn khoá của bốn form nguồn (tệp config mẫu riêng).
-node "$OLDPWD/scripts/webcheck/nha_cung_cap.mjs"
+KQ=0
+node "$OLDPWD/scripts/webcheck/uicheck.mjs" || KQ=1
+# Ô Nhà cung cấp và cây mượn khoá của bốn form nguồn (tệp config mẫu riêng). Chạy
+# cả khi tệp trên đỏ, để một lượt nói đủ mọi chỗ hỏng.
+node "$OLDPWD/scripts/webcheck/nha_cung_cap.mjs" || KQ=1
+exit $KQ
