@@ -99,36 +99,7 @@ func DeleteSourceCap(db *store.DB, ref string) error {
 // token thật (total_tokens), tiền là giá gốc trước hệ số của key (cost_micro
 // chia multiplier), lượt là số request đã phục vụ.
 func SourceCapUsed(db *store.DB, c SourceCap, now int64) (int64, error) {
-	prov, id := SplitRef(c.Ref)
-	var where string
-	var args []any
-	if kind, srcID, ok := OwnProviderSourceID(prov); ok {
-		legacyFam := "mkp-" + kind
-		if id == "" {
-			where = `(provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
-			args = []any{prov, legacyFam, srcID, srcID + ":%"}
-		} else if strings.EqualFold(id, srcID) {
-			where = `(auth_id = ? OR auth_id LIKE ?) AND (provider = ? OR provider = ?)`
-			args = []any{id, srcID + ":bm-%", prov, legacyFam}
-		} else {
-			where = `auth_id = ? AND (provider = ? OR provider = ?)`
-			args = []any{id, prov, legacyFam}
-		}
-	} else if IsLegacyOwnFamily(prov) {
-		if id == "" {
-			where = `(provider = ? OR provider LIKE ?)`
-			args = []any{prov, prov + "-%"}
-		} else {
-			where = `(provider = ? OR provider LIKE ?) AND (auth_id = ? OR auth_id LIKE ?)`
-			args = []any{prov, prov + "-%", id, id + ":%"}
-		}
-	} else if id != "" {
-		where = `auth_id = ?`
-		args = []any{id}
-	} else {
-		where = `provider = ?`
-		args = []any{prov}
-	}
+	where, args := SettledBy(c.Ref)
 	var expr string
 	switch c.Dimension {
 	case DimensionToken:
