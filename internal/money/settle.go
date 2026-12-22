@@ -2,9 +2,11 @@ package money
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
@@ -359,13 +361,26 @@ func releaseAll(tx *sql.Tx, l Ledger, in SettleInput, held Hold, at int64) error
 	if err := refundLines(tx, l, in, held.Lines, "release"); err != nil {
 		return err
 	}
-	if held.WalletMicro > 0 {
-		if _, err := l.Wallet.Adjust(tx, in.UserID, held.WalletMicro,
-			"release", in.RequestID, "", in.KeyID); err != nil {
-			return fmt.Errorf("hoàn ví: %w", err)
-		}
+	if err := releaseWallet(tx, l, in, held); err != nil {
+		return err
 	}
 	return closeHold(tx, in.RequestID, "released", at)
+}
+
+// releaseWallet trả lại phần ví đã giữ.
+//
+// Người dùng bị xoá giữa lượt thì không còn ví nào để trả, và lượt ấy vẫn phải đóng.
+// Coi đó là lỗi thì lần chốt nào cũng lùi lại, và request treo tới khi có người sửa
+// cơ sở dữ liệu bằng tay.
+func releaseWallet(tx *sql.Tx, l Ledger, in SettleInput, held Hold) error {
+	if held.WalletMicro <= 0 {
+		return nil
+	}
+	if _, err := l.Wallet.Adjust(tx, in.UserID, held.WalletMicro,
+		"release", in.RequestID, "", in.KeyID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("hoàn phần giữ chỗ ví: %w", err)
+	}
+	return nil
 }
 
 // chargeGroupFull cộng mức dùng thật vào MỌI dòng của một nhóm, mỗi dòng theo
@@ -405,11 +420,8 @@ const thiếuVí = "ví không đủ để thanh toán lượt đã phục vụ"
 // bấy nhiêu, trả lại, rồi thu bấy nhiêu" nói rõ chuyện gì đã xảy ra, còn một
 // dòng chênh thì không.
 func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Result, at int64) error {
-	if held.WalletMicro > 0 {
-		if _, err := l.Wallet.Adjust(tx, in.UserID, held.WalletMicro,
-			"release", in.RequestID, "", in.KeyID); err != nil {
-			return fmt.Errorf("hoàn phần giữ chỗ ví: %w", err)
-		}
+	if err := releaseWallet(tx, l, in, held); err != nil {
+		return err
 	}
 	if err := chargeWallet(tx, l, in, out, thiếuVí); err != nil {
 		return err

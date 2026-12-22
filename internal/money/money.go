@@ -125,6 +125,7 @@ type Quota interface {
 // Wallet là mặt tiếp xúc với ví. Đúng một hàm, vì ví chỉ có đúng một đường đổi
 // số dư, và hàm đó ghi sổ cái trong cùng giao dịch.
 type Wallet interface {
+	// Adjust trả store.ErrNotFound khi người dùng không còn, xem releaseWallet.
 	Adjust(tx *sql.Tx, userID string, delta int64, reason, refID, channel, keyID string) (int64, error)
 	// Spendable là số tiền ví còn chi được trước khi chạm sàn.
 	Spendable(tx *sql.Tx, userID string) (int64, error)
