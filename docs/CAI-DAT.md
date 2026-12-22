@@ -10,6 +10,22 @@ của máy đang chạy, nên ưu tiên đọc ở đó.
 
 ## 1. Khai plugin trong CPA
 
+Trước hết, `config.yaml` của CPA phải có khoá quản trị và ít nhất một api-key:
+
+```yaml
+remote-management:
+  secret-key: "<khoá quản trị>"   # chuỗi dài tự đặt
+  allow-remote: false             # true khi cần mở trang quản trị từ máy khác
+api-keys:
+  - "<khoá riêng của CPA>"        # openssl rand -hex 32
+```
+
+- Để trống `secret-key` thì CPA tắt mọi đường quản trị và trang quản trị của MKP không
+  nạp được gì.
+- MKP dùng khoá đầu tiên trong `api-keys` để đọc danh sách model của CPA; không có khoá
+  nào thì danh sách ấy trống. **Đừng đưa khoá này cho khách**: lượt gọi bằng nó không
+  tính tiền cho ai. Tệp mẫu của CPA có sẵn các khoá `your-api-key-…`, phải thay hết.
+
 Đặt tệp thư viện vào thư mục plugin của CPA theo hệ điều hành và kiến trúc, ví
 dụ `plugins/linux/amd64/manager-key-pro.so`, rồi khai trong `config.yaml` của
 CPA:
@@ -28,6 +44,9 @@ plugins:
 `encryption_key` là **bắt buộc để tạo key**: thiếu nó thì plugin vẫn chạy nhưng
 tạo key, đổi chuỗi key và lộ lại key đều bị từ chối. Giữ khoá này cẩn thận, mất
 nó là không đọc lại được các key đã tạo.
+
+Plugin đã nạp thì trang quản trị nằm ở mục **Manager Key Pro** trong menu của trang quản
+lý CPA (`http://<máy chủ>:8317/management.html`).
 
 Hai khoá đường dẫn `db_path` và `cpa_config_path` **để trống** là đúng cho
 mọi cách cài chuẩn: MKP tự tìm (mục 2).
