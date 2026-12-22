@@ -151,7 +151,16 @@ const fetch = async (url, o = {}) => {
   la('nạp từ tab Thông tin: số dư đang hiện, và tab có bị vẽ lại không', [oSoDu && oSoDu.textContent, tuHop.ve.includes('id="us-limit"')], ['$11', false]);
   la('số dư ở tab Ví sau khi nạp', /Số dư ví<\/p><b[^>]*>([^<]*)</.exec((await lam(`umPick('wallet')`)).ve)?.[1], '$11');
 
+  /* ===== Trừ lại tiền nạp nhầm không thu lại thưởng giới thiệu, và hộp nạp nói ra ===== */
+  TRA['/users'].users.push({ id: 'u_2', username: 'duocmoi', status: 'active', balance: 0, referred_by: 'u_1' });
+  await lam(`await navigate('users')`);
+  const canh = async id => /không thu lại thưởng đã trả/.test((await lam(`rechargeUser('${id}')`)).ve);
+  la('hộp nạp nhắc thưởng: người tự đến, người được mời', [await canh('u_1'), await canh('u_2')], [false, true]);
+  la('hộp nạp nêu tên người giới thiệu', /Do <b>khach<\/b> giới thiệu/.test((await lam(`rechargeUser('u_2')`)).ve), true);
+  const bao = async tien => /<b>(Đã [^<]*)</.exec((await nap(tien)).ve)?.[1];
+  la('câu báo khi nạp và khi trừ', [await bao('10'), await bao('-10')], ['Đã nạp ví', 'Đã trừ ví']);
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới; hộp nạp nhắc thưởng giới thiệu');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

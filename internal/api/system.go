@@ -275,7 +275,7 @@ func stats(a *App, c *Ctx) (any, error) {
 		{`SELECT COUNT(1) FROM keys`, &totalKeys},
 		{`SELECT COUNT(1) FROM users`, &totalUsers},
 		{`SELECT COUNT(1) FROM users WHERE status = 'pending'`, &pendingUsers},
-		{`SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE reason = 'recharge' AND delta > 0`, &revenue},
+		{`SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE reason = 'recharge'`, &revenue},
 		{`SELECT COUNT(1) FROM orders WHERE status = 'paid'`, &paidOrders},
 	} {
 		if err := a.DB.SQL().QueryRow(q.sql).Scan(q.into); err != nil {

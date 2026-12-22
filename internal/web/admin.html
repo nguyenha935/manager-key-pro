@@ -2600,8 +2600,11 @@ async function unlockUser(id){
 }
 function rechargeUser(id){
   const u = _usersCache.find(x => x.id === id) || {};
+  const ai = '<b>'+esc(userNameOf(u.referred_by))+'</b>';
   showDialog({ head:'Nạp ví', sub: esc(u.username||id)+' · Số dư '+money(u.balance), width: 460,
-    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ. Nạp thật sẽ kích hoạt thưởng giới thiệu.</span>'+ctl('Ghi chú (ref)', inp('rc-ref', '', 'Mã giao dịch, nếu có')),
+    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ. Nạp thật sẽ kích hoạt thưởng giới thiệu.</span>'
+      + (u.referred_by ? '<p class="note warn">Do '+ai+' giới thiệu. Trừ lại tiền nạp nhầm không thu lại thưởng đã trả, và nạp lại có thể trả thưởng thêm lần nữa. Muốn thu thưởng về thì trừ ở ví của '+ai+' và các tầng trên.</p>' : '')
+      + ctl('Ghi chú (ref)', inp('rc-ref', '', 'Mã giao dịch, nếu có')),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', 'wallet', 'doRecharge(\''+id+'\')') });
 }
 async function doRecharge(id){
@@ -2609,7 +2612,7 @@ async function doRecharge(id){
   if (!amt){ bad('Nhập số tiền khác 0'); return; }
   try {
     const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()});
-    closeDialog(); ok('Đã nạp ví', 'Số dư mới '+money(r.balance));
+    closeDialog(); ok(amt > 0 ? 'Đã nạp ví' : 'Đã trừ ví', 'Số dư mới '+money(r.balance));
     /* Hộp người dùng còn mở bên dưới: thay đúng con số, vì vẽ lại cả tab là mất chữ đang gõ dở. */
     if (umUser && umUser.id === id){
       umUser.balance = r.balance;
