@@ -72,9 +72,40 @@ func TestGiaHieuLucTraCaTenDaTra(t *testing.T) {
 		t.Errorf("danh sách tên đã tra = %v, muốn tên chính xác đứng đầu", out.LookupNames)
 	}
 
-	status, _ = call(t, app, "GET", "/pricing/effective?model=model-chua-ai-niem-yet", nil)
-	if status != http.StatusNotFound {
-		t.Errorf("model chưa có giá trả %d, muốn 404", status)
+}
+
+// TestModelChuaCoGiaVanTraHangAdmin: chưa có giá là một câu trả lời, không phải
+// lỗi. Hộp sửa giá phải phân biệt được nó với "không đọc được", và phải thấy hàng
+// admin chỉ mang hệ số hold.
+func TestModelChuaCoGiaVanTraHangAdmin(t *testing.T) {
+	app := newTestApp(t)
+	if _, err := app.DB.SQL().Exec(`INSERT INTO pricing (model, hold_multiplier, origin, updated_at)
+		VALUES ('chi-co-hold', 2.5, 'admin', ?)`, store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for model, muonHold := range map[string]float64{"chua-ai-niem-yet": 0, "chi-co-hold": 2.5} {
+		status, body := call(t, app, "GET", "/pricing/effective?model="+model, nil)
+		if status != http.StatusOK {
+			t.Errorf("%s: trả %d (%s), muốn 200", model, status, body)
+			continue
+		}
+		var out struct {
+			Resolved    *pricing.Resolved `json:"resolved"`
+			LookupNames []string          `json:"lookup_names"`
+			Admin       *priceRow         `json:"admin"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Resolved != nil || len(out.LookupNames) == 0 {
+			t.Errorf("%s: giá %+v, tên đã tra %v; muốn không có giá và có tên đã tra", model, out.Resolved, out.LookupNames)
+		}
+		if muonHold == 0 && out.Admin != nil {
+			t.Errorf("%s: hàng admin %+v, muốn không có", model, out.Admin)
+		}
+		if muonHold != 0 && (out.Admin == nil || out.Admin.HoldMultiplier == nil || *out.Admin.HoldMultiplier != muonHold) {
+			t.Errorf("%s: hàng admin %+v, muốn hệ số hold %v", model, out.Admin, muonHold)
+		}
 	}
 }
 

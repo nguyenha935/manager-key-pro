@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -79,12 +80,15 @@ type effectivePriceRow struct {
 //
 // Có tham số model: đúng một model, kèm tên đã thật sự khớp và cả danh sách tên
 // đã tra. Danh sách tên đi kèm vì câu hỏi tiếp theo của người vận hành luôn là
-// "nó đã tìm dưới những tên nào", và không có nó thì một model bị từ chối chỉ
-// còn là một lời từ chối không giải thích được.
+// "nó đã tìm dưới những tên nào". Model chưa có giá trả resolved null chứ không
+// trả lỗi: hộp sửa giá phải phân biệt được "chưa có giá" với "không đọc được".
 func pricingEffective(a *App, c *Ctx) (any, error) {
 	if model := c.Str("model"); model != "" {
-		resolved, errResolve := pricing.Resolve(a.DB, model)
-		if errResolve != nil {
+		var resolved *pricing.Resolved
+		switch got, errResolve := pricing.Resolve(a.DB, model); {
+		case errResolve == nil:
+			resolved = &got
+		case !errors.Is(errResolve, pricing.ErrUnpriced):
 			return nil, errResolve
 		}
 		// Giá admin ĐÃ LƯU đi kèm, tra bằng tên đã chuẩn hoá như lúc lưu. Hộp

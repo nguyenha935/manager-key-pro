@@ -482,8 +482,6 @@ func statusOf(err error) (int, string) {
 		errors.Is(err, pricing.ErrInvalidValue),
 		errors.Is(err, errBadRequest):
 		return http.StatusBadRequest, "invalid"
-	case errors.Is(err, pricing.ErrUnpriced):
-		return http.StatusNotFound, "unpriced"
 	case errors.Is(err, errUnavailable):
 		return http.StatusServiceUnavailable, "unavailable"
 	case errors.Is(err, crypto.ErrSecret), errors.Is(err, crypto.ErrSecretMismatch):

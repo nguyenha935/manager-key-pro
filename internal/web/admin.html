@@ -3146,8 +3146,9 @@ async function editPrice(model){
   if (model){
     /* Máy chủ trả cả giá đang tính lẫn GIÁ ADMIN ĐÃ LƯU, tra bằng tên đã chuẩn
      * hoá như lúc lưu. Bản trước tự tìm trong danh sách bằng tên thô, nên model
-     * viết khác đi mở ra hộp trống dù giá admin vẫn đang áp. */
-    try { const r = await apiGet('/pricing/effective?model='+encodeURIComponent(model)); cur = r.resolved || null; own = r.admin || null; } catch(e){}
+     * viết khác đi mở ra hộp trống dù giá admin vẫn đang áp. Không đọc được thì
+     * không mở hộp: lưu một hộp trống là xoá giá đang có. */
+    try { const r = await apiGet('/pricing/effective?model='+encodeURIComponent(model)); cur = r.resolved || null; own = r.admin || null; } catch(e){ fail(e); return; }
   }
   /* CẢ BỐN Ô GIÁ ĐỌC GIÁ ADMIN ĐÃ LƯU, không đọc giá đã giải.
    *

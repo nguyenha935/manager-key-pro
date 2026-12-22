@@ -15,9 +15,11 @@ const TRA = {
   '/referral/config': { config: { referral_mode: 'percent', referral_tiers: [10], referral_fixed_credit: 0, referral_qualify_recharge: 5000000 } },
 };
 const gui = [];
+const hong = new Set(); // đường đang trả 503
 const fetch = async (url, o = {}) => {
   const duong = url.replace(/^.*manager-key-pro/, '').replace(/\?.*/, '');
   if (o.method && o.method !== 'GET') gui.push([duong, o.body && JSON.parse(o.body)]);
+  if (hong.has(duong)) return traLoi(503, '{"error":"máy chủ bận"}');
   return traLoi(200, cpa(TRA[duong] || {}));
 };
 
@@ -97,7 +99,16 @@ const fetch = async (url, o = {}) => {
   }
   key.expires_at = -1;
 
+  /* ===== Không đọc được giá thì không mở hộp giá trống ===== */
+  hong.add('/pricing/effective');
+  const ban = await lam(`await editPrice('m-1')`);
+  la('đọc giá hỏng: mở hộp, báo lỗi', [ban.ve.includes('id="pr-in"'), ban.ve.includes('máy chủ bận')], [false, true]);
+  hong.clear();
+  TRA['/pricing/effective'] = { model: 'm-1', resolved: null, lookup_names: ['m-1'], admin: { model: 'm-1', hold_multiplier: 2.5 } };
+  const chuaGia = await lam(`await editPrice('m-1')`);
+  la('model chưa có giá: nói miễn phí, hiện hệ số hold đã lưu', [/đang được phục vụ miễn phí/.test(chuaGia.ve), t.tim('pr-hm').value], [true, '2.5']);
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
