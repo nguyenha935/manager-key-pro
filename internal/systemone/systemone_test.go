@@ -112,12 +112,6 @@ func TestClassify(t *testing.T) {
 			t.Errorf("HTTP %d answered=%v: %d, muốn %d", c.r.status, c.r.answered, got, c.want)
 		}
 	}
-	if m := clientMessage(verdictSource, callResult{status: 402, message: "Top up org_ABC"}); strings.Contains(m, "org_ABC") {
-		t.Errorf("lỗi của nguồn lộ câu của nhà cung cấp cho khách: %q", m)
-	}
-	if m := clientMessage(verdictClient, callResult{status: 400, message: "bad question type"}); m != "bad question type" {
-		t.Errorf("lỗi của request phải trả nguyên lý do: %q", m)
-	}
 }
 
 // TestNguonMuonKhoaBoTieuDeTheCho: khối OpenCode trên máy thật khai

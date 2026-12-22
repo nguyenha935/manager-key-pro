@@ -265,14 +265,15 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 			}
 		}
 		status := res.status
-		if status == 0 {
+		if status < http.StatusBadRequest {
+			// Không gọi được, hoặc trả 200 mà câu trả lời hỏng khuôn.
 			status = http.StatusBadGateway
 		}
 		failed := served{
 			result: request.DecideResult{
 				AuthID: c.up.ID, HTTPStatus: status, Error: res.message,
 			},
-			code: errorCode(status), message: clientMessage(verdict, res),
+			code: errorCode(status), message: errscrub.ClientMessage(verdict == verdictClient, res.status, res.message),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed
@@ -494,6 +495,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	}
 	if resp.StatusCode != http.StatusOK {
 		res.message = errorMessage(data, resp.StatusCode)
+		res.status = extraprov.MemberStatus(resp.StatusCode, res.message)
 		return res
 	}
 	data, err = decode(kind, data, req)
@@ -709,20 +711,6 @@ func classify(r callResult) verdict {
 		return verdictModel
 	}
 	return verdictClient
-}
-
-// clientMessage là câu trả khách khi lượt gọi hỏng. Lỗi của chính request thì
-// trả lý do của nhà cung cấp, vì khách cần nó để sửa thân request. Lỗi của
-// nguồn (khoá, credit, quá tải) là chuyện của người vận hành: khách chỉ cần
-// biết lỗi ở phía nào.
-func clientMessage(v verdict, r callResult) string {
-	if v == verdictClient {
-		return r.message
-	}
-	if r.status == 0 {
-		return "không gọi được nhà cung cấp"
-	}
-	return fmt.Sprintf("nhà cung cấp trả HTTP %d", r.status)
 }
 
 func restFor(r callResult) time.Duration {

@@ -22,11 +22,10 @@ import (
 )
 
 type candidate struct {
-	t           target
-	cred        catalog.ConfigCredential
-	protocols   []string
-	probedOK    bool
-	multiMember bool
+	t         target
+	cred      catalog.ConfigCredential
+	protocols []string
+	probedOK  bool
 }
 
 // candidates trả mọi khoá thành viên đang bật (bỏ qua disabled_members của 5B)
@@ -82,11 +81,10 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 				protocols = protocolsAt(tr.Dialect, cred)
 			}
 			out = append(out, candidate{
-				t:           t,
-				cred:        cred,
-				protocols:   protocols,
-				probedOK:    probedOK,
-				multiMember: len(active) > 1,
+				t:         t,
+				cred:      cred,
+				protocols: protocols,
+				probedOK:  probedOK,
 			})
 		}
 	}
@@ -97,6 +95,9 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 			continue
 		}
 		for _, m := range u.Models {
+			if catalog.Excluded(u.Excluded, m) {
+				continue
+			}
 			exposed := m.Exposed()
 			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, model) {
 				continue
@@ -115,10 +116,9 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 			for _, mem := range u.Members {
 				cred := credFromUnitMember(u, mem)
 				out = append(out, candidate{
-					t:           t,
-					cred:        cred,
-					protocols:   protocolsAt(u.Dialect, cred),
-					multiMember: len(u.Members) > 1,
+					t:         t,
+					cred:      cred,
+					protocols: protocolsAt(u.Dialect, cred),
 				})
 			}
 			break
@@ -267,7 +267,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			res = s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
 			verdict = classify(res)
 			if verdict == verdictOK {
-				s.record(c.t, p, req, res, verdict, c.multiMember)
+				s.record(c.t, p, req, res, verdict)
 				return served{
 					result: request.EmbedResult{
 						AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
@@ -292,7 +292,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			}
 		}
 		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
-			s.record(c.t, protocol, req, res, verdict, c.multiMember)
+			s.record(c.t, protocol, req, res, verdict)
 		} else {
 			allModel := len(triedAll) == len(protocolsAt(c.t.Dialect, c.cred))
 			for _, tr := range triedAll {
@@ -308,7 +308,8 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			}
 		}
 		status := res.status
-		if status == 0 {
+		if status < http.StatusBadRequest {
+			// Không gọi được, hoặc trả 200 mà câu trả lời hỏng khuôn.
 			status = http.StatusBadGateway
 		}
 		msg := scrub.ScrubError(res.message)
@@ -316,7 +317,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			result: request.EmbedResult{
 				AuthID: c.cred.ID, HTTPStatus: status, Error: msg,
 			},
-			code: errorCode(status), message: msg,
+			code: errorCode(status), message: scrub.ClientMessage(verdict == verdictClient, res.status, msg),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed

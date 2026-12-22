@@ -250,7 +250,7 @@ func TestRecordLiveKhongSinhHangMoCoiKhiChuaCoTarget(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	svc := New(db, nil, nil)
-	svc.recordLive(target{CredentialID: "mkp-rerank:ghost", Model: "rerank-2"}, ProtocolVoyage, callResult{status: 200, usage: true}, verdictOK, false)
+	svc.recordLive(target{CredentialID: "mkp-rerank:ghost", Model: "rerank-2"}, ProtocolVoyage, callResult{status: 200, usage: true}, verdictOK)
 	var orphanCount int
 	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_protocols WHERE kind = 'rerank'`).Scan(&orphanCount); err != nil {
 		t.Fatalf("đếm rerank_protocols: %v", err)

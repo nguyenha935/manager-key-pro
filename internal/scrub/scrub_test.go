@@ -89,3 +89,22 @@ func TestShowAdminURL(t *testing.T) {
 		t.Errorf("URL không mật khẩu phải giữ nguyên: %q", got)
 	}
 }
+
+func TestClientMessage(t *testing.T) {
+	for _, ca := range []struct {
+		lỗiKhách bool
+		mã       int
+		câu      string
+		muốn     string
+	}{
+		{true, 400, "bad question type", "bad question type"},
+		{false, 402, "Top up org_ABC", "nhà cung cấp trả HTTP 402"},
+		{false, 0, "dial tcp: lookup may-chu.example", "không gọi được nhà cung cấp"},
+		{false, 200, "phản hồi không phải JSON", "nhà cung cấp trả lời không đúng khuôn"},
+		{true, 422, "", "nhà cung cấp trả HTTP 422"},
+	} {
+		if got := ClientMessage(ca.lỗiKhách, ca.mã, ca.câu); got != ca.muốn {
+			t.Errorf("%+v ra %q", ca, got)
+		}
+	}
+}

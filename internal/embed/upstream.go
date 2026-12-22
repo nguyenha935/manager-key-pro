@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/scrub"
 )
 
@@ -123,7 +124,7 @@ func callOpenAI(ctx context.Context, client *http.Client, endpoint string, c cat
 		return callResult{status: status, message: scrub.ScrubError(err.Error())}
 	}
 	if status != http.StatusOK {
-		return callResult{status: status, message: errorMessage(raw), retryAfter: retryAfter(header, raw)}
+		return refusedResult(status, header, raw)
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -216,7 +217,7 @@ func callGemini(ctx context.Context, client *http.Client, endpoint string, c cat
 			return callResult{status: status, message: scrub.ScrubError(err.Error())}
 		}
 		if status != http.StatusOK {
-			return callResult{status: status, message: errorMessage(raw), retryAfter: retryAfter(header, raw)}
+			return refusedResult(status, header, raw)
 		}
 		var doc struct {
 			Embeddings []struct {
@@ -288,6 +289,12 @@ func floatsToBase64(raw json.RawMessage) (string, error) {
 		binary.LittleEndian.PutUint32(buf[4*i:], math.Float32bits(float32(v)))
 	}
 	return base64.StdEncoding.EncodeToString(buf), nil
+}
+
+// refusedResult đọc câu trả lời lỗi của nhà cung cấp.
+func refusedResult(status int, header http.Header, raw []byte) callResult {
+	msg := errorMessage(raw)
+	return callResult{status: extraprov.MemberStatus(status, msg), message: msg, retryAfter: retryAfter(header, raw)}
 }
 
 // errorMessage đọc câu lỗi từ thân phản hồi lỗi của nhà cung cấp. Cả OpenAI

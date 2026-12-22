@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"slices"
 	"sort"
@@ -221,6 +222,26 @@ func ActiveMembers(u ScanUnit, disabledMembers []string) []ResolvedMember {
 	return out
 }
 
+// MemberStatus trả mã nói ĐÚNG bên có lỗi. Google báo khoá sai, khoá hết hạn bằng 400
+// "API key not valid", và Cloudflare trả 400 "Authentication failed". Đọc nguyên mã
+// 400 là đổ cho thân request của khách: khách nhận lỗi trong khi khoá tốt nằm không,
+// và lần gọi thử dừng ở khoá chết.
+//
+// So PHẦN ĐẦU của câu, không tìm khắp câu: nhà cung cấp hay chép giá trị khách gửi
+// vào câu lỗi, nên khách viết cụm từ ấy vào một trường là cho nghỉ được khoá.
+func MemberStatus(status int, message string) int {
+	if status != http.StatusBadRequest {
+		return status
+	}
+	msg := strings.ToLower(strings.TrimSpace(message))
+	for _, đầu := range [...]string{"api key not valid", "api key expired", "invalid api key", "authentication failed", "authentication error"} {
+		if strings.HasPrefix(msg, đầu) {
+			return http.StatusUnauthorized
+		}
+	}
+	return status
+}
+
 // IsRetryableMemberFailure xác định mã lỗi thuộc về KHOÁ cụ thể hay lỗi tạm thời.
 func IsRetryableMemberFailure(status int) bool {
 	return status == 0 || status == 401 || status == 402 || status == 403 || status == 429 || status >= 500
@@ -325,6 +346,10 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 		return SyncResult{}, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
 	}
 	var res SyncResult
+	staying := make(map[[2]string]bool, len(desired))
+	for _, d := range desired {
+		staying[[2]string{d.UnitID, d.Model}] = true
+	}
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		for _, d := range desired {
 			var oldUpstream, oldDialect, oldRawDisabled string
@@ -391,6 +416,16 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 								okLegacyUnitID = l.unitID
 							}
 						}
+					}
+				}
+				if u, hasU := unitsByID[d.UnitID]; hasU && !u.IsOwn && enabled == 1 && len(disabledMembers) == 0 {
+					off, members, errOff := inheritedSwitch(tx, kind, d, u, at, staying)
+					if errOff != nil {
+						return errOff
+					}
+					disabledMembers = members
+					if off {
+						enabled = 0
 					}
 				}
 
@@ -463,6 +498,9 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 			res.Updated++
 		}
 
+		if errKeep := keepOwnSwitches(tx, kind, unitsByID, at); errKeep != nil {
+			return errKeep
+		}
 		delRes, errDel := tx.Exec(`DELETE FROM extra_targets WHERE kind = ? AND seen_at < ?`, kind, at)
 		if errDel != nil {
 			return errDel
@@ -488,6 +526,79 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 	}
 	res.Total = len(desired)
 	return res, nil
+}
+
+// inheritedSwitch đọc công tắc của người vận hành trên hàng mà đơn vị CPA mới này
+// thay thế.
+//
+// Mã của một cụm CPA băm từ chính khối cấu hình của nó, nên thêm một model, một bí
+// danh hay một header là mọi hàng của khối ấy thành hàng mới. Không thừa hưởng thì
+// model đã tắt tự bật lại và lưu lượng quay về credential người vận hành đã loại.
+//
+// Hàng bị thay là hàng cùng nhà cung cấp, cùng model mà lần quét này không còn thấy.
+// Hai khối của cùng một nhà cùng đổi trong một lần quét thì không tách được hàng nào
+// của khối nào: tắt thắng, vì một model tắt nhầm nhìn thấy được trên trang và bật lại
+// được, còn tiền đã tiêu trên credential đã loại thì không lấy lại được.
+func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at int64, staying map[[2]string]bool) (off bool, disabled []string, err error) {
+	rows, err := tx.Query(`
+		SELECT unit_id, enabled, disabled_members FROM extra_targets
+		 WHERE kind = ? AND model = ? AND provider = ? AND seen_at < ?`, kind, d.Model, d.Provider, at)
+	if err != nil {
+		return false, nil, fmt.Errorf("đọc công tắc cũ của %s: %w", d.Model, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var unitID, raw string
+		var enabled int
+		if err = rows.Scan(&unitID, &enabled, &raw); err != nil {
+			return false, nil, fmt.Errorf("đọc công tắc cũ của %s: %w", d.Model, err)
+		}
+		if staying[[2]string{unitID, d.Model}] {
+			continue
+		}
+		off = off || enabled == 0
+		for _, id := range parseDisabledMembers(raw) {
+			if u.ContainsMember(id) {
+				disabled = append(disabled, id)
+			}
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return false, nil, fmt.Errorf("duyệt công tắc cũ của %s: %w", d.Model, err)
+	}
+	return off || (len(disabled) > 0 && len(ActiveMembers(u, disabled)) == 0), disabled, nil
+}
+
+// keepOwnSwitches giữ hàng có công tắc của nguồn riêng còn khai mà lần quét này không
+// thấy: nguồn đang tắt, hay khoá mượn của nó đang tắt. Bật nguồn lại thì công tắc vẫn
+// như người vận hành để.
+func keepOwnSwitches(tx *sql.Tx, kind string, unitsByID map[string]ScanUnit, at int64) error {
+	rows, err := tx.Query(`SELECT id FROM extra_sources WHERE kind = ?`, kind)
+	if err != nil {
+		return fmt.Errorf("đọc nguồn riêng: %w", err)
+	}
+	var hidden []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("đọc nguồn riêng: %w", err)
+		}
+		if _, seen := unitsByID[id]; !seen {
+			hidden = append(hidden, id)
+		}
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("duyệt nguồn riêng: %w", err)
+	}
+	for _, id := range hidden {
+		if _, err = tx.Exec(`
+			UPDATE extra_targets SET seen_at = ?
+			 WHERE kind = ? AND unit_id = ? AND (enabled = 0 OR disabled_members NOT IN ('', '[]'))`, at, kind, id); err != nil {
+			return fmt.Errorf("giữ công tắc của nguồn %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // SetEnabled bật hoặc tắt cả một đơn vị (unit_id) HOẶC đúng một khoá thành viên
@@ -655,7 +766,8 @@ func UpdateTargetOutcome(db *store.DB, kind, unitID, model, state string, httpSt
 	})
 }
 
-// ListTargets đọc mọi hàng extra_targets thuộc kind.
+// ListTargets đọc mọi hàng extra_targets thuộc kind, trừ hàng của nguồn riêng đang
+// tắt: hàng ấy chỉ ở lại để giữ công tắc, xem keepOwnSwitches.
 func ListTargets(db *store.DB, kind string) ([]TargetRow, error) {
 	if db == nil {
 		return nil, nil
@@ -665,6 +777,7 @@ func ListTargets(db *store.DB, kind string) ([]TargetRow, error) {
 		       state, state_at, http_status, detail, dims, usage_reported, enabled, disabled_members, seen_at
 		  FROM extra_targets
 		 WHERE kind = ?
+		   AND NOT EXISTS (SELECT 1 FROM extra_sources s WHERE s.id = unit_id AND s.disabled = 1)
 		 ORDER BY model ASC, provider ASC, unit_id ASC`, kind)
 	if err != nil {
 		return nil, err

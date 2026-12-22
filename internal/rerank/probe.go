@@ -67,9 +67,9 @@ func (s *Service) dueProbes(now int64) ([]target, error) {
 	rows, err := s.DB.SQL().Query(`
 		SELECT unit_id, model FROM extra_targets t
 		 WHERE kind = ? AND dialect <> '' AND enabled = 1 AND state_at <= ?
-		   AND (state = ? OR (state = ? AND NOT EXISTS (
+		   AND (state = ? OR (state = ? AND (http_status IN (401, 402, 403) OR NOT EXISTS (
 		        SELECT 1 FROM extra_protocols p
-		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)))
+		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model))))
 		 ORDER BY state_at, unit_id, model LIMIT ?`,
 		extraprov.KindRerank, now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
 	if err != nil {
@@ -231,11 +231,9 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 	}
 }
 
-func (s *Service) recordLive(t target, protocol string, res callResult, v verdict, multiMember bool) {
-	if v != verdictOK && v != verdictCredential && v != verdictModel {
-		return
-	}
-	if v == verdictCredential && multiMember {
+func (s *Service) recordLive(t target, protocol string, res callResult, v verdict) {
+	// Lỗi của KHOÁ không ghi model thành hỏng, cùng lý do với đường embeddings.
+	if v != verdictOK && v != verdictModel {
 		return
 	}
 	now := store.Now()
@@ -264,7 +262,7 @@ func (s *Service) recordLive(t target, protocol string, res callResult, v verdic
 					state = excluded.state, http_status = 200, detail = '', state_at = excluded.state_at`,
 				extraprov.KindRerank, t.CredentialID, t.Model, protocol, StateOK, now)
 			return err
-		case verdictCredential, verdictModel:
+		case verdictModel:
 			_, err := tx.Exec(`
 				UPDATE extra_targets
 				   SET state = ?, state_at = ?, http_status = ?, detail = ?

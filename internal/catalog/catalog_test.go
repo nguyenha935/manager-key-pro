@@ -470,3 +470,20 @@ func readLive(t *testing.T, db *store.DB, id string) (liveRow, bool) {
 	r.disabled, r.unavailable = disabled != 0, unavailable != 0
 	return r, true
 }
+
+// TestServedLookupNhanMucSuyLuan: CPA nhận "model(mức)" và danh sách model của nó
+// chỉ có tên gốc. Tên có ngoặc THẬT vẫn khớp trước.
+func TestServedLookupNhanMucSuyLuan(t *testing.T) {
+	db := openTestDB(t)
+	if _, err := db.SQL().Exec(`INSERT INTO host_models (model, owned_by, provider_hint, seen_at)
+		VALUES ('gpt-5.5', '', '', 1), ('ten-la(ban-2)', '', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	lookup := ServedLookup(db)
+	for tên, muốn := range map[string]bool{"gpt-5.5(high)": true, "GPT-5.5(8192)": true, "gpt-5.5": true,
+		"ten-la(ban-2)": true, "ten-la": false, "gpt-6(high)": false, "gpt-5.5(high": false, "(high)": false} {
+		if got, _ := lookup(tên); got != muốn {
+			t.Errorf("%s: phục vụ %v, muốn %v", tên, got, muốn)
+		}
+	}
+}

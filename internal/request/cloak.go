@@ -1,6 +1,10 @@
 package request
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
+)
 
 // TÊN MODEL NGUỴ TRANG.
 //
@@ -30,7 +34,9 @@ const claudeCloakPrefix = "claude-fable-5-dd-"
 // ResolveClaudeModelIDPrefix của máy chủ, kể cả phép đảo THEO RUNE: đảo theo
 // byte sẽ làm hỏng mọi tên có ký tự nhiều byte.
 func Uncloak(model string) (string, bool) {
-	base, suffix, hasSuffix := splitParenSuffix(model)
+	// Máy chủ giữ nguyên hậu tố khi mã hoá, nên tách nó ra trước rồi nối lại sau, nếu
+	// không phần đảo ngược sẽ nuốt luôn dấu ngoặc.
+	base, suffix, hasSuffix := tokens.SplitLevel(model)
 	if !strings.HasPrefix(base, claudeCloakPrefix) {
 		return model, false
 	}
@@ -43,18 +49,6 @@ func Uncloak(model string) (string, bool) {
 		return real + "(" + suffix + ")", true
 	}
 	return real, true
-}
-
-// splitParenSuffix tách hậu tố dạng "tên(giá trị)".
-//
-// Máy chủ giữ nguyên hậu tố khi mã hoá, nên phép giải phải tách nó ra trước rồi
-// nối lại sau, nếu không phần đảo ngược sẽ nuốt luôn dấu ngoặc.
-func splitParenSuffix(model string) (base, suffix string, ok bool) {
-	open := strings.LastIndex(model, "(")
-	if open == -1 || !strings.HasSuffix(model, ")") {
-		return model, "", false
-	}
-	return model[:open], model[open+1 : len(model)-1], true
 }
 
 func reverseRunes(s string) string {

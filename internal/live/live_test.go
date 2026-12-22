@@ -209,6 +209,8 @@ func TestPhanLoaiLanDongTruocSetup(t *testing.T) {
 		{websocket.StatusPolicyViolation, "models/x is not found for API version v1beta", verdictOther},
 		{websocket.StatusInternalError, "", verdictTransient},
 		{-1, "", verdictTransient},
+		{1007, "API key not valid. Please pass a valid API key.", verdictCredential},
+		{1007, "Invalid value at 'setup.x': API key not valid", verdictClient},
 	}
 	for _, k := range cases {
 		if got := classifyClose(k.code, k.reason); got != k.want {
@@ -347,6 +349,27 @@ gemini-api-key:
 	for _, mem := range ov3.Targets[0].Members {
 		if mem.Enabled {
 			t.Fatalf("QA-74-2: tắt cả cụm nhưng thành viên %s vẫn Enabled=true", mem.CredentialID)
+		}
+	}
+}
+
+// TestLyDoDongPhienChoKhach: lý do nói về khoá hay hạn mức của tài khoản gốc không
+// tới khách; mọi lý do khác thì nguyên văn.
+func TestLyDoDongPhienChoKhach(t *testing.T) {
+	for _, ca := range []struct {
+		v      verdict
+		lýDo   string
+		nguyên bool
+	}{
+		{verdictTransient, "Quota exceeded for project 1234567", false},
+		{verdictTransient, "Permission denied on project 1234567", false},
+		{verdictCredential, "API key not valid. Please pass a valid API key.", false},
+		{verdictTransient, "Internal error encountered.", true},
+		{verdictClient, "Request contains an invalid argument: quota_user", true},
+		{verdictOther, "session expired", true},
+	} {
+		if got := clientReason(ca.v, ca.lýDo); (got == ca.lýDo) != ca.nguyên {
+			t.Errorf("%q: khách đọc %q", ca.lýDo, got)
 		}
 	}
 }

@@ -6,6 +6,8 @@
 package scrub
 
 import (
+	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -51,6 +53,23 @@ func ScrubError(s string) string {
 		s = string(r[:maxErrorRunes]) + "…"
 	}
 	return s
+}
+
+// ClientMessage là câu trả KHÁCH khi một lượt gọi nhà cung cấp hỏng. Lỗi của chính
+// request thì trả lý do của nhà cung cấp, vì khách cần nó để sửa thân request. Lỗi
+// của nguồn (khoá, tiền, quá tải) là chuyện của người vận hành: câu của nhà cung cấp
+// có thể mang mã tổ chức, hạn mức và tên máy chủ của tài khoản gốc, nên khách chỉ
+// biết lỗi ở phía nào.
+func ClientMessage(clientFault bool, status int, message string) string {
+	switch {
+	case clientFault && message != "":
+		return message
+	case status == 0:
+		return "không gọi được nhà cung cấp"
+	case status < http.StatusBadRequest:
+		return "nhà cung cấp trả lời không đúng khuôn"
+	}
+	return fmt.Sprintf("nhà cung cấp trả HTTP %d", status)
 }
 
 // ShowAdminURL trả địa chỉ gốc để hiện trên trang quản trị, chỉ gỡ mật khẩu nếu

@@ -4104,10 +4104,22 @@ function borrowTreeHTML(pfx, borrowable, selectedRefs, excludeProvider){
   const sel = new Set(selectedRefs || []);
   const provs = ((borrowable && borrowable.providers) || []).filter(g => !excludeProvider || g.provider !== excludeProvider);
   const oauth = (borrowable && borrowable.unsupported_oauth) || [];
-  const groups = provs.map(g => {
+  /* Khoá đang mượn mà lúc này không đọc được (nguồn cho mượn đang tắt, config.yaml
+   * hỏng) vẫn vẽ và vẫn tick, nếu không thì sửa mỗi cái tên cũng làm mất nó. Nó nằm
+   * trong nhóm của nhà cung cấp khi nhóm ấy còn, vì chọn một khoá là bỏ tick mọi nhóm
+   * khác. */
+  const known = new Set(provs.flatMap(g => [g.provider].concat((g.credentials || []).map(c => c.ref))));
+  const gone = [...sel].filter(r => !known.has(r));
+  const goneOf = p => gone.filter(r => r.startsWith(p + ':'));
+  const goneRow = r => '<label class="tree-c m3 on"><input type="checkbox" data-role="bcred" value="'+esc(r)+'" checked onchange="borrowCredChanged(this,\''+pfx+'\')">'
+    + '<div class="who"><span class="mono">'+esc(r)+'</span><small>Đang tắt hoặc không đọc được. Vẫn giữ khi lưu.</small></div>'+pill('không thấy', 'warn')+'</label>';
+  const lost = gone.filter(r => !provs.some(g => r.startsWith(g.provider + ':')));
+  const groups = (lost.length ? '<div class="tree-group tree-gone"><div class="tree-gone-head"><b>Đang mượn nhưng không thấy</b><span class="count">'+fmtInt(lost.length)+' mục</span></div>'
+      + lost.map(goneRow).join('')+'</div>' : '') + provs.map(g => {
     const creds = g.credentials || [];
     const whole = sel.has(g.provider);
-    const picked = creds.filter(c => sel.has(c.ref)).length;
+    const missing = goneOf(g.provider);
+    const picked = creds.filter(c => sel.has(c.ref)).length + missing.length;
     const open = whole || picked > 0;
     const gLabel = g.label || providerLabel(g.provider, '', true);
     const search = (g.provider + ' ' + gLabel + ' ' + creds.map(c => c.label + ' ' + c.credential_id + ' ' + (c.base_url || '')).join(' ')).toLowerCase();
@@ -4126,6 +4138,7 @@ function borrowTreeHTML(pfx, borrowable, selectedRefs, excludeProvider){
       + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'
       + creds.map(c => '<label class="tree-c m3'+(sel.has(c.ref) ? ' on' : '')+'"><input type="checkbox" data-role="bcred" value="'+esc(c.ref)+'"'+(sel.has(c.ref) ? ' checked' : '')+off+' onchange="borrowCredChanged(this,\''+pfx+'\')">'
           + '<div class="who"><span>'+esc(c.label)+'</span><small>'+esc(shortURL(c.base_url) || c.credential_id)+'</small></div><span></span></label>').join('')
+      + missing.map(goneRow).join('')
       + '</div></div>';
   }).join('');
   const oauthNote = oauth.length

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Key là phần của hàng keys mà các cổng cần. Các danh sách ở đây đã được giải
@@ -90,7 +91,7 @@ func CheckModel(key Key, requestedModel, resolvedModel string) Verdict {
 	if len(key.AllowedModels) == 0 {
 		return Pass()
 	}
-	if matchList(key.AllowedModels, requestedModel) || matchList(key.AllowedModels, resolvedModel) {
+	if matchModel(key.AllowedModels, requestedModel) || matchModel(key.AllowedModels, resolvedModel) {
 		return Pass()
 	}
 	return Block(outcome.CodeModelNotAllowed,
@@ -109,7 +110,7 @@ func CheckPackageModel(allowed []string, requestedModel, resolvedModel string) V
 	if len(allowed) == 0 {
 		return Pass()
 	}
-	if matchList(allowed, requestedModel) || matchList(allowed, resolvedModel) {
+	if matchModel(allowed, requestedModel) || matchModel(allowed, resolvedModel) {
 		return Pass()
 	}
 	return Block(outcome.CodePackageModelNotAllowed,
@@ -214,6 +215,19 @@ func ipListed(list []string, ip string) bool {
 		}
 	}
 	return false
+}
+
+// matchModel là matchList cho tên model: "gpt-5.5(high)" khớp mục viết đúng tên ấy,
+// và khớp cả mục "gpt-5.5" vì đó vẫn là model ấy, chỉ khác mức suy luận.
+//
+// Phạm vi model của dòng hạn mức cũng đi qua đây, nên lượt gọi kèm mức vẫn trừ vào
+// đúng dòng của model gốc.
+func matchModel(list []string, model string) bool {
+	if matchList(list, model) {
+		return true
+	}
+	base, _, ok := tokens.SplitLevel(strings.TrimSpace(model))
+	return ok && matchList(list, base)
 }
 
 // matchList cho biết value khớp mục nào trong list. Mục kết thúc bằng "*" khớp

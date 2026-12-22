@@ -11,6 +11,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // DANH SÁCH MODEL PHẢI HỎI RIÊNG, và đây là vế bản trước thiếu.
@@ -324,6 +325,12 @@ func ServedLookup(db *store.DB) func(string) (bool, bool) {
 		if name == "" {
 			return true, false
 		}
-		return set[name], true
+		if set[name] {
+			return true, true
+		}
+		// "gpt-5.5(high)" là gpt-5.5 kèm mức suy luận: danh sách model của máy chủ
+		// chỉ có tên gốc, và máy chủ tự cắt hậu tố ấy.
+		base, _, _ := tokens.SplitLevel(name)
+		return set[strings.TrimSpace(base)], true
 	}
 }

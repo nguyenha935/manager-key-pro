@@ -374,6 +374,11 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 		}
 	}
 
+	// Nguồn đang sửa mà khoá mượn của nó lúc này không đọc được (nguồn cho mượn đang
+	// tắt, config.yaml hỏng) thì vẫn là nguồn gọi theo khoá mượn: không đòi địa chỉ
+	// riêng, và không gán cho nó địa chỉ mặc định.
+	byBorrow := borrowEP != nil || (!isNew && len(borrowRefs) > 0)
+
 	dialect := strings.ToLower(strings.TrimSpace(in.Dialect))
 	baseURL := strings.TrimSpace(in.BaseURL)
 	if baseURL == "" && borrowEP != nil {
@@ -391,10 +396,10 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 	if len(opts.AllowedDialects) > 0 && !slices.Contains(opts.AllowedDialects, dialect) {
 		return Source{}, fmt.Errorf("%w: giao thức %q không được hỗ trợ", ErrInvalid, dialect)
 	}
-	if baseURL == "" && borrowEP == nil {
+	if baseURL == "" && !byBorrow {
 		baseURL = opts.DefaultBaseURL
 	}
-	if opts.RequireBaseURL && baseURL == "" && borrowEP == nil {
+	if opts.RequireBaseURL && baseURL == "" && !byBorrow {
 		return Source{}, fmt.Errorf("%w: thiếu base_url", ErrInvalid)
 	}
 	var errURL error
@@ -437,8 +442,9 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		var createdAt int64 = now
+		var oldBase string
 		if !isNew {
-			if err := tx.QueryRow(`SELECT created_at FROM extra_sources WHERE id = ? AND kind = ?`, id, kind).Scan(&createdAt); err != nil {
+			if err := tx.QueryRow(`SELECT created_at, base_url FROM extra_sources WHERE id = ? AND kind = ?`, id, kind).Scan(&createdAt, &oldBase); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return store.ErrNotFound
 				}
@@ -636,6 +642,11 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 			in.Priority, boolToInt(in.Disabled), createdAt, now); err != nil {
 			return fmt.Errorf("lưu extra_sources %s: %w", id, err)
 		}
+		if !isNew {
+			if err := retryTargetsTx(tx, kind, id, oldBase != baseURL); err != nil {
+				return err
+			}
+		}
 
 		if replaceKeys {
 			keep := map[string]bool{}
@@ -777,6 +788,28 @@ func saveKeyBase(tx *sql.Tx, keyID, base string) error {
 		INSERT INTO extra_source_key_bases (key_id, base_url) VALUES (?, ?)
 		ON CONFLICT(key_id) DO UPDATE SET base_url = excluded.base_url`, keyID, base)
 	return err
+}
+
+// retryTargetsTx đưa model của nguồn vừa lưu về hàng chờ gọi thử. Người vận hành
+// lưu nguồn là để thử lại: khoá hay địa chỉ vừa sửa thì kết quả "hỏng" cũ không còn
+// nói về nguồn này nữa. Lần quét ngay sau khi lưu gọi thử chúng.
+//
+// Đổi địa chỉ thì cả kết quả "chạy được" cũng cũ: giao thức đã dò là của máy chủ
+// trước.
+func retryTargetsTx(tx *sql.Tx, kind, id string, baseChanged bool) error {
+	const cũ = `kind = ? AND unit_id = ? AND dialect <> '' AND (state = ? OR ?)`
+	if _, err := tx.Exec(`
+		DELETE FROM extra_protocols WHERE kind = ? AND unit_id = ?
+		   AND model IN (SELECT model FROM extra_targets WHERE `+cũ+`)`,
+		kind, id, kind, id, StateFailed, baseChanged); err != nil {
+		return fmt.Errorf("bỏ giao thức cũ của nguồn %s: %w", id, err)
+	}
+	if _, err := tx.Exec(`
+		UPDATE extra_targets SET state = ?, state_at = 0, http_status = 0, detail = '' WHERE `+cũ,
+		StatePending, kind, id, StateFailed, baseChanged); err != nil {
+		return fmt.Errorf("gọi thử lại model của nguồn %s: %w", id, err)
+	}
+	return nil
 }
 
 // DeleteSource xoá nguồn khỏi extra_sources, extra_source_keys, extra_targets,

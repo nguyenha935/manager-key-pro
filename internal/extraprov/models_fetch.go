@@ -392,7 +392,7 @@ func (e *listError) Error() string {
 // refused nói nhà cung cấp từ chối khoá (hay Account ID): Cloudflare trả 400
 // "Authentication failed", nhà khác trả 401/403.
 func (e *listError) refused() bool {
-	return e.status == http.StatusUnauthorized || e.status == http.StatusForbidden ||
+	return MemberStatus(e.status, e.message) == http.StatusUnauthorized || e.status == http.StatusForbidden ||
 		(e.status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.message), "auth"))
 }
 

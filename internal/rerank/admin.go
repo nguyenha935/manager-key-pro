@@ -234,13 +234,18 @@ func (s *Service) Reprobe(credentialID, model string) error {
 	if n == 0 {
 		return fmt.Errorf("không có model %s để gọi thử", model)
 	}
-	s.mu.Lock()
 	if targetID != "" {
-		delete(s.cool, targetID)
-		for _, mid := range unitMembers {
-			delete(s.cool, mid)
-		}
+		s.wake(targetID, unitMembers)
 	}
-	s.mu.Unlock()
 	return nil
+}
+
+// wake cho một đơn vị và các khoá của nó thôi nghỉ.
+func (s *Service) wake(unitID string, members []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.cool, unitID)
+	for _, id := range members {
+		delete(s.cool, id)
+	}
 }

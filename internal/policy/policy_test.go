@@ -227,3 +227,24 @@ func TestCheckKeyAndUserStatus(t *testing.T) {
 		t.Fatalf("mã = %q, muốn %q", code, outcome.CodeUserBlocked)
 	}
 }
+
+// TestMucSuyLuanVanLaModelAy: danh sách viết "gpt-5.5" nhận cả "gpt-5.5(high)", ở
+// key, ở gói và ở phạm vi của dòng hạn mức (cùng một hàm). Danh sách viết đúng tên
+// có mức thì chỉ nhận mức ấy.
+func TestMucSuyLuanVanLaModelAy(t *testing.T) {
+	for _, ca := range []struct {
+		mục, gọi string
+		muốn     bool
+	}{
+		{"gpt-5.5", "gpt-5.5(high)", true}, {"gpt-*", "gpt-5.5(high)", true},
+		{"gpt-5.5(high)", "gpt-5.5(high)", true}, {"gpt-5.5(high)", "gpt-5.5(low)", false},
+		{"gpt-5.5(high)", "gpt-5.5", false}, {"gpt-5.5", "gpt-6(high)", false},
+	} {
+		if got := CheckModel(Key{AllowedModels: []string{ca.mục}}, ca.gọi, "").Allowed; got != ca.muốn {
+			t.Errorf("key cho %s, gọi %s: %v", ca.mục, ca.gọi, got)
+		}
+		if got := CheckPackageModel([]string{ca.mục}, ca.gọi, ca.gọi).Allowed; got != ca.muốn {
+			t.Errorf("gói cho %s, gọi %s: %v", ca.mục, ca.gọi, got)
+		}
+	}
+}
