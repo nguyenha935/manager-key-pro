@@ -66,7 +66,7 @@ func RegistrationMetadata() map[string]any {
 			{
 				"Name":        "portal_listen",
 				"Type":        "string",
-				"Description": "Địa chỉ listener cho trang người dùng. Mặc định :8788 (mọi interface) nên cài xong là vào được http://<ip>:8788/user. Đặt 127.0.0.1:8788 nếu chỉ cho reverse proxy nội bộ vào.",
+				"Description": "Địa chỉ listener cho trang người dùng. Mặc định 127.0.0.1:8788: chỉ vào được từ chính máy, qua reverse proxy hoặc tunnel. Đặt :8788 để nghe mọi interface, cần khi CPA chạy trong Docker hoặc khách vào thẳng bằng IP trong mạng nội bộ.",
 			},
 			{
 				"Name":        "portal_path",

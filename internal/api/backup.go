@@ -53,13 +53,18 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
 	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.
 	tmp := fmt.Sprintf("%s.backup-%d.tmp", dbPath, store.Now())
-	// VACUUM INTO từ chối ghi đè, nên tệp đích phải chưa tồn tại lúc bắt đầu và
-	// không được ở lại sau khi xong.
+	// VACUUM INTO từ chối ghi đè tệp có nội dung, nên bản chụp cũ phải được dọn
+	// trước, và bản mới không được ở lại sau khi xong.
 	if errClean := os.Remove(tmp); errClean != nil && !errors.Is(errClean, os.ErrNotExist) {
 		return nil, fmt.Errorf("dọn tệp chụp cũ: %w", errClean)
 	}
 	defer func() { _ = os.Remove(tmp) }()
 
+	// Tạo sẵn tệp rỗng 0600: VACUUM INTO nhận một tệp rỗng, còn để nó tự tạo thì
+	// bản chụp nằm đó với quyền theo umask trong suốt lúc ghi và đọc.
+	if errTao := os.WriteFile(tmp, nil, 0o600); errTao != nil {
+		return nil, fmt.Errorf("tạo tệp chụp: %w", errTao)
+	}
 	if _, errVacuum := a.DB.SQL().Exec(`VACUUM INTO ?`, tmp); errVacuum != nil {
 		return nil, fmt.Errorf("chụp cơ sở dữ liệu: %w", errVacuum)
 	}

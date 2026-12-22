@@ -12,6 +12,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"time"
 
 	_ "modernc.org/sqlite" // trình điều khiển thuần Go, không cần bộ công cụ C
@@ -67,6 +69,9 @@ var ErrScreenBusy = errors.New("hệ đang bận, thử lại sau ít giây")
 // Open mở tệp dữ liệu và áp lược đồ. Gọi lại trên tệp đã có là an toàn: mọi
 // câu lệnh trong schema.sql đều có IF NOT EXISTS.
 func Open(path string) (*DB, error) {
+	if errFile := createPrivate(path); errFile != nil {
+		return nil, errFile
+	}
 	// _txlock=immediate cho giao dịch ghi giành khoá ngay từ đầu. Đây là điều
 	// kiện của phép chống ghi hai lần ở cửa chốt tiền: hai luồng cùng muốn
 	// chốt một request thì một luồng phải thấy xung đột NGAY, chứ không phải
@@ -90,6 +95,25 @@ func Open(path string) (*DB, error) {
 		return nil, errPrepare
 	}
 	return db, nil
+}
+
+// createPrivate tạo tệp dữ liệu mới với quyền chỉ chủ tệp đọc được.
+//
+// Tệp mang băm mật khẩu, phiên đăng nhập và bản mã của mọi key. SQLite tự tạo
+// thì quyền theo umask, thường là 0644: mọi user trên máy đọc được. Các tệp
+// -wal và -shm được SQLite cho cùng quyền với tệp chính.
+//
+// Tệp đã có thì KHÔNG đụng tới quyền: người vận hành có thể đã mở nó cho một
+// công cụ khác, và đó là quyết định của họ.
+func createPrivate(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("tạo tệp dữ liệu %q: %w", path, err)
+	}
+	return f.Close()
 }
 
 // prepare áp lược đồ rồi kiểm phiên bản.

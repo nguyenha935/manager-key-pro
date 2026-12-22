@@ -21,9 +21,13 @@ plugins:
   configs:
     manager-key-pro:
       enabled: true
-      encryption_key: env:MKP_ENCRYPTION_KEY   # 64 ký tự hex, đặt trước khi dùng thật
-      portal_listen: 127.0.0.1:8788            # trang người dùng; xem mục 3
+      encryption_key: env:MKP_ENCRYPTION_KEY   # 64 ký tự hex: openssl rand -hex 32
+      portal_listen: 127.0.0.1:8788            # trang người dùng, mặc định; xem mục 3
 ```
+
+`encryption_key` là **bắt buộc để tạo key**: thiếu nó thì plugin vẫn chạy nhưng
+tạo key, đổi chuỗi key và lộ lại key đều bị từ chối. Giữ khoá này cẩn thận, mất
+nó là không đọc lại được các key đã tạo.
 
 Hai khoá đường dẫn `db_path` và `cpa_config_path` **để trống** là đúng cho
 mọi cách cài chuẩn: MKP tự tìm (mục 2).
@@ -80,8 +84,13 @@ Khách cần **hai** địa chỉ:
 
 - **API** do CPA phục vụ (mặc định cổng 8317): khách điền `https://<tên miền>/v1`
   làm base URL trong client, kèm key do MKP cấp.
-- **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định 8788, đường dẫn
-  `/user`): xem key, hạn mức, log, mua gói.
+- **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định `127.0.0.1:8788`,
+  đường dẫn `/user`): xem key, hạn mức, log, mua gói.
+
+Mặc định cổng trang người dùng chỉ nghe trên chính máy, vì nó là HTTP trần và
+nhận mật khẩu. **CPA chạy trong Docker** thì phải khai `portal_listen: ":8788"`,
+nếu không cổng ấy chỉ nghe bên trong container; hãy giới hạn ở phía Docker bằng
+`-p 127.0.0.1:8788:8788`.
 
 Cách gọn nhất là **một tên miền chia theo đường dẫn**: `/user`, `/v1/embeddings`,
 `/v1/rerank`, `/v2/rerank`, `/v1/systemone` và đường Gemini Live `/ws/google.ai.generativelanguage…` về trang
@@ -154,8 +163,8 @@ mẫu đầy đủ có trong trang quản trị.
 
 ### Sau khi có tên miền
 
-1. Đặt `portal_listen: 127.0.0.1:8788` để cổng trang người dùng không lộ ra
-   ngoài, rồi khởi động lại CPA.
+1. Giữ `portal_listen` ở mặc định `127.0.0.1:8788` để cổng trang người dùng không
+   lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.
 2. **Hệ thống · Trang người dùng**: chọn **Tên miền tuỳ chỉnh**, điền
    `https://api.example.com`, bấm Lưu.
 3. **Hệ thống · Cài đặt**: khai *Tiêu đề mang IP thật* — `Cf-Connecting-Ip` với
@@ -175,8 +184,8 @@ mẫu đầy đủ có trong trang quản trị.
 
 ### Chỉ trong mạng nội bộ
 
-`tunnel_mode: off`. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`; trang
-người dùng cần `portal_listen` nghe ngoài 127.0.0.1, ví dụ `:8788`. Embeddings
+`tunnel_mode: off` và `portal_listen: ":8788"`, vì mặc định cổng này chỉ nghe trên
+chính máy. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`. Embeddings
 khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Decision ở
 `http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
