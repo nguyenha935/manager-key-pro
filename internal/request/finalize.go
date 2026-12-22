@@ -3,6 +3,7 @@ package request
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
@@ -279,7 +280,12 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// trong khi hội thoại dài thường đọc gần hết từ đệm. Khách tự ngắt thì vẫn tính như
 	// trước: request đã chạy đúng ý họ tới lúc ấy. Lượt Live cũng giữ: chiều vào của nó là
 	// chữ và âm thanh khách gửi trong chính lượt ấy, đo được chứ không đoán.
-	if in.Host == outcome.HostFailed && f.Kind != KindLive && result.RealOutput && result.InputGuessed {
+	//
+	// Hai ca mang nhãn failed mà không phải lỗi của nhà cung cấp: lượt máy chủ im luôn,
+	// vòng dọn đóng hộ; và khách tự ngắt nhưng lỗi đọc luồng về trước nhãn canceled.
+	brokenUpstream := in.Host == outcome.HostFailed && in.By != ByStale &&
+		!strings.Contains(strings.ToLower(in.HostError), "context canceled")
+	if brokenUpstream && f.Kind != KindLive && result.RealOutput && result.InputGuessed {
 		result.DropInput(noteBrokenUpstream)
 	}
 	verdict := outcome.Decide(outcome.Input{

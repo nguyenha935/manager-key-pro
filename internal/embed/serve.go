@@ -318,8 +318,8 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			s.record(c.t, best.protocol, req, res, verdict)
 		case verdict == verdictModel && (c.probedOK || len(calls) == len(protocolsAt(c.t.Dialect, c.cred))):
 			// Mọi giao thức của khoá đã thử, xem extraprov.Misses.
-			if s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active) {
-				s.recordProbe(c.t, calls, verdict)
+			if all, dead := s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active); all {
+				s.recordProbe(c.t, calls, verdict, dead)
 			}
 		}
 		status := res.status

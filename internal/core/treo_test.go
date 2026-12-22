@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,10 @@ func TestRequestMayChuImDuocChotSauMotGio(t *testing.T) {
 	h.chunk("treo-co-chu", 1, frameText("xin chào, đây là câu trả lời"))
 	h.chunk("treo-co-chu", 2, frameDelta(200))
 
+	h.admitĐịnhDạng("treo-openai", "openai", `{"messages":[{"role":"user","content":"`+strings.Repeat("rất dài ", 500)+`"}]}`)
+	h.picked("treo-openai", "claude:oauth:A")
+	h.khung("treo-openai", "openai", chữOpenAI, chữOpenAI)
+
 	h.admit("treo-trong", true, `{"messages":[{"role":"user","content":"chào"}]}`)
 	h.picked("treo-trong", "claude:oauth:A")
 
@@ -41,8 +46,14 @@ func TestRequestMayChuImDuocChotSauMotGio(t *testing.T) {
 	if n := h.engine.SettleStale(now+30*60_000, request.StaleAfter); n != 0 {
 		t.Fatalf("chốt %d request mới im lặng nửa giờ, muốn 0", n)
 	}
-	if n := h.engine.SettleStale(now+request.StaleAfter.Milliseconds()+60_000, request.StaleAfter); n != 2 {
-		t.Fatalf("chốt %d request, muốn 2", n)
+	if n := h.engine.SettleStale(now+request.StaleAfter.Milliseconds()+60_000, request.StaleAfter); n != 3 {
+		t.Fatalf("chốt %d request, muốn 3", n)
+	}
+
+	// Vòng dọn báo failed thay cho một máy chủ im lặng, không phải nhà cung cấp làm đứt:
+	// chiều vào ước lượng vẫn tính.
+	if d := h.dòngVào("treo-openai"); d.vào == 0 || strings.Contains(d.ghiChú, "làm đứt") {
+		t.Errorf("lượt openai treo chốt %+v", d)
 	}
 
 	coChu := h.requestRow("treo-co-chu")

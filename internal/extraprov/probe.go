@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -41,13 +40,22 @@ func ProbeKeys[K, R any](ctx context.Context, keys []K, try func(K) (R, Verdict)
 			}
 		}
 	}
-	// Khoá chết không nói gì, nên khoá sống trả "không có model" mới là câu trả lời.
-	for _, v := range []Verdict{VerdictTransient, VerdictUnclear, VerdictModel} {
+	for _, v := range []Verdict{VerdictTransient, VerdictUnclear} {
 		if r, ok := last[v]; ok {
 			return r, v
 		}
 	}
-	return last[VerdictCredential], VerdictCredential
+	// Khoá sống đều nói "không có model" thì model không chạy, nhưng khoá chết có khi là
+	// khoá duy nhất mở được nó. Kết quả mang mã lỗi của khoá chết, để model được thử lại
+	// theo nhịp của khoá chứ không phải mỗi ngày một lần, xem DueProbes.
+	dead, anyDead := last[VerdictCredential]
+	if r, ok := last[VerdictModel]; ok {
+		if anyDead {
+			r = dead
+		}
+		return r, VerdictModel
+	}
+	return dead, VerdictCredential
 }
 
 // ProbeResult là kết luận một lần gọi thử, để ghi xuống extra_targets.
@@ -132,25 +140,37 @@ const missFor = time.Hour
 // khoá đang bật cùng trả như vậy.
 type Misses struct {
 	mu    sync.Mutex
-	until map[missKey]int64
+	marks map[missKey]missMark
+}
+
+// missMark có hạn; status là mã lỗi của khoá chết, 0 với dấu "không có model này".
+type missMark struct {
+	until  int64
+	status int
 }
 
 // missKey có model rỗng là dấu của khoá chết, xem Dead.
 type missKey struct{ unit, model, key string }
 
 // Note ghi một khoá vừa trả "không có model này", và trả true khi mọi khoá còn sống trong
-// active cùng đang như vậy.
-func (m *Misses) Note(unit, model, key string, active []string) bool {
+// active cùng đang như vậy. deadStatus khác 0 là kết luận ấy có dựa vào một khoá chết, và
+// là mã lỗi của khoá đó: model phải được thử lại theo nhịp của khoá, xem DueProbes.
+func (m *Misses) Note(unit, model, key string, active []string) (all bool, deadStatus int) {
 	now := store.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.until == nil {
-		m.until = map[missKey]int64{}
+	m.set(missKey{unit, model, key}, missMark{until: now + missFor.Milliseconds()})
+	for _, k := range active {
+		if m.marks[missKey{unit, model, k}].until > now {
+			continue
+		}
+		dead := m.marks[missKey{unit, "", k}]
+		if dead.until <= now {
+			return false, 0
+		}
+		deadStatus = dead.status
 	}
-	m.until[missKey{unit, model, key}] = now + missFor.Milliseconds()
-	return !slices.ContainsFunc(active, func(k string) bool {
-		return m.until[missKey{unit, model, k}] <= now && m.until[missKey{unit, "", k}] <= now
-	})
+	return true, deadStatus
 }
 
 // Dead ghi một khoá đang nghỉ vì chính nó hỏng (401, 402). Khoá ấy không bao giờ trả
@@ -162,33 +182,37 @@ func (m *Misses) Dead(unit, key string, status int, rest time.Duration) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.until == nil {
-		m.until = map[missKey]int64{}
+	m.set(missKey{unit, "", key}, missMark{until: store.Now() + rest.Milliseconds(), status: status})
+}
+
+func (m *Misses) set(k missKey, v missMark) {
+	if m.marks == nil {
+		m.marks = map[missKey]missMark{}
 	}
-	m.until[missKey{unit, "", key}] = store.Now() + rest.Milliseconds()
+	m.marks[k] = v
 }
 
 // Has báo khoá đang bị xếp sau cho model ấy.
 func (m *Misses) Has(unit, model, key string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.until[missKey{unit, model, key}] > store.Now()
+	return m.marks[missKey{unit, model, key}].until > store.Now()
 }
 
 // Drop bỏ dấu của một khoá vừa gọi được model.
 func (m *Misses) Drop(unit, model, key string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.until, missKey{unit, model, key})
+	delete(m.marks, missKey{unit, model, key})
 }
 
 // Forget bỏ mọi dấu của một đơn vị, khi người vận hành sửa nguồn hay bấm gọi thử lại.
 func (m *Misses) Forget(unit string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k := range m.until {
+	for k := range m.marks {
 		if k.unit == unit {
-			delete(m.until, k)
+			delete(m.marks, k)
 		}
 	}
 }

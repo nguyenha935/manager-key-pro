@@ -302,8 +302,10 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
 			}
 		}
-		if v == verdictModel && s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active) {
-			s.recordProbe(c.t, calls, v)
+		if v == verdictModel {
+			if all, dead := s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active); all {
+				s.recordProbe(c.t, calls, v, dead)
+			}
 		}
 		if v == verdictOK {
 			s.misses.Drop(c.t.CredentialID, c.t.Model, c.cred.ID)

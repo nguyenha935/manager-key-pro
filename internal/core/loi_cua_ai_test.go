@@ -263,7 +263,7 @@ func TestBaKhoaChetDungDauKhongTatModel(t *testing.T) {
 // TestMotKhoa404KhongTatModel: một khoá không được mở model trả 404, các khoá khác đang quá
 // tải. Model vẫn chạy, và khoá 404 không bị gọi lại khi còn khoá khác.
 func TestMotKhoa404KhongTatModel(t *testing.T) {
-	kiểm := func(t *testing.T, h *harness, n *nhàNhiềuKhoá, model string, gọi func() int, gọiThửLại func()) {
+	kiểm := func(t *testing.T, h *harness, n *nhàNhiềuKhoá, model string, gọi func() int, gọiThửLại, quét func()) {
 		if st, _ := h.môHình(model); st != extraprov.StateOK {
 			t.Fatalf("tiền đề sai: %s", st)
 		}
@@ -312,8 +312,16 @@ func TestMotKhoa404KhongTatModel(t *testing.T) {
 		for range 6 {
 			gọi()
 		}
-		if st, _ := h.môHình(model); st != extraprov.StateFailed {
-			t.Errorf("mọi khoá sống trả 404, một khoá chết, mà model vẫn %s", st)
+		if st, mã := h.môHình(model); st != extraprov.StateFailed || mã != 401 {
+			t.Errorf("mọi khoá sống trả 404, một khoá chết: model %s mã %d, muốn hỏng mang mã 401 của khoá chết", st, mã)
+		}
+		// Khoá chết có khi là khoá duy nhất mở được model, nên nó sống lại là model phải
+		// chạy lại theo nhịp của khoá, không chờ trọn một ngày.
+		n.đặt(map[string]int{"k1": 404, "k2": 404, "k3": 404, "k4": 404})
+		h.lùiMốc(2 * time.Hour)
+		quét()
+		if st, _ := h.môHình(model); st != extraprov.StateOK {
+			t.Errorf("khoá sống lại hai giờ trước mà model vẫn %s", st)
 		}
 	}
 	t.Run("embeddings", func(t *testing.T) {
@@ -330,7 +338,7 @@ func TestMotKhoa404KhongTatModel(t *testing.T) {
 		kiểm(t, h.harness, n, "bge-m3", func() int {
 			rec, _ := h.post(`{"model":"bge-m3","input":"a"}`)
 			return rec.Code
-		}, func() { _ = h.svc.Reprobe(p.ID, "bge-m3") })
+		}, func() { _ = h.svc.Reprobe(p.ID, "bge-m3") }, func() { h.svc.SyncNow(context.Background()) })
 	})
 	t.Run("rerank", func(t *testing.T) {
 		h, svc := newRerankTestHarness(t)
@@ -342,7 +350,7 @@ func TestMotKhoa404KhongTatModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc.SyncNow(context.Background())
-		kiểm(t, h, n, "rr", func() int { return h.gọiRerank(svc, hỏiRerank).Code }, func() { _ = svc.Reprobe(p.ID, "rr") })
+		kiểm(t, h, n, "rr", func() int { return h.gọiRerank(svc, hỏiRerank).Code }, func() { _ = svc.Reprobe(p.ID, "rr") }, func() { svc.SyncNow(context.Background()) })
 	})
 }
 

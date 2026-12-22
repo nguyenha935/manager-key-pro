@@ -100,12 +100,18 @@ func TestNguonLamDutLuongKhongKhaiVaoThiChiThuPhanDaTra(t *testing.T) {
 	for _, ca := range []struct {
 		id, kết string
 		mã      int
+		lỗi     string
 		cóVào   bool
-	}{{"nguon-dut", "failed", 502, false}, {"khach-ngat", "canceled", 0, true}} {
+	}{
+		{"nguon-dut", "failed", 502, "upstream stream ended", false},
+		{"khach-ngat", "canceled", 0, "context canceled", true},
+		// Khách tự ngắt mà lỗi đọc luồng về trước nhãn canceled.
+		{"khach-ngat-500", "failed", 500, "read body: context canceled", true},
+	} {
 		h.admitĐịnhDạng(ca.id, "openai", thân)
 		h.picked(ca.id, "codex:oauth:A")
 		h.khung(ca.id, "openai", chữOpenAI, chữOpenAI, chữOpenAI)
-		h.complete(ca.id, ca.kết, ca.mã, "")
+		h.complete(ca.id, ca.kết, ca.mã, ca.lỗi)
 		d := h.dòngVào(ca.id)
 		if (d.vào > 0) != ca.cóVào || d.ra == 0 || d.tiền == 0 {
 			t.Errorf("%s: %+v; muốn thu phần đã trả, chiều vào có tính: %v", ca.id, d, ca.cóVào)

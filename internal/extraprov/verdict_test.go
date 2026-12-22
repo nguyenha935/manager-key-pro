@@ -66,7 +66,8 @@ func TestGoiThuCacKhoa(t *testing.T) {
 	}{
 		{"khoá sống đứng sau bốn khoá hỏng", []int{401, 402, 403, 404, 200, 200}, 5, 200, VerdictOK},
 		{"mọi khoá chết", []int{401, 401, 401, 402}, 4, 402, VerdictCredential},
-		{"khoá sống đều không có model", []int{404, 401, 404}, 3, 404, VerdictModel},
+		{"khoá sống đều không có model", []int{404, 403, 404}, 3, 403, VerdictModel},
+		{"mọi khoá đều không có model", []int{404, 404}, 2, 404, VerdictModel},
 		{"ba khoá bận thì thôi", []int{429, 401, 503, 0, 200}, 4, 0, VerdictTransient},
 		{"một khoá còn chưa biết", []int{404, 503, 404}, 3, 503, VerdictTransient},
 		{"request bị chê thì khoá nào cũng vậy", []int{401, 400, 200}, 2, 400, VerdictClient},
