@@ -99,7 +99,7 @@ func (h *Handlers) Reconfigure(payload []byte) ([]byte, error) {
 		// nó mở cổng nghe. Gọi thẳng ở đó thì lần làm tươi model chắc chắn bị
 		// từ chối kết nối, và nhật ký của hai lần triển khai đầu có đúng những
 		// dòng như vậy.
-		go h.App.firstRefresh()
+		h.App.đờiNay().chạy("làm tươi khi nạp lại cấu hình", h.App.firstRefresh)
 	}
 	return h.Register(payload)
 }
@@ -235,6 +235,23 @@ func (h *Handlers) ManagementHandle(payload []byte) ([]byte, error) {
 		return h.notReady()
 	}
 	return h.App.Mgmt.Handle(payload)
+}
+
+// Quiesce nhường chỗ cho một bản plugin khác sắp nạp vào cùng tiến trình.
+//
+// CPA cập nhật plugin ngay lúc đang chạy: gọi plugin.quiesce ở bản cũ, nạp bản
+// mới, và chỉ tắt hẳn bản cũ khi chính CPA tắt. Không trả lời lời gọi này thì bản
+// cũ giữ cổng người dùng, bot Telegram và tệp dữ liệu tới lúc ấy: khách vẫn dùng
+// mã cũ, còn bản mới không mở được cổng.
+//
+// Nạp bản mới không xong thì CPA gọi plugin.reconfigure ở bản này, và Register
+// khởi động lại nó từ đầu.
+func (h *Handlers) Quiesce() ([]byte, error) {
+	log.Printf("[mkp] nhường chỗ cho bản plugin khác")
+	if err := h.Close(); err != nil {
+		return nil, fmt.Errorf("nhường chỗ: %w", err)
+	}
+	return okRaw(`{}`)
 }
 
 // Close đóng plugin.

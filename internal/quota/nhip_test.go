@@ -103,6 +103,23 @@ func TestRefreshXoáDấuSauKhiDòĐược(t *testing.T) {
 	}
 }
 
+// TestRefreshDungKhiPluginTat: tắt plugin thì lượt dò dừng ở credential kế tiếp,
+// để Close không phải chờ hết cả lượt.
+func TestRefreshDungKhiPluginTat(t *testing.T) {
+	db := mởDB(t)
+	Register("quota-thu-tat", "", probeCóBể{})
+	var mụcTiêu []Target
+	for _, id := range []string{"t-1", "t-2", "t-3"} {
+		thêmCredential(t, db, id, "quota-thu-tat", "oauth", "")
+		mụcTiêu = append(mụcTiêu, Target{AuthID: id, Provider: "quota-thu-tat"})
+	}
+	ctx, tắt := context.WithCancel(context.Background())
+	tắt()
+	if rep := Refresh(ctx, db, &fakeHost{status: 200, body: `{}`}, mụcTiêu, 1_000_000, 0); rep.ĐãDò != 0 {
+		t.Errorf("plugin đã tắt mà vẫn dò %d credential", rep.ĐãDò)
+	}
+}
+
 // probeCóBể luôn trả một bể có phạm vi và có số, để phân biệt được với dấu thử.
 type probeCóBể struct{}
 

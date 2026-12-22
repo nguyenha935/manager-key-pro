@@ -38,7 +38,12 @@ import (
 
 // App là toàn bộ trạng thái sống của plugin.
 type App struct {
-	mu sync.Mutex
+	// vòngĐời giữ trọn một lần Boot hay một lần Close, để hai việc ấy không bao
+	// giờ chồng nhau: CPA hết kiên nhẫn chờ plugin.quiesce thì gọi thẳng
+	// plugin.reconfigure trong lúc Close còn chạy, và Close đóng nhầm cơ sở dữ
+	// liệu Boot vừa mở. Tách khỏi mu vì việc nền đang chờ dừng vẫn cần mu.
+	vòngĐời sync.Mutex
+	mu      sync.Mutex
 
 	DB      *store.DB
 	Engine  *request.Engine
@@ -84,8 +89,15 @@ type App struct {
 	hostCache catalog.HostCache
 
 	booted bool
-	// mộtLầnVòng canh cho hai vòng định kỳ chỉ bật một lần. Xem mởVòngĐịnhKỳ.
-	mộtLầnVòng sync.Once
+	// nay là đời đang chạy, nil trước lần Boot đầu. Xem đời.
+	nay *đời
+}
+
+// đờiNay trả đời đang chạy.
+func (a *App) đờiNay() *đời {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.nay
 }
 
 func (a *App) readHostCredentials() catalog.HostCredentials {
@@ -145,6 +157,8 @@ func đọcKhoáMãHoá(db *store.DB, raw string) ([]byte, string) {
 // Bản trước có một bậc nâng cấp quét 9.700 hàng trên tệp 160MB, làm khởi động
 // mất hơn bốn phút, và suốt bốn phút đó máy chủ chưa mở cổng nào.
 func (a *App) Boot(cfg config.Config) error {
+	a.vòngĐời.Lock()
+	defer a.vòngĐời.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.booted {
@@ -271,7 +285,8 @@ func (a *App) Boot(cfg config.Config) error {
 	}
 
 	a.booted = true
-	go a.firstRefresh()
+	a.nay = đờiMới()
+	a.nay.chạy("làm tươi đầu", a.firstRefresh)
 	return nil
 }
 
@@ -332,36 +347,43 @@ func (a *App) servedByKind(kind, model string) (bool, bool) {
 //
 // Chờ bằng cách hỏi chính cổng đó chứ không ngủ một khoảng cố định: khoảng cố
 // định vừa chậm khi máy rảnh vừa thiếu khi máy bận.
-func (a *App) firstRefresh() {
+//
+// Đời đóng giữa chừng thì dừng ở bước đang đứng: hàm này dài tới hai phút, và
+// máy chủ tắt plugin lúc nào cũng được.
+func (a *App) firstRefresh(ctx context.Context) {
 	deadline := time.Now().Add(90 * time.Second)
-	for time.Now().Before(deadline) {
-		if a.hostPortOpen() {
-			break
+	for time.Now().Before(deadline) && !a.hostPortOpen() {
+		if !ngủ(ctx, 2*time.Second) {
+			return
 		}
-		time.Sleep(2 * time.Second)
 	}
-	a.refreshCatalog(true)
+	a.refreshCatalog(ctx, true)
+	if ctx.Err() != nil {
+		return
+	}
 	pricing.RequestSync(a.DB, "khởi động")
 	// Đo lại tỷ lệ quy đổi ký tự sang token từ dữ liệu của chính hệ. Đặt ở đây
 	// vì nó cùng loại việc với lượt đồng bộ giá: làm tươi những con số mà đường
 	// chốt tiền dựa vào, ngoài đường nóng, sau khi máy chủ đã sẵn sàng.
 	// Tỷ giá đi cùng lượt làm tươi này: nó cũng là một con số bên ngoài mà màn
 	// hình dựa vào, và nó cũng không được nằm trên đường nóng.
-	if fx := pricing.SyncFX(context.Background(), a.DB); fx.OK {
+	if fx := pricing.SyncFX(ctx, a.DB); fx.OK {
 		log.Printf("[mkp] tỷ giá: 1 đô = %.2f đồng, nguồn %s", fx.Rate, fx.Source)
 	} else if fx.Error != "" {
 		log.Printf("[mkp] tỷ giá: %s", fx.Error)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	a.measureRatios()
 	a.mởVòngĐịnhKỳ()
 }
 
-// mởVòngĐịnhKỳ bật hai vòng định kỳ, và bật ĐÚNG MỘT LẦN cho cả đời tiến trình.
+// mởVòngĐịnhKỳ bật các vòng định kỳ, và bật ĐÚNG MỘT LẦN cho mỗi đời.
 //
-// VÌ SAO PHẢI CÓ sync.Once. Handlers.Reconfigure gọi `go h.App.firstRefresh()`
-// mỗi lần máy chủ nạp lại cấu hình, nên nếu hai lời gọi `go ...Loop()` nằm
-// trần trong firstRefresh thì mỗi lần nạp lại là rò thêm một cặp vòng, và
-// không vòng nào dừng cho tới khi tiến trình chết.
+// VÌ SAO PHẢI CÓ sync.Once. Handlers.Reconfigure chạy lại firstRefresh mỗi lần
+// máy chủ nạp lại cấu hình, nên nếu các vòng bật trần trong firstRefresh thì mỗi
+// lần nạp lại là rò thêm một bộ vòng.
 //
 // Đo được trên máy thật: 194 lần dò hạn mức thất bại trong 180 giây trên đúng
 // hai credential, tức 3.880 một giờ, trong khi một vòng năm phút chỉ cho 12 một
@@ -374,11 +396,12 @@ func (a *App) firstRefresh() {
 // lộ ra. Đây là lý do một vòng định kỳ phải có chủ sở hữu rõ ràng, chứ không
 // được bật kèm trong một hàm có thể bị gọi lại.
 func (a *App) mởVòngĐịnhKỳ() {
-	a.mộtLầnVòng.Do(func() {
-		go a.refreshLoop()
-		go a.quotaLoop()
-		go a.staleLoop()
-		go a.modelSourceLoop()
+	d := a.đờiNay()
+	d.vòng.Do(func() {
+		d.chạy("vòng làm tươi", a.refreshLoop)
+		d.chạy("vòng hạn mức", a.quotaLoop)
+		d.chạy("vòng chốt lượt im lặng", a.staleLoop)
+		d.chạy("vòng nguồn model", a.modelSourceLoop)
 	})
 }
 
@@ -390,24 +413,14 @@ const modelSourceInterval = time.Minute
 // modelSourceLoop xả bản đồ nguồn model. Lượt đầu chạy ngay, đọc lại 30 ngày sổ
 // request (đo 1,4 giây trên bản sao 1,6 GB), nên nó chạy ở vòng nền chứ không
 // lúc mở cơ sở dữ liệu.
-func (a *App) modelSourceLoop() {
+func (a *App) modelSourceLoop(ctx context.Context) {
 	xả := func() {
-		if a.DB == nil {
-			return
-		}
 		if err := catalog.FlushModelSources(a.DB, store.Now()); err != nil {
 			log.Printf("[mkp] xả nguồn model: %v", err)
 		}
 	}
 	xả()
-	ticker := time.NewTicker(modelSourceInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if a.DB == nil {
-			return
-		}
-		xả()
-	}
+	địnhKỳ(ctx, modelSourceInterval, xả)
 }
 
 // staleInterval là nhịp của vòng chốt request mà máy chủ đã im lặng, xem
@@ -416,17 +429,12 @@ func (a *App) modelSourceLoop() {
 const staleInterval = 5 * time.Minute
 
 // staleLoop chốt request chat mà máy chủ không còn hook nào tới.
-func (a *App) staleLoop() {
-	ticker := time.NewTicker(staleInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if a.DB == nil || a.Engine == nil {
-			return
-		}
+func (a *App) staleLoop(ctx context.Context) {
+	địnhKỳ(ctx, staleInterval, func() {
 		if n := a.Engine.SettleStale(store.Now(), request.StaleAfter); n > 0 {
 			log.Printf("[mkp] đã chốt %d request mà máy chủ im lặng quá %s", n, request.StaleAfter)
 		}
-	}
+	})
 }
 
 // refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.
@@ -443,15 +451,10 @@ const refreshInterval = 6 * time.Hour
 
 // refreshLoop làm tươi định kỳ những con số bên ngoài mà đường chốt tiền và màn
 // hình dựa vào. Nó chạy ngoài đường nóng và không bao giờ giữ một request nào.
-func (a *App) refreshLoop() {
-	ticker := time.NewTicker(refreshInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if a.DB == nil {
-			return
-		}
+func (a *App) refreshLoop(ctx context.Context) {
+	địnhKỳ(ctx, refreshInterval, func() {
 		pricing.RequestSync(a.DB, "định kỳ")
-		if fx := pricing.SyncFX(context.Background(), a.DB); fx.OK {
+		if fx := pricing.SyncFX(ctx, a.DB); fx.OK {
 			log.Printf("[mkp] tỷ giá định kỳ: 1 đô = %.2f đồng, nguồn %s", fx.Rate, fx.Source)
 		} else if fx.Error != "" {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
@@ -477,7 +480,7 @@ func (a *App) refreshLoop() {
 		} else if n > 0 {
 			log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)
 		}
-	}
+	})
 }
 
 // quotaInterval và quotaPerTick là nhịp của vòng dò hạn mức. quotaPerTick là
@@ -499,16 +502,9 @@ const (
 )
 
 // quotaLoop dò hạn mức nhà cung cấp công bố, theo nhịp riêng của nó.
-func (a *App) quotaLoop() {
-	a.refreshQuota()
-	ticker := time.NewTicker(quotaInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if a.DB == nil {
-			return
-		}
-		a.refreshQuota()
-	}
+func (a *App) quotaLoop(ctx context.Context) {
+	a.refreshQuota(ctx)
+	địnhKỳ(ctx, quotaInterval, func() { a.refreshQuota(ctx) })
 }
 
 // ProbeQuotaNow dò hạn mức của MỘT credential ngay lập tức.
@@ -549,7 +545,7 @@ func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
 // credential đang bị trần phần trăm chặn xếp trước, rồi tới credential chưa dò
 // lần nào. DueForProbe vẫn là cửa cuối, nên ở trạng thái ổn định phần lớn lượt
 // không gọi ra ngoài lần nào.
-func (a *App) refreshQuota() {
+func (a *App) refreshQuota(ctx context.Context) {
 	targets, errTargets := quota.TargetsProbeable(a.DB)
 	if errTargets != nil {
 		log.Printf("[mkp] liệt kê credential dò được hạn mức: %v", errTargets)
@@ -560,7 +556,7 @@ func (a *App) refreshQuota() {
 	}
 	// Trần đi VÀO Refresh chứ không cắt danh sách ở đây: nó phải đếm số lần dò
 	// thật, không đếm số credential được xét. Lý lẽ đầy đủ ở quota.Refresh.
-	rep := quota.Refresh(context.Background(), a.DB, quotaHost{}, targets,
+	rep := quota.Refresh(ctx, a.DB, quotaHost{}, targets,
 		store.Now(), quotaPerTick)
 	// Im lặng khi cả lượt không có gì tới hạn: ở trạng thái ổn định đó là phần
 	// lớn các lượt, và một dòng nhật ký mỗi năm phút nói "không làm gì" chỉ làm
@@ -607,11 +603,8 @@ func (a *App) hostPortOpen() bool {
 //
 // Chạy trên luồng riêng vì nó đọc tệp và gọi mạng, còn đường khởi động thì
 // phải trả quyền lại cho máy chủ ngay.
-func (a *App) refreshCatalog(force bool) {
-	if a.DB == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (a *App) refreshCatalog(ctx context.Context, force bool) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	report, err := catalog.Refresh(ctx, a.DB, catalog.Config{
 		HostConfigPath: hostpath.Path(),
@@ -633,46 +626,28 @@ func (a *App) refreshCatalog(force bool) {
 // này. Trước đây mỗi chỗ tự liệt kê, và nút quét lại của trang quản trị (cùng
 // lượt đổi đường dẫn config.yaml) quên Live: tab Gemini Live đứng nguyên tới
 // lượt khởi động sau.
+//
+// Mỗi đường quét trên luồng riêng vì nó gọi thử model mới; không đường nào có
+// vòng định kỳ của riêng nó.
 func (a *App) syncExtras() {
-	a.syncEmbeddings()
-	a.syncLive()
-	a.syncRerank()
+	if a.Embed != nil {
+		a.quétNền("quét Embeddings", 10*time.Minute, func(ctx context.Context) { a.Embed.Sync(ctx) })
+	}
+	if a.Live != nil {
+		a.quétNền("quét Gemini Live", 2*time.Minute, func(ctx context.Context) { a.Live.Sync(ctx) })
+	}
+	if a.Rerank != nil {
+		a.quétNền("quét Rerank", 10*time.Minute, func(ctx context.Context) { a.Rerank.Sync(ctx) })
+	}
 }
 
-// syncEmbeddings quét lại model embedding và gọi thử model mới, trên luồng
-// riêng. Nó đi sau mỗi lượt làm tươi danh mục vì đó là lúc config.yaml có thể
-// vừa đổi; không có vòng định kỳ nào của riêng nó.
-func (a *App) syncEmbeddings() {
-	if a.Embed == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+// quétNền chạy một lượt quét của đường API bổ sung ở việc nền của đời đang chạy.
+func (a *App) quétNền(tên string, hạn time.Duration, quét func(ctx context.Context)) {
+	a.đờiNay().chạy(tên, func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, hạn)
 		defer cancel()
-		a.Embed.Sync(ctx)
-	}()
-}
-
-func (a *App) syncLive() {
-	if a.Live == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		a.Live.Sync(ctx)
-	}()
-}
-
-func (a *App) syncRerank() {
-	if a.Rerank == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		a.Rerank.Sync(ctx)
-	}()
+		quét(ctx)
+	})
 }
 
 // priceSyncIfNewModels xin đồng bộ giá khi máy chủ vừa phục vụ model chưa từng
@@ -684,30 +659,44 @@ func (a *App) priceSyncIfNewModels(report catalog.Report) {
 	}
 }
 
-// Close chốt nốt các request đang chờ bản ghi, rồi đóng cơ sở dữ liệu.
+// closeWait là thời gian tối đa Close chờ việc nền dừng.
+const closeWait = 10 * time.Second
+
+// Close đóng mọi thứ Boot đã mở, theo thứ tự ngược. Gọi lại là không làm gì, và
+// sau đó Boot mở lại được.
+//
+// Ba nơi gọi: CPA tắt, CPA gỡ plugin, và CPA thay plugin bằng bản mới ngay lúc
+// đang chạy (plugin.quiesce). Nơi thứ ba là lý do cổng nghe, bot Telegram, đường
+// hầm và tệp dữ liệu đều phải thật sự nhả ra: bản mới cần đúng những thứ ấy.
+//
+// Con trỏ a.DB ở lại sau khi đóng: một lời gọi tới muộn gặp lỗi "đã đóng" của
+// database/sql, còn con trỏ rỗng thì làm sập cả tiến trình.
 func (a *App) Close() error {
+	a.vòngĐời.Lock()
+	defer a.vòngĐời.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.Engine != nil {
-		a.Engine.Flush()
+	if !a.booted {
+		a.mu.Unlock()
+		return nil
 	}
+	a.booted = false
+	d, cổng := a.nay, a.Portal
+	a.Portal = nil
+	a.mu.Unlock()
+
+	d.huỷ()
+	a.Engine.Flush()
 	// Phiên Live đóng SAU Flush, khi cờ đang tắt của Engine đã bật: lượt dở
 	// của chúng chốt thành lỗi hệ thống, không thu. Và TRƯỚC khi đóng cơ sở dữ
 	// liệu, vì chốt lượt cần nó.
 	a.Live.Close()
-	if a.Portal != nil {
-		if err := a.Portal.Close(); err != nil {
-			log.Printf("[mkp] đóng cổng người dùng: %v", err)
-		}
-		a.Portal = nil
+	if err := cổng.Close(); err != nil {
+		log.Printf("[mkp] đóng cổng người dùng: %v", err)
 	}
-	if a.DB == nil {
-		return nil
+	if !d.đóng(closeWait) {
+		log.Printf("[mkp] tắt plugin khi còn việc nền chưa dừng sau %s", closeWait)
 	}
-	err := a.DB.Close()
-	a.DB = nil
-	a.booted = false
-	return err
+	return a.DB.Close()
 }
 
 // Ready nói plugin đã khởi động xong chưa.
@@ -850,9 +839,6 @@ func tênTiêuĐề(headers map[string][]string) []string {
 
 // Pick chọn credential cho một request.
 func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, error) {
-	if a.DB == nil {
-		return scheduler.PickResponse{}, nil, nil
-	}
 	var req pickPayload
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return scheduler.PickResponse{}, nil, nil
@@ -867,11 +853,11 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	if len(req.Candidates) > 0 {
 		// Nguồn của model: chỉ ghi vào bộ nhớ, vòng nền xả xuống bảng.
 		catalog.NoteModelCandidates(req.Model, req.Candidates)
-		go func(provider string, candidates []scheduler.Candidate) {
-			if err := catalog.Harvest(a.DB, provider, candidates); err != nil {
+		a.đờiNay().chạy("nuôi danh mục", func(context.Context) {
+			if err := catalog.Harvest(a.DB, req.Provider, req.Candidates); err != nil {
 				log.Printf("[mkp] nuôi danh mục: %v", err)
 			}
-		}(req.Provider, req.Candidates)
+		})
 	}
 	băm := crypto.HashKey(plaintext)
 	// Vé phạm vi do cổng nhận ký. Có vé thì mã request là chắc chắn; không có

@@ -13,10 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"time"
 
 	_ "modernc.org/sqlite" // trình điều khiển thuần Go, không cần bộ công cụ C
+
+	"github.com/nguyenha935/manager-key-pro/internal/dia"
 )
 
 //go:embed schema.sql
@@ -88,7 +91,7 @@ func Open(path string) (*DB, error) {
 	handle.SetConnMaxLifetime(time.Hour)
 
 	db := &DB{sql: handle, screens: make(chan struct{}, ScreenSlots)}
-	if errPrepare := db.prepare(); errPrepare != nil {
+	if errPrepare := db.prepare(path); errPrepare != nil {
 		if errClose := handle.Close(); errClose != nil {
 			return nil, fmt.Errorf("%w (và đóng kết nối: %v)", errPrepare, errClose)
 		}
@@ -122,11 +125,14 @@ func createPrivate(path string) error {
 // không điền cột. Bài học đã trả giá: một bậc nâng cấp của bản trước quét 9.700
 // hàng trên tệp dữ liệu 160MB, làm quá trình khởi động mất hơn bốn phút, và
 // trong suốt bốn phút đó máy chủ chưa mở cổng nào nên toàn hệ thống trả lỗi.
-func (d *DB) prepare() error {
+func (d *DB) prepare(path string) error {
 	// Đọc phiên bản TRƯỚC khi áp lược đồ: khung nhìn của lược đồ mới gọi tên
 	// cột chưa có trên bảng cũ, nên bậc nâng cấp phải chạy trước.
 	var version int
 	errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
+	if errRow == nil && version >= 1 && version < SchemaVersion {
+		d.chụpTrướcNâng(path, version)
+	}
 	if errRow == nil && version == 1 {
 		if errUp := upgradeV1ToV2(context.Background(), d.sql); errUp != nil {
 			return errUp
@@ -286,6 +292,56 @@ func (d *DB) prepare() error {
 		return errMig
 	}
 	return nil
+}
+
+// chụpTrướcNâng cất một bản nguyên vẹn của tệp dữ liệu trước khi nâng lược đồ,
+// ở <tệp>.truoc-v<bậc cũ>.
+//
+// Nâng bậc là một chiều: bản plugin cũ từ chối mở tệp đã nâng, nên lùi bản mà
+// không có bản chụp này thì mất mọi thứ từ lần sao lưu tay gần nhất.
+//
+// Đã có bản chụp cùng bậc thì bản ấy lui về <tên>.cu và bản mới nhận tên chính:
+// người vận hành lùi bản, chạy một thời gian rồi nâng lại, và lần lùi sau cần dữ
+// liệu MỚI. Giữ đúng hai bản, nên một lần nâng hỏng lặp lại mỗi lần khởi động
+// không làm đầy ổ đĩa.
+//
+// Chụp không được thì ghi nhật ký rồi nâng tiếp. Dừng ở đây là plugin không lên
+// và mọi key của khách bị từ chối, đắt hơn việc thiếu một đường lùi.
+//
+// Đo trên tệp 2 GB: 21 giây, một lần cho mỗi lần nâng bậc.
+func (d *DB) chụpTrướcNâng(path string, bậc int) {
+	đích := fmt.Sprintf("%s.truoc-v%d", path, bậc)
+	if err := d.chụp(path, đích); err != nil {
+		log.Printf("[mkp] KHÔNG chụp được dữ liệu trước khi nâng lược đồ từ bậc %d: %v; vẫn nâng tiếp", bậc, err)
+		return
+	}
+	log.Printf("[mkp] đã chụp dữ liệu bậc %d trước khi nâng: %s; chạy ổn rồi thì xoá được", bậc, đích)
+}
+
+func (d *DB) chụp(path, đích string) error {
+	gốc, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if err = dia.ĐủChỗ(path, gốc.Size()); err != nil {
+		return err
+	}
+	tạm := đích + ".tmp"
+	// Mảnh của một lần chụp đứt: VACUUM INTO không ghi đè tệp có nội dung.
+	if err = os.Remove(tạm); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err = os.WriteFile(tạm, nil, 0o600); err != nil {
+		return err
+	}
+	if _, err = d.sql.Exec(`VACUUM INTO ?`, tạm); err != nil {
+		_ = os.Remove(tạm)
+		return err
+	}
+	if err = os.Rename(đích, đích+".cu"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Rename(tạm, đích)
 }
 
 // SQL trả kết nối thô cho các kho dữ liệu.

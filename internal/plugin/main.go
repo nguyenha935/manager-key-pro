@@ -204,6 +204,7 @@ var dispatch = map[string]func(Handlers, []byte) ([]byte, error){
 	// đó không hook nào được gọi nữa. Phần lõi cài Reconfigure bằng cách gọi lại
 	// chính đường của Register, dùng RegistrationEnvelope dưới đây.
 	"plugin.reconfigure":              func(h Handlers, payload []byte) ([]byte, error) { return h.Reconfigure(payload) },
+	"plugin.quiesce":                  func(h Handlers, _ []byte) ([]byte, error) { return h.Quiesce() },
 	"frontend_auth.authenticate":      func(h Handlers, payload []byte) ([]byte, error) { return h.Authenticate(payload) },
 	"request.intercept_before":        func(h Handlers, payload []byte) ([]byte, error) { return h.InterceptBefore(payload) },
 	"request.intercept_after":         func(h Handlers, payload []byte) ([]byte, error) { return h.InterceptAfter(payload) },

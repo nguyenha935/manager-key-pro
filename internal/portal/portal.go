@@ -398,6 +398,9 @@ func (s *Server) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.http.Shutdown(ctx); err != nil {
+		// Còn kết nối đang trả lời sau năm giây: cắt chúng. Cơ sở dữ liệu sắp
+		// đóng, nên để chúng chạy tiếp chỉ nhận được lỗi.
+		_ = s.http.Close()
 		return fmt.Errorf("đóng cổng người dùng: %w", err)
 	}
 	return nil
