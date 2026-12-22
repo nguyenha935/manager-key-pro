@@ -394,7 +394,9 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer}
 .opt.on{border-color:var(--ink)}
 .opt input[type=radio]{margin-top:3px}
-.ro{display:flex;align-items:center;gap:6px;min-height:36px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:7px;font-size:12.5px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
+.ro{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:36px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:7px;font-size:12.5px;background:color-mix(in srgb,var(--bg-primary) 50%,transparent)}
+/* Ô hẹp trên điện thoại: tên dài thì xuống dòng trong khung, không tràn ra ngoài. */
+.ro>*{min-width:0;overflow-wrap:anywhere}
 .opt b{font-size:13px}
 .opt p{margin:2px 0 0;color:var(--text-secondary);font-size:12px}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
