@@ -21,7 +21,7 @@ import (
 // dò. Cậu chốt rõ: cài đặt xong thì hiện hạn mức một lần, rồi mới tự dò lại.
 //
 // Thay cửa ấy bằng hai thứ khác, và cả hai đều đã có sẵn:
-//   - DueForProbe: sàn ba mươi giây cộng mốc làm mới của chính nhà cung cấp,
+//   - anyDue: sàn ba mươi giây, mốc làm mới của nhà cung cấp và tuổi của con số,
 //     nên một credential vừa đọc xong không bị hỏi lại.
 //   - Trần mỗi lượt ở phần nối dây: một lượt chỉ dò một nhúm, nên 151
 //     credential OAuth của máy này không biến thành 151 lời gọi cùng lúc.

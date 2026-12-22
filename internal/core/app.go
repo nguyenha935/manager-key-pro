@@ -499,8 +499,9 @@ func (a *App) refreshLoop(ctx context.Context) {
 // Năm phút một lượt, mỗi lượt nhiều nhất tám credential. Máy này có 151
 // credential OAuth, nên một lượt quét nguội hết cả đàn mất khoảng mười chín
 // lượt, tức gần chín mươi lăm phút, với nhịp trung bình chưa tới hai lời gọi
-// một phút. Ở trạng thái ổn định phần lớn lượt không gọi gì cả, vì DueForProbe
-// chỉ cho đi khi bản chụp đã quá mốc làm mới của chính nhà cung cấp.
+// một phút. Ở trạng thái ổn định phần lớn lượt chỉ gọi vài credential: quota.anyDue
+// cho đi khi con số đã qua mốc làm mới của nhà cung cấp hoặc đã cũ, và credential nằm
+// yên thì sáu giờ mới tính là cũ.
 const (
 	quotaInterval = 5 * time.Minute
 	quotaPerTick  = 8
@@ -514,7 +515,7 @@ func (a *App) quotaLoop(ctx context.Context) {
 
 // ProbeQuotaNow dò hạn mức của MỘT credential ngay lập tức.
 //
-// Sàn ba mươi giây vẫn áp: nó nằm trong DueForProbe chứ không nằm ở người gọi,
+// Sàn ba mươi giây vẫn áp: nó nằm trong quota.anyDue chứ không nằm ở người gọi,
 // nên một người bấm làm mới liên tục cũng không biến thành một loạt lời gọi vào
 // nhà cung cấp.
 func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
@@ -548,8 +549,8 @@ func (a *App) ProbeQuotaNow(ctx context.Context, authID string) error {
 //
 // Trần mỗi lượt là thứ giữ cho nó không tốn: quotaPerTick credential một lượt,
 // credential đang bị trần phần trăm chặn xếp trước, rồi tới credential chưa dò
-// lần nào. DueForProbe vẫn là cửa cuối, nên ở trạng thái ổn định phần lớn lượt
-// không gọi ra ngoài lần nào.
+// lần nào. quota.anyDue vẫn là cửa cuối, nên ở trạng thái ổn định mỗi lượt chỉ gọi
+// ra ngoài cho vài credential.
 func (a *App) refreshQuota(ctx context.Context) {
 	targets, errTargets := quota.TargetsProbeable(a.DB)
 	if errTargets != nil {

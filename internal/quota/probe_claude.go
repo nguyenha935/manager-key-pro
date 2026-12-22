@@ -92,7 +92,7 @@ func (claudeProbe) Probe(ctx context.Context, h Host, cred Credential, now int64
 	}
 	// 429 của endpoint hạn mức KHÔNG nói gì về hạn mức trò chuyện: OmniRoute
 	// ghi rõ hai đường bị chặn riêng, và họ hạ một khoảng nghỉ riêng cho đường
-	// hạn mức. Ở đây sàn ba mươi giây của DueForProbe đã lo việc ấy, nên chỉ
+	// hạn mức. Ở đây khoảng nghỉ sau thất bại (SànThửLại) đã lo việc ấy, nên chỉ
 	// cần không biến nó thành một con số hạn mức.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("hạn mức claude trả %d", resp.StatusCode)

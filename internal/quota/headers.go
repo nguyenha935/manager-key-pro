@@ -52,8 +52,7 @@ func normalizeHeaders(headers map[string][]string) map[string]string {
 
 // codexFromHeaders đọc hai cửa sổ của codex.
 //
-// Codex CHỈ cho phần trăm, không cho mẫu số, nên đại lượng là percent và phép
-// đếm tại chỗ không vào được: không biết một lượt bằng bao nhiêu phần trăm.
+// Codex CHỈ cho phần trăm, không cho mẫu số, nên đại lượng là percent.
 //
 // Hai cửa sổ là hai bể riêng, nên hai scope riêng. Gộp chúng bằng cách lấy cái
 // cao hơn sẽ mất thông tin đúng lúc cần nhất: cửa sổ ngắn cạn mà cửa sổ tuần
@@ -95,8 +94,7 @@ func codexFromHeaders(h map[string]string, now int64) []Observation {
 
 // anthropicFromHeaders đọc hạn mức LƯỢT GỌI trong cửa sổ của họ Anthropic.
 //
-// Đại lượng là lượt gọi, KHÔNG phải token và không phải phần trăm gói. Nó vì
-// thế trừ tại chỗ được: một lượt MKP phục vụ là đúng một lượt trong cửa sổ ấy.
+// Đại lượng là lượt gọi, KHÔNG phải token và không phải phần trăm gói.
 //
 // Ba họ tiêu đề, và chỉ họ đầu tiên thấy được là được dùng, vì một phản hồi có
 // thể mang cả ba và chúng nói về ba bể khác nhau. Requests đứng trước vì nó là

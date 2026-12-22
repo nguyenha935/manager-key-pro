@@ -12,8 +12,7 @@ import (
 // kiroProbe hỏi hạn mức của một credential Kiro.
 //
 // Kiro là nhà cung cấp cho số TUYỆT ĐỐI: currentUsage và usageLimit theo đơn vị
-// lượt, nên nó vừa quy ra phần trăm được vừa trừ tại chỗ được. Vì thế nó là
-// probe đầu tiên: nó chứng minh trọn cả hai đường của gói này.
+// lượt, nên nó quy ra phần trăm được.
 //
 // Đường gọi và tên trường lấy từ kiro-plugin, nơi chúng đã được đo trên
 // credential thật. GIỮ KHỚP BẰNG TAY: MKP không nhập mã của plugin khác, vì
