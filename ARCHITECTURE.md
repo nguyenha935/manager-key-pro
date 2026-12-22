@@ -39,6 +39,9 @@ bản chụp nội dung, sổ cộng dồn tiền), và nhiều đường cùng 
 | `settlements` | chốt tiền, CHỈ THÊM DÒNG | duy nhất gói `money` |
 | `attempts` | bằng chứng từng lượt gọi | đường bản ghi mức dùng |
 
+Mức dùng của công cụ nhà cung cấp chạy trong một lượt gọi (công cụ tạo ảnh của Codex) nằm ở
+`attempt_tools`: nó không phải lượt gọi thứ hai, và có dòng chốt riêng, kind `tool`.
+
 `finalized_at IS NULL` là cách DUY NHẤT nói "đang chạy". Không giá trị nào khác
 mang nghĩa đó.
 
@@ -78,8 +81,10 @@ không tự suy.
 Luật xuyên suốt: **đã trả đầu ra cho người dùng thì chuyện gì xảy ra sau đó cũng
 không xoá được việc đã phục vụ.** Người dùng nhận được chữ, nhà cung cấp đã tính
 tiền, nên hệ này cũng phải tính. Stream canceled là kết quả DUY NHẤT không thành
-công mà vẫn trừ tiền. Hai ngoại lệ không thu: trình khách nhận mã lỗi (HTTP từ
-400), và luồng bị cắt vì chính tiến trình đang tắt; cả hai là Thất bại.
+công mà vẫn trừ tiền. Hai ngoại lệ không thu: trình khách CHỈ nhận mã lỗi, tức
+chưa khung nào có nội dung tới tay họ (mã 500 hay 502 báo sau khi luồng đã chảy
+không xoá phần đã nhận), và luồng bị cắt vì chính tiến trình đang tắt; cả hai là
+Thất bại.
 
 Bảng dịch mã lỗi sinh từ gói `outcome` và được nhúng vào cả trang quản trị lẫn
 trang người dùng lúc phục vụ. Một bảng, không sao chép.
@@ -93,11 +98,15 @@ trang người dùng lúc phục vụ. Một bảng, không sao chép.
   cấp không chạm được. Ngưỡng 40 byte một token, chọn từ số đo: nhóm khai thật
   nằm trong 0,33 tới 5,31; nhóm khai gian nằm từ 87 tới 25.315;
 - **kiểm chéo chiều ra** bằng số ký tự đã phục vụ, đếm ngay khi khung đi qua;
-- ước lượng khi nhà cung cấp im lặng, và nói rõ là ước lượng.
+- **để bản ghi của máy chủ phân xử ba ô chiều vào** (vào thường, đọc đệm, ghi đệm)
+  khi nó là của lượt thành công duy nhất đã ghép theo mã request gốc, khai trọn,
+  và giải thích được khung; xem `tokens/host.go`;
+- ước lượng khi nhà cung cấp im lặng và bản ghi máy chủ cũng không có số, và nói
+  rõ là ước lượng.
 
-Quy ước bộ nhớ đệm đọc từ TÊN TRƯỜNG trong chính khung, không tra bảng theo tên
-nhà cung cấp: khung tới plugin đã được máy chủ dịch sang định dạng trình khách,
-và phép dịch ĐỔI quy ước.
+Quy ước bộ nhớ đệm (chiều vào đã gồm phần đệm hay chưa) của khung theo ĐỊNH DẠNG
+TRÌNH KHÁCH, vì khung tới plugin đã được máy chủ dịch và phép dịch ĐỔI quy ước.
+Quy ước của bản ghi máy chủ thì theo nhà cung cấp; xem `tokens.ConventionOf`.
 
 Kết quả là `Shape` với năm khoản KHÔNG chồng lấn. Nhờ vậy tầng tính giá chỉ còn
 một phép nhân thẳng, không còn nhánh rẽ nào về bộ nhớ đệm.
@@ -111,7 +120,9 @@ phòng có thứ tự; key chỉ bị chặn khi mọi nhóm cạn.
 **Còn hạn mức thì cho chạy.** Cổng nhận không giữ trước gì: nhóm đầu tiên mà mọi
 dòng áp cho lượt còn `đã dùng < trần` nhận lượt. Lúc chốt, mọi dòng áp cho lượt
 của đúng nhóm ấy nhận phần dùng thật, kể cả khi vượt trần (lý do sổ `usage`);
-phần vượt nằm ngay trên dòng và lượt kế bị chặn. Không tràn sang nhóm khác. Ví
+phần vượt nằm ngay trên dòng và lượt kế bị chặn. Không tràn sang nhóm khác.
+Gói hay ví đã nhận request trả MỌI dòng chốt của nó, kể cả dòng tới sau; chỉ dòng
+chính đóng phần giữ chỗ. Ví
 vẫn giữ trước, vì ví trả trước không xuống âm được.
 
 **Phạm vi model của dòng** (`scope_models`, rỗng là mọi model): dòng chỉ áp cho
@@ -136,14 +147,17 @@ khuôn danh sách nhà cung cấp của key. Ba lớp tách nhau, như LiteLLM v
 2. *Sức chứa của nguồn* nằm trên chính nguồn: **trần trên nguồn** (`source_caps`)
    tính chung mọi lượt qua MKP, không phân biệt key hay gói, cộng lại từ sổ chốt
    trong cửa sổ trượt (không lưu bộ đếm). Chạm trần thì nguồn bị loại ở cổng chọn
-   credential, cho mọi lượt kể cả lượt trả bằng ví.
+   credential, cho mọi lượt kể cả lượt trả bằng ví. Mỗi nguồn giữ đúng một trần:
+   thêm trên nguồn đã có trần bị từ chối, thay thì phải gửi `replace`. Trần của
+   gói, trần trên nguồn và trần gán trên key dùng chung một phép khớp dòng chốt
+   với nguồn, `plans.SettledBy`.
 3. *Định tuyến* để CPA tự chọn trong tập đã cắt.
 
 Gán credential cho key (`key_account_bindings`) và gán credential cho gói
 (`package_credentials`, kèm trần riêng của gói) là hai tính năng có trước, giữ
 nguyên và chạy cùng mô hình nguồn: cổng gói lấy credential đã gán còn sống và
 còn chỗ trước, rồi mới áp nguồn được dùng, dòng nguồn và trần trên nguồn trong
-phần còn lại.
+phần còn lại. Chu kỳ 0 giờ của trần tay là trọn đời, ở cả hai tầng.
 
 `total_amount` NULL là không giới hạn; 0 là chặn hẳn. Hai chuyện khác nhau.
 
@@ -152,19 +166,33 @@ Mọi thay đổi `used_amount` đi qua một hàm và để lại một dòng `
 `credit_ledger`. Hai bất biến được canh tự động: số dư bằng tổng sổ cái, hạn mức
 đã dùng bằng tổng sổ hạn mức.
 
+Một lượt mua gói là MỘT giao dịch: trừ ví, sinh key, ghi đơn và gắn gói cùng xong
+hoặc cùng không (`ghiLượtMua` trong `internal/portal/keys_me.go`), nên không có
+đường hoàn tiền đền bù nào.
+
 ## Giá: không đoán
 
 Thứ tự tra: tên gọi khác người vận hành khai, rồi bảng giá người vận hành đặt,
 rồi giá đã đồng bộ từ nguồn công khai. Mỗi bậc thử tên chính xác TRƯỚC rồi mới
-tới các tên đã nới.
+tới các tên đã nới. Hàng giá người vận hành đặt mà chưa đủ (chỉ hệ số hold, một
+chiều giá, một ô cache) không dừng phép tra: các ô đã gõ được đặt lên giá của nơi
+cấp đầu tiên tìm thấy sau đó. Chỉ hàng đủ giá mới bỏ tên gọi khác của model, và
+lần lưu nào không ra được giá thì không ghi gì.
 
 **Không có phép đoán theo họ model.** Bản trước có 51 mẫu khớp theo họ ship cứng
 trong mã, và đó là lý do một model mới đắt gấp đôi vẫn lặng lẽ tính theo giá
 model cũ cùng họ, mà người vận hành không bao giờ thấy nó ở màn hình "chưa có
-giá". Giờ một tên chưa ai niêm yết thì bị TỪ CHỐI và ghi vào bảng chưa có giá.
+giá". Giờ một tên chưa ai niêm yết thì được phục vụ MIỄN PHÍ, ghi vào bảng chưa
+có giá và hiện trên trang Bảng giá.
 
 Tên chính xác luôn thắng tên đã cắt hậu tố. Để tên đã cắt thắng là thu thiếu
 đúng bằng bội số giữa hai tầng phục vụ; đã đo một trường hợp lệch 6,4 lần.
+
+**Request dài.** Nguồn giá có thể niêm yết bậc giá cho request có tổng token vào
+vượt một ngưỡng (`pricing_base_tiers`). Cả request tính theo bậc cao nhất mà nó
+vượt. Bậc là một phần của hàng giá đã khai nó. Giá vào hay giá ra người vận hành
+đặt thay luôn các bậc. Ảnh chụp đơn giá của dòng chốt giữ giá thường, các bậc và
+bậc đã áp.
 
 Ba phạm vi hệ số giá NHÂN CHỒNG chứ không cái nào thay cái nào. Hệ số nhà cung
 cấp là giá vốn, hệ số key là hợp đồng với khách; chọn một cái thắng sẽ để khách
@@ -199,11 +227,15 @@ trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 ## Vòng nền: bốn ticker định kỳ
 
 1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
-   Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, và
-   dọn phiên đã hết hạn.
+   Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, quét
+   lại ba đường API bổ sung để model đang chờ hay đã hỏng được gọi thử lại, dọn
+   phiên đã hết hạn và gói đang chờ xoá. Phép đo tỷ lệ và lượt dọn gói chạy cả
+   lúc vòng mở, và chỉ ở vòng này.
 2. **`quotaLoop`** — `internal/core/app.go`, nhịp `quotaInterval` = 5 phút, có
    trần `quotaPerTick` lần dò thật mỗi lượt. Vòng riêng vì cửa sổ hạn mức ngắn
-   nhất đã gặp thật ngắn hơn hẳn sáu giờ.
+   nhất đã gặp thật ngắn hơn hẳn sáu giờ. Con số được đọc lại khi qua mốc làm mới
+   của nhà cung cấp hoặc khi đã cũ: nửa giờ với bể ngắn hạn của credential đang
+   được dùng, sáu giờ với mọi trường hợp còn lại.
 3. **`staleLoop`** — `internal/core/app.go`, nhịp 5 phút, tự chốt các lượt
    chat im lặng quá `StaleAfter` (1 giờ) theo số liệu đã gom.
 4. **`modelSourceLoop`** — `internal/core/app.go`, nhịp 1 phút, xả bản đồ nguồn
@@ -212,6 +244,9 @@ trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 Mọi vòng chỉ được khởi chạy một lần qua `sync.Once` (`mởVòngĐịnhKỳ`). Bản trước có hai vòng quét chạy suốt vòng đời tiến
 trình, một trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một
 lần.
+
+Lượt làm tươi danh mục và các lượt quét chạy qua `đời.chạyGộp`: mỗi tên một bản
+chạy, lời xin tới giữa chừng gộp thành đúng một lượt nữa.
 
 Dọn bản chụp nội dung quá hạn KHÔNG có vòng riêng: nó được rải đều theo lưu
 lượng, tối đa 50 hàng mỗi lần chốt.
@@ -224,7 +259,15 @@ lượng, tối đa 50 hàng mỗi lần chốt.
   `internal/plugin/main.go`, nên chúng phải giữ nguyên dạng khai báo và chỉ được
   có MỘT bản.
 - `plugin.reconfigure` phải trả lại trọn vẹn envelope đăng ký. Trả rỗng làm máy
-  chủ bỏ toàn bộ năng lực và không hook nào được gọi nữa.
+  chủ bỏ toàn bộ năng lực và không hook nào được gọi nữa. Máy chủ gọi nó từng loạt,
+  khoảng năm lần trong vài giây sau mỗi lần khởi động.
+- Máy chủ mã hoá HTML một lớp lên mọi giá trị chuỗi trong câu trả lời JSON của tuyến
+  quản trị (tên trường thì không). Trang quản trị gỡ lớp ấy ở đúng một chỗ,
+  `docJSON`, nên mọi chuỗi trong trang là chữ thật và phải qua `esc()` hay `jsArg()`
+  khi vẽ. `mkpdev` mã hoá y như vậy. Cổng người dùng không đi qua máy chủ nên không
+  bị mã.
+- Khoá quản trị sai năm lần thì máy chủ khoá địa chỉ 30 phút và trả 403 cho cả khoá
+  đúng, nên trang không gửi lại một khoá đã nhận 401.
 - Plugin KHÔNG nhập bộ công cụ của máy chủ; nó tự khai struct payload khớp từng
   chữ, kể cả chữ hoa.
 - Máy chủ KHÔNG chuyển siêu dữ liệu của bước xác thực sang hook nhận request, nên
@@ -268,7 +311,7 @@ một phút theo địa chỉ người gọi:
 | Nhóm | Tuyến | Trần mặc định | Khoá cài đặt |
 |---|---|---|---|
 | `check` | `/v1/key/check`, `/v1/key/logs`, `/v1/key/usage`, `/webhook/recharge` | 30 | `public_check_rpm` |
-| `auth` | `/auth/login`, `/auth/register`, `/auth/telegram/start` | 10 | `public_auth_rpm` |
+| `auth` | `/auth/login`, `/auth/register`, `/auth/telegram/start`, `/auth/telegram/confirm`, `/me/set-password`, `/me/telegram/unlink` | 10 | `public_auth_rpm` |
 | `tg-poll` | `/auth/telegram/poll` | 60 | `public_telegram_poll_rpm` |
 
 Các nhóm KHÔNG dùng chung xô đếm: dùng chung thì một người dán key kiểm tra vài
@@ -282,7 +325,8 @@ một đường làm cạn bộ nhớ, không chỉ một đường dò mật kh
 
 `internal/portal/auth.go` ghi sổ thao tác: `portal.register`,
 `portal.register.rejected`, `portal.login`, `portal.login.failed`,
-`portal.login.telegram`, `portal.link.telegram`, `portal.logout`. Trước đó cả tệp không ghi một dòng
+`portal.login.telegram`, `portal.link.telegram`, `portal.logout`; bước gỡ Telegram ghi
+`portal.unlink.telegram`. Trước đó cả tệp không ghi một dòng
 nào, nên một vòng lặp dò tên qua cửa đăng ký chạy xong mà không để lại dấu vết.
 Hai dòng thất bại luôn ghi `user_id` **rỗng**: ghi mã người dùng chỉ ở nhánh tên
 có thật thì chính bảng sổ thành oracle liệt kê tên.
@@ -325,7 +369,7 @@ hex ghi cứng ngay trong `internal/config/config.go`, tức một khoá nằm t
 mã, và bản chạy thật dùng đúng giá trị ấy - ai có kho mã cộng một bản sao
 `mkp.db` là giải được toàn bộ key khách đã lưu. Hằng số ấy đã bị xoá. Xoay khoá thì dùng `mkpctl rotate-secret`, nó giải
 bằng khoá cũ rồi mã lại bằng khoá mới trong một giao dịch và kiểm lại từng hàng
-trước khi commit.
+trước khi commit. `mkpctl` chỉ mở tệp đúng bậc lược đồ của nó và không tự nâng bậc.
 
 **Không ca nào của khoá mã hoá làm plugin từ chối khởi động.** Ba ca - thiếu,
 rác, và đúng 32 byte mà lệch với dữ liệu - đi cùng một đường: `đọcKhoáMãHoá`
@@ -356,7 +400,10 @@ trùng một lệnh chép đè.
 
 Lược đồ đang theo hằng **`SchemaVersion`** trong `internal/store/db.go` (hiện
 **phiên bản 22**), và mã nguồn TỪ CHỐI mở tệp mang phiên bản nó không biết đọc:
-khác phiên bản thì `ErrSchemaMismatch`, không có phép đoán nào.
+bậc cao
+hơn, hay bậc lạ, thì `ErrSchemaMismatch`, so TRƯỚC mọi câu lệnh ghi; bậc thấp hơn thì
+plugin nâng lên. Công cụ dòng lệnh đi qua `store.OpenExisting`: chỉ nhận đúng bậc và
+không áp lược đồ.
 
 Các bậc nâng cấp `upgradeV1ToV2` tới `upgradeV21ToV22` nằm trong
 `internal/store/upgrade.go` và chạy một chiều, chỉ bằng DDL tức thì lúc mở tệp,
