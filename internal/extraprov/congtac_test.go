@@ -346,6 +346,18 @@ func TestCongTacKhoaDauCuaNguonRieng(t *testing.T) {
 	if got := chạy(); got != "khoa-moi,khoa-2,khoa-3" {
 		t.Errorf("thay khoá đầu bằng khoá mới: chạy %q", got)
 	}
+	// Tắt khoá đầu rồi bỏ hết khoá: nguồn thành nguồn nội bộ không khoá và phải chạy.
+	if err = SetMemberEnabled(db, KindEmbed, units(), src.ID, "m", false); err != nil {
+		t.Fatal(err)
+	}
+	in.Keys = []KeyInput{}
+	if src, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	u := units()
+	if r := quét(t, db, u, at+1000)[src.Provider+"|m"]; !r.Enabled || len(ActiveMembers(u[0], r.DisabledMembers)) != 1 {
+		t.Errorf("bỏ hết khoá: bật=%v, công tắc sót %v", r.Enabled, r.DisabledMembers)
+	}
 	if err = SetMemberEnabled(db, KindEmbed, units(), "khong-co", "m", false); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("khoá lạ trả %v", err)
 	}
