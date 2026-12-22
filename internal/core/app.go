@@ -462,6 +462,9 @@ func (a *App) refreshLoop(ctx context.Context) {
 			log.Printf("[mkp] tỷ giá định kỳ: %s", fx.Error)
 		}
 		a.measureRatios()
+		// Model API bổ sung đang chờ hay đã hỏng tự được gọi thử lại ở đây, kể cả khi CPA
+		// không nạp lại cấu hình lần nào. Nhịp của từng model ở extraprov.DueProbes.
+		a.syncExtras()
 		// DỌN PHIÊN HẾT HẠN. account.DeleteExpiredSessions từng KHÔNG có người
 		// gọi nào, trong khi comment của gói sessions nói "vòng dọn chạy theo
 		// giờ" - vòng ấy không tồn tại, nên bảng sessions phình vô hạn: một
@@ -630,7 +633,7 @@ func (a *App) refreshCatalog(ctx context.Context, force bool) {
 // lượt khởi động sau.
 //
 // Mỗi đường quét trên luồng riêng vì nó gọi thử model mới; không đường nào có
-// vòng định kỳ của riêng nó.
+// vòng định kỳ của riêng nó, refreshLoop gọi hàm này theo nhịp của mình.
 func (a *App) syncExtras() {
 	if a.Embed != nil {
 		a.quétNền("quét Embeddings", 10*time.Minute, func(ctx context.Context) { a.Embed.SyncNow(ctx) })

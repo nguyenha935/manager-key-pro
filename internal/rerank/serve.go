@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -27,6 +26,8 @@ type candidate struct {
 	cred      catalog.ConfigCredential
 	protocols []string
 	probedOK  bool
+	// active là mã mọi khoá đang bật của cùng đơn vị cho model này.
+	active []string
 }
 
 func (s *Service) candidates(model string) ([]candidate, string, error) {
@@ -82,6 +83,7 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 				cred:      credFromUnitMember(u, m),
 				protocols: protocols,
 				probedOK:  probedOK,
+				active:    extraprov.MemberIDs(active),
 			})
 		}
 	}
@@ -114,6 +116,7 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 					t:         t,
 					cred:      credFromUnitMember(u, mem),
 					protocols: protocolsOf(u.Dialect),
+					active:    extraprov.MemberIDs(u.Members),
 				})
 			}
 			break
@@ -213,7 +216,7 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 	var soonest int64
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		now := store.Now()
-		var list []scheduler.Candidate
+		var list, missed []scheduler.Candidate
 		byID := map[string]candidate{}
 		for _, c := range cands {
 			if tried[c.cred.ID] {
@@ -226,9 +229,17 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 				continue
 			}
 			byID[c.cred.ID] = c
-			list = append(list, scheduler.Candidate{
+			pick := scheduler.Candidate{
 				ID: c.cred.ID, Provider: c.cred.Provider, Priority: c.cred.Priority, Status: "active",
-			})
+			}
+			if s.misses.Has(c.t.CredentialID, c.t.Model, c.cred.ID) {
+				missed = append(missed, pick)
+			} else {
+				list = append(list, pick)
+			}
+		}
+		if len(list) == 0 {
+			list = missed
 		}
 		if len(list) == 0 {
 			break
@@ -261,20 +272,17 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 		if c.probedOK {
 			protos = protos[:1]
 		}
-		var protocol string
-		var res callResult
-		var v verdict
-		for idx, p := range protos {
-			protocol = p
-			res = s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
-			v = classify(res)
-			if v == verdictOK || idx == len(protos)-1 {
-				break
-			}
-			if v == verdictCredential || res.status == 0 || res.status == http.StatusTooManyRequests || res.status >= 500 {
+		var calls []protocolResult
+		for _, p := range protos {
+			res := s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
+			calls = append(calls, protocolResult{protocol: p, res: res, verdict: classify(res)})
+			// 200 mà hỏng khuôn thì có khi khuôn đúng nằm ở giao thức sau.
+			if v := calls[len(calls)-1].verdict; v != verdictModel && v != verdictClient && res.status != http.StatusOK || res.ok() {
 				break
 			}
 		}
+		best, v := overall(calls, false)
+		protocol, res := best.protocol, best.res
 		if v != verdictOK && request.ClientGone(ctx) {
 			return served{
 				result: request.RerankResult{AuthID: c.cred.ID, HTTPStatus: request.StatusClientGone,
@@ -282,8 +290,12 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
 			}
 		}
-		s.recordLive(c.t, protocol, res, v)
+		if v == verdictModel && s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active) {
+			s.recordProbe(c.t, calls, v)
+		}
 		if v == verdictOK {
+			s.misses.Drop(c.t.CredentialID, c.t.Model, c.cred.ID)
+			s.recordOK(c.t, protocol, res)
 			body, errFmt := formatClientResponse(req, reqID, res)
 			if errFmt == nil {
 				note := fmt.Sprintf("%d/%d tài liệu qua %s", len(res.items), len(req.docs), protocol)
@@ -315,16 +327,14 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 			result: request.RerankResult{
 				AuthID: c.cred.ID, HTTPStatus: status, Error: msg,
 			},
-			code: errorCode(status), message: errscrub.ClientMessage(v == verdictClient, res.status, msg),
+			code: errorCode(status), message: errscrub.ClientMessage(best.verdict == verdictClient, res.status, msg),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed
-		switch v {
-		case verdictTransient:
-			s.rest(c.cred.ID, restFor(res))
-		case verdictCredential:
-			s.rest(c.cred.ID, 10*time.Minute)
-		case verdictClient:
+		if d := extraprov.RestFor(v, res.status, res.retryAfter, len(list) == 1); d > 0 {
+			s.rest(c.cred.ID, d)
+		}
+		if v == verdictClient {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -351,41 +361,18 @@ func refusal(code outcome.Code, status int, message string, retryAfter int) serv
 	}
 }
 
-type verdict int
+type verdict = extraprov.Verdict
 
 const (
-	verdictOK verdict = iota
-	verdictTransient
-	verdictCredential
-	verdictModel
-	verdictClient
+	verdictOK         = extraprov.VerdictOK
+	verdictTransient  = extraprov.VerdictTransient
+	verdictCredential = extraprov.VerdictCredential
+	verdictModel      = extraprov.VerdictModel
+	verdictClient     = extraprov.VerdictClient
+	verdictUnclear    = extraprov.VerdictUnclear
 )
 
-func classify(r callResult) verdict {
-	switch {
-	case r.ok():
-		return verdictOK
-	case r.status == 0, r.status == http.StatusTooManyRequests, r.status == http.StatusRequestTimeout,
-		r.status >= 500, r.status == http.StatusOK:
-		return verdictTransient
-	case r.status == http.StatusUnauthorized, r.status == http.StatusForbidden,
-		r.status == http.StatusPaymentRequired:
-		return verdictCredential
-	case r.status == http.StatusNotFound, r.status == http.StatusMethodNotAllowed:
-		return verdictModel
-	}
-	return verdictClient
-}
-
-func restFor(r callResult) time.Duration {
-	if r.retryAfter > 0 {
-		return min(r.retryAfter, 10*time.Minute)
-	}
-	if r.status == http.StatusTooManyRequests {
-		return time.Minute
-	}
-	return 30 * time.Second
-}
+func classify(r callResult) verdict { return extraprov.VerdictOf(r.status, r.ok(), false) }
 
 func errorCode(status int) string {
 	switch {

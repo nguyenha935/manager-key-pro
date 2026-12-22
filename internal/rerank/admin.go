@@ -253,6 +253,7 @@ func (s *Service) Reprobe(credentialID, model string) error {
 
 // wake cho một đơn vị và các khoá của nó thôi nghỉ.
 func (s *Service) wake(unitID string, members []string) {
+	s.misses.Forget(unitID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.cool, unitID)

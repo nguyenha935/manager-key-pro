@@ -54,6 +54,7 @@ type Service struct {
 	mu      sync.Mutex
 	clients upstreamhttp.Clients
 	cool    map[string]int64
+	misses  extraprov.Misses
 	last    ScanReport
 
 	syncMu  sync.Mutex

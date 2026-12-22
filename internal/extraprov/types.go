@@ -27,7 +27,7 @@ const (
 	DetectedByOperator = "operator"
 	DetectedByOwn      = "own"
 
-	// MaxProbeMembers là trần số khoá thành viên thử khi dò một cụm (5B).
+	// MaxProbeMembers là trần số khoá ĐANG BẬN thử khi dò một đơn vị, xem ProbeKeys.
 	MaxProbeMembers = 3
 )
 
@@ -194,13 +194,7 @@ type ScanUnit struct {
 }
 
 // MemberIDs là mã của mọi khoá trong đơn vị.
-func (u ScanUnit) MemberIDs() []string {
-	ids := make([]string, 0, len(u.Members))
-	for _, m := range u.Members {
-		ids = append(ids, m.ID)
-	}
-	return ids
-}
+func (u ScanUnit) MemberIDs() []string { return MemberIDs(u.Members) }
 
 // ContainsMember báo đơn vị có chứa khoá thành viên mang ID đó không.
 func (u ScanUnit) ContainsMember(id string) bool {

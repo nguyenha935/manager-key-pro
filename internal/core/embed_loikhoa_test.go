@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
@@ -54,7 +55,7 @@ func TestLoiKhoaKhongTatModel(t *testing.T) {
 }
 
 // TestModelHongViKhoaTuGoiThuLai: khoá hết tiền lúc gọi thử thì model hỏng; nạp tiền
-// xong lần quét sau tự gọi thử lại, không cần ai bấm. Hỏng vì model thì không.
+// xong lần quét sau tự gọi thử lại, không cần ai bấm. Hỏng vì model thì chờ đủ một ngày.
 func TestModelHongViKhoaTuGoiThuLai(t *testing.T) {
 	h := newEmbedHarness(t)
 	tốt := h.openai.trả
@@ -69,9 +70,7 @@ func TestModelHongViKhoaTuGoiThuLai(t *testing.T) {
 		t.Fatalf("tiền đề sai: %s, %s", a.State, b.State)
 	}
 	h.openai.trả = tốt
-	if _, err := h.db.SQL().Exec(`UPDATE extra_targets SET state_at = 1`); err != nil {
-		t.Fatal(err)
-	}
+	h.lùiMốc(time.Hour)
 	h.svc.SyncNow(context.Background())
 	if a, b := h.mụcCủa("text-embedding-3-small"), h.mụcCủa("emb-lon"); a.State != embed.StateOK || b.State != embed.StateFailed {
 		t.Errorf("hỏng vì khoá → %s, hỏng vì model → %s; muốn ok và failed", a.State, b.State)

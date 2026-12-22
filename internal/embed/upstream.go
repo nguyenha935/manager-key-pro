@@ -34,6 +34,8 @@ type callResult struct {
 	retryAfter time.Duration
 	// note là phần thêm vào ghi chú phản hồi của log, ví dụ số điểm ảnh.
 	note string
+	// pointsAway: request của khách trỏ tới một tệp ở chỗ khác, xem extraprov.VerdictOf.
+	pointsAway bool
 }
 
 func (r callResult) ok() bool { return r.status == http.StatusOK && r.vectors > 0 }
@@ -59,7 +61,9 @@ func (s *Service) invoke(ctx context.Context, c catalog.ConfigCredential, global
 	if endpoint == "" {
 		return callResult{message: "loại credential này không có đường embeddings nào"}
 	}
-	return call(ctx, s.clients.For(c.ProxyURL, globalProxy), endpoint, c, t, req)
+	res := call(ctx, s.clients.For(c.ProxyURL, globalProxy), endpoint, c, t, req)
+	res.pointsAway = req.hasFileURLs()
+	return res
 }
 
 // post gửi một thân JSON và đọc phản hồi có trần.

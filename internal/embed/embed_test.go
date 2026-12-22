@@ -106,9 +106,6 @@ func TestThoiGianChoTuNhaCungCap(t *testing.T) {
 	if got := retryAfter(nil, google); got != 17*time.Second {
 		t.Errorf("RetryInfo: %s", got)
 	}
-	if got := restFor(callResult{status: 429, retryAfter: time.Hour}); got != 10*time.Minute {
-		t.Errorf("trần nghỉ: %s", got)
-	}
 }
 
 func TestModelCuaNguonRiengBiDanhVaTrungChuHoa(t *testing.T) {

@@ -231,63 +231,49 @@ func (s *Service) Probe(ctx context.Context, id, model string) (TargetView, erro
 		},
 	})
 
-	state := StateFailed
-	status := 0
-	detail := ""
-	_, _, probeOK := extraprov.ProbeMembers(chosenUnit, chosen.DisabledMembers, func(mem extraprov.ResolvedMember) (int, bool) {
+	type answer struct {
+		status int
+		detail string
+	}
+	got, v := extraprov.ProbeKeys(ctx, active, func(mem extraprov.ResolvedMember) (answer, verdict) {
 		cred := credFromUnitMember(chosenUnit, mem)
 		dctx, cancel := context.WithTimeout(ctx, upstreamSetupWait)
+		defer cancel()
 		conn, hsStatus, errDial := s.dial(dctx, cred, host.ProxyURL, "v1beta")
 		if errDial != nil {
-			cancel()
-			v := classifyHandshake(hsStatus)
-			status = hsStatus
-			detail = scrub.ScrubError(errDial.Error())
-			if v == verdictClient || v == verdictOther {
-				return http.StatusBadRequest, false
-			}
-			return hsStatus, false
+			return answer{hsStatus, scrub.ScrubError(errDial.Error())}, classifyHandshake(hsStatus)
 		}
+		defer func() { _ = conn.CloseNow() }()
 		if errW := conn.Write(dctx, websocket.MessageText, setupPayload); errW != nil {
-			_ = conn.CloseNow()
-			cancel()
-			status = http.StatusBadGateway
-			detail = scrub.ScrubError(errW.Error())
-			return status, false
+			return answer{http.StatusBadGateway, scrub.ScrubError(errW.Error())}, verdictTransient
 		}
 		_, _, errR := conn.Read(dctx)
-		_ = conn.CloseNow()
-		cancel()
 		if errR == nil {
-			status = http.StatusOK
-			detail = "setupComplete"
-			return http.StatusOK, true
+			return answer{http.StatusOK, "setupComplete"}, extraprov.VerdictOK
 		}
 		code, reason := closeOf(errR)
-		status = statusOfClose(code)
-		detail = scrub.ScrubError(reason)
+		detail := scrub.ScrubError(reason)
 		if detail == "" {
 			detail = scrub.ScrubError(errR.Error())
 		}
-		v := classifyClose(code, reason)
-		if v == verdictClient || v == verdictOther {
-			return http.StatusBadRequest, false
-		}
-		return status, false
+		return answer{statusOfClose(code), detail}, classifyClose(code, reason)
 	})
-	if probeOK {
+	state := StateFailed
+	switch v {
+	case extraprov.VerdictOK:
 		state = StateOK
+	case verdictTransient:
+		state = StatePending
 	}
+	status, detail := got.status, clipDetail(got.detail)
 
 	now := store.Now()
-	if errUpd := extraprov.UpdateTargetOutcome(s.DB, extraprov.KindLive, chosen.UnitID, chosen.Model,
-		state, status, clipDetail(detail), 0, false, now, []extraprov.ProtocolRow{{
-			Protocol:   ProtocolBidi,
-			State:      state,
-			HTTPStatus: status,
-			Detail:     clipDetail(detail),
-			StateAt:    now,
-		}}); errUpd != nil {
+	if errUpd := extraprov.RecordProbe(s.DB, extraprov.KindLive, chosen.UnitID, chosen.Model, extraprov.ProbeResult{
+		Verdict: v, HTTPStatus: status, Detail: detail,
+		Protocols: []extraprov.ProtocolRow{{
+			Protocol: ProtocolBidi, State: state, HTTPStatus: status, Detail: detail, StateAt: now,
+		}},
+	}, now); errUpd != nil {
 		return TargetView{}, errUpd
 	}
 
@@ -303,7 +289,7 @@ func (s *Service) Probe(ctx context.Context, id, model string) (TargetView, erro
 	return TargetView{
 		CredentialID: chosen.UnitID, Provider: chosen.Provider, Model: chosen.Model,
 		Upstream: chosen.Upstream, Dialect: DialectGemini, State: state,
-		StateAt: now, HTTPStatus: status, Detail: clipDetail(detail),
+		StateAt: now, HTTPStatus: status, Detail: detail,
 	}, nil
 }
 
