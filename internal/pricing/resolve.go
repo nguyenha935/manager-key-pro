@@ -401,8 +401,11 @@ func adminRow(db reader, name string) (adminPrice, bool) {
 // hẳn giá nguồn, nên bê nguyên con số tuyệt đối kia sang là gán một tỷ lệ chưa
 // ai chọn.
 func borrowCache(s Resolved, value float64, from string, input, ratio float64) (float64, string) {
-	if s.source == "" || from == cacheFromRatio {
+	switch {
+	case s.source == "" || from == cacheFromRatio:
 		return math.Round(input * ratio), cacheFromRatio
+	case from == cacheWriteFree:
+		return input, cacheWriteFree
 	}
 	if from == "" {
 		from = "nguồn " + s.source
@@ -686,7 +689,7 @@ func highestCells(name string, rows []BaseRow) Resolved {
 	}
 	writeVal, writeSrc, haveWrite := pick(func(r BaseRow) *float64 { return r.CacheCreationPerMtok })
 	switch {
-	case haveWrite:
+	case haveWrite && writeVal > 0:
 		r.CacheWritePerMtok = usdToMicro(writeVal)
 		if writeSrc != inSrc {
 			out.CacheWriteFrom = "nguồn " + writeSrc
@@ -694,7 +697,10 @@ func highestCells(name string, rows []BaseRow) Resolved {
 	case chargesCacheWrite(name):
 		r.CacheWritePerMtok, out.CacheWriteFrom = math.Round(r.InputPerMtok*cacheWriteRatio), cacheFromRatio
 	default:
-		out.CacheWriteFrom = cacheWriteFree
+		// Không có phí riêng, kể cả khi nguồn ghi hẳn số 0, KHÔNG phải là miễn phí: phần
+		// ghi đệm vẫn là token vào. Để 0 là cả request gần như không tính tiền, vì lượt
+		// đầu của một hội thoại ghi đệm hầu hết chiều vào.
+		r.CacheWritePerMtok, out.CacheWriteFrom = r.InputPerMtok, cacheWriteFree
 	}
 	return out
 }
@@ -722,9 +728,8 @@ func highestCells(name string, rows []BaseRow) Resolved {
 // Cờ is_publisher KHÔNG còn tham gia xếp bậc. Nó từng được gán cứng bằng true
 // cho mọi hàng đọc từ endpoint, nên nó không phân biệt được nhà phát hành thật
 // với một router bất kỳ.
-// cacheWriteFree là lý do ghi vào Origin khi ô ghi cache để bằng 0 vì nhà cung
-// cấp không thu khoản đó.
-const cacheWriteFree = "nhà cung cấp không thu phí ghi đệm"
+// cacheWriteFree là lý do ô ghi cache bằng giá token vào.
+const cacheWriteFree = "không có phí ghi đệm riêng, tính như token vào"
 
 // chargesCacheWrite cho biết một model có thuộc nhà cung cấp THU TIỀN ghi bộ
 // nhớ đệm hay không.

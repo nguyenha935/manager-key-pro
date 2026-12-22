@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -233,5 +234,42 @@ func TestGoiKetTuBanTruocDuocDonODinhKy(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("lượt quét dọn %d gói kẹt, muốn 1", n)
+	}
+}
+
+// TestHaTranDongTheoKyKhongLamMatGoi: hạ trần của dòng theo kỳ xuống đúng bằng phần đã
+// dùng thì kỳ này hết chỗ, còn kỳ sau vẫn mở. Xoá gói lúc ấy không được cắt grant.
+func TestHaTranDongTheoKyKhongLamMatGoi(t *testing.T) {
+	db := newTestDB(t)
+	pkg, err := CreatePackage(db, Package{Name: "mỗi ngày", Visible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := Attach(db, AttachInput{
+		KeyID: "k1", UserID: seedKey(t, db, "k1"), PackageID: pkg.ID, QuotaMode: ModeRolling, CreatedBy: "thu",
+		Lines: []Line{{Dimension: DimensionRequest, TotalAmount: amount(100), WindowHours: 24}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := db.SQL().QueryRow(`SELECT id FROM key_packages WHERE group_id = ?`, group.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Tx(func(tx *sql.Tx) error { _, err := ConsumeTx(tx, id, 40); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replenish(db, id, -60, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	var trạngThái string
+	if err := db.SQL().QueryRow(`SELECT status FROM key_packages WHERE id = ?`, id).Scan(&trạngThái); err != nil || trạngThái != StatusAwaitingRenewal {
+		t.Fatalf("dòng theo kỳ hết chỗ mang trạng thái %q (%v), muốn chờ kỳ sau", trạngThái, err)
+	}
+	if err := MarkPurge(db, pkg.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := đếmDòngNhóm(t, db, group.ID); n != 1 {
+		t.Errorf("xoá gói cắt mất grant còn mở ở kỳ sau: còn %d dòng", n)
 	}
 }

@@ -66,7 +66,33 @@ func ValidateSourceCap(c SourceCap) error {
 	return nil
 }
 
-// SetSourceCap thêm hoặc sửa trần của một nguồn.
+// ErrSourceCapExists báo nguồn đã có trần: mỗi nguồn giữ đúng một trần.
+var ErrSourceCapExists = errors.New("nguồn này đã có trần")
+
+// AddSourceCap thêm trần cho một nguồn CHƯA có. Đã có thì từ chối chứ không thay:
+// trần cũ có thể là thứ duy nhất đang canh chi tiêu của tài khoản ấy.
+func AddSourceCap(db *store.DB, c SourceCap) error {
+	c.Ref = strings.TrimSpace(c.Ref)
+	if err := ValidateSourceCap(c); err != nil {
+		return err
+	}
+	now := store.Now()
+	res, err := db.SQL().Exec(`
+		INSERT INTO source_caps (ref, dimension, amount, window_hours, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(ref) DO NOTHING`,
+		c.Ref, c.Dimension, c.Amount, c.WindowHours, now, now)
+	if err != nil {
+		return fmt.Errorf("ghi trần trên nguồn: %w", err)
+	}
+	if n, errN := res.RowsAffected(); errN != nil {
+		return fmt.Errorf("ghi trần trên nguồn: %w", errN)
+	} else if n == 0 {
+		return ErrSourceCapExists
+	}
+	return nil
+}
+
+// SetSourceCap đặt trần của một nguồn, thay trần đang có.
 func SetSourceCap(db *store.DB, c SourceCap) error {
 	c.Ref = strings.TrimSpace(c.Ref)
 	if err := ValidateSourceCap(c); err != nil {

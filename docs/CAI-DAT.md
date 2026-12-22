@@ -176,7 +176,10 @@ WebSocket. Mẫu đầy đủ có trong trang quản trị; nạp mẫu xong th�
 ### Sau khi có tên miền
 
 1. Giữ `portal_listen` ở mặc định `127.0.0.1:8788` để cổng trang người dùng không
-   lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.
+   lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA. **CPA chạy trong
+   Docker thì khác**: giữ `portal_listen: ":8788"` và chặn từ ngoài bằng
+   `-p 127.0.0.1:8788:8788`, vì `127.0.0.1` ở đây là bên trong container và cổng
+   đã công bố không tới được trang.
 2. **Hệ thống · Trang người dùng**: chọn **Tên miền tuỳ chỉnh**, điền
    `https://api.example.com`, bấm Lưu.
 3. **Hệ thống · Cài đặt**: khai *Tiêu đề mang IP thật* — `Cf-Connecting-Ip` với
@@ -257,7 +260,8 @@ openai-compatibility:
 Mỗi lần danh mục được làm tươi, MKP quét lại `config.yaml`, nhận ra model
 embedding (theo tên, theo loại model litellm khai, hoặc người vận hành đánh dấu
 tay ở trang **API bổ sung**, tab *Embeddings*) và gọi thử một câu ngắn. Model dùng được ngay khi lần
-gọi thử trả vector.
+gọi thử trả vector. Model hỏng vì khoá được thử lại từ nửa giờ sau, hỏng vì lý do
+khác thì mỗi ngày một lần.
 
 | Khối credential | Giao thức MKP gọi |
 |---|---|
@@ -284,7 +288,7 @@ nhà cung cấp và một bí danh tùy chọn là tên khách gọi. Khoá đư
 mã lại cả khoá này. Mỗi nguồn là một credential của nhà cung cấp `mkp-embed`
 trong danh mục, nên gán credential cho key, ghim vào gói, hệ số giá và log đều
 dùng được với nó. Nguồn riêng vẫn chạy khi MKP không tìm thấy `config.yaml` của
-CPA.
+CPA, hoặc khi tệp ấy đang sai; khoá đã đọc từ `config.yaml` trước đó cũng vẫn chạy.
 
 `dimensions` và `encoding_format: base64` dùng được với mọi giao thức. Nhà cung
 cấp nào không khai số token (đường tương thích OpenAI của Google là một ví dụ đã
@@ -485,7 +489,8 @@ nhà dùng khuôn khác.
   Foundry), `x-api-key` (ScaleDown), `x-goog-api-key` (Google).
 - **Luật dò:** 404, 405, 400 và 422 là "không phải đường này hoặc không phải khuôn
   này", thử ứng viên kế. 401 và 403 là "không phải tiêu đề khoá này", thử tiêu đề
-  kế trên cùng đường; mọi tiêu đề đều bị từ chối thì dừng vì khoá sai. Câu trả lời
+  kế trên cùng đường; mọi tiêu đề đều bị từ chối thì dừng vì khoá sai, trừ khi một
+  đường trước đó đã nhận khoá, khi ấy dò tiếp. Câu trả lời
   có `answers` chốt đường. 402, 429, 5xx hay không kết nối được là lỗi của nguồn:
   dừng và lưu đường ở trạng thái "chưa trả answers". Lượt khách gọi thật dùng
   đường đã chốt; nguồn chưa chốt thì lượt ấy tự dò. Nút *Gọi thử* luôn dò lại từ

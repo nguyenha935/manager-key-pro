@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
@@ -84,5 +85,36 @@ func TestKhachHuySauKhiCoChuVanThu(t *testing.T) {
 	s, ok := h.settlement("e2", money.AttemptKeyServed)
 	if !ok || s.Kind != money.KindInterrupted || s.CostMicro <= 0 {
 		t.Fatalf("dòng chốt %+v (%v), muốn bị ngắt và có thu", s, ok)
+	}
+}
+
+// TestNguonLamDutLuongKhongKhaiVaoThiChiThuPhanDaTra: định dạng openai khai usage ở khung
+// cuối, nên nguồn đứt giữa chừng là không ai khai chiều vào. Số đoán từ độ dài thân tính
+// trọn theo giá thường không được đổ lên khách vì một lỗi không phải của họ. Khách tự
+// ngắt thì vẫn tính cả chiều vào.
+func TestNguonLamDutLuongKhongKhaiVaoThiChiThuPhanDaTra(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000_000)
+	h.gieoCredential("codex:oauth:A", "codex")
+	thân := `{"messages":[{"role":"user","content":"` + strings.Repeat("một hội thoại rất dài ", 3000) + `"}]}`
+	for _, ca := range []struct {
+		id, kết string
+		mã      int
+		lỗi     string
+		cóVào   bool
+	}{
+		{"nguon-dut", "failed", 502, "upstream stream ended", false},
+		{"khach-ngat", "canceled", 0, "context canceled", true},
+		// Khách tự ngắt mà lỗi đọc luồng về trước nhãn canceled.
+		{"khach-ngat-500", "failed", 500, "read body: context canceled", true},
+	} {
+		h.admitĐịnhDạng(ca.id, "openai", thân)
+		h.picked(ca.id, "codex:oauth:A")
+		h.khung(ca.id, "openai", chữOpenAI, chữOpenAI, chữOpenAI)
+		h.complete(ca.id, ca.kết, ca.mã, ca.lỗi)
+		d := h.dòngVào(ca.id)
+		if (d.vào > 0) != ca.cóVào || d.ra == 0 || d.tiền == 0 {
+			t.Errorf("%s: %+v; muốn thu phần đã trả, chiều vào có tính: %v", ca.id, d, ca.cóVào)
+		}
 	}
 }

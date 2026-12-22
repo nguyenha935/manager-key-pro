@@ -87,20 +87,13 @@ func TestKhongONaoLayGiaTokenVaoLamGiaCache(t *testing.T) {
 	if got.CacheReadPerMtok == got.InputPerMtok {
 		t.Fatalf("giá đọc cache lại bằng giá vào %v, đúng cái lỗi vừa sửa", got.InputPerMtok)
 	}
-	if got.CacheWritePerMtok == got.InputPerMtok {
-		t.Fatalf("giá ghi cache lại bằng giá vào %v", got.InputPerMtok)
+	// Phần ghi đệm thì khác: nhà cung cấp không có phí riêng nên nó vẫn là token vào.
+	// Để 0 là lượt đầu của mọi hội thoại gần như miễn phí.
+	if got.CacheWritePerMtok != got.InputPerMtok || got.CacheWriteFrom != cacheWriteFree {
+		t.Fatalf("giá ghi cache = %v (%q), muốn bằng giá vào %v", got.CacheWritePerMtok, got.CacheWriteFrom, got.InputPerMtok)
 	}
 	if got.CacheReadPerMtok != 500_000 {
 		t.Fatalf("giá đọc cache = %v, muốn 500000", got.CacheReadPerMtok)
-	}
-	// Model không thuộc nhà cung cấp thu phí ghi đệm thì ô ấy bằng 0: không
-	// thu một khoản nhà cung cấp không thu. Xem chargesCacheWrite.
-	if got.CacheWritePerMtok != 0 {
-		t.Fatalf("giá ghi cache = %v, muốn 0", got.CacheWritePerMtok)
-	}
-	if got.CacheWriteFrom != cacheWriteFree {
-		t.Fatalf("xuất xứ ô ghi cache = %q, phải nói rõ nhà cung cấp không thu",
-			got.CacheWriteFrom)
 	}
 }
 
@@ -143,7 +136,8 @@ func TestNhanHoAnthropicKeCaKhiCoTienToNhaBanLai(t *testing.T) {
 	}
 }
 
-// TestNguonNeuSoKhongThiGiuSoKhong: "nêu số 0" khác "không nêu".
+// TestNguonNeuSoKhongThiGiuSoKhong: ở ô đọc cache "nêu số 0" khác "không nêu". Ở ô ghi
+// cache thì hai cách nói cùng một điều: không có phí riêng.
 func TestNguonNeuSoKhongThiGiuSoKhong(t *testing.T) {
 	db := newDB(t)
 	putBaseCache(t, db, "models.dev", "model-khong", 4.0, 12.0, usdPtr(0), usdPtr(0), true)
@@ -152,13 +146,11 @@ func TestNguonNeuSoKhongThiGiuSoKhong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("giải giá: %v", err)
 	}
-	if got.CacheReadPerMtok != 0 || got.CacheWritePerMtok != 0 {
-		t.Fatalf("nguồn nêu 0 mà hệ suy ra %v và %v",
-			got.CacheReadPerMtok, got.CacheWritePerMtok)
+	if got.CacheReadPerMtok != 0 || got.CacheReadFrom != "" {
+		t.Fatalf("nguồn nêu 0 mà ô đọc ra %v (%q)", got.CacheReadPerMtok, got.CacheReadFrom)
 	}
-	if got.CacheReadFrom != "" || got.CacheWriteFrom != "" {
-		t.Fatalf("số 0 do nguồn nêu mà bị đánh dấu là suy ra: %q %q",
-			got.CacheReadFrom, got.CacheWriteFrom)
+	if got.CacheWritePerMtok != got.InputPerMtok || got.CacheWriteFrom != cacheWriteFree {
+		t.Fatalf("ô ghi ra %v (%q), muốn bằng giá vào", got.CacheWritePerMtok, got.CacheWriteFrom)
 	}
 }
 

@@ -108,8 +108,8 @@ func TestGiaDuCuaTenCoHauToMuonOCacheCuaTenDaCat(t *testing.T) {
 	oAdmin(t, db, "m-high", map[string]float64{"input_per_mtok": 8_000_000, "output_per_mtok": 40_000_000})
 
 	got := giaiGia(t, db, "m-high")
-	if got.InputPerMtok != 8_000_000 || got.CacheReadPerMtok != 300_000 || got.CacheWritePerMtok != 0 {
-		t.Fatalf("vào %v đọc %v ghi %v, muốn 8000000, 300000 và 0",
+	if got.InputPerMtok != 8_000_000 || got.CacheReadPerMtok != 300_000 || got.CacheWritePerMtok != 8_000_000 {
+		t.Fatalf("vào %v đọc %v ghi %v, muốn 8000000, 300000 và 8000000 (không phí riêng thì theo giá vào vừa đặt)",
 			got.InputPerMtok, got.CacheReadPerMtok, got.CacheWritePerMtok)
 	}
 	if got.Origin != "admin" {

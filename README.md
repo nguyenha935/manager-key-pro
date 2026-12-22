@@ -94,3 +94,8 @@ bin/mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã>
 
 Khoá mã hoá chỉ nhận qua biến môi trường, không nhận trên dòng lệnh: dòng lệnh
 đi vào lịch sử shell.
+
+Dựng lại `mkpctl` sau mỗi lần cập nhật plugin. Nó chỉ làm việc với tệp dữ liệu đúng
+bậc lược đồ của mình: lệch bậc thì dừng và không đổi gì, còn việc nâng bậc là của
+plugin. `mkpctl` dựng từ bản 1.3.0 trở về trước chưa có phép chặn này, đừng chạy nó
+trên tệp đang dùng. Chỉ `init-admin` tạo tệp mới.

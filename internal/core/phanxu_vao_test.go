@@ -42,7 +42,13 @@ func (h *harness) khung(requestID, format string, frames ...string) {
 }
 
 // mứcDùng là số liệu của một bản ghi máy chủ, đúng tên trường nó gửi.
-type mứcDùng struct{ vào, đọc, ghi, ra, suyLuận, tổng int64 }
+//
+// Lượt Claude chỉ ghi đệm thì máy chủ chép phần ghi sang CachedTokens; đệmChép dựng đúng
+// bản ghi ấy.
+type mứcDùng struct {
+	vào, đọc, ghi, ra, suyLuận, tổng int64
+	đệmChép                          bool
+}
 
 // ghiLượt gửi một bản ghi thành công mang mã request gốc của requestID.
 func (h *harness) ghiLượt(requestID, provider, authID string, m mứcDùng) {
@@ -56,8 +62,12 @@ func (h *harness) ghiLượt(requestID, provider, authID string, m mứcDùng) {
 }
 
 func (m mứcDùng) detail() map[string]any {
+	cached := m.đọc
+	if m.đệmChép {
+		cached = m.ghi
+	}
 	return map[string]any{
-		"InputTokens": m.vào, "CachedTokens": m.đọc, "CacheReadTokens": m.đọc,
+		"InputTokens": m.vào, "CachedTokens": cached, "CacheReadTokens": m.đọc,
 		"CacheCreationTokens": m.ghi, "OutputTokens": m.ra, "ReasoningTokens": m.suyLuận,
 		"TotalTokens": m.tổng,
 	}
@@ -116,6 +126,7 @@ func usageClaude(usage string) []string {
 func TestBanGhiPhanXuChieuVao(t *testing.T) {
 	bgClaude := mứcDùng{vào: 5000, đọc: 20000, ghi: 90000, ra: 100, tổng: 115100}
 	bgOpenAI := mứcDùng{vào: 100000, ghi: 90000, ra: 100, tổng: 100100}
+	bgChỉGhi := mứcDùng{vào: 5000, ghi: 90000, ra: 100, tổng: 95100, đệmChép: true}
 	const compat = "openai-compatible-thu"
 	for i, ca := range []struct {
 		tên, format, provider string
@@ -165,6 +176,15 @@ func TestBanGhiPhanXuChieuVao(t *testing.T) {
 			mứcDùng{vào: 145463, ghi: 145461, ra: 2592, tổng: 148055}, 2, 0, 145461, 2592, tokens.NoteHostSplit},
 		{"devin, đọc và ghi đệm", "claude", "devin", usageClaude(`{"input_tokens":10990,"cache_read_input_tokens":121593,"output_tokens":100}`),
 			mứcDùng{vào: 132583, đọc: 121593, ghi: 10988, ra: 100, tổng: 132683}, 2, 121593, 10988, 100, tokens.NoteHostSplit},
+		// Lượt đầu của một hội thoại: chỉ ghi đệm, không đọc gì.
+		{"responses <- claude, chỉ ghi đệm", "openai-response", "claude", usageResp(`{"input_tokens":95000,"output_tokens":100,"total_tokens":95100,` +
+			`"input_tokens_details":{"cached_tokens":0}}`),
+			bgChỉGhi, 5000, 0, 90000, 100, tokens.NoteHostSplit},
+		{"gemini <- claude, chỉ ghi đệm", "gemini", "claude", []string{chữGemini,
+			`data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":0,"candidatesTokenCount":100,"totalTokenCount":100}}`},
+			bgChỉGhi, 5000, 0, 90000, 100, tokens.NoteHostMissing},
+		{"claude <- claude, chỉ ghi đệm", "claude", "claude", usageClaude(`{"input_tokens":5000,"cache_creation_input_tokens":90000,"output_tokens":100}`),
+			bgChỉGhi, 5000, 0, 90000, 100, ""},
 	} {
 		t.Run(ca.tên, func(t *testing.T) {
 			h := newHarness(t)
@@ -242,5 +262,50 @@ func TestDuongAnhKhongLayChieuVaoCuaModelChu(t *testing.T) {
 	h.body("anh", 200, `{"data":[{"b64_json":"aWJN"}],"usage":{"input_tokens":50,"output_tokens":1372,"total_tokens":1422}}`)
 	if d := h.dòngVào("anh"); d.vào != 50 || d.ra != 1372 {
 		t.Fatalf("chốt vào %d, ra %d; muốn 50 và 1372 của chính tấm ảnh", d.vào, d.ra)
+	}
+}
+
+// TestGhiDemCuaModelKhongCoPhiRieng: model không có phí ghi đệm riêng thì phần ghi vẫn là
+// token vào. Để nó 0 đồng là lượt đầu của mọi hội thoại gần như miễn phí.
+func TestGhiDemCuaModelKhongCoPhiRieng(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000_000)
+	for _, q := range []string{
+		`INSERT INTO pricing_base (source, model, input_per_mtok, output_per_mtok, cached_per_mtok, is_publisher, synced_at)
+		 VALUES ('models.dev', 'gpt-5.4', 1, 10, 0.1, 1, 1)`,
+		`INSERT INTO pricing_alias (alias, target, origin, updated_at) VALUES ('` + testModel + `', 'gpt-5.4', 'admin', 1)`,
+		`DELETE FROM pricing`,
+	} {
+		if _, err := h.db.SQL().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.gieoCredential("codex:oauth:A", "codex")
+	h.admitĐịnhDạng("ghi", "openai-response", `{"messages":[]}`)
+	h.picked("ghi", "codex:oauth:A")
+	h.ghiLượt("ghi", "codex", "codex:oauth:A", mứcDùng{vào: 100000, ghi: 90000, ra: 100, tổng: 100100})
+	h.khung("ghi", "openai-response", usageResp(`{"input_tokens":100000,"output_tokens":100,"total_tokens":100100}`)...)
+	h.complete("ghi", "succeeded", 200, "")
+	if d := h.dòngVào("ghi"); d.ghi != 90000 || d.tiền != 101000 {
+		t.Fatalf("ghi đệm %d token, thu %d micro; muốn 90000 và 101000 như token vào thường", d.ghi, d.tiền)
+	}
+}
+
+// TestBanGhiCuaLuotTruocKhongPhanXu: đích đầu trả gần như rỗng rồi combo sang đích sau.
+// Bản ghi của đích sau tới muộn hơn khung cuối, nên lúc chốt chỉ thấy bản ghi của đích
+// đầu, và hai bên tình cờ cùng tổng chiều vào. Chiều ra lệch nói đó không phải lượt đã
+// phục vụ.
+func TestBanGhiCuaLuotTruocKhongPhanXu(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000_000)
+	h.gieoCredential("claude:oauth:A", "claude")
+	h.admitĐịnhDạng("muon", "openai-response", `{"messages":[]}`)
+	h.picked("muon", "claude:oauth:A")
+	h.ghiLượt("muon", "claude", "claude:oauth:A", mứcDùng{vào: 5000, đọc: 20, ghi: 90000, ra: 1, tổng: 95021})
+	h.khung("muon", "openai-response", usageResp(`{"input_tokens":95020,"output_tokens":400,"total_tokens":95420,`+
+		`"input_tokens_details":{"cached_tokens":90020}}`)...)
+	h.complete("muon", "succeeded", 200, "")
+	if d := h.dòngVào("muon"); d.vào != 5000 || d.đọc != 90020 || d.ghi != 0 {
+		t.Fatalf("chốt %+v; muốn giữ 5000, 90020, 0 của khung đã phục vụ", d)
 	}
 }

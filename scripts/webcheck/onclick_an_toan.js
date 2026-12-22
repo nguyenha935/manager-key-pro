@@ -12,9 +12,9 @@ const loi = [];
 const TRANG = ['internal/web/admin.html', 'internal/portal/portal.html', 'internal/webshared/shared.js'];
 for (const p of TRANG) {
   fs.readFileSync(p, 'utf8').split('\n').forEach((d, i) => {
-    /* Hai khuôn cũ: esc() đứng giữa hai dấu nháy đơn của mã JS, và onclick mở
+    /* Các khuôn cũ: esc() đứng giữa hai dấu nháy đơn của mã JS, và onclick mở
      * bằng dấu nháy đơn để chứa JSON trần. */
-    if (d.includes("\\''+esc(")) loi.push(`${p}:${i + 1} ghép esc() vào chuỗi JS, dùng jsArg()`);
+    if (d.includes("\\''+esc(") || d.includes(`'"+esc(`)) loi.push(`${p}:${i + 1} ghép esc() vào chuỗi JS, dùng jsArg()`);
     if (/onclick=\\?'/.test(d)) loi.push(`${p}:${i + 1} onclick mở bằng nháy đơn, dùng nháy kép và jsArg()`);
   });
 }

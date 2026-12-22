@@ -4,6 +4,17 @@
 
 ### Thêm
 
+- **Request dài tính theo bậc giá nhà cung cấp niêm yết.** Nhiều model có một bộ giá khác cho
+  request có tổng token vào (kể cả phần đọc và ghi cache) vượt một ngưỡng, và nhà cung cấp tính CẢ
+  request theo bộ giá ấy. MKP nay đọc bậc giá từ models.dev và LiteLLM, tính tiền theo bậc, và ghi
+  bậc đã áp vào dòng chốt. Bảng giá, hộp đặt giá và chi tiết request nói rõ ngưỡng và giá. Giá vào
+  hoặc giá ra người vận hành đặt là một giá cho mọi độ dài, thay luôn các bậc. Bảng mới
+  `pricing_base_tiers`, không nâng bậc lược đồ.
+- **Gỡ Telegram khỏi tài khoản.** Người dùng gỡ ở trang Tài khoản khi tài khoản có mật khẩu; người
+  vận hành gỡ ở hộp quản lý người dùng. Cả hai đều ghi sổ thao tác. Gỡ xong thì các phiên khác
+  phải đăng nhập lại. Đường mới: `POST /me/telegram/unlink` ở cổng người dùng và `POST
+  /users/telegram/unlink` ở cổng quản trị.
+- **`scripts/verify-prod` kiểm đơn đã trả mà key không có gói đã mua.**
 - **Lưu nguồn xong thì kiểm từng khoá với nhà cung cấp.** Sau khi lưu một nguồn
   API bổ sung, trang hỏi nhà cung cấp bằng TỪNG khoá riêng đang bật, qua đường
   liệt kê model (không tốn lượt gọi model), mỗi khoá ở đúng địa chỉ của nó.
@@ -27,6 +38,113 @@
 
 ### Sửa lỗi
 
+- **Phần ghi đệm được tính đúng giá ở mọi định dạng.** Khi máy chủ dịch câu trả lời sang định dạng
+  của khách, nhiều cặp định dạng làm mất phần ghi đệm, và phần ấy bị thu theo giá vào thường. Nay
+  bản ghi của máy chủ quyết định phần vào thường, đọc đệm và ghi đệm khi nó ghép chắc chắn về đúng
+  request. Lượt đã tính đúng thì không đổi. Khách dùng định dạng Gemini với model Claude cũng thôi
+  bị thu giá đầy cho phần đọc từ đệm. Model không có phí ghi đệm riêng thì phần ghi tính như token
+  vào, không còn là 0 đồng.
+- **Luồng đứt sau khi khách đã nhận chữ thì vẫn tính phần đã nhận.** Trước đây lượt ấy được miễn
+  phí chỉ vì máy chủ báo mã 500 hay 502. Nhà cung cấp làm đứt mà không khai token vào thì chỉ tính
+  phần chữ đã trả, không tính chiều vào bằng số đoán. Lượt hỏng trước khi có chữ nào vẫn miễn phí.
+  Trên log, lượt này hiện là "Stream canceled".
+- **Luồng định dạng Gemini không còn chốt quá sớm.** Với nguồn không phải Gemini, khung đầu tiên
+  có thể đã báo dừng, và lượt ấy từng được chốt trước khi có câu trả lời.
+- **Ảnh gửi từ PHP, Swift, .NET hay Gson không còn bị đếm như chữ.** Các thư viện ấy viết một số
+  ký tự của ảnh theo cách khác, và một ảnh từng bị tính gấp hơn trăm lần.
+- **Ảnh do công cụ của Codex tạo trong lúc chat được tính tiền** theo giá của model ảnh, thành một
+  dòng chốt riêng "Công cụ tạo ảnh" trong chi tiết request. Model ảnh chưa có giá thì vẫn miễn phí
+  và hiện ở danh sách chưa có giá.
+- **Gói hoặc ví đã nhận request thì trả mọi khoản của request ấy.** Khoản tới muộn từng bị trừ vào
+  một gói khác, có khi là gói không cho phép model đó.
+- **Đặt riêng một ô giá hay hệ số hold không còn làm model thành miễn phí.** Trước đây, làm vậy
+  với model đi qua tên gọi khác thì tên gọi khác bị xoá, tức mất nơi cấp giá, và trang báo lỗi sau
+  khi đã ghi. Nay tên gọi khác chỉ được bỏ khi model có đủ giá riêng. Lần lưu nào không ra được
+  giá thì không ghi gì và nói lý do.
+- **Ô giá đã gõ thì có hiệu lực, ô để trống thì theo nơi đang cấp giá.** Trước đây gõ một chiều
+  giá, hoặc đặt giá cache và hệ số hold cho tên có hậu tố (`…-high`, `…-thinking`), thì trang báo
+  đã lưu mà vẫn thu giá cũ. Giá cache suy từ giá vào nay đổi theo giá vào vừa gõ.
+- **Cột Nguồn giá và cột Hold nói đúng giá đang thu.** Hàng admin chỉ sửa vài ô, chưa đủ ô, hoặc
+  đang bị tên gọi khác che đều hiện rõ, thay vì luôn ghi "admin đặt".
+- **GLM, Kimi, Qwen tính theo giá niêm yết của chính nhà phát hành**, không theo trung vị của các
+  nhà bán lại. Giá quốc tế đứng trước giá nội địa. Giá trong gói thuê bao (coding plan, token
+  plan) không được coi là giá niêm yết.
+- **Hệ số giá đặt cho tên cũ của nguồn tự thêm lại được nhân.** Sau khi nâng cấp từ bản cũ, hệ số
+  đặt cho `mkp-embed`, `mkp-rerank`, `mkp-live`, `mkp-systemone` thôi có tác dụng trong khi trang
+  vẫn báo đang áp.
+- **Mua gói hỏng giữa chừng không còn làm khách mất tiền.** Trừ ví, sinh key, ghi đơn và gắn gói
+  nay nằm trong một giao dịch: hoặc xong hết, hoặc không gì đổi. Trước đây ví bị trừ trước rồi mới
+  giao hàng, và nếu cả bước giao lẫn bước hoàn tiền cùng hỏng thì tiền mất mà không có gói.
+- **Không bán gói vào key đã hết hạn hay bị khoá.** Trước đây tiền vẫn bị trừ trong khi key vẫn bị
+  từ chối. Nay trang key nói lý do thay cho nút mua.
+- **Mua xong thì trang báo xong, dù máy chủ bận ngay sau đó.** Trước đây trang có thể báo "Không
+  thực hiện được" và giấu key vừa mua, nên khách bấm mua lần nữa. Bước nhập mã Telegram có cùng
+  lỗi, cũng đã sửa.
+- **Xoá gói không cắt phần khách còn dùng được.** Một dòng hạn mức đã tắt bằng tay từng làm cả gói
+  trên key đó bị xoá ngay, dù dòng khác còn đang phục vụ.
+- **Gói đã xoá không còn nằm mãi ở "đang chờ xoá".** Phần đã cạn, đã hết hạn hay đã gỡ mất ngay
+  như hộp xoá nói. Gói kẹt từ trước tự được dọn sau khi plugin khởi động.
+- **Câu trả lời khi mua gói không còn mang mã credential**, thứ có thể chứa email của tài khoản
+  gốc.
+- **Một khách mở quá nhiều trang cùng lúc không làm mọi trang khác báo "hệ đang bận".** Mỗi tài
+  khoản có một lượt đọc chạy cùng lúc, lượt thừa chờ sau lượt của chính họ. Khoá tài khoản, đăng
+  xuất mọi thiết bị và tắt key luôn chạy ngay.
+- **Gắn hay đổi Telegram phải nhập mật khẩu hiện tại.** Trước đây ai mượn được phiên đang mở là
+  gắn được Telegram của mình và vẫn vào được sau khi mật khẩu đã đổi. Tài khoản chưa có mật khẩu
+  thì đặt mật khẩu trước. Chỗ đổi mật khẩu ở cả hai trang nhắc rằng Telegram đang gắn vẫn đăng
+  nhập được.
+- **Đường nối chết tới nhà cung cấp không còn làm mọi lượt treo.** Embeddings, Rerank, Decision và
+  Gemini Live phát hiện đường nối HTTP/2 chết sau tối đa 8 giây rồi sang khoá khác bằng đường nối
+  mới. Trước đây mọi khoá đi chung đường ấy nên lượt nào cũng treo tới khi khách bỏ đi. Câu trả
+  lời chậm mà nhà cung cấp còn sống thì không bị cắt.
+- **Khoá không theo lệnh chuyển hướng sang máy khác.** Nhà cung cấp chuyển sang máy khác, hay từ
+  http sang https, thì lượt gọi dừng với lỗi nói rõ lý do; Base URL cần sửa thành địa chỉ mới.
+- **Khởi động và nạp lại cấu hình không còn làm nghẽn cơ sở dữ liệu.** CPA nạp lại năm lần liền
+  thì các lượt làm tươi gộp lại và chạy lần lượt; phép đo tỷ lệ token chỉ chạy lúc mở plugin và
+  mỗi sáu giờ.
+- **Chốt một request không chậm dần theo số lượt gọi cũ** của cùng key và credential.
+- **Lượt làm tươi danh mục không còn đọc cả bảng log trong lúc giữ khoá ghi.** Phép sửa nhãn cũ
+  chạy một lần rồi thôi.
+- **Một request của khách không còn làm mọi khách mất khoá hay mất model.** Request trỏ tới tệp mà
+  nhà cung cấp không mở được thì không khoá nào nghỉ, và khách được nhắc kiểm địa chỉ tệp. Khoá
+  cuối cùng còn chạy gặp 403 chỉ nghỉ nửa phút, không phải mười phút.
+- **Ba khoá chết đứng đầu nguồn không còn tắt model.** Lượt gọi thử đi tiếp tới khoá còn sống, ở
+  cả Embeddings, Rerank, Decision và Gemini Live.
+- **Một khoá không được mở model chỉ bị xếp sau.** Model Embeddings hay Rerank chỉ bị ghi là hỏng
+  khi mọi khoá đang bật cùng trả 404, và model đã hỏng tự được gọi thử lại mỗi ngày một lần.
+- **Request bị nhà cung cấp chê thì khách nhận đúng câu 400 ấy**, kể cả khi plugin còn đang dò
+  giao thức, và model vẫn phục vụ khách khác.
+- **`config.yaml` sai một dòng không còn dừng Embeddings, Rerank và Gemini Live.** Plugin phục vụ
+  khách bằng bản đọc được gần nhất.
+- **Hạn mức nhà cung cấp được đọc lại giữa kỳ.** Credential đang được dùng có bể ngắn hạn: nửa giờ
+  một lần; còn lại: sáu giờ. Trước đây số của Kiro, Antigravity, Claude và Kimi đứng yên tới kỳ
+  sau, nên trần phần trăm không bao giờ chạm.
+- **Trần gán trên key đếm cả lượt chạy bằng khoá mượn** của nguồn riêng. Key đã dùng quá trần sẽ
+  bị chặn ngay sau khi cập nhật.
+- **Lưu một form ở trang quản trị không còn làm hỏng tên và địa chỉ có ký tự đặc biệt.** CPA mã
+  hoá `&`, `<`, `>`, `"`, `'` trong mọi câu trả lời, và trang gửi trả nguyên chuỗi đã mã: "Tom &
+  Jerry" thành "Tom &amp;amp; Jerry" sau mỗi lần Lưu, địa chỉ và mật khẩu proxy của nguồn API bổ
+  sung thì hỏng hẳn. Nay trang gỡ lớp mã ấy một lần lúc đọc câu trả lời. Trang Bảng giá nhờ vậy
+  cũng đọc được lần đồng bộ cuối và kết quả từng nguồn.
+- **Đổi khoá quản trị của CPA không còn làm trang tự khoá địa chỉ của người vận hành.** CPA khoá
+  địa chỉ 30 phút sau năm lần gửi khoá sai, còn trang thì gửi khoá cũ cho cả loạt lời gọi rồi thử
+  lại mãi. Nay khoá đã bị từ chối không được gửi lại, kể cả sau khi tải lại trang. Khi CPA đang
+  khoá địa chỉ thì trang dừng và nói còn bao lâu.
+- **Trần "trọn đời" của key trên một credential giữ nguyên là trọn đời.** Trước đây nó lặng lẽ
+  thành trần mỗi 24 giờ. Trần đã lưu thành 24 giờ thì phải đặt lại.
+- **Thêm trần cho một nguồn đã có trần thì mở trần ấy ra sửa**, không lặng lẽ thay nó. `POST
+  /source-caps` trả 409 trong trường hợp này; muốn thay thì gửi kèm `replace: true`.
+- **Bật Cloudflare Quick Tunnel hỏng thì cách công bố đang dùng còn nguyên.** Trước đây trang báo
+  lỗi nhưng địa chỉ công khai, link giới thiệu và webhook Telegram đã trỏ về cổng nội bộ.
+- **`mkpctl` không bao giờ nâng hay sửa lược đồ của tệp dữ liệu đang dùng**, kể cả với
+  `--dry-run`. Lệch bậc thì nó dừng, nói rõ và không đổi gì. Chỉ `init-admin` tạo tệp mới. Dựng
+  lại `mkpctl` sau mỗi lần cập nhật plugin.
+- **Tệp dữ liệu của bản mới hơn bị từ chối trước mọi câu lệnh ghi**, và mở tệp không còn làm lượt
+  đọc log của tiến trình khác hỏng trong chốc lát.
+- **`scripts/verify-prod` xanh với gói có nhiều dòng token**, và báo đỏ khi một lượt đã phục vụ mà
+  gói không bị trừ đủ.
+- **Hướng dẫn công bố nói riêng cho CPA chạy trong Docker**: giữ `portal_listen: ":8788"` và chặn
+  từ ngoài bằng `-p 127.0.0.1:8788:8788`.
 - **Công tắc của khoá đầu trong một nguồn nhiều khoá chỉ tắt khoá ấy.** Trước đây nó tắt cả
   model, vì khoá đầu mang cùng mã với nguồn. Ba đường `POST /<embeddings|rerank|live>/enabled`
   nhận thêm `member: true` để nói rõ là chỉ một khoá.

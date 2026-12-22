@@ -121,7 +121,7 @@ func (s *Service) Probe(ctx context.Context, unitOrMemberID, model string) error
 		_, v := overall(calls, true)
 		return calls, v
 	})
-	s.recordProbe(t, calls, v)
+	s.recordProbe(t, calls, v, 0)
 	return nil
 }
 
@@ -139,7 +139,8 @@ func (s *Service) targetRow(unitID, model string) (extraprov.TargetRow, error) {
 }
 
 // recordProbe ghi kết quả một khoá qua các giao thức đã thử, kèm kết luận cho cả đơn vị.
-func (s *Service) recordProbe(t target, tried []protocolResult, v verdict) {
+// status khác 0 thay cho mã của câu trả lời, xem extraprov.Misses.Note.
+func (s *Service) recordProbe(t target, tried []protocolResult, v verdict, status int) {
 	if len(tried) == 0 {
 		return
 	}
@@ -162,12 +163,15 @@ func (s *Service) recordProbe(t target, tried []protocolResult, v verdict) {
 		})
 	}
 	best, _ := overall(tried, true)
+	if status == 0 {
+		status = best.res.status
+	}
 	detail := strings.Join(why, "; ")
 	if v == verdictOK {
 		detail = ""
 	}
 	if err := extraprov.RecordProbe(s.DB, extraprov.KindRerank, t.CredentialID, t.Model, extraprov.ProbeResult{
-		Verdict: v, HTTPStatus: best.res.status, Detail: detail, UsageReported: best.res.usage, Protocols: protos,
+		Verdict: v, HTTPStatus: status, Detail: detail, UsageReported: best.res.usage, Protocols: protos,
 	}, now); err != nil {
 		logf("ghi kết quả gọi thử %s: %v", t.Model, err)
 	}

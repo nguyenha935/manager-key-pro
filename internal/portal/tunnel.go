@@ -63,10 +63,21 @@ func NewTunnel(binary, target string) *Tunnel {
 // đường khởi động của máy chủ để chờ một lần bắt tay qua mạng là một kiểu hỏng
 // tệ hơn nhiều.
 func (t *Tunnel) Start() error {
+	found, err := t.chạy()
+	if err != nil {
+		return err
+	}
+	t.chờĐịaChỉ(found)
+	return nil
+}
+
+// chạy dựng tiến trình con, không chờ nó in địa chỉ. Tách khỏi phép chờ vì đây là
+// nửa DUY NHẤT hỏng ngay được, và người gọi cần biết trước khi đổi cài đặt.
+func (t *Tunnel) chạy() (<-chan string, error) {
 	t.mu.Lock()
 	if t.cmd != nil {
 		t.mu.Unlock()
-		return fmt.Errorf("đường hầm đang chạy rồi")
+		return nil, fmt.Errorf("đường hầm đang chạy rồi")
 	}
 	cmd := exec.Command(t.binary, "tunnel", "--no-autoupdate", "--url", "http://"+t.target)
 	// Mọi lỗi bên dưới đều được ghi vào lastErr chứ không chỉ trả về: người
@@ -77,20 +88,20 @@ func (t *Tunnel) Start() error {
 		err := fmt.Errorf("mở luồng lỗi cloudflared: %w", errPipe)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return err
+		return nil, err
 	}
 	stdout, errOut := cmd.StdoutPipe()
 	if errOut != nil {
 		err := fmt.Errorf("mở luồng ra cloudflared: %w", errOut)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return err
+		return nil, err
 	}
 	if errStart := cmd.Start(); errStart != nil {
 		err := fmt.Errorf("chạy %s: %w", t.binary, errStart)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return err
+		return nil, err
 	}
 	t.cmd = cmd
 	t.mu.Unlock()
@@ -113,7 +124,10 @@ func (t *Tunnel) Start() error {
 		t.mu.Unlock()
 		log.Printf("[mkp] đường hầm đã dừng: %v", errWait)
 	}()
+	return found, nil
+}
 
+func (t *Tunnel) chờĐịaChỉ(found <-chan string) {
 	select {
 	case url := <-found:
 		t.mu.Lock()
@@ -121,10 +135,8 @@ func (t *Tunnel) Start() error {
 		t.lastErr = ""
 		t.mu.Unlock()
 		log.Printf("[mkp] đường hầm nhanh đã lên: %s", url)
-		return nil
 	case <-time.After(25 * time.Second):
 		log.Printf("[mkp] đường hầm đã chạy nhưng chưa in địa chỉ sau 25 giây")
-		return nil
 	}
 }
 
@@ -238,17 +250,29 @@ func (s *Server) setTunnel(t *Tunnel) {
 	s.tunnel = t
 }
 
-// SetTunnelMode ghi chế độ đường hầm và áp dụng nó ngay.
+// SetTunnelMode đổi chế độ đường hầm và áp dụng nó ngay. Hỏng ở bước nào thì cách
+// công bố đang dùng còn nguyên.
 //
-// Ghi cài đặt TRƯỚC rồi mới đụng tiến trình: nếu thứ tự ngược lại và việc ghi
-// hỏng, tiến trình sẽ chạy theo một chế độ mà bảng cài đặt không biết, và lần
-// khởi động sau sẽ lặng lẽ quay về chế độ cũ.
+// Tiến trình mới dựng TRƯỚC, vì máy thiếu cloudflared là chỗ hỏng thường gặp nhất:
+// ghi chế độ rồi mới biết nó không chạy thì địa chỉ công khai, link giới thiệu và
+// webhook Telegram đã trỏ về cổng nội bộ. Cài đặt ghi xong mới bỏ đường hầm cũ, để
+// tiến trình không bao giờ chạy theo một chế độ mà bảng cài đặt không biết.
 func (s *Server) SetTunnelMode(mode string) error {
 	if s == nil {
 		return fmt.Errorf("cổng người dùng đang tắt")
 	}
+	var (
+		mới   *Tunnel
+		found <-chan string
+	)
 	switch mode {
-	case TunnelOff, TunnelQuick, TunnelNamed:
+	case TunnelOff, TunnelNamed:
+	case TunnelQuick:
+		mới = NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr)
+		var errRun error
+		if found, errRun = mới.chạy(); errRun != nil {
+			return fmt.Errorf("không bật được đường hầm nhanh, cách công bố đang dùng được giữ nguyên: %w", errRun)
+		}
 	default:
 		return fmt.Errorf("chế độ đường hầm %q không thuộc off, quick, named", mode)
 	}
@@ -256,16 +280,13 @@ func (s *Server) SetTunnelMode(mode string) error {
 		INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		settingTunnelMode, mode); err != nil {
+		mới.Stop()
 		return fmt.Errorf("ghi chế độ đường hầm: %w", err)
 	}
 	s.currentTunnel().Stop()
-	s.setTunnel(nil)
-	if mode == TunnelQuick {
-		tunnel := NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr)
-		s.setTunnel(tunnel)
-		if err := tunnel.Start(); err != nil {
-			return fmt.Errorf("dựng đường hầm: %w", err)
-		}
+	s.setTunnel(mới)
+	if mới != nil {
+		mới.chờĐịaChỉ(found)
 	}
 	return nil
 }
