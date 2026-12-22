@@ -2809,9 +2809,11 @@ ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== unde
   await page.route('**/backup', trảJSON({ path: '/srv/cpa/mkp.db.backup-20260101-000000', bytes: 2001485824, message: 'Chép nó sang máy khác rồi xoá ở đây.' }));
   await page.route('**/restore', trảJSON({ path: '/srv/cpa/mkp.db.restored-1', bytes: 4096, restart_required: true, message: 'Dừng máy chủ, xoá mkp.db-wal và mkp.db-shm, đổi tên tệp trên thành mkp.db, rồi khởi động lại.' }));
   const hộp = () => page.evaluate(() => { const d = [...document.querySelectorAll('.overlay .dialog')].pop(); return d ? d.innerText.replace(/\s+/g, ' ') : ''; });
-  await page.locator('button', { hasText: 'Tạo bản sao lưu' }).click();
+  await page.locator('#sao-luu').click();
   await page.waitForTimeout(700);
   const lớn = await hộp();
+  ok('nút Tạo bản sao lưu bấm lại được sau khi xong', await page.evaluate(() => {
+    const n = document.getElementById('sao-luu'); return !n.disabled && n.innerText.trim() === 'Tạo bản sao lưu'; }));
   ok('bản sao lưu lớn: hộp thoại nói tệp nằm ở đâu trên máy chủ', lớn.includes('/srv/cpa/mkp.db.backup-20260101-000000') && lớn.includes('1.909 MB') && /xoá ở đây/.test(lớn), JSON.stringify(lớn.slice(0, 220)));
   await page.screenshot({ path: `${OUT}/09-sao-luu.png` });
   await page.evaluate(() => closeDialog());
@@ -2826,6 +2828,9 @@ ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== unde
   await page.screenshot({ path: `${OUT}/09b-phuc-hoi.png` });
   await page.evaluate(() => closeDialog());
   await page.unroute('**/backup'); await page.unroute('**/restore');
+  /* Trả trang về tab Cài đặt: các phép soi ngay sau đứng ở đó. */
+  await page.evaluate(() => { sysTab = 'settings'; return navigate('system'); });
+  await page.waitForTimeout(1200);
 }
 
 /* THẺ TELEGRAM NÓI BOT ĐÃ NỐI HAY CHƯA. Trạng thái hỏi thẳng cổng đang chạy;

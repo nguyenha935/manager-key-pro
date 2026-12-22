@@ -207,14 +207,15 @@ khác.
 
 Cập nhật từ kho plugin của CPA không cần khởi động lại CPA: bản cũ tự nhả cổng trang
 người dùng và tệp dữ liệu cho bản mới. Những request đang chạy đúng lúc ấy vẫn trả
-lời xong nhưng không tính tiền, và khách gọi trong một, hai giây giữa hai bản nhận
-401. **Riêng lần cập nhật từ bản 1.3.0 trở về trước thì phải khởi động lại CPA ngay
+lời xong nhưng không tính tiền, và khách gọi trong khoảng một giây giữa hai bản nhận
+401 (đang có kết nối dài ở trang người dùng thì tới năm giây). **Riêng lần cập nhật từ bản 1.3.0 trở về trước thì phải khởi động lại CPA ngay
 sau đó**: các bản ấy chưa biết nhường chỗ, nên trang người dùng vẫn chạy mã cũ.
 
 **Lùi về bản cũ** cần để ý tệp dữ liệu, vì bản cũ không mở được tệp mà bản mới đã
 nâng bậc. Trước mỗi lần nâng, plugin chụp nguyên vẹn tệp cũ sang
-`mkp.db.truoc-v<bậc cũ>` cạnh tệp dữ liệu và ghi đường dẫn vào nhật ký của CPA. Ổ đĩa
-không đủ chỗ thì nhật ký nói rõ là không chụp được. Để lùi:
+`mkp.db.truoc-v<bậc cũ>` cạnh tệp dữ liệu và ghi đường dẫn vào nhật ký của CPA. Đã có
+bản chụp cùng bậc thì bản ấy đổi tên thành `….cu`. Ổ đĩa không đủ chỗ thì nhật ký nói
+rõ là không chụp được. Để lùi:
 
 1. Dừng CPA và cài lại bản plugin cũ.
 2. Cất `mkp.db` đi, xoá `mkp.db-wal` và `mkp.db-shm`, rồi đổi tên
