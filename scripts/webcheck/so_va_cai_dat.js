@@ -6,6 +6,7 @@
 //    tin câu "để trống là tắt" thì người cầm bí mật cũ vẫn cộng được tiền.
 //  - Lọc log "Đang chạy" rồi đổi sang kết quả khác thì chỉ còn kết quả mới. Hai ô cho
 //    cùng một điều kiện từng bật lại nhau, nên log trống trơn như chưa có request nào.
+//  - Sổ thao tác tìm và đếm trên cả sổ, không chỉ trên trang đang tải.
 'use strict';
 const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
 
@@ -20,6 +21,7 @@ const TRA = {
   '/portal/status': () => ({ listening: true, api_port: 8317, portal: { running: true, path: '/user', addr: '127.0.0.1:8788', tunnel_mode: 'off' } }),
   '/logs': () => ({ logs: [], total: 0, full_retention_hours: caiDat.full_log_retention_hours }),
   '/logs/config': () => ({ global: 'normal', keys: [], modes: ['normal', 'full', 'error_only'] }),
+  '/audit': () => ({ audit: [{ id: 1, actor: 'management', action: 'settings.set', detail: 'x', key_id: '', user_id: '', ip: '', created_at: 1 }], total: 251, actions: ['portal.login', 'settings.set'] }),
   '/cpa/auths': () => ({ auths: [], providers: [] }),
 };
 const goi = [];
@@ -93,7 +95,23 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   t.chay(`openLogs({running: '1'})`); await nghi();
   la('mở log với lọc đang chạy', t.tim('lf-outcome').value, 'running');
 
+  /* ---- sổ thao tác ---- */
+  const hoiSo = () => goi.filter(g => g.duong === '/audit').pop().hoi;
+  const chanTrang = () => /<div class="pagination"><span>([^<]*)/.exec(trang('id="au-q"'))[1];
+  const nutTrang = d => !/disabled/.test(new RegExp(`<button[^>]*auditPage\\(${d}\\)[^>]*>`).exec(trang('id="au-q"'))[0]);
+  await mo('audit');
+  la('mở sổ hỏi trang đầu', hoiSo(), { limit: '100', offset: '0' });
+  la('ô chọn thao tác lấy danh sách của cả sổ', t.tim('au-action').options.map(x => x.value), ['', 'portal.login', 'settings.set']);
+  la('chân trang nói tổng thật', chanTrang(), '251 dòng · Trang 1 / 3 · Giữ vĩnh viễn');
+  la('trang đầu chỉ tới được trang sau', [nutTrang(-1), nutTrang(1)], [false, true]);
+  t.chay('auditPage(1)'); await nghi();
+  t.chay('auditPage(1)'); await nghi();
+  la('trang ba', [hoiSo().offset, nutTrang(-1), nutTrang(1)], ['200', true, false]);
+  t.tim('au-q').value = ' claude-x '; t.tim('au-action').value = 'settings.set';
+  t.chay('auditApply()'); await nghi();
+  la('tìm chữ do máy chủ làm, và về trang đầu', hoiSo(), { limit: '100', offset: '0', action: 'settings.set', q: 'claude-x' });
+
   if (loi.length) { console.error('trang Hệ thống và Log sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log');
+  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log, sổ thao tác tìm trên cả sổ');
   process.exit(0);
 })().catch(e => { console.error('trang Hệ thống và Log sai: ' + e.stack + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

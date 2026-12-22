@@ -3001,6 +3001,13 @@ if (oBiMatDo.khong) {
   }, [mờiMới, bíMật, header]);
   await page.evaluate(() => saveSettings());
   await page.waitForTimeout(1800);
+  /* Sổ chia trang, nên dòng mang IP của bản sao không chắc nằm cùng trang với dòng vừa
+   * lưu. Hai lần đăng nhập sai, IPv4 và IPv6 đi trong chính header vừa khai, đặt chúng
+   * ngay cạnh nhau. */
+  for (const ip of ['203.0.113.9', '2001:db8:85a3:1234:5678:8a2e:370:7334']) {
+    await fetch(PORTAL + 'auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', [header]: ip },
+      body: JSON.stringify({ username: 'phep-kiem-khong-co-that', password: 'khong-dung' }) });
+  }
   await page.evaluate(() => sysTabPick('audit'));
   await page.waitForTimeout(2000);
   const sổ = await page.evaluate(async s => {
@@ -3047,8 +3054,8 @@ if (oBiMatDo.khong) {
   ok('Sổ thao tác: chi tiết dài xuống dòng trong ô, không làm bảng rộng thêm',
      sổ.ôTràn !== null && sổ.ôTràn <= 1 && sổ.tràn <= sổ.trànKhôngSổ + 1,
      JSON.stringify({ ôTràn: sổ.ôTràn, tràn: sổ.tràn, trànKhôngSổ: sổ.trànKhôngSổ, cột: sổ.cột }));
-  /* Bản sao mang sổ thật, có dòng IPv6 38 ký tự: trước khi ô IP ngắt được thì
-   * bảng tràn 47px ở màn này, kể cả khi ẩn hết dòng settings.set. */
+  /* Trước khi ô IP ngắt được thì dòng IPv6 38 ký tự làm bảng tràn 47px ở màn này,
+   * kể cả khi ẩn hết dòng settings.set. */
   ok('Sổ thao tác: bảng không tràn ngang ở màn 1600px, kể cả dòng IPv6',
      sổ.tràn !== null && sổ.tràn <= 1, JSON.stringify({ tràn: sổ.tràn, cột: sổ.cột }));
   ok('Sổ thao tác: mỗi địa chỉ IPv4 nằm trên một dòng',

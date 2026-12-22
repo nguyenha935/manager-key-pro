@@ -299,6 +299,10 @@ func auditList(a *App, c *Ctx) (any, error) {
 			args = append(args, v)
 		}
 	}
+	if q := c.Str("q"); q != "" {
+		clauses = append(clauses, "actor || ' ' || action || ' ' || detail || ' ' || key_id || ' ' || user_id || ' ' || ip LIKE ?")
+		args = append(args, "%"+q+"%")
+	}
 	if from := c.Int("from", 0); from > 0 {
 		clauses = append(clauses, "created_at >= ?")
 		args = append(args, from)
@@ -336,7 +340,35 @@ func auditList(a *App, c *Ctx) (any, error) {
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("duyệt nhật ký kiểm toán: %w", errRows)
 	}
-	return map[string]any{"audit": out}, nil
+	// Tổng theo cùng bộ lọc để phân trang, còn danh sách thao tác thì của cả sổ: nó dựng
+	// ô chọn, và một ô chọn co theo chính lựa chọn của nó thì không đổi sang mục khác được.
+	var total int64
+	if err := a.DB.SQL().QueryRow(`SELECT COUNT(*) FROM audit_log`+where, args[:len(args)-2]...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("đếm nhật ký kiểm toán: %w", err)
+	}
+	actions, errActions := auditActions(a)
+	if errActions != nil {
+		return nil, errActions
+	}
+	return map[string]any{"audit": out, "total": total, "actions": actions}, nil
+}
+
+// auditActions liệt kê mọi thao tác đang có trong sổ.
+func auditActions(a *App) ([]string, error) {
+	rows, errQuery := a.DB.SQL().Query(`SELECT DISTINCT action FROM audit_log ORDER BY action`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("đọc danh sách thao tác: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]string, 0, 32)
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			return nil, fmt.Errorf("đọc hàng danh sách thao tác: %w", err)
+		}
+		out = append(out, action)
+	}
+	return out, rows.Err()
 }
 
 // --------------------------------------------------------- cấu hình ghi log

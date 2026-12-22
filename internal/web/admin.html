@@ -5410,19 +5410,21 @@ async function saveUserCols(){
   if (!ids.length){ bad('Cần ít nhất một cột'); return; }
   try { await apiPost('/settings', {user_log_columns: ids.join(',')}); ok('Đã lưu cột user được xem'); } catch(e){ fail(e); }
 }
-let auditFilter = {action:'', q:''};
+let auditFilter = {action:'', q:'', page:1};
+const AUDIT_MOI_TRANG = 100;
 async function sysAudit(){
-  const p = new URLSearchParams({limit:'300'});
+  const p = new URLSearchParams({limit: AUDIT_MOI_TRANG, offset: (auditFilter.page-1)*AUDIT_MOI_TRANG});
   if (auditFilter.action) p.set('action', auditFilter.action);
+  if (auditFilter.q) p.set('q', auditFilter.q);
   const r = await apiGet('/audit?'+p.toString());
-  const q = auditFilter.q.toLowerCase();
-  const list = (r.audit||[]).filter(a => !q || (a.actor+' '+a.action+' '+a.detail+' '+a.key_id+' '+a.user_id+' '+a.ip).toLowerCase().includes(q));
-  const actions = [...new Set((r.audit||[]).map(a => a.action))].sort();
-  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
-  return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
-    + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống') + '<div class="pagination"><span>'+fmtInt(list.length)+' dòng · Giữ vĩnh viễn</span></div>';
+  const total = Number(r.total||0), pages = Math.max(1, Math.ceil(total/AUDIT_MOI_TRANG));
+  const rows = (r.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
+  return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat((r.actions||[]).map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'đối tượng, chi tiết, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
+    + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống')
+    + '<div class="pagination"><span>'+fmtInt(total)+' dòng · Trang '+fmtInt(auditFilter.page)+' / '+fmtInt(pages)+' · Giữ vĩnh viễn</span><div>'+btn('Trước', 'sm', '', 'auditPage(-1)', auditFilter.page <= 1 ? 'disabled' : '')+btn('Sau', 'sm', '', 'auditPage(1)', auditFilter.page >= pages ? 'disabled' : '')+'</div></div>';
 }
-function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')||'').trim()}; navigate('system'); }
+function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')||'').trim(), page: 1}; navigate('system'); }
+function auditPage(d){ auditFilter.page = Math.max(1, auditFilter.page + d); navigate('system'); }
 async function sysReferral(){
   const [c, rep] = await Promise.all([apiGet('/referral/config'), apiGet('/referral/report')]);
   const cfg = c.config || {};
