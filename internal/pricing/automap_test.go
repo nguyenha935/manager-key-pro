@@ -150,6 +150,31 @@ func TestTuMapKhongBaoGioTroVeChinhNo(t *testing.T) {
 	}
 }
 
+// TestTuMapNhanBienTheCungTenGoc: tên chỉ khác nhau ở hậu tố tầng là ứng viên gần
+// nhất, không phải chính nó. Nhiều biến thể có giá thì lấy giá cao, như mọi ca hoà.
+func TestTuMapNhanBienTheCungTenGoc(t *testing.T) {
+	db := newDB(t)
+	putBase(t, db, "models.dev", "kimi-k9-thinking", 0.6, 2.5)
+	putBase(t, db, "models.dev", "kimi-x1", 3, 15)
+	for _, model := range []string{"kimi-k9", "kimi-k9-high", "nha-ban/kimi-k9"} {
+		if match, ok := mustMatch(t, db, model); !ok || match.Target != "kimi-k9-thinking" {
+			t.Errorf("%s map về %q (%v), muốn kimi-k9-thinking", model, match.Target, ok)
+		}
+	}
+
+	putBase(t, db, "models.dev", "kimi-k9-reasoning", 1.2, 8)
+	if match, ok := mustMatch(t, db, "kimi-k9"); !ok || match.Target != "kimi-k9-reasoning" {
+		t.Errorf("hai biến thể có giá: map về %q (%v), muốn bên giá cao", match.Target, ok)
+	}
+
+	// Đúng tên ấy dưới một nhà bán lại thì vẫn là chính nó.
+	db = newDB(t)
+	putBase(t, db, "models.dev", "openrouter/kimi-k9-thinking", 0.6, 2.5)
+	if match, ok := mustMatch(t, db, "kimi-k9-thinking"); ok {
+		t.Errorf("map về chính nó: %q", match.Target)
+	}
+}
+
 // TestTuMapTrenDuLieuThat chạy thuật toán trên một BẢN SAO tệp dữ liệu thật và
 // canh hai điều: nó tìm được đích cho các model chưa có giá, và nó KHÔNG đổi
 // kết quả của model nào đang giải được.

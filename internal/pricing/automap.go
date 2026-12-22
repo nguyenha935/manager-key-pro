@@ -205,11 +205,13 @@ func AutoMatchIn(db *store.DB, pool Pool, model string) (AutoMatch, bool) {
 		return AutoMatch{}, false
 	}
 	wantTokens := matchTokens(want)
-	wantBare := bareName(want)
+	self := trimReseller(want)
 
 	list := make([]candidate, 0, 16)
 	for _, name := range pool.names {
-		if bareName(name) == wantBare {
+		// Chỉ bỏ ĐÚNG tên ấy. Tên khác ở hậu tố tầng (kimi-k9 và kimi-k9-thinking) là
+		// ứng viên gần nhất, không phải chính nó.
+		if name == self {
 			continue
 		}
 		if FamilyOf(name) != family || FormatOf(name) != format {
