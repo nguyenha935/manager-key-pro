@@ -3295,7 +3295,10 @@ function pricingCredTab(providers){
   onRendered(() => { const el = document.getElementById('cred-'+CSS.escape(credFocus||'')); if (el) el.scrollIntoView({block:'center'}); credFocus = ''; });
   const rows = list.map(a => {
     const m = _mults.find(x => x.scope === 'upstream' && x.scope_id === a.id);
-    const pm = _mults.find(x => x.scope === 'provider' && x.scope_id === a.provider);
+    /* Hệ số đặt cho tên họ cũ (mkp-embed) áp cho mọi nguồn mkp-embed-<mã> chưa có
+     * hệ số riêng, đúng như lúc tính tiền. */
+    const hsNCC = ma => _mults.find(x => x.scope === 'provider' && x.scope_id === ma);
+    const pm = hsNCC(a.provider) || hsNCC((/^mkp-(?:embed|rerank|live|systemone)(?=-)/.exec(a.provider) || [])[0]);
     return tr([
       td(two(esc(credName(a.id, a.label)), esc(a.kind||''))),
       td('<span title="'+esc(a.provider||'')+'">'+esc(providerLabel(a.provider||'', '', true))+'</span>'),
