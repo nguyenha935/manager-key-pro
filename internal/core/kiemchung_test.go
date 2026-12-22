@@ -1,12 +1,15 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // kiểmChứng chạy scripts/verify-prod trên tệp dữ liệu của harness, trả các dòng
@@ -138,5 +141,64 @@ func TestVerifyProdDongChiTheoNguon(t *testing.T) {
 	lỗi, _ := h.kiểmChứng()
 	if strings.Contains(strings.Join(lỗi, "\n"), "gói token trừ lệch") {
 		t.Errorf("dòng theo nguồn trừ đúng phần của nó mà báo đỏ: %q", lỗi)
+	}
+}
+
+// TestVerifyProdHaSoSuatKhongPhaiBanQua: hạ số suất hay số lượt mỗi người trên gói đang
+// bán là cách ngừng bán bình thường, và những đơn bán trước đó không sai. Đỏ ở đây thì đỏ
+// mãi, che mọi lỗi thật. Đơn lọt qua SAU lần sửa ấy thì vẫn phải đỏ.
+func TestVerifyProdHaSoSuatKhongPhaiBanQua(t *testing.T) {
+	for _, tên := range []string{"bash", "python3"} {
+		if _, err := exec.LookPath(tên); err != nil {
+			t.Skipf("máy không có %s", tên)
+		}
+	}
+	h := newHarness(t)
+	suất := int64(5)
+	gói, err := plans.CreatePackage(h.db, plans.Package{Name: "gói thử", Visible: true, StockTotal: &suất, MaxPerUser: &suất})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bán := func(mã string, lúc int64) {
+		t.Helper()
+		if _, err := h.db.SQL().Exec(`
+			INSERT INTO orders (id, user_id, package_id, package_name, kind, price_credit, status, created_at)
+			VALUES (?, ?, ?, ?, 'new_key', 0, 'paid', ?)`, mã, h.userID, gói.ID, gói.Name, lúc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bán("d1", store.Now())
+	bán("d2", store.Now())
+
+	// Sửa qua đúng tuyến quản trị: chính nó ghi dòng kiểm toán mà verify-prod đọc.
+	thân := mustJSON(t, map[string]any{"id": gói.ID, "name": gói.Name, "visible": true, "stock_total": 0, "max_per_user": 1})
+	raw, err := management{app: &api.App{DB: h.db}}.Handle(mustJSON(t, map[string]any{
+		"Method": "POST", "Path": "/packages/update", "Body": thân,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trả struct {
+		Result struct {
+			StatusCode int
+			Body       []byte
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &trả); err != nil || trả.Result.StatusCode != 200 || !strings.Contains(string(trả.Result.Body), `"replaced":false`) {
+		t.Fatalf("hạ số suất trả %d %s (lỗi %v), muốn sửa tại chỗ", trả.Result.StatusCode, trả.Result.Body, err)
+	}
+	if lỗi, đạt := h.kiểmChứng(); !đạt {
+		t.Errorf("hạ số suất của gói đang bán mà verify-prod báo đỏ: %q", lỗi)
+	}
+
+	bán("d3", store.Now()+1000)
+	lỗi, _ := h.kiểmChứng()
+	for _, muốn := range []string{
+		"gói bán quá số suất đã khai 1 (muốn 0)",
+		"người mua quá số lượt cho phép của gói 1 (muốn 0)",
+	} {
+		if !strings.Contains(strings.Join(lỗi, "\n"), muốn) {
+			t.Errorf("bán quá sau lần sửa gói mà verify-prod nói %q, muốn có %q", lỗi, muốn)
+		}
 	}
 }
