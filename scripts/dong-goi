@@ -9,7 +9,7 @@ CLIProxyAPI-Plugins-Store:
   - bên trong, NGAY GỐC, đúng một thư viện tên <id>.so, <id>.dylib hoặc <id>.dll.
     Tệp khác không mang đuôi thư viện thì CPA bỏ qua: LICENSE của dự án và
     THIRD_PARTY_NOTICES.txt đi cùng, vì giấy phép của các thư viện liên kết tĩnh
-    đòi lời ghi của chúng đi kèm bản nhị phân;
+    và của bộ biểu tượng Lucide đòi lời ghi của chúng đi kèm bản nhị phân;
   - mã băm theo dạng của sha256sum.
 
 Sai một trong ba thì CPA không cài được. Bản phát hành v1.3.0 sai cả tên tệp nén
@@ -24,6 +24,7 @@ máy đang chạy bản nào.
 """
 import hashlib
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -64,8 +65,14 @@ def kiem_thu_vien(du_lieu, goos):
         hong("thư viện đòi glibc %d.%d, ảnh Docker của CPA chỉ có %d.%d" % (max(can) + GLIBC_TOI_DA))
 
 
+def tep_giay_phep(cho):
+    return [t for t in os.listdir(cho)
+            if re.match(r"(LICEN[SC]E|COPYING|NOTICE|PATENTS|SQLITE-LICENSE)", t, re.I)
+            and os.path.isfile(os.path.join(cho, t))]
+
+
 def giay_phep_ben_thu_ba(moi_truong):
-    """Gom giấy phép của Go và của mọi mô-đun thật sự nằm trong thư viện."""
+    """Gom giấy phép của Go, của mọi mô-đun thật sự nằm trong thư viện và của Lucide."""
     def go(*tham):
         return subprocess.run(["go", *tham], cwd=GOC, check=True, env=moi_truong,
                               stdout=subprocess.PIPE, encoding="utf-8").stdout
@@ -73,23 +80,34 @@ def giay_phep_ben_thu_ba(moi_truong):
     # Homebrew để LICENSE của Go ở thư mục cha của GOROOT.
     if not os.path.exists(os.path.join(goroot, "LICENSE")):
         goroot = os.path.dirname(goroot)
-    mo_dun = {("Go", go("env", "GOVERSION").strip()): goroot}
-    khuon = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}"
+    # (tên, phiên bản) -> {đường dẫn trong mô-đun: tệp trên đĩa}
+    mo_dun = {
+        ("Go", go("env", "GOVERSION").strip()): {t: os.path.join(goroot, t) for t in tep_giay_phep(goroot)},
+        ("Lucide", "(biểu tượng của hai trang web)"): {
+            "LICENSE": os.path.join(GOC, "internal", "webshared", "LICENSE-lucide.txt")},
+    }
+    khuon = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{$.ImportPath}}\t{{$.Dir}}{{end}}{{end}}"
     for dong in go("list", "-deps", "-f", khuon, "./cmd/manager-key-pro").splitlines():
-        if dong.strip():
-            ten, ban, cho = dong.split("\t")
-            # Dựng từ vendor/ thì go không cho biết thư mục của mô-đun.
-            mo_dun[(ten, ban)] = cho or os.path.join(GOC, "vendor", *ten.split("/"))
-    phan = ["Manager Key Pro liên kết tĩnh các thư viện dưới đây. Giấy phép của từng thư viện\n"
-            "được chép nguyên văn."]
-    for (ten, ban), cho in sorted(mo_dun.items()):
-        tep = sorted(t for t in os.listdir(cho)
-                     if re.match(r"(LICEN[SC]E|COPYING|NOTICE|PATENTS|SQLITE-LICENSE)", t, re.I)
-                     and os.path.isfile(os.path.join(cho, t)))
-        if not any(re.search(r"LICEN[SC]E|COPYING", t, re.I) for t in tep):
+        if not dong.strip():
+            continue
+        ten, ban, goi, cho = dong.split("\t")
+        tep = mo_dun.setdefault((ten, ban), {})
+        # Một gói con có thể là mã chép từ nơi khác, mang giấy phép riêng: tìm từ
+        # thư mục của gói lên tới gốc mô-đun.
+        trong = goi[len(ten) + 1:]
+        while True:
+            for t in tep_giay_phep(cho):
+                tep[posixpath.join(trong, t)] = os.path.join(cho, t)
+            if not trong:
+                break
+            trong, cho = posixpath.dirname(trong), os.path.dirname(cho)
+    phan = ["Manager Key Pro liên kết tĩnh các thư viện và nhúng bộ biểu tượng dưới đây. Giấy phép\n"
+            "của từng phần được chép nguyên văn."]
+    for (ten, ban), tep in sorted(mo_dun.items()):
+        if not any(re.match(r"[^/]*(LICEN[SC]E|COPYING)", t, re.I) for t in tep):
             hong("không thấy tệp giấy phép của %s %s" % (ten, ban))
-        for t in tep:
-            with open(os.path.join(cho, t), encoding="utf-8", errors="replace") as f:
+        for t, cho in sorted(tep.items()):
+            with open(cho, encoding="utf-8", errors="replace") as f:
                 phan.append("%s\n%s %s: %s\n%s\n\n%s" % ("=" * 78, ten, ban, t, "=" * 78, f.read().strip()))
     return ("\n\n".join(phan) + "\n").encode("utf-8")
 
