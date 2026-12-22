@@ -4123,7 +4123,13 @@ if (!USER_THU || !PASS_THU) {
   await p3.waitForTimeout(1200);
   await p3.fill('#login-user', USER_THU);
   await p3.fill('#login-pass', PASS_THU);
-  await p3.evaluate(() => doLogin());
+  /* Đăng nhập xong trang TỰ NẠP LẠI, nên lời gọi doLogin mất ngữ cảnh giữa chừng:
+   * gửi nó mà không chờ nó, và chờ sự kiện load của lần nạp ấy. Không dùng
+   * waitForNavigation: history.replaceState cũng tính là một lần chuyển trang nên
+   * nó về trước khi trang nạp lại. */
+  const napLai = p3.waitForEvent('load', { timeout: 15000 }).then(() => true, () => false);
+  await p3.evaluate(() => { doLogin(); });
+  const daNapLai = await napLai;
   await p3.waitForTimeout(2600);
   const vao = await p3.evaluate(() => ({
     hash: location.hash,
@@ -4132,6 +4138,7 @@ if (!USER_THU || !PASS_THU) {
   }));
   console.log('    sau đăng nhập:', JSON.stringify(vao.hash), '· biểu đồ:', vao.coBieuDo);
   ok('đăng nhập bằng mật khẩu vào được Bảng điều khiển', vao.hash === '#home', JSON.stringify(vao.hash));
+  ok('đăng nhập xong trang nạp lại, không giữ gì của người dùng trước', daNapLai);
 
   /* IP CHỌN TRONG MODAL, VÀ TÊN KEY KHÔNG ĐƯỢC MẤT.
    *

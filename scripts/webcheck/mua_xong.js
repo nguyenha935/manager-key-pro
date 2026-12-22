@@ -32,7 +32,7 @@ async function chay(goi, { lenhHong, veDau } = {}) {
     },
     get: async () => { if (veDau) ctx.location.hash = veDau; throw loiBan(); },
     showDialog: () => ghi.push('hiện key'), ok: t => ghi.push('xong: ' + t), bad: t => ghi.push('sai: ' + t),
-    fail: () => ghi.push('báo lỗi'), route: () => ghi.push('vẽ lại'), go: v => ghi.push('tới ' + v),
+    fail: () => ghi.push('báo lỗi'), route: () => ghi.push('vẽ lại'), go: v => ghi.push('tới ' + v), vao: () => ghi.push('vào trang'),
     tgTrangThai: () => ghi.push('báo lỗi'), esc: String, jsArg: JSON.stringify, btn: () => '',
   });
   vm.runInContext(HAM, ctx);
@@ -44,7 +44,7 @@ async function chay(goi, { lenhHong, veDau } = {}) {
   for (const [goi, tuy, muon] of [
     ["buyNew('pkg_1')", {}, 'lệnh /me/orders | hiện key | vẽ lại'],
     ['buyTopup()', {}, 'lệnh /me/orders | xong: Đã thêm gói vào key | vẽ lại'],
-    ['tgGuiMa()', {}, 'lệnh /auth/telegram/confirm | tới home'],
+    ['tgGuiMa()', {}, 'lệnh /auth/telegram/confirm | vào trang'],
     // Người dùng đã sang trang khác trong lúc chờ thì không vẽ đè trang ấy.
     ["buyNew('pkg_1')", { veDau: '#key:k_2' }, 'lệnh /me/orders | hiện key'],
     // Còn chính lệnh mua hỏng thì phải báo, và không hiện key nào.

@@ -450,7 +450,17 @@ async function route(){
   }
 }
 window.addEventListener('hashchange', route);
-async function logout(){ try { await post('/auth/logout'); } catch(e){} me = null; go('check'); route(); }
+/* Thoát hỏng thì phải báo và giữ nguyên trang: cookie còn đó, nên trang hiện "đã
+ * thoát" là để ngỏ tài khoản cho người dùng máy kế tiếp. */
+async function logout(){
+  try { await post('/auth/logout'); } catch(e){ return fail(e); }
+  me = null; go('check'); route();
+}
+/* Mọi lối đăng nhập kết thúc ở đây, bằng một lần NẠP LẠI trang: biến của trang
+ * sống lâu hơn phiên, nên người vào sau trong cùng tab sẽ nhận bộ lọc, key đang mở
+ * và danh sách key của người trước. Đổi địa chỉ bằng replaceState vì gán
+ * location.hash gọi route() lúc me còn trống, và nó đẩy về trang Đăng nhập. */
+function vao(){ history.replaceState(null, '', '#home'); location.reload(); }
 /* Ở màn hẹp hàng tab cuộn ngang: kéo tab đang chọn vào giữa, kẻo người dùng
  * đứng ở Tài khoản mà hàng tab vẫn hiện đoạn đầu. Chỉ dịch hàng tab, không
  * cuộn trang. */
@@ -580,8 +590,7 @@ async function tgGuiMa(){
     if (r.status === 'expired' || r.status === 'waiting'){ tgTrangThai('Mã đã hết hạn hoặc nhập sai quá nhiều lần. Bấm nút để lấy mã mới.', 'warn'); return; }
     if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
     if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
-    me = r.user;
-    go('home');
+    vao();
   } catch(e){
     /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
      * thái có trang riêng: bản trước in "tài khoản đang bị khoá hoặc chờ duyệt"
@@ -789,7 +798,7 @@ async function doCheck(){
   } catch(e){ out.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }
 async function doLogin(){
-  try { const r = await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); me = r.user; go('home'); }
+  try { await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); vao(); }
   catch(e){ fail(e); }
 }
 /* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
@@ -846,7 +855,7 @@ async function doRegister(){
     const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref});
     closeDialog();
     if (r.status === 'pending'){ _pendingUser = u; return go('pending'); }
-    me = r.user; go('home');
+    vao();
   } catch(e){ fail(e); }
 }
 
