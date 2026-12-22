@@ -84,7 +84,8 @@ tiền, nên hệ này cũng phải tính. Stream canceled là kết quả DUY N
 công mà vẫn trừ tiền. Hai ngoại lệ không thu: trình khách CHỈ nhận mã lỗi, tức
 chưa khung nào có nội dung tới tay họ (mã 500 hay 502 báo sau khi luồng đã chảy
 không xoá phần đã nhận), và luồng bị cắt vì chính tiến trình đang tắt; cả hai là
-Thất bại.
+Thất bại. Luồng đứt vì nhà cung cấp mà không ai khai token vào thì chỉ thu phần đã
+trả, không thu chiều vào bằng số ước lượng.
 
 Bảng dịch mã lỗi sinh từ gói `outcome` và được nhúng vào cả trang quản trị lẫn
 trang người dùng lúc phục vụ. Một bảng, không sao chép.

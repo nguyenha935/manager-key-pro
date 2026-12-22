@@ -218,24 +218,28 @@ if cot_co settlements billed_tokens; then
 	# tràn sang gói khác, và hai dòng chốt của một request có thể rơi vào hai gói.
 	#
 	# Request chỉ có một dòng chốt thì mọi dòng trong gói phải nhận bằng nhau. Từ
-	# hai dòng chốt trở lên thì không: dòng theo nguồn chỉ đếm lượt trên nguồn ấy.
+	# hai dòng chốt trở lên thì không: dòng theo nguồn chỉ đếm lượt trên nguồn ấy,
+	# nên trừ ÍT hơn chỉ là lệch khi gói có một dòng token chung đã nhận lượt.
 	check "gói token trừ lệch token của lần tính" \
 		"WITH dong AS (
-		   SELECT ql.request_id, COALESCE(NULLIF(kp.group_id, ''), kp.id) AS goi, SUM(ql.delta) AS tru
+		   SELECT ql.request_id, COALESCE(NULLIF(kp.group_id, ''), kp.id) AS goi, SUM(ql.delta) AS tru,
+		          kp.scope_models IN ('', '[]') AND kp.scope_refs IN ('', '[]') AS chung
 		     FROM quota_ledger ql JOIN key_packages kp ON kp.id = ql.key_package_id
 		    WHERE ql.request_id <> '' AND kp.dimension = 'token'
 		    GROUP BY ql.request_id, kp.id),
 		 moi_goi AS (
-		   SELECT request_id, MAX(tru) AS tru, MAX(tru) - MIN(tru) AS chenh
+		   SELECT request_id, MAX(tru) AS tru, MAX(tru) - MIN(tru) AS chenh, MAX(chung) AS chung
 		     FROM dong GROUP BY request_id, goi),
 		 da_tru AS (
-		   SELECT request_id, SUM(tru) AS tru, MAX(chenh) AS chenh FROM moi_goi GROUP BY request_id),
+		   SELECT request_id, SUM(tru) AS tru, MAX(chenh) AS chenh, MAX(chung) AS chung
+		     FROM moi_goi GROUP BY request_id),
 		 da_tinh AS (
 		   SELECT request_id, SUM(billed_tokens) AS tinh, SUM(billed_tokens > 0) AS so_dong
 		     FROM settlements WHERE settled_at >= $SINCE
 		    GROUP BY request_id HAVING SUM(uncovered_micro) = 0)
 		 SELECT COUNT(*) FROM da_tinh t JOIN da_tru d ON d.request_id = t.request_id
-		  WHERE d.tru <> 0 AND (d.tru <> t.tinh OR (t.so_dong = 1 AND d.chenh <> 0));"
+		  WHERE d.tru <> 0 AND (d.tru > t.tinh OR (t.so_dong = 1 AND d.chenh <> 0)
+		     OR (d.tru < t.tinh AND (t.so_dong = 1 OR d.chung)));"
 fi
 
 # CHIỀU NGƯỢC: lượt đã chốt vào một gói mà một dòng của gói ấy không nhận đủ phần

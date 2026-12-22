@@ -337,7 +337,7 @@ func applyTotal(tx *sql.Tx, keyPackageID string, extra, now int64) error {
 				THEN 'active'
 				WHEN status = 'active'
 				 AND `+sqlUsedEffective+` >= total_amount + ?
-				THEN 'exhausted'
+				THEN CASE quota_mode WHEN 'rolling' THEN 'awaiting_renewal' ELSE 'exhausted' END
 				ELSE status END,
 			updated_at = ?
 		WHERE id = ? AND total_amount IS NOT NULL

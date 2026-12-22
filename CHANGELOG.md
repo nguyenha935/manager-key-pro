@@ -42,10 +42,12 @@
   của khách, nhiều cặp định dạng làm mất phần ghi đệm, và phần ấy bị thu theo giá vào thường. Nay
   bản ghi của máy chủ quyết định phần vào thường, đọc đệm và ghi đệm khi nó ghép chắc chắn về đúng
   request. Lượt đã tính đúng thì không đổi. Khách dùng định dạng Gemini với model Claude cũng thôi
-  bị thu giá đầy cho phần đọc từ đệm.
+  bị thu giá đầy cho phần đọc từ đệm. Model không có phí ghi đệm riêng thì phần ghi tính như token
+  vào, không còn là 0 đồng.
 - **Luồng đứt sau khi khách đã nhận chữ thì vẫn tính phần đã nhận.** Trước đây lượt ấy được miễn
-  phí chỉ vì máy chủ báo mã 500 hay 502. Lượt hỏng trước khi có chữ nào vẫn miễn phí. Trên log,
-  lượt này hiện là "Stream canceled".
+  phí chỉ vì máy chủ báo mã 500 hay 502. Nhà cung cấp làm đứt mà không khai token vào thì chỉ tính
+  phần chữ đã trả, không tính chiều vào bằng số đoán. Lượt hỏng trước khi có chữ nào vẫn miễn phí.
+  Trên log, lượt này hiện là "Stream canceled".
 - **Luồng định dạng Gemini không còn chốt quá sớm.** Với nguồn không phải Gemini, khung đầu tiên
   có thể đã báo dừng, và lượt ấy từng được chốt trước khi có câu trả lời.
 - **Ảnh gửi từ PHP, Swift, .NET hay Gson không còn bị đếm như chữ.** Các thư viện ấy viết một số

@@ -3,6 +3,7 @@ package extraprov
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -26,6 +27,11 @@ func ProbeKeys[K, R any](ctx context.Context, keys []K, try func(K) (R, Verdict)
 			return r, v
 		}
 		if ctx.Err() != nil && i < len(keys)-1 {
+			// Chưa kết luận, nhưng nói lại điều đã biết: "hết giờ" giấu mất chuyện các khoá
+			// đã hỏi đều bị từ chối.
+			if dead, ok := last[VerdictCredential]; ok {
+				r = dead
+			}
 			return r, VerdictTransient
 		}
 		last[v] = r
@@ -129,10 +135,11 @@ type Misses struct {
 	until map[missKey]int64
 }
 
+// missKey có model rỗng là dấu của khoá chết, xem Dead.
 type missKey struct{ unit, model, key string }
 
-// Note ghi một khoá vừa trả "không có model này", và trả true khi mọi khoá trong active
-// cùng đang như vậy.
+// Note ghi một khoá vừa trả "không có model này", và trả true khi mọi khoá còn sống trong
+// active cùng đang như vậy.
 func (m *Misses) Note(unit, model, key string, active []string) bool {
 	now := store.Now()
 	m.mu.Lock()
@@ -141,7 +148,24 @@ func (m *Misses) Note(unit, model, key string, active []string) bool {
 		m.until = map[missKey]int64{}
 	}
 	m.until[missKey{unit, model, key}] = now + missFor.Milliseconds()
-	return !slices.ContainsFunc(active, func(k string) bool { return m.until[missKey{unit, model, k}] <= now })
+	return !slices.ContainsFunc(active, func(k string) bool {
+		return m.until[missKey{unit, model, k}] <= now && m.until[missKey{unit, "", k}] <= now
+	})
+}
+
+// Dead ghi một khoá đang nghỉ vì chính nó hỏng (401, 402). Khoá ấy không bao giờ trả
+// được 404, nên chờ nó thì model đã bị nhà cung cấp gỡ không bao giờ bị ghi là hỏng. 403
+// không vào đây: có nhà trả nó cho nội dung của khách.
+func (m *Misses) Dead(unit, key string, status int, rest time.Duration) {
+	if status != http.StatusUnauthorized && status != http.StatusPaymentRequired {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.until == nil {
+		m.until = map[missKey]int64{}
+	}
+	m.until[missKey{unit, "", key}] = store.Now() + rest.Milliseconds()
 }
 
 // Has báo khoá đang bị xếp sau cho model ấy.

@@ -29,6 +29,10 @@ type finalInput struct {
 // noteRestartCut là ghi chú của dòng chốt bị cắt vì tiến trình tắt giữa chừng.
 const noteRestartCut = "tiến trình tắt khi request đang chạy; lỗi hệ thống nên không thu"
 
+// noteBrokenUpstream là ghi chú của dòng chốt đứt vì nhà cung cấp mà không ai khai
+// chiều vào.
+const noteBrokenUpstream = "nhà cung cấp làm đứt luồng và không khai token vào; chỉ tính phần đã trả cho khách"
+
 // flushLimit là thời gian tối đa lúc tắt plugin chờ các lượt chốt đang dở.
 // Gấp đôi busy_timeout của kết nối: một lượt chốt kẹt khoá lâu hơn thế là đã
 // hỏng, và giữ tiến trình máy chủ lại chờ nó không cứu được gì.
@@ -269,6 +273,14 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if restartCut {
 		result.RealOutput = false
 		result.Note = tokens.JoinNote(result.Note, noteRestartCut)
+	}
+	// Luồng đứt vì NHÀ CUNG CẤP mà không ai khai chiều vào: khách trả phần đã nhận, không
+	// trả cho một con số đoán. Số đoán lấy từ độ dài thân và tính trọn theo giá thường,
+	// trong khi hội thoại dài thường đọc gần hết từ đệm. Khách tự ngắt thì vẫn tính như
+	// trước: request đã chạy đúng ý họ tới lúc ấy. Lượt Live cũng giữ: chiều vào của nó là
+	// chữ và âm thanh khách gửi trong chính lượt ấy, đo được chứ không đoán.
+	if in.Host == outcome.HostFailed && f.Kind != KindLive && result.RealOutput && result.InputGuessed {
+		result.DropInput(noteBrokenUpstream)
 	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,

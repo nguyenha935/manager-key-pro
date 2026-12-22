@@ -660,9 +660,12 @@ function thuMotKhoa(khoa){
 async function hoiKhoa(khoa){
   try {
     const r = await fetch(MGMT_BASE + '/health', {headers:{'Authorization':'Bearer '+khoa}});
+    /* Đọc thân cả khi khoá qua: câu trả lời không ai đọc thì trình duyệt giữ đường nối
+     * mở, vài lần hỏi là hết đường nối tới CPA và cả trang đứng. */
+    const d = await docJSON(r);
     if (r.ok){ _khoaQuaLuc = Date.now(); return {dat: true}; }
     if (r.status === 401) boKhoa(khoa);
-    return {ma: r.status, loi: ((await docJSON(r)) || {}).error};
+    return {ma: r.status, loi: (d || {}).error};
   } catch(e){
     return {ma: 0, loi: String((e && e.message) || e)};
   }

@@ -59,14 +59,15 @@ func (s *Shape) setInput(h Shape) {
 // khai, và trả ghi chú khi nó đổi gì. Người gọi bảo đảm bản ghi là của lượt
 // thành công duy nhất đã ghép chắc chắn.
 //
-// Bản ghi chỉ được phân xử khi nó GIẢI THÍCH ĐƯỢC khung:
+// Chiều ra hai bên phải bằng nhau trước đã. Đo ngày 2026-09-25: khớp 437 trên 437
+// lượt. Lệch thì hai bên nói về hai thứ khác nhau: đường ảnh của codex (khung khai
+// token của ảnh, bản ghi khai token của model chữ đứng sau), hay bản ghi của lượt gọi
+// trước đó trong cùng request, còn bản ghi của lượt đã phục vụ thì chưa tới.
+//
+// Sau đó bản ghi phải GIẢI THÍCH ĐƯỢC khung:
 //
 //	tổng bằng nhau    cùng một lượng token, chỉ khác cách chia;
-//	bản ghi lớn hơn   khung thiếu một phần, và chiều ra hai bên phải bằng nhau.
-//	                  Đo ngày 2026-09-25: chiều ra khớp 437 trên 437 lượt. Lệch
-//	                  thì hai bên nói về hai thứ khác nhau, như đường ảnh của
-//	                  codex: khung khai token của ảnh, bản ghi khai token của
-//	                  model chữ đứng sau;
+//	bản ghi lớn hơn   khung thiếu một phần;
 //	bản ghi nhỏ hơn   chỉ khi phần chênh đúng bằng phần đệm ghi, tức khung đã
 //	                  cộng nó hai lần (máy chủ trước 8.1.2 trừ đệm đọc mà quên
 //	                  trừ đệm ghi khi dịch sang Claude).
@@ -78,6 +79,9 @@ func (s *Shape) setInput(h Shape) {
 // được so riêng, còn đệm đọc so chung với nó, vì có khung gọi cả hai bằng một
 // tên (cachedContentTokenCount) nhưng không khung nào gọi phần đọc là phần ghi.
 func (s *Shape) takeHostInput(h Shape, outputClaimed bool) string {
+	if outputClaimed && h.Output+h.Reasoning != s.Output+s.Reasoning {
+		return ""
+	}
 	khung, máy := s.input(), h.input()
 	đủChiTiết := h.CacheWrite >= s.CacheWrite &&
 		h.CacheRead+h.CacheWrite >= s.CacheRead+s.CacheWrite
@@ -89,9 +93,6 @@ func (s *Shape) takeHostInput(h Shape, outputClaimed bool) string {
 		s.setInput(h)
 		return NoteHostSplit
 	case máy > khung:
-		if outputClaimed && h.Output+h.Reasoning != s.Output+s.Reasoning {
-			return ""
-		}
 		if !đủChiTiết {
 			// Mọi dòng thiếu đo được đều thiếu đúng phần vào tươi.
 			h.UncachedInput = máy - s.CacheRead - s.CacheWrite

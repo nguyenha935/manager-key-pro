@@ -103,3 +103,40 @@ func TestVerifyProdSoTungDongCuaGoi(t *testing.T) {
 		t.Errorf("lượt chạy trước lần sửa tay gần nhất bị coi là mất hạn mức: %q", lỗi)
 	}
 }
+
+// TestVerifyProdDongChiTheoNguon: gói chỉ có dòng token theo từng nguồn. Lượt trả chữ trên
+// A rồi đứt, sang B mới xong: mỗi dòng nhận đúng phần chạy trên nguồn của nó, nên không
+// dòng nào bằng tổng. Đó là đúng, và phép kiểm đỏ ở đây thì đỏ mãi mãi.
+func TestVerifyProdDongChiTheoNguon(t *testing.T) {
+	for _, tên := range []string{"bash", "python3"} {
+		if _, err := exec.LookPath(tên); err != nil {
+			t.Skipf("máy không có %s", tên)
+		}
+	}
+	h := newHarness(t)
+	h.gieoCredential(credA, "codex")
+	h.gieoCredential(credB, "codex")
+	trần := int64(1_000_000_000)
+	h.attachScoped(
+		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &trần, ScopeRefs: []string{"codex:" + credA}},
+		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &trần, ScopeRefs: []string{"codex:" + credB}},
+	)
+	h.chạyTrên("r1", credB, ứngViên(credB, "codex"))
+	// Dòng chốt thứ hai của lượt ấy: phần đã trả trên A trước khi đứt.
+	for _, q := range []string{
+		`CREATE TEMP TABLE them AS SELECT * FROM settlements WHERE request_id = 'r1'`,
+		`UPDATE them SET attempt_key = 'A', kind = 'interrupted', auth_id = '` + credA + `', total_tokens = 1200, billed_tokens = 1200, billed_requests = 0`,
+		`INSERT INTO settlements SELECT * FROM them`,
+		`INSERT INTO quota_ledger (key_package_id, key_id, request_id, action, delta, used_after, actor, created_at)
+		 SELECT id, key_id, 'r1', 'usage', 1200, 1200, 'thu', 1 FROM key_packages WHERE scope_refs LIKE '%` + credA + `%'`,
+		`UPDATE key_packages SET used_amount = used_amount + 1200 WHERE scope_refs LIKE '%` + credA + `%'`,
+	} {
+		if _, err := h.db.SQL().Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	lỗi, _ := h.kiểmChứng()
+	if strings.Contains(strings.Join(lỗi, "\n"), "gói token trừ lệch") {
+		t.Errorf("dòng theo nguồn trừ đúng phần của nó mà báo đỏ: %q", lỗi)
+	}
+}

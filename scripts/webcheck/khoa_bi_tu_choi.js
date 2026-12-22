@@ -14,7 +14,7 @@ const can = (dieu, that, ghi) => { if (!that) loi.push(dieu + (ghi === undefined
 /* mayChu đếm như AuthenticateManagementKey: đang bị khoá thì 403 trước khi so khoá, đủ
  * năm lần sai thì khoá, đúng thì xoá số đếm. Không mang khoá cũng là một lần sai. */
 function mayChu(dung) {
-  const m = { dung, sai: [], goi: 0, dem: 0, khoaToi: '' };
+  const m = { dung, sai: [], goi: 0, dem: 0, khoaToi: '', chuaDoc: 0 };
   m.fetch = async (url, o) => {
     m.goi++;
     await nghi(2);
@@ -26,7 +26,10 @@ function mayChu(dung) {
       return traLoi(401, JSON.stringify({ error: 'invalid management key' }));
     }
     m.dem = 0;
-    return traLoi(200, cpa({}));
+    m.chuaDoc++;
+    const r = traLoi(200, cpa({})), doc = r.text;
+    r.text = () => { m.chuaDoc--; return doc(); };
+    return r;
   };
   return m;
 }
@@ -54,6 +57,9 @@ const vaoDuoc = t => /class="nav-tabs"/.test(t.tim('root').innerHTML);
   kho.managementKey = 'moi';
   await nghi(120);
   can('panel có khoá mới thì tự vào và nhớ lại', vaoDuoc(t) && kho['mkp.key'] === JSON.stringify('moi') && m.sai.length === 1, { vao: vaoDuoc(t), nho: kho['mkp.key'], sai: m.sai.length });
+
+  // Trình duyệt giữ đường nối của một câu trả lời không ai đọc; sáu câu là cả trang đứng.
+  can('mọi câu trả lời đều được đọc hết', m.chuaDoc === 0, m.chuaDoc);
 
   // 4. Đổi khoá trong lúc trang đang mở: quay lại thẻ rồi mở một trang gửi tám lời gọi.
   m.dung = 'moi-hon';

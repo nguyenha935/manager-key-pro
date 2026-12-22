@@ -105,6 +105,16 @@ type Result struct {
 	Note string
 	// RealOutput: lượt này đã thật sự trả chữ cho người dùng hay chưa.
 	RealOutput bool
+	// InputGuessed: không khung nào và không bản ghi nào khai chiều vào dùng được, nên
+	// ba ô chiều vào là số ước lượng.
+	InputGuessed bool
+}
+
+// DropInput bỏ chiều vào, chỉ giữ phần đã trả cho khách.
+func (r *Result) DropInput(note string) {
+	r.Shape.UncachedInput, r.Shape.CacheRead, r.Shape.CacheWrite = 0, 0, 0
+	r.Shape.Total = r.Shape.Billable() + r.Shape.Unclassified
+	r.Note = JoinNote(r.Note, note)
 }
 
 // NoteCacheSilent là ghi chú cho trường hợp thân có cờ đệm mà nhà cung cấp
@@ -215,6 +225,8 @@ func Reconcile(in ReconcileInput) Result {
 			Source:     SourceEstimated,
 			Note:       note,
 			RealOutput: realOutput,
+
+			InputGuessed: in.Host == nil,
 		}
 	}
 
@@ -273,12 +285,14 @@ func Reconcile(in ReconcileInput) Result {
 	// Khung không có lời khai chiều vào nào dùng được mà bản ghi của máy chủ có:
 	// lấy của bản ghi, không ước lượng.
 	fromHost := in.Host != nil && (opening || totalIn <= 0 || !plausible)
+	guessed := false
 	if fromHost {
 		if !plausible {
 			ghiChu = daKhaiVao(raw)
 		}
 		raw.Input, raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0, 0
 	} else if opening {
+		guessed = true
 		raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0
 		if f := in.OpeningFactor; f.Usable() && in.Usage.OpeningInput > 0 {
 			raw.Input = int64(math.Round(float64(in.Usage.OpeningInput)*f.Value)) + in.ImageTokens
@@ -292,6 +306,7 @@ func Reconcile(in ReconcileInput) Result {
 			note = NoteInputMoDau + "; đã dùng số tự đếm; " + in.noteVao()
 		}
 	} else if totalIn <= 0 && hasBody {
+		guessed = true
 		raw.Input = estimateInput(in)
 		raw.Total = 0
 		if in.Usage.SearchUnits > 0 {
@@ -304,6 +319,7 @@ func Reconcile(in ReconcileInput) Result {
 		if est := estimateInput(in); est > totalIn {
 			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " +
 				in.noteVao() + "; " + daKhaiVao(raw)
+			guessed = true
 			raw.Input, raw.CacheRead, raw.CacheWrite = est, 0, 0
 			raw.Total = 0
 		}
@@ -382,6 +398,7 @@ func Reconcile(in ReconcileInput) Result {
 				in.noteVao() + "; nhà cung cấp khai tổng " + strconv.FormatInt(shape.Unclassified, 10) + " token"
 			shape = est
 			fromHost = in.Host != nil
+			guessed = !fromHost
 		}
 	}
 
@@ -418,7 +435,8 @@ func Reconcile(in ReconcileInput) Result {
 	if realOutput {
 		shape.SearchUnits = in.Usage.SearchUnits
 	}
-	return Result{Shape: shape, Source: source, Note: JoinNote(note, ghiChu), RealOutput: realOutput}
+	return Result{Shape: shape, Source: source, Note: JoinNote(note, ghiChu), RealOutput: realOutput,
+		InputGuessed: guessed}
 }
 
 // OpeningIsServerCount nói số token vào ở khung message_start là số máy chủ tự

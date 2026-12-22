@@ -238,15 +238,27 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				list = append(list, pick)
 			}
 		}
-		if len(list) == 0 {
-			list = missed
-		}
-		if len(list) == 0 {
+		if len(list)+len(missed) == 0 {
 			break
 		}
-		pick, từChối, errPick := scheduler.PickOwn(s.DB, scheduler.PickRequest{
-			Model: req.model, Candidates: list, PackageScope: refs,
-		}, keyHash)
+		// Khoá bị xếp sau chỉ là xếp SAU: nó có khi là khoá duy nhất khách này được dùng.
+		var (
+			pick    scheduler.PickResponse
+			từChối  *scheduler.Refusal
+			errPick error
+		)
+		for _, nhóm := range [][]scheduler.Candidate{list, missed} {
+			if len(nhóm) == 0 {
+				continue
+			}
+			list = nhóm
+			pick, từChối, errPick = scheduler.PickOwn(s.DB, scheduler.PickRequest{
+				Model: req.model, Candidates: list, PackageScope: refs,
+			}, keyHash)
+			if errPick != nil || từChối == nil {
+				break
+			}
+		}
 		if errPick != nil {
 			logf("chọn credential cho %s: %v", req.model, errPick)
 			return refusal(outcome.CodeAccountingUnavailable, http.StatusServiceUnavailable,
@@ -329,6 +341,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		last = &failed
 		if d := extraprov.RestFor(verdict, res.status, res.retryAfter, len(list) == 1); d > 0 {
 			s.rest(c.cred.ID, d)
+			s.misses.Dead(c.t.CredentialID, c.cred.ID, res.status, d)
 		}
 		if verdict == verdictClient {
 			return failed

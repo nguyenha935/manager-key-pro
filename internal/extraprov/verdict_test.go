@@ -85,6 +85,16 @@ func TestGoiThuCacKhoa(t *testing.T) {
 	if _, v := ProbeKeys(ctx, []int{401, 200}, func(mã int) (int, Verdict) { huỷ(); return mã, VerdictOf(mã, false, false) }); v != VerdictTransient {
 		t.Errorf("hết giờ: loại %d", v)
 	}
+	// Các khoá đã hỏi đều chết thì kết quả chưa biết ấy vẫn nói lại câu từ chối.
+	ctx, huỷ = context.WithCancel(context.Background())
+	if r, v := ProbeKeys(ctx, []int{401, 0, 200}, func(mã int) (int, Verdict) {
+		if mã == 0 {
+			huỷ()
+		}
+		return mã, VerdictOf(mã, false, false)
+	}); v != VerdictTransient || r != 401 {
+		t.Errorf("hết giờ sau một khoá chết: %d loại %d, muốn 401 và chưa biết", r, v)
+	}
 }
 
 func TestThoiGianNghiCuaKhoa(t *testing.T) {

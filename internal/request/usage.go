@@ -871,8 +871,23 @@ func (e *Engine) servedKind(requestID string) string {
 
 // declaredInput là tổng token vào host khai trong bản ghi, kể cả phần đệm.
 func declaredInput(in UsagePayload) int64 {
-	return in.Detail.InputTokens + max64(in.Detail.CacheReadTokens, in.Detail.CachedTokens) +
-		in.Detail.CacheCreationTokens
+	read, _ := cacheReadOf(in)
+	return in.Detail.InputTokens + read + in.Detail.CacheCreationTokens
+}
+
+// cacheReadOf là số token đọc từ đệm trong bản ghi của máy chủ, và cho biết cột
+// CachedTokens có thật sự nói về phần đọc hay không.
+//
+// Lượt Claude chỉ GHI đệm, tức lượt đầu của mọi hội thoại, thì máy chủ chép phần ghi
+// sang CachedTokens. Đọc nó thành phần đọc là đếm hai lần, tổng không còn khớp và cả
+// bản ghi bị bỏ. Đo trên bản chạy thật ngày 2026-12-23: 1.487 trên 1.487 lượt như vậy
+// có CachedTokens bằng đúng CacheCreationTokens.
+func cacheReadOf(in UsagePayload) (read int64, cached bool) {
+	d := in.Detail
+	if d.CacheReadTokens == 0 && d.CachedTokens == d.CacheCreationTokens {
+		return 0, false
+	}
+	return max64(d.CacheReadTokens, d.CachedTokens), d.CachedTokens > 0
 }
 
 // noteDivergence ghi độ lệch giữa lời khai của máy chủ và con số đã chốt.
@@ -995,14 +1010,14 @@ func (e *Engine) reconcileUpstream(in UsagePayload, requestID string) (tokens.Re
 // chứng nhà cung cấp dùng đúng lối ấy. Chúng chỉ lên tiếng khi nhà cung cấp lạ.
 func usageOf(in UsagePayload) tokens.Usage {
 	d := in.Detail
-	cacheRead := max64(d.CacheReadTokens, d.CachedTokens)
+	cacheRead, cached := cacheReadOf(in)
 	return tokens.Usage{
 		Input: d.InputTokens, Output: d.OutputTokens, Reasoning: d.ReasoningTokens,
 		CacheRead: cacheRead, CacheWrite: d.CacheCreationTokens, Total: d.TotalTokens,
 		HaveInput:   d.InputTokens > 0 || cacheRead > 0 || d.CacheCreationTokens > 0,
 		HaveOutput:  d.OutputTokens > 0,
 		SawSeparate: d.CacheReadTokens > 0 || d.CacheCreationTokens > 0,
-		SawSubset:   d.CachedTokens > 0,
+		SawSubset:   cached,
 	}
 }
 

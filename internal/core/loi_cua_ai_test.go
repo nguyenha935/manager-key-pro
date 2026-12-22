@@ -83,6 +83,16 @@ func (h *harness) môHình(model string) (st string, mã int) {
 	return st, mã
 }
 
+// chỉDùngKhoáĐầu gán key của khách vào đúng khoá đầu tiên của nguồn.
+func (h *harness) chỉDùngKhoáĐầu() {
+	h.t.Helper()
+	if _, err := h.db.SQL().Exec(`
+		INSERT INTO key_account_bindings (key_id, account_ref, created_at)
+		SELECT ?, id, 1 FROM extra_source_keys ORDER BY seq LIMIT 1`, h.keyID); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h *harness) lùiMốc(tuổi time.Duration) {
 	h.t.Helper()
 	if _, err := h.db.SQL().Exec(`UPDATE extra_targets SET state_at = ?`, time.Now().Add(-tuổi).UnixMilli()); err != nil {
@@ -274,6 +284,15 @@ func TestMotKhoa404KhongTatModel(t *testing.T) {
 		if trước := n.sốLượt("k0"); trước > 8 {
 			t.Errorf("khoá 404 bị gọi %d lần", trước)
 		}
+		// Khách chỉ được dùng đúng khoá vừa trả 404: khoá ấy bị xếp SAU chứ không bị cấm.
+		h.chỉDùngKhoáĐầu()
+		n.đặt(nil)
+		if mã := gọi(); mã != 200 {
+			t.Errorf("khách gán vào khoá vừa trả 404 nhận %d dù khoá đã tốt", mã)
+		}
+		if _, err := h.db.SQL().Exec(`DELETE FROM key_account_bindings`); err != nil {
+			t.Fatal(err)
+		}
 		// Mọi khoá cùng nói không có model thì mới là chuyện của model.
 		n.đặt(map[string]int{"k0": 404, "k1": 404, "k2": 404, "k3": 404, "k4": 404})
 		for range 3 {
@@ -281,6 +300,20 @@ func TestMotKhoa404KhongTatModel(t *testing.T) {
 		}
 		if st, _ := h.môHình(model); st != extraprov.StateFailed {
 			t.Errorf("mọi khoá trả 404 mà model vẫn %s", st)
+		}
+		// Một khoá chết hẳn không giữ model đã bị gỡ sống mãi: nó không bao giờ trả 404.
+		gọiThửLại()
+		n.đặt(nil)
+		gọi()
+		if st, _ := h.môHình(model); st != extraprov.StateOK {
+			t.Fatalf("tiền đề sai: %s", st)
+		}
+		n.đặt(map[string]int{"k0": 401, "k1": 404, "k2": 404, "k3": 404, "k4": 404})
+		for range 6 {
+			gọi()
+		}
+		if st, _ := h.môHình(model); st != extraprov.StateFailed {
+			t.Errorf("mọi khoá sống trả 404, một khoá chết, mà model vẫn %s", st)
 		}
 	}
 	t.Run("embeddings", func(t *testing.T) {
