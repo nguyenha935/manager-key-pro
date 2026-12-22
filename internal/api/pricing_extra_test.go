@@ -109,47 +109,6 @@ func TestModelChuaCoGiaVanTraHangAdmin(t *testing.T) {
 	}
 }
 
-// TestGiaDaDongBoLocDuocCanh hai bộ lọc của màn hình bảng giá nguồn.
-func TestGiaDaDongBoLocDuocCanh(t *testing.T) {
-	app := newTestApp(t)
-	seedBase(t, app.DB, "models.dev", "claude-opus-4", 15, 75, 1)
-	seedBase(t, app.DB, "litellm", "claude-opus-4", 15, 75, 1)
-	seedBase(t, app.DB, "litellm", "gpt-5", 1.25, 10, 1)
-
-	read := func(path string) []baseRow {
-		t.Helper()
-		status, body := call(t, app, "GET", path, nil)
-		if status != http.StatusOK {
-			t.Fatalf("GET %s trả %d: %s", path, status, body)
-		}
-		var out struct {
-			Base []baseRow `json:"base"`
-		}
-		if errBody := json.Unmarshal(body, &out); errBody != nil {
-			t.Fatalf("đọc trả lời: %v", errBody)
-		}
-		return out.Base
-	}
-
-	if got := read("/pricing/base"); len(got) != 3 {
-		t.Errorf("không lọc = %d hàng, muốn 3", len(got))
-	}
-	if got := read("/pricing/base?model=claude-opus-4"); len(got) != 2 {
-		t.Errorf("lọc theo model = %d hàng, muốn 2", len(got))
-	}
-	if got := read("/pricing/base?source=litellm"); len(got) != 2 {
-		t.Errorf("lọc theo nguồn = %d hàng, muốn 2", len(got))
-	}
-	if got := read("/pricing/base?limit=1"); len(got) != 1 {
-		t.Errorf("phân trang = %d hàng, muốn 1", len(got))
-	}
-	// Cột nguồn không nêu phải ra rỗng chứ không ra số không: một giá đệm bằng
-	// không là một lời hứa miễn phí không nguồn nào từng nói.
-	if got := read("/pricing/base?model=gpt-5"); len(got) != 1 || got[0].CachedPerMtok != nil {
-		t.Errorf("cột nguồn không nêu phải rỗng, nhận %+v", got)
-	}
-}
-
 // TestDongBoGiaTraBaoCaoKemLoi canh hợp đồng của tuyến đồng bộ: lỗi của một
 // nguồn nằm TRONG báo cáo chứ không làm hỏng lời gọi.
 func TestDongBoGiaTraBaoCaoKemLoi(t *testing.T) {

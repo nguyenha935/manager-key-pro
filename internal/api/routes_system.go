@@ -5,7 +5,6 @@ package api
 func systemExtraRoutes(app *App) []Route {
 	return []Route{
 		{"POST", "/keys/renew", bind(app, keysRenew), "key.renew"},
-		{"GET", "/keys/packages/options", bind(app, keyPackageOptions), ""},
 
 		{"GET", "/orders", bind(app, ordersList), ""},
 		{"GET", "/audit", bind(app, auditList), ""},

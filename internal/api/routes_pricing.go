@@ -7,7 +7,6 @@ package api
 func pricingExtraRoutes(app *App) []Route {
 	return []Route{
 		{"GET", "/pricing/effective", bind(app, pricingEffective), ""},
-		{"GET", "/pricing/base", bind(app, pricingBase), ""},
 		{"POST", "/pricing/sync", bind(app, pricingSync), "pricing.sync"},
 		{"DELETE", "/pricing/multipliers", bind(app, multiplierDelete), "pricing.multiplier.delete"},
 

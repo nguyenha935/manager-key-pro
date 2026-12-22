@@ -246,9 +246,6 @@ func Routes(app *App) []Route {
 
 		{"GET", "/logs", bind(app, logsList), ""},
 		{"GET", "/logs/attempts", bind(app, logsAttempts), ""},
-		{"GET", "/logs/inflight", bind(app, logsInflight), ""},
-		{"GET", "/logs/orphans", bind(app, logsOrphans), ""},
-		{"GET", "/logs/divergences", bind(app, logsDivergences), ""},
 
 		{"GET", "/settings", bind(app, settingsGet), ""},
 		{"POST", "/settings", bind(app, settingsSet), "settings.set"},
