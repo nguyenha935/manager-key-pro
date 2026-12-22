@@ -4,6 +4,7 @@ Mọi credential thật bị vứt. Xem đầu up.sh để biết vì sao từng
 """
 import io
 import os
+import sqlite3
 
 import yaml
 
@@ -58,9 +59,31 @@ cfg["plugins"]["dir"] = root + "/plugins"
 mkp = cfg["plugins"]["configs"]["manager-key-pro"]
 mkp["db_path"] = root + "/mkp.db"
 mkp["portal_listen"] = "127.0.0.1:" + os.environ["PORTAL"]
+# MKP tự đọc tệp này để mượn khoá nhà cung cấp. Trỏ nó về cấu hình bóng, kẻo một
+# đường dẫn khai tay đưa nó trở lại tệp thật.
+mkp["cpa_config_path"] = root + "/config.yaml"
 for name in list(cfg["plugins"]["configs"]):
     if name != "manager-key-pro":
         cfg["plugins"]["configs"][name]["enabled"] = False
 
 io.open(root + "/config.yaml", "w", encoding="utf-8").write(
     yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
+
+# Bản sao dữ liệu cũng mang khoá thật, và chính plugin chạy trên nó sẽ gọi ra ngoài:
+# gọi thử model bằng khoá của nguồn tự thêm, đặt lại webhook của bot Telegram thật,
+# mở đường hầm, đọc config.yaml thật nếu trang quản trị đã đặt đường dẫn tay (nó
+# thắng cpa_config_path ở trên).
+#
+# Khoá nhà cung cấp nằm ở mọi bảng có cột key_cipher. Bảng keys ở lại: đó là key của
+# khách, và shadowcheck gọi máy chủ bóng bằng nó.
+db = sqlite3.connect(root + "/mkp.db")
+with db:
+    bang = [hang[0] for hang in db.execute(
+        "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c"
+        " WHERE m.type = 'table' AND c.name = 'key_cipher' AND m.name <> 'keys'")]
+    # Tiêu đề riêng của nguồn và địa chỉ riêng của khoá cũng có thể mang bí mật.
+    for ten in bang + ["extra_sources", "extra_source_key_bases"]:
+        db.execute("DELETE FROM " + ten)
+    db.execute("DELETE FROM settings WHERE key IN ('telegram_bot_token',"
+               " 'telegram_webhook_secret', 'tunnel_mode', 'cpa_config_path')")
+db.close()

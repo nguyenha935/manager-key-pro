@@ -24,7 +24,7 @@ def safe_dump(o, **_): return json.dumps(o, indent=1)
 GIA
 cat > "$d/that.yaml" <<'GIA'
 {"port": 8317, "claude-api-key": ["bi-mat"], "api-keys": {"codex": ["bi-mat"]},
- "plugins": {"configs": {"manager-key-pro": {"encryption_key": "khoa"}, "khac": {"enabled": true}}}}
+ "plugins": {"configs": {"manager-key-pro": {"encryption_key": "khoa", "cpa_config_path": "bi-mat"}, "khac": {"enabled": true}}}}
 GIA
 # Tệp dữ liệu "thật" mang đúng lược đồ thật, mọi bảng có cột bí mật được gieo một
 # hàng, và để nguyên phần WAL chưa nhập như khi CPA đang chạy.
@@ -40,11 +40,19 @@ for (bang,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     if bang == "extra_source_key_bases" or {"key_cipher", "headers"} & {c[0] for c in cot}:
         ten = [c[0] for c in cot if c[1] or (c[2] and c[3] is None) or c[0] in ("key_cipher", "headers")]
         db.execute("INSERT INTO %s (%s) VALUES (%s)" % (bang, ",".join(ten), ",".join("?" * len(ten))), ["bi-mat"] * len(ten))
-for khoa in ("telegram_bot_token", "telegram_webhook_secret", "tunnel_mode"):
+for khoa in ("telegram_bot_token", "telegram_webhook_secret", "tunnel_mode", "cpa_config_path"):
     db.execute("INSERT INTO settings VALUES (?, 'bi-mat')", (khoa,))
 db.execute("INSERT INTO settings VALUES ('portal_path', '/user')")
 os._exit(0)
 GIA
+# noi_co <tệp.db>: các bảng còn chữ bi-mat.
+cat > "$d/noi_co.py" <<'GIA'
+import sqlite3, sys
+db = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+bang = [h[0] for h in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+print(" ".join(b for b in bang if any("bi-mat" in h for h in db.execute("SELECT * FROM " + b))))
+GIA
+
 cat > "$d/cli-proxy-api" <<'GIA'
 #!/usr/bin/env bash
 echo "CPA giả"
@@ -109,6 +117,11 @@ len scripts/shadow/up.sh
 canh "dựng: mã thoát" "$ma" 0
 [ "$ma" = 0 ] || sed 's/^/      /' "$d/ra.tam" >&2
 canh "dựng: tiến trình" "$(song "$pid")" sống
+canh "dựng: bí mật của tệp thật" "$(python3 "$d/noi_co.py" "$d/that.db")" \
+	"embed_providers extra_source_key_bases extra_source_keys extra_sources keys rerank_providers settings systemone_sources"
+# Key của khách ở lại: shadowcheck gọi bằng nó, và chỉ tới máy chủ bóng.
+canh "dựng: bí mật còn trong bản sao" "$(python3 "$d/noi_co.py" "$SHADOW_ROOT/mkp.db")" keys
+canh "dựng: cài đặt khác ở lại" "$(scripts/sqlq "$SHADOW_ROOT/mkp.db" "SELECT key, value FROM settings")" "portal_path|/user"
 canh "dựng: khoá thật trong cấu hình bóng" "$(grep -c bi-mat "$SHADOW_ROOT/config.yaml")" 0
 
 for ca in LAM_MOI RA_NGOAI KHONG_LEN; do
@@ -138,4 +151,4 @@ if [ "$loi" != 0 ]; then
 	echo "bản bóng sai" >&2
 	exit 1
 fi
-echo "   $n phép canh đúng: hạn sống, ba lần dừng vì mất an toàn"
+echo "   $n phép canh đúng: bản sao không mang bí mật, hạn sống, ba lần dừng vì mất an toàn"

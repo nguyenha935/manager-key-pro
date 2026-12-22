@@ -17,7 +17,8 @@
 # 3. Credential duy nhất là một nhà cung cấp tương thích OpenAI GIẢ, trỏ về
 #    cổng 9 của chính máy này. Không ai nghe ở đó, nên kể cả một lượt gọi lọt
 #    qua cổng chặn cũng không ra được Internet.
-# 4. Cơ sở dữ liệu là BẢN SAO.
+# 4. Cơ sở dữ liệu là BẢN SAO, và config.py gỡ khỏi bản sao mọi khoá nhà cung cấp,
+#    bot Telegram và đường hầm.
 set -euo pipefail
 
 # Lấy đường dẫn đầy đủ TRƯỚC khi đổi thư mục: sau `cd "$ROOT"` thì $0 tương đối
@@ -35,7 +36,7 @@ PORTAL="${SHADOW_PORTAL:-18791}"
 
 mkdir -p "$ROOT/auth" "$ROOT/plugins/linux/amd64"
 cp "$LIVE_PLUGINS/manager-key-pro.so" "$ROOT/plugins/linux/amd64/"
-cp "$LIVE_DB" "$ROOT/mkp.db"
+"$HERE/../sqlq" --backup "$LIVE_DB" "$ROOT/mkp.db"
 
 SHADOW_ROOT="$ROOT" PORT="$PORT" PORTAL="$PORTAL" LIVE_CFG="$LIVE_CFG" \
     python3 "$HERE/config.py"

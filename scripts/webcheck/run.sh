@@ -169,7 +169,7 @@ bash scripts/webcheck/running_plugin.sh
 say "deploy chờ máy im rồi mới khởi động lại"
 bash scripts/webcheck/deploy_cho_im.sh
 
-say "bản bóng dừng được"
+say "bản bóng dừng được và không mang bí mật"
 bash scripts/webcheck/ban_bong.sh
 
 say "từ vựng tiêu đề bảng"
