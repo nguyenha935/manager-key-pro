@@ -120,6 +120,18 @@ type Response struct {
 // hằng chỉ để phép kiểm khỏi chờ mười giây.
 var screenWait = store.ScreenWait
 
+// khôngChờMànHình là các tuyến chạy ngay, không giữ chỗ của màn hình.
+//
+// /health không đọc cơ sở dữ liệu. Ba tuyến còn lại là cách người vận hành DỪNG
+// một người dùng, mà chính người ấy có thể đang chiếm hết chỗ: bắt chúng xếp hàng
+// là khoá luôn tay người đi chặn. Mỗi tuyến chỉ ghi một hai hàng theo khoá.
+var khôngChờMànHình = map[string]bool{
+	"GET /health":            true,
+	"POST /users/status":     true,
+	"DELETE /users/sessions": true,
+	"POST /keys/status":      true,
+}
+
 // errBadRequest là lỗi do người gọi, không phải do hệ. Nó ra 400.
 var errBadRequest = errors.New("yêu cầu không hợp lệ")
 
@@ -364,9 +376,8 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 			mustJSON(map[string]string{"error": "không có tuyến " + method + " " + clean}))
 	}
 
-	// Mọi tuyến giữ một chỗ của màn hình, trừ /health là tuyến không đọc cơ sở
-	// dữ liệu. Xem store.ScreenSlots.
-	if clean != "/health" {
+	// Mọi tuyến khác giữ một chỗ của màn hình. Xem store.ScreenSlots.
+	if !khôngChờMànHình[method+" "+clean] {
 		release, errHold := a.DB.HoldScreen(screenWait)
 		if errHold != nil {
 			return reply(http.StatusServiceUnavailable, "application/json",

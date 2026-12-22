@@ -123,6 +123,10 @@ type Server struct {
 	// còn mở giao dịch ghi.
 	chặn bộĐếmChặn
 
+	// chỗ giữ cho mỗi tài khoản một lượt đọc màn hình cùng lúc, xem
+	// chomanhinh.go.
+	chỗ chỗTheoChủ
+
 	// mu canh con trỏ đường hầm: tuyến quản trị bật tắt nó trong khi đường đọc
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
 	mu     sync.RWMutex
@@ -342,20 +346,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	release, errHold := s.db.HoldScreen(screenWait)
+	hạn := time.Now().Add(screenWait)
+	nhả, tớiLượt := s.chỗ.giữ(r.Context(), s.chủCủaLượt(r), screenWait)
+	if !tớiLượt {
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusTooManyRequests, "bạn đang mở nhiều trang cùng lúc, chờ vài giây rồi tải lại")
+		return
+	}
+	release, errHold := s.db.HoldScreen(time.Until(hạn))
 	if errHold != nil {
+		nhả()
 		writeErr(w, http.StatusServiceUnavailable, errHold.Error())
 		return
 	}
 	reply := &heldReply{ResponseWriter: w}
 	func() {
+		defer nhả()
 		defer release()
 		s.mux.ServeHTTP(reply, r)
 	}()
 	reply.send()
 }
 
-// heldReply giữ câu trả lời trong bộ nhớ tới khi chỗ của màn hình đã nhả.
+// heldReply giữ câu trả lời trong bộ nhớ tới khi mọi chỗ đã nhả.
 //
 // Chỗ ấy để canh việc đọc cơ sở dữ liệu. Ghi thẳng ra kết nối trong lúc còn giữ nó
 // thì hai người mở trang log rồi không đọc là chiếm cả hai chỗ tới hết hạn ghi, và
