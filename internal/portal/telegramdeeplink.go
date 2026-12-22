@@ -159,7 +159,8 @@ func mãNgẫuNhiên(sốByte int) (string, error) {
 
 // telegramStart sinh một vé và trả link mở app.
 //
-// Thân {"mode":"link"} là vé GẮN Telegram vào tài khoản đang đăng nhập.
+// Thân {"mode":"link","current_password":"…"} là vé GẮN Telegram vào tài khoản
+// đang đăng nhập. Mật khẩu kiểm ở ĐÂY, nên vé mang tên chủ là vé đã qua phép ấy.
 // {"mode":"register","ref":"<mã>"} là vé từ trang Đăng ký, mang mã giới thiệu.
 // Thân trống hay mode khác là vé đăng nhập, cũng là vé đăng ký khi Telegram
 // chưa có tài khoản.
@@ -176,8 +177,9 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Mode string `json:"mode"`
-		Ref  string `json:"ref"`
+		Mode    string `json:"mode"`
+		Ref     string `json:"ref"`
+		Current string `json:"current_password"`
 	}
 	// Thân trống là vé đăng nhập, không phải lỗi.
 	_ = readJSON(r, &in)
@@ -199,6 +201,15 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 		who, errPhiên := s.phiênCủa(r)
 		if errPhiên != nil {
 			writeErr(w, http.StatusUnauthorized, "phiên đăng nhập đã hết, đăng nhập lại rồi gắn Telegram")
+			return
+		}
+		// Telegram là đường vào duy nhất của tài khoản chưa có mật khẩu: đổi nó
+		// mà không có gì để chứng minh là trao tài khoản cho người mượn phiên.
+		if who.User.PasswordHash == "" && who.User.TelegramID != nil {
+			writeErr(w, http.StatusConflict, "tài khoản chưa có mật khẩu; đặt mật khẩu trước rồi mới đổi Telegram được")
+			return
+		}
+		if !biếtMậtKhẩu(w, who.User, in.Current) {
 			return
 		}
 		chủ = who.User.ID
@@ -458,6 +469,52 @@ func (s *Server) gắnTelegram(w http.ResponseWriter, r *http.Request, chủ str
 		fail(w, errUpdate)
 		return
 	}
+	if cũ := who.User.TelegramID; cũ != nil {
+		if errForget := account.ForgetTelegramProfile(s.db, *cũ); errForget != nil {
+			log.Printf("[mkp] %v", errForget)
+		}
+	}
 	s.audit(chủ, "", "portal.link.telegram", s.clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"linked": true})
+}
+
+// meUnlinkTelegram gỡ Telegram khỏi tài khoản của chính người gọi.
+//
+// Chỉ khi tài khoản có mật khẩu, kẻo người gỡ tự khoá mình ở ngoài. Phiên trên
+// các thiết bị khác đi theo: bảng phiên không nói phiên nào mở bằng Telegram, và
+// gỡ một Telegram lạ mà để phiên của nó sống tiếp thì chưa đuổi được ai.
+func (s *Server) meUnlinkTelegram(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Current string `json:"current_password"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	if who.User.TelegramID == nil {
+		writeErr(w, http.StatusConflict, "tài khoản chưa gắn Telegram")
+		return
+	}
+	if who.User.PasswordHash == "" {
+		writeErr(w, http.StatusConflict, "Telegram đang là cách đăng nhập duy nhất của tài khoản; đặt mật khẩu trước rồi mới gỡ được")
+		return
+	}
+	if !biếtMậtKhẩu(w, who.User, in.Current) {
+		return
+	}
+	if errUnlink := account.UnlinkTelegram(s.db, who.User.ID, *who.User.TelegramID); errUnlink != nil {
+		fail(w, errUnlink)
+		return
+	}
+	s.audit(who.User.ID, "", "portal.unlink.telegram", s.clientIP(r))
+	removed, errSessions := account.DeleteOtherSessions(s.db, who.User.ID, who.Session.TokenHash)
+	if errSessions != nil {
+		fail(w, errSessions)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unlinked": true, "removed": removed})
 }

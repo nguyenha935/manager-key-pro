@@ -136,6 +136,9 @@ node scripts/webcheck/bam_dup.js
 say "lệnh mua xong thì báo xong, dù máy chủ bận ngay sau đó"
 node scripts/webcheck/mua_xong.js
 
+say "gắn và gỡ Telegram hỏi mật khẩu trước"
+node scripts/webcheck/go_telegram.js
+
 say "nhịp live không gửi chồng lượt"
 node scripts/webcheck/nhip_live.js
 

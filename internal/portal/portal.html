@@ -502,6 +502,10 @@ async function tgMoApp(mode){
     than.ref = val('reg-ref').trim();
     if (CFG.require_invite && !than.ref){ tgTrangThai('Nhập mã giới thiệu trước.', 'warn'); return; }
   }
+  if (mode === 'link' && me.has_password){
+    than.current_password = val('tg-pw');
+    if (!than.current_password){ tgTrangThai('Nhập mật khẩu hiện tại trước.', 'warn'); return; }
+  }
   /* Mở cửa sổ NGAY trong cú bấm: Safari trên iPhone chặn cửa sổ mở sau một lời
    * gọi mạng, vì lúc ấy nó không còn là cú bấm của người dùng. Bị chặn hẳn thì
    * vẫn còn link Mở Telegram ngay dưới nút. */
@@ -1223,10 +1227,35 @@ async function renderAccount(){
   return masthead('Cá nhân', 'Tài khoản', '', dockStat(esc(me.username), 'username') + dockStat(pill(me.status === 'active' ? 'hoạt động' : me.status, me.status === 'active' ? 'ok' : 'warn', true), 'trạng thái') + dockStat(fmtDay(me.created_at), 'tham gia'))
     + '<div class="split" style="align-items:start"><div class="card"><div class="card-head"><div><h3>Mật khẩu</h3><p>Đổi xong, các thiết bị khác phải đăng nhập lại.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
     + (me.has_password ? ctl('Mật khẩu hiện tại', inp('pw-old', '', '', 'password', 'autocomplete="current-password"')) : '<p class="sub" style="font-size:12.5px">Tài khoản đang đăng nhập bằng Telegram, chưa có mật khẩu.</p>')
-    + ctl('Mật khẩu mới', inp('pw-new', '', '', 'password', 'autocomplete="new-password"')) + '<div>'+btn('Đổi mật khẩu', 'primary', '', 'changePassword()')+'</div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+(me.telegram_id ? '<p class="sub">Đã gắn với Telegram'+(me.telegram_username ? ' <b>@'+esc(me.telegram_username)+'</b>' : '')+(me.telegram_name ? ' · '+esc(me.telegram_name) : '')+'.</p>' : (CFG.telegram_enabled ? tgKhoi('link', 'Gắn Telegram') : '<p class="sub">Đăng nhập bằng Telegram đang tạm ngừng.</p>'))+'</div></div></div>'
+    + ctl('Mật khẩu mới', inp('pw-new', '', '', 'password', 'autocomplete="new-password"')) + '<div>'+btn('Đổi mật khẩu', 'primary', '', 'changePassword()')+'</div>'
+    /* Telegram là đường đăng nhập riêng nên sống qua lần đổi mật khẩu. Người đổi
+     * vì nghi có kẻ lạ phải thấy điều đó ngay tại đây. */
+    + (me.telegram_id && me.has_password ? '<p class="sub" style="font-size:12.5px">Đổi mật khẩu không gỡ Telegram: người giữ '+tenTelegram()+' vẫn đăng nhập được. Không phải của bạn thì bấm Gỡ Telegram.</p>' : '')
+    + '</div></div>'
+    + theTelegram()+'</div>'
     + sectionHead('Phiên đăng nhập', fmtInt(rows.length), '', btn('Đăng xuất các thiết bị khác', 'sm danger', '', 'logoutOthers()'))
     + table(['Thiết bị', 'Thời điểm'], rows, 'Không có phiên nào');
+}
+const tenTelegram = () => me.telegram_username ? '<b>@'+esc(me.telegram_username)+'</b>' : (me.telegram_name ? '<b>'+esc(me.telegram_name)+'</b>' : 'Telegram đang gắn');
+/* Gắn, đổi và gỡ Telegram đều đòi mật khẩu hiện tại: ai mượn phiên này vài phút
+ * không được để lại một đường đăng nhập của họ. Tài khoản chưa có mật khẩu thì
+ * Telegram là đường vào duy nhất, nên phải đặt mật khẩu trước. */
+function theTelegram(){
+  const oMatKhau = me.has_password ? ctl('Mật khẩu hiện tại', inp('tg-pw', '', '', 'password', 'autocomplete="current-password"')) : '';
+  let than;
+  if (me.telegram_id){
+    than = '<p class="sub">Đã gắn với Telegram'+(me.telegram_username ? ' <b>@'+esc(me.telegram_username)+'</b>' : '')+(me.telegram_name ? ' · '+esc(me.telegram_name) : '')+'.</p>'
+      + (me.has_password ? oMatKhau + (CFG.telegram_enabled ? tgKhoi('link', 'Gắn Telegram khác') : '') + btn('Gỡ Telegram', 'danger', '', 'goTelegram()')
+        : '<p class="sub" style="font-size:12.5px">Đây là cách đăng nhập duy nhất của tài khoản. Muốn đổi hay gỡ thì đặt mật khẩu trước.</p>');
+  } else than = CFG.telegram_enabled ? oMatKhau + tgKhoi('link', 'Gắn Telegram') : '<p class="sub">Đăng nhập bằng Telegram đang tạm ngừng.</p>';
+  return '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+than+'</div></div>';
+}
+function goTelegram(){
+  const matKhau = val('tg-pw');
+  if (!matKhau){ bad('Nhập mật khẩu hiện tại trước'); return; }
+  confirmDialog('Gỡ Telegram', 'Telegram này không đăng nhập được vào tài khoản nữa, và các thiết bị khác phải đăng nhập lại. Bạn vẫn vào được bằng username và mật khẩu.', 'Gỡ Telegram', async () => {
+    try { await post('/me/telegram/unlink', {current_password: matKhau}); ok('Đã gỡ Telegram'); route(); } catch(e){ fail(e); }
+  }, true);
 }
 async function changePassword(){
   try { await post('/me/set-password', {current_password: val('pw-old'), new_password: val('pw-new')}); ok('Đã đổi mật khẩu', 'Các thiết bị khác phải đăng nhập lại'); route(); } catch(e){ fail(e); }

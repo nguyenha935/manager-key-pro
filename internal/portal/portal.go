@@ -232,7 +232,7 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// Các tuyến BĂM MẬT KHẨU bị đếm lượt (đổi mật khẩu ở dưới cũng vậy); đăng xuất thì không, nó không tốn gì và
+	// Các tuyến BĂM MẬT KHẨU bị đếm lượt (đổi mật khẩu và gỡ Telegram ở dưới cũng vậy); đăng xuất thì không, nó không tốn gì và
 	// chặn nó chỉ làm người đang đăng nhập không ra được.
 	mux.HandleFunc("POST /auth/register", s.chặnXácThực(s.authRegister))
 	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
@@ -271,6 +271,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
 	mux.HandleFunc("POST /me/orders", s.meBuy)
 	mux.HandleFunc("POST /me/set-password", s.chặnXácThực(s.meSetPassword))
+	mux.HandleFunc("POST /me/telegram/unlink", s.chặnXácThực(s.meUnlinkTelegram))
 	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
 
 	// HAI TUYẾN NÀY BỊ CHẶN TẦN SUẤT. Chúng là mặt công khai duy nhất của hệ,

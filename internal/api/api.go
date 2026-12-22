@@ -218,6 +218,7 @@ func Routes(app *App) []Route {
 		{"GET", "/users/delete-preflight", bind(app, usersDeletePreflight), ""},
 		{"GET", "/users/sessions", bind(app, usersSessions), ""},
 		{"POST", "/users/telegram/refresh", bind(app, usersTelegramRefresh), ""},
+		{"POST", "/users/telegram/unlink", bind(app, usersTelegramUnlink), "user.telegram.unlink"},
 		{"DELETE", "/users/sessions", bind(app, usersSessionsDelete), "user.sessions.delete"},
 
 		{"GET", "/packages", bind(app, packagesList), ""},

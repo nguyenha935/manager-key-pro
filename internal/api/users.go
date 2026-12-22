@@ -21,7 +21,9 @@ type userRow struct {
 	CreditLimit  int64  `json:"credit_limit"`
 	ReferralCode string `json:"referral_code"`
 	ReferredBy   string `json:"referred_by,omitempty"`
-	TelegramID   *int64 `json:"telegram_id,omitempty"`
+	// HasPassword để hộp quản lý biết gỡ Telegram xong người ấy còn cách nào vào.
+	HasPassword bool   `json:"has_password"`
+	TelegramID  *int64 `json:"telegram_id,omitempty"`
 	// Danh tính Telegram đọc từ telegram_profiles: @username (không có @) và
 	// tên hiện, cùng lần soát cuối để trang biết khi nào nên hỏi lại.
 	TelegramUsername  string `json:"telegram_username,omitempty"`
@@ -38,6 +40,7 @@ func rowOfUser(u account.User) userRow {
 		ID: u.ID, Username: u.Username, Role: u.Role, Status: u.Status,
 		Balance: u.Balance, WalletMode: u.WalletMode, CreditLimit: u.CreditLimit,
 		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, TelegramID: u.TelegramID,
+		HasPassword:  u.PasswordHash != "",
 		FailedLogins: u.FailedLogins, LockedUntil: u.LockedUntil,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 	}
@@ -105,6 +108,35 @@ func usersTelegramRefresh(a *App, c *Ctx) (any, error) {
 		return nil, errRow
 	}
 	return map[string]any{"user": row, "refresh_error": lỗi}, nil
+}
+
+// usersTelegramUnlink gỡ Telegram khỏi một tài khoản và thu hồi mọi phiên.
+//
+// Đây là cách đuổi một Telegram lạ: đặt lại mật khẩu không đụng tới đường đăng
+// nhập bằng Telegram. Làm được cả với tài khoản chưa có mật khẩu, vì người vận
+// hành đặt mật khẩu cho họ được ngay sau đó; hộp quản lý nhắc điều ấy.
+func usersTelegramUnlink(a *App, c *Ctx) (any, error) {
+	id, errID := c.Require("id")
+	if errID != nil {
+		return nil, errID
+	}
+	u, errUser := lookupUser(a, id)
+	if errUser != nil {
+		return nil, errUser
+	}
+	if u.TelegramID == nil {
+		return nil, fmt.Errorf("%w: tài khoản chưa gắn Telegram", errBadRequest)
+	}
+	if errUnlink := account.UnlinkTelegram(a.DB, id, *u.TelegramID); errUnlink != nil {
+		return nil, errUnlink
+	}
+	c.auditDetail = fmt.Sprintf("Telegram ID %d", *u.TelegramID)
+	dropped, errSessions := account.DeleteUserSessions(a.DB, id)
+	if errSessions != nil {
+		return nil, errSessions
+	}
+	u.TelegramID = nil
+	return map[string]any{"user": rowOfUser(u), "sessions_dropped": dropped}, nil
 }
 
 // lookupUser đọc một tài khoản và trả lỗi không tìm thấy y nguyên, để cổng đổi

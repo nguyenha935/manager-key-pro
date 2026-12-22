@@ -248,18 +248,8 @@ func (s *Server) meSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
 		return
 	}
-	// Tài khoản ĐÃ có mật khẩu thì phải chứng minh mình biết mật khẩu cũ. Bỏ
-	// phép này là biến một phiên bị mượn thành một tài khoản bị chiếm hẳn.
-	if who.User.PasswordHash != "" {
-		match, errVerify := account.VerifyPassword(who.User.PasswordHash, in.Current)
-		if errVerify != nil {
-			fail(w, errVerify)
-			return
-		}
-		if !match {
-			writeErr(w, http.StatusUnauthorized, "mật khẩu hiện tại không đúng")
-			return
-		}
+	if !biếtMậtKhẩu(w, who.User, in.Current) {
+		return
 	}
 	minLen := s.settingInt(settingMinPasswordLen, defaultMinPasswordLen)
 	if len([]rune(in.New)) < minLen {
@@ -292,6 +282,26 @@ func (s *Server) meSetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSessionCookie(w, token, ttl)
 	writeJSON(w, http.StatusOK, map[string]any{"updated": true})
+}
+
+// biếtMậtKhẩu canh ba việc đổi đường đăng nhập: đổi mật khẩu, gắn và gỡ
+// Telegram. Tài khoản ĐÃ có mật khẩu thì phải chứng minh mình biết nó; bỏ phép
+// này là biến một phiên bị mượn thành một tài khoản bị chiếm hẳn. Trả false sau
+// khi đã trả lời người gọi.
+func biếtMậtKhẩu(w http.ResponseWriter, u account.User, gõ string) bool {
+	if u.PasswordHash == "" {
+		return true
+	}
+	khớp, errVerify := account.VerifyPassword(u.PasswordHash, gõ)
+	if errVerify != nil {
+		fail(w, errVerify)
+		return false
+	}
+	if !khớp {
+		writeErr(w, http.StatusUnauthorized, "mật khẩu hiện tại không đúng")
+		return false
+	}
+	return true
 }
 
 // ------------------------------------------------------------------ chung
