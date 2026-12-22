@@ -123,6 +123,7 @@ canh "dựng: bí mật của tệp thật" "$(python3 "$d/noi_co.py" "$d/that.d
 canh "dựng: bí mật còn trong bản sao" "$(python3 "$d/noi_co.py" "$SHADOW_ROOT/mkp.db")" keys
 canh "dựng: cài đặt khác ở lại" "$(scripts/sqlq "$SHADOW_ROOT/mkp.db" "SELECT key, value FROM settings")" "portal_path|/user"
 canh "dựng: khoá thật trong cấu hình bóng" "$(grep -c bi-mat "$SHADOW_ROOT/config.yaml")" 0
+canh "dựng: tệp người khác đọc được" "$(find "$SHADOW_ROOT" -perm -040 -o -perm -004)" ""
 
 for ca in LAM_MOI RA_NGOAI KHONG_LEN; do
 	export "$ca=1"

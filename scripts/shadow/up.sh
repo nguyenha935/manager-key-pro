@@ -20,6 +20,9 @@
 # 4. Cơ sở dữ liệu là BẢN SAO, và config.py gỡ khỏi bản sao mọi khoá nhà cung cấp,
 #    bot Telegram và đường hầm.
 set -euo pipefail
+# Cấu hình và dữ liệu bóng nằm trong /tmp mà mang khoá mã hoá và key của khách: chỉ
+# người chạy được đọc.
+umask 077
 
 # Lấy đường dẫn đầy đủ TRƯỚC khi đổi thư mục: sau `cd "$ROOT"` thì $0 tương đối
 # không còn trỏ về đây, và mọi lần gọi down.sh để dừng khẩn đều trượt.
