@@ -65,6 +65,7 @@ func AttachManagement(a *App) {
 		DB:          a.DB,
 		Secret:      a.Secret,
 		SecretFault: a.SecretFault,
+		PortalFault: a.PortalFault,
 		DBPath:      a.DBLocation.Path,
 		DBSource:    a.DBLocation.Source,
 		DBWarning:   a.DBLocation.Warning,

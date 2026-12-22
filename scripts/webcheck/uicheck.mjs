@@ -2798,6 +2798,36 @@ ok('tab Cài đặt có công tắc chỉ nhận người được mời', oCaiD
 ok('tab Cài đặt có ô trần lượt xác thực', oCaiDatMoi.tran !== undefined,
   JSON.stringify(oCaiDatMoi.tran));
 
+/* SAO LƯU VÀ PHỤC HỒI NÓI ĐÚNG VIỆC ĐÃ LÀM. Bản trước báo "Phục hồi xong" trong
+ * khi máy chủ mới chỉ đặt tệp cạnh dữ liệu đang chạy, và bản sao lưu lớn đi qua bộ
+ * nhớ của CPA. Hai câu trả lời của máy chủ dựng bằng route: phép soi này hỏi trang
+ * nói gì, còn việc của máy chủ có phép kiểm Go. */
+{
+  await page.evaluate(() => { sysTab = 'backup'; return navigate('system'); });
+  await page.waitForTimeout(900);
+  const trảJSON = thân => route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(thân) });
+  await page.route('**/backup', trảJSON({ path: '/srv/cpa/mkp.db.backup-20260101-000000', bytes: 2001485824, message: 'Chép nó sang máy khác rồi xoá ở đây.' }));
+  await page.route('**/restore', trảJSON({ path: '/srv/cpa/mkp.db.restored-1', bytes: 4096, restart_required: true, message: 'Dừng máy chủ, xoá mkp.db-wal và mkp.db-shm, đổi tên tệp trên thành mkp.db, rồi khởi động lại.' }));
+  const hộp = () => page.evaluate(() => { const d = [...document.querySelectorAll('.overlay .dialog')].pop(); return d ? d.innerText.replace(/\s+/g, ' ') : ''; });
+  await page.locator('button', { hasText: 'Tạo bản sao lưu' }).click();
+  await page.waitForTimeout(700);
+  const lớn = await hộp();
+  ok('bản sao lưu lớn: hộp thoại nói tệp nằm ở đâu trên máy chủ', lớn.includes('/srv/cpa/mkp.db.backup-20260101-000000') && lớn.includes('1.909 MB') && /xoá ở đây/.test(lớn), JSON.stringify(lớn.slice(0, 220)));
+  await page.screenshot({ path: `${OUT}/09-sao-luu.png` });
+  await page.evaluate(() => closeDialog());
+  await page.setInputFiles('#restore-file', { name: 'cu.db', mimeType: 'application/octet-stream', buffer: Buffer.from('SQLite format 3\0') });
+  await page.locator('button', { hasText: 'Gửi tệp phục hồi' }).click();
+  await page.waitForTimeout(400);
+  await page.locator('.overlay button', { hasText: 'Gửi tệp' }).last().click();
+  await page.waitForTimeout(900);
+  const phục = await hộp();
+  const báo = await page.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent.trim()).join(' | '));
+  ok('gửi tệp phục hồi: nói chưa thay dữ liệu và hiện các bước còn lại, không báo xong', /chưa thay dữ liệu/.test(phục) && phục.includes('/srv/cpa/mkp.db.restored-1') && /khởi động lại/.test(phục) && !/Phục hồi xong/.test(báo + phục), JSON.stringify({ phục: phục.slice(0, 260), báo }));
+  await page.screenshot({ path: `${OUT}/09b-phuc-hoi.png` });
+  await page.evaluate(() => closeDialog());
+  await page.unroute('**/backup'); await page.unroute('**/restore');
+}
+
 /* THẺ TELEGRAM NÓI BOT ĐÃ NỐI HAY CHƯA. Trạng thái hỏi thẳng cổng đang chạy;
  * mkpdev chạy bot giả nên là "Đã nối". Bản trước chỉ có các ô, và đủ mọi ô mà
  * không gì nhận /start. Ô bí mật đăng nhập và bước /setdomain của BotFather là

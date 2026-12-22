@@ -75,17 +75,12 @@ scripts/dong-goi linux amd64 dist   # ra dist/manager-key-pro_<phiên bản>_lin
 
 Tên tệp và bố cục bên trong là khuôn trình cài plugin của CPA đòi; đừng đổi.
 
-## Chuyển đổi cơ sở dữ liệu
+## Lược đồ dữ liệu
 
-Lược đồ nằm ở `SchemaVersion` trong `internal/store/db.go` (tự nâng cấp một chiều bằng DDL tức thì từ v1, từ chối mở tệp mang phiên bản mới hơn). Chuyển
-từ bản cũ sang chạy một lần:
-
-```bash
-scripts/cutover-db
-```
-
-Nó dừng máy chủ, dời tệp cũ sang một bên, dựng tệp mới, chép dữ liệu chủ sang,
-kiểm chứng, rồi mới triển khai thư viện mới.
+Bậc lược đồ nằm ở `SchemaVersion` trong `internal/store/db.go`. Mở một tệp bậc thấp
+hơn thì plugin tự nâng lên, sau khi chụp nguyên vẹn tệp cũ sang `mkp.db.truoc-v<bậc>`;
+tệp bậc cao hơn thì từ chối mở. Cách lùi bản ở
+[docs/CAI-DAT.md](docs/CAI-DAT.md#cập-nhật-và-lùi-bản).
 
 ## Công cụ dòng lệnh
 
@@ -95,7 +90,6 @@ go build -o bin/mkpctl ./cmd/mkpctl
 bin/mkpctl init-admin    --db <tệp> --username <tên> --password <mật khẩu>
 bin/mkpctl create-user   --db <tệp> --username <tên> --password <mật khẩu>
 bin/mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã>
-bin/mkpctl import-legacy --db <tệp mới> --from <tệp cũ>
 ```
 
 Khoá mã hoá chỉ nhận qua biến môi trường, không nhận trên dòng lệnh: dòng lệnh

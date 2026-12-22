@@ -73,7 +73,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv))
     except sqlite3.Error as loi:
-        # Báo gọn rồi thoát khác 0. cutover-db dựa vào đúng điều này để lùi về
-        # nhánh "chưa có bảng schema_meta".
+        # Báo gọn rồi thoát khác 0, để kịch bản gọi biết câu hỏi không có trả lời.
         print("sqlq: %s" % loi, file=sys.stderr)
         sys.exit(1)

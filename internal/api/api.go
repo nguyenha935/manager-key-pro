@@ -56,6 +56,9 @@ type App struct {
 	// SecretFault khác rỗng khi khoá mã hoá không dùng được. Chỉ để hiện ra ô
 	// tình trạng; gói này không tự đo được, giá trị đi vào từ ngoài.
 	SecretFault string
+	// PortalFault là lý do cổng người dùng không mở được, rỗng khi nó mở được
+	// hoặc bị tắt bằng cấu hình.
+	PortalFault string
 
 	// DBPath, DBSource và DBWarning nói tệp dữ liệu đang mở nằm ở đâu và vì
 	// sao (xem core.resolveDBPath). Rỗng khi người gọi không biết, như mkpdev.

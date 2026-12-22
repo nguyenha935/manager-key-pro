@@ -13,7 +13,7 @@
 # quản trị.
 set -euo pipefail
 
-SRC="${CPA_SRC:-/root/dev/cliproxyapi-src}"
+SRC="${CPA_SRC:?đặt CPA_SRC trỏ tới cây nguồn CLIProxyAPI}"
 OUT="$(cd "$(dirname "$0")" && pwd)/dist"
 export PATH=/usr/local/go/bin:$PATH
 

@@ -28,9 +28,24 @@ CONTENT_KEYS = {"text", "thinking", "content", "reasoning_content", "partial_jso
                 "arguments", "input", "message", "signature", "data"}
 
 
+# Trường mang một đối tượng do công cụ của người dùng đặt khuôn: không biết trước
+# khoá nào là nội dung, nên che MỌI chuỗi bên trong. Bản trước chỉ che các khoá có
+# tên ở trên, và để lọt nguyên một đoạn mã nguồn nằm dưới input.new_string.
+FREE_KEYS = {"input", "arguments"}
+
+
+def che_het(node):
+    if isinstance(node, dict):
+        return {k: che_het(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [che_het(v) for v in node]
+    return "x" * len(node) if isinstance(node, str) else node
+
+
 def scrub(node):
     if isinstance(node, dict):
-        return {k: (mask(v) if k in CONTENT_KEYS else scrub(v)) for k, v in node.items()}
+        return {k: (che_het(v) if k in FREE_KEYS else mask(v) if k in CONTENT_KEYS else scrub(v))
+                for k, v in node.items()}
     if isinstance(node, list):
         return [scrub(v) for v in node]
     return node

@@ -14,8 +14,35 @@
   kiểm được". Đo bằng khoá thật 2026-12-08: Cloudflare 19/19 khoá được nhận
   (4,6 giây), Cohere 39/42 (3 khoá Cohere trả 401 "Incorrect API key").
 
+### Đã bỏ
+
+- **Mười ba khoá trong khối cấu hình plugin của CPA**: `log_mode`, `portal_path`,
+  `portal_public_url`, `portal_base_url`, `tunnel_mode`, `tunnel_binary`,
+  `registration_open`, `require_approval`, `min_password_len`, `login_lock_after`,
+  `session_ttl_days`, `telegram_bot_token`, `telegram_webhook_secret`. Plugin chưa
+  bao giờ đọc chúng, và một giá trị sai ở `tunnel_mode` làm plugin không khởi động.
+  Cài đặt thật nằm ở trang quản trị. `config.yaml` còn mang các khoá này vẫn chạy.
+- **`scripts/cutover-db` và `mkpctl import-legacy`**, đường chuyển từ bản trước khi
+  viết lại. Chạy nhầm trên một bản cài hiện tại là dịch vụ dừng với dữ liệu trống.
+
 ### Sửa lỗi
 
+- **Cập nhật plugin từ kho của CPA có hiệu lực ngay, không cần khởi động lại.** Bản
+  cũ nhận `plugin.quiesce` rồi nhả cổng trang người dùng, bot Telegram, đường hầm và
+  tệp dữ liệu. Trước đây nó giữ mọi thứ tới khi CPA tắt, nên khách vẫn dùng mã cũ.
+  Riêng lần cập nhật từ 1.3.0 trở về trước vẫn phải khởi động lại CPA.
+- **Tắt plugin giữa lúc nó làm tươi danh mục không còn làm sập CPA.**
+- **Chụp nguyên vẹn dữ liệu trước khi nâng lược đồ**, ở `mkp.db.truoc-v<bậc cũ>`, để
+  lùi bản được.
+- **Sao lưu dữ liệu lớn không đi qua bộ nhớ của CPA.** Tệp trên 100 MB nằm lại trên
+  máy chủ và trang nói nó ở đâu; ổ đĩa không đủ chỗ thì từ chối.
+- **Phục hồi nói đúng việc đã làm**: máy chủ mới đặt tệp cạnh dữ liệu, chưa thay gì,
+  và trang hiện các bước còn lại. Nhận cả bản sao lưu của bản plugin cũ hơn.
+- **Trang kiểm tra key và trang key của khách không còn lộ mã tài khoản gốc** khi gói
+  ghim đúng một tài khoản. Mã ấy có thể chứa email.
+- **Mẫu nginx nhận request tới 64 MB và nạp được ngay**; hướng dẫn Cloudflare Tunnel
+  cài dịch vụ sau khi có tệp cấu hình.
+- **Gói phát hành kèm LICENSE và giấy phép của các thư viện bên trong.**
 - **Khoá chỉ gửi trên địa chỉ (`?key=`, `?auth_token=`) không còn được nhận.** Nó
   qua được bước xác thực nhưng cổng nhận không thấy, nên request được phục vụ
   không hạn mức, không log, không tính tiền. Trình khách phải gửi khoá trong tiêu

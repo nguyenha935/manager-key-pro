@@ -27,7 +27,7 @@ func portalStatus(a *App, c *Ctx) (any, error) {
 	status := server.Status()
 	// Cổng API của CPA đọc từ config.yaml đã tìm thấy: hướng dẫn tunnel dựng
 	// mẫu cấu hình bằng số thật của máy này. 0 khi chưa tìm thấy tệp.
-	return map[string]any{"portal": status, "listening": server != nil,
+	return map[string]any{"portal": status, "listening": server != nil, "fault": a.PortalFault,
 		"api_port": hostpath.Current().Port}, nil
 }
 

@@ -28,8 +28,9 @@ plugin tự làm được bằng những hook máy chủ ĐÃ CÓ. Chi tiết �
 ## Dùng
 
 ```bash
-cd /root/dev/cpa
-./build.sh          # build từ /root/dev/cliproxyapi-src, cây phải SẠCH
+export CPA_SRC=<cây nguồn CLIProxyAPI>
+cd cpa
+./build.sh          # build từ $CPA_SRC, cây phải SẠCH
 ./deploy.sh         # sao lưu, thay nguyên tử, khởi động lại, kiểm sống
 ./rollback.sh /root/cliproxyapi/backups/<bản>
 ```
@@ -39,16 +40,14 @@ cd /root/dev/cpa
 Không còn bản vá nên không còn gì phải rebase:
 
 ```bash
-cd /root/dev/cliproxyapi-src
-git fetch origin && git checkout v7.4.0
-cd /root/dev/cpa && ./build.sh && ./deploy.sh
+git -C "$CPA_SRC" fetch origin && git -C "$CPA_SRC" checkout v7.4.0
+cd cpa && ./build.sh && ./deploy.sh
 ```
 
 Sau deploy, đo lại phép lọc danh sách model, vì nó dựa vào HÌNH DẠNG thân trả
 lời của máy chủ và hình dạng ấy đổi theo bản:
 
 ```bash
-cd /root/dev/worktrees/mkp-v1
 scripts/shadow/up.sh && go run -buildvcs=false ./cmd/shadowcheck; scripts/shadow/down.sh
 ```
 

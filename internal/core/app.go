@@ -47,7 +47,6 @@ type App struct {
 
 	DB      *store.DB
 	Engine  *request.Engine
-	Cfg     config.Config
 	Secret  []byte
 	Started int64
 
@@ -59,6 +58,9 @@ type App struct {
 	// để người vận hành thấy ở MỌI trang, chứ không chỉ một dòng log lúc khởi
 	// động - một dòng log là cách lỗi này sống được nhiều ngày mà không ai hay.
 	SecretFault string
+	// PortalFault khác rỗng khi cổng người dùng không mở được, ví dụ cổng đang bị
+	// tiến trình khác giữ. Trang quản trị hiện nó thay cho một câu đoán.
+	PortalFault string
 
 	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Đây là
 	// callback DUY NHẤT máy chủ cho phép, và nó KHÔNG mang danh sách model, nên
@@ -187,7 +189,6 @@ func (a *App) Boot(cfg config.Config) error {
 		return fmt.Errorf("mở cơ sở dữ liệu %s: %w", loc.Path, err)
 	}
 	a.DB = db
-	a.Cfg = cfg
 	a.DBLocation = loc
 	// Một dòng nói cả hai đường dẫn và vì sao: không có API quản trị trong tay
 	// thì journal là chỗ duy nhất trả lời được "plugin đang đọc tệp nào".
@@ -257,8 +258,9 @@ func (a *App) Boot(cfg config.Config) error {
 		Rerank:      a.Rerank,
 	}); errPortal != nil {
 		log.Printf("[mkp] không mở được cổng người dùng: %v", errPortal)
+		a.PortalFault = errPortal.Error()
 	} else {
-		a.Portal = p
+		a.Portal, a.PortalFault = p, ""
 	}
 
 	// Bảng tuyến quản trị gắn sau khi cơ sở dữ liệu đã mở, vì nó cần kết nối.
