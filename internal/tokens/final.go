@@ -43,7 +43,19 @@ func IsFinalChunk(sourceFormat, raw string) bool {
 	case "claude", "anthropic":
 		return anyPayload(raw, func(f frame) bool { return f.Type == "message_stop" })
 	case "gemini", "gemini-cli", "antigravity":
+		// finishReason một mình CHƯA phải kết thúc. Nguồn Gemini thật khai nó cùng
+		// khung với usageMetadata, còn khung máy chủ dịch sang thì không: đo trên
+		// CPA 8.1.2 ngày 2026-12-22, luồng dịch từ nguồn OpenAI mở đầu bằng một
+		// khung STOP rỗng trước cả chữ đầu tiên và gửi số liệu ở một khung riêng
+		// sau cùng, luồng dịch từ Claude ghi STOP sau mỗi lệnh gọi công cụ. Chốt
+		// tại khung STOP ấy là bỏ cả câu trả lời lẫn lời khai. Luồng không có
+		// khung nào đủ cả hai thì chốt ở lượt kết thúc của máy chủ, như luồng
+		// OpenAI không có [DONE].
 		return anyPayload(raw, func(f frame) bool {
+			u := f.UsageMetadata
+			if u == nil || (deref(u.PromptTokenCount) <= 0 && deref(u.TotalTokenCount) <= 0) {
+				return false
+			}
 			for _, c := range f.Candidates {
 				if strings.TrimSpace(c.FinishReason) != "" {
 					return true

@@ -200,6 +200,20 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		serverCount = f.Usage.OpeningInput
 	}
 	openingFactor, _ := tokens.OpeningFactorFor(model)
+	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
+	// chiều vào khi khung phản hồi khai thiếu hoặc chia thiếu, và là thứ để ghi
+	// độ lệch sau khi chốt. Có từ hai lượt thành công thì không biết lượt nào đã
+	// trả chữ, nên bản ghi không được phân xử.
+	var (
+		host      tokens.Result
+		hostClaim *tokens.Shape
+	)
+	if hasAtt {
+		host, _ = e.reconcileUpstream(att.In, f.RequestID)
+		if att.Unique {
+			hostClaim = tokens.HostClaim(host)
+		}
+	}
 	result := tokens.Reconcile(tokens.ReconcileInput{
 		Usage:           f.Usage,
 		ServedChars:     f.ServedChars,
@@ -218,24 +232,16 @@ func (e *Engine) settle(f *flow, in finalInput) {
 
 		MeasuredInput:  f.MeasuredInput,
 		MeasuredOutput: f.MeasuredOutput,
+
+		Host: hostClaim,
 	})
-	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
-	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là
-	// thứ để ghi độ lệch sau khi chốt.
-	var host tokens.Result
-	if hasAtt {
-		host, _ = e.reconcileUpstream(att.In, f.RequestID)
-		if att.Unique {
-			result = adoptHostInput(result, host)
-		}
-	}
 	if modelNote != "" {
-		result.Note = joinNote(result.Note, modelNote)
+		result.Note = tokens.JoinNote(result.Note, modelNote)
 	}
 	// Nối SAU Reconcile, như ghi chú về model: nó không thay con số nào, nên
 	// không được hạ nguồn token xuống ước lượng.
 	if f.UsageNote != "" {
-		result.Note = joinNote(result.Note, f.UsageNote)
+		result.Note = tokens.JoinNote(result.Note, f.UsageNote)
 	}
 	if clientGotError(in) {
 		result.RealOutput = false
@@ -252,7 +258,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	}
 	if restartCut {
 		result.RealOutput = false
-		result.Note = joinNote(result.Note, noteRestartCut)
+		result.Note = tokens.JoinNote(result.Note, noteRestartCut)
 	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,

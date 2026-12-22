@@ -8,6 +8,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Model thật của dòng chốt: tên phía máy chủ của lượt gọi đã phục vụ, ghép theo
@@ -256,7 +257,7 @@ func TestTongVaoCuaBanGhiLonHonKhungThiLay(t *testing.T) {
 	if !ok || d.uncached != 1500 {
 		t.Fatalf("dòng %+v (%v), muốn 1500 token vào không đệm", d, ok)
 	}
-	if !strings.Contains(d.note, request.NoteHostInput) {
+	if !strings.Contains(d.note, tokens.NoteHostInput) {
 		t.Fatalf("ghi chú %q không nói tổng vào lấy theo bản ghi", d.note)
 	}
 }
@@ -271,7 +272,7 @@ func TestBanGhiKhaiThapHonThiGiuKhung(t *testing.T) {
 	h.phụcVụ("m7", 0)
 
 	d, ok := h.dòngModel("m7")
-	if !ok || d.uncached != 1000 || strings.Contains(d.note, request.NoteHostInput) {
+	if !ok || d.uncached != 1000 || strings.Contains(d.note, tokens.NoteHostInput) {
 		t.Fatalf("dòng %+v (%v), muốn giữ 1000 token vào của khung", d, ok)
 	}
 }

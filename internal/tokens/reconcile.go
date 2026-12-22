@@ -90,6 +90,10 @@ type ReconcileInput struct {
 	// thời lượng âm thanh đã phát và ngữ cảnh phiên của Gemini Live. Chỉ cộng vào
 	// phép ước lượng, tức khi nhà cung cấp không khai gì, như ImageTokens.
 	MeasuredInput, MeasuredOutput int64
+	// Host là lời khai của bản ghi máy chủ cho chính lượt đã phục vụ, đã phân
+	// loại. Nó phân xử ba ô chiều vào, xem takeHostInput. Nil khi không có bản
+	// ghi nào vừa ghép chắc chắn vừa khai trọn, xem HostClaim.
+	Host *Shape
 }
 
 // Result là kết quả hợp nhất.
@@ -182,6 +186,11 @@ const sanVuotBoi = 20
 func Reconcile(in ReconcileInput) Result {
 	realOutput := in.ServedChars > 0 || in.Usage.RealOutput() || in.Delivered
 	in.Ratio = in.Ratio.Normalized()
+	if !realOutput {
+		// Lượt chưa trả gì thì hoàn nguyên; chiều vào nhà cung cấp đã xử lý có dòng
+		// chốt riêng tính thẳng từ bản ghi. Chép nó vào cả dòng này là đếm token hai lần.
+		in.Host = nil
+	}
 
 	if !in.Usage.Any() {
 		// Nhà cung cấp im lặng hoàn toàn. Một số cổng trung gian không bao giờ
@@ -192,13 +201,19 @@ func Reconcile(in ReconcileInput) Result {
 			return Result{Source: SourceNone, RealOutput: realOutput}
 		}
 		sh := estimateShape(in)
+		note := "nhà cung cấp không khai số liệu; " + in.noteVao()
+		if in.Host != nil {
+			sh.setInput(*in.Host)
+			sh.Quality = QualityEstimated // chiều ra vẫn là số ước lượng
+			note += "; " + NoteHostMissing
+		}
 		if realOutput {
 			sh.SearchUnits = in.Usage.SearchUnits
 		}
 		return Result{
 			Shape:      sh,
 			Source:     SourceEstimated,
-			Note:       "nhà cung cấp không khai số liệu; " + in.noteVao(),
+			Note:       note,
 			RealOutput: realOutput,
 		}
 	}
@@ -211,7 +226,10 @@ func Reconcile(in ReconcileInput) Result {
 		CacheWrite: in.Usage.CacheWrite,
 		Total:      in.Usage.Total,
 	}
-	note := ""
+	// note nói một con số đã bị THAY bằng số ước lượng, và nó hạ nguồn token xuống
+	// ước lượng. ghiChu nói mọi điều còn lại đáng ghi mà không thay lời khai bằng
+	// số đoán. Hai loại nằm ở hai biến để không phải phân biệt bằng phép so chuỗi.
+	note, ghiChu := "", ""
 
 	// Kiểm chéo chiều VÀO. Thước là độ dài thân request, thứ plugin tự đo ở cửa
 	// vào và nhà cung cấp không chạm được. Nhóm khai gian đặt hẳn một khung số
@@ -248,8 +266,19 @@ func Reconcile(in ReconcileInput) Result {
 	//
 	// Có hệ số hiệu chỉnh của model thì dùng số máy chủ đếm nhân hệ số, cộng
 	// token ảnh vì máy chủ bỏ qua khối ảnh khi đếm. Xem OpeningFactor.
-	if in.Usage.InputFromOpening && OpeningIsServerCount(in.SourceFormat, in.Provider) &&
-		(in.RequestChars > 0 || in.RequestBytes > 0) {
+	hasBody := in.RequestChars > 0 || in.RequestBytes > 0
+	opening := in.Usage.InputFromOpening && hasBody &&
+		OpeningIsServerCount(in.SourceFormat, in.Provider)
+	plausible := inputPlausible(in.RequestBytes, totalIn)
+	// Khung không có lời khai chiều vào nào dùng được mà bản ghi của máy chủ có:
+	// lấy của bản ghi, không ước lượng.
+	fromHost := in.Host != nil && (opening || totalIn <= 0 || !plausible)
+	if fromHost {
+		if !plausible {
+			ghiChu = daKhaiVao(raw)
+		}
+		raw.Input, raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0, 0
+	} else if opening {
 		raw.CacheRead, raw.CacheWrite, raw.Total = 0, 0, 0
 		if f := in.OpeningFactor; f.Usable() && in.Usage.OpeningInput > 0 {
 			raw.Input = int64(math.Round(float64(in.Usage.OpeningInput)*f.Value)) + in.ImageTokens
@@ -262,7 +291,7 @@ func Reconcile(in ReconcileInput) Result {
 			raw.Input = estimateInput(in)
 			note = NoteInputMoDau + "; đã dùng số tự đếm; " + in.noteVao()
 		}
-	} else if totalIn <= 0 && (in.RequestChars > 0 || in.RequestBytes > 0) {
+	} else if totalIn <= 0 && hasBody {
 		raw.Input = estimateInput(in)
 		raw.Total = 0
 		if in.Usage.SearchUnits > 0 {
@@ -271,7 +300,7 @@ func Reconcile(in ReconcileInput) Result {
 		} else {
 			note = NoteInputVang + "; " + in.noteVao()
 		}
-	} else if !inputPlausible(in.RequestBytes, totalIn) {
+	} else if !plausible {
 		if est := estimateInput(in); est > totalIn {
 			note = "token vào khai không tương xứng độ dài yêu cầu, đã ước lượng lại; " +
 				in.noteVao() + "; " + daKhaiVao(raw)
@@ -293,8 +322,10 @@ func Reconcile(in ReconcileInput) Result {
 	// một token nào - đó là hình dạng của luồng đứt ngay sau khung mở đầu, đo
 	// được 948 dòng có 1 tới 11 ký tự. Viết sàn ra mặt chứ không dựa vào phép
 	// chia nguyên tự cho 0, để người đọc sau thấy ngưỡng là một lựa chọn.
+	outputClaimed := raw.Output > PlaceholderOutput
 	if in.ServedChars >= MinCharsPerOutputToken &&
 		raw.Output < in.ServedChars/MinCharsPerOutputToken {
+		outputClaimed = false
 		if note != "" {
 			note += "; "
 		}
@@ -308,14 +339,11 @@ func Reconcile(in ReconcileInput) Result {
 	// Tổng nhà cung cấp khai phân xử khi quy ước đã chọn nói sai. Xem
 	// ArbitrateByTotal: không có vế này thì một credential mang nhãn claude
 	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
-	ghiChu := ""
 	if moi, doi := ArbitrateByTotal(raw, conv); doi {
 		conv = moi
-		// GHI VÀO ghiChu, KHÔNG vào note, và đó là cả điểm của biến thứ hai:
-		// note là dấu hiệu "một con số đã bị THAY", và nó hạ dòng ấy xuống
-		// nguồn ước lượng. Trọng tài không thay con số nào, nó chỉ đọc lời khai
-		// theo đúng quy ước, nên một dòng có lời khai đầy đủ không được mang
-		// nhãn "tôi bịa ra con số này".
+		// Vào ghiChu, KHÔNG vào note: trọng tài không thay con số nào, nó chỉ
+		// đọc lời khai theo đúng quy ước, nên một dòng có lời khai đầy đủ không
+		// được mang nhãn "tôi bịa ra con số này".
 		ghiChu = "quy ước đã chọn không khớp tổng đã khai, tổng phân xử là " + string(moi)
 	}
 	shape := Classify(raw, conv)
@@ -353,31 +381,31 @@ func Reconcile(in ReconcileInput) Result {
 			note += "lời khai tự mâu thuẫn nên không phân loại được khoản nào, đã dùng số tự đếm; " +
 				in.noteVao() + "; nhà cung cấp khai tổng " + strconv.FormatInt(shape.Unclassified, 10) + " token"
 			shape = est
+			fromHost = in.Host != nil
 		}
 	}
 
+	if fromHost {
+		shape.setInput(*in.Host)
+		ghiChu = JoinNote(ghiChu, NoteHostMissing)
+	} else if in.Host != nil {
+		ghiChu = JoinNote(ghiChu, shape.takeHostInput(*in.Host, outputClaimed))
+	}
+
 	if in.HasCacheControl && shape.CacheRead == 0 && shape.CacheWrite == 0 {
-		if ghiChu != "" {
-			ghiChu += "; "
-		}
-		ghiChu += NoteCacheSilent
+		ghiChu = JoinNote(ghiChu, NoteCacheSilent)
 	}
 
 	// Số ký tự bằng 0 KHÔNG phải bằng chứng: nó có thể là bộ đếm chưa đọc được
 	// định dạng ấy. Chỉ khi đã đếm được chữ thì phép so mới nói được điều gì.
 	if in.ServedChars > 0 && shape.Output > in.ServedChars*sanVuotBoi {
-		if ghiChu != "" {
-			ghiChu += "; "
-		}
-		ghiChu += NoteOutputVuotSan
+		ghiChu = JoinNote(ghiChu, NoteOutputVuotSan)
 	}
 
 	source := SourceUpstream
-	// Chỉ lời khai bị THAY mới hạ nguồn xuống ước lượng. Ghi chú về đệm im lặng
-	// và phán quyết của trọng tài không thay một con số nào, nên chúng không
-	// được biến một dòng có lời khai đầy đủ thành dòng ước lượng. Hai loại ghi
-	// chú vì thế nằm ở HAI biến, thay vì phân biệt bằng phép so chuỗi: phép so
-	// cũ đúng với một ghi chú và sai ngay khi có ghi chú thứ hai.
+	// Chỉ con số bị thay bằng số ĐOÁN mới hạ nguồn xuống ước lượng. Đệm im lặng,
+	// phán quyết của trọng tài và chiều vào lấy theo bản ghi máy chủ đều vẫn là
+	// lời khai.
 	if note != "" {
 		source = SourceEstimated
 		// Hai cột PHẢI nói cùng một chuyện. Classify đặt Quality trước và độc
@@ -390,13 +418,7 @@ func Reconcile(in ReconcileInput) Result {
 	if realOutput {
 		shape.SearchUnits = in.Usage.SearchUnits
 	}
-	if ghiChu != "" {
-		if note != "" {
-			note += "; "
-		}
-		note += ghiChu
-	}
-	return Result{Shape: shape, Source: source, Note: note, RealOutput: realOutput}
+	return Result{Shape: shape, Source: source, Note: JoinNote(note, ghiChu), RealOutput: realOutput}
 }
 
 // OpeningIsServerCount nói số token vào ở khung message_start là số máy chủ tự
