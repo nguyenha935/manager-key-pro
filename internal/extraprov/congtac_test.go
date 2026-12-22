@@ -1,6 +1,7 @@
 package extraprov
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
@@ -117,6 +118,8 @@ func TestKhoaLeBiGoKhongTatCumKhac(t *testing.T) {
 	}{
 		"cụm khác":     {append(khối("nha", []string{"k1", "k2"}, nil, "e1"), khối("nha", []string{"k3"}, riêng, "e1")...), khối("nha", []string{"k1", "k2"}, nil, "e1", "e2"), true},
 		"thay khoá lẻ": {khối("nha", []string{"k3"}, riêng, "e1"), khối("nha", []string{"k9"}, riêng, "e1"), false},
+		"thay khoá lẻ bằng một cụm, cùng lúc gỡ khoá đang bật": {append(khối("nha", []string{"k5"}, nil, "e1"), khối("nha", []string{"k3"}, riêng, "e1")...),
+			khối("nha", []string{"k8", "k9"}, riêng, "e1"), false},
 	} {
 		db, _ := openTestDB(t)
 		units := BuildCPAScanUnits(catalog.HostCredentials{Credentials: ca.trước})
@@ -184,6 +187,84 @@ func TestKhoaMuonDaTatVanTatKhiNguonChoMuonVe(t *testing.T) {
 	}
 	if r = quét(t, db, đơnVị(), 7000)[src.Provider+"|m"]; !r.Enabled || len(ActiveMembers(đủ, r.DisabledMembers)) != 1 {
 		t.Errorf("bật khoá riêng: bật=%v, khoá tắt %v; muốn chỉ khoá riêng chạy", r.Enabled, r.DisabledMembers)
+	}
+}
+
+// TestBatMotKhoaCuaDonViDangTat: đơn vị đang tắt hẳn thì trang hiện mọi khoá đều tắt, kể
+// cả khi trước đó có một khoá tắt riêng. Bật một khoá thì chỉ khoá ấy chạy.
+func TestBatMotKhoaCuaDonViDangTat(t *testing.T) {
+	db, _ := openTestDB(t)
+	units := BuildCPAScanUnits(catalog.HostCredentials{Credentials: khối("nha", []string{"k1", "k2", "k3"}, nil, "e1")})
+	quét(t, db, units, 1000)
+	for _, bước := range []struct {
+		id  string
+		bật bool
+	}{{"nha:k2", false}, {units[0].UnitID, false}, {"nha:k1", true}} {
+		if err := SetEnabled(db, KindEmbed, units, bước.id, "e1", bước.bật); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := quét(t, db, units, 2000)["nha|e1"]
+	if còn := ActiveMembers(units[0], r.DisabledMembers); !r.Enabled || len(còn) != 1 || còn[0].ID != "nha:k1" {
+		t.Errorf("bật riêng k1 mà chạy %d khoá: tắt %v", len(còn), r.DisabledMembers)
+	}
+}
+
+// TestKhoaMuonDaTatKhongChayKhiConMotMinh: khoá mượn đã tắt cho một model. Tắt khoá riêng
+// của nguồn thì khoá mượn thành khoá duy nhất và đổi mã, nhưng công tắc vẫn phải giữ nó.
+func TestKhoaMuonDaTatKhongChayKhiConMotMinh(t *testing.T) {
+	db, sec := openTestDB(t)
+	mẫu := []catalog.ConfigModel{{Name: "m"}}
+	opts := SaveOptions{RequireBaseURL: true}
+	chủ, err := SaveSource(db, sec, KindRerank, SourceInput{Name: "Cho mượn", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", APIKey: "jk-1", Models: mẫu}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := SourceInput{Name: "Mượn", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", Keys: []KeyInput{{APIKey: "jk-2"}},
+		BorrowRefs: []string{chủ.Provider}, Models: mẫu}
+	src, err := SaveSource(db, sec, KindEmbed, in, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	đơnVị := func() ScanUnit {
+		mems, _ := ResolveSourceMembers(db, sec, catalog.HostCredentials{}, src)
+		return OwnScanUnit(src, mems)
+	}
+	đủ := đơnVị()
+	quét(t, db, []ScanUnit{đủ}, 1000)
+	if err = SetEnabled(db, KindEmbed, []ScanUnit{đủ}, đủ.Members[1].ID, "m", false); err != nil {
+		t.Fatal(err)
+	}
+	in.ID, in.Keys = src.ID, []KeyInput{{ID: src.Keys[0].ID, Disabled: true}}
+	if src, err = SaveSource(db, sec, KindEmbed, in, opts); err != nil {
+		t.Fatal(err)
+	}
+	một := đơnVị()
+	if len(một.Members) != 1 || một.Members[0].APIKey != "jk-1" {
+		t.Fatalf("tiền đề sai: %d khoá", len(một.Members))
+	}
+	r := quét(t, db, []ScanUnit{một}, 2000)[src.Provider+"|m"]
+	if n := len(ActiveMembers(một, r.DisabledMembers)); n != 0 {
+		t.Errorf("khoá mượn đã tắt chạy lại khi còn một mình")
+	}
+	rao, err := ListServedOwnModels(db, catalog.HostCredentials{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range rao {
+		for _, c := range m.Candidates {
+			if strings.HasPrefix(c.ID, src.ID) {
+				t.Errorf("khoá đã tắt vẫn đứng tên phục vụ: %+v", m)
+			}
+		}
+	}
+	// Bật lại cả nguồn thì khoá ấy chạy.
+	if err = SetEnabled(db, KindEmbed, []ScanUnit{một}, src.ID, "m", true); err != nil {
+		t.Fatal(err)
+	}
+	r = quét(t, db, []ScanUnit{một}, 3000)[src.Provider+"|m"]
+	if n := len(ActiveMembers(một, r.DisabledMembers)); n != 1 || !r.Enabled {
+		t.Errorf("bật lại mà còn %d khoá chạy, bật=%v", n, r.Enabled)
 	}
 }
 

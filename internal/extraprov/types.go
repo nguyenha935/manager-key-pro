@@ -162,6 +162,18 @@ type ResolvedMember struct {
 	BaseURL string `json:"-"`
 }
 
+// SwitchID là mã mà công tắc của khoá (disabled_members) ghi theo.
+//
+// Khoá mượn mang mã của NGUỒN khi nó là khoá duy nhất, và mã riêng khi nguồn có thêm khoá.
+// Công tắc theo mã ấy thì khoá mượn đã tắt chạy lại đúng lúc khoá riêng bị tắt; nên với
+// khoá mượn, công tắc luôn theo mã riêng.
+func (m ResolvedMember) SwitchID() string {
+	if m.BorrowedFrom == "" {
+		return m.ID
+	}
+	return VirtualBorrowID(m.SourceID, m.BorrowedFrom)
+}
+
 // ScanUnit là đơn vị quét và lưu trong extra_targets: một cụm CPA (>=2 khoá
 // cùng chữ ký), một credential CPA đơn lẻ, hoặc một nguồn riêng MKP.
 type ScanUnit struct {

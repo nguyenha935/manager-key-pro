@@ -229,7 +229,8 @@ var harmlessReasons = map[string]bool{"": true, "Internal error encountered.": t
 func clientReason(code websocket.StatusCode, reason string) string {
 	v := classifyClose(code, reason)
 	switch {
-	case v == verdictClient, harmlessReasons[reason], code == websocket.StatusNormalClosure, code == websocket.StatusGoingAway:
+	case v == verdictClient, harmlessReasons[reason],
+		v == verdictOther && (code == websocket.StatusNormalClosure || code == websocket.StatusGoingAway):
 		return reason
 	case v == verdictTransient:
 		return "nhà cung cấp tạm thời không phục vụ"

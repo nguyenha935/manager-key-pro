@@ -17,6 +17,8 @@ import (
 type OwnCandidate struct {
 	ID       string
 	Provider string
+	// switchID là ResolvedMember.SwitchID của khoá này.
+	switchID string
 }
 
 // ServedOwnModel là một tên model công khai mà ít nhất một nguồn riêng MKP
@@ -255,19 +257,19 @@ func resolveSourceMeta(src Source, allByID map[string]Source, host catalog.HostC
 			return nil, ep
 		}
 		// Nguồn nội bộ không khoá và không borrow_refs (Ollama/TEI nội bộ).
-		return []OwnCandidate{{ID: src.ID, Provider: src.Provider}}, ep
+		return []OwnCandidate{{ID: src.ID, Provider: src.Provider, switchID: src.ID}}, ep
 	}
 
 	out := make([]OwnCandidate, 0, total)
 	for _, kv := range ownActive {
-		out = append(out, OwnCandidate{ID: kv.ID, Provider: src.Provider})
+		out = append(out, OwnCandidate{ID: kv.ID, Provider: src.Provider, switchID: kv.ID})
 	}
 	for _, b := range borrowedList {
-		mid := src.ID
+		mid, switchID := src.ID, VirtualBorrowID(src.ID, b.origID)
 		if len(ownActive) > 0 || len(borrowedList) > 1 {
-			mid = VirtualBorrowID(src.ID, b.origID)
+			mid = switchID
 		}
-		out = append(out, OwnCandidate{ID: mid, Provider: src.Provider})
+		out = append(out, OwnCandidate{ID: mid, Provider: src.Provider, switchID: switchID})
 	}
 	return out, ep
 }
@@ -282,7 +284,7 @@ func filterDisabledCandidates(cands []OwnCandidate, disabledMembers []string) []
 	}
 	out := make([]OwnCandidate, 0, len(cands))
 	for _, c := range cands {
-		if !blocked[c.ID] {
+		if !blocked[c.switchID] {
 			out = append(out, c)
 		}
 	}

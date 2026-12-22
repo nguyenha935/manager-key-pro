@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -421,12 +422,33 @@ func TestManHinhChuaCoGiaVanConSauKhiPhucVuMienPhi(t *testing.T) {
 	}
 }
 
-// TestTienToVaMucSuyLuanVanTimDuocGia: "nhà/model(high)" không tìm được tới "model" thì
-// tên ấy không có giá, và khách gọi miễn phí chỉ bằng cách thêm ngoặc.
-func TestTienToVaMucSuyLuanVanTimDuocGia(t *testing.T) {
-	for _, tên := range []string{"teama/claude-opus-5(high)", "a/b/claude-opus-5(8192)", "claude-opus-5(high)", "teama/claude-opus-5"} {
-		if got := Candidates(tên); !slices.Contains(got, "claude-opus-5") || got[0] != Canonical(tên) {
-			t.Errorf("%s ra %v", tên, got)
+// TestMucSuyLuanKhongDoiCachTimGia: mọi tên tra được cho một model cũng tra được khi khách
+// thêm mức suy luận, theo cùng thứ tự. Sót một dạng là khách gọi miễn phí chỉ bằng cách
+// thêm ngoặc.
+func TestMucSuyLuanKhongDoiCachTimGia(t *testing.T) {
+	for tên, gốc := range map[string]string{
+		"claude-opus-5": "claude-opus-5", "teama/claude-opus-5": "claude-opus-5", "a/b/claude-opus-4.8": "claude-opus-4-8",
+		"MiMo V2.5 (Free)": "mimo-v2.5", "teama/MiMo V2.5 (Free)": "mimo-v2.5", "DeepSeek V3 (Reasoning)": "deepseek-v3",
+		"X-1 (Reasoning) (Free)": "x-1", "g/gemini-3-pro-thinking": "gemini-3-pro",
+	} {
+		trần := Candidates(tên)
+		if !slices.Contains(trần, gốc) {
+			t.Errorf("%s không tìm được tới %s: %v", tên, gốc, trần)
+		}
+		for _, mức := range []string{"(high)", "(8192)", "(high)(low)"} {
+			có := Candidates(tên + mức)
+			if có[0] != Canonical(tên+mức) {
+				t.Errorf("%s%s: tên chính xác không đứng đầu: %v", tên, mức, có)
+			}
+			j := 0
+			for _, c := range có {
+				if j < len(trần) && c == strings.Trim(trần[j], "-") {
+					j++
+				}
+			}
+			if j != len(trần) {
+				t.Errorf("%s%s: thiếu hay sai thứ tự từ %q\n có   %v\n trần %v", tên, mức, trần[j], có, trần)
+			}
 		}
 	}
 }

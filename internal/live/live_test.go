@@ -370,6 +370,7 @@ func TestLyDoDongPhienChoKhach(t *testing.T) {
 		{1007, "Request contains an invalid argument: quota_user", true},
 		{1008, "session expired", true},
 		{1000, "bye", true},
+		{1000, "Quota exceeded for project 1234567", false},
 		{1008, "", true},
 	} {
 		if got := clientReason(ca.mã, ca.lýDo); (got == ca.lýDo) != ca.nguyên {

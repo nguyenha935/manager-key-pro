@@ -2,7 +2,6 @@ package pricing
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -28,7 +27,7 @@ func Canonical(model string) string {
 }
 
 var (
-	freeTag = regexp.MustCompile(`\s*\((?:free|beta|preview)\)\s*$`)
+	freeTag = regexp.MustCompile(`[\s-]*\((?:free|beta|preview)\)\s*$`)
 	spaces  = regexp.MustCompile(`\s+`)
 )
 
@@ -79,16 +78,17 @@ func Candidates(model string) []string {
 		}
 	}
 
-	// Cắt mức suy luận TRƯỚC rồi mới cắt tiền tố, cho cả hai tên: "nhà/model(high)" phải
-	// tìm được tới "model". Thiếu nó thì tên ấy không có giá và được phục vụ miễn phí.
-	if base, _, ok := tokens.SplitLevel(name); ok {
-		add(base)
+	for i := len(name) - 1; i > 0; i-- {
+		if name[i] == '/' {
+			add(name[i+1:])
+		}
 	}
-	for _, full := range slices.Clone(out) {
-		for i := len(full) - 1; i > 0; i-- {
-			if full[i] == '/' {
-				add(full[i+1:])
-			}
+	// MỌI tên tra được cho model gốc cũng phải tra được cho "model(mức)", theo cùng thứ
+	// tự. Sót một dạng ("nhà/model(high)", "Model (Free)(high)") là tên ấy không có giá, và
+	// khách gọi miễn phí chỉ bằng cách thêm ngoặc.
+	if base, _, ok := tokens.SplitLevel(name); ok {
+		for _, c := range Candidates(strings.Trim(base, "-")) {
+			add(c)
 		}
 	}
 

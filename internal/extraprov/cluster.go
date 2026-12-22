@@ -218,7 +218,7 @@ func ActiveMembers(u ScanUnit, disabledMembers []string) []ResolvedMember {
 	}
 	out := make([]ResolvedMember, 0, len(u.Members))
 	for _, m := range u.Members {
-		if !blocked[m.ID] {
+		if !blocked[m.SwitchID()] {
 			out = append(out, m)
 		}
 	}
@@ -291,7 +291,7 @@ func BuildMemberViews(u ScanUnit, targetEnabled bool, disabledMembers []string, 
 		out = append(out, TargetMemberView{
 			CredentialID: m.ID,
 			Label:        m.Label,
-			Enabled:      targetEnabled && !blocked[m.ID],
+			Enabled:      targetEnabled && !blocked[m.SwitchID()],
 			Cooling:      cool,
 		})
 	}
@@ -541,8 +541,8 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 // model đã tắt tự bật lại và lưu lượng quay về credential người vận hành đã loại.
 //
 // Hàng bị thay là hàng cùng nhà cung cấp, cùng model mà lần quét này không còn thấy.
-// Nhiều hàng cùng biến mất trong một lần quét thì hàng của một khoá LẺ không kéo theo
-// một cụm không chứa khoá ấy; còn lại không tách được hàng nào của khối nào thì tắt
+// Cụm mới đã có hàng tiền thân (một cụm, hay chính khoá của nó) thì hàng của một khoá LẺ
+// ngoài cụm không kéo cụm tắt theo. Còn lại không tách được hàng nào của khối nào thì tắt
 // thắng, vì một model tắt nhầm nhìn thấy được trên trang và bật lại được, còn tiền đã
 // tiêu trên credential đã loại thì không lấy lại được.
 func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at int64, staying map[[2]string]bool) (off bool, disabled []string, err error) {
@@ -554,7 +554,7 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 	}
 	defer func() { _ = rows.Close() }()
 	var offUnits []string
-	gone := 0
+	explained := false
 	for rows.Next() {
 		var unitID, raw string
 		var enabled int
@@ -564,7 +564,7 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 		if staying[[2]string{unitID, d.Model}] {
 			continue
 		}
-		gone++
+		explained = explained || (u.IsCluster && strings.HasPrefix(unitID, clusterPrefix)) || u.ContainsMember(unitID)
 		if enabled == 0 {
 			offUnits = append(offUnits, unitID)
 		}
@@ -578,8 +578,8 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 		return false, nil, fmt.Errorf("duyệt công tắc cũ của %s: %w", d.Model, err)
 	}
 	for _, id := range offUnits {
-		loneStranger := u.IsCluster && !strings.HasPrefix(id, clusterPrefix) && !u.ContainsMember(id)
-		off = off || gone == 1 || !loneStranger
+		loneStranger := !strings.HasPrefix(id, clusterPrefix) && !u.ContainsMember(id)
+		off = off || !explained || !loneStranger
 	}
 	return off || (len(disabled) > 0 && len(ActiveMembers(u, disabled)) == 0), disabled, nil
 }
@@ -671,21 +671,14 @@ func SetEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, e
 			dis := parseDisabledMembers(rawDis)
 			var nextEn int
 			if enabled {
-				if curEn == 0 && len(ActiveMembers(u, dis)) == len(u.Members) {
+				if curEn == 0 {
+					// Đơn vị đang tắt hẳn: trang hiện mọi khoá đều tắt, nên bật
+					// một khoá là CHỈ khoá ấy chạy.
 					for _, m := range u.Members {
-						if m.ID != id {
-							dis = append(dis, m.ID)
-						}
+						dis = append(dis, m.SwitchID())
 					}
-				} else {
-					filtered := dis[:0]
-					for _, x := range dis {
-						if x != id {
-							filtered = append(filtered, x)
-						}
-					}
-					dis = filtered
 				}
+				dis = slices.DeleteFunc(dis, func(x string) bool { return x == id })
 				nextEn = 1
 			} else {
 				if !slices.Contains(dis, id) {
