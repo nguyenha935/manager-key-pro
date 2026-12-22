@@ -91,7 +91,7 @@ func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInpu
 		if errSrc := a.canhNguồnCònSống(nguồnCủa(in.PkgRefs, in.Lines)); errSrc != nil {
 			return plans.AttachInput{}, errSrc
 		}
-		return in.toAttach(keyID, userID, "management"), nil
+		return canhLờiGắn(in.toAttach(keyID, userID, "management"))
 	}
 	pkg, errPkg := a.canhGóiGắnĐược(in.PackageID)
 	if errPkg != nil {
@@ -119,11 +119,17 @@ func (a *App) lờiGắn(in attachInput, keyID, userID string) (plans.AttachInpu
 			}
 			out.Lines = append(out.Lines, l)
 		}
-		if errValid := plans.ValidateAttach(out); errValid != nil {
-			return plans.AttachInput{}, fmt.Errorf("%w: %v", errBadRequest, errValid)
-		}
 	}
-	return out, nil
+	return canhLờiGắn(out)
+}
+
+// canhLờiGắn kiểm lời gắn TRƯỚC khi ghi, để thông số sai ra 400 kèm lý do chứ
+// không rơi xuống thành lỗi nội bộ.
+func canhLờiGắn(in plans.AttachInput) (plans.AttachInput, error) {
+	if errValid := plans.ValidateAttach(in); errValid != nil {
+		return plans.AttachInput{}, fmt.Errorf("%w: %v", errBadRequest, errValid)
+	}
+	return in, nil
 }
 
 // dòngTừ đổi các dòng của thân yêu cầu thành dòng hạn mức.
@@ -444,12 +450,11 @@ type credInput struct {
 	CapScope       string `json:"cap_scope"`
 }
 
-func (in packageInput) toCredentials(packageID string) []plans.Credential {
+func (in packageInput) toCredentials() []plans.Credential {
 	out := make([]plans.Credential, 0, len(in.Credentials))
 	for _, c := range in.Credentials {
 		out = append(out, plans.Credential{
-			PackageID: packageID, AccountRef: c.AccountRef,
-			CapDimension: c.CapDimension, CapAmount: c.CapAmount,
+			AccountRef: c.AccountRef, CapDimension: c.CapDimension, CapAmount: c.CapAmount,
 			CapWindowHours: c.CapWindowHours, CapScope: c.CapScope,
 		})
 	}
@@ -515,12 +520,11 @@ func (a *App) canhNguồnCònSống(refs []string) error {
 	return nil
 }
 
-func (in packageInput) toWindows(packageID string) []plans.Window {
+func (in packageInput) toWindows() []plans.Window {
 	out := make([]plans.Window, 0, len(in.Windows))
 	for _, w := range in.Windows {
 		out = append(out, plans.Window{
-			PackageID: packageID, WindowHours: w.WindowHours,
-			Dimension: w.Dimension, TotalAmount: w.TotalAmount,
+			WindowHours: w.WindowHours, Dimension: w.Dimension, TotalAmount: w.TotalAmount,
 			ScopeModels: w.ScopeModels, ScopeRefs: w.ScopeRefs,
 		})
 	}
@@ -532,9 +536,10 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
-	// Canh trọn thân yêu cầu TRƯỚC khi ghi hàng nào: một gói đã tạo mà tập
-	// credential bị từ chối sẽ nằm lại trong danh mục ở trạng thái nửa vời.
-	creds := in.toCredentials("")
+	windows, creds := in.toWindows(), in.toCredentials()
+	if errShape := plans.ValidateWindows(windows); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
+	}
 	if errShape := plans.ValidateCredentials(creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
@@ -544,19 +549,9 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	if errSrc := a.canhNguồnCònSống(nguồnCủa(in.AllowedRefs, in.Windows)); errSrc != nil {
 		return nil, errSrc
 	}
-	created, errCreate := plans.CreatePackage(a.DB, in.toPackage())
+	created, errCreate := plans.CreateOffer(a.DB, in.toPackage(), windows, creds)
 	if errCreate != nil {
 		return nil, errCreate
-	}
-	if len(in.Windows) > 0 {
-		if errWindows := plans.ReplaceWindows(a.DB, created.ID, in.toWindows(created.ID)); errWindows != nil {
-			return nil, errWindows
-		}
-	}
-	if len(in.Credentials) > 0 {
-		if errCreds := plans.ReplaceCredentials(a.DB, created.ID, in.toCredentials(created.ID)); errCreds != nil {
-			return nil, errCreds
-		}
 	}
 	return readPackage(a, created.ID)
 }
@@ -569,7 +564,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if in.ID == "" {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
-	creds := in.toCredentials(in.ID)
+	creds := in.toCredentials()
 	if errShape := plans.ValidateCredentials(creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
@@ -592,7 +587,8 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	//
 	// Đường này KHÔNG hỏi danh mục credential: nó không ghi credential nào, và
 	// một credential đã rời máy chủ không được làm kẹt cả nút bật tắt hiển thị.
-	if plans.SameOffer(cũ, dòngCũ, credCũ, in.toPackage(), in.toWindows(""), creds) {
+	windows := in.toWindows()
+	if plans.SameOffer(cũ, dòngCũ, credCũ, in.toPackage(), windows, creds) {
 		if cũ.RetiredAt > 0 || cũ.PurgeAt > 0 {
 			return nil, fmt.Errorf("%w: gói %q đã ngừng bán nên không sửa được", errBadRequest, cũ.Name)
 		}
@@ -600,6 +596,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 			return nil, errUpdate
 		}
 		return góiĐãSửa(a, in.ID, false)
+	}
+	if errShape := plans.ValidateWindows(windows); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
 		return nil, errLive
@@ -619,8 +618,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	// Dòng hạn mức và tập credential KHÔNG còn quy ước "chỉ thay khi có khai":
 	// gói mới phải mang trọn nội dung, còn thiếu thì nó là một gói khác thật
 	// chứ không phải gói cũ giữ lại phần không nhắc tới.
-	mới, errReplace := plans.ReplacePackage(a.DB, in.ID, in.toPackage(),
-		in.toWindows(""), creds)
+	mới, errReplace := plans.ReplacePackage(a.DB, in.ID, in.toPackage(), windows, creds)
 	if errReplace != nil {
 		return nil, errReplace
 	}

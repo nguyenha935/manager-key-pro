@@ -77,6 +77,36 @@ func RetirePackage(db *store.DB, id string, at int64) error {
 	return nil
 }
 
+// CreateOffer tạo một gói trọn vẹn: hàng gói, các dòng hạn mức và tập
+// credential trong MỘT giao dịch. Đứt giữa chừng thì không còn gì nằm lại, nên
+// quầy không bao giờ bày một gói không mua được.
+func CreateOffer(db *store.DB, p Package, windows []Window, creds []Credential) (Package, error) {
+	var mới Package
+	err := db.Tx(func(tx *sql.Tx) error {
+		tạo, errCreate := createOfferTx(tx, p, windows, creds)
+		mới = tạo
+		return errCreate
+	})
+	if err != nil {
+		return Package{}, err
+	}
+	return mới, nil
+}
+
+func createOfferTx(tx *sql.Tx, p Package, windows []Window, creds []Credential) (Package, error) {
+	mới, errCreate := CreatePackageTx(tx, p)
+	if errCreate != nil {
+		return Package{}, errCreate
+	}
+	if errWindows := ReplaceWindowsTx(tx, mới.ID, windows); errWindows != nil {
+		return Package{}, errWindows
+	}
+	if errCreds := ReplaceCredentialsTx(tx, mới.ID, creds); errCreds != nil {
+		return Package{}, errCreds
+	}
+	return mới, nil
+}
+
 // ReplacePackage là phép SỬA GÓI: gói cũ nghỉ bán, gói mới ra đời trỏ về nó.
 //
 // Cả bốn việc nằm trong MỘT giao dịch, vì mỗi thứ tự đứt đoạn đều để lại một
@@ -110,18 +140,9 @@ func ReplacePackage(db *store.DB, oldID string, p Package,
 		if p.Name == "" {
 			p.Name = cũ.Name
 		}
-		tạo, errCreate := CreatePackageTx(tx, p)
-		if errCreate != nil {
-			return errCreate
-		}
-		if errWindows := ReplaceWindowsTx(tx, tạo.ID, windows); errWindows != nil {
-			return errWindows
-		}
-		if errCreds := ReplaceCredentialsTx(tx, tạo.ID, creds); errCreds != nil {
-			return errCreds
-		}
+		tạo, errCreate := createOfferTx(tx, p, windows, creds)
 		mới = tạo
-		return nil
+		return errCreate
 	})
 	if err != nil {
 		return Package{}, err
