@@ -194,14 +194,15 @@ WebSocket. Mẫu đầy đủ có trong trang quản trị; nạp mẫu xong th�
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
 - Địa chỉ **đổi** mỗi lần bật lại, nên link đã gửi khách sẽ hỏng.
-- Nó **chỉ công bố trang người dùng**, `/v1/embeddings`, `/v1/systemone` và
-  Gemini Live, không công bố API chat.
+- Nó **chỉ công bố trang người dùng**, `/v1/embeddings`, `/v1/rerank`, `/v2/rerank`,
+  `/v1/systemone` và Gemini Live, không công bố API chat.
 
 ### Chỉ trong mạng nội bộ
 
 Khai `portal_listen: ":8788"` trong cấu hình plugin, vì mặc định cổng này chỉ nghe
 trên chính máy. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`. Embeddings
-khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Decision ở
+khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Rerank ở
+`http://<IP máy chủ>:8788/v1/rerank` (hoặc `/v2/rerank`), Decision ở
 `http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
