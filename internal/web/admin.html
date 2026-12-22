@@ -1585,7 +1585,7 @@ function moTranModal(o){
 
   const ôChuKỳ = '<select id="tm-period" onchange="tmPeriodChanged()">'
     + QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(chuKỳ===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')
-    + '<option value="0"'+(chuKỳ===0?' selected':'')+'>Trọn đời gói</option>'
+    + '<option value="0"'+(chuKỳ===0?' selected':'')+'>'+(chếĐộ === 'goi' ? 'Trọn đời gói' : 'Trọn đời key')+'</option>'
     + '<option value="custom"'+(chuKỳ > 0 && !cóSẵn ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" min="1" id="tm-period-custom" placeholder="Số giờ" style="margin-top:6px'
     + (chuKỳ > 0 && !cóSẵn ? '' : ';display:none')+'" value="'+(chuKỳ > 0 && !cóSẵn ? chuKỳ : '')+'">';
@@ -2478,7 +2478,7 @@ async function saveBoundCredentials(id){
   /* Tắt KHÔNG xoá: mọi hàng được giữ kèm trần với enabled=false. Bộ chọn
    * credential coi key không có ràng buộc nào đang bật là key không gán, nên
    * tắt vẫn dừng ở hai lớp đầu, còn bật lại là dùng tiếp đúng danh sách cũ. */
-  const bindings = d.list.map((b, i) => ({account_ref: b.account_ref, share_percent: 100, priority: i, enabled: d.bound, cap_kind: b.cap_kind||'none', cap_dimension: b.cap_dimension||'token', cap_amount: Number(b.cap_amount)||0, cap_window_hours: Number(b.cap_window_hours)||24}));
+  const bindings = d.list.map((b, i) => ({account_ref: b.account_ref, share_percent: 100, priority: i, enabled: d.bound, cap_kind: b.cap_kind||'none', cap_dimension: b.cap_dimension||'token', cap_amount: Number(b.cap_amount)||0, cap_window_hours: Number(b.cap_window_hours ?? 24)}));
   if (d.bound && !bindings.length){ bad('Chưa gán credential nào', 'Tắt gán cố định hoặc gán ít nhất một credential'); return; }
   try {
     await apiPost('/keys/bindings', {key_id: id, bindings});

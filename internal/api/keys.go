@@ -371,7 +371,8 @@ type bindingInput struct {
 	CapWindowHours int64  `json:"cap_window_hours"`
 }
 
-// normalizeCap kiểm ba trường trần; rỗng là không trần.
+// normalizeCap kiểm ba trường trần; rỗng là không trần. Chu kỳ 0 giờ của trần tay
+// là trần TRỌN ĐỜI, như trần của gói trên credential (scheduler.BindingUsage).
 func normalizeCap(b *bindingInput) error {
 	switch b.CapKind {
 	case "":
@@ -392,9 +393,6 @@ func normalizeCap(b *bindingInput) error {
 	}
 	if b.CapKind == "quota_percent" && b.CapAmount > 100 {
 		return fmt.Errorf("%w: phần trăm quota tối đa 100", errBadRequest)
-	}
-	if b.CapWindowHours == 0 && b.CapKind == "manual" {
-		b.CapWindowHours = 24
 	}
 	return nil
 }
