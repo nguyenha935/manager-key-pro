@@ -502,7 +502,12 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 				plain := strings.TrimSpace(ki.APIKey)
 				if kid == "" {
 					if idx == 0 && !usedIDs[id] {
+						// Khoá mới nhận lại mã của khoá đầu đã gỡ. Công tắc cũ là của khoá
+						// cũ, không theo sang khoá này.
 						kid = id
+						if err := forgetSwitchTx(tx, kind, id, id); err != nil {
+							return err
+						}
 					} else {
 						var errSub error
 						kid, errSub = NewSubKeyID(id)

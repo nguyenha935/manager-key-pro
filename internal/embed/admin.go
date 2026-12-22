@@ -216,6 +216,16 @@ func (s *Service) SetEnabled(credentialID, model string, on bool) error {
 	return err
 }
 
+// SetMemberEnabled bật hoặc tắt đúng một khoá, xem extraprov.SetMemberEnabled.
+func (s *Service) SetMemberEnabled(credentialID, model string, on bool) error {
+	units, _, _ := s.scanUnits()
+	err := extraprov.SetMemberEnabled(s.DB, extraprov.KindEmbed, units, credentialID, model, on)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("không có khoá %s cho model %s", credentialID, model)
+	}
+	return err
+}
+
 func (s *Service) Mark(model string, on bool) error {
 	return extraprov.SetMark(s.DB, extraprov.KindEmbed, model, on)
 }

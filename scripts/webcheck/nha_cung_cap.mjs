@@ -287,6 +287,36 @@ ok('chọn cả một nhóm khác thì khoá không thấy được bỏ', JSON.
   JSON.stringify(await page.evaluate(() => readBorrowRefs('emp'))));
 await page.evaluate(() => closeAllDialogs());
 
+/* CÔNG TẮC CỦA KHOÁ ĐẦU trong nguồn nhiều khoá chỉ tắt khoá ấy. Nó mang cùng mã với nguồn,
+ * nên từng tắt cả model. Tạo nguồn thử, bấm công tắc thật, rồi đọc lại từ máy chủ. */
+const nguonThu = await page.evaluate(async () => (await apiPost('/embeddings/providers', { name: 'uicheck hai khoá', dialect: 'openai',
+  base_url: 'http://127.0.0.1:9/v1', models: [{ name: 'uicheck-khoa-dau' }], keys: [{ api_key: 'thu-a' }, { api_key: 'thu-b' }] })));
+const maNguon = (nguonThu.provider || nguonThu).id;
+const docMuc = () => page.evaluate(async id => {
+  const t = ((await apiGet('/embeddings')).targets || []).find(x => x.credential_id === id);
+  return t ? { bat: t.enabled, chay: t.active_members || 0, khoa: (t.members || []).map(m => m.enabled), dau: (t.members || [])[0].credential_id === id } : null;
+}, maNguon);
+let muc = null;
+for (let i = 0; i < 40 && !muc; i++){ await page.waitForTimeout(500); muc = await docMuc(); }
+await page.evaluate(() => apiTabPick('embeddings'));
+await page.waitForTimeout(2500);
+const gat = async viTri => {
+  await page.evaluate(([id, i]) => {
+    const nut = [...document.querySelectorAll('button[data-cluster-btn]')].find(b => b.closest('tr').innerText.includes('uicheck-khoa-dau')
+      || b.dataset.clusterBtn.includes(id));
+    const hang = [...document.querySelectorAll('tr.xp-sub-row')].filter(r => r.dataset.memberOf === nut.dataset.clusterBtn);
+    if (hang[i].offsetParent === null) nut.click();
+    hang[i].querySelector('label.toggle span').click();
+  }, [maNguon, viTri]);
+  await page.waitForTimeout(2500);
+  return docMuc();
+};
+const tatDau = await gat(0), batDau = await gat(0);
+ok('nguồn nhiều khoá: công tắc của khoá đầu chỉ tắt khoá ấy, bật lại thì chạy đủ',
+  !!muc && muc.dau && !!tatDau && tatDau.bat && tatDau.chay === 1 && JSON.stringify(tatDau.khoa) === '[false,true]'
+  && !!batDau && batDau.bat && batDau.chay === 2, JSON.stringify({ muc, tatDau, batDau }));
+await page.evaluate(async id => { await apiPost('/embeddings/providers/delete', { id }); }, maNguon);
+
 // Trả mkpdev về đường dẫn trước cảnh này.
 await page.evaluate(async p => { await apiPost('/setup/cpa-config', { path: p }); }, truoc);
 await browser.close();

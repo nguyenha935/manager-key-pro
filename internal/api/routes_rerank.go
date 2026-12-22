@@ -69,10 +69,16 @@ func rerankEnabled(a *App, c *Ctx) (any, error) {
 		return nil, errModel
 	}
 	on := c.Bool("enabled")
-	if err := a.Rerank.SetEnabled(cred, model, on); err != nil {
+	// member: chỉ khoá này, không phải cả model. Khoá đầu của một nguồn mang cùng mã với
+	// nguồn, nên riêng mã không nói được.
+	set, what := a.Rerank.SetEnabled, "%s trên %s: %v"
+	if c.Bool("member") {
+		set, what = a.Rerank.SetMemberEnabled, "%s, riêng khoá %s: %v"
+	}
+	if err := set(cred, model, on); err != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
 	}
-	c.auditDetail = fmt.Sprintf("%s trên %s: %v", model, cred, on)
+	c.auditDetail = fmt.Sprintf(what, model, cred, on)
 	return a.Rerank.Overview()
 }
 
