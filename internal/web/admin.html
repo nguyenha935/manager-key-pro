@@ -3592,8 +3592,8 @@ function logQuery(){
   return p.toString();
 }
 function logApply(){
-  logState = Object.assign({}, logState, {page:1, from: val('lf-from'), to: val('lf-to'), q: val('lf-q').trim(), model: val('lf-model').trim(), provider: val('lf-provider'), auth_id: val('lf-cred'), outcome: val('lf-outcome'), error_code: val('lf-code'), charged: val('lf-charged'), token_source: val('lf-src'), kind: val('lf-kind'), http_status: val('lf-http').trim(), request_id: val('lf-rid').trim(), cache: checked('lf-cache') ? '1' : '', running: checked('lf-running') ? '1' : ''});
-  if (logState.outcome === 'running'){ logState.running = '1'; logState.outcome = ''; }
+  const ketQua = val('lf-outcome');
+  logState = Object.assign({}, logState, {page:1, from: val('lf-from'), to: val('lf-to'), q: val('lf-q').trim(), model: val('lf-model').trim(), provider: val('lf-provider'), auth_id: val('lf-cred'), outcome: ketQua === 'running' ? '' : ketQua, running: ketQua === 'running' ? '1' : '', error_code: val('lf-code'), charged: val('lf-charged'), token_source: val('lf-src'), kind: val('lf-kind'), http_status: val('lf-http').trim(), request_id: val('lf-rid').trim(), cache: checked('lf-cache') ? '1' : ''});
   navigate('logs');
 }
 function logPageSize(n){ logState.pageSize = Number(n); logState.page = 1; navigate('logs'); }
@@ -3631,8 +3631,7 @@ async function renderLogs(){
       + ctl('Mã HTTP', inp('lf-http', logState.http_status, '429', 'text'))
       + ctl('Request ID', inp('lf-rid', logState.request_id, 'uuid', 'text'))
       + ctl('Có đọc cache', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-cache"'+(logState.cache ? ' checked' : '')+'> Chỉ request có đọc cache</label>')
-      + ctl('Đang chạy', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-running"'+(logState.running ? ' checked' : '')+'> Chỉ request chưa chốt</label>')
-      + '<div></div></div></div>'
+      + '</div></div>'
     + sectionHead('Request', fmtInt(total)+' dòng', 'Khớp bộ lọc', seg([['50','50'],['100','100'],['250','250']], String(logState.pageSize), 'logPageSize') + colPickerBtn('log') + logLiveBtn())
     + liveHost('log-rows', logTable(logs, 'log'))
     + '<p class="sub" style="font-size:12px;margin-top:8px">Một dòng một request. Credential và token là của lượt gọi cuối; cột Lượt gọi chỉ là số đếm, chuỗi lượt gọi xem trong chi tiết. Bộ cột lưu riêng cho từng trang.</p>'

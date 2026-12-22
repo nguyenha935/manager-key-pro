@@ -4,6 +4,8 @@
 //    khi phiên sống 14, và lần Lưu đầu tiên ghi con số chép sai xuống thật.
 //  - Tuyến nạp ví tắt được từ trang. Ô bí mật để trống là giữ nguyên bí mật cũ, nên
 //    tin câu "để trống là tắt" thì người cầm bí mật cũ vẫn cộng được tiền.
+//  - Lọc log "Đang chạy" rồi đổi sang kết quả khác thì chỉ còn kết quả mới. Hai ô cho
+//    cùng một điều kiện từng bật lại nhau, nên log trống trơn như chưa có request nào.
 'use strict';
 const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
 
@@ -78,7 +80,20 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   la('ô giờ xoá trống gửi rỗng', await luuLog(), '');
   la('lưu xong vẽ lại đúng số đang dùng', giu(), '72');
 
+  /* ---- lọc theo kết quả ---- */
+  const locLog = async ketQua => {
+    t.tim('lf-outcome').value = ketQua;
+    t.chay('logApply()'); await nghi();
+    const { outcome, running } = goi.filter(g => g.duong === '/logs').pop().hoi;
+    return [outcome, running, t.tim('lf-outcome').value];
+  };
+  la('lọc Đang chạy', await locLog('running'), [undefined, '1', 'running']);
+  la('đổi từ Đang chạy sang Thành công', await locLog('ok'), ['ok', undefined, 'ok']);
+  la('bỏ lọc kết quả', await locLog(''), [undefined, undefined, '']);
+  t.chay(`openLogs({running: '1'})`); await nghi();
+  la('mở log với lọc đang chạy', t.tim('lf-outcome').value, 'running');
+
   if (loi.length) { console.error('trang Hệ thống và Log sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được');
+  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log');
   process.exit(0);
 })().catch(e => { console.error('trang Hệ thống và Log sai: ' + e.stack + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
