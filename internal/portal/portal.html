@@ -573,8 +573,8 @@ async function tgGuiMa(){
     const mode = _tgVe.mode, r = await post('/auth/telegram/confirm', {nonce: _tgVe.nonce, code: ma});
     if (r.status === 'expired' || r.status === 'waiting'){ tgTrangThai('Mã đã hết hạn hoặc nhập sai quá nhiều lần. Bấm nút để lấy mã mới.', 'warn'); return; }
     if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
-    me = (await get('/me')).user;
     if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
+    me = r.user;
     go('home');
   } catch(e){
     /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
@@ -1073,7 +1073,18 @@ async function saveKey(){
 async function buyTopup(){
   const id = val('key-buy-pkg');
   if (!id){ bad('Chưa có gói nào để mua'); return; }
-  try { await post('/me/orders', {package_id: id, kind: 'topup', key_id: currentKey}); ok('Đã thêm gói vào key'); me = (await get('/me')).user; route(); } catch(e){ fail(e); }
+  try { await post('/me/orders', {package_id: id, kind: 'topup', key_id: currentKey}); } catch(e){ fail(e); return; }
+  ok('Đã thêm gói vào key');
+  await veLaiSauMua();
+}
+/* Lệnh mua trả lời xong là mua XONG. Phần còn lại chỉ để màn hình theo kịp số dư,
+ * nên nó đứng ngoài khối try của lệnh mua và lỗi của nó bị bỏ qua: trang từng báo
+ * "Không thực hiện được" vì GET /me gặp lúc máy chủ bận, và khách mua lần nữa.
+ * Đã sang trang khác trong lúc chờ thì không vẽ đè trang ấy. */
+async function veLaiSauMua(){
+  const noi = location.hash;
+  try { me = (await get('/me')).user; } catch(e){}
+  if (location.hash === noi) route();
 }
 
 /* ===== Mua gói ===== */
@@ -1169,11 +1180,10 @@ async function renderShop(){
     + sectionHead('Đơn của tôi', fmtInt((orders.orders||[]).length)+' đơn', '') + table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Chi phí'}, 'Trạng thái'], rows, 'Chưa có đơn nào');
 }
 async function buyNew(pkgID){
-  try {
-    const r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'});
-    me = (await get('/me')).user;
-    showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });
-  } catch(e){ fail(e); }
+  let r;
+  try { r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'}); } catch(e){ fail(e); return; }
+  showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });
+  await veLaiSauMua();
 }
 
 /* ===== Ví ===== */
