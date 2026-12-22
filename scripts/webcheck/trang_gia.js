@@ -29,6 +29,7 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
   class El {
     constructor() {
       this.style = {}; this.dataset = {}; this.className = ''; this.children = []; this._h = ''; this.value = ''; this.checked = false; this.options = [];
+      this.validity = { badInput: false };
       this.classList = { toggle() {}, add() {}, remove() {}, contains: () => false };
       this.firstChild = null; this.lastChild = this; this.parentElement = { querySelector: () => null, appendChild() {} };
     }

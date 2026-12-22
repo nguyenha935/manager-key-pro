@@ -154,6 +154,9 @@ node scripts/webcheck/khoa_bi_tu_choi.js
 say "trần đặt trong trang tới máy chủ đúng như đã đặt"
 node scripts/webcheck/tran_luu_dung.js
 
+say "hộp thoại quản trị gửi đúng điều đã gõ"
+node scripts/webcheck/hop_quan_tri.js
+
 say "dữ liệu trong onclick không chạy được mã"
 node scripts/webcheck/onclick_an_toan.js
 

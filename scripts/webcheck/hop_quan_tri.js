@@ -1,0 +1,86 @@
+// Cổng hành vi: hộp thoại và biểu mẫu của trang quản trị gửi đúng điều người vận hành
+// đã gõ, và nói đúng điều máy chủ biết. Chạy chính mã của trang trên DOM giả.
+'use strict';
+process.env.TZ = 'Asia/Ho_Chi_Minh';
+const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
+
+const loi = [];
+const la = (dieu, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) loi.push(`${dieu}: ${JSON.stringify(got)}, muốn ${JSON.stringify(want)}`); };
+
+const key = { id: 'k_1', user_id: 'u_1', name: 'Key thử', status: 'active', rpm: 60, expires_at: -1 };
+const TRA = {
+  '/keys/state': key,
+  '/cpa/auths': { auths: [], providers: [] },
+  '/pricing/effective': { rows: [], hold_default: 1 },
+  '/referral/config': { config: { referral_mode: 'percent', referral_tiers: [10], referral_fixed_credit: 0, referral_qualify_recharge: 5000000 } },
+};
+const gui = [];
+const fetch = async (url, o = {}) => {
+  const duong = url.replace(/^.*manager-key-pro/, '').replace(/\?.*/, '');
+  if (o.method && o.method !== 'GET') gui.push([duong, o.body && JSON.parse(o.body)]);
+  return traLoi(200, cpa(TRA[duong] || {}));
+};
+
+(async () => {
+  const t = dungTrang({ fetch, khoPhien: { mkp_key: 'k' } });
+  await nghi(60);
+  /* lam chạy một đoạn mã của trang, trả các lệnh ghi đã gửi và mọi HTML vẽ ra trong lúc ấy. */
+  const lam = async ma => {
+    const tuGui = gui.length, tuGhi = t.ghi.length;
+    await t.chay(`(async () => { ${ma} })()`);
+    await nghi();
+    return { gui: gui.slice(tuGui), ve: t.ghi.slice(tuGhi).join('\n') };
+  };
+  const dat = o => { for (const [id, v] of Object.entries(o)) t.tim(id).value = v; };
+  const than = (kq, duong) => (kq.gui.find(g => g[0] === duong) || [])[1];
+
+  /* ===== Ô số để trống không tự thành 0 ===== */
+  // Bảng dòng hạn mức và credential cần DOM thật; hai phép đọc ấy không thuộc phép kiểm này.
+  t.chay('qbRead = () => ({mode: "rolling", lines: [], valid_until: 0, pkg_refs: []}); pcRead = () => []');
+  for (const [ten, mo, luu, duong, du, truong] of [
+    ['gói', `await showPackageForm('')`, `savePackage('')`, '/packages',
+      { 'pk-name': 'Gói thử', 'pk-price': '10', 'pk-days': '30', 'pk-rpm': '60' },
+      { 'pk-price': ['Giá', 'price_credit'], 'pk-days': ['Thời hạn', 'duration_days'], 'pk-rpm': ['Rate limit', 'rpm'] }],
+    ['giới hạn của key', `keyTab = 'gioihan'; await navigate('key', 'k_1')`, `saveKeyLimits('k_1')`, '/keys/update',
+      { 'kl-rpm': '60' }, { 'kl-rpm': ['RPM', 'rpm'] }],
+    ['key mới', `await showCreateKey()`, `doCreateKey()`, '/keys', { 'ck-rpm': '60', 'ck-user': 'u_1' }, { 'ck-rpm': ['Rate limit', 'rpm'] }],
+    ['thưởng giới thiệu', `sysTab = 'referral'; await navigate('system')`, `saveReferral()`, '/referral/config',
+      { 'rf-fixed': '1', 'rf-qualify': '5' },
+      { 'rf-fixed': ['Thưởng cố định', 'referral_fixed_credit'], 'rf-qualify': ['Ngưỡng nạp', 'referral_qualify_recharge'] }],
+  ]) {
+    for (const [o, [nhan, tenTruong]] of Object.entries(truong)) {
+      await lam(mo);
+      for (const xau of ['', '-1']) {
+        dat({ ...du, [o]: xau });
+        const kq = await lam(`await ${luu}`);
+        la(`${ten}, ô ${nhan} là "${xau}": số lệnh đã gửi`, kq.gui.length, 0);
+        la(`${ten}, ô ${nhan} là "${xau}": báo đúng tên ô`, kq.ve.includes(`Ô ${nhan} `), true);
+      }
+      dat({ ...du, [o]: '0' });
+      la(`${ten}, gõ 0 ở ô ${nhan}`, (than(await lam(`await ${luu}`), duong) || {})[tenTruong], 0);
+    }
+  }
+
+  // Hộp giá thì ô trống nghĩa là theo nguồn, nên chỉ ô có chữ mà không đọc được mới bị chặn.
+  // Trình duyệt trả value rỗng cho ô số chứa chữ lạ, chỉ validity nói ra được.
+  const giaCu = { 'pr-in': '5', 'pr-out': '9', 'pr-cr': '', 'pr-cw': '', 'pr-hm': '2', 'pr-pc': '' };
+  for (const [o, nhan, tran] of [['pr-in', 'Token vào'], ['pr-out', 'Token ra'], ['pr-cr', 'Đọc cache'], ['pr-cw', 'Ghi cache'],
+    ['pr-hm', 'Hệ số hold', '1001'], ['pr-pc', 'Giá cố định']]) {
+    for (const xau of ['-1', 'chữ lạ', tran].filter(Boolean)) {
+      await lam(`await editPrice('m-1')`);
+      dat({ ...giaCu, [o]: xau === 'chữ lạ' ? '' : xau });
+      t.tim(o).validity = { badInput: xau === 'chữ lạ' };
+      const kq = await lam('await savePrice()');
+      la(`hộp giá, ô ${nhan} là "${xau}": số lệnh đã gửi`, kq.gui.length, 0);
+      la(`hộp giá, ô ${nhan} là "${xau}": báo đúng tên ô`, kq.ve.includes(`Ô ${nhan} `), true);
+    }
+  }
+  await lam(`await editPrice('m-1')`);
+  dat(giaCu);
+  la('hộp giá đọc được thì gửi, ô trống là theo nguồn', than(await lam('await savePrice()'), '/pricing'),
+    { model: 'm-1', input_per_mtok: 5000000, output_per_mtok: 9000000, reasoning_per_mtok: 9000000, cache_read_per_mtok: null, cache_write_per_mtok: null, hold_multiplier: 2 });
+
+  if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0');
+  process.exit(0);
+})().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

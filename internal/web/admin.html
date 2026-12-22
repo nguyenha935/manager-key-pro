@@ -118,6 +118,13 @@ const quotaFromInput = (raw, unit) => unit === 'credit'
 /* soHoacNull: trống là null (vô hạn), '0' là số 0 (ngừng bán). Hai thứ khác
  * nhau, nên KHÔNG dùng `parseInt(x)||null` — nó gộp chúng lại. */
 const soHoacNull = raw => { const t = String(raw).trim(); if (t === '') return null; const n = parseInt(t, 10); return isFinite(n) ? n : null; };
+/* thieuSo báo ô số đầu tiên còn trống hoặc không dùng được, trả true để dừng lần
+ * lưu. Dành cho ô mà 0 là một lựa chọn thật: miễn phí, không hết hạn, không giới hạn. */
+function thieuSo(o){
+  const x = o.find(([, so]) => so === null || so < 0);
+  if (x) bad('Ô '+x[0]+' trống hoặc không hợp lệ', 'Muốn để 0 thì gõ 0');
+  return !!x;
+}
 /* mocThoiGian đổi ô datetime-local thành mili giây; trống là 0 (không hạn). */
 const mocThoiGian = raw => { const t = String(raw).trim(); if (!t) return 0; const ms = Date.parse(t); return isFinite(ms) ? ms : 0; };
 /* isoLocal là chiều ngược, để ô datetime-local hiện lại đúng mốc đã lưu. */
@@ -1866,9 +1873,11 @@ async function doCreateKey(){
     const q = qbRead('ck'); if (!q) return;
     attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs};
   }
+  const rpm = soHoacNull(val('ck-rpm'));
+  if (thieuSo([['Rate limit', rpm]])) return;
   const exp = val('ck-expires');
   try {
-    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('ck-rpm'))||0, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority', attach });
+    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority', attach });
     closeAllDialogs();
     showPlaintext(r.plaintext, (r.key || {}).id);
   } catch(e){ fail(e); }
@@ -2337,9 +2346,11 @@ function keyInputFrom(k, patch){
     binding_mode: k.binding_mode||'cpa', binding_strategy: k.binding_strategy||'priority' }, patch||{});
 }
 async function saveKeyLimits(id){
+  const rpm = soHoacNull(val('kl-rpm'));
+  if (thieuSo([['RPM', rpm]])) return;
   const exp = val('kl-expires');
   const ips = val('kl-ips').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-  const body = keyInputFrom(_keyState, { expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('kl-rpm'))||0, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
+  const body = keyInputFrom(_keyState, { expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
   const mult = parseFloat(String(val('kl-mult')).replace(',', '.'));
   const cur = _keyMults.find(x => x.scope === 'key' && x.scope_id === id);
   try {
@@ -2826,9 +2837,9 @@ async function showPackageForm(id){
     body: (p.id ? '<p class="note warn" id="pk-canhbao" style="margin-bottom:14px;display:none">Đổi giá, thời hạn, hạn mức, credential, model, rate limit hay preset của key là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>'
         + '<p class="help" id="pk-taicho" style="margin:0 0 14px">Tên, mô tả, hiển thị và điều kiện bán lưu thẳng vào gói này.</p>' : '')
       + '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
-      + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'</div>'
+      + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'<span class="help">0 = miễn phí.</span></div>'
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
-      + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
+      + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
       + '<div class="f3">'+ctl('Hiện trên trang user', '<div style="padding:6px 0">'+toggle('pk-visible', p.visible !== false)+'</div>')+'</div>'
       + '<div class="f12">'+ctl('Model cho phép', '<div id="pk-models-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-models-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonModel()')+'</div>')+'</div>'
       /* ĐIỀU KIỆN BÁN. Ba ô này để TRỐNG nghĩa là vô hạn, và 0 nghĩa là ngừng
@@ -2902,7 +2913,9 @@ async function savePackage(id){
   if (!q) return;
   const creds = pcRead('pc');
   if (creds === null) return;
-  const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
+  const price_credit = usdToMicroOrNull('pk-price'), duration_days = soHoacNull(val('pk-days')), rpm = soHoacNull(val('pk-rpm'));
+  if (thieuSo([['Giá', price_credit], ['Thời hạn', duration_days], ['Rate limit', rpm]])) return;
+  const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit, duration_days, rpm, visible: checked('pk-visible'),
     allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines,
     credentials: creds,
     allowed_refs: _pkDraft.allowed_refs.slice(),
@@ -3123,10 +3136,7 @@ function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('
  * là giá trị thật, nghĩa là tắt hold cho riêng model này. */
 function holdOwnInput(){
   const raw = (val('pr-hm') || '').trim();
-  if (raw === '') return null;
-  const n = Number(raw);
-  if (!isFinite(n) || n < 0 || n > 1000) return null;
-  return n;
+  return raw === '' ? null : Number(raw);
 }
 async function editPrice(model){
   let cur = null, own = null;
@@ -3167,9 +3177,16 @@ const usdToMicroOrNull = id => {
   if (!isFinite(v) || v < 0) return null;
   return Math.round(v*1e6);
 };
+/* Ô trống ở hộp giá nghĩa là theo nguồn, nên ô có chữ mà không ra số phải bị chặn:
+ * gửi nó đi như ô trống là lặng lẽ bỏ con số đang lưu. Ô số chứa chữ lạ cũng trả
+ * value rỗng, chỉ validity phân biệt được với ô trống thật. */
+const soHong = (id, tran = Infinity) => { const n = Number(val(id)); return document.getElementById(id).validity.badInput || !(n >= 0 && n <= tran); };
 async function savePrice(){
   const model = val('pr-model').trim();
   if (!model){ bad('Nhập tên model'); return; }
+  const hong = [['pr-in', 'Token vào'], ['pr-out', 'Token ra'], ['pr-cr', 'Đọc cache'], ['pr-cw', 'Ghi cache'], ['pr-hm', 'Hệ số hold', 1000], ['pr-pc', 'Giá cố định']]
+    .find(([id, , tran]) => soHong(id, tran));
+  if (hong){ bad('Ô '+hong[1]+' không hợp lệ', (hong[2] ? 'Nhập số từ 0 tới '+hong[2] : 'Nhập số từ 0 trở lên')+', hoặc để trống'); return; }
   const outOrNull = usdToMicroOrNull('pr-out');
   /* Ô giá để trống KHÔNG còn nghĩa là 0.
    *
@@ -5412,8 +5429,10 @@ async function sysReferral(){
     + table(['Người nhận', {c:'r', l:'Số người đã mời'}, {c:'r', l:'Số lượt thưởng'}, {c:'r', l:'Tổng thưởng'}, {c:'r', l:'Lần thưởng cuối'}], rows, 'Chưa có thưởng nào');
 }
 async function saveReferral(){
+  const referral_fixed_credit = usdToMicroOrNull('rf-fixed'), referral_qualify_recharge = usdToMicroOrNull('rf-qualify');
+  if (thieuSo([['Thưởng cố định', referral_fixed_credit], ['Ngưỡng nạp', referral_qualify_recharge]])) return;
   try {
-    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: _rfDraft.slice(), referral_fixed_credit: Math.round((parseFloat(val('rf-fixed'))||0)*1e6), referral_qualify_recharge: Math.round((parseFloat(val('rf-qualify'))||0)*1e6)});
+    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: _rfDraft.slice(), referral_fixed_credit, referral_qualify_recharge});
     ok('Đã lưu cấu hình thưởng'); navigate('system');
   } catch(e){ fail(e); }
 }
