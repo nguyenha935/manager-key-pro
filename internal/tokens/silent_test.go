@@ -19,7 +19,7 @@ func TestDemImLangDuocGhiChu(t *testing.T) {
 		HasCacheControl: true,
 		RequestChars:    33000,
 		ServedChars:     700,
-		Provider:        "openai-compatible-hermesggate",
+		Provider:        "openai-compatible-relaygate",
 		Ratio:           Ratios{Input: 3.3, Output: 1.4},
 	})
 	if !strings.Contains(got.Note, NoteCacheSilent) {
@@ -49,7 +49,7 @@ func TestCoLoiKhaiDemThiKhongGhiChu(t *testing.T) {
 		HasCacheControl: true,
 		RequestChars:    33000,
 		ServedChars:     700,
-		Provider:        "openai-compatible-hermesggate",
+		Provider:        "openai-compatible-relaygate",
 		Ratio:           Ratios{Input: 3.3, Output: 1.4},
 	})
 	if strings.Contains(got.Note, NoteCacheSilent) {
@@ -67,7 +67,7 @@ func TestThanKhongXinDemThiKhongGhiChu(t *testing.T) {
 		HasCacheControl: false,
 		RequestChars:    33000,
 		ServedChars:     700,
-		Provider:        "openai-compatible-hermesggate",
+		Provider:        "openai-compatible-relaygate",
 		Ratio:           Ratios{Input: 3.3, Output: 1.4},
 	})
 	if strings.Contains(got.Note, NoteCacheSilent) {

@@ -90,6 +90,8 @@ kiểm chứng, rồi mới triển khai thư viện mới.
 ## Công cụ dòng lệnh
 
 ```bash
+go build -o bin/mkpctl ./cmd/mkpctl
+
 bin/mkpctl init-admin    --db <tệp> --username <tên> --password <mật khẩu>
 bin/mkpctl create-user   --db <tệp> --username <tên> --password <mật khẩu>
 bin/mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã>

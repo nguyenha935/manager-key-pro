@@ -5,3 +5,4 @@ mkp-poc.so
 *.db-shm
 observed.jsonl
 dist/
+bin/

@@ -294,7 +294,7 @@ func TestRerankE2EQuetConfigCPAV8VaTuDoGiaoThucKhiChuaProbe(t *testing.T) {
 
 	// Cấu hình khuôn CPA v8 thật (api-keys.openai-compatibility).
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := "server:\n  port: 8317\napi-keys:\n  openai-compatibility:\n    - name: tokenharbor\n      base-url: " + srv.URL + "/v1\n      keys:\n        - api-key: th-secret-9999\n      models:\n        - name: rerank-v3.5\n"
+	cfg := "server:\n  port: 8317\napi-keys:\n  openai-compatibility:\n    - name: relayc\n      base-url: " + srv.URL + "/v1\n      keys:\n        - api-key: th-secret-9999\n      models:\n        - name: rerank-v3.5\n"
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestRerankE2EQuetConfigCPAV8VaTuDoGiaoThucKhiChuaProbe(t *testing.T) {
 		t.Fatalf("Overview CPA v8 target sai dialect: %+v (%v)", ov.Targets, err)
 	}
 	if len(ov.BorrowableKeys) != 1 || !strings.HasPrefix(ov.BorrowableKeys[0].Kind, "openai-compatibility:") {
-		t.Fatalf("BorrowableKeys phải chứa credential openai-compatibility:tokenharbor, nhận %+v", ov.BorrowableKeys)
+		t.Fatalf("BorrowableKeys phải chứa credential openai-compatibility:relayc, nhận %+v", ov.BorrowableKeys)
 	}
 
 	// Gọi trực tiếp khi cặp còn StatePending -> phải tự nhảy từ cohere (422) sang voyage (200)!

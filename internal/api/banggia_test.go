@@ -170,16 +170,16 @@ func TestDanhSachCredentialChiCoCredentialDangCo(t *testing.T) {
 // Cột nhà cung cấp vẫn phải dùng cùng tên với hệ số và dòng chốt.
 func TestBangGiaGiuGiaGocCuaModel(t *testing.T) {
 	app := newTestApp(t)
-	const hermes = "openai-compatible-hermesggate"
-	gieoCredential(t, app, "openai-compatibility:hermesggate:abc", hermes)
+	const relay = "openai-compatible-relaygate"
+	gieoCredential(t, app, "openai-compatibility:relaygate:abc", relay)
 	seedBase(t, app.DB, "models.dev", "deepseek-v4", 2, 8, 1)
 	// Gợi ý cũ còn lưu từ trước: bảng giá phải tự đưa về đúng tên.
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO host_models (model, owned_by, provider_hint, seen_at) VALUES (?,?,?,?)`,
-		"deepseek-v4", "HermesgGate", "hermesggate", store.Now()); err != nil {
+		"deepseek-v4", "RelayGate", "relaygate", store.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := pricing.SetMultiplier(app.DB, pricing.ScopeProvider, hermes, 14, ""); err != nil {
+	if err := pricing.SetMultiplier(app.DB, pricing.ScopeProvider, relay, 14, ""); err != nil {
 		t.Fatal(err)
 	}
 	goc, err := pricing.Resolve(app.DB, "deepseek-v4")
@@ -201,8 +201,8 @@ func TestBangGiaGiuGiaGocCuaModel(t *testing.T) {
 		t.Fatalf("số hàng = %d, muốn 1", len(out.Rows))
 	}
 	r := out.Rows[0]
-	if r["provider"] != hermes {
-		t.Fatalf("nhà cung cấp của hàng = %v, muốn %q (cùng tên với hệ số)", r["provider"], hermes)
+	if r["provider"] != relay {
+		t.Fatalf("nhà cung cấp của hàng = %v, muốn %q (cùng tên với hệ số)", r["provider"], relay)
 	}
 	if r["input_per_mtok"] != goc.InputPerMtok || r["output_per_mtok"] != goc.OutputPerMtok {
 		t.Fatalf("giá trên bảng vào %v ra %v, giá gốc vào %v ra %v: bảng giá model bị nhân hệ số",

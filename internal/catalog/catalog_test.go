@@ -66,7 +66,7 @@ func TestRefreshSetsSourceBits(t *testing.T) {
 	configPath := writeFile(t, dir, "config.yaml", strings.Join([]string{
 		"claude-api-key:",
 		"  - api-key: sk-vector-key-1",
-		"    base-url: https://kiro.pix4k.com",
+		"    base-url: https://claude.relay.example",
 	}, "\n"))
 	writeFile(t, authDir, "codex-a@example.com.json", `{"type":"codex","email":"a@example.com"}`)
 
@@ -75,7 +75,7 @@ func TestRefreshSetsSourceBits(t *testing.T) {
 	// CẢ HAI bit.
 	// Năm phần, kể cả ba phần rỗng: máy chủ luôn băm đủ năm, và một phần rỗng
 	// vẫn góp một byte 0 vào phép băm.
-	configID := cpaAuthID("claude:apikey", "sk-vector-key-1", "https://kiro.pix4k.com", "", "", "")
+	configID := cpaAuthID("claude:apikey", "sk-vector-key-1", "https://claude.relay.example", "", "", "")
 
 	report, errRefresh := Refresh(context.Background(), db, Config{
 		HostConfigPath: configPath,
@@ -294,8 +294,8 @@ func TestCPAAuthIDMatchesHostVectors(t *testing.T) {
 		{
 			name:  "claude api key kèm địa chỉ gốc",
 			kind:  "claude:apikey",
-			parts: []string{"sk-vector-key-1", "https://kiro.pix4k.com"},
-			want:  "claude:apikey:503334d0ba06",
+			parts: []string{"sk-vector-key-1", "https://claude.relay.example"},
+			want:  "claude:apikey:82dc65dfa790",
 		},
 		{
 			name:  "gemini api key, địa chỉ gốc mặc định",
@@ -381,7 +381,7 @@ func TestConfigImportKeepsDisabledProviders(t *testing.T) {
 	dir := t.TempDir()
 	configPath := writeFile(t, dir, "config.yaml", strings.Join([]string{
 		"openai-compatibility:",
-		"  - name: ttmapi",
+		"  - name: relayb",
 		"    disabled: true",
 		"    base-url: https://ttm.example.com/v1",
 		"    api-key-entries:",
@@ -398,8 +398,8 @@ func TestConfigImportKeepsDisabledProviders(t *testing.T) {
 	if accounts[0].Status != "disabled" || !accounts[0].Disabled {
 		t.Fatalf("credential = %+v, muốn được đánh dấu tắt chứ không bị bỏ qua", accounts[0])
 	}
-	if accounts[0].Provider != "openai-compatible-ttmapi" {
-		t.Fatalf("provider = %q, muốn openai-compatible-ttmapi", accounts[0].Provider)
+	if accounts[0].Provider != "openai-compatible-relayb" {
+		t.Fatalf("provider = %q, muốn openai-compatible-relayb", accounts[0].Provider)
 	}
 }
 

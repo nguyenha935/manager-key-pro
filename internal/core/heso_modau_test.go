@@ -24,9 +24,9 @@ func (h *harness) sốMáyChủĐếm(requestID string) (int64, bool) {
 // Claude gốc thì không, vì ở đó khung mở đầu là lời khai thật.
 func TestLuongDichChayTronGhiSoMayChuDem(t *testing.T) {
 	h := newHarness(t)
-	h.chuẩnBịHermes()
+	h.chuẩnBịRelay()
 	h.admit("g1", true, `{"messages":[]}`)
-	h.picked("g1", credHermes)
+	h.picked("g1", credRelay)
 	h.chạyKhungDịch("g1")
 	if n, ok := h.sốMáyChủĐếm("g1"); !ok || n != 1000 {
 		t.Fatalf("số máy chủ đếm %d (%v), muốn 1.000", n, ok)
@@ -50,9 +50,9 @@ func TestLuongDichBiCatNhanHeSoCuaModel(t *testing.T) {
 	}})
 
 	h := newHarness(t)
-	h.chuẩnBịHermes()
+	h.chuẩnBịRelay()
 	h.admit("g3", true, `{"messages":[]}`)
-	h.picked("g3", credHermes)
+	h.picked("g3", credRelay)
 	h.chunk("g3", 0, frameStart(1000, 0))
 	h.chunk("g3", 1, frameText("khách đã đọc đoạn này rồi mới ngắt"))
 	h.complete("g3", "canceled", 0, "context canceled")

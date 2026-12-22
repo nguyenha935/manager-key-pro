@@ -16,10 +16,10 @@ func TestNangCapV8LenV9(t *testing.T) {
 
 	phaiXoa := []string{
 		"q61_bytes_per_token:claude",
-		"q61_bytes_per_token:openai-compatible-ai box",
+		"q61_bytes_per_token:openai-compatible-relay box",
 		"q64_bytes_per_token_model:claude-opus-5",
 		"upstream_tail.claude:apikey:a9a9a9a9a9a9",
-		"upstream_tail.openai-compatibility:pix4k:eaeaeaeaeaea",
+		"upstream_tail.openai-compatibility:relaya:eaeaeaeaeaea",
 		"q49_backfill_cursor",
 		"q49_backfill_final_done",
 		"q51_relabel_cursor",

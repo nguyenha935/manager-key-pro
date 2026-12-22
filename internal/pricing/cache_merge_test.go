@@ -44,10 +44,10 @@ func usdPtr(v float64) *float64 { return &v }
 // chạy thật, và khẳng định luật ĐÃ ĐẢO của đợt này.
 //
 // Trước đợt này nguồn endpoint thắng mọi danh mục công khai, nên hệ thu 1,0 đô
-// vào theo api.xkiro.com trong khi models.dev và litellm đều khai 2,0.
+// vào theo api.relay-x.example trong khi models.dev và litellm đều khai 2,0.
 func TestRouterBanLaiKhongGhiDeGiaChinhHang(t *testing.T) {
 	db := newDB(t)
-	putBaseCache(t, db, "provider:api.xkiro.com", "gpt-thu", 1.0, 4.0, usdPtr(0.125), nil, false)
+	putBaseCache(t, db, "provider:api.relay-x.example", "gpt-thu", 1.0, 4.0, usdPtr(0.125), nil, false)
 	putBaseCache(t, db, "models.dev", "gpt-thu", 2.0, 8.0, usdPtr(0.2), usdPtr(2.5), true)
 
 	got, err := Resolve(db, "gpt-thu")

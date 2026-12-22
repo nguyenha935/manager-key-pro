@@ -276,7 +276,7 @@ func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 // ấy chạy lại request cho model đích dưới một mã request MỚI. Credential thật vì
 // thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: 6 trên 6
 // request combo không có credential, và cả 3 dòng chốt combo tính hệ số 1 thay
-// vì 7,5 của hermesgate. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
+// vì 7,5 của relaygate. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
 // ghi mức dùng của nó mang.
 //
 // Mã gốc là bộ đếm đếm lại mỗi lần máy chủ khởi động, và bộ nhớ này cũng chết

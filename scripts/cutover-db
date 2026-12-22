@@ -53,9 +53,8 @@ for suffix in -wal -shm; do
 done
 
 say "dựng tệp mới và chép dữ liệu chủ sang"
-if [ ! -x "$ROOT/bin/mkpctl" ]; then
-	(cd "$ROOT" && "${GO:-/usr/local/go/bin/go}" build -buildvcs=false -o bin/mkpctl ./cmd/mkpctl)
-fi
+# Luôn dựng lại: một tệp chạy còn sót từ bản cũ sẽ chép dữ liệu theo lược đồ cũ.
+(cd "$ROOT" && "${GO:-/usr/local/go/bin/go}" build -buildvcs=false -o bin/mkpctl ./cmd/mkpctl)
 "$ROOT/bin/mkpctl" import-legacy --db "$DB" --from "$LEGACY"
 
 say "kiểm tệp mới trước khi cho máy chủ chạm vào"

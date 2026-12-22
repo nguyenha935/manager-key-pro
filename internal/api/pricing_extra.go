@@ -61,7 +61,7 @@ type effectivePriceRow struct {
 	// Bảng này KHÔNG nhân hệ số nhà cung cấp hay credential nào: một model đi
 	// qua nhiều credential, và hệ số chỉ nhân vào lượt đi qua đúng credential
 	// mang nó. Bản trước nhân giá model với hệ số của nhà cung cấp ở cột Provider,
-	// nên deepseek-v4.1-flash hiện ×14 dù có lượt đi qua ai box không đặt hệ số.
+	// nên deepseek-v4.1-flash hiện ×14 dù có lượt đi qua relay box không đặt hệ số.
 	AdminSet bool `json:"admin_set"`
 	// Served đúng khi máy chủ đang thật sự phục vụ model này.
 	Served bool `json:"served"`

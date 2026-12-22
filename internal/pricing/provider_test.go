@@ -41,7 +41,7 @@ func TestParseProviderModelsPerToken(t *testing.T) {
 // router bán lại.
 //
 // Phép kiểm trước đây khẳng định điều ngược lại, và nó xanh suốt trong khi hệ
-// thu sai. Số đo trên bản chạy thật: api.xkiro.com khai claude-opus-5 là 4,5 đô
+// thu sai. Số đo trên bản chạy thật: api.relay-x.example khai claude-opus-5 là 4,5 đô
 // vào và 9,0 ghi cache, trong khi Anthropic công bố 5,0 và 6,25.
 func TestBacNguonGia(t *testing.T) {
 	for _, c := range []struct {
@@ -51,8 +51,8 @@ func TestBacNguonGia(t *testing.T) {
 		{"models.dev", 0},
 		{"litellm", 0},
 		{"openrouter", 0},
-		{"provider:api.xkiro.com", 1},
-		{"provider:api.mintrouter.ai", 1},
+		{"provider:api.relay-x.example", 1},
+		{"provider:api.relay-m.example", 1},
 	} {
 		if got := sourceTier(c.source); got != c.bac {
 			t.Errorf("sourceTier(%q) = %d, muốn %d", c.source, got, c.bac)
@@ -71,7 +71,7 @@ func TestKhongTronHaiBacTrongMotHangGia(t *testing.T) {
 	// Danh mục công khai: có giá vào ra, KHÔNG có giá cache.
 	putBaseCache(t, db, "models.dev", "m", 5, 25, nil, nil, false)
 	// Router bán lại: có đủ bốn ô, và giá cache của họ cao hơn.
-	putBaseCache(t, db, "provider:api.xkiro.com", "m", 4.5, 22.5, usdPtr(0.45), usdPtr(9), false)
+	putBaseCache(t, db, "provider:api.relay-x.example", "m", 4.5, 22.5, usdPtr(0.45), usdPtr(9), false)
 
 	got, _ := Resolve(db, "m")
 	if got.Rate.InputPerMtok != usdToMicro(5) {
@@ -114,7 +114,7 @@ func TestTrongCungBacLayMucCaoNhat(t *testing.T) {
 // nguồn lùi cuối. Model chỉ router có thì giá của họ là giá duy nhất tồn tại.
 func TestChiCoRouterThiVanDungGiaCuaRouter(t *testing.T) {
 	db := newDB(t)
-	putBaseCache(t, db, "provider:api.xkiro.com", "rieng", 1, 2, nil, nil, false)
+	putBaseCache(t, db, "provider:api.relay-x.example", "rieng", 1, 2, nil, nil, false)
 
 	got, _ := Resolve(db, "rieng")
 	if got.Rate.InputPerMtok != usdToMicro(1) {
@@ -146,11 +146,11 @@ func TestDanhMucCongKhaiKhongBiLoaiLaNgoaiLai(t *testing.T) {
 }
 
 // TestRouterLechDonViVanBiLoai là vế còn lại: luật loại ngoại lai vẫn chặn
-// router khai bằng đơn vị của chính họ (api.mintrouter.ai lệch đúng 7,16 lần).
+// router khai bằng đơn vị của chính họ (api.relay-m.example lệch đúng 7,16 lần).
 func TestRouterLechDonViVanBiLoai(t *testing.T) {
 	db := newDB(t)
-	putBaseCache(t, db, "provider:api.xkiro.com", "r", 1, 2, nil, nil, false)
-	putBaseCache(t, db, "provider:api.mintrouter.ai", "r", 7.16, 14.32, nil, nil, false)
+	putBaseCache(t, db, "provider:api.relay-x.example", "r", 1, 2, nil, nil, false)
+	putBaseCache(t, db, "provider:api.relay-m.example", "r", 7.16, 14.32, nil, nil, false)
 
 	got, err := Resolve(db, "r")
 	if err != nil {

@@ -490,7 +490,7 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 	// NGOẠI LAI CHỈ LOẠI Ở BẬC ROUTER BÁN LẠI, và loại theo HÀNG, không theo ô.
 	//
 	// Luật này sinh ra để chặn router khai bằng đơn vị của chính họ
-	// (api.mintrouter.ai lệch đúng 7,16 lần trên mọi model). Áp nó cho cả danh
+	// (api.relay-m.example lệch đúng 7,16 lần trên mọi model). Áp nó cho cả danh
 	// mục công khai là sai: ngày 2026-09-27 litellm và openrouter khai
 	// deepseek-v4.1-flash 0,035 vào và 0,001 đọc cache, models.dev khai 0,15 và
 	// 0,015; models.dev bị loại như một nguồn sai đơn vị, giá đọc cache rơi 15
@@ -608,10 +608,10 @@ func baseRow(db *store.DB, name string) (priceRow, bool) {
 // endpoint là CHÍNH HÃNG, và sai hoàn toàn khi nó là một router bán lại:
 //
 //   - Họ khai giá của CHÍNH HỌ, không phải giá nhà phát hành công bố. Đo được
-//     trên hệ đang chạy: api.xkiro.com khai claude-opus-5 là 4,5 đô vào trong
+//     trên hệ đang chạy: api.relay-x.example khai claude-opus-5 là 4,5 đô vào trong
 //     khi Anthropic công bố 5,0, và khai ghi cache 9,0 trong khi Anthropic
 //     công bố 6,25. Với claude-fable-5-1 thì ghi cache 20,0 so với 12,5.
-//   - Họ khai bằng ĐƠN VỊ CỦA HỌ. api.mintrouter.ai lệch đúng 7,16 lần trên
+//   - Họ khai bằng ĐƠN VỊ CỦA HỌ. api.relay-m.example lệch đúng 7,16 lần trên
 //     mọi model, tức đó là credit nội bộ chứ không phải đô.
 //   - Danh mục /v1/models của họ không hoàn thiện, nên cùng một model có khi
 //     có giá có khi không, và giá đổi theo chương trình khuyến mại của họ.
@@ -657,7 +657,7 @@ func chargesCacheWrite(model string) bool {
 //
 // VÌ SAO CẦN. Luật "lấy mức cao nhất" là chiều an toàn về doanh thu, nhưng nó
 // giao toàn bộ quyền định giá cho nguồn nào khai cao nhất, kể cả khi nguồn ấy
-// khai sai đơn vị. Đã gặp thật: api.mintrouter.ai khai bằng credit nội bộ, lệch
+// khai sai đơn vị. Đã gặp thật: api.relay-m.example khai bằng credit nội bộ, lệch
 // đúng 7,16 lần trên mọi model.
 //
 // VÌ SAO LÀ GIÁ THẤP NHẤT, KHÔNG PHẢI TRUNG VỊ. Với đúng hai nguồn thì trung vị

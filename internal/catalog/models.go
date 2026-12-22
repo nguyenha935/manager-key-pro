@@ -228,8 +228,8 @@ func ownedByToProvider(ownedBy string, known map[string]bool) string {
 		return owner
 	}
 	// Nhà cung cấp khai trong khối openai-compatibility của config: máy chủ
-	// báo owned_by là tên khối ("HermesgGate"), còn danh mục, hệ số và dòng
-	// chốt gọi nó là "openai-compatible-hermesggate". Thiếu phép ánh xạ này thì
+	// báo owned_by là tên khối ("RelayGate"), còn danh mục, hệ số và dòng
+	// chốt gọi nó là "openai-compatible-relaygate". Thiếu phép ánh xạ này thì
 	// cột nhà cung cấp của bảng giá dùng một hệ tên riêng, và không cách nào
 	// đặt hệ số của một nhà cung cấp cạnh đúng giá của nó.
 	if compat := "openai-compatible-" + owner; known[compat] {

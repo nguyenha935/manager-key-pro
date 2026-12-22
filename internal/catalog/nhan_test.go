@@ -35,10 +35,10 @@ func TestNhapConfigGanNhanKhoaDaChe(t *testing.T) {
 	path := writeFile(t, t.TempDir(), "config.yaml", strings.Join([]string{
 		"claude-api-key:",
 		"  - api-key: " + khoaClaude,
-		"    base-url: https://kiro.pix4k.com",
+		"    base-url: https://claude.relay.example",
 		"openai-compatibility:",
-		"  - name: pix4k",
-		"    base-url: https://api.pix4k.com/v1",
+		"  - name: relaya",
+		"    base-url: https://api.relay.example/v1",
 		"    api-key-entries:",
 		"      - api-key: " + khoaCompat,
 	}, "\n"))
@@ -53,7 +53,7 @@ func TestNhapConfigGanNhanKhoaDaChe(t *testing.T) {
 			t.Fatalf("nhãn %q lộ phần giữa của khoá", a.Label)
 		}
 	}
-	if nhan["claude:apikey"] != "sk******14" || nhan["openai-compatibility:pix4k"] != "sk******7q" {
+	if nhan["claude:apikey"] != "sk******14" || nhan["openai-compatibility:relaya"] != "sk******7q" {
 		t.Fatalf("nhãn = %v, muốn khoá đã che sk******14 và sk******7q", nhan)
 	}
 }
@@ -67,9 +67,9 @@ func TestLamTuoiSuaNhanChupLaDuoiMaBam(t *testing.T) {
 	path := writeFile(t, t.TempDir(), "config.yaml", strings.Join([]string{
 		"claude-api-key:",
 		"  - api-key: " + khoa,
-		"    base-url: https://kiro.pix4k.com",
+		"    base-url: https://claude.relay.example",
 	}, "\n"))
-	id := cpaAuthID("claude:apikey", khoa, "https://kiro.pix4k.com", "", "", "")
+	id := cpaAuthID("claude:apikey", khoa, "https://claude.relay.example", "", "", "")
 	const daGo = "claude:apikey:0123456789ab"
 	for _, r := range [][3]string{
 		{"r1", id, id[len(id)-4:]},

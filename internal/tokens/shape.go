@@ -219,7 +219,7 @@ func conventionByFields(u Usage) Convention {
 // Bằng chứng mạnh nhất là tài liệu của chính nhà cung cấp: trang giá DeepSeek
 // niêm yết "1M input tokens (cache hit)" và "1M input tokens (cache miss)" như
 // hai LOẠI của cùng một khoản input. Trọng tài trên dữ liệu thật: 36 trên 36
-// lượt của ai box và 30 trên 33 lượt của nexusmmo khớp đúng hình dạng tập con.
+// lượt của relay box và 30 trên 33 lượt của một nhà trung gian khác khớp đúng hình dạng tập con.
 //
 // Gemini khai phần suy luận nằm ngoài token ra.
 //

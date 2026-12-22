@@ -26,13 +26,13 @@ func gom(frames ...string) Usage {
 
 func vàoCủa(r Result) int64 { return r.Shape.UncachedInput + r.Shape.CacheRead + r.Shape.CacheWrite }
 
-// TestLuongDichBiCatDungSoTuDem: request 7485eb4c, hy4-preview qua hermesgate,
+// TestLuongDichBiCatDungSoTuDem: request 7485eb4c, hy4-preview qua relaygate,
 // cắt sau 67 ký tự. Bản trước chốt 711.505 token vào của khung mở đầu như lời
 // khai; số tự đếm với tỷ lệ 4,40 là 558.850.
 func TestLuongDichBiCatDungSoTuDem(t *testing.T) {
 	r := Reconcile(ReconcileInput{
 		Usage: gom(moDauDich, chuDich), ServedChars: 67, RequestChars: 2_458_942,
-		SourceFormat: "claude", Provider: "openai-compatible-hermesggate",
+		SourceFormat: "claude", Provider: "openai-compatible-relaygate",
 		Ratio: Ratios{Input: 4.40, Output: 2.78},
 	})
 	if got := vàoCủa(r); got != 558_850 {
@@ -56,7 +56,7 @@ func TestLuongDichChayTronDungLoiKhaiCuoi(t *testing.T) {
 	}
 	r := Reconcile(ReconcileInput{
 		Usage: u, ServedChars: 9000, RequestChars: 900_000,
-		SourceFormat: "claude", Provider: "openai-compatible-hermesggate",
+		SourceFormat: "claude", Provider: "openai-compatible-relaygate",
 		Ratio: Ratios{Input: 3.79, Output: 2.82},
 	})
 	if r.Shape.UncachedInput != 2435 || r.Shape.CacheRead != 220_160 || r.Source != SourceUpstream {
@@ -86,7 +86,7 @@ func TestLuongClaudeGocBiCatGiuLoiKhai(t *testing.T) {
 func TestLuongDichBiCatNhanHeSo(t *testing.T) {
 	in := ReconcileInput{
 		Usage: gom(moDauDich, chuDich), ServedChars: 67, RequestChars: 2_458_942,
-		SourceFormat: "claude", Provider: "openai-compatible-hermesggate",
+		SourceFormat: "claude", Provider: "openai-compatible-relaygate",
 		Ratio:         Ratios{Input: 4.40, Output: 2.78},
 		OpeningFactor: OpeningFactor{Value: 0.741, Samples: 208},
 	}
@@ -108,7 +108,7 @@ func TestLuongDichBiCatNhanHeSo(t *testing.T) {
 func TestHeSoNgoaiKhoangThiDungSoTuDem(t *testing.T) {
 	r := Reconcile(ReconcileInput{
 		Usage: gom(moDauDich, chuDich), ServedChars: 67, RequestChars: 2_458_942,
-		SourceFormat: "claude", Provider: "openai-compatible-hermesggate",
+		SourceFormat: "claude", Provider: "openai-compatible-relaygate",
 		Ratio:         Ratios{Input: 4.40, Output: 2.78},
 		OpeningFactor: OpeningFactor{Value: 9, Samples: 40},
 	})
