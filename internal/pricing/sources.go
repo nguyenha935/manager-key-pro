@@ -31,6 +31,9 @@ type BaseRow struct {
 	// "chat"...). Nó không đụng tới giá; replaceSource chép nó sang bảng
 	// model_modes để đường embeddings nhận ra model mà tên không nói gì.
 	Mode string `json:"mode,omitempty"`
+	// domestic: hàng của chính nhà phát hành nhưng ở cổng bán nội địa của họ. Chỉ
+	// dùng khi cổng quốc tế không niêm yết model ấy, xem mergeRows.
+	domestic bool
 }
 
 // Source là một nguồn giá công khai. Parse đổi tài liệu tải về thành các hàng
@@ -53,7 +56,11 @@ var sources = []Source{
 
 // parseModelsDev đọc danh mục models.dev, thứ xếp giá theo khối nhà cung cấp.
 // Giá ở đây đã là đô cho mỗi triệu token, và tên khối cho biết ai niêm yết,
-// nên khối của một nhà phát hành sinh ra các hàng mang cờ nhà phát hành.
+// nên khối của một nhà phát hành sinh ra các hàng mang cờ nhà phát hành cho
+// model của chính họ.
+//
+// Khối gói thuê bao (coding plan, token plan) bị bỏ hẳn: số ở đó là giá quy đổi
+// của một gói trả tháng, không phải giá niêm yết của token.
 func parseModelsDev(raw []byte) ([]BaseRow, error) {
 	var doc map[string]struct {
 		Models map[string]struct {
@@ -70,7 +77,14 @@ func parseModelsDev(raw []byte) ([]BaseRow, error) {
 	}
 	out := make([]BaseRow, 0, 512)
 	for provider, block := range doc {
-		publisher := publishers[strings.ToLower(provider)]
+		provider = strings.ToLower(provider)
+		if strings.Contains(provider, "-coding-plan") || strings.Contains(provider, "-token-plan") {
+			continue
+		}
+		owner := provider
+		if alias, known := publisherAlias[provider]; known {
+			owner = alias
+		}
 		for name, model := range block.Models {
 			if model.Cost == nil {
 				continue
@@ -80,7 +94,7 @@ func parseModelsDev(raw []byte) ([]BaseRow, error) {
 				Source: "models.dev", Model: bare,
 				InputPerMtok: model.Cost.Input, OutputPerMtok: model.Cost.Output,
 				CachedPerMtok: model.Cost.CacheRead, CacheCreationPerMtok: model.Cost.CacheWrite,
-				IsPublisher: publisher,
+				IsPublisher: publishes(owner, bare), domestic: domesticBlocks[provider],
 			})
 		}
 	}
@@ -192,10 +206,12 @@ var providerHeads = map[string]bool{
 	"amazon": true, "cohere": true, "ai21": true, "microsoft": true,
 	"nvidia": true, "cloudflare": true, "voyage": true, "codex": true,
 	"anthropic_bedrock": true, "azure_ai": true,
+	"zai": true, "z-ai": true, "moonshotai": true, "dashscope": true,
 }
 
-// publisherAlias quy các đoạn không gian tên chỉ cùng một nhà phát hành dưới
-// cách viết khác, hoặc dưới một thoả thuận đặt máy khác, về đúng tên đó.
+// publisherAlias quy các đoạn không gian tên và các mã khối của models.dev chỉ
+// cùng một nhà phát hành dưới cách viết khác, hoặc dưới một thoả thuận đặt máy
+// khác, về đúng tên đó. Mã khối của models.dev đọc ngày 2026-12-22.
 var publisherAlias = map[string]string{
 	"gemini": "google", "google_ai_studio": "google", "vertex_ai": "google",
 	"google": "google", "anthropic": "anthropic", "openai": "openai",
@@ -203,6 +219,27 @@ var publisherAlias = map[string]string{
 	"qwen": "qwen", "moonshot": "moonshot", "zhipu": "zhipu", "cohere": "cohere",
 	"ai21": "ai21", "perplexity": "perplexity", "nvidia": "nvidia",
 	"microsoft": "microsoft",
+	"zai":       "zhipu", "z-ai": "zhipu", "zhipuai": "zhipu",
+	"moonshotai": "moonshot", "moonshotai-cn": "moonshot",
+	"alibaba": "qwen", "alibaba-cn": "qwen", "dashscope": "qwen",
+}
+
+// domesticBlocks là các khối models.dev của cổng bán trong nước. Giá ở đó thấp
+// hơn giá quốc tế: ngày 2026-12-22 glm-5.3-flash là 0,15 ở zai và 0,11952 ở zhipuai.
+var domesticBlocks = map[string]bool{
+	"zhipuai": true, "moonshotai-cn": true, "alibaba-cn": true,
+}
+
+// publishes cho biết owner có phải nhà phát hành của chính model này không.
+//
+// Chủ một khối hay một không gian tên có thể bán kèm model của hãng khác: khối
+// alibaba có cả Kimi và GLM, vertex_ai có cả Claude. Giá của họ cho các model ấy
+// là giá bán lại. Tên không nhận ra họ thì tin chủ khối.
+func publishes(owner, name string) bool {
+	if maker := familyProvider(name); maker != "" && maker != owner {
+		return false
+	}
+	return publishers[owner]
 }
 
 // normalizeName hạ chữ thường, cắt các tiền tố không gian tên đã biết, và cho
@@ -242,7 +279,7 @@ func normalizeName(name string) (string, bool) {
 	if provider == "" {
 		provider = familyProvider(name)
 	}
-	return name, publishers[provider]
+	return name, publishes(provider, name)
 }
 
 // familyProvider nhận ra tên trần của các họ model do chính nhà phát hành làm
@@ -275,6 +312,8 @@ func familyProvider(name string) string {
 		return "moonshot"
 	case strings.HasPrefix(name, "glm"), strings.HasPrefix(name, "zhipu"):
 		return "zhipu"
+	case strings.HasPrefix(name, "minimax"):
+		return "minimax"
 	case strings.HasPrefix(name, "command"):
 		return "cohere"
 	case strings.HasPrefix(name, "sonar"):
@@ -332,7 +371,8 @@ func dedupeRows(rows []BaseRow) []BaseRow {
 // thiếu thắng là tự biến model thành chưa có giá ở nguồn này. rowComplete cũng
 // loại sẵn hàng niêm yết 0 cả hai chiều, tức các gói miễn phí của nhà cung cấp.
 //
-// Trong số đó, hàng của NHÀ PHÁT HÀNH thắng: đó là giá niêm yết. Không có thì
+// Trong số đó, hàng của NHÀ PHÁT HÀNH thắng: đó là giá niêm yết, và cổng quốc tế
+// của họ đứng trước cổng nội địa. Không có thì
 // lấy TRUNG VỊ từng ô giá trên mọi nhà cung cấp (Cậu chốt 2026-09-27).
 //
 // Bản trước giữ hàng gặp trước. models.dev xếp giá theo khối nhà cung cấp và Go
@@ -350,11 +390,17 @@ func mergeRows(rows []BaseRow) BaseRow {
 	if len(pool) == 0 {
 		pool = rows
 	}
-	official := make([]BaseRow, 0, len(pool))
+	official, domestic := make([]BaseRow, 0, len(pool)), make([]BaseRow, 0, 1)
 	for _, row := range pool {
-		if row.IsPublisher {
+		switch {
+		case row.IsPublisher && row.domestic:
+			domestic = append(domestic, row)
+		case row.IsPublisher:
 			official = append(official, row)
 		}
+	}
+	if len(official) == 0 {
+		official = domestic
 	}
 	if len(official) > 0 {
 		pool = official
