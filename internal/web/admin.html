@@ -5549,10 +5549,16 @@ function sysSettings(s, cổng){
      * Địa chỉ dựng từ portal_public_url và portal_path, tức từ cài đặt thật,
      * không phải từ một phỏng đoán về tên miền. */
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
-    + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Để trống là tắt tuyến, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng.</span></div>'
+    + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Chưa đặt thì tuyến tắt, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng. Đã đặt thì để trống ô này là giữ nguyên.</span>'
+    + (s.telegram_webhook_secret ? '<div style="margin-top:8px">'+btn('Tắt tuyến', 'sm danger', '', 'tatTuyenNapVi()')+'</div>' : '')+'</div>'
     + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+s.portal_path)+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
+}
+function tatTuyenNapVi(){
+  confirmDialog('Tắt tuyến nạp ví', 'Xoá bí mật đang lưu. Bot không cộng tiền vào ví qua tuyến này được nữa cho tới khi đặt bí mật mới. Thay đổi chưa lưu trên trang này sẽ mất.', 'Tắt tuyến', async () => {
+    try { await apiPost('/settings', {telegram_webhook_secret: ''}); ok('Đã tắt tuyến nạp ví'); navigate('system'); } catch(e){ fail(e); }
+  }, true);
 }
 /* Ô số để trống hay bằng 0 gửi chuỗi rỗng: máy chủ dùng số mặc định của chính nó. */
 const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');

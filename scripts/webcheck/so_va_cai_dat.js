@@ -2,6 +2,8 @@
 //
 //  - Số mặc định chỉ có ở máy chủ. Trang tự chép thì bản cài mới hiện 30 ngày trong
 //    khi phiên sống 14, và lần Lưu đầu tiên ghi con số chép sai xuống thật.
+//  - Tuyến nạp ví tắt được từ trang. Ô bí mật để trống là giữ nguyên bí mật cũ, nên
+//    tin câu "để trống là tắt" thì người cầm bí mật cũ vẫn cộng được tiền.
 'use strict';
 const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
 
@@ -30,6 +32,7 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   const t = dungTrang({ fetch, khoPhien: { mkp_key: 'k' } });
   await nghi(60);
   const trang = dau => t.ghi.filter(h => h.includes(dau)).pop() || '';
+  const bamXacNhan = async () => { await t.chay(/callFn\('cb\d+'\)/.exec(trang('callFn('))[0]); await nghi(); };
   const mo = tab => t.chay(`(async () => { sysTab = '${tab}'; await navigate('system'); })()`);
 
   /* ---- mặc định của máy chủ ---- */
@@ -51,6 +54,21 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   o.forEach(id => { t.tim(id).value = '0'; });
   la('số 0 chỉ có nghĩa ở trần xác thực', await luu(), ['', '', '', '0']);
 
+  /* ---- tắt tuyến nạp ví ---- */
+  const nutTat = () => trang('id="st-tgsecret"').includes('tatTuyenNapVi()');
+  la('chưa đặt bí mật thì không có nút Tắt tuyến', nutTat(), false);
+  caiDat.telegram_webhook_secret = 'bi-mat-cu';
+  await mo('settings');
+  la('đã đặt bí mật thì có nút Tắt tuyến', nutTat(), true);
+  await t.chay('saveSettings()');
+  la('lưu với ô bí mật để trống không gửi khoá ấy', 'telegram_webhook_secret' in gui('/settings').pop(), false);
+  const truoc = gui('/settings').length;
+  t.chay('tatTuyenNapVi()');
+  la('bấm Tắt tuyến phải hỏi trước', gui('/settings').length, truoc);
+  await bamXacNhan();
+  la('xác nhận thì xoá bí mật', gui('/settings').slice(truoc), [{ telegram_webhook_secret: '' }]);
+
+  /* ---- cấu hình log ---- */
   const giu = () => t.tim('lg-ttl').value;
   const luuLog = async () => { await t.chay('saveLogConfig()'); await nghi(); return gui('/settings').pop().full_log_retention_hours; };
   await t.chay(`navigate('logs')`);
@@ -61,6 +79,6 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   la('lưu xong vẽ lại đúng số đang dùng', giu(), '72');
 
   if (loi.length) { console.error('trang Hệ thống và Log sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   số mặc định lấy từ máy chủ');
+  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được');
   process.exit(0);
 })().catch(e => { console.error('trang Hệ thống và Log sai: ' + e.stack + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
