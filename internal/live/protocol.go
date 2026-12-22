@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Versions là các phiên bản API mà đường Live nhận. Google mở đường này ở cả
@@ -103,8 +106,10 @@ func parseSetup(data []byte) (setupMsg, error) {
 	var resume struct {
 		Handle string `json:"handle"`
 	}
-	if r, ok := raw["sessionResumption"]; ok {
-		_ = json.Unmarshal(r, &resume)
+	for _, k := range []string{"sessionResumption", "session_resumption"} {
+		if r, ok := raw[k]; ok {
+			_ = json.Unmarshal(r, &resume)
+		}
 	}
 	return setupMsg{raw: raw, model: model, handle: strings.TrimSpace(resume.Handle)}, nil
 }
@@ -134,13 +139,30 @@ const (
 	clientSetup
 )
 
+// clientFrame đọc các khoá cấp trên của một khung khách, nil khi không đọc được.
+//
+// JSON của protobuf nhận cả clientContent lẫn client_content, nên hai lối viết
+// được quy về một ở đây. Chỉ đọc một lối thì đổi tên khoá là phần chữ khách gửi
+// không ai đếm.
+func clientFrame(data []byte) map[string]json.RawMessage {
+	var outer map[string]json.RawMessage
+	if json.Unmarshal(data, &outer) != nil {
+		return nil
+	}
+	for snake, camel := range map[string]string{
+		"client_content": "clientContent", "realtime_input": "realtimeInput", "tool_response": "toolResponse",
+	} {
+		if v, ok := outer[snake]; ok {
+			outer[camel] = v
+		}
+	}
+	return outer
+}
+
 // classifyClient phân loại một khung của khách theo khoá cấp trên của nó.
 // Khung không đọc được để nhà cung cấp tự trả lời.
 func classifyClient(data []byte) int {
-	var outer map[string]json.RawMessage
-	if err := json.Unmarshal(data, &outer); err != nil {
-		return clientOther
-	}
+	outer := clientFrame(data)
 	if _, ok := outer["setup"]; ok {
 		return clientSetup
 	}
@@ -155,13 +177,59 @@ func classifyClient(data []byte) int {
 // inputBody là thân ghi vào hàng request của một lượt mở bằng nội dung của
 // khách. Âm thanh và hình ảnh không lưu: base64 vô nghĩa với người đọc log.
 func inputBody(data []byte) []byte {
-	var outer map[string]json.RawMessage
-	if err := json.Unmarshal(data, &outer); err == nil {
-		if _, ok := outer["realtimeInput"]; ok {
-			return []byte(`{"realtimeInput":"âm thanh hoặc hình ảnh trực tiếp, không lưu"}`)
-		}
+	if _, ok := clientFrame(data)["realtimeInput"]; ok {
+		return []byte(`{"realtimeInput":"âm thanh hoặc hình ảnh trực tiếp, không lưu"}`)
 	}
 	return data
+}
+
+// inputChars đếm ký tự CHỮ khách gửi trong một khung: text là lời nhắn và chữ
+// trực tiếp, tool là kết quả công cụ. Âm thanh và hình ảnh không đếm, vì Google
+// chỉ tính phần có tiếng nói và plugin không biết phần ấy dài bao nhiêu.
+func inputChars(data []byte) (text, tool int64) {
+	outer := clientFrame(data)
+	var content struct {
+		Turns []struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"turns"`
+	}
+	var live struct {
+		Text string `json:"text"`
+	}
+	// Khung lạ thì phần đọc được vẫn đếm, phần còn lại là 0.
+	_ = json.Unmarshal(outer["clientContent"], &content)
+	_ = json.Unmarshal(outer["realtimeInput"], &live)
+	n := utf8.RuneCountInString(live.Text)
+	for _, t := range content.Turns {
+		for _, p := range t.Parts {
+			n += utf8.RuneCountInString(p.Text)
+		}
+	}
+	return int64(n), toolChars(outer["toolResponse"])
+}
+
+// toolChars đo kết quả công cụ như mọi thân request khác: tệp dán base64 không
+// phải chữ. Viết lại JSON trước khi đo, vì trình khách viết "\u00e0" cho "à" thì
+// cùng một câu dài gấp đôi.
+func toolChars(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return 0
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return 0
+	}
+	return tokens.MeasureBody(bytes.TrimSpace(b.Bytes())).Chars
 }
 
 // modalityCount là một dòng tách theo phương thức của usageMetadata.
@@ -218,26 +286,13 @@ func parseServer(data []byte) (serverMsg, bool) {
 	return m, true
 }
 
-// hasContent nói khung mang nội dung của model cho khách: một phần của câu trả
-// lời, lời đọc của nó, hay một lời gọi công cụ.
-func (m serverMsg) hasContent() bool {
-	if len(bytes.TrimSpace(m.ToolCall)) > 0 && !bytes.Equal(bytes.TrimSpace(m.ToolCall), []byte("null")) {
-		return true
-	}
-	c := m.ServerContent
-	if c == nil {
-		return false
-	}
-	if c.OutputTranscription != nil && c.OutputTranscription.Text != "" {
-		return true
-	}
-	t := bytes.TrimSpace(c.ModelTurn)
-	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
-}
-
 // startsTurn nói khung có thể MỞ một lượt của model: một phần câu trả lời hay
-// một lời gọi công cụ. Lời đọc thì không: nó là bản chữ của âm thanh đã gửi và
-// có thể tới sau turnComplete, nên nó chỉ được đánh dấu lượt đang mở.
+// một lời gọi công cụ. Chỉ khung ấy mới làm một lượt thành "khách đã nhận nội
+// dung", tức có tiền.
+//
+// Lời đọc thì không: nó là bản chữ của âm thanh đã gửi và có thể tới sau
+// turnComplete. Khách để mic mở thì gói âm thanh kế tiếp đã mở lượt mới, nên lời
+// đọc muộn của lượt cũ rơi vào một lượt model chưa nói gì.
 func (m serverMsg) startsTurn() bool {
 	if t := bytes.TrimSpace(m.ToolCall); len(t) > 0 && !bytes.Equal(t, []byte("null")) {
 		return true
@@ -250,6 +305,55 @@ func (m serverMsg) startsTurn() bool {
 }
 
 func (m serverMsg) turnComplete() bool { return m.ServerContent != nil && m.ServerContent.TurnComplete }
+
+// audioTokensPerSecond là số token Google tính cho một giây âm thanh của Live.
+const audioTokensPerSecond = 25
+
+// output đo phần model đã gửi trong khung: mili giây âm thanh và số ký tự chữ.
+//
+// Lời đọc (outputTranscription) không tính: nó là bản chữ của chính âm thanh ấy.
+func (m serverMsg) output() (audioMs, chars int64) {
+	if m.ServerContent == nil {
+		return 0, 0
+	}
+	var turn struct {
+		Parts []struct {
+			Text       string `json:"text"`
+			InlineData struct {
+				MimeType string `json:"mimeType"`
+				Data     string `json:"data"`
+			} `json:"inlineData"`
+		} `json:"parts"`
+	}
+	if json.Unmarshal(m.ServerContent.ModelTurn, &turn) != nil {
+		return 0, 0
+	}
+	for _, p := range turn.Parts {
+		chars += int64(utf8.RuneCountInString(p.Text))
+		if rate := pcmRate(p.InlineData.MimeType); rate > 0 {
+			// PCM 16 bit một kênh: hai byte một mẫu.
+			bytes := int64(base64.StdEncoding.DecodedLen(len(p.InlineData.Data)))
+			audioMs += bytes * 1000 / (rate * 2)
+		}
+	}
+	return audioMs, chars
+}
+
+// pcmRate đọc tần số lấy mẫu của "audio/pcm;rate=24000", 0 khi không phải PCM.
+func pcmRate(mime string) int64 {
+	kind, params, _ := strings.Cut(strings.ToLower(mime), ";")
+	if strings.TrimSpace(kind) != "audio/pcm" {
+		return 0
+	}
+	for _, p := range strings.Split(params, ";") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(p), "rate="); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 24000
+}
 
 func (m serverMsg) transcript() string {
 	if m.ServerContent == nil || m.ServerContent.OutputTranscription == nil {

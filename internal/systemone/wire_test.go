@@ -41,7 +41,9 @@ func readWith(t *testing.T, body []byte, enc ...string) ([]byte, *wireError) {
 	for _, e := range enc {
 		r.Header.Add("Content-Encoding", e)
 	}
-	return readBody(httptest.NewRecorder(), r)
+	body, xong, werr := readBody(httptest.NewRecorder(), r)
+	xong()
+	return body, werr
 }
 
 func TestDocThanNen(t *testing.T) {

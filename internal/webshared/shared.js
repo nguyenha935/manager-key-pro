@@ -230,6 +230,16 @@
   // micro, và phép chia chỉ xảy ra ở đúng đây, lúc hiển thị.
   var MICRO = 1000000;
 
+  /* jsArg viết một giá trị thành MỘT ĐỐI SỐ JavaScript đặt được trong thuộc tính
+   * onclick="...". Mọi dữ liệu đi vào onclick phải qua đây, không ghép chuỗi:
+   * trình duyệt gỡ mã HTML của thuộc tính TRƯỚC khi chạy, nên esc() một mình
+   * không chặn được dấu nháy, và tên model do khách gõ thì đóng được chuỗi rồi
+   * chạy mã của họ trong trang quản trị. */
+  function jsArg(v) {
+    return esc(JSON.stringify(v === undefined ? null : v)
+      .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
+  }
+
   function esc(s) {
     if (s === null || s === undefined) return '';
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -837,6 +847,7 @@
     oTongToken: oTongToken,
     oKetQuaDem: oKetQuaDem,
     maRequestNgan: maRequestNgan,
+    jsArg: jsArg,
     oGoiCuaDon: oGoiCuaDon,
     moiNhat: moiNhat
   };

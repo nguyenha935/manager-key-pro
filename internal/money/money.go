@@ -119,6 +119,8 @@ type Quota interface {
 // số dư, và hàm đó ghi sổ cái trong cùng giao dịch.
 type Wallet interface {
 	Adjust(tx *sql.Tx, userID string, delta int64, reason, refID, channel, keyID string) (int64, error)
+	// Spendable là số tiền ví còn chi được trước khi chạm sàn.
+	Spendable(tx *sql.Tx, userID string) (int64, error)
 }
 
 // Ledger gom hai mặt tiếp xúc lại, để nơi gọi chỉ phải truyền một thứ.

@@ -21,9 +21,10 @@ không nhận ra người gọi trên lối ấy. Đúng về kỹ thuật. Số
 nhật ký: lối ấy xuất hiện **0 lần**, trong khi `/v1/models` có 6.942 lần,
 `?client_version=` có 276 lần, `/v1beta/models` có 10 lần, tất cả bằng header.
 
-Và cổng chặn lúc GỌI không hề mất: `request.Admit` vẫn canh danh sách cho phép,
-nên một key gọi model ngoài danh sách vẫn bị chặn. Phần hở duy nhất còn lại là
-key đó NHÌN THẤY danh sách đầy đủ trên một lối chưa ai đi.
+Lối ấy còn hở ở lúc GỌI: hook xác thực thấy khoá trên địa chỉ mà `request.Admit`
+thì không, nên request được phục vụ không hạn mức và không log. Nay hook xác thực
+đọc khoá bằng đúng hàm của cổng nhận (`request.ExtractKey`), nên khoá chỉ nằm trên
+địa chỉ bị từ chối 401.
 
 **`0002` biện hộ bằng nhãn cho lần plugin tự chặn.** Nó chạy thật từ
 2026-09-15. Số đo tới 2026-09-18: qua **5.014 request**, nó sinh ra **0 hàng**

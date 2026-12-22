@@ -279,7 +279,11 @@ func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 	for _, c := range cands {
 		byID[c.cred.ID] = c
 	}
-	pinned := s.pinned(sess.setup.handle)
+	ghim := s.pinned(sess.setup.handle)
+	pinned := ghim.credentialID
+	sess.mu.Lock()
+	sess.handle, sess.context = sess.setup.handle, ghim.context
+	sess.mu.Unlock()
 
 	tried := map[string]bool{}
 	var last *failure

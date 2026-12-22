@@ -122,6 +122,22 @@ func AdjustBalance(tx *sql.Tx, userID string, delta int64, reason, refID, channe
 	return after, nil
 }
 
+// Spendable là số tiền còn chi được của một người: số dư tính tới sàn của ví.
+// Không bao giờ âm; người không còn trong hệ thì không còn gì để chi.
+func Spendable(tx *sql.Tx, userID string) (int64, error) {
+	var n int64
+	err := tx.QueryRow(`
+		SELECT MAX(0, balance + CASE wallet_mode WHEN 'postpaid' THEN credit_limit ELSE 0 END)
+		  FROM users WHERE id = ?`, userID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("đọc số còn chi được: %w", err)
+	}
+	return n, nil
+}
+
 // Recharge cộng tiền vào ví và trả hoa hồng giới thiệu trong cùng một giao dịch.
 //
 // MỌI đường nạp tiền phải đi qua đây: trang quản trị, webhook Telegram, và bất

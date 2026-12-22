@@ -86,6 +86,10 @@ type ReconcileInput struct {
 	// token ra nào, nên thiếu cờ này một lượt embeddings thành công bị coi là
 	// chưa trả gì: không thu, và hoàn nguyên phần giữ chỗ.
 	Delivered bool
+	// MeasuredInput và MeasuredOutput là token đo được từ thứ KHÔNG phải ký tự:
+	// thời lượng âm thanh đã phát và ngữ cảnh phiên của Gemini Live. Chỉ cộng vào
+	// phép ước lượng, tức khi nhà cung cấp không khai gì, như ImageTokens.
+	MeasuredInput, MeasuredOutput int64
 }
 
 // Result là kết quả hợp nhất.
@@ -429,8 +433,8 @@ func inputPlausible(requestBytes, inputTokens int64) bool {
 }
 
 func estimateShape(in ReconcileInput) Shape {
-	input := estimateInput(in)
-	output := estimateFromChars(in.ServedChars, in.Ratio.Output)
+	input := estimateInput(in) + in.MeasuredInput
+	output := estimateFromChars(in.ServedChars, in.Ratio.Output) + in.MeasuredOutput
 	return Shape{
 		UncachedInput: input,
 		Output:        output,

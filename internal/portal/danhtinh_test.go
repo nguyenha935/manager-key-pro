@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -31,8 +32,8 @@ func TestDangNhapTelegramGhiDanhTinh(t *testing.T) {
 	nonce, _ := xinVé(t, h, c, map[string]any{})
 	update := tin("/start "+nonce, 930001, "bao_an", "private")
 	update["message"].(map[string]any)["from"].(map[string]any)["last_name"] = "Nguyễn"
-	gửiTin(h, update)
-	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusOK {
+	_, tinBot := gửiTin(h, update)
+	if code, body := gõMã(h, c, nonce, mẫuMã.FindString(fmt.Sprint(tinBot["text"]))); code != http.StatusOK {
 		t.Fatalf("đăng nhập trả %d %v", code, body)
 	}
 	p, có := danhTínhCủa(t, h, 930001)
@@ -80,8 +81,7 @@ func TestBamStartMaKhongVaoDuocThiKhongGhiDanhTinh(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, 930003, "khongvao")
-	if code, _ := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusForbidden {
+	if code, _ := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 930003, "khongvao")); code != http.StatusForbidden {
 		t.Fatalf("cửa đăng ký đóng mà đăng nhập trả %d", code)
 	}
 	if _, có := danhTínhCủa(t, h, 930003); có {

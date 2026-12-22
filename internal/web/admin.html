@@ -36,6 +36,8 @@
 const ERROR_CODES = /*__ERRCODES__*/{};
 const $  = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
+/* Dữ liệu đặt trong onclick đi qua đây, không qua esc: xem shared.js. */
+const jsArg = v => Shared.jsArg(v);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 /* CPA chạy htmlsanitize lên mọi phản hồi management, nên chuỗi tới đây đã mang
  * &#34; &#39; &amp;. Gỡ đúng một lớp rồi esc() lại khi chèn vào HTML. &amp; gỡ
@@ -277,7 +279,7 @@ const fmtHold = v => Number(v) === 0 ? 'tắt hold' : Number(v).toLocaleString('
 /* Bộ ba vẽ ô Tổng token nằm ở internal/web/shared.js. */
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
       oTongToken = Shared.oTongToken;
-const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
+const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'('+jsArg(v)+')">'+l+'</button>').join('')+'</div>';
 function masthead(eyebrow, title, lede, dock){
   return '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
 }
@@ -299,7 +301,9 @@ const td = (c, cls, style) => '<td'+(cls?' class="'+cls+'"':'')+(style?' style="
 const tr = (cells, cls, attrs) => '<tr'+(cls?' class="'+cls+'"':'')+(attrs?' '+attrs:'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control, cls) => '<div class="ctl'+(cls?' '+cls:'')+'"><label>'+label+'</label>'+control+'</div>';
 const inp = (id, v, ph, type, extra) => '<input id="'+id+'" type="'+(type||'text')+'" value="'+esc(v??'')+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+(extra?' '+extra:'')+'>';
-const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+l+'</option>').join('')+'</select>';
+/* Nhãn mang tên key, tên người dùng, tên gói. escFromHost gỡ một lớp mã HTML rồi
+ * mã lại, nên nhãn đã qua esc hay đã được CPA mã sẵn vẫn hiện đúng chữ. */
+const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+escFromHost(l)+'</option>').join('')+'</select>';
 const toggle = (id, on, onchange) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(onchange?' onchange="'+onchange+'"':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
@@ -726,7 +730,7 @@ function credName(id, label){
 function credCell(id, label, baseURL, provider){
   if (!id) return '<span class="muted">-</span>';
   const sub = shortURL(baseURL) || providerLabel(provider, '', true) || '';
-  return '<a onclick="openCredential(\''+esc(id)+'\')">'+two(esc(credName(id, label)), esc(sub))+'</a>';
+  return '<a onclick="openCredential('+jsArg(id)+')">'+two(esc(credName(id, label)), esc(sub))+'</a>';
 }
 /* Trạng thái credential: một hàm cho mọi màn hình, đọc đúng các cờ máy chủ
  * khai (đã tắt, đang nghỉ vì cooldown hay hết quota, lỗi) và cờ đã gỡ. */
@@ -774,10 +778,10 @@ const tokenSourceLabel = s => s === 'upstream' ? ['Nhà cung cấp khai', 'ok'] 
 const n = v => (v === null || v === undefined || v === '') ? '<span class="muted">-</span>' : v;
 const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
-  {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\',\''+esc(l.key_id)+'\')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
-  {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers(\''+esc(l.user_name)+'\')">'+esc(l.user_name)+'</a>' : n()},
-  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:\''+esc(m)+'\'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'rerank' ? ' '+pill('Rerank', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : l.kind === 'decide' ? ' '+pill('Decision', 'info') : '') : n(); }},
-  {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:\''+esc(l.provider)+'\'})" title="'+esc(l.provider)+'">'+esc(providerLabel(l.provider, '', true))+'</a>' : n()},
+  {id:'key', title:'Key', render: l => '<a onclick="navigate(\'key\','+jsArg(l.key_id)+')">'+two(esc(l.key_name || l.key_id || '-'), l.key_last4 ? 'sk-…'+esc(l.key_last4) : '')+'</a>'},
+  {id:'user', title:'User', render: l => l.user_name ? '<a onclick="openUsers('+jsArg(l.user_name)+')">'+esc(l.user_name)+'</a>' : n()},
+  {id:'model', title:'Model', render: l => { const m = l.model_resolved || l.model_requested || ''; return m ? modelChain([l.model_requested, l.model_resolved, l.sent_model], {title: tenTuKhai(l), link: x => x === m ? '<a onclick="openLogs({model:'+jsArg(m)+'})">'+esc(m)+'</a>' : esc(x)}) + (l.kind === 'embed' ? ' '+pill('Embedding', 'info') : l.kind === 'rerank' ? ' '+pill('Rerank', 'info') : l.kind === 'live' ? ' '+pill('Live', 'info') : l.kind === 'decide' ? ' '+pill('Decision', 'info') : '') : n(); }},
+  {id:'provider', title:'Nhà cung cấp', render: l => l.provider ? '<a onclick="openLogs({provider:'+jsArg(l.provider)+'})" title="'+esc(l.provider)+'">'+esc(providerLabel(l.provider, '', true))+'</a>' : n()},
   {id:'cred', title:'Credential', render: l => l.auth_id ? credCell(l.auth_id, l.auth_label, l.auth_base_url, l.provider) : two('-', l.kind === 'count' ? 'Không gọi ra ngoài' : (l.outcome === 'failed' && !l.attempt_count ? 'Chặn ở cổng' : ''))},
   {id:'result', title:'Kết quả', render: resultCell},
   {id:'attempts', title:'Lượt gọi', r:true, render: l => { const a = Number(l.attempt_count||0); if (l.kind === 'embed' || l.kind === 'rerank' || l.kind === 'decide' || l.kind === 'live') return '<span class="muted" title="Plugin tự gọi nhà cung cấp, máy chủ không ghi lượt gọi">-</span>'; return a > 1 ? '<b>'+a+'</b>' : (a ? '1' : (l.auth_id && l.finalized_at ? '<span class="muted" title="Đã lên nhà cung cấp nhưng máy chủ không gửi bản ghi lượt gọi">0</span>' : '-')); }},
@@ -819,7 +823,7 @@ function logTable(rows, page, opts){
   const ids = colsFor(page);
   const cols = LOG_COLS.filter(c => ids.includes(c.id) && !(opts.hide||[]).includes(c.id));
   const head = cols.map(c => '<th'+(c.r?' class="r"':'')+'>'+c.title+'</th>').join('');
-  const body = rows.map(r => '<tr class="click" onclick="rowGo(event,()=>logDetail(\''+esc(r.request_id)+'\'))">'
+  const body = rows.map(r => '<tr class="click" onclick="rowGo(event,()=>logDetail('+jsArg(r.request_id)+'))">'
     + cols.map(c => '<td'+(c.r?' class="r"':'')+'>'+c.render(r)+'</td>').join('')+'</tr>').join('');
   return '<div class="tbl"><table><thead><tr>'+head+'</tr></thead><tbody>'
     + (body || '<tr><td class="empty" colspan="'+cols.length+'">'+(opts.empty||'Không có request nào khớp')+'</td></tr>')+'</tbody></table></div>';
@@ -956,7 +960,7 @@ function uaRender(a){
   const filterOf = r => a.group === 'model' ? {model:r.key} : a.group === 'provider' ? {provider:r.key} : a.group === 'provider_key' ? {auth_id:r.key} : a.group === 'user_key' ? {key_id:r.key} : {user_id:r.key};
   const groupRows = rows.map((r, i) => {
     const v = metricValue(r, a.metric), pct = Math.round(v*100/total);
-    return '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify(filterOf(r))+'))\'>'
+    return '<tr class="click" onclick="rowGo(event,()=>openLogs('+jsArg(filterOf(r))+'))">'
       + td((i < SHARE_TOP ? '<span class="sw" style="background:'+shareColor(i)+'"></span>' : '')+(i+1), 'muted')
       + td(two(esc(a.group === 'provider' ? providerLabel(r.key, r.label === r.key ? '' : r.label, true) : r.label), esc(r.sub||'')))
       + td(metricText(r, a.metric), 'r')
@@ -971,7 +975,7 @@ function uaRender(a){
    * chung (máy chủ hỏi trên đúng một tập request). Bản trước là "5 phút gần
    * nhất" riêng, nên hai bảng cạnh nhau nói về hai tập khác nhau. */
   const coCotDaiLuong = a.metric !== 'request';
-  const provRows = shareRows(a.providers, a.metric).map(p => '<tr class="click" onclick=\'rowGo(event,()=>openLogs('+JSON.stringify({auth_id:p.auth_id})+'))\'>'
+  const provRows = shareRows(a.providers, a.metric).map(p => '<tr class="click" onclick="rowGo(event,()=>openLogs('+jsArg({auth_id:p.auth_id})+'))">'
     + td('<div style="display:flex;gap:8px;align-items:center">'+credCell(p.auth_id, p.auth_label, p.auth_base_url, p.provider)+authStatePill(p.auth_state)+'</div>')
     + (coCotDaiLuong ? td(metricText(p, a.metric), 'r') : '')
     + td(fmtInt(p.requests), 'r') + td(p.canceled ? '<b style="color:var(--warn)">'+fmtInt(p.canceled)+'</b>' : '-', 'r') + td(p.failed ? '<b style="color:var(--bad)">'+fmtInt(p.failed)+'</b>' : '-', 'r') + td(agoCell(p.last_used), 'r')+'</tr>');
@@ -1127,7 +1131,7 @@ function keysBody(){
   const tabs = [['', 'Tất cả', _keysCache.length]].concat(states.map(st => [st, st, _keysCache.filter(k => k.state === st).length]));
   const rows = list.map(k => tr([
     td('<a onclick="navigate(\'key\',\''+k.id+'\')">'+two(esc(k.name || 'Key không tên'), esc(k.masked||''))+'</a>'),
-    td((chu => { const ten = '<a onclick="openUsers(\''+esc(userNameOf(k.user_id))+'\')">'+esc(userNameOf(k.user_id))+'</a>'; return chu && chu.telegram_id ? two(ten, tgTay(chu)) : ten; })(chuOf(k.user_id))),
+    td((chu => { const ten = '<a onclick="openUsers('+jsArg(userNameOf(k.user_id))+')">'+esc(userNameOf(k.user_id))+'</a>'; return chu && chu.telegram_id ? two(ten, tgTay(chu)) : ten; })(chuOf(k.user_id))),
     td(keyStatePill(k)),
     td(planCell(k)),
     td(usageCell(k)),
@@ -1768,7 +1772,7 @@ async function doCreateKey(){
 function showPlaintext(plaintext, keyID, head){
   showDialog({ head: head || 'Key đã tạo', width: 560,
     body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(plaintext)+'</div>',
-    actions: btn('Mở trang key', '', 'open', 'closeAllDialogs();navigate(\'key\',\''+keyID+'\')') + btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(plaintext)+'\')') });
+    actions: btn('Mở trang key', '', 'open', 'closeAllDialogs();navigate(\'key\',\''+keyID+'\')') + btn('Sao chép key', 'primary', 'copy', 'copyText('+jsArg(plaintext)+')') });
   navigate(currentPage === 'key' ? 'key' : 'keys', currentKeyID);
 }
 async function copyKeyNow(id){
@@ -1944,7 +1948,7 @@ function keyOverviewTab(k){
   onRendered(() => { uaLoad(); liveEvery(30000, uaLoad); });
   liveRows('key-rows', 5000, async () => logTable(((await apiGet('/keys/state?id='+encodeURIComponent(k.id))).logs || []).slice(0, KEY_RECENT), 'keypage', {hide:['key'], empty:'Key này chưa có request nào'}));
   return '<div class="kpi-row" style="margin-bottom:14px">'
-    + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers(\''+esc(k.username||'')+'\')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
+    + '<div class="card card-pad"><p class="eyebrow">Chủ sở hữu</p><b style="font-size:16px"><a onclick="openUsers('+jsArg(k.username||'')+')">'+esc(k.username || '-')+'</a></b><div class="muted" style="font-size:12px">Số dư ví '+money(k.balance)+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Gói đang dùng</p><b style="font-size:16px">'+esc(serving ? serving.label : (plans.length ? 'Không gói nào phục vụ' : 'Chưa có gói'))+'</b><div class="muted" style="font-size:12px">'+(serving ? 'Gói '+serving.position+'/'+plans.length+' · '+(Number(serving.valid_until) > 0 ? 'hạn dùng đến '+fmtShortDate(serving.valid_until) : 'không thời hạn') : fmtInt(plans.length)+' gói')+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Hạn key</p><b style="font-size:16px">'+fmtDay(k.expires_at)+'</b><div class="muted" style="font-size:12px">'+(k.overflow_to_wallet ? 'Hết gói thì trừ ví' : 'Hết gói thì dừng 402')+'</div></div>'
     + '<div class="card card-pad"><p class="eyebrow">Giới hạn</p><b style="font-size:16px">'+(k.rpm ? fmtInt(k.rpm)+' req/phút' : 'Không rate limit')+'</b><div class="muted" style="font-size:12px">'+((k.allowed_models||[]).length ? fmtInt(k.allowed_models.length)+' model' : 'Mọi model')+' · '+(boundCount(k) ? fmtInt(boundCount(k))+' credential gán cố định' : ((k.allowed_providers||[]).length ? fmtInt(k.allowed_providers.length)+' mục cho phép' : 'Mọi nhà cung cấp'))+'</div></div>'
@@ -1969,8 +1973,8 @@ async function saveKeyInfo(id){
 /* Phần vẽ nằm ở Shared.dongHanMuc, dùng chung với cổng người dùng và trang
  * kiểm tra key. Ở đây chỉ còn cụm nút của riêng trang quản trị. */
 function lineRow(l){
-  return Shared.dongHanMuc(l, btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
-    + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>');
+  return Shared.dongHanMuc(l, btn('Nạp thêm', 'sm', '', 'replenishLine('+jsArg(l.id)+','+jsArg(l.unit)+')')
+    + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,'+jsArg(l.id)+','+jsArg(l.status)+')">'+ICON.more+'</button>');
 }
 function lineMenu(btnEl, id, status){
   openMenu(btnEl, [
@@ -1989,11 +1993,11 @@ function keyPlansTab(k){
     nutGoi: pill(p.state, toneClass(p.tone), true)
       + ibtn('up', i > 0 ? 'movePlan(\''+k.id+'\','+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
       + ibtn('down', i < plans.length-1 ? 'movePlan(\''+k.id+'\','+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
-      + btn('Thêm giới hạn', 'sm', 'plus', 'planAddLimits(\''+k.id+'\',\''+esc(p.group_id)+'\',\''+esc(p.mode||'')+'\')')
-      + btn('Đổi hạn dùng', 'sm', '', 'planDeadline(\''+k.id+'\',\''+esc(p.group_id)+'\','+Number(p.valid_until||0)+')')
-      + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\',\''+esc(p.group_id)+'\')'),
-    dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine(\''+esc(l.id)+'\',\''+esc(l.unit)+'\')')
-      + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,\''+esc(l.id)+'\',\''+esc(l.status)+'\')">'+ICON.more+'</button>',
+      + btn('Thêm giới hạn', 'sm', 'plus', 'planAddLimits(\''+k.id+'\','+jsArg(p.group_id)+','+jsArg(p.mode||'')+')')
+      + btn('Đổi hạn dùng', 'sm', '', 'planDeadline(\''+k.id+'\','+jsArg(p.group_id)+','+Number(p.valid_until||0)+')')
+      + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+k.id+'\','+jsArg(p.group_id)+')'),
+    dongThaoTac: l => btn('Nạp thêm', 'sm', '', 'replenishLine('+jsArg(l.id)+','+jsArg(l.unit)+')')
+      + '<button class="btn icon sm" aria-label="more" onclick="lineMenu(this,'+jsArg(l.id)+','+jsArg(l.status)+')">'+ICON.more+'</button>',
   })).join('');
   return '<div style="display:grid;gap:12px">'+(cards || '<div class="empty">Key chưa có gói nào. Gắn gói bên dưới để key phục vụ được.</div>')+'</div>'
     + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới. Trong một gói, mọi dòng đều phải còn chỗ.</p>'
@@ -2160,7 +2164,7 @@ function providerTree(id, selected){
     const pl = providerLabel(p, '', true);
     return '<div class="tree-group" data-text="'+esc((p+' '+pl+' '+creds.map(a => credName(a.id, a.label)+' '+a.id+' '+(a.base_url||'')).join(' ')).toLowerCase())+'">'
       + '<div class="tree-p'+(open ? ' open' : '')+'" onclick="treeToggle(this)"><input type="checkbox" value="'+esc(p)+'"'+(whole ? ' checked' : '')+' onclick="event.stopPropagation()" onchange="treeCount(\''+id+'\')"><span class="chev">'+ICON.chevron+'</span><b title="'+esc(p)+'">'+esc(pl)+' <span class="count">'+fmtInt(creds.length)+' credential</span></b><span class="muted" style="font-size:11px" data-role="sum"></span>'+pill(notReady ? fmtInt(notReady)+' không sẵn sàng' : 'Sẵn sàng', notReady ? 'warn' : 'ok')+'</div>'
-      + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'+creds.map(a => { const v = p+':'+a.id; return '<div class="tree-c m5'+(sel.has(v) ? ' on' : '')+'"><input type="checkbox" value="'+esc(v)+'"'+(sel.has(v) ? ' checked' : '')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked);treeCount(\''+id+'\')"><div class="who"><span>'+esc(credName(a.id, a.label))+'</span><small>'+esc(credSub(a))+'</small></div>'+credStatusPill(a)+'<span class="mono muted" style="font-size:11px">'+fmtInt((a.log_success||0)+(a.log_failed||0))+' lượt</span>'+ibtn('open', 'openCredential(\''+esc(a.id)+'\')', 'sm', 'Mở trang credential')+'</div>'; }).join('')+'</div></div>';
+      + '<div class="tree-kids"'+(open ? '' : ' style="display:none"')+'>'+creds.map(a => { const v = p+':'+a.id; return '<div class="tree-c m5'+(sel.has(v) ? ' on' : '')+'"><input type="checkbox" value="'+esc(v)+'"'+(sel.has(v) ? ' checked' : '')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked);treeCount(\''+id+'\')"><div class="who"><span>'+esc(credName(a.id, a.label))+'</span><small>'+esc(credSub(a))+'</small></div>'+credStatusPill(a)+'<span class="mono muted" style="font-size:11px">'+fmtInt((a.log_success||0)+(a.log_failed||0))+' lượt</span>'+ibtn('open', 'openCredential('+jsArg(a.id)+')', 'sm', 'Mở trang credential')+'</div>'; }).join('')+'</div></div>';
   };
   return '<div class="tree" id="'+id+'"><div class="tree-head"><input type="search" placeholder="Lọc nhà cung cấp hoặc credential" oninput="treeFilter(this)">'+pill(fmtInt(_cpaAuths.length)+' credential đang có trên CPA', 'ok', true)+btn('Chọn tất cả', 'sm ghost', '', 'treeSetAll(\''+id+'\',true)')+btn('Bỏ chọn', 'sm ghost', '', 'treeSetAll(\''+id+'\',false)')+'<span class="count" id="'+id+'-count"></span></div><div class="tree-body">'
     + nhomChet + provs.map(group).join('') + (provs.length ? '' : '<div class="empty">Chưa đọc được credential nào từ CPA</div>') + '</div></div>';
@@ -2280,7 +2284,7 @@ function bindRow(b, i, n){
     td(quota, 'wrap'),
     td(share, 'wrap'),
     td(usedCell),
-    td('<div class="row-actions">'+(doDuoc ? ibtn('refresh', 'quotaProbeNow(\''+esc(a.id)+'\')', 'sm', 'Dò hạn mức ngay') : '')+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
+    td('<div class="row-actions">'+(doDuoc ? ibtn('refresh', 'quotaProbeNow('+jsArg(a.id)+')', 'sm', 'Dò hạn mức ngay') : '')+ibtn('up', i > 0 ? 'bindMove('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')+ibtn('down', i < n-1 ? 'bindMove('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')+ibtn('trash', 'bindRemove('+i+')', 'sm', 'Bỏ gán')+'</div>', 'r'),
   ]);
 }
 /* bindEditCap mở đúng modal mà tầng gói dùng, chế độ 'key'. */
@@ -2394,7 +2398,7 @@ async function saveAllowedProviders(id){
 }
 
 function keyHistoryTab(k){
-  const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail(\''+esc(q.request_id)+'\')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
+  const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail('+jsArg(q.request_id)+')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
   const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào')
     + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào');
@@ -2558,7 +2562,7 @@ async function saveUserInfo(id){
 }
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
-  const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(e.key_id)+'\')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
+  const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(e.key_id)+')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
   return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
     + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
 }
@@ -2569,7 +2573,7 @@ function umKeys(keys){
 const orderKindPill = k => k === 'new_key' ? pill('key mới') : pill('gia hạn', 'info');
 const orderStatusPill = s => s === 'paid' ? pill('đã trả', 'ok', true) : s === 'refunded' ? pill('đã hoàn', 'warn', true) : pill(s||'?', 'bad', true);
 function umOrders(orders){
-  const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
+  const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào');
 }
 function umSessions(u, list){
@@ -2643,7 +2647,7 @@ async function renderPackages(){
   ]);
   const pkgRows = đangBán.map(dòngGói);
   const nghỉRows = nghỉBán.map(dòngNghỉ);
-  const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers(\''+esc(o.username||'')+'\')">'+esc(o.username||o.user_id||'')+'</a>'), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
+  const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers('+jsArg(o.username||'')+')">'+esc(o.username||o.user_id||'')+'</a>'), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   const body = pkgTab === 'don'
     ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào')
     : sectionHead('Gói trong catalog', fmtInt(đangBán.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true)
@@ -2894,7 +2898,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td(cacheCell(r.cache_write_per_mtok, r.cache_write_from), 'r'),
     td(holdCell(r), 'r'),
     td(originPill(r)),
-    td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice(\''+esc(r.model)+'\')')+(r.admin_set ? ibtn('trash', 'delPrice(\''+esc(r.model)+'\')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
+    td('<div class="row-actions">'+btn(r.admin_set ? 'Sửa' : 'Đặt giá', 'sm', '', 'editPrice('+jsArg(r.model)+')')+(r.admin_set ? ibtn('trash', 'delPrice('+jsArg(r.model)+')', 'sm', 'Bỏ giá admin') : '')+'</div>', 'r'),
   ], r.origin === 'unpriced' ? 'expanded' : ''));
   /* Hàng tự map và hàng người vận hành tự khai nằm chung một bảng nhưng phải
    * phân biệt được, vì một cái là phép đoán của hệ, một cái là quyết định của
@@ -2906,7 +2910,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td('<span class="mono">'+esc(a.target)+'</span>'),
     td(a.origin === 'auto' ? pill('tự map', 'info') : pill('người vận hành', 'ink')),
     td(esc(a.note||''), 'muted'),
-    td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editAlias(\''+esc(a.alias)+'\')')+ibtn('trash', 'delAlias(\''+esc(a.alias)+'\')', 'sm', 'Bỏ')+'</div>', 'r'),
+    td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editAlias('+jsArg(a.alias)+')')+ibtn('trash', 'delAlias('+jsArg(a.alias)+')', 'sm', 'Bỏ')+'</div>', 'r'),
   ]));
   const freeRows = (unpriced||[]).map(u => tr([
     td('<span class="mono">'+esc(u.model)+'</span>'),
@@ -2916,7 +2920,7 @@ function pricingEffTab(rows, eff, providers, aliases, sync, unpriced){
     td(fmtInt(u.free_requests), 'r'),
     td(fmtInt(u.free_tokens), 'r'),
     td(fmtShortDate(u.last_seen), 'r'),
-    td(btn('Đặt giá', 'sm', '', 'editPrice(\''+esc(u.model)+'\')'), 'r'),
+    td(btn('Đặt giá', 'sm', '', 'editPrice('+jsArg(u.model)+')'), 'r'),
   ]));
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
     + ctl('Tìm model', inp('pf-q', priceFilter.q, 'tên model', 'search', 'onkeydown="if(event.key===\'Enter\')priceApply()"'))
@@ -3095,12 +3099,12 @@ const MULT_STATE = {gone: pill('Đã gỡ khỏi CPA', 'warn'), missing: pill('K
 function multTarget(m){
   const trangThai = MULT_STATE[m.target_state] || '';
   if (m.scope === 'upstream') return two(esc(credName(m.scope_id, m.target_label)), esc(providerLabel(m.target_provider||'', '', true))) + trangThai;
-  if (m.scope === 'key') return (m.target_state === 'live' ? '<a onclick="navigate(\'key\',\''+esc(m.scope_id)+'\')">'+two(esc(m.target_label || 'Key không tên'), 'Đặt ở trang key')+'</a>' : two(esc(m.scope_id), '')) + trangThai;
+  if (m.scope === 'key') return (m.target_state === 'live' ? '<a onclick="navigate(\'key\','+jsArg(m.scope_id)+')">'+two(esc(m.target_label || 'Key không tên'), 'Đặt ở trang key')+'</a>' : two(esc(m.scope_id), '')) + trangThai;
   return two('<span title="'+esc(m.scope_id)+'">'+esc(providerLabel(m.scope_id, m.target_label, true))+'</span>', 'Áp cho mọi credential của nhà này') + trangThai;
 }
 function pricingMultTab(){
   const scopePill = m => m.scope === 'upstream' ? pill('credential', 'ok') : m.scope === 'key' ? pill('key', 'ink') : pill('nhà cung cấp', 'info');
-  const rows = _mults.map(m => tr([td(scopePill(m)), td(multTarget(m)), td(Number(m.multiplier).toLocaleString('vi-VN')+'×', 'r'), td(esc(m.note||''), 'muted'), td('<div class="row-actions">'+(m.target_state === 'live' ? ibtn('edit', 'editMultiplier(\''+esc(m.scope)+'\',\''+esc(m.scope_id)+'\')', 'sm', 'Sửa') : '')+ibtn('trash', 'delMultiplier(\''+esc(m.scope)+'\',\''+esc(m.scope_id)+'\')', 'sm', 'Bỏ')+'</div>', 'r')]));
+  const rows = _mults.map(m => tr([td(scopePill(m)), td(multTarget(m)), td(Number(m.multiplier).toLocaleString('vi-VN')+'×', 'r'), td(esc(m.note||''), 'muted'), td('<div class="row-actions">'+(m.target_state === 'live' ? ibtn('edit', 'editMultiplier('+jsArg(m.scope)+','+jsArg(m.scope_id)+')', 'sm', 'Sửa') : '')+ibtn('trash', 'delMultiplier('+jsArg(m.scope)+','+jsArg(m.scope_id)+')', 'sm', 'Bỏ')+'</div>', 'r')]));
   return '<div class="card card-pad" style="margin-bottom:14px">'+FORMULA+'</div>'
     + '<div class="toolbar" style="--tb-cols:200px minmax(260px,1fr) 120px minmax(160px,1fr) auto">'
       + ctl('Phạm vi', sel('pm-scope', [['provider','Nhà cung cấp'],['upstream','Credential'],['key','Key']], 'provider', 'onchange="pmScopeChanged()"'))
@@ -3141,7 +3145,7 @@ function editMultiplier(scope, scopeID){
   const ten = scope === 'upstream' ? credName(scopeID, a ? a.label : m.target_label) : scope === 'key' ? (m.target_label || scopeID) : providerLabel(scopeID, m.target_label, true);
   showDialog({ head:'Hệ số cho '+esc(ten), sub: scope === 'upstream' ? 'Credential' : scope === 'key' ? 'Key' : 'Nhà cung cấp', width: 460,
     body: ctl('Hệ số', inp('em-mult', m.multiplier || '', '1.00', 'number', 'step="0.05" min="0.05"')) + ctl('Ghi chú', inp('em-note', m.note||'')),
-    actions: (m.multiplier ? btn('Bỏ hệ số', 'danger', '', 'closeDialog();delMultiplier(\''+esc(scope)+'\',\''+esc(scopeID)+'\')') : '') + btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'doEditMultiplier(\''+esc(scope)+'\',\''+esc(scopeID)+'\')') });
+    actions: (m.multiplier ? btn('Bỏ hệ số', 'danger', '', 'closeDialog();delMultiplier('+jsArg(scope)+','+jsArg(scopeID)+')') : '') + btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'doEditMultiplier('+jsArg(scope)+','+jsArg(scopeID)+')') });
 }
 async function doEditMultiplier(scope, scopeID){
   const mult = parseFloat(String(val('em-mult')).replace(',', '.'));
@@ -3281,7 +3285,7 @@ function pricingCredTab(providers){
        * ít dùng nhất. Bản trước để nó thứ 6 trên 8, nên phần bị cắt là hệ số
        * giá và nút bấm. */
       td(sourceNames(a.sources).map(s => code(s)).join(' ') || '-'),
-      td('<div class="row-actions">'+(a.status === 'gone' ? '' : btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\',\''+esc(a.id)+'\')'))+btn('Log', 'sm ghost', '', 'openLogs({auth_id:\''+esc(a.id)+'\'})')+'</div>', 'r'),
+      td('<div class="row-actions">'+(a.status === 'gone' ? '' : btn('Hệ số', 'sm', '', 'editMultiplier(\'upstream\','+jsArg(a.id)+')'))+btn('Log', 'sm ghost', '', 'openLogs({auth_id:'+jsArg(a.id)+'})')+'</div>', 'r'),
     ], a.id === credFocus ? 'expanded' : '', 'id="cred-'+esc(a.id)+'"');
   });
   return '<div class="toolbar" style="--tb-cols:minmax(220px,1.4fr) repeat(2,minmax(160px,1fr)) auto">'
@@ -3316,7 +3320,7 @@ function sourceCapsBlock(){
       td(fmtQuota(c.used, c.dimension)+' <span class="muted">('+fmtInt(pct)+'%)</span>', 'r'),
       td(fmtQuota(c.amount, c.dimension), 'r'),
       td(fmtInt(c.window_hours)+' giờ trượt', 'r'),
-      td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editSourceCap(\''+esc(c.ref)+'\')')+ibtn('trash', 'delSourceCap(\''+esc(c.ref)+'\')', 'sm', 'Bỏ trần')+'</div>', 'r'),
+      td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'editSourceCap('+jsArg(c.ref)+')')+ibtn('trash', 'delSourceCap('+jsArg(c.ref)+')', 'sm', 'Bỏ trần')+'</div>', 'r'),
     ], c.used >= c.amount ? 'expanded' : '');
   });
   return sectionHead('Trần trên nguồn', fmtInt(_sourceCaps.length)+' trần', 'Sức chứa của chính một credential hoặc cả nhà cung cấp, tính chung cho mọi key và mọi gói. Chạm trần thì nguồn bị loại khỏi danh sách chọn cho tới khi cửa sổ trượt nhả bớt.')
@@ -3463,7 +3467,7 @@ async function showLogOverrides(){
   try {
     const [cfg, ks] = await Promise.all([apiGet('/logs/config'), apiGet('/keys?limit=500')]);
     const keys = ks.keys || [];
-    const rows = (cfg.keys||[]).map(k => tr([td(two(esc(k.name||k.key_id), esc(k.key_id))), td(code(k.log_mode)), td(btn('Bỏ ghi đè', 'sm ghost', '', 'setKeyLogMode(\''+esc(k.key_id)+'\',\'\')'), 'r')]));
+    const rows = (cfg.keys||[]).map(k => tr([td(two(esc(k.name||k.key_id), esc(k.key_id))), td(code(k.log_mode)), td(btn('Bỏ ghi đè', 'sm ghost', '', 'setKeyLogMode('+jsArg(k.key_id)+',\'\')'), 'r')]));
     showDialog({ head:'Key ghi đè chế độ log', width: 620,
       body: table(['Key', 'Chế độ log', {c:'r', l:''}], rows, 'Chưa key nào ghi đè, tất cả theo toàn cục')
         + '<div style="display:flex;gap:8px;align-items:end"><div style="flex:1">'+ctl('Key', sel('lo-key', keys.map(k => [k.id, (k.name||'Key không tên')+' · '+k.masked]), ''))+'</div><div style="width:200px">'+ctl('Chế độ', sel('lo-mode', CHE_DO_LOG, 'full'))+'</div>'+btn('Đặt', 'primary', '', 'setKeyLogMode(val(\'lo-key\'),val(\'lo-mode\'))')+'</div>',
@@ -3662,7 +3666,7 @@ async function logDetail(requestID){
     const soLuot = attempts.length || (unrec ? 1 : 0);
     showDialog({ head: 'Request '+esc(Shared.maRequestNgan(log.request_id)), sub: fmtFull(log.started_at)+' · '+(log.stream ? 'Stream' : 'Non-stream')+' · '+esc(log.provider||'-')+' · Độ trễ '+(Shared.fmtMs(log.latency_ms)||'-')+' · TTFT '+(Shared.fmtMs(log.ttft_ms)||'-')+' · IP '+esc(log.client_ip||'-'), width: 960,
       body: '<div class="kv">'
-        + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\',\''+esc(log.key_id)+'\')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers(\''+esc(log.user_name)+'\')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
+        + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\','+jsArg(log.key_id)+')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers('+jsArg(log.user_name)+')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
         + '<div><label>Model</label>'+(modelChain([log.model_requested, log.model_resolved, log.sent_model], {title: tenTuKhai(log)}) || '<span>-</span>')+'</div>'
         + '<div><label>Credential đã phục vụ</label><span>'+(log.auth_id ? credCell(log.auth_id, log.auth_label, log.auth_base_url, log.provider) : '-')+'</span></div>'
         + '<div><label>Kết quả</label><span>'+resultCell(log)+(log.error_code ? ' <span class="code">'+esc(log.error_code)+'</span>' : '')+(meta ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(meta.long)+(meta.why ? ' · '+esc(meta.why) : '')+'</div>' : '')+(log.error_detail ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Nhà cung cấp báo: '+escFromHost(String(log.error_detail).slice(0, 300))+'</div>' : '')+lyDoThu+'</span></div>'
@@ -3674,7 +3678,7 @@ async function logDetail(requestID){
         + (chotRows.length ? sectionHead('Dòng chốt tiền', fmtInt(chotRows.length)+' dòng', '', '', 'ok', true) + table(['Loại dòng chốt', 'Lượt gọi', {c:'r', l:'Chi phí'}, 'Ghi chú'], chotRows) : '')
         + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText(unescapeFromHost(_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+unescapeFromHost(_detail.bodies.response||\'\'))')+'</div></div>'
         + '<div class="split"><div><p class="eyebrow" style="margin-bottom:6px">Yêu cầu · '+fmtInt(log.input_tokens)+' token</p><div id="dt-req"></div></div><div><p class="eyebrow" style="margin-bottom:6px">Phản hồi · '+fmtInt(log.output_tokens)+' token'+(log.stream ? ' · stream' : '')+'</p><div id="dt-res"></div></div></div>',
-      actions: btn('Làm sạch nội dung', '', 'trash', 'scrubLog(\''+esc(requestID)+'\')') + btn('Mở log của key này', '', 'logs', 'openLogs({key_id:\''+esc(log.key_id)+'\'})') + btn('Đóng', 'primary', '', 'closeDialog()') });
+      actions: btn('Làm sạch nội dung', '', 'trash', 'scrubLog('+jsArg(requestID)+')') + btn('Mở log của key này', '', 'logs', 'openLogs({key_id:'+jsArg(log.key_id)+'})') + btn('Đóng', 'primary', '', 'closeDialog()') });
     detailView('read');
   } catch(e){ fail(e); }
 }
@@ -3798,7 +3802,7 @@ function clusterExpandBtn(kind, t){
   if (!t || !t.is_cluster || !(t.members && t.members.length)) return '';
   const k = clusterKey(kind, t.credential_id, t.model);
   const open = !!_openClusters[k];
-  return '<div><button type="button" class="btn sm ghost cluster-btn" data-cluster-btn="'+esc(k)+'" onclick="clusterToggle(\''+esc(k)+'\')">'+(open ? 'Thu gọn' : 'Bung khoá')+'</button></div>';
+  return '<div><button type="button" class="btn sm ghost cluster-btn" data-cluster-btn="'+esc(k)+'" onclick="clusterToggle('+jsArg(k)+')">'+(open ? 'Thu gọn' : 'Bung khoá')+'</button></div>';
 }
 function clusterMemberRows(kind, t, midCols, toggleFn){
   if (!t || !t.is_cluster || !(t.members && t.members.length)) return '';
@@ -4359,7 +4363,7 @@ async function renderEmbeddings(){
   const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
   return {dock, body: '<span class="help">Plugin quét model embedding khai trong config.yaml của CPA, gọi thử một câu ngắn, rồi phục vụ.</span>'
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
-    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">input nhận mọi dạng của OpenAI (chuỗi, mảng chuỗi, mảng token), thêm mục nội dung <span class="mono">[[{"type":"text",…},{"type":"image_url",…}]]</span> cho một vector mỗi mục, và tài liệu chia đoạn <span class="mono">[["đoạn 1","đoạn 2"]]</span> cho một vector mỗi đoạn. Plugin tự chọn đường gọi hợp với model và dạng input.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng, không nằm trên cổng của CPA. Tên miền dùng chung với API phải chuyển riêng /v1/embeddings về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_embSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
@@ -4462,7 +4466,7 @@ async function renderRerank(){
   const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
   return {dock, body: '<span class="help">Plugin phục vụ cả /v1/rerank (chuẩn Cohere v1, Jina, Voyage, vLLM, TEI) và /v2/rerank (Cohere v2) trên cổng trang người dùng, nhận cả top_n lẫn top_k và tính tiền bằng đúng key, gói và bảng giá.</span>'
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
-    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + (urlV2 ? '<span class="help">Hỗ trợ thêm khuôn Cohere v2 tại <span class="mono">'+esc(urlV2)+'</span>. Tên miền dùng chung với API cần chuyển riêng /v1/rerank và /v2/rerank về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>' : '')
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_rrSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
     + sectionHead('Model rerank', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'rrScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
@@ -4545,7 +4549,7 @@ async function renderLive(){
   const marks = (ov.marks || []).sort();
   const sessRows = sessions.map(s => tr([
     td(code(s.id)),
-    td(s.key_id ? '<a onclick="navigate(\'key\',\''+esc(s.key_id)+'\')">'+esc(s.key_name || s.key_id)+'</a>' : '-'),
+    td(s.key_id ? '<a onclick="navigate(\'key\','+jsArg(s.key_id)+')">'+esc(s.key_name || s.key_id)+'</a>' : '-'),
     td(esc(s.model)),
     td('<span class="mono" style="font-size:12px">'+esc(Shared.maRequestNgan(s.credential_id || '-'))+'</span>'),
     td(agoCell(s.started_at)),
@@ -4556,7 +4560,7 @@ async function renderLive(){
   return {dock, body: '<span class="help">Plugin nối tới Google bằng khoá Gemini khai trong config.yaml của CPA hoặc nguồn riêng bên dưới. Mỗi lượt hỏi đáp của một phiên là một request: qua cổng nhận trước khi tới Google, chốt bằng số token Google khai cho lượt ấy.</span>'
     + (ov.config_error ? '<div class="note warn">'+esc(ov.config_error)+'</div>' : '')
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
-    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">Đúng đường WebSocket của Google, nên thư viện Gemini nào cũng dùng được: chỉ đổi base URL sang tên miền này và dùng key do plugin cấp, gửi bằng tiêu đề x-goog-api-key hoặc tham số ?key=. Tên model nhận cả tên khách gọi lẫn tên của Google. Model Live chỉ trả âm thanh: xin TEXT thì Google đóng phiên với mã 1007, muốn có chữ thì bật output_audio_transcription.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng. Tên miền dùng chung với API phải chuyển riêng đường /ws/google.ai.generativelanguage… về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng Python (google-genai)</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_liveSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
@@ -4615,7 +4619,7 @@ async function renderDecide(){
   return {dock, body: '<span class="help">Model quyết định trả lời các câu hỏi có kiểu (có/không, chọn một, chấm điểm) về một trạng thái, kèm xác suất, thay vì sinh chữ. Plugin chuyển request tới nguồn khai bên dưới và tính tiền theo token nhà cung cấp khai.</span>'
     + (ov.config_error ? '<div class="note warn">'+esc(ov.config_error)+'</div>' : '')
     + sectionHead('Địa chỉ cho khách', '', '', '', 'ok', true)
-    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">Thân request theo khuôn System One: model, state (chữ, hoặc mảng phần nội dung có ảnh cho model nhận ảnh) và questions là object khoá theo mã câu hỏi. Câu trả lời giữ nguyên khuôn của nhà cung cấp, trừ giá gốc và sổ thanh toán của nhà cung cấp trong usage.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng. Tên miền dùng chung với API phải chuyển riêng /v1/systemone về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_soSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
@@ -4810,7 +4814,7 @@ async function sourceSaved(path, form, saved, wasEdit, note){
       + (n('refused') ? ', '+fmtInt(n('refused'))+' khoá bị từ chối' : '')
       + (n('error') ? ', '+fmtInt(n('error'))+' khoá không hỏi được' : '') + '.',
     body: table([{l:'Thứ tự', c:'r', w:'70px'}, 'Credential', 'Kết quả', 'Lý do'], rows),
-    actions: btn('Đóng', '', '', 'closeDialog()') + btn('Sửa nguồn', 'primary', '', 'closeDialog();'+form+'(\''+esc(saved.id)+'\')'),
+    actions: btn('Đóng', '', '', 'closeDialog()') + btn('Sửa nguồn', 'primary', '', 'closeDialog();'+form+'('+jsArg(saved.id)+')'),
     width: 820,
   });
 }
@@ -5068,7 +5072,7 @@ function apiAddressRow(p, apiPort, s){
   else if (mode === 'quick') note = 'Đường hầm nhanh chỉ công bố trang người dùng, không công bố API. Khách cần một tên miền cho API, xem hướng dẫn bên dưới.';
   else { url = 'http://<IP máy chủ>:'+apiPort+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
   return sectionHead('Địa chỉ API cho khách', '', '', '', 'ok', true)
-    + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText(\''+esc(url)+'\')') : '')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">'+esc(note)+' Đây là base URL khách điền vào client, kèm key do plugin cấp.</span>';
 }
 function portalGuide(p, apiPort, s){
@@ -5153,7 +5157,7 @@ async function sysPortal(s){
   const on = new Set(userCols.length ? userCols : ['time','key','model','provider','result','latency','input','output','cost']);
   return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
-    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText(\''+esc(p.public_url||'')+'\')')+btn('Mở', 'sm', 'open', 'window.open(\''+esc(p.public_url||'')+'\',\'_blank\')')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
     + apiAddressRow(p, r.api_port, s)
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
@@ -5210,7 +5214,7 @@ async function sysAudit(){
   const q = auditFilter.q.toLowerCase();
   const list = (r.audit||[]).filter(a => !q || (a.actor+' '+a.action+' '+a.detail+' '+a.key_id+' '+a.user_id+' '+a.ip).toLowerCase().includes(q));
   const actions = [...new Set((r.audit||[]).map(a => a.action))].sort();
-  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\',\''+esc(a.key_id)+'\')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
+  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
     + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống') + '<div class="pagination"><span>'+fmtInt(list.length)+' dòng · Giữ vĩnh viễn</span></div>';
 }
@@ -5218,7 +5222,7 @@ function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')|
 async function sysReferral(){
   const [c, rep] = await Promise.all([apiGet('/referral/config'), apiGet('/referral/report')]);
   const cfg = c.config || {};
-  const rows = (rep.report||[]).map(x => tr([td('<a onclick="openUsers(\''+esc(x.username||'')+'\')">'+esc(x.username||x.user_id)+'</a>'), td(fmtInt(x.invites), 'r'), td(fmtInt(x.payouts), 'r'), td(money(x.total_reward), 'r'), td(agoCell(x.last_at), 'r')]));
+  const rows = (rep.report||[]).map(x => tr([td('<a onclick="openUsers('+jsArg(x.username||'')+')">'+esc(x.username||x.user_id)+'</a>'), td(fmtInt(x.invites), 'r'), td(fmtInt(x.payouts), 'r'), td(money(x.total_reward), 'r'), td(agoCell(x.last_at), 'r')]));
   /* TẦNG % LÀ MỘT DÃY CÓ THỨ TỰ, không phải một danh sách chọn: không có nguồn
    * nào để tick, và bậc 1 khác bậc 2. Nên đây không phải bộ chọn mà là một bảng
    * nhập từng bậc, mỗi bậc một dòng, có nút thêm và bỏ.
@@ -5353,7 +5357,7 @@ async function sysTheme(){
   _bg = await apiGet('/ui/background');
   const cur = _bg.current || 'grid';
   const cards = (_bg.presets||[]).map(p =>
-    '<button class="bg-card'+(p.name === cur ? ' on' : '')+'" onclick="pickBackground(\''+esc(p.name)+'\')">'
+    '<button class="bg-card'+(p.name === cur ? ' on' : '')+'" onclick="pickBackground('+jsArg(p.name)+')">'
       + '<span class="bg-preview" style="'+esc(p.css)+'"></span>'
       + '<span class="meta"><b>'+esc(p.label)+'</b><small>'+esc(p.note)+'</small></span></button>').join('');
   const upload = '<button class="bg-card'+(cur === 'upload' ? ' on' : '')+'"'

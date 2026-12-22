@@ -121,9 +121,43 @@ func TestPhanLoaiKhungCuaKhach(t *testing.T) {
 	}
 }
 
+func TestDemChuKhachGui(t *testing.T) {
+	for in, want := range map[string]int64{
+		`{"client_content":{"turns":[{"parts":[{"text":"chào"}]}]}}`: 4,
+		`{"realtime_input":{"text":"alo"}}`:                          3,
+		`{"tool_response":{"a":1}}`:                                  7,
+		`{"toolResponse":{"a":"\u00e0\u00e1"}}`:                      10,
+		`{"toolResponse":{"a":"àá"}}`:                                10,
+		`{"clientContent":{"turns":[{"parts":[{"text":"chào"},{"inlineData":{"data":"QUFBQUFB"}}]},{"parts":[{"text":"em"}]}]}}`: 6,
+		`{"realtimeInput":{"text":"alo"}}`:              3,
+		`{"realtimeInput":{"audio":{"data":"QUFBQQ"}}}`: 0,
+		`{"toolResponse":{"a":1}}`:                      7,
+		`hỏng`:                                          0,
+	} {
+		if text, tool := inputChars([]byte(in)); text+tool != want {
+			t.Errorf("%s: đếm %d, muốn %d", in, text+tool, want)
+		}
+	}
+	ảnh := `{"toolResponse":{"functionResponses":[{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("QUJD", 50_000) + `"}}]}]}}`
+	if _, tool := inputChars([]byte(ảnh)); tool > 300 {
+		t.Errorf("ảnh base64 trong kết quả công cụ bị đếm %d ký tự chữ", tool)
+	}
+	for _, in := range []string{`{"client_content":{}}`, `{"realtime_input":{}}`, `{"tool_response":{}}`} {
+		if classifyClient([]byte(in)) != clientInput {
+			t.Errorf("%s: không nhận ra nội dung của khách", in)
+		}
+	}
+	if b := inputBody([]byte(`{"realtime_input":{"audio":{"data":"AAAA"}}}`)); strings.Contains(string(b), "AAAA") {
+		t.Errorf("âm thanh lọt vào thân lưu log: %s", b)
+	}
+	if m, err := parseSetup([]byte(`{"setup":{"model":"m","session_resumption":{"handle":"h1"}}}`)); err != nil || m.handle != "h1" {
+		t.Errorf("không đọc được session_resumption: %+v %v", m, err)
+	}
+}
+
 func TestDocKhungNhaCungCap(t *testing.T) {
 	m, ok := parseServer([]byte(`{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":548,"responseTokenCount":25,"totalTokenCount":573,"thoughtsTokenCount":32,"promptTokensDetails":[{"modality":"TEXT","tokenCount":306},{"modality":"AUDIO","tokenCount":242}]}}`))
-	if !ok || !m.turnComplete() || m.hasContent() || m.UsageMetadata == nil || m.UsageMetadata.response() != 25 {
+	if !ok || !m.turnComplete() || m.startsTurn() || m.UsageMetadata == nil || m.UsageMetadata.response() != 25 {
 		t.Fatalf("khung usage: %+v", m)
 	}
 	if n := usageNote(*m.UsageMetadata); n != "Gemini Live, vào TEXT 306 + AUDIO 242" {
@@ -131,15 +165,14 @@ func TestDocKhungNhaCungCap(t *testing.T) {
 	}
 	for _, in := range []string{
 		`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"data":"AA"}}]}}}`,
-		`{"serverContent":{"outputTranscription":{"text":"chào"}}}`,
 		`{"toolCall":{"functionCalls":[{"name":"f"}]}}`,
 	} {
-		if m, _ := parseServer([]byte(in)); !m.hasContent() {
+		if m, _ := parseServer([]byte(in)); !m.startsTurn() {
 			t.Errorf("%s: không nhận ra nội dung", in)
 		}
 	}
-	for _, in := range []string{`{"setupComplete":{}}`, `{"serverContent":{"generationComplete":true}}`, `{"toolCall":null}`} {
-		if m, _ := parseServer([]byte(in)); m.hasContent() {
+	for _, in := range []string{`{"setupComplete":{}}`, `{"serverContent":{"outputTranscription":{"text":"chào"}}}`, `{"serverContent":{"generationComplete":true}}`, `{"toolCall":null}`} {
+		if m, _ := parseServer([]byte(in)); m.startsTurn() {
 			t.Errorf("%s: nhận nhầm là nội dung", in)
 		}
 	}

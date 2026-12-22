@@ -50,7 +50,7 @@ import (
 //  3. `RequestHeaders` là header GỐC của client, không phải header đã viết lại
 //     để gửi lên nhà cung cấp, nên chuỗi key của người gọi còn nguyên trong đó.
 //     Ba dạng thấy được: `Authorization`, `X-Api-Key`, `X-Goog-Api-Key`, đúng
-//     ba dạng `extractKey` đã xử lý.
+//     ba dạng `request.ExtractKey` đã xử lý.
 //  4. Hook này KHÔNG chạy `request.intercept_before`, và `Engine.Body` trả
 //     `noChange` khi mã request không có trong bộ nhớ, nên một lượt liệt kê
 //     model không sinh ra hàng request rỗng nào trong sổ.
@@ -108,7 +108,7 @@ func (a *App) lọcDanhSáchModel(payload []byte) ([]byte, bool) {
 	if headerValue(in.RequestHeaders, catalog.InternalSyncHeader) != "" {
 		return nil, false
 	}
-	plaintext := extractKey(in.RequestHeaders, nil)
+	plaintext := request.ExtractKey(in.RequestHeaders)
 	if plaintext == "" {
 		return nil, false
 	}

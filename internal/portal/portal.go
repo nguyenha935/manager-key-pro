@@ -227,7 +227,7 @@ func StartWith(db *store.DB, cfg Config) (*Server, error) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// Ba tuyến ĐI VÀO bị đếm lượt; đăng xuất thì không, nó không tốn gì và
+	// Các tuyến BĂM MẬT KHẨU bị đếm lượt (đổi mật khẩu ở dưới cũng vậy); đăng xuất thì không, nó không tốn gì và
 	// chặn nó chỉ làm người đang đăng nhập không ra được.
 	mux.HandleFunc("POST /auth/register", s.chặnXácThực(s.authRegister))
 	mux.HandleFunc("POST /auth/login", s.chặnXácThực(s.authLogin))
@@ -240,6 +240,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /auth/telegram/start", s.chặnXácThực(s.telegramStart))
 	mux.HandleFunc("GET /auth/telegram/poll", s.chặnNhóm("tg-poll", settingTelegramPollRPM,
 		DefaultTelegramPollRPM, "trang hỏi Telegram quá dày, thử lại sau một phút", s.telegramPoll))
+	mux.HandleFunc("POST /auth/telegram/confirm", s.chặnXácThực(s.telegramConfirm))
 
 	mux.HandleFunc("GET /me", s.meProfile)
 	mux.HandleFunc("GET /me/wallet", s.meWallet)
@@ -264,7 +265,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /me/keys/packages/priority", s.mePackagePriority)
 	mux.HandleFunc("POST /me/keys/packages/remove", s.mePackageRemove)
 	mux.HandleFunc("POST /me/orders", s.meBuy)
-	mux.HandleFunc("POST /me/set-password", s.meSetPassword)
+	mux.HandleFunc("POST /me/set-password", s.chặnXácThực(s.meSetPassword))
 	mux.HandleFunc("POST /me/logout-others", s.meLogoutOthers)
 
 	// HAI TUYẾN NÀY BỊ CHẶN TẦN SUẤT. Chúng là mặt công khai duy nhất của hệ,

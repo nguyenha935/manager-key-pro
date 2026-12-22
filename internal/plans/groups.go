@@ -382,21 +382,28 @@ func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewe
 	// ra mà sổ không nói con số vì sao tụt về 0 là một khoảng trống người đọc
 	// sổ không tự lấp được.
 	errTx := db.Tx(func(tx *sql.Tx) error {
-		var usedBefore int64
+		// Phần đã dùng mang nhãn chu kỳ của nó (used_cycle). Lượt chạy qua ranh
+		// giới chốt SAU mốc đóng thì applyUsed đã ghi nó vào chu kỳ mới, trong
+		// khi hàng còn chưa được đẩy: phần ấy phải ở lại. Bản trước đưa về 0 vô
+		// điều kiện, nên cả chùm lượt gọi sát mốc được dùng miễn phí.
+		var used, usedCycle int64
 		if errRead := tx.QueryRow(
-			`SELECT `+sqlUsedEffective+` FROM key_packages WHERE id = ?`,
-			append(usedEffectiveArgs(now), keyPackageID)...).
-			Scan(&usedBefore); errRead != nil {
+			`SELECT used_amount, used_cycle FROM key_packages WHERE id = ?`, keyPackageID).
+			Scan(&used, &usedCycle); errRead != nil {
 			return fmt.Errorf("đọc phần đã dùng của chu kỳ cũ: %w", errRead)
+		}
+		cleared, kept := used, int64(0)
+		if usedCycle >= expectedCycleEnd {
+			cleared, kept = 0, used
 		}
 		result, errExec := tx.Exec(`
 			UPDATE key_packages
-			SET cycle_start = ?, cycle_end = ?, used_amount = 0, used_cycle = ?,
+			SET cycle_start = ?, cycle_end = ?, used_amount = ?, used_cycle = MAX(used_cycle, ?),
 				status = CASE WHEN status IN ('exhausted','awaiting_renewal')
 						 THEN 'active' ELSE status END,
 				updated_at = ?
 			WHERE id = ? AND cycle_end = ? AND quota_mode = 'rolling'`,
-			expectedCycleEnd, newEnd, expectedCycleEnd, now, keyPackageID, expectedCycleEnd)
+			expectedCycleEnd, newEnd, kept, expectedCycleEnd, now, keyPackageID, expectedCycleEnd)
 		if errExec != nil {
 			return fmt.Errorf("làm mới chu kỳ: %w", errExec)
 		}
@@ -419,8 +426,8 @@ func RenewCAS(db *store.DB, keyPackageID string, expectedCycleEnd int64) (renewe
 		if _, errLedger := tx.Exec(`
 			INSERT INTO quota_ledger (key_package_id, key_id, request_id, action,
 				delta, used_after, actor, created_at)
-			VALUES (?, ?, '', ?, ?, 0, 'cycle', ?)`,
-			keyPackageID, keyID, ActionCycle, -usedBefore, expectedCycleEnd); errLedger != nil {
+			VALUES (?, ?, '', ?, ?, ?, 'cycle', ?)`,
+			keyPackageID, keyID, ActionCycle, -cleared, kept, expectedCycleEnd); errLedger != nil {
 			return fmt.Errorf("ghi dấu mốc chu kỳ: %w", errLedger)
 		}
 		return nil

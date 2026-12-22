@@ -72,7 +72,9 @@ type Service struct {
 
 type pin struct {
 	credentialID string
-	until        int64
+	// context là ngữ cảnh của phiên lúc ghim, xem session.context.
+	context int64
+	until   int64
 }
 
 // New dựng đường Live.
@@ -267,14 +269,14 @@ func (s *Service) rest(id string, d time.Duration) {
 	s.cool[id] = store.Now() + d.Milliseconds()
 }
 
-func (s *Service) pin(handle, credentialID string) {
-	if handle == "" || credentialID == "" {
+func (s *Service) pin(handle string, p pin) {
+	if handle == "" || p.credentialID == "" {
 		return
 	}
 	now := store.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.pins) >= maxPins {
+	if _, cũ := s.pins[handle]; !cũ && len(s.pins) >= maxPins {
 		for h, p := range s.pins {
 			if p.until <= now {
 				delete(s.pins, h)
@@ -290,20 +292,19 @@ func (s *Service) pin(handle, credentialID string) {
 			delete(s.pins, oldest)
 		}
 	}
-	s.pins[handle] = pin{credentialID: credentialID, until: now + resumeTTL.Milliseconds()}
+	p.until = now + resumeTTL.Milliseconds()
+	s.pins[handle] = p
 }
 
-func (s *Service) pinned(handle string) string {
-	if handle == "" {
-		return ""
-	}
+// pinned trả chỗ ghim của một handle, rỗng khi không có hoặc đã hết hạn.
+func (s *Service) pinned(handle string) pin {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pins[handle]
 	if !ok || p.until <= store.Now() {
-		return ""
+		return pin{}
 	}
-	return p.credentialID
+	return p
 }
 
 func logf(format string, args ...any) { log.Printf("[mkp] live: "+format, args...) }

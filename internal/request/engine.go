@@ -207,7 +207,10 @@ type flow struct {
 	// khai từng phần, và lớn nhất đúng cho cả hai.
 	Usage       usageAccumulator
 	ServedChars int64
-	Frames      int
+	// MeasuredInput và MeasuredOutput là token plugin đo được mà không qua ký
+	// tự (âm thanh của Live), xem tokens.ReconcileInput.
+	MeasuredInput, MeasuredOutput int64
+	Frames                        int
 
 	FirstChunkAt int64
 	ResponseBuf  []byte

@@ -59,6 +59,13 @@ type session struct {
 	cred     catalog.ConfigCredential
 	turn     *turn
 	turns    int
+	// context là số token ngữ cảnh của phiên theo lời khai gần nhất: Google tính
+	// lại toàn bộ ngữ cảnh ở mỗi lượt. handle là handle nối lại mới nhất; ngữ
+	// cảnh được ghim theo nó, để phiên nối lại không bắt đầu từ 0.
+	context int64
+	handle  string
+	// carry là số ký tự chữ khách đã gửi mà chưa lượt nào nhận, chờ lượt kế.
+	carry int64
 }
 
 // turn là một lượt đang mở, tức một hàng request chưa chốt.
@@ -73,6 +80,12 @@ type turn struct {
 	// đầu hoặc khi phiên đóng.
 	completed  bool
 	transcript strings.Builder
+	// audioMs, chars: phần model đã gửi cho khách trong lượt. Chỉ dùng khi lượt
+	// kết thúc mà nhà cung cấp chưa khai số, xem session.finish.
+	audioMs, chars int64
+	// inputChars: số ký tự chữ khách gửi trong lượt, cũng chỉ dùng lúc ấy.
+	// lateChars là phần gửi SAU khi model đã trả lời: chữ của lượt kế.
+	inputChars, lateChars int64
 }
 
 // ending là lý do một phiên kết thúc, và cách chốt lượt đang dở của nó.
@@ -393,7 +406,8 @@ func (sess *session) openTurn(body []byte) *ending {
 	sess.mu.Lock()
 	sess.turns++
 	sess.scope = adm.Scope
-	sess.turn = &turn{requestID: id, n: sess.turns}
+	sess.turn = &turn{requestID: id, n: sess.turns, inputChars: sess.carry}
+	sess.carry = 0
 	sess.mu.Unlock()
 	return nil
 }
@@ -421,11 +435,32 @@ func (sess *session) pumpUp(ctx context.Context, ends chan<- ending) {
 				ends <- *end
 				return
 			}
+			sess.noteInput(data)
 		}
 		if err := sess.upstream.Write(ctx, typ, data); err != nil {
 			ends <- sess.upstreamEnding(err)
 			return
 		}
+	}
+}
+
+// noteInput ghi phần chữ của một khung khách vào lượt đang mở.
+//
+// Chữ gửi khi model đã trả lời là lời hỏi của lượt KẾ, dù lượt cũ còn mở chờ lời
+// khai. Lượt cũ được khai số thì phần ấy chuyển sang lượt kế, xem observe. Kết
+// quả công cụ thì luôn thuộc lượt đã gọi công cụ.
+func (sess *session) noteInput(data []byte) {
+	text, tool := inputChars(data)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	t := sess.turn
+	if t == nil {
+		sess.carry += text + tool
+		return
+	}
+	t.inputChars += text + tool
+	if t.delivered {
+		t.lateChars += text
 	}
 }
 
@@ -447,9 +482,7 @@ func (sess *session) pumpDown(ctx context.Context, ends chan<- ending) {
 				ends <- *end
 				return
 			}
-			if h := msg.resumeHandle(); h != "" {
-				sess.svc.pin(h, sess.cred.ID)
-			}
+			sess.pinHandle(msg)
 		}
 		errWrite := sess.client.Write(ctx, typ, data)
 		for _, t := range done {
@@ -463,6 +496,23 @@ func (sess *session) pumpDown(ctx context.Context, ends chan<- ending) {
 	}
 }
 
+// pinHandle ghim credential và ngữ cảnh của phiên theo handle nối lại, khi có
+// handle mới hoặc khi ngữ cảnh vừa được khai lại.
+func (sess *session) pinHandle(msg serverMsg) {
+	h := msg.resumeHandle()
+	if h == "" && msg.UsageMetadata == nil {
+		return
+	}
+	sess.mu.Lock()
+	if h != "" {
+		sess.handle = h
+	}
+	p := pin{credentialID: sess.cred.ID, context: sess.context}
+	h = sess.handle
+	sess.mu.Unlock()
+	sess.svc.pin(h, p)
+}
+
 // observe ghi một khung của nhà cung cấp vào lượt đang mở. Trả lượt vừa đủ
 // điều kiện chốt.
 //
@@ -471,7 +521,7 @@ func (sess *session) pumpDown(ctx context.Context, ends chan<- ending) {
 // lượt nào mở cũng vậy: tiền ấy nhà cung cấp đã tính.
 func (sess *session) observe(msg serverMsg) ([]*turn, *ending) {
 	var done []*turn
-	content := msg.hasContent()
+	content := msg.startsTurn()
 	body := []byte(`{"serverContent":"model tự mở lượt"}`)
 	var end *ending
 	switch {
@@ -496,16 +546,19 @@ func (sess *session) observe(msg serverMsg) ([]*turn, *ending) {
 	if tx := msg.transcript(); tx != "" && utf8.RuneCountInString(t.transcript.String()) < transcriptCap {
 		t.transcript.WriteString(tx)
 	}
+	ms, chars := msg.output()
+	t.audioMs, t.chars = t.audioMs+ms, t.chars+chars
 	if msg.UsageMetadata != nil {
 		u := *msg.UsageMetadata
 		t.usage = &u
+		sess.context = u.PromptTokenCount + u.response()
 	}
 	if msg.turnComplete() {
 		t.completed = true
 	}
 	if t.completed && t.usage != nil {
 		done = append(done, t)
-		sess.turn = nil
+		sess.turn, sess.carry = nil, sess.carry+t.lateChars
 	}
 	return done, nil
 }
@@ -571,8 +624,24 @@ func (sess *session) finish(t *turn, e ending) {
 			Thoughts: u.ThoughtsTokenCount,
 		}
 		res.UsageNote = usageNote(*u)
-	} else if t.completed {
-		res.UsageNote = "nhà cung cấp đã báo hoàn tất lượt nhưng không gửi usageMetadata"
+	} else if t.delivered {
+		// Khách đã nhận câu trả lời mà lời khai chưa tới: nó chỉ đi cùng khung
+		// turnComplete, sau tiếng cuối cùng. Bản trước coi lượt ấy là 0 token,
+		// nên cúp máy ngay khi nghe xong là dùng miễn phí. Chiều ra tính từ
+		// chính âm thanh và chữ đã gửi; chiều vào là ngữ cảnh phiên theo lời
+		// khai gần nhất cộng phần chữ khách gửi trong lượt. Phiên mới chưa có
+		// lời khai nào thì ngữ cảnh là 0, không đoán từ khung setup.
+		sess.mu.Lock()
+		res.ContextTokens = sess.context
+		sess.mu.Unlock()
+		res.TextChars, res.InputChars = t.chars, t.inputChars
+		res.AudioTokens = max(1, t.audioMs*audioTokensPerSecond/1000)
+		why := "lượt kết thúc trước khi nhà cung cấp khai số"
+		if t.completed {
+			why = "nhà cung cấp đã báo hoàn tất lượt nhưng không gửi usageMetadata"
+		}
+		res.UsageNote = fmt.Sprintf("%s; ngữ cảnh phiên %d token, khách gửi %d ký tự, model gửi %.1f giây âm thanh và %d ký tự",
+			why, res.ContextTokens, t.inputChars, float64(t.audioMs)/1000, t.chars)
 	}
 	sess.svc.Engine.FinishLive(res)
 }

@@ -92,7 +92,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
 		return
 	}
-	body, werr := readBody(w, r)
+	plaintext, refused := request.KnownKey(s.DB, r, maxRequestBytes)
+	if refused != nil {
+		writeError(w, refused.HTTPStatus, string(refused.Code), refused.Message, 0)
+		return
+	}
+	body, xong, werr := readBody(w, r)
+	defer xong()
 	if werr != nil {
 		writeError(w, werr.status, werr.code, werr.message, 0)
 		return
@@ -108,11 +114,6 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.multipart, req.parts, req.headers = multi, parts, optionalHeaders(r.Header)
-	plaintext := request.ExtractKey(r.Header)
-	if plaintext == "" {
-		writeError(w, http.StatusUnauthorized, "invalid_api_key", "thiếu key", 0)
-		return
-	}
 
 	requestID := request.NewID()
 	admitBody := body
@@ -135,6 +136,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Headers: r.Header, Body: admitBody, PreMeasured: preMeasured,
 		Metadata: map[string]any{"request_path": r.URL.Path},
 	})
+	xong()
 	switch {
 	case adm.KeyErr != nil:
 		writeError(w, http.StatusServiceUnavailable, string(outcome.CodeAccountingUnavailable),
@@ -253,6 +255,13 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 					ResponseNote: string(res.body),
 				},
 				body: res.body,
+			}
+		}
+		if request.ClientGone(ctx) {
+			return served{
+				result: request.DecideResult{AuthID: c.up.ID, HTTPStatus: request.StatusClientGone,
+					Canceled: true, Error: request.ClientGoneMessage},
+				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
 			}
 		}
 		status := res.status

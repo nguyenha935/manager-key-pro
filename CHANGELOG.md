@@ -16,6 +16,31 @@
 
 ### Sửa lỗi
 
+- **Khoá chỉ gửi trên địa chỉ (`?key=`, `?auth_token=`) không còn được nhận.** Nó
+  qua được bước xác thực nhưng cổng nhận không thấy, nên request được phục vụ
+  không hạn mức, không log, không tính tiền. Trình khách phải gửi khoá trong tiêu
+  đề `Authorization`, `x-api-key` hoặc `x-goog-api-key`; riêng Gemini Live vẫn
+  nhận `?key=`.
+- **Ví không đủ trả một lượt thì thu hết phần còn lại.** Trước đây cả khoản bị bỏ
+  và số dư đứng yên, nên lượt sau lại qua. Phần thiếu ghi vào "không thu được". Hệ
+  số hold bằng 0 cũng không còn phục vụ ví đã cạn.
+- **Lượt chốt ngay sau mốc chu kỳ không bị xoá khỏi hạn mức** khi chu kỳ được đẩy.
+- **Gemini Live: cúp máy trước khi nhà cung cấp khai số vẫn tính tiền**, theo số
+  giây âm thanh đã phát (25 token một giây), ngữ cảnh của phiên ở lời khai gần
+  nhất và phần chữ khách gửi. Ngữ cảnh đi theo handle nối lại. Âm thanh khách gửi
+  trong lượt ấy không tính được, nên không thu.
+- **Tên model của khách không chạy được mã trong trang quản trị.** Dữ liệu đặt vào
+  `onclick` đi qua `Shared.jsArg`; webcheck canh cả hai trang. Nhãn trong ô chọn
+  cũng được mã hoá.
+- **Người không có key không làm cạn bộ nhớ máy chủ được nữa.** Embeddings, Rerank
+  và System One kiểm key trước khi đọc thân; số lượt giải nén và băm mật khẩu cùng
+  lúc có trần; đổi mật khẩu chịu trần tần suất của đăng nhập; tên model tối đa 200
+  ký tự, tên key 200 ký tự, danh sách IP 200 dòng.
+- **Khách đóng kết nối giữa chừng không làm credential nghỉ 30 giây với mọi khách
+  khác** ở Embeddings, Rerank và System One. Lượt ấy ghi là khách huỷ.
+- **Đăng nhập bằng Telegram cần gõ mã 6 số bot gửi.** Trước đây ai gửi được link
+  cho người khác bấm Start là vào được tài khoản của họ. Tuyến mới:
+  `POST /auth/telegram/confirm`.
 - **Bản phát hành cài được từ kho plugin của CPA.** Tệp nén thiếu số phiên bản
   trong tên và thư viện bên trong mang tên khác khuôn, nên trình cài của CPA từ
   chối cả hai. Giờ `scripts/dong-goi` đóng gói đúng khuôn, có đủ linux amd64 và

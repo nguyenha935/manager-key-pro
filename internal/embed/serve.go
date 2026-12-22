@@ -132,6 +132,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
 		return
 	}
+	plaintext, refused := request.KnownKey(s.DB, r, maxRequestBytes)
+	if refused != nil {
+		writeError(w, refused.HTTPStatus, string(refused.Code), refused.Message, 0)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -146,11 +151,6 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req, errParse := parseEmbedRequest(body)
 	if errParse != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", errParse.Error(), 0)
-		return
-	}
-	plaintext := request.ExtractKey(r.Header)
-	if plaintext == "" {
-		writeError(w, http.StatusUnauthorized, "invalid_api_key", "thiếu key", 0)
 		return
 	}
 
@@ -283,6 +283,13 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				continue
 			}
 			break
+		}
+		if request.ClientGone(ctx) {
+			return served{
+				result: request.EmbedResult{AuthID: c.cred.ID, HTTPStatus: request.StatusClientGone,
+					Canceled: true, Error: request.ClientGoneMessage},
+				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
+			}
 		}
 		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
 			s.record(c.t, protocol, req, res, verdict, c.multiMember)

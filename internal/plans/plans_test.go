@@ -779,8 +779,8 @@ func TestLamMoiChuKyGhiDauMocVaoSo(t *testing.T) {
 	// cửa sổ cũ rồi ngủ qua ranh giới: phần đã tiêu phải nằm TRƯỚC mốc đóng.
 	end := store.Now() - 1000
 	if _, err := db.SQL().Exec(
-		`UPDATE key_packages SET cycle_start = ?, cycle_end = ? WHERE id = ?`,
-		end-hourMillis, end, line.ID); err != nil {
+		`UPDATE key_packages SET cycle_start = ?, cycle_end = ?, used_cycle = ? WHERE id = ?`,
+		end-hourMillis, end, end-hourMillis, line.ID); err != nil {
 		t.Fatalf("kéo chu kỳ: %v", err)
 	}
 	if _, err := db.SQL().Exec(

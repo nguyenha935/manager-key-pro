@@ -95,13 +95,16 @@ func moveInput(keyPackageID string, amount int64, meta money.MoveMeta) plans.Mov
 	}
 }
 
-// walletAdapter cho gói tiền dùng ví. Đúng một hàm, vì ví chỉ có đúng một
-// đường đổi số dư.
+// walletAdapter cho gói tiền dùng ví: một đường đổi số dư, một đường đọc.
 type walletAdapter struct{}
 
 func (walletAdapter) Adjust(tx *sql.Tx, userID string, delta int64,
 	reason, refID, channel, keyID string) (int64, error) {
 	return account.AdjustBalance(tx, userID, delta, reason, refID, channel, keyID)
+}
+
+func (walletAdapter) Spendable(tx *sql.Tx, userID string) (int64, error) {
+	return account.Spendable(tx, userID)
 }
 
 // gateAdapter chạy các phép canh của cổng vào theo đúng thứ tự đã định.
