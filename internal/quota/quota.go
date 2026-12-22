@@ -198,9 +198,10 @@ func ParseResetTime(raw string) int64 {
 	return at.UnixMilli()
 }
 
-// ResetAfterSeconds đổi "còn bao nhiêu giây nữa thì làm mới" thành một mốc.
+// ResetAfterSeconds đổi "còn bao nhiêu giây nữa thì làm mới" thành một mốc. Còn 0 giây là
+// làm mới ngay bây giờ; số âm và NaN là không có mốc.
 func ResetAfterSeconds(seconds float64, now int64) int64 {
-	if seconds <= 0 || now <= 0 {
+	if math.IsNaN(seconds) || seconds < 0 || now <= 0 {
 		return 0
 	}
 	return now + int64(seconds*1000)

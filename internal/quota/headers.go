@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // FromHeaders đọc hạn mức từ tiêu đề phản hồi của nhà cung cấp.
@@ -155,7 +156,8 @@ func parseFloatHeader(h map[string]string, key string) (float64, bool) {
 	return v, true
 }
 
-// resetMaybeSeconds đọc một trường mốc làm mới về được CẢ HAI dạng.
+// resetMaybeSeconds đọc một trường mốc làm mới viết theo cả ba lối: mốc tuyệt đối, số giây
+// còn lại, và khoảng thời gian như "6m0s" (lối của OpenAI).
 //
 // Đo trên nhật ký máy này: Anthropic-Ratelimit-Requests-Reset về vừa dạng mốc
 // RFC 3339 (đúng cách Anthropic công bố) vừa dạng số nguyên nhỏ như 1, 25, 55
@@ -168,13 +170,11 @@ func parseFloatHeader(h map[string]string, key string) (float64, bool) {
 // nhau gần bốn trăm lần, nên ngưỡng nằm giữa mà không chạm vào khoảng nào.
 func resetMaybeSeconds(raw string, now int64) int64 {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
+	if sec, err := strconv.ParseFloat(raw, 64); err == nil && sec < 1e9 {
+		return ResetAfterSeconds(sec, now)
 	}
-	if isAllDigits(raw) {
-		if sec, err := strconv.ParseFloat(raw, 64); err == nil && sec > 0 && sec < 1e9 {
-			return ResetAfterSeconds(sec, now)
-		}
+	if d, err := time.ParseDuration(raw); err == nil {
+		return ResetAfterSeconds(d.Seconds(), now)
 	}
 	return ParseResetTime(raw)
 }
