@@ -116,6 +116,8 @@ func newHarness(t *testing.T) *harness {
 		Settings: settingsAdapter{db: db},
 	}
 	app.booted = true
+	app.nay = đờiMới()
+	t.Cleanup(func() { app.nay.đóng(closeWait) })
 
 	h := &harness{t: t, app: app, engine: app.Engine, db: db}
 	h.seedPricing()

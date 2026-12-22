@@ -2,8 +2,19 @@ package plugin
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+// TestBietPluginQuiesce: CPA gọi plugin.quiesce ở bản cũ trước khi nạp bản mới.
+// Trả "không biết phương thức" thì CPA nạp bản mới đè lên một bản cũ còn giữ cổng
+// và tệp dữ liệu. Chưa gắn lõi thì câu trả lời đúng là "chưa sẵn sàng".
+func TestBietPluginQuiesce(t *testing.T) {
+	raw, err := handleMethod("plugin.quiesce", nil)
+	if err != nil || !strings.Contains(string(raw), `"not_ready"`) {
+		t.Fatalf("plugin.quiesce trả %s %v", raw, err)
+	}
+}
 
 // TestKhaiNangLucChonCredentialQuaMoiBacUuTien canh một cờ mà thiếu nó thì
 // tính năng chết LẶNG.

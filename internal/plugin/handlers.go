@@ -15,6 +15,7 @@ type Handlers interface {
 	SchedulerPick(payload []byte) ([]byte, error)
 	ManagementRegister() ([]byte, error)
 	ManagementHandle(payload []byte) ([]byte, error)
+	Quiesce() ([]byte, error)
 	Close() error
 }
 

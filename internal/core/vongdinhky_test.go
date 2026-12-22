@@ -2,45 +2,51 @@ package core
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// VÒNG ĐỊNH KỲ CHỈ ĐƯỢC BẬT MỘT LẦN, VÀ CHỈ Ở MỘT CHỖ.
+// MỌI VIỆC NỀN CỦA LÕI PHẢI THUỘC MỘT ĐỜI.
 //
 // Phép kiểm này đọc chính mã nguồn, vì thứ phải canh là một tính chất của cấu
-// trúc mã chứ không của một lời gọi: Handlers.Reconfigure gọi
-// `go h.App.firstRefresh()` mỗi lần máy chủ nạp lại cấu hình, nên một lời gọi
-// `go a.xxxLoop()` nằm trần trong firstRefresh là rò một vòng mỗi lần nạp lại.
+// trúc mã chứ không của một lời gọi. Hai cái giá đã trả cho một `go` trần:
 //
-// Cái giá đã trả cho việc không có chốt này: khoảng 160 vòng dò hạn mức cùng
-// chạy trên máy thật, 194 lần dò thất bại trong 180 giây trên đúng hai
-// credential, tức 3.880 một giờ, trong khi một vòng năm phút chỉ cho 12. Vòng
-// sáu giờ đã rò y như vậy từ lâu hơn nữa và không ai thấy, vì mọi việc nó làm
-// đều có khoảng nghỉ riêng che mất.
-func TestVòngĐịnhKỳChỉBậtMộtLầnVàChỉỞMộtChỗ(t *testing.T) {
-	thân, err := os.ReadFile("app.go")
+//   - máy chủ nạp lại cấu hình là firstRefresh chạy lại, nên vòng bật trần rò
+//     thêm một bộ mỗi lần: khoảng 160 vòng dò hạn mức cùng chạy trên máy thật,
+//     3.880 lần dò thất bại một giờ trong khi một vòng chỉ cho 12;
+//   - việc nền sống lâu hơn cơ sở dữ liệu của nó, và tắt plugin giữa lúc làm tươi
+//     làm sập cả tiến trình CPA.
+func TestViệcNềnPhảiThuộcMộtĐời(t *testing.T) {
+	tệp, err := filepath.Glob("*.go")
 	if err != nil {
-		t.Fatalf("đọc app.go: %v", err)
+		t.Fatal(err)
 	}
-	mã := string(thân)
-
-	for _, vòng := range []string{"go a.refreshLoop()", "go a.quotaLoop()"} {
-		if n := strings.Count(mã, vòng); n != 1 {
-			t.Errorf("%q xuất hiện %d lần, muốn đúng 1: mỗi vòng phải có đúng"+
-				" một chỗ bật", vòng, n)
+	goTrần := regexp.MustCompile(`(?m)^\s*go .*$`)
+	for _, tên := range tệp {
+		if strings.HasSuffix(tên, "_test.go") || tên == "doi.go" {
+			continue
+		}
+		mã, err := os.ReadFile(tên)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dòng := range goTrần.FindAllString(string(mã), -1) {
+			t.Errorf("%s bật việc nền ngoài đời của plugin: %s", tên, strings.TrimSpace(dòng))
 		}
 	}
-
-	hàm := thânHàm(t, mã, "mởVòngĐịnhKỳ")
-	if !strings.Contains(hàm, "sync.Once") && !strings.Contains(hàm, "Do(func()") {
+	mã, err := os.ReadFile("app.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hàm := thânHàm(t, string(mã), "mởVòngĐịnhKỳ")
+	if !strings.Contains(hàm, "vòng.Do(func()") {
 		t.Error("mởVòngĐịnhKỳ không dùng sync.Once, nên gọi lại là bật thêm vòng")
 	}
-	for _, vòng := range []string{"go a.refreshLoop()", "go a.quotaLoop()"} {
-		if !strings.Contains(hàm, vòng) {
-			t.Errorf("%q không nằm trong mởVòngĐịnhKỳ, tức nó nằm ở một chỗ"+
-				" có thể bị gọi lại", vòng)
+	for _, vòng := range []string{"a.refreshLoop", "a.quotaLoop", "a.staleLoop", "a.modelSourceLoop"} {
+		if n := strings.Count(string(mã), vòng+")"); n != 1 || !strings.Contains(hàm, vòng+")") {
+			t.Errorf("%s phải được bật đúng một chỗ, trong mởVòngĐịnhKỳ; thấy %d", vòng, n)
 		}
 	}
 }
