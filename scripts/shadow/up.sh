@@ -20,6 +20,9 @@
 # 4. Cơ sở dữ liệu là BẢN SAO.
 set -euo pipefail
 
+# Lấy đường dẫn đầy đủ TRƯỚC khi đổi thư mục: sau `cd "$ROOT"` thì $0 tương đối
+# không còn trỏ về đây, và mọi lần gọi down.sh để dừng khẩn đều trượt.
+HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${SHADOW_ROOT:-/tmp/mkp-shadow}"
 LIVE_DB="${LIVE_DB:-/root/cliproxyapi/mkp.db}"
 LIVE_CFG="${LIVE_CFG:-/root/cliproxyapi/config.yaml}"
@@ -28,14 +31,14 @@ BIN="${SHADOW_BIN:-/root/cliproxyapi/cli-proxy-api}"
 PORT="${SHADOW_PORT:-18319}"
 PORTAL="${SHADOW_PORTAL:-18791}"
 
-"$(dirname "$0")/down.sh" >/dev/null 2>&1 || true
+"$HERE/down.sh" >/dev/null 2>&1 || true
 
 mkdir -p "$ROOT/auth" "$ROOT/plugins/linux/amd64"
 cp "$LIVE_PLUGINS/manager-key-pro.so" "$ROOT/plugins/linux/amd64/"
 cp "$LIVE_DB" "$ROOT/mkp.db"
 
 SHADOW_ROOT="$ROOT" PORT="$PORT" PORTAL="$PORTAL" LIVE_CFG="$LIVE_CFG" \
-    python3 "$(dirname "$0")/config.py"
+    python3 "$HERE/config.py"
 
 # Thư mục xác thực phải rỗng. Kiểm lại chứ không tin.
 if [ "$(ls -A "$ROOT/auth" | wc -l)" -ne 0 ]; then
@@ -51,6 +54,13 @@ disown
 # xem đầu down.sh để biết vì sao.
 echo "$SHADOW_PID" > "$ROOT/shadow.pid"
 
+# Hạn sống, để một bản bị bỏ quên không chạy suốt nhiều giờ. Bản ấy có thể đã
+# dừng và một bản khác đã lên trước khi hết giờ, nên đồng hồ chỉ dừng đúng pid của
+# mình. Nó không giữ đầu ra, kẻo lệnh gọi qua ssh treo tới hết giờ.
+TTL="${SHADOW_TTL:-1800}"
+( sleep "$TTL"; [ "$(cat "$ROOT/shadow.pid")" = "$SHADOW_PID" ] && "$HERE/down.sh" ) >/dev/null 2>&1 </dev/null &
+disown
+
 for i in $(seq 1 40); do
     sleep 1
     if curl -fsS -o /dev/null -m 3 "http://127.0.0.1:$PORTAL/health" 2>/dev/null; then
@@ -60,6 +70,7 @@ for i in $(seq 1 40); do
     if [ "$i" -eq 40 ]; then
         echo "bản bóng KHÔNG lên. Nhật ký:" >&2
         tail -30 "$ROOT/out.log" >&2
+        "$HERE/down.sh"
         exit 1
     fi
 done
@@ -67,22 +78,17 @@ done
 # Phải là 0. Một dòng làm mới credential nghĩa là luật 1 đã bị phá.
 REFRESH="$(grep -ci 'credential refresh' "$ROOT/out.log" || true)"
 echo "số lần làm mới credential: $REFRESH (phải là 0)"
-[ "$REFRESH" -eq 0 ] || { echo "PHÁ LUẬT AN TOÀN, dừng bản bóng" >&2; "$(dirname "$0")/down.sh"; exit 1; }
+[ "$REFRESH" -eq 0 ] || { echo "PHÁ LUẬT AN TOÀN, dừng bản bóng" >&2; "$HERE/down.sh"; exit 1; }
 
 # Cổng phải CHỈ nghe trên loopback. Kiểm bằng ss chứ không tin vào cấu hình:
 # tên khoá bind có thể đổi giữa các bản máy chủ, và một bản bóng mở ra mạng thì
 # nguy hiểm hơn là không có bản bóng.
 if ss -lptn 2>/dev/null | grep -qE "[^0-9.]0\.0\.0\.0:$PORT|[^0-9.]\*:$PORT"; then
     echo "bản bóng đang nghe NGOÀI loopback ở cổng $PORT, dừng lại" >&2
-    "$(dirname "$0")/down.sh"
+    "$HERE/down.sh"
     exit 1
 fi
 
-# Hạn sống, để một bản bị bỏ quên không chạy suốt nhiều giờ. Tiến trình canh
-# giờ chết theo bản bóng vì nó chỉ ngủ rồi gọi down.sh.
-TTL="${SHADOW_TTL:-1800}"
-( sleep "$TTL"; [ -f "$ROOT/shadow.pid" ] && "$(dirname "$0")/down.sh" >/dev/null 2>&1 ) &
-disown
 echo "hạn sống: ${TTL}s"
 
 echo "binary: $(head -1 "$ROOT/out.log")"
