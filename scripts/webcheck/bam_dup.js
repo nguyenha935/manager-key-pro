@@ -16,9 +16,9 @@ const TRANG = {
     const i = nguon.indexOf(tu), j = nguon.indexOf(den, i);
     if (i < 0 || j < 0) throw new Error(tep + ': không thấy khối gửi lệnh');
     let dem = 0, tha = [];
-    const cham = () => { dem++; return new Promise(r => tha.push(() => r({ ok: true, status: 200, json: async () => ({}) }))); };
-    const ctx = vm.createContext({ LUOT_CU: 'LUOT_CU', _luot: 1, _luotDangVe: 0, MGMT_BASE: '', mgmtKey: '',
-      fetch: cham, api: cham, khoaBiTuChoi() {}, unescapeFromHost: s => s });
+    const cham = () => { dem++; return new Promise(r => tha.push(() => r({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' }))); };
+    const ctx = vm.createContext({ LUOT_CU: 'LUOT_CU', _luot: 1, _luotDangVe: 0, MGMT_BASE: '', mgmtKey: 'k',
+      fetch: cham, api: cham, khoaBiTuChoi() {}, khoaConDung: async () => {}, docJSON: async r => JSON.parse(await r.text()) });
     vm.runInContext(nguon.slice(i, j) + (den === '\n};' ? den : ''), ctx);
     const bam = n => vm.runInContext(goi.replace('{n}', '{n:' + n + '}'), ctx).then(() => 'xong', e => e);
     const mot = bam(1), hai = bam(1), khac = bam(2);

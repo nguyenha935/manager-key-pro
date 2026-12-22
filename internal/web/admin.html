@@ -39,17 +39,23 @@ const $$ = s => document.querySelectorAll(s);
 /* Dữ liệu đặt trong onclick đi qua đây, không qua esc: xem shared.js. */
 const jsArg = v => Shared.jsArg(v);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-/* CPA chạy htmlsanitize lên mọi phản hồi management, nên chuỗi tới đây đã mang
- * &#34; &#39; &amp;. Gỡ đúng một lớp rồi esc() lại khi chèn vào HTML. &amp; gỡ
- * CUỐI để "&amp;lt;" không bị gỡ hai lần thành "<". */
-function unescapeFromHost(v){
-  return String(v ?? '')
-    .replace(/&#34;|&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#160;|&nbsp;/g, ' ').replace(/&amp;/g, '&');
+/* CPA mã hoá HTML MỘT lớp lên mọi chuỗi trong câu trả lời JSON của plugin trước khi
+ * gửi tới đây: "Tom & Jerry" tới nơi là "Tom &amp; Jerry". docJSON là chỗ DUY NHẤT gỡ
+ * lớp ấy, ngay lúc đọc câu trả lời. Bản trước chỉ gỡ ở vài chỗ hiện ra màn hình, nên
+ * mỗi lần Lưu gửi trả cái tên đã mã và máy chủ lưu thêm một lớp nữa.
+ *
+ * Từ đây trở đi mọi chuỗi trong trang là chữ THẬT, tức chưa hề được mã cho HTML:
+ * vào HTML thì qua esc(), vào onclick thì qua jsArg().
+ *
+ * Gỡ đúng năm ký hiệu CPA sinh ra, mỗi ký hiệu một lần, nên "&amp;lt;" ra "&lt;" chứ
+ * không ra "<". Tên trường không bị CPA mã nên không gỡ. */
+const MA_CPA = {'&amp;': '&', '&lt;': '<', '&gt;': '>', '&#34;': '"', '&#39;': "'"};
+const goMaCPA = s => s.replace(/&(?:amp|lt|gt|#34|#39);/g, m => MA_CPA[m]);
+async function docJSON(r){
+  try { return JSON.parse(await r.text(), (k, v) => typeof v === 'string' ? goMaCPA(v) : v); } catch(e){ return null; }
 }
-const escFromHost = v => esc(unescapeFromHost(v));
 function prettyBody(raw){
-  const text = unescapeFromHost(raw).trim();
+  const text = String(raw ?? '').trim();
   if (!text) return '';
   const once = t => { try { return JSON.stringify(JSON.parse(t), null, 2); } catch(e){ return null; } };
   const whole = once(text);
@@ -149,15 +155,7 @@ function _plainKey(kind){
   try { const v = JSON.parse(_deobf(raw) || raw); if (typeof v === 'string') return v.trim(); } catch(e){}
   return _deobf(raw).trim() || raw;
 }
-function readPanelMgmtKey(){
-  /* Chỗ nhớ của chính trang này đứng đầu: nó là khoá đã từng gọi được máy chủ,
-   * còn các kho của panel chỉ có khoá khi người dùng bật nhớ mật khẩu. */
-  for (const v of [String(store.get('key', '') || ''), _plainKey('session'), _plainKey('local'), _keyFromAuthStore('session'), _keyFromAuthStore('local'), _readStore('session', 'mkp_key')]) {
-    if (v) return v;
-  }
-  return '';
-}
-let mgmtKey = readPanelMgmtKey();
+let mgmtKey = '';   // rỗng cho tới khi timKhoa hỏi được máy chủ
 
 /* ===== Lượt điều hướng =====
  *
@@ -186,16 +184,28 @@ async function api(method, path, body){
   _dangGui.add(lenh);
   try { return await goi(method, path, body); } finally { _dangGui.delete(lenh); }
 }
+/* guiLen là chỗ DUY NHẤT gửi khoá quản trị kèm một lệnh. Lệnh phục hồi gửi tệp thô nên
+ * thân và kiểu nội dung do người gọi đưa vào. */
+async function guiLen(method, path, body, kieu){
+  await khoaConDung();
+  const khoa = mgmtKey;
+  if (!khoa) throw new Error('Chưa có khoá quản trị');
+  const headers = {'Authorization': 'Bearer '+khoa};
+  if (kieu) headers['Content-Type'] = kieu;
+  const r = await fetch(MGMT_BASE + path, {method, headers, body});
+  if (r.status === 401 || r.status === 403){
+    khoaBiTuChoi(khoa, r.status, ((await docJSON(r)) || {}).error);
+    throw new Error('Khoá quản trị bị từ chối');
+  }
+  _khoaQuaLuc = Date.now();
+  return r;
+}
 async function goi(method, path, body){
   const luot = method === 'GET' ? _luotDangVe : 0;
-  const opts = { method, headers:{'Authorization':'Bearer '+mgmtKey} };
-  if (body !== undefined){ opts.headers['Content-Type']='application/json'; opts.body = JSON.stringify(body); }
-  const r = await fetch(MGMT_BASE + path, opts);
-  let data = null;
-  try { data = await r.json(); } catch(e){}
+  const r = await (body === undefined ? guiLen(method, path) : guiLen(method, path, JSON.stringify(body), 'application/json'));
+  const data = await docJSON(r);
   if (luot && luot !== _luot) throw LUOT_CU;
-  if (r.status === 401 || r.status === 403){ khoaBiTuChoi(r.status); throw new Error('Khoá quản trị bị từ chối'); }
-  if (!r.ok) throw new Error(unescapeFromHost((data && data.error) || (method+' '+path+': '+r.status)));
+  if (!r.ok) throw new Error((data && data.error) || (method+' '+path+': '+r.status));
   return data;
 }
 const apiGet = p => api('GET', p);
@@ -280,7 +290,7 @@ const modelChain = Shared.modelChain;
 /* Tên model nhà cung cấp tự khai trong phản hồi chỉ nằm ở chữ rê chuột của
  * chuỗi model: nó là bằng chứng, không phải một bước của chuỗi. */
 const tenTuKhai = l => l.response_model && l.response_model !== l.sent_model
-  ? 'Nhà cung cấp tự khai: ' + unescapeFromHost(l.response_model) : '';
+  ? 'Nhà cung cấp tự khai: ' + l.response_model : '';
 const code = t => '<span class="code">'+esc(t)+'</span>';
 const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>' : '')+'</div>';
 /* fmtHold viết một hệ số hold. Số 0 hiện thành chữ vì nó không phải một hệ số
@@ -312,9 +322,8 @@ const td = (c, cls, style) => '<td'+(cls?' class="'+cls+'"':'')+(style?' style="
 const tr = (cells, cls, attrs) => '<tr'+(cls?' class="'+cls+'"':'')+(attrs?' '+attrs:'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control, cls) => '<div class="ctl'+(cls?' '+cls:'')+'"><label>'+label+'</label>'+control+'</div>';
 const inp = (id, v, ph, type, extra) => '<input id="'+id+'" type="'+(type||'text')+'" value="'+esc(v??'')+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+(extra?' '+extra:'')+'>';
-/* Nhãn mang tên key, tên người dùng, tên gói. escFromHost gỡ một lớp mã HTML rồi
- * mã lại, nên nhãn đã qua esc hay đã được CPA mã sẵn vẫn hiện đúng chữ. */
-const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+escFromHost(l)+'</option>').join('')+'</select>';
+/* Nhãn truyền vào là chữ thật, chưa qua esc: sel tự thoát. */
+const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+esc(l)+'</option>').join('')+'</select>';
 const toggle = (id, on, onchange) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(onchange?' onchange="'+onchange+'"':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
@@ -590,10 +599,16 @@ let _healthTimer = 0;
  * không thấy gì. Bản trước dừng ở đó và hiện một ô bắt dán tay, nên mỗi lần
  * mở lại là dán lại: chỗ lưu cũ là sessionStorage, chết theo tab.
  *
- * VÌ SAO PHẢI THỬ LẠI CHỨ KHÔNG BỎ CUỘC. Trang plugin có thể mở trước khi
+ * VÌ SAO PHẢI QUÉT LẠI CHỨ KHÔNG BỎ CUỘC. Trang plugin có thể mở trước khi
  * panel đăng nhập xong, và khoá cũng có thể bị đổi giữa chừng. Cả hai ca đều
- * tự lành nếu quét lại, nên vòng thử không có điểm dừng, chỉ giãn dần tới 15
- * giây một nhịp.
+ * tự lành nếu quét lại các kho, nên vòng quét không có điểm dừng, chỉ giãn dần
+ * tới 15 giây một nhịp.
+ *
+ * VÌ SAO MỘT KHOÁ BỊ TỪ CHỐI KHÔNG BAO GIỜ ĐƯỢC GỬI LẠI. CPA đếm mỗi lời gọi
+ * mang khoá sai, và sau năm lần thì khoá địa chỉ ấy 30 phút, với CẢ khoá đúng.
+ * Bản trước thử lại khoá cũ còn nằm trong kho của panel ở mọi nhịp, nên đổi khoá
+ * quản trị xong là người vận hành bị khoá ngoài trong vài giây, rồi bị khoá tiếp
+ * mỗi lần hết hạn. Nên quét thì quét mãi, còn gửi thì chỉ gửi khoá MỚI.
  *
  * VÌ SAO HIỆN BẢNG CHẠY THẬT. Một trang đứng im không nói được nó đang chờ hay
  * đã chết. Bảng hiện đang thử nguồn nào, lần thứ mấy, còn bao lâu tới nhịp
@@ -606,7 +621,7 @@ const NGUON_KHOA = [
   ['Đăng nhập panel đã nhớ', () => _keyFromAuthStore('local')],
   ['Khoá đã dán trước đó', () => _readStore('session', 'mkp_key')],
 ];
-let _timDangChay = false, _timLan = 0, _timBac = 0, _timTuLuc = 0;
+let _timDangChay = false, _timLuot = 0, _timLan = 0, _timBac = 0, _timTuLuc = 0;
 /* Hai mẩu chữ, không phải một. _timGoc là lý do vòng tìm khởi động và nó KHÔNG
  * đổi; _timLoi là trạng thái của lượt quét đang chạy. Bản đầu gộp làm một, nên
  * lượt quét thứ hai đè mất câu "khoá cũ bị từ chối" bằng câu "chưa thấy khoá
@@ -617,61 +632,134 @@ function luuKhoa(k){
   mgmtKey = k;
   store.set('key', k);
 }
-function quenKhoa(){
-  mgmtKey = '';
-  store.del('key');
-  try { sessionStorage.removeItem('mkp_key'); } catch(e){}
+
+/* Dấu của những khoá máy chủ đã từ chối. Sống theo thẻ trình duyệt và qua cả lần tải
+ * lại trang, vì bấm F5 vài lần khi thấy trang không vào được cũng đủ năm lần sai. Chỉ
+ * giữ dấu băm, không giữ chính khoá. */
+const _khoaHong = new Set((() => { try { return JSON.parse(sessionStorage.getItem('mkp.khoa_hong')) || []; } catch(e){ return []; } })());
+const dauKhoa = k => [...k].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0, 2166136261);
+const daTuChoi = k => _khoaHong.has(dauKhoa(k));
+function boKhoa(k){
+  _khoaHong.add(dauKhoa(k));
+  try { sessionStorage.setItem('mkp.khoa_hong', JSON.stringify([..._khoaHong])); } catch(e){}
+  if (store.get('key', '') === k) store.del('key');
+  if (_readStore('session', 'mkp_key') === k) { try { sessionStorage.removeItem('mkp_key'); } catch(e){} }
 }
-async function thuMotKhoa(k){
+
+/* thuMotKhoa hỏi máy chủ về MỘT khoá: {dat} hoặc {ma, loi}, ma 0 là không gọi được. Hai
+ * chỗ cùng hỏi một khoá thì chung một lời gọi. */
+let _dangHoi = null;
+function thuMotKhoa(khoa){
+  if (daTuChoi(khoa)) return Promise.resolve({ma: 401});
+  if (!_dangHoi || _dangHoi.khoa !== khoa){
+    const lan = {khoa, tra: hoiKhoa(khoa).finally(() => { if (_dangHoi === lan) _dangHoi = null; })};
+    _dangHoi = lan;
+  }
+  return _dangHoi.tra;
+}
+async function hoiKhoa(khoa){
   try {
-    const r = await fetch(MGMT_BASE + '/health', {headers:{'Authorization':'Bearer '+k}});
-    if (r.ok) return {dat: true};
-    return {dat: false, ma: r.status};
+    const r = await fetch(MGMT_BASE + '/health', {headers:{'Authorization':'Bearer '+khoa}});
+    if (r.ok){ _khoaQuaLuc = Date.now(); return {dat: true}; }
+    if (r.status === 401) boKhoa(khoa);
+    return {ma: r.status, loi: ((await docJSON(r)) || {}).error};
   } catch(e){
-    return {dat: false, loi: String((e && e.message) || e)};
+    return {ma: 0, loi: String((e && e.message) || e)};
   }
 }
-/* Khoá đang dùng bị máy chủ từ chối: quên nó đi rồi tìm lại từ đầu. Không hiện
- * ô dán tay, vì khoá mới thường đã nằm sẵn trong kho của panel. */
-function khoaBiTuChoi(ma){
-  quenKhoa();
-  timKhoa('Khoá đang dùng bị máy chủ từ chối' + (ma ? ', mã ' + ma : '') + ', đang tìm khoá khác');
+/* Một trang gửi tới tám lời gọi cùng lúc, nên khoá vừa bị đổi mà gửi cả loạt là đủ để bị
+ * khoá địa chỉ. Khoá chưa được máy chủ nhận trong 35 giây qua thì hỏi MỘT câu trước, cả
+ * loạt chờ câu ấy. Ô tình trạng hỏi mỗi 30 giây nên lúc trang đang mở không tốn thêm lời
+ * gọi nào. Quay lại thẻ này cũng phải hỏi lại: khoá thường được đổi ở thẻ của panel. */
+const KHOA_TIN_MS = 35000;
+let _khoaQuaLuc = 0;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) _khoaQuaLuc = 0; });
+async function khoaConDung(){
+  const khoa = mgmtKey;
+  if (!khoa || Date.now() - _khoaQuaLuc < KHOA_TIN_MS) return;
+  const r = await thuMotKhoa(khoa);
+  if (r.ma === 401 || r.ma === 403) khoaBiTuChoi(khoa, r.ma, r.loi);
+}
+/* Khoá đang dùng không qua được nữa. Câu trả lời muộn của một khoá trang đã thôi dùng thì
+ * không được đụng tới khoá mới. Không hiện ô dán tay ngay, vì khoá mới thường đã nằm sẵn
+ * trong kho của panel. */
+function khoaBiTuChoi(khoa, ma, loi){
+  if (ma === 401) boKhoa(khoa);
+  if (khoa !== mgmtKey) return;
+  mgmtKey = '';
+  if (ma === 403) veBiChan(loi);
+  else timKhoa('Khoá đang dùng bị máy chủ từ chối, đang tìm khoá khác');
+}
+function dungTim(){
+  _timDangChay = false; _timLuot++;
+  if (_timNhip){ clearInterval(_timNhip); _timNhip = null; }
 }
 /* lyDo là lời giải thích cho lượt quét ĐẦU TIÊN, và nó phải sống qua được lượt
  * ấy: khi khoá cũ vừa bị từ chối thì kho của panel thường rỗng, nên câu "chưa
  * thấy khoá nào" sẽ đè mất đúng thông tin người đọc cần. */
 async function timKhoa(lyDo){
   if (_timDangChay) return;
+  dungTim();
   _timDangChay = true;
+  const luot = _timLuot;
   _timLan = 0; _timBac = 0; _timTuLuc = Date.now(); _timGoc = lyDo || ''; _timLoi = '';
-  veBangTim();
+  /* Mở trang với khoá đã nhớ thì câu trả lời về sau một nhịp mạng: vẽ bảng ngay là chớp
+   * một màn hình không ai đọc kịp. */
+  if ($('#root').firstChild) veBangTim();
+  else setTimeout(() => { if (luot === _timLuot) veBangTim(); }, 400);
   for (;;){
     _timLan++;
+    let thay = 0;
     const daThu = new Set();
     for (const [ten, doc] of NGUON_KHOA){
       let k = '';
       try { k = String(doc() || '').trim(); } catch(e){ k = ''; }
-      if (!k || daThu.has(k)) continue;
+      if (!k) continue;
+      thay++;
+      if (daThu.has(k) || daTuChoi(k)) continue;
       daThu.add(k);
       _timNguon = ten; _timThuLaiLuc = 0; capNhatBangTim();
       const r = await thuMotKhoa(k);
-      if (r.dat){
-        luuKhoa(k);
-        _timDangChay = false;
-        if (_timNhip){ clearInterval(_timNhip); _timNhip = null; }
-        renderApp();
-        return;
-      }
-      _timLoi = r.ma
-        ? ('Máy chủ từ chối khoá lấy từ ' + ten.toLowerCase() + ', mã ' + r.ma)
-        : ('Không gọi được máy chủ: ' + r.loi);
+      if (luot !== _timLuot) return;
+      if (r.dat){ luuKhoa(k); dungTim(); renderApp(); return; }
+      if (r.ma === 403){ veBiChan(r.loi); return; }
+      if (r.ma === 401){ _timGoc = 'Máy chủ từ chối khoá lấy từ ' + ten.toLowerCase(); _timLoi = ''; }
+      else _timLoi = 'Máy chủ chưa trả lời được' + (r.ma ? ', mã ' + r.ma : ': ' + r.loi);
     }
-    if (!daThu.size) _timLoi = 'Chưa thấy khoá nào khác trong kho của panel';
+    if (!thay) _timLoi = 'Chưa thấy khoá nào trong panel. Đăng nhập panel CPA ở trình duyệt này, hoặc dán khoá';
+    else if (!daThu.size) _timLoi = 'Khoá đang nhớ trong trình duyệt đã bị máy chủ từ chối nên không gửi lại. Đăng nhập lại panel CPA bằng khoá mới, hoặc dán khoá';
     const cho = Math.min(15000, 1000 * Math.pow(2, Math.min(_timBac++, 4)));
     _timNguon = ''; _timThuLaiLuc = Date.now() + cho;
     capNhatBangTim();
     await new Promise(xong => setTimeout(xong, cho));
+    if (luot !== _timLuot) return;
   }
+}
+/* 403 không nói gì về khoá: CPA trả nó cho CẢ khoá đúng khi địa chỉ này đang bị khoá, hoặc
+ * khi quản trị từ xa đang tắt. Nên khoá được giữ nguyên, và trang dừng hẳn, không tự hỏi
+ * lại. Bấm Thử lại trong lúc bị khoá không làm thời hạn dài thêm. */
+function giayBiKhoa(loi){
+  const m = /try again in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i.exec(loi || '');
+  return m ? Number(m[1]||0)*3600 + Number(m[2]||0)*60 + Number(m[3]||0) : 0;
+}
+function conLai(giay){
+  const p = Math.floor(giay / 60), g = giay % 60;
+  return [p ? p + ' phút' : '', g || !p ? g + ' giây' : ''].filter(Boolean).join(' ');
+}
+function veBiChan(loi){
+  dungTim();
+  const giay = giayBiKhoa(loi), moLuc = Date.now() + giay * 1000;
+  $('#root').innerHTML = '<div class="gate" id="gate-chan"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b></div>'
+    + (giay ? '<p class="note bad"><b>CPA đang tạm khoá địa chỉ mạng này</b><br>Khoá quản trị bị gửi sai quá nhiều lần. Trong lúc bị khoá thì khoá đúng cũng không vào được. <span id="gate-mo"></span></p>'
+      : '<p class="note bad"><b>CPA không nhận quản trị từ địa chỉ này</b><br>CPA trả lời: '+esc(loi || 'không nói lý do')+'. Xem mục remote-management trong config.yaml của CPA, sửa xong thì bấm Thử lại.</p>')
+    + btn('Thử lại', 'primary', '', 'timKhoa()') + btn('Dán khoá thủ công', '', '', 'showGate()') + '</div>';
+  if (!giay) return;
+  const dem = () => {
+    const con = Math.ceil((moLuc - Date.now()) / 1000), o = $('#gate-mo');
+    if (o) o.textContent = con > 0 ? 'Mở lại sau ' + conLai(con) + '.' : 'Đã hết thời gian khoá, bấm Thử lại.';
+  };
+  dem();
+  _timNhip = setInterval(dem, 1000);
 }
 function veBangTim(){
   if ($('#gate-tim')) { capNhatBangTim(); return; }
@@ -681,7 +769,6 @@ function veBangTim(){
     + '<p class="note"><b id="gate-buoc">Đang quét</b><br>Đã tìm <b id="gate-lau">0 giây</b>, lượt quét <b id="gate-lan">1</b></p>'
     + '<p class="note" id="gate-loi"></p>'
     + btn('Dán khoá thủ công', '', '', 'showGate()') + '</div>';
-  if (_timNhip) clearInterval(_timNhip);
   _timNhip = setInterval(capNhatBangTim, 250);
   capNhatBangTim();
 }
@@ -699,8 +786,7 @@ function capNhatBangTim(){
 /* Lối thoát cuối, chỉ mở khi người dùng tự bấm: trang mở ngoài panel thì không
  * có kho nào để quét. Khoá dán ở đây cũng được nhớ như khoá tự tìm được. */
 function showGate(){
-  if (_timNhip){ clearInterval(_timNhip); _timNhip = null; }
-  _timDangChay = false;
+  dungTim();
   $('#root').innerHTML = '<div class="gate"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b></div>'
     + '<p class="sub">Dán khoá quản trị của CPA vào đây. Trang sẽ nhớ để lần sau vào thẳng.</p>'
     + ctl('Khoá quản trị', inp('gate-key', '', '', 'password', 'onkeydown="if(event.key===\'Enter\')useGateKey()"'))
@@ -710,10 +796,12 @@ function showGate(){
 async function useGateKey(){
   const k = (val('gate-key')||'').trim();
   if (!k) return;
+  if (daTuChoi(k)){ bad('Khoá này đã bị máy chủ từ chối', 'Trang không gửi lại, vì gửi sai năm lần là CPA khoá địa chỉ này 30 phút. Nếu vừa đặt lại đúng khoá này trên CPA thì mở trang ở một thẻ mới.'); return; }
   const r = await thuMotKhoa(k);
-  if (!r.dat){ bad('Khoá quản trị không đúng'); return; }
-  luuKhoa(k);
-  renderApp();
+  if (r.dat){ luuKhoa(k); dungTim(); renderApp(); }
+  else if (r.ma === 403) veBiChan(r.loi);
+  else if (r.ma === 401) bad('Khoá quản trị không đúng');
+  else bad('Máy chủ chưa trả lời được', r.ma ? 'Mã ' + r.ma : r.loi);
 }
 /* ===== Một bảng log dùng chung cho mọi màn hình =====
  * 24 cột, mỗi trang chỉ khác bộ cột đang bật, lưu riêng theo trang. Một dòng
@@ -1732,7 +1820,7 @@ function qbRead(prefix){
   const days = parseInt(val(prefix+'-days'), 10);
   return {mode, lines, valid_until: days > 0 ? Date.now() + days*86400000 : 0, pkg_refs: (_qbRefs[prefix]||[]).slice()};
 }
-const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows||[]).length ? ' · '+fmtInt(p.windows.length)+' dòng' : '');
+const pkgOptionLabel = p => p.name+' · '+money(p.price_credit)+((p.windows||[]).length ? ' · '+fmtInt(p.windows.length)+' dòng' : '');
 /* Ô nguồn của khối hạn mức cần danh mục credential; trang danh sách key không
  * nạp nó, nên nạp trước khi mở hộp thoại. Nạp hỏng thì ô chỉ còn "Mọi nguồn". */
 async function showCreateKey(){
@@ -2823,7 +2911,7 @@ function delPackage(id){
   const câu = [];
   câu.push(xám ? '<b>'+fmtInt(xám)+' grant đã xám</b> mất ngay.' : 'Không có grant nào đã xám, nên không grant nào mất ngay.');
   câu.push(sống ? '<b>'+fmtInt(sống)+' grant còn phục vụ</b> giữ nguyên và dùng hết mới tự mất.' : 'Không còn grant nào phục vụ, nên hàng gói mất luôn.');
-  confirmDialog('Xoá gói '+(p.name||''), câu.join(' ')+' Hàng gói là thứ mất cuối cùng.', 'Xoá',
+  confirmDialog('Xoá gói '+esc(p.name||''), câu.join(' ')+' Hàng gói là thứ mất cuối cùng.', 'Xoá',
     async () => { try { await apiPost('/packages/delete', {id}); ok('Đã xoá gói'); navigate('packages'); } catch(e){ fail(e); } }, true);
 }
 
@@ -3503,7 +3591,7 @@ function textOfContent(c){
 }
 /* readableRequest: kéo messages ra dạng đọc được từ thân JSON của request. */
 function readableRequest(raw){
-  const text = unescapeFromHost(raw).trim();
+  const text = String(raw ?? '').trim();
   if (!text) return null;
   let j; try { j = JSON.parse(text); } catch(e){ return null; }
   const msgs = [];
@@ -3515,7 +3603,7 @@ function readableRequest(raw){
 }
 /* readableResponse: thân non-stream hoặc SSE, ghép các mẩu chữ theo thứ tự. */
 function readableResponse(raw){
-  const text = unescapeFromHost(raw).trim();
+  const text = String(raw ?? '').trim();
   if (!text) return null;
   const pieces = [];
   const pull = j => {
@@ -3663,7 +3751,7 @@ async function logDetail(requestID){
       const last = i === attempts.length-1;
       attRows.push(tr([td('#'+(i+1), 'r muted'), td(credCell(a.auth_id, a.auth_label, a.auth_base_url, a.provider)), td(modelChain([a.alias, a.model]) || '-'), td(fmtInt(a.input)+' / '+fmtInt(a.output), 'r'), td(Number(a.cost_micro) ? money(a.cost_micro) : '<span class="muted">$0</span>', 'r'), td(Shared.fmtMs(a.latency_ms)||'-', 'r muted'), td(attemptResult(a, log))], a.verdict === 'request' && attempts.length > 1 ? 'expanded' : ''));
       const why = a.failed ? (last ? 'Lượt cuối, request thất bại.' : 'Lượt này hỏng, CPA retry bằng credential khác.') : '';
-      if (a.verdict === 'failed' && (why || a.failure_body)) attRows.push('<tr class="sub"><td></td><td colspan="6">'+(a.failure_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(a.failure_status)+'</span>' : '')+esc(why)+(a.failure_body ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(a.failure_body).slice(0, 400))+'</span>' : '')+'</td></tr>');
+      if (a.verdict === 'failed' && (why || a.failure_body)) attRows.push('<tr class="sub"><td></td><td colspan="6">'+(a.failure_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(a.failure_status)+'</span>' : '')+esc(why)+(a.failure_body ? ' <span class="code" style="max-width:none;white-space:normal">'+esc(String(a.failure_body).slice(0, 400))+'</span>' : '')+'</td></tr>');
     });
     /* LƯỢT GỌI KHÔNG CÓ BẢN GHI. Request đã lên nhà cung cấp mà máy chủ không
      * gửi bản ghi nào (thường là luồng bị huỷ giữa chừng): máy chủ tính hàng
@@ -3672,7 +3760,7 @@ async function logDetail(requestID){
     const unrec = d.unrecorded_call;
     if (unrec){
       attRows.push(tr([td('#1', 'r muted'), td(credCell(unrec.auth_id, unrec.auth_label, unrec.auth_base_url, unrec.provider)), td(modelChain([unrec.model]) || '-'), td('<span class="muted" title="Máy chủ không gửi bản ghi nên lượt này không có số token riêng; token của request ở bảng Ba nguồn">Không có</span>', 'r'), td(Number(unrec.cost_micro) ? money(unrec.cost_micro) : '<span class="muted">$0</span>', 'r'), td(Shared.fmtMs(unrec.latency_ms)||'-', 'r muted'), td(log.outcome === 'ok' ? pill('Thành công', 'ok', true) : codePill(log.error_code))]));
-      attRows.push('<tr class="sub"><td></td><td colspan="6">'+(unrec.http_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(unrec.http_status)+'</span>' : '')+'Máy chủ không gửi bản ghi cho lượt gọi này. Credential, thời gian và kết quả lấy từ chính request, tiền là dòng chốt của request.'+(unrec.error_detail ? ' <span class="code" style="max-width:none;white-space:normal">'+escFromHost(String(unrec.error_detail).slice(0, 400))+'</span>' : '')+'</td></tr>');
+      attRows.push('<tr class="sub"><td></td><td colspan="6">'+(unrec.http_status ? '<span class="errno" style="margin:0 6px 0 0">'+fmtInt(unrec.http_status)+'</span>' : '')+'Máy chủ không gửi bản ghi cho lượt gọi này. Credential, thời gian và kết quả lấy từ chính request, tiền là dòng chốt của request.'+(unrec.error_detail ? ' <span class="code" style="max-width:none;white-space:normal">'+esc(String(unrec.error_detail).slice(0, 400))+'</span>' : '')+'</td></tr>');
     } else if (Number(d.unattached_micro || 0)){
       /* Tiền của dòng chốt không gắn được về lượt nào: request không có lượt
        * ghép chắc chắn. Có hàng này thì cột Chi phí cộng lại luôn bằng chi phí
@@ -3685,14 +3773,14 @@ async function logDetail(requestID){
         + '<div><label>Key</label><span><a onclick="closeAllDialogs();navigate(\'key\','+jsArg(log.key_id)+')"><b>'+esc(log.key_name||log.key_id||'-')+'</b></a>'+(log.key_last4 ? ' · sk-…'+esc(log.key_last4) : '')+(log.user_name ? ' · <a onclick="openUsers('+jsArg(log.user_name)+')">'+esc(log.user_name)+'</a>' : '')+'</span></div>'
         + '<div><label>Model</label>'+(modelChain([log.model_requested, log.model_resolved, log.sent_model], {title: tenTuKhai(log)}) || '<span>-</span>')+'</div>'
         + '<div><label>Credential đã phục vụ</label><span>'+(log.auth_id ? credCell(log.auth_id, log.auth_label, log.auth_base_url, log.provider) : '-')+'</span></div>'
-        + '<div><label>Kết quả</label><span>'+resultCell(log)+(log.error_code ? ' <span class="code">'+esc(log.error_code)+'</span>' : '')+(meta ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(meta.long)+(meta.why ? ' · '+esc(meta.why) : '')+'</div>' : '')+(log.error_detail ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Nhà cung cấp báo: '+escFromHost(String(log.error_detail).slice(0, 300))+'</div>' : '')+lyDoThu+'</span></div>'
+        + '<div><label>Kết quả</label><span>'+resultCell(log)+(log.error_code ? ' <span class="code">'+esc(log.error_code)+'</span>' : '')+(meta ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(meta.long)+(meta.why ? ' · '+esc(meta.why) : '')+'</div>' : '')+(log.error_detail ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Nhà cung cấp báo: '+esc(String(log.error_detail).slice(0, 300))+'</div>' : '')+lyDoThu+'</span></div>'
         + '<div><label>Chi phí</label><span><b class="mono">'+money(log.cost_micro)+'</b>'+(served.multiplier && Number(served.multiplier) !== 1 ? ' · Hệ số '+Number(served.multiplier).toLocaleString('vi-VN')+'×' : '')+(settlements.length > 1 ? ' · '+fmtInt(settlements.length)+' dòng chốt' : '')+'</span></div>'
         + '<div><label>Đã thu</label><span>'+chargedCell(log)+(uncoveredWhy ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(uncoveredWhy)+'</div>' : '')+'</span></div>'
         + '</div>'
         + sectionHead('Token - Ba nguồn so chéo', '', '', '', 'ok', true) + table(['Nguồn số', {c:'r', l:'Vào'}, {c:'r', l:'Đọc cache'}, {c:'r', l:'Ghi cache'}, {c:'r', l:'Ra'}, 'Kết luận'], tokRows)
         + sectionHead('Lượt gọi', fmtInt(soLuot)+' lượt'+(unrec ? ' · Không có bản ghi' : '')+(attempts.length > 1 ? ' · Retry '+fmtInt(attempts.length-1)+' lần' : ''), '', '', 'ok', true) + table([{c:'r', l:'Thứ tự'}, 'Credential', 'Model', {c:'r', l:'Token vào / ra'}, {c:'r', l:'Chi phí'}, {c:'r', l:'Độ trễ'}, 'Kết quả'], attRows, 'Không ghi nhận lượt gọi nào')
         + (chotRows.length ? sectionHead('Dòng chốt tiền', fmtInt(chotRows.length)+' dòng', '', '', 'ok', true) + table(['Loại dòng chốt', 'Lượt gọi', {c:'r', l:'Chi phí'}, 'Ghi chú'], chotRows) : '')
-        + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText(unescapeFromHost(_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+unescapeFromHost(_detail.bodies.response||\'\'))')+'</div></div>'
+        + '<div class="section-head tight"><div class="section-title"><h2 class="s">Nội dung</h2><span class="count">'+(bodies.request || bodies.response ? 'Chế độ full' : 'Không lưu')+'</span></div><div class="tools"><div class="seg" id="dt-seg"><button class="on" data-mode="read" onclick="detailView(\'read\')">Đọc</button><button data-mode="json" onclick="detailView(\'json\')">JSON gốc</button></div>'+btn('Copy', 'sm', 'copy', 'copyText((_detail.bodies.request||\'\')+\'\\n\\n---\\n\\n\'+(_detail.bodies.response||\'\'))')+'</div></div>'
         + '<div class="split"><div><p class="eyebrow" style="margin-bottom:6px">Yêu cầu · '+fmtInt(log.input_tokens)+' token</p><div id="dt-req"></div></div><div><p class="eyebrow" style="margin-bottom:6px">Phản hồi · '+fmtInt(log.output_tokens)+' token'+(log.stream ? ' · stream' : '')+'</p><div id="dt-res"></div></div></div>',
       actions: btn('Làm sạch nội dung', '', 'trash', 'scrubLog('+jsArg(requestID)+')') + btn('Mở log của key này', '', 'logs', 'openLogs({key_id:'+jsArg(log.key_id)+'})') + btn('Đóng', 'primary', '', 'closeDialog()') });
     detailView('read');
@@ -3832,7 +3920,7 @@ function clusterMemberRows(kind, t, midCols, toggleFn){
       + '<td><span class="mono" style="font-size:12px">'+esc(m.label || Shared.maRequestNgan(m.credential_id))+'</span></td>'
       + mid
       + '<td>'+st+'</td>'
-      + '<td class="r">'+toggle('mem-'+esc(kind)+'-'+esc(m.credential_id)+'-'+esc(t.model), !!m.enabled, toggleFn+"('"+esc(m.credential_id)+"','"+esc(t.model)+"',this.checked,true)")+'</td>'
+      + '<td class="r">'+toggle('mem-'+esc(kind)+'-'+esc(m.credential_id)+'-'+esc(t.model), !!m.enabled, toggleFn+"("+jsArg(m.credential_id)+","+jsArg(t.model)+",this.checked,true)")+'</td>'
       + '</tr>';
   }).join('');
 }
@@ -4362,8 +4450,8 @@ async function renderEmbeddings(){
       td(esc(EMB_WHY[t.detected_by] || t.detected_by), 'muted'),
       td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(extra ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+extra+'</div>' : '')+(t.state_at ? '<div style="font-size:11px">'+agoCell(t.state_at)+'</div>' : ''), 'wrap'),
       td(t.dialect ? '<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end">'
-        + toggle('emb-'+esc(t.credential_id)+'-'+esc(t.model), t.enabled, "embToggle('"+esc(t.credential_id)+"','"+esc(t.model)+"',this.checked)")
-        + btn('Gọi thử lại', 'sm', 'refresh', "embProbe('"+esc(t.credential_id)+"','"+esc(t.model)+"')")+'</div>' : '<span class="muted">-</span>', 'r'),
+        + toggle('emb-'+esc(t.credential_id)+'-'+esc(t.model), t.enabled, "embToggle("+jsArg(t.credential_id)+","+jsArg(t.model)+",this.checked)")
+        + btn('Gọi thử lại', 'sm', 'refresh', "embProbe("+jsArg(t.credential_id)+","+jsArg(t.model)+")")+'</div>' : '<span class="muted">-</span>', 'r'),
     ], '', 'data-emb="'+esc(t.credential_id)+'|'+esc(t.model)+'"');
     return mainRow + clusterMemberRows('embed', t, 2, 'embToggle');
   });
@@ -4386,7 +4474,7 @@ async function renderEmbeddings(){
       td('<span class="mono" style="font-size:12px">'+srcBaseHTML(p)+'</span>'+(p.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(p.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td('<span title="'+esc(p.error||'')+'">'+st+'</span>'),
-      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "embProviderForm('"+esc(p.id)+"')")+ibtn('trash', "embProviderDelete('"+esc(p.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "embProviderForm("+jsArg(p.id)+")")+ibtn('trash', "embProviderDelete("+jsArg(p.id)+")", 'sm', 'Xoá nguồn')+'</div>', 'r'),
     ], '', 'data-prov="'+esc(p.id)+'"');
   });
   const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
@@ -4396,7 +4484,7 @@ async function renderEmbeddings(){
     + '<span class="help">input nhận mọi dạng của OpenAI (chuỗi, mảng chuỗi, mảng token), thêm mục nội dung <span class="mono">[[{"type":"text",…},{"type":"image_url",…}]]</span> cho một vector mỗi mục, và tài liệu chia đoạn <span class="mono">[["đoạn 1","đoạn 2"]]</span> cho một vector mỗi đoạn. Plugin tự chọn đường gọi hợp với model và dạng input.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng, không nằm trên cổng của CPA. Tên miền dùng chung với API phải chuyển riêng /v1/embeddings về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_embSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
-    + sectionHead('Model embedding', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'embScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
+    + sectionHead('Model embedding', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : esc(scan.error || ''), btn('Quét lại', 'sm', 'refresh', 'embScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
     + table(['Model', 'Credential', 'Giao thức', 'Cách nhận biết', 'Trạng thái', {l:'Hành động', c:'r'}], rows,
         'Chưa thấy model embedding nào. Khai model trong khối credential ở config.yaml của CPA (mục models), hoặc đánh dấu tay một model ở bên dưới.')
     + '<div style="height:16px"></div>' + sectionHead('Nguồn riêng của MKP', fmtInt(_embProviders.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "embProviderForm('')"), 'ok')
@@ -4408,7 +4496,7 @@ async function renderEmbeddings(){
     + '<span class="help">Chỉ credential khai trong config.yaml mới được quét. Credential OAuth (tệp xác thực) không khai model ở đó, và các nhà cung cấp ấy không có API embeddings. Khối Vertex chưa có giao thức gọi.</span>'
     + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model mà tên không nói là embedding', '', 'ok', true)
     + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi nhà cung cấp)', inp('emb-mark', '', 'Ví dụ bge-m3-custom'))+btn('Đánh dấu', 'primary', 'plus', 'embMark(val(\'emb-mark\'), true)')+'</div>'
-    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "embMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
+    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "embMark("+jsArg(m)+", false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
     + '</div>'};
 }
 let _embSample = '';
@@ -4467,8 +4555,8 @@ async function renderRerank(){
       td(esc(RR_WHY[t.detected_by] || t.detected_by), 'muted'),
       td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(extra ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+extra+'</div>' : ''), 'wrap'),
       td('<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">'
-        + (t.dialect ? btn('Gọi thử', 'sm', 'refresh', "rrProbe('"+esc(t.credential_id)+"','"+esc(t.model)+"')") : '')
-        + toggle('', t.enabled, "rrToggle('"+esc(t.credential_id)+"','"+esc(t.model)+"',this.checked)")+'</div>', 'r'),
+        + (t.dialect ? btn('Gọi thử', 'sm', 'refresh', "rrProbe("+jsArg(t.credential_id)+","+jsArg(t.model)+")") : '')
+        + toggle('', t.enabled, "rrToggle("+jsArg(t.credential_id)+","+jsArg(t.model)+",this.checked)")+'</div>', 'r'),
     ], '', 'data-rerank="'+esc(t.credential_id)+'|'+esc(t.model)+'"');
     return mainRow + clusterMemberRows('rerank', t, 2, 'rrToggle');
   });
@@ -4489,7 +4577,7 @@ async function renderRerank(){
       td('<span class="mono" style="font-size:12px">'+srcBaseHTML(x)+'</span>'+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(x.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(x.error)+'</div>' : ''), 'wrap'),
-      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "rrProviderForm('"+esc(x.id)+"')")+ibtn('trash', "rrProviderDelete('"+esc(x.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "rrProviderForm("+jsArg(x.id)+")")+ibtn('trash', "rrProviderDelete("+jsArg(x.id)+")", 'sm', 'Xoá nguồn')+'</div>', 'r'),
     ], '', 'data-rr-prov="'+esc(x.id)+'"');
   });
   const dock = dockStat(fmtInt(usable.length)+'/'+fmtInt(models.length), 'model dùng được') + dockStat(fmtInt(broken), 'cặp bị từ chối');
@@ -4498,7 +4586,7 @@ async function renderRerank(){
     + '<div class="pubbox"><span class="url">'+esc(url || '-')+'</span>'+(url ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + (urlV2 ? '<span class="help">Hỗ trợ thêm khuôn Cohere v2 tại <span class="mono">'+esc(urlV2)+'</span>. Tên miền dùng chung với API cần chuyển riêng /v1/rerank và /v2/rerank về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>' : '')
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng curl</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_rrSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
-    + sectionHead('Model rerank', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : (scan.error ? scan.error : ''), btn('Quét lại', 'sm', 'refresh', 'rrScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
+    + sectionHead('Model rerank', fmtInt(list.length)+' cặp credential và model', ov.syncing ? 'Đang quét và gọi thử' : esc(scan.error || ''), btn('Quét lại', 'sm', 'refresh', 'rrScan()'), scan.error ? 'bad' : (ov.syncing ? 'warn' : 'ok'))
     + table(['Model', 'Credential', 'Giao thức', 'Cách nhận biết', 'Trạng thái', {l:'Hành động', c:'r'}], rows,
         'Chưa thấy model rerank nào. Khai model trong config.yaml của CPA, thêm nguồn riêng bên dưới, hoặc đánh dấu tay một model.')
     + '<div style="height:16px"></div>' + sectionHead('Nguồn riêng của MKP', fmtInt(_rrProviders.length)+' nguồn', '', btn('Thêm nguồn', 'sm primary', 'plus', "rrProviderForm('')"), 'ok')
@@ -4509,7 +4597,7 @@ async function renderRerank(){
     + table(['Loại khối', 'Giao thức', {l:'Credential', c:'r'}, {l:'Số model', c:'r'}, {l:'Số model rerank', c:'r'}], kinds, 'Chưa quét được config.yaml của CPA.')
     + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model mà tên không nói là rerank', '', 'ok', true)
     + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi nhà cung cấp)', inp('rr-mark', '', 'Ví dụ jina-colbert-v2'))+btn('Đánh dấu', 'primary', 'plus', 'rrMark(val(\'rr-mark\'), true)')+'</div>'
-    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "rrMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
+    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "rrMark("+jsArg(m)+", false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
     + '</div>'};
 }
 
@@ -4556,8 +4644,8 @@ async function renderLive(){
       td(esc(LIVE_WHY[t.detected_by] || t.detected_by), 'muted'),
       td('<span title="'+esc(why)+'">'+pill(st[0], st[1], true)+'</span>'+cool+(why && t.state !== 'ok' ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(why)+'</div>' : ''), 'wrap'),
       td('<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">'
-        + btn('Gọi thử', 'sm', 'refresh', "liveProbe('"+esc(t.credential_id)+"','"+esc(t.model)+"')")
-        + toggle('live-'+esc(t.credential_id)+'-'+esc(t.model), !!t.enabled, "liveToggle('"+esc(t.credential_id)+"','"+esc(t.model)+"',this.checked)")+'</div>', 'r'),
+        + btn('Gọi thử', 'sm', 'refresh', "liveProbe("+jsArg(t.credential_id)+","+jsArg(t.model)+")")
+        + toggle('live-'+esc(t.credential_id)+'-'+esc(t.model), !!t.enabled, "liveToggle("+jsArg(t.credential_id)+","+jsArg(t.model)+",this.checked)")+'</div>', 'r'),
     ], '', 'data-live="'+esc(t.credential_id)+'|'+esc(t.model)+'"');
     return mainRow + clusterMemberRows('live', t, 1, 'liveToggle');
   });
@@ -4571,7 +4659,7 @@ async function renderLive(){
       td('<span class="mono" style="font-size:12px">'+srcBaseHTML(x)+'</span>'+(x.prefix ? '<div class="muted" style="font-size:11px">Prefix: '+esc(x.prefix)+'</div>' : ''), 'wrap'),
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(x.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(x.error)+'</div>' : ''), 'wrap'),
-      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "liveProviderForm('"+esc(x.id)+"')")+ibtn('trash', "liveProviderDelete('"+esc(x.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Sửa', 'sm', 'edit', "liveProviderForm("+jsArg(x.id)+")")+ibtn('trash', "liveProviderDelete("+jsArg(x.id)+")", 'sm', 'Xoá nguồn')+'</div>', 'r'),
     ], '', 'data-lv-prov="'+esc(x.id)+'"');
   });
 
@@ -4593,7 +4681,7 @@ async function renderLive(){
     + '<span class="help">Đúng đường WebSocket của Google, nên thư viện Gemini nào cũng dùng được: chỉ đổi base URL sang tên miền này và dùng key do plugin cấp, gửi bằng tiêu đề x-goog-api-key hoặc tham số ?key=. Tên model nhận cả tên khách gọi lẫn tên của Google. Model Live chỉ trả âm thanh: xin TEXT thì Google đóng phiên với mã 1007, muốn có chữ thì bật output_audio_transcription.</span>'
     + '<span class="help">Đường này nằm trên cổng trang người dùng. Tên miền dùng chung với API phải chuyển riêng đường /ws/google.ai.generativelanguage… về cổng này: mẫu cấu hình ở Hệ thống, mục Hướng dẫn công bố.</span>'
     + '<div class="snip" style="margin-top:10px"><div class="snip-head"><span>Gọi thử bằng Python (google-genai)</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_liveSample)')+'</div><pre class="raw">'+esc(sample)+'</pre></div>'
-    + sectionHead('Model Live', fmtInt(targets.length)+' cặp credential và model', scan.error ? scan.error : '', btn('Quét lại', 'sm', 'refresh', 'liveScan()'), scan.error ? 'bad' : 'ok')
+    + sectionHead('Model Live', fmtInt(targets.length)+' cặp credential và model', esc(scan.error || ''), btn('Quét lại', 'sm', 'refresh', 'liveScan()'), scan.error ? 'bad' : 'ok')
     + table(['Model', 'Credential', 'Cách nhận biết', 'Trạng thái', {l:'Hành động', c:'r'}], rows,
         'Chưa thấy model Live nào trên các khối gemini-api-key của config.yaml hoặc nguồn riêng. Khai model trong mục models, ví dụ gemini-3.8-live.')
     + '<span class="help">Đường Live phục vụ các model khai trên khối gemini-api-key và nguồn riêng của MKP. Bảng giá có một giá vào và một giá ra cho mỗi model, trong khi Google tính token âm thanh đắt hơn chữ: đặt giá riêng ở Bảng giá nếu cần. Ghi chú của mỗi dòng chốt có số token TEXT và AUDIO.</span>'
@@ -4602,7 +4690,7 @@ async function renderLive(){
         'Chưa có nguồn riêng nào. Thêm khoá Gemini riêng hoặc mượn khoá API key sẵn có để phục vụ Gemini Live mà không cần sửa config.yaml của CPA.')
     + '<div style="height:16px"></div>' + sectionHead('Đánh dấu tay', '', 'Cho model Gemini mà tên không chứa chữ live', '', 'ok', true)
     + '<div class="card card-pad"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+ctl('Tên model (tên khách gọi hoặc tên gửi Google)', inp('live-mark', '', 'Ví dụ gemini-2.5-flash-native-audio-preview'))+btn('Đánh dấu', 'primary', 'plus', 'liveMark(val(\'live-mark\'), true)')+'</div>'
-    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "liveMark('"+esc(m)+"', false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
+    + (marks.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+marks.map(m => '<span class="pill">'+esc(m)+' '+ibtn('x', "liveMark("+jsArg(m)+", false)", 'sm', 'Bỏ đánh dấu')+'</span>').join('')+'</div>' : '')
     + '</div>'
     + '<div style="height:16px"></div>' + sectionHead('Phiên đang mở', fmtInt(sessRows.length)+' phiên', '', btn('Tải lại', 'sm', 'refresh', "navigate('apis')"), 'ok')
     + table(['Phiên', 'Key', 'Model', 'Credential', 'Thời điểm', {l:'Lượt gọi', c:'r'}, 'Lần gọi cuối'], sessRows, 'Không có phiên nào đang mở.')};
@@ -4640,8 +4728,8 @@ async function renderDecide(){
       td(esc(ms.join(', ')), 'wrap'),
       td(st+(s.error ? '<div class="muted" style="font-size:11.5px;margin-top:3px">'+esc(s.error)+'</div>' : ''), 'wrap'),
       td(probe, 'wrap'),
-      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Gọi thử', 'sm', 'refresh', "soProbe('"+esc(s.id)+"')")
-        + btn('Sửa', 'sm', 'edit', "soSourceForm('"+esc(s.id)+"')")+ibtn('trash', "soSourceDelete('"+esc(s.id)+"')", 'sm', 'Xoá nguồn')+'</div>', 'r'),
+      td('<div style="display:flex;gap:8px;justify-content:flex-end">'+btn('Gọi thử', 'sm', 'refresh', "soProbe("+jsArg(s.id)+")")
+        + btn('Sửa', 'sm', 'edit', "soSourceForm("+jsArg(s.id)+")")+ibtn('trash', "soSourceDelete("+jsArg(s.id)+")", 'sm', 'Xoá nguồn')+'</div>', 'r'),
     ], '', 'data-so="'+esc(s.id)+'"');
   });
   const dock = dockStat(fmtInt(usable.size), 'model phục vụ được') + dockStat(fmtInt(_soSources.length), 'nguồn');
@@ -4694,13 +4782,13 @@ function soSourceForm(id){
       + ctl('Khoá riêng', keyRowsHTML('so', keyRowsInit(s)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('so', _soBorrowable, borrowRefsInit(s, _soBorrowable), s.provider || ''))
       + ctl('Model', modelRowsHTML('so-models', s.models || [], ['Ví dụ jev-1.13-free', 'Bí danh model (tùy chọn)']))
-      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "soFetchModels('"+esc(id || '')+"')")+'</div><div id="so-list"></div>'
+      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "soFetchModels("+jsArg(id || '')+")")+'</div><div id="so-list"></div>'
       + '<span class="help">Mỗi hàng một model, như CPA: tên gửi nhà cung cấp, và bí danh là tên khách gọi. Bấm Lấy danh sách model để tick chọn hai chiều từ nhà cung cấp.</span>'
       + advancedFieldsHTML('so', s)
       + hai(ctl('Ưu tiên', inp('so-prio', String(s.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('so-disabled', !!s.disabled))+'</div>')
       + '</div>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "soSourceSave('"+esc(id || '')+"')"),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "soSourceSave("+jsArg(id || '')+")"),
   });
 }
 function modelRowsHTML(id, models, ph){
@@ -4899,13 +4987,13 @@ function embProviderForm(id){
       + ctl('Khoá riêng', keyRowsHTML('emp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('emp', _embBorrowable, borrowRefsInit(p, _embBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('emp-models', p.models || [], ['Ví dụ jina-embeddings-v3', 'Bí danh model (tùy chọn)']))
-      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('embed','emp','"+esc(id || '')+"')")+'</div><div id="emp-list"></div>'
+      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('embed','emp',"+jsArg(id || '')+")")+'</div><div id="emp-list"></div>'
       + '<span class="help">Mỗi hàng một model, như CPA: tên gửi nhà cung cấp, và bí danh là tên khách gọi. Giao thức Gemini để trống Base URL là gọi Google; mượn khoá mà để trống Base URL thì gọi theo địa chỉ và giao thức của khoá mượn. Giao thức tương thích OpenAI tự dò /embeddings, /multimodalembeddings và /contextualizedembeddings cho từng model.</span>'
       + advancedFieldsHTML('emp', p)
       + hai(ctl('Ưu tiên', inp('emp-prio', String(p.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('emp-disabled', !!p.disabled))+'</div>')
       + '</div>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "embProviderSave('"+esc(id || '')+"')"),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "embProviderSave("+jsArg(id || '')+")"),
   });
 }
 async function embProviderSave(id){
@@ -4970,12 +5058,12 @@ function rrProviderForm(id){
       + ctl('Khoá riêng', keyRowsHTML('rrp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('rrp', _rrBorrowable, borrowRefsInit(p, _rrBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('rrp-models', p.models || [], ['Ví dụ rerank-v3.5', 'Bí danh model (tùy chọn)']))
-      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('rerank','rrp','"+esc(id || '')+"')")+'</div><div id="rrp-list"></div>'
+      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('rerank','rrp',"+jsArg(id || '')+")")+'</div><div id="rrp-list"></div>'
       + advancedFieldsHTML('rrp', p)
       + hai(ctl('Ưu tiên', inp('rrp-prio', String(p.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('rrp-disabled', !!p.disabled))+'</div>')
       + '</div>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "rrProviderSave('"+esc(id || '')+"')"),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "rrProviderSave("+jsArg(id || '')+")"),
   });
 }
 async function rrProviderSave(id){
@@ -5039,12 +5127,12 @@ function liveProviderForm(id){
       + ctl('Khoá riêng', keyRowsHTML('lvp', keyRowsInit(p)))
       + ctl('Mượn khoá theo cụm hoặc từng khoá', borrowTreeHTML('lvp', _liveBorrowable, borrowRefsInit(p, _liveBorrowable), p.provider || ''))
       + ctl('Model', modelRowsHTML('lvp-models', p.models || [], ['Ví dụ gemini-2.5-flash-native-audio-preview', 'Bí danh model (tùy chọn)']))
-      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('live','lvp','"+esc(id || '')+"')")+'</div><div id="lvp-list"></div>'
+      + '<div>'+btn('Lấy danh sách model', 'sm', 'refresh', "xpFetchModels('live','lvp',"+jsArg(id || '')+")")+'</div><div id="lvp-list"></div>'
       + advancedFieldsHTML('lvp', p)
       + hai(ctl('Ưu tiên', inp('lvp-prio', String(p.priority || 0), '', 'number')),
             '<div style="display:flex;gap:18px;align-items:flex-end">'+ctl('Tắt nguồn này', toggle('lvp-disabled', !!p.disabled))+'</div>')
       + '</div>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "liveProviderSave('"+esc(id || '')+"')"),
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', "liveProviderSave("+jsArg(id || '')+")"),
   });
 }
 async function liveProviderSave(id){
@@ -5184,7 +5272,7 @@ async function sysPortal(s){
   const r = await apiGet('/portal/status');
   const p = r.portal || {};
   _portal = p;
-  if (!r.listening && r.fault) return '<div class="note bad">Không mở được cổng người dùng: '+escFromHost(r.fault)+'. Sửa portal_listen trong cấu hình plugin của CPA hoặc dừng tiến trình đang giữ cổng, rồi khởi động lại CPA.</div>';
+  if (!r.listening && r.fault) return '<div class="note bad">Không mở được cổng người dùng: '+esc(r.fault)+'. Sửa portal_listen trong cấu hình plugin của CPA hoặc dừng tiến trình đang giữ cổng, rồi khởi động lại CPA.</div>';
   if (!r.listening) return '<div class="note warn">Cổng người dùng đang tắt: portal_listen trống trong cấu hình plugin của CPA. Bật lại rồi khởi động lại CPA thì user có chỗ xem hạn mức, log và mua gói.</div>';
   const mode = p.tunnel_mode || 'off';
   _ptMode = mode;
@@ -5301,9 +5389,9 @@ async function downloadBackup(){
   const nut = document.getElementById('sao-luu');
   if (nut){ nut.disabled = true; nut.lastChild.textContent = 'Đang chụp dữ liệu…'; }
   try {
-    const r = await fetch(MGMT_BASE + '/backup', {headers:{'Authorization':'Bearer '+mgmtKey}});
+    const r = await guiLen('GET', '/backup');
     const laJSON = (r.headers.get('Content-Type') || '').includes('json');
-    const d = laJSON ? await r.json().catch(() => ({})) : null;
+    const d = laJSON ? (await docJSON(r)) || {} : null;
     if (!r.ok) throw new Error((d && d.error) || ('Sao lưu: '+r.status));
     if (d){ tepTrenMayChu('Đã tạo bản sao lưu trên máy chủ', d); return; }
     const a = document.createElement('a');
@@ -5319,7 +5407,7 @@ async function downloadBackup(){
  * làm theo từng bước. */
 function tepTrenMayChu(dau, d){
   showDialog({head: dau, sub: fmtInt(Math.ceil(Number(d.bytes||0)/1048576))+' MB', width: 640,
-    body: '<div class="pubbox"><span class="url">'+escFromHost(d.path)+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText('+jsArg(unescapeFromHost(d.path))+')')+'</div><p style="margin-top:12px">'+escFromHost(d.message)+'</p>',
+    body: '<div class="pubbox"><span class="url">'+esc(d.path)+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText('+jsArg(d.path)+')')+'</div><p style="margin-top:12px">'+esc(d.message)+'</p>',
     actions: btn('Đóng', 'primary', '', 'closeDialog()')});
 }
 const TRAN_TEP_PHUC_HOI = 100*1024*1024;
@@ -5333,8 +5421,8 @@ function doRestore(){
   confirmDialog('Gửi tệp phục hồi', 'Kiểm '+esc(f.name)+' rồi đặt nó cạnh dữ liệu đang chạy. Dữ liệu hiện tại chưa bị thay.', 'Gửi tệp', async () => {
     try {
       const buf = await f.arrayBuffer();
-      const r = await fetch(MGMT_BASE + '/restore', {method:'POST', headers:{'Authorization':'Bearer '+mgmtKey, 'Content-Type':'application/octet-stream'}, body: buf});
-      const data = await r.json().catch(() => ({}));
+      const r = await guiLen('POST', '/restore', buf, 'application/octet-stream');
+      const data = (await docJSON(r)) || {};
       if (!r.ok) throw new Error(data.error || ('Phục hồi: '+r.status));
       tepTrenMayChu('Đã nhận tệp, chưa thay dữ liệu', data);
     } catch(e){ fail(e); }
@@ -5461,11 +5549,9 @@ async function deleteBackground(){
 }
 /* ===== Khởi động ===== */
 syncTheme();
-/* Có khoá sẵn thì vào thẳng, nhưng NHỚ LẠI ngay: bản đầu bỏ qua bước này, nên
- * khoá lấy từ kho của panel không bao giờ được chép sang chỗ nhớ của trang, và
- * lần mở sau panel không lưu nữa là lại trắng tay. Khoá sai thì api() gọi
- * khoaBiTuChoi() và chỗ nhớ bị xoá ngay sau đó. */
-if (mgmtKey){ luuKhoa(mgmtKey); renderApp(); } else timKhoa();
+/* Khoá đã nhớ cũng đi qua timKhoa: hỏi máy chủ MỘT câu rồi mới vẽ trang, vì trang vẽ là
+ * gửi cả loạt lời gọi. */
+timKhoa();
 </script>
 </body>
 </html>

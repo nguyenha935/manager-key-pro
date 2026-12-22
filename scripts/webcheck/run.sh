@@ -139,6 +139,12 @@ node scripts/webcheck/nhip_live.js
 say "bảng model và danh sách tick của nguồn Decision khớp nhau"
 node scripts/webcheck/chon_model_decision.js
 
+say "lớp mã HTML của CPA gỡ đúng một lần"
+node scripts/webcheck/ma_hoa_cpa.js
+
+say "khoá quản trị bị từ chối không gửi lại"
+node scripts/webcheck/khoa_bi_tu_choi.js
+
 say "dữ liệu trong onclick không chạy được mã"
 node scripts/webcheck/onclick_an_toan.js
 
