@@ -223,12 +223,19 @@ nâng bậc. Trước mỗi lần nâng, plugin chụp nguyên vẹn tệp cũ s
 bản chụp cùng bậc thì bản ấy đổi tên thành `….cu`. Ổ đĩa không đủ chỗ thì nhật ký nói
 rõ là không chụp được. Để lùi:
 
-1. Dừng CPA và cài lại bản plugin cũ.
+1. Dừng CPA. Trong thư mục plugin, xoá mọi tệp `manager-key-pro*.so` (macOS là `.dylib`,
+   Windows là `.dll`) rồi đặt thư viện của bản cũ vào với tên `manager-key-pro.so`. Đã
+   từng cài hay cập nhật từ kho plugin của CPA thì xoá thêm khối `store:` dưới
+   `plugins.configs.manager-key-pro` trong `config.yaml`. Kho đặt số phiên bản vào tên tệp
+   và ghim số ấy trong khối này: còn tệp mới thì CPA vẫn nạp bản mới và xoá tệp cũ, còn
+   khối ghim thì CPA không nạp bản nào.
 2. Cất `mkp.db` đi, xoá `mkp.db-wal` và `mkp.db-shm`, rồi đổi tên
    `mkp.db.truoc-v<bậc cũ>` thành `mkp.db`.
 3. Khởi động CPA. Mọi thứ ghi sau lần nâng bậc nằm lại trong tệp vừa cất.
+4. Mở trang quản trị, xem số phiên bản ở **Tổng quan** đúng là bản cũ rồi mới cho khách
+   dùng lại.
 
-Bản mới không nâng bậc thì chỉ cần cài lại bản cũ. Chạy ổn rồi thì xoá được tệp
+Bản mới không nâng bậc thì bỏ bước 2. Chạy ổn rồi thì xoá được tệp
 `truoc-v…`.
 
 ## 4. Embeddings
