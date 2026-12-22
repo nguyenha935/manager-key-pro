@@ -47,3 +47,41 @@ func TestBoDemDocLaiKhiTepDoi(t *testing.T) {
 		t.Fatalf("tệp đã đổi mà vẫn trả bản cũ: %+v %v", second, err)
 	}
 }
+
+// TestPhucVuKhachBangBanDocDuocGanNhat: config.yaml hỏng thì đường phục vụ khách dùng bản cũ,
+// còn Read vẫn báo lỗi để phép quét không xoá hàng oan.
+func TestPhucVuKhachBangBanDocDuocGanNhat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	ghi := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const tốt = "gemini-api-key:\n  - api-key: khoa-aaaa\n    models:\n      - name: m-1\n"
+	var c HostCache
+	ghi("gemini-api-key: [")
+	if got := c.Serving(path); len(got.Credentials) != 0 {
+		t.Fatalf("chưa đọc được lần nào mà có %d credential", len(got.Credentials))
+	}
+	ghi(tốt)
+	if got := c.Serving(path); len(got.Credentials) != 1 {
+		t.Fatalf("tệp tốt: %+v", got)
+	}
+	ghi(tốt + "  hong: [\n")
+	if got := c.Serving(path); len(got.Credentials) != 1 || got.Credentials[0].APIKey != "khoa-aaaa" {
+		t.Errorf("tệp hỏng mà không dùng bản cũ: %+v", got)
+	}
+	if _, err := c.Read(path); err == nil {
+		t.Error("Read không báo tệp hỏng")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Serving(path); len(got.Credentials) != 1 {
+		t.Error("tệp đang được thay mà mất bản cũ")
+	}
+	if got := c.Serving(filepath.Join(t.TempDir(), "khac.yaml")); len(got.Credentials) != 0 {
+		t.Error("đường dẫn khác mà trả credential của tệp cũ")
+	}
+}

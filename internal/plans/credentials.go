@@ -243,12 +243,7 @@ func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) erro
 //     lời hứa của gói với chính cái tài khoản bên thứ ba: tổng mức dùng của
 //     mọi người mua không vượt quota thật của tài khoản đó.
 //
-// Hình dạng khớp đo được trên dữ liệu đang chạy: settlements.provider giữ TÊN
-// nhà cung cấp ("claude", "antigravity"), còn settlements.auth_id giữ MÃ ĐẦY
-// ĐỦ ("claude:apikey:a1a1a1a1a1a1", "antigravity-….json"). Nên mục ghim cả
-// nhà cung cấp so bằng provider, còn mục ghim một credential so bằng CẢ HAI:
-// một mã không bao giờ thuộc hai nhà cung cấp, nhưng đòi cả hai thì phép đo
-// không phụ thuộc vào điều đó.
+// Dòng chốt nào thuộc credential ấy: xem SettledBy.
 //
 // Phần đã rút là phần gói ĐÃ TRỪ, đọc bằng BilledColumn: đúng kết quả của lần
 // tính, không tự cộng lại token thô.
@@ -285,37 +280,9 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 	if c.CapWindowHours > 0 {
 		từ = store.Now() - c.CapWindowHours*3600*1000
 	}
-	nhàCC, mã := SplitRef(c.AccountRef)
-	câu := `SELECT ` + cột + ` FROM settlements WHERE ` + trục + ` AND settled_at >= ?`
-	tham = append(tham, từ)
-	if kind, srcID, ok := OwnProviderSourceID(nhàCC); ok {
-		legacyFam := "mkp-" + kind
-		if mã == "" {
-			câu += ` AND (provider = ? OR (provider = ? AND (auth_id = ? OR auth_id LIKE ?)))`
-			tham = append(tham, nhàCC, legacyFam, srcID, srcID+":%")
-		} else if strings.EqualFold(mã, srcID) {
-			câu += ` AND (auth_id = ? OR auth_id LIKE ?) AND (provider = ? OR provider = ?)`
-			tham = append(tham, mã, srcID+":bm-%", nhàCC, legacyFam)
-		} else {
-			câu += ` AND auth_id = ? AND (provider = ? OR provider = ?)`
-			tham = append(tham, mã, nhàCC, legacyFam)
-		}
-	} else if IsLegacyOwnFamily(nhàCC) {
-		if mã == "" {
-			câu += ` AND (provider = ? OR provider LIKE ?)`
-			tham = append(tham, nhàCC, nhàCC+"-%")
-		} else {
-			câu += ` AND (provider = ? OR provider LIKE ?) AND (auth_id = ? OR auth_id LIKE ?)`
-			tham = append(tham, nhàCC, nhàCC+"-%", mã, mã+":%")
-		}
-	} else {
-		câu += ` AND provider = ?`
-		tham = append(tham, nhàCC)
-		if mã != "" {
-			câu += ` AND auth_id = ?`
-			tham = append(tham, mã)
-		}
-	}
+	khớp, thamKhớp := SettledBy(c.AccountRef)
+	câu := `SELECT ` + cột + ` FROM settlements WHERE ` + trục + ` AND settled_at >= ? AND ` + khớp
+	tham = append(append(tham, từ), thamKhớp...)
 	var dùng int64
 	if err := db.SQL().QueryRow(câu, tham...).Scan(&dùng); err != nil {
 		return 0, fmt.Errorf("đọc phần đã rút từ credential %s (phạm vi %s): %w",

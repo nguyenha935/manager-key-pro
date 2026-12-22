@@ -277,12 +277,10 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed
-		switch verdict {
-		case verdictTransient:
-			s.rest(c.up.ID, restFor(res))
-		case verdictSource:
-			s.rest(c.up.ID, 10*time.Minute)
-		case verdictClient:
+		if d := extraprov.RestFor(verdict, res.status, res.retryAfter, len(list) == 1); d > 0 {
+			s.rest(c.up.ID, d)
+		}
+		if verdict == verdictClient {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -316,6 +314,9 @@ type callResult struct {
 	// refusal của OpenAI). local: plugin từ chối trước khi gửi vì khuôn của
 	// đường không chở được request.
 	works, local bool
+	// guessed: một đường khác đã nhận khoá rồi chê request, nên câu trả lời hỏng của
+	// đường đoán này không nói được là lỗi của ai, xem extraprov.Overall.
+	guessed bool
 }
 
 // call gửi thân khách tới một nguồn, chỉ thay tên model bằng tên gửi đi.
@@ -377,14 +378,17 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 				}
 			default:
 				// 402, 429, 5xx, không kết nối được: lỗi của nguồn.
-				s.saveCall(u.sourceID(), u.Base, c, auth, RouteTentative)
+				if res.guessed = first != nil; !res.guessed {
+					s.saveCall(u.sourceID(), u.Base, c, auth, RouteTentative)
+				}
 				return res, attempts
 			}
 			refused = nil
 			break
 		}
-		if refused != nil {
-			// Mọi kiểu gửi khoá đều bị từ chối: khoá sai, thử đường khác vô ích.
+		if refused != nil && first == nil {
+			// Mọi kiểu gửi khoá đều bị từ chối: khoá sai, thử đường khác vô ích. Đã có
+			// đường nhận khoá thì đường này chỉ là đoán sai, thử tiếp.
 			s.saveCall(u.sourceID(), u.Base, c, AuthBearer, RouteTentative)
 			return *refused, attempts
 		}
@@ -478,7 +482,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	}
 	httpReq.Header.Set("Content-Type", p.contentType)
 	setAuth(httpReq.Header, auth, u.APIKey)
-	resp, err := s.client(u.ProxyURL).Do(httpReq)
+	resp, err := s.clients.For(u.ProxyURL).Do(httpReq)
 	if err != nil {
 		return callResult{message: scrub(err.Error())}
 	}
@@ -679,48 +683,23 @@ func retryAfter(h http.Header) time.Duration {
 	return 0
 }
 
-// Bốn loại kết quả của một lần gọi, theo việc thử nguồn khác có ích không.
-type verdict int
+type verdict = extraprov.Verdict
 
 const (
-	verdictOK verdict = iota
-	// verdictTransient: quá tải, hết hạn mức tạm thời, lỗi mạng. Nguồn nghỉ
-	// một lúc, thử nguồn khác.
-	verdictTransient
-	// verdictSource: khoá hỏng, không có quyền, hết credit (402). Nguồn nghỉ
-	// lâu, thử nguồn khác.
-	verdictSource
-	// verdictModel: model không có ở nguồn này. Thử nguồn khác.
-	verdictModel
-	// verdictClient: lỗi của chính request. Trả thẳng, không thử nữa.
-	verdictClient
+	verdictOK        = extraprov.VerdictOK
+	verdictTransient = extraprov.VerdictTransient
+	verdictSource    = extraprov.VerdictCredential
+	verdictModel     = extraprov.VerdictModel
+	verdictClient    = extraprov.VerdictClient
+	verdictUnclear   = extraprov.VerdictUnclear
 )
 
 func classify(r callResult) verdict {
-	switch {
-	case r.status == http.StatusOK && r.answered:
-		return verdictOK
-	case r.status == 0, r.status == http.StatusTooManyRequests, r.status == http.StatusRequestTimeout,
-		r.status >= 500, r.status == http.StatusOK:
-		// 200 mà không có answers là phản hồi hỏng của nhà cung cấp.
-		return verdictTransient
-	case r.status == http.StatusUnauthorized, r.status == http.StatusForbidden,
-		r.status == http.StatusPaymentRequired:
-		return verdictSource
-	case r.status == http.StatusNotFound, r.status == http.StatusMethodNotAllowed:
-		return verdictModel
+	v := extraprov.VerdictOf(r.status, r.answered && r.status == http.StatusOK, false)
+	if v == verdictTransient && r.guessed {
+		return verdictUnclear
 	}
-	return verdictClient
-}
-
-func restFor(r callResult) time.Duration {
-	if r.retryAfter > 0 {
-		return min(r.retryAfter, 10*time.Minute)
-	}
-	if r.status == http.StatusTooManyRequests {
-		return time.Minute
-	}
-	return 30 * time.Second
+	return v
 }
 
 // errorCode đặt mã lỗi trả khách cho một mã HTTP của nhà cung cấp, cùng bảng

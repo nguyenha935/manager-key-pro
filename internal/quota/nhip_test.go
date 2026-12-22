@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // MỘT HÀNG CŨ KHÔNG ĐƯỢC VÔ HIỆU HOÁ KHOẢNG NGHỈ.
@@ -18,16 +19,16 @@ func TestHàngCũKhôngVôHiệuHoáKhoảngNghỉ(t *testing.T) {
 		ObservedAt: now - 9_000_000, ResetAt: now - 8_000_000}}
 	dấuLỗi := Row{AttemptedAt: now - 60_000, FailCount: 5}
 
-	if !anyDue([]Row{quáMốc}, now, false) {
+	if !anyDue([]Row{quáMốc}, now, false, tuổiDài) {
 		t.Fatal("một hàng đã quá mốc làm mới mà không tới hạn: tiền đề của phép kiểm sai")
 	}
 	// Năm lần lỗi: sàn là 30 giây nhân 2^5, tức mười sáu phút. Mới sáu mươi
 	// giây nên phải NGHỈ, dù hàng kia đã quá mốc.
-	if anyDue([]Row{quáMốc, dấuLỗi}, now, false) {
+	if anyDue([]Row{quáMốc, dấuLỗi}, now, false, tuổiDài) {
 		t.Error("hàng quá mốc vẫn vô hiệu hoá được khoảng nghỉ của lần thất bại")
 	}
 	// Và nút dò tay vẫn phải đi qua được, vì người bấm chỉ chịu sàn ba mươi giây.
-	if !anyDue([]Row{quáMốc, dấuLỗi}, now, true) {
+	if !anyDue([]Row{quáMốc, dấuLỗi}, now, true, tuổiDài) {
 		t.Error("nút dò tay bị khoảng nghỉ của vòng định kỳ khoá")
 	}
 }
@@ -309,5 +310,83 @@ func TestCửaSổQuayVòngTheoMốcThửLầnCuối(t *testing.T) {
 	if targets[0].AuthID != "zzz-lau-chua-thu" {
 		t.Errorf("mục tiêu đầu là %q, muốn credential lâu chưa thử nhất dù id"+
 			" của nó xếp sau", targets[0].AuthID)
+	}
+}
+
+// probeTheoGiờ khai 1 trên 50 trong ngày đầu và 50 trên 50 từ ngày thứ hai, với mốc làm mới
+// cách ba mươi ngày, như bể tháng của kiro.
+type probeTheoGiờ struct {
+	cadence Cadence
+	gọi     *int
+}
+
+func (probeTheoGiờ) Kind() string       { return "probe:theo-giờ" }
+func (p probeTheoGiờ) Cadence() Cadence { return p.cadence }
+func (probeTheoGiờ) NeedsOAuth() bool   { return false }
+func (p probeTheoGiờ) Probe(_ context.Context, _ Host, _ Credential, now int64) ([]Observation, error) {
+	*p.gọi++
+	dùng := 1.0
+	if now >= mộtNgày {
+		dùng = 50
+	}
+	o := FromUsedTotal(dùng, 50, DimRequest)
+	o.Scope, o.ResetAt = "tháng", 30*mộtNgày
+	return []Observation{o}, nil
+}
+
+const mộtNgày = int64(24 * time.Hour / time.Millisecond)
+
+// TestSoHanMucKhongDungYenCaKy: con số phải được đọc lại giữa kỳ, không đợi tới mốc làm mới
+// của nhà cung cấp, và đọc với nhịp vừa phải.
+func TestSoHanMucKhongDungYenCaKy(t *testing.T) {
+	for _, ca := range []struct {
+		tên      string
+		cadence  Cadence
+		dùng     bool
+		ítNhất   int
+		nhiềuLắm int
+	}{
+		{"bể dài, đang dùng", CadenceLong, true, 8, 9},
+		{"bể ngắn, nằm yên", CadenceShort, false, 8, 9},
+		{"bể ngắn, đang dùng", CadenceShort, true, 90, 97},
+	} {
+		t.Run(ca.tên, func(t *testing.T) {
+			db := mởDB(t)
+			gọi := 0
+			Register("quota-thu-tuoi", "", probeTheoGiờ{ca.cadence, &gọi})
+			mụcTiêu := []Target{{AuthID: "cre-1", Provider: "quota-thu-tuoi"}}
+			for now := int64(1); now < 2*mộtNgày; now += (5 * time.Minute).Milliseconds() {
+				if ca.dùng {
+					thêmDòngChốt(t, db, "cre-1", now, 100)
+				}
+				Refresh(context.Background(), db, &fakeHost{status: 200, body: `{}`}, mụcTiêu, now, 8)
+			}
+			hàng, err := Load(db, "cre-1")
+			if err != nil || len(hàng) != 1 {
+				t.Fatalf("đọc bể: %+v %v", hàng, err)
+			}
+			if pct, _ := hàng[0].PercentUsed(); pct != 100 {
+				t.Errorf("nhà cung cấp báo đã cạn mà bảng còn ghi %v%%", pct)
+			}
+			if gọi < ca.ítNhất || gọi > ca.nhiềuLắm {
+				t.Errorf("gọi nhà cung cấp %d lần trong hai ngày, muốn từ %d tới %d", gọi, ca.ítNhất, ca.nhiềuLắm)
+			}
+		})
+	}
+}
+
+// TestTieuDeVuaDocThiKhongGoi: tiêu đề phản hồi vừa cho con số mới thì không tốn lượt dò, dù
+// lần dò trước đã lâu.
+func TestTieuDeVuaDocThiKhongGoi(t *testing.T) {
+	now := 10 * mộtNgày
+	còn := FromRemainingPercent(40, DimPercent)
+	còn.ObservedAt, còn.ResetAt = now-60_000, now+mộtNgày
+	thử := now - mộtNgày
+	if anyDue([]Row{{Observation: còn, AttemptedAt: thử}}, now, false, tuổiNgắn) {
+		t.Error("con số vừa đọc từ tiêu đề mà vẫn dò lại")
+	}
+	còn.ObservedAt = thử
+	if !anyDue([]Row{{Observation: còn, AttemptedAt: thử}}, now, false, tuổiNgắn) {
+		t.Error("con số đã cũ một ngày mà không dò lại")
 	}
 }

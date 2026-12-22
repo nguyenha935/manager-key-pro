@@ -23,11 +23,13 @@ type đời struct {
 
 	mu   sync.Mutex
 	việc sync.WaitGroup
+	// gộp giữ tên các việc đang chạy của chạyGộp; true là còn nợ một lượt nữa.
+	gộp  map[string]bool
 	vòng sync.Once
 }
 
 func đờiMới() *đời {
-	d := &đời{}
+	d := &đời{gộp: map[string]bool{}}
 	d.ctx, d.huỷ = context.WithCancel(context.Background())
 	return d
 }
@@ -55,6 +57,44 @@ func (d *đời) chạy(tên string, f func(ctx context.Context)) {
 		}()
 		f(d.ctx)
 	}()
+}
+
+// chạyGộp bật một việc nền mà mỗi tên chỉ có MỘT bản chạy. Đang chạy thì lời xin mới
+// ghi nợ, và việc chạy thêm đúng một lượt khi xong lượt này: bao nhiêu lời xin tới giữa
+// chừng cũng chỉ thành một lượt, và lượt ấy bắt đầu sau lời xin cuối nên thấy mọi thay đổi.
+func (d *đời) chạyGộp(tên string, f func(ctx context.Context)) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if _, đang := d.gộp[tên]; đang {
+		d.gộp[tên] = true
+		d.mu.Unlock()
+		return
+	}
+	d.gộp[tên] = false
+	d.mu.Unlock()
+	d.chạy(tên, func(ctx context.Context) {
+		xong := false
+		// Việc hoảng loạn thì vẫn nhả tên, để lời xin sau còn chạy được.
+		defer func() {
+			if !xong {
+				d.mu.Lock()
+				delete(d.gộp, tên)
+				d.mu.Unlock()
+			}
+		}()
+		for !xong {
+			f(ctx)
+			d.mu.Lock()
+			if xong = !d.gộp[tên] || ctx.Err() != nil; xong {
+				delete(d.gộp, tên)
+			} else {
+				d.gộp[tên] = false
+			}
+			d.mu.Unlock()
+		}
+	})
 }
 
 // đóng huỷ mọi việc nền rồi chờ chúng dừng, tối đa hạn. Trả false khi còn việc

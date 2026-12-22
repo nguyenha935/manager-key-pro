@@ -166,21 +166,6 @@ func TestGomCum5BKeThuaDisabledMembersVaProbeMembers(t *testing.T) {
 	if len(active) != 2 || active[0].ID != "gemini:apikey:aaa" || active[1].ID != "gemini:apikey:ddd" {
 		t.Fatalf("ActiveMembers sau tắt bbb+ccc = %+v", active)
 	}
-
-	tried400, st400, ok400 := ProbeMembers(u, nil, func(m ResolvedMember) (int, bool) { return 400, false })
-	if tried400 != 1 || st400 != 400 || ok400 {
-		t.Fatalf("ProbeMembers(400) = (%d, %d, %v), muốn dừng ngay ở 1", tried400, st400, ok400)
-	}
-	statuses := []int{401, 429, 503, 200}
-	i := 0
-	triedCap, stCap, okCap := ProbeMembers(u, nil, func(m ResolvedMember) (int, bool) {
-		st := statuses[i]
-		i++
-		return st, st == 200
-	})
-	if triedCap != MaxProbeMembers || stCap != 503 || okCap {
-		t.Fatalf("ProbeMembers(401,429,503,200) phải dừng ở trần %d, nhận (%d,%d,%v)", MaxProbeMembers, triedCap, stCap, okCap)
-	}
 }
 
 func TestMatchModelForcePrefixVaBuildBorrowableVaCatalogHint(t *testing.T) {

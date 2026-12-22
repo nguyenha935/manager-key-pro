@@ -225,6 +225,15 @@ func ActiveMembers(u ScanUnit, disabledMembers []string) []ResolvedMember {
 	return out
 }
 
+// MemberIDs là mã của các khoá, theo đúng thứ tự.
+func MemberIDs(members []ResolvedMember) []string {
+	out := make([]string, len(members))
+	for i, m := range members {
+		out[i] = m.ID
+	}
+	return out
+}
+
 // MemberStatus trả mã nói ĐÚNG bên có lỗi. Google báo khoá sai, khoá hết hạn bằng 400
 // "API key not valid", và Cloudflare trả 400 "Authentication failed". Đọc nguyên mã
 // 400 là đổ cho thân request của khách: khách nhận lỗi trong khi khoá tốt nằm không,
@@ -243,34 +252,6 @@ func MemberStatus(status int, message string) int {
 		}
 	}
 	return status
-}
-
-// IsRetryableMemberFailure xác định mã lỗi thuộc về KHOÁ cụ thể hay lỗi tạm thời.
-func IsRetryableMemberFailure(status int) bool {
-	return status == 0 || status == 401 || status == 402 || status == 403 || status == 429 || status >= 500
-}
-
-// ProbeMembers chạy hàm dò fn lần lượt trên các khoá thành viên đang bật của
-// đơn vị (tối đa MaxProbeMembers = 3 khoá), dừng ngay khi thành công hoặc gặp
-// mã lỗi không phụ thuộc khoá (400/404/405/422).
-func ProbeMembers(u ScanUnit, disabledMembers []string, fn func(m ResolvedMember) (status int, ok bool)) (tried int, lastStatus int, ok bool) {
-	active := ActiveMembers(u, disabledMembers)
-	limit := len(active)
-	if limit > MaxProbeMembers {
-		limit = MaxProbeMembers
-	}
-	for i := 0; i < limit; i++ {
-		tried++
-		st, good := fn(active[i])
-		lastStatus = st
-		if good {
-			return tried, st, true
-		}
-		if !IsRetryableMemberFailure(st) {
-			return tried, st, false
-		}
-	}
-	return tried, lastStatus, false
 }
 
 // BuildMemberViews dựng danh sách TargetMemberView cho giao diện kiểm soát khoá lẻ (5B).

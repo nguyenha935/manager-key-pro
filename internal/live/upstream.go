@@ -179,26 +179,19 @@ func refused(code outcome.Code, status int, message string) *failure {
 	}
 }
 
-type verdict int
+type verdict = extraprov.Verdict
 
 const (
-	verdictTransient verdict = iota
-	verdictCredential
-	verdictOther
-	verdictClient
+	verdictTransient  = extraprov.VerdictTransient
+	verdictCredential = extraprov.VerdictCredential
+	// verdictOther: khoá này không mở được phiên với model ấy, hay một lý do chưa biết.
+	verdictOther   = extraprov.VerdictModel
+	verdictClient  = extraprov.VerdictClient
+	verdictUnclear = extraprov.VerdictUnclear
 )
 
-func classifyHandshake(status int) verdict {
-	switch {
-	case status == 0, status == http.StatusTooManyRequests, status == http.StatusRequestTimeout, status >= 500:
-		return verdictTransient
-	case status == http.StatusUnauthorized, status == http.StatusForbidden, status == http.StatusPaymentRequired:
-		return verdictCredential
-	case status == http.StatusNotFound:
-		return verdictOther
-	}
-	return verdictClient
-}
+// classifyHandshake xếp loại lúc bắt tay, trước khi nội dung nào của khách được gửi đi.
+func classifyHandshake(status int) verdict { return extraprov.VerdictOf(status, false, false) }
 
 func classifyClose(code websocket.StatusCode, reason string) verdict {
 	lowered := strings.ToLower(reason)
@@ -261,7 +254,7 @@ func (s *Service) dial(ctx context.Context, c catalog.ConfigCredential, globalPr
 		h.Set("X-Goog-Api-Key", c.APIKey)
 	}
 	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
-		HTTPClient:      s.client(c.ProxyURL, globalProxy),
+		HTTPClient:      s.clients.For(c.ProxyURL, globalProxy),
 		HTTPHeader:      h,
 		CompressionMode: websocket.CompressionDisabled,
 	})
@@ -292,7 +285,7 @@ func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 	if err != nil {
 		logf("tìm credential cho %s: %v", sess.model, err)
 		return nil, refused(outcome.CodeAccountingUnavailable, http.StatusServiceUnavailable,
-			"không đọc được config.yaml của CPA")
+			"không đọc được danh sách nguồn Gemini Live")
 	}
 	if len(cands) == 0 {
 		return nil, refused(outcome.CodeModelNotServed, http.StatusNotFound,
@@ -420,8 +413,12 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		if detail == "" {
 			detail = scrub.ScrubError(err.Error())
 		}
+		v := classifyClose(code, reason)
+		if v == verdictCredential && sess.setup.pointsAway() && extraprov.MemberStatus(http.StatusBadRequest, reason) != http.StatusUnauthorized {
+			v = verdictUnclear
+		}
 		return nil, &failure{code: forwardable(code), reason: clientReason(code, cleanReason),
-			status: statusOfClose(code), detail: detail}, classifyClose(code, reason)
+			status: statusOfClose(code), detail: detail}, v
 	}
 	sess.svc.recordLiveOK(c.unitID, c.baseModel)
 	return &connected{conn: conn, cred: c.cred, first: first, firstType: typ}, nil, 0

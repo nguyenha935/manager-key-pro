@@ -108,6 +108,18 @@ func (r embedRequest) hasFiles() bool {
 	return false
 }
 
+// hasFileURLs nói request trỏ tới tệp ở chỗ khác, thứ nhà cung cấp phải tự mở.
+func (r embedRequest) hasFileURLs() bool {
+	for _, it := range r.items {
+		for _, p := range it {
+			if p.url != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // autoChunking nói khách nhờ nhà cung cấp tự chia đoạn (enable_auto_chunking
 // của Voyage): khi đó input là các tài liệu nguyên, không bọc thành tài liệu
 // một đoạn.

@@ -31,6 +31,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/upstreamhttp"
 )
 
 // Ba cách cổng giữ bot, chọn lúc dựng cổng (Config.BotTelegram).
@@ -69,7 +70,7 @@ var (
 	// telegramAPI là gốc Bot API. Biến chứ không phải hằng để test trỏ được nó
 	// về một máy chủ giả.
 	telegramAPI    = "https://api.telegram.org"
-	telegramClient = &http.Client{Timeout: 15 * time.Second}
+	telegramClient = upstreamhttp.New(15 * time.Second)
 )
 
 // trạngTháiBot là kết quả lần soát gần nhất.

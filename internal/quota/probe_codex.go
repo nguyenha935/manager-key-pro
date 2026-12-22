@@ -13,8 +13,7 @@ import (
 // API nội bộ của ChatGPT, không có tài liệu, nên tên trường chỉ đáng tin khi
 // đã thấy nó trong một phản hồi thật.
 //
-// Codex CHỈ cho phần trăm, không cho mẫu số, nên phép đếm tại chỗ không vào
-// được: không biết một lượt bằng bao nhiêu phần trăm. Bù lại nó có nguồn bị
+// Codex CHỈ cho phần trăm, không cho mẫu số. Bù lại nó có nguồn bị
 // động từ tiêu đề phản hồi, tức mỗi lượt gọi thật là một lần làm mới miễn phí,
 // nên probe này chỉ cần chạy khi credential lâu không được dùng.
 type codexProbe struct{}

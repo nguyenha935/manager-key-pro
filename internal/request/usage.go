@@ -504,6 +504,18 @@ func (e *Engine) markLink(attemptID int64, candidates int, reason string) {
 // request khác.
 const claimWindow int64 = 2000
 
+// orphanSQL tìm lượt gọi mồ côi của một cặp key và credential kết thúc quanh một mốc.
+//
+// Lượt mồ côi MANG mã gốc thì đã được mã ấy nói là không thuộc request nào của
+// plugin, nên không nhận nó bằng mốc thời gian.
+const orphanSQL = `
+	SELECT id FROM attempts
+	 WHERE request_id IS NULL AND key_id = ? AND auth_id = ?
+	   AND failed = 0 AND latency_ms > 0
+	   AND ABS(requested_at + latency_ms - ?) <= ?
+	   AND NOT EXISTS (SELECT 1 FROM attempt_traces t
+	                    WHERE t.attempt_id = attempts.id AND t.trace_id <> '')`
+
 // claimOrphanAttempt cho một request vừa chốt đi nhận lượt gọi của chính nó.
 //
 // ĐÂY LÀ ĐƯỜNG GHÉP CHÍNH XÁC, và nó chỉ chạy được ở đây. Lúc báo cáo mức dùng
@@ -529,16 +541,7 @@ func (e *Engine) claimOrphanAttempt(requestID, keyID, authID string, at int64) {
 	if e.DB == nil || keyID == "" || authID == "" || at <= 0 {
 		return
 	}
-	// Lượt mồ côi MANG mã gốc thì đã được mã ấy nói là không thuộc request nào
-	// của plugin, nên không nhận nó bằng mốc thời gian.
-	ids, err := e.attemptIDs(`
-		SELECT id FROM attempts
-		 WHERE request_id IS NULL AND key_id = ? AND auth_id = ?
-		   AND failed = 0 AND latency_ms > 0
-		   AND ABS(requested_at + latency_ms - ?) <= ?
-		   AND NOT EXISTS (SELECT 1 FROM attempt_traces t
-		                    WHERE t.attempt_id = attempts.id AND t.trace_id <> '')`,
-		keyID, authID, at, claimWindow)
+	ids, err := e.attemptIDs(orphanSQL, keyID, authID, at, claimWindow)
 	if err != nil {
 		logf("tìm lượt gọi mồ côi của %s: %v", requestID, err)
 		return

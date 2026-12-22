@@ -5,14 +5,12 @@
 // nó biết cả phần đã tiêu qua đường khác: một credential dùng chung với máy
 // khác, hay chính Cậu gọi tay, đều nằm trong con số ấy.
 //
-// Ba nguồn nạp cùng đổ vào MỘT khuôn:
+// Hai nguồn nạp cùng đổ vào MỘT khuôn:
 //
 //   - Chủ động: gọi API hạn mức của nhà cung cấp bằng access token của
 //     credential. Chính xác nhất, nhưng tốn một lời gọi.
 //   - Bị động: đọc tiêu đề phản hồi mà nhà cung cấp gửi kèm mỗi lượt. Không
 //     tốn gì cả, nhưng chỉ vài nhà cung cấp gửi.
-//   - Tại chỗ: đếm từ bảng chốt tiền của chính MKP, neo vào mốc làm mới của
-//     lần đọc thật gần nhất. Chỉ dùng khi nhà cung cấp KHÔNG khai mức đã dùng.
 package quota
 
 import (
@@ -36,8 +34,7 @@ const (
 	// DimToken: đơn vị là token.
 	DimToken Dimension = "token"
 	// DimPercent: nhà cung cấp CHỈ cho phần trăm, không cho mẫu số. codex,
-	// antigravity. Không trừ tại chỗ được, vì không biết một lượt bằng bao
-	// nhiêu phần trăm.
+	// antigravity.
 	DimPercent Dimension = "percent"
 	// DimCurrency: số dư tiền, không phải hạn mức theo cửa sổ.
 	DimCurrency Dimension = "currency"

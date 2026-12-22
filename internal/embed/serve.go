@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -26,6 +25,8 @@ type candidate struct {
 	cred      catalog.ConfigCredential
 	protocols []string
 	probedOK  bool
+	// active là mã mọi khoá đang bật của cùng đơn vị cho model này.
+	active []string
 }
 
 // candidates trả mọi khoá thành viên đang bật (bỏ qua disabled_members của 5B)
@@ -85,6 +86,7 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 				cred:      cred,
 				protocols: protocols,
 				probedOK:  probedOK,
+				active:    extraprov.MemberIDs(active),
 			})
 		}
 	}
@@ -119,6 +121,7 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 					t:         t,
 					cred:      cred,
 					protocols: protocolsAt(u.Dialect, cred),
+					active:    extraprov.MemberIDs(u.Members),
 				})
 			}
 			break
@@ -213,7 +216,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 	var soonest int64
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		now := store.Now()
-		var list []scheduler.Candidate
+		var list, missed []scheduler.Candidate
 		byID := map[string]candidate{}
 		for _, c := range cands {
 			if tried[c.cred.ID] {
@@ -226,9 +229,17 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				continue
 			}
 			byID[c.cred.ID] = c
-			list = append(list, scheduler.Candidate{
+			pick := scheduler.Candidate{
 				ID: c.cred.ID, Provider: c.cred.Provider, Priority: c.cred.Priority, Status: "active",
-			})
+			}
+			if s.misses.Has(c.t.CredentialID, c.t.Model, c.cred.ID) {
+				missed = append(missed, pick)
+			} else {
+				list = append(list, pick)
+			}
+		}
+		if len(list) == 0 {
+			list = missed
 		}
 		if len(list) == 0 {
 			break
@@ -258,31 +269,30 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		if len(protos) == 0 {
 			continue
 		}
-		var res callResult
-		var verdict verdict
-		var protocol string
-		var triedAll []protocolResult
-		for idx, p := range protos {
-			protocol = p
-			res = s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
-			verdict = classify(res)
-			if verdict == verdictOK {
-				s.record(c.t, p, req, res, verdict)
-				return served{
-					result: request.EmbedResult{
-						AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
-						InputTokens: res.tokens, UsageReported: res.usage,
-						ResponseNote: fmt.Sprintf("%d vector × %d chiều qua %s%s", res.vectors, res.dims, p, res.note),
-					},
-					body: res.body,
-				}
+		var calls []protocolResult
+		for _, p := range protos {
+			res := s.invoke(ctx, c.cred, globalProxy, c.t, p, req)
+			calls = append(calls, protocolResult{protocol: p, res: res, verdict: classify(res)})
+			if v := calls[len(calls)-1].verdict; (v != verdictModel && v != verdictClient) || ctx.Err() != nil {
+				break
 			}
-			triedAll = append(triedAll, protocolResult{protocol: p, res: res, verdict: verdict})
-			if !c.probedOK && idx < len(protos)-1 && (verdict == verdictModel || verdict == verdictClient) && ctx.Err() == nil {
-				s.recordProtocolAttemptFailed(c.t, p, res)
-				continue
+		}
+		best, verdict := overall(calls, false)
+		res := best.res
+		if verdict == verdictOK {
+			s.misses.Drop(c.t.CredentialID, c.t.Model, c.cred.ID)
+			for _, wrong := range calls[:len(calls)-1] {
+				s.recordProtocolAttemptFailed(c.t, wrong.protocol, wrong.res)
 			}
-			break
+			s.record(c.t, best.protocol, req, res, verdict)
+			return served{
+				result: request.EmbedResult{
+					AuthID: c.cred.ID, HTTPStatus: http.StatusOK, Delivered: true,
+					InputTokens: res.tokens, UsageReported: res.usage,
+					ResponseNote: fmt.Sprintf("%d vector × %d chiều qua %s%s", res.vectors, res.dims, best.protocol, res.note),
+				},
+				body: res.body,
+			}
 		}
 		if request.ClientGone(ctx) {
 			return served{
@@ -291,20 +301,13 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
 			}
 		}
-		if c.probedOK || len(protos) <= 1 || verdict == verdictCredential || verdict == verdictTransient {
-			s.record(c.t, protocol, req, res, verdict)
-		} else {
-			allModel := len(triedAll) == len(protocolsAt(c.t.Dialect, c.cred))
-			for _, tr := range triedAll {
-				if tr.verdict != verdictModel {
-					allModel = false
-					break
-				}
-			}
-			if allModel {
-				s.recordProbe(c.t, triedAll)
-			} else if verdict == verdictModel {
-				s.recordProtocolAttemptFailed(c.t, protocol, res)
+		switch {
+		case verdict == verdictTransient:
+			s.record(c.t, best.protocol, req, res, verdict)
+		case verdict == verdictModel && (c.probedOK || len(calls) == len(protocolsAt(c.t.Dialect, c.cred))):
+			// Mọi giao thức của khoá đã thử, xem extraprov.Misses.
+			if s.misses.Note(c.t.CredentialID, c.t.Model, c.cred.ID, c.active) {
+				s.recordProbe(c.t, calls, verdict)
 			}
 		}
 		status := res.status
@@ -317,16 +320,17 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 			result: request.EmbedResult{
 				AuthID: c.cred.ID, HTTPStatus: status, Error: msg,
 			},
-			code: errorCode(status), message: scrub.ClientMessage(verdict == verdictClient, res.status, msg),
+			code: errorCode(status), message: scrub.ClientMessage(best.verdict == verdictClient, res.status, msg),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
+		if verdict == verdictUnclear && res.pointsAway {
+			failed.message += "; kiểm lại địa chỉ tệp trong request có mở được không"
+		}
 		last = &failed
-		switch verdict {
-		case verdictTransient:
-			s.rest(c.cred.ID, restFor(res))
-		case verdictCredential:
-			s.rest(c.cred.ID, 10*time.Minute)
-		case verdictClient:
+		if d := extraprov.RestFor(verdict, res.status, res.retryAfter, len(list) == 1); d > 0 {
+			s.rest(c.cred.ID, d)
+		}
+		if verdict == verdictClient {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -352,41 +356,18 @@ func refusal(code outcome.Code, status int, message string, retryAfter int) serv
 	}
 }
 
-type verdict int
+type verdict = extraprov.Verdict
 
 const (
-	verdictOK verdict = iota
-	verdictTransient
-	verdictCredential
-	verdictModel
-	verdictClient
+	verdictOK         = extraprov.VerdictOK
+	verdictTransient  = extraprov.VerdictTransient
+	verdictCredential = extraprov.VerdictCredential
+	verdictModel      = extraprov.VerdictModel
+	verdictClient     = extraprov.VerdictClient
+	verdictUnclear    = extraprov.VerdictUnclear
 )
 
-func classify(r callResult) verdict {
-	switch {
-	case r.ok():
-		return verdictOK
-	case r.status == 0, r.status == http.StatusTooManyRequests, r.status == http.StatusRequestTimeout,
-		r.status >= 500, r.status == http.StatusOK:
-		return verdictTransient
-	case r.status == http.StatusUnauthorized, r.status == http.StatusForbidden,
-		r.status == http.StatusPaymentRequired:
-		return verdictCredential
-	case r.status == http.StatusNotFound, r.status == http.StatusMethodNotAllowed:
-		return verdictModel
-	}
-	return verdictClient
-}
-
-func restFor(r callResult) time.Duration {
-	if r.retryAfter > 0 {
-		return min(r.retryAfter, 10*time.Minute)
-	}
-	if r.status == http.StatusTooManyRequests {
-		return time.Minute
-	}
-	return 30 * time.Second
-}
+func classify(r callResult) verdict { return extraprov.VerdictOf(r.status, r.ok(), r.pointsAway) }
 
 func errorCode(status int) string {
 	switch {

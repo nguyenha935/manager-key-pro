@@ -108,23 +108,11 @@ func (s *Service) ProbeSource(ctx context.Context, id, model string) (Probe, err
 	state, _ := json.Marshal(probeState)
 	req := decideRequest{model: pick, raw: map[string]json.RawMessage{"state": state, "questions": questions}}
 
-	limit := len(ups)
-	if limit > extraprov.MaxProbeMembers {
-		limit = extraprov.MaxProbeMembers
-	}
-	var res callResult
-	for i := 0; i < limit; i++ {
-		rTry, attempts := s.dial(ctx, ups[i], upstreamName, req, true)
+	res, _ := extraprov.ProbeKeys(ctx, ups, func(u upstream) (callResult, verdict) {
+		res, attempts := s.dial(ctx, u, upstreamName, req, true)
 		p.Attempts = append(p.Attempts, attempts...)
-		res = rTry
-		if res.answered {
-			break
-		}
-		v := classify(res)
-		if v == verdictClient || v == verdictModel {
-			break
-		}
-	}
+		return res, classify(res)
+	})
 	p.HTTPStatus = res.status
 	switch {
 	case res.answered:
