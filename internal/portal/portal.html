@@ -944,22 +944,27 @@ async function veLaiHomeLog(){
   const khoi = document.getElementById('home-pager');
   if (khoi) khoi.innerHTML = pager(homePage, Number(r.total||0), CO_TRANG, 'homeLogPage');
 }
-/* Tải thêm GẮN VÀO danh sách đã có. Tải lại từ đầu sẽ đọc lại mọi trang đã
- * xem, và trên một bảng đang đổi thì hai lần đọc cùng một trang không hứa cùng
- * một kết quả. */
-async function loadMoreKeys(){
-  if (!myKeysNext) return;
-  const r = await get('/me/keys?cursor_at='+encodeURIComponent(myKeysNext.created_at)+'&cursor_id='+encodeURIComponent(myKeysNext.id));
-  myKeys = myKeys.concat(r.keys || []);
-  myKeysNext = r.next_cursor || null;
-  route();
+/* Mỗi lần vẽ Bảng điều khiển là một lần đọc lại danh sách key, nên thứ phải nhớ
+ * là đang mở BAO NHIÊU key. Máy chủ trả tối đa 200 key mỗi lượt, nên đọc theo
+ * con trỏ trang tới khi đủ. */
+let soKeyTai = 50;
+async function taiKey(){
+  let ds = [], tiep = null;
+  do {
+    const p = new URLSearchParams({limit: String(soKeyTai - ds.length)});
+    if (tiep){ p.set('cursor_at', tiep.created_at); p.set('cursor_id', tiep.id); }
+    const r = await get('/me/keys?'+p.toString());
+    ds = ds.concat(r.keys || []);
+    tiep = r.next_cursor || null;
+  } while (tiep && ds.length < soKeyTai);
+  myKeys = ds;
+  myKeysNext = tiep;
 }
+function loadMoreKeys(){ soKeyTai += 50; route(); }
 async function renderHome(){
   /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (Cậu chốt 2026-10-03). Khối
    * Hạn mức đã dùng chỉ có ở trang kiểm tra key và trang Key chi tiết. */
-  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange+'&'+muiGio()), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
-  myKeys = keys.keys || [];
-  myKeysNext = keys.next_cursor || null;
+  const [stats, logs] = await Promise.all([get('/me/stats?range='+statRange+'&'+muiGio()), get('/me/logs?'+homeLogQuery()), taiKey()]);
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];
