@@ -165,6 +165,35 @@ func inputBody(data []byte) []byte {
 	return data
 }
 
+// inputChars đếm ký tự CHỮ khách gửi trong một khung: lời nhắn, chữ trực tiếp và
+// kết quả công cụ. Âm thanh và hình ảnh không đếm, vì Google chỉ tính phần có
+// tiếng nói và plugin không biết phần ấy dài bao nhiêu.
+func inputChars(data []byte) int64 {
+	var m struct {
+		ClientContent struct {
+			Turns []struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"turns"`
+		} `json:"clientContent"`
+		RealtimeInput struct {
+			Text string `json:"text"`
+		} `json:"realtimeInput"`
+		ToolResponse json.RawMessage `json:"toolResponse"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return 0
+	}
+	n := utf8.RuneCountInString(m.RealtimeInput.Text) + utf8.RuneCount(m.ToolResponse)
+	for _, t := range m.ClientContent.Turns {
+		for _, p := range t.Parts {
+			n += utf8.RuneCountInString(p.Text)
+		}
+	}
+	return int64(n)
+}
+
 // modalityCount là một dòng tách theo phương thức của usageMetadata.
 type modalityCount struct {
 	Modality   string `json:"modality"`
@@ -219,26 +248,13 @@ func parseServer(data []byte) (serverMsg, bool) {
 	return m, true
 }
 
-// hasContent nói khung mang nội dung của model cho khách: một phần của câu trả
-// lời, lời đọc của nó, hay một lời gọi công cụ.
-func (m serverMsg) hasContent() bool {
-	if len(bytes.TrimSpace(m.ToolCall)) > 0 && !bytes.Equal(bytes.TrimSpace(m.ToolCall), []byte("null")) {
-		return true
-	}
-	c := m.ServerContent
-	if c == nil {
-		return false
-	}
-	if c.OutputTranscription != nil && c.OutputTranscription.Text != "" {
-		return true
-	}
-	t := bytes.TrimSpace(c.ModelTurn)
-	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
-}
-
 // startsTurn nói khung có thể MỞ một lượt của model: một phần câu trả lời hay
-// một lời gọi công cụ. Lời đọc thì không: nó là bản chữ của âm thanh đã gửi và
-// có thể tới sau turnComplete, nên nó chỉ được đánh dấu lượt đang mở.
+// một lời gọi công cụ. Chỉ khung ấy mới làm một lượt thành "khách đã nhận nội
+// dung", tức có tiền.
+//
+// Lời đọc thì không: nó là bản chữ của âm thanh đã gửi và có thể tới sau
+// turnComplete. Khách để mic mở thì gói âm thanh kế tiếp đã mở lượt mới, nên lời
+// đọc muộn của lượt cũ rơi vào một lượt model chưa nói gì.
 func (m serverMsg) startsTurn() bool {
 	if t := bytes.TrimSpace(m.ToolCall); len(t) > 0 && !bytes.Equal(t, []byte("null")) {
 		return true

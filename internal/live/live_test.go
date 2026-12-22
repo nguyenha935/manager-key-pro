@@ -121,9 +121,23 @@ func TestPhanLoaiKhungCuaKhach(t *testing.T) {
 	}
 }
 
+func TestDemChuKhachGui(t *testing.T) {
+	for in, want := range map[string]int64{
+		`{"clientContent":{"turns":[{"parts":[{"text":"chào"},{"inlineData":{"data":"QUFBQUFB"}}]},{"parts":[{"text":"em"}]}]}}`: 6,
+		`{"realtimeInput":{"text":"alo"}}`:              3,
+		`{"realtimeInput":{"audio":{"data":"QUFBQQ"}}}`: 0,
+		`{"toolResponse":{"a":1}}`:                      7,
+		`hỏng`:                                          0,
+	} {
+		if got := inputChars([]byte(in)); got != want {
+			t.Errorf("%s: đếm %d, muốn %d", in, got, want)
+		}
+	}
+}
+
 func TestDocKhungNhaCungCap(t *testing.T) {
 	m, ok := parseServer([]byte(`{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":548,"responseTokenCount":25,"totalTokenCount":573,"thoughtsTokenCount":32,"promptTokensDetails":[{"modality":"TEXT","tokenCount":306},{"modality":"AUDIO","tokenCount":242}]}}`))
-	if !ok || !m.turnComplete() || m.hasContent() || m.UsageMetadata == nil || m.UsageMetadata.response() != 25 {
+	if !ok || !m.turnComplete() || m.startsTurn() || m.UsageMetadata == nil || m.UsageMetadata.response() != 25 {
 		t.Fatalf("khung usage: %+v", m)
 	}
 	if n := usageNote(*m.UsageMetadata); n != "Gemini Live, vào TEXT 306 + AUDIO 242" {
@@ -131,15 +145,14 @@ func TestDocKhungNhaCungCap(t *testing.T) {
 	}
 	for _, in := range []string{
 		`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"data":"AA"}}]}}}`,
-		`{"serverContent":{"outputTranscription":{"text":"chào"}}}`,
 		`{"toolCall":{"functionCalls":[{"name":"f"}]}}`,
 	} {
-		if m, _ := parseServer([]byte(in)); !m.hasContent() {
+		if m, _ := parseServer([]byte(in)); !m.startsTurn() {
 			t.Errorf("%s: không nhận ra nội dung", in)
 		}
 	}
-	for _, in := range []string{`{"setupComplete":{}}`, `{"serverContent":{"generationComplete":true}}`, `{"toolCall":null}`} {
-		if m, _ := parseServer([]byte(in)); m.hasContent() {
+	for _, in := range []string{`{"setupComplete":{}}`, `{"serverContent":{"outputTranscription":{"text":"chào"}}}`, `{"serverContent":{"generationComplete":true}}`, `{"toolCall":null}`} {
+		if m, _ := parseServer([]byte(in)); m.startsTurn() {
 			t.Errorf("%s: nhận nhầm là nội dung", in)
 		}
 	}

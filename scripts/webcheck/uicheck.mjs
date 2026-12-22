@@ -3956,19 +3956,25 @@ if (!KEY_THU) {
   /* Hai câu trả lời 403 của lượt hỏi: Telegram chưa có tài khoản ở trang chỉ
    * nhận người có mã thì chỉ đường sang Tạo tài khoản; đang chờ duyệt thì sang
    * trang Chờ duyệt kèm tên, không in chữ đỏ. */
-  const hỏiTrả = async (thân) => {
+  let mãGửi = '';
+  const hỏiTrả = async (thân, gõ = '12a3456') => {
+    /* Cùng địa chỉ thì trình duyệt không nạp lại trang, và ô mã của lượt trước
+     * còn đó để bị gõ nhầm. */
+    await pr.goto('about:blank');
     await pr.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
     await pr.waitForTimeout(700);
     await pr.evaluate(() => { window.open = () => ({ close() {}, location: { set href(u) {} } }); });
     await pr.unroute('**/auth/telegram/*').catch(() => {});
     await pr.route('**/auth/telegram/poll*', route => route.fulfill({ status: 200,
       contentType: 'application/json', body: JSON.stringify({ status: 'code' }) }));
-    await pr.route('**/auth/telegram/confirm', route => route.fulfill({ status: thân.http || 403,
-      contentType: 'application/json', body: JSON.stringify(thân) }));
+    await pr.route('**/auth/telegram/confirm', route => { mãGửi = (route.request().postDataJSON() || {}).code;
+      return route.fulfill({ status: thân.http || 403, contentType: 'application/json', body: JSON.stringify(thân) }); });
     await pr.click('#page .tg-khoi button');
     await pr.waitForSelector('#tg-ma', { timeout: 6000 });
-    /* Gõ từng phím như người dùng: đủ sáu số là trang tự gửi. */
-    await pr.locator('#tg-ma').pressSequentially('12a3456');
+    /* Gõ từng phím như người dùng: đủ sáu số là trang tự gửi. Dán thì chữ vào
+     * MỘT lần, như bàn phím điện thoại dán cả tin nhắn của bot. */
+    if (gõ.length > 10) { await pr.focus('#tg-ma'); await pr.keyboard.insertText(gõ); }
+    else await pr.locator('#tg-ma').pressSequentially(gõ);
     await pr.waitForTimeout(700);
     return pr.evaluate(() => ({ hash: location.hash,
       trạngThái: ((document.getElementById('tg-state') || {}).innerHTML || ''),
@@ -3990,7 +3996,9 @@ if (!KEY_THU) {
   ok('Telegram chưa có tài khoản ở trang chỉ nhận người có mã: báo rõ và chỉ sang Tạo tài khoản',
      /mã giới thiệu/.test(cầnMã.trạngThái) && /authTab\('register'\)/.test(cầnMã.trạngThái) && !/class="note bad"/.test(cầnMã.trạngThái),
      JSON.stringify(cầnMã.trạngThái.slice(0, 200)));
-  const chờ = await hỏiTrả({error: 'tài khoản đang chờ người vận hành duyệt', status: 'pending', username: 'nguoi_cho_duyet'});
+  const chờ = await hỏiTrả({error: 'tài khoản đang chờ người vận hành duyệt', status: 'pending', username: 'nguoi_cho_duyet'},
+    'Mã của bạn: 004321\n\nNhập mã này vào trang https://vi-du.test/user bạn vừa mở. Mã có hạn 5 phút.');
+  ok('dán cả tin nhắn của bot vào ô: trang tự lấy đúng mã 6 số', mãGửi === '004321', JSON.stringify(mãGửi));
   ok('đang chờ duyệt: sang trang Chờ duyệt kèm tên, không in chữ đỏ',
      /pending/.test(chờ.hash) && chờ.trang.includes('nguoi_cho_duyet'), JSON.stringify(chờ));
   await pr.screenshot({ path: `${OUT}/07d-ma-gioi-thieu.png` });

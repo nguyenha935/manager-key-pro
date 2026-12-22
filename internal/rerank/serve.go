@@ -126,7 +126,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
 		return
 	}
-	plaintext, refused := request.KnownKey(s.DB, r.Header)
+	plaintext, refused := request.KnownKey(s.DB, r, maxClientBody)
 	if refused != nil {
 		writeError(w, refused.HTTPStatus, string(refused.Code), refused.Message, 0)
 		return

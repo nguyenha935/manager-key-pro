@@ -92,12 +92,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "chỉ nhận POST", 0)
 		return
 	}
-	plaintext, refused := request.KnownKey(s.DB, r.Header)
+	plaintext, refused := request.KnownKey(s.DB, r, maxRequestBytes)
 	if refused != nil {
 		writeError(w, refused.HTTPStatus, string(refused.Code), refused.Message, 0)
 		return
 	}
-	body, werr := readBody(w, r)
+	body, xong, werr := readBody(w, r)
+	defer xong()
 	if werr != nil {
 		writeError(w, werr.status, werr.code, werr.message, 0)
 		return
@@ -135,6 +136,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Headers: r.Header, Body: admitBody, PreMeasured: preMeasured,
 		Metadata: map[string]any{"request_path": r.URL.Path},
 	})
+	xong()
 	switch {
 	case adm.KeyErr != nil:
 		writeError(w, http.StatusServiceUnavailable, string(outcome.CodeAccountingUnavailable),

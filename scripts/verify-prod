@@ -179,7 +179,11 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	  WHERE CASE WHEN moc.cua_so IS NOT NULL AND moc.used_cycle < moc.cua_so
 	             THEN 0 ELSE moc.used_amount END
 	        <> (
-	    SELECT COALESCE(SUM(delta),0) FROM quota_ledger ql
+	    SELECT COALESCE(SUM(delta),0)
+	           + COALESCE((SELECT c.used_after FROM quota_ledger c
+	                        WHERE c.rowid = moc.moc_cycle
+	                          AND (moc.cua_so IS NULL OR c.created_at >= moc.cua_so)), 0)
+	      FROM quota_ledger ql
 	     WHERE ql.key_package_id = moc.id
 	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset','usage')
 	       AND (moc.cua_so IS NULL OR ql.created_at >= moc.cua_so)

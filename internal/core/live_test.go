@@ -144,6 +144,7 @@ func (g *googleGiả) serve(w http.ResponseWriter, r *http.Request) {
 			prompt, g.response, prompt+g.response, prompt-306, g.response, extra)
 		_ = c.Write(ctx, websocket.MessageText, []byte(usage))
 		if g.late {
+			time.Sleep(g.chờKhai)
 			_ = c.Write(ctx, websocket.MessageText, []byte(`{"serverContent":{"outputTranscription":{"text":" muộn"}}}`))
 		}
 		if g.proactive && turn == 0 {
@@ -616,9 +617,9 @@ func TestLiveDutGiuaLuotKhongUocLuongTuThan(t *testing.T) {
 	if len(rows) != 1 || rows[0].outcome != "canceled" || rows[0].code != "interrupted_after_output" {
 		t.Fatalf("muốn một lượt đứt sau khi đã có đầu ra: %+v", rows)
 	}
-	// Chiều vào không được đoán từ khung setup. Chiều ra thì có thật: khách đã
-	// nhận một mẩu âm thanh, nên lượt tính tối thiểu một token.
-	if rows[0].uncached != 0 || rows[0].out != 1 {
+	// Chiều vào chỉ gồm chữ khách gửi TRONG lượt ("chào", một token), không gồm
+	// 10.000 ký tự của khung setup. Chiều ra là mẩu âm thanh khách đã nhận.
+	if rows[0].uncached != 1 || rows[0].out != 1 {
 		t.Errorf("chiều vào bị ước lượng từ khung mở lượt, hoặc chiều ra không tính: %+v", rows[0])
 	}
 }
@@ -654,10 +655,11 @@ func TestLiveCupMayTruocKhiKhaiSoVanTinhTien(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("muốn 2 lượt, có %+v", rows)
 	}
-	// 25 token một giây âm thanh; ngữ cảnh là lời khai của lượt một: 548 + 25.
+	// 25 token một giây âm thanh; ngữ cảnh là lời khai của lượt một, 548 + 25,
+	// cộng một token cho chữ "chào" khách gửi.
 	r := rows[1]
-	if r.out != 100 || r.uncached != 573 || r.cost != 573*2+100*8 || r.source != "estimated" {
-		t.Errorf("lượt cúp máy phải tính 573 vào, 100 ra, có %+v", r)
+	if r.out != 100 || r.uncached != 574 || r.cost != 574*2+100*8 || r.source != "estimated" {
+		t.Errorf("lượt cúp máy phải tính 574 vào, 100 ra, có %+v", r)
 	}
 	if !strings.Contains(r.note, "4.0 giây âm thanh") {
 		t.Errorf("ghi chú không nói đo từ đâu: %q", r.note)
@@ -728,5 +730,80 @@ func TestLiveHaiLuongCungMoLuotChiMoMot(t *testing.T) {
 	}
 	if len(rows) != 2*phiên || treo != 0 {
 		t.Fatalf("%d phiên phải ra %d hàng đều đã chốt, có %d hàng, %d hàng treo", phiên, 2*phiên, len(rows), treo)
+	}
+}
+
+// TestLiveMicMoMaModelChuaNoiThiKhongTinhTien: khách để mic mở, gói âm thanh kế
+// tiếp đã mở lượt mới, rồi lời đọc muộn của lượt trước tới và khách cúp máy.
+// Model chưa nói gì trong lượt mới, nên lượt ấy không có đồng nào.
+func TestLiveMicMoMaModelChuaNoiThiKhongTinhTien(t *testing.T) {
+	h := newHarness(t)
+	h.giáLive()
+	h.attachCredit(1_000_000_000)
+	g := dựngGoogleGiả(t, "khoa-google-1")
+	g.late, g.chờKhai = true, 300*time.Millisecond
+	_, url := cổngLive(t, h, viếtConfigLive(t, liveKhối{key: "khoa-google-1", base: g.url()}))
+	c := nối(t, url+"?key="+h.plaintext)
+	gửi(t, c, setupLive)
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "turnComplete"); err != nil {
+		t.Fatal(err)
+	}
+	gửi(t, c, `{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":"AAAA"}}}`)
+	if err := đọcTới(t, c, "muộn"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	rows := h.chờHàng(2)
+	if len(rows) != 2 || rows[0].cost == 0 {
+		t.Fatalf("muốn hai lượt, lượt đầu có tiền: %+v", rows)
+	}
+	if r := rows[1]; r.cost != 0 || r.uncached != 0 || r.out != 0 {
+		t.Errorf("lượt model chưa nói gì mà bị tính tiền: %+v", r)
+	}
+}
+
+// TestLiveMoiLuotMotKetNoiVanTinhChieuVao: khách cúp máy sớm ở MỌI lượt rồi nối
+// lại bằng handle. Ngữ cảnh đi theo handle, và chữ khách gửi được tính, nên chia
+// cuộc nói chuyện thành nhiều kết nối không làm chiều vào thành miễn phí.
+func TestLiveMoiLuotMotKetNoiVanTinhChieuVao(t *testing.T) {
+	h := newHarness(t)
+	h.giáLive()
+	h.attachCredit(1_000_000_000)
+	g := dựngGoogleGiả(t, "khoa-google-1")
+	g.handle, g.phát, g.chờKhai = "handle-1", base64.StdEncoding.EncodeToString(make([]byte, 48_000)), 2*time.Second
+	_, url := cổngLive(t, h, viếtConfigLive(t, liveKhối{key: "khoa-google-1", base: g.url()}))
+	mở := func(setup string) *websocket.Conn {
+		c := nối(t, url+"?key="+h.plaintext)
+		c.SetReadLimit(1 << 20)
+		gửi(t, c, setup)
+		if err := đọcTới(t, c, "sessionResumptionUpdate"); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := mở(setupLive)
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "turnComplete"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	dài := `{"clientContent":{"turns":[{"role":"user","parts":[{"text":"` + strings.Repeat("abcde ", 6_000) + `"}]}],"turnComplete":true}}`
+	for i := 0; i < 2; i++ {
+		c := mở(`{"setup":{"model":"models/gemini-3.8-live","sessionResumption":{"handle":"handle-1"}}}`)
+		gửi(t, c, dài)
+		if err := đọcTới(t, c, "generationComplete"); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close(websocket.StatusNormalClosure, "")
+	}
+	rows := h.chờHàng(3)
+	if len(rows) != 3 {
+		t.Fatalf("muốn 3 lượt, có %+v", rows)
+	}
+	for _, r := range rows[1:] {
+		if r.out != 25 || r.uncached < 573+36_000/6 || r.uncached > 573+36_000/3 {
+			t.Errorf("lượt nối lại phải tính 573 token ngữ cảnh cộng 36.000 ký tự: %+v", r)
+		}
 	}
 }

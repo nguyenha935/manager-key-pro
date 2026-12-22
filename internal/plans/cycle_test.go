@@ -2,6 +2,8 @@ package plans
 
 import (
 	"database/sql"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -179,5 +181,65 @@ func TestSoSoVaConSoLuuKhopSauKhiVuotRanhGioi(t *testing.T) {
 	}
 	if used != 250 || delta != 250 {
 		t.Fatalf("con số lưu %d, tổng sổ %d, muốn cả hai bằng 250: phần của cửa sổ cũ phải rơi lại", used, delta)
+	}
+}
+
+// lệchSổ chạy ĐÚNG câu đối chiếu của scripts/verify-prod, trả số dòng lệch.
+func lệchSổ(t *testing.T, db *store.DB) int {
+	t.Helper()
+	raw, err := os.ReadFile("../../scripts/verify-prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sau, thấy := strings.Cut(string(raw), `check "hạn mức đã dùng lệch tổng sổ hạn mức"`)
+	_, sau, mở := strings.Cut(sau, `"`)
+	câu, _, đóng := strings.Cut(sau, `"`)
+	if !thấy || !mở || !đóng {
+		t.Fatal("không tìm thấy câu đối chiếu trong scripts/verify-prod")
+	}
+	var n int
+	if err := db.SQL().QueryRow(câu).Scan(&n); err != nil {
+		t.Fatalf("chạy câu đối chiếu: %v", err)
+	}
+	return n
+}
+
+// TestDoiChieuSoDungSauKhiChuKyGiuPhanDaDung: phần dùng chốt sau mốc được giữ
+// khi chu kỳ đẩy, mà dòng sổ của nó nằm TRƯỚC dấu mốc. Câu đối chiếu chạy trên
+// máy thật phải coi đó là khớp, và vẫn bắt được một con số lệch thật.
+func TestDoiChieuSoDungSauKhiChuKyGiuPhanDaDung(t *testing.T) {
+	db := newTestDB(t)
+	user := seedKey(t, db, "key_dc")
+	now := store.Now()
+	putRollingLine(t, db, "kp_dc", "key_dc", user, 1000, 0, 1)
+	if _, err := db.SQL().Exec(`UPDATE key_packages SET cycle_start = ?, cycle_end = ?, used_cycle = 0 WHERE id = 'kp_dc'`,
+		now-hour-60_000, now-60_000); err != nil {
+		t.Fatal(err)
+	}
+	dùng := func(n int64) {
+		t.Helper()
+		if err := db.Tx(func(tx *sql.Tx) error {
+			_, err := ConsumeTxAs(tx, MoveInput{KeyPackageID: "kp_dc", KeyID: "key_dc", Action: ActionUsage, Delta: n, Actor: "thu"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dùng(250)
+	if err := RenewDue(db, "key_dc", store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dùng(40)
+	if got := usedOf(t, db, "kp_dc"); got != 290 {
+		t.Fatalf("phần đã dùng %d, muốn 290", got)
+	}
+	if n := lệchSổ(t, db); n != 0 {
+		t.Errorf("dữ liệu đúng mà câu đối chiếu báo lệch %d dòng", n)
+	}
+	if _, err := db.SQL().Exec(`UPDATE key_packages SET used_amount = 291 WHERE id = 'kp_dc'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := lệchSổ(t, db); n != 1 {
+		t.Errorf("con số lệch thật mà câu đối chiếu báo %d dòng, muốn 1", n)
 	}
 }

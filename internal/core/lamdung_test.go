@@ -1,13 +1,18 @@
 package core
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,33 +164,86 @@ func TestTenModelQuaDaiBiTuChoiVaKhongGhiNguyenVan(t *testing.T) {
 	}
 }
 
-// thânKhôngĐượcĐọc là thân request báo khi có người đọc nó.
-type thânKhôngĐượcĐọc struct{ đọc bool }
-
-func (b *thânKhôngĐượcĐọc) Read([]byte) (int, error) {
-	b.đọc = true
-	return 0, fmt.Errorf("đã đọc")
-}
-
-// TestKhongCoKeyThiThanKhongDuocDoc: ba đường plugin tự phục vụ nằm ở cổng công
-// khai. Không có key hợp lệ thì dừng trước khi đọc, giải nén hay phân tích thân.
-func TestKhongCoKeyThiThanKhongDuocDoc(t *testing.T) {
+// TestKhongCoKeyThiThanKhongDuocXuLy: ba đường plugin tự phục vụ nằm ở cổng công
+// khai. Không có key hợp lệ thì thân không được giải nén hay phân tích, và khách
+// gửi thân lớn vẫn đọc được câu từ chối thay vì bị cắt kết nối giữa lúc gửi.
+func TestKhongCoKeyThiThanKhongDuocXuLy(t *testing.T) {
 	e, s := newEmbedHarness(t), newSystemOneHarness(t)
 	_, rr := newRerankTestHarness(t)
-	for tên, svc := range map[string]http.Handler{"/v1/embeddings": e.svc, "/v1/systemone": s.svc, "/v1/rerank": rr} {
-		for _, auth := range []string{"", "Bearer sk-khong-co-that"} {
-			b := &thânKhôngĐượcĐọc{}
-			req := httptest.NewRequest(http.MethodPost, tên, b)
-			req.Header.Set("Content-Encoding", "zstd")
-			if auth != "" {
-				req.Header.Set("Authorization", auth)
+	for đường, svc := range map[string]http.Handler{"/v1/embeddings": e.svc, "/v1/systemone": s.svc, "/v1/rerank": rr} {
+		srv := httptest.NewServer(svc)
+		t.Cleanup(srv.Close)
+		for _, auth := range []string{"", "Authorization: Bearer sk-khong-co-that\r\n"} {
+			// Thân hỏng gắn nhãn zstd: có ai giải nén hay phân tích nó trước khi
+			// hỏi key thì câu trả lời là 400.
+			const cỡ = 6 << 20
+			c, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+			if err != nil {
+				t.Fatal(err)
 			}
-			rec := httptest.NewRecorder()
-			svc.ServeHTTP(rec, req)
-			if rec.Code != http.StatusUnauthorized || b.đọc {
-				t.Errorf("%s với %q: mã %d, đã đọc thân: %v", tên, auth, rec.Code, b.đọc)
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			// Gửi HẾT rồi mới đọc, như phần lớn trình khách đơn giản.
+			if _, err = fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Encoding: zstd\r\n%sContent-Length: %d\r\n\r\n%s",
+				đường, auth, cỡ, strings.Repeat("x", cỡ)); err != nil {
+				t.Errorf("%s: máy chủ cắt kết nối lúc khách còn gửi: %v", đường, err)
+			} else if res, err := http.ReadResponse(bufio.NewReader(c), nil); err != nil || res.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s với %q: muốn 401, nhận %v %v", đường, auth, res, err)
+			}
+			_ = c.Close()
+		}
+	}
+}
+
+// TestThanNenKhongLamCanBoNho: thân 3,5 KB bung thành 31 MB, gửi dồn dập bằng một
+// key ĐÃ KHOÁ. Mọi lượt đều bị từ chối, nhưng trước đó thân đã bung và nằm lại
+// trong bộ nhớ của chính tiến trình CPA: 60 lượt đo được 3,5 GB.
+func TestThanNenKhongLamCanBoNho(t *testing.T) {
+	h := newSystemOneHarness(t)
+	if _, err := h.db.SQL().Exec(`UPDATE keys SET status = 'disabled' WHERE id = ?`, h.keyID); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nén := enc.EncodeAll([]byte(`{"model":"x","state":"`+strings.Repeat("a", 31<<20)+`","questions":{"q":{}}}`), nil)
+	if len(nén) > 64<<10 {
+		t.Fatalf("thân nén %d byte, phép kiểm cần một thân rất nhỏ", len(nén))
+	}
+	// Trần mềm ép bộ dọn rác chạy, nên số đo là phần thật sự còn đang giữ.
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(300 << 20))
+	runtime.GC()
+	var đỉnh uint64
+	dừng, đoXong := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(đoXong)
+		for {
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			đỉnh = max(đỉnh, m.HeapAlloc)
+			select {
+			case <-dừng:
+				return
+			case <-time.After(5 * time.Millisecond):
 			}
 		}
+	}()
+	var nhóm sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		nhóm.Add(1)
+		go func() {
+			defer nhóm.Done()
+			if rec := h.postRaw(nén, map[string]string{"Content-Encoding": "zstd", "Content-Type": "application/json"}); rec.Code != http.StatusForbidden {
+				t.Errorf("key đã khoá nhận %d: %s", rec.Code, rec.Body.String())
+			}
+		}()
+	}
+	nhóm.Wait()
+	close(dừng)
+	<-đoXong
+	t.Logf("đỉnh %d MB", đỉnh>>20)
+	if đỉnh > 600<<20 {
+		t.Errorf("60 thân nén nhỏ chiếm %d MB bộ nhớ", đỉnh>>20)
 	}
 }
 

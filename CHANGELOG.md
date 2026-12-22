@@ -26,10 +26,12 @@
   số hold bằng 0 cũng không còn phục vụ ví đã cạn.
 - **Lượt chốt ngay sau mốc chu kỳ không bị xoá khỏi hạn mức** khi chu kỳ được đẩy.
 - **Gemini Live: cúp máy trước khi nhà cung cấp khai số vẫn tính tiền**, theo số
-  giây âm thanh đã phát (25 token một giây) và ngữ cảnh của phiên ở lời khai gần
-  nhất.
+  giây âm thanh đã phát (25 token một giây), ngữ cảnh của phiên ở lời khai gần
+  nhất và phần chữ khách gửi. Ngữ cảnh đi theo handle nối lại. Âm thanh khách gửi
+  trong lượt ấy không tính được, nên không thu.
 - **Tên model của khách không chạy được mã trong trang quản trị.** Dữ liệu đặt vào
-  `onclick` đi qua `Shared.jsArg`; webcheck canh cả hai trang.
+  `onclick` đi qua `Shared.jsArg`; webcheck canh cả hai trang. Nhãn trong ô chọn
+  cũng được mã hoá.
 - **Người không có key không làm cạn bộ nhớ máy chủ được nữa.** Embeddings, Rerank
   và System One kiểm key trước khi đọc thân; số lượt giải nén và băm mật khẩu cùng
   lúc có trần; đổi mật khẩu chịu trần tần suất của đăng nhập; tên model tối đa 200

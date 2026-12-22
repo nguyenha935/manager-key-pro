@@ -41,9 +41,10 @@ type LiveResult struct {
 	Delivered bool
 	// Usage nil nghĩa là nhà cung cấp chưa khai gì cho lượt này.
 	Usage *LiveUsage
-	// Ba số đo của chính plugin, chỉ có khi Usage nil mà khách đã nhận nội dung:
-	// token âm thanh ra, số ký tự chữ ra, và ngữ cảnh phiên theo lời khai trước.
-	AudioTokens, TextChars, ContextTokens int64
+	// Bốn số đo của chính plugin, chỉ có khi Usage nil mà khách đã nhận nội dung:
+	// token âm thanh ra, số ký tự chữ ra, ngữ cảnh phiên theo lời khai trước, và
+	// số ký tự chữ khách gửi trong lượt.
+	AudioTokens, TextChars, ContextTokens, InputChars int64
 	// Refusal là mã chính plugin từ chối ở bước chọn credential.
 	Refusal outcome.Code
 	// Error là câu lỗi của nhà cung cấp hoặc của bước nối, rỗng khi thành công.
@@ -93,7 +94,7 @@ func (e *Engine) FinishLive(r LiveResult) {
 		f.Usage.SawSubset = true
 		by = ByFinalFrame
 	} else {
-		f.ServedChars = r.TextChars
+		f.ServedChars, f.RequestChars = r.TextChars, r.InputChars
 		f.MeasuredInput, f.MeasuredOutput = r.ContextTokens, r.AudioTokens
 	}
 	f.Delivered = r.Delivered

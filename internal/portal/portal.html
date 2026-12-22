@@ -175,7 +175,7 @@ const td = (c, cls) => '<td'+(cls?' class="'+cls+'"':'')+'>'+c+'</td>';
 const tr = (cells, cls) => '<tr'+(cls?' class="'+cls+'"':'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control) => '<div class="ctl"><label>'+label+'</label>'+control+'</div>';
 const inp = (id, v, ph, type, extra) => '<input id="'+id+'" type="'+(type||'text')+'" value="'+esc(v??'')+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+(extra?' '+extra:'')+'>';
-const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+l+'</option>').join('')+'</select>';
+const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+esc(l)+'</option>').join('')+'</select>';
 const toggle = (id, on) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };
@@ -541,12 +541,15 @@ function tgCho(nonce, ttl, mode){
     }
   }, 2000);
 }
-/* tgHoiMa hiện ô nhập mã bot vừa gửi. Đủ sáu số thì gửi luôn, khỏi bấm nút. */
+/* tgHoiMa hiện ô nhập mã bot vừa gửi. Đủ sáu số thì gửi luôn, khỏi bấm nút. Ô
+ * không đặt maxlength: Telegram trên điện thoại chép CẢ tin nhắn, và maxlength cắt
+ * mất phần có mã trước khi tgLocMa kịp tìm nó. */
+const tgLocMa = s => (s.replace(/\s/g, '').match(/\d{6}/) || [s.replace(/\D/g, '').slice(0, 6)])[0];
 let _tgVe = null;
 function tgHoiMa(nonce, mode){
   _tgVe = {nonce, mode};
   tgTrangThai('<div style="display:flex;flex-direction:column;gap:8px"><span>Bot vừa gửi một <b>mã 6 số</b> trong Telegram. Nhập mã vào đây:</span>'
-    + '<div style="display:flex;gap:8px"><input id="tg-ma" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Mã 6 số" style="flex:1;min-width:0;letter-spacing:.3em" oninput="this.value=this.value.replace(/\\D/g,\'\');if(this.value.length===6)tgGuiMa()">'
+    + '<div style="display:flex;gap:8px"><input id="tg-ma" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" aria-label="Mã 6 số" style="flex:1;min-width:0;letter-spacing:.3em" oninput="this.value=tgLocMa(this.value);if(this.value.length===6)tgGuiMa()">'
     + btn('Xác nhận', 'primary', '', 'tgGuiMa()')+'</div><span id="tg-ma-loi" style="color:var(--bad)"></span></div>');
   const o = document.getElementById('tg-ma');
   if (o) o.focus();

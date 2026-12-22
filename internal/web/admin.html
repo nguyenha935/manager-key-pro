@@ -301,7 +301,9 @@ const td = (c, cls, style) => '<td'+(cls?' class="'+cls+'"':'')+(style?' style="
 const tr = (cells, cls, attrs) => '<tr'+(cls?' class="'+cls+'"':'')+(attrs?' '+attrs:'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control, cls) => '<div class="ctl'+(cls?' '+cls:'')+'"><label>'+label+'</label>'+control+'</div>';
 const inp = (id, v, ph, type, extra) => '<input id="'+id+'" type="'+(type||'text')+'" value="'+esc(v??'')+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+(extra?' '+extra:'')+'>';
-const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+l+'</option>').join('')+'</select>';
+/* Nhãn mang tên key, tên người dùng, tên gói. escFromHost gỡ một lớp mã HTML rồi
+ * mã lại, nên nhãn đã qua esc hay đã được CPA mã sẵn vẫn hiện đúng chữ. */
+const sel = (id, opts, on, extra) => '<select id="'+id+'"'+(extra?' '+extra:'')+'>'+opts.map(([v,l]) => '<option value="'+esc(v)+'"'+(String(v)===String(on)?' selected':'')+'>'+escFromHost(l)+'</option>').join('')+'</select>';
 const toggle = (id, on, onchange) => '<label class="toggle"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(onchange?' onchange="'+onchange+'"':'')+'><span></span></label>';
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const checked = id => { const el = document.getElementById(id); return !!(el && el.checked); };

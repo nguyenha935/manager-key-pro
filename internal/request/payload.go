@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
@@ -299,7 +301,19 @@ const (
 // thân có thể nén: một gói 3,5 KB bung thành 31 MB. Bản trước đọc, giải nén và
 // phân tích thân rồi mới hỏi key, nên người không có key nào cũng làm cạn bộ
 // nhớ của máy chủ được. Mọi phép canh khác vẫn ở cổng nhận.
-func KnownKey(db *store.DB, headers map[string][]string) (string, *Decision) {
+//
+// Lần từ chối đọc BỎ phần thân, tối đa maxBody byte, không giữ và không giải
+// nén. Trả lời ngay khi khách còn đang gửi thì máy chủ cắt kết nối, và khách
+// thấy đứt mạng (qua Cloudflare là 502) thay vì đọc được "key không hợp lệ".
+func KnownKey(db *store.DB, r *http.Request, maxBody int64) (string, *Decision) {
+	plaintext, refused := knownKey(db, r.Header)
+	if refused != nil {
+		_, _ = io.CopyN(io.Discard, r.Body, maxBody)
+	}
+	return plaintext, refused
+}
+
+func knownKey(db *store.DB, headers map[string][]string) (string, *Decision) {
 	plaintext := ExtractKey(headers)
 	if plaintext == "" {
 		return "", &Decision{Code: "invalid_api_key", Message: "thiếu key", HTTPStatus: 401}

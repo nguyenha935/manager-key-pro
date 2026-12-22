@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -68,32 +69,39 @@ type part struct {
 
 // readBody đọc thân khách và giải nén nếu có. Kết quả là thân như khách viết
 // trước khi nén: JSON, hoặc multipart.
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *wireError) {
+//
+// Bung nén là chỗ duy nhất vài KB của khách thành hàng chục MB ở đây, nên số
+// thân đã bung nằm trong bộ nhớ cùng lúc có trần. Người gọi giữ chỗ tới khi cổng
+// nhận trả lời rồi mới gọi xong: trả chỗ ngay sau khi bung thì thân 31 MB vẫn
+// còn sống qua các bước phân tích và đo, và 60 gói 3,5 KB từ một key ĐÃ KHOÁ
+// chiếm 3,5 GB trong một giây. Chờ tới lượt chứ không từ chối: thân thật qua
+// đoạn này trong vài mili giây. Khách bỏ đi thì thôi chờ. Chỗ chỉ lấy SAU khi
+// nhận trọn thân, nên một khách gửi chậm không giữ chỗ của ai.
+func readBody(w http.ResponseWriter, r *http.Request) (body []byte, xong func(), werr *wireError) {
+	xong = func() {}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			return nil, tooLarge()
+			return nil, xong, tooLarge()
 		}
-		return nil, badBody("không đọc được thân request")
+		return nil, xong, badBody("không đọc được thân request")
 	}
 	enc, werr := contentEncoding(r.Header)
 	if werr != nil || enc == "" {
-		return raw, werr
+		return raw, xong, werr
 	}
-	// Bung nén là chỗ duy nhất vài KB của khách thành hàng chục MB ở đây, nên
-	// số lượt bung cùng lúc có trần. Chờ tới lượt chứ không từ chối: thân thật
-	// bung xong trong vài mili giây. Khách bỏ đi thì thôi chờ.
 	select {
 	case bung <- struct{}{}:
-		defer func() { <-bung }()
+		xong = sync.OnceFunc(func() { <-bung })
 	case <-r.Context().Done():
-		return nil, badBody("khách đóng kết nối")
+		return nil, xong, badBody("khách đóng kết nối")
 	}
-	return decompress(enc, raw)
+	body, werr = decompress(enc, raw)
+	return body, xong, werr
 }
 
-// bung giữ số lượt giải nén chạy cùng lúc.
+// bung giữ số thân đã bung nén nằm trong bộ nhớ cùng lúc.
 var bung = make(chan struct{}, 4)
 
 // contentEncoding trả lớp nén của thân: "", "gzip" hoặc "zstd".
