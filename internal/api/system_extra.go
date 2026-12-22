@@ -132,48 +132,38 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 		expires = base + in.ExtendDays*dayMs
 	}
 
-	if expires != key.ExpiresAt {
-		// Cột trạng thái đi CẢ HAI CHIỀU theo hạn mới, nhưng chỉ giữa 'active'
-		// và 'expired'. Key bị admin tắt hay cấm thì một lần dời hạn không được
-		// lặng lẽ đụng vào quyết định đó.
-		//
-		// Cổng chặn đọc mốc thời gian chứ không đọc cột này, nên chiều rút ngắn
-		// không đổi hành vi; nó chỉ để màn hình thôi nói một đằng còn hạn một nẻo.
-		if _, errExec := a.DB.SQL().Exec(`
-			UPDATE keys
-			   SET expires_at = ?,
-			       status = CASE
-			           WHEN status = ? AND (? < 0 OR ? > ?) THEN ?
-			           WHEN status = ? AND ? > 0 AND ? < ? THEN ?
-			           ELSE status END,
-			       updated_at = ?
-			 WHERE id = ?`,
-			expires,
-			keys.StatusExpired, expires, expires, now, keys.StatusActive,
-			keys.StatusActive, expires, expires, now, keys.StatusExpired,
-			now, key.ID); errExec != nil {
-			return nil, fmt.Errorf("dời hạn key %s: %w", key.ID, errExec)
-		}
-	}
-
-	// Cùng luật nền với hạn key: gói đã quá hạn thì cộng từ bây giờ, nhưng chỉ
-	// khi đang NỚI; rút ngắn thì tính trên hạn cũ.
-	for _, p := range in.ExtendPlans {
-		base := gói[p.GroupID].Deadline()
-		if p.Days > 0 && base < now {
-			base = now
-		}
-		if errSet := plans.SetPlanDeadline(a.DB, key.ID, p.GroupID, base+p.Days*dayMs, "management"); errSet != nil {
-			return nil, errSet
-		}
-	}
-
+	// MỘT giao dịch cho cả lần gia hạn. Bản trước ghi từng phần: dòng nạp thêm bị
+	// từ chối thì trang báo lỗi, nhưng hạn key và hạn gói đã dời rồi, và mỗi lần
+	// người vận hành sửa số rồi bấm lại là dời thêm một lần nữa.
 	replenished := make([]string, 0, len(in.Replenish))
-	for _, top := range in.Replenish {
-		if errTopUp := plans.Replenish(a.DB, top.ID, top.Amount, "management"); errTopUp != nil {
-			return nil, errTopUp
+	if errTx := a.DB.Tx(func(tx *sql.Tx) error {
+		// Hỏi "có xin đổi hạn không" chứ không hỏi "hạn có khác không": key không
+		// hạn mà còn mang dấu 'expired' cũng phải gỡ được dấu ấy ở đây.
+		if in.ExpiresAt != nil || in.ExtendDays != 0 {
+			if errSet := keys.SetExpiryTx(tx, key.ID, expires, now); errSet != nil {
+				return errSet
+			}
 		}
-		replenished = append(replenished, top.ID)
+		// Cùng luật nền với hạn key: gói đã quá hạn thì cộng từ bây giờ, nhưng
+		// chỉ khi đang NỚI; rút ngắn thì tính trên hạn cũ.
+		for _, p := range in.ExtendPlans {
+			base := gói[p.GroupID].Deadline()
+			if p.Days > 0 && base < now {
+				base = now
+			}
+			if errSet := plans.SetPlanDeadlineTx(tx, key.ID, p.GroupID, base+p.Days*dayMs, "management"); errSet != nil {
+				return errSet
+			}
+		}
+		for _, top := range in.Replenish {
+			if errTopUp := plans.ReplenishTx(tx, top.ID, top.Amount, "management"); errTopUp != nil {
+				return errTopUp
+			}
+			replenished = append(replenished, top.ID)
+		}
+		return nil
+	}); errTx != nil {
+		return nil, errTx
 	}
 	return map[string]any{
 		"key_id":            key.ID,

@@ -514,18 +514,45 @@ func Update(db *store.DB, id string, in CreateInput) error {
 	if errBinding != nil {
 		return errBinding
 	}
-	_, err := db.SQL().Exec(`
-		UPDATE keys SET name = ?, expires_at = ?, overflow_to_wallet = ?,
-			allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
-			rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?,
-			user_id = CASE WHEN ? = '' THEN user_id ELSE ? END, updated_at = ?
-		 WHERE id = ?`,
-		in.Name, in.ExpiresAt, overflow, encodeList(in.AllowedModels),
-		encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
-		in.RPM, in.LogMode, mode, strategy,
-		strings.TrimSpace(in.UserID), strings.TrimSpace(in.UserID), store.Now(), id)
-	if err != nil {
-		return fmt.Errorf("sửa key %s: %w", id, err)
+	now := store.Now()
+	return db.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			UPDATE keys SET name = ?, overflow_to_wallet = ?,
+				allowed_models = ?, allowed_providers = ?, ip_allowlist = ?,
+				rpm = ?, log_mode = ?, binding_mode = ?, binding_strategy = ?,
+				user_id = CASE WHEN ? = '' THEN user_id ELSE ? END, updated_at = ?
+			 WHERE id = ?`,
+			in.Name, overflow, encodeList(in.AllowedModels),
+			encodeList(in.AllowedProviders), encodeList(in.IPAllowlist),
+			in.RPM, in.LogMode, mode, strategy,
+			strings.TrimSpace(in.UserID), strings.TrimSpace(in.UserID), now, id); err != nil {
+			return fmt.Errorf("sửa key %s: %w", id, err)
+		}
+		return SetExpiryTx(tx, id, in.ExpiresAt, now)
+	})
+}
+
+// SetExpiryTx đặt hạn dùng của key. Mọi đường đổi hạn đi qua đây.
+//
+// CỘT TRẠNG THÁI ĐI CẢ HAI CHIỀU theo hạn mới. Cổng vào đóng dấu 'expired' khi
+// thấy key quá hạn, và CheckKeyStatus đọc cả dấu ấy, nên đặt hạn mới mà không gỡ
+// dấu thì trang báo đã lưu còn khách vẫn nhận 403 (tab Giới hạn từng như vậy).
+// Chỉ đi giữa 'active' và 'expired': key bị admin tắt hay cấm thì một lần dời hạn
+// không được lặng lẽ đụng vào quyết định đó.
+//
+// expires <= 0 là không có hạn, cùng nghĩa với Expired.
+func SetExpiryTx(tx *sql.Tx, id string, expires, now int64) error {
+	if _, err := tx.Exec(`
+		UPDATE keys
+		   SET expires_at = ?1,
+		       status = CASE
+		           WHEN status = ?3 AND (?1 <= 0 OR ?1 > ?2) THEN ?4
+		           WHEN status = ?4 AND ?1 > 0 AND ?1 <= ?2 THEN ?3
+		           ELSE status END,
+		       updated_at = ?2
+		 WHERE id = ?5`,
+		expires, now, StatusExpired, StatusActive, id); err != nil {
+		return fmt.Errorf("đặt hạn key %s: %w", id, err)
 	}
 	return nil
 }

@@ -509,6 +509,8 @@ func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "không tìm thấy")
+	case errors.Is(err, plans.ErrNotForSale):
+		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, account.ErrDuplicate):
 		writeErr(w, http.StatusConflict, "đã tồn tại")
 	case errors.Is(err, account.ErrInsufficientBalance):

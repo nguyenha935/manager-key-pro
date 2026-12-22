@@ -175,7 +175,18 @@ const LUOT_CU = new Error('Lượt điều hướng đã bị thay');
 const macDinh = v => e => { if (e === LUOT_CU) throw e; return v; };
 
 /* ===== API ===== */
+/* Lệnh ghi đang chạy. Bấm đúp nút "Nạp" hay "Gia hạn" gửi hai lệnh y hệt nhau và
+ * máy chủ làm cả hai; lệnh thứ hai bị bỏ như một lượt đã bị thay, nên trang không
+ * báo lỗi và cũng không báo xong hai lần. */
+const _dangGui = new Set();
 async function api(method, path, body){
+  if (method === 'GET') return goi(method, path, body);
+  const lenh = method+' '+path+' '+JSON.stringify(body);
+  if (_dangGui.has(lenh)) throw LUOT_CU;
+  _dangGui.add(lenh);
+  try { return await goi(method, path, body); } finally { _dangGui.delete(lenh); }
+}
+async function goi(method, path, body){
   const luot = method === 'GET' ? _luotDangVe : 0;
   const opts = { method, headers:{'Authorization':'Bearer '+mgmtKey} };
   if (body !== undefined){ opts.headers['Content-Type']='application/json'; opts.body = JSON.stringify(body); }
@@ -2780,7 +2791,7 @@ async function savePackage(id){
   const creds = pcRead('pc');
   if (creds === null) return;
   const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
-    allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines.map(l => ({dimension: l.dimension, total_amount: l.total_amount, window_hours: q.mode === 'rolling' ? l.window_hours : 0, scope_models: l.scope_models})),
+    allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines,
     credentials: creds,
     allowed_refs: _pkDraft.allowed_refs.slice(),
     /* Trống -> null (vô hạn), KHÔNG phải 0 (ngừng bán). parseInt('') là NaN

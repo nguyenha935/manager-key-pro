@@ -251,7 +251,15 @@ const api = (path, opts) => {
   });
 };
 const get = p => api(p);
-const post = (p, b) => api(p, {method:'POST', body: JSON.stringify(b||{})});
+/* Bấm đúp "Mua" gửi hai lệnh y hệt nhau và trừ ví hai lần. Lệnh trùng với lệnh
+ * đang chạy bị bỏ như một lượt đã bị thay. */
+const _dangGui = new Set();
+const post = async (p, b) => {
+  const body = JSON.stringify(b||{}), lenh = p+' '+body;
+  if (_dangGui.has(lenh)) throw LUOT_CU;
+  _dangGui.add(lenh);
+  try { return await api(p, {method:'POST', body}); } finally { _dangGui.delete(lenh); }
+};
 
 /* ===== Bảng log dùng chung: cột do admin cho phép ===== */
 const n = v => (v === null || v === undefined || v === '') ? '<span class="muted">-</span>' : v;

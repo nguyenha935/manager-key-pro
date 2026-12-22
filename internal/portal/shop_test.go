@@ -1,8 +1,11 @@
 package portal
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -467,5 +470,51 @@ func TestQuayBanKhongRoMaCredentialTrongPhamViNguon(t *testing.T) {
 	}
 	if !strings.Contains(thô, `codex (một tài khoản)`) {
 		t.Errorf("quầy bán không nói dòng áp cho một tài khoản codex: %s", thô)
+	}
+}
+
+// TestMuaCungLucKhongVuotGioiHan: điều kiện bán đếm đơn TRƯỚC giao dịch trừ tiền,
+// nên các lượt mua tới cùng lúc từng cùng thấy "chưa mua" và cùng mua được.
+func TestMuaCungLucKhongVuotGioiHan(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	c := h.register("nguoimua", "matkhaurat-dai")
+	userID := h.userID(c)
+	một := int64(1)
+	for tên, đặt := range map[string]func(*plans.Package){
+		"mỗi người một lượt": func(p *plans.Package) { p.MaxPerUser = &một },
+		"chỉ một suất":       func(p *plans.Package) { p.StockTotal = &một },
+	} {
+		pkg := h.makePackage("dùng thử "+tên, 0)
+		đặt(&pkg)
+		if err := h.server.chargeOrder(userID, newID("ord"), pkg, orderNewKey, ""); err != nil {
+			t.Fatalf("%s: lượt đầu: %v", tên, err)
+		}
+		if err := h.server.chargeOrder(userID, newID("ord"), pkg, orderNewKey, ""); !errors.Is(err, plans.ErrNotForSale) {
+			t.Errorf("%s: lượt thứ hai trả %v, muốn từ chối bán", tên, err)
+		}
+	}
+
+	pkg := h.makePackage("dùng thử qua cổng", 0)
+	if _, err := h.db.SQL().Exec(`UPDATE packages SET max_per_user = 1 WHERE id = ?`, pkg.ID); err != nil {
+		t.Fatal(err)
+	}
+	var được atomic.Int64
+	var chờ sync.WaitGroup
+	for range 8 {
+		chờ.Go(func() {
+			status, body := h.call(c, "POST", "/me/orders", map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
+			switch status {
+			case http.StatusOK:
+				được.Add(1)
+			case http.StatusNotFound:
+			default:
+				t.Errorf("mua cùng lúc trả %d: %v", status, body)
+			}
+		})
+	}
+	chờ.Wait()
+	if được.Load() != 1 {
+		t.Errorf("tám lượt mua cùng lúc được %d gói, muốn 1", được.Load())
 	}
 }

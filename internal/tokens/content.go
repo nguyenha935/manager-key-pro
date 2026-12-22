@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,6 +29,32 @@ func ContentChars(raw string) int64 {
 		total += contentCharsOf(payload)
 	}
 	return total
+}
+
+// HasMedia nói khung JSON này có mang ảnh hay video ĐÃ XONG không: data[].url hoặc
+// data[].b64_json của các đường /v1/images, và b64_json ở cấp cao nhất của khung
+// ảnh dạng luồng.
+//
+// Khung xem trước (partial_image) không tính: khách bỏ giữa chừng lúc mới có ảnh
+// nháp thì chưa nhận được ảnh. Việc video mới nhận (có id và status, chưa có url)
+// cũng không tính.
+func HasMedia(payload string) bool {
+	if !strings.Contains(payload, `"b64_json"`) && !strings.Contains(payload, `"url"`) {
+		return false
+	}
+	type tệp struct {
+		URL string `json:"url"`
+		B64 string `json:"b64_json"`
+	}
+	var f struct {
+		Type string `json:"type"`
+		B64  string `json:"b64_json"`
+		Data []tệp  `json:"data"`
+	}
+	if json.Unmarshal([]byte(payload), &f) != nil || strings.HasSuffix(f.Type, "partial_image") {
+		return false
+	}
+	return f.B64 != "" || slices.ContainsFunc(f.Data, func(t tệp) bool { return t.URL != "" || t.B64 != "" })
 }
 
 func contentCharsOf(payload string) int64 {

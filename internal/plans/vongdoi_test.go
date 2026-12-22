@@ -160,7 +160,8 @@ func TestKhongXoaGrantDangGiuCho(t *testing.T) {
 		`SELECT id FROM key_packages WHERE group_id = ?`, group.ID).Scan(&grantID); err != nil {
 		t.Fatalf("đọc mã grant: %v", err)
 	}
-	// Một lượt đang bay: hàng giữ chỗ còn mở, và một dòng giữ chỗ trỏ vào grant.
+	// Một lượt đang bay: hàng giữ chỗ còn mở và trỏ vào nhóm. Không có hold_lines,
+	// đúng như cổng nhận ghi.
 	// holds có khoá ngoại tới requests nên phải có hàng request trước.
 	if _, err := db.SQL().Exec(`
 		INSERT INTO requests (request_id, key_id, user_id, started_at)
@@ -173,11 +174,6 @@ func TestKhongXoaGrantDangGiuCho(t *testing.T) {
 		VALUES ('r-bay', 'k1', ?, 'm', 'key_quota', ?, 0, 'open', ?)`,
 		userID, group.ID, store.Now()); err != nil {
 		t.Fatalf("gieo hàng giữ chỗ: %v", err)
-	}
-	if _, err := db.SQL().Exec(`
-		INSERT INTO hold_lines (request_id, key_package_id, dimension, amount)
-		VALUES ('r-bay', ?, 'token', 10)`, grantID); err != nil {
-		t.Fatalf("gieo dòng giữ chỗ: %v", err)
 	}
 
 	if err := MarkPurge(db, pkg.ID, 0); err != nil {
@@ -194,24 +190,26 @@ func TestKhongXoaGrantDangGiuCho(t *testing.T) {
 		t.Fatalf("quét gói chờ xoá: %v", err)
 	}
 
-	// Grant PHẢI còn: hold_lines có ON DELETE CASCADE tới key_packages, nên xoá
-	// grant lúc này sẽ cuốn theo dòng giữ chỗ và phép hoàn hạn mức của lượt
-	// đang bay mất đích để hoàn về.
-	var còn int
-	if err := db.SQL().QueryRow(
-		`SELECT COUNT(*) FROM key_packages WHERE id = ?`, grantID).Scan(&còn); err != nil {
-		t.Fatalf("đếm grant: %v", err)
+	// Grant PHẢI còn: gói đã nhận lượt ấy vào thì gói trả cho nó. Mất grant là lượt
+	// ấy chốt vào ví của khách.
+	đếm := func() (n int) {
+		if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM key_packages WHERE id = ?`, grantID).Scan(&n); err != nil {
+			t.Fatalf("đếm grant: %v", err)
+		}
+		return n
 	}
-	if còn != 1 {
-		t.Fatal("không được xoá grant đang giữ chỗ cho một lượt đang bay")
+	if đếm() != 1 {
+		t.Fatal("không được xoá grant đang nhận một lượt đang bay")
 	}
-	var dòng int
-	if err := db.SQL().QueryRow(
-		`SELECT COUNT(*) FROM hold_lines WHERE request_id = 'r-bay'`).Scan(&dòng); err != nil {
-		t.Fatalf("đếm dòng giữ chỗ: %v", err)
+	// Lượt cuối chốt xong thì lần quét của chính nó dọn gói.
+	if _, err := db.SQL().Exec(`UPDATE holds SET status = 'settled' WHERE request_id = 'r-bay'`); err != nil {
+		t.Fatal(err)
 	}
-	if dòng != 1 {
-		t.Fatal("dòng giữ chỗ bị cuốn theo, tức phép hoàn hạn mức đã mất đích")
+	if err := SweepPurgedForKey(db, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if đếm() != 0 {
+		t.Error("không còn lượt nào đang bay mà gói chờ xoá vẫn nằm lại")
 	}
 }
 
