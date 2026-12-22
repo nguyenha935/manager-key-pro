@@ -108,7 +108,17 @@ const fetch = async (url, o = {}) => {
   const chuaGia = await lam(`await editPrice('m-1')`);
   la('model chưa có giá: nói miễn phí, hiện hệ số hold đã lưu', [/đang được phục vụ miễn phí/.test(chuaGia.ve), t.tim('pr-hm').value], [true, '2.5']);
 
+  /* ===== Hộp xoá key nói phần CÒN LẠI, đúng đơn vị ===== */
+  key.plans = [{ label: 'Gói A', lines: [
+    { unit: 'credit', unit_label: 'Credit', total_amount: 10000000, used_amount: 9000000, remaining: 1000000 },
+    { unit: 'token', unit_label: 'Token', total_amount: 5000, used_amount: 1500, remaining: 3500 },
+    { unit: 'request', unit_label: 'Request', used_amount: 7, remaining: null, unlimited: true }] }];
+  const xoa = await lam(`await deleteKey('k_1')`);
+  la('hạn mức sẽ mất khi xoá key', [...xoa.ve.matchAll(/<div class="mono"[^>]*>([^<]*)</g)].map(m => m[1]),
+    ['$1 Credit còn lại', '3.500 Token còn lại', 'Không giới hạn']);
+  delete key.plans;
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
