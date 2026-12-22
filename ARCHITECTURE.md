@@ -277,8 +277,17 @@ lượng, tối đa 50 hàng mỗi lần chốt.
 - Từ chối ở hook chọn credential phải đi bằng envelope lỗi kèm mã trạng thái. Một
   câu trả lời rỗng bị máy chủ đọc thành "plugin không xử lý" và nó tự chọn, tức
   cổng chặn thành vô hiệu.
-- Callback duy nhất về máy chủ là `host.auth.list`, và nó KHÔNG mang danh sách
-  model. Model lấy riêng qua cổng loopback.
+- Plugin gọi ngược về máy chủ bằng ba callback:
+  - `host.auth.list`: danh sách credential cho danh mục. Nó KHÔNG mang danh sách
+    model; model lấy riêng qua cổng loopback.
+  - `host.auth.get`: chỉ dùng cho phép dò hạn mức. Nó trả trọn tệp xác thực, gồm cả
+    access token và refresh token; phép dò đọc trường cần dùng rồi thả, không lưu và
+    không ghi ra nhật ký.
+  - `host.http.do`: gửi lời gọi dò hạn mức qua máy chủ, theo proxy của máy chủ.
+- Ngoài ba callback ấy, plugin tự đọc `config.yaml` của máy chủ (có các api-key trong đó)
+  và các tệp trong thư mục xác thực (chỉ giữ tên tệp, loại, email và cờ tắt, hết hạn). Nó
+  tự mở kết nối ra ngoài để tải bảng giá và tỷ giá, gọi nguồn của API bổ sung, gọi
+  Telegram, và chạy `cloudflared` khi bật đường hầm nhanh.
 - Plugin khởi động BÊN TRONG tiến trình máy chủ, TRƯỚC khi máy chủ mở cổng nghe.
 
 ## Bảng tuyến: một bảng

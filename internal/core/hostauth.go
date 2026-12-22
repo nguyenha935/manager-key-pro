@@ -12,10 +12,9 @@ import (
 
 // HostAuths hỏi máy chủ danh sách credential của nó.
 //
-// Đây là callback DUY NHẤT máy chủ cho phép gọi ngược. Nó KHÔNG mang danh sách
-// model, nên phần model phải lấy riêng qua cổng loopback. Bản trước thiếu vế
-// đó, và hậu quả đo được là 147 trên 161 credential không có model nào, tức
-// màn hình danh mục gần như trống.
+// Câu trả lời KHÔNG mang danh sách model, nên phần model phải lấy riêng qua cổng
+// loopback. Bản trước thiếu vế đó, và hậu quả đo được là 147 trên 161 credential
+// không có model nào, tức màn hình danh mục gần như trống.
 func HostAuths() ([]catalog.HostAuth, error) {
 	raw, err := plugin.HostRPC("host.auth.list", map[string]any{})
 	if err != nil {

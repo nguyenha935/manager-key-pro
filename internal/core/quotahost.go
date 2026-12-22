@@ -40,11 +40,10 @@ func (quotaHost) AuthJSON(_ context.Context, authIndex string) ([]byte, error) {
 	return wrapped.JSON, nil
 }
 
-// HTTPDo gửi lời gọi ra ngoài QUA máy chủ, không bằng http.Client của plugin.
+// HTTPDo gửi lời gọi dò hạn mức QUA máy chủ, không bằng http.Client của plugin.
 //
-// Ba lý do, và cả ba đều là lý do máy chủ mở callback này ra:
-// chính sách proxy của máy chủ được áp, nhật ký request của máy chủ ghi được
-// lời gọi, và plugin không tự mở kết nối ra ngoài sau lưng người vận hành.
+// Hai lý do, và cả hai đều là lý do máy chủ mở callback này ra: chính sách proxy
+// của máy chủ được áp, và nhật ký request của máy chủ ghi được lời gọi.
 func (quotaHost) HTTPDo(_ context.Context, req quota.HTTPRequest) (quota.HTTPResponse, error) {
 	raw, err := plugin.HostRPC("host.http.do", req)
 	if err != nil {

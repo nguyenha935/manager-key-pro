@@ -171,8 +171,8 @@ func hostRPC(method string, request any) ([]byte, error) {
 	return env.Result, nil
 }
 
-// HostRPC là hostRPC mở ra cho phần lõi gọi ngược về host. Callback duy nhất
-// host cho phép là "host.auth.list".
+// HostRPC là hostRPC mở ra cho phần lõi gọi ngược về host: "host.auth.list" cho
+// danh mục, "host.auth.get" và "host.http.do" cho phép dò hạn mức.
 func HostRPC(method string, request any) ([]byte, error) { return hostRPC(method, request) }
 
 //export cliproxyPluginFree
