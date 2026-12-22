@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +15,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/upstreamhttp"
 )
 
 const (
@@ -67,13 +67,13 @@ type Service struct {
 	ConfigPath func() string
 	Secret     []byte
 
-	cache      catalog.HostCache
-	mu         sync.Mutex
-	transports map[string]*http.Transport
-	cool       map[string]int64
-	last       ScanReport
-	syncMu     sync.Mutex
-	syncing    atomic.Bool
+	cache   catalog.HostCache
+	mu      sync.Mutex
+	clients upstreamhttp.Clients
+	cool    map[string]int64
+	last    ScanReport
+	syncMu  sync.Mutex
+	syncing atomic.Bool
 }
 
 func New(db *store.DB, engine *request.Engine, configPath func() string) *Service {
@@ -81,7 +81,6 @@ func New(db *store.DB, engine *request.Engine, configPath func() string) *Servic
 		DB:         db,
 		Engine:     engine,
 		ConfigPath: configPath,
-		transports: map[string]*http.Transport{},
 		cool:       map[string]int64{},
 	}
 }
@@ -149,7 +148,7 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 	req.Kind = extraprov.KindRerank
 	host, _ := s.credentials()
 	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
-		return s.client(proxy, host.ProxyURL)
+		return s.clients.For(proxy, host.ProxyURL)
 	}, req)
 }
 
@@ -157,42 +156,8 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 func (s *Service) CheckKeys(ctx context.Context, sourceID string) (extraprov.KeyCheckResult, error) {
 	host, _ := s.credentials()
 	return extraprov.CheckOwnKeys(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
-		return s.client(proxy, host.ProxyURL)
+		return s.clients.For(proxy, host.ProxyURL)
 	}, extraprov.KindRerank, sourceID)
-}
-
-func (s *Service) client(own, global string) *http.Client {
-	proxy := strings.TrimSpace(own)
-	if proxy == "" {
-		proxy = strings.TrimSpace(global)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tr, ok := s.transports[proxy]
-	if !ok {
-		tr = &http.Transport{
-			MaxIdleConnsPerHost: 8,
-			IdleConnTimeout:     90 * time.Second,
-		}
-		if proxy != "" {
-			if u, err := url.Parse(proxy); err == nil && u.Host != "" {
-				tr.Proxy = http.ProxyURL(u)
-			} else {
-				logf("proxy %q không đọc được, gọi thẳng", redactProxy(proxy))
-			}
-		}
-		s.transports[proxy] = tr
-	}
-	return &http.Client{Transport: tr}
-}
-
-func redactProxy(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = url.User(u.User.Username())
-	return u.String()
 }
 
 func (s *Service) cooling(id string, now int64) (bool, int64) {

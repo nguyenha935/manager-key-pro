@@ -478,7 +478,7 @@ func (s *Service) send(ctx context.Context, u upstream, endpoint string, p paylo
 	}
 	httpReq.Header.Set("Content-Type", p.contentType)
 	setAuth(httpReq.Header, auth, u.APIKey)
-	resp, err := s.client(u.ProxyURL).Do(httpReq)
+	resp, err := s.clients.For(u.ProxyURL).Do(httpReq)
 	if err != nil {
 		return callResult{message: scrub(err.Error())}
 	}

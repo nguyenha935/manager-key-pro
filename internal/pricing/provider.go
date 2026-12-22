@@ -13,6 +13,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
+	"github.com/nguyenha935/manager-key-pro/internal/upstreamhttp"
 )
 
 // Nguồn giá CHÍNH NHÀ CUNG CẤP.
@@ -144,7 +145,11 @@ func authGet(ctx context.Context, address, apiKey string) ([]byte, error) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("x-api-key", apiKey)
-	resp, errDo := httpClient.Do(req)
+	// Bộ gọi chung đi theo mọi lệnh chuyển hướng vì nó tải bảng giá công khai; ở đây
+	// request mang khoá.
+	client := *httpClient
+	client.CheckRedirect = upstreamhttp.SameOrigin
+	resp, errDo := client.Do(req)
 	if errDo != nil {
 		return nil, fmt.Errorf("gọi %s: %w", address, errDo)
 	}

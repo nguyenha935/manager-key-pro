@@ -59,7 +59,7 @@ func (s *Service) invoke(ctx context.Context, c catalog.ConfigCredential, global
 	if endpoint == "" {
 		return callResult{message: "loại credential này không có đường embeddings nào"}
 	}
-	return call(ctx, s.client(c.ProxyURL, globalProxy), endpoint, c, t, req)
+	return call(ctx, s.clients.For(c.ProxyURL, globalProxy), endpoint, c, t, req)
 }
 
 // post gửi một thân JSON và đọc phản hồi có trần.

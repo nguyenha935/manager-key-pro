@@ -28,6 +28,8 @@ var layers = map[string]int{
 	"internal/crypto":  0,
 	"internal/brand":   0,
 	"internal/scrub":   0,
+	// Bộ gọi HTTP tới nhà cung cấp: chỉ thư viện chuẩn.
+	"internal/upstreamhttp": 0,
 	// Hỏi hệ điều hành ổ đĩa còn bao nhiêu chỗ.
 	"internal/dia": 0,
 	// Đọc config.yaml của máy chủ theo một khuôn: chỉ nhập thư viện YAML.

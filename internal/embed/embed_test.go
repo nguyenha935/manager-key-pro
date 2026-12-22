@@ -111,12 +111,6 @@ func TestThoiGianChoTuNhaCungCap(t *testing.T) {
 	}
 }
 
-func TestKhongGhiMatKhauProxyVaoNhatKy(t *testing.T) {
-	if got := redactProxy("http://user:bimat@proxy:8080"); strings.Contains(got, "bimat") {
-		t.Errorf("mật khẩu proxy lọt vào nhật ký: %s", got)
-	}
-}
-
 func TestModelCuaNguonRiengBiDanhVaTrungChuHoa(t *testing.T) {
 	base := ProviderInput{Name: "N", Dialect: DialectOpenAI, BaseURL: "https://x/v1"}
 	in := base

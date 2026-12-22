@@ -261,7 +261,7 @@ func (s *Service) dial(ctx context.Context, c catalog.ConfigCredential, globalPr
 		h.Set("X-Goog-Api-Key", c.APIKey)
 	}
 	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
-		HTTPClient:      s.client(c.ProxyURL, globalProxy),
+		HTTPClient:      s.clients.For(c.ProxyURL, globalProxy),
 		HTTPHeader:      h,
 		CompressionMode: websocket.CompressionDisabled,
 	})
