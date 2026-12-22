@@ -291,7 +291,7 @@ await page.evaluate(() => closeAllDialogs());
  * nên từng tắt cả model. Tạo nguồn thử, bấm công tắc thật, rồi đọc lại từ máy chủ. */
 const nguonThu = await page.evaluate(async () => (await apiPost('/embeddings/providers', { name: 'uicheck hai khoá', dialect: 'openai',
   base_url: 'http://127.0.0.1:9/v1', models: [{ name: 'uicheck-khoa-dau' }], keys: [{ api_key: 'thu-a' }, { api_key: 'thu-b' }] })));
-const maNguon = (nguonThu.provider || nguonThu).id;
+const maNguon = nguonThu.id;
 const docMuc = () => page.evaluate(async id => {
   const t = ((await apiGet('/embeddings')).targets || []).find(x => x.credential_id === id);
   return t ? { bat: t.enabled, chay: t.active_members || 0, khoa: (t.members || []).map(m => m.enabled), dau: (t.members || [])[0].credential_id === id } : null;
