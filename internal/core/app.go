@@ -723,7 +723,6 @@ type authRequest struct {
 	Method  string              `json:"Method"`
 	Path    string              `json:"Path"`
 	Headers map[string][]string `json:"Headers"`
-	Query   map[string][]string `json:"Query"`
 }
 
 type authResponse struct {
@@ -741,7 +740,11 @@ func (a *App) Authenticate(payload []byte) (authResponse, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return authResponse{}, nil
 	}
-	plaintext := extractKey(req.Headers, req.Query)
+	// Cùng hàm với cổng nhận, nên khoá nào qua được đây thì cổng nhận cũng thấy.
+	// Bản trước đọc thêm ?key= và ?auth_token= ở RIÊNG chỗ này: request qua xác
+	// thực rồi mà cổng nhận không biết là của ai, nên máy chủ phục vụ nó không
+	// hạn mức, không log, không tính tiền.
+	plaintext := request.ExtractKey(req.Headers)
 	if plaintext == "" || a.DB == nil {
 		return authResponse{}, nil
 	}
@@ -783,26 +786,6 @@ func (a *App) Authenticate(payload []byte) (authResponse, error) {
 			"mkp.user_id": key.UserID,
 		},
 	}, nil
-}
-
-// extractKey đọc chuỗi khách gửi từ năm chỗ máy chủ chấp nhận.
-func extractKey(headers, query map[string][]string) string {
-	if auth := headerValue(headers, "Authorization"); auth != "" {
-		if v := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); v != "" && v != auth {
-			return v
-		}
-	}
-	for _, name := range []string{"X-Goog-Api-Key", "X-Api-Key"} {
-		if v := headerValue(headers, name); v != "" {
-			return v
-		}
-	}
-	for _, name := range []string{"key", "auth_token"} {
-		if v := headerValue(query, name); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func headerValue(m map[string][]string, name string) string {
@@ -874,7 +857,7 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return scheduler.PickResponse{}, nil, nil
 	}
-	plaintext := extractKey(req.Options.Headers, nil)
+	plaintext := request.ExtractKey(req.Options.Headers)
 	if plaintext == "" {
 		return scheduler.PickResponse{}, nil, nil
 	}

@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -317,6 +319,9 @@ func createOn(q execer, secret []byte, in CreateInput) (Key, string, error) {
 	if strings.TrimSpace(in.ID) == "" {
 		return Key{}, "", fmt.Errorf("thiếu mã key")
 	}
+	if err := checkOwnerFields(in); err != nil {
+		return Key{}, "", err
+	}
 	plaintext, err := crypto.GenerateKey()
 	if err != nil {
 		return Key{}, "", fmt.Errorf("sinh key: %w", err)
@@ -360,6 +365,29 @@ func createOn(q execer, secret []byte, in CreateInput) (Key, string, error) {
 		return Key{}, "", fmt.Errorf("ghi key %s: %w", k.ID, err)
 	}
 	return k, plaintext, nil
+}
+
+// Trần của hai trường chủ key tự sửa được ở trang người dùng. Tên key được chép
+// vào MỌI hàng request của nó, nên một tên dài 1 MB là 1 MB cho mỗi lượt gọi.
+const (
+	maxKeyName   = 200
+	maxAllowIPs  = 200
+	maxIPPattern = 64
+)
+
+func checkOwnerFields(in CreateInput) error {
+	if utf8.RuneCountInString(in.Name) > maxKeyName {
+		return fmt.Errorf("%w: tên key dài quá %d ký tự", account.ErrInvalidValue, maxKeyName)
+	}
+	if len(in.IPAllowlist) > maxAllowIPs {
+		return fmt.Errorf("%w: danh sách IP quá %d dòng", account.ErrInvalidValue, maxAllowIPs)
+	}
+	for _, ip := range in.IPAllowlist {
+		if len(ip) > maxIPPattern {
+			return fmt.Errorf("%w: một dòng trong danh sách IP dài quá %d ký tự", account.ErrInvalidValue, maxIPPattern)
+		}
+	}
+	return nil
 }
 
 // Reveal giải mã lại chuỗi nguyên văn cho chủ key.
@@ -475,6 +503,9 @@ func TouchLastUsed(db *store.DB, id string, at int64) error {
 // đúng điều TestChiMotChoDuocGhiBangChotTien cấm. Gói hạn mức thì đi theo key,
 // vì chúng gắn vào key chứ không gắn vào người.
 func Update(db *store.DB, id string, in CreateInput) error {
+	if err := checkOwnerFields(in); err != nil {
+		return err
+	}
 	overflow := 0
 	if in.OverflowToWallet {
 		overflow = 1

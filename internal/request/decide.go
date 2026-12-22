@@ -11,6 +11,8 @@ type DecideResult struct {
 	HTTPStatus int
 	// Delivered: người gọi đã nhận câu trả lời.
 	Delivered bool
+	// Canceled: khách đóng kết nối trước khi có kết quả, xem ClientGone.
+	Canceled bool
 	// InputTokens và OutputTokens là usage.input_tokens và usage.output_tokens
 	// nhà cung cấp khai, chỉ có nghĩa khi UsageReported. Đo ngày 2026-11-23 trên
 	// OpenCode với jev-1.13-free: 290 vào, 23 ra; không có tổng, không có phần
@@ -60,7 +62,10 @@ func (e *Engine) FinishDecide(r DecideResult) {
 	f.mu.Unlock()
 
 	host := outcome.HostSucceeded
-	if !r.Delivered {
+	switch {
+	case r.Canceled:
+		host = outcome.HostCanceled
+	case !r.Delivered:
 		host = outcome.HostFailed
 	}
 	e.settle(f, finalInput{By: ByBody, Host: host, HTTPStatus: r.HTTPStatus, HostError: r.Error})

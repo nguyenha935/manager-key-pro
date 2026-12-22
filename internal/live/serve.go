@@ -59,6 +59,9 @@ type session struct {
 	cred     catalog.ConfigCredential
 	turn     *turn
 	turns    int
+	// context là số token ngữ cảnh của phiên theo lời khai gần nhất: Google tính
+	// lại toàn bộ ngữ cảnh ở mỗi lượt.
+	context int64
 }
 
 // turn là một lượt đang mở, tức một hàng request chưa chốt.
@@ -73,6 +76,9 @@ type turn struct {
 	// đầu hoặc khi phiên đóng.
 	completed  bool
 	transcript strings.Builder
+	// audioMs, chars: phần model đã gửi cho khách trong lượt. Chỉ dùng khi lượt
+	// kết thúc mà nhà cung cấp chưa khai số, xem session.finish.
+	audioMs, chars int64
 }
 
 // ending là lý do một phiên kết thúc, và cách chốt lượt đang dở của nó.
@@ -496,9 +502,12 @@ func (sess *session) observe(msg serverMsg) ([]*turn, *ending) {
 	if tx := msg.transcript(); tx != "" && utf8.RuneCountInString(t.transcript.String()) < transcriptCap {
 		t.transcript.WriteString(tx)
 	}
+	ms, chars := msg.output()
+	t.audioMs, t.chars = t.audioMs+ms, t.chars+chars
 	if msg.UsageMetadata != nil {
 		u := *msg.UsageMetadata
 		t.usage = &u
+		sess.context = u.PromptTokenCount + u.response()
 	}
 	if msg.turnComplete() {
 		t.completed = true
@@ -571,8 +580,23 @@ func (sess *session) finish(t *turn, e ending) {
 			Thoughts: u.ThoughtsTokenCount,
 		}
 		res.UsageNote = usageNote(*u)
-	} else if t.completed {
-		res.UsageNote = "nhà cung cấp đã báo hoàn tất lượt nhưng không gửi usageMetadata"
+	} else if t.delivered {
+		// Khách đã nhận câu trả lời mà lời khai chưa tới: nó chỉ đi cùng khung
+		// turnComplete, sau tiếng cuối cùng. Bản trước coi lượt ấy là 0 token,
+		// nên cúp máy ngay khi nghe xong là dùng miễn phí. Chiều ra tính từ
+		// chính âm thanh và chữ đã gửi; chiều vào là ngữ cảnh phiên theo lời
+		// khai gần nhất, lượt đầu tiên chưa có lời khai nào thì để 0 chứ không
+		// đoán từ khung setup.
+		sess.mu.Lock()
+		res.ContextTokens = sess.context
+		sess.mu.Unlock()
+		res.TextChars = t.chars
+		res.AudioTokens = max(1, t.audioMs*audioTokensPerSecond/1000)
+		why := "lượt kết thúc trước khi nhà cung cấp khai số"
+		if t.completed {
+			why = "nhà cung cấp đã báo hoàn tất lượt nhưng không gửi usageMetadata"
+		}
+		res.UsageNote = fmt.Sprintf("%s; đã gửi %.1f giây âm thanh, %d ký tự", why, float64(t.audioMs)/1000, t.chars)
 	}
 	sess.svc.Engine.FinishLive(res)
 }

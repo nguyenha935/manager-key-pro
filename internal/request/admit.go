@@ -110,6 +110,13 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	path := metaString(in.Metadata, metaRequestPath)
 	kind := KindFromPath(path)
 
+	// Tên model do khách gõ, nên có trần ngay tại đây, trước khi nó được ghi
+	// hay được tra giá ở bất kỳ đâu. Không có trần thì một key đã tắt vẫn ghi
+	// được 40 MB mỗi lần bị từ chối, và phép dựng tên gần giống của bảng giá
+	// tốn bộ nhớ theo bình phương độ dài tên.
+	tênQuáDài := len(in.Model) > maxModelName || len(in.RequestedModel) > maxModelName
+	in.Model, in.RequestedModel = capAt(in.Model, maxModelName), capAt(in.RequestedModel, maxModelName)
+
 	// Giải tên nguỵ trang TRƯỚC MỌI PHÉP CANH, và đây là vị trí bắt buộc chứ
 	// không phải vị trí tiện. Danh sách cho phép của key khớp wildcard hậu tố
 	// trên tên thô, nên một tên nguỵ trang lọt qua đây là một key khai
@@ -190,6 +197,11 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 			logf("đóng dấu key hết hạn %s: %v", key.ID, err)
 		}
 		key.Status = keys.StatusExpired
+	}
+
+	if tênQuáDài {
+		return e.refuse(f, in, Decision{Code: outcome.CodeModelNotServed,
+			Message: fmt.Sprintf("tên model dài quá %d ký tự", maxModelName), HTTPStatus: 400})
 	}
 
 	decision := e.Gate.Check(GateInput{
@@ -554,6 +566,11 @@ func (e *Engine) retentionHours() int {
 // tiền sai. Phân tích trọn thân JSON cho mỗi request chỉ để sửa chuyện đó thì
 // đắt hơn giá trị nó mang lại: thân thật đã đo tới 800KB.
 func cap32(s string) string { return capAt(s, maxExcerpt) }
+
+// maxModelName là trần độ dài tên model, cùng con số bảng giá dùng cho tên một
+// dòng giá.
+const maxModelName = 200
+
 func cap2k(s string) string { return capAt(s, 2048) }
 
 // capAt cắt chuỗi theo số byte, không cắt giữa một ký tự nhiều byte.

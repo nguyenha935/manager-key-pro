@@ -208,6 +208,9 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		Ratio:         ratio,
 		OpeningFactor: openingFactor,
 		Delivered:     f.Delivered,
+
+		MeasuredInput:  f.MeasuredInput,
+		MeasuredOutput: f.MeasuredOutput,
 	})
 	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
 	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là

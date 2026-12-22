@@ -104,6 +104,18 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 		return out, ErrQuotaExhausted
 	}
 	amount := nhanHeSo(pricing.HoldAmount(in.Price.Rate), in.Multiplier)
+	// Model có giá thì ví phải còn chi được, kể cả khi người vận hành đặt hệ số
+	// hold bằng 0. Không giữ trước nghĩa là tin khách trả sau lượt này, không
+	// phải là phục vụ một ví đã cạn.
+	if !in.Price.Rate.Free && amount <= 0 {
+		còn, err := l.Wallet.Spendable(tx, in.UserID)
+		if err != nil {
+			return out, fmt.Errorf("đọc ví: %w", err)
+		}
+		if còn <= 0 {
+			return out, ErrInsufficientBalance
+		}
+	}
 	// Hold bằng 0 thì KHÔNG chạm vào ví.
 	//
 	// Gọi Adjust với 0 vẫn ghi một dòng sổ ví nói về một khoản không có, và sổ

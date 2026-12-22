@@ -27,6 +27,17 @@ const (
 	argonSaltLen        = 16
 )
 
+// lượtBăm giữ số phép băm chạy cùng lúc. Mỗi phép chiếm 64 MiB, và trần tần suất
+// ở cổng đếm theo địa chỉ nên không chặn được nhiều địa chỉ cùng gọi: thiếu chỗ
+// này thì vài chục lượt đăng nhập song song là hết bộ nhớ của cả máy chủ.
+var lượtBăm = make(chan struct{}, 4)
+
+func băm(password string, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	lượtBăm <- struct{}{}
+	defer func() { <-lượtBăm }()
+	return argon2.IDKey([]byte(password), salt, time, memory, threads, keyLen)
+}
+
 // ErrPasswordHashFormat nghĩa là chuỗi băm lưu trong CSDL không đọc được.
 // Đây KHÁC với mật khẩu sai, và người gọi phải xử lý khác: mật khẩu sai là
 // việc thường ngày, còn chuỗi băm hỏng là dữ liệu hỏng.
@@ -44,7 +55,7 @@ func HashPassword(password string) (string, error) {
 	if _, errRand := rand.Read(salt); errRand != nil {
 		return "", fmt.Errorf("sinh muối cho mật khẩu: %w", errRand)
 	}
-	sum := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	sum := băm(password, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	encode := base64.RawStdEncoding.EncodeToString
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads,
@@ -90,7 +101,7 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	if errHash != nil || len(want) == 0 {
 		return false, ErrPasswordHashFormat
 	}
-	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(want)))
+	got := băm(password, salt, timeCost, memory, threads, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 

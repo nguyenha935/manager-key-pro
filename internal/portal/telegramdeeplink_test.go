@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,61 @@ func gửiTin(h *harness, update map[string]any) (int, map[string]any) {
 
 func bấmStart(h *harness, nonce string, telegramID int64, tên string) (int, map[string]any) {
 	return gửiTin(h, tin("/start "+nonce, telegramID, tên, "private"))
+}
+
+var mẫuMã = regexp.MustCompile(`\b\d{6}\b`)
+
+// startLấyMã bấm Start rồi đọc mã bot gửi, như người dùng nhìn trong Telegram.
+func startLấyMã(t *testing.T, h *harness, nonce string, telegramID int64, tên string) string {
+	t.Helper()
+	code, body := bấmStart(h, nonce, telegramID, tên)
+	mã := mẫuMã.FindString(fmt.Sprint(body["text"]))
+	if code != http.StatusOK || mã == "" {
+		t.Fatalf("bấm Start mà bot không gửi mã: %d %v", code, body)
+	}
+	return mã
+}
+
+// gõMã là người dùng gõ mã vào trang đang chờ.
+func gõMã(h *harness, c *http.Client, nonce, mã string) (int, map[string]any) {
+	return h.call(c, "POST", "/auth/telegram/confirm", map[string]any{"nonce": nonce, "code": mã}, nil)
+}
+
+// TestLinkTelegramGuiChoNanNhanKhongVaoDuoc: kẻ lừa đảo xin vé ở trình duyệt của
+// hắn, gửi link cho nạn nhân, nạn nhân bấm Start. Bản trước cấp phiên của nạn
+// nhân cho hắn ngay ở lượt hỏi kế tiếp.
+func TestLinkTelegramGuiChoNanNhanKhongVaoDuoc(t *testing.T) {
+	h := newHarness(t)
+	bậtTelegram(t, h)
+	const tgID int64 = 555099
+	if _, err := account.Create(h.db, account.CreateUserInput{Username: "nannhan", TelegramID: &[]int64{tgID}[0]}); err != nil {
+		t.Fatal(err)
+	}
+	kẻLừa := h.client()
+	nonce, _ := xinVé(t, h, kẻLừa, map[string]any{})
+	mã := startLấyMã(t, h, nonce, tgID, "nannhan")
+
+	if _, body := h.call(kẻLừa, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); body["status"] != "code" || body["user"] != nil {
+		t.Fatalf("lượt hỏi phải chỉ báo cần mã: %v", body)
+	}
+	if code, _ := h.call(kẻLừa, "GET", "/me", nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("chưa có mã mà đã vào được tài khoản nạn nhân: %d", code)
+	}
+	saiMã := "000000"
+	if mã == saiMã {
+		saiMã = "000001"
+	}
+	for i := 1; i < trầnGõSai; i++ {
+		if code, body := gõMã(h, kẻLừa, nonce, saiMã); code != http.StatusBadRequest || body["status"] != "wrong_code" {
+			t.Fatalf("lần gõ sai thứ %d: %d %v", i, code, body)
+		}
+	}
+	if _, body := gõMã(h, kẻLừa, nonce, saiMã); body["status"] != "expired" {
+		t.Fatalf("gõ sai %d lần mà vé còn sống: %v", trầnGõSai, body)
+	}
+	if _, body := gõMã(h, kẻLừa, nonce, mã); body["status"] != "expired" {
+		t.Fatalf("vé đã huỷ mà mã đúng vẫn dùng được: %v", body)
+	}
 }
 
 // TestBotDatWebhookVeDungTrang: lượt soát đặt webhook về đúng địa chỉ công
@@ -281,9 +337,7 @@ func TestDeepLinkTrinhDuyetKHACKhongDoiDuocVe(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("xin vé trả %d", status)
 	}
-	if code, body := bấmStart(h, nonce, 555001, "ainao"); code != http.StatusOK {
-		t.Fatalf("Telegram gọi webhook nhận %d: %v", code, body)
-	}
+	mã := startLấyMã(t, h, nonce, 555001, "ainao")
 
 	// Trình duyệt KHÁC có cookie của lần mở RIÊNG của nó, và cầm nonce của
 	// người kia. Phải là cookie SAI, không phải THIẾU cookie: hai nhánh, hai
@@ -292,14 +346,14 @@ func TestDeepLinkTrinhDuyetKHACKhongDoiDuocVe(t *testing.T) {
 	if _, st := xinVé(t, h, kẻKhác, map[string]any{}); st != http.StatusOK {
 		t.Fatalf("kẻ khác xin vé riêng trả %d", st)
 	}
-	if code, body := h.call(kẻKhác, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
+	if code, body := gõMã(h, kẻKhác, nonce, mã); code != http.StatusUnauthorized {
 		t.Fatalf("trình duyệt khác đổi được vé thành phiên: %d %v", code, body)
 	}
-	if code, body := h.call(h.client(), "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
+	if code, body := gõMã(h, h.client(), nonce, mã); code != http.StatusUnauthorized {
 		t.Fatalf("trình duyệt không có cookie đổi được vé: %d %v", code, body)
 	}
 
-	code, body := h.call(người, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, người, nonce, mã)
 	if code != http.StatusOK || body["user"] == nil {
 		t.Fatalf("trình duyệt đúng không vào được: %d %v", code, body)
 	}
@@ -312,12 +366,12 @@ func TestDeepLinkVeDungDungMotLan(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, 555002, "motlan")
+	mã := startLấyMã(t, h, nonce, 555002, "motlan")
 
-	if code, _ := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusOK {
+	if code, _ := gõMã(h, c, nonce, mã); code != http.StatusOK {
 		t.Fatalf("lần đổi đầu phải được, nhận %d", code)
 	}
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, mã)
 	if code != http.StatusOK || body["status"] != "expired" {
 		t.Fatalf("vé dùng lần hai vẫn còn hiệu lực: %d %v", code, body)
 	}
@@ -367,7 +421,8 @@ func TestBotTraLoiNgayTrongTelegram(t *testing.T) {
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
 	code, body := bấmStart(h, nonce, 555010, "traloi")
-	if code != http.StatusOK || body["method"] != "sendMessage" || body["text"] != câuĐãXácNhận {
+	if code != http.StatusOK || body["method"] != "sendMessage" || !mẫuMã.MatchString(fmt.Sprint(body["text"])) ||
+		!strings.Contains(fmt.Sprint(body["text"]), "không đưa mã cho ai") {
 		t.Fatalf("Start đúng vé mà bot trả %d %v", code, body)
 	}
 	if body["chat_id"] != float64(555010) {
@@ -402,11 +457,14 @@ func TestNguoiBamDauTienGiuVe(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, 555020, "dautien")
+	mã := startLấyMã(t, h, nonce, 555020, "dautien")
+	if lại := startLấyMã(t, h, nonce, 555020, "dautien"); lại != mã {
+		t.Fatalf("bấm Start lại nhận mã khác: %s rồi %s", mã, lại)
+	}
 	if _, body := bấmStart(h, nonce, 555021, "thuhai"); body["text"] != câuVéHết {
 		t.Fatalf("người bấm thứ hai được báo %v", body["text"])
 	}
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, mã)
 	hồSơ, _ := body["user"].(map[string]any)
 	if code != http.StatusOK || hồSơ == nil || hồSơ["username"] != "dautien" {
 		t.Fatalf("vé không thuộc người bấm đầu tiên: %d %v", code, body)
@@ -429,8 +487,7 @@ func TestDeepLinkVaoDungTaiKhoanSanCo(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, tgID, "tênkhác")
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, tgID, "tênkhác"))
 	hồSơ, _ := body["user"].(map[string]any)
 	if code != http.StatusOK || hồSơ == nil || hồSơ["username"] != cũ.Username {
 		t.Fatalf("không vào đúng tài khoản sẵn có: %d %v", code, body)
@@ -468,8 +525,7 @@ func TestGanTelegramVaoTaiKhoanDangNhap(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("xin vé gắn trả %d", status)
 	}
-	bấmStart(h, nonce, 555030, "gan")
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 555030, "gan"))
 	if code != http.StatusOK || body["linked"] != true {
 		t.Fatalf("gắn Telegram trả %d %v", code, body)
 	}
@@ -495,8 +551,7 @@ func TestGanTelegramDaThuocNguoiKhac(t *testing.T) {
 	}
 	c := h.register("nguoimoi", "mat-khau-du-dai")
 	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link"})
-	bấmStart(h, nonce, tgID, "trung")
-	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusConflict {
+	if code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, tgID, "trung")); code != http.StatusConflict {
 		t.Fatalf("gắn mã Telegram của người khác trả %d %v", code, body)
 	}
 	if got := telegramCủa(t, h, h.userID(c)); got != 0 {
@@ -518,8 +573,7 @@ func TestGanTelegramPhienDoiThiChan(t *testing.T) {
 		map[string]string{"username": "taikhoanb", "password": "mat-khau-du-dai"}, nil); code != http.StatusOK {
 		t.Fatalf("đăng nhập B trả %d %v", code, body)
 	}
-	bấmStart(h, nonce, 555050, "doiphien")
-	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusUnauthorized {
+	if code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 555050, "doiphien")); code != http.StatusUnauthorized {
 		t.Fatalf("phiên đã sang B mà vé của A vẫn gắn được: %d %v", code, body)
 	}
 	if got := telegramCủa(t, h, h.userID(c)); got != 0 {

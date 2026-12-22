@@ -82,6 +82,8 @@ let ERR_LABELS = {};
 /*__SHARED__*/
 /* ===== Helper ===== */
 const $ = s => document.querySelector(s);
+/* Dữ liệu đặt trong onclick đi qua đây, không qua esc: xem shared.js. */
+const jsArg = v => Shared.jsArg(v);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const fmtInt = Shared.fmtInt;
 const money = n => '$' + Shared.fmtMicro(n);
@@ -161,7 +163,7 @@ const two = (b, s) => '<div class="two"><b>'+b+'</b>'+(s ? '<small>'+s+'</small>
 
 const tokenBreakdown = Shared.tokenBreakdown, tokenDem = Shared.tokenDem,
       oTongToken = Shared.oTongToken;
-const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'(\''+esc(v)+'\')">'+l+'</button>').join('')+'</div>';
+const seg = (items, on, fn) => '<div class="seg">'+items.map(([v,l]) => '<button class="'+(v===on?'on':'')+'" onclick="'+fn+'('+jsArg(v)+')">'+l+'</button>').join('')+'</div>';
 const masthead = (eyebrow, title, lede, dock) => '<header class="masthead"><div><p class="eyebrow">'+eyebrow+'</p><h1>'+title+'</h1>'+(lede?'<p class="lede">'+lede+'</p>':'')+'</div>'+(dock?'<div class="dock">'+dock+'</div>':'')+'</header>';
 const dockStat = (v, l) => '<div class="dock-stat"><b>'+v+'</b><span>'+cap(l)+'</span></div>';
 const pageTabs = (tabs, on, onPick) => '<div class="page-tabs" role="tablist">'+tabs.map(([id,l,n]) => '<button class="page-tab'+(id===on?' on':'')+'" role="tab" aria-selected="'+(id===on)+'" onclick="'+onPick(id)+'">'+l+(n!=null?'<span class="n">'+fmtInt(n)+'</span>':'')+'</button>').join('')+'</div>';
@@ -278,7 +280,7 @@ function chargedCell(l){
 const tokenSrc = s => s === 'upstream' ? pill('Nhà cung cấp khai', 'ok') : s === 'estimated' ? pill('Ước tính', 'warn') : pill('Không có', '');
 const LOG_COLS = [
   {id:'time', title:'Thời điểm', render: l => agoCell(l.started_at)},
-  {id:'key', title:'Key', render: l => l.key_id ? '<a onclick="go(\'key\',\''+esc(l.key_id)+'\')">'+esc(keyNameOf(l.key_id))+'</a>' : n()},
+  {id:'key', title:'Key', render: l => l.key_id ? '<a onclick="go(\'key\','+jsArg(l.key_id)+')">'+esc(keyNameOf(l.key_id))+'</a>' : n()},
   /* CÙNG hàm vẽ chuỗi của trang quản trị, nhưng chỉ hai tên: tên người dùng gọi
    * và tên đã tính giá. Tên gửi lên nhà cung cấp không rời máy chủ; cột Nhà cung
    * cấp đã nói lượt ấy đi đâu. */
@@ -450,8 +452,10 @@ function canhTabDangChon(){
 }
 /* ===== TELEGRAM: MỘT NÚT CHO ĐĂNG NHẬP, ĐĂNG KÝ VÀ GẮN TÀI KHOẢN =====
    Bấm nút: trang xin một vé rồi mở t.me/<bot>?start=<vé>. Máy có app thì mở
-   app, không có app thì mở Telegram Web. Người dùng bấm Start, bot trả lời
-   ngay trong Telegram, còn trang hỏi máy chủ mỗi hai giây tới khi vé được dùng.
+   app, không có app thì mở Telegram Web. Người dùng bấm Start, bot gửi một mã
+   sáu số ngay trong Telegram, còn trang hỏi máy chủ mỗi hai giây; thấy đã bấm
+   Start thì hiện ô nhập mã. Gõ đúng mã mới vào được: mã chứng minh người bấm
+   Start và người ngồi trước trang này là một.
 
    Mã Telegram chưa gắn với ai thì đăng nhập chính là đăng ký, nên trang Đăng
    nhập và trang Đăng ký dùng CÙNG một khối. Bản trước có thêm Telegram Login
@@ -526,27 +530,59 @@ function tgCho(nonce, ttl, mode){
       const r = await get('/auth/telegram/poll?nonce=' + encodeURIComponent(nonce));
       if (r.status === 'waiting') return;
       tgDungCho();
-      if (r.status === 'expired'){ tgTrangThai('Lần mở này đã hết hạn. Bấm nút để thử lại.', 'warn'); return; }
-      if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
-      me = (await get('/me')).user;
-      if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
-      go('home');
+      if (r.status === 'code'){ tgHoiMa(nonce, mode); return; }
+      tgTrangThai('Lần mở này đã hết hạn. Bấm nút để thử lại.', 'warn');
     } catch(e){
       if (!e.status || e.status === 429) return;
       tgDungCho();
-      /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
-       * thái có trang riêng: bản trước in "tài khoản đang bị khoá hoặc chờ duyệt"
-       * dưới nút cho người vừa đăng ký bằng Telegram bấm lại. Còn Telegram chưa
-       * có tài khoản ở trang chỉ nhận người có mã thì chỉ đường sang Tạo tài
-       * khoản, nơi có ô mã. */
-      const st = e.body && e.body.status;
-      if (st === 'pending'){ _pendingUser = e.body.username || ''; return go('pending'); }
-      if (st === 'invite_required'){ tgTrangThai(esc(e.message)+' <a onclick="authTab(\'register\')">Mở Tạo tài khoản</a>', 'warn'); return; }
       tgTrangThai(esc(e.message), 'bad');
     } finally {
       dangHoi = false;
     }
   }, 2000);
+}
+/* tgHoiMa hiện ô nhập mã bot vừa gửi. Đủ sáu số thì gửi luôn, khỏi bấm nút. */
+let _tgVe = null;
+function tgHoiMa(nonce, mode){
+  _tgVe = {nonce, mode};
+  tgTrangThai('<div style="display:flex;flex-direction:column;gap:8px"><span>Bot vừa gửi một <b>mã 6 số</b> trong Telegram. Nhập mã vào đây:</span>'
+    + '<div style="display:flex;gap:8px"><input id="tg-ma" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Mã 6 số" style="flex:1;min-width:0;letter-spacing:.3em" oninput="this.value=this.value.replace(/\\D/g,\'\');if(this.value.length===6)tgGuiMa()">'
+    + btn('Xác nhận', 'primary', '', 'tgGuiMa()')+'</div><span id="tg-ma-loi" style="color:var(--bad)"></span></div>');
+  const o = document.getElementById('tg-ma');
+  if (o) o.focus();
+}
+let _tgDangGui = false;
+async function tgGuiMa(){
+  const ma = val('tg-ma').trim(), loi = t => { const n = document.getElementById('tg-ma-loi'); if (n) n.textContent = t; };
+  if (!_tgVe || _tgDangGui) return;
+  if (ma.length !== 6){ loi('Mã gồm 6 số.'); return; }
+  _tgDangGui = true;
+  try {
+    const mode = _tgVe.mode, r = await post('/auth/telegram/confirm', {nonce: _tgVe.nonce, code: ma});
+    if (r.status === 'expired' || r.status === 'waiting'){ tgTrangThai('Mã đã hết hạn hoặc nhập sai quá nhiều lần. Bấm nút để lấy mã mới.', 'warn'); return; }
+    if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
+    me = (await get('/me')).user;
+    if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
+    go('home');
+  } catch(e){
+    /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
+     * thái có trang riêng: bản trước in "tài khoản đang bị khoá hoặc chờ duyệt"
+     * dưới nút cho người vừa đăng ký bằng Telegram bấm lại. Còn Telegram chưa
+     * có tài khoản ở trang chỉ nhận người có mã thì chỉ đường sang Tạo tài
+     * khoản, nơi có ô mã. Gõ nhầm mã hay rớt mạng thì giữ nguyên ô để gõ lại. */
+    const st = e.body && e.body.status;
+    if (st === 'wrong_code' || !e.status || e.status === 429){
+      const o = document.getElementById('tg-ma');
+      if (o && st === 'wrong_code'){ o.value = ''; o.focus(); }
+      loi(e.message);
+      return;
+    }
+    if (st === 'pending'){ _pendingUser = e.body.username || ''; return go('pending'); }
+    if (st === 'invite_required'){ tgTrangThai(esc(e.message)+' <a onclick="authTab(\'register\')">Mở Tạo tài khoản</a>', 'warn'); return; }
+    tgTrangThai(esc(e.message), 'bad');
+  } finally {
+    _tgDangGui = false;
+  }
 }
 function tgDungCho(){ if (_tgPoll){ clearInterval(_tgPoll); _tgPoll = null; } }
 
@@ -722,7 +758,7 @@ async function doCheck(){
       + bien
       /* Người đang đăng nhập dán đúng key của mình: máy chủ chỉ trả mã key khi
        * phiên là của CHỦ key. */
-      + (info.own_key_id ? '<div class="note ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px"><span>Đây là key của bạn.</span>'+btn('Mở trang quản lý key', 'sm', '', 'go(\'key\',\''+esc(info.own_key_id)+'\')')+'</div>' : '')
+      + (info.own_key_id ? '<div class="note ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px"><span>Đây là key của bạn.</span>'+btn('Mở trang quản lý key', 'sm', '', 'go(\'key\','+jsArg(info.own_key_id)+')')+'</div>' : '')
       + '<div style="margin-top:16px">'+Shared.thongTinKey(info.info)+'</div>'
       + sectionHead('Hạn mức', '', '')
       /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
@@ -938,7 +974,7 @@ function regenerateOwnKey(id){
         closeAllDialogs();
         showDialog({ head:'Chuỗi key mới', width: 520,
           body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn lấy lại được bằng nút Sao chép key, mỗi lần đều ghi vào sổ thao tác.</p><div class="keyline">'+esc(r.plaintext)+'</div>',
-          actions: btn('Sao chép key', 'primary', 'copy', 'copyText(\''+esc(r.plaintext)+'\')') });
+          actions: btn('Sao chép key', 'primary', 'copy', 'copyText('+jsArg(r.plaintext)+')') });
         go('key', id);
       } catch(e){ fail(e); }
     }, true);
@@ -1000,7 +1036,7 @@ async function renderKey(id){
       nutGoi: pill(p.state, toneClass(p.tone), true)
         + ibtn('up', i > 0 ? 'movePlan('+i+',-1)' : '', 'sm', 'Ưu tiên hơn')
         + ibtn('down', i < plans.length-1 ? 'movePlan('+i+',1)' : '', 'sm', 'Ưu tiên kém hơn')
-        + btn('Bỏ gói', 'sm danger', '', 'removePlan(\''+esc(p.group_id)+'\')'),
+        + btn('Bỏ gói', 'sm danger', '', 'removePlan('+jsArg(p.group_id)+')'),
     })).join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
       + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới.</p>'
       + '<div id="key-usage">'+khoiLuongDung(dung || {})+'</div>'
@@ -1113,7 +1149,7 @@ async function renderShop(){
     + '<div>'+(p.can_buy === false
         ? '<button class="btn" disabled>'+esc(p.block_reason || 'Không mua được')+'</button>'
         : btn('Mua, sinh key mới', 'primary', 'plus', 'buyNew(\''+p.id+'\')'))+'</div></div>').join('');
-  const rows = (orders.orders||[]).map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(o.kind === 'topup' ? pill('thêm gói', 'info') : pill('key mới')), td(o.key_id ? '<a onclick="go(\'key\',\''+esc(o.key_id)+'\')" class="mono">'+esc(keyNameOf(o.key_id))+'</a>' : '-'), td(money(o.price_credit), 'r'), td(o.status === 'paid' ? pill('đã thanh toán', 'ok', true) : pill('đã hoàn tiền', 'warn', true))]));
+  const rows = (orders.orders||[]).map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(o.kind === 'topup' ? pill('thêm gói', 'info') : pill('key mới')), td(o.key_id ? '<a onclick="go(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(keyNameOf(o.key_id))+'</a>' : '-'), td(money(o.price_credit), 'r'), td(o.status === 'paid' ? pill('đã thanh toán', 'ok', true) : pill('đã hoàn tiền', 'warn', true))]));
   return masthead('Cửa hàng', 'Mua gói', 'Mua gói là sinh một key mới kèm hạn mức của gói. Muốn thêm gói vào key đang có thì mở key đó.', dockStat(money(me.balance), 'số dư ví') + btn('Nạp ví', '', '', 'go(\'wallet\')'))
     + '<div class="kpi-row" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">'+(cards || '<div class="empty">Chưa có gói nào được bày bán.</div>')+'</div>'
     + sectionHead('Đơn của tôi', fmtInt((orders.orders||[]).length)+' đơn', '') + table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Chi phí'}, 'Trạng thái'], rows, 'Chưa có đơn nào');
@@ -1122,7 +1158,7 @@ async function buyNew(pkgID){
   try {
     const r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'});
     me = (await get('/me')).user;
-    showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\',\''+esc(r.key.id)+'\')') + btn('Sao chép', 'primary', 'copy', 'copyText(\''+esc(r.plaintext||'')+'\')') });
+    showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });
   } catch(e){ fail(e); }
 }
 
@@ -1130,7 +1166,7 @@ async function buyNew(pkgID){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 async function renderWallet(){
   const w = await get('/me/wallet');
-  const rows = (w.ledger||[]).map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(e.key_id ? '<a onclick="go(\'key\',\''+esc(e.key_id)+'\')">'+esc(keyNameOf(e.key_id))+'</a>' : '-')]));
+  const rows = (w.ledger||[]).map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(e.key_id ? '<a onclick="go(\'key\','+jsArg(e.key_id)+')">'+esc(keyNameOf(e.key_id))+'</a>' : '-')]));
   /* Số tiền Việt đi kèm số dư, và CHỈ khi hệ có tỷ giá. Không có thì không vẽ
    * dòng nào: một con số quy đổi theo tỷ giá bịa còn tệ hơn không có. */
   const vnd = Shared.fmtVND(w.balance, w.fx_rate);
@@ -1144,7 +1180,7 @@ async function renderRef(){
   const r = await get('/me/referrals');
   const rows = (r.earnings||[]).map(e => tr([td(agoCell(e.created_at)), td(esc(e.from_user||'-')), td(fmtInt(e.tier), 'r'), td(money(e.base_amount), 'r'), td(money(e.reward), 'r')]));
   return masthead('Cộng đồng', 'Giới thiệu', 'Mời người khác đăng ký bằng mã của bạn. Khi họ nạp tiền thật, bạn nhận thưởng theo quy định của người vận hành.', dockStat(fmtInt(r.downline), 'người đã mời') + dockStat(money(r.total_reward), 'tổng thưởng'))
-    + '<div class="pubbox"><span class="url">'+esc(r.referral_code||'')+'</span>'+btn('Sao chép mã', 'sm', 'copy', 'copyText(\''+esc(r.referral_code||'')+'\')')+(r.referral_url ? btn('Sao chép liên kết', 'sm primary', 'copy', 'copyText(\''+esc(r.referral_url)+'\')') : '<span class="muted" style="font-size:12px">Người vận hành chưa khai địa chỉ công khai nên chưa dựng được liên kết</span>')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(r.referral_code||'')+'</span>'+btn('Sao chép mã', 'sm', 'copy', 'copyText('+jsArg(r.referral_code||'')+')')+(r.referral_url ? btn('Sao chép liên kết', 'sm primary', 'copy', 'copyText('+jsArg(r.referral_url)+')') : '<span class="muted" style="font-size:12px">Người vận hành chưa khai địa chỉ công khai nên chưa dựng được liên kết</span>')+'</div>'
     + (r.referral_url ? '<p class="help" style="margin-top:6px">'+esc(r.referral_url)+'</p>' : '')
     + sectionHead('Thưởng đã nhận', fmtInt(rows.length)+' lượt', '') + table(['Thời điểm', 'Người giới thiệu', {c:'r', l:'Tầng giới thiệu'}, {c:'r', l:'Số tiền nạp'}, {c:'r', l:'Tổng thưởng'}], rows, 'Chưa có thưởng nào');
 }

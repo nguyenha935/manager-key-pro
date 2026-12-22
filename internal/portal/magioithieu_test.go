@@ -47,8 +47,7 @@ func TestTelegramMoiKhongMaKhiBatBuocKhongTaoTaiKhoan(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("vé đăng nhập trả %d", status)
 	}
-	bấmStart(h, nonce, 940001, "khongma")
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 940001, "khongma"))
 	if code != http.StatusForbidden || body["status"] != "invite_required" {
 		t.Fatalf("Telegram mới không mã trả %d %v, muốn 403 invite_required", code, body)
 	}
@@ -97,8 +96,7 @@ func TestTelegramDangKyCoMaTaoTaiKhoanVaGhiCong(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("vé đăng ký có mã đúng trả %d", status)
 	}
-	bấmStart(h, nonce, 940002, "coma")
-	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil); code != http.StatusOK || body["user"] == nil {
+	if code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 940002, "coma")); code != http.StatusOK || body["user"] == nil {
 		t.Fatalf("đăng ký Telegram có mã trả %d %v, muốn 200 kèm phiên", code, body)
 	}
 	var bởi string
@@ -124,8 +122,8 @@ func TestTelegramMaTuCookieGioiThieu(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, 940003, "quacookie")
-	if code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil,
+	gõ := map[string]any{"nonce": nonce, "code": startLấyMã(t, h, nonce, 940003, "quacookie")}
+	if code, body := h.call(c, "POST", "/auth/telegram/confirm", gõ,
 		map[string]string{"Cookie": referralCookie + "=" + mã}); code != http.StatusOK {
 		t.Fatalf("Telegram mới mang cookie giới thiệu trả %d %v, muốn 200", code, body)
 	}
@@ -146,15 +144,13 @@ func TestTelegramChoDuyetLaTrangThaiKhongPhaiLoi(t *testing.T) {
 
 	c := h.client()
 	nonce, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce, 940004, "choduyet")
-	code, body := h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce, nil, nil)
+	code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 940004, "choduyet"))
 	if code != http.StatusOK || body["status"] != "pending" || body["username"] != "choduyet" {
 		t.Fatalf("đăng ký phải duyệt trả %d %v, muốn 200 pending kèm tên", code, body)
 	}
 
 	nonce2, _ := xinVé(t, h, c, map[string]any{})
-	bấmStart(h, nonce2, 940004, "choduyet")
-	code, body = h.call(c, "GET", "/auth/telegram/poll?nonce="+nonce2, nil, nil)
+	code, body = gõMã(h, c, nonce2, startLấyMã(t, h, nonce2, 940004, "choduyet"))
 	if code != http.StatusForbidden || body["status"] != "pending" || body["username"] != "choduyet" {
 		t.Fatalf("bấm lại khi đang chờ duyệt trả %d %v, muốn 403 pending kèm tên", code, body)
 	}

@@ -1,10 +1,16 @@
 package request
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
+	"github.com/nguyenha935/manager-key-pro/internal/crypto"
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
@@ -267,6 +273,47 @@ func ExtractKey(headers map[string][]string) string {
 		}
 	}
 	return ""
+}
+
+// ClientGone nói lượt gọi hỏng vì KHÁCH đóng kết nối, không phải vì nhà cung cấp.
+//
+// Ba đường plugin tự phục vụ hỏi câu này trước khi chấm credential: lời gọi bị
+// huỷ trông y như nhà cung cấp không trả lời (mã 0), và bản trước vì thế cho
+// credential nghỉ 30 giây với MỌI khách mỗi khi một khách bỏ ngang. Hết hạn chờ
+// của chính plugin thì khác: đó là nhà cung cấp chậm thật.
+func ClientGone(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// StatusClientGone và ClientGoneMessage là mã và câu ghi vào hàng request của
+// một lượt khách bỏ ngang.
+const (
+	StatusClientGone  = 499
+	ClientGoneMessage = "khách đóng kết nối trước khi có kết quả"
+)
+
+// KnownKey xác nhận tiêu đề mang một key của plugin, và chạy TRƯỚC khi thân
+// request được đọc. Trả chuỗi key, hoặc lần từ chối.
+//
+// Chỉ dành cho các đường chính plugin phục vụ. Chúng nằm ở cổng công khai và
+// thân có thể nén: một gói 3,5 KB bung thành 31 MB. Bản trước đọc, giải nén và
+// phân tích thân rồi mới hỏi key, nên người không có key nào cũng làm cạn bộ
+// nhớ của máy chủ được. Mọi phép canh khác vẫn ở cổng nhận.
+func KnownKey(db *store.DB, headers map[string][]string) (string, *Decision) {
+	plaintext := ExtractKey(headers)
+	if plaintext == "" {
+		return "", &Decision{Code: "invalid_api_key", Message: "thiếu key", HTTPStatus: 401}
+	}
+	_, err := keys.ByHash(db, crypto.HashKey(plaintext))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return "", &Decision{Code: "invalid_api_key", Message: "key không hợp lệ", HTTPStatus: 401}
+	case err != nil:
+		logf("tra key: %v", err)
+		return "", &Decision{Code: outcome.CodeAccountingUnavailable,
+			Message: "không đọc được key, tạm thời không phục vụ", HTTPStatus: 503}
+	}
+	return plaintext, nil
 }
 
 func headerValue(m map[string][]string, name string) string {

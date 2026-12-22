@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,6 +251,55 @@ func (m serverMsg) startsTurn() bool {
 }
 
 func (m serverMsg) turnComplete() bool { return m.ServerContent != nil && m.ServerContent.TurnComplete }
+
+// audioTokensPerSecond là số token Google tính cho một giây âm thanh của Live.
+const audioTokensPerSecond = 25
+
+// output đo phần model đã gửi trong khung: mili giây âm thanh và số ký tự chữ.
+//
+// Lời đọc (outputTranscription) không tính: nó là bản chữ của chính âm thanh ấy.
+func (m serverMsg) output() (audioMs, chars int64) {
+	if m.ServerContent == nil {
+		return 0, 0
+	}
+	var turn struct {
+		Parts []struct {
+			Text       string `json:"text"`
+			InlineData struct {
+				MimeType string `json:"mimeType"`
+				Data     string `json:"data"`
+			} `json:"inlineData"`
+		} `json:"parts"`
+	}
+	if json.Unmarshal(m.ServerContent.ModelTurn, &turn) != nil {
+		return 0, 0
+	}
+	for _, p := range turn.Parts {
+		chars += int64(utf8.RuneCountInString(p.Text))
+		if rate := pcmRate(p.InlineData.MimeType); rate > 0 {
+			// PCM 16 bit một kênh: hai byte một mẫu.
+			bytes := int64(base64.StdEncoding.DecodedLen(len(p.InlineData.Data)))
+			audioMs += bytes * 1000 / (rate * 2)
+		}
+	}
+	return audioMs, chars
+}
+
+// pcmRate đọc tần số lấy mẫu của "audio/pcm;rate=24000", 0 khi không phải PCM.
+func pcmRate(mime string) int64 {
+	kind, params, _ := strings.Cut(strings.ToLower(mime), ";")
+	if strings.TrimSpace(kind) != "audio/pcm" {
+		return 0
+	}
+	for _, p := range strings.Split(params, ";") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(p), "rate="); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 24000
+}
 
 func (m serverMsg) transcript() string {
 	if m.ServerContent == nil || m.ServerContent.OutputTranscription == nil {

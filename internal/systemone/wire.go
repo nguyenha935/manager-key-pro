@@ -81,8 +81,20 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *wireError) {
 	if werr != nil || enc == "" {
 		return raw, werr
 	}
+	// Bung nén là chỗ duy nhất vài KB của khách thành hàng chục MB ở đây, nên
+	// số lượt bung cùng lúc có trần. Chờ tới lượt chứ không từ chối: thân thật
+	// bung xong trong vài mili giây. Khách bỏ đi thì thôi chờ.
+	select {
+	case bung <- struct{}{}:
+		defer func() { <-bung }()
+	case <-r.Context().Done():
+		return nil, badBody("khách đóng kết nối")
+	}
 	return decompress(enc, raw)
 }
+
+// bung giữ số lượt giải nén chạy cùng lúc.
+var bung = make(chan struct{}, 4)
 
 // contentEncoding trả lớp nén của thân: "", "gzip" hoặc "zstd".
 func contentEncoding(h http.Header) (string, *wireError) {

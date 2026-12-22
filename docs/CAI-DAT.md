@@ -83,7 +83,9 @@ Tệp dữ liệu mở **trước** mọi cài đặt trong trang quản trị, 
 Khách cần **hai** địa chỉ:
 
 - **API** do CPA phục vụ (mặc định cổng 8317): khách điền `https://<tên miền>/v1`
-  làm base URL trong client, kèm key do MKP cấp.
+  làm base URL trong client, kèm key do MKP cấp. Khoá phải nằm trong tiêu đề
+  (`Authorization: Bearer`, `x-api-key` hoặc `x-goog-api-key`); khoá trên địa chỉ
+  (`?key=`) bị từ chối, trừ Gemini Live.
 - **Trang người dùng** do MKP phục vụ (`portal_listen`, mặc định `127.0.0.1:8788`,
   đường dẫn `/user`): xem key, hạn mức, log, mua gói.
 

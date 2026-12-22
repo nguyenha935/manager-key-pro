@@ -384,16 +384,38 @@ func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Resu
 			return fmt.Errorf("hoàn phần giữ chỗ ví: %w", err)
 		}
 	}
-	if out.CostMicro > 0 {
-		if _, err := l.Wallet.Adjust(tx, in.UserID, -out.CostMicro,
-			"usage", in.RequestID, "", in.KeyID); err != nil {
-			out.UncoveredMicro = out.CostMicro
-			out.UncoveredReason = "ví không đủ để thanh toán lượt đã phục vụ"
-		} else {
-			out.ChargedWallet = out.CostMicro
-		}
+	if err := chargeWallet(tx, l, in, out, "ví không đủ để thanh toán lượt đã phục vụ"); err != nil {
+		return err
 	}
 	return closeHold(tx, in.RequestID, "settled", at)
+}
+
+// chargeWallet thu tiền một lượt ĐÃ phục vụ từ ví: thu hết phần còn chi được,
+// phần thiếu ghi vào khoản không thu được.
+//
+// Thu một phần chứ không bỏ cả khoản. Bản trước hoặc trừ đủ hoặc không trừ
+// đồng nào, nên ví còn 1$ mà lượt tốn 5$ thì số dư đứng yên ở 1$, và lượt sau
+// lại qua được cổng giữ chỗ: khách dùng miễn phí mãi.
+func chargeWallet(tx *sql.Tx, l Ledger, in SettleInput, out *Result, thiếu string) error {
+	if out.CostMicro <= 0 {
+		return nil
+	}
+	còn, err := l.Wallet.Spendable(tx, in.UserID)
+	if err != nil {
+		return fmt.Errorf("đọc ví để thu tiền lượt %s: %w", in.RequestID, err)
+	}
+	if thu := min(còn, out.CostMicro); thu > 0 {
+		if _, err := l.Wallet.Adjust(tx, in.UserID, -thu,
+			"usage", in.RequestID, "", in.KeyID); err != nil {
+			return fmt.Errorf("thu tiền lượt %s từ ví: %w", in.RequestID, err)
+		}
+		out.ChargedWallet = thu
+	}
+	if out.ChargedWallet < out.CostMicro {
+		out.UncoveredMicro = out.CostMicro - out.ChargedWallet
+		out.UncoveredReason = thiếu
+	}
+	return nil
 }
 
 // chargeDirect tính tiền khi không có phần giữ chỗ nào.
@@ -436,14 +458,11 @@ func chargeDirect(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 		return nil
 	}
 
+	const hếtChỗ = "lượt bị ngắt sau khi đã trả chữ, nhưng không còn hạn mức lẫn số dư"
 	if in.OverflowToWallet {
-		if _, err := l.Wallet.Adjust(tx, in.UserID, -out.CostMicro,
-			"usage", in.RequestID, "", in.KeyID); err == nil {
-			out.ChargedWallet = out.CostMicro
-			return nil
-		}
+		return chargeWallet(tx, l, in, out, hếtChỗ)
 	}
 	out.UncoveredMicro = out.CostMicro
-	out.UncoveredReason = "lượt bị ngắt sau khi đã trả chữ, nhưng không còn hạn mức lẫn số dư"
+	out.UncoveredReason = hếtChỗ
 	return nil
 }

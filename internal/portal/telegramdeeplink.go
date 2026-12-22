@@ -5,7 +5,14 @@ package portal
 // Trang xin một vé rồi mở https://t.me/<bot>?start=<vé>. Máy có app thì hệ
 // điều hành mở app ngay, máy không có app thì t.me mở Telegram Web. Người dùng
 // bấm Start, Telegram gọi webhook của chính trang (telegrambot.go), bot trả lời
-// ngay trong Telegram, và trang đang chờ nhận phiên.
+// ngay trong Telegram kèm một mã sáu số, người dùng gõ mã ấy vào trang đang chờ
+// và trang nhận phiên.
+//
+// VÌ SAO CÓ MÃ. Link t.me gửi đi được cho người khác. Kẻ lừa đảo xin vé ở trình
+// duyệt CỦA HẮN rồi gửi link cho nạn nhân: nạn nhân bấm Start trong bot thật, và
+// bản trước cấp phiên của nạn nhân cho trình duyệt của hắn. Mã chỉ hiện trong
+// Telegram của người bấm Start, nên trình duyệt xin vé phải do chính người ấy
+// ngồi trước.
 //
 // Một đường cho cả ba việc: mã Telegram chưa gắn với ai thì đăng nhập chính là
 // đăng ký, còn vé xin từ trang Tài khoản thì gắn mã ấy vào tài khoản đang đăng
@@ -23,7 +30,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -67,7 +76,14 @@ type véTelegram struct {
 	telegramID  int64
 	trường      map[string]string
 	đãBáo       bool
+	// mã là sáu số bot gửi cho người bấm Start; sai đếm số lần gõ nhầm.
+	mã  string
+	sai int
 }
+
+// trầnGõSai là số lần gõ nhầm mã trước khi vé bị huỷ. Mã có một triệu khả năng,
+// nên năm lần đoán không đáng kể, còn người gõ nhầm thì xin lại vé mất một cú bấm.
+const trầnGõSai = 5
 
 // khoTelegram giữ các vé đang chờ.
 type khoTelegram struct {
@@ -88,23 +104,32 @@ func (k *khoTelegram) dọn(bâyGiờ time.Time) {
 	}
 }
 
-// báo ghi danh tính Telegram của người vừa bấm Start vào vé, và nói vé có còn
-// hiệu lực không.
+// báo ghi danh tính Telegram của người vừa bấm Start vào vé và trả mã họ phải gõ
+// vào trang. Rỗng là vé không còn hiệu lực với người ấy. Bấm lại nhận đúng mã cũ.
 //
 // NGƯỜI BẤM ĐẦU TIÊN GIỮ VÉ. Một lần bấm Start thứ hai, từ một tài khoản
 // Telegram khác cầm cùng đường link, không được đè lên: với vé gắn tài khoản,
 // đè lên nghĩa là gắn Telegram của người lạ vào tài khoản của chủ vé.
-func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName, lastName string) bool {
+func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName, lastName string) string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.dọn(time.Now())
 	v, có := k.vé[nonce]
 	if !có {
-		return false
+		return ""
 	}
 	if v.đãBáo {
-		return v.telegramID == telegramID
+		if v.telegramID != telegramID {
+			return ""
+		}
+		return v.mã
 	}
+	mã, errMã := mãSáuSố()
+	if errMã != nil {
+		log.Printf("[mkp] sinh mã đăng nhập Telegram: %v", errMã)
+		return ""
+	}
+	v.mã = mã
 	v.telegramID = telegramID
 	v.trường = map[string]string{
 		"id":         strconv.FormatInt(telegramID, 10),
@@ -113,7 +138,15 @@ func (k *khoTelegram) báo(nonce string, telegramID int64, username, firstName, 
 		"last_name":  strings.TrimSpace(lastName),
 	}
 	v.đãBáo = true
-	return true
+	return mã
+}
+
+func mãSáuSố() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n), nil
 }
 
 func mãNgẫuNhiên(sốByte int) (string, error) {
@@ -203,11 +236,15 @@ func (s *Server) telegramStart(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Ba câu bot trả lời trong Telegram.
-const (
-	câuĐãXácNhận = "Đã xác nhận. Quay lại trình duyệt, trang sẽ tự tiếp tục."
-	câuVéHết     = "Lần mở này đã hết hạn hoặc đã được dùng. Bấm lại nút Telegram trên trang."
-)
+// câuVéHết là câu bot trả lời khi vé trong link không còn dùng được.
+const câuVéHết = "Lần mở này đã hết hạn hoặc đã được dùng. Bấm lại nút Telegram trên trang."
+
+// câuGửiMã đưa mã cho người vừa bấm Start, và nói rõ khi nào KHÔNG được dùng nó:
+// người bị lừa bấm link chỉ có đúng câu này để nhận ra.
+func (s *Server) câuGửiMã(mã string) string {
+	return "Mã của bạn: " + mã + "\n\nNhập mã này vào trang " + s.Status().PublicURL +
+		" bạn vừa mở. Mã có hạn 5 phút.\n\nNếu bạn không tự mở trang ấy, có người đang tìm cách vào tài khoản của bạn: bỏ qua tin này và không đưa mã cho ai."
+}
 
 // câuChỉDẫn trả lời /start không kèm vé: người dùng tự tìm tới bot thay vì đi
 // từ nút trên trang.
@@ -276,8 +313,8 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 	câu := s.câuChỉDẫn()
 	if len(phần) > 1 {
 		câu = câuVéHết
-		if khoVé.báo(phần[1], m.From.ID, m.From.Username, m.From.FirstName, m.From.LastName) {
-			câu = câuĐãXácNhận
+		if mã := khoVé.báo(phần[1], m.From.ID, m.From.Username, m.From.FirstName, m.From.LastName); mã != "" {
+			câu = s.câuGửiMã(mã)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -287,34 +324,65 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// telegramPoll là đường trang hỏi "xong chưa", và là chỗ phiên được cấp.
-//
-// Vé dùng ĐÚNG MỘT LẦN: xoá khỏi kho ngay khi đổi được thành phiên, nên một
-// nonce bị đọc lại không cấp thêm phiên nào.
-func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
-	nonce := strings.TrimSpace(r.URL.Query().Get("nonce"))
+// véCủaTrìnhDuyệt tra vé theo nonce và so cookie của trình duyệt đang hỏi. Trả
+// nil sau khi đã tự trả lời người gọi. Người gọi phải đang giữ khoá của kho.
+func (s *Server) véCủaTrìnhDuyệt(w http.ResponseWriter, r *http.Request, nonce string) *véTelegram {
 	if nonce == "" {
 		writeErr(w, http.StatusBadRequest, "thiếu nonce")
-		return
+		return nil
 	}
 	ck, errCookie := r.Cookie("mkp_tg")
 	if errCookie != nil {
 		writeErr(w, http.StatusUnauthorized, "thiếu cookie của lần mở Telegram")
-		return
+		return nil
 	}
-
-	khoVé.mu.Lock()
 	khoVé.dọn(time.Now())
 	v, có := khoVé.vé[nonce]
 	if !có {
-		khoVé.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"status": "expired"})
-		return
+		return nil
 	}
 	if !hmac.Equal([]byte(ck.Value), []byte(v.bíMật)) {
-		khoVé.mu.Unlock()
 		// Nonce đúng mà cookie sai: đây là một trình duyệt KHÁC đang cầm nonce.
 		writeErr(w, http.StatusUnauthorized, "lần mở Telegram này không thuộc trình duyệt hiện tại")
+		return nil
+	}
+	return v
+}
+
+// telegramPoll là đường trang hỏi "đã bấm Start chưa". Nó KHÔNG cấp phiên: trả
+// "code" nghĩa là bot đã gửi mã, và trang phải hỏi người dùng mã ấy.
+func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
+	khoVé.mu.Lock()
+	defer khoVé.mu.Unlock()
+	v := s.véCủaTrìnhDuyệt(w, r, strings.TrimSpace(r.URL.Query().Get("nonce")))
+	if v == nil {
+		return
+	}
+	status := "waiting"
+	if v.đãBáo {
+		status = "code"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": status})
+}
+
+// telegramConfirm nhận mã người dùng gõ, và là chỗ phiên được cấp.
+//
+// Vé dùng ĐÚNG MỘT LẦN: xoá khỏi kho ngay khi mã khớp, nên một nonce bị đọc lại
+// không cấp thêm phiên nào. Gõ sai quá trầnGõSai lần thì vé cũng bị xoá.
+func (s *Server) telegramConfirm(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Nonce string `json:"nonce"`
+		Code  string `json:"code"`
+	}
+	if errRead := readJSON(r, &in); errRead != nil {
+		writeErr(w, http.StatusBadRequest, "thân yêu cầu không đọc được")
+		return
+	}
+	khoVé.mu.Lock()
+	v := s.véCủaTrìnhDuyệt(w, r, strings.TrimSpace(in.Nonce))
+	if v == nil {
+		khoVé.mu.Unlock()
 		return
 	}
 	if !v.đãBáo {
@@ -322,14 +390,27 @@ func (s *Server) telegramPoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "waiting"})
 		return
 	}
-	telegramID, trường, chủ, mã := v.telegramID, v.trường, v.chủ, v.mãGiớiThiệu
-	delete(khoVé.vé, nonce)
+	if !hmac.Equal([]byte(strings.TrimSpace(in.Code)), []byte(v.mã)) {
+		v.sai++
+		if v.sai >= trầnGõSai {
+			delete(khoVé.vé, strings.TrimSpace(in.Nonce))
+			khoVé.mu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+			return
+		}
+		khoVé.mu.Unlock()
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "mã không đúng, xem lại tin nhắn của bot", "status": "wrong_code"})
+		return
+	}
+	telegramID, trường, chủ, mãGiớiThiệu := v.telegramID, v.trường, v.chủ, v.mãGiớiThiệu
+	delete(khoVé.vé, strings.TrimSpace(in.Nonce))
 	khoVé.mu.Unlock()
 
 	if chủ != "" {
 		s.gắnTelegram(w, r, chủ, telegramID)
 	} else {
-		s.vàoBằngTelegram(w, r, telegramID, trường, mã)
+		s.vàoBằngTelegram(w, r, telegramID, trường, mãGiớiThiệu)
 	}
 	// Ghi SAU khi gắn hay vào xong: mã chỉ được lưu danh tính khi nó đã thuộc một
 	// tài khoản, người chỉ bấm Start mà không vào đâu thì hệ không giữ tên họ.

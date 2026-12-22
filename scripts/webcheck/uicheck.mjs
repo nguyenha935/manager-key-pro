@@ -2012,6 +2012,26 @@ if (keyDeThu) {
   await page.waitForTimeout(800);
 }
 
+/* TÊN MODEL DO KHÁCH GÕ KHÔNG ĐƯỢC CHẠY THÀNH MÃ. Một request bị từ chối vẫn vào
+ * bảng Tổng quan, và bản trước ghép tên ấy vào onclick: bấm dòng đó là chạy mã
+ * của khách, cạnh khoá quản trị CPA. Dựng bằng chính hàm vẽ của trang rồi bấm. */
+{
+  const kq = await page.evaluate(async () => {
+    const tên = 'x"+(window.__hong=1)+"' + "'+(window.__hong=1)+'" + '</td><img src=x onerror=window.__hong=1>';
+    const d = document.createElement('div');
+    d.innerHTML = uaRender({ group: 'model', metric: 'request', buckets: [], totals: { requests: 1 },
+      rows: [{ key: tên, label: tên, requests: 1 }], providers: [{ auth_id: tên, requests: 1 }] });
+    document.body.append(d);
+    const gọi = [], cũ = window.openLogs;
+    window.openLogs = f => gọi.push(f);
+    d.querySelectorAll('tr.click').forEach(tr => tr.querySelector('td').click());
+    await new Promise(r => setTimeout(r, 200));
+    window.openLogs = cũ; d.remove();
+    return { hong: window.__hong || 0, đúng: gọi.length === 2 && gọi[0].model === tên && gọi[1].auth_id === tên };
+  });
+  ok('tên model của khách không chạy thành mã trong trang quản trị, và bấm dòng vẫn lọc đúng tên', !kq.hong && kq.đúng, JSON.stringify(kq));
+}
+
 /* Hộp chọn nguồn của gói dùng cùng cây. Bản trước bấm Xong là LẶNG LẼ XOÁ mục
  * chết, vì nó đọc thuần các ô đã tick mà mục chết không có ô. */
 {
@@ -3940,15 +3960,32 @@ if (!KEY_THU) {
     await pr.goto(PORTAL + '#auth', { waitUntil: 'networkidle' });
     await pr.waitForTimeout(700);
     await pr.evaluate(() => { window.open = () => ({ close() {}, location: { set href(u) {} } }); });
-    await pr.unroute('**/auth/telegram/poll*').catch(() => {});
-    await pr.route('**/auth/telegram/poll*', route => route.fulfill({ status: 403,
+    await pr.unroute('**/auth/telegram/*').catch(() => {});
+    await pr.route('**/auth/telegram/poll*', route => route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ status: 'code' }) }));
+    await pr.route('**/auth/telegram/confirm', route => route.fulfill({ status: thân.http || 403,
       contentType: 'application/json', body: JSON.stringify(thân) }));
     await pr.click('#page .tg-khoi button');
-    await pr.waitForTimeout(3200);
+    await pr.waitForSelector('#tg-ma', { timeout: 6000 });
+    /* Gõ từng phím như người dùng: đủ sáu số là trang tự gửi. */
+    await pr.locator('#tg-ma').pressSequentially('12a3456');
+    await pr.waitForTimeout(700);
     return pr.evaluate(() => ({ hash: location.hash,
       trạngThái: ((document.getElementById('tg-state') || {}).innerHTML || ''),
       trang: ((document.getElementById('page') || {}).textContent || '').replace(/\s+/g, ' ').slice(0, 400) }));
   };
+  const nhầm = await hỏiTrả({http: 400, error: 'mã không đúng, xem lại tin nhắn của bot', status: 'wrong_code'});
+  const ôMã = await pr.evaluate(() => { const o = document.getElementById('tg-ma');
+    return { có: !!o, trống: o && o.value === '', lỗi: (document.getElementById('tg-ma-loi') || {}).textContent || '' }; });
+  ok('đã bấm Start: trang hỏi mã 6 số; gõ nhầm thì báo ngay tại ô và cho gõ lại',
+     ôMã.có && ôMã.trống && /mã không đúng/.test(ôMã.lỗi) && /mã 6 số/.test(nhầm.trạngThái), JSON.stringify(ôMã));
+  await pr.screenshot({ path: `${OUT}/07e-ma-telegram.png` });
+  await pr.setViewportSize({ width: 430, height: 900 });
+  await pr.waitForTimeout(300);
+  const tràn = await pr.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  ok('ô nhập mã không tràn ngang trên điện thoại', tràn <= 0, String(tràn));
+  await pr.screenshot({ path: `${OUT}/07f-ma-telegram-430.png` });
+  await pr.setViewportSize({ width: 1280, height: 900 });
   const cầnMã = await hỏiTrả({error: 'Telegram này chưa có tài khoản, và trang chỉ nhận đăng ký bằng mã giới thiệu.', status: 'invite_required'});
   ok('Telegram chưa có tài khoản ở trang chỉ nhận người có mã: báo rõ và chỉ sang Tạo tài khoản',
      /mã giới thiệu/.test(cầnMã.trạngThái) && /authTab\('register'\)/.test(cầnMã.trạngThái) && !/class="note bad"/.test(cầnMã.trạngThái),
@@ -4422,7 +4459,7 @@ if (!USER_THU || !PASS_THU) {
     const guiNap = [];
     const batNap = r => { if (r.method() === 'POST' && /keys\/packages\/update/.test(r.url())) guiNap.push(r.postData()); };
     page.on('request', batNap);
-    await page.locator(`button[onclick^="replenishLine('${dong.id}'"]`).click();
+    await page.locator(`button[onclick^='replenishLine("${dong.id}"']`).click();
     await page.waitForTimeout(400);
     await page.locator('.overlay button', { hasText: /^Nạp$/ }).click();
     await page.waitForTimeout(600);
@@ -4438,10 +4475,10 @@ if (!USER_THU || !PASS_THU) {
        JSON.stringify({ truoc: dong.total_amount, sau: sauNap && sauNap.total_amount, gui: guiNap }));
 
     await moKey('hanmuc');
-    await bamMenuDong(page.locator(`button[onclick^="lineMenu(this,'${dong.id}'"]`));
+    await bamMenuDong(page.locator(`button[onclick^='lineMenu(this,"${dong.id}"']`));
     await page.locator('.menu button', { hasText: 'Tắt dòng này' }).click();
     await page.waitForTimeout(2600);
-    const nutBat = page.locator(`button[onclick^="lineMenu(this,'${dong.id}','disabled'"]`);
+    const nutBat = page.locator(`button[onclick^='lineMenu(this,"${dong.id}","disabled"']`);
     const conDong = await nutBat.count();
     ok('tắt dòng xong dòng vẫn còn trên trang để bật lại', conDong === 1, String(conDong));
     if (conDong) {

@@ -4,10 +4,12 @@ import "github.com/nguyenha935/manager-key-pro/internal/outcome"
 
 // RerankResult là mọi thứ đường rerank biết sau khi đã gọi nhà cung cấp.
 type RerankResult struct {
-	RequestID     string
-	AuthID        string
-	HTTPStatus    int
-	Delivered     bool
+	RequestID  string
+	AuthID     string
+	HTTPStatus int
+	Delivered  bool
+	// Canceled: khách đóng kết nối trước khi có kết quả, xem ClientGone.
+	Canceled      bool
 	InputTokens   int64
 	SearchUnits   int64
 	UsageReported bool
@@ -45,7 +47,10 @@ func (e *Engine) FinishRerank(r RerankResult) {
 	f.mu.Unlock()
 
 	host := outcome.HostSucceeded
-	if !r.Delivered {
+	switch {
+	case r.Canceled:
+		host = outcome.HostCanceled
+	case !r.Delivered:
 		host = outcome.HostFailed
 	}
 	e.settle(f, finalInput{By: ByBody, Host: host, HTTPStatus: r.HTTPStatus, HostError: r.Error})

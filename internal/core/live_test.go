@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,8 +38,12 @@ type googleGiả struct {
 	late bool
 	// proactive: ngay sau turnComplete của lượt một, model tự nói tiếp.
 	proactive bool
-	prompt    int64
-	response  int64
+	// phát: từ lượt thứ hai, gửi thêm đoạn âm thanh này rồi chờ chờKhai mới báo
+	// turnComplete kèm số liệu, như Google chờ khách nghe hết.
+	phát     string
+	chờKhai  time.Duration
+	prompt   int64
+	response int64
 
 	mu       sync.Mutex
 	setups   []string // model trong setup nhận được
@@ -120,7 +125,13 @@ func (g *googleGiả) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{"serverContent":{"outputTranscription":{"text":"Xin chào"}}}`))
+		if g.phát != "" && turn > 0 {
+			_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"`+g.phát+`"}}]}}}`))
+		}
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{"serverContent":{"generationComplete":true}}`))
+		if g.phát != "" && turn > 0 {
+			time.Sleep(g.chờKhai)
+		}
 		// Tổng KHÔNG gồm suy nghĩ, đúng như Google khai cho Live. Lượt hai
 		// khai thêm phần đệm (nằm trong promptTokenCount) và token lời nhắc
 		// dùng công cụ (nằm ngoài).
@@ -605,8 +616,51 @@ func TestLiveDutGiuaLuotKhongUocLuongTuThan(t *testing.T) {
 	if len(rows) != 1 || rows[0].outcome != "canceled" || rows[0].code != "interrupted_after_output" {
 		t.Fatalf("muốn một lượt đứt sau khi đã có đầu ra: %+v", rows)
 	}
-	if rows[0].uncached != 0 || rows[0].cost != 0 {
-		t.Errorf("chiều vào bị ước lượng từ khung mở lượt: %+v", rows[0])
+	// Chiều vào không được đoán từ khung setup. Chiều ra thì có thật: khách đã
+	// nhận một mẩu âm thanh, nên lượt tính tối thiểu một token.
+	if rows[0].uncached != 0 || rows[0].out != 1 {
+		t.Errorf("chiều vào bị ước lượng từ khung mở lượt, hoặc chiều ra không tính: %+v", rows[0])
+	}
+}
+
+// TestLiveCupMayTruocKhiKhaiSoVanTinhTien: khách nghe hết câu trả lời rồi cúp
+// máy trước khung turnComplete, chỗ duy nhất mang số liệu. Bản trước chốt 0
+// token, 0 đồng, 0 lượt, và làm thế được mãi.
+func TestLiveCupMayTruocKhiKhaiSoVanTinhTien(t *testing.T) {
+	h := newHarness(t)
+	h.giáLive()
+	h.attachCredit(1_000_000_000)
+	g := dựngGoogleGiả(t, "khoa-google-1")
+	// Bốn giây PCM 24 kHz 16 bit: 4 × 48.000 byte.
+	g.phát, g.chờKhai = base64.StdEncoding.EncodeToString(make([]byte, 4*48_000)), 2*time.Second
+	_, url := cổngLive(t, h, viếtConfigLive(t, liveKhối{key: "khoa-google-1", base: g.url()}))
+	c := nối(t, url+"?key="+h.plaintext)
+	c.SetReadLimit(1 << 20)
+	gửi(t, c, setupLive)
+	if err := đọcTới(t, c, "setupComplete"); err != nil {
+		t.Fatal(err)
+	}
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "turnComplete"); err != nil {
+		t.Fatal(err)
+	}
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "generationComplete"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+
+	rows := h.chờHàng(2)
+	if len(rows) != 2 {
+		t.Fatalf("muốn 2 lượt, có %+v", rows)
+	}
+	// 25 token một giây âm thanh; ngữ cảnh là lời khai của lượt một: 548 + 25.
+	r := rows[1]
+	if r.out != 100 || r.uncached != 573 || r.cost != 573*2+100*8 || r.source != "estimated" {
+		t.Errorf("lượt cúp máy phải tính 573 vào, 100 ra, có %+v", r)
+	}
+	if !strings.Contains(r.note, "4.0 giây âm thanh") {
+		t.Errorf("ghi chú không nói đo từ đâu: %q", r.note)
 	}
 }
 

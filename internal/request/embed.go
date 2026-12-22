@@ -11,6 +11,8 @@ type EmbedResult struct {
 	HTTPStatus int
 	// Delivered: người gọi đã nhận vector.
 	Delivered bool
+	// Canceled: khách đóng kết nối trước khi có kết quả, xem ClientGone.
+	Canceled bool
 	// InputTokens là số token vào nhà cung cấp khai, chỉ có nghĩa khi
 	// UsageReported. Không khai thì hàm chốt ước lượng từ độ dài yêu cầu và
 	// ghi rõ là ước lượng.
@@ -55,7 +57,10 @@ func (e *Engine) FinishEmbed(r EmbedResult) {
 	f.mu.Unlock()
 
 	host := outcome.HostSucceeded
-	if !r.Delivered {
+	switch {
+	case r.Canceled:
+		host = outcome.HostCanceled
+	case !r.Delivered:
 		host = outcome.HostFailed
 	}
 	e.settle(f, finalInput{By: ByBody, Host: host, HTTPStatus: r.HTTPStatus, HostError: r.Error})
