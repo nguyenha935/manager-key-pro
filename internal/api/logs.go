@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -483,15 +484,18 @@ type settlementRow struct {
 	TokenQuality  string `json:"token_quality"`
 	// TokenNote là VÌ SAO con số token của dòng này ra như vậy. Rỗng nghĩa
 	// không có gì phải giải thích.
-	TokenNote              string  `json:"token_note,omitempty"`
-	Multiplier             float64 `json:"multiplier"`
-	CostMicro              int64   `json:"cost_micro"`
-	ChargedWalletMicro     int64   `json:"charged_wallet_micro"`
-	ChargedQuotaMicroEquiv int64   `json:"charged_quota_micro_equiv"`
-	UncoveredMicro         int64   `json:"uncovered_micro"`
-	UncoveredReason        string  `json:"uncovered_reason"`
-	SettledAt              int64   `json:"settled_at"`
-	SettledBy              string  `json:"settled_by"`
+	TokenNote  string  `json:"token_note,omitempty"`
+	Multiplier float64 `json:"multiplier"`
+	// PriceTier là bậc giá của request dài đã tính cho dòng này, đọc từ ảnh chụp
+	// đơn giá. nil là tính theo giá thường.
+	PriceTier              *pricing.PriceTier `json:"price_tier,omitempty"`
+	CostMicro              int64              `json:"cost_micro"`
+	ChargedWalletMicro     int64              `json:"charged_wallet_micro"`
+	ChargedQuotaMicroEquiv int64              `json:"charged_quota_micro_equiv"`
+	UncoveredMicro         int64              `json:"uncovered_micro"`
+	UncoveredReason        string             `json:"uncovered_reason"`
+	SettledAt              int64              `json:"settled_at"`
+	SettledBy              string             `json:"settled_by"`
 	// AttemptID là lượt gọi dòng này tính từ, 0 khi dòng chốt ở mức request.
 	AttemptID int64 `json:"attempt_id"`
 }
@@ -544,7 +548,7 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 			uncached_input, cache_read, cache_write, output, reasoning, unclassified,
 			total_tokens, token_source, token_quality, token_note, multiplier, cost_micro,
 			charged_wallet_micro, charged_quota_micro_equiv,
-			uncovered_micro, uncovered_reason, settled_at, settled_by
+			uncovered_micro, uncovered_reason, settled_at, settled_by, rate_json
 		  FROM settlements
 		 WHERE request_id = ?
 		 ORDER BY settled_at ASC`, requestID)
@@ -555,13 +559,19 @@ func logsAttempts(a *App, c *Ctx) (any, error) {
 
 	settlements := make([]settlementRow, 0, 4)
 	for rows.Next() {
-		var s settlementRow
+		var (
+			s        settlementRow
+			rateJSON string
+		)
 		if errScan := rows.Scan(&s.AttemptKey, &s.Kind, &s.Model, &s.AuthID, &s.Provider,
 			&s.UncachedInput, &s.CacheRead, &s.CacheWrite, &s.Output, &s.Reasoning,
 			&s.Unclassified, &s.TotalTokens, &s.TokenSource, &s.TokenQuality, &s.TokenNote,
 			&s.Multiplier, &s.CostMicro, &s.ChargedWalletMicro, &s.ChargedQuotaMicroEquiv,
-			&s.UncoveredMicro, &s.UncoveredReason, &s.SettledAt, &s.SettledBy); errScan != nil {
+			&s.UncoveredMicro, &s.UncoveredReason, &s.SettledAt, &s.SettledBy, &rateJSON); errScan != nil {
 			return nil, fmt.Errorf("đọc hàng chốt: %w", errScan)
+		}
+		if rate, ok := pricing.ParseSnapshot(rateJSON); ok {
+			s.PriceTier = rate.Applied
 		}
 		settlements = append(settlements, s)
 	}

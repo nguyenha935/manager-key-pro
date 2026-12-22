@@ -336,6 +336,7 @@ func replaceSource(db *store.DB, source string, rows []BaseRow) error {
 			return fmt.Errorf("dựng câu ghi giá: %w", errPrepare)
 		}
 		defer func() { _ = stmt.Close() }()
+		// Bậc giá của các hàng vừa xoá đã mất theo khoá ngoại.
 		for _, row := range rows {
 			publisher := 0
 			if row.IsPublisher {
@@ -347,6 +348,17 @@ func replaceSource(db *store.DB, source string, rows []BaseRow) error {
 				nullable(row.PerCallCredit),
 				publisher, now); errExec != nil {
 				return fmt.Errorf("ghi giá %s: %w", row.Model, errExec)
+			}
+			for _, tier := range row.Tiers {
+				if _, errExec := tx.Exec(`
+					INSERT INTO pricing_base_tiers
+						(source, model, above_tokens, input_per_mtok, output_per_mtok,
+						 cached_per_mtok, cache_creation_per_mtok)
+					VALUES (?,?,?,?,?,?,?)`, source, row.Model, tier.Above,
+					nullable(tier.InputPerMtok), nullable(tier.OutputPerMtok),
+					nullable(tier.CachedPerMtok), nullable(tier.CacheCreationPerMtok)); errExec != nil {
+					return fmt.Errorf("ghi bậc giá %s: %w", row.Model, errExec)
+				}
 			}
 		}
 		// Loại model đi CÙNG giao dịch với bảng giá của nguồn ấy: một nguồn

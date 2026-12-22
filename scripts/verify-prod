@@ -917,7 +917,9 @@ info "model mang tên nhà cung cấp không có trên CPA" \
 info "hệ số nhà cung cấp hoặc credential trỏ vào đối tượng đã gỡ" \
 	"SELECT COUNT(*) FROM price_multipliers m
 	  WHERE (m.scope = 'provider' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
-	           WHERE u.provider = m.scope_id AND u.status <> 'gone'))
+	           WHERE u.status <> 'gone' AND (u.provider = m.scope_id
+	              OR (m.scope_id IN ('mkp-embed', 'mkp-rerank', 'mkp-live', 'mkp-systemone')
+	                  AND u.provider LIKE m.scope_id || '-%'))))
 	     OR (m.scope = 'upstream' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
 	           WHERE u.id = m.scope_id AND u.status <> 'gone'));"
 info "tiền đã thu (micro)" \

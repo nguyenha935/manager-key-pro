@@ -790,6 +790,23 @@ CREATE TABLE IF NOT EXISTS pricing_base (
 );
 CREATE INDEX IF NOT EXISTS idx_pricebase_model ON pricing_base(model);
 
+-- Bậc giá của request dài: request có tổng token vào (gồm cả phần đọc và ghi
+-- cache) LỚN HƠN above_tokens thì tính cả request theo hàng này. Đơn vị như
+-- pricing_base. Bảng riêng cùng lý do với attempt_links.
+--   Bậc là một phần của hàng giá đã khai nó, nên mất theo hàng ấy. Nhờ vậy bản
+--   plugin trước, không biết bảng này, thay bảng giá xong cũng không để lại bậc cũ.
+CREATE TABLE IF NOT EXISTS pricing_base_tiers (
+    source                  TEXT NOT NULL,
+    model                   TEXT NOT NULL,
+    above_tokens            INTEGER NOT NULL,
+    input_per_mtok          REAL NOT NULL,
+    output_per_mtok         REAL NOT NULL,
+    cached_per_mtok         REAL,
+    cache_creation_per_mtok REAL,
+    PRIMARY KEY (source, model, above_tokens),
+    FOREIGN KEY (source, model) REFERENCES pricing_base(source, model) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS price_multipliers (
     -- provider | upstream | key. Ba phạm vi nhân chồng lên nhau.
     scope      TEXT NOT NULL,

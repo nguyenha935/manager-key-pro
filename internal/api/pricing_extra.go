@@ -47,14 +47,18 @@ type effectivePriceRow struct {
 	CacheReadFrom  string  `json:"cache_read_from,omitempty"`
 	CacheWriteFrom string  `json:"cache_write_from,omitempty"`
 	PerCallCredit  float64 `json:"per_call_credit,omitempty"`
+	// Tiers là giá của request dài, xem pricing.PriceTier.
+	Tiers []pricing.PriceTier `json:"tiers,omitempty"`
 	// HoldMult là hệ số hold HIỆU LỰC, tức con số thật sự nhân vào phần thu
-	// trước. HoldOwn khác nil khi model đặt riêng; nil là đi theo mặc định của
-	// cả hệ. Thiếu vế thứ hai thì màn hình không nói được con số ấy từ đâu ra,
-	// và đó chính là chỗ bản trước phải đẻ thêm một hệ số ở trang khác.
+	// trước. HoldOwn khác nil khi model đặt riêng, HoldFrom là model khác đã cho
+	// con số ấy (tên đã cắt hậu tố, đích của tên gọi khác); cả hai rỗng là đi theo
+	// mặc định của cả hệ. Thiếu hai vế sau thì màn hình không nói được con số ấy
+	// từ đâu ra, và đó chính là chỗ bản trước phải đẻ thêm một hệ số ở trang khác.
 	HoldMult        float64  `json:"hold_multiplier"`
 	HoldOwn         *float64 `json:"hold_own,omitempty"`
+	HoldFrom        string   `json:"hold_from,omitempty"`
 	PricingRevision string   `json:"pricing_revision,omitempty"`
-	// Origin: admin | alias:<đích> | base:<nguồn> | unpriced.
+	// Origin: như pricing.Resolved, cộng "unpriced" khi chưa nơi nào có giá.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
 	//
@@ -105,25 +109,18 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 	// đường tính tiền dùng, nếu không thì một model viết hoa khác đi sẽ hiện là
 	// "chưa ai đặt giá" trong khi giá vẫn đang áp.
 	adminModels := map[string]bool{}
-	adminHold := map[string]float64{}
 	adminRows, errAdmin := a.DB.SQL().Query(
-		`SELECT model, hold_multiplier FROM pricing WHERE origin = 'admin'`)
+		`SELECT model FROM pricing WHERE origin = 'admin'`)
 	if errAdmin != nil {
 		return nil, fmt.Errorf("đọc giá admin: %w", errAdmin)
 	}
 	for adminRows.Next() {
-		var (
-			m    string
-			hold sql.NullFloat64
-		)
-		if errScan := adminRows.Scan(&m, &hold); errScan != nil {
+		var m string
+		if errScan := adminRows.Scan(&m); errScan != nil {
 			_ = adminRows.Close()
 			return nil, fmt.Errorf("đọc hàng giá admin: %w", errScan)
 		}
 		adminModels[pricing.Canonical(m)] = true
-		if hold.Valid {
-			adminHold[pricing.Canonical(m)] = hold.Float64
-		}
 	}
 	if errRows := adminRows.Err(); errRows != nil {
 		_ = adminRows.Close()
@@ -195,10 +192,12 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			row.CacheReadFrom = resolved.CacheReadFrom
 			row.CacheWriteFrom = resolved.CacheWriteFrom
 			row.PerCallCredit = resolved.PerCallCredit
+			row.Tiers = resolved.Tiers
 			row.HoldMult = resolved.HoldMultiplier
-			if own, có := adminHold[pricing.Canonical(model)]; có {
-				value := own
-				row.HoldOwn = &value
+			if resolved.HoldFrom == pricing.Canonical(model) {
+				row.HoldOwn = &row.HoldMult
+			} else {
+				row.HoldFrom = resolved.HoldFrom
 			}
 			row.PricingRevision = resolved.Revision
 		}

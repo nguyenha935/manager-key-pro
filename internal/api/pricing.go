@@ -113,54 +113,20 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if in.HoldMultiplier != nil && *in.HoldMultiplier < 0 {
 		in.HoldMultiplier = nil
 	}
-	// Hàng chỉ mang hệ số: không có giá vào lẫn giá ra. Nó hợp lệ, và phép canh
-	// đơn giá bên dưới không áp cho nó vì không có đơn giá nào để canh.
-	chiHeSo := in.InputPerMtok == nil && in.OutputPerMtok == nil && in.PerCallCredit == nil
-	// Phép canh phải nhìn hệ số SẼ THẬT SỰ ÁP, nên ô trống lấp bằng mặc định
-	// của cả hệ. Con số lưu xuống vẫn là NULL.
-	rate := pricing.Rate{HoldMultiplier: pricing.HoldDefault(a.DB)}
-	if in.HoldMultiplier != nil {
-		rate.HoldMultiplier = *in.HoldMultiplier
+	// Giá mỗi lượt bằng 0 là không tính theo lượt, tức ô trống.
+	if in.PerCallCredit != nil && *in.PerCallCredit == 0 {
+		in.PerCallCredit = nil
 	}
-	if in.InputPerMtok != nil {
-		rate.InputPerMtok = *in.InputPerMtok
-	}
-	if in.OutputPerMtok != nil {
-		rate.OutputPerMtok = *in.OutputPerMtok
-	}
-	if in.ReasoningPerMtok != nil {
-		rate.ReasoningPerMtok = *in.ReasoningPerMtok
-	} else if in.OutputPerMtok != nil {
-		rate.ReasoningPerMtok = *in.OutputPerMtok
-	}
-	if in.PerCallCredit != nil {
-		rate.PerCallCredit = *in.PerCallCredit
-	}
-	// Ô cache bỏ trống được lấp bằng giá sẽ THẬT SỰ áp, chỉ để phép canh dưới
-	// nhìn đúng thứ nó phải canh. Con số lưu xuống vẫn là NULL.
-	if in.CacheReadPerMtok != nil {
-		rate.CacheReadPerMtok = *in.CacheReadPerMtok
-	} else {
-		rate.CacheReadPerMtok = rate.InputPerMtok
-	}
-	if in.CacheWritePerMtok != nil {
-		rate.CacheWritePerMtok = *in.CacheWritePerMtok
-	} else {
-		rate.CacheWritePerMtok = rate.InputPerMtok
-	}
-	// Giá không dùng được thì chặn ngay ở cửa: một hàng giá âm hay toàn số 0 sẽ
-	// đi thẳng vào đường tính tiền và không ai thấy nó cho tới lúc đối soát.
-	if !chiHeSo && !pricing.Valid(rate) {
-		return nil, fmt.Errorf("%w: đơn giá không dùng được", errBadRequest)
-	}
-	if chiHeSo {
-		// Hàng chỉ mang hệ số phải có chỗ để sửa: không có giá nền thì nó không
-		// thành giá, và model sẽ rơi xuống chưa có giá mà người vận hành không
-		// hiểu vì sao.
-		if _, errBase := pricing.Resolve(a.DB, model); errBase != nil {
-			return nil, fmt.Errorf(
-				"%w: model này chưa có giá nền nào, phải đặt cả đơn giá", errBadRequest)
+	// Con số không dùng được thì chặn ngay ở cửa. Hàng có THÀNH giá hay không thì
+	// hỏi chính phép tra giá, sau khi ghi và trước khi kết giao dịch.
+	for _, v := range []*float64{in.InputPerMtok, in.OutputPerMtok, in.ReasoningPerMtok,
+		in.CacheReadPerMtok, in.CacheWritePerMtok, in.PerCallCredit} {
+		if v != nil && *v < 0 {
+			return nil, fmt.Errorf("%w: đơn giá không dùng được, không được âm", errBadRequest)
 		}
+	}
+	if in.HoldMultiplier != nil && *in.HoldMultiplier > 1000 {
+		return nil, fmt.Errorf("%w: đơn giá không dùng được, hệ số hold tối đa 1000", errBadRequest)
 	}
 	var perCall, cacheRead, cacheWrite, inVal, outVal, reasonVal any
 	if in.PerCallCredit != nil {
@@ -189,61 +155,81 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if in.HoldMultiplier != nil {
 		hold = *in.HoldMultiplier
 	}
-	// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
-	// không bao giờ được đè lên quyết định của người vận hành.
-	if _, errExec := a.DB.SQL().Exec(`
-		INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
-			cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
-			origin, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,'admin',?)
-		ON CONFLICT(model) DO UPDATE SET
-			input_per_mtok = excluded.input_per_mtok,
-			output_per_mtok = excluded.output_per_mtok,
-			reasoning_per_mtok = excluded.reasoning_per_mtok,
-			cache_read_per_mtok = excluded.cache_read_per_mtok,
-			cache_write_per_mtok = excluded.cache_write_per_mtok,
-			per_call_credit = excluded.per_call_credit,
-			hold_multiplier = excluded.hold_multiplier,
-			origin = 'admin',
-			updated_at = excluded.updated_at`,
-		model, inVal, outVal, reasonVal,
-		cacheRead, cacheWrite, perCall, hold,
-		store.Now()); errExec != nil {
-		return nil, fmt.Errorf("ghi giá %s: %w", model, errExec)
-	}
-	// ĐẶT GIÁ CHO MỘT MODEL THÌ DỌN TÊN GỌI KHÁC CỦA CHÍNH NÓ.
-	//
-	// Bảng tên gọi khác được hỏi TRƯỚC bảng giá admin, nên một hàng alias còn
-	// sót lại sẽ che đúng cái giá vừa lưu: phép tra đi tiếp sang model đích và
-	// trả giá của model kia. Một model hai loại giá, và cái thắng là cái admin
-	// không chọn.
-	//
-	// Lượt quét đã có bước dọn cho chuyện này, nhưng nó chỉ chạy lúc đồng bộ
-	// giá, tức mỗi 6 giờ. Giữa hai lượt, giá vừa đặt không có hiệu lực mà màn
-	// hình vẫn báo đã lưu.
-	//
-	// Xoá thẳng chứ không để bia mộ: bia mộ để chặn lượt quét dựng lại hàng vừa
-	// bỏ, mà model đã có giá riêng thì nó không còn nằm trong danh sách model
-	// cần map nữa. Để bia mộ sẽ chặn luôn phép tự map về sau nếu admin bỏ giá.
-	var boAlias string
-	if err := a.DB.SQL().QueryRow(
-		`SELECT target FROM pricing_alias WHERE alias = ?`, model).Scan(&boAlias); err == nil {
-		if _, errDel := a.DB.SQL().Exec(
-			`DELETE FROM pricing_alias WHERE alias = ?`, model); errDel != nil {
-			return nil, fmt.Errorf("bỏ tên gọi khác của %s: %w", model, errDel)
+	// Ghi, bỏ tên gọi khác và giải lại giá đi trong MỘT giao dịch: lần lưu nào
+	// không ra được giá sẽ thu thì hoàn tác trọn. Bản trước ghi xong mới hỏi, nên
+	// câu trả lời là lỗi mà dữ liệu đã đổi, và model đi qua tên gọi khác thì mất
+	// luôn nơi cấp giá, tức được phục vụ miễn phí.
+	var (
+		resolved     pricing.Resolved
+		aliasRemoved string
+	)
+	errSave := a.DB.Tx(func(tx *sql.Tx) error {
+		// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
+		// không bao giờ được đè lên quyết định của người vận hành.
+		if _, errExec := tx.Exec(`
+			INSERT INTO pricing (model, input_per_mtok, output_per_mtok, reasoning_per_mtok,
+				cache_read_per_mtok, cache_write_per_mtok, per_call_credit, hold_multiplier,
+				origin, updated_at)
+			VALUES (?,?,?,?,?,?,?,?,'admin',?)
+			ON CONFLICT(model) DO UPDATE SET
+				input_per_mtok = excluded.input_per_mtok,
+				output_per_mtok = excluded.output_per_mtok,
+				reasoning_per_mtok = excluded.reasoning_per_mtok,
+				cache_read_per_mtok = excluded.cache_read_per_mtok,
+				cache_write_per_mtok = excluded.cache_write_per_mtok,
+				per_call_credit = excluded.per_call_credit,
+				hold_multiplier = excluded.hold_multiplier,
+				origin = 'admin',
+				updated_at = excluded.updated_at`,
+			model, inVal, outVal, reasonVal,
+			cacheRead, cacheWrite, perCall, hold,
+			store.Now()); errExec != nil {
+			return fmt.Errorf("ghi giá %s: %w", model, errExec)
 		}
-	}
-	resolved, errResolve := pricing.Resolve(a.DB, model)
-	if errResolve != nil {
-		return nil, errResolve
+		var errStep error
+		if aliasRemoved, errStep = pricing.ReleaseAlias(tx, model); errStep != nil {
+			return errStep
+		}
+		if resolved, errStep = pricing.ResolveTx(tx, model); errStep != nil {
+			if errors.Is(errStep, pricing.ErrUnpriced) {
+				return fmt.Errorf("%w: chưa lưu gì. Không nơi nào có giá để lấp các ô để trống của %s, "+
+					"hãy điền cả giá vào lẫn giá ra và không để cả hai bằng 0", errBadRequest, model)
+			}
+			return errStep
+		}
+		return checkApplied(in, resolved)
+	})
+	if errSave != nil {
+		return nil, errSave
 	}
 	// Báo ra chứ không dọn lặng lẽ: người vận hành phải thấy hệ vừa bỏ một
 	// phép map thay mình.
 	out := map[string]any{"pricing": resolved}
-	if boAlias != "" {
-		out["alias_removed"] = boAlias
+	if aliasRemoved != "" {
+		out["alias_removed"] = aliasRemoved
 	}
 	return out, nil
+}
+
+// checkApplied từ chối lần lưu mà giá vừa gõ không phải giá sẽ thu, để màn hình
+// không bao giờ báo đã đặt một con số không ai bị thu.
+func checkApplied(in priceRow, got pricing.Resolved) error {
+	for _, cell := range []struct {
+		typed   *float64
+		charged float64
+	}{{in.InputPerMtok, got.InputPerMtok}, {in.OutputPerMtok, got.OutputPerMtok}} {
+		if cell.typed == nil {
+			continue
+		}
+		if in.PerCallCredit == nil && got.PerCallCredit > 0 {
+			return fmt.Errorf("%w: chưa lưu gì. Model này đang tính tiền theo lượt gọi, "+
+				"muốn chuyển sang tính theo token thì điền cả giá vào lẫn giá ra", errBadRequest)
+		}
+		if *cell.typed != cell.charged {
+			return fmt.Errorf("%w: chưa lưu gì. Giá vào và giá ra không thể cùng bằng 0", errBadRequest)
+		}
+	}
+	return nil
 }
 
 func pricingDelete(a *App, c *Ctx) (any, error) {

@@ -154,18 +154,44 @@ func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
 // resolvesWithoutAlias giải giá một tên mà bỏ qua bảng tên gọi khác.
 func resolvesWithoutAlias(db *store.DB, model string) bool {
 	for _, name := range Candidates(Canonical(model)) {
-		// Phải hỏi hàng admin ấy CÓ GIÁ không. Một hàng admin chỉ mang hệ số
-		// hold không phải một bảng giá, nên coi nó là "đã có giá thật" sẽ làm
-		// lượt quét bỏ tên gọi khác của một model không có giá nào, và model ấy
-		// rơi thẳng xuống phục vụ miễn phí.
-		if r, ok := adminRow(db, name); ok && r.hasPrice {
-			return true
-		}
-		if _, ok := baseRow(db, name); ok {
+		// Hàng admin chỉ sửa vài ô không phải một bảng giá: coi nó là "đã có giá
+		// thật" sẽ làm lượt quét bỏ tên gọi khác của một model không có giá nào, và
+		// model ấy rơi thẳng xuống phục vụ miễn phí.
+		if _, ok := ownPrice(db.SQL(), name); ok {
 			return true
 		}
 	}
 	return false
+}
+
+// ReleaseAlias bỏ tên gọi khác của một model vừa có ĐỦ giá riêng, trong cùng giao
+// dịch với lần lưu giá, và trả tên đích vừa bỏ.
+//
+// Bảng tên gọi khác được hỏi TRƯỚC bảng giá admin, nên một hàng còn sót lại sẽ
+// che đúng cái giá vừa lưu: phép tra đi tiếp sang model đích và trả giá của model
+// kia. Lượt quét đã có bước dọn cho chuyện này, nhưng nó chỉ chạy lúc đồng bộ giá,
+// tức mỗi 6 giờ; giữa hai lượt, giá vừa đặt không có hiệu lực mà màn hình vẫn báo
+// đã lưu.
+//
+// Hàng admin CHƯA đủ giá thì giữ nguyên tên gọi khác: đích của nó chính là nơi
+// cấp các ô để trống, bỏ đi là model hết giá và được phục vụ miễn phí.
+//
+// Xoá thẳng chứ không để bia mộ: bia mộ để chặn lượt quét dựng lại hàng vừa bỏ,
+// mà model đã có giá riêng thì nó không còn nằm trong danh sách model cần map nữa.
+// Để bia mộ sẽ chặn luôn phép tự map về sau nếu người vận hành bỏ giá.
+func ReleaseAlias(tx *sql.Tx, model string) (string, error) {
+	name := Canonical(model)
+	if admin, ok := adminRow(tx, name); !ok || !admin.full {
+		return "", nil
+	}
+	target, errTarget := aliasTarget(tx, name)
+	if errTarget != nil {
+		return "", fmt.Errorf("đọc tên gọi khác của %s: %w", name, errTarget)
+	}
+	if _, errDel := tx.Exec(`DELETE FROM pricing_alias WHERE alias = ?`, name); errDel != nil {
+		return "", fmt.Errorf("bỏ tên gọi khác của %s: %w", name, errDel)
+	}
+	return target, nil
 }
 
 // unresolvedModels liệt kê model cần map: máy chủ đang phục vụ, hoặc đã có
