@@ -3,11 +3,28 @@ package hostpath
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
 func envOf(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
+}
+
+// native đổi một đường dẫn kiểu Unix của bảng ca thành đường dẫn tuyệt đối của
+// hệ đang chạy test: "/etc/a.yaml" không phải đường dẫn tuyệt đối trên Windows.
+func native(s string) string {
+	if runtime.GOOS != "windows" {
+		return s
+	}
+	if flag, path, ok := strings.Cut(s, "=/"); ok {
+		return flag + "=" + native("/"+path)
+	}
+	if strings.HasPrefix(s, "/") {
+		return "C:" + filepath.FromSlash(s)
+	}
+	return s
 }
 
 func TestAutoCandidatesFollowsCPAOrder(t *testing.T) {
@@ -34,9 +51,18 @@ func TestAutoCandidatesFollowsCPAOrder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := AutoCandidates(tc.args, envOf(tc.env), tc.wd)
-			if len(got) != 1 || got[0].Path != tc.path || got[0].Source != tc.source {
-				t.Fatalf("AutoCandidates() = %+v, want %s (%s)", got, tc.path, tc.source)
+			args := make([]string, len(tc.args))
+			for i, a := range tc.args {
+				args[i] = native(a)
+			}
+			env := make(map[string]string, len(tc.env))
+			for k, v := range tc.env {
+				env[k] = native(v)
+			}
+			want := native(tc.path)
+			got := AutoCandidates(args, envOf(env), native(tc.wd))
+			if len(got) != 1 || got[0].Path != want || got[0].Source != tc.source {
+				t.Fatalf("AutoCandidates() = %+v, want %s (%s)", got, want, tc.source)
 			}
 		})
 	}

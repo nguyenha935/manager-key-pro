@@ -102,9 +102,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Test mở SQLite thật trong thư mục tạm và mỗi lần ghi là một lần đồng bộ
+      # đĩa. Ổ C: của máy Windows chậm tới mức riêng internal/core quá 10 phút,
+      # nên thư mục tạm chuyển sang ổ làm việc của runner.
       - name: go test trên nền tảng này
         if: matrix.thu
-        run: go test ./... -count=1
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: go test ./... -count=1 -timeout 20m
 
       # Tên tệp và bố cục zip là hợp đồng với trình cài plugin của CPA, nên nằm
       # trong một kịch bản chạy tay được chứ không nằm rải trong tệp này.

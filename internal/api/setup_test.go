@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
@@ -48,7 +49,7 @@ func TestSetupCPAConfigLưuKiểmVàVềTựTìm(t *testing.T) {
 	good := setupTệp(t, "config.yaml", "server:\n  port: 8317\n")
 	notCPA := setupTệp(t, "other.yaml", "debug: true\n")
 
-	status, body := call(t, app, "POST", "/setup/cpa-config/check", []byte(`{"path":"`+notCPA+`"}`))
+	status, body := call(t, app, "POST", "/setup/cpa-config/check", []byte(`{"path":`+strconv.Quote(notCPA)+`}`))
 	var chk struct {
 		OK     bool   `json:"ok"`
 		Port   int    `json:"port"`
@@ -57,7 +58,7 @@ func TestSetupCPAConfigLưuKiểmVàVềTựTìm(t *testing.T) {
 	if errJSON := json.Unmarshal(body, &chk); status != 200 || errJSON != nil || chk.OK || chk.Reason == "" {
 		t.Fatalf("check tệp không phải config CPA: %d %s", status, body)
 	}
-	status, body = call(t, app, "POST", "/setup/cpa-config/check", []byte(`{"path":"`+good+`"}`))
+	status, body = call(t, app, "POST", "/setup/cpa-config/check", []byte(`{"path":`+strconv.Quote(good)+`}`))
 	if errJSON := json.Unmarshal(body, &chk); status != 200 || errJSON != nil || !chk.OK || chk.Port != 8317 {
 		t.Fatalf("check tệp đúng: %d %s", status, body)
 	}
@@ -65,14 +66,14 @@ func TestSetupCPAConfigLưuKiểmVàVềTựTìm(t *testing.T) {
 		t.Fatal("check không được lưu gì")
 	}
 
-	if status, body = call(t, app, "POST", "/setup/cpa-config", []byte(`{"path":"`+notCPA+`"}`)); status != 400 {
+	if status, body = call(t, app, "POST", "/setup/cpa-config", []byte(`{"path":`+strconv.Quote(notCPA)+`}`)); status != 400 {
 		t.Fatalf("lưu tệp hỏng phải bị từ chối 400, được %d %s", status, body)
 	}
 	if _, có := đọcĐườngTay(t, app); có {
 		t.Fatal("đường dẫn hỏng không được nằm lại trong bảng cài đặt")
 	}
 
-	status, body = call(t, app, "POST", "/setup/cpa-config", []byte(`{"path":"`+good+`"}`))
+	status, body = call(t, app, "POST", "/setup/cpa-config", []byte(`{"path":`+strconv.Quote(good)+`}`))
 	var r setupReply
 	if errJSON := json.Unmarshal(body, &r); status != 200 || errJSON != nil {
 		t.Fatalf("lưu tệp đúng: %d %s", status, body)

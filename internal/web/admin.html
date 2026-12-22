@@ -5091,7 +5091,7 @@ function portalGuide(p, apiPort, s){
   const snip = (key, title) => '<div class="snip"><div class="snip-head"><span>'+title+'</span>'+btn('Sao chép', 'sm', 'copy', 'copyText(_guideSnips.'+key+')')+'</div><pre class="raw">'+esc(_guideSnips[key])+'</pre></div>';
   const block = (open, title, body) => '<details class="guide"'+(open ? ' open' : '')+'><summary>'+title+'</summary><div class="guide-body">'+body+'</div></details>';
   const sau = (header) => '<ol class="steps">'
-    + '<li>Trong cấu hình plugin của CPA, <span class="mono">portal_listen</span> phải là <span class="mono">127.0.0.1:'+portalPort+'</span> (mặc định) để cổng trang người dùng không lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.</li>'
+    + '<li>Trong cấu hình plugin của CPA, <span class="mono">portal_listen</span> phải là <span class="mono">127.0.0.1:'+portalPort+'</span> để cổng trang người dùng không lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.</li>'
     + '<li>Ở khối Cách công bố phía trên, chọn <b>Tên miền tuỳ chỉnh</b>, điền <span class="mono">https://'+esc(domain)+'</span> rồi bấm Lưu.</li>'
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
