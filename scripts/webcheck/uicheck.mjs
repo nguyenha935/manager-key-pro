@@ -3570,10 +3570,13 @@ if (!coVong) {
   ok('vòng: trỏ mục chú giải làm sáng đúng cung ấy',
      troMuc.cung[cuoi].sang && troMuc.cung.filter(c => c.sang).length === 1 && troMuc.the && tro.the && troMuc.the.ten !== tro.the.ten);
 
+  /* Độ mờ đi qua một chuyển động, và máy bận thì nó chưa về hẳn 1 sau 300 mili
+   * giây. Chờ trạng thái nghỉ tới hai giây: trang kẹt thật thì vẫn đỏ. */
   await page.mouse.move(4, 4);
-  await page.waitForTimeout(300);
-  const roi = await vong();
-  ok('vòng: rời đi thì về trạng thái nghỉ', !roi.coSang && !roi.the && roi.cung.every(c => c.mo === '1'));
+  const nghiHan = v => !v.coSang && !v.the && v.cung.every(c => c.mo === '1');
+  let roi = await vong();
+  for (let i = 0; i < 20 && !nghiHan(roi); i++) { await page.waitForTimeout(100); roi = await vong(); }
+  ok('vòng: rời đi thì về trạng thái nghỉ', nghiHan(roi), nghiHan(roi) ? '' : JSON.stringify({ coSang: roi.coSang, the: roi.the, mo: roi.cung.map(c => c.mo) }));
 
   // Chụp lại ngay trước khi bấm, cùng lý do với phép kiểm vẽ lại ở trên.
   const truocBam = await vong();
