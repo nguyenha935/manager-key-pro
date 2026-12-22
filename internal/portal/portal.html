@@ -502,6 +502,10 @@ async function tgMoApp(mode){
     than.ref = val('reg-ref').trim();
     if (CFG.require_invite && !than.ref){ tgTrangThai('Nhập mã giới thiệu trước.', 'warn'); return; }
   }
+  if (mode === 'link' && me.has_password){
+    than.current_password = val('tg-pw');
+    if (!than.current_password){ tgTrangThai('Nhập mật khẩu hiện tại trước.', 'warn'); return; }
+  }
   /* Mở cửa sổ NGAY trong cú bấm: Safari trên iPhone chặn cửa sổ mở sau một lời
    * gọi mạng, vì lúc ấy nó không còn là cú bấm của người dùng. Bị chặn hẳn thì
    * vẫn còn link Mở Telegram ngay dưới nút. */
@@ -573,8 +577,8 @@ async function tgGuiMa(){
     const mode = _tgVe.mode, r = await post('/auth/telegram/confirm', {nonce: _tgVe.nonce, code: ma});
     if (r.status === 'expired' || r.status === 'waiting'){ tgTrangThai('Mã đã hết hạn hoặc nhập sai quá nhiều lần. Bấm nút để lấy mã mới.', 'warn'); return; }
     if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
-    me = (await get('/me')).user;
     if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
+    me = r.user;
     go('home');
   } catch(e){
     /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
@@ -1052,7 +1056,9 @@ async function renderKey(id){
     })).join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
       + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới.</p>'
       + '<div id="key-usage">'+khoiLuongDung(dung || {})+'</div>'
-      + sectionHead('Thêm gói vào key này', '', '') + '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>';
+      /* Key hết hạn hay bị khoá thì mua thêm gói cũng không gọi được, và máy chủ
+       * từ chối bán. Nói lý do ở đúng chỗ người ta định bấm Mua. */
+      + sectionHead('Thêm gói vào key này', '', '') + (d.buy_block ? '<p class="note warn">'+esc(d.buy_block)+'</p>' : '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>');
   }
   window._plans = plans;
   return '<div class="crumbs"><a onclick="go(\'home\')">Bảng điều khiển</a><span>›</span><b>'+esc(k.name||k.masked)+'</b></div>'
@@ -1071,7 +1077,18 @@ async function saveKey(){
 async function buyTopup(){
   const id = val('key-buy-pkg');
   if (!id){ bad('Chưa có gói nào để mua'); return; }
-  try { await post('/me/orders', {package_id: id, kind: 'topup', key_id: currentKey}); ok('Đã thêm gói vào key'); me = (await get('/me')).user; route(); } catch(e){ fail(e); }
+  try { await post('/me/orders', {package_id: id, kind: 'topup', key_id: currentKey}); } catch(e){ fail(e); return; }
+  ok('Đã thêm gói vào key');
+  await veLaiSauMua();
+}
+/* Lệnh mua trả lời xong là mua XONG. Phần còn lại chỉ để màn hình theo kịp số dư,
+ * nên nó đứng ngoài khối try của lệnh mua và lỗi của nó bị bỏ qua: trang từng báo
+ * "Không thực hiện được" vì GET /me gặp lúc máy chủ bận, và khách mua lần nữa.
+ * Đã sang trang khác trong lúc chờ thì không vẽ đè trang ấy. */
+async function veLaiSauMua(){
+  const noi = location.hash;
+  try { me = (await get('/me')).user; } catch(e){}
+  if (location.hash === noi) route();
 }
 
 /* ===== Mua gói ===== */
@@ -1167,11 +1184,10 @@ async function renderShop(){
     + sectionHead('Đơn của tôi', fmtInt((orders.orders||[]).length)+' đơn', '') + table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Chi phí'}, 'Trạng thái'], rows, 'Chưa có đơn nào');
 }
 async function buyNew(pkgID){
-  try {
-    const r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'});
-    me = (await get('/me')).user;
-    showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });
-  } catch(e){ fail(e); }
+  let r;
+  try { r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'}); } catch(e){ fail(e); return; }
+  showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });
+  await veLaiSauMua();
 }
 
 /* ===== Ví ===== */
@@ -1211,10 +1227,35 @@ async function renderAccount(){
   return masthead('Cá nhân', 'Tài khoản', '', dockStat(esc(me.username), 'username') + dockStat(pill(me.status === 'active' ? 'hoạt động' : me.status, me.status === 'active' ? 'ok' : 'warn', true), 'trạng thái') + dockStat(fmtDay(me.created_at), 'tham gia'))
     + '<div class="split" style="align-items:start"><div class="card"><div class="card-head"><div><h3>Mật khẩu</h3><p>Đổi xong, các thiết bị khác phải đăng nhập lại.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
     + (me.has_password ? ctl('Mật khẩu hiện tại', inp('pw-old', '', '', 'password', 'autocomplete="current-password"')) : '<p class="sub" style="font-size:12.5px">Tài khoản đang đăng nhập bằng Telegram, chưa có mật khẩu.</p>')
-    + ctl('Mật khẩu mới', inp('pw-new', '', '', 'password', 'autocomplete="new-password"')) + '<div>'+btn('Đổi mật khẩu', 'primary', '', 'changePassword()')+'</div></div></div>'
-    + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+(me.telegram_id ? '<p class="sub">Đã gắn với Telegram'+(me.telegram_username ? ' <b>@'+esc(me.telegram_username)+'</b>' : '')+(me.telegram_name ? ' · '+esc(me.telegram_name) : '')+'.</p>' : (CFG.telegram_enabled ? tgKhoi('link', 'Gắn Telegram') : '<p class="sub">Đăng nhập bằng Telegram đang tạm ngừng.</p>'))+'</div></div></div>'
+    + ctl('Mật khẩu mới', inp('pw-new', '', '', 'password', 'autocomplete="new-password"')) + '<div>'+btn('Đổi mật khẩu', 'primary', '', 'changePassword()')+'</div>'
+    /* Telegram là đường đăng nhập riêng nên sống qua lần đổi mật khẩu. Người đổi
+     * vì nghi có kẻ lạ phải thấy điều đó ngay tại đây. */
+    + (me.telegram_id && me.has_password ? '<p class="sub" style="font-size:12.5px">Đổi mật khẩu không gỡ Telegram: người giữ '+tenTelegram()+' vẫn đăng nhập được. Không phải của bạn thì bấm Gỡ Telegram.</p>' : '')
+    + '</div></div>'
+    + theTelegram()+'</div>'
     + sectionHead('Phiên đăng nhập', fmtInt(rows.length), '', btn('Đăng xuất các thiết bị khác', 'sm danger', '', 'logoutOthers()'))
     + table(['Thiết bị', 'Thời điểm'], rows, 'Không có phiên nào');
+}
+const tenTelegram = () => me.telegram_username ? '<b>@'+esc(me.telegram_username)+'</b>' : (me.telegram_name ? '<b>'+esc(me.telegram_name)+'</b>' : 'Telegram đang gắn');
+/* Gắn, đổi và gỡ Telegram đều đòi mật khẩu hiện tại: ai mượn phiên này vài phút
+ * không được để lại một đường đăng nhập của họ. Tài khoản chưa có mật khẩu thì
+ * Telegram là đường vào duy nhất, nên phải đặt mật khẩu trước. */
+function theTelegram(){
+  const oMatKhau = me.has_password ? ctl('Mật khẩu hiện tại', inp('tg-pw', '', '', 'password', 'autocomplete="current-password"')) : '';
+  let than;
+  if (me.telegram_id){
+    than = '<p class="sub">Đã gắn với Telegram'+(me.telegram_username ? ' <b>@'+esc(me.telegram_username)+'</b>' : '')+(me.telegram_name ? ' · '+esc(me.telegram_name) : '')+'.</p>'
+      + (me.has_password ? oMatKhau + (CFG.telegram_enabled ? tgKhoi('link', 'Gắn Telegram khác') : '') + btn('Gỡ Telegram', 'danger', '', 'goTelegram()')
+        : '<p class="sub" style="font-size:12.5px">Đây là cách đăng nhập duy nhất của tài khoản. Muốn đổi hay gỡ thì đặt mật khẩu trước.</p>');
+  } else than = CFG.telegram_enabled ? oMatKhau + tgKhoi('link', 'Gắn Telegram') : '<p class="sub">Đăng nhập bằng Telegram đang tạm ngừng.</p>';
+  return '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Đăng nhập nhanh không cần mật khẩu.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'+than+'</div></div>';
+}
+function goTelegram(){
+  const matKhau = val('tg-pw');
+  if (!matKhau){ bad('Nhập mật khẩu hiện tại trước'); return; }
+  confirmDialog('Gỡ Telegram', 'Telegram này không đăng nhập được vào tài khoản nữa, và các thiết bị khác phải đăng nhập lại. Bạn vẫn vào được bằng username và mật khẩu.', 'Gỡ Telegram', async () => {
+    try { await post('/me/telegram/unlink', {current_password: matKhau}); ok('Đã gỡ Telegram'); route(); } catch(e){ fail(e); }
+  }, true);
 }
 async function changePassword(){
   try { await post('/me/set-password', {current_password: val('pw-old'), new_password: val('pw-new')}); ok('Đã đổi mật khẩu', 'Các thiết bị khác phải đăng nhập lại'); route(); } catch(e){ fail(e); }

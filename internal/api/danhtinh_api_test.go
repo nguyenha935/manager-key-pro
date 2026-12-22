@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -57,5 +58,43 @@ func TestNguoiDungMangDanhTinhTelegram(t *testing.T) {
 	}
 	if status, body := call(t, app, "POST", "/users/telegram/refresh", []byte(`{"id":"`+thường.ID+`"}`)); status != http.StatusBadRequest {
 		t.Fatalf("làm mới tài khoản chưa gắn Telegram trả %d (%s)", status, body)
+	}
+}
+
+// Người vận hành gỡ được Telegram của một tài khoản: đó là cách đuổi một
+// Telegram lạ khỏi tài khoản khách, nên phiên đang mở cũng phải đi theo.
+func TestNguoiVanHanhGoTelegram(t *testing.T) {
+	app := newTestApp(t)
+	id := int64(940002)
+	u, err := account.Create(app.DB, account.CreateUserInput{Username: "tg940002", TelegramID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := account.SaveTelegramProfile(app.DB, account.TelegramProfile{TelegramID: id, Username: "nguoi_la"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := account.CreateSession(app.DB, u.ID, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	status, body := call(t, app, "POST", "/users/telegram/unlink", []byte(`{"id":"`+u.ID+`"}`))
+	var out struct {
+		User            userRow `json:"user"`
+		SessionsDropped int64   `json:"sessions_dropped"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &out) != nil {
+		t.Fatalf("gỡ Telegram trả %d (%s)", status, body)
+	}
+	if out.User.TelegramID != nil || out.User.TelegramUsername != "" || out.User.HasPassword || out.SessionsDropped != 1 {
+		t.Errorf("sau khi gỡ: %+v, thu hồi %d phiên", out.User, out.SessionsDropped)
+	}
+	if m, err := account.TelegramProfiles(app.DB, []int64{id}); err != nil || len(m) != 0 {
+		t.Errorf("đã gỡ mà hệ còn giữ tên Telegram: %v %v", m, err)
+	}
+	var chiTiết string
+	if err := app.DB.SQL().QueryRow(`SELECT detail FROM audit_log WHERE user_id = ? AND action = 'user.telegram.unlink'`, u.ID).Scan(&chiTiết); err != nil || !strings.Contains(chiTiết, "940002") {
+		t.Errorf("sổ thao tác không nói đã gỡ Telegram nào: %q %v", chiTiết, err)
+	}
+	if status, body := call(t, app, "POST", "/users/telegram/unlink", []byte(`{"id":"`+u.ID+`"}`)); status != http.StatusBadRequest {
+		t.Errorf("chưa gắn gì mà gỡ trả %d (%s)", status, body)
 	}
 }

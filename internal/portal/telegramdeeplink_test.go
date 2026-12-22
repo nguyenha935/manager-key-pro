@@ -521,7 +521,7 @@ func TestGanTelegramVaoTaiKhoanDangNhap(t *testing.T) {
 	bậtTelegram(t, h)
 
 	c := h.register("nguoigan", "mat-khau-du-dai")
-	nonce, status := xinVé(t, h, c, map[string]any{"mode": "link"})
+	nonce, status := xinVé(t, h, c, map[string]any{"mode": "link", "current_password": "mat-khau-du-dai"})
 	if status != http.StatusOK {
 		t.Fatalf("xin vé gắn trả %d", status)
 	}
@@ -550,7 +550,7 @@ func TestGanTelegramDaThuocNguoiKhac(t *testing.T) {
 		t.Fatalf("tạo tài khoản sẵn: %v", err)
 	}
 	c := h.register("nguoimoi", "mat-khau-du-dai")
-	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link"})
+	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link", "current_password": "mat-khau-du-dai"})
 	if code, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, tgID, "trung")); code != http.StatusConflict {
 		t.Fatalf("gắn mã Telegram của người khác trả %d %v", code, body)
 	}
@@ -567,7 +567,7 @@ func TestGanTelegramPhienDoiThiChan(t *testing.T) {
 
 	c := h.register("taikhoana", "mat-khau-du-dai")
 	h.register("taikhoanb", "mat-khau-du-dai")
-	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link"})
+	nonce, _ := xinVé(t, h, c, map[string]any{"mode": "link", "current_password": "mat-khau-du-dai"})
 	h.call(c, "POST", "/auth/logout", nil, nil)
 	if code, body := h.call(c, "POST", "/auth/login",
 		map[string]string{"username": "taikhoanb", "password": "mat-khau-du-dai"}, nil); code != http.StatusOK {

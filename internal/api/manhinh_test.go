@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -31,6 +32,45 @@ func TestTuyenTraBanKhiHetChoManHinh(t *testing.T) {
 	}
 	if status, body := call(t, app, "GET", "/health", nil); status != http.StatusOK {
 		t.Fatalf("/health trả %d khi hết chỗ: %s", status, body)
+	}
+}
+
+// TestViecChanNguoiKhongChoManHinh: người chiếm hết chỗ của màn hình cũng có thể
+// là người đang bị chặn, nên ba nút chặn họ không được đứng chờ chính những chỗ
+// ấy.
+func TestViecChanNguoiKhongChoManHinh(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	if _, err := account.CreateSession(app.DB, "u1", "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	old := screenWait
+	screenWait = 30 * time.Millisecond
+	t.Cleanup(func() { screenWait = old })
+	for i := 0; i < store.ScreenSlots; i++ {
+		release, err := app.DB.HoldScreen(time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+	}
+	for _, c := range []struct {
+		method, path, body string
+	}{
+		{"DELETE", "/users/sessions?id=u1", ""},
+		{"POST", "/keys/status", `{"id":"k1","status":"disabled"}`},
+		{"POST", "/users/status", `{"id":"u1","status":"banned"}`},
+	} {
+		if status, body := call(t, app, c.method, c.path, []byte(c.body)); status != http.StatusOK {
+			t.Errorf("%s %s trả %d khi màn hình hết chỗ: %s", c.method, c.path, status, body)
+		}
+	}
+	// Bảng đi thẳng gọi tên tuyến bằng chữ: một tuyến đổi tên là ngoại lệ của nó
+	// chết mà không ai thấy.
+	for name := range khôngChờMànHình {
+		if _, ok := app.lookup()[name]; !ok {
+			t.Errorf("khôngChờMànHình có %q mà bảng tuyến không có", name)
+		}
 	}
 }
 

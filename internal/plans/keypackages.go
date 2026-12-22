@@ -58,9 +58,7 @@ type KeyPackage struct {
 	PkgRefs []string
 
 	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
-	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
-	// thể có dòng KHÔNG mang cờ này: dòng đã xám lúc admin bấm xoá thì mất
-	// ngay, không cần chờ cạn.
+	// cạn. Chỉ để màn hình nói ra điều đó; lượt quét đọc packages.purge_at.
 	PurgeOnExhaust bool
 	CreatedAt      int64
 	UpdatedAt      int64
@@ -265,9 +263,8 @@ func Attach(db *store.DB, in AttachInput) (Group, error) {
 
 // AttachTx là Attach chạy trong giao dịch của người gọi.
 //
-// Cần thiết vì đường MUA phải gộp ba việc vào MỘT giao dịch: trừ ví, nối đơn
-// hàng với key, và gắn gói. Bản trước để chúng ở ba giao dịch rời rồi đền bù
-// bằng một lần hoàn tiền, và một nhánh lỗi ở giữa đã bỏ quên phần hoàn ấy.
+// Cần thiết vì đường MUA gộp trừ ví, ghi đơn, sinh key và gắn gói vào MỘT giao
+// dịch, và đường tạo key của trang quản trị gộp sinh key với gắn gói.
 func AttachTx(tx *sql.Tx, in AttachInput) (Group, error) {
 	if errValid := validateAttach(in); errValid != nil {
 		return Group{}, errValid

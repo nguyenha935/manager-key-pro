@@ -454,6 +454,9 @@ const refreshInterval = 6 * time.Hour
 // refreshLoop làm tươi định kỳ những con số bên ngoài mà đường chốt tiền và màn
 // hình dựa vào. Nó chạy ngoài đường nóng và không bao giờ giữ một request nào.
 func (a *App) refreshLoop(ctx context.Context) {
+	// Việc dọn này không gọi ra mạng và chỉ đọc vài hàng, nên chạy ngay lúc mở
+	// vòng: một máy hay khởi động lại không bao giờ chờ đủ sáu giờ.
+	a.quétGóiChờXoá()
 	địnhKỳ(ctx, refreshInterval, func() {
 		pricing.RequestSync(a.DB, "định kỳ")
 		if fx := pricing.SyncFX(ctx, a.DB); fx.OK {
@@ -473,16 +476,20 @@ func (a *App) refreshLoop(ctx context.Context) {
 		} else if n > 0 {
 			log.Printf("[mkp] đã dọn %d phiên hết hạn", n)
 		}
-		// LƯỚI ĐỠ cho lượt quét gói chờ xoá. Đường chính là MarkStates, chạy
-		// ngay khi một grant vừa xám; vòng này bắt hai ca đường chính không
-		// thấy: gói chờ xoá mà KHÔNG còn grant nào (nên không key nào kích
-		// MarkStates), và grant xám trên một key đã im lặng từ lâu.
-		if n, err := plans.SweepPurged(a.DB); err != nil {
-			log.Printf("[mkp] quét gói chờ xoá: %v", err)
-		} else if n > 0 {
-			log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)
-		}
+		a.quétGóiChờXoá()
 	})
+}
+
+// quétGóiChờXoá là LƯỚI ĐỠ cho lượt quét gói chờ xoá. Đường chính chạy sau mỗi
+// lượt chốt của key đang giữ grant; lưới này bắt hai ca đường chính không thấy:
+// gói chờ xoá mà KHÔNG còn grant nào, và grant xám trên một key đã im lặng từ
+// lâu.
+func (a *App) quétGóiChờXoá() {
+	if n, err := plans.SweepPurged(a.DB); err != nil {
+		log.Printf("[mkp] quét gói chờ xoá: %v", err)
+	} else if n > 0 {
+		log.Printf("[mkp] đã xoá hẳn %d gói sau khi grant cuối của chúng cạn", n)
+	}
 }
 
 // quotaInterval và quotaPerTick là nhịp của vòng dò hạn mức. quotaPerTick là

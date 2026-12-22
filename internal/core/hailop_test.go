@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
@@ -344,5 +345,26 @@ func TestGrantCanTrenDuongThatThiGoiChoXoaMatHan(t *testing.T) {
 	}
 	if _, errGet := plans.GetPackage(h.db, gói.PackageID); errGet == nil {
 		t.Fatal("hàng gói phải mất theo, vì nó là thứ mất cuối cùng")
+	}
+}
+
+// TestVongLamTuoiQuetGoiChoXoaNgayLucMo: nhịp của vòng là sáu giờ, nên một máy
+// khởi động lại dày hơn thế không bao giờ tới lượt quét, và gói kẹt ở "đang chờ
+// xoá" nằm mãi. Ngữ cảnh đã huỷ nên vòng dừng trước nhịp đầu: thứ còn chạy là
+// đúng lượt lúc mở.
+func TestVongLamTuoiQuetGoiChoXoaNgayLucMo(t *testing.T) {
+	h := newHarness(t)
+	pkg, err := plans.CreatePackage(h.db, plans.Package{Name: "gói kẹt", Visible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.SQL().Exec(`UPDATE packages SET retired_at = 1, purge_at = 1, visible = 0 WHERE id = ?`, pkg.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, dừng := context.WithCancel(context.Background())
+	dừng()
+	h.app.refreshLoop(ctx)
+	if _, err := plans.GetPackage(h.db, pkg.ID); err == nil {
+		t.Fatal("vòng làm tươi mở ra mà gói chờ xoá không còn grant nào vẫn nằm lại")
 	}
 }
