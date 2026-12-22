@@ -1,69 +1,16 @@
 #!/usr/bin/env bash
-# Chờ quãng nghỉ rồi mới gọi scripts/deploy-plugin.
+# scripts/deploy-plugin, nhưng chờ máy im rồi mới thay tệp và khởi động lại CPA.
 #
-# VÌ SAO CẦN. deploy-plugin khởi động lại tiến trình CPA, nên nó CẮT mọi request
-# đang chạy. Lượt bị cắt được ghi đàng hoàng (outcome failed, error_code
-# plugin_restarted, thu 0 đồng) nhưng với người dùng đó là một lượt gọi thất
-# bại và phải gõ lại.
+# Bản dựng chạy TRƯỚC, phép chờ chạy SAU: khách vẫn gọi tới trong lúc dựng, nên
+# quãng nghỉ đo trước khi dựng không nói gì về lúc khởi động lại. Kịch bản tự thay
+# ngay khi cửa sổ mở, không báo ra rồi chờ người gọi quay lại.
 #
-# VÌ SAO NGƯỠNG KHÔNG GHIM CỨNG. Ngày 2026-09-19 đã cắt ba lượt, lần thứ ba
-# ngay sau khi đo "0 lượt đang chạy, lần cuối cách 182 giây" - một ngưỡng tự
-# nghĩ ra. Đo phân vị khoảng cách giữa các lượt trong 2 giờ lúc ấy: trung vị 36
-# giây, p75 47, p90 134, p95 257, lớn nhất 1600. Tức 182 giây chỉ quanh p90:
-# đó là lượt kế đang tới muộn, không phải quãng nghỉ. Nên ngưỡng lấy từ p95 của
-# chính lưu lượng hiện tại, nhân 1,2.
+# Đang có sự cố thì gọi thẳng scripts/deploy-plugin: nó không chờ.
 #
-# VÌ SAO TỰ BẮN. Kịch bản gọi deploy ngay khi cửa sổ mở, thay vì báo ra rồi chờ
-# người gọi quay lại: mỗi vòng chờ đó là thêm một lượt có thể bị cắt.
+# Dùng: scripts/deploy-when-idle [--ref <commit>]
+# HET, NHIP, SAN, TRAN, MKP_DB là của scripts/cho-quang-nghi; mã thoát 2 là hết
+# giờ chờ, chưa thay gì.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-DB=${MKP_DB:-/root/cliproxyapi/mkp.db}
-HET=${HET:-1500}
-NHIP=${NHIP:-20}
-SAN=${SAN:-180}
-TRAN=${TRAN:-900}
-
-if [ ! -r "$DB" ]; then
-	echo "không đọc được $DB" >&2
-	exit 1
-fi
-
-hoi() { scripts/sqlq "$DB" "$1"; }
-
-moc=$(( ($(date +%s) - 7200) * 1000 ))
-
-# p95 tính trong SQL: LAG cho khoảng cách giữa hai lượt liền nhau, rồi lấy phần
-# tử thứ 95% của dãy đã sắp. Ít hơn ba lượt thì không có dãy nào, dùng sàn.
-p95=$(hoi "
-WITH g AS (
-  SELECT started_at - LAG(started_at) OVER (ORDER BY started_at) AS d
-  FROM requests WHERE started_at > $moc
-), c AS (
-  SELECT COUNT(*) AS n FROM g WHERE d IS NOT NULL
-)
-SELECT CAST(d / 1000 AS INT) FROM g, c
-WHERE d IS NOT NULL AND c.n >= 3
-ORDER BY d LIMIT 1 OFFSET (SELECT CAST(n * 95 / 100 AS INT) FROM c)")
-p95=${p95:-0}
-
-nguong=$(( p95 * 12 / 10 ))
-[ "$nguong" -lt "$SAN" ] && nguong=$SAN
-[ "$nguong" -gt "$TRAN" ] && nguong=$TRAN
-echo "== ngưỡng im lặng ${nguong}s (p95 đo được ${p95}s, sàn $SAN, trần $TRAN)"
-
-t0=$(date +%s)
-while :; do
-	bay=$(hoi "SELECT COUNT(*) FROM requests WHERE finalized_at IS NULL")
-	cuoi=$(hoi "SELECT COALESCE(MAX(started_at), 0) FROM requests")
-	im=$(( $(date +%s) - cuoi / 1000 ))
-	if [ "$bay" = "0" ] && [ "$im" -ge "$nguong" ]; then
-		echo "== cửa sổ mở: 0 lượt đang chạy, im lặng ${im}s"
-		exec scripts/deploy-plugin "$@"
-	fi
-	if [ $(( $(date +%s) - t0 )) -ge "$HET" ]; then
-		echo "== hết giờ chờ sau ${HET}s: đang chạy $bay, im lặng ${im}s - CHƯA deploy" >&2
-		exit 2
-	fi
-	sleep "$NHIP"
-done
+CHO=scripts/cho-quang-nghi exec scripts/deploy-plugin "$@"

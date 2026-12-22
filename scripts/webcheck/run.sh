@@ -166,6 +166,9 @@ node scripts/webcheck/nguon_gia.js
 say "kiểm bản plugin đang chạy sau deploy"
 bash scripts/webcheck/running_plugin.sh
 
+say "deploy chờ máy im rồi mới khởi động lại"
+bash scripts/webcheck/deploy_cho_im.sh
+
 say "từ vựng tiêu đề bảng"
 node scripts/webcheck/th_vocab.js
 

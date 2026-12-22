@@ -31,7 +31,7 @@ plugin tự làm được bằng những hook máy chủ ĐÃ CÓ. Chi tiết �
 export CPA_SRC=<cây nguồn CLIProxyAPI>
 cd cpa
 ./build.sh          # build từ $CPA_SRC, cây phải SẠCH
-./deploy.sh         # sao lưu, thay nguyên tử, khởi động lại, kiểm sống
+./deploy.sh         # chờ máy im, sao lưu, thay nguyên tử, khởi động lại, kiểm sống
 ./rollback.sh /root/cliproxyapi/backups/<bản>
 ```
 
@@ -96,7 +96,7 @@ luôn khác, vì Go suy build id từ chính byte của mã nguồn.
 | Tệp | Vai trò |
 |---|---|
 | `build.sh` | Build binary vào `dist/` từ cây nguồn SẠCH |
-| `deploy.sh` | Sao lưu binary đang chạy, thay nguyên tử, khởi động lại, kiểm sống |
+| `deploy.sh` | Chờ máy im, sao lưu binary đang chạy, thay nguyên tử, khởi động lại, kiểm sống |
 | `rollback.sh` | Trả lại binary đã sao lưu |
 | `ban-va-da-bo/` | Hai bản vá đã bỏ, giữ làm lịch sử. KHÔNG áp lại |
 
