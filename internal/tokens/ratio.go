@@ -34,7 +34,9 @@ import (
 //	2  luồng đã dịch dừng trước khung usage cuối không lấy số máy chủ tự đếm ở
 //	   khung mở đầu làm lời khai: nhân hệ số hiệu chỉnh của model khi đã học
 //	   được, không thì dùng số tự đếm (2026-09-26).
-const CountingVersion = 2
+//	3  kiểm chéo chiều ra cộng cả phần suy luận khai ngoài token ra, và đọc quy
+//	   ước đã qua phép phân xử theo tổng (2026-12-23).
+const CountingVersion = 3
 
 const (
 	// DefaultInputCharsPerToken và DefaultOutputCharsPerToken là số đo ngày
