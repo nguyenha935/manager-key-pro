@@ -325,6 +325,10 @@ function table(head, rows, emptyText, cls){
     + head.map(h => typeof h === 'string' ? '<th>'+h+'</th>' : '<th class="'+(h.c||'')+'"'+(h.w?' style="width:'+h.w+'"':'')+'>'+h.l+'</th>').join('')
     + '</tr></thead><tbody>'+(rows.length ? rows.join('') : '<tr><td class="empty" colspan="'+cols+'">'+(emptyText||'Chưa có dữ liệu')+'</td></tr>')+'</tbody></table></div>';
 }
+/* dongMoiNhat nói ra khi danh sách chạm trần của lượt đọc: còn dòng cũ hơn không
+ * hiện ở đây. TRAN_DONG là trần trang xin cho sổ cái ví và đơn hàng. */
+const TRAN_DONG = 200;
+const dongMoiNhat = (n, tran) => n >= tran ? '<span class="help">'+fmtInt(n)+' dòng mới nhất</span>' : '';
 const td = (c, cls, style) => '<td'+(cls?' class="'+cls+'"':'')+(style?' style="'+style+'"':'')+'>'+c+'</td>';
 const tr = (cells, cls, attrs) => '<tr'+(cls?' class="'+cls+'"':'')+(attrs?' '+attrs:'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control, cls) => '<div class="ctl'+(cls?' '+cls:'')+'"><label>'+label+'</label>'+control+'</div>';
@@ -2521,8 +2525,8 @@ async function saveAllowedProviders(id){
 function keyHistoryTab(k){
   const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail('+jsArg(q.request_id)+')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
   const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
-  return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào')
-    + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào');
+  return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào') + dongMoiNhat(hist.length, k.history_limit)
+    + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào') + dongMoiNhat(audit.length, k.history_limit);
 }
 /* ===== Người dùng ===== */
 const userLocked = u => Number(u && u.locked_until || 0) > Date.now();
@@ -2657,9 +2661,9 @@ async function umRender(){
   try {
     let html;
     if (umTab === 'info') html = umInfo(u);
-    else if (umTab === 'wallet') html = umWallet(u, (await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit=200')).entries||[]);
+    else if (umTab === 'wallet') html = umWallet(u, (await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit='+TRAN_DONG)).entries||[]);
     else if (umTab === 'keys') html = umKeys((await apiGet('/users/keys?id='+encodeURIComponent(u.id))).keys||[]);
-    else if (umTab === 'orders') html = umOrders((await apiGet('/orders?user_id='+encodeURIComponent(u.id))).orders||[]);
+    else if (umTab === 'orders') html = umOrders((await apiGet('/orders?user_id='+encodeURIComponent(u.id)+'&limit='+TRAN_DONG)).orders||[]);
     else if (umTab === 'sessions') html = umSessions(u, (await apiGet('/users/sessions?id='+encodeURIComponent(u.id))).sessions||[]);
     else if (umTab === 'xoa') html = umDelete(u, await apiGet('/users/delete-preflight?id='+encodeURIComponent(u.id)));
     if (html !== undefined && conMoi()) body.innerHTML = html;
@@ -2717,7 +2721,7 @@ const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gó
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(e.key_id)+')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
   return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" id="um-balance" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
-    + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
+    + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào') + dongMoiNhat(rows.length, TRAN_DONG);
 }
 function umKeys(keys){
   const rows = keys.map(k => tr([td(two(esc(k.name||'Key không tên'), esc(k.masked||''))), td(pill(k.status||'', k.status === 'active' ? 'ok' : 'warn', true)), td(fmtDay(k.expires_at)), td(agoCell(k.last_used_at), 'r'), td(btn('Mở', 'sm', '', 'closeAllDialogs();navigate(\'key\',\''+k.id+'\')'), 'r')]));
@@ -2727,7 +2731,7 @@ const orderKindPill = k => k === 'new_key' ? pill('key mới') : pill('gia hạn
 const orderStatusPill = s => s === 'paid' ? pill('đã trả', 'ok', true) : s === 'refunded' ? pill('đã hoàn', 'warn', true) : pill(s||'?', 'bad', true);
 function umOrders(orders){
   const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
-  return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào');
+  return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào') + dongMoiNhat(rows.length, TRAN_DONG);
 }
 function umSessions(u, list){
   /* Cùng hai cột hai dòng với bảng phiên ở trang Tài khoản: bản trước rộng
@@ -2762,7 +2766,7 @@ function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
  * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
 const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '');
 async function renderPackages(){
-  const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
+  const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit='+TRAN_DONG)]);
   _pkgCache = pk.packages || [];
   const orders = od.orders || [];
   const paid = orders.filter(o => o.status === 'paid');
@@ -2802,7 +2806,7 @@ async function renderPackages(){
   const nghỉRows = nghỉBán.map(dòngNghỉ);
   const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers('+jsArg(o.username||'')+')">'+esc(o.username||o.user_id||'')+'</a>'), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   const body = pkgTab === 'don'
-    ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào')
+    ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào') + dongMoiNhat(orders.length, TRAN_DONG)
     : sectionHead('Gói trong catalog', fmtInt(đangBán.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true)
       + table(['Gói', 'Kiểu hạn mức', 'Dòng hạn mức', 'Credential', 'Thời hạn', {c:'r', l:'Giá'}, 'Hiển thị', {c:'r', l:'', w:'80px'}], pkgRows, 'Chưa có gói nào. Tạo gói đầu tiên để mở bán.')
       + (nghỉBán.length

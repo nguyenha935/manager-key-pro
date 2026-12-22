@@ -20,7 +20,9 @@ const fetch = async (url, o = {}) => {
   const duong = url.replace(/^.*manager-key-pro/, '').replace(/\?.*/, '');
   if (o.method && o.method !== 'GET') gui.push([duong, o.body && JSON.parse(o.body)]);
   if (hong.has(duong)) return traLoi(503, '{"error":"máy chủ bận"}');
-  return traLoi(200, cpa(TRA[duong] || {}));
+  // Máy chủ cắt danh sách theo limit của lời gọi, không nêu thì 100 dòng.
+  const tran = Number((/[?&]limit=(\d+)/.exec(url) || [])[1]) || 100;
+  return traLoi(200, cpa(typeof TRA[duong] === 'function' ? TRA[duong](tran) : TRA[duong] || {}));
 };
 
 (async () => {
@@ -160,7 +162,20 @@ const fetch = async (url, o = {}) => {
   const bao = async tien => /<b>(Đã [^<]*)</.exec((await nap(tien)).ve)?.[1];
   la('câu báo khi nạp và khi trừ', [await bao('10'), await bao('-10')], ['Đã nạp ví', 'Đã trừ ví']);
 
+  /* ===== Danh sách chạm trần của lượt đọc thì nói ra, chưa chạm thì thôi ===== */
+  const hang = n => Array.from({ length: n }, (_, i) => ({ id: i, created_at: 1, delta: 1, price_credit: 1, status: 'paid' }));
+  for (const [ten, tran, dung, mo] of [
+    ['sổ cái ví', 200, n => { TRA['/users/ledger'] = t => ({ entries: hang(Math.min(n, t)) }); }, `await openUserManage('u_1', 'wallet')`],
+    ['đơn của một người', 200, n => { TRA['/orders'] = t => ({ orders: hang(Math.min(n, t)) }); }, `await openUserManage('u_1', 'orders')`],
+    ['đơn hàng', 200, n => { TRA['/orders'] = t => ({ orders: hang(Math.min(n, t)) }); }, `pkgTab = 'don'; await navigate('packages')`],
+    ['sổ hạn mức của key', 100, n => { Object.assign(key, { quota_history: hang(n), audit: [], history_limit: 100 }); }, `keyTab = 'lichsu'; await navigate('key', 'k_1')`],
+    ['sổ thao tác của key', 100, n => { Object.assign(key, { quota_history: [], audit: hang(n), history_limit: 100 }); }, `keyTab = 'lichsu'; await navigate('key', 'k_1')`],
+  ]) {
+    const dem = async n => { dung(n); return ((await lam(mo)).ve.match(new RegExp(`>${tran} dòng mới nhất<`, 'g')) || []).length; };
+    la(`${ten}: số câu «dòng mới nhất» khi thiếu một dòng và khi chạm trần`, [await dem(tran - 1), await dem(tran)], [0, 1]);
+  }
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới; hộp nạp nhắc thưởng giới thiệu');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới; hộp nạp nhắc thưởng giới thiệu; danh sách bị cắt thì nói ra');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
