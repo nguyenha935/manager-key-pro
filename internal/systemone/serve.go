@@ -185,8 +185,9 @@ func refusal(code outcome.Code, status int, message string, retryAfter int) serv
 }
 
 // serve chọn nguồn, gọi, và thử nguồn khác khi lỗi là của RIÊNG nguồn ấy (hết
-// credit, khoá hỏng, quá tải, model không có ở đó). Lỗi của chính request
-// (400, 422) trả thẳng cho khách: nguồn khác cũng sẽ trả đúng như vậy.
+// credit, khoá hỏng, quá tải, model không có ở đó, khuôn không chở được request).
+// Lỗi của chính request (400, 422) do nhà cung cấp trả thì trả thẳng cho khách: nguồn
+// khác cũng sẽ trả đúng như vậy.
 func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, keyHash string) served {
 	cands, err := s.candidates(req.model)
 	if err != nil {
@@ -202,7 +203,7 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 	tried := map[string]bool{}
 	var last *served
 	var soonest int64
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := 0; attempt < maxAttempts; {
 		now := store.Now()
 		var list []scheduler.Candidate
 		byID := map[string]candidate{}
@@ -246,6 +247,9 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 		tried[c.up.ID] = true
 
 		res := s.call(ctx, c.up, c.upstream, req)
+		if !res.local || res.sent {
+			attempt++
+		}
 		verdict := classify(res)
 		if verdict == verdictOK {
 			return served{
@@ -276,11 +280,14 @@ func (s *Service) serve(ctx context.Context, req decideRequest, refs []string, k
 			code: errorCode(status), message: errscrub.ClientMessage(verdict == verdictClient, res.status, res.message),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
-		last = &failed
+		// Câu từ chối của plugin không che lỗi thật của một nguồn đã gọi.
+		if last == nil || !res.local {
+			last = &failed
+		}
 		if d := extraprov.RestFor(verdict, res.status, res.retryAfter, len(list) == 1); d > 0 {
 			s.rest(c.up.ID, d)
 		}
-		if verdict == verdictClient {
+		if verdict == verdictClient && !res.local {
 			return failed
 		}
 		if ctx.Err() != nil {
@@ -312,8 +319,9 @@ type callResult struct {
 	retryAfter time.Duration
 	// works: nhà cung cấp hiểu đúng đường và khuôn (trả answers, hoặc trả
 	// refusal của OpenAI). local: plugin từ chối trước khi gửi vì khuôn của
-	// đường không chở được request.
-	works, local bool
+	// đường không chở được request. sent, chỉ có nghĩa cùng local: trước khi từ chối, lượt
+	// dò đường đã gửi request tới một đường khác.
+	works, local, sent bool
 	// guessed: một đường khác đã nhận khoá rồi chê request, nên câu trả lời hỏng của
 	// đường đoán này không nói được là lỗi của ai, xem extraprov.Overall.
 	guessed bool
@@ -351,12 +359,14 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 	}
 	var attempts []Attempt
 	var first, local *callResult
+	sent := false
 	for _, c := range cands {
 		var refused *callResult
 		for _, auth := range u.authOrder(preferred) {
 			res := s.attempt(ctx, u, c, auth, upstreamModel, req)
 			attempts = append(attempts, Attempt{URL: showURL(c.URL), Kind: c.Kind, Auth: auth,
 				Status: res.status, Note: attemptNote(res)})
+			sent = sent || !res.local
 			switch {
 			case res.local:
 				if local == nil {
@@ -395,6 +405,7 @@ func (s *Service) dial(ctx context.Context, u upstream, upstreamModel string, re
 	}
 	switch {
 	case local != nil:
+		local.sent = sent
 		return *local, attempts
 	case first != nil:
 		return *first, attempts

@@ -36,6 +36,12 @@ type callResult struct {
 	note string
 	// pointsAway: request của khách trỏ tới một tệp ở chỗ khác, xem extraprov.VerdictOf.
 	pointsAway bool
+	// local: plugin từ chối trước khi gửi vì giao thức không chở được request.
+	local bool
+}
+
+func cannotCarry(message string) callResult {
+	return callResult{status: http.StatusBadRequest, message: message, local: true}
 }
 
 func (r callResult) ok() bool { return r.status == http.StatusOK && r.vectors > 0 }
@@ -203,8 +209,7 @@ func dimsOf(raw json.RawMessage) int {
 func callGemini(ctx context.Context, client *http.Client, endpoint string, c catalog.ConfigCredential,
 	t target, req embedRequest) callResult {
 	if req.items == nil {
-		return callResult{status: http.StatusBadRequest,
-			message: "model này chỉ nhận chữ và tệp, không nhận mảng token hay tài liệu chia đoạn"}
+		return cannotCarry("model này chỉ nhận chữ và tệp, không nhận mảng token hay tài liệu chia đoạn")
 	}
 	headers := headersOf(c, map[string]string{"x-goog-api-key": c.APIKey})
 	data := make([]map[string]any, 0, len(req.items))

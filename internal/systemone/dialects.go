@@ -189,10 +189,12 @@ func imageFormat(b []byte) string {
 
 // ---- Google ----
 
-// noImages từ chối thứ khuôn đích không chở được: ảnh (assets, thân
+// noImages từ chối thứ khuôn đích không chở được: ảnh (assets có mục, thân
 // multipart) và câu box.
 func noImages(req decideRequest, who string) error {
-	if req.multipart || len(req.raw["assets"]) > 0 {
+	var assets map[string]json.RawMessage
+	broken := len(req.raw["assets"]) > 0 && json.Unmarshal(req.raw["assets"], &assets) != nil
+	if req.multipart || broken || len(assets) > 0 {
 		return &localError{who + " không nhận ảnh theo khuôn System One (assets)"}
 	}
 	for name, q := range questionsOf(req) {
