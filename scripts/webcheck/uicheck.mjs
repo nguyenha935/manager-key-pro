@@ -440,8 +440,10 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
     const ov = await apiGet('/systemone');
     return (ov.sources || []).find(x => x.name === 'Nguồn Decision thử') || null;
   });
+  // So theo giá trị: máy chủ xếp lại thứ tự tên trường khi mã hoá câu trả lời.
+  const cặpTên = ds => JSON.stringify(ds.map(m => [m.name, m.alias]));
   ok('bảng model Decision: lưu ra đúng tên model và bí danh',
-     !!đãLưu && JSON.stringify(đãLưu.models) === JSON.stringify([{ name: 'jev-1.13-free', alias: 'jev-1.13' }, { name: 'jev-1.14', alias: '' }]),
+     !!đãLưu && cặpTên(đãLưu.models) === cặpTên([{ name: 'jev-1.13-free', alias: 'jev-1.13' }, { name: 'jev-1.14', alias: '' }]),
      JSON.stringify(đãLưu && đãLưu.models));
   if (đãLưu) {
     await page.evaluate(() => apiTabPick('decide'));
@@ -450,7 +452,7 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
     await page.waitForTimeout(600);
     const mở = await page.evaluate(() => modelRows('so-models'));
     ok('bảng model Decision: mở lại thì hiện đúng hai hàng đã lưu',
-       JSON.stringify(mở) === JSON.stringify(đãLưu.models), JSON.stringify(mở));
+       cặpTên(mở) === cặpTên(đãLưu.models), JSON.stringify(mở));
     await page.setViewportSize({ width: 430, height: 900 });
     await page.waitForTimeout(400);
     const tràn = await page.evaluate(() => [...document.querySelectorAll('#so-models .mrow')].map(r => {
