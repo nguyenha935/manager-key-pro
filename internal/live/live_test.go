@@ -123,15 +123,35 @@ func TestPhanLoaiKhungCuaKhach(t *testing.T) {
 
 func TestDemChuKhachGui(t *testing.T) {
 	for in, want := range map[string]int64{
+		`{"client_content":{"turns":[{"parts":[{"text":"chào"}]}]}}`: 4,
+		`{"realtime_input":{"text":"alo"}}`:                          3,
+		`{"tool_response":{"a":1}}`:                                  7,
+		`{"toolResponse":{"a":"\u00e0\u00e1"}}`:                      10,
+		`{"toolResponse":{"a":"àá"}}`:                                10,
 		`{"clientContent":{"turns":[{"parts":[{"text":"chào"},{"inlineData":{"data":"QUFBQUFB"}}]},{"parts":[{"text":"em"}]}]}}`: 6,
 		`{"realtimeInput":{"text":"alo"}}`:              3,
 		`{"realtimeInput":{"audio":{"data":"QUFBQQ"}}}`: 0,
 		`{"toolResponse":{"a":1}}`:                      7,
 		`hỏng`:                                          0,
 	} {
-		if got := inputChars([]byte(in)); got != want {
-			t.Errorf("%s: đếm %d, muốn %d", in, got, want)
+		if text, tool := inputChars([]byte(in)); text+tool != want {
+			t.Errorf("%s: đếm %d, muốn %d", in, text+tool, want)
 		}
+	}
+	ảnh := `{"toolResponse":{"functionResponses":[{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("QUJD", 50_000) + `"}}]}]}}`
+	if _, tool := inputChars([]byte(ảnh)); tool > 300 {
+		t.Errorf("ảnh base64 trong kết quả công cụ bị đếm %d ký tự chữ", tool)
+	}
+	for _, in := range []string{`{"client_content":{}}`, `{"realtime_input":{}}`, `{"tool_response":{}}`} {
+		if classifyClient([]byte(in)) != clientInput {
+			t.Errorf("%s: không nhận ra nội dung của khách", in)
+		}
+	}
+	if b := inputBody([]byte(`{"realtime_input":{"audio":{"data":"AAAA"}}}`)); strings.Contains(string(b), "AAAA") {
+		t.Errorf("âm thanh lọt vào thân lưu log: %s", b)
+	}
+	if m, err := parseSetup([]byte(`{"setup":{"model":"m","session_resumption":{"handle":"h1"}}}`)); err != nil || m.handle != "h1" {
+		t.Errorf("không đọc được session_resumption: %+v %v", m, err)
 	}
 }
 

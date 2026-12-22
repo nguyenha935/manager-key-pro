@@ -543,8 +543,9 @@ function tgCho(nonce, ttl, mode){
 }
 /* tgHoiMa hiện ô nhập mã bot vừa gửi. Đủ sáu số thì gửi luôn, khỏi bấm nút. Ô
  * không đặt maxlength: Telegram trên điện thoại chép CẢ tin nhắn, và maxlength cắt
- * mất phần có mã trước khi tgLocMa kịp tìm nó. */
-const tgLocMa = s => (s.replace(/\s/g, '').match(/\d{6}/) || [s.replace(/\D/g, '').slice(0, 6)])[0];
+ * mất phần có mã trước khi tgLocMa kịp tìm nó. Tìm cụm đúng sáu số đứng riêng
+ * trước, vì tin nhắn chép ra có thể kèm ngày giờ. */
+const tgLocMa = s => (s.match(/(?:^|\D)(\d{6})(?!\d)/) || s.replace(/\s/g, '').match(/(\d{6})/) || [0, s.replace(/\D/g, '').slice(0, 6)])[1];
 let _tgVe = null;
 function tgHoiMa(nonce, mode){
   _tgVe = {nonce, mode};

@@ -64,6 +64,8 @@ type session struct {
 	// cảnh được ghim theo nó, để phiên nối lại không bắt đầu từ 0.
 	context int64
 	handle  string
+	// carry là số ký tự chữ khách đã gửi mà chưa lượt nào nhận, chờ lượt kế.
+	carry int64
 }
 
 // turn là một lượt đang mở, tức một hàng request chưa chốt.
@@ -82,7 +84,8 @@ type turn struct {
 	// kết thúc mà nhà cung cấp chưa khai số, xem session.finish.
 	audioMs, chars int64
 	// inputChars: số ký tự chữ khách gửi trong lượt, cũng chỉ dùng lúc ấy.
-	inputChars int64
+	// lateChars là phần gửi SAU khi model đã trả lời: chữ của lượt kế.
+	inputChars, lateChars int64
 }
 
 // ending là lý do một phiên kết thúc, và cách chốt lượt đang dở của nó.
@@ -403,7 +406,8 @@ func (sess *session) openTurn(body []byte) *ending {
 	sess.mu.Lock()
 	sess.turns++
 	sess.scope = adm.Scope
-	sess.turn = &turn{requestID: id, n: sess.turns}
+	sess.turn = &turn{requestID: id, n: sess.turns, inputChars: sess.carry}
+	sess.carry = 0
 	sess.mu.Unlock()
 	return nil
 }
@@ -431,17 +435,32 @@ func (sess *session) pumpUp(ctx context.Context, ends chan<- ending) {
 				ends <- *end
 				return
 			}
-			n := inputChars(data)
-			sess.mu.Lock()
-			if sess.turn != nil {
-				sess.turn.inputChars += n
-			}
-			sess.mu.Unlock()
+			sess.noteInput(data)
 		}
 		if err := sess.upstream.Write(ctx, typ, data); err != nil {
 			ends <- sess.upstreamEnding(err)
 			return
 		}
+	}
+}
+
+// noteInput ghi phần chữ của một khung khách vào lượt đang mở.
+//
+// Chữ gửi khi model đã trả lời là lời hỏi của lượt KẾ, dù lượt cũ còn mở chờ lời
+// khai. Lượt cũ được khai số thì phần ấy chuyển sang lượt kế, xem observe. Kết
+// quả công cụ thì luôn thuộc lượt đã gọi công cụ.
+func (sess *session) noteInput(data []byte) {
+	text, tool := inputChars(data)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	t := sess.turn
+	if t == nil {
+		sess.carry += text + tool
+		return
+	}
+	t.inputChars += text + tool
+	if t.delivered {
+		t.lateChars += text
 	}
 }
 
@@ -539,7 +558,7 @@ func (sess *session) observe(msg serverMsg) ([]*turn, *ending) {
 	}
 	if t.completed && t.usage != nil {
 		done = append(done, t)
-		sess.turn = nil
+		sess.turn, sess.carry = nil, sess.carry+t.lateChars
 	}
 	return done, nil
 }

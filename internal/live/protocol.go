@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Versions là các phiên bản API mà đường Live nhận. Google mở đường này ở cả
@@ -104,8 +106,10 @@ func parseSetup(data []byte) (setupMsg, error) {
 	var resume struct {
 		Handle string `json:"handle"`
 	}
-	if r, ok := raw["sessionResumption"]; ok {
-		_ = json.Unmarshal(r, &resume)
+	for _, k := range []string{"sessionResumption", "session_resumption"} {
+		if r, ok := raw[k]; ok {
+			_ = json.Unmarshal(r, &resume)
+		}
 	}
 	return setupMsg{raw: raw, model: model, handle: strings.TrimSpace(resume.Handle)}, nil
 }
@@ -135,13 +139,30 @@ const (
 	clientSetup
 )
 
+// clientFrame đọc các khoá cấp trên của một khung khách, nil khi không đọc được.
+//
+// JSON của protobuf nhận cả clientContent lẫn client_content, nên hai lối viết
+// được quy về một ở đây. Chỉ đọc một lối thì đổi tên khoá là phần chữ khách gửi
+// không ai đếm.
+func clientFrame(data []byte) map[string]json.RawMessage {
+	var outer map[string]json.RawMessage
+	if json.Unmarshal(data, &outer) != nil {
+		return nil
+	}
+	for snake, camel := range map[string]string{
+		"client_content": "clientContent", "realtime_input": "realtimeInput", "tool_response": "toolResponse",
+	} {
+		if v, ok := outer[snake]; ok {
+			outer[camel] = v
+		}
+	}
+	return outer
+}
+
 // classifyClient phân loại một khung của khách theo khoá cấp trên của nó.
 // Khung không đọc được để nhà cung cấp tự trả lời.
 func classifyClient(data []byte) int {
-	var outer map[string]json.RawMessage
-	if err := json.Unmarshal(data, &outer); err != nil {
-		return clientOther
-	}
+	outer := clientFrame(data)
 	if _, ok := outer["setup"]; ok {
 		return clientSetup
 	}
@@ -156,42 +177,59 @@ func classifyClient(data []byte) int {
 // inputBody là thân ghi vào hàng request của một lượt mở bằng nội dung của
 // khách. Âm thanh và hình ảnh không lưu: base64 vô nghĩa với người đọc log.
 func inputBody(data []byte) []byte {
-	var outer map[string]json.RawMessage
-	if err := json.Unmarshal(data, &outer); err == nil {
-		if _, ok := outer["realtimeInput"]; ok {
-			return []byte(`{"realtimeInput":"âm thanh hoặc hình ảnh trực tiếp, không lưu"}`)
-		}
+	if _, ok := clientFrame(data)["realtimeInput"]; ok {
+		return []byte(`{"realtimeInput":"âm thanh hoặc hình ảnh trực tiếp, không lưu"}`)
 	}
 	return data
 }
 
-// inputChars đếm ký tự CHỮ khách gửi trong một khung: lời nhắn, chữ trực tiếp và
-// kết quả công cụ. Âm thanh và hình ảnh không đếm, vì Google chỉ tính phần có
-// tiếng nói và plugin không biết phần ấy dài bao nhiêu.
-func inputChars(data []byte) int64 {
-	var m struct {
-		ClientContent struct {
-			Turns []struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"turns"`
-		} `json:"clientContent"`
-		RealtimeInput struct {
-			Text string `json:"text"`
-		} `json:"realtimeInput"`
-		ToolResponse json.RawMessage `json:"toolResponse"`
+// inputChars đếm ký tự CHỮ khách gửi trong một khung: text là lời nhắn và chữ
+// trực tiếp, tool là kết quả công cụ. Âm thanh và hình ảnh không đếm, vì Google
+// chỉ tính phần có tiếng nói và plugin không biết phần ấy dài bao nhiêu.
+func inputChars(data []byte) (text, tool int64) {
+	outer := clientFrame(data)
+	var content struct {
+		Turns []struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"turns"`
 	}
-	if json.Unmarshal(data, &m) != nil {
-		return 0
+	var live struct {
+		Text string `json:"text"`
 	}
-	n := utf8.RuneCountInString(m.RealtimeInput.Text) + utf8.RuneCount(m.ToolResponse)
-	for _, t := range m.ClientContent.Turns {
+	// Khung lạ thì phần đọc được vẫn đếm, phần còn lại là 0.
+	_ = json.Unmarshal(outer["clientContent"], &content)
+	_ = json.Unmarshal(outer["realtimeInput"], &live)
+	n := utf8.RuneCountInString(live.Text)
+	for _, t := range content.Turns {
 		for _, p := range t.Parts {
 			n += utf8.RuneCountInString(p.Text)
 		}
 	}
-	return int64(n)
+	return int64(n), toolChars(outer["toolResponse"])
+}
+
+// toolChars đo kết quả công cụ như mọi thân request khác: tệp dán base64 không
+// phải chữ. Viết lại JSON trước khi đo, vì trình khách viết "\u00e0" cho "à" thì
+// cùng một câu dài gấp đôi.
+func toolChars(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return 0
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return 0
+	}
+	return tokens.MeasureBody(bytes.TrimSpace(b.Bytes())).Chars
 }
 
 // modalityCount là một dòng tách theo phương thức của usageMetadata.

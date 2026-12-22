@@ -112,7 +112,7 @@ func (g *googleGiả) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		if !strings.Contains(string(data), "clientContent") {
+		if s := string(data); !strings.Contains(s, "clientContent") && !strings.Contains(s, "client_content") {
 			continue
 		}
 		g.mu.Lock()
@@ -788,10 +788,13 @@ func TestLiveMoiLuotMotKetNoiVanTinhChieuVao(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-	dài := `{"clientContent":{"turns":[{"role":"user","parts":[{"text":"` + strings.Repeat("abcde ", 6_000) + `"}]}],"turnComplete":true}}`
-	for i := 0; i < 2; i++ {
-		c := mở(`{"setup":{"model":"models/gemini-3.8-live","sessionResumption":{"handle":"handle-1"}}}`)
-		gửi(t, c, dài)
+	thân := `":{"turns":[{"role":"user","parts":[{"text":"` + strings.Repeat("abcde ", 6_000) + `"}]}],"turnComplete":true}}`
+	// Hai lối viết khoá của JSON protobuf phải tính như nhau.
+	for _, k := range []struct{ content, resume string }{
+		{"clientContent", "sessionResumption"}, {"client_content", "session_resumption"},
+	} {
+		c := mở(`{"setup":{"model":"models/gemini-3.8-live","` + k.resume + `":{"handle":"handle-1"}}}`)
+		gửi(t, c, `{"`+k.content+thân)
 		if err := đọcTới(t, c, "generationComplete"); err != nil {
 			t.Fatal(err)
 		}
@@ -805,5 +808,47 @@ func TestLiveMoiLuotMotKetNoiVanTinhChieuVao(t *testing.T) {
 		if r.out != 25 || r.uncached < 573+36_000/6 || r.uncached > 573+36_000/3 {
 			t.Errorf("lượt nối lại phải tính 573 token ngữ cảnh cộng 36.000 ký tự: %+v", r)
 		}
+	}
+}
+
+// TestLiveChuGuiKhiLuotCuConMoTinhVaoLuotKe: khách gửi lời hỏi dài trong lúc lượt
+// trước còn chờ lời khai. Lời khai của lượt trước không gồm lời hỏi ấy, nên lượt
+// trả lời nó phải mang nó.
+func TestLiveChuGuiKhiLuotCuConMoTinhVaoLuotKe(t *testing.T) {
+	h := newHarness(t)
+	h.giáLive()
+	h.attachCredit(1_000_000_000)
+	g := dựngGoogleGiả(t, "khoa-google-1")
+	g.phát, g.chờKhai = base64.StdEncoding.EncodeToString(make([]byte, 48_000)), 600*time.Millisecond
+	_, url := cổngLive(t, h, viếtConfigLive(t, liveKhối{key: "khoa-google-1", base: g.url()}))
+	c := nối(t, url+"?key="+h.plaintext)
+	c.SetReadLimit(1 << 20)
+	gửi(t, c, setupLive)
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "turnComplete"); err != nil {
+		t.Fatal(err)
+	}
+	// Lượt hai: model trả lời xong, lời khai còn 600 ms nữa mới tới.
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "generationComplete"); err != nil {
+		t.Fatal(err)
+	}
+	gửi(t, c, `{"clientContent":{"turns":[{"role":"user","parts":[{"text":"`+strings.Repeat("abcde ", 6_000)+`"}]}],"turnComplete":true}}`)
+	if err := đọcTới(t, c, "turnComplete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := đọcTới(t, c, "generationComplete"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	rows := h.chờHàng(3)
+	if len(rows) != 3 {
+		t.Fatalf("muốn 3 lượt, có %+v", rows)
+	}
+	if r := rows[1]; r.source != "upstream" || r.uncached > 1_000 {
+		t.Errorf("lượt đã có lời khai phải theo lời khai: %+v", r)
+	}
+	if r := rows[2]; r.uncached < 6_000 {
+		t.Errorf("lượt trả lời 36.000 ký tự chỉ tính %d token vào: %+v", r.uncached, r)
 	}
 }

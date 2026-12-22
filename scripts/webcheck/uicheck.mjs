@@ -3997,7 +3997,7 @@ if (!KEY_THU) {
      /mã giới thiệu/.test(cầnMã.trạngThái) && /authTab\('register'\)/.test(cầnMã.trạngThái) && !/class="note bad"/.test(cầnMã.trạngThái),
      JSON.stringify(cầnMã.trạngThái.slice(0, 200)));
   const chờ = await hỏiTrả({error: 'tài khoản đang chờ người vận hành duyệt', status: 'pending', username: 'nguoi_cho_duyet'},
-    'Mã của bạn: 004321\n\nNhập mã này vào trang https://vi-du.test/user bạn vừa mở. Mã có hạn 5 phút.');
+    'Bot, [22/12/2026 10:15]\nMã của bạn: 004321\n\nNhập mã này vào trang https://vi-du.test/user bạn vừa mở. Mã có hạn 5 phút.');
   ok('dán cả tin nhắn của bot vào ô: trang tự lấy đúng mã 6 số', mãGửi === '004321', JSON.stringify(mãGửi));
   ok('đang chờ duyệt: sang trang Chờ duyệt kèm tên, không in chữ đỏ',
      /pending/.test(chờ.hash) && chờ.trang.includes('nguoi_cho_duyet'), JSON.stringify(chờ));
