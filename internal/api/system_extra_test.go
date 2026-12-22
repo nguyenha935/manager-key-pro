@@ -582,3 +582,17 @@ func TestRestoreNhanBanCuHon(t *testing.T) {
 		t.Fatalf("bản sao lưu cũ hơn một bậc bị từ chối %d: %s", status, body)
 	}
 }
+
+// TestBackupMotLuotMoiLuc: bấm hai lần không tạo hai bản chụp chồng nhau.
+func TestBackupMotLuotMoiLuc(t *testing.T) {
+	app := newTestApp(t)
+	đangSaoLưu.Lock()
+	status, body := call(t, app, "GET", "/backup", nil)
+	đangSaoLưu.Unlock()
+	if status == http.StatusOK || !strings.Contains(string(body), "đang chạy") {
+		t.Fatalf("lượt thứ hai trả %d: %.200s", status, body)
+	}
+	if status, _ = call(t, app, "GET", "/backup", nil); status != http.StatusOK {
+		t.Fatalf("lượt sau khi xong trả %d", status)
+	}
+}

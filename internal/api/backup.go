@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // mở tệp sao lưu để đọc dấu phiên bản lược đồ
@@ -48,6 +49,11 @@ func dbFilePath(a *App) (string, error) {
 // Biến chứ không phải hằng để phép kiểm hạ được nó.
 var maxTảiVề int64 = 100 << 20
 
+// đangSaoLưu cho đúng một bản chụp chạy mỗi lúc. Chụp 2 GB mất hơn hai mươi giây:
+// bấm hai lần thì hai lượt chiếm hết chỗ của màn hình, khách mở trang nào cũng nhận
+// "hệ đang bận", và mỗi lượt hỏi ổ đĩa mà không biết lượt kia đang ghi.
+var đangSaoLưu sync.Mutex
+
 // backupExport xuất một bản chụp NHẤT QUÁN của cơ sở dữ liệu. Bản nhỏ trả thẳng
 // cho trình duyệt; bản lớn nằm lại trên máy chủ, cạnh tệp dữ liệu, và câu trả
 // lời nói nó ở đâu.
@@ -57,6 +63,10 @@ var maxTảiVề int64 = 100 << 20
 // người khác. Chép tệp bằng tay trong lúc WAL đang mở thì chép về một tệp cụt,
 // vì phần mới nhất còn nằm ở tệp -wal chưa nhập vào.
 func backupExport(a *App, c *Ctx) (any, error) {
+	if !đangSaoLưu.TryLock() {
+		return nil, fmt.Errorf("%w: một bản sao lưu khác đang chạy, chờ nó xong", errUnavailable)
+	}
+	defer đangSaoLưu.Unlock()
 	dbPath, errPath := dbFilePath(a)
 	if errPath != nil {
 		return nil, errPath
@@ -66,13 +76,8 @@ func backupExport(a *App, c *Ctx) (any, error) {
 		`SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&cỡ); errCỡ != nil {
 		return nil, fmt.Errorf("hỏi cỡ cơ sở dữ liệu: %w", errCỡ)
 	}
-	đủ, trống, errĐĩa := dia.ĐủChỗ(dbPath, cỡ)
-	if errĐĩa != nil {
-		return nil, fmt.Errorf("hỏi chỗ trống của ổ đĩa: %w", errĐĩa)
-	}
-	if !đủ {
-		return nil, fmt.Errorf("%w: ổ đĩa còn %d MB, bản sao lưu cần %d MB và phải chừa 1 GB cho dữ liệu đang chạy",
-			errUnavailable, trống>>20, cỡ>>20)
+	if errĐĩa := dia.ĐủChỗ(dbPath, cỡ); errĐĩa != nil {
+		return nil, fmt.Errorf("%w: %v", errUnavailable, errĐĩa)
 	}
 	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
 	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.

@@ -5254,13 +5254,14 @@ async function saveReferral(){
 }
 function sysBackup(){
   return '<div class="card" style="max-width:720px;margin:0 auto"><div class="card-head"><div><h3>Sao lưu & phục hồi</h3><p>Xoá plugin là mất toàn bộ user, ví và key. Tạo bản sao lưu định kỳ và cất ở máy khác. Tệp trên 100 MB nằm lại trên máy chủ thay vì tải qua trình duyệt.</p></div></div><div class="card-pad" style="display:flex;flex-direction:column;gap:12px">'
-    + '<div>'+btn('Tạo bản sao lưu', 'primary', 'download', 'downloadBackup()')+'</div>'
+    + '<div>'+btn('<span>Tạo bản sao lưu</span>', 'primary', 'download', 'downloadBackup()', 'id="sao-luu"')+'</div>'
     + '<div class="note warn">Trang này chỉ kiểm tệp rồi đặt nó cạnh dữ liệu đang chạy. Dữ liệu chỉ được thay khi bạn dừng CPA và đổi tên tệp, theo các bước hiện ra sau khi gửi. Chỉ nhận tệp do chính plugin sao lưu.</div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="file" id="restore-file" accept=".db,.sqlite" style="width:auto">'+btn('Gửi tệp phục hồi', '', '', 'doRestore()')+'</div></div></div>';
 }
 async function downloadBackup(){
+  const nut = document.getElementById('sao-luu');
+  if (nut){ nut.disabled = true; nut.lastChild.textContent = 'Đang chụp dữ liệu…'; }
   try {
-    ok('Đang chụp dữ liệu');
     const r = await fetch(MGMT_BASE + '/backup', {headers:{'Authorization':'Bearer '+mgmtKey}});
     const laJSON = (r.headers.get('Content-Type') || '').includes('json');
     const d = laJSON ? await r.json().catch(() => ({})) : null;
@@ -5272,6 +5273,7 @@ async function downloadBackup(){
     a.click();
     ok('Đang tải bản sao lưu');
   } catch(e){ fail(e); }
+  finally { if (nut){ nut.disabled = false; nut.lastChild.textContent = 'Tạo bản sao lưu'; } }
 }
 /* tepTrenMayChu nói một tệp đang nằm ở đâu trên máy chủ và việc còn phải làm.
  * Hộp thoại chứ không phải thông báo: thông báo tự tắt, mà người đọc còn phải
