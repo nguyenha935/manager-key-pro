@@ -608,6 +608,9 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_attempt_unique ON attempts(key_id, auth_id, requested_at);
 CREATE INDEX IF NOT EXISTS idx_attempt_request ON attempts(request_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_time ON attempts(received_at DESC);
+-- Mỗi lần chốt tìm lượt chưa ghép của một cặp key và credential. Lượt ấy rất ít,
+-- còn cặp ấy có hàng chục nghìn lượt đã ghép, nên chỉ mục chỉ chứa phần chưa ghép.
+CREATE INDEX IF NOT EXISTS idx_attempt_orphan ON attempts(key_id, auth_id) WHERE request_id IS NULL;
 
 -- Bằng chứng ghép của từng lượt gọi. Bảng RIÊNG chứ không phải cột mới của
 -- attempts: thêm bảng không cần nâng bậc lược đồ, nên bản đang chạy vẫn lùi về
