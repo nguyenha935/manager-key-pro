@@ -70,18 +70,52 @@ const ScreenWait = 10 * time.Second
 var ErrScreenBusy = errors.New("hệ đang bận, thử lại sau ít giây")
 
 // Open mở tệp dữ liệu và áp lược đồ. Gọi lại trên tệp đã có là an toàn: mọi
-// câu lệnh trong schema.sql đều có IF NOT EXISTS.
+// câu lệnh trong schema.sql đều có IF NOT EXISTS, và khung nhìn được dựng lại
+// trong cùng giao dịch.
 func Open(path string) (*DB, error) {
 	if errFile := createPrivate(path); errFile != nil {
 		return nil, errFile
 	}
+	return mở(path, "&_pragma=journal_mode(WAL)", func(d *DB) error { return d.prepare(path) })
+}
+
+// OpenExisting mở một tệp dữ liệu đã có mà KHÔNG áp lược đồ và không nâng bậc:
+// đường của công cụ dòng lệnh, thứ có thể dựng từ bản mã khác với plugin đang
+// chạy trên chính tệp ấy.
+//
+// Nâng bậc là một chiều, nên một công cụ mới hơn mà tự nâng thì plugin đang chạy
+// không mở lại được tệp của mình. Vì vậy chỉ nhận đúng bậc, lệch chiều nào cũng
+// trả ErrSchemaMismatch.
+func OpenExisting(path string) (*DB, error) {
+	if _, errStat := os.Stat(path); errStat != nil {
+		return nil, fmt.Errorf("mở tệp dữ liệu: %w", errStat)
+	}
+	return mở(path, "", func(d *DB) error {
+		var version int
+		if errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version); errRow != nil {
+			return fmt.Errorf("%q không phải tệp dữ liệu của Manager Key Pro: %w", path, errRow)
+		}
+		if version != SchemaVersion {
+			return lệchBậc(version)
+		}
+		return nil
+	})
+}
+
+// lệchBậc nói cả hai con số: người đọc cần biết bên nào mới hơn.
+func lệchBậc(version int) error {
+	return fmt.Errorf("%w: tệp dữ liệu phiên bản %d, mã nguồn đọc phiên bản %d",
+		ErrSchemaMismatch, version, SchemaVersion)
+}
+
+func mở(path, pragma string, sẵnSàng func(*DB) error) (*DB, error) {
 	// _txlock=immediate cho giao dịch ghi giành khoá ngay từ đầu. Đây là điều
 	// kiện của phép chống ghi hai lần ở cửa chốt tiền: hai luồng cùng muốn
 	// chốt một request thì một luồng phải thấy xung đột NGAY, chứ không phải
 	// sau khi đã đọc xong và tưởng mình là người duy nhất.
 	dsn := fmt.Sprintf(
-		"file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate",
-		path)
+		"file:%s?_pragma=busy_timeout(5000)%s&_pragma=foreign_keys(ON)&_txlock=immediate",
+		path, pragma)
 	handle, errOpen := sql.Open("sqlite", dsn)
 	if errOpen != nil {
 		return nil, fmt.Errorf("mở sqlite %q: %w", path, errOpen)
@@ -91,7 +125,7 @@ func Open(path string) (*DB, error) {
 	handle.SetConnMaxLifetime(time.Hour)
 
 	db := &DB{sql: handle, screens: make(chan struct{}, ScreenSlots)}
-	if errPrepare := db.prepare(path); errPrepare != nil {
+	if errPrepare := sẵnSàng(db); errPrepare != nil {
 		if errClose := handle.Close(); errClose != nil {
 			return nil, fmt.Errorf("%w (và đóng kết nối: %v)", errPrepare, errClose)
 		}
@@ -130,6 +164,11 @@ func (d *DB) prepare(path string) error {
 	// cột chưa có trên bảng cũ, nên bậc nâng cấp phải chạy trước.
 	var version int
 	errRow := d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
+	// Tệp của bản mới hơn, hay của bản trước khi viết lại (bậc 37), thì dừng ngay ở
+	// đây: chưa câu lệnh nào ghi. Plugin đang phục vụ có thể đang mở chính tệp ấy.
+	if errRow == nil && (version < 1 || version > SchemaVersion) {
+		return lệchBậc(version)
+	}
 	if errRow == nil && version >= 1 && version < SchemaVersion {
 		d.chụpTrướcNâng(path, version)
 	}
@@ -259,14 +298,13 @@ func (d *DB) prepare(path string) error {
 		}
 		version = 22
 	}
-	if _, errExec := d.sql.Exec(schemaSQL); errExec != nil {
-		return fmt.Errorf("áp lược đồ: %w", errExec)
-	}
-	if errRow == nil && version == SchemaVersion {
-		if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
-			return errMig
-		}
-		return nil
+	// Một giao dịch, vì lược đồ XOÁ rồi dựng lại khung nhìn: chạy rời từng câu thì
+	// một lượt đọc của tiến trình khác rơi vào giữa không thấy khung nhìn đâu cả.
+	if errTx := d.Tx(func(tx *sql.Tx) error {
+		_, errExec := tx.Exec(schemaSQL)
+		return errExec
+	}); errTx != nil {
+		return fmt.Errorf("áp lược đồ: %w", errTx)
 	}
 	errRow = d.sql.QueryRow(`SELECT version FROM schema_meta WHERE id = 1`).Scan(&version)
 	switch {
@@ -276,22 +314,12 @@ func (d *DB) prepare(path string) error {
 			`INSERT INTO schema_meta (id, version) VALUES (1, ?)`, SchemaVersion); errStamp != nil {
 			return fmt.Errorf("đóng dấu phiên bản lược đồ: %w", errStamp)
 		}
-		if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
-			return errMig
-		}
-		return nil
 	case errRow != nil:
 		return fmt.Errorf("đọc phiên bản lược đồ: %w", errRow)
 	case version != SchemaVersion:
-		// Nói thẳng thay vì đoán. Tệp của bản cũ mang phiên bản 37; mở nó bằng
-		// mã này sẽ đọc sai mọi bảng, nên dừng ở đây là đúng.
-		return fmt.Errorf("%w: tệp dữ liệu phiên bản %d, mã nguồn đọc phiên bản %d",
-			ErrSchemaMismatch, version, SchemaVersion)
+		return lệchBậc(version)
 	}
-	if errMig := migrateExtraV1(context.Background(), d.sql); errMig != nil {
-		return errMig
-	}
-	return nil
+	return migrateExtraV1(context.Background(), d.sql)
 }
 
 // chụpTrướcNâng cất một bản nguyên vẹn của tệp dữ liệu trước khi nâng lược đồ,

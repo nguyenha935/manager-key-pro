@@ -60,12 +60,35 @@ nhận giá trị.
 `)
 }
 
-// openDB mở tệp dữ liệu mới và áp lược đồ.
+// openDB mở một tệp dữ liệu ĐÃ CÓ.
+//
+// Công cụ này dựng một lần rồi nằm trên máy, còn plugin thì cập nhật, nên hai bên
+// có thể lệch bản. Lệch là dừng: mkpctl không bao giờ tự nâng bậc hay áp lược đồ
+// của nó lên tệp plugin đang chạy, kể cả với một lệnh chỉ thử như --dry-run.
 func openDB(path string) (*store.DB, error) {
 	if path == "" {
 		return nil, errors.New("thiếu --db")
 	}
-	return store.Open(path)
+	db, err := store.OpenExisting(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("không có tệp dữ liệu %s; lệnh init-admin mới tạo tệp mới", path)
+	case errors.Is(err, store.ErrSchemaMismatch):
+		return nil, fmt.Errorf("%w. Chưa có gì bị thay đổi. Dựng lại mkpctl từ đúng bản mã của plugin đang chạy rồi chạy lại", err)
+	}
+	return db, err
+}
+
+// openOrCreateDB dành cho init-admin, lệnh duy nhất được dựng tệp mới. Tệp rỗng
+// cũng là tệp mới.
+func openOrCreateDB(path string) (*store.DB, error) {
+	if path == "" {
+		return nil, errors.New("thiếu --db")
+	}
+	if info, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
+		return store.Open(path)
+	}
+	return openDB(path)
 }
 
 // secretFromEnv đọc khoá mã hoá từ biến môi trường.
@@ -104,7 +127,7 @@ func initAdmin(args []string) error {
 	if *username == "" || *password == "" {
 		return errors.New("thiếu --username hoặc --password")
 	}
-	db, errOpen := openDB(*dbPath)
+	db, errOpen := openOrCreateDB(*dbPath)
 	if errOpen != nil {
 		return errOpen
 	}
