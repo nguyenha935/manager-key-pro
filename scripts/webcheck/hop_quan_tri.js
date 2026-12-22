@@ -136,7 +136,22 @@ const fetch = async (url, o = {}) => {
   }
   la('mở lại tài khoản thì gửi ngay', (await lam(`await setUserStatus('u_1', 'active')`)).gui, [['/users/status', { id: 'u_1', status: 'active' }]]);
 
+  /* ===== Nạp ví: hộp người dùng đang mở thấy số dư mới, chữ gõ dở còn nguyên ===== */
+  TRA['/users'] = { users: [{ id: 'u_1', username: 'khach', status: 'active', balance: 1000000 }] };
+  TRA['/users/recharge'] = { user_id: 'u_1', balance: 11000000 };
+  const nap = async tien => { await lam(`rechargeUser('u_1')`); dat({ 'rc-amt': tien }); return lam(`await doRecharge('u_1')`); };
+  await lam(`await navigate('users')`);
+  const tuDanhSach = await nap('10');
+  la('nạp từ danh sách, không có hộp nào mở', [than(tuDanhSach, '/users/recharge').amount, tuDanhSach.ve.includes('Không thực hiện được')], [10000000, false]);
+  await lam(`await openUserManage('u_1')`);
+  let oSoDu;
+  const timO = t.document.getElementById;
+  t.document.getElementById = id => { const o = timO(id); if (id === 'um-balance') oSoDu = o; return o; };
+  const tuHop = await nap('10');
+  la('nạp từ tab Thông tin: số dư đang hiện, và tab có bị vẽ lại không', [oSoDu && oSoDu.textContent, tuHop.ve.includes('id="us-limit"')], ['$11', false]);
+  la('số dư ở tab Ví sau khi nạp', /Số dư ví<\/p><b[^>]*>([^<]*)</.exec((await lam(`umPick('wallet')`)).ve)?.[1], '$11');
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

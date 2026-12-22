@@ -2607,7 +2607,17 @@ function rechargeUser(id){
 async function doRecharge(id){
   const amt = Math.round((parseFloat(String(val('rc-amt')).replace(',', '.'))||0)*1e6);
   if (!amt){ bad('Nhập số tiền khác 0'); return; }
-  try { const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()}); closeDialog(); ok('Đã nạp ví', 'Số dư mới '+money(r.balance)); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
+  try {
+    const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()});
+    closeDialog(); ok('Đã nạp ví', 'Số dư mới '+money(r.balance));
+    /* Hộp người dùng còn mở bên dưới: thay đúng con số, vì vẽ lại cả tab là mất chữ đang gõ dở. */
+    if (umUser && umUser.id === id){
+      umUser.balance = r.balance;
+      const so = document.getElementById('um-balance');
+      if (so) so.textContent = money(r.balance);
+    }
+    navigate(currentPage, currentKeyID);
+  } catch(e){ fail(e); }
 }
 /* ===== Quản lý một user: dialog có tab ===== */
 let umTab = 'info';
@@ -2660,7 +2670,7 @@ function umInfo(u){
     + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? (u.telegram_username || u.telegram_name ? tgDanhTinh(u) : pill('Telegram', 'info'))+' <span class="muted mono" style="font-size:11px">ID '+esc(u.telegram_id)+'</span>' : 'Chưa liên kết')+'</div>')+'</div>'
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
-    + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'
+    + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" id="um-balance" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'
     + '<div class="f6">'+ctl('Đặt lại mật khẩu (trống = không đổi)', inp('us-pass', '', '••••••••', 'password', 'autocomplete="new-password"'))
       + (u.telegram_id ? '<span class="help">Đặt lại mật khẩu không gỡ Telegram: người giữ Telegram này vẫn đăng nhập được. Không phải của khách thì bấm Gỡ Telegram.</span>' : '')+'</div>'
     + '<div class="f6">'+ctl('Sai mật khẩu', '<div class="ro">'+fmtInt(u.failed_logins||0)+' lần trong cửa sổ hiện tại'+(userLocked(u) ? ' · Khoá tới '+fmtShortDate(u.locked_until) : '')+'</div>')+'</div>'
@@ -2703,7 +2713,7 @@ async function saveUserInfo(id){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(e.key_id)+')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
-  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
+  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" id="um-balance" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
     + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
 }
 function umKeys(keys){
