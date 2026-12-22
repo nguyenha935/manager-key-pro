@@ -112,7 +112,7 @@ func TestClaudeKhôngCóAccessTokenThìKhôngPhảiLỗi(t *testing.T) {
 	}
 }
 
-// Kimi cho số TUYỆT ĐỐI, nên nó quy ra phần trăm và trừ tại chỗ được.
+// Kimi cho số TUYỆT ĐỐI, nên nó quy ra phần trăm được.
 func TestKimiĐọcSốTuyệtĐối(t *testing.T) {
 	than := `{
 	  "usage": {"limit": 1500, "used": 300, "resetTime": "2026-09-22T00:00:00Z"},
@@ -151,7 +151,7 @@ func TestKimiĐọcSốTuyệtĐối(t *testing.T) {
 	if got, ok := theo["7d"].PercentUsed(); !ok || got != 5 {
 		t.Errorf("bể 7d ra (%v, %v), muốn (5, true)", got, ok)
 	}
-	// Đại lượng phải là lượt gọi, vì đó là điều kiện để trừ tại chỗ được.
+	// Đại lượng phải là lượt gọi, đúng thứ Kimi khai.
 	if theo["code_7d"].Dimension != DimRequest {
 		t.Errorf("đại lượng = %q, muốn request", theo["code_7d"].Dimension)
 	}

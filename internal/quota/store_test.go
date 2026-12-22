@@ -90,119 +90,30 @@ func TestDòThấtBạiGiữNguyênConSốCũVàTiếnMốcThử(t *testing.T) {
 // trả 429.
 func TestSànBaMươiGiâyTínhCảLầnThửLỗi(t *testing.T) {
 	r := Row{AttemptedAt: 100_000, Observation: Observation{ObservedAt: 0}}
-	if DueForProbe(r, 120_000) {
+	if anyDue([]Row{r}, 120_000, false, tuổiDài) {
 		t.Error("mới thử hai mươi giây trước mà đã cho dò lại")
 	}
-	if !DueForProbe(r, 131_000) {
+	if !anyDue([]Row{r}, 131_000, false, tuổiDài) {
 		t.Error("đã qua ba mươi giây mà vẫn chặn")
 	}
 }
 
-// Có con số còn hạn thì KHÔNG dò lại. Giữa kỳ là việc của phép đếm tại chỗ.
+// Vừa đọc xong và còn hạn thì KHÔNG dò lại; qua mốc làm mới thì dò.
 func TestCònHạnThìKhôngDòLại(t *testing.T) {
 	now := int64(1_000_000)
 	con := Row{
 		AttemptedAt: now - 60_000,
 		Observation: Observation{ObservedAt: now - 60_000, ResetAt: now + 3_600_000},
 	}
-	if DueForProbe(con, now) {
+	if anyDue([]Row{con}, now, false, tuổiDài) {
 		t.Error("bản chụp còn hạn mà vẫn dò lại")
 	}
 	het := Row{
 		AttemptedAt: now - 60_000,
 		Observation: Observation{ObservedAt: now - 60_000, ResetAt: now - 1},
 	}
-	if !DueForProbe(het, now) {
+	if !anyDue([]Row{het}, now, false, tuổiDài) {
 		t.Error("bản chụp đã qua mốc làm mới mà không dò lại")
-	}
-}
-
-// Phép đếm tại chỗ neo vào mốc của bản chụp, KHÔNG đếm cả lịch sử.
-//
-// Đây là bài học 9router ghi ở lifetimeStartedAt: thiếu mốc neo thì một
-// credential chạy nhiều tháng bị coi là cạn ngay giây đầu tiên bật trần.
-func TestĐếmTạiChỗNeoVàoMốcBảnChụp(t *testing.T) {
-	db := mởDB(t)
-	// Ba lượt TRƯỚC mốc neo, hai lượt SAU.
-	thêmDòngChốt(t, db, "cre-1", 1_000, 100)
-	thêmDòngChốt(t, db, "cre-1", 2_000, 100)
-	thêmDòngChốt(t, db, "cre-1", 3_000, 100)
-	thêmDòngChốt(t, db, "cre-1", 11_000, 100)
-	thêmDòngChốt(t, db, "cre-1", 12_000, 100)
-
-	got, err := CountSince(db, "cre-1", 10_000)
-	if err != nil {
-		t.Fatalf("đếm: %v", err)
-	}
-	if got.Requests != 2 {
-		t.Errorf("đếm được %d lượt, muốn 2 — ba lượt trước mốc neo KHÔNG được tính",
-			got.Requests)
-	}
-	if got.Tokens != 200 {
-		t.Errorf("đếm được %d token, muốn 200", got.Tokens)
-	}
-}
-
-func TestĐếmTạiChỗChỉVàoKhiNhàCungCấpKhôngKhaiMứcDùng(t *testing.T) {
-	db := mởDB(t)
-	thêmDòngChốt(t, db, "cre-1", 11_000, 100)
-	thêmDòngChốt(t, db, "cre-1", 12_000, 100)
-
-	// Nhà cung cấp KHAI mức dùng: con số của họ thắng, vì nó gồm cả phần tiêu
-	// qua đường khác mà MKP không thấy.
-	khai := FromUsedTotal(300, 400, DimRequest)
-	khai.AuthID = "cre-1"
-	khai.ObservedAt = 10_000
-	khai.Source = "probe:thử"
-	got, err := ApplyLocal(db, khai, 13_000)
-	if err != nil {
-		t.Fatalf("áp phép đếm tại chỗ: %v", err)
-	}
-	if pct, _ := got.PercentUsed(); pct != 75 {
-		t.Errorf("nhà cung cấp khai 300 trên 400 mà ra %v phần trăm, muốn giữ 75", pct)
-	}
-	if got.Source != "probe:thử" {
-		t.Errorf("nguồn = %q, muốn giữ nguyên vì không dùng phép đếm tại chỗ", got.Source)
-	}
-
-	// Nhà cung cấp KHÔNG khai mức dùng: phép đếm tại chỗ vào thay, và nguồn
-	// phải nói rõ đây là số tự suy.
-	im := FromUsedTotal(0, 400, DimRequest)
-	im.AuthID = "cre-1"
-	im.ObservedAt = 10_000
-	im.Source = "probe:thử"
-	got, err = ApplyLocal(db, im, 13_000)
-	if err != nil {
-		t.Fatalf("áp phép đếm tại chỗ: %v", err)
-	}
-	if got.Used != 2 {
-		t.Errorf("mức dùng = %v, muốn 2 lượt MKP tự đếm", got.Used)
-	}
-	if pct, _ := got.PercentUsed(); pct != 0.5 {
-		t.Errorf("2 trên 400 ra %v phần trăm, muốn 0,5", pct)
-	}
-	if got.Source != "probe:thử+local" {
-		t.Errorf("nguồn = %q, muốn nói rõ có phần tự suy", got.Source)
-	}
-}
-
-func TestKhôngCóMẫuSốThìPhépĐếmTạiChỗKhôngLàmGì(t *testing.T) {
-	db := mởDB(t)
-	thêmDòngChốt(t, db, "cre-1", 11_000, 100)
-	// codex và antigravity chỉ cho phần trăm, không cho mẫu số: không quy được
-	// một lượt thành bao nhiêu phần trăm, nên KHÔNG được đoán.
-	o := FromRemainingPercent(60, DimPercent)
-	o.AuthID = "cre-1"
-	o.ObservedAt = 10_000
-	got, err := ApplyLocal(db, o, 13_000)
-	if err != nil {
-		t.Fatalf("áp phép đếm tại chỗ: %v", err)
-	}
-	if pct, _ := got.PercentUsed(); pct != 40 {
-		t.Errorf("ra %v phần trăm, muốn giữ nguyên 40 của nhà cung cấp", pct)
-	}
-	if got.Used != 0 {
-		t.Errorf("mức dùng = %v, muốn 0 vì không có mẫu số để đếm vào", got.Used)
 	}
 }
 
@@ -307,20 +218,20 @@ func TestKhôngCóMụcTiêuThìKhôngGọiRaNgoài(t *testing.T) {
 func TestThấtBạiNhiềuLầnThìGiãnKhoảngNghỉ(t *testing.T) {
 	// Ba lần lỗi: sàn là 30 giây nhân 2^3, tức bốn phút.
 	r := Row{FailCount: 3, AttemptedAt: 1_000_000}
-	if DueForProbe(r, 1_000_000+2*60_000) {
+	if anyDue([]Row{r}, 1_000_000+2*60_000, false, tuổiDài) {
 		t.Error("hai phút sau ba lần lỗi đã cho dò lại")
 	}
-	if !DueForProbe(r, 1_000_000+5*60_000) {
+	if !anyDue([]Row{r}, 1_000_000+5*60_000, false, tuổiDài) {
 		t.Error("năm phút sau ba lần lỗi vẫn chưa cho dò lại")
 	}
 	// Số mũ chặn ở tám, nên khoảng nghỉ không bao giờ dài hơn hai giờ mười
 	// phút: một credential hỏng hẳn vẫn tự sống lại được trong ngày mà không
 	// cần ai bấm gì. Đây là phép kiểm canh chính cái chặn ấy.
 	lâu := Row{FailCount: 50, AttemptedAt: 1_000_000}
-	if DueForProbe(lâu, 1_000_000+60*60*1000) {
+	if anyDue([]Row{lâu}, 1_000_000+60*60*1000, false, tuổiDài) {
 		t.Error("một giờ sau năm mươi lần lỗi đã cho dò lại")
 	}
-	if !DueForProbe(lâu, 1_000_000+3*60*60*1000) {
+	if !anyDue([]Row{lâu}, 1_000_000+3*60*60*1000, false, tuổiDài) {
 		t.Error("ba giờ sau vẫn chưa cho dò lại, cái chặn ở tám không ăn")
 	}
 }
@@ -332,10 +243,10 @@ func TestThấtBạiNhiềuLầnThìGiãnKhoảngNghỉ(t *testing.T) {
 // nhất. Chỉ sàn ba mươi giây áp lên họ.
 func TestNútDòTayChỉChịuSànBaMươiGiây(t *testing.T) {
 	r := Row{FailCount: 8, AttemptedAt: 1_000_000}
-	if DueForProbeNow(r, 1_000_000+10_000) {
+	if anyDue([]Row{r}, 1_000_000+10_000, true, tuổiDài) {
 		t.Error("mười giây sau đã cho bấm dò lại")
 	}
-	if !DueForProbeNow(r, 1_000_000+31_000) {
+	if !anyDue([]Row{r}, 1_000_000+31_000, true, tuổiDài) {
 		t.Error("ba mươi một giây sau vẫn khóa nút dò tay")
 	}
 	// Và nó cũng bỏ qua phép hỏi "bản chụp còn tươi không": người bấm nút
@@ -343,10 +254,10 @@ func TestNútDòTayChỉChịuSànBaMươiGiây(t *testing.T) {
 	tươi := Row{AttemptedAt: 1_000_000, Observation: Observation{
 		ObservedAt: 1_000_000, ResetAt: 9_000_000_000_000}}
 	tươi.ObservedAt = 1_000_000
-	if DueForProbe(tươi, 1_000_000+60_000) {
+	if anyDue([]Row{tươi}, 1_000_000+60_000, false, tuổiDài) {
 		t.Error("vòng định kỳ dò lại một bản chụp còn tươi")
 	}
-	if !DueForProbeNow(tươi, 1_000_000+60_000) {
+	if !anyDue([]Row{tươi}, 1_000_000+60_000, true, tuổiDài) {
 		t.Error("nút dò tay không dò lại được bản chụp còn tươi")
 	}
 }

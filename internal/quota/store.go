@@ -148,18 +148,6 @@ func LoadAll(db *store.DB) ([]Row, error) {
 	return scanRows(rows, "")
 }
 
-// DueForProbe nói đã tới lúc dò lại credential này chưa.
-//
-// Ba cửa, theo đúng thứ tự:
-//
-//  1. Sàn ba mươi giây tính từ lần THỬ gần nhất, kể cả lần thử lỗi.
-//  2. Chưa có con số nào thì dò.
-//  3. Có con số rồi thì chỉ dò lại khi bản chụp đã hết hạn, tức đã qua mốc
-//     làm mới của nhà cung cấp. Giữa kỳ thì phép đếm tại chỗ lo.
-func DueForProbe(r Row, now int64) bool {
-	return dueForProbe(r, now, false)
-}
-
 // ClearFailureMark xoá dấu ghi rằng những lần dò trước đã hỏng.
 //
 // Chỉ gọi sau một lần dò THÀNH CÔNG. Dấu ấy không phải một bể hạn mức: nó
@@ -191,30 +179,6 @@ func ClearFailureMark(db *store.DB, authID string) error {
 		return fmt.Errorf("xoá dấu dò thất bại: %w", err)
 	}
 	return nil
-}
-
-// DueForProbeNow là cửa của người vận hành bấm nút dò.
-//
-// Nó bỏ qua phần giãn theo số lần thất bại và bỏ qua phép hỏi "bản chụp còn
-// tươi không": người bấm nút đang muốn một con số MỚI, thường là vừa sau khi
-// họ sửa xong credential. Chỉ sàn ba mươi giây còn áp, để một người bấm liên
-// tục không biến thành một loạt lời gọi vào nhà cung cấp.
-func DueForProbeNow(r Row, now int64) bool {
-	return dueForProbe(r, now, true)
-}
-
-func dueForProbe(r Row, now int64, tay bool) bool {
-	sàn := SànThửLại(r.FailCount)
-	if tay {
-		sàn = MinRetryMillis
-	}
-	if r.AttemptedAt > 0 && now-r.AttemptedAt < sàn {
-		return false
-	}
-	if tay || r.ObservedAt <= 0 {
-		return true
-	}
-	return r.Observation.Stale(now)
 }
 
 // SànThửLại giãn khoảng nghỉ theo số lần thất bại liên tiếp.

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -98,7 +100,7 @@ func refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
 			rep.Lỗi++
 			continue
 		}
-		if !anyDue(rows, now, tay) {
+		if !anyDue(rows, now, tay, tuổiĐọcLại(db, t.AuthID, prober.Cadence(), rows)) {
 			rep.ChưaĐếnH++
 			continue
 		}
@@ -145,15 +147,6 @@ func probeOne(ctx context.Context, db *store.DB, h Host, p Prober,
 		if o.Source == "" {
 			o.Source = p.Kind()
 		}
-		// Nhà cung cấp không khai mức đã dùng thì phép đếm tại chỗ vào thay.
-		// Nó neo vào ObservedAt của chính bản chụp, nên nó chỉ tính phần tiêu
-		// SAU lần đọc thật: thu thiếu chứ không thu vượt.
-		merged, errLocal := ApplyLocal(db, o, now)
-		if errLocal != nil {
-			log.Printf("[mkp] đếm mức dùng tại chỗ %s: %v", t.AuthID, errLocal)
-		} else {
-			o = merged
-		}
 		if _, ok := o.PercentUsed(); ok {
 			rep.CóSố++
 		} else {
@@ -188,16 +181,19 @@ func credIndex(t Target) string {
 // Mốc thử lấy cái MUỘN NHẤT và số lần lỗi lấy cái NHIỀU NHẤT trong các hàng:
 // một lần thử là một lần thử cho cả credential, vì cả credential chỉ có một
 // lời gọi ra ngoài.
-func anyDue(rows []Row, now int64, tay bool) bool {
+//
+// tuổi là tuổi tối đa của một con số dò được. Mốc làm mới của nhà cung cấp chỉ nói bao giờ
+// hạn mức VỀ ĐẦY, không nói con số còn đúng: bể tháng của kiro từng được đọc một lần ngay
+// sau mốc ấy, lúc gần như chưa tiêu gì, rồi đứng nguyên cả tháng, nên trần phần trăm dựa
+// vào nó không bao giờ chạm.
+func anyDue(rows []Row, now int64, tay bool, tuổi time.Duration) bool {
 	if len(rows) == 0 {
 		// Chưa dò lần nào.
 		return true
 	}
-	var thửMuộnNhất, lỗiNhiềuNhất int64
+	thửMuộnNhất := thửLầnCuối(rows)
+	var lỗiNhiềuNhất int64
 	for _, r := range rows {
-		if r.AttemptedAt > thửMuộnNhất {
-			thửMuộnNhất = r.AttemptedAt
-		}
 		if r.FailCount > lỗiNhiềuNhất {
 			lỗiNhiềuNhất = r.FailCount
 		}
@@ -217,5 +213,47 @@ func anyDue(rows []Row, now int64, tay bool) bool {
 			return true
 		}
 	}
-	return false
+	// Số cũ phải là số quy ra được phần trăm, vì chỉ số ấy đem so với trần; tiêu đề phản hồi
+	// vừa đọc lại nó thì không cần gọi ai.
+	hạn := now - tuổi.Milliseconds()
+	return thửMuộnNhất <= hạn && slices.ContainsFunc(rows, func(r Row) bool {
+		_, cóSố := r.PercentUsed()
+		return cóSố && !r.Unlimited && r.ObservedAt <= hạn
+	})
+}
+
+// thửLầnCuối là mốc lần GỌI gần nhất vào nhà cung cấp. Nguồn bị động không dịch mốc này.
+func thửLầnCuối(rows []Row) int64 {
+	var out int64
+	for _, r := range rows {
+		out = max(out, r.AttemptedAt)
+	}
+	return out
+}
+
+// Tuổi tối đa của một con số dò được, xem tuổiĐọcLại.
+const (
+	tuổiNgắn = 30 * time.Minute
+	tuổiDài  = 6 * time.Hour
+)
+
+// tuổiĐọcLại chọn tuổi tối đa cho số của một credential: nửa giờ khi bể ngắn hạn và
+// credential đã phục vụ lượt nào từ lần đọc trước, sáu giờ cho mọi trường hợp còn lại.
+//
+// Credential nằm yên thì con số của nó gần như không đổi, nên hỏi dày chỉ làm phiền nhà
+// cung cấp. Sáu giờ vẫn cần, vì tài khoản có khi được dùng ở nơi khác. Trần mỗi lượt và
+// khoảng nghỉ sau thất bại áp như cũ.
+func tuổiĐọcLại(db *store.DB, authID string, c Cadence, rows []Row) time.Duration {
+	if c != CadenceShort {
+		return tuổiDài
+	}
+	var dùng bool
+	if err := db.SQL().QueryRow(`SELECT EXISTS (SELECT 1 FROM settlements WHERE auth_id = ? AND settled_at > ?)`,
+		authID, thửLầnCuối(rows)).Scan(&dùng); err != nil {
+		log.Printf("[mkp] đọc lượt dùng của %s: %v", authID, err)
+	}
+	if dùng {
+		return tuổiNgắn
+	}
+	return tuổiDài
 }

@@ -262,7 +262,7 @@ func (s *Service) fetchList(ctx context.Context, u upstream, endpoint, auth stri
 		req.Header.Set(k, v)
 	}
 	setAuth(req.Header, auth, u.APIKey)
-	resp, err := s.client(u.ProxyURL).Do(req)
+	resp, err := s.clients.For(u.ProxyURL).Do(req)
 	if err != nil {
 		return 0, nil, scrub(err.Error())
 	}

@@ -499,11 +499,11 @@ func BindingUsage(db *store.DB, keyID string, b Binding) (int64, error) {
 	if b.CapWindowHours > 0 {
 		since = store.Now() - b.CapWindowHours*3600*1000
 	}
+	where, args := plans.SettledByAccount(b.AccountRef)
 	var used int64
 	errRow := db.SQL().QueryRow(`SELECT `+column+` FROM settlements
-		 WHERE key_id = ? AND settled_at >= ?
-		   AND (auth_id = ? OR auth_id LIKE ? OR ? LIKE '%:' || auth_id)`,
-		keyID, since, b.AccountRef, "%:"+b.AccountRef, b.AccountRef).Scan(&used)
+		 WHERE key_id = ? AND settled_at >= ? AND `+where,
+		append([]any{keyID, since}, args...)...).Scan(&used)
 	if errRow != nil {
 		return 0, fmt.Errorf("đọc phần đã dùng của ràng buộc %s: %w", b.AccountRef, errRow)
 	}
@@ -623,6 +623,9 @@ func ForgetCursor(keyID string) {
 //   - phần đuôi trần, là tên tệp xác thực của credential dạng OAuth.
 //
 // Khớp hai chiều: ràng buộc lưu dạng đầy đủ mà ứng viên trần, hoặc ngược lại.
+//
+// Trần của ràng buộc đếm bằng plans.SettledByAccount, và hai bên phải khớp cùng một tập
+// khoá: khoá được chạy mà không được đếm là trần không bao giờ chạm.
 func candidateMatches(candidateID, accountRef, provider string) bool {
 	candidateID = strings.TrimSpace(candidateID)
 	accountRef = strings.TrimSpace(accountRef)

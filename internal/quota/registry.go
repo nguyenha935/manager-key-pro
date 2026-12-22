@@ -43,14 +43,11 @@ type Prober interface {
 type Cadence string
 
 const (
-	// CadenceShort: cửa sổ tính bằng giờ (codex 5 giờ). Dò lại tại mốc reset,
-	// và sớm hơn khi phép đếm tại chỗ cho thấy đã tiêu nhiều.
+	// CadenceShort: cửa sổ tính bằng giờ (codex 5 giờ). Đọc lại dày khi credential đang
+	// được dùng, xem tuổiĐọcLại.
 	CadenceShort Cadence = "short"
-	// CadenceLong: cửa sổ tính bằng tuần hoặc tháng (kiro, github). Dò tại mốc
-	// reset, giữa kỳ dựa vào phép đếm tại chỗ.
+	// CadenceLong: cửa sổ tính bằng tuần hoặc tháng (kiro). Đọc lại thưa.
 	CadenceLong Cadence = "long"
-	// CadenceBalance: số dư tiền, không có chu kỳ. Nhịp chậm cố định.
-	CadenceBalance Cadence = "balance"
 )
 
 // Credential là những gì một probe cần biết về một credential.

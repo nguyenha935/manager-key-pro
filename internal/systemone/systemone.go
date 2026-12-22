@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
+	"github.com/nguyenha935/manager-key-pro/internal/upstreamhttp"
 )
 
 const (
@@ -33,27 +33,30 @@ type Service struct {
 	ConfigPath func() string
 	Secret     []byte
 
-	mu         sync.Mutex
-	cache      catalog.HostCache
-	transports map[string]*http.Transport
-	cool       map[string]int64
+	mu      sync.Mutex
+	cache   catalog.HostCache
+	clients upstreamhttp.Clients
+	cool    map[string]int64
 }
 
 func New(db *store.DB, engine *request.Engine, configPath func() string) *Service {
 	return &Service{
 		DB: db, Engine: engine, ConfigPath: configPath,
-		transports: map[string]*http.Transport{},
-		cool:       map[string]int64{},
+		cool: map[string]int64{},
 	}
 }
 
 var errNoConfig = errors.New("chưa tìm thấy config.yaml của CPA")
 
-func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
-	path := ""
-	if s.ConfigPath != nil {
-		path = strings.TrimSpace(s.ConfigPath())
+func (s *Service) configPath() string {
+	if s.ConfigPath == nil {
+		return ""
 	}
+	return strings.TrimSpace(s.ConfigPath())
+}
+
+func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
+	path := s.configPath()
 	if path == "" {
 		return catalog.HostCredentials{}, errNoConfig
 	}
@@ -70,11 +73,7 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 	}
 	host, _ := s.hostCredentials()
 	return extraprov.FetchModels(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
-		p := strings.TrimSpace(proxy)
-		if p == "" {
-			p = host.ProxyURL
-		}
-		return s.client(p)
+		return s.clients.For(proxy, host.ProxyURL)
 	}, req)
 }
 
@@ -82,34 +81,8 @@ func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequ
 func (s *Service) CheckKeys(ctx context.Context, sourceID string) (extraprov.KeyCheckResult, error) {
 	host, _ := s.hostCredentials()
 	return extraprov.CheckOwnKeys(ctx, s.DB, s.Secret, host, func(proxy string) *http.Client {
-		p := strings.TrimSpace(proxy)
-		if p == "" {
-			p = host.ProxyURL
-		}
-		return s.client(p)
+		return s.clients.For(proxy, host.ProxyURL)
 	}, extraprov.KindSystemOne, sourceID)
-}
-
-func (s *Service) client(proxy string) *http.Client {
-	proxy = strings.TrimSpace(proxy)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tr, ok := s.transports[proxy]
-	if !ok {
-		tr = &http.Transport{
-			MaxIdleConnsPerHost: 8,
-			IdleConnTimeout:     90 * time.Second,
-		}
-		if proxy != "" {
-			if u, err := url.Parse(proxy); err == nil && u.Host != "" {
-				tr.Proxy = http.ProxyURL(u)
-			} else {
-				logf("proxy của một nguồn không đọc được, gọi thẳng")
-			}
-		}
-		s.transports[proxy] = tr
-	}
-	return &http.Client{Transport: tr}
 }
 
 func (s *Service) cooling(id string, now int64) (bool, int64) {

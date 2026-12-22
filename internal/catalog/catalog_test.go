@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -485,5 +487,33 @@ func TestServedLookupNhanMucSuyLuan(t *testing.T) {
 		if got, _ := lookup(tên); got != muốn {
 			t.Errorf("%s: phục vụ %v, muốn %v", tên, got, muốn)
 		}
+	}
+}
+
+// TestHaiLuotLamTuoiKhongChongNhau: nút quét lại và lượt làm tươi khi CPA nạp cấu hình có thể
+// tới cùng lúc. Lượt sau chờ lượt trước, không tranh khoá ghi với nó.
+func TestHaiLuotLamTuoiKhongChongNhau(t *testing.T) {
+	db := openTestDB(t)
+	var đang, chồng, lượt atomic.Int64
+	cfg := Config{FetchHostAuths: func() ([]HostAuth, error) {
+		if đang.Add(1) > 1 {
+			chồng.Add(1)
+		}
+		time.Sleep(20 * time.Millisecond)
+		đang.Add(-1)
+		lượt.Add(1)
+		return []HostAuth{{ID: "a.json", Provider: "codex"}}, nil
+	}}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := Refresh(context.Background(), db, cfg, true); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if chồng.Load() != 0 || lượt.Load() != 4 {
+		t.Errorf("%d lần chồng nhau, %d lượt; muốn 0 và 4", chồng.Load(), lượt.Load())
 	}
 }

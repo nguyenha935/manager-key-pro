@@ -114,6 +114,21 @@ func parseSetup(data []byte) (setupMsg, error) {
 	return setupMsg{raw: raw, model: model, handle: strings.TrimSpace(resume.Handle)}, nil
 }
 
+// pointsAway nói setup trỏ tới một thứ có sẵn trong tài khoản Google nào đó: tệp, bộ nhớ
+// đệm, hay phiên cũ. Khi ấy câu "permission denied" có khi nói về thứ đó chứ không về
+// khoá, xem extraprov.VerdictOf.
+func (m setupMsg) pointsAway() bool {
+	if m.handle != "" {
+		return true
+	}
+	for _, v := range m.raw {
+		if bytes.Contains(v, []byte(`"fileUri"`)) || bytes.Contains(v, []byte(`"file_uri"`)) {
+			return true
+		}
+	}
+	return m.raw["cachedContent"] != nil || m.raw["cached_content"] != nil
+}
+
 // forUpstream viết lại setup với tên gửi nhà cung cấp. Chỉ trường model đổi.
 func (m setupMsg) forUpstream(upstream string) ([]byte, error) {
 	raw := make(map[string]json.RawMessage, len(m.raw))

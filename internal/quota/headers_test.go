@@ -92,7 +92,7 @@ func TestĐọcĐượcCảCửaSổNămGiờVàCửaSổTuần(t *testing.T) {
 	}
 }
 
-// Anthropic cho số TUYỆT ĐỐI theo lượt gọi, nên trừ tại chỗ được.
+// Anthropic cho số TUYỆT ĐỐI theo lượt gọi.
 func TestĐọcTiêuĐềAnthropicThật(t *testing.T) {
 	now := int64(1_790_000_000_000)
 	obs := FromHeaders(map[string][]string{

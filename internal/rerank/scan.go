@@ -1,6 +1,7 @@
 package rerank
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -37,7 +38,15 @@ type ScanReport struct {
 
 func (s *Service) Scan() (ScanReport, error) {
 	report := ScanReport{At: store.Now(), Path: s.configPath()}
-	units, host, err := s.scanUnits()
+	// Đọc chặt, xem HostCache.Serving.
+	host, err := s.credentials()
+	if errors.Is(err, errNoConfig) {
+		err = nil
+	}
+	var units []extraprov.ScanUnit
+	if err == nil {
+		units, err = s.unitsFrom(host)
+	}
 	if err != nil {
 		report.Error = err.Error()
 		s.setLast(report)

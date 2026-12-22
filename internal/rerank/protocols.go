@@ -106,7 +106,7 @@ func (s *Service) invoke(ctx context.Context, c catalog.ConfigCredential, global
 	if endpoint == "" {
 		return callResult{message: "nguồn này chưa khai địa chỉ gốc"}
 	}
-	cli := s.client(c.ProxyURL, globalProxy)
+	cli := s.clients.For(c.ProxyURL, globalProxy)
 	switch protocol {
 	case ProtocolCohere:
 		return callCohere(ctx, cli, endpoint, c, t.Upstream, req)

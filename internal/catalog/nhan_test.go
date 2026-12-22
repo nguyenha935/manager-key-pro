@@ -92,7 +92,18 @@ func TestLamTuoiSuaNhanChupLaDuoiMaBam(t *testing.T) {
 		t.Fatalf("làm tươi: %v", err)
 	}
 
+	// Phép sửa đọc cả bảng request nên chỉ chạy một lần: hàng tới sau lần ấy không bị đụng.
+	if _, err := db.SQL().Exec(`
+		INSERT INTO requests (request_id, key_id, user_id, started_at, selected_auth_id, auth_label)
+		VALUES ('r5', 'k', 'u', ?, ?, ?)`, store.Now(), id, id[len(id)-4:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(context.Background(), db, Config{HostConfigPath: path, AuthDirs: []string{t.TempDir()}}, true); err != nil {
+		t.Fatal(err)
+	}
+
 	for req, muon := range map[string]string{
+		"r5": id[len(id)-4:],
 		"r1": "sk******14",
 		"r2": "nhãn người vận hành",
 		"r3": daGo[len(daGo)-4:],
