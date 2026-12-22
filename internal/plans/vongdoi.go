@@ -31,13 +31,28 @@ import (
 // chỉ cần trỏ package_id và đọc thẳng package_credentials, không cần bảng ảnh
 // chụp, và bài toán "khách mới nhận hạn mức khác quầy đang rao" không tồn tại.
 
-// sqlXám là vế lọc những trạng thái grant KHÔNG dùng được nữa.
+// sqlNhómXám là các group_id của MỘT gói (tham số: mã gói) không còn phục vụ
+// được lượt nào. Lượt quét xoá đúng những nhóm này, và hộp xoá đếm bằng cùng
+// câu ấy, nên con số hứa với người vận hành là con số bị xoá.
 //
-// awaiting_renewal KHÔNG nằm trong đây, và đó là điểm dễ sai nhất: dòng rolling
-// chờ gia hạn sẽ sống lại ở chu kỳ sau, nên xoá nó là xoá một thứ còn hạn.
-const sqlXám = `status IN ` + trạngTháiXám
-
-const trạngTháiXám = `('expired', 'exhausted', 'removed', 'disabled')`
+// Xét theo CẢ NHÓM, không theo từng dòng: xoá riêng dòng đang chặn thì grant
+// phục vụ tiếp bằng các dòng còn lại, tức gỡ luôn cái trần đã cạn. Một nhóm là
+// xám khi:
+//
+//   - một DÒNG CHUNG (không phạm vi model, không phạm vi nguồn) đã cạn hay hết
+//     hạn: dòng ấy chặn mọi lượt. Dòng có phạm vi chỉ chặn phần của nó. Dòng đã
+//     tắt hay đã gỡ không canh lượt nào (xem Group.hiệuLực), nên không chặn;
+//   - hoặc không còn dòng nào dùng được.
+//
+// awaiting_renewal KHÔNG phải xám, và đó là điểm dễ sai nhất: dòng rolling chờ
+// gia hạn sẽ sống lại ở chu kỳ sau, nên xoá nó là xoá một thứ còn hạn.
+const sqlNhómXám = `
+	SELECT g.group_id FROM key_packages g WHERE g.package_id = ?
+	 GROUP BY g.group_id
+	HAVING SUM(CASE WHEN g.status IN ('expired', 'exhausted')
+	                 AND g.scope_models = '' AND g.scope_refs = '' THEN 1 ELSE 0 END) > 0
+	    OR SUM(CASE WHEN g.status IN ('expired', 'exhausted', 'removed', 'disabled')
+	                THEN 0 ELSE 1 END) = 0`
 
 // RetirePackage cho một gói NGHỈ BÁN.
 //
@@ -227,11 +242,12 @@ func MarkPurge(db *store.DB, id string, at int64) error {
 			at, at, id); err != nil {
 			return fmt.Errorf("đánh dấu xoá gói %s: %w", id, err)
 		}
-		// Grant còn dùng được: đánh dấu tự xoá khi cạn. Không đụng tới hạn mức
-		// của nó, vì khách đã trả tiền cho phần ấy.
+		// Báo cho màn hình rằng grant dùng hết là mất. Không đụng tới hạn mức của
+		// nó, vì khách đã trả tiền cho phần ấy. Grant đã xám thì lượt quét ngay
+		// dưới đây xoá luôn.
 		if _, err := tx.Exec(
 			`UPDATE key_packages SET purge_on_exhaust = 1, updated_at = ?
-			 WHERE package_id = ? AND NOT (`+sqlXám+`)`, at, id); err != nil {
+			 WHERE package_id = ?`, at, id); err != nil {
 			return fmt.Errorf("đánh dấu grant tự xoá: %w", err)
 		}
 		return quétMộtGói(tx, id)
@@ -290,23 +306,12 @@ func quétMộtGói(tx *sql.Tx, id string) error {
 // Hỏi theo holds.group_id chứ không qua hold_lines: cổng nhận chỉ ghi hàng giữ chỗ
 // và không giữ trước hạn mức nào, nên hold_lines trống với mọi lượt gói hiện nay.
 func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
-	// DỌN THEO CẢ NHÓM, không theo từng dòng. Bản trước xoá từng dòng đã xám,
-	// nên một grant nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng
-	// các dòng còn lại — tức gỡ luôn cái trần đã cạn. Grant có dòng phạm vi
-	// model hay nguồn luôn có nhiều dòng, nên chỗ ấy không còn là ca hiếm.
-	//
-	// Một nhóm là xám khi một DÒNG CHUNG (không phạm vi model, không phạm vi
-	// nguồn) đã xám — dòng ấy chặn mọi lượt — hoặc khi mọi dòng đều xám. Dòng
-	// có phạm vi xám chỉ chặn phần của nó, nên một mình nó không làm nhóm xám.
+	// KHÔNG lọc theo purge_on_exhaust: hàm này chỉ chạy cho gói đang chờ xoá, và
+	// bản trước không đánh cờ ấy lên dòng đã xám từ trước, nên lọc theo nó là để
+	// gói nằm mãi ở "đang chờ xoá".
 	if _, err := tx.Exec(`
 		DELETE FROM key_packages
-		 WHERE package_id = ? AND purge_on_exhaust = 1
-		   AND group_id IN (
-		     SELECT g.group_id FROM key_packages g WHERE g.package_id = ?
-		      GROUP BY g.group_id
-		     HAVING SUM(CASE WHEN g.status IN `+trạngTháiXám+`
-		                      AND g.scope_models = '' AND g.scope_refs = '' THEN 1 ELSE 0 END) > 0
-		         OR SUM(CASE WHEN g.status IN `+trạngTháiXám+` THEN 0 ELSE 1 END) = 0)
+		 WHERE package_id = ? AND group_id IN (`+sqlNhómXám+`)
 		   AND NOT EXISTS (
 		     SELECT 1 FROM holds h
 		      WHERE h.group_id = key_packages.group_id AND h.status = 'open')`,
@@ -332,22 +337,21 @@ func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
 	return int(n), nil
 }
 
-// GrantCounts đếm grant của một gói, chia làm còn dùng được và đã xám.
+// GrantCounts đếm dòng hạn mức đang gắn trên key của một gói, chia làm dòng
+// thuộc grant còn phục vụ và dòng thuộc grant đã xám.
 //
 // Hai con số này là thứ màn hình cần để nói ĐÚNG hậu quả của nút xoá: bao
-// nhiêu grant mất ngay, bao nhiêu grant còn chạy tới khi cạn. Một câu chung
-// chung ở chỗ đó là một câu người vận hành không kiểm được.
+// nhiêu mất ngay, bao nhiêu còn chạy tới khi cạn. Một câu chung chung ở chỗ đó
+// là một câu người vận hành không kiểm được.
 func GrantCounts(db *store.DB, packageID string) (sống int, xám int, err error) {
 	if packageID == "" {
 		return 0, 0, nil
 	}
-	row := db.SQL().QueryRow(`
-		SELECT SUM(CASE WHEN `+sqlXám+` THEN 0 ELSE 1 END),
-		       SUM(CASE WHEN `+sqlXám+` THEN 1 ELSE 0 END)
-		  FROM key_packages WHERE package_id = ?`, packageID)
-	var s, x sql.NullInt64
-	if errScan := row.Scan(&s, &x); errScan != nil {
+	if errScan := db.SQL().QueryRow(`
+		SELECT COUNT(*) - COUNT(x.group_id), COUNT(x.group_id)
+		  FROM key_packages kp LEFT JOIN (`+sqlNhómXám+`) x ON x.group_id = kp.group_id
+		 WHERE kp.package_id = ?`, packageID, packageID).Scan(&sống, &xám); errScan != nil {
 		return 0, 0, fmt.Errorf("đếm grant của gói %s: %w", packageID, errScan)
 	}
-	return int(s.Int64), int(x.Int64), nil
+	return sống, xám, nil
 }

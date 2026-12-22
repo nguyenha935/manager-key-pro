@@ -2553,17 +2553,33 @@ function umInfo(u){
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
     + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'
-    + '<div class="f6">'+ctl('Đặt lại mật khẩu (trống = không đổi)', inp('us-pass', '', '••••••••', 'password', 'autocomplete="new-password"'))+'</div>'
+    + '<div class="f6">'+ctl('Đặt lại mật khẩu (trống = không đổi)', inp('us-pass', '', '••••••••', 'password', 'autocomplete="new-password"'))
+      + (u.telegram_id ? '<span class="help">Đặt lại mật khẩu không gỡ Telegram: người giữ Telegram này vẫn đăng nhập được. Không phải của khách thì bấm Gỡ Telegram.</span>' : '')+'</div>'
     + '<div class="f6">'+ctl('Sai mật khẩu', '<div class="ro">'+fmtInt(u.failed_logins||0)+' lần trong cửa sổ hiện tại'+(userLocked(u) ? ' · Khoá tới '+fmtShortDate(u.locked_until) : '')+'</div>')+'</div>'
     + '</div>'
     + '<div class="chips" style="margin-top:12px">'+btn('Lưu', 'primary', '', 'saveUserInfo(\''+u.id+'\')')+btn('Nạp ví', '', 'wallet', 'rechargeUser(\''+u.id+'\')')
       + (userLocked(u) ? btn('Mở khoá đăng nhập', '', '', 'unlockUser(\''+u.id+'\')') : '')
       + btn('Đăng xuất mọi thiết bị', '', '', 'revokeSessions(\''+u.id+'\')')
+      + (u.telegram_id ? btn('Gỡ Telegram', '', '', 'unlinkTelegram(\''+u.id+'\')') : '')
       + (u.status === 'pending' ? btn('Duyệt tài khoản', '', 'check', 'setUserStatus(\''+u.id+'\',\'active\')') : '')
       + (u.status === 'active' && !sys ? btn('Lưu trữ tài khoản', '', '', 'setUserStatus(\''+u.id+'\',\'disabled\')') + btn('Chặn', 'danger', '', 'setUserStatus(\''+u.id+'\',\'banned\')') : '')
       + (u.status === 'banned' || u.status === 'disabled' ? btn('Mở lại hoạt động', '', 'check', 'setUserStatus(\''+u.id+'\',\'active\')') : '')
       + btn('Xem log', 'ghost', 'logs', 'openLogs({user_id:\''+u.id+'\'})')
     + '</div><span class="help">Vai trò chỉ để phân loại. Lưu trữ giữ nguyên dữ liệu và chặn cả đăng nhập lẫn key. Chặn cũng vậy, chỉ khác nhãn.</span>';
+}
+/* Vẽ lại ngay trong hộp đang mở: tài khoản chưa có mật khẩu thì việc kế tiếp là
+ * đặt mật khẩu, và ô ấy nằm ở đây. */
+function unlinkTelegram(id){
+  const u = umUser || {};
+  confirmDialog('Gỡ Telegram', 'Telegram này không đăng nhập được vào tài khoản nữa, và mọi thiết bị phải đăng nhập lại.'
+    + (u.has_password ? '' : ' <b>Tài khoản chưa có mật khẩu</b>: đặt mật khẩu ngay sau khi gỡ, kẻo người này không vào được nữa.'), 'Gỡ Telegram', async () => {
+    try {
+      const r = await apiPost('/users/telegram/unlink', {id});
+      _usersCache = _usersCache.map(x => x.id === id ? r.user : x);
+      ok('Đã gỡ Telegram', 'Đã thu hồi '+fmtInt(r.sessions_dropped||0)+' phiên');
+      if (umUser && umUser.id === id){ umUser = r.user; umRender(); }
+    } catch(e){ fail(e); }
+  }, true);
 }
 async function saveUserInfo(id){
   try {

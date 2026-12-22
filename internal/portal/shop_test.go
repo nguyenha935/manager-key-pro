@@ -259,66 +259,24 @@ func TestQuayBanKhongRoMaCredential(t *testing.T) {
 	}
 }
 
-// TestMuaGoiHongOBuocGanThiHoanTienVaKhongDeKeyMoCoi canh ĐÚNG lỗi đã có trong
-// bản trước: nhánh nối đơn hàng với key `return` thẳng mà không hoàn tiền, nên
-// ví bị trừ, key đã sinh, không gói nào gắn, và không dòng nào đọc được để
-// biết chuyện đó đã xảy ra.
-//
-// Cách làm cho bước gắn hỏng mà không cần một cái móc giả: gieo một dòng hạn
-// mức có đại lượng lạ thẳng vào gói. Đường tạo gói chặn nó, nhưng dữ liệu cũ
-// hoặc một lần sửa tay thì không, và AttachTx đọc đúng dòng ấy rồi từ chối.
-func TestMuaGoiHongOBuocGanThiHoanTienVaKhongDeKeyMoCoi(t *testing.T) {
+// TestMuaGoiHongOBuocGanThiKhongDongGi: gói mang một dòng hạn mức có đại lượng
+// lạ. Đường tạo gói chặn nó, nhưng dữ liệu cũ hoặc một lần sửa tay thì không, và
+// AttachTx đọc đúng dòng ấy rồi từ chối ở bước CUỐI của lượt mua, sau khi ví đã
+// trừ và key đã sinh trong cùng giao dịch.
+func TestMuaGoiHongOBuocGanThiKhongDongGi(t *testing.T) {
 	h := newHarness(t)
-	h.set(settingRegistrationOpen, "1")
-	c := h.register("nguoimua", "matkhaurat-dai")
-	pkg := h.makePackage("goi hong o buoc gan", 0)
+	c, userID := ngườiCóTiền(t, h)
+	pkg := h.makePackage("goi hong o buoc gan", giáThử)
 	if _, err := h.db.SQL().Exec(
 		`UPDATE package_windows SET dimension = 'dai-luong-la' WHERE package_id = ?`,
 		pkg.ID); err != nil {
 		t.Fatalf("gieo dòng hạn mức lạ: %v", err)
 	}
-
-	_, trướcKhiMua := h.call(c, "GET", "/me", nil, nil)
-	dư := func(body map[string]any) float64 {
-		u, _ := body["user"].(map[string]any)
-		v, _ := u["balance"].(float64)
-		return v
-	}
-	dưTrước := dư(trướcKhiMua)
-
-	status, _ := h.call(c, "POST", "/me/orders",
-		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil)
-	if status == http.StatusOK {
+	if status, _ := h.call(c, "POST", "/me/orders",
+		map[string]any{"package_id": pkg.ID, "kind": "new_key"}, nil); status == http.StatusOK {
 		t.Fatal("gói có dòng hạn mức lạ mà vẫn mua được")
 	}
-
-	_, sauKhiMua := h.call(c, "GET", "/me", nil, nil)
-	if dư(sauKhiMua) != dưTrước {
-		t.Fatalf("ví còn %v, trước khi mua là %v: đơn hỏng mà không hoàn tiền",
-			dư(sauKhiMua), dưTrước)
-	}
-
-	// Đơn phải mang dấu đã hoàn, để một người đọc sổ biết chuyện gì đã xảy ra.
-	var đãHoàn int
-	if err := h.db.SQL().QueryRow(
-		`SELECT COUNT(*) FROM orders WHERE status = 'refunded'`).Scan(&đãHoàn); err != nil {
-		t.Fatalf("đếm đơn đã hoàn: %v", err)
-	}
-	if đãHoàn != 1 {
-		t.Fatalf("có %d đơn mang dấu đã hoàn, muốn 1", đãHoàn)
-	}
-
-	// Và KHÔNG được để lại key mồ côi: một key không có dòng hạn mức nào là
-	// một key không gọi được gì.
-	var mồCôi int
-	if err := h.db.SQL().QueryRow(`
-		SELECT COUNT(*) FROM keys k
-		 WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id)`).Scan(&mồCôi); err != nil {
-		t.Fatalf("đếm key mồ côi: %v", err)
-	}
-	if mồCôi != 0 {
-		t.Fatalf("còn %d key không có dòng hạn mức nào sau khi đơn hỏng", mồCôi)
-	}
+	chưaMuaGì(t, h, userID, 0)
 }
 
 // TestGoiGieoTronBoPresetVaoKeyMoi canh mục tiêu Cậu chốt: user không tạo được
@@ -487,10 +445,19 @@ func TestMuaCungLucKhongVuotGioiHan(t *testing.T) {
 	} {
 		pkg := h.makePackage("dùng thử "+tên, 0)
 		đặt(&pkg)
-		if err := h.server.chargeOrder(userID, newID("ord"), pkg, orderNewKey, ""); err != nil {
+		windows, err := plans.ListWindows(h.db, pkg.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mua := func() error {
+			_, _, err := h.server.ghiLượtMua(lượtMua{userID: userID, orderID: newID("ord"),
+				kiểu: orderNewKey, pkg: pkg, windows: windows, tênKey: tên})
+			return err
+		}
+		if err := mua(); err != nil {
 			t.Fatalf("%s: lượt đầu: %v", tên, err)
 		}
-		if err := h.server.chargeOrder(userID, newID("ord"), pkg, orderNewKey, ""); !errors.Is(err, plans.ErrNotForSale) {
+		if err := mua(); !errors.Is(err, plans.ErrNotForSale) {
 			t.Errorf("%s: lượt thứ hai trả %v, muốn từ chối bán", tên, err)
 		}
 	}

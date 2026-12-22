@@ -100,3 +100,138 @@ func TestDongDaTatVanHienVaKhongChan(t *testing.T) {
 		t.Fatalf("cổng chặn còn thấy %d nhóm sau khi tắt hết dòng", len(chain))
 	}
 }
+
+// gieoGrant gắn một gói vào một key riêng rồi đặt trạng thái từng dòng, theo
+// đúng thứ tự khai.
+func gieoGrant(t *testing.T, db *store.DB, pkgID, keyID string, dòng []Line, trạngThái ...string) Group {
+	t.Helper()
+	userID := seedKey(t, db, keyID)
+	group, err := Attach(db, AttachInput{
+		KeyID: keyID, UserID: userID, PackageID: pkgID, QuotaMode: ModeLifetime,
+		Lines: dòng, CreatedBy: "thu",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, st := range trạngThái {
+		if _, err := db.SQL().Exec(`UPDATE key_packages SET status = ? WHERE group_id = ? AND dimension = ?`,
+			st, group.ID, dòng[i].Dimension); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return group
+}
+
+// TestXoaGoiGiuGrantConDongDangPhucVu: người vận hành tắt một dòng của key rồi
+// về sau xoá gói. Dòng đã tắt không canh lượt nào nên nhóm vẫn phục vụ, và bản
+// trước coi nó là dòng chặn nên xoá luôn phần khách đã trả tiền.
+func TestXoaGoiGiuGrantConDongDangPhucVu(t *testing.T) {
+	db := newTestDB(t)
+	pkg, err := CreatePackage(db, Package{Name: "hai dòng", Visible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := gieoGrant(t, db, pkg.ID, "k1", []Line{
+		{Dimension: DimensionToken, TotalAmount: amount(100)},
+		{Dimension: DimensionCredit, TotalAmount: amount(1000)},
+	}, StatusDisabled, StatusActive)
+
+	sống, xám, err := GrantCounts(db, pkg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sống != 2 || xám != 0 {
+		t.Errorf("hộp xoá báo %d dòng còn phục vụ, %d dòng mất ngay; muốn 2 và 0", sống, xám)
+	}
+	if err := MarkPurge(db, pkg.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	chain, err := EligibleChain(db, "k1", store.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 1 {
+		t.Fatalf("xoá gói làm key mất phần còn dùng được: còn %d nhóm phục vụ, muốn 1", len(chain))
+	}
+	// Dòng còn lại cạn thì không dòng nào phục vụ nữa: nhóm và gói phải đi hết.
+	if _, err := db.SQL().Exec(`UPDATE key_packages SET used_amount = total_amount WHERE group_id = ? AND status = 'active'`, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkStates(db, "k1", store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepPurgedForKey(db, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := đếmDòngNhóm(t, db, group.ID); n != 0 {
+		t.Errorf("dòng cuối đã cạn mà grant còn %d dòng", n)
+	}
+	if _, err := GetPackage(db, pkg.ID); err == nil {
+		t.Error("grant cuối đã mất mà hàng gói còn")
+	}
+}
+
+// TestXoaGoiDonGrantDaXamTuTruoc: grant đã xám TRƯỚC lúc bấm xoá phải mất ngay,
+// đúng lời hộp xoá hứa. Bản trước chỉ đánh cờ cho dòng chưa xám mà câu xoá lại
+// đòi cờ ấy, nên gói nằm mãi ở "đang chờ xoá".
+func TestXoaGoiDonGrantDaXamTuTruoc(t *testing.T) {
+	một := []Line{{Dimension: DimensionToken, TotalAmount: amount(100)}}
+	hai := append(một, Line{Dimension: DimensionCredit, TotalAmount: amount(1000)})
+	for _, ca := range []struct {
+		tên       string
+		dòng      []Line
+		trạngThái []string
+	}{
+		{"đã cạn", một, []string{StatusExhausted}},
+		{"đã hết hạn", một, []string{StatusExpired}},
+		{"chủ key đã bỏ", một, []string{StatusRemoved}},
+		{"đã tắt mọi dòng", hai, []string{StatusDisabled, StatusDisabled}},
+		{"dòng chung cạn cạnh dòng còn chỗ", hai, []string{StatusExhausted, StatusActive}},
+	} {
+		t.Run(ca.tên, func(t *testing.T) {
+			db := newTestDB(t)
+			pkg, err := CreatePackage(db, Package{Name: "gói cũ", Visible: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group := gieoGrant(t, db, pkg.ID, "k1", ca.dòng, ca.trạngThái...)
+			sống, xám, err := GrantCounts(db, pkg.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sống != 0 || xám != len(ca.dòng) {
+				t.Errorf("hộp xoá báo %d dòng còn phục vụ, %d dòng mất ngay; muốn 0 và %d", sống, xám, len(ca.dòng))
+			}
+			if err := MarkPurge(db, pkg.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+			if n := đếmDòngNhóm(t, db, group.ID); n != 0 {
+				t.Errorf("grant đã xám còn %d dòng sau khi xoá gói", n)
+			}
+			if _, err := GetPackage(db, pkg.ID); err == nil {
+				t.Error("không còn grant nào mà hàng gói vẫn nằm ở đang chờ xoá")
+			}
+		})
+	}
+}
+
+// TestGoiKetTuBanTruocDuocDonODinhKy: gói xoá bằng bản trước để lại dòng xám
+// không mang cờ. Lượt quét định kỳ phải dọn được cả chúng.
+func TestGoiKetTuBanTruocDuocDonODinhKy(t *testing.T) {
+	db := newTestDB(t)
+	pkg, err := CreatePackage(db, Package{Name: "gói kẹt", Visible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gieoGrant(t, db, pkg.ID, "k1", []Line{{Dimension: DimensionToken, TotalAmount: amount(100)}}, StatusExhausted)
+	if _, err := db.SQL().Exec(`UPDATE packages SET retired_at = 1, purge_at = 1, visible = 0 WHERE id = ?`, pkg.ID); err != nil {
+		t.Fatal(err)
+	}
+	n, err := SweepPurged(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("lượt quét dọn %d gói kẹt, muốn 1", n)
+	}
+}

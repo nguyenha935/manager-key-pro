@@ -65,6 +65,28 @@ func TouchTelegramProfile(db *store.DB, telegramID int64) error {
 	return nil
 }
 
+// UnlinkTelegram gỡ Telegram khỏi một tài khoản và bỏ danh tính đã lưu của nó.
+//
+// Phiên thì KHÔNG đụng ở đây: chủ tài khoản tự gỡ thì giữ phiên đang ngồi, người
+// vận hành gỡ thì thu hồi hết, nên nơi gọi quyết.
+func UnlinkTelegram(db *store.DB, userID string, telegramID int64) error {
+	if err := UpdateFields(db, userID, map[string]any{"telegram_id": nil}); err != nil {
+		return err
+	}
+	return ForgetTelegramProfile(db, telegramID)
+}
+
+// ForgetTelegramProfile bỏ danh tính của một mã Telegram không còn gắn với ai:
+// hệ không giữ tên của người không có tài khoản nào.
+func ForgetTelegramProfile(db *store.DB, telegramID int64) error {
+	if _, err := db.SQL().Exec(`
+		DELETE FROM telegram_profiles WHERE telegram_id = ?1
+		   AND NOT EXISTS (SELECT 1 FROM users WHERE telegram_id = ?1)`, telegramID); err != nil {
+		return fmt.Errorf("bỏ danh tính Telegram %d: %w", telegramID, err)
+	}
+	return nil
+}
+
 // TelegramProfiles đọc danh tính của nhiều mã cùng lúc. Mã chưa có hàng thì
 // không có trong kết quả.
 func TelegramProfiles(db *store.DB, ids []int64) (map[int64]TelegramProfile, error) {
