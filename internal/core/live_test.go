@@ -40,8 +40,11 @@ type googleGiả struct {
 	proactive bool
 	// phát: từ lượt thứ hai, gửi thêm đoạn âm thanh này rồi chờ chờKhai mới báo
 	// turnComplete kèm số liệu, như Google chờ khách nghe hết.
-	phát     string
-	chờKhai  time.Duration
+	phát    string
+	chờKhai time.Duration
+	// gọiHàm: trả lời bằng một lời gọi công cụ mang chữ này trong đối số, rồi chờ
+	// kết quả công cụ. Số liệu chỉ tới sau kết quả ấy.
+	gọiHàm   string
 	prompt   int64
 	response int64
 
@@ -119,6 +122,10 @@ func (g *googleGiả) serve(w http.ResponseWriter, r *http.Request) {
 		turn := g.inputs
 		g.inputs++
 		g.mu.Unlock()
+		if g.gọiHàm != "" {
+			_ = c.Write(ctx, websocket.MessageText, []byte(`{"toolCall":{"functionCalls":[{"id":"c1","name":"ghi_tep","args":{"noi_dung":"`+g.gọiHàm+`"}}]}}`))
+			continue
+		}
 		_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAAA"}}]}}}`))
 		if g.cut {
 			_ = c.Close(websocket.StatusInternalError, "Internal error encountered.")
@@ -663,6 +670,34 @@ func TestLiveCupMayTruocKhiKhaiSoVanTinhTien(t *testing.T) {
 	}
 	if !strings.Contains(r.note, "4.0 giây âm thanh") {
 		t.Errorf("ghi chú không nói đo từ đâu: %q", r.note)
+	}
+}
+
+// TestLiveCupMaySauLoiGoiCongCuVanTinhTien: khách nhận lời gọi công cụ rồi cúp máy,
+// không gửi kết quả. Đối số là chữ model đã sinh, nên lượt ấy tính theo độ dài của nó.
+func TestLiveCupMaySauLoiGoiCongCuVanTinhTien(t *testing.T) {
+	h := newHarness(t)
+	h.giáLive()
+	h.attachCredit(1_000_000_000)
+	g := dựngGoogleGiả(t, "khoa-google-1")
+	g.gọiHàm = strings.Repeat("abcde ", 6_500)
+	_, url := cổngLive(t, h, viếtConfigLive(t, liveKhối{key: "khoa-google-1", base: g.url()}))
+	c := nối(t, url+"?key="+h.plaintext)
+	c.SetReadLimit(1 << 20)
+	gửi(t, c, setupLive)
+	gửi(t, c, hỏiLive)
+	if err := đọcTới(t, c, "toolCall"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+
+	rows := h.chờHàng(1)
+	if len(rows) != 1 {
+		t.Fatalf("muốn 1 lượt, có %+v", rows)
+	}
+	// 39.000 ký tự với 2,8 ký tự một token là 13.928, cộng vài chục ký tự khung JSON.
+	if r := rows[0]; r.out < 13_928 || r.out > 13_928+40 || r.uncached != 1 || r.source != "estimated" {
+		t.Errorf("lời gọi công cụ 39.000 ký tự chỉ tính %d token ra: %+v", r.out, r)
 	}
 }
 

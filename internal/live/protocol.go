@@ -225,8 +225,8 @@ func inputChars(data []byte) (text, tool int64) {
 	return int64(n), toolChars(outer["toolResponse"])
 }
 
-// toolChars đo kết quả công cụ như mọi thân request khác: tệp dán base64 không
-// phải chữ. Viết lại JSON trước khi đo, vì trình khách viết "\u00e0" cho "à" thì
+// toolChars đo lời gọi và kết quả công cụ như mọi thân request khác: tệp dán base64
+// không phải chữ. Viết lại JSON trước khi đo, vì trình khách viết "\u00e0" cho "à" thì
 // cùng một câu dài gấp đôi.
 func toolChars(raw json.RawMessage) int64 {
 	if len(raw) == 0 {
@@ -235,7 +235,7 @@ func toolChars(raw json.RawMessage) int64 {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
-	if dec.Decode(&v) != nil {
+	if dec.Decode(&v) != nil || v == nil {
 		return 0
 	}
 	var b bytes.Buffer
@@ -326,10 +326,12 @@ const audioTokensPerSecond = 25
 
 // output đo phần model đã gửi trong khung: mili giây âm thanh và số ký tự chữ.
 //
+// Lời gọi công cụ và mã chạy được là chữ model sinh ra, nên cũng được đếm.
 // Lời đọc (outputTranscription) không tính: nó là bản chữ của chính âm thanh ấy.
 func (m serverMsg) output() (audioMs, chars int64) {
+	chars = toolChars(m.ToolCall)
 	if m.ServerContent == nil {
-		return 0, 0
+		return 0, chars
 	}
 	var turn struct {
 		Parts []struct {
@@ -338,13 +340,16 @@ func (m serverMsg) output() (audioMs, chars int64) {
 				MimeType string `json:"mimeType"`
 				Data     string `json:"data"`
 			} `json:"inlineData"`
+			ExecutableCode struct {
+				Code string `json:"code"`
+			} `json:"executableCode"`
 		} `json:"parts"`
 	}
 	if json.Unmarshal(m.ServerContent.ModelTurn, &turn) != nil {
-		return 0, 0
+		return 0, chars
 	}
 	for _, p := range turn.Parts {
-		chars += int64(utf8.RuneCountInString(p.Text))
+		chars += int64(utf8.RuneCountInString(p.Text) + utf8.RuneCountInString(p.ExecutableCode.Code))
 		if rate := pcmRate(p.InlineData.MimeType); rate > 0 {
 			// PCM 16 bit một kênh: hai byte một mẫu.
 			bytes := int64(base64.StdEncoding.DecodedLen(len(p.InlineData.Data)))

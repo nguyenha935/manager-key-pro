@@ -1,6 +1,7 @@
 package live
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -183,6 +184,34 @@ func TestDocKhungNhaCungCap(t *testing.T) {
 	r, _ := parseServer([]byte(`{"sessionResumptionUpdate":{"newHandle":"h","resumable":false}}`))
 	if r.resumeHandle() != "" {
 		t.Error("handle không nối lại được vẫn bị ghim")
+	}
+}
+
+// TestDoPhanModelDaGui: lời gọi công cụ và mã chạy được là chữ model sinh ra, nên
+// chúng được đo như câu trả lời. Khoá null là không có gì.
+func TestDoPhanModelDaGui(t *testing.T) {
+	const gọi = `{"functionCalls":[{"args":{"q":"phở bò"},"id":"c1","name":"tim_mon"}]}`
+	for _, ca := range []struct {
+		khung       string
+		tiếng, kýTự int64
+	}{
+		{`{"serverContent":{"modelTurn":{"parts":[{"text":"chào em"}]}}}`, 0, 7},
+		{`{"serverContent":{"modelTurn":{"parts":[{"executableCode":{"language":"PYTHON","code":"print(1)"}}]}}}`, 0, 8},
+		{`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"` +
+			base64.StdEncoding.EncodeToString(make([]byte, 48_000)) + `"}}]}}}`, 1000, 0},
+		{`{"toolCall":` + gọi + `}`, 0, int64(utf8.RuneCountInString(gọi))},
+		{`{"toolCall":` + gọi + `,"serverContent":{"modelTurn":{"parts":[{"text":"chào"}]}}}`, 0, int64(utf8.RuneCountInString(gọi)) + 4},
+		{`{"toolCall":` + gọi + `,"serverContent":{"generationComplete":true}}`, 0, int64(utf8.RuneCountInString(gọi))},
+		{`{"toolCall":null}`, 0, 0},
+		{`{"serverContent":{"modelTurn":null,"outputTranscription":{"text":"chào"}}}`, 0, 0},
+	} {
+		m, ok := parseServer([]byte(ca.khung))
+		if !ok {
+			t.Fatalf("%.80s: không đọc được khung", ca.khung)
+		}
+		if tiếng, kýTự := m.output(); tiếng != ca.tiếng || kýTự != ca.kýTự {
+			t.Errorf("%.80s: %d ms, %d ký tự; muốn %d và %d", ca.khung, tiếng, kýTự, ca.tiếng, ca.kýTự)
+		}
 	}
 }
 
