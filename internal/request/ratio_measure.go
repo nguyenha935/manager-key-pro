@@ -121,6 +121,8 @@ func MeasureRatiosBefore(db *store.DB, before int64) (tokens.State, error) {
 }
 
 func measureRatios(db *store.DB, before int64, prev *tokens.State) (tokens.State, error) {
+	// Dòng của công cụ (kind tool) bị loại: chiều vào của nó là câu mô tả ảnh do
+	// model chữ viết, không phải thân request.
 	rows, err := db.SQL().Query(`
 		SELECT COALESCE(s.model, ''), COALESCE(r.source_format, ''),
 		       COALESCE(s.provider, ''), COALESCE(s.convention, ''),
@@ -129,7 +131,7 @@ func measureRatios(db *store.DB, before int64, prev *tokens.State) (tokens.State
 		       COALESCE(a.attachment_chars, 0)
 		  FROM settlements s JOIN requests r ON r.request_id = s.request_id
 		  LEFT JOIN request_attachments a ON a.request_id = r.request_id
-		 WHERE s.token_source = 'upstream' AND s.kind <> 'released'
+		 WHERE s.token_source = 'upstream' AND s.kind NOT IN ('released', 'tool')
 		   AND (? = 0 OR s.settled_at < ?)`, before, before)
 	if err != nil {
 		return tokens.State{}, fmt.Errorf("đọc dữ liệu đo tỷ lệ: %w", err)

@@ -663,9 +663,13 @@ func attributeAttempts(attempts []attemptRow, settlements []settlementRow, at re
 		}
 		s.AttemptID = id
 		attempts[idx].CostMicro += s.CostMicro
-		if s.AttemptKey == money.AttemptKeyServed || s.AttemptKey == money.AttemptKeyConsumed {
+		switch {
+		case s.Kind == money.KindTool:
+			// Tiền của công cụ nằm trên lượt gọi đã chạy nó, và không nói gì về kết
+			// quả của lượt ấy.
+		case s.AttemptKey == money.AttemptKeyServed || s.AttemptKey == money.AttemptKeyConsumed:
 			carrier[id] = true
-		} else {
+		default:
 			own[id] = true
 		}
 	}

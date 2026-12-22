@@ -486,9 +486,11 @@ CREATE INDEX IF NOT EXISTS idx_bodies_purge ON request_bodies(purge_after);
 -- được đụng vào tiền. Hai đường kia thấy xung đột và lui.
 --
 --   attempt_key = 'served'                      lượt đã phục vụ người dùng
+--   attempt_key = 'consumed'                    chiều vào của lượt không ra chữ nào
 --   attempt_key = '<auth_id>@<requested_at>'    một lượt khác bị ngắt giữa chừng
+--   attempt_key = '<auth_id>@<requested_at>#<model>'  công cụ chạy trong lượt gọi ấy
 --
--- kind = served | interrupted | released.
+-- kind = served | interrupted | released | consumed_no_output | tool.
 CREATE TABLE IF NOT EXISTS settlements (
     request_id  TEXT NOT NULL REFERENCES requests(request_id) ON DELETE CASCADE,
     attempt_key TEXT NOT NULL,
@@ -639,6 +641,25 @@ CREATE TABLE IF NOT EXISTS attempt_traces (
     attempt_id     INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
     trace_id       TEXT NOT NULL DEFAULT '',
     response_model TEXT NOT NULL DEFAULT ''
+);
+
+-- Mức dùng của CÔNG CỤ nhà cung cấp chạy trong một lượt gọi bằng một model khác,
+-- như công cụ tạo ảnh của Codex. Máy chủ gửi nó thành bản ghi thứ hai trùng key,
+-- credential và mốc gọi với lượt ấy. Bảng riêng cùng lý do với attempt_links, và
+-- vì nó không phải một lượt gọi thứ hai: hàng ở attempts là thứ mọi phép đếm lượt
+-- và phép chọn lượt đã phục vụ đọc. Mỗi hàng ở đây có một dòng chốt kind 'tool'.
+CREATE TABLE IF NOT EXISTS attempt_tools (
+    attempt_id     INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+    model          TEXT NOT NULL,
+    input          INTEGER NOT NULL DEFAULT 0,
+    output         INTEGER NOT NULL DEFAULT 0,
+    reasoning      INTEGER NOT NULL DEFAULT 0,
+    cached         INTEGER NOT NULL DEFAULT 0,
+    cache_read     INTEGER NOT NULL DEFAULT 0,
+    cache_creation INTEGER NOT NULL DEFAULT 0,
+    total          INTEGER NOT NULL DEFAULT 0,
+    received_at    INTEGER NOT NULL,
+    PRIMARY KEY (attempt_id, model)
 );
 
 -- Số đo phần ĐÍNH KÈM của thân request (khối base64 đã trừ khỏi số ký tự), chỉ

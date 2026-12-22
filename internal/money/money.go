@@ -36,7 +36,7 @@ const (
 	SourceWallet   = "wallet"
 )
 
-// Bốn loại dòng chốt.
+// Năm loại dòng chốt.
 const (
 	KindServed      = "served"
 	KindInterrupted = "interrupted"
@@ -45,6 +45,9 @@ const (
 	// token vào) nhưng không chữ nào tới người dùng. Chỉ chiều vào được thu,
 	// theo đúng lời khai; phần ra không thu vì người dùng không nhận được nó.
 	KindConsumedNoOutput = "consumed_no_output"
+	// KindTool: mức dùng của công cụ nhà cung cấp chạy trong một lượt gọi bằng một
+	// model khác, như công cụ tạo ảnh của Codex. Tính theo giá model ấy.
+	KindTool = "tool"
 )
 
 // AttemptKeyServed là khoá của dòng chốt cho lượt đã phục vụ người dùng. Mỗi
@@ -56,6 +59,10 @@ const AttemptKeyServed = "served"
 // dòng mỗi request, và khoá chính canh điều đó: request có hai lượt gọi thành
 // công thì lượt tới sau thấy dòng đã có và lui.
 const AttemptKeyConsumed = "consumed"
+
+// ToolKeySep nối attempt_key của lượt gọi với tên model công cụ thành khoá của
+// dòng KindTool: mỗi công cụ của mỗi lượt gọi nhiều nhất một dòng.
+const ToolKeySep = "#"
 
 // ErrQuotaExhausted: mọi nhóm gói của key đều cạn và key không cho tính tiếp
 // vào ví.

@@ -3546,7 +3546,7 @@ function detailView(mode){
   const rs = readableResponse(d.bodies.response);
   res.innerHTML = rs ? '<div class="convo">'+msgBlock('assistant', rs, 'a')+'</div>' : (d.bodies.response ? '<pre class="raw">'+esc(prettyBody(d.bodies.response))+'</pre>' : '<div class="empty">Không lưu nội dung phản hồi.</div>');
 }
-/* Bốn loại dòng chốt. why là lý do một request thất bại vẫn thu tiền, hiện ngay
+/* Năm loại dòng chốt. why là lý do một request thất bại vẫn thu tiền, hiện ngay
  * dưới ô Kết quả: bản trước để modal nói "Thất bại" cạnh "Đã thu" mà lý do
  * nằm ở ghi chú của dòng chốt thứ hai, thứ modal không bao giờ hiện. */
 const KIND_CHOT = {
@@ -3554,6 +3554,7 @@ const KIND_CHOT = {
   interrupted: {l: 'Stream canceled', tone: 'warn', why: 'Luồng đã trả đầu ra trước khi đứt, phần đã trả vẫn tính'},
   released: {l: 'Hoàn nguyên', tone: ''},
   consumed_no_output: {l: 'Thu chiều vào', tone: 'warn', why: 'Nhà cung cấp đã xử lý lượt gọi nhưng không chữ nào tới người dùng, chỉ thu chiều vào theo lời khai'},
+  tool: {l: 'Công cụ tạo ảnh', tone: 'ok', why: 'Nhà cung cấp đã chạy công cụ tạo ảnh trong lượt này, tính riêng theo giá model ảnh'},
 };
 /* Cách một bản ghi của máy chủ được ghép về request (attempts.match_method). */
 const MATCH_LABEL = {

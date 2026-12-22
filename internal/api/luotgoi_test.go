@@ -262,3 +262,26 @@ func TestLuotKhongCoBanGhiVanHienRa(t *testing.T) {
 		t.Fatalf("request chặn ở cổng mà vẫn có lời gọi: %+v", d.Unrecorded)
 	}
 }
+
+// TestCongCuTrongLuotKhongDoiKetQuaCuaLuot: lượt gọi đã phục vụ có chạy công cụ tạo
+// ảnh. Tiền ảnh cộng vào chính lượt ấy, và lượt vẫn mang kết quả của request chứ
+// không thành lượt bị đứt như dòng của một lượt khác.
+func TestCongCuTrongLuotKhongDoiKetQuaCuaLuot(t *testing.T) {
+	app := newTestApp(t)
+	dựngChuỗi(t, app.DB, "r-anh", "ok", "",
+		[]luotGoi{{key: "A@1000", auth: "A", model: "m", alias: "m", match: "trace_id", input: 900, at: 1000}},
+		[]dongChot{
+			{key: "served", kind: "served", auth: "A", model: "m", cost: 1000},
+			{key: "A@1000#model-anh", kind: "tool", auth: "A", model: "model-anh", cost: 4000},
+		})
+
+	d := đọcChiTiết(t, app, "r-anh")
+	if a := d.Attempts[0]; a.Verdict != verdictRequest || a.CostMicro != 5000 || d.Unattached != 0 {
+		t.Fatalf("lượt %q %d micro, mức request %d; muốn %q, 5000 và 0", a.Verdict, a.CostMicro, d.Unattached, verdictRequest)
+	}
+	for _, s := range d.Settlements {
+		if s.AttemptID != d.Attempts[0].ID {
+			t.Errorf("dòng %s gắn về lượt %d", s.AttemptKey, s.AttemptID)
+		}
+	}
+}

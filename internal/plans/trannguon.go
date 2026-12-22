@@ -141,7 +141,7 @@ func SourceCapUsed(db *store.DB, c SourceCap, now int64) (int64, error) {
 	args = append(args, now-c.WindowHours*3600*1000)
 	var used int64
 	err := db.SQL().QueryRow(`SELECT `+expr+` FROM settlements
-		WHERE `+where+` AND settled_at >= ? AND kind IN ('served', 'interrupted', 'consumed_no_output')`,
+		WHERE `+where+` AND settled_at >= ? AND kind <> 'released'`,
 		args...).Scan(&used)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("đo trần trên nguồn %s: %w", c.Ref, err)

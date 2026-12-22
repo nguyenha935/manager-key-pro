@@ -424,6 +424,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if kind == money.KindReleased && !restartCut {
 		e.consumeLinked(f.RequestID, in.By)
 	}
+	e.settleTools(f.RequestID, in.By)
 
 	// DỌN GÓI ĐANG CHỜ XOÁ, cũng sau giao dịch và cùng một lý do.
 	//
