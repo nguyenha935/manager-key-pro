@@ -56,7 +56,6 @@ const (
 	probeTimeout     = 20 * time.Second
 	probeRetry       = 15 * time.Minute
 	probePerSync     = 40
-	syncInterval     = 15 * time.Minute
 )
 
 var errNoConfig = errors.New("chưa biết vị trí config.yaml của CPA")

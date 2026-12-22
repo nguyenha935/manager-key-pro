@@ -6,34 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
-
-func (s *Service) SyncLoop(ctx context.Context) {
-	s.SyncNow(ctx)
-	tk := time.NewTicker(syncInterval)
-	defer tk.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tk.C:
-			s.SyncNow(ctx)
-		}
-	}
-}
-
-func (s *Service) Sync(ctx context.Context) {
-	if !s.syncMu.TryLock() {
-		return
-	}
-	defer s.syncMu.Unlock()
-	s.runSync(ctx)
-}
 
 func (s *Service) SyncNow(ctx context.Context) {
 	s.syncMu.Lock()

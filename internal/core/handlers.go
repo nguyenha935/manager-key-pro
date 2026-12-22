@@ -99,7 +99,7 @@ func (h *Handlers) Reconfigure(payload []byte) ([]byte, error) {
 		// nó mở cổng nghe. Gọi thẳng ở đó thì lần làm tươi model chắc chắn bị
 		// từ chối kết nối, và nhật ký của hai lần triển khai đầu có đúng những
 		// dòng như vậy.
-		h.App.đờiNay().chạy("làm tươi khi nạp lại cấu hình", h.App.firstRefresh)
+		h.App.làmTươi(h.App.đờiNay())
 	}
 	return h.Register(payload)
 }

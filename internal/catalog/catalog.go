@@ -152,6 +152,10 @@ var (
 	lastReport Report
 )
 
+// refreshMu cho mỗi lúc một lượt làm tươi. Hai lượt chạy chồng chỉ làm cùng một việc hai
+// lần rồi tranh nhau khoá ghi: đo trên máy thật, ba lượt hỏng vì chờ khoá quá năm giây.
+var refreshMu sync.Mutex
+
 // Refresh gộp bốn nguồn vào bảng upstream_accounts và làm tươi danh sách model.
 //
 // force bỏ qua TTL. Người vận hành bấm "quét lại" phải thấy kết quả của lần
@@ -160,6 +164,8 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 	if db == nil {
 		return Report{}, fmt.Errorf("catalog: chưa có kết nối cơ sở dữ liệu")
 	}
+	refreshMu.Lock()
+	defer refreshMu.Unlock()
 	now := store.Now()
 
 	cacheMu.Lock()

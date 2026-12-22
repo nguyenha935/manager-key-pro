@@ -16,14 +16,6 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-func (s *Service) Sync(ctx context.Context) {
-	if !s.syncMu.TryLock() {
-		return
-	}
-	defer s.syncMu.Unlock()
-	s.runSync(ctx)
-}
-
 func (s *Service) SyncNow(ctx context.Context) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()

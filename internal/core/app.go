@@ -288,7 +288,7 @@ func (a *App) Boot(cfg config.Config) error {
 
 	a.booted = true
 	a.nay = đờiMới()
-	a.nay.chạy("làm tươi đầu", a.firstRefresh)
+	a.làmTươi(a.nay)
 	return nil
 }
 
@@ -339,6 +339,13 @@ func (a *App) servedByKind(kind, model string) (bool, bool) {
 	}
 }
 
+// làmTươi xin một lượt firstRefresh cho một đời.
+//
+// CPA gọi plugin.reconfigure từng loạt: năm lần trong vài giây sau mỗi lần khởi động. Mỗi
+// lần một lượt chạy riêng thì các lượt tranh nhau khoá ghi và mọi kết nối của hồ, và hook
+// của khách phải chờ theo.
+func (a *App) làmTươi(d *đời) { d.chạyGộp("làm tươi", a.firstRefresh) }
+
 // firstRefresh làm tươi danh mục lần đầu, SAU khi máy chủ đã mở cổng của nó.
 //
 // Plugin khởi động bên trong tiến trình máy chủ và chạy TRƯỚC khi máy chủ mở
@@ -364,9 +371,6 @@ func (a *App) firstRefresh(ctx context.Context) {
 		return
 	}
 	pricing.RequestSync(a.DB, "khởi động")
-	// Đo lại tỷ lệ quy đổi ký tự sang token từ dữ liệu của chính hệ. Đặt ở đây
-	// vì nó cùng loại việc với lượt đồng bộ giá: làm tươi những con số mà đường
-	// chốt tiền dựa vào, ngoài đường nóng, sau khi máy chủ đã sẵn sàng.
 	// Tỷ giá đi cùng lượt làm tươi này: nó cũng là một con số bên ngoài mà màn
 	// hình dựa vào, và nó cũng không được nằm trên đường nóng.
 	if fx := pricing.SyncFX(ctx, a.DB); fx.OK {
@@ -377,7 +381,6 @@ func (a *App) firstRefresh(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	a.measureRatios()
 	a.mởVòngĐịnhKỳ()
 }
 
@@ -453,7 +456,12 @@ const refreshInterval = 6 * time.Hour
 
 // refreshLoop làm tươi định kỳ những con số bên ngoài mà đường chốt tiền và màn
 // hình dựa vào. Nó chạy ngoài đường nóng và không bao giờ giữ một request nào.
+//
+// Tỷ lệ ký tự trên token đo ngay lượt đầu rồi theo nhịp, và CHỈ ở đây: phép đo đọc cả sổ
+// chốt, vài lần chồng nhau là chiếm hết kết nối của hồ. Nó đổi theo ngày, nên CPA nạp lại
+// cấu hình không phải là lý do để đo lại.
 func (a *App) refreshLoop(ctx context.Context) {
+	a.measureRatios()
 	địnhKỳ(ctx, refreshInterval, func() {
 		pricing.RequestSync(a.DB, "định kỳ")
 		if fx := pricing.SyncFX(ctx, a.DB); fx.OK {
@@ -633,19 +641,19 @@ func (a *App) refreshCatalog(ctx context.Context, force bool) {
 // vòng định kỳ của riêng nó.
 func (a *App) syncExtras() {
 	if a.Embed != nil {
-		a.quétNền("quét Embeddings", 10*time.Minute, func(ctx context.Context) { a.Embed.Sync(ctx) })
+		a.quétNền("quét Embeddings", 10*time.Minute, func(ctx context.Context) { a.Embed.SyncNow(ctx) })
 	}
 	if a.Live != nil {
-		a.quétNền("quét Gemini Live", 2*time.Minute, func(ctx context.Context) { a.Live.Sync(ctx) })
+		a.quétNền("quét Gemini Live", 2*time.Minute, func(ctx context.Context) { a.Live.SyncNow(ctx) })
 	}
 	if a.Rerank != nil {
-		a.quétNền("quét Rerank", 10*time.Minute, func(ctx context.Context) { a.Rerank.Sync(ctx) })
+		a.quétNền("quét Rerank", 10*time.Minute, func(ctx context.Context) { a.Rerank.SyncNow(ctx) })
 	}
 }
 
 // quétNền chạy một lượt quét của đường API bổ sung ở việc nền của đời đang chạy.
 func (a *App) quétNền(tên string, hạn time.Duration, quét func(ctx context.Context)) {
-	a.đờiNay().chạy(tên, func(ctx context.Context) {
+	a.đờiNay().chạyGộp(tên, func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, hạn)
 		defer cancel()
 		quét(ctx)
