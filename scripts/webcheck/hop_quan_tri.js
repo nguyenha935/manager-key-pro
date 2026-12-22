@@ -80,7 +80,24 @@ const fetch = async (url, o = {}) => {
   la('hộp giá đọc được thì gửi, ô trống là theo nguồn', than(await lam('await savePrice()'), '/pricing'),
     { model: 'm-1', input_per_mtok: 5000000, output_per_mtok: 9000000, reasoning_per_mtok: 9000000, cache_read_per_mtok: null, cache_write_per_mtok: null, hold_multiplier: 2 });
 
+  /* ===== Lưu giới hạn khác không dời hạn của key ===== */
+  const luc = s => new Date(s + '+07:00').getTime();
+  const sang = luc('2026-12-22T10:00:00');
+  for (const [ten, han, go, muon] of [
+    ['không đụng ô hạn', sang, undefined, sang],
+    ['đổi ngày thì hết ngày ấy', sang, '2026-12-25', luc('2026-12-25T23:59:59')],
+    ['xoá trống ô hạn', sang, '', -1],
+    ['key không hạn, không đụng ô hạn', -1, undefined, -1],
+    ['key không hạn, đặt ngày', -1, '2026-12-25', luc('2026-12-25T23:59:59')],
+  ]) {
+    key.expires_at = han;
+    await lam(`keyTab = 'gioihan'; await navigate('key', 'k_1')`);
+    if (go !== undefined) dat({ 'kl-expires': go });
+    la('hạn key gửi đi, ' + ten, than(await lam(`await saveKeyLimits('k_1')`), '/keys/update').expires_at, muon);
+  }
+  key.expires_at = -1;
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

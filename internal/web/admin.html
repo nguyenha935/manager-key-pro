@@ -2348,9 +2348,12 @@ function keyInputFrom(k, patch){
 async function saveKeyLimits(id){
   const rpm = soHoacNull(val('kl-rpm'));
   if (thieuSo([['RPM', rpm]])) return;
-  const exp = val('kl-expires');
+  /* Ô chỉ giữ NGÀY. Ngày không đổi thì gửi lại đúng mốc đang lưu, vì ghi mốc làm tròn
+   * tới cuối ngày là cho thêm giờ, và làm key hết hạn sáng nay chạy lại. */
+  const exp = val('kl-expires'), hanCu = _keyState.expires_at;
+  const hanMoi = exp === epochToDateInput(hanCu) ? hanCu : exp ? dateInputToEndEpoch(exp) : -1;
   const ips = val('kl-ips').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-  const body = keyInputFrom(_keyState, { expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
+  const body = keyInputFrom(_keyState, { expires_at: hanMoi, rpm, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
   const mult = parseFloat(String(val('kl-mult')).replace(',', '.'));
   const cur = _keyMults.find(x => x.scope === 'key' && x.scope_id === id);
   try {
