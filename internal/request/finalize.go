@@ -72,7 +72,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	}
 	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ. Đang tắt thì cũng
 	// chốt ngay: tiến trình sắp dừng, không còn ai chờ được bản ghi.
-	if e.closing.Load() || clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput() && !f.Delivered) {
+	if e.closing.Load() || f.clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput() && !f.Delivered) {
 		f.mu.Unlock()
 		e.settle(f, in)
 		return
@@ -104,16 +104,21 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	}()
 }
 
-// clientGotError nói trình khách nhận MÃ LỖI, tức không nhận được chữ nào.
+// clientGotError nói trình khách chỉ nhận MÃ LỖI, không nhận được nội dung nào.
 //
-// Dòng trạng thái HTTP đi trước thân: một luồng đã gửi 200 thì không đổi được
-// sang mã khác, nên máy chủ báo mã từ 400 trở lên là máy chủ chưa ghi chữ nào
-// cho khách. Hook khung vẫn thấy chữ vì nó chạy trên khung đã dịch TRƯỚC khi
-// máy chủ quyết định ghi. Đo ngày 2026-09-25: 54 lượt chốt "đứt sau khi đã có
-// chữ" mang mã 400, 408, 500 hoặc 502, đã thu 11.186.440 micro; 26 lượt còn
-// log gốc đều cho thấy khách nhận 502 và 0 ký tự, trong khi phía nhà cung cấp
-// đã gửi 482 tới 2.801 ký tự rồi đứt ở một khung hỏng.
-func clientGotError(in finalInput) bool { return in.HTTPStatus >= 400 }
+// Mã từ 400 trở lên một mình KHÔNG nói điều đó với một luồng. Máy chủ ghi HTTP
+// 200 cùng khung đầu rồi mới đọc khung kế, nên luồng đứt giữa chừng thì khách đã
+// có mọi khung trước đó kèm một khung lỗi, còn mã 500 hay 502 chỉ là kết luận nội
+// bộ máy chủ báo sang đây. Đo trên CPA 8.1.2 ngày 2026-12-22: nguồn gửi bốn mẩu
+// chữ rồi một khung lỗi, khách nhận HTTP 200, đủ bốn mẩu, rồi khung lỗi, trong
+// khi hook nhận failed 502. Bản trước hoàn nguyên mọi lượt như vậy.
+//
+// Mã lỗi chỉ quyết định khi chưa khung có nội dung nào được ghi: thân lỗi không
+// phải luồng, luồng hỏng trước chữ đầu tiên, hoặc máy chủ loại chính khung đầu
+// tiên có nội dung sau khi hook đã thấy nó.
+func (f *flow) clientGotError(in finalInput) bool {
+	return in.HTTPStatus >= 400 && !f.ContentSent
+}
 
 // hostArrived đánh thức request đang chờ bản ghi thành công của nó.
 func (e *Engine) hostArrived(requestID string) {
@@ -243,7 +248,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if f.UsageNote != "" {
 		result.Note = tokens.JoinNote(result.Note, f.UsageNote)
 	}
-	if clientGotError(in) {
+	if f.clientGotError(in) {
 		result.RealOutput = false
 	}
 	// BỊ CẮT VÌ CHÍNH TIẾN TRÌNH ĐANG TẮT: lỗi hệ thống, không thu gì, kể cả
@@ -252,7 +257,12 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// 2026-09-25 trên 95 lần máy chủ dừng: 122 request đang chạy được đóng lúc
 	// khởi động lại với 0 đồng, còn 4 request bị thu 6.776.208 micro chỉ vì báo
 	// kết thúc của chúng tới kịp trước khi plugin tắt.
-	restartCut := e.closing.Load() && in.Host == outcome.HostCanceled
+	//
+	// Luồng đã gửi chữ mà báo failed trong lúc tắt cũng vậy: máy chủ huỷ mọi lời gọi
+	// đang mở, và lời gọi ấy có thể kết thúc bằng lỗi "context canceled" kèm mã 500
+	// trước khi máy chủ kịp gọi nó là bị huỷ.
+	restartCut := e.closing.Load() && (in.Host == outcome.HostCanceled ||
+		(in.Host == outcome.HostFailed && f.ContentSent))
 	if in.again {
 		restartCut = in.cut
 	}
