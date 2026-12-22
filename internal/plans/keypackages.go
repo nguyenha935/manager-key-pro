@@ -58,9 +58,7 @@ type KeyPackage struct {
 	PkgRefs []string
 
 	// PurgeOnExhaust: admin đã xoá gói sinh ra dòng này, và dòng tự mất khi
-	// cạn. Đặt trên grant chứ không suy từ gói, vì một gói đang chờ xoá vẫn có
-	// thể có dòng KHÔNG mang cờ này: dòng đã xám lúc admin bấm xoá thì mất
-	// ngay, không cần chờ cạn.
+	// cạn. Chỉ để màn hình nói ra điều đó; lượt quét đọc packages.purge_at.
 	PurgeOnExhaust bool
 	CreatedAt      int64
 	UpdatedAt      int64

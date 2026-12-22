@@ -697,16 +697,21 @@ check "người mua quá số lượt cho phép của gói" \
 check "gói đã ngừng bán mà còn trên quầy" \
 	"SELECT COUNT(*) FROM packages WHERE retired_at > 0 AND visible = 1;"
 
-# Gói đang chờ xoá thì dòng ĐÃ XÁM của nó phải mất rồi. Trừ đúng một ca có chủ
-# ý: dòng còn giữ chỗ cho một lượt đang bay được giữ lại, vì hold_lines có khoá
-# ngoại CASCADE tới key_packages nên xoá nó sẽ cuốn theo phép hoàn hạn mức.
-check "gói chờ xoá còn dòng đã xám không vướng giữ chỗ" \
-	"SELECT COUNT(*) FROM key_packages kp JOIN packages p ON p.id = kp.package_id
-	  WHERE p.purge_at > 0 AND kp.purge_on_exhaust = 1
-	    AND kp.status IN ('expired', 'exhausted', 'removed', 'disabled')
-	    AND NOT EXISTS (
-	      SELECT 1 FROM hold_lines hl JOIN holds h ON h.request_id = hl.request_id
-	       WHERE hl.key_package_id = kp.id AND h.status = 'open');"
+# Gói đang chờ xoá thì grant ĐÃ XÁM của nó phải mất rồi, xét theo cả nhóm đúng
+# như plans.sqlNhómXám: một dòng chung đã cạn hay hết hạn, hoặc không còn dòng
+# nào dùng được. Trừ một ca có chủ ý: nhóm đang nhận một lượt chưa chốt được giữ
+# lại, và lượt ấy chốt xong thì quét lại.
+check "gói chờ xoá còn grant đã xám không vướng giữ chỗ" \
+	"SELECT COUNT(*) FROM (
+	    SELECT kp.group_id FROM key_packages kp JOIN packages p ON p.id = kp.package_id
+	     WHERE p.purge_at > 0
+	       AND NOT EXISTS (SELECT 1 FROM holds h
+	                        WHERE h.group_id = kp.group_id AND h.status = 'open')
+	     GROUP BY kp.package_id, kp.group_id
+	    HAVING SUM(CASE WHEN kp.status IN ('expired', 'exhausted')
+	                     AND kp.scope_models = '' AND kp.scope_refs = '' THEN 1 ELSE 0 END) > 0
+	        OR SUM(CASE WHEN kp.status IN ('expired', 'exhausted', 'removed', 'disabled')
+	                    THEN 0 ELSE 1 END) = 0);"
 
 # SỐ ĐO, không phải bất biến: gói chờ xoá đã hết grant nhưng hàng gói còn đó.
 # Đường chính (MarkStates) quét ngay khi một dòng vừa xám, nhưng dòng bị gỡ
