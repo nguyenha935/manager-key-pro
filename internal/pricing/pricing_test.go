@@ -452,3 +452,25 @@ func TestMucSuyLuanKhongDoiCachTimGia(t *testing.T) {
 		}
 	}
 }
+
+// TestGiaRiengCuaMotMucDungTruocGiaGoc: người vận hành đặt giá cho "model(high)" theo lối
+// gạch, khách gọi theo lối chấm. Giá riêng ấy vẫn phải thắng giá của model gốc.
+func TestGiaRiengCuaMotMucDungTruocGiaGoc(t *testing.T) {
+	c := Candidates("claude-opus-4.8(high)")
+	if i, j := slices.Index(c, "claude-opus-4-8(high)"), slices.Index(c, "claude-opus-4-8"); i < 0 || j < 0 || i > j {
+		t.Errorf("thứ tự tra: %v", c)
+	}
+}
+
+func TestConvoluted(t *testing.T) {
+	for tên, muốn := range map[string]bool{
+		strings.Repeat("a/", 60) + strings.Repeat("()", 40):             true,
+		strings.Repeat("a/", 45) + "1-1.1" + strings.Repeat("-low", 25): true,
+		"hãng/teama/Claude-Opus-4.8-thinking-high (Preview)(8192)":      false,
+		"claude-opus-5": false, "": false,
+	} {
+		if got := Convoluted(tên); got != muốn {
+			t.Errorf("%q (%d dạng): %v", tên, len(Candidates(tên)), got)
+		}
+	}
+}

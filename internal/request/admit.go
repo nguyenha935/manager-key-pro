@@ -203,6 +203,10 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 		return e.refuse(f, in, Decision{Code: outcome.CodeModelNotServed,
 			Message: fmt.Sprintf("tên model dài quá %d ký tự", maxModelName), HTTPStatus: 400})
 	}
+	if pricing.Convoluted(requested) || (served != requested && pricing.Convoluted(served)) {
+		return e.refuse(f, in, Decision{Code: outcome.CodeModelNotServed,
+			Message: "tên model không hợp lệ", HTTPStatus: 400})
+	}
 
 	decision := e.Gate.Check(GateInput{
 		Key: key, Kind: kind, Model: f.Model, ResolvedModel: f.ModelResolved,

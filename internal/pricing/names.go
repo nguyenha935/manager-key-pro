@@ -87,6 +87,11 @@ func Candidates(model string) []string {
 	// tự. Sót một dạng ("nhà/model(high)", "Model (Free)(high)") là tên ấy không có giá, và
 	// khách gọi miễn phí chỉ bằng cách thêm ngoặc.
 	if base, _, ok := tokens.SplitLevel(name); ok {
+		// Giá đặt riêng cho một mức, viết theo lối chấm hay gạch nào, cũng đứng trước giá
+		// của model gốc.
+		for _, v := range digitVariants(name) {
+			add(v)
+		}
 		for _, c := range Candidates(strings.Trim(base, "-")) {
 			add(c)
 		}
@@ -111,6 +116,15 @@ func Candidates(model string) []string {
 	}
 	return out
 }
+
+// maxCandidates rộng gấp nhiều lần tên thật nhiều dạng nhất, xem test.
+const maxCandidates = 256
+
+// Convoluted nói một tên model sinh ra quá nhiều dạng để tra. Gạch chéo nhân với ngoặc hay
+// hậu tố thì một tên 200 ký tự thành vài nghìn dạng: mỗi lần tra giá mất hai giây và mỗi tên
+// ghi vài trăm KB vào bảng tên chưa có giá. Từ chối cả tên chứ không cắt danh sách: cắt là
+// một tên có giá thành không có giá, tức miễn phí.
+func Convoluted(model string) bool { return len(Candidates(model)) > maxCandidates }
 
 // digitVariants đổi qua lại dấu chấm và dấu gạch giữa hai chữ số.
 //

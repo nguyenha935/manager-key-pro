@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -139,6 +140,26 @@ func TestTenComboKemMucVanGiuCho(t *testing.T) {
 		if adm.Admitted {
 			t.Errorf("%s: ví 0 đồng mà vẫn qua cổng nhận", tên)
 		}
+	}
+}
+
+// TestTenModelNhieuDangBiTuChoiNgay: tên dựng để nhân ra hàng nghìn dạng không được tới
+// phép tra giá, và không để lại gì trong bảng tên chưa có giá.
+func TestTenModelNhieuDangBiTuChoiNgay(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+	tên := strings.Repeat("a/", 60) + strings.Repeat("()", 40)
+	adm := h.engine.AdmitDirect(request.InterceptPayload{
+		RequestID: "roi", SourceFormat: "openai", Model: tên, RequestedModel: tên,
+		Headers: http.Header{"Authorization": {"Bearer " + h.plaintext}}, Body: []byte(`{"input":"a"}`),
+		Metadata: map[string]any{"request_path": "/v1/embeddings"},
+	})
+	if adm.Admitted || adm.Refusal == nil || adm.Refusal.HTTPStatus != http.StatusBadRequest {
+		t.Fatalf("tên %d ký tự: %+v", len(tên), adm)
+	}
+	var n int
+	if err := h.db.SQL().QueryRow(`SELECT COUNT(*) FROM unpriced_models`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("ghi %d tên vào bảng chưa có giá (%v)", n, err)
 	}
 }
 
