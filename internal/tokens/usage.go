@@ -150,14 +150,13 @@ func (n node) cacheSeparate() bool {
 
 // cacheSubset báo khung này thuộc hình dạng mà phần đệm ĐÃ nằm trong token vào.
 func (n node) cacheSubset() bool {
-	if n.InputTokensDetails != nil && n.InputTokensDetails.CachedTokens != nil {
-		return true
-	}
 	if n.PromptCacheHitTokens != nil {
 		return true
 	}
-	if d := n.PromptTokensDetails; d != nil {
-		return d.CachedTokens != nil || d.CachedCreationTokens != nil || d.CacheCreationTokens != nil
+	for _, d := range []*cacheDetails{n.InputTokensDetails, n.PromptTokensDetails} {
+		if d != nil && (d.CachedTokens != nil || d.write() != nil) {
+			return true
+		}
 	}
 	return false
 }
@@ -217,15 +216,17 @@ func (n node) inputOf() (in, cacheRead, cacheWrite int64, any bool) {
 	if n.CacheCreationInputTok != nil {
 		cacheWrite, any = *n.CacheCreationInputTok, true
 	}
-	// Responses API và DeepSeek: phần đệm đã nằm trong token vào, giống
-	// prompt_tokens_details của Chat API. Đọc chúng ở cùng chỗ để một hình dạng
-	// mới không sinh thêm một nhánh quy ước mới.
-	if d := n.InputTokensDetails; d != nil {
+	// Chat API, Responses API và DeepSeek: phần đệm đã nằm trong token vào. Đọc
+	// chúng ở cùng chỗ để một hình dạng mới không sinh thêm một nhánh quy ước mới.
+	for _, d := range []*cacheDetails{n.InputTokensDetails, n.PromptTokensDetails} {
+		if d == nil {
+			continue
+		}
 		if cacheRead == 0 && d.CachedTokens != nil {
 			cacheRead, any = *d.CachedTokens, true
 		}
-		if cacheWrite == 0 && d.CacheWriteTokens != nil {
-			cacheWrite, any = *d.CacheWriteTokens, true
+		if ghi := d.write(); cacheWrite == 0 && ghi != nil {
+			cacheWrite, any = *ghi, true
 		}
 	}
 	if cacheRead == 0 && n.PromptCacheHitTokens != nil {
@@ -251,17 +252,6 @@ func (n node) inputOf() (in, cacheRead, cacheWrite int64, any bool) {
 		}
 		if in > 0 {
 			in += cacheRead + cacheWrite
-		}
-	}
-	if d := n.PromptTokensDetails; d != nil {
-		if cacheRead == 0 && d.CachedTokens != nil {
-			cacheRead, any = *d.CachedTokens, true
-		}
-		if cacheWrite == 0 && d.CachedCreationTokens != nil {
-			cacheWrite, any = *d.CachedCreationTokens, true
-		}
-		if cacheWrite == 0 && d.CacheCreationTokens != nil {
-			cacheWrite, any = *d.CacheCreationTokens, true
 		}
 	}
 	return in, cacheRead, cacheWrite, any

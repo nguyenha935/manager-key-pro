@@ -41,22 +41,11 @@ type node struct {
 	CacheReadInputTokens  *int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTok *int64 `json:"cache_creation_input_tokens"`
 	// OpenAI Chat: phần bộ nhớ đệm nằm TRONG prompt_tokens.
-	PromptTokens        *int64 `json:"prompt_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens         *int64 `json:"cached_tokens"`
-		CachedCreationTokens *int64 `json:"cached_creation_tokens"`
-		CacheCreationTokens  *int64 `json:"cache_creation_tokens"`
-	} `json:"prompt_tokens_details"`
+	PromptTokens        *int64        `json:"prompt_tokens"`
+	PromptTokensDetails *cacheDetails `json:"prompt_tokens_details"`
 	// OpenAI Responses: cùng tên input_tokens như Anthropic nhưng phần đệm nằm
 	// ở input_tokens_details, và ở đó nó ĐÃ nằm trong input_tokens.
-	InputTokensDetails *struct {
-		CachedTokens *int64 `json:"cached_tokens"`
-		// Đọc TRỰC TIẾP trên log gốc của endpoint v1-responses ngày
-		// 2026-09-21: usage.input_tokens_details mang cả cache_write_tokens
-		// bên cạnh cached_tokens. Thiếu trường này là bỏ mất phần đệm GHI, mà
-		// đệm ghi đắt hơn giá vào thường.
-		CacheWriteTokens *int64 `json:"cache_write_tokens"`
-	} `json:"input_tokens_details"`
+	InputTokensDetails *cacheDetails `json:"input_tokens_details"`
 	// DeepSeek: phần đệm mang tên riêng, đã nằm trong prompt_tokens.
 	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
 	// SÁU TÊN DƯỚI ĐÂY NẰM NGAY Ở CẤP usage, không trong một khối details nào,
@@ -100,6 +89,35 @@ type node struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	TotalTokens *int64 `json:"total_tokens"`
+}
+
+// cacheDetails là khối chi tiết đệm của họ OpenAI. Chat gọi nó là
+// prompt_tokens_details, Responses gọi là input_tokens_details, và phần đệm GHI
+// mang ba tên tuỳ cổng: cache_write_tokens (OpenRouter, và v1-responses đo trên
+// log gốc ngày 2026-09-21), cached_creation_tokens (máy chủ khi dịch từ Claude),
+// cache_creation_tokens. Máy chủ nhận cả ba ở cả hai khối, nên một kiểu dùng
+// chung: khai riêng từng khối là cách bỏ sót một tên ở một khối, và phần đệm ghi
+// ấy bị thu theo giá vào thường.
+type cacheDetails struct {
+	CachedTokens         *int64 `json:"cached_tokens"`
+	CacheWriteTokens     *int64 `json:"cache_write_tokens"`
+	CachedCreationTokens *int64 `json:"cached_creation_tokens"`
+	CacheCreationTokens  *int64 `json:"cache_creation_tokens"`
+}
+
+// write là phần đệm ghi. Máy chủ ghi cùng một con số dưới hai tên trong một
+// khối, nên lấy tên đầu tiên khác 0 chứ không cộng.
+func (d *cacheDetails) write() *int64 {
+	var có *int64
+	for _, v := range []*int64{d.CacheWriteTokens, d.CachedCreationTokens, d.CacheCreationTokens} {
+		if v != nil && *v != 0 {
+			return v
+		}
+		if có == nil {
+			có = v
+		}
+	}
+	return có
 }
 
 // geminiNode là hình dạng Gemini và Antigravity. Tên trường không trùng gì với
@@ -154,11 +172,7 @@ func (g geminiNode) toNode() (node, bool) {
 		}{ReasoningTokens: &thoughts}
 	}
 	if cached := deref(g.CachedContentTokenCount); cached > 0 {
-		out.PromptTokensDetails = &struct {
-			CachedTokens         *int64 `json:"cached_tokens"`
-			CachedCreationTokens *int64 `json:"cached_creation_tokens"`
-			CacheCreationTokens  *int64 `json:"cache_creation_tokens"`
-		}{CachedTokens: &cached}
+		out.PromptTokensDetails = &cacheDetails{CachedTokens: &cached}
 	}
 	return out, true
 }
