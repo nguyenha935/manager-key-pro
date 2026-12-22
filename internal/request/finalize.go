@@ -72,7 +72,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	}
 	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ. Đang tắt thì cũng
 	// chốt ngay: tiến trình sắp dừng, không còn ai chờ được bản ghi.
-	if e.closing.Load() || clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput() && !f.Delivered) {
+	if e.closing.Load() || f.clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput() && !f.Delivered) {
 		f.mu.Unlock()
 		e.settle(f, in)
 		return
@@ -104,16 +104,21 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	}()
 }
 
-// clientGotError nói trình khách nhận MÃ LỖI, tức không nhận được chữ nào.
+// clientGotError nói trình khách chỉ nhận MÃ LỖI, không nhận được nội dung nào.
 //
-// Dòng trạng thái HTTP đi trước thân: một luồng đã gửi 200 thì không đổi được
-// sang mã khác, nên máy chủ báo mã từ 400 trở lên là máy chủ chưa ghi chữ nào
-// cho khách. Hook khung vẫn thấy chữ vì nó chạy trên khung đã dịch TRƯỚC khi
-// máy chủ quyết định ghi. Đo ngày 2026-09-25: 54 lượt chốt "đứt sau khi đã có
-// chữ" mang mã 400, 408, 500 hoặc 502, đã thu 11.186.440 micro; 26 lượt còn
-// log gốc đều cho thấy khách nhận 502 và 0 ký tự, trong khi phía nhà cung cấp
-// đã gửi 482 tới 2.801 ký tự rồi đứt ở một khung hỏng.
-func clientGotError(in finalInput) bool { return in.HTTPStatus >= 400 }
+// Mã từ 400 trở lên một mình KHÔNG nói điều đó với một luồng. Máy chủ ghi HTTP
+// 200 cùng khung đầu rồi mới đọc khung kế, nên luồng đứt giữa chừng thì khách đã
+// có mọi khung trước đó kèm một khung lỗi, còn mã 500 hay 502 chỉ là kết luận nội
+// bộ máy chủ báo sang đây. Đo trên CPA 8.1.2 ngày 2026-12-22: nguồn gửi bốn mẩu
+// chữ rồi một khung lỗi, khách nhận HTTP 200, đủ bốn mẩu, rồi khung lỗi, trong
+// khi hook nhận failed 502. Bản trước hoàn nguyên mọi lượt như vậy.
+//
+// Mã lỗi chỉ quyết định khi chưa khung có nội dung nào được ghi: thân lỗi không
+// phải luồng, luồng hỏng trước chữ đầu tiên, hoặc máy chủ loại chính khung đầu
+// tiên có nội dung sau khi hook đã thấy nó.
+func (f *flow) clientGotError(in finalInput) bool {
+	return in.HTTPStatus >= 400 && !f.ContentSent
+}
 
 // hostArrived đánh thức request đang chờ bản ghi thành công của nó.
 func (e *Engine) hostArrived(requestID string) {
@@ -200,6 +205,20 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		serverCount = f.Usage.OpeningInput
 	}
 	openingFactor, _ := tokens.OpeningFactorFor(model)
+	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
+	// chiều vào khi khung phản hồi khai thiếu hoặc chia thiếu, và là thứ để ghi
+	// độ lệch sau khi chốt. Có từ hai lượt thành công thì không biết lượt nào đã
+	// trả chữ, nên bản ghi không được phân xử.
+	var (
+		host      tokens.Result
+		hostClaim *tokens.Shape
+	)
+	if hasAtt {
+		host, _ = e.reconcileUpstream(att.In, f.RequestID)
+		if att.Unique {
+			hostClaim = tokens.HostClaim(host)
+		}
+	}
 	result := tokens.Reconcile(tokens.ReconcileInput{
 		Usage:           f.Usage,
 		ServedChars:     f.ServedChars,
@@ -218,26 +237,18 @@ func (e *Engine) settle(f *flow, in finalInput) {
 
 		MeasuredInput:  f.MeasuredInput,
 		MeasuredOutput: f.MeasuredOutput,
+
+		Host: hostClaim,
 	})
-	// Lời khai của lượt gọi đã phục vụ, dựng qua đúng pipeline ấy. Nó phân xử
-	// tổng chiều vào khi khung phản hồi khai thiếu, xem adoptHostInput, và là
-	// thứ để ghi độ lệch sau khi chốt.
-	var host tokens.Result
-	if hasAtt {
-		host, _ = e.reconcileUpstream(att.In, f.RequestID)
-		if att.Unique {
-			result = adoptHostInput(result, host)
-		}
-	}
 	if modelNote != "" {
-		result.Note = joinNote(result.Note, modelNote)
+		result.Note = tokens.JoinNote(result.Note, modelNote)
 	}
 	// Nối SAU Reconcile, như ghi chú về model: nó không thay con số nào, nên
 	// không được hạ nguồn token xuống ước lượng.
 	if f.UsageNote != "" {
-		result.Note = joinNote(result.Note, f.UsageNote)
+		result.Note = tokens.JoinNote(result.Note, f.UsageNote)
 	}
-	if clientGotError(in) {
+	if f.clientGotError(in) {
 		result.RealOutput = false
 	}
 	// BỊ CẮT VÌ CHÍNH TIẾN TRÌNH ĐANG TẮT: lỗi hệ thống, không thu gì, kể cả
@@ -246,13 +257,18 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// 2026-09-25 trên 95 lần máy chủ dừng: 122 request đang chạy được đóng lúc
 	// khởi động lại với 0 đồng, còn 4 request bị thu 6.776.208 micro chỉ vì báo
 	// kết thúc của chúng tới kịp trước khi plugin tắt.
-	restartCut := e.closing.Load() && in.Host == outcome.HostCanceled
+	//
+	// Luồng đã gửi chữ mà báo failed trong lúc tắt cũng vậy: máy chủ huỷ mọi lời gọi
+	// đang mở, và lời gọi ấy có thể kết thúc bằng lỗi "context canceled" kèm mã 500
+	// trước khi máy chủ kịp gọi nó là bị huỷ.
+	restartCut := e.closing.Load() && (in.Host == outcome.HostCanceled ||
+		(in.Host == outcome.HostFailed && f.ContentSent))
 	if in.again {
 		restartCut = in.cut
 	}
 	if restartCut {
 		result.RealOutput = false
-		result.Note = joinNote(result.Note, noteRestartCut)
+		result.Note = tokens.JoinNote(result.Note, noteRestartCut)
 	}
 	verdict := outcome.Decide(outcome.Input{
 		Host:          in.Host,
@@ -294,8 +310,9 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// một kết nối khác trong lúc giao dịch ghi đang giữ khoá là đúng cách chuốc
 	// lấy SQLITE_BUSY.
 	multiplier := pricing.EffectiveMultiplier(e.DB, f.Provider, f.SelectedAuthID, f.KeyID)
-	// Ảnh chụp đơn giá phải mang chính hệ số vừa dùng để tính tiền, nếu không
-	// hàng chốt không dựng lại được phép tính của chính nó.
+	// Ảnh chụp đơn giá phải mang chính hệ số và bậc giá vừa dùng để tính tiền, nếu
+	// không hàng chốt không dựng lại được phép tính của chính nó.
+	price.Rate = price.Rate.For(result.Shape)
 	snapshot := pricing.Snapshot(price, multiplier, pricing.TokenRatio{
 		Input: ratio.Input, Output: ratio.Output, Source: ratio.Source,
 	})
@@ -408,6 +425,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	if kind == money.KindReleased && !restartCut {
 		e.consumeLinked(f.RequestID, in.By)
 	}
+	e.settleTools(f.RequestID, in.By)
 
 	// DỌN GÓI ĐANG CHỜ XOÁ, cũng sau giao dịch và cùng một lý do.
 	//

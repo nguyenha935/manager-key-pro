@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"bytes"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -78,31 +79,32 @@ type BodySize struct {
 func MeasureBody(body []byte) BodySize {
 	xinDem := bytes.Contains(body, []byte(`"cache_control"`)) ||
 		bytes.Contains(body, []byte(`"cachedContent"`))
-	var runes, dinhKem, chay, anh, tokenAnh int64
-	nhan := func(dau, cuoi int64) {
-		dinhKem += cuoi - dau
-		if w, h, ok := imageSize(body[dau:cuoi]); ok {
-			anh++
-			tokenAnh += imageTokens(w, h)
-		}
-	}
-	for i, b := range body {
-		if isBase64Byte(b) {
-			chay++
-		} else {
-			if chay >= minBase64Run && laDinhKem(body, int64(i)-chay, int64(i)) {
-				nhan(int64(i)-chay, int64(i))
+	var runes, dinhKem, anh, tokenAnh int64
+	for i := 0; i < len(body); {
+		cuoi, soKyTu := chayBase64(body, i)
+		if cuoi > i {
+			if soKyTu >= minBase64Run && laDinhKem(body, int64(i), int64(cuoi)) {
+				dinhKem += int64(cuoi - i)
+				if w, h, ok := imageSize(body[i:cuoi]); ok {
+					anh++
+					tokenAnh += imageTokens(w, h)
+				}
 			}
-			chay = 0
+			runes += int64(cuoi - i)
+			i = cuoi
+			continue
 		}
 		// Byte tiếp nối của UTF-8 không mở đầu một ký tự nào.
-		if b&0xC0 != 0x80 {
+		if body[i]&0xC0 != 0x80 {
 			runes++
 		}
-	}
-	if chay >= minBase64Run &&
-		laDinhKem(body, int64(len(body))-chay, int64(len(body))) {
-		nhan(int64(len(body))-chay, int64(len(body)))
+		i++
+		// Ký tự ngay sau dấu gạch chéo ngược thuộc về chuỗi thoát ấy, không mở
+		// một đoạn base64 mới.
+		if body[i-1] == '\\' && i < len(body) && body[i] < 0x80 {
+			runes++
+			i++
+		}
 	}
 	// Chuỗi base64 toàn ASCII nên số ký tự của nó bằng số byte.
 	bytesChu := int64(len(body)) - dinhKem
@@ -178,6 +180,69 @@ func multipartFiles(body []byte) [][]byte {
 	}
 }
 
+// minDongBase64 là độ dài dòng ngắn nhất được coi là base64 xuống dòng: PEM cắt
+// ở 64 ký tự, MIME ở 76. Thiếu sàn này thì một danh sách từ, mỗi dòng một từ,
+// cũng thành tệp đính kèm.
+const minDongBase64 = 64
+
+// chayBase64 đi hết đoạn base64 mở ở i, trả vị trí ngay sau nó và số ký tự
+// base64 của nó. cuoi bằng i khi không có đoạn nào ở đó.
+//
+// Đi qua cả những cách JSON viết một ký tự base64 mà không viết nguyên nó.
+// json_encode của PHP và JSONEncoder của Apple viết "/" thành "\/", Gson viết "="
+// thành "\u003d", .NET viết "+" thành "\u002B", và nhiều thư viện base64 xuống
+// dòng sau mỗi 76 ký tự. Bản trước dừng ở dấu gạch chéo ngược, nên ảnh gửi bằng
+// các ngôn ngữ ấy vỡ thành mảnh ngắn, được đếm như chữ, và lớp kiểm chéo thay
+// lời khai 1.600 token bằng hơn 240.000.
+func chayBase64(body []byte, i int) (cuoi int, soKyTu int64) {
+	dong := 0
+	for i < len(body) {
+		if _, dai := kyTuBase64(body, i); dai > 0 {
+			i += dai
+			dong++
+			soKyTu++
+			continue
+		}
+		j := i
+		for j+1 < len(body) && body[j] == '\\' && (body[j+1] == 'n' || body[j+1] == 'r') {
+			j += 2
+		}
+		// Dòng cuối ngắn hơn cả đoạn, và dấu xuống dòng sau nó phải khép chuỗi.
+		het := soKyTu > int64(dong) && j < len(body) && body[j] == '"'
+		if j == i || (dong < minDongBase64 && !het) {
+			break
+		}
+		i, dong = j, 0
+	}
+	return i, soKyTu
+}
+
+// kyTuBase64 đọc một ký tự base64 ở vị trí i, viết nguyên hay viết thoát kiểu
+// JSON, kèm số byte nó chiếm; 0 khi ở đó không phải ký tự base64.
+func kyTuBase64(body []byte, i int) (byte, int) {
+	if isBase64Byte(body[i]) {
+		return body[i], 1
+	}
+	if body[i] != '\\' || i+1 >= len(body) {
+		return 0, 0
+	}
+	if body[i+1] == '/' {
+		return '/', 2
+	}
+	if body[i+1] != 'u' || i+6 > len(body) {
+		return 0, 0
+	}
+	switch strings.ToLower(string(body[i+1 : i+6])) {
+	case "u002b":
+		return '+', 6
+	case "u002f":
+		return '/', 6
+	case "u003d":
+		return '=', 6
+	}
+	return 0, 0
+}
+
 func isBase64Byte(b byte) bool {
 	switch {
 	case b >= 'A' && b <= 'Z', b >= 'a' && b <= 'z', b >= '0' && b <= '9':
@@ -211,7 +276,8 @@ func laDinhKem(body []byte, dau, cuoi int64) bool {
 
 // dauURIData nói ngay trước vị trí dau là phần đầu `"data:<kiểu>;base64,` của
 // một URI data mở một chuỗi JSON. Kiểu MIME ngắn, nên chỉ lùi tối đa 128 byte;
-// gặp dấu gạch chéo ngược là thôi, vì đó không còn là đầu một chuỗi đơn giản.
+// gặp dấu gạch chéo ngược khác "\/" là thôi, vì đó không còn là đầu một chuỗi
+// đơn giản.
 func dauURIData(body []byte, dau int64) bool {
 	const duoi = ";base64,"
 	k := dau - int64(len(duoi))
@@ -224,7 +290,10 @@ func dauURIData(body []byte, dau int64) bool {
 			// Dấu ngoặc kép đã thoát (\") nằm giữa chuỗi, không mở chuỗi nào.
 			return (k == 0 || body[k-1] != '\\') && bytes.HasPrefix(body[k+1:], []byte("data:"))
 		case '\\':
-			return false
+			// "image\/png" là "image/png" viết thoát.
+			if body[k+1] != '/' {
+				return false
+			}
 		}
 	}
 	return false

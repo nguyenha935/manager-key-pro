@@ -52,7 +52,9 @@ type HoldInput struct {
 // chạy". Lượt đang bay lúc nâng bản vẫn mang chúng, và đường chốt hoàn lại
 // đúng các con số ấy trước khi cộng mức dùng thật.
 type Hold struct {
-	Source      string
+	Source string
+	// Open nói phần giữ chỗ còn mở. Chỉ có nghĩa ở hàng đọc lại bằng loadHold.
+	Open        bool
 	GroupID     string
 	WalletMicro int64
 	Lines       []HeldLine
@@ -162,22 +164,25 @@ func writeHold(tx *sql.Tx, in HoldInput, h Hold, at int64) error {
 	return nil
 }
 
-// loadHold đọc lại phần giữ chỗ đang mở của một request.
+// loadHold đọc lại phần giữ chỗ của một request, kể cả khi nó đã đóng: hàng ấy
+// vẫn là chỗ duy nhất nói gói nào hay ví nào đã nhận request. Các dòng đã giữ
+// chỉ đọc khi còn mở, vì đóng rồi thì không còn gì để hoàn.
 //
-// Trả ok = false khi không có hàng nào đang mở: hoặc request này chưa từng giữ
-// chỗ (lượt đếm token, hoặc lượt khác bị ngắt được chốt riêng), hoặc một đường
-// khác đã đóng nó rồi.
+// Trả ok = false khi request này chưa từng giữ chỗ.
 func loadHold(tx *sql.Tx, requestID string) (Hold, bool, error) {
 	var h Hold
 	err := tx.QueryRow(`
-		SELECT source, group_id, wallet_micro FROM holds
-		 WHERE request_id = ? AND status = 'open'`, requestID).
-		Scan(&h.Source, &h.GroupID, &h.WalletMicro)
+		SELECT source, group_id, wallet_micro, status = 'open' FROM holds
+		 WHERE request_id = ?`, requestID).
+		Scan(&h.Source, &h.GroupID, &h.WalletMicro, &h.Open)
 	if err == sql.ErrNoRows {
 		return h, false, nil
 	}
 	if err != nil {
 		return h, false, fmt.Errorf("đọc phần giữ chỗ %s: %w", requestID, err)
+	}
+	if !h.Open {
+		return h, true, nil
 	}
 
 	rows, err := tx.Query(`

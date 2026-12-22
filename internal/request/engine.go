@@ -213,7 +213,10 @@ type flow struct {
 	Frames                        int
 
 	FirstChunkAt int64
-	ResponseBuf  []byte
+	// ContentSent nói ít nhất một khung CÓ NỘI DUNG đã được ghi cho khách, xem
+	// clientGotError.
+	ContentSent bool
+	ResponseBuf []byte
 	// Delivered nói người gọi đã nhận một kết quả không phải chữ, xem
 	// tokens.ReconcileInput.Delivered: vector, tiếng của Live, và ảnh, tiếng mà
 	// các đường media của CPA trả về.

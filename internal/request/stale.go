@@ -47,8 +47,11 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // tính phần đã trả, chưa trả gì thì hoàn nguyên. Khác với CloseOrphans: hàm
 // ấy chạy lúc khởi động, khi bộ gom số liệu đã chết theo tiến trình cũ.
 //
+// Dòng chốt của công cụ còn thiếu (xem settleTools) cũng được chốt nốt ở đây.
+//
 // Trả về số request đã chốt.
 func (e *Engine) SettleStale(now int64, idle time.Duration) int {
+	e.settleTools("", ByStale)
 	cutoff := now - idle.Milliseconds()
 	return e.settleAgain() + e.settleEach(func(f *flow) (finalInput, bool) {
 		return finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale},

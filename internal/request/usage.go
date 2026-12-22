@@ -73,14 +73,15 @@ const KeyNgoàiMKP = "not-mkp-key"
 // nhà cung cấp, qua một hàng đợi riêng. Bản ghi không mang mã request của
 // plugin; từ v7.3.17 nó mang mã request HTTP gốc, xem matchTrace.
 //
-// Đây là đường BẰNG CHỨNG, không phải đường tiền. Nó làm ba việc:
+// Đây là đường BẰNG CHỨNG, không phải đường tiền. Nó làm bốn việc:
 //
 //	ghi lại lượt gọi để người vận hành soi được chuỗi lượt
 //	đối chiếu với dòng đã chốt và ghi độ lệch, KHÔNG sửa tiền
 //	chốt riêng một lượt KHÁC đã trả chữ rồi bị ngắt
+//	chốt riêng công cụ chạy trong lượt gọi bằng một model khác, xem saveTool
 //
-// Việc thứ ba là chỗ duy nhất nó đụng tới tiền, và nó chỉ đụng khi lượt đó là
-// một lượt khác hẳn lượt đã phục vụ: khác credential, có kết quả thật, và bị
+// Hai việc cuối là chỗ duy nhất nó đụng tới tiền. Với lượt khác, nó chỉ đụng khi
+// lượt đó khác hẳn lượt đã phục vụ: khác credential, có kết quả thật, và bị
 // đánh dấu hỏng.
 func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	var in UsagePayload
@@ -110,6 +111,24 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	if err != nil {
 		logf("ghi lượt gọi: %v", err)
 		return noChange, nil
+	}
+	if !mới {
+		thêm, đổiVai, errTool := e.saveTool(attemptID, in, kq)
+		if errTool != nil {
+			logf("bản ghi thứ hai của lượt gọi %d: %v", attemptID, errTool)
+		}
+		if thêm {
+			if đổiVai {
+				e.hostArrived(kq.RequestID)
+				if err := e.reconcileAttempt(in, kq.RequestID, attemptKey, requestedAt); err != nil {
+					logf("đối chiếu lượt gọi %s: %v", kq.RequestID, err)
+				}
+			}
+			if kq.RequestID != "" {
+				e.settleTools(kq.RequestID, "usage")
+			}
+			return noChange, nil
+		}
 	}
 	// Máy chủ phát lại một bản ghi đã có thì bằng chứng cũ giữ nguyên.
 	if mới {
@@ -770,9 +789,7 @@ const noteConsumed = "nhà cung cấp đã xử lý lượt gọi nhưng không 
 // hai, khoá AttemptKeyConsumed, và trừ thẳng như dòng của lượt bị ngắt.
 func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens.Result,
 	ratio tokens.Ratios, by string) error {
-	shape := result.Shape
-	shape.Output, shape.Reasoning, shape.Unclassified = 0, 0, 0
-	shape.Total = shape.UncachedInput + shape.CacheRead + shape.CacheWrite
+	shape := inputOnly(result.Shape)
 	if shape.Total <= 0 {
 		return nil
 	}
@@ -806,6 +823,13 @@ func (e *Engine) settleConsumed(in UsagePayload, requestID string, result tokens
 		})
 		return err
 	})
+}
+
+// inputOnly bỏ mọi khoản không phải chiều vào.
+func inputOnly(s tokens.Shape) tokens.Shape {
+	s.Output, s.Reasoning, s.Unclassified = 0, 0, 0
+	s.Total = s.UncachedInput + s.CacheRead + s.CacheWrite
+	return s
 }
 
 // consumeLinked chạy khi một request vừa HOÀN NGUYÊN, lúc chốt hoặc lúc khởi

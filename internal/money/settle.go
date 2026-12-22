@@ -122,6 +122,8 @@ func Settle(tx *sql.Tx, l Ledger, in SettleInput) (Result, error) {
 	// Một hệ số cho cả lần tính: tiền, token của gói và ảnh chụp đơn giá đều
 	// dùng đúng con số này.
 	in.Multiplier = heSoHopLe(in.Multiplier)
+	// Bậc giá của request dài chọn theo chính số token sắp ghi vào dòng này.
+	in.Price.Rate = in.Price.Rate.For(in.Shape)
 
 	charge, err := chargeOf(tx, in)
 	if err != nil {
@@ -236,27 +238,40 @@ func claim(tx *sql.Tx, in SettleInput, c Charge, at int64) (bool, error) {
 }
 
 // applyCharges trừ hạn mức và ví theo đúng phần giữ chỗ đã có.
+//
+// AI NHẬN REQUEST THÌ TRẢ MỌI DÒNG CỦA NÓ. Một request có thể chốt thành nhiều
+// dòng (lượt khác bị ngắt, chiều vào đã xử lý, công cụ của nhà cung cấp), và các
+// dòng ấy tới trước hoặc sau dòng chính. Bản trước chỉ hỏi phần giữ chỗ ĐANG MỞ,
+// nên dòng tới sau được tính lại từ đầu chuỗi gói và rơi vào một gói không cho
+// phép model ấy; còn dòng tới trước thì đóng luôn phần giữ chỗ, và lượt đã phục
+// vụ tới sau không còn ai trả.
+//
+// Vì vậy chỉ dòng CHÍNH đụng tới phần giữ chỗ: hoàn nó, đóng nó. Dòng khác tính
+// vào đúng nơi đã nhận request và để nguyên phần giữ chỗ.
 func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, at int64) error {
 	held, hasHold, err := loadHold(tx, in.RequestID)
 	if err != nil {
 		return err
 	}
 	out.GroupID = held.GroupID
-
-	if !hasHold {
-		// Không có phần giữ chỗ: đây là một lượt khác bị ngắt, phát hiện qua
-		// bản ghi mức dùng về sau. Trừ thẳng, không có gì để hoàn.
-		//
-		// Chỉ bỏ qua khi lần tính ra 0 CẢ BA đại lượng: dòng của model miễn
-		// phí vẫn trừ token và lượt.
-		if in.Kind == KindReleased || c.empty() {
-			return nil
-		}
-		return chargeDirect(tx, l, in, c, out, at)
-	}
+	chính := held.Open && in.AttemptKey == AttemptKeyServed
 
 	if in.Kind == KindReleased {
-		return releaseAll(tx, l, in, held, at)
+		if chính {
+			return releaseAll(tx, l, in, held, at)
+		}
+		return nil
+	}
+	if !chính {
+		// Chỉ bỏ qua khi lần tính ra 0 CẢ BA đại lượng: dòng của model miễn
+		// phí vẫn trừ token và lượt.
+		if c.empty() {
+			return nil
+		}
+		if !hasHold {
+			return chargeDirect(tx, l, in, c, out, at)
+		}
+		return chargeHeld(tx, l, in, held, c, out, at)
 	}
 	if held.Source == SourceWallet {
 		return settleWalletHold(tx, l, in, held, out, at)
@@ -267,6 +282,18 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 	if err := refundLines(tx, l, in, held.Lines, ActionRefundLegacy); err != nil {
 		return err
 	}
+	if err := chargeHeld(tx, l, in, held, c, out, at); err != nil {
+		return err
+	}
+	return closeHold(tx, in.RequestID, "settled", at)
+}
+
+// chargeHeld tính một dòng vào ĐÚNG gói hoặc ví đã nhận request, không đụng tới
+// phần giữ chỗ.
+func chargeHeld(tx *sql.Tx, l Ledger, in SettleInput, held Hold, c Charge, out *Result, at int64) error {
+	if held.Source == SourceWallet {
+		return chargeWallet(tx, l, in, out, thiếuVí)
+	}
 	requested, resolved, err := modelsOf(tx, in)
 	if err != nil {
 		return err
@@ -276,18 +303,15 @@ func applyCharges(tx *sql.Tx, l Ledger, in SettleInput, c Charge, out *Result, a
 	if err != nil {
 		return err
 	}
-	if !charged {
-		// Nhóm đã nhận lượt không còn dòng nào (admin gỡ gói giữa lúc lượt
-		// đang chạy). Lượt đã phục vụ nên tiền phải đáp xuống đâu đó: đi đúng
-		// đường của lượt không có phần giữ chỗ.
-		out.GroupID = ""
-		if err := chargeDirect(tx, l, in, c, out, at); err != nil {
-			return err
-		}
-		return closeHold(tx, in.RequestID, "settled", at)
+	if charged {
+		out.ChargedQuota = out.CostMicro
+		return nil
 	}
-	out.ChargedQuota = out.CostMicro
-	return closeHold(tx, in.RequestID, "settled", at)
+	// Nhóm đã nhận lượt không còn dòng nào (admin gỡ gói giữa lúc lượt đang
+	// chạy). Lượt đã phục vụ nên tiền phải đáp xuống đâu đó: đi đúng đường của
+	// lượt không có phần giữ chỗ.
+	out.GroupID = ""
+	return chargeDirect(tx, l, in, c, out, at)
 }
 
 // modelsOf trả cặp tên model mà CỔNG NHẬN đã dùng để chọn nhóm: tên khách gọi
@@ -371,6 +395,9 @@ func chargeGroupFull(tx *sql.Tx, l Ledger, in SettleInput, groupID, requested, r
 	return true, nil
 }
 
+// thiếuVí là lý do ghi nợ khi ví đã nhận lượt mà không đủ trả.
+const thiếuVí = "ví không đủ để thanh toán lượt đã phục vụ"
+
 // settleWalletHold xử lý phần giữ chỗ bằng ví: hoàn nguyên phần đã giữ rồi trừ
 // đúng số thật.
 //
@@ -384,7 +411,7 @@ func settleWalletHold(tx *sql.Tx, l Ledger, in SettleInput, held Hold, out *Resu
 			return fmt.Errorf("hoàn phần giữ chỗ ví: %w", err)
 		}
 	}
-	if err := chargeWallet(tx, l, in, out, "ví không đủ để thanh toán lượt đã phục vụ"); err != nil {
+	if err := chargeWallet(tx, l, in, out, thiếuVí); err != nil {
 		return err
 	}
 	return closeHold(tx, in.RequestID, "settled", at)
@@ -418,11 +445,8 @@ func chargeWallet(tx *sql.Tx, l Ledger, in SettleInput, out *Result, thiếu str
 	return nil
 }
 
-// chargeDirect tính tiền khi không có phần giữ chỗ nào.
-//
-// Đây là đường của một lượt gọi KHÁC đã trả chữ rồi bị ngắt, chỉ lộ ra khi bản
-// ghi mức dùng của máy chủ về tới. Nó có thật: người dùng đã nhận chữ, nhà cung
-// cấp đã tính tiền, nên hệ này cũng phải tính.
+// chargeDirect tính tiền khi không biết ai đã nhận request: nó chưa từng giữ
+// chỗ, hoặc nhóm đã nhận nó không còn dòng nào.
 //
 // Nhóm đầu tiên còn chỗ gánh trọn lượt, đúng luật của cổng nhận. Không nhóm nào
 // còn chỗ thì tính vào ví, hoặc nói rõ là không thu được.

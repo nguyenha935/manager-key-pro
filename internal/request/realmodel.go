@@ -2,7 +2,6 @@ package request
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
@@ -17,8 +16,6 @@ const (
 	NoteComboNoHost = "chưa có bản ghi của máy chủ nên chưa biết đích nào đã phục vụ combo; tính theo đích dùng để giữ chỗ"
 	// NoteRealUnpriced mở đầu ghi chú khi model đã phục vụ chưa có giá.
 	NoteRealUnpriced = "model đã phục vụ chưa có giá; tính theo đơn giá lúc nhận"
-	// NoteHostInput mở đầu ghi chú khi tổng chiều vào lấy theo bản ghi máy chủ.
-	NoteHostInput = "khung phản hồi khai tổng vào thấp hơn bản ghi của máy chủ; đã lấy tổng của bản ghi"
 )
 
 // originComboPrefix đứng đầu xuất xứ của đơn giá giữ chỗ dựng từ một đích
@@ -156,35 +153,6 @@ func (e *Engine) realModel(f *flow, att servedLink, ok bool) (string, pricing.Re
 	return name, f.Price, NoteRealUnpriced + " (" + name + ")"
 }
 
-// adoptHostInput lấy TỔNG chiều vào của bản ghi máy chủ khi khung phản hồi khai
-// thấp hơn, và dồn phần chênh vào token vào không đệm.
-//
-// Ca đo được: một nhà cung cấp gửi hai khung usage, khung đầu khai
-// prompt_tokens chỉ gồm phần đọc và ghi đệm, khung sau mới có phần vào tươi.
-// Máy chủ dịch khung đầu sang định dạng trình khách, còn bản ghi của nó cộng đủ.
-// Đo ngày 2026-09-25 trên 437 dòng chốt từ lúc sửa quy ước: chiều ra khớp bản
-// ghi 437 trên 437, chiều vào 431 trên 437; cả 6 dòng lệch đều thiếu đúng phần
-// vào tươi.
-//
-// Chỉ khi CẢ HAI phía là lời khai qua được kiểm chéo (nguồn upstream), và chỉ
-// theo chiều thêm: bản ghi khai thấp hơn khung thì khung giữ nguyên. Người gọi
-// phải bảo đảm lượt gọi ghép chắc chắn và là lượt thành công duy nhất.
-func adoptHostInput(frame, host tokens.Result) tokens.Result {
-	if !frame.RealOutput || frame.Source != tokens.SourceUpstream || host.Source != tokens.SourceUpstream {
-		return frame
-	}
-	frameIn := frame.Shape.UncachedInput + frame.Shape.CacheRead + frame.Shape.CacheWrite
-	hostIn := host.Shape.UncachedInput + host.Shape.CacheRead + host.Shape.CacheWrite
-	if hostIn <= frameIn {
-		return frame
-	}
-	diff := hostIn - frameIn
-	frame.Shape.UncachedInput += diff
-	frame.Shape.Total += diff
-	frame.Note = joinNote(frame.Note, fmt.Sprintf("%s (%d so với %d)", NoteHostInput, hostIn, frameIn))
-	return frame
-}
-
 // comboPrice giải đơn giá GIỮ CHỖ cho một combo: đích có phần giữ chỗ lớn nhất,
 // hoà thì đích khai trước.
 //
@@ -222,15 +190,4 @@ func (e *Engine) comboPrice(model string) (pricing.Resolved, string, bool) {
 	best.Model = model
 	best.Origin = originComboPrefix + target
 	return best, target, true
-}
-
-// joinNote nối hai ghi chú bằng dấu chấm phẩy, như mọi ghi chú token khác.
-func joinNote(a, b string) string {
-	switch {
-	case a == "":
-		return b
-	case b == "":
-		return a
-	}
-	return a + "; " + b
 }

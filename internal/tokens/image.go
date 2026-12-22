@@ -1,6 +1,9 @@
 package tokens
 
-import "math"
+import (
+	"bytes"
+	"math"
+)
 
 // Token của ảnh, ước lượng từ kích thước đọc thẳng trong khối base64.
 //
@@ -37,8 +40,23 @@ func imageTokens(w, h int64) int64 {
 
 // imageSize đọc kích thước ảnh từ phần đầu của một khối base64, không giải mã
 // cả khối và không cấp phát: mỗi byte cần đọc được giải mã tại chỗ từ đúng bốn
-// ký tự chứa nó. Nhận PNG, GIF, JPEG và WebP; khối khác trả false.
+// ký tự chứa nó. Khối có ký tự viết thoát (xem chayBase64) thì chép ra dạng
+// nguyên trước, vì phép tính vị trí chỉ đúng khi mỗi ký tự là một byte. Nhận
+// PNG, GIF, JPEG và WebP; khối khác trả false.
 func imageSize(run []byte) (w, h int64, ok bool) {
+	if bytes.IndexByte(run, '\\') >= 0 {
+		nguyen := make([]byte, 0, len(run))
+		for i := 0; i < len(run); {
+			c, dai := kyTuBase64(run, i)
+			if dai == 0 {
+				i += 2 // dấu xuống dòng
+				continue
+			}
+			nguyen = append(nguyen, c)
+			i += dai
+		}
+		run = nguyen
+	}
 	return imageSizeAt(func(k int64) (int64, bool) { return b64Byte(run, k) })
 }
 

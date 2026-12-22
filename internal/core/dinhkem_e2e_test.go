@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 )
 
@@ -39,5 +40,32 @@ func TestCongVaoGhiSoDoDinhKem(t *testing.T) {
 	var n int
 	if err := h.db.SQL().QueryRow(`SELECT COUNT(*) FROM request_attachments WHERE request_id = 'r31'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("thân chữ thuần có %d hàng đính kèm (%v)", n, err)
+	}
+}
+
+// TestAnhVietThoatGiuLoiKhaiCuaNhaCungCap: PHP và nhiều thư viện khác viết "/" thành
+// "\/". Cùng một ảnh, viết kiểu nào cũng phải thu đúng lời khai 1.600 token vào; bản
+// trước đếm ảnh viết thoát như chữ rồi coi lời khai là gian và thu gấp trăm lần.
+func TestAnhVietThoatGiuLoiKhaiCuaNhaCungCap(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000_000)
+	raw := make([]byte, 900_000)
+	for i := range raw {
+		raw[i] = byte(i*7 + i/251)
+	}
+	copy(raw, "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x04\x00\x00\x00\x03\x00")
+	nguyên := base64.StdEncoding.EncodeToString(raw)
+	for id, ảnh := range map[string]string{
+		"nguyen": nguyên, "thoat": strings.ReplaceAll(nguyên, "/", `\/`),
+	} {
+		h.admit(id, true, `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"`+ảnh+`"}}]}]}`)
+		h.picked(id, "claude:oauth:B")
+		h.chunk(id, 0, frameStart(1600, 0))
+		h.chunk(id, 1, frameText("một con mèo"))
+		h.chunk(id, 2, frameDelta(50))
+		h.chunk(id, 3, frameStop)
+		if d := h.dòngVào(id); d.vào != 1600 || d.tiền != 2100 || d.nguồn != "upstream" {
+			t.Errorf("%s: %+v; muốn 1600 token vào và 2100 micro theo lời khai", id, d)
+		}
 	}
 }

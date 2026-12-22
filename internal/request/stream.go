@@ -181,6 +181,10 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 		f.FirstChunkAt = store.Now()
 	}
 	f.Frames++
+	// Máy chủ chỉ đọc khung kế sau khi đã giao khung trước cho phần ghi ra khách,
+	// nên khung này tới đây nghĩa là mọi nội dung ở các khung trước đã đi. Nội
+	// dung của CHÍNH khung này thì chưa: máy chủ còn có thể loại nó sau hook.
+	f.ContentSent = f.ContentSent || f.ServedChars > 0 || f.Delivered
 	// Đếm trên khung GỐC, không trên bản đã cắt: bản cắt là thứ đem lưu, còn
 	// bộ đếm phải đo đúng cái nhà cung cấp thật sự gửi.
 	for _, p := range tokens.Payloads(frame) {

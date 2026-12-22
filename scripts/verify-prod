@@ -360,7 +360,7 @@ info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có gi�
 # lượt ấy không có bản ghi nào để lấy credential.
 check "dòng có tiền mà thiếu credential" \
 	"SELECT COUNT(*) FROM settlements
-	  WHERE kind IN ('served', 'interrupted', 'consumed_no_output') AND cost_micro > 0
+	  WHERE kind IN ('served', 'interrupted', 'consumed_no_output', 'tool') AND cost_micro > 0
 	    AND auth_id = '' AND settled_at >= $SINCE;"
 # Luồng dừng trước khung usage cuối: số token vào ở khung mở đầu là số máy chủ
 # tự đếm, không phải lời khai. Chiều vào lấy số ấy nhân hệ số hiệu chỉnh của
@@ -432,6 +432,14 @@ info "dòng lấy tổng vào theo bản ghi, theo nhà cung cấp" \
 	"SELECT COALESCE(GROUP_CONCAT(provider || ' ' || n, ', '), '0') FROM (
 	   SELECT provider, COUNT(*) AS n FROM settlements
 	    WHERE token_note LIKE '%đã lấy tổng của bản ghi%' AND settled_at >= $SINCE GROUP BY 1);"
+# Ba ca còn lại của phép phân xử chiều vào bằng bản ghi máy chủ (tokens/host.go).
+# Trên CPA 8.1.2 ca chia lại phải khác 0 ở nguồn không đưa phần ghi đệm tới khung,
+# còn ca ghi đệm hai lần phải bằng 0.
+info "chiều vào theo bản ghi: chia lại đệm / ghi đệm hai lần / khung không khai" \
+	"SELECT COALESCE(SUM(token_note LIKE '%đã chia chiều vào theo bản ghi%'), 0)
+	        || ' / ' || COALESCE(SUM(token_note LIKE '%tính phần đệm ghi hai lần%'), 0)
+	        || ' / ' || COALESCE(SUM(token_note LIKE '%dùng được; đã lấy theo bản ghi%'), 0)
+	   FROM settlements WHERE settled_at >= $SINCE;"
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
 # coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng
@@ -473,7 +481,7 @@ info "tỷ lệ thật: ký tự trên một token vào (nhân 100)" \
 	            (s.uncached_input + s.cache_read + s.cache_write)) AS rn,
 	          COUNT(*) OVER () AS n
 	     FROM settlements s JOIN requests r ON r.request_id = s.request_id
-	    WHERE s.token_source = 'upstream' AND s.kind <> 'released'
+	    WHERE s.token_source = 'upstream' AND s.kind NOT IN ('released', 'tool')
 	      AND r.request_chars > 0
 	      AND (s.uncached_input + s.cache_read + s.cache_write) > 0
 	      AND s.convention = CASE
@@ -506,7 +514,7 @@ info "tỷ lệ thật: ký tự trên một token ra (nhân 100)" \
 # cứng được.
 info "lượt ký tự trên token vượt 9,0 (dấu của đếm cả tệp đính kèm)" \
 	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
-	  WHERE s.kind <> 'released' AND s.token_source = 'upstream'
+	  WHERE s.kind NOT IN ('released', 'tool') AND s.token_source = 'upstream'
 	    AND r.request_chars > 5000
 	    AND (s.uncached_input + s.cache_read + s.cache_write) > 0
 	    AND r.request_chars * 1.0
@@ -519,7 +527,7 @@ info "lượt ký tự trên token vượt 9,0 (dấu của đếm cả tệp đ
 # Con số này đo xem mỗi tháng bỏ qua bao nhiêu, chứ không phải một bất biến.
 info "lượt thân xin đệm mà nhà cung cấp im lặng" \
 	"SELECT COUNT(*) FROM settlements s JOIN requests r ON r.request_id = s.request_id
-	  WHERE s.kind <> 'released' AND r.has_cache_control = 1
+	  WHERE s.kind NOT IN ('released', 'tool') AND r.has_cache_control = 1
 	    AND s.cache_read = 0 AND s.cache_write = 0;"
 # CHIỀU RA KHAI VƯỢT SÀN VẬT LÝ: nhiều token hiện hơn số ký tự đã đi qua.
 #
@@ -550,6 +558,29 @@ info "dòng chốt thu chiều vào đã xử lý (consumed_no_output)" \
 info "tiền đã thu trên nhóm consumed_no_output, micro" \
 	"SELECT COALESCE(SUM(charged_wallet_micro + charged_quota_micro_equiv), 0)
 	   FROM settlements WHERE kind = 'consumed_no_output' AND settled_at >= $SINCE;"
+# CÔNG CỤ CHẠY TRONG LƯỢT GỌI (công cụ tạo ảnh của Codex). Máy chủ gửi bản ghi thứ
+# hai trùng khoá với lượt gọi; nó phải có đúng một dòng chốt theo giá model ảnh.
+# Chờ quá mười phút sau khi request chốt mà vẫn thiếu là vòng chốt nốt không chạy.
+if bang_co attempt_tools; then
+	check "công cụ trong lượt gọi chưa có dòng chốt" \
+		"SELECT COUNT(*) FROM attempt_tools t JOIN attempts a ON a.id = t.attempt_id
+		  JOIN requests r ON r.request_id = a.request_id
+		  WHERE r.finalized_at < CAST(strftime('%s','now') AS INTEGER) * 1000 - 600000
+		    AND t.received_at < CAST(strftime('%s','now') AS INTEGER) * 1000 - 600000
+		    AND r.error_code <> 'plugin_restarted' AND t.input + t.cache_read + t.cache_creation > 0
+		    AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.request_id = a.request_id
+		                     AND s.attempt_key = a.attempt_key || '#' || t.model);"
+	info "dòng chốt của công cụ, theo model" \
+		"SELECT COALESCE(GROUP_CONCAT(model || ' ' || n, ', '), '0') FROM (
+		   SELECT model, COUNT(*) AS n FROM settlements
+		    WHERE kind = 'tool' AND settled_at >= $SINCE GROUP BY 1);"
+fi
+# AI NHẬN REQUEST THÌ TRẢ MỌI DÒNG CỦA NÓ. Khác 0 chỉ hợp lệ khi gói đã nhận bị gỡ
+# giữa lúc request đang chạy, nên đây là số đo chứ không phải bất biến.
+info "dòng chốt trừ vào gói khác gói đã nhận request" \
+	"SELECT COUNT(*) FROM settlements s JOIN holds h ON h.request_id = s.request_id
+	  WHERE h.group_id <> '' AND s.group_id <> h.group_id AND s.kind <> 'released'
+	    AND s.cost_micro > 0 AND s.settled_at >= $SINCE;"
 # Dòng chốt đã chụp tỷ lệ quy đổi token vào ảnh chụp đơn giá. Thiếu nó thì một
 # dòng cũ không dựng lại được phép đếm token sau khi tỷ lệ đã đổi.
 info "dòng chốt có chụp tỷ lệ token" \
@@ -639,7 +670,7 @@ check "dòng chốt mất nhóm gói trong khi phần giữ chỗ có nhóm" \
 	"SELECT COUNT(*) FROM settlements s JOIN holds h ON h.request_id = s.request_id
 	  WHERE EXISTS (SELECT 1 FROM settlements WHERE group_id <> '')
 	    AND h.group_id <> '' AND s.group_id = ''
-	    AND s.kind IN ('served', 'interrupted')
+	    AND s.kind IN ('served', 'interrupted', 'tool')
 	    AND s.settled_at >= (SELECT MIN(settled_at) FROM settlements WHERE group_id <> '')
 	    AND s.settled_at >= $SINCE;"
 
@@ -886,7 +917,9 @@ info "model mang tên nhà cung cấp không có trên CPA" \
 info "hệ số nhà cung cấp hoặc credential trỏ vào đối tượng đã gỡ" \
 	"SELECT COUNT(*) FROM price_multipliers m
 	  WHERE (m.scope = 'provider' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
-	           WHERE u.provider = m.scope_id AND u.status <> 'gone'))
+	           WHERE u.status <> 'gone' AND (u.provider = m.scope_id
+	              OR (m.scope_id IN ('mkp-embed', 'mkp-rerank', 'mkp-live', 'mkp-systemone')
+	                  AND u.provider LIKE m.scope_id || '-%'))))
 	     OR (m.scope = 'upstream' AND NOT EXISTS (SELECT 1 FROM upstream_accounts u
 	           WHERE u.id = m.scope_id AND u.status <> 'gone'));"
 info "tiền đã thu (micro)" \

@@ -378,3 +378,20 @@ func seedRatioRowsHaiChieu(t *testing.T, db *store.DB, model, format, provider,
 		}
 	}
 }
+
+// TestDongCongCuKhongVaoBanDo: chiều vào của công cụ tạo ảnh là câu mô tả ảnh, còn
+// request_chars là cả thân request, nên thương của hai số không phải tỷ lệ nào cả.
+func TestDongCongCuKhongVaoBanDo(t *testing.T) {
+	db := newRatioDB(t)
+	seedRatioRows(t, db, "mo-hinh-anh", "claude", "openai-compatible-x", "independent", 40, 4.0)
+	if _, err := db.SQL().Exec(`UPDATE settlements SET kind = 'tool'`); err != nil {
+		t.Fatal(err)
+	}
+	state, err := MeasureRatios(db)
+	if err != nil {
+		t.Fatalf("đo tỷ lệ: %v", err)
+	}
+	if r, có := state.ByModel["mo-hinh-anh|claude"]; có {
+		t.Fatalf("dòng của công cụ cho ra tỷ lệ %+v", r)
+	}
+}

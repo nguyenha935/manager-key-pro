@@ -63,3 +63,19 @@ func TestTatKhiDangChoBanGhi(t *testing.T) {
 	h.engine.Flush()
 	h.đòiKhôngThuVìTắt("t2")
 }
+
+// TestTatGiuaLuongBaoLoi500KhongThu: máy chủ tắt làm lời gọi đang mở hỏng, và nó báo
+// failed kèm mã 500 thay vì canceled. Khách đã có vài mẩu chữ, nhưng vẫn là lỗi của
+// hệ thống.
+func TestTatGiuaLuongBaoLoi500KhongThu(t *testing.T) {
+	h := newHarness(t)
+	h.engine.HostWait = 2 * time.Second
+	h.chạyTớiGiữaLuồng("t3")
+	h.chunk("t3", 2, frameText("một đoạn nữa"))
+	h.complete("t3", "failed", 500, "context canceled")
+	if _, ok := h.settlement("t3", money.AttemptKeyServed); ok {
+		t.Fatal("đã chốt trước khi plugin tắt; phép kiểm không còn dựng đúng ca chờ bản ghi")
+	}
+	h.engine.Flush()
+	h.đòiKhôngThuVìTắt("t3")
+}

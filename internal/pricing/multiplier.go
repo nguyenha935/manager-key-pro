@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -42,7 +43,14 @@ func EffectiveMultiplier(db *store.DB, provider, upstreamID, keyID string) float
 		if pair[1] == "" {
 			continue
 		}
-		if v, ok := multiplierOf(db, pair[0], pair[1]); ok {
+		v, ok := multiplierOf(db, pair[0], pair[1])
+		// Nguồn tự thêm từng mang chung tên họ "mkp-embed", nay mỗi nguồn một tên
+		// "mkp-embed-<mã>". Hệ số đặt cho tên họ áp cho mọi nguồn trong họ chưa có
+		// hệ số riêng, đúng như trang Hệ số nói.
+		if kind, _, own := plans.OwnProviderSourceID(pair[1]); !ok && own && pair[0] == ScopeProvider {
+			v, ok = multiplierOf(db, ScopeProvider, "mkp-"+kind)
+		}
+		if ok {
 			mult *= v
 		}
 	}

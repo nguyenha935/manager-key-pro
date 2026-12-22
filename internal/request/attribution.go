@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/money"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -31,7 +32,7 @@ type Attribution struct {
 
 // Attribute dựng Attribution cho một request.
 //
-// Ba loại dòng chốt, ba quy tắc:
+// Bốn loại dòng chốt, bốn quy tắc:
 //
 //	served    lượt đã phục vụ (ServedAttemptID). Dòng bị ngắt sau khi có chữ mà
 //	          không có lượt thành công nào thì lấy lượt ghép theo mã request gốc
@@ -40,6 +41,8 @@ type Attribution struct {
 //	          credential, cùng tên, có khai token vào, id nhỏ nhất như
 //	          consumeLinked. Tên so với cả tên phía máy chủ lẫn tên gửi nhà
 //	          cung cấp, vì trước 2026-09-25 17:09 dòng chốt ghi tên gửi đi.
+//	tool      công cụ chạy trong lượt gọi nào thì thuộc lượt ấy; khoá của dòng là
+//	          attempt_key của lượt nối với tên model công cụ (xem settleTools).
 //	khác      dòng của một lượt bị ngắt riêng, khoá chính là attempt_key của
 //	          lượt ấy (xem reconcileAttempt).
 func Attribute(db *store.DB, requestID string) (Attribution, error) {
@@ -93,6 +96,9 @@ func Attribute(db *store.DB, requestID string) (Attribution, error) {
 				   AND ? IN (TRIM(alias), TRIM(model)) AND ` + attemptHasInput + `
 				 ORDER BY id LIMIT 1`
 			args = []any{requestID, l.authID, l.model}
+		case l.kind == money.KindTool:
+			query = `SELECT id FROM attempts WHERE request_id = ? AND attempt_key = ? ORDER BY id LIMIT 1`
+			args = []any{requestID, strings.TrimSuffix(l.key, money.ToolKeySep+l.model)}
 		default:
 			query = `SELECT id FROM attempts WHERE request_id = ? AND attempt_key = ? ORDER BY id LIMIT 1`
 			args = []any{requestID, l.key}

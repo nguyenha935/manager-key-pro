@@ -173,14 +173,12 @@ func trimReseller(model string) string {
 // Bỏ qua alias là có chủ đích: hồ ứng viên phải là các model có giá THẬT, và
 // một ứng viên mà giá của nó lại đến từ một phép map tự động khác sẽ dựng nên
 // chuỗi đoán nối đoán. Nó cũng loại hẳn khả năng hai hàng auto trỏ vòng nhau.
+//
+// Hàng admin chỉ sửa vài ô mà không có giá nền thì chưa có giá, nên không làm
+// ứng viên: trỏ một model về nó là để model ấy phục vụ miễn phí.
 func candidateRate(db *store.DB, name string) (Rate, bool) {
-	if p, ok := adminRow(db, name); ok {
-		return p.rate, true
-	}
-	if p, ok := baseRow(db, name); ok {
-		return p.rate, true
-	}
-	return Rate{}, false
+	p, ok := ownPrice(db.SQL(), name)
+	return p.Rate, ok
 }
 
 // AutoMatchFor tìm model đã có giá gần nhất với một model chưa có giá.
