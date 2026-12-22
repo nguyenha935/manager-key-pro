@@ -74,6 +74,10 @@ func refresh(ctx context.Context, db *store.DB, h Host, targets []Target,
 		return rep
 	}
 	for _, t := range targets {
+		if ctx.Err() != nil {
+			// Plugin đang tắt: dừng ở đây để Close chỉ phải chờ lượt dò đang dở.
+			break
+		}
 		if trần > 0 && rep.ĐãDò >= trần {
 			// Hết trần của lượt này. Những credential còn lại giữ nguyên mốc
 			// thử nên lượt sau chúng vẫn đứng trước, đúng ý của phép xếp.

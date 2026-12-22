@@ -64,20 +64,33 @@ func TestChupDuLieuTruocKhiNangBac(t *testing.T) {
 		t.Errorf("muốn đúng một bản chụp, có %v", có)
 	}
 
-	// Lần nâng đứt giữa chừng rồi chạy lại: bản chụp đầu không bị ghi đè.
-	if err = os.WriteFile(chụp, []byte("bản đầu"), 0o600); err != nil {
+	// Lùi về bản cũ bằng cách CHÉP bản chụp, chạy tiếp một thời gian rồi nâng lại.
+	// Bản chụp mới phải mang dữ liệu mới, và bản đầu vẫn còn.
+	h, err := sql.Open("sqlite", path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	h, _ := sql.Open("sqlite", path)
-	if _, err = h.Exec(`UPDATE schema_meta SET version = ?`, cũ); err != nil {
-		t.Fatal(err)
+	for _, câu := range []string{`UPDATE schema_meta SET version = ` + strconv.Itoa(cũ), `DELETE FROM settings WHERE key = 'thu'`} {
+		if _, err = h.Exec(câu); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_ = h.Close()
+	// Mảnh của một lần chụp đứt không được chặn lần chụp này.
+	if err = os.WriteFile(chụp+".tmp", []byte("dở"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if db, err = Open(path); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	if nội, _ := os.ReadFile(chụp); string(nội) != "bản đầu" {
-		t.Error("lần nâng sau ghi đè bản chụp nguyên vẹn của lần đầu")
+	if bậc, khách := bậcCủa(t, chụp); bậc != cũ || khách != 0 {
+		t.Errorf("bản chụp mới ở bậc %d, %d hàng thử; muốn dữ liệu của lần nâng này", bậc, khách)
+	}
+	if bậc, khách := bậcCủa(t, chụp+".cu"); bậc != cũ || khách != 1 {
+		t.Errorf("bản chụp trước ở bậc %d, %d hàng thử; muốn còn nguyên", bậc, khách)
+	}
+	if có, _ := filepath.Glob(path + ".truoc-*"); len(có) != 2 {
+		t.Errorf("muốn đúng hai bản chụp, có %v", có)
 	}
 }

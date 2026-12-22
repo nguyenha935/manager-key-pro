@@ -141,6 +141,35 @@ func TestCapNhatNongNhuongCho(t *testing.T) {
 	}
 }
 
+// TestMoLaiTrongLucDangDongKhongDongNhamDuLieuMoi: CPA hết kiên nhẫn chờ
+// plugin.quiesce thì gọi plugin.reconfigure ngay trên bản ấy, trong lúc Close còn
+// chờ việc nền. Lần mở phải đợi, nếu không Close đóng nhầm cơ sở dữ liệu vừa mở và
+// plugin báo sẵn sàng trên một tệp đã đóng.
+func TestMoLaiTrongLucDangDongKhongDongNhamDuLieuMoi(t *testing.T) {
+	portal := cổngTrống(t)
+	thân := thânĐăngKý(t, t.TempDir(), cổngTrống(t), portal)
+	h := New()
+	if _, err := h.Register(thân); err != nil {
+		t.Fatal(err)
+	}
+	h.App.đờiNay().chạy("chậm", func(context.Context) { time.Sleep(1500 * time.Millisecond) })
+	xong := make(chan error, 1)
+	go func() { _, err := h.Quiesce(); xong <- err }()
+	for h.ready() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := h.Reconfigure(thân); err != nil {
+		t.Fatalf("mở lại: %v", err)
+	}
+	if err := <-xong; err != nil {
+		t.Fatalf("nhường chỗ: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+	if err := h.App.DB.SQL().PingContext(context.Background()); err != nil || !h.ready() || !cổngNgườiDùngSống(portal) {
+		t.Errorf("mở lại rồi mà dữ liệu %v, sẵn sàng %v", err, h.ready())
+	}
+}
+
 // TestViecNenHoangLoanKhongLamSapTienTrinh: plugin nằm trong tiến trình của CPA,
 // nên một việc nền hỏng không được kéo theo mọi request đang chạy.
 func TestViecNenHoangLoanKhongLamSapTienTrinh(t *testing.T) {

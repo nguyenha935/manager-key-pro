@@ -300,16 +300,17 @@ func (d *DB) prepare(path string) error {
 // Nâng bậc là một chiều: bản plugin cũ từ chối mở tệp đã nâng, nên lùi bản mà
 // không có bản chụp này thì mất mọi thứ từ lần sao lưu tay gần nhất.
 //
+// Đã có bản chụp cùng bậc thì bản ấy lui về <tên>.cu và bản mới nhận tên chính:
+// người vận hành lùi bản, chạy một thời gian rồi nâng lại, và lần lùi sau cần dữ
+// liệu MỚI. Giữ đúng hai bản, nên một lần nâng hỏng lặp lại mỗi lần khởi động
+// không làm đầy ổ đĩa.
+//
 // Chụp không được thì ghi nhật ký rồi nâng tiếp. Dừng ở đây là plugin không lên
 // và mọi key của khách bị từ chối, đắt hơn việc thiếu một đường lùi.
 //
 // Đo trên tệp 2 GB: 21 giây, một lần cho mỗi lần nâng bậc.
 func (d *DB) chụpTrướcNâng(path string, bậc int) {
 	đích := fmt.Sprintf("%s.truoc-v%d", path, bậc)
-	if _, err := os.Stat(đích); err == nil {
-		// Lần nâng trước đứt giữa chừng. Bản chụp đầu mới là dữ liệu nguyên vẹn.
-		return
-	}
 	if err := d.chụp(path, đích); err != nil {
 		log.Printf("[mkp] KHÔNG chụp được dữ liệu trước khi nâng lược đồ từ bậc %d: %v; vẫn nâng tiếp", bậc, err)
 		return
@@ -322,19 +323,22 @@ func (d *DB) chụp(path, đích string) error {
 	if err != nil {
 		return err
 	}
-	đủ, trống, err := dia.ĐủChỗ(path, gốc.Size())
-	if err != nil {
+	if err = dia.ĐủChỗ(path, gốc.Size()); err != nil {
 		return err
 	}
-	if !đủ {
-		return fmt.Errorf("ổ đĩa còn %d MB, cần %d MB và phải chừa 1 GB", trống>>20, gốc.Size()>>20)
-	}
 	tạm := đích + ".tmp"
+	// Mảnh của một lần chụp đứt: VACUUM INTO không ghi đè tệp có nội dung.
+	if err = os.Remove(tạm); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err = os.WriteFile(tạm, nil, 0o600); err != nil {
 		return err
 	}
 	if _, err = d.sql.Exec(`VACUUM INTO ?`, tạm); err != nil {
 		_ = os.Remove(tạm)
+		return err
+	}
+	if err = os.Rename(đích, đích+".cu"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return os.Rename(tạm, đích)

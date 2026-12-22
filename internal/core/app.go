@@ -38,7 +38,12 @@ import (
 
 // App là toàn bộ trạng thái sống của plugin.
 type App struct {
-	mu sync.Mutex
+	// vòngĐời giữ trọn một lần Boot hay một lần Close, để hai việc ấy không bao
+	// giờ chồng nhau: CPA hết kiên nhẫn chờ plugin.quiesce thì gọi thẳng
+	// plugin.reconfigure trong lúc Close còn chạy, và Close đóng nhầm cơ sở dữ
+	// liệu Boot vừa mở. Tách khỏi mu vì việc nền đang chờ dừng vẫn cần mu.
+	vòngĐời sync.Mutex
+	mu      sync.Mutex
 
 	DB      *store.DB
 	Engine  *request.Engine
@@ -152,6 +157,8 @@ func đọcKhoáMãHoá(db *store.DB, raw string) ([]byte, string) {
 // Bản trước có một bậc nâng cấp quét 9.700 hàng trên tệp 160MB, làm khởi động
 // mất hơn bốn phút, và suốt bốn phút đó máy chủ chưa mở cổng nào.
 func (a *App) Boot(cfg config.Config) error {
+	a.vòngĐời.Lock()
+	defer a.vòngĐời.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.booted {
@@ -665,6 +672,8 @@ const closeWait = 10 * time.Second
 // Con trỏ a.DB ở lại sau khi đóng: một lời gọi tới muộn gặp lỗi "đã đóng" của
 // database/sql, còn con trỏ rỗng thì làm sập cả tiến trình.
 func (a *App) Close() error {
+	a.vòngĐời.Lock()
+	defer a.vòngĐời.Unlock()
 	a.mu.Lock()
 	if !a.booted {
 		a.mu.Unlock()
