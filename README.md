@@ -48,7 +48,8 @@ trình dựng hỏng vì một lý do không liên quan tới mã.
 `webcheck` và `uicheck` hỏi hai chuyện khác nhau và không thay được nhau.
 `webcheck` chỉ đọc mã kịch bản, không bao giờ vẽ trang ra, nên nó không thấy
 được bố cục. `uicheck` dựng `cmd/mkpdev` trên một bản sao dữ liệu, chỉ nghe
-loopback, rồi cho trình duyệt thật đi hết các trang ở cả màn rộng và màn 430px.
+loopback, rồi cho trình duyệt thật đi hết các trang ở cả màn rộng và màn 430px; biến môi
+trường `PLAYWRIGHT_ROOT` phải trỏ tới thư mục có `node_modules/playwright`.
 Ba lỗi tràn ngang trên điện thoại đã lọt qua `webcheck` và chỉ bị `uicheck` bắt.
 
 ## Dựng và triển khai

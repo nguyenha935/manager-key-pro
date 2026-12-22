@@ -1,7 +1,9 @@
 // Soi giao diện quản trị và cổng người dùng trên bản sao dữ liệu.
-import { chromium } from '/opt/sshdeck/source/node_modules/playwright/index.mjs';
 import { writeFileSync } from 'node:fs';
-import { join as pathJoin } from 'node:path';
+import { createRequire } from 'node:module';
+import { join as pathJoin, resolve } from 'node:path';
+
+const { chromium } = createRequire(resolve(process.env.PLAYWRIGHT_ROOT, 'package.json'))('playwright');
 
 const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/';
 const PORTAL = 'http://127.0.0.1:18788/';

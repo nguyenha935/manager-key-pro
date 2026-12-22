@@ -2,8 +2,7 @@ package quota
 
 import "testing"
 
-// Bộ tiêu đề ĐO ĐƯỢC nguyên văn trên phản hồi thật ngày 2026-09-14, tệp
-// v1-messages-2026-09-14T235355-770795fd.log.
+// Bộ tiêu đề ĐO ĐƯỢC nguyên văn trên phản hồi thật ngày 2026-09-14.
 //
 // Gói miễn phí: cửa sổ chính là 43200 phút, tức 30 ngày, KHÔNG phải 5 giờ, và
 // cửa sổ phụ không tồn tại nên mọi trường của nó là 0 hoặc rỗng.

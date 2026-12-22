@@ -2,7 +2,7 @@ package tokens
 
 import "testing"
 
-// Khung thật, rút từ /root/.cli-proxy-api/logs/v1-messages-2026-09-20T181727.
+// Khung thật, rút từ log gốc v1-messages của CPA.
 // Chữ đã cắt ngắn, HÌNH DẠNG giữ nguyên: khối suy luận không luồng mang chữ ở
 // trường thinking và một chữ ký base64 ở trường signature.
 const khungKhongLuong = `{"id":"msg_1fee","type":"message","role":"assistant",` +
