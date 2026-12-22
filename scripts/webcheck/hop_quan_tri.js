@@ -125,7 +125,18 @@ const fetch = async (url, o = {}) => {
     la('việc đổi trạng thái cho key ' + status, (await menu(`keyMenu(${nut}, {id: 'k_1', status: '${status}'})`)).filter(x => ['Tạm tắt', 'Bật lại', 'Thu hồi'].includes(x)), muon);
   }
 
+  /* ===== Dừng cả một tài khoản phải hỏi lại, và không mời với tài khoản hệ thống ===== */
+  for (const [ten, muon] of [['system', false], ['khach', true]])
+    la('menu của ' + ten + ' có nút Chặn', (await menu(`userMenu(${nut}, {id: 'u_1', username: '${ten}', status: 'active'})`)).includes('Chặn'), muon);
+  for (const status of ['banned', 'disabled']) {
+    const hoi = await lam(`await setUserStatus('u_1', '${status}')`);
+    la(`đặt tài khoản thành ${status}: gửi trước khi xác nhận`, hoi.gui, []);
+    const ma = (/callFn\('(cb\d+)'\)/.exec(hoi.ve) || [])[1];
+    la(`đặt tài khoản thành ${status}: gửi sau khi xác nhận`, ma && (await lam(`callFn('${ma}')`)).gui, [['/users/status', { id: 'u_1', status }]]);
+  }
+  la('mở lại tài khoản thì gửi ngay', (await lam(`await setUserStatus('u_1', 'active')`)).gui, [['/users/status', { id: 'u_1', status: 'active' }]]);
+
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

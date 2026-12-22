@@ -2535,7 +2535,7 @@ function userMenu(btnEl, u){
   const items = [];
   if (u.status === 'pending') items.push({label:'Duyệt tài khoản', fn:'()=>setUserStatus(\''+u.id+'\',\'active\')', icon:'check'});
   if (u.status === 'banned' || u.status === 'disabled') items.push({label:'Mở lại hoạt động', fn:'()=>setUserStatus(\''+u.id+'\',\'active\')', icon:'check'});
-  if (u.status === 'active') items.push({label:'Chặn', fn:'()=>setUserStatus(\''+u.id+'\',\'banned\')'});
+  if (u.status === 'active' && u.username !== 'system') items.push({label:'Chặn', fn:'()=>setUserStatus(\''+u.id+'\',\'banned\')'});
   if (userLocked(u)) items.push({label:'Mở khoá đăng nhập', fn:'()=>unlockUser(\''+u.id+'\')'});
   items.push({label:'Xem log', fn:'()=>openLogs({user_id:\''+u.id+'\'})', icon:'logs'});
   if (u.username !== 'system') items.push({label:'Xoá user', fn:'()=>openUserManage(\''+u.id+'\',\'xoa\')', icon:'trash', danger:true});
@@ -2590,7 +2590,10 @@ async function doCreateUser(){
   } catch(e){ fail(e); }
 }
 async function setUserStatus(id, status){
-  try { await apiPost('/users/status', {id, status}); ok('Đã cập nhật trạng thái'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); }
+  const run = async () => { try { await apiPost('/users/status', {id, status}); ok('Đã cập nhật trạng thái'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); } };
+  if (status === 'active') return run();
+  const viec = status === 'banned' ? 'Chặn' : 'Lưu trữ';
+  confirmDialog(viec+' tài khoản', 'Mọi key của <b>'+esc(userNameOf(id))+'</b> ngừng chạy ngay và mọi thiết bị bị đăng xuất. Muốn dùng lại thì bấm Mở lại hoạt động.', viec, run, true);
 }
 async function unlockUser(id){
   try { await apiPost('/users/unlock', {id}); ok('Đã mở khoá đăng nhập'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); }
