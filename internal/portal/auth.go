@@ -356,11 +356,20 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	// ĐANG BỊ KHOÁ LÀ MỘT ĐƯỜNG THẤT BẠI NHƯ MỌI ĐƯỜNG KHÁC, kể cả khi mật khẩu
 	// đúng. Trả lời khác đi cho mật khẩu đúng là khoá mà vẫn cho dò: kẻ dò thử tiếp
 	// trong lúc khoá, thấy câu trả lời đổi là biết đã trúng, rồi chờ hết khoá.
-	if !ok || user.IsLocked(now) {
+	locked := user.IsLocked(now)
+	if ok && !locked {
+		cleared, errClear := account.ClearFailedLogins(s.db, user.ID)
+		if errClear != nil {
+			fail(w, errClear)
+			return
+		}
+		locked = !cleared
+	}
+	if !ok || locked {
 		// Đếm lần sai CHỈ cho tài khoản thật, có mật khẩu, và chưa bị khoá.
 		// Đếm cho tên không tồn tại là tạo state mới và mở đường DoS; đếm cho
 		// tài khoản chỉ-Telegram là khoá một đường đăng nhập họ không dùng.
-		if cóUser && user.PasswordHash != "" && !user.IsLocked(now) {
+		if !ok && cóUser && user.PasswordHash != "" && !locked {
 			if _, errFailed := account.RecordFailedLogin(s.db, user.ID,
 				s.settingInt(settingLoginLockAfter, defaultLoginLockAfter),
 				loginLockMs); errFailed != nil {
@@ -480,6 +489,12 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 			return
 		}
 		s.audit(user.ID, "", "portal.login.telegram", s.clientIP(r))
+		// Telegram đã chứng minh đây là chủ tài khoản, nên khoá do người khác gõ sai
+		// mật khẩu gây ra được gỡ luôn.
+		if errClear := account.ClearLock(s.db, user.ID); errClear != nil {
+			fail(w, errClear)
+			return
+		}
 		s.issueSession(w, r, user)
 		return
 	}

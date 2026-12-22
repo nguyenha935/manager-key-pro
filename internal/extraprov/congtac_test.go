@@ -106,6 +106,87 @@ func TestCongTacSongQuaDoiCauHinh(t *testing.T) {
 	}
 }
 
+// TestKhoaLeBiGoKhongTatCumKhac: cùng một lần quét gỡ một khoá lẻ đang tắt và sửa một cụm
+// đang bật. Cụm chưa từng chứa khoá ấy nên vẫn bật; khoá lẻ được thay bằng khoá mới thì
+// vẫn tắt.
+func TestKhoaLeBiGoKhongTatCumKhac(t *testing.T) {
+	riêng := map[string]string{"X-Rieng": "1"}
+	for tên, ca := range map[string]struct {
+		trước, sau []catalog.ConfigCredential
+		bật        bool
+	}{
+		"cụm khác":     {append(khối("nha", []string{"k1", "k2"}, nil, "e1"), khối("nha", []string{"k3"}, riêng, "e1")...), khối("nha", []string{"k1", "k2"}, nil, "e1", "e2"), true},
+		"thay khoá lẻ": {khối("nha", []string{"k3"}, riêng, "e1"), khối("nha", []string{"k9"}, riêng, "e1"), false},
+	} {
+		db, _ := openTestDB(t)
+		units := BuildCPAScanUnits(catalog.HostCredentials{Credentials: ca.trước})
+		quét(t, db, units, 1000)
+		if err := SetEnabled(db, KindEmbed, units, "nha:k3", "e1", false); err != nil {
+			t.Fatal(err)
+		}
+		if r := quét(t, db, BuildCPAScanUnits(catalog.HostCredentials{Credentials: ca.sau}), 2000)["nha|e1"]; r.Enabled != ca.bật {
+			t.Errorf("%s: e1 bật=%v, muốn %v", tên, r.Enabled, ca.bật)
+		}
+	}
+}
+
+// TestKhoaMuonDaTatVanTatKhiNguonChoMuonVe: nguồn có khoá riêng và mượn thêm một khoá.
+// Khoá mượn đã tắt cho một model thì vẫn tắt sau khi nguồn cho mượn tắt rồi bật lại.
+func TestKhoaMuonDaTatVanTatKhiNguonChoMuonVe(t *testing.T) {
+	db, sec := openTestDB(t)
+	mẫu := []catalog.ConfigModel{{Name: "m"}}
+	opts := SaveOptions{RequireBaseURL: true}
+	vay := SourceInput{Name: "Cho mượn", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", APIKey: "jk-1", Models: mẫu}
+	chủ, err := SaveSource(db, sec, KindEmbed, vay, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := SaveSource(db, sec, KindEmbed, SourceInput{Name: "Mượn", Dialect: "openai", BaseURL: "https://api.jina.ai/v1",
+		APIKey: "jk-2", BorrowRefs: []string{chủ.Provider}, Models: mẫu}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	đơnVị := func() []ScanUnit {
+		mems, _ := ResolveSourceMembers(db, sec, catalog.HostCredentials{}, src)
+		return []ScanUnit{OwnScanUnit(src, mems)}
+	}
+	quét(t, db, đơnVị(), 1000)
+	đủ := đơnVị()[0]
+	if len(đủ.Members) != 2 {
+		t.Fatalf("tiền đề sai: nguồn có %d khoá", len(đủ.Members))
+	}
+	mượn := đủ.Members[1].ID
+	if err = SetEnabled(db, KindEmbed, đơnVị(), mượn, "m", false); err != nil {
+		t.Fatal(err)
+	}
+	for i, tắt := range []bool{true, false} {
+		vay.ID, vay.APIKey, vay.Disabled = chủ.ID, "", tắt
+		if _, err = SaveSource(db, sec, KindEmbed, vay, opts); err != nil {
+			t.Fatal(err)
+		}
+		quét(t, db, đơnVị(), int64(2000+i*1000))
+	}
+	r := quét(t, db, đơnVị(), 5000)[src.Provider+"|m"]
+	if còn := ActiveMembers(đủ, r.DisabledMembers); len(còn) != 1 || còn[0].ID == mượn {
+		t.Errorf("khoá mượn đã tắt được bật lại: còn dùng %d khoá", len(còn))
+	}
+	// Mã còn sót không làm sai lần bật một khoá của đơn vị đang tắt hẳn.
+	vay.Disabled = true
+	if _, err = SaveSource(db, sec, KindEmbed, vay, opts); err != nil {
+		t.Fatal(err)
+	}
+	quét(t, db, đơnVị(), 6000)
+	if err = SetEnabled(db, KindEmbed, đơnVị(), src.ID, "m", false); err != nil {
+		t.Fatal(err)
+	}
+	if err = SetEnabled(db, KindEmbed, đơnVị(), đủ.Members[0].ID, "m", true); err != nil {
+		t.Fatal(err)
+	}
+	if r = quét(t, db, đơnVị(), 7000)[src.Provider+"|m"]; !r.Enabled || len(ActiveMembers(đủ, r.DisabledMembers)) != 1 {
+		t.Errorf("bật khoá riêng: bật=%v, khoá tắt %v; muốn chỉ khoá riêng chạy", r.Enabled, r.DisabledMembers)
+	}
+}
+
 // TestCongTacCuaNguonRiengDangTat: tắt nguồn rồi bật lại thì model đã tắt vẫn tắt, và
 // trong lúc nguồn tắt, trang không vẽ hàng nào của nó.
 func TestCongTacCuaNguonRiengDangTat(t *testing.T) {

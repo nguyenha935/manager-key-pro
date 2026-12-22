@@ -4816,12 +4816,17 @@ function soPick(cb){
  * của nguồn (đường liệt kê model, không tốn lượt gọi). Khoá bị từ chối hiện
  * trong một hộp riêng: 2026-12-08 một khoá Cloudflare giữ Account ID ở ô API
  * key qua nhiều lần lưu mà trang chỉ báo "Đã sửa nguồn". */
+const _kiemKhoa = {};
 async function sourceSaved(path, form, saved, wasEdit, note){
   const title = wasEdit ? 'Đã sửa nguồn' : 'Đã thêm nguồn';
   if (!saved || !saved.id){ ok(title, note); return; }
-  let r;
-  try { r = await apiPost(path+'/sources/check', {id: saved.id}); }
-  catch(e){ bad(title+', chưa kiểm được khoá', e && e.message ? e.message : String(e)); return; }
+  /* Phép kiểm chỉ đọc, nên không qua chốt lệnh trùng: sửa khoá rồi lưu lần nữa trong lúc
+   * lượt trước còn chạy thì khoá mới vẫn phải được hỏi, và chỉ lượt cuối được báo. */
+  const luot = _kiemKhoa[saved.id] = (_kiemKhoa[saved.id] || 0) + 1;
+  let r, loi;
+  try { r = await goi('POST', path+'/sources/check', {id: saved.id}); } catch(e){ loi = e; }
+  if (luot !== _kiemKhoa[saved.id]) return;
+  if (loi){ const e = loi; bad(title+', chưa kiểm được khoá', e && e.message ? e.message : String(e)); return; }
   const keys = r.keys || [];
   if (!keys.length){ ok(title, r.detail || note); return; }
   const n = s => keys.filter(k => k.state === s).length;

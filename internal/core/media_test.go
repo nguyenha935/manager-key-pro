@@ -1,6 +1,8 @@
 package core
 
 import (
+	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -28,7 +30,9 @@ func TestAnhTiengKhongKhaiUsageVanTinhTien(t *testing.T) {
 		{"tieng", "audio/mpeg", "\xff\xfb\x90\x00nhị phân", 200, 40000},
 		{"anh-loi", "application/json", ảnh, 502, 0},
 		{"tieng-loi", "audio/mpeg", "\xff", 500, 0},
-		{"video-cho", "application/json", `{"id":"video_1","status":"queued"}`, 200, 0},
+		{"video-cho", "application/json", `{"request_id":"video_1"}`, 200, 0},
+		// Mỗi lần hỏi "xong chưa" đều trả lại đường dẫn này, nên chưa thu: xem HasMedia.
+		{"video-xong", "application/json", `{"status":"done","video":{"url":"https://cdn.example/a.mp4"}}`, 200, 0},
 	} {
 		h.admit(ca.id, false, `{"prompt":"một con mèo"}`)
 		h.picked(ca.id, "claude:oauth:A")
@@ -89,3 +93,55 @@ func TestGhiTienHongThiChotLai(t *testing.T) {
 		t.Errorf("vòng sau chốt thêm %d lượt, có %d dòng chốt", n, h.countSettlements("rr"))
 	}
 }
+
+// TestTatPluginChotNotLuotGhiHong: lượt đang chờ chốt lại mà plugin tắt thì phải được chốt
+// ngay, vì số liệu chỉ nằm trong bộ nhớ. Khách huỷ trước lúc tắt vẫn là khách huỷ.
+func TestTatPluginChotNotLuotGhiHong(t *testing.T) {
+	h := newHarness(t)
+	h.attachCredit(10_000_000)
+	h.admit("huy", true, `{"messages":[]}`)
+	h.picked("huy", "claude:oauth:A")
+	h.chunk("huy", 0, frameStart(400, 0))
+	h.chunk("huy", 1, frameText("một phần"))
+	h.chunk("huy", 2, frameDelta(50))
+	if _, err := h.db.SQL().Exec(`CREATE TRIGGER ban BEFORE INSERT ON settlements
+		BEGIN SELECT RAISE(ABORT, 'database is locked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h.complete("huy", "canceled", 0, "client đóng kết nối")
+	if h.countSettlements("huy") != 0 {
+		t.Fatal("tiền đề sai: lần chốt đầu phải hỏng")
+	}
+	if _, err := h.db.SQL().Exec(`DROP TRIGGER ban`); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.Flush()
+	s, có := h.settlement("huy", "served")
+	if !có || s.Kind != "interrupted" || s.CostMicro != 900 {
+		t.Errorf("tắt plugin chốt ra %+v (có dòng chốt: %v), muốn interrupted 900 micro", s, có)
+	}
+}
+
+// TestTenComboKemMucVanGiuCho: combo gọi kèm mức suy luận phải giữ chỗ như combo ấy, nếu
+// không ví cạn vẫn qua cổng.
+func TestTenComboKemMucVanGiuCho(t *testing.T) {
+	h := newHarness(t)
+	h.engine.Combos = comboGiả{"bo-ba": {testModel}}
+	if _, err := h.db.SQL().Exec(`UPDATE keys SET overflow_to_wallet = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for i, tên := range []string{"bo-ba", "bo-ba(high)"} {
+		adm := h.engine.AdmitDirect(request.InterceptPayload{
+			RequestID: "cb" + strconv.Itoa(i), SourceFormat: "openai", Model: tên, RequestedModel: tên,
+			Headers: http.Header{"Authorization": {"Bearer " + h.plaintext}}, Body: []byte(`{"messages":[]}`),
+			Metadata: map[string]any{"request_path": "/v1/chat/completions"},
+		})
+		if adm.Admitted {
+			t.Errorf("%s: ví 0 đồng mà vẫn qua cổng nhận", tên)
+		}
+	}
+}
+
+type comboGiả map[string][]string
+
+func (c comboGiả) Targets(model string) []string { return c[model] }

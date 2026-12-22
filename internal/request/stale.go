@@ -50,25 +50,40 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // Trả về số request đã chốt.
 func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 	cutoff := now - idle.Milliseconds()
-	var stale []*flow
-	e.flows.Range(func(_, v any) bool {
-		if f, ok := v.(*flow); ok && (f.retry.Load() != nil ||
-			(f.Kind == KindChat && f.lastSeen.Load() <= cutoff)) {
-			stale = append(stale, f)
-		}
-		return true
+	return e.settleAgain() + e.settleEach(func(f *flow) (finalInput, bool) {
+		return finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale},
+			f.Kind == KindChat && f.retry.Load() == nil && f.lastSeen.Load() <= cutoff
 	})
+}
+
+// settleAgain chốt lại những request mà lần chốt trước ghi hỏng, bằng đúng số liệu
+// của lần ấy.
+func (e *Engine) settleAgain() int {
+	return e.settleEach(func(f *flow) (finalInput, bool) {
+		if in := f.retry.Load(); in != nil {
+			return *in, true
+		}
+		return finalInput{}, false
+	})
+}
+
+// settleEach chốt mọi request mà chọn nhận, và trả số request đã chốt.
+func (e *Engine) settleEach(chọn func(*flow) (finalInput, bool)) int {
 	settled := 0
-	for _, f := range stale {
+	e.flows.Range(func(_, v any) bool {
+		f, ok := v.(*flow)
+		if !ok {
+			return true
+		}
+		in, nhận := chọn(f)
+		if !nhận {
+			return true
+		}
 		f.mu.Lock()
 		skip := f.Finalized || f.Closing
 		f.mu.Unlock()
 		if skip {
-			continue
-		}
-		in := finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale}
-		if again := f.retry.Load(); again != nil {
-			in = *again
+			return true
 		}
 		e.settle(f, in)
 		f.mu.Lock()
@@ -76,6 +91,7 @@ func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 			settled++
 		}
 		f.mu.Unlock()
-	}
+		return true
+	})
 	return settled
 }

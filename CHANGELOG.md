@@ -70,9 +70,9 @@
   báo lỗi ở dòng nạp thêm, nên mỗi lần bấm lại là dời thêm một lần.
 - **Key hết hạn được đặt hạn mới ở tab Giới hạn thì chạy lại ngay.** Trước đây trang
   báo đã lưu còn khách vẫn nhận 403.
-- **Ảnh, tiếng và video được tính tiền kể cả khi nhà cung cấp không khai usage**: theo
-  giá cố định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có
-  nội dung và miễn phí. Video mới nhận, chưa có kết quả, vẫn không tính.
+- **Ảnh và tiếng được tính tiền kể cả khi nhà cung cấp không khai usage**: theo giá cố
+  định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có nội dung
+  và miễn phí. Video chưa tính: khách hỏi lại nhiều lần cho cùng một video.
 - **Ghi tiền gặp cơ sở dữ liệu bận thì được ghi lại** trong khoảng năm phút, cho cả
   Embeddings, Rerank, Decision và Live. Trước đây phần giữ chỗ treo tới lần khởi động
   sau rồi lượt ấy thành miễn phí.

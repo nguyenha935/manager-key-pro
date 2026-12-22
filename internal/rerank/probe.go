@@ -179,6 +179,18 @@ func (s *Service) targetRow(unitID, model string) (extraprov.TargetRow, error) {
 	return extraprov.TargetRow{}, fmt.Errorf("không có model %s trên credential %s", model, unitID)
 }
 
+// failedStatus là mã ghi cho một model mà mọi giao thức đều hỏng: mã của KHOÁ nếu có giao
+// thức nào hỏng vì khoá, để dueProbes biết mà thử lại. Mã của giao thức đầu tiên có khi chỉ
+// là 404 của một đường máy chủ ấy không có.
+func failedStatus(tried []protocolResult) int {
+	for _, r := range tried {
+		if r.verdict == verdictCredential {
+			return r.res.status
+		}
+	}
+	return tried[0].res.status
+}
+
 func (s *Service) recordProbe(t target, tried []protocolResult) {
 	if len(tried) == 0 {
 		return
@@ -222,8 +234,8 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 	} else if transient {
 		state = StatePending
 		httpStatus = tried[0].res.status
-	} else if len(tried) > 0 {
-		httpStatus = tried[0].res.status
+	} else {
+		httpStatus = failedStatus(tried)
 	}
 	if err := extraprov.UpdateTargetOutcome(s.DB, extraprov.KindRerank, t.CredentialID, t.Model,
 		state, httpStatus, detail, 0, usageRep, now, protos); err != nil {

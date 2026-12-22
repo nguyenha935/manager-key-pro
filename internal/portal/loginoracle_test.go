@@ -188,6 +188,39 @@ func TestDangKhoaThiMatKhauDungCungNhuSai(t *testing.T) {
 	}
 }
 
+// TestDoanTrungTrongLoatCungLuc: khoá được đặt TRONG LÚC lần đoán trúng còn đang băm. Lần
+// ấy đọc tài khoản trước khi có khoá, nên phải hỏi lại sau khi băm: không vào được, không
+// gỡ khoá, và câu trả lời y hệt lần sai. Cả tài khoản chưa duyệt cũng vậy.
+func TestDoanTrungTrongLoatCungLuc(t *testing.T) {
+	s, db := dựngServer(t)
+	for _, trạngThái := range []string{string(account.StatusActive), string(account.StatusPending)} {
+		tên := "bi-do-" + trạngThái
+		u := dựngUser(t, db, tên, "matkhaurat-dai")
+		if _, err := db.SQL().Exec(`UPDATE users SET status = ? WHERE id = ?`, trạngThái, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, thânSai, _ := gọiĐăngNhập(t, s, "khongco", "x")
+		mốc := store.Now() + 3600000
+		gốc := xácThựcMậtKhẩu
+		xácThựcMậtKhẩu = func(hash, password string) (bool, error) {
+			if _, err := db.SQL().Exec(`UPDATE users SET locked_until = ? WHERE id = ?`, mốc, u.ID); err != nil {
+				t.Error(err)
+			}
+			return gốc(hash, password)
+		}
+		mã, thân, _ := gọiĐăngNhập(t, s, tên, "matkhaurat-dai")
+		xácThựcMậtKhẩu = gốc
+		sau, err := account.ByID(db, u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mã != http.StatusUnauthorized || !reflect.DeepEqual(thân, thânSai) || sau.LockedUntil != mốc || sau.FailedLogins != 0 {
+			t.Errorf("%s: đoán trúng lúc vừa khoá trả %d %v, khoá còn %d; muốn như lần sai và khoá còn %d",
+				trạngThái, mã, thân, sau.LockedUntil, mốc)
+		}
+	}
+}
+
 // TestSaiMatKhauKhongLamKhoaLoRaTen: lần sai vừa chạm ngưỡng khoá KHÔNG được
 // để locked_until lọt vào thân. Tên không tồn tại chưa bao giờ chạm bộ đếm,
 // nên sự có mặt của trường ấy tự nó nói tên này có thật.

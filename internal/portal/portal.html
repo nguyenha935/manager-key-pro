@@ -515,7 +515,7 @@ async function tgMoApp(mode){
     tgCho(r.nonce, Number(r.ttl || 300), mode);
   } catch(e){
     if (cua) cua.close();
-    tgTrangThai(esc(e.message), 'bad');
+    if (e !== LUOT_CU) tgTrangThai(esc(e.message), 'bad');
   }
 }
 

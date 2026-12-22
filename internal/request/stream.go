@@ -259,15 +259,16 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 	return noChange, nil
 }
 
-// isMedia nói thân phản hồi là tệp tiếng, ảnh hay video, như câu trả lời của
-// /v1/audio/speech. Bộ đếm ký tự không thấy gì trong tệp nhị phân.
+// isMedia nói thân phản hồi là tệp tiếng hay ảnh, như câu trả lời của
+// /v1/audio/speech. Bộ đếm ký tự không thấy gì trong tệp nhị phân. Video thì không,
+// cùng lý do với tokens.HasMedia.
 func isMedia(headers map[string][]string) bool {
 	for name, values := range headers {
 		if !strings.EqualFold(name, "Content-Type") || len(values) == 0 {
 			continue
 		}
 		loại, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(values[0])), "/")
-		return loại == "audio" || loại == "image" || loại == "video"
+		return loại == "audio" || loại == "image"
 	}
 	return false
 }

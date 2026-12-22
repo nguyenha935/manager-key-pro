@@ -243,13 +243,25 @@ func (s *Service) recordProbe(t target, tried []protocolResult) {
 			_, err := tx.Exec(`
 				UPDATE extra_targets SET state = ?, state_at = ?, http_status = ?, detail = ?
 				 WHERE kind = ? AND unit_id = ? AND model = ?`,
-				StateFailed, now, tried[0].res.status, detail, extraprov.KindEmbed, t.CredentialID, t.Model)
+				StateFailed, now, failedStatus(tried), detail, extraprov.KindEmbed, t.CredentialID, t.Model)
 			return err
 		}
 	})
 	if err != nil {
 		logf("ghi kết quả gọi thử %s trên %s: %v", t.Model, t.CredentialID, err)
 	}
+}
+
+// failedStatus là mã ghi cho một model mà mọi giao thức đều hỏng: mã của KHOÁ nếu có giao
+// thức nào hỏng vì khoá, để dueProbes biết mà thử lại. Mã của giao thức đầu tiên có khi chỉ
+// là 404 của một đường máy chủ ấy không có.
+func failedStatus(tried []protocolResult) int {
+	for _, r := range tried {
+		if r.verdict == verdictCredential {
+			return r.res.status
+		}
+	}
+	return tried[0].res.status
 }
 
 func describe(r callResult) string {

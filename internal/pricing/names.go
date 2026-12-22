@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
@@ -78,13 +79,17 @@ func Candidates(model string) []string {
 		}
 	}
 
-	for i := len(name) - 1; i > 0; i-- {
-		if name[i] == '/' {
-			add(name[i+1:])
-		}
-	}
+	// Cắt mức suy luận TRƯỚC rồi mới cắt tiền tố, cho cả hai tên: "nhà/model(high)" phải
+	// tìm được tới "model". Thiếu nó thì tên ấy không có giá và được phục vụ miễn phí.
 	if base, _, ok := tokens.SplitLevel(name); ok {
 		add(base)
+	}
+	for _, full := range slices.Clone(out) {
+		for i := len(full) - 1; i > 0; i-- {
+			if full[i] == '/' {
+				add(full[i+1:])
+			}
+		}
 	}
 
 	// Duyệt theo chiều rộng: mỗi tên đã có sinh ra biến thể chấm/gạch và các

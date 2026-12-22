@@ -3,6 +3,7 @@ package pricing
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -417,5 +418,15 @@ func TestManHinhChuaCoGiaVanConSauKhiPhucVuMienPhi(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Model != model {
 		t.Fatalf("danh sách chưa có giá = %+v, muốn đúng một hàng %q", rows, model)
+	}
+}
+
+// TestTienToVaMucSuyLuanVanTimDuocGia: "nhà/model(high)" không tìm được tới "model" thì
+// tên ấy không có giá, và khách gọi miễn phí chỉ bằng cách thêm ngoặc.
+func TestTienToVaMucSuyLuanVanTimDuocGia(t *testing.T) {
+	for _, tên := range []string{"teama/claude-opus-5(high)", "a/b/claude-opus-5(8192)", "claude-opus-5(high)", "teama/claude-opus-5"} {
+		if got := Candidates(tên); !slices.Contains(got, "claude-opus-5") || got[0] != Canonical(tên) {
+			t.Errorf("%s ra %v", tên, got)
+		}
 	}
 }

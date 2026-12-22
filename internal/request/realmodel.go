@@ -203,7 +203,11 @@ func (e *Engine) comboPrice(model string) (pricing.Resolved, string, bool) {
 		target string
 		found  bool
 	)
-	for _, t := range e.Combos.Targets(model) {
+	targets := e.Combos.Targets(model)
+	if base, _, ok := tokens.SplitLevel(model); ok && len(targets) == 0 {
+		targets = e.Combos.Targets(base)
+	}
+	for _, t := range targets {
 		resolved, err := pricing.Resolve(e.DB, t)
 		if err != nil {
 			continue
