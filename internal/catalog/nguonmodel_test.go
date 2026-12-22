@@ -131,11 +131,11 @@ func TestNguonModelBoCredentialTatVaMatGiuCooldown(t *testing.T) {
 func TestModelSourcesKhongChetViMaMuonAoBM(t *testing.T) {
 	đặtLạiNguồn(t)
 	db := openTestDB(t)
-	gieoCred(t, db, "mkp-rerank:ecb1af36a727", "mkp-rerank-ecb1af36a727", 0)
+	gieoCred(t, db, "mkp-rerank:c4c4c4c4c4c4", "mkp-rerank-c4c4c4c4c4c4", 0)
 	now := store.Now()
 	if _, err := db.SQL().Exec(`INSERT INTO requests (request_id, key_id, user_id, started_at,
 		model_requested, model_resolved, selected_auth_id, auth_provider)
-		VALUES ('r-bm','k','u',?,'bge-reranker-base','@cf/baai/bge-reranker-base','mkp-rerank:ecb1af36a727:bm-0d1f22','mkp-rerank-ecb1af36a727')`,
+		VALUES ('r-bm','k','u',?,'bge-reranker-base','@cf/baai/bge-reranker-base','mkp-rerank:c4c4c4c4c4c4:bm-0d1f22','mkp-rerank-c4c4c4c4c4c4')`,
 		now-1000); err != nil {
 		t.Fatal(err)
 	}
@@ -150,11 +150,11 @@ func TestModelSourcesKhongChetViMaMuonAoBM(t *testing.T) {
 		t.Fatalf("nguồn sống cho bge-reranker-base = %+v (biết=%v), muốn 1 ứng viên sống",
 			dùng["bge-reranker-base"], biết["bge-reranker-base"])
 	}
-	if dùng["bge-reranker-base"][0].ID != "mkp-rerank:ecb1af36a727:bm-0d1f22" {
+	if dùng["bge-reranker-base"][0].ID != "mkp-rerank:c4c4c4c4c4c4:bm-0d1f22" {
 		t.Fatalf("ID = %q, muốn giữ nguyên mã :bm-", dùng["bge-reranker-base"][0].ID)
 	}
 	// Khi nguồn gốc bị tắt, ModelSources không còn trả ứng viên sống nữa.
-	if _, err := db.SQL().Exec(`UPDATE upstream_accounts SET disabled = 1 WHERE id = 'mkp-rerank:ecb1af36a727'`); err != nil {
+	if _, err := db.SQL().Exec(`UPDATE upstream_accounts SET disabled = 1 WHERE id = 'mkp-rerank:c4c4c4c4c4c4'`); err != nil {
 		t.Fatal(err)
 	}
 	dùng2, biết2, err := ModelSources(db, store.Now())

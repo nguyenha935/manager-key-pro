@@ -95,7 +95,7 @@ func (e *Engine) authFacts(authID string) (label, baseURL string) {
 //
 // Hỏi danh mục trước, vì mã credential có HAI dạng: dạng
 // "<nhà cung cấp>:<loại>:<mã>" và dạng tên tệp xác thực như
-// "kiro-builder-id-d-9067642ac7-0428a408.json". Dạng thứ hai không có dấu hai
+// "kiro-builder-id-d-0000000000-22222222.json". Dạng thứ hai không có dấu hai
 // chấm nào, nên phép cắt chuỗi trả về nguyên tên tệp, và cột nhà cung cấp trên
 // log hiện một chuỗi bốn mươi ký tự thay vì chữ "kiro". Đo ngay ở request thật
 // đầu tiên chạy trọn vẹn.

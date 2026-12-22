@@ -1959,7 +1959,7 @@ if (!keyDeThu) {
  * Mục đã khai mà CPA không còn credential nào cho nó. Bản trước không vẽ ô cho
  * nó nhưng vẫn lặng lẽ gửi kèm khi lưu. Bỏ hết tick thì ô đếm ghi "Không giới
  * hạn" mà danh sách lưu xuống lại chỉ gồm mục chết, và cổng chặn 403 mọi
- * request của key (đo ngày 2026-12-21 trên key DUY).
+ * request của key (đo ngày 2026-12-21).
  *
  * Chốt hỏi đúng ba điều người vận hành thấy và gửi: mục chết hiện ra, bỏ chọn
  * thì ô đếm nói thật, và lệnh gửi lên là danh sách rỗng. */

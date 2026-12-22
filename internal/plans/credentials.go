@@ -79,8 +79,8 @@ func NormalizeScope(scope string) string {
 // chuỗi là hai nguồn sự thật, và cái sai là cái không ai gọi trên đường thật.
 //
 // Tách ở dấu hai chấm ĐẦU TIÊN, và đó là điều bắt buộc, không phải lựa chọn:
-// mã credential của máy này CÓ chứa dấu hai chấm ("claude:apikey:fd74e9378020"
-// là MỘT mã), nên mục đầy đủ là "claude:claude:apikey:fd74e9378020" với bốn
+// mã credential của máy này CÓ chứa dấu hai chấm ("claude:apikey:a1a1a1a1a1a1"
+// là MỘT mã), nên mục đầy đủ là "claude:claude:apikey:a1a1a1a1a1a1" với bốn
 // đoạn. Tách ở dấu cuối, hay tách rồi đếm số đoạn, đều cho ra mã sai.
 func SplitRef(ref string) (string, string) {
 	ref = strings.TrimSpace(ref)
@@ -245,7 +245,7 @@ func ReplaceCredentialsTx(tx *sql.Tx, packageID string, creds []Credential) erro
 //
 // Hình dạng khớp đo được trên dữ liệu đang chạy: settlements.provider giữ TÊN
 // nhà cung cấp ("claude", "antigravity"), còn settlements.auth_id giữ MÃ ĐẦY
-// ĐỦ ("claude:apikey:fd74e9378020", "antigravity-….json"). Nên mục ghim cả
+// ĐỦ ("claude:apikey:a1a1a1a1a1a1", "antigravity-….json"). Nên mục ghim cả
 // nhà cung cấp so bằng provider, còn mục ghim một credential so bằng CẢ HAI:
 // một mã không bao giờ thuộc hai nhà cung cấp, nhưng đòi cả hai thì phép đo
 // không phụ thuộc vào điều đó.

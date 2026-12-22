@@ -117,12 +117,9 @@ var registered = map[string]Prober{}
 // số dư (dashboard/billing/subscription, api/user/self, v1/credits,
 // v1/user/balance):
 //
-//	api.ai-box.vn            subscription 200, usage 200, total_usage 70,82
-//	gorouter.app             403 tất cả
-//	api.nexusmmo.store       404 tất cả
-//	zendigikey.shop          404 tất cả
-//	router.nguyenthanhha.com 404 tất cả
-//	api.hermesgate.app       404 tất cả
+//	một nơi    subscription 200, usage 200
+//	một nơi    403 tất cả
+//	bốn nơi    404 tất cả
 //
 // Năm trong sáu nơi không có API nào. Nơi duy nhất trả lời thì khai
 // hard_limit_usd bằng 100.000.000, tức cách bảng điều khiển New-API viết "không

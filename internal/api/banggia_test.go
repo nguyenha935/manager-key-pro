@@ -301,12 +301,12 @@ func TestCPAAuthsTraProviderLabelsChoNguonSongVaDaGo(t *testing.T) {
 	now := store.Now()
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO extra_sources (id, kind, provider, name, base_url, created_at, updated_at)
-		VALUES ('mkp-systemone:05ae424ea6c8', 'systemone', 'mkp-systemone-05ae424ea6c8', 'Jev', 'https://jev.example', ?, ?)`, now, now); err != nil {
+		VALUES ('mkp-systemone:b2b2b2b2b2b2', 'systemone', 'mkp-systemone-b2b2b2b2b2b2', 'Jev', 'https://jev.example', ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.DB.SQL().Exec(`
 		INSERT INTO upstream_accounts (id, auth_index, provider, kind, label, base_url, status, disabled, status_message, unavailable, retry_after, sources, first_seen, last_seen, host_seen_at, config_seen_at)
-		VALUES ('mkp-systemone:02061ef2b2ad', '', 'mkp-systemone-02061ef2b2ad', 'mkp-systemone', 'OpenCode', '', 'gone', 0, '', 0, 0, 0, ?, ?, 0, 0)`, now, now); err != nil {
+		VALUES ('mkp-systemone:b3b3b3b3b3b3', '', 'mkp-systemone-b3b3b3b3b3b3', 'mkp-systemone', 'OpenCode', '', 'gone', 0, '', 0, 0, 0, ?, ?, 0, 0)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	status, body := call(t, app, "GET", "/cpa/auths", nil)
@@ -319,10 +319,10 @@ func TestCPAAuthsTraProviderLabelsChoNguonSongVaDaGo(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.ProviderLabels["mkp-systemone-05ae424ea6c8"] != "Jev" {
-		t.Fatalf("provider_labels[Jev] = %q, muốn Jev", out.ProviderLabels["mkp-systemone-05ae424ea6c8"])
+	if out.ProviderLabels["mkp-systemone-b2b2b2b2b2b2"] != "Jev" {
+		t.Fatalf("provider_labels[Jev] = %q, muốn Jev", out.ProviderLabels["mkp-systemone-b2b2b2b2b2b2"])
 	}
-	if out.ProviderLabels["mkp-systemone-02061ef2b2ad"] != "OpenCode · đã gỡ" {
-		t.Fatalf("provider_labels[OpenCode gone] = %q, muốn OpenCode · đã gỡ", out.ProviderLabels["mkp-systemone-02061ef2b2ad"])
+	if out.ProviderLabels["mkp-systemone-b3b3b3b3b3b3"] != "OpenCode · đã gỡ" {
+		t.Fatalf("provider_labels[OpenCode gone] = %q, muốn OpenCode · đã gỡ", out.ProviderLabels["mkp-systemone-b3b3b3b3b3b3"])
 	}
 }

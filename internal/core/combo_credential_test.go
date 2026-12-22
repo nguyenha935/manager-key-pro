@@ -13,7 +13,7 @@ import (
 // chốt tính hệ số 1 thay vì 7,5 của hermesgate.
 
 const (
-	credHermes     = "openai-compatibility:hermesggate:666d33e11030"
+	credHermes     = "openai-compatibility:hermesggate:e8e8e8e8e8e8"
 	providerHermes = "openai-compatible-hermesggate"
 )
 

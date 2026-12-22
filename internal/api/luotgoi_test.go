@@ -97,7 +97,7 @@ func đọcChiTiết(t *testing.T, app *App, rid string) chiTiet {
 // "Thành công" với $0 trong khi request "Thất bại" và đã thu.
 func TestLuotKhongCoChuMangTienVaKetQuaCuaRequest(t *testing.T) {
 	app := newTestApp(t)
-	cre := "kiro-builder-id-d-9067642ac7-8418f488.json"
+	cre := "kiro-builder-id-d-0000000000-11111111.json"
 	dựngChuỗi(t, app.DB, "r9e", "failed", "no_output",
 		[]luotGoi{{key: cre + "@1000", auth: cre, model: "claude-sonnet-4.5", alias: "claude-sonnet-4-5",
 			match: "trace_id", input: 14612, at: 1000}},

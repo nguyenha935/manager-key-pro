@@ -10,9 +10,8 @@ import (
 // Máy chủ dựng định danh của một credential khai trong tệp cấu hình bằng cách
 // BĂM CHÍNH CREDENTIAL ĐÓ, nên plugin chỉ có thể gọi đúng tên ấy nếu băm đúng
 // cùng dữ liệu vào. Mọi thứ trong tệp này chép lại bộ sinh định danh ổn định
-// của máy chủ, kể cả bộ đếm va chạm. Đã đối chiếu với hệ thật: credential
-// kiro.pix4k.com băm ra claude:apikey:fd74e9378020, đúng cái tên các hàng nhật
-// ký đang mang cho lưu lượng đi qua nó.
+// của máy chủ, kể cả bộ đếm va chạm. Đã đối chiếu với hệ thật: định danh băm ra
+// đúng cái tên các hàng nhật ký đang mang cho lưu lượng đi qua credential ấy.
 //
 // Giá trị api-key được đọc ĐÚNG để băm và không rời khỏi tiến trình: không lưu,
 // không ghi nhật ký, không trả ra bất kỳ đầu ra nào. Chỉ định danh là được lưu.

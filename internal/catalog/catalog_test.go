@@ -260,11 +260,11 @@ func TestRefKnownResolvesBothShapes(t *testing.T) {
 	if _, errExec := db.SQL().Exec(`
 		INSERT INTO upstream_accounts (id, provider, status, sources, first_seen, last_seen)
 		VALUES (?, ?, 'active', ?, ?, ?)`,
-		"fd74e9378020", "claude", SourcePick, now, now); errExec != nil {
+		"a1a1a1a1a1a1", "claude", SourcePick, now, now); errExec != nil {
 		t.Fatalf("thêm hàng danh mục: %v", errExec)
 	}
 
-	known, errKnown := RefKnown(db, "claude:apikey:fd74e9378020")
+	known, errKnown := RefKnown(db, "claude:apikey:a1a1a1a1a1a1")
 	if errKnown != nil {
 		t.Fatalf("tra cứu: %v", errKnown)
 	}

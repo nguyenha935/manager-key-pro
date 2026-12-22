@@ -351,7 +351,7 @@ func migrateExtraV1(ctx context.Context, raw *sql.DB) error {
 	}
 
 	// 7. Đồng bộ upstream_accounts (6B): đổi provider mọi hàng mkp-* (kể cả hàng đã gone
-	// như mkp-systemone:02061ef2b2ad OpenCode) sang mkp-<kind>-<hex12> mà giữ nguyên
+	// như mkp-systemone:b3b3b3b3b3b3 OpenCode) sang mkp-<kind>-<hex12> mà giữ nguyên
 	// label/status/sources; upsert mọi nguồn trong extra_sources; dọn hàng rác '.'/'unknown'.
 	{
 		type uaRow struct{ id, provider string }

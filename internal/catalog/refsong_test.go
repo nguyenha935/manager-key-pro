@@ -11,8 +11,8 @@ import (
 // 2026-09-20: 26 hàng có mã tự chứa hai dấu hai chấm, 167 hàng có mã là tên
 // tệp đăng nhập.
 const (
-	mãAPIKey = "claude:apikey:fd74e9378020"
-	mãOAuth  = "codex-1566d7b8-a@gmail.com-free.json"
+	mãAPIKey = "claude:apikey:a1a1a1a1a1a1"
+	mãOAuth  = "codex-12345678-a@gmail.com-free.json"
 )
 
 func gieoHàngDanhMục(t *testing.T, db *store.DB, id, provider string) {

@@ -94,14 +94,14 @@ func TestTranTrenNguonKiemHinhDang(t *testing.T) {
 }
 
 func TestOwnProvider6BHelpersVaRefMatches(t *testing.T) {
-	k, src, ok := OwnProviderSourceID("mkp-systemone-05ae424ea6c8")
-	if !ok || k != "systemone" || src != "mkp-systemone:05ae424ea6c8" {
+	k, src, ok := OwnProviderSourceID("mkp-systemone-b2b2b2b2b2b2")
+	if !ok || k != "systemone" || src != "mkp-systemone:b2b2b2b2b2b2" {
 		t.Fatalf("OwnProviderSourceID = (%q, %q, %v)", k, src, ok)
 	}
-	if _, _, ok := OwnProviderSourceID("mkp-systemone:05ae424ea6c8"); ok {
+	if _, _, ok := OwnProviderSourceID("mkp-systemone:b2b2b2b2b2b2"); ok {
 		t.Fatal("OwnProviderSourceID không được khớp chuỗi có dấu hai chấm")
 	}
-	if p, ok := ProviderFromOwnAuthID("mkp-embed:c455bfb06ec4:k2abcd"); !ok || p != "mkp-embed-c455bfb06ec4" {
+	if p, ok := ProviderFromOwnAuthID("mkp-embed:d6d6d6d6d6d6:k2abcd"); !ok || p != "mkp-embed-d6d6d6d6d6d6" {
 		t.Fatalf("ProviderFromOwnAuthID = (%q, %v)", p, ok)
 	}
 	if !IsLegacyOwnFamily("mkp-rerank") || IsLegacyOwnFamily("mkp-rerank-abc") {
@@ -109,16 +109,16 @@ func TestOwnProvider6BHelpersVaRefMatches(t *testing.T) {
 	}
 
 	// Nhánh chuẩn mới: đúng 1 khoá cụ thể không ăn lan sang khoá #2 cùng nguồn.
-	key1Ref := []string{"mkp-embed-c455bfb06ec4:mkp-embed:c455bfb06ec4"}
-	if !RefMatches(key1Ref, "mkp-embed-c455bfb06ec4", "mkp-embed:c455bfb06ec4") {
+	key1Ref := []string{"mkp-embed-d6d6d6d6d6d6:mkp-embed:d6d6d6d6d6d6"}
+	if !RefMatches(key1Ref, "mkp-embed-d6d6d6d6d6d6", "mkp-embed:d6d6d6d6d6d6") {
 		t.Fatal("nhánh mới không khớp khoá #1")
 	}
-	if RefMatches(key1Ref, "mkp-embed-c455bfb06ec4", "mkp-embed:c455bfb06ec4:k2abcd") {
+	if RefMatches(key1Ref, "mkp-embed-d6d6d6d6d6d6", "mkp-embed:d6d6d6d6d6d6:k2abcd") {
 		t.Fatal("nhánh mới ăn lan sang khoá #2 cùng nguồn")
 	}
 	// Cả nguồn riêng: khớp cả khoá #1 lẫn khoá #2.
-	srcRef := []string{"mkp-embed-c455bfb06ec4"}
-	if !RefMatches(srcRef, "mkp-embed-c455bfb06ec4", "mkp-embed:c455bfb06ec4:k2abcd") {
+	srcRef := []string{"mkp-embed-d6d6d6d6d6d6"}
+	if !RefMatches(srcRef, "mkp-embed-d6d6d6d6d6d6", "mkp-embed:d6d6d6d6d6d6:k2abcd") {
 		t.Fatal("ref cả nguồn không khớp khoá #2")
 	}
 	// Nhánh họ cũ tương thích ngược: mkp-rerank:mkp-rerank:r1 khớp cả r1 lẫn r1:sub.
@@ -146,9 +146,9 @@ func TestOwnProvider6BCredentialUsageVaSourceCapUsed(t *testing.T) {
 		req, prov, auth string
 		tokens          int64
 	}{
-		{"r1", "mkp-systemone", "mkp-systemone:05ae424ea6c8", 100},
-		{"r2", "mkp-systemone-05ae424ea6c8", "mkp-systemone:05ae424ea6c8:k2abcd", 200},
-		{"r3", "mkp-systemone", "mkp-systemone:02061ef2b2ad", 500},
+		{"r1", "mkp-systemone", "mkp-systemone:b2b2b2b2b2b2", 100},
+		{"r2", "mkp-systemone-b2b2b2b2b2b2", "mkp-systemone:b2b2b2b2b2b2:k2abcd", 200},
+		{"r3", "mkp-systemone", "mkp-systemone:b3b3b3b3b3b3", 500},
 	} {
 		if _, err := db.SQL().Exec(`
 			INSERT INTO requests
@@ -170,20 +170,20 @@ func TestOwnProvider6BCredentialUsageVaSourceCapUsed(t *testing.T) {
 
 	// CredentialUsage cho cả nguồn Jev phải cộng r1 (100) + r2 (200) = 300, KHÔNG dính OpenCode (500).
 	gotJev, err := CredentialUsage(db, "grp1", Credential{
-		AccountRef: "mkp-systemone-05ae424ea6c8", CapDimension: DimensionToken, CapAmount: 1000, CapWindowHours: 24,
+		AccountRef: "mkp-systemone-b2b2b2b2b2b2", CapDimension: DimensionToken, CapAmount: 1000, CapWindowHours: 24,
 	})
 	if err != nil || gotJev != 300 {
 		t.Fatalf("CredentialUsage(Jev) = %d (%v), muốn 300", gotJev, err)
 	}
 	// Riêng khoá #1 của Jev: chỉ 100.
 	gotKey1, err := CredentialUsage(db, "grp1", Credential{
-		AccountRef: "mkp-systemone-05ae424ea6c8:mkp-systemone:05ae424ea6c8", CapDimension: DimensionToken, CapAmount: 1000, CapWindowHours: 24,
+		AccountRef: "mkp-systemone-b2b2b2b2b2b2:mkp-systemone:b2b2b2b2b2b2", CapDimension: DimensionToken, CapAmount: 1000, CapWindowHours: 24,
 	})
 	if err != nil || gotKey1 != 100 {
 		t.Fatalf("CredentialUsage(Jev key1) = %d (%v), muốn 100", gotKey1, err)
 	}
 	// SourceCapUsed cho cả nguồn Jev = 300; cho họ cũ mkp-systemone = 800.
-	capJev, err := SourceCapUsed(db, SourceCap{Ref: "mkp-systemone-05ae424ea6c8", Dimension: DimensionToken, Amount: 1000, WindowHours: 24}, now)
+	capJev, err := SourceCapUsed(db, SourceCap{Ref: "mkp-systemone-b2b2b2b2b2b2", Dimension: DimensionToken, Amount: 1000, WindowHours: 24}, now)
 	if err != nil || capJev != 300 {
 		t.Fatalf("SourceCapUsed(Jev) = %d (%v), muốn 300", capJev, err)
 	}
@@ -280,7 +280,7 @@ func TestQA741VirtualBorrowSourceIDBien(t *testing.T) {
 		{"mkp-embed:aabbcc112233:bm-010203", "mkp-embed:aabbcc112233", true},
 		{"mkp-rerank:112233445566:bm-abcdef", "mkp-rerank:112233445566", true},
 		{"mkp-live:deadbeef0001:bm-998877", "mkp-live:deadbeef0001", true},
-		{"mkp-systemone:05ae424ea6c8:bm-123456", "mkp-systemone:05ae424ea6c8", true},
+		{"mkp-systemone:b2b2b2b2b2b2:bm-123456", "mkp-systemone:b2b2b2b2b2b2", true},
 		{"mkp-embed:aabbcc112233:b11223", "", false},
 		{"mkp-embed:aabbcc112233:bm-", "", false},
 		{"mkp-embed:aabbcc112233:bm-a:b", "", false},
