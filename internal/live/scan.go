@@ -153,6 +153,18 @@ func (s *Service) SetEnabled(id, model string, on bool) error {
 	return extraprov.SetEnabled(s.DB, extraprov.KindLive, units, id, model, on)
 }
 
+// SetMemberEnabled bật hoặc tắt đúng một khoá, xem extraprov.SetMemberEnabled.
+func (s *Service) SetMemberEnabled(id, model string, on bool) error {
+	if s == nil || s.DB == nil {
+		return fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
+	}
+	units, _, err := s.scanUnits()
+	if err != nil {
+		return err
+	}
+	return extraprov.SetMemberEnabled(s.DB, extraprov.KindLive, units, id, model, on)
+}
+
 func (s *Service) Mark(model string, on bool) error {
 	if s == nil || s.DB == nil {
 		return fmt.Errorf("chưa có kết nối cơ sở dữ liệu")

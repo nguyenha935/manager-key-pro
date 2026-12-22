@@ -616,8 +616,24 @@ func keepOwnSwitches(tx *sql.Tx, kind string, unitsByID map[string]ScanUnit, at 
 	return nil
 }
 
-// SetEnabled bật hoặc tắt cả một đơn vị (unit_id) HOẶC đúng một khoá thành viên
-// bên trong cụm (5B: cập nhật disabled_members).
+// SetMemberEnabled bật hoặc tắt đúng MỘT khoá của đơn vị cho một model.
+//
+// Tách khỏi SetEnabled vì khoá riêng đầu tiên của một nguồn mang cùng mã với nguồn: chỉ có
+// mã thì không biết người vận hành gạt công tắc của khoá ấy hay của cả model, và SetEnabled
+// hiểu là cả model.
+func SetMemberEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, enabled bool) error {
+	if db == nil {
+		return fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
+	}
+	id, model = strings.TrimSpace(id), strings.TrimSpace(model)
+	if id == "" || model == "" {
+		return fmt.Errorf("%w: thiếu credential_id hoặc model", ErrInvalid)
+	}
+	return db.Tx(func(tx *sql.Tx) error { return setMemberTx(tx, kind, units, id, model, enabled) })
+}
+
+// SetEnabled bật hoặc tắt cả một đơn vị (unit_id). Mã không phải của đơn vị nào mà là của
+// một khoá thì bật tắt đúng khoá ấy, như SetMemberEnabled.
 func SetEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, enabled bool) error {
 	if db == nil {
 		return fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
@@ -652,51 +668,85 @@ func SetEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, e
 		if !errors.Is(errRow, sql.ErrNoRows) {
 			return errRow
 		}
+		return setMemberTx(tx, kind, units, id, model, enabled)
+	})
+}
 
-		for _, u := range units {
-			if !u.ContainsMember(id) {
-				continue
-			}
-			var curEn int
-			var rawDis string
-			errU := tx.QueryRow(`
+func setMemberTx(tx *sql.Tx, kind string, units []ScanUnit, id, model string, enabled bool) error {
+	for _, u := range units {
+		i := slices.IndexFunc(u.Members, func(m ResolvedMember) bool { return m.ID == id })
+		if i < 0 {
+			continue
+		}
+		switchID := u.Members[i].SwitchID()
+		var curEn int
+		var rawDis string
+		errU := tx.QueryRow(`
 				SELECT enabled, disabled_members FROM extra_targets
 				 WHERE kind = ? AND unit_id = ? AND model = ?`, kind, u.UnitID, model).Scan(&curEn, &rawDis)
-			if errors.Is(errU, sql.ErrNoRows) {
-				continue
-			}
-			if errU != nil {
-				return errU
-			}
-			dis := parseDisabledMembers(rawDis)
-			var nextEn int
-			if enabled {
-				if curEn == 0 {
-					// Đơn vị đang tắt hẳn: trang hiện mọi khoá đều tắt, nên bật
-					// một khoá là CHỈ khoá ấy chạy.
-					for _, m := range u.Members {
-						dis = append(dis, m.SwitchID())
-					}
-				}
-				dis = slices.DeleteFunc(dis, func(x string) bool { return x == id })
-				nextEn = 1
-			} else {
-				if !slices.Contains(dis, id) {
-					dis = append(dis, id)
-				}
-				nextEn = curEn
-				if len(ActiveMembers(u, dis)) == 0 {
-					nextEn = 0
+		if errors.Is(errU, sql.ErrNoRows) {
+			continue
+		}
+		if errU != nil {
+			return errU
+		}
+		dis := parseDisabledMembers(rawDis)
+		var nextEn int
+		if enabled {
+			if curEn == 0 {
+				// Đơn vị đang tắt hẳn: trang hiện mọi khoá đều tắt, nên bật
+				// một khoá là CHỈ khoá ấy chạy.
+				for _, m := range u.Members {
+					dis = append(dis, m.SwitchID())
 				}
 			}
-			_, err := tx.Exec(`
+			dis = slices.DeleteFunc(dis, func(x string) bool { return x == switchID })
+			nextEn = 1
+		} else {
+			if !slices.Contains(dis, switchID) {
+				dis = append(dis, switchID)
+			}
+			nextEn = curEn
+			if len(ActiveMembers(u, dis)) == 0 {
+				nextEn = 0
+			}
+		}
+		_, err := tx.Exec(`
 				UPDATE extra_targets SET enabled = ?, disabled_members = ?
 				 WHERE kind = ? AND unit_id = ? AND model = ?`,
-				nextEn, encodeDisabledMembers(dis), kind, u.UnitID, model)
-			return err
+			nextEn, encodeDisabledMembers(dis), kind, u.UnitID, model)
+		return err
+	}
+	return store.ErrNotFound
+}
+
+// forgetSwitchTx bỏ công tắc của một khoá trên mọi model của nguồn.
+func forgetSwitchTx(tx *sql.Tx, kind, unitID, switchID string) error {
+	rows, err := tx.Query(`SELECT model, disabled_members FROM extra_targets WHERE kind = ? AND unit_id = ?`, kind, unitID)
+	if err != nil {
+		return fmt.Errorf("đọc công tắc khoá của nguồn %s: %w", unitID, err)
+	}
+	next := map[string]string{}
+	for rows.Next() {
+		var model, raw string
+		if err = rows.Scan(&model, &raw); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("đọc công tắc khoá của nguồn %s: %w", unitID, err)
 		}
-		return store.ErrNotFound
-	})
+		if dis := parseDisabledMembers(raw); slices.Contains(dis, switchID) {
+			next[model] = encodeDisabledMembers(slices.DeleteFunc(dis, func(x string) bool { return x == switchID }))
+		}
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("duyệt công tắc khoá của nguồn %s: %w", unitID, err)
+	}
+	for model, dis := range next {
+		if _, err = tx.Exec(`UPDATE extra_targets SET disabled_members = ? WHERE kind = ? AND unit_id = ? AND model = ?`,
+			dis, kind, unitID, model); err != nil {
+			return fmt.Errorf("bỏ công tắc khoá của nguồn %s: %w", unitID, err)
+		}
+	}
+	return nil
 }
 
 // TargetExistsTx kiểm hàng (kind, unit_id, model) còn tồn tại trong extra_targets.

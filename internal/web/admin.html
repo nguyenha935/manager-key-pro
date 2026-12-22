@@ -3832,7 +3832,7 @@ function clusterMemberRows(kind, t, midCols, toggleFn){
       + '<td><span class="mono" style="font-size:12px">'+esc(m.label || Shared.maRequestNgan(m.credential_id))+'</span></td>'
       + mid
       + '<td>'+st+'</td>'
-      + '<td class="r">'+toggle('mem-'+esc(kind)+'-'+esc(m.credential_id)+'-'+esc(t.model), !!m.enabled, toggleFn+"('"+esc(m.credential_id)+"','"+esc(t.model)+"',this.checked)")+'</td>'
+      + '<td class="r">'+toggle('mem-'+esc(kind)+'-'+esc(m.credential_id)+'-'+esc(t.model), !!m.enabled, toggleFn+"('"+esc(m.credential_id)+"','"+esc(t.model)+"',this.checked,true)")+'</td>'
       + '</tr>';
   }).join('');
 }
@@ -4941,8 +4941,8 @@ function embPollUntilDone(){
 async function embScan(){
   try { await apiPost('/embeddings/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('apis'); } catch(e){ fail(e); }
 }
-async function embToggle(cred, model, on){
-  try { await apiPost('/embeddings/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
+async function embToggle(cred, model, on, member){
+  try { await apiPost('/embeddings/enabled', {credential_id: cred, model, enabled: on, member: !!member}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
 }
 async function embProbe(cred, model){
   try { await apiPost('/embeddings/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('apis'); } catch(e){ fail(e); }
@@ -5011,8 +5011,8 @@ function rrPollUntilDone(){
 async function rrScan(){
   try { await apiPost('/rerank/scan'); ok('Đang quét lại', 'Model mới được gọi thử ngay'); navigate('apis'); } catch(e){ fail(e); }
 }
-async function rrToggle(cred, model, on){
-  try { await apiPost('/rerank/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
+async function rrToggle(cred, model, on, member){
+  try { await apiPost('/rerank/enabled', {credential_id: cred, model, enabled: on, member: !!member}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
 }
 async function rrProbe(cred, model){
   try { await apiPost('/rerank/probe', {credential_id: cred, model}); ok('Đang gọi thử', model); navigate('apis'); } catch(e){ fail(e); }
@@ -5071,8 +5071,8 @@ function liveProviderDelete(id){
 async function liveScan(){
   try { await apiPost('/live/scan'); ok('Đã quét lại model Live'); navigate('apis'); } catch(e){ fail(e); }
 }
-async function liveToggle(cred, model, on){
-  try { await apiPost('/live/enabled', {credential_id: cred, model, enabled: on}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
+async function liveToggle(cred, model, on, member){
+  try { await apiPost('/live/enabled', {credential_id: cred, model, enabled: on, member: !!member}); ok(on ? 'Đã bật' : 'Đã tắt', model); navigate('apis'); } catch(e){ fail(e); navigate('apis'); }
 }
 async function liveProbe(cred, model){
   try {

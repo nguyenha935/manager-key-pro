@@ -502,7 +502,12 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 				plain := strings.TrimSpace(ki.APIKey)
 				if kid == "" {
 					if idx == 0 && !usedIDs[id] {
+						// Khoá mới nhận lại mã của khoá đầu đã gỡ. Công tắc cũ là của khoá
+						// cũ, không theo sang khoá này.
 						kid = id
+						if err := forgetSwitchTx(tx, kind, id, id); err != nil {
+							return err
+						}
 					} else {
 						var errSub error
 						kid, errSub = NewSubKeyID(id)
@@ -659,6 +664,11 @@ func SaveSource(db *store.DB, secret []byte, kind string, in SourceInput, opts S
 						return err
 					}
 					if _, err := tx.Exec(`DELETE FROM extra_source_key_bases WHERE key_id = ?`, oid); err != nil {
+						return err
+					}
+					// Công tắc mất theo khoá. Sót lại công tắc của khoá đầu là nguồn bỏ hết
+					// khoá (Ollama, TEI nội bộ) bị chính nó chặn, vì hai bên chung một mã.
+					if err := forgetSwitchTx(tx, kind, id, oid); err != nil {
 						return err
 					}
 					if oid != id {

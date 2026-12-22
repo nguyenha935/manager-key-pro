@@ -1,6 +1,7 @@
 package extraprov
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -265,6 +266,100 @@ func TestKhoaMuonDaTatKhongChayKhiConMotMinh(t *testing.T) {
 	r = quét(t, db, []ScanUnit{một}, 3000)[src.Provider+"|m"]
 	if n := len(ActiveMembers(một, r.DisabledMembers)); n != 1 || !r.Enabled {
 		t.Errorf("bật lại mà còn %d khoá chạy, bật=%v", n, r.Enabled)
+	}
+}
+
+// TestCongTacKhoaDauCuaNguonRieng: khoá riêng đầu tiên mang cùng mã với nguồn, nên gạt
+// công tắc của nó từng tắt cả model. Nay chỉ tắt đúng khoá ấy, và công tắc của cả model
+// vẫn chạy như cũ.
+func TestCongTacKhoaDauCuaNguonRieng(t *testing.T) {
+	db, sec := openTestDB(t)
+	in := SourceInput{Name: "N", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", Models: []catalog.ConfigModel{{Name: "m"}},
+		Keys: []KeyInput{{APIKey: "khoa-1"}, {APIKey: "khoa-2"}, {APIKey: "khoa-3"}}}
+	src, err := SaveSource(db, sec, KindEmbed, in, SaveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := func() []ScanUnit {
+		mems, _ := ResolveSourceMembers(db, sec, catalog.HostCredentials{}, src)
+		return []ScanUnit{OwnScanUnit(src, mems)}
+	}
+	at := int64(1000)
+	// chạy trả các khoá đang chạy sau một lần quét, nối bằng dấu phẩy.
+	chạy := func() string {
+		at += 1000
+		u := units()
+		r := quét(t, db, u, at)[src.Provider+"|m"]
+		if !r.Enabled {
+			return "tắt cả"
+		}
+		var ds []string
+		for _, m := range ActiveMembers(u[0], r.DisabledMembers) {
+			ds = append(ds, m.APIKey)
+		}
+		return strings.Join(ds, ",")
+	}
+	đầu := src.Keys[0].ID
+	if chạy() != "khoa-1,khoa-2,khoa-3" || đầu != src.ID {
+		t.Fatalf("tiền đề sai: khoá đầu %s, nguồn %s", đầu, src.ID)
+	}
+	for _, bước := range []struct {
+		tên   string
+		riêng bool
+		id    string
+		bật   bool
+		muốn  string
+	}{
+		{"tắt riêng khoá đầu", true, đầu, false, "khoa-2,khoa-3"},
+		{"bật lại khoá đầu", true, đầu, true, "khoa-1,khoa-2,khoa-3"},
+		{"tắt cả model", false, src.ID, false, "tắt cả"},
+		{"đang tắt cả, bật riêng khoá đầu", true, đầu, true, "khoa-1"},
+		{"tắt nốt khoá đầu", true, đầu, false, "tắt cả"},
+		{"bật cả model", false, src.ID, true, "khoa-1,khoa-2,khoa-3"},
+		{"tắt riêng khoá đầu lần nữa", true, đầu, false, "khoa-2,khoa-3"},
+	} {
+		đặt := SetEnabled
+		if bước.riêng {
+			đặt = SetMemberEnabled
+		}
+		if err := đặt(db, KindEmbed, units(), bước.id, "m", bước.bật); err != nil {
+			t.Fatalf("%s: %v", bước.tên, err)
+		}
+		if got := chạy(); got != bước.muốn {
+			t.Errorf("%s: chạy %q, muốn %q", bước.tên, got, bước.muốn)
+		}
+	}
+	// Sửa chuỗi của khoá đầu thì vẫn là khoá ấy, công tắc giữ nguyên.
+	in.ID = src.ID
+	in.Keys = []KeyInput{{ID: src.Keys[0].ID, APIKey: "khoa-1b"}, {ID: src.Keys[1].ID}, {ID: src.Keys[2].ID}}
+	if src, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := chạy(); got != "khoa-2,khoa-3" {
+		t.Errorf("sửa chuỗi khoá đầu: chạy %q", got)
+	}
+	// Gỡ khoá đầu rồi thêm khoá MỚI vào chỗ ấy: khoá mới nhận lại mã, không nhận công tắc.
+	in.Keys = []KeyInput{{APIKey: "khoa-moi"}, {ID: src.Keys[1].ID}, {ID: src.Keys[2].ID}}
+	if src, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := chạy(); got != "khoa-moi,khoa-2,khoa-3" {
+		t.Errorf("thay khoá đầu bằng khoá mới: chạy %q", got)
+	}
+	// Tắt khoá đầu rồi bỏ hết khoá: nguồn thành nguồn nội bộ không khoá và phải chạy.
+	if err = SetMemberEnabled(db, KindEmbed, units(), src.ID, "m", false); err != nil {
+		t.Fatal(err)
+	}
+	in.Keys = []KeyInput{}
+	if src, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	u := units()
+	if r := quét(t, db, u, at+1000)[src.Provider+"|m"]; !r.Enabled || len(ActiveMembers(u[0], r.DisabledMembers)) != 1 {
+		t.Errorf("bỏ hết khoá: bật=%v, công tắc sót %v", r.Enabled, r.DisabledMembers)
+	}
+	if err = SetMemberEnabled(db, KindEmbed, units(), "khong-co", "m", false); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("khoá lạ trả %v", err)
 	}
 }
 

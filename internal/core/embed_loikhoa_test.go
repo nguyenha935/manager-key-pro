@@ -9,6 +9,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
+	"github.com/nguyenha935/manager-key-pro/internal/extraprov"
 	"github.com/nguyenha935/manager-key-pro/internal/rerank"
 )
 
@@ -212,5 +213,40 @@ func TestHongViKhoaSauMotDuong404(t *testing.T) {
 	svc.SyncNow(context.Background())
 	if st, _ := đọc(); st != rerank.StateOK {
 		t.Errorf("khoá sống lại mà model vẫn %s", st)
+	}
+}
+
+// TestTatKhoaDauThiKhoaSauVanPhucVu: tắt riêng khoá đầu của nguồn cho một model thì khách
+// vẫn gọi được model ấy bằng khoá còn lại, và khoá đã tắt không nhận lượt nào.
+func TestTatKhoaDauThiKhoaSauVanPhucVu(t *testing.T) {
+	h := newEmbedHarness(t)
+	h.attachCredit(1_000_000_000)
+	h.svc.Secret = h.app.Secret
+	p, err := h.svc.SaveProvider(embed.ProviderInput{
+		Name: "Hai khoá", Dialect: embed.DialectOpenAI, BaseURL: h.openaiURL(),
+		Keys:   []extraprov.KeyInput{{APIKey: "khoa-dau"}, {APIKey: "khoa-sau"}},
+		Models: []catalog.ConfigModel{{Name: "bge-m3"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SyncNow(context.Background())
+	if err = h.svc.SetMemberEnabled(p.ID, "bge-m3", false); err != nil {
+		t.Fatal(err)
+	}
+	trước := len(h.openai.gọi())
+	for i := range 6 {
+		if rec, _ := h.post(`{"model":"bge-m3","input":"a"}`); rec.Code != http.StatusOK {
+			t.Fatalf("lượt %d trả %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	for _, c := range h.openai.gọi()[trước:] {
+		if c.Key != "khoa-sau" {
+			t.Errorf("khoá đã tắt vẫn nhận lượt")
+		}
+	}
+	v := h.mụcCủa("bge-m3")
+	if !v.Enabled || v.ActiveMembers != 1 || len(v.Members) != 2 || v.Members[0].Enabled || !v.Members[1].Enabled {
+		t.Errorf("trang hiện bật=%v, %d khoá chạy, %+v", v.Enabled, v.ActiveMembers, v.Members)
 	}
 }

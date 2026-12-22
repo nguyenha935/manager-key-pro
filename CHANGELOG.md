@@ -27,6 +27,9 @@
 
 ### Sửa lỗi
 
+- **Công tắc của khoá đầu trong một nguồn nhiều khoá chỉ tắt khoá ấy.** Trước đây nó tắt cả
+  model, vì khoá đầu mang cùng mã với nguồn. Ba đường `POST /<embeddings|rerank|live>/enabled`
+  nhận thêm `member: true` để nói rõ là chỉ một khoá.
 - **Khoá đăng nhập ngăn được việc dò mật khẩu.** Trong lúc tài khoản bị khoá, mật khẩu
   đúng từng nhận một câu trả lời khác, nên kẻ dò biết mình đã trúng. Nay mọi lần đăng
   nhập hỏng nhận cùng một câu, có nhắc việc tạm khoá 15 phút. Người vận hành vẫn thấy và
