@@ -1738,13 +1738,15 @@ const pkgOptionLabel = p => esc(p.name)+' · '+money(p.price_credit)+((p.windows
 async function showCreateKey(){
   if (!_cpaAuths.length){ try { ingestCPA(await apiGet('/cpa/auths')); } catch(e){} }
   if (!_cpaModels.length){ try { _cpaModels = (await apiGet('/cpa/models')).models || []; } catch(e){} }
+  /* Tài khoản 'system' thường là tài khoản cũ nhất, nên rơi khỏi danh sách trước tiên. */
+  if (!systemUserID()){ try { _usersCache = _usersCache.concat(((await apiGet('/users?limit=500&q=system')).users || []).filter(u => u.username === 'system')); } catch(e){} }
   showCreateKeyForm();
 }
 function showCreateKeyForm(){
   const sys = systemUserID();
   showDialog({ head:'Tạo key mới', width: 760,
     body: '<div class="field-grid">'
-      + '<div class="f6">'+ctl('Chủ sở hữu', sel('ck-user', _usersCache.map(u => [u.id, u.username + (u.id === sys ? ' (key hệ thống)' : '')]), sys))+'</div>'
+      + '<div class="f6">'+ctl('Chủ sở hữu', sel('ck-user', (sys ? [] : [['', 'Chọn chủ sở hữu']]).concat(_usersCache.map(u => [u.id, u.username + (u.id === sys ? ' (key hệ thống)' : '')])), sys))+'</div>'
       + '<div class="f6">'+ctl('Tên key', inp('ck-name', '', 'Ví dụ: Ứng dụng CRM'))+'</div>'
       + '<div class="f4">'+ctl('Hết hạn', inp('ck-expires', '', '', 'date'))+'<span class="help">Trống = không hết hạn.</span></div>'
       + '<div class="f4">'+ctl('Rate limit (request / phút)', inp('ck-rpm', 0, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
@@ -1974,8 +1976,11 @@ async function editKeyInfo(id){
   let k;
   try { k = await apiGet('/keys/state?id='+encodeURIComponent(id)); if (!_usersCache.length) _usersCache = (await apiGet('/users?limit=500')).users || []; } catch(e){ fail(e); return; }
   _keyState = k;
+  /* Danh sách chỉ có 500 tài khoản mới nhất. Chủ hiện tại không nằm trong đó thì trình
+   * duyệt chọn sẵn người ĐẦU danh sách, và lưu mỗi cái tên cũng chuyển key cho họ. */
+  const chu = _usersCache.some(u => u.id === k.user_id) ? [] : [[k.user_id, k.username || k.user_id]];
   showDialog({ head: 'Tên & chủ key', sub: esc(k.masked||''), width: 480,
-    body: ctl('Tên key', inp('ki-name', k.name||'')) + ctl('Chủ sở hữu', sel('ki-user', _usersCache.map(u => [u.id, u.username]), k.user_id)) + '<span class="help">Đổi chủ thì mọi gói của key chuyển sang chủ mới.</span>',
+    body: ctl('Tên key', inp('ki-name', k.name||'')) + ctl('Chủ sở hữu', sel('ki-user', chu.concat(_usersCache.map(u => [u.id, u.username])), k.user_id)) + '<span class="help">Đổi chủ thì mọi gói của key chuyển sang chủ mới.</span>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveKeyInfo(\''+id+'\')') });
 }
 async function saveKeyInfo(id){
@@ -4811,12 +4816,17 @@ function soPick(cb){
  * của nguồn (đường liệt kê model, không tốn lượt gọi). Khoá bị từ chối hiện
  * trong một hộp riêng: 2026-12-08 một khoá Cloudflare giữ Account ID ở ô API
  * key qua nhiều lần lưu mà trang chỉ báo "Đã sửa nguồn". */
+const _kiemKhoa = {};
 async function sourceSaved(path, form, saved, wasEdit, note){
   const title = wasEdit ? 'Đã sửa nguồn' : 'Đã thêm nguồn';
   if (!saved || !saved.id){ ok(title, note); return; }
-  let r;
-  try { r = await apiPost(path+'/sources/check', {id: saved.id}); }
-  catch(e){ bad(title+', chưa kiểm được khoá', e && e.message ? e.message : String(e)); return; }
+  /* Phép kiểm chỉ đọc, nên không qua chốt lệnh trùng: sửa khoá rồi lưu lần nữa trong lúc
+   * lượt trước còn chạy thì khoá mới vẫn phải được hỏi, và chỉ lượt cuối được báo. */
+  const luot = _kiemKhoa[saved.id] = (_kiemKhoa[saved.id] || 0) + 1;
+  let r, loi;
+  try { r = await goi('POST', path+'/sources/check', {id: saved.id}); } catch(e){ loi = e; }
+  if (luot !== _kiemKhoa[saved.id]) return;
+  if (loi){ const e = loi; bad(title+', chưa kiểm được khoá', e && e.message ? e.message : String(e)); return; }
   const keys = r.keys || [];
   if (!keys.length){ ok(title, r.detail || note); return; }
   const n = s => keys.filter(k => k.state === s).length;

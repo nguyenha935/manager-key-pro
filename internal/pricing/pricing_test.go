@@ -3,6 +3,8 @@ package pricing
 import (
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -417,5 +419,58 @@ func TestManHinhChuaCoGiaVanConSauKhiPhucVuMienPhi(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Model != model {
 		t.Fatalf("danh sách chưa có giá = %+v, muốn đúng một hàng %q", rows, model)
+	}
+}
+
+// TestMucSuyLuanKhongDoiCachTimGia: mọi tên tra được cho một model cũng tra được khi khách
+// thêm mức suy luận, theo cùng thứ tự. Sót một dạng là khách gọi miễn phí chỉ bằng cách
+// thêm ngoặc.
+func TestMucSuyLuanKhongDoiCachTimGia(t *testing.T) {
+	for tên, gốc := range map[string]string{
+		"claude-opus-5": "claude-opus-5", "teama/claude-opus-5": "claude-opus-5", "a/b/claude-opus-4.8": "claude-opus-4-8",
+		"MiMo V2.5 (Free)": "mimo-v2.5", "teama/MiMo V2.5 (Free)": "mimo-v2.5", "DeepSeek V3 (Reasoning)": "deepseek-v3",
+		"X-1 (Reasoning) (Free)": "x-1", "g/gemini-3-pro-thinking": "gemini-3-pro",
+	} {
+		trần := Candidates(tên)
+		if !slices.Contains(trần, gốc) {
+			t.Errorf("%s không tìm được tới %s: %v", tên, gốc, trần)
+		}
+		for _, mức := range []string{"(high)", "(8192)", "(high)(low)"} {
+			có := Candidates(tên + mức)
+			if có[0] != Canonical(tên+mức) {
+				t.Errorf("%s%s: tên chính xác không đứng đầu: %v", tên, mức, có)
+			}
+			j := 0
+			for _, c := range có {
+				if j < len(trần) && c == strings.Trim(trần[j], "-") {
+					j++
+				}
+			}
+			if j != len(trần) {
+				t.Errorf("%s%s: thiếu hay sai thứ tự từ %q\n có   %v\n trần %v", tên, mức, trần[j], có, trần)
+			}
+		}
+	}
+}
+
+// TestGiaRiengCuaMotMucDungTruocGiaGoc: người vận hành đặt giá cho "model(high)" theo lối
+// gạch, khách gọi theo lối chấm. Giá riêng ấy vẫn phải thắng giá của model gốc.
+func TestGiaRiengCuaMotMucDungTruocGiaGoc(t *testing.T) {
+	c := Candidates("claude-opus-4.8(high)")
+	if i, j := slices.Index(c, "claude-opus-4-8(high)"), slices.Index(c, "claude-opus-4-8"); i < 0 || j < 0 || i > j {
+		t.Errorf("thứ tự tra: %v", c)
+	}
+}
+
+func TestConvoluted(t *testing.T) {
+	for tên, muốn := range map[string]bool{
+		strings.Repeat("a/", 60) + strings.Repeat("()", 40):             true,
+		strings.Repeat("a/", 45) + "1-1.1" + strings.Repeat("-low", 25): true,
+		"hãng/teama/Claude-Opus-4.8-thinking-high (Preview)(8192)":      false,
+		"claude-opus-5": false, "": false,
+	} {
+		if got := Convoluted(tên); got != muốn {
+			t.Errorf("%q (%d dạng): %v", tên, len(Candidates(tên)), got)
+		}
 	}
 }

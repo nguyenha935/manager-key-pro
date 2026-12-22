@@ -205,7 +205,7 @@ func FactorPlausible(v float64) bool { return v >= minOpeningFactor && v <= maxO
 func OpeningFactorFor(model string) (OpeningFactor, bool) {
 	stateMu.RLock()
 	defer stateMu.RUnlock()
-	f, ok := measured.OpeningFactors[model]
+	f, ok := byModel(measured.OpeningFactors, model, "")
 	return f, ok && f.Usable()
 }
 
@@ -242,6 +242,15 @@ func CurrentState() State {
 	return measured
 }
 
+// byModel tra bản đo của một model, rồi của model gốc khi tên gọi kèm mức suy luận.
+func byModel[T any](m map[string]T, model, suffix string) (T, bool) {
+	v, ok := m[model+suffix]
+	if base, _, split := SplitLevel(model); !ok && split {
+		v, ok = m[base+suffix]
+	}
+	return v, ok
+}
+
 // RatioFor trả cặp tỷ lệ dùng cho một định dạng trình khách.
 //
 // Chưa đo được gì thì trả mặc định, và mặc định cũng là số đo thật chứ không
@@ -251,7 +260,7 @@ func RatioFor(sourceFormat, model string) Ratios {
 	defer stateMu.RUnlock()
 	// Bản riêng của cặp model và định dạng là bản sát nhất, nên nó đi trước.
 	if model != "" {
-		if r, ok := measured.ByModel[model+"|"+sourceFormat]; ok {
+		if r, ok := byModel(measured.ByModel, model, "|"+sourceFormat); ok {
 			return r
 		}
 	}

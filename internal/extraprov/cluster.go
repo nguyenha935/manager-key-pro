@@ -70,6 +70,9 @@ func clusterSig(c catalog.ConfigCredential) string {
 	return hex.EncodeToString(h.Sum(nil)[:6])
 }
 
+// clusterPrefix mở đầu mã của một cụm CPA.
+const clusterPrefix = "cluster:"
+
 // BuildCPAScanUnits gom các credential CPA đang bật có cùng chữ ký cấu hình
 // (>=2 khoá) thành một ScanUnit cụm "cluster:<provider>:<sig12>" (Phương án 5B).
 // Nhóm chỉ có 1 khoá giữ nguyên UnitID = cred.ID để tương thích ngược tuyệt đối.
@@ -99,7 +102,7 @@ func BuildCPAScanUnits(host catalog.HostCredentials) []ScanUnit {
 		unitID := first.ID
 		isCluster := len(b.creds) >= 2
 		if isCluster {
-			unitID = "cluster:" + first.Provider + ":" + b.sig
+			unitID = clusterPrefix + first.Provider + ":" + b.sig
 		}
 		pri := first.Priority
 		members := make([]ResolvedMember, 0, len(b.creds))
@@ -215,7 +218,7 @@ func ActiveMembers(u ScanUnit, disabledMembers []string) []ResolvedMember {
 	}
 	out := make([]ResolvedMember, 0, len(u.Members))
 	for _, m := range u.Members {
-		if !blocked[m.ID] {
+		if !blocked[m.SwitchID()] {
 			out = append(out, m)
 		}
 	}
@@ -288,7 +291,7 @@ func BuildMemberViews(u ScanUnit, targetEnabled bool, disabledMembers []string, 
 		out = append(out, TargetMemberView{
 			CredentialID: m.ID,
 			Label:        m.Label,
-			Enabled:      targetEnabled && !blocked[m.ID],
+			Enabled:      targetEnabled && !blocked[m.SwitchID()],
 			Cooling:      cool,
 		})
 	}
@@ -460,7 +463,9 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 			var prunedDisabled []string
 			if u, hasU := unitsByID[d.UnitID]; hasU {
 				for _, mid := range curDisabled {
-					if u.ContainsMember(mid) {
+					// Khoá mượn của nguồn riêng biến mất khi nguồn cho mượn tắt, rồi về
+					// lại với đúng mã ấy: bỏ mã nó ở đây là bật lại khoá đã tắt.
+					if u.IsOwn || u.ContainsMember(mid) {
 						prunedDisabled = append(prunedDisabled, mid)
 					}
 				}
@@ -536,9 +541,10 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 // model đã tắt tự bật lại và lưu lượng quay về credential người vận hành đã loại.
 //
 // Hàng bị thay là hàng cùng nhà cung cấp, cùng model mà lần quét này không còn thấy.
-// Hai khối của cùng một nhà cùng đổi trong một lần quét thì không tách được hàng nào
-// của khối nào: tắt thắng, vì một model tắt nhầm nhìn thấy được trên trang và bật lại
-// được, còn tiền đã tiêu trên credential đã loại thì không lấy lại được.
+// Cụm mới đã có hàng tiền thân (một cụm, hay chính khoá của nó) thì hàng của một khoá LẺ
+// ngoài cụm không kéo cụm tắt theo. Còn lại không tách được hàng nào của khối nào thì tắt
+// thắng, vì một model tắt nhầm nhìn thấy được trên trang và bật lại được, còn tiền đã
+// tiêu trên credential đã loại thì không lấy lại được.
 func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at int64, staying map[[2]string]bool) (off bool, disabled []string, err error) {
 	rows, err := tx.Query(`
 		SELECT unit_id, enabled, disabled_members FROM extra_targets
@@ -547,6 +553,8 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 		return false, nil, fmt.Errorf("đọc công tắc cũ của %s: %w", d.Model, err)
 	}
 	defer func() { _ = rows.Close() }()
+	var offUnits []string
+	explained := false
 	for rows.Next() {
 		var unitID, raw string
 		var enabled int
@@ -556,7 +564,10 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 		if staying[[2]string{unitID, d.Model}] {
 			continue
 		}
-		off = off || enabled == 0
+		explained = explained || (u.IsCluster && strings.HasPrefix(unitID, clusterPrefix)) || u.ContainsMember(unitID)
+		if enabled == 0 {
+			offUnits = append(offUnits, unitID)
+		}
 		for _, id := range parseDisabledMembers(raw) {
 			if u.ContainsMember(id) {
 				disabled = append(disabled, id)
@@ -565,6 +576,10 @@ func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at in
 	}
 	if err = rows.Err(); err != nil {
 		return false, nil, fmt.Errorf("duyệt công tắc cũ của %s: %w", d.Model, err)
+	}
+	for _, id := range offUnits {
+		loneStranger := !strings.HasPrefix(id, clusterPrefix) && !u.ContainsMember(id)
+		off = off || !explained || !loneStranger
 	}
 	return off || (len(disabled) > 0 && len(ActiveMembers(u, disabled)) == 0), disabled, nil
 }
@@ -656,21 +671,14 @@ func SetEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, e
 			dis := parseDisabledMembers(rawDis)
 			var nextEn int
 			if enabled {
-				if curEn == 0 && len(dis) == 0 {
+				if curEn == 0 {
+					// Đơn vị đang tắt hẳn: trang hiện mọi khoá đều tắt, nên bật
+					// một khoá là CHỈ khoá ấy chạy.
 					for _, m := range u.Members {
-						if m.ID != id {
-							dis = append(dis, m.ID)
-						}
+						dis = append(dis, m.SwitchID())
 					}
-				} else {
-					filtered := dis[:0]
-					for _, x := range dis {
-						if x != id {
-							filtered = append(filtered, x)
-						}
-					}
-					dis = filtered
 				}
+				dis = slices.DeleteFunc(dis, func(x string) bool { return x == id })
 				nextEn = 1
 			} else {
 				if !slices.Contains(dis, id) {

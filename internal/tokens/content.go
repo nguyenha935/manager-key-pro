@@ -31,13 +31,16 @@ func ContentChars(raw string) int64 {
 	return total
 }
 
-// HasMedia nói khung JSON này có mang ảnh hay video ĐÃ XONG không: data[].url hoặc
+// HasMedia nói khung JSON này có mang ẢNH đã xong không: data[].url hoặc
 // data[].b64_json của các đường /v1/images, và b64_json ở cấp cao nhất của khung
 // ảnh dạng luồng.
 //
 // Khung xem trước (partial_image) không tính: khách bỏ giữa chừng lúc mới có ảnh
-// nháp thì chưa nhận được ảnh. Việc video mới nhận (có id và status, chưa có url)
-// cũng không tính.
+// nháp thì chưa nhận được ảnh.
+//
+// VIDEO KHÔNG NẰM Ở ĐÂY, và đó là cố ý. CPA trả video.url cho MỖI lần khách hỏi
+// "xong chưa" và mỗi lần tải tệp (openai_videos_handlers.go của 8.1.2), nên nhận
+// khuôn ấy là thu tiền một video nhiều lần.
 func HasMedia(payload string) bool {
 	if !strings.Contains(payload, `"b64_json"`) && !strings.Contains(payload, `"url"`) {
 		return false

@@ -523,3 +523,25 @@ func TestNapTrungBiTuChoi(t *testing.T) {
 		t.Errorf("sổ cái cộng ra %d, muốn 15000", sum)
 	}
 }
+
+// TestLanSaiDenMuonKhongGoKhoa: nhiều lần sai cùng lúc đọc tài khoản trước khi khoá
+// được đặt. Lần ghi sau không được gỡ khoá của lần chạm ngưỡng.
+func TestLanSaiDenMuonKhongGoKhoa(t *testing.T) {
+	db := openDB(t)
+	u := mustCreate(t, db, CreateUserInput{Username: "bi-do"})
+	var mốc int64
+	for i := range 5 {
+		got, err := RecordFailedLogin(db, u.ID, 3, 60_000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			mốc = got
+		}
+	}
+	sau, err := ByID(db, u.ID)
+	if err != nil || mốc == 0 || sau.LockedUntil != mốc || sau.FailedLogins != 0 {
+		t.Errorf("sau hai lần sai đến muộn: khoá tới %d, đếm %d (%v); muốn khoá tới %d, đếm 0",
+			sau.LockedUntil, sau.FailedLogins, err, mốc)
+	}
+}

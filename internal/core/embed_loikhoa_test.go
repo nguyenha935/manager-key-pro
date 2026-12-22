@@ -175,3 +175,42 @@ func TestRerankLoiKhoaVaHongKhuon(t *testing.T) {
 		t.Error("một lượt 401 tắt model rerank với mọi khách")
 	}
 }
+
+// TestHongViKhoaSauMotDuong404: đường đầu tiên máy chủ không có (404), đường sau hỏng vì
+// khoá (401). Lần quét sau phải thử lại như mọi model hỏng vì khoá.
+func TestHongViKhoaSauMotDuong404(t *testing.T) {
+	h, svc := newRerankTestHarness(t)
+	chết := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/rerank":
+			w.WriteHeader(404)
+		case chết:
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"message":"no credit"}`))
+		default:
+			_, _ = w.Write([]byte(`[{"index":0,"score":0.9}]`))
+		}
+	}))
+	defer srv.Close()
+	if _, err := svc.SaveProvider(rerank.ProviderInput{Name: "T", Dialect: rerank.DialectOpenAI, BaseURL: srv.URL, APIKey: "k",
+		Models: []catalog.ConfigModel{{Name: "tei"}}}); err != nil {
+		t.Fatal(err)
+	}
+	đọc := func() (st string, mã int) {
+		_ = h.db.SQL().QueryRow(`SELECT state, http_status FROM extra_targets WHERE model = 'tei'`).Scan(&st, &mã)
+		return
+	}
+	svc.SyncNow(context.Background())
+	if st, mã := đọc(); st != rerank.StateFailed || mã != 401 {
+		t.Fatalf("gọi thử ra %s mã %d, muốn failed 401", st, mã)
+	}
+	chết = false
+	if _, err := h.db.SQL().Exec(`UPDATE extra_targets SET state_at = 1`); err != nil {
+		t.Fatal(err)
+	}
+	svc.SyncNow(context.Background())
+	if st, _ := đọc(); st != rerank.StateOK {
+		t.Errorf("khoá sống lại mà model vẫn %s", st)
+	}
+}

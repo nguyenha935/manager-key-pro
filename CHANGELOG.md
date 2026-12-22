@@ -27,6 +27,15 @@
 
 ### Sửa lỗi
 
+- **Khoá đăng nhập ngăn được việc dò mật khẩu.** Trong lúc tài khoản bị khoá, mật khẩu
+  đúng từng nhận một câu trả lời khác, nên kẻ dò biết mình đã trúng. Nay mọi lần đăng
+  nhập hỏng nhận cùng một câu, có nhắc việc tạm khoá 15 phút. Người vận hành vẫn thấy và
+  mở được khoá ở trang Người dùng. Một loạt lần sai cùng lúc cũng không gỡ mất khoá.
+- **Kết nối chậm không làm mọi trang báo "hệ đang bận".** Chỗ của màn hình được nhả trước
+  khi gửi câu trả lời.
+- **Trên 500 người dùng, đổi tên key không chuyển key sang người khác.** Chủ hiện tại luôn
+  có trong ô chọn, và tạo key mới vẫn mặc định cho tài khoản hệ thống.
+- **CPA tự bật HTTPS thì danh sách model vẫn đọc được.**
 - **Lỗi khoá không còn tắt model Embeddings và Rerank với mọi khách.** Một lượt gọi
   gặp 401, 402 hay 403 từng đánh dấu cả model là hỏng cho tới khi có người bấm "Gọi thử
   lại". Nay chỉ khoá ấy nghỉ mười phút. Model hỏng vì khoá lúc gọi thử cũng tự được
@@ -61,9 +70,9 @@
   báo lỗi ở dòng nạp thêm, nên mỗi lần bấm lại là dời thêm một lần.
 - **Key hết hạn được đặt hạn mới ở tab Giới hạn thì chạy lại ngay.** Trước đây trang
   báo đã lưu còn khách vẫn nhận 403.
-- **Ảnh, tiếng và video được tính tiền kể cả khi nhà cung cấp không khai usage**: theo
-  giá cố định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có
-  nội dung và miễn phí. Video mới nhận, chưa có kết quả, vẫn không tính.
+- **Ảnh và tiếng được tính tiền kể cả khi nhà cung cấp không khai usage**: theo giá cố
+  định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có nội dung
+  và miễn phí. Video chưa tính: khách hỏi lại nhiều lần cho cùng một video.
 - **Ghi tiền gặp cơ sở dữ liệu bận thì được ghi lại** trong khoảng năm phút, cho cả
   Embeddings, Rerank, Decision và Live. Trước đây phần giữ chỗ treo tới lần khởi động
   sau rồi lượt ấy thành miễn phí.

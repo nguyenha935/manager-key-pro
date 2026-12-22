@@ -20,6 +20,10 @@ type finalInput struct {
 	HTTPStatus int
 	HostError  string
 	Body       string
+	// again: lần chốt này làm lại một lần chốt mà giao dịch ghi hỏng. cut là câu trả
+	// lời của restartCut ở lần đầu: khách huỷ TRƯỚC lúc tắt thì chốt lại lúc đang tắt
+	// vẫn là khách huỷ, không thành lỗi hệ thống.
+	again, cut bool
 }
 
 // noteRestartCut là ghi chú của dòng chốt bị cắt vì tiến trình tắt giữa chừng.
@@ -149,6 +153,9 @@ func (e *Engine) Flush() {
 	done := make(chan struct{})
 	go func() {
 		e.pending.Wait()
+		// Lượt mà lần chốt trước ghi hỏng đang chờ vòng SettleStale, và sẽ không có
+		// vòng nào nữa.
+		e.settleAgain()
 		close(done)
 	}()
 	select {
@@ -240,6 +247,9 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	// khởi động lại với 0 đồng, còn 4 request bị thu 6.776.208 micro chỉ vì báo
 	// kết thúc của chúng tới kịp trước khi plugin tắt.
 	restartCut := e.closing.Load() && in.Host == outcome.HostCanceled
+	if in.again {
+		restartCut = in.cut
+	}
 	if restartCut {
 		result.RealOutput = false
 		result.Note = joinNote(result.Note, noteRestartCut)
@@ -372,6 +382,7 @@ func (e *Engine) settle(f *flow, in finalInput) {
 		// lại, chậm nhất là vòng SettleStale kế tiếp. Hàng còn treo sẽ được đóng
 		// lúc khởi động lần sau nếu không đường nào thành công.
 		f.Closing = false
+		in.again, in.cut = true, restartCut
 		f.retry.Store(&in)
 		logf("chốt request %s: %v", f.RequestID, err)
 		return

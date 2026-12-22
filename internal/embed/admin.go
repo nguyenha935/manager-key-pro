@@ -109,6 +109,7 @@ func (s *Service) Overview() (Overview, error) {
 			v.IsCluster = u.IsCluster
 			v.MemberCount = len(u.Members)
 			v.ActiveMembers = len(extraprov.ActiveMembers(u, r.DisabledMembers))
+			v.Enabled = v.Enabled && (v.MemberCount == 0 || v.ActiveMembers > 0)
 			v.Members = extraprov.BuildMemberViews(u, r.Enabled, r.DisabledMembers, func(cid string) bool {
 				busy, _ := s.cooling(cid, now)
 				return busy

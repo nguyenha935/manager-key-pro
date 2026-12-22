@@ -135,16 +135,35 @@ var hashMồi = func() string {
 // Nó KHÔNG BAO GIỜ khớp: mật khẩu sinh nó là 32 byte ngẫu nhiên không lưu lại.
 func HashMoi() string { return hashMồi }
 
-// RecordLogin ghi nhận một lần đăng nhập thành công: xoá khoá, xoá bộ đếm sai,
-// và đóng dấu thời điểm.
+// RecordLogin đóng dấu thời điểm của một lần đăng nhập thành công. Nó không đụng tới
+// khoá, xem ClearFailedLogins.
 func RecordLogin(db *store.DB, userID string) error {
 	result, errExec := db.SQL().Exec(
-		`UPDATE users SET failed_logins = 0, locked_until = 0, last_login_at = ? WHERE id = ?`,
-		store.Now(), userID)
+		`UPDATE users SET last_login_at = ? WHERE id = ?`, store.Now(), userID)
 	if errExec != nil {
 		return fmt.Errorf("ghi nhận đăng nhập: %w", errExec)
 	}
 	return requireOneRow(result)
+}
+
+// ClearFailedLogins xoá bộ đếm sai sau khi mật khẩu đã khớp, và trả false khi tài khoản
+// ĐANG bị khoá, tức lần đăng nhập ấy không được nhận.
+//
+// Hỏi và ghi trong một câu, sau khi băm xong. Băm xếp hàng qua vài chỗ nên một loạt lần
+// đoán tới cùng lúc đều đọc tài khoản trước khi khoá được đặt; tin bản đọc ấy là lần đoán
+// trúng vẫn vào được khi khoá đã có, và còn gỡ luôn khoá.
+func ClearFailedLogins(db *store.DB, userID string) (bool, error) {
+	result, err := db.SQL().Exec(
+		`UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ? AND locked_until <= ?`,
+		userID, store.Now())
+	if err != nil {
+		return false, fmt.Errorf("xoá bộ đếm đăng nhập sai: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("đếm hàng đã xoá bộ đếm: %w", err)
+	}
+	return n == 1, nil
 }
 
 // RecordFailedLogin đếm một lần sai mật khẩu, và khoá tài khoản khi đủ số lần.
@@ -159,16 +178,25 @@ func RecordFailedLogin(db *store.DB, userID string, lockAfter int, lockForMs int
 	var lockedUntil int64
 	errTx := db.Tx(func(tx *sql.Tx) error {
 		var failed int
-		errRow := tx.QueryRow(`SELECT failed_logins FROM users WHERE id = ?`, userID).Scan(&failed)
+		var locked int64
+		errRow := tx.QueryRow(`SELECT failed_logins, locked_until FROM users WHERE id = ?`, userID).Scan(&failed, &locked)
 		if isNoRows(errRow) {
 			return ErrNotFound
 		}
 		if errRow != nil {
 			return fmt.Errorf("đọc số lần đăng nhập sai: %w", errRow)
 		}
+		// Lần sai này đọc tài khoản trước khi khoá được đặt: băm mật khẩu mất vài
+		// chục mili giây, và một loạt lần sai cùng lúc thì lần chạm ngưỡng xong
+		// trước. Ghi tiếp ở đây là gỡ mất chính cái khoá ấy.
+		now := store.Now()
+		if locked > now {
+			lockedUntil = locked
+			return nil
+		}
 		failed++
 		if lockAfter > 0 && failed >= lockAfter {
-			lockedUntil = store.Now() + lockForMs
+			lockedUntil = now + lockForMs
 			failed = 0
 		}
 		if _, errExec := tx.Exec(

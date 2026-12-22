@@ -266,6 +266,27 @@ await page.screenshot({ path: '/tmp/mkpdev-shots/kiem-khoa-sau-luu.png' });
 await page.evaluate(() => closeDialog());
 await page.unroute('**/embeddings/sources/check');
 
+/* KHOÁ ĐANG MƯỢN MÀ TẠM KHÔNG ĐỌC ĐƯỢC: vẫn vẽ, vẫn tick, và lưu lại không mất. Chọn
+ * một khoá khác thì nó mới bị bỏ, đúng luật mỗi nguồn mượn một nhóm. */
+await page.evaluate(() => {
+  _embProviders = (_embProviders || []).concat({ id: 'mkp-embed:thu-mat', name: 'Nguồn mượn', dialect: 'openai', models: [{ name: 'm' }],
+    priority: 0, keys: [], borrow_refs: ['openai-compatible-thu:khoa-da-tat', 'mkp-embed-nguon-da-tat'] });
+});
+await page.evaluate(() => embProviderForm('mkp-embed:thu-mat'));
+await page.waitForTimeout(500);
+const mat = await page.evaluate(() => ({ muon: readBorrowRefs('emp').sort(), dem: document.getElementById('emp-borrow-count').textContent,
+  hang: [...document.querySelectorAll('#emp-borrow input[data-role=bcred]:checked')].map(i => i.closest('.tree-c').innerText.replace(/\s+/g, ' ').trim()),
+  nhom: document.querySelector('#emp-borrow .tree-gone-head') ? document.querySelector('#emp-borrow .tree-gone-head').innerText.replace(/\s+/g, ' ') : '' }));
+ok('khoá mượn tạm không đọc được vẫn hiện, vẫn tick và được giữ khi lưu',
+  JSON.stringify(mat.muon) === JSON.stringify(['mkp-embed-nguon-da-tat', 'openai-compatible-thu:khoa-da-tat'])
+  && mat.hang.length === 2 && mat.hang.every(h => /không thấy/i.test(h)) && /không thấy/i.test(mat.nhom), JSON.stringify(mat));
+await page.locator('#emp-borrow').scrollIntoViewIfNeeded();
+await page.screenshot({ path: '/tmp/mkpdev-shots/khoa-muon-khong-thay.png' });
+await tick('emp', 'openai-compatible-thu');
+ok('chọn cả một nhóm khác thì khoá không thấy được bỏ', JSON.stringify(await page.evaluate(() => readBorrowRefs('emp'))) === JSON.stringify(['openai-compatible-thu']),
+  JSON.stringify(await page.evaluate(() => readBorrowRefs('emp'))));
+await page.evaluate(() => closeAllDialogs());
+
 // Trả mkpdev về đường dẫn trước cảnh này.
 await page.evaluate(async p => { await apiPost('/setup/cpa-config', { path: p }); }, truoc);
 await browser.close();

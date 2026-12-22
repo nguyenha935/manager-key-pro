@@ -2552,9 +2552,12 @@ await page.waitForTimeout(800);
 await page.evaluate(() => navigate('packages'));
 await page.waitForTimeout(2500);
 const góiPhạmVi = await page.evaluate(async () => {
+  const nhà = ((await apiGet('/cpa/auths')).auths || []).map(a => a.provider).find(Boolean);
   const r = await apiPost('/packages', {name: 'uicheck phạm vi', price_credit: 0, visible: false,
     windows: [{dimension: 'token', total_amount: 1000, window_hours: 24},
-              {dimension: 'token', total_amount: 100, window_hours: 24, scope_models: ['claude-opus-*']}]});
+              {dimension: 'token', total_amount: 100, window_hours: 24, scope_models: ['claude-opus-*']},
+              {dimension: 'token', total_amount: 50, window_hours: 24, scope_refs: nhà ? [nhà] : []}].slice(0, nhà ? 3 : 2)});
+  window.__nhaPhamVi = nhà || '';
   return (r.package || {}).id || '';
 });
 if (góiPhạmVi) {
@@ -2564,7 +2567,22 @@ if (góiPhạmVi) {
   await page.waitForTimeout(1500);
   const ôPhạmVi = await page.evaluate(() => [...document.querySelectorAll('.pk-scope')].map(i => JSON.parse(i.value || '[]').join(',')).sort());
   ok('hộp sửa gói giữ phạm vi model của từng dòng',
-     JSON.stringify(ôPhạmVi) === JSON.stringify(['', 'claude-opus-*']), JSON.stringify(ôPhạmVi));
+     JSON.stringify([...new Set(ôPhạmVi)]) === JSON.stringify(['', 'claude-opus-*']), JSON.stringify(ôPhạmVi));
+  /* Và sống qua LẦN LƯU. Form từng dựng lại từng dòng mà bỏ sót "Nguồn áp dụng", nên
+   * hạn mức riêng của một nhà cung cấp thành hạn mức của mọi nguồn, và sửa mỗi phần mô
+   * tả cũng sinh một gói mới. Gõ và bấm thật, rồi đọc lại từ máy chủ. */
+  await page.fill('#pk-desc', 'đổi mỗi mô tả');
+  await page.locator('#pk-luu').click();
+  await page.waitForTimeout(1800);
+  const sauLưu = await page.evaluate(async id => {
+    const list = (await apiGet('/packages')).packages || [];
+    const p = list.find(x => x.id === id) || {};
+    return { nhà: window.__nhaPhamVi, moTa: p.description, nghỉ: Number(p.retired_at || 0), cùngTên: list.filter(x => x.name === 'uicheck phạm vi').length,
+      nguồn: (p.windows || []).flatMap(w => w.scope_refs || []) };
+  }, góiPhạmVi);
+  ok('lưu gói giữ "Nguồn áp dụng" của từng dòng, và đổi mô tả không sinh gói mới',
+     sauLưu.nhà && sauLưu.moTa === 'đổi mỗi mô tả' && !sauLưu.nghỉ && sauLưu.cùngTên === 1
+     && JSON.stringify(sauLưu.nguồn) === JSON.stringify([sauLưu.nhà]), JSON.stringify(sauLưu));
   await page.evaluate(() => closeAllDialogs());
 }
 
@@ -2740,6 +2758,44 @@ for (const cách of ['dòng hạn mức tự khai', 'gói']) {
   ok(`tạo key bằng ${cách}: tạo xong và hiện chuỗi key`,
      kq.đầu.includes('Key đã tạo') && kq.lỗi.length === 0,
      JSON.stringify({đầu: kq.đầu, lỗi: kq.lỗi}));
+}
+
+/* CHỦ KEY KHÔNG CÓ TRONG 500 NGƯỜI MỚI NHẤT. Ô chọn không có chủ hiện tại thì trình
+ * duyệt chọn sẵn người đầu danh sách, và lưu mỗi cái tên là chuyển key cho họ. */
+{
+  await page.evaluate(() => navigate('keys'));
+  await page.waitForTimeout(2000);
+  const chủ = await page.evaluate(async () => {
+    const k = ((await apiGet('/keys')).keys || [])[0];
+    if (!k) return null;
+    window.__giuUser = _usersCache.slice();
+    _usersCache = _usersCache.filter(u => u.id !== k.user_id);
+    if (!_usersCache.length) _usersCache = [{ id: 'u_la', username: 'nguoi-la' }];
+    await editKeyInfo(k.id);
+    const s = document.getElementById('ki-user');
+    const kq = { muốn: k.user_id, chọn: s.value, chữ: s.selectedOptions[0].textContent, đầu: s.options.length };
+    closeAllDialogs(); _usersCache = window.__giuUser;
+    return kq;
+  });
+  if (!chủ) console.log('BỎ QUA  chủ key ngoài danh sách: bản sao không có key nào');
+  else ok('đổi tên key: chủ ngoài danh sách vẫn được chọn sẵn, hiện bằng tên', chủ.chọn === chủ.muốn && !!chủ.chữ && chủ.đầu > 1, JSON.stringify(chủ));
+}
+
+/* BẤM ĐÚP "NẠP" chỉ gửi một lệnh. Chặn ở mạng nên không khoản nào được ghi. */
+{
+  let lệnh = 0;
+  await page.route('**/users/recharge', async r => {
+    lệnh++;
+    await new Promise(x => setTimeout(x, 700));
+    await r.fulfill({ status: 200, contentType: 'application/json', body: '{"user_id":"u","balance":1000000}' });
+  });
+  await page.evaluate(() => rechargeUser((_usersCache[0] || {}).id || 'u'));
+  await page.waitForTimeout(300);
+  await page.locator('.overlay .dialog-actions .btn.primary', { hasText: 'Nạp' }).last().dblclick();
+  await page.waitForTimeout(1600);
+  const sau = await page.evaluate(() => ({ hộp: document.querySelectorAll('.overlay').length, xấu: document.querySelectorAll('#toasts .toast.bad').length }));
+  ok('bấm đúp "Nạp" gửi đúng một lệnh, hộp đóng và không báo lỗi', lệnh === 1 && sau.hộp === 0 && sau.xấu === 0, JSON.stringify({ lệnh, ...sau }));
+  await page.unroute('**/users/recharge');
 }
 
 // ---------------------------------------------- trang hệ thống
@@ -4173,8 +4229,10 @@ if (!USER_THU || !PASS_THU) {
          !!chip && /\s/.test(chip.chu.trim()), chip ? JSON.stringify(chip.chu) : '');
 
       // Tab Log của key: phân trang phải thật.
+      /* Chờ danh sách hiện ra chứ không chờ một khoảng cố định: trang gọi bốn đường cùng
+       * lúc và máy bận thì hai giây không đủ. Trang hỏng thật thì hết mười giây vẫn đỏ. */
       await p3.evaluate(() => keyTabPick('log'));
-      await p3.waitForTimeout(2000);
+      await p3.waitForFunction(() => document.querySelector('#key-pager') && document.querySelector('#key-rows tbody tr'), null, { timeout: 10000 }).catch(() => {});
       const kp = await p3.evaluate(() => ({
         chu: (document.getElementById('key-pager') || {}).innerText || '',
         soDong: document.querySelectorAll('#key-rows tbody tr').length,

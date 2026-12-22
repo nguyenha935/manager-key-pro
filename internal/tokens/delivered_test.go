@@ -61,3 +61,14 @@ func TestTachHauToNgoac(t *testing.T) {
 		}
 	}
 }
+
+// TestBanDoCuaModelGocDungChoTenCoMuc: "gpt-5.5(high)" chưa có mẫu riêng thì dùng bản đo
+// của "gpt-5.5"; có mẫu riêng thì dùng mẫu ấy.
+func TestBanDoCuaModelGocDungChoTenCoMuc(t *testing.T) {
+	m := map[string]int{"gpt-5.5|openai": 1, "gpt-5.5(low)|openai": 2}
+	for tên, muốn := range map[string]int{"gpt-5.5": 1, "gpt-5.5(high)": 1, "gpt-5.5(low)": 2, "gpt-6(high)": 0} {
+		if got, có := byModel(m, tên, "|openai"); got != muốn || có != (muốn != 0) {
+			t.Errorf("%s ra %d, %v", tên, got, có)
+		}
+	}
+}

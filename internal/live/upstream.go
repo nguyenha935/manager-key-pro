@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -202,6 +201,7 @@ func classifyHandshake(status int) verdict {
 }
 
 func classifyClose(code websocket.StatusCode, reason string) verdict {
+	lowered := strings.ToLower(reason)
 	switch {
 	case extraprov.MemberStatus(http.StatusBadRequest, reason) == http.StatusUnauthorized:
 		// Google đóng phiên bằng 1007, mã của khung hỏng, cả khi khoá sai.
@@ -210,35 +210,32 @@ func classifyClose(code websocket.StatusCode, reason string) verdict {
 		return verdictClient
 	case code == websocket.StatusTryAgainLater, code == websocket.StatusInternalError, code < 0:
 		return verdictTransient
-	case aboutQuota(reason):
+	case strings.Contains(lowered, "quota"), strings.Contains(lowered, "exhausted"), strings.Contains(lowered, "rate limit"):
 		return verdictTransient
-	case aboutKey(reason):
+	case strings.Contains(lowered, "api key"), strings.Contains(lowered, "permission"), strings.Contains(lowered, "unauthorized"):
 		return verdictCredential
 	}
 	return verdictOther
 }
 
-func aboutQuota(reason string) bool { return hasAny(reason, "quota", "exhausted", "rate limit") }
-func aboutKey(reason string) bool   { return hasAny(reason, "api key", "permission", "unauthorized") }
+// harmlessReasons là những lý do Google hay đóng phiên mà không nói gì về tài khoản gốc.
+var harmlessReasons = map[string]bool{"": true, "Internal error encountered.": true, "session expired": true}
 
-func hasAny(s string, words ...string) bool {
-	s = strings.ToLower(s)
-	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(s, w) })
-}
-
-// clientReason là lý do đóng phiên mà KHÁCH đọc. Lý do của Google tới khách nguyên
-// văn, trừ lý do nói về khoá hay hạn mức của tài khoản gốc: cùng luật với
-// scrub.ClientMessage. Lỗi của chính setup luôn giữ nguyên, vì khách cần nó để sửa.
-func clientReason(v verdict, reason string) string {
+// clientReason là lý do đóng phiên mà KHÁCH đọc, cùng luật với scrub.ClientMessage: lỗi
+// của chính setup giữ nguyên câu của Google vì khách cần nó để sửa, phiên kết thúc bình
+// thường cũng vậy. Mọi lý do khác có thể mang số dự án, hạn mức hay tình trạng thanh toán
+// của tài khoản gốc, nên khách chỉ biết lỗi ở phía nào. Mã đóng luôn tới khách nguyên vẹn,
+// và log của người vận hành giữ đủ câu.
+func clientReason(code websocket.StatusCode, reason string) string {
+	v := classifyClose(code, reason)
 	switch {
-	case v == verdictClient:
+	case v == verdictClient, harmlessReasons[reason],
+		v == verdictOther && (code == websocket.StatusNormalClosure || code == websocket.StatusGoingAway):
 		return reason
-	case aboutQuota(reason):
+	case v == verdictTransient:
 		return "nhà cung cấp tạm thời không phục vụ"
-	case aboutKey(reason):
-		return "nhà cung cấp từ chối phiên"
 	}
-	return reason
+	return "nhà cung cấp từ chối phiên"
 }
 
 func restFor(v verdict) time.Duration {
@@ -423,9 +420,8 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		if detail == "" {
 			detail = scrub.ScrubError(err.Error())
 		}
-		v := classifyClose(code, reason)
-		return nil, &failure{code: forwardable(code), reason: clientReason(v, cleanReason),
-			status: statusOfClose(code), detail: detail}, v
+		return nil, &failure{code: forwardable(code), reason: clientReason(code, cleanReason),
+			status: statusOfClose(code), detail: detail}, classifyClose(code, reason)
 	}
 	sess.svc.recordLiveOK(c.unitID, c.baseModel)
 	return &connected{conn: conn, cred: c.cred, first: first, firstType: typ}, nil, 0

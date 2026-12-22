@@ -215,8 +215,8 @@ type flow struct {
 	FirstChunkAt int64
 	ResponseBuf  []byte
 	// Delivered nói người gọi đã nhận một kết quả không phải chữ, xem
-	// tokens.ReconcileInput.Delivered: vector, tiếng của Live, và ảnh, tiếng,
-	// video mà các đường media của CPA trả về.
+	// tokens.ReconcileInput.Delivered: vector, tiếng của Live, và ảnh, tiếng mà
+	// các đường media của CPA trả về.
 	Delivered bool
 	// UsageNote là ghi chú về lời khai mà chỉ đường gọi biết, nối vào ghi chú
 	// của dòng chốt. Chỉ đường Live đặt nó: số token theo phương thức.

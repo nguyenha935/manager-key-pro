@@ -12,6 +12,7 @@
 package portal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -337,15 +338,50 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.URL.Path = strings.TrimPrefix(path, prefix)
 		}
 	}
-	if gatedByScreen(r) {
-		release, errHold := s.db.HoldScreen(screenWait)
-		if errHold != nil {
-			writeErr(w, http.StatusServiceUnavailable, errHold.Error())
-			return
-		}
-		defer release()
+	if !gatedByScreen(r) {
+		s.mux.ServeHTTP(w, r)
+		return
 	}
-	s.mux.ServeHTTP(w, r)
+	release, errHold := s.db.HoldScreen(screenWait)
+	if errHold != nil {
+		writeErr(w, http.StatusServiceUnavailable, errHold.Error())
+		return
+	}
+	reply := &heldReply{ResponseWriter: w}
+	func() {
+		defer release()
+		s.mux.ServeHTTP(reply, r)
+	}()
+	reply.send()
+}
+
+// heldReply giữ câu trả lời trong bộ nhớ tới khi chỗ của màn hình đã nhả.
+//
+// Chỗ ấy để canh việc đọc cơ sở dữ liệu. Ghi thẳng ra kết nối trong lúc còn giữ nó
+// thì hai người mở trang log rồi không đọc là chiếm cả hai chỗ tới hết hạn ghi, và
+// mọi trang khác, kể cả trang quản trị, trả "hệ đang bận".
+type heldReply struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (h *heldReply) WriteHeader(status int) {
+	if h.status == 0 {
+		h.status = status
+	}
+}
+
+func (h *heldReply) Write(p []byte) (int, error) {
+	h.WriteHeader(http.StatusOK)
+	return h.body.Write(p)
+}
+
+func (h *heldReply) send() {
+	if h.status != 0 {
+		h.ResponseWriter.WriteHeader(h.status)
+	}
+	_, _ = h.body.WriteTo(h.ResponseWriter)
 }
 
 // screenWait là thời gian một lời gọi chờ chỗ của màn hình. Biến chứ không

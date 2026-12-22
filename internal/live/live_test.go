@@ -353,23 +353,28 @@ gemini-api-key:
 	}
 }
 
-// TestLyDoDongPhienChoKhach: lý do nói về khoá hay hạn mức của tài khoản gốc không
-// tới khách; mọi lý do khác thì nguyên văn.
+// TestLyDoDongPhienChoKhach: lý do nói về tài khoản gốc không tới khách; lỗi của chính
+// setup và phiên kết thúc bình thường thì nguyên văn.
 func TestLyDoDongPhienChoKhach(t *testing.T) {
 	for _, ca := range []struct {
-		v      verdict
+		mã     websocket.StatusCode
 		lýDo   string
 		nguyên bool
 	}{
-		{verdictTransient, "Quota exceeded for project 1234567", false},
-		{verdictTransient, "Permission denied on project 1234567", false},
-		{verdictCredential, "API key not valid. Please pass a valid API key.", false},
-		{verdictTransient, "Internal error encountered.", true},
-		{verdictClient, "Request contains an invalid argument: quota_user", true},
-		{verdictOther, "session expired", true},
+		{1011, "Quota exceeded for project 1234567", false},
+		{1011, "Permission denied on project 1234567", false},
+		{1007, "API key not valid. Please pass a valid API key.", false},
+		{1008, "Generative Language API has not been used in project 1234567 before or it is disabled.", false},
+		{1008, "This API method requires billing to be enabled.", false},
+		{1011, "Internal error encountered.", true},
+		{1007, "Request contains an invalid argument: quota_user", true},
+		{1008, "session expired", true},
+		{1000, "bye", true},
+		{1000, "Quota exceeded for project 1234567", false},
+		{1008, "", true},
 	} {
-		if got := clientReason(ca.v, ca.lýDo); (got == ca.lýDo) != ca.nguyên {
-			t.Errorf("%q: khách đọc %q", ca.lýDo, got)
+		if got := clientReason(ca.mã, ca.lýDo); (got == ca.lýDo) != ca.nguyên {
+			t.Errorf("%d %q: khách đọc %q", ca.mã, ca.lýDo, got)
 		}
 	}
 }

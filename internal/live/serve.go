@@ -592,7 +592,7 @@ func (sess *session) upstreamEnding(err error) ending {
 		cleanReason = "mất kết nối tới nhà cung cấp"
 	}
 	if code >= 0 {
-		cleanReason = clientReason(classifyClose(code, reason), cleanReason)
+		cleanReason = clientReason(code, cleanReason)
 	}
 	return ending{byUpstream: true, code: forwardable(code), reason: cleanReason,
 		host: outcome.HostFailed, status: statusOfClose(code), detail: detail}
