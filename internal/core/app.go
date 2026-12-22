@@ -103,15 +103,7 @@ func (a *App) đờiNay() *đời {
 }
 
 func (a *App) readHostCredentials() catalog.HostCredentials {
-	path := strings.TrimSpace(hostpath.Path())
-	if path == "" {
-		return catalog.HostCredentials{}
-	}
-	host, err := a.hostCache.Read(path)
-	if err != nil {
-		return catalog.HostCredentials{}
-	}
-	return host
+	return a.hostCache.Serving(hostpath.Path())
 }
 
 // hostRecordWait là thời gian tối đa một lượt đã trả chữ chờ bản ghi của máy

@@ -140,11 +140,15 @@ func (s *Service) unregister(sess *session) {
 	s.mu.Unlock()
 }
 
-func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
-	path := ""
-	if s.ConfigPath != nil {
-		path = strings.TrimSpace(s.ConfigPath())
+func (s *Service) configPath() string {
+	if s.ConfigPath == nil {
+		return ""
 	}
+	return strings.TrimSpace(s.ConfigPath())
+}
+
+func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
+	path := s.configPath()
 	if path == "" {
 		return catalog.HostCredentials{}, errNoConfig
 	}
@@ -168,24 +172,24 @@ func (s *Service) credentials() ([]catalog.ConfigCredential, string, error) {
 
 // scanUnits gom cụm các khối gemini:apikey của CPA (5B) và nối các nguồn riêng mkp-live.
 func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	host := s.cache.Serving(s.configPath())
+	units, err := s.unitsFrom(host)
+	return units, host, err
+}
+
+func (s *Service) unitsFrom(host catalog.HostCredentials) ([]extraprov.ScanUnit, error) {
 	var out []extraprov.ScanUnit
-	host, err := s.hostCredentials()
-	switch {
-	case err == nil:
-		for _, u := range extraprov.BuildCPAScanUnits(host) {
-			if u.Kind != credentialKind {
-				continue
-			}
-			u.Dialect = DialectGemini
-			out = append(out, u)
+	for _, u := range extraprov.BuildCPAScanUnits(host) {
+		if u.Kind != credentialKind {
+			continue
 		}
-	case !errors.Is(err, errNoConfig):
-		return nil, host, err
+		u.Dialect = DialectGemini
+		out = append(out, u)
 	}
 	if s.DB != nil {
 		ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindLive)
 		if errOwn != nil {
-			return nil, host, errOwn
+			return nil, errOwn
 		}
 		for _, src := range ownSrcs {
 			if src.Disabled {
@@ -200,7 +204,7 @@ func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, er
 			out = append(out, u)
 		}
 	}
-	return out, host, nil
+	return out, nil
 }
 
 func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {

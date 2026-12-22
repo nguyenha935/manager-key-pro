@@ -50,7 +50,15 @@ func (s *Service) Scan() (ScanReport, error) {
 	if s == nil || s.DB == nil {
 		return rep, nil
 	}
-	units, _, err := s.scanUnits()
+	// Đọc chặt, xem HostCache.Serving.
+	host, err := s.hostCredentials()
+	if errors.Is(err, errNoConfig) {
+		err = nil
+	}
+	var units []extraprov.ScanUnit
+	if err == nil {
+		units, err = s.unitsFrom(host)
+	}
 	if err != nil {
 		rep.ConfigError = err.Error()
 		return rep, err

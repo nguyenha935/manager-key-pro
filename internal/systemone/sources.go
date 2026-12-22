@@ -442,13 +442,13 @@ func (s *Service) upstreams() ([]upstream, catalog.HostCredentials, error) {
 	if err != nil {
 		return nil, catalog.HostCredentials{}, err
 	}
-	host, hostErr := s.hostCredentials()
+	host := s.cache.Serving(s.configPath())
 	var out []upstream
 	for _, src := range srcs {
 		if src.Disabled {
 			continue
 		}
-		if ups, why := s.upstreamsOfSource(src, host, hostErr); why == "" {
+		if ups, why := s.upstreamsOfSource(src, host, nil); why == "" {
 			out = append(out, ups...)
 		}
 	}

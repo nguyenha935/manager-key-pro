@@ -292,7 +292,7 @@ func (sess *session) connect(ctx context.Context) (*connected, *failure) {
 	if err != nil {
 		logf("tìm credential cho %s: %v", sess.model, err)
 		return nil, refused(outcome.CodeAccountingUnavailable, http.StatusServiceUnavailable,
-			"không đọc được config.yaml của CPA")
+			"không đọc được danh sách nguồn Gemini Live")
 	}
 	if len(cands) == 0 {
 		return nil, refused(outcome.CodeModelNotServed, http.StatusNotFound,

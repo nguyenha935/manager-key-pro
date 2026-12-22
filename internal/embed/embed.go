@@ -3,7 +3,6 @@ package embed
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -87,20 +86,20 @@ func (s *Service) credentials() (catalog.HostCredentials, error) {
 // scanUnits gom mọi đơn vị quét của đường embeddings: cụm/đơn lẻ CPA (5B)
 // cộng với mọi nguồn riêng đang bật từ extra_sources (đa khoá + borrow_refs).
 func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	host := s.cache.Serving(s.configPath())
+	units, err := s.unitsFrom(host)
+	return units, host, err
+}
+
+func (s *Service) unitsFrom(host catalog.HostCredentials) ([]extraprov.ScanUnit, error) {
 	var out []extraprov.ScanUnit
-	host, err := s.credentials()
-	switch {
-	case err == nil:
-		for _, u := range extraprov.BuildCPAScanUnits(host) {
-			u.Dialect = dialectOf(u.Kind)
-			out = append(out, u)
-		}
-	case !errors.Is(err, errNoConfig):
-		return nil, host, err
+	for _, u := range extraprov.BuildCPAScanUnits(host) {
+		u.Dialect = dialectOf(u.Kind)
+		out = append(out, u)
 	}
 	ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindEmbed)
 	if errOwn != nil {
-		return nil, host, errOwn
+		return nil, errOwn
 	}
 	for _, src := range ownSrcs {
 		if src.Disabled {
@@ -112,7 +111,7 @@ func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, er
 		}
 		out = append(out, extraprov.OwnScanUnit(src, mems))
 	}
-	return out, host, nil
+	return out, nil
 }
 
 // FetchModels lấy danh sách model từ /models hoặc dự phòng bảng giá nội bộ.

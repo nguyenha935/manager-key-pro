@@ -115,20 +115,20 @@ func dialectOfCPA(kind, baseURL string) string {
 }
 
 func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, error) {
+	host := s.cache.Serving(s.configPath())
+	units, err := s.unitsFrom(host)
+	return units, host, err
+}
+
+func (s *Service) unitsFrom(host catalog.HostCredentials) ([]extraprov.ScanUnit, error) {
 	var out []extraprov.ScanUnit
-	host, err := s.credentials()
-	switch {
-	case err == nil:
-		for _, u := range extraprov.BuildCPAScanUnits(host) {
-			u.Dialect = dialectOfCPA(u.Kind, u.BaseURL)
-			out = append(out, u)
-		}
-	case !errors.Is(err, errNoConfig):
-		return nil, host, err
+	for _, u := range extraprov.BuildCPAScanUnits(host) {
+		u.Dialect = dialectOfCPA(u.Kind, u.BaseURL)
+		out = append(out, u)
 	}
 	ownSrcs, errOwn := extraprov.ListSources(s.DB, extraprov.KindRerank)
 	if errOwn != nil {
-		return nil, host, errOwn
+		return nil, errOwn
 	}
 	for _, src := range ownSrcs {
 		if src.Disabled {
@@ -140,7 +140,7 @@ func (s *Service) scanUnits() ([]extraprov.ScanUnit, catalog.HostCredentials, er
 		}
 		out = append(out, extraprov.OwnScanUnit(src, mems))
 	}
-	return out, host, nil
+	return out, nil
 }
 
 func (s *Service) FetchModels(ctx context.Context, req extraprov.FetchModelsRequest) (extraprov.FetchModelsResult, error) {

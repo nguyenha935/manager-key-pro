@@ -48,11 +48,15 @@ func New(db *store.DB, engine *request.Engine, configPath func() string) *Servic
 
 var errNoConfig = errors.New("chưa tìm thấy config.yaml của CPA")
 
-func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
-	path := ""
-	if s.ConfigPath != nil {
-		path = strings.TrimSpace(s.ConfigPath())
+func (s *Service) configPath() string {
+	if s.ConfigPath == nil {
+		return ""
 	}
+	return strings.TrimSpace(s.ConfigPath())
+}
+
+func (s *Service) hostCredentials() (catalog.HostCredentials, error) {
+	path := s.configPath()
 	if path == "" {
 		return catalog.HostCredentials{}, errNoConfig
 	}
