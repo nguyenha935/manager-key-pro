@@ -82,7 +82,7 @@ type ReconcileInput struct {
 	// khung usage cuối dùng số tự đếm của plugin.
 	OpeningFactor OpeningFactor
 	// Delivered nói người gọi đã nhận một kết quả KHÔNG PHẢI CHỮ, như vector
-	// của embeddings. Bộ đếm ký tự không thấy kết quả ấy và lời khai không có
+	// của embeddings hay một tấm ảnh. Bộ đếm ký tự không thấy kết quả ấy và lời khai không có
 	// token ra nào, nên thiếu cờ này một lượt embeddings thành công bị coi là
 	// chưa trả gì: không thu, và hoàn nguyên phần giữ chỗ.
 	Delivered bool

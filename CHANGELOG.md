@@ -27,6 +27,27 @@
 
 ### Sửa lỗi
 
+- **Mua gói không vượt được giới hạn.** Nhiều lượt mua tới cùng lúc từng cùng thấy
+  "chưa mua" và cùng mua được một gói giới hạn một lượt mỗi người hay một suất. Phép
+  đếm nay nằm trong chính giao dịch trừ tiền.
+- **Form gói giữ "Nguồn áp dụng" của từng dòng.** Trước đây cột ấy mất lúc lưu: hạn
+  mức riêng của một nhà cung cấp thành hạn mức của mọi nguồn, và sửa mỗi phần mô tả
+  cũng sinh một gói mới. Gói từng khai cột này cần khai lại.
+- **Bấm đúp một nút chỉ làm một lần**, ở cả hai trang. Nạp ví thêm một chốt ở máy
+  chủ: khoản y hệt khoản liền trước (cùng người, số tiền, ghi chú) trong mười phút bị
+  từ chối bằng 409. Cố ý nạp hai lần thì đổi ghi chú.
+- **"Gia hạn" báo lỗi thì không đổi gì.** Trước đây hạn key và hạn gói đã dời rồi mới
+  báo lỗi ở dòng nạp thêm, nên mỗi lần bấm lại là dời thêm một lần.
+- **Key hết hạn được đặt hạn mới ở tab Giới hạn thì chạy lại ngay.** Trước đây trang
+  báo đã lưu còn khách vẫn nhận 403.
+- **Ảnh, tiếng và video được tính tiền kể cả khi nhà cung cấp không khai usage**: theo
+  giá cố định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có
+  nội dung và miễn phí. Video mới nhận, chưa có kết quả, vẫn không tính.
+- **Ghi tiền gặp cơ sở dữ liệu bận thì được ghi lại** trong khoảng năm phút, cho cả
+  Embeddings, Rerank, Decision và Live. Trước đây phần giữ chỗ treo tới lần khởi động
+  sau rồi lượt ấy thành miễn phí.
+- **Gói đã xoá trả nốt cho các lượt đang chạy trên nó.** Trước đây lượt chốt sau bị
+  trừ vào ví của khách.
 - **Cập nhật plugin từ kho của CPA có hiệu lực ngay, không cần khởi động lại.** Bản
   cũ nhận `plugin.quiesce` rồi nhả cổng trang người dùng, bot Telegram, đường hầm và
   tệp dữ liệu. Trước đây nó giữ mọi thứ tới khi CPA tắt, nên khách vẫn dùng mã cũ.

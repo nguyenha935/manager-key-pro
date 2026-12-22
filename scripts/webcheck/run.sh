@@ -130,6 +130,9 @@ node scripts/webcheck/moi_nhat.js
 say "hàm vẽ trang không nuốt lượt điều hướng cũ"
 node scripts/webcheck/luot_dieu_huong.js
 
+say "bấm đúp một nút ghi chỉ gửi một lệnh"
+node scripts/webcheck/bam_dup.js
+
 say "nhịp live không gửi chồng lượt"
 node scripts/webcheck/nhip_live.js
 

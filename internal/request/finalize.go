@@ -68,7 +68,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	}
 	// Đúng điều kiện settle dùng để nói lượt này đã trả chữ. Đang tắt thì cũng
 	// chốt ngay: tiến trình sắp dừng, không còn ai chờ được bản ghi.
-	if e.closing.Load() || clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput()) {
+	if e.closing.Load() || clientGotError(in) || (f.ServedChars <= 0 && !f.Usage.RealOutput() && !f.Delivered) {
 		f.mu.Unlock()
 		e.settle(f, in)
 		return
@@ -369,9 +369,10 @@ func (e *Engine) settle(f *flow, in finalInput) {
 	})
 	if err != nil {
 		// Không đánh dấu đã chốt, và gỡ cả cờ hẹn chốt: để đường sau còn thử
-		// lại. Hàng còn treo sẽ được đóng lúc khởi động lần sau nếu không đường
-		// nào thành công.
+		// lại, chậm nhất là vòng SettleStale kế tiếp. Hàng còn treo sẽ được đóng
+		// lúc khởi động lần sau nếu không đường nào thành công.
 		f.Closing = false
+		f.retry.Store(&in)
 		logf("chốt request %s: %v", f.RequestID, err)
 		return
 	}

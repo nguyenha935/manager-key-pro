@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -55,23 +56,8 @@ func CanSell(db *store.DB, pkg Package, userID string, now int64) error {
 	if pkg.SellUntil > 0 && now > pkg.SellUntil {
 		return SellBlock{Reason: "gói đã hết thời gian bán"}
 	}
-	if pkg.StockTotal != nil {
-		đãBán, err := đếmĐơnĐãTrả(db, pkg.ID, "")
-		if err != nil {
-			return err
-		}
-		if đãBán >= *pkg.StockTotal {
-			return SellBlock{Reason: "gói đã bán hết suất"}
-		}
-	}
-	if pkg.MaxPerUser != nil {
-		củaNgười, err := đếmĐơnĐãTrả(db, pkg.ID, userID)
-		if err != nil {
-			return err
-		}
-		if củaNgười >= *pkg.MaxPerUser {
-			return SellBlock{Reason: "bạn đã mua hết số lượt cho phép của gói này"}
-		}
+	if err := cònSuất(db.SQL(), pkg, userID); err != nil {
+		return err
 	}
 	// Bể chung của cả đợt bán đã cạn thì gói không còn gì để bán: mọi lượt gọi
 	// của một key mua mới sẽ bị cổng gói từ chối ngay. Đặt CUỐI vì đây là phép
@@ -82,6 +68,38 @@ func CanSell(db *store.DB, pkg Package, userID string, now int64) error {
 	}
 	if cạn {
 		return SellBlock{Reason: "gói đã dùng hết hạn mức chung của cả đợt bán"}
+	}
+	return nil
+}
+
+// CheckSaleLimitsTx xét lại hai điều kiện ĐẾM ĐƠN ngay trong giao dịch trừ tiền.
+//
+// CanSell đếm trước giao dịch ấy, nên hai mươi lượt mua tới cùng lúc đều đếm ra
+// "chưa mua" và đều mua được: gói dùng thử giới hạn một lượt phát ra hai mươi bộ
+// hạn mức. Giao dịch ghi của SQLite chạy lần lượt, nên đếm trong nó thì lượt sau
+// thấy đơn của lượt trước.
+func CheckSaleLimitsTx(tx *sql.Tx, pkg Package, userID string) error {
+	return cònSuất(tx, pkg, userID)
+}
+
+func cònSuất(q queryer, pkg Package, userID string) error {
+	if pkg.StockTotal != nil {
+		đãBán, err := đếmĐơnĐãTrả(q, pkg.ID, "")
+		if err != nil {
+			return err
+		}
+		if đãBán >= *pkg.StockTotal {
+			return SellBlock{Reason: "gói đã bán hết suất"}
+		}
+	}
+	if pkg.MaxPerUser != nil {
+		củaNgười, err := đếmĐơnĐãTrả(q, pkg.ID, userID)
+		if err != nil {
+			return err
+		}
+		if củaNgười >= *pkg.MaxPerUser {
+			return SellBlock{Reason: "bạn đã mua hết số lượt cho phép của gói này"}
+		}
 	}
 	return nil
 }
@@ -123,7 +141,7 @@ func CredentialPoolDry(db *store.DB, packageID string) (bool, error) {
 	return true, nil
 }
 
-func đếmĐơnĐãTrả(db *store.DB, packageID, userID string) (int64, error) {
+func đếmĐơnĐãTrả(q queryer, packageID, userID string) (int64, error) {
 	câu := `SELECT COUNT(*) FROM orders WHERE package_id = ? AND status = 'paid'`
 	tham := []any{packageID}
 	if userID != "" {
@@ -131,7 +149,7 @@ func đếmĐơnĐãTrả(db *store.DB, packageID, userID string) (int64, error)
 		tham = append(tham, userID)
 	}
 	var n int64
-	if err := db.SQL().QueryRow(câu, tham...).Scan(&n); err != nil {
+	if err := q.QueryRow(câu, tham...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("đếm đơn đã trả của gói %s: %w", packageID, err)
 	}
 	return n, nil
@@ -155,7 +173,7 @@ func RetireIfSoldOut(db *store.DB, packageID string, now int64) (bool, error) {
 	}
 	hết := pkg.SellUntil > 0 && now > pkg.SellUntil
 	if !hết && pkg.StockTotal != nil {
-		đãBán, err := đếmĐơnĐãTrả(db, packageID, "")
+		đãBán, err := đếmĐơnĐãTrả(db.SQL(), packageID, "")
 		if err != nil {
 			return false, err
 		}

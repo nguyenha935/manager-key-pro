@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -147,12 +148,17 @@ func Spendable(tx *sql.Tx, userID string) (int64, error) {
 //
 // Hoa hồng nằm trong CÙNG giao dịch với khoản nạp, nên không có trạng thái
 // "đã cộng tiền nhưng chưa trả hoa hồng" nào tồn tại được.
+//
+// NẠP TRÙNG bị từ chối bằng ErrDuplicate, xem nạpTrùng.
 func Recharge(db *store.DB, userID string, amount int64, reason, refID, channel string, cfg ReferralConfig) (int64, error) {
 	if amount == 0 {
 		return 0, fmt.Errorf("%w: số tiền nạp bằng 0", ErrInvalidValue)
 	}
 	var after int64
 	errTx := db.Tx(func(tx *sql.Tx) error {
+		if errDup := nạpTrùng(tx, userID, amount, reason, refID, channel); errDup != nil {
+			return errDup
+		}
 		balance, errAdjust := AdjustBalance(tx, userID, amount, reason, refID, channel, "")
 		if errAdjust != nil {
 			return errAdjust
@@ -166,6 +172,31 @@ func Recharge(db *store.DB, userID string, amount int64, reason, refID, channel 
 		return OnRecharge(tx, userID, amount, refID, cfg)
 	})
 	return after, errTx
+}
+
+// trùngTrong là khoảng mà một khoản nạp y hệt khoản liền trước bị coi là gửi lại.
+const trùngTrong = 10 * time.Minute
+
+// nạpTrùng từ chối khoản nạp y hệt khoản LIỀN TRƯỚC của người ấy qua cùng kênh:
+// mất câu trả lời rồi bấm "Nạp" lần nữa là khách nhận tiền hai lần.
+//
+// Chỉ so với khoản liền trước, nên nạp, trừ lại rồi nạp lại vẫn qua. Cố ý nạp hai
+// lần cùng số tiền thì đổi ghi chú.
+func nạpTrùng(tx *sql.Tx, userID string, amount int64, reason, refID, channel string) error {
+	var trùng bool
+	err := tx.QueryRow(`
+		SELECT delta = ? AND reason = ? AND ref_id = ? AND created_at > ?
+		  FROM credit_ledger WHERE user_id = ? AND channel = ?
+		 ORDER BY created_at DESC, id DESC LIMIT 1`,
+		amount, reason, refID, store.Now()-trùngTrong.Milliseconds(), userID, channel).Scan(&trùng)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("đọc khoản nạp liền trước: %w", err)
+	}
+	if trùng {
+		return fmt.Errorf("%w: khoản nạp y hệt vừa được ghi chưa tới %d phút trước; muốn nạp thêm lần nữa thì đổi ghi chú",
+			ErrDuplicate, int(trùngTrong.Minutes()))
+	}
+	return nil
 }
 
 // Ledger đọc sổ cái ví của một người, mới nhất trước.

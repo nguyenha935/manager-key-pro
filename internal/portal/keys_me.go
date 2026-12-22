@@ -640,10 +640,6 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	// hết lượt của chính họ. Một câu từ chối nói rõ lý do, vì "gói không còn
 	// bán" cho cả bốn ca là buộc người mua đi hỏi người vận hành.
 	if errSell := plans.CanSell(s.db, pkg, who.User.ID, store.Now()); errSell != nil {
-		if errors.Is(errSell, plans.ErrNotForSale) {
-			writeErr(w, http.StatusNotFound, errSell.Error())
-			return
-		}
 		fail(w, errSell)
 		return
 	}
@@ -776,6 +772,9 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 // không nói gì, còn đơn hàng thì vẫn được ghi để lịch sử mua đầy đủ.
 func (s *Server) chargeOrder(userID, orderID string, pkg plans.Package, kind, keyID string) error {
 	return s.db.Tx(func(tx *sql.Tx) error {
+		if errSell := plans.CheckSaleLimitsTx(tx, pkg, userID); errSell != nil {
+			return errSell
+		}
 		if pkg.PriceCredit > 0 {
 			if _, errAdjust := account.AdjustBalance(tx, userID, -pkg.PriceCredit,
 				account.ReasonPurchase, orderID, "portal", keyID); errAdjust != nil {

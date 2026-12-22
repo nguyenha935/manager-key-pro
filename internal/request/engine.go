@@ -215,8 +215,8 @@ type flow struct {
 	FirstChunkAt int64
 	ResponseBuf  []byte
 	// Delivered nói người gọi đã nhận một kết quả không phải chữ, xem
-	// tokens.ReconcileInput.Delivered. Chỉ đường embeddings và đường Live đặt
-	// nó.
+	// tokens.ReconcileInput.Delivered: vector, tiếng của Live, và ảnh, tiếng,
+	// video mà các đường media của CPA trả về.
 	Delivered bool
 	// UsageNote là ghi chú về lời khai mà chỉ đường gọi biết, nối vào ghi chú
 	// của dòng chốt. Chỉ đường Live đặt nó: số token theo phương thức.
@@ -240,6 +240,11 @@ type flow struct {
 	ComboTarget string
 
 	OverflowToWallet bool
+
+	// retry là số liệu của lần chốt mà giao dịch ghi hỏng (SQLITE_BUSY). SettleStale
+	// chốt lại bằng đúng số liệu ấy. Lần chốt thành công gỡ cả flow nên không ai
+	// phải xoá nó.
+	retry atomic.Pointer[finalInput]
 
 	// lastSeen là mốc mili giây lần cuối một hook của máy chủ tìm tới request
 	// này, xem lookup. SettleStale đọc nó để biết máy chủ đã im với request ấy

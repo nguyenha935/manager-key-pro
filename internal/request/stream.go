@@ -186,6 +186,7 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 	for _, p := range tokens.Payloads(frame) {
 		f.ServedChars += tokens.ContentChars(p)
 		f.Usage.Merge(p)
+		f.Delivered = f.Delivered || tokens.HasMedia(p)
 	}
 	if f.LogMode == "full" && len(f.ResponseBuf) < maxExcerpt {
 		f.ResponseBuf = append(f.ResponseBuf, in.Body...)
@@ -240,8 +241,11 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 		f.FirstChunkAt = store.Now()
 	}
 	f.ServedChars += tokens.ContentChars(body)
+	served := in.StatusCode < 400
+	f.Delivered = served && isMedia(in.ResponseHeaders)
 	for _, p := range tokens.Payloads(body) {
 		f.Usage.Merge(p)
+		f.Delivered = f.Delivered || (served && tokens.HasMedia(p))
 	}
 	f.mu.Unlock()
 
@@ -253,4 +257,17 @@ func (e *Engine) Body(payload []byte) ([]byte, error) {
 		By: ByBody, Host: host, HTTPStatus: in.StatusCode, Body: body,
 	})
 	return noChange, nil
+}
+
+// isMedia nói thân phản hồi là tệp tiếng, ảnh hay video, như câu trả lời của
+// /v1/audio/speech. Bộ đếm ký tự không thấy gì trong tệp nhị phân.
+func isMedia(headers map[string][]string) bool {
+	for name, values := range headers {
+		if !strings.EqualFold(name, "Content-Type") || len(values) == 0 {
+			continue
+		}
+		loại, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(values[0])), "/")
+		return loại == "audio" || loại == "image" || loại == "video"
+	}
+	return false
 }

@@ -17,7 +17,13 @@ const StaleAfter = time.Hour
 // noteStale là lý do ghi vào dòng chốt của request do SettleStale chốt.
 const noteStale = "máy chủ không báo kết thúc request trong một giờ, plugin tự chốt theo số liệu đã gom"
 
-// SettleStale chốt những request chat mà máy chủ đã im lặng quá idle.
+// SettleStale chốt những request chat mà máy chủ đã im lặng quá idle, và chốt lại
+// mọi request mà lần chốt trước ghi hỏng.
+//
+// CHỐT LẠI thì không chờ idle và không kể loại: số liệu đã có đủ, chỉ thiếu lần
+// ghi. Embeddings, Rerank, Decision và Live chỉ gọi cửa chốt đúng một lần, nên
+// trước đây một lần SQLITE_BUSY ở đó giữ phần giữ chỗ của khách tới lúc khởi động
+// lại, rồi hoàn nguyên một lượt đã phục vụ.
 //
 // VÌ SAO CẦN. Request chat chỉ được chốt khi một hook của máy chủ tới: khung
 // cuối, thân phản hồi, hoặc lượt kết thúc. Ngày 2026-11-13 plugin nghẽn mười
@@ -33,8 +39,8 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // cửa chốt kịp trừ. Hàm này không tự đụng tới tiền: nó gọi chính settle, dưới
 // khoá của flow, với cờ Finalized. Một hook tới cùng lúc thì một trong hai
 // thấy cờ và lui. Nó bỏ qua flow đang hẹn chốt (goroutine của finalize sẽ chốt
-// trong HostWait), và chỉ xét chat. Embeddings, Live và Decision do chính
-// plugin phục vụ từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed,
+// trong HostWait), và chỉ xét IM LẶNG với chat. Embeddings, Live và Decision do
+// chính plugin phục vụ từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed,
 // FinishLive hoặc FinishDecide khi thoát.
 //
 // Chốt THEO SỐ LIỆU ĐÃ GOM, như khi máy chủ báo lượt thất bại: đã trả chữ thì
@@ -46,7 +52,8 @@ func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 	cutoff := now - idle.Milliseconds()
 	var stale []*flow
 	e.flows.Range(func(_, v any) bool {
-		if f, ok := v.(*flow); ok && f.Kind == KindChat && f.lastSeen.Load() <= cutoff {
+		if f, ok := v.(*flow); ok && (f.retry.Load() != nil ||
+			(f.Kind == KindChat && f.lastSeen.Load() <= cutoff)) {
 			stale = append(stale, f)
 		}
 		return true
@@ -59,7 +66,11 @@ func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 		if skip {
 			continue
 		}
-		e.settle(f, finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale})
+		in := finalInput{By: ByStale, Host: outcome.HostFailed, HostError: noteStale}
+		if again := f.retry.Load(); again != nil {
+			in = *again
+		}
+		e.settle(f, in)
 		f.mu.Lock()
 		if f.Finalized {
 			settled++

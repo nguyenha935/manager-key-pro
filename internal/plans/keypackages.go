@@ -483,18 +483,21 @@ func SetGroupPriority(db *store.DB, keyID, groupID string, priority int) error {
 // Đi qua MoveQuota vì nó đổi total_amount, và mọi thay đổi hạn mức phải để lại
 // một dòng sổ.
 func Replenish(db *store.DB, keyPackageID string, extra int64, actor string) error {
+	return db.Tx(func(tx *sql.Tx) error { return ReplenishTx(tx, keyPackageID, extra, actor) })
+}
+
+// ReplenishTx là Replenish cho người gọi đã ở trong giao dịch.
+func ReplenishTx(tx *sql.Tx, keyPackageID string, extra int64, actor string) error {
 	if extra == 0 {
 		return ErrZeroDelta
 	}
-	return db.Tx(func(tx *sql.Tx) error {
-		_, errMove := MoveQuota(tx, MoveInput{
-			KeyPackageID: keyPackageID,
-			Action:       ActionAdminReplenish,
-			Delta:        extra,
-			Actor:        actor,
-		})
-		return errMove
+	_, errMove := MoveQuota(tx, MoveInput{
+		KeyPackageID: keyPackageID,
+		Action:       ActionAdminReplenish,
+		Delta:        extra,
+		Actor:        actor,
 	})
+	return errMove
 }
 
 // Reset đưa phần đã dùng về 0 và mở lại dòng đang cạn. Hạn chót không bị chạm:
@@ -524,6 +527,11 @@ func Reset(db *store.DB, keyPackageID, actor string) error {
 // Mỗi dòng vẫn để lại một dòng sổ delta 0: dòng thời gian của một gói phải đọc
 // được liền mạch ở một chỗ, không phải ghép từ hai bảng.
 func SetPlanDeadline(db *store.DB, keyID, groupID string, validUntil int64, actor string) error {
+	return db.Tx(func(tx *sql.Tx) error { return SetPlanDeadlineTx(tx, keyID, groupID, validUntil, actor) })
+}
+
+// SetPlanDeadlineTx là SetPlanDeadline cho người gọi đã ở trong giao dịch.
+func SetPlanDeadlineTx(tx *sql.Tx, keyID, groupID string, validUntil int64, actor string) error {
 	if keyID == "" || groupID == "" {
 		return fmt.Errorf("đặt hạn dùng gói: thiếu key_id hoặc group_id")
 	}
@@ -531,53 +539,51 @@ func SetPlanDeadline(db *store.DB, keyID, groupID string, validUntil int64, acto
 	if deadline <= 0 {
 		deadline = NoDeadline
 	}
-	return db.Tx(func(tx *sql.Tx) error {
-		rows, errRows := tx.Query(`
-			SELECT id FROM key_packages
-			WHERE key_id = ? AND group_id = ? AND status <> 'removed'`, keyID, groupID)
-		if errRows != nil {
-			return fmt.Errorf("đọc dòng của gói: %w", errRows)
+	rows, errRows := tx.Query(`
+		SELECT id FROM key_packages
+		WHERE key_id = ? AND group_id = ? AND status <> 'removed'`, keyID, groupID)
+	if errRows != nil {
+		return fmt.Errorf("đọc dòng của gói: %w", errRows)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if errScan := rows.Scan(&id); errScan != nil {
+			_ = rows.Close()
+			return fmt.Errorf("đọc mã dòng của gói: %w", errScan)
 		}
-		var ids []string
-		for rows.Next() {
-			var id string
-			if errScan := rows.Scan(&id); errScan != nil {
-				_ = rows.Close()
-				return fmt.Errorf("đọc mã dòng của gói: %w", errScan)
-			}
-			ids = append(ids, id)
+		ids = append(ids, id)
+	}
+	if errClose := rows.Close(); errClose != nil {
+		return fmt.Errorf("đóng con trỏ dòng của gói: %w", errClose)
+	}
+	if errIter := rows.Err(); errIter != nil {
+		return fmt.Errorf("duyệt dòng của gói: %w", errIter)
+	}
+	if len(ids) == 0 {
+		return store.ErrNotFound
+	}
+	now := store.Now()
+	if _, errExec := tx.Exec(`
+		UPDATE key_packages
+		SET valid_until = ?,
+			status = CASE WHEN status = 'expired' AND (? <= 0 OR ? > ?)
+					 THEN 'active' ELSE status END,
+			updated_at = ?
+		WHERE key_id = ? AND group_id = ? AND status <> 'removed'`,
+		deadline, deadline, deadline, now, now, keyID, groupID); errExec != nil {
+		return fmt.Errorf("đặt hạn dùng gói: %w", errExec)
+	}
+	for _, id := range ids {
+		if _, errMove := MoveQuota(tx, MoveInput{
+			KeyPackageID: id,
+			Action:       ActionAdminExtend,
+			Actor:        actor,
+		}); errMove != nil {
+			return errMove
 		}
-		if errClose := rows.Close(); errClose != nil {
-			return fmt.Errorf("đóng con trỏ dòng của gói: %w", errClose)
-		}
-		if errIter := rows.Err(); errIter != nil {
-			return fmt.Errorf("duyệt dòng của gói: %w", errIter)
-		}
-		if len(ids) == 0 {
-			return store.ErrNotFound
-		}
-		now := store.Now()
-		if _, errExec := tx.Exec(`
-			UPDATE key_packages
-			SET valid_until = ?,
-				status = CASE WHEN status = 'expired' AND (? <= 0 OR ? > ?)
-						 THEN 'active' ELSE status END,
-				updated_at = ?
-			WHERE key_id = ? AND group_id = ? AND status <> 'removed'`,
-			deadline, deadline, deadline, now, now, keyID, groupID); errExec != nil {
-			return fmt.Errorf("đặt hạn dùng gói: %w", errExec)
-		}
-		for _, id := range ids {
-			if _, errMove := MoveQuota(tx, MoveInput{
-				KeyPackageID: id,
-				Action:       ActionAdminExtend,
-				Actor:        actor,
-			}); errMove != nil {
-				return errMove
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // nềnGrant là phần MỌI dòng của một grant dùng chung: chủ, gói, nhóm, ưu tiên,

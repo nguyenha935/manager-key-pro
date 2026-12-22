@@ -22,3 +22,20 @@ func TestKetQuaKhongPhaiChuVanLaDaPhucVu(t *testing.T) {
 		t.Errorf("không cờ Delivered: %+v", r)
 	}
 }
+
+func TestHasMedia(t *testing.T) {
+	for khung, muốn := range map[string]bool{
+		`{"created":1,"data":[{"url":"https://x/a.png"}]}`:                true,
+		`{"data":[{"b64_json":"iVBOR"}]}`:                                 true,
+		`{"type":"image_generation.completed","b64_json":"iVBOR"}`:        true,
+		`{"type":"image_generation.partial_image","b64_json":"iVBOR"}`:    false,
+		`{"id":"video_1","status":"queued"}`:                              false,
+		`{"data":[{"url":""}]}`:                                           false,
+		`{"object":"list","data":[{"embedding":[1,2]}]}`:                  false,
+		`{"choices":[{"message":{"content":"{\"url\":\"https://x\"}"}}]}`: false,
+	} {
+		if got := HasMedia(khung); got != muốn {
+			t.Errorf("HasMedia(%s) = %v", khung, got)
+		}
+	}
+}

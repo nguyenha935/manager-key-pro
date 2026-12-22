@@ -283,10 +283,12 @@ func quétMộtGói(tx *sql.Tx, id string) error {
 
 // quétMộtGóiĐếm dọn một gói đang chờ xoá. Trả 1 nếu hàng packages đã mất.
 //
-// BỎ QUA grant còn hold đang mở, và đó không phải sự thận trọng suông:
-// hold_lines có khoá ngoại ON DELETE CASCADE tới key_packages, nên xoá một
-// grant đang giữ chỗ sẽ cuốn theo dòng giữ chỗ và phép hoàn hạn mức của lượt
-// đang bay mất đích để hoàn về.
+// BỎ QUA grant còn hold đang mở: gói đã nhận lượt ấy vào thì gói phải trả cho nó.
+// Xoá grant giữa chừng là lượt đang bay chốt vào ví của khách, hoặc thành khoản
+// không thu được. Lượt cuối cùng chốt xong thì chính nó quét lại (xem settle).
+//
+// Hỏi theo holds.group_id chứ không qua hold_lines: cổng nhận chỉ ghi hàng giữ chỗ
+// và không giữ trước hạn mức nào, nên hold_lines trống với mọi lượt gói hiện nay.
 func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
 	// DỌN THEO CẢ NHÓM, không theo từng dòng. Bản trước xoá từng dòng đã xám,
 	// nên một grant nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng
@@ -306,9 +308,8 @@ func quétMộtGóiĐếm(tx *sql.Tx, id string) (int, error) {
 		                      AND g.scope_models = '' AND g.scope_refs = '' THEN 1 ELSE 0 END) > 0
 		         OR SUM(CASE WHEN g.status IN `+trạngTháiXám+` THEN 0 ELSE 1 END) = 0)
 		   AND NOT EXISTS (
-		     SELECT 1 FROM key_packages k JOIN hold_lines hl ON hl.key_package_id = k.id
-		       JOIN holds h ON h.request_id = hl.request_id
-		      WHERE k.group_id = key_packages.group_id AND h.status = 'open')`,
+		     SELECT 1 FROM holds h
+		      WHERE h.group_id = key_packages.group_id AND h.status = 'open')`,
 		id, id); err != nil {
 		return 0, fmt.Errorf("xoá grant đã xám của gói %s: %w", id, err)
 	}

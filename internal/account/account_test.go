@@ -488,3 +488,38 @@ func TestUpdateFieldsRefusesBalance(t *testing.T) {
 		t.Fatalf("đặt trạng thái lạ trả về %v, mong đợi ErrInvalidValue", errStatus)
 	}
 }
+
+// TestNapTrungBiTuChoi: mất câu trả lời rồi bấm "Nạp" lần nữa không cộng tiền hai
+// lần. Trừ lại rồi nạp lại, đổi ghi chú, hay nạp cho người khác vẫn qua.
+func TestNapTrungBiTuChoi(t *testing.T) {
+	db := openDB(t)
+	u, khác := mustCreate(t, db, CreateUserInput{Username: "khach"}), mustCreate(t, db, CreateUserInput{Username: "khach-khac"})
+	nạp := func(id string, tiền int64, ghiChú string) error {
+		_, err := Recharge(db, id, tiền, ReasonRecharge, ghiChú, "admin", ReferralConfig{})
+		return err
+	}
+	if err := nạp(u.ID, 5000, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := nạp(u.ID, 5000, ""); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("nạp y hệt lần nữa trả %v, muốn ErrDuplicate", err)
+	}
+	for _, bước := range []struct {
+		id     string
+		tiền   int64
+		ghiChú string
+	}{{khác.ID, 5000, ""}, {u.ID, 5000, "đợt hai"}, {u.ID, -5000, "đợt hai"}, {u.ID, 5000, "đợt hai"}} {
+		if err := nạp(bước.id, bước.tiền, bước.ghiChú); err != nil {
+			t.Errorf("%+v bị từ chối: %v", bước, err)
+		}
+	}
+	if _, err := db.SQL().Exec(`UPDATE credit_ledger SET created_at = created_at - 11*60000`); err != nil {
+		t.Fatal(err)
+	}
+	if err := nạp(u.ID, 5000, "đợt hai"); err != nil {
+		t.Errorf("sau mười một phút vẫn bị từ chối: %v", err)
+	}
+	if sum, _ := LedgerSum(db, u.ID); sum != 15000 {
+		t.Errorf("sổ cái cộng ra %d, muốn 15000", sum)
+	}
+}

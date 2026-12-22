@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -594,5 +595,75 @@ func TestBackupMotLuotMoiLuc(t *testing.T) {
 	}
 	if status, _ = call(t, app, "GET", "/backup", nil); status != http.StatusOK {
 		t.Fatalf("lượt sau khi xong trả %d", status)
+	}
+}
+
+// TestGiaHanHongKhongDoiGi: dòng nạp thêm bị từ chối thì hạn key và hạn gói đứng
+// yên. Bản trước đã dời chúng rồi mới báo lỗi, nên mỗi lần sửa số bấm lại là dời
+// thêm một lần.
+func TestGiaHanHongKhongDoiGi(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	now := store.Now()
+	hạn := now + 5*dayMs
+	if _, err := app.DB.SQL().Exec(`UPDATE keys SET expires_at = ? WHERE id = 'k1'`, hạn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO key_packages (id, key_id, user_id, group_id, group_priority, quota_mode,
+			dimension, total_amount, used_amount, window_hours, valid_until, status, created_at, updated_at)
+		VALUES ('kp1','k1','u1','grp1',100,'lifetime','credit',1000,900,0,?,'active',?,?)`, hạn, now, now); err != nil {
+		t.Fatal(err)
+	}
+	status, body := call(t, app, "POST", "/keys/renew", []byte(`{"key_id":"k1","extend_days":30,
+		"extend_plans":[{"group_id":"grp1","days":30}],"replenish":[{"id":"kp1","amount":-500}]}`))
+	if status != http.StatusConflict {
+		t.Fatalf("hạ trần xuống dưới phần đã dùng trả %d: %s", status, body)
+	}
+	var hạnKey, hạnGói, sổ int64
+	if err := app.DB.SQL().QueryRow(`SELECT k.expires_at, p.valid_until, (SELECT COUNT(*) FROM quota_ledger)
+		FROM keys k JOIN key_packages p ON p.key_id = k.id WHERE k.id = 'k1'`).Scan(&hạnKey, &hạnGói, &sổ); err != nil {
+		t.Fatal(err)
+	}
+	if hạnKey != hạn || hạnGói != hạn || sổ != 0 {
+		t.Errorf("gia hạn hỏng mà hạn key dời %d ms, hạn gói dời %d ms, sổ có %d dòng", hạnKey-hạn, hạnGói-hạn, sổ)
+	}
+}
+
+// TestDatHanMoiThiKeyChayLai: key đã mang dấu 'expired' mà được đặt hạn mới, hay
+// bỏ hạn, thì chạy lại ngay ở MỌI đường đổi hạn. Key bị tắt thì vẫn tắt.
+func TestDatHanMoiThiKeyChayLai(t *testing.T) {
+	now := store.Now()
+	xa := strconv.FormatInt(now+30*dayMs, 10)
+	for tên, ca := range map[string]struct {
+		đường, thân, trước string
+		hạn                int64
+		sau                string
+	}{
+		"tab Giới hạn, hạn mới":      {"/keys/update", `{"id":"k1","expires_at":` + xa + `}`, "expired", now - dayMs, "active"},
+		"tab Giới hạn, bỏ hạn":       {"/keys/update", `{"id":"k1","expires_at":-1}`, "expired", now - dayMs, "active"},
+		"tab Giới hạn, hạn đã qua":   {"/keys/update", `{"id":"k1","expires_at":1}`, "active", -1, "expired"},
+		"key bị tắt vẫn tắt":         {"/keys/update", `{"id":"k1","expires_at":` + xa + `}`, "disabled", now - dayMs, "disabled"},
+		"Gia hạn, key đã bỏ hạn":     {"/keys/renew", `{"key_id":"k1","extend_days":7}`, "expired", -1, "active"},
+		"Gia hạn, key quá hạn":       {"/keys/renew", `{"key_id":"k1","extend_days":7}`, "expired", now - dayMs, "active"},
+		"Gia hạn, đặt hạn trực tiếp": {"/keys/renew", `{"key_id":"k1","expires_at":` + xa + `}`, "expired", now - dayMs, "active"},
+	} {
+		t.Run(tên, func(t *testing.T) {
+			app := newTestApp(t)
+			seedRequest(t, app.DB)
+			if _, err := app.DB.SQL().Exec(`UPDATE keys SET status = ?, expires_at = ? WHERE id = 'k1'`, ca.trước, ca.hạn); err != nil {
+				t.Fatal(err)
+			}
+			if status, body := call(t, app, "POST", ca.đường, []byte(ca.thân)); status != http.StatusOK {
+				t.Fatalf("trả %d: %s", status, body)
+			}
+			var sau string
+			if err := app.DB.SQL().QueryRow(`SELECT status FROM keys WHERE id = 'k1'`).Scan(&sau); err != nil {
+				t.Fatal(err)
+			}
+			if sau != ca.sau {
+				t.Errorf("trạng thái %q, muốn %q", sau, ca.sau)
+			}
+		})
 	}
 }
