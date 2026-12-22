@@ -4229,8 +4229,10 @@ if (!USER_THU || !PASS_THU) {
          !!chip && /\s/.test(chip.chu.trim()), chip ? JSON.stringify(chip.chu) : '');
 
       // Tab Log của key: phân trang phải thật.
+      /* Chờ danh sách hiện ra chứ không chờ một khoảng cố định: trang gọi bốn đường cùng
+       * lúc và máy bận thì hai giây không đủ. Trang hỏng thật thì hết mười giây vẫn đỏ. */
       await p3.evaluate(() => keyTabPick('log'));
-      await p3.waitForTimeout(2000);
+      await p3.waitForFunction(() => document.querySelector('#key-pager') && document.querySelector('#key-rows tbody tr'), null, { timeout: 10000 }).catch(() => {});
       const kp = await p3.evaluate(() => ({
         chu: (document.getElementById('key-pager') || {}).innerText || '',
         soDong: document.querySelectorAll('#key-rows tbody tr').length,
