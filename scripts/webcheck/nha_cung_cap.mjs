@@ -302,8 +302,7 @@ await page.evaluate(() => apiTabPick('embeddings'));
 await page.waitForTimeout(2500);
 const gat = async viTri => {
   await page.evaluate(([id, i]) => {
-    const nut = [...document.querySelectorAll('button[data-cluster-btn]')].find(b => b.closest('tr').innerText.includes('uicheck-khoa-dau')
-      || b.dataset.clusterBtn.includes(id));
+    const nut = [...document.querySelectorAll('button[data-cluster-btn]')].find(b => b.dataset.clusterBtn.includes(id));
     const hang = [...document.querySelectorAll('tr.xp-sub-row')].filter(r => r.dataset.memberOf === nut.dataset.clusterBtn);
     if (hang[i].offsetParent === null) nut.click();
     hang[i].querySelector('label.toggle span').click();
