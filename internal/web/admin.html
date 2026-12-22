@@ -3435,20 +3435,30 @@ function editSourceCap(ref){
   const c = _sourceCaps.find(x => x.ref === ref) || {dimension: 'credit', window_hours: 24};
   showDialog({ head: ref ? 'Sửa trần trên nguồn' : 'Thêm trần trên nguồn', width: 520,
     body: '<div class="field-grid">'
-      + '<div class="f12">'+ctl('Nguồn', '<select id="sc-ref"'+(ref ? ' disabled' : '')+'>'+pcRefOptions(ref)+'</select>')+'<span class="help">Cả nhà cung cấp hoặc đúng một credential.</span></div>'
+      + '<div class="f12">'+ctl('Nguồn', '<select id="sc-ref"'+(ref ? ' disabled' : ' onchange="scNguonDoi()"')+'>'+pcRefOptions(ref)+'</select>')+'<span class="help">Cả nhà cung cấp hoặc đúng một credential.</span></div>'
       + '<div class="f4">'+ctl('Đơn vị', sel('sc-dim', [['credit','Credit ($)'],['token','Token'],['request','Request']], c.dimension))+'</div>'
       + '<div class="f4">'+ctl('Trần', inp('sc-amt', c.amount != null ? quotaToInput(c.amount, c.dimension) : '', '', 'number', 'step="any" min="0"'))+'</div>'
       + '<div class="f4">'+ctl('Cửa sổ trượt (giờ)', inp('sc-win', c.window_hours, '', 'number', 'min="1"'))+'</div>'
       + '</div><span class="help">Credit tính theo giá gốc, trước hệ số của key. Token là tổng token thật, Request là số lượt đã phục vụ.</span>',
-    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveSourceCap()') });
+    actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'saveSourceCap('+!!ref+')') });
 }
-async function saveSourceCap(){
+/* Mỗi nguồn giữ đúng một trần. Chọn một nguồn đã có trần ở hộp Thêm thì chuyển sang
+ * hộp Sửa mang con số đang áp: bản trước lưu đè, và trần tiền đang canh tài khoản mất
+ * mà không ai được báo. */
+function scNguonDoi(){
+  const ref = val('sc-ref');
+  if (!_sourceCaps.some(c => c.ref === ref)) return;
+  closeDialog();
+  editSourceCap(ref);
+  ok('Nguồn này đã có trần', 'Đang mở trần hiện có để sửa');
+}
+async function saveSourceCap(sua){
   const ref = val('sc-ref'), dimension = val('sc-dim');
   if (!ref){ bad('Chọn nguồn'); return; }
   const amount = quotaFromInput(val('sc-amt'), dimension), window_hours = parseInt(val('sc-win'), 10);
   if (!(amount > 0)){ bad('Trần phải lớn hơn 0'); return; }
   if (!(window_hours > 0)){ bad('Cửa sổ phải từ 1 giờ'); return; }
-  try { await apiPost('/source-caps', {ref, dimension, amount, window_hours}); closeDialog(); ok('Đã lưu trần'); navigate('pricing'); } catch(e){ fail(e); }
+  try { await apiPost('/source-caps', {ref, dimension, amount, window_hours, replace: sua}); closeDialog(); ok('Đã lưu trần'); navigate('pricing'); } catch(e){ fail(e); }
 }
 function delSourceCap(ref){
   confirmDialog('Bỏ trần', 'Bỏ trần trên nguồn <b>'+esc(refLabel(ref))+'</b>. Nguồn này dùng không giới hạn trở lại.', 'Bỏ trần', async () => {

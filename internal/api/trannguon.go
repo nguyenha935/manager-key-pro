@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -34,17 +35,29 @@ func sourceCapsList(a *App, _ *Ctx) (any, error) {
 }
 
 func sourceCapsSet(a *App, c *Ctx) (any, error) {
-	var in plans.SourceCap
+	// Replace nói rõ đây là lượt SỬA. Thiếu nó thì là thêm, và thêm trên một nguồn
+	// đã có trần bị từ chối.
+	var in struct {
+		plans.SourceCap
+		Replace bool `json:"replace"`
+	}
 	if err := c.Bind(&in); err != nil {
 		return nil, err
 	}
-	if err := plans.ValidateSourceCap(in); err != nil {
+	if err := plans.ValidateSourceCap(in.SourceCap); err != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
 	}
 	if err := a.canhNguồnCònSống([]string{in.Ref}); err != nil {
 		return nil, err
 	}
-	if err := plans.SetSourceCap(a.DB, in); err != nil {
+	ghi := plans.AddSourceCap
+	if in.Replace {
+		ghi = plans.SetSourceCap
+	}
+	if err := ghi(a.DB, in.SourceCap); err != nil {
+		if errors.Is(err, plans.ErrSourceCapExists) {
+			return nil, fmt.Errorf("%w; bấm Sửa ở dòng của nó thay vì thêm trần mới", err)
+		}
 		return nil, err
 	}
 	return sourceCapsList(a, c)

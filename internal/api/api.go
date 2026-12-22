@@ -455,7 +455,7 @@ func statusOf(err error) (int, string) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, "not_found"
-	case errors.Is(err, account.ErrDuplicate):
+	case errors.Is(err, account.ErrDuplicate), errors.Is(err, plans.ErrSourceCapExists):
 		return http.StatusConflict, "duplicate"
 	case errors.Is(err, account.ErrHasHistory):
 		return http.StatusConflict, "has_history"

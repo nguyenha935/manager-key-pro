@@ -145,6 +145,9 @@ node scripts/webcheck/ma_hoa_cpa.js
 say "khoá quản trị bị từ chối không gửi lại"
 node scripts/webcheck/khoa_bi_tu_choi.js
 
+say "trần đặt trong trang tới máy chủ đúng như đã đặt"
+node scripts/webcheck/tran_luu_dung.js
+
 say "dữ liệu trong onclick không chạy được mã"
 node scripts/webcheck/onclick_an_toan.js
 
