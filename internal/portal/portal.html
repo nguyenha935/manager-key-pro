@@ -1052,7 +1052,9 @@ async function renderKey(id){
     })).join('') || '<div class="empty">Key chưa có gói nào. Thêm gói bên dưới.</div>')+'</div>'
       + '<p class="sub" style="font-size:12px;margin-top:8px">Gói đầu còn chỗ thì dùng gói đầu; cạn thì tự chuyển xuống gói dưới.</p>'
       + '<div id="key-usage">'+khoiLuongDung(dung || {})+'</div>'
-      + sectionHead('Thêm gói vào key này', '', '') + '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>';
+      /* Key hết hạn hay bị khoá thì mua thêm gói cũng không gọi được, và máy chủ
+       * từ chối bán. Nói lý do ở đúng chỗ người ta định bấm Mua. */
+      + sectionHead('Thêm gói vào key này', '', '') + (d.buy_block ? '<p class="note warn">'+esc(d.buy_block)+'</p>' : '<div class="card card-pad" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div style="flex:1;min-width:260px">'+ctl('Gói', sel('key-buy-pkg', (shop.packages||[]).map(p => [p.id, p.name+' · '+money(p.price_credit)]), ''))+'</div>'+btn('Mua và gắn vào key', 'primary', 'plus', 'buyTopup()')+'</div>');
   }
   window._plans = plans;
   return '<div class="crumbs"><a onclick="go(\'home\')">Bảng điều khiển</a><span>›</span><b>'+esc(k.name||k.masked)+'</b></div>'

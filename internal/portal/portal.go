@@ -614,16 +614,6 @@ func (s *Server) audit(userID, keyID, action, ip string) {
 	}
 }
 
-// logRefundFailure kêu lên khi một khoản tiền không hoàn lại được.
-//
-// Đây là dòng log duy nhất của gói này mang số tiền, và nó có mặt vì chỉ người
-// vận hành mới trả lại được khoản đó; im lặng ở đây là để một người dùng mất
-// tiền mà không ai biết.
-func logRefundFailure(userID, orderID string, amount int64, err error) {
-	log.Printf("[mkp] KHÔNG hoàn được %d micro cho đơn %s của %s: %v",
-		amount, orderID, userID, err)
-}
-
 // ------------------------------------------------------------ quyền sở hữu
 
 // ownedKey đọc một key và canh nó thuộc về đúng người đang hỏi.

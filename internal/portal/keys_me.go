@@ -13,7 +13,9 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
+	"github.com/nguyenha935/manager-key-pro/internal/policy"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -139,6 +141,9 @@ func (s *Server) meKeyDetail(w http.ResponseWriter, r *http.Request) {
 		"key":  keyRow{Key: key, Masked: key.Masked()},
 		"view": view,
 		"info": dựngThôngTinKey(key, gắn[key.ID], true),
+		// Rỗng là mua thêm gói vào key này được. Trang đọc nó để không mời bấm
+		// một nút chắc chắn bị từ chối, như block_reason của quầy.
+		"buy_block": lýDoKhôngMuaThêm(key, store.Now()),
 	})
 }
 
@@ -597,17 +602,27 @@ const (
 	orderTopup  = "topup"
 )
 
+// lýDoKhôngMuaThêm nói vì sao mua thêm gói vào một key là vô ích, rỗng khi mua
+// được.
+//
+// Hỏi đúng phép canh mà đường xác thực dùng: gói không mở lại được một key đã
+// hết hạn hay bị khoá, nên bán vào đó là thu tiền cho một key vẫn bị từ chối.
+func lýDoKhôngMuaThêm(k keys.Key, now int64) string {
+	v := policy.CheckKeyStatus(policy.Key{ID: k.ID, Status: k.Status, ExpiresAt: k.ExpiresAt}, now)
+	switch {
+	case v.Allowed:
+		return ""
+	case v.Code == outcome.CodeKeyExpired:
+		return "Key này đã hết hạn, nên mua thêm gói vào cũng không gọi được. Nhờ người vận hành gia hạn key trước rồi mua."
+	default:
+		return "Key này đang bị khoá, nên mua thêm gói vào cũng không gọi được. Nhờ người vận hành mở lại key trước rồi mua."
+	}
+}
+
 // meBuy mua một gói bằng tiền trong ví.
 //
-// THỨ TỰ là phần quan trọng nhất của hàm này. Tiền trừ TRƯỚC, gói gắn SAU, và
-// gắn hỏng thì tiền được hoàn ngay trong cùng lời gọi. Làm ngược lại — gắn
-// trước, trừ sau — thì một lần trừ hỏng để lại một gói đã phục vụ mà không ai
-// trả tiền, và đó là mất mát không dựng lại được; còn ở thứ tự này, trường hợp
-// xấu nhất là một dòng hoàn tiền nằm trong sổ cái, thứ đọc lại được.
-//
-// plans.Attach mở giao dịch của riêng nó nên không gộp chung được với phép trừ
-// ví. Đó là lý do có bước hoàn tiền đền bù ở đây thay vì một giao dịch duy
-// nhất.
+// Hàm này chỉ KIỂM, và kiểm xong hết trước khi có đồng nào đi: mọi phép ghi nằm
+// trong một giao dịch duy nhất, xem ghiLượtMua.
 func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	who, ok := s.requireUser(w, r)
 	if !ok {
@@ -653,13 +668,9 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Key đích tra TRƯỚC khi trừ tiền: hỏi một mã key không thuộc về mình thì
-	// phải bị từ chối mà ví không suy suyển.
-	var target keys.Key
+	mua := lượtMua{userID: who.User.ID, orderID: newID("ord"), kiểu: in.Kind,
+		pkg: pkg, windows: windows, tênKey: keyNameOf(in.Name, pkg.Name)}
 	if in.Kind == orderNewKey && len(s.secret) == 0 {
-		// Sinh key cần khoá mã hoá. Dừng ở đây chứ không trừ tiền rồi mới phát
-		// hiện, vì một lần hoàn tiền đền bù là chuyện chỉ nên xảy ra khi có gì
-		// đó thật sự bất thường.
 		writeErr(w, http.StatusServiceUnavailable,
 			"cổng người dùng chưa có khoá mã hoá nên chưa sinh key mới được")
 		return
@@ -670,78 +681,15 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 			fail(w, errKey)
 			return
 		}
-		target = found
-	}
-
-	orderID := newID("ord")
-	if errCharge := s.chargeOrder(who.User.ID, orderID, pkg, in.Kind, target.ID); errCharge != nil {
-		fail(w, errCharge)
-		return
-	}
-
-	plaintext := ""
-	keyMớiSinh := ""
-	if in.Kind == orderNewKey {
-		// GÓI GIEO TRỌN BỘ PRESET VÀO KEY MỚI, không chỉ model và rpm.
-		//
-		// Mục tiêu Cậu chốt: user không tạo được key, nên gói là nơi đặt sẵn
-		// mọi quyền hạn mà admin vốn cài tay cho từng key. Bản trước chỉ chép
-		// hai trường, nên một gói khai chế độ log hay cách gán credential thì
-		// key sinh ra vẫn mang mặc định của hệ.
-		created, secret, errCreate := keys.Create(s.db, s.secret, keys.CreateInput{
-			ID:               newKeyID(),
-			UserID:           who.User.ID,
-			Name:             keyNameOf(in.Name, pkg.Name),
-			ExpiresAt:        keys.NeverExpires,
-			AllowedModels:    pkg.AllowedModels,
-			RPM:              pkg.RPM,
-			LogMode:          pkg.LogMode,
-			BindingMode:      pkg.BindingMode,
-			BindingStrategy:  pkg.BindingStrategy,
-			OverflowToWallet: pkg.OverflowToWallet,
-			IPAllowlist:      pkg.IPAllowlist,
-		})
-		if errCreate != nil {
-			s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
-			fail(w, fmt.Errorf("sinh key cho đơn hàng: %w", errCreate))
+		if lýDo := lýDoKhôngMuaThêm(found, store.Now()); lýDo != "" {
+			writeErr(w, http.StatusConflict, lýDo)
 			return
 		}
-		target, plaintext, keyMớiSinh = created, secret, created.ID
+		mua.key = found
 	}
-
-	// NỐI ĐƠN VÀ GẮN GÓI TRONG MỘT GIAO DỊCH.
-	//
-	// Bản trước để hai việc ở hai giao dịch rời, và nhánh lỗi của phép nối đơn
-	// `return` thẳng mà KHÔNG hoàn tiền: ví đã bị trừ, key đã sinh, không gói
-	// nào gắn, và không dòng nào đọc được để biết chuyện đó đã xảy ra. Gộp lại
-	// thì hoặc cả hai xong, hoặc không việc nào xong.
-	var group plans.Group
-	errGắn := s.db.Tx(func(tx *sql.Tx) error {
-		if keyMớiSinh != "" {
-			if _, errLink := tx.Exec(
-				`UPDATE orders SET key_id = ? WHERE id = ?`, target.ID, orderID); errLink != nil {
-				return fmt.Errorf("nối đơn hàng với key: %w", errLink)
-			}
-		}
-		out, errAttach := plans.AttachTx(tx, plans.FromPackage(pkg, windows, target.ID, who.User.ID, "portal", plans.DefaultPriority, store.Now()))
-		if errAttach != nil {
-			return fmt.Errorf("gắn gói vào key: %w", errAttach)
-		}
-		group = out
-		return nil
-	})
-	if errGắn != nil {
-		s.refundOrder(who.User.ID, orderID, pkg.PriceCredit)
-		// Và DỌN KEY MỒ CÔI. Một key không có gói nào là một key không gọi
-		// được gì, và nó là thứ bất biến "số key không có dòng hạn mức = 0"
-		// của đợt sau sẽ đếm.
-		if keyMớiSinh != "" {
-			if errDel := keys.Delete(s.db, keyMớiSinh); errDel != nil {
-				log.Printf("[mkp] KHÔNG dọn được key mồ côi %s sau khi đơn %s hỏng: %v",
-					keyMớiSinh, orderID, errDel)
-			}
-		}
-		fail(w, errGắn)
+	key, plaintext, errMua := s.ghiLượtMua(mua)
+	if errMua != nil {
+		fail(w, errMua)
 		return
 	}
 	// HẾT ĐIỀU KIỆN BÁN THÌ GÓI TỰ RỜI QUẦY. Lỗi ở đây không được làm hỏng
@@ -752,12 +700,13 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	} else if nghỉ {
 		log.Printf("[mkp] gói %s đã hết điều kiện bán, tự rời quầy", pkg.ID)
 	}
-	s.audit(who.User.ID, target.ID, "portal.order.paid", s.clientIP(r))
+	s.audit(who.User.ID, key.ID, "portal.order.paid", s.clientIP(r))
 
+	// KHÔNG trả nhóm hạn mức vừa gắn: phạm vi nguồn trong đó là mã credential,
+	// xem nguồnChoNgườiMua.
 	body := map[string]any{
-		"order_id": orderID,
-		"key":      keyRow{Key: target, Masked: target.Masked()},
-		"group":    group,
+		"order_id": mua.orderID,
+		"key":      keyRow{Key: key, Masked: key.Masked()},
 	}
 	if plaintext != "" {
 		// Chuỗi nguyên văn đi ra ĐÚNG MỘT LẦN, ngay tại đây.
@@ -766,60 +715,84 @@ func (s *Server) meBuy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// chargeOrder trừ tiền và ghi đơn hàng trong MỘT giao dịch.
+// lượtMua là một lượt mua đã qua mọi phép kiểm, chỉ còn chờ ghi.
+type lượtMua struct {
+	userID, orderID, kiểu string
+	pkg                   plans.Package
+	windows               []plans.Window
+	// key là key nhận gói. Rỗng khi mua key mới, và khi đó key sinh ra mang tênKey.
+	key    keys.Key
+	tênKey string
+}
+
+// ghiLượtMua trừ ví, sinh key (khi mua key mới), ghi đơn và gắn gói trong MỘT
+// giao dịch: hoặc khách mất tiền và có gói, hoặc không gì đổi cả.
 //
-// Gói giá 0 không sinh dòng sổ cái nào: một dòng delta 0 chỉ làm sổ dài ra mà
-// không nói gì, còn đơn hàng thì vẫn được ghi để lịch sử mua đầy đủ.
-func (s *Server) chargeOrder(userID, orderID string, pkg plans.Package, kind, keyID string) error {
-	return s.db.Tx(func(tx *sql.Tx) error {
-		if errSell := plans.CheckSaleLimitsTx(tx, pkg, userID); errSell != nil {
+// Bản trước trừ ví ở một giao dịch, giao hàng ở giao dịch khác rồi hoàn tiền khi
+// giao hỏng. Một lần kẹt cơ sở dữ liệu làm hỏng cả bước giao lẫn bước hoàn, hay
+// một lần dừng ở giữa, là khách mất tiền mà chỉ còn một dòng log để biết.
+//
+// Trả key đã nhận gói, và chuỗi nguyên văn khi key ấy vừa sinh.
+func (s *Server) ghiLượtMua(m lượtMua) (keys.Key, string, error) {
+	key, plaintext := m.key, ""
+	if m.kiểu == orderNewKey {
+		key.ID = newKeyID()
+	}
+	errTx := s.db.Tx(func(tx *sql.Tx) error {
+		if errSell := plans.CheckSaleLimitsTx(tx, m.pkg, m.userID); errSell != nil {
 			return errSell
 		}
-		if pkg.PriceCredit > 0 {
-			if _, errAdjust := account.AdjustBalance(tx, userID, -pkg.PriceCredit,
-				account.ReasonPurchase, orderID, "portal", keyID); errAdjust != nil {
+		// Gói giá 0 không sinh dòng sổ cái nào: một dòng delta 0 chỉ làm sổ dài
+		// ra mà không nói gì, còn đơn hàng thì vẫn được ghi.
+		if m.pkg.PriceCredit > 0 {
+			if _, errAdjust := account.AdjustBalance(tx, m.userID, -m.pkg.PriceCredit,
+				account.ReasonPurchase, m.orderID, "portal", key.ID); errAdjust != nil {
 				return errAdjust
 			}
 		}
-		var keyColumn any
-		if keyID != "" {
-			keyColumn = keyID
+		if m.kiểu == orderNewKey {
+			// GÓI GIEO TRỌN BỘ PRESET VÀO KEY MỚI, không chỉ model và rpm.
+			//
+			// Mục tiêu Cậu chốt: user không tạo được key, nên gói là nơi đặt sẵn
+			// mọi quyền hạn mà admin vốn cài tay cho từng key. Bản trước chỉ chép
+			// hai trường, nên một gói khai chế độ log hay cách gán credential thì
+			// key sinh ra vẫn mang mặc định của hệ.
+			created, secret, errCreate := keys.CreateTx(tx, s.secret, keys.CreateInput{
+				ID:               key.ID,
+				UserID:           m.userID,
+				Name:             m.tênKey,
+				ExpiresAt:        keys.NeverExpires,
+				AllowedModels:    m.pkg.AllowedModels,
+				RPM:              m.pkg.RPM,
+				LogMode:          m.pkg.LogMode,
+				BindingMode:      m.pkg.BindingMode,
+				BindingStrategy:  m.pkg.BindingStrategy,
+				OverflowToWallet: m.pkg.OverflowToWallet,
+				IPAllowlist:      m.pkg.IPAllowlist,
+			})
+			if errCreate != nil {
+				return fmt.Errorf("sinh key cho đơn hàng: %w", errCreate)
+			}
+			key, plaintext = created, secret
 		}
 		// Tên gói chụp NGAY lúc mua: gói có thể đổi tên hay bị xoá về sau, và
 		// đơn phải còn nói được khách đã mua gói nào.
 		if _, errExec := tx.Exec(`
 			INSERT INTO orders (id, user_id, package_id, package_name, key_id, kind, price_credit, status, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
-			orderID, userID, pkg.ID, pkg.Name, keyColumn, kind, pkg.PriceCredit, store.Now()); errExec != nil {
+			m.orderID, m.userID, m.pkg.ID, m.pkg.Name, key.ID, m.kiểu, m.pkg.PriceCredit, store.Now()); errExec != nil {
 			return fmt.Errorf("ghi đơn hàng: %w", errExec)
 		}
-		return nil
-	})
-}
-
-// refundOrder hoàn tiền một đơn hàng không giao được hàng.
-//
-// Lỗi ở đây chỉ được GHI LOG chứ không nuốt im: người gọi đang trên đường trả
-// lỗi cho người dùng rồi, và một lỗi thứ hai chồng lên không giúp họ. Nhưng
-// một khoản tiền không hoàn được thì người vận hành phải đọc thấy, vì chỉ họ
-// mới trả lại được.
-func (s *Server) refundOrder(userID, orderID string, amount int64) {
-	errTx := s.db.Tx(func(tx *sql.Tx) error {
-		if amount > 0 {
-			if _, errAdjust := account.AdjustBalance(tx, userID, amount,
-				account.ReasonRefund, orderID, "portal", ""); errAdjust != nil {
-				return errAdjust
-			}
-		}
-		if _, errExec := tx.Exec(
-			`UPDATE orders SET status = 'refunded' WHERE id = ?`, orderID); errExec != nil {
-			return fmt.Errorf("đánh dấu đơn hàng đã hoàn: %w", errExec)
+		if _, errAttach := plans.AttachTx(tx, plans.FromPackage(m.pkg, m.windows, key.ID, m.userID,
+			"portal", plans.DefaultPriority, store.Now())); errAttach != nil {
+			return fmt.Errorf("gắn gói vào key: %w", errAttach)
 		}
 		return nil
 	})
 	if errTx != nil {
-		logRefundFailure(userID, orderID, amount, errTx)
+		return keys.Key{}, "", errTx
 	}
+	return key, plaintext, nil
 }
 
 // keyNameOf đặt tên cho key mới: tên người dùng gõ, hoặc tên gói.

@@ -690,6 +690,16 @@ check "người mua quá số lượt cho phép của gói" \
 	     GROUP BY o.user_id, o.package_id
 	    HAVING COUNT(*) > MAX(p.max_per_user));"
 
+# Đơn đã trả tiền mà key của đơn không mang dòng nào của gói đã mua: khách mất
+# tiền không nhận hàng. Trừ tiền, ghi đơn và gắn gói đi trong một giao dịch, nên
+# khác 0 là có đường nào tách chúng ra. Gói đang chờ xoá thì bỏ qua: grant đã xám
+# của nó mất theo thiết kế.
+check "đơn đã trả mà key không có gói đã mua" \
+	"SELECT COUNT(*) FROM orders o JOIN packages p ON p.id = o.package_id
+	  WHERE o.status = 'paid' AND o.key_id IS NOT NULL AND p.purge_at = 0
+	    AND NOT EXISTS (SELECT 1 FROM key_packages kp
+	                     WHERE kp.key_id = o.key_id AND kp.package_id = o.package_id);"
+
 # ---------------------------------------------- vòng đời gói
 # Gói đã ngừng bán thì KHÔNG được còn trên quầy. Hai cột phải nói cùng một
 # điều, và RetirePackage đặt cả hai cùng lúc; lệch nhau nghĩa là có đường nào
