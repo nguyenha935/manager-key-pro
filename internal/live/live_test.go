@@ -1,11 +1,15 @@
 package live
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
@@ -250,6 +254,40 @@ func TestPhanLoaiLanDongTruocSetup(t *testing.T) {
 		forwardable(websocket.StatusNoStatusRcvd) != websocket.StatusNormalClosure ||
 		forwardable(websocket.StatusPolicyViolation) != websocket.StatusPolicyViolation {
 		t.Error("mã đóng chuyển tiếp sai")
+	}
+}
+
+// TestNguonImLangVanNghi: nhà cung cấp nhận setup rồi im tới hết giờ chờ là lỗi của khoá,
+// khác với kết nối bị cắt ngay sau setup.
+func TestNguonImLangVanNghi(t *testing.T) {
+	setup, err := parseSetup([]byte(`{"setup":{"model":"models/gemini-3.8-live"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []struct {
+		imLặng bool
+		want   verdict
+	}{{true, verdictTransient}, {false, verdictUnclear}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			_, _, _ = c.Read(context.Background())
+			if k.imLặng {
+				_, _, _ = c.Read(context.Background())
+			}
+		}))
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		sess := &session{svc: &Service{}, version: "v1beta", setup: setup}
+		_, fail, got := sess.attempt(ctx, candidate{upstream: "gemini-3.8-live",
+			cred: catalog.ConfigCredential{ID: "k", BaseURL: srv.URL, APIKey: "k"}}, "")
+		cancel()
+		srv.Close()
+		if fail == nil || got != k.want {
+			t.Errorf("im lặng=%v: %d (%+v), muốn %d", k.imLặng, got, fail, k.want)
+		}
 	}
 }
 

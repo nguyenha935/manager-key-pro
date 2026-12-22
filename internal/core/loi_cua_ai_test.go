@@ -491,3 +491,49 @@ func TestSetupTroToiThuCuaNguoiKhacKhongChoKhoaLiveNghi(t *testing.T) {
 		t.Errorf("phiên thường sau đó không mở được: %v", err)
 	}
 }
+
+// TestSetupLamDutKetNoiKhongChoKhoaLiveNghi: setup của một khách làm nhà cung cấp cắt kết
+// nối, lúc còn đang gửi (khung quá cỡ) hay ngay sau khi gửi xong. Lần lượt khoá nào nhận
+// setup ấy cũng bị cắt, nên cho khoá nghỉ là một khách làm mọi khách mất Gemini Live.
+func TestSetupLamDutKetNoiKhongChoKhoaLiveNghi(t *testing.T) {
+	for tên, chữ := range map[string]string{
+		"khung quá cỡ":    strings.Repeat("a", 3<<20),
+		"cắt sau khi gửi": "cắt ngay",
+	} {
+		t.Run(tên, func(t *testing.T) {
+			h := newHarness(t)
+			h.attachCredit(1_000_000_000)
+			h.giáLive()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer func() { _ = c.CloseNow() }()
+				c.SetReadLimit(64 << 10)
+				if _, setup, err := c.Read(r.Context()); err != nil || strings.Contains(string(setup), chữ) {
+					return
+				}
+				_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"setupComplete":{}}`))
+				_, _, _ = c.Read(r.Context())
+			}))
+			defer srv.Close()
+			var khối []liveKhối
+			for _, key := range []string{"k1", "k2", "k3"} {
+				khối = append(khối, liveKhối{key: key, base: srv.URL})
+			}
+			_, địaChỉ := cổngLive(t, h, viếtConfigLive(t, khối...))
+			địaChỉ += "?key=" + h.plaintext
+			lạ := nối(t, địaChỉ)
+			gửi(t, lạ, `{"setup":{"model":"models/gemini-3.8-live","systemInstruction":{"parts":[{"text":"`+chữ+`"}]}}}`)
+			if err := đọcTới(t, lạ, "setupComplete"); err == nil {
+				t.Fatal("tiền đề sai: phiên lạ mở được")
+			}
+			thường := nối(t, địaChỉ)
+			gửi(t, thường, setupLive)
+			if err := đọcTới(t, thường, "setupComplete"); err != nil {
+				t.Errorf("phiên thường sau đó không mở được: %v", err)
+			}
+		})
+	}
+}
