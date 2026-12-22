@@ -145,6 +145,9 @@ node scripts/webcheck/onclick_an_toan.js
 say "tên nhà cung cấp không mượn nhãn credential"
 node scripts/webcheck/ten_nha_cung_cap.js
 
+say "nhãn nguồn giá nói đúng giá đang thu"
+node scripts/webcheck/nguon_gia.js
+
 say "kiểm bản plugin đang chạy sau deploy"
 bash scripts/webcheck/running_plugin.sh
 
