@@ -13,9 +13,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -54,6 +56,44 @@ const (
 	adminAddr  = "127.0.0.1:18317"
 	portalAddr = "127.0.0.1:18788"
 )
+
+// mãNhưCPA mã hoá HTML mọi giá trị chuỗi của một thân JSON, đúng như
+// htmlsanitize.JSONBody của CPA làm với câu trả lời của plugin (đo trên 8.1.2). Tên
+// trường không bị mã. Thân không phải JSON thì đi nguyên.
+//
+// Thiếu bước này thì trang chạy trên mkpdev khác trang chạy thật: mọi chỗ trang quên
+// gỡ mã, hay gỡ hai lần, đều trông đúng ở đây và chỉ sai trên máy thật.
+func mãNhưCPA(body []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return body
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(mãGiáTrị(v)); err != nil {
+		return body
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+}
+
+func mãGiáTrị(v any) any {
+	switch t := v.(type) {
+	case string:
+		return html.EscapeString(t)
+	case []any:
+		for i := range t {
+			t[i] = mãGiáTrị(t[i])
+		}
+	case map[string]any:
+		for k := range t {
+			t[k] = mãGiáTrị(t[k])
+		}
+	}
+	return v
+}
 
 // tenTelegramThu là @username của danh tính Telegram thử trong bản sao.
 const tenTelegramThu = "nguoi_thu_mkp"
@@ -264,7 +304,7 @@ func main() {
 			}
 		}
 		w.WriteHeader(hr.StatusCode)
-		_, _ = w.Write(hr.Body)
+		_, _ = w.Write(mãNhưCPA(hr.Body))
 	})
 	fmt.Printf("mkpdev: quản trị %s, cổng người dùng %s\n", adminAddr, portalAddr)
 	log.Fatal(http.ListenAndServe(adminAddr, nil))

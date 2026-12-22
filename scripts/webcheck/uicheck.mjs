@@ -4500,11 +4500,13 @@ if (!USER_THU || !PASS_THU) {
   ok('bảng tìm khoá chạy thật, số giây tăng', lau1 !== lau2, JSON.stringify([lau1, lau2]));
 
   // MÁY CHỦ DEV KHÔNG TỪ CHỐI KHOÁ NÀO: đo được maKhoaSai 200 cho một khoá bịa,
-  // nên không thể chờ nó trả 403. Chặn đúng tuyến API và trả 403 để đo hành vi
-  // của trang, là thứ phép kiểm này nói về. Chỉ chặn tuyến API, không chặn
-  // đường tải trang.
-  await pg.route('**/v0/management/plugins/manager-key-pro/**', r =>
-    r.fulfill({status: 403, contentType: 'application/json', body: '{"error":"tu choi"}'}));
+  // nên không thể chờ nó từ chối. Chặn đúng tuyến API và trả đúng hai câu CPA 8.1.2
+  // trả: 401 cho khoá sai, 403 khi địa chỉ đang bị khoá. Đo hành vi của trang, là thứ
+  // phép kiểm này nói về. Chỉ chặn tuyến API, không chặn đường tải trang.
+  const tuyenAPI = '**/v0/management/plugins/manager-key-pro/**';
+  const traLoi = (status, error) => r => r.fulfill({status, contentType: 'application/json', body: JSON.stringify({error})});
+  let soLanGui = 0;
+  await pg.route(tuyenAPI, r => { soLanGui++; return traLoi(401, 'invalid management key')(r); });
   await pg.evaluate(() => localStorage.setItem('mkp.key', JSON.stringify('khong-phai-khoa-that')));
   await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
   await pg.waitForTimeout(3000);
@@ -4513,10 +4515,24 @@ if (!USER_THU || !PASS_THU) {
     coBang: !!document.querySelector('#gate-tim'),
     conNhoKhoaHong: localStorage.getItem('mkp.key'),
   }));
-  ok('khoá sai thì nói rõ máy chủ từ chối và tìm tiếp',
-     canhKhoaSai.coBang && /từ chối/.test(canhKhoaSai.loi) && !canhKhoaSai.conNhoKhoaHong,
-     JSON.stringify(canhKhoaSai));
-  await pg.unroute('**/v0/management/plugins/manager-key-pro/**');
+  ok('khoá sai thì nói rõ máy chủ từ chối, tìm tiếp, và chỉ gửi khoá ấy một lần',
+     canhKhoaSai.coBang && /từ chối/.test(canhKhoaSai.loi) && !canhKhoaSai.conNhoKhoaHong && soLanGui === 1,
+     JSON.stringify({ ...canhKhoaSai, soLanGui }));
+  await pg.unroute(tuyenAPI);
+
+  soLanGui = 0;
+  await pg.route(tuyenAPI, r => { soLanGui++; return traLoi(403, 'IP banned due to too many failed attempts. Try again in 29m40s')(r); });
+  await pg.evaluate(() => localStorage.setItem('mkp.key', JSON.stringify('khoa-dung')));
+  await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });
+  await pg.waitForTimeout(2500);
+  const canhBiKhoa = await pg.evaluate(() => ({
+    chu: (document.querySelector('#gate-chan') || {}).innerText || '',
+    conNho: localStorage.getItem('mkp.key'),
+  }));
+  ok('địa chỉ bị CPA khoá thì trang dừng, giữ khoá, nói còn bao lâu',
+     /Mở lại sau 29 phút \d+ giây/.test(canhBiKhoa.chu) && /khoa-dung/.test(canhBiKhoa.conNho || '') && soLanGui === 1,
+     JSON.stringify({ ...canhBiKhoa, soLanGui }));
+  await pg.unroute(tuyenAPI);
 
   await pg.evaluate(() => { localStorage.clear(); sessionStorage.setItem('mkp_key', 'mkpdev'); });
   await pg.goto(ADMIN, { waitUntil: 'domcontentloaded' });

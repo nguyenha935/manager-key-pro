@@ -176,7 +176,10 @@ WebSocket. Mẫu đầy đủ có trong trang quản trị; nạp mẫu xong th�
 ### Sau khi có tên miền
 
 1. Giữ `portal_listen` ở mặc định `127.0.0.1:8788` để cổng trang người dùng không
-   lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA.
+   lộ ra ngoài. Đang khai khác thì sửa rồi khởi động lại CPA. **CPA chạy trong
+   Docker thì khác**: giữ `portal_listen: ":8788"` và chặn từ ngoài bằng
+   `-p 127.0.0.1:8788:8788`, vì `127.0.0.1` ở đây là bên trong container và cổng
+   đã công bố không tới được trang.
 2. **Hệ thống · Trang người dùng**: chọn **Tên miền tuỳ chỉnh**, điền
    `https://api.example.com`, bấm Lưu.
 3. **Hệ thống · Cài đặt**: khai *Tiêu đề mang IP thật* — `Cf-Connecting-Ip` với

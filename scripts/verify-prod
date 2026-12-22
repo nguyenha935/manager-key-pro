@@ -210,16 +210,67 @@ if cot_co settlements billed_tokens; then
 	# Phần gói token THẬT SỰ trừ cho một request phải bằng token của lần tính.
 	# Chỉ xét request có trừ gói token và không dòng nào thiếu chỗ: dòng thiếu
 	# chỗ trừ được ít hơn phần của nó, và đó là nợ đã ghi, không phải lệch.
+	#
+	# MỌI dòng token áp cho lượt đều nhận TRỌN số token, nên một gói có hai dòng
+	# (tổng cộng riêng cho opus, hay 5 giờ cộng một tuần) trừ hai lần là đúng.
+	# Vì vậy mỗi gói góp một phần, lấy ở dòng nhận nhiều nhất, chứ không cộng mọi
+	# dòng. Cộng GIỮA các gói thì vẫn phải làm: bản cũ cho phần thiếu của gói này
+	# tràn sang gói khác, và hai dòng chốt của một request có thể rơi vào hai gói.
+	#
+	# Request chỉ có một dòng chốt thì mọi dòng trong gói phải nhận bằng nhau. Từ
+	# hai dòng chốt trở lên thì không: dòng theo nguồn chỉ đếm lượt trên nguồn ấy.
 	check "gói token trừ lệch token của lần tính" \
-		"SELECT COUNT(*) FROM (
-		   SELECT s.request_id, SUM(s.billed_tokens) AS da_tinh,
+		"WITH dong AS (
+		   SELECT ql.request_id, COALESCE(NULLIF(kp.group_id, ''), kp.id) AS goi, SUM(ql.delta) AS tru
+		     FROM quota_ledger ql JOIN key_packages kp ON kp.id = ql.key_package_id
+		    WHERE ql.request_id <> '' AND kp.dimension = 'token'
+		    GROUP BY ql.request_id, kp.id),
+		 moi_goi AS (
+		   SELECT request_id, MAX(tru) AS tru, MAX(tru) - MIN(tru) AS chenh
+		     FROM dong GROUP BY request_id, goi),
+		 da_tru AS (
+		   SELECT request_id, SUM(tru) AS tru, MAX(chenh) AS chenh FROM moi_goi GROUP BY request_id),
+		 da_tinh AS (
+		   SELECT request_id, SUM(billed_tokens) AS tinh, SUM(billed_tokens > 0) AS so_dong
+		     FROM settlements WHERE settled_at >= $SINCE
+		    GROUP BY request_id HAVING SUM(uncovered_micro) = 0)
+		 SELECT COUNT(*) FROM da_tinh t JOIN da_tru d ON d.request_id = t.request_id
+		  WHERE d.tru <> 0 AND (d.tru <> t.tinh OR (t.so_dong = 1 AND d.chenh <> 0));"
+fi
+
+# CHIỀU NGƯỢC: lượt đã chốt vào một gói mà một dòng của gói ấy không nhận đủ phần
+# của nó. Phép ngay trên chỉ xét request CÓ trừ, nên một lượt không trừ được dòng
+# nào đi qua nó mà vẫn xanh.
+#
+# Chỉ xét dòng chắc chắn áp cho mọi lượt của gói: không giới hạn model, không giới
+# hạn nguồn, chưa bị tắt hay gỡ. Và chỉ từ lúc luật "mọi dòng nhận trọn phần dùng
+# thật" có hiệu lực cho dòng ấy, tức sau mốc MUỘN NHẤT trong ba mốc:
+#   - dòng được gắn vào gói;
+#   - dòng sổ kiểu giữ chỗ (hold, settle) cuối cùng: trước đó dòng hết chỗ trừ ít
+#     hơn phần của nó hoặc tràn sang gói khác;
+#   - lần sửa tay dòng ấy gần nhất: lượt chạy trong lúc dòng bị tắt không trừ vào
+#     nó, và sổ không ghi lại khoảng tắt.
+if cot_co settlements billed_tokens && cot_co key_packages scope_refs; then
+	check "dòng của gói nhận thiếu phần của lượt" \
+		"WITH dong AS MATERIALIZED (
+		   SELECT kp.id, kp.key_id, kp.group_id, kp.dimension,
+		          MAX(kp.created_at,
+		              COALESCE((SELECT MAX(created_at) FROM quota_ledger WHERE action IN ('hold', 'settle')), 0),
+		              COALESCE((SELECT MAX(a.created_at) FROM audit_log a
+		                         WHERE a.action = 'key.package.update' AND a.key_id = kp.id), 0)) AS moc
+		     FROM key_packages kp
+		    WHERE kp.group_id <> '' AND kp.status NOT IN ('disabled', 'removed')
+		      AND kp.scope_models IN ('', '[]') AND kp.scope_refs IN ('', '[]'))
+		 SELECT COUNT(*) FROM (
+		   SELECT SUM(CASE d.dimension WHEN 'token' THEN s.billed_tokens
+		                               WHEN 'request' THEN s.billed_requests
+		                               ELSE s.cost_micro END) AS phai,
 		          (SELECT COALESCE(SUM(ql.delta), 0) FROM quota_ledger ql
-		             JOIN key_packages kp ON kp.id = ql.key_package_id
-		            WHERE ql.request_id = s.request_id AND kp.dimension = 'token') AS da_tru
-		     FROM settlements s
-		    WHERE s.settled_at >= $SINCE
-		    GROUP BY s.request_id
-		   HAVING SUM(s.uncovered_micro) = 0 AND da_tru <> 0 AND da_tru <> da_tinh);"
+		            WHERE ql.request_id = s.request_id AND ql.key_package_id = d.id) AS da_tru
+		     FROM dong d JOIN settlements s ON s.group_id = d.group_id AND s.key_id = d.key_id
+		    WHERE s.settled_at > d.moc AND s.settled_at >= $SINCE
+		    GROUP BY s.request_id, d.id
+		   HAVING da_tru < phai);"
 fi
 
 info "tổng request" \

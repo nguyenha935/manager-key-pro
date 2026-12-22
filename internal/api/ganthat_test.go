@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // Bộ kiểm này canh trạng thái TẮT của "Gán credential cố định cho key này".
@@ -73,5 +75,38 @@ func TestTatGanCoDinhKhongDoiCredentialConSong(t *testing.T) {
 	status, body := call(t, app, "POST", "/keys/bindings", thânGán(true, "codex-da-roi-cpa.json"))
 	if status == 200 || !strings.Contains(string(body), "danh mục") {
 		t.Fatalf("bật gán với credential không có trong danh mục mà không bị từ chối: %d %s", status, body)
+	}
+}
+
+// Trần tay với chu kỳ 0 là trần TRỌN ĐỜI của key trên credential ấy. Bản trước
+// lặng lẽ đổi 0 thành 24, nên một trần 5 đô cho cả đời key thành 5 đô mỗi ngày.
+func TestTranTronDoiTrenCredentialDaGanGiuNguyen(t *testing.T) {
+	app := newTestApp(t)
+	gieoKey(t, app, "k1")
+	gieoCredential(t, app, mãOAuth, "codex")
+	// Đã dùng 300 token từ hai ngày trước: ngoài cửa sổ 24 giờ, trong trần trọn đời.
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO requests (request_id, key_id, user_id, started_at) VALUES ('r-cu', 'k1', 'u', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.SQL().Exec(`
+		INSERT INTO settlements (request_id, attempt_key, kind, key_id, user_id, settled_at, auth_id, billed_tokens)
+		VALUES ('r-cu', 'served', 'served', 'k1', 'u', ?, ?, 300)`, store.Now()-48*3600*1000, mãOAuth); err != nil {
+		t.Fatal(err)
+	}
+	thân := `{"key_id":"k1","bindings":[{"account_ref":"` + mãOAuth +
+		`","enabled":true,"cap_kind":"manual","cap_dimension":"token","cap_amount":500,"cap_window_hours":0}]}`
+	if status, body := call(t, app, "POST", "/keys/bindings", []byte(thân)); status != 200 {
+		t.Fatalf("lưu trần trọn đời: %d %s", status, body)
+	}
+	status, body := call(t, app, "GET", "/keys/bindings?key_id=k1", nil)
+	var out struct {
+		Bindings []bindingView `json:"bindings"`
+	}
+	if status != 200 || json.Unmarshal(body, &out) != nil || len(out.Bindings) != 1 {
+		t.Fatalf("đọc ràng buộc: %d %s", status, body)
+	}
+	if b := out.Bindings[0]; b.CapWindowHours != 0 || b.Used != 300 {
+		t.Errorf("trần trọn đời lưu thành chu kỳ %d giờ, đã dùng %d; muốn 0 giờ và 300", b.CapWindowHours, b.Used)
 	}
 }

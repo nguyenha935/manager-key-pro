@@ -44,9 +44,11 @@
       : tone === 'danger' ? 'bad' : '';
   }
 
+  // Nhãn là chữ thật và pill tự thoát: nhiều nhãn lấy từ dữ liệu (tên nguồn giá, trạng
+  // thái máy chủ khai), nên để từng chỗ gọi nhớ thoát là chờ một chỗ quên.
   function pill(label, tone, dot) {
     return '<span class="pill' + (tone ? ' ' + tone : '') + '">'
-      + (dot ? '<i></i>' : '') + cap(label) + '</span>';
+      + (dot ? '<i></i>' : '') + esc(cap(label)) + '</span>';
   }
 
   // ----- Chuỗi model --------------------------------------------------------
