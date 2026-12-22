@@ -1,6 +1,6 @@
 name: check
 
-# CHẠY TRÊN PR VÀ TRÊN MỌI PUSH NHÁNH, khác build-release chỉ chạy khi đẩy tag.
+# CHẠY TRÊN MỌI PUSH NHÁNH, khác build-release chỉ chạy khi đẩy tag.
 #
 # VÌ SAO TỆP NÀY TỒN TẠI. Trước nó, kho không có MỘT phép kiểm nào trong CI:
 # workflow duy nhất chỉ dựng .so rồi tạo release. Hệ quả đo được ngày
@@ -14,11 +14,6 @@ name: check
 # tính, và đặt cả hai thì mỗi lần đẩy lên một nhánh đang có PR chạy HAI lượt cho
 # cùng một cây mã. Check run gắn theo MÃ COMMIT, nên lượt chạy từ push vẫn hiện
 # lên PR như một check của đúng commit ấy.
-#
-# Cái mất: `pull_request` chạy trên kết quả đã gộp (base + head), còn `push`
-# chạy trên chính head. Với kho một người và nhánh gộp được bằng fast-forward
-# thì hai thứ đó là một; khi nào nhánh chính chạy trước mặt PR thì phải gộp lại
-# rồi đẩy để có lượt kiểm mới.
 on:
   push:
     branches: ["**"]
@@ -29,100 +24,25 @@ permissions:
 
 jobs:
   kiem:
-    # CHẠY TRÊN tiny-server, runner tự host nhãn `mkp` (user ghrunner, thư mục
-    # /home/ghrunner/runner-mkp). Ngày 2026-11-06 GitHub thôi khởi động job trên
-    # máy của nó vì tài khoản đã hết phút Actions miễn phí, nên `ubuntu-latest`
-    # không chạy được nữa. Kho riêng tư nên không có PR của người lạ chạy mã trên
-    # máy này.
-    #
-    # Runner của tài khoản cá nhân chỉ phục vụ MỘT kho: hai runner `newmu` cùng
-    # máy không nhận job của kho này, nên kho này có runner riêng.
-    runs-on: [self-hosted, mkp]
-    # TRẦN THỜI GIAN LÀ BẮT BUỘC, không phải cho đẹp. Trần mặc định của Actions
-    # là 24 giờ, và cả bốn lần chạy build-release đều kết thúc ở đúng 24h0m2s vì
-    # một job nằm chờ một runner không tồn tại. Phần kiểm thật, từ checkout tới
-    # webcheck, trên tiny đo được khoảng 20 giây (lượt 42217173426; khoảng 7
-    # phút khi test còn ghi đĩa, xem bước go test). Gần như cả trần là để chừa
-    # chỗ cho tối đa 45 phút của bước đợi máy rảnh ngay dưới.
-    timeout-minutes: 70
+    # MÁY CỦA GITHUB, không dùng runner tự host. Runner tự host chạy mã của PR
+    # ngay trên máy riêng; kho mở công khai thì bất kỳ ai cũng gửi được PR.
+    runs-on: ubuntu-latest
+    # TRẦN THỜI GIAN LÀ BẮT BUỘC: trần mặc định của Actions là 24 giờ, và một
+    # job treo từng tốn đúng 24h0m2s mới báo.
+    timeout-minutes: 15
     steps:
-      # ĐỢI MÁY RẢNH rồi mới kiểm. Runner này dùng chung tiny-server với hai
-      # runner của NEWMU và các lượt build tay, mà vài phép kiểm đo thời gian:
-      # TestChumRequestDongThoiKhongKetSo đòi mọi lượt nhận dưới 5 giây và đỏ ở
-      # lượt chạy 42173845948 với 5,011 giây, lúc load 15 phút là 6,93 vì máy
-      # đang biên dịch C++; chạy lại riêng nó khi máy rảnh thì 2,1–3,9 giây.
-      #
-      # Máy BẬN khi có một trong ba thứ: job của runner khác (Runner.Worker
-      # không nằm dưới thư mục của runner này), trình biên dịch C/C++ đang
-      # chạy, hoặc load một phút từ số nhân trở lên. Phải rảnh ba lần đọc liền,
-      # cách nhau 20 giây, vì giữa hai tệp của một lượt make vẫn có khe trống.
-      # Quá 45 phút thì kiểm luôn và để lại cảnh báo, chứ không đợi vô hạn.
-      - name: đợi tiny rảnh
-        run: |
-          goc="${RUNNER_TEMP%/_work/*}"
-          het=$((SECONDS + 45 * 60))
-          ranh=0
-          lan=0
-          while :; do
-            ban=""
-            for pid in $(pgrep -x 'Runner.Worker' || true); do
-              exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null) || continue
-              case "$exe" in
-                "$goc"/*) ;;
-                *) ban="runner khác đang chạy job" ;;
-              esac
-            done
-            if [ -z "$ban" ] && pgrep -x 'cc1(plus)?' >/dev/null; then
-              ban="đang biên dịch C/C++"
-            fi
-            if [ -z "$ban" ] && awk -v n="$(nproc)" '{ exit !($1 >= n) }' /proc/loadavg; then
-              ban="load $(cut -d' ' -f1 /proc/loadavg) trên $(nproc) nhân"
-            fi
-            if [ -z "$ban" ]; then
-              ranh=$((ranh + 1))
-              if [ "$ranh" -ge 3 ]; then
-                echo "máy rảnh sau $((SECONDS / 60)) phút đợi"
-                break
-              fi
-            else
-              ranh=0
-              if [ $((lan % 3)) -eq 0 ]; then
-                echo "đợi: $ban"
-              fi
-            fi
-            if [ "$SECONDS" -ge "$het" ]; then
-              echo "::warning::đợi 45 phút mà máy vẫn bận ($ban); kiểm luôn, phép kiểm đo thời gian có thể đỏ vì tải"
-              break
-            fi
-            lan=$((lan + 1))
-            sleep 20
-          done
-
-      # MAJOR MỚI NHẤT, và đã kiểm chứ không nâng theo cảm giác: cả năm action
-      # trong hai tệp này đều chạy `using: node24` ở bản đang ghim, và đọc
-      # action.yml của từng bản thì không thiếu một đầu vào nào đang truyền.
-      # Bản cũ (checkout@v4, setup-go@v5) target Node 20 và đang bị runner ép
-      # chạy trên Node 24 kèm cảnh báo deprecated.
       - uses: actions/checkout@v7
 
-      # TẮT cache của setup-go: máy này tự giữ cache của Go trên đĩa giữa các
-      # lượt (/home/ghrunner/go/pkg/mod 309 MB, ~/.cache/go-build 230 MB).
-      #
-      # Bật thì mỗi lượt tải gói 126 MB do GitHub giữ rồi giải nén ĐÈ lên module
-      # cache sẵn có. Tệp trong đó chỉ đọc (r--r--r--, thư mục r-xr-xr-x) nên tar
-      # báo 7.115 lỗi "Cannot open: File exists", thoát mã 2, và setup-go ghi
-      # cảnh báo khôi phục thất bại (lượt 42176593840). Bước dọn cuối job còn tải
-      # gói ấy lên lại, mất 19–39 giây mỗi lượt mà không được gì.
+      # go.mod là NƠI DUY NHẤT khai phiên bản Go: bản dựng tay, CI và bản phát
+      # hành cùng đọc một dòng.
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26.x"
-          cache: false
+          go-version-file: go.mod
+          cache: true
 
-      # QUÉT CẢ CÂY, không quét theo chỉ mục git.
-      #
-      # Ngày 2026-09-19 em chạy `gofmt -l $(git ls-files "*.go")` và một tệp mới
-      # lọt qua, vì lúc kiểm nó chưa được git theo dõi nên không có trong danh
-      # sách. Nó vào kho ở trạng thái chưa định dạng.
+      # QUÉT CẢ CÂY, không quét theo chỉ mục git: ngày 2026-09-19 một tệp mới
+      # lọt qua `gofmt -l $(git ls-files "*.go")` vì lúc kiểm nó chưa được git
+      # theo dõi.
       - name: gofmt
         run: |
           out=$(gofmt -l .)
@@ -137,31 +57,12 @@ jobs:
         run: go vet ./...
 
       # KHÔNG cần CGO: trình điều khiển SQLite là modernc.org/sqlite, bản Go
-      # thuần. Chỉ bản .so c-shared của build-release mới cần CGO_ENABLED=1.
+      # thuần. Chỉ thư viện c-shared của build-release mới cần CGO_ENABLED=1.
       #
-      # Không test nào gọi mạng ngoài (đã kiểm: chỉ httptest nội bộ), nên lượt
-      # chạy này tất định.
-      #
-      # CHẠY TRÊN tmpfs, không trên đĩa của tiny. Phần lớn test mở SQLite thật
-      # trong t.TempDir(), và mỗi lần commit là một lần fsync. Đĩa của tiny là
-      # SSD SATA Samsung MZ7TE256; lúc go test chạy, iostat đo 204 lần flush mỗi
-      # giây và đĩa bận 90%. Cùng bộ test, đo theo từng gói: internal/core mất
-      # 12,6 giây trên máy của GitHub (lượt 40198959048) mà 382–411 giây trên
-      # tiny (42176593840, 42176021683). Còn internal/tokens không đụng đĩa thì
-      # tiny lại nhanh hơn (1,3 → 0,6 giây). Tức là chậm vì fsync, không vì CPU.
-      # Sau khi chuyển sang tmpfs (lượt 42217173426): cả bước go test còn 15
-      # giây, internal/core còn 5,1 giây, nhanh hơn cả máy của GitHub.
-      #
-      # TMPDIR trỏ vào /dev/shm thì t.TempDir() và thư mục tạm của go build đều
-      # nằm trong RAM (/dev/shm không mount noexec nên binary test chạy được).
-      # Các test này kiểm hành vi, không kiểm độ bền khi mất điện, nên phép kiểm
-      # không mất gì. Mỗi lượt một thư mục riêng, xoá khi xong kể cả khi đỏ.
+      # Không test nào gọi mạng ngoài (chỉ httptest nội bộ), nên lượt chạy này
+      # tất định.
       - name: go test
-        run: |
-          TMPDIR=$(mktemp -d /dev/shm/mkp-test.XXXXXX)
-          export TMPDIR
-          trap 'rm -rf "$TMPDIR"' EXIT
-          go test ./... -count=1
+        run: go test ./... -count=1
 
       # webcheck chỉ cần bash, python3 và node, không mở cơ sở dữ liệu và không
       # cần máy chủ nào đang chạy.

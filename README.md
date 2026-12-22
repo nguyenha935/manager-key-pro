@@ -63,6 +63,18 @@ scripts/verify-prod              # hỏi các bất biến trên tệp dữ li�
 Không bao giờ chép đè thư viện đang chạy. Đã đo năm lần máy chủ chết vì đúng
 việc đó.
 
+## Phát hành
+
+Đẩy tag `v<Version>` (khớp hằng số `Version` trong `internal/config/fields.go`)
+thì workflow `build-release` kiểm, dựng cho năm nền tảng và phát hành. Đóng gói
+nằm ở một kịch bản chạy tay được:
+
+```bash
+scripts/dong-goi linux amd64 dist   # ra dist/manager-key-pro_<phiên bản>_linux_amd64.zip
+```
+
+Tên tệp và bố cục bên trong là khuôn trình cài plugin của CPA đòi; đừng đổi.
+
 ## Chuyển đổi cơ sở dữ liệu
 
 Lược đồ nằm ở `SchemaVersion` trong `internal/store/db.go` (tự nâng cấp một chiều bằng DDL tức thì từ v1, từ chối mở tệp mang phiên bản mới hơn). Chuyển

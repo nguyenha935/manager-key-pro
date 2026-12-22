@@ -4,3 +4,4 @@ mkp-poc.so
 *.db-wal
 *.db-shm
 observed.jsonl
+dist/
