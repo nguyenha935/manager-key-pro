@@ -52,13 +52,16 @@ func (s *Service) runSync(ctx context.Context) {
 	}
 }
 
+// dueProbes là các model tới lượt gọi thử: đang chờ, hoặc hỏng vì KHOÁ (hết tiền,
+// bị thu hồi). Khoá sống lại ở phía nhà cung cấp mà không ai báo cho plugin, nên
+// chỉ có thử lại mới biết. Hỏng vì chính model thì chờ người vận hành.
 func (s *Service) dueProbes(now int64) ([]target, error) {
 	rows, err := s.DB.SQL().Query(`
 		SELECT unit_id, model FROM extra_targets t
 		 WHERE kind = ? AND dialect <> '' AND enabled = 1 AND state_at <= ?
-		   AND (state = ? OR (state = ? AND NOT EXISTS (
+		   AND (state = ? OR (state = ? AND (http_status IN (401, 402, 403) OR NOT EXISTS (
 		        SELECT 1 FROM extra_protocols p
-		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)))
+		         WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model))))
 		 ORDER BY state_at, unit_id, model LIMIT ?`,
 		extraprov.KindEmbed, now-probeRetry.Milliseconds(), StatePending, StateFailed, probePerSync)
 	if err != nil {
@@ -256,12 +259,12 @@ func describe(r callResult) string {
 	return fmt.Sprintf("HTTP %d %s", r.status, r.message)
 }
 
-func (s *Service) record(t target, protocol string, req embedRequest, res callResult, v verdict, multiMember bool) {
-	if v == verdictClient {
-		return
-	}
-	// Nếu là cụm nhiều khoá mà chỉ 1 khoá lẻ lỗi xác thực (401/403/402), không đánh chết cả cụm.
-	if v == verdictCredential && multiMember {
+func (s *Service) record(t target, protocol string, req embedRequest, res callResult, v verdict) {
+	// Lỗi của KHOÁ (401, 402, 403) không nói gì về model: khoá nghỉ mười phút (xem
+	// serve) rồi được thử lại. Ghi model thành hỏng ở đây là một lượt gọi tắt model
+	// với mọi khách cho tới khi có người bấm "Gọi thử lại"; khách gửi một địa chỉ tệp
+	// mà nhà cung cấp trả 403 cũng làm được việc ấy.
+	if v == verdictClient || v == verdictCredential {
 		return
 	}
 	now := store.Now()
@@ -297,7 +300,7 @@ func (s *Service) record(t target, protocol string, req embedRequest, res callRe
 				       dims = CASE WHEN ? > 0 THEN ? ELSE dims END, usage_reported = ?
 				 WHERE kind = ? AND unit_id = ? AND model = ?`,
 				StateOK, now, http.StatusOK, dims, dims, usage, extraprov.KindEmbed, t.CredentialID, t.Model)
-		case verdictCredential, verdictModel:
+		case verdictModel:
 			if _, err = tx.Exec(`
 				INSERT INTO extra_protocols (kind, unit_id, model, protocol, state, http_status, detail, dims, state_at)
 				VALUES (?,?,?,?,?,?,?,0,?)

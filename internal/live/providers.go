@@ -65,8 +65,24 @@ func (s *Service) SaveProvider(in ProviderInput) (Provider, error) {
 	if err == nil {
 		labels, _ := s.labels()
 		extraprov.EnrichSourceView(s.DB, s.Secret, host, labels, &p)
+		s.wakeSource(p.ID)
 	}
 	return p, err
+}
+
+// wakeSource cho mọi khoá của nguồn vừa lưu thôi nghỉ, kể cả khoá mượn, cùng lý do
+// với đường embeddings.
+func (s *Service) wakeSource(id string) {
+	units, _, _ := s.scanUnits()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range units {
+		if u.UnitID == id {
+			for _, m := range u.MemberIDs() {
+				delete(s.cool, m)
+			}
+		}
+	}
 }
 
 func (s *Service) DeleteProvider(id string) error {

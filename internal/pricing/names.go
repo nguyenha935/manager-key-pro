@@ -3,6 +3,8 @@ package pricing
 import (
 	"regexp"
 	"strings"
+
+	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 // Canonical là dạng lưu và dạng tra duy nhất của một tên model.
@@ -81,7 +83,7 @@ func Candidates(model string) []string {
 			add(name[i+1:])
 		}
 	}
-	if base, _, ok := splitParenSuffix(name); ok {
+	if base, _, ok := tokens.SplitLevel(name); ok {
 		add(base)
 	}
 
@@ -129,13 +131,3 @@ func digitVariants(s string) []string {
 }
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
-
-// splitParenSuffix tách hậu tố dạng "tên(giá trị)", cắt ở dấu ngoặc mở CUỐI
-// cùng và đòi tên kết thúc bằng ngoặc đóng, đúng cách máy chủ tách.
-func splitParenSuffix(model string) (base, suffix string, ok bool) {
-	open := strings.LastIndex(model, "(")
-	if open == -1 || !strings.HasSuffix(model, ")") {
-		return model, "", false
-	}
-	return model[:open], model[open+1 : len(model)-1], true
-}

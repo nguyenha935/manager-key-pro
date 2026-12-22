@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,18 +202,43 @@ func classifyHandshake(status int) verdict {
 }
 
 func classifyClose(code websocket.StatusCode, reason string) verdict {
-	lowered := strings.ToLower(reason)
 	switch {
+	case extraprov.MemberStatus(http.StatusBadRequest, reason) == http.StatusUnauthorized:
+		// Google đóng phiên bằng 1007, mã của khung hỏng, cả khi khoá sai.
+		return verdictCredential
 	case code == websocket.StatusInvalidFramePayloadData:
 		return verdictClient
 	case code == websocket.StatusTryAgainLater, code == websocket.StatusInternalError, code < 0:
 		return verdictTransient
-	case strings.Contains(lowered, "quota"), strings.Contains(lowered, "exhausted"), strings.Contains(lowered, "rate limit"):
+	case aboutQuota(reason):
 		return verdictTransient
-	case strings.Contains(lowered, "api key"), strings.Contains(lowered, "permission"), strings.Contains(lowered, "unauthorized"):
+	case aboutKey(reason):
 		return verdictCredential
 	}
 	return verdictOther
+}
+
+func aboutQuota(reason string) bool { return hasAny(reason, "quota", "exhausted", "rate limit") }
+func aboutKey(reason string) bool   { return hasAny(reason, "api key", "permission", "unauthorized") }
+
+func hasAny(s string, words ...string) bool {
+	s = strings.ToLower(s)
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(s, w) })
+}
+
+// clientReason là lý do đóng phiên mà KHÁCH đọc. Lý do của Google tới khách nguyên
+// văn, trừ lý do nói về khoá hay hạn mức của tài khoản gốc: cùng luật với
+// scrub.ClientMessage. Lỗi của chính setup luôn giữ nguyên, vì khách cần nó để sửa.
+func clientReason(v verdict, reason string) string {
+	switch {
+	case v == verdictClient:
+		return reason
+	case aboutQuota(reason):
+		return "nhà cung cấp tạm thời không phục vụ"
+	case aboutKey(reason):
+		return "nhà cung cấp từ chối phiên"
+	}
+	return reason
 }
 
 func restFor(v verdict) time.Duration {
@@ -397,8 +423,9 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		if detail == "" {
 			detail = scrub.ScrubError(err.Error())
 		}
-		return nil, &failure{code: forwardable(code), reason: cleanReason,
-			status: statusOfClose(code), detail: detail}, classifyClose(code, reason)
+		v := classifyClose(code, reason)
+		return nil, &failure{code: forwardable(code), reason: clientReason(v, cleanReason),
+			status: statusOfClose(code), detail: detail}, v
 	}
 	sess.svc.recordLiveOK(c.unitID, c.baseModel)
 	return &connected{conn: conn, cred: c.cred, first: first, firstType: typ}, nil, 0

@@ -481,6 +481,17 @@ func unclassified(raw Raw, convention Convention) Shape {
 	}
 }
 
+// SplitLevel tách hậu tố mức suy luận dạng "tên(giá trị)" mà CPA nhận trong tên
+// model. Cắt ở dấu ngoặc mở CUỐI cùng và đòi tên kết thúc bằng ngoặc đóng, đúng cách
+// máy chủ tách.
+func SplitLevel(model string) (base, level string, ok bool) {
+	open := strings.LastIndex(model, "(")
+	if open == -1 || !strings.HasSuffix(model, ")") {
+		return model, "", false
+	}
+	return model[:open], model[open+1 : len(model)-1], true
+}
+
 // SameModel so hai tên model sau khi bỏ tiền tố vùng và hậu tố tầng phục vụ.
 // Dùng để ghép bản ghi mức dùng về sau với request đã mở, nơi máy chủ có thể
 // cắt bớt tên.

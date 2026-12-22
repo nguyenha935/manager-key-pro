@@ -86,28 +86,6 @@ func TestGiaiTenNguyTrangLuyDang(t *testing.T) {
 	}
 }
 
-// TestTachHauToNgoac canh riêng phép tách, vì nó cắt ở dấu ngoặc mở CUỐI cùng
-// và đòi tên kết thúc bằng ngoặc đóng.
-func TestTachHauToNgoac(t *testing.T) {
-	for _, tc := range []struct {
-		in           string
-		base, suffix string
-		ok           bool
-	}{
-		{"gpt-5.5(high)", "gpt-5.5", "high", true},
-		{"a(b)(c)", "a(b)", "c", true},
-		{"gpt-5.5", "gpt-5.5", "", false},
-		{"gpt-5.5(high", "gpt-5.5(high", "", false},
-		{"gpt-5.5)high(", "gpt-5.5)high(", "", false},
-	} {
-		base, suffix, ok := splitParenSuffix(tc.in)
-		if base != tc.base || suffix != tc.suffix || ok != tc.ok {
-			t.Errorf("splitParenSuffix(%q) = %q,%q,%v; muốn %q,%q,%v",
-				tc.in, base, suffix, ok, tc.base, tc.suffix, tc.ok)
-		}
-	}
-}
-
 // TestDanhSachChoPhepKhongBiLachQuaTenNguyTrang là phép kiểm CHÍNH SÁCH, và nó
 // là lý do phép giải phải nằm trước mọi phép canh.
 //

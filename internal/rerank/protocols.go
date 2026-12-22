@@ -192,7 +192,7 @@ func callCohere(ctx context.Context, client *http.Client, endpoint string, c cat
 		return callResult{status: status, message: scrub(err.Error())}
 	}
 	if status != http.StatusOK {
-		return callResult{status: status, message: errorMessage(raw, status), retryAfter: retryAfter(hdr)}
+		return refusedResult(status, hdr, raw)
 	}
 	var doc struct {
 		Results []struct {
@@ -276,7 +276,7 @@ func callVoyage(ctx context.Context, client *http.Client, endpoint string, c cat
 		return callResult{status: status, message: scrub(err.Error())}
 	}
 	if status != http.StatusOK {
-		return callResult{status: status, message: errorMessage(raw, status), retryAfter: retryAfter(hdr)}
+		return refusedResult(status, hdr, raw)
 	}
 	var doc struct {
 		Data []struct {
@@ -322,7 +322,7 @@ func callTEI(ctx context.Context, client *http.Client, endpoint string, c catalo
 		return callResult{status: status, message: scrub(err.Error())}
 	}
 	if status != http.StatusOK {
-		return callResult{status: status, message: errorMessage(raw, status), retryAfter: retryAfter(hdr)}
+		return refusedResult(status, hdr, raw)
 	}
 	var list []struct {
 		Index int     `json:"index"`
@@ -365,7 +365,7 @@ func callCloudflare(ctx context.Context, client *http.Client, endpoint string, c
 		return callResult{status: status, message: scrub(err.Error())}
 	}
 	if status != http.StatusOK {
-		return callResult{status: status, message: errorMessage(raw, status), retryAfter: retryAfter(hdr)}
+		return refusedResult(status, hdr, raw)
 	}
 	type ranked struct {
 		Response []struct {
@@ -398,6 +398,12 @@ func callCloudflare(ctx context.Context, client *http.Client, endpoint string, c
 // scrub khử địa chỉ máy chủ, URL, IP nội bộ và khoá khỏi câu lỗi trước khi trả khách.
 func scrub(s string) string {
 	return errscrub.ScrubError(s)
+}
+
+// refusedResult đọc câu trả lời lỗi của nhà cung cấp.
+func refusedResult(status int, hdr http.Header, raw []byte) callResult {
+	msg := errorMessage(raw, status)
+	return callResult{status: extraprov.MemberStatus(status, msg), message: msg, retryAfter: retryAfter(hdr)}
 }
 
 func errorMessage(raw []byte, status int) string {

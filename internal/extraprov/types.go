@@ -181,6 +181,15 @@ type ScanUnit struct {
 	Members   []ResolvedMember
 }
 
+// MemberIDs là mã của mọi khoá trong đơn vị.
+func (u ScanUnit) MemberIDs() []string {
+	ids := make([]string, 0, len(u.Members))
+	for _, m := range u.Members {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
 // ContainsMember báo đơn vị có chứa khoá thành viên mang ID đó không.
 func (u ScanUnit) ContainsMember(id string) bool {
 	for _, m := range u.Members {

@@ -1,0 +1,251 @@
+package extraprov
+
+import (
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// quét giả một lần quét của đường embeddings trên cấu hình cho trước.
+func quét(t *testing.T, db *store.DB, units []ScanUnit, at int64) map[string]TargetRow {
+	t.Helper()
+	byID := map[string]ScanUnit{}
+	var muốn []DesiredTarget
+	for _, u := range units {
+		byID[u.UnitID] = u
+		for _, m := range u.Models {
+			muốn = append(muốn, DesiredTarget{UnitID: u.UnitID, Model: m.Exposed(), Upstream: m.Name,
+				Provider: u.Provider, Dialect: "openai", DetectedBy: DetectedByName})
+		}
+	}
+	if _, err := SyncTargets(db, KindEmbed, muốn, byID, at); err != nil {
+		t.Fatalf("SyncTargets: %v", err)
+	}
+	rows, err := ListTargets(db, KindEmbed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]TargetRow{}
+	for _, r := range rows {
+		out[r.Provider+"|"+r.Model] = r
+	}
+	return out
+}
+
+func khối(nhà string, khoá []string, headers map[string]string, models ...string) []catalog.ConfigCredential {
+	var out []catalog.ConfigCredential
+	for _, k := range khoá {
+		c := catalog.ConfigCredential{ID: nhà + ":" + k, Provider: nhà, Kind: "openai-compatibility", APIKey: k, Headers: headers}
+		for _, m := range models {
+			c.Models = append(c.Models, catalog.ConfigModel{Name: m})
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// TestCongTacSongQuaDoiCauHinh: mã của cụm CPA băm từ khối cấu hình, nên thêm một
+// model hay một header là mọi hàng của khối thành hàng mới, và model người vận hành
+// đã tắt từng tự bật lại.
+func TestCongTacSongQuaDoiCauHinh(t *testing.T) {
+	hai := []string{"k1", "k2"}
+	for tên, ca := range map[string]struct {
+		tắt     string // rỗng: tắt cả đơn vị
+		sau     []catalog.ConfigCredential
+		bật     bool
+		tắtLẻ   int
+		đơnVịMớ bool
+	}{
+		"thêm model":                 {"", khối("nha-a", hai, nil, "e1", "e2"), false, 0, true},
+		"thêm header":                {"", khối("nha-a", hai, map[string]string{"X-A": "1"}, "e1"), false, 0, true},
+		"còn một khoá":               {"", khối("nha-a", hai[:1], nil, "e1"), false, 0, true},
+		"không đổi gì":               {"", khối("nha-a", hai, nil, "e1"), false, 0, false},
+		"tắt một khoá, thêm model":   {"nha-a:k2", khối("nha-a", hai, nil, "e1", "e2"), true, 1, true},
+		"tắt một khoá, chỉ còn nó":   {"nha-a:k2", khối("nha-a", hai[1:], nil, "e1"), false, 1, true},
+		"tắt một khoá, chỉ còn kia":  {"nha-a:k2", khối("nha-a", hai[:1], nil, "e1"), true, 0, true},
+		"nhà khác không bị kéo theo": {"", append(khối("nha-a", hai, nil, "e1", "e2"), khối("nha-b", hai, nil, "e1")...), false, 0, true},
+	} {
+		t.Run(tên, func(t *testing.T) {
+			db, _ := openTestDB(t)
+			trước := BuildCPAScanUnits(catalog.HostCredentials{Credentials: khối("nha-a", hai, nil, "e1")})
+			cũ := quét(t, db, trước, 1000)["nha-a|e1"]
+			tắt := ca.tắt
+			if tắt == "" {
+				tắt = cũ.UnitID
+			}
+			if err := SetEnabled(db, KindEmbed, trước, tắt, "e1", false); err != nil {
+				t.Fatal(err)
+			}
+			units := BuildCPAScanUnits(catalog.HostCredentials{Credentials: ca.sau})
+			sau := quét(t, db, units, 2000)
+			r := sau["nha-a|e1"]
+			if (r.UnitID != cũ.UnitID) != ca.đơnVịMớ {
+				t.Fatalf("tiền đề sai: đơn vị %s -> %s", cũ.UnitID, r.UnitID)
+			}
+			if r.Enabled != ca.bật || len(r.DisabledMembers) != ca.tắtLẻ {
+				t.Errorf("e1 bật=%v, khoá tắt lẻ %v; muốn bật=%v, %d khoá", r.Enabled, r.DisabledMembers, ca.bật, ca.tắtLẻ)
+			}
+			for tên, r := range sau {
+				if tên != "nha-a|e1" && !r.Enabled {
+					t.Errorf("%s bị tắt theo", tên)
+				}
+			}
+			// Lần quét sau không đổi gì thêm.
+			if lại := quét(t, db, units, 3000)["nha-a|e1"]; lại.Enabled != r.Enabled || len(lại.DisabledMembers) != len(r.DisabledMembers) {
+				t.Errorf("lần quét kế đổi công tắc: %+v", lại)
+			}
+			// Và bật lại được.
+			if err := SetEnabled(db, KindEmbed, units, r.UnitID, "e1", true); err != nil {
+				t.Fatal(err)
+			}
+			if lại := quét(t, db, units, 4000)["nha-a|e1"]; !lại.Enabled {
+				t.Error("bật lại rồi mà lần quét sau tắt mất")
+			}
+		})
+	}
+}
+
+// TestCongTacCuaNguonRiengDangTat: tắt nguồn rồi bật lại thì model đã tắt vẫn tắt, và
+// trong lúc nguồn tắt, trang không vẽ hàng nào của nó.
+func TestCongTacCuaNguonRiengDangTat(t *testing.T) {
+	db, sec := openTestDB(t)
+	in := SourceInput{Name: "Jina", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", APIKey: "jk-1",
+		Models: []catalog.ConfigModel{{Name: "j1"}, {Name: "j2"}}}
+	src, err := SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	đơnVị := func() []ScanUnit {
+		mems, _ := ResolveSourceMembers(db, sec, catalog.HostCredentials{}, src)
+		return []ScanUnit{OwnScanUnit(src, mems)}
+	}
+	quét(t, db, đơnVị(), 1000)
+	if err = SetEnabled(db, KindEmbed, đơnVị(), src.ID, "j1", false); err != nil {
+		t.Fatal(err)
+	}
+	in.ID, in.APIKey, in.Disabled = src.ID, "", true
+	if _, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	if còn := quét(t, db, nil, 2000); len(còn) != 0 {
+		t.Errorf("nguồn đang tắt mà trang còn %d hàng", len(còn))
+	}
+	in.Disabled = false
+	if src, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	sau := quét(t, db, đơnVị(), 3000)
+	if a, b := sau[src.Provider+"|j1"], sau[src.Provider+"|j2"]; a.Enabled || !b.Enabled {
+		t.Errorf("bật nguồn lại: j1 bật=%v, j2 bật=%v; muốn j1 vẫn tắt", a.Enabled, b.Enabled)
+	}
+	// Gỡ model khỏi nguồn đang bật thì hàng của nó mất, công tắc không giữ lại.
+	src.Models = src.Models[1:]
+	if sau = quét(t, db, đơnVị(), 4000); len(sau) != 1 {
+		t.Errorf("gỡ model khỏi nguồn mà còn %d hàng", len(sau))
+	}
+}
+
+// TestLuuNguonGoiThuLai: lưu nguồn đưa model đang hỏng về hàng chờ; đổi địa chỉ thì
+// cả model đang chạy cũng dò lại, vì giao thức đã dò là của máy chủ trước.
+func TestLuuNguonGoiThuLai(t *testing.T) {
+	db, sec := openTestDB(t)
+	in := SourceInput{Name: "Jina", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", APIKey: "sai",
+		Models: []catalog.ConfigModel{{Name: "hong"}, {Name: "chay"}}}
+	src, err := SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mems, _ := ResolveSourceMembers(db, sec, catalog.HostCredentials{}, src)
+	quét(t, db, []ScanUnit{OwnScanUnit(src, mems)}, 1000)
+	đặt := func() {
+		for m, st := range map[string]string{"hong": StateFailed, "chay": StateOK} {
+			if err := UpdateTargetOutcome(db, KindEmbed, src.ID, m, st, 401, "x", 0, false, 1000,
+				[]ProtocolRow{{Protocol: "openai", State: st}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	đọc := func() (hỏng, chạy string, giaoThức int) {
+		rows, _ := ListTargets(db, KindEmbed)
+		for _, r := range rows {
+			if r.Model == "hong" {
+				hỏng = r.State
+			} else {
+				chạy = r.State
+			}
+		}
+		_ = db.SQL().QueryRow(`SELECT COUNT(*) FROM extra_protocols`).Scan(&giaoThức)
+		return
+	}
+	đặt()
+	in.ID, in.APIKey = src.ID, "dung"
+	if _, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h, c, n := đọc(); h != StatePending || c != StateOK || n != 1 {
+		t.Errorf("sửa khoá: hỏng→%s, chạy→%s, còn %d giao thức", h, c, n)
+	}
+	đặt()
+	in.APIKey, in.BaseURL = "", "https://api2.jina.ai/v1"
+	if _, err = SaveSource(db, sec, KindEmbed, in, SaveOptions{RequireBaseURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h, c, n := đọc(); h != StatePending || c != StatePending || n != 0 {
+		t.Errorf("sửa địa chỉ: hỏng→%s, chạy→%s, còn %d giao thức", h, c, n)
+	}
+}
+
+// TestSuaNguonKhiKhoaMuonDangTat: nguồn cho mượn đang tắt thì sửa tên nguồn mượn vẫn
+// lưu được, giữ nguyên khoá mượn, và không bị gán địa chỉ mặc định.
+func TestSuaNguonKhiKhoaMuonDangTat(t *testing.T) {
+	db, sec := openTestDB(t)
+	mẫu := []catalog.ConfigModel{{Name: "m"}}
+	choVay := SourceInput{Name: "Cho mượn", Dialect: "openai", BaseURL: "https://api.jina.ai/v1", APIKey: "jk-1", Models: mẫu}
+	chủ, err := SaveSource(db, sec, KindEmbed, choVay, SaveOptions{RequireBaseURL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := SaveOptions{RequireBaseURL: true, DefaultBaseURL: "https://mac-dinh.example/v1"}
+	in := SourceInput{Name: "Mượn", Dialect: "openai", BorrowRefs: []string{chủ.Provider}, Models: mẫu}
+	mượn, err := SaveSource(db, sec, KindRerank, in, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choVay.ID, choVay.APIKey, choVay.Disabled = chủ.ID, "", true
+	if _, err = SaveSource(db, sec, KindEmbed, choVay, SaveOptions{RequireBaseURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	in.ID, in.Name = mượn.ID, "Tên mới"
+	if _, err = SaveSource(db, sec, KindRerank, in, opts); err != nil {
+		t.Fatalf("sửa tên khi khoá mượn đang tắt: %v", err)
+	}
+	sau, err := GetSourceByID(db, mượn.ID)
+	if err != nil || sau.Name != "Tên mới" || sau.BaseURL != "" || len(sau.BorrowRefs) != 1 {
+		t.Errorf("sau khi sửa: %+v (%v)", sau, err)
+	}
+	in.ID = ""
+	if mới, errMới := SaveSource(db, sec, KindRerank, in, SaveOptions{RequireBaseURL: true}); errMới == nil {
+		t.Errorf("nguồn MỚI mượn khoá không đọc được mà không có địa chỉ vẫn lưu: %+v", mới)
+	}
+}
+
+func TestMemberStatus(t *testing.T) {
+	for _, ca := range []struct {
+		mã   int
+		câu  string
+		muốn int
+	}{
+		{400, "API key not valid. Please pass a valid API key.", 401},
+		{400, "API key expired. Please renew the API key.", 401},
+		{400, "Authentication failed", 401},
+		{400, `Invalid value at 'content': "API key not valid"`, 400},
+		{400, "Model x is not supported", 400},
+		{429, "API key not valid", 429},
+		{200, "", 200},
+	} {
+		if got := MemberStatus(ca.mã, ca.câu); got != ca.muốn {
+			t.Errorf("%d %q ra %d, muốn %d", ca.mã, ca.câu, got, ca.muốn)
+		}
+	}
+}

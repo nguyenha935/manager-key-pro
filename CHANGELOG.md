@@ -27,6 +27,27 @@
 
 ### Sửa lỗi
 
+- **Lỗi khoá không còn tắt model Embeddings và Rerank với mọi khách.** Một lượt gọi
+  gặp 401, 402 hay 403 từng đánh dấu cả model là hỏng cho tới khi có người bấm "Gọi thử
+  lại". Nay chỉ khoá ấy nghỉ mười phút. Model hỏng vì khoá lúc gọi thử cũng tự được
+  thử lại ở lần quét sau.
+- **Lưu nguồn API bổ sung thì model đang hỏng được gọi thử lại ngay**, và khoá của nó
+  hết nghỉ. Đổi địa chỉ thì mọi model của nguồn dò lại giao thức.
+- **Khoá Gemini sai hay hết hạn không còn bị coi là lỗi của khách.** Google báo nó bằng
+  HTTP 400; nay plugin chuyển sang khoá khác. Áp dụng cho Embeddings, Rerank, Decision
+  và Live.
+- **Khách của Embeddings, Rerank và Live không đọc được lỗi về tài khoản gốc** (mã tổ
+  chức, hạn mức, tên máy chủ). Lỗi của chính request vẫn giữ nguyên lý do, và log của
+  người vận hành vẫn đủ. Câu trả lời 200 hỏng khuôn của nhà cung cấp nay tới khách bằng
+  502, không phải 200.
+- **Model khớp "Loại trừ model" của nguồn riêng thì không gọi được nữa.** Trước đây nó
+  chỉ biến khỏi danh sách.
+- **Model và khoá đã tắt ở trang API bổ sung vẫn tắt** khi khối cấu hình của CPA đổi,
+  hay khi nguồn riêng tắt rồi bật lại.
+- **Sửa một nguồn không làm mất khoá mượn đang tạm tắt.** Khoá ấy hiện "không thấy" và
+  được giữ khi lưu.
+- **Gọi model kèm mức suy luận, như `gpt-5.5(high)`, chạy được bằng key của plugin.**
+  Giá, danh sách model của key, của gói và phạm vi hạn mức theo model gốc.
 - **Mua gói không vượt được giới hạn.** Nhiều lượt mua tới cùng lúc từng cùng thấy
   "chưa mua" và cùng mua được một gói giới hạn một lượt mỗi người hay một suất. Phép
   đếm nay nằm trong chính giao dịch trừ tiền.

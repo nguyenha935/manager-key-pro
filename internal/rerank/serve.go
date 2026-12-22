@@ -17,16 +17,16 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
+	errscrub "github.com/nguyenha935/manager-key-pro/internal/scrub"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 	"github.com/nguyenha935/manager-key-pro/internal/tokens"
 )
 
 type candidate struct {
-	t           target
-	cred        catalog.ConfigCredential
-	protocols   []string
-	probedOK    bool
-	multiMember bool
+	t         target
+	cred      catalog.ConfigCredential
+	protocols []string
+	probedOK  bool
 }
 
 func (s *Service) candidates(model string) ([]candidate, string, error) {
@@ -78,11 +78,10 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 		}
 		for _, m := range active {
 			out = append(out, candidate{
-				t:           t,
-				cred:        credFromUnitMember(u, m),
-				protocols:   protocols,
-				probedOK:    probedOK,
-				multiMember: len(active) > 1,
+				t:         t,
+				cred:      credFromUnitMember(u, m),
+				protocols: protocols,
+				probedOK:  probedOK,
 			})
 		}
 	}
@@ -92,6 +91,9 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 			continue
 		}
 		for _, m := range u.Models {
+			if catalog.Excluded(u.Excluded, m) {
+				continue
+			}
 			exposed := m.Exposed()
 			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, model) {
 				continue
@@ -109,10 +111,9 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 			}
 			for _, mem := range u.Members {
 				out = append(out, candidate{
-					t:           t,
-					cred:        credFromUnitMember(u, mem),
-					protocols:   protocolsOf(u.Dialect),
-					multiMember: len(u.Members) > 1,
+					t:         t,
+					cred:      credFromUnitMember(u, mem),
+					protocols: protocolsOf(u.Dialect),
 				})
 			}
 			break
@@ -281,7 +282,7 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 				code: string(outcome.CodeClientCanceled), message: request.ClientGoneMessage,
 			}
 		}
-		s.recordLive(c.t, protocol, res, v, c.multiMember)
+		s.recordLive(c.t, protocol, res, v)
 		if v == verdictOK {
 			body, errFmt := formatClientResponse(req, reqID, res)
 			if errFmt == nil {
@@ -302,7 +303,8 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 			v = verdictTransient
 		}
 		status := res.status
-		if status == 0 {
+		if status < http.StatusBadRequest {
+			// Không gọi được, hoặc trả 200 mà câu trả lời hỏng khuôn.
 			status = http.StatusBadGateway
 		}
 		msg := scrub(res.message)
@@ -313,7 +315,7 @@ func (s *Service) serve(ctx context.Context, reqID string, req rerankRequest, re
 			result: request.RerankResult{
 				AuthID: c.cred.ID, HTTPStatus: status, Error: msg,
 			},
-			code: errorCode(status), message: msg,
+			code: errorCode(status), message: errscrub.ClientMessage(v == verdictClient, res.status, msg),
 			retryAfter: int(res.retryAfter.Seconds()),
 		}
 		last = &failed

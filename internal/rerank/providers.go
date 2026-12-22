@@ -98,8 +98,20 @@ func (s *Service) SaveProvider(in ProviderInput) (Provider, error) {
 	}
 	if err == nil {
 		extraprov.EnrichSourceView(s.DB, s.Secret, host, s.accountLabels(), &p)
+		s.wakeSource(p.ID)
 	}
 	return p, err
+}
+
+// wakeSource cho mọi khoá của nguồn vừa lưu thôi nghỉ, kể cả khoá mượn, cùng lý do
+// với đường embeddings.
+func (s *Service) wakeSource(id string) {
+	units, _, _ := s.scanUnits()
+	for _, u := range units {
+		if u.UnitID == id {
+			s.wake(id, u.MemberIDs())
+		}
+	}
 }
 
 func (s *Service) DeleteProvider(id string) error {
@@ -187,6 +199,9 @@ func (s *Service) OwnServes(model string) bool {
 			continue
 		}
 		for _, m := range u.Models {
+			if catalog.Excluded(u.Excluded, m) {
+				continue
+			}
 			exposed := m.Exposed()
 			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, name) {
 				continue
@@ -249,6 +264,9 @@ func (s *Service) Serves(model string) (bool, bool) {
 			continue
 		}
 		for _, m := range u.Models {
+			if catalog.Excluded(u.Excluded, m) {
+				continue
+			}
 			exposed := m.Exposed()
 			if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, exposed, name) {
 				continue
