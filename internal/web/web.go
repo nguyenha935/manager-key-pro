@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/config"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/webshared"
 )
@@ -47,7 +48,7 @@ const (
 
 var (
 	adminOnce sync.Once
-	adminPage []byte
+	adminPage map[string][]byte
 )
 
 // SharedJS trả lớp hàm dùng chung. Thân nó đã chuyển sang gói webshared vì
@@ -57,19 +58,19 @@ func SharedJS() string { return webshared.JS() }
 // sharedCSSPlaceholder là chỗ khối CSS dùng chung được thay vào.
 const sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
 
-// AdminHTML trả trang quản trị đã nhúng hai phần là hằng số của bản dựng.
+// AdminHTML trả trang quản trị bằng một thứ tiếng, đã nhúng mọi phần là hằng số của bản dựng.
 //
 // Phép thay chạy một lần: cả hai phần không đổi lúc chạy, nên dựng lại trang ở
 // mỗi lần mở chỉ tốn việc mà không đổi kết quả.
-func AdminHTML() []byte {
+func AdminHTML(ngữ string) []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
 		page = strings.Replace(page, sharedCSSPlaceholder, webshared.CSS(), 1)
 		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
 		page = strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
-		adminPage = []byte(page)
+		adminPage = map[string][]byte{ngonngu.Việt: []byte(page), ngonngu.Anh: []byte(ngonngu.Trang(page))}
 	})
-	return adminPage
+	return adminPage[ngonngu.ChuẩnHoá(ngữ)]
 }
 
 // APIPaths trả mọi đường dẫn API mà trang quản trị gọi tới.

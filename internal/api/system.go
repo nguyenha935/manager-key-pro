@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -40,6 +41,7 @@ func health(a *App, c *Ctx) (any, error) {
 		"in_flight":      inflight,
 		"started_at":     a.StartedAt,
 		"now":            store.Now(),
+		"language":       ngonngu.Chung(),
 		"secret_fault":   a.SecretFault,
 	}, nil
 }
@@ -141,6 +143,9 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 	// Soát ngay thay vì để người vận hành chờ tới lượt soát định kỳ: chạy nền
 	// vì nó gọi ra Telegram, và lưu cài đặt không được chờ một máy chủ ngoài.
 	go portal.Current().SoátBot()
+	if ngữ, có := in[ngonngu.CàiĐặt]; có {
+		ngonngu.Đặt(ngữ)
+	}
 	values, errRead := effectiveSettings(a)
 	if errRead != nil {
 		return nil, errRead
@@ -684,11 +689,17 @@ func cpaSync(a *App, c *Ctx) (any, error) {
 // adminPage trả một tệp TĨNH, như nhau ở mọi lượt mở. Đường /v0/resource không có khoá
 // quản trị nào đứng trước, nên không số liệu hay cài đặt nào được đi qua nó; trang tự hỏi
 // phần ấy sau khi có khoá.
+//
+// Mỗi thứ tiếng là một tệp riêng: index.html tiếng Anh, vi.html tiếng Việt.
 func adminPage(a *App, c *Ctx) (any, error) {
+	ngữ := ngonngu.Anh
+	if c.Path == "/vi.html" {
+		ngữ = ngonngu.Việt
+	}
 	return Response{
 		Status:      http.StatusOK,
 		ContentType: "text/html; charset=utf-8",
-		Body:        web.AdminHTML(),
+		Body:        web.AdminHTML(ngữ),
 	}, nil
 }
 

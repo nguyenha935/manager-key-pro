@@ -30,6 +30,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/live"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/rerank"
@@ -259,6 +260,7 @@ func Routes(app *App) []Route {
 
 		{"GET", "/brand", bind(app, brandAsset), ""},
 		{"GET", "/index.html", bind(app, adminPage), ""},
+		{"GET", "/vi.html", bind(app, adminPage), ""},
 		{"GET", "/", bind(app, adminPage), ""},
 	}
 	out = append(out, quotaRoutes(app)...)
@@ -319,7 +321,8 @@ func Registration() ([]byte, error) {
 	// Tài nguyên là tập con của bảng tuyến, không phải một danh sách thứ hai:
 	// mọi đường dẫn ở đây đều tra được qua Dispatch.
 	reg.Resources = []regResource{
-		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: "Trang quản trị"},
+		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: ngonngu.Dịch("Trang quản trị")},
+		{Path: routePrefix + "/vi.html"},
 		{Path: routePrefix + "/brand"},
 	}
 	raw, errMarshal := json.Marshal(reg)
@@ -386,12 +389,17 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 		defer release()
 	}
 
+	// Trang bản tiếng Anh xin câu trả lời bằng thứ tiếng của nó.
+	dịch := func(thân []byte) []byte { return thân }
+	if query.Get("lang") == ngonngu.Anh {
+		dịch = ngonngu.JSON
+	}
 	ctx := &Ctx{Method: method, Path: clean, Query: query, Body: body}
 	result, errHandle := route.Handler(ctx)
 	if errHandle != nil {
 		status, code := statusOf(errHandle)
 		return reply(status, "application/json",
-			mustJSON(map[string]string{"error": errHandle.Error(), "code": code}))
+			dịch(mustJSON(map[string]string{"error": errHandle.Error(), "code": code})))
 	}
 	if route.Audit != "" {
 		a.audit(route.Audit, ctx)
@@ -406,7 +414,7 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 		return Err("encode_failed",
 			fmt.Sprintf("đóng gói trả lời %s %s: %v", method, clean, errMarshal)), nil
 	}
-	return reply(http.StatusOK, "application/json", payload)
+	return reply(http.StatusOK, "application/json", dịch(payload))
 }
 
 // hostResponse là hình dạng trả lời máy chủ đọc.

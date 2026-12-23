@@ -37,6 +37,8 @@ var layers = map[string]int{
 	// Lớp hàm JavaScript dùng chung của hai trang: tài sản tĩnh, chỉ cần bảng
 	// dịch mã lỗi ở cùng bậc.
 	"internal/webshared": 0,
+	// Từ điển và phép đổi thứ tiếng: chỉ thư viện chuẩn.
+	"internal/ngonngu": 0,
 	// Bậc 1: kho dữ liệu.
 	"internal/store": 1,
 	// Tìm config.yaml của máy chủ theo đúng quy tắc của CPA. Nhập hostcfg và

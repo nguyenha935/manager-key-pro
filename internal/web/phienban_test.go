@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nguyenha935/manager-key-pro/internal/config"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 )
 
 // TestTrangNhanDungPhienBanCuaGoiConfig canh rằng trang KHÔNG còn tự khai
@@ -14,7 +15,7 @@ import (
 // trong trang. Đúng cái lệch ấy đã xảy ra: mã nguồn khai 0.5.0 trong khi trang
 // vẽ v1, và không phép kiểm nào thấy được vì không có phép kiểm nào cả.
 func TestTrangNhanDungPhienBanCuaGoiConfig(t *testing.T) {
-	trang := string(AdminHTML())
+	trang := string(AdminHTML(ngonngu.Việt))
 
 	if strings.Contains(trang, verPlaceholder) {
 		t.Error("chỗ trống phiên bản chưa được thay: trang sẽ vẽ số dự phòng")

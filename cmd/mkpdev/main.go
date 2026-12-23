@@ -250,6 +250,9 @@ func main() {
 	} else if note != "" {
 		fmt.Println(note)
 	}
+	if errNgữ := api.ÁpNgônNgữ(db); errNgữ != nil {
+		log.Printf("%v", errNgữ)
+	}
 	// Đường embeddings chỉ để tab Embeddings đọc và quét: KHÔNG gắn vào cổng
 	// người dùng, nên mkpdev không bao giờ phục vụ /v1/embeddings. Lượt gọi
 	// thử thì có chạy, và nó gọi đúng base-url của config.yaml đang chọn; tệp

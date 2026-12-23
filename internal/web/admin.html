@@ -75,6 +75,16 @@ function prettyBody(raw){
 }
 const fmtInt = Shared.fmtInt;
 const money = Shared.money;
+/* Trang có hai bản, mỗi bản một tệp tĩnh: index.html tiếng Anh, vi.html tiếng Việt. Bản nào
+ * mở ra là theo lựa chọn đã nhớ, rồi tới ngôn ngữ trình duyệt, rồi tới cài đặt của hệ. */
+const NGU = Shared.NGU;
+function moBanNgu(ngu){ location.replace((ngu === 'vi' ? 'vi.html' : 'index.html') + location.search + location.hash); }
+function nhoNgu(ngu){ try { localStorage.setItem('mkp.ngu', ngu); } catch(e){} }
+function nguDaChon(){
+  try { const n = localStorage.getItem('mkp.ngu'); if (n) return n; } catch(e){}
+  return /^vi\b/i.test(navigator.language || '') ? 'vi' : '';
+}
+function chonNgu(ngu){ nhoNgu(ngu); if (ngu !== NGU) moBanNgu(ngu); }
 /* fmtK và bộ ba vẽ ô Tổng token đã chuyển vào internal/web/shared.js, để cổng
  * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
  * chỗ gọi nào phải đổi. */
@@ -84,7 +94,7 @@ const pad2 = Shared.pad2;
 function fmtFull(ts){
   if (!ts) return '';
   const d = new Date(Number(ts));
-  return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
+  return Shared.ngayDu(d)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
 }
 const fmtShortDate = Shared.fmtShortDate, fmtDay = Shared.fmtDay;
 function timeAgoText(ts){
@@ -199,7 +209,7 @@ async function guiLen(method, path, body, kieu){
   if (!khoa) throw new Error('Chưa có khoá quản trị');
   const headers = {'Authorization': 'Bearer '+khoa};
   if (kieu) headers['Content-Type'] = kieu;
-  const r = await fetch(MGMT_BASE + path, {method, headers, body});
+  const r = await fetch(MGMT_BASE + path + (NGU === 'vi' ? '' : (path.includes('?') ? '&' : '?')+'lang='+NGU), {method, headers, body});
   if (r.status === 401 || r.status === 403){
     khoaBiTuChoi(khoa, r.status, ((await docJSON(r)) || {}).error);
     throw new Error('Khoá quản trị bị từ chối');
@@ -597,8 +607,9 @@ async function renderHealth(){
       el.title = h.secret_fault;
       return;
     }
-    el.title = '';
-    el.innerHTML = '<i></i>CPA · schema v'+esc(h.schema_version)+' · '+fmtInt(h.in_flight)+' đang chạy';
+    if (!nguDaChon() && h.language){ nhoNgu(h.language); if (h.language !== NGU){ moBanNgu(h.language); return; } }
+    el.title = 'CPA · schema v'+h.schema_version+' · '+fmtInt(h.in_flight)+' đang chạy';
+    el.innerHTML = '<i></i>'+esc(el.title);
   } catch(e){
     // Nhịp rơi vào lúc đang chuyển trang thì giữ ô như cũ, đừng báo mất nối.
     if (e !== LUOT_CU) el.innerHTML = '<i class="bad"></i>Không nối được plugin';
@@ -614,7 +625,7 @@ const VERSION_MAJOR = String(VERSION).split('.')[0];
 function renderApp(){
   $('#root').innerHTML = '<nav class="nav"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b><span class="ver">v'+esc(VERSION_MAJOR)+'</span></div>'
     + '<div class="nav-tabs">'+PAGES.map(([id,l]) => '<button class="nav-tab'+(id===currentPage?' on':'')+'" data-page="'+id+'" onclick="navigate(\''+id+'\')">'+ICON[id]+l+'</button>').join('')+'</div>'
-    + '<div class="nav-health" id="nav-health"><i></i>…</div></nav>'
+    + '<div class="nav-phai"><div class="nav-health" id="nav-health"><i></i>…</div>'+Shared.nutNgu()+'</div></nav>'
     + '<main class="shell" id="page-content"></main>';
   renderHealth();
   /* Nhịp của ô tình trạng KHÔNG đi qua liveEvery: navigate() ngay dòng dưới dọn
@@ -1159,7 +1170,7 @@ async function renderDashboard(){
       + (canceled ? ' · <a style="color:var(--warn)" onclick="openLogs({outcome:\'canceled\'})">'+fmtInt(canceled)+' stream canceled</a>' : '')
       + (failed ? ' · <a style="color:var(--bad)" onclick="openLogs({outcome:\'failed\'})">'+fmtInt(failed)+' req lỗi</a>' : '')
       + '<span id="hero-last">'+(s.last_request_at ? ' · Gọi cuối '+agoCell(s.last_request_at) : ' · Chưa có request nào')+'</span></p>'
-    + '<p class="hero-meta muted" style="margin-top:4px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
+    + '<p class="hero-meta muted" style="margin-top:2px;opacity:.8">v'+esc(VERSION)+' · '+fmtInt(s.active_keys)+' key hoạt động / '+fmtInt(s.total_keys)+' · '+fmtInt(s.total_users)+' người dùng'
       + '</p>'
     + '<div class="hero-actions">'+btn('Tạo key', 'primary', 'plus', 'showCreateKey()')+btn('Mở log', 'ghost', '', 'openLogs({})')+'</div></div>'
     + '<div class="hero-panel"><div class="hero-panel-top"><span class="panel-label">Credit đã dùng</span>'+(live ? '<span class="live"><i></i>live</span>' : '<span class="live idle"><i></i>Chờ dữ liệu</span>')+'</div>'
@@ -2795,7 +2806,7 @@ let pkgTab = 'goi';
 function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
 /* Nhãn đơn vị đọc qua bảng dùng chung, không in raw dimension: bản trước ra
  * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
-const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '');
+const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · mỗi '+Shared.khoangGio(w.window_hours) : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '');
 async function renderPackages(){
   const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit='+TRAN_DONG)]);
   _pkgCache = pk.packages || [];
@@ -2813,7 +2824,7 @@ async function renderPackages(){
     return tr([
       td(two(esc(p.name), esc(p.description||''))),
       td((p.windows||[]).length ? pill(rolling ? 'Đặt lại theo chu kỳ' : 'Hạn mức một lần', rolling ? 'info' : '') : pill('chưa có dòng', 'warn')),
-      td((p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+windowLine(w)+'</div>').join('') || '<span class="muted">-</span>'),
+      td((p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+windowLine(w)+'</div>').join('') || '<span class="muted">-</span>', 'wrap'),
       td((p.credentials||[]).length
         ? fmtInt(p.credentials.length)+' credential'
           + ((p.cred_dead||[]).length ? '<div><span class="pill bad" style="font-size:11px" title="'+esc((p.cred_dead||[]).join(', '))+'">'+fmtInt(p.cred_dead.length)+' đã mất khỏi máy chủ</span></div>' : '')
@@ -3853,7 +3864,7 @@ async function logDetail(requestID){
     const tokRows = [
       tr([td(two('Nhà cung cấp khai', 'Khung usage trong phản hồi · Nguồn tính tiền')), td(fmtInt(log.uncached_input), 'r'), td(fmtInt(log.cache_read), 'r'), td(fmtInt(log.cache_write), 'r'), td(fmtInt(log.output_tokens), 'r'), td(pill(tokenSourceLabel(log.token_source)[0], tokenSourceLabel(log.token_source)[1])+(log.token_quality ? ' <span class="muted">'+esc(log.token_quality)+'</span>' : ''))]),
       tr([td(two('Plugin đếm', phuTL)), td(fmtInt(estTuoi), 'r'), td(demKhai ? fmtInt(log.cache_read) : '-', 'r'), td(Number(log.cache_write) ? fmtInt(log.cache_write) : '-', 'r'), td(fmtInt(log.est_output), 'r'), td(estD === null ? '<span class="muted">-</span>' : pill('Lệch '+estD+'%', Math.abs(estD) <= 40 ? 'ok' : 'warn'))]),
-      tr([td(two('Host CPA báo', 'usage.handle · '+esc(MATCH_LABEL[log.host_match] || log.host_match || 'Chưa có bản ghi'))), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD||0) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
+      tr([td(two('Host CPA báo', 'usage.handle · '+esc(MATCH_LABEL[log.host_match] || log.host_match || 'Chưa có bản ghi'))), td(fmtInt(log.host_input), 'r'), td(Number(log.host_cached) ? fmtInt(log.host_cached) : '-', 'r'), td('-', 'r'), td(fmtInt(log.host_output), 'r'), td(hostD === null && log.host_matched ? '<span class="muted">-</span>' : log.host_matched ? pill(hostD === 0 ? 'Khớp 100%' : 'Lệch '+(hostD>0?'+':'')+hostD+'%', Math.abs(hostD) <= 5 ? 'ok' : 'warn') : pill('Chưa ghép được', ''))]),
     ];
     const attRows = [];
     attempts.forEach((a, i) => {
@@ -5559,6 +5570,7 @@ function sysSettings(s, cổng){
   const row = (id, title, desc, on) => '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">'+title+'</b><p class="sub" style="font-size:12px;margin:2px 0 0">'+desc+'</p></div>'+toggle(id, on)+'</div>';
   return '<div style="max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:14px">'
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
+    + '<div class="f6">'+ctl('Ngôn ngữ mặc định', sel('st-ngu', [['vi','Tiếng Việt'],['en','Tiếng Anh']], s.ui_language||'vi'))+'<span class="help">Cho trang người dùng khi khách chưa tự chọn, câu lỗi trả cho trình khách và tin của bot Telegram.</span></div>'
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
@@ -5604,7 +5616,7 @@ const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');
 async function saveSettings(){
   /* Riêng ô trần xác thực giữ số 0: 0 nghĩa là bỏ chặn. */
   const authRPM = val('st-authrpm').trim();
-  const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
+  const body = { ui_language: val('st-ngu'), registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
     registration_require_invite: checked('st-invite') ? 'true' : 'false',
     public_auth_rpm: authRPM === '' ? '' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
@@ -5672,11 +5684,16 @@ async function deleteBackground(){
   }, true);
 }
 /* ===== Khởi động ===== */
+/* Đổi sang bản kia là mở tệp khác, nên không khởi động gì ở bản này. */
+if (nguDaChon() && nguDaChon() !== NGU) moBanNgu(nguDaChon());
+else khoiDong();
+function khoiDong(){
 syncTheme();
 try { datNen(localStorage.getItem('mkp.nen')); } catch(e){}
 /* Khoá đã nhớ cũng đi qua timKhoa: hỏi máy chủ MỘT câu rồi mới vẽ trang, vì trang vẽ là
  * gửi cả loạt lời gọi. */
 timKhoa();
+}
 </script>
 </body>
 </html>

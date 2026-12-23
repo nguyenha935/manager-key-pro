@@ -7,6 +7,9 @@
 (function (global) {
   'use strict';
 
+  // NGU là thứ tiếng của chính bản trang này; internal/ngonngu đổi nó ở bản tiếng Anh.
+  var NGU = 'vi';
+
   // ----- Hàm nền dùng chung -------------------------------------------------
   //
   // Chín hàm này từng là bản chép NGUYÊN VĂN ở cả hai trang. Chúng ở đây vì
@@ -15,22 +18,50 @@
   function pad2(x) { return x < 10 ? '0' + x : '' + x; }
   function fmtInt(n) { return Number(n || 0).toLocaleString('vi-VN'); }
 
+  // so là số đếm kèm danh từ. Tiếng Việt không đổi danh từ theo số nên trang gốc viết
+  // thẳng; bản tiếng Anh gọi hàm này ở các đoạn khai trong ngonngu/en.json.
+  function so(n, mot, nhieu) { return fmtInt(n) + ' ' + (Number(n) === 1 ? mot : nhieu); }
+
+  // khoangGio viết một chu kỳ: 168 giờ đọc là 7 ngày.
+  function khoangGio(h) {
+    h = Number(h || 0);
+    return h >= 24 && h % 24 === 0 ? fmtInt(h / 24) + ' ngày' : fmtInt(h) + ' giờ';
+  }
+
+  // nutNgu là nút đổi thứ tiếng trên thanh điều hướng. Chữ của nó viết bằng thứ tiếng SẼ
+  // chuyển sang: người cần nút này là người không đọc được trang đang mở.
+  function nutNgu(cls) {
+    var sang = NGU === 'vi' ? 'en' : 'vi';
+    return '<button class="btn sm ghost nut-ngu' + (cls ? ' ' + cls : '') + '" onclick="chonNgu(\'' + sang + '\')" title="'
+      + (sang === 'en' ? 'English' : 'Ti\u1ebfng Vi\u1ec7t') + '">' + sang.toUpperCase() + '</button>';
+  }
+
   // cap viết hoa chữ cái đầu, bỏ qua thẻ và dấu đứng trước. Luật của dự án:
   // mọi câu hiển thị viết hoa chữ đầu.
   function cap(t) {
-    return String(t == null ? '' : t)
-      .replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, function (m, p, c) { return p + c.toUpperCase(); });
+    t = String(t == null ? '' : t);
+    // Tiếng Anh không viết hoa danh từ sau một con số: "18 credentials".
+    if (NGU !== 'vi' && /^\d/.test(t)) return t;
+    return t.replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, function (m, p, c) { return p + c.toUpperCase(); });
   }
+
+  // ngayThang viết ngày và tháng. Bản tiếng Anh ghi tên tháng: 05/04 với người đọc tiếng
+  // Anh là hai ngày khác nhau tuỳ nước.
+  function ngayThang(d) {
+    return NGU === 'vi' ? pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1)
+      : d.getDate() + ' ' + d.toLocaleDateString('en-US', { month: 'short' });
+  }
+  function ngayDu(d) { return ngayThang(d) + (NGU === 'vi' ? '/' : ' ') + d.getFullYear(); }
 
   function fmtShortDate(ts) {
     if (!ts) return '-';
     var d = new Date(Number(ts));
-    return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + ' '
+    return ngayThang(d) + ' '
       + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
 
   function fmtDay(ts) {
-    if (Number(ts) > 0) return new Date(Number(ts)).toLocaleDateString('vi-VN');
+    if (Number(ts) > 0) return ngayDu(new Date(Number(ts)));
     return Number(ts) === -1 ? 'Không hết hạn' : '-';
   }
 
@@ -178,8 +209,10 @@
     }).join('') + '</span>';
   }
 
-  function thongTinKey(i) {
+  // v là khung nhìn hạn mức của key: key không đặt tốc độ riêng thì gói đang phục vụ quyết định.
+  function thongTinKey(i, v) {
     i = i || {};
+    var goi = ((v && v.plans) || []).filter(function (g) { return g.group_id === v.serving_plan; })[0] || {};
     var models = i.models || [], ips = i.ips || [], nha = i.providers || [];
     var o = function (nhan, giaTri, rong) {
       return '<div' + (rong ? ' class="rong"' : '') + '><dt>' + nhan + '</dt><dd>' + giaTri + '</dd></div>';
@@ -199,7 +232,8 @@
       + o('Hạn key', fmtDay(i.expires_at) + (hetHan ? ' ' + pill('Đã hết hạn', 'bad') : ''))
       + o('Tạo lúc', fmtDay(i.created_at))
       + o('Dùng cuối', i.last_used_at ? fmtAgo(i.last_used_at) : 'Chưa dùng')
-      + o('Giới hạn tốc độ', Number(i.rpm) > 0 ? fmtInt(i.rpm) + ' request/phút' : 'Không giới hạn')
+      + o('Giới hạn tốc độ', Number(i.rpm) > 0 ? fmtInt(i.rpm) + ' request/phút'
+        : Number(goi.rpm) > 0 ? fmtInt(goi.rpm) + ' request/phút theo gói' : 'Không giới hạn')
       + o('Hết gói thì trừ ví', i.overflow_to_wallet ? 'Bật' : 'Tắt')
       + (Number(i.bound_credentials) > 0
         ? o('Credential gán cố định', fmtInt(i.bound_credentials) + ' credential') : '')
@@ -286,7 +320,7 @@
     if (!n) return '';
     var d = new Date(n);
     var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
-    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' +
+    return ngayThang(d) + ' ' +
       pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
@@ -298,7 +332,7 @@
     if (!n) return '';
     var d = new Date(n);
     var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
-    if (Number(bucketMs || 0) >= 86400000) return pad(d.getDate()) + '/' + pad(d.getMonth() + 1);
+    if (Number(bucketMs || 0) >= 86400000) return ngayThang(d);
     return pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
 
@@ -503,7 +537,7 @@
       // Vùng trỏ phủ trọn cung, cả phần khe: rê chuột dọc vòng không rơi vào
       // khoảng trống giữa hai cung mà làm thẻ nổi tắt rồi bật.
       hits += '<path class="donut-hit" data-donut-i="' + i + '" d="' + arcPath(a, b) + '"/>';
-      var chu = cap(it.label) + ' ' + sharePct(it, total, 1), tag = open && it.row ? 'button' : 'span';
+      var chu = it.label + ' ' + sharePct(it, total, 1), tag = open && it.row ? 'button' : 'span';
       keys += '<' + tag + (tag === 'button' ? ' type="button"' : ' tabindex="0"') + ' class="donut-key' + act
         + '" data-donut-i="' + i + '" style="--c:' + it.color + '" title="' + esc(chu) + '"><i></i><span>'
         + esc(chu) + '</span></' + tag + '>';
@@ -811,6 +845,12 @@
   }
 
   global.Shared = {
+    NGU: NGU,
+    so: so,
+    ngayThang: ngayThang,
+    ngayDu: ngayDu,
+    nutNgu: nutNgu,
+    khoangGio: khoangGio,
     stackedBars: stackedBars,
     MICRO: MICRO,
     thietBi: thietBi,

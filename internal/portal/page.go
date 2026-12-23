@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/ui"
 	"github.com/nguyenha935/manager-key-pro/internal/webshared"
@@ -46,25 +47,26 @@ const settingTelegramBotUsername = "telegram_bot_username"
 
 var (
 	pageOnce sync.Once
-	pageBase string
+	pageBase map[string]string
 )
 
 // pageWithLabels thay bảng dịch vào tệp trang, đúng một lần: bảng dịch là hằng
 // số của bản dựng nên dựng lại ở mỗi lần mở trang chỉ tốn việc mà không đổi
 // kết quả.
-func pageWithLabels() string {
+func pageWithLabels(ngữ string) string {
 	pageOnce.Do(func() {
 		// Thay bằng cả CÂU LỆNH gán, không chỉ bằng khối JSON: một khối JSON
 		// đặt trần vào giữa mã nguồn là câu lệnh không hợp lệ, và khi đó cả
 		// trang trắng chứ không chỉ hỏng mấy cái nhãn.
-		pageBase = strings.Replace(pageTemplate, errCodesPlaceholder,
+		trang := strings.Replace(pageTemplate, errCodesPlaceholder,
 			"ERR_LABELS = "+string(outcome.LabelsJSON())+";", 1)
 		// Lớp hàm dùng chung thay SAU bảng dịch, để phép thay ở trên chỉ với
 		// tới chỗ dành sẵn của chính trang này.
-		pageBase = strings.Replace(pageBase, sharedPlaceholder, webshared.JS(), 1)
-		pageBase = strings.Replace(pageBase, sharedCSSPlaceholder, webshared.CSS(), 1)
+		trang = strings.Replace(trang, sharedPlaceholder, webshared.JS(), 1)
+		trang = strings.Replace(trang, sharedCSSPlaceholder, webshared.CSS(), 1)
+		pageBase = map[string]string{ngonngu.Việt: trang, ngonngu.Anh: ngonngu.Trang(trang)}
 	})
-	return pageBase
+	return pageBase[ngữ]
 }
 
 // index phục vụ trang người dùng.
@@ -87,7 +89,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		// MỖI lần mở trang, giống hai giá trị trên.
 		bgPlaceholder, ui.StyleFor(s.setting(ui.SettingBackground, ui.DefaultBackground), base,
 			ui.BackgroundVersion(s.db)),
-	).Replace(pageWithLabels())
+	).Replace(pageWithLabels(ngônNgữCủa(r)))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

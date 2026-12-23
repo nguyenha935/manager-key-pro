@@ -27,6 +27,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -358,6 +359,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.URL.Path = strings.TrimPrefix(path, prefix)
 		}
 	}
+	// Các đường API mà plugin tự phục vụ nói bằng thứ tiếng chung của hệ, không theo
+	// trình duyệt: người gọi chúng là một chương trình.
+	if s.đườngCủaTrang(r) {
+		w.Header().Set(tiêuĐềNgữ, ngônNgữCủa(r))
+	}
 	if !gatedByScreen(r) {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -557,14 +563,20 @@ func (s *Server) referralConfig() account.ReferralConfig {
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
+	thân, err := json.Marshal(body)
+	if err == nil {
+		if w.Header().Get(tiêuĐềNgữ) == ngonngu.Anh {
+			thân = ngonngu.JSON(thân)
+		}
+		w.WriteHeader(status)
+		_, err = w.Write(append(thân, '\n'))
+	}
+	if err != nil {
 		log.Printf("[mkp] ghi câu trả lời cổng người dùng: %v", err)
 	}
 }
 
-// writeErr trả một lỗi cho trình duyệt. Câu chữ tiếng Việt vì người đọc nó là
-// khách hàng, không phải người vận hành.
+// writeErr trả một lỗi cho trình duyệt.
 func writeErr(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
