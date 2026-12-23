@@ -88,7 +88,7 @@ MKP dùng giao diện plugin của CPA, không vá CPA.
 
 - Chuỗi key và khoá nguồn mã hoá AES-256-GCM. Mật khẩu băm argon2id.
 - Mặc định không lưu hội thoại. Bật ghi nội dung thì tự xoá sau thời hạn bạn đặt.
-- Trang công bố điền sẵn mẫu Cloudflare Tunnel, Caddy và nginx cho máy của bạn, đã chặn đường quản trị của CPA.
+- Tab Trang người dùng điền sẵn mẫu Cloudflare Tunnel, Caddy và nginx cho máy của bạn, đã chặn đường quản trị của CPA.
 - Sao lưu bằng một nút, chạy được khi hệ đang phục vụ. Plugin cũng tự chụp một bản trước mỗi lần nâng dữ liệu.
 - Mọi thay đổi về giá, gói, key và ví được ghi vào sổ thao tác.
 

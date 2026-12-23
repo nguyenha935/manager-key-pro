@@ -88,7 +88,7 @@ MKP uses CPA's plugin interface and does not patch CPA.
 
 - Key strings and source keys are encrypted with AES-256-GCM. Passwords are hashed with argon2id.
 - Conversations are not stored by default. If you turn on content logging, it is deleted after the time you set.
-- The Publishing page fills in Cloudflare Tunnel, Caddy and nginx samples for your machine, with CPA's management routes blocked.
+- The Customer portal tab fills in Cloudflare Tunnel, Caddy and nginx samples for your machine, with CPA's management routes blocked.
 - Backup is one button and works while the service runs. A copy is also taken before each data upgrade.
 - Changes to prices, plans, keys and wallets are written to an audit log.
 
