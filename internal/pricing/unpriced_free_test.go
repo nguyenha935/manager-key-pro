@@ -17,7 +17,7 @@ func TestPhanKhongCongDemTheoTungModel(t *testing.T) {
 			t.Fatalf("dựng dữ liệu thử: %v", err)
 		}
 	}
-	exec(`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u1','ha','REF1',1)`)
+	exec(`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u1','an','REF1',1)`)
 	exec(`INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
 		VALUES ('k1','u1','hash',X'00',X'00',1,1)`)
 

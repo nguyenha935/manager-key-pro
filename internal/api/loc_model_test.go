@@ -23,7 +23,7 @@ func TestLogsLocModelKhopCaHaiTen(t *testing.T) {
 			t.Fatalf("dựng dữ liệu thử: %v", errExec)
 		}
 	}
-	exec(`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u1','ha','REF1',?)`, now)
+	exec(`INSERT INTO users (id, username, referral_code, created_at) VALUES ('u1','an','REF1',?)`, now)
 	exec(`INSERT INTO keys (id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
 		VALUES ('k1','u1','hash',X'00',X'00',?,?)`, now, now)
 	for i, r := range []struct{ id, requested, resolved, outcome string }{
