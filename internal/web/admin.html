@@ -502,8 +502,7 @@ let _liveTimers = [];
 /* Mỗi nhịp chờ lượt trước về rồi mới gửi lượt mới, và nghỉ khi tab bị ẩn.
  * Bản trước gửi đều tay bất kể lượt trước: ngày 2026-11-13 khối thống kê tốn
  * ba tới năm giây mà nhịp là ba giây, các lượt chồng lên nhau, hai tab mở cả
- * ngày gửi 12.635 lượt, và từ 14:08 tới 14:19 plugin nghẽn tới mức khách nhận
- * 401. */
+ * ngày gửi hơn mười nghìn lượt, và plugin nghẽn tới mức khách nhận 401. */
 function liveEvery(ms, fn){
   let dangChay = false;
   const id = setInterval(async () => {
@@ -3357,11 +3356,10 @@ function quotaKhoaDo(provider, baseURL){
 /* quotaProbeable nói CREDENTIAL NÀY có đường dò không, và nó nhận cả credential
  * chứ không chỉ tên nhà cung cấp.
  *
- * VÌ SAO PHẢI LÀ TỪNG CREDENTIAL. Đo trên máy thật: cả 17 credential mang tên
- * nhà cung cấp "claude" đều là claude:apikey trỏ vào reseller, không một cái
- * nào là Claude OAuth. Bản trước hỏi theo tên nhà cung cấp nên hiện nút Dò hạn
- * mức cho cả 17 hàng, mời người vận hành bấm một đường /api/oauth/usage không
- * bao giờ ra số. Nay khoá nào đòi OAuth thì credential phải thật là dạng oauth
+ * VÌ SAO PHẢI LÀ TỪNG CREDENTIAL. Credential mang tên nhà cung cấp "claude" có
+ * thể khai bằng api-key chứ không phải OAuth. Bản trước hỏi theo tên nhà cung cấp
+ * nên hiện nút Dò hạn mức cho cả những hàng ấy, mời người vận hành bấm một đường
+ * /api/oauth/usage không bao giờ ra số. Nay khoá nào đòi OAuth thì credential phải thật là dạng oauth
  * mới coi là dò được. */
 function quotaProbeable(a){
   const khoa = quotaKhoaDo(a && a.provider, a && a.base_url);
@@ -3476,8 +3474,7 @@ function pricingCredTab(providers){
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một. Cột Lượt gọi đếm lượt CPA gọi lên nhà cung cấp bằng credential này, dạng thành công / lỗi.</p>'
     /* KHÔNG có cột hạn mức ở đây. Hạn mức thuộc phần chọn credential của từng
      * key, nơi con số ấy được dùng để đặt trần; bảng này là danh mục credential
-     * của máy chủ. Em từng thêm một cột hạn mức vào đây mà không ai yêu cầu, và
-     * chính nó gây lỗi giao diện. */
+     * của máy chủ. Bản trước có cột ấy và nó gây lỗi giao diện. */
     /* THỨ TỰ Ở ĐÂY PHẢI KHỚP THỨ TỰ CÁC Ô td Ở TRÊN. Đợt trước đổi chỗ hai ô
      * mà để nguyên hàng này, nên "Nguồn phát hiện" đứng trên ô hệ số và ngược
      * lại: cột nào cũng sai nội dung, và tiêu đề căn phải nằm trên nội dung
@@ -5293,14 +5290,17 @@ function portalGuide(p, apiPort, apiAddr, s){
   const atRoot = path === '/';
   const re = '^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|$)';
   const mode = p.tunnel_mode || 'off';
+  // Trang và đường quản trị của CPA không đi ra Internet: CPA thấy lượt qua proxy hay tunnel trên
+  // cùng máy là lượt gọi từ chính máy, nên allow-remote không chặn được.
+  const adminRe = '^/(management\\.html|v0/management|v8/management|v0/resource)(/|$)';
   // Đường Gemini Live: đúng đường của Google, kể cả dạng có tiền tố phiên bản.
   const liveRe = '^(/v1(alpha|beta))?/ws/google\\.ai\\.generativelanguage\\.';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain,
     cfSvc: 'sudo cloudflared service install\nsudo systemctl restart cloudflared',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://'+api+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy '+api+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://'+api+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+adminRe+'\n    service: http_status:404\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://'+api+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@admin path /management.html /v0/management* /v8/management* /v0/resource*\n\thandle @admin {\n\t\trespond 404\n\t}\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy '+api+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location ~ '+adminRe+' { return 404; }\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://'+api+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     nginxCmd: 'sudo nginx -t && sudo systemctl reload nginx\nsudo certbot --nginx -d '+domain,
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
@@ -5312,7 +5312,7 @@ function portalGuide(p, apiPort, apiAddr, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/rerank</span>, <span class="mono">/v2/rerank</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings, Rerank, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có bốn đường ấy; plugin tự phục vụ chúng.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/rerank</span>, <span class="mono">/v2/rerank</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Trang quản trị của CPA bị chặn ở mọi mẫu; mở nó từ xa bằng <span class="mono">ssh -L '+port+':'+api+' &lt;máy chủ&gt;</span> rồi vào <span class="mono">http://127.0.0.1:'+port+'/management.html</span>. Embeddings, Rerank, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có bốn đường ấy; plugin tự phục vụ chúng.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'

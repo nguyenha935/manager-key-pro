@@ -15,7 +15,7 @@ const SecretBytes = 32
 // phải làm: người gặp nó thường là người vừa cài xong và chưa đọc tài liệu.
 var (
 	// ErrSecret: chưa đặt khoá, hoặc khoá đặt sai dạng.
-	ErrSecret = errors.New("chưa có khoá mã hoá dùng được. Đặt encryption_key (64 ký tự hex, tạo bằng lệnh openssl rand -hex 32) trong cấu hình plugin manager-key-pro của CPA rồi khởi động lại CPA")
+	ErrSecret = errors.New("chưa có khoá mã hoá dùng được. Đặt encryption_key (64 ký tự hex, tạo bằng lệnh openssl rand -hex 32) trong cấu hình plugin manager-key-pro của CPA rồi khởi động lại CPA. Khai env:TÊN thì biến ấy phải đặt cho dịch vụ hoặc container chạy CPA")
 	// ErrSecretMismatch: khoá đúng dạng nhưng không giải được bản mã.
 	ErrSecretMismatch = errors.New("khoá mã hoá đang dùng không giải được dữ liệu đã lưu. Đặt lại đúng encryption_key đã dùng lúc tạo rồi khởi động lại CPA")
 )

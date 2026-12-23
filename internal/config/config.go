@@ -26,8 +26,11 @@ import (
 type Config struct {
 	DBPath        string `yaml:"db_path"`
 	EncryptionKey string `yaml:"encryption_key"` // hex, hoặc "env:TÊN" để đọc từ biến môi trường
-	PortalListen  string `yaml:"portal_listen"`  // ví dụ "127.0.0.1:8788"
-	CPAConfigPath string `yaml:"cpa_config_path"`
+	// EncryptionKeyEnv là TÊN biến môi trường khai ở encryption_key, để câu báo thiếu
+	// khoá nói đúng biến nào đang rỗng.
+	EncryptionKeyEnv string `yaml:"-"`
+	PortalListen     string `yaml:"portal_listen"` // ví dụ "127.0.0.1:8788"
+	CPAConfigPath    string `yaml:"cpa_config_path"`
 }
 
 // Parse giải mã khối YAML thô CPA gửi trong plugin.register.
@@ -65,7 +68,8 @@ func Parse(raw string) (Config, error) {
 		// gõ sai trong cấu hình thành một lần ngừng phục vụ toàn phần là cái
 		// giá không tương xứng. Khoá không dùng được đi ra /health thành
 		// secret_fault và ô tình trạng chuyển đỏ.
-		cfg.EncryptionKey = os.Getenv(strings.TrimPrefix(cfg.EncryptionKey, "env:"))
+		cfg.EncryptionKeyEnv = strings.TrimSpace(strings.TrimPrefix(cfg.EncryptionKey, "env:"))
+		cfg.EncryptionKey = os.Getenv(cfg.EncryptionKeyEnv)
 	}
 	// KHÔNG có khoá dự phòng, và KHÔNG từ chối khởi động vì thiếu khoá.
 	//

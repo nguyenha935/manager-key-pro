@@ -9,6 +9,8 @@
 //  - Sổ thao tác tìm và đếm trên cả sổ, không chỉ trên trang đang tải.
 //  - Bấm Sau nhanh hơn trang vẽ thì dừng ở trang cuối, không ra một trang trống.
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
 
 const loi = [];
@@ -59,6 +61,18 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   la('mẫu khi CPA chỉ nghe một địa chỉ', mau(), '192.0.2.7:8317');
   la('khách trong mạng gọi đúng địa chỉ ấy', /http:\/\/192\.0\.2\.7:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
   la('trang nằm ở gốc thì hướng dẫn nói ra', /đang nằm ở gốc/.test(trang('Địa chỉ API cho khách')), true);
+
+  /* ---- mẫu công bố không để trang quản trị của CPA ra Internet ---- */
+  diaChiAPI = '127.0.0.1:8317';
+  duongTrang = '/user';
+  await mo('portal');
+  const mauCua = async k => t.chay(`_guideSnips.${k}`);
+  for (const k of ['cfYml', 'caddy', 'nginx']) {
+    const m = await mauCua(k), chan = m.search(/management\\?\.html/), api = m.lastIndexOf('127.0.0.1:8317');
+    la(`mẫu ${k} chặn trang quản trị trước khi đẩy về CPA`, chan > 0 && chan < api && ['v0/management', 'v8/management', 'v0/resource'].every(d => m.includes(d)), true);
+  }
+  const taiLieu = fs.readFileSync(path.join(__dirname, '../../docs/CAI-DAT.md'), 'utf8');
+  for (const k of ['cfYml', 'caddy']) la(`tài liệu cài đặt mang đúng mẫu ${k}`, taiLieu.includes(await mauCua(k)), true);
 
   await mo('settings');
   const o = ['st-minpw', 'st-lock', 'st-ttl', 'st-authrpm'];

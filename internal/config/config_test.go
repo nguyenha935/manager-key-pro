@@ -183,3 +183,17 @@ func TestRegistrationMetadataCoversEveryKey(t *testing.T) {
 		}
 	}
 }
+
+// Biến môi trường khai trong encryption_key mà rỗng là chỗ vấp hay gặp nhất của bản cài mới: đặt
+// biến ở cửa sổ dòng lệnh chứ không ở dịch vụ chạy CPA. Tên biến phải theo được tới câu báo lỗi.
+func TestKhoaMaHoaTuBienMoiTruong(t *testing.T) {
+	t.Setenv("MKP_THU_KHOA", "")
+	cfg, err := Parse("encryption_key: env:MKP_THU_KHOA\n")
+	if err != nil || cfg.EncryptionKey != "" || cfg.EncryptionKeyEnv != "MKP_THU_KHOA" {
+		t.Errorf("biến rỗng: khoá %q, tên biến %q, lỗi %v", cfg.EncryptionKey, cfg.EncryptionKeyEnv, err)
+	}
+	t.Setenv("MKP_THU_KHOA", "gia-tri")
+	if cfg, _ = Parse("encryption_key: env:MKP_THU_KHOA\n"); cfg.EncryptionKey != "gia-tri" {
+		t.Errorf("biến có giá trị mà khoá = %q", cfg.EncryptionKey)
+	}
+}

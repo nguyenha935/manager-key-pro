@@ -3,6 +3,13 @@
 Plugin cho [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI): quản lý
 key của khách, ví, gói hạn mức, và tính tiền theo token.
 
+- **Cần**: CLIProxyAPI 8.1.2 trở lên, bản có plugin (không phải `_no-plugin`), trên Linux, macOS hoặc
+  Windows.
+- **Cài**: [docs/CAI-DAT.md](docs/CAI-DAT.md), từ kho plugin của CPA hoặc từ
+  [trang phát hành](https://github.com/nguyenha935/manager-key-pro/releases).
+- **Giấy phép**: [MIT](LICENSE).
+- **Báo lỗ hổng bảo mật**: [SECURITY.md](SECURITY.md), đừng mở issue công khai.
+
 Kiến trúc và lý do đằng sau từng quyết định nằm ở [ARCHITECTURE.md](ARCHITECTURE.md).
 Đọc tệp đó trước khi sửa bất cứ thứ gì trên đường tiền.
 
@@ -60,6 +67,10 @@ scripts/rollback-plugin --prev        # lùi một bước
 scripts/verify-prod                   # hỏi các bất biến trên tệp dữ liệu thật, rồi in số đo
 ```
 
+Các kịch bản này viết cho máy chạy CPA bằng `systemd --user` ở `/root/cliproxyapi`; máy
+khác thì đặt `LIVE`, `SERVICE`, `DB`. Cài thường thì theo
+[docs/CAI-DAT.md](docs/CAI-DAT.md), không cần chúng.
+
 Đang có sự cố thì gọi thẳng `scripts/deploy-plugin`: nó làm y như vậy mà không chờ, nên cắt
 mọi lượt khách đang chạy.
 
@@ -96,7 +107,8 @@ bin/mkpctl create-key    --db <tệp> --secret-env <TÊN BIẾN> --user <mã>
 ```
 
 Khoá mã hoá chỉ nhận qua biến môi trường, không nhận trên dòng lệnh: dòng lệnh
-đi vào lịch sử shell.
+đi vào lịch sử shell. Trang quản trị vào bằng khoá quản trị của CPA; `init-admin` chỉ tạo
+một tài khoản trang người dùng mang nhãn admin, cài thường không cần chạy.
 
 Dựng lại `mkpctl` sau mỗi lần cập nhật plugin. Nó chỉ làm việc với tệp dữ liệu đúng
 bậc lược đồ của mình: lệch bậc thì dừng và không đổi gì, còn việc nâng bậc là của

@@ -195,6 +195,9 @@ func (a *App) Boot(cfg config.Config) error {
 	// cần nó, và dừng cả plugin vì một tính năng là đổi một phiền toái lấy một
 	// lần ngừng phục vụ. Hai tuyến cần khoá sẽ tự báo lý do.
 	secret, fault := đọcKhoáMãHoá(db, cfg.EncryptionKey)
+	if cfg.EncryptionKey == "" && cfg.EncryptionKeyEnv != "" {
+		fault = "khoá mã hoá rỗng: biến môi trường " + cfg.EncryptionKeyEnv + " chưa có trong tiến trình CPA"
+	}
 	a.Secret = secret
 	a.SecretFault = fault
 	if fault != "" {
@@ -383,8 +386,8 @@ func (a *App) firstRefresh(ctx context.Context) {
 //
 // Đo được trên máy thật: 194 lần dò hạn mức thất bại trong 180 giây trên đúng
 // hai credential, tức 3.880 một giờ, trong khi một vòng năm phút chỉ cho 12 một
-// giờ. Khoảng 160 vòng đang cùng chạy. Máy chủ theo dõi cả thư mục xác thực, mà
-// 109 credential codex làm mới token liên tục, nên số lần nạp lại rất lớn.
+// giờ. Rất nhiều vòng đang cùng chạy. Máy chủ theo dõi cả thư mục xác thực, mà
+// các credential OAuth làm mới token liên tục, nên số lần nạp lại rất lớn.
 //
 // Vòng sáu giờ đã rò y như vậy từ trước bản này và không ai thấy, vì mọi việc
 // nó làm đều có khoảng nghỉ riêng: nhiều vòng cùng gọi thì các lời gọi thừa bị
@@ -502,10 +505,8 @@ func (a *App) quétGóiChờXoá() {
 // sổ đã sang lượt khác: con số trên màn hình luôn già hơn thực tế, và một trần
 // phần trăm dựa vào nó sẽ chặn sai chiều.
 //
-// Năm phút một lượt, mỗi lượt nhiều nhất tám credential. Máy này có 151
-// credential OAuth, nên một lượt quét nguội hết cả đàn mất khoảng mười chín
-// lượt, tức gần chín mươi lăm phút, với nhịp trung bình chưa tới hai lời gọi
-// một phút. Ở trạng thái ổn định phần lớn lượt chỉ gọi vài credential: quota.anyDue
+// Năm phút một lượt, mỗi lượt nhiều nhất tám credential, nên cả đàn được quét
+// dần qua nhiều lượt với nhịp trung bình chưa tới hai lời gọi một phút. Ở trạng thái ổn định phần lớn lượt chỉ gọi vài credential: quota.anyDue
 // cho đi khi con số đã qua mốc làm mới của nhà cung cấp hoặc đã cũ, và credential nằm
 // yên thì sáu giờ mới tính là cũ.
 const (
@@ -824,7 +825,7 @@ type pickPayload struct {
 // VÀ BẢN ĐẦU CỦA DÒNG NÀY CŨNG KHÔNG PHÂN BIỆT ĐƯỢC HAI CHUYỆN. Nó chỉ ghi khi
 // ĐỌC ĐƯỢC vé, nên không có dòng nào lại nhất quán với cả "chưa lượt nào đi
 // qua cổng chọn" và "có đi qua mà vé không tới". Đúng ca ấy đã xảy ra: sau
-// bản 0a5a91e, 63 hàng danh mục được nuôi sau khi khởi động lại — tức cổng
+// một bản trước, nhiều hàng danh mục được nuôi sau khi khởi động lại — tức cổng
 // chọn CÓ chạy và CÓ rút được chuỗi key từ tiêu đề — mà không một dòng vé nào.
 // Nên dòng này nay nổ cả hai chiều, và chiều âm kể luôn TÊN các tiêu đề nhận
 // được: đó là thứ trả lời ngay "vé có nằm trong bộ tiêu đề không".
