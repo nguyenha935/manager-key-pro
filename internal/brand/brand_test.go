@@ -78,11 +78,32 @@ func TestAssetAcceptsFullRequestPaths(t *testing.T) {
 	}
 }
 
+// Logo stands alone on a background nobody here controls: the CPA panel in either
+// theme, the plugin store, a browser tab. It must carry both colours, and must
+// not depend on the system colour scheme.
+func TestLogoReadableOnAnyBackground(t *testing.T) {
+	data, ct, ok := Asset(Logo)
+	if !ok || ct != "image/svg+xml" {
+		t.Fatalf("Asset(%q) = %q, %v", Logo, ct, ok)
+	}
+	svg := string(data)
+	if !strings.Contains(svg, `fill="#FFFFFF"`) || !strings.Contains(svg, `fill="#000000"`) {
+		t.Error("the logo does not carry both black and white, so it disappears on one theme")
+	}
+	if strings.Contains(svg, "prefers-color-scheme") {
+		t.Error("the logo follows the system colour scheme, which is not the panel's theme")
+	}
+	if png, _, ok := Asset("logo-512.png"); !ok || !bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Error("logo-512.png, the image the plugin store shows, is missing or not a PNG")
+	}
+}
+
 func TestNamesListsEveryVariant(t *testing.T) {
 	got := strings.Join(Names(), " ")
 	for _, want := range []string{
 		"pearl-black.svg", "pearl-white.svg",
 		"pearl-black-512.png", "pearl-white-512.png",
+		"logo.svg", "logo-512.png",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Names() missing %s (got %s)", want, got)

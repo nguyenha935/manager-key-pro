@@ -8,9 +8,8 @@ import "github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 // thay chỗ trống lúc phục vụ. Bản trước để trang tự gõ cứng "v1", nên mã nguồn
 // khai 0.5.0 mà trang vẽ v1 và không phép kiểm nào thấy.
 //
-// Đổi ở đây thì phải đổi kèm hai chỗ NGOÀI kho: tag của kho, và trường
-// "version" của mục manager-key-pro trong registry.json ở kho
-// nguyenha935/cliproxy-plugins.
+// Đổi ở đây thì tag phát hành phải là đúng con số này: kho plugin của CPA lấy
+// phiên bản từ tag của bản phát hành mới nhất.
 const Version = "1.5.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
@@ -19,8 +18,8 @@ const Version = "1.5.0"
 // của CPA: nó tự đọc chúng, plugin thì không.
 func RegistrationMetadata() map[string]any {
 	khai := khaiPlugin()
-	// Panel của CPA không có tiếng Việt, và lúc khai plugin thì chưa mở tệp dữ liệu nên chưa
-	// biết hệ dùng thứ tiếng nào: chữ trong khung cấu hình luôn là tiếng Anh.
+	// Bản khai chỉ mang được một thứ tiếng cho mọi người dùng panel, và lúc khai thì chưa mở tệp
+	// dữ liệu nên chưa biết hệ dùng thứ tiếng nào: chữ trong khung cấu hình luôn là tiếng Anh.
 	for _, ô := range khai["ConfigFields"].([]map[string]any) {
 		ô["Description"] = ngonngu.Dịch(ô["Description"].(string))
 	}
@@ -68,7 +67,7 @@ func khaiPlugin() map[string]any {
 			{
 				"Name":        "encryption_key",
 				"Type":        "string",
-				"Description": "Khóa AES-256 để reveal key. 64 ký tự hex, hoặc env:TÊN_BIẾN. BẮT BUỘC đặt trước khi dùng thật.",
+				"Description": "Mã hoá key của khách và khoá nhà cung cấp trong tệp dữ liệu. 64 ký tự hex, hoặc env:TÊN_BIẾN để đọc từ biến môi trường. Bắt buộc: thiếu nó thì không tạo được key. Giữ một bản sao, vì mất nó thì key đã lưu không xem lại được.",
 			},
 			{
 				"Name":        "portal_listen",

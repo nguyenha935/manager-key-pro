@@ -1,8 +1,10 @@
+<p align="center"><img src="internal/brand/assets/logo.svg" width="96" alt="Logo Manager Key Pro"></p>
+
 <h1 align="center">Manager Key Pro</h1>
 
 <h3 align="center">Bán API từ chính CLIProxyAPI của bạn</h3>
 
-<p align="center">Khách tự đăng ký, nạp ví, mua gói và nhận key.<br>
+<p align="center">Khách tự đăng ký, mua gói bằng ví và nhận key ngay.<br>
 Bạn đặt hạn mức, đặt giá, và thấy từng lượt gọi tốn bao nhiêu.</p>
 
 <p align="center"><a href="#cài-đặt"><b>Cài trong 3 bước</b></a> · <a href="docs/CAI-DAT.md">Hướng dẫn đầy đủ</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Bản phát hành</a> · <a href="README.md">English</a></p>

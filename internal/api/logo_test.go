@@ -20,7 +20,7 @@ const resourcePrefix = "/v0/resource/plugins/manager-key-pro"
 //
 //	/plugins/manager-key-pro/brand                404
 //	/v0/management/plugins/manager-key-pro/brand  401, đòi khoá quản trị
-//	/v0/resource/plugins/manager-key-pro/brand    200 image/svg+xml, 2029 byte
+//	/v0/resource/plugins/manager-key-pro/brand    200 image/svg+xml
 //
 // Panel vẽ logo bằng một thẻ ảnh, mà thẻ ảnh không gửi được khoá quản trị, nên
 // đường /v0/management cũng vô dụng dù nó tồn tại. Chỉ một đường dùng được.

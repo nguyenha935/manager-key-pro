@@ -1,8 +1,10 @@
+<p align="center"><img src="internal/brand/assets/logo.svg" width="96" alt="Manager Key Pro logo"></p>
+
 <h1 align="center">Manager Key Pro</h1>
 
 <h3 align="center">Sell API access from your own CLIProxyAPI</h3>
 
-<p align="center">Customers sign up, top up, buy a plan and get a key by themselves.<br>
+<p align="center">Customers sign up, buy a plan from their wallet and get a key by themselves.<br>
 You set the quotas and prices, and see what every request cost.</p>
 
 <p align="center"><a href="#install"><b>Install in 3 steps</b></a> · <a href="docs/INSTALL.md">Full guide</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Releases</a> · <a href="README.vi.md">Tiếng Việt</a></p>

@@ -707,12 +707,12 @@ func brandAsset(a *App, c *Ctx) (any, error) {
 	// Tên tệp đi qua tham số truy vấn chứ không qua đường dẫn: máy chủ từ chối
 	// mọi tuyến có tham số trên đường dẫn.
 	//
-	// Thiếu tên thì trả bản tự đổi mực. Trường Logo trong metadata đăng ký là
+	// Thiếu tên thì trả logo đặc nền. Trường Logo trong metadata đăng ký là
 	// một đường dẫn trần, và panel có thể bỏ phần truy vấn khi dựng lại địa
 	// chỉ, nên tuyến này phải trả lời được cả khi không ai nói tên tệp.
 	name := c.Str("name")
 	if name == "" {
-		name = brand.AutoMark
+		name = brand.Logo
 	}
 	data, contentType, ok := brand.Asset(name)
 	if !ok {
