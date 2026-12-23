@@ -96,6 +96,8 @@ func TestDieuChinhViKhongDoiUserNap(t *testing.T) {
 		{khách.ID, 100, "recharge", 100, 100, 110},
 		{mời.ID, -100, "adjust", 100, 100, 10},
 		{khách.ID, 5, "adjust", 100, 105, 10},
+		// Trừ khoản chưa từng nạp mà quên chọn loại: không ăn vào tiền người khác đã nạp.
+		{mời.ID, -10, "recharge", 100, 105, 0},
 	} {
 		ghi("/users/recharge", fmt.Sprintf(`{"user_id":%q,"amount":%d,"reason":%q}`, b.ai, b.đô*đô, b.lýDo))
 		_, body := call(t, app, "GET", "/stats", nil)
