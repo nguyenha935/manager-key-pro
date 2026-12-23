@@ -288,8 +288,8 @@ func auditList(a *App, c *Ctx) (any, error) {
 		}
 	}
 	if q := c.Str("q"); q != "" {
-		clauses = append(clauses, "actor || ' ' || action || ' ' || detail || ' ' || key_id || ' ' || user_id || ' ' || ip LIKE ?")
-		args = append(args, "%"+q+"%")
+		clauses = append(clauses, "instr(lower(actor || ' ' || action || ' ' || detail || ' ' || key_id || ' ' || user_id || ' ' || ip), lower(?)) > 0")
+		args = append(args, q)
 	}
 	if from := c.Int("from", 0); from > 0 {
 		clauses = append(clauses, "created_at >= ?")

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +63,25 @@ func TestSoThaoTacTimTrenCaSo(t *testing.T) {
 	// đường chọn mục khác.
 	if !slices.Equal(lọc.Actions, []string{"portal.login", "settings.set"}) {
 		t.Errorf("danh sách thao tác = %v", lọc.Actions)
+	}
+}
+
+// TestSoThaoTacTimChuNguyenVan: chữ trong sổ có cả % ("tầng 10%, 3%") lẫn _ (tên model),
+// nên ô tìm phải khớp đúng chữ đã gõ, và gõ dài mấy cũng là một lượt tìm chứ không phải lỗi.
+func TestSoThaoTacTimChuNguyenVan(t *testing.T) {
+	app := newTestApp(t)
+	for i, chi := range []string{"tầng 10%, 3%", "nạp $10", "nạp $100, số dư $110", "GPT_4x: vào $1 → $2", "gpt-4x: vào $1 → $2"} {
+		if _, err := app.DB.SQL().Exec(`INSERT INTO audit_log (actor, action, detail, created_at)
+			VALUES ('management', 'pricing.set', ?, ?)`, chi, i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for chữ, muốn := range map[string]int64{
+		"10%": 1, "%": 1, "_": 1, "gpt_4x": 1, "gpt-4x": 1, "GPT-4X": 1, "$10": 2,
+		strings.Repeat("x", 60_000): 0,
+	} {
+		if got := đọcSổ(t, app, "q="+url.QueryEscape(chữ)).Total; got != muốn {
+			t.Errorf("tìm %.20q ra %d dòng, muốn %d", chữ, got, muốn)
+		}
 	}
 }
