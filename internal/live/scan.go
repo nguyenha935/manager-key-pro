@@ -37,7 +37,13 @@ func (s *Service) targetMap() map[[2]string]extraprov.TargetRow {
 		return out
 	}
 	for _, tr := range rows {
-		out[[2]string{tr.UnitID, strings.ToLower(tr.Model)}] = tr
+		k := [2]string{tr.UnitID, strings.ToLower(tr.Model)}
+		// Bí danh đổi mỗi chữ hoa thường thì có hai hàng; hàng đang hiện trên trang thắng
+		// hàng chỉ còn để nhớ công tắc.
+		if old, ok := out[k]; ok && old.SeenAt > 0 && tr.SeenAt == 0 {
+			continue
+		}
+		out[k] = tr
 	}
 	return out
 }

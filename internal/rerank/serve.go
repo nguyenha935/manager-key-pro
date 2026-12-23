@@ -58,7 +58,7 @@ func (s *Service) candidates(model string) ([]candidate, string, error) {
 			continue
 		}
 		u, ok := byID[tr.UnitID]
-		if !ok {
+		if !ok || tr.OnlySwitch(u) {
 			continue
 		}
 		if !extraprov.MatchModel(u.Prefix, host.ForceModelPrefix, tr.Model, model) {

@@ -74,6 +74,7 @@ func TestCongTacSongQuaLucKhoaVangMat(t *testing.T) {
 		"bật lại sau khi về":            {{"ab", "-a", "b"}, {"", "", ""}, {"ab", "+a", "ab"}, {"", "", ""}, {"ab", "", "ab"}},
 		"bật lại ở chỗ khác":            {{"ab", "-a", "b"}, {"", "", ""}, {"a", "+*", "a"}, {"ab", "", "ab"}},
 		"sửa khối, bật lại, rồi sửa về": {{"ab", "-*", ""}, {"AB", "", ""}, {"AB", "+*", "ab"}, {"ab", "", "ab"}},
+		"sửa khối, tắt, rồi sửa về":     {{"abc", "-a", "bc"}, {"bc", "", "bc"}, {"BC", "", "bc"}, {"BC", "-*", ""}, {"bc", "", ""}},
 	} {
 		t.Run(tên, func(t *testing.T) {
 			db, _ := openTestDB(t)
