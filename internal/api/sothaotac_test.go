@@ -204,3 +204,22 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 		t.Errorf("sổ có %d dòng mang bí mật (%v)", bíMật, err)
 	}
 }
+
+// TestSoThaoTacGiaCuaTenNhieuNhan: một tên hiển thị mang hai nhãn liền nhau vẫn là một
+// model, nên lần lưu phải trả lời được và để lại đúng một dòng giá, một dòng sổ.
+func TestSoThaoTacGiaCuaTenNhieuNhan(t *testing.T) {
+	app := newTestApp(t)
+	seedBase(t, app.DB, "models.dev", "mimo-v2.5", 1, 2, 1)
+	status, body := call(t, app, "POST", "/pricing", []byte(`{"model":"MiMo V2.5 (Preview) (Free)","hold_multiplier":0}`))
+	if status != http.StatusOK {
+		t.Fatalf("POST /pricing trả %d: %s", status, body)
+	}
+	var giá, sổ int
+	if err := app.DB.SQL().QueryRow(`SELECT (SELECT COUNT(*) FROM pricing WHERE model = 'mimo-v2.5'),
+		(SELECT COUNT(*) FROM audit_log)`).Scan(&giá, &sổ); err != nil || giá != 1 || sổ != 1 {
+		t.Errorf("còn %d hàng giá và %d dòng sổ (%v), muốn 1 và 1", giá, sổ, err)
+	}
+	if r, muốn := dòngCuối(t, app), "POST /pricing: mimo-v2.5: hệ số hold (trống) → 0"; r.Detail != muốn {
+		t.Errorf("dòng sổ %q, muốn %q", r.Detail, muốn)
+	}
+}
