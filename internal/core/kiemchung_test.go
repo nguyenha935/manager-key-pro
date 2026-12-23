@@ -62,6 +62,8 @@ func TestVerifyProdSoTungDongCuaGoi(t *testing.T) {
 		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &trần, ScopeRefs: []string{"codex:" + credA}},
 		plans.Line{Dimension: plans.DimensionRequest, TotalAmount: &trần},
 	)
+	// verify-prod chỉ xét lượt chốt SAU mili giây gắn gói.
+	time.Sleep(2 * time.Millisecond)
 	h.chạyTrên("r1", credA, ứngViên(credA, "codex"))
 	h.chạyTrên("r2", credB, ứngViên(credB, "codex"))
 	h.chạyTrên("r3", credA, ứngViên(credA, "codex"))
