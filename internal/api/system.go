@@ -17,7 +17,6 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
-	"github.com/nguyenha935/manager-key-pro/internal/ui"
 	"github.com/nguyenha935/manager-key-pro/internal/web"
 )
 
@@ -682,16 +681,14 @@ func cpaSync(a *App, c *Ctx) (any, error) {
 
 // ------------------------------------------------------------- trang và ảnh
 
+// adminPage trả một tệp TĨNH, như nhau ở mọi lượt mở. Đường /v0/resource không có khoá
+// quản trị nào đứng trước, nên không số liệu hay cài đặt nào được đi qua nó; trang tự hỏi
+// phần ấy sau khi có khoá.
 func adminPage(a *App, c *Ctx) (any, error) {
-	values, errRead := readSettings(a)
-	if errRead != nil {
-		return nil, errRead
-	}
-	style := ui.StyleFor(values[ui.SettingBackground], routePrefix, ui.BackgroundVersion(a.DB))
 	return Response{
 		Status:      http.StatusOK,
 		ContentType: "text/html; charset=utf-8",
-		Body:        web.AdminHTMLWithBackground(style),
+		Body:        web.AdminHTML(),
 	}, nil
 }
 

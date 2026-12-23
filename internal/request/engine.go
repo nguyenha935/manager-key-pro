@@ -398,3 +398,14 @@ func (e *Engine) InFlight() int {
 	e.flows.Range(func(any, any) bool { n++; return true })
 	return n
 }
+
+// Hai chế độ log có giữ nội dung. Chế độ còn lại, và mọi giá trị khác, chỉ ghi số liệu.
+const (
+	logFull      = "full"
+	logErrorOnly = "error_only"
+)
+
+// giữNộiDung nói lượt này có chụp nội dung hỏi đáp hay không. Chế độ chỉ khi lỗi cũng phải
+// chụp ngay từ lúc nhận, vì lúc ấy chưa ai biết lượt có hỏng không; tới lúc chốt mà lượt
+// thành công thì bản chụp bị xoá trong cùng giao dịch.
+func (f *flow) giữNộiDung() bool { return f.LogMode == logFull || f.LogMode == logErrorOnly }

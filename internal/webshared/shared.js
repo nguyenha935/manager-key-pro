@@ -222,7 +222,7 @@
   var NHAN_CHE_DO_LOG = [
     ['normal', 'Bình thường'],
     ['full', 'Đầy đủ (ghi nội dung)'],
-    ['error_only', 'Chỉ khi lỗi'],
+    ['error_only', 'Chỉ khi lỗi (ghi nội dung lượt lỗi)'],
   ];
 
   function nhanDonVi(d) { return NHAN_DON_VI[d] || d || ''; }
@@ -262,6 +262,12 @@
     var credits = n / MICRO;
     return credits.toLocaleString('vi-VN',
       { maximumFractionDigits: Math.abs(credits) >= 1 ? 4 : 6 });
+  }
+
+  // money là số tiền kèm ký hiệu. Dấu âm đứng TRƯỚC ký hiệu: "$-5" đọc như một mã.
+  function money(v) {
+    var n = Number(v || 0);
+    return (n < 0 ? '\u2212$' : '$') + fmtMicro(Math.abs(n));
   }
 
   function fmtTokens(v) {
@@ -770,7 +776,10 @@
   // stackedBars vẽ cột chồng theo thời gian. series là các dãy cùng độ dài,
   // colors là màu từng dãy, labels là nhãn từng cột cho tooltip, trong là câu
   // hiện khi không có cột nào. Dùng chung cho trang quản trị và cổng người dùng.
+  // Màn hẹp vẽ trên khung hẹp hơn: hình co theo bề ngang, nên giữ khung rộng thì chữ
+  // trên trục còn 4px.
   function stackedBars(series, colors, h, w, labels, trong) {
+    if (global.innerWidth <= 760) { h = 200; w = 360; }
     var n = series[0] ? series[0].length : 0;
     if (!n) return '<div class="empty">' + esc(trong || 'Chưa có dữ liệu trong khoảng này') + '</div>';
     var pad = 34, gw = w - pad - 8, bw = gw / n, cao = h - 34;
@@ -781,7 +790,7 @@
       if (tong > lonNhat) lonNhat = tong;
     }
     var truc = chiaTruc(lonNhat), soKhoang = truc.dinh / truc.buoc;
-    var out = '<svg class="chart-canvas" viewBox="0 0 ' + w + ' ' + h + '" style="height:' + h + 'px">';
+    var out = '<svg class="chart-canvas" viewBox="0 0 ' + w + ' ' + h + '" style="height:auto">';
     for (var g = 0; g <= soKhoang; g++) {
       var y = 10 + cao * g / soKhoang;
       out += '<line x1="' + pad + '" x2="' + w + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="2 4"/>'
@@ -809,6 +818,7 @@
     oPhienThoiDiem: oPhienThoiDiem,
     esc: esc,
     fmtMicro: fmtMicro,
+    money: money,
     fmtTokens: fmtTokens,
     fmtVND: fmtVND,
     fmtWhen: fmtWhen,

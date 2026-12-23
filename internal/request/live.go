@@ -104,7 +104,7 @@ func (e *Engine) FinishLive(r LiveResult) {
 	if r.Refusal != "" && f.SchedulerRefusal == "" {
 		f.SchedulerRefusal = r.Refusal
 	}
-	if f.LogMode == "full" {
+	if f.giữNộiDung() {
 		f.ResponseBuf = []byte(r.ResponseNote)
 	}
 	f.UsageNote = r.UsageNote

@@ -321,7 +321,6 @@ func Registration() ([]byte, error) {
 	reg.Resources = []regResource{
 		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: "Trang quản trị"},
 		{Path: routePrefix + "/brand"},
-		{Path: routePrefix + "/ui/background/file"},
 	}
 	raw, errMarshal := json.Marshal(reg)
 	if errMarshal != nil {

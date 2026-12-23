@@ -434,6 +434,8 @@ func usersDeletePreflight(a *App, c *Ctx) (any, error) {
 		"counts":   counts,
 		"clean":    counts.Clean(),
 		"blockers": counts.Blockers(),
+		"lost":     counts.Lost(),
+		"kept":     counts.Kept(),
 	}
 	if isSystemUser(a, id) {
 		out["protected"] = true

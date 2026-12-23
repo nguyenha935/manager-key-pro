@@ -387,7 +387,13 @@ func (e *Engine) settle(f *flow, in finalInput) {
 			}
 		}
 
-		if f.LogMode == "full" {
+		if f.LogMode == logErrorOnly && verdict.Outcome == outcome.OK {
+			if _, errBody := tx.Exec(
+				`UPDATE request_bodies SET request_excerpt = '' WHERE request_id = ?`,
+				f.RequestID); errBody != nil {
+				return fmt.Errorf("bỏ bản chụp của lượt thành công: %w", errBody)
+			}
+		} else if f.giữNộiDung() {
 			body := in.Body
 			if body == "" {
 				body = string(f.ResponseBuf)

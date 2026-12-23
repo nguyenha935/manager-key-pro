@@ -86,7 +86,7 @@ func dựngCổngGói(db *store.DB, keyID, requested, resolved string, at int64)
 		}
 		out.choPhép[g.ID] = true
 		out.refs[g.ID] = refs
-		out.rpm[g.ID] = rpmCủaNhóm(g)
+		out.rpm[g.ID] = g.RPM()
 	}
 	// Mã của tầng gói chỉ được nói ra khi KHÔNG nhóm nào qua được. Còn một
 	// nhóm qua mà request vẫn bị từ chối thì lý do thật là hạn mức của nhóm ấy,
@@ -109,7 +109,7 @@ func xétMộtNhóm(db *store.DB, g plans.Group, requested, resolved string, at 
 
 	// RPM CỦA GÓI: ghi lúc bán từ lâu nhưng trước bản này không gate nào đọc.
 	// Nhóm đã hết lượt trong phút thì bỏ qua, như mọi phép chặn khác của gói.
-	if rpm := rpmCủaNhóm(g); rpm > 0 && !policy.PackageRPMRoom(g.ID, rpm) {
+	if rpm := g.RPM(); rpm > 0 && !policy.PackageRPMRoom(g.ID, rpm) {
 		return outcome.CodeRateLimited, nil, nil
 	}
 
@@ -206,18 +206,6 @@ func xétNguồn(db *store.DB, g plans.Group, requested, resolved string, at int
 		return outcome.CodePackageNoCredential, nil, nil
 	}
 	return "", refs, nil
-}
-
-// rpmCủaNhóm là số lượt mỗi phút của một nhóm gói. Mọi dòng của một grant chép
-// cùng một con số lúc gắn; lấy số nhỏ nhất khác 0 cho chắc trên dữ liệu sửa tay.
-func rpmCủaNhóm(g plans.Group) int {
-	rpm := 0
-	for _, m := range g.Members {
-		if m.PkgRPM > 0 && (rpm == 0 || m.PkgRPM < rpm) {
-			rpm = m.PkgRPM
-		}
-	}
-	return rpm
 }
 
 // credentialGhimCònDùng đọc tập credential admin đã GÁN CHO GÓI của nhóm và giữ

@@ -436,7 +436,7 @@ func (e *Engine) open(f *flow, in InterceptPayload, ip, path string) error {
 		// cho chế độ đầy đủ, nên hàng của chế độ thường giữ nội dung khách hàng
 		// vĩnh viễn, đúng ngược điều chế độ đó hứa.
 		excerpt := ""
-		if f.LogMode == "full" {
+		if f.giữNộiDung() {
 			excerpt = cap32(string(in.Body))
 		}
 		if _, err := tx.Exec(`
