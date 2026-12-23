@@ -232,3 +232,9 @@ func TestDichCauThat(t *testing.T) {
 		t.Errorf("số trong sổ thao tác: %s", ra)
 	}
 }
+
+func BenchmarkDichCauLa(b *testing.B) {
+	for i := range b.N {
+		_ = dịch("POST /keys/update: tên khách lạ số "+strconv.Itoa(i)+" → đổi hạn mức nào đó chưa ai dịch", 0, true)
+	}
+}

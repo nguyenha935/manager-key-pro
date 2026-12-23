@@ -398,11 +398,16 @@ var chữCủaNgười = map[string]bool{
 	"description": true, "request_excerpt": true, "response_excerpt": true, "from_user": true,
 	"plaintext": true, "auth_label": true, "failure_body": true, "telegram_name": true,
 	"telegram_username": true, "target_label": true,
+	"first_name": true, "last_name": true, "referred_by_name": true, "user": true, "email": true,
+	"alias": true, "model": true, "models": true, "config_path": true, "path": true, "trace_id": true,
 }
 
 // chữCóThểCủaNgười là các trường khi thì mang nhãn của MKP, khi thì mang chữ người dùng gõ:
 // chỉ đổi khi cả câu trùng khít một nhãn.
-var chữCóThểCủaNgười = map[string]bool{"name": true, "label": true, "note": true}
+var chữCóThểCủaNgười = map[string]bool{
+	"name": true, "label": true, "note": true, "plan": true, "package": true, "key": true,
+	"display_name": true, "profile_label": true, "key_from_label": true, "credential": true, "values": true,
+}
 
 // JSON dịch mọi chuỗi của một câu trả lời JSON. Thân không phải JSON thì đi nguyên.
 func JSON(thân []byte) []byte {
@@ -445,9 +450,12 @@ func đi(v any, trường string) any {
 			return en
 		}
 		if chữCóThểCủaNgười[trường] {
-			t := nạp()
-			if en, có := t.Câu[x]; có {
+			if en, có := nạp().Câu[x]; có {
 				return en
+			}
+			// Ghi chú do MKP ghép dịch được trọn; ghi chú người dùng gõ thì không, và giữ nguyên.
+			if ra := Dịch(x); trường == "note" && !cóDấu(ra) {
+				return ra
 			}
 			return x
 		}

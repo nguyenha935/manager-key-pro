@@ -1434,8 +1434,8 @@ function qbAddRow(prefix, line){
   const dim = line.dimension || line.unit || 'token';
   const tr = document.createElement('tr');
   tr.id = id;
-  tr.innerHTML = '<td>'+sel('', [['token','Token'],['request','Request'],['credit','Credit ($)']], dim).replace('id=""', 'class="'+prefix+'-dim"')+'</td>'
-    + '<td><input type="number" step="any" class="'+prefix+'-amt" placeholder="Trống = không giới hạn" value="'+(line.total_amount == null ? '' : quotaToInput(line.total_amount, dim))+'"></td>'
+  tr.innerHTML = '<td>'+sel('', [['token','Token'],['request','Request'],['credit','Credit ($)']], dim).replace('id=""', 'class="'+prefix+'-dim" style="min-width:104px"')+'</td>'
+    + '<td><input type="number" step="any" class="'+prefix+'-amt" style="min-width:96px" placeholder="Trống = không giới hạn" value="'+(line.total_amount == null ? '' : quotaToInput(line.total_amount, dim))+'"></td>'
     + '<td class="'+prefix+'-period-col"><select class="'+prefix+'-period" style="min-width:92px" onchange="qbPeriodChanged(this,\''+prefix+'\')">'+QB_PRESETS.map(p => '<option value="'+p[0]+'"'+(Number(period)===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'<option value="custom"'+(period > 0 && !preset ? ' selected' : '')+'>Tự nhập…</option></select>'
     + '<input type="number" class="'+prefix+'-period-custom" placeholder="Số giờ" style="margin-top:6px'+(period > 0 && !preset ? '' : ';display:none')+'" value="'+(period > 0 && !preset ? period : '')+'"></td>'
     + '<td><div style="display:flex;gap:8px;align-items:center;justify-content:space-between;min-width:132px"><input type="hidden" class="'+prefix+'-scope" value="'+esc(JSON.stringify(line.scope_models||[]))+'"><div class="'+prefix+'-scope-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'qbChonModelDong(\''+id+'\',\''+prefix+'\')')+'</div></td>'
@@ -2893,7 +2893,7 @@ async function showPackageForm(id){
     allowed_refs: (p.allowed_refs || []).slice(),
   };
   _pkGoc = null;
-  const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
+  const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 900,
     /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Đổi NỘI DUNG
      * là TẠO GÓI MỚI rồi cho gói này ngừng bán; đổi phần trưng bày thì lưu tại
      * chỗ (người vận hành chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
