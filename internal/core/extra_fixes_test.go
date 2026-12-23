@@ -227,7 +227,7 @@ func TestLiveTurnCompleteKhongUsageChotOK(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		var fin *int64
-		if err := h.db.SQL().QueryRow(`SELECT outcome, error_code, finalized_at FROM requests WHERE kind = 'live' ORDER BY started_at DESC LIMIT 1`).Scan(&outcome, &errCode, &fin); err == nil && fin != nil {
+		if err := h.db.SQL().QueryRow(`SELECT outcome, error_code, finalized_at FROM requests WHERE kind = 'live' ORDER BY started_at DESC, rowid DESC LIMIT 1`).Scan(&outcome, &errCode, &fin); err == nil && fin != nil {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -236,7 +236,7 @@ func TestLiveTurnCompleteKhongUsageChotOK(t *testing.T) {
 		t.Fatalf("lượt đã turnComplete thiếu usage bị chốt thành outcome=%q error_code=%q, muốn ok / rỗng", outcome, errCode)
 	}
 	var note string
-	_ = h.db.SQL().QueryRow(`SELECT token_note FROM settlements ORDER BY settled_at DESC LIMIT 1`).Scan(&note)
+	_ = h.db.SQL().QueryRow(`SELECT token_note FROM settlements ORDER BY settled_at DESC, rowid DESC LIMIT 1`).Scan(&note)
 	if !strings.Contains(note, "không gửi usageMetadata") {
 		t.Errorf("token_note = %q, muốn chứa giải thích thiếu usageMetadata", note)
 	}
