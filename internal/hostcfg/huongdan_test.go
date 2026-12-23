@@ -11,18 +11,24 @@ import (
 )
 
 // TestHuongDanCaiDatDungKhuonCPA: người cài mới sửa tệp mẫu của CPA 8 theo mục 1 của
-// docs/CAI-DAT.md. Tệp mẫu ấy đã có sẵn khoá quản trị trống và ba khoá client công khai ở khuôn
+// docs/CAI-DAT.md hoặc docs/INSTALL.md. Tệp mẫu ấy đã có sẵn khoá quản trị trống và ba khoá client công khai ở khuôn
 // mới, và khuôn mới THẮNG khuôn cũ: hướng dẫn viết khuôn cũ thì trang quản trị tắt, còn ai cũng
 // gọi được bằng khoá mẫu.
 func TestHuongDanCaiDatDungKhuonCPA(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/CAI-DAT.md")
+	for _, tệp := range []string{"CAI-DAT.md", "INSTALL.md"} {
+		t.Run(tệp, func(t *testing.T) { thửHướngDẫn(t, tệp) })
+	}
+}
+
+func thửHướngDẫn(t *testing.T, tệp string) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", tệp))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Windows lấy mã về với xuống dòng \r\n.
 	khối := regexp.MustCompile("(?s)```yaml\r?\n(.*?)```").FindSubmatch(raw)
 	if khối == nil {
-		t.Fatal("docs/CAI-DAT.md không còn khối YAML nào")
+		t.Fatal(tệp + " không còn khối YAML nào")
 	}
 	mẫu := map[string]any{
 		"config-version": 8,
