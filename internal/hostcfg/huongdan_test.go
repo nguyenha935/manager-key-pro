@@ -19,7 +19,8 @@ func TestHuongDanCaiDatDungKhuonCPA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	khối := regexp.MustCompile("(?s)```yaml\n(.*?)```").FindSubmatch(raw)
+	// Windows lấy mã về với xuống dòng \r\n.
+	khối := regexp.MustCompile("(?s)```yaml\r?\n(.*?)```").FindSubmatch(raw)
 	if khối == nil {
 		t.Fatal("docs/CAI-DAT.md không còn khối YAML nào")
 	}
