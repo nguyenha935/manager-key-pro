@@ -373,10 +373,15 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 	}
 	method = strings.ToUpper(method)
 
+	// Trang bản tiếng Anh xin câu trả lời bằng thứ tiếng của nó.
+	dịch := func(thân []byte) []byte { return thân }
+	if query.Get("lang") == ngonngu.Anh {
+		dịch = ngonngu.JSON
+	}
 	route, found := a.lookup()[method+" "+clean]
 	if !found {
 		return reply(http.StatusNotFound, "application/json",
-			mustJSON(map[string]string{"error": "không có tuyến " + method + " " + clean}))
+			dịch(mustJSON(map[string]string{"error": "không có tuyến " + method + " " + clean})))
 	}
 
 	// Mọi tuyến khác giữ một chỗ của màn hình. Xem store.ScreenSlots.
@@ -384,16 +389,11 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 		release, errHold := a.DB.HoldScreen(screenWait)
 		if errHold != nil {
 			return reply(http.StatusServiceUnavailable, "application/json",
-				mustJSON(map[string]string{"error": errHold.Error(), "code": "busy"}))
+				dịch(mustJSON(map[string]string{"error": errHold.Error(), "code": "busy"})))
 		}
 		defer release()
 	}
 
-	// Trang bản tiếng Anh xin câu trả lời bằng thứ tiếng của nó.
-	dịch := func(thân []byte) []byte { return thân }
-	if query.Get("lang") == ngonngu.Anh {
-		dịch = ngonngu.JSON
-	}
 	ctx := &Ctx{Method: method, Path: clean, Query: query, Body: body}
 	result, errHandle := route.Handler(ctx)
 	if errHandle != nil {

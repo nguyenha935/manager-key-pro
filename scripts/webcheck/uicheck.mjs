@@ -5,7 +5,8 @@ import { join as pathJoin, resolve } from 'node:path';
 
 const { chromium } = createRequire(resolve(process.env.PLAYWRIGHT_ROOT, 'package.json'))('playwright');
 
-const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/';
+// Tệp trang bản tiếng Việt: mọi câu các phép kiểm dưới đây tìm đều viết bằng tiếng Việt.
+const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/vi.html';
 const PORTAL = 'http://127.0.0.1:18788/';
 const OUT = '/tmp/mkpdev-shots';
 
