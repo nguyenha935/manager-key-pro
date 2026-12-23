@@ -9,8 +9,8 @@ import (
 
 // Combo của model-router: máy chủ báo credential của request gốc trước khi có
 // credential nào, rồi plugin chạy lại request cho model đích dưới một mã request
-// mới. Đo ngày 2026-09-25: 6 trên 6 request combo không có credential, và dòng
-// chốt tính hệ số 1 thay vì 7,5 của relaygate.
+// mới. Đo ngày 2026-09-25: mọi request combo đều không có credential, và dòng
+// chốt tính hệ số 1 thay vì hệ số đã đặt.
 
 const (
 	credRelay     = "openai-compatibility:relaygate:e8e8e8e8e8e8"

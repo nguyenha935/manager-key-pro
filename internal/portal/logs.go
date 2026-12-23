@@ -195,7 +195,7 @@ const settingUserLogColumns = "user_log_columns"
 // DefaultUserLogColumns là bộ cột mặc định khi người vận hành chưa đặt.
 //
 // KHÔNG có "provider". Tên nhà cung cấp là chuyện của người vận hành: nó nói
-// lượt gọi đi qua nhà bán lại nào, tức lộ đường dây đi mua. Bản trước bật nó
+// lượt gọi đi qua nhà bán lại nào, tức lộ nguồn của người vận hành. Bản trước bật nó
 // trong bộ mặc định, nên một bản cài mới lộ ngay từ lượt đăng nhập đầu tiên.
 // Cột vẫn còn trong danh sách để người vận hành tự bật nếu họ muốn.
 var DefaultUserLogColumns = []string{"time", "key", "model", "result", "latency", "input", "output", "cost"}

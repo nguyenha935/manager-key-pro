@@ -8,8 +8,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// TestMuaGoiChuKyCoHanDung đi đúng đường đã bán ra gói "dùng mãi" trên bản
-// thật (Mint 50$, 2026-10-05): gói 3 ngày mà hạn mức đặt lại mỗi 24 giờ. Mua
+// TestMuaGoiChuKyCoHanDung đi đúng đường đã bán ra gói "dùng mãi":
+// gói 3 ngày mà hạn mức đặt lại mỗi 24 giờ. Mua
 // xong thì gói trên key phải hết hạn sau 3 ngày, không phải không bao giờ.
 func TestMuaGoiChuKyCoHanDung(t *testing.T) {
 	h := newHarness(t)
@@ -17,7 +17,7 @@ func TestMuaGoiChuKyCoHanDung(t *testing.T) {
 	c := h.register("nguoimuachuky", "matkhaurat-dai")
 
 	pkg, errCreate := plans.CreatePackage(h.db, plans.Package{
-		ID: newID("pkg"), Name: "Mint 50$", PriceCredit: 0, DurationDays: 3, Visible: true,
+		ID: newID("pkg"), Name: "Gói thử", PriceCredit: 0, DurationDays: 3, Visible: true,
 	})
 	if errCreate != nil {
 		t.Fatalf("tạo gói: %v", errCreate)

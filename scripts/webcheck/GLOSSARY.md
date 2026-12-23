@@ -108,7 +108,7 @@ không diễn được.
 
 `key`, `token`, `model`, `request`, `credential`, `credit`, `client`,
 `host`, `plugin`, `log`, `gateway`, `endpoint`, `stream`, `OAuth`,
-`api-key`, `IP`, `HTTP`, `USD`, `CPA`. Đây là từ anh Hà dùng khi nói về
+`api-key`, `IP`, `HTTP`, `USD`, `CPA`. Đây là từ người vận hành dùng khi nói về
 hệ thống; dịch chúng làm chữ khó đọc hơn, không dễ hơn.
 
 ## Trần độ dài

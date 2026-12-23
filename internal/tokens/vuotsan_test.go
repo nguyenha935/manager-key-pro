@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Số thật của lượt 8f5c0460 trên bản đang phục vụ: 103 ký tự đã đi qua, nhà
+// Số thật của một lượt thật trên bản đang phục vụ: 103 ký tự đã đi qua, nhà
 // cung cấp khai 99.164 token ra.
 func nenVuotSan() ReconcileInput {
 	return ReconcileInput{
@@ -54,7 +54,7 @@ func TestLoiKhaiBinhThuongKhongBiGanNhan(t *testing.T) {
 // HÀNG THẬT ĐÃ BỊ BÁO OAN, giữ lại làm phép kiểm hồi quy.
 //
 // Bản đầu của ghi chú này lấy sàn là một ký tự một token, và 100 giây sau khi
-// lên bản chạy nó gán nhãn cho lượt 0318a916: claude-opus-5, 116 ký tự cho 121
+// lên bản chạy nó gán nhãn cho một lượt thật: claude-opus-5, 116 ký tự cho 121
 // token ra, đã thu 133.880 micro. Tỷ lệ 0,96 là hoàn toàn hợp lệ vì bộ đếm đếm
 // rune, còn một rune nhiều byte tốn nhiều token.
 func TestKhongBaoOanChoTyLeGanMot(t *testing.T) {

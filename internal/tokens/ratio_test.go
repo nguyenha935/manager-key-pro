@@ -20,8 +20,8 @@ import (
 // TestKhungMauNoiRoTyLeThatCuaChung ĐO kho mẫu và ghi con số ra, thay cho một
 // lời khẳng định không đứng vững.
 //
-// Em đã định canh thẳng "ước lượng phải sát lời khai thật trên kho mẫu". Đo rồi
-// thì không canh được: kho này cho 1,29 ký tự một token, còn 1.739 dòng chốt
+// Bản đầu định canh thẳng "ước lượng phải sát lời khai thật trên kho mẫu". Đo rồi
+// thì không canh được: kho này cho 1,29 ký tự một token, còn các dòng chốt
 // thật trên hệ đang chạy cho 2,80. Kho không hỏng — bộ trích giữ đúng độ dài
 // bằng cách thay từng ký tự thành 'x' — nó chỉ LỆCH: 62 mẫu nghiêng hẳn về các
 // phản hồi nhiều lời gọi công cụ, và JSON tham số tokenise dày hơn văn xuôi

@@ -12,7 +12,7 @@ import (
 //
 // VÌ SAO KHÔNG DÙNG MeasureBody. Thân chat dài cả nghìn ký tự nên khung
 // {"model":…,"messages":…} chẳng đáng kể, còn embeddings thường là những câu
-// ngắn và khung chiếm gần hết thân. Lượt thật đầu tiên 2026-10-16 (c6e12c16):
+// ngắn và khung chiếm gần hết thân. Lượt thật đầu tiên 2026-10-16:
 // thân 65 byte, Google khai 1 token, phép kiểm chéo MaxBytesPerToken đọc ra 65
 // byte một token, bác lời khai đúng, rồi ước lượng 17 token từ chính 65 byte
 // ấy. Đo trên phần chữ thì lời khai thật qua được, còn một lời khai gian (1

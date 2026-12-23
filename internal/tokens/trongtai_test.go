@@ -9,7 +9,7 @@ import "testing"
 // một cổng trả khuôn OpenAI, nên prompt_tokens đã gồm phần đệm mà quy ước độc
 // lập lại cộng phần đệm thêm một lần nữa.
 
-// TestTrongTaiSuaCaMienPhiThat: đúng bộ số của lượt 652598c2.
+// TestTrongTaiSuaCaMienPhiThat: đúng bộ số của một lượt thật.
 //
 // Nhà cung cấp khai tổng 100.256. Quy ước theo tên đòi 195.601, tức lệch đúng
 // bằng phần đệm 95.345. Trước khi có trọng tài, bộ số bị coi là tự mâu thuẫn,
@@ -45,7 +45,7 @@ func TestTrongTaiSuaCaMienPhiThat(t *testing.T) {
 	}
 }
 
-// TestTrongTaiSuaCaMienPhiThatLuotNho: lượt 06b62a1f, cùng lớp lỗi, phần đệm
+// TestTrongTaiSuaCaMienPhiThatLuotNho: một lượt thật, cùng lớp lỗi, phần đệm
 // chỉ 113 token. Giữ cả hai để một bản vá chỉ đúng với phần đệm lớn không lọt.
 func TestTrongTaiSuaCaMienPhiThatLuotNho(t *testing.T) {
 	raw := Raw{Input: 89946, Output: 1824, CacheRead: 113, Total: 91770}

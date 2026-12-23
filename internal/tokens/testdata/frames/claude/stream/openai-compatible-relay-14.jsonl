@@ -1,4 +1,4 @@
-{"type":"message_start","message":{"id":"chatcmpl-243cf37e-8ad6-9247-803c-a234a078da55","type":"message","role":"assistant","model":"qwen3.8-max","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":861,"output_tokens":0}}}
+{"type":"message_start","message":{"id":"chatcmpl-00000000-0000-0000-0000-000000000000","type":"message","role":"assistant","model":"qwen3.8-max","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":861,"output_tokens":0}}}
 {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xx"}}
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xxxxxxxxxxxxxxxxxxx"}}

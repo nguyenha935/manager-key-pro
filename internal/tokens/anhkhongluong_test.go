@@ -28,7 +28,7 @@ func pngTho(w, h uint32, n int) []byte {
 
 // thanMultipart dựng thân multipart/form-data như trình khách gửi /v1/images/edits.
 func thanMultipart(prompt string, tep []byte) []byte {
-	const b = "ea62eb29eaebfaba29edd87e3c7491e8"
+	const b = "0123456789abcdef0123456789abcdef"
 	var s strings.Builder
 	for _, f := range [][2]string{{"model", "gpt-image-2.5"}, {"prompt", prompt}} {
 		s.WriteString("--" + b + "\r\nContent-Disposition: form-data; name=\"" + f[0] + "\"\r\n\r\n" + f[1] + "\r\n")

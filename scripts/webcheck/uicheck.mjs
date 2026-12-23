@@ -1343,8 +1343,8 @@ ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
 /* CỘT VÀO phải viết phần đệm CÙNG MỘT KIỂU với cột Tổng token.
  *
  * Người vận hành chỉ ra: cột này vẫn dịch thành "gồm 6.528 đệm" trong khi cột bên cạnh đã
- * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và khi sửa cột kia em
- * không đi tìm chỗ nào khác cũng vẽ phần đệm. */
+ * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và lần sửa cột kia
+ * không tìm chỗ nào khác cũng vẽ phần đệm. */
 const oVao = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('#log-rows table thead th')];
   const i = ths.findIndex(t => t.innerText.trim().toLowerCase() === 'vào');
@@ -1533,7 +1533,7 @@ await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 
 // ---------------------------------------------- modal: một nguồn cho tiền và kết quả
-/* Người vận hành chỉ ra modal của request 9e385392: request "Thất bại", lượt gọi duy nhất
+/* Người vận hành chỉ ra modal của một request thật: request "Thất bại", lượt gọi duy nhất
  * "Thành công", chi phí $0,043836 mà cột Chi phí của lượt gọi toàn $0, lý do
  * thu nằm ở dòng chốt thứ hai mà modal không hiện, và chữ "Gửi nhà cung cấp"
  * đứng trước tên model thật. Mọi phép kiểm dưới đây đọc CHỮ ĐÃ VẼ: lỗi cũ nằm
@@ -2707,7 +2707,7 @@ if (!góiNgừng) {
 /* TẠO KEY PHẢI ĐI HẾT ĐƯỜNG CỦA NGƯỜI BẤM: mở hộp thoại, điền, bấm nút.
  *
  * Ngày 2026-09-25 tạo key hỏng ở mọi cách chọn gói: máy chủ đòi gói đi cùng
- * POST /keys (commit 38a65ac, 2026-09-20) mà hộp thoại vẫn gửi gói ở lời gọi
+ * POST /keys mà hộp thoại vẫn gửi gói ở lời gọi
  * thứ hai, nên lời gọi đầu luôn bị từ chối. Phép kiểm phía API xanh suốt năm
  * ngày vì không phép kiểm nào bấm hộp thoại. Chạy trên bản sao dữ liệu nên key
  * sinh ra ở đây không chạm tệp thật. */

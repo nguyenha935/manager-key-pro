@@ -58,7 +58,7 @@ func TestURIDataChiNhanKhiLaCaGiaTri(t *testing.T) {
 	}
 }
 
-// TestAnhURIDataKhongLamLoKiemCheo là lượt thật 2026-09-30 01:28:35 (aa5b4def):
+// TestAnhURIDataKhongLamLoKiemCheo là lượt thật 2026-09-30 01:28:35:
 // gpt-6-astra qua codex, 7 ảnh PNG dạng URI data tổng 9.050.662 ký tự, 194.031
 // ký tự chữ, và response.completed khai 53.691 token vào (38.784 đệm đọc). Bản
 // trước đếm ảnh như chữ, lớp kiểm chéo coi lời khai là gian và thu 1.838.932

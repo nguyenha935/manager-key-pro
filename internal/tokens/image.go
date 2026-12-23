@@ -10,7 +10,7 @@ import (
 // Đây là đường TỰ ĐẾM, không phải lời khai: nó chỉ cộng vào phép ước lượng
 // chiều vào khi nhà cung cấp không khai hoặc khai không tin được. Mỗi nhà cung
 // cấp có công thức riêng cho ảnh; công thức dưới đây là của Anthropic, vì đó là
-// định dạng trình khách chiếm phần lớn lưu lượng (20.573 trên 22.561 request).
+// định dạng trình khách chiếm phần lớn lưu lượng.
 
 // Anthropic công bố: ảnh có cạnh dài hơn 1.568 điểm ảnh bị thu nhỏ cho vừa,
 // số token xấp xỉ rộng nhân cao chia 750, và ảnh quá khoảng 1.600 token cũng

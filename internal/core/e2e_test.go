@@ -197,7 +197,7 @@ func TestLuotDemTokenKhongGiuChoKhongTinhTien(t *testing.T) {
 	}
 	h.khôngTínhTiền("r6")
 
-	// Máy chủ trả lời đúng hình dạng thật của request e540088e.
+	// Máy chủ trả lời đúng hình dạng thật của một request thật.
 	h.body("r6", 200, `{"input_tokens":8538}`)
 	h.complete("r6", "succeeded", 200, "")
 

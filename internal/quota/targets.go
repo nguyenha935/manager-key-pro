@@ -23,8 +23,8 @@ import (
 // Thay cửa ấy bằng hai thứ khác, và cả hai đều đã có sẵn:
 //   - anyDue: sàn ba mươi giây, mốc làm mới của nhà cung cấp và tuổi của con số,
 //     nên một credential vừa đọc xong không bị hỏi lại.
-//   - Trần mỗi lượt ở phần nối dây: một lượt chỉ dò một nhúm, nên 151
-//     credential OAuth của máy này không biến thành 151 lời gọi cùng lúc.
+//   - Trần mỗi lượt ở phần nối dây: một lượt chỉ dò một nhúm, nên cả đàn
+//     credential OAuth không biến thành từng ấy lời gọi cùng lúc.
 //
 // Thứ tự: credential có trần phần trăm trước, vì con số của chúng đang được
 // dùng để CHẶN, rồi tới credential LÂU CHƯA THỬ NHẤT.

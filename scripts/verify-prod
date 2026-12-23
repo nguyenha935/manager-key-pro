@@ -141,8 +141,8 @@ check "số dư ví lệch tổng sổ cái" \
 #
 # Bản trước chỉ biết một mốc: dòng 'cycle' cuối. Đúng với gói chu kỳ, SAI với
 # gói rolling, và nó đã báo đỏ oan một lần vào 2026-09-16. Dòng bị tố:
-# kpkg_ba3c1443b1654dde4b6c, quota_mode rolling, cửa sổ 1 giờ, used_amount 0
-# trong khi sổ tính từ dòng cycle cuối là 11.695.487.
+# một gói rolling, cửa sổ 1 giờ, used_amount 0 trong khi sổ tính từ dòng cycle
+# cuối lớn hơn 0.
 #
 # Dữ liệu ấy ĐÚNG. internal/plans/cycle.go:64 nói rõ: với gói rolling,
 # used_amount chỉ có nghĩa cùng với used_cycle, và khi used_cycle cũ hơn mốc mở
@@ -157,7 +157,7 @@ check "số dư ví lệch tổng sổ cái" \
 # Dòng 'cycle' cuối của mỗi gói tính MỘT LẦN trong khối moc, và khối ấy
 # MATERIALIZED. Bản trước đặt câu tìm dòng ấy ngay trong điều kiện của phép
 # cộng, và SQLite chạy lại nó cho TỪNG dòng sổ của gói: chi phí bậc hai theo
-# số dòng sổ. Ngày 2026-11-23, 345.726 dòng sổ (thêm 41.621 dòng từ 14/11),
+# số dòng sổ. Với vài trăm nghìn dòng sổ,
 # phép kiểm này chạy quá 25 phút chưa xong trên bản sao trong /dev/shm; bản
 # này 0,24 giây, cùng kết quả 0. Không MATERIALIZED thì SQLite gộp khối moc
 # vào câu ngoài và lại chạy câu tìm cho từng dòng sổ.
@@ -411,8 +411,8 @@ info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có gi�
 	  WHERE token_note LIKE '%model đã phục vụ chưa có giá%' AND settled_at >= $SINCE;"
 # CREDENTIAL CỦA DÒNG CÓ TIỀN. Hệ số giá của nhà cung cấp và credential đọc
 # theo credential đã phục vụ, nên dòng thu tiền mà không biết credential là dòng
-# đã bỏ hai tầng giá vốn. Đo ngày 2026-09-25 trước bản sửa: 6 trên 6 request
-# combo thiếu credential, dòng chốt hệ số 1 thay vì 7,5. Khác 0 sau bản sửa
+# đã bỏ hai tầng giá vốn. Đo ngày 2026-09-25 trước bản sửa: mọi request
+# combo thiếu credential, dòng chốt hệ số 1 thay vì hệ số đã đặt. Khác 0 sau bản sửa
 # nghĩa là hook chọn credential của lượt chạy lại không về tới request gốc VÀ
 # lượt ấy không có bản ghi nào để lấy credential.
 check "dòng có tiền mà thiếu credential" \
@@ -475,9 +475,8 @@ info "lên nhà cung cấp mà máy chủ không gửi bản ghi, theo mã lỗi
 	    WHERE r.finalized_at IS NOT NULL AND r.selected_auth_id <> '' AND r.started_at >= $SINCE
 	      AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.request_id = r.request_id)
 	    GROUP BY 1 ORDER BY 2 DESC);"
-# Trả rỗng: luồng kết thúc bình thường mà không có khối nội dung nào. Đo lúc
-# thêm: 82 request, tất cả kiro, lượt tin cuối chỉ có tool_result; plugin kiro
-# nuốt khung lỗi AWS và tự dựng end_turn.
+# Trả rỗng: luồng kết thúc bình thường mà không có khối nội dung nào. Thường là
+# lượt tin cuối chỉ có tool_result.
 info "trả rỗng theo nhà cung cấp" \
 	"SELECT COALESCE(group_concat(p || ' ' || n, ', '), '0') FROM (
 	   SELECT COALESCE(NULLIF(auth_provider, ''), '(không rõ)') AS p, COUNT(*) AS n
@@ -499,7 +498,7 @@ info "chiều vào theo bản ghi: chia lại đệm / ghi đệm hai lần / kh
 	   FROM settlements WHERE settled_at >= $SINCE;"
 # Một request bị từ chối vì HẾT hạn mức trong khi gói chu kỳ của key đó mới dùng
 # dưới 90% là dấu hiệu của lỗi làm mới chu kỳ: gói vừa đi qua ranh giới thì bị
-# coi là cạn cho tới lượt làm mới kế. Đã đo 57 lần như vậy trên cả ba key dùng
+# coi là cạn cho tới lượt làm mới kế. Đã đo được nhiều lần như vậy trên key dùng
 # gói chu kỳ, trước khi cổng vào tự làm mới. Con số này phải đứng yên; nó nhích
 # lên là lỗi ấy quay lại.
 info "429 hết hạn mức trên gói chu kỳ còn dư" \
@@ -602,7 +601,7 @@ info "tiền đã thu trên nhóm khai vượt sàn, micro" \
 	  WHERE kind <> 'released' AND token_note LIKE '%khai token ra vượt%';"
 # LỜI KHAI CÓ MÀ TỔNG TOKEN VÀO BẰNG 0 trong khi thân request có chữ. Reconcile
 # ước lượng chiều vào từ thân và ghi tokens.NoteInputVang; con số này đếm số
-# lần lớp ấy bắn. Lúc thêm (2026-09-25): 0 trên 21.250 dòng chốt.
+# lần lớp ấy bắn. Lúc thêm: 0.
 info "lượt nhà cung cấp không khai token vào, đã ước lượng" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE kind <> 'released' AND token_note LIKE '%không khai token vào%';"

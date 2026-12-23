@@ -93,7 +93,7 @@ func TestClaudeThiếuUtilizationThìKhôngKhai(t *testing.T) {
 }
 
 // Credential api-key không có access token: đó KHÔNG phải lỗi, chỉ là không dò
-// được bằng đường OAuth. Mười sáu hàng claude trên máy thật đều thuộc loại này.
+// được bằng đường OAuth. Hàng claude khai bằng api-key thuộc loại này.
 func TestClaudeKhôngCóAccessTokenThìKhôngPhảiLỗi(t *testing.T) {
 	h := &fakeHost{status: 200, body: `{}`}
 	obs, err := claudeProbe{}.Probe(context.Background(), h,

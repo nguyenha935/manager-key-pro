@@ -11,9 +11,9 @@ import (
 //
 // Trước bản này đường danh sách gọi BuildView cho TỪNG key, và BuildView mở hai
 // giao dịch ghi (RenewDue, MarkStates) cộng một lần quét trọn bảng packages —
-// tất cả cho một trang chỉ để xem. Đo trên dữ liệu đang chạy: 8 key nên tối đa
-// 16 giao dịch ghi và 8 lần quét bảng gói. Con số ấy tỉ lệ thuận với số key,
-// nên đây là một lỗi kiến trúc đang chờ số key lớn, không phải một lỗi đã đau.
+// tất cả cho một trang chỉ để xem. N key là tối đa 2N
+// giao dịch ghi và N lần quét bảng gói. Con số ấy tỉ lệ thuận với số key, nên
+// đây là một lỗi kiến trúc đang chờ số key lớn, không phải một lỗi đã đau.
 //
 // LƯỢT DỌN KHÔNG MẤT, và đó là điều phải nói rõ trước khi ai đó lo: nó vẫn chạy
 // ở trang chi tiết key, trong refreshLoop, và trong chính giao dịch của đường

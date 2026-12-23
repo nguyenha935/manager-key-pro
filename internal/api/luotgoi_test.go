@@ -91,7 +91,7 @@ func đọcChiTiết(t *testing.T, app *App, rid string) chiTiet {
 	return out
 }
 
-// TestLuotKhongCoChuMangTienVaKetQuaCuaRequest dựng lại request 9e385392:
+// TestLuotKhongCoChuMangTienVaKetQuaCuaRequest dựng lại một request thật:
 // lượt gọi Kiro thành công theo mã request gốc, khách không nhận chữ nào, dòng
 // chính hoàn nguyên và dòng thu chiều vào 43.836 micro. Bản trước hiện lượt ấy
 // "Thành công" với $0 trong khi request "Thất bại" và đã thu.

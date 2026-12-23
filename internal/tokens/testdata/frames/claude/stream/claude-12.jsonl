@@ -1,4 +1,4 @@
-{"message":{"content":[],"id":"msg_01jcgVrWiZzJUTtZU4JpoY7y9a","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":58965,"output_tokens":0}},"type":"message_start"}
+{"message":{"content":[],"id":"msg_00000000000000000000000000","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":58965,"output_tokens":0}},"type":"message_start"}
 {"type":"ping"}
 {"content_block":{"signature":"","thinking":"","type":"thinking"},"index":0,"type":"content_block_start"}
 {"delta":{"thinking":"xxxxxxxxxx","type":"thinking_delta"},"index":0,"type":"content_block_delta"}

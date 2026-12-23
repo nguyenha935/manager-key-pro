@@ -57,11 +57,11 @@ func TestSuaGoiTaiChoKhongSinhGoiMoi(t *testing.T) {
 
 	// Tắt hiển thị, đổi tên, khai điều kiện bán: cùng nội dung nên lưu tại chỗ.
 	status, sửa, body := gọiGói(t, app, "/packages/update",
-		`{"id":"`+id+`","name":"Mint 50$","visible":false,"stock_total":10,`+thânMint+`}`)
+		`{"id":"`+id+`","name":"Gói thử","visible":false,"stock_total":10,`+thânMint+`}`)
 	if status != http.StatusOK {
 		t.Fatalf("sửa phần trưng bày trả %d: %s", status, body)
 	}
-	if sửa.Replaced || sửa.Package.ID != id || sửa.Package.Name != "Mint 50$" || sửa.Package.Visible {
+	if sửa.Replaced || sửa.Package.ID != id || sửa.Package.Name != "Gói thử" || sửa.Package.Visible {
 		t.Fatalf("sửa phần trưng bày mà replaced=%v, mã %q (gốc %q), tên %q, hiện %v",
 			sửa.Replaced, sửa.Package.ID, id, sửa.Package.Name, sửa.Package.Visible)
 	}
@@ -73,7 +73,7 @@ func TestSuaGoiTaiChoKhongSinhGoiMoi(t *testing.T) {
 	giáMới := `"description":"gói thử","price_credit":1000000,"duration_days":3,"rpm":60,` +
 		`"windows":[{"dimension":"credit","total_amount":50000000,"window_hours":24}]`
 	status, mới, body := gọiGói(t, app, "/packages/update",
-		`{"id":"`+id+`","name":"Mint 50$","visible":true,`+giáMới+`}`)
+		`{"id":"`+id+`","name":"Gói thử","visible":true,`+giáMới+`}`)
 	if status != http.StatusOK {
 		t.Fatalf("đổi giá trả %d: %s", status, body)
 	}
@@ -90,7 +90,7 @@ func TestSuaGoiTaiChoKhongSinhGoiMoi(t *testing.T) {
 
 	// Gói đã ngừng bán thì không sửa tại chỗ được, và không ghi gì.
 	status, _, _ = gọiGói(t, app, "/packages/update",
-		`{"id":"`+id+`","name":"Mint 50$","visible":true,"stock_total":10,`+thânMint+`}`)
+		`{"id":"`+id+`","name":"Gói thử","visible":true,"stock_total":10,`+thânMint+`}`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("sửa tại chỗ gói đã ngừng bán trả %d, mong 400", status)
 	}

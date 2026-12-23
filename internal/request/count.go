@@ -15,7 +15,7 @@ import (
 // chủ trả lời.
 //
 // Bản trước chốt lượt đếm ngay ở cửa vào, trước khi có câu trả lời, nên mọi
-// lượt đếm hiện "ok" và không có số. Đo ngày 2026-10-09: request e540088e là một
+// lượt đếm hiện "ok" và không có số. Đo ngày 2026-10-09: một request thật là một
 // lượt đếm trả 200 kèm 8.538 token, và màn hình chỉ nói "Đếm token".
 //
 // Máy chủ v8.0.2 (handlers_execution.go, executeCountWithAuthManager) gọi hook

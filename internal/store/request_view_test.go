@@ -66,7 +66,7 @@ func TestKhungNhinCongDungMoiDongChot(t *testing.T) {
 
 // Khung nhìn KHÔNG được gộp lại cả bảng settlements cho từng câu hỏi. Bản nối
 // bảng gộp theo request_id làm mọi câu hỏi qua khung nhìn tốn 0,4-0,7 giây
-// trên 120.400 dòng chốt, kể cả câu chỉ lấy hai mươi hàng, và chậm dần theo
+// trên hơn một trăm nghìn dòng chốt, kể cả câu chỉ lấy hai mươi hàng, và chậm dần theo
 // bảng. Câu hỏi theo thời gian phải đi bằng chỉ mục của requests.
 func TestKhungNhinKhongGopCaBangChot(t *testing.T) {
 	db := openViewDB(t)

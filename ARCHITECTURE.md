@@ -13,7 +13,7 @@ ai đi sửa con số đã chốt.
 
 ## Vấn đề của bản trước, bằng số
 
-Đo trực tiếp trên dữ liệu thật, 1.720 request của một ngày:
+Đo trực tiếp trên dữ liệu của một ngày:
 
 | Hiện tượng | Số đo |
 |---|---|

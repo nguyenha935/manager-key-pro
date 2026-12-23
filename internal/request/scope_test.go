@@ -15,7 +15,7 @@ func TestVePhamViDiVeDuocNguyenVan(t *testing.T) {
 	muốn := Scope{
 		RequestID: "req-1",
 		GroupID:   "grp-9",
-		Refs:      []string{"codex", "claude:apikey:8da3a8c3"},
+		Refs:      []string{"codex", "claude:apikey:0a1b2c3d"},
 	}
 	vé := BuildScope(muốn)
 	if vé == "" {

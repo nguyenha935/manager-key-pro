@@ -108,11 +108,11 @@ type Raw struct {
 // tiếng được ở đúng nhóm cần nó nhất. Chỉ nhánh lật trong Classify cứu được các
 // lượt có đệm lớn hơn phần tươi. Đo trên sổ: 2.781 dòng trình khách claude qua
 // upstream họ OpenAI chốt bằng quy ước tập con; 448 dòng đối chiếu được với số
-// thô của máy chủ thì cả 448 bằng đúng số thô trừ HAI lần đệm, ví dụ request
-// 1aa1ca75: thô 132.227 đã gồm 32.256 đệm, sổ ghi phần tươi 67.715 thay vì
+// thô của máy chủ thì cả 448 bằng đúng số thô trừ HAI lần đệm, ví dụ một
+// request: thô 132.227 đã gồm 32.256 đệm, sổ ghi phần tươi 67.715 thay vì
 // 99.971.
 //
-// Lượt dựng nên luật cũ, 7aac493f, KHÔNG phải cộng đệm hai lần như nó kết luận.
+// Lượt dựng nên luật cũ KHÔNG phải cộng đệm hai lần như nó kết luận.
 // Sổ ghi 411.293 vào cộng 324.736 đệm; upstream khai prompt_tokens 325.495 đã
 // gồm 324.736 đệm, tức phần tươi là 759 và tổng đúng là 326.768. Con số 411.293
 // là số CPA TỰ ĐẾM bằng tiktoken o200k rồi ghi vào message_start cho mọi luồng

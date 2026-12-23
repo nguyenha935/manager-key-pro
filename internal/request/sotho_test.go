@@ -12,7 +12,7 @@ import (
 // dưới đây là ba thứ đường cũ (gọi thẳng Classify) không làm được.
 
 // dựngRequestCóThân dựng một request trình khách claude với thân dài reqChars
-// ký tự. Dòng request ghi auth_provider claude, như request c95b4416.
+// ký tự. Dòng request ghi auth_provider claude, như một request thật.
 func dựngRequestCóThân(t *testing.T, db *store.DB, id string, reqChars int64) {
 	t.Helper()
 	if _, err := db.SQL().Exec(`
@@ -25,7 +25,7 @@ func dựngRequestCóThân(t *testing.T, db *store.DB, id string, reqChars int64
 }
 
 // TestSoThoDiTheoNhaCungCapCuaBanGhi dựng lại lượt gọi thành công của request
-// c95b4416. Dòng request ghi auth_provider claude vì credential claude được
+// thật. Dòng request ghi auth_provider claude vì credential claude được
 // chọn đầu tiên và trả rỗng, rồi relay box phục vụ. Bản ghi của máy chủ là số thô
 // của relay box: 48.166 vào ĐÃ gồm 44.032 đệm, tổng 49.352.
 //

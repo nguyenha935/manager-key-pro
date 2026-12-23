@@ -264,7 +264,7 @@ func Reconcile(in ReconcileInput) Result {
 	// đọc từ đệm: phần đệm cũng nằm trong tổng này. Đó là giới hạn vật lý, không
 	// phải một ngưỡng chọn. inputPlausible tin mọi lời khai bằng 0, nên thiếu
 	// vế này thì nhà cung cấp chỉ khai token ra làm chiều vào của lượt ấy miễn
-	// phí. Đo ngày 2026-09-25: 0 trên 21.250 dòng chốt có tổng vào bằng 0 mà
+	// phí. Đo ngày 2026-09-25: không dòng chốt nào có tổng vào bằng 0 mà
 	// token ra khác 0.
 	// SỐ Ở KHUNG MỞ ĐẦU CỦA LUỒNG ĐÃ DỊCH KHÔNG PHẢI LỜI KHAI. Máy chủ đếm thân
 	// request bằng tiktoken o200k rồi ghi vào message_start cho mọi luồng trình
@@ -272,7 +272,7 @@ func Reconcile(in ReconcileInput) Result {
 	// (helps/claude_input_tokens.go). Luồng chạy trọn thì khung cuối khai lại và
 	// thay nó; quét toàn bộ log gốc ngày 2026-09-25: 4.263 trên 4.263 luồng như
 	// vậy có khung sau khai lại. Chỉ luồng bị cắt trước khung cuối (12 luồng) còn
-	// giữ nó, và bản trước chốt nó như lời khai: request 7485eb4c thu 711.505
+	// giữ nó, và bản trước chốt nó như lời khai: một request thật thu 711.505
 	// token vào cho 67 ký tự đã gửi. Thứ tự đúng là lời khai trước, không có lời
 	// khai thì số tự đếm của plugin.
 	//

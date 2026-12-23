@@ -201,7 +201,7 @@ func TestGhimCaNhaCungCapKhongCoCredentialNaoBiTuChoi(t *testing.T) {
 // TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi canh đường gắn gói của quản trị,
 // nơi PackageID trước đây đi thẳng từ thân yêu cầu vào dữ liệu.
 //
-// PHẠM VI, nói rõ vì em đã đo: mã BỊA bị khoá ngoại của key_packages chặn sẵn
+// PHẠM VI, nói rõ vì đã đo: mã BỊA bị khoá ngoại của key_packages chặn sẵn
 // từ trước, nên đột biến bỏ phép tra vẫn xanh trên ca ấy — phép tra là ổ khoá
 // THỨ HAI cho nó, và giá trị của nó là một câu 400 đọc được thay vì một lỗi
 // khoá ngoại 500. Thứ chỉ phép tra làm được là ca dưới: gói CÓ THẬT nhưng đang
@@ -239,8 +239,8 @@ func TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi(t *testing.T) {
 	// CA CHỈ PHÉP TRA BẮT ĐƯỢC: gói CÓ THẬT và ĐANG CHỜ XOÁ.
 	//
 	// Gói phải còn một dòng còn dùng được, nếu không MarkPurge xoá luôn hàng
-	// gói và ca này lại rơi về khoá ngoại — đúng cái bẫy làm đột biến đầu của
-	// em xanh oan.
+	// gói và ca này lại rơi về khoá ngoại — đúng cái bẫy làm đột biến đầu
+	// xanh oan.
 	pkg, errPkg := plans.CreatePackage(app.DB, plans.Package{Name: "gói chờ xoá"})
 	if errPkg != nil {
 		t.Fatalf("tạo gói: %v", errPkg)

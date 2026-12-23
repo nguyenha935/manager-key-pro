@@ -21,7 +21,7 @@ const attemptHasInput = `input + MAX(cached, cache_read) + cache_creation > 0`
 // đã dùng để chọn lượt gọi. Bản trước để màn hình tự tra dòng chốt theo
 // attempt_key, mà dòng của lượt đã phục vụ mang khoá "served" còn lượt gọi mang
 // khoá credential@mốc, nên không lượt nào nhận được đồng nào: đo ngày
-// 2026-09-25, request 9e385392 thu 43.836 micro mà bảng lượt gọi hiện $0.
+// 2026-09-25, một request thật thu 43.836 micro mà bảng lượt gọi hiện $0.
 type Attribution struct {
 	// Served là lượt gọi đã phục vụ theo ServedAttemptID, 0 khi không có.
 	Served int64

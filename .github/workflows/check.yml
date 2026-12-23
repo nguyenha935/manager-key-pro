@@ -10,13 +10,12 @@ name: check
 # workflow_call để build-release gọi lại được: một bản phát hành không được ra
 # đời từ một cây mã chưa qua kiểm.
 #
-# CHỈ `push`, KHÔNG thêm `pull_request`. Kho này riêng tư nên phút Actions bị
-# tính, và đặt cả hai thì mỗi lần đẩy lên một nhánh đang có PR chạy HAI lượt cho
-# cùng một cây mã. Check run gắn theo MÃ COMMIT, nên lượt chạy từ push vẫn hiện
-# lên PR như một check của đúng commit ấy.
+# `push` cho nhánh của kho, `pull_request` cho PR từ bản fork. PR từ nhánh của chính kho
+# bỏ qua lượt thứ hai: lượt chạy từ push đã gắn vào đúng commit ấy.
 on:
   push:
     branches: ["**"]
+  pull_request:
   workflow_call:
     inputs:
       # Phát hành lại một tag bằng tay thì lượt chạy đứng trên một NHÁNH, còn mã
@@ -31,6 +30,7 @@ permissions:
 
 jobs:
   kiem:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # MÁY CỦA GITHUB, không dùng runner tự host. Runner tự host chạy mã của PR
     # ngay trên máy riêng; kho mở công khai thì bất kỳ ai cũng gửi được PR.
     runs-on: ubuntu-latest

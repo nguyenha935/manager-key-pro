@@ -6,7 +6,7 @@
 //
 // Gate khoá theo TÊN TRƯỜNG và theo việc có rẽ nhánh, không theo câu chữ hiện
 // ra: đổi lời thì không đỏ oan, mà bỏ nhánh thì đỏ. Bản đầu của gate này chỉ
-// hỏi "có chuỗi secret_fault ở đâu đó trong hàm", và nó XANH khi em bỏ hẳn
+// hỏi "có chuỗi secret_fault ở đâu đó trong hàm", và nó XANH khi bỏ hẳn
 // nhánh - vì một dòng gán tooltip còn sót lại vẫn mang chuỗi ấy.
 'use strict';
 const fs = require('fs');

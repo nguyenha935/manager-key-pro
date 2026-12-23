@@ -1,6 +1,6 @@
 # CLIProxyAPI: build và deploy, KHÔNG bản vá nào
 
-Máy chủ đang chạy là **bản nguyên gốc của upstream** (hiện `v8.1.2`, kiểm bằng `/usr/local/bin/update-cpa --check`), không một dòng vá. Kiểm bằng một lệnh:
+Máy chủ đang chạy là **bản nguyên gốc của upstream** , không một dòng vá. Kiểm bằng một lệnh:
 
 ```bash
 strings /root/cliproxyapi/cli-proxy-api | grep -c modelvisibility   # phải là 0

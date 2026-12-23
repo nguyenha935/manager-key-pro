@@ -26,7 +26,7 @@ func gom(frames ...string) Usage {
 
 func vàoCủa(r Result) int64 { return r.Shape.UncachedInput + r.Shape.CacheRead + r.Shape.CacheWrite }
 
-// TestLuongDichBiCatDungSoTuDem: request 7485eb4c, hy4-preview qua relaygate,
+// TestLuongDichBiCatDungSoTuDem: một request thật, hy4-preview qua relaygate,
 // cắt sau 67 ký tự. Bản trước chốt 711.505 token vào của khung mở đầu như lời
 // khai; số tự đếm với tỷ lệ 4,40 là 558.850.
 func TestLuongDichBiCatDungSoTuDem(t *testing.T) {
@@ -43,7 +43,7 @@ func TestLuongDichBiCatDungSoTuDem(t *testing.T) {
 	}
 }
 
-// TestLuongDichChayTronDungLoiKhaiCuoi: request 8beb2241, khung mở đầu 284.072,
+// TestLuongDichChayTronDungLoiKhaiCuoi: một request thật, khung mở đầu 284.072,
 // khung cuối khai 2.435 vào cộng 220.160 đệm đọc.
 func TestLuongDichChayTronDungLoiKhaiCuoi(t *testing.T) {
 	u := gom(`{"type":"message_start","message":{"usage":{"input_tokens":284072,"output_tokens":0}}}`,
@@ -80,7 +80,7 @@ func TestLuongClaudeGocBiCatGiuLoiKhai(t *testing.T) {
 	}
 }
 
-// TestLuongDichBiCatNhanHeSo: cùng request 7485eb4c, đã học được hệ số 0,741 của
+// TestLuongDichBiCatNhanHeSo: cùng request ấy, đã học được hệ số 0,741 của
 // model. Chiều vào là số máy chủ đếm nhân hệ số, cộng token ảnh vì máy chủ bỏ
 // qua khối ảnh khi đếm.
 func TestLuongDichBiCatNhanHeSo(t *testing.T) {

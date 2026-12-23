@@ -786,7 +786,7 @@ const noteConsumed = "nhà cung cấp đã xử lý lượt gọi nhưng không 
 // vì nhà cung cấp không xử lý gì và người dùng không nhận gì. Đo lúc thêm: trên
 // 1.328 dòng hoàn nguyên, 1.089 dòng chỉ có lượt gọi hỏng với 0 token, 244 dòng
 // không có lượt gọi nào, và 20 dòng có lượt gọi thành công, 19 trong đó host
-// khai token (ví dụ 122.464 token vào cho request 3f4496b5).
+// khai token (ví dụ 122.464 token vào cho một request thật).
 //
 // Dòng hoàn nguyên giữ nguyên: nó đã trả phần giữ chỗ. Dòng này là dòng thứ
 // hai, khoá AttemptKeyConsumed, và trừ thẳng như dòng của lượt bị ngắt.
@@ -966,10 +966,9 @@ func (e *Engine) ownerOf(requestID string) (keyID, userID string, overflow bool,
 // tokens.ConventionOfUpstream. Và là nhà cung cấp GHI TRONG CHÍNH BẢN GHI, không
 // phải cột auth_provider của request: cột ấy là credential được chọn đầu tiên,
 // còn khi lượt đầu hỏng thì bản ghi thành công đến từ credential khác. Đo ngày
-// 2026-09-25: 34 trên 20.303 lượt gọi có số liệu mang nhà cung cấp khác dòng
-// request, và cả 34 khác NHÓM quy ước (request ghi claude, lượt phục vụ là ai
-// box), tức đọc theo request là cộng phần đệm hai lần. Cột provider có mặt ở
-// 28.479 trên 28.479 lượt gọi.
+// 2026-09-25: có lượt gọi mang nhà cung cấp khác dòng request, và khác cả NHÓM
+// quy ước (request ghi claude, lượt phục vụ là một cổng trung gian), tức đọc theo
+// request là cộng phần đệm hai lần. Cột provider có mặt ở mọi lượt gọi.
 //
 // Thước về thân request đọc từ dòng request. Số ký tự đã phục vụ thì KHÔNG
 // truyền: nó thuộc luồng đã chốt, không thuộc riêng lượt gọi này, nên phép

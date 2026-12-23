@@ -238,7 +238,7 @@ func TestUpdateListingChiChoGoiDangBan(t *testing.T) {
 		t.Fatalf("tạo gói: %v", err)
 	}
 	sửa := p
-	sửa.Name, sửa.Visible, sửa.StockTotal = "Mint 50$", false, amount(10)
+	sửa.Name, sửa.Visible, sửa.StockTotal = "Gói thử", false, amount(10)
 	if err := UpdateListing(db, p.ID, sửa); err != nil {
 		t.Fatalf("sửa tại chỗ: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestUpdateListingChiChoGoiDangBan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("đọc lại gói: %v", err)
 	}
-	if đọc.Name != "Mint 50$" || đọc.Visible || đọc.StockTotal == nil || *đọc.StockTotal != 10 || đọc.DurationDays != 3 {
+	if đọc.Name != "Gói thử" || đọc.Visible || đọc.StockTotal == nil || *đọc.StockTotal != 10 || đọc.DurationDays != 3 {
 		t.Fatalf("sau khi sửa tại chỗ: %+v", đọc)
 	}
 	if err := RetirePackage(db, p.ID, 0); err != nil {
