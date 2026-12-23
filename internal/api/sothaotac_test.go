@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -168,7 +169,7 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 		t.Errorf("tạo key để lại dòng sổ %+v", r)
 	}
 	canh("POST", "/keys/update", `{"id":"`+key+`","name":"key thử","expires_at":-1,"rpm":60,"overflow_to_wallet":true,"allowed_models":["claude-*","gpt-*"]}`,
-		"hết gói thì trừ ví không → có; model cho phép (trống) → claude-*, gpt-*; rate limit không giới hạn → 60", "", key)
+		"hết gói thì trừ ví không → có; model cho phép mọi model → claude-*, gpt-*; rate limit không giới hạn → 60", "", key)
 	canh("POST", "/keys/status", `{"id":"`+key+`","status":"banned"}`, "trạng thái đang dùng → đã thu hồi", "", key)
 	canh("POST", "/keys/status", `{"id":"`+key+`","status":"expired"}`, "trạng thái đã thu hồi → hết hạn", "", key)
 	canh("POST", "/keys/status", `{"id":"`+key+`","status":"disabled"}`, "trạng thái hết hạn → tạm ngưng", "", key)
@@ -248,5 +249,78 @@ func TestSoThaoTacKhongGhiViecTrenThuDaMat(t *testing.T) {
 	var n int
 	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("sổ có %d dòng (%v), muốn 0", n, err)
+	}
+}
+
+// TestSoThaoTacDanhSachCuaKey: danh sách model, nhà cung cấp và IP là phép cho hay cấm của
+// key, nên sổ phải nói đúng mục nào vừa vào, mục nào vừa ra, danh sách dài mấy cũng vậy.
+// So như tập hợp: trang gửi lại danh sách theo thứ tự nó vẽ.
+func TestSoThaoTacDanhSachCuaKey(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	dài := func(khuôn string) (out []string) {
+		for i := range 9 {
+			out = append(out, fmt.Sprintf(khuôn, i))
+		}
+		return out
+	}
+	model, ip, ncc := dài("claude-model-rat-dai-%d"), dài("203.0.113.10%d"), dài("nha-cung-cap-rat-dai-%d")
+	đảo := slices.Clone(model)
+	slices.Reverse(đảo)
+	thêm := func(ds []string, mục ...string) []string { return append(slices.Clone(ds), mục...) }
+
+	for _, c := range []struct {
+		tên             string
+		model, ncc, ips []string
+		muốn            string
+	}{
+		{"từ mọi thứ sang danh sách", model, nil, []string{"203.0.113.7"},
+			"model cho phép mọi model → " + strings.Join(model, ", ") + "; IP cho phép mọi IP → 203.0.113.7"},
+		{"đổi thứ tự, lặp mục", thêm(đảo, model[0], " "+model[1]), nil, []string{"203.0.113.7"}, "không đổi gì"},
+		{"thêm và bỏ trong một lần lưu", thêm(model[1:], "grok-5"), ncc, ip,
+			"model cho phép thêm grok-5 và bỏ " + model[0] +
+				"; nhà cung cấp cho phép mọi nhà cung cấp → " + strings.Join(ncc, ", ") +
+				"; IP cho phép 203.0.113.7 → " + strings.Join(ip, ", ")},
+		{"mở cho cả thế giới ở cuối danh sách dài", thêm(model[1:], "grok-5"), thêm(ncc, "kiro"), thêm(ip, "0.0.0.0/0"),
+			"nhà cung cấp cho phép thêm kiro; IP cho phép thêm 0.0.0.0/0"},
+		{"bỏ hết danh sách", nil, ncc[:8], nil,
+			"model cho phép claude-model-rat-dai-1, claude-model-rat-dai-2, claude-model-rat-dai-3, claude-model-rat-dai-4, " +
+				"claude-model-rat-dai-5, claude-model-rat-dai-6, claude-model-rat-dai-7, claude-model-rat-dai-8, grok-5 → mọi model" +
+				"; nhà cung cấp cho phép bỏ kiro, " + ncc[8] +
+				"; IP cho phép 0.0.0.0/0, " + strings.Join(ip, ", ") + " → mọi IP"},
+		// Danh sách có một mục trống không phải danh sách rỗng: cổng chặn mọi lượt.
+		{"mục trống", []string{""}, ncc[:8], nil, "model cho phép mọi model → (trống)"},
+	} {
+		thân, err := json.Marshal(map[string]any{"id": "k1", "expires_at": -1,
+			"allowed_models": c.model, "allowed_providers": c.ncc, "ip_allowlist": c.ips})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, body := call(t, app, "POST", "/keys/update", thân); status != http.StatusOK {
+			t.Fatalf("%s: trả %d: %s", c.tên, status, body)
+		}
+		if r, muốn := dòngCuối(t, app), "POST /keys/update: "+c.muốn; r.Detail != muốn {
+			t.Errorf("%s\n  được %q\n  muốn %q", c.tên, r.Detail, muốn)
+		}
+	}
+}
+
+// TestSoThaoTacChuDaiKhacOCuoi: hai chữ dài chỉ khác nhau ở đoạn cuối thì sổ phải cho
+// thấy đoạn khác ấy, không phải hai vế cắt ra giống hệt.
+func TestSoThaoTacChuDaiKhacOCuoi(t *testing.T) {
+	đầu := strings.Repeat("Gói dành cho nhóm nhỏ. ", 10)
+	for _, c := range []struct{ cũ, mới, muốn string }{
+		{đầu + "Hỗ trợ 24/7", đầu + "KHÔNG hỗ trợ, không hoàn tiền", "mô tả …Hỗ trợ 24/7 → …KHÔNG hỗ trợ, không hoàn tiền"},
+		{đầu, đầu + "Không hoàn tiền", "mô tả … → …Không hoàn tiền"},
+		{đầu + strings.Repeat("a", 300), đầu + strings.Repeat("b", 300),
+			"mô tả …" + strings.Repeat("a", 119) + "… → …" + strings.Repeat("b", 119) + "…"},
+		{"ngắn", đầu, "mô tả ngắn → " + auditText(đầu)},
+		{đầu, đầu, "không đổi gì"},
+	} {
+		var đổi sổĐổi
+		đổi.ô("mô tả", c.cũ, c.mới)
+		if got := đổi.String(); got != c.muốn {
+			t.Errorf("được %q\nmuốn %q", got, c.muốn)
+		}
 	}
 }
