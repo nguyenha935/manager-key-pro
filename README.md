@@ -55,11 +55,13 @@ Ba lỗi tràn ngang trên điện thoại đã lọt qua `webcheck` và chỉ b
 ## Dựng và triển khai
 
 ```bash
-scripts/deploy-plugin            # dựng từ cây hiện tại rồi đổi tên vào chỗ
-scripts/deploy-plugin --ref TAG  # dựng từ một mốc cụ thể
-scripts/rollback-plugin --prev   # lùi một bước
-scripts/verify-prod              # hỏi các bất biến trên tệp dữ liệu thật, rồi in số đo
+scripts/deploy-when-idle [--ref TAG]  # dựng, chờ máy im, đổi tên vào chỗ, khởi động lại
+scripts/rollback-plugin --prev        # lùi một bước
+scripts/verify-prod                   # hỏi các bất biến trên tệp dữ liệu thật, rồi in số đo
 ```
+
+Đang có sự cố thì gọi thẳng `scripts/deploy-plugin`: nó làm y như vậy mà không chờ, nên cắt
+mọi lượt khách đang chạy.
 
 Không bao giờ chép đè thư viện đang chạy. Đã đo năm lần máy chủ chết vì đúng
 việc đó.

@@ -415,6 +415,8 @@ function liveRows(id, load){
   }, 10000));
 }
 
+/* Bấm lại tab đang mở không gọi lại gì, nên trang hỏng phải có nút thử lại. */
+const loiTrang = (e, thuLai) => '<div class="note bad">'+esc(e.message)+'</div><div style="margin-top:12px">'+btn('Thử lại', '', '', thuLai)+'</div>';
 async function route(){
   const luot = ++_luot;
   _luotDangVe = luot;
@@ -446,7 +448,7 @@ async function route(){
     if (luot !== _luot) return;
     _luotDangVe = 0;
     if (e.status === 401){ me = null; return go('auth'); }
-    $('#page').innerHTML = '<div class="note bad">'+esc(e.message)+'</div>';
+    $('#page').innerHTML = loiTrang(e, 'route()');
   }
 }
 window.addEventListener('hashchange', route);
@@ -1294,7 +1296,7 @@ async function boot(){
   /* Không hỏi được thì chưa biết ai đang dùng trang. Vẽ trang Đăng nhập lúc ấy là
    * nói người vừa đăng nhập xong rằng họ chưa vào. */
   if (hong){
-    $('#root').innerHTML = nav('') + '<main class="shell" id="page"><div class="note bad">'+esc(hong.message)+'</div><div style="margin-top:12px">'+btn('Thử lại', '', '', 'boot()')+'</div></main>';
+    $('#root').innerHTML = nav('') + '<main class="shell" id="page">'+loiTrang(hong, 'boot()')+'</main>';
     return;
   }
   me = ai;

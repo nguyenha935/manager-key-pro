@@ -63,6 +63,12 @@ case "$*" in
 *MainPID*) echo 4242 ;;
 esac
 GIA
+# Lệnh dừng tới đúng lúc bản mới vừa vào chỗ, trước khi dịch vụ khởi động lại.
+cat > "$d/bin/mv" <<'GIA'
+#!/usr/bin/env bash
+/bin/mv "$@"
+[ "$NGAT" = 0 ] || [ "${!#}" != "$LIVE" ] || kill -TERM "$PPID"
+GIA
 printf '#!/bin/sh\nprintf 200\n' > "$d/bin/curl"
 printf '#!/bin/sh\n' > "$d/bin/journalctl"
 chmod +x "$d/bin/"* "$cay/scripts/sqlq" "$cay/scripts/build-plugin"
@@ -116,7 +122,7 @@ chay() {
 	canh "$ten: cây làm việc phụ còn lại" "$(git -C "$cay" worktree list | wc -l | tr -d ' ')" 1
 	canh "$ten: tệp sống lúc đang chờ" "$(sort -u "$d/luc-cho")" "${LUC_CHO-cu cpa-cu}"
 }
-export KHACH_TOI=0 KHACH_XONG=0 DUNG_HONG=0 KET_BAN_CU=0
+export KHACH_TOI=0 KHACH_XONG=0 DUNG_HONG=0 KET_BAN_CU=0 NGAT=0
 DANG_CHAY=1
 
 ten="máy im sẵn"
@@ -141,6 +147,15 @@ canh "$ten: lúc khởi động lại" "$(cat "$d/khoi-dong")" ""
 canh "$ten: tệp sống" "$(cat "$LIVE") $(grep -c cu "$LIVE.manifest.json")" "cu 1"
 canh "$ten: bản lùi" "$(cat "$LIVE.prev")" cu-hon
 
+ten="bị dừng giữa lúc thay tệp và khởi động lại"
+NGAT=1 chay 0 scripts/deploy-when-idle --ref HEAD
+canh "$ten: lúc khởi động lại" "$(cat "$d/khoi-dong")" "0 lượt, moi, cpa-cu"
+
+ten="tham số gõ sai"
+LUC_CHO='' chay 1 scripts/deploy-when-idle --ref=HEAD
+canh "$ten: lúc khởi động lại" "$(cat "$d/khoi-dong")" ""
+canh "$ten: tệp sống" "$(cat "$LIVE")" cu
+
 # Đang có sự cố thì gọi thẳng deploy-plugin: nó không chờ ai.
 ten="deploy-plugin gọi thẳng"
 DANG_CHAY=NULL LUC_CHO='' chay 0 scripts/deploy-plugin
@@ -163,4 +178,4 @@ if [ "$loi" != 0 ]; then
 	echo "deploy sai" >&2
 	exit 1
 fi
-echo "   $n phép canh đúng: máy im sẵn, khách gọi tới lúc dựng, hết giờ chờ, dựng hỏng, gọi thẳng, thay CPA"
+echo "   $n phép canh đúng: máy im sẵn, khách gọi tới lúc dựng, hết giờ chờ, dựng hỏng, bị dừng giữa chừng, tham số sai, gọi thẳng, thay CPA"

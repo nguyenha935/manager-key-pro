@@ -59,6 +59,7 @@ if [ "$TARGET" = "--prev" ]; then
 	[ -f "$LIVE.prev" ] || { echo "không có $LIVE.prev để lùi về" >&2; exit 1; }
 	canh_bac_luoc_do "$(grep -oP '"db_schema_version": \K\d+' "$LIVE.manifest.json.prev" 2>/dev/null | head -1)"
 	echo "== lùi về bản trước: $(sha256sum "$LIVE.prev" | cut -c1-16)"
+	trap '' HUP INT TERM # như deploy-plugin: đã đổi tệp thì phải khởi động lại
 	cp -a "$LIVE.prev" "$LIVE.staging.$$"
 	[ -f "$LIVE.manifest.json.prev" ] && cp -a "$LIVE.manifest.json.prev" "$LIVE.manifest.json"
 	mv -f "$LIVE.staging.$$" "$LIVE"

@@ -21,6 +21,7 @@ function mayChu() {
       return [200, {}];
     }
     if (d === '/me' && m.ban) return [503, { error: 'máy chủ đang bận' }];
+    if (d === '/me/stats' && m.hongTrang) return [503, { error: 'hệ đang bận' }];
     if (!m.phien) return [401, { error: 'chưa đăng nhập' }];
     if (d === '/me') return [200, { user: { username: m.phien } }];
     if (d === '/me/keys') return [200, { keys: [{ id: KEY[m.phien], name: 'key của ' + m.phien }] }];
@@ -85,5 +86,15 @@ const bang = (ten, co, muon) => { if (co !== muon) throw new Error(`${ten}: ${co
   await tab2.chay('boot()');
   await tab2.nghi();
   bang('thử lại thì vào được', /Xin chào, an/.test(tab2.o('page').innerHTML), true);
+
+  // Một trang hỏng thì bấm lại đúng tab ấy không gọi lại gì, nên phải có nút thử lại.
+  m2.hongTrang = true;
+  await tab2.chay('route()');
+  await tab2.nghi();
+  bang('trang hỏng có nút thử lại', /hệ đang bận/.test(tab2.o('page').innerHTML) && /route\(\)/.test(tab2.o('page').innerHTML), true);
+  m2.hongTrang = false;
+  await tab2.chay('route()');
+  await tab2.nghi();
+  bang('thử lại trang hỏng', /Xin chào, an/.test(tab2.o('page').innerHTML), true);
   console.log('   ba lối đăng nhập đều vào trang sạch, đăng xuất hỏng thì báo lỗi');
 })().catch(e => { console.error('   ' + e.message); process.exit(1); });

@@ -29,9 +29,14 @@ PORTAL_HEALTH=${PORTAL_HEALTH:-http://127.0.0.1:8788/health}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-30}
 
 REF=""
-if [ "${1:-}" = "--ref" ]; then
-	REF=${2:?--ref cần một commit hoặc tag}
-fi
+case "${1:-}" in
+"") ;;
+--ref) REF=${2:?--ref cần một commit hoặc tag} ;;
+*)
+	echo "tham số lạ: $1. Dùng: --ref <commit>" >&2
+	exit 1
+	;;
+esac
 
 say() { printf '\n== %s\n' "$1"; }
 
@@ -80,6 +85,10 @@ if [ -n "${CHO:-}" ]; then
 	say "chờ máy im"
 	"$ROOT/$CHO"
 fi
+
+# Từ đây tới lúc khởi động lại không dừng giữa chừng được: dừng ở giữa là tệp mới nằm sẵn
+# trong khi bản cũ còn chạy, và lần deploy sau chép đè tệp chưa từng chạy ấy lên bản lùi.
+trap '' HUP INT TERM
 
 # Bản lùi: giữ đúng MỘT bản trước đó, đặt cạnh tệp sống.
 if [ -f "$LIVE" ]; then
