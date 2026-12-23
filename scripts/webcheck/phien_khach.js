@@ -9,7 +9,7 @@ const moTab = require('./trang_khach.js');
 
 const KEY = { an: 'k_an', binh: 'k_binh' };
 function mayChu() {
-  const m = { phien: 'an', dangXuatHong: false };
+  const m = { phien: 'an', dangXuatHong: false, ban: false };
   m.tra = (cach, u, than) => {
     const d = u.pathname, vao = ten => { m.phien = ten; return [200, { user: { username: ten } }]; };
     if (d === '/config') return [200, { registration_open: true, telegram_enabled: true }];
@@ -20,6 +20,7 @@ function mayChu() {
       m.phien = '';
       return [200, {}];
     }
+    if (d === '/me' && m.ban) return [503, { error: 'máy chủ đang bận' }];
     if (!m.phien) return [401, { error: 'chưa đăng nhập' }];
     if (d === '/me') return [200, { user: { username: m.phien } }];
     if (d === '/me/keys') return [200, { keys: [{ id: KEY[m.phien], name: 'key của ' + m.phien }] }];
@@ -73,5 +74,16 @@ const bang = (ten, co, muon) => { if (co !== muon) throw new Error(`${ten}: ${co
   await tab.chay('logout()');
   await tab.nghi();
   bang('đăng xuất được', tab.chay("me + ' ' + location.hash"), 'null #check');
+
+  // Máy chủ bận đúng lúc nạp trang thì chưa biết ai đang dùng: không được mời đăng nhập.
+  const m2 = mayChu();
+  m2.ban = true;
+  const tab2 = moTab(m2.tra);
+  await tab2.nghi();
+  bang('máy chủ bận lúc nạp trang', tab2.chay("/máy chủ đang bận/.test($('#root').innerHTML) + ' ' + /boot\\(\\)/.test($('#root').innerHTML)"), 'true true');
+  m2.ban = false;
+  await tab2.chay('boot()');
+  await tab2.nghi();
+  bang('thử lại thì vào được', /Xin chào, an/.test(tab2.o('page').innerHTML), true);
   console.log('   ba lối đăng nhập đều vào trang sạch, đăng xuất hỏng thì báo lỗi');
 })().catch(e => { console.error('   ' + e.message); process.exit(1); });

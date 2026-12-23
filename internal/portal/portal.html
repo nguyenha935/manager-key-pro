@@ -1285,11 +1285,18 @@ async function boot(){
   if (ref) document.cookie = 'mkp_ref='+encodeURIComponent(ref)+';path=/;max-age=2592000;samesite=lax';
   /* Hỏi cấu hình TRƯỚC khi vẽ: thanh điều hướng quyết định có tab Tạo tài khoản
    * hay không dựa vào đó. Hỏi sau thì tab nhấp nháy hiện ra sau một nhịp. */
+  let hong = null;
   const [cfg, ai] = await Promise.all([
     get('/config').catch(() => null),
-    get('/me').then(r => r.user).catch(() => null),
+    get('/me').then(r => r.user).catch(e => { if (e.status !== 401 && e.status !== 403) hong = e; return null; }),
   ]);
   if (cfg) CFG = cfg;
+  /* Không hỏi được thì chưa biết ai đang dùng trang. Vẽ trang Đăng nhập lúc ấy là
+   * nói người vừa đăng nhập xong rằng họ chưa vào. */
+  if (hong){
+    $('#root').innerHTML = nav('') + '<main class="shell" id="page"><div class="note bad">'+esc(hong.message)+'</div><div style="margin-top:12px">'+btn('Thử lại', '', '', 'boot()')+'</div></main>';
+    return;
+  }
   me = ai;
   route();
 }
