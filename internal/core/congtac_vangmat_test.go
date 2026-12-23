@@ -357,3 +357,114 @@ func TestHangVangMatKhongChanLanGoiThu(t *testing.T) {
 		t.Fatalf("tiền đề sai: %d hàng vắng mặt (%v), muốn 120", vắng, err)
 	}
 }
+
+// TestBoDanhDauModelThiThoiPhucVu: người vận hành bỏ đánh dấu một model trong khi khối của
+// nó vẫn còn. Hàng ở lại để nhớ công tắc của một khoá, nhưng trang không vẽ nó nữa, nên
+// khách cũng không được gọi nó.
+func TestBoDanhDauModelThiThoiPhucVu(t *testing.T) {
+	const model = "mo-hinh-la"
+	nhà := &nhàCungCấpGiả{trả: func(_ int, c lượtGọiGiả) (int, string) {
+		if strings.HasSuffix(c.Path, "/rerank") {
+			return 200, `{"results":[{"index":0,"relevance_score":0.9}],"usage":{"total_tokens":3}}`
+		}
+		return 200, openaiTrảVector(c, true)
+	}}
+	srv := httptest.NewServer(nhà)
+	t.Cleanup(srv.Close)
+	h := newHarness(t)
+	h.attachCredit(1_000_000_000)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := writeFile(path, "openai-compatibility:\n  - name: thu\n    base-url: "+srv.URL+"/v1\n    models:\n      - name: "+model+
+		"\n    api-key-entries:\n      - api-key: khoa-a\n      - api-key: khoa-b\n"); err != nil {
+		t.Fatal(err)
+	}
+	host, err := catalog.ReadHostCredentials(path)
+	if err != nil || len(host.Credentials) != 2 {
+		t.Fatalf("đọc config: %+v, %v", host.Credentials, err)
+	}
+	cấuHình := func() string { return path }
+	e, r := embed.New(h.db, h.engine, cấuHình), rerank.New(h.db, h.engine, cấuHình)
+	for tên, api := range map[string]struct {
+		svc               http.Handler
+		đánhDấu           func(string, bool) error
+		quét              func() error
+		gạt               func(id, model string, on bool) error
+		serves            func(string) (bool, bool)
+		sốHàng            func() (int, error)
+		đường, thânYêuCầu string
+	}{
+		"embeddings": {e, e.Mark, func() error { _, err := e.Scan(); return err }, e.SetEnabled, e.Serves,
+			func() (int, error) { ov, err := e.Overview(); return len(ov.Targets), err },
+			"/v1/embeddings", `{"model":"` + model + `","input":"a"}`},
+		"rerank": {r, r.Mark, func() error { _, err := r.Scan(); return err }, r.SetEnabled, r.Serves,
+			func() (int, error) { ov, err := r.Overview(); return len(ov.Targets), err },
+			"/v1/rerank", `{"model":"` + model + `","query":"q","documents":["a"]}`},
+	} {
+		t.Run(tên, func(t *testing.T) {
+			làm := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			gọi := func() (int, int) {
+				trước := len(nhà.calls)
+				req := httptest.NewRequest(http.MethodPost, api.đường, strings.NewReader(api.thânYêuCầu))
+				req.Header.Set("Authorization", "Bearer "+h.plaintext)
+				rec := httptest.NewRecorder()
+				api.svc.ServeHTTP(rec, req)
+				return rec.Code, len(nhà.calls) - trước
+			}
+			làm(api.đánhDấu(model, true))
+			làm(api.quét())
+			làm(api.gạt(host.Credentials[0].ID, model, false))
+			if mã, _ := gọi(); mã != http.StatusOK {
+				t.Fatalf("tiền đề sai: còn một khoá đang bật mà trả %d", mã)
+			}
+			làm(api.đánhDấu(model, false))
+			làm(api.quét())
+			if n, err := api.sốHàng(); err != nil || n != 0 {
+				t.Errorf("trang còn %d hàng (%v), muốn 0", n, err)
+			}
+			if có, _ := api.serves(model); có {
+				t.Error("model đã bỏ đánh dấu mà vẫn báo phục vụ được")
+			}
+			if mã, lượt := gọi(); mã != http.StatusNotFound || lượt != 0 {
+				t.Errorf("gọi model đã bỏ đánh dấu: HTTP %d, %d lượt ra nhà cung cấp; muốn 404 và 0", mã, lượt)
+			}
+		})
+	}
+}
+
+// TestLiveDoiHoaThuongTenModel: bí danh đổi mỗi chữ hoa thường sau khi model đã tắt. Hàng
+// cũ ở lại để nhớ công tắc không được đè hàng đang hiện trên trang.
+func TestLiveDoiHoaThuongTenModel(t *testing.T) {
+	h := newHarness(t)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	svc := live.New(h.db, h.engine, func() string { return path })
+	quét := func(tên string) live.Overview {
+		t.Helper()
+		if err := writeFile(path, "gemini-api-key:\n  - api-key: khoa-a\n    models:\n      - name: gemini-3.8-live\n        alias: "+tên+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Scan(); err != nil {
+			t.Fatal(err)
+		}
+		ov, err := svc.Overview()
+		if err != nil || len(ov.Targets) != 1 {
+			t.Fatalf("trang có %d hàng (%v), muốn 1", len(ov.Targets), err)
+		}
+		return ov
+	}
+	ov := quét("my-live")
+	if err := svc.SetEnabled(ov.Targets[0].CredentialID, "my-live", false); err != nil {
+		t.Fatal(err)
+	}
+	ov = quét("My-Live")
+	if err := svc.SetEnabled(ov.Targets[0].CredentialID, "My-Live", true); err != nil {
+		t.Fatal(err)
+	}
+	if có, _ := svc.Serves("My-Live"); !có {
+		t.Error("trang nói đang bật mà khách bị từ chối")
+	}
+}

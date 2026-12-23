@@ -29,9 +29,14 @@ PORTAL_HEALTH=${PORTAL_HEALTH:-http://127.0.0.1:8788/health}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-30}
 
 REF=""
-if [ "${1:-}" = "--ref" ]; then
-	REF=${2:?--ref cần một commit hoặc tag}
-fi
+case "${1:-}" in
+"") ;;
+--ref) REF=${2:?--ref cần một commit hoặc tag} ;;
+*)
+	echo "tham số lạ: $1. Dùng: --ref <commit>" >&2
+	exit 1
+	;;
+esac
 
 say() { printf '\n== %s\n' "$1"; }
 
@@ -81,6 +86,10 @@ if [ -n "${CHO:-}" ]; then
 	"$ROOT/$CHO"
 fi
 
+# Từ đây tới lúc khởi động lại không dừng giữa chừng được: dừng ở giữa là tệp mới nằm sẵn
+# trong khi bản cũ còn chạy, và lần deploy sau chép đè tệp chưa từng chạy ấy lên bản lùi.
+trap '' HUP INT TERM
+
 # Bản lùi: giữ đúng MỘT bản trước đó, đặt cạnh tệp sống.
 if [ -f "$LIVE" ]; then
 	cp -a "$LIVE" "$LIVE.prev"
@@ -90,10 +99,10 @@ fi
 say "đổi tên vào chỗ (nguyên tử, inode mới)"
 mv -f "$STAGE.manifest.json" "$LIVE.manifest.json"
 mv -f "$STAGE" "$LIVE"
-ls -la "$LIVE" | sed 's/^/   /'
-
-say "khởi động lại dịch vụ"
+# Không in gì giữa hai lệnh này: phiên SSH vừa đứt thì lệnh in hỏng và kịch bản dừng ở đây.
 systemctl --user restart "$SERVICE"
+say "đã khởi động lại dịch vụ"
+ls -la "$LIVE" | sed 's/^/   /'
 
 say "chờ dịch vụ trả lời (tối đa ${HEALTH_TIMEOUT}s)"
 ok=0

@@ -182,27 +182,6 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	}, nil
 }
 
-// keyPackageOptions liệt kê các gói bán được, kèm sẵn dòng hạn mức của từng gói
-// để giao diện dựng bộ chọn mà không phải hỏi lại danh mục cho từng gói.
-//
-// Dùng chung hình dạng packageRow với màn hình danh mục: hai bề mặt mô tả cùng
-// một gói mà khác hình dạng là hai chỗ phải giữ đồng bộ với nhau.
-func keyPackageOptions(a *App, c *Ctx) (any, error) {
-	list, errList := plans.ListPackages(a.DB, true)
-	if errList != nil {
-		return nil, errList
-	}
-	rows := make([]packageRow, 0, len(list))
-	for _, p := range list {
-		windows, errWindows := plans.ListWindows(a.DB, p.ID)
-		if errWindows != nil {
-			return nil, errWindows
-		}
-		rows = append(rows, packageRow{Package: p, Windows: windows})
-	}
-	return map[string]any{"options": rows}, nil
-}
-
 // ----------------------------------------------------------------- đơn hàng
 
 // orderRow là một đơn hàng trên màn hình. Tên người mua và tên gói đi kèm để
@@ -309,8 +288,8 @@ func auditList(a *App, c *Ctx) (any, error) {
 		}
 	}
 	if q := c.Str("q"); q != "" {
-		clauses = append(clauses, "actor || ' ' || action || ' ' || detail || ' ' || key_id || ' ' || user_id || ' ' || ip LIKE ?")
-		args = append(args, "%"+q+"%")
+		clauses = append(clauses, "instr(lower(actor || ' ' || action || ' ' || detail || ' ' || key_id || ' ' || user_id || ' ' || ip), lower(?)) > 0")
+		args = append(args, q)
 	}
 	if from := c.Int("from", 0); from > 0 {
 		clauses = append(clauses, "created_at >= ?")

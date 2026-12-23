@@ -11,9 +11,11 @@
 //  - cây mượn khoá chỉ cho một nhóm, và nhóm hiện địa chỉ thật của nó;
 //  - để trống Base URL mà mượn khoá thì trang nói địa chỉ sẽ gọi;
 //  - tab Rerank không mời mượn khoá Gemini chính chủ.
-import { chromium } from '/opt/sshdeck/source/node_modules/playwright/index.mjs';
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+
+const { chromium } = createRequire(resolve(process.env.PLAYWRIGHT_ROOT, 'package.json'))('playwright');
 
 const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/';
 const ROOT = process.env.MKPDEV_ROOT || '/tmp/mkpdev-data';

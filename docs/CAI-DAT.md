@@ -10,6 +10,22 @@ của máy đang chạy, nên ưu tiên đọc ở đó.
 
 ## 1. Khai plugin trong CPA
 
+Trước hết, `config.yaml` của CPA phải có khoá quản trị và ít nhất một api-key:
+
+```yaml
+remote-management:
+  secret-key: "<khoá quản trị>"   # chuỗi dài tự đặt
+  allow-remote: false             # true khi cần mở trang quản trị từ máy khác
+api-keys:
+  - "<khoá riêng của CPA>"        # openssl rand -hex 32
+```
+
+- Để trống `secret-key` thì CPA tắt mọi đường quản trị và trang quản trị của MKP không
+  nạp được gì.
+- MKP dùng khoá đầu tiên trong `api-keys` để đọc danh sách model của CPA; không có khoá
+  nào thì danh sách ấy trống. **Đừng đưa khoá này cho khách**: lượt gọi bằng nó không
+  tính tiền cho ai. Tệp mẫu của CPA có sẵn các khoá `your-api-key-…`, phải thay hết.
+
 Đặt tệp thư viện vào thư mục plugin của CPA theo hệ điều hành và kiến trúc, ví
 dụ `plugins/linux/amd64/manager-key-pro.so`, rồi khai trong `config.yaml` của
 CPA:
@@ -28,6 +44,9 @@ plugins:
 `encryption_key` là **bắt buộc để tạo key**: thiếu nó thì plugin vẫn chạy nhưng
 tạo key, đổi chuỗi key và lộ lại key đều bị từ chối. Giữ khoá này cẩn thận, mất
 nó là không đọc lại được các key đã tạo.
+
+Plugin đã nạp thì trang quản trị nằm ở mục **Manager Key Pro** trong menu của trang quản
+lý CPA (`http://<máy chủ>:8317/management.html`).
 
 Hai khoá đường dẫn `db_path` và `cpa_config_path` **để trống** là đúng cho
 mọi cách cài chuẩn: MKP tự tìm (mục 2).
@@ -194,14 +213,15 @@ WebSocket. Mẫu đầy đủ có trong trang quản trị; nạp mẫu xong th�
 - `cloudflared` phải **có sẵn** trên máy chạy CPA (trong container nếu CPA chạy
   bằng Docker); plugin không tự tải. Trang quản trị nói máy đã có hay chưa.
 - Địa chỉ **đổi** mỗi lần bật lại, nên link đã gửi khách sẽ hỏng.
-- Nó **chỉ công bố trang người dùng**, `/v1/embeddings`, `/v1/systemone` và
-  Gemini Live, không công bố API chat.
+- Nó **chỉ công bố trang người dùng**, `/v1/embeddings`, `/v1/rerank`, `/v2/rerank`,
+  `/v1/systemone` và Gemini Live, không công bố API chat.
 
 ### Chỉ trong mạng nội bộ
 
 Khai `portal_listen: ":8788"` trong cấu hình plugin, vì mặc định cổng này chỉ nghe
 trên chính máy. Khách cùng mạng gọi `http://<IP máy chủ>:8317/v1`. Embeddings
-khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Decision ở
+khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Rerank ở
+`http://<IP máy chủ>:8788/v1/rerank` (hoặc `/v2/rerank`), Decision ở
 `http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
@@ -222,12 +242,19 @@ nâng bậc. Trước mỗi lần nâng, plugin chụp nguyên vẹn tệp cũ s
 bản chụp cùng bậc thì bản ấy đổi tên thành `….cu`. Ổ đĩa không đủ chỗ thì nhật ký nói
 rõ là không chụp được. Để lùi:
 
-1. Dừng CPA và cài lại bản plugin cũ.
+1. Dừng CPA. Trong thư mục plugin, xoá mọi tệp `manager-key-pro*.so` (macOS là `.dylib`,
+   Windows là `.dll`) rồi đặt thư viện của bản cũ vào với tên `manager-key-pro.so`. Đã
+   từng cài hay cập nhật từ kho plugin của CPA thì xoá thêm khối `store:` dưới
+   `plugins.configs.manager-key-pro` trong `config.yaml`. Kho đặt số phiên bản vào tên tệp
+   và ghim số ấy trong khối này: còn tệp mới thì CPA vẫn nạp bản mới và xoá tệp cũ, còn
+   khối ghim thì CPA không nạp bản nào.
 2. Cất `mkp.db` đi, xoá `mkp.db-wal` và `mkp.db-shm`, rồi đổi tên
    `mkp.db.truoc-v<bậc cũ>` thành `mkp.db`.
 3. Khởi động CPA. Mọi thứ ghi sau lần nâng bậc nằm lại trong tệp vừa cất.
+4. Mở trang quản trị, xem số phiên bản ở **Tổng quan** đúng là bản cũ rồi mới cho khách
+   dùng lại.
 
-Bản mới không nâng bậc thì chỉ cần cài lại bản cũ. Chạy ổn rồi thì xoá được tệp
+Bản mới không nâng bậc thì bỏ bước 2. Chạy ổn rồi thì xoá được tệp
 `truoc-v…`.
 
 ## 4. Embeddings

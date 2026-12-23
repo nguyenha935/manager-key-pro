@@ -58,6 +58,11 @@ func TestKiemCheoChieuRaTinhCaSuyLuanTachRoi(t *testing.T) {
 		{"khai hụt, Gemini khai đủ tổng", "gemini", "gemini",
 			gemini("", `{"promptTokenCount":1000,"candidatesTokenCount":20,"thoughtsTokenCount":100,"totalTokenCount":1120}`),
 			1757, 100, SourceEstimated},
+		// Đệm lớn hơn token vào thì phần suy luận khai riêng không vào được dòng chốt, nên nó
+		// không chứng minh được gì cho chiều ra.
+		{"đệm lớn hơn token vào", "gemini", "gemini",
+			gemini(nghĩ, `{"promptTokenCount":1000,"cachedContentTokenCount":20000,"candidatesTokenCount":20,"thoughtsTokenCount":1500}`),
+			1857, 0, SourceEstimated},
 
 		// Suy luận nằm TRONG token ra: không đổi gì.
 		{"tổng nói suy luận nằm trong token ra", "openai", "antigravity",

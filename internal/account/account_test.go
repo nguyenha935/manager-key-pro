@@ -282,8 +282,8 @@ func TestValidateUsername(t *testing.T) {
 	}
 
 	good := []string{
-		"nguyenha",
-		"Nguyễn Thành Hà",
+		"khachhang1",
+		"Trần Bảo Ân",
 		"tên có dấu và khoảng trắng",
 		"user_01-02.03",
 		"người dùng 🙂",

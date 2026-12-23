@@ -56,6 +56,7 @@ GIA
 cat > "$d/cli-proxy-api" <<'GIA'
 #!/usr/bin/env bash
 echo "CPA giả"
+[ "$LI" = 0 ] || trap '' TERM
 [ "$LAM_MOI" = 0 ] || echo "credential refresh"
 mkdir -p "$GIA/proc/$$"
 echo "$0 $*" > "$GIA/proc/$$/cmdline"
@@ -78,7 +79,7 @@ python3 "$d/gieo.py" "$d/that.db" internal/store/schema.sql
 
 export PATH="$d/bin:$PATH" PYTHONPATH="$d/py" GIA="$d" SHADOW_ROOT="$d/bong"
 export LIVE_DB="$d/that.db" LIVE_CFG="$d/that.yaml" LIVE_PLUGINS="$d/plugins" SHADOW_BIN="$d/cli-proxy-api"
-export LAM_MOI=0 KHONG_LEN=0 RA_NGOAI=0
+export LAM_MOI=0 KHONG_LEN=0 RA_NGOAI=0 LI=0
 umask 022
 
 loi=0
@@ -135,6 +136,18 @@ for ca in LAM_MOI RA_NGOAI KHONG_LEN; do
 	canh "$ca: thư mục bản bóng" "$(ls -d "$SHADOW_ROOT" 2>/dev/null || true)" ""
 done
 
+# CPA không chịu dừng êm thì vẫn phải dừng được.
+export LI=1
+len scripts/shadow/up.sh
+export LI=0
+"$cay/scripts/shadow/down.sh" >/dev/null 2>&1 || true
+canh "CPA lì: tiến trình" "$(song "$pid")" chết
+
+# Hỏng trước khi có tiến trình thì bản sao dữ liệu, lúc ấy còn nguyên khoá, không ở lại.
+LIVE_CFG="$d/khong-co.yaml" len scripts/shadow/up.sh
+canh "dựng hỏng: mã thoát" "$ma" 1
+canh "dựng hỏng: thư mục bản bóng" "$(ls -d "$SHADOW_ROOT" 2>/dev/null || true)" ""
+
 # Đồng hồ của bản trước không được dừng bản sau.
 export SHADOW_TTL=2
 len "$cay/scripts/shadow/up.sh"
@@ -152,4 +165,4 @@ if [ "$loi" != 0 ]; then
 	echo "bản bóng sai" >&2
 	exit 1
 fi
-echo "   $n phép canh đúng: bản sao không mang bí mật, hạn sống, ba lần dừng vì mất an toàn"
+echo "   $n phép canh đúng: bản sao không mang bí mật, hạn sống, ba lần dừng vì mất an toàn, CPA lì, dựng hỏng"

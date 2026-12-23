@@ -82,6 +82,28 @@ func TestCatTienToNhaBanLai(t *testing.T) {
 	}
 }
 
+// TestChuanHoaTenLuyDang: giá lưu dưới tên đã chuẩn hoá rồi được tra bằng chính tên ấy
+// chuẩn hoá thêm lần nữa, nên hai lần chuẩn hoá phải ra cùng một tên.
+func TestChuanHoaTenLuyDang(t *testing.T) {
+	for tên, muốn := range map[string]string{
+		"MiMo V2.5 (Free)":                 "mimo-v2.5",
+		"MiMo V2.5 (Preview) (Free)":       "mimo-v2.5",
+		"MiMo V2.5 (Beta)(Preview)-(free)": "mimo-v2.5",
+		"MiMo V2.5 (Preview)\u00a0(Free)":  "mimo-v2.5",
+		"MiMo V2.5 (Free) (high)":          "mimo-v2.5-(free)-(high)",
+		"(free) (free)":                    "",
+		"Model (Free) Plus":                "model-(free)-plus",
+	} {
+		một := Canonical(tên)
+		if một != muốn {
+			t.Errorf("Canonical(%q) = %q, muốn %q", tên, một, muốn)
+		}
+		if hai := Canonical(một); hai != một {
+			t.Errorf("chuẩn hoá %q lần hai ra %q, lần đầu ra %q", tên, hai, một)
+		}
+	}
+}
+
 func TestDoiDauChamVaDauGachGiuaHaiChuSo(t *testing.T) {
 	db := newDB(t)
 	putAdmin(t, db, "claude-opus-4-8", 5_000_000, 25_000_000)

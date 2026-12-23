@@ -27,6 +27,8 @@
 
 ### Đã bỏ
 
+- **Năm đường quản trị không trang nào gọi**: `/logs/inflight`, `/logs/orphans`, `/logs/divergences`,
+  `/keys/packages/options`, `/pricing/base`. Không mất dữ liệu.
 - **Mười ba khoá trong khối cấu hình plugin của CPA**: `log_mode`, `portal_path`,
   `portal_public_url`, `portal_base_url`, `tunnel_mode`, `tunnel_binary`,
   `registration_open`, `require_approval`, `min_password_len`, `login_lock_after`,
@@ -38,6 +40,59 @@
 
 ### Sửa lỗi
 
+- **Model họ Gemini nghĩ dài mà trả lời ngắn không còn bị tính phần suy luận hai lần.** Lượt ấy nay
+  tính đúng số token nhà cung cấp khai, và log hiện đúng số ấy thay vì số ước lượng.
+- **Lệnh gọi hàm khách đã nhận thì được tính** khi nhà cung cấp chưa khai số token: câu trả lời
+  khuôn Gemini chỉ gồm lệnh gọi hàm mà đứt giữa chừng, và Gemini Live đóng ngay sau khi model gọi
+  công cụ. Trước đây các lượt ấy miễn phí hoặc gần như miễn phí.
+- **Model chỉ có giá ở bản có hậu tố (như `-thinking`) được tự map về giá của bản ấy**, thay vì phục
+  vụ miễn phí. Vẫn sửa hay bỏ được ở trang Bảng giá.
+- **Xoá người dùng khi họ còn request chạy bằng ví không còn làm request ấy kẹt.** Nó được chốt, và
+  chi phí hiện là không thu được.
+- **Tạo gói hỏng giữa chừng không để lại gói dở trên quầy.** Khai sai thông số, thiếu tên hay không có
+  dòng hạn mức nào thì `POST /packages` và `/packages/update` trả 400 kèm lý do.
+- **Ô để trống ở trang quản trị không tự thành 0.** Giá gói, thời hạn, rate limit, hạn mức nợ và
+  ngưỡng thưởng giới thiệu để trống thì trang hỏi lại; hộp giá báo ô nào gõ sai thay vì lặng lẽ bỏ giá đang lưu.
+  Không đọc được giá thì hộp giá không mở. Lưu giới hạn khác của key không dời hạn key tới 23:59.
+- **Sổ thao tác nói đã đổi gì**: giá "vào $5 → $6", trạng thái cũ và mới, model hay IP nào vừa thêm
+  hay bỏ khỏi key, hạn mức nào của gói đã đổi. Lần nạp hay tạo key nằm trong lịch sử của chính key đó.
+  Ô tìm soát toàn bộ sổ, có tổng số dòng và nút chuyển trang; trước đây chỉ 300 dòng mới nhất. Đổi
+  trạng thái một key đã xoá thì báo không tìm thấy thay vì báo thành công. Sổ cái ví, đơn hàng và lịch sử key nói rõ khi chỉ hiện các dòng mới nhất.
+- **Log: lọc "Đang chạy" rồi đổi sang kết quả khác không còn ra danh sách trống.** Ô tích "Chỉ request
+  chưa chốt" được bỏ vì ô Kết quả đã có mục ấy.
+- **Trang Hệ thống hiện đúng số mặc định máy chủ đang dùng.** Trên bản cài mới, trang từng hiện phiên
+  30 ngày, giữ log 24 giờ và cho khách thấy cột Nhà cung cấp, rồi lưu các số sai ấy thành cài đặt.
+- **Tab Cài đặt có nút "Tắt tuyến"** cho đường bot tự nạp ví. Trước đây trang ghi để trống là tắt, mà
+  lưu ô trống vẫn giữ bí mật cũ.
+- **Key đã thu hồi có nút Bật lại; chặn hay lưu trữ tài khoản phải xác nhận.** Menu không mời chặn tài
+  khoản `system`, và khách tự đăng ký không lấy được tên ấy.
+- **Hộp nạp ví nói rõ thưởng giới thiệu không tự thu lại** khi trừ tiền nạp nhầm, và có ô Loại để
+  ghi lần thu thưởng về là điều chỉnh. Số "User nạp" ở Tổng quan trừ các khoản nạp nhầm đã thu lại, nên
+  có thể thấp hơn trước. Hộp xoá key hiện đúng phần còn lại.
+- **Đặt tỷ giá bằng tay không còn hiện lỗi của lần tự lấy trước đó.** Lưu giá cho model có nhiều nhãn
+  trong tên, như "X (Preview) (Free)", không còn báo lỗi sau khi giá đã được lưu.
+- **Biểu đồ chia cột theo ngày trên máy người xem.** Biểu đồ 7 và 30 ngày của khách, và khối Hạn mức
+  đã dùng 30, 60, 90 ngày, từng cắt ngày theo giờ khác. Ngày không có lượt nào vẫn có chỗ trên biểu đồ.
+- **Trang khách: nút "Tải thêm key" tải thêm key thật**, đăng xuất hỏng thì báo lỗi, đăng nhập luôn vào
+  trang sạch, trang hỏng vì máy chủ bận thì có nút thử lại, và bấm Sau liền tay ở log dừng ở trang cuối.
+- **Tổng ở trang thống kê cộng đủ mọi nhóm** khi có hơn 200 nhóm; bảng vẫn hiện 200 nhóm đầu.
+- **Câu trả lời Embeddings chỉ mang các trường của khuôn OpenAI**, không lộ nhà cung cấp phía sau và giá
+  gốc khi nguồn là một cổng trung gian.
+- **Request Decision có ảnh và Embeddings có mảng token được thử nguồn khác** khi nguồn đầu không nhận.
+  `assets` rỗng không bị coi là gửi ảnh. Nguồn Decision mượn khoá hiện đúng đường đang dùng.
+- **Một khách mở Gemini Live bằng setup quá lớn không còn làm mọi khách mất Live một phút.**
+- **Mốc làm mới hạn mức viết là 0, 1.5 hay 6m0s được đọc đúng**, nên một tài khoản không bị coi là cạn
+  suốt một ngày.
+- **Bản sao lưu đứt giữa chừng không để lại tệp lớn**: lần sau tự dọn.
+- **Lượt đếm token không treo ở "đang chạy"** khi máy chủ không báo kết thúc: một giờ sau plugin tự đóng.
+- **`scripts/deploy-when-idle` dựng xong rồi mới chờ máy im**, và chỉ thay tệp ngay trước lúc khởi động
+  lại. Hết giờ chờ hay dựng hỏng thì bản cũ vẫn chạy. `cpa/deploy.sh` cũng chờ như vậy.
+- **`scripts/verify-prod` không báo đỏ khi hạ số suất hay số lượt mỗi người** của gói đang bán; đơn bán
+  quá sau lần sửa ấy vẫn báo đỏ.
+- **Bản bóng (`scripts/shadow`) dừng được thật và không mang khoá.** Nó tự dừng khi hết hạn, mất an toàn
+  hay không lên nổi; bản chép không có khoá nhà cung cấp, bot Telegram hay đường hầm của bản thật.
+- **Gói phát hành kèm đủ giấy phép của Lucide và xxhash**, và phát hành lại một tag bằng tay thì kiểm
+  đúng mã của tag ấy. Hướng dẫn cài và lùi bản nói đủ cả trường hợp cài từ kho plugin của CPA.
 - **Phần ghi đệm được tính đúng giá ở mọi định dạng.** Khi máy chủ dịch câu trả lời sang định dạng
   của khách, nhiều cặp định dạng làm mất phần ghi đệm, và phần ấy bị thu theo giá vào thường. Nay
   bản ghi của máy chủ quyết định phần vào thường, đọc đệm và ghi đệm khi nó ghép chắc chắn về đúng
@@ -173,7 +228,8 @@
 - **Model khớp "Loại trừ model" của nguồn riêng thì không gọi được nữa.** Trước đây nó
   chỉ biến khỏi danh sách.
 - **Model và khoá đã tắt ở trang API bổ sung vẫn tắt** khi khối cấu hình của CPA đổi,
-  hay khi nguồn riêng tắt rồi bật lại.
+  khi nguồn riêng tắt rồi bật lại, và khi nhà cung cấp bị tắt rồi bật lại trong CPA, kể cả tắt bật
+  từng khoá một. Nhà cung cấp đang tắt không hiện trên trang và không cản việc gọi thử model khác.
 - **Sửa một nguồn không làm mất khoá mượn đang tạm tắt.** Khoá ấy hiện "không thấy" và
   được giữ khi lưu.
 - **Gọi model kèm mức suy luận, như `gpt-5.5(high)`, chạy được bằng key của plugin.**
@@ -195,8 +251,8 @@
   định mỗi lượt, hoặc theo phần vào ước lượng. Trước đây lượt ấy ghi là không có nội dung
   và miễn phí. Video chưa tính: khách hỏi lại nhiều lần cho cùng một video.
 - **Ghi tiền gặp cơ sở dữ liệu bận thì được ghi lại** trong khoảng năm phút, cho cả
-  Embeddings, Rerank, Decision và Live. Trước đây phần giữ chỗ treo tới lần khởi động
-  sau rồi lượt ấy thành miễn phí.
+  Embeddings, Rerank, Decision, Live và lượt đếm token. Trước đây phần giữ chỗ treo tới lần
+  khởi động sau rồi lượt ấy thành miễn phí, và lượt đếm hiện "đang chạy" tới lúc ấy.
 - **Gói đã xoá trả nốt cho các lượt đang chạy trên nó.** Trước đây lượt chốt sau bị
   trừ vào ví của khách.
 - **Cập nhật plugin từ kho của CPA có hiệu lực ngay, không cần khởi động lại.** Bản

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -22,6 +23,8 @@ type userRow struct {
 	CreditLimit  int64  `json:"credit_limit"`
 	ReferralCode string `json:"referral_code"`
 	ReferredBy   string `json:"referred_by,omitempty"`
+	// ReferredByName đi kèm mã, vì danh sách đã lọc thường không có người giới thiệu.
+	ReferredByName string `json:"referred_by_name,omitempty"`
 	// HasPassword để hộp quản lý biết gỡ Telegram xong người ấy còn cách nào vào.
 	HasPassword bool   `json:"has_password"`
 	TelegramID  *int64 `json:"telegram_id,omitempty"`
@@ -40,7 +43,8 @@ func rowOfUser(u account.User) userRow {
 	return userRow{
 		ID: u.ID, Username: u.Username, Role: u.Role, Status: u.Status,
 		Balance: u.Balance, WalletMode: u.WalletMode, CreditLimit: u.CreditLimit,
-		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, TelegramID: u.TelegramID,
+		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, ReferredByName: u.ReferredByName,
+		TelegramID:   u.TelegramID,
 		HasPassword:  u.PasswordHash != "",
 		FailedLogins: u.FailedLogins, LockedUntil: u.LockedUntil,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
@@ -197,7 +201,11 @@ func usersCreate(a *App, c *Ctx) (any, error) {
 	if errCreate != nil {
 		return nil, errCreate
 	}
-	c.auditUserID, c.auditDetail = user.ID, user.Username
+	c.auditUserID = user.ID
+	c.auditDetail = user.Username + ", vai trò " + chữSổ(user.Role) + ", chế độ ví " + chữSổ(user.WalletMode)
+	if user.CreditLimit != 0 {
+		c.auditDetail += ", hạn mức nợ " + tiềnSổ(float64(user.CreditLimit))
+	}
 	return map[string]any{"user": rowOfUser(user)}, nil
 }
 
@@ -296,10 +304,16 @@ func usersStatus(a *App, c *Ctx) (any, error) {
 	if errStatus != nil {
 		return nil, errStatus
 	}
+	cũ, errOld := lookupUser(a, id)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := account.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
-	c.auditDetail = "chuyển sang " + chữSổ(status)
+	var đổi sổĐổi
+	đổi.ô("trạng thái", trạngTháiUser(cũ.Status), trạngTháiUser(status))
+	c.auditDetail = đổi.String()
 	// Khoá tài khoản mà để cookie cũ sống tiếp thì việc khoá không có nghĩa gì.
 	if status != account.StatusActive {
 		if _, errSessions := account.DeleteUserSessions(a.DB, id); errSessions != nil {
@@ -375,6 +389,9 @@ func usersRecharge(a *App, c *Ctx) (any, error) {
 		return nil, errRecharge
 	}
 	c.auditDetail = nạpSổ(in.Amount, plans.DimensionCredit) + ", số dư " + tiềnSổ(float64(balance))
+	if in.Reason == account.ReasonAdjust {
+		c.auditDetail = "điều chỉnh, " + strings.Replace(c.auditDetail, "nạp ", "cộng ", 1)
+	}
 	return map[string]any{"user_id": in.UserID, "balance": balance}, nil
 }
 

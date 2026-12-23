@@ -62,9 +62,8 @@ type App struct {
 	// tiến trình khác giữ. Trang quản trị hiện nó thay cho một câu đoán.
 	PortalFault string
 
-	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Đây là
-	// callback DUY NHẤT máy chủ cho phép, và nó KHÔNG mang danh sách model, nên
-	// model phải lấy riêng qua cổng loopback.
+	// HostAuths gọi ngược về máy chủ để lấy danh sách credential. Danh sách ấy
+	// KHÔNG mang model, nên model phải lấy riêng qua cổng loopback.
 	HostAuths func() ([]catalog.HostAuth, error)
 
 	// Mgmt là mặt tiếp xúc của tuyến quản trị. Tách ra để cổng ABI không phải

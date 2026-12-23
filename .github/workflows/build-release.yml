@@ -20,6 +20,8 @@ jobs:
   # và kho này đã gặp đúng lớp lỗi ấy ở hai trang web dùng chung một hàm.
   kiem:
     uses: ./.github/workflows/check.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
 
   # TÀI SẢN ĐI THẲNG VÀO MỘT RELEASE NHÁP, KHÔNG QUA actions/upload-artifact:
   # hạn mức lưu artifact của tài khoản từng làm hỏng sáu lượt phát hành liền,
@@ -39,9 +41,11 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag=""
-          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"; fi
-          case "$GITHUB_REF" in refs/tags/v*) tag="$GITHUB_REF_NAME" ;; esac
+          # Tag gõ tay đứng trước ref đang chạy, đúng thứ tự job kiem chọn mã.
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            case "$GITHUB_REF" in refs/tags/v*) tag="$GITHUB_REF_NAME" ;; esac
+          fi
           if [ -n "$tag" ] && [ "${tag#v}" = "$tag" ]; then
             echo "tag phải bắt đầu bằng v: $tag" >&2
             exit 1

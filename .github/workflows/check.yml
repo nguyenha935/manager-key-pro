@@ -18,6 +18,13 @@ on:
   push:
     branches: ["**"]
   workflow_call:
+    inputs:
+      # Phát hành lại một tag bằng tay thì lượt chạy đứng trên một NHÁNH, còn mã
+      # cần kiểm là mã của tag. Để trống là kiểm mã của chính lượt đẩy.
+      ref:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -32,6 +39,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       # go.mod là NƠI DUY NHẤT khai phiên bản Go: bản dựng tay, CI và bản phát
       # hành cùng đọc một dòng.

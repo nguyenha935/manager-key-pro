@@ -205,6 +205,27 @@ func TestDongLuotDemConTreoLucKhoiDong(t *testing.T) {
 	h.khôngTínhTiền("d1")
 }
 
+// TestLuotDemMatCaHaiHookDuocVongDonDong: máy chủ huỷ được cả hook thân lẫn hook kết thúc.
+// Lượt đếm không ai đóng thì hiện "đang chạy" mãi, và phép chờ máy im trước lúc deploy
+// không bao giờ thấy máy rảnh.
+func TestLuotDemMatCaHaiHookDuocVongDonDong(t *testing.T) {
+	h := newHarness(t)
+	h.admitCount("d1")
+	if n := h.engine.SettleStale(store.Now(), request.StaleAfter); n != 0 {
+		t.Fatalf("vòng dọn đóng %d lượt vừa tới, muốn 0", n)
+	}
+	if n := h.engine.SettleStale(store.Now()+2*request.StaleAfter.Milliseconds(), request.StaleAfter); n != 1 {
+		t.Errorf("vòng dọn đóng %d lượt im quá hạn, muốn 1", n)
+	}
+	if r := h.requestRow("d1"); r.Outcome != "failed" || r.FinalizedBy != "stale" {
+		t.Errorf("lượt đếm = %+v, muốn failed tại stale", r)
+	}
+	if n := h.engine.InFlight(); n != 0 {
+		t.Errorf("còn %d request trong bộ nhớ, muốn 0", n)
+	}
+	h.khôngTínhTiền("d1")
+}
+
 // TestLuotDemGhiHongThiDongLai: cơ sở dữ liệu bận đúng lúc ghi kết quả. Kết quả chỉ nằm
 // trong bộ nhớ, nên lần ghi sau, đi từ đường nào, cũng phải ghi đúng kết quả ấy: hook
 // kết thúc tới sau không mang số token.

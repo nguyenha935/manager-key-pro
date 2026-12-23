@@ -36,6 +36,9 @@ PORT="${SHADOW_PORT:-18319}"
 PORTAL="${SHADOW_PORTAL:-18791}"
 
 "$HERE/down.sh" >/dev/null 2>&1 || true
+# Tới khi có đồng hồ hạn sống, hỏng ở đâu cũng phải dọn: bản sao dữ liệu còn nguyên khoá
+# cho tới cuối config.py.
+trap '"$HERE/down.sh" >/dev/null 2>&1' EXIT
 
 mkdir -p "$ROOT/auth" "$ROOT/plugins/linux/amd64"
 cp "$LIVE_PLUGINS/manager-key-pro.so" "$ROOT/plugins/linux/amd64/"
@@ -64,6 +67,7 @@ echo "$SHADOW_PID" > "$ROOT/shadow.pid"
 TTL="${SHADOW_TTL:-1800}"
 ( sleep "$TTL"; [ "$(cat "$ROOT/shadow.pid")" = "$SHADOW_PID" ] && "$HERE/down.sh" ) >/dev/null 2>&1 </dev/null &
 disown
+trap - EXIT
 
 for i in $(seq 1 40); do
     sleep 1

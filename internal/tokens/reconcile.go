@@ -359,7 +359,7 @@ func Reconcile(in ReconcileInput) Result {
 	// lượt nghĩ dài đáp ngắn bị coi là khai hụt, và khách trả phần suy luận hai lần.
 	outputClaimed := raw.Output > PlaceholderOutput
 	separate := int64(0)
-	if conv == ConventionSeparateReasoning {
+	if conv == ConventionSeparateReasoning && raw.CacheRead+raw.CacheWrite <= raw.Input {
 		separate = raw.Reasoning
 	}
 	if in.ServedChars >= MinCharsPerOutputToken &&

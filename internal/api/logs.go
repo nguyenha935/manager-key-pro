@@ -308,22 +308,6 @@ func logsList(a *App, c *Ctx) (any, error) {
 	}, nil
 }
 
-func logsInflight(a *App, c *Ctx) (any, error) {
-	limit, _ := c.limit(100, 500)
-	// finalized_at NULL là cách DUY NHẤT nói "đang chạy"; không cột nào khác
-	// mang nghĩa đó.
-	list, errList := queryLogRows(a,
-		" WHERE v.finalized_at IS NULL ORDER BY v.started_at ASC LIMIT ?", []any{limit})
-	if errList != nil {
-		return nil, errList
-	}
-	inflight := 0
-	if a.InFlight != nil {
-		inflight = a.InFlight()
-	}
-	return map[string]any{"logs": list, "in_memory": inflight}, nil
-}
-
 // attemptRow là một lượt gọi nhà cung cấp.
 type attemptRow struct {
 	ID              int64   `json:"id"`
@@ -699,32 +683,4 @@ func attributeAttempts(attempts []attemptRow, settlements []settlementRow, at re
 		}
 	}
 	return unattached
-}
-
-func logsOrphans(a *App, c *Ctx) (any, error) {
-	limit, offset := c.limit(100, 500)
-	// Lượt gọi không ghép được về request nào. Bản ghi mức dùng KHÔNG mang mã
-	// request nên phép ghép có thể trượt; những hàng này là phần trượt đó, và
-	// chúng phải nhìn thấy được chứ không nằm im.
-	list, errList := queryAttempts(a,
-		" WHERE t.request_id IS NULL ORDER BY t.received_at DESC LIMIT ? OFFSET ?",
-		[]any{limit, offset})
-	if errList != nil {
-		return nil, errList
-	}
-	return map[string]any{"orphans": list}, nil
-}
-
-func logsDivergences(a *App, c *Ctx) (any, error) {
-	limit, offset := c.limit(100, 500)
-	// Độ lệch giữa số nhà cung cấp khai và số đã chốt. Nó được GHI chứ không
-	// sửa tiền, nên màn hình này là chỗ duy nhất nó lộ ra.
-	list, errList := queryAttempts(a,
-		" WHERE t.divergence_micro IS NOT NULL AND t.divergence_micro <> 0"+
-			" ORDER BY ABS(t.divergence_micro) DESC LIMIT ? OFFSET ?",
-		[]any{limit, offset})
-	if errList != nil {
-		return nil, errList
-	}
-	return map[string]any{"divergences": list}, nil
 }

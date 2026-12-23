@@ -113,8 +113,7 @@ func contentCharsOf(payload string) int64 {
 			Message *openAIContent `json:"message"`
 		} `json:"choices"`
 		// OpenAI Responses, KHÔNG luồng: chữ nằm trong mảng output, mỗi phần
-		// tử mang content cho câu trả lời, summary cho phần suy luận, và name kèm
-		// arguments (function_call) hoặc input (custom_tool_call) cho lệnh gọi hàm.
+		// tử mang content cho câu trả lời và summary cho phần suy luận.
 		//
 		// Bản trước khai một trường "output_text" ở cấp cao nhất và nó KHÔNG
 		// BAO GIỜ khớp: đo trên log gốc của chính endpoint ấy, output_text là
@@ -127,9 +126,6 @@ func contentCharsOf(payload string) int64 {
 			Summary []struct {
 				Text string `json:"text"`
 			} `json:"summary"`
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-			Input     json.RawMessage `json:"input"`
 		} `json:"output"`
 		Part *struct {
 			Text string `json:"text"`
@@ -192,7 +188,6 @@ func contentCharsOf(payload string) int64 {
 		for j := range f.Output[i].Summary {
 			total += runes(f.Output[i].Summary[j].Text)
 		}
-		total += runes(f.Output[i].Name) + argChars(f.Output[i].Arguments) + argChars(f.Output[i].Input)
 	}
 	if f.Part != nil {
 		total += runes(f.Part.Text)
@@ -299,19 +294,23 @@ func (c *openAIContent) chars() int64 {
 	return total
 }
 
-// argChars đếm chữ trong đối số của một lệnh gọi hàm. Responses gửi đối số là một
-// chuỗi; Gemini gửi một object, và thân không luồng của nó in đẹp nên khoảng trắng
-// dàn trang phải bỏ. Đọc bằng RawMessage để kiểu lạ không làm mất cả khung.
+// argChars đếm chữ trong đối số một lệnh gọi hàm của Gemini, thứ nó gửi dưới dạng
+// object. Viết lại JSON trước khi đếm: thân không luồng in đẹp nên có khoảng trắng dàn
+// trang, và "\u00e0" thay cho "à" làm cùng một câu dài gấp mấy lần.
 func argChars(raw json.RawMessage) int64 {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return runes(s)
-	}
-	var b bytes.Buffer
-	if json.Compact(&b, raw) != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil || v == nil {
 		return 0
 	}
-	return int64(utf8.RuneCount(b.Bytes()))
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return 0
+	}
+	return int64(utf8.RuneCount(bytes.TrimSpace(b.Bytes())))
 }
 
 func runes(s string) int64 { return int64(utf8.RuneCountInString(s)) }

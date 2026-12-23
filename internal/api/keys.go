@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -317,10 +318,16 @@ func keysStatus(a *App, c *Ctx) (any, error) {
 		// Key bị tắt hoặc bị khoá thì bộ đếm của nó không còn nghĩa gì.
 		defer policy.Forget(id)
 	}
+	cũ, errOld := keys.ByID(a.DB, id)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := keys.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
-	c.auditDetail = "chuyển sang " + chữSổ(status)
+	var đổi sổĐổi
+	đổi.ô("trạng thái", trạngTháiKey(cũ.Status), trạngTháiKey(status))
+	c.auditDetail = đổi.String()
 	return map[string]any{"id": id, "status": status}, nil
 }
 
@@ -498,12 +505,15 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
-	đangBật := 0
+	var đangBật []string
 	for _, b := range list {
 		if b.Enabled {
-			đangBật++
+			đangBật = append(đangBật, b.AccountRef)
 		}
 	}
-	c.auditDetail = fmt.Sprintf("gán %d credential, %d đang bật", len(list), đangBật)
+	c.auditDetail = fmt.Sprintf("gán %d credential, %d đang bật", len(list), len(đangBật))
+	if len(đangBật) > 0 {
+		c.auditDetail += ": " + strings.Join(đangBật, ", ")
+	}
 	return map[string]any{"bindings": bindingViews(a, in.KeyID, list)}, nil
 }

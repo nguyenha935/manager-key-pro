@@ -236,6 +236,11 @@ type TargetRow struct {
 	SeenAt          int64
 }
 
+// OnlySwitch nói hàng của đơn vị u đang vắng mặt và chỉ còn để nhớ công tắc (xem
+// switches.go): trang không vẽ nó, nên cũng không phục vụ model ấy. Nguồn riêng thì khác:
+// nguồn vừa bật lại phục vụ ngay bằng hàng cũ, không chờ lượt quét.
+func (r TargetRow) OnlySwitch(u ScanUnit) bool { return r.SeenAt == 0 && !u.IsOwn }
+
 // ProtocolRow ánh xạ một hàng trong extra_protocols.
 type ProtocolRow struct {
 	Kind       string `json:"-"`

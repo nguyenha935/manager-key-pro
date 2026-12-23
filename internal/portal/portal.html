@@ -415,6 +415,8 @@ function liveRows(id, load){
   }, 10000));
 }
 
+/* Bấm lại tab đang mở không gọi lại gì, nên trang hỏng phải có nút thử lại. */
+const loiTrang = (e, thuLai) => '<div class="note bad">'+esc(e.message)+'</div><div style="margin-top:12px">'+btn('Thử lại', '', '', thuLai)+'</div>';
 async function route(){
   const luot = ++_luot;
   _luotDangVe = luot;
@@ -446,7 +448,7 @@ async function route(){
     if (luot !== _luot) return;
     _luotDangVe = 0;
     if (e.status === 401){ me = null; return go('auth'); }
-    $('#page').innerHTML = '<div class="note bad">'+esc(e.message)+'</div>';
+    $('#page').innerHTML = loiTrang(e, 'route()');
   }
 }
 window.addEventListener('hashchange', route);
@@ -880,6 +882,8 @@ function pager(trang, tong, coTrang, goiDoi){
     + btn('Trước', 'sm', '', goiDoi+'(-1)', trang <= 1 ? 'disabled' : '')
     + btn('Sau', 'sm', '', goiDoi+'(1)', trang >= soTrang ? 'disabled' : '')+'</div></div>';
 }
+/* Nút lật trang còn bấm được trong lúc chờ máy chủ, nên số trang có thể đã đi quá trang cuối. */
+const trangCuoi = tong => Math.max(1, Math.ceil(Number(tong||0) / CO_TRANG));
 function homeLogPage(d){ homePage = Math.max(1, homePage + d); veLaiHomeLog(); }
 function keyLogPageGo(d){ keyLogPage = Math.max(1, keyLogPage + d); veLaiKeyLog(); }
 function homeRange(r){ statRange = r; route(); }
@@ -948,6 +952,8 @@ async function veLaiHomeLog(){
   const conMoi = luotBang('home-rows')();
   const r = await get('/me/logs?'+homeLogQuery());
   if (!conMoi()) return;
+  const cuoi = trangCuoi(r.total);
+  if (homePage > cuoi){ homePage = cuoi; return veLaiHomeLog(); }
   const host = document.getElementById('home-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {empty:'Chưa có request nào'});
   const khoi = document.getElementById('home-pager');
@@ -1023,6 +1029,8 @@ async function veLaiKeyLog(){
   const conMoi = luotBang('key-rows')();
   const r = await get('/me/logs?'+keyLogQuery());
   if (!conMoi()) return;
+  const cuoi = trangCuoi(r.total);
+  if (keyLogPage > cuoi){ keyLogPage = cuoi; return veLaiKeyLog(); }
   const host = document.getElementById('key-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'});
   const khoi = document.getElementById('key-pager');
@@ -1285,11 +1293,18 @@ async function boot(){
   if (ref) document.cookie = 'mkp_ref='+encodeURIComponent(ref)+';path=/;max-age=2592000;samesite=lax';
   /* Hỏi cấu hình TRƯỚC khi vẽ: thanh điều hướng quyết định có tab Tạo tài khoản
    * hay không dựa vào đó. Hỏi sau thì tab nhấp nháy hiện ra sau một nhịp. */
+  let hong = null;
   const [cfg, ai] = await Promise.all([
     get('/config').catch(() => null),
-    get('/me').then(r => r.user).catch(() => null),
+    get('/me').then(r => r.user).catch(e => { if (e.status !== 401 && e.status !== 403) hong = e; return null; }),
   ]);
   if (cfg) CFG = cfg;
+  /* Không hỏi được thì chưa biết ai đang dùng trang. Vẽ trang Đăng nhập lúc ấy là
+   * nói người vừa đăng nhập xong rằng họ chưa vào. */
+  if (hong){
+    $('#root').innerHTML = nav('') + '<main class="shell" id="page">'+loiTrang(hong, 'boot()')+'</main>';
+    return;
+  }
   me = ai;
   route();
 }

@@ -98,3 +98,53 @@ func TestNguoiVanHanhGoTelegram(t *testing.T) {
 		t.Errorf("chưa gắn gì mà gỡ trả %d (%s)", status, body)
 	}
 }
+
+// Mỗi hàng người dùng mang sẵn tên người giới thiệu: danh sách đã lọc thường không có người
+// ấy, nên trang tự tra thì chỉ còn mã. Hàng trả về sau khi sửa hay gỡ Telegram thay hàng
+// trong bộ nhớ của trang, nên cũng phải mang tên.
+func TestNguoiDungKemTenNguoiGioiThieu(t *testing.T) {
+	app := newTestApp(t)
+	tgID := int64(777)
+	cha, err := account.Create(app.DB, account.CreateUserInput{Username: "nguoi-moi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con, err := account.Create(app.DB, account.CreateUserInput{Username: "tuyen-duoi", ReferredBy: cha.ID, TelegramID: &tgID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type hàng struct {
+		Tên string `json:"referred_by_name"`
+	}
+	gọi := func(cách, tuyến, thân string, vào any) {
+		t.Helper()
+		status, body := call(t, app, cách, tuyến, []byte(thân))
+		if status != http.StatusOK {
+			t.Fatalf("%s %s trả %d: %s", cách, tuyến, status, body)
+		}
+		if err := json.Unmarshal(body, vào); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for q, muốn := range map[string]string{"tuyen-duoi": "nguoi-moi", "nguoi-moi": ""} {
+		var out struct {
+			Users []hàng `json:"users"`
+		}
+		gọi("GET", "/users?q="+q, "", &out)
+		if len(out.Users) != 1 || out.Users[0].Tên != muốn {
+			t.Errorf("tìm %q ra %+v, muốn một hàng với người giới thiệu %q", q, out.Users, muốn)
+		}
+	}
+	for _, g := range []struct{ tuyến, thân string }{
+		{"/users/update", `{"id":"` + con.ID + `","credit_limit":0}`},
+		{"/users/telegram/unlink", `{"id":"` + con.ID + `"}`},
+	} {
+		var out struct {
+			User hàng `json:"user"`
+		}
+		gọi("POST", g.tuyến, g.thân, &out)
+		if out.User.Tên != "nguoi-moi" {
+			t.Errorf("%s trả hàng với người giới thiệu %q, muốn nguoi-moi", g.tuyến, out.User.Tên)
+		}
+	}
+}

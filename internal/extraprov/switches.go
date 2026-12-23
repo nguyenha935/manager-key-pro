@@ -165,7 +165,9 @@ func cpaSwitch(now switchRow, existed bool, u ScanUnit, rows []switchRow, unitsB
 				now.disable(m.ID)
 			}
 		}
-	case existed:
+	case existed && (now.off || !now.absent):
+		// Hàng của chính cụm này. Hàng vắng mặt đang BẬT thì không nói được gì: từ lúc nó vắng,
+		// model có thể đã bị tắt ở cụm thay chỗ nó.
 	case len(offAlone) > 0 && len(onAlone) == 0:
 		// Cả cụm tắt thay cho từng khoá: bật cụm lại là các khoá ấy chạy.
 		now.off = true

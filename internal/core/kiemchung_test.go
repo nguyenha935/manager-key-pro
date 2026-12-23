@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -61,6 +62,8 @@ func TestVerifyProdSoTungDongCuaGoi(t *testing.T) {
 		plans.Line{Dimension: plans.DimensionToken, TotalAmount: &trần, ScopeRefs: []string{"codex:" + credA}},
 		plans.Line{Dimension: plans.DimensionRequest, TotalAmount: &trần},
 	)
+	// verify-prod chỉ xét lượt chốt SAU mili giây gắn gói.
+	time.Sleep(2 * time.Millisecond)
 	h.chạyTrên("r1", credA, ứngViên(credA, "codex"))
 	h.chạyTrên("r2", credB, ứngViên(credB, "codex"))
 	h.chạyTrên("r3", credA, ứngViên(credA, "codex"))
@@ -183,27 +186,38 @@ func TestVerifyProdHaSoSuatKhongPhaiBanQua(t *testing.T) {
 	bán("d2", store.Now())
 
 	// Sửa qua đúng tuyến quản trị: chính nó ghi dòng kiểm toán mà verify-prod đọc.
-	thân := mustJSON(t, map[string]any{"id": gói.ID, "name": gói.Name, "visible": true, "stock_total": 0, "max_per_user": 1})
-	raw, err := management{app: &api.App{DB: h.db}}.Handle(mustJSON(t, map[string]any{
-		"Method": "POST", "Path": "/packages/update", "Body": thân,
-	}))
-	if err != nil {
-		t.Fatal(err)
+	sửa := func(p plans.Package, suất int64) {
+		t.Helper()
+		raw, err := management{app: &api.App{DB: h.db}}.Handle(mustJSON(t, map[string]any{
+			"Method": "POST", "Path": "/packages/update",
+			"Body": mustJSON(t, map[string]any{"id": p.ID, "name": p.Name, "visible": true, "stock_total": suất, "max_per_user": 1}),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var trả struct {
+			Result struct {
+				StatusCode int
+				Body       []byte
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &trả); err != nil || trả.Result.StatusCode != 200 || !strings.Contains(string(trả.Result.Body), `"replaced":false`) {
+			t.Fatalf("hạ số suất trả %d %s (lỗi %v), muốn sửa tại chỗ", trả.Result.StatusCode, trả.Result.Body, err)
+		}
 	}
-	var trả struct {
-		Result struct {
-			StatusCode int
-			Body       []byte
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(raw, &trả); err != nil || trả.Result.StatusCode != 200 || !strings.Contains(string(trả.Result.Body), `"replaced":false`) {
-		t.Fatalf("hạ số suất trả %d %s (lỗi %v), muốn sửa tại chỗ", trả.Result.StatusCode, trả.Result.Body, err)
-	}
+	sửa(gói, 0)
 	if lỗi, đạt := h.kiểmChứng(); !đạt {
 		t.Errorf("hạ số suất của gói đang bán mà verify-prod báo đỏ: %q", lỗi)
 	}
 
-	bán("d3", store.Now()+1000)
+	// Bán quá SAU lần sửa gói ấy, rồi sửa một gói KHÁC: lần sửa sau không che được.
+	bán("d3", store.Now()+1)
+	khác, err := plans.CreatePackage(h.db, plans.Package{Name: "gói khác", Visible: true, StockTotal: &suất, MaxPerUser: &suất})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	sửa(khác, 3)
 	lỗi, _ := h.kiểmChứng()
 	for _, muốn := range []string{
 		"gói bán quá số suất đã khai 1 (muốn 0)",

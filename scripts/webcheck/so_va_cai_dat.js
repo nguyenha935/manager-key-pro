@@ -7,6 +7,7 @@
 //  - Lọc log "Đang chạy" rồi đổi sang kết quả khác thì chỉ còn kết quả mới. Hai ô cho
 //    cùng một điều kiện từng bật lại nhau, nên log trống trơn như chưa có request nào.
 //  - Sổ thao tác tìm và đếm trên cả sổ, không chỉ trên trang đang tải.
+//  - Bấm Sau nhanh hơn trang vẽ thì dừng ở trang cuối, không ra một trang trống.
 'use strict';
 const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
 
@@ -19,11 +20,12 @@ const caiDat = { user_log_columns: 'time,key,model,result,latency,input,output,c
 const TRA = {
   '/settings': () => ({ settings: caiDat }),
   '/portal/status': () => ({ listening: true, api_port: 8317, portal: { running: true, path: '/user', addr: '127.0.0.1:8788', tunnel_mode: 'off' } }),
-  '/logs': () => ({ logs: [], total: 0, full_retention_hours: caiDat.full_log_retention_hours }),
+  '/logs': () => ({ logs: [], total: tongLog, full_retention_hours: caiDat.full_log_retention_hours }),
   '/logs/config': () => ({ global: 'normal', keys: [], modes: ['normal', 'full', 'error_only'] }),
   '/audit': () => ({ audit: [{ id: 1, actor: 'management', action: 'settings.set', detail: 'x', key_id: '', user_id: '', ip: '', created_at: 1 }], total: 251, actions: ['portal.login', 'settings.set'] }),
   '/cpa/auths': () => ({ auths: [], providers: [] }),
 };
+let tongLog = 0;
 const goi = [];
 const fetch = async (url, o = {}) => {
   const [duong, hoi] = url.replace(/^.*manager-key-pro/, '').split('?');
@@ -95,6 +97,17 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   t.chay(`openLogs({running: '1'})`); await nghi();
   la('mở log với lọc đang chạy', t.tim('lf-outcome').value, 'running');
 
+  /* ---- bấm Sau liền tay ---- */
+  const bamSau = async ham => { for (let i = 0; i < 4; i++) t.chay(ham + '(1)'); await nghi(); };
+  const cuoi = duong => goi.filter(g => g.duong === duong).pop().hoi.offset;
+  tongLog = 120;
+  t.chay(`openLogs({})`); await nghi();
+  await bamSau('logPage');
+  la('log có 3 trang, bấm Sau bốn lần liền', [cuoi('/logs'), /Trang \d+ \/ \d+/.exec(trang('logPage('))[0]], ['100', 'Trang 3 / 3']);
+  tongLog = 0;
+  t.chay(`logPage(0)`); await nghi();
+  la('log vừa hết dòng thì về trang đầu', [cuoi('/logs'), /Trang \d+ \/ \d+/.exec(trang('logPage('))[0]], ['0', 'Trang 1 / 1']);
+
   /* ---- sổ thao tác ---- */
   const hoiSo = () => goi.filter(g => g.duong === '/audit').pop().hoi;
   const chanTrang = () => /<div class="pagination"><span>([^<]*)/.exec(trang('id="au-q"'))[1];
@@ -107,11 +120,14 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   t.chay('auditPage(1)'); await nghi();
   t.chay('auditPage(1)'); await nghi();
   la('trang ba', [hoiSo().offset, nutTrang(-1), nutTrang(1)], ['200', true, false]);
+  t.chay('auditPage(-2)'); await nghi();
+  await bamSau('auditPage');
+  la('sổ có 3 trang, bấm Sau bốn lần liền', [hoiSo().offset, chanTrang()], ['200', '251 dòng · Trang 3 / 3 · Giữ vĩnh viễn']);
   t.tim('au-q').value = ' claude-x '; t.tim('au-action').value = 'settings.set';
   t.chay('auditApply()'); await nghi();
   la('tìm chữ do máy chủ làm, và về trang đầu', hoiSo(), { limit: '100', offset: '0', action: 'settings.set', q: 'claude-x' });
 
   if (loi.length) { console.error('trang Hệ thống và Log sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log, sổ thao tác tìm trên cả sổ');
+  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log, sổ thao tác tìm trên cả sổ, bấm Sau nhanh dừng ở trang cuối');
   process.exit(0);
 })().catch(e => { console.error('trang Hệ thống và Log sai: ' + e.stack + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

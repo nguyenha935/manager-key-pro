@@ -1,14 +1,17 @@
 package api
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 )
@@ -23,9 +26,61 @@ import (
 type sổĐổi []string
 
 func (s *sổĐổi) ô(tên, cũ, mới string) {
-	if cũ != mới {
-		*s = append(*s, tên+" "+auditText(cũ)+" → "+auditText(mới))
+	if cũ == mới {
+		return
 	}
+	*s = append(*s, tên+" "+cũMới(cũ, mới))
+}
+
+// cũMới viết hai giá trị khác nhau của một ô. Chữ dài mà giống nhau quá nửa phần được hiện
+// thì bỏ phần đầu chung, để chỗ khác không nằm sau chỗ cắt.
+func cũMới(cũ, mới string) string {
+	a, b := []rune(cũ), []rune(mới)
+	chung := 0
+	for chung < min(len(a), len(b)) && a[chung] == b[chung] {
+		chung++
+	}
+	if max(len(a), len(b)) > auditTextMax && chung > auditTextMax/2 {
+		cũ, mới = "…"+string(a[chung:]), "…"+string(b[chung:])
+	}
+	return auditText(cũ) + " → " + auditText(mới)
+}
+
+// danhSách so hai danh sách như tập hợp, vì đổi thứ tự không đổi gì. Còn mục chung thì chỉ
+// ghi mục thêm và mục bỏ, không còn thì ghi trọn cũ → mới, với rỗng là chữ của danh sách
+// không có mục nào. Không cắt: mục bị giấu có thể chính là 0.0.0.0/0.
+func (s *sổĐổi) danhSách(tên, rỗng string, cũ, mới []string) {
+	cũ, mới = tậpMục(cũ), tậpMục(mới)
+	ngoài := func(a, b []string) []string {
+		return slices.DeleteFunc(slices.Clone(a), func(mục string) bool { return slices.Contains(b, mục) })
+	}
+	thêm, bỏ := ngoài(mới, cũ), ngoài(cũ, mới)
+	if len(thêm) == 0 && len(bỏ) == 0 {
+		return
+	}
+	if len(thêm) == len(mới) && len(bỏ) == len(cũ) {
+		*s = append(*s, tên+" "+cmp.Or(strings.Join(cũ, ", "), rỗng)+" → "+cmp.Or(strings.Join(mới, ", "), rỗng))
+		return
+	}
+	var việc []string
+	if len(thêm) > 0 {
+		việc = append(việc, "thêm "+strings.Join(thêm, ", "))
+	}
+	if len(bỏ) > 0 {
+		việc = append(việc, "bỏ "+strings.Join(bỏ, ", "))
+	}
+	*s = append(*s, tên+" "+strings.Join(việc, " và "))
+}
+
+// tậpMục xếp thứ tự và bỏ mục trùng. Mục trống vẫn là một mục: cổng coi danh sách có nó là
+// có giới hạn.
+func tậpMục(danhSách []string) []string {
+	out := make([]string, 0, len(danhSách))
+	for _, mục := range danhSách {
+		out = append(out, cmp.Or(strings.TrimSpace(mục), auditText("")))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (s sổĐổi) String() string {
@@ -59,8 +114,8 @@ func giáSuyLuận(p priceRow) string {
 	return giáSổ(p.ReasoningPerMtok)
 }
 
-// gói so phần đọc được bằng một con số hay một chữ của gói. Đổi dòng hạn mức, model hay
-// nguồn thì sinh gói mới, và sổ nêu mã cả hai gói để mở ra so.
+// gói so mọi trường người vận hành đặt được của gói. Dòng hạn mức và credential nằm ở bảng
+// khác, xem dòngSổ và credentialSổ.
 func (s *sổĐổi) gói(cũ, mới plans.Package) {
 	s.ô("tên", cũ.Name, mới.Name)
 	s.ô("mô tả", cũ.Description, mới.Description)
@@ -77,6 +132,15 @@ func (s *sổĐổi) gói(cũ, mới plans.Package) {
 	s.ô("số lượt mua mỗi user", trầnSổ(cũ.MaxPerUser), trầnSổ(mới.MaxPerUser))
 	s.ô("số suất bán", trầnSổ(cũ.StockTotal), trầnSổ(mới.StockTotal))
 	s.ô("bán tới", hạnSổ(cũ.SellUntil), hạnSổ(mới.SellUntil))
+	s.danhSách("model cho phép", "mọi model", cũ.AllowedModels, mới.AllowedModels)
+	// Nguồn được lưu sau khi bỏ mục trống, nên so đúng dạng được lưu.
+	s.danhSách("nguồn được dùng", "mọi nguồn", plans.NormalizeScopeModels(cũ.AllowedRefs), plans.NormalizeScopeModels(mới.AllowedRefs))
+	s.danhSách("IP cho phép", "mọi IP", cũ.IPAllowlist, mới.IPAllowlist)
+	đặtSẵn := func(từ string) string { return chữSổ(cmp.Or(từ, "mặc định của hệ")) }
+	s.ô("chế độ log", đặtSẵn(cũ.LogMode), đặtSẵn(mới.LogMode))
+	s.ô("cách gán credential", đặtSẵn(cũ.BindingMode), đặtSẵn(mới.BindingMode))
+	s.ô("chiến lược chọn", đặtSẵn(cũ.BindingStrategy), đặtSẵn(mới.BindingStrategy))
+	s.ô("hết gói thì trừ ví", cóKhông(cũ.OverflowToWallet), cóKhông(mới.OverflowToWallet))
 }
 
 func (s *sổĐổi) key(cũ, mới keys.Key) {
@@ -84,9 +148,9 @@ func (s *sổĐổi) key(cũ, mới keys.Key) {
 	s.ô("chủ", cũ.UserID, mới.UserID)
 	s.ô("hạn key", hạnSổ(cũ.ExpiresAt), hạnSổ(mới.ExpiresAt))
 	s.ô("hết gói thì trừ ví", cóKhông(cũ.OverflowToWallet), cóKhông(mới.OverflowToWallet))
-	s.ô("model cho phép", strings.Join(cũ.AllowedModels, ", "), strings.Join(mới.AllowedModels, ", "))
-	s.ô("nhà cung cấp cho phép", strings.Join(cũ.AllowedProviders, ", "), strings.Join(mới.AllowedProviders, ", "))
-	s.ô("IP cho phép", strings.Join(cũ.IPAllowlist, ", "), strings.Join(mới.IPAllowlist, ", "))
+	s.danhSách("model cho phép", "mọi model", cũ.AllowedModels, mới.AllowedModels)
+	s.danhSách("nhà cung cấp cho phép", "mọi nhà cung cấp", cũ.AllowedProviders, mới.AllowedProviders)
+	s.danhSách("IP cho phép", "mọi IP", cũ.IPAllowlist, mới.IPAllowlist)
 	s.ô("rate limit", rpmSổ(cũ.RPM), rpmSổ(mới.RPM))
 	s.ô("chế độ log", logSổ(cũ.LogMode), logSổ(mới.LogMode))
 	s.ô("cách chọn credential", cũ.BindingMode+" "+cũ.BindingStrategy, mới.BindingMode+" "+mới.BindingStrategy)
@@ -129,6 +193,49 @@ func lượngSổ(n int64, dimension string) string {
 		return tiềnSổ(float64(n))
 	}
 	return sốSổ(float64(n)) + " " + dimension
+}
+
+// dòngSổ viết các dòng hạn mức của gói, mỗi dòng một mục.
+func dòngSổ(windows []plans.Window) []string {
+	out := make([]string, 0, len(windows))
+	for _, w := range windows {
+		dòng := "không giới hạn " + w.Dimension
+		if w.TotalAmount != nil {
+			dòng = lượngSổ(*w.TotalAmount, w.Dimension)
+		}
+		if w.WindowHours > 0 {
+			dòng += " mỗi " + sốSổ(float64(w.WindowHours)) + " giờ"
+		}
+		var phạmVi []string
+		if models := plans.NormalizeScopeModels(w.ScopeModels); len(models) > 0 {
+			phạmVi = append(phạmVi, "chỉ "+strings.Join(models, ", "))
+		}
+		if refs := plans.NormalizeScopeModels(w.ScopeRefs); len(refs) > 0 {
+			phạmVi = append(phạmVi, "nguồn "+strings.Join(refs, ", "))
+		}
+		if len(phạmVi) > 0 {
+			dòng += " (" + strings.Join(phạmVi, " · ") + ")"
+		}
+		out = append(out, dòng)
+	}
+	return out
+}
+
+// credentialSổ viết tập credential của gói, mỗi credential kèm trần một mục.
+func credentialSổ(creds []plans.Credential) []string {
+	out := make([]string, 0, len(creds))
+	for _, c := range creds {
+		chuKỳ, đếm := "trọn đời", "riêng từng người mua"
+		if c.CapWindowHours > 0 {
+			chuKỳ = "mỗi " + sốSổ(float64(c.CapWindowHours)) + " giờ"
+		}
+		if plans.NormalizeScope(c.CapScope) == plans.ScopeShared {
+			đếm = "chung cả đợt bán"
+		}
+		out = append(out, fmt.Sprintf("%s (trần %s %s, %s)", strings.TrimSpace(c.AccountRef),
+			lượngSổ(c.CapAmount, c.CapDimension), chuKỳ, đếm))
+	}
+	return out
 }
 
 // nạpSổ gọi tên một lần dịch ví hay hạn mức theo dấu của nó.
@@ -185,17 +292,40 @@ func góiGắn(packageID string) string {
 	return "gói " + packageID
 }
 
+// trạngTháiKey gọi trạng thái của key bằng đúng nhãn trang Key hiện, xem plans.KeyState.
+func trạngTháiKey(status string) string {
+	switch status {
+	case keys.StatusActive:
+		status = plans.StateActive
+	case keys.StatusDisabled:
+		status = plans.StateSuspended
+	case keys.StatusBanned:
+		status = plans.StateRevoked
+	case keys.StatusExpired:
+		status = plans.StateExpired
+	}
+	return strings.ToLower(status)
+}
+
+// trạngTháiUser gọi trạng thái của người dùng bằng đúng nhãn trang User hiện. Bảng riêng
+// với key: cùng "disabled" mà key là tạm ngưng, còn người dùng là đã lưu trữ.
+func trạngTháiUser(status string) string {
+	switch status {
+	case account.StatusActive:
+		return "hoạt động"
+	case account.StatusPending:
+		return "chờ duyệt"
+	case account.StatusBanned:
+		return "bị chặn"
+	case account.StatusDisabled:
+		return "đã lưu trữ"
+	}
+	return status
+}
+
 // chữSổ đổi một từ máy sang chữ màn hình dùng. Từ chưa có ở đây hiện nguyên văn.
 func chữSổ(từ string) string {
 	switch từ {
-	case "active":
-		return "hoạt động"
-	case "disabled":
-		return "tắt"
-	case "banned":
-		return "bị chặn"
-	case "pending":
-		return "chờ duyệt"
 	case logModeNormal:
 		return "bình thường"
 	case logModeFull:
@@ -206,6 +336,14 @@ func chữSổ(từ string) string {
 		return "tự động"
 	case "manual":
 		return "đặt tay"
+	case "cpa":
+		return "để CPA chọn"
+	case "plugin":
+		return "plugin chọn"
+	case "priority":
+		return "theo ưu tiên"
+	case "round-robin":
+		return "chia lượt"
 	case "percent":
 		return "% theo tầng"
 	case "fixed":

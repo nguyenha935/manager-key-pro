@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -277,7 +278,7 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 	case "replenish":
 		việc = nạpSổ(in.Amount, line.Dimension)
 	case "status":
-		việc = "chuyển sang " + chữSổ(in.Status)
+		việc = "chuyển sang " + strings.ToLower(plans.LineStatusLabel(line))
 	}
 	// Mã trong yêu cầu là mã DÒNG, nên sổ phải được chỉ tới key của nó. Mã dòng vẫn nằm
 	// trong chi tiết: scripts/verify-prod tìm lần sửa tay gần nhất của từng dòng theo đó.
@@ -552,10 +553,7 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 		return nil, errBind
 	}
 	windows, creds := in.toWindows(), in.toCredentials()
-	if errShape := plans.ValidateWindows(windows); errShape != nil {
-		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
-	}
-	if errShape := plans.ValidateCredentials(creds); errShape != nil {
+	if errShape := plans.ValidateOffer(in.toPackage(), windows, creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
@@ -581,6 +579,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
 	creds := in.toCredentials()
+	if errShape := plans.ValidatePackage(in.toPackage()); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
+	}
 	if errShape := plans.ValidateCredentials(creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
@@ -616,7 +617,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 		c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 		return góiĐãSửa(a, in.ID, false)
 	}
-	if errShape := plans.ValidateWindows(windows); errShape != nil {
+	if errShape := plans.ValidateOffer(in.toPackage(), windows, creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
@@ -643,6 +644,8 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	}
 	đổi := sổĐổi{"thay bằng " + mới.ID}
 	đổi.gói(cũ, mới)
+	đổi.danhSách("hạn mức", auditText(""), dòngSổ(dòngCũ), dòngSổ(windows))
+	đổi.danhSách("credential", "mọi credential của key", credentialSổ(credCũ), credentialSổ(creds))
 	c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 	return góiĐãSửa(a, mới.ID, true)
 }

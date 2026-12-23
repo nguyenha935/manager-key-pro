@@ -17,7 +17,7 @@ const StaleAfter = time.Hour
 // noteStale là lý do ghi vào dòng chốt của request do SettleStale chốt.
 const noteStale = "máy chủ không báo kết thúc request trong một giờ, plugin tự chốt theo số liệu đã gom"
 
-// SettleStale chốt những request chat mà máy chủ đã im lặng quá idle, và chốt lại
+// SettleStale chốt những request chat và lượt đếm mà máy chủ đã im lặng quá idle, và chốt lại
 // mọi request mà lần chốt trước ghi hỏng.
 //
 // CHỐT LẠI thì không chờ idle và không kể loại: số liệu đã có đủ, chỉ thiếu lần
@@ -39,7 +39,7 @@ const noteStale = "máy chủ không báo kết thúc request trong một giờ,
 // cửa chốt kịp trừ. Hàm này không tự đụng tới tiền: nó gọi chính settle, dưới
 // khoá của flow, với cờ Finalized. Một hook tới cùng lúc thì một trong hai
 // thấy cờ và lui. Nó bỏ qua flow đang hẹn chốt (goroutine của finalize sẽ chốt
-// trong HostWait), và chỉ xét IM LẶNG với chat. Embeddings, Live và Decision do
+// trong HostWait), và chỉ xét IM LẶNG với chat và lượt đếm. Embeddings, Live và Decision do
 // chính plugin phục vụ từ đầu tới cuối, và đường của chúng luôn gọi FinishEmbed,
 // FinishLive hoặc FinishDecide khi thoát.
 //
@@ -54,7 +54,18 @@ func (e *Engine) SettleStale(now int64, idle time.Duration) int {
 	e.settleTools("", ByStale)
 	cutoff := now - idle.Milliseconds()
 	return e.settleAgain() + e.settleEach(func(f *flow) func() {
-		if f.Kind != KindChat || f.retry.Load() != nil || f.lastSeen.Load() > cutoff {
+		if f.retry.Load() != nil || f.countRetry.Load() != nil || f.lastSeen.Load() > cutoff {
+			return nil
+		}
+		switch f.Kind {
+		case KindChat:
+		case KindCount:
+			return func() {
+				v := outcome.Decide(outcome.Input{Host: outcome.HostFailed, HostError: noteStale})
+				e.closeCount(f, countResult{stamp: stampInput{Outcome: v.Outcome, Code: v.Code, Detail: v.Detail,
+					By: ByStale, At: now}})
+			}
+		default:
 			return nil
 		}
 		return func() {

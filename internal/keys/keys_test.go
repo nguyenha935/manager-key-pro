@@ -169,6 +169,9 @@ func TestTrangThaiLaMotDanhSachDong(t *testing.T) {
 	if err := SetStatus(db, "k1", "trang-thai-bia"); err == nil {
 		t.Fatal("trạng thái lạ lại được nhận")
 	}
+	if err := SetStatus(db, "khong-co", StatusDisabled); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("đổi trạng thái key không có thật trả %v, muốn không tìm thấy", err)
+	}
 }
 
 func TestXoaKeyKhongCoThatBaoKhongTimThay(t *testing.T) {

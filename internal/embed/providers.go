@@ -186,7 +186,7 @@ func (s *Service) Serves(model string) (bool, bool) {
 			continue
 		}
 		seenAny++
-		if !tr.Enabled || (tr.State != StateOK && tr.State != StatePending) {
+		if !tr.Enabled || tr.OnlySwitch(u) || (tr.State != StateOK && tr.State != StatePending) {
 			continue
 		}
 		if len(extraprov.ActiveMembers(u, tr.DisabledMembers)) == 0 {

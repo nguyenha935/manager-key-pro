@@ -10,6 +10,7 @@ const la = (dieu, got, want) => { if (JSON.stringify(got) !== JSON.stringify(wan
 const key = { id: 'k_1', user_id: 'u_1', name: 'Key thử', status: 'active', rpm: 60, expires_at: -1 };
 const TRA = {
   '/keys/state': key,
+  '/users': { users: [{ id: 'u_1', username: 'khach', status: 'active', wallet_mode: 'postpaid', credit_limit: 2500000, balance: 1000000 }] },
   '/cpa/auths': { auths: [], providers: [] },
   '/pricing/effective': { rows: [], hold_default: 1 },
   '/referral/config': { config: { referral_mode: 'percent', referral_tiers: [10], referral_fixed_credit: 0, referral_qualify_recharge: 5000000 } },
@@ -51,6 +52,10 @@ const fetch = async (url, o = {}) => {
     ['thưởng giới thiệu', `sysTab = 'referral'; await navigate('system')`, `saveReferral()`, '/referral/config',
       { 'rf-fixed': '1', 'rf-qualify': '5' },
       { 'rf-fixed': ['Thưởng cố định', 'referral_fixed_credit'], 'rf-qualify': ['Ngưỡng nạp', 'referral_qualify_recharge'] }],
+    ['người dùng', `await openUserManage('u_1')`, `saveUserInfo('u_1')`, '/users/update',
+      { 'us-limit': '2.5' }, { 'us-limit': ['Hạn mức nợ', 'credit_limit'] }],
+    ['người dùng mới', `showCreateUser()`, `doCreateUser()`, '/users',
+      { 'cu-user': 'khachmoi', 'cu-pass': 'mat-khau-thu', 'cu-limit': '0' }, { 'cu-limit': ['Hạn mức nợ', 'credit_limit'] }],
   ]) {
     for (const [o, [nhan, tenTruong]] of Object.entries(truong)) {
       await lam(mo);
@@ -139,9 +144,8 @@ const fetch = async (url, o = {}) => {
   la('mở lại tài khoản thì gửi ngay', (await lam(`await setUserStatus('u_1', 'active')`)).gui, [['/users/status', { id: 'u_1', status: 'active' }]]);
 
   /* ===== Nạp ví: hộp người dùng đang mở thấy số dư mới, chữ gõ dở còn nguyên ===== */
-  TRA['/users'] = { users: [{ id: 'u_1', username: 'khach', status: 'active', balance: 1000000 }] };
   TRA['/users/recharge'] = { user_id: 'u_1', balance: 11000000 };
-  const nap = async tien => { await lam(`rechargeUser('u_1')`); dat({ 'rc-amt': tien }); return lam(`await doRecharge('u_1')`); };
+  const nap = async (tien, loai) => { await lam(`rechargeUser('u_1')`); dat({ 'rc-amt': tien, ...(loai && { 'rc-reason': loai }) }); return lam(`await doRecharge('u_1')`); };
   await lam(`await navigate('users')`);
   const tuDanhSach = await nap('10');
   la('nạp từ danh sách, không có hộp nào mở', [than(tuDanhSach, '/users/recharge').amount, tuDanhSach.ve.includes('Không thực hiện được')], [10000000, false]);
@@ -154,13 +158,20 @@ const fetch = async (url, o = {}) => {
   la('số dư ở tab Ví sau khi nạp', /Số dư ví<\/p><b[^>]*>([^<]*)</.exec((await lam(`umPick('wallet')`)).ve)?.[1], '$11');
 
   /* ===== Trừ lại tiền nạp nhầm không thu lại thưởng giới thiệu, và hộp nạp nói ra ===== */
-  TRA['/users'].users.push({ id: 'u_2', username: 'duocmoi', status: 'active', balance: 0, referred_by: 'u_1' });
-  await lam(`await navigate('users')`);
-  const canh = async id => /không thu lại thưởng đã trả/.test((await lam(`rechargeUser('${id}')`)).ve);
+  // Tìm xong thì danh sách không có người giới thiệu: tên phải đi kèm hàng của khách.
+  TRA['/users'].users.push({ id: 'u_2', username: 'duocmoi', status: 'active', balance: 0, referred_by: 'u_9', referred_by_name: 'nguoimoi' });
+  const danhSach = (await lam(`await navigate('users')`)).ve;
+  const hop = async id => (await lam(`rechargeUser('${id}')`)).ve;
+  const canh = async id => /không thu lại thưởng đã trả/.test(await hop(id));
   la('hộp nạp nhắc thưởng: người tự đến, người được mời', [await canh('u_1'), await canh('u_2')], [false, true]);
-  la('hộp nạp nêu tên người giới thiệu', /Do <b>khach<\/b> giới thiệu/.test((await lam(`rechargeUser('u_2')`)).ve), true);
-  const bao = async tien => /<b>(Đã [^<]*)</.exec((await nap(tien)).ve)?.[1];
-  la('câu báo khi nạp và khi trừ', [await bao('10'), await bao('-10')], ['Đã nạp ví', 'Đã trừ ví']);
+  la('cột Giới thiệu và hộp nạp nêu tên người giới thiệu', [danhSach, await hop('u_2')].map(h => [/Do (?:<b>)?nguoimoi(?:<\/b>)? giới thiệu/.test(h), h.includes('u_9')]), [[true, false], [true, false]]);
+
+  /* ===== Thu thưởng về là điều chỉnh: ghi thành nạp tiền thì «User nạp» tụt theo ===== */
+  la('lời nhắc chỉ đúng loại phải chọn', /Điều chỉnh/.test(/<p class="note warn">(.*?)<\/p>/.exec(await hop('u_2'))[1]), true);
+  const khoan = async (tien, loai) => { const kq = await nap(tien, loai); return [than(kq, '/users/recharge').reason, /<b>(Đã [^<]*)</.exec(kq.ve)?.[1]]; };
+  la('loại gửi đi và câu báo: nạp, trừ, thu thưởng, cộng điều chỉnh',
+    [await khoan('10'), await khoan('-10'), await khoan('-10', 'adjust'), await khoan('10', 'adjust')],
+    [['recharge', 'Đã nạp ví'], ['recharge', 'Đã trừ ví'], ['adjust', 'Đã điều chỉnh ví'], ['adjust', 'Đã điều chỉnh ví']]);
 
   /* ===== Danh sách chạm trần của lượt đọc thì nói ra, chưa chạm thì thôi ===== */
   const hang = n => Array.from({ length: n }, (_, i) => ({ id: i, created_at: 1, delta: 1, price_credit: 1, status: 'paid' }));
@@ -176,6 +187,6 @@ const fetch = async (url, o = {}) => {
   }
 
   if (loi.length) { console.error('hộp thoại quản trị sai:\n  ' + loi.join('\n  ')); process.exit(1); }
-  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới; hộp nạp nhắc thưởng giới thiệu; danh sách bị cắt thì nói ra');
+  console.log('   ô số để trống hay không đọc được thì hỏi lại, không tự thành 0; lưu giới hạn không dời hạn key; đọc giá hỏng thì không mở hộp trống; hộp xoá key nói phần còn lại; key đã thu hồi bật lại được; chặn tài khoản phải xác nhận; nạp xong thì hộp người dùng thấy số dư mới; hộp nạp nhắc thưởng giới thiệu, nêu đúng tên và ghi đúng loại; danh sách bị cắt thì nói ra');
   process.exit(0);
 })().catch(e => { console.error('hộp thoại quản trị sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

@@ -52,5 +52,6 @@ for _ in $(seq 1 10); do
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
 done
+kill -9 "$PID" 2>/dev/null || true # quá 10 giây mà chưa dừng êm
 rm -rf "$ROOT"
 echo "đã dừng pid $PID và xoá bản bóng"

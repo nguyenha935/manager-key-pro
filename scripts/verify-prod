@@ -763,16 +763,16 @@ info "key chưa có dòng hạn mức nào" \
 # đường bán nào không đi qua phép đếm ấy.
 #
 # Người vận hành hạ được hai con số ấy trên gói đang bán (đặt 0 là ngừng bán), và đơn
-# bán trước lúc hạ không sai. Nên chỉ xét khi còn đơn MỚI HƠN lần sửa gói gần nhất.
-# audit_log không ghi lần sửa ấy là của gói nào, nên sửa bất kỳ gói nào xong thì chỗ
-# bán quá từ trước không còn được báo.
-sua_goi="(SELECT COALESCE(MAX(created_at), 0) FROM audit_log WHERE action = 'package.update')"
+# bán trước lúc hạ không sai. Nên chỉ xét khi còn đơn MỚI HƠN lần sửa gói ấy gần nhất.
+# Dòng sổ thao tác cũ không mang mã gói nào thì tính là lần sửa của mọi gói.
+sua_goi="(SELECT COALESCE(MAX(a.created_at), 0) FROM audit_log a WHERE a.action = 'package.update'
+	                                      AND (instr(a.detail, o.package_id) > 0 OR instr(a.detail, 'pkg_') = 0))"
 check "gói bán quá số suất đã khai" \
 	"SELECT COUNT(*) FROM (
-	    SELECT p.id FROM orders o
+	    SELECT o.package_id FROM orders o
 	      JOIN packages p ON p.id = o.package_id
 	     WHERE o.status = 'paid' AND p.stock_total IS NOT NULL
-	     GROUP BY p.id
+	     GROUP BY o.package_id
 	    HAVING COUNT(*) > MAX(p.stock_total) AND MAX(o.created_at) > $sua_goi);"
 check "người mua quá số lượt cho phép của gói" \
 	"SELECT COUNT(*) FROM (

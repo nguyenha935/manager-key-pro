@@ -40,10 +40,11 @@ echo "== sao lưu binary đang chạy vào $BACKUP rồi đổi tên nguyên t�
 mkdir -p "$BACKUP"
 cp -p "$LIVE" "$BACKUP/cli-proxy-api"
 sha256sum "$BACKUP/cli-proxy-api" > "$BACKUP/sha256.txt"
+# Đã đổi tệp thì phải khởi động lại, kể cả khi bị dừng hay đứt phiên SSH ở giữa.
+trap '' HUP INT TERM
 mv -f "$LIVE.new-$STAMP" "$LIVE"
-
-echo "== khởi động lại"
 systemctl --user restart "$UNIT"
+echo "== đã khởi động lại"
 
 echo "== chờ dịch vụ trả lời (tối đa 30s)"
 for i in $(seq 1 30); do

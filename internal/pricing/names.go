@@ -20,10 +20,12 @@ func Canonical(model string) string {
 	// nhãn "(free)", khoảng trắng thành gạch — để tên hiển thị tra được. Đây là
 	// chuẩn hoá cách viết, không phải đoán họ model: một tên không có trong nguồn
 	// nào vẫn không có giá.
-	name = freeTag.ReplaceAllString(name, "")
-	name = strings.TrimSpace(name)
-	name = spaces.ReplaceAllString(name, "-")
-	return name
+	// Bỏ tới khi hết nhãn: tên đã chuẩn hoá được tra lại bằng chính nó, nên chuẩn hoá
+	// lần nữa phải ra đúng tên ấy.
+	for nhãn := freeTag.FindStringIndex(name); nhãn != nil; nhãn = freeTag.FindStringIndex(name) {
+		name = strings.TrimSpace(name[:nhãn[0]])
+	}
+	return spaces.ReplaceAllString(name, "-")
 }
 
 var (
