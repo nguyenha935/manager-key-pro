@@ -87,8 +87,8 @@ func pricingList(a *App, c *Ctx) (any, error) {
 
 // adminPrice đọc hàng giá admin của MỘT model, tra bằng tên đã chuẩn hoá như
 // lúc lưu. nil nghĩa model chưa có hàng nào.
-func adminPrice(a *App, model string) (*priceRow, error) {
-	p, err := scanPriceRow(a.DB.SQL().QueryRow(
+func adminPrice(db hàngĐọc, model string) (*priceRow, error) {
+	p, err := scanPriceRow(db.QueryRow(
 		`SELECT `+priceColumns+` FROM pricing WHERE model = ?`, pricing.Canonical(model)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -162,8 +162,13 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	var (
 		resolved     pricing.Resolved
 		aliasRemoved string
+		cũ, mới      *priceRow
 	)
 	errSave := a.DB.Tx(func(tx *sql.Tx) error {
+		var errStep error
+		if cũ, errStep = adminPrice(tx, model); errStep != nil {
+			return errStep
+		}
 		// origin = 'admin' vì đây là giá người vận hành đặt; giá mồi mang 'seed' và
 		// không bao giờ được đè lên quyết định của người vận hành.
 		if _, errExec := tx.Exec(`
@@ -186,7 +191,9 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 			store.Now()); errExec != nil {
 			return fmt.Errorf("ghi giá %s: %w", model, errExec)
 		}
-		var errStep error
+		if mới, errStep = adminPrice(tx, model); errStep != nil {
+			return errStep
+		}
 		if aliasRemoved, errStep = pricing.ReleaseAlias(tx, model); errStep != nil {
 			return errStep
 		}
@@ -202,6 +209,15 @@ func pricingSet(a *App, c *Ctx) (any, error) {
 	if errSave != nil {
 		return nil, errSave
 	}
+	if cũ == nil {
+		cũ = &priceRow{}
+	}
+	var đổi sổĐổi
+	đổi.giá(*cũ, *mới)
+	if aliasRemoved != "" {
+		đổi = append(đổi, "bỏ tên gọi khác trỏ về "+aliasRemoved)
+	}
+	c.auditDetail = model + ": " + đổi.String()
 	// Báo ra chứ không dọn lặng lẽ: người vận hành phải thấy hệ vừa bỏ một
 	// phép map thay mình.
 	out := map[string]any{"pricing": resolved}
@@ -238,6 +254,13 @@ func pricingDelete(a *App, c *Ctx) (any, error) {
 		return nil, errModel
 	}
 	canonical := pricing.Canonical(model)
+	cũ, errOld := adminPrice(a.DB.SQL(), canonical)
+	if errOld != nil {
+		return nil, errOld
+	}
+	if cũ == nil {
+		return nil, store.ErrNotFound
+	}
 	result, errExec := a.DB.SQL().Exec(`DELETE FROM pricing WHERE model = ?`, canonical)
 	if errExec != nil {
 		return nil, fmt.Errorf("xoá giá %s: %w", canonical, errExec)
@@ -249,6 +272,9 @@ func pricingDelete(a *App, c *Ctx) (any, error) {
 	if affected == 0 {
 		return nil, store.ErrNotFound
 	}
+	var đổi sổĐổi
+	đổi.giá(*cũ, priceRow{})
+	c.auditDetail = canonical + ": " + đổi.String()
 	return map[string]any{"deleted": canonical}, nil
 }
 
@@ -305,10 +331,26 @@ func aliasSet(a *App, c *Ctx) (any, error) {
 	if errBind := c.Bind(&in); errBind != nil {
 		return nil, errBind
 	}
+	alias, target := pricing.Canonical(in.Alias), pricing.Canonical(in.Target)
+	đíchCũ, ghiChúCũ, errOld := aliasCũ(a, alias)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := pricing.SetAlias(a.DB, in.Alias, in.Target, in.Note); errSet != nil {
 		return nil, errSet
 	}
-	return map[string]any{"alias": pricing.Canonical(in.Alias), "target": pricing.Canonical(in.Target)}, nil
+	var đổi sổĐổi
+	đổi.ô("đích", đíchCũ, target)
+	đổi.ô("ghi chú", ghiChúCũ, in.Note)
+	c.auditDetail = alias + ": " + đổi.String()
+	return map[string]any{"alias": alias, "target": target}, nil
+}
+
+// aliasCũ đọc một tên gọi khác đang khai. Bia mộ không phải một tên gọi khác, xem aliasList.
+func aliasCũ(a *App, alias string) (target, note string, err error) {
+	err = đọcCũ(a.DB.SQL(), `SELECT target, note FROM pricing_alias WHERE alias = ? AND origin <> ?`,
+		[]any{alias, pricing.AliasBlocked}, &target, &note)
+	return target, note, err
 }
 
 func aliasDelete(a *App, c *Ctx) (any, error) {
@@ -317,6 +359,10 @@ func aliasDelete(a *App, c *Ctx) (any, error) {
 		return nil, errAlias
 	}
 	canonical := pricing.Canonical(alias)
+	đíchCũ, _, errOld := aliasCũ(a, canonical)
+	if errOld != nil {
+		return nil, errOld
+	}
 	// Hàng lượt quét sẽ dựng lại thì để bia mộ, nếu không thì lượt đồng bộ sau
 	// tính ra đúng phép map vừa bị bỏ và dựng lại nó.
 	removed, errBlock := pricing.BlockAlias(a.DB, canonical)
@@ -326,6 +372,9 @@ func aliasDelete(a *App, c *Ctx) (any, error) {
 	if !removed {
 		return nil, store.ErrNotFound
 	}
+	var đổi sổĐổi
+	đổi.ô("đích", đíchCũ, "")
+	c.auditDetail = canonical + ": " + đổi.String()
 	return map[string]any{"deleted": canonical}, nil
 }
 
@@ -453,8 +502,36 @@ func multiplierSet(a *App, c *Ctx) (any, error) {
 	case targetMissing:
 		return nil, fmt.Errorf("%w: không có %s nào mang mã %s", errBadRequest, in.Scope, in.ScopeID)
 	}
+	hệSốCũ, ghiChúCũ, errOld := đọcHệSố(a, in.Scope, in.ScopeID)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := pricing.SetMultiplier(a.DB, in.Scope, in.ScopeID, in.Multiplier, in.Note); errSet != nil {
 		return nil, errSet
 	}
+	var đổi sổĐổi
+	đổi.ô("hệ số", hệSốCũ, sốSổ(in.Multiplier))
+	đổi.ô("ghi chú", ghiChúCũ, in.Note)
+	sổHệSố(c, in.Scope, in.ScopeID, đổi)
 	return map[string]any{"scope": in.Scope, "scope_id": in.ScopeID, "multiplier": in.Multiplier}, nil
+}
+
+// đọcHệSố đọc hệ số đang đặt cho một đối tượng, rỗng khi chưa có.
+func đọcHệSố(a *App, scope, scopeID string) (hệSố, ghiChú string, err error) {
+	var v sql.NullFloat64
+	err = đọcCũ(a.DB.SQL(), `SELECT multiplier, note FROM price_multipliers WHERE scope = ? AND scope_id = ?`,
+		[]any{scope, scopeID}, &v, &ghiChú)
+	if v.Valid {
+		hệSố = sốSổ(v.Float64)
+	}
+	return hệSố, ghiChú, err
+}
+
+// sổHệSố ghi lần đổi hệ số. Hệ số của một key nằm luôn trong sổ của key ấy: nó nhân vào
+// mọi lượt của key, nên mở key ra phải thấy ai đặt.
+func sổHệSố(c *Ctx, scope, scopeID string, đổi sổĐổi) {
+	c.auditDetail = chữSổ(scope) + " " + scopeID + ": " + đổi.String()
+	if scope == pricing.ScopeKey {
+		c.auditKeyID = scopeID
+	}
 }

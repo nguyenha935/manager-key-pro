@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -54,12 +55,19 @@ func sourceCapsSet(a *App, c *Ctx) (any, error) {
 	if in.Replace {
 		ghi = plans.SetSourceCap
 	}
+	cũ, err := trầnCũ(a, in.Ref)
+	if err != nil {
+		return nil, err
+	}
 	if err := ghi(a.DB, in.SourceCap); err != nil {
 		if errors.Is(err, plans.ErrSourceCapExists) {
 			return nil, fmt.Errorf("%w; bấm Sửa ở dòng của nó thay vì thêm trần mới", err)
 		}
 		return nil, err
 	}
+	var đổi sổĐổi
+	đổi.ô("trần", cũ, chữTrần(in.SourceCap))
+	c.auditDetail = in.Ref + ": " + đổi.String()
 	return sourceCapsList(a, c)
 }
 
@@ -70,8 +78,33 @@ func sourceCapsDelete(a *App, c *Ctx) (any, error) {
 	if err := c.Bind(&in); err != nil {
 		return nil, err
 	}
+	cũ, err := trầnCũ(a, in.Ref)
+	if err != nil {
+		return nil, err
+	}
 	if err := plans.DeleteSourceCap(a.DB, in.Ref); err != nil {
 		return nil, err
 	}
+	var đổi sổĐổi
+	đổi.ô("trần", cũ, "")
+	c.auditDetail = in.Ref + ": " + đổi.String()
 	return sourceCapsList(a, c)
+}
+
+func chữTrần(c plans.SourceCap) string {
+	return lượngSổ(c.Amount, c.Dimension) + " mỗi " + sốSổ(float64(c.WindowHours)) + " giờ"
+}
+
+// trầnCũ đọc trần đang đặt trên một nguồn, rỗng khi chưa có.
+func trầnCũ(a *App, ref string) (string, error) {
+	caps, err := plans.ListSourceCaps(a.DB)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range caps {
+		if c.Ref == strings.TrimSpace(ref) {
+			return chữTrần(c), nil
+		}
+	}
+	return "", nil
 }

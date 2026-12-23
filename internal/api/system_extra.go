@@ -76,9 +76,9 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	}
 	// Canh trọn danh sách nạp thêm TRƯỚC khi ghi dòng nào: một id gõ nhầm ở
 	// cuối danh sách không được để lại nửa lần gia hạn đã thực hiện.
-	owned := make(map[string]bool, len(lines))
+	owned := make(map[string]string, len(lines)) // mã dòng → đơn vị của nó
 	for _, line := range lines {
-		owned[line.ID] = true
+		owned[line.ID] = line.Dimension
 	}
 	for _, top := range in.Replenish {
 		// Số ÂM là hợp lệ: nó trừ bớt trần, giống hệt ô nạp ví. Chỉ số 0 bị
@@ -88,7 +88,7 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 		if top.Amount == 0 {
 			return nil, fmt.Errorf("%w: số dịch của dòng %s phải khác 0", errBadRequest, top.ID)
 		}
-		if !owned[top.ID] {
+		if _, có := owned[top.ID]; !có {
 			return nil, fmt.Errorf("%w: dòng hạn mức %q không thuộc key %s",
 				errBadRequest, top.ID, key.ID)
 		}
@@ -165,6 +165,15 @@ func keysRenew(a *App, c *Ctx) (any, error) {
 	}); errTx != nil {
 		return nil, errTx
 	}
+	var đổi sổĐổi
+	đổi.ô("hạn key", hạnSổ(key.ExpiresAt), hạnSổ(expires))
+	for _, p := range in.ExtendPlans {
+		đổi = append(đổi, fmt.Sprintf("gói %s dời %d ngày", p.GroupID, p.Days))
+	}
+	for _, top := range in.Replenish {
+		đổi = append(đổi, nạpSổ(top.Amount, owned[top.ID])+" (dòng "+top.ID+")")
+	}
+	c.auditDetail = đổi.String()
 	return map[string]any{
 		"key_id":            key.ID,
 		"expires_at":        expires,
@@ -473,11 +482,17 @@ func logsConfigSet(a *App, c *Ctx) (any, error) {
 			return nil, fmt.Errorf("%w: chế độ ghi log %q không có", errBadRequest, *in.LogMode)
 		}
 	}
+	var đổi sổĐổi
 
 	// Một giao dịch cho cả hai việc: đặt được mức chung rồi hỏng ở mức key sẽ
 	// để lại một cấu hình chưa ai đặt.
 	errTx := a.DB.Tx(func(tx *sql.Tx) error {
 		if in.Global != nil {
+			cũ := logModeNormal
+			if err := đọcCũ(tx, `SELECT value FROM settings WHERE key = ?`, []any{settingLogModeGlobal}, &cũ); err != nil {
+				return err
+			}
+			đổi.ô("chế độ log toàn cục", chữSổ(cũ), chữSổ(*in.Global))
 			if _, errExec := tx.Exec(`
 				INSERT INTO settings (key, value) VALUES (?, ?)
 				ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -486,6 +501,11 @@ func logsConfigSet(a *App, c *Ctx) (any, error) {
 			}
 		}
 		if in.KeyID != "" {
+			var cũ string
+			if err := đọcCũ(tx, `SELECT log_mode FROM keys WHERE id = ?`, []any{in.KeyID}, &cũ); err != nil {
+				return err
+			}
+			đổi.ô("chế độ log của key", logSổ(cũ), logSổ(*in.LogMode))
 			result, errExec := tx.Exec(
 				`UPDATE keys SET log_mode = ?, updated_at = ? WHERE id = ?`,
 				*in.LogMode, store.Now(), in.KeyID)
@@ -505,6 +525,7 @@ func logsConfigSet(a *App, c *Ctx) (any, error) {
 	if errTx != nil {
 		return nil, errTx
 	}
+	c.auditDetail = đổi.String()
 	return readLogConfig(a)
 }
 
@@ -584,6 +605,10 @@ func referralConfigSet(a *App, c *Ctx) (any, error) {
 	if errCheck := checkReferral(in); errCheck != nil {
 		return nil, errCheck
 	}
+	cũ, errOld := referralConfig(a)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errTx := a.DB.Tx(func(tx *sql.Tx) error { return writeReferral(tx, in) }); errTx != nil {
 		return nil, errTx
 	}
@@ -593,6 +618,25 @@ func referralConfigSet(a *App, c *Ctx) (any, error) {
 	if errCfg != nil {
 		return nil, errCfg
 	}
+	chếĐộ := func(mode string) string {
+		if mode == "" {
+			return "tắt"
+		}
+		return chữSổ(mode)
+	}
+	tầng := func(tiers []int) string {
+		out := make([]string, 0, len(tiers))
+		for _, percent := range tiers {
+			out = append(out, strconv.Itoa(percent)+"%")
+		}
+		return strings.Join(out, ", ")
+	}
+	var đổi sổĐổi
+	đổi.ô("chế độ thưởng", chếĐộ(cũ.Mode), chếĐộ(cfg.Mode))
+	đổi.ô("tầng", tầng(cũ.Tiers), tầng(cfg.Tiers))
+	đổi.ô("thưởng cố định", tiềnSổ(float64(cũ.FixedCredit)), tiềnSổ(float64(cfg.FixedCredit)))
+	đổi.ô("ngưỡng nạp", tiềnSổ(float64(cũ.QualifyRecharge)), tiềnSổ(float64(cfg.QualifyRecharge)))
+	c.auditDetail = đổi.String()
 	return map[string]any{"config": rowOfReferral(cfg)}, nil
 }
 

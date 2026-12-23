@@ -152,7 +152,7 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 // settingAuditValues là các khoá được ghi GIÁ TRỊ vào sổ kiểm toán: cờ bật
 // tắt, con số, đường dẫn và tên công khai. Đây là danh sách CHO PHÉP chứ không
 // phải danh sách cấm: khoá bí mật (token bot, bí mật webhook, bí mật đăng nhập)
-// và mọi khoá chưa khai ở đây chỉ được ghi tên kèm "(đã đổi)". Khoá mới mặc
+// và mọi khoá chưa khai ở đây chỉ được ghi tên kèm "(đã đổi)" hoặc "(đã xoá)". Khoá mới mặc
 // định không lộ giá trị, đó là chiều an toàn.
 var settingAuditValues = map[string]bool{
 	"registration_open": true, "require_approval": true, "registration_require_invite": true,
@@ -172,6 +172,9 @@ const auditTextMax = 120
 func settingChange(key string, cũ sql.NullString, mới string) string {
 	tên := auditText(key)
 	if !settingAuditValues[key] {
+		if mới == "" {
+			return tên + " (đã xoá)"
+		}
 		return tên + " (đã đổi)"
 	}
 	trước := "(chưa có)"

@@ -1,0 +1,246 @@
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
+)
+
+// CHỮ CỦA SỔ THAO TÁC.
+//
+// Sổ là nơi duy nhất trả lời "ai đổi giá này, từ bao nhiêu", nên mỗi tuyến ghi ra đúng
+// những ô nó vừa đổi, cũ → mới, bằng chữ và đơn vị của màn hình. Không tuyến nào được
+// đưa mật khẩu, token hay chuỗi key vào đây: sổ giữ vĩnh viễn.
+
+// sổĐổi gom những ô đã đổi của một lần ghi.
+type sổĐổi []string
+
+func (s *sổĐổi) ô(tên, cũ, mới string) {
+	if cũ != mới {
+		*s = append(*s, tên+" "+auditText(cũ)+" → "+auditText(mới))
+	}
+}
+
+func (s sổĐổi) String() string {
+	if len(s) == 0 {
+		return "không đổi gì"
+	}
+	return strings.Join(s, "; ")
+}
+
+func (s *sổĐổi) giá(cũ, mới priceRow) {
+	s.ô("vào", giáSổ(cũ.InputPerMtok), giáSổ(mới.InputPerMtok))
+	s.ô("ra", giáSổ(cũ.OutputPerMtok), giáSổ(mới.OutputPerMtok))
+	s.ô("suy luận", giáSuyLuận(cũ), giáSuyLuận(mới))
+	s.ô("đọc cache", giáSổ(cũ.CacheReadPerMtok), giáSổ(mới.CacheReadPerMtok))
+	s.ô("ghi cache", giáSổ(cũ.CacheWritePerMtok), giáSổ(mới.CacheWritePerMtok))
+	s.ô("mỗi lượt", giáSổ(cũ.PerCallCredit), giáSổ(mới.PerCallCredit))
+	hold := func(p priceRow) string {
+		if p.HoldMultiplier == nil {
+			return ""
+		}
+		return sốSổ(*p.HoldMultiplier)
+	}
+	s.ô("hệ số hold", hold(cũ), hold(mới))
+}
+
+// giáSuyLuận rỗng khi giá suy luận đi theo giá ra, tức cách mọi giá lưu từ màn hình.
+func giáSuyLuận(p priceRow) string {
+	if giáSổ(p.ReasoningPerMtok) == giáSổ(p.OutputPerMtok) {
+		return ""
+	}
+	return giáSổ(p.ReasoningPerMtok)
+}
+
+// gói so phần đọc được bằng một con số hay một chữ của gói. Đổi dòng hạn mức, model hay
+// nguồn thì sinh gói mới, và sổ nêu mã cả hai gói để mở ra so.
+func (s *sổĐổi) gói(cũ, mới plans.Package) {
+	s.ô("tên", cũ.Name, mới.Name)
+	s.ô("mô tả", cũ.Description, mới.Description)
+	s.ô("giá", tiềnSổ(float64(cũ.PriceCredit)), tiềnSổ(float64(mới.PriceCredit)))
+	ngày := func(p plans.Package) string {
+		if p.DurationDays <= 0 {
+			return "không hạn"
+		}
+		return sốSổ(float64(p.DurationDays)) + " ngày"
+	}
+	s.ô("thời hạn", ngày(cũ), ngày(mới))
+	s.ô("rate limit", rpmSổ(cũ.RPM), rpmSổ(mới.RPM))
+	s.ô("hiện trên trang user", cóKhông(cũ.Visible), cóKhông(mới.Visible))
+	s.ô("số lượt mua mỗi user", trầnSổ(cũ.MaxPerUser), trầnSổ(mới.MaxPerUser))
+	s.ô("số suất bán", trầnSổ(cũ.StockTotal), trầnSổ(mới.StockTotal))
+	s.ô("bán tới", hạnSổ(cũ.SellUntil), hạnSổ(mới.SellUntil))
+}
+
+func (s *sổĐổi) key(cũ, mới keys.Key) {
+	s.ô("tên", cũ.Name, mới.Name)
+	s.ô("chủ", cũ.UserID, mới.UserID)
+	s.ô("hạn key", hạnSổ(cũ.ExpiresAt), hạnSổ(mới.ExpiresAt))
+	s.ô("hết gói thì trừ ví", cóKhông(cũ.OverflowToWallet), cóKhông(mới.OverflowToWallet))
+	s.ô("model cho phép", strings.Join(cũ.AllowedModels, ", "), strings.Join(mới.AllowedModels, ", "))
+	s.ô("nhà cung cấp cho phép", strings.Join(cũ.AllowedProviders, ", "), strings.Join(mới.AllowedProviders, ", "))
+	s.ô("IP cho phép", strings.Join(cũ.IPAllowlist, ", "), strings.Join(mới.IPAllowlist, ", "))
+	s.ô("rate limit", rpmSổ(cũ.RPM), rpmSổ(mới.RPM))
+	s.ô("chế độ log", logSổ(cũ.LogMode), logSổ(mới.LogMode))
+	s.ô("cách chọn credential", cũ.BindingMode+" "+cũ.BindingStrategy, mới.BindingMode+" "+mới.BindingStrategy)
+}
+
+// sốSổ viết số như màn hình: chấm ngăn hàng nghìn, phẩy ngăn phần lẻ.
+func sốSổ(v float64) string {
+	nguyên, lẻ, cóLẻ := strings.Cut(strconv.FormatFloat(math.Abs(v), 'f', -1, 64), ".")
+	for i := len(nguyên) - 3; i > 0; i -= 3 {
+		nguyên = nguyên[:i] + "." + nguyên[i:]
+	}
+	if cóLẻ {
+		nguyên += "," + lẻ
+	}
+	if v < 0 {
+		return "-" + nguyên
+	}
+	return nguyên
+}
+
+// tiềnSổ viết một số micro-credit thành đô.
+func tiềnSổ(micro float64) string {
+	if micro < 0 {
+		return "-" + tiềnSổ(-micro)
+	}
+	return "$" + sốSổ(micro/1e6)
+}
+
+// giáSổ giữ ô chưa đặt là rỗng: chưa đặt là theo nguồn, còn $0 là cố ý miễn phí.
+func giáSổ(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return tiềnSổ(*v)
+}
+
+// lượngSổ viết một lượng hạn mức theo đơn vị của nó.
+func lượngSổ(n int64, dimension string) string {
+	if dimension == plans.DimensionCredit {
+		return tiềnSổ(float64(n))
+	}
+	return sốSổ(float64(n)) + " " + dimension
+}
+
+// nạpSổ gọi tên một lần dịch ví hay hạn mức theo dấu của nó.
+func nạpSổ(n int64, dimension string) string {
+	if n < 0 {
+		return "trừ " + lượngSổ(-n, dimension)
+	}
+	return "nạp " + lượngSổ(n, dimension)
+}
+
+func trầnSổ(v *int64) string {
+	if v == nil {
+		return "không giới hạn"
+	}
+	return sốSổ(float64(*v))
+}
+
+func rpmSổ(rpm int) string {
+	if rpm <= 0 {
+		return "không giới hạn"
+	}
+	return sốSổ(float64(rpm))
+}
+
+// hạnSổ viết một mốc thời gian kèm múi giờ: sổ là chữ cố định, không đổi theo người xem.
+func hạnSổ(ms int64) string {
+	if ms <= 0 {
+		return "không hạn"
+	}
+	return time.UnixMilli(ms).Format("02/01/2006 15:04 MST")
+}
+
+func cóKhông(v bool) string {
+	if v {
+		return "có"
+	}
+	return "không"
+}
+
+func logSổ(mode string) string {
+	if mode == "" {
+		return "theo toàn cục"
+	}
+	return chữSổ(mode)
+}
+
+func tênGói(p plans.Package) string { return auditText(p.Name) + " (" + p.ID + ")" }
+
+// góiGắn gọi tên thứ được gắn vào key: gói trong danh mục, hay hạn mức gõ tay.
+func góiGắn(packageID string) string {
+	if packageID == "" {
+		return "hạn mức tự đặt"
+	}
+	return "gói " + packageID
+}
+
+// chữSổ đổi một từ máy sang chữ màn hình dùng. Từ chưa có ở đây hiện nguyên văn.
+func chữSổ(từ string) string {
+	switch từ {
+	case "active":
+		return "hoạt động"
+	case "disabled":
+		return "tắt"
+	case "banned":
+		return "bị chặn"
+	case "pending":
+		return "chờ duyệt"
+	case logModeNormal:
+		return "bình thường"
+	case logModeFull:
+		return "đầy đủ"
+	case logModeErrorOnly:
+		return "chỉ khi lỗi"
+	case "auto":
+		return "tự động"
+	case "manual":
+		return "đặt tay"
+	case "percent":
+		return "% theo tầng"
+	case "fixed":
+		return "cố định mỗi lượt mời"
+	case "off":
+		return "cổng nội bộ"
+	case "quick":
+		return "Cloudflare Quick Tunnel"
+	case "named":
+		return "tên miền tuỳ chỉnh"
+	case "prepaid":
+		return "trả trước"
+	case "postpaid":
+		return "trả sau"
+	case "user":
+		return "người dùng"
+	case "admin":
+		return "quản trị"
+	case "provider":
+		return "nhà cung cấp"
+	case "upstream":
+		return "credential"
+	}
+	return từ
+}
+
+// hàngĐọc là phần đọc chung của kho dữ liệu và của một giao dịch.
+type hàngĐọc interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// đọcCũ đọc các ô sắp bị ghi đè. Chưa có hàng nào thì các ô giữ giá trị rỗng.
+func đọcCũ(db hàngĐọc, truyVấn string, args []any, vào ...any) error {
+	if err := db.QueryRow(truyVấn, args...).Scan(vào...); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("đọc giá trị cũ: %w", err)
+	}
+	return nil
+}

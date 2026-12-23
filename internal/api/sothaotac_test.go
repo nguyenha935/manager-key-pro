@@ -1,0 +1,206 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/portal"
+	"github.com/nguyenha935/manager-key-pro/internal/pricing"
+	"github.com/nguyenha935/manager-key-pro/internal/store"
+)
+
+// dòngCuối đọc dòng sổ mới nhất.
+func dòngCuối(t *testing.T, app *App) (r auditRow) {
+	t.Helper()
+	if err := app.DB.SQL().QueryRow(`SELECT user_id, key_id, action, detail FROM audit_log ORDER BY id DESC LIMIT 1`).
+		Scan(&r.UserID, &r.KeyID, &r.Action, &r.Detail); err != nil {
+		t.Fatalf("đọc dòng sổ: %v", err)
+	}
+	return r
+}
+
+// TestSoThaoTacNoiDaDoiGi gọi từng tuyến ghi rồi đọc dòng sổ nó để lại: sổ là nơi duy
+// nhất trả lời "ai đổi giá này, từ bao nhiêu", nên dòng chỉ có phương thức và đường dẫn
+// là không trả lời gì. Mã key và mã người dùng phải là của đối tượng thật, vì trang của
+// key đọc sổ theo đúng cột ấy.
+func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
+	app := newTestApp(t)
+	app.Secret = make([]byte, 32)
+	seedRequest(t, app.DB)
+	gieoCredential(t, app, "kiro-1", "kiro")
+	seedBase(t, app.DB, "models.dev", "gia-nen", 1, 2, 1)
+	cổng, err := portal.StartWith(app.DB, portal.Config{Listen: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cổng.Close() })
+
+	gọi := func(method, path, thân string) []byte {
+		t.Helper()
+		status, body := call(t, app, method, path, []byte(thân))
+		if status != http.StatusOK {
+			t.Fatalf("%s %s %s trả %d: %s", method, path, thân, status, body)
+		}
+		return body
+	}
+	canh := func(method, path, thân, muốn, user, key string) []byte {
+		t.Helper()
+		body := gọi(method, path, thân)
+		r := dòngCuối(t, app)
+		đường, _, _ := strings.Cut(path, "?")
+		if want := method + " " + đường + ": " + muốn; r.Detail != want {
+			t.Errorf("dòng sổ\n  được %q\n  muốn %q", r.Detail, want)
+		}
+		if r.UserID != user || r.KeyID != key {
+			t.Errorf("%s %s: sổ trỏ user %q key %q, muốn %q và %q", method, path, r.UserID, r.KeyID, user, key)
+		}
+		return body
+	}
+	mã := func(body []byte, đường ...string) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal(body, &v); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range đường {
+			switch x := v.(type) {
+			case map[string]any:
+				v = x[k]
+			case []any:
+				v = x[0].(map[string]any)[k]
+			}
+		}
+		s, _ := v.(string)
+		if s == "" {
+			t.Fatalf("không thấy %v trong %s", đường, body)
+		}
+		return s
+	}
+
+	// Giá: chỉ ô đã đổi, tính bằng đô. "Trống" khác $0: trống là theo nguồn, 0 là miễn phí.
+	canh("POST", "/pricing", `{"model":"Model-X","input_per_mtok":5000000,"output_per_mtok":25000000}`,
+		"model-x: vào (trống) → $5; ra (trống) → $25", "", "")
+	canh("POST", "/pricing", `{"model":"model-x","input_per_mtok":6000000,"output_per_mtok":25000000,"cache_read_per_mtok":0,"hold_multiplier":1.5}`,
+		"model-x: vào $5 → $6; đọc cache (trống) → $0; hệ số hold (trống) → 1,5", "", "")
+	canh("POST", "/pricing", `{"model":"model-x","input_per_mtok":6000000,"output_per_mtok":25000000,"cache_read_per_mtok":0,"hold_multiplier":1.5}`,
+		"model-x: không đổi gì", "", "")
+	gọi("POST", "/pricing/alias", `{"alias":"ten-goi","target":"model-x"}`)
+	canh("POST", "/pricing", `{"model":"ten-goi","input_per_mtok":150000,"output_per_mtok":1234567500000}`,
+		"ten-goi: vào (trống) → $0,15; ra (trống) → $1.234.567,5; bỏ tên gọi khác trỏ về model-x", "", "")
+	canh("DELETE", "/pricing?model=ten-goi", "",
+		"ten-goi: vào $0,15 → (trống); ra $1.234.567,5 → (trống)", "", "")
+	canh("POST", "/pricing/alias", `{"alias":"Ten-Goi","target":"model-x"}`, "ten-goi: đích (trống) → model-x", "", "")
+	canh("POST", "/pricing/alias", `{"alias":"ten-goi","target":"gia-nen","note":"rẻ hơn"}`,
+		"ten-goi: đích model-x → gia-nen; ghi chú (trống) → rẻ hơn", "", "")
+	canh("DELETE", "/pricing/alias?alias=ten-goi", "", "ten-goi: đích gia-nen → (trống)", "", "")
+
+	// Hệ số giá. Hệ số của một key nằm trong sổ của chính key ấy.
+	canh("POST", "/pricing/multipliers", `{"scope":"provider","scope_id":"kiro","multiplier":1.2}`,
+		"nhà cung cấp kiro: hệ số (trống) → 1,2", "", "")
+	canh("POST", "/pricing/multipliers", `{"scope":"provider","scope_id":"kiro","multiplier":14,"note":"relay"}`,
+		"nhà cung cấp kiro: hệ số 1,2 → 14; ghi chú (trống) → relay", "", "")
+	canh("DELETE", "/pricing/multipliers?scope=provider&scope_id=kiro", "", "nhà cung cấp kiro: hệ số 14 → (trống)", "", "")
+	canh("POST", "/pricing/multipliers", `{"scope":"key","scope_id":"k1","multiplier":0.5}`,
+		"key k1: hệ số (trống) → 0,5", "", "k1")
+	canh("DELETE", "/pricing/multipliers?scope=key&scope_id=k1", "", "key k1: hệ số 0,5 → (trống)", "", "k1")
+
+	canh("POST", "/source-caps", `{"ref":"kiro","dimension":"credit","amount":5000000,"window_hours":24}`,
+		"kiro: trần (trống) → $5 mỗi 24 giờ", "", "")
+	canh("POST", "/source-caps", `{"ref":"kiro","dimension":"token","amount":2000000,"window_hours":5,"replace":true}`,
+		"kiro: trần $5 mỗi 24 giờ → 2.000.000 token mỗi 5 giờ", "", "")
+	canh("POST", "/source-caps/delete", `{"ref":"kiro"}`, "kiro: trần 2.000.000 token mỗi 5 giờ → (trống)", "", "")
+
+	// Cài đặt có tuyến riêng: chỉ những khoá chính tuyến ấy ghi.
+	gieoCàiĐặt(t, app, map[string]string{pricing.SettingFXRate: "25000"})
+	canh("POST", "/fx", `{"mode":"manual","rate":25400.5}`, "chế độ tỷ giá tự động → đặt tay; tỷ giá 25.000 đ → 25.400,5 đ", "", "")
+	canh("POST", "/referral/config", `{"referral_mode":"percent","referral_tiers":[10,3],"referral_fixed_credit":0,"referral_qualify_recharge":5000000}`,
+		"chế độ thưởng tắt → % theo tầng; tầng (trống) → 10%, 3%; ngưỡng nạp $0 → $5", "", "")
+	canh("POST", "/logs/config", `{"global":"full"}`, "chế độ log toàn cục bình thường → đầy đủ", "", "")
+	canh("POST", "/logs/config", `{"key_id":"k1","log_mode":"error_only"}`, "chế độ log của key theo toàn cục → chỉ khi lỗi", "", "k1")
+	canh("POST", "/logs/config", `{"key_id":"k1","log_mode":""}`, "chế độ log của key chỉ khi lỗi → theo toàn cục", "", "k1")
+	canh("POST", "/portal/tunnel", `{"mode":"named"}`, "cách công bố cổng nội bộ → tên miền tuỳ chỉnh", "", "")
+
+	// Gói: tên, mã và giá; sửa nội dung thì nói gói nào thay gói nào.
+	const dòngGói = `"windows":[{"dimension":"token","total_amount":1000,"window_hours":0}]`
+	body := gọi("POST", "/packages", `{"name":"Gói Thử","price_credit":5000000,"duration_days":30,"visible":true,`+dòngGói+`}`)
+	gói := mã(body, "package", "id")
+	if r := dòngCuối(t, app); r.Detail != "POST /packages: Gói Thử ("+gói+"), giá $5" {
+		t.Errorf("tạo gói: %q", r.Detail)
+	}
+	canh("POST", "/packages/update", `{"id":"`+gói+`","name":"Gói Thử","price_credit":5000000,"duration_days":30,"visible":false,"stock_total":3,`+dòngGói+`}`,
+		"Gói Thử ("+gói+"): hiện trên trang user có → không; số suất bán không giới hạn → 3", "", "")
+	gọi("POST", "/packages/update", `{"id":"`+gói+`","name":"Gói Thử","price_credit":6000000,"duration_days":0,"visible":true,"stock_total":3,`+dòngGói+`}`)
+	gói2 := ""
+	if err := app.DB.SQL().QueryRow(`SELECT id FROM packages WHERE replaces_id = ?`, gói).Scan(&gói2); err != nil {
+		t.Fatal(err)
+	}
+	if r, want := dòngCuối(t, app), "POST /packages/update: Gói Thử ("+gói+"): thay bằng "+gói2+"; giá $5 → $6; thời hạn 30 ngày → không hạn; hiện trên trang user không → có"; r.Detail != want {
+		t.Errorf("sửa nội dung gói\n  được %q\n  muốn %q", r.Detail, want)
+	}
+	canh("POST", "/packages/retire", `{"id":"`+gói2+`"}`, "Gói Thử ("+gói2+"), giá $6", "", "")
+	canh("POST", "/packages/delete", `{"id":"`+gói2+`"}`, "Gói Thử ("+gói2+"), giá $6", "", "")
+
+	// Người dùng.
+	body = gọi("POST", "/users", `{"username":"nguoimoi","password":"mat-khau-thu"}`)
+	người := mã(body, "user", "id")
+	if r := dòngCuối(t, app); r.UserID != người || r.Detail != "POST /users: nguoimoi" {
+		t.Errorf("tạo người dùng để lại dòng sổ %+v", r)
+	}
+	canh("POST", "/users/update", `{"id":"`+người+`","wallet_mode":"postpaid","credit_limit":20000000,"role":"user"}`,
+		"chế độ ví trả trước → trả sau; hạn mức nợ $0 → $20", người, "")
+	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":5000000}`, "nạp $5, số dư $5", người, "")
+	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":-1500000}`, "trừ $1,5, số dư $3,5", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"banned"}`, "chuyển sang bị chặn", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"active"}`, "chuyển sang hoạt động", người, "")
+
+	// Key: tạo key chưa có mã trong yêu cầu, sổ vẫn phải trỏ đúng key vừa sinh.
+	body = gọi("POST", "/keys", `{"user_id":"`+người+`","name":"key thử","attach":{"lines":[{"dimension":"credit","total_amount":10000000}]}}`)
+	key, dòng, nhóm := mã(body, "key", "id"), mã(body, "group", "Members", "ID"), mã(body, "group", "ID")
+	if r := dòngCuối(t, app); r.KeyID != key || r.UserID != người || r.Detail != "POST /keys: key thử, hạn mức tự đặt" {
+		t.Errorf("tạo key để lại dòng sổ %+v", r)
+	}
+	canh("POST", "/keys/update", `{"id":"`+key+`","name":"key thử","expires_at":-1,"rpm":60,"overflow_to_wallet":true,"allowed_models":["claude-*","gpt-*"]}`,
+		"hết gói thì trừ ví không → có; model cho phép (trống) → claude-*, gpt-*; rate limit không giới hạn → 60", "", key)
+	canh("POST", "/keys/status", `{"id":"`+key+`","status":"disabled"}`, "chuyển sang tắt", "", key)
+
+	// Dòng hạn mức: yêu cầu chỉ mang mã DÒNG, sổ trỏ về key và ghi mã dòng vào chi tiết.
+	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"replenish","amount":5000000}`, "nạp $5 (dòng "+dòng+")", "", key)
+	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"replenish","amount":-1000000}`, "trừ $1 (dòng "+dòng+")", "", key)
+	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"reset"}`, "đặt phần đã dùng về 0 (dòng "+dòng+")", "", key)
+	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"status","status":"disabled"}`, "chuyển sang tắt (dòng "+dòng+")", "", key)
+	canh("POST", "/keys/packages", `{"key_id":"`+key+`","package_id":"`+gói+`"}`, "gói "+gói, "", key)
+	canh("POST", "/keys/packages/lines", `{"key_id":"`+key+`","group_id":"`+nhóm+`","lines":[{"dimension":"token","total_amount":5}]}`,
+		"thêm 1 giới hạn vào gói "+nhóm, "", key)
+	canh("POST", "/keys/packages/group-priority", `{"key_id":"`+key+`","group_id":"`+nhóm+`","priority":20}`, "gói "+nhóm+" xếp thứ tự 20", "", key)
+	hạn := store.Now() + 30*dayMs
+	canh("POST", "/keys/packages/deadline", `{"key_id":"`+key+`","group_id":"`+nhóm+`","valid_until":`+strconv.FormatInt(hạn, 10)+`}`,
+		"đặt hạn gói "+nhóm+": "+hạnSổ(hạn), "", key)
+	canh("POST", "/keys/renew", `{"key_id":"`+key+`","expires_at":`+strconv.FormatInt(hạn, 10)+`,"replenish":[{"id":"`+dòng+`","amount":2000000}],"extend_plans":[{"group_id":"`+nhóm+`","days":7}]}`,
+		"hạn key không hạn → "+hạnSổ(hạn)+"; gói "+nhóm+" dời 7 ngày; nạp $2 (dòng "+dòng+")", "", key)
+	canh("DELETE", "/keys/packages?key_id="+key+"&group_id="+nhóm, "", "bỏ gói "+nhóm, "", key)
+	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[{"account_ref":"kiro-1","enabled":true}]}`, "gán 1 credential, 1 đang bật", "", key)
+
+	// Trang của key đọc được cả lần nạp hạn mức lẫn lần tạo.
+	var trang struct {
+		Audit []keyAuditRow `json:"audit"`
+	}
+	if err := json.Unmarshal(gọi("GET", "/keys/state?id="+key, ""), &trang); err != nil {
+		t.Fatal(err)
+	}
+	for _, việc := range []string{"key.create", "key.package.update"} {
+		if !slices.ContainsFunc(trang.Audit, func(r keyAuditRow) bool { return r.Action == việc }) {
+			t.Errorf("sổ của key không có %s: %+v", việc, trang.Audit)
+		}
+	}
+
+	// Không dòng nào mang mật khẩu hay chuỗi key.
+	var bíMật int
+	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM audit_log WHERE detail LIKE '%mat-khau-thu%' OR detail LIKE ?`,
+		"%"+mã(body, "plaintext")+"%").Scan(&bíMật); err != nil || bíMật != 0 {
+		t.Errorf("sổ có %d dòng mang bí mật (%v)", bíMật, err)
+	}
+}

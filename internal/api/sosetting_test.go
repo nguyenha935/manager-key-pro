@@ -63,6 +63,10 @@ func TestSoSettingsKhongGhiGiaTriBiMat(t *testing.T) {
 	if got != want {
 		t.Fatalf("dòng sổ\n  được %q\n  muốn %q", got, want)
 	}
+	// Xoá một bí mật là đóng cả tuyến dùng nó, nên sổ nói được đó là xoá chứ không phải thay.
+	if got, want := lưuCàiĐặt(t, app, `{"telegram_webhook_secret":""}`), "POST /settings: telegram_webhook_secret (đã xoá)"; got != want {
+		t.Fatalf("dòng sổ được %q, muốn %q", got, want)
+	}
 	for _, bíMật := range []string{"TOKENCUBIMAT", "TOKENMOIBIMAT", "WEBHOOKBIMAT", "DANGNHAPBIMAT", "GIATRILA"} {
 		if strings.Contains(got, bíMật) {
 			t.Fatalf("sổ lộ giá trị %q: %q", bíMật, got)
