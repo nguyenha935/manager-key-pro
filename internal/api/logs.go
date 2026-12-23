@@ -294,7 +294,7 @@ func logsList(a *App, c *Ctx) (any, error) {
 	if err := a.DB.SQL().QueryRow(`SELECT COUNT(*) `+logFrom+where, args[:len(args)-2]...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("đếm log: %w", err)
 	}
-	settings, errSettings := readSettings(a)
+	settings, errSettings := effectiveSettings(a)
 	if errSettings != nil {
 		return nil, errSettings
 	}
@@ -304,7 +304,7 @@ func logsList(a *App, c *Ctx) (any, error) {
 	}
 	return map[string]any{
 		"logs": list, "total": total,
-		"global_mode": global, "full_retention_hours": settings["full_log_retention_hours"],
+		"global_mode": global, "full_retention_hours": settings[settingFullLogHours],
 	}, nil
 }
 

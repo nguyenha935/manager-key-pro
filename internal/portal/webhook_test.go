@@ -131,4 +131,24 @@ func TestWebhookTatKhiChuaDatBiMat(t *testing.T) {
 	if status != http.StatusServiceUnavailable {
 		t.Fatalf("chưa đặt bí mật mà webhook trả %d, muốn 503", status)
 	}
+
+	// Trang Cài đặt tắt tuyến bằng cách lưu chuỗi rỗng: bí mật cũ phải hết tác dụng ngay.
+	user, errUser := account.Create(h.db, account.CreateUserInput{Username: "nguoidung"})
+	if errUser != nil {
+		t.Fatalf("tạo tài khoản: %v", errUser)
+	}
+	nạp := func(mã string) int {
+		status, _ := h.call(h.client(), "POST", "/webhook/recharge",
+			map[string]any{"user_id": user.ID, "amount": 1, "tx_id": mã},
+			map[string]string{"X-Webhook-Secret": "bi-mat-cu"})
+		return status
+	}
+	h.set(settingTelegramWebhookSecret, "bi-mat-cu")
+	if status := nạp("a"); status != http.StatusOK {
+		t.Fatalf("tuyến đang mở mà trả %d", status)
+	}
+	h.set(settingTelegramWebhookSecret, "")
+	if status := nạp("b"); status != http.StatusServiceUnavailable {
+		t.Fatalf("đã tắt tuyến mà bí mật cũ vẫn được trả lời %d, muốn 503", status)
+	}
 }

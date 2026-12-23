@@ -88,3 +88,39 @@ func TestDaiDangChayLocTheoKey(t *testing.T) {
 		t.Fatalf("dải toàn hệ phải đếm cả hai key: %+v", all)
 	}
 }
+
+// TestTrangKeyKemTranCuaHaiSo: hai sổ trên trang key bị cắt ở một trần, và trần ấy
+// đi kèm câu trả lời để trang nói ra được là còn dòng cũ hơn.
+func TestTrangKeyKemTranCuaHaiSo(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	for i := range keyHistoryLimit + 1 {
+		for _, sql := range []string{
+			`INSERT INTO quota_ledger (key_package_id, key_id, action, delta, used_after, created_at) VALUES ('kp', 'k1', 'charge', 1, 1, ?)`,
+			`INSERT INTO audit_log (key_id, action, created_at) VALUES ('k1', 'key.update', ?)`,
+		} {
+			if _, err := app.DB.SQL().Exec(sql, i); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	status, body := call(t, app, "GET", "/keys/state?id=k1", nil)
+	if status != 200 {
+		t.Fatalf("GET /keys/state trả %d: %s", status, body)
+	}
+	var out struct {
+		Limit   int               `json:"history_limit"`
+		History []quotaHistoryRow `json:"quota_history"`
+		Audit   []keyAuditRow     `json:"audit"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Limit != keyHistoryLimit || len(out.History) != out.Limit || len(out.Audit) != out.Limit {
+		t.Fatalf("trần %d, sổ hạn mức %d dòng, sổ thao tác %d dòng; muốn cả ba là %d",
+			out.Limit, len(out.History), len(out.Audit), keyHistoryLimit)
+	}
+	if out.History[0].CreatedAt != keyHistoryLimit || out.Audit[0].CreatedAt != keyHistoryLimit {
+		t.Fatalf("dòng đầu của hai sổ là %d và %d, muốn dòng mới nhất", out.History[0].CreatedAt, out.Audit[0].CreatedAt)
+	}
+}

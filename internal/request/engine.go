@@ -108,7 +108,7 @@ type ServedModels interface {
 type Settings interface {
 	// LogMode là chế độ log toàn cục khi key không đặt riêng.
 	LogMode() string
-	// FullLogRetentionHours là số giờ giữ bản chụp nội dung.
+	// FullLogRetentionHours là số giờ giữ bản chụp nội dung, 0 khi chưa ai đặt.
 	FullLogRetentionHours() int
 	// TrustedIPHeader là tên tiêu đề mang địa chỉ người gọi thật. Rỗng nghĩa
 	// KHÔNG tin tiêu đề nào, và đó là mặc định.

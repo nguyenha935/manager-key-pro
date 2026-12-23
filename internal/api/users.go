@@ -5,6 +5,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -196,6 +197,7 @@ func usersCreate(a *App, c *Ctx) (any, error) {
 	if errCreate != nil {
 		return nil, errCreate
 	}
+	c.auditUserID, c.auditDetail = user.ID, user.Username
 	return map[string]any{"user": rowOfUser(user)}, nil
 }
 
@@ -259,6 +261,10 @@ func usersUpdate(a *App, c *Ctx) (any, error) {
 	if len(fields) == 0 {
 		return nil, fmt.Errorf("%w: không có trường nào để sửa", errBadRequest)
 	}
+	cũ, errOld := lookupUser(a, in.ID)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errUpdate := account.UpdateFields(a.DB, in.ID, fields); errUpdate != nil {
 		return nil, errUpdate
 	}
@@ -266,6 +272,12 @@ func usersUpdate(a *App, c *Ctx) (any, error) {
 	if errRead != nil {
 		return nil, errRead
 	}
+	var đổi sổĐổi
+	đổi.ô("username", cũ.Username, user.Username)
+	đổi.ô("vai trò", chữSổ(cũ.Role), chữSổ(user.Role))
+	đổi.ô("chế độ ví", chữSổ(cũ.WalletMode), chữSổ(user.WalletMode))
+	đổi.ô("hạn mức nợ", tiềnSổ(float64(cũ.CreditLimit)), tiềnSổ(float64(user.CreditLimit)))
+	c.auditDetail = đổi.String()
 	// Kèm danh tính Telegram: trang thay hàng trong bộ nhớ bằng hàng này, và một
 	// hàng thiếu @username làm danh tính biến mất khỏi màn hình sau khi lưu.
 	row, errRow := rowWithTelegram(a, user)
@@ -287,6 +299,7 @@ func usersStatus(a *App, c *Ctx) (any, error) {
 	if errSet := account.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
+	c.auditDetail = "chuyển sang " + chữSổ(status)
 	// Khoá tài khoản mà để cookie cũ sống tiếp thì việc khoá không có nghĩa gì.
 	if status != account.StatusActive {
 		if _, errSessions := account.DeleteUserSessions(a.DB, id); errSessions != nil {
@@ -361,6 +374,7 @@ func usersRecharge(a *App, c *Ctx) (any, error) {
 	if errRecharge != nil {
 		return nil, errRecharge
 	}
+	c.auditDetail = nạpSổ(in.Amount, plans.DimensionCredit) + ", số dư " + tiềnSổ(float64(balance))
 	return map[string]any{"user_id": in.UserID, "balance": balance}, nil
 }
 

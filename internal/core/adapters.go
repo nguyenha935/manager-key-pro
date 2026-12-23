@@ -200,10 +200,7 @@ func (s settingsAdapter) LogMode() string {
 }
 
 func (s settingsAdapter) FullLogRetentionHours() int {
-	if n := settingInt(s.db, "full_log_retention_hours"); n > 0 {
-		return n
-	}
-	return 72
+	return settingInt(s.db, "full_log_retention_hours")
 }
 
 func (s settingsAdapter) TrustedIPHeader() string {

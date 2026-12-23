@@ -253,7 +253,8 @@ fi
 #   - dòng sổ kiểu giữ chỗ (hold, settle) cuối cùng: trước đó dòng hết chỗ trừ ít
 #     hơn phần của nó hoặc tràn sang gói khác;
 #   - lần sửa tay dòng ấy gần nhất: lượt chạy trong lúc dòng bị tắt không trừ vào
-#     nó, và sổ không ghi lại khoảng tắt.
+#     nó, và sổ không ghi lại khoảng tắt. Dòng sổ thao tác hôm nay mang key_id của
+#     key và mã dòng trong chi tiết; dòng cũ mang mã dòng ngay ở cột key_id.
 if cot_co settlements billed_tokens && cot_co key_packages scope_refs; then
 	check "dòng của gói nhận thiếu phần của lượt" \
 		"WITH dong AS MATERIALIZED (
@@ -261,7 +262,8 @@ if cot_co settlements billed_tokens && cot_co key_packages scope_refs; then
 		          MAX(kp.created_at,
 		              COALESCE((SELECT MAX(created_at) FROM quota_ledger WHERE action IN ('hold', 'settle')), 0),
 		              COALESCE((SELECT MAX(a.created_at) FROM audit_log a
-		                         WHERE a.action = 'key.package.update' AND a.key_id = kp.id), 0)) AS moc
+		                         WHERE a.action = 'key.package.update' AND (a.key_id = kp.id
+		                            OR (a.key_id = kp.key_id AND instr(a.detail, kp.id) > 0))), 0)) AS moc
 		     FROM key_packages kp
 		    WHERE kp.group_id <> '' AND kp.status NOT IN ('disabled', 'removed')
 		      AND kp.scope_models IN ('', '[]') AND kp.scope_refs IN ('', '[]'))

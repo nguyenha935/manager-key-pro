@@ -56,11 +56,15 @@ func keysState(a *App, c *Ctx) (any, error) {
 		"plans": row.Plans, "serving_plan": row.ServingPlan, "state": row.State, "state_tone": row.StateTone,
 		"binding_mode": key.BindingMode, "binding_strategy": key.BindingStrategy,
 		"bindings": bindingViews(a, id, bindings), "logs": logs,
-		"quota_history": history, "audit": audit,
+		"quota_history": history, "audit": audit, "history_limit": keyHistoryLimit,
 		"user":     map[string]any{"id": key.UserID, "username": username, "balance": balance},
 		"username": username, "balance": balance,
 	}, nil
 }
+
+// keyHistoryLimit là số dòng mới nhất của mỗi sổ trên trang một key. Nó đi kèm câu
+// trả lời để trang nói ra được khi danh sách bị cắt.
+const keyHistoryLimit = 100
 
 type quotaHistoryRow struct {
 	ID           int64  `json:"id"`
@@ -81,7 +85,7 @@ func keyQuotaHistory(a *App, keyID string) ([]quotaHistoryRow, error) {
 		SELECT id, key_package_id, request_id, action, delta, used_after, actor, created_at
 		  FROM quota_ledger
 		 WHERE key_id = ? AND action NOT IN ('hold', 'release')
-		 ORDER BY created_at DESC, id DESC LIMIT 100`, keyID)
+		 ORDER BY created_at DESC, id DESC LIMIT ?`, keyID, keyHistoryLimit)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc sổ hạn mức: %w", errQuery)
 	}
@@ -113,7 +117,7 @@ func keyAudit(a *App, keyID string) ([]keyAuditRow, error) {
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT id, actor, action, detail, ip, created_at
 		  FROM audit_log WHERE key_id = ?
-		 ORDER BY created_at DESC, id DESC LIMIT 100`, keyID)
+		 ORDER BY created_at DESC, id DESC LIMIT ?`, keyID, keyHistoryLimit)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc sổ thao tác của key: %w", errQuery)
 	}

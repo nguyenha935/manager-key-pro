@@ -247,6 +247,7 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 	}); errTx != nil {
 		return nil, errTx
 	}
+	c.auditKeyID, c.auditDetail = key.ID, auditText(key.Name)+", "+góiGắn(attach.PackageID)
 	// Chuỗi nguyên văn đi ra ĐÚNG MỘT LẦN, ngay tại đây. Không đường nào đọc
 	// lại được nó nếu không có khoá giải mã.
 	return map[string]any{
@@ -286,6 +287,10 @@ func keysUpdate(a *App, c *Ctx) (any, error) {
 			return nil, errUser
 		}
 	}
+	cũ, errOld := keys.ByID(a.DB, in.ID)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errUpdate := keys.Update(a.DB, in.ID, in.toCreate()); errUpdate != nil {
 		return nil, errUpdate
 	}
@@ -293,6 +298,9 @@ func keysUpdate(a *App, c *Ctx) (any, error) {
 	if errRead != nil {
 		return nil, errRead
 	}
+	var đổi sổĐổi
+	đổi.key(cũ, key)
+	c.auditDetail = đổi.String()
 	return map[string]any{"key": keyRow{Key: key, Masked: key.Masked()}}, nil
 }
 
@@ -312,6 +320,7 @@ func keysStatus(a *App, c *Ctx) (any, error) {
 	if errSet := keys.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
+	c.auditDetail = "chuyển sang " + chữSổ(status)
 	return map[string]any{"id": id, "status": status}, nil
 }
 
@@ -489,5 +498,12 @@ func bindingsSet(a *App, c *Ctx) (any, error) {
 	if errList != nil {
 		return nil, errList
 	}
+	đangBật := 0
+	for _, b := range list {
+		if b.Enabled {
+			đangBật++
+		}
+	}
+	c.auditDetail = fmt.Sprintf("gán %d credential, %d đang bật", len(list), đangBật)
 	return map[string]any{"bindings": bindingViews(a, in.KeyID, list)}, nil
 }

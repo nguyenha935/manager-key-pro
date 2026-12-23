@@ -546,14 +546,16 @@ func (e *Engine) logModeFor(key keys.Key) string {
 	return "normal"
 }
 
+// DefaultFullLogHours là số giờ giữ bản chụp nội dung khi chưa ai đặt.
+const DefaultFullLogHours = 72
+
 func (e *Engine) retentionHours() int {
-	if e.Settings == nil {
-		return 72
+	if e.Settings != nil {
+		if h := e.Settings.FullLogRetentionHours(); h > 0 {
+			return h
+		}
 	}
-	if h := e.Settings.FullLogRetentionHours(); h > 0 {
-		return h
-	}
-	return 72
+	return DefaultFullLogHours
 }
 
 // hasCacheControl nói thân request có dùng bộ nhớ đệm nhắc hay không.

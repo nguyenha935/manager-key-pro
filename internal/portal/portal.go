@@ -79,6 +79,20 @@ const (
 	loginLockMs int64 = 15 * 60 * 1000
 )
 
+// SettingDefaults là giá trị cổng đang dùng cho những cài đặt chưa ai đặt mà trang
+// quản trị hiện ra. Trang đọc từ đây chứ không tự chép số: chép lệch thì màn hình nói
+// một đằng, và lần Lưu kế tiếp ghi con số chép sai ấy xuống thật.
+func SettingDefaults() map[string]string {
+	return map[string]string{
+		settingPortalPath:     DefaultPortalPath,
+		settingUserLogColumns: strings.Join(DefaultUserLogColumns, ","),
+		settingMinPasswordLen: strconv.Itoa(defaultMinPasswordLen),
+		settingLoginLockAfter: strconv.Itoa(defaultLoginLockAfter),
+		settingSessionTTLDays: strconv.Itoa(defaultSessionTTLDays),
+		settingPublicAuthRPM:  strconv.Itoa(DefaultPublicAuthRPM),
+	}
+}
+
 // Config là những gì cổng cần mà bảng cài đặt KHÔNG được giữ.
 type Config struct {
 	// Listen là địa chỉ nghe. Rỗng nghĩa là tắt cổng.

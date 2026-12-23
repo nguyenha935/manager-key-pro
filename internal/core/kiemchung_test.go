@@ -96,10 +96,22 @@ func TestVerifyProdSoTungDongCuaGoi(t *testing.T) {
 	}
 
 	// Dòng từng bị tắt rồi bật lại không gánh những lượt chạy trong lúc tắt: đó là
-	// quyết định của người vận hành, không phải hạn mức bị mất.
-	for _, dòng := range []string{chungToken, chungLượt} {
-		chạy(`INSERT INTO audit_log (key_id, actor, action, created_at)
-			SELECT ` + dòng + `, 'management', 'key.package.update', MAX(settled_at) FROM settlements`)
+	// quyết định của người vận hành, không phải hạn mức bị mất. Sổ có hai khuôn: dòng cũ
+	// ghi mã DÒNG vào cột key_id; dòng tuyến quản trị ghi hôm nay có key_id của key và mã
+	// dòng trong chi tiết. Khuôn sau lấy từ chính tuyến ấy, để đổi chữ của sổ mà quên
+	// kịch bản thì đỏ ở đây chứ không đỏ sau deploy.
+	chạy(`INSERT INTO audit_log (key_id, actor, action, created_at)
+		SELECT ` + chungToken + `, 'management', 'key.package.update', MAX(settled_at) FROM settlements`)
+	var dòngLượt, keySổ string
+	if err := h.db.SQL().QueryRow(`SELECT id FROM key_packages WHERE id = ` + chungLượt).Scan(&dòngLượt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&api.App{DB: h.db}).Dispatch("POST", "/keys/packages/update",
+		[]byte(`{"id":"`+dòngLượt+`","action":"status","status":"active"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.SQL().QueryRow(`SELECT key_id FROM audit_log ORDER BY id DESC LIMIT 1`).Scan(&keySổ); err != nil || keySổ != h.keyID {
+		t.Fatalf("sổ trỏ tới %q (%v), muốn key %q", keySổ, err, h.keyID)
 	}
 	lỗi, _ = h.kiểmChứng()
 	if strings.Contains(strings.Join(lỗi, "\n"), "nhận thiếu phần") {

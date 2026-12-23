@@ -37,3 +37,29 @@ func TestThongKeDemBaTrangThai(t *testing.T) {
 		t.Fatalf("thống kê %+v, muốn 3 thành công, 1 stream canceled, 1 thất bại", out)
 	}
 }
+
+// TestThongKeUserNapTruPhanDaThuLai: gõ nhầm số tiền rồi trừ lại thì "User nạp"
+// phải khớp với tiền thật đã vào ví, không giữ khoản đã thu về.
+func TestThongKeUserNapTruPhanDaThuLai(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	for _, micro := range []int64{1000_000_000, -1000_000_000, 100_000_000} {
+		if status, body := call(t, app, "POST", "/users/recharge",
+			[]byte(fmt.Sprintf(`{"user_id":"u1","amount":%d}`, micro))); status != 200 {
+			t.Fatalf("nạp %d trả %d: %s", micro, status, body)
+		}
+	}
+	status, body := call(t, app, "GET", "/stats", nil)
+	if status != 200 {
+		t.Fatalf("GET /stats trả %d: %s", status, body)
+	}
+	var out struct {
+		Revenue int64 `json:"revenue_micro"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Revenue != 100_000_000 {
+		t.Fatalf("user nạp = %d micro, muốn 100000000", out.Revenue)
+	}
+}

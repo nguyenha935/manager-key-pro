@@ -1,0 +1,117 @@
+// Cổng hành vi: trang Hệ thống và trang Log nói đúng điều máy chủ đang giữ.
+//
+//  - Số mặc định chỉ có ở máy chủ. Trang tự chép thì bản cài mới hiện 30 ngày trong
+//    khi phiên sống 14, và lần Lưu đầu tiên ghi con số chép sai xuống thật.
+//  - Tuyến nạp ví tắt được từ trang. Ô bí mật để trống là giữ nguyên bí mật cũ, nên
+//    tin câu "để trống là tắt" thì người cầm bí mật cũ vẫn cộng được tiền.
+//  - Lọc log "Đang chạy" rồi đổi sang kết quả khác thì chỉ còn kết quả mới. Hai ô cho
+//    cùng một điều kiện từng bật lại nhau, nên log trống trơn như chưa có request nào.
+//  - Sổ thao tác tìm và đếm trên cả sổ, không chỉ trên trang đang tải.
+'use strict';
+const { dungTrang, cpa, traLoi, nghi } = require('./trang_gia.js');
+
+const loi = [];
+const la = (dieu, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) loi.push(`${dieu}: ${JSON.stringify(got)}, muốn ${JSON.stringify(want)}`); };
+
+/* Câu trả lời của một máy chủ chưa ai đặt gì: đã kèm mặc định thật. */
+const caiDat = { user_log_columns: 'time,key,model,result,latency,input,output,cost', session_ttl_days: '14', min_password_len: '8',
+  login_lock_after: '5', public_auth_rpm: '10', portal_path: '/user', full_log_retention_hours: '72' };
+const TRA = {
+  '/settings': () => ({ settings: caiDat }),
+  '/portal/status': () => ({ listening: true, api_port: 8317, portal: { running: true, path: '/user', addr: '127.0.0.1:8788', tunnel_mode: 'off' } }),
+  '/logs': () => ({ logs: [], total: 0, full_retention_hours: caiDat.full_log_retention_hours }),
+  '/logs/config': () => ({ global: 'normal', keys: [], modes: ['normal', 'full', 'error_only'] }),
+  '/audit': () => ({ audit: [{ id: 1, actor: 'management', action: 'settings.set', detail: 'x', key_id: '', user_id: '', ip: '', created_at: 1 }], total: 251, actions: ['portal.login', 'settings.set'] }),
+  '/cpa/auths': () => ({ auths: [], providers: [] }),
+};
+const goi = [];
+const fetch = async (url, o = {}) => {
+  const [duong, hoi] = url.replace(/^.*manager-key-pro/, '').split('?');
+  goi.push({ cach: o.method || 'GET', duong, hoi: Object.fromEntries(new URLSearchParams(hoi)), than: o.body ? JSON.parse(o.body) : null });
+  return traLoi(200, cpa(TRA[duong] ? TRA[duong]() : {}));
+};
+const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map(g => g.than);
+
+(async () => {
+  const t = dungTrang({ fetch, khoPhien: { mkp_key: 'k' } });
+  await nghi(60);
+  const trang = dau => t.ghi.filter(h => h.includes(dau)).pop() || '';
+  const bamXacNhan = async () => { await t.chay(/callFn\('cb\d+'\)/.exec(trang('callFn('))[0]); await nghi(); };
+  const mo = tab => t.chay(`(async () => { sysTab = '${tab}'; await navigate('system'); })()`);
+
+  /* ---- mặc định của máy chủ ---- */
+  await mo('portal');
+  const cot = [...trang('id="uc-list"').matchAll(/<input type="checkbox" value="(\w+)" checked/g)].map(m => m[1]);
+  la('cột khách đang thấy khi chưa ai đặt', cot.sort().join(), caiDat.user_log_columns.split(',').sort().join());
+  t.tim('pt-path').value = ' ';
+  await t.chay('savePortal()');
+  la('đường dẫn trang để trống gửi rỗng', gui('/settings').pop().portal_path, '');
+
+  await mo('settings');
+  const o = ['st-minpw', 'st-lock', 'st-ttl', 'st-authrpm'];
+  const khoa = ['min_password_len', 'login_lock_after', 'session_ttl_days', 'public_auth_rpm'];
+  const luu = async () => { await t.chay('saveSettings()'); const b = gui('/settings').pop(); return khoa.map(k => b[k]); };
+  la('bốn ô số hiện mặc định máy chủ khai', o.map(id => t.tim(id).value), ['8', '5', '14', '10']);
+  la('lưu mà không sửa gửi đúng các số ấy', await luu(), ['8', '5', '14', '10']);
+  o.forEach(id => { t.tim(id).value = ''; });
+  la('ô xoá trống gửi rỗng, để máy chủ dùng mặc định', await luu(), ['', '', '', '']);
+  o.forEach(id => { t.tim(id).value = '0'; });
+  la('số 0 chỉ có nghĩa ở trần xác thực', await luu(), ['', '', '', '0']);
+
+  /* ---- tắt tuyến nạp ví ---- */
+  const nutTat = () => trang('id="st-tgsecret"').includes('tatTuyenNapVi()');
+  la('chưa đặt bí mật thì không có nút Tắt tuyến', nutTat(), false);
+  caiDat.telegram_webhook_secret = 'bi-mat-cu';
+  await mo('settings');
+  la('đã đặt bí mật thì có nút Tắt tuyến', nutTat(), true);
+  await t.chay('saveSettings()');
+  la('lưu với ô bí mật để trống không gửi khoá ấy', 'telegram_webhook_secret' in gui('/settings').pop(), false);
+  const truoc = gui('/settings').length;
+  t.chay('tatTuyenNapVi()');
+  la('bấm Tắt tuyến phải hỏi trước', gui('/settings').length, truoc);
+  await bamXacNhan();
+  la('xác nhận thì xoá bí mật', gui('/settings').slice(truoc), [{ telegram_webhook_secret: '' }]);
+
+  /* ---- cấu hình log ---- */
+  const giu = () => t.tim('lg-ttl').value;
+  const luuLog = async () => { await t.chay('saveLogConfig()'); await nghi(); return gui('/settings').pop().full_log_retention_hours; };
+  await t.chay(`navigate('logs')`);
+  la('ô giữ nội dung hiện số máy chủ khai', giu(), '72');
+  la('chỉ đổi chế độ log thì số giờ gửi lại y nguyên', await luuLog(), '72');
+  t.tim('lg-ttl').value = '';
+  la('ô giờ xoá trống gửi rỗng', await luuLog(), '');
+  la('lưu xong vẽ lại đúng số đang dùng', giu(), '72');
+
+  /* ---- lọc theo kết quả ---- */
+  const locLog = async ketQua => {
+    t.tim('lf-outcome').value = ketQua;
+    t.chay('logApply()'); await nghi();
+    const { outcome, running } = goi.filter(g => g.duong === '/logs').pop().hoi;
+    return [outcome, running, t.tim('lf-outcome').value];
+  };
+  la('lọc Đang chạy', await locLog('running'), [undefined, '1', 'running']);
+  la('đổi từ Đang chạy sang Thành công', await locLog('ok'), ['ok', undefined, 'ok']);
+  la('bỏ lọc kết quả', await locLog(''), [undefined, undefined, '']);
+  t.chay(`openLogs({running: '1'})`); await nghi();
+  la('mở log với lọc đang chạy', t.tim('lf-outcome').value, 'running');
+
+  /* ---- sổ thao tác ---- */
+  const hoiSo = () => goi.filter(g => g.duong === '/audit').pop().hoi;
+  const chanTrang = () => /<div class="pagination"><span>([^<]*)/.exec(trang('id="au-q"'))[1];
+  const nutTrang = d => !/disabled/.test(new RegExp(`<button[^>]*auditPage\\(${d}\\)[^>]*>`).exec(trang('id="au-q"'))[0]);
+  await mo('audit');
+  la('mở sổ hỏi trang đầu', hoiSo(), { limit: '100', offset: '0' });
+  la('ô chọn thao tác lấy danh sách của cả sổ', t.tim('au-action').options.map(x => x.value), ['', 'portal.login', 'settings.set']);
+  la('chân trang nói tổng thật', chanTrang(), '251 dòng · Trang 1 / 3 · Giữ vĩnh viễn');
+  la('trang đầu chỉ tới được trang sau', [nutTrang(-1), nutTrang(1)], [false, true]);
+  t.chay('auditPage(1)'); await nghi();
+  t.chay('auditPage(1)'); await nghi();
+  la('trang ba', [hoiSo().offset, nutTrang(-1), nutTrang(1)], ['200', true, false]);
+  t.tim('au-q').value = ' claude-x '; t.tim('au-action').value = 'settings.set';
+  t.chay('auditApply()'); await nghi();
+  la('tìm chữ do máy chủ làm, và về trang đầu', hoiSo(), { limit: '100', offset: '0', action: 'settings.set', q: 'claude-x' });
+
+  if (loi.length) { console.error('trang Hệ thống và Log sai:\n  ' + loi.join('\n  ')); process.exit(1); }
+  console.log('   số mặc định lấy từ máy chủ, tuyến nạp ví tắt được, đổi lọc kết quả ra đúng log, sổ thao tác tìm trên cả sổ');
+  process.exit(0);
+})().catch(e => { console.error('trang Hệ thống và Log sai: ' + e.stack + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

@@ -41,8 +41,13 @@ func portalTunnel(a *App, c *Ctx) (any, error) {
 	if server == nil {
 		return nil, fmt.Errorf("%w: cổng người dùng đang tắt", errUnavailable)
 	}
+	cũ := server.Status().TunnelMode
 	if errSet := server.SetTunnelMode(mode); errSet != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errSet)
+	}
+	c.auditDetail = "bật lại " + chữSổ(mode)
+	if cũ != mode {
+		c.auditDetail = "cách công bố " + chữSổ(cũ) + " → " + chữSổ(mode)
 	}
 	return map[string]any{"portal": server.Status()}, nil
 }

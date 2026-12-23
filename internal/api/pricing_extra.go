@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -79,19 +80,22 @@ type effectivePriceRow struct {
 //
 // Có tham số model: đúng một model, kèm tên đã thật sự khớp và cả danh sách tên
 // đã tra. Danh sách tên đi kèm vì câu hỏi tiếp theo của người vận hành luôn là
-// "nó đã tìm dưới những tên nào", và không có nó thì một model bị từ chối chỉ
-// còn là một lời từ chối không giải thích được.
+// "nó đã tìm dưới những tên nào". Model chưa có giá trả resolved null chứ không
+// trả lỗi: hộp sửa giá phải phân biệt được "chưa có giá" với "không đọc được".
 func pricingEffective(a *App, c *Ctx) (any, error) {
 	if model := c.Str("model"); model != "" {
-		resolved, errResolve := pricing.Resolve(a.DB, model)
-		if errResolve != nil {
+		var resolved *pricing.Resolved
+		switch got, errResolve := pricing.Resolve(a.DB, model); {
+		case errResolve == nil:
+			resolved = &got
+		case !errors.Is(errResolve, pricing.ErrUnpriced):
 			return nil, errResolve
 		}
 		// Giá admin ĐÃ LƯU đi kèm, tra bằng tên đã chuẩn hoá như lúc lưu. Hộp
 		// sửa giá đổ đúng hàng này vào ô nhập; bản trước tự tìm trong danh sách
 		// bằng tên thô, nên model viết hoa khác đi mở ra hộp trống dù giá vẫn
 		// đang áp.
-		own, errOwn := adminPrice(a, model)
+		own, errOwn := adminPrice(a.DB.SQL(), model)
 		if errOwn != nil {
 			return nil, errOwn
 		}
@@ -354,6 +358,10 @@ func multiplierDelete(a *App, c *Ctx) (any, error) {
 	if errScopeID != nil {
 		return nil, errScopeID
 	}
+	cũ, _, errOld := đọcHệSố(a, scope, scopeID)
+	if errOld != nil {
+		return nil, errOld
+	}
 	result, errExec := a.DB.SQL().Exec(
 		`DELETE FROM price_multipliers WHERE scope = ? AND scope_id = ?`, scope, scopeID)
 	if errExec != nil {
@@ -366,6 +374,9 @@ func multiplierDelete(a *App, c *Ctx) (any, error) {
 	if affected == 0 {
 		return nil, store.ErrNotFound
 	}
+	var đổi sổĐổi
+	đổi.ô("hệ số", cũ, "")
+	sổHệSố(c, scope, scopeID, đổi)
 	return map[string]any{"scope": scope, "scope_id": scopeID}, nil
 }
 
@@ -401,6 +412,7 @@ func fxSet(a *App, c *Ctx) (any, error) {
 		return nil, errBind
 	}
 
+	modeCũ, tỷGiáCũ := pricing.FXMode(a.DB), pricing.FXRate(a.DB)
 	mode := strings.ToLower(strings.TrimSpace(in.Mode))
 	if mode != "manual" && mode != "auto" && mode != "" {
 		return nil, fmt.Errorf("%w: chế độ tỷ giá phải là manual hoặc auto", errBadRequest)
@@ -426,8 +438,19 @@ func fxSet(a *App, c *Ctx) (any, error) {
 		defer cancel()
 		state = pricing.SyncFX(ctx, a.DB)
 	}
+	modeMới, tỷGiáMới := pricing.FXMode(a.DB), pricing.FXRate(a.DB)
+	đồng := func(v float64) string {
+		if v == 0 {
+			return ""
+		}
+		return sốSổ(v) + " đ"
+	}
+	var đổi sổĐổi
+	đổi.ô("chế độ tỷ giá", chữSổ(modeCũ), chữSổ(modeMới))
+	đổi.ô("tỷ giá", đồng(tỷGiáCũ), đồng(tỷGiáMới))
+	c.auditDetail = đổi.String()
 	return map[string]any{
-		"rate": pricing.FXRate(a.DB), "mode": pricing.FXMode(a.DB),
+		"rate": tỷGiáMới, "mode": modeMới,
 		"source": state.Source, "as_of": state.AsOf,
 		"fetched_at": state.FetchedAt, "last_error": state.Error,
 	}, nil

@@ -118,6 +118,13 @@ const quotaFromInput = (raw, unit) => unit === 'credit'
 /* soHoacNull: trống là null (vô hạn), '0' là số 0 (ngừng bán). Hai thứ khác
  * nhau, nên KHÔNG dùng `parseInt(x)||null` — nó gộp chúng lại. */
 const soHoacNull = raw => { const t = String(raw).trim(); if (t === '') return null; const n = parseInt(t, 10); return isFinite(n) ? n : null; };
+/* thieuSo báo ô số đầu tiên còn trống hoặc không dùng được, trả true để dừng lần
+ * lưu. Dành cho ô mà 0 là một lựa chọn thật: miễn phí, không hết hạn, không giới hạn. */
+function thieuSo(o){
+  const x = o.find(([, so]) => so === null || so < 0);
+  if (x) bad('Ô '+x[0]+' trống hoặc không hợp lệ', 'Muốn để 0 thì gõ 0');
+  return !!x;
+}
 /* mocThoiGian đổi ô datetime-local thành mili giây; trống là 0 (không hạn). */
 const mocThoiGian = raw => { const t = String(raw).trim(); if (!t) return 0; const ms = Date.parse(t); return isFinite(ms) ? ms : 0; };
 /* isoLocal là chiều ngược, để ô datetime-local hiện lại đúng mốc đã lưu. */
@@ -318,6 +325,10 @@ function table(head, rows, emptyText, cls){
     + head.map(h => typeof h === 'string' ? '<th>'+h+'</th>' : '<th class="'+(h.c||'')+'"'+(h.w?' style="width:'+h.w+'"':'')+'>'+h.l+'</th>').join('')
     + '</tr></thead><tbody>'+(rows.length ? rows.join('') : '<tr><td class="empty" colspan="'+cols+'">'+(emptyText||'Chưa có dữ liệu')+'</td></tr>')+'</tbody></table></div>';
 }
+/* dongMoiNhat nói ra khi danh sách chạm trần của lượt đọc: còn dòng cũ hơn không
+ * hiện ở đây. TRAN_DONG là trần trang xin cho sổ cái ví và đơn hàng. */
+const TRAN_DONG = 200;
+const dongMoiNhat = (n, tran) => n >= tran ? '<span class="help">'+fmtInt(n)+' dòng mới nhất</span>' : '';
 const td = (c, cls, style) => '<td'+(cls?' class="'+cls+'"':'')+(style?' style="'+style+'"':'')+'>'+c+'</td>';
 const tr = (cells, cls, attrs) => '<tr'+(cls?' class="'+cls+'"':'')+(attrs?' '+attrs:'')+'>'+cells.join('')+'</tr>';
 const ctl = (label, control, cls) => '<div class="ctl'+(cls?' '+cls:'')+'"><label>'+label+'</label>'+control+'</div>';
@@ -1200,7 +1211,7 @@ function keyMenu(btnEl, k){
     {label:'Tạo chuỗi mới', fn:'()=>regenerateKey(\''+k.id+'\')', icon:'refresh'},
   ];
   if (k.status === 'active') items.push({label:'Tạm tắt', fn:'()=>setKeyStatus(\''+k.id+'\',\'disabled\')'});
-  if (k.status === 'disabled') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
+  if (k.status === 'disabled' || k.status === 'banned') items.push({label:'Bật lại', fn:'()=>setKeyStatus(\''+k.id+'\',\'active\')'});
   if (k.status !== 'banned') items.push({label:'Thu hồi', fn:'()=>setKeyStatus(\''+k.id+'\',\'banned\')', danger:true});
   items.push({label:'Xoá key', fn:'()=>deleteKey(\''+k.id+'\')', icon:'trash', danger:true});
   openMenu(btnEl, items);
@@ -1866,9 +1877,11 @@ async function doCreateKey(){
     const q = qbRead('ck'); if (!q) return;
     attach = {quota_mode: q.mode, lines: q.lines, valid_until: q.valid_until, pkg_refs: q.pkg_refs};
   }
+  const rpm = soHoacNull(val('ck-rpm'));
+  if (thieuSo([['Rate limit', rpm]])) return;
   const exp = val('ck-expires');
   try {
-    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('ck-rpm'))||0, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority', attach });
+    const r = await apiPost('/keys', { user_id: userID, name: val('ck-name'), expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm, overflow_to_wallet: checked('ck-overflow'), binding_mode: 'cpa', binding_strategy: 'priority', attach });
     closeAllDialogs();
     showPlaintext(r.plaintext, (r.key || {}).id);
   } catch(e){ fail(e); }
@@ -1916,7 +1929,7 @@ async function deleteKey(id){
       ? '<div class="tbl" style="margin-top:10px"><table><thead><tr><th>Gói</th><th>Hạn mức</th></tr></thead><tbody>'
         + gói.map(p => '<tr><td>'+esc(p.label||'')+'</td><td>'
             + ((p.lines||[]).map(l => '<div class="mono" style="font-size:12px">'
-                + (l.unlimited ? 'Không giới hạn' : fmtQuota(Math.max(0, Number(l.total_amount||0) - Number(l.used_effective||0)), l.dimension)+' '+esc(nhanDonVi(l.dimension))+' còn lại')
+                + (l.unlimited ? 'Không giới hạn' : fmtQuota(l.remaining, l.unit)+' '+esc(l.unit_label)+' còn lại')
                 + '</div>').join('') || '<span class="muted">-</span>')
             + '</td></tr>').join('')
         + '</tbody></table></div>'
@@ -2337,9 +2350,14 @@ function keyInputFrom(k, patch){
     binding_mode: k.binding_mode||'cpa', binding_strategy: k.binding_strategy||'priority' }, patch||{});
 }
 async function saveKeyLimits(id){
-  const exp = val('kl-expires');
+  const rpm = soHoacNull(val('kl-rpm'));
+  if (thieuSo([['RPM', rpm]])) return;
+  /* Ô chỉ giữ NGÀY. Ngày không đổi thì gửi lại đúng mốc đang lưu, vì ghi mốc làm tròn
+   * tới cuối ngày là cho thêm giờ, và làm key hết hạn sáng nay chạy lại. */
+  const exp = val('kl-expires'), hanCu = _keyState.expires_at;
+  const hanMoi = exp === epochToDateInput(hanCu) ? hanCu : exp ? dateInputToEndEpoch(exp) : -1;
   const ips = val('kl-ips').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-  const body = keyInputFrom(_keyState, { expires_at: exp ? dateInputToEndEpoch(exp) : -1, rpm: parseInt(val('kl-rpm'))||0, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
+  const body = keyInputFrom(_keyState, { expires_at: hanMoi, rpm, log_mode: val('kl-log'), overflow_to_wallet: checked('kl-overflow'), allowed_models: treeValues('kl-models'), ip_allowlist: ips });
   const mult = parseFloat(String(val('kl-mult')).replace(',', '.'));
   const cur = _keyMults.find(x => x.scope === 'key' && x.scope_id === id);
   try {
@@ -2507,8 +2525,8 @@ async function saveAllowedProviders(id){
 function keyHistoryTab(k){
   const hist = (k.quota_history||[]).map(q => tr([td(agoCell(q.created_at)), td(code(q.action)), td((q.delta >= 0 ? '+' : '')+fmtInt(q.delta), 'r'), td(fmtInt(q.used_after), 'r'), td(esc(q.actor||'-')), td(q.request_id ? '<a onclick="logDetail('+jsArg(q.request_id)+')" class="mono">'+esc(Shared.maRequestNgan(q.request_id))+'</a>' : '-')]));
   const audit = (k.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'-')), td(code(a.action)), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted">'+esc(a.ip||'')+'</span>', 'so-ip')]));
-  return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào')
-    + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào');
+  return sectionHead('Sổ hạn mức', fmtInt(hist.length)+' dòng', '', '', 'ok', true) + table(['Thời điểm', 'Hành động', {c:'r', l:'Biến động'}, {c:'r', l:'Đã dùng'}, 'Người thực hiện', 'Request ID'], hist, 'Chưa có thay đổi nào') + dongMoiNhat(hist.length, k.history_limit)
+    + sectionHead('Sổ thao tác', fmtInt(audit.length)+' dòng', '') + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Chi tiết', 'IP'], audit, 'Chưa có thao tác nào') + dongMoiNhat(audit.length, k.history_limit);
 }
 /* ===== Người dùng ===== */
 const userLocked = u => Number(u && u.locked_until || 0) > Date.now();
@@ -2521,7 +2539,7 @@ function userMenu(btnEl, u){
   const items = [];
   if (u.status === 'pending') items.push({label:'Duyệt tài khoản', fn:'()=>setUserStatus(\''+u.id+'\',\'active\')', icon:'check'});
   if (u.status === 'banned' || u.status === 'disabled') items.push({label:'Mở lại hoạt động', fn:'()=>setUserStatus(\''+u.id+'\',\'active\')', icon:'check'});
-  if (u.status === 'active') items.push({label:'Chặn', fn:'()=>setUserStatus(\''+u.id+'\',\'banned\')'});
+  if (u.status === 'active' && u.username !== 'system') items.push({label:'Chặn', fn:'()=>setUserStatus(\''+u.id+'\',\'banned\')'});
   if (userLocked(u)) items.push({label:'Mở khoá đăng nhập', fn:'()=>unlockUser(\''+u.id+'\')'});
   items.push({label:'Xem log', fn:'()=>openLogs({user_id:\''+u.id+'\'})', icon:'logs'});
   if (u.username !== 'system') items.push({label:'Xoá user', fn:'()=>openUserManage(\''+u.id+'\',\'xoa\')', icon:'trash', danger:true});
@@ -2576,21 +2594,37 @@ async function doCreateUser(){
   } catch(e){ fail(e); }
 }
 async function setUserStatus(id, status){
-  try { await apiPost('/users/status', {id, status}); ok('Đã cập nhật trạng thái'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); }
+  const run = async () => { try { await apiPost('/users/status', {id, status}); ok('Đã cập nhật trạng thái'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); } };
+  if (status === 'active') return run();
+  const viec = status === 'banned' ? 'Chặn' : 'Lưu trữ';
+  confirmDialog(viec+' tài khoản', 'Mọi key của <b>'+esc(userNameOf(id))+'</b> ngừng chạy ngay và mọi thiết bị bị đăng xuất. Muốn dùng lại thì bấm Mở lại hoạt động.', viec, run, true);
 }
 async function unlockUser(id){
   try { await apiPost('/users/unlock', {id}); ok('Đã mở khoá đăng nhập'); closeAllDialogs(); navigate('users'); } catch(e){ fail(e); }
 }
 function rechargeUser(id){
   const u = _usersCache.find(x => x.id === id) || {};
+  const ai = '<b>'+esc(userNameOf(u.referred_by))+'</b>';
   showDialog({ head:'Nạp ví', sub: esc(u.username||id)+' · Số dư '+money(u.balance), width: 460,
-    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ. Nạp thật sẽ kích hoạt thưởng giới thiệu.</span>'+ctl('Ghi chú (ref)', inp('rc-ref', '', 'Mã giao dịch, nếu có')),
+    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ. Nạp thật sẽ kích hoạt thưởng giới thiệu.</span>'
+      + (u.referred_by ? '<p class="note warn">Do '+ai+' giới thiệu. Trừ lại tiền nạp nhầm không thu lại thưởng đã trả, và nạp lại có thể trả thưởng thêm lần nữa. Muốn thu thưởng về thì trừ ở ví của '+ai+' và các tầng trên.</p>' : '')
+      + ctl('Ghi chú (ref)', inp('rc-ref', '', 'Mã giao dịch, nếu có')),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', 'wallet', 'doRecharge(\''+id+'\')') });
 }
 async function doRecharge(id){
   const amt = Math.round((parseFloat(String(val('rc-amt')).replace(',', '.'))||0)*1e6);
   if (!amt){ bad('Nhập số tiền khác 0'); return; }
-  try { const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()}); closeDialog(); ok('Đã nạp ví', 'Số dư mới '+money(r.balance)); navigate(currentPage, currentKeyID); } catch(e){ fail(e); }
+  try {
+    const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()});
+    closeDialog(); ok(amt > 0 ? 'Đã nạp ví' : 'Đã trừ ví', 'Số dư mới '+money(r.balance));
+    /* Hộp người dùng còn mở bên dưới: thay đúng con số, vì vẽ lại cả tab là mất chữ đang gõ dở. */
+    if (umUser && umUser.id === id){
+      umUser.balance = r.balance;
+      const so = document.getElementById('um-balance');
+      if (so) so.textContent = money(r.balance);
+    }
+    navigate(currentPage, currentKeyID);
+  } catch(e){ fail(e); }
 }
 /* ===== Quản lý một user: dialog có tab ===== */
 let umTab = 'info';
@@ -2627,9 +2661,9 @@ async function umRender(){
   try {
     let html;
     if (umTab === 'info') html = umInfo(u);
-    else if (umTab === 'wallet') html = umWallet(u, (await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit=200')).entries||[]);
+    else if (umTab === 'wallet') html = umWallet(u, (await apiGet('/users/ledger?id='+encodeURIComponent(u.id)+'&limit='+TRAN_DONG)).entries||[]);
     else if (umTab === 'keys') html = umKeys((await apiGet('/users/keys?id='+encodeURIComponent(u.id))).keys||[]);
-    else if (umTab === 'orders') html = umOrders((await apiGet('/orders?user_id='+encodeURIComponent(u.id))).orders||[]);
+    else if (umTab === 'orders') html = umOrders((await apiGet('/orders?user_id='+encodeURIComponent(u.id)+'&limit='+TRAN_DONG)).orders||[]);
     else if (umTab === 'sessions') html = umSessions(u, (await apiGet('/users/sessions?id='+encodeURIComponent(u.id))).sessions||[]);
     else if (umTab === 'xoa') html = umDelete(u, await apiGet('/users/delete-preflight?id='+encodeURIComponent(u.id)));
     if (html !== undefined && conMoi()) body.innerHTML = html;
@@ -2643,7 +2677,7 @@ function umInfo(u){
     + '<div class="f4">'+ctl('Telegram', '<div class="ro'+(u.telegram_id ? '' : ' muted')+'">'+(u.telegram_id ? (u.telegram_username || u.telegram_name ? tgDanhTinh(u) : pill('Telegram', 'info'))+' <span class="muted mono" style="font-size:11px">ID '+esc(u.telegram_id)+'</span>' : 'Chưa liên kết')+'</div>')+'</div>'
     + '<div class="f4">'+ctl('Chế độ ví', sel('us-wallet', [['prepaid','Trả trước - không âm'],['postpaid','Trả sau - âm tới hạn mức nợ']], u.wallet_mode||'prepaid'))+'</div>'
     + '<div class="f4">'+ctl('Hạn mức nợ ($)', inp('us-limit', (Number(u.credit_limit||0)/1e6), '', 'number', 'step="any"'))+'</div>'
-    + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'
+    + '<div class="f4">'+ctl('Số dư ví', '<div class="ro mono" id="um-balance" style="font-weight:700">'+money(u.balance)+'</div>')+'</div>'
     + '<div class="f6">'+ctl('Đặt lại mật khẩu (trống = không đổi)', inp('us-pass', '', '••••••••', 'password', 'autocomplete="new-password"'))
       + (u.telegram_id ? '<span class="help">Đặt lại mật khẩu không gỡ Telegram: người giữ Telegram này vẫn đăng nhập được. Không phải của khách thì bấm Gỡ Telegram.</span>' : '')+'</div>'
     + '<div class="f6">'+ctl('Sai mật khẩu', '<div class="ro">'+fmtInt(u.failed_logins||0)+' lần trong cửa sổ hiện tại'+(userLocked(u) ? ' · Khoá tới '+fmtShortDate(u.locked_until) : '')+'</div>')+'</div>'
@@ -2686,8 +2720,8 @@ async function saveUserInfo(id){
 const REASONS = {recharge:'Nạp tiền', usage:'Tiêu dùng', purchase:'Mua gói', refund:'Hoàn tiền', referral_bonus:'Thưởng giới thiệu', adjust:'Điều chỉnh', hold:'Hold', release:'Nhả hold'};
 function umWallet(u, entries){
   const rows = entries.map(e => tr([td(agoCell(e.created_at)), td(pill(REASONS[e.reason]||e.reason)), td('<span style="color:'+(e.delta >= 0 ? 'var(--ok)' : 'var(--bad)')+'">'+(e.delta >= 0 ? '+' : '')+money(e.delta)+'</span>', 'r'), td(money(e.balance_after), 'r'), td(esc(e.channel||''), 'muted'), td(e.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(e.key_id)+')" class="mono">'+esc(e.key_id)+'</a>' : '-')]));
-  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
-    + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào');
+  return '<div class="kpi-row three" style="margin-bottom:12px"><div class="card card-pad"><p class="eyebrow">Số dư ví</p><b class="mono" id="um-balance" style="font-size:20px">'+money(u.balance)+'</b></div><div class="card card-pad"><p class="eyebrow">Chế độ ví</p><b style="font-size:16px">'+(u.wallet_mode === 'postpaid' ? 'Trả sau' : 'Trả trước')+'</b></div><div class="card card-pad"><p class="eyebrow">Hạn mức nợ</p><b class="mono" style="font-size:20px">'+money(u.credit_limit)+'</b></div></div>'
+    + table(['Thời điểm', 'Lý do', {c:'r', l:'Biến động'}, {c:'r', l:'Số dư sau'}, 'Kênh', 'Key'], rows, 'Ví chưa có chuyển động nào') + dongMoiNhat(rows.length, TRAN_DONG);
 }
 function umKeys(keys){
   const rows = keys.map(k => tr([td(two(esc(k.name||'Key không tên'), esc(k.masked||''))), td(pill(k.status||'', k.status === 'active' ? 'ok' : 'warn', true)), td(fmtDay(k.expires_at)), td(agoCell(k.last_used_at), 'r'), td(btn('Mở', 'sm', '', 'closeAllDialogs();navigate(\'key\',\''+k.id+'\')'), 'r')]));
@@ -2697,7 +2731,7 @@ const orderKindPill = k => k === 'new_key' ? pill('key mới') : pill('gia hạn
 const orderStatusPill = s => s === 'paid' ? pill('đã trả', 'ok', true) : s === 'refunded' ? pill('đã hoàn', 'warn', true) : pill(s||'?', 'bad', true);
 function umOrders(orders){
   const rows = orders.map(o => tr([td(agoCell(o.created_at)), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="closeAllDialogs();navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
-  return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào');
+  return table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], rows, 'User này chưa mua gói nào') + dongMoiNhat(rows.length, TRAN_DONG);
 }
 function umSessions(u, list){
   /* Cùng hai cột hai dòng với bảng phiên ở trang Tài khoản: bản trước rộng
@@ -2732,7 +2766,7 @@ function pkgTabPick(t){ pkgTab = t; navigate('packages'); }
  * "credit" viết thường ngay cạnh chỗ Go đã trả "Credit". */
 const windowLine = w => (w.total_amount == null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(nhanDonVi(w.dimension))+(Number(w.window_hours||0) > 0 ? ' · hạn mức '+fmtInt(w.window_hours)+' giờ' : '')+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '');
 async function renderPackages(){
-  const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit=200')]);
+  const [pk, od] = await Promise.all([apiGet('/packages'), apiGet('/orders?limit='+TRAN_DONG)]);
   _pkgCache = pk.packages || [];
   const orders = od.orders || [];
   const paid = orders.filter(o => o.status === 'paid');
@@ -2772,7 +2806,7 @@ async function renderPackages(){
   const nghỉRows = nghỉBán.map(dòngNghỉ);
   const ordRows = orders.map(o => tr([td(agoCell(o.created_at)), td('<a onclick="openUsers('+jsArg(o.username||'')+')">'+esc(o.username||o.user_id||'')+'</a>'), td(Shared.oGoiCuaDon(o)), td(orderKindPill(o.kind)), td(o.key_id ? '<a onclick="navigate(\'key\','+jsArg(o.key_id)+')" class="mono">'+esc(o.key_id)+'</a>' : '-'), td(money(o.price_credit), 'r'), td(orderStatusPill(o.status))]));
   const body = pkgTab === 'don'
-    ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào')
+    ? sectionHead('Đơn hàng', fmtInt(orders.length)+' đơn', '', '', 'ok', true) + table(['Thời điểm', 'Người mua', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Giá'}, 'Trạng thái'], ordRows, 'Chưa có đơn nào') + dongMoiNhat(orders.length, TRAN_DONG)
     : sectionHead('Gói trong catalog', fmtInt(đangBán.length)+' gói', '', btn('Tạo gói', 'primary sm', 'plus', 'showPackageForm(\'\')'), 'ok', true)
       + table(['Gói', 'Kiểu hạn mức', 'Dòng hạn mức', 'Credential', 'Thời hạn', {c:'r', l:'Giá'}, 'Hiển thị', {c:'r', l:'', w:'80px'}], pkgRows, 'Chưa có gói nào. Tạo gói đầu tiên để mở bán.')
       + (nghỉBán.length
@@ -2826,9 +2860,9 @@ async function showPackageForm(id){
     body: (p.id ? '<p class="note warn" id="pk-canhbao" style="margin-bottom:14px;display:none">Đổi giá, thời hạn, hạn mức, credential, model, rate limit hay preset của key là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>'
         + '<p class="help" id="pk-taicho" style="margin:0 0 14px">Tên, mô tả, hiển thị và điều kiện bán lưu thẳng vào gói này.</p>' : '')
       + '<div class="field-grid"><div class="f6">'+ctl('Tên gói', inp('pk-name', p.name||''))+'</div><div class="f6">'+ctl('Mô tả', inp('pk-desc', p.description||''))+'</div>'
-      + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'</div>'
+      + '<div class="f3">'+ctl('Giá ($)', inp('pk-price', p.price_credit != null ? p.price_credit/1e6 : 10, '', 'number', 'step="any"'))+'<span class="help">0 = miễn phí.</span></div>'
       + '<div class="f3">'+ctl('Thời hạn (ngày)', inp('pk-days', p.duration_days != null ? p.duration_days : 30, '', 'number'))+'<span class="help">0 = không hết hạn.</span></div>'
-      + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'</div>'
+      + '<div class="f3">'+ctl('Rate limit / phút', inp('pk-rpm', p.rpm != null ? p.rpm : 60, '', 'number'))+'<span class="help">0 = không giới hạn.</span></div>'
       + '<div class="f3">'+ctl('Hiện trên trang user', '<div style="padding:6px 0">'+toggle('pk-visible', p.visible !== false)+'</div>')+'</div>'
       + '<div class="f12">'+ctl('Model cho phép', '<div id="pk-models-o" style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px"><div id="pk-models-nhan" style="min-width:0"></div>'+btn('Chọn', 'sm', '', 'pkChonModel()')+'</div>')+'</div>'
       /* ĐIỀU KIỆN BÁN. Ba ô này để TRỐNG nghĩa là vô hạn, và 0 nghĩa là ngừng
@@ -2902,7 +2936,9 @@ async function savePackage(id){
   if (!q) return;
   const creds = pcRead('pc');
   if (creds === null) return;
-  const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit: Math.round((parseFloat(val('pk-price'))||0)*1e6), duration_days: parseInt(val('pk-days'))||0, rpm: parseInt(val('pk-rpm'))||0, visible: checked('pk-visible'),
+  const price_credit = usdToMicroOrNull('pk-price'), duration_days = soHoacNull(val('pk-days')), rpm = soHoacNull(val('pk-rpm'));
+  if (thieuSo([['Giá', price_credit], ['Thời hạn', duration_days], ['Rate limit', rpm]])) return;
+  const body = { name: val('pk-name').trim(), description: val('pk-desc').trim(), price_credit, duration_days, rpm, visible: checked('pk-visible'),
     allowed_models: _pkDraft.allowed_models.slice(), windows: q.lines,
     credentials: creds,
     allowed_refs: _pkDraft.allowed_refs.slice(),
@@ -3123,18 +3159,16 @@ function priceApply(){ priceFilter = {q: (val('pf-q')||'').trim(), origin: val('
  * là giá trị thật, nghĩa là tắt hold cho riêng model này. */
 function holdOwnInput(){
   const raw = (val('pr-hm') || '').trim();
-  if (raw === '') return null;
-  const n = Number(raw);
-  if (!isFinite(n) || n < 0 || n > 1000) return null;
-  return n;
+  return raw === '' ? null : Number(raw);
 }
 async function editPrice(model){
   let cur = null, own = null;
   if (model){
     /* Máy chủ trả cả giá đang tính lẫn GIÁ ADMIN ĐÃ LƯU, tra bằng tên đã chuẩn
      * hoá như lúc lưu. Bản trước tự tìm trong danh sách bằng tên thô, nên model
-     * viết khác đi mở ra hộp trống dù giá admin vẫn đang áp. */
-    try { const r = await apiGet('/pricing/effective?model='+encodeURIComponent(model)); cur = r.resolved || null; own = r.admin || null; } catch(e){}
+     * viết khác đi mở ra hộp trống dù giá admin vẫn đang áp. Không đọc được thì
+     * không mở hộp: lưu một hộp trống là xoá giá đang có. */
+    try { const r = await apiGet('/pricing/effective?model='+encodeURIComponent(model)); cur = r.resolved || null; own = r.admin || null; } catch(e){ fail(e); return; }
   }
   /* CẢ BỐN Ô GIÁ ĐỌC GIÁ ADMIN ĐÃ LƯU, không đọc giá đã giải.
    *
@@ -3167,9 +3201,16 @@ const usdToMicroOrNull = id => {
   if (!isFinite(v) || v < 0) return null;
   return Math.round(v*1e6);
 };
+/* Ô trống ở hộp giá nghĩa là theo nguồn, nên ô có chữ mà không ra số phải bị chặn:
+ * gửi nó đi như ô trống là lặng lẽ bỏ con số đang lưu. Ô số chứa chữ lạ cũng trả
+ * value rỗng, chỉ validity phân biệt được với ô trống thật. */
+const soHong = (id, tran = Infinity) => { const n = Number(val(id)); return document.getElementById(id).validity.badInput || !(n >= 0 && n <= tran); };
 async function savePrice(){
   const model = val('pr-model').trim();
   if (!model){ bad('Nhập tên model'); return; }
+  const hong = [['pr-in', 'Token vào'], ['pr-out', 'Token ra'], ['pr-cr', 'Đọc cache'], ['pr-cw', 'Ghi cache'], ['pr-hm', 'Hệ số hold', 1000], ['pr-pc', 'Giá cố định']]
+    .find(([id, , tran]) => soHong(id, tran));
+  if (hong){ bad('Ô '+hong[1]+' không hợp lệ', (hong[2] ? 'Nhập số từ 0 tới '+hong[2] : 'Nhập số từ 0 trở lên')+', hoặc để trống'); return; }
   const outOrNull = usdToMicroOrNull('pr-out');
   /* Ô giá để trống KHÔNG còn nghĩa là 0.
    *
@@ -3551,8 +3592,8 @@ function logQuery(){
   return p.toString();
 }
 function logApply(){
-  logState = Object.assign({}, logState, {page:1, from: val('lf-from'), to: val('lf-to'), q: val('lf-q').trim(), model: val('lf-model').trim(), provider: val('lf-provider'), auth_id: val('lf-cred'), outcome: val('lf-outcome'), error_code: val('lf-code'), charged: val('lf-charged'), token_source: val('lf-src'), kind: val('lf-kind'), http_status: val('lf-http').trim(), request_id: val('lf-rid').trim(), cache: checked('lf-cache') ? '1' : '', running: checked('lf-running') ? '1' : ''});
-  if (logState.outcome === 'running'){ logState.running = '1'; logState.outcome = ''; }
+  const ketQua = val('lf-outcome');
+  logState = Object.assign({}, logState, {page:1, from: val('lf-from'), to: val('lf-to'), q: val('lf-q').trim(), model: val('lf-model').trim(), provider: val('lf-provider'), auth_id: val('lf-cred'), outcome: ketQua === 'running' ? '' : ketQua, running: ketQua === 'running' ? '1' : '', error_code: val('lf-code'), charged: val('lf-charged'), token_source: val('lf-src'), kind: val('lf-kind'), http_status: val('lf-http').trim(), request_id: val('lf-rid').trim(), cache: checked('lf-cache') ? '1' : ''});
   navigate('logs');
 }
 function logPageSize(n){ logState.pageSize = Number(n); logState.page = 1; navigate('logs'); }
@@ -3570,7 +3611,7 @@ async function renderLogs(){
   return masthead('Vận hành', 'Log', 'Mỗi dòng một request, tự đủ dữ liệu lúc ghi: tên key, 4 ký tự cuối, user, credential. Token ghi cả ba nguồn để so chéo.',
       dockStat(fmtInt(total), 'request khớp') + dockStat(fmtInt(activeFilters()), 'bộ lọc đang bật') + dockStat(fmtInt(overrides.length), 'key ghi đè chế độ log'))
     + '<div class="strip"><div class="g"><span class="sub" style="font-size:12px">Chế độ log toàn cục</span>'+sel('lg-mode', (cfg.modes||['normal','full','error_only']).map(m => [m, m === 'full' ? 'full (ghi nội dung)' : m]), cfg.global||'normal')+'</div>'
-      + '<div class="g"><span class="sub" style="font-size:12px">Giữ nội dung full</span><input type="number" id="lg-ttl" value="'+esc(r.full_retention_hours||24)+'" style="width:70px"><span class="sub" style="font-size:12px">giờ</span></div>'
+      + '<div class="g"><span class="sub" style="font-size:12px">Giữ nội dung full</span><input type="number" id="lg-ttl" value="'+esc(r.full_retention_hours)+'" style="width:70px"><span class="sub" style="font-size:12px">giờ</span></div>'
       + '<div class="g"><span class="count">'+fmtInt(overrides.length)+' key đang ghi đè</span>'+btn('Sửa', 'sm ghost', '', 'showLogOverrides()')+'</div>'
       + '<span style="flex:1"></span>'+btn('Lưu', 'primary sm', '', 'saveLogConfig()')+'</div>'
     + '<div class="toolbar" style="margin-top:10px;--tb-cols:repeat(5,minmax(0,1fr)) auto">'
@@ -3590,8 +3631,7 @@ async function renderLogs(){
       + ctl('Mã HTTP', inp('lf-http', logState.http_status, '429', 'text'))
       + ctl('Request ID', inp('lf-rid', logState.request_id, 'uuid', 'text'))
       + ctl('Có đọc cache', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-cache"'+(logState.cache ? ' checked' : '')+'> Chỉ request có đọc cache</label>')
-      + ctl('Đang chạy', '<label class="check" style="padding:8px 0"><input type="checkbox" id="lf-running"'+(logState.running ? ' checked' : '')+'> Chỉ request chưa chốt</label>')
-      + '<div></div></div></div>'
+      + '</div></div>'
     + sectionHead('Request', fmtInt(total)+' dòng', 'Khớp bộ lọc', seg([['50','50'],['100','100'],['250','250']], String(logState.pageSize), 'logPageSize') + colPickerBtn('log') + logLiveBtn())
     + liveHost('log-rows', logTable(logs, 'log'))
     + '<p class="sub" style="font-size:12px;margin-top:8px">Một dòng một request. Credential và token là của lượt gọi cuối; cột Lượt gọi chỉ là số đếm, chuỗi lượt gọi xem trong chi tiết. Bộ cột lưu riêng cho từng trang.</p>'
@@ -3600,8 +3640,8 @@ async function renderLogs(){
 async function saveLogConfig(){
   try {
     await apiPost('/logs/config', {global: val('lg-mode')});
-    await apiPost('/settings', {full_log_retention_hours: String(parseInt(val('lg-ttl'))||24)});
-    ok('Đã lưu cấu hình log');
+    await apiPost('/settings', {full_log_retention_hours: soHoacMacDinh('lg-ttl')});
+    ok('Đã lưu cấu hình log'); navigate('logs');
   } catch(e){ fail(e); }
 }
 async function showLogOverrides(){
@@ -5301,7 +5341,7 @@ async function renderSystem(){
   else body = await sysPortal(s);
   const tabs = [['portal','Trang người dùng'],['paths','Đường dẫn'],['theme','Giao diện'],['audit','Sổ thao tác'],['referral','Giới thiệu'],['backup','Sao lưu'],['settings','Cài đặt']];
   return masthead('Vận hành', 'Hệ thống', 'Địa chỉ trang người dùng, sổ thao tác của admin, thưởng giới thiệu, sao lưu và các cài đặt trước đây chỉ sửa được trong config.yaml.',
-      dockStat(esc(s.portal_path||'/user'), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
+      dockStat(esc(s.portal_path), 'trang người dùng') + dockStat(pill(['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'đang mở' : 'đang đóng', ['1','true','yes','on'].includes(String(s.registration_open||'').toLowerCase()) ? 'ok' : 'warn', true), 'đăng ký'))
     + pageTabs(tabs, sysTab, id => 'sysTabPick(\''+id+'\')') + body;
 }
 let _portal = null;
@@ -5318,8 +5358,7 @@ async function sysPortal(s){
   /* Chọn một cách công bố chỉ đổi bản nháp; bấm Lưu mới gọi máy chủ. Bản
    * trước áp dụng ngay khi bấm, nên đổi qua đổi lại là tunnel bật tắt liên tục. */
   const opt = (v, title, desc, extra) => '<div class="opt'+(mode === v ? ' on' : '')+'" data-mode="'+v+'" onclick="ptPick(\''+v+'\')"><input type="radio" name="pt-mode"'+(mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra ? '<div style="margin-top:8px" onclick="event.stopPropagation()">'+extra+'</div>' : '')+'</div>'+(mode === v ? pill('đang dùng', 'ok', true) : '<span data-role="pt-new"></span>')+'</div>';
-  const userCols = String(s.user_log_columns||'').split(',').map(x => x.trim()).filter(Boolean);
-  const on = new Set(userCols.length ? userCols : ['time','key','model','provider','result','latency','input','output','cost']);
+  const on = new Set(String(s.user_log_columns||'').split(',').map(x => x.trim()));
   return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
     + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
@@ -5330,7 +5369,7 @@ async function sysPortal(s){
     + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
     + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
-    + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path||'/user'))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
+    + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
     + portalGuide(p, r.api_port, s)
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
@@ -5350,7 +5389,7 @@ function ptPick(v){
   });
 }
 async function savePortal(){
-  const url = val('pt-url').trim().replace(/\/+$/, ''), path = val('pt-path').trim() || '/user';
+  const url = val('pt-url').trim().replace(/\/+$/, ''), path = val('pt-path').trim();
   if (_ptMode === 'named' && !url){ bad('Nhập tên miền công khai', 'Cách công bố Tên miền tuỳ chỉnh cần một địa chỉ'); return; }
   const cur = (_portal && _portal.tunnel_mode) || 'off';
   try {
@@ -5371,19 +5410,21 @@ async function saveUserCols(){
   if (!ids.length){ bad('Cần ít nhất một cột'); return; }
   try { await apiPost('/settings', {user_log_columns: ids.join(',')}); ok('Đã lưu cột user được xem'); } catch(e){ fail(e); }
 }
-let auditFilter = {action:'', q:''};
+let auditFilter = {action:'', q:'', page:1};
+const AUDIT_MOI_TRANG = 100;
 async function sysAudit(){
-  const p = new URLSearchParams({limit:'300'});
+  const p = new URLSearchParams({limit: AUDIT_MOI_TRANG, offset: (auditFilter.page-1)*AUDIT_MOI_TRANG});
   if (auditFilter.action) p.set('action', auditFilter.action);
+  if (auditFilter.q) p.set('q', auditFilter.q);
   const r = await apiGet('/audit?'+p.toString());
-  const q = auditFilter.q.toLowerCase();
-  const list = (r.audit||[]).filter(a => !q || (a.actor+' '+a.action+' '+a.detail+' '+a.key_id+' '+a.user_id+' '+a.ip).toLowerCase().includes(q));
-  const actions = [...new Set((r.audit||[]).map(a => a.action))].sort();
-  const rows = list.map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
-  return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat(actions.map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'ai, đối tượng, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
-    + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống') + '<div class="pagination"><span>'+fmtInt(list.length)+' dòng · Giữ vĩnh viễn</span></div>';
+  const total = Number(r.total||0), pages = Math.max(1, Math.ceil(total/AUDIT_MOI_TRANG));
+  const rows = (r.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
+  return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat((r.actions||[]).map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'đối tượng, chi tiết, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
+    + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống')
+    + '<div class="pagination"><span>'+fmtInt(total)+' dòng · Trang '+fmtInt(auditFilter.page)+' / '+fmtInt(pages)+' · Giữ vĩnh viễn</span><div>'+btn('Trước', 'sm', '', 'auditPage(-1)', auditFilter.page <= 1 ? 'disabled' : '')+btn('Sau', 'sm', '', 'auditPage(1)', auditFilter.page >= pages ? 'disabled' : '')+'</div></div>';
 }
-function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')||'').trim()}; navigate('system'); }
+function auditApply(){ auditFilter = {action: val('au-action'), q: (val('au-q')||'').trim(), page: 1}; navigate('system'); }
+function auditPage(d){ auditFilter.page = Math.max(1, auditFilter.page + d); navigate('system'); }
 async function sysReferral(){
   const [c, rep] = await Promise.all([apiGet('/referral/config'), apiGet('/referral/report')]);
   const cfg = c.config || {};
@@ -5412,8 +5453,10 @@ async function sysReferral(){
     + table(['Người nhận', {c:'r', l:'Số người đã mời'}, {c:'r', l:'Số lượt thưởng'}, {c:'r', l:'Tổng thưởng'}, {c:'r', l:'Lần thưởng cuối'}], rows, 'Chưa có thưởng nào');
 }
 async function saveReferral(){
+  const referral_fixed_credit = usdToMicroOrNull('rf-fixed'), referral_qualify_recharge = usdToMicroOrNull('rf-qualify');
+  if (thieuSo([['Thưởng cố định', referral_fixed_credit], ['Ngưỡng nạp', referral_qualify_recharge]])) return;
   try {
-    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: _rfDraft.slice(), referral_fixed_credit: Math.round((parseFloat(val('rf-fixed'))||0)*1e6), referral_qualify_recharge: Math.round((parseFloat(val('rf-qualify'))||0)*1e6)});
+    await apiPost('/referral/config', {referral_mode: val('rf-mode'), referral_tiers: _rfDraft.slice(), referral_fixed_credit, referral_qualify_recharge});
     ok('Đã lưu cấu hình thưởng'); navigate('system');
   } catch(e){ fail(e); }
 }
@@ -5481,8 +5524,8 @@ function sysSettings(s, cổng){
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
-    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len||8, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after||5, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days||30, '', 'number'))+'</div>'
-    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm||10, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Độ dài mật khẩu tối thiểu', inp('st-minpw', s.min_password_len, '', 'number'))+'</div><div class="f4">'+ctl('Khoá sau số lần sai', inp('st-lock', s.login_lock_after, '', 'number'))+'</div><div class="f4">'+ctl('Phiên đăng nhập (ngày)', inp('st-ttl', s.session_ttl_days, '', 'number'))+'</div>'
+    + '<div class="f4">'+ctl('Trần lượt xác thực mỗi phút', inp('st-authrpm', s.public_auth_rpm, '', 'number'))+'</div>'
     + '<div class="f8"><span class="help">Đếm theo địa chỉ người gọi, cho cả ba tuyến đăng nhập, đăng ký và Telegram cộng lại. Mỗi lượt đăng nhập chạy một phép băm Argon2id <b>64 MiB</b>, nên không có trần thì ai cũng bắt được máy chủ cấp bấy nhiêu bộ nhớ cho mỗi lượt thử. Trần này có xô đếm RIÊNG, không dùng chung với trần của tuyến kiểm key. <b>Đặt 0 là bỏ chặn.</b> Địa chỉ lấy theo tiêu đề khai bên dưới; chưa khai thì mọi người sau proxy chung một xô.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Địa chỉ người gọi</h3><p>Cần cho danh sách IP của key. Để trống là không tin tiêu đề nào.</p></div></div><div class="card-pad field-grid">'
     + '<div class="f4">'+ctl('Tiêu đề mang IP thật', inp('st-ipheader', s.trusted_ip_header||'', 'Cf-Connecting-Ip'))+'</div>'
@@ -5507,18 +5550,25 @@ function sysSettings(s, cổng){
      * Địa chỉ dựng từ portal_public_url và portal_path, tức từ cài đặt thật,
      * không phải từ một phỏng đoán về tên miền. */
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
-    + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Để trống là tắt tuyến, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng.</span></div>'
-    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+(s.portal_path||'/user'))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
+    + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Chưa đặt thì tuyến tắt, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng. Đã đặt thì để trống ô này là giữ nguyên.</span>'
+    + (s.telegram_webhook_secret ? '<div style="margin-top:8px">'+btn('Tắt tuyến', 'sm danger', '', 'tatTuyenNapVi()')+'</div>' : '')+'</div>'
+    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+s.portal_path)+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }
+function tatTuyenNapVi(){
+  confirmDialog('Tắt tuyến nạp ví', 'Xoá bí mật đang lưu. Bot không cộng tiền vào ví qua tuyến này được nữa cho tới khi đặt bí mật mới. Thay đổi chưa lưu trên trang này sẽ mất.', 'Tắt tuyến', async () => {
+    try { await apiPost('/settings', {telegram_webhook_secret: ''}); ok('Đã tắt tuyến nạp ví'); navigate('system'); } catch(e){ fail(e); }
+  }, true);
+}
+/* Ô số để trống hay bằng 0 gửi chuỗi rỗng: máy chủ dùng số mặc định của chính nó. */
+const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');
 async function saveSettings(){
-  /* Ô trần để TRỐNG thì lùi về mặc định, không lùi về 0: 0 nghĩa là bỏ chặn,
-   * và xoá một ô số không được âm thầm tắt một phép gác. */
+  /* Riêng ô trần xác thực giữ số 0: 0 nghĩa là bỏ chặn. */
   const authRPM = val('st-authrpm').trim();
-  const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: String(parseInt(val('st-minpw'))||8), login_lock_after: String(parseInt(val('st-lock'))||5), session_ttl_days: String(parseInt(val('st-ttl'))||30),
+  const body = { registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
     registration_require_invite: checked('st-invite') ? 'true' : 'false',
-    public_auth_rpm: authRPM === '' ? '10' : String(Math.max(0, parseInt(authRPM)||0)),
+    public_auth_rpm: authRPM === '' ? '' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };

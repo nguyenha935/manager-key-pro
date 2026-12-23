@@ -67,6 +67,7 @@ func keyPlansAttach(a *App, c *Ctx) (any, error) {
 	if errAttach != nil {
 		return nil, errAttach
 	}
+	c.auditDetail = góiGắn(attach.PackageID)
 	return map[string]any{"group": group}, nil
 }
 
@@ -171,6 +172,7 @@ func keyPlansAddLines(a *App, c *Ctx) (any, error) {
 		}
 		return nil, fmt.Errorf("%w: %v", errBadRequest, err)
 	}
+	c.auditDetail = fmt.Sprintf("thêm %d giới hạn vào gói %s", len(in.Lines), in.GroupID)
 	return map[string]any{"group": group}, nil
 }
 
@@ -227,6 +229,7 @@ func keyPlansRemove(a *App, c *Ctx) (any, error) {
 	if errRemove := plans.Remove(a.DB, keyID, groupID); errRemove != nil {
 		return nil, errRemove
 	}
+	c.auditDetail = "bỏ gói " + groupID
 	return map[string]any{"key_id": keyID, "group_id": groupID, "removed": true}, nil
 }
 
@@ -269,6 +272,16 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 	if errRead != nil {
 		return nil, errRead
 	}
+	việc := "đặt phần đã dùng về 0"
+	switch in.Action {
+	case "replenish":
+		việc = nạpSổ(in.Amount, line.Dimension)
+	case "status":
+		việc = "chuyển sang " + chữSổ(in.Status)
+	}
+	// Mã trong yêu cầu là mã DÒNG, nên sổ phải được chỉ tới key của nó. Mã dòng vẫn nằm
+	// trong chi tiết: scripts/verify-prod tìm lần sửa tay gần nhất của từng dòng theo đó.
+	c.auditKeyID, c.auditDetail = line.KeyID, việc+" (dòng "+line.ID+")"
 	return map[string]any{"line": line}, nil
 }
 
@@ -293,6 +306,7 @@ func keyPlansDeadline(a *App, c *Ctx) (any, error) {
 	if deadline <= 0 {
 		deadline = plans.NoDeadline
 	}
+	c.auditDetail = "đặt hạn gói " + in.GroupID + ": " + hạnSổ(deadline)
 	return map[string]any{"key_id": in.KeyID, "group_id": in.GroupID, "valid_until": deadline}, nil
 }
 
@@ -311,6 +325,7 @@ func keyPlansPriority(a *App, c *Ctx) (any, error) {
 	if errSet := plans.SetGroupPriority(a.DB, in.KeyID, in.GroupID, in.Priority); errSet != nil {
 		return nil, errSet
 	}
+	c.auditDetail = fmt.Sprintf("gói %s xếp thứ tự %d", in.GroupID, in.Priority)
 	return map[string]any{"key_id": in.KeyID, "group_id": in.GroupID, "priority": in.Priority}, nil
 }
 
@@ -553,6 +568,7 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 	if errCreate != nil {
 		return nil, errCreate
 	}
+	c.auditDetail = tênGói(created) + ", giá " + tiềnSổ(float64(created.PriceCredit))
 	return readPackage(a, created.ID)
 }
 
@@ -595,6 +611,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 		if errUpdate := plans.UpdateListing(a.DB, in.ID, in.toPackage()); errUpdate != nil {
 			return nil, errUpdate
 		}
+		var đổi sổĐổi
+		đổi.gói(cũ, in.toPackage())
+		c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 		return góiĐãSửa(a, in.ID, false)
 	}
 	if errShape := plans.ValidateWindows(windows); errShape != nil {
@@ -622,6 +641,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if errReplace != nil {
 		return nil, errReplace
 	}
+	đổi := sổĐổi{"thay bằng " + mới.ID}
+	đổi.gói(cũ, mới)
+	c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 	return góiĐãSửa(a, mới.ID, true)
 }
 
@@ -651,6 +673,7 @@ func packagesRetire(a *App, c *Ctx) (any, error) {
 	if in.ID == "" {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
+	c.auditDetail = góiĐangCó(a, in.ID)
 	if errRetire := plans.RetirePackage(a.DB, in.ID, 0); errRetire != nil {
 		return nil, errRetire
 	}
@@ -662,10 +685,21 @@ func packagesDelete(a *App, c *Ctx) (any, error) {
 	if errID != nil {
 		return nil, errID
 	}
+	c.auditDetail = góiĐangCó(a, id)
 	if errDelete := plans.MarkPurge(a.DB, id, 0); errDelete != nil {
 		return nil, errDelete
 	}
 	return map[string]any{"deleted": id}, nil
+}
+
+// góiĐangCó gọi tên một gói cho sổ, đọc TRƯỚC khi gói biến mất. Không đọc được thì còn
+// mã của nó.
+func góiĐangCó(a *App, id string) string {
+	p, err := plans.GetPackage(a.DB, id)
+	if err != nil {
+		return id
+	}
+	return tênGói(p) + ", giá " + tiềnSổ(float64(p.PriceCredit))
 }
 
 func readPackage(a *App, id string) (map[string]any, error) {

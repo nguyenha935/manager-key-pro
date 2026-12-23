@@ -102,6 +102,9 @@ type Ctx struct {
 	// auditDetail là phần chi tiết riêng của dòng sổ kiểm toán mà tuyến tự
 	// đặt, đi sau phương thức và đường dẫn. Rỗng thì sổ chỉ ghi hai thứ đó.
 	auditDetail string
+	// auditUserID và auditKeyID là đối tượng của dòng sổ, cho tuyến mà yêu cầu không mang
+	// mã ấy: vừa tạo ra nó, hay chỉ nhận mã của một dòng hạn mức. Rỗng thì sổ đọc từ yêu cầu.
+	auditUserID, auditKeyID string
 }
 
 // Response là câu trả lời không phải JSON: trang quản trị và tệp ảnh.
@@ -482,8 +485,6 @@ func statusOf(err error) (int, string) {
 		errors.Is(err, pricing.ErrInvalidValue),
 		errors.Is(err, errBadRequest):
 		return http.StatusBadRequest, "invalid"
-	case errors.Is(err, pricing.ErrUnpriced):
-		return http.StatusNotFound, "unpriced"
 	case errors.Is(err, errUnavailable):
 		return http.StatusServiceUnavailable, "unavailable"
 	case errors.Is(err, crypto.ErrSecret), errors.Is(err, crypto.ErrSecretMismatch):
@@ -511,6 +512,12 @@ func (a *App) audit(action string, c *Ctx) {
 		if keyID == "" && strings.HasPrefix(action, "key.") {
 			keyID = id
 		}
+	}
+	if c.auditUserID != "" {
+		userID = c.auditUserID
+	}
+	if c.auditKeyID != "" {
+		keyID = c.auditKeyID
 	}
 	detail := c.Method + " " + c.Path
 	if c.auditDetail != "" {
