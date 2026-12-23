@@ -77,6 +77,22 @@ func RetirePackage(db *store.DB, id string, at int64) error {
 	return nil
 }
 
+// ValidateOffer canh trọn một gói sắp lên quầy: phần thân, các dòng hạn mức và tập
+// credential. Gói không có dòng nào thì quầy vẫn bày mà lần mua nào cũng bị từ chối,
+// nên phải có ít nhất một dòng.
+func ValidateOffer(p Package, windows []Window, creds []Credential) error {
+	if err := ValidatePackage(p); err != nil {
+		return err
+	}
+	if len(windows) == 0 {
+		return fmt.Errorf("gói phải có ít nhất một dòng hạn mức")
+	}
+	if err := ValidateWindows(windows); err != nil {
+		return err
+	}
+	return ValidateCredentials(creds)
+}
+
 // CreateOffer tạo một gói trọn vẹn: hàng gói, các dòng hạn mức và tập
 // credential trong MỘT giao dịch. Đứt giữa chừng thì không còn gì nằm lại, nên
 // quầy không bao giờ bày một gói không mua được.
@@ -94,6 +110,9 @@ func CreateOffer(db *store.DB, p Package, windows []Window, creds []Credential) 
 }
 
 func createOfferTx(tx *sql.Tx, p Package, windows []Window, creds []Credential) (Package, error) {
+	if errValid := ValidateOffer(p, windows, creds); errValid != nil {
+		return Package{}, errValid
+	}
 	mới, errCreate := CreatePackageTx(tx, p)
 	if errCreate != nil {
 		return Package{}, errCreate
@@ -120,8 +139,7 @@ func ReplacePackage(db *store.DB, oldID string, p Package,
 	at := store.Now()
 	var mới Package
 	err := db.Tx(func(tx *sql.Tx) error {
-		cũ, errGet := GetPackageTx(tx, oldID)
-		if errGet != nil {
+		if _, errGet := GetPackageTx(tx, oldID); errGet != nil {
 			return errGet
 		}
 		if _, errRetire := tx.Exec(
@@ -137,9 +155,6 @@ func ReplacePackage(db *store.DB, oldID string, p Package,
 		p.RetiredAt = 0
 		p.PurgeAt = 0
 		p.CreatedAt = at
-		if p.Name == "" {
-			p.Name = cũ.Name
-		}
 		tạo, errCreate := createOfferTx(tx, p, windows, creds)
 		mới = tạo
 		return errCreate
@@ -218,7 +233,7 @@ func UpdateListing(db *store.DB, id string, p Package) error {
 	if id == "" {
 		return fmt.Errorf("sửa gói: thiếu mã gói")
 	}
-	if errValid := validatePackage(p); errValid != nil {
+	if errValid := ValidatePackage(p); errValid != nil {
 		return errValid
 	}
 	visible := 0

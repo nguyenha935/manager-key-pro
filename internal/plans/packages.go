@@ -211,15 +211,15 @@ func decodeModels(raw string) []string {
 	return models
 }
 
-// validatePackage canh phần thân của một gói rao bán.
-func validatePackage(p Package) error {
+// ValidatePackage canh phần thân của một gói rao bán.
+func ValidatePackage(p Package) error {
 	// Preset của gói phải là giá trị KEY nhận được. Không canh ở đây thì lỗi
 	// nổ ở bước sinh key, tức sau khi đã trừ tiền, và người mua chỉ thấy một
 	// câu "hệ thống đang trục trặc".
 	if errPreset := keys.ValidatePresets(p.LogMode, p.BindingMode, p.BindingStrategy); errPreset != nil {
 		return fmt.Errorf("gói: %w", errPreset)
 	}
-	if p.Name == "" {
+	if strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("gói phải có tên")
 	}
 	if p.PriceCredit < 0 {
@@ -333,7 +333,7 @@ func CreatePackageTx(tx *sql.Tx, p Package) (Package, error) {
 }
 
 func createPackageOn(q queryer, p Package) (Package, error) {
-	if errValid := validatePackage(p); errValid != nil {
+	if errValid := ValidatePackage(p); errValid != nil {
 		return Package{}, errValid
 	}
 	giáTrị, errCột := cộtGóiGhiĐược(p)

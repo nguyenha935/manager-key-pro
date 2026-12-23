@@ -553,10 +553,7 @@ func packagesCreate(a *App, c *Ctx) (any, error) {
 		return nil, errBind
 	}
 	windows, creds := in.toWindows(), in.toCredentials()
-	if errShape := plans.ValidateWindows(windows); errShape != nil {
-		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
-	}
-	if errShape := plans.ValidateCredentials(creds); errShape != nil {
+	if errShape := plans.ValidateOffer(in.toPackage(), windows, creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
@@ -582,6 +579,9 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 		return nil, fmt.Errorf("%w: thiếu id", errBadRequest)
 	}
 	creds := in.toCredentials()
+	if errShape := plans.ValidatePackage(in.toPackage()); errShape != nil {
+		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
+	}
 	if errShape := plans.ValidateCredentials(creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
@@ -617,7 +617,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 		c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 		return góiĐãSửa(a, in.ID, false)
 	}
-	if errShape := plans.ValidateWindows(windows); errShape != nil {
+	if errShape := plans.ValidateOffer(in.toPackage(), windows, creds); errShape != nil {
 		return nil, fmt.Errorf("%w: %v", errBadRequest, errShape)
 	}
 	if errLive := a.canhCredentialCònSống(creds); errLive != nil {
