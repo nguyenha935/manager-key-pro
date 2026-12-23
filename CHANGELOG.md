@@ -10,6 +10,7 @@
 - **Gói cho Windows ARM64.**
 - **Hỏi lại trước khi mua gói**, nói rõ số tiền trừ và số dư còn lại.
 - Tài liệu cài đặt và trang giới thiệu bản tiếng Anh.
+- Biểu tượng trên tab trình duyệt cho trang quản trị và trang người dùng.
 
 ### Đổi
 
@@ -29,6 +30,8 @@
 - Hộp xoá người dùng nói đúng thứ sẽ mất và thứ còn giữ.
 - **Danh mục tài khoản đọc đúng thư mục CPA khai (`auth-dir`).** Trước đây MKP đoán theo chỗ đặt
   `config.yaml`, nên có thể bỏ sót thư mục khai riêng, hoặc liệt kê tài khoản của một CPA khác nằm cạnh.
+- **Logo trong panel CPA nhìn rõ ở cả nền sáng lẫn nền tối.** Trước đây nó theo giao diện của hệ điều
+  hành, nên panel để tối trên máy để sáng thì logo chìm vào nền.
 
 ## 1.4.0
 

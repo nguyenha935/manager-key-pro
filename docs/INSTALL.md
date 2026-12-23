@@ -73,8 +73,6 @@ CPA running directly on the machine:
 plugins:
   enabled: true
   dir: "plugins"
-  store-sources:
-    - "https://raw.githubusercontent.com/nguyenha935/cliproxy-plugins/main/registry.json"
   configs:
     manager-key-pro:
       enabled: true

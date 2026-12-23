@@ -1,15 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
-
-  <style>
-    .ink      { fill: #000000 }
-    .ink-line { stroke: #000000 }
-    @media (prefers-color-scheme: dark) {
-      .ink      { fill: #FFFFFF }
-      .ink-line { stroke: #FFFFFF }
-    }
-  </style>
-  <title id="title">Full-frame routing fabric whose ink follows the viewer theme</title>
-  <desc id="desc">A full-frame rounded-square router mark contains six asymmetric routes and a matching transmitter.</desc>
+  <title id="title">Manager Key Pro</title>
+  <desc id="desc">A black rounded square with six white routes meeting at one transmitter, readable on light and dark backgrounds.</desc>
 
   <defs>
     <path id="v13-a" d="M10 240H158C199 240 222 219 250 188L405 -20C417 -34 438 -35 452 -23C466 -11 467 10 454 24L297 226C279 246 279 266 297 286L396 397C408 410 407 429 394 440C381 451 362 450 351 437L250 324C222 293 199 272 158 272H10C-3 272 -12 266 -12 256C-12 246 -3 240 10 240Z"/>
@@ -25,10 +16,11 @@
   </defs>
 
   <g transform="translate(256 256) scale(1.28) translate(-256 -256)">
-    <rect x="64" y="64" width="384" height="384" rx="96" class="ink" mask="url(#route-cutout)"/>
+    <rect x="65" y="65" width="382" height="382" rx="95" fill="#FFFFFF"/>
+    <rect x="64" y="64" width="384" height="384" rx="96" fill="#000000" mask="url(#route-cutout)"/>
 
-    <circle cx="256" cy="256" r="18" class="ink"/>
-    <g fill="none" class="ink-line" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="256" cy="256" r="18" fill="#000000"/>
+    <g fill="none" stroke="#000000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
       <path d="M230 245Q219 256 230 267"/>
       <path d="M282 245Q293 256 282 267" transform="rotate(-45 256 256)"/>
       <path d="M282 245Q293 256 282 267" transform="rotate(45 256 256)"/>

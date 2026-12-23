@@ -109,7 +109,7 @@ func (s *Server) brandAsset(w http.ResponseWriter, r *http.Request) {
 		name = r.URL.Query().Get("file")
 	}
 	if name == "" {
-		name = brand.AutoMark
+		name = brand.Logo
 	}
 	data, contentType, ok := brand.Asset(name)
 	if !ok {

@@ -9,7 +9,9 @@
 //
 // The mark is a full-frame rounded square: black ink for light backgrounds,
 // white ink for dark ones. Both variants are the same geometry with the fill
-// inverted, so a caller picks by background, not by shape.
+// inverted, so a caller picks by background, not by shape. Logo is the same
+// geometry with the routes filled in, for places that show one image on a
+// background the plugin cannot see.
 package brand
 
 import (
@@ -28,10 +30,12 @@ var contentTypes = map[string]string{
 	".png": "image/png",
 }
 
-// AutoMark is the variant whose ink follows the viewer's colour scheme, chosen
-// inside the file itself. Surfaces that can only carry ONE logo - the CPA panel
-// is one - ask for this name.
-const AutoMark = "pearl-auto.svg"
+// Logo is the opaque variant: it carries both colours, so it stays readable on
+// any background. Surfaces that can only carry ONE image - the CPA panel, a
+// browser tab, the plugin store - use it. Following prefers-color-scheme inside
+// the file is not enough: the panel has its own theme switch, and an image only
+// sees the system one.
+const Logo = "logo.svg"
 
 // Asset returns the artwork whose file name is the last segment of p, together
 // with the Content-Type to serve it under. ok is false for anything this package
