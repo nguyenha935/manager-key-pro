@@ -417,7 +417,7 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .hero{position:relative;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr);gap:48px;align-items:center;padding:6px 0 22px}
 .hero-title{font-size:54px;line-height:1.06;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
 .hero-meta{font:500 13px/1.65 var(--font-mono);letter-spacing:.02em;color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-top:12px}
-#hero-last{display:inline-block;white-space:nowrap}
+#hero-last{display:inline-block;white-space:nowrap;margin-left:.6ch}
 .hero-meta a,.hero-split a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
 .hero-actions{display:flex;gap:10px;align-items:center;margin-top:16px}
 .hero-panel{display:flex;flex-direction:column;gap:8px;padding:26px;border-radius:18px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow)}

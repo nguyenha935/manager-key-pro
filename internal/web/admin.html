@@ -2605,7 +2605,7 @@ async function renderUsers(){
       + ctl('Trạng thái', sel('uf-status', [['','Tất cả'],['active','Hoạt động'],['pending','Chờ duyệt'],['banned','Bị chặn'],['disabled','Đã lưu trữ']], usersFilter.status, 'onchange="usersApply()"'))
       + ctl('Vai trò', sel('uf-role', [['', 'Tất cả']].concat(VAI_TRO), usersFilter.role, 'onchange="usersApply()"'))
       + '<div class="tools">'+btn('Áp dụng', 'primary sm', '', 'usersApply()')+btn('Xoá lọc', 'sm ghost', '', 'openUsers(\'\')')+'</div></div><div style="height:12px"></div>'
-    + table(['Người dùng', 'Đăng nhập', 'Vai trò', 'Trạng thái', {c:'r', l:'Số dư ví'}, 'Giới thiệu', {c:'r', l:'Ngày tạo'}, {c:'r', l:'Hành động', w:'230px'}], rows, 'Không có user khớp bộ lọc')
+    + table(['Người dùng', 'Đăng nhập', 'Vai trò', 'Trạng thái', {c:'r', l:'Số dư ví'}, 'Giới thiệu', {c:'r', l:'Ngày tạo'}, {c:'r', l:'Hành động', w:'230px'}], rows, usersFilter.q || usersFilter.status || usersFilter.role ? 'Không có user khớp bộ lọc' : 'Chưa có user nào. Bấm Tạo user, hoặc mở đăng ký ở Hệ thống · Cài đặt.')
     + '<div class="pagination"><span>'+fmtInt(_usersCache.length)+' user</span></div>';
 }
 function usersApply(){ usersFilter = {q: (val('uf-q')||'').trim(), status: val('uf-status'), role: val('uf-role')}; navigate('users'); }

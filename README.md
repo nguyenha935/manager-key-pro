@@ -114,7 +114,7 @@ You need CPA 8.1.2 or later, the build with plugin support.
    ```bash
    openssl rand -hex 32
    ```
-3. Open **Manager Key Pro** in the CPA menu, create your first plan and give customers the portal address.
+3. Open **Manager Key Pro** in the CPA menu and create your first plan. Turn on sign-up in **System · Settings**, or create the users yourself, then give customers the portal address.
 
 The full guide covers Docker, domains, updates and the extra APIs: [docs/INSTALL.md](docs/INSTALL.md).
 

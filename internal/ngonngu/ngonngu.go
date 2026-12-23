@@ -174,7 +174,7 @@ func gomMảnh(t từĐiển) []mảnh {
 }
 
 // sốÍt bỏ chữ s của danh từ đứng sau số 1: câu gốc không đổi danh từ theo số.
-var sốÍt = regexp.MustCompile(`(^|[^\d.,])1 (second|minute|hour|day|month|request|call|attempt|token|key|plan|limit|row|line|model|credential|source|order|user|seat|item)s\b`)
+var sốÍt = regexp.MustCompile(`(^|[^\d.,])1 ((?:new )?(?:second|minute|hour|day|month|request|call|attempt|token|key|plan|limit|row|line|model|credential|source|order|user|seat|item))s\b`)
 
 func hạChữĐầu(s string) string {
 	đầu, n := utf8.DecodeRuneInString(s)

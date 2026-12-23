@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -55,6 +56,42 @@ func ServerAddr(path string) string {
 	return LocalAddr(cfg.Host, cfg.Port)
 }
 
+// AuthDir là thư mục máy chủ giữ tệp tài khoản, theo đúng quy tắc của nó
+// (util.ResolveAuthDir và ba kho lưu trữ trong cmd/server/main.go của CPA 8.1.36).
+//
+// Đoán theo chỗ đặt config.yaml thì sai cả hai chiều: bỏ sót thư mục người vận hành khai,
+// và đọc nhầm tài khoản của một CPA khác nằm cạnh.
+func AuthDir(path string) (string, error) {
+	// Ở chế độ Postgres, object hoặc git, máy chủ bỏ qua "auth-dir": tệp cấu hình nằm ở
+	// <kho>/config/config.yaml còn tài khoản ở <kho>/auths.
+	if thưMục := filepath.Dir(path); filepath.Base(thưMục) == "config" {
+		kho := filepath.Dir(thưMục)
+		switch filepath.Base(kho) {
+		case "pgstore", "objectstore", "gitstore":
+			return filepath.Join(kho, "auths"), nil
+		}
+	}
+	var cfg struct {
+		AuthDir string `yaml:"auth-dir"`
+	}
+	if err := Read(path, &cfg); err != nil {
+		return "", err
+	}
+	khai := cfg.AuthDir
+	if khai == "" {
+		khai = "~/.cli-proxy-api"
+	}
+	đuôi, trongNhà := strings.CutPrefix(khai, "~")
+	if !trongNhà {
+		return filepath.Clean(khai), nil
+	}
+	nhà, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("tìm thư mục nhà cho auth-dir: %w", err)
+	}
+	return filepath.Join(nhà, filepath.FromSlash(strings.ReplaceAll(đuôi, "\\", "/"))), nil
+}
+
 // families là các họ khoá nhà cung cấp, theo đúng bảng v8KeyFamilies của máy
 // chủ: tên khối khuôn cũ và tên nhóm dưới "api-keys" của khuôn mới.
 var families = []struct{ old, current string }{
@@ -73,6 +110,7 @@ var moved = []struct{ section, key, old string }{
 	// CPA 8.1.2 (commit 85225381): internal/config/config_v8.go:84 ánh xạ
 	// "force-model-prefix" <-> "routing.force-model-prefix" (sdk_config.go:85-88).
 	{"routing", "force-model-prefix", "force-model-prefix"},
+	{"oauth", "auth-dir", "auth-dir"},
 }
 
 // legacy đưa tài liệu về khuôn cũ theo đúng luật của máy chủ: giá trị ở khuôn

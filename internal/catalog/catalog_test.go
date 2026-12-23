@@ -517,3 +517,42 @@ func TestHaiLuotLamTuoiKhongChongNhau(t *testing.T) {
 		t.Errorf("%d lần chồng nhau, %d lượt; muốn 0 và 4", chồng.Load(), lượt.Load())
 	}
 }
+
+// TestKhongDocTaiKhoanCuaCPANamCanh: thư mục .cli-proxy-api nằm cạnh là của một CPA khác, còn
+// tệp cấu hình khai thư mục riêng. Danh mục chỉ được thấy thư mục đã khai.
+func TestKhongDocTaiKhoanCuaCPANamCanh(t *testing.T) {
+	db := openTestDB(t)
+	gốc := t.TempDir()
+	ghi := func(tên, nội string) {
+		t.Helper()
+		đường := filepath.Join(gốc, filepath.FromSlash(tên))
+		if err := os.MkdirAll(filepath.Dir(đường), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(đường, []byte(nội), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ghi(".cli-proxy-api/cua-nguoi-khac.json", `{"type":"codex","email":"khac@example.com"}`)
+	ghi("cpa/rieng/cua-minh.json", `{"type":"codex","email":"minh@example.com"}`)
+	ghi("cpa/config.yaml", "oauth:\n  auth-dir: '"+filepath.Join(gốc, "cpa", "rieng")+"'\n")
+	if _, err := Refresh(context.Background(), db, Config{HostConfigPath: filepath.Join(gốc, "cpa", "config.yaml")}, true); err != nil {
+		t.Fatal(err)
+	}
+	hàng, err := db.SQL().Query(`SELECT id FROM upstream_accounts`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hàng.Close() }()
+	var thấy []string
+	for hàng.Next() {
+		var id string
+		if err := hàng.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		thấy = append(thấy, id)
+	}
+	if len(thấy) != 1 || thấy[0] != "cua-minh.json" {
+		t.Errorf("danh mục thấy %v, muốn đúng cua-minh.json", thấy)
+	}
+}
