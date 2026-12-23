@@ -93,10 +93,12 @@ type User struct {
 	CreditLimit  int64 // micro-credit, luôn không âm
 	ReferralCode string
 	ReferredBy   string // rỗng khi không có người giới thiệu
-	FailedLogins int
-	LockedUntil  int64 // mốc mili giây; 0 nghĩa là không bị khoá
-	CreatedAt    int64
-	LastLoginAt  int64
+	// ReferredByName là tên đăng nhập hiện tại của người giới thiệu.
+	ReferredByName string
+	FailedLogins   int
+	LockedUntil    int64 // mốc mili giây; 0 nghĩa là không bị khoá
+	CreatedAt      int64
+	LastLoginAt    int64
 }
 
 // IsAdmin cho biết tài khoản có quyền quản trị hay không.
@@ -136,6 +138,7 @@ type CreateUserInput struct {
 
 const userColumns = `id, username, password_hash, telegram_id, role, status,
 	balance, wallet_mode, credit_limit, referral_code, referred_by,
+	(SELECT g.username FROM users g WHERE g.id = users.referred_by),
 	failed_logins, locked_until, created_at, last_login_at`
 
 // rowScanner nhận cả *sql.Row lẫn *sql.Rows.
@@ -146,10 +149,11 @@ func scanUser(row rowScanner) (User, error) {
 		u        User
 		telegram sql.NullInt64
 		referred sql.NullString
+		tênGT    sql.NullString
 	)
 	errScan := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &telegram, &u.Role,
 		&u.Status, &u.Balance, &u.WalletMode, &u.CreditLimit, &u.ReferralCode,
-		&referred, &u.FailedLogins, &u.LockedUntil, &u.CreatedAt, &u.LastLoginAt)
+		&referred, &tênGT, &u.FailedLogins, &u.LockedUntil, &u.CreatedAt, &u.LastLoginAt)
 	if errors.Is(errScan, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -160,7 +164,7 @@ func scanUser(row rowScanner) (User, error) {
 		id := telegram.Int64
 		u.TelegramID = &id
 	}
-	u.ReferredBy = referred.String
+	u.ReferredBy, u.ReferredByName = referred.String, tênGT.String
 	return u, nil
 }
 

@@ -22,6 +22,8 @@ type userRow struct {
 	CreditLimit  int64  `json:"credit_limit"`
 	ReferralCode string `json:"referral_code"`
 	ReferredBy   string `json:"referred_by,omitempty"`
+	// ReferredByName đi kèm mã, vì danh sách đã lọc thường không có người giới thiệu.
+	ReferredByName string `json:"referred_by_name,omitempty"`
 	// HasPassword để hộp quản lý biết gỡ Telegram xong người ấy còn cách nào vào.
 	HasPassword bool   `json:"has_password"`
 	TelegramID  *int64 `json:"telegram_id,omitempty"`
@@ -40,7 +42,8 @@ func rowOfUser(u account.User) userRow {
 	return userRow{
 		ID: u.ID, Username: u.Username, Role: u.Role, Status: u.Status,
 		Balance: u.Balance, WalletMode: u.WalletMode, CreditLimit: u.CreditLimit,
-		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, TelegramID: u.TelegramID,
+		ReferralCode: u.ReferralCode, ReferredBy: u.ReferredBy, ReferredByName: u.ReferredByName,
+		TelegramID:   u.TelegramID,
 		HasPassword:  u.PasswordHash != "",
 		FailedLogins: u.FailedLogins, LockedUntil: u.LockedUntil,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,

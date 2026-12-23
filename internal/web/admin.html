@@ -2554,14 +2554,13 @@ async function renderUsers(){
   _usersCache = data.users || [];
   const pending = _usersCache.filter(u => u.status === 'pending').length;
   const balance = _usersCache.reduce((s, u) => s + Number(u.balance||0), 0);
-  const nameOf = id => (_usersCache.find(x => x.id === id) || {}).username || '';
   const rows = _usersCache.map(u => tr([
     td('<a onclick="openUserManage(\''+u.id+'\')">'+two(esc(u.username), esc(u.id))+'</a>'),
     td(u.telegram_id ? tgDanhTinh(u) : pill('mật khẩu')),
     td(esc(nhanVaiTro(u.role || 'user'))),
     td(userStatusPill(u)),
     td((Number(u.balance) < 0 ? '<span style="color:var(--bad)">' : '')+money(u.balance)+(Number(u.balance) < 0 ? '</span>' : ''), 'r'),
-    td(two('<span class="mono">'+esc(u.referral_code||'')+'</span>', u.referred_by ? 'Do '+esc(nameOf(u.referred_by) || u.referred_by)+' giới thiệu' : '')),
+    td(two('<span class="mono">'+esc(u.referral_code||'')+'</span>', u.referred_by ? 'Do '+esc(u.referred_by_name || u.referred_by)+' giới thiệu' : '')),
     td(fmtDay(u.created_at), 'r muted'),
     td('<div class="row-actions">'+btn('Nạp ví', 'sm', '', 'rechargeUser(\''+u.id+'\')')+btn('Quản lý', 'sm', '', 'openUserManage(\''+u.id+'\')')+'<button class="btn icon sm" aria-label="more" onclick="userMenu(this,_usersCache.find(x=>x.id===\''+u.id+'\'))">'+ICON.more+'</button></div>', 'r'),
   ]));
@@ -2606,19 +2605,22 @@ async function unlockUser(id){
 }
 function rechargeUser(id){
   const u = _usersCache.find(x => x.id === id) || {};
-  const ai = '<b>'+esc(userNameOf(u.referred_by))+'</b>';
+  const ai = '<b>'+esc(u.referred_by_name || u.referred_by)+'</b>';
   showDialog({ head:'Nạp ví', sub: esc(u.username||id)+' · Số dư '+money(u.balance), width: 460,
-    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ. Nạp thật sẽ kích hoạt thưởng giới thiệu.</span>'
-      + (u.referred_by ? '<p class="note warn">Do '+ai+' giới thiệu. Trừ lại tiền nạp nhầm không thu lại thưởng đã trả, và nạp lại có thể trả thưởng thêm lần nữa. Muốn thu thưởng về thì trừ ở ví của '+ai+' và các tầng trên.</p>' : '')
+    body: ctl('Số tiền ($)', inp('rc-amt', 10, '', 'number', 'step="any"'))+'<span class="help">Số âm để trừ.</span>'
+      + ctl('Loại', sel('rc-reason', [['recharge', 'Nạp tiền, hoặc trừ lại tiền nạp nhầm'], ['adjust', 'Điều chỉnh, thu lại thưởng']], 'recharge'))
+      + '<span class="help">Nạp tiền thì tính vào «User nạp» và có thể trả thưởng giới thiệu. Điều chỉnh không làm hai việc ấy, kể cả khi cộng tiền.</span>'
+      + (u.referred_by ? '<p class="note warn">Do '+ai+' giới thiệu. Trừ lại tiền nạp nhầm không thu lại thưởng đã trả, và nạp lại có thể trả thưởng thêm lần nữa. Muốn thu thưởng về thì trừ ở ví của '+ai+' và các tầng trên, chọn loại «Điều chỉnh, thu lại thưởng».</p>' : '')
       + ctl('Ghi chú (ref)', inp('rc-ref', '', 'Mã giao dịch, nếu có')),
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Nạp', 'primary', 'wallet', 'doRecharge(\''+id+'\')') });
 }
 async function doRecharge(id){
   const amt = Math.round((parseFloat(String(val('rc-amt')).replace(',', '.'))||0)*1e6);
   if (!amt){ bad('Nhập số tiền khác 0'); return; }
+  const reason = val('rc-reason');
   try {
-    const r = await apiPost('/users/recharge', {user_id: id, amount: amt, ref_id: val('rc-ref').trim()});
-    closeDialog(); ok(amt > 0 ? 'Đã nạp ví' : 'Đã trừ ví', 'Số dư mới '+money(r.balance));
+    const r = await apiPost('/users/recharge', {user_id: id, amount: amt, reason, ref_id: val('rc-ref').trim()});
+    closeDialog(); ok(reason === 'adjust' ? 'Đã điều chỉnh ví' : amt > 0 ? 'Đã nạp ví' : 'Đã trừ ví', 'Số dư mới '+money(r.balance));
     /* Hộp người dùng còn mở bên dưới: thay đúng con số, vì vẽ lại cả tab là mất chữ đang gõ dở. */
     if (umUser && umUser.id === id){
       umUser.balance = r.balance;
