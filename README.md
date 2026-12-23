@@ -1,18 +1,28 @@
 <h1 align="center">Manager Key Pro</h1>
 
-<p align="center">Turn CLIProxyAPI into a paid API service.<br>
-Customer accounts, wallets, plans, metered keys and token billing, in one plugin.</p>
+<h3 align="center">Sell API access from your own CLIProxyAPI</h3>
 
-<p align="center"><a href="docs/INSTALL.md">Install</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Releases</a> · <a href="README.vi.md">Tiếng Việt</a></p>
+<p align="center">Customers sign up, top up, buy a plan and get a key by themselves.<br>
+You set the quotas and prices, and see what every request cost.</p>
+
+<p align="center"><a href="#install"><b>Install in 3 steps</b></a> · <a href="docs/INSTALL.md">Full guide</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Releases</a> · <a href="README.vi.md">Tiếng Việt</a></p>
 
 ![Create a plan, buy it as a customer, then open the request log](docs/images/demo.gif)
 
-Manager Key Pro (MKP) is a plugin for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA). CPA gives you one API in front of your provider accounts. MKP adds what you need to share or sell that API: who may call, how much, at what price, and a site where customers look after themselves.
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) already puts all your provider accounts behind one API. What it does not have is customers. Manager Key Pro (MKP) is the plugin that adds them: accounts, wallets, plans, keys, billing, and a website where people help themselves.
 
-- One plugin file and one SQLite data file. No separate database or web server.
-- Admin page inside CPA, customer portal on its own port. English and Vietnamese, light and dark.
-- Linux, macOS and Windows, on amd64 and arm64. Needs CPA 8.1.2 or later, the build with plugin support.
-- Keys already set in CPA keep working as before.
+| Without MKP | With MKP |
+|---|---|
+| You hand out keys one by one in chat | A customer buys a plan and the key is there at once |
+| Nobody knows who used what | Every request shows the key, model, account, tokens and cost |
+| One heavy user empties an account for everyone | Quotas every 5 hours, every week or any period, and caps on each account |
+| Payments are tracked by hand | Wallets, orders and a ledger you can check line by line |
+| Prices are a guess | Public price lists kept up to date, with your margin on top |
+| Chat models only | Embeddings, Rerank, Gemini Live and Decision on the same key |
+
+**Made for** people who run an API for customers or friends, team leads who give each member a budget, and developers whose app needs keys with limits.
+
+**Light to run.** One plugin file and one SQLite data file, with no separate database or web server. Linux, macOS and Windows on amd64 and arm64. The keys you already have in CPA keep working.
 
 ## A portal for your customers
 
@@ -67,6 +77,8 @@ Chat keeps going through CPA: OpenAI Chat, Responses, Claude and Gemini formats 
 
 ## The admin page
 
+It opens inside CPA, in English or Vietnamese, light or dark, on a desktop or a phone.
+
 | | |
 |---|---|
 | ![Usage by model over 30 days](docs/images/en/usage.jpg) | ![Keys](docs/images/en/keys.jpg) |
@@ -93,6 +105,8 @@ MKP uses CPA's plugin interface and does not patch CPA.
 - Changes to prices, plans, keys and wallets are written to an audit log.
 
 ## Install
+
+You need CPA 8.1.2 or later, the build with plugin support.
 
 1. In the CPA management page, open the plugin store and install **Manager Key Pro**. Or download the package for your system from [Releases](https://github.com/nguyenha935/manager-key-pro/releases).
 2. Create an encryption key, put it in the plugin configuration as `encryption_key`, and restart CPA. Keep a copy: without it, stored keys cannot be read.
@@ -123,4 +137,8 @@ Code comments and developer notes are in Vietnamese: [docs/PHAT-TRIEN.md](docs/P
 
 The screenshots show the real plugin with made-up customers and numbers.
 
-[MIT](LICENSE)
+## Author
+
+Built and maintained by **Nguyen Thanh Ha** ([@nguyenha935](https://github.com/nguyenha935)). If MKP is useful to you, a star helps other CPA users find it. Questions and ideas are welcome in [Issues](https://github.com/nguyenha935/manager-key-pro/issues).
+
+Released under the [MIT](LICENSE) license.
