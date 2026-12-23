@@ -644,6 +644,8 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	}
 	đổi := sổĐổi{"thay bằng " + mới.ID}
 	đổi.gói(cũ, mới)
+	đổi.danhSách("hạn mức", auditText(""), dòngSổ(dòngCũ), dòngSổ(windows))
+	đổi.danhSách("credential", "mọi credential của key", credentialSổ(credCũ), credentialSổ(creds))
 	c.auditDetail = tênGói(cũ) + ": " + đổi.String()
 	return góiĐãSửa(a, mới.ID, true)
 }

@@ -3,12 +3,15 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/plans"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -321,6 +324,115 @@ func TestSoThaoTacChuDaiKhacOCuoi(t *testing.T) {
 		đổi.ô("mô tả", c.cũ, c.mới)
 		if got := đổi.String(); got != c.muốn {
 			t.Errorf("được %q\nmuốn %q", got, c.muốn)
+		}
+	}
+}
+
+// TestSoThaoTacNoiDungGoi: hạn mức, model, nguồn, credential và phần đặt sẵn cho key là thứ
+// người mua nhận được, nên sửa cái nào thì dòng sổ phải nêu cái ấy, ngoài mã gói thay nó.
+func TestSoThaoTacNoiDungGoi(t *testing.T) {
+	app := newTestApp(t)
+	gieoCredential(t, app, "kiro-1", "kiro")
+	gieoCredential(t, app, "kiro-2", "kiro")
+
+	thân := map[string]any{"name": "Gói Thử", "price_credit": 5000000, "duration_days": 30, "rpm": 60, "visible": true,
+		"windows": []lineInput{{Dimension: "token", TotalAmount: new(int64(1000))}}}
+	gửi := func(path string) {
+		t.Helper()
+		b, err := json.Marshal(thân)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, body := call(t, app, "POST", path, b); status != http.StatusOK {
+			t.Fatalf("POST %s %s trả %d: %s", path, b, status, body)
+		}
+	}
+	đangBán := func() (mã string) {
+		t.Helper()
+		if err := app.DB.SQL().QueryRow(`SELECT id FROM packages WHERE retired_at = 0`).Scan(&mã); err != nil {
+			t.Fatal(err)
+		}
+		return mã
+	}
+	gửi("/packages")
+
+	haiDòng := []lineInput{
+		{Dimension: "token", TotalAmount: new(int64(2000))},
+		{Dimension: "credit", TotalAmount: new(int64(20000000)), WindowHours: 24, ScopeModels: []string{"claude-opus-*"}, ScopeRefs: []string{"kiro"}},
+	}
+	trần := func(ref string, giờ int64, phạmVi string) credInput {
+		return credInput{AccountRef: ref, CapDimension: "token", CapAmount: 5000, CapWindowHours: giờ, CapScope: phạmVi}
+	}
+	for _, c := range []struct {
+		đổi  map[string]any
+		muốn string
+	}{
+		{map[string]any{"windows": []lineInput{{Dimension: "token", TotalAmount: new(int64(2000))}}}, "hạn mức 1.000 token → 2.000 token"},
+		{map[string]any{"overflow_to_wallet": true}, "hết gói thì trừ ví không → có"},
+		{map[string]any{"log_mode": "full"}, "chế độ log mặc định của hệ → đầy đủ"},
+		{map[string]any{"binding_mode": "plugin", "binding_strategy": "round-robin"},
+			"cách gán credential mặc định của hệ → plugin chọn; chiến lược chọn mặc định của hệ → chia lượt"},
+		{map[string]any{"binding_mode": "cpa", "binding_strategy": "priority"},
+			"cách gán credential plugin chọn → để CPA chọn; chiến lược chọn chia lượt → theo ưu tiên"},
+		{map[string]any{"allowed_models": []string{"gpt-5", "claude-*"}}, "model cho phép mọi model → claude-*, gpt-5"},
+		{map[string]any{"allowed_models": []string{"claude-*", "gpt-5", "grok-5"}}, "model cho phép thêm grok-5"},
+		{map[string]any{"allowed_refs": []string{"kiro"}}, "nguồn được dùng mọi nguồn → kiro"},
+		{map[string]any{"ip_allowlist": []string{"203.0.113.7"}}, "IP cho phép mọi IP → 203.0.113.7"},
+		{map[string]any{"windows": haiDòng}, "hạn mức thêm $20 mỗi 24 giờ (chỉ claude-opus-* · nguồn kiro)"},
+		{map[string]any{"windows": []lineInput{haiDòng[1], haiDòng[0]}, "price_credit": 6000000}, "giá $5 → $6"},
+		{map[string]any{"windows": []lineInput{{Dimension: "request"}}},
+			"hạn mức $20 mỗi 24 giờ (chỉ claude-opus-* · nguồn kiro), 2.000 token → không giới hạn request"},
+		{map[string]any{"credentials": []credInput{trần("kiro:kiro-1", 24, "")}},
+			"credential mọi credential của key → kiro:kiro-1 (trần 5.000 token mỗi 24 giờ, riêng từng người mua)"},
+		{map[string]any{"credentials": []credInput{trần("kiro:kiro-1", 24, "per_buyer"), trần("kiro:kiro-2", 0, "shared")}},
+			"credential thêm kiro:kiro-2 (trần 5.000 token trọn đời, chung cả đợt bán)"},
+	} {
+		cũ := đangBán()
+		thân["id"] = cũ
+		maps.Copy(thân, c.đổi)
+		gửi("/packages/update")
+		mới := đangBán()
+		if r, muốn := dòngCuối(t, app), "POST /packages/update: Gói Thử ("+cũ+"): thay bằng "+mới+"; "+c.muốn; mới == cũ || r.Detail != muốn {
+			t.Errorf("đổi %v\n  được %q\n  muốn %q", c.đổi, r.Detail, muốn)
+		}
+	}
+
+	// Lưu tại chỗ không ghi nguồn, nên cách viết khác của cùng một danh sách không phải là đổi.
+	thân["id"], thân["allowed_refs"], thân["stock_total"] = đangBán(), []string{"kiro", "kiro", ""}, 3
+	gửi("/packages/update")
+	if r, muốn := dòngCuối(t, app), "POST /packages/update: Gói Thử ("+đangBán()+"): số suất bán không giới hạn → 3"; r.Detail != muốn {
+		t.Errorf("lưu tại chỗ\n  được %q\n  muốn %q", r.Detail, muốn)
+	}
+}
+
+// TestSoThaoTacGhiMoiTruongCuaGoi: trường mới của gói mà quên ghi vào sổ thì đỏ ở đây.
+func TestSoThaoTacGhiMoiTruongCuaGoi(t *testing.T) {
+	// Mã và vòng đời do hệ đặt, không phải người vận hành.
+	hệĐặt := []string{"ID", "RetiredAt", "PurgeAt", "ReplacesID", "CreatedAt"}
+	kiểu := reflect.TypeFor[plans.Package]()
+	for i := range kiểu.NumField() {
+		tên := kiểu.Field(i).Name
+		if slices.Contains(hệĐặt, tên) {
+			continue
+		}
+		var mới plans.Package
+		switch v := reflect.ValueOf(&mới).Elem().Field(i); v.Interface().(type) {
+		case string:
+			v.SetString("x")
+		case int, int64:
+			v.SetInt(1)
+		case bool:
+			v.SetBool(true)
+		case []string:
+			v.Set(reflect.ValueOf([]string{"x"}))
+		case *int64:
+			v.Set(reflect.ValueOf(new(int64(1))))
+		default:
+			t.Fatalf("trường %s có kiểu %s, thêm nó vào phép thử", tên, v.Type())
+		}
+		var đổi sổĐổi
+		if đổi.gói(plans.Package{}, mới); len(đổi) != 1 {
+			t.Errorf("đổi %s để lại %q, muốn đúng một ô", tên, đổi)
 		}
 	}
 }

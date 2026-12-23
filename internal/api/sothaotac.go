@@ -110,8 +110,8 @@ func giáSuyLuận(p priceRow) string {
 	return giáSổ(p.ReasoningPerMtok)
 }
 
-// gói so phần đọc được bằng một con số hay một chữ của gói. Đổi dòng hạn mức, model hay
-// nguồn thì sinh gói mới, và sổ nêu mã cả hai gói để mở ra so.
+// gói so mọi trường người vận hành đặt được của gói. Dòng hạn mức và credential nằm ở bảng
+// khác, xem dòngSổ và credentialSổ.
 func (s *sổĐổi) gói(cũ, mới plans.Package) {
 	s.ô("tên", cũ.Name, mới.Name)
 	s.ô("mô tả", cũ.Description, mới.Description)
@@ -128,6 +128,15 @@ func (s *sổĐổi) gói(cũ, mới plans.Package) {
 	s.ô("số lượt mua mỗi user", trầnSổ(cũ.MaxPerUser), trầnSổ(mới.MaxPerUser))
 	s.ô("số suất bán", trầnSổ(cũ.StockTotal), trầnSổ(mới.StockTotal))
 	s.ô("bán tới", hạnSổ(cũ.SellUntil), hạnSổ(mới.SellUntil))
+	s.danhSách("model cho phép", "mọi model", cũ.AllowedModels, mới.AllowedModels)
+	// Nguồn được lưu sau khi bỏ mục trống, nên so đúng dạng được lưu.
+	s.danhSách("nguồn được dùng", "mọi nguồn", plans.NormalizeScopeModels(cũ.AllowedRefs), plans.NormalizeScopeModels(mới.AllowedRefs))
+	s.danhSách("IP cho phép", "mọi IP", cũ.IPAllowlist, mới.IPAllowlist)
+	đặtSẵn := func(từ string) string { return chữSổ(cmp.Or(từ, "mặc định của hệ")) }
+	s.ô("chế độ log", đặtSẵn(cũ.LogMode), đặtSẵn(mới.LogMode))
+	s.ô("cách gán credential", đặtSẵn(cũ.BindingMode), đặtSẵn(mới.BindingMode))
+	s.ô("chiến lược chọn", đặtSẵn(cũ.BindingStrategy), đặtSẵn(mới.BindingStrategy))
+	s.ô("hết gói thì trừ ví", cóKhông(cũ.OverflowToWallet), cóKhông(mới.OverflowToWallet))
 }
 
 func (s *sổĐổi) key(cũ, mới keys.Key) {
@@ -180,6 +189,49 @@ func lượngSổ(n int64, dimension string) string {
 		return tiềnSổ(float64(n))
 	}
 	return sốSổ(float64(n)) + " " + dimension
+}
+
+// dòngSổ viết các dòng hạn mức của gói, mỗi dòng một mục.
+func dòngSổ(windows []plans.Window) []string {
+	out := make([]string, 0, len(windows))
+	for _, w := range windows {
+		dòng := "không giới hạn " + w.Dimension
+		if w.TotalAmount != nil {
+			dòng = lượngSổ(*w.TotalAmount, w.Dimension)
+		}
+		if w.WindowHours > 0 {
+			dòng += " mỗi " + sốSổ(float64(w.WindowHours)) + " giờ"
+		}
+		var phạmVi []string
+		if models := plans.NormalizeScopeModels(w.ScopeModels); len(models) > 0 {
+			phạmVi = append(phạmVi, "chỉ "+strings.Join(models, ", "))
+		}
+		if refs := plans.NormalizeScopeModels(w.ScopeRefs); len(refs) > 0 {
+			phạmVi = append(phạmVi, "nguồn "+strings.Join(refs, ", "))
+		}
+		if len(phạmVi) > 0 {
+			dòng += " (" + strings.Join(phạmVi, " · ") + ")"
+		}
+		out = append(out, dòng)
+	}
+	return out
+}
+
+// credentialSổ viết tập credential của gói, mỗi credential kèm trần một mục.
+func credentialSổ(creds []plans.Credential) []string {
+	out := make([]string, 0, len(creds))
+	for _, c := range creds {
+		chuKỳ, đếm := "trọn đời", "riêng từng người mua"
+		if c.CapWindowHours > 0 {
+			chuKỳ = "mỗi " + sốSổ(float64(c.CapWindowHours)) + " giờ"
+		}
+		if plans.NormalizeScope(c.CapScope) == plans.ScopeShared {
+			đếm = "chung cả đợt bán"
+		}
+		out = append(out, fmt.Sprintf("%s (trần %s %s, %s)", strings.TrimSpace(c.AccountRef),
+			lượngSổ(c.CapAmount, c.CapDimension), chuKỳ, đếm))
+	}
+	return out
 }
 
 // nạpSổ gọi tên một lần dịch ví hay hạn mức theo dấu của nó.
@@ -280,6 +332,14 @@ func chữSổ(từ string) string {
 		return "tự động"
 	case "manual":
 		return "đặt tay"
+	case "cpa":
+		return "để CPA chọn"
+	case "plugin":
+		return "plugin chọn"
+	case "priority":
+		return "theo ưu tiên"
+	case "round-robin":
+		return "chia lượt"
 	case "percent":
 		return "% theo tầng"
 	case "fixed":
