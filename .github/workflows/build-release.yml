@@ -108,18 +108,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Test mở SQLite thật trong thư mục tạm và mỗi lần ghi là một lần đồng bộ
-      # đĩa. Ổ C: của máy Windows chậm tới mức riêng internal/core quá 10 phút,
-      # nên thư mục tạm chuyển sang ổ làm việc của runner.
-      - name: go test trên nền tảng này
-        if: matrix.thu
-        env:
-          TMP: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-        run: go test ./... -count=1 -timeout 20m
-
-      # Máy Windows ARM64 không có sẵn trình biên dịch C cho cgo. Tệp tải về được đối
-      # chiếu mã băm trước khi chạy.
+      # gcc có sẵn trên máy Windows ARM64 là bản x86, nên cả test lẫn bước dựng cần trình
+      # biên dịch này trước. Tệp tải về được đối chiếu mã băm trước khi chạy.
       - name: Trình biên dịch C cho Windows ARM64
         if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
         env:
@@ -131,6 +121,17 @@ jobs:
           echo "$BAM  $cho/$TEN.zip" | sha256sum --check -
           unzip -q "$cho/$TEN.zip" -d "$cho"
           cygpath -w "$cho/$TEN/bin" >> "$GITHUB_PATH"
+          echo "CC=aarch64-w64-mingw32-clang" >> "$GITHUB_ENV"
+
+      # Test mở SQLite thật trong thư mục tạm và mỗi lần ghi là một lần đồng bộ
+      # đĩa. Ổ C: của máy Windows chậm tới mức riêng internal/core quá 10 phút,
+      # nên thư mục tạm chuyển sang ổ làm việc của runner.
+      - name: go test trên nền tảng này
+        if: matrix.thu
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: go test ./... -count=1 -timeout 20m
 
       # Tên tệp và bố cục zip là hợp đồng với trình cài plugin của CPA, nên nằm
       # trong một kịch bản chạy tay được chứ không nằm rải trong tệp này.
