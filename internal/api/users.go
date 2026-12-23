@@ -197,7 +197,11 @@ func usersCreate(a *App, c *Ctx) (any, error) {
 	if errCreate != nil {
 		return nil, errCreate
 	}
-	c.auditUserID, c.auditDetail = user.ID, user.Username
+	c.auditUserID = user.ID
+	c.auditDetail = user.Username + ", vai trò " + chữSổ(user.Role) + ", chế độ ví " + chữSổ(user.WalletMode)
+	if user.CreditLimit != 0 {
+		c.auditDetail += ", hạn mức nợ " + tiềnSổ(float64(user.CreditLimit))
+	}
 	return map[string]any{"user": rowOfUser(user)}, nil
 }
 

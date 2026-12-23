@@ -36,6 +36,7 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 	app.Secret = make([]byte, 32)
 	seedRequest(t, app.DB)
 	gieoCredential(t, app, "kiro-1", "kiro")
+	gieoCredential(t, app, "kiro-2", "kiro")
 	seedBase(t, app.DB, "models.dev", "gia-nen", 1, 2, 1)
 	cổng, err := portal.StartWith(app.DB, portal.Config{Listen: "127.0.0.1:0"})
 	if err != nil {
@@ -151,8 +152,12 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 	// Người dùng.
 	body = gọi("POST", "/users", `{"username":"nguoimoi","password":"mat-khau-thu"}`)
 	người := mã(body, "user", "id")
-	if r := dòngCuối(t, app); r.UserID != người || r.Detail != "POST /users: nguoimoi" {
+	if r := dòngCuối(t, app); r.UserID != người || r.Detail != "POST /users: nguoimoi, vai trò người dùng, chế độ ví trả trước" {
 		t.Errorf("tạo người dùng để lại dòng sổ %+v", r)
+	}
+	body = gọi("POST", "/users", `{"username":"quantri2","password":"mat-khau-thu","role":"admin","wallet_mode":"postpaid","credit_limit":1000000000}`)
+	if r := dòngCuối(t, app); r.UserID != mã(body, "user", "id") || r.Detail != "POST /users: quantri2, vai trò quản trị, chế độ ví trả sau, hạn mức nợ $1.000" {
+		t.Errorf("tạo quản trị trả sau để lại dòng sổ %+v", r)
 	}
 	canh("POST", "/users/update", `{"id":"`+người+`","wallet_mode":"postpaid","credit_limit":20000000,"role":"user"}`,
 		"chế độ ví trả trước → trả sau; hạn mức nợ $0 → $20", người, "")
@@ -193,7 +198,12 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 	canh("POST", "/keys/renew", `{"key_id":"`+key+`","expires_at":`+strconv.FormatInt(hạn, 10)+`,"replenish":[{"id":"`+dòng+`","amount":2000000}],"extend_plans":[{"group_id":"`+nhóm+`","days":7}]}`,
 		"hạn key không hạn → "+hạnSổ(hạn)+"; gói "+nhóm+" dời 7 ngày; nạp $2 (dòng "+dòng+")", "", key)
 	canh("DELETE", "/keys/packages?key_id="+key+"&group_id="+nhóm, "", "bỏ gói "+nhóm, "", key)
-	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[{"account_ref":"kiro-1","enabled":true}]}`, "gán 1 credential, 1 đang bật", "", key)
+	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[{"account_ref":"kiro-1","enabled":true}]}`, "gán 1 credential, 1 đang bật: kiro-1", "", key)
+	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[{"account_ref":"kiro-2","enabled":true},{"account_ref":"kiro-1","enabled":false}]}`,
+		"gán 2 credential, 1 đang bật: kiro-2", "", key)
+	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[{"account_ref":"kiro-1","enabled":true,"priority":1},{"account_ref":"kiro-2","enabled":true}]}`,
+		"gán 2 credential, 2 đang bật: kiro-2, kiro-1", "", key)
+	canh("POST", "/keys/bindings", `{"key_id":"`+key+`","bindings":[]}`, "gán 0 credential, 0 đang bật", "", key)
 
 	// Trang của key đọc được cả lần nạp hạn mức lẫn lần tạo.
 	var trang struct {
