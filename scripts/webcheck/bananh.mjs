@@ -29,6 +29,11 @@ for (const rong of [1280, 1440, 390]) {
   for (const trang of ['dashboard', 'keys', 'users', 'packages', 'pricing', 'apis', 'logs', 'system']) {
     await p.evaluate(t => navigate(t), trang);
     await p.waitForTimeout(700);
+    // Số lớn như hệ chạy lâu ngày: bản sao dữ liệu nhỏ không lộ chỗ tràn.
+    if (trang === 'dashboard') await p.evaluate(() => {
+      document.querySelector('.hero-title').firstChild.data = '112,338,189,631 tokens served';
+      document.querySelector('.hero-figure').textContent = '$112,345.6789';
+    });
     const d = await doBoCuc(p);
     if (d.tran > 1 || d.de > 0 || d.khuat > 1) xau.push(trang + ' ' + JSON.stringify(d));
   }

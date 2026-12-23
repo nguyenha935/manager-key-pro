@@ -427,6 +427,8 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .live i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
 .live.idle{color:var(--text-tertiary)}.live.idle i{background:var(--text-quaternary);box-shadow:none}
 .hero-figure{font:600 52px/1.05 var(--font-mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+/* Màn điện thoại: số tiền năm chữ số và số token mười hai chữ số vẫn nằm gọn trong khung. */
+@media (max-width:480px){.hero .hero-title{font-size:min(40px,9.4vw)}.hero .hero-figure{font-size:min(40px,9vw)}}
 .hero-panel-meta{font:500 12px var(--font-mono);color:var(--text-secondary)}
 .ratio-bar{display:flex;gap:2px;height:6px;margin-top:8px;border-radius:3px;overflow:hidden}
 .ratio-bar i{min-width:4px;display:block}
