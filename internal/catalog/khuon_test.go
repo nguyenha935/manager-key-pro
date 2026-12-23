@@ -131,6 +131,30 @@ func TestHoiModelTheoKhuonMoi(t *testing.T) {
 	}
 }
 
+// TestHoiModelKhiCPANgheMotDiaChi: CPA gắn vào một địa chỉ riêng thì 127.0.0.1 không có ai
+// nghe. Hỏi sai chỗ là bảng model trống mà không báo gì cho người vận hành.
+func TestHoiModelKhiCPANgheMotDiaChi(t *testing.T) {
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("máy không có IPv6: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"m1","owned_by":"x"}]}`)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	for tên, tệp := range map[string]string{
+		"khuôn cũ":  "host: '::1'\nport: %d\napi-keys: [k]\n",
+		"khuôn mới": "server:\n  host: '::1'\n  port: %d\naccess:\n  api-keys: [k]\n",
+	} {
+		path := writeFile(t, t.TempDir(), "config.yaml", fmt.Sprintf(tệp, port))
+		if models, err := fetchServedModels(context.Background(), path); err != nil || len(models) != 1 {
+			t.Errorf("%s: %+v, %v", tên, models, err)
+		}
+	}
+}
+
 // TestHoiModelKhiCPABatHTTPS: CPA tự bật HTTPS thì cổng của nó không nói HTTP nữa, và
 // chứng chỉ cấp cho tên miền công khai. Đọc được ở cả hai khuôn cấu hình.
 func TestHoiModelKhiCPABatHTTPS(t *testing.T) {

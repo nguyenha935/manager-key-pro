@@ -5272,22 +5272,24 @@ async function liveMark(model, on){
 let _guideSnips = {};
 function originOf(u){ try { return new URL(u).origin; } catch(e){ return String(u||'').replace(/\/+$/, ''); } }
 function hostnameOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
-function apiAddressRow(p, apiPort, s){
+/* Đường dẫn trang người dùng đang phục vụ. Trang nằm ở gốc thì máy chủ báo rỗng. */
+const duongTrang = p => p.running ? (p.path || '/') : '/user';
+function apiAddressRow(p, apiPort, apiAddr, s){
   const mode = p.tunnel_mode || 'off';
   let url = '', note = '';
   if (!apiPort) note = 'Chưa đọc được cổng API vì chưa tìm thấy config.yaml của CPA (tab Đường dẫn).';
-  else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+(p.path||'/user')+' về trang người dùng, mọi đường khác về CPA.'; }
+  else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+duongTrang(p)+' về trang người dùng, mọi đường khác về CPA.'; }
   else if (mode === 'quick') note = 'Đường hầm nhanh chỉ công bố trang người dùng, không công bố API. Khách cần một tên miền cho API, xem hướng dẫn bên dưới.';
-  else { url = 'http://<IP máy chủ>:'+apiPort+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
+  else { url = 'http://'+(/^127\./.test(apiAddr||'127.') ? '<IP máy chủ>:'+apiPort : apiAddr)+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
   return sectionHead('Địa chỉ API cho khách', '', '', '', 'ok', true)
     + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">'+esc(note)+' Đây là base URL khách điền vào client, kèm key do plugin cấp.</span>';
 }
-function portalGuide(p, apiPort, s){
+function portalGuide(p, apiPort, apiAddr, s){
   const domain = hostnameOf(s.portal_public_url) || 'api.example.com';
-  const port = apiPort || 8317;
+  const port = apiPort || 8317, api = apiAddr || '127.0.0.1:'+port;
   const portalPort = (String(p.addr||'').match(/:(\d+)$/) || [])[1] || '8788';
-  const path = p.path || '/user';
+  const path = duongTrang(p);
   const atRoot = path === '/';
   const re = '^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|$)';
   const mode = p.tunnel_mode || 'off';
@@ -5296,9 +5298,9 @@ function portalGuide(p, apiPort, s){
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain,
     cfSvc: 'sudo cloudflared service install\nsudo systemctl restart cloudflared',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://'+api+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy '+api+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://'+api+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     nginxCmd: 'sudo nginx -t && sudo systemctl reload nginx\nsudo certbot --nginx -d '+domain,
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
@@ -5371,7 +5373,7 @@ async function sysPortal(s){
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
     + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
-    + apiAddressRow(p, r.api_port, s)
+    + apiAddressRow(p, r.api_port, r.api_addr, s)
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
     + '<div class="card pubcard">'
     + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
@@ -5379,7 +5381,7 @@ async function sysPortal(s){
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
     + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
-    + portalGuide(p, r.api_port, s)
+    + portalGuide(p, r.api_port, r.api_addr, s)
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
     + '<div class="card card-pad"><p class="sub" style="font-size:12.5px;margin-bottom:10px">Cùng bảng log với trang admin nhưng user chỉ thấy các cột được tick. Credential, IP và Lệch host không bao giờ rời máy chủ.</p>'
     + '<div class="colmenu-list" id="uc-list">'+LOG_COLS.filter(c => USER_COL_IDS.includes(c.id)).map(c => '<label class="'+(on.has(c.id)?'on':'')+'"><input type="checkbox" value="'+c.id+'"'+(on.has(c.id)?' checked':'')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked)">'+c.title+'</label>').join('')+'</div>'

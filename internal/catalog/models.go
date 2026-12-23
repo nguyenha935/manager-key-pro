@@ -54,6 +54,7 @@ type Model struct {
 // hostServeConfig là những trường cần đọc thêm từ config.yaml, theo tên khoá của
 // khuôn cũ mà hostcfg.Read đưa mọi tệp về.
 type hostServeConfig struct {
+	Host    string   `yaml:"host"`
 	Port    int      `yaml:"port"`
 	APIKeys []string `yaml:"api-keys"`
 	TLS     struct {
@@ -62,8 +63,8 @@ type hostServeConfig struct {
 }
 
 // loopbackTLS gọi chính máy chủ CPA khi nó tự bật HTTPS. Chứng chỉ ấy cấp cho tên
-// miền công khai, không cho 127.0.0.1, nên không kiểm được tên; địa chỉ gọi là hằng
-// loopback, không ra khỏi máy.
+// miền công khai, không cho địa chỉ gọi, nên không kiểm được tên; địa chỉ gọi là nơi CPA
+// đang nghe trên chính máy này, không ra khỏi máy.
 var loopbackTLS = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
 // hostModel là một mục trong câu trả lời /v1/models.
@@ -175,13 +176,12 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 	callCtx, cancel := context.WithTimeout(ctx, modelFetchTimeout)
 	defer cancel()
 
-	// Loopback: request không bao giờ ra khỏi máy, nên api-key không đi đâu
-	// khác.
+	// Gọi tới địa chỉ CPA đang nghe trên chính máy này, nên api-key không ra khỏi máy.
 	scheme, client := "http", http.DefaultClient
 	if cfg.TLS.Enable {
 		scheme, client = "https", loopbackTLS
 	}
-	url := fmt.Sprintf("%s://127.0.0.1:%d/v1/models", scheme, port)
+	url := scheme + "://" + hostcfg.LocalAddr(cfg.Host, port) + "/v1/models"
 	req, errReq := http.NewRequestWithContext(callCtx, http.MethodGet, url, nil)
 	if errReq != nil {
 		return nil, errReq

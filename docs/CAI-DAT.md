@@ -170,7 +170,8 @@ sudo systemctl restart cloudflared
 Tạo bản ghi DNS A trỏ về IP máy chủ, chỉ mở cổng 80 và 443. Không mở thẳng 8317
 hay 8788. Các mẫu dưới đây gọi CPA bằng HTTP trên chính máy; CPA tự bật HTTPS
 (`server.tls.enable`) thì đổi `http://127.0.0.1:8317` thành `https://` và cho proxy bỏ
-qua tên trong chứng chỉ.
+qua tên trong chứng chỉ. CPA chỉ nghe ở một địa chỉ riêng (`server.host`) thì thay
+`127.0.0.1:8317` bằng địa chỉ ấy; mẫu trong trang quản trị đã điền sẵn.
 
 ```caddyfile
 api.example.com {

@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 )
@@ -25,10 +26,10 @@ func portalAdminRoutes(app *App) []Route {
 func portalStatus(a *App, c *Ctx) (any, error) {
 	server := portal.Current()
 	status := server.Status()
-	// Cổng API của CPA đọc từ config.yaml đã tìm thấy: hướng dẫn tunnel dựng
-	// mẫu cấu hình bằng số thật của máy này. 0 khi chưa tìm thấy tệp.
+	// Cổng API và địa chỉ gọi nó từ chính máy này, đọc từ config.yaml đã tìm thấy: hướng
+	// dẫn tunnel dựng mẫu cấu hình bằng số thật. 0 và rỗng khi chưa tìm thấy tệp.
 	return map[string]any{"portal": status, "listening": server != nil, "fault": a.PortalFault,
-		"api_port": hostpath.Current().Port}, nil
+		"api_port": hostpath.Current().Port, "api_addr": hostcfg.ServerAddr(hostpath.Path())}, nil
 }
 
 // portalTunnel bật tắt đường hầm và ghi lựa chọn đó vào bảng cài đặt.

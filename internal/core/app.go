@@ -591,13 +591,14 @@ func (a *App) measureRatios() {
 		len(state.OpeningFactors))
 }
 
-// hostPortOpen thử mở một kết nối tới cổng loopback của máy chủ.
+// hostPortOpen thử mở một kết nối tới cổng API của máy chủ. Không biết cổng thì coi như đã
+// mở: chờ cũng vô nghĩa, và làm tươi danh mục ngay vẫn tốt hơn không làm gì.
 //
 // Chỉ cần biết cổng đã nghe hay chưa, nên không gửi yêu cầu nào: một yêu cầu
 // thật cần khoá API và sẽ ghi một dòng từ chối vào nhật ký máy chủ mỗi hai
 // giây.
 func (a *App) hostPortOpen() bool {
-	addr := hostLoopbackAddr(hostpath.Path())
+	addr := hostcfg.ServerAddr(hostpath.Path())
 	if addr == "" {
 		return true
 	}
@@ -929,25 +930,4 @@ func (a *App) ghiMãTừChối(requestID, keyHash, model string, code outcome.Co
 		return
 	}
 	a.Engine.NoteSchedulerRefusalByKey(key.ID, model, code)
-}
-
-// hostLoopbackAddr trả địa chỉ loopback của máy chủ, rỗng khi không đọc được.
-//
-// Rỗng nghĩa là bỏ qua phép chờ: không biết cổng thì chờ cũng vô nghĩa, và làm
-// tươi danh mục ngay vẫn tốt hơn không làm gì.
-//
-// Bản trước tìm dòng "port:" đầu tiên bằng biểu thức chính quy để khỏi phải biết
-// hình dạng tệp. Từ CPA 8 cổng nằm trong "server", và dòng "port:" đầu tiên của
-// tệp không còn chắc là cổng của máy chủ; hostcfg mới là nơi biết hình dạng đó.
-func hostLoopbackAddr(configPath string) string {
-	if configPath == "" {
-		return ""
-	}
-	var cfg struct {
-		Port int `yaml:"port"`
-	}
-	if err := hostcfg.Read(configPath, &cfg); err != nil || cfg.Port <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("127.0.0.1:%d", cfg.Port)
 }
