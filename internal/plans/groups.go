@@ -27,6 +27,18 @@ type Group struct {
 	Members   []KeyPackage
 }
 
+// RPM là số lượt mỗi phút của một nhóm gói, 0 là không đặt. Mọi dòng của một grant chép
+// cùng một con số lúc gắn; lấy số nhỏ nhất khác 0 cho chắc trên dữ liệu sửa tay.
+func (g Group) RPM() int {
+	rpm := 0
+	for _, m := range g.Members {
+		if m.PkgRPM > 0 && (rpm == 0 || m.PkgRPM < rpm) {
+			rpm = m.PkgRPM
+		}
+	}
+	return rpm
+}
+
 // HasRoomAt báo mọi dòng trong nhóm còn chỗ tại now. Đây là vế phép VÀ ở dạng
 // thuần số; hạn chót do BlockingLine xét.
 func (g Group) HasRoomAt(now int64) bool {

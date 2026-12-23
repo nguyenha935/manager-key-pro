@@ -17,6 +17,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
 	"github.com/nguyenha935/manager-key-pro/internal/scheduler"
@@ -686,6 +687,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error": map[string]any{"type": code, "message": message},
+		"error": map[string]any{"type": code, "message": ngonngu.Khách(message)},
 	})
 }

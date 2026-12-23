@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 )
 
 // HÀM VẼ ĐỌC TRƯỜNG NÀO THÌ BẢN ĐỒ CỘT PHẢI KHAI ĐÚNG TRƯỜNG ẤY.
@@ -129,7 +131,7 @@ func trườngCủaHàm(trang string) map[string]map[string]bool {
 }
 
 func TestMoiCotKhaiDuTruongHamVeDoc(t *testing.T) {
-	trang := pageWithLabels()
+	trang := pageWithLabels(ngonngu.Việt)
 	khối := trang[strings.Index(trang, "const LOG_COLS = ["):]
 	khối = khối[:strings.Index(khối, "\n];")]
 	if len(khối) < 200 {

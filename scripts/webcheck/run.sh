@@ -49,6 +49,10 @@ if [ -f internal/portal/portal.html ]; then
 	node --check "$out/portal.js"
 	echo "   trang người dùng: $(wc -l < "$out/portal.js") dòng, cú pháp hợp lệ"
 fi
+go run ./scripts/webcheck/bananh "$out"
+node --check "$out/admin.en.js"
+node --check "$out/portal.en.js"
+echo "   bản tiếng Anh của cả hai trang: cú pháp hợp lệ"
 
 say "không trang nào được tải tài nguyên từ mạng"
 # Trang phục vụ từ chính tiến trình plugin, và máy chủ đó không ra được internet

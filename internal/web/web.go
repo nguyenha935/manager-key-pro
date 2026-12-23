@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/config"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/webshared"
 )
@@ -43,17 +44,11 @@ const (
 	// Thay lúc phục vụ chứ không để trang hỏi máy chủ: một lượt hỏi thêm nghĩa
 	// là nhãn hiện sai vài trăm mili giây rồi mới nhảy sang số đúng.
 	verPlaceholder = "/*__VERSION__*/'0.0.0-dev'"
-	// bgPlaceholder là chỗ khối CSS của ảnh nền được thay vào.
-	//
-	// Nó nằm trong khối style chứ không do trang tự đặt sau khi hỏi máy chủ:
-	// một lượt hỏi thêm nghĩa là trang hiện nền cũ vài trăm mili giây rồi mới
-	// nhảy sang nền mới, và cú nhảy ấy nhìn như một lỗi.
-	bgPlaceholder = "/*__BGSTYLE__*/"
 )
 
 var (
 	adminOnce sync.Once
-	adminPage []byte
+	adminPage map[string][]byte
 )
 
 // SharedJS trả lớp hàm dùng chung. Thân nó đã chuyển sang gói webshared vì
@@ -63,27 +58,19 @@ func SharedJS() string { return webshared.JS() }
 // sharedCSSPlaceholder là chỗ khối CSS dùng chung được thay vào.
 const sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
 
-// AdminHTML trả trang quản trị đã nhúng hai phần là hằng số của bản dựng.
+// AdminHTML trả trang quản trị bằng một thứ tiếng, đã nhúng mọi phần là hằng số của bản dựng.
 //
 // Phép thay chạy một lần: cả hai phần không đổi lúc chạy, nên dựng lại trang ở
 // mỗi lần mở chỉ tốn việc mà không đổi kết quả.
-func AdminHTML() []byte {
+func AdminHTML(ngữ string) []byte {
 	adminOnce.Do(func() {
 		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
 		page = strings.Replace(page, sharedCSSPlaceholder, webshared.CSS(), 1)
 		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
 		page = strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
-		adminPage = []byte(page)
+		adminPage = map[string][]byte{ngonngu.Việt: []byte(page), ngonngu.Anh: []byte(ngonngu.Trang(page))}
 	})
-	return adminPage
-}
-
-// AdminHTMLWithBackground là AdminHTML cộng khối CSS của ảnh nền.
-//
-// Phần này KHÔNG đệm được cùng phần trên: nó là cài đặt người vận hành đổi
-// được lúc đang chạy, và một bản đệm sẽ giữ cái nền cũ tới lần khởi động sau.
-func AdminHTMLWithBackground(style string) []byte {
-	return []byte(strings.Replace(string(AdminHTML()), bgPlaceholder, style, 1))
+	return adminPage[ngonngu.ChuẩnHoá(ngữ)]
 }
 
 // APIPaths trả mọi đường dẫn API mà trang quản trị gọi tới.

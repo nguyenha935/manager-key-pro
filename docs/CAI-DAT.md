@@ -11,7 +11,7 @@ của máy đang chạy, nên ưu tiên đọc ở đó.
 ## 1. Cài plugin
 
 Cần CLIProxyAPI 8.1.2 trở lên, **bản có plugin**: tệp tải về không mang đuôi `_no-plugin`. Có gói
-cho Linux (amd64, arm64), macOS (arm64, amd64) và Windows (amd64).
+cho Linux (amd64, arm64), macOS (arm64, amd64) và Windows (amd64, arm64).
 
 ### Bước 1: khoá của CPA
 
@@ -105,10 +105,13 @@ Chọn một cách:
   ```
 
   và khởi động lại CPA. macOS dùng `.dylib` trong `plugins/darwin/<kiến trúc>/`, Windows dùng `.dll`
-  trong `plugins/windows/amd64/`.
+  trong `plugins/windows/<kiến trúc>/`. Kiến trúc là `amd64` hoặc `arm64`.
 
 Plugin đã nạp thì trang quản trị nằm ở mục **Manager Key Pro** trong menu của trang quản
 lý CPA (`http://<máy chủ>:8317/management.html`).
+
+Hai trang có tiếng Anh và tiếng Việt, đổi bằng nút ở góc phải thanh trên cùng. Thứ tiếng mặc định của
+trang người dùng, của câu lỗi trả cho trình khách và của tin bot Telegram chọn ở **Hệ thống · Cài đặt**.
 
 ## 2. Đường dẫn
 

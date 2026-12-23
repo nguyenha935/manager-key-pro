@@ -17,7 +17,8 @@ import { join, resolve } from 'node:path';
 
 const { chromium } = createRequire(resolve(process.env.PLAYWRIGHT_ROOT, 'package.json'))('playwright');
 
-const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/';
+// Tệp trang bản tiếng Việt: mọi câu các phép kiểm dưới đây tìm đều viết bằng tiếng Việt.
+const ADMIN = 'http://127.0.0.1:18317/plugins/manager-key-pro/vi.html';
 const ROOT = process.env.MKPDEV_ROOT || '/tmp/mkpdev-data';
 const CFG = join(ROOT, 'cpa-config-nha-cung-cap.yaml');
 writeFileSync(CFG, [

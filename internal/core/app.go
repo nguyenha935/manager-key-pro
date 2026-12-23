@@ -280,6 +280,10 @@ func (a *App) Boot(cfg config.Config) error {
 		log.Printf("[mkp] %s", note)
 	}
 
+	if errNgữ := api.ÁpNgônNgữ(a.DB); errNgữ != nil {
+		log.Printf("[mkp] %v", errNgữ)
+	}
+
 	a.booted = true
 	a.nay = đờiMới()
 	a.làmTươi(a.nay)

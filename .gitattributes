@@ -1,0 +1,6 @@
+# Hai trang và từ điển nhúng thẳng vào thư viện, và bản tiếng Anh thay từng đoạn mã nguyên văn:
+# để git trên Windows đổi xuống dòng thành CRLF là phép thay hụt.
+* text=auto eol=lf
+*.jpg binary
+*.gif binary
+*.png binary

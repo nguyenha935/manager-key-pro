@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 )
 
@@ -15,7 +16,7 @@ import (
 // tám mã cũ và bảng viết tay không biết điều đó. Giờ chỉ có một bảng, sinh từ
 // gói phân loại kết quả và thay vào lúc phục vụ.
 func TestBangDichNhungVaoTrang(t *testing.T) {
-	page := string(AdminHTML())
+	page := string(AdminHTML(ngonngu.Việt))
 	if strings.Contains(page, errCodesPlaceholder) {
 		t.Fatal("chỗ dành cho bảng dịch chưa được thay")
 	}
@@ -49,7 +50,7 @@ func TestBangDichNhungVaoTrang(t *testing.T) {
 // chỉ khác bộ cột đang bật. Thiếu một cột thì một phần số liệu biến mất khỏi
 // mọi màn hình cùng lúc mà không ai báo.
 func TestCotNhatKyDayDu(t *testing.T) {
-	page := string(AdminHTML())
+	page := string(AdminHTML(ngonngu.Việt))
 	for _, col := range []string{
 		"Thời điểm", "Key", "User", "Model", "Nhà cung cấp", "Credential", "Kết quả",
 		"Lượt gọi", "Độ trễ", "TTFT", "Token/s", "Vào", "Ra", "Suy luận", "Đọc cache",
@@ -70,7 +71,7 @@ func TestCotNhatKyDayDu(t *testing.T) {
 
 // TestTrangCoDuManHinh canh rằng mọi màn hình đã kiểm kê đều có mặt.
 func TestTrangCoDuManHinh(t *testing.T) {
-	page := string(AdminHTML())
+	page := string(AdminHTML(ngonngu.Việt))
 	for _, screen := range []string{
 		"dashboard", "keys", "key", "users", "packages", "pricing", "logs", "system",
 	} {
@@ -86,7 +87,7 @@ func TestTrangCoDuManHinh(t *testing.T) {
 // vẫn là HTML hợp lệ, chỉ mất sạch giao diện. Không phép kiểm nào khác thấy
 // được điều đó, nên nó cần phép kiểm riêng.
 func TestTrangCoKhoiCSSDungChung(t *testing.T) {
-	page := string(AdminHTML())
+	page := string(AdminHTML(ngonngu.Việt))
 	if strings.Contains(page, sharedCSSPlaceholder) {
 		t.Error("trang còn nguyên chỗ dành sẵn cho khối CSS")
 	}
@@ -110,7 +111,7 @@ func TestTrangKhongTaiGiTuMang(t *testing.T) {
 	// NGOẠI LỆ DUY NHẤT, đúng ngoại lệ đã khai ở scripts/webcheck/run.sh: thẻ <a>
 	// mở t.me là liên kết người dùng BẤM (danh tính Telegram), không phải tài
 	// nguyên trang tự tải. Hai bản của cùng một luật phải cùng một ngoại lệ.
-	page := strings.ReplaceAll(string(AdminHTML()), `<a href="https://t.me/`, "")
+	page := strings.ReplaceAll(string(AdminHTML(ngonngu.Việt)), `<a href="https://t.me/`, "")
 	for _, pattern := range []string{`src="http`, `href="http`, `@import`, `//cdn.`} {
 		if strings.Contains(page, pattern) {
 			t.Errorf("trang tham chiếu tài nguyên ngoài: %q", pattern)

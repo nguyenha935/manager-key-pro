@@ -77,9 +77,14 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .nav-tab.on{color:var(--ink)}
 .nav-tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--ink);border-radius:99px}
 .nav-health{justify-self:end;display:inline-flex;align-items:center;gap:8px;font:600 11px var(--font-mono);color:var(--text-secondary);white-space:nowrap}
+.nut-ngu{font:700 11px var(--font-mono);letter-spacing:.04em}
+.nav-phai{justify-self:end;display:inline-flex;align-items:center;gap:8px;min-width:0}
 .nav-health i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+/* Màn hẹp hơn chỗ cần cho tám tab: tình trạng rút về một chấm, chữ nằm ở chú giải. Khi có
+   lỗi thì chữ hiện lại và dải tab tự cuộn. */
+@media (min-width:901px) and (max-width:1560px){.nav{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.nav-tabs{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}.nav-tab{padding:0 11px}.nav-health[id]:not(:has(.bad)){font-size:0;gap:0}}
 .nav-health i.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
-.shell{max-width:1180px;margin:0 auto;padding:26px 24px 64px}
+.shell{max-width:1280px;margin:0 auto;padding:26px 24px 64px}
 .masthead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end;margin-bottom:20px}
 .eyebrow{margin:0 0 6px;color:var(--text-tertiary);font:700 11px/1.2 var(--font-mono);letter-spacing:.13em;text-transform:uppercase}
 .masthead h1{font-size:40px;line-height:1;letter-spacing:-.04em;font-weight:750;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
@@ -205,6 +210,10 @@ input[type=file]{font-size:12px}
 .toggle input:checked+span{background:var(--ok)}
 .toggle input:checked+span::after{transform:translateX(16px)}
 .tbl{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+/* Thanh cuộn luôn hiện khi bảng rộng hơn khung: macOS giấu thanh cuộn, nên thiếu nó thì
+   cột bên phải mất mà không gì nói ra. Cột nút bấm đứng yên khi cuộn ngang. */
+.tbl::-webkit-scrollbar{width:9px;height:9px}
+.tbl::-webkit-scrollbar-thumb{background:var(--line-strong);border:2px solid var(--paper);border-radius:99px}
 /* Bảng cuộn: cao đủ khoảng sáu dòng rồi cuộn trong khung. Đầu bảng đã
    position:sticky nên nó tự dính theo khung này. */
 .tbl.scroll{max-height:248px}
@@ -225,6 +234,9 @@ td.so-chitiet{min-width:240px}
 td.so-ip{min-width:120px}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:color-mix(in srgb,var(--bg-primary) 55%,transparent)}
+.tbl td:last-child:has(.row-actions){position:sticky;right:0;background:var(--paper)}
+.tbl tr:hover td:last-child:has(.row-actions){background:color-mix(in srgb,var(--bg-primary) 55%,var(--paper))}
+.tbl:has(td:last-child .row-actions) th:last-child{right:0;z-index:2}
 tr.expanded td{background:var(--ok-soft)}
 tr.sub td{white-space:normal;background:color-mix(in srgb,var(--bg-primary) 40%,transparent);padding-top:5px;padding-bottom:5px;font-size:11.5px;color:var(--text-secondary)}
 tr.click{cursor:pointer}
@@ -404,7 +416,8 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .hero{position:relative;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr);gap:48px;align-items:center;padding:6px 0 22px}
 .hero-title{font-size:54px;line-height:1.06;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
-.hero-meta{font:500 13px var(--font-mono);letter-spacing:.02em;color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-top:12px}
+.hero-meta{font:500 13px/1.65 var(--font-mono);letter-spacing:.02em;color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-top:12px}
+#hero-last{display:inline-block;white-space:nowrap}
 .hero-meta a,.hero-split a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
 .hero-actions{display:flex;gap:10px;align-items:center;margin-top:16px}
 .hero-panel{display:flex;flex-direction:column;gap:8px;padding:26px;border-radius:18px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow)}
@@ -414,6 +427,8 @@ td.empty{padding:28px 16px;text-align:center;color:var(--text-tertiary);white-sp
 .live i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
 .live.idle{color:var(--text-tertiary)}.live.idle i{background:var(--text-quaternary);box-shadow:none}
 .hero-figure{font:600 52px/1.05 var(--font-mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+/* Màn điện thoại: số tiền năm chữ số và số token mười hai chữ số vẫn nằm gọn trong khung. */
+@media (max-width:480px){.hero .hero-title{font-size:min(40px,9.4vw)}.hero .hero-figure{font-size:min(40px,9vw)}}
 .hero-panel-meta{font:500 12px var(--font-mono);color:var(--text-secondary)}
 .ratio-bar{display:flex;gap:2px;height:6px;margin-top:8px;border-radius:3px;overflow:hidden}
 .ratio-bar i{min-width:4px;display:block}

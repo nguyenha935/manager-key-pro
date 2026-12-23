@@ -1,5 +1,33 @@
 # Nhật ký thay đổi
 
+## 1.5.0
+
+### Thêm
+
+- **Tiếng Anh cho cả hai trang.** Nút EN / VI ở góc phải thanh trên cùng đổi thứ tiếng của người đang
+  xem. Thứ tiếng mặc định của trang người dùng, của câu lỗi trả cho trình khách và của tin bot Telegram
+  chọn ở Hệ thống · Cài đặt (`ui_language`). Hệ đang chạy giữ tiếng Việt, bản cài mới dùng tiếng Anh.
+- **Gói cho Windows ARM64.**
+- **Hỏi lại trước khi mua gói**, nói rõ số tiền trừ và số dư còn lại.
+- Tài liệu cài đặt và trang giới thiệu bản tiếng Anh.
+
+### Đổi
+
+- **Trang quản trị là tệp tĩnh.** Đường `/v0/resource/plugins/manager-key-pro/` không còn mang trạng thái
+  nào của hệ; ảnh nền tải lên chỉ đọc được bằng khoá quản trị.
+- Chu kỳ tròn ngày đọc là ngày ("mỗi 7 ngày" thay cho "168 giờ"). Thẻ key ghi tốc độ của gói đang phục vụ
+  khi key không đặt tốc độ riêng.
+- Khung trang quản trị rộng hơn; thanh trên cùng không còn chồng chữ ở màn 1280 điểm; bảng rộng hơn khung
+  có thanh cuộn luôn hiện và cột nút bấm đứng yên.
+
+### Sửa
+
+- **Chế độ log "Chỉ khi lỗi" nay ghi đúng nội dung lượt lỗi.** Trước đây nó không ghi gì.
+- Biểu đồ cột kéo cao theo khung, nên trang rộng không còn khoảng trống dưới biểu đồ.
+- Số tiền âm viết là −$5, không phải $-5. Tên model trong chú giải biểu đồ giữ nguyên chữ thường.
+- Dòng "Host CPA báo" của lượt không có số đối chiếu không còn hiện "Lệch null%".
+- Hộp xoá người dùng nói đúng thứ sẽ mất và thứ còn giữ.
+
 ## 1.4.0
 
 ### Thêm

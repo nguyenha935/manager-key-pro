@@ -46,40 +46,50 @@ type Counts struct {
 
 // deleteProbes là danh sách đếm. Thứ tự này là thứ tự hiện cho người vận hành:
 // tiền trước, rồi vận hành, rồi log.
+//
+// giữ đánh dấu bảng không tham chiếu ai: hàng của nó ở lại sau khi xoá tài khoản.
 var deleteProbes = []struct {
 	label string
 	query string
 	field func(*Counts) *int64
+	giữ   bool
 }{
 	{"dòng sổ cái ví", `SELECT COUNT(1) FROM credit_ledger WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Ledger }},
+		func(c *Counts) *int64 { return &c.Ledger }, true},
 	{"hoa hồng đã nhận", `SELECT COUNT(1) FROM referral_earnings WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.EarningsReceived }},
+		func(c *Counts) *int64 { return &c.EarningsReceived }, false},
 	{"hoa hồng đã sinh cho tuyến trên", `SELECT COUNT(1) FROM referral_earnings WHERE from_user_id = ?`,
-		func(c *Counts) *int64 { return &c.EarningsGiven }},
+		func(c *Counts) *int64 { return &c.EarningsGiven }, false},
 	{"đơn mua gói", `SELECT COUNT(1) FROM orders WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Orders }},
+		func(c *Counts) *int64 { return &c.Orders }, false},
 	{"dòng chốt tiền", `SELECT COUNT(1) FROM settlements WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Settlements }},
+		func(c *Counts) *int64 { return &c.Settlements }, true},
 	{"key đang sở hữu", `SELECT COUNT(1) FROM keys WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Keys }},
+		func(c *Counts) *int64 { return &c.Keys }, false},
 	{"gói gắn vào key", `SELECT COUNT(1) FROM key_packages WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.KeyPackages }},
+		func(c *Counts) *int64 { return &c.KeyPackages }, false},
 	{"request đã ghi", `SELECT COUNT(1) FROM requests WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Requests }},
+		func(c *Counts) *int64 { return &c.Requests }, true},
 	{"phiên đăng nhập", `SELECT COUNT(1) FROM sessions WHERE user_id = ?`,
-		func(c *Counts) *int64 { return &c.Sessions }},
+		func(c *Counts) *int64 { return &c.Sessions }, false},
 	{"người thuộc tuyến dưới", `SELECT COUNT(1) FROM users WHERE referred_by = ?`,
-		func(c *Counts) *int64 { return &c.Downline }},
+		func(c *Counts) *int64 { return &c.Downline }, false},
 }
 
 // Blockers liệt kê các mục khác 0, bằng lời, để cổng hiện thẳng cho người
 // vận hành thấy phải dọn cái gì.
-func (c Counts) Blockers() []string {
-	counts := c
+func (c Counts) Blockers() []string { return append(c.Lost(), c.Kept()...) }
+
+// Lost liệt kê thứ mất theo khi xoá tài khoản, Kept liệt kê thứ ở lại.
+func (c Counts) Lost() []string { return c.liệtKê(false) }
+
+// Kept: xem Lost.
+func (c Counts) Kept() []string { return c.liệtKê(true) }
+
+func (c Counts) liệtKê(giữ bool) []string {
 	out := make([]string, 0, len(deleteProbes))
 	for _, probe := range deleteProbes {
-		if n := *probe.field(&counts); n > 0 {
+		if n := *probe.field(&c); n > 0 && probe.giữ == giữ {
 			out = append(out, fmt.Sprintf("%s: %d", probe.label, n))
 		}
 	}

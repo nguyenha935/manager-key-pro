@@ -3,6 +3,8 @@ package portal
 import (
 	"strings"
 	"testing"
+
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 )
 
 // TestTrangNguoiDungNapLopHamDungChung canh đúng lỗi đã đo được trên bản chạy
@@ -14,7 +16,7 @@ import (
 //
 // Không phép kiểm nào bắt được vì không phép kiểm nào dựng trang đã thay.
 func TestTrangNguoiDungNapLopHamDungChung(t *testing.T) {
-	trang := pageWithLabels()
+	trang := pageWithLabels(ngonngu.Việt)
 
 	if strings.Contains(trang, sharedPlaceholder) {
 		t.Error("chỗ trống của lớp hàm dùng chung chưa được thay")

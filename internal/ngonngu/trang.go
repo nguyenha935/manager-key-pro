@@ -1,0 +1,141 @@
+package ngonngu
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Trang dựng bản tiếng Anh của một trang nhúng sẵn đã thay đủ các chỗ dành sẵn.
+//
+// Chữ trong trang nằm ở hai nơi: giữa các thẻ HTML, và trong chuỗi của JavaScript. Phần mã
+// được đọc bằng một bộ tách chuỗi đủ hiểu chú thích và biểu thức chính quy, nên không phép
+// thay nào chạm tới tên biến hay lời giải thích.
+func Trang(html string) string {
+	html = strings.Replace(html, `<html lang="vi"`, `<html lang="en"`, 1)
+	var b strings.Builder
+	cuối := 0
+	for _, m := range khốiMã.FindAllStringSubmatchIndex(html, -1) {
+		b.WriteString(đổiHTML(html[cuối:m[0]]))
+		b.WriteString(html[m[0]:m[4]])
+		if html[m[2]:m[3]] == "script" {
+			b.WriteString(đổiMã(html[m[4]:m[5]]))
+		} else {
+			b.WriteString(html[m[4]:m[5]])
+		}
+		b.WriteString(html[m[5]:m[1]])
+		cuối = m[1]
+	}
+	b.WriteString(đổiHTML(html[cuối:]))
+	return b.String()
+}
+
+var (
+	khốiMã      = regexp.MustCompile(`(?s)<(script|style)\b[^>]*>(.*?)</(?:script|style)>`)
+	chúThích    = regexp.MustCompile(`(?s)<!--.*?-->`)
+	chỗNgắt     = regexp.MustCompile(`[<>"]|\\n`)
+	đứngTrước   = "(,=:[!&|?{};\n"
+	từĐứngTrước = regexp.MustCompile(`(?:return|typeof)\s*$`)
+)
+
+func đổiHTML(s string) string { return đổiMảnh(chúThích.ReplaceAllString(s, "")) }
+
+func đổiMã(js string) string {
+	t := nạp()
+	for _, đ := range t.Đoạn {
+		js = strings.ReplaceAll(js, đ[0], đ[1])
+	}
+	var b strings.Builder
+	cuối := 0
+	for _, c := range chuỗiCủaMã(js) {
+		b.WriteString(js[cuối:c[0]])
+		b.WriteString(đổiMảnh(js[c[0]:c[1]]))
+		cuối = c[1]
+	}
+	b.WriteString(js[cuối:])
+	return b.String()
+}
+
+// đổiMảnh dịch từng mảnh chữ nằm giữa dấu ngoặc nhọn, dấu nháy kép và dấu xuống dòng.
+func đổiMảnh(s string) string {
+	t := nạp()
+	var b strings.Builder
+	cuối := 0
+	đổi := func(mảnh string) {
+		lõi := strings.TrimSpace(mảnh)
+		en, có := t.Câu[lõi]
+		if !có {
+			en, có = t.Trang[lõi]
+		}
+		if !có || lõi == "" {
+			b.WriteString(mảnh)
+			return
+		}
+		i := strings.Index(mảnh, lõi)
+		b.WriteString(mảnh[:i] + en + mảnh[i+len(lõi):])
+	}
+	for _, m := range chỗNgắt.FindAllStringIndex(s, -1) {
+		đổi(s[cuối:m[0]])
+		b.WriteString(s[m[0]:m[1]])
+		cuối = m[1]
+	}
+	đổi(s[cuối:])
+	return b.String()
+}
+
+// chuỗiCủaMã trả vị trí phần trong của mọi chuỗi trong một đoạn JavaScript.
+func chuỗiCủaMã(s string) [][2]int {
+	var ra [][2]int
+	trước := byte('\n')
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case strings.HasPrefix(s[i:], "//"):
+			if j := strings.IndexByte(s[i:], '\n'); j >= 0 {
+				i += j
+			} else {
+				i = len(s)
+			}
+			continue
+		case strings.HasPrefix(s[i:], "/*"):
+			j := strings.Index(s[i+2:], "*/")
+			if j < 0 {
+				return ra
+			}
+			i += j + 4
+			continue
+		case c == '\'' || c == '"' || c == '`':
+			j := i + 1
+			for j < len(s) && s[j] != c {
+				if s[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			ra = append(ra, [2]int{i + 1, min(j, len(s))})
+			i = j + 1
+			trước = c
+			continue
+		case c == '/' && (strings.IndexByte(đứngTrước, trước) >= 0 || từĐứngTrước.MatchString(s[max(0, i-10):i])):
+			trongLớp := false
+			j := i + 1
+			for ; j < len(s) && (s[j] != '/' || trongLớp); j++ {
+				switch s[j] {
+				case '\\':
+					j++
+				case '[':
+					trongLớp = true
+				case ']':
+					trongLớp = false
+				}
+			}
+			i = j + 1
+			trước = '/'
+			continue
+		}
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			trước = c
+		}
+		i++
+	}
+	return ra
+}

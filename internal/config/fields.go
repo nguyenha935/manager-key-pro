@@ -1,5 +1,7 @@
 package config
 
+import "github.com/nguyenha935/manager-key-pro/internal/ngonngu"
+
 // Version là phiên bản của plugin, và là NƠI DUY NHẤT khai con số ấy.
 //
 // Panel CPA đọc nó qua metadata đăng ký, còn trang quản trị nhận nó qua phép
@@ -9,13 +11,23 @@ package config
 // Đổi ở đây thì phải đổi kèm hai chỗ NGOÀI kho: tag của kho, và trường
 // "version" của mục manager-key-pro trong registry.json ở kho
 // nguyenha935/cliproxy-plugins.
-const Version = "1.4.0"
+const Version = "1.5.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên
 // mỗi Name ở đây phải trùng đúng khoá YAML trong Config. enabled và priority là
 // của CPA: nó tự đọc chúng, plugin thì không.
 func RegistrationMetadata() map[string]any {
+	khai := khaiPlugin()
+	// Panel của CPA không có tiếng Việt, và lúc khai plugin thì chưa mở tệp dữ liệu nên chưa
+	// biết hệ dùng thứ tiếng nào: chữ trong khung cấu hình luôn là tiếng Anh.
+	for _, ô := range khai["ConfigFields"].([]map[string]any) {
+		ô["Description"] = ngonngu.Dịch(ô["Description"].(string))
+	}
+	return khai
+}
+
+func khaiPlugin() map[string]any {
 	return map[string]any{
 		"Name":             "Manager Key Pro",
 		"Version":          Version,

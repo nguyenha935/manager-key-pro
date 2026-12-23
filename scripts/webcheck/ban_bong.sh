@@ -141,6 +141,7 @@ export LI=1
 len scripts/shadow/up.sh
 export LI=0
 "$cay/scripts/shadow/down.sh" >/dev/null 2>&1 || true
+cho_chet "$pid"
 canh "CPA lì: tiến trình" "$(song "$pid")" chết
 
 # Hỏng trước khi có tiến trình thì bản sao dữ liệu, lúc ấy còn nguyên khoá, không ở lại.

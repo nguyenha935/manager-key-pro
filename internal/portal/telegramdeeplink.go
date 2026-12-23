@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -331,7 +332,7 @@ func (s *Server) telegramUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"method":  "sendMessage",
 		"chat_id": m.Chat.ID,
-		"text":    câu,
+		"text":    ngonngu.Khách(câu),
 	})
 }
 

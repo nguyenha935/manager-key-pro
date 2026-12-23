@@ -86,7 +86,9 @@ const $ = s => document.querySelector(s);
 const jsArg = v => Shared.jsArg(v);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const fmtInt = Shared.fmtInt;
-const money = n => '$' + Shared.fmtMicro(n);
+const money = Shared.money;
+/* Khách tự chọn thứ tiếng; máy chủ đọc cookie này để trả đúng bản trang và đúng câu lỗi. */
+function chonNgu(ngu){ document.cookie = 'mkp_ngu='+ngu+';path=/;max-age=31536000;samesite=lax'; location.reload(); }
 /* Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ đúng hành vi cũ, vì đó
  * là thứ nhãn trục biểu đồ và ô tóm tắt token đang dùng. Truyền 0 cho những chỗ
  * chật hơn nữa: nhãn đệm cạnh số tổng token, nơi "243,3k" vẫn dài hơn cần.
@@ -105,7 +107,7 @@ const metricLabel = Shared.metricLabel;
 const fmtClock = Shared.fmtClock;
 const fmtMs = v => { const n = Number(v||0); if (!n || n < 0) return ''; return n < 1000 ? n+' ms' : (n/1000).toFixed(1)+' s'; };
 const pad2 = Shared.pad2;
-function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
+function fmtFull(ts){ if (!ts) return ''; const d = new Date(Number(ts)); return Shared.ngayDu(d)+' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()); }
 const fmtShortDate = Shared.fmtShortDate;
 const fmtDay = Shared.fmtDay;
 function timeAgoText(ts){ if (!ts) return '-'; const d = Math.max(0, Math.floor((Date.now()-Number(ts))/1000)); if (d < 5) return 'Vừa xong'; if (d < 60) return d+' giây trước'; if (d < 3600) return Math.floor(d/60)+' phút trước'; if (d < 86400) return Math.floor(d/3600)+' giờ trước'; return Math.floor(d/86400)+' ngày trước'; }
@@ -371,7 +373,7 @@ function nav(active){
     : [['check','Kiểm tra key'],['auth','Đăng nhập']];
   return '<nav class="nav"><div class="brand"><span class="brand-mark"><img class="on-light" src="'+BASE+'/brand/pearl-black.svg" alt=""><img class="on-dark" src="'+BASE+'/brand/pearl-white.svg" alt=""></span><b>Manager Key Pro</b><span class="ver">trang người dùng</span></div>'
     + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home') || (active==='register' && id==='auth'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
-    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span><span class="nav-user">'+esc(me.username)+'</span>'+btn('Thoát', 'sm ghost', '', 'logout()') : '')+'</div></nav>';
+    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span><span class="nav-user">'+esc(me.username)+'</span>'+btn('Thoát', 'sm ghost', '', 'logout()') : '')+Shared.nutNgu()+'</div></nav>';
 }
 /* ===== Bảng log tự nhảy =====
  *
@@ -711,7 +713,7 @@ function khoiLuongDung(a, tieuDe){
       + seg([['token','Token'],['request','Request'],['credit','Credit']], a.metric, 'dungDat.bind(null,\'metric\')')
     + '</div>'
     + '<div>'+seg((a.ranges||[]).map(r => [r.key, r.label]), a.range, 'dungDat.bind(null,\'range\')')+'</div>'
-    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, dut, loi], ['var(--ink)','var(--warn)','var(--bad)'], 170, 760, nhan)
+    + (hang.length ? '<div class="ua-grid ua-charts"><div>'+stackedBars([ok, dut, loi], ['var(--ink)','var(--warn)','var(--bad)'], 330, 760, nhan)
         + '<div style="display:flex;justify-content:space-between;margin-top:4px;align-items:center"><span class="muted" style="font-size:10.5px">'+esc(nhan[0]||'')+'</span>'+legend([['var(--ink)','Thành công'],['var(--warn)','Stream canceled'],['var(--bad)','Lỗi']])+'<span class="muted" style="font-size:10.5px">'+esc(nhan[nhan.length-1]||'')+'</span></div></div>'
         + '<div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px">Tỷ trọng theo model</b><span class="muted" style="font-size:11px">Theo '+metricLabel(a.metric).toLowerCase()+'</span></div>'
         + shareDonut('dung', hang, a.metric, t)
@@ -788,7 +790,7 @@ async function doCheck(){
       /* Người đang đăng nhập dán đúng key của mình: máy chủ chỉ trả mã key khi
        * phiên là của CHỦ key. */
       + (info.own_key_id ? '<div class="note ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px"><span>Đây là key của bạn.</span>'+btn('Mở trang quản lý key', 'sm', '', 'go(\'key\','+jsArg(info.own_key_id)+')')+'</div>' : '')
-      + '<div style="margin-top:16px">'+Shared.thongTinKey(info.info)+'</div>'
+      + '<div style="margin-top:16px">'+Shared.thongTinKey(info.info, v)+'</div>'
       + sectionHead('Hạn mức', '', '')
       /* ĐÚNG khuôn của trang chi tiết key, chỉ bỏ hết nút thao tác: người xem
        * bằng chuỗi key không được đổi gì, nhưng phải thấy cùng một bố cục. */
@@ -916,7 +918,7 @@ function keyCard(k){
   const vien = (chu, title) => '<span class="pill"'+(title ? ' title="'+esc(title)+'"' : '')+'>'+esc(chu)+'</span>';
   const gh = [
     vien(models.length ? fmtInt(models.length)+' model' : 'Mọi model', models.join(', ')),
-    vien(Number(i.rpm) > 0 ? fmtInt(i.rpm)+' request/phút' : 'Không giới hạn tốc độ'),
+    vien(Number(i.rpm) > 0 ? fmtInt(i.rpm)+' request/phút' : d && Number(d.goi.rpm) > 0 ? fmtInt(d.goi.rpm)+' request/phút theo gói' : 'Không giới hạn tốc độ'),
   ];
   if (Number(i.ip_count) > 0) gh.push(vien(fmtInt(i.ip_count)+' IP được phép'));
   if (Number(i.bound_credentials) > 0) gh.push(vien(fmtInt(i.bound_credentials)+' credential gán cố định'));
@@ -983,7 +985,7 @@ async function renderHome(){
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];
-  const labels = pts.map(x => { const d = new Date(x.at); return stats.bucket_ms >= 86400000 ? pad2(d.getDate())+'/'+pad2(d.getMonth()+1) : pad2(d.getHours())+':'+pad2(d.getMinutes()); });
+  const labels = pts.map(x => { const d = new Date(x.at); return stats.bucket_ms >= 86400000 ? Shared.ngayThang(d) : pad2(d.getHours())+':'+pad2(d.getMinutes()); });
   const active = myKeys.filter(k => k.state === 'Đang dùng').length;
   liveRows('home-rows', async () => logTable((await get('/me/logs?'+homeLogQuery())).logs || [], _allowed, {empty:'Chưa có request nào'}));
   return masthead('Xin chào, '+esc(me.username), 'Bảng điều khiển', '', dockStat(money(me.balance), 'số dư ví') + dockStat(fmtInt(active)+' / '+fmtInt(myKeys.length), 'key đang dùng') + dockStat(fmtInt(t.requests), 'request '+({'24h':'24 giờ','7d':'7 ngày','30d':'30 ngày'}[statRange])) + dockStat(money(t.charged_micro), 'đã trừ') + btn('Mua gói', 'primary', 'plus', 'go(\'shop\')'))
@@ -1045,6 +1047,7 @@ async function renderKey(id){
    * vẽ nó. */
   const [d, logs, shop, dung] = await Promise.all([get('/me/keys/detail?id='+encodeURIComponent(currentKey)), get('/me/logs?'+keyLogQuery()), get('/me/packages'),
     keyTab === 'tongquan' ? get(dungQuery(currentKey)) : null]);
+  _quay = shop.packages || [];
   const k = d.key || {}, v = d.view || {};
   _ipDraft = (k.ip_allowlist || []).slice();
   /* Nhãn tính TRƯỚC, không nhúng vào cùng lời gọi ctl(): bộ trích của gate từ
@@ -1069,7 +1072,7 @@ async function renderKey(id){
       + '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">Hết gói thì trừ tiếp vào ví</b><p class="sub" style="font-size:12px;margin:2px 0 0">Tắt thì request dừng khi mọi gói cạn.</p></div>'+toggle('key-overflow', !!k.overflow_to_wallet)+'</div></div></div>';
   else {
     napLaiKhoiDung('key-usage', currentKey);
-    body = Shared.thongTinKey(d.info)
+    body = Shared.thongTinKey(d.info, v)
       + sectionHead('Gói hạn mức', fmtInt(plans.length)+' gói', '')
       + '<div style="display:grid;gap:12px">'+(plans.map((p, i) => Shared.theGoi(p, {
       dangPhucVu: p.group_id === v.serving_plan,
@@ -1098,9 +1101,19 @@ function removePlan(groupID){ confirmDialog('Bỏ gói', 'Hạn mức còn lại
 async function saveKey(){
   try { await luuKey(_ipDraft); ok('Đã lưu'); route(); } catch(e){ fail(e); }
 }
-async function buyTopup(){
-  const id = val('key-buy-pkg');
-  if (!id){ bad('Chưa có gói nào để mua'); return; }
+/* Mua là trừ ví ngay và không có đường hoàn, nên hỏi lại một lần kèm số dư sau khi mua. */
+function hoiMua(p, lam){
+  const gia = Number(p.price_credit||0), con = Number(me.balance||0) - gia;
+  confirmDialog('Mua gói ' + esc(p.name), gia > 0
+    ? 'Trừ ' + money(gia) + ' từ ví ngay khi mua. Số dư còn ' + money(con) + '.'
+    : 'Gói này miễn phí, ví không bị trừ.', gia > 0 ? 'Mua, trừ ' + money(gia) : 'Nhận gói', lam);
+}
+function buyTopup(){
+  const id = val('key-buy-pkg'), p = _quay.find(x => x.id === id);
+  if (!p){ bad('Chưa có gói nào để mua'); return; }
+  hoiMua(p, () => muaThem(id));
+}
+async function muaThem(id){
   try { await post('/me/orders', {package_id: id, kind: 'topup', key_id: currentKey}); } catch(e){ fail(e); return; }
   ok('Đã thêm gói vào key');
   await veLaiSauMua();
@@ -1116,6 +1129,7 @@ async function veLaiSauMua(){
 }
 
 /* ===== Mua gói ===== */
+let _quay = [];   // gói đang bày ở quầy, cho hộp hỏi lại trước khi mua
 /* Phần credential của gói trên quầy: nói gói mở tới nhà cung cấp nào và trần
  * bao nhiêu. KHÔNG có mã credential ở đây, và đường API cũng không gửi: mã của
  * credential dạng OAuth là tên tệp đăng nhập, chứa email của tài khoản bên thứ
@@ -1192,6 +1206,7 @@ async function luuIP(){
 
 async function renderShop(){
   const [shop, orders] = await Promise.all([get('/me/packages'), get('/me/orders')]);
+  _quay = shop.packages || [];
   const cards = (shop.packages||[]).map(p => '<div class="shopcard"><h3>'+esc(p.name)+'</h3><p class="sub" style="font-size:12.5px">'+esc(p.description||'')+'</p><div class="price">'+money(p.price_credit)+'</div>'
     + '<div>'+(p.windows||[]).map(w => '<div class="mono" style="font-size:12px">'+(w.total_amount === null ? 'Không giới hạn' : fmtQuota(w.total_amount, w.dimension))+' '+esc(w.unit_label)+' · '+esc(w.period_label)+((w.scope_models||[]).length ? ' · chỉ '+esc(w.scope_models.join(', ')) : '')+((w.scope_refs||[]).length ? ' · nguồn '+esc(w.scope_refs.join(', ')) : '')+'</div>').join('')+'</div>'
     + credBlock(p)
@@ -1207,7 +1222,8 @@ async function renderShop(){
     + '<div class="kpi-row" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">'+(cards || '<div class="empty">Chưa có gói nào được bày bán.</div>')+'</div>'
     + sectionHead('Đơn của tôi', fmtInt((orders.orders||[]).length)+' đơn', '') + table(['Thời điểm', 'Gói', 'Loại đơn', 'Key', {c:'r', l:'Chi phí'}, 'Trạng thái'], rows, 'Chưa có đơn nào');
 }
-async function buyNew(pkgID){
+function buyNew(pkgID){ const p = _quay.find(x => x.id === pkgID); if (p) hoiMua(p, () => muaMoi(pkgID)); }
+async function muaMoi(pkgID){
   let r;
   try { r = await post('/me/orders', {package_id: pkgID, kind: 'new_key'}); } catch(e){ fail(e); return; }
   showDialog({ head:'Key mới đã sẵn sàng', width: 560, body: '<p class="note warn">Sao chép và cất ngay. Sau này vẫn sao chép lại được từ trang key.</p><div class="keyline">'+esc(r.plaintext||'')+'</div>', actions: btn('Mở key', '', '', 'closeDialog();go(\'key\','+jsArg(r.key.id)+')') + btn('Sao chép', 'primary', 'copy', 'copyText('+jsArg(r.plaintext||'')+')') });

@@ -42,7 +42,7 @@ func dựngChuỗi(t *testing.T, db *store.DB, rid, outcome, code string, lượ
 		}
 	}
 	now := store.Now()
-	exec(`INSERT OR IGNORE INTO users (id, username, referral_code, created_at) VALUES ('u1','ha','REF1',?)`, now)
+	exec(`INSERT OR IGNORE INTO users (id, username, referral_code, created_at) VALUES ('u1','an','REF1',?)`, now)
 	exec(`INSERT OR IGNORE INTO keys (id, user_id, key_hash, key_cipher, key_nonce, created_at, updated_at)
 		VALUES ('k1','u1','hash',X'00',X'00',?,?)`, now, now)
 	exec(`INSERT INTO requests (request_id, key_id, user_id, model_requested, model_resolved,

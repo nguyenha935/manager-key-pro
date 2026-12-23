@@ -192,7 +192,7 @@ func (e *Engine) Chunk(payload []byte) ([]byte, error) {
 		f.Usage.Merge(p)
 		f.Delivered = f.Delivered || tokens.HasMedia(p)
 	}
-	if f.LogMode == "full" && len(f.ResponseBuf) < maxExcerpt {
+	if f.giữNộiDung() && len(f.ResponseBuf) < maxExcerpt {
 		f.ResponseBuf = append(f.ResponseBuf, in.Body...)
 	}
 	final := tokens.IsFinalChunk(format, frame)

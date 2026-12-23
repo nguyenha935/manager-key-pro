@@ -131,10 +131,10 @@ type PlanView struct {
 	// trả tiền phải khớp danh sách ấy, ngoài danh sách của key. Rỗng là gói
 	// không giới hạn model.
 	//
-	// KHÔNG có RPM của gói ở đây: pkg_rpm được ghi lúc bán nhưng không gate nào
-	// đọc nó. Trần số lượt mỗi phút có thật là của KEY (gói chỉ gieo nó vào key
-	// lúc bán key mới), và màn hình không được hứa một giới hạn không có thật.
 	Models []string `json:"models,omitempty"`
+	// RPM là trần lượt mỗi phút của GÓI, đếm riêng với trần của key (request.PackageRPMRoom).
+	// 0 là gói không đặt.
+	RPM int `json:"rpm,omitempty"`
 }
 
 // View là toàn bộ phần hạn mức mà một màn hình hiện về một key.
@@ -337,6 +337,7 @@ func PlansAt(groups []Group, now int64) []PlanView {
 					break
 				}
 			}
+			plan.RPM = group.RPM()
 			// Gate model nằm trên TỪNG thành viên và cổng gọi đòi mọi thành viên
 			// cho qua. Các thành viên của một nhóm được cắt từ cùng một gói lúc
 			// bán (nhóm gắn tay thì không có gate), nên danh sách của thành viên

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/outcome"
 	"github.com/nguyenha935/manager-key-pro/internal/pricing"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
@@ -219,7 +220,7 @@ func terminate(status int, code, message string, retryAfter int) ([]byte, error)
 		headers["Retry-After"] = []string{itoa(retryAfter)}
 	}
 	body, err := json.Marshal(map[string]any{
-		"error": map[string]any{"type": code, "message": message},
+		"error": map[string]any{"type": code, "message": ngonngu.Khách(message)},
 	})
 	if err != nil {
 		return nil, err
