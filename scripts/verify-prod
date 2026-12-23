@@ -756,25 +756,29 @@ info "key chưa có dòng hạn mức nào" \
 	  WHERE NOT EXISTS (SELECT 1 FROM key_packages WHERE key_id = k.id);"
 
 # ---------------------------------------------- điều kiện bán
-# Bán quá số suất đã khai. Phép đếm-rồi-so ở CanSell canh trước mỗi lượt mua,
-# nhưng nó đếm ngoài giao dịch trừ tiền, nên hai lượt mua đồng thời cùng thấy
-# còn suất. `_txlock=immediate` tuần tự hoá người ghi nên cửa sổ ấy rất hẹp;
-# con số này là thứ nói ra nếu nó không hẹp như tưởng.
+# Bán quá số suất đã khai, và bán quá số lượt cho phép của MỘT người. Lệnh mua đếm
+# lại đơn ngay trong giao dịch trừ tiền (plans.CheckSaleLimitsTx), nên khác 0 là có
+# đường bán nào không đi qua phép đếm ấy.
+#
+# Người vận hành hạ được hai con số ấy trên gói đang bán (đặt 0 là ngừng bán), và đơn
+# bán trước lúc hạ không sai. Nên chỉ xét khi còn đơn MỚI HƠN lần sửa gói gần nhất.
+# audit_log không ghi lần sửa ấy là của gói nào, nên sửa bất kỳ gói nào xong thì chỗ
+# bán quá từ trước không còn được báo.
+sua_goi="(SELECT COALESCE(MAX(created_at), 0) FROM audit_log WHERE action = 'package.update')"
 check "gói bán quá số suất đã khai" \
-	"SELECT COUNT(*) FROM packages p
-	  WHERE p.stock_total IS NOT NULL
-	    AND (SELECT COUNT(*) FROM orders WHERE package_id = p.id AND status = 'paid')
-	        > p.stock_total;"
-
-# Bán quá số lượt cho phép của MỘT người. Cùng lý do như trên, đo theo từng cặp
-# (người, gói).
+	"SELECT COUNT(*) FROM (
+	    SELECT p.id FROM orders o
+	      JOIN packages p ON p.id = o.package_id
+	     WHERE o.status = 'paid' AND p.stock_total IS NOT NULL
+	     GROUP BY p.id
+	    HAVING COUNT(*) > MAX(p.stock_total) AND MAX(o.created_at) > $sua_goi);"
 check "người mua quá số lượt cho phép của gói" \
 	"SELECT COUNT(*) FROM (
 	    SELECT o.user_id, o.package_id FROM orders o
 	      JOIN packages p ON p.id = o.package_id
 	     WHERE o.status = 'paid' AND p.max_per_user IS NOT NULL
 	     GROUP BY o.user_id, o.package_id
-	    HAVING COUNT(*) > MAX(p.max_per_user));"
+	    HAVING COUNT(*) > MAX(p.max_per_user) AND MAX(o.created_at) > $sua_goi);"
 
 # Đơn đã trả tiền mà key của đơn không mang dòng nào của gói đã mua: khách mất
 # tiền không nhận hàng. Trừ tiền, ghi đơn và gắn gói đi trong một giao dịch, nên

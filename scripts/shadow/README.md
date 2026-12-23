@@ -42,8 +42,11 @@ không cần một lượt gọi nào ra ngoài, và `base-url` trỏ về cổn
 này, nơi không ai nghe. Kể cả khi một lượt gọi lọt qua cổng chặn thì nó cũng
 không ra được Internet.
 
-**4. Cơ sở dữ liệu là bản sao.** `shadowcheck` từ chối chạy nếu đường dẫn trỏ
-vào `/root/cliproxyapi`.
+**4. Cơ sở dữ liệu là bản sao, không mang khoá nhà cung cấp.** `up.sh` chụp bằng
+`scripts/sqlq --backup`, chỉ mở tệp thật để đọc. `config.py` xoá TRONG BẢN SAO mọi
+nguồn tự thêm cùng khoá của nó, bot Telegram, đường hầm và đường dẫn `config.yaml`
+đặt tay; key của khách ở lại vì `shadowcheck` cần nó. `shadowcheck` từ chối chạy nếu đường dẫn trỏ vào
+`/root/cliproxyapi`.
 
 ## Đối chứng với máy chủ chưa vá
 

@@ -71,6 +71,18 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	if errPath != nil {
 		return nil, errPath
 	}
+	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
+	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.
+	//
+	// Một tên cố định, vì mỗi lúc chỉ một lượt chụp: CPA bị dừng giữa lúc chụp thì để
+	// lại một mảnh cỡ cả cơ sở dữ liệu, và lượt sau phải nhận ra nó mà dọn. Dọn trước
+	// khi hỏi chỗ trống, kẻo chính mảnh ấy làm ổ thiếu chỗ. VACUUM INTO cũng từ chối
+	// ghi đè tệp có nội dung.
+	tmp := dbPath + ".backup.tmp"
+	if errClean := os.Remove(tmp); errClean != nil && !errors.Is(errClean, os.ErrNotExist) {
+		return nil, fmt.Errorf("dọn tệp chụp cũ: %w", errClean)
+	}
+	defer func() { _ = os.Remove(tmp) }()
 	var cỡ int64
 	if errCỡ := a.DB.SQL().QueryRow(
 		`SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&cỡ); errCỡ != nil {
@@ -79,16 +91,6 @@ func backupExport(a *App, c *Ctx) (any, error) {
 	if errĐĩa := dia.ĐủChỗ(dbPath, cỡ); errĐĩa != nil {
 		return nil, fmt.Errorf("%w: %v", errUnavailable, errĐĩa)
 	}
-	// Tệp tạm nằm CẠNH tệp dữ liệu chứ không ở thư mục tạm của hệ: nó lớn xấp
-	// xỉ cả cơ sở dữ liệu, còn thư mục tạm thường là một phân vùng nhỏ hơn nhiều.
-	tmp := fmt.Sprintf("%s.backup-%d.tmp", dbPath, store.Now())
-	// VACUUM INTO từ chối ghi đè tệp có nội dung, nên bản chụp cũ phải được dọn
-	// trước, và bản mới không được ở lại sau khi xong.
-	if errClean := os.Remove(tmp); errClean != nil && !errors.Is(errClean, os.ErrNotExist) {
-		return nil, fmt.Errorf("dọn tệp chụp cũ: %w", errClean)
-	}
-	defer func() { _ = os.Remove(tmp) }()
-
 	// Tạo sẵn tệp rỗng 0600: VACUUM INTO nhận một tệp rỗng, còn để nó tự tạo thì
 	// bản chụp nằm đó với quyền theo umask trong suốt lúc ghi và đọc.
 	if errTao := os.WriteFile(tmp, nil, 0o600); errTao != nil {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Thay binary CLIProxyAPI đang chạy bằng bản đã vá.
 #
-# Thứ tự cố ý: sao lưu trước, chép sang cùng phân vùng, đổi tên NGUYÊN TỬ,
+# Thứ tự cố ý: chép sang cùng phân vùng, chờ máy im, sao lưu, đổi tên NGUYÊN TỬ,
 # rồi mới khởi động lại. Chép đè lên tệp đang chạy là cách làm hỏng một
-# tiến trình đang sống.
+# tiến trình đang sống. Hết giờ chờ thì thoát mã 2 và chưa thay gì.
 #
 # cliproxyapi là unit NGƯỜI DÙNG, không phải unit hệ thống: mọi lệnh
 # systemctl ở đây phải có --user, đúng như scripts/deploy-plugin của plugin.
@@ -29,14 +29,17 @@ BACKUP="/root/cliproxyapi/backups/cpa-modelvisibility-$STAMP"
 systemctl --user cat "$UNIT" >/dev/null 2>&1 || {
     echo "Không thấy unit người dùng $UNIT." >&2; exit 1; }
 
-echo "== sao lưu binary đang chạy vào $BACKUP"
+echo "== đặt binary mới cạnh chỗ cũ"
+trap 'rm -f "$LIVE.new-$STAMP"' EXIT
+cp "$NEW" "$LIVE.new-$STAMP"
+chmod 755 "$LIVE.new-$STAMP"
+
+"$HERE/../scripts/cho-quang-nghi"
+
+echo "== sao lưu binary đang chạy vào $BACKUP rồi đổi tên nguyên tử"
 mkdir -p "$BACKUP"
 cp -p "$LIVE" "$BACKUP/cli-proxy-api"
 sha256sum "$BACKUP/cli-proxy-api" > "$BACKUP/sha256.txt"
-
-echo "== đặt binary mới cạnh chỗ cũ rồi đổi tên nguyên tử"
-cp "$NEW" "$LIVE.new-$STAMP"
-chmod 755 "$LIVE.new-$STAMP"
 mv -f "$LIVE.new-$STAMP" "$LIVE"
 
 echo "== khởi động lại"
@@ -57,10 +60,16 @@ for i in $(seq 1 30); do
     fi
 done
 
-# Tiến trình phải chạy ĐÚNG tệp mới, không phải inode cũ đã bị xoá.
+# Tiến trình phải chạy ĐÚNG tệp mới. So mã băm như scripts/check-running-plugin;
+# /proc/<pid>/exe mở ra chính tệp tiến trình đang chạy, kể cả khi tên của nó đã
+# trỏ sang tệp khác.
 PID="$(systemctl --user show "$UNIT" -p MainPID --value)"
-DELETED="$(grep -c '(deleted)' "/proc/$PID/maps" 2>/dev/null || true)"
-echo "== pid $PID, số ánh xạ đã bị xoá: ${DELETED:-0}"
+if [ "$(sha256sum < "/proc/$PID/exe")" != "$(sha256sum < "$NEW")" ]; then
+    echo "   LỖI: pid $PID không chạy binary vừa đặt" >&2
+    echo "   Lùi bằng: $HERE/rollback.sh $BACKUP" >&2
+    exit 1
+fi
+echo "== pid $PID chạy đúng binary vừa đặt"
 
 echo "== xong, bản sao lưu ở $BACKUP"
 journalctl --user -u "$UNIT" -n 12 --no-pager | tail -12

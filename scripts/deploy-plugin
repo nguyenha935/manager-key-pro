@@ -17,6 +17,9 @@ set -Eeuo pipefail
 # Dùng:
 #   scripts/deploy-plugin                  # dựng từ cây làm việc hiện tại
 #   scripts/deploy-plugin --ref <commit>   # dựng từ một commit/tag cụ thể
+#
+# Nó khởi động lại CPA ngay, cắt mọi lượt đang chạy. Deploy thường ngày thì gọi
+# scripts/deploy-when-idle: cùng kịch bản này, thêm biến CHO trỏ vào phép chờ.
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 GO=${GO:-/usr/local/go/bin/go}
@@ -40,18 +43,21 @@ if [ -n "$REF" ]; then
 	say "lấy mã nguồn tại $REF"
 	git -C "$ROOT" worktree add --detach "$BUILD_DIR" "$REF" >/dev/null
 fi
+# Tệp tạm PHẢI nằm cùng thư mục với tệp sống, nếu không `mv` thành copy-rồi-xoá
+# qua ranh giới hệ tệp và mất tính nguyên tử.
+STAGE="$LIVE.staging.$$"
 cleanup() {
+	# go build c-shared để thêm tệp .h cạnh bản dựng, đặt tên bằng cách thay đuôi.
+	rm -f "$STAGE" "$STAGE.manifest.json" "${STAGE%.*}.h"
 	if [ -n "$CLEANUP_WORKTREE" ]; then
 		git -C "$ROOT" worktree remove --force "$CLEANUP_WORKTREE" 2>/dev/null || true
 	fi
 }
 trap cleanup EXIT
 
-# Tệp tạm PHẢI nằm cùng thư mục với tệp sống, nếu không `mv` thành copy-rồi-xoá
-# qua ranh giới hệ tệp và mất tính nguyên tử.
-STAGE="$LIVE.staging.$$"
 say "dựng plugin"
-GO="$GO" "$BUILD_DIR/scripts/build-plugin" "$STAGE" | sed 's/^/   /'
+# Có chờ thì khách đang gọi trong lúc dựng: bản dựng nhường CPU cho họ.
+GO="$GO" ${CHO:+nice -n 19} "$BUILD_DIR/scripts/build-plugin" "$STAGE" | sed 's/^/   /'
 
 NEW_SHA=$(sha256sum "$STAGE" | cut -d' ' -f1)
 OLD_SHA=$(sha256sum "$LIVE" 2>/dev/null | cut -d' ' -f1 || echo "(chưa có)")
@@ -66,6 +72,15 @@ if [ "$NEW_SHA" = "$OLD_SHA" ]; then
 	echo "   giống nhau — vẫn thay để kiểm quy trình, dịch vụ sẽ khởi động lại"
 fi
 
+# Chờ ở ĐÂY, sau mọi việc lâu và trước khi chạm vào tệp sống: từ chỗ này tới lúc
+# khởi động lại chỉ còn một lần chép và hai lần đổi tên. Không đặt nó sau phép đổi
+# tên: CPA tự khởi động lại giữa lúc chờ thì nạp luôn bản mới. Lấy từ ROOT vì một
+# mốc cũ dựng bằng --ref có thể chưa có nó.
+if [ -n "${CHO:-}" ]; then
+	say "chờ máy im"
+	"$ROOT/$CHO"
+fi
+
 # Bản lùi: giữ đúng MỘT bản trước đó, đặt cạnh tệp sống.
 if [ -f "$LIVE" ]; then
 	cp -a "$LIVE" "$LIVE.prev"
@@ -75,7 +90,7 @@ fi
 say "đổi tên vào chỗ (nguyên tử, inode mới)"
 mv -f "$STAGE.manifest.json" "$LIVE.manifest.json"
 mv -f "$STAGE" "$LIVE"
-ls -la --time-style=+%F\ %T "$LIVE" | sed 's/^/   /'
+ls -la "$LIVE" | sed 's/^/   /'
 
 say "khởi động lại dịch vụ"
 systemctl --user restart "$SERVICE"
