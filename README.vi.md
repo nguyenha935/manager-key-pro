@@ -20,7 +20,7 @@ Bạn đặt hạn mức, đặt giá, và thấy từng lượt gọi tốn bao
 | Giá đoán chừng | Bảng giá công khai tự cập nhật, bạn cộng lãi lên trên |
 | Chỉ có model chat | Thêm Embeddings, Rerank, Gemini Live và Decision trên cùng một key |
 
-**Dành cho** người bán lại hoặc chia sẻ tài khoản AI, trưởng nhóm muốn chia ngân sách cho từng người, và lập trình viên cần key có hạn mức cho ứng dụng của mình.
+**Dành cho** người mở API cho khách hoặc bạn bè dùng, trưởng nhóm muốn chia ngân sách cho từng người, và lập trình viên cần key có hạn mức cho ứng dụng của mình.
 
 **Chạy nhẹ.** Một tệp plugin và một tệp dữ liệu SQLite, không cần máy chủ cơ sở dữ liệu hay dịch vụ web riêng. Có bản cho Linux, macOS và Windows, trên amd64 và arm64. Key đang khai trong CPA vẫn chạy như trước.
 

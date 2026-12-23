@@ -20,7 +20,7 @@ You set the quotas and prices, and see what every request cost.</p>
 | Prices are a guess | Public price lists kept up to date, with your margin on top |
 | Chat models only | Embeddings, Rerank, Gemini Live and Decision on the same key |
 
-**Made for** people who resell or share AI accounts, team leads who give each member a budget, and developers whose app needs keys with limits.
+**Made for** people who run an API for customers or friends, team leads who give each member a budget, and developers whose app needs keys with limits.
 
 **Light to run.** One plugin file and one SQLite data file, with no separate database or web server. Linux, macOS and Windows on amd64 and arm64. The keys you already have in CPA keep working.
 
