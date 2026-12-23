@@ -257,11 +257,15 @@ func MarkPurge(db *store.DB, id string, at int64) error {
 		at = store.Now()
 	}
 	return db.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(
+		đánhDấu, err := tx.Exec(
 			`UPDATE packages SET retired_at = CASE WHEN retired_at = 0 THEN ? ELSE retired_at END,
 			        purge_at = ?, visible = 0 WHERE id = ?`,
-			at, at, id); err != nil {
+			at, at, id)
+		if err != nil {
 			return fmt.Errorf("đánh dấu xoá gói %s: %w", id, err)
+		}
+		if err := requireOneRow(đánhDấu, "đánh dấu xoá gói"); err != nil {
+			return err
 		}
 		// Báo cho màn hình rằng grant dùng hết là mất. Không đụng tới hạn mức của
 		// nó, vì khách đã trả tiền cho phần ấy. Grant đã xám thì lượt quét ngay

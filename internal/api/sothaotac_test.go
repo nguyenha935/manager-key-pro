@@ -223,3 +223,23 @@ func TestSoThaoTacGiaCuaTenNhieuNhan(t *testing.T) {
 		t.Errorf("dòng sổ %q, muốn %q", r.Detail, muốn)
 	}
 }
+
+// TestSoThaoTacKhongGhiViecTrenThuDaMat: key hay gói đã xoá ở một thẻ khác thì lần bấm
+// ở thẻ này phải nói là không còn, và sổ không được kể một việc không xảy ra.
+func TestSoThaoTacKhongGhiViecTrenThuDaMat(t *testing.T) {
+	app := newTestApp(t)
+	for _, c := range []struct{ path, thân string }{
+		{"/keys/status", `{"id":"khong-co","status":"disabled"}`},
+		{"/users/status", `{"id":"khong-co","status":"disabled"}`},
+		{"/packages/retire", `{"id":"khong-co"}`},
+		{"/packages/delete", `{"id":"khong-co"}`},
+	} {
+		if status, body := call(t, app, "POST", c.path, []byte(c.thân)); status != http.StatusNotFound {
+			t.Errorf("POST %s %s trả %d: %s; muốn 404", c.path, c.thân, status, body)
+		}
+	}
+	var n int
+	if err := app.DB.SQL().QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("sổ có %d dòng (%v), muốn 0", n, err)
+	}
+}

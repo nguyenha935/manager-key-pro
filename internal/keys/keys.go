@@ -471,10 +471,17 @@ func SetStatus(db *store.DB, id, status string) error {
 	default:
 		return fmt.Errorf("trạng thái key không hợp lệ: %q", status)
 	}
-	_, err := db.SQL().Exec(`UPDATE keys SET status = ?, updated_at = ? WHERE id = ?`,
+	res, err := db.SQL().Exec(`UPDATE keys SET status = ?, updated_at = ? WHERE id = ?`,
 		status, store.Now(), id)
 	if err != nil {
 		return fmt.Errorf("đổi trạng thái key %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("đếm hàng đã sửa: %w", err)
+	}
+	if n == 0 {
+		return store.ErrNotFound
 	}
 	return nil
 }
